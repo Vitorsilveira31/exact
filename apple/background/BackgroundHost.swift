@@ -8,7 +8,7 @@ import UIKit
 @MainActor private let backgroundHostKey = unsafeBitCast(
   ExactBackgroundAppHost.self, to: UnsafeRawPointer.self)
 
-typealias ExactBackgroundInvoke =
+typealias ExactBackgroundRunHandler =
   @Sendable (String, ExactBackgroundWakeContext) -> ExactBackgroundHandlerOutcome
 
 /// App-owned background task host attached to `AppDelegate` (`LLP 1266.003`, `P12`).
@@ -16,12 +16,12 @@ typealias ExactBackgroundInvoke =
 final class ExactBackgroundAppHost: Sendable {
   let coordinator: ExactBackgroundCoordinator
   private let declarations: [String: ExactBackgroundTaskDeclaration]
-  private let invokeHandler: ExactBackgroundInvoke
+  private let invokeHandler: ExactBackgroundRunHandler
 
   init(
     coordinator: ExactBackgroundCoordinator,
     declarations: [ExactBackgroundTaskDeclaration],
-    invokeHandler: @escaping ExactBackgroundInvoke
+    invokeHandler: @escaping ExactBackgroundRunHandler
   ) {
     self.coordinator = coordinator
     self.declarations = Dictionary(uniqueKeysWithValues: declarations.map { ($0.id, $0) })
@@ -37,7 +37,7 @@ final class ExactBackgroundAppHost: Sendable {
 
 private struct ExactBundledBackgroundHandler: ExactBackgroundTaskHandler {
   let handlerName: String
-  let invokeHandler: ExactBackgroundInvoke
+  let invokeHandler: ExactBackgroundRunHandler
 
   func run(context: ExactBackgroundWakeContext) -> ExactBackgroundHandlerOutcome {
     context.isAuthorized ? invokeHandler(handlerName, context) : .retry
@@ -99,7 +99,7 @@ func exactStartBackgroundHost(
     id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool,
     requiresExternalPower: Bool
   )],
-  invokeHandler: @escaping ExactBackgroundInvoke
+  invokeHandler: @escaping ExactBackgroundRunHandler
 ) -> ExactBackgroundAppHost {
   if let existing = exactBackgroundHost(for: app) { return existing }
   let permitted =
@@ -132,6 +132,7 @@ func exactStartBackgroundHost(
   let host = ExactBackgroundAppHost(
     coordinator: coordinator, declarations: declarations, invokeHandler: invokeHandler)
   objc_setAssociatedObject(app, backgroundHostKey, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  coordinator.serve(app)
   _ = coordinator.registerDeclaredSlots(using: exactRegisterBGTaskSlot, reconcile: false) {
     host.handler(for: $0)
   }

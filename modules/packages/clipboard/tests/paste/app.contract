@@ -1,0 +1,24 @@
+use readText, writeText, ClipboardText from "@exact/clipboard"
+
+component App:
+  state automatic = false
+  mutation pasted as shape ClipboardText
+  derive status = pending(pasted) ? "Reading" : failed(pasted) ? "Refused" : match pasted { case some(c) => c.text ?? "No text", case none => "Ready" }
+  action copy:
+    writeText(text="https://example.org/a?b=1")
+  action paste:
+    send pasted = readText()
+  action later:
+    automatic = true
+  action fire:
+    automatic = false
+    send pasted = readText()
+  task timer when automatic:
+    after(500, fire)
+  view:
+    column padding=80 gap=20:
+      button "Copy an address" press=copy testId="copy"
+      button "Paste" press=paste testId="paste"
+      button "Read later without a press" press=later testId="later"
+      text status testId="status"
+      text (failure(pasted)?.code ?? "") testId="code"

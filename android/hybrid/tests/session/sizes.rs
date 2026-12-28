@@ -217,3 +217,47 @@ fn a_refused_revision_reports_nothing_until_it_is_shown() {
     app.settle();
     assert_eq!(app.state()[1..3], ["100x40 at 8", "1"]);
 }
+
+#[test]
+fn a_text_hears_when_it_is_cut_and_when_it_shows_all_its_words() {
+    let mut app = App::boot(
+        r#"
+component App:
+  state meaning = "one two three four"
+  state heard = ""
+  state wide = false
+  state other = 0
+  action cut(truncated: bool):
+    heard = `${heard}${truncated},`
+  action lengthen:
+    meaning = "one two three four five six seven eight nine ten eleven twelve"
+  action widen:
+    wide = !wide
+  action touch:
+    other = other + 1
+  view:
+    column:
+      text meaning testId="meaning" width=(wide ? 380 : 90) line-clamp=2 truncationchange=cut
+      text `${heard}|${other}` testId="state"
+      button "Lengthen" press=lengthen testId="lengthen"
+      button "Widen" press=widen testId="widen"
+      button "Touch" press=touch testId="touch"
+"#,
+    );
+    app.settle();
+    let mut heard = String::from("false,");
+    assert_eq!(app.state(), [heard.as_str(), "0"]);
+    app.press("touch");
+    app.settle();
+    assert_eq!(app.state(), [heard.as_str(), "1"]);
+    for (button, cut) in [
+        ("lengthen", "true,"),
+        ("widen", "false,"),
+        ("widen", "true,"),
+    ] {
+        app.press(button);
+        app.settle();
+        heard += cut;
+        assert_eq!(app.state(), [heard.as_str(), "1"], "{button}");
+    }
+}

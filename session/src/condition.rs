@@ -4,11 +4,22 @@ use contract_syntax::{BinOp, Expr, Lexer, TokenKind};
 use exact_session_host::Revisions;
 use std::path::Path;
 
-pub fn compile(app: &Path, expression: &str) -> Result<Until, String> {
-    compile_checked(app, expression, true)
+/// Compile a wait's expression against the app at `app` with `session`, which compiles it as the
+/// engine or page that answers.
+pub fn compile(
+    session: contract::CompileSession,
+    app: &Path,
+    expression: &str,
+) -> Result<Until, String> {
+    compile_checked(session, app, expression, true)
 }
 
-fn compile_checked(app: &Path, expression: &str, boolean: bool) -> Result<Until, String> {
+fn compile_checked(
+    mut session: contract::CompileSession,
+    app: &Path,
+    expression: &str,
+    boolean: bool,
+) -> Result<Until, String> {
     let path = app.join("app.contract");
     let mut source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     // Parse the one expression first, so it cannot introduce declarations.
@@ -54,7 +65,8 @@ fn compile_checked(app: &Path, expression: &str, boolean: bool) -> Result<Until,
         names.push(name);
     }
     source.insert_str(offset as usize, &declarations);
-    let plan = contract::compile_path_source(&path, &source).map_err(|e| e.to_string())?;
+    session.set_contract_overlay(&path, source);
+    let plan = session.compile_path(&path).map_err(|e| e.to_string())?;
     let derive = plan
         .derives
         .iter()

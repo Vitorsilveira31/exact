@@ -67,10 +67,11 @@ fn activity() -> Activity {
         description: None,
         push: true,
         frequent: false,
+        android: None,
     }
 }
 
-fn source(leaf: &str) -> String {
+pub(super) fn source(leaf: &str) -> String {
     format!("type State = {{\n  title: string\n}}\ntype Size = {{\n  width: number\n  height: number\n}}\ncomponent App:\n  view:\n    text \"app\"\ncomponent Activity:\n  props:\n    title: string\n  inject:\n    snapshot_viewport: Size\n  view:\n    view slot=\"lockScreen\":\n      {leaf}\n    view slot=\"compactLeading\":\n      text title\n    view slot=\"compactTrailing\":\n      text title\n    view slot=\"minimal\":\n      text title\n    view slot=\"expanded\":\n      view slot=\"leading\":\n        text title\n      view slot=\"trailing\":\n        text title\n      view slot=\"center\":\n        text title\n      view slot=\"bottom\":\n        text snapshot_viewport.width.toString()\n")
 }
 
@@ -114,6 +115,7 @@ fn one_activity_plan_has_all_placements_and_no_refresh() {
         "train".into(),
         Entry {
             admission: None,
+            public: [false; 8],
             declaration: Declaration::Activity(activity()),
             plan: p,
         },
@@ -310,8 +312,9 @@ fn caltrain_activities_bake_with_state_schemas_and_unchanged_app_plan() {
         .unwrap()
         .encode();
     let all = compile_entries(&app, &manifest).unwrap();
-    // A widget, two activities and the watch entry (LLP 1126.002 D4).
+    // A widget, two activities and the watch companion.
     assert_eq!(all.len(), 4);
+    assert!(all.contains_key(crate::manifest::WATCH_KIND));
     for a in manifest.live_activities().unwrap() {
         let plan = &all[&a.kind].plan;
         assert_eq!(plan.activity_slots.len(), 8);

@@ -21,7 +21,10 @@ pub(super) fn command_args(
             "`fastSeek(\"element-id\", seconds)`",
             &[Ty::String, Ty::Number],
         ),
-        "requestFullscreen" => ("`requestFullscreen(\"element-id\")`", &[Ty::String]),
+        "requestFullscreen" => (
+            "`requestFullscreen()` for the window, or `requestFullscreen(\"element-id\")` for one element",
+            if args.is_empty() { &[] } else { &[Ty::String] },
+        ),
         "requestPictureInPicture" => ("`requestPictureInPicture(\"element-id\")`", &[Ty::String]),
         "exitPictureInPicture" => ("`exitPictureInPicture()`", &[]),
         _ => ("`load(\"element-id\")`", &[Ty::String]),

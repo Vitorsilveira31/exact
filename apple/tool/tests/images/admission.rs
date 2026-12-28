@@ -129,7 +129,7 @@ fn cache_only_refusal_keeps_other_target_diagnostics() {
       textarea bind=caption keyboardDismissMode="interactive" aria-label="Caption"
 "#,
     );
-    for host in ["android", "web"] {
+    for host in ["android", "linux"] {
         let errors = session
             .check_target(path, Some(host), &mut Default::default())
             .err()

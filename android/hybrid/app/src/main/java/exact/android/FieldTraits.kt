@@ -61,6 +61,10 @@ internal fun applyInputType(binding: ExactFieldHost.FieldBinding, hints: Int) {
         binding.suppressWatch = true
         try {
             edit.inputType = inputType
+            // The input type brings a key listener, and a read-only field takes no keys.
+            if (binding.isReadonly) edit.keyListener = null
+            // Android puts an editor for digits on one line.
+            if (binding.isMultiline && edit.isSingleLine) edit.isSingleLine = false
             if (savedTypeface != null) edit.typeface = savedTypeface
             if (selStart >= 0 && selEnd >= 0) edit.restoreSelection(selStart, selEnd)
         } finally {
@@ -113,3 +117,5 @@ internal fun applyImeAndAutofill(binding: ExactFieldHost.FieldBinding, hints: In
         edit.setAutofillHints()
     }
 }
+
+internal val SceneNode.fieldFontSize: Float get() = if (fontSize > 0f) fontSize else 14f

@@ -6,6 +6,10 @@
 //! its grant in the moment the request is sent, and keeps exactly the signed-in account's
 //! partition open, swapping engines at every change of login, whichever session made it.
 
+// The integration tests' support names the crate, and its unit tests share it.
+#[cfg(test)]
+extern crate self as exact_auth_door;
+
 mod account;
 mod door;
 mod fence;
@@ -14,6 +18,8 @@ mod product;
 mod refresh;
 mod shared;
 mod sign_in;
+mod streams;
+mod windows;
 mod work;
 
 pub use account::{account_value, outcome_value, state_name};
@@ -25,5 +31,7 @@ pub use headers::fill;
 pub use product::Product;
 pub use refresh::{RefreshTicket, RefreshWork, Refreshing};
 pub use shared::{Committed, SharedStore, Unheld};
-pub use sign_in::{Exchanged, SignInStep, SignInTicket, SignInWork};
+pub use sign_in::{Exchanged, Proof, SignInStep, SignInTicket, SignInWork};
+pub use streams::Unopened;
+pub use windows::{Account, Asked, Engines, Many, One, Select, WindowOpener, Windows};
 pub use work::{DoorWork, Outgoing};

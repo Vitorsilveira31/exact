@@ -86,7 +86,8 @@ function windowTakePool(pool,state,i){
   /*widgets{*/if(state.widget)slot.dataset.windowPos=i+1;
   else{
     /*}else{*//*}widgets*//*sections{*/if(slot.hasAttribute('data-section-pos')){
-    slot.dataset.sectionPos=i+1;
+    slot.dataset.sectionPos=i+1;/*section-gaps{*/
+    slot.toggleAttribute('data-section-end',i+1===state.next.length);/*}else{*//*}section-gaps*/
   }else{
     /*}else{*//*}sections*/slot.setAttribute('aria-posinset',i+1);
   const size=String(state.next.length);

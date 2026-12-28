@@ -111,7 +111,11 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         &stamp,
         &revision,
         include_str!("host-edit.js"),
-        include_str!("host-dev.js"),
+        &select_template(
+            include_str!("host-dev.js"),
+            "lazy",
+            census.list_windows.lazy,
+        ),
         selection,
     ] {
         runtime.push_str(part);
@@ -171,6 +175,8 @@ pub(super) fn host_runtime(plan: &Plan, census: &Census, reply_cause: bool) -> C
         "instances",
         plan.repeated_mutations(),
     );
+    let end = select_template(&end, "across", census.list_windows.across);
+    let end = select_template(&end, "windows", census.list_windows.enabled());
     runtime.push_str(&host_reply(&end, reply_cause)?);
     runtime.push_if(
         census.session_selection,
@@ -316,6 +322,8 @@ pub(super) fn page_request_template(
     let owners = !plan.conditional_mutations().is_empty();
     let instances = plan.repeated_mutations();
     let newest = delivery && crate::tx_opt::newest_only_no_resources(plan, development);
+    let keys = delivery && plan.has_send_keys();
+    let replies = handlers && (0..plan.mutations.len()).any(|i| plan.receives_replies(i));
     let numeric = plan.fetches.iter().any(|f| {
         let params = &plan.sources[f.source.0 as usize].params;
         params
@@ -335,7 +343,9 @@ pub(super) fn page_request_template(
         "resources" => !bare,
         "instances" => instances,
         "owners" => owners,
+        "keys" => keys,
         "handlers" => handlers,
+        "replies" => replies,
         "preparation" => delivery && preparation,
         "queues" => !newest,
         "mixed" => writes && !bare,
@@ -364,6 +374,8 @@ pub(super) fn page_request_template(
     if delivery && (handlers || preparation) {
         let choices = [
             ("instances", instances),
+            ("keys", keys),
+            ("replies", replies),
             ("handlers", handlers),
             ("refresh", !plan.resources.is_empty()),
             ("owners", owners),
@@ -378,10 +390,10 @@ pub(super) fn page_request_template(
         template.push_str(&crate::events::compact_script(&owners));
     }
     if instances {
-        let script = select_template(
+        let refresh = crate::tx_opt::cancellation_refreshes(plan);
+        let script = select(
             include_str!("mutation-instances.js"),
-            "refresh",
-            crate::tx_opt::cancellation_refreshes(plan),
+            &[("keys", keys), ("refresh", refresh)],
         );
         template.push_str(&crate::events::compact_script(&script));
     }
@@ -401,6 +413,8 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
         "decode-array",
         "resources",
         "owners",
+        "keys",
+        "replies",
         "handlers",
         "preparation",
         "queues",
@@ -416,7 +430,8 @@ fn request_template(source: &str, needs: impl Fn(&str) -> bool) -> String {
 /// The transaction with every record and queue, for a page that sends writes or only reads.
 fn whole_template(source: &str, writes: bool) -> String {
     request_template(source, |choice| match choice {
-        "draft" | "hydrate" | "live" | "instances" | "owners" | "handlers" | "preparation" => false,
+        "draft" | "hydrate" | "live" | "instances" | "owners" | "keys" | "replies" | "handlers"
+        | "preparation" => false,
         "mixed" | "scheduled" | "writes" => writes,
         _ => true,
     })
@@ -669,9 +684,14 @@ pub(super) fn route_turn(
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");
     let hold = crate::output::hold_pages(plan);
-    if blur && (!local || !plan.timers.is_empty() || crate::web_persist::has_persisted_slots(plan))
-    {
-        // Only the enclosing turn can release requests, timers and persisted writes.
+    let commit = if plan.facts.leaving.get().any {
+        format!("holdGone(()=>{{{commit}}});")
+    } else {
+        commit.into()
+    };
+    let kept = crate::web_persist::has_persisted_slots(plan) || crate::routes::refusable_tabs(plan);
+    if blur && (!local || !plan.timers.is_empty() || kept) {
+        // Only the enclosing turn can release requests, timers and stored values.
         // A successful blur supplies the timer keys and delays for the final view.
         let (outer, nested) = if plan.timers.is_empty() {
             ("", "")
@@ -820,14 +840,16 @@ return routeSettled.has(i);}}));routeAsk=null;"
 }
 
 /// What a turn does for the guards: ask them after its writes, and undo their notes if it is refused.
-/// What cannot be undone waits for the commit. A `keep` source of a guard `forgets` its stored answer.
+/// What cannot be undone waits for the commit. A `reset` `forgets` the stored answers.
 pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str, String); 6]> {
     let guards = !plan.route_guards.is_empty();
     let settled = crate::resource::sources::guards_wait(plan);
     let part = crate::routes::codec::keeps_part(plan);
-    let fence = guards && crate::routes::operations(plan).reset;
+    let marks = guards || plan.facts.route_options.fresh.is_some();
+    let fence = marks && crate::routes::operations(plan).reset;
     let calls = crate::routes::fence_calls(plan);
-    let refused = fence && crate::routes::refusable_tabs(plan);
+    let tabs = crate::routes::refusable_tabs(plan);
+    let refused = fence && tabs;
     // A field can cancel an outer reset. Compare each tentative router
     // with the last published one before guards read its generation.
     let retained = if crate::routes::expanded(plan) {
@@ -839,7 +861,7 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     // A field takes back the reset of the turn around it, which has dropped the answers.
     let asks = !crate::resource::sources::guard_sources(plan).is_empty();
     let again = pick(asks, "if(saved.fence)routeAsk='now';");
-    enforce.push_if(fence, &format!("if(routeFenceNext){{const {{next}}=published||saved.navigation;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
+    enforce.push_if(fence, &format!("if(routeFenceNext&&published){{const {{next}}=published;if(nav.next<=next||{retained}){{{again}routeFenceNext=null;}}}}"));
     // The guards read the browser's facts of this turn.
     enforce.push_if(
         crate::resource::sources::guards_read(plan),
@@ -851,13 +873,17 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
     enforce.push_if(guards, "routeGuardEnforce();");
     // A guard can refuse a tab and start a reset itself.
     enforce.push_if(forgets && fence, "saved.forget||=routeFenceNext;");
-    let code = |codes: [(bool, &str); 3]| codes.map(|(on, code)| pick(on, code)).concat();
+    // In a full storage the number of the reset found no room, and the other tabs need it.
+    let forget =
+        "if(saved.forget){keptDrop();const last=routeAfRead();if(last)routeAfStore(last);}";
+    let code = |codes: [(bool, &str); 4]| codes.map(|(on, code)| pick(on, code)).concat();
     Ok([
         ("/*guard.enforce*/", enforce),
         (
             "/*guard.commit*/",
             pick(calls, "if(saved.ended)routeFenceEnd();").to_owned()
-                + pick(forgets, "if(saved.forget)keptDrop();"),
+                + pick(forgets, forget)
+                + pick(tabs, "routeCleanStore();"),
         ),
         (
             "/*guard.save*/",
@@ -865,6 +891,7 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
                 (fence, "fence:routeFenceNext,"),
                 (calls, "calls:routeCalls,"),
                 (refused, "refused:routeRefused,"),
+                (tabs, "clean:routeClean,"),
             ]),
         ),
         (
@@ -873,6 +900,7 @@ pub(super) fn guarded_turn(plan: &Plan, forgets: bool) -> Checked<[(&'static str
                 (fence, "routeFenceNext=saved.fence;"),
                 (calls, "routeCalls=saved.calls;"),
                 (refused, "routeRefused=saved.refused;"),
+                (tabs, "routeClean=saved.clean;"),
             ]),
         ),
         (

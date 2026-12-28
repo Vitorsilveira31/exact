@@ -40,16 +40,6 @@ const LIMIT: usize = 16;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Region(pub Vec<Rect>);
 
-pub(super) fn span(a: Rect, b: Rect) -> Rect {
-    let (x, y) = (a.x.min(b.x), a.y.min(b.y));
-    Rect::new(
-        x,
-        y,
-        (a.x + a.w).max(b.x + b.w) - x,
-        (a.y + a.h).max(b.y + b.h) - y,
-    )
-}
-
 fn holds(a: Rect, b: Rect) -> bool {
     a.intersect(b) == b
 }
@@ -62,7 +52,7 @@ impl Region {
         self.0.retain(|&r| !holds(rect, r));
         self.0.push(rect);
         if self.0.len() > LIMIT {
-            let all = self.0.drain(..).reduce(span);
+            let all = self.0.drain(..).reduce(Rect::span);
             self.0.extend(all);
         }
     }

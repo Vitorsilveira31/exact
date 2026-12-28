@@ -1195,7 +1195,6 @@ fn dispatch(
                 let alone = jobs[i].quiet
                     || jobs[i].exclusive.iter().any(|r| r == "checkout")
                     || workers == 1;
-                let comparable = plan.as_ref().is_none_or(|p| p.cacheable());
                 let mut fallback = command.clone();
                 fallback.start_offset_seconds = start.elapsed().as_secs_f64();
                 scope.spawn(move || {
@@ -1215,6 +1214,9 @@ fn dispatch(
                             test_threads,
                         )
                         .and_then(|mut guard| {
+                            if let Some(unit) = unit {
+                                guard.catalogues(unit)?;
+                            }
                             let trace = command
                                 .apple_trace_request
                                 .as_ref()
@@ -1239,8 +1241,6 @@ fn dispatch(
                                     .any(|resource| resource == "build-directory");
                                 guard.simulator = simulator;
                                 guard.reserve_caches(unit, &command.resources);
-                                guard.prebuilt = unit.map_or_else(Vec::new, |u| u.prebuilt.clone());
-                                guard.publishes = unit.and_then(|u| u.publishes.clone());
                                 if let Some(target) = target.as_ref().filter(|_| {
                                     !guard.shared_build_directory
                                         || unit.is_none_or(|u| u.workspaces.check.is_none())
@@ -1280,6 +1280,8 @@ fn dispatch(
                                     command.build_seconds = begun.elapsed().as_secs_f64();
                                     prepared = unit.prepare.is_none();
                                 }
+                                // Preparation may have run doctests whose output cannot be sampled again.
+                                let comparable = plan.as_ref().is_none_or(|p| p.cacheable());
                                 let run_begun = Instant::now();
                                 command.start_offset_seconds =
                                     run_begun.duration_since(start).as_secs_f64();

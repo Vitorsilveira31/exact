@@ -1,4 +1,5 @@
 use super::{copy_slice, ComputedStyle, CoreFault, StyleOperand, StyleValue, TokenWork, Tokens};
+use crate::SmallSort;
 use alloc::{sync::Arc, vec::Vec};
 
 #[derive(Clone, Copy)]
@@ -35,7 +36,7 @@ pub(super) fn resolve_tokens(
         return Ok(Tokens(Some(Arc::new(copy_slice(inherited)?))));
     }
     // Within a token the last matching declaration wins the cascade.
-    local.sort_unstable_by(|a, b| {
+    local.small_sort_by(|a, b| {
         work.visit();
         a.token.cmp(&b.token).then_with(|| b.order.cmp(&a.order))
     });

@@ -55,6 +55,30 @@ pub unsafe extern "C" fn exact_clipboard_writer_begin(
 }
 
 /// # Safety
+/// The writer is exclusive, the PNG is readable for this call and `request` is writable.
+/// A successful begin requires one matching finish.
+#[no_mangle]
+pub unsafe extern "C" fn exact_clipboard_writer_begin_png(
+    writer: *mut ClipboardWriter,
+    png: *const u8,
+    len: usize,
+    foreground: bool,
+    request: *mut u64,
+) -> bool {
+    let (Some(w), Some(out)) = (writer.as_mut(), request.as_mut()) else {
+        return false;
+    };
+    if png.is_null() || len == 0 || len > MAX_CLIPBOARD_BYTES {
+        return false;
+    }
+    let Some(id) = w.begin_png(std::slice::from_raw_parts(png, len), foreground) else {
+        return false;
+    };
+    *out = id;
+    true
+}
+
+/// # Safety
 /// The serial presenter owns the writer and reports the outcome of this request.
 #[no_mangle]
 pub unsafe extern "C" fn exact_clipboard_writer_finish(

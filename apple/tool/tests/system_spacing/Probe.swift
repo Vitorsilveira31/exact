@@ -9,6 +9,18 @@ let styles: [(String, Font)] = [
 ]
 let sizes: [CGFloat] = [8, 11, 14, 19, 27, 40, 60]
 let fonts = styles + sizes.map { ("\(Int($0))", Font.system(size: $0)) }
+/// Rows of text and boxes, by the names of what they contain.
+let rows = [
+  "caption1", "caption1+headline", "title1+caption1", "caption1+box", "footnote+box+title1",
+]
+
+@ViewBuilder @MainActor func part(_ name: String) -> some View {
+  if let font = styles.first(where: { $0.0 == name })?.1 {
+    Text("Ag").font(font)
+  } else {
+    Rectangle()
+  }
+}
 
 struct Probe: Layout {
   let label: String
@@ -23,6 +35,11 @@ struct Probe: Layout {
       let height = Double(view.sizeThatFits(.unspecified).height)
       let below = down(subviews[1].spacing, text)
       print(label, font.0, down(box, text), down(text, box), below, height)
+    }
+    for (view, name) in zip(subviews.dropFirst(1 + fonts.count), rows) {
+      let row = view.spacing
+      let below = down(subviews[1].spacing, row)
+      print(label, "row:" + name, down(box, row), down(row, box), below, down(row, row))
     }
     return .zero
   }
@@ -54,6 +71,9 @@ struct Probe: Layout {
         let probe = Probe(label: "\(index) \(scale)") {
           Rectangle()
           ForEach(0..<fonts.count, id: \.self) { Text("Ag").font(fonts[$0].1) }
+          ForEach(rows, id: \.self) { row in
+            HStack { ForEach(row.split(separator: "+"), id: \.self) { part(String($0)) } }
+          }
         }
         _ = width(probe.dynamicTypeSize(category).environment(\.displayScale, CGFloat(scale)))
       }

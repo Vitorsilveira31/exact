@@ -22,6 +22,7 @@ internal class ExactVideoHost(
     fun clear() {}
     fun resetAll() {}
     fun applyTail(@Suppress("UNUSED_PARAMETER") buf: ByteBuffer) {}
+    @Suppress("UNUSED_PARAMETER") fun seek(nodeId: Int, ms: Int) {}
     fun isVideoAncestor(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
     fun isAnyVideoSpecAncestor(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
     fun hasLiveVideoSpec(@Suppress("UNUSED_PARAMETER") nodeId: Int): Boolean = false
@@ -38,6 +39,7 @@ internal class ExactVideoHost(
         @Suppress("UNUSED_PARAMETER") punchLeaf: (Canvas, SceneNode, Float, Float) -> Unit,
     ) {}
     fun sync() {}
+    fun syncBars() {}
     fun onPause() {}
     fun onResume() {}
     fun onDestroy() {}

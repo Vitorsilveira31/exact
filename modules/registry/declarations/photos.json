@@ -3,11 +3,42 @@
     "MediaKind": [
       "image",
       "video"
+    ],
+    "PhotoLibraryStatus": [
+      "granted",
+      "limited",
+      "denied",
+      "prompt"
     ]
   },
   "kind": "module-schema",
   "name": "@exact/photos",
   "operations": [
+    {
+      "answers": "PhotoAsset",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "photos.library"
+        }
+      ],
+      "name": "openPhoto",
+      "options": {
+        "id": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 256
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PhotoAsset"
+      },
+      "slice": "library"
+    },
     {
       "activation": true,
       "answers": "PhotoAsset[]",
@@ -25,7 +56,7 @@
       "slice": "picker"
     },
     {
-      "answers": "PhotoAsset[]",
+      "answers": "PhotoLibrary",
       "grants": [
         {
           "kind": "capability",
@@ -33,14 +64,38 @@
         }
       ],
       "name": "queryLibrary",
-      "options": {},
-      "result": {
-        "item": {
-          "kind": "named",
-          "name": "PhotoAsset"
+      "options": {
+        "limit": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": 500,
+            "min": 1
+          }
         },
-        "kind": "list",
-        "max_len": 500
+        "takenAfter": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
+        "takenBefore": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PhotoLibrary"
       },
       "slice": "library"
     }
@@ -48,6 +103,25 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "LibraryPhoto": {
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 256
+        }
+      },
+      "takenAt": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
     "PhotoAsset": {
       "id": {
         "optional": false,
@@ -64,14 +138,54 @@
           "kind": "named",
           "name": "MediaKind"
         }
+      },
+      "path": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 256
+        }
+      }
+    },
+    "PhotoLibrary": {
+      "photos": {
+        "optional": false,
+        "type": "LibraryPhoto[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "LibraryPhoto"
+          },
+          "kind": "list",
+          "max_len": 500
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "enum<granted|limited|denied|prompt>",
+        "wire": {
+          "kind": "named",
+          "name": "PhotoLibraryStatus"
+        }
       }
     }
   },
   "slices": {
     "library": {
+      "adapterSources": {
+        "android": [
+          "android/Library.kt",
+          "android/PhotoFiles.kt",
+          "android/PhotoSelection.kt"
+        ],
+        "ios": [
+          "swift/Library.swift",
+          "swift/Module.swift"
+        ]
+      },
       "androidPermissions": [
-        "android.permission.READ_MEDIA_IMAGES",
-        "android.permission.READ_MEDIA_VIDEO"
+        "android.permission.READ_MEDIA_IMAGES"
       ],
       "grants": [
         {
@@ -81,14 +195,26 @@
       ],
       "linkUnit": "exact_pkg_photos_library",
       "targetRefusals": {
-        "android": "Android serves the system photo picker only; library access has no Android adapter.",
-        "web": "The web cannot run `queryLibrary`. Use `pickMedia` to let the user choose photos or videos."
+        "macos": "macOS cannot run `queryLibrary` or `openPhoto`. Use `pickMedia` to open the photo picker.",
+        "web": "The web cannot run `queryLibrary` or `openPhoto`. Use `pickMedia` to let the user choose photos or videos."
       },
       "usageDescriptions": [
         "NSPhotoLibraryUsageDescription"
       ]
     },
     "picker": {
+      "adapterSources": {
+        "ios": [
+          "swift/ExactPhotos.swift",
+          "swift/Module.swift",
+          "swift/PickerProvider.swift"
+        ],
+        "macos": [
+          "swift/ExactPhotos.swift",
+          "swift/Module.swift",
+          "swift/PickerProvider.swift"
+        ]
+      },
       "grants": [],
       "linkUnit": "exact_pkg_photos_picker"
     }

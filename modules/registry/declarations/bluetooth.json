@@ -1,0 +1,301 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/bluetooth",
+  "operations": [
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "requestBluetooth",
+      "options": {},
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "core"
+    },
+    {
+      "answers": "bool",
+      "grants": [],
+      "name": "write",
+      "options": {
+        "characteristic": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "device": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "service": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "value": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "core"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "BluetoothState": {
+      "status": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "Packet": {
+      "sequence": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": null
+        }
+      },
+      "value": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "Peripheral": {
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "name": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "rssi": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "ScanResult": {
+      "devices": {
+        "optional": false,
+        "type": "Peripheral[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "Peripheral"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/Central.kt",
+          "android/Bluetooth.kt"
+        ],
+        "ios": [
+          "swift/Central.swift",
+          "swift/Bluetooth.swift"
+        ]
+      },
+      "androidPermissions": [
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.BLUETOOTH_SCAN"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "device.bluetooth"
+        }
+      ],
+      "linkUnit": "exact_pkg_bluetooth",
+      "usageDescriptions": [
+        "NSBluetoothAlwaysUsageDescription"
+      ]
+    }
+  },
+  "streams": {
+    "notifications": {
+      "args": [
+        {
+          "doc": "",
+          "name": "device",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "service",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "characteristic",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      ],
+      "contract": {
+        "capacity": 32,
+        "kind": "lossless"
+      },
+      "doc": "",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "Packet"
+      },
+      "name": "notifications",
+      "options": {
+        "characteristic": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "device": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "service": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "slice": "core"
+    },
+    "scan": {
+      "args": [
+        {
+          "doc": "",
+          "name": "services",
+          "optional": false,
+          "type": {
+            "item": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "list",
+            "max_len": null
+          }
+        }
+      ],
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "ScanResult"
+      },
+      "name": "scan",
+      "options": {
+        "services": {
+          "optional": false,
+          "type": "string[]",
+          "wire": {
+            "item": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "list",
+            "max_len": null
+          }
+        }
+      },
+      "slice": "core"
+    },
+    "state": {
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "BluetoothState"
+      },
+      "name": "state",
+      "slice": "core"
+    }
+  },
+  "targetRefusals": {
+    "linux": "Use @exact/bluetooth in a standalone iOS or Android app. Omit the strap on this host.",
+    "macos": "Use @exact/bluetooth in a standalone iOS or Android app. Omit the strap on this host.",
+    "tvos": "Use @exact/bluetooth in a standalone iOS or Android app. Omit the strap on this host.",
+    "web": "Use @exact/bluetooth in a standalone iOS or Android app. Omit the strap on this host.",
+    "windows": "Use @exact/bluetooth in a standalone iOS or Android app. Omit the strap on this host."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

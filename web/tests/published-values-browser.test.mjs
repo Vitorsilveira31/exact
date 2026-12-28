@@ -1,5 +1,6 @@
 import {expect, test} from 'bun:test';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
+import {publishedPage, withBrowserApp} from './support/browser.mjs';
 import {importMap, policyOf} from './route-loading/publication-host.mjs';
 import {
   doubled, heading, press, publishedPages, requested, rows, sections, tabbed, text,
@@ -821,6 +822,59 @@ for (const [what, name, indented, before, after] of [
     expect(await drawn()).toBe(first);
   });
 
+published('an image takes its symbol or picture from a record and from a state', 'symbol-from-data', `type Item = { id: string, icon: string }
+fn items() -> Item[] = [
+  Item(id="a", icon="symbol:chart"), Item(id="b", icon="data:image/gif;base64,R0lGODlhAQABAAAAACw="),
+  Item(id="c", icon="symbol:sf/unknown")]
+component App:
+  state on = false
+  state chosen = ""
+  action toggle:
+    on = !on
+  action choose(icon: string):
+    chosen = icon
+  view:
+    column:
+      button "Toggle" press=toggle
+      if on:
+        for t in items() key=t.id:
+          image t.icon alt="" width=22 height=22 testId="icon"
+          button t.id press=choose(t.icon)
+      image chosen alt="Chosen" width=22 height=22 testId="chosen"
+`, '/',
+  async page => {
+    await press(page, 'Toggle');
+    const drawn = node => `${node.localName}:${node.querySelectorAll('path').length > 0}`;
+    const icons = page.getByTestId('icon');
+    await icons.first().waitFor();
+    // A name without a drawing leaves its square empty.
+    expect(await icons.evaluateAll((nodes, drawn) => nodes.map(eval(drawn)), `(${drawn})`))
+      .toEqual(['svg:true', 'img:false', 'svg:false']);
+    const chosen = () => page.getByTestId('chosen').evaluate((node, drawn) => eval(drawn)(node), `(${drawn})`);
+    expect(await chosen()).toBe('img:false');
+    await press(page, 'a');
+    expect(await chosen()).toBe('svg:true');
+    await press(page, 'b');
+    expect(await chosen()).toBe('img:false');
+  });
+
+published('a symbol that no text in the app names is a missing picture', 'symbol-from-outside', `component App:
+  state icon = ""
+  action take(value: string):
+    icon = value
+  view:
+    column:
+      input value=icon input=take aria-label="Icon"
+      image icon alt="Chart" testId="icon"
+      text \`Took \${icon}\` testId="took"
+`, '/',
+  async page => {
+    await page.getByLabel('Icon').fill('symbol:chart');
+    expect(await text(page, 'took')).toBe('Took symbol:chart');
+    expect(await page.getByRole('img', {name: 'Chart'}).evaluate(node => [node.localName, node.naturalWidth]))
+      .toEqual(['img', 0]);
+  });
+
 published('a loop over fixed values takes a press in each row', 'fixed-loop', `component App:
   state count = 0
   action add:
@@ -883,3 +937,95 @@ published('a list keeps its icons on a route that a link opens', 'later-icons', 
     await heading(page, 'Second');
     await scrolled(page);
   });
+
+/** Each row's symbol and title edges from its leading side, by the line boxes of the title. */
+const labels = (page, id) => page.evaluate(id => {
+  const box = document.querySelector(`[data-testid="${id}"]`);
+  const [outer, rtl] = [box.getBoundingClientRect(), getComputedStyle(box).direction === 'rtl'];
+  const lead = r => rtl ? outer.right - r.right : r.left - outer.left;
+  return [...box.firstElementChild.children].map(row => {
+    const range = document.createRange();
+    range.selectNodeContents(row.lastElementChild);
+    const symbol = row.querySelector('[aria-hidden=true]').getBoundingClientRect();
+    return {icon: lead(symbol), width: symbol.width, lines: [...range.getClientRects()].map(lead)};
+  });
+}, id);
+const parts = '../../contract/reference/docs/patterns/dashboard/parts.contract';
+published("the dashboard pattern's labels line up, and the link in its group takes the focus",
+  'label-parts', `use IconLabel, IconLabels, GroupBox from "./parts.contract"
+
+component App:
+  derive stats = [IconLabel(symbol="symbol:chart", title="Due"), IconLabel(symbol="symbol:ellipsis", title="Learned"), IconLabel(symbol="symbol:book", title="Time spent on every lesson this month")]
+  view:
+    column width=200:
+      column testId="ltr":
+        IconLabels(items=stats)
+      column testId="rtl" direction="rtl":
+        IconLabels(items=stats)
+      column testId="set":
+        IconLabels(items=stats, iconWidth=28, gap=0)
+      GroupBox(title="Lessons completed over the last week"):
+        svg viewBox="0 0 40 20" width=40 height=20 role="img" aria-label="Lessons a day":
+          rect x=0 y=10 width=10 height=10 fill="currentColor"
+          rect x=20 y=0 width=10 height=20 fill="currentColor"
+        text "12 lessons completed"
+        link "Details" href="#details"
+`, '/',
+  async (page, mode) => {
+    if (mode === 'release') expect(await page.locator('script').count()).toBe(0);
+    for (const [id, width, gap] of [['ltr', 22.64, 8.36], ['rtl', 22.64, 8.36], ['set', 28, 0]]) {
+      const read = await labels(page, id);
+      expect(read.map(r => r.lines.length > 1)).toEqual([false, false, true]);
+      for (const row of read) {
+        expect(row.icon).toBeCloseTo(0, 1);
+        expect(row.width).toBeCloseTo(width, 1);
+        for (const line of row.lines) expect(Math.abs(line - width - gap)).toBeLessThan(0.1);
+      }
+    }
+    const group = page.getByRole('group', {name: 'Lessons completed over the last week'});
+    const title = await group.getByRole('heading', {level: 3}).evaluate(n =>
+      ({height: n.offsetHeight, size: parseFloat(getComputedStyle(n).fontSize)}));
+    expect(title.height).toBeGreaterThan(2 * title.size);
+    expect(await group.getByRole('img', {name: 'Lessons a day'}).count()).toBe(1);
+    expect(await group.evaluate(n => getComputedStyle(n).backgroundColor)).not.toBe('rgba(0, 0, 0, 0)');
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => document.activeElement.textContent)).toBe('Details');
+    await page.keyboard.press('Enter');
+    expect(new URL(page.url()).hash).toBe('#details');
+    expect(await page.locator('[role=list], [role=listitem]').count()).toBe(0);
+  }, [], {'parts.contract': await Bun.file(resolve(import.meta.dir, parts)).text()});
+
+test('the dashboard keeps the week columns and their names when captions change', async () => {
+  const chart = resolve(import.meta.dir, parts, '../chart');
+  await withBrowserApp('chart', async (dir, browser) => {
+    const page = await publishedPage(chart, join(dir, 'site'), browser);
+    await page.setViewportSize({width: 1032, height: 600});
+    const columns = page.getByRole('group');
+    const captions = columns.locator('[aria-hidden=true]');
+    await captions.evaluateAll(nodes => nodes.forEach(node => node.style.font = '17px Arial'));
+    const check = async (name, value) => {
+      const column = page.getByRole('group', {name, exact: true});
+      expect((await column.boundingBox()).width).toBe(48);
+      const caption = column.locator('[aria-hidden=true]');
+      await page.waitForFunction(([node, text]) => node.innerText.trim() === text,
+        [await caption.elementHandle(), value]);
+      return (await caption.boundingBox()).height;
+    };
+    const english = 'Week 24, 12 lessons';
+    const height = await check(english, 'Week\n24');
+    expect(await check('Woche 24, 12 Lektionen', '24')).toBe(height);
+    await captions.first().evaluate(node => node.style.fontSize = '26px');
+    const large = await check(english, '24');
+    expect(large).toBeGreaterThan(height);
+    await captions.first().evaluate(node => node.style.width = '80px');
+    expect(await check(english, 'Week\n24')).toBe(large);
+    await captions.first().evaluate(node => node.style.width = '8px');
+    expect(await check(english, '24')).toBe(large);
+    const clipped = await captions.first().evaluate(node => {
+      const box = node.firstElementChild;
+      const visible = [...box.children].find(child => getComputedStyle(child).visibility === 'visible');
+      return [box.clientWidth, getComputedStyle(box).overflow, visible.offsetWidth > box.clientWidth];
+    });
+    expect(clipped).toEqual([8, 'hidden', true]);
+  });
+}, 20000);

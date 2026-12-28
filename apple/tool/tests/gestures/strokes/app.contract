@@ -1,0 +1,30 @@
+component Pad:
+  state contact = -1
+  state lastContact = 0
+  state pending: PointerSample[512] = []
+  state saved = ""
+  state strokes = 0
+  action start(e: PointerEvent):
+    contact = e.pointerId
+    pending = e.samples.slice(0, 512)
+  action move(e: PointerEvent):
+    if contact == e.pointerId:
+      pending = pending.concat(e.samples.slice(0, 512)).slice(0, 512)
+  action finish(e: PointerEvent):
+    if contact == e.pointerId:
+      let samples = pending.concat(e.samples.slice(0, 1)).slice(0, 512)
+      let points = samples.filter((p, i) => i == 0 || match samples.at(i - 1) { case some(q) => p.offsetX != q.offsetX || p.offsetY != q.offsetY, case none => true })
+      saved = points.map(p => `${p.offsetX},${p.offsetY},${p.timeStamp}`).join("/")
+      strokes = strokes + 1
+      lastContact = contact
+      pending = []
+      contact = -1
+  action discard:
+    pending = []
+    contact = -1
+  view:
+    column padding=36 gap=12:
+      view testId="pad" aria-label="Pad" width=280 height=240 border="6px solid -exact-separator" background-color="-exact-fill" touch-action="none" pointerdown=start pointermove=move pointerup=finish pointercancel=discard
+      text `${strokes} saved, ${pending.length} pending` testId="status"
+      text saved testId="points"
+      text `${lastContact}` testId="last-contact"

@@ -1,0 +1,25 @@
+component App:
+  state seen = ""
+  action inside(key: string):
+    if key == "A":
+      preventDefault()
+  action outside(key: string, e: KeyboardEvent):
+    seen = `${key} ${e.target} ${e.defaultPrevented} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  action release(key: string, e: KeyboardEvent):
+    seen = `released ${key} [${e.target}]`
+  action point(phase: string, e: PointerEvent):
+    seen = `${phase} ${e.pointerType} ${e.target} ${e.isPrimary} ${e.width}x${e.height} ${e.movementX},${e.movementY} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  action activate(e: MouseEvent):
+    seen = `${e.target} [${e.pointerType}] ${e.defaultPrevented} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  view:
+    column -exact-return-presses="descendants":
+      button id="save" testId="save" aria-label="Save" appearance="none" width=120 height=50 padding=0 press=activate contextmenu=point("menu") pointerdown=point("down") pointermove=point("move") pointerup=point("up"):
+        view id="icon" width=120 height=50
+      view id="pad" testId="pad" width=120 height=50 pointermove=point("drag") pointerup=point("end") pointercancel=point("cancel")
+      column id="form" keydown=outside keyup=release:
+        input id="query" testId="query" placeholder="Search" aria-label="Search" keydown=inside
+        input testId="anonymous" aria-label="Other" keydown=inside
+      text seen testId="seen"
+      column id="group" testId="group" contextmenu=point("menu") pointerup=point("lift"):
+        view testId="first" id="first" pointerup=point("inner") width=120 height=100 background-color="#abc"
+        view id="second" width=120 height=300

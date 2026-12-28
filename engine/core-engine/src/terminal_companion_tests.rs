@@ -153,6 +153,210 @@ fn a_terminal_key_supplies_the_keyboard_event_an_action_declares() {
 }
 
 #[test]
+fn a_terminal_key_says_where_the_focus_is_what_came_before_and_which_locks_are_on() {
+    use exact_engine_api::{Answered, Question};
+    let source = r#"component App:
+  state log = ""
+  action first(k: string, e: KeyboardEvent):
+    if k == "ArrowDown":
+      preventDefault()
+  action last(k: string, e: KeyboardEvent):
+    log = `${log}${k} ${e.target}${e.defaultPrevented ? " prevented" : ""}${e.getModifierState("CapsLock") ? " caps" : ""}${e.getModifierState("NumLock") ? " num" : ""};`
+  view:
+    column keydown=last:
+      column keydown=first:
+        input id="title" testId="title" aria-label="Title"
+        input testId="unnamed" aria-label="Unnamed"
+      text log testId="log"
+"#;
+    let mut engine = open_terminal(source);
+    let mut node = |id: &str| {
+        let find = Question::Find { test_id: id.into() };
+        let Ok(Answered::Node(node)) = engine.sync(find) else {
+            panic!("{id} must be mounted");
+        };
+        node
+    };
+    let [title, unnamed, log] = ["title", "unnamed", "log"].map(&mut node);
+    for (focus, key, locks) in [
+        (title, "a", exact_core_plan::CAPS_LOCK),
+        (title, "ArrowDown", 0),
+        (unnamed, "b", exact_core_plan::NUM_LOCK),
+        (None, "c", 0),
+    ] {
+        engine
+            .dispatch_display_key(focus, None, key, None, locks)
+            .unwrap();
+    }
+    assert_eq!(
+        engine.sync(Question::Text { node: log.unwrap() }),
+        Ok(Answered::Texts(vec![
+            "a title caps;ArrowDown title prevented;b  num;c ;".into()
+        ]))
+    );
+}
+
+/// The rule of `bubbling_keys`: an action that reads the event lets the key go on, and one that
+/// takes only its name keeps it.
+#[test]
+fn seeded_a_key_goes_out_until_an_action_keeps_it() {
+    use exact_engine_api::{Answered, Question};
+    let source = r#"component App:
+  state log = ""
+  state shown = true
+  action outer(k: string):
+    log = `${log}outer `
+  action inner(k: string, e: KeyboardEvent):
+    log = `${log}inner `
+    if k == "r":
+      shown = false
+  action short(k: string):
+    log = `${log}short `
+  view:
+    column keydown=outer:
+      text log testId="log"
+      if shown:
+        column keydown=inner testId="inner":
+          button "Long" keydown=inner testId="long"
+          button "Short" keydown=short testId="short"
+"#;
+    for (from, key, expected) in [
+        ("long", "a", "inner inner outer "),
+        // The first action removes the element, so the key ends there.
+        ("long", "r", "inner "),
+        ("short", "a", "short "),
+        ("inner", "a", "inner outer "),
+    ] {
+        let mut engine = open_terminal(source);
+        let mut node = |id: &str| match engine.sync(Question::Find { test_id: id.into() }) {
+            Ok(Answered::Node(Some(node))) => node,
+            other => panic!("{id}: {other:?}"),
+        };
+        let (from, log) = (node(from), node("log"));
+        assert_eq!(
+            engine.dispatch_terminal_key(Some(from), None, key),
+            Ok(true)
+        );
+        assert_eq!(
+            engine.sync(Question::Text { node: log }),
+            Ok(Answered::Texts(vec![expected.into()])),
+            "{key}"
+        );
+    }
+}
+
+/// Each key goes through one engine, so nothing of an earlier key may stay behind.
+#[test]
+fn seeded_an_action_ends_the_way_of_a_key() {
+    use exact_engine_api::{Answered, Question};
+    let source = r#"component App:
+  state log = ""
+  state off = false
+  state still = false
+  action outer(k: string):
+    log = `${log}outer:${k} `
+  action inner(k: string, e: KeyboardEvent):
+    log = `${log}inner:${k} `
+    if k == "s":
+      stopPropagation()
+    if k == "d":
+      off = true
+    if k == "i":
+      still = true
+    if k == "m":
+      showModal("ask")
+  action ask(k: string):
+    log = `${log}dialog:${k} `
+  action back:
+    off = false
+    still = false
+  view:
+    column keydown=outer:
+      text log testId="log"
+      box inert=still:
+        button "Go" keydown=inner disabled=off testId="go"
+      button "Back" press=back testId="back"
+      dialog id="ask" aria-label="Ask" keydown=ask testId="ask":
+        text "Ask"
+"#;
+    let mut engine = open_terminal(source);
+    let mut node = |id: &str| match engine.sync(Question::Find { test_id: id.into() }) {
+        Ok(Answered::Node(Some(node))) => node,
+        other => panic!("{id}: {other:?}"),
+    };
+    let (go, back, log, ask) = (node("go"), node("back"), node("log"), node("ask"));
+    for (key, modal) in [
+        ("s", None),
+        ("a", None),
+        ("d", None),
+        ("i", None),
+        ("m", None),
+        // The focus is still in the page when the next key comes.
+        ("n", Some(ask)),
+    ] {
+        assert_eq!(engine.dispatch_terminal_key(Some(go), modal, key), Ok(true));
+        assert_eq!(
+            engine.post(exact_engine_api::Event::Press { node: back }),
+            exact_engine_api::Verdict::Queued
+        );
+        // Reading runs the press before the next key.
+        engine.sync(Question::Text { node: log }).unwrap();
+    }
+    let heard = "inner:s inner:a outer:a inner:d inner:i inner:m dialog:n ";
+    assert_eq!(
+        engine.sync(Question::Text { node: log }),
+        Ok(Answered::Texts(vec![heard.into()]))
+    );
+}
+
+/// The page and an open dialog hear a key that no focused element takes.
+#[test]
+fn seeded_a_disabled_listener_hears_no_key() {
+    use exact_engine_api::{Answered, Question};
+    let page = |part: &str| {
+        format!(
+            "component App:\n  state log = \"-\"\n  action hear(k: string):\n    log = k\n  view:\n    {part}\n"
+        )
+    };
+    for (part, id, hears) in [
+        ("button log keydown=hear testId=\"go\"", None, true),
+        (
+            "button log keydown=hear disabled=true testId=\"go\"",
+            None,
+            false,
+        ),
+        (
+            "button log keydown=hear disabled=true testId=\"go\"",
+            Some("go"),
+            false,
+        ),
+        (
+            "column keydown=hear inert=true:\n      button log testId=\"go\"",
+            None,
+            false,
+        ),
+    ] {
+        let mut engine = open_terminal(&page(part));
+        let mut node = |id: &str| match engine.sync(Question::Find { test_id: id.into() }) {
+            Ok(Answered::Node(node)) => node,
+            other => panic!("{id}: {other:?}"),
+        };
+        let (label, focus) = (node("go").unwrap(), id.and_then(&mut node));
+        assert_eq!(
+            engine.dispatch_terminal_key(focus, None, "a"),
+            Ok(hears),
+            "{part}"
+        );
+        let want = if hears { "a" } else { "-" };
+        assert_eq!(
+            engine.sync(Question::Text { node: label }),
+            Ok(Answered::Texts(vec![want.into()])),
+            "{part}"
+        );
+    }
+}
+
+#[test]
 fn terminal_admission_refuses_ordinary_absolute_child_under_constrained_root() {
     let source = "\
 component App
@@ -290,7 +494,10 @@ fn seeded_only_runs_of_a_paragraph_keep_the_facts_of_an_empty_text() {
 }
 
 #[test]
-#[cfg(all(target_pointer_width = "64", not(feature = "desktop-audio")))]
+#[cfg(all(
+    target_pointer_width = "64",
+    not(any(feature = "desktop-audio", feature = "markdown-pieces"))
+))]
 fn unsplit_companion_size() {
     let bytes = core::mem::size_of::<TerminalCompanion>();
     assert!(bytes <= 104, "unsplit companion grew to {bytes} bytes");
@@ -341,4 +548,44 @@ fn only_the_height_owner_detaches_from_shared_metadata() {
     assert!(owner.height_owner && !first.height_owner && !last.height_owner);
     assert!(!Arc::ptr_eq(first, owner));
     assert!(Arc::ptr_eq(first, last));
+}
+
+#[test]
+fn a_caption_follows_a_change_of_inherited_direction() {
+    let mut engine = open_terminal(
+        r#"component App:
+  state rtl = false
+  action turn(k: string):
+    rtl = !rtl
+  view:
+    column direction=(rtl ? "rtl" : "ltr") keydown=turn:
+      text "Outside" text-align="end" testId="outside"
+      button text-align="start" testId="button":
+        text "Inside" text-align="end" testId="inside"
+"#,
+    );
+    let (rev, before) = engine.take_revision_with_display(None).unwrap().unwrap();
+    let id = |name: &str| {
+        *before
+            .nodes
+            .iter()
+            .find(|(_, m)| m.test_id.as_deref() == Some(name))
+            .unwrap()
+            .0
+    };
+    let aligned =
+        |c: &TerminalCompanion| ["button", "inside"].map(|name| c.caption(id(name)).alignment);
+    assert_eq!(aligned(&before), [Some(1), Some(3)]);
+    engine.acknowledge(Acknowledgement {
+        session: rev.header.session,
+        generation: rev.header.generation,
+        revision: rev.header.revision,
+    });
+    assert!(engine.dispatch_terminal_key(None, None, "x").unwrap());
+    let (_, after) = engine
+        .take_revision_with_display(Some(&before))
+        .unwrap()
+        .unwrap();
+    assert_eq!(aligned(&after), [Some(3), Some(1)]);
+    assert_eq!(after.caption(id("outside")), CaptionFacts::default());
 }

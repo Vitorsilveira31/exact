@@ -1,6 +1,13 @@
 use super::{advance, call, wait, Answer, Client, Op, TestClock, Until};
 use std::collections::BTreeMap;
 
+/// How often `clock settle` runs work that is due within a millisecond.
+pub(crate) const SETTLE_ROUNDS: usize = 16;
+
+pub(crate) fn unsettled() -> String {
+    format!("After {SETTLE_ROUNDS} rounds of `clock settle`, work is still due within 1 ms. Use `clock +N` to advance explicitly.")
+}
+
 pub(super) fn settle(client: &Client) -> Result<BTreeMap<String, usize>, String> {
     let mut rounds = 0;
     loop {
@@ -12,10 +19,8 @@ pub(super) fn settle(client: &Client) -> Result<BTreeMap<String, usize>, String>
         let Some(next) = schedule.next.filter(|d| d.at_ms <= d.now_ms + 1.) else {
             return Ok(schedule.held_sends);
         };
-        if rounds == 16 {
-            return Err(format!(
-                "After {rounds} rounds of `clock settle`, work is still due within 1 ms. Use `clock +N` to advance explicitly."
-            ));
+        if rounds == SETTLE_ROUNDS {
+            return Err(unsettled());
         }
         let by_ms = (next.at_ms - next.now_ms).max(0.);
         advance(client, TestClock::Advance(by_ms))?;

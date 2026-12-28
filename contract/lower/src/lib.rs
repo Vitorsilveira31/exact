@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 mod a11y_merge;
+mod access_actions;
 mod action_bodies;
 mod alert_parts;
 pub mod anatomy;
@@ -27,20 +28,27 @@ mod asserts;
 pub use asserts::{compile_assert_plan, compile_route_pages_plan, AssertItem, RoutePagesItem};
 mod atoms;
 mod attrs;
+mod bar_words;
 mod box_transform;
 mod bundled;
 mod labelled_by;
 pub use bundled::{image_svg_paths, SvgImages};
+mod button_spinner;
 mod buttons;
 mod cells;
+mod child_looks;
 mod chrome;
 mod class;
 mod collection;
 mod components;
 mod components_admit;
 mod components_census;
+pub use components_admit::preview_types;
 pub use components_census::{ComponentCensus, FramingCensus, FramingStage};
+mod components_drawings;
 mod components_frames;
+mod components_inputs;
+mod components_styles;
 mod components_svg_tint;
 pub use collection::check_collection_port;
 mod color_profile;
@@ -49,10 +57,11 @@ mod containment;
 mod control_roles;
 pub mod controls;
 pub mod cx;
-pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode};
+pub use cx::{LowerCapture, LowerOptions, LowerReads, StopMode, HOSTLESS_KEYBOARD};
 pub mod dataset;
 mod decorations;
 mod disabled_look;
+mod drawn;
 pub mod editor_grammar;
 mod edits;
 mod entry;
@@ -81,6 +90,7 @@ mod headings;
 mod icon_svg;
 pub mod icons;
 mod identity;
+mod image_fade;
 mod images;
 mod intersect;
 mod keyframes;
@@ -98,6 +108,7 @@ pub mod motion;
 mod native;
 mod native_typed;
 mod nodes;
+mod options;
 mod origin;
 mod overflow;
 mod pages;
@@ -107,11 +118,15 @@ mod popover_surface;
 mod region_nodes;
 mod resource_args;
 mod roles;
+pub use roles::applied as applied_role;
 mod root_names;
+mod route_parts;
 mod routes;
 mod row_look;
 mod scale;
 mod scroll_bounds;
+mod scroll_zoom;
+mod search;
 mod selection;
 mod shape_types;
 mod sharing;
@@ -119,6 +134,7 @@ mod shorthands;
 mod sites;
 mod sounds;
 mod spelling;
+mod state_looks;
 mod states;
 mod static_data;
 mod stmts;
@@ -135,16 +151,20 @@ mod tables;
 mod tagged_enums;
 pub mod tags;
 pub mod termination;
+mod text_children;
 mod theme;
 mod timers;
 pub use timers::timer_interval;
 mod tips;
 mod tools;
+pub use tools::SKIPPED as TOOL_SKIPS;
+mod transform_motion;
 mod type_tokens;
 mod values;
 pub mod var_tokens;
 pub mod warning_rank;
 pub use shorthands::style_values;
+mod visible_keys;
 pub mod vocab;
 mod warnings;
 pub use class::rows as style_class_rows;
@@ -159,11 +179,11 @@ pub use native::{is_module_tag, module_tags, names_tokens_outside_views};
 pub use native_typed::{DeclaredView, EVENT_MARKER};
 pub use selection::{AttributeArms, Selection};
 pub use sites::{
-    ButtonSite, CaptureSites, Declared, EventFields, Expansions, NodeSite, Origin, Presentation,
-    Sites, Written,
+    Backdrop, ButtonSite, CaptureSites, Declared, DragPath, EventFields, Expansions, NodeSite,
+    Origin, Presentation, Sites, Written,
 };
 pub use states::PRESS_OPACITY_TO;
-pub use stmts::{local_effect, merge_updates};
+pub use stmts::{local_effect, merge_updates, EFFECTS};
 pub use swipe_rows::expand_row_deletes;
 pub use theme::{lint_folding, native_palette, vocab as forma_vocab};
 
@@ -213,7 +233,8 @@ pub use theme::packages::{banded as package_band_line, unband as package_unband}
 /// What a design is checked against (LLP 1121 D2): the schema's roles.
 pub use theme::retained::DesignScan;
 pub use theme::rows;
-pub use warnings::{warnings, MAX_WARNINGS};
+pub use warnings::described::undescribed;
+pub use warnings::{visits::walks_visits, warnings, MAX_WARNINGS};
 
 use contract_syntax::{Attr, Expr, File, FnDecl, Node, Owner, Span};
 use contract_types::{Ref, Scope, Ty, Types};
@@ -224,7 +245,7 @@ use exact_plan::{
     ArmsId, BindingKind, BindingsRow, Code, EventKind, NodesId, Plan, StacksId, TypeKind, TypesId,
     Value,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// A row the compiler implies, which no author wrote (LLP 1115.000 D2): a
@@ -264,7 +285,8 @@ pub(crate) struct Lowerer<'a> {
     field_defaults: Option<&'a contract_syntax::FieldDefaults>,
     pub theme: Vec<theme::ThemeEntry>,
     inherited_dials: Vec<(String, exact_forma::Kind)>,
-    sites: Option<Sites>,
+    /// Boxed, since unoptimised code copies a lowerer on the stack.
+    sites: Option<Box<Sites>>,
     origin: Option<&'a mut origin::OriginState>,
     text_styles: Option<&'a mut warnings::TextStyles>,
     pub types: &'a Types,
@@ -272,6 +294,7 @@ pub(crate) struct Lowerer<'a> {
     pub root: &'a contract_syntax::Component,
     /// Check keyed targets before repeated views become component calls.
     reveal_view: &'a [Node],
+    pub(crate) visible_readers: Vec<visible_keys::Reader>,
     pub canvas_targets: std::collections::BTreeSet<String>,
     pub ty_ids: BTreeMap<String, TypesId>,
     pub slots: Vec<exact_plan::SlotsId>,
@@ -293,6 +316,8 @@ pub(crate) struct Lowerer<'a> {
     /// Each declared source whose request names a kept secret, with the first it names: a
     /// resource of one cannot say `keep` (LLP 1162.000 D2).
     pub(crate) source_secrets: BTreeMap<String, String>,
+    /// Each declared `POST` that says `readonly`, so a resource of it can say `keep`.
+    pub(crate) readonly_sources: BTreeSet<String>,
     pub actions: Vec<exact_plan::ActionsId>,
     /// The file's `style` declarations, by name (LLP 1017 P6).
     pub styles: BTreeMap<String, Vec<Attr>>,
@@ -306,6 +331,8 @@ pub(crate) struct Lowerer<'a> {
     pub atom_scopes: BTreeMap<u32, Vec<(String, String)>>,
     /// The `keyframes` declarations, by name, with what each animates (LLP 1055 D5).
     pub keyframes: BTreeMap<String, Vec<exact_motion::Property>>,
+    /// The `keyframes` that set `transform`, which is no [`exact_motion::Property`].
+    pub transform_motion: transform_motion::TransformMotion,
     /// The file's `fn` declarations, by name, expanded inline at each call
     /// (LLP 1017 P5), each with its body's repeated calls bound once.
     pub fns: BTreeMap<&'a str, (&'a FnDecl, &'a Expr)>,
@@ -340,7 +367,7 @@ pub(crate) struct Lowerer<'a> {
     /// decided it: `Some(None)` when no table formats otherwise than `en`
     /// (LLP 1054.000.003 D6).
     format: Option<Option<exact_plan::SlotsId>>,
-    date_fields: formats::DateFields,
+    format_fields: formats::UsedFields,
     /// Only keys read by runtime `t` calls enter the locale tables.
     texts_used: std::collections::BTreeSet<String>,
     /// The surface the plan is for: a terminal entry's block link is not tinted.
@@ -363,6 +390,10 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) svg_depth: u32,
     /// The node's parent is a `div` (`view`, `column`, `row`) in a `dl`: one of its groups.
     pub(crate) in_dl_group: bool,
+    /// A `header` encloses the node being lowered.
+    pub(crate) in_header: bool,
+    /// A row that iOS shows as its bottom toolbar does.
+    pub(crate) in_bottom_toolbar: bool,
     /// The element whose attributes are lowered has element children, which
     /// inherit its text rows (stage 6 C: no type token that varies there).
     pub(crate) element_children: bool,
@@ -370,6 +401,8 @@ pub(crate) struct Lowerer<'a> {
     /// are: 1 says it is one (LLP 1121 D8, `ElementStep::rows`).
     pub(crate) row_depth: u8,
     list_actions: list_actions::ListActions,
+    /// The state that each bound list selects into, and the slot of its range anchor.
+    list_anchors: Vec<(usize, exact_plan::SlotsId)>,
     /// Whether the enclosing element contains its exclusions (LLP 1043.000).
     parent_positioned: bool,
     /// The element whose children are being lowered, through any region arms between (an arm's root has no plan
@@ -384,12 +417,19 @@ pub(crate) struct Lowerer<'a> {
     pub(crate) button_context: Option<&'static str>,
     /// The other titles of the native button around the caption being lowered.
     pub(crate) sizing_titles: Option<(Attr, bool)>,
+    /// Whether a text that is lowered now is the label of the button around it, in an app whose
+    /// controls Exact draws.
+    pub(crate) labels: bool,
     /// Which menu container, if any, supplies the element being lowered as a row.
     pub(crate) menu_parent: Option<menu_rows::Parent>,
     /// Where the element being lowered sits relative to a navigation root.
     nav_place: routes::NavPlace,
     /// Declarative `routes` metadata for implicit navigation IR synthesis (LLP 1212 D2/D3).
     declared_routes: Option<routes::DeclaredRoutesMeta>,
+    /// The elements around this one whose states restyle a named child.
+    naming: Vec<child_looks::Naming>,
+    /// The slot contents being lowered, each with the node and the arm that its component is in.
+    fills: Vec<(ArmsId, (Option<NodesId>, Option<ArmsId>))>,
     /// Active stack loop entry variable when lowering direct children of `for e in stack(nav)`.
     route_entry_var: Option<String>,
     /// Active route arm name when lowering `if e.name == "<route>"` inside a route stack loop.
@@ -408,6 +448,7 @@ struct Inside {
     positioned: bool,
     button_context: Option<&'static str>,
     sizing_titles: Option<(Attr, bool)>,
+    labels: bool,
     menu_parent: Option<menu_rows::Parent>,
     parents: scroll_bounds::Parents,
     nav_place: routes::NavPlace,
@@ -415,6 +456,8 @@ struct Inside {
     row_depth: u8,
     site_parent: Option<u32>,
     in_dl_group: bool,
+    in_header: bool,
+    in_bottom_toolbar: bool,
     route_entry_var: Option<String>,
 }
 
@@ -432,9 +475,6 @@ struct FontUse<F = DeclaredFont> {
     /// `None` when `font-style` computes and the compiler cannot inspect it.
     italic: Option<bool>,
 }
-
-/// At most this many refusals from one lowering.
-pub const MAX_REFUSALS: usize = 20;
 
 impl From<LowerError> for Vec<LowerError> {
     fn from(e: LowerError) -> Self {
@@ -476,7 +516,7 @@ fn lower_with_sites(
                 ),
                 span,
             })
-        }).take(MAX_REFUSALS).collect());
+        }).collect());
     }
     let root = &ex.root;
     let types = selective.and_then(|p| p.types.as_ref()).unwrap_or(types);
@@ -496,13 +536,14 @@ fn lower_with_sites(
         field_defaults: file.names.vnext().map(|vn| &vn.field_defaults),
         theme: Vec::new(),
         inherited_dials: Vec::new(),
-        sites: capture.is_mapped().then(|| Sites::declared(file, ex, capture)),
+        sites: capture.is_mapped().then(|| Box::new(Sites::declared(file, ex, capture))),
         text_styles,
         origin: origin.map(|origin| &mut origin.state),
         types,
         sharing: sharing::Sharing::new(ex),
         root,
         reveal_view: &full_ex.root.view,
+        visible_readers: Vec::new(),
         canvas_targets: file
             .components
             .iter()
@@ -521,6 +562,7 @@ fn lower_with_sites(
         mutation_names: root_names::first(root.mutations.iter().map(|m| m.name.as_str())),
         source_params: BTreeMap::new(),
         source_secrets: BTreeMap::new(),
+        readonly_sources: Default::default(),
         actions: Vec::new(),
         styles: BTreeMap::new(),
         omitted_styles: BTreeMap::new(),
@@ -529,6 +571,7 @@ fn lower_with_sites(
         atoms: BTreeMap::new(),
         atom_scopes: file.atom_scopes.clone(),
         keyframes: BTreeMap::new(),
+        transform_motion: Default::default(),
         fns: file
             .fns
             .iter()
@@ -538,19 +581,25 @@ fn lower_with_sites(
         fn_budget: expr::FnBudget::new(file, root, selective, &types.shapes),
         svg_depth: 0,
         in_dl_group: false,
+        in_header: false,
+        in_bottom_toolbar: false,
         element_children: false,
         row_depth: 0,
         list_actions: Default::default(),
+        list_anchors: Vec::new(),
         parent_positioned: true,
         site_parent: None,
         site_slot_hosts: Vec::new(),
         parents: scroll_bounds::Parents::ROOT,
         parent_horizontal_flex: Some(false),
         button_context: None,
+        labels: false,
         sizing_titles: None,
         menu_parent: None,
         nav_place: Default::default(),
         declared_routes: routes::DeclaredRoutesMeta::from_file(file),
+        naming: Vec::new(),
+        fills: Vec::new(),
         route_entry_var: None,
         route_arm_name: None,
         anchors: Default::default(),
@@ -568,7 +617,7 @@ fn lower_with_sites(
         locale: None,
         sets_locale: false,
         format: None,
-        date_fields: Default::default(),
+        format_fields: Default::default(),
         texts_used: Default::default(),
         profile,
         control_parts: Vec::new(),
@@ -616,12 +665,11 @@ fn lower_with_sites(
             .into();
             l.selection_program(&plan, file)?;
             if let Some(sites) = &l.sites { sites.check_regions(plan.regions.len(), root.span)?; }
-            Ok((plan, l.sites))
+            Ok((plan, l.sites.map(|sites| *sites)))
         }
         Err(fatal) => Err(error::merge_refusals(
             std::mem::take(&mut l.errors),
             fatal,
-            MAX_REFUSALS,
         )),
     }
 }
@@ -678,12 +726,16 @@ fn lower_body<'a>(
         let ty = l.ty_id(&root_types.slots[i])?;
         let id = l.b.slot(&s.name, ty, placeholder);
         l.b.set_slot_persist(id, root.persists(&s.name));
+        if root.persist.iter().any(|p| p.restore && p.name == s.name) {
+            l.b.restore_slot(id);
+        }
         l.slots.push(id);
     }
     l.declare_routes(file);
     for (i, d) in root.derives.iter().enumerate() {
         let ty = l.ty_id(&root_types.derives[i])?;
         let id = l.b.derive(&d.name, ty, placeholder);
+        theme::dials::declare(&mut l.b, root, d, id);
         l.derives.push(id);
     }
     for (i, r) in root.resources.iter().enumerate() {
@@ -694,9 +746,20 @@ fn lower_body<'a>(
         }
         l.resources.push(id);
     }
-    let interest = menu_rows::interest(&full_ex.root.view, &mut l.hint_ids)?;
+    let interest = menu_rows::interest(
+        &full_ex.root.view,
+        &mut l.hint_ids,
+        l.cx.shortcut_platform == Some("android"),
+    )?;
+    let references = access_actions::check(&full_ex.root.view, &mut l.hint_ids)?;
     if let Some(sites) = &mut l.sites {
         sites.interest = interest;
+        sites.access_actions = references.actions;
+        sites.access_details = references.details;
+        sites.slider_marks = references.marks;
+        sites.field_suggestions = references.suggestions;
+        sites.date_suggestions = references.dates;
+        sites.picker_suggestions = references.picker;
     }
     l.declare_module_sources(file, root_types, &full_ex.root.view)?;
     // A mutation is a slot of `option<T>`, `none` at boot, plus its row.
@@ -710,10 +773,18 @@ fn lower_body<'a>(
             if let (Owner::Arm { tag, .. }, _) = ex.requests[&m.name] {
                 l.sharing.mutation_arms.insert(tag);
             }
-            let boolean = l.ty_id(&Ty::Bool)?;
+            // A keyed owner holds the keys of its outstanding sends, any other a flag.
+            let (pending, idle) = match root_types.send_keys.get(&i) {
+                Some(key) => (
+                    Ty::List(Box::new(key.clone())),
+                    Value::List(Vec::new().into()),
+                ),
+                None => (Ty::Bool, Value::Bool(false)),
+            };
+            let pending = l.ty_id(&pending)?;
             let failure = l.ty_id(&Ty::Option(Box::new(Ty::Record("Failure".into()))))?;
-            let idle = l.b.constant(&Value::Bool(false));
-            l.b.slot(&format!("@pending:{}", m.name), boolean, idle);
+            let idle = l.b.constant(&idle);
+            l.b.slot(&format!("@pending:{}", m.name), pending, idle);
             l.b.slot(&format!("@failed:{}", m.name), failure, init);
         }
         l.mutation_slots.push(slot);
@@ -749,6 +820,7 @@ fn lower_body<'a>(
             None
         };
         l.local_write(a, ex.action_instances[i], &mut writes);
+        l.pane_writes(&a.body, &mut writes)?;
         writes.sort_unstable_by_key(|slot| slot.0);
         writes.dedup();
         let id = l.b.action(&a.name, &params_ref, &writes, placeholder);
@@ -758,7 +830,10 @@ fn lower_body<'a>(
         l.actions.push(id);
     }
     // Bodies.
-    let scope = types.component_scope(root, root_types);
+    let mut scope = types.component_scope(root, root_types);
+    if let Some(routes) = &file.routes {
+        scope.push(components::router_names(&routes.slot, Ref::Slot(0), false));
+    }
     l.sharing.root_scope = scope.clone();
     for (i, s) in root.states.iter().enumerate() {
         if ex.owners[i] == Owner::Root && !(i == 0 && file.routes.is_some()) {
@@ -867,17 +942,14 @@ fn lower_body<'a>(
         if let Some(key) = root_types.send_keys.get(&i) {
             let ty = l.ty_id(key)?;
             l.b.send_key(l.mutations[i], ty);
-            if let Some(sites) = &mut l.sites {
-                sites.send_key.get_or_insert(m.span);
-            }
-        }
-        if let Some((name, _)) = &m.then {
-            let action = l.actions[l.action_names[name.as_str()]];
-            l.b.set_mutation_then(l.mutations[i], action);
         }
         if let Some((name, _)) = &m.failed {
             let action = l.actions[l.action_names[name.as_str()]];
             l.b.set_mutation_failure(l.mutations[i], action);
+        }
+        if let Some((name, _)) = &m.then {
+            let action = l.actions[l.action_names[name.as_str()]];
+            l.b.set_mutation_then(l.mutations[i], action);
         }
     }
     // Each module event the root hears, and the action it runs (LLP 1133.004 D6).
@@ -896,7 +968,7 @@ fn lower_body<'a>(
         );
     }
     l.tools(file)?;
-    l.timers(file, &scope)?;
+    l.timers(&scope)?;
     l.sequences(&root.sequences, &scope)?;
     // The view, inlined (by `expand`, above).
     let view = &root.view;
@@ -957,10 +1029,13 @@ fn lower_body<'a>(
     l.host_transforms = tags::host_transform_recipients(l, view);
     if let Some(prep) = compiled {
         let kept = l.expandable(prep, full_ex);
-        l.cx.apart = l.drawn_apart(prep, full_ex, &kept);
-        let labelled = l.labelled_apart(&kept, full_ex);
+        let (apart, in_box) = l.drawn_apart(prep, full_ex, &kept);
+        let boxed = !in_box.is_empty();
+        l.cx.apart = apart;
+        l.cx.in_box.extend(in_box);
+        let labelled = l.labelled_apart(&prep.called, &kept, full_ex);
         l.cx.apart.extend(labelled);
-        if !l.cx.apart.is_empty() {
+        if boxed || !l.cx.apart.is_empty() {
             return Err(Vec::new());
         }
         l.declare_component_defs(
@@ -968,6 +1043,7 @@ fn lower_body<'a>(
             &prep.defs,
             &prep.site_contexts,
             &ex.body_instances,
+            &ex.owners,
         )?;
     }
     let view = l.scene_view(view);
@@ -1012,6 +1088,9 @@ fn lower_body<'a>(
                 l.sharing.arm = None;
                 l.b.set_slot_init(l.slots[i], init);
                 l.b.set_slot_owner(l.slots[i], id);
+                for &(_, anchor) in l.list_anchors.iter().filter(|(state, _)| *state == i) {
+                    l.b.set_slot_owner(anchor, id);
+                }
             }
         }
     }
@@ -1046,6 +1125,7 @@ fn lower_body<'a>(
     }
     l.lower_component_bodies()?;
     l.bake_texts()?;
+    l.finish_transform_motion();
     // A refusal said after the elements' (none yet): never a plan beside it.
     if !l.errors.is_empty() {
         return Err(Vec::new());
@@ -1232,6 +1312,7 @@ impl<'a> Lowerer<'a> {
             );
         }
         self.swap_inside(&mut inside);
+        self.leave_children(step.id);
         Ok(())
     }
 
@@ -1286,6 +1367,9 @@ impl<'a> Lowerer<'a> {
             positioned: step.positioned,
             button_context: step.button_context.or(self.button_context),
             sizing_titles: std::mem::replace(&mut self.sizing_titles, sizing_titles),
+            labels: self.cx.drawn_controls
+                && step.tag == "button"
+                && headings::texts(&step.children) == 1,
             menu_parent: step.menu_parent,
             parents: step.parents,
             nav_place: std::mem::take(&mut step.nav_place),
@@ -1297,6 +1381,8 @@ impl<'a> Lowerer<'a> {
             },
             site_parent: Some(step.id.0),
             in_dl_group: parent_tag == Some("dl") && tables::is_div(step.tag),
+            in_header: self.in_header || step.tag == "header",
+            in_bottom_toolbar: self.in_bottom_toolbar || button_spinner::bottom_toolbar(n),
             route_entry_var: None,
         };
         Ok((step, inside))
@@ -1310,6 +1396,7 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.parent_positioned, &mut inside.positioned);
         swap(&mut self.button_context, &mut inside.button_context);
         swap(&mut self.sizing_titles, &mut inside.sizing_titles);
+        swap(&mut self.labels, &mut inside.labels);
         swap(&mut self.menu_parent, &mut inside.menu_parent);
         swap(&mut self.parents, &mut inside.parents);
         swap(&mut self.nav_place, &mut inside.nav_place);
@@ -1320,6 +1407,8 @@ impl<'a> Lowerer<'a> {
         swap(&mut self.row_depth, &mut inside.row_depth);
         swap(&mut self.site_parent, &mut inside.site_parent);
         swap(&mut self.in_dl_group, &mut inside.in_dl_group);
+        swap(&mut self.in_header, &mut inside.in_header);
+        swap(&mut self.in_bottom_toolbar, &mut inside.in_bottom_toolbar);
         swap(&mut self.route_entry_var, &mut inside.route_entry_var);
     }
 }

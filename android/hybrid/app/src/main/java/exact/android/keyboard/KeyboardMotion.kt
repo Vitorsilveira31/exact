@@ -5,6 +5,8 @@ import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsAnimation
 
+internal const val KEYBOARD_MOTION = true
+
 open class KeyboardOwner : KeyboardDismissalOwner() {
     internal val keyboardMotion = KeyboardMotion(this as SceneState)
 }

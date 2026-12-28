@@ -20,7 +20,7 @@ pub(super) fn setting(root: &Path, plan: &exact_plan::Plan) -> Result<Option<Set
     let setting = manifest.json.pointer("/host/linux/updates");
     if setting.is_some() && api::providers::reminders(plan) {
         return Err(
-            "To use scheduleLocal or cancelLocal on Linux, omit host.linux.updates from app.json."
+            "To use scheduleLocal, cancelLocal or setAppBadge on Linux, omit host.linux.updates from app.json."
                 .into(),
         );
     }

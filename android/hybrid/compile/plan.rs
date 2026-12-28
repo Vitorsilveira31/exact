@@ -3,15 +3,22 @@ use exact_core_plan::{
     node_bindings,
     paint::{PaintOp, PaintValue},
     presentation,
-    vocab::{PropId, StyleId},
+    vocab::{NodeType, PropId, StyleId},
     BindingKey, Declaration,
 };
-use exact_plan::Plan;
-use std::path::Path;
+use exact_plan::{BindingsId, Plan};
+use std::{collections::BTreeSet, path::Path};
 
 mod child_order;
 pub use child_order::needs_child_order;
 use child_order::possible;
+
+/// Whether one fixed text is the whole plan, so the product links the session for that alone.
+pub fn is_fixed_text(plan: &Plan) -> bool {
+    use exact_plan::input::TEXT_ROOT_TABLES;
+    exact_core_plan::plain_text_root(plan)
+        && Plan::decode_product::<TEXT_ROOT_TABLES, false>(&plan.encode()).is_ok()
+}
 
 pub fn needs_material_backdrop(plan: &Plan) -> bool {
     plan.nodes.iter().any(|node| {
@@ -39,6 +46,12 @@ pub fn needs_material_backdrop(plan: &Plan) -> bool {
 
 /// The scene supplies translation and rotation without a live controller.
 pub fn needs_gestures(plan: &Plan) -> bool {
+    // A drawing plays the transitions of its shapes.
+    let shapes = plan.nodes.iter().filter(|node| {
+        NodeType::from_wire(node.node_type)
+            .is_some_and(|ty| ty != NodeType::Svg && ty.svg_tag().is_some())
+    });
+    let drawn: BTreeSet<_> = shapes.flat_map(|node| node.bindings.iter()).collect();
     plan.nodes
         .iter()
         .any(|node| presentation::may_have_gesture(plan, &node))
@@ -46,19 +59,36 @@ pub fn needs_gestures(plan: &Plan) -> bool {
             .handlers
             .iter()
             .any(|h| h.event == exact_plan::EventKind::Reorderdrop)
-        || plan.bindings.iter().any(|b| {
+        || plan.bindings.iter().enumerate().any(|(i, b)| {
             b.is_prop(PropId::ReorderFor)
                 || b.is_prop(PropId::ReorderGroup)
                 || b.is_prop(PropId::TransformDragFor)
                 || b.is_prop(PropId::HeightDragFor)
-                || matches!(b.style_id(), Some(StyleId::Scale | StyleId::Transition))
+                || b.is_style(StyleId::Scale)
+                || b.is_style(StyleId::Transition) && !drawn.contains(&BindingsId(i as u32))
         })
+        || exact_core_link::plan_uses_entry_keyframes(plan)
 }
 
-/// Whether the app has a field that can raise the software keyboard.
+/// An app surface already takes keys on a press. It needs no page action to take text.
+pub(crate) fn surface_keyboard(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.surface.is_some()
+            && node_bindings(plan, &node).any(|b| {
+                b.is_prop(PropId::InputMode)
+                    && possible(plan, &b, |v| {
+                        v.as_str().is_some_and(|s| s.eq_ignore_ascii_case("text"))
+                    })
+            })
+    })
+}
+
+/// Fields and page key handlers can open the keyboard independently of the surface host.
 pub fn uses_ime(plan: &Plan) -> bool {
     use exact_core_plan::vocab::NodeType::TextInput;
+    use exact_plan::EventKind::{Key, Keyup};
     plan.nodes.iter().any(|n| n.node_type == TextInput as u8)
+        || exact_core_plan::canvas_keyboard(plan, &[Key, Keyup])
 }
 
 pub fn reads_viewport_scheme(plan: &Plan) -> bool {
@@ -100,6 +130,18 @@ pub(crate) fn check_scene_wire(
     {
         return Err("Android plan, library and DEX disagree on the material backdrop. Rebuild the host for this plan.".into());
     }
+    let shapes = exact_vector::lower::binds_shapes(plan);
+    if shapes != has("EXACT_BOUND_SHAPES") || shapes != dex.contains("exact.android.BoundShapes") {
+        return Err("Android plan, library and DEX disagree on bound SVG shapes. Rebuild the host for this plan.".into());
+    }
+    let dashes = exact_vector::has_live_dashes(plan, exact_vector::Catalogue::Android);
+    if dashes != has("EXACT_BOUND_DASHES") || dashes != dex.contains("exact.android.BoundDashes") {
+        return Err("Android plan, library and DEX disagree on bound SVG dashes. Rebuild the host for this plan.".into());
+    }
+    let loops = exact_vector::has_loops(plan, exact_vector::Catalogue::Android);
+    if loops != has("EXACT_VECTOR_LOOPS") || loops != dex.contains("exact.android.VectorLoops") {
+        return Err("Android plan, library and DEX disagree on loops in an SVG. Rebuild the host for this plan.".into());
+    }
     Ok(())
 }
 
@@ -117,11 +159,58 @@ mod tests {
             (r#"rotate="30deg""#, false),
             (r#"translate="0px 10px""#, false),
             (r#"transition="scale 200ms ease""#, true),
+            (r#"animation="show 200ms""#, true),
+            (r#"animation="none""#, false),
+            (r#"-exact-exit-animation="show 200ms""#, false),
         ] {
-            let src =
-                format!("component App:\n  view:\n    column {binding}:\n      text \"Row\"\n");
+            let src = format!(
+                "keyframes show:\n  from opacity=0\n  to opacity=1\ncomponent App:\n  view:\n    column {binding}:\n      text \"Row\"\n"
+            );
             let plan = contract::compile(&src).unwrap();
             assert_eq!(needs_gestures(&plan), expected, "{binding}");
+        }
+        for (root, expected) in [("", false), (" transition=\"opacity 1s\"", true)] {
+            let src = format!(
+                "component App:\n  state n = 0\n  view:\n    svg width=9 height=9 stroke=\"red\"{root}:\n      circle r=4 stroke-dasharray=9 stroke-dashoffset=n transition=\"stroke-dashoffset 1s\"\n"
+            );
+            let plan = contract::compile(&src).unwrap();
+            assert_eq!(needs_gestures(&plan), expected, "{root}");
+        }
+    }
+
+    #[test]
+    fn a_surface_can_ask_for_text_without_a_page_key_handler() {
+        for (mode, expected) in [
+            ("", false),
+            ("inputmode=\"none\"", false),
+            ("inputmode=\"text\"", true),
+            ("inputmode=(typing ? \"text\" : \"none\")", true),
+        ] {
+            let src = format!(
+                "component App:\n  state typing = false\n  view:\n    canvas surface=terminal() {mode} aria-label=\"Terminal\"\n"
+            );
+            let plan = contract::compile(&src).unwrap();
+            assert_eq!(surface_keyboard(&plan), expected, "{mode}");
+            // The same plan can name a world. Its canvas alone must not select keyboard motion.
+            assert!(!uses_ime(&plan), "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_canvas_that_hears_only_a_release_can_open_the_keyboard() {
+        for (heard, expected) in [
+            ("keydown=hear", true),
+            ("keyup=hear", true),
+            ("focus=seen", false),
+        ] {
+            let src = format!(
+                "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n  action seen:\n    last = \"\"\n  view:\n    canvas tabindex=0 inputmode=\"text\" {heard} aria-label=\"Terminal\"\n"
+            );
+            assert_eq!(
+                uses_ime(&contract::compile(&src).unwrap()),
+                expected,
+                "{heard}"
+            );
         }
     }
 
@@ -174,6 +263,9 @@ mod tests {
                 "button \"OK\" buttonStyle=\"filled\" disabled=true",
                 true,
             ),
+            ("column", "view order=(raised ? 1 : 0)", true),
+            ("column", "view order=0", false),
+            ("view", "view order=1", false),
             ("column", "view scale=1", true),
             ("column", "view rotate=\"0deg\"", true),
             ("column", "image \"symbol:star\"", true),

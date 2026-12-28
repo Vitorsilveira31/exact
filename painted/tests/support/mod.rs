@@ -60,6 +60,11 @@ pub fn source(text: &str) -> Harness {
 }
 
 pub fn start(plan: exact_plan::Plan) -> Harness {
+    start_with(plan, |_| ())
+}
+
+/// `before` sees the engine before it opens the first page.
+pub fn start_with(plan: exact_plan::Plan, before: impl FnOnce(&mut CoreEngine)) -> Harness {
     let host = HostInputs {
         viewport: Viewport {
             width: 390.,
@@ -70,6 +75,7 @@ pub fn start(plan: exact_plan::Plan) -> Harness {
         column: exact_core_plan::StyleColumn::Web,
     };
     let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    before(&mut engine);
     engine.open("/").unwrap();
     let mut h = Harness {
         engine,

@@ -12,25 +12,27 @@ fn versions(dir: PathBuf, prefix: &'static str) -> impl Iterator<Item = (Vec<u32
         .flatten()
         .filter_map(move |entry| {
             let entry = entry.ok()?;
-            let version = entry
-                .file_name()
-                .to_str()?
-                .strip_prefix(prefix)?
-                .split('.')
-                .map(str::parse)
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
-            Some((version, entry.path()))
+            let name = entry.file_name();
+            Some((version(name.to_str()?.strip_prefix(prefix)?)?, entry.path()))
         })
 }
 
-/// Windows uses the pinned NDK. The hybrid shell builder selects the newest version.
-pub fn hybrid_ndk() -> Option<PathBuf> {
-    let dir = root()?.join("ndk");
+fn version(name: &str) -> Option<Vec<u32>> {
+    name.split('.').map(|part| part.parse().ok()).collect()
+}
+
+/// Windows uses the pinned NDK. The hybrid shell builder selects the newest version, which must not
+/// be older than the pinned one.
+pub fn hybrid_ndk(sdk: &Path) -> PathBuf {
+    let dir = sdk.join("ndk");
+    let pinned = dir.join(NDK);
     if cfg!(windows) {
-        return Some(dir.join(NDK));
+        return pinned;
     }
-    versions(dir, "").max().map(|(_, path)| path)
+    versions(dir, "")
+        .filter(|(found, _)| version(NDK).is_some_and(|least| *found >= least))
+        .max()
+        .map_or(pinned, |(_, path)| path)
 }
 
 /// An explicit SDK location takes precedence over the platform installation directory.

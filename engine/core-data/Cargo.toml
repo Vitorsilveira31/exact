@@ -6,10 +6,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
+spin = { version = "0.9", default-features = false, features = ["once"] }
 exact-num = { path = "../../num" }
 exact-core = { path = "../core" }
 exact-core-eval = { path = "../core-eval" }
 exact-plan = { path = "../../plan" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_android_share)', 'cfg(exact_localized)', 'cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_delivery_check)', 'cfg(exact_host_appkit)', 'cfg(exact_ios_development)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_android_share)', 'cfg(exact_android_share_pictures)', 'cfg(exact_frame_counts)', 'cfg(exact_video_picture)', 'cfg(exact_localized)', 'cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_event_streams)', 'cfg(exact_socket_streams)', 'cfg(exact_delivery_check)', 'cfg(exact_update_refusals)', 'cfg(exact_android_delivery)', 'cfg(exact_host_appkit)', 'cfg(exact_ios_development)', 'cfg(exact_screen_turn)'] }

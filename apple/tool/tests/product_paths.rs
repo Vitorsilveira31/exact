@@ -118,10 +118,13 @@ if [ -f "$4/StandaloneIcon.png" ]; then
 fi
 "#,
     );
+    tool("xcodebuild", "echo 'Build version 1'");
     tool(
         "xcrun",
         r#"
 case "$1" in
+  --find) echo "$EXACT_APPLE_TOOLS/usr/bin/swiftc" ;;
+  appintentsmetadataprocessor) ;;
   actool)
     while [ "$#" -gt 0 ]; do
       case "$1" in
@@ -146,10 +149,17 @@ case "$1" in
     if [ "$3" = --show-sdk-path ]; then echo "$EXACT_APPLE_TOOLS"; exit 0; fi
     sdk=$2
     compiler=$3
+    flags=" $* "
     while [ "$1" != -o ]; do shift; done
     if [ "$sdk" = iphonesimulator ]; then echo org.exact.skeleton > "$2"; else touch "$2"; fi
+    case "$flags" in
+      *" -gline-tables-only "*)
+        mkdir -p "$2.dSYM/Contents/Resources/DWARF"
+        touch "$2.dSYM/Contents/Resources/DWARF/$(basename "$2")" ;;
+    esac
     if [ "$compiler" = swiftc ]; then touch "$(dirname "$2")/../link.map"; fi ;;
-  nm|strip|swiftc) ;;
+  strip) test ! -d "$2.dSYM" ;;
+  nm|swiftc|swift-stdlib-tool) ;;
   *) exit 1 ;;
 esac
 "#,
@@ -171,6 +181,39 @@ fn link_command(tools: &Path, app: &Path, owner: &str) -> Command {
         .env_remove("EXACT_DEVICE_DSYM")
         .env_remove("EXACT_HOURLY_SHARED_PRODUCTS");
     command
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn device_link_saves_app_and_widget_line_tables_before_stripping() {
+    let temp = tempfile::tempdir().unwrap();
+    let tools = temp.path();
+    install_link_tools(tools);
+    let app = tools.join("app");
+    fs::create_dir_all(app.join("Widgets")).unwrap();
+    fs::write(app.join("Widgets/Train.swift"), "").unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Train\"\n",
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app": {"id": "org.example.train", "name": "Train"},
+        "host": {"ios": {"widgetBundle": "Widgets"}}
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let output = link_command(tools, &app, "xcode")
+        .env("EXACT_DEVICE_DSYM", tools.join("App.app.dSYM"))
+        .args(["build", "device", "core", "--app", "app.contract"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    for (bundle, executable) in [("App.app", "Train"), ("ExactWidgets.appex", "ExactWidgets")] {
+        let dwarf = tools.join(format!(
+            "{bundle}.dSYM/Contents/Resources/DWARF/{executable}"
+        ));
+        assert!(dwarf.is_file(), "missing {}", dwarf.display());
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -768,7 +811,11 @@ impl Checkout {
 
     fn command(&self, program: &str) -> Command {
         let mut command = Command::new(program);
-        command.current_dir(&self.path);
+        // Cargo adds this test binary's build directories to the loader path.
+        // The second checkout must resolve libraries from its own build.
+        command
+            .current_dir(&self.path)
+            .env_remove("DYLD_FALLBACK_LIBRARY_PATH");
         // A surviving build child holds the lease if its test process is interrupted.
         let fd = self.lock.as_raw_fd();
         unsafe {

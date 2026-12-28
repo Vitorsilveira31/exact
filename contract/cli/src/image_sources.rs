@@ -1,4 +1,4 @@
-//! Which plans can show a raster data URL, whose reader a release links only then (LLP 1240.003).
+//! Image sources for decoder selection and offline builds (LLP 1240.003, LLP 1224.000).
 
 use contract_types::url::RASTER_DATA_IMAGE_PREFIXES;
 use exact_core_link::loaded_input;
@@ -9,16 +9,47 @@ use exact_plan::{ArmsId, Code, Opcode, Plan, Stdlib, TypeKind, TypesId};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Whether the source of an image, or the icon of an inline atom, can be a raster data URL.
+/// Whether the source of an image, the poster of a video, or the icon of an inline atom can be a
+/// raster data URL.
 /// A field, a list row or a reply can supply the whole URL.
 pub fn uses_image_data(plan: &Plan) -> bool {
+    uses_source(plan, false, starts_as_header)
+}
+
+/// Whether an image, inline icon, media item or frame could need network access.
+pub fn needs_network_source(plan: &Plan) -> bool {
+    uses_source(plan, true, |text, part| {
+        let source = text.trim();
+        if ["symbol:", "app:/", "data:", "file:", "content:"]
+            .iter()
+            .any(|prefix| {
+                source
+                    .get(..prefix.len())
+                    .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+            })
+        {
+            return false;
+        }
+        part == Part::Start || source.starts_with("//") || source.contains(':')
+    })
+}
+
+fn uses_source(plan: &Plan, include_media: bool, matches: fn(&str, Part) -> bool) -> bool {
     plan.bindings.iter().enumerate().any(|(index, b)| {
         let faces = b.is_prop(PropId::AtomFaces);
-        if !faces && !b.is_prop(PropId::ImageSource) {
+        let image = [
+            PropId::ImageSource,
+            PropId::Poster,
+            PropId::ImagePlaceholder,
+        ]
+        .iter()
+        .any(|&prop| b.is_prop(prop));
+        let media = include_media && (b.is_prop(PropId::Src) || b.is_prop(PropId::MediaArtwork));
+        if !(faces || image || media) {
             return false;
         }
         let mut found = false;
-        if !faces && closed_string_words(plan, &b, |s| found |= starts_as_header(s, Part::Source)) {
+        if !faces && closed_string_words(plan, &b, |s| found |= matches(s, Part::Source)) {
             return found;
         }
         let holds = |n: &exact_plan::NodesRow| n.bindings.iter().any(|b| b.0 as usize == index);
@@ -26,9 +57,10 @@ pub fn uses_image_data(plan: &Plan) -> bool {
         let part = if faces { Part::Faces } else { Part::Source };
         let mut sources = Sources {
             plan,
+            matches,
             seen: BTreeSet::new(),
         };
-        sources.can_be_data(b.expr, arm, part)
+        sources.can_match(b.expr, arm, part)
     })
 }
 
@@ -81,11 +113,12 @@ enum Start {
 /// URL: `assets/${id}.png` never is one, and `${folder}/a.png` can be.
 struct Sources<'a> {
     plan: &'a Plan,
+    matches: fn(&str, Part) -> bool,
     seen: BTreeSet<(u32, u32, Option<ArmsId>, Part)>,
 }
 
 impl Sources<'_> {
-    fn can_be_data(&mut self, code: Code, arm: Option<ArmsId>, part: Part) -> bool {
+    fn can_match(&mut self, code: Code, arm: Option<ArmsId>, part: Part) -> bool {
         if !self.seen.insert((code.offset, code.len, arm, part)) {
             return false;
         }
@@ -141,7 +174,7 @@ impl Sources<'_> {
         if !faces {
             texts.push((value, part));
         }
-        if (lists.into_iter()).any(|id| self.derive_can_be_data(id, Part::Faces)) {
+        if (lists.into_iter()).any(|id| self.derive_can_match(id, Part::Faces)) {
             return true;
         }
         while let Some((text, part)) = texts.pop() {
@@ -151,7 +184,7 @@ impl Sources<'_> {
                     texts.extend([(a, part), (b, part)]);
                     continue;
                 }
-                Detail::Literal(id) if starts_as_header(plan.str(id), part) => return true,
+                Detail::Literal(id) if (self.matches)(plan.str(id), part) => return true,
                 Detail::Literal(_) => continue,
                 Detail::Source(pc) => starts.get(&pc),
                 _ => None,
@@ -159,24 +192,24 @@ impl Sources<'_> {
             match start {
                 Some(Start::With(left)) => texts.push((*left, Part::Start)),
                 Some(Start::Never) => {}
-                Some(Start::Derive(id)) if !self.derive_can_be_data(*id, part) => {}
+                Some(Start::Derive(id)) if !self.derive_can_match(*id, part) => {}
                 _ => return true,
             }
         }
         false
     }
 
-    fn derive_can_be_data(&mut self, id: u32, part: Part) -> bool {
+    fn derive_can_match(&mut self, id: u32, part: Part) -> bool {
         let plan = self.plan;
         let Some((def, prop)) = plan.component_prop(id) else {
             let row = plan.derives.get(id as usize);
-            return row.is_none_or(|row| self.can_be_data(row.body, row.owner, part));
+            return row.is_none_or(|row| self.can_match(row.body, row.owner, part));
         };
         // A component's prop takes its value from each use of the component.
         let mut uses = plan.component_uses.iter().filter(|u| u.def == def);
         uses.any(|u| {
             let arg = u.args.iter().nth(prop as usize);
-            arg.is_none_or(|arg| self.can_be_data(plan.arg(arg).expr, u.arm, part))
+            arg.is_none_or(|arg| self.can_match(plan.arg(arg).expr, u.arm, part))
         })
     }
 }

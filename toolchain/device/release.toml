@@ -4,7 +4,13 @@ rustc-wrapper = "device/remap-rustc"
 # Cargo's fingerprint does not see the wrapper's arguments. The second entry is inert (the
 # wrapper's later mappings win) and names the standard library's virtual path, so a catalogue
 # built before the wrapper mapped rust-src there is rebuilt.
-rustflags = ["--remap-path-prefix=.=exact3", "--remap-path-prefix=/rustc/=/rustc/"]
+# LLVM copies a function marked `#[inline]` into its caller up to a cost of 325 by default. At 100
+# the shipped code is smaller, and the engine retires no more instructions (LLP 1277 D6).
+rustflags = [
+    "--remap-path-prefix=.=exact3",
+    "--remap-path-prefix=/rustc/=/rustc/",
+    "-Cllvm-args=-inlinehint-threshold=100",
+]
 
 # The catalogue and host link proxy use the device's size profile.
 [profile.release]
@@ -21,6 +27,8 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.exact-core-eval]
 opt-level = 3
+[profile.release.package.exact-core-fetch]
+opt-level = 3
 [profile.release.package.exact-core-regions]
 opt-level = 3
 [profile.release.package.exact-core-engine]
@@ -29,8 +37,9 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.exact-layout]
 opt-level = 3
+# Level 3 made it larger for no measured gain (LLP 1277 D6).
 [profile.release.package.exact-layout-flex]
-opt-level = 3
+opt-level = "s"
 [profile.release.package.exact-layout-block]
 opt-level = 3
 [profile.release.package.simdutf8]

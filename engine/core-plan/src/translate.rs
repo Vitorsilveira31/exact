@@ -2,7 +2,6 @@ use crate::{
     binding_name, catalog,
     code::{self, Value},
     node_bindings,
-    paint::{PaintField, PaintValue},
     support::{Field, Lower},
     vocab::PropId,
     AdmissionHost, BindingKey, Declaration, Links, RegionLinks, StyleColumn, STYLE_MASK,
@@ -24,7 +23,7 @@ pub const UIKIT_GROUPED_ROW_INSET: i32 = 20;
 pub(super) enum Binding {
     Text(StrId),
     NoLayout,
-    Paint(PaintField, bool),
+    Paint,
     Style(StylePropId, StyleValue),
     Linked(StylePropId, StyleValue),
     Clear(StylePropId),
@@ -73,12 +72,9 @@ pub fn fixed_position(p: &Plan, b: &BindingsRow) -> bool {
         && fixed
 }
 
-#[cfg(not(exact_core_no_std))]
-impl Links {
-    pub(super) fn measures_fixed(&self, p: &Plan) -> bool {
-        self.native.is_some_and(|t| t.style_snapshot)
-            && p.bindings.iter().any(|b| fixed_position(p, &b))
-    }
+/// The registry writer inspects plans even when its own host cannot draw fixed boxes.
+pub fn uses_fixed(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| fixed_position(p, &b))
 }
 
 /// Only external destinations need the URL launcher.
@@ -175,7 +171,11 @@ fn binding_in<const SELECT: u32>(
         (Lower::Metadata, _) if SELECT & crate::LISTS != 0 => Some(Binding::NoLayout),
         // A style row another host honours: its literal is held by the plan and read by
         // nothing here.
-        (Lower::Metadata, _) if binding.kind == BindingKind::Style => Some(Binding::NoLayout),
+        (Lower::Metadata, _)
+            if binding.kind == BindingKind::Style || crate::support::noted(binding) =>
+        {
+            Some(Binding::NoLayout)
+        }
         (Lower::Property(Field::Text), Value::Str(s)) => Some(Binding::Text(s)),
         // A literal of the column's kind, as the current engine's rule for a property
         // value takes it: a number is also a string, and an integer has no fraction.
@@ -197,38 +197,36 @@ fn binding_in<const SELECT: u32>(
         }
         (Lower::PlaceholderColour, Value::Str(s)) if SELECT & STYLE_MASK != 0 => {
             let raw = exact_plan::Value::str(plan.str(s));
-            let value = resolve_theme_literal(plan, binding, links.theme, raw);
+            let value = resolve_theme_literal(plan, binding, &links, raw);
             let decl = styles?(plan, binding, &value)?;
-            matches!(decl, Declaration::PlaceholderColour(_)).then_some(Binding::NoLayout)
+            matches!(decl.in_modes()[0], Declaration::PlaceholderColour(_))
+                .then_some(Binding::NoLayout)
         }
         (Lower::Paint(_), _) if SELECT & STYLE_MASK != 0 => {
             let value = crate::literal_value(plan, binding)?;
-            let value = resolve_theme_literal(plan, binding, links.theme, value);
+            let value = resolve_theme_literal(plan, binding, &links, value);
             let decl = links
                 .styles
                 .and_then(|s| s.metric?(plan, binding, &value, links.style_column?))
                 .or_else(|| styles?(plan, binding, &value))?;
-            let field = match decl {
-                Declaration::Palette(_) => PaintField::SymbolPalette,
-                Declaration::Gradient(_) => PaintField::Gradient,
-                Declaration::Shadows(_) => PaintField::Shadows,
-                Declaration::Timeline(t) => t.field(),
-                Declaration::KeyframeAnims(list) if list.is_exit() => PaintField::ExitAnimation,
-                Declaration::KeyframeAnims(_) => PaintField::Animation,
+            Some(match &decl.in_modes()[0] {
+                Declaration::Palette(_)
+                | Declaration::Gradient(_)
+                | Declaration::Shadows(_)
+                | Declaration::Timeline(_)
+                | Declaration::KeyframeAnims(_)
+                | Declaration::Paint(_) => Binding::Paint,
+                #[cfg(any(not(exact_core_product), exact_vectors))]
+                Declaration::Dashes(_) => Binding::Paint,
+                #[cfg(not(exact_core_product))]
+                Declaration::TransformList(_) => Binding::Paint,
                 #[cfg(not(exact_core_no_std))]
-                Declaration::Transition(_) => return Some(Binding::NoLayout),
+                Declaration::Transition(_) => Binding::NoLayout,
                 Declaration::EmptyShadow | Declaration::EmptyAnim(_) | Declaration::Clear => {
-                    return Some(Binding::NoLayout)
-                }
-                Declaration::Paint(op) => {
-                    return Some(Binding::Paint(
-                        op.field,
-                        matches!(op.value, PaintValue::Current),
-                    ))
+                    Binding::NoLayout
                 }
                 _ => return None,
-            };
-            Some(Binding::Paint(field, false))
+            })
         }
         (Lower::Style(id), _) if id.grid_template() && links.styles?.grid.is_none() => None,
         (Lower::Style(id), v) if SELECT & STYLE_MASK != 0 => {
@@ -240,7 +238,9 @@ fn binding_in<const SELECT: u32>(
                 Value::Str(s) => {
                     let raw = plan.str(s);
                     let named = theme.and_then(|t| {
-                        if id == StylePropId::FIELD_SIZING {
+                        if id == StylePropId::FIELD_SIZING
+                            || crate::theme::follows_accent(&links, plan, raw)
+                        {
                             None
                         } else if t.contextual {
                             crate::theme::token(plan, raw, true)
@@ -283,8 +283,10 @@ fn binding_in<const SELECT: u32>(
                     _ => {}
                 }
             }
-            let original =
-                resolve_theme_literal(plan, binding, theme, crate::literal_value(plan, binding)?);
+            let mut original = crate::literal_value(plan, binding)?;
+            if theme.is_some() {
+                original = resolve_theme_literal(plan, binding, &links, original);
+            }
             // The controller supplies outer margins separately. Inside a card
             // the cell and its separator share the platform's text inset.
             let grouped = !binding.written
@@ -329,6 +331,7 @@ fn binding_in<const SELECT: u32>(
                         StyleValue::ControllerPadding(outer, _) => {
                             StyleValue::ControllerPadding(outer, inner)
                         }
+                        StyleValue::ReadableInset(_) => StyleValue::ReadableInset(inner),
                         _ => {
                             let fixed = value.length(0).ok()?? - UIKIT_GROUPED_ROW_INSET * 64;
                             StyleValue::Length(fixed.checked_add(inner)?)
@@ -406,14 +409,21 @@ pub(super) fn scene<'a, const SELECT: u32>(
 ) -> Result<LaunchScene<'a>, String> {
     let mut indices = vec![0; p.nodes.len()];
     let mut launch = LaunchScene::new(space);
-    #[cfg(not(exact_core_no_std))]
-    let fixed = links.measures_fixed(p);
+    #[cfg(exact_fixed_boxes)]
+    let fixed = SELECT & STYLE_MASK != 0 && links.measures_fixed(p);
     for (index, &id) in nodes.iter().enumerate() {
         let n = p.node(id);
         let key = super::ordinal("node", catalog::NODES, n.node_type.into());
         let kind = match lookup(&key) {
             Some(Lower::Node(kind)) => kind,
             _ if links.property_mask & crate::CONTROLS != 0 => LayoutKind::Container,
+            // The row another host has, so that definitions take no room in an authored test.
+            _ if links.columns.is_some_and(crate::ColumnLink::authored) => {
+                match crate::support::node(n.node_type) {
+                    Some(Lower::Node(kind)) => kind,
+                    _ => LayoutKind::Container,
+                }
+            }
             _ => return Err(key),
         };
         indices[id.0 as usize] = index as u32;
@@ -423,7 +433,7 @@ pub(super) fn scene<'a, const SELECT: u32>(
         if SELECT & crate::PROPERTY_WORDS != 0 {
             crate::tags::defaults::<false>(p, &n, &mut rules);
         }
-        #[cfg(not(exact_core_no_std))]
+        #[cfg(exact_fixed_boxes)]
         if fixed && crate::tags::contains_fixed(p, &n) {
             crate::tags::implied(
                 &mut rules,
@@ -446,11 +456,14 @@ pub(super) fn scene<'a, const SELECT: u32>(
             match lookup(&key)
                 .and_then(|rule| binding::<SELECT>(p, &b, rule, v, links))
                 .or_else(|| {
-                    (links.property_mask & crate::CONTROLS != 0).then_some(Binding::NoLayout)
+                    // An authored test leaves a style that it cannot read at its initial value.
+                    (links.property_mask & crate::CONTROLS != 0
+                        || links.columns.is_some_and(crate::ColumnLink::authored))
+                    .then_some(Binding::NoLayout)
                 })
                 .ok_or(key)?
             {
-                Binding::NoLayout | Binding::Paint(..) => {}
+                Binding::NoLayout | Binding::Paint => {}
                 Binding::Clear(property) => rules.retain(|r| r.property != property),
                 Binding::Text(s) => text = Some(s),
                 Binding::Style(property, value) | Binding::Linked(property, value) => {
@@ -505,12 +518,15 @@ pub(super) fn scene<'a, const SELECT: u32>(
 fn resolve_theme_literal(
     plan: &Plan,
     binding: &BindingsRow,
-    theme: Option<crate::ThemeLink>,
+    links: &Links,
     value: exact_plan::Value,
 ) -> exact_plan::Value {
-    match theme {
-        Some(t) => (t.themed)(plan, &[], Field::HostStyle(binding.id), value),
-        None => value,
+    let kept = |name| crate::theme::follows_accent(links, plan, name);
+    match links.theme {
+        Some(t) if !value.as_str().is_some_and(kept) => {
+            (t.themed)(plan, &[], Field::HostStyle(binding.id), value)
+        }
+        _ => value,
     }
 }
 

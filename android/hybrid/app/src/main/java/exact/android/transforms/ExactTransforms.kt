@@ -139,6 +139,10 @@ internal class ExactTransforms {
         return if (v.isFinite()) v else 0f
     }
 
+    fun txPct(id: Int): Float = entryOf(id)?.txPct ?: 0f
+
+    fun tyPct(id: Int): Float = entryOf(id)?.tyPct ?: 0f
+
     fun angle(id: Int): Float = entryOf(id)?.angle ?: 0f
 
     fun visual(id: Int, base: GestureController.TransformState?): GestureController.TransformState? {
@@ -147,6 +151,7 @@ internal class ExactTransforms {
         out.tx = base?.tx ?: 0f
         out.ty = base?.ty ?: 0f
         out.scale = base?.scale ?: 1f
+        out.scaleY = base?.scaleY ?: 1f
         out.rotateDeg = entry.angle + (base?.rotateDeg ?: 0f)
         out.opacity = base?.opacity ?: 1f
         out.heightOverride = base?.heightOverride ?: Float.NaN

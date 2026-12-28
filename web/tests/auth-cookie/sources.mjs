@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {clipboardPackage} from './fixtures.mjs';
 import {policyOf} from '../route-loading/publication-host.mjs';
 
 const source = `type Account = { state: string, subject: string, error: string }
@@ -110,6 +111,34 @@ component App:
       button "Sign out" press=leave testId="sign-out"
       button "Sign in" press=enter testId="sign-in"
 `;
+const picker = `type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+component App:
+  resource account = exactAccount() as shape Account
+  state log = "none"
+  mutation change as shape Outcome
+  action enter:
+    send change = exactSignIn()
+  action picked(files: Picked[]):
+    log = "picked " + files.map(f => f.name).join(",")
+  action pasted(e: ClipboardEvent):
+    log = "pasted " + e.files.map(f => f.path).join(",")
+  action dropped(e: DragEvent):
+    log = "dropped " + e.files.map(f => f.name).join(",")
+  view:
+    column drop=dropped testId="zone":
+      text account.subject testId="subject"
+      text log testId="log"
+      input type="file" multiple=true change=picked aria-label="Files" testId="files"
+      textarea paste=pasted aria-label="Note" testId="note"
+      button "Sign in" press=enter testId="sign-in"
+`;
+const pickerApp = `export function pickFiles(files: File[]) {
+  const picked = files.map(f => ({path: f.name, name: f.name, type: f.type, size: f.size}))
+  return new Promise<typeof picked>(resolve => {
+    Object.assign(window, {answer: () => resolve(picked)})
+  })
+}`;
 const graphs = {
   pure: {
     'app.ts': `import { add } from './names'
@@ -138,6 +167,21 @@ export function add(subject) { return seen += subject }`,
 
 export function sourceCases({site, channel, backend, install, openTab, pressed, text, until, held}) {
   const cases = {};
+  const signOut = async (tab, button) => {
+    // The fence also paints signed-out. Wait for the committed session notice.
+    await tab.evaluate(name => {
+      const peer = new BroadcastChannel(name);
+      peer.onmessage = ({data}) => {
+        if (data.sure && data.subject === '') {
+          window.visitor = true;
+          peer.close();
+        }
+      };
+    }, channel);
+    await pressed(tab, button);
+    await tab.waitForFunction(() => window.visitor);
+    await until(tab, 'signed-out');
+  };
   for (const mode of ['release', 'development']) {
     const sites = new Map();
     const open = async (context, violations, before = () => {}, name = 'trusted', contract = source, files = app) => {
@@ -158,6 +202,137 @@ export function sourceCases({site, channel, backend, install, openTab, pressed, 
       });
     };
 
+    cases[`${mode} fences clipboard writes and their answers at sign-out`] = async (context, violations) => {
+      const contract = `use writeText, writeHtml from "${clipboardPackage}"
+app Reader uses [clipboard, writeText, writeHtml]
+type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+component Reader:
+  resource account = exactAccount() as shape Account
+  mutation copied as shape string
+  mutation change as shape Outcome
+  action plain:
+    copyText(account.subject)
+  action queued:
+    writeText(text=account.subject)
+  action rich:
+    send copied = writeHtml(html="<b>Setup</b>", text=account.subject)
+  action leave:
+    copyText("stale")
+    send change = exactSignOut()
+  action enter:
+    send change = exactSignIn()
+  view:
+    column:
+      text account.state testId="state"
+      text account.subject testId="subject"
+      text (match copied { case some(html) => html, case none => "" }) testId="result"
+      text (failure(copied)?.code ?? "") testId="error"
+      button "Plain" press=plain testId="plain"
+      button "Queued" press=queued testId="queued"
+      button "Rich" press=rich testId="rich"
+      button "Leave" press=leave testId="leave"
+      button "Enter" press=enter testId="enter"
+`;
+      const hold = held(), started = held();
+      const tab = await open(context, violations, async page => {
+        await page.route('**/auth/session', async route => {
+          started.release();
+          await hold.promise;
+          await route.continue();
+        }, {times: 1});
+        await page.addInitScript(() => {
+          window.writes = [];
+          Object.defineProperty(navigator, 'clipboard', {value: {
+            async writeText(text) {
+              writes.push(text);
+              if (!text) await new Promise(resolve => { window.resume = resolve; });
+            },
+            async write([item]) {
+              writes.push(await (await item.getType('text/plain')).text());
+              if (writes.length === 2) throw new DOMException('Blocked', 'NotAllowedError');
+              if (writes.length === 4) await new Promise(resolve => { window.finish = resolve; });
+            },
+          }});
+        });
+      }, 'clipboard', contract, {});
+      await started.promise;
+      await pressed(tab, 'plain');
+      assert.deepEqual(await tab.evaluate(() => writes), []);
+      hold.release();
+      await until(tab, 'A', 'subject');
+      await pressed(tab, 'plain');
+      await pressed(tab, 'rich');
+      await until(tab, 'PERMISSION_DENIED', 'error');
+      await pressed(tab, 'rich');
+      await until(tab, '<b>Setup</b>', 'result');
+      await pressed(tab, 'rich');
+      await tab.waitForFunction(() => window.finish !== undefined);
+      await pressed(tab, 'queued');
+      await signOut(tab, 'leave');
+      await tab.evaluate(() => finish());
+      await pressed(tab, 'queued');
+      await tab.waitForFunction(() => writes.includes(''));
+      assert.deepEqual(await tab.evaluate(() => writes), ['A', 'A', 'A', 'A', '']);
+      assert.equal(await text(tab, 'result'), '');
+      assert.equal(await text(tab, 'error'), 'login-changed');
+
+      // The signed-out write is still waiting for the browser.
+      await pressed(tab, 'enter');
+      await until(tab, 'B', 'subject');
+      await pressed(tab, 'queued');
+      await tab.waitForFunction(() => writes.includes('B'));
+      await tab.evaluate(() => resume());
+    };
+
+    cases[`${mode} binds clipboard imports in app.ts to the confirmed login`] = async (context, violations) => {
+      const contract = `type Account = { state: string, subject: string, error: string }
+type Outcome = { ok: bool, code: string, message: string, retryable: bool }
+component Reader:
+  resource account = exactAccount() as shape Account
+  mutation copied as shape string
+  mutation change as shape Outcome
+  action copy:
+    send copied = save(account.subject)
+  action enter:
+    send change = exactSignIn()
+  view:
+    column:
+      text account.subject testId="subject"
+      text (copied ?? "") testId="result"
+      text (failure(copied)?.message ?? "") testId="error"
+      button "Copy" press=copy testId="copy"
+      button "Enter" press=enter testId="enter"
+`;
+      const entry = `import {writeText, writeHtml} from "${clipboardPackage}"
+export async function save(label: string) {
+  await writeText({text: label})
+  return await writeHtml({html: label, text: label})
+}`;
+      const tab = await open(context, violations, page => page.addInitScript(() => {
+        window.writes = [];
+        Object.defineProperty(navigator, 'clipboard', {value: {
+          async writeText(text) {
+            writes.push(text);
+            if (text === 'A') await new Promise(resolve => { window.resume = resolve; });
+          },
+          async write([item]) {
+            writes.push(await (await item.getType('text/plain')).text());
+          },
+        }});
+      }), 'clipboard-ts', contract, entry);
+      await until(tab, 'A', 'subject');
+      await pressed(tab, 'copy');
+      await tab.waitForFunction(() => window.resume || document.querySelector('[data-testid=error]').textContent);
+      assert.equal(await text(tab, 'error'), '');
+      await pressed(tab, 'enter');
+      await until(tab, 'B', 'subject');
+      await tab.evaluate(() => resume());
+      await pressed(tab, 'copy');
+      await until(tab, 'B', 'result');
+      assert.deepEqual(await tab.evaluate(() => writes), ['A', 'B', 'B']);
+    };
+
     cases[`${mode} partitions drafts without TypeScript and closes storage at sign-out`] = async (context, violations) => {
       const tab = await open(context, violations, page => page.addInitScript(() => {
         sessionStorage.setItem('old-draft', JSON.stringify('unowned'));
@@ -173,19 +348,7 @@ export function sourceCases({site, channel, backend, install, openTab, pressed, 
       assert.equal(await text(tab, 'other'), 'initial');
       await pressed(tab, 'save');
       await until(tab, 'note of B', 'draft');
-      // The fence also paints signed-out. Wait for the committed session notice.
-      await tab.evaluate(name => {
-        const peer = new BroadcastChannel(name);
-        peer.onmessage = ({data}) => {
-          if (data.sure && data.subject === '') {
-            window.visitor = true;
-            peer.close();
-          }
-        };
-      }, channel);
-      await pressed(tab, 'sign-out');
-      await tab.waitForFunction(() => window.visitor);
-      await until(tab, 'signed-out');
+      await signOut(tab, 'sign-out');
       await pressed(tab, 'save');
       await until(tab, 'note of ', 'draft');
       await pressed(tab, 'sign-in');
@@ -223,6 +386,54 @@ export function sourceCases({site, channel, backend, install, openTab, pressed, 
       await install(context, 'A');
       await tab.reload();
       await until(tab, 'draft: A', 'draft');
+    };
+
+    cases[`${mode} gives chosen files to the login that chose them`] = async (context, violations) => {
+      const tab = await open(context, violations, undefined, 'picker', picker, pickerApp);
+      await until(tab, 'A', 'subject');
+      const chosen = ['b.txt', 'a.txt'].map(name => ({name, mimeType: 'text/plain', buffer: Buffer.from('x')}));
+      const files = tab.getByTestId('files');
+      const waiting = () => tab.waitForFunction(() => window.answer);
+      const answer = () => tab.evaluate(async () => {
+        window.answer();
+        window.answer = null;
+        await new Promise(resolve => setTimeout(resolve));
+      });
+      await files.setInputFiles(chosen);
+      await waiting();
+      await answer();
+      assert.equal(await text(tab, 'log'), 'picked b.txt,a.txt');
+      for (const [id, type, log] of [['note', 'paste', 'pasted'], ['zone', 'drop', 'dropped']]) {
+        await tab.getByTestId(id).evaluate((node, type) => {
+          const data = new DataTransfer();
+          for (const name of ['b.txt', 'a.txt']) data.items.add(new File(['x'], name));
+          const event = type === 'paste'
+            ? new ClipboardEvent(type, {bubbles: true, cancelable: true})
+            : new DragEvent(type, {bubbles: true, cancelable: true, dataTransfer: data});
+          // Firefox ignores clipboardData in the constructor.
+          if (type === 'paste') Object.defineProperty(event, 'clipboardData', {value: data});
+          node.dispatchEvent(event);
+        }, type);
+        await waiting();
+        await answer();
+        assert.equal(await text(tab, 'log'), log + ' b.txt,a.txt');
+      }
+      // Only Chromium's driver can cancel the browser's own chooser.
+      if (context.browser()?.browserType().name() === 'chromium') {
+        await files.evaluate(node => node.addEventListener('cancel', () => { window.cancelled = true; }));
+        const client = await context.newCDPSession(tab);
+        await client.send('Page.setInterceptFileChooserDialog', {enabled: true, cancel: true});
+        await files.click();
+        await tab.waitForFunction(() => window.cancelled);
+        assert.deepEqual([await text(tab, 'log'), await tab.evaluate(() => window.answer)], ['dropped b.txt,a.txt', null]);
+      }
+      // The next login gets nothing that the last one chose.
+      await files.setInputFiles(chosen);
+      await waiting();
+      await pressed(tab, 'sign-in');
+      await until(tab, 'B', 'subject');
+      await answer();
+      assert.equal(await text(tab, 'log'), 'none');
     };
 
     for (const [name, files] of Object.entries(graphs)) {

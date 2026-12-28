@@ -12,12 +12,15 @@ import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 
 private const val ACCENT = 0xff0b57d0.toInt()
 private const val REST = 0x330b57d0
+private const val RED = 0xffcc0000.toInt()
+private const val GREEN = 0xff00aa00.toInt()
+private const val GREY = 0xffcccccc.toInt()
 private const val PAGE = 1
 private const val LEVEL = 2
 
 /** One unit of a range from 0 to 10 is 10 dp on a box of this width. */
-private fun level(range: List<Float>, flags: Int = 0, height: Float = 48f) =
-    ToggleBox(LEVEL, PAGE, listOf(20f, 100f, 104f, height), KIND_RANGE, flags, ink = ACCENT, range = range)
+private fun level(range: List<Float>, flags: Int = 0, height: Float = 48f, parts: SliderParts = SliderParts()) =
+    ToggleBox(LEVEL, PAGE, listOf(20f, 100f, 104f, height), KIND_RANGE, flags, ink = ACCENT, range = range, parts = parts)
 
 private fun SceneState.show(revision: Long, box: ToggleBox) {
     val page = ToggleBox(PAGE, 0, listOf(0f, 0f, 400f, 700f), KIND_SCROLL, FLAG_SCROLLS, listOf(LEVEL))
@@ -36,9 +39,9 @@ internal fun testSliders() {
 }
 
 private fun pictures() {
-    fun picture(value: Float, flags: Int = 0, height: Int = 48): Bitmap {
+    fun picture(value: Float, flags: Int = 0, height: Int = 48, parts: SliderParts = SliderParts()): Bitmap {
         val scene = SceneState()
-        scene.show(1, level(listOf(value, 0f, 10f, 1f), flags, height.toFloat()))
+        scene.show(1, level(listOf(value, 0f, 10f, 0f), flags, height.toFloat(), parts))
         val pixels = Bitmap.createBitmap(104, height, Bitmap.Config.ARGB_8888)
         Canvas(pixels).drawSlider(scene, scene.nodes.getValue(LEVEL), 104f, height.toFloat(), 1f, Paint())
         return pixels
@@ -54,6 +57,29 @@ private fun pictures() {
     picture(0f).expect("the start", (2 to 24) to ACCENT, (20 to 24) to REST, (95 to 24) to ACCENT)
     picture(10f).expect("the end", (101 to 24) to ACCENT, (80 to 24) to ACCENT)
     picture(5f, height = 22).expect("a low box", (51 to 2) to ACCENT, (30 to 11) to ACCENT, (30 to 5) to 0)
+    val colours = SliderParts(track = GREY, fill = GREEN, thumb = RED)
+    val styled = SliderParts(GREY, GREEN, RED, trackHeight = 6f, thumbWidth = 20f)
+    for (rtl in listOf(false, true)) {
+        val side = if (rtl) FLAG_LAYOUT_RTL else 0
+        fun x(at: Int) = if (rtl) 103 - at else at
+        // Only the end of the fill and the thumb move between the two values.
+        for ((value, thumb) in listOf(2.5f to 31, 7.5f to 73)) picture(value, side, parts = styled).expect(
+            "a round thumb at $value, rtl $rtl", (x(4) to 24) to GREEN, (x(thumb - 12) to 24) to GREEN,
+            (x(thumb) to 24) to RED, (x(thumb) to 16) to RED, (x(thumb) to 12) to 0, (x(thumb - 8) to 24) to RED,
+            (x(thumb + 12) to 24) to GREY, (x(90) to 24) to GREY, (x(4) to 29) to 0, (x(90) to 19) to 0,
+        )
+        picture(2f, side, parts = colours).expect(
+            "colours keep the platform's shape, rtl $rtl", (x(6) to 24) to GREEN, (x(17) to 24) to 0, (x(21) to 4) to RED,
+            (x(27) to 24) to 0, (x(40) to 24) to GREY, (x(40) to 31) to GREY,
+        )
+    }
+    picture(5f, parts = SliderParts(fill = GREEN)).expect(
+        "a fill alone", (30 to 24) to GREEN, (51 to 4) to ACCENT, (75 to 24) to REST,
+    )
+    picture(5f, FLAG_DISABLED, parts = styled).expect(
+        "a disabled slider", (30 to 24) to ACCENT, (51 to 24) to ACCENT, (75 to 24) to GREY,
+    )
+    picture(5f, height = 10, parts = styled).expect("a thumb in a low box", (51 to 1) to RED, (46 to 1) to 0)
 }
 
 private fun steps() {
@@ -77,7 +103,10 @@ internal fun interface SliderCanvas {
 }
 
 /** Drives a canvas of two pixels to the dp. The value 2 lies at 84 px, and one unit takes 20. */
-private class Finger(canvases: SliderCanvas, value: Float = 2f, flags: Int = 0, val range: List<Float> = listOf(0f, 10f, 1f)) {
+private class Finger(
+    canvases: SliderCanvas, value: Float = 2f, flags: Int = 0, val range: List<Float> = listOf(0f, 10f, 1f),
+    val parts: SliderParts = SliderParts(),
+) {
     val scene = SceneState()
     val heard = ArrayList<String>()
     val answers = ArrayList<() -> Unit>()
@@ -102,7 +131,7 @@ private class Finger(canvases: SliderCanvas, value: Float = 2f, flags: Int = 0, 
 
     /** The app publishes a value, and the edits so far count as answered. */
     fun app(value: Float, flags: Int = 0) {
-        scene.show(++revision, level(listOf(value) + range, flags))
+        scene.show(++revision, level(listOf(value) + range, flags, parts = parts))
         answers.forEach { it() }
         answers.clear()
     }
@@ -139,6 +168,16 @@ internal fun testSliderTouches(canvases: SliderCanvas) {
         app(2f)
         expect("a drag that comes back", 2f, "input 4.0", "input 2.0")
         requireHybridEquals(2, canvas.forTest("hapticsForTest"), "one tick for each step")
+    }
+    // The middle of a thumb of 20 dp goes from 60 px to 228 px.
+    for (start in listOf(60, 228)) Finger(canvases, if (start == 60) 0f else 10f, parts = SliderParts(thumbWidth = 20f)).run {
+        val end = 288 - start
+        down(start)
+        move(144)
+        move(end)
+        up(end)
+        val last = if (start == 60) 10f else 0f
+        expect("a drag of a round thumb from $start to the other end", last, "input 5.0", "input $last", "change $last")
     }
     finger().run {
         down(84)

@@ -1,16 +1,17 @@
 //! Run a presentation in the window that admitted the call (LLP 1231.000 D29).
-use super::views::Bindings;
+use super::{native::DialogSlot, views::Bindings};
 use crate::providers::{Fields, Json, Notice, Presentation, Services};
 use exact_module_schema::local::LinuxAccess;
 #[cfg(feature = "clipboard")]
 use exact_pkg_clipboard::writer::{ClipboardWriter, Target};
 use futures_channel::mpsc::{unbounded, UnboundedReceiver};
 use futures_util::{
-    future::{select, Either},
+    future::{join, select, Either},
     StreamExt,
 };
 use gtk4::{prelude::*, Widget, Window};
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     panic::{catch_unwind, AssertUnwindSafe},
     rc::Rc,
@@ -57,12 +58,76 @@ impl<T: Into<Json> + 'static> Editor<T> {
 pub(super) struct Inbox {
     #[cfg(feature = "camera")]
     cameras: BTreeMap<String, super::camera::Device>,
-    session: Rc<str>,
-    factories: BTreeMap<&'static str, Factory>,
+    packages: Rc<Packages>,
     requests: UnboundedReceiver<Notice>,
     foreground: Arc<crate::providers::Foreground>,
+    writer: Rc<RefCell<Writer>>,
+    #[cfg(feature = "clipboard-read")]
+    pub(super) reads: Option<super::clipboard_read::Reads>,
+}
+
+struct Packages {
+    session: Rc<str>,
+    factories: BTreeMap<&'static str, Factory>,
+}
+
+impl Packages {
+    fn act(&self, request: &Presentation, eligible: impl Fn() -> bool) -> Result<Action, String> {
+        let factory = self
+            .factories
+            .get(request.package.as_str())
+            .ok_or("missing GTK editor")?;
+        if !eligible() {
+            return Err("presentation requires the active window".into());
+        }
+        let action = guarded(request, || {
+            factory(&self.session, &request.operation, &request.arguments)
+        })??;
+        if !eligible() {
+            return Err("presentation is no longer active".into());
+        }
+        Ok(action)
+    }
+}
+
+struct Writer {
+    packages: Rc<Packages>,
     #[cfg(feature = "clipboard")]
-    writer: ClipboardWriter,
+    door: ClipboardWriter,
+}
+
+impl Writer {
+    /// Carries out a `writeText` or an app module's clipboard write before it returns.
+    fn write(&mut self, parent: &Window, card: &DialogSlot, notice: Notice) {
+        match notice {
+            #[cfg(feature = "clipboard")]
+            Notice::Write(owner, text) => {
+                let active = owner.upgrade().is_some()
+                    && parent.is_mapped()
+                    && parent.is_active()
+                    && !card.is_open();
+                if let Some(request) = self.door.begin(&text, active) {
+                    let written = write_text(parent, &text).unwrap_or(false);
+                    self.door.finish(request, written);
+                }
+            }
+            Notice::Open(request) => {
+                let action = self
+                    .packages
+                    .act(&request, || eligible(&request, parent, card));
+                let result = action.and_then(|action| match action {
+                    Action::WriteText(text) => write_text(parent, &text).map(Json::Bool),
+                    _ => Err("invalid Linux presentation".into()),
+                });
+                request.finish(result);
+            }
+            Notice::Cancel(_) | Notice::Read(_) => {}
+        }
+    }
+}
+
+fn eligible(request: &Presentation, parent: &Window, card: &DialogSlot) -> bool {
+    request.live() && parent.is_mapped() && parent.is_active() && !card.is_open()
 }
 
 impl Inbox {
@@ -75,21 +140,46 @@ impl Inbox {
             .iter()
             .filter_map(|b| Some((b.package, b.present?)))
             .collect();
-        if factories.is_empty() && !cfg!(feature = "clipboard") {
+        // A view command reaches its view only while the window is in front.
+        if factories.is_empty()
+            && !calls.commands_views()
+            && !cfg!(any(feature = "clipboard", feature = "clipboard-read"))
+        {
             return Ok(None);
         }
         let (tx, requests) = unbounded();
-        calls.connect(Box::new(move |notice| tx.unbounded_send(notice).is_ok()));
-        Ok(Some(Self {
+        #[cfg(feature = "clipboard-read")]
+        let (reader, reads) = unbounded();
+        calls.connect(Box::new(move |notice| {
+            // One queue keeps the reads and writes of a press in their order.
+            #[cfg(feature = "clipboard-read")]
+            if match &notice {
+                Notice::Open(request) => request.access == LinuxAccess::ClipboardWrite,
+                Notice::Cancel(_) => false,
+                _ => true,
+            } {
+                return reader.unbounded_send(notice).is_ok();
+            }
+            tx.unbounded_send(notice).is_ok()
+        }));
+        let packages = Rc::new(Packages {
             session: registry.session.clone(),
+            factories,
+        });
+        Ok(Some(Self {
             #[cfg(feature = "camera")]
             cameras: registry.cameras.clone(),
-            factories,
+            packages: packages.clone(),
             requests,
             foreground: calls.foreground.clone(),
-            #[cfg(feature = "clipboard")]
-            writer: ClipboardWriter::open(1, 1, Target::Linux, true)
-                .ok_or("Linux clipboard writer could not start")?,
+            writer: Rc::new(RefCell::new(Writer {
+                packages,
+                #[cfg(feature = "clipboard")]
+                door: ClipboardWriter::open(1, 1, Target::Linux, true)
+                    .ok_or("Linux clipboard writer could not start")?,
+            })),
+            #[cfg(feature = "clipboard-read")]
+            reads: Some(super::clipboard_read::Reads::new(reads)),
         }))
     }
 
@@ -111,24 +201,11 @@ impl Inbox {
     async fn show(
         &mut self,
         parent: &Window,
-        card: &super::native::DialogSlot,
+        card: &DialogSlot,
         request: &Presentation,
     ) -> Result<Json, String> {
-        let factory = self
-            .factories
-            .get(request.package.as_str())
-            .ok_or("missing GTK editor")?;
-        let eligible =
-            || request.live() && parent.is_mapped() && parent.is_active() && !card.is_open();
-        if !eligible() {
-            return Err("presentation requires the active window".into());
-        }
-        let action = guarded(request, || {
-            factory(&self.session, &request.operation, &request.arguments)
-        })??;
-        if !eligible() {
-            return Err("presentation is no longer active".into());
-        }
+        let eligible = || eligible(request, parent, card);
+        let action = self.packages.act(request, eligible)?;
         let editor = match (request.access, action) {
             #[cfg(feature = "camera")]
             (LinuxAccess::Camera, Action::Camera(reply)) => {
@@ -140,9 +217,6 @@ impl Inbox {
                     Either::Left((granted, _)) if live() => guarded(request, || reply(granted)),
                     _ => Err("camera request retired".into()),
                 };
-            }
-            (LinuxAccess::ClipboardWrite, Action::WriteText(text)) => {
-                return write_text(parent, &text).map(Json::Bool);
             }
             (LinuxAccess::Plain, Action::Editor(editor)) if editor.content.parent().is_none() => {
                 editor
@@ -184,11 +258,7 @@ fn guarded<T>(request: &Presentation, run: impl FnOnce() -> T) -> Result<T, Stri
     })
 }
 
-pub(super) async fn serve(
-    inbox: Option<Inbox>,
-    parent: &Window,
-    card: Rc<super::native::DialogSlot>,
-) {
+pub(super) async fn serve(inbox: Option<Inbox>, parent: &Window, card: Rc<DialogSlot>) {
     let Some(mut inbox) = inbox else {
         return std::future::pending().await;
     };
@@ -200,26 +270,25 @@ pub(super) async fn serve(
     parent.connect_is_active_notify(update.clone());
     parent.connect_map(update.clone());
     parent.connect_unmap(update);
-    while let Some(notice) = inbox.requests.next().await {
-        match notice {
-            #[cfg(feature = "clipboard")]
-            Notice::Write(owner, text) => {
-                let active = owner.upgrade().is_some()
-                    && parent.is_mapped()
-                    && parent.is_active()
-                    && !card.is_open();
-                if let Some(request) = inbox.writer.begin(&text, active) {
-                    let written = write_text(parent, &text).unwrap_or(false);
-                    inbox.writer.finish(request, written);
+    let writer = inbox.writer.clone();
+    let write = |notice| writer.borrow_mut().write(parent, &card, notice);
+    // A read goes on beside a presentation, and both end with the window.
+    #[cfg(feature = "clipboard-read")]
+    let reads = inbox.reads.take().unwrap().serve(parent, write);
+    #[cfg(not(feature = "clipboard-read"))]
+    let reads = std::future::ready(());
+    let present = async {
+        while let Some(notice) = inbox.requests.next().await {
+            match notice {
+                Notice::Open(request) if request.access != LinuxAccess::ClipboardWrite => {
+                    let result = inbox.show(parent, &card, &request).await;
+                    request.finish(result);
                 }
+                notice => write(notice),
             }
-            Notice::Open(request) => {
-                let result = inbox.show(parent, &card, &request).await;
-                request.finish(result);
-            }
-            Notice::Cancel(_) => {}
         }
-    }
+    };
+    join(reads, present).await;
     std::future::pending().await
 }
 

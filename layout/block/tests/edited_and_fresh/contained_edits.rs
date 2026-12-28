@@ -27,6 +27,83 @@ fn an_edit_beside_a_contained_one_costs_what_it_does_alone() {
     }
 }
 
+/// As above, after an edit in each of many cells in a scroller, which gets another height.
+#[test]
+fn an_edit_beside_many_contained_ones_costs_what_it_does_beside_one() {
+    const CELLS: usize = 40;
+    let work = |edited: usize| {
+        let port = BoxStyle {
+            max_size: [LengthValue::Auto, LengthValue::Percent(1.)],
+            ..sized(px(50.), px(30.))
+        };
+        let port = node(port, vec![block(vec![text(padded(0.), 1)])]);
+        let cell = BoxStyle {
+            flex_grow: 1.,
+            flex_basis: LengthValue::Percent(0.45),
+            ..flex(FlexDirection::Column)
+        };
+        let lines = BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            ..flex(FlexDirection::Row)
+        };
+        let cell = node(cell, vec![port, text(padded(0.), 1)]);
+        let list = node(
+            flex(FlexDirection::Column),
+            vec![node(lines, vec![cell; CELLS])],
+        );
+        let scroller = BoxStyle {
+            overflow: [Overflow::Hidden, Overflow::Auto],
+            flex_grow: 1.,
+            flex_basis: px(0.),
+            min_size: [LengthValue::Auto, px(0.)],
+            ..style(Display::Block)
+        };
+        let page = BoxStyle {
+            size: [px(200.), px(400.)],
+            ..flex(FlexDirection::Column)
+        };
+        let beside = node(sized(px(50.), px(10.)), vec![]);
+        let tree = node(page, vec![beside, node(scroller, vec![list])]);
+        let mut edits: Vec<_> = (0..edited).map(|i| Edit::Text(8 + 5 * i, 2)).collect();
+        edits.push(Edit::Style(1, sized(px(50.), px(20.))));
+        let work = assert_fresh(tree, &edits);
+        *work[0].last().unwrap()
+    };
+    assert!(work(CELLS) <= work(1) + 8);
+}
+
+/// Without content alignment, a block reaches under a float beside it, and the margin of its
+/// first child moves it.
+#[test]
+fn content_alignment_moves_the_block_that_gains_or_loses_it() {
+    let aligned = |align_content| BoxStyle {
+        align_content,
+        ..sized(LengthValue::Auto, px(10.))
+    };
+    let float = BoxStyle {
+        float: FloatSide::Left,
+        ..sized(px(20.), px(40.))
+    };
+    let below = BoxStyle {
+        margin: [px(6.), px(0.), px(0.), px(0.)],
+        ..style(Display::Block)
+    };
+    let (normal, center) = (AlignContent::Normal, AlignContent::Center);
+    for (from, to, beside, inside) in [
+        (normal, center, float, vec![]),
+        (
+            center,
+            normal,
+            style(Display::Block),
+            vec![node(below, vec![])],
+        ),
+    ] {
+        let boxes = vec![node(beside, vec![]), node(aligned(from), inside)];
+        let tree = node(wide_column(100.), vec![block(boxes)]);
+        assert_fresh(tree, &[Edit::Style(3, aligned(to))]);
+    }
+}
+
 /// The outer block keeps an answer at each width it was laid out at.
 #[test]
 fn a_contained_edit_shows_at_a_width_from_before() {
@@ -45,10 +122,10 @@ fn a_contained_edit_shows_at_a_width_from_before() {
 /// So many boundaries held that the outer block is laid out again instead.
 #[test]
 fn many_contained_edits_show_at_a_width_from_before() {
-    let inside = (0..40).map(|_| block(vec![block(vec![])])).collect();
+    let inside = (0..160).map(|_| block(vec![block(vec![])])).collect();
     let tree = node(wide_column(300.), vec![block(inside)]);
     let mut edits = vec![Edit::Style(0, wide_column(200.))];
-    edits.extend((0..40).map(|i| Edit::Style(3 + 2 * i, sized(px(90.), LengthValue::Auto))));
+    edits.extend((0..160).map(|i| Edit::Style(3 + 2 * i, sized(px(90.), LengthValue::Auto))));
     edits.push(Edit::Style(0, wide_column(300.)));
     edits.push(Edit::Style(0, wide_column(200.)));
     assert_fresh(tree, &edits);
@@ -59,7 +136,7 @@ fn many_contained_edits_show_at_a_width_from_before() {
 #[test]
 fn a_long_list_is_not_laid_out_again_on_every_turn_after_a_contained_edit() {
     let port = || node(sized(px(50.), px(40.)), vec![text(padded(0.), 1)]);
-    let list = block((0..600).map(|_| port()).collect());
+    let list = block((0..2400).map(|_| port()).collect());
     let items = vec![node(sized(px(50.), px(10.)), vec![]), list];
     let tree = node(grid(Display::Grid, 1), items);
     let mut edits = vec![Edit::Text(4, 2)];

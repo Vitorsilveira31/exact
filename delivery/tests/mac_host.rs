@@ -110,7 +110,7 @@ fn an_android_update_brings_the_files_its_features_need() {
         .iter()
         .find(|host| host.name == ANDROID_HOST)
         .unwrap();
-    let installed = linked(host, &["app-sources", "vectors"]);
+    let installed = linked(host, &["app-sources", "vectors", "collection"]);
     fixture.envelope.linked_capabilities.extend(installed);
     let mut store = fixture.open();
     let mut sequence = 1;
@@ -143,10 +143,181 @@ fn an_android_update_brings_the_files_its_features_need() {
         ),
         // The installed host reads the bytecode of every plan, and icons only for one that has them.
         (&[], &["app.plan"], "app-sources without app.ibc"),
+        (
+            &[],
+            &["app.plan", "app.ibc"],
+            "collection without app.collection",
+        ),
     ] {
         let error = stage(features, files).expect_err(reason);
         assert!(error.contains(reason), "{reason}: {error}");
     }
-    stage(&all, &["app.plan", "app.ibc", "vectors.bin"]).unwrap();
-    stage(&[], &["app.plan", "app.ibc"]).unwrap();
+    stage(
+        &all,
+        &["app.plan", "app.ibc", "vectors.bin", "app.collection"],
+    )
+    .unwrap();
+    stage(&[], &["app.plan", "app.ibc", "app.collection"]).unwrap();
+}
+
+/// An update brings nothing of a widget, so its widgets have to be the installed ones.
+#[test]
+fn an_ios_update_with_another_widget_is_refused_by_its_name() {
+    let both = &["card#1", "pot#1"][..];
+    let refused = Some("widget pot, which only a new binary can change");
+    let activity = Some("live activity tea, which only a new binary can change");
+    for (installed, listed, refused) in [
+        (both, both, None),
+        (both, &["card#1", "pot#2"], refused),
+        (both, &["card#1"], refused),
+        (&["card#1"], both, refused),
+        (&[], &["pot#1"], refused),
+        (&["tea"], &["tea"], None),
+        (&["tea"], &[], activity),
+    ] {
+        let mut fixture = Fixture::new();
+        let named = |rows: &[&str]| {
+            let rows = rows.iter().map(|row| match *row {
+                "tea" => format!("{IOS_ACTIVITY}tea#1"),
+                _ => format!("{IOS_WIDGET}{row}"),
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let mut manifest = plain(&fixture, &FEATURE_HOSTS[0]);
+        manifest.linked_capabilities.extend(named(listed));
+        let caps = &mut fixture.envelope.linked_capabilities;
+        caps.retain(|cap| !cap.starts_with("host."));
+        caps.extend(named(installed));
+        let signed = fixture.signed(2, &manifest);
+        let staged = fixture.open().stage_update(signed.input(), SCHEMA);
+        let error = staged.map(drop).err().map(|error| error.to_string());
+        let said = |error: &String| refused.is_some_and(|reason| error.contains(reason));
+        assert_eq!(error.is_some(), refused.is_some(), "{listed:?}: {error:?}");
+        assert!(error.as_ref().is_none_or(said), "{listed:?}: {error:?}");
+    }
+}
+
+/// The app holds these tables by the numbers of its own plan, and an update brings none.
+#[test]
+fn an_apple_update_with_another_numbered_table_is_refused() {
+    for (prefix, what) in [
+        (IOS_ROUTES, "route settings"),
+        (MAC_ROUTES, "route settings"),
+        (IOS_WORLDS, "canvas worlds"),
+        (MAC_WORLDS, "canvas worlds"),
+    ] {
+        let own = &["a"][..];
+        for (installed, listed, taken) in [
+            (own, own, true),
+            (&[], &[], true),
+            (own, &["b"], false),
+            (own, &[], false),
+            (&[], own, false),
+        ] {
+            let mut fixture = Fixture::new();
+            let host = prefix.starts_with(MAC_HOST).then_some(MAC_HOST);
+            let named = |rows: &[&str]| {
+                let rows = rows.iter().map(|row| format!("{prefix}{row}"));
+                rows.chain(host.map(str::to_owned)).collect::<Vec<_>>()
+            };
+            let mut manifest = plain(&fixture, &FEATURE_HOSTS[0]);
+            manifest.linked_capabilities.extend(named(listed));
+            let caps = &mut fixture.envelope.linked_capabilities;
+            caps.retain(|cap| !cap.starts_with("host."));
+            caps.extend(named(installed));
+            let signed = fixture.signed(2, &manifest);
+            let staged = fixture.open().stage_update(signed.input(), SCHEMA);
+            let error = staged.map(drop).err().map(|error| error.to_string());
+            assert_eq!(error.is_none(), taken, "{prefix} {listed:?}: {error:?}");
+            let reason = format!("{what}, which only a new binary can change");
+            assert!(error.is_none_or(|error| error.contains(&reason)));
+        }
+    }
+}
+
+/// The release of an earlier binary would give the new one's widgets values of another shape.
+#[test]
+fn a_new_binary_with_another_widget_starts_with_its_own_release() {
+    for (kind, kept) in [("card#1", true), ("card#2", false)] {
+        let mut fixture = Fixture::new();
+        let widget = |row: &str| format!("{IOS_WIDGET}{row}");
+        let caps = &mut fixture.envelope.linked_capabilities;
+        caps.retain(|cap| !cap.starts_with("host."));
+        caps.insert(widget("card#1"));
+        let id = fixture.install(&mut fixture.open(), 2, &[("hello.plan", PLAN)]);
+        let caps = &mut fixture.envelope.linked_capabilities;
+        caps.remove(&widget("card#1"));
+        caps.insert(widget(kind));
+        let selected = match kept {
+            true => ActiveRelease::Staged(id),
+            false => ActiveRelease::Embedded,
+        };
+        assert_eq!(fixture.open().select_launch().unwrap(), selected, "{kind}");
+    }
+}
+
+/// A plan names a drawing by number, so an Apple app takes the drawings of the plan it runs.
+#[test]
+fn an_apple_update_brings_the_drawings_of_its_plan() {
+    let mac = [MAC_HOST, MAC_VECTORS];
+    for (host, needs) in [(None, &[IOS_VECTORS][..]), (Some(&FEATURE_HOSTS[0]), &mac)] {
+        let plan = host.map_or("hello.plan", |host| host.asset);
+        let vectors = *needs.last().unwrap();
+        // The app that is installed, the list and the files of its update, and the refusal.
+        let old = &needs[..needs.len() - 1];
+        for (installed, listed, files, refusal) in [
+            (
+                old,
+                needs,
+                &[VECTORS][..],
+                Some(format!("capability {vectors} ")),
+            ),
+            (old, old, &[], None),
+            (
+                needs,
+                needs,
+                &[],
+                Some(format!("{vectors} without {VECTORS}")),
+            ),
+            // The plan may draw nothing now, but the installed app still opens the file.
+            (
+                needs,
+                old,
+                &[],
+                Some(format!("{vectors} without {VECTORS}")),
+            ),
+            (needs, old, &[VECTORS], None),
+            (needs, needs, &[VECTORS], None),
+        ] {
+            let mut fixture = Fixture::new();
+            let own = |names: &[&str]| {
+                names
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>()
+            };
+            let caps = &mut fixture.envelope.linked_capabilities;
+            caps.retain(|cap| !cap.starts_with("host."));
+            caps.extend(own(installed));
+            let mut assets = vec![(plan, PLAN)];
+            assets.extend(files.iter().map(|name| (*name, PLAN)));
+            let mut manifest = fixture.manifest(&assets);
+            manifest
+                .linked_capabilities
+                .retain(|cap| !cap.starts_with("host."));
+            manifest.linked_capabilities.extend(own(listed));
+            let signed = fixture.signed(2, &manifest);
+            let staged = fixture
+                .open()
+                .stage_update(signed.input(), SCHEMA)
+                .map(drop);
+            match refusal {
+                None => staged.unwrap(),
+                Some(reason) => {
+                    let error = staged.unwrap_err().to_string();
+                    assert!(error.contains(&reason), "{reason}: {error}");
+                }
+            }
+        }
+    }
 }

@@ -19,10 +19,10 @@ struct TestMediaEdge {
 }
 
 impl TestMediaEdge {
-    fn new(temp_dir: PathBuf, session_tag: u64, pcm_ring_capacity: u32) -> Self {
+    fn new(temp_dir: PathBuf, session_tag: u64) -> Self {
         Self {
             session_tag,
-            capture: CaptureSession::new(pcm_ring_capacity),
+            capture: CaptureSession::new(),
             temp_dir,
             temp_files: Vec::new(),
             next_seq: 0,
@@ -63,14 +63,6 @@ impl MediaEdge for TestMediaEdge {
         self.capture.start_recording(true, false, codec, now_ms)?;
         self.started_at_ms = Some(now_ms);
         self.allocate_temp_file("audio", "m4a", b"ftypisom")
-    }
-
-    fn push_pcm_chunk(&mut self, chunk: PcmChunk) -> Result<(), MediaError> {
-        self.capture.push_pcm_chunk(chunk)
-    }
-
-    fn drain_pcm_tap(&mut self, max_batch: usize) -> Vec<LossTolerantRecord<PcmChunk>> {
-        self.capture.drain_pcm_tap(max_batch)
     }
 
     fn stop_recording(&mut self, now_ms: u64) -> Result<RecordingOutput, MediaError> {
@@ -118,7 +110,7 @@ impl MediaEdge for TestMediaEdge {
 }
 
 #[test]
-fn audio_only_closure_links_zero_camera_units_and_pcm_tap_reports_gaps() {
+fn audio_only_closure_links_zero_camera_units() {
     let s = schema();
     s.validate().unwrap();
 
@@ -141,7 +133,7 @@ fn audio_only_closure_links_zero_camera_units_and_pcm_tap_reports_gaps() {
                 },
                 SymbolRef::Stream {
                     package_id: PACKAGE_ID.into(),
-                    name: "pcmTap".into(),
+                    name: LEVEL.into(),
                 },
             ],
             link_ahead_slices: vec![],
@@ -161,29 +153,10 @@ fn audio_only_closure_links_zero_camera_units_and_pcm_tap_reports_gaps() {
         BundleContribution::InfoPlist { key, .. } if key == "NSCameraUsageDescription"
     )));
 
-    // Simultaneous audio+video with millisecond duration + fragmented MP4 + PCM ring overrun Gap.
-    let mut cap = CaptureSession::new(2);
+    // Simultaneous audio+video with millisecond duration and fragmented MP4.
+    let mut cap = CaptureSession::new();
     cap.start_recording(true, true, AudioCodec::Rfc6716Voice, 1_000)
         .unwrap();
-    for seq in 1..=5 {
-        cap.push_pcm_chunk(PcmChunk {
-            seq,
-            sample_rate_hz: 48_000,
-            channels: 1,
-            duration_ms: 20,
-            peak_permille: 420,
-        })
-        .unwrap();
-    }
-    let drained = cap.drain_pcm_tap(16);
-    assert!(drained.iter().any(|item| matches!(
-        item,
-        LossTolerantRecord::Gap {
-            dropped_count: 3,
-            ..
-        }
-    )));
-
     let out = cap.stop_recording(4_250).unwrap();
     assert_eq!(out.duration_ms, 3_250);
     assert!(out.has_audio && out.has_video && out.fragmented_mp4);
@@ -193,7 +166,7 @@ fn audio_only_closure_links_zero_camera_units_and_pcm_tap_reports_gaps() {
 
 #[test]
 fn seeded_refuses_empty_track_config_double_start_and_post_destroy() {
-    let mut cap = CaptureSession::new(4);
+    let mut cap = CaptureSession::new();
     assert!(matches!(
         cap.start_recording(false, false, AudioCodec::Aac, 0),
         Err(MediaError::InvalidConfig(_))
@@ -293,7 +266,7 @@ fn native_media_host_matches_l1_parity_cleans_temp_files_and_isolates_sessions()
     let root_dir = std::env::temp_dir().join(format!("exact-media-native-{}", std::process::id()));
     let mut coords_r = HostCoordinatorRegistry::default();
     let mut door_r = make_door(2, Target::Ios, Binding::Real, &["audio", "camera"]);
-    let mut native = MediaNativeHost::new(TestMediaEdge::new(root_dir.join("canon"), 2, 4));
+    let mut native = MediaNativeHost::new(TestMediaEdge::new(root_dir.join("canon"), 2));
     let photo = native
         .run_canonical_scenario(&mut door_r, &mut coords_r)
         .unwrap();
@@ -309,8 +282,8 @@ fn native_media_host_matches_l1_parity_cleans_temp_files_and_isolates_sessions()
     let mut coords_b = HostCoordinatorRegistry::default();
     let mut door_a = make_door(10, Target::Android, Binding::Real, &["audio", "camera"]);
     let mut door_b = make_door(11, Target::Web, Binding::Real, &["audio", "camera"]);
-    let mut host_a = MediaNativeHost::new(TestMediaEdge::new(shared_dir.clone(), 10, 4));
-    let mut host_b = MediaNativeHost::new(TestMediaEdge::new(shared_dir, 11, 4));
+    let mut host_a = MediaNativeHost::new(TestMediaEdge::new(shared_dir.clone(), 10));
+    let mut host_b = MediaNativeHost::new(TestMediaEdge::new(shared_dir, 11));
 
     host_a.set_clock(0);
     host_a
@@ -435,7 +408,7 @@ fn seeded_media_enforces_p9_audio_only_closure_and_refuses_desktop_targets() {
     )
     .unwrap();
     let dir = std::env::temp_dir().join(format!("exact-media-p9-{}", std::process::id()));
-    let mut host = MediaNativeHost::new(TestMediaEdge::new(dir.clone(), 30, 4));
+    let mut host = MediaNativeHost::new(TestMediaEdge::new(dir.clone(), 30));
     assert!(host
         .start_audio_recording(&mut door, &mut coords, 1)
         .is_ok());
@@ -496,7 +469,7 @@ fn seeded_media_enforces_p9_audio_only_closure_and_refuses_desktop_targets() {
             PermissionState::Granted,
         )
         .unwrap();
-    let mut host_q = MediaNativeHost::new(TestMediaEdge::new(q_dir.clone(), 33, 4));
+    let mut host_q = MediaNativeHost::new(TestMediaEdge::new(q_dir.clone(), 33));
     let (ctx1, adm1) = door_q
         .admit_call(
             &mut coords_q,
@@ -554,7 +527,7 @@ fn seeded_media_enforces_p9_audio_only_closure_and_refuses_desktop_targets() {
     }
 }
 
-fn step_pcm_reducer(
+fn step_reducer(
     reducer: &MediaReducer,
     state: ReducerState,
     input: ReducerInput,
@@ -569,106 +542,20 @@ fn step_pcm_reducer(
     reducer.step(&state, &input, &env)
 }
 
-fn pcm_tap_records_after(
-    capacity_override: Option<u32>,
-    chunks: u64,
-) -> Vec<LossTolerantRecord<PcmChunk>> {
-    let reducer = MediaReducer;
-    let mut state = reducer.initial_state();
-    if let Some(capacity) = capacity_override {
-        state = step_pcm_reducer(
-            &reducer,
-            state,
-            ReducerInput::Stimulus {
-                kind: "configurePcmRing".into(),
-                payload: json!({ "capacity": capacity }),
-            },
-        )
-        .0;
-    }
-    for seq in 1..=chunks {
-        let chunk = PcmChunk {
-            seq,
-            sample_rate_hz: 48_000,
-            channels: 1,
-            duration_ms: 20,
-            peak_permille: 500,
-        };
-        state = step_pcm_reducer(
-            &reducer,
-            state,
-            ReducerInput::Stimulus {
-                kind: "pcmChunk".into(),
-                payload: serde_json::to_value(chunk).unwrap(),
-            },
-        )
-        .0;
-    }
-    let (_, effects) = step_pcm_reducer(
-        &reducer,
-        state,
-        ReducerInput::StreamTick {
-            stream_name: "pcmTap".into(),
-        },
-    );
-    effects
-        .into_iter()
-        .map(|effect| match effect {
-            ReducerEffect::EmitStream { item, .. } => serde_json::from_value(item).unwrap(),
-            other => panic!("pcmTap tick emitted a non-stream effect: {other:?}"),
-        })
-        .collect()
-}
-
 #[test]
-fn reducer_default_pcm_capacity_matches_declared_stream_capacity() {
-    let declared = schema()
-        .streams
-        .iter()
-        .find(|s| s.name == "pcmTap")
-        .map(|s| s.contract)
-        .expect("pcmTap declared");
-    assert_eq!(
-        declared,
-        StreamContract::LossTolerant { capacity: 32 },
-        "pcmTap declares capacity 32"
+fn still_photo_returns_a_private_jpeg() {
+    let (_, effects) = reply_at(&MediaReducer.initial_state(), STILL_PHOTO, 0);
+    let [ReducerEffect::Reply {
+        result: Ok(path), ..
+    }] = effects.as_slice()
+    else {
+        panic!("expected a photo");
+    };
+    let path = path.as_str().unwrap();
+    assert!(
+        path.starts_with("app:/tmp/") && path.ends_with(".jpg"),
+        "{path}"
     );
-    assert_eq!(PCM_TAP_CAPACITY, 32);
-    let initial = MediaReducer.initial_state();
-    assert_eq!(initial.session["pcmCapacity"], json!(32));
-
-    // 32 chunks fit the declared ring: 32 items, no Gap.
-    let full = pcm_tap_records_after(None, 32);
-    assert_eq!(full.len(), 32);
-    assert!(full
-        .iter()
-        .all(|r| matches!(r, LossTolerantRecord::Item { .. })));
-
-    // The 33rd chunk overruns the declared ring by exactly one.
-    let overrun = pcm_tap_records_after(None, 33);
-    assert_eq!(overrun.len(), 33);
-    assert!(matches!(
-        overrun[0],
-        LossTolerantRecord::Gap {
-            dropped_count: 1,
-            first_lost_seq: 1,
-            last_lost_seq: 1,
-            ..
-        }
-    ));
-
-    // The small-capacity override still produces the parity test's overrun shape.
-    let small = pcm_tap_records_after(Some(2), 5);
-    assert_eq!(small.len(), 3);
-    assert!(matches!(
-        small[0],
-        LossTolerantRecord::Gap {
-            dropped_count: 3,
-            first_lost_seq: 1,
-            last_lost_seq: 3,
-            ..
-        }
-    ));
 }
 
 fn reply_at(
@@ -849,7 +736,8 @@ fn video_needs_both_inputs_and_a_writer_on_the_target() {
     }
     for target in &s.providers[0].targets {
         let refusal = target.refusal_for_slice("video");
-        assert_eq!(refusal.is_none(), target.target == Target::Ios);
+        let serves = matches!(target.target, Target::Ios | Target::Android);
+        assert_eq!(refusal.is_none(), serves);
         if let Some(reason) = refusal {
             assert!(reason.contains("iOS"));
             for name in [START_VIDEO, MUTE_VIDEO, STOP_VIDEO] {
@@ -870,7 +758,7 @@ fn video_needs_both_inputs_and_a_writer_on_the_target() {
 #[test]
 fn audio_level_coalesces_and_resets_between_recordings() {
     let tick = |state| {
-        let (_, events) = step_pcm_reducer(
+        let (_, events) = step_reducer(
             &MediaReducer,
             state,
             ReducerInput::StreamTick {
@@ -884,11 +772,11 @@ fn audio_level_coalesces_and_resets_between_recordings() {
         item.as_f64().unwrap()
     };
     let peak = |state, value| {
-        step_pcm_reducer(
+        step_reducer(
             &MediaReducer,
             state,
             ReducerInput::Stimulus {
-                kind: "pcmChunk".into(),
+                kind: "audioPeak".into(),
                 payload: json!({"peak_permille": value}),
             },
         )

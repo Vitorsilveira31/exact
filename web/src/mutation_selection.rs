@@ -13,7 +13,10 @@ pub(super) fn local(
 ) -> bool {
     deferred_local
         || crate::tx_opt::no_delivery_routed(plan, development, cold)
-        || crate::list_window::enabled(plan) && no_requests && plan.timers.is_empty() && !cold
+        || (crate::list_window::enabled(plan) || crate::webmcp::enabled(plan))
+            && no_requests
+            && plan.timers.is_empty()
+            && !cold
         || ((!development || crate::window_mode::enabled(plan) && plan.axes.len() == 1)
             && (crate::projection::nodes::controlled(plan)
                 || plan.facts.local_turn()

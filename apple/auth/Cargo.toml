@@ -11,12 +11,13 @@ description = "Opt-in Apple sign-in link unit: the Keychain credential store and
 doctest = false
 
 [dependencies]
+exact-apple-keychain = { path = "../keychain" }
 exact-auth-oauth = { path = "../../auth/oauth" }
 exact-secrets = { path = "../../secrets" }
-libc = "0.2"
 url = "2"
 
 [dev-dependencies]
+libc = "0.2"
 tempfile = "3"
 exact-auth-test-idp = { path = "../../auth/test-idp" }
 ureq = { version = "=3.5.2", default-features = false }

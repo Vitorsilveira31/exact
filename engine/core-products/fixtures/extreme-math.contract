@@ -1,0 +1,51 @@
+component App:
+  state gap = 16
+  state more = 3
+  state big = 100000000000000000000 * 100000000000000000000 * 100000000000000000000 * 100000000000000000000 * 100000000000000000000 * 100000000000000000000 * 100000000000000000000
+  state count = 0
+  action huge:
+    gap = big * big * 10000000000000000000000000000
+    more = big * big * 10000000000000000000000000000
+    count = count + 1
+  action uneven:
+    gap = 10000000000000000
+    more = 1
+    count = count + 1
+  action negative:
+    gap = 0 - gap
+    count = count + 1
+  action small:
+    gap = 3
+    more = 3
+    count = count + 1
+  view:
+    main viewport-fit="cover" width="100%" height="100%":
+      button "Huge" testId="huge" press=huge
+      button "Uneven" testId="uneven" press=uneven
+      button "Negative" testId="negative" press=negative
+      button "Small" testId="small" press=small
+      text `Count ${count}` testId="count"
+      scroll height=20 padding-top=`max(${gap}px, env(safe-area-inset-top, 0px), 4px)`:
+        view testId="inset" height=12
+      scroll height=20 padding-top=`calc(env(safe-area-inset-top) + ${gap}px + 1e308px - 1e308px)`:
+        view testId="ordered" height=12
+      scroll height=20 padding-top=`clamp(1px, 10% + ${gap}px + 9e307px, 40px)`:
+        view testId="clamped" height=12
+      scroll height=20 padding-top=`max(17px, 10% + ${gap}px + (1e308px + 1e308px) - (1e308px + 1e308px))`:
+        view testId="undefined" height=12
+      scroll height=20 padding-top=`calc(${gap}px - 1e308px + ${more}px - 1e308px)`:
+        view testId="between" height=12
+      scroll height=20 padding-top=`calc(${gap}px + 4px + ${more}px)`:
+        view testId="both" height=12
+      scroll height=20 padding-top=`calc(${gap}rem + ${more}rem - 10000000000000000rem)`:
+        view testId="relative" height=12
+      scroll height=20 padding-top=`min(40px, (${gap}px + ${more}px) * 1e-307)`:
+        view testId="infinite" height=12
+      scroll height=20 padding-top=`max(5px, (${gap}px + ${more}px) * 0)`:
+        view testId="zeroed" height=12
+      scroll height=20 padding-top=`min(10%, ${gap}px + ${more}px)`:
+        view testId="percent" height=12
+      scroll height=20 padding-top=`max(2px, 10% - (${gap}px + ${more}px))`:
+        view testId="below" height=12
+      scroll height=20 padding-top=`calc(-${more}px + 4px + ${more}px)`:
+        view testId="signed" height=12

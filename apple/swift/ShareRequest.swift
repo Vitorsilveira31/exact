@@ -9,6 +9,7 @@ struct AppleShareDecoder {
     var url = ""
     var pictures: [UInt32] = []
     var excerpt = ShareExcerpt()
+    var preview = SharePreview()
     func initialItems() -> [Any]? {
       var items: [Any] = []
       if !text.isEmpty { items.append(excerpt.item(text)) }
@@ -22,9 +23,18 @@ struct AppleShareDecoder {
     }
   }
   private var request: Request?
+  private var ticket: UInt64?
+
+  // A refusal can arrive without a start word. Keep its ticket outside the request.
+  mutating func takeTicket() -> UInt64? {
+    defer { ticket = nil }
+    return ticket
+  }
 
   mutating func read(_ kind: UInt32, _ arg: UInt32) -> Request? {
     switch kind {
+    case 110: ticket = UInt64(arg)
+    case 111: ticket = ticket.map { $0 | UInt64(arg) << 32 }
     case 10, 53:
       request = Request(origin: kind == 10 ? arg : nil)
     case 11...13:
@@ -45,7 +55,9 @@ struct AppleShareDecoder {
       let next = request
       request = nil
       return arg == 1 ? next : nil
-    default: request?.excerpt.read(kind, arg)
+    default:
+      request?.excerpt.read(kind, arg)
+      request?.preview.read(kind, arg)
     }
     return nil
   }

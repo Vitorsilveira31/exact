@@ -70,10 +70,17 @@ pub fn button(s: &mut Session, button: u32, down: bool) -> u32 {
 }
 
 /// The pointer over view 0, at `at` in the page's CSS pixels with the view's top
-/// left at `origin`, in a phase (0 down, 1 move, 2 up, 3 cancel).
+/// left at `origin`, in a phase (0 down, 1 move, 2 up, 3 cancel). On a page with
+/// `multiTouch`, the bits above the phase's two are the contact's slot.
 pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u32 {
     use PointerPhase::{Cancel, Down, Move, Up};
+    #[cfg(exact_game_multi_touch)]
+    let (slot, phase) = (phase as usize >> 2, phase & 3);
     let done = match [Down, Move, Up, Cancel].get(phase as usize) {
+        #[cfg(exact_game_multi_touch)]
+        _ if slot >= exact_game_core::ContactSlot::ALL.len() => {
+            Err(invalid_control(s, "a contact's slot"))
+        }
         Some(&phase) => {
             let at = At {
                 view: ViewId(0),
@@ -82,7 +89,11 @@ pub fn pointer(s: &mut Session, at: [f64; 2], origin: [f64; 2], phase: u32) -> u
                 ratio: 1.0,
                 phase,
             };
-            admit(s, move |sh| sh.device(DeviceEvent::Pointer(at)))
+            #[cfg(exact_game_multi_touch)]
+            let event = DeviceEvent::Contact(exact_game_core::ContactSlot::ALL[slot], at);
+            #[cfg(not(exact_game_multi_touch))]
+            let event = DeviceEvent::Pointer(at);
+            admit(s, move |sh| sh.device(event))
         }
         None => Err(invalid_control(s, "a pointer's phase")),
     };

@@ -260,6 +260,22 @@ impl UpdateSink {
         );
     }
 
+    /// Offers the frame time that a system below API 33 reports in place of a timeline. The
+    /// target is one 60 Hz interval later. The offset is constant, so a faster display keeps
+    /// its own period and its target is a later update of that display. The first frame has
+    /// none before it to measure from, and a world refuses an unknown period, so its period
+    /// is that interval too.
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn frame_time(&self, request: UpdateRequest, at: u64, started: i64) {
+        const INTERVAL: u64 = 16_666_667;
+        {
+            let period = &mut self.0.lock().unwrap().timeline.period;
+            *period = if *period == 0 { INTERVAL } else { *period };
+        }
+        let target = started.saturating_add(INTERVAL as i64);
+        self.timeline(request, at, (1, 0), |_| target, |_| target);
+    }
+
     fn observe(&self, request: UpdateRequest, at: u64, update: Option<DisplayUpdate>) {
         let mut state = self.0.lock().unwrap();
         if state.requested() == Some(request) {

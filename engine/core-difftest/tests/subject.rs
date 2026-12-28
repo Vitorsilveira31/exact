@@ -442,7 +442,8 @@ struct Pending {
 
 fn judge(p: &Pending, reference: &[String], seed: Seed) -> Disposition {
     let observation = observe::observe(&p.plan, &p.scripted.case, seed);
-    compare::compare(&observation, reference, || {
+    let reference = compare::stated(&p.plan, reference);
+    compare::compare(&observation, &reference, || {
         if p.scripted.items.is_empty() {
             return Ok(());
         }

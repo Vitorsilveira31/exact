@@ -65,7 +65,10 @@ internal fun View.identify(node: () -> SceneNode?) {
     accessibilityDelegate = object : View.AccessibilityDelegate() {
         override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(host, info)
-            node()?.let { info.identify(context, it) }
+            node()?.let {
+                info.identify(context, it)
+                if (INTEREST && DESCRIPTIONS) it.describe(info)
+            }
         }
     }
 }

@@ -1,0 +1,26 @@
+component App:
+  state count = 0
+  action modal:
+    showModal("review")
+  action popover:
+    showPopover("review")
+  action accept:
+    count = count + 1
+    close("review")
+  view:
+    column padding=60 gap=12 width="100%" height="100%":
+      button "Modal" press=modal testId="modal"
+      button "Invoke" commandfor="review" command="show-modal" testId="invoke"
+      button "Popover" press=popover testId="popover"
+      text `Accepted ${count}` testId="count"
+      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for item in ["One", "Two"] key=item:
+          text item height=20
+      column inert=true:
+        dialog id="review" testId="review" popover="manual" aria-label="Review" width=280 height=220:
+          column padding=20 gap=12:
+            button "Accept" press=accept testId="accept"
+            column inert=true:
+              button "Blocked" press=accept testId="blocked"
+            row aria-hidden=(count == 0):
+              button "Hidden" press=accept testId="hidden"

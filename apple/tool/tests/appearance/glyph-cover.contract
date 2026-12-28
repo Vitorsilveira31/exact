@@ -1,0 +1,18 @@
+component Repro:
+  state shown = true
+  state taps = 0
+  action toggle:
+    shown = !shown
+  action tap:
+    taps = taps + 1
+  view:
+    main width="100%" height="100%" padding="100px 20px" background-color="Canvas" display="flex" flex-direction="column" gap=20 overflow-wrap="anywhere":
+      button press=toggle:
+        text (shown ? "Hide" : "Show")
+      column display=(shown ? "flex" : "none"):
+        row:
+          row position="relative" min-height=44 align-items="center":
+            text `Tapped ${taps} times`
+            button press=tap aria-label="Cover" position="absolute" inset=0 width="100%" height="100%" opacity=0.5:
+              text ""
+          text "end"

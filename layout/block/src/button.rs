@@ -39,7 +39,7 @@ pub fn button_fits(style: &BoxStyle, parent: Option<Display>) -> bool {
     matches!(
         style.display,
         Display::Block | Display::Flex | Display::Grid
-    ) && style.size[0] == LengthValue::Auto
+    ) && style.size[0].is_auto()
         && style.float == FloatSide::None
         && !crate::positioned(style)
         && matches!(parent, Some(Display::Block | Display::InlineBlock))
@@ -72,7 +72,7 @@ pub struct ButtonFrame {
     inner: Option<Box<dyn SolverFrame>>,
     fitting: Option<Box<Fitting>>,
     checked: bool,
-    allow_clamped_labels: bool,
+    inline_labels: bool,
 }
 
 impl ButtonFrame {
@@ -103,15 +103,14 @@ impl ButtonFrame {
             inner,
             fitting,
             checked: false,
-            allow_clamped_labels: false,
+            inline_labels: false,
         }
     }
 
-    /// Admit paragraph line-clamping (`paragraph_limit`) inside Tier-2 compound buttons
-    /// (such as product-card buttons holding `line-clamp` titles) while keeping the default
-    /// parity refusal unchanged (`P9`).
-    pub fn with_clamped_labels(mut self) -> Self {
-        self.allow_clamped_labels = true;
+    /// The block solver lays out this button's text, so a label may have any width, place or
+    /// line limit that a text outside a button may have.
+    pub fn with_inline_labels(mut self) -> Self {
+        self.inline_labels = true;
         self
     }
 }
@@ -119,8 +118,8 @@ impl ButtonFrame {
 impl SolverFrame for ButtonFrame {
     fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
         if !self.checked {
-            let check = if self.allow_clamped_labels {
-                crate::button_scope::check_button_contents_with_clamped_labels(ctx.tree, ctx.node)
+            let check = if self.inline_labels {
+                crate::button_scope::check_button_contents_with_inline_labels(ctx.tree, ctx.node)
             } else {
                 crate::check_button_contents(ctx.tree, ctx.node)
             };

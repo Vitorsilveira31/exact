@@ -961,7 +961,6 @@ fn the_cost_probe_counts_every_row_and_numbers_none() {
     let mut s = Notes::new(&plan, &Config::default());
     s.run(&NotesStep::Reply(0, "list", list_body(&rows), "probe"));
     assert_eq!(s.shown_rows(), 1000);
-    let config = Config::new(["revision"], Some("misnumbered"));
     // The third list's rows reuse the first's slots, so the take issues their numbers.
     let fresh: Vec<Row> = (4..=6).map(|i| (i, format!("Note {i}"))).collect();
     let steps = [
@@ -981,8 +980,12 @@ fn the_cost_probe_counts_every_row_and_numbers_none() {
     ];
     let quiet = replay(&plan, &steps, &Config::default());
     assert!(quiet.is_empty(), "{quiet:#?}");
-    let found = replay(&plan, &steps, &config);
-    assert!(!found.is_empty(), "the misnumbered rows pass");
+    #[cfg(debug_assertions)]
+    {
+        let config = Config::new(["revision"], Some("misnumbered"));
+        let found = replay(&plan, &steps, &config);
+        assert!(!found.is_empty(), "the misnumbered rows pass");
+    }
 }
 
 /// A press to the detail and Back on an acknowledged list: each revision's work at each

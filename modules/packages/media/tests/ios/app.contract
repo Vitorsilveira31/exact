@@ -1,14 +1,22 @@
-use audioLevel, startAudioRecording, stopAudioRecording, RecordingOutput from "@exact/media"
+use audioLevel, startAudioRecording, stopAudioRecording, startVideoRecording, RecordingOutput from "@exact/media"
 use ready, recognize from "local/voice"
 component App:
   resource peak = audioLevel() as shape number
   state watching = false
+  state playing = false
+  action heard:
+    playing = true
   resource second = audioLevel() when watching as shape number else empty()
   resource armed = ready() as shape bool
+  state failures = 0
+  mutation started as shape unit on failed(e):
+    failures = failures + 1
   mutation stopped as shape RecordingOutput
   mutation transcript as shape string
   action record:
-    startAudioRecording()
+    send started = startAudioRecording()
+  action video:
+    send started = startVideoRecording()
   action watch:
     watching = true
   action finish:
@@ -19,6 +27,8 @@ component App:
     column:
       text (peak > 0.499 && peak < 0.501 ? "Half" : peak == 0 ? "Silent" : "Invalid")
       button "Record" disabled=(!armed) press=record
+      button "Video" disabled=(!armed) press=video
+      text `Failure ${failures} ${failure(started)?.code ?? ""}`
       button "Observe" press=watch
       text (watching && !pending(second) && !failed(second) && second == 0 ? "Idle" : "Waiting for level")
       button "Stop" press=finish
@@ -35,5 +45,8 @@ component App:
       match transcript:
         some(value):
           text value
+          if peak > 0:
+            audio src="app:/tmp/previous.m4a" paused=false playbackRate=1.25 playing=heard
+            text (playing ? "Playing" : "Starting")
         none:
           text "Pending"

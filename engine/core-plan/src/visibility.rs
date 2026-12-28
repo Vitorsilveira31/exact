@@ -1,6 +1,8 @@
 use crate::sites::{node_bindings, BindingKey};
 use crate::support::{VISIBILITY_ID, VISIBILITY_KEY};
 use crate::vocab::{NodeType, PropId, StyleId};
+use alloc::{vec, vec::Vec};
+use core::cell::LazyCell;
 use exact_plan::{BindingKind, BindingsRow, NodesId, NodesRow, Plan};
 
 pub fn selected(used: &crate::Counts) -> bool {
@@ -9,6 +11,11 @@ pub fn selected(used: &crate::Counts) -> bool {
 
 pub fn declaration(b: &BindingsRow) -> bool {
     b.kind == BindingKind::Style && b.id == VISIBILITY_ID
+}
+
+/// Whether any binding of the plan sets it.
+pub fn declared(p: &Plan) -> bool {
+    p.bindings.iter().any(|b| declaration(&b))
 }
 
 /// Scene projection of an admitted declaration. Admission checked the value and its owner.
@@ -26,30 +33,41 @@ pub fn passive_hidden_text(p: &Plan, n: &NodesRow) -> bool {
     n.node_type == NodeType::Text as u8 && passive(p, n, false)
 }
 
-impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
+impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
     /// A native caption or paragraph may draw its descendants as a single string.
-    pub fn hidden_content(&self, id: NodesId, leaf: &dyn Fn(NodesId) -> bool) -> bool {
+    /// `leaf` answers whether an element holds nothing.
+    pub fn hidden_content<'a>(
+        &'a self,
+        leaf: &'a dyn Fn(NodesId) -> bool,
+    ) -> impl Fn(NodesId) -> bool + use<'a, 'p, SELECT> {
         let p = self.plan;
-        let node = p.node(id);
-        ((passive_hidden_text(p, &node) && leaf(id)) || measurement_box(p, id, leaf))
-            && self.independent(&node)
+        let other = LazyCell::new(move || holds_other_content(p, leaf));
+        move |id| {
+            let node = p.node(id);
+            let hidden = if node.node_type == NodeType::View as u8 {
+                passive(p, &node, false) && !other[id.0 as usize]
+            } else {
+                passive_hidden_text(p, &node) && leaf(id)
+            };
+            hidden && self.independent(&node)
+        }
     }
 }
 
-fn measurement_box(p: &Plan, id: NodesId, leaf: &dyn Fn(NodesId) -> bool) -> bool {
-    let node = p.node(id);
-    node.node_type == NodeType::View as u8
-        && passive(p, &node, false)
-        && !crate::sites::mount_parents(p).any(|parent| parent == id)
-        && p.nodes
-            .iter()
-            .enumerate()
-            .filter(|(_, n)| n.parent == Some(id))
-            .all(|(i, n)| {
-                n.node_type == NodeType::Text as u8
-                    && leaf(NodesId(i as u32))
-                    && passive(p, &n, true)
-            })
+/// The elements that hold more than passive text, so none of them is a measurement box.
+fn holds_other_content(p: &Plan, leaf: &dyn Fn(NodesId) -> bool) -> Vec<bool> {
+    let mut other = vec![false; p.nodes.len()];
+    for (i, n) in p.nodes.iter().enumerate() {
+        if let Some(parent) = n.parent {
+            other[parent.0 as usize] |= n.node_type != NodeType::Text as u8
+                || !leaf(NodesId(i as u32))
+                || !passive(p, &n, true);
+        }
+    }
+    for id in crate::sites::mount_parents(p) {
+        other[id.0 as usize] = true;
+    }
+    other
 }
 
 fn passive(p: &Plan, n: &NodesRow, inherited: bool) -> bool {

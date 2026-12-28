@@ -633,3 +633,72 @@ fn button_faces_and_progress_follow_the_scoped_accent() {
         }
     }
 }
+
+/// Android draws a caption in the box that layout measured, from the side its direction starts.
+#[cfg(all(exact_native, exact_canvas_images, exact_android_canvas))]
+#[test]
+fn a_button_carries_what_android_needs_to_place_its_caption() {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::{SafeAreaInsets, DEFAULT_VIEWPORT};
+
+    let plan = contract::compile(
+        r#"component App:
+  state rtl = true
+  action turn:
+    rtl = !rtl
+  view:
+    column align-items="flex-start":
+      button testId="text":
+        text "Save"
+      button testId="both":
+        image "symbol:add"
+        text "Save"
+      button testId="large" gap=6:
+        image "symbol:add" font-size=30
+        text "Save"
+      view direction=(rtl ? "rtl" : "ltr"):
+        button press=turn testId="start" text-align="start":
+          text "Save"
+      with style(direction=(rtl ? "rtl" : "ltr")):
+        button testId="own" text-align="start":
+          text "Save"
+"#,
+    )
+    .unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let node = |scene: &wire::Mirror, name| scene.nodes[&scene.by_test_id(name).unwrap()].clone();
+    let added = |name| {
+        let button = node(&scene, name);
+        let parts = button.children.iter().map(|id| &scene.nodes[id]);
+        let symbol = parts.filter(|part| part.kind == 6).last().unwrap();
+        (
+            button.frame[2] - node(&scene, "text").frame[2],
+            symbol.font_size,
+        )
+    };
+    let body = DEFAULT_VIEWPORT.font;
+    assert_eq!(added("both"), (body, body));
+    assert_eq!(added("large"), (36., 30.));
+
+    for rtl in [true, false, true] {
+        let button = node(&scene, "start");
+        for name in ["start", "own"] {
+            let flags = node(&scene, name).flags;
+            assert_eq!(flags & exact_scene::flag::LAYOUTRTL != 0, rtl, "{name}");
+        }
+        let id = scene.by_test_id("start").unwrap();
+        assert!(session.press(scene.revision, id, button.generation, 1));
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+    }
+}

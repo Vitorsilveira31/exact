@@ -142,6 +142,35 @@ fn keyboard_dismiss_mode_is_inert_on_static_and_live_web() {
 }
 
 #[test]
+fn a_textarea_with_a_keyboard_dismiss_mode_publishes_the_same_page() {
+    let page = |mode: &str| {
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  state compact = false
+  action done:
+    compact = !compact
+    blur()
+  view:
+    column:
+      text (compact ? "Compact" : "Full")
+      textarea bind=draft{mode} aria-label="Draft"
+      button "Done" press=done
+"#
+        );
+        let (_dir, mut request) = fixture(&source);
+        request.development = false;
+        let result = build(&request);
+        assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+        std::fs::read_to_string(request.out.join("index.html")).unwrap()
+    };
+    let plain = page("");
+    for mode in [r#""interactive""#, r#"(compact ? "on-drag" : "none")"#] {
+        assert_eq!(page(&format!(" keyboardDismissMode={mode}")), plain);
+    }
+}
+
+#[test]
 fn route_scroll_keeps_declared_and_computed_scrollers() {
     let source = r#"component App
   state active = false

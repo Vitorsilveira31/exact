@@ -1,9 +1,9 @@
 // Native Apple (iOS/macOS) session adapter for `@exact/clipboard`
 // (LLP 1172.008 E2/E3/E7/E12, LLP 1172.008.000 §3.7, LLP 1209.003 D1).
 // Conforms to the generated `ExactClipboardCoreSlice`. HTML and PNG/APNG go through the one
-// shared Rust sanitizer over its C ABI (`include/exact_clipboard.h`); this file sanitizes
-// nothing itself. Operations run off the main actor (affinity `pool`) and hop to it only to
-// touch the pasteboard. Session-scoped, with zero process-wide mutable state (P12).
+// shared Rust sanitizer (`Sanitizer.swift`); this file sanitizes nothing itself.
+// Operations run off the main actor (affinity `pool`) and hop to it only to touch the
+// pasteboard. Session-scoped, with zero process-wide mutable state (P12).
 
 import ExactClipboardFFI
 import ExactModules
@@ -17,41 +17,6 @@ import os
 #if canImport(AppKit)
   import AppKit
 #endif
-
-/// Runs one shared Rust sanitizer over `input`, answering its bytes or its wire code.
-func exactClipboardSanitize(
-  _ input: [UInt8],
-  with sanitize: (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<ExactClipboardBuffer>?) ->
-    Int32
-) -> Result<[UInt8], ExactClipboardRefusal> {
-  var buffer = ExactClipboardBuffer(ptr: nil, len: 0)
-  let status = input.withUnsafeBufferPointer { raw in
-    sanitize(raw.baseAddress, raw.count, &buffer)
-  }
-  defer { exact_clipboard_buffer_free(&buffer) }
-  guard status == 0 else {
-    return .failure(
-      ExactClipboardRefusal(code: String(cString: exact_clipboard_status_code(status))))
-  }
-  guard let ptr = buffer.ptr else {
-    return .success([])
-  }
-  return .success(Array(UnsafeBufferPointer(start: ptr, count: buffer.len)))
-}
-
-func exactClipboardPlainText(sanitizedHtml html: [UInt8]) throws -> String {
-  switch exactClipboardSanitize(html, with: exact_clipboard_plain_text) {
-  case .success(let bytes):
-    return String(decoding: bytes, as: UTF8.self)
-  case .failure(let refusal):
-    throw ModuleCallError.custom(code: "SANITIZE_FAILED", message: refusal.code)
-  }
-}
-
-/// A sanitizer refusal, named by the wire code the Rust sanitizer gives it.
-struct ExactClipboardRefusal: Error, Sendable, Equatable {
-  let code: String
-}
 
 /// Session-scoped Apple pasteboard adapter for `@exact/clipboard`.
 /// Refuses calls after `destroy(sessionId:)` and unlinks every session temp spill file.
@@ -156,6 +121,9 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     if raw.count > Self.maxClipboardBytes {
       throw Self.tooLarge("clipboard HTML")
     }
+    if let text = args.text, text.utf8.count > Self.maxClipboardBytes {
+      throw Self.tooLarge("clipboard text")
+    }
     #if os(tvOS)
       throw Self.noPasteboard
     #else
@@ -164,7 +132,7 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
       switch exactClipboardSanitize(Array(raw), with: exact_clipboard_sanitize_html) {
       case .success(let bytes):
         clean = String(decoding: bytes, as: UTF8.self)
-        plain = try exactClipboardPlainText(sanitizedHtml: bytes)
+        plain = try args.text ?? exactClipboardPlainText(sanitizedHtml: bytes)
       case .failure(let refusal) where refusal.code == "PAYLOAD_TOO_LARGE":
         throw Self.tooLarge("clipboard HTML")
       case .failure(let refusal):
@@ -199,6 +167,13 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
 
   /// Sanitizes a PNG/APNG through the shared Rust sanitizer and writes the kept chunks.
   public func writePng(context: CallContext, args: ExactClipboard_WritePngArgs) async throws {
+    try await writePng(context: context, args: args, whileMounted: { true })
+  }
+
+  public func writePng(
+    context: CallContext, args: ExactClipboard_WritePngArgs,
+    whileMounted: @escaping @MainActor @Sendable () -> Bool
+  ) async throws {
     try admit("writePng", context, needsActivation: false)
     if args.png.count > Self.maxClipboardBytes {
       throw Self.tooLarge("clipboard PNG")
@@ -214,17 +189,22 @@ public final class ExactClipboardSession: ExactClipboardCoreSlice {
     }
     #if os(tvOS)
       throw Self.noPasteboard
-    #elseif canImport(UIKit)
+    #else
       let name = pasteboardName
       try await MainActor.run {
-        try Self.board(name).setData(clean, forPasteboardType: UTType.png.identifier)
-      }
-    #elseif canImport(AppKit)
-      let name = pasteboardName
-      await MainActor.run {
-        let pasteboard = Self.board(name)
-        pasteboard.clearContents()
-        pasteboard.setData(clean, forType: .png)
+        guard !Task.isCancelled, canWriteText(), whileMounted() else {
+          throw ModuleCallError.custom(
+            code: "FOREGROUND_REQUIRED", message: "writePng requires a mounted foreground session")
+        }
+        #if canImport(UIKit)
+          try Self.board(name).setData(clean, forPasteboardType: UTType.png.identifier)
+        #elseif canImport(AppKit)
+          let pasteboard = Self.board(name)
+          pasteboard.clearContents()
+          guard pasteboard.setData(clean, forType: .png) else {
+            throw Self.writeFailed("the pasteboard refused the PNG")
+          }
+        #endif
       }
     #endif
   }

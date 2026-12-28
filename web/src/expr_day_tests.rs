@@ -229,6 +229,83 @@ fn named_offsets_match_at_the_transition_and_refuse_invalid_inputs() {
     assert_eq!(pages(&[html], &ids)[0], expected);
 }
 
+/// Formats in a zone given by name, checked against their texts, with the ids of a page of them.
+pub(super) fn zoned() -> (String, Vec<String>) {
+    let day = |then: &str, now: &str, zone: &str| {
+        format!(r#"formatDay({then} + r.n, {now} + r.n, {zone}, "day-time")"#)
+    };
+    let time = |at: &str, zone: &str| format!(r#"formatTime({at} + r.n, {zone}, "short")"#);
+    let date = |at: &str, zone: &str| format!(r#"formatDate({at}, {zone}, "iso")"#);
+    let (saturday, sunday) = ("1772944200000", "1772955000000");
+    let (york, kolkata) = (r#""America/New_York""#, r#""Asia/Kolkata""#);
+    // The empty text of a row keeps the publisher from knowing the zone.
+    let label =
+        |mode: &str| format!(r#"formatDay({saturday} + r.n, {sunday} + r.n, {york}, "{mode}")"#);
+    let live = "`${r.id.slice(0, 0)}America/New_York`";
+    let unknown = r#""Mars/Olympus""#;
+    let late = "253402300800000";
+    let cases = [
+        (day(saturday, sunday, york), "Yesterday at 11:30 PM"),
+        (day(saturday, sunday, live), "Yesterday at 11:30 PM"),
+        (day(saturday, sunday, "-240"), "Today at 12:30 AM"),
+        (date("1772944200000 + r.n", york), "2026-03-07"),
+        // The clocks go from 1:59 to 3:00.
+        (time("1772953140000", york), "1:59 AM"),
+        (time("1772953200000", york), "3:00 AM"),
+        // The clocks show 1:30 twice.
+        (time("1793511000000", york), "1:30 AM"),
+        (time("1793514600000", york), "1:30 AM"),
+        (
+            day("1793511000000", "1793514600000", york),
+            "Today at 1:30 AM",
+        ),
+        (time("-19800000", kolkata), "12:00 AM"),
+        (date("-19800000 + r.n", kolkata), "1970-01-01"),
+        (date("-2208988800000 + r.n", york), "1899-12-31"),
+        (date("`2026-03-0${r.id.slice(0, 0)}8`", york), "2026-03-08"),
+        (date("`2026-03-0${r.id.slice(0, 0)}8`", unknown), ""),
+        (day(saturday, sunday, unknown), ""),
+        (time(saturday, unknown), ""),
+        (date("1772944200000 + r.n", unknown), ""),
+        (day(saturday, late, york), ""),
+        (day(saturday, "-62135596800001", york), ""),
+        (day(late, sunday, york), ""),
+        (label("list"), "Yesterday"),
+        (label("section"), "Yesterday"),
+        (label("day"), "Yesterday"),
+        (
+            format!(r#"formatDate({saturday} + r.n, {york}, "full")"#),
+            "Saturday, March 7, 2026",
+        ),
+        (
+            format!(r#"formatTime({sunday} + r.n, {york}, "2-digit")"#),
+            "03:30 AM",
+        ),
+    ];
+    let mut source = row_fixture();
+    let mut ids = Vec::new();
+    for (index, (call, _)) in cases.iter().enumerate() {
+        source.push_str(&format!("        text {call} testId=`{index}-${{r.id}}`\n"));
+        for row in rows().as_array().unwrap() {
+            ids.push(format!("{index}-{}", row["id"].as_str().unwrap()));
+        }
+    }
+    let expected = engine(&source, &ids);
+    for (index, (call, text)) in cases.iter().enumerate() {
+        assert_eq!(expected[&format!("{index}-a")], *text, "{call}");
+    }
+    (source, ids)
+}
+
+#[test]
+fn a_named_zone_gives_each_instant_its_own_offset() {
+    let (source, ids) = zoned();
+    let expected = engine(&source, &ids);
+    let html = build(&source).unwrap();
+    assert!(unused(&html).is_empty());
+    assert_eq!(pages(&[html], &ids)[0], expected);
+}
+
 #[test]
 fn only_changing_offsets_need_a_script() {
     use crate::expr::Helper;

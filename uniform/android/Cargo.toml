@@ -1,0 +1,38 @@
+# The uniform renderer in a view of an Android app (LLP 1172.023.007 D16): a scene drawn as tiles that
+# the host's canvas shows. Its own library, and in the checks' workspace, because the root one links no
+# GPU executor.
+[package]
+workspace = "../checks"
+name = "exact-uniform-android"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "exact_uniform"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+exact-vector = { path = "../../vector" }
+# The versions that the renderer and its checks have.
+memmap2 = "0.9"
+png = "0.18"
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+exact-uniform = { path = ".." }
+exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+exact-painted = { path = "../../painted" }
+exact-scene = { path = "../../scene" }
+jni = { version = "0.22.4", default-features = false }
+
+[build-dependencies]
+exact-uniform = { path = ".." }
+exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }

@@ -1,25 +1,33 @@
 //! Check the applied tables and the retained projection after each edit.
 use super::*;
 use crate::failure_tests::{Host, Op};
-use crate::kept_tests::{booted, present_one, settle};
+use crate::kept_tests::{booted, present_next, present_one, settle};
 
-/// Press on both hosts, and return what the delta projected, copied and compared.
-fn compare(delta: &mut Host, whole: &mut Host, step: &'static str) -> [u64; 3] {
+/// Press on both hosts, and return what the delta projected, copied and compared, and how many
+/// rows it read from the core.
+fn compare(delta: &mut Host, whole: &mut Host, step: &'static str) -> [u64; 4] {
     let press = |host: &mut Host| {
         let before = host.engine.table_work().unwrap();
         assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)", "{step}");
+        let reads = |host: &Host| {
+            let core = host.engine.session.as_ref().unwrap().core();
+            core.counters().reader_row_reads
+        };
+        let read = reads(host);
         let bytes = present_one(host);
+        let read = reads(host) - read;
         let after = host.engine.table_work().unwrap();
         let work = [
             after.sites_projected - before.sites_projected,
             after.bytes_copied - before.bytes_copied,
             after.entries_compared - before.entries_compared,
+            read,
         ];
         (bytes, work)
     };
     let (bytes, work) = press(delta);
     let (reference, walk) = press(whole);
-    let ([projected, copied, _], [full, walked, _]) = (work, walk);
+    let ([projected, copied, ..], [full, walked, ..]) = (work, walk);
     assert_eq!(bytes, reference, "{step}");
     assert_eq!(delta.scene.tables(), whole.scene.tables(), "{step}");
     if cfg!(debug_assertions) {
@@ -210,7 +218,7 @@ fn an_edit_beside_native_bars_costs_the_same_in_a_page_of_any_length() {
         assert_eq!(delta.scene.tables().sides.chrome, bars);
         work
     });
-    assert_eq!(work[0], work[1], "projected, copied and compared");
+    assert_eq!(work[0], work[1], "projected, copied, compared and read");
     // A release build counts nothing.
     assert!(work[0][0] > 0 || !cfg!(debug_assertions));
 }
@@ -390,6 +398,12 @@ fn pager_settles(pages: usize, key: &str, content: &str) {
 }
 
 fn boot_pager(plan: &Plan, pages: usize, seed: Seed) -> Host {
+    let host = boot_ios(plan, seed);
+    assert_eq!(host.scene.tables().sides.snapareas.len(), pages);
+    host
+}
+
+fn boot_ios(plan: &Plan, seed: Seed) -> Host {
     let mut inputs = crate::failure_tests::test_host(Viewport {
         width: 480.,
         height: 420.,
@@ -407,7 +421,6 @@ fn boot_pager(plan: &Plan, pages: usize, seed: Seed) -> Host {
         last: None,
     };
     settle(&mut host).unwrap();
-    assert_eq!(host.scene.tables().sides.snapareas.len(), pages);
     host
 }
 
@@ -565,6 +578,65 @@ fn a_label_edit_can_accompany_a_change_to_snap_padding() {
 }
 
 #[test]
+fn a_change_to_snap_spacing_alone_publishes_its_row() {
+    let plan = contract::compile(
+        r#"component App:
+  state port = 8
+  state area = 0
+  action pad:
+    port = port == 8 ? 16 : 8
+  action space:
+    area = area == 0 ? 5 : 0
+  action same:
+    port = port
+    area = area
+  view:
+    column:
+      button "Pad" testId="pad" press=pad
+      button "Space" testId="space" press=space
+      button "Same" testId="same" press=same
+      scroll width=200 height=100 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll-padding-left=port:
+        row width=400 height=100:
+          text "One" width=200 flex-shrink=0 scroll-snap-align="start"
+          text "Two" width=200 flex-shrink=0 scroll-snap-align="start" scroll-margin-left=area
+"#,
+    )
+    .unwrap();
+    let mut delta = boot_pager(&plan, 2, Seed::None);
+    let mut whole = boot_pager(&plan, 2, Seed::FullProjection);
+    // Where the port rests to show the second page.
+    let rest = |host: &Host| {
+        let sides = &host.scene.tables().sides;
+        let port = sides.snapports.values().next().unwrap().0;
+        sides
+            .snapareas
+            .values()
+            .map(|(area, _)| area.x)
+            .fold(0., f32::max)
+            - port.padding_left
+    };
+    assert_eq!(rest(&delta), 192.);
+    for (step, at) in [
+        ("pad", 184.),
+        ("space", 179.),
+        ("pad", 187.),
+        ("space", 192.),
+    ] {
+        compare(&mut delta, &mut whole, step);
+        assert_eq!(rest(&delta), at, "{step}");
+        assert_eq!(delta.apply(&Op::Press("same")), "(Queued, Accepted)");
+        assert!(delta.engine.take_revision().unwrap().is_none());
+    }
+    // Two changes before a frame that cancel out show nothing new, and one after them does.
+    for step in ["pad", "pad"] {
+        assert_eq!(delta.apply(&Op::Press(step)), "(Queued, Accepted)");
+    }
+    assert!(delta.engine.take_revision().unwrap().is_none());
+    compare(&mut delta, &mut whole, "pad");
+    assert_eq!(rest(&delta), 184.);
+}
+
+#[test]
 fn structural_edits_keep_snap_rows_in_scroller_coordinates() {
     for spacing in ["", " scroll-padding-left=inset"] {
         let source = format!(
@@ -609,4 +681,563 @@ fn structural_edits_keep_snap_rows_in_scroller_coordinates() {
             compare(&mut delta, &mut whole, step);
         }
     }
+}
+
+const PHOTOS: &str = r#"routes nav
+  home "/"
+    photo "/photo/:id"
+component App
+  state photos = [1, 2, 3]
+  action show(id: number)
+    nav = push(nav, path("photo", `${id}`))
+  action close
+    nav = back(nav)
+  action turn
+    photos = [3, 2, 1]
+  action lose
+    photos = [1, 3]
+  view
+    main navigationBack="back"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` navigationSource=(e.name == "photo" ? `photo-${e.params.id}` : "")
+          if e.name == "home"
+            for n in photos key=n
+              box id=`photo-${n}` testId=`photo-${n}` width=10 height=10
+          button "Two" press=show(2) testId=`two-${e.name}`
+          button "Three" press=show(3) testId=`three-${e.name}`
+          button "Turn" press=turn testId=`turn-${e.name}`
+          button "Lose" press=lose testId=`lose-${e.name}`
+          button "Close" press=close testId=`close-${e.name}`
+"#;
+
+/// The photo that each page grows out of, by the photo's `testId`.
+fn sources(h: &mut Host) -> Vec<Option<&'static str>> {
+    let shown = [1, 2, 3].map(|n| {
+        let name = ["photo-1", "photo-2", "photo-3"][n - 1];
+        let question = Question::Find {
+            test_id: name.into(),
+        };
+        match h.engine.sync(question) {
+            Ok(Answered::Node(Some(node))) => (node, name),
+            _ => (0, name),
+        }
+    });
+    let sides = &h.scene.tables().sides;
+    let mut entries: Vec<_> = sides.entries.values().map(|(entry, _)| *entry).collect();
+    entries.sort_by_key(|entry| entry.stack_order());
+    entries
+        .iter()
+        .map(|entry| {
+            let (row, _) = sides.route_sources.get(&u64::from(entry.node))?;
+            let photo = shown.iter().find(|(node, _)| *node == row.source);
+            Some(photo.expect("a source on a page").1)
+        })
+        .collect()
+}
+
+#[test]
+fn a_page_names_its_source_on_the_page_beneath_while_that_is_there() {
+    let plan = contract::compile(PHOTOS).unwrap();
+    let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = Seed::FullProjection;
+    assert_eq!(sources(&mut delta), [None]);
+    for (step, expected) in [
+        ("two-home", vec![None, Some("photo-2")]),
+        ("turn-photo", vec![None, Some("photo-2")]),
+        // The third photo is on the first page, which is not beneath the new one.
+        ("three-photo", vec![None, Some("photo-2"), None]),
+        ("close-photo", vec![None, Some("photo-2")]),
+        ("lose-photo", vec![None, None]),
+        ("turn-photo", vec![None, Some("photo-2")]),
+        ("close-photo", vec![None]),
+        ("three-home", vec![None, Some("photo-3")]),
+    ] {
+        compare(&mut delta, &mut whole, step);
+        assert_eq!(sources(&mut delta), expected, "{step}");
+    }
+    // The address of a photo opens its parent beneath, so Back can return it to its place.
+    let mut cold = Host::new(&plan);
+    cold.engine.open("/photo/2").unwrap();
+    cold.apply(&Op::Present);
+    assert_eq!(sources(&mut cold), [None, Some("photo-2")]);
+}
+
+#[cfg(exact_route_flights)]
+mod shared {
+    use super::*;
+
+    /// Photos that share a name with the large one of their page, which may come later, and a second
+    /// element that can take a photo's name.
+    const SHARED: &str = r#"routes nav
+  home "/"
+    photo "/photo/:id"
+component App
+  state photos = [1, 2, 3]
+  state loaded = true
+  state extra = "-"
+  action show(id: number)
+    nav = push(nav, path("photo", `${id}`))
+  action close
+    nav = back(nav)
+  action turn
+    photos = [3, 2, 1]
+  action lose
+    photos = [1, 3]
+  action load
+    loaded = !loaded
+  action copy
+    extra = "2"
+  action rename
+    extra = "4"
+  action refill
+    photos = [1, 2, 3]
+    loaded = !loaded
+  view
+    main navigationBack="back"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}`
+          if e.name == "home"
+            for n in photos key=n
+              box sharedElement=`photo-${n}` testId=`photo-${n}` width=10 height=10
+            box sharedElement=`photo-${extra}` testId="extra" width=5 height=5
+            text extra
+          elif loaded
+            box sharedElement=`photo-${e.params.id}` testId=`large-${e.params.id}` width=90 height=90
+          button "Two" press=show(2) testId=`two-${e.name}`
+          button "Three" press=show(3) testId=`three-${e.name}`
+          button "Four" press=show(4) testId=`four-${e.name}`
+          button "Turn" press=turn testId=`turn-${e.name}`
+          button "Lose" press=lose testId=`lose-${e.name}`
+          button "Load" press=load testId=`load-${e.name}`
+          button "Copy" press=copy testId=`copy-${e.name}`
+          button "Rename" press=rename testId=`rename-${e.name}`
+          button "Refill" press=refill testId=`refill-${e.name}`
+          button "Close" press=close testId=`close-${e.name}`
+"#;
+
+    /// The pairs of shared elements, by `testId`: the one above, then the one it came from.
+    fn pairs(h: &mut Host) -> Vec<(&'static str, &'static str)> {
+        let mut names = BTreeMap::new();
+        for name in [
+            "photo-1", "photo-2", "photo-3", "large-2", "large-3", "extra", "large-4",
+        ] {
+            let question = Question::Find {
+                test_id: name.into(),
+            };
+            if let Ok(Answered::Node(Some(node))) = h.engine.sync(question) {
+                names.insert(node, name);
+            }
+        }
+        let tables = h.scene.tables();
+        let rows = tables.sides.route_sources.values();
+        rows.map(|(row, _)| (names[&row.node], names[&row.source]))
+            .collect()
+    }
+
+    #[test]
+    fn only_pages_in_the_sheet_share_an_element_with_its_first_page() {
+        let source = r#"routes nav:
+  home "/":
+    sheet "/sheet" modal:
+      photo "/sheet/photo"
+component App:
+  action open(url: string):
+    nav = push(nav, url)
+  view:
+    main navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          box sharedElement="photo" width=20 height=20
+          if e.name == "home":
+            button "Open sheet" press=open("/sheet") testId="open"
+          elif e.name == "sheet":
+            button "Show photo" press=open("/sheet/photo") testId="show"
+"#;
+        let plan = contract::compile(source).unwrap();
+        let mut host = booted(&plan);
+        for (step, expected) in [("open", 0), ("show", 1)] {
+            assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+            present_one(&mut host);
+            assert_eq!(
+                host.scene.tables().sides.route_sources.len(),
+                expected,
+                "{step}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_element_names_the_one_that_shares_its_name_on_the_page_beneath() {
+        let plan = contract::compile(SHARED).unwrap();
+        let (mut delta, mut whole) = (booted(&plan), booted(&plan));
+        whole.engine.tests.seed = Seed::FullProjection;
+        let two = vec![("large-2", "photo-2")];
+        for (step, expected) in [
+            ("rename-home", vec![]),
+            ("four-home", vec![("large-4", "extra")]),
+            ("close-photo", vec![]),
+            ("two-home", two.clone()),
+            ("turn-photo", two.clone()),
+            ("load-photo", vec![]),
+            ("load-photo", two.clone()),
+            // The page beneath has the name twice.
+            ("copy-photo", vec![]),
+            ("rename-photo", two.clone()),
+            ("lose-photo", vec![]),
+            ("load-photo", vec![]),
+            // Both elements come with one change.
+            ("refill-photo", two.clone()),
+            // The third photo is on the first page, which is not beneath the new one.
+            ("three-photo", two.clone()),
+            ("close-photo", two),
+            ("close-photo", vec![]),
+        ] {
+            compare(&mut delta, &mut whole, step);
+            assert_eq!(pairs(&mut delta), expected, "{step}");
+        }
+    }
+}
+
+/// A page with a snap pager and three reorder lists: a plain one, one that shares its items
+/// and can be empty, and a grouped one. Its buttons change a row beside, above or inside them. `ROWS` is the length of the page beside them.
+const LISTS: &str = r#"component App:
+  state note = "a"
+  state notes = ["x"]
+  state tall = false
+  state off = false
+  state gone = false
+  state pad = 0
+  state inset = 0
+  state gap = 0
+  state snapping = true
+  state centered = false
+  state pages = 3
+  state body = "b"
+  state items = ["a", "b", "c"]
+  state grown = false
+  state named = true
+  state gripped = true
+  state agents = ["p", "q"]
+  state fixed = 0
+  state bin = []
+  state top = 0
+  state lent = true
+  action moved(item: string, before: string?, e: ReorderEvent):
+    note = item
+  action retext:
+    note = `${note}!`
+  action put:
+    notes = notes.concat([`n${notes.length}`])
+  action drop:
+    notes = notes.slice(1)
+  action stretch:
+    tall = !tall
+  action disable:
+    off = !off
+  action hide:
+    gone = !gone
+  action shift:
+    pad = 12 - pad
+  action space:
+    inset = 7 - inset
+  action part:
+    gap = 5 - gap
+  action snap:
+    snapping = !snapping
+  action align:
+    centered = !centered
+  action page:
+    pages = 7 - pages
+  action write:
+    body = `${body} b`
+  action turn:
+    items = items.slice(1).concat(items.slice(0, 1))
+  action push:
+    items = items.length > 4 ? ["a", "b", "c"] : items.concat([`i${items.length}`])
+  action empty:
+    items = items.length == 0 ? ["a", "b"] : items.slice(0, 0)
+  action grow:
+    grown = !grown
+  action rename:
+    named = !named
+  action grip:
+    gripped = !gripped
+  action enlist:
+    agents = agents.length > 3 ? ["p", "q"] : agents.concat([`g${agents.length}`])
+  action swap:
+    agents = agents.slice(1).concat(agents.slice(0, 1))
+  action fix:
+    fixed = fixed == 2 ? 0 : fixed + 1
+  action clash:
+    agents = agents.length == 2 ? ["p", "q", "q"] : ["p", "q"]
+  action fill:
+    bin = bin.length == 0 ? ["z"] : bin.slice(1)
+  action raise:
+    top = 9 - top
+  action lend:
+    lent = !lent
+  view:
+    column width=300:
+BUTTONS      column:
+        for n in range(ROWS) key=n:
+          text `Row ${n}`
+      text note
+      column:
+        for n in notes key=n:
+          row height=20:
+            text n
+      column padding-top=(tall ? 30 : 10):
+        text "Tall"
+      column margin-left=pad:
+        scroll overflow-x="auto" overflow-y="hidden" width=200 height=100 scroll-snap-type=(snapping ? "x mandatory" : "none")SPACING:
+          row height=100:
+            row height=100 flex-shrink=0 margin-left=pad:
+              for i in range(pages) key=i:
+                column width=200 height=100 flex-shrink=0 scroll-snap-align=(i == 0 && centered ? "center" : "start")MARGIN:
+                  text body width=60
+                  column:
+                    text "Foot"
+      if lent:
+        list id="bin" virtualized=true reorderGroup="board" reorderdrop=moved estimated-item-height=40 height=80 padding-top=top:
+          for item in bin key=item:
+            column height=40:
+              box reorderFor="bin" width=24 height=24
+              text item
+      column inert=off display=(gone ? "none" : "flex"):
+        list id=(named ? "todo" : "other") virtualized=true estimated-item-height=40 height=200:
+          for item in items key=item:
+            column height=(grown ? 50 : 40):
+              if gripped:
+                box reorderFor="todo" width=24 height=24
+              text `${item} ${body}`
+        list id="agents" height=400 listStyle="inset-grouped" reorderdrop=moved:
+          section:
+            row:
+              text body
+          section:
+            for agent in agents key=agent:
+              row height=60:
+                box reorderFor="agents" width=44 height=44 touch-action="none" aria-disabled=(fixed == 2 || fixed == 1 && agent == "p")
+                text agent
+"#;
+
+/// The steps of [`LISTS`]. The first five leave every snap and reorder row as it is.
+const STEPS: [&str; 26] = [
+    "retext", "put", "drop", "stretch", "write", "disable", "hide", "shift", "space", "part",
+    "snap", "align", "page", "turn", "push", "empty", "grow", "rename", "grip", "enlist", "swap",
+    "fix", "clash", "fill", "raise", "lend",
+];
+
+fn lists(rows: usize, spacing: bool) -> Plan {
+    let buttons: String = (STEPS.iter())
+        .map(|step| {
+            format!("      button press={step} testId=\"{step}\":\n        text \"{step}\"\n")
+        })
+        .collect();
+    let write = |name: &str, value| match spacing {
+        true => format!(" scroll-{name}-left={value}"),
+        false => String::new(),
+    };
+    let source = LISTS
+        .replace("BUTTONS", &buttons)
+        .replace("ROWS", &rows.to_string())
+        .replace("SPACING", &write("padding", "inset"))
+        .replace("MARGIN", &write("margin", "gap"));
+    contract::compile(&source).unwrap()
+}
+
+/// Presses one or two random buttons before each frame, on an engine that publishes the
+/// changes and on one that walks the whole scene. Returns the first step where they differ.
+fn random_steps(seed: u64, stand: bool) -> Option<String> {
+    let mut state = seed;
+    let mut below = |n| {
+        state = (state.wrapping_mul(6_364_136_223_846_793_005)).wrapping_add(1);
+        (state >> 33) as usize % n
+    };
+    let plan = lists(4, seed % 2 == 0);
+    let mut delta = boot_ios(&plan, Seed::None);
+    let mut whole = boot_ios(&plan, Seed::FullProjection);
+    delta.engine.view.sites.defects.stand = stand;
+    let mut taken = Vec::new();
+    for _ in 0..80 {
+        for _ in 0..=below(2) {
+            let step = STEPS[below(STEPS.len())];
+            taken.push(step);
+            for host in [&mut delta, &mut whole] {
+                assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)", "{step}");
+            }
+        }
+        let (next, reference) = (present_next(&mut delta), present_next(&mut whole));
+        let held = |host: &Host| {
+            let last = host.engine.view.last.as_ref().unwrap();
+            (last.tables.clone(), last.rows.image())
+        };
+        if next != reference
+            || delta.scene.tables() != whole.scene.tables()
+            || held(&delta) != held(&whole)
+        {
+            return Some(format!("seed {seed}: {taken:?}"));
+        }
+        taken.push("|");
+    }
+    None
+}
+
+#[test]
+// The page has a grouped list with a grip, which AppKit refuses.
+#[cfg(not(exact_host_appkit))]
+fn random_edits_publish_the_snap_and_reorder_rows_of_a_whole_walk() {
+    for seed in 0..12 {
+        assert_eq!(random_steps(seed, false), None);
+    }
+    // Rows that stand whatever changed are seen to be wrong.
+    assert!((0..2).all(|seed| random_steps(seed, true).is_some()));
+}
+
+/// An empty list that shares its items has a reorder row and no handle. Without a paint order
+/// in the app, nothing but its group makes a new one read the page again.
+#[test]
+fn an_empty_list_with_a_group_publishes_its_reorder_row_when_it_arrives() {
+    let plan = contract::compile(
+        r#"component App:
+  state lent = false
+  state bin: string[] = []
+  action moved(item: string, before: string?, e: ReorderEvent):
+    lent = true
+  action lend:
+    lent = !lent
+  view:
+    column width=300:
+      button press=lend testId="lend":
+        text "Lend"
+      for n in range(20) key=n:
+        text `Row ${n}`
+      if lent:
+        list id="bin" virtualized=true reorderGroup="board" reorderdrop=moved estimated-item-height=40 height=80:
+          for item in bin key=item:
+            column height=40:
+              box reorderFor="bin" width=24 height=24
+              text item
+"#,
+    )
+    .unwrap();
+    let mut delta = boot_ios(&plan, Seed::None);
+    let mut whole = boot_ios(&plan, Seed::FullProjection);
+    assert!(!delta.engine.view.sites.stacking);
+    for rows in [1, 0, 1] {
+        compare(&mut delta, &mut whole, "lend");
+        assert_eq!(delta.scene.tables().sides.reorders.len(), rows);
+    }
+}
+
+/// A change that no pager or reorder list reads is published from its own rows, whatever the
+/// length of the page. It can move them or change a text inside them. A list whose handles are
+/// all disabled stands as well.
+#[test]
+// The page has a grouped list with a grip, which AppKit refuses.
+#[cfg(not(exact_host_appkit))]
+fn an_edit_beside_a_pager_and_reorder_lists_costs_the_same_in_a_page_of_any_length() {
+    for (spacing, locked) in [(false, false), (true, false), (false, true)] {
+        let work = [40, 400].map(|rows| {
+            let plan = lists(rows, spacing);
+            let mut delta = boot_ios(&plan, Seed::None);
+            let mut whole = boot_ios(&plan, Seed::FullProjection);
+            for step in ["fix", "fix"].iter().filter(|_| locked) {
+                compare(&mut delta, &mut whole, step);
+            }
+            [0, 1, 2, 3, 4].map(|step| compare(&mut delta, &mut whole, STEPS[step]))
+        });
+        assert_eq!(work[0], work[1], "projected, copied, compared and read");
+        // A release build counts nothing.
+        assert!(work[0][0][0] > 0 || !cfg!(debug_assertions));
+    }
+}
+
+/// Overlapping items, one group to 40 points of height: `order` alone, `z-index` beside it,
+/// an absolutely positioned sibling, one grid cell, a level-0 sibling, a plain row under a
+/// later sibling, and a block, which has no `order`.
+const OVERLAPS: &str = r#"component App
+  state on = true
+  action flip
+    on = !on
+  view
+    column width=300
+      row height=40 padding-left=20
+        button testId="a" press=flip width=60 height=40 margin-left=-20 order=(on ? 1 : 0)
+          text "a"
+        button testId="b" press=flip width=60 height=40 margin-left=-20
+          text "b"
+        button testId="c" press=flip width=60 height=40 margin-left=-20 order=(on ? -1 : 0)
+          text "c"
+      row height=40 padding-left=20
+        button testId="d" press=flip width=60 height=40 margin-left=-20 order=1
+          text "d"
+        button testId="e" press=flip width=60 height=40 margin-left=-20 z-index=1
+          text "e"
+      row height=40 position="relative"
+        button testId="f" press=flip position="absolute" left=30 top=0 width=60 height=40 order=2
+          text "f"
+        button testId="g" press=flip position="relative" width=60 height=40 order=1
+          text "g"
+      view display="grid" height=40 grid-template-columns="60px" grid-template-rows="40px"
+        button testId="h" press=flip width=60 height=40 grid-column=1 grid-row=1 order=(on ? 1 : 0)
+          text "h"
+        button testId="i" press=flip width=60 height=40 grid-column=1 grid-row=1
+          text "i"
+      row height=40
+        button testId="j" press=flip width=60 height=40 order=1
+          text "j"
+        button testId="k" press=flip width=60 height=40 position="relative" left=30
+          text "k"
+      row height=40
+        button testId="l" press=flip width=60 height=40 order=(on ? 2 : 0)
+          text "l"
+      button testId="m" press=flip width=60 height=40 margin-top=-20
+        text "m"
+      view
+        button testId="n" press=flip width=60 height=40 position="relative" order=1
+          text "n"
+        button testId="o" press=flip width=60 height=40 position="relative" margin-top=-20
+          text "o"
+"#;
+
+/// The two buttons at a point of [`OVERLAPS`], the lower one first, as it starts and after a
+/// press. Chromium's `elementFromPoint` gives the same top ones for its web publication.
+const PAIRS: [(f32, f32, [[&str; 2]; 2]); 8] = [
+    (45., 20., [["c", "b"], ["a", "b"]]),
+    (85., 20., [["b", "a"], ["b", "c"]]),
+    (45., 60., [["d", "e"]; 2]),
+    (45., 100., [["f", "g"]; 2]),
+    (30., 140., [["i", "h"], ["h", "i"]]),
+    (75., 180., [["j", "k"]; 2]),
+    (30., 230., [["l", "m"]; 2]),
+    (30., 290., [["n", "o"]; 2]),
+];
+
+#[test]
+fn a_later_order_paints_on_top_and_takes_the_touch() {
+    let plan = contract::compile(OVERLAPS).unwrap();
+    let mut delta = booted(&plan);
+    let mut whole = booted(&plan);
+    whole.engine.tests.seed = Seed::FullProjection;
+    let reading = delta.scene.all_reading_order();
+    for step in 0..3 {
+        if step != 0 {
+            compare(&mut delta, &mut whole, "a");
+        }
+        let painted = delta.scene.paint_order();
+        let place = |id: u32| painted.iter().position(|&n| n == id).unwrap();
+        for (x, y, pairs) in PAIRS {
+            let [under, top] = pairs[step % 2].map(|name| delta.node(name));
+            assert!(place(under) < place(top), "{x},{y} at step {step}");
+            let hit = delta.scene.hit(x, y, &|_| (0., 0.));
+            assert_eq!(hit, Some(top), "{x},{y} at step {step}");
+        }
+        assert_eq!(delta.scene.all_reading_order(), reading, "step {step}");
+    }
+    // UIKit draws no view for a plain box. A row whose items have ranks keeps one.
+    let l = delta.node("l");
+    let row = delta.scene.parent(l).unwrap();
+    let (row, _) = delta.scene.row::<exact_scene::PaintOrder>(row).unwrap();
+    assert_eq!((row.rank, row.isolated), (0, 1));
 }

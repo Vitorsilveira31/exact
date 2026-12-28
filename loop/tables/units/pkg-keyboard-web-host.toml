@@ -8,6 +8,6 @@ exclusive = ["build-directory"]
 
 gate = true
 
-paths = ["web/src/modules.js", "web/src/modules.rs", "modules/packages/keyboard/web/keyboard.mjs", "modules/packages/keyboard/web/keyboard-host.test.mjs"]
+paths = ["web/src/modules.js", "web/src/modules.rs", "web/src/modules_tests.rs", "modules/packages/keyboard/web/keyboard.mjs", "modules/packages/keyboard/web/keyboard-host.test.mjs"]
 
 reason = "Two @exact/keyboard sessions in one document, each started as exact-static-web starts them ($mounted(root)), dismiss only their own root's focused input, with the seeds of no root, a document-element root and a mount without a root: a change to web/src/modules.{js,rs} or the keyboard's Web adapter blocks on it."

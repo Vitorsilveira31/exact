@@ -662,6 +662,10 @@ impl Shaper for CoreTextShaper {
     fn metrics(&mut self, font: FontId) -> FontMetrics {
         self.fonts.metrics(font)
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.fonts
+            .resolve_font(style.font, style.size, style.weight)
+    }
     fn fallback(
         &mut self,
         text: &str,
@@ -671,9 +675,7 @@ impl Shaper for CoreTextShaper {
         if text.is_empty() {
             return vec![];
         }
-        let requested = self
-            .fonts
-            .resolve_font(style.font, style.size, style.weight);
+        let requested = self.primary(style);
         if let Some(mask) = self.fonts.ascii_cmap_mask(requested) {
             let covered = |b: u8| {
                 matches!(b, b'\n' | b'\r' | b'\t')
@@ -895,6 +897,13 @@ impl Shaper for CoreTextShaper {
             provider: "CFStringTokenizer".into(),
             version: core_foundation_version().to_string(),
         })
+    }
+    fn language(&mut self, tag: &str) -> Lang {
+        if tag.is_empty() {
+            Lang::default()
+        } else {
+            self.fonts.lang(tag)
+        }
     }
     fn capabilities(&self) -> ShaperCapabilities {
         // Core Text shapes a line's range in context and emits fail-closed

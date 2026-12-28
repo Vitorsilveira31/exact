@@ -1,4 +1,5 @@
 use super::*;
+use exact_apple_tool::ledger;
 
 pub(super) fn geometry(row: &Value) -> Vec<String> {
     let mut errors = vec![];
@@ -236,7 +237,7 @@ fn a_floor_of_two_lines_is_as_high_as_two_lines() -> Result<()> {
 }
 
 #[test]
-#[ignore = "links the admitted line-height fixture and records every device byte"]
+#[ignore = "checks the device bytes of the line-height fixture built for the store"]
 fn line_height_device_bytes() -> Result<()> {
     let name = "text-line-height";
     let dir = root().join("target/line-height-device");
@@ -244,7 +245,7 @@ fn line_height_device_bytes() -> Result<()> {
     fs::write(dir.join("app.contract"), line_fixture()).map_err(|e| e.to_string())?;
     fs::copy(root().join("apps/notes/app.json"), dir.join("app.json"))
         .map_err(|e| e.to_string())?;
-    let product = build::build_app_from(
+    let product = build::build_app_core_from(
         build::Options {
             simulator: false,
             development: false,
@@ -261,6 +262,17 @@ fn line_height_device_bytes() -> Result<()> {
     eprintln!(
         "line-height fixture: executable {} bytes; bundle {} bytes",
         product.executable_bytes, product.bundle_bytes
+    );
+    // The device ratchets' List product shows that this name still finds the collection window.
+    let map = ledger::product_link_map(&product)?;
+    let windows: Vec<_> = ledger::live_symbols(&map)?
+        .into_iter()
+        .map(String::from_utf8_lossy)
+        .filter(|symbol| symbol.contains("measure_window"))
+        .collect();
+    assert!(
+        windows.is_empty(),
+        "{name} has no list and links the collection window: {windows:?}"
     );
     exact_apple_tool::ratchets::check_product(name, &product)
 }

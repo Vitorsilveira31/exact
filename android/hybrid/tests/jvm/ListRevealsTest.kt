@@ -14,7 +14,10 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
     val namedBlur = intArrayOf(7, 4, 0, 0, 0, 0)
     val margin = intArrayOf(2, 0, 64, 0, 0, 0)
     val reveal = intArrayOf(2, 1, 0, 3, 1, 0)
-    val mixed = commands(blur, margin, reveal, focus, reveal, namedBlur)
+    val select = intArrayOf(7, 5, 6, 2, 0, 0)
+    val selectAll = intArrayOf(8, 6, 0, Int.MAX_VALUE, 0, 0)
+    val ticket = intArrayOf(9, 16, 0, 0, 0, 0)
+    val mixed = commands(blur, margin, ticket, reveal, focus, select, selectAll, reveal, namedBlur)
     check(mixed.blursField(0, 0, 7)) { "dismiss must not restore a blurred page field" }
     check(!mixed.blursField(0, 7, 7)) { "a dialog blur must leave the page restoration intact" }
     check(commands(reveal, blur, focus).blursField(7, 7, 7)) { "a blur may follow a reveal" }
@@ -27,22 +30,126 @@ internal fun testListReveals(emptyScene: () -> ByteBuffer) {
             order.add("reveal ${batch.int}")
             batch.position(batch.position() + 20)
         }
-    }, { id, isBlur -> order.add(if (isBlur) "blur $id" else "focus $id") })
-    requireHybridEquals(listOf("blur 0", "reveal 2", "reveal 2", "focus 7", "reveal 2", "blur 7"), order, "command order")
+    }, { id, anchor, edge -> order.add("select $id $anchor $edge") }, { id, isBlur -> order.add(if (isBlur) "blur $id" else "focus $id") }, { _, _ -> error("no format") })
+    requireHybridEquals(listOf("blur 0", "reveal 2", "reveal 9", "reveal 2", "focus 7", "select 7 6 2", "focus 8", "select 8 0 ${Int.MAX_VALUE}", "reveal 2", "blur 7"), order, "command order")
     requireHybridEquals(listOf(false, true), finalBatches, "only the last reveal can glide")
     check(!mixed.hasRemaining())
+    finalBatches.clear()
+    commands(reveal, focus, intArrayOf(2, 17, 0, 0, 0, 0)).applyFieldCommands({ batch, finalBatch ->
+        finalBatches.add(finalBatch)
+        batch.position(batch.limit())
+    }, { _, _, _ -> }, { _, _ -> }, { _, _ -> })
+    requireHybridEquals(listOf(false, true), finalBatches, "a reveal before scrollBy cannot glide")
     requireThrows("missing editor") { commands(focus, intArrayOf(0, 3, 0, 0, 0, 0)) }
+    requireThrows("missing editor") { commands(intArrayOf(0, 5, 0, 1, 0, 0)) }
+    requireThrows("invalid range") { commands(intArrayOf(7, 5, 0, -1, 0, 0)) }
     val named = commands(namedBlur)
     check(named.blursField(0, 0, 7)) { "dismissing would restore the blurred field" }
     check(!named.blursField(0, 0, 8)) { "another field must still restore" }
     requireThrows("invalid field command padding") { commands(intArrayOf(7, 3, 1, 0, 0, 0)) }
     testListRevealMoves { commands(*it) }
+    testTranslatedReveal { commands(*it) }
     testInertScrollOffset { commands(*it) }
     testSheetRevealMoves { commands(*it) }
     requireThrows("truncated reveal") { commands(intArrayOf(2, 1, 0)) }
     requireThrows("invalid offset") { commands(intArrayOf(2, 2, Float.NaN.toBits(), 0, 0, 0)) }
+    requireThrows("invalid distance") { commands(intArrayOf(2, 17, 0, Float.NaN.toBits(), 0, 0)) }
+    testScrollBy { commands(*it) }
     testListRevealScrollWrites()
     testSmoothRevealStart()
+}
+
+private fun testScrollBy(commands: (Array<out IntArray>) -> ByteBuffer) {
+    val scene = SceneState()
+    fun scroller(id: Int) = SceneNode(id).apply {
+        flags = FLAG_SCROLLS
+        parentId = id - 1
+        width = 200f
+        height = 100f
+        contentWidth = 260f
+        contentHeight = 1000f
+        scene.nodes[id] = this
+    }
+    val outer = scroller(1).apply { children = intArrayOf(2) }
+    val inner = scroller(2)
+    scene.roots = intArrayOf(1)
+    var stopped = 0
+    fun by(node: SceneNode, x: Float, y: Float, drag: Int = 0, glide: Int = 0): List<Int> {
+        val moved = mutableListOf<Int>()
+        val row = intArrayOf(node.id, 17, x.toBits(), y.toBits(), 0, 0)
+        scene.revealRows(commands(arrayOf(row)), drag != 0, drag, {}, glide, { stopped++ }) { owner, left, top, landing ->
+            check(landing == null) { "scrollBy jumps" }
+            owner.scrollX = left
+            owner.scrollY = top
+            moved.add(owner.id)
+        }
+        return moved
+    }
+    requireHybridEquals(listOf(1), by(outer, 0f, 200f), "only the named scroller moves")
+    requireHybridEquals(listOf(0f, 200f, 0f), listOf(outer.scrollX, outer.scrollY, inner.scrollY), "by 200")
+    by(outer, 500f, 90000f)
+    requireHybridEquals(60f to 900f, outer.scrollX to outer.scrollY, "stops at the end")
+    by(outer, -10f, -90000f)
+    requireHybridEquals(50f to 0f, outer.scrollX to outer.scrollY, "stops at the start")
+    by(outer, 0f, 40f, glide = 1)
+    requireHybridEquals(1, stopped, "a fling gives way")
+    requireHybridEquals(emptyList<Int>(), by(outer, 0f, 40f, drag = 1), "a finger keeps its scroller")
+    inner.height = 0f
+    requireHybridEquals(listOf(2), by(inner, 0f, 40f), "a collapsed scroller moves, as in a browser")
+    inner.height = 100f
+    inner.scrollY = 0f
+    // A glide would end where the reveal lands and lose the distance.
+    val row = SceneNode(3).apply { parentId = 2; y = 300f; width = 200f; height = 50f }
+    scene.nodes[3] = row
+    inner.children = intArrayOf(3)
+    val smooth = intArrayOf(3, 1, 0, 3, 1, 0)
+    val further = intArrayOf(2, 17, 0, 25f.toBits(), 0, 0)
+    scene.revealRows(commands(arrayOf(smooth, further)), false, 0, {}, 0, {}) { owner, left, top, landing ->
+        check(landing == null) { "a reveal before scrollBy glides" }
+        owner.scrollX = left
+        owner.scrollY = top
+    }
+    requireHybridEquals(325f, inner.scrollY, "scrollBy adds to the reveal before it")
+    outer.flags = FLAG_SCROLLS or FLAG_COVERED
+    requireHybridEquals(emptyList<Int>(), by(inner, 0f, 40f), "a covered page stays")
+    outer.flags = FLAG_SCROLLS
+    inner.inert = true
+    requireHybridEquals(emptyList<Int>(), by(inner, 0f, 40f), "an inert scroller stays")
+}
+
+private fun testTranslatedReveal(commands: (Array<out IntArray>) -> ByteBuffer) {
+    val scene = SceneState()
+    fun box(id: Int, x: Float, y: Float, width: Float, height: Float, child: Int = 0) = SceneNode(id).also {
+        it.parentId = id - 1
+        it.x = x
+        it.y = y
+        it.width = width
+        it.height = height
+        if (child != 0) it.children = intArrayOf(child)
+        scene.nodes[id] = it
+    }
+    val list = box(1, 0f, 0f, 120f, 100f, child = 2).apply {
+        flags = FLAG_SCROLLS
+        contentWidth = 800f
+        contentHeight = 900f
+    }
+    scene.roots = intArrayOf(1)
+    box(2, 100f, 80f, 80f, 40f, child = 3)
+    box(3, 60f, 240f, 40f, 20f)
+    scene.entryByNode[2] = SceneEntry(1, 2, 1, 40f, 80f, 0, 0, 0, 0, true, false, false)
+    val transforms = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+    transforms.putInt(0x45585446).put(1.toByte()).putInt(0).putInt(2)
+    transforms.putInt(2).putFloat(7f).putFloat(15f).putFloat(0f).putFloat(0f).putFloat(0f)
+    transforms.putInt(3).putFloat(-5f).putFloat(8f).putFloat(50f).putFloat(25f).putFloat(0f)
+    check(scene.transforms.applyTail(transforms.apply { flip() }, scene))
+    var landing: ListLanding? = null
+    scene.revealRows(commands(arrayOf(intArrayOf(3, 1, 0, 0, 1, 0))), false, 0, {}, 0, {}) { owner, left, top, end ->
+        // 100 + 7 + a column at 40, then 60 - 5 + half of 40; 80 + 15, then 240 + 8 + a quarter of 20.
+        requireHybridEquals(listOf(list.id, 222f, 348f), listOf(owner.id, left, top), "reveal of a translated row")
+        landing = end
+    }
+    scene.entryByNode[2] = scene.entryByNode.getValue(2).copy(colX = 64f)
+    requireHybridEquals(246f to 348f, checkNotNull(landing)(), "the glide follows its column")
 }
 
 private fun testInertScrollOffset(commands: (Array<out IntArray>) -> ByteBuffer) {
@@ -149,6 +256,15 @@ private fun testListRevealMoves(commands: (Array<out IntArray>) -> ByteBuffer) {
     row.y = 1250f
     run(align(0))
     requireHybridEquals(1150f to false, moves.last(), "last chapter clamps to the extent")
+    row.y = 0f
+    row.width = 0f
+    row.height = 0f
+    run(align(0))
+    requireHybridEquals(0f to false, moves.last(), "an empty box at the top still has a place")
+    row.width = 300f
+    row.height = 250f
+    row.y = 1250f
+    run(align(0))
     val count = moves.size
     row.y = 0f
     list.flags = FLAG_SCROLLS or FLAG_COVERED
@@ -444,19 +560,20 @@ internal class ScrollFrames {
 
     fun publish(
         revision: Long, geometry: Int, left: Float? = null, top: Float? = null,
-        whole: Boolean = revision == 1L, generation: Int = 1,
+        whole: Boolean = revision == 1L, generation: Int = 1, flags: Int = 0, width: Float = 720f,
+        height: Float = 600f,
     ): SceneNode {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(revision).putInt(1).put(if (whole) 1.toByte() else 0.toByte())
         buf.putInt(1).putInt(1).putInt(0).putInt(0).putInt(1)
         buf.putInt(1).put((MASK_GEOM or MASK_SCROLL).toByte())
         buf.putInt(generation).put(KIND_SCROLL.toByte()).put(ROLE_NONE.toByte())
-        buf.putInt(FLAG_SCROLLS).putInt(0)
+        buf.putInt(FLAG_SCROLLS or flags).putInt(0)
         buf.putFloat(0f).putFloat(0f).putFloat(240f).putFloat(120f).put(geometry.toByte())
         if (left != null) buf.putFloat(left)
         if (top != null) buf.putFloat(top)
         // Both axes can move. The action receives just the authored axis.
-        buf.putFloat(720f).putFloat(600f).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
+        buf.putFloat(width).putFloat(height).putFloat(Float.POSITIVE_INFINITY).putFloat(Float.NEGATIVE_INFINITY)
         repeat(4) { buf.putInt(0) }
         scene.applyDelta(buf.array().copyOf(buf.position()))
         return checkNotNull(scene.nodes[1])
@@ -524,6 +641,14 @@ private fun testListRevealScrollWrites() = with(ScrollFrames()) {
     publish(11, 8, top = 120f)
     publish(12, 10, top = 120f)
     check(takeWrite() == null) { "a pending top must not report the untouched left" }
+    publish(13, 0).moveScroll(0f, 400f)
+    check(publish(14, 0, height = 300f).scrollY == 180f)
+    requireHybridEquals(180f, takeWrite(), "a page that became shorter reports where that left the reader")
+    publish(15, 0, height = 200f, flags = FLAG_COVERED)
+    check(takeWrite() == null) { "a covered page reported" }
+    publish(16, 0)
+    requireHybridEquals(80f, takeWrite(), "a page that became shorter under a cover reports when it shows")
+    check(takeWrite() == null)
 }
 
 private fun testSmoothRevealStart() = with(ScrollFrames()) {

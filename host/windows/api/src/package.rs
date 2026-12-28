@@ -34,6 +34,10 @@ pub struct Window {
     pub keep_running: bool,
 }
 
+fn unset(delays: &exact_linux_api::hints::Delays) -> bool {
+    *delays == [None; 2]
+}
+
 fn framed(kind: &WindowKind) -> bool {
     *kind == WindowKind::Framed
 }
@@ -101,6 +105,13 @@ pub struct App {
     /// Sample rows that the installed copy can edit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<exact_linux_api::Binding>,
+    /// The streams that `event_streams` declares, as `contract::Manifest::native_streams` gives
+    /// them (LLP 1016.000 D11).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub streams: String,
+    /// How long the pointer and the focus rest on a button before its hint opens.
+    #[serde(default, skip_serializing_if = "unset")]
+    pub hints: exact_linux_api::hints::Delays,
     /// The app has functions in app.ts.
     #[serde(default)]
     pub script: bool,
@@ -111,6 +122,9 @@ pub struct App {
     #[cfg(feature = "modules")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub providers: Option<String>,
+    #[cfg(feature = "surfaces")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub surfaces: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -126,6 +140,14 @@ struct Header {
 }
 
 impl App {
+    /// Check again once the script grants and native modules are known.
+    pub fn check_id(&self, plan: &Plan) -> Result<(), String> {
+        if self.id == UNNAMED && keeps(self, plan) {
+            return Err("Set app.id in app.json, so that what this app saves is its own.".into());
+        }
+        Ok(())
+    }
+
     /// The name of the app's program and folder. Windows refuses some
     /// characters, a final dot or space, and the names of devices. An archiver
     /// reads a leading hyphen or at sign as an option.
@@ -165,6 +187,12 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
             "app.id {id:?} needs letters, digits, dots, hyphens or underscores"
         ));
     }
+    #[cfg(feature = "surfaces")]
+    let surfaces = json["surfaces"]
+        .as_object()
+        .into_iter()
+        .flat_map(|rows| rows.keys().cloned())
+        .collect();
     let name = json["app"]["name"].as_str().unwrap_or("Exact").trim();
     if name.is_empty() || name.len() > 100 || name.chars().any(char::is_control) {
         return Err("app.name needs 1 to 100 printable characters".into());
@@ -188,11 +216,15 @@ pub fn describe(root: &Path, dev: bool) -> Result<App, String> {
         version: json["app"]["version"].as_str().unwrap_or("0.0.0").into(),
         start: json["start_url"].as_str().unwrap_or("/").into(),
         window,
+        hints: exact_linux_api::hints::declared(&json)?,
         dev,
         script: root.join("app.ts").is_file(),
         module: Vec::new(),
+        streams: String::new(),
         #[cfg(feature = "modules")]
         providers: None,
+        #[cfg(feature = "surfaces")]
+        surfaces,
     })
 }
 
@@ -217,9 +249,31 @@ fn device(stem: &str) -> bool {
         || matches!(port, Some("¹" | "²" | "³"))
 }
 
+/// A download can replace a file below any granted subfolder of app:/data/.
+#[cfg(feature = "script")]
+fn downloads(module: &[u8]) -> bool {
+    use exact_grants::{Grant, GrantSet};
+    let Ok(lines) = exact_js_ibex::fetch_grants(module) else {
+        return false;
+    };
+    GrantSet::parse(&lines.join("\n")).is_ok_and(|grants| {
+        grants.iter().any(|grant| match grant {
+            Grant::FsWrite(prefix) => {
+                prefix.covers("app:/data")
+                    || matches!(prefix.components(), [ns, dir, ..] if ns == "app:" && dir == "data")
+            }
+            _ => false,
+        })
+    })
+}
+
 /// Whether the app needs a folder. Its processes then share one at a time. An overlay and a
 /// window that a person closed have no taskbar button, so a second start has to find them.
 pub fn keeps(app: &App, plan: &Plan) -> bool {
+    #[cfg(feature = "script")]
+    if !app.module.is_empty() && downloads(&app.module) {
+        return true;
+    }
     // A native module can write files of its own there.
     #[cfg(feature = "modules")]
     let modules = app.providers.is_some();
@@ -237,7 +291,7 @@ pub fn keeps(app: &App, plan: &Plan) -> bool {
 /// Whether the plan sends anything that a server could act on.
 pub fn writes(plan: &Plan) -> bool {
     let mut requests = plan.fetches.iter();
-    requests.any(|request| plan.str(request.method) != "GET")
+    requests.any(|request| !matches!(plan.str(request.method), "GET" | "socket"))
 }
 
 fn first(refusals: Vec<Refusal>) -> String {
@@ -249,6 +303,9 @@ fn first(refusals: Vec<Refusal>) -> String {
 
 pub fn encode(app: &App, plan: &Plan, art: &Art) -> Result<Vec<u8>, String> {
     let runner = admit(plan, app).map_err(first)?;
+    if app.id == UNNAMED && exact_core_link::reader::web_pages(plan) {
+        return Err("Set app.id in app.json, so that the cookies of the web pages in this app's iframe are its own.".into());
+    }
     let encoded = plan.encode();
     let header = Header {
         protocol: protocol(runner),
@@ -298,7 +355,7 @@ pub fn decode(bytes: &[u8], runner: crate::Runner) -> Result<(App, Plan, Art), S
         .ok_or("app.exact is incomplete. Build the app again.")?;
     header.app.module = module.into();
     let art = Art::read(header.art, rest).ok_or("app.exact is incomplete. Build the app again.")?;
-    let plan = Plan::decode_runtime(plan).map_err(|e| format!("app.exact: {e:?}"))?;
+    let plan = Plan::decode(plan).map_err(|e| format!("app.exact: {e:?}"))?;
     if admit(&plan, &header.app).map_err(first)? != runner {
         return Err("app.exact names the wrong program for its plan".into());
     }

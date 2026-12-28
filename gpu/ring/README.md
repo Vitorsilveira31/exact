@@ -76,7 +76,7 @@ cover shader repair, indexed strips, multisample resolve, depth-only rendering,
 upload views and WebGPU call counts. Hardware is required; fallback adapters are
 refused. Safari and Firefox are outside this check.
 
-The thresholds remain 40,000 gzip bytes, ring CPU no greater than wasm for
+The thresholds are 43,500 gzip bytes, ring CPU no greater than wasm for
 steady and 2,000-draw frames, and zero binding-generator steps. The block
 measurement warms 100 frames and interleaves 40 blocks of 50 submissions in
 three fresh browser processes. Timing includes synchronous submit, poll and
@@ -98,10 +98,20 @@ the preflighting entry and is not the measured direct path.
 A plain check compares runtime raw sizes and SHA-256 digests, independently of
 compression. Gzip sizes name the Bun version and are measured with all installed
 Bun versions, always including the running Bun; absent optional installation
-directories are skipped. The largest total must fit the unchanged 40,000-byte bar. Only
+directories are skipped. The largest total must fit the 43,500-byte bar. Only
 `--record` writes measurement artifacts. A plain check asserts unchanged git
 status. Earlier measurements remain in their original files; the fixes are
 recorded in `measurement-fix1.json` and `measurement-fix2.json` beside them in `measurement-blocks.md`.
+
+The byte bar was 40,000 before the ring had compute passes, pass times, block
+textures and device capabilities. Its files now take 42,938 bytes, against
+192,656 for the first wasm path. The sum counts loose files with every optional
+part: compute is 1,383 of them and pass times are 1,118. A game pays for neither
+unless it uses them, because `game/web/build.mjs` removes both. Bundled and
+minified as a game ships it, the ring takes 37,742 bytes with all parts and
+35,156 without compute, mip levels and pass times, the fixture's wasm included.
+A bar on that bundle would follow what a player downloads; this check does not
+measure it yet.
 
 Work bounds are bytes written = k for k = 64 and 65,536 against a retained 1 MiB
 buffer, and WebGPU calls <= 2*n + 12 for n wire commands at 100 and 1,000 draws.

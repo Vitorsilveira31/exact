@@ -38,6 +38,9 @@ pub use view::{STYLE_PROPS, STYLE_SHORTHANDS};
 pub const BOUND_DIALOG_CLOSE: &str = "@__dialog_close_";
 /// Name prefix of the generated action that an assignment to a bound item calls.
 pub const BOUND_DIALOG_SET: &str = "@__present_";
+/// Name prefix of the state that holds the `value` of the button that closes a dialog, and of the
+/// action that stores it.
+pub const BOUND_DIALOG_VALUE: &str = "@__dialog_value_";
 /// Synthesized root viewport resource that `@media` rows read (`LLP 1223.001` D2).
 pub const EXACT_RM_RESOURCE: &str = "@exact_rm";
 /// Synthesized shape for `@exact_rm`, with the fields its rows read (`LLP 1223.001` D2).
@@ -211,9 +214,20 @@ fn component_needs_normalization(c: &Component) -> bool {
         Node::Empty(_) | Node::WithStyle { .. } | Node::Section { .. } | Node::MatchArms { .. } => {
             true
         }
-        Node::Element { attrs, .. } => attrs
-            .iter()
-            .any(|a| a.name == STYLE_LIST_ATTR || a.name == "bind"),
+        Node::Element {
+            tag,
+            positional,
+            attrs,
+            ..
+        } => {
+            attrs.iter().any(|a| {
+                a.name == STYLE_LIST_ATTR
+                    || a.name == "bind"
+                    || (tag == "input" && a.name == "multiple")
+            }) || positional
+                .iter()
+                .any(|word| crate::ast::is_input_multiple(tag, word))
+        }
         _ => false,
     });
     let has_vnext_stmt = c.actions.iter().any(|a| stmts_have_match_arms(&a.body));
@@ -894,7 +908,7 @@ fn normalize_component(
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
 
-    desugar_binds(c, pairs)?;
+    desugar_binds(c, pairs, shapes)?;
 
     // 2b. Attach `chrome` `title`/`bar` on single-element route roots pre-inlining so dynamic
     //     references to props/state/resources get rewritten by `rewrite_component_outcomes` and

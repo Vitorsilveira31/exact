@@ -9,15 +9,15 @@ function windowAdopt(state,rows){
     const i=Number(/*sections{*/slot.dataset.sectionPos??/*}else{*//*}sections*//*widgets{*/slot.dataset.windowPos??/*}else{*//*}widgets*/slot.getAttribute('aria-posinset'))-1,raw=rows[i],baked=slot.dataset.windowItem;
     const suffix=baked?.lastIndexOf(':')??-1;
     const key=/*continued{*/slot.dataset.k?windowItemKey(slot.dataset.k.slice(2)):/*}else{*//*}continued*/suffix<0?undefined:JSON.stringify(JSON.parse(baked.slice(0,suffix)))+baked.slice(suffix);
-    const row=raw&&(typeof windowResolve==='function'?windowResolve(null,raw):raw);
+    const row=/*lazy-items{*/raw&&windowResolve(null,raw)/*}else{*/raw/*}lazy-items*/;
     if(!row||key===undefined||key!==windowItemKey(row.key)||
       slot.children.length!==1||!windowShape(slot.firstElementChild,row)){
       if(typeof windowClearStub==='function')windowClearStub(raw);
       slot.remove();
       continue;
     }
-    if(typeof windowResolve==='function')windowResolve(slot,raw);
-    slot.dataset.k='w:'+row.key;
+/*lazy-items{*/    windowResolve(slot,raw);
+/*}else{*//*}lazy-items*/    slot.dataset.k='w:'+row.key;
     adopt(slot,[row]);
     state.slots.set(i,slot);
     state.observer?.observe(slot);

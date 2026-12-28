@@ -422,6 +422,9 @@ fn unsafe_boundaries_are_refused_and_seeded_mutant_is_caught() {
         fn metrics(&mut self, font: FontId) -> FontMetrics {
             self.inner.metrics(font)
         }
+        fn primary(&mut self, style: &FontStyle) -> FontId {
+            self.inner.primary(style)
+        }
         fn fallback(
             &mut self,
             text: &str,

@@ -1,0 +1,53 @@
+component App:
+  state orders: string[8] = ["A12", "B34"]
+  state pending: string? = none
+  state confirmed = false
+  state again = false
+  state guarded = false
+  state closes: string = ""
+  derive target = match pending { case some(id) => id, case none => "" }
+  action ask(id: string):
+    pending = some(id)
+    confirmed = false
+  action dismiss:
+    pending = none
+  action leave:
+    close("remove")
+  action confirm:
+    confirmed = true
+  action arrive:
+    orders = orders.filter(id => id != "A12")
+  action guard:
+    guarded = !guarded
+  action keep:
+    if guarded:
+      preventDefault()
+  action follow:
+    again = true
+  action finish(choice: string?):
+    closes = `${closes}${target}${choice ?? ""};`
+    if confirmed && orders.includes(target):
+      orders = orders.filter(id => id != target)
+    confirmed = false
+    if again:
+      again = false
+      pending = some("B34")
+  view:
+    column:
+      button "A" press=ask("A12") testId="ask-a"
+      button "B" press=ask("B34") testId="ask-b"
+      button "Dismiss" press=dismiss testId="dismiss"
+      button "Leave" press=leave testId="leave"
+      button "Arrive" press=arrive testId="arrive"
+      button "Guard" press=guard testId="guard"
+      button "Follow" press=follow testId="follow"
+      column:
+        for id in orders key=id:
+          text id
+      text `${orders.length}` testId="left"
+      text closes testId="closes"
+      dialog id="remove" role="alertdialog" bind=pending close=finish cancel=keep aria-label="Remove" testId="remove":
+        text target testId="target"
+        button "Cancel" commandfor="remove" command="close" testId="cancel"
+        button "Always remove" value="+" commandfor="remove" command="close" testId="always"
+        button "Remove" press=confirm destructive=true commandfor="remove" command="close" testId="confirm"

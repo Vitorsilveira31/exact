@@ -10,7 +10,9 @@ pub const CLOCK: &str = include_str!("FoldClock.swift");
 pub const STRIPS: &str = concat!(
     include_str!("../../../swift/ScrollPositionAxes.swift"),
     include_str!("../../../swift/ScrollPosition.swift"),
+    include_str!("../../../swift/NoLeftwardScrolls.swift"),
     include_str!("../../../swift/Reveal.swift"),
+    include_str!("../../../reveal/RevealOffset.swift"),
     include_str!("../ScrollPositionScene.swift"),
     include_str!("InsetStrips.swift"),
     include_str!("LayoutPublication.swift"),
@@ -19,8 +21,20 @@ pub const STRIPS: &str = concat!(
 
 pub fn viewport_seeds(
     compile: &dyn Fn(&str, &str, &str) -> PathBuf,
-) -> [(PathBuf, &'static str, bool); 95] {
+) -> [(PathBuf, &'static str, bool); 98] {
     [
+        (
+            "late_width_reader",
+            "        rememberWidthReaders(self)\n",
+            "",
+            "missed the safe area before a fold",
+        ),
+        (
+            "keep_requested_reader",
+            "        cancelWidthReader(scroll)\n",
+            "",
+            "an explicit scroll left the old row active",
+        ),
         (
             "stale_indicator_band",
             "if visible != indicators { next.visibleTracks = visible }",
@@ -39,7 +53,13 @@ pub fn viewport_seeds(
             "sampleSheetPresenter(self)",
             "viewport sampled an inactive or unchanged sheet",
         ),
-        ("split_bar_origin", "frameY = y.frameY", "frameY = x.frameY", "moving below the bar lost the reader"),
+        (
+            "strip_start",
+            "position.left = saved.x <= halfPixel",
+            "position.left = false",
+            "leading padding misplaced the start",
+        ),
+        ("split_bar_origin", "self = y\n", "self = y; frameY = x.frameY\n", "moving below the bar lost the reader"),
         ("wrong_bar_move", "abs(released - moved) < scroll.halfPixel", "true", "a partial bar move changed the reader"),
         ("lost_bar_offset", "shift.y = released", "shift.y = 0", "moving below the bar lost the reader"),
         ("stationary_list", "moved > 0, ", "", "a fractional inset moved a stationary list"),
@@ -81,8 +101,8 @@ pub fn viewport_seeds(
         ),
         (
             "window_edge",
-            "top = y.top",
-            "top = false",
+            "self = y\n",
+            "self = y; top = false\n",
             "window padding lost the first row",
         ),
         (

@@ -1,0 +1,38 @@
+atom who link="who:"
+atom page link="page:" role="link"
+atom tag link="tag:" role="none"
+atom at prefix="@"
+component App:
+  state said = ""
+  state note = ""
+  state rowed = 0
+  state rows = range(40)
+  state draft = "Ask [Sam](who:1) about [new](tag:n) things\n\nand [Kim](who:2) too"
+  state to = "@ann and *you*"
+  derive faces = [AtomFace(source="[Sam](who:1)", label="Sam Lee", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="Sam from work"), AtomFace(source="@ann", label="Ann Lee", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")]
+  action pressed(e: AtomEvent):
+    said = `${e.kind} ${e.source} ${e.href} ${e.start.toString()} ${e.end.toString()} ${e.shiftKey ? "shift" : "bare"}`
+  action row:
+    rowed = rowed + 1
+    note = note == "" ? "[Sam](who:1)[Sam](who:1)" : ""
+  view:
+    column width="100%" height="100%" align-items="flex-start" gap=8 padding=8:
+      text "To [Sam](who:1) and [guide](page:a) [new](tag:n)" markup="markdown" atoms="who page tag" atomFaces=faces atompress=pressed testId="read"
+      text "To [Sam](who:1) and [guide](page:a) [new](tag:n)" markup="markdown" atoms="who page tag" atomFaces=faces atompress=pressed testId="select" user-select="text"
+      text "By [Kim](who:2) and many other people" markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="cut" width=110 white-space="nowrap" text-overflow="ellipsis" overflow="hidden"
+      text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="only" user-select="text"
+      text "By [Kim](who:2) and [Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="cutselect" width=110 white-space="nowrap" text-overflow="ellipsis" overflow="hidden" user-select="text"
+      text note markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="late"
+      text testId="whole":
+        text "All of it by "
+        text "me and [Kim](who:2)" markup="markdown" atoms="who" atomFaces=faces atompress=pressed
+      button press=row testId="row":
+        text "In a row [Kim](who:2)" markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId="inrow"
+      text "To [Sam](who:1)" markup="markdown" atoms="who" atomFaces=faces testId="quiet"
+      textarea bind=draft markup="markdown" atoms="who tag" atomFaces=faces atompress=pressed aria-label="Draft" testId="field" width=300 height=60
+      textarea bind=to atoms="at" atomFaces=faces atompress=pressed aria-label="To" testId="plain" width=300 height=40
+      text said testId="said"
+      text rowed testId="rowed"
+      list id="rows" virtualized=true listStyle="none" width=320 height=60 estimated-item-height=24 testId="rows":
+        for i in rows key=i:
+          text (i % 2 == 0 ? `Row ${i} by [Sam](who:1)` : `Row ${i}`) markup="markdown" atoms="who" atomFaces=faces atompress=pressed testId=`row${i}` height=24

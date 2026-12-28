@@ -24,7 +24,7 @@
 {"command":"cargo test -p exact-model","seconds":16.292684666,"build_seconds":0.82782375}
 {"command":"cargo test -p exact-fixture-workload","seconds":9.230641875,"build_seconds":13.326832125}
 {"command":"cargo test -p exact-scene","seconds":66.056217542,"build_seconds":12.144656375}
-{"command":"cargo test -p exact-scene --lib --tests -- --skip product::generated_receipt_shapes","seconds":9.468093917000001,"build_seconds":0.308592208}
+{"command":"cargo test -p exact-scene --lib --tests","seconds":9.468093917000001,"build_seconds":0.308592208}
 {"command":"cargo test -p exact-apple-tool -- --skip schema_operations_cover_records_and_every_ordered_pair","seconds":24.603196292,"build_seconds":6.611101458}
 {"command":"prepare: bun install --frozen-lockfile\ncheck: cargo test -p exact-static-web -- --test-threads=1","seconds":204.129015208,"build_seconds":0.096711292}
 {"command":"prepare: cd semantics && bun install --frozen-lockfile\ncheck: cargo run -p contract-difftest -- shell check","seconds":31.261553875,"build_seconds":0.092208917}

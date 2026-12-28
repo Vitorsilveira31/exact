@@ -1,11 +1,11 @@
-check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-plant-life --test art -- --ignored --exact plant_life_compressed_texture_vram_and_brotli_reading --nocapture"
-builds = "Build the texture reading in the game workspace."
+check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-plant-life --test art --test indirect_ambient --test shader_bundle -- --ignored --exact plant_life_compressed_texture_vram_and_brotli_reading plant_life_ambient_motes_run_on_metal plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end --nocapture"
+builds = "Build the texture reading and the shader bakes in the game workspace."
 exclusive = ["build-directory"]
 
 gate = false
 daily = true
 platform = "macos"
 
-paths = ["game/fixtures/plant-life", "game/asset", "apps/plant-life"]
+paths = ["game/fixtures/plant-life", "game/asset", "game/bake", "gpu/bake", "apps/plant-life"]
 
-reason = "Report GPU texture memory and compressed payload sizes for the game's texture profiles."
+reason = "Report GPU texture memory and compressed payload sizes for the game's texture profiles, and bake, verify and run its Metal shaders with and without textures."

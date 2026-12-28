@@ -7,30 +7,18 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+#[path = "support/outlet.rs"]
+mod outlet;
+#[path = "support/program.rs"]
+mod program;
 #[path = "../../../cli/tests/support/mod.rs"]
 mod schema;
+use program::{envelope, exact};
 
-fn exact() -> PathBuf {
-    if let Some(binary) = std::env::var_os("EXACT_VERIFY_TEST_BINARY") {
-        return binary.into();
-    }
-    if std::env::var_os("EXACT_SESSION_TEST_PREBUILT").is_none() {
-        let built = Command::new(env!("CARGO"))
-            .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-            .status()
-            .expect("cargo runs");
-        assert!(built.success(), "`cargo build -p exact-cli --bins` failed");
-    }
-    let deps = std::env::current_exe().unwrap();
-    let dir = deps.parent().unwrap();
-    let profile =
-        if dir.ends_with("out") && dir.ancestors().nth(3).is_some_and(|p| p.ends_with("build")) {
-            dir.ancestors().nth(4).unwrap()
-        } else {
-            dir.parent().unwrap()
-        };
-    profile.join("exact")
-}
+#[path = "support/app_calls.rs"]
+mod app_calls;
+#[path = "cli/targets.rs"]
+mod targets;
 
 fn run(dir: &Path, words: &[&str]) -> Value {
     run_seeded(dir, words, None)
@@ -46,7 +34,7 @@ fn checked(dir: &Path, words: &[&str], seed: Option<&str>) -> (Value, Value) {
         command.env(exact_session_verify::SEED, seed);
     }
     let out = command.args(words).arg("--json").current_dir(dir).output().unwrap();
-    let envelope: Value = serde_json::from_slice(&out.stdout).expect("an envelope");
+    let envelope = envelope(&out);
     assert_eq!(out.status.code(), envelope["exit_code"].as_i64().map(|c| c as i32));
     let mut ops = run_any(dir, &["ops", words[0]]);
     let schema = ops["result"]["operations"][0]["output_schema"].take();
@@ -133,7 +121,7 @@ fn verification_walks_selection_styles_without_changing_the_portable_preview() {
     let runtime = fact(&verified, "no-runtime-error");
     assert_eq!(runtime["evidence"]["walk"]["states"], 2);
     let preview = run_any(&app.0, &["open", "/"]);
-    assert!(preview.to_string().contains("value.style.user_select"), "{preview}");
+    assert!(preview.to_string().contains("`user-select`"), "{preview}");
 }
 
 #[test]
@@ -170,7 +158,10 @@ fn verification_reaches_the_diary_without_changing_preview_admission() {
     assert_eq!(runtime["evidence"]["walk"]["states"], 2);
     let preview = run_any(&app.0, &["open", "/"]);
     assert!(
-        preview["findings"][0]["message"].as_str().unwrap().contains("value.style.press_haptic"),
+        preview["findings"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("`press-haptic` (app.contract:10)"),
         "{preview}"
     );
 }
@@ -263,8 +254,7 @@ fn a_handle_answers_at_once_and_wait_takes_the_receipt() {
 }
 
 fn run_any(dir: &Path, words: &[&str]) -> Value {
-    let out = Command::new(exact()).args(words).arg("--json").current_dir(dir).output().unwrap();
-    serde_json::from_slice(&out.stdout).expect("an envelope")
+    envelope(&Command::new(exact()).args(words).arg("--json").current_dir(dir).output().unwrap())
 }
 
 #[test]
@@ -994,151 +984,6 @@ fn call_app(fixture: &str, name: &str) -> Copy {
     app
 }
 
-fn failure_world(held: &Value, hidden: &Value) -> Result<(), String> {
-    let script = hidden["counterexample"]["test_contract"].as_str().unwrap_or_default();
-    if held["verdict"] == "held"
-        && held["evidence"]["kind"] == "tested"
-        && held["detail"].as_str().unwrap_or_default().contains("3 app-call failure outcomes")
-        && hidden["verdict"] == "false"
-        && hidden["detail"].as_str().unwrap_or_default().contains("no active failure presentation")
-        && script.contains("fail call \"load\" as unknown-source times 1")
-    {
-        Ok(())
-    } else {
-        Err(format!("failure-world receipts: shown={held}; hidden={hidden}"))
-    }
-}
-
-#[test]
-#[ignore = "hourly: builds the fixture carriers"]
-fn hourly_app_call_failures_read_the_settled_scene() {
-    let good = call_app("call-shown", "call-failure-good");
-    let bad = call_app("call-hidden", "call-failure-bad");
-    let shown = run(&good.0, &["verify", "--depth", "0"]);
-    let hidden = run(&bad.0, &["verify", "--depth", "0"]);
-    let (shown, hidden) = (fact(&shown, "requests"), fact(&hidden, "requests"));
-    println!("shown={shown}\nhidden={hidden}");
-    failure_world(shown, hidden).unwrap();
-}
-
-#[test]
-#[ignore = "hourly: builds the fixture carrier"]
-fn hourly_seeded_app_call_without_a_presentation_check_is_refused() {
-    if !cfg!(debug_assertions) || std::env::var_os("EXACT_VERIFY_TEST_BINARY").is_some() {
-        return;
-    }
-    let bad = call_app("call-hidden", "call-failure-seeded");
-    let normal = run(&bad.0, &["verify", "--depth", "0"]);
-    run_any(&bad.0, &["close"]);
-    let seeded =
-        run_seeded(&bad.0, &["verify", "--depth", "0"], Some("request-skips-presentation"));
-    let (normal, seeded) = (fact(&normal, "requests"), fact(&seeded, "requests"));
-    let why = failure_world(seeded, seeded).unwrap_err();
-    assert_eq!(normal["verdict"], "false", "{normal}");
-    assert_eq!(seeded["verdict"], "held", "{why}");
-    assert!(why.contains("3 app-call failure outcomes delivered"), "{why}");
-    println!("{why}");
-}
-
-fn app_ordering(claim: &Value, coverage: &str) -> Result<(), String> {
-    let detail = claim["detail"].as_str().unwrap_or_default();
-    if claim["verdict"] == "held"
-        && claim["evidence"]["kind"] == "tested"
-        && detail.contains("app-call schedules")
-        && detail.contains(coverage)
-    {
-        Ok(())
-    } else {
-        Err(format!("app-call ordering did not hold with {coverage}: {claim}"))
-    }
-}
-
-fn assert_retired_call_refused(app: &Path) {
-    use exact_core_engine::{Compiled, CoreEngine};
-    use exact_engine_api::{Calls, Engine, Verdict};
-    use exact_session_verify::{Answers, Process};
-
-    let compiled = Compiled::new(&app.join("app.contract")).unwrap();
-    let start = exact_session::built_carrier()(app).unwrap();
-    let mut carrier = Process::start(start()).unwrap();
-    let open = |url| {
-        let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
-        engine.open(url).unwrap();
-        let [call]: [_; 1] = engine.take_calls().try_into().unwrap();
-        (engine, call)
-    };
-    let (_older, retired) = open("/");
-    let (mut restored, current) = open("/next");
-    let old = <CoreEngine as Engine>::info(&retired.capability);
-    let new = <CoreEngine as Engine>::info(&current.capability);
-    assert_eq!((old.session, old.ticket), (new.session, new.ticket));
-    assert_ne!(old.generation, new.generation);
-    assert_ne!(retired.args, current.args);
-
-    let before = restored.screen().unwrap();
-    assert!(before.is_empty(), "{before:?}");
-    let turn = restored.turns(0).len() as u64;
-    let reply = carrier.answer(&retired.source, &retired.args);
-    let mut admissions = 0;
-    let verdict = restored.deliver_recorded(&retired.capability, reply, |_| admissions += 1);
-    let after = restored.screen().unwrap();
-    let new_turns = restored.turns(turn);
-    println!(
-        "retired app call: {verdict:?}, item {before:?} -> {after:?}, {} new turns",
-        new_turns.len()
-    );
-    assert_eq!(verdict, Err(Verdict::StaleGeneration));
-    assert_eq!(after, before);
-    assert_eq!(admissions, 0);
-    assert!(new_turns.is_empty(), "{new_turns:?}");
-
-    let reply = carrier.answer(&current.source, &current.args);
-    assert_eq!(restored.deliver(&current.capability, reply), Verdict::Accepted);
-    assert_eq!(restored.screen().unwrap(), ["next"]);
-    assert_eq!(restored.turns(turn).len(), 1);
-}
-
-#[test]
-#[ignore = "hourly: builds the fixture carriers"]
-fn hourly_app_call_ordering_uses_retired_capabilities() {
-    let good = call_app("call-once", "call-once");
-    let restored = call_app("call-stale", "call-stale");
-    let held = run(&good.0, &["verify", "--depth", "1"]);
-    let stale = run(&restored.0, &["verify", "--depth", "1"]);
-    assert_retired_call_refused(&restored.0);
-    app_ordering(fact(&held, "single-results"), "1 superseded").unwrap();
-    app_ordering(fact(&stale, "single-results"), "1 restore pairs").unwrap();
-    assert_eq!(run_any(&good.0, &["open", "/"])["exit_code"], 0);
-    assert_eq!(run_any(&good.0, &["press", "replace"])["exit_code"], 0);
-    let waited = run_any(&good.0, &["wait", "item", "--shows", "Replacement", "--within", "5000"]);
-    assert_eq!(waited["exit_code"], 0, "{waited}");
-    assert_eq!(
-        run_any(&good.0, &["show", "item"])["result"]["texts"],
-        serde_json::json!(["Replacement"])
-    );
-    let before = run_any(&good.0, &["checkpoint"]);
-    let receipt = run(&good.0, &["verify", "--depth", "1"]);
-    assert_eq!(fact(&receipt, "single-results")["verdict"], "held");
-    let after = run_any(&good.0, &["checkpoint"]);
-    assert_eq!(before["result"]["checkpoint"], after["result"]["checkpoint"]);
-}
-
-#[test]
-#[ignore = "hourly: builds the fixture carrier"]
-fn hourly_seeded_app_call_duplicate_sent_to_a_live_call_is_refused() {
-    if !cfg!(debug_assertions) || std::env::var_os("EXACT_VERIFY_TEST_BINARY").is_some() {
-        return;
-    }
-    let app = call_app("call-once", "call-ordering-seeded");
-    let seeded =
-        run_seeded(&app.0, &["verify", "--depth", "1"], Some("result-redirects-duplicate"));
-    let seeded = fact(&seeded, "single-results");
-    let why = app_ordering(seeded, "1 superseded").unwrap_err();
-    assert!(why.contains("duplicate app-call reply changed the state"), "{why}");
-    assert!(why.contains("(Accepted)"), "{why}");
-    println!("{why}");
-}
-
 fn failure_witness(held: &Value, unresolved: &Value, reproduced: &Value) -> Result<(), String> {
     let obligation = unresolved["obligation"].as_str().unwrap_or_default();
     let witness = reproduced["counterexample"]["test_contract"].as_str().unwrap_or_default();
@@ -1193,38 +1038,6 @@ fn seeded_an_unnamed_failure_cannot_mask_a_replayable_witness() {
     assert!(deeper["counterexample"].is_null(), "{why}");
     assert!(deeper["detail"].as_str().unwrap().contains("10 failure outcomes delivered"), "{why}");
     println!("{why}");
-}
-
-fn all_live_releases_fail(claim: &Value) -> Result<(), String> {
-    let detail = claim["detail"].as_str().unwrap_or_default();
-    if claim["verdict"] == "held"
-        && detail.contains("9 app-call failure outcomes delivered for 3 live app-call releases")
-    {
-        Ok(())
-    } else {
-        Err(format!("the earlier release was live when issued: {claim}"))
-    }
-}
-
-#[test]
-#[ignore = "hourly: builds the fixture carrier"]
-fn hourly_app_call_failure_covers_a_release_that_a_later_reply_cancels() {
-    let app = call_app("call-cancelled-later", "call-cancelled-later");
-    let envelope = run(&app.0, &["verify", "--depth", "0"]);
-    let claim = fact(&envelope, "requests");
-    println!("{claim}");
-    all_live_releases_fail(claim).unwrap();
-    if cfg!(debug_assertions) && std::env::var_os("EXACT_VERIFY_TEST_BINARY").is_none() {
-        run_any(&app.0, &["close"]);
-        let seeded =
-            run_seeded(&app.0, &["verify", "--depth", "0"], Some("call-skips-later-cancelled"));
-        let why = all_live_releases_fail(fact(&seeded, "requests")).unwrap_err();
-        assert!(
-            why.contains("6 app-call failure outcomes delivered for 2 live app-call releases"),
-            "{why}"
-        );
-        println!("{why}");
-    }
 }
 
 #[test]

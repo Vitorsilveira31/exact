@@ -1,0 +1,10 @@
+check = "cargo test -p exact-js-ibex --test conformance_1209 -- --ignored --exact the_realms_have_the_expected_normalize"
+
+builds = "Builds the crate with the core links of a fixed product in target/ibex-links."
+exclusive = ["build-directory"]
+gate = false
+
+package = "exact-js-ibex"
+paths = ["js/ibex", "js/ibex-compile", "plan/build.rs", "plan/build/product.rs", "plan/src/code_links.rs"]
+
+reason = "Every realm of an ordinary build has String.prototype.normalize. The unit js-ibex runs the same test against two fixed products."

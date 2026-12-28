@@ -64,7 +64,7 @@ let sharePrefix = "/share?text="
     try Data("first".utf8).write(to: previous)
     try inbox.save("second")
     for expected in ["first", "second"] {
-      try await inbox.deliver { text in
+      try await inbox.deliver { text, _ in
         precondition(text == expected, "a later save overtook an older share")
         return true
       }

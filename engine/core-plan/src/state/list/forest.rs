@@ -5,6 +5,7 @@ use crate::state::rows::Placement;
 use alloc::collections::VecDeque;
 use exact_core::Directory;
 use exact_core::Ordered;
+use exact_core::SmallSort;
 use exact_core_regions::template::{Forest, Sole};
 
 pub(in crate::state) struct Payload {
@@ -283,12 +284,14 @@ impl Placement for Sites<'_> {
         &mut self,
         p: &Plan,
         node: SlotId,
+        child: Option<u32>,
         scope: &mut dyn Scope,
         turn: &Turn<'_>,
     ) -> Result<(), Trap> {
-        let node = turn
+        let mut node = turn
             .document_order(node)
             .map_err(|_| Trap::Malformed { pc: 0 })?;
+        node.extend(child);
         let work = turn.table_work();
         let build = self.earlier.is_none();
         #[cfg(test)]
@@ -415,14 +418,13 @@ impl<'a> Sites<'a> {
     fn realize(
         &self,
         old: &Window,
-        prepared: &PreparedList,
+        prepared: &mut PreparedList,
         p: &Plan,
         scope: &mut dyn Scope,
         writes: &LocalWrites<Value>,
         limit: usize,
     ) -> Result<Realized, Trap> {
-        prepared.next.realize(
-            prepared.next.children()?,
+        prepared.realize(
             &old.list,
             &self.program,
             p,
@@ -430,7 +432,6 @@ impl<'a> Sites<'a> {
             self.changed,
             &old.live,
             writes,
-            prepared.enclosing_changed,
             limit,
         )
     }
@@ -516,7 +517,7 @@ impl<'a> Sites<'a> {
         pending.enclosing_changed |= refresh_rows;
         let realized = self.realize(
             old,
-            &pending,
+            &mut pending,
             p,
             scope,
             &inside,
@@ -563,7 +564,7 @@ impl<'a> Sites<'a> {
                 Ok((turn.document_order(id)?, id))
             })
             .collect::<Result<Vec<_>, CoreFault>>()?;
-        ports.sort_unstable();
+        ports.small_sort();
         Ok(ports.into())
     }
 
@@ -605,7 +606,7 @@ impl<'a> Sites<'a> {
         let frames = &site.unwrap_or(&old.list.site).frames;
         let earlier = scope.reads().map(core::mem::take);
         let prepared = within(frames, scope, |scope| {
-            let prepared = old.list.prepare(
+            let mut prepared = old.list.prepare(
                 site.cloned().map(Rc::new),
                 &self.program,
                 p,
@@ -613,7 +614,7 @@ impl<'a> Sites<'a> {
                 self.changed,
                 writes,
             )?;
-            let realized = self.realize(old, &prepared, p, scope, writes, limit)?;
+            let realized = self.realize(old, &mut prepared, p, scope, writes, limit)?;
             Ok(Pending::Edit(prepared, realized))
         });
         if let (Some(reads), Some(earlier)) = (scope.reads(), earlier) {
@@ -699,11 +700,12 @@ impl<'a> Sites<'a> {
                 budget.remove(was)?;
                 let writes = &asked[&id];
                 let (region, change) = match prior {
-                    Some(Pending::Edit(prepared, prior)) => {
+                    Some(Pending::Edit(mut prepared, prior)) => {
                         let old = old.expect("edited window");
                         prior.count_superseded(turn.table_work());
-                        let realized = within(&prepared.next.site.frames, scope, |scope| {
-                            self.realize(old, &prepared, p, scope, writes, budget.remaining())
+                        let site = prepared.next.site.clone();
+                        let realized = within(&site.frames, scope, |scope| {
+                            self.realize(old, &mut prepared, p, scope, writes, budget.remaining())
                         })?;
                         (prepared.next.site.region, Pending::Edit(prepared, realized))
                     }

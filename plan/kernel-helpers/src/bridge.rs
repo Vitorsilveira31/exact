@@ -518,6 +518,13 @@ pub fn tuple() -> u32 {
     TUPLE.with(|t| t.get())
 }
 
+/// The colour that stands for the token at `index` of `plan.theme` in the
+/// tables past [`tuples`], when it follows a dial that changes while the app
+/// runs. A caller finds it in what it printed and writes the token's text.
+pub fn dial_mark(index: usize) -> exact_kernel_style::Color {
+    exact_kernel_style::Color(0x5e00_00ff | ((index as u32 & 0xffff) << 8))
+}
+
 /// How many full app tuples `plan`'s axes make (1 with none).
 pub fn tuples(plan: &exact_plan::Plan) -> u32 {
     plan.axes
@@ -552,6 +559,8 @@ pub fn theme_table_at(plan: &exact_plan::Plan, tuple: u32) -> Table {
 }
 
 fn build_theme_table(plan: &exact_plan::Plan, tuple: u32) -> Table {
+    let count = tuples(plan);
+    let (tuple, marks) = (tuple % count.max(1), tuple >= count);
     use exact_kernel_style::style::roles;
     use exact_kernel_style::style::theme::Kind;
     // A type or family token's family as the plan's stack (stage 6 C):
@@ -564,7 +573,8 @@ fn build_theme_table(plan: &exact_plan::Plan, tuple: u32) -> Table {
     let entries: Vec<_> = plan
         .theme
         .iter()
-        .flat_map(|row| {
+        .enumerate()
+        .flat_map(|(index, row)| {
             // A kind this build does not know is no entry: its rows stand.
             let kind = Kind::of(row.kind);
             let (name, role) = (plan.str(row.name), plan.str(row.role));
@@ -582,6 +592,15 @@ fn build_theme_table(plan: &exact_plan::Plan, tuple: u32) -> Table {
                 Some(k @ (Kind::Type | Kind::Family)) => {
                     exact_kernel_style::style::theme::typeface::entry(k, value, stack)
                         .map_or(std::borrow::Cow::Borrowed(value), std::borrow::Cow::Owned)
+                }
+                Some(Kind::Color) if plan.has_dials() => {
+                    match exact_color::dial::resolved(value, |dial| plan.dial_default(dial)) {
+                        Some(_) if marks => {
+                            std::borrow::Cow::Owned(format!("#{:08x}", dial_mark(index).0))
+                        }
+                        Some(colour) => std::borrow::Cow::Owned(colour),
+                        None => std::borrow::Cow::Borrowed(value),
+                    }
                 }
                 _ => std::borrow::Cow::Borrowed(value),
             };

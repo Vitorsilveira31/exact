@@ -62,6 +62,7 @@ fn seeded_dsl_parse_and_refusals() {
 
     // 3. Swipe + height-drag + photo-transform + scroll=handoff recipes parse cleanly.
     parse_gesture_dsl("swipe(both, knee=72, resistance=0.25, commit=220)").unwrap();
+    parse_gesture_dsl("swipe(left, knee=100%)").unwrap();
     parse_gesture_dsl("height-drag(min=100, max=500, detents=120 300 480)").unwrap();
     parse_gesture_dsl("photo-transform(min-scale=1, max-scale=4, cx=200, cy=150)").unwrap();
     parse_gesture_dsl("pinch(min-delta=0.05); rotate(min-deg=6); simultaneous(0, 1)").unwrap();
@@ -91,6 +92,17 @@ fn seeded_dsl_parse_and_refusals() {
         "unknown-clause()",
         "swipe(up)",
         "swipe(right, resistance=0)",
+        "swipe(right, knee=0%)",
+        "swipe(right, knee=-25%)",
+        "swipe(right, knee=101%)",
+        "swipe(right, knee=%)",
+        "swipe(right, commit=25%)",
+        "swipe(right, cancel-press=commit)",
+        "swipe(right, cancel-press)",
+        "pan(x, cancel-press=knee)",
+        "swipe(right, haptic=inward)",
+        "swipe(right, haptic)",
+        "detents(translate, 0, 300, haptic=none)",
         "detents(translate, 0, 300, 200)",
         "detents(translate, 0, 300, scroll=teleport)",
         "height-drag(min=400, max=100, detents=200)",

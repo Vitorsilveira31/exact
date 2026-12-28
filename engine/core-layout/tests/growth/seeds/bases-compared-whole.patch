@@ -1,0 +1,14 @@
+# The base of every character of a paragraph is compared once its parts are joined. Refused
+# by the step that ends the join, past the bound at 1,048,576 characters.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::an_overridden_paragraph_is_joined_a_bounded_part_a_poll_at_1_048_576_characters
+--- a/text/engine/src/lines/prepare.rs
++++ b/text/engine/src/lines/prepare.rs
+@@ -269,7 +269,7 @@ impl Prepared {
+         };
+         merged.base = bases.first().copied().unwrap_or(merged.base);
+         let resolved_default_base = merged.base;
+-        if one_base {
++        if one_base && bases.iter().all(|&b| b == resolved_default_base) {
+             bases = Vec::new();
+         }
+         let cluster_starts =

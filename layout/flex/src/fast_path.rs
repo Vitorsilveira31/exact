@@ -146,20 +146,20 @@ impl Admission {
         }
         let swapped = usize::from(vertical(s.writing) != vertical(c.writing));
         let a = c.main ^ swapped;
-        let basis = c.item_basis();
+        let basis = c.item_basis(swapped != 0);
         let alignment = s.alignment_in(parent);
-        let auto_margin = s.margin[0] == LengthValue::Auto
-            || s.margin[1] == LengthValue::Auto
-            || s.margin[2] == LengthValue::Auto
-            || s.margin[3] == LengthValue::Auto;
-        let max_some = s.max_size[a] != LengthValue::Auto
+        let auto_margin = s.margin[0].is_auto()
+            || s.margin[1].is_auto()
+            || s.margin[2].is_auto()
+            || s.margin[3].is_auto();
+        let max_some = !s.max_size[a].is_auto()
             && resolve_length(s.max_size[a], basis[c.main], calc)?.is_some();
         // A table is as large as its rows need (CSS Tables 3 §3.9).
         let has_minimum = s.display == Display::Table
             || !s.min_size[a].is_zero_px()
                 && resolve_length(s.min_size[a], basis[c.main], calc)? != Some(ZERO);
         let stretch_indefinite = matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
-            && s.size[1 - a] == LengthValue::Auto
+            && s.size[1 - a].is_auto()
             && !c.definite[1 - c.main];
         let property = if s.max_size[a].is_intrinsic_keyword()
             || (s.max_size[a].is_stretch() && basis[c.main].is_some())
@@ -221,7 +221,7 @@ impl Admission {
             Some("order")
         } else if alignment == AlignItems::Baseline {
             Some(align_prop)
-        } else if let Some(i) = s.margin.iter().position(|v| *v == LengthValue::Auto) {
+        } else if let Some(i) = s.margin.iter().position(|v| v.is_auto()) {
             Some(MARGIN[i])
         } else if s.aspect_ratio.is_some() {
             Some("aspect-ratio")
@@ -238,7 +238,7 @@ impl Admission {
         {
             Some(MIN[p])
         } else if matches!(alignment, AlignItems::Stretch | AlignItems::Normal)
-            && s.size[1 - a] == LengthValue::Auto
+            && s.size[1 - a].is_auto()
             && !c.definite[1 - c.main]
         {
             Some(align_prop)

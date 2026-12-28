@@ -405,6 +405,11 @@ fn status_announcements_follow_accessibility_exposure() -> Result<()> {
                     Some("duplicates-voiceover-status"),
                 ),
                 (
+                    "inert-dimming-seed",
+                    identifier("inert-small"),
+                    Some("button-dims-inert"),
+                ),
+                (
                     "inert-rehold-seed",
                     identifier("inert-small"),
                     Some("keeps-rehold-gates"),
@@ -781,6 +786,7 @@ fn inert_receipts(log: &str, native: &str) -> Result<()> {
         ("inert-depth-64", 70, ""),
         ("inert-ancestor-seed", 70, "work"),
         ("inert-voiceover-seed", 5, "voiceover"),
+        ("inert-dimming-seed", 5, "mounted gates"),
         ("inert-rehold-seed", 5, "mounted gates"),
     ] {
         let prefix = format!("STATUS INERT {name} ");
@@ -858,30 +864,28 @@ fn inert_receipts(log: &str, native: &str) -> Result<()> {
                 refused.push("interaction");
             }
         }
-        if name != "inert-gates-seed" {
-            let expected = if name == "inert-cold-open" {
-                vec![("initial", *cold, "1 1")]
-            } else {
-                vec![
-                    ("initial", *cold, "0 0"),
-                    ("uncover", *open, "1 1"),
-                    ("cover", *held, "0 0"),
-                    ("uncover-again", *open, "1 1"),
-                    ("unrelated", *open, "1 1"),
-                ]
-            };
-            if expected
-                .iter()
-                .any(|(phase, order, _)| voiceover.get(phase).map(String::as_str) != Some(*order))
-            {
-                refused.push("voiceover");
-            }
-            if expected
-                .iter()
-                .any(|(phase, _, gates)| mounted.get(phase).copied() != Some(*gates))
-            {
-                refused.push("mounted gates");
-            }
+        let expected = if name == "inert-cold-open" {
+            vec![("initial", *cold, "1 1")]
+        } else {
+            vec![
+                ("initial", *cold, "1 0"),
+                ("uncover", *open, "1 1"),
+                ("cover", *held, "1 0"),
+                ("uncover-again", *open, "1 1"),
+                ("unrelated", *open, "1 1"),
+            ]
+        };
+        if expected
+            .iter()
+            .any(|(phase, order, _)| voiceover.get(phase).map(String::as_str) != Some(*order))
+        {
+            refused.push("voiceover");
+        }
+        if expected
+            .iter()
+            .any(|(phase, _, gates)| mounted.get(phase).copied() != Some(*gates))
+        {
+            refused.push("mounted gates");
         }
         let expected: &[(&str, &str)] = if name == "inert-cold-open" {
             &[("initial", "Inventory ready")]
@@ -907,7 +911,11 @@ fn inert_receipts(log: &str, native: &str) -> Result<()> {
         );
         let expected: &[&str] = match seed {
             "" => &[],
-            "interaction" => &["order", "interaction"],
+            // Automation can enumerate the views behind hidden accessibility elements.
+            "interaction" if refused.contains(&"order") => {
+                &["order", "interaction", "voiceover", "mounted gates"]
+            }
+            "interaction" => &["interaction", "voiceover", "mounted gates"],
             _ => &[seed],
         };
         if refused != expected {

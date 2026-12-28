@@ -1,6 +1,8 @@
 //! CoreEngine-backed companion image/vector scene publisher for Apple image archives.
-use exact_apple_session::CoreEngine;
+#[cfg(exact_native)]
+use exact_apple_session::{ends_held_state, GONE};
 use exact_apple_session::{let_or_return, return_if};
+use exact_apple_session::{CoreEngine, ParkedInput};
 use exact_engine_api::*;
 use exact_image_api::ImageSize;
 use exact_scene as scene;
@@ -34,6 +36,8 @@ pub struct CoreImageScene {
     inner_shown: Option<(u64, u64)>,
     accessible: bool,
     applied_sizes: BTreeMap<u32, (f32, f32)>,
+    /// The revisions that the host refused, in order.
+    refused: Vec<u64>,
 }
 
 impl CoreImageScene {
@@ -44,6 +48,7 @@ impl CoreImageScene {
             inner_shown: None,
             accessible: false,
             applied_sizes: BTreeMap::new(),
+            refused: Vec::new(),
         })
     }
 
@@ -124,6 +129,7 @@ impl CoreImageScene {
             if self.producer.generation != ack.generation {
                 self.producer.inner = scene::Producer::new(ack.session, ack.generation)?;
                 self.producer.generation = ack.generation;
+                self.refused.clear();
             }
         } else if self.producer.snapshot().header.revision != 0 {
             return Ok(None);
@@ -277,11 +283,6 @@ impl CoreImageScene {
         self.acknowledge_with(a, |inner| engine.acknowledge_dialogs(inner))
     }
 
-    #[cfg(exact_native)]
-    pub fn set_presented_dialogs(&mut self, engine: &mut CoreEngine, open: &[Node]) {
-        engine.set_presented_dialogs(open);
-    }
-
     pub fn refuse(&mut self, engine: &mut CoreEngine, a: Acknowledgement) -> Verdict {
         if let Err(v) = self.check_flight(a) {
             return v;
@@ -292,6 +293,7 @@ impl CoreImageScene {
             self.inner_flight = None;
         }
         self.producer.inner.refused();
+        self.refused.push(a.revision);
         self.producer.taken = false;
         Verdict::Accepted
     }
@@ -329,45 +331,84 @@ impl CoreImageScene {
     ) -> Verdict {
         return_if!(shown.construction.session != self.session() => Verdict::WrongSession);
         #[cfg(exact_native)]
-        let use_shown = secure
+        let judged = secure
             || matches!(
                 event,
                 Event::Native { .. } | Event::Submit { .. } | Event::Observed { .. }
             );
         #[cfg(not(exact_native))]
-        let use_shown = matches!(event, Event::Observed { .. });
-        if !use_shown {
-            return engine.dispatch_published_shown(shown, target, event, |_, t| {
-                let held = scene::Target::new(t.revision, t.node, t.generation);
-                self.producer.snapshot().accepts_target(&held)
-            });
+        let judged = matches!(event, Event::Observed { .. });
+        if !judged {
+            return engine.dispatch_published_shown(shown, target, event, |_, t| self.accepts(t));
         }
-        let_or_return!(Some(inner_rev) = self.inner_revision(target.revision) => Verdict::Dropped);
+        let input = self.shown_input(
+            target,
+            event,
+            #[cfg(exact_native)]
+            secure,
+        );
+        let_or_return!(Some((revision, input)) = input => Verdict::Dropped);
+        let posted = engine.post_shown(shown, revision, target.generation, input);
+        return_if!(posted != Verdict::Queued => posted);
+        engine.run()
+    }
+
+    fn accepts(&self, t: exact_core_scene::Target) -> bool {
+        let held = scene::Target::new(t.revision, t.node, t.generation);
+        self.refused.binary_search(&t.revision).is_err()
+            && self.producer.snapshot().accepts_target(&held)
+    }
+
+    /// Run a parked press or edit, judged against the image scene.
+    pub(super) fn run_shown(
+        &self,
+        engine: &mut CoreEngine,
+        shown: ShownIdentity,
+        target: exact_core_scene::Target,
+        input: ParkedInput,
+    ) -> Verdict {
+        return_if!(shown.construction.session != self.session() => Verdict::WrongSession);
+        engine.run_published_shown(shown, target, input, |_, t| self.accepts(t))
+    }
+
+    /// The input as the engine judges it, with the engine's revision behind the image scene.
+    /// None if the host no longer shows the target's image scene, unless the input ends something
+    /// that has begun. The engine then judges the end alone.
+    pub(super) fn shown_input(
+        &self,
+        target: exact_core_scene::Target,
+        event: Event,
+        #[cfg(exact_native)] secure: bool,
+    ) -> Option<(u64, ShownInput)> {
+        let revision = self.inner_revision(target.revision);
+        #[cfg(exact_native)]
+        let revision = revision.or_else(|| {
+            let issued = 1..=self.producer.snapshot().header.revision;
+            let ends = issued.contains(&target.revision) && ends_held_state(&event);
+            ends.then_some(GONE)
+        });
+        let revision = revision?;
         #[cfg(exact_native)]
         let mut event = event;
         #[cfg(exact_native)]
         if let Event::Native { target: input, .. } | Event::Submit { target: input } = &mut event {
-            if *input != target {
-                return Verdict::Dropped;
-            }
-            input.revision = inner_rev;
+            return_if!(*input != target => None);
+            input.revision = revision;
         }
         #[cfg(exact_native)]
-        let input: ShownInput = match event {
+        let input = match event {
             Event::Text { node, text } => ShownInput::text(node, text, secure),
             Event::Native {
-                target: inner_target,
+                target,
                 kind: exact_core_scene::NativeEvent::Key,
                 value,
                 ..
-            } => ShownInput::key(inner_target, value, secure),
+            } => ShownInput::key(target, value, secure),
             other => ShownInput::from(other),
         };
         #[cfg(not(exact_native))]
         let input = ShownInput::from(event);
-        let posted = engine.post_shown(shown, inner_rev, target.generation, input);
-        return_if!(posted != Verdict::Queued => posted);
-        engine.run()
+        Some((revision, input))
     }
 
     #[cfg(any(feature = "reports", test))]
@@ -494,8 +535,11 @@ fn with_image_rows(
             } else {
                 0
             },
-            row.symbol_rendering,
-            row.palette.as_deref().unwrap_or_default(),
+            (
+                row.symbol_rendering,
+                row.symbol_value,
+                row.palette.as_deref().unwrap_or_default(),
+            ),
         ) {
             sides
                 .imagery
@@ -528,6 +572,7 @@ fn with_image_rows(
                     f32::from_bits(row.metrics[0]),
                     f32::from_bits(row.metrics[1]),
                     f32::from_bits(row.metrics[2]),
+                    f32::from_bits(row.metrics[3]),
                 ),
                 path,
             ),

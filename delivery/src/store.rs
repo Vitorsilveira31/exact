@@ -50,6 +50,8 @@ pub struct Delivery {
     embedded_directory: PathBuf,
     bootstrap: TrustState,
     pub(crate) launch_owner: Option<LaunchOwner>,
+    #[cfg(feature = "refusals")]
+    verified_targets: Option<(BlobDigest, u64)>,
     #[cfg(test)]
     hooks: tests::Hooks,
 }
@@ -131,6 +133,8 @@ impl Delivery {
             embedded_directory: embedded.directory.canonicalize()?,
             bootstrap,
             launch_owner: None,
+            #[cfg(feature = "refusals")]
+            verified_targets: None,
             #[cfg(test)]
             hooks: tests::Hooks::default(),
         };
@@ -287,6 +291,10 @@ impl Delivery {
         schema_version: u32,
         published: bool,
     ) -> Result<ReleaseId> {
+        #[cfg(feature = "refusals")]
+        {
+            self.verified_targets = None;
+        }
         #[cfg(test)]
         let verifier = tests::ObservedVerifier(self.hooks.during_signature.as_deref());
         #[cfg(not(test))]
@@ -337,6 +345,14 @@ impl Delivery {
             Default::default(),
         )
         .map_err(Error::Trust)?;
+        // The disk can fill before the verified sequence reaches the trust record.
+        #[cfg(feature = "refusals")]
+        {
+            self.verified_targets = Some((
+                verified.next_state.targets_sha256,
+                verified.targets.sequence,
+            ));
+        }
         self.accept_staging_trust(&root.next_state, &verified.next_state)?;
         let (id, mut manifest) = verify_head(&verified, update.manifest, &self.envelope)?;
         let schema = manifest.schema;
@@ -1203,3 +1219,9 @@ fn compact_receipt(manifest: &mut BundleManifest) -> Result<Vec<u8>> {
 fn reads_both(schema: Schema, current: u32, migrated: u32) -> bool {
     schema.reads(current) && schema.reads(migrated)
 }
+
+#[cfg(feature = "refusals")]
+#[path = "refusal.rs"]
+mod refusal;
+#[cfg(feature = "refusals")]
+pub use refusal::{Refusal, RefusedReason};

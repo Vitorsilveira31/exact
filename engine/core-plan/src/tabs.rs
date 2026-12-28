@@ -27,8 +27,10 @@ use alloc::{borrow::ToOwned, boxed::Box, string::String, vec, vec::Vec};
 use core::any::Any;
 use core::cell::RefCell;
 use exact_core::keyed::instances::{Instances, LocalWrites};
-use exact_core::keyed::tree::Node;
+use exact_core::keyed::schedule::Site;
+use exact_core::keyed::tree::{Node, Subscriptions};
 use exact_core::scene_delta::{Field, StringProperty};
+use exact_core::SmallSort;
 use exact_core::{SlotId, Turn};
 use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template::gated::{self, Gate, Stand};
@@ -52,17 +54,15 @@ pub const TAB_REGIONS: crate::RegionLinks = crate::RegionLinks {
         },
         occurrence,
     }),
+    beside: Some(crate::links::ROOT_LISTS),
     ..crate::REGIONS
 };
 
 /// [`TAB_REGIONS`] with the same selection as [`crate::regions_with`].
 pub const fn tab_regions_with<const ROWS: u32>() -> crate::RegionLinks {
-    let regions = crate::REGIONS.with_rows::<ROWS>();
     crate::RegionLinks {
-        tree: regions.tree,
-        shape: regions.shape,
         lower: lower::<ROWS, true>,
-        ..TAB_REGIONS
+        ..TAB_REGIONS.with_rows::<ROWS>()
     }
 }
 
@@ -76,15 +76,16 @@ pub const fn tab_regions_without_windows<const ROWS: u32>() -> crate::RegionLink
 
 /// The kept rows' entries: those of [`rows::FNS`] for a program with no panel.
 const FNS: rows::Fns = rows::Fns {
+    around: false,
     whole,
     placed: |kept, turn, parent| match kept.downcast_mut::<TabRows>() {
         Some(t) => (rows::FNS.placed)(t.rows.as_mut(), turn, parent),
         None => (rows::FNS.placed)(kept, turn, parent),
     },
     turn,
-    install: |kept, patch, live| match kept.downcast_mut::<TabRows>() {
-        Some(t) => t.install(patch, live),
-        None => (rows::FNS.install)(kept, patch, live),
+    install: |kept, patch, live, reads| match kept.downcast_mut::<TabRows>() {
+        Some(t) => t.install(patch, live, reads),
+        None => (rows::FNS.install)(kept, patch, live, reads),
     },
     staged: |patch| match patch.downcast_ref::<TabPatch>() {
         Some(t) => (rows::FNS.staged)(t.rows.as_ref()),
@@ -118,6 +119,10 @@ const FNS: rows::Fns = rows::Fns {
 
 /// The site of the regions' parent when it is itself a panel: its contents are the region.
 const ROOT: &str = "";
+
+/// A frame outside the numbered site paths. Partial renders keep it. When a panel
+/// starts waiting, the complete pass replaces the frames and drops this one.
+const ALL_MADE: &str = "all-panels-made";
 
 /// The forest a region's program renders, with the panels or without.
 #[inline]
@@ -236,6 +241,9 @@ struct Tabbed {
     panels: Vec<u32>,
     windows: Vec<u32>,
     window_link: Option<WindowLink>,
+    /// The sites with a node under them that the selection reads. While a panel waits, they
+    /// render in every pass; the others stand as in a region with no panel.
+    read: BTreeSet<Site>,
     /// The nodes outside every region, in node order.
     mounted: Vec<Mounted>,
     /// The node the regions render into, and the place of the first among its children.
@@ -348,7 +356,7 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
     }
     for i in 0..mounted.len() {
         let mut kids = core::mem::take(&mut mounted[i].kids);
-        kids.sort_unstable_by_key(|&c| mounted[c].order);
+        kids.small_sort_by_key(|&c| mounted[c].order);
         mounted[i].kids = kids;
     }
     let windows: Vec<u32> = if WINDOWS {
@@ -366,7 +374,16 @@ fn lower<const ROWS: u32, const WINDOWS: bool>(
                 .map_err(|_| "regions.container")?
                 .any_binding_under(p, &windows, |id| informs_tabs(p, id))))
     .then_some(WindowLink(window_selection));
+    let window_rows = window_link.is_some();
+    let read = forest(program.as_ref())
+        .map_err(|_| "regions.container")?
+        .sites_over(p, |n| {
+            panels.binary_search(&n).is_ok()
+                || window_rows && windows.binary_search(&n).is_ok()
+                || (p.node(NodesId(n)).bindings.iter()).any(|id| informs_tabs(p, id))
+        });
     Ok(Box::new(Tabbed {
+        read,
         forest: program,
         panels,
         windows,
@@ -398,11 +415,18 @@ struct Waiting<'a> {
     tabbed: &'a Tabbed,
     /// The sites of the panels left waiting, in document order.
     sites: Vec<String>,
+    /// Render each site that the selection reads, whether or not it could stand.
+    selects: bool,
     /// A kept occurrence holds the sites of nested rows and collects window panels last.
     nested: Option<(&'a mut Vec<String>, &'a mut Vec<String>)>,
 }
 
 impl Gate for Waiting<'_> {
+    #[inline]
+    fn may_stand(&self, site: Site) -> bool {
+        !self.selects || !self.tabbed.read.contains(&site)
+    }
+
     #[inline]
     fn nested<T>(
         &mut self,
@@ -478,6 +502,7 @@ fn render(
     };
     let forest = forest(program)?;
     let (mut asked, mut seen) = (BTreeSet::new(), BTreeSet::new());
+    let mut selects = !previous.made(ALL_MADE);
     loop {
         if let Some(hook) = hook.as_deref_mut() {
             hook.begin();
@@ -486,9 +511,10 @@ fn render(
         let mut gate = Waiting {
             tabbed,
             sites: Vec::new(),
+            selects,
             nested: None,
         };
-        let (rows, live) = if tabbed.root && !(previous.made(ROOT) || now.contains_key(ROOT)) {
+        let (rows, mut live) = if tabbed.root && !(previous.made(ROOT) || now.contains_key(ROOT)) {
             gate.sites.push(ROOT.to_owned());
             (Vec::new(), Instances::default())
         } else {
@@ -518,14 +544,19 @@ fn render(
             (rows, live)
         };
         let keep = hook.as_deref().is_some_and(Sole::collects_panel_facts);
-        if gate.sites.is_empty() && !keep {
+        if !keep && gate.sites.is_empty() {
+            if scope
+                .siblings()
+                .is_some_and(|(parts, _)| !parts.is_empty() && (selects || !parts.is_partial()))
+            {
+                live.make(ALL_MADE.to_owned());
+            }
             return Ok((rows, live));
         }
-        // Panel selection reads across sites. A newly waiting panel
-        // needs a complete pass, including any previously skipped rows.
-        if scope
-            .siblings()
-            .is_some_and(|(parts, _)| parts.require_complete())
+        // The selection reads across sites. When no panel waited before, a site that it
+        // reads can stand without its rows, and the next pass renders each.
+        if !core::mem::replace(&mut selects, true)
+            && scope.siblings().is_some_and(|(parts, _)| parts.renew_all())
         {
             continue;
         }
@@ -549,6 +580,9 @@ fn render(
             }
             return Ok((rows, live));
         }
+        if let Some((parts, _)) = scope.siblings() {
+            parts.renew_all();
+        }
     }
 }
 
@@ -570,6 +604,7 @@ fn occurrence(
     let mut gate = Waiting {
         tabbed,
         sites: Vec::new(),
+        selects: false,
         nested: Some((&mut holes, &mut waiting)),
     };
     let r = gated::occurrence(forest, input, scope, live, &mut gate, hook)?;
@@ -711,9 +746,14 @@ impl TabRows {
     }
 
     #[inline]
-    fn install(&mut self, patch: Box<dyn Any>, live: &mut Instances<Value>) {
+    fn install(
+        &mut self,
+        patch: Box<dyn Any>,
+        live: &mut Instances<Value>,
+        reads: &mut Subscriptions<Value>,
+    ) {
         let patch = *patch.downcast::<TabPatch>().expect("a tab panels' patch");
-        (rows::FNS.install)(self.rows.as_mut(), patch.rows, live);
+        (rows::FNS.install)(self.rows.as_mut(), patch.rows, live, reads);
         if let Some(facts) = patch.replacement_facts {
             self.facts = facts;
         } else {
@@ -867,7 +907,7 @@ fn turn(
             fresh.extend(addressed(seen));
         }
     }
-    rows.prepare_install(&mut patch, previous);
+    rows.prepare_install(&mut patch, previous, true);
     let kept: BTreeSet<_> = order.iter().collect();
     fresh.retain(|address, _| kept.contains(address));
     let retired_facts: Vec<_> = tab

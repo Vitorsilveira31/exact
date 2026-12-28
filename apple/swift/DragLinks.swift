@@ -70,7 +70,8 @@ extension SessionView: UIDragInteractionDelegate {
     return linkDragItems(interaction, at: session.location(in: window), session: session)
   }
 
-  func dragInteraction(_ interaction: UIDragInteraction, sessionWillBegin session: UIDragSession) {
+  // The system can also ask for the items without a person who drags them. Only a drag moves.
+  func dragInteraction(_ interaction: UIDragInteraction, sessionDidMove session: UIDragSession) {
     (session.localContext as? LinkLift)?.begin()
   }
 
@@ -127,20 +128,7 @@ extension SessionView: UIDragInteractionDelegate {
 
 extension LinkOffer {
   @MainActor func dragItems() -> [UIDragItem] {
-    if files {
-      return photos.map { photo in
-        let provider = NSItemProvider()
-        provider.suggestedName = photo.name
-        provider.registerFileRepresentation(
-          forTypeIdentifier: photo.type.identifier, fileOptions: [], visibility: .all
-        ) { done in
-          // The system copies the immutable resource for the receiver.
-          done(photo.url, false, nil)
-          return nil
-        }
-        return UIDragItem(itemProvider: provider)
-      }
-    }
+    if files { return linkFileItems(photos) }
     let provider = NSItemProvider()
     let fallback = document == nil ? html : Data()
     for type in document?.types ?? (fallback.isEmpty ? [] : [.html]) {

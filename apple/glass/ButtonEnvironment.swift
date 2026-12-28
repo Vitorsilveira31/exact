@@ -7,7 +7,7 @@ private func measureButton(
   _ width: Int32, _ result: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
   guard let context, let result else { return }
-  let snapshot = Unmanaged<ButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
+  let snapshot = Unmanaged<SessionButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
   let titleBytes = UnsafeBufferPointer(start: bytes, count: count)
   let symbol = CGSize(width: CGFloat(symbolWidth) / 64, height: CGFloat(symbolHeight) / 64)
   guard
@@ -24,7 +24,7 @@ private func measureSymbol(
   _ count: Int, _ result: UnsafeMutablePointer<ExactSceneMetrics>?
 ) {
   guard let context, let result else { return }
-  let snapshot = Unmanaged<ButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
+  let snapshot = Unmanaged<SessionButtonSnapshot>.fromOpaque(context).takeUnretainedValue()
   guard let size = snapshot.symbolSize(UnsafeBufferPointer(start: bytes, count: count)) else {
     return
   }
@@ -33,7 +33,7 @@ private func measureSymbol(
 }
 
 private func releaseButtons(_ context: UnsafeMutableRawPointer?) {
-  if let context { Unmanaged<ButtonSnapshot>.fromOpaque(context).release() }
+  if let context { Unmanaged<SessionButtonSnapshot>.fromOpaque(context).release() }
 }
 
 @MainActor
@@ -108,7 +108,9 @@ final class ButtonEnvironment {
       guard let image = view.symbolImage(key) else { return false }
       symbols[role] = image
     }
-    guard let snapshot = ButtonSnapshot(faces: admittedButtons, traits: traits, symbols: symbols),
+    guard
+      let snapshot = SessionButtonSnapshot(
+        faces: admittedButtons, traits: traits, symbols: symbols),
       publishButtonMetrics(
         raw, generation + 1, Unmanaged.passRetained(snapshot).toOpaque(), measureButton,
         measureSymbol, releaseButtons)

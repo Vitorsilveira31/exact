@@ -13,8 +13,12 @@ impl DataSource for NoData {
 }
 
 fn boot(src: &str) -> Runner<NoData> {
+    run(contract::compile(src).unwrap_or_else(|e| panic!("{e}")))
+}
+
+fn run(plan: exact_plan::Plan) -> Runner<NoData> {
     Runner::boot(
-        contract::compile(src).unwrap_or_else(|e| panic!("{e}")),
+        plan,
         NoData,
         Kernel::with_monospace(),
         Default::default(),
@@ -289,7 +293,7 @@ fn an_unknown_aria_name_lists_the_carried_ones() {
     };
     let flow = refused("aria-flowto");
     assert!(
-        flow.contains("`aria-flowto` is ARIA's, and Contract does not carry it yet; Contract carries aria-activedescendant, aria-atomic, aria-busy, aria-checked, "),
+        flow.contains("`aria-flowto` is ARIA's, and Contract does not carry it yet; Contract carries aria-actions, aria-activedescendant, aria-atomic, aria-busy, aria-checked, "),
         "{flow}"
     );
     assert!(
@@ -335,6 +339,76 @@ fn tabindex_and_labelledby_bind_by_their_html_names() {
         .unwrap_err()
         .to_string();
     assert!(e.contains("`tabIndex` is spelled `tabindex` here"), "{e}");
+}
+
+/// Android, UIKit and AppKit take a description as text, so the compiler reads the texts that
+/// `aria-describedby` names. The other hosts resolve the ids themselves.
+#[test]
+fn a_described_control_carries_the_text_where_the_host_resolves_no_id() {
+    let source = r#"component App:
+  state note = "Sent  daily"
+  action clear:
+    note = ""
+  view:
+    column:
+      button "Clear" press=clear testId="clear"
+      input aria-label="One" aria-describedby="note" testId="one"
+      input aria-label="Two" aria-describedby="note missing more" testId="two"
+      input aria-label="Own" aria-describedby="note" aria-description="Own words" testId="own"
+      input aria-label="Lost" aria-describedby="missing" aria-description="Kept" testId="lost"
+      text "Guide" href="https://example.com/" aria-describedby="more" testId="link"
+      Field(by="note")
+      text note id="note"
+      text "Free" id="more"
+component Field(by: string):
+  view:
+    input aria-label="Part" aria-describedby=by testId="part"
+"#;
+    let path = std::path::Path::new("described.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source.to_owned());
+    for host in ["ios", "macos", "android", "linux", "windows", "web"] {
+        let bound = matches!(host, "ios" | "macos" | "android");
+        let app = session.check_target(path, Some(host), &mut Default::default());
+        let Ok(contract::PortCompiled::Ordinary(plan, _)) = app else {
+            panic!("{host} refuses the page");
+        };
+        let mut r = run(plan);
+        let says = |r: &Runner<NoData>, id| prop(r, id, PropId::AccessibilityHint);
+        let check = |r: &Runner<NoData>, texts: [Option<&str>; 6]| {
+            for (id, text) in ["one", "two", "own", "lost", "link", "part"]
+                .iter()
+                .zip(texts)
+            {
+                assert_eq!(says(r, id).as_deref(), text, "{id} on {host}");
+            }
+        };
+        let own = [None, None, Some("Own words"), Some("Kept"), None, None];
+        let texts = [
+            Some("Sent daily"),
+            Some("Sent daily Free"),
+            Some("Sent daily"),
+            Some("Kept"),
+            Some("Free"),
+            Some("Sent daily"),
+        ];
+        check(&r, if bound { texts } else { own });
+        let clear = view_of(&r, "clear");
+        r.dispatch(clear, Event::Press).unwrap();
+        let texts = [
+            None,
+            Some("Free"),
+            Some("Own words"),
+            Some("Kept"),
+            Some("Free"),
+            None,
+        ];
+        check(&r, if bound { texts } else { own });
+        assert_eq!(
+            prop(&r, "one", PropId::AccessibilityDescribedBy).as_deref(),
+            Some("note")
+        );
+    }
 }
 
 /// LLP 1116 D8: ARIA's range values on a drawn bar (`role="progressbar"`),

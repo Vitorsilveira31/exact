@@ -1,6 +1,6 @@
 //! Capability selection from the effective Vulkan API, advertised extensions and features.
 use crate::SurfacePlatform;
-use ash::{ext, google, khr, vk};
+use ash::{android, ext, google, khr, vk};
 use exact_gpu_device::{Capabilities, Capability};
 use std::ffi::CStr;
 
@@ -56,6 +56,8 @@ pub struct Profile {
     pub timestamp_queries: bool,
     pub timestamp_valid_bits: u32,
     pub transient_attachments: bool,
+    /// Whether it draws into memory that Android's window system shows.
+    pub layer_memory: bool,
 }
 
 impl Profile {
@@ -138,6 +140,10 @@ impl Profile {
                 && limits.timestamp_period > 0.0,
             timestamp_valid_bits: features.timestamp_valid_bits,
             transient_attachments: features.has_lazily_allocated_heap,
+            // Software drivers for other systems have these too.
+            layer_memory: cfg!(target_os = "android")
+                && has(android::external_memory_android_hardware_buffer::NAME)
+                && has(ext::queue_family_foreign::NAME),
         })
     }
 
@@ -181,6 +187,11 @@ impl Profile {
             ),
             (self.maintenance5, khr::maintenance5::NAME),
             (self.robustness2, ext::robustness2::NAME),
+            (self.layer_memory, ext::queue_family_foreign::NAME),
+            (
+                self.layer_memory,
+                android::external_memory_android_hardware_buffer::NAME,
+            ),
         ] {
             if enabled {
                 names.push(name);

@@ -8,10 +8,18 @@
 //! A new visit retires both. If the field's module fails to load, the
 //! browser still owns the arrival, so the turn follows it without the field edit.
 //! An ordinary action stays refused until a new attempt (LLP 1177.022 I1).
+//! If the browser has already moved to the address, a failed fetch goes back to the visit that
+//! the page shows. If the server answers without the file, a new release has replaced it, and
+//! the page loads the document of the address (`view-failed.js`). A turn that ran before the
+//! server answered can hold newer state, and then the page stays.
 //! A document that a guard refuses is empty by then. It opens the page that the guard names as a
 //! document of its own.
 //! A document loads its own routes before activation.
+//! A change of login does not wait for a view: the old login's page and requests end at once. The
+//! page then draws without the view (`turn.bare`) until it arrives, and tries a failed fetch
+//! again each second (`view-late.js`).
 use super::data_library::{read, splice, through};
+use crate::control_emission::pick;
 use crate::{census::Census, plan::Plan};
 use exact_plan::{Opcode as O, RegionKind, Stdlib, StrId};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +32,7 @@ pub(super) const ARM_EXPORT: &str = "export function regionArm($a){";
 pub(super) const ARM_BYTES: usize = 1_024;
 const HEAD: &str = "function regionLibrary($c){";
 /// The names the moved views add to the library and read from the runtime module.
-const NAMES: [&str; 9] = [
+const NAMES: [&str; 16] = [
     "regionTurn",
     "regionWait",
     "regionArm",
@@ -34,9 +42,22 @@ const NAMES: [&str; 9] = [
     "regionEntry",
     "regionLoaded",
     "regionModule",
+    "regionShown",
+    "regionTurns",
+    "regionSeen",
+    "regionFailed",
+    "regionFills",
+    "regionLate",
+    "regionFill",
 ];
 
 pub(super) const GROUP: &str = "$group:";
+
+/// Whether the page keeps what waits for a view in `turn.waits` (`blur-retry.js`), which needs the
+/// router's `split-blur` hooks. `departs` says that a field can write as the person leaves it.
+pub(crate) fn holds_waits(plan: &Plan, departs: bool) -> bool {
+    departs || !plan.route_guards.is_empty() || crate::admission::auth::declared(plan)
+}
 
 /// Direct comparisons need no evaluation. A stack row must refer to the entry
 /// at its own lexical depth, even inside the implicit not-found conditional.
@@ -448,6 +469,8 @@ pub(super) fn split(
         return Ok(None);
     }
     let blur = declares.contains_key("routeBlur");
+    let login = crate::admission::auth::declared(plan);
+    let fades = plan.facts.route_options.page_fade;
     let fields = a.context_fields(&declares, &context);
     let mut out = if plan.facts.route_options.client_shell {
         "function regionLibrary(regionModule,$c){".to_owned()
@@ -457,9 +480,11 @@ pub(super) fn split(
     for (i, s) in a.statements.iter().enumerate() {
         if let Some(route) = stubs.get(&i) {
             out.push_str(&format!(
-                "function {0}(...a){{return regionArm({1}).{0}(...a)}}",
+                "function {0}(...a){{return regionArm({1}){2}.{0}(...a){3}}}",
                 s.names[0],
-                crate::resource::quote(route)
+                crate::resource::quote(route),
+                pick(login, "?"),
+                pick(login, "??[]"),
             ));
             continue;
         }
@@ -467,31 +492,52 @@ pub(super) fn split(
             continue;
         }
         if i + 1 == a.statements.len() {
+            let failed = include_str!("view-failed.js");
+            let failed = crate::routes::select_template(failed, "login", login);
+            out.extend(failed.lines().map(str::trim));
             let guards = !plan.route_guards.is_empty();
-            if blur || guards {
+            if login {
+                out.push_str(&crate::events::compact_script(include_str!("view-late.js")));
+            }
+            if holds_waits(plan, blur) {
                 // A guarded visit can outlive a session change even without a field.
                 // Capture clears the old wait before the entry listener installs the new one.
                 let retry = include_str!("blur-retry.js");
-                let retry = crate::routes::select_template(retry, "field-retry", blur);
+                let retry = crate::routes::select_template(retry, "page-fade", fades);
+                let retry = crate::routes::select_template(&retry, "field-retry", blur);
+                // The start of a guarded shell attaches these listeners after its question.
+                let asked = guards && plan.facts.route_options.client_shell;
+                let retry = crate::routes::select_template(&retry, "asked", asked);
+                let retry = crate::routes::select_template(&retry, "login", login);
                 out.push_str(&crate::routes::select_template(&retry, "guards", guards));
             } else {
-                out.push_str(concat!(
+                // `turn.reads` belongs to one wait (LLP 1172.007.001 D3).
+                let turn = concat!(
                     "function turn(...a){const o=routeTop(),v=regionTurn(...a),p=v==='CommitRefused'&&turn.error?.regionPending;",
                     "if(routeTop()[0]!==o[0])regionVisit++;",
-                    "if(!p)return v;",
-                    "const t=++regionVisit,u=location.href,tr=traversing;regionEntry=historyEntry().key;",
+                    "if(!p){/*split-reads{*/if(turn.reads?.visit!==regionVisit)turn.reads?.drop();/*}split-reads*/regionSeen();return v;}",
+                    "const to=turn.error.to,t=++regionVisit,u=location.href,tr=traversing;regionEntry=historyEntry().key;",
+                    "/*split-reads{*/const reads=turn.reads;reads.visit=t;/*}split-reads*/",
                     "p.then(()=>{if(t!==regionVisit||tr===true&&u!==location.href)return;",
-                    "traversing=tr;try{if(turn(...a)!=='Accepted')return}finally{traversing=false}",
-                    "if(tr===true)routeRestore()},e=>console.error(e));",
+                    "/*page-fade{*/routeSlide(()=>{/*}else{*//*}page-fade*/traversing=tr;try{if(turn(...a)!=='Accepted')return}finally{traversing=false}",
+                    "if(tr===true)routeRestore()/*page-fade{*/},!!tr)/*}else{*//*}page-fade*/},e=>regionFailed(e,to,tr,()=>t===regionVisit&&u===location.href))/*split-reads{*/.finally(reads.drop)/*}split-reads*/;",
                     "return 'Deferred'}",
                     "let regionScope,regionVisit=0,regionEntry;addEventListener('popstate',()=>{const k=historyEntry().key;if(!globalThis.navigation||k!==regionEntry){regionEntry=k;regionVisit++;}});",
-                ));
+                );
+                out.push_str(&crate::routes::select_template(turn, "page-fade", fades));
             }
             out.push_str(concat!(
                 "const regionArms=new Map();",
                 "function regionArm(name){let f=regionArms.get(name);if(!f){const m=regionLoaded.get(name);",
-                "if(!m)throw{regionPending:regionModule(name)};",
+                "if(!m)",
             ));
+            out.push_str(pick(
+                login,
+                "if(regionFills(name))return regionFill(name);else ",
+            ));
+            out.push_str(
+                "throw{regionPending:regionModule(name),to:routeTop()[2]+(routeTop()[5]?'#'+routeTop()[5]:'')};",
+            );
             out.push_str(&format!(
                 "regionArms.set(name,f=m.regionArm(regionScope??={{{fields}}}));}}return f}}"
             ));

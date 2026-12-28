@@ -1,7 +1,7 @@
-check = "cargo test --locked --manifest-path game/Cargo.toml -p exact-game-android --test vulkan_executor"
+check = "cargo test --locked --manifest-path game/Cargo.toml -p exact-game-android --features surfaces --test vulkan_executor --test drawn_surface"
 builds = "Cargo builds the Android frame host and Vulkan executor."
 exclusive = ["build-directory"]
 gate = false
 platform = "linux"
-paths = ["game/android", "game/host", "game/mount", "gpu/device", "gpu/vulkan"]
-reason = "Drive the Vulkan frame executor through the Android host's shared wake on Linux."
+paths = ["android/shell/src/drawn.rs", "game/android", "game/host", "game/mount", "game/surface", "gpu/device", "gpu/vulkan"]
+reason = "Drive the Vulkan frame executor through the Android host's shared wake on Linux. An app's own surface at rest wakes for its page and for its own thread."

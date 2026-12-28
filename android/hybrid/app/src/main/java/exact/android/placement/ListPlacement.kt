@@ -43,11 +43,21 @@ internal data class ListReport(
             PlacementNative.answer(h, revision, id, generation, sequence, epoch, run, applied, offset, cancelled)
         }
     }
+
+    /** The offsets between which core needs no report, or an empty range if it needs each. A new
+     * scene carries the interval of its lists, so there is none then. A report that waits for a
+     * scene on its way must take back the interval of an older offset. */
+    fun quiet(h: Long, outcome: DrainOutcome): FloatArray? {
+        if (outcome == DrainOutcome.DELTA) return null
+        val range = floatArrayOf(Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY)
+        Native.quietInterval(h, id, range)
+        return range
+    }
 }
 
 internal class ListPlacement {
     private data class Request(
-        val sequence: Int, val epoch: Int, val end: Boolean, val run: Int, val total: Float,
+        val sequence: Int, val epoch: Int, val kind: Int, val run: Int, val total: Float,
         val shownShift: Double? = null,
     )
 
@@ -80,7 +90,7 @@ internal class ListPlacement {
         // A gesture begun since keeps the rows on screen if the request
         // says how far they moved.
         fun ends(request: Request) =
-            request.end && (request.run == 0 || Integer.compareUnsigned(request.epoch, epoch) >= 0)
+            request.kind == 0 && (request.run == 0 || Integer.compareUnsigned(request.epoch, epoch) >= 0)
 
         private fun remainder(request: Request) =
             request.total.toDouble() - if (run == request.run) applied else 0f
@@ -90,7 +100,7 @@ internal class ListPlacement {
         fun held() = request?.takeUnless(::ends)?.let(::unapplied) ?: 0.0
 
         // At delivery the reader can be looking at different rows from
-        // those at publication. Only a new correction needs a vote.
+        // those at publication. A grouped slot can stand still while rows move in its card.
         fun resolve(scene: SceneState, list: SceneNode, next: Request): Request {
             if (!holding || ends(next) || Integer.compareUnsigned(next.sequence, latest) <= 0) return next
             val held = held()
@@ -104,16 +114,20 @@ internal class ListPlacement {
             var count = 0
             var top = Float.POSITIVE_INFINITY
             var first = 0
-            for (id in list.children) {
-                val row = scene.nodes[id] ?: continue
-                if (row.children.isEmpty()) continue
+            fun visit(id: Int, oldTop: Float, newTop: Float, levels: Int) {
+                val row = scene.nodes[id] ?: return
+                if (row.children.isEmpty()) return
                 val prior = before?.get(id)
-                if (prior == null && row.mountedAt == scene.revision) continue
-                if (prior != null && prior.generation != row.generation) continue
-                val y = prior?.y ?: row.y
+                if (prior == null && row.mountedAt == scene.revision) return
+                if (prior != null && prior.generation != row.generation) return
+                val y = oldTop + (prior?.y ?: row.y)
                 val h = prior?.height ?: row.height
-                if (h <= 0 || y >= start + viewport || y + h <= start) continue
-                val delta = row.y - y
+                if (h <= 0 || y >= start + viewport || y + h <= start) return
+                if (levels > 0) {
+                    for (child in row.children) visit(child, y, newTop + row.y, levels - 1)
+                    return
+                }
+                val delta = newTop + row.y - y
                 val shift = (abs(delta) * 64).roundToInt() * if (delta < 0) -1 else 1
                 if (y < top) {
                     top = y
@@ -122,7 +136,12 @@ internal class ListPlacement {
                 votes[shift] = (votes[shift] ?: 0) + 1
                 count++
             }
+            // Grouped lists add a slot, section and card above each row wrapper. Only visible
+            // wrappers with children vote. Spacers are empty and nested content moves with its row.
+            val levels = if (next.kind == 2) 3 else 0
+            for (id in list.children) visit(id, 0f, 0f, levels)
             if (count == 0) {
+                if (next.kind == 2) return next
                 val old = before ?: return next
                 if (old.values.none { it.y < start + viewport && it.y + it.height > start }) return next
             }
@@ -139,9 +158,16 @@ internal class ListPlacement {
     private lateinit var send: (ListReport) -> Unit
     private lateinit var moved: (SceneNode) -> Unit
 
-    fun remember(node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {
-        val state = mounts[node.parentId] ?: return
-        if (!state.holding || node.children.isEmpty()) return
+    fun remember(scene: SceneState, node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {
+        if (node.children.isEmpty() || mounts.isEmpty()) return
+        var parent = node.parentId
+        var levels = 0
+        while (parent !in mounts && levels < 3) {
+            parent = scene.nodes[parent]?.parentId ?: return
+            levels++
+        }
+        val state = mounts[parent] ?: return
+        if (!state.holding || (retiring && levels > 0)) return
         // Scrolling recycles offscreen wrappers without editing the rows.
         if (retiring) {
             val start = state.offset + state.held()
@@ -181,8 +207,8 @@ internal class ListPlacement {
                     val kind = buf.int
                     val run = buf.int
                     val total = buf.float
-                    check(total.isFinite() && (kind == 0 && (run != 0 || total == 0f) || kind == 1 && run != 0))
-                    val nextRequest = Request(sequence, epoch, kind == 0, run, total)
+                    check(total.isFinite() && (kind == 0 && (run != 0 || total == 0f) || kind in 1..2 && run != 0))
+                    val nextRequest = Request(sequence, epoch, kind, run, total)
                     val state = mounts[id]
                     if (state?.generation == generation && id !in renewed && sessionGeneration == scene.generation) {
                         state.resolve(scene, node, nextRequest)
@@ -210,22 +236,25 @@ internal class ListPlacement {
 
     // Core has already moved the rows and their quiet interval. Keep the gesture
     // and its reports in platform coordinates until the placement settles.
-    fun shownScrollY(scene: SceneState, node: SceneNode): Float {
-        val state = mounts[node.id] ?: return node.scrollY
-        if (!state.holding || state.generation != node.generation) return node.scrollY
+    fun shownScrollY(scene: SceneState, node: SceneNode) = shownScrollY(scene, node, node.scrollY)
+
+    /** The same for an [offset] that the gesture has yet to reach. */
+    fun shownScrollY(scene: SceneState, node: SceneNode, offset: Float): Float {
+        val state = mounts[node.id] ?: return offset
+        if (!state.holding || state.generation != node.generation) return offset
         // Native views project the incoming scene before commit.
         val rows = incoming
         val request = if (rows == null) state.request else {
-            if (sessionGeneration != scene.generation || node.id in renewals) return node.scrollY
+            if (sessionGeneration != scene.generation || node.id in renewals) return offset
             state.current(rows[node.id]?.second)
         }
-        if (request == null) return node.scrollY
+        if (request == null) return offset
         // A pinned End can supersede a translated prepend while its rest
         // report is in flight. Draw the destination until the native write.
         if (state.ends(request)) {
-            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else node.scrollY
+            return if (state.restReport != null && request.epoch == state.epoch) node.maxScrollY else offset
         }
-        return (node.scrollY + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
+        return (offset + state.unapplied(request)).toFloat().coerceIn(0f, node.maxScrollY)
     }
 
     private fun translating(node: SceneNode): Mount? = mounts[node.id]?.takeIf {
@@ -346,8 +375,14 @@ internal class ListPlacement {
         }
     }
 
-    fun delivered(scene: SceneState, report: ListReport) {
+    fun delivered(scene: SceneState, report: ListReport, quiet: FloatArray? = null) {
         val state = mounts[report.id] ?: return
+        if (quiet != null) {
+            scene.nodes[report.id]?.takeIf { it.generation == report.generation }?.let {
+                it.quietLo = quiet[0]
+                it.quietHi = quiet[1]
+            }
+        }
         when {
             state.restReport === report -> state.restReport = null
             state.liveReport === report -> state.liveReport = null

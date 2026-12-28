@@ -329,11 +329,9 @@ fn seeded_missing_family_and_renamed_protocol_are_refused() {
     assert!(verify(&missing).iter().any(|e| e.contains("thirteen")));
     let mut mixed = table.clone();
     mixed.row.retain(|r| r.id != "q-stream");
-    assert!(
-        verify(&mixed)
-            .iter()
-            .any(|e| e.contains("missing receiving kind subscription"))
-    );
+    assert!(verify(&mixed)
+        .iter()
+        .any(|e| e.contains("missing receiving kind subscription")));
     let mut renamed = table.clone();
     renamed
         .row
@@ -342,11 +340,9 @@ fn seeded_missing_family_and_renamed_protocol_are_refused() {
         .unwrap()
         .protocol[0]
         .push_str("Renamed");
-    assert!(
-        verify(&renamed)
-            .iter()
-            .any(|e| e.contains("unresolved Rust protocol"))
-    );
+    assert!(verify(&renamed)
+        .iter()
+        .any(|e| e.contains("unresolved Rust protocol")));
     let mut total = table.clone();
     *total.family.get_mut("Q").unwrap() += 1;
     assert!(verify(&total).iter().any(|e| e.contains("2379")));
@@ -432,11 +428,9 @@ fn seeded_duplicate_receiver_and_wrong_configuration_are_refused() {
         .unwrap()
         .protocol
         .push("exact_engine_api::Event::Back".into());
-    assert!(
-        verify(&duplicate)
-            .iter()
-            .any(|e| e.contains("Event::Back") && e.contains("2 rows"))
-    );
+    assert!(verify(&duplicate)
+        .iter()
+        .any(|e| e.contains("Event::Back") && e.contains("2 rows")));
     let mut wrong = table.clone();
     wrong
         .row
@@ -445,25 +439,19 @@ fn seeded_duplicate_receiver_and_wrong_configuration_are_refused() {
         .unwrap()
         .configuration
         .clear();
-    assert!(
-        verify(&wrong)
-            .iter()
-            .any(|e| e.contains("Event::Back") && e.contains("0 rows"))
-    );
+    assert!(verify(&wrong)
+        .iter()
+        .any(|e| e.contains("Event::Back") && e.contains("0 rows")));
     let mut unknown = table.clone();
     unknown.row[0].configuration.push("unbuilt".into());
-    assert!(
-        verify(&unknown)
-            .iter()
-            .any(|e| e.contains("unknown configuration unbuilt"))
-    );
+    assert!(verify(&unknown)
+        .iter()
+        .any(|e| e.contains("unknown configuration unbuilt")));
     let mut missing = table;
     missing.configuration.remove("exact_native");
-    assert!(
-        verify(&missing)
-            .iter()
-            .any(|e| e.contains("actual build flags"))
-    );
+    assert!(verify(&missing)
+        .iter()
+        .any(|e| e.contains("actual build flags")));
 }
 
 #[cfg(exact_canvas_draw)]

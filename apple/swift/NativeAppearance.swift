@@ -59,6 +59,11 @@ func drawnAlpha(_ node: ExactSceneNode, _ effect: ExactSceneEffect?) -> CGFloat 
   let disabled = node.kind == SceneKind.pressable.rawValue && node.flags & SceneFlag.disabled != 0
   return CGFloat(disabled && opacity == 1 && effect?.disabled_styled != 1 ? 0.45 : opacity)
 }
+
+@MainActor func drawnAlpha(_ node: ExactSceneNode, on host: SessionView) -> CGFloat {
+  drawnAlpha(node, host.snapshot?.row(node.node, .effect))
+}
+
 extension SessionView {
   func applyNativeAppearances(_ touched: Set<UInt32>, _ gates: Set<UInt32>) {
     for id in touched.union(gates) { applyNativeAppearance(id, gated: gates.contains(id)) }

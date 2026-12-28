@@ -1,8 +1,10 @@
-//! The native methods of `exact.android.DeliveryNative`. A refusal is thrown as an
-//! `IllegalStateException` with its reason.
+//! The native methods of `exact.android.DeliveryNative` and `DeliveryRefusals`. A refusal is thrown
+//! as an `IllegalStateException` with its reason.
 
 use crate::Updates;
 use exact_delivery::host::{prior_crash, prior_from_boot_id};
+#[cfg(feature = "refusals")]
+use exact_delivery::RefusedReason;
 use jni::errors::{Result, ThrowRuntimeExAndDefault};
 use jni::objects::{JByteArray, JClass, JObjectArray, JString};
 use jni::strings::JNIString;
@@ -119,4 +121,20 @@ entry!(Java_exact_android_DeliveryNative_activate(env, updates: Updates) -> () {
 
 entry!(Java_exact_android_DeliveryNative_status(env, updates: Updates) -> jbyteArray {
     Ok(env.byte_array_from_slice(updates.status().as_bytes())?.into_raw())
+});
+
+#[cfg(feature = "refusals")]
+entry!(Java_exact_android_DeliveryRefusals_refused(env, updates: Updates) -> jbyteArray {
+    Ok(env.byte_array_from_slice(updates.refused().as_bytes())?.into_raw())
+});
+
+#[cfg(feature = "refusals")]
+entry!(Java_exact_android_DeliveryRefusals_report(
+    env, updates: Updates, reason: JString<'frame>
+) -> () {
+    let reason = reason.try_to_string(env)?;
+    if let Some(reason) = RefusedReason::ALL.into_iter().find(|own| own.as_str() == reason) {
+        updates.report(reason);
+    }
+    Ok(())
 });

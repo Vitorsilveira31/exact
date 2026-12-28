@@ -82,6 +82,56 @@ fn every_run_reaches_the_c_callback() {
     );
 }
 
+unsafe extern "C" fn tagged(
+    runs: *const MeasureRun,
+    count: usize,
+    _: *const MeasureParagraph,
+    bytes: *const u8,
+    len: usize,
+    _: f32,
+    out: *mut Metrics,
+) {
+    let runs = slice::from_raw_parts(runs, count);
+    let bytes = slice::from_raw_parts(bytes, len);
+    let words = runs.iter().map(|run| {
+        let start = run.text_offset as usize;
+        std::str::from_utf8(&bytes[start..start + run.text_count as usize]).unwrap()
+    });
+    let good = words.eq([
+        "Read ",
+        "\u{6771}\u{4EAC}\u{FDD1}ja",
+        "",
+        " aloud.\u{FDD1}en",
+    ]);
+    (*out).width = f32::from(good);
+}
+
+#[test]
+fn the_tag_of_a_language_follows_the_words_of_its_run() {
+    let base = TextStyle::initial();
+    let run = |text, tag: &str| {
+        let mut bytes = [0; 11];
+        bytes[..tag.len()].copy_from_slice(tag.as_bytes());
+        let language = exact_schema::Language::from_bytes(bytes);
+        TextRun::new(text, TextStyle { language, ..base })
+    };
+    let runs = [
+        run("Read ", ""),
+        run("\u{6771}\u{4EAC}", "ja"),
+        run("", "ja"),
+        run(" aloud.", "en"),
+    ];
+    let request = Measurement {
+        runs: &runs,
+        paragraph: Paragraph::initial(base),
+        width: AxisOffer::MaxContent,
+        height: AxisOffer::MaxContent,
+        exclusions: &[],
+        atoms: Default::default(),
+    };
+    assert_eq!(PlatformStyledMeasure(tagged).measure(&request).width, 1.);
+}
+
 // Mirror the Swift cache key. A callback that loses the sign of zero cannot
 // tell the narrow probe from the unbounded proposal UIKit gives zero.
 unsafe extern "C" fn offer(
@@ -143,6 +193,7 @@ fn measurement_names_the_kind_of_editor() {
     assert_eq!(platform.measure(&request).height, 0.);
     assert_eq!(platform.measure_single_line_field(&request).height, 1.);
     assert_eq!(platform.measure_field(&request).height, 2.);
+    assert_eq!(platform.measure_bare_field(&request).height, 3.);
 }
 
 #[test]
@@ -276,5 +327,39 @@ fn inline_limit_counts_utf8_bytes_and_both_styles() {
                 assert_eq!(allocs, 0);
             }
         }
+    }
+}
+
+unsafe extern "C" fn wrap_style(
+    _: *const MeasureRun,
+    _: usize,
+    paragraph: *const MeasureParagraph,
+    _: *const u8,
+    _: usize,
+    _: f32,
+    out: *mut Metrics,
+) {
+    (*out).width = (*paragraph).wrap_style as f32;
+}
+
+#[test]
+fn only_balance_asks_the_callback_to_even_out_lines() {
+    use exact_schema::TextWrapStyle::{Auto, Balance, Pretty};
+    let base = TextStyle::initial();
+    let runs = [TextRun::new("one two", base)];
+    for (style, balances) in [(Auto, 0.), (Pretty, 0.), (Balance, 1.)] {
+        let request = Measurement {
+            runs: &runs,
+            paragraph: Paragraph {
+                text_wrap_style: style,
+                ..Paragraph::initial(base)
+            },
+            width: AxisOffer::Definite(40.),
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        };
+        let measured = PlatformStyledMeasure(wrap_style).measure(&request);
+        assert_eq!(measured.width, balances, "{style:?}");
     }
 }

@@ -1,0 +1,7 @@
+{
+  "app": { "id": "dev.example.still", "name": "Still" },
+  "packages": ["@exact/media"],
+  "grants": ["media.camera"],
+  "apple": { "permissions": { "NSCameraUsageDescription": "Take a photo." } },
+  "permissions": { "android.permission.CAMERA": "Take a photo." }
+}

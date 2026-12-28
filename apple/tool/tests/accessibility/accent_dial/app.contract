@@ -1,0 +1,34 @@
+component App:
+  state dark = false
+  action pick(value: number):
+    setDial("hue", value)
+  action flip:
+    dark = !dark
+  action keep(on: bool):
+    dark = dark
+  view:
+    column padding=20 gap=12 color-scheme=(dark ? "dark" : "light") background-color="Canvas":
+      input type="range" min=0 max=360 step=1 value=dial("hue") input=pick aria-label="Hue"
+      row role="radiogroup" aria-label="Hues":
+        button role="radio" aria-checked=(dial("hue") == 295) press=pick(295) flex=1:
+          text "Violet"
+        button role="radio" aria-checked=(dial("hue") == 120) press=pick(120) flex=1:
+          text "Lime"
+      button "Scheme" press=flip
+      button "Ask" commandfor="ask" command="show-modal"
+      button "Filled" press=flip buttonStyle="bordered-prominent"
+      a "Link" href="https://example.org/"
+      row gap=12:
+        input type="checkbox" switch checked=true change=keep aria-label="Switch"
+        progress value=0.5 max=1 aria-label="Progress" flex=1
+      row gap=12 accent-color="light-dark(#e0218a, #ff69b4)":
+        input type="checkbox" switch checked=true change=keep aria-label="Own"
+        row accent-color="auto":
+          input type="checkbox" switch checked=true change=keep aria-label="Auto"
+      input aria-label="Field"
+      row role="img" aria-label="Fill" height=40 background-color="AccentColor" color="AccentColorText":
+        text "Ink"
+      dialog id="ask" role="alertdialog" aria-label="Sure?":
+        text "The controls behind this are dim."
+        button "Yes" commandfor="ask" command="close" press=pick(120)
+        button "Cancel" commandfor="ask" command="close"

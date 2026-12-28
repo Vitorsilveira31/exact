@@ -1,8 +1,9 @@
 import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {heading, prose, publishedPages} from './support/published-pages.mjs';
-
-const {newPage, publish, published} = publishedPages();
+import {heading, press, prose} from './support/published-pages.mjs';
+import {newPage, publish, published, follow} from './route-guards-pages.mjs';
+import './route-guards-resets.mjs';
 
 const depth = '      text `Depth ${depth(nav)}`';
 // The guard reads a list, which the page keeps in a cache of its script.
@@ -44,9 +45,6 @@ for (const [what, name, field] of [
     await heading(page, 'Home');
   });
 
-const follow = `  action follow(url: string):
-    nav = go(nav, url)
-`;
 for (const [kind, name, {read = '', next = '', pages = '', plain}] of [
   ['', '', {}],
   [' that reads the router', '-router', {read: '        text nav.tab\n', next: ' ?next: string = ""'}],
@@ -640,7 +638,7 @@ for (const [what, name, routes, paths] of [
   ['of a tab', 'guard-sheet-tab', `tab home "/" render=client Home
   tab account "/account" render=client Private:
     when session.signedIn else redirect login
-    detail "/account/detail" render=client Private`, ['/', '/account', '/account/detail']],
+    detail "/account/detail" render=client Private`, ['/account', '/account/detail']],
 ]) published(`a modal login page instead of the first page ${what} is a page`, name, `type Session = {
   signedIn: bool,
 }
@@ -681,7 +679,7 @@ component Login:
     await page.goto(new URL(path, page.url()).href);
     await login(0);
   }
-  if (paths.includes('/')) return;
+  if (paths.length > 1) return;
   // Beside a page that shows, the login page is a sheet.
   await page.goto(new URL('/', page.url()).href);
   await page.getByRole('link', {name: 'Private'}).click();
@@ -1000,9 +998,6 @@ for (const [what, name, routes, path] of [
   ['the first page also decides the page for unknown addresses', 'guard-missing', `  home "/" render=request
     when "no" == "yes" else redirect login
   notfound render=build`, '/404.html'],
-  ['the first page of a tab also decides the other tabs', 'guard-tab', `  tab detail "/" render=request
-  tab account "/account" render=request
-    when "no" == "yes" else redirect login`, '/'],
   ['a page above a tab that stands on another page decides', 'guard-nested-tab', `  section "/section" render=build
     tab home "/" render=request
       detail "/detail" render=client
@@ -1020,134 +1015,34 @@ ${follow}  view:
   expect(new URL(page.url()).pathname).toBe('/login');
 });
 
-for (const [what, name, routes, path, to, place] of [
-  ['above a refused first page', 'guard-under', `  home "/"
-    when "no" == "yes" else redirect login
-  login "/login"`, '/#part', '/login?next=%2F%23part', 'Depth 2'],
-  ['in a tab of its own', 'guard-login-tab', `  tab home "/"
-  tab account "/account"
-    when "no" == "yes" else redirect login
-  tab login "/login"`, '/', '/login?next=%2F', 'Depth 1 login'],
-]) published(`a login page ${what} opens once`, name, `routes nav:
-${routes}
-    ?next: string = ""
-component App:
-  state count = 0
-  action more:
-    count = count + 1
-  view:
-    column:
-      h1 top(nav).name
-      text \`Depth \${depth(nav)}${place.endsWith('login') ? ' \${nav.tab}' : ''}\`
-      text \`Visit \${top(nav).id} count \${count}\` testId="visit"
-      button "More" press=more
-`, path, async page => {
-  await heading(page, 'login');
-  await page.getByText(place, {exact: true}).waitFor();
-  const [, visit] = (await page.getByTestId('visit').textContent()).split(' ');
-  await page.getByRole('button', {name: 'More'}).press('Enter');
-  await page.getByText(`Visit ${visit} count 1`, {exact: true}).waitFor();
-  expect(page.url()).toEndWith(to);
-});
-
-const byState = ['allowed', 'allowed = true'], byServer = ['session.signedIn', 'refresh session'];
-const inTabs = guard => `  tab home "/" render=client Home
-  tab account "/account" render=client Account:
-    when ${guard} else redirect login
-  login "/login" render=client Login`;
-const first = (guard, modal = '') => `  account "/" render=client Account
-    when ${guard} else redirect login
-  login "/login"${modal} render=client Login`;
-for (const [where, name, routes, [guard, enter], paths] of [
-  ['in a closed tab', 'refused-tab-state', inTabs, byState, ['/', '/account']],
-  ['in a closed tab, by the answer of a server', 'refused-tab-server', inTabs, byServer, ['/', '/account']],
-  ['under the login page', 'refused-first', first, byServer, ['/', '/login']],
-  ['behind a modal login page', 'refused-modal', guard => first(guard, ' modal'), byState, ['/', '/login']],
-]) published(`a refused page has no view and no request ${where}`, name, `type Session = {
-  signedIn: bool,
-  name: string,
-}
-source getSession() -> Session:
-  url "https://session.invalid/session"
-source getProfile() -> Session:
-  url "https://session.invalid/profile"
-routes nav:
-${routes(guard)}
-component App:
-  state allowed = false
-  resource session = getSession() as shape Session else empty()
-  action enter:
-    ${enter}
-  view:
-    column:
-      button "Enter" press=enter
-      outlet
-component Home:
-  view:
-    h1 "Home"
-component Account:
-  resource profile = getProfile() as shape Session
-  view:
-    h1 \`Account of \${profile.name}\`
-component Login:
-  view:
-    h1 "Login"
-`, '/', async page => {
-  const asked = [];
-  let signedIn = false;
-  await page.route('https://session.invalid/**', route => {
-    asked.push(new URL(route.request().url()).pathname);
-    return route.fulfill({json: {signedIn, name: 'Ann'}, headers: {'access-control-allow-origin': '*'}});
-  });
-  // The refused page leads the app to the login page from both addresses.
-  for (const path of paths) {
-    const answered = page.waitForResponse('https://session.invalid/session');
-    await page.goto(new URL(path, page.url()).href);
-    await heading(page, 'Login');
-    await answered;
-    expect(await page.locator('h1', {hasText: 'Account'}).count()).toBe(0);
-    expect(asked).not.toContain('/profile');
-  }
-  signedIn = true;
-  await page.getByRole('button', {name: 'Enter'}).press('Enter');
-  await page.locator('h1', {hasText: 'Account of Ann'}).waitFor({state: 'attached'});
-  expect(asked.at(-1)).toBe('/profile');
-});
-
-for (const [what, history, guard, initial, from, shown, to, next] of [
-  ['leaves the address around it alone', 'memory', '"no" == "yes"', '/private', '/around#part', 'login', '/around#part', '/private'],
-  ['keeps the fragment it was given for the login page', 'memory', '"no" == "yes"', '/private#part', '/around', 'login', '/around', '/private#part'],
-  ['does not take the fragment around it for its own', 'memory', 'fragment(top(nav)) != ""', '/private', '/around#part', 'login', '/around#part'],
-  ['reads the fragment of the address it was given', 'memory', 'fragment(top(nav)) != ""', '/private#part', '/around', 'private', '/around'],
-  ['reads the fragment of its address in the hash', 'hash', 'fragment(top(nav)) != ""', '/', '/around#/private#part', 'private', '/around#/private#part'],
-  ['changes the address it owns', 'document', '"no" == "yes"', '/private', '/private#part', 'login', '/login?next=%2Fprivate%23part'],
-]) test(`a guard of an embedded app ${what}`, async () => {
-  const {site} = publish('guard-embed', `routes nav:
-  home "/"
-  private "/private"
-    when ${guard} else redirect login
-  login "/login"
-    ?next: string = ""
-component App:
-  view:
-    column:
-      h1 top(nav).name
-      text top(nav).url
-`, '--embed', '--history', history);
-  const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request => {
-    const {pathname} = new URL(request.url);
-    return pathname.endsWith('.js') ? new Response(Bun.file(join(site, pathname))) :
-      new Response(`<div id="host"></div><script type="module">import {mount} from '/index.js';
-mount(document.getElementById('host'), {initialUrl: '${initial}'});</script>`, {headers: {'content-type': 'text/html'}});
-  }});
-  const page = await newPage();
-  try {
-    await page.goto(new URL(from, server.url).href);
-    await heading(page, shown);
-    expect(page.url()).toBe(new URL(to, server.url).href);
-    if (next) await page.getByText(`/login?next=${encodeURIComponent(next)}`, {exact: true}).waitFor();
-  } finally {
-    await page.close();
-    server.stop(true);
-  }
-}, 120000);
+const guide = readFileSync(join(import.meta.dir, '../../docs/site/pages/sign-in.md'), 'utf8');
+const signIn = guide.split('```contract\n')[1].split('\n```')[0];
+for (const engine of ['chromium', 'webkit', 'firefox'])
+  published(`the sign-in guide goes on to the address that was asked for: ${engine}`, `guide-next-${engine}`, signIn,
+    '/note/groceries', async page => {
+      const at = () => new URL(page.url()).pathname;
+      await heading(page, 'Sign in');
+      expect(at()).toBe('/login');
+      await press(page, 'Sign in as Kit');
+      await heading(page, 'groceries');
+      expect(at()).toBe('/note/groceries');
+      const {origin} = new URL(page.url());
+      await page.goto(origin);
+      await heading(page, 'Notes');
+      await press(page, 'Sign out');
+      await heading(page, 'Sign in');
+      await press(page, 'Sign in as Kit');
+      await heading(page, 'Notes');
+      for (const next of ['https://other.example/', '//other.example/', 'javascript:alert(1)']) {
+        await press(page, 'Sign out');
+        await heading(page, 'Sign in');
+        await page.goto(`${origin}/login?next=${encodeURIComponent(next)}`);
+        await press(page, 'Sign in as Kit');
+        expect(page.url().split('?')[0], next).toBe(origin + '/login');
+        // The refused action signed nobody in.
+        await page.goto(origin);
+        await heading(page, 'Sign in');
+        await press(page, 'Sign in as Kit');
+        await heading(page, 'Notes');
+      }
+    }, [], {}, engine);

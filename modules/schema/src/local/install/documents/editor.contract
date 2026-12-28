@@ -1,0 +1,136 @@
+use ChosenDocument, FolderListing, openDocuments, openFolder, createDocument, readText, writeText, listFolder, addDocument, renameDocument, removeDocument, keepDocument, keptDocuments, forgetDocument, documentChanges from "local/documents"
+
+// Edits a text file where it is, and the notes of a folder that stays chosen after a relaunch.
+component Editor:
+  mutation picked as shape ChosenDocument[] then opened
+  mutation created as shape ChosenDocument[] then started
+  mutation body as shape string then show
+    on failed(e):
+      status = "Cannot read"
+  mutation saved as shape bool queue then stored
+    on failed(e):
+      status = "Not saved"
+  mutation chosen as shape ChosenDocument[] then enter
+  mutation listing as shape FolderListing
+  mutation changed as shape ChosenDocument then list
+  mutation removed as shape bool then list
+  mutation kept as shape string then recall
+    on failed(e):
+      status = "Cannot keep"
+  mutation forgotten as shape bool then recall
+  mutation recents as shape ChosenDocument[]
+  state file: ChosenDocument? = none
+  state folder: ChosenDocument? = none
+  state folderId = ""
+  state draft = ""
+  state status = ""
+  state loaded = false
+  resource changes = documentChanges(id=folderId) when folderId != "" as shape number
+  task launch mount:
+    after(1ms, recall)
+  task follow key=changes:
+    change(list)
+  action recall:
+    send recents = keptDocuments()
+  action open:
+    send picked = openDocuments(types=["text/*", ".md"], multiple=false)
+  action opened:
+    match (picked ?? []).at(0):
+      some(document):
+        edit(document)
+      none:
+  action create:
+    send created = createDocument(name="Note.md", mime="text/markdown")
+  action started:
+    match (created ?? []).at(0):
+      some(document):
+        edit(document)
+      none:
+  action edit(document: ChosenDocument):
+    file = some(document)
+    loaded = false
+    status = "Reading"
+    send body = readText(id=document.id)
+  action show:
+    match body:
+      some(text):
+        draft = text
+        loaded = true
+        status = ""
+      none:
+        status = "Cannot read"
+  action typed(value):
+    draft = value
+  action save:
+    match file:
+      some(document):
+        send saved = writeText(id=document.id, text=draft)
+      none:
+  action stored:
+    status = saved == some(true) ? "Saved" : "Not saved"
+  action openAll:
+    send chosen = openFolder()
+  action enter:
+    match (chosen ?? []).at(0):
+      some(document):
+        browse(document)
+      none:
+  action browse(document: ChosenDocument):
+    folder = some(document)
+    folderId = document.id
+    send listing = listFolder(id=document.id)
+  action list:
+    if folderId != "":
+      send listing = listFolder(id=folderId)
+  action add:
+    send changed = addDocument(folder=folderId, name="Note.md", mime="text/markdown")
+  action rename(document: ChosenDocument):
+    send changed = renameDocument(id=document.id, name="Renamed.md")
+  action remove(document: ChosenDocument):
+    send removed = removeDocument(id=document.id)
+  action visit(document: ChosenDocument):
+    if document.folder:
+      browse(document)
+    else:
+      edit(document)
+  action keep(document: ChosenDocument):
+    send kept = keepDocument(id=document.id)
+  action forget(document: ChosenDocument):
+    send forgotten = forgetDocument(id=document.id)
+  view:
+    scroll height="100%":
+      column padding=48 gap=12:
+        row gap=8:
+          button "Open" press=open
+          button "New" press=create
+          button "Folder" press=openAll
+        text (failed(picked) || failed(created) || failed(chosen) ? "Cannot open" : failed(changed) || failed(removed) ? "Cannot change" : status) testId="status"
+        match kept:
+          some(answer):
+            text answer testId="kept"
+          none:
+        match file:
+          some(document):
+            text `${document.name} (${document.access})` testId="file"
+            if loaded:
+              textarea value=draft input=typed aria-label="Text"
+              if document.access == "readwrite":
+                button "Save" press=save
+            button "Keep file" press=keep(document)
+          none:
+        match folder:
+          some(place):
+            text `${place.name} (${place.access})` testId="folder"
+            row gap=8:
+              button "Add" press=add
+              button "Keep folder" press=keep(place)
+            for document, i in (listing?.documents ?? []) key=document.id:
+              row gap=8:
+                button document.name press=visit(document) testId=`document-${i}`
+                button "Rename" press=rename(document) aria-label=`Rename ${document.name}`
+                button "Remove" press=remove(document) aria-label=`Remove ${document.name}`
+          none:
+        for document, i in (recents ?? []) key=document.id:
+          row gap=8:
+            button `Kept: ${document.name == "" ? "gone" : document.name} (${document.access})` press=visit(document) testId=`recent-${i}`
+            button "Forget" press=forget(document) aria-label=`Forget ${document.name}`

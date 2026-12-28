@@ -136,6 +136,21 @@ impl TestJournal {
         self.count += 1;
         self.digest = Sent::Reply(ticket as usize, reply, Verdict::Accepted).digest(self.digest);
     }
+    pub fn clocked(&mut self, by_ms: f64) {
+        self.count += 1;
+        let by_ms = Some(by_ms);
+        self.digest = Sent::Record(Record::Clock { by_ms }).digest(self.digest);
+    }
+    pub fn gestured(&mut self, gesture: &str) {
+        self.stepped(format_args!("gesture {gesture}"));
+    }
+    pub fn resized(&mut self, width: f64, height: f64) {
+        self.stepped(format_args!("resize {width}x{height}"));
+    }
+    fn stepped(&mut self, step: std::fmt::Arguments<'_>) {
+        self.count += 1;
+        self.digest = crate::digest_fmt(self.digest, step);
+    }
     pub fn checkpoint(&self) -> String {
         crate::api::checkpoint(self.count, self.digest)
     }

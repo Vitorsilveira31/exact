@@ -6,9 +6,11 @@ struct ExactSceneTarget {
   let generation: UInt32
 }
 struct SceneNode { let generation: UInt32 = 1 }
+struct SceneHeader { let revision: UInt64 = 1 }
 struct Authority { var raw = 0 }
 final class Snapshot {
   let authority: Authority? = Authority()
+  let header = SceneHeader()
   func node(_ id: UInt32) -> SceneNode? { SceneNode() }
 }
 let macFocusEvents = false
@@ -27,23 +29,40 @@ func exact_worker_shortcut(
   _: UnsafeMutableRawPointer, _: inout ExactSceneTarget, _: Int, _: UInt64
 ) -> Bool { true }
 func postAppNativeEventWithRequest(
-  _: UnsafeMutableRawPointer, _: ExactSceneTarget, _: UInt32, _ request: UInt64, _ value: String,
-  _: Snapshot
+  _: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _: UInt32, _ request: UInt64,
+  _ value: String, _: Snapshot
 ) -> Bool {
   posted.append((value, request))
+  heard += "+\(value)\(target.node)"
   return true
 }
-func macKeyboardPayload(_ event: NSEvent, composing: Bool) -> String { event.characters! }
+struct MacKeyFocus {}
+func macKeyboardPayload(
+  _ focus: MacKeyFocus, _ node: UInt32, _ event: NSEvent, composing: Bool, up: Bool = false,
+  held: NSEvent.ModifierFlags? = nil
+) -> String {
+  event.characters!
+}
+// Every press and release in the order the elements heard them.
+nonisolated(unsafe) var heard = ""
+func macModifier(_: UInt16) -> (flag: NSEvent.ModifierFlags, side: UInt)? { nil }
+func postAppNativeEvent(
+  _: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _: UInt32, _ value: String, _: Snapshot
+) -> Bool {
+  heard += "-\(value)\(target.node)"
+  return true
+}
 @MainActor func macInputWindow(_ host: SessionView) -> NSWindow? { host.window }
 @MainActor func macKeyRecipient(_ host: SessionView, _ input: NSWindow, _ event: NSEvent)
   -> NSWindow?
 {
   input
 }
+@MainActor func dispatchAppChord(_: SessionView, _: NSEvent) -> Bool { false }
 @MainActor func routeAppEditorKey(_: SessionView, _: NSWindow, _: NSEvent) -> Bool { false }
 @MainActor func replayMacEdit(_: SessionView, _: NSWindow, _: NSEvent) -> Bool { false }
 
-final class SessionView {
+@MainActor final class SessionView {
   var window: NSWindow?
   let session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: 1)
   let snapshot: Snapshot? = Snapshot()
@@ -52,6 +71,12 @@ final class SessionView {
   let routeSheets: (front: NSWindow?, Void) = (nil, ())
   var editorData: (delivered: NSEvent?, Void) = (nil, ())
   var shortcutInput = AppShortcutInput()
+  let heldKeys = MacHeldKeys()
+  func take() {}
+  func hearModifier(_ event: NSEvent) {
+    if !shortcutInput.hold(event, self) { heard += "^" }
+  }
+  var macKeyFocus: MacKeyFocus { MacKeyFocus() }
   func activeFocusedMacNodeId() -> UInt32? { 1 }
   func performAccessiblePress(_: UInt32, shortcut: Bool, queuedGeneration: UInt32) -> Bool { true }
 }
@@ -64,13 +89,16 @@ final class Editor: NSTextView {
 final class KeyWindow: NSWindow {
   let host = SessionView()
   let editor = Editor(frame: .zero)
+  var focused: UInt32 = 1
   override func sendEvent(_ event: NSEvent) {
-    let target = ExactSceneTarget(revision: 1, node: 1, generation: 1)
+    if event.type == .keyUp { return host.heldKeys.release(event, host) }
+    let target = ExactSceneTarget(revision: 1, node: focused, generation: 1)
     if host.editorData.delivered !== event {
       if host.shortcutInput.hold(event, host) { return }
       precondition(
         host.shortcutInput.postKey(
           host, host.session!, target, host.snapshot!, event, composing: editor.marked))
+      host.heldKeys.press(event, target, host)
       host.editorData.delivered = event
       if event.characters == "↓", !editor.marked,
         host.shortcutInput.holdDefaultAction(host, event, editor, target)
@@ -90,13 +118,13 @@ MainActor.assumeIsolated {
   window.contentView = window.editor
   precondition(window.makeFirstResponder(window.editor))
 
-  func type(_ keys: String) {
+  func type(_ keys: String, up: Bool = false) {
     for key in keys.map(String.init) {
       window.sendEvent(
         NSEvent.keyEvent(
-          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          with: up ? .keyUp : .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
           windowNumber: 0, context: nil, characters: key, charactersIgnoringModifiers: key,
-          isARepeat: false, keyCode: 0)!)
+          isARepeat: false, keyCode: UInt16(key.utf16.first!))!)
     }
   }
   @MainActor func answer(prevented: Bool = false) {
@@ -181,4 +209,59 @@ MainActor.assumeIsolated {
   type("ij")
   precondition(window.editor.typed == "i", "a key overtook the one before it")
   expect("ij", "a plain key after the limit")
+  answer()
+
+  // A release follows its own press, and goes to the element that heard that press.
+  func hears(_ order: String, _ name: String) {
+    until("\(name): \(heard)") { heard == order }
+    heard = ""
+  }
+  type("↓abcdefghijko", up: true)
+  heard = ""
+  type("k")
+  type("k", up: true)
+  hears("+k1-k1", "a release behind its press")
+  type("l")
+  type("l", up: true)
+  precondition(heard.isEmpty, "a release overtook its press: \(heard)")
+  window.focused = 2
+  answer()
+  hears("+l2-l2", "a queued press and its release")
+  answer()
+  type("m")
+  window.focused = 1
+  type("m", up: true)
+  hears("+m2-m2", "a release after the focus moved")
+  answer()
+  // A modifier key waits for the keys before it, and only for those.
+  @MainActor func modifier() {
+    let event = NSEvent.keyEvent(
+      with: .flagsChanged, location: .zero, modifierFlags: .option, timestamp: 0,
+      windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+      isARepeat: false, keyCode: 58)!
+    window.host.hearModifier(event)
+  }
+  type("p")
+  modifier()
+  hears("+p1^", "a modifier key behind a key that the worker has")
+  type("q")
+  modifier()
+  precondition(heard.isEmpty, "a modifier key overtook a key: \(heard)")
+  answer()
+  hears("+q1^", "a modifier key behind a queued key")
+  answer()
+  type("pq", up: true)
+  heard = ""
+  // Another element hears the repeat, so the first one hears a release.
+  type("n")
+  window.focused = 2
+  answer()
+  type("n")
+  type("n", up: true)
+  hears("+n1+n2-n1-n2", "a repeat at another element")
+  answer()
+  type("o")
+  NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+  type("o", up: true)
+  hears("+o2-o2", "a release at the end of the active app")
 }

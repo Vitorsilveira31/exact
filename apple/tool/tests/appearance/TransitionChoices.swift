@@ -1,7 +1,67 @@
 import UIKit
 
 extension SessionView {
-  func checkVoice(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
+  func checkTransitions(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
+    checkVoice(snapshot, check)
+    checkHeightPivot(snapshot, check)
+  }
+
+  /// A box half as large again, with its origin at the top left corner and a transition of its
+  /// height alone. The corner stays in place.
+  private func checkHeightPivot(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
+    let id: UInt32 = 89
+    let box = UIView()
+    let layer = box.layer
+    layer.speed = 0
+    layer.timeOffset = 10
+    views[id] = box
+    addSubview(box)
+    defer {
+      retireTransform(id)
+      views.removeValue(forKey: id)
+      snapshot.transform = nil
+      box.removeFromSuperview()
+    }
+    let presenter = TransformHost.ensure(on: self)
+    var row = ExactSceneTransform()
+    row.node = id
+    row.transitions = 8 | 32
+    row.height_timing.duration = 0.4
+    (row.scale, row.scale_y) = (1.5, 1.5)
+    func size(_ width: CGFloat, _ height: CGFloat) {
+      box.bounds.size = CGSize(width: width, height: height)
+      box.center = CGPoint(x: width / 2, y: height / 2)
+      (row.tx, row.ty) = (Float(width) / 4, Float(height) / 4)
+      snapshot.transform = row
+      presenter.sync(id, on: self)
+      presenter.finish(in: self)
+      CATransaction.flush()
+    }
+    func sample(_ elapsed: Double, _ height: CGFloat, _ label: String) {
+      layer.timeOffset += elapsed
+      CATransaction.flush()
+      let live = layer.presentation() ?? layer
+      let (shown, move) = (live.bounds.height, live.transform.m42)
+      let top = live.position.y + move - shown * 0.75
+      check(
+        abs(shown - height) < 0.5 && abs(top) < 0.5,
+        "\(label) a box \(height) high shows \(shown) and its corner at \(top)")
+    }
+    size(240, 80)
+    sample(0, 80, "at rest")
+    size(200, 160)
+    check(
+      layer.animation(forKey: "exact.transform.translation.x") == nil,
+      "the pivot of a new width took the clock of the height")
+    sample(0, 80, "at the start")
+    sample(0.2, 120, "half way")
+    size(200, 80)
+    sample(0, 120, "turning back")
+    sample(0.1, 100, "half way back")
+    sample(0.11, 80, "back")
+  }
+
+  private func checkVoice(_ snapshot: Snapshot, _ check: (Bool, String) -> Void) {
     let id: UInt32 = 89
     let button = UIButton(frame: CGRect(x: 20, y: 120, width: 100, height: 44))
     button.setTitle("Voice", for: .normal)
@@ -22,6 +82,7 @@ extension SessionView {
     row.node = id
     row.transitions = 2
     row.scale = 1
+    row.scale_y = 1
     func update(_ target: Float, _ seconds: Float, _ curve: UInt32) {
       row.opacity_timing.duration = seconds
       row.opacity_timing.curve = curve

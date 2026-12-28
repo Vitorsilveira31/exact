@@ -9,7 +9,7 @@ fn picker_only_needs_zero_library_grants_and_valid_mediastore_uris_pass() {
     let s = schema();
     s.validate().unwrap();
 
-    let plan = AppModulePlan {
+    let mut plan = AppModulePlan {
         app_id: "app.gallery".into(),
         target: Target::Ios,
         profile: DistributionProfile::AppStore,
@@ -28,9 +28,36 @@ fn picker_only_needs_zero_library_grants_and_valid_mediastore_uris_pass() {
             opted_in_activation_roots: vec![],
         }],
     };
-    let resolved = solve_closure(&[&s], &plan).unwrap();
-    assert!(resolved.grants.is_empty());
-    assert!(resolved.contributions.is_empty());
+    for target in [Target::Ios, Target::Macos] {
+        plan.target = target;
+        assert!(exact_module_schema::local::links_call(
+            PACKAGE_ID,
+            PICKER,
+            PICK_MEDIA,
+            target.as_str()
+        ));
+        let resolved = solve_closure(&[&s], &plan).unwrap();
+        assert!(resolved.grants.is_empty());
+        assert_eq!(
+            resolved.contributions,
+            [Target::Ios, Target::Macos]
+                .into_iter()
+                .map(|target| BundleContribution::AdapterSources {
+                    target,
+                    paths: vec![
+                        "swift/ExactPhotos.swift".into(),
+                        "swift/Module.swift".into(),
+                        "swift/PickerProvider.swift".into(),
+                    ],
+                })
+                .collect()
+        );
+    }
+    plan.artifacts[0].reached_symbols.clear();
+    assert!(solve_closure(&[&s], &plan)
+        .unwrap()
+        .contributions
+        .is_empty());
 
     assert_eq!(
         validate_android_media_uri("content://media/external/images/media/42"),
@@ -41,9 +68,7 @@ fn picker_only_needs_zero_library_grants_and_valid_mediastore_uris_pass() {
         Ok(MediaKind::Video)
     );
     assert_eq!(
-        validate_android_media_uri(
-            "content://media/picker/0/com.android.providers.media.photopicker/media/100001"
-        ),
+        validate_android_media_uri("content://media/picker/0/cloud.example/media/100001"),
         Ok(MediaKind::Image)
     );
 
@@ -63,10 +88,10 @@ fn seeded_refuses_arbitrary_content_authorities_traversal_and_file_uris() {
         "content://settings/secure/android_id",
         "content://media/external/images/media/../secret",
         "content://media/external/images/media/42?projection=*",
-        "content://media/picker/notdigits/com.android.providers.media.photopicker/media/42",
-        "content://media/picker/0/com.android.providers.media.photopicker/evil/42",
-        "content://media/picker/0/com.android.providers.media.photopicker/%2e%2e/42",
-        "content://media/picker/0/com.android.providers.media.photopicker/media/extra/42",
+        "content://media/picker/notdigits/cloud.example/media/42",
+        "content://media/picker/0/cloud.example/evil/42",
+        "content://media/picker/0/cloud.example/%2e%2e/42",
+        "content://media/picker/0/cloud.example/media/extra/42",
         "file:///data/data/com.example/databases/app.db",
     ] {
         assert!(
@@ -159,7 +184,7 @@ fn native_photos_trace_parity_mime_size_caps_temp_cleanup_and_two_session_isolat
             "asset-1",
             "image/png",
             b"fake-png-bytes",
-            Some("content://media/picker/0/com.android.providers.media.photopicker/media/100"),
+            Some("content://media/picker/0/cloud.example/media/100"),
         )
         .unwrap();
     assert!(staged.staged_path.exists());
@@ -246,7 +271,13 @@ fn native_photos_trace_parity_mime_size_caps_temp_cleanup_and_two_session_isolat
         Err(PhotosError::InvalidAssetId(_))
     ));
     let _second = host_real
-        .stage_picked_bytes(4, "clip-2", "video/mp4", b"video-bytes", None)
+        .stage_picked_bytes(
+            4,
+            "clip-2",
+            "video/mp4",
+            b"video-bytes",
+            Some("content://media/picker_get_content/10/cloud.example/media/photo_72"),
+        )
         .unwrap();
     assert!(matches!(
         host_real.stage_picked_bytes(5, "third", "image/webp", b"nope", None),
@@ -311,6 +342,50 @@ fn seeded_disallowed_mime_bypass_is_refused() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[test]
+fn the_native_host_refuses_a_library_query_and_names_the_picker() {
+    use crate::native::{NativePhotosHost, PickPolicy};
+    use exact_module_door::lease::HostCoordinatorRegistry;
+    use exact_module_door::{
+        Binding, CallOrigin, DoorError, ModuleDoor, PermissionState, SessionGrants,
+    };
+
+    let grants = SessionGrants {
+        capabilities: BTreeSet::from(["photos.library".into()]),
+        ..Default::default()
+    };
+    let mut door = ModuleDoor::new(1, 1, Target::Ios, vec![schema()], grants, false).unwrap();
+    door.bind_package(
+        PACKAGE_ID,
+        "default",
+        Binding::Real,
+        BTreeSet::from(["library".into()]),
+        true,
+        PermissionState::Granted,
+    )
+    .unwrap();
+    let mut coords = HostCoordinatorRegistry::default();
+    let root = temp_dir("library");
+    let mut host = NativePhotosHost::new(1, 1, &root, PickPolicy::default());
+    let refused = host.call_through_door(
+        &mut door,
+        &mut coords,
+        "queryLibrary",
+        BTreeMap::new(),
+        1,
+        CallOrigin::App,
+        true,
+        true,
+    );
+    assert!(
+        matches!(&refused, Err(DoorError::Custom { code, message })
+            if code == "UnsupportedOperation" && message.contains("`pickMedia`")),
+        "{refused:?}"
+    );
+    host.destroy();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// The text of `src` from the first `start` up to the next `end` after it.
 fn section<'a>(src: &'a str, start: &str, end: &str) -> &'a str {
     let Some(from) = src.find(start) else {
@@ -329,7 +404,8 @@ fn swift_picks_are_bound_to_their_request(src: &str) -> Result<(), &'static str>
     if src.contains("pendingCompletion") || src.contains("picker.delegate = self") {
         return Err("controllers report to a session-wide completion");
     }
-    if !src.contains("final class PickerDelegate: NSObject, PHPickerViewControllerDelegate")
+    if !src
+        .contains("final class ExactPhotosPickerDelegate: NSObject, PHPickerViewControllerDelegate")
         || !src.contains("picker.delegate = delegate")
     {
         return Err("controllers have no per-pick delegate");
@@ -345,56 +421,6 @@ fn swift_picks_are_bound_to_their_request(src: &str) -> Result<(), &'static str>
     let finish = section(src, "func finishPicking", "group.enter()");
     if !finish.contains("guard state.lock.withLock({ state.active === pick }) else { return }") {
         return Err("a retired pick's callback is not ignored");
-    }
-    Ok(())
-}
-
-/// W1 check on the Android adapter: a pick stays registered while its files stage, and exactly
-/// one of completion, cancellation and `destroy()` claims it before results or deletions.
-fn kotlin_staging_stays_claimable(src: &str) -> Result<(), &'static str> {
-    if src.contains("pendingCallback") {
-        return Err("a session-wide callback slot remains");
-    }
-    let handle = section(src, "private fun handlePickedUris", "private fun finish");
-    if handle.contains(" = null") || handle.contains("claimLocked") {
-        return Err("the pick is unregistered before its files stage");
-    }
-    let finish = section(src, "private fun finish", "private fun stageBatch");
-    let locked = section(
-        finish,
-        "synchronized(stateMonitor)",
-        "for (file in orphans)",
-    );
-    if !locked.contains("claimLocked(pick.id) === pick") || !locked.contains("stagedFiles.addAll") {
-        return Err("completion publishes without claiming in the same critical section");
-    }
-    if !finish.contains("if (!won) return\n        try {\n            pick.callback(result)") {
-        return Err("a lost claim still settles the callback");
-    }
-    if !locked.contains("delivery = publishing") || !finish.contains("delivered.done.countDown()") {
-        return Err("a won success is delivered without fencing destroy()");
-    }
-    let stage = section(src, "private fun stageBatch", "private fun copyBounded");
-    if stage.contains("stagedFiles.add") || !stage.contains("check(pending === pick)") {
-        return Err("staging hands files to the session before the claim");
-    }
-    let destroy = section(src, "fun destroy() {", "private data class Quad");
-    if !destroy.contains("destroyClaimed = pending?.let { claimLocked(it.id) }")
-        || !destroy.contains("val p = destroyClaimed ?: pending?.let { claimLocked(it.id) }")
-        || !destroy.contains("p?.batch")
-    {
-        return Err("destroy() does not claim the staging pick and delete its batch");
-    }
-    let deliver = section(src, "private fun finish(", "private fun stageBatch");
-    if !destroy.contains("teardownDeferred = true\n                return\n")
-        || !deliver.contains("if (deferred) tearDown()")
-    {
-        return Err("destroy() inside a delivery deletes the files it is reading");
-    }
-    let wait = destroy.find("inFlight?.done?.await()");
-    let delete = destroy.find("file.delete()");
-    if wait.is_none() || delete.is_none() || wait >= delete {
-        return Err("destroy() deletes files before an in-flight success is delivered");
     }
     Ok(())
 }
@@ -428,55 +454,6 @@ fn seeded_late_picker_callbacks_and_destroy_during_staging_are_refused() {
         assert!(swift.contains(from), "seed anchor missing: {from}");
         let seeded = swift.replacen(from, to, 1);
         assert_eq!(swift_picks_are_bound_to_their_request(&seeded), Err(why));
-    }
-
-    let kotlin = include_str!("../android/ExactPhotos.kt");
-    assert_eq!(kotlin_staging_stays_claimable(kotlin), Ok(()));
-    for (from, to, why) in [
-        (
-            "synchronized(stateMonitor) { pending }",
-            "synchronized(stateMonitor) { pending.also { pending = null } }",
-            "the pick is unregistered before its files stage",
-        ),
-        (
-            "claimLocked(pick.id) === pick",
-            "pending == null",
-            "completion publishes without claiming in the same critical section",
-        ),
-        (
-            "if (!won) return\n        try {",
-            "try {",
-            "a lost claim still settles the callback",
-        ),
-        (
-            "delivery = publishing\n",
-            "\n",
-            "a won success is delivered without fencing destroy()",
-        ),
-        (
-            "inFlight?.done?.await()\n",
-            "\n",
-            "destroy() deletes files before an in-flight success is delivered",
-        ),
-        (
-            "batch.add(file)",
-            "batch.add(file)\n                    stagedFiles.add(file)",
-            "staging hands files to the session before the claim",
-        ),
-        (
-            "destroyClaimed = pending?.let { claimLocked(it.id) }",
-            "destroyClaimed = pending",
-            "destroy() does not claim the staging pick and delete its batch",
-        ),
-        (
-            "teardownDeferred = true\n                return\n",
-            "return tearDown()\n",
-            "destroy() inside a delivery deletes the files it is reading",
-        ),
-    ] {
-        assert!(kotlin.contains(from), "seed anchor missing: {from}");
-        let seeded = kotlin.replacen(from, to, 1);
-        assert_eq!(kotlin_staging_stays_claimable(&seeded), Err(why));
     }
 }
 
@@ -567,6 +544,10 @@ fn queued_pick_runs_once_when_holder_settles_and_cancelled_pick_never_runs() {
     let woken = door
         .deliver_reply(&mut coords, holder, &Ok(json!([])))
         .unwrap();
+    // A stale grant with the right request ID must leave the queued pick untouched.
+    let stale = vec![(waiter, exact_module_door::lease::LeaseId(woken[0].1 .0 + 1))];
+    assert!(host.drain_woken(&mut door, &mut coords, stale).is_empty());
+    assert!(host.take_resumed().is_empty());
     assert!(host.drain_woken(&mut door, &mut coords, woken).is_empty());
     let resumed = host.take_resumed();
     assert_eq!(resumed.len(), 1);
@@ -774,12 +755,12 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_photos_
     let web_dts = generate_typescript_dts(&s);
 
     let swift_src = include_str!("../swift/ExactPhotos.swift");
-    let kotlin_src = include_str!("../android/ExactPhotos.kt");
+    let kotlin_src = ANDROID_PICKER;
     let web_src = include_str!("../web/photos.mjs");
     assert!(swift_stub.content.contains("ExactPhotosPickerSlice"));
     assert!(swift_src.contains("ExactPhotosPickerSlice"));
     assert!(kotlin_stub.content.contains("ExactPhotosPickerSlice"));
-    assert!(kotlin_src.contains("ExactPhotosPickerSlice"));
+    assert!(kotlin_src.contains("suspend fun pickMedia(context: ExactModuleContext)"));
     assert!(web_src.contains("export function implementation"));
 
     let cargo_lock = std::fs::read(
@@ -803,7 +784,7 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_photos_
         compiler_sdk_tuple: tuple.into(),
     };
 
-    let targets = [
+    let mut targets = [
         (
             Target::Ios,
             make_inputs(
@@ -817,7 +798,7 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_photos_
         (
             Target::Android,
             make_inputs(
-                "android/ExactPhotos.kt",
+                "android/Picker.kt",
                 kotlin_src.as_bytes(),
                 &kotlin_stub.relative_path,
                 kotlin_stub.content.as_bytes(),
@@ -836,6 +817,33 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_photos_
         ),
     ];
 
+    for (target, inputs) in &mut targets {
+        match target {
+            Target::Android => {
+                for (name, source) in [
+                    ("android/PhotoFiles.kt", ANDROID_FILES),
+                    ("android/PhotoSelection.kt", ANDROID_SELECTION),
+                ] {
+                    inputs
+                        .impl_files
+                        .insert(name.into(), source.as_bytes().to_vec());
+                }
+            }
+            Target::Ios => {
+                inputs.impl_files.extend([
+                    (
+                        "swift/Module.swift".into(),
+                        include_bytes!("../swift/Module.swift").to_vec(),
+                    ),
+                    (
+                        "swift/PickerProvider.swift".into(),
+                        include_bytes!("../swift/PickerProvider.swift").to_vec(),
+                    ),
+                ]);
+            }
+            _ => {}
+        }
+    }
     let mut required = Vec::new();
     for (target, inputs) in &targets {
         let digest = target_impl_digest(inputs);

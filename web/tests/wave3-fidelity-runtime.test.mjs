@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { modules } from '../src/modules.js';
@@ -74,8 +74,10 @@ function instantiateReveal(scrollBehavior = 'auto') {
     dataset: { k: `n1[[2,"${i}:0"]]` },
     scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
   }));
-  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n');
-  const seek = new Function('focusById', `${source}\nreturn seek;`)((id, key, run) => run(node));
+  const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n')
+    // The page windows no list.
+    .replace(/\/\*(windows|across)\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}\1\*\//gs, '$2');
+  const seek = new Function('focusById', 'beginReveal', `${source}\nreturn seek;`)((id, key, run) => run(node), () => {});
   return (behavior, offset) => {
     node.scrollTop = 0;
     pending = null;
@@ -284,6 +286,30 @@ test('modules.js drops a queued call that its caller gave up on, and passes the 
   await kept;
   expect(ran).toEqual([['kept', false]]);
   host.destroy();
+});
+
+for (const loading of [false, true]) test(`a call cancelled ${loading ? 'while its package loads' : 'in the queue'} gives up its turn`, async () => {
+  let answer, loads = 0;
+  const host = modules({}, {
+    slow: async () => ({implementation: () => ({ask: () => new Promise(done => { answer = done; })})}),
+    never: () => (loads++, new Promise(() => {})),
+    ready: async () => ({implementation: () => ({ask: () => 'ready'})}),
+  });
+  const first = host.call('slow', 'ask');
+  const lease = new AbortController();
+  const cancelled = host.call('never', 'ask', [], lease.signal).catch(e => e.name);
+  const last = host.call('ready', 'ask');
+  while (!answer) await Bun.sleep(0);
+  if (!loading) lease.abort();
+  answer('slow');
+  expect(await first).toBe('slow');
+  if (loading) {
+    while (!loads) await Bun.sleep(0);
+    lease.abort();
+  }
+  expect(await Promise.race([last, Bun.sleep(1000)])).toBe('ready');
+  if (!loading) expect(await Promise.race([cancelled, Bun.sleep(1000)])).toBe('AbortError');
+  expect(loads).toBe(loading ? 1 : 0);
 });
 
 test('modules.js command tells its caller that a loader rejects permanently (REQ-L3-14.1)', async () => {
@@ -589,6 +615,25 @@ test('local string props keep leading zeros and calls reject numeric arguments a
   host.destroy();
 });
 
+test('a stream receives its arguments in their declared types, and one without any its context alone', async () => {
+  const int = {kind: 'int'}, seen = [], once = {kind: 'lossless', capacity: 1};
+  const { host } = localFixture(() => ({
+    __exact: {...meterApi, types: {Range: {from: int, to: {kind: 'option', inner: int}}}, streams: {
+      all: [int, once],
+      find: [int, once, {key: {kind: 'bytes'}, ranges: {kind: 'list', max_len: 2, item: {kind: 'named', name: 'Range'}}}],
+    }},
+    async *all(...given) { seen.push(given); yield 1; },
+    async *find(...given) { seen.push(given); yield 2; },
+  }));
+  const signal = expect.any(AbortSignal), read = (name, args) => host.call('local/meter', name, args, undefined, undefined, () => {});
+  await expect(read('all', [])).resolves.toBe(1);
+  await expect(read('find', [{key: 'AQI=', ranges: [{from: 3}]}])).resolves.toBe(2);
+  expect(seen).toEqual([[{signal}], [{key: new Uint8Array([1, 2]), ranges: [{from: 3, to: null}]}, {signal}]]);
+  await expect(read('find', [{key: 'AQI=', ranges: [{from: 'x'}]}])).rejects.toThrow('expected integer');
+  expect(seen.length).toBe(2);
+  host.destroy();
+});
+
 test('a queued command cannot follow a reused view across a prop revision', async () => {
   let calls = 0;
   const { host, node } = localFixture(() => ({
@@ -600,6 +645,56 @@ test('a queued command cannot follow a reused view across a prop revision', asyn
   await expect(pending).rejects.toThrow();
   expect(calls).toBe(0);
   host.destroy();
+});
+
+test('an event reaches its view across a prop update, and never the view that replaced it', async () => {
+  const views = [], received = [];
+  const provider = () => ({
+    __exact: {...meterApi, events: {meter: {turned: {kind: 'int'}}}},
+    roster: { meter: { view: class { constructor({events}) { views.push(events); } } } },
+  });
+  const host = modules({}, {'local/meter': provider},
+    {'meter-view': ['local/meter', 'meter'], 'dial-view': ['local/meter', 'meter']});
+  const { node } = localFixture(provider);
+  const mount = (tag, props) => host.mountView(node, tag, props, (_, args) => received.push([tag, ...args]));
+  await mount('meter-view', {step: 1});
+  views[0].emit('turned', 1);
+  await mount('meter-view', {step: 2});
+  expect(received).toEqual([['meter-view', 1]]);
+  views[0].emit('turned', 2);
+  await mount('dial-view', {step: 2});
+  views[0].emit('turned', 3);
+  views[1].emit('turned', 4);
+  host.unmountView(node);
+  await mount('dial-view', {step: 2});
+  views[2].emit('turned', 5);
+  await Promise.resolve();
+  expect(received).toEqual([['meter-view', 1], ['dial-view', 5]]);
+  host.destroy();
+});
+
+test('an event that its declaration does not allow says so in the console', async () => {
+  const { host, node } = localFixture(() => ({
+    __exact: {...meterApi, events: {meter: {turned: {kind: 'int'}}}},
+    roster: { meter: { view: class {
+      constructor({events}) {
+        events.emit('turned', 'secret');
+        events.emit('turned');
+        events.emit('spun', 1);
+      }
+    } } },
+  }));
+  const said = spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    await host.mountView(node, 'meter-view', {}, () => {});
+    expect(host.decode(['west'], [['enum', ['north']]], 'exact:event:turned')).toBeNull();
+    expect(said.mock.calls.flat()).toEqual([
+      'exact: dropped the view event turned: expected integer',
+      'exact: dropped the view event turned: it takes 1 arguments, not 0',
+      'exact: dropped the view event spun: module.contract does not declare it',
+      'exact: dropped the view event turned: invalid module value',
+    ]);
+  } finally { said.mockRestore(); host.destroy(); }
 });
 
 test('retiring a lease during delivery prevents a second pull and closes the iterator', async () => {
@@ -636,6 +731,32 @@ test('a failed view can be remounted and bytes are snapshotted before emission',
   await mount();
   expect(attempts).toBe(2);
   expect(received).toEqual([['exact:event:frame', ['AP8=']]]);
+  host.destroy();
+});
+
+test('a view under another page reports, and an inert the app wrote silences it', async () => {
+  let events;
+  const { host, node } = localFixture(() => ({
+    __exact: meterApi, roster: { meter: { view: class { constructor(options) { events = options.events; } } } },
+  }));
+  const received = [];
+  await host.mountView(node, 'meter-view', {}, name => received.push(name));
+  const send = async (inert, _row, routePane) => {
+    node.parentElement = {inert, _row, dataset: {routePane}};
+    node.closest = () => inert ? node.parentElement : null;
+    received.length = 0;
+    events.emit('frame', new Uint8Array([0]));
+    events.load();
+    events.press();
+    await Promise.resolve();
+    return received.join();
+  };
+  const reports = 'exact:event:frame,load';
+  expect(await send(false, {attrs: {}})).toBe(`${reports},press`);
+  expect(await send(true, {inert: true, attrs: {}})).toBe(reports);
+  expect(await send(true, undefined, '')).toBe(reports);
+  expect(await send(true, {inert: true, attrs: {inert: ''}})).toBe('');
+  expect(await send(true)).toBe('');
   host.destroy();
 });
 
@@ -682,7 +803,7 @@ for (const kind of ['latest-value','lossless']) {
         };
       },
     }));
-    host({ownerDocument:{defaultView:{}}});
+    host({ownerDocument:{defaultView:{clearTimeout}}});
     const abort = new AbortController();
     const call = host.call('local/meter','samples',[],abort.signal,undefined,()=>{throw Error('late')});
     await opened;
@@ -700,6 +821,7 @@ test('latest-value coalesces a burst and leaves no idle frame when the lease end
   const clock = {
     requestAnimationFrame(fn) { frames++; nextFrame = fn; return frames; },
     cancelAnimationFrame() { nextFrame = null; },
+    setTimeout, clearTimeout,
   };
   const {host} = localFixture(() => ({
     __exact: {...meterApi, streams:{samples:[{kind:'string'}, {kind:'latest-value',window_ms:16}]}},
@@ -725,6 +847,146 @@ test('latest-value coalesces a burst and leaves no idle frame when the lease end
   expect(samples).toEqual(['second','terminal']);
   expect(nextFrame).toBeNull();
   host.destroy();
+});
+
+// A page whose resources ask one stream the same question. `check` refuses a turn by throwing.
+function sharedStreams(count, check = () => {}) {
+  const resources = [], calls = [], log = [];
+  const turn = body => {
+    const saved = resources.map(row => ({...row}));
+    try { body(); check(resources.map(row => row.value)); return 'Accepted'; }
+    catch { resources.forEach((row, i) => Object.assign(row, saved[i])); return 'CommitRefused'; }
+  };
+  const moduleSample = (entry, v) => {
+    const row = resources[entry.resource];
+    if (turn(() => { row.value = v; }) !== 'Accepted') throw Error('refused');
+  };
+  const complete = (entry, reply) => {
+    resources[entry.resource].active = null;
+    log.push([entry.resource, reply.message ?? reply.body]);
+  };
+  const moduleRefuse = (entry, error) => complete(entry.capability, {message: error.message});
+  const [share, refreshes] = new Function('resources', 'turn', 'moduleSample', 'complete', 'moduleRefuse',
+    readFileSync(resolve(root, 'web/src/shared-streams.js'), 'utf8') +
+    ';return [moduleShare, rows => { moduleRefreshed = new Set(rows); }];')(resources, turn, moduleSample, complete, moduleRefuse);
+  // As the page does, make the request active, then retire the one it replaces, then send it.
+  const ask = (resource, refresh = false) => {
+    const entry = {resource, request: {module: ['local/deck', 'pages'], args: [{search: ''}]}, controller: new AbortController()};
+    entry.capability = entry;
+    refreshes(refresh ? [resource] : []);
+    leave(resource, entry);
+    share(entry, (signal, take) => new Promise((end, fail) => calls.push({signal, take, end, fail})));
+    return entry;
+  };
+  const leave = (resource, next = null) => {
+    const old = resources[resource].active;
+    resources[resource].active = next;
+    old?.controller.abort();
+  };
+  for (let i = 0; i < count; i++) resources.push({value: null, active: null, decode: v => v});
+  return {resources, calls, log, ask, leave, values: () => resources.map(row => row.value)};
+}
+
+test('resources that join a shared stream together take its latest value in one turn', async () => {
+  const turns = [], {calls, ask, leave, values} = sharedStreams(3, now => turns.push(now));
+  ask(0);
+  calls[0].take('two');
+  ask(1);
+  ask(2);
+  await Promise.resolve();
+  expect(values()).toEqual(['two', 'two', 'two']);
+  expect(turns).toEqual([['two', null, null], ['two', 'two', 'two']]);
+  leave(0);
+  expect([calls.length, calls[0].signal.aborted]).toEqual([1, false]);
+});
+
+test('a reader that cannot take a shared value fails alone, and one that no reader takes ends the call', async () => {
+  const {calls, log, ask, values} = sharedStreams(2, ([, second]) => { if (second === 'bad') throw Error('bad'); });
+  ask(0);
+  ask(1);
+  calls[0].take('good');
+  calls[0].take('bad');
+  expect(values()).toEqual(['bad', 'good']);
+  expect(log).toEqual([[1, 'refused']]);
+  calls[0].take('fine');
+  expect(values()).toEqual(['fine', 'good']);
+  // It asks again and joins the call that goes on.
+  ask(1);
+  await Promise.resolve();
+  expect([values(), calls.length]).toEqual([['fine', 'fine'], 1]);
+  const refusing = sharedStreams(2, now => { if (now.includes('bad')) throw Error('bad'); });
+  refusing.ask(0);
+  refusing.ask(1);
+  expect(() => refusing.calls[0].take('bad')).toThrow('refused');
+});
+
+test('a refresh replaces the shared call, whose late answers reach nobody', async () => {
+  const {calls, log, ask, values} = sharedStreams(2);
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  ask(0, true);
+  expect(calls.map(call => call.signal.aborted)).toEqual([true, false]);
+  calls[0].fail(Error('late'));
+  await Bun.sleep(0);
+  expect(log).toEqual([]);
+  calls[1].take('new');
+  expect(values()).toEqual(['new', 'new']);
+  calls[1].fail(Error('gone'));
+  await Bun.sleep(0);
+  expect(log).toEqual([[1, 'gone'], [0, 'gone']]);
+  ask(0);
+  expect(calls.length).toBe(3);
+});
+
+test('a reader that closes and opens again before the next microtask keeps the shared call', async () => {
+  const {calls, ask, leave, values} = sharedStreams(2);
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  leave(0);
+  ask(0);
+  // Its request can also be replaced in one turn, as when its gate closes and opens within it.
+  ask(0);
+  await Promise.resolve();
+  expect([calls.length, calls[0].signal.aborted, values()]).toEqual([1, false, ['old', 'old']]);
+  calls[0].take('new');
+  expect(values()).toEqual(['new', 'new']);
+});
+
+test('a shared value reaches no reader that has left, and one without readers does nothing', async () => {
+  const {calls, log, resources, ask, leave, values} = sharedStreams(2, ([first]) => { if (first === 'bad') throw Error('bad'); });
+  ask(0);
+  ask(1);
+  calls[0].take('old');
+  // The page has a new request for the second, which has yet to be sent.
+  resources[1].active = {controller: new AbortController()};
+  calls[0].take('new');
+  expect(values()).toEqual(['new', 'old']);
+  leave(0);
+  leave(1);
+  calls[0].take('late');
+  expect([calls[0].signal.aborted, values(), log]).toEqual([true, ['new', 'old'], []]);
+  // The call ends too when its last reader joined it and could not take the value.
+  ask(1);
+  calls[1].take('bad');
+  ask(0);
+  leave(1);
+  await Promise.resolve();
+  expect([calls[1].signal.aborted, log]).toEqual([true, [[0, 'refused']]]);
+  calls[1].take('late');
+  ask(1);
+  expect([calls.length, values()]).toEqual([3, ['new', 'bad']]);
+});
+
+test('a resource that joins a shared call as it ends takes the error and no value after it', async () => {
+  const {calls, log, ask, values} = sharedStreams(2);
+  ask(0);
+  calls[0].take('old');
+  calls[0].fail(Error('gone'));
+  ask(1);
+  await Bun.sleep(0);
+  expect([values(), log]).toEqual([['old', null], [[0, 'gone'], [1, 'gone']]]);
 });
 
 test('a recovered widget replaces the fallback and retirement invalidates its retry', async () => {

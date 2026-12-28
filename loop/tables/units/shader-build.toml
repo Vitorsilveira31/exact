@@ -1,0 +1,12 @@
+check = "cargo test -p exact-static-web --lib world::shader && cargo test -p exact-android-tool --lib shader_canvas"
+
+gate = false
+
+package = "exact-shader-build"
+
+paths = ["gpu/bake", "web/src/world_shader.rs", "web/src/world_shader_tests.rs", "android/tool/src/world_table/surfaces.rs", "android/tool/src/surfaces_tests.rs"]
+
+builds = "The two test commands compile the web compiler and the Android build tool."
+exclusive = ["build-directory"]
+
+reason = "The web and the Android build read a shader canvas through this crate, and their tests hold what it refuses."

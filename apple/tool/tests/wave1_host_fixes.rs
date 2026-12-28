@@ -14,6 +14,9 @@ use std::process::Command;
 
 use own_simulator::{acquire_simulator, SimulatorLease};
 
+#[path = "../src/build/activation.rs"]
+mod activation;
+
 fn repo_root() -> PathBuf {
     let tool = Path::new(env!("CARGO_MANIFEST_DIR"));
     tool.ancestors().nth(2).unwrap().to_owned()
@@ -59,7 +62,11 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         let harness_path = dir.join("Harness.swift");
         let bin_path = dir.join(name);
         fs::write(&style_path, src).unwrap();
-        fs::write(&harness_path, STYLE_HARNESS_SWIFT).unwrap();
+        let mut harness = STYLE_HARNESS_SWIFT.to_owned();
+        activation::emit(&mut harness, "extension SceneControl", false);
+        activation::emit(&mut harness, "extension TextControl", false);
+        harness.push_str(include_str!("../../clip/TextClip.swift"));
+        fs::write(&harness_path, harness).unwrap();
         let out = Command::new("xcrun")
             .args([
                 "swiftc",
@@ -70,6 +77,10 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
                 &triple,
                 "-swift-version",
                 "5",
+                repo_root()
+                    .join("apple/clip/InsetClip.swift")
+                    .to_str()
+                    .unwrap(),
                 style_path.to_str().unwrap(),
                 harness_path.to_str().unwrap(),
                 "-o",
@@ -107,8 +118,13 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
     };
     let elevated_results = seed(
         "style_elevated_results",
-        "if resultParent(self, node) != nil { return rank ?? 0 }",
+        "if resultParent(self, node) != nil { return rank }",
         "",
+    );
+    let masked_wrapper = seed(
+        "style_masked_wrapper",
+        "contains(node) { rank = paintRank(node, snapshot) }",
+        "contains(node) { return paintRank(node, snapshot) }",
     );
     let no_overflow = seed(
         "style_no_overflow",
@@ -150,6 +166,12 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         "return path.contains(view.layer.convert(point, to: mask))",
         "return path.contains(point)",
     );
+    let searched = seed(
+        "style_searched_boxes",
+        "return bare ? nil : super",
+        "return super",
+    );
+    let unsearched = seed("style_unsearched_button", " && $0.subviews.isEmpty }", " }");
     let sort = "depths.indices.sorted { depths[$0] < depths[$1] }";
     let unsorted = seed("style_hit_seeded", sort, "nil");
     let repeated = seed(
@@ -197,6 +219,12 @@ fn style_hittest_respects_layer_zposition_and_refuses_unsorted_seed() {
         &elevated_results,
         "the result root covered the system preview",
     );
+    expect_failure(
+        &masked_wrapper,
+        "a row of rank 0 hid the rank of its positioned wrapper",
+    );
+    expect_failure(&searched, "empty boxes were searched for focus");
+    expect_failure(&unsearched, "a box hid a nested button from focus");
     expect_failure(&no_overflow, "scrolled content lost its tap");
     expect_failure(&shallow, "deep overflow lost its tap");
     expect_failure(&unscrolled, "scrolled content lost its tap");
@@ -507,7 +535,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     let triple = sim_target();
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let anim_helpers = applier_helpers::extract_applier_animation_helpers(&applier_src);
-    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap();
+    let dialogs_src = fs::read_to_string(repo_root().join("apple/swift/Dialogs.swift")).unwrap()
+        + &fs::read_to_string(repo_root().join("apple/swift/DialogPresentation.swift")).unwrap();
     let update_src = fs::read_to_string(repo_root().join("apple/swift/AlertUpdate.swift")).unwrap();
 
     let style = include_str!("../../swift/Style.swift");
@@ -666,7 +695,7 @@ struct ExactScenePaint {
   var background_light: UInt32 = 0
   var background_dark: UInt32 = 0
 }
-enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4 }
+enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4, scroll = 5 }
 enum SceneFlag { static let disabled: UInt32 = 1 << 4, editable: UInt32 = 1 << 1 }
 enum SceneNativeEvent: UInt32 { case activate = 1, close = 2, requestclose = 3 }
 struct ExactSceneHeader { var session: UInt64 = 1; var revision: UInt64 = 1; var generation: UInt64 = 1 }
@@ -710,6 +739,7 @@ final class ScrollReports {
   func cancel() { cancelled = true }
 }
 final class FieldComposition {}
+struct LeavingField {}
 struct TextAreaSelections {}
 typealias TextInputView = UITextField
 extension UITextField {
@@ -749,6 +779,7 @@ extension SessionView: UINavigationControllerDelegate, UITextFieldDelegate {
   func detachAllGestureBridges() {}
   func disposeSplitHost() {}
   func retireField(_ id: UInt32, _ field: UITextField) {}
+  func endLeavingField() { leavingField = nil }
   func installField(_ field: UITextField, inPrompt: Bool = false) {}
   func fieldFace(_ id: UInt32) {}
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
@@ -786,6 +817,7 @@ struct DisposeMain {
     view.fieldValues[2] = "orphan"
     view.dirtyFields[2] = ("orphan", .input)
     view.composingFields[2] = FieldComposition()
+    view.leavingField = LeavingField()
     view.entryByNode[1] = ExactSceneEntry(node: 1, visit: 1, outlet: 1)
     view.orderIndex = [ObjectIdentifier(view): [ObjectIdentifier(field): 0]]
     view.orderKeeps = [ObjectIdentifier(view): [ObjectIdentifier(field)]]
@@ -802,6 +834,7 @@ struct DisposeMain {
     check(view.radioGroups.disposed, "dispose must release radio groups")
     check(nav.delegate == nil, "dispose must clear nav.delegate")
     check(field.delegate == nil, "dispose must clear field.delegate")
+    check(view.leavingField == nil, "dispose must let a field go that waits to leave")
     check(view.windowHost == nil, "dispose must clear windowHost")
     check(view.entryByNode.isEmpty, "dispose must clear entryByNode")
     check(view.orderIndex == nil && view.orderKeeps.isEmpty, "dispose must clear orderIndex/orderKeeps")
@@ -849,6 +882,7 @@ fn session_view_dispose_clears_held_state_and_refuses_leak_seed() {
                 "REPORTS",
                 applier_path.to_str().unwrap(),
                 swift.join("Dialogs.swift").to_str().unwrap(),
+                swift.join("DialogPresentation.swift").to_str().unwrap(),
                 repo_root()
                     .join("apple/swift/AlertUpdate.swift")
                     .to_str()
@@ -1021,6 +1055,14 @@ struct TabBarAccentMain {
 }
 "##;
 
+fn tab_bar_source() -> String {
+    ["TabBarHost", "TabBarLayout", "TabAccessory"]
+        .map(|file| {
+            fs::read_to_string(repo_root().join(format!("apple/tabs/{file}.swift"))).unwrap()
+        })
+        .concat()
+}
+
 /// Compile `src` as `TabBarHost.swift` with the shared stubs and `harness` for the Simulator.
 fn compile_tab_bar_host(
     dir: &Path,
@@ -1070,7 +1112,7 @@ fn compile_tab_bar_host(
 
 #[test]
 fn tab_bar_host_propagates_accent_color_and_refuses_seed() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let compile = |dir: &Path, src: &str, name: &str, colour_scopes: bool| -> PathBuf {
         let defines: &[&str] = if colour_scopes {
             &["COLOUR_SCOPES"]
@@ -1130,8 +1172,8 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "forces-stack-layout",
-        "if page.frame != frame { page.frame = frame }",
-        "if page.frame != frame { page.frame = frame }\n    page.layoutIfNeeded()",
+        "    guard page.frame != frame else { return }",
+        "    defer { page.layoutIfNeeded() }\n    guard page.frame != frame else { return }",
         "resize: forced child layout",
     ),
     (
@@ -1156,15 +1198,15 @@ const TAB_SWITCH_SEEDS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "drops-duo-show",
-        "      tbc.setTabBarHidden(true, animated: false)\n      tbc.setTabBarHidden(false, animated: false)\n    }\n    syncHidden",
-        "    }\n    syncHidden",
+        "      tbc.setTabBarHidden(true, animated: false)\n      tbc.setTabBarHidden(false, animated: false)",
+        "",
         "re-entry: a stack entering a shown bar did not hide and show it",
     ),
 ];
 
 #[test]
 fn a_tab_switch_shows_its_stack_and_a_hidden_bar_stays_hidden() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(
@@ -1248,11 +1290,25 @@ fn pan_reports_incremental_window_points_and_one_release() {
         .replace("final class LayoutPan:", "class LayoutPan:");
     let axis = include_str!("../../transform/AxisLayoutPan.swift");
     let selection = include_str!("../../transform/PanSelection.swift");
-    check_gesture_probe(
-        &format!("@MainActor {gate}\n{layout}\n{axis}\n{selection}"),
-        include_str!("gestures/Pan.swift"),
+    let ink = include_str!("../../../apps/apple-gestures/ink/modules/ink/ios/InkSurface.swift");
+    let modules = include_str!("../../../modules/apple-runtime/ExactAppModules.swift");
+    let providers = include_str!("../../native-views/NativeProviders.swift");
+    let mount = include_str!("../../native-views/NativeMount.swift");
+    let (container, _) = include_str!("../../native-views/NativeViewHost.swift")
+        .split_once("extension SessionView {")
+        .unwrap();
+    let owner = include_str!("../../transform/TouchOwner.swift");
+    let scroll = include_str!("../../swift/GestureScroll.swift");
+    let probe = include_str!("gestures/Pan.swift");
+    let source = format!("{scroll}\n{modules}\n{providers}\n{mount}\n{container}\n{ink}\n@MainActor {gate}\n{layout}\n{axis}\n{selection}\n{probe}");
+    let sim = acquire_simulator();
+    run_simulator_sources(
+        sim.as_ref(),
+        &[&source, owner],
         "incremental pan passed",
+        true,
     );
+    run_simulator_sources(sim.as_ref(), &[&source], "wrong ink decision", false);
 }
 
 #[test]
@@ -1276,15 +1332,44 @@ fn outgoing_video_pauses_without_losing_its_frame() {
 }
 
 #[test]
+fn a_floating_video_tells_the_app_and_outlives_its_page() {
+    let (view, _) = include_str!("../../video/VideoView.swift")
+        .split_once("  func clipVideoCorners(")
+        .unwrap();
+    let (_, retire) = include_str!("../../video/VideoView.swift")
+        .split_once("  func retireVideoView(")
+        .unwrap();
+    let policy = exact_apple_tool::admit::Playback {
+        picture: true,
+        ..Default::default()
+    }
+    .swift();
+    let clip = include_bytes!("../../../host/macos/tests/mail/clip.mp4");
+    let probe = include_str!("VideoPicture.swift").replace("CLIP_BYTES", &format!("{clip:?}"));
+    check_simulator_sources(
+        &[
+            &format!("{policy}{view}  func retireVideoView({retire}"),
+            include_str!("../../video/VideoPicture.swift"),
+            include_str!("../../video/VideoPictureUIKit.swift"),
+            include_str!("../../video/PlaybackControls.swift"),
+            include_str!("../../image-pipeline/ExactAppFiles.swift"),
+            &probe,
+        ],
+        "floating video passed",
+    );
+}
+
+#[test]
 fn video_reports_what_its_player_does() {
     let (view, _) = include_str!("../../video/VideoView.swift")
         .split_once("  func clipVideoCorners(")
         .unwrap();
-    let reports = include_str!("../../video/VideoReports.swift")
+    let uikit = include_str!("../../video/VideoReportsUIKit.swift")
         .replace("UIApplication.shared.applicationState", "applicationState");
     let policy = exact_apple_tool::admit::Playback {
         video_reports: true,
         video_ticks: true,
+        video_seeked: true,
         ..Default::default()
     }
     .swift();
@@ -1293,7 +1378,9 @@ fn video_reports_what_its_player_does() {
     check_simulator_sources(
         &[
             &format!("{policy}{view}}}"),
-            &reports,
+            include_str!("../../video/VideoReports.swift"),
+            include_str!("../../video/PlaybackControls.swift"),
+            &uikit,
             include_str!("../../image-pipeline/ExactAppFiles.swift"),
             &probe,
         ],
@@ -1303,6 +1390,8 @@ fn video_reports_what_its_player_does() {
 
 #[path = "wave1_host_fixes/scroll_position.rs"]
 mod scroll_position;
+#[path = "wave1_host_fixes/video_part.rs"]
+mod video_part;
 
 fn check_gesture_probe(source: &str, probe: &str, success: &str) {
     let scroll = include_str!("../../swift/GestureScroll.swift");
@@ -1314,6 +1403,15 @@ fn check_simulator_probe(source: &str, success: &str) {
 }
 
 fn check_simulator_sources(sources: &[&str], success: &str) {
+    run_simulator_sources(acquire_simulator().as_ref(), sources, success, true);
+}
+
+fn run_simulator_sources(
+    sim: Option<&SimulatorLease>,
+    sources: &[&str],
+    expected: &str,
+    passes: bool,
+) {
     let tmp = tempfile::tempdir().unwrap();
     let bin = tmp.path().join("probe");
     let files = sources.iter().enumerate().map(|(index, source)| {
@@ -1340,17 +1438,17 @@ fn check_simulator_sources(sources: &[&str], success: &str) {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let Some(sim) = acquire_simulator() else {
+    let Some(sim) = sim else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
-    let result = run_on_sim(&sim, &bin);
+    let result = run_on_sim(sim, &bin);
     assert!(
-        result.status.success(),
+        result.status.success() == passes,
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    assert!(String::from_utf8_lossy(&result.stdout).contains(success));
+    assert!(String::from_utf8_lossy(&result.stdout).contains(expected));
 }
 
 #[path = "audio/playback.rs"]
@@ -1360,6 +1458,8 @@ mod playback;
 fn swipe_actions_follow_the_current_row() {
     let presenter = concat!(
         include_str!("../../list-placement/SwipeRow.swift"),
+        include_str!("../../accessibility/ElementActions.swift"),
+        include_str!("../../scroll/DragScroll.swift"),
         include_str!("../../swift/SwipeActions.swift"),
         include_str!("SwipeReuse.swift"),
     );

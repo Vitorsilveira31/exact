@@ -68,6 +68,32 @@ pub struct DevelopmentLaunch {
     pub watch_sends: bool,
 }
 
+/// Whether an action can read from the last layout at all, and whether it can read the
+/// language around an element or the numbers of a scroller.
+#[cfg(not(exact_core_no_std))]
+#[derive(Clone, Copy, Default)]
+pub struct LayoutReads {
+    pub any: bool,
+    pub langs: bool,
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    pub scrollers: bool,
+}
+
+#[cfg(not(exact_core_no_std))]
+impl LayoutReads {
+    pub(super) fn of(used: &crate::Counts) -> Self {
+        let langs = used.contains_key("stdlib.langOf");
+        let reads = ["frame", "measure", "rangeFrame", "scrollMetrics"];
+        let mut names = used.keys().filter_map(|key| key.strip_prefix("stdlib."));
+        Self {
+            any: langs || names.any(|name| reads.contains(&name)),
+            langs,
+            #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+            scrollers: used.contains_key("stdlib.scrollMetrics"),
+        }
+    }
+}
+
 /// A plan these links admitted under this selection, with the constructs admission
 /// counted. It boots that plan alone, under those links: admission is a function of the
 /// plan, the links and the selection, so a product that admitted its plan when it was
@@ -126,6 +152,9 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
 
     pub fn plan(&self) -> &Plan {
         &self.plan
+    }
+    pub fn links(&self) -> &crate::Links {
+        &self.links
     }
     /// The constructs admission counted.
     pub fn used(&self) -> &crate::Counts {

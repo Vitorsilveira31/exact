@@ -57,6 +57,38 @@ impl Expr {
         }
     }
 
+    /// The value of the other arm where the outcome of `test` decides it.
+    fn settled(test: &Rc<Self>, no: &Rc<Self>) -> Option<bool> {
+        if Rc::ptr_eq(test, no) {
+            return Some(false);
+        }
+        matches!(&**test, Self::Op(Opcode::Not, args) if Rc::ptr_eq(&args[0], no)).then_some(true)
+    }
+
+    /// Take the expressions that [`js`](Self::js) prints from `left`, or `None` once it is empty.
+    fn take(&self, left: &mut usize) -> Option<()> {
+        *left = left.checked_sub(1)?;
+        match self {
+            Self::Op(_, args)
+            | Self::Function(_, args)
+            | Self::ArithmeticFn(_, args)
+            | Self::All(args)
+            | Self::Fits(args)
+            | Self::CheckedConcat(args)
+            | Self::List(args) => args.iter().try_for_each(|arg| arg.take(left)),
+            Self::Choose(test, yes, no) => {
+                test.take(left)?;
+                yes.take(left)?;
+                match Self::settled(test, no) {
+                    Some(_) => Some(()),
+                    None => no.take(left),
+                }
+            }
+            Self::Option(Some(value)) => value.take(left),
+            _ => Some(()),
+        }
+    }
+
     pub fn slots(&self, into: &mut BTreeSet<u32>) {
         self.visit(&mut |expr| {
             if let Self::Slot(id) = expr {
@@ -272,13 +304,9 @@ impl Expr {
             Self::Choose(test, yes, no) => {
                 // Contract's short-circuit operators keep the first operand
                 // in the other arm. Its outcome is already known there.
-                let other = if Rc::ptr_eq(test, no) {
-                    "false".into()
-                } else if matches!(&**test, Self::Op(Opcode::Not, args) if Rc::ptr_eq(&args[0], no))
-                {
-                    "true".into()
-                } else {
-                    js(no)
+                let other = match Self::settled(test, no) {
+                    Some(value) => value.to_string(),
+                    None => js(no),
                 };
                 expr::conditional(&js(test), &js(yes), &other)
             }
@@ -315,6 +343,17 @@ pub(crate) enum Stage {
 }
 
 impl Stage {
+    fn take(&self, left: &mut usize) -> Option<()> {
+        match self {
+            Self::Value(_, value) => value.take(left),
+            Self::Write(_) => Some(()),
+            Self::Branch(test, yes, no) => {
+                test.take(left)?;
+                yes.iter().chain(no).try_for_each(|stage| stage.take(left))
+            }
+        }
+    }
+
     pub(crate) fn dependencies(&self, slots: &mut BTreeSet<u32>) {
         match self {
             Self::Value(_, value) => value.slots(slots),
@@ -368,6 +407,26 @@ pub(crate) struct Body {
     pub checks: Args,
     pub staging: Vec<Stage>,
     pub temporaries: bool,
+}
+
+/// The most expressions to print for a body that reads derives or locals. Each read shares one
+/// tree and prints a copy, so a chain that reads the one before it twice doubles at each link.
+/// The script with turns holds each derive once.
+const PRINTED: usize = 1 << 12;
+pub(crate) const REPEATS: &str = "a long chain of derives needs the script with turns";
+
+impl Body {
+    fn repeats(&self) -> bool {
+        let mut left = PRINTED;
+        let left = &mut left;
+        let mut values = std::iter::once(&self.value)
+            .chain(self.writes.iter().map(|(_, value)| value))
+            .chain(self.checks.iter().map(Rc::as_ref));
+        let taken = values
+            .try_for_each(|value| value.take(left))
+            .and_then(|()| self.staging.iter().try_for_each(|stage| stage.take(left)));
+        taken.is_none()
+    }
 }
 
 #[derive(Default)]
@@ -428,6 +487,8 @@ fn callable(f: Stdlib) -> bool {
                 | IndexOf
                 | Slice
                 | FirstGraphemes
+                | CanonicalLocale
+                | IsIdeographic
                 | Includes
         );
     (scalar || f.localized()) && matches!(expr::function(f), Disposition::Lowered(_))
@@ -439,7 +500,14 @@ fn live_call(f: Stdlib) -> bool {
     use Stdlib::*;
     matches!(
         f,
-        ToLowerCase | ToUpperCase | ReplaceAll | EncodeURIComponent | ToFixed
+        ToLowerCase
+            | ToUpperCase
+            | Normalize
+            | FoldAccents
+            | ReplaceAll
+            | EncodeURIComponent
+            | ToFixed
+            | FormatDecimal
     )
 }
 
@@ -852,13 +920,16 @@ fn lower_at(
         ([], [], []) if !writes.is_empty() => Expr::Unit,
         _ => return Err("one expression result required".into()),
     };
-    Ok(Body {
+    let body = Body {
         value,
         writes,
         checks: frame.checks,
         staging: frame.staging,
         temporaries: !ctx.used.is_empty(),
-    })
+    };
+    let shares = |i: &Instruction| matches!(i.op, Opcode::LoadDerive | Opcode::LoadLocal);
+    reject_if(ops.iter().any(shares) && body.repeats(), REPEATS)?;
+    Ok(body)
 }
 
 #[cfg(test)]

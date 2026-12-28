@@ -53,7 +53,7 @@ and use the arrow keys. **Rotate** turns it clockwise, and Escape cancels.
 
 `modules/cropper/module.contract` declares one call and one view:
 
-```contract
+```contract modules/cropper/module.contract
 type Crop = {
   token: string,
   size: string,

@@ -23,10 +23,12 @@ The published guide is `docs/site/pages/sdui.md` (`/docs/examples/sdui`).
 3. **Jailed Sandbox (`/artifacts`): Tier 2b (`LLP 1020`):**
    - Renders only a lightweight preview card (`0` live WebViews / iframes) until opened.
    - Launches an interactive orbital double-pendulum `<canvas>` on a separate sandbox origin with
-     strict zero-egress CSP (`connect-src 'none'`), `<= 60%` viewport height clamping on Web and
-     Android (medium and large sheet detents on iOS), `<= 4 KiB` verified `WidgetEvent` posting on
+     a CSP that allows no request (`connect-src 'none'`), `<= 60%` viewport height clamping on Web and
+     Android (medium and large sheet detents on iOS), `WidgetEvent` posting of at most 4 KiB on
      Web and iOS (the standalone Android Java demo omits the JS bridge listener), and an in-sandbox
-     exfiltration probe (`fetch` + `localStorage`).
+     exfiltration probe (`fetch` + `localStorage`). The CSP does not cover WebRTC. Only the iOS sheet
+     and `sdui/android/ExactSduiBridge.kt` remove it, so in the Web frame and the Java demo an
+     artifact can reach a server.
 
 ## Run on Web (right now)
 

@@ -2,5 +2,6 @@
 # unfocused lone-input delivery, retired-node guards, and retirement door on the mixed-controls fixture.
 # Caret-preserving controlled <input> writer (writeTextarea with selectable-type guard) adds 199 raw / 157 Brotli bytes (LLP 1245 Wave 2).
 [control_mixed]
-raw = 10741
-brotli = 3351
+# The page keeps the presses and edits made before its script (LLP 1172.011.000 §9): +476 raw, +336 Brotli.
+raw = 11217
+brotli = 3687

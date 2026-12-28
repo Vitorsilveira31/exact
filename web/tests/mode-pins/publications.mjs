@@ -42,10 +42,10 @@ export function modePublications(prebuilt) {
   return { directory, server, publish, close };
 }
 
-export async function inBrowsers(run) {
+export async function inBrowsers(run, needs = ['bfcache']) {
   const failures = [];
   for (const name of ['chromium', 'firefox']) {
-    const browser = await suiteBrowser(name, name === 'chromium' ? { needs: ['bfcache'] } : {});
+    const browser = await suiteBrowser(name, name === 'chromium' ? { needs } : {});
     try {
       await run(browser, name);
     } catch (error) {

@@ -38,7 +38,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             if !none_or_computed(&rows, "appearance") && headings(children, &[]) == Some(1) {
                 out.push(LowerError {
                     id: "lower-header-routeless",
-                    message: "this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance=\"none\"` on the header to keep it drawn as written (docs/recipes/navigation-stack.md)".into(),
+                    message: "this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance=\"none\"` on the header to keep it drawn as written (`contract vocab navigation-stack`)".into(),
                     span: node.span(),
                 });
             }

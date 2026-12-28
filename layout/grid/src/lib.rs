@@ -80,22 +80,31 @@ struct RowMeasured {
 
 impl RowMeasured {
     fn retire(rows: &mut Vec<Option<Self>>, arena: &FragmentArena) {
-        if !rows.is_empty() {
-            retire_fragments(
-                arena,
-                core::mem::take(rows)
-                    .into_iter()
-                    .flatten()
-                    .map(|r| r.id)
-                    .collect(),
-            );
+        let few = rows.len() <= 8;
+        let mut rows = core::mem::take(rows).into_iter();
+        if few {
+            rows.flatten().for_each(|row| arena.release(row.id));
+            return;
         }
+        // Most of the places can be empty: a step passes over 64 of them at most.
+        let held = arena.clone();
+        arena.retire_values(core::iter::from_fn(move || {
+            for _ in 0..64 {
+                if let Some(row) = rows.next()? {
+                    held.release(row.id);
+                    break;
+                }
+            }
+            Some(())
+        }));
     }
 }
 
 enum ContributionProbe {
     Column,
     RatioColumn(AspectRatio, ConstraintSpace),
+    /// The same question in a row that is higher or lower by the length, and the answer in the row.
+    OtherRow(MinMaxSizes, LayoutUnit),
     Row(Option<RowMeasureSpec>),
 }
 
@@ -190,13 +199,9 @@ impl Drop for GridFrame {
             return;
         };
         if self.laid_out_held_from < self.laid_out.len() {
-            retire_fragments(
-                arena,
-                self.laid_out
-                    .drain(self.laid_out_held_from..)
-                    .map(|item| item.id)
-                    .collect(),
-            );
+            let items = core::mem::take(&mut self.laid_out).into_iter();
+            let held = items.skip(self.laid_out_held_from).map(|item| item.id);
+            retire_fragments(arena, held);
         }
         RowMeasured::retire(&mut self.row_measured, arena);
         if let Some(placement) = &mut self.placement {
@@ -310,7 +315,7 @@ impl GridFrame {
         // Reconstruct the rows used to fit the grid only when an orthogonal
         // item can resolve its sizing edges differently in the final column.
         if let QuestionKind::Layout(space) | QuestionKind::Measure(space) = &self.kind {
-            let fitted = style.size[0] == LengthValue::Auto
+            let fitted = style.size[0].is_auto()
                 && (space.auto_inline == AutoInline::FitContent
                     || style.display == Display::InlineGrid);
             if self.lanes.is_none() && (fitted || style.uses_intrinsic_keyword(0)) {
@@ -345,6 +350,8 @@ impl GridFrame {
             (None, [LayoutUnit::ZERO, LayoutUnit::MAX])
         } else if let Some(resolved) = retry {
             (retry, [resolved; 2])
+        } else if axis == 1 && self.reviews_columns() && geometry.stretches_rows_late() {
+            (None, geometry.repeat_limits[1])
         } else {
             (geometry.basis[axis], geometry.limits[axis])
         };
@@ -382,6 +389,12 @@ impl GridFrame {
         }
         self.phase = Phase::Size(axis);
         Ok(())
+    }
+
+    /// Whether the columns are still to be sized again by the rows. Lanes have no row that an
+    /// item's column could depend on.
+    fn reviews_columns(&self) -> bool {
+        self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none()
     }
 
     fn item(&self, index: usize) -> Item {
@@ -444,7 +457,7 @@ impl GridFrame {
                 if block_independent {
                     let natural_ok = natural_grid_item(ctx.tree, ctx.arena, node, style);
                     let fixed_or_non_stretch = deps.available_block == 0
-                        && (style.size[1] != LengthValue::Auto
+                        && (!style.size[1].is_auto()
                             || !matches!(
                                 geometry.align[1],
                                 AlignSelf::Normal | AlignSelf::Stretch
@@ -523,12 +536,13 @@ impl GridFrame {
         if self.stack_axis() == Some(axis) {
             self.fit_stack();
         }
-        // Lanes have no row that an item's column could depend on.
-        let review = self.column_review.is_some() && !self.reviewed_columns && self.lanes.is_none();
+        let review = self.reviews_columns();
         let sizing = self.axes[axis].as_ref().unwrap();
         let (fit, geometry) = (&sizing.fit, self.geometry.as_ref().unwrap());
-        let shrunk =
-            axis == 1 && fit.basis.is_none() && geometry.shrinks_rows(fit.inner, fit.total());
+        let refitted = matches!(&self.kind, QuestionKind::Measure(space) | QuestionKind::Layout(space) if space.ignore_own_bounds[1]);
+        let shrunk = axis == 1
+            && fit.basis.is_none()
+            && geometry.shrinks_rows(fit.inner, fit.total(), refitted);
         // Review columns against the intrinsic rows before resolving
         // percentages that depend on the grid's own block size.
         if axis == 1 && review {
@@ -542,6 +556,7 @@ impl GridFrame {
             }
             let stack = self.stack_axis();
             let geometry = self.geometry.as_mut().unwrap();
+            let late = self.column_review.is_some() && geometry.stretches_rows_late();
             if let QuestionKind::Measure(space) | QuestionKind::Layout(space) = &self.kind {
                 let repeats = &style.grid_container.auto_repeat;
                 let columns = repeats[0].is_some() && geometry.basis[0].is_none();
@@ -573,10 +588,10 @@ impl GridFrame {
             let resolved = self.axes[1]
                 .as_ref()
                 .filter(|_| self.reviewed_columns)
-                .and_then(AxisSizing::reviewed_basis);
+                .and_then(|rows| rows.basis_after_review(geometry));
             if self.axes[1]
                 .as_ref()
-                .is_some_and(|rows| rows.prepared_for(geometry.basis[1]))
+                .is_some_and(|rows| !late && rows.prepared_for(geometry.basis[1]))
             {
                 self.phase = Phase::Size(1);
             } else {
@@ -801,7 +816,7 @@ impl GridFrame {
                         Progress::Initialized => {
                             if let Phase::PrepareRows(index) = self.phase {
                                 self.phase = Phase::Size(0);
-                                return Ok(self.measure_column(ctx, index)?);
+                                return Ok(self.measure_column(ctx, index, None)?);
                             }
                         }
                         Progress::Refused(error) => return Err(error),
@@ -849,15 +864,20 @@ impl GridFrame {
                         }
                         let (index, part) = &self.inline_contributions[self.index];
                         let ColumnInput::Content(content) = part.input else {
-                            return Ok(self.measure_column(ctx, *index)?);
+                            return Ok(self.measure_column(ctx, *index, None)?);
                         };
                         self.review_ratio_column(ctx, self.item(*index), content)?;
                         self.index += 1;
                     } else {
                         self.index = 0;
                         self.reviewed_columns = true;
+                        let geometry = self.geometry.as_ref().unwrap();
                         let result = if self.repeat_columns {
                             self.start_axis(ctx, 0, None).map(|_| None)
+                        } else if geometry.stretches_rows_late() {
+                            let rows = self.axes[1].as_ref().unwrap();
+                            let basis = rows.basis_after_review(geometry);
+                            self.start_axis(ctx, 1, basis).map(|_| None)
                         } else if matches!(self.kind, QuestionKind::Intrinsic(_)) {
                             self.intrinsic_answer(ctx)
                         } else {

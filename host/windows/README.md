@@ -15,6 +15,41 @@ for the build, tests and file transfers. Wait on Windows. Interactive
 tests need the signed-in desktop and run one at a time. Record
 [private desktop and foreground results separately](../../llp/1197-the-windows-host-in-exact3.rfc.md#d7-native-windows-msvc-ci-by-capability-class-and-m3-platform-order).
 
+## Draw a canvas with an app surface
+
+Name the Rust type in the app's `surfaces` table and put a `canvas` at the point where the
+picture belongs. The [meter](../../apps/surface-meter/) builds its drawer in the app crate.
+
+```contract
+canvas surface=meter(level=level) message=heard error=failed width=320 height=48 aria-label="Input level"
+```
+
+Build on Windows x64 with Cargo, the Windows SDK and the C++ build tools. For shaders put
+`spirv-val` from SPIRV-Tools 2025.1 on the path or set `EXACT_SPIRV_VAL` to its location.
+Ship `surface.dll` with the program and `app.exact`. Each canvas draws on a Vulkan device,
+including when the window uses software painting. Use `error=` to show the reason if the
+device cannot open. A press puts the keyboard on that canvas. Wheel turns go to it unless
+its `touch-action` leaves that direction to the page.
+
+Tab and Shift+Tab stay with the canvas. Use Ctrl+Tab to move to the next control and
+Ctrl+Shift+Tab to move to the previous one. The page can listen for `keydown` and pointer
+events on the canvas while the drawer handles the same input. A failed canvas releases
+focus and takes no further input. DirectWrite uses installed fonts for surface text.
+Colour emoji keep their colours. Other glyphs take the ink of the cell.
+
+To check both presenters, set `EXACT_SURFACE_SAMPLES` to an absolute output folder.
+In each of `apps/surface-meter` and `apps/surface-terminal`, run
+`exact build windows --out "$env:EXACT_SURFACE_SAMPLES\software"`.
+For the second build only, add `"exact-windows/surface-readback"` to the `surfaces` feature
+in `host/windows/app/Cargo.toml` and use `--out "$env:EXACT_SURFACE_SAMPLES\d3d"`.
+This test feature selects Direct3D with WARP and lets the test read the app's back buffer.
+From the checkout root in a signed-in session, run the following command. The windows
+open on a private desktop.
+
+```powershell
+cargo test -p exact-windows --test window desktop::surface::seeded_a_surface_draws_on_a_private_desktop -- --ignored --exact
+```
+
 ## Open one compiled plan
 
 The checkout's own Hello builds differently, into one executable. From `apps/hello`
@@ -395,8 +430,10 @@ use the extra space. The timeline, volume and playback controls
 stay together near the centre. Press Escape once
 to restore the window. Press it again or choose **Show queue**
 to return to the playing row.
-Changing tracks also brings the queue back. The picture scales
-from a frame of at most 960 by 540 pixels.
+Changing tracks also brings the queue back. With hardware Direct3D 11
+and DirectComposition, Player keeps the video at the file's resolution.
+Expanding or resizing the window scales the current frame, even while
+paused. Seek while paused to inspect a different frame.
 
 Choose **Mark** or press Ctrl+B to remember the position on the
 timeline. **Go to** shows the saved time. Press Ctrl+J or choose
@@ -489,7 +526,7 @@ Set `Sources::MEDIA_RATE` to bind `playbackRate` on audio or video.
 Use 1 for normal speed. The host clamps the ratio to 0.25–4. The
 decoder can support a smaller range. After opening a track, the host
 applies the latest request before playing. A confirmed speed sends
-`ratechange` with no arguments. If the decoder declines, `error` receives
+`ratechange`, whose action can take it as a number. If the decoder declines, `error` receives
 `"playbackRate"` and the track remains playable. Keep this case separate
 from a failed track.
 
@@ -554,9 +591,22 @@ video track.id paused=paused ended=finish error=reject width="100%" height=190 o
 
 Try a short H.264 clip on a PC with hardware Direct3D 11. The Windows
 decoder determines codec support. The preview accepts up to 8,192
-pixels on either axis and 8,388,608 pixels in total. It presents frames
-at up to 960 by 540 pixels. The video presenter uses the window's
-picture provider. Use a separate window for `PicturePreview`.
+pixels on either axis and 8,388,608 pixels in total. If the page draws
+over the video, the painter takes over until the video is clear again.
+It also handles video in `warp` and `quads` builds and when the hardware
+swap chain is unavailable. The painter copies up to 960 by 540 pixels
+while playing and fits a paused frame to its box. The video presenter
+reserves the window's picture provider. Use a separate window for
+`PicturePreview`.
+
+These checks use the same silent 1080p clip. The first checks the painter.
+Run the second from a signed-in Windows session with hardware acceleration.
+It creates a private desktop and reads the video's own back buffer.
+
+```powershell
+cargo test -p exact-windows --features player --lib seeded_a_paused_clip -- --ignored
+cargo test -p exact-windows --features player --lib seeded_video_retains_one_pixel_lines -- --ignored
+```
 
 ## Retry a document request
 
@@ -1688,9 +1738,9 @@ Select a file and choose **Preview** to read UTF-8 text up to 12 KiB
 or see a still PNG, JPEG, WebP, HEIC or AVIF. HEIC and AVIF require
 the corresponding Windows codecs. If one is missing, the thumbnail
 stays blank and the preview shows an error. Choose an image up to
-8 MiB and 8,192 pixels per side. The total limit is 4,194,304 pixels
-for PNG, WebP and progressive JPEG, or 16,777,216 pixels for HEIC,
-AVIF and sequential grayscale or RGB JPEG.
+8 MiB. The limit is 8,192 pixels per side and 4,194,304 in total for
+PNG, WebP and progressive JPEG, 8,192 per side and 16,777,216 for
+HEIC and AVIF, and 67,108,864 for sequential grayscale or RGB JPEG.
 The dimensions above the preview include rotation and describe
 the original image.
 Select the file with the arrows and press Enter. Press Enter again
@@ -1750,8 +1800,10 @@ to bind the same action on buttons inside the root.
 In [Files](../../apps/files/app.contract) the root binds `keydown=navigate(-1)` and each row button binds
 `keydown=navigate(i)`. In `navigate(rowIndex: number, key: string,
 event: KeyboardEvent)`, a negative index means the key reached
-the root. Tab moves focus without requiring a second cursor in
-application state. A button listener gets one key at a time.
+the root. A row calls `stopPropagation()`, because the key would
+go on to the root and act twice. Tab moves focus without
+requiring a second cursor in application state. A button listener
+gets one key at a time.
 Leave this option off for grids.
 
 For a grid, enable `paired-arrows` and set `Sources::ROOT_GRID` to

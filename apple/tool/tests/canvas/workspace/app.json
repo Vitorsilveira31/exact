@@ -1,0 +1,6 @@
+{
+  "name": "Harbor",
+  "id": "org.exact.harbor-canvas",
+  "start_url": "/",
+  "app": { "id": "org.exact.harbor-canvas", "name": "Harbor" }
+}

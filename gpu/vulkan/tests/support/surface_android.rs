@@ -132,6 +132,7 @@ fn android_platform_enables_the_surface_extension_and_its_own() {
         SurfacePlatform::Headless,
         SurfacePlatform::Xlib,
         SurfacePlatform::Wayland,
+        SurfacePlatform::Win32,
     ];
     for other in others {
         let [surface, own] = other.extensions();
@@ -159,6 +160,7 @@ fn a_missing_window_system_extension_is_named_on_every_platform() {
         SurfacePlatform::Headless,
         SurfacePlatform::Xlib,
         SurfacePlatform::Wayland,
+        SurfacePlatform::Win32,
         SurfacePlatform::Android,
     ];
     let every: Vec<_> = all.iter().flat_map(|p| p.extensions()).collect();
@@ -212,7 +214,7 @@ fn android_window_attaches_presents_resizes_detaches_and_attaches_again() {
         let s = &d.surfaces[&0];
         let config = s
             .native
-            .configuration(&d.cx, s.size, s.format, false)
+            .configuration(&d.cx, s.size, s.format, false, None)
             .unwrap();
         (
             config.modes.clone(),
@@ -364,7 +366,7 @@ fn android_window_end_is_a_lost_surface_through_recovery() {
     d.surfaces[&0].native.end();
     let s = &d.surfaces[&0];
     assert!(matches!(
-        s.native.configuration(&d.cx, s.size, s.format, false),
+        s.native.configuration(&d.cx, s.size, s.format, false, None),
         Err(ffi::Error::Vulkan(vk::Result::ERROR_SURFACE_LOST_KHR))
     ));
     for id in 2..4 {

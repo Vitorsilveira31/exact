@@ -504,6 +504,41 @@ ${Object.entries(dialogs).map(([id, written]) => `      dialog id="${id}" aria-l
     }
   }
 
+  const leavingDialogs = [
+    ['conditional arm', 'true', 'if current', 'current = false'],
+    ['keyed row', '["first","second"]', 'for row in current key=row', 'current = ["second"]'],
+  ];
+  for (const mode of modes) {
+    for (const [kind, initial, source, write] of leavingDialogs) {
+      test(`${mode} a dialog closes in the turn that removes its ${kind}`, async () => {
+        const app = `component App
+  state current = ${initial}
+  action reveal
+    showModal("confirm")
+  action leave
+    ${write}
+    close("confirm")
+  view
+    column
+      ${source}
+        column
+          button "Reveal" press=reveal testId="reveal"
+          dialog id="confirm" aria-label="Confirmation"
+            button "Leave" press=leave testId="leave"
+`;
+        await page(mode, app, async p => {
+          const first = (await frameOfDialogs(p))[0][1];
+          await press(p, byTestId('reveal'));
+          expect(await openDialogs(p)).toEqual([first]);
+          await press(p, 'dialog[open] ' + byTestId('leave'));
+          const left = await frameOfDialogs(p);
+          expect(left.map(([, id]) => id)).not.toContain(first);
+          expect(await openDialogs(p)).toEqual([]);
+        });
+      });
+    }
+  }
+
   const routedDialogButtons = readFileSync('web/tests/fixtures/dialog-shared-button.contract', 'utf8');
 
   for (const mode of modes) {

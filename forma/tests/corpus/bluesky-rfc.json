@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "digest": "4da4bf37048cfddc",
+  "digest": "3f116a5351a465a5",
   "name": "bluesky",
   "tuples": 2,
   "axes": [
@@ -24,6 +24,6 @@
   ],
   "exports": null,
   "icons": [
-    {"name": "icon.reply", "sf": "bubble.left", "material": null, "svg": "icons/reply.svg"}
+    {"name": "icon.reply", "sf": "bubble.left", "material": null, "svg": "icons/reply.svg", "role": null}
   ]
 }

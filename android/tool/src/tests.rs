@@ -483,7 +483,7 @@ fn manifest_write_precedes_resource_compilation() {
 }
 
 #[test]
-fn only_a_read_of_the_offset_selects_its_wake() {
+fn only_a_use_of_the_offset_selects_its_wake() {
     for (whole, text, expected) in [
         ("", "`${t.epochAtZero}`", false),
         ("", "(current(t) ? t.timeZone : \"\")", false),
@@ -494,6 +494,19 @@ fn only_a_read_of_the_offset_selects_its_wake() {
             format!("component App\n  resource t = exactTime()\n{whole}  view\n    text {text}");
         let plan = contract::compile(&source).unwrap();
         assert_eq!(reads_utc_offset(&plan), expected, "{source}");
+    }
+    for (element, expected) in [
+        ("time datetime=0", true),
+        ("time datetime=0 format=\"time-short\"", true),
+        ("time datetime=0 format=\"countdown\"", false),
+        ("progress start=0 end=1000", false),
+    ] {
+        let plan = contract::compile(&format!("component App\n  view\n    {element}\n")).unwrap();
+        assert!(
+            exact_core_link::plan_uses_android_wall_clock(&plan),
+            "{element}"
+        );
+        assert_eq!(reads_utc_offset(&plan), expected, "{element}");
     }
 }
 

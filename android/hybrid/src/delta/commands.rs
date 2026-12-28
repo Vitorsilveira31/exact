@@ -1,4 +1,6 @@
 use super::push_u32;
+#[cfg(exact_field_commands)]
+use exact_core_engine::RangeMode;
 use exact_core_engine::{HostCommand as Command, RevealPosition::*};
 
 pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
@@ -7,6 +9,9 @@ pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
     }
     push_u32(buf, 0x4558_5256); // EXRV
     push_u32(buf, commands.len() as u32);
+    // The text of each `format` follows the rows, which name its place after the first row.
+    #[cfg(all(exact_field_commands, exact_markdown_field))]
+    let (rows, mut texts) = (commands.len() * 24, Vec::new());
     for command in commands.drain(..) {
         let words = match command {
             Command::RevealInsets(id, edges) => {
@@ -22,12 +27,39 @@ pub(super) fn encode(buf: &mut Vec<u8>, commands: &mut Vec<Command>) {
                 },
             ) => [id, 1, block.into(), inline.into(), smooth.into(), 0],
             Command::Reveal(id, Offset(bits)) => [id, 2, bits, 0, 0, 0],
+            #[cfg(any(not(exact_core_product), exact_reveal_results))]
+            Command::RevealTicket(ticket, target) => [ticket, 16, target as u32, 0, 0, 0],
+            Command::ScrollBy(id, [x, y]) => [id, 17, x, y, 0, 0],
             Command::Focus(id) => [id, 3, 0, 0, 0, 0],
             Command::Blur => [0, 4, 0, 0, 0, 0],
             #[cfg(exact_field_commands)]
             Command::BlurField(id) => [id, 4, 0, 0, 0, 0],
+            // Focus the field, then select from the start to past any end.
+            #[cfg(exact_field_commands)]
+            Command::SelectText(id) => [id, 6, 0, i32::MAX as u32, 0, 0],
+            #[cfg(exact_field_commands)]
+            Command::TextRange(id, range) => {
+                let [start, end] = range.offsets.map(|at| at.min(i32::MAX as u32));
+                let start = start.min(end);
+                // The second offset is the end that moves when a person extends the selection.
+                let [anchor, focus] = if range.mode == RangeMode::Backward {
+                    [end, start]
+                } else {
+                    [start, end]
+                };
+                [id, 5, anchor, focus, 0, 0]
+            }
+            #[cfg(all(exact_field_commands, exact_markdown_field))]
+            Command::Format(id, words) => {
+                let text = words.join("\n");
+                let at = (rows + texts.len()) as u32;
+                texts.extend_from_slice(text.as_bytes());
+                [id, 7, at, text.len() as u32, 0, 0]
+            }
             _ => unreachable!("only list and field commands enter this tail"),
         };
         buf.extend(words.into_iter().flat_map(u32::to_le_bytes));
     }
+    #[cfg(all(exact_field_commands, exact_markdown_field))]
+    buf.append(&mut texts);
 }

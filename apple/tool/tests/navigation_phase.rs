@@ -789,7 +789,7 @@ fn visit_dialog_follows_its_tab_and_session_dialog_stays_presented() -> Result<(
     for (development, dialogs) in [(true, 8), (true, 64), (false, 8)] {
         let mut fixture = include_str!("navigation/visit_dialog.contract").to_owned();
         for index in 3..dialogs {
-            fixture.push_str(&format!("      dialog id=\"retained-{index}\" width=320 height=280\n        text \"Retained\"\n"));
+            fixture.push_str(&format!("      dialog id=\"retained-{index}\" aria-label=\"Retained\" width=320 height=280\n        text \"Retained\"\n"));
         }
         let source = source_with(&fixture, "visit-dialog", "", false, false);
         let product = build::build_app_from(

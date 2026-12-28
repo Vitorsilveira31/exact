@@ -4,7 +4,7 @@ pub(crate) use crate::plan::literal_string as literal_value;
 use crate::{census::Census, plan::Plan, projection::props};
 use exact_core_engine::{DevStyleSnapshot, SsrNode};
 use exact_kernel_style::PropId;
-use exact_plan::{Items, Value};
+use exact_plan::{Items, RouteSplitsRow, Value};
 
 const SPLIT_MINIMUM_PX: u16 = 900;
 
@@ -122,8 +122,9 @@ pub(crate) fn browser_default<'a>(
     }
 }
 
+/// The width of a pane that is a column of its own, on a stack without a declared split.
 pub(crate) fn width(plan: &Plan, site: usize) -> Option<f64> {
-    if !pane(plan, site) {
+    if !plan.route_splits.is_empty() || !pane(plan, site) {
         return None;
     }
     let width = props::direct(plan, site, PropId::NavigationSplit)?
@@ -134,9 +135,56 @@ pub(crate) fn width(plan: &Plan, site: usize) -> Option<f64> {
 }
 
 pub(crate) fn bound_width(plan: &Plan, site: usize) -> bool {
-    pane(plan, site)
+    plan.route_splits.is_empty()
+        && pane(plan, site)
         && props::binding(plan, site, PropId::NavigationSplit)
             .is_some_and(|b| literal_value(plan, b.expr).is_none())
+}
+
+/// What a pane asks for to hide its column.
+const COLLAPSED: &str = "collapsed";
+
+/// Whether this pane of a declared split asks for a width of its own (LLP 1212.003 D1).
+pub(crate) fn asks(plan: &Plan, site: usize) -> bool {
+    !plan.route_splits.is_empty()
+        && pane(plan, site)
+        && props::binding(plan, site, PropId::NavigationSplit).is_some_and(|b| {
+            literal_value(plan, b.expr).is_none_or(|value| {
+                let width = value.trim().parse::<f64>();
+                value == COLLAPSED || width.is_ok_and(|w| w > 0. && w.is_finite())
+            })
+        })
+}
+
+pub(crate) fn any_asks(plan: &Plan) -> bool {
+    (0..plan.nodes.len()).any(|site| asks(plan, site))
+}
+
+/// The pairs a URL can open before activation, the enclosing split first.
+fn nested(plan: &exact_plan::Plan) -> impl Iterator<Item = (&RouteSplitsRow, &RouteSplitsRow)> {
+    plan.route_splits.iter().flat_map(move |parent| {
+        let within = move |child: &&RouteSplitsRow| {
+            super::declared_ancestors(plan, child.route.0 as usize)
+                .any(|i| i == parent.route.0 as usize)
+        };
+        let children = plan.route_splits.iter().filter(within);
+        children.map(move |child| (parent, child))
+    })
+}
+
+/// Whether two lists at the given widths can leave no room for the detail.
+/// The compiler refuses a single list that does.
+fn crowded(pair: (&RouteSplitsRow, &RouteSplitsRow), width: fn(&RouteSplitsRow) -> u32) -> bool {
+    let (parent, child) = pair;
+    let lists = width(parent).saturating_add(width(child));
+    lists.saturating_add(2) > threshold(parent).max(threshold(child))
+}
+
+/// A live stack can visit any list twice. If two lists overflow together, two visits
+/// to the wider one overflow at its own threshold too.
+fn overflows(plan: &Plan) -> bool {
+    let least = |s: &RouteSplitsRow| if s.max_pane == 0 { s.width } else { s.min_pane };
+    plan.route_splits.iter().any(|s| crowded((s, s), least))
 }
 
 pub(crate) fn pane_width(plan: &Plan, site: usize, attrs: &mut Vec<String>) -> bool {
@@ -262,6 +310,7 @@ pub(crate) fn owns_property(plan: &Plan, site: usize, property: PropId) -> bool 
     property == PropId::NavigationSplit
         && (width(plan, site).is_some()
             || bound_width(plan, site)
+            || asks(plan, site)
             || is_placeholder(plan, site)
             || pane(plan, site) && props::direct(plan, site, property) == Some("none"))
 }
@@ -275,6 +324,12 @@ pub(crate) fn owns_modal_presentation(plan: &Plan, site: usize) -> bool {
 /// True when any route pane in `plan` authors `navigationPresentation`.
 pub(crate) fn has_route_modal(plan: &Plan) -> bool {
     plan.router.is_some() && (0..plan.nodes.len()).any(|site| owns_modal_presentation(plan, site))
+}
+
+/// Whether a page asks for its presentation in an app that repeats a sound. The loop goes on or ends
+/// by it, so the page names its visit (`sounds.js`).
+pub(crate) fn asks_over_loops(plan: &Plan, site: usize) -> bool {
+    owns_modal_presentation(plan, site) && crate::commands::selected(plan).sound_loops
 }
 
 /// Whether a declared route opens as anything other than a pushed page.
@@ -362,7 +417,12 @@ fn sheet_template(plan: &Plan, source: &str) -> String {
         plan.facts.route_options.sheets.contains(plan.str(r.name))
             && plan.sheet_stops(r).nth(1).is_some()
     });
-    super::select_template(source, "resize", resize)
+    // `showModal()` moves the focus to the first control. A command can have focused another one.
+    let claims = crate::commands::selected(plan).claims_focus;
+    let source = super::select_template(source, "focus-claim", claims);
+    let fades = plan.facts.route_options.page_fade;
+    let source = super::select_template(&source, "page-fade", fades);
+    super::select_template(&source, "resize", resize)
 }
 
 pub(crate) fn sheet_runtime(plan: &Plan) -> String {
@@ -518,7 +578,12 @@ pub(crate) fn modal_attrs(value: &str, key: &str, role: bool, sizing: &str) -> S
 /// Compact Escape-key dismissal runtime for modal route panes (`LLP 1245`, P9: 0 B when unused).
 pub(crate) fn modal_escape_js(plan: &Plan) -> String {
     let modal = pick(crate::events::modal_keys(plan), "e._keyModal||");
-    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();turn(()=>{{nav=routeMove('back',nav);}});}}}});")
+    let back = "turn(()=>{nav=routeMove('back',nav);})";
+    let back = match plan.facts.route_options.slide {
+        true => format!("routeSlide(()=>{back})"),
+        false => back.into(),
+    };
+    format!("addEventListener('keydown',e=>{{if(e.key!=='Escape'||e.defaultPrevented||{modal}r.querySelector('dialog:modal,:popover-open'))return;if(r.querySelector('[data-route-modal]:not([inert])')){{e.preventDefault();{back};}}}});")
 }
 
 /// Append cold HTML attributes for a modal route pane (`data-route-modal`, `role="dialog"`, `aria-modal="true"`).
@@ -619,7 +684,7 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
         #[derive(Default)]
         struct Layout {
             widths: Vec<u32>,
-            nested: Vec<(u32, u32, u32)>,
+            nested: Vec<(u32, u32, u32, bool)>,
         }
         let mut by_min = std::collections::BTreeMap::<_, Layout>::new();
         for split in &plan.route_splits {
@@ -628,11 +693,22 @@ pub(crate) fn style_for(plan: &Plan, embed: bool) -> String {
                 layout.widths.push(split.width);
             }
         }
+        // The last page before the first modal still owns the split geometry.
+        let modal = has_route_modal(plan) || has_presentation(plan);
+        let base = pick(modal, ",[data-route-base]");
+        let page = if modal {
+            ":is([data-route-base],[data-route-top=true]:not([data-route-base]~*))"
+        } else {
+            "[data-route-top=true]"
+        };
         let mut style = format!(
             "@layer{{[data-route-top]{{transition-behavior:normal!important}}\
-[data-route-top=false]:not([data-route-list]{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
-            cover(&format!("[data-route-top=false]:not([data-route-list]{sheet_ex})"))
+[data-route-top=false]:not([data-route-list]{base}{sheet_ex}){{clip-path:polygon(0 0)!important;interactivity:inert!important}}{}",
+            cover(&format!("[data-route-top=false]:not([data-route-list]{base}{sheet_ex})"))
         );
+        if modal {
+            style.push_str("[data-route-base]{visibility:visible!important}");
+        }
         let resizable = has_resizable(plan);
         for min_w in by_min.keys() {
             let list = format!(
@@ -677,29 +753,30 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
             );
         }
         // Collect nested (col 0 -> col 1) split pairs for zero-CLS 3-pane cold SSR fallback.
-        for parent in &plan.route_splits {
-            for child in &plan.route_splits {
-                if parent.route != child.route
-                    && super::declared_ancestors(plan, child.route.0 as usize)
-                        .any(|i| i == parent.route.0 as usize)
-                {
-                    let entry = &mut by_min.entry(threshold(child)).or_default().nested;
-                    let tuple = (parent.width, threshold(parent), child.width);
-                    if !entry.contains(&tuple) {
-                        entry.push(tuple);
-                    }
-                }
+        for (parent, child) in nested(plan) {
+            let entry = &mut by_min.entry(threshold(child)).or_default().nested;
+            let crowded = crowded((parent, child), |s| s.width);
+            let tuple = (parent.width, threshold(parent), child.width, crowded);
+            if !entry.contains(&tuple) {
+                entry.push(tuple);
             }
         }
+        let has_empty = (0..plan.nodes.len()).any(|site| is_placeholder(plan, site));
         for (min_w, Layout { widths, nested }) in by_min {
             style.push_str(&format!("@container exact-split (min-width:{min_w}px){{"));
             for w in widths {
                 let selector = format!("[data-route-list=\"{w}\"][data-route-min=\"{min_w}\"]");
                 let list = format!("{selector}[data-route-top=false]");
-                let top = format!("{selector}[data-route-top=true]");
+                let top = format!("{selector}{page}");
                 let list_empty = format!("{top}:has(~[data-route-split-empty])");
-                let detail = format!("{list}~[data-route-top=true]:not([data-route-modal])");
+                let detail = format!("{list}~{page}:not([data-route-modal])");
                 let empty = format!("{top}~[data-route-split-empty]");
+                // Outranks `detail`: a list beside its empty pane is no detail of a list before it.
+                let list_empty = if has_empty {
+                    format!("{list_empty},[data-route-list][data-route-top=false]~{list_empty}")
+                } else {
+                    list_empty
+                };
                 style.push_str(&format!(
                     "{list},{list_empty},{detail},{empty}{{{container}position:absolute!important;box-sizing:border-box!important;min-inline-size:0!important;max-inline-size:none!important}}\
 {list},{list_empty}{{visibility:visible;pointer-events:auto;inset-inline-start:var(--exact-col-offset,0px)!important;inset-inline-end:auto!important;inline-size:var(--exact-col-width,{w}px)!important}}\
@@ -707,7 +784,7 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
 {empty}{{display:block!important;inset-inline-start:var(--exact-detail-offset,{w}px)!important;inset-inline-end:0!important;inline-size:auto!important}}"
                 ));
             }
-            for (pw, pmin, cw) in nested {
+            for (pw, pmin, cw, crowded) in nested {
                 let p_sel = format!(
                     "[data-route-list=\"{pw}\"][data-route-min=\"{pmin}\"][data-route-col=\"0\"][data-route-top=false]"
                 );
@@ -715,11 +792,21 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
                     "[data-route-list=\"{cw}\"][data-route-min=\"{min_w}\"][data-route-col=\"1\"]"
                 );
                 let c_sel = format!("{child}[data-route-top=false]");
-                let c_top = format!("{child}[data-route-top=true]");
-                let sum = pw + cw;
+                let c_top = format!("{child}{page}");
+                let sum = pw.saturating_add(cw);
+                let (width, offset) = if crowded {
+                    // Leave the detail a point, as the runtime does.
+                    let taken = pw + 1;
+                    (
+                        format!("min({cw}px,100% - {taken}px)"),
+                        format!("min({sum}px,100% - 1px)"),
+                    )
+                } else {
+                    (format!("{cw}px"), format!("{sum}px"))
+                };
                 style.push_str(&format!(
-                        "{p_sel}~{c_sel},{p_sel}~{c_top}:has(~[data-route-split-empty]){{inset-inline-start:var(--exact-col-offset,{pw}px)!important;inline-size:var(--exact-col-width,{cw}px)!important;visibility:visible;pointer-events:auto}}\
-{p_sel}~{c_sel}~[data-route-top=true]:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{sum}px)!important}}"
+                        "{p_sel}~{c_sel},{p_sel}~{c_top}:has(~[data-route-split-empty]){{inset-inline-start:var(--exact-col-offset,{pw}px)!important;inline-size:var(--exact-col-width,{width})!important;visibility:visible;pointer-events:auto}}\
+{p_sel}~{c_sel}~{page}:not([data-route-modal]),{p_sel}~{c_top}~[data-route-split-empty]{{inset-inline-start:var(--exact-detail-offset,{offset})!important}}"
                     ));
             }
             style.push('}');
@@ -729,10 +816,10 @@ inset-inline-start:var(--exact-detail-offset)!important;inset-inline-end:0!impor
             let hide_rail = pick(resizable, "[data-route-split-rail]{display:none!important}");
             style.push_str(&format!(
                 "@media (horizontal-viewport-segments:2){{\
-[data-route-list][data-route-top=false],[data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{{container}position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
-[data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),[data-route-list][data-route-top=true]~[data-route-split-empty]{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
-:dir(rtl) [data-route-list][data-route-top=false],:dir(rtl) [data-route-list][data-route-top=true]:has(~[data-route-split-empty]){{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
-:dir(rtl) [data-route-list][data-route-top=false]~[data-route-top=true]:not([data-route-modal]),:dir(rtl) [data-route-list][data-route-top=true]~[data-route-split-empty]{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false],[data-route-list]{page}:has(~[data-route-split-empty]){{{container}position:absolute!important;box-sizing:border-box!important;visibility:visible;pointer-events:auto;inset-inline:auto!important;left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
+[data-route-list][data-route-top=false]~{page}:not([data-route-modal]),[data-route-list]{page}~[data-route-split-empty]{{{container}display:block!important;position:absolute!important;box-sizing:border-box!important;inset-inline:auto!important;left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+:dir(rtl) [data-route-list][data-route-top=false],:dir(rtl) [data-route-list]{page}:has(~[data-route-split-empty]){{left:env(viewport-segment-left 1 0)!important;width:env(viewport-segment-width 1 0)!important}}\
+:dir(rtl) [data-route-list][data-route-top=false]~{page}:not([data-route-modal]),:dir(rtl) [data-route-list]{page}~[data-route-split-empty]{{left:env(viewport-segment-left 0 0)!important;width:env(viewport-segment-width 0 0)!important}}\
 [data-route-col=\"0\"][data-route-split-fold-hide]{{visibility:hidden!important;pointer-events:none!important}}{hide_rail}}}"
             ));
         }
@@ -854,6 +941,7 @@ fn cold_decl_split_info(
     runner: &DevStyleSnapshot,
     key: &str,
     embed: bool,
+    collapsed: &[&str],
 ) -> Option<(Option<(u32, u32)>, usize, bool)> {
     let stack = selected_stack(plan, runner)?;
     let split_for = |r_idx: usize| {
@@ -870,26 +958,26 @@ fn cold_decl_split_info(
                 })
             })
     };
+    // A pane that hides its column opens none beside it.
+    let hidden = |visit: &str| collapsed.contains(&visit);
     let route_idx = |name: &str| plan.routes.iter().position(|r| plan.str(r.name) == name);
     let mut column = 0;
-    let mut owner = None;
     let mut previous = None;
+    let mut below_hidden = false;
     let mut found = None;
     for (i, entry) in stack.iter().enumerate() {
         let route = visit_route_name(entry).and_then(route_idx);
         if let Some(index) = route {
-            // Only a column's first route can open the next column.
             if column < 2
-                && previous == owner
                 && previous.is_some_and(|prev| {
-                    split_for(prev).is_some()
+                    !below_hidden
+                        && split_for(prev).is_some()
                         && super::declared_ancestors(plan, index).any(|i| i == prev)
                 })
             {
                 column += 1;
-                owner = None;
             }
-            owner.get_or_insert(index);
+            below_hidden = visit_key(entry).is_some_and(|visit| hidden(&visit));
             previous = route;
         }
         if let Some((_, selected, pane)) = &mut found {
@@ -901,9 +989,19 @@ fn cold_decl_split_info(
         }
     }
     let (top, selected, route) = found?;
+    let route = route.filter(|_| !hidden(key));
     let spec = route.and_then(split_for).map(|s| (s.width, threshold(s)));
     let fold_hide = !embed && !top && spec.is_some() && selected == 0 && column >= 2;
     Some((spec, selected, fold_hide))
+}
+
+/// The visits beside `node` whose panes hide their column.
+pub(crate) fn cold_collapsed<'a>(runner: &'a DevStyleSnapshot, node: &SsrNode<'a>) -> Vec<&'a str> {
+    let parent = node.parent.and_then(|id| runner.view_node(id));
+    (parent.iter().flat_map(|parent| parent.child_nodes()))
+        .filter(|pane| pane.props.str(PropId::NavigationSplit) == Some(COLLAPSED))
+        .filter_map(|pane| pane.props.str(PropId::NavigationKey))
+        .collect()
 }
 
 /// A covered list can still paint beside its detail at the wide breakpoint.
@@ -914,6 +1012,7 @@ pub(crate) fn append_cold_split_attrs(
     embed: bool,
     covered: bool,
     list: Option<f64>,
+    collapsed: &[&str],
     attrs: &mut String,
 ) -> bool {
     use std::fmt::Write;
@@ -925,7 +1024,7 @@ pub(crate) fn append_cold_split_attrs(
                 r#" data-exact-visit="{}""#,
                 crate::projection::escape(key)
             );
-            cold_decl_split_info(plan, runner, key, embed)
+            cold_decl_split_info(plan, runner, key, embed, collapsed)
         });
     let _ = write!(attrs, " data-route-top=\"{}\"", !covered);
     if let Some((spec, col, fold_hide)) = decl_info {
@@ -1062,9 +1161,19 @@ pub(crate) fn runtime_for(
     js.push_str(&crate::output::split_input_js(plan));
     // Tabs keep their visits mounted. The split's host is the parent of the current stack's first
     // one, and `split-tabs` releases the lists of the other stacks.
+    // `routeSplitColumns` counts columns as `exact_route::project_stacks_with_presentation_requests`
+    // does. As in `active_split_layout`, a list can grow until the one after it has its minimum, which
+    // `others` keeps for the separators. Two visits to one route have a separator each.
+    // Each stays with its visit, so it keeps focus and a drag when the other closes. A visit that
+    // replaces its owner takes it over.
+    let asks = any_asks(plan);
     let mut source = include_str!("route-split.js").to_owned();
-    // Inner markers (`split-tabs`, `split-fold`, `split-resize`) MUST expand before enclosing `split-decl`.
+    // A marker MUST expand before one that encloses it: `split-resize`, then `split-fit`, then `split-decl`.
     for (choice, selected) in [
+        // Panes that ask for a width, or 0 to hide their column. A patch keeps the old content of
+        // a column it finds hidden, so showing one takes another turn.
+        ("split-asks", asks),
+        ("leaving", plan.facts.leaving.get().any),
         // A field named style shadows its form's CSS declaration.
         (
             "split-form",
@@ -1073,7 +1182,10 @@ pub(crate) fn runtime_for(
                     .view_nodes()
                     .any(|(_, node)| crate::active::events::form(plan, &node)),
         ),
+        ("split-overlay", has_modal),
         ("split-tabs", super::tab_contexts(plan)),
+        // `Number` reads `0x10`, `0o10` and `0b10`. Rust, and so the engine, does not.
+        ("split-width", asks || bound(plan)),
         ("split-bound", bound(plan)),
         ("split-fold", fold_enabled),
         ("split-reader", plan.reads_split()),
@@ -1083,16 +1195,14 @@ pub(crate) fn runtime_for(
         ),
         ("split-listen-fold", fold_enabled),
         ("split-resize", resizable),
+        ("split-fit", asks || overflows(plan)),
         ("split-decl", decl_split),
         ("split-modal", has_modal),
         ("split-scopes", crate::bindings::scoped(plan)),
         ("split-inert", crate::output::covered_inert(plan)),
         ("split-embed", embed),
         ("split-control", controls),
-        (
-            "split-position",
-            !crate::route_scroll::scroll_kinds(plan).is_empty(),
-        ),
+        ("split-position", crate::route_scroll::places(plan)),
         ("split-reading", development),
     ] {
         source = super::select_template(&source, choice, selected);

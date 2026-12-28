@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.RenderNode
 import android.graphics.drawable.Animatable
 import android.os.Looper
 import android.view.View
@@ -158,6 +159,33 @@ class NativeSwitchesTest {
         records(true) { canvas.draw(Canvas(image)) }
         assertFalse(switch.isEnabled)
         records(true) { canvas.onDescendantInvalidated(switch, switch) }
+    }
+
+    /** The row's recording cannot run an animation of the thumb's drawable. */
+    @Test fun aSwitchTurnsInARecordedRow() {
+        val window = RenderNode("window").apply { setPosition(0, 0, 320, 100) }
+        fun frames(flags: Int) {
+            row.flags = flags
+            thumb.x = if (flags and FLAG_AX_CHECKED != 0) 24f else 4f
+            scene.revision++
+            canvas.onSceneUpdated()
+            repeat(3) {
+                canvas.draw(window.beginRecording())
+                window.endRecording()
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+            }
+            assertEquals(row.isAxChecked, switches().single().isChecked)
+        }
+        for (flags in listOf(0, FLAG_AX_CHECKED, FLAG_AX_CHECKED or FLAG_DISABLED, FLAG_DISABLED, 0)) frames(FLAG_PRESSABLE or flags)
+        assertTrue("The row has no recording", row.renderNode?.hasDisplayList() == true)
+
+        // A row in focus shows a key's press above its switch.
+        val face = (0 until canvas.childCount).map(canvas::getChildAt).filterIsInstance<NativeButtons.Face>().single()
+        assertTrue(face.requestFocusFromTouch())
+        for (pressed in listOf(true, false)) {
+            face.isPressed = pressed
+            frames(FLAG_PRESSABLE)
+        }
     }
 
     @Test fun theThumbSlides() {
@@ -349,9 +377,9 @@ class NativeSwitchesTest {
         assertEquals(1, switches().size)
     }
 
-    /** A first byte of 0x80 announces a shadow. */
+    /** A first byte of 0x80 announces a shadow. A field tag ends the list. */
     private fun shadow(node: SceneNode, tag: Int) = with(scene) {
-        val wire = ByteBuffer.allocate(21).put(tag.toByte())
+        val wire = ByteBuffer.allocate(22).put(tag.toByte())
         for (value in listOf(0f, 2f, 4f, 0f)) wire.putFloat(value)
         readShadow(node, wire.putInt(Color.BLACK).rewind() as ByteBuffer)
     }

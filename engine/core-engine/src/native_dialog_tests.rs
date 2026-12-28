@@ -2,6 +2,9 @@ use super::*;
 use crate::failure_tests::{Host, Op};
 use exact_scene::Invocation;
 
+#[path = "native_back_tests.rs"]
+mod back;
+
 #[test]
 fn dialog_rows_follow_published_positions() {
     let numbers = NodeNumbers::default();
@@ -20,6 +23,8 @@ fn dialog_rows_follow_published_positions() {
                 closes: 0,
                 detents: String::new(),
                 grabber: 0,
+                #[cfg(exact_apple_backdrop)]
+                backdrop: None,
                 #[cfg(exact_popover_side)]
                 side: 0,
                 popover: false,
@@ -308,6 +313,72 @@ component App:
     assert_eq!(host.engine.url(), "/next");
 }
 
+/// A hint of styled runs leaves its siblings where a page without it has them, and keeps the
+/// width of its runs for the panel that shows it.
+#[cfg(exact_host_appkit)]
+#[test]
+fn a_hint_of_styled_runs_takes_no_room_closed_or_open() {
+    use exact_engine_api::{DialogAction, DialogCommands};
+    let page = |hint: &str| {
+        presented(&format!(
+            r#"component App:
+  action show:
+    showPopover("tip", source="show")
+  action hide:
+    hidePopover("tip")
+  view:
+    column gap=8:
+      button "Show" id="show" press=show testId="show"
+      button "Hide" press=hide testId="hide"
+      text "Before" testId="before"
+{hint}
+      text "After" testId="after"
+      column id="other" popover="auto":
+        text "Panel"
+"#
+        ))
+    };
+    let frames = |host: &mut Host| {
+        ["before", "after"].map(|name| {
+            let id = host.node(name);
+            let node = host.scene.item(id).unwrap().node;
+            [node.x, node.y, node.width, node.height]
+        })
+    };
+    let runs = |name: &str| {
+        format!(
+            r#"      {name} id="tip" popover="hint" testId="tip":
+        text "More " font-weight=700
+        text "about this" font-style="italic""#
+        )
+    };
+    let plain = r#"      column id="tip" popover="hint" testId="tip":
+        text "More about this""#;
+    let without = frames(&mut page(plain));
+    for name in ["text", "p"] {
+        let mut host = page(&runs(name));
+        let tip = host.node("tip");
+        for (press, action) in [
+            (None, None),
+            (Some("show"), Some(DialogAction::Show)),
+            (Some("hide"), Some(DialogAction::Hide)),
+        ] {
+            if let Some(press) = press {
+                assert!(host.apply(&Op::Press(press)).contains("Accepted"));
+                host.apply(&Op::Take);
+                let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
+                let sent: Vec<_> = commands.iter().map(|c| (c.target, c.action)).collect();
+                assert_eq!(sent, [(tip, action.unwrap())], "{name}");
+                let open = if press == "show" { &[tip][..] } else { &[] };
+                host.engine.set_presented_dialogs(open);
+            }
+            assert_eq!(frames(&mut host), without, "{name} {press:?}");
+            // 15 characters at half of 16 points.
+            assert_eq!(host.scene.item(tip).unwrap().node.width, 120., "{name}");
+        }
+    }
+}
+
 #[test]
 fn repeated_targets_belong_to_the_invoking_row() {
     let mut host = presented(
@@ -457,6 +528,29 @@ fn outside_buttons_resolve_repeated_ids_in_tree_order() {
 }
 
 #[test]
+fn an_alert_cancel_with_a_press_keeps_the_cancel_style() {
+    let mut host = presented(
+        r#"component App:
+  state answer = ""
+  action leave:
+    answer = "Cancelled"
+  action save:
+    answer = "Saved"
+  view:
+    dialog id="edit" role="alertdialog" aria-label="Rename":
+      input aria-label="Name"
+      button "Save" press=save commandfor="edit" command="close" testId="save"
+      button "Keep name" press=leave -exact-button-role="cancel" commandfor="edit" command="close" testId="keep"
+"#,
+    );
+    for (name, style) in [("save", 0), ("keep", 1)] {
+        let node = host.node(name);
+        let part = host.scene.row::<exact_scene::DialogPart>(node).unwrap().0;
+        assert_eq!((part.part, part.style), (4, style));
+    }
+}
+
+#[test]
 fn the_default_action_keeps_its_alert_style() {
     let mut host = presented(
         r#"component App:
@@ -474,6 +568,48 @@ fn the_default_action_keeps_its_alert_style() {
         let node = host.node(name);
         let part = host.scene.row::<exact_scene::DialogPart>(node).unwrap().0;
         assert_eq!((part.style, part.preferred), expected);
+    }
+}
+
+#[test]
+fn a_styled_button_stays_an_action_of_its_alert() {
+    const STYLE: &str =
+        " padding=\"8px 14px\" border-radius=11 border-width=0 background-color=\"#e3ece8\"";
+    for (root, close) in [
+        ("dialog", "commandfor=\"ask\" command=\"close\""),
+        (
+            "column popover=\"auto\"",
+            "popovertarget=\"ask\" popovertargetaction=\"hide\"",
+        ),
+    ] {
+        for style in ["", STYLE] {
+            let mut host = presented(&format!(
+                r#"component App:
+  state deleted = false
+  action remove:
+    deleted = true
+  view:
+    column:
+      {root} id="ask" testId="ask" role="alertdialog" aria-label="Delete the note?":
+        text "This can't be undone." testId="message"
+        button "Delete" press=remove destructive=true {close} testId="delete"{style}
+        button "Cancel" {close} testId="cancel"{style}
+"#
+            ));
+            let ask = host.node("ask");
+            let row = |part: &exact_scene::DialogPart| (part.owner, part.part, part.style);
+            for (name, expected) in [("delete", (ask, 4, 2)), ("cancel", (ask, 4, 1))] {
+                let node = host.node(name);
+                let part = host.scene.row::<exact_scene::DialogPart>(node).unwrap().0;
+                assert_eq!(row(&part), expected, "{root}{style}");
+            }
+            // The words of a button are no part of the message.
+            for (part, _) in host.scene.rows::<exact_scene::DialogPart>().values() {
+                let text = host.scene.row::<exact_scene::Text>(part.node);
+                let word = text.is_some_and(|(_, s)| s == "Delete" || s == "Cancel");
+                assert!(part.part != 2 || !word, "{root}{style}");
+            }
+        }
     }
 }
 
@@ -561,375 +697,6 @@ fn commands_require_the_right_target_kind_on_mount_and_afterwards() {
 }
 
 #[test]
-fn back_follows_cancel_from_a_press_to_one_discard_invocation() {
-    for presentation in ["modal", ""] {
-        check_cancel(presentation);
-    }
-}
-
-fn check_cancel(presentation: &str) {
-    use exact_engine_api::{DialogAction, DialogCommands, Engine};
-    let mut host = presented(
-        &r#"routes nav:
-  home "/":
-    editor "/editor" PRESENTATION
-component App:
-  state dirty = false
-  state locked = true
-  state mounted = true
-  action toggle:
-    mounted = !mounted
-  action open:
-    nav = push(nav, "/editor")
-  action leave:
-    nav = back(nav)
-  action edit:
-    dirty = true
-  action unlock:
-    locked = false
-  view:
-    main navigationBack="cancel" navigationKey=`${top(nav).id}`:
-      for e in stack(nav) key=e.id:
-        if e.name == "home":
-          column navigationKey=`${e.id}`:
-            button "Open" press=open testId="open"
-        if e.name == "editor":
-          column navigationKey=`${e.id}` navigationBar="auto":
-            header:
-              if dirty:
-                button "Cancel" id="cancel" testId="cancel" commandfor="discard" command="show-modal" disabled=locked
-              else:
-                button "Cancel" id="cancel" testId="cancel" press=leave
-              h1 "Edit"
-              button "Done" press=leave
-            button "Edit" press=edit testId="edit"
-            button "Unlock" press=unlock testId="unlock"
-            button "Toggle" press=toggle testId="toggle"
-            if mounted:
-              dialog id="discard" testId="discard" aria-label="Discard?":
-                text "Discard?"
-"#.replace("PRESENTATION", presentation),
-    );
-    for (step, guards) in [
-        ("open", true),
-        ("edit", true),
-        ("unlock", true),
-        ("toggle", false),
-        ("toggle", true),
-    ] {
-        assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
-        host.apply(&Op::Present);
-        let cancel = if guards { host.node("cancel") } else { 0 };
-        let entry = host
-            .scene
-            .entries()
-            .into_iter()
-            .max_by_key(|(e, _)| e.visit)
-            .unwrap()
-            .0;
-        assert_eq!(entry.back_guarded(), guards, "after {step}");
-        assert_eq!(host.scene.row::<Chrome>(entry.node).unwrap().0.back, cancel);
-        if step == "edit" {
-            assert_eq!(host.apply(&Op::Back), "(Queued, Dropped)");
-        }
-    }
-    // Replace the target on either side of Back in the same publication.
-    for back_first in [true, false] {
-        let original = host.node("discard");
-        if back_first {
-            assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
-        }
-        for _ in 0..2 {
-            assert_eq!(host.apply(&Op::Press("toggle")), "(Queued, Accepted)");
-        }
-        if !back_first {
-            assert_eq!(host.apply(&Op::Back), "(Queued, Dropped)");
-        }
-        assert!(host.apply(&Op::Take).starts_with("taken"));
-        assert_ne!(host.node("discard"), original);
-        assert!(host
-            .engine
-            .acknowledge_dialogs(host.last.take().unwrap())
-            .unwrap()
-            .is_empty());
-    }
-    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
-    assert_eq!(host.engine.url(), "/editor");
-    assert!(host.apply(&Op::Take).starts_with("taken"));
-    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
-    assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].target, host.node("discard"));
-    assert_eq!(commands[0].action, DialogAction::ShowModal);
-    assert!(host.engine.take_revision().unwrap().is_none());
-}
-
-#[test]
-fn a_shared_cancel_guards_the_keyed_editor_sheet() {
-    use exact_engine_api::{DialogAction, DialogCommands, Engine};
-    let source = r#"routes nav:
-  home "/":
-    editor "/editor" modal
-component App:
-  state dirty = false
-  action edit:
-    dirty = true
-  action leave:
-    nav = back(nav)
-  action open:
-    nav = push(nav, "/editor")
-  view:
-    main navigationBack="CONTROL" navigationKey=`${top(nav).id}`:
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}`:
-          if e.name == "home":
-            button "Edit" press=open testId="open" id="other"
-          else:
-            button "Edit draft" testId="edit" press=edit
-      if dirty:
-        button "Cancel" id="shared" commandfor="discard" command="show-modal"
-      else:
-        button "Cancel" id="shared" press=leave
-      dialog id="discard" testId="prompt":
-        text "Discard?"
-"#;
-    let open_sheet = |control: &str| {
-        let mut host = presented(&source.replace("CONTROL", control));
-        assert_eq!(host.apply(&Op::Press("open")), "(Queued, Accepted)");
-        host.apply(&Op::Present);
-        assert_eq!(host.apply(&Op::Press("edit")), "(Queued, Accepted)");
-        host.apply(&Op::Present);
-        let sheet = *host
-            .scene
-            .entries()
-            .into_iter()
-            .map(|(entry, _)| entry)
-            .find(|entry| entry.modal_group != 0)
-            .unwrap();
-        assert_ne!(sheet.node, sheet.outlet);
-        (host, sheet)
-    };
-    // A matching control in the covered home visit cannot guard the editor.
-    assert!(!open_sheet("other").1.back_guarded());
-    let (mut host, sheet) = open_sheet("shared");
-    // UIKit posts Back for a guarded swipe and dismisses the group otherwise.
-    if sheet.back_guarded() {
-        assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
-    } else {
-        host.engine.dismiss_modal(sheet.visit);
-    }
-    assert_eq!(host.engine.url(), "/editor");
-    assert!(host.apply(&Op::Take).starts_with("taken"));
-    let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
-    assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].target, host.node("prompt"));
-    assert_eq!(commands[0].action, DialogAction::ShowModal);
-}
-
-#[test]
-fn an_inert_ancestor_disables_the_shared_sheet_guard() {
-    let mut host = presented(
-        r#"routes nav:
-  home "/":
-    editor "/editor" modal
-component App:
-  state locked = false
-  action open:
-    nav = push(nav, "/editor")
-  action toggle:
-    locked = !locked
-  view:
-    column inert=locked:
-      main navigationBack="cancel":
-        for e in stack(nav) key=e.id:
-          column navigationKey=`${e.id}`:
-            if e.name == "home":
-              button "Edit" press=open testId="open"
-            else:
-              button "Toggle" press=toggle testId="toggle"
-        button "Cancel" id="cancel" commandfor="discard" command="show-modal"
-        dialog id="discard":
-          text "Discard?"
-"#,
-    );
-    for (step, guarded) in [("open", true), ("toggle", false), ("toggle", true)] {
-        assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
-        host.apply(&Op::Present);
-        let (sheet, _) = host
-            .scene
-            .entries()
-            .into_iter()
-            .find(|(entry, _)| entry.modal_group != 0)
-            .unwrap();
-        assert_eq!(host.engine.find_active_back_guard().is_some(), guarded);
-        assert_eq!(sheet.back_guarded(), guarded);
-    }
-}
-
-const CANCEL: &str = r#"routes nav:
-  home "/"
-  editor "/editor"
-component App:
-  state locked = false
-  action lock:
-    locked = true
-  view:
-    main navigationBack="cancel" navigationKey=`${top(nav).id}`:
-      button "Cancel" id="cancel" commandfor="discard" command="show-modal" disabled=locked
-      button "Lock" testId="lock" press=lock
-      dialog id="discard" testId="prompt":
-        text "Discard?"
-"#;
-
-#[test]
-fn a_header_default_survives_validation_and_cancel_replacement() {
-    let mut host = presented(include_str!(
-        "../../../apps/apple-navigation/sheet-editor/app.contract"
-    ));
-    for (op, disabled) in [
-        (Op::Press("edit"), true),
-        (Op::Type("name", "Notes".into()), false),
-        (Op::Type("name", "".into()), true),
-    ] {
-        assert!(host.apply(&op).contains("Accepted"));
-        host.apply(&Op::Present);
-        let done = host.node("done");
-        let item = host.scene.row::<ChromeItem>(done).unwrap().0;
-        assert_ne!(item.flags & (1 << 12), 0);
-        assert_eq!(item.flags & 2 != 0, disabled);
-        let cancel = host.node("cancel");
-        let cancel = host.scene.row::<ChromeItem>(cancel).unwrap().0;
-        assert_eq!(cancel.flags & (1 << 12), 0);
-    }
-}
-
-#[test]
-fn a_role_names_a_header_button_and_follows_its_action() {
-    let editor = include_str!("../../../apps/apple-navigation/sheet-editor/app.contract")
-        .replacen(r#""Cancel""#, r#"-exact-button-role="cancel""#, 1)
-        .replacen(
-            r#""Cancel""#,
-            r#"-exact-button-role="close" aria-label="Close Draft""#,
-            1,
-        )
-        .replace(r#""Done""#, r#"-exact-button-role="confirm""#);
-    let mut host = presented(&editor);
-    for (op, role, words) in [
-        (Op::Press("edit"), 1, "0:0:11:Close Draft"),
-        (Op::Type("name", "Notes".into()), 2, "0:0:0:"),
-        (Op::Type("name", "".into()), 1, "0:0:11:Close Draft"),
-    ] {
-        assert!(host.apply(&op).contains("Accepted"));
-        host.apply(&Op::Present);
-        let (cancel, done) = (host.node("cancel"), host.node("done"));
-        let (item, spec) = host.scene.row::<ChromeItem>(cancel).unwrap();
-        assert_eq!((item.flags >> 13, spec.as_str()), (role, words));
-        let (item, spec) = host.scene.row::<ChromeItem>(done).unwrap();
-        assert_eq!((item.flags >> 13, spec.as_str()), (3, "0:0:0:"));
-    }
-}
-
-#[test]
-fn queued_back_requires_enabled_mounts() {
-    use exact_engine_api::DialogCommands;
-    for source in [
-        CANCEL.to_owned(),
-        CANCEL.replace("disabled", "inert"),
-        CANCEL.replace("dialog id", "dialog inert=locked id"),
-    ] {
-        let mut host = presented(&source);
-        assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
-        assert_eq!(host.apply(&Op::Press("lock")), "(Queued, Accepted)");
-        assert!(host.apply(&Op::Take).starts_with("taken"));
-        let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
-        assert!(commands.is_empty(), "{source}: {commands:?}");
-    }
-}
-
-#[test]
-fn back_fences_a_second_dismissal_until_publication() {
-    use exact_engine_api::{Engine, Verdict};
-    let mut host = presented(CANCEL);
-    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
-    assert!(host.engine.has_pending_dialog_show());
-    #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    assert!(!host.engine.begin_pan_request(false));
-    let mut second = host.engine.post_back_fenced(None);
-    if second == Verdict::Queued {
-        second = host.engine.run();
-    }
-    assert_eq!(second, Verdict::Dropped);
-}
-
-#[test]
-fn back_command_selection_uses_the_resolved_action() {
-    let required =
-        |s: &str| exact_core_plan::dialog_commands_required(&contract::compile(s).unwrap());
-    let mixed = CANCEL.replace("show-modal", "Show-Modal");
-    let mut host = presented(&mixed);
-    assert_eq!(host.apply(&Op::Back), "(Queued, Accepted)");
-    let press = CANCEL.replace("disabled=locked", "press=lock");
-    let unrelated = CANCEL.replace("id=\"cancel\"", r#"id=(locked ? "first" : "other")"#);
-    let possible = CANCEL.replace("id=\"cancel\"", r#"id=(locked ? "first" : "cancel")"#);
-    assert!(!required(&press));
-    assert!(!required(&unrelated));
-    assert!(required(&possible));
-}
-
-#[test]
-fn back_respects_the_order_of_discard_commands() {
-    use exact_engine_api::{
-        DialogAction::{Close, ShowModal},
-        DialogCommands,
-    };
-    let source = CANCEL.replace("locked = true", r#"close("discard")"#);
-    for (back_first, expected) in [(false, &[ShowModal][..]), (true, &[ShowModal, Close][..])] {
-        let mut host = presented(&source);
-        let mut steps = [Op::Press("lock"), Op::Back];
-        if back_first {
-            steps.reverse();
-        }
-        for op in steps {
-            assert_eq!(host.apply(&op), "(Queued, Accepted)");
-        }
-        assert!(host.apply(&Op::Take).starts_with("taken"));
-        let commands = host.engine.acknowledge_dialogs(host.last.unwrap()).unwrap();
-        assert_eq!(
-            commands.iter().map(|c| c.action).collect::<Vec<_>>(),
-            expected
-        );
-    }
-}
-
-#[test]
-fn a_press_guard_is_complete_when_bars_are_built() {
-    for help in [
-        "",
-        r#"button "Help" commandfor="discard" command="show-modal""#,
-    ] {
-        let host = presented(&CANCEL.replace(
-            r#"commandfor="discard" command="show-modal" disabled=locked"#,
-            &format!("press=lock\n      {help}"),
-        ));
-        let mut engine = host.engine;
-        assert!(!engine.view.sites.modal_back);
-        let projection = engine.view.last.as_mut().unwrap();
-        let sides = &mut projection.tables.sides;
-        let nav = projection.nav.as_mut().unwrap();
-        let deferred = nav
-            .publish(
-                &engine.session.as_ref().unwrap().reader(),
-                &engine.view.numbers,
-                sides,
-                &engine.view.entries.pushed,
-                &engine.plan,
-            )
-            .unwrap();
-        assert!(deferred.is_empty());
-        assert_ne!(sides.chrome.values().next().unwrap().0.back, 0);
-    }
-}
-
-#[test]
 #[cfg(exact_interest)]
 fn interestfor_keeps_the_component_and_branch_of_the_button() {
     let mut host = presented(include_str!("../tests/fixtures/interest-copies.contract"));
@@ -942,6 +709,185 @@ fn interestfor_keeps_the_component_and_branch_of_the_button() {
             "{name}"
         );
     }
+}
+
+#[test]
+#[cfg(exact_invokers)]
+fn element_actions_follow_the_buttons_that_are_mounted() {
+    use exact_scene::AccessActions;
+    let mut host = presented(
+        r#"component App:
+  state step = 0
+  action next:
+    step = step + 1
+  view:
+    column:
+      Row(name="first", step=step)
+      Row(name="second", step=step)
+      for name in ["third", "fourth"] key=name:
+        Row(name=name, step=(name == "third" ? 0 : step))
+      button "Next" press=next testId="next"
+component Row(name: string, step: number):
+  state plays = 0
+  action play:
+    plays = plays + 1
+  view:
+    column:
+      text name width="100%" aria-actions="listen share" testId=name
+      if step == 0:
+        button "Listen" id="listen" press=play testId=`listen-${name}`
+      elif step == 2:
+        button "Listen" id="listen" press=play testId=`again-${name}`
+      button "Share" id="share" press=play testId=`share-${name}`
+"#,
+    );
+    let mut heard = BTreeSet::new();
+    for (listen, width) in [(Some("listen"), 460.), (None, 440.), (Some("again"), 420.)] {
+        // A layout change alone keeps the rows.
+        host.apply(&Op::Resize(width));
+        assert!(host.apply(&Op::Present).starts_with("taken"));
+        for name in ["first", "second", "third", "fourth"] {
+            // The third row keeps the button that the fourth loses.
+            let listen = if name == "third" {
+                Some("listen")
+            } else {
+                listen
+            };
+            let owner = host.node(name);
+            let share = host.node(&format!("share-{name}"));
+            let button = listen.map(|listen| host.node(&format!("{listen}-{name}")));
+            let expected = button
+                .into_iter()
+                .chain([share])
+                .map(|node| node.to_string());
+            let (_, targets) = host.scene.row::<AccessActions>(owner).unwrap();
+            assert_eq!(
+                *targets,
+                expected.collect::<Vec<_>>().join(" "),
+                "{name} {listen:?}"
+            );
+            heard.extend(button);
+        }
+        host.apply(&Op::Press("next"));
+        host.apply(&Op::Present);
+    }
+    assert_eq!(heard.len(), 7, "a remounted button is another node");
+}
+
+#[test]
+#[cfg(exact_invokers)]
+fn element_details_follow_the_list_of_their_row() {
+    use exact_scene::{state, AccessDetails, Authored};
+    let mut host = presented(
+        r#"component App:
+  state old = false
+  state years = [2026]
+  action more:
+    years = [2025, 2026]
+    old = true
+  action change:
+    years = [2026, 2024]
+  view:
+    column:
+      button "More" press=more testId="more"
+      button "Change" press=change testId="change"
+      for word in ["cat", "dog"] key=word:
+        column role="group" a11y-merge=true aria-details="history" testId=word:
+          text word
+          if word == "cat" || old:
+            dl id="history" testId=`list-${word}`:
+              dt testId=`seen-${word}`:
+                text "Seen"
+              dt testId=`read-${word}`:
+                text "Read"
+              dd testId=`times-${word}`:
+                text "Twice"
+              for year in years key=year:
+                row:
+                  dt testId=`${word}-${year}`:
+                    text `${year}`
+                  dd testId=`${word}-in-${year}`:
+                    text "Once"
+"#,
+    );
+    let check = |host: &mut Host, word: &str, years: &[u32]| {
+        let mut node = |name: String| host.node(&name);
+        let mut items = vec![format!(
+            "{},{}:{}",
+            node(format!("seen-{word}")),
+            node(format!("read-{word}")),
+            node(format!("times-{word}"))
+        )];
+        for year in years {
+            let (term, about) = (format!("{word}-{year}"), format!("{word}-in-{year}"));
+            items.push(format!("{}:{}", node(term), node(about)));
+        }
+        let (card, list) = (node(word.into()), node(format!("list-{word}")));
+        let (_, details) = host.scene.row::<AccessDetails>(card).unwrap();
+        assert_eq!(*details, items.join(" "), "{word}");
+        assert_eq!(host.scene.name(card).unwrap(), word);
+        let (list, _) = host.scene.row::<Authored>(list).unwrap();
+        assert_ne!(
+            list.state & state::HIDDEN,
+            0,
+            "a reader reaches the list as well"
+        );
+    };
+    check(&mut host, "cat", &[2026]);
+    let dog = host.node("dog");
+    assert!(host.scene.row::<AccessDetails>(dog).is_none());
+    host.apply(&Op::Press("more"));
+    host.apply(&Op::Present);
+    for word in ["cat", "dog"] {
+        check(&mut host, word, &[2025, 2026]);
+    }
+    host.apply(&Op::Press("change"));
+    host.apply(&Op::Present);
+    for word in ["cat", "dog"] {
+        check(&mut host, word, &[2026, 2024]);
+    }
+}
+
+#[test]
+#[cfg(exact_invokers)]
+fn a_merged_element_hides_only_the_list_that_it_offers() {
+    use exact_scene::{state, AccessDetails, Authored};
+    let mut host = presented(
+        r#"component App:
+  state away = false
+  action turn:
+    away = !away
+  view:
+    column role="group" a11y-merge=true aria-details="history" testId="card":
+      text "Cat"
+      button "Turn" press=turn testId="turn"
+      dl id="history" aria-hidden=away testId="list":
+        dt testId="term":
+          text "Seen"
+        dd testId="value":
+          text "Twice"
+      Note()
+component Note:
+  view:
+    dl id="history" testId="other":
+      dt:
+        text "Note"
+      dd:
+        text "Mine"
+"#,
+    );
+    for turn in 0..3 {
+        for (list, hidden) in [("list", true), ("other", false)] {
+            let node = host.node(list);
+            let state = host.scene.row::<Authored>(node).map_or(0, |(a, _)| a.state);
+            assert_eq!(state & state::HIDDEN != 0, hidden, "{list} {turn}");
+        }
+        host.apply(&Op::Press("turn"));
+        host.apply(&Op::Present);
+    }
+    let (card, term, value) = (host.node("card"), host.node("term"), host.node("value"));
+    let (_, details) = host.scene.row::<AccessDetails>(card).unwrap();
+    assert_eq!(*details, format!("{term}:{value}"));
 }
 
 #[test]
@@ -988,18 +934,20 @@ fn resizing_a_window_keeps_dialog_rows_in_place() {
       column id="menu" popover="auto" testId="menu" width=100%:
         text "Draft"
         button "Close" popovertarget="menu" popovertargetaction="hide"
-      dialog id="settings":
+      dialog id="settings" testId="settings" width=100%:
         text "Settings"
 {}
 "#,
         "      text \"retained\"\n".repeat(32)
     ));
-    let menu = host.node("menu");
+    let [menu, settings] = ["menu", "settings"].map(|id| host.node(id));
     let before = host.engine.table_work().unwrap();
     host.apply(&Op::Resize(460.));
     assert!(host.apply(&Op::Present).starts_with("taken"));
     let after = host.engine.table_work().unwrap();
-    assert_eq!(host.scene.item(menu).unwrap().node.width, 460.);
+    for node in [menu, settings] {
+        assert_eq!(host.scene.item(node).unwrap().node.width, 460.);
+    }
     let bytes = after.bytes_copied - before.bytes_copied;
     assert_eq!(after.sites_projected - before.sites_projected, 5);
     crate::work_tests::in_place_equals_rebuild(&mut host.engine);
@@ -1125,8 +1073,11 @@ fn dialog_edits_match_a_full_projection_across_refused_and_delayed_revisions() {
           text (s7 ? "Inner" : "Nested")
         button command="close" commandfor="help" width=(s8 ? 50 : 40)
           text (s6 ? "Done" : "OK")
+      if s1
+        row anchor-name="--field"
+          text "Page field"
       if s17
-        column id="late" popover="auto" width=(s2 ? 120 : 110)
+        column id="late" popover="auto" position-anchor="--field" width=(s2 ? 120 : 110)
           text (s18 ? "Late" : "Later")
           button popovertarget="late" popovertargetaction="hide"
             text "X"
@@ -1136,7 +1087,10 @@ fn dialog_edits_match_a_full_projection_across_refused_and_delayed_revisions() {
         row height=(s19 ? 20 : 30)
           button popovertarget=`p-${{r}}` contextmenu=aim contextPopover=(s10 ? `p-${{r}}` : "menu-a")
             text r
-          column id=`p-${{r}}` popover="auto" width=(s2 ? 60 : 50)
+          if s9
+            row anchor-name="--field" height=10
+              text "Field"
+          column id=`p-${{r}}` popover="auto" position-anchor="--field" width=(s2 ? 60 : 50)
             text (s18 ? r : `${{r}}!`)
 {}
 "#,
@@ -1230,4 +1184,74 @@ fn logical_area_tracks_the_containing_direction() {
         host.apply(&Op::Press("turn"));
         host.apply(&Op::Present);
     }
+}
+
+#[cfg(exact_popover_anchor)]
+fn anchor(host: &mut Host, popover: &str) -> Option<u32> {
+    let id = host.node(popover);
+    let part = host.scene.row::<exact_scene::DialogPart>(id)?;
+    assert_eq!(part.0.part, 5);
+    Some(part.0.owner)
+}
+
+#[cfg(exact_popover_anchor)]
+#[test]
+fn a_popover_stands_at_the_named_box_of_its_own_row_or_of_a_row_around_it() {
+    let mut host = presented(
+        r#"component App:
+  state away = false
+  state more = false
+  action leave:
+    away = true
+  action grow:
+    more = !more
+  view:
+    column:
+      row anchor-name="--page" testId="page":
+        button "Open" popovertarget="free"
+      column id="free" testId="free" popover="auto" position-anchor="--field":
+        text "No field stands outside the rows"
+      for id in ["A", "B"] key=id:
+        column:
+          if !(away && id == "A"):
+            row anchor-name="--field" testId=`field-${id}`:
+              text id
+          if more && id == "B":
+            row anchor-name="--field" testId="last":
+              text "Later in the tree"
+          button "Choose" popovertarget="m"
+          column id="m" testId=`panel-${id}` popover="auto" position-anchor="--field":
+            text "Hidden with its popover" anchor-name="--field"
+          for part in ["x"] key=part:
+            column:
+              button "Inner" popovertarget="n"
+              column id="n" testId=`inner-${id}` popover="auto" position-anchor="--field":
+                text "Around it"
+              column id="o" testId=`outer-${id}` popover="auto" position-anchor="--page":
+                text "Outside"
+"#,
+    );
+    let page = host.node("page");
+    let [a, b] = ["field-A", "field-B"].map(|n| host.node(n));
+    let anchors = |host: &mut Host| {
+        [
+            "panel-A", "inner-A", "panel-B", "inner-B", "outer-A", "free",
+        ]
+        .map(|p| anchor(host, p))
+    };
+    let first = [Some(a), Some(a), Some(b), Some(b), Some(page), None];
+    assert_eq!(anchors(&mut host), first);
+
+    host.engine.act_by_name("grow", &[]).unwrap();
+    host.apply(&Op::Present);
+    let last = Some(host.node("last"));
+    assert_eq!(anchors(&mut host)[2..4], [last, last]);
+    host.engine.act_by_name("grow", &[]).unwrap();
+    host.apply(&Op::Present);
+    assert_eq!(anchors(&mut host), first);
+
+    host.engine.act_by_name("leave", &[]).unwrap();
+    host.apply(&Op::Present);
+    assert_eq!(anchors(&mut host)[..4], [None, None, Some(b), Some(b)]);
+    crate::work_tests::in_place_equals_rebuild(&mut host.engine);
 }

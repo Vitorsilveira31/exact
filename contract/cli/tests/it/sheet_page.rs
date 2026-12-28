@@ -194,3 +194,28 @@ component RenameForm
         .replace("    column navigationPresentation=\"modal\" position=\"absolute\" inset=0\n      text \"Rename\"", "    column flex=1\n      text \"Rename\"");
     contract::compile(&fixed).unwrap_or_else(|e| panic!("{e}"));
 }
+
+#[test]
+fn a_box_around_the_outlet_needs_tabs() {
+    let boxed = "routes nav:
+  home \"/\" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\":
+      column flex=1 min-height=0 position=\"relative\":
+        outlet
+component Home:
+  view:
+    column position=\"absolute\" inset=0:
+      text \"Home\"
+";
+    let error = contract::compile(boxed).unwrap_err();
+    assert_eq!(error.id, "lower-route-place", "{error}");
+    let says = "Put the `outlet` directly in `main`";
+    assert!(error.message.contains(says), "{error}");
+    let moved = "      outlet\n";
+    let from = boxed.find("      column flex=1").unwrap()..boxed.find("component Home").unwrap();
+    let mut direct = boxed.to_owned();
+    direct.replace_range(from, moved);
+    contract::compile(&direct).unwrap_or_else(|e| panic!("{e}"));
+}

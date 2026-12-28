@@ -1,0 +1,23 @@
+component App:
+  state selected = 1
+  action choose(day: number):
+    selected = day
+  view:
+    column width="100%" height="100%":
+      button "Second" testId="choose-1" press=choose(1)
+      button "Last" testId="choose-2" press=choose(2)
+      list listStyle="inset-grouped" virtualized=true estimated-item-height=60 height=200 testId="days":
+        for day in range(3) key=day:
+          section testId=`day-${day}`:
+            row min-height=52 testId=`row-${day}`:
+              text `Day ${day + 1}`
+            footer testId=`note-${day}`:
+              if selected == day:
+                text "Includes new cards"
+      list listStyle="inset-grouped" testId="details":
+        section testId="summary":
+          header:
+            if selected == 2:
+              text "Last day"
+          row:
+            text "Review settings"

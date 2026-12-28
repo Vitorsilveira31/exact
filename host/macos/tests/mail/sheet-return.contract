@@ -1,0 +1,50 @@
+routes nav:
+  home "/":
+    picker "/picker" modal
+component App:
+  state draft = "A猫B"
+  state search = "test"
+  state commands = 0
+  state keep = true
+  action open:
+    nav = push(nav, "/picker")
+  action cancel:
+    nav = back(nav)
+  action finish:
+    nav = back(nav)
+    focus("draft")
+    setSelectionRange("draft", 1, 2)
+  action rangeFirst:
+    nav = back(nav)
+    setSelectionRange("draft", 1, 2)
+    focus("draft")
+  action all:
+    nav = back(nav)
+    setSelectionRange("draft", 1, 2)
+    selectText("draft")
+  action remove:
+    keep = false
+  action paste:
+    commands = commands + 1
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button "Emoji" press=open testId="open"
+            if keep:
+              textarea id="draft" testId="draft" bind=draft aria-label="Draft" width=200 height=60
+            button "Remove" press=remove testId="remove"
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            textarea testId="search" bind=search aria-label="Search" width=200 height=60
+            button "Range first" press=rangeFirst testId="rangeFirst"
+            button "Select all" press=all testId="all"
+            button "Cancel" press=cancel testId="cancel"
+            button "Close" press=finish testId="finish"
+            if commands == 0:
+              button "Paste special" -exact-menu="file" aria-keyshortcuts="Meta+Shift+V" press=paste
+            text `Commands ${commands}` testId="commands"
+            list virtualized=true estimated-item-height=20 width=200 height=40:
+              for emoji in ["Cat", "Dog"] key=emoji:
+                text emoji height=20

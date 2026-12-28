@@ -29,6 +29,7 @@ final class SelectionLayout {
     var text = source
     var breaks = [Int]()
     var display = label
+    var top: CGFloat?
     #if TYPOGRAPHY
       if let styled = label as? PlainTypographyLabel {
         // The projected text can wrap to a different number of lines.
@@ -39,6 +40,7 @@ final class SelectionLayout {
           display.attributedText = text
         }
         bounds = styled.selectionBounds(for: display)
+        if normalLines(styled, display, bounds.width) != nil { top = bounds.minY }
       }
     #endif
     insertions = breaks
@@ -57,7 +59,7 @@ final class SelectionLayout {
     }
     let area = display.textRect(
       forBounds: bounds, limitedToNumberOfLines: label.numberOfLines)
-    offset = CGPoint(x: bounds.minX, y: area.minY)
+    offset = CGPoint(x: bounds.minX, y: top ?? area.minY)
     container = NSTextContainer(
       size: CGSize(width: max(0, bounds.width), height: .greatestFiniteMagnitude))
     layout.delegate = label as? NSLayoutManagerDelegate

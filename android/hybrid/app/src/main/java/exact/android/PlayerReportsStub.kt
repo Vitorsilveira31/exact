@@ -15,9 +15,10 @@ internal fun playerReports(
 internal fun PlayerReports.watch(node: Int, generation: Int, source: String, flags: Int, position: () -> Int?) {}
 internal fun PlayerReports.drop(node: Int) {}
 internal fun PlayerReports.follow(node: Int, runs: Boolean, paused: Boolean) {}
+internal fun PlayerReports.starts(node: Int) {}
 internal fun PlayerReports.refuses(node: Int) {}
 internal fun PlayerReports.loads(node: Int, length: Int) {}
 internal fun PlayerReports.moves(node: Int, to: Int, back: Boolean = false) {}
 internal fun PlayerReports.arrives(node: Int) {}
-internal fun PlayerReports.ends(node: Int) {}
+internal fun PlayerReports.ends(node: Int, at: Int = 0, goesOn: Boolean = false) {}
 internal fun PlayerReports.fails(node: Int) {}

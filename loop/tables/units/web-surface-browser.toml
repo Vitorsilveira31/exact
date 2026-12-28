@@ -1,0 +1,25 @@
+prepare = "CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact"
+check = "CARGO_INCREMENTAL=0 CHROME_NO_SANDBOX=1 bun test gpu/surface/web/tests/surface-browser.test.mjs"
+
+builds = "The test publishes two apps, whose crates Cargo compiles to WebAssembly."
+exclusive = ["build-directory", "browser"]
+
+gate = false
+daily = true
+platform = "linux"
+
+paths = [
+    "apple/tool/src/build/surface",
+    "apps/surface-meter",
+    "cli/src/web_surfaces.rs",
+    "gpu/device",
+    "gpu/ring",
+    "gpu/surface",
+    "gpu/web/shared/replies.mjs",
+    "web/src/world.rs",
+    "web/src/world-mount.js",
+    "web/src/world_surface.rs",
+]
+requires = ["command -v bun", "command -v wasm-bindgen", "rustup target list --installed | grep -qx wasm32-unknown-unknown"]
+
+reason = "An app's own surfaces draw, rest, take input, draw text, recover a lost device and tell their errors in Chromium."

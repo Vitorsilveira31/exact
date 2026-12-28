@@ -213,6 +213,24 @@ impl<'a> Accesses<'a> {
         }
     }
 
+    /// Hands what the submission drew into memory that the window system shows to that system.
+    pub fn show<'t>(&mut self, family: u32, texture: impl Fn(u32) -> Option<&'t Texture>) {
+        let drawn: Vec<_> = self.changes.images.keys().map(|(id, ..)| *id).collect();
+        for id in drawn {
+            let Some(texture) = texture(id).filter(|texture| texture.is_shown()) else {
+                continue;
+            };
+            let end = Scope(Stage::BOTTOM_OF_PIPE, Access::NONE);
+            let range = texture.range(0, 1, 0, 1);
+            if let Some((old, source)) = self.state((id, 0, 0)).enter(Layout::GENERAL, end, false) {
+                self.image_barrier(texture.raw.raw(), range, old, Layout::GENERAL, source, end);
+                let barrier = self.images.last_mut().unwrap();
+                barrier.src_queue_family_index = family;
+                barrier.dst_queue_family_index = vk::QUEUE_FAMILY_FOREIGN_EXT;
+            }
+        }
+    }
+
     fn image_barrier(
         &mut self,
         image: vk::Image,

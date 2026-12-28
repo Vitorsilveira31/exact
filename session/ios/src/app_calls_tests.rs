@@ -123,7 +123,10 @@ fn ordered_answers(host: &mut Ios, _scratch: &caltrain::Scratch) {
     };
     let selection = build.publication.unwrap().selection;
     assert_eq!(selection["catalogue"], "rust-app-calls");
-    assert_eq!(selection["rust features"], "app-calls");
+    assert_eq!(
+        selection["rust features"],
+        "app-calls,exact-apple-session/gestures"
+    );
     assert!(selection["swift flag selection"].contains("-D APP_CALLS"));
     shown(host, "first", "Waiting");
     shown(host, "next", "Finding nearest");
@@ -809,7 +812,11 @@ fn restart_carrier(host: &mut Ios, _scratch: &caltrain::Scratch) {
         "{records:?}"
     );
     assert!(matches!(
-        host.send(Record::Press("replace".into())).result,
+        host.send(Record::Action {
+            test_id: "stop".into(),
+            name: "Replace".into(),
+        })
+        .result,
         Ok(Answered::Input {
             verdict: Verdict::Accepted,
             ..

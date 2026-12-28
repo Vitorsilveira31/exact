@@ -53,6 +53,7 @@ enum SceneRole: UInt32 {
   case button = 7
   case group = 8
   case image = 9
+  case spinbutton = 10
   var control: Bool { self == .button }
   var traits: UIAccessibilityTraits {
     switch self {
@@ -175,6 +176,7 @@ final class SceneRevision {
   var children: [UInt32] = []
   var entries: [ExactSceneEntry] = []
   var roles: [ExactSceneAuthored] = []
+  var labels: [ExactSceneAuthored] = []
   var presented: [UInt32] = []
   var removals: [ExactSceneRemoval] = []
   var chrome: [ExactSceneChrome] = []
@@ -356,6 +358,7 @@ final class SceneActivityIndicator: UIActivityIndicatorView {}
 typealias RowRecyclePlan = [(old: UInt32, new: UInt32)]
 typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 
+@MainActor func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
@@ -392,6 +395,8 @@ typealias RecycledViews = [(new: UInt32, view: UIView?, layer: CALayer?)]
 @MainActor func bindButtonMenu(_ host: SessionView, _ view: UIView, _ node: ExactSceneNode?) {}
 @MainActor func refreshButtonMenus(_ host: SessionView) {}
 @MainActor func detachGestureBridge(_ id: UInt32) {}
+@MainActor func holdLeavingField(_: SessionView, _: Bool, _: [UInt32], _: [UInt32]) {}
+@MainActor func keepsLeavingField(_: SessionView, _: UIView) -> Bool { false }
 
 struct ScrollPositionWrites {
   init(_ revision: Revision, _ snapshot: Snapshot, replacing ids: [UInt32]) {}
@@ -464,7 +469,9 @@ final class SessionView: UIView {
   func worked(_ kind: String, _ id: UInt32) {}
   func dispatchPress(_ node: UInt32, generation: UInt32, snapshot: Snapshot) {}
   func symbolImage(_ key: String, points: CGFloat = 17) -> UIImage? { nil }
-  func packedColour(_ light: UInt32, _ dark: UInt32) -> UIColor { .clear }
+  func packedColour(_ light: UInt32, _ dark: UInt32, in _: UITraitCollection? = nil) -> UIColor {
+    .clear
+  }
   func clearDepartingLayers() {}
   func prepareRowRecycle(_ scene: Snapshot, _ rev: SceneRevision, _ removed: [UInt32])
     -> RowRecyclePlan
@@ -491,7 +498,7 @@ final class SessionView: UIView {
   func mountOrder(_ ids: [UInt32]) -> [UInt32] { ids }
   func syncReorderScene() { finishedLayout = true }
   func baseAccessibility(_ root: UInt32?, forAutomation: Bool) -> [Any] { [] }
-  func canvasViewType() -> UIView.Type? { nil }
+  func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }
   func tier2TextViewType(_ id: UInt32) -> UIView.Type? { nil }
   func updateHover(_ view: UIView, _ node: ExactSceneNode) {}
   func style(_ id: UInt32) {}
@@ -505,6 +512,7 @@ final class SessionView: UIView {
   func glyphTextFace(_ id: UInt32) {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
   func locateScrollInset(_ id: UInt32, under target: UIView) {}
+  func isStructure(_ id: UInt32) -> Bool { false }
   @objc func press(_ sender: UIControl) {}
 }
 

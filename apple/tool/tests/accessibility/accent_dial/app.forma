@@ -1,0 +1,7 @@
+forma probe
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime persist
+
+theme
+  AccentColor = light-dark(oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((hue - 295) * 1deg)), 3)) hue), oklch(0.8 0.15 hue))

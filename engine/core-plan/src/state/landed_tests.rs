@@ -9,6 +9,8 @@ use exact_core_eval::{Scope, Trap};
 use exact_core_regions::template::{within, Enclosing, Kept, Occurrences};
 use exact_plan::{FetchesRow, TypesId};
 
+mod windows;
+
 const ROWS: &str = r#"type Row = {
   id: number,
   title: string,
@@ -93,7 +95,7 @@ const BLIND: FetchLink = FetchLink {
 
 /// The regions as linked, for any plan.
 const DELIVERING: crate::RegionLinks = crate::delivering(
-    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>(),
+    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>().with_rows_beside(),
     |program, p, region, scope, kept| {
         crate::delivered_rows(program, p, region, scope, kept, |p, region| {
             let fed = crate::delivered_regions(p);
@@ -370,49 +372,6 @@ fn a_matching_told_no_position_reads_every_kept_occurrence() {
         assert_eq!(landing.positions, None);
         assert_eq!(landing.visits, n as u64, "{n}: the seed reads every row");
         assert_eq!(texts(&seeded), titles(&rows));
-    }
-}
-
-/// Bring the window to `at` and let its measurements settle.
-fn scrolled(s: &mut Session, id: SlotId, mut at: f64) {
-    for _ in 0..10 {
-        let f = s.report_window(id, at).unwrap();
-        shown(s);
-        if f.measured && f.offset == at {
-            return;
-        }
-        at = f.offset;
-    }
-    panic!("fixed rows did not settle");
-}
-
-/// The same reply into a windowed list: the changed row is the only one read, mounted or
-/// not, and the window brought to it shows the reply's title.
-#[test]
-fn a_windowed_list_reads_the_changed_row_alone() {
-    for n in [10usize, 100, 1_000] {
-        for at in [0, n / 2, n - 1] {
-            let mut s = boot(WINDOW, LINKED);
-            land(&mut s, &body(&base(n)));
-            let id = s.target("list").unwrap();
-            scrolled(&mut s, id, 0.);
-            let mut rows = base(n);
-            rows[at].1.push('x');
-            let landing = land(&mut s, &body(&rows));
-            if cfg!(debug_assertions) {
-                assert_eq!(landing.positions, Some(vec![at as u32]), "{n} at {at}");
-                assert_eq!(landing.visits, 1, "{n} at {at}");
-            }
-            let top = (24 * at.min(n - 4)) as f64;
-            scrolled(&mut s, id, top);
-            for row in at.min(n - 4)..at.min(n - 4) + 4 {
-                let node = s
-                    .target(&format!("row-{}", row + 1))
-                    .expect("a mounted row");
-                let text = s.reader().get(node).unwrap().text.try_string().unwrap();
-                assert_eq!(text, rows[row].1, "{n} at {at}: row {row}");
-            }
-        }
     }
 }
 
@@ -804,7 +763,7 @@ fn the_places_are_asked_for_by_the_resource_that_uses_them() {
 
 /// The links that name every keyed region whose subject is a resource read whole.
 const EVERY: crate::RegionLinks = crate::delivering(
-    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>(),
+    crate::keyed_regions_with::<{ crate::UNREAD_ROWS }>().with_rows_beside(),
     |program, p, region, scope, kept| crate::delivered_rows(program, p, region, scope, kept, whole),
 );
 fn whole(p: &Plan, region: u32) -> Option<u32> {
@@ -832,71 +791,115 @@ fn the_regions_named_are_those_whose_rows_are_kept() {
     let inner = "for item in list key=item.id\n";
     let text = "text item.title";
     let at = |depth: usize, line: &str| format!("{}{line}", "  ".repeat(depth + 3));
-    let views: [(&str, String, Vec<(u32, u32)>, u64); 7] = [
+    // A view of a kept region's rows, where `LIST` stands for the list.
+    let within = |view: &str| {
+        let mut out = String::from("for n in [1, 2] key=n");
+        for line in view.lines() {
+            let depth = (line.len() - line.trim_start().len()) / 2 + 1;
+            match line.trim_start() {
+                "LIST" => {
+                    out += &format!("\n{}\n{}", at(depth, inner.trim_end()), at(depth + 1, text))
+                }
+                line => out += &format!("\n{}", at(depth, line)),
+            }
+        }
+        out
+    };
+    let windowed = |view: &str| {
+        let rows = within(view).replace('\n', "\n  ");
+        format!("list virtualized=true height=100\n{}{rows}", at(1, ""))
+    };
+    let views: [(&str, String, Vec<(u32, u32)>, u64); 15] = [
         ("the one outer region", PLAIN.into(), vec![(0, 0)], 1),
         (
             "two outer regions",
             format!(
-                "{PLAIN}\n{}\n{}",
-                at(0, "for n in [1, 2] key=n"),
-                at(1, "text `${n}`")
+                "for n in [1, 2] key=n\n{}\n{}",
+                at(1, "text `${n}`"),
+                at(0, PLAIN)
             ),
-            vec![],
-            0,
+            vec![(1, 0)],
+            1,
         ),
         (
             "a region in a conditional",
             format!(
-                "if list.length > 0\n{}\n{}",
+                "if !failed(list)\n{}\n{}",
                 at(1, inner.trim_end()),
                 at(2, text)
             ),
-            vec![],
-            0,
+            vec![(1, 0)],
+            1,
         ),
         (
             "a node's only content in a kept region",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}\n{}",
-                at(1, "column"),
-                at(2, inner.trim_end()),
-                at(3, text)
-            ),
+            within("column\n  LIST"),
             vec![(1, 0)],
             2,
         ),
         (
             "beside other content in a kept region",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}\n{}\n{}",
-                at(1, "column"),
-                at(2, "text `${n}`"),
-                at(2, inner.trim_end()),
-                at(3, text)
-            ),
+            within("column\n  text `${n}`\n  LIST"),
+            vec![(1, 0)],
+            2,
+        ),
+        (
+            "between conditions in a kept region",
+            within("column\n  if n == 1\n    text `a`\n  LIST\n  if n == 2\n    text `b`"),
+            vec![(2, 0)],
+            2,
+        ),
+        (
+            "in a condition of a kept region's node",
+            within("column\n  if n > 0\n    LIST"),
+            vec![(2, 0)],
+            2,
+        ),
+        (
+            "after another region of the same node",
+            within("column\n  for m in [3] key=m\n    text `${m}`\n  LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "after a region that a condition can leave out",
+            within("column\n  if n == 3\n    for m in [3] key=m\n      text `${m}`\n  LIST"),
+            vec![(3, 0)],
+            2,
+        ),
+        (
+            "after a condition with a region in each arm",
+            within("column\n  if n == 1\n    for m in [3] key=m\n      text `${m}`\n  else\n    for m in [4] key=m\n      text `${m}`\n  LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "after that region and another",
+            within("column\n  if n == 3\n    for m in [3] key=m\n      text `${m}`\n  for m in [4] key=m\n    text `${m}`\n  LIST"),
             vec![],
             0,
         ),
         (
             "at the root of a kept region's row",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}",
-                at(1, inner.trim_end()),
-                at(2, text)
-            ),
+            within("LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "beside other content in a window's row",
+            windowed("column\n  text `${n}`\n  LIST"),
+            vec![],
+            0,
+        ),
+        (
+            "a node's only content in a window's row",
+            windowed("column\n  LIST"),
             vec![],
             0,
         ),
         (
             "inside a region kept inside a kept one",
-            format!(
-                "for n in [1, 2] key=n\n{}\n{}\n{}\n{}\n{}",
-                at(1, "column"),
-                at(2, "for m in [3] key=m"),
-                at(3, "column"),
-                at(4, inner.trim_end()),
-                at(5, text)
-            ),
+            within("column\n  for m in [3] key=m\n    column\n      LIST"),
             vec![(2, 0)],
             2,
         ),
@@ -938,6 +941,19 @@ fn the_regions_named_are_those_whose_rows_are_kept() {
             assert_eq!(blind.1, visits * n as u64, "{name}");
         }
     }
+    let section = format!(
+        "list listStyle=\"grouped\" virtualized=true height=100\n{}\n{}\n{}\n{}",
+        at(1, "for n in [1] key=n"),
+        at(2, "section"),
+        at(3, inner.trim_end()),
+        at(4, text),
+    );
+    let plan = compiled(&ROWS.replace("FOR", &section));
+    assert_eq!(
+        crate::delivered_regions(&plan),
+        [(1, 0)],
+        "a section's rows"
+    );
 }
 const EVERY_PLACE: FetchLink = FetchLink {
     reply: every,
@@ -1003,359 +1019,6 @@ fn a_session_whose_links_name_no_list_asks_for_no_place() {
     let mut s = boot_plan(&plan, exact_core_fetch::FETCHES, DELIVERING);
     land(&mut s, &body(&base(10)));
     assert!(!land(&mut s, &body(&rows)).taken);
-}
-
-fn list_regression(source: &str) -> (Plan, Session) {
-    let plan = contract::compile(source).unwrap();
-    let session = crate::boot(&plan, 1, Constraints::new(120 * 64, 250 * 64)).unwrap();
-    (plan, session)
-}
-
-#[test]
-fn sibling_edits_prepare_a_window_once_before_same_width_scroll() {
-    let (_, mut s) = list_regression(
-        r#"component App
-  state count = 1
-  action grow
-    count = 2
-  view
-    column position="relative"
-      for group in [1] key=group
-        column position="relative"
-          column position="relative"
-            for first in [1] key=first
-              list virtualized=true estimated-item-height=24 height=24 width=120 testId=`window-${count}`
-                for i in range(count) key=i
-                  view height=24 testId=`item-${i}`
-          column position="relative"
-            for second in range(count) key=second
-              view height=24 testId=`sibling-${second}`
-"#,
-    );
-    let id = s.target("window-1").unwrap();
-    scrolled(&mut s, id, 0.);
-    s.action(exact_plan::ActionsId(0), &[]).unwrap();
-    assert_eq!(s.target("window-2"), Some(id));
-    assert!(s.target("sibling-1").is_some());
-    scrolled(&mut s, id, 24.);
-    assert_eq!(s.window_position(id), Some((24., 24.)));
-    assert!(s.target("item-1").is_some());
-}
-
-#[test]
-fn closing_the_first_siblings_conditional_window_keeps_the_second_sibling() {
-    let (_, mut s) = list_regression(
-        r#"component App
-  state shown = true
-  action close
-    shown = false
-  view
-    column position="relative"
-      for group in [1] key=group
-        column position="relative"
-          column position="relative"
-            for first in [1] key=first
-              column position="relative"
-                if shown
-                  list virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
-                    for i in range(shown ? 32 : 0) key=i
-                      view height=24
-          column position="relative"
-            for second in [1] key=second
-              view height=24 testId=(shown ? "before" : "after")
-"#,
-    );
-    let window = s.target("window").unwrap();
-    let sibling = s.target("before").unwrap();
-    s.action(exact_plan::ActionsId(0), &[]).unwrap();
-    assert!(s.target("window").is_none());
-    assert!(s.window_position(window).is_none());
-    assert_eq!(s.target("after"), Some(sibling));
-}
-
-#[test]
-fn the_earlier_group_window_refuses_before_the_later_group_region() {
-    use exact_core_eval::ReadSite;
-    let (plan, mut s) = list_regression(
-        r#"component App
-  state divisor = 1
-  action zero
-    divisor = 0
-  view
-    column position="relative"
-      for group in [1, 2] key=group
-        column position="relative"
-          list virtualized=true estimated-item-height=24 height=96 width=120 testId=`window-${group}`
-            for i in range(32) key=(i / (group == 1 ? divisor : 1))
-              view height=24
-          column
-            for i in [3, 5] key=(i / (group == 2 ? divisor : 1))
-              view height=24
-"#,
-    );
-    let first = plan
-        .regions
-        .iter()
-        .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
-        .unwrap() as u32;
-    shown(&mut s);
-    let epoch = s.reader().epoch();
-    let refused = s.action(exact_plan::ActionsId(0), &[]).unwrap_err();
-    assert!(
-        matches!(refused, ActionError::Trap(Trap::Reader {
-        site: ReadSite::Region(region), ref cause,
-    }) if region == first && matches!(**cause, Trap::NonFiniteKey { .. })),
-        "{refused:?}"
-    );
-    assert_eq!(s.reader().epoch(), epoch);
-    assert!(s.take_revision().is_none());
-}
-
-#[test]
-fn the_second_window_crosses_the_shared_limit_before_the_third_checks_keys() {
-    use exact_core_eval::ReadSite;
-    let (plan, mut s) = list_regression(
-        r#"component App
-  state name = "short"
-  state divisor = 1
-  action fail(id: string)
-    name = id
-    divisor = 0
-  view
-    column
-      list virtualized=true estimated-item-height=24 height=96 width=120 testId="first"
-        for i in range(32) key=i
-          view height=24 testId=name
-      list virtualized=true estimated-item-height=24 height=96 width=120 testId="second"
-        for i in range(32) key=i
-          view height=24 testId=name
-      list virtualized=true estimated-item-height=24 height=96 width=120 testId="third"
-        for i in range(32) key=(i / divisor)
-          view height=24
-"#,
-    );
-    let second = plan
-        .regions
-        .iter()
-        .enumerate()
-        .filter(|(_, r)| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
-        .nth(1)
-        .unwrap()
-        .0 as u32;
-    shown(&mut s);
-    let epoch = s.reader().epoch();
-    let before = ["first", "second", "third"].map(|name| s.target(name).unwrap());
-    let refused = s
-        .action(
-            exact_plan::ActionsId(0),
-            &[Value::str(&"x".repeat(3 * 1024 * 1024))],
-        )
-        .unwrap_err();
-    assert!(
-        matches!(refused, ActionError::Trap(Trap::Reader {
-        site: ReadSite::Region(region), ref cause,
-    }) if region == second && matches!(**cause, Trap::ValueTooLarge { .. })),
-        "{refused:?}"
-    );
-    assert_eq!(s.reader().epoch(), epoch);
-    assert!(s.take_revision().is_none());
-    for id in before {
-        assert_eq!(s.window_position(id), Some((0., 672.)));
-    }
-}
-
-#[test]
-fn editing_a_retired_row_reader_keeps_the_replacements_measured_zeroes() {
-    let (_, mut s) = list_regression(
-        r#"component App
-  state rows = [0, 1, 2, 3, 4, 5, 6, 7]
-  state tall = true
-  action replace
-    rows = [8, 9, 10, 11, 12, 13, 14, 15]
-  action edit
-    tall = false
-  view
-    column
-      list virtualized=true estimated-item-height=24 height=24 width=120 testId="window"
-        for i in rows key=i
-          column
-            if i < 8
-              if tall
-                view height=24 testId=`item-${i}`
-              else
-                view height=48 testId=`item-${i}`
-            else
-              view height=0 testId=`item-${i}`
-"#,
-    );
-    let id = s.target("window").unwrap();
-    scrolled(&mut s, id, 0.);
-    assert!(s.target("item-0").is_some());
-    s.action(exact_plan::ActionsId(0), &[]).unwrap();
-    assert!(s.target("item-0").is_none());
-    for _ in 0..8 {
-        scrolled(&mut s, id, 0.);
-    }
-    assert_eq!(s.window_position(id), Some((0., 0.)));
-    let before = s.reader().epoch();
-    s.action(exact_plan::ActionsId(1), &[]).unwrap();
-    assert_eq!(s.window_position(id), Some((0., 0.)));
-    assert_eq!(s.reader().epoch(), before);
-}
-
-#[test]
-fn mount_and_realization_stop_charging_rows_at_the_byte_limit() {
-    use exact_core_eval::ReadSite;
-    let input = Value::str(&"x".repeat(24 * 1024 * 1024));
-    for initial in ["true", "false"] {
-        let (plan, mut s) = list_regression(&format!(
-            r#"component App
-  state shown = {initial}
-  state name = ""
-  action show(id: string)
-    shown = true
-    name = id
-  view
-    column
-      if shown
-        list virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
-          for i in range(128) key=i
-            column height=24 testId=name
-              if i == 3 && name != ""
-                for j in [1] key=(j / (i - 3))
-                  view height=12
-"#,
-        ));
-        let window = plan
-            .regions
-            .iter()
-            .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
-            .unwrap() as u32;
-        shown(&mut s);
-        let epoch = s.reader().epoch();
-        let before = s.target("window");
-        let refused = s
-            .action(exact_plan::ActionsId(0), &[input.clone()])
-            .unwrap_err();
-        assert!(
-            matches!(refused, ActionError::Trap(Trap::Reader {
-            site: ReadSite::Region(region), ref cause,
-        }) if region == window && matches!(**cause, Trap::ValueTooLarge { .. })),
-            "{initial}: {refused:?}"
-        );
-        assert_eq!(s.target("window"), before);
-        assert_eq!(s.reader().epoch(), epoch);
-        assert!(s.take_revision().is_none());
-    }
-}
-
-#[test]
-fn an_unselected_window_never_reads_the_parent_bindings() {
-    let plan = contract::compile(
-        "component App\n  view\n    list virtualized=true height=24\n      for i in [1] key=i\n        view height=24\n",
-    )
-    .unwrap();
-    let parent = exact_plan::NodesId(
-        (0..plan.nodes.len() as u32)
-            .find(|&n| crate::lists::enabled(&plan, exact_plan::NodesId(n)))
-            .unwrap(),
-    );
-    assert!(mount::windowed_parent::<{ crate::WINDOWS }>(&plan, parent));
-    assert!(!mount::windowed_parent::<0>(
-        &plan,
-        exact_plan::NodesId(u32::MAX)
-    ));
-}
-
-#[test]
-fn an_offscreen_measurement_still_subscribes_to_its_rows_readers() {
-    let (_, mut s) = list_regression(
-        r#"component App
-  state collapsed = true
-  action expand
-    collapsed = false
-  view
-    column
-      list virtualized=true estimated-item-height=24 height=96 width=120 testId="window"
-        for i in range(100) key=i
-          column
-            if i == 0
-              if collapsed
-                view height=0 testId="zero"
-              else
-                view height=24
-            else
-              view height=24
-"#,
-    );
-    let id = s.target("window").unwrap();
-    scrolled(&mut s, id, 0.);
-    assert_eq!(s.window_position(id), Some((0., 2280.)));
-    scrolled(&mut s, id, 1200.);
-    assert!(s.target("zero").is_none());
-    assert_eq!(s.window_position(id), Some((1200., 2280.)));
-    s.action(exact_plan::ActionsId(0), &[]).unwrap();
-    assert_eq!(s.window_position(id).unwrap().1, 2304.);
-}
-
-#[test]
-fn a_window_under_a_shown_arm_reads_only_a_changed_reply_row() {
-    let source = ROWS.replace(
-        "  resource list",
-        "  state shown = true\n  resource list",
-    ).replace(
-        "FOR",
-        r#"if shown
-        list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="list"
-          for item in list key=item.id
-            text item.title height=24 testId=`row-${item.id}`"#,
-    );
-    let plan = compiled(&source);
-    let at = exact_core_regions::template::delivered::resource(plan.code(plan.regions[1].subject))
-        .unwrap();
-    assert_eq!(crate::delivered_regions(&plan), [(1, at)]);
-    for n in [1_000, 10_000] {
-        let initial = base(n);
-        let mut next = initial.clone();
-        next[3].1 = "Updated".into();
-        for (link, sparse, seed) in [
-            (LINKED, true, false),
-            (LINKED, true, true),
-            (BLIND, false, false),
-        ] {
-            let mut s = boot_plan(&plan, link, DELIVERING);
-            assert!(land(&mut s, &body(&initial)).taken);
-            #[cfg(debug_assertions)]
-            if seed {
-                s.compare_unchanged_window_items(s.target("list").unwrap());
-            }
-            let row = s.target("row-4").unwrap();
-            let before = s.reader().get(row).unwrap().text;
-            assert_eq!(before, "Note 4");
-            let comparisons = s.core().table_work().read().window_item_comparisons;
-            let now = std::time::Instant::now();
-
-            let reply = land(&mut s, &body(&next));
-            assert!(reply.taken);
-            assert_eq!(s.target("row-4"), Some(row));
-            assert_eq!(s.reader().get(row).unwrap().text, "Updated");
-            let comparisons = s.core().table_work().read().window_item_comparisons - comparisons;
-            eprintln!(
-                "{n} rows, sparse={sparse}, seed={seed}: {} post-decode visits and {comparisons} item comparisons in {:?}",
-                reply.visits,
-                now.elapsed()
-            );
-            if cfg!(debug_assertions) {
-                if sparse {
-                    assert_eq!(reply.positions, Some(vec![3]));
-                    assert_eq!(reply.visits, 1);
-                    assert_eq!(comparisons == 1, !seed, "{comparisons} comparisons");
-                } else {
-                    assert!(reply.visits >= n as u64);
-                }
-            }
-        }
-    }
 }
 
 #[test]

@@ -49,6 +49,8 @@ fn seeded_states_choose_the_shadow() {
     assert_eq!(read(&[State::Activated]).margin(), SHADOW);
     assert!(read(&[State::Activated]).active);
     assert_eq!(read(&[State::TiledLeft]).margin(), 0);
+    assert_eq!(read(&[State::Fullscreen]).margin(), 0);
+    assert!(read(&[State::Fullscreen]).full && !read(&[State::TiledLeft]).full);
     assert!(!read(&[State::TiledLeft]).maximized);
     assert!(read(&[State::Maximized]).maximized);
     assert_eq!(read(&[State::Maximized]).margin(), 0);

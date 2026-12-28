@@ -10,26 +10,40 @@ The Windows host is an alpha. It shows an app in a native window on 64-bit x86 W
 exact check windows
 ```
 
-For example, a column that should scroll produces this message.
+For example, a shadow around a box produces this message.
 
 ```text
-Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.
+Windows does not draw the style `box-shadow` yet.
 ```
 
 The build and the window apply the same check, so an app that passes opens.
 
+## Run tests for Windows
+
+Run the hostless tests alongside the Windows check on Windows, macOS or Linux.
+
+```sh
+exact check windows --strict
+exact test --strict
+exact test --target windows --strict
+```
+
+The first test run uses your shared files. The [Windows target](../testing.md#run-the-tests-as-another-platform) loads the Windows versions of your files and sets `exactPage().platform` to `"windows"`. Neither run opens a window.
+
 ## Install the tools
 
-On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for four programs, one of which it copies into each app. Install them from the clone.
+On Windows x64, install [Git](https://git-scm.com), [rustup](https://rustup.rs/), [Bun](https://bun.com/) and the [Visual Studio C++ build tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/). Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for six programs, one of which it copies into each app. Install them from the clone.
 
 ```sh
 cargo install --locked --path host/windows/app --bin exact-windows-plain
 cargo install --locked --path host/windows/app --bin exact-windows-standard --features standard
 cargo install --locked --path host/windows/app --bin exact-windows-script --features script
 cargo install --locked --path host/windows/app --bin exact-windows-web --features web
+cargo install --locked --path host/windows/app --bin exact-windows-streams --features streams
+cargo install --locked --path host/windows/app --bin exact-windows-sockets --features sockets
 ```
 
-The last one shows an [`iframe`](#show-an-html-document). It and `exact-windows-script` run `app.ts`. Building them needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip both if your apps have no `app.ts` and no `iframe`: `exact setup` then names them as missing, and other apps still build.
+`exact-windows-web` shows an [`iframe`](#show-an-html-document), and `exact-windows-streams` also [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream). `exact-windows-sockets` also [opens a WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md). All three run `app.ts`, as `exact-windows-script` does. Building these four needs LLVM's `clang-cl`, with `CC_x86_64_pc_windows_msvc=clang-cl` set, and your app needs the [TypeScript tools](../start.md#typescript-tools). Skip them if your apps have no `app.ts`, no `iframe` and no stream: `exact setup` then names them as missing, and other apps still build.
 
 Building an app copies one of these programs and compiles nothing in C++ or Rust, unless the app [calls Win32](#call-win32) itself.
 
@@ -122,6 +136,32 @@ button "Done" aria-keyshortcuts="Escape" press=leave
 Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app. Opening the app again, or `focus()` without an argument, shows the window over the displays that are connected then.
 
 One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar. The check also refuses an [`iframe`](#show-an-html-document) in an app with an overlay. To show a document, remove `kind` so that the window has a frame.
+
+## Show a hint
+
+Name an element in `interestfor` to show its text beside a button or link:
+
+```contract
+component App:
+  state copies = 0
+  action save:
+    copies = copies + 1
+  view:
+    column gap=8:
+      button "Save" press=save interestfor="save-tip" aria-describedby="save-tip"
+      text "Saves a copy of the draft" id="save-tip" role="tooltip" popover="hint"
+      text `Copies: ${copies}`
+```
+
+The hint opens when the pointer rests on the button or a key moves the focus to it. It closes when the pointer or the focus leaves, and on Escape, a press or a scroll. With `aria-describedby`, a screen reader reads it with the button.
+
+Windows shows a tooltip in the system's font and colors, so the check refuses a picture or a control inside it. Give the hint a `width` to break a long text into lines, and a `position-area` such as `right` to choose its side.
+
+The hint waits for 500 ms. Set other delays in `app.json`:
+
+```json
+{ "web_tooltips": { "hover_delay_ms": 300, "focus_delay_ms": 800 } }
+```
 
 ## Add a menu bar
 
@@ -297,6 +337,45 @@ component App:
 
 The overlay has one scale for all displays, so the page divides by the snapshot's width over its own to go from pixels to its own units, and `pick` multiplies by it to go back. If the overlay's display has a scale of 100% in Windows, the named pixel is exact. A press reaches the page in whole units, so with a scale up to 250% the pixel can be up to two off. `pointerX` and `pointerY` are exact at any scale.
 
+### Mark a region
+
+With [`pointerdown`, `pointermove` and `pointerup`](../interactions.md#track-one-hold), a selection can follow the mouse. Here `Region` is a layer that can lie over the stills above. It also gets the moves outside its box, until the person lets go:
+
+```contract
+component App:
+  view:
+    Region(size=1)
+
+component Region(size: number):
+  state held = false
+  state left = 0
+  state top = 0
+  state x = 0
+  state y = 0
+  action start(e: PointerEvent):
+    held = true
+    left = e.offsetX
+    top = e.offsetY
+    x = e.offsetX
+    y = e.offsetY
+  action pull(e: PointerEvent):
+    if held:
+      x = e.offsetX
+      y = e.offsetY
+  action finish(e: PointerEvent):
+    held = false
+    x = e.offsetX
+    y = e.offsetY
+  view:
+    let wide = max(left, x) - min(left, x)
+    let tall = max(top, y) - min(top, y)
+    box position="absolute" inset=0 pointerdown=start pointermove=pull pointerup=finish:
+      box position="absolute" left=min(left, x) top=min(top, y) width=wide height=tall background-color="#3366ff55"
+      text `${floor(wide * size)} by ${floor(tall * size)} pixels`
+```
+
+In the page above, add `Region` below `App`, and put `Region(size=size)` after the loop over the displays. The layer takes the press in place of the stills, so make each `button` a `box` without `press`. A region starts at `all.left + floor(min(left, x) * size)` and `all.top + floor(min(top, y) * size)` in the pixels of all displays.
+
 ### What is in the picture
 
 The picture shows what the displays show, without the pointer. Hide your own window first, as the page does. A window that [protects its content](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity), as some video players and password managers do, is black or missing. On an HDR display the colors are those Windows gives to programs without HDR. An `image` shows a still of 3840 by 2160. It can show a larger one of up to 16 megapixels if the PNG is at most 32 MiB, and none of 7680 by 4320.
@@ -324,25 +403,74 @@ $to.Dispose(); $copy.Dispose()
 
 | Area | Runs | Refused by the check |
 | --- | --- | --- |
-| Text | Headings, paragraphs with mixed styles, links, lists, `sans-serif`, `serif` and `monospace`, spacing, underline and line limits | `text-transform`, named fonts |
-| Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | Scrolling by `overflow` on any other element |
-| Fields | Text, search, email, telephone, URL, number and password fields, any number of them | `textarea`, and date, time, file and color inputs |
-| Controls | Buttons, checkboxes, switches, sliders, `select` and progress bars | Radio buttons |
-| Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons and static SVG | Animated vectors |
-| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app or a `data:text/html` source, and [messages](#exchange-messages-with-a-document) between its scripts and the app | Web pages, `reload` and `navigate` |
+| Text | Headings, paragraphs with mixed styles, inline links, `press` and `hover`, lists, `sans-serif`, `serif` and `monospace`, [bundled fonts](../styles.md#bundled-fonts), spacing, underline and line limits | `text-transform`, and a `font-family` that starts with a font the app does not bundle |
+| Layout | Columns, rows, grids, `scroll`, long lists, sticky headers and scroll snapping | A scrolling `overflow` that changes with state |
+| Fields | Text, search, email, telephone, URL, number and password fields and `textarea` with optional `rows`, any number of them | `markup` and `field-sizing="content"` in a `textarea`, and date, time, file and color inputs |
+| Controls | Buttons, checkboxes, radio buttons, switches, sliders, `select`, progress bars, and `details` with a `summary`, `open` and `toggle` | `details` missing `open` or `toggle` |
+| Pointer | `press`, `hover`, and [`pointerdown`, `pointermove`, `pointerup` and `pointercancel`](../interactions.md#track-one-hold) from the mouse | `wheel`, `pan`, `dblclick`, `longpress` and the swipes |
+| Pictures | Packaged PNG, JPEG and static WebP, pictures over HTTP, [JPEG photos up to 64 megapixels](#show-large-photos), [HEIC and AVIF photos](#show-heic-and-avif-photos), `symbol:` icons, and SVG whose [shapes follow data](../motion.md#animate-a-drawing) | Animated vectors |
+| Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app |
 | Motion | | Animations, transitions, `box-shadow`, `text-shadow` and `filter` |
-| Dialogs | `dialog`, alerts, `showModal(id)` and `close(id)` | Popovers, except the menu of an [icon](#put-an-icon-in-the-notification-area) |
-| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, `focus`, `blur`, `scrollIntoView`, `close()` and `hideWindow()` | `scrollIntoView` with a row number, `openWindow` and other host commands |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)` and [hints](#show-a-hint) | Popovers, except a [hint](#show-a-hint) and the menu of an [icon](#put-an-icon-in-the-notification-area) |
+| Commands | `copyText`, `openURL`, `saveFile` with text, `setScheme`, [`setLocale`](../contract.md#translated-text), `focus`, `blur`, `scrollIntoView`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `scrollIntoView` with a row number, `openWindow` and other host commands |
 | Facts | `exactTime()`, `exactViewport()` and `exactPage()`, whose `platform` is `"windows"` | `exactDelivery()` |
-| Logic | Actions, routes, [TypeScript functions](../typescript.md) and the app's [own Rust](#call-win32) | Native views, `@exact/` packages and canvas drawing |
+| Keys | [`keydown`](../interactions.md#keyboard), `aria-keyshortcuts` and [`tabindex`](../accessibility.md#focus) | `keyup`, `keycapture`, `stopPropagation()` |
+| Logic | Actions, routes, [TypeScript functions](../typescript.md), which can [send a request](../typescript.md#what-a-function-can-use) in a mutation, and the app's [own Rust](#call-win32), including [GPU canvases](../../../@main/contract/reference/docs/recipes/gpu-module.md) | Native views and `@exact/` packages |
 
-A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A `progress` without a value is a still ring. Screen readers can read the page and use its controls through UI Automation.
+A field's Enter key, input method and undo work as in other Windows programs. Links to web addresses open in the person's browser. The window follows the system's light or dark setting until the app calls `setScheme`. The system's text size enlarges the whole page, and a contrast theme replaces the app's colors with the person's. A [run-time dial](../forma.md#let-a-person-change-a-dial) recolors text, fills, borders, drawings, tinted pictures, text fields and buttons. Screen readers can read the page and use its controls through UI Automation.
+
+A `progress` bar reports its percentage to screen readers. Without a value, it shows a still ring and reports no percentage.
+
+If a picture needs a token, [save the reply to an app file](../typescript.md#save-a-reply-to-an-app-file) from a mutation in `app.ts`. Set a unique `app.id` in `app.json` so the files belong to this app. Give the function a grant for the server and one for the folder.
+
+```ts
+import { fetch } from "exact:http";
+
+export const grants = `net.fetch https://photos.example.com
+fs.write app:/data/photos`;
+
+export function cover(token: string): string {
+  const reply = fetch("https://photos.example.com/thumbs/1", {
+    headers: { Authorization: "Bearer " + token },
+    exactBodyTo: "app:/data/photos/7/1.png"
+  });
+  if (!reply.exactBodyTo) throw new Error("Could not load the cover");
+  return reply.exactBodyTo.path;
+}
+```
+
+Show the returned path in an `image`. Here `7` identifies the account. Give each account and picture version its own path, since changing a file under the same name does not update a visible picture. When the token changes, keep showing the same path. Each call downloads the file again. Remove the picture from the page on sign-out. The file stays on disk.
+
+## Show large photos
+
+An `image` can show a JPEG straight from a phone or a camera. Nothing needs to be set. Windows reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded.
+
+| Picture | Largest file | Most pixels |
+| --- | --- | --- |
+| Baseline JPEG, the usual kind, in color or gray | 32 MiB | 64 megapixels |
+| Progressive or CMYK JPEG, PNG and static WebP | 8 MiB | 4 megapixels |
+
+The files of an app's package share 16 MiB. A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. A picture that [a module saved](#call-win32) has limits of its own.
+
+When a picture cannot be shown, its place stays empty and its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev windows` prints the same reason.
+
+```contract
+component App:
+  state problem = ""
+  action failed(reason: string):
+    problem = reason
+  view:
+    column:
+      image "https://example.com/IMG_0001.jpg" width="100%" height=400 object-fit="contain" alt="The lake at dawn" error=failed
+      if problem != "":
+        text problem
+```
 
 ## Show HEIC and AVIF photos
 
 An `image` can show a HEIC or AVIF still from the web, or one that the app's [own Rust](#call-win32) saved. Windows decodes it with extensions from the Microsoft Store: the HEIF Image Extensions, and the HEVC Video Extensions for HEIC or the AV1 Video Extension for AVIF.
 
-Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
+Not every computer has them. Without them the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions. To show the photo there, decode it [with a Rust crate](#use-a-rust-crate).
 
 A photo from the web can have 8 MiB and 16 megapixels, and Windows reduces its longer side to 1024 pixels. The check refuses a HEIC or AVIF in the app's package, because it cannot know what the person has installed. Package a JPEG, PNG or WebP.
 
@@ -364,6 +492,8 @@ component App:
 With `sandbox=""` the document runs no script. It loads nothing from the web, and its links lead only to places in it. The file can have 1 MB, with its styles and with pictures as `data:` addresses. Without a `height`, the `iframe` is as tall as its document. `load` runs once for each document.
 
 The check refuses `opacity`, `padding` and `border-radius` on an `iframe`. Put it in a box that has them. While the pointer is over a document, the mouse wheel scrolls the document and not the page, and an open dialog hides the document behind it.
+
+Tab goes into a document and, past its last link, on to the next control of the page. While a document has the keyboard, the app's [shortcuts](#add-a-menu-bar) with Ctrl or a function key work. Escape, keys that type, and Ctrl with A, C, V, X, Y or Z, also with Shift, belong to the document.
 
 The document appears through the Microsoft Edge WebView2 Runtime. Windows 11 has it. If a computer does not, the place of the `iframe` says so and names [the download](https://developer.microsoft.com/microsoft-edge/webview2), and the rest of the app works.
 
@@ -405,11 +535,44 @@ The document has no page above it, so `parent` is its own window, and it hears w
 - `close` runs once, when the document calls `window.close()` or its process ends. No message follows it.
 - A new `src` ends the messages of the old document. The posts of the same action go to the new one.
 
+`reload("board")` opens the document again, as it was at first. `load` runs again too.
+
 The scripts can use nothing outside the document: no network, no other file, no saved data, no `alert`, no new window and no permission such as the camera. Put scripts and pictures into the HTML file itself.
+
+### Show a web page
+
+An `iframe` can show a page of the web.
+
+```contract
+component App:
+  state loaded = false
+  action ready:
+    loaded = true
+  action again:
+    loaded = false
+    reload("status")
+  view:
+    column gap=12:
+      iframe "https://status.example.com/" id="status" sandbox="allow-scripts" load=ready width=600 height=400 aria-label="Service status"
+      button "Reload" press=again
+      if !loaded:
+        text "Loading"
+```
+
+- The address starts with `https://`. The app names it, or each one that it can choose from. An address that the app gets from elsewhere, such as from a server, shows as unavailable.
+- `sandbox="allow-scripts"` runs the scripts of the page and `sandbox=""` keeps them off. A web page exchanges no messages with the app.
+- Give the `iframe` a `width` and a `height`. The page scrolls inside it.
+- A person can follow links to other pages in the same place. `load` runs for each page that has loaded. A new window, a download, an `alert`, another program and a permission such as the camera are refused. So is a server's question for a password or a certificate that the browser itself would ask.
+- If a page fails, the browser's own error page says why and `load` does not run. `reload(id)` loads the page again that is there now. With `ignoreCache=true` it also asks the server again for what the browser has kept.
+- `navigate("status", address)` goes to any `http://` or `https://` address, such as one that the person typed, or to `about:blank`. The page stays as it is when the address is of another kind. `traverseHistory("status", -1)` goes back a page and `1` goes forward, if there is one. `stopLoading("status")` stops a page that is on its way. A new `src` starts with an empty history.
+- `currententrychange`, `navigatesuccess`, `navigateerror` and `navigate` tell the app where the page is, its title, whether it can go back or forward, why it failed and which link the person follows. [Frames and canvases](../contract-grammar.md#frames-and-canvases) shows the page of a browser tab with them. The page cannot tell that the app listens. The app gets each address whole, with what its query carries.
+- Cookies and other data of the pages stay in the app's folder on this computer, so the app needs an `app.id` in `app.json`.
+
+If the process of a page or a document ends, the place of the `iframe` says that it stopped working. `reload(id)` or a new `src` starts it again.
 
 ## Data
 
-- **Small values.** A root `state` with `persist` keeps its value between launches.
+- **Small values.** A root `state` or a run-time dial with `persist` keeps its value between launches.
 - **HTTP.** A `source` can `GET`, and `POST` or `PATCH` with a JSON body, over HTTPS or to `127.0.0.1` and `[::1]`. A page loads its data with `GET`, or with a `POST` whose `query` argument is a GraphQL query written in the resource. Custom headers and paths on your own server are refused. Windows never sends a write twice. If the app stops before the answer arrives, the next launch says that the last change may not have been saved.
 - **Sample rows.** `local` under `host.windows` in `app.json` serves an address from a file in the app and keeps the person's edits, as [Notes](https://github.com/expo/exact/blob/main/apps/notes/app.json) does.
 - **Collections.** An app with a `collection` is refused.
@@ -420,7 +583,7 @@ An app that saves anything needs an `app.id` in `app.json`. A built app keeps it
 
 An app can call Windows itself from a [module of its own](../../../@main/modules/AUTHORING.md). Declare the module's functions in `modules/<name>/module.contract`, and list `local/<name>` under `packages` in `app.json`.
 
-```contract
+```text
 module:
   async computerName() -> string
 ```
@@ -454,7 +617,7 @@ In the page, write `use computerName from "local/<name>"` and call it from an ac
 
 Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take text, numbers and booleans. It can return one of them or a record, and a record can hold lists, optional values and other records. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
 
-A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG, a still WebP or a [HEIC or AVIF photo](#show-heic-and-avif-photos) of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.
+A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG, a still WebP or a [HEIC or AVIF photo](#show-heic-and-avif-photos) of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. A baseline JPEG can have [64 megapixels](#show-large-photos). Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.
 
 A function declared as a `stream` reports values at any time, for example `stream presses: number latest-value`. It also receives a `Sender` and returns at once, and a thread of its own calls `send`. The page opens the stream as a resource, and a `task` with `change` acts on its values. `send` fails after the page has closed the stream, and `on_close` can wake a thread that waits for something else.
 
@@ -464,9 +627,119 @@ A function declared as a `stream` reports values at any time, for example `strea
 
 The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
 
-To use other crates, write the provider in `modules/<name>/rust/` instead, with a `Cargo.toml` and its lock. It can answer `async` and `read` functions, and the same provider [runs on iOS, macOS, Android and Linux too](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust). The build puts it in a DLL beside the app’s program. Ship both.
-
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need the tools that [install Exact](#install-the-tools): Rust, the C++ build tools and, for an app that also has an `app.ts`, `clang-cl`. The build names what is missing. The first build compiles the Windows host and takes several minutes. An app without a module needs none of this.
+
+## Use a Rust crate
+
+A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust), which Android runs too. Without a stream, [the same provider also runs on iOS, macOS and Linux](../../../@main/modules/AUTHORING.md#write-a-provider-in-rust).
+
+This one shows a HEIC photo on a computer without the [extensions from the Microsoft Store](#show-heic-and-avif-photos). It decodes the photo with a crate and saves a PNG for the page. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
+
+```contract modules/photo/module.contract
+module:
+  read picture(path: string) -> string
+```
+
+Write it in `modules/photo/rust/lib.rs`.
+
+```rust
+use super::api::{Context, Operations, PictureArgs};
+use heic_rs::{DecodeOptions, PixelLayout, decode};
+use std::{fs, io::BufWriter, path::Path};
+
+#[derive(Default)]
+pub struct Provider {
+    saved: u32,
+}
+
+impl Operations for Provider {
+    fn picture(&mut self, context: &Context, args: PictureArgs) -> Result<String, String> {
+        self.saved += 1;
+        let name = format!("{}.png", self.saved);
+        let png = context.data_dir()?.join(&name);
+        save(Path::new(&args.path), &png).map_err(|e| e.to_string())?;
+        Ok(format!("app:/data/modules/photo/{name}"))
+    }
+}
+
+fn save(photo: &Path, png: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let options = DecodeOptions::default().with_layout(PixelLayout::Rgba8);
+    let image = decode(&fs::read(photo)?, &options)?;
+    fs::create_dir_all(png.parent().ok_or("no folder")?)?;
+    let file = BufWriter::new(fs::File::create(png)?);
+    let mut encoder = png::Encoder::new(file, image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    let mut writer = encoder.write_header()?;
+    writer.write_image_data(&image.data)?;
+    Ok(writer.finish()?)
+}
+```
+
+Name the crates in `modules/photo/rust/Cargo.toml`. Then run `cargo generate-lockfile` in that folder and check in the `Cargo.lock`, which the build needs.
+
+```toml
+[package]
+name = "photo"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+heic-rs = "0.2"
+png = "0.18"
+
+[workspace]
+```
+
+The page asks for the picture and shows the file that the module saved.
+
+```contract
+use picture from "local/photo"
+
+component App:
+  resource shown = picture(path="C:/Users/me/Pictures/IMG_0001.heic") as shape string
+  view:
+    main:
+      if failed(shown):
+        text "This photo cannot be shown"
+      elif pending(shown):
+        text "Opening the photo"
+      else:
+        image shown alt="The lake at dawn"
+```
+
+The module numbers its files, because the page does not notice a change under the same name. The address `app:/data/modules/photo/` is the folder of its `data_dir()` on Windows and Linux. An `image` takes a PNG of up to 32 MiB, 16 megapixels and 8192 pixels on a side, so reduce a larger photo before you save it.
+
+The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
+
+`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder, or the zip file that `--release` writes.
+
+### Open a dialog over the app's window
+
+A dialog of Windows needs the window that it belongs to. On Windows, `context.app_window()` gives the provider the `HWND` of the app's window, or `None` if the app has none. This provider asks a question with version 0.62 of the [`windows`](https://crates.io/crates/windows) crate and its feature `Win32_UI_WindowsAndMessaging`. The module declares `async ask() -> boolean`.
+
+```rust
+use super::api::{AskArgs, Context, Operations};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_YESNO, MessageBoxW};
+use windows::core::w;
+
+#[derive(Default)]
+pub struct Provider;
+
+impl Operations for Provider {
+    fn ask(&mut self, context: &Context, _: AskArgs) -> Result<bool, String> {
+        let window = context.app_window().ok_or("the app has no window")?;
+        let (text, title) = (w!("Start the recording?"), w!("Clips"));
+        let answer = unsafe { MessageBoxW(Some(HWND(window)), text, title, MB_YESNO) };
+        Ok(answer == IDYES)
+    }
+}
+```
+
+The person cannot use the page until the question is answered, and the module's other calls wait too. A provider for several systems keeps such a call behind `#[cfg(windows)]`.
 
 ## Build an app with its own Windows host
 
@@ -491,4 +764,4 @@ The [Windows notes](https://github.com/expo/exact/blob/main/host/windows/README.
 
 ## Before you ship
 
-Try the app on the oldest computer you support. Windows draws with the CPU, so a very large window full of text costs more there. The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Direct3D 12 is [out of scope for the beta](index.md#not-in-the-beta).
+Try the app on the oldest computer you support. Windows draws with the CPU, so a very large window full of text costs more there. The host has been tried on Windows 11 x64 only. Arm computers, Windows 10 and signed delivery are still being qualified. Windows does not [show games or a `Canvas`](index.md#not-there-yet) yet.

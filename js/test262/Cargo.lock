@@ -156,6 +156,7 @@ version = "0.1.0"
 dependencies = [
  "exact-num",
  "exact-plan",
+ "exact-sort",
  "serde_json",
 ]
 
@@ -169,6 +170,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
+ "exact-sort",
  "form_urlencoded",
  "serde",
  "serde_json",
@@ -176,6 +178,10 @@ dependencies = [
  "simdutf8",
  "triomphe",
 ]
+
+[[package]]
+name = "exact-sort"
+version = "0.1.0"
 
 [[package]]
 name = "fastrand"
@@ -220,7 +226,7 @@ dependencies = [
 [[package]]
 name = "ibex-bc"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#8d76f8641175e12fc8c524a816f28e728692f88a"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "cc",
  "ibex-value",
@@ -229,7 +235,7 @@ dependencies = [
 [[package]]
 name = "ibex-compile"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#8d76f8641175e12fc8c524a816f28e728692f88a"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "ibex-bc",
  "ibex-value",
@@ -247,7 +253,7 @@ dependencies = [
 [[package]]
 name = "ibex-heap"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#8d76f8641175e12fc8c524a816f28e728692f88a"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "ibex-value",
  "libc",
@@ -257,12 +263,12 @@ dependencies = [
 [[package]]
 name = "ibex-value"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#8d76f8641175e12fc8c524a816f28e728692f88a"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 
 [[package]]
 name = "ibex-vm"
 version = "0.1.0"
-source = "git+https://github.com/expo/ibex3?branch=main#8d76f8641175e12fc8c524a816f28e728692f88a"
+source = "git+https://github.com/expo/ibex3?branch=main#55369f759d8bc2aea1dc6d1f26574625e1cd25c8"
 dependencies = [
  "cc",
  "ibex-bc",

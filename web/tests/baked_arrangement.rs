@@ -227,16 +227,16 @@ fn live_menu_refusals(source: &str) -> Vec<Refusal> {
     let references: &[(&str, &[u32], (usize, usize))] = &[
         ("layout", &[17], layout),
         ("options", &[19], options),
-        ("layout", &[24, 26, 28, 30], choice),
+        ("layout", &[24, 26, 28, 30, 32], choice),
         (
             "options",
-            &[46, 48, 50, 53, 55, 57, 60, 62, 64, 66, 69, 71, 73],
+            &[48, 50, 52, 55, 57, 59, 62, 64, 66, 68, 71, 73, 75],
             choice,
         ),
-        ("content-scroll", &[33], submenu),
-        ("title-display", &[36], submenu),
-        ("bar-minimization", &[39], submenu),
-        ("safe-area", &[42], submenu),
+        ("content-scroll", &[35], submenu),
+        ("title-display", &[38], submenu),
+        ("bar-minimization", &[41], submenu),
+        ("safe-area", &[44], submenu),
     ];
     let mut expected = Vec::new();
     for visit in [1, 2] {

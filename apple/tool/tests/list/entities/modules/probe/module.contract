@@ -1,4 +1,5 @@
 module:
   view entity-probe:
     event answered(selected: string)
+    event located(visible: string)
     command request() once

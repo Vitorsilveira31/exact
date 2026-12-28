@@ -7,12 +7,14 @@
 
 mod wire;
 
+mod device;
+use device::{adb, pick_available_device, repo_root, InstalledApk, TempStage};
 use exact_android::fields::FieldReconcileState;
 use exact_android::{FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -52,106 +54,6 @@ component App:
         text "Server Reset"
       text `State | v=${draft} | n=${edits} | sub=${submitted} | sn=${submits}` font-size=16 testId="ime-state"
 "##;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn adb(serial: &str, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new("adb")
-        .arg("-s")
-        .arg(serial)
-        .args(args)
-        .output()
-        .expect("invoke adb");
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn pick_available_device() -> String {
-    if let Ok(serial) = std::env::var("EXACT_ANDROID_SERIAL") {
-        let trimmed = serial.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    let out = Command::new("adb")
-        .arg("devices")
-        .output()
-        .expect("run adb devices");
-    assert!(
-        out.status.success(),
-        "adb devices failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut online: Vec<String> = Vec::new();
-    for line in stdout.lines().skip(1) {
-        let mut parts = line.split_whitespace();
-        if let (Some(serial), Some("device")) = (parts.next(), parts.next()) {
-            online.push(serial.to_owned());
-        }
-    }
-    if online.is_empty() {
-        eprintln!(
-            "Android emulator unavailable (exit 77): no online device in `adb devices`:\n{stdout}"
-        );
-        std::process::exit(77);
-    }
-    for serial in &online {
-        let (ok, dump, _) = adb(serial, &["shell", "dumpsys", "accessibility"]);
-        if ok && !dump.contains("Ui Automation[") {
-            return serial.clone();
-        }
-    }
-    eprintln!(
-        "Android emulator unavailable (exit 77): every online device ({online:?}) holds a foreign UiAutomation connection"
-    );
-    std::process::exit(77);
-}
-
-struct TempStage(PathBuf);
-
-impl TempStage {
-    fn new(prefix: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create temp stage dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempStage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct InstalledApk {
-    serial: String,
-    pkg: String,
-}
-
-impl Drop for InstalledApk {
-    fn drop(&mut self) {
-        let _ = adb(&self.serial, &["shell", "am", "force-stop", &self.pkg]);
-        let _ = adb(&self.serial, &["shell", "rm", "-f", DUMP_PATH]);
-        let _ = adb(&self.serial, &["uninstall", &self.pkg]);
-    }
-}
 
 #[derive(Clone, Debug)]
 struct AxNode {
@@ -673,8 +575,9 @@ fn android_real_ime_composition_and_seeded_regressions() {
     let (ok, out, err) = adb(&serial, &["install", "-r", apk.to_str().unwrap()]);
     assert!(ok, "adb install failed on {serial}: {out} {err}");
     let _installed = InstalledApk {
-        serial: serial.clone(),
-        pkg: PKG.to_owned(),
+        serial: &serial,
+        pkg: PKG,
+        dump: Some(DUMP_PATH),
     };
 
     let (ok, out, err) = adb(

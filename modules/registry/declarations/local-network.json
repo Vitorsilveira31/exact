@@ -1,0 +1,167 @@
+{
+  "enums": {
+    "NearbyStatus": [
+      "searching",
+      "denied",
+      "unavailable"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/local-network",
+  "operations": [],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "NearbyService": {
+      "host": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "name": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "port": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": 65535,
+          "min": 0
+        }
+      },
+      "txt": {
+        "optional": false,
+        "type": "NearbyServiceText[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "NearbyServiceText"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      }
+    },
+    "NearbyServiceText": {
+      "key": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "value": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "NearbyServices": {
+      "services": {
+        "optional": false,
+        "type": "NearbyService[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "NearbyService"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "enum<searching|denied|unavailable>",
+        "wire": {
+          "kind": "named",
+          "name": "NearbyStatus"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/LocalNetwork.kt"
+        ],
+        "ios": [
+          "swift/LocalNetwork.swift"
+        ],
+        "macos": [
+          "swift/LocalNetwork.swift"
+        ]
+      },
+      "androidPermissions": [
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "net.dns-sd"
+        }
+      ],
+      "linkUnit": "exact_pkg_local_network_core",
+      "usageDescriptions": [
+        "NSLocalNetworkUsageDescription"
+      ]
+    }
+  },
+  "streams": {
+    "nearbyServices": {
+      "args": [
+        {
+          "doc": "A service type such as `_http._tcp`.",
+          "name": "type",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      ],
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "The services of this type, again whenever one comes, changes or goes.",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "NearbyServices"
+      },
+      "name": "nearbyServices",
+      "options": {
+        "type": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "slice": "core"
+    }
+  },
+  "targetRefusals": {
+    "tvos": "Let the person type the device's address instead. iOS, macOS, Android and Linux can search for it.",
+    "web": "A page cannot search the local network, and one from HTTPS cannot talk to a device in plain HTTP. iOS, macOS, Android and Linux can do both.",
+    "windows": "Let the person type the device's address instead. iOS, macOS, Android and Linux can search for it."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

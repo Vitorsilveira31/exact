@@ -139,7 +139,6 @@ struct Queue {
 /// The world's side of a sounding game in a window.
 pub struct Heard {
     sound: Sound,
-    sounds: Vec<u8>,
     output: Box<dyn Output>,
     /// What a held run plays out as it goes; its player keeps the held clock.
     recording: Option<Recorder>,
@@ -164,7 +163,6 @@ impl Heard {
     pub fn new(audio: &Audio, reader: Reader, output: Box<dyn Output>) -> Heard {
         Heard {
             sound: Sound::new(audio, reader),
-            sounds: audio.encode(),
             output,
             recording: None,
             generation: 0,
@@ -211,7 +209,7 @@ impl Heard {
         let (handed, batches) = ring::ring(SLOTS, seed);
         let (spent, back) = ring::ring(SLOTS + 1, seed);
         let link = Arc::new(Link::default());
-        let (sounds, hz, held) = (self.sounds.clone(), self.hz, self.recording.is_some());
+        let (bank, hz, held) = (self.sound.bank(), self.hz, self.recording.is_some());
         let (counts, suspended) = (self.counts.clone(), self.suspended.clone());
         let volume = self.volume.clone();
         let callback = link.clone();
@@ -221,10 +219,7 @@ impl Heard {
             Box::new(move |format: Format| {
                 counts.opened(format);
                 let mut player = Player::new(format.rate, hz, DELAY, held);
-                player.input = sounds;
-                if player.open() != 0 {
-                    return Err(player.sentence());
-                }
+                player.open_bank(&bank);
                 if seed != Some(Seed::Grows) || !cfg!(debug_assertions) {
                     player.reserve(ROOM as usize, BLOCK);
                 }

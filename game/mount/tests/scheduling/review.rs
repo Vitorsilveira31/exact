@@ -568,39 +568,34 @@ fn the_first_expiry_can_belong_to_a_later_submission() {
 #[cfg(exact_game_two_contacts)]
 #[test]
 fn each_accepted_down_can_end_when_inputs_and_notices_are_full() {
-    use exact_game_mount::{ContactEdge, UnsentKind};
+    use exact_game_mount::{ContactEdge, UnsentKind, CONTACTS};
     let (mount, handle, t) = script::open_fixture("{}", None, Format::Rgba8Unorm, true).unwrap();
     let mut h = Host::from_parts(mount, handle, t.clone());
     h.frame(clock(0, 0, P)).unwrap();
-    let key = |slot: u16, down| E::Key {
-        code: 32 + slot,
+    let key = |slot: u8, down| E::Key {
+        code: 32 + u16::from(slot),
         down,
     };
-    for slot in [0, 1] {
+    for slot in 0..CONTACTS {
         h.handle
-            .contact_input(HostTime(P), key(slot, true), slot as u8, ContactEdge::Begin)
+            .contact_input(HostTime(P), key(slot, true), slot, ContactEdge::Begin)
             .unwrap();
     }
-    for _ in 0..MAX_INPUTS - 4 {
+    for _ in 0..MAX_INPUTS - 2 * usize::from(CONTACTS) {
         h.post(P, "set 1").unwrap();
     }
     assert!(h.post(P, "set 1").is_err());
     while h.handle.pressure(Level::Nominal, Level::Nominal).is_ok() {}
-    for slot in [1, 0] {
+    for slot in (0..CONTACTS).rev() {
         assert_eq!(
             h.handle
-                .contact_input(
-                    HostTime(P),
-                    key(slot, true),
-                    slot as u8,
-                    ContactEdge::Sample
-                )
+                .contact_input(HostTime(P), key(slot, true), slot, ContactEdge::Sample)
                 .unwrap_err()
                 .kind,
             UnsentKind::Capacity
         );
         h.handle
-            .contact_input(HostTime(P), key(slot, false), slot as u8, ContactEdge::End)
+            .contact_input(HostTime(P), key(slot, false), slot, ContactEdge::End)
             .unwrap();
     }
     assert_eq!(

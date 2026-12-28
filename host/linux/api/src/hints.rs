@@ -2,7 +2,7 @@
 use super::*;
 use std::collections::BTreeSet;
 
-/// Hover and focus delays in milliseconds. `None` keeps GTK's delay.
+/// Hover and focus delays in milliseconds. `None` keeps the host's own.
 pub type Delays = [Option<u16>; 2];
 
 pub(super) fn unset(delays: &Delays) -> bool {
@@ -11,8 +11,15 @@ pub(super) fn unset(delays: &Delays) -> bool {
 
 /// Read the delays for a plan that shows a hint.
 pub(super) fn delays(manifest: &serde_json::Value, plan: &Plan) -> Result<Delays, String> {
-    let settings = manifest.get("web_tooltips");
-    let Some(settings) = settings.filter(|_| !named(plan).is_empty()) else {
+    match named(plan).is_empty() {
+        true => Ok(Delays::default()),
+        false => declared(manifest),
+    }
+}
+
+/// Read the delays from app.json.
+pub fn declared(manifest: &serde_json::Value) -> Result<Delays, String> {
+    let Some(settings) = manifest.get("web_tooltips") else {
         return Ok(Delays::default());
     };
     if !settings.is_object() {
@@ -30,7 +37,7 @@ pub(super) fn delays(manifest: &serde_json::Value, plan: &Plan) -> Result<Delays
 }
 
 /// The ids that `interestfor` names.
-pub(super) fn named(plan: &Plan) -> BTreeSet<&str> {
+pub fn named(plan: &Plan) -> BTreeSet<&str> {
     let props = plan.bindings.iter();
     props
         .filter(|b| b.kind == BindingKind::Prop && b.id == PropId::Interestfor as u16)

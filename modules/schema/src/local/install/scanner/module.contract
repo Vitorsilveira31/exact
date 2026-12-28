@@ -1,3 +1,8 @@
+type TextBox = { x: number, y: number, width: number, height: number }
+type RecognizedLine = { text: string, boundingBox: TextBox }
+type RecognizedPage = { width: number, height: number, lines: RecognizedLine[] }
+
 module:
   async recognizeText(image: bytes) -> string[]
+  async recognizeLines(image: bytes, languages: string[]) -> RecognizedPage
   async readBarcodes(image: bytes) -> string[]

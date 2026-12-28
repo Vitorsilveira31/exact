@@ -30,6 +30,7 @@ enum HapticCue {
   var supportsPatterns = true
   var plays = 0
   var selections = 0
+  var impacts: [UIImpactFeedbackGenerator.Style] = []
   var stops = 0
 
   func resolve() {
@@ -62,8 +63,10 @@ struct UINotificationFeedbackGenerator {
 
 struct UIImpactFeedbackGenerator {
   enum Style { case light, medium, heavy, soft, rigid }
-  init(style: Style) {}
-  func impactOccurred(intensity: CGFloat? = nil) { fatalError("unexpected impact") }
+  let style: Style
+  @MainActor func impactOccurred(intensity: CGFloat? = nil) {
+    Trace.current.get()!.impacts.append(style)
+  }
 }
 
 @main @MainActor
@@ -136,6 +139,10 @@ private struct Scenes {
         scene.activationState = .foregroundActive
         owner.play(.selection, in: view)
         precondition(trace.plays + trace.selections == 2, "reactivation lost feedback")
+        if !supported {
+          for kind: UInt32 in [1, 1, 3] { owner.play(HapticCue(gesture: kind)!, in: view) }
+          precondition(trace.impacts == [.light, .light, .rigid])
+        }
         closeHapticCommands(view)
       }
     }

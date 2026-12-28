@@ -215,6 +215,11 @@ function imports(files, view) {
   // The pool hands out a file by writing its unit at offset 0, and takes one back by
   // truncating it to nothing. Raw file 2 holds the first log.
   if (defect === 'needed') host.write = (file, at, ptr, count) => file > 2 && at === 0n ? -4 : write(file, at, ptr, count);
+  // Each file ahead takes 200 ms to hand out, longer than a page needs to list the files.
+  if (defect === 'needed-late') host.write = (file, at, ptr, count) => {
+    if (file > 2 && at === 0n) for (const until = now() + 200; now() < until;);
+    return write(file, at, ptr, count);
+  };
   if (defect === 'finished') host.truncate = (file, length) => file > 1 && length === 0n ? 0 : truncate(file, length);
   if (defect === 'cleanup' || defect === 'small-stuck') host.truncate = (file, length) => file > 1 && length === 0n ? -4 : truncate(file, length);
   // Armed, the origin has no room for a pool file's unit: every hand-out is refused, or

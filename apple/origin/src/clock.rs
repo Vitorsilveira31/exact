@@ -3,11 +3,9 @@
 mod local;
 use exact_engine_api::{Engine, Verdict};
 use exact_engine_origin::Collecting;
-use exact_origin_state::time::{extending_launch, Launch, WallTime};
+use exact_origin_state::time::{extending_launch, Launch, Place, WallTime};
 use exact_origin_state::MAX_CLOCK_MS;
 use local::utc_offset;
-#[cfg(any(test, not(feature = "timer")))]
-use std::time::Instant;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn wall_time(date: SystemTime, elapsed: f64) -> Result<WallTime, String> {
@@ -28,16 +26,17 @@ fn seed_wall(
         let (date, elapsed) = sample();
         launch.time = Some(wall_time(date, launch.clock.unwrap_or(0.) + elapsed)?);
     }
-    #[cfg(target_os = "macos")]
     launch.place.get_or_insert_with(|| {
-        let (time_zone, locales) = exact_apple_session::collection_place();
-        let mut place = exact_origin_state::time::Place {
-            time_zone,
-            ..Default::default()
+        let place = Place::drawn();
+        #[cfg(target_os = "macos")]
+        let place = {
+            let (time_zone, locales) = exact_apple_session::collection_place();
+            let mut place = Place { time_zone, ..place };
+            if let Some(pair) = locales {
+                (place.locale, place.format_locale, place.preferred_languages) = pair;
+            }
+            place
         };
-        if let Some(pair) = locales {
-            (place.locale, place.format_locale, place.preferred_languages) = pair;
-        }
         place
     });
     Ok(())
@@ -81,12 +80,12 @@ pub(super) fn open_wall(
     )?
 }
 
-/// The process's monotonic clock in milliseconds from now: the elapsed sampler of an origin
+/// The device's running clock in milliseconds from now: the elapsed sampler of an origin
 /// that schedules no timer.
 #[cfg(any(test, not(feature = "timer")))]
 pub(super) fn monotonic() -> impl FnMut() -> f64 + 'static {
-    let zero = Instant::now();
-    move || zero.elapsed().as_secs_f64() * 1_000.
+    let zero = exact_apple_session::running_ms();
+    move || exact_apple_session::running_ms() - zero
 }
 
 /// Read wall time bracketed by elapsed samples, retrying wide intervals to bound

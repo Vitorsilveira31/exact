@@ -14,8 +14,7 @@ import {sameAddressFocusTests} from './same-address-focus.mjs';
 import {scrollOwnershipTests} from './scroll-ownership.mjs';
 import assert from 'node:assert/strict';
 import {test as register, beforeAll, afterAll} from 'bun:test';
-import {cdpBrowser} from '../../../tools/browser/launch.mjs';
-import {fixtureDeadlineMs,frozenDocument} from '../support/browser.mjs';
+import {fixtureDeadlineMs,frozenDocument,turnBrowser} from '../support/browser.mjs';
 import {emittedTests} from '../routes-publication.mjs';import {keyboardTests} from '../keyboard-browser.mjs';
 
 const awaiting = {
@@ -73,7 +72,6 @@ function event(method,sessionId) {
   });
 }
 beforeAll(async()=>{
-  browser=await cdpBrowser({args:['--disable-back-forward-cache']});
   receive=m=>{
     const net=network.get(m.sessionId);if(net){
       if(m.method==='Page.frameNavigated'&&!m.params.frame.parentId)net.loader=m.params.frame.loaderId;
@@ -83,14 +81,15 @@ beforeAll(async()=>{
     if(m.method==='Runtime.exceptionThrown'){if(!errors.has(m.sessionId))errors.set(m.sessionId,[]);errors.get(m.sessionId).push(m.params);}
     for(const listener of listeners)listener(m);
   };
-  browser.cdp.listeners.push(receive);
+  browser=await turnBrowser({args:['--disable-back-forward-cache']},receive);
 },fixtureDeadlineMs);
 afterAll(async()=>{
-  for(const carrier of [browser,cacheBrowser])if(carrier){carrier.cdp.listeners.splice(carrier.cdp.listeners.indexOf(receive),1);await carrier.close();}
+  await browser?.close();
+  await cacheBrowser?.close();
 },fixtureDeadlineMs);
 
 async function tab({cache=false,viewport=false}={}) {
-  if(cache&&!cacheBrowser){cacheBrowser=await cdpBrowser(frozenDocument);cacheBrowser.cdp.listeners.push(receive);}
+  if(cache)cacheBrowser??=await turnBrowser(frozenDocument,receive);
   const carrier=cache?cacheBrowser:browser;
   const {targetId,sessionId}=await carrier.page();
   const send=(method,params)=>carrier.cdp.send(method,params,sessionId,fixtureDeadlineMs);

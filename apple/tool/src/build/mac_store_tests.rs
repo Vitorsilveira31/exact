@@ -82,7 +82,6 @@ fn macos_release_store_package_uses_size_profile_and_disjoint_metadata() {
         "profile.release.strip=false",
         "profile.release.debug=\"line-tables-only\"",
         "build.rustflags=['-Cmetadata=exact-mac-store']",
-        catalogue::OWN_STD[0],
     ] {
         assert!(rel.iter().any(|arg| arg == expected), "{expected}: {rel:?}");
     }
@@ -103,12 +102,17 @@ fn macos_release_store_package_uses_size_profile_and_disjoint_metadata() {
         (&base, "aarch64-apple-ios", true),
     ] {
         let args = pkg.build_args(dir, target, release, true).unwrap();
+        if !release {
+            assert!(
+                args.iter().any(|arg| arg == "profile.release.lto=\"off\""),
+                "{args:?}"
+            );
+        }
         for omitted in [
             "profile.release.opt-level",
             "profile.release.codegen-units",
             "profile.release.debug",
             "exact-mac-store",
-            "build-std",
         ] {
             assert!(
                 !args.iter().any(|arg| arg.contains(omitted)),
@@ -116,4 +120,63 @@ fn macos_release_store_package_uses_size_profile_and_disjoint_metadata() {
             );
         }
     }
+}
+
+#[test]
+fn an_app_library_and_the_mac_archive_share_one_standard_library() {
+    let package = Package {
+        local_work: None,
+        manifest: PathBuf::from("/app/Cargo.toml"),
+        package: "store-data".into(),
+        id: "local".into(),
+        library: "store_data".into(),
+    };
+    let target = "aarch64-apple-darwin";
+    let archive_builds_std = |mac_store_package| {
+        let plan = CoreArchivePlan {
+            catalogue: "rust".into(),
+            piece: "session".into(),
+            target: target.into(),
+            mac_store_package,
+            ..Default::default()
+        };
+        catalogue::builds_std(&super::super::core_archive_recipe("/work", &plan, None).unwrap())
+    };
+    let library = package.build_args(Path::new("/work"), target, true, true);
+    assert!(!catalogue::builds_std(&library.unwrap()));
+    assert!(!archive_builds_std(Some(package)));
+    assert!(archive_builds_std(None));
+}
+
+#[test]
+fn binary_artifact_must_match_the_package_target_and_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let module = Package {
+        local_work: None,
+        manifest: root.join("Cargo.toml"),
+        package: "data".into(),
+        id: "local".into(),
+        library: "data".into(),
+    };
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    let binary = target.join("tool");
+    let outside = root.join("tool");
+    for path in [&binary, &outside] {
+        fs::write(path, "").unwrap();
+    }
+    let select = |id: &str, kind: &str, name: &str, executable: &Path| {
+        let event = serde_json::json!({
+            "reason": "compiler-artifact", "package_id": id,
+            "target":{"name":name,"kind":[kind]}, "executable": executable
+        });
+        module.binary_artifact(&target, "tool", &event.to_string())
+    };
+    assert_eq!(select("local", "bin", "tool", &binary).unwrap(), binary);
+    assert!(select("other", "bin", "tool", &binary).is_err());
+    assert!(select("local", "example", "tool", &binary).is_err());
+    assert!(select("local", "bin", "another", &binary).is_err());
+    assert!(select("local", "bin", "tool", &outside).is_err());
+    assert!(select("local", "bin", "tool", &target).is_err());
 }

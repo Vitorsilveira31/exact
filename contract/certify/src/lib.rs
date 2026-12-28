@@ -148,7 +148,8 @@ impl Ctx<'_> {
     fn always(&mut self, inv: &Expr, name: &str) -> Res<()> {
         let reads = contract_analyze::expr_read_slots(self.comp, inv);
         if let Some(p) = self.comp.persist.iter().find(|p| reads.contains(&p.name)) {
-            return Err(format!("persisted `{}` needs restoration proof", p.name));
+            let name = contract_syntax::scope::shown_state(&p.name);
+            return Err(format!("persisted `{name}` needs restoration proof"));
         }
         if let Some(mu) = self.comp.mutations.iter().find(|x| reads.contains(&x.name)) {
             return Err(format!("mutation `{}` receives external replies", mu.name));

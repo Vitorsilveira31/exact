@@ -2,6 +2,9 @@
 //! to stay under the 1,500-line source cap).
 use super::*;
 
+/// UIKit draws the buttons. A test without a host has its rules.
+pub(super) const UIKIT: bool = cfg!(any(target_os = "ios", all(test, not(exact_host_appkit))));
+
 /// The distances on both sides of a button's title, in 1/64 px. AppKit's push cell and UIKit add
 /// 24 points to the title's width. From the first accessibility text size on, UIKit adds more,
 /// also around a title with a size of its own. `body` is the reader's text size.
@@ -18,25 +21,25 @@ pub(super) struct ButtonChrome {
     pub(super) standard: bool,
     /// The distances beside the title, or 0 where the box adds them.
     horizontal: i32,
+    /// The box adds the distance on one side, and `horizontal` still counts both.
+    pub(super) one_side: bool,
     vertical: bool,
     pub(super) column: bool,
     pub(super) gap: i32,
     pub(super) symbol_extent: i32,
+    /// The host draws a title that is too wide on more lines, so the button grows with them.
+    pub(super) wraps: bool,
+    #[cfg(exact_host_appkit)]
+    fitted_height: i32,
 }
 
 impl ButtonChrome {
-    fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
-        use exact_core::style_ir::{FlexDirection, StylePropId as P, StyleValue};
-        let owns = |a, b| {
-            !cfg!(target_os = "ios")
-                || !(style.written(P::PADDING) || (style.written(a) && style.written(b)))
-        };
-        let column = matches!(
-            style.flex_direction,
-            FlexDirection::Column | FlexDirection::ColumnReverse
-        );
-        let gap_val = if column { style.gap[0] } else { style.gap[1] };
-        let gap = match gap_val {
+    pub(super) fn for_title(style: &ComputedStyle, symbol_extent: i32, insets: i32) -> Self {
+        use exact_core::style_ir::{StylePropId as P, StyleValue};
+        let owns =
+            |a, b| !UIKIT || !(style.written(P::PADDING) || (style.written(a) && style.written(b)));
+        let (column, gap) = style.caption_axis();
+        let gap = match gap {
             StyleValue::Length(units) => units.max(0),
             StyleValue::Points(bits) => {
                 let px = f32::from_bits(bits);
@@ -55,14 +58,22 @@ impl ButtonChrome {
             } else {
                 0
             },
+            one_side: UIKIT && style.written(P::PAD_LEFT) != style.written(P::PAD_RIGHT),
             vertical: owns(P::PAD_TOP, P::PAD_BOTTOM),
             column,
             gap,
             symbol_extent,
+            wraps: false,
+            #[cfg(exact_host_appkit)]
+            fitted_height: 0,
         }
     }
 
     pub(super) fn dimensions(self, height: i32) -> [i32; 3] {
+        #[cfg(exact_host_appkit)]
+        if self.fitted_height > 0 {
+            return [self.horizontal, 0, self.fitted_height];
+        }
         [
             if self.standard { self.horizontal } else { 0 },
             if self.standard && self.vertical {
@@ -98,6 +109,18 @@ impl CoreLayoutDriver {
         !self.dirty_buttons.is_empty()
     }
 
+    /// Windows and UIKit wrap by default. AppKit wraps on request.
+    fn wraps_title(button: &ComputedStyle, caption: Option<&ComputedStyle>) -> bool {
+        let wraps = UIKIT || cfg!(windows);
+        if !wraps && !cfg!(exact_host_appkit) {
+            return false;
+        }
+        match ComputedStyle::title_line_break(caption, Some(button)) {
+            0 => wraps,
+            line_break => line_break == 2,
+        }
+    }
+
     /// Rebuild dirty native buttons and pop-ups once per flush after installing
     /// the session's `TextSource` (`LLP 1258.003` D1).
     fn flush_dirty_buttons(&mut self) {
@@ -124,14 +147,22 @@ impl CoreLayoutDriver {
             let mut caption_font = None;
             let mut symbol = None;
             let mut custom_caption = false;
-            self.collect_button_caption(
+            let first = self.collect_button_caption(
                 button,
                 &mut joined,
                 &mut caption_font,
                 &mut symbol,
                 &mut custom_caption,
             );
-            let face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
+            if joined.is_empty() {
+                joined.push_str(button.text.trim());
+            }
+            let subtitle = if BUTTON_SUBTITLES {
+                self.split_subtitle(button, &mut joined, &mut caption_font)
+            } else {
+                None
+            };
+            let mut face = symbol.and_then(|child| self.intrinsic.get(&child).copied());
             let mut titles = None;
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
@@ -168,6 +199,16 @@ impl CoreLayoutDriver {
                     Err(title) => joined = title,
                 }
             }
+            let mut kept = None;
+            if let (Some((width, _)), Some(id), Some(titles)) = (&mut face, symbol, &titles) {
+                let old = self.face_rooms.first().and_then(|rooms| rooms.get(&id));
+                let shown = [joined.as_str(), titles];
+                let fit = self.fit_face(*width, old.copied(), shown, effective_font, style);
+                if let Some((largest, room)) = fit {
+                    kept = Some((id, (*width, room)));
+                    *width = largest;
+                }
+            }
             // Keep the last cell measurement across source edits. The worker can
             // coalesce them and AppKit need not report an unchanged face again.
             #[cfg(all(exact_host_appkit, any(not(exact_core_product), exact_canvas_images)))]
@@ -176,25 +217,63 @@ impl CoreLayoutDriver {
                 .and_then(|child| self.nodes.find(&slot_key(child)))
                 .filter(|meta| meta.text.starts_with("symbol:"))
                 .map_or(0, |meta| font_size(meta.kind, &meta.style).units.max(0));
-            let leaf = leaf::CoreLeaf::with_natural(
+            let insets = self.title_insets;
+            #[cfg(exact_text_limit)]
+            let insets = insets.min(title_insets(style.most_body()));
+            let chrome = ButtonChrome {
+                wraps: Self::wraps_title(style, first),
+                ..ButtonChrome::for_title(style, symbol_extent, insets)
+            };
+            #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+            let (effective_font, chrome) = {
+                let size = style.button_configuration()[1];
+                let sample = (size != 0 && chrome.standard && subtitle.is_none())
+                    .then(|| {
+                        self.measurer
+                            .borrow()
+                            .control_metrics(LayoutKind::Button, size)
+                    })
+                    .flatten();
+                match sample {
+                    Some([horizontal, fitted_height, points]) => {
+                        let font = if custom_caption || style.text.font() {
+                            effective_font
+                        } else {
+                            effective_font.resized(points, style.text.start)
+                        };
+                        (
+                            font,
+                            ButtonChrome {
+                                horizontal,
+                                fitted_height,
+                                ..chrome
+                            },
+                        )
+                    }
+                    None => (effective_font, chrome),
+                }
+            };
+            let mut leaf = leaf::CoreLeaf::with_natural(
                 LayoutKind::Button,
                 DriverText::from_owned(joined),
                 titles,
                 effective_font,
                 face,
-                Some(ButtonChrome::for_title(
-                    style,
-                    symbol_extent,
-                    self.title_insets,
-                )),
+                Some(chrome),
                 self.measurer.clone(),
                 self.asked.clone(),
             );
+            if let Some(subtitle) = subtitle {
+                leaf.set_subtitle(subtitle);
+            }
             let leaf: Rc<dyn MeasureLeaf> = match self.typography {
                 Some(attach) => attach(leaf, style),
                 None => Rc::new(leaf),
             };
             self.install_button_leaf(id, key, leaf);
+            if let Some((symbol, room)) = kept {
+                self.set_face_room(symbol, Some(room));
+            }
         }
     }
 
@@ -363,14 +442,17 @@ impl CoreLayoutDriver {
                 return Err(LayoutRefusalKey::UNSTABLE_INSETS);
             }
         }
-        for (i, &slot) in dirty_emit.iter().enumerate() {
+        let mut i = 0;
+        while let Some(&slot) = dirty_emit.get(i) {
             if i % 32 == 0 {
                 slices.charge().await;
             }
-            let key = slot_key(slot);
+            let (at, key) = (i, slot_key(slot));
+            i += 1;
             let Some(meta) = self.nodes.find(&key) else {
                 continue;
             };
+            let left = meta.travel_left().is_some();
             let delta = if meta.participates {
                 let offset = self.placed_box_offset(slot, meta);
                 let first_line = meta.first_baseline;
@@ -390,13 +472,23 @@ impl CoreLayoutDriver {
                     shrunk,
                     participates: true,
                     interior: meta.interior.clone(),
+                    left,
                 }
             } else {
                 PublishedDelta::default()
             };
             if meta.last_delta.as_ref() != Some(&delta) {
+                // The children of such a scroll container move with the end of its content.
+                if left || meta.last_delta.as_ref().is_some_and(|last| last.left) {
+                    let boxes = meta.key.map(|key| self.job.tree().children(key));
+                    for child in boxes.into_iter().flatten() {
+                        if let Some(child) = self.scene_slot((*child, 0)) {
+                            dirty_seen.push(&mut dirty_emit, child);
+                        }
+                    }
+                }
                 let output = delta.to_delta(slot);
-                if !saved.contains(&i) {
+                if !saved.contains(&at) {
                     self.save_meta(slot);
                 }
                 self.nodes.find_mut(&key).unwrap().last_delta = Some(delta);

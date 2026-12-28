@@ -110,8 +110,8 @@ component App:
     text "Read"
 "#;
     let stream = "module:\n  stream read: string latest-value\n";
-    let error = compiled(resource, stream, &[lock("version = 4\n")]).unwrap_err();
-    assert!(error.contains(&format!("write {LIB}")), "{error}");
+    let streamed = compiled(resource, stream, &[lock("version = 4\n")]).unwrap();
+    assert!(streamed.is_some_and(|digest| Some(digest) != first));
     let present = READ.replace("async", "present");
     let error = compiled(&action, &present, &[lock("version = 4\n")]).unwrap_err();
     assert!(error.contains("Windows runs"), "{error}");

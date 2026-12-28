@@ -146,3 +146,47 @@ component App:
         .collect();
     assert_eq!(leaves, [true, false]);
 }
+
+#[test]
+fn a_fixed_button_holds_its_literal_caption_in_its_own_entry() {
+    // Writing the list gives this small page a binding graph. The page is too small for the
+    // release specializations that leave out equal entries by themselves.
+    let source = r#"component App
+  state count: number = 0
+  state busy: bool = false
+  state rows: number[] = [1]
+  action add
+    count = count + 1
+    busy = !busy
+    rows = rows.concat([2])
+  view
+    column
+      button press=add
+        text "Fixed"
+      button press=add
+        text `Count ${count}`
+      button press=add disabled=busy
+        text "Busy"
+      for row in rows key=row
+        text `${row}`
+"#;
+    let manifest = r#"{"name":"Caption","app":{"id":"test.caption","name":"Caption"}}"#;
+    // The column is node 0. Each button is followed by its caption.
+    let buttons = [(1, 2), (3, 4), (5, 6)];
+    for (development, own_entry) in [(false, [false, true, true]), (true, [true; 3])] {
+        let (dir, built) = crate::tests::build_app(manifest, source, development);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+        for ((button, caption), own) in buttons.into_iter().zip(own_entry) {
+            let case = format!("development {development}, button n{button}");
+            assert!(page.contains(&format!("kept('n{button}',")), "{case}");
+            assert_eq!(page.contains(&format!("kept('n{caption}',")), own, "{case}");
+            let entry = page
+                .split("function ")
+                .find(|body| body.contains(&format!("key:'n{button}'+k")))
+                .unwrap();
+            let inside = entry.contains(&format!("key:'n{caption}'+k"));
+            assert_eq!(inside, !own, "{case}: {entry}");
+        }
+    }
+}

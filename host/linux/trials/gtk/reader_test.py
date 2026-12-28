@@ -43,6 +43,8 @@ def exercise(executable):
         (root / "app.contract").write_text(
             page_source.rstrip() + '\n      button "After list" press=reset\n'
         )
+        (root / "app.json").write_text(
+            '{"app": {"id": "org.exact.reader", "name": "Exact Reader"}}')
         local = root / "nested.html"
         local.write_text("<p>Unexpected file</p>")
         page = (fixture / "message.html").read_text()
@@ -60,8 +62,8 @@ a { display: block; height: 30px; font-family: example, sans-serif }
 <a href="data:text/html,Other">Data</a>
 <form action="URL/form"><button>Submit</button></form>
 <img alt="Icon" src="URL/image" onerror="document.body.innerText='Changed'">
-<iframe width="1" height="1" src="URL/frame"></iframe>
-<iframe width="1" height="1" src="FILE"></iframe></div>
+<iframe tabindex="-1" width="1" height="1" src="URL/frame"></iframe>
+<iframe tabindex="-1" width="1" height="1" src="FILE"></iframe></div>
 """.replace("URL", url).replace("FILE", local.as_uri())
         (root / "message.html").write_text(page + probes)
         with subprocess.Popen([executable, root]) as app:
@@ -134,15 +136,18 @@ def drive(app):
     window = send("search", "--all", "--pid", app.pid, "--name", "^Exact Reader$")
     send("windowfocus", window, "windowsize", window, 800, 1010)
     layout(90, 312)
+    names = ("Local message", "Ordinary", "New window", "Download", "Data", "Submit")
     stops = sorted(column, key=lambda node: bounds(node)[1])
     assert len(stops) == 8
+    # The inline document has nothing to focus. The other one gives the focus to what is in it.
+    stops[5:6] = [find(stops[5], name) for name in names]
     for key, order in (("Tab", stops + stops[:1]), ("shift+Tab", reversed(stops))):
         for expected in order:
             send("key", key)
             observe(f"{key} to {expected.name} at {bounds(expected)}",
                     lambda: expected.getState().contains(spi.STATE_FOCUSED))
 
-    for name in ("Ordinary", "New window", "Download", "Data", "Local message", "Submit"):
+    for name in names:
         link = observe(name, lambda: find(column, name))
         assert link.queryAction().doAction(0), name
         layout(90, 312)

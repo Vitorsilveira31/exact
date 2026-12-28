@@ -1,0 +1,25 @@
+use authenticate, canAuthenticate, LocalAuthCapabilities, LocalAuthResult from "@exact/local-auth"
+type Page = { visibilityState: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation ability as shape LocalAuthCapabilities
+  mutation result as shape LocalAuthResult
+  derive type = ability?.biometryType ?? ""
+  derive open = match result { case some(r) => r.status == "authenticated", case none => false }
+  action read:
+    send ability = canAuthenticate()
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  action lock:
+    if !pending(result):
+      result = none
+  task reading when page.visibilityState == "visible" key=page.visibilityState:
+    change(read)
+  task locking when page.visibilityState == "hidden" key=page.visibilityState:
+    change(lock)
+  view:
+    column:
+      if open:
+        text "correct horse battery staple" testId="phrase"
+      else:
+        button (type == "face" ? "Unlock with your face" : type == "fingerprint" ? "Unlock with your fingerprint" : "Unlock") press=unlock disabled=pending(result) testId="unlock"

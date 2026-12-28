@@ -1,0 +1,78 @@
+routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+
+type Product = {
+  name: string,
+  price: number,
+}
+type Window = {
+  width: number,
+}
+type Stock = {
+  left: number,
+}
+
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+source stock(id: string) -> Stock:
+  url "https://shop.example/api/stock/{id}"
+
+component App:
+  derive route = top(nav)
+  derive open = route.name == "product"
+  resource item = product(route.params.id) when open as shape Product else empty()
+  resource shelf = stock(route.params.id) when open as shape Stock else empty()
+  resource window = exactViewport() as shape Window
+  resource local = exactTime()
+  derive wide = window.width > 600
+  derive size = `${window.width}`
+  resource near = stock(size) when open as shape Stock else empty()
+  resource rest = stock("rest") when open && wide as shape Stock else empty()
+  resource small = stock("small") when open && !wide as shape Stock else empty()
+  resource sizes = stock(id) for id in (!open ? [] : wide ? ["large", "wide"] : ["slim"]) as shape Stock
+  state units = "EUR" persist
+  resource offer = stock(units) when open as shape Stock else empty()
+  state ticks = 0
+  task tick mount:
+    every(200, count)
+  action count:
+    ticks = ticks + 1
+  action dollars:
+    units = "USD"
+  action again:
+    refresh item
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow gap=12 padding=16:
+      if open:
+        text item.name testId="name" role="heading" aria-level=1 font-size=28
+        text `${item.price} ${units}` testId="price"
+        text (wide ? "wide" : "narrow") testId="window"
+        text (pending(local) ? "no clock" : local.timeZone) testId="clock"
+        text (ticks > 0 ? "ticking" : "0 ticks") testId="ticks"
+        text (current(offer) ? `offer ${units}` : "asking") testId="offer"
+        text (pending(near) ? "near" : `near ${near.left}`) testId="near"
+        text (current(small) ? "small" : "not small") testId="small"
+        text `${sizes.length} sizes` testId="sizes"
+        text (pending(rest) ? "rest" : `rest ${rest.left}`) testId="rest"
+        button press=dollars testId="dollars":
+          text "Dollars"
+        text failed(shelf) ? "Ask in the shop" : `${shelf.left} left` testId="left"
+        SaveButton()
+        button press=again testId="again":
+          text "Refresh"
+        link href="/" testId="back":
+          text "All products"
+      else:
+        link href="/products/7" testId="open":
+          text "Product 7"
+
+component SaveButton():
+  state saved = false
+  action save:
+    saved = !saved
+  view:
+    button press=save testId="save":
+      text saved ? "Saved" : "Save"

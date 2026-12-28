@@ -871,7 +871,7 @@ struct ProbeMain {
     )
     .map_err(|e| e.to_string())?;
 
-    let private_container_anchor = "  @unknown default:\n    // UIKit's accessibility bundle reports private container types (e.g. rawValue 12 on\n    // plain UIScrollView) for views that still traverse subviews instead of an explicit list.\n    return view.accessibilityTraits.contains(.tabBar)";
+    let private_container_anchor = "  [.semanticGroup, .landmark, .list, .dataTable].contains(view.accessibilityContainerType)";
     assert!(
         auto_list_src.contains(private_container_anchor),
         "AutomationList.swift private container type anchor missing"
@@ -881,13 +881,13 @@ struct ProbeMain {
         &seed_private_container_path,
         auto_list_src.replacen(
             private_container_anchor,
-            "  @unknown default:\n    return true",
+            "  view.accessibilityContainerType != .none",
             1,
         ),
     )
     .map_err(|e| e.to_string())?;
 
-    let inline_modal_anchor = "  let entered =\n    isModal\n    ? false\n    : root.isTraversedBySubviews(scope, stoppingAt: boundary, publishes: publishes)";
+    let inline_modal_anchor = "  let entered =\n    !isModal && root.isTraversedBySubviews(scope, stoppingAt: boundary, publishes: publishes)";
     assert!(
         auto_list_src.contains(inline_modal_anchor),
         "AutomationList.swift inline modal anchor missing"

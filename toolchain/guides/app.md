@@ -51,12 +51,17 @@ Omit credentials, query strings and fragments from the URL.
 
 - On iOS, the [Mac worker](store.md#prepare-on-a-mac) validates and
   bundles the file when it builds a native app from source. The prebuilt
-  development host used by `exact build ios` refuses it.
+  development host used by `exact build ios` refuses it. The build adds
+  what the app's plan needs to the bundled file's `linked_capabilities`,
+  under `host.ios.v1` and `exact.module.v1` (see
+  [Sign an iOS update](#sign-an-ios-update)). Do not declare these names
+  yourself.
 - On macOS, build from source without a host pack, collections or bundled
   HTML pages to include the validated file. The build adds the host
   features it linked to the bundled file's `linked_capabilities`, under
-  `host.macos.v1` (see [Sign a Mac update](#sign-a-mac-update)). Do not
-  declare these names yourself.
+  `host.macos.v1` and `exact.module.v1` (see
+  [Sign a Mac update](#sign-a-mac-update)). Do not declare these names
+  yourself.
 - Static web builds validate and bundle the file unless you build a
   fragment. The generated page stages updates and displays the embedded build.
 - Linux reads `delivery.json` only when `host.linux.updates` is set in
@@ -75,6 +80,70 @@ Omit credentials, query strings and fragments from the URL.
   rules on what an app may download still apply. The APK grows by about
   6 MB (3 MB compressed), because it holds the update library and an
   engine for any plan instead of only its own.
+
+### Let updates use new expressions
+
+An iOS or Mac release contains the expressions of its own screens and actions
+and no others. An update that changes `count == 1` to
+`count > 0 && count < 3`, or adds a line of text, then needs a new binary. To
+let later updates use any expression, add this to `app.json` before the
+release build:
+
+```json
+{
+  "host": {
+    "ios": { "updates": { "expressions": "any" } },
+    "macos": { "updates": { "expressions": "any" } }
+  }
+}
+```
+
+The setting applies when a release build includes `delivery.json`. Other
+builds ignore it. An installed binary keeps what it was built with, so the
+setting helps from the next binary on.
+
+Updates to that binary can use every operator and function that the
+platform supports, new text, and new calculations in `derive`s and
+actions. These changes still need a new binary:
+
+- a kind of style value that the binary does not read, such as the first
+  `padding-top="env(safe-area-inset-top)"`
+- a kind of element, attribute, event, command or declaration that the app
+  uses nowhere yet, such as its first `input`, `if`, `for`, `disabled`,
+  timer or `fetch`
+- an `input` with a `type` that the app uses nowhere yet, or its first
+  switch, stepper, `textarea`, `label` or `dialog`
+- the first `input` whose `type` depends on a function call, such as
+  `type=(name.includes("@") ? "email" : "text")`
+- the first `text` inside another `text`, and the first `text` that holds an
+  image or an element with padding, a border or a background
+- native parts, permissions and modules that the binary lacks
+- [values that the build writes into the app](#values-that-an-update-cannot-change)
+- a function that a later version of Exact adds
+- the first `testId`, if UI tests have to find it. The check does not report
+  this one.
+
+Run the [check for each installed build](#check-expressions-and-style-values-for-an-ios-build)
+before you publish an iOS update. It names what the binary lacks. An iOS
+app also refuses an update with a missing kind when it next starts, keeps
+the release that it ran before, and names the kind in its log, for example
+`node.TextInput` for a first `input`. A Mac app writes the same reason to
+standard error, and returns to its last good release after two failed
+launches.
+Neither notices a changed value that the build writes into the app.
+
+The binary grows by the part of the evaluator that the app does not use
+itself. Hello grows most, because its own release cannot even change its
+text. For arm64 devices we measured these executables:
+
+| App | Without the setting | With the setting |
+| --- | --- | --- |
+| Hello, one line of text | 1.62 MB | 3.19 MB |
+| One `state` and one condition | 3.15 MB | 3.57 MB |
+| [Shop](../../apps/shop/README.md) | 8.78 MB | 8.83 MB |
+
+Android, Linux and web apps evaluate any expression that an update brings
+and need no setting. The same holds for an iOS app with a `canvas`.
 
 ### Create a trust root
 
@@ -132,18 +201,82 @@ file. If writing fails after reserving a sequence, use a higher one.
 Keep the private keys and sequence file together on the signing machine.
 Stage the update to check its blobs and compatibility before publishing.
 
+### Sign an iOS update
+
+Build the candidate from source with the same `delivery.json`. Take two
+parts of the manifest from the files at the top of the built app:
+
+- Copy `linked_capabilities` from its `delivery.json` unchanged.
+- Copy every entry of its `delivery-assets.json` into the manifest's
+  `assets`, beside `evolution.json`, and publish the files as blobs. The
+  entries are `hello.plan` (`origin.plan` for an app with an origin
+  collection) and `vectors.bin`, and `app.ibc` and `launch.exls` if the app
+  has them. An app downloads only the blobs it does not have.
+
+`vectors.bin` holds the app's drawings. A plan names a drawing by its place
+in the app, so an element added above an `svg` changes the numbers, and each
+plan needs the file from its own build.
+
+`linked_capabilities` has names that start with `exact.module.v1.` for
+native modules the build links (such as a `local/` module or `@exact/maps`)
+and for [the `app.json` settings the build
+records](#values-that-an-update-cannot-change).
+
+The list can also hold these names, which start with `host.ios.v1.`:
+
+- `host.ios.v1.vectors`, for an app with an `svg` or an icon drawn from a
+  template. The installed app then refuses every update without a
+  `vectors.bin`.
+- `host.ios.v1.vectors-<part>`, for each part of the drawing code that only
+  some apps have. `clips` is for a clip or a mask, `gradients` for a gradient,
+  `moving` for a transition or for dashes with a computed list, offset or
+  outline, and `color:<name>` for a system colour. An installed app has only
+  the parts that its own drawings need. It refuses an update with another
+  part, so ship a new binary with the first drawing that uses one.
+- `host.ios.v1.file:font-stacks.json#<sha256>`, for an app with its own
+  `font-family` lists. An update cannot bring fonts, so the installed app
+  refuses an update with another list and keeps its current release. Ship a
+  new binary for new fonts.
+- `host.ios.v1.routes#<sha256>`, for an app with split widths, or with sheet
+  stops, sizes or options. See
+  [values that an update cannot change](#values-that-an-update-cannot-change).
+- `host.ios.v1.worlds:<name>#<sha256>`, for an app with worlds. `<name>` is
+  the world of a `canvas` that names none. The same section describes it.
+- `host.ios.v1.widget:<kind>#<sha256>`, for each entry of `widgets`. An
+  update cannot bring a widget, so the installed app takes only updates with
+  the same widgets, for example not one with
+  `widget card, which only a new binary can change`. A name for each entry of
+  `live_activities` starts with `host.ios.v1.activity:`.
+
+An app refuses an update that lists a name its own `delivery.json` lacks,
+for example with `capability host.ios.v1.vectors`. A binary from a build
+that did not record these names keeps its own drawings, so ship a new
+binary once to update them.
+
+`exact push --check` refuses an iOS candidate whose `vectors.bin` is not the
+file of its plan. It also refuses one that leaves out a name its plan needs,
+unless its drawings, font lists and route settings have the same numbers as in
+the `--recovery` release. You can leave a name out in that case to reach a
+binary without it. Such a binary keeps the drawings it was built with, so pass
+the snapshot of its embedded generation as `--recovery`, also for a later
+update. The check cannot tell a world from a `canvas` that the app draws: leave
+out `host.ios.v1.worlds` only if no element above a `canvas` came or went. The
+check reads `hello.plan` only, so compare the parts of an app with an origin
+collection yourself.
+
 ### Sign a Mac update
 
 A Mac executable runs only the host features its build linked. Build the
 candidate from source with the same `delivery.json`, then copy
 `linked_capabilities` from the candidate's bundled
 `Contents/Resources/delivery.json` into the manifest unchanged. The list
-names the features the candidate's plan selected and has one
-`host.macos.v1.plan:<sha256>` entry, the digest of the candidate's
-`Contents/Resources/plan.bin`. Ship that `plan.bin` as the manifest's
-`plan.bin` asset. If the candidate bundle also has
-`Contents/Resources/app.ibc`, ship it as the `app.ibc` asset: the
-installed app loads the plan and its bytecode as one pair.
+names the features the candidate's plan selected, the digests of the
+candidate's `plan.bin` and `vectors.bin`, and `exact.module.v1.` names for
+linked native modules and [recorded `app.json`
+settings](#values-that-an-update-cannot-change). Copy every entry of the
+candidate's `Contents/Resources/delivery-assets.json` into the manifest's
+`assets`: `plan.bin`, the drawings in `vectors.bin`, and `app.ibc` if the
+app has it. The installed app loads the files of one release together.
 
 `exact push` does not take a Mac target. Review the manifest, use the
 SHA-256 of its bytes as `approved_sha256`, and pass the installed build's
@@ -152,7 +285,7 @@ bundled `delivery.json` to `exact sign`. Publish the resulting
 the directory that contains it.
 
 The signer refuses a manifest that lists the features of another
-`plan.bin`. The signer, and the installed app when it fetches the
+`plan.bin` or `vectors.bin`. The signer, and the installed app when it fetches the
 update, refuse a manifest without the list (`capability
 host.macos.v1`) and one that names a feature the installed executable
 did not link, for example `capability host.macos.v1.tooltips`. The app
@@ -161,11 +294,17 @@ feature from the update.
 
 The list covers the host selection and the engine's native tables. The
 installed app still checks other engine tables, such as expressions and
-properties, when it opens the plan, and returns to the last good release
-after two failed launches. The check compares feature names, not values
-that the build writes into the app, such as route sheet heights. A Mac
-app built before the build recorded its features refuses every update
-that lists them; give it a new executable.
+properties, when it opens the plan, and returns to the last good release after
+two failed launches. An app with its own `font-family` lists names the digest
+of its font table, so it refuses an update with another one. The list also
+names the digests of the [route settings and canvas
+worlds](#values-that-an-update-cannot-change). A Mac app whose build recorded
+no features refuses every update that lists them, and one that keeps its
+drawings in the app refuses an update with drawings (`capability
+host.macos.v1.vectors-file`). Give both a new executable. A candidate built
+with [`host.macos.updates`](#let-updates-use-new-expressions) lists
+`host.macos.v1.core.any_expression`, so build it without the setting for an
+installed app that lacks it.
 
 ### Sign an Android update
 
@@ -178,10 +317,10 @@ from its APK, which is a ZIP archive:
   names the features the candidate's plan selected, its bundled images,
   fonts and videos with their digests, and the digests of the files in
   the next step.
-- Copy `assets/delivery-assets.json` as the manifest's `assets`. It names
-  `app.plan`, and `app.ibc` and `vectors.bin` if the app has them. Publish
-  all of them: the installed app takes none of these files from its APK
-  once an update runs.
+- Copy `assets/delivery-assets.json` as the manifest's `assets`. Publish
+  `app.plan` and every other file it lists. These can include `app.ibc`,
+  `vectors.bin` and `app.collection`. An APK with a collection requires
+  the declaration from the same build as the update's plan.
 - Set `schema` to the versions of the app's saved data that the update
   reads and writes. For the `schema_version` 1 in `delivery.json` it is
   `{"min_read": 1, "max_read": 1, "writes": 1}`.
@@ -216,6 +355,48 @@ higher sequence to run again, also after a new APK. Before you build an
 APK that is newer than the published update, set `targets_seq_floor` in
 `delivery.json` to that update's sequence. The APK then refuses it and
 every earlier one, and waits for a higher sequence.
+
+### Values that an update cannot change
+
+An iOS or Mac build writes the split widths, sheet stops, sheet sizes and
+sheet options of a route into the app under the number of the route. On iOS, a
+page that sets its own `detents` has them under its place in the app.
+`linked_capabilities` names the digest of these settings, as
+`host.ios.v1.routes#<sha256>` or `host.macos.v1.routes#<sha256>`. The
+installed app refuses an update with other settings or numbers, with `route
+settings, which only a new binary can change`, and keeps its current release.
+Ship a new binary for an update that does one of these:
+
+- changes, adds or removes such a setting
+- adds or removes a route above a route that has one
+- adds or removes an element above a page that sets its own `detents`
+
+A new route below them, or a new text on a screen, needs no new binary.
+
+In an app with worlds, the build also writes which world a `canvas` shows
+under the place of the `canvas` in the app. The list names the digest as
+`host.ios.v1.worlds:<name>#<sha256>` or `host.macos.v1.worlds:<name>#<sha256>`.
+The installed app refuses an update that adds or removes an element above a
+`canvas`, or shows another world in one, with `canvas worlds, which only a new
+binary can change`. Ship a new binary for it.
+
+A binary from a build that did not record these names refuses an update that
+lists them, and a binary that has a name refuses one that leaves it out. Ship a
+new binary once to update such an app.
+
+An iOS or Mac build also records these `app.json` settings in
+`linked_capabilities` under `exact.module.v1.`, even for an app without a
+native module:
+
+- the keys in `host.ios.infoPlist` for iOS, or `host.macos.infoPlist` for
+  macOS
+- each `protocol_handlers` entry, unless its scheme is `http` or `https` or it
+  sets `distribution_only: true`
+- on iOS, `"audio"` in `host.ios.backgroundModes`
+
+The installed app refuses an update whose list has a setting that its own
+build did not record. An update can keep or drop a recorded setting. To add or
+change one, ship a new binary.
 
 ## Check one pair of updates
 
@@ -287,6 +468,11 @@ earlier check.
 Use a version 2 record. A missing, mismatched or expression-only record
 stops the command with `not checked`.
 Dynamic world products and separate Canvas archives have no fixed record.
+A build with [`"expressions": "any"`](#let-updates-use-new-expressions)
+records the instructions and functions of its evaluator and the kinds of
+element, attribute, event, command and declaration that the app uses.
+`result.ios_kinds` reports the kinds. A new expression passes unless a
+later version of Exact added the function.
 Omitting the option skips the check and leaves the receipt unchanged.
 
 The check counts missing expression uses and style bindings that need
@@ -297,7 +483,10 @@ expression for padding can require a computed length reader. The check also
 catches a first `letter-spacing` without typography support, a computed
 border width on an unlinked edge and changes to linked keyframe stops.
 If the check reports `evaluator.body-unlinked` or `style.value-unlinked`,
-ship a new binary or revert the edit.
+ship a new binary or revert the edit. To avoid the first report in later
+updates, [build the new binary for any expression](#let-updates-use-new-expressions).
+Such a build can report `plan.kind-unlinked` for a first `input` or `if`.
+The installed app refuses the same kinds.
 
 Coverage excludes animation playback, runtime results of open style
 expressions, layout admission, native providers, imported modules,
@@ -322,6 +511,9 @@ or run the engine off the main thread.
 On iOS, a Check Now button can call `deliveryCheck()` with the same
 configuration. Read `checkStatus`, `staged` and the running `seq`
 through `exactDelivery()`.
+
+On Android and Linux, `refusedReason` and `refusedSeq` tell the app
+[why the device refused an update](../../modules/BUILTINS.md#read-the-apps-release).
 
 Linux also supplies the version and build number. In live mode, a Linux
 app can offer an update when `staged` is true and switch to it with

@@ -324,7 +324,7 @@ pub(crate) fn style_binding(
         .last()
 }
 
-fn token_index(plan: &Plan, name: &str) -> Option<usize> {
+pub(crate) fn token_index(plan: &Plan, name: &str) -> Option<usize> {
     plan.theme.iter().position(|t| plan.str(t.name) == name)
 }
 
@@ -411,8 +411,10 @@ impl Ink {
         };
         for &tuple in &self.slots {
             let value = if let Some((binding, value)) = owner {
-                let (style, _) = read(plan, binding, value, tuple)?;
-                styles::value(&style, StyleId::TextColor, styles::Printer::Color, plan)?
+                let (_, names) = read(plan, binding, value, tuple)?;
+                crate::dial::print(plan, binding, value, tuple, &names, |style| {
+                    styles::value(style, StyleId::TextColor, styles::Printer::Color, plan)
+                })?
             } else {
                 "initial".into()
             };
@@ -450,7 +452,7 @@ pub(crate) struct Declaration {
     pub text: String,
     pub root_height: bool,
     pub opaque_background: bool,
-    pub paired: bool,
+    pub sides: styles::Sides,
 }
 
 pub(crate) fn leaf(
@@ -463,14 +465,21 @@ pub(crate) fn leaf(
     let first_tuple = *tuples.first().expect("a style has a tuple");
     let (style, names) = read(plan, b, value, first_tuple)?;
     let id = StyleId::from_bit(b.id as u32).expect("validated style");
+    let follows = crate::dial::follows(plan, &names, tuples);
+    let print = |tuple, names: &[Box<str>]| {
+        crate::dial::print(plan, b, value, tuple, names, |style| {
+            styles::own_declaration(style, id, plan)
+        })
+    };
+    let sides = |style: &StyleProps| styles::row_sides(style, id, b.written);
     let mut first = Declaration {
-        text: styles::own_declaration(&style, id, plan)?,
+        text: print(first_tuple, &names)?,
         root_height: styles::root_value(&style),
         opaque_background: id == StyleId::BackgroundColor && crate::ground::opaque(&style),
-        paired: styles::paired_value(style.get(id)),
+        sides: sides(&style),
     };
     census.local_insets |= plan.facts.local_insets.get();
-    let Some(name) = names.first().filter(|_| tuples.len() > 1) else {
+    let Some(name) = names.first().filter(|_| tuples.len() > 1 || follows) else {
         crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, !names.is_empty()));
     };
@@ -480,7 +489,7 @@ pub(crate) fn leaf(
     let window = crate::window_mode::enabled(plan);
     let mut arms = vec![(first_tuple, first.text.clone())];
     for &tuple in tuples.iter().skip(1) {
-        let (other, _) = read(plan, b, value, tuple).map_err(|_| refuse())?;
+        let (other, others) = read(plan, b, value, tuple).map_err(|_| refuse())?;
         if first.root_height != styles::root_value(&other)
             || window
                 && (styles::paired_shadow(&style) != styles::paired_shadow(&other)
@@ -488,14 +497,11 @@ pub(crate) fn leaf(
         {
             return Err(refuse());
         }
-        first.paired |= styles::paired_value(other.get(id));
-        arms.push((
-            tuple,
-            styles::own_declaration(&other, id, plan).map_err(|_| refuse())?,
-        ));
+        first.sides |= sides(&other);
+        arms.push((tuple, print(tuple, &others).map_err(|_| refuse())?));
     }
     census.local_insets |= plan.facts.local_insets.get();
-    if arms.iter().all(|(_, css)| *css == first.text) {
+    if !follows && arms.iter().all(|(_, css)| *css == first.text) {
         crate::tint::apply(plan, id, &mut first.text);
         return Ok((first, true));
     }
@@ -523,14 +529,26 @@ pub(crate) fn leaf(
     } else {
         String::new()
     };
+    // One pinned mode is no window mode, so its value has a variable of its own.
+    let pinned = tuples.len() == 1
+        && names
+            .iter()
+            .filter_map(|name| token_index(plan, name))
+            .any(|i| plan.theme[i].slices.len != 0);
+    let suffix = if pinned {
+        format!("{suffix}-at-{first_tuple}")
+    } else {
+        suffix
+    };
     let prefix = format!("{property}:");
     let (mut axes, mut stride) = (Vec::new(), 1);
     let slice = |t: usize| plan.theme_slices[row.slices.start as usize + t].value;
     for (i, axis) in plan.axes.iter().enumerate().rev() {
         let count = plan.str(axis.values).split('|').count();
-        if names.len() > 1
-            || (0..row.slices.len as usize)
-                .any(|t| t / stride % count + 1 < count && slice(t) != slice(t + stride))
+        if tuples.len() > 1 && names.len() > 1
+            || tuples.len() > 1
+                && (0..row.slices.len as usize)
+                    .any(|t| t / stride % count + 1 < count && slice(t) != slice(t + stride))
         {
             axes.push(i);
         }
@@ -561,7 +579,13 @@ pub(crate) fn leaf(
             .rev()
             .map(|i| format!("[data-exact-mode{operator}{}]", quote(&words[*i])))
             .collect();
-        let selector = if census.fragment_mode.is_some() && crate::window_mode::enabled(plan) {
+        // Every mode has this text, so the app's root declares it.
+        let selector = if follows && selector.is_empty() {
+            crate::dial::root(census).to_owned()
+        } else if (census.fragment.is_some() || census.embed.is_some())
+            && crate::window_mode::enabled(plan)
+        {
+            // In `@scope`, the bare selector matches only what is below the root.
             format!(":scope{selector},{selector}")
         } else {
             selector

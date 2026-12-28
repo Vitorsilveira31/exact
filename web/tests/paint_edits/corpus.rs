@@ -4,6 +4,7 @@ use contract_syntax::{Expr, Lexer, Node, TokenKind};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    fmt::Write,
     fs,
     path::{Path, PathBuf},
 };
@@ -563,6 +564,23 @@ fn a_length_change_before_selection_programs_matches_full_preparation() {
     );
 }
 
+/// An app has one design. The entries of an inline `theme` move into an `app.forma`, to which the
+/// token probes can add theirs.
+fn own_design(source: String) -> (String, Option<String>) {
+    let Some((entries, rest)) = source
+        .strip_prefix("theme:\n")
+        .and_then(|theme| theme.split_once("\n\n"))
+    else {
+        return (source, None);
+    };
+    let mut design = String::from("forma paint\n\ntheme\n");
+    for entry in entries.lines() {
+        let (name, value) = entry.trim().split_once('=').unwrap();
+        writeln!(design, "  {name} = {}", value.trim_matches('"')).unwrap();
+    }
+    (rest.into(), Some(design))
+}
+
 #[test]
 #[ignore = "hourly: compare all paint edit kinds on the publishing app corpus"]
 fn publishing_corpus() {
@@ -603,7 +621,10 @@ fn publishing_corpus() {
         copy(path, &app);
         let source = fs::read_to_string(app.join("app.contract")).unwrap();
         let forma = app.join("app.forma");
-        let original_design = fs::read_to_string(&forma).ok();
+        let (source, original_design) = match fs::read_to_string(&forma) {
+            Ok(design) => (source, Some(design)),
+            Err(_) => own_design(source),
+        };
         for (index, kind) in KINDS.into_iter().enumerate() {
             let text = kind.design(original_design.as_deref()).unwrap();
             let cases = candidates(&source, kind);

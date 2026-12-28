@@ -1,0 +1,11 @@
+<!-- What MapLibre may add to an app with a map. The app asks for a location itself, if it wants one. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <uses-permission android:name="android.permission.INTERNET"/>
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" tools:selector="org.maplibre.android"/>
+  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" tools:selector="org.maplibre.android"/>
+  <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" tools:selector="org.maplibre.android"/>
+  <uses-feature android:name="android.hardware.wifi" tools:node="remove" tools:selector="org.maplibre.android"/>
+  <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>
+  <application android:appComponentFactory="androidx.core.app.CoreComponentFactory"/>
+</manifest>

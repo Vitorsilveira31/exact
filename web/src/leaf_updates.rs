@@ -1,7 +1,11 @@
 //! Scalar leaves update through the same prepared rows and DOM patcher.
 use crate::control_emission::select;
 use crate::events::Template;
-use crate::{active, plan::Plan, projection::props};
+use crate::{
+    active,
+    plan::Plan,
+    projection::{nodes, props},
+};
 use exact_kernel_style::PropId;
 use exact_plan::{BindingKind, NodesId, Opcode, TypeKind};
 use std::collections::BTreeSet;
@@ -9,7 +13,6 @@ use std::collections::BTreeSet;
 // Only link the incremental text writer if a text binding reads a slot
 // behind an editable textarea, including through a derive.
 pub(crate) fn text_preview(plan: &Plan) -> bool {
-    use crate::projection::nodes;
     let visible = |n: &exact_plan::NodesRow| crate::regions::included(plan, n.parent, n.arm);
     let drafts = plan
         .view_nodes()
@@ -67,10 +70,10 @@ pub(crate) fn flat_controls(plan: &Plan) -> bool {
             .regions
             .iter()
             .any(|r| r.kind == exact_plan::RegionKind::Each)
-        && crate::projection::nodes::controlled(plan)
+        && nodes::controlled(plan)
         && plan.nodes.iter().enumerate().any(|(site, node)| {
             node.node_type == exact_kernel_style::NodeType::Control as u8
-                && !crate::projection::nodes::needs_control(plan, site, &node)
+                && !nodes::needs_control(plan, site, &node)
         })
 }
 pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
@@ -111,7 +114,12 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                 || crate::regions::one_page(plan, arm)
                     .is_none_or(|name| lists.contains(&None) || lists.contains(&Some(name)))
         };
+        let measured = crate::list_window::measured_nodes(plan);
         for (id, node) in plan.nodes.iter().enumerate() {
+            let sized = |binding: &exact_plan::BindingsRow| {
+                measured.contains(&id)
+                    && (binding.id == PropId::Text as u16 || nodes::textarea(plan, &node))
+            };
             // List styling copies each immediate row before the DOM attaches it.
             let copied = crate::grouped::copied(plan, id)
                 || crate::mode::parent(plan, &node).is_some_and(|parent| {
@@ -149,7 +157,7 @@ pub(crate) fn slots<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
                         Some(PropId::Checked | PropId::AccessibilityChecked) => flat,
                         _ => false,
                     };
-                if !leaf || !direct || !plain || copied && may_link(node.arm) {
+                if !leaf || !direct || !plain || sized(&binding) || copied && may_link(node.arm) {
                     exclude(reads);
                 }
             }
@@ -217,12 +225,20 @@ pub(crate) fn indices(plan: &Plan, codes: &[exact_plan::Code]) -> Vec<usize> {
         })
         .collect()
 }
+/// The statement that prepares the scene of a turn.
+pub(crate) fn scene(plan: &Plan) -> &'static str {
+    crate::control_emission::choose(
+        enabled(plan),
+        "prepared=leafPrepare(saved.slots,view);",
+        "prepared=view();",
+    )
+}
 pub(crate) fn turn(plan: &Plan, mut source: String) -> Result<String, String> {
     if enabled(plan) {
         source.before("patch(r,prepared);", "leafCommit();")?;
         source.patch(
             "/*turn.validate*/prepared=view();",
-            "/*turn.validate*/prepared=leafPrepare(saved.slots,view);",
+            &format!("/*turn.validate*/{}", scene(plan)),
         )?;
     }
     Ok(source)

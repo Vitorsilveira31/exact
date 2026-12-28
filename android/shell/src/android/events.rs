@@ -13,7 +13,7 @@ const _: () = {
     );
 };
 
-// Expand the same field reads for NDK events and host-side event doubles.
+// Expand the same field reads for NDK events and events read through Java.
 macro_rules! decode_motion {
     ($event:expr, $input:expr) => {{
         use $crate::boundary::handlers;
@@ -150,7 +150,8 @@ pub(crate) const ANDROID_PAD_AXES: [(i32, u8); 6] = [
     (18, 5), // AXIS_RTRIGGER -> RightTrigger
 ];
 
-/// Decodes joystick generic motion axes into `Input::PadAxis` samples (`LLP 1226.002 D3`).
+/// Decodes joystick generic motion axes, and the hat's directions from `HAT_AXES`, into
+/// `Input::PadAxis` samples (`LLP 1226.002 D3`).
 pub(crate) fn decode_pad_axes(
     source: i32,
     connected: bool,
@@ -180,6 +181,16 @@ pub(crate) fn decode_pad_axes(
             }));
         }
     }
+    // AXIS_HAT_X (15) and AXIS_HAT_Y (16), negative to the left and up.
+    let (x, y) = (axis_value(15), axis_value(16));
+    for (axis, held) in (crate::input::HAT_AXES..).zip([y <= -0.5, y >= 0.5, x <= -0.5, x >= 0.5]) {
+        accepted |= input(crate::Input::PadAxis(crate::PadAxisSample {
+            device,
+            axis,
+            value: f32::from(u8::from(held)),
+            at_ns,
+        }));
+    }
     accepted
 }
 
@@ -189,6 +200,7 @@ pub(crate) use {decode_key, decode_motion, decode_world_key};
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
 mod java {
+    use crate::java_events::{self, FromJava, Key, Motion, NdkEvents, Release};
     use jni::errors::{Error, Result};
     use jni::objects::JObject;
     use jni::sys::jboolean;
@@ -197,42 +209,60 @@ mod java {
     use ndk_sys::*;
     use std::ptr::NonNull;
 
-    struct Event(NonNull<AInputEvent>);
+    struct Event {
+        raw: NonNull<AInputEvent>,
+        release: Release,
+    }
 
     impl Event {
-        fn new(raw: *const AInputEvent, source: &'static str) -> Result<Self> {
-            NonNull::new(raw.cast_mut())
-                .map(Self)
-                .ok_or(Error::NullPtr(source))
+        fn new(
+            env: &mut Env<'_>,
+            java: &JObject<'_>,
+            from: FromJava,
+            release: Release,
+        ) -> Result<Self> {
+            // SAFETY: `NdkEvents::find` gave both functions their NDK signatures.
+            let raw = unsafe { from(env.get_raw().cast(), java.as_raw()) };
+            let raw = NonNull::new(raw).ok_or(Error::NullPtr("the input event"))?;
+            Ok(Self {
+                raw: raw.cast(),
+                release,
+            })
         }
     }
 
     impl Drop for Event {
         fn drop(&mut self) {
-            unsafe { AInputEvent_release(self.0.as_ptr()) };
+            unsafe { (self.release)(self.raw.as_ptr().cast()) };
         }
     }
 
     pub(crate) fn motion(
+        ndk: Option<NdkEvents>,
         env: &mut Env<'_>,
         java: &JObject<'_>,
         input: impl FnMut(crate::input::MotionInput) -> bool,
     ) -> Result<jboolean> {
-        let raw = unsafe { AMotionEvent_fromJava(env.get_raw().cast(), java.as_raw().cast()) };
-        let event = Event::new(raw, "AMotionEvent_fromJava")?;
-        let motion = unsafe { MotionEvent::from_ptr(event.0) };
+        let Some(ndk) = ndk else {
+            return Ok(decode_motion!(Motion::read(env, java)?, input) as jboolean);
+        };
+        let event = Event::new(env, java, ndk.motion, ndk.release)?;
+        let motion = unsafe { MotionEvent::from_ptr(event.raw) };
         Ok(decode_motion!(motion, input) as jboolean)
     }
 
     pub(crate) fn key(
+        ndk: Option<NdkEvents>,
         env: &mut Env<'_>,
         java: &JObject<'_>,
         claims_key: impl FnOnce(i32) -> bool,
         input: impl FnOnce(crate::Input) -> bool,
     ) -> Result<jboolean> {
-        let raw = unsafe { AKeyEvent_fromJava(env.get_raw().cast(), java.as_raw().cast()) };
-        let event = Event::new(raw, "AKeyEvent_fromJava")?;
-        let key = unsafe { KeyEvent::from_ptr(event.0) };
+        let Some(ndk) = ndk else {
+            return Ok(decode_key!(Key::read(env, java)?, claims_key, input) as jboolean);
+        };
+        let event = Event::new(env, java, ndk.key, ndk.release)?;
+        let key = unsafe { KeyEvent::from_ptr(event.raw) };
         Ok(decode_key!(key, claims_key, input) as jboolean)
     }
 
@@ -249,33 +279,44 @@ mod java {
     }
 
     pub(crate) fn world_key(
+        ndk: Option<NdkEvents>,
         env: &mut Env<'_>,
         java: &JObject<'_>,
         claims_key: impl FnOnce(i32) -> bool,
         input: impl FnOnce(crate::Input) -> bool,
     ) -> Result<jboolean> {
-        let raw = unsafe { AKeyEvent_fromJava(env.get_raw().cast(), java.as_raw().cast()) };
-        let event = Event::new(raw, "AKeyEvent_fromJava")?;
-        let key = unsafe { KeyEvent::from_ptr(event.0) };
+        let Some(ndk) = ndk else {
+            let key = Key::read(env, java)?;
+            return Ok(
+                decode_world_key!(key, connected(env, java)?, claims_key, input) as jboolean,
+            );
+        };
+        let event = Event::new(env, java, ndk.key, ndk.release)?;
+        let key = unsafe { KeyEvent::from_ptr(event.raw) };
         Ok(decode_world_key!(key, connected(env, java)?, claims_key, input) as jboolean)
     }
 
     pub(crate) fn world_generic_motion(
+        ndk: Option<NdkEvents>,
         env: &mut Env<'_>,
         java: &JObject<'_>,
         input: impl FnMut(crate::Input) -> bool,
     ) -> Result<jboolean> {
-        let raw = unsafe { AMotionEvent_fromJava(env.get_raw().cast(), java.as_raw().cast()) };
-        let event = Event::new(raw, "AMotionEvent_fromJava")?;
-        let source = unsafe { AInputEvent_getSource(event.0.as_ptr()) };
-        let device = unsafe { AInputEvent_getDeviceId(event.0.as_ptr()) };
-        let at_ns = unsafe { AMotionEvent_getEventTime(event.0.as_ptr()) } as u64;
+        let connected = connected(env, java)?;
+        let Some(ndk) = ndk else {
+            return Ok(java_events::pad(env, java, connected, input)? as jboolean);
+        };
+        let event = Event::new(env, java, ndk.motion, ndk.release)?;
+        let raw = event.raw.as_ptr();
+        let source = unsafe { AInputEvent_getSource(raw) };
+        let device = unsafe { AInputEvent_getDeviceId(raw) };
+        let at_ns = unsafe { AMotionEvent_getEventTime(raw) } as u64;
         let accepted = super::decode_pad_axes(
             source,
-            connected(env, java)?,
+            connected,
             device,
             at_ns,
-            |axis| unsafe { AMotionEvent_getAxisValue(event.0.as_ptr(), axis, 0) },
+            |axis| unsafe { AMotionEvent_getAxisValue(raw, axis, 0) },
             input,
         );
         Ok(accepted as jboolean)

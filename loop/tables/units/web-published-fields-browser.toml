@@ -1,0 +1,19 @@
+prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "bun test --timeout 60000 web/tests/option-lines-browser.test.mjs web/tests/repeated-ids-browser.test.mjs web/tests/sign-out-fields-browser.test.mjs"
+
+builds = "Build the publisher once for the three browser fixtures."
+
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+daily = true
+hourly_seconds = 120.0
+
+package = "exact-static-web"
+
+paths = ["web", "cli", "apps/hello/app.json", "tools/browser", "package.json", "bun.lock"]
+
+requires = ["command -v bun"]
+
+reason = "Check option labels, repeated row identifiers and cleared fields after sign-out in three engines."

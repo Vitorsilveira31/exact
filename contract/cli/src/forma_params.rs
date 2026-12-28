@@ -664,7 +664,7 @@ pub fn components(
                 let values: Option<Value> = folding.as_ref().and_then(|f| match q.param.kind.as_str() {
                     "icon" => {
                         let i = folded_icons.get(q.token.as_str())?;
-                        let one = json!({"sf": i.sf, "material": i.material, "svg": i.svg});
+                        let one = json!({"sf": i.sf, "material": i.material, "svg": i.svg, "role": i.role});
                         Some(json!(vec![one; f.tuples]))
                     }
                     _ => {

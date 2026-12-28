@@ -45,7 +45,7 @@ component App:
     let hooks = std::collections::BTreeMap::from(
         guarded_turn(&crate::plan::Plan::new(&plan), false).unwrap(),
     );
-    for (hook, notes) in [("guard", 3), ("hold", 3)] {
+    for (hook, notes) in [("guard", 4), ("hold", 3)] {
         let restored = &hooks[format!("/*{hook}.restore*/").as_str()];
         let saved = hooks[format!("/*{hook}.save*/").as_str()].split_terminator(',');
         let saved: Vec<_> = saved.map(|note| note.split_once(':').unwrap()).collect();

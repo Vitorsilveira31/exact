@@ -195,21 +195,66 @@ describe('the page store interface', () => {
     } finally { process.off('unhandledRejection', note); }
   });
 
-  test('bad settings and saves are set aside once and leave reset reachable', async () => {
-    for (const [badName, bytes] of [['settings', Uint8Array.of(0xff)], ['save', Uint8Array.of(1, 2)]]) {
-      const dropped = [];
-      const storage = {
-        status: {}, get: async name => name === badName ? bytes : undefined,
-        put: async () => {}, drop: async name => dropped.push(name), close() {}, interruptedPut: async () => {},
-      };
-      const kept = await page({ KeyA: 'left' }, { save: 'save', settings: 'settings' }, storage);
-      assert.equal(kept.stored, null);
-      assert.equal(kept.error.code, 'E0743');
-      assert.deepEqual(dropped, [badName]);
-      await kept.controls({ request() { throw Error('no game'); }, release() {}, stop() {} }).forget();
-      assert.deepEqual(dropped, [badName]);
-      assert.equal(kept.stored, null);
+  test('bad stored settings are dropped once and leave reset reachable', async () => {
+    const dropped = [];
+    const storage = {
+      status: {}, get: async name => name === 'settings' ? Uint8Array.of(0xff) : undefined,
+      put: async () => {}, drop: async name => dropped.push(name), close() {}, interruptedPut: async () => {},
+    };
+    const kept = await page({ KeyA: 'left' }, { save: 'save', settings: 'settings' }, storage);
+    assert.equal(kept.stored, null);
+    assert.equal(kept.error.code, 'E0743');
+    await kept.controls({ request() { throw Error('no game'); }, release() {}, stop() {} }).forget();
+    assert.deepEqual(dropped, ['settings']);
+    assert.equal(kept.stored, null);
+  });
+
+  async function damagedSave(make = page) {
+    const config = { save: 'save', settings: 'settings' };
+    const whole = pack(Uint8Array.from([...new TextEncoder().encode('EXACT3GS'), 1, 0, 0, 0, 7, ...Array(7).fill(0), 9, ...Array(15).fill(0)]), {});
+    const identity = { logic: '0x0000000000000007', content: '0x0000000000000009' };
+    const short = pack(whole.slice(4, 16), { settings: { keys: {}, volumes: {} } });
+    const garbled = pack(whole.slice(4, 32), { library: 'cave' });
+    garbled[garbled.length - 3] = 0xff;
+    // A record with no length, a length past its end, metadata cut short, that after a save too short for an identity,
+    // and metadata that parses once its invalid byte is replaced.
+    for (const [bytes, of] of [[Uint8Array.of(1, 2), null], [whole.slice(0, -4), identity], [whole.slice(0, -1), identity], [short.slice(0, -1), null], [garbled, identity]]) {
+      for (const refuses of [null, 'one is kept', 'quota']) {
+        const blobs = new Map([['save', bytes]]), earlier = { bytes: Uint8Array.of(9) };
+        let aside = refuses === 'one is kept' ? earlier : null;
+        const storage = {
+          status: {}, get: async name => blobs.get(name), close() {},
+          put: async (name, value) => { blobs.set(name, value); }, drop: async name => { blobs.delete(name); },
+          refused: async () => aside, dropRefused: async () => { aside = null; },
+          putRefused: async (save, identity, value) => { if (refuses) throw refusal('quota', value.length); aside = { save, identity, bytes: value }; },
+        };
+        const kept = await make({ KeyA: 'left' }, config, storage);
+        const controls = kept.controls({ request: async () => Uint8Array.of(4), release() {}, stop() {} });
+        assert.deepEqual([kept.stored, kept.error.code], [null, 'E0743']);
+        if (refuses) {
+          assert.match(kept.holding, refuses === 'quota' ? /E0742.*stays where it is.*fix:/ : /one is kept already.*stays where it is.*fix:/);
+          await assert.rejects(controls.keep(), /stays where it is/);
+          await assert.rejects(controls.volume('master', 500), /stays where it is/);
+          assert.equal(blobs.get('save'), bytes, 'a damaged save that cannot be kept aside stays where it is');
+          assert.equal(aside, refuses === 'quota' ? null : earlier, 'an earlier kept save is not replaced');
+          await controls.forget();
+        } else {
+          assert.deepEqual(aside, { save: 'save', identity: of, bytes }, 'a damaged save is kept aside whole, under its identity');
+        }
+        await controls.keep();
+        const again = await make({}, config, storage);
+        assert.deepEqual([[...again.stored.save], again.error, again.holding], [[4], null, null], 'a fresh world takes its place');
+      }
     }
+  }
+
+  test('a damaged save is kept aside, or stays in place until a reset', () => damagedSave());
+
+  test('seeded_damaged_save_dropped_is_refused', async () => {
+    const source = await readFile('game/web/store.mjs', 'utf8'), from = 'if (damaged) await setAside();';
+    assert(source.includes(from));
+    const make = new Function(source.replace(from, 'if (damaged) await storage.drop(config.save);').replace(/^export (default )?/gm, '') + '; return page;')();
+    await assert.rejects(damagedSave(make), /kept aside whole/);
   });
 
   test('another identity is refused without preventing a fresh start', () => {

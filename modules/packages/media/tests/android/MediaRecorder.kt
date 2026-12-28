@@ -18,6 +18,7 @@ class MediaRecorder(context: Context? = null) {
         var starts = 0
         var releases = 0
         var peak = 0
+        var failure: Exception? = null
         var reads = 0
     }
 
@@ -31,6 +32,7 @@ class MediaRecorder(context: Context? = null) {
 
     fun prepare() {
         check(Looper.myLooper() == null)
+        failure?.let { throw it }
         preparing.countDown()
         check(prepared.await(10, TimeUnit.SECONDS))
     }

@@ -2,5 +2,6 @@
 
 mod fmt;
 mod parse;
+mod wrapped;
 
 mod migrate;

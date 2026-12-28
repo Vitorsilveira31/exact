@@ -40,11 +40,9 @@ import AppKit
     var changes: [(UInt32, String, NSAccessibilityPriorityLevel)] = []
     for id in candidates {
       guard let node = scene.node(id), let priority = scene.livePriority(id) else { continue }
-      // The scene keeps closed dialogs and covered routes. Their regions are new once they show.
+      // The regions of a closed dialog or a covered route are new once they show.
       let path = scene.path(id)
-      if scene.isAccessibilityHidden(id)
-        || path.contains(where: { scene.displayNone($0) || isClosedAppDialog(host, $0, scene) })
-      {
+      if !scene.isShown(path, in: host) {
         current[id] = (node.generation, nil)
         continue
       }
@@ -84,12 +82,6 @@ extension Snapshot {
     case .status: return .medium
     default: return nil
     }
-  }
-
-  fileprivate func path(_ id: UInt32) -> [UInt32] {
-    var path = [id]
-    while let next = UInt32(exactly: parent(path[path.count - 1])) { path.append(next) }
-    return path
   }
 
   fileprivate func liveTexts(_ id: UInt32, _ host: SessionView) -> [(UInt32, String)] {

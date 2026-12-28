@@ -137,3 +137,64 @@ fn misspelt_test_steps_point_to_the_test_source() {
         assert!(!err.contains("session.refused"), "{err}");
     }
 }
+
+#[test]
+fn check_and_verify_accept_a_package_that_one_platforms_file_uses() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |file: &str, text: &str| std::fs::write(app.path().join(file), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.platformpkg","name":"PlatformPkg"},
+            "packages":["@exact/in-app-browser"],
+            "host":{"web":{},"ios":{"minimumOS":"17.4"},"macos":{"minimumOS":"15.0"}}}"#,
+    );
+    write(
+        "app.contract",
+        r#"use { ExtLink } from "./links.contract" by platform
+component App:
+  view:
+    column:
+      ExtLink(url="https://example.com")
+"#,
+    );
+    write(
+        "links.contract",
+        r#"component ExtLink(url: string):
+  view:
+    link href=url target="_blank":
+      text "Open"
+"#,
+    );
+    for own in ["links.ios.contract", "links.macos.contract"] {
+        write(
+            own,
+            r#"use { openBrowser, BrowserResult } from "@exact/in-app-browser"
+component ExtLink(url: string):
+  mutation reply as shape BrowserResult
+  action go:
+    send reply = openBrowser(url=url)
+  view:
+    button "Open" press=go
+    if failed(reply):
+      text "Failed"
+"#,
+        );
+    }
+    let exact = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_exact"));
+        command.current_dir(app.path()).args(args).output().unwrap()
+    };
+    let runs: [&[&str]; 5] = [
+        &["check"],
+        &["check", "web"],
+        &["check", "ios"],
+        &["check", "macos"],
+        &["verify"],
+    ];
+    let ended = runs.map(|args| (args, exact(args)));
+    exact(&["close"]);
+    for (args, out) in ended {
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(0), "{args:?}\n{text}");
+    }
+}

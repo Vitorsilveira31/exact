@@ -1,5 +1,5 @@
 //! The refresh uses the data seam's source types, without a render resource.
-use super::{compile_entries, Entry};
+use super::{compile_entries, timeline::is_value, Entry};
 use crate::{BakeError, DataSource, Manifest};
 use exact_data_seam::{Answer, DataError, Store};
 use exact_plan::{builder::PlanBuilder, Plan, TypeKind, TypesId, Value};
@@ -21,6 +21,13 @@ pub fn entries(app: &Path) -> Result<BTreeMap<String, Entry>, String> {
 /// Epoch zero is the bake's unknown date, as on the app's data seam.
 pub fn check_refreshes(
     entries: &BTreeMap<String, Entry>,
+    data: &mut impl DataSource,
+) -> Result<(), String> {
+    check_each(entries, data)
+}
+
+fn check_each<'a>(
+    entries: impl IntoIterator<Item = (&'a String, &'a Entry)>,
     data: &mut impl DataSource,
 ) -> Result<(), String> {
     for (kind, entry) in entries {
@@ -86,13 +93,23 @@ pub fn bake_app_with_warnings(
     data: impl DataSource,
     mut refresh_data: impl DataSource,
 ) -> Result<(Plan, Vec<String>), BakeError> {
-    check_refreshes(entries, &mut refresh_data).map_err(|message| BakeError::Lint {
+    // The app itself answers a `refresh` that names a value of its root component.
+    let answered: BTreeMap<_, _> = entries
+        .iter()
+        .filter(|(_, entry)| !names_value(&plan, entry))
+        .collect();
+    check_each(answered, &mut refresh_data).map_err(|message| BakeError::Lint {
         id: "snapshot-refresh",
         message,
         site: None,
     })?;
     drop(refresh_data);
     crate::bake_with_warnings(plan, data)
+}
+
+fn names_value(app: &Plan, entry: &Entry) -> bool {
+    let refresh = entry.plan.snapshot_refresh;
+    refresh.is_some_and(|id| is_value(app, entry.plan.str(entry.plan.source(id).name)))
 }
 
 fn mismatch(plan: &Plan, ty: TypesId, value: &Value, at: &str) -> Option<String> {
@@ -180,6 +197,9 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
         let Some(refresh) = from.snapshot_refresh else {
             continue;
         };
+        if names_value(plan, entry) {
+            continue;
+        }
         let source = from.source(refresh);
         let name = from.str(source.name);
         let wanted = signature(from, source);
@@ -203,23 +223,25 @@ pub fn source_plan(entries: &BTreeMap<String, Entry>, plan: &Plan) -> Result<Pla
         .map_err(|e| format!("invalid entry source contract: {e:?}"))
 }
 
+/// A type as text, equal for the same type of two plans.
+pub(super) fn shape(plan: &Plan, id: TypesId) -> String {
+    let ty = plan.type_(id);
+    format!(
+        "{:?}({})[{}]",
+        ty.kind,
+        ty.elem.map(|id| shape(plan, id)).unwrap_or_default(),
+        ty.fields
+            .iter()
+            .map(|id| {
+                let f = plan.field(id);
+                format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
+            })
+            .collect::<Vec<_>>()
+            .join(",")
+    )
+}
+
 fn signature(plan: &Plan, source: &exact_plan::SourcesRow) -> String {
-    fn shape(plan: &Plan, id: TypesId) -> String {
-        let ty = plan.type_(id);
-        format!(
-            "{:?}({})[{}]",
-            ty.kind,
-            ty.elem.map(|id| shape(plan, id)).unwrap_or_default(),
-            ty.fields
-                .iter()
-                .map(|id| {
-                    let f = plan.field(id);
-                    format!("{:?}:{}", plan.str(f.name), shape(plan, f.ty))
-                })
-                .collect::<Vec<_>>()
-                .join(",")
-        )
-    }
     format!(
         "({})->{}",
         source

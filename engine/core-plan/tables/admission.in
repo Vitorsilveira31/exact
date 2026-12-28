@@ -34,19 +34,26 @@ admission! {
         // Screen requests stay refused unless the target links their respective consumers.
         Wakelock,
         Orientationlock,
+        // Android sets them on the window (`lookup_for`).
+        Screencapture,
+        Screenbrightness,
         // Only the selected UIKit player has a background policy reader.
         AudiovisualBackgroundPlaybackPolicy,
         Decorations,
         AtomFaces,
         KeepMounted,
-        NavigationSource,
         NavigationInitialDetent,
         NavigationHistory,
         TypeSelect,
+        // Only the Apple hosts turn them off.
+        WritingSuggestions,
+        KeyboardAccessory,
+        // Android wraps an `input` (`lookup_for`).
+        TextAxis,
     }
     native_readers {
-        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, TextReplacement]),
-        (2, [ViewportFit, StatusBarStyle, SystemBarsHidden, ScrollInsetAdjustment, ScrollIndicatorAdjustment, ScrollContentInset, ScrollVerticalIndicatorInsets, ScrollHorizontalIndicatorInsets, LayoutMargins, DirectionalLayoutMargins, PreservesSuperviewLayoutMargins, InsetsLayoutMarginsFromSafeArea, RespectsSystemMinimumLayoutMargins]),
+        (1, [Autocapitalize, Autocomplete, Autocorrect, EnterKeyHint, InputMode, Markup, Maxlength, Multiple, Spellcheck, SmartQuotes, SmartDashes, SmartInsertDelete, TextReplacement, WritingSuggestions, KeyboardAccessory]),
+        (2, [ViewportFit, StatusBarStyle, SystemBarsHidden, DeferredGestureEdges, ScrollInsetAdjustment, ScrollIndicatorAdjustment, ScrollContentInset, ScrollVerticalIndicatorInsets, ScrollHorizontalIndicatorInsets, LayoutMargins, DirectionalLayoutMargins, PreservesSuperviewLayoutMargins, InsetsLayoutMarginsFromSafeArea, RespectsSystemMinimumLayoutMargins]),
         (8, [DisabledStyled]),
         (16, [Closedby, NavigationDetent, NavigationGrabber]),
         (32, [Destructive, AlertPart, Commandfor, Command, Popover, Popovertarget, Popovertargetaction]),
@@ -105,6 +112,7 @@ admission! {
         // A declared source's `keep` is a host's kept image (LLP 1162.000 D2); an engine that
         // boots with none asks the resource as it would without it.
         ("resources.keep", Metadata),
+        ("resources.transient", Metadata),
         ("resource.sources", Metadata),
         ("completion.sources", Metadata),
         ("completion.fetches", Metadata),
@@ -152,7 +160,7 @@ admission! {
         ("table.hatches", Metadata),
         ("table.icons", Metadata),
         ("table.keyframes", Metadata),
-        // A page's CSS draws a hover or focus look; every other host shows the resting style.
+        // A host that draws no hover or focus look shows the resting style.
         ("table.looks", Metadata),
         ("node.Control", Node(LayoutKind::Container)),
         ("node.Pressable", Node(LayoutKind::Link)),
@@ -260,8 +268,6 @@ admission! {
         ("style.safe_area", Style(P::SAFE_AREA)),
         ("style.stroke_linecap", Metadata),
         ("style.stroke_linejoin", Metadata),
-        ("style.stroke_dasharray", Metadata),
-        ("style.stroke_dashoffset", Metadata),
         ("style.stroke_miterlimit", Metadata),
         ("style.fill_rule", Metadata),
         ("style.clip_rule", Metadata),
@@ -271,8 +277,13 @@ admission! {
         ("style.line_clamp", Style(P::LINE_CLAMP)),
         ("style.white_space", Style(P::WHITE_SPACE)),
         ("style.fit", Style(P::TEXT_FIT)),
+        ("style.font_variant_caps", Style(P::FONT_VARIANT_CAPS)),
+        ("style.symbol_variant", Style(P::SYMBOL_VARIANT)),
+        ("style.allows_tightening", Style(P::ALLOWS_TIGHTENING)),
+        ("style.max_text_size", Style(P::MAX_TEXT_SIZE)),
         ("style.text_overflow", Style(P::TEXT_OVERFLOW)),
         ("style.text_decoration_line", Style(P::TEXT_DECORATION)),
+        ("style.text_decoration_color", Style(P::TEXT_DECORATION_COLOR)),
         ("style.overflow_wrap", Style(P::OVERFLOW_WRAP)),
         ("style.hyphens", Style(P::HYPHENS)),
         ("style.text_box_trim", Style(P::TEXT_BOX_TRIM)),
@@ -323,6 +334,7 @@ admission! {
         ("resources.each", Metadata),
         ("routes.render.client", Metadata),
         ("routes.render.build", Metadata),
+        ("routes.render.cached", Metadata),
         ("routes.render.request", Metadata),
         ("routes.pages", Metadata),
         ("routes.pages_args", Metadata),
@@ -372,6 +384,7 @@ admission! {
         ("handlers.event.keyup", Metadata),
         ("handlers.event.resize", Metadata),
         ("handlers.event.intersect", Metadata),
+        ("handlers.event.truncationchange", Metadata),
         ("handlers.event.scroll", Metadata),
         ("handlers.event.scrollend", Metadata),
         ("handlers.event.refresh", Metadata),
@@ -517,7 +530,6 @@ admission! {
         "command.setSelectionRange",
         "command.removeAllRanges",
         "handlers.event.selectionchange",
-        "stdlib.rangeFrame",
     }
     field_events {
     }

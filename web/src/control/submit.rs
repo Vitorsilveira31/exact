@@ -264,7 +264,7 @@ pub(crate) fn document(
     if census.split_regions && plan.facts.route_arms.is_none() {
         if let Some(arms) = crate::regions::own_selection(plan, runner) {
             let mut route = plan.selection();
-            route.facts.route_arms = Some(arms);
+            route.facts.route_arms = Some(arms).into();
             if !needed(&route) {
                 return;
             }

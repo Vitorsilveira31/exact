@@ -1,4 +1,8 @@
 type Reading = { zone: string, at: number, exact: bool }
+type Moved = { card: Id<Card>, deck: Id<Deck>, last: Id<Card>?, rest: Id<Card>[] }
+type Copy = { photo: bytes, mask: bytes?, title: string }
 module:
+  async copy(photo: bytes, mask: bytes?, title: string) -> Copy
   async now() -> number
   async after(last: Reading) -> Reading
+  async move(card: Id<Card>, destination: Id<Deck>) -> Moved

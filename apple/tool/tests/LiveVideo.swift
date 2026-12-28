@@ -450,7 +450,7 @@ struct Playback {
       let module = LiveVideoModule(context: context)
       var props = [
         "source": server.url, "format": "mjpeg", "paused": "false",
-        "rotation": "0", "description": "Test pattern",
+        "rotation": "0", "description": "Test pattern", "interactive": "false", "relay": "false",
       ]
       var player: ExactNativeInstance? = try LiveVideoModule.views["live-video"]!.create(
         module: module, props: props, events: events)

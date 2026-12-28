@@ -59,14 +59,32 @@ fn a_body_from_a_file_is_http_with_no_other_body() {
     assert!(socket.body_from_refusal().unwrap().contains("WebSocket"));
     let native = Request::native(Vec::new()).body_from("app:/tmp/a.jpg");
     assert_eq!(
-        native.body_from_refusal(),
+        native.body_from_refusal().as_deref(),
         Some("only HTTP takes exactBodyFrom")
     );
     let mut storage = Request::storage(Vec::new()).body_from("app:/tmp/a.jpg");
     storage.method = "POST".into();
     assert_eq!(
-        storage.body_from_refusal(),
+        storage.body_from_refusal().as_deref(),
         Some("only HTTP takes exactBodyFrom")
+    );
+}
+
+#[test]
+fn a_body_range_is_read_by_the_host_and_ordered() {
+    let post = || Request::post_json("https://x.test", "").body_from("app:/tmp/a.jpg");
+    let part = post().body_range(5, 9).body_from.unwrap();
+    assert_eq!(
+        (part.path.as_str(), part.start, part.end),
+        ("app:/tmp/a.jpg", 5, Some(9))
+    );
+    assert_eq!(post().body_range(5, None).body_from_refusal(), None);
+    let refused = post().body_range(9, 5).body_from_refusal().unwrap();
+    assert!(refused.contains("start 9 is after end 5"), "{refused}");
+    // The range belongs to the file: there is none to take a part of.
+    assert_eq!(
+        Request::get("https://x.test").body_range(1, 2).body_from,
+        None
     );
 }
 
@@ -76,7 +94,7 @@ fn a_body_to_a_file_is_an_http_reply_written_by_the_host() {
     assert_eq!(get("app:/cache/a.jpg").body_to_refusal(), None);
     let mut post = Request::post_json("https://x.test", "{}").body_to("app:/cache/a.jpg");
     assert_eq!(post.body_to_refusal(), None);
-    post.body_from = Some("app:/tmp/b".into());
+    post.body_from = Some(AppFilePart::whole("app:/tmp/b"));
     post.body.clear();
     assert_eq!(post.body_to_refusal(), None);
     for (path, why) in [

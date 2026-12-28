@@ -110,6 +110,20 @@ fn seeded_a_placed_button_leaves_the_page_and_answers_with_its_menu() {
 }
 
 #[test]
+fn seeded_a_placed_button_takes_no_room_in_the_page() {
+    let source = r##"component App:
+  view:
+    column gap=8:
+      text "First"
+      button "Item" -exact-menu="status" width=30 height=30
+      text "Next" testId="next"
+"##;
+    let item = source.lines().find(|line| line.contains("Item")).unwrap();
+    let next = |source: &str| bounds(&open(source), "next");
+    assert_eq!(next(source), next(&source.replace(item, "")));
+}
+
+#[test]
 fn seeded_a_button_that_changed_or_left_takes_no_press() {
     let mut display = open(PAGE);
     let old = display.host.statuses()[0].button.clone();

@@ -9,6 +9,8 @@ pub struct Popover {
     pub target: Option<String>,
     pub hide: bool,
     pub area: exact_schema::PositionArea,
+    /// The box that `position-anchor` names.
+    pub anchor: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Eq)]
@@ -75,6 +77,11 @@ impl TerminalCompanion {
                             .is_some_and(|name| self.open_modals.contains(name))
                 })
         })
+    }
+
+    /// The box that the `position-anchor` of this menu names.
+    pub fn anchor(&self, menu: u32) -> Option<u32> {
+        self.nodes.get(&menu)?.popover.as_ref()?.anchor
     }
 
     pub fn menu_root(&self, node: u32) -> bool {
@@ -263,6 +270,22 @@ impl TerminalCompanion {
         })
     }
 
+    /// The menu that the opener of `was` names now.
+    pub fn rebind(
+        &self,
+        scene: &Snapshot,
+        was: &Binding,
+        open: &[Binding],
+        covered: impl Fn(u32) -> bool,
+    ) -> Option<Binding> {
+        let opener = was.opener.node;
+        match was.anchor {
+            #[cfg(feature = "shortcut-menu")]
+            Some(at) => self.context_binding(scene, opener, at, covered),
+            _ => self.menu_binding(scene, opener, open, covered),
+        }
+    }
+
     /// Where a secondary click on `hit` goes: the closest element with a
     /// `contextmenu` action and the closest one that names a menu. A disabled
     /// element passes the click outward.
@@ -282,14 +305,26 @@ impl TerminalCompanion {
             near(|m| m.context_popover.is_some()),
         )
     }
+
+    /// Whether an open dialog covers `node`. A window learns this before it draws the dialog.
+    #[cfg(feature = "shortcut-menu")]
+    pub fn behind_dialog(&self, scene: &Snapshot, node: u32) -> bool {
+        self.open_modals.last().is_some_and(|top| {
+            !ancestors(scene, node).any(|n| {
+                self.nodes.get(&n).is_some_and(|m| {
+                    m.semantic_tag.as_deref() == Some("dialog") && m.id.as_ref() == Some(top)
+                })
+            })
+        })
+    }
 }
 
-/// Gives the menus that were shown the writing direction of those to show, and says whether it
-/// changed. An open menu that only moves is then the same menu and keeps its focus.
+/// Brings the menus that were shown up to date with those to show, and says whether the writing
+/// direction changed. An open menu that only moves is then the same menu and keeps its focus.
 pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
     let mut turned = false;
     for (old, new) in shown.iter_mut().zip(next) {
-        turned |= core::mem::replace(&mut old.rtl, new.rtl) != new.rtl;
+        turned |= old.follow(new);
     }
     turned
 }
@@ -312,14 +347,9 @@ impl Menus {
         covered: impl Fn(u32) -> bool,
     ) {
         for depth in 0..self.stack.len() {
-            let opener = self.stack[depth].opener.node;
-            let next = match self.stack[depth].anchor {
-                #[cfg(feature = "shortcut-menu")]
-                Some(at) => companion.context_binding(scene, opener, at, &covered),
-                _ => companion.menu_binding(scene, opener, &self.stack, &covered),
-            };
+            let next = companion.rebind(scene, &self.stack[depth], &self.stack, &covered);
             if let Some(next) = &next {
-                self.stack[depth].rtl = next.rtl;
+                self.stack[depth].follow(next);
             }
             if next.as_ref() != Some(&self.stack[depth]) {
                 self.dismiss(depth);
@@ -329,7 +359,7 @@ impl Menus {
         self.hint = self.hint.take().and_then(|open| {
             companion
                 .hint_binding(scene, open.opener.node, &covered)
-                .filter(|next| (next.opener, next.root) == (open.opener, open.root))
+                .filter(|next| next.same_menu(&open))
                 .map(Box::new)
         });
     }
@@ -367,6 +397,24 @@ impl Menus {
 }
 
 impl Binding {
+    /// Whether the same live opener names the same menu. What the opener is called does not count.
+    pub fn same_menu(&self, other: &Self) -> bool {
+        (self.opener, self.root) == (other.opener, other.root)
+    }
+
+    /// Without what its opener is called, which a press can change before the next one arrives.
+    pub fn unnamed(mut self) -> Self {
+        self.label.clear();
+        self
+    }
+
+    /// Takes the name and the writing direction that an open menu has now, and says whether the
+    /// direction changed.
+    fn follow(&mut self, next: &Self) -> bool {
+        self.label.clone_from(&next.label);
+        core::mem::replace(&mut self.rtl, next.rtl) != next.rtl
+    }
+
     fn resolve(&self, word: &str) -> u32 {
         use exact_core_plan::paint::{physical_side, popover_side};
         physical_side(popover_side(word).unwrap_or_default(), self.rtl)
@@ -424,34 +472,5 @@ impl Binding {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_menu_that_only_turns_is_the_menu_already_shown() {
-        let at = |node| Occurrence {
-            node,
-            generation: 1,
-            visit: None,
-            surface: None,
-        };
-        let menu = |root, rtl| Binding {
-            opener: at(1),
-            root: at(root),
-            area: Default::default(),
-            rtl,
-            hide: false,
-            anchor: None,
-            name: "menu".into(),
-            site: 1,
-            parent: None,
-            label: Default::default(),
-        };
-        let mut shown = [menu(2, false)];
-        assert!(turn(&mut shown, &[menu(2, true)]));
-        assert!(shown == [menu(2, true)]);
-        assert!(!turn(&mut shown, &[menu(2, true)]));
-        turn(&mut shown, &[menu(3, true)]);
-        assert!(shown != [menu(3, true)]);
-    }
-}
+#[path = "terminal_menus_tests.rs"]
+mod tests;

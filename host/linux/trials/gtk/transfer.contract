@@ -8,6 +8,8 @@ component App:
   state trace = ""
   state preview = "None"
   state revoke = false
+  state proposed = ""
+  state ended = ""
   action arm:
     revoke = true
   action enter:
@@ -16,17 +18,20 @@ component App:
       members = ["item-41"]
   action mark(phase: string):
     trace = trace + phase
+  action finish(e: DragEvent):
+    trail = trail + "E"
+    ended = `${ended}${e.dropEffect};`
   action aim(e: DragEvent):
+    proposed = e.dropEffect
     preview = `Items ${e.items.length}`
   action begin:
     trail = trail + "S"
-  action finish:
-    trail = trail + "E"
   action take(e: DragEvent):
     members = members.concat(e.items.map((it) => it.data))
     item = e.items.map((it) => it.data).join("")
     trail = trail + "D"
     trace = trace + "D"
+    proposed = e.dropEffect + "!"
   action clear:
     members = []
     item = "Empty"
@@ -34,6 +39,8 @@ component App:
     column width="100%" gap=12:
       link href="/detail" draggable=true dataTransfer=DataTransfer(text="Peak", type="x-exact/card", data="item-41") dragstart=begin dragend=finish width=220 height=70:
         text "Peak"
+      link href="/detail" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="item-7", effectAllowed="move") dragstart=begin dragend=finish width=220 height=44:
+        text "Rook"
       view width=280 height=90 dragenter=mark("P") dragleave=mark("p"):
         view width=280 height=90 background-color="#dfeefe" dropAccept="x-exact/card" dropReject=members drop=take dragenter=enter dragover=aim dragleave=mark("c"):
           text "Drop here"
@@ -43,3 +50,5 @@ component App:
       text `Trace ${trace}`
       text preview
       button "Revoke on entry" press=arm
+      text `Proposed ${proposed}`
+      text `Ended ${ended}`

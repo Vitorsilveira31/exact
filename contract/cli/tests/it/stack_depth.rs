@@ -103,8 +103,12 @@ fn component_chain_source(components: usize, sites_each: usize) -> String {
 }
 
 fn assert_small_stack(cases: Vec<(String, Option<&'static str>)>) {
+    assert_stack(2048, cases);
+}
+
+fn assert_stack(kib: usize, cases: Vec<(String, Option<&'static str>)>) {
     std::thread::Builder::new()
-        .stack_size(2 << 20)
+        .stack_size(kib << 10)
         .spawn(move || {
             for (source, refused) in cases {
                 match (contract::compile(&source), refused) {
@@ -131,6 +135,11 @@ fn deep_columns_fit_a_small_stack() {
 
 /// The lexer finds a template's end before the parser counts its depth, so
 /// its scan must not take a native frame for each level of nesting.
+///
+/// This and the next test run on 1,536 KiB, not on the 2 MiB that a thread
+/// has: a parser that grows fails here while apps still have room. On a
+/// failure, move what is rare out of the functions that recurse
+/// (`contract/syntax/src/parser/expr.rs`); do not raise the size.
 #[test]
 fn deep_templates_fit_a_small_stack() {
     let nested = |levels: usize| {
@@ -142,12 +151,40 @@ fn deep_templates_fit_a_small_stack() {
     };
     // Escaped backticks and `${`, and braces in a string, close nothing.
     let escapes = "component App\n  state n = 1\n  view\n    text `a \\` \\${ ${`b ${\"}{\" + `${n}`} \\${`} c`\n";
-    assert_small_stack(vec![
-        (nested(8), None),
-        (escapes.to_owned(), None),
-        (nested(64), Some("syntax-expression-depth")),
-        (nested(100_000), Some("syntax-expression-depth")),
-    ]);
+    assert_stack(
+        1536,
+        vec![
+            (nested(8), None),
+            (escapes.to_owned(), None),
+            (nested(64), Some("syntax-expression-depth")),
+            (nested(100_000), Some("syntax-expression-depth")),
+        ],
+    );
+}
+
+/// Nesting past the limit is refused before the parser goes deeper, so 100,000
+/// levels take no more stack than 65.
+#[test]
+fn deep_brackets_calls_and_lists_fit_a_small_stack() {
+    let shapes = [
+        ("(", ")"),
+        ("[", "]"),
+        ("f(", ")"),
+        ("\"a\".concat(", ")"),
+        ("xs.find(x => ", ")"),
+        ("match a { case some(x) => ", ", case none => 0 }"),
+    ];
+    let mut cases = Vec::new();
+    for (open, close) in shapes {
+        for levels in [65, 100_000] {
+            let e = format!("{}1{}", open.repeat(levels), close.repeat(levels));
+            cases.push((
+                format!("component App\n  view\n    text {e}\n"),
+                Some("syntax-expression-depth"),
+            ));
+        }
+    }
+    assert_stack(1536, cases);
 }
 
 #[test]
@@ -214,7 +251,8 @@ fn the_deepest_styled_page_leaves_room_on_a_default_stack() {
 /// derive aliases, beside a request its region's owner asks: the check that
 /// the state does not start from that request walks the chain without a
 /// native frame per alias. A frame per alias overflowed 1 MiB at this
-/// length; the walk fits 256 KiB, so 512 KiB refuses the recursion.
+/// length. A debug compile of any length takes about 512 KiB, so 768 KiB
+/// refuses the recursion alone.
 #[test]
 fn a_long_alias_chain_into_a_childs_state_fits_a_small_stack() {
     let mut source = String::from("component App\n  state base = \"a\"\n  derive d0 = base\n");
@@ -225,7 +263,7 @@ fn a_long_alias_chain_into_a_childs_state_fits_a_small_stack() {
     source.push_str("component Row\n  props\n    v: string\n  resource s = s() as shape string\n  view\n    column\n      text s\n      Field(value=v)\n");
     source.push_str("component Field\n  props\n    value: string\n  state first = value\n  view\n    text first\n");
     std::thread::Builder::new()
-        .stack_size(512 << 10)
+        .stack_size(768 << 10)
         .spawn(move || contract::compile(&source).unwrap_or_else(|e| panic!("{e}")))
         .unwrap()
         .join()

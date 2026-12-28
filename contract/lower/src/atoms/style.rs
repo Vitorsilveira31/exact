@@ -23,17 +23,17 @@ pub(crate) struct AtomStyle {
 
 /// CSS's `thin`, `medium` and `thick`, in px (CSS Backgrounds 3 §3.3).
 fn line_width(word: &str) -> Option<f64> {
-    match word {
+    match word.to_ascii_lowercase().as_str() {
         "thin" => Some(1.0),
         "medium" => Some(3.0),
         "thick" => Some(5.0),
-        _ => px(word),
+        word => px(word),
     }
 }
 
 /// A length in px: `0`, or a number and `px`.
 fn px(text: &str) -> Option<f64> {
-    let text = text.trim();
+    let text = text.trim().to_ascii_lowercase();
     if text == "0" {
         return Some(0.0);
     }
@@ -46,6 +46,7 @@ fn px(text: &str) -> Option<f64> {
 /// A length of 0 or more in px or em (`em` the label's size), as the row writes it.
 fn px_or_em(text: &str) -> Option<String> {
     let em = text
+        .to_ascii_lowercase()
         .strip_suffix("em")
         .and_then(|n| n.parse::<f64>().ok())
         .filter(|n| n.is_finite() && *n >= 0.0);
@@ -229,8 +230,8 @@ impl Lowerer<'_> {
             "outline" => {
                 let (mut width, mut solid, mut ink) = (None, None, None);
                 for word in words(text) {
-                    match word {
-                        "solid" | "none" if solid.is_none() => solid = Some(word == "solid"),
+                    match word.to_ascii_lowercase().as_str() {
+                        style @ ("solid" | "none") if solid.is_none() => solid = Some(style == "solid"),
                         _ if width.is_none() && line_width(word).is_some() => width = line_width(word),
                         _ if ink.is_none() => ink = Some(word),
                         _ => return refuse(name, &row, format_args!("takes a width, `solid` and a colour (`outline=\"2px solid #2563eb\"`), or `none`; \"{text}\" is not that")),
@@ -307,8 +308,8 @@ impl Lowerer<'_> {
                 measured("a border")?;
                 let (mut width, mut solid, mut ink) = (None, None, None);
                 for word in words(text) {
-                    match word {
-                        "solid" | "none" if solid.is_none() => solid = Some(word == "solid"),
+                    match word.to_ascii_lowercase().as_str() {
+                        style @ ("solid" | "none") if solid.is_none() => solid = Some(style == "solid"),
                         _ if width.is_none() && line_width(word).is_some() => width = line_width(word),
                         _ if ink.is_none() => ink = Some(word),
                         _ => return refuse(name, &row, format_args!("takes a width, `solid` and a colour (`border=\"1px solid #d4d4d8\"`), or `none`; \"{text}\" is not that")),
@@ -320,6 +321,9 @@ impl Lowerer<'_> {
                         &row,
                         "draws only with `solid` (CSS's initial `border-style` is `none`)",
                     );
+                }
+                if width.is_some_and(|w| w < 0.0) {
+                    return refuse(name, &row, "takes a width of 0 or more");
                 }
                 style.border_style = Some((solid == Some(true), attr.span));
                 style.border_width = width.map(|w| (w, attr.span));

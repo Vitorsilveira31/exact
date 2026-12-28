@@ -7,5 +7,5 @@
 -            return Ok(None);
 +            return Err(Error::Schema("recovery cannot read on-disk state"));
          }
-         boot.quarantine = boot.quarantine.checked_add(1).ok_or(Error::LaunchRecord)?;
-         boot.healthy = None;
+         #[cfg(feature = "refusals")]
+         self.begin_refusals(boot.quarantine);

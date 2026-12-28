@@ -79,6 +79,60 @@ fn authored_duo_hinge_matches_the_active_uikit_division() {
     }
 }
 
+/// One commit brings the size and the position. Half a turn at one size is a commit only for its reader.
+#[test]
+fn a_turn_of_the_screen_is_one_commit() {
+    use api::TestOrientation::{LandscapeLeft, LandscapeRight};
+    let mut size = exact_engine_api::DEFAULT_VIEWPORT;
+    (size.width, size.height) = (844., 390.);
+    for (name, field, expected) in [
+        (
+            "read",
+            "orientationType",
+            ["landscape-primary 844", "landscape-secondary 844"],
+        ),
+        ("unread", "height", ["390 844"; 2]),
+    ] {
+        let kind = if name == "read" { "string" } else { "number" };
+        let dir = tempfile::tempdir().unwrap();
+        let entry = dir.path().join("app.contract");
+        std::fs::write(
+            &entry,
+            format!("type Screen = {{ {field}: {kind}, width: number }}\ncomponent App:\n  resource v = exactViewport() as shape Screen\n  view:\n    text `${{v.{field}}} ${{v.width}}`\n"),
+        )
+        .unwrap();
+        let app = exact_core_engine::Compiled::new(&entry).unwrap();
+        let make = move || exact_core_engine::CoreEngine::compiled_for_test(&app, 7, false);
+        let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
+        state.handle(Op::Open("/".into())).unwrap();
+        state.test_work = Some(Vec::new());
+        let mut commits = Vec::new();
+        let mut take = |state: &mut State<exact_core_engine::CoreEngine>| {
+            let Answer::Revision(Ok(taken)) = state.handle(Op::TakeRevision).unwrap() else {
+                panic!("no revision")
+            };
+            commits.extend(taken.map(|revision| {
+                let h = revision.header;
+                let ack = Acknowledgement::new(h.session, h.revision, h.generation);
+                assert_eq!(
+                    wired_verdict(state, Op::Acknowledge(ack)),
+                    Verdict::Accepted
+                );
+                h.revision
+            }));
+        };
+        take(&mut state);
+        for (orientation, text) in [LandscapeLeft, LandscapeRight].into_iter().zip(expected) {
+            let op = Op::TestViewport(size, None, false, None, orientation);
+            assert_eq!(wired_verdict(&mut state, op), Verdict::Accepted);
+            assert_eq!(state.engine.screen().unwrap(), [text]);
+            take(&mut state);
+        }
+        let turns = if name == "read" { 3 } else { 2 };
+        assert_eq!(commits, (1..=turns).collect::<Vec<_>>(), "{name}");
+    }
+}
+
 #[test]
 fn authored_duo_replays_older_square_viewports_as_columns() {
     let mut state = State::new(make().unwrap(), Box::new(make), None, String::new());
@@ -220,7 +274,10 @@ component App:
     };
     for op in [
         prefer.clone(),
-        Op::TestPointerMount(1),
+        Op::TestPointerMount {
+            node: 1,
+            by: [0., 1.],
+        },
         Op::TestBurst,
         Op::TestDismissBrowser,
         Op::TestSend {
@@ -385,4 +442,34 @@ fn reopen_a_superseded_send(deferral: Op) {
     let restored = state.take_asked().pop().expect("restore the first call");
     assert_eq!(restored.ticket, first.ticket);
     assert_eq!(restored.saved, Some(reply));
+}
+
+#[test]
+fn a_stream_asks_for_its_own_format_once() {
+    let (app, mut state) = clock_fixture(
+        "stream-format",
+        r#"source lines() -> string:
+  url "https://fixture.example/lines"
+  header "accept" "application/x-ndjson"
+component App:
+  state count = 0
+  resource line = lines() as shape string else empty()
+  action heard:
+    count = count + 1
+  view:
+    text line
+"#,
+    );
+    let manifest = r#"{"app":{"id":"dev.exact.lines","name":"Lines"},
+        "event_streams":{"line":{"on_event":"heard"}}}"#;
+    std::fs::write(app.0.join("app.json"), manifest).unwrap();
+    let entry = app.0.join("app.contract");
+    let (plan, map) = contract::compile_path_mapped_with_omissions(&entry, false).unwrap();
+    let faults = crate::test_faults::Faults::default();
+    faults.lock().prepare_streams(&plan, &map).unwrap();
+    state.enable_test_work(&faults.lock());
+    state.serve_fetches(&faults);
+    assert_eq!(state.streams.len(), 1);
+    let accept = ("Accept".into(), "application/x-ndjson".into());
+    assert_eq!(state.work[0].headers, [accept]);
 }

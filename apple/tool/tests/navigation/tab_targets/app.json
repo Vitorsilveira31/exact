@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.exact.tabtargets", "name": "Queue" },
+  "host": { "ios": { "deviceFamily": ["iphone", "ipad"] } }
+}

@@ -15,8 +15,16 @@
 //! their seeds run in the blocking tier, with the build's selection of the app: Notebook signed
 //! in is an account product, its link takes the account-origin archive alone, and Hello, Notes
 //! and Notebook select none of it (P9).
+#[path = "account_simulator/cover.rs"]
+mod cover;
 #[path = "account_origin/link.rs"]
 mod link;
+#[path = "account_simulator/scenes.rs"]
+mod scenes;
+#[path = "account_simulator/scroller.rs"]
+mod scroller;
+#[path = "account_simulator/window_close.rs"]
+mod window_close;
 
 use exact_apple_tool::build::{self, account_origin};
 use exact_apple_tool::{root, simulator};
@@ -704,8 +712,12 @@ const OPTIONS: build::Options = build::Options {
 /// Notebook signed in for the Simulator against the provider on `port`: the release product, or
 /// the development one that `exact build ios --sdk simulator` links.
 fn product(port: u16, options: build::Options) -> build::Product {
+    product_of(port, options, str::to_owned)
+}
+
+fn product_of(port: u16, options: build::Options, edit: impl Fn(&str) -> String) -> build::Product {
     let live = format!("127.0.0.1:{port}");
-    let app = notebook_auth(|text| text.replace(AUTHORED, &live));
+    let app = notebook_auth(|text| edit(text).replace(AUTHORED, &live));
     let manifest = std::fs::read_to_string(app.path().join("app.json")).unwrap();
     std::fs::write(
         app.path().join("app.json"),

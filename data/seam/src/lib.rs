@@ -37,8 +37,8 @@ pub use request::{
     io_grants, Answer, CacheMode, CompletionTiming, Dispatch, FailureKind, HttpScheduling,
     LongPoll, Message, Outcome, Placement, Redirect, Reply, Request, RequestClass, RequestOut,
     Response, RetryReader, Retrying, SocketOp, SocketOrigin, SocketSend, SurfaceOutcome,
-    SurfaceRequest, Work, BODY_TO_HELD_BYTES, BODY_WRITTEN, LONG_POLL_REPLY, MAX_BODY_FROM_BYTES,
-    MAX_BODY_FROM_PATH, MAX_BODY_TO_BYTES, MAX_HOST_WORK_BYTES, MAX_TIMEOUT_MS, NATIVE_URL,
+    SurfaceRequest, Work, BODY_TO_HELD_BYTES, BODY_WRITTEN, LONG_POLL_REPLY, MAX_BODY_FROM_PATH,
+    MAX_BODY_TO_BYTES, MAX_HOST_WORK_BYTES, MAX_TIMEOUT_MS, NATIVE_URL,
 };
 pub use retirement::{ModuleIdentity, ModuleInstance};
 pub use secrets::{SecretLease, SecretWait, SharedSecrets};

@@ -12,25 +12,53 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
   func apply(_ view: SessionView, _ id: UInt32) {
     guard let snapshot = view.snapshot else { return }
     if host == nil {
-      configuration = .gray()
       addTarget(self, action: #selector(openCalendar), for: .primaryActionTriggered)
     }
     let day = PickerValue(
-      .day, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+      .day, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol),
+      locale: pickerLocale(snapshot, id))
     if let target, !stillOwns(target, in: view, at: id) || day != value {
       close()
     }
     host = view
     value = day
-    configuration?.title = day.title
-    configuration?.image = day.valid ? nil : UIImage(systemName: "calendar")
     accessibilityLabel = snapshot.name(id)
-    accessibilityValue = configuration?.title
+    updateFace(snapshot, id)
+  }
+
+  private func updateFace(_ snapshot: Snapshot, _ id: UInt32) {
+    guard let value else { return }
+    let title = value.title
+    accessibilityValue = title
+    // UIKit can draw the popover source separately from the page that fades it.
+    if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour),
+      (traitCollection.userInterfaceStyle == .dark ? ink.dark : ink.light) & 255 == 0
+    {
+      configuration = .plain()
+      return
+    }
+    var face = UIButton.Configuration.gray()
+    face.title = title
+    face.image = value.valid ? nil : UIImage(systemName: "calendar")
+    configuration = face
+  }
+
+  override func traitCollectionDidChange(_ previous: UITraitCollection?) {
+    super.traitCollectionDidChange(previous)
+    if traitCollection.hasDifferentColorAppearance(comparedTo: previous),
+      let snapshot = host?.snapshot, let id = UInt32(exactly: tag)
+    {
+      updateFace(snapshot, id)
+    }
   }
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
     if window == nil { close() }
+  }
+
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled { close() } }
   }
 
   override var isEnabled: Bool {
@@ -42,13 +70,17 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
       let (owner, input) = presentation()
     else { return }
     let days = UICalendarView()
-    days.calendar = value.calendar
+    let calendar = value.dayGrid
+    if let locale = calendar.locale { days.locale = locale }
+    alignPicker(days)
+    days.calendar = calendar
     days.timeZone = value.calendar.timeZone
     days.backgroundColor = .clear
     days.availableDateRange = range
     let components = value.calendar.dateComponents([.year, .month, .day], from: value.chosen)
     days.visibleDateComponents = components
-    let choice = UICalendarSelectionSingleDate(delegate: self)
+    let delegate = dateSuggestions(self, days, input.target.node, value)
+    let choice = UICalendarSelectionSingleDate(delegate: delegate ?? self)
     days.selectionBehavior = choice
     choice.selectedDate = value.valid ? components : nil
     let panel = UIViewController()
@@ -78,6 +110,7 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
 
   private func close() {
     let panel = popover
+    endDateSuggestions(self)
     popover = nil
     target = nil
     selection = nil
@@ -95,3 +128,8 @@ final class SceneDatePicker: ScenePickerButton, UICalendarSelectionSingleDateDel
     if let day, let text = value?.selectedDay(day) { deliver(input, text) }
   }
 }
+
+private func dateSuggestions<T>(
+  _: T, _: UICalendarView, _: UInt32, _: PickerValue
+) -> UICalendarSelectionSingleDateDelegate? { nil }
+private func endDateSuggestions<T>(_: T) {}

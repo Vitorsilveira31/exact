@@ -63,3 +63,24 @@ fn reorder_past_recycled_rows() {
         false,
     );
 }
+
+#[test]
+#[ignore = "lifts the selected rows of a list in an offscreen AppKit window"]
+fn a_grip_lifts_the_selected_rows_together() {
+    let ws = workspace_root();
+    let app = tempfile::tempdir().unwrap();
+    let source = ws.join("apple/tool/tests/gestures/lift-selection/app.contract");
+    fs::copy(source, app.path().join("app.contract")).unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Tasks","id":"org.example.tasks"}}"#,
+    )
+    .unwrap();
+    exercise_window(
+        app.path(),
+        &ws.join("target/macos-reorder-selection"),
+        "Tasks",
+        include_str!("Selection.swift"),
+        false,
+    );
+}

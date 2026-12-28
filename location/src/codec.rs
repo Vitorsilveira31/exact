@@ -149,7 +149,7 @@ fn push_encoded_path(
             }
             path_params += 1;
         } else {
-            out.push_str(part);
+            crate::url::push_literal(part, out);
         }
     }
     if out.len() == start {
@@ -215,11 +215,14 @@ pub(crate) fn encode_destination(
     let (mut path, mut buf) = (String::with_capacity(row.pattern.len() + 16), [0u8; 24]);
     let n = push_encoded_path(row, d, &mut path, &mut buf)?;
     let query = if d.params.len() > n {
-        d.params
-            .iter()
-            .filter(|(k, _)| !parts(row.pattern).any(|p| p.strip_prefix(':') == Some(k.as_str())))
-            .map(|(k, v)| (k.clone(), v.as_str(&mut buf).to_owned()))
-            .collect()
+        exact_sort::small_map(
+            d.params
+                .iter()
+                .filter(|(k, _)| {
+                    !parts(row.pattern).any(|p| p.strip_prefix(':') == Some(k.as_str()))
+                })
+                .map(|(k, v)| (k.clone(), v.as_str(&mut buf).to_owned())),
+        )
     } else {
         BTreeMap::new()
     };
@@ -387,10 +390,11 @@ pub(crate) fn decode_destination(
     decode_destination_cow(
         table,
         path,
-        query
-            .into_iter()
-            .map(|(k, v)| (Cow::Owned(k), Cow::Owned(v)))
-            .collect(),
+        exact_sort::small_map(
+            query
+                .into_iter()
+                .map(|(k, v)| (Cow::Owned(k), Cow::Owned(v))),
+        ),
     )
 }
 
@@ -410,20 +414,24 @@ pub(crate) fn join_query(path: &str, query: BTreeMap<String, String>) -> String 
     result
 }
 fn own_pairs(pairs: Pairs<'_>) -> BTreeMap<String, String> {
-    pairs
-        .into_iter()
-        .map(|(k, v)| (k.into_owned(), v.into_owned()))
-        .collect()
+    exact_sort::small_map(
+        pairs
+            .into_iter()
+            .map(|(k, v)| (k.into_owned(), v.into_owned())),
+    )
 }
 /// Decode every pair, including external parameters that a redirect forwards.
 pub fn split_query(url: &str) -> Result<(String, BTreeMap<String, String>), Refusal> {
     let (p, pairs) = split_query_pairs(url, |_| true)?;
     Ok((p.to_owned(), own_pairs(pairs)))
 }
-/// Filter external web parameters before decoding their values; reserved names stay strict.
+/// Filter external web parameters before decoding their values. The router's own names stay
+/// strict. Any other name can come from an ad, a mail or an analytics tool, `_gl` for example.
 pub fn web_entry_query(url: &str, declared: impl Fn(&str) -> bool) -> Result<String, Refusal> {
     let (path, pairs) = split_query_pairs(url, |k| {
-        k.is_some_and(|k| !k.is_empty() && (k.starts_with('_') || declared(k)))
+        k.is_some_and(|k| {
+            k == "_context" || k.starts_with("_outlet.") || !k.is_empty() && declared(k)
+        })
     })?;
     Ok(join_query(path, own_pairs(pairs)))
 }

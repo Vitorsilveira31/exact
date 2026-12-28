@@ -16,6 +16,7 @@ use crate::property::{Property, Value};
 use crate::transition::TimingFunction;
 use crate::word::{self, split_top_level};
 use exact_num::Shortest;
+use exact_svg_parse::TransformList;
 use std::fmt::Write as _;
 
 /// A grammar: the value, or why CSS refuses the text.
@@ -275,6 +276,7 @@ impl Keyframes {
                 .min(super::MAX_VALUES);
             let mut values: Vec<(Property, Value)> = Vec::with_capacity(decl_cap);
             let mut dark: Vec<(Property, Value)> = Vec::new();
+            let mut transform = None;
             for decl in split_top_level(body, ';')
                 .map(str::trim)
                 .filter(|d| !d.is_empty())
@@ -285,6 +287,13 @@ impl Keyframes {
                 let (name, value) = (name.trim(), value.trim());
                 if name == "animation-timing-function" {
                     easing_here = Some(easing_only(value)?);
+                    continue;
+                }
+                if name == "transform" {
+                    let list = TransformList::parse(value).ok_or_else(|| {
+                        ParseError::BadValue(format!("`{value}` is not a value `transform` takes"))
+                    })?;
+                    transform = Some(list);
                     continue;
                 }
                 let property = Property::from_name(name)
@@ -334,6 +343,9 @@ impl Keyframes {
                         }
                         frame.values.extend(values.iter().copied());
                         frame.dark.extend(dark.iter().copied());
+                        if transform.is_some() {
+                            frame.transform.clone_from(&transform);
+                        }
                     }
                     None if is_last => {
                         if values.capacity() > values.len().saturating_mul(2) {
@@ -347,6 +359,7 @@ impl Keyframes {
                             easing: easing_here.take(),
                             values: std::mem::take(&mut values),
                             dark: std::mem::take(&mut dark),
+                            transform: transform.take(),
                         });
                     }
                     None => {
@@ -359,6 +372,7 @@ impl Keyframes {
                             easing: easing_here.clone(),
                             values: v,
                             dark: d,
+                            transform: transform.clone(),
                         });
                     }
                 }
@@ -382,8 +396,8 @@ impl Keyframes {
                 write_easing_css(&mut out, e);
                 out.push(';');
             }
-            frame.css_properties(|property, value| {
-                out.push_str(property.css_name());
+            frame.css_properties(|name, value| {
+                out.push_str(name);
                 out.push(':');
                 out.push_str(value);
                 out.push(';');
@@ -397,7 +411,7 @@ impl Keyframes {
 impl Keyframe {
     /// Emit each CSS property once. A shadow combines two tracks and
     /// font-variation-settings combines all of its axes.
-    pub fn css_properties(&self, mut emit: impl FnMut(Property, &str)) {
+    pub fn css_properties(&self, mut emit: impl FnMut(&'static str, &str)) {
         let colour = |out: &mut String, prop, value| {
             if let Some((_, night)) = self.dark.iter().find(|(p, _)| *p == prop) {
                 out.push_str("light-dark(");
@@ -439,7 +453,10 @@ impl Keyframe {
                 p if p.is_color() => colour(&mut out, p, v),
                 _ => write_value_css(&mut out, p, v),
             }
-            emit(p, &out);
+            emit(p.css_name(), &out);
+        }
+        if let Some(list) = &self.transform {
+            emit("transform", &list.css());
         }
     }
 }

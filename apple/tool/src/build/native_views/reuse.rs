@@ -5,6 +5,19 @@ use std::path::{Path, PathBuf};
 
 pub use exact_native_cache::swift::core_slot;
 
+/// The name under which a module's file is compared. A standard package comes with Exact, so its
+/// files go by the package's name.
+pub(super) fn place(
+    app: &Path,
+    path: &Path,
+) -> std::result::Result<PathBuf, std::path::StripPrefixError> {
+    if let Ok(own) = path.strip_prefix(app) {
+        return Ok(own.to_owned());
+    }
+    let packages = crate::root().join("modules/packages");
+    Ok(Path::new("@exact").join(path.strip_prefix(packages)?))
+}
+
 pub(in crate::build) fn cache_flags(out: &Path) -> Result<Vec<String>> {
     let help = run("xcrun", &strings(&["swiftc", "-help-hidden"]))?;
     Ok(swift_cache_options(out, &help))

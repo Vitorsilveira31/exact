@@ -1,0 +1,13 @@
+<!-- What an app that passes `at` or `daily` to scheduleLocal adds. Android drops the alarms when the phone restarts. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <application>
+    <receiver android:name="exact.modules.exact_notifications.ReminderReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+        <action android:name="android.intent.action.TIME_SET"/>
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

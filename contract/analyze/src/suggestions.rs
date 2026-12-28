@@ -190,6 +190,8 @@ impl Writes<'_> {
                         out.extend(self.body(&arm.body)?);
                     }
                 }
+                // Expansion already assigned the initial value to the state.
+                Stmt::Command { name, .. } if name == contract_syntax::inline::forget::FORGET => {}
                 Stmt::Command { name, .. } => {
                     if self.root.actions.iter().any(|a| a.name == *name) {
                         out.extend(self.action(name)?);

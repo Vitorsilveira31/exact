@@ -155,6 +155,29 @@ test('world and platform observations stay mounted alongside a declared fetch', 
   });
 }, 30000);
 
+test('a new smooth scroller starts at its declared offsets, and later offsets slide together', async () => {
+  await publications(fixture('smooth-offset'), {}, async (page, url) => {
+    page.setDefaultTimeout(5000);
+    await page.goto(url);
+    const press = id => page.evaluate(async id => {
+      document.querySelector(`[data-testid="${id}"]`).click();
+      await Promise.resolve();
+      const {scrollLeft, scrollTop} = document.querySelector('[data-testid="pager"]');
+      return [scrollLeft, scrollTop];
+    }, id);
+    const before = await page.getByTestId('pager').elementHandle();
+    expect(await press('grow')).toEqual([400, 300]);
+    expect(await before.evaluate(node => node.isConnected)).toBe(false);
+    const [left, top] = await press('move');
+    expect(left).toBeLessThan(500);
+    expect(top).toBeLessThan(350);
+    await page.waitForFunction(() => {
+      const {scrollLeft, scrollTop} = document.querySelector('[data-testid="pager"]');
+      return scrollLeft === 500 && scrollTop === 350;
+    });
+  });
+}, 30000);
+
 test('both scope retirement paths release the removed row’s nested viewport cache', async () => {
   for (const labels of [0, 44]) {
     // This page selects fast cleanup in release with local state and at least 48 nodes.
@@ -510,3 +533,252 @@ test('the page follows a development paint edit without adding an adoption row',
     }
   });
 }, 30000);
+
+test('a page keeps its colors in both schemes and builds', async () => {
+  const design = `forma t
+
+axes
+  density = compact | roomy
+
+theme
+  ink = #ff0000
+    when density=roomy: light-dark(#ff0000, #0000ff)
+`;
+  const colors = page => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-testid]')]
+    .map(node => [node.dataset.testid, getComputedStyle(node).color])));
+  await publications(`component App
+  action flip
+    setMode("density", "roomy")
+  view
+    column color="ink" testId="ink"
+      button "Flip" press=flip
+`, {}, async (page, url) => {
+    for (const [colorScheme, last] of [['light', 'rgb(255, 0, 0)'], ['dark', 'rgb(0, 0, 255)']]) {
+      await page.emulateMedia({colorScheme});
+      await page.goto(url);
+      expect(await colors(page)).toEqual({ink:'rgb(255, 0, 0)'});
+      await page.getByRole('button').click();
+      expect(await colors(page)).toEqual({ink:last});
+    }
+  }, {'app.forma': design});
+  await publications(`component App
+  view
+    column background-color="-exact-platform-color(ios systemBackgroundColor, light-dark(#ffffff, #102a43))" testId="root"
+      column color="#123456" testId="around"
+        link "Go" href="https://example.org" role="button" testId="link"
+        link href="https://example.org" testId="row"
+          row
+            text "Row"
+`, {}, async (page, url) => {
+    for (const [colorScheme, ground] of [['light', 'rgb(255, 255, 255)'], ['dark', 'rgb(16, 42, 67)']]) {
+      await page.emulateMedia({colorScheme});
+      await page.goto(url);
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light dark');
+      expect(await backgrounds(page)).toEqual([ground, ground]);
+      const {around, link, row} = await colors(page);
+      expect([link, row]).toEqual([around, around]);
+    }
+  });
+}, 30000);
+
+/** The WCAG contrast of each named element's text with the nearest ground painted behind it. */
+const contrasts = page => page.evaluate(() => {
+  const context = document.createElement('canvas').getContext('2d', {willReadFrequently:true});
+  const bytes = color => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  };
+  const luminance = color => bytes(color).slice(0, 3)
+    .map(byte => byte / 255 <= .04045 ? byte / 255 / 12.92 : ((byte / 255 + .055) / 1.055) ** 2.4)
+    .reduce((sum, light, i) => sum + light * [.2126, .7152, .0722][i], 0);
+  const probe = document.documentElement.appendChild(document.createElement('i'));
+  probe.style.color = 'Canvas';
+  const canvas = getComputedStyle(probe).color;
+  probe.remove();
+  return Object.fromEntries([...document.querySelectorAll('[data-testid]')].map(node => {
+    let ground = canvas;
+    for (let at = node; at; at = at.parentElement) {
+      const {backgroundColor} = getComputedStyle(at);
+      if (bytes(backgroundColor)[3]) { ground = backgroundColor; break; }
+    }
+    const [dark, light] = [getComputedStyle(node).color, ground].map(luminance).sort((a, b) => a - b);
+    return [node.dataset.testid, (light + .05) / (dark + .05)];
+  }));
+});
+
+test('a page of system colors or a material follows the system and stays readable', async () => {
+  const ground = page => page.getByTestId('ground').evaluate(node => getComputedStyle(node).backgroundColor);
+  await Promise.all([
+    [`column background-color="Canvas" color="CanvasText" testId="ground"
+      text "Fill" background-color="AccentColor" color="AccentColorText" testId="fill"
+      text "Accent" color="AccentColor" testId="accent"
+      text "Link" color="-exact-link" testId="link"
+      text "Symbol" color="-exact-symbol" testId="symbol"`, 'light dark'],
+    [`column backgroundMaterial="glass" testId="ground"
+      text "Glass" testId="text"`, 'light dark'],
+    [`column background-color="#ffffff" color="CanvasText" testId="ground"
+      text "Fixed" testId="text"`, 'normal'],
+  ].map(([view, scheme]) => publications(`component App
+  view
+    ${view}
+`, {}, async (page, url) => {
+    await page.goto(url);
+    const grounds = [];
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({colorScheme});
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe(scheme);
+      for (const [name, ratio] of Object.entries(await contrasts(page)))
+        expect(ratio, `${name} in ${colorScheme}`).toBeGreaterThanOrEqual(4.5);
+      grounds.push(await ground(page));
+    }
+    expect(new Set(grounds).size).toBe(scheme === 'normal' ? 1 : 2);
+  })));
+}, 30000);
+
+test('a fragment with a fixed scheme is readable inside a page of the other scheme', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-fragment-scheme-'));
+  let browser;
+  try {
+    writeFileSync(resolve(app, 'app.contract'), `component App
+  view
+    column background-color="light-dark(#ffffff, #102a43)" testId="root"
+      text "Page" testId="text"
+`);
+    browser = await suiteBrowser();
+    const page = await browser.newPage();
+    for (const [own, around] of [['dark', 'light'], ['light', 'dark']]) {
+      writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Fragment', app:{id:'dev.exact.fragment', name:'Fragment'}, userInterfaceStyle:own}));
+      const site = resolve(app, own);
+      const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--fragment', 'mount'], {cwd:root});
+      expect(p.exitCode, p.stdout.toString()+p.stderr.toString()).toBe(0);
+      const text = '<p data-testid="around">Around</p>';
+      const host = `<!doctype html><html style="color-scheme:${around}">${text}`;
+      await page.setContent(host);
+      const before = await page.getByTestId('around').evaluate(node => getComputedStyle(node).color);
+      await page.setContent(`${host}<div id="mount">${readFileSync(resolve(site, 'index.html'), 'utf8')}</div>`);
+      expect(await page.getByTestId('around').evaluate(node => getComputedStyle(node).color)).toBe(before);
+      for (const [name, ratio] of Object.entries(await contrasts(page)))
+        expect(ratio, `${name}, ${own} in ${around}`).toBeGreaterThanOrEqual(4.5);
+    }
+  } finally { await browser?.close(); rmSync(app,{recursive:true,force:true}); }
+}, 30000);
+
+test('an embed with a fixed scheme keeps it inside a page of the other scheme', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-embed-scheme-'));
+  let server, browser;
+  try {
+    writeFileSync(resolve(app, 'app.contract'), `component App
+  view
+    column background-color="light-dark(#ffffff, #102a43)" testId="root"
+      text "Page"
+`);
+    writeFileSync(resolve(app, 'app.json'), JSON.stringify({name:'Embed', app:{id:'dev.exact.embed', name:'Embed'}, userInterfaceStyle:'dark'}));
+    const site = resolve(app, 'site');
+    const p = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--embed'], {cwd:root});
+    expect(p.exitCode, p.stdout.toString()+p.stderr.toString()).toBe(0);
+    server = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (path !== '/') return new Response(Bun.file(resolve(site, path.slice(1))));
+      return new Response('<!doctype html><html style="color-scheme:light"><link rel="icon" href="data:,"><div></div>', {headers:{'content-type':'text/html'}});
+    }});
+    browser = await suiteBrowser();
+    const page = await browser.newPage({colorScheme:'light'});
+    for (const shadow of [true, false]) {
+      await page.goto(server.url.href);
+      await page.evaluate(async shadow => {
+        const {mount} = await import('/index.js');
+        mount(document.querySelector('div'), {shadow});
+      }, shadow);
+      const reading = await page.getByTestId('root').evaluate(node => {
+        const {colorScheme, color, backgroundColor} = getComputedStyle(node);
+        return [colorScheme, color, backgroundColor];
+      });
+      expect(reading, `shadow ${shadow}`).toEqual(['dark', 'rgb(255, 255, 255)', 'rgb(16, 42, 67)']);
+    }
+  } finally { await browser?.close(); server?.stop(true); rmSync(app,{recursive:true,force:true}); }
+}, 30000);
+
+test('a drag region of an installed app leaves its controls out', async () => {
+  const source = `component App:
+  state held = false
+  action hold:
+    held = !held
+  view:
+    main:
+      row testId="library"
+      column app-region=(held ? "no-drag" : "drag") testId="player":
+        text "Episode one" testId="title"
+        button "Hold" press=hold testId="hold"
+        input type="range" min=0 max=9 value=3 aria-label="Volume" testId="volume"
+        row app-region="no-drag" testId="wave":
+          row app-region="drag" tabindex=0 testId="handle"
+`;
+  await publications(source, {display_override:['window-controls-overlay']}, async (page, url) => {
+    await page.goto(url);
+    const regions = async () => Object.fromEntries(await Promise.all(
+      ['library', 'player', 'title', 'hold', 'volume', 'wave', 'handle'].map(async id =>
+        [id, await page.getByTestId(id).evaluate(node => getComputedStyle(node).getPropertyValue('app-region'))])));
+    const controls = {library:'none', hold:'no-drag', volume:'no-drag', wave:'no-drag', handle:'drag'};
+    expect(await regions()).toEqual({...controls, player:'drag', title:'drag'});
+    await page.getByTestId('hold').click();
+    await page.locator('[data-testid=player][data-exact-app-region=no-drag]').waitFor();
+    expect(await regions()).toEqual({...controls, player:'no-drag', title:'no-drag'});
+  });
+});
+
+// The published rows are those of a narrow window. A row with a field stays in the document until
+// the whole patch is written, so a wide window marks its lists around rows that leave.
+test('a page starts when rows of its nested lists are not in the view', async () => {
+  const all = ['a', 'b', 'c'], full = ['xa', 'xb', 'xc', 'ya', 'yb', 'yc'];
+  const cases = {
+    first: [['x'], `["b", "c"]`, ['xb', 'xc']],
+    last: [['x'], `["a", "b"]`, ['xa', 'xb']],
+    every: [['x'], 'empty', []],
+    neighbors: [['x', 'y'], `["b"]`, ['xb', 'yb']],
+    group: [['x', 'y'], `(group == "x" ? empty : ["a", "b", "c"])`, ['ya', 'yb', 'yc']],
+    reversed: [['x', 'y'], `["c", "b"]`, ['xc', 'xb', 'yc', 'yb']],
+  };
+  const list = ([id, [groups, wide]]) => `      column testId="${id}":
+        for group in ${JSON.stringify(groups)} key=group:
+          for name in (wide ? ${wide} : ${JSON.stringify(all)}) key=name:
+            column:
+              input value=draft input=edit aria-label=\`\${group}\${name}\`
+`;
+  const source = `type Facts = { width: number }
+
+component App:
+  resource window = exactViewport() as shape Facts
+  derive wide = window.width > 600
+  state draft = ""
+  state empty: string[] = []
+  action edit(value: string):
+    draft = value
+  view:
+    column:
+${Object.entries(cases).map(list).join('')}      text (wide ? "wide" : "narrow") testId="shown"
+`;
+  await publications(source, {}, async (page, url) => {
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.setDefaultTimeout(10000);
+    const shown = () => page.evaluate(ids => Object.fromEntries(ids.map(id =>
+      [id, [...document.querySelectorAll(`[data-testid=${id}] input`)].map(input => input.ariaLabel)])), Object.keys(cases));
+    const wide = Object.fromEntries(Object.entries(cases).map(([id, row]) => [id, row[2]]));
+    const narrow = Object.fromEntries(Object.entries(cases).map(([id, [groups]]) => [id, full.slice(0, groups.length * 3)]));
+    const resize = async (width, name) => {
+      await page.setViewportSize({width, height:800});
+      await page.getByTestId('shown').getByText(name, {exact:true}).waitFor();
+    };
+    await page.setViewportSize({width:1280, height:800});
+    await page.goto(url, {waitUntil:'commit'});
+    await page.getByTestId('shown').getByText('wide', {exact:true}).waitFor();
+    expect(await shown()).toEqual(wide);
+    await resize(400, 'narrow');
+    expect(await shown()).toEqual(narrow);
+    await resize(1280, 'wide');
+    expect(await shown()).toEqual(wide);
+    expect(errors).toEqual([]);
+  });
+}, 60000);

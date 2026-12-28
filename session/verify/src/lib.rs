@@ -16,6 +16,7 @@ mod facts;
 mod failure_replay;
 mod failure_view;
 mod key;
+mod native;
 mod properties;
 mod replay;
 mod requests;
@@ -29,6 +30,7 @@ mod termination_tests;
 mod urls;
 mod walk;
 mod world;
+pub use native::{verify_with_native, NativeModel};
 
 pub use exact_session_verify_api as api;
 pub use served::{receipt, served, with_builder, SEED};
@@ -36,7 +38,7 @@ pub use world::{Answers, Process};
 
 use api::{Claim, Counterexample, Evidence, Merge, Outcome, Receipt};
 use exact_core_engine::{Compiled, CoreEngine};
-use exact_session::test_driver::{SuitePlan, TestApp};
+use exact_session::test_driver::{self, CompileMode, SuitePlan, TestApp};
 use exact_session::Carrying;
 use facts::{Route, PARAMETER, UNMATCHED};
 use std::collections::{BTreeMap, BTreeSet};
@@ -55,6 +57,8 @@ pub struct Options {
     pub merge: Merge,
     /// The engine each fork builds.
     pub built: Built,
+    /// The platform whose files the walk, the tests and the replays run on, without its host.
+    pub platform: Option<&'static str>,
     /// The CLI supplies the development bundler for app.ts imports.
     pub build: Option<exact_session::cli::AppBuilder>,
     /// Simulate remote image failures only in the authored tests.
@@ -62,8 +66,8 @@ pub struct Options {
     /// When true, Stage 2 VM lowering validation fails closed (`Outcome::Unknown`) on any body
     /// outside the validated fragment (`LLP 1196` D5a). Real mismatches always fail closed.
     pub strict_lowering: bool,
-    /// Qualified E12 protocol doubles for native module packages (`package_id -> (version, binding)`).
-    pub modeled_protocols: BTreeMap<String, (String, exact_module_door::Binding)>,
+    /// Doubles that stand for a native package's protocol, each compared with a recorded fixture.
+    pub modeled_protocols: Vec<exact_module_doubles::QualifiedDouble>,
     /// Set by another thread to end the walk without a receipt.
     pub cancelled: Arc<AtomicBool>,
     /// A seeded failure, for the checks that must refuse it; none outside them.
@@ -87,10 +91,11 @@ impl Default for Options {
             budget: BUDGET,
             merge: Merge::Key,
             built: Built::Development,
+            platform: None,
             build: None,
             offline_images: false,
             strict_lowering: false,
-            modeled_protocols: BTreeMap::new(),
+            modeled_protocols: Vec::new(),
             cancelled: Arc::default(),
             seed: None,
         }
@@ -114,6 +119,10 @@ pub const BUDGET: u64 = 400;
 /// The portable preview cannot run the replay commands for this model.
 pub const UIKIT_MODEL: &str =
     "hostless UIKit model at 390 x 844 with monospace text. The walk omits text selection. The portable preview refused this plan";
+
+/// The model of an app with commands that no hostless model runs. The preview refuses it too.
+pub const PARTIAL_MODEL: &str =
+    "the session's own engine without the commands that need a host, at a 390 x 844 viewport, text measured monospace";
 
 /// Each seeded failure the checks refuse (LLP 1177.010 W1).
 #[doc(hidden)]
@@ -211,9 +220,31 @@ pub fn verify(
     carrying: Carrying,
     answers: Option<Box<dyn Answers>>,
 ) -> Result<Receipt, Refusal> {
+    run(app, options, carrying, Provider::App(answers))
+}
+
+enum Provider {
+    App(Option<Box<dyn Answers>>),
+    Native(native::Open, native::Sessions),
+}
+
+fn run(
+    app: &Path,
+    options: &Options,
+    carrying: Carrying,
+    provider: Provider,
+) -> Result<Receipt, Refusal> {
     options.wanted()?;
     let entry = app.join("app.contract");
-    let (plan, map, collection) = match contract::compile_path_for_verification(&entry) {
+    // A host's own engine names its platform itself.
+    let mut session = match (options.built, options.platform) {
+        (Built::Host(_), Some(_)) => {
+            return Err(Refusal::Failed("a host's engine names its own platform".into()))
+        }
+        (Built::Host(_), None) => contract::CompileSession::new(),
+        (Built::Development, platform) => CompileMode::verification(platform).compiler(),
+    };
+    let (plan, map, collection) = match session.compile_path_for_verification(&entry) {
         Ok((plan, map)) => (plan, map, false),
         Err(error) if error.id == "lower-collection-port" => {
             if matches!(options.built, Built::Host(_)) {
@@ -221,8 +252,12 @@ pub fn verify(
                     "Select hostless verification for an origin collection.".into(),
                 ));
             }
-            let origin = contract::compile_path_collection_mapped(&entry)
+            let sites = contract_lower::CaptureSites::WithOmissions;
+            let origin = (session.compile_path_captured(&entry, sites))
                 .map_err(|why| Refusal::NoApp(why.to_string()))?;
+            let contract::PortCompiled::Collection(origin) = origin else {
+                return Err(Refusal::NoApp("the app changed while it compiled".into()));
+            };
             (origin.plan.plan().clone(), origin.map, true)
         }
         Err(error) => return Err(Refusal::NoApp(error.to_string())),
@@ -240,31 +275,45 @@ pub fn verify(
     };
     let suite = SuitePlan::verification(compiled.plan(), map, options.build, host)
         .with_offline_images(options.offline_images);
-    walked(app, &compiled, options, carrying, answers, &suite, collection)
+    let suite = if let Provider::Native(open, sessions) = &provider {
+        if collection || !exact_core_plan::has_app_sources(compiled.plan()) {
+            return Err(Refusal::NoApp(
+                "a native model requires a single app with app.ts calls".into(),
+            ));
+        }
+        let open = open.clone();
+        let sessions = sessions.clone();
+        suite.with_native_sessions(move || sessions.start(&open))
+    } else {
+        suite
+    };
+    walked(app, &mut session, &compiled, options, carrying, provider, &suite, collection)
 }
 
 /// The capability identity of the walk's engines: none of them meets another session's work.
 const SESSION: u64 = 1;
 
 /// The walk over engines built from the app compiled once: a fork is an open and a replay.
+#[allow(clippy::too_many_arguments)]
 fn walked(
     app: &Path,
+    session: &mut contract::CompileSession,
     compiled: &Compiled,
     options: &Options,
     carrying: Carrying,
-    answers: Option<Box<dyn Answers>>,
+    provider: Provider,
     suite: &SuitePlan,
     collection: bool,
 ) -> Result<Receipt, Refusal> {
-    let tests = authored::read(app)?;
-    let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let plan = compiled.plan();
+    let tests = authored::read(app, options.platform, plan)?;
+    let streams = suite.has_streams().map_err(Refusal::NoApp)?;
     let termination = if options.seed == Some(Seed::TerminationOmitsRender) {
         contract::check_app_termination_omitting_bindings(plan, app)
     } else if options.seed == Some(Seed::TerminationUnmappedEntry) {
         contract::check_app_termination_without_entry_maps(plan, app)
     } else {
-        contract::check_app_termination(plan, app)
+        contract::check_app_termination(plan, app, options.platform)
     };
     let router = plan.router.map(|s| plan.str(plan.slot(s).name).to_string());
     let router = router.unwrap_or_default();
@@ -287,7 +336,8 @@ fn walked(
             let url = segments.collect::<Vec<_>>().join("/");
             let url = if r.notfound { unmatched.clone() } else { url };
             let name = plan.str(r.name).to_string();
-            Route { name, url, number }
+            let guard = plan.route_guards.iter().any(|g| g.redirect_to.0 + 1 == number);
+            Route { name, url, number, guard }
         })
         .collect();
     let mut roots = vec!["/".to_string()];
@@ -300,12 +350,28 @@ fn walked(
         return Err(Refusal::Failed("a host's build of an engine with app calls is not walked: walk it as the session builds it".into()));
     }
     let journal = child::Journal::from_env()?;
-    let supplied = answers.is_some();
+    let call_scope = match &provider {
+        Provider::Native(..) => "Each fork, authored example and replay starts with a fresh native model for package calls from app.ts.",
+        Provider::App(Some(_)) => "The walk uses supplied app answers. Authored examples cannot reuse them.",
+        Provider::App(None) => "The walk reuses carrier replies for repeated calls with the same source, arguments and target.",
+    };
+    let walk_only = matches!(&provider, Provider::App(Some(_)));
     options.wanted()?;
-    let mut world = match (calls, answers) {
+    let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
+    let mut world = match (calls, provider) {
+        (true, Provider::Native(open, sessions)) => {
+            context.native = Some(sessions);
+            let model = Arc::new(std::sync::Mutex::new(open()));
+            let state = Arc::downgrade(&model);
+            let worker = suite
+                .module_worker_with_native(app, native::bind(model))
+                .map_err(Refusal::NoApp)?
+                .ok_or_else(|| Refusal::NoApp("no app.ts worker".into()))?;
+            World::new(Some(Box::new(native::Native { worker, model: state, open })))
+        }
         (false, _) => World::new(None),
-        (true, Some(answers)) => World::new(Some(answers)),
-        (true, None) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
+        (true, Provider::App(Some(answers))) => World::new(Some(answers)),
+        (true, Provider::App(None)) => match suite.module_worker(app).map_err(Refusal::NoApp)? {
             Some(worker) => World::new(Some(Box::new(world::Module(worker)))),
             None => {
                 let starts = carrying(app).map_err(Refusal::NoApp)?;
@@ -313,13 +379,17 @@ fn walked(
             }
         },
     };
-    if collection {
-        world.accounts =
-            exact_session::test_driver::offline_account(plan).map_err(Refusal::NoApp)?;
+    if calls && !walk_only {
+        // The app carrier only answers app sources. Even a model bound to app.ts handles
+        // package calls from the script, not direct calls from Contract (LLP 1172.025 A8).
+        world.module_sources =
+            plan.modules.iter().map(|m| plan.str(plan.source(m.source).name).to_owned()).collect();
     }
-    let program = verification_program(app);
+    if collection {
+        world.accounts = test_driver::offline_account(plan).map_err(Refusal::NoApp)?;
+    }
+    let program = verification_program(session, app);
     let sidecar_props = properties::read_sidecar(app)?;
-    let mut context = walk::Context::new(&router, &journal, &url_projection, plan);
     if let Some((file, expanded)) = &program {
         use contract_syntax::{PropertyForm, PropertyKind};
         let has_collection = plan.sources.iter().any(|s| {
@@ -338,8 +408,8 @@ fn walked(
     let development = || CoreEngine::compiled_for_verification(compiled, SESSION);
     let walk = match (calls, options.seed, options.built) {
         _ if collection => {
-            let make =
-                || exact_session::test_driver::verification_collection(app, options.offline_images);
+            let (platform, offline) = (options.platform, options.offline_images);
+            let make = || test_driver::verification_collection(app, platform, offline);
             walk::walk(&make, &mut world, &roots, &context, options)
         }
         (_, _, Built::Host(build)) => {
@@ -357,38 +427,63 @@ fn walked(
         true => Refusal::Unsupported(error),
         false => Refusal::Failed(error),
     })?;
-    let sessions =
-        TestApp { suite: (!collection).then_some(suite), ..TestApp::new(app, &carrying) };
+    let sessions = TestApp {
+        suite: (!collection).then_some(suite),
+        platform: options.platform,
+        ..TestApp::new(app, &carrying)
+    };
     let replay = |path: &[walk::Input], panics| {
         options.wanted()?;
         replay::replay(sessions, (path, panics), &context, options.seed, |_| Ok(()))
     };
+    let mut props: Vec<Claim<String>> = vec![];
+    let table = exact_core_route::route_table(plan);
+    let mut tested = BTreeMap::new();
+    for test in &tests {
+        options.wanted()?;
+        let (claim, urls) = authored::check(test, sessions, walk_only && calls, &journal);
+        props.push(claim);
+        for route in urls.iter().filter_map(|url| table.matches(url)) {
+            tested.entry(route.name).or_insert(test.name.as_str());
+        }
+    }
     let urls = walk.urls.claim(&walk.walked, &replay, sessions, plan);
     let requests = walk.requests.claim(&walk, &replay, sessions, &context, calls);
     let single_results = walk.results.claim(&walk.walked, sessions, &context, calls);
-    let mut claims =
-        facts::claims(&walk, &routes, &replay, options, [urls, requests, single_results]);
+    let mut claims = facts::claims(
+        &walk,
+        (&routes, &tested),
+        &replay,
+        options,
+        [urls, requests, single_results],
+    );
     claims.push(facts::termination(termination, app, options.seed));
-    let mut props: Vec<Claim<String>> = vec![];
-    for test in &tests {
-        options.wanted()?;
-        props.push(authored::check(test, sessions, supplied && calls, &journal));
-    }
-    if !world.unanswered.is_empty() {
+    let left = !world.unanswered.is_empty();
+    if left {
         let sources = Vec::from_iter(world.unanswered).join(", ");
         props.push(Claim::authored(
             "native-calls".into(),
-            Outcome::Unknown {
-                obligation: format!("a build for the target platform that runs {sources}"),
+            Outcome::NotProven {
+                reason: format!("the walk runs no native code, so it left the calls to {sources} waiting for an answer"),
             },
             if streams {
-                "the walk left these calls waiting. Use `answer events` for streams and `answer call` for single replies in authored tests."
+                "tests in app.test.contract cover the replies: `answer events` for streams and `answer call` for single replies. Run the app on its platform to check the native code"
             } else {
-                "the walk left these calls waiting for an answer. Tests cover their replies with `answer call`"
+                "tests in app.test.contract cover the replies with `answer call`. Run the app on its platform to check the native code"
             }.into(),
         ));
     }
+    if let Some(commands) = compiled.left_out() {
+        props.push(Claim::authored(
+            "host-commands".into(),
+            Outcome::NotProven {
+                reason: format!("the walk presses the controls and does not run {commands}"),
+            },
+            "run the app on its platform to check what they do".into(),
+        ));
+    }
     let engine = match options.built {
+        Built::Development if compiled.left_out().is_some() => PARTIAL_MODEL,
         Built::Development if compiled.preview_refused() => UIKIT_MODEL,
         Built::Development => "the session's own engine, with no host, at a 390 x 844 viewport, text measured monospace",
         Built::Host(_) => "a host's engine, built from the delivered plan with the links its registry selects, at a 390 x 844 viewport, text measured by the host's platform",
@@ -410,9 +505,12 @@ fn walked(
         world.push("Every replay opens a new isolated collection. The walk starts signed out and cancels sign-in. Authored tests can supply account answers.".into());
     }
     if calls {
-        world.push("each app call is answered by the app's carrier once per source and arguments, and that answer is kept".into());
+        world.push(call_scope.into());
         world.push("the app-call failure world withholds carrier replies from the selected release batch onward and delivers one protocol failure".into());
         world.push("the app-call ordering world holds selected calls for late, duplicate and newer-first delivery and tries one same-identity root pair across an engine restore".into());
+        if left {
+            world.push("native calls from Contract get no carrier reply: the ordering world delivers a refusal, and every other world leaves them waiting unless it injects their failure".into());
+        }
     }
     if let Some(scope) = &walk.orbit_scope {
         world.push(scope.clone());
@@ -421,7 +519,12 @@ fn walked(
     // D3a/D3b properties, D5a Stage 2 VM lowering validation, and D5b quiet-scroll advisories.
     if let Some((file, expanded)) = &program {
         props.extend(properties::check_all(file, expanded, &sidecar_props, &walk, &replay));
-        let lowering = contract_validate::validate_plan(file, expanded, plan);
+        let lowering = match options.built {
+            Built::Host(_) => contract_validate::validate_plan(file, expanded, plan),
+            Built::Development => {
+                contract_validate::validate_hostless_plan(file, expanded, plan, options.platform)
+            }
+        };
         let mismatches = lowering.mismatches();
         if !mismatches.is_empty() {
             props.push(Claim::authored(
@@ -462,29 +565,60 @@ fn walked(
     }
 
     // D4 Protocol coverage & conditional protocol receipt assumptions.
-    let mut reached_packages: BTreeSet<String> =
-        plan.modules.iter().map(|m| plan.str(m.package).to_string()).collect();
+    // The hostless compile prefixes `local/` to an Exact package whose calls it carries.
+    let package = |id: &str| match id.strip_prefix("local/") {
+        Some(exact) if exact.starts_with("@exact/") => exact.to_string(),
+        _ => id.to_string(),
+    };
+    // Importing a type loads every declaration of its interface. The plan has the calls, views,
+    // surfaces and events that the app and its `app.ts` use, including those the walk does not
+    // reach.
+    let mut reached = BTreeMap::<String, BTreeSet<String>>::new();
+    let uses = (plan.modules.iter().map(|m| (m.package, m.declared)))
+        .chain(plan.views.iter().map(|v| (v.package, v.tag)))
+        .chain(plan.module_events.iter().map(|e| (e.package, e.declared)));
+    for (id, name) in uses {
+        reached.entry(package(plan.str(id))).or_default().insert(plan.str(name).to_string());
+    }
     if let Some((file, _)) = &program {
+        let mut declared = BTreeSet::new();
         for m in &file.modules {
-            reached_packages.insert(m.package.clone());
+            let id = package(&m.package);
+            // The plan names a package's surface `<package>:<canvas id>`.
+            let drawn =
+                |name| plan.str(name).strip_prefix(&*id).is_some_and(|r| r.starts_with(':'));
+            if m.kind == contract_syntax::ModuleKind::Surface
+                && plan.surfaces.iter().any(|s| drawn(s.name))
+            {
+                reached.entry(id).or_default().insert(m.declared.clone());
+            } else {
+                declared.insert(id);
+            }
+        }
+        for id in declared.iter().filter(|id| !reached.contains_key(*id)) {
+            world.push(format!(
+                "interface `{id}` declares names but has no native operation in the plan"
+            ));
         }
     }
-    if !reached_packages.is_empty() || !options.modeled_protocols.is_empty() {
-        let mut pkgs = reached_packages;
-        pkgs.extend(options.modeled_protocols.keys().cloned());
+    for double in &options.modeled_protocols {
+        reached.entry(double.package_id().to_string()).or_default();
+    }
+    if !reached.is_empty() {
         let cov =
-            exact_module_doubles::ProtocolCoverage::evaluate(&pkgs, &options.modeled_protocols);
+            exact_module_doubles::ProtocolCoverage::evaluate(&reached, &options.modeled_protocols);
         world.extend(cov.receipt_lines());
         if !cov.coverage_complete {
             props.push(Claim::authored(
                 "protocol-coverage".into(),
-                Outcome::Unknown {
-                    obligation: format!(
-                        "provide qualified E12 L0/L1 doubles for unmodeled native package(s): {}",
+                // `modeled_protocols` comes from the caller of the verifier: an app cannot add to it.
+                Outcome::NotProven {
+                    reason: format!(
+                        "the walk has no qualified protocol model for these native modules, and an app cannot supply one: {}",
                         cov.unmodeled_packages.join(", ")
                     ),
                 },
-                "reached native module package(s) lack E12 doubles".into(),
+                "Package replies alone do not establish protocol coverage. Cover the replies to a module's calls with `answer call` in your tests, and run the app on its platform.".into(),
             ));
         }
     }
@@ -524,11 +658,16 @@ fn walked(
     let name = app.canonicalize().map_err(|e| e.to_string())?;
     let name = name.file_name().map(|n| n.to_string_lossy().to_string());
     Receipt::with_properties(name.unwrap_or_default(), world, claims, props)
+        .map(|receipt| receipt.on(options.platform))
         .map_err(Refusal::Failed)
 }
 
-fn verification_program(app: &Path) -> Option<(contract_syntax::File, contract_syntax::Expanded)> {
-    let program = contract::load_program_for_verification(&app.join("app.contract")).ok()?;
+fn verification_program(
+    session: &mut contract::CompileSession,
+    app: &Path,
+) -> Option<(contract_syntax::File, contract_syntax::Expanded)> {
+    let entry = app.join("app.contract");
+    let program = contract::load_program_for_verification(session, &entry).ok()?;
     debug_assert!(program.1.instances.iter().all(|instance| instance.span.is_none()));
     Some(program)
 }

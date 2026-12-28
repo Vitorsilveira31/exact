@@ -170,24 +170,110 @@ fn type_print(
     Some(())
 }
 
-fn encoded_len_fits(value: &Value, used: &mut usize, limit: usize) -> bool {
-    *used = used.saturating_add(match value {
+/// The bytes [`Value::encode`] writes.
+fn encoded_len(value: &Value) -> usize {
+    match value {
         Value::Number(_) => 9,
         Value::Bool(_) => 2,
         Value::HeapStr(_) | Value::InlineStr(_) => 5 + value.text_len(),
-        Value::Unit | Value::Option(_) => 1,
-        Value::List(_) | Value::Record(_) => 5,
-    });
-    if *used > limit {
-        return false;
-    }
-    match value {
-        Value::Option(Some(inner)) => encoded_len_fits(inner, used, limit),
+        Value::Unit | Value::Option(None) => 1,
+        Value::Option(Some(inner)) => 1 + encoded_len(inner),
         Value::List(items) | Value::Record(items) => {
-            items.iter().all(|v| encoded_len_fits(v, used, limit))
+            5 + items.iter().map(encoded_len).sum::<usize>()
         }
-        _ => true,
     }
+}
+
+/// The kept answer can be older than the last reply if that reply exceeded the limit.
+/// Only skip rows when the decoder compared these two lists.
+fn unchanged(a: &Value, b: &Value, landing: Option<&Value>) -> bool {
+    match (a, b) {
+        (Value::List(old), Value::List(new)) | (Value::Record(old), Value::Record(new)) => {
+            if Items::ptr_eq(old, new) {
+                return true;
+            }
+            if let Some(mut changed) = places(landing, old, new) {
+                return changed.all(|i| unchanged(&old[i], &new[i], None));
+            }
+            old.len() == new.len()
+                && old
+                    .iter()
+                    .zip(new.iter())
+                    .all(|(a, b)| unchanged(a, b, None))
+        }
+        (Value::Option(Some(a)), Value::Option(Some(b))) => unchanged(a, b, None),
+        _ => a == b,
+    }
+}
+
+/// The most recent answer and its encoded size, even when it exceeded the entry limit.
+pub struct Measured {
+    value: Value,
+    bytes: usize,
+}
+
+pub type Sizes = BTreeMap<usize, Measured>;
+
+fn measure(sizes: &mut Sizes, resource: usize, value: &Value, landing: Option<&Value>) -> usize {
+    let Some(Measured { value: last, bytes }) = sizes.get_mut(&resource) else {
+        let bytes = encoded_len(value);
+        sizes.insert(
+            resource,
+            Measured {
+                value: value.clone(),
+                bytes,
+            },
+        );
+        return bytes;
+    };
+    if same(last, value) {
+        return *bytes;
+    }
+    *bytes = match (&*last, value) {
+        (Value::List(old), Value::List(new)) => {
+            if let Some(places) = places(landing, old, new) {
+                places.fold(*bytes, |bytes, at| {
+                    bytes - encoded_len(&old[at]) + encoded_len(&new[at])
+                })
+            } else {
+                let shared = |(a, b): &(&Value, &Value)| same(a, b);
+                let head = old.iter().zip(new.iter()).take_while(shared).count();
+                let most = old.len().min(new.len()) - head;
+                let ends = old.iter().rev().zip(new.iter().rev()).take(most);
+                let tail = ends.take_while(shared).count();
+                let between = |rows: &[Value]| -> usize {
+                    rows[head..rows.len() - tail].iter().map(encoded_len).sum()
+                };
+                *bytes - between(old) + between(new)
+            }
+        }
+        _ => encoded_len(value),
+    };
+    *last = value.clone();
+    *bytes
+}
+
+/// A four-field landing names exactly the positions that changed. A fifth field
+/// describes moved rows, whose positions cannot be compared pairwise.
+fn places<'a>(
+    landing: Option<&'a Value>,
+    old: &Items,
+    new: &Items,
+) -> Option<impl Iterator<Item = usize> + 'a> {
+    let Value::Record(landing) = landing? else {
+        return None;
+    };
+    let [Value::List(reply), Value::List(places), Value::List(held), _] = &landing[..] else {
+        return None;
+    };
+    if !Items::ptr_eq(reply, new) || !Items::ptr_eq(held, old) {
+        return None;
+    }
+    Some(
+        places
+            .iter()
+            .map(|p| p.as_number().expect("decoder position") as usize),
+    )
 }
 
 /// One kept resource entry: canonical request identity, typed value, and optional HTTP
@@ -331,6 +417,25 @@ impl KeptImage {
         etag: Option<String>,
         last_modified: Option<String>,
     ) -> bool {
+        let next = KeptEntry {
+            key,
+            value,
+            etag,
+            last_modified,
+        };
+        self.record_entry(plan, i, next, &mut Sizes::default(), None)
+    }
+
+    /// Record `next` as [`KeptImage::record_with_validators`] does. `sizes` has the answers of
+    /// earlier calls, and `landing` is what the decoder left for the session.
+    pub fn record_entry(
+        &mut self,
+        plan: &Plan,
+        i: usize,
+        mut next: KeptEntry,
+        sizes: &mut Sizes,
+        landing: Option<&Value>,
+    ) -> bool {
         let Some(row) = plan.resources.get(i).filter(|r| eligible(r)) else {
             return false;
         };
@@ -339,18 +444,22 @@ impl KeptImage {
         };
         if fetch_row_uses_secret(plan, fetch)
             && self.account_key.as_deref().is_none_or(str::is_empty)
-            || !encoded_len_fits(&value, &mut 0, KEPT_ENTRY_BYTES)
         {
             return false;
         }
-        let next = KeptEntry {
-            key,
-            value,
-            etag: etag.and_then(|v| valid_validator(&v)),
-            last_modified: last_modified.and_then(|v| valid_validator(&v)),
-        };
+        if measure(sizes, i, &next.value, landing) > KEPT_ENTRY_BYTES {
+            // The next launch must not show an answer that this one replaced.
+            return self.remove_resource(plan, i);
+        }
+        next.etag = next.etag.and_then(|v| valid_validator(&v));
+        next.last_modified = next.last_modified.and_then(|v| valid_validator(&v));
         let name = plan.str(row.name);
-        if self.entries.get(name) == Some(&next) {
+        if self.entries.get(name).is_some_and(|kept| {
+            kept.key == next.key
+                && kept.etag == next.etag
+                && kept.last_modified == next.last_modified
+                && unchanged(&kept.value, &next.value, landing)
+        }) {
             return false;
         }
         self.entries.insert(name.to_owned(), next);
@@ -382,11 +491,11 @@ impl KeptImage {
         for (name, entry) in &self.entries {
             let etag = entry.etag.as_deref().unwrap_or("");
             let lm = entry.last_modified.as_deref().unwrap_or("");
-            let mut val_len = 0;
+            let val_len = encoded_len(&entry.value);
             if u16::try_from(name.len()).is_err()
                 || u16::try_from(etag.len()).is_err()
                 || u16::try_from(lm.len()).is_err()
-                || !encoded_len_fits(&entry.value, &mut val_len, KEPT_ENTRY_BYTES)
+                || val_len > KEPT_ENTRY_BYTES
             {
                 continue;
             }

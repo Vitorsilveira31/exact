@@ -2190,6 +2190,18 @@
    "absent": false,
    "inherited": false
   },
+  "scale=\"1 0.5\"": {
+   "generated": "position:relative;display:flex;scale:1 0.5;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "scale=\"50% 2\"": {
+   "generated": "position:relative;display:flex;scale:0.5 2;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
   "scale=<absent>": {
    "generated": "position:relative;display:flex;",
    "same": true,
@@ -5952,6 +5964,12 @@
    "absent": false,
    "inherited": true
   },
+  "text_wrap_style=\"pretty\"": {
+   "generated": "position:relative;display:flex;text-wrap-style:pretty;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
   "text_wrap_style=<absent>": {
    "generated": "position:relative;display:flex;",
    "same": true,
@@ -7189,6 +7207,66 @@
    "inherited": false
   },
   "margin_inline_end=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": false
+  },
+  "font_variant_caps=\"normal\"": {
+   "generated": "position:relative;display:flex;font-variant-caps:normal;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "font_variant_caps=\"small-caps\"": {
+   "generated": "position:relative;display:flex;font-variant-caps:small-caps;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "font_variant_caps=\"all-small-caps\"": {
+   "generated": "position:relative;display:flex;font-variant-caps:all-small-caps;",
+   "same": true,
+   "absent": false,
+   "inherited": true
+  },
+  "font_variant_caps=<absent>": {
+   "generated": "position:relative;display:flex;",
+   "same": true,
+   "absent": true,
+   "inherited": true
+  },
+  "text_decoration_color=\"#ff0000\"": {
+   "generated": "position:relative;display:flex;text-decoration-color:#ff0000ff;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "text_decoration_color=\"rgb(0 128 0 / 50%)\"": {
+   "generated": "position:relative;display:flex;text-decoration-color:#00800080;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "text_decoration_color=\"light-dark(#fff4d6, #40351c)\"": {
+   "generated": "position:relative;display:flex;text-decoration-color:light-dark(#fff4d6ff, #40351cff);",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "text_decoration_color=\"transparent\"": {
+   "generated": "position:relative;display:flex;text-decoration-color:#00000000;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "text_decoration_color=\"currentcolor\"": {
+   "generated": "position:relative;display:flex;text-decoration-color:currentcolor;",
+   "same": true,
+   "absent": false,
+   "inherited": false
+  },
+  "text_decoration_color=<absent>": {
    "generated": "position:relative;display:flex;",
    "same": true,
    "absent": true,

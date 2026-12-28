@@ -66,7 +66,6 @@ pub fn installed() -> Result<(), String> {
         .with_file_name("app.exact");
     let bytes = std::fs::read(path).map_err(error)?;
     let (mut app, plan) = api::regions::decode(&bytes)?;
-    entry.check(&plan)?;
     let profile = app.regions.ok_or("no region profile")?;
     let manifest = match profile {
         Profile::Assistant => exact_sdui_server::assistant::manifest(),
@@ -79,6 +78,7 @@ pub fn installed() -> Result<(), String> {
     if arg == Some("--verify") {
         return Ok(());
     }
+    entry.admit(&plan)?;
     if arg == Some("--dev") && !app.dev {
         return Err("this package has no development handshake".into());
     }

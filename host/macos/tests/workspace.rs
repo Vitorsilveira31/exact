@@ -317,6 +317,25 @@ fn run_swift(dir: &std::path::Path, sources: &[&str]) {
 
 #[cfg(target_os = "macos")]
 #[test]
+#[ignore = "opens an AppKit window and reads the selected row's accessibility cells"]
+fn workspace_count_has_one_accessible_value() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    std::fs::write(
+        &main,
+        [
+            include_str!("WorkspaceCount.swift"),
+            include_str!("../swift/WorkspaceList.swift"),
+            include_str!("../swift/WorkspaceCount.swift"),
+        ]
+        .concat(),
+    )
+    .unwrap();
+    run_swift(dir.path(), &[main.to_str().unwrap()]);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 #[ignore = "executes the native Swift rules without a window server"]
 fn seeded_workspace_native_rules() {
     let dir = tempfile::tempdir().unwrap();
@@ -340,6 +359,9 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
     let end = plain.find("func applyMacSectionHeaders(").unwrap();
     let headers = &plain[start..end + plain[end..].find('\n').unwrap()];
     let swipe = &plain[plain.find("struct MacSwipe").unwrap()..];
+    let snap = &plain[plain.find("struct SnapRests").unwrap()..];
+    let last = snap.find("func snapMacScrollTarget(").unwrap();
+    let snap = &snap[..last + snap[last..].find('\n').unwrap()];
     let scroll_links = plain
         .lines()
         .filter(|line| {
@@ -349,6 +371,9 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
                 || line.contains("typealias ListPlacementRow")
                 || line.contains("typealias MacGeometryClip")
                 || line.contains("func macReadingOrder(")
+                || line.contains("func followAppNamedBoxes(")
+                || line.contains("func carryMacReveal(")
+                || line.contains("MacSpinbutton")
         })
         .collect::<Vec<_>>()
         .join("\n");
@@ -387,34 +412,41 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
         },
     ])
     .unwrap();
-    let sharp = |offset_y, spread| {
+    let edge = |inset, offset_y, blur, spread| {
         encode_base64_wire(&[ShadowLayer {
+            inset,
             offset_x: 0.,
             offset_y,
-            blur: 0.,
+            blur,
             spread,
             light_rgba: 0xff00_0080,
             dark_rgba: 0xff00_0080,
-            ..inset
+            ..outer
         }])
         .unwrap()
     };
-    let (line, ring) = (sharp(2., 0.), sharp(0., 2.));
+    let (line, ring) = (edge(true, 2., 0., 0.), edge(true, 0., 0., 2.));
+    let (soft, halo) = (edge(true, 8., 12., 5.), edge(false, 0., 0., 4.));
+    let hair = edge(true, 1., 0., 0.);
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("main.swift");
     std::fs::write(
         &source,
         [
             include_str!("../swift/PageZoom.swift"),
+            include_str!("../swift/NoAccessSets.swift"),
             include_str!("../swift/IdentifiedView.swift"),
             include_str!("../swift/Borders.swift"),
             include_str!("../swift/Controls.swift"),
+            include_str!("../swift/Segments.swift"),
             include_str!("../swift/TabStrip.swift"),
             include_str!("../swift/WorkspaceRules.swift"),
             &swipe[..swipe.find("\n}").unwrap() + 2],
+            snap,
             &scroll_links,
             include_str!("../swift/Scroll.swift"),
             include_str!("../swift/ScrollReports.swift"),
+            include_str!("../swift/NoScrollDrag.swift"),
             include_str!("../swift/ListPlacement.swift"),
             include_str!("../swift/WheelDelta.swift"),
             include_str!("../swift/LineWheel.swift"),
@@ -423,9 +455,15 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/DeferredDisplays.swift"),
             include_str!("../swift/NoInspectorReader.swift"),
             headers,
+            include_str!("../../../apple/list-placement/GroupedTitle.swift"),
             include_str!("../swift/GroupedLines.swift"),
             include_str!("../swift/DocumentMotion.swift"),
-            include_str!("../swift/Applier.swift"),
+            include_str!("../../../apple/fonts/FaceOptionsStub.swift"),
+            // `Controls.swift` has the same private stub, and one file takes only one.
+            &include_str!("../swift/Applier.swift").replace(
+                "private func applyBoxEdges(_: some NSView, _: UInt32) {}\n",
+                "",
+            ),
             include_str!("../swift/Hover.swift"),
             include_str!("../swift/Placement.swift"),
             include_str!("../swift/ViewRecycling.swift"),
@@ -435,19 +473,23 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             focus,
             "}",
             include_str!("../swift/Router.swift"),
+            include_str!("../swift/ScaleFactors.swift"),
             include_str!("../swift/Transform.swift"),
             include_str!("../swift/BitmapCache.swift"),
             include_str!("../swift/BoxShadow.swift"),
             exact_scene::SHADOW_SWIFT,
             &format!("let shadowWire = {wire:?}, layeredWire = {layered:?}"),
-            &format!("let lineWire = {line:?}, ringWire = {ring:?}"),
+            &format!("let lineWire = {line:?}, ringWire = {ring:?}, softWire = {soft:?}"),
+            &format!("let haloWire = {halo:?}, hairWire = {hair:?}"),
             &format!(
                 "let macDisplayNoneMask: UInt32 = {}\n\
                  let macSelectedMask: UInt32 = {}\n\
-                 let macCheckedMask: UInt32 = {}",
+                 let macCheckedMask: UInt32 = {}\n\
+                 let macCustomSegmentsMask: UInt32 = {}",
                 exact_scene::state::DISPLAYNONE,
                 exact_scene::state::SELECTED,
-                exact_scene::state::CHECKED
+                exact_scene::state::CHECKED,
+                exact_scene::state::CUSTOMSEGMENTS
             ),
             include_str!("HiddenViews.swift"),
             include_str!("HotPathReuse.swift"),
@@ -697,6 +739,52 @@ component Article:
         let (header, swift) = emit_links(&selected);
         assert_eq!(header.contains("set_split_width"), draggable);
         assert_eq!(swift.contains("class MacRouteDivider"), draggable);
+    }
+}
+
+#[test]
+fn only_an_app_that_names_a_pane_links_the_choice() {
+    use exact_macos::build::{emit_links, select_for_plan};
+    let (asks, plain) = (
+        r#"paneHidden(nav, "library")"#,
+        r#"splitCollapsed(nav, "library")"#,
+    );
+    for (command, read, choice) in [
+        ("chosen = true", plain, false),
+        (r#"hidePane("library")"#, plain, true),
+        (r#"showPane("library")"#, plain, true),
+        ("chosen = true", asks, true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  library "/" split Library:
+    article "/article" Article
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Library:
+  state chosen = false
+  action choose:
+    {command}
+  view:
+    button "Choose" press=choose
+component Article:
+  view:
+    text `${{{read}}}`
+"#
+        );
+        let config = MacosAppConfig::defaults_for("Library");
+        let selected = select_for_plan(&contract::compile(&source).unwrap(), &config, true);
+        let (header, swift) = emit_links(&selected);
+        assert_eq!(
+            header.contains("set_split_width"),
+            choice,
+            "{command} {read}"
+        );
+        for name in ["func addMacSidebarCommand", "func toggleSidebar"] {
+            assert_eq!(swift.contains(name), choice, "{name}: {command} {read}");
+        }
     }
 }
 

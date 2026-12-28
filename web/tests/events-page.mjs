@@ -27,7 +27,7 @@ const pages=JSON.parse(await Bun.stdin.text()),traces=[];
 for(const html of pages){
   const root=new Node('body'),frames=[];root.isConnected=true;
   let requests=0;
-  const document={activeElement:null,currentScript:{parentElement:root,parentNode:root,replaceWith(){},remove(){}},createElement:tag=>new Node(tag)};
+  const document={activeElement:null,addEventListener(){},currentScript:{parentElement:root,parentNode:root,replaceWith(){},remove(){}},createElement:tag=>new Node(tag)};
   const context=vm.createContext({document,crypto,AbortController,console,performance,queueMicrotask,setTimeout,clearTimeout,addEventListener(){},requestAnimationFrame:f=>frames.push(f),fetch:async()=>{requests++;return {status:200,ok:true,headers:new Headers({'content-type':'application/json'}),text:async()=>'[]'};}});
   const scripts=[...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
   if(scripts.filter(([,js])=>js.includes('const r=document.currentScript.parentElement;')).length!==1)throw Error('fixture must exercise one emitted activation script');

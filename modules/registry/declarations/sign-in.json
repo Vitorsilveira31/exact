@@ -96,6 +96,30 @@
   "schemaVersion": 1,
   "shapes": {
     "SignInCredential": {
+      "authorizationCode": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "email": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 1024
+        }
+      },
+      "fullName": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
       "identityToken": {
         "optional": false,
         "type": "string",
@@ -124,6 +148,16 @@
   },
   "slices": {
     "apple": {
+      "adapterSources": {
+        "ios": [
+          "swift/ExactSignIn.swift",
+          "swift/AppleProvider.swift"
+        ],
+        "macos": [
+          "swift/ExactSignIn.swift",
+          "swift/AppleProvider.swift"
+        ]
+      },
       "grants": [
         {
           "kind": "capability",
@@ -135,7 +169,7 @@
         "apple.clientId"
       ],
       "targetRefusals": {
-        "android": "Sign in with Apple is not offered on Android; Android serves the google slice."
+        "android": "Sign in with Apple is not offered natively on Android. Use the web flow with Sign in with Apple JS."
       }
     },
     "google": {

@@ -1,0 +1,55 @@
+component App:
+  state log = ""
+  state from = 0
+  state until = 1
+  state paused = true
+  state looping = false
+  action play:
+    paused = false
+  action first:
+    from = 0
+    until = 1
+    paused = true
+    log = ""
+  action second:
+    from = 1
+    until = 2
+  action last:
+    from = 3
+    until = 4
+  action middle:
+    from = 3
+    until = 4
+    fastSeek("clip", 3.5)
+  action again:
+    looping = !looping
+  action ran:
+    log = `${log} play`
+  action halted:
+    log = `${log} pause`
+  action finished:
+    log = `${log} ended`
+  view:
+    column width=320 height=320:
+      button press=play testId="play":
+        text "Play"
+      button press=first testId="first":
+        text "First"
+      button press=second testId="second":
+        text "Second"
+      button press=last testId="last":
+        text "Last"
+      button press=middle testId="middle":
+        text "Middle of the last"
+      button press=again testId="again":
+        text "Repeat"
+      text log testId="log"
+      list virtualized=true width=320 height=40:
+        for i in range(9) key=i:
+          row height=20:
+            text `Film ${i}`
+      video(
+        src="assets/numbers.mp4", id="clip", testId="clip", startTime=from, endTime=until,
+        paused=paused, muted=true, loop=looping, width=128, height=32,
+        play=ran, pause=halted, ended=finished
+      )

@@ -1,4 +1,4 @@
-check = "bun test web/tests/control-input-caret.test.mjs web/tests/fetch-policy.test.mjs web/tests/route-loading/non-precommit-protocol.test.mjs web/tests/search-param-query.test.mjs web/tests/wave3-fidelity-runtime.test.mjs web/tests/web-audit-teardown-alloc.test.mjs"
+check = "bun test --timeout 60000 web/tests/control-input-caret.test.mjs web/tests/delivery.test.mjs web/tests/fetch-policy.test.mjs web/tests/route-loading/non-precommit-protocol.test.mjs web/tests/search-param-query.test.mjs web/tests/wave3-fidelity-runtime.test.mjs web/tests/web-audit-teardown-alloc.test.mjs"
 builds = "Bun checks the runtime sources without launching a browser."
 exclusive = ["build-directory"]
 
@@ -10,6 +10,7 @@ paths = [
     "modules/packages/in-app-browser/web/in-app-browser.mjs",
     "web/src",
     "web/tests/control-input-caret.test.mjs",
+    "web/tests/delivery.test.mjs",
     "web/tests/fetch-policy.test.mjs",
     "web/tests/route-loading/non-precommit-protocol.test.mjs",
     "web/tests/search-param-query.test.mjs",
@@ -19,4 +20,4 @@ paths = [
     "bun.lock",
 ]
 
-reason = "Check editor selection, request policy, route loading and query handling, runtime events and resource cleanup without a browser."
+reason = "Check editor selection, signed delivery, request policy, route loading and query handling, runtime events and resource cleanup without a browser."

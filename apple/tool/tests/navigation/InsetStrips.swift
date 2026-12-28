@@ -537,6 +537,23 @@ extension FoldHostProbeMain {
       "a direct strip overrode native adjustment")
     host.retireScrollInset(11, strip, keepingDisplay: false)
     check(strip.frame == group.frame, "a recycled view kept its extension")
+    // A rotation can move the side band and give the strip padding in one pass.
+    strip.removeFromSuperview()
+    strip = mount(13, size: CGSize(width: width + 40, height: 48))
+    apply()
+    for start in [0.0, 21] {
+      strip.contentOffset.x = start - left
+      strip.contentSize.width += 20
+      strip.frame = strip.stripFrame(group.bounds.insetBy(dx: 4, dy: 0))
+      host.padding.left = 20
+      apply()
+      let x = strip.contentOffset.x + strip.adjustedContentInset.left
+      check(x == (start == 0 ? 0 : start + 20), "leading padding misplaced the start: \(x)")
+      host.padding.left = 0
+      strip.contentSize.width -= 20
+      strip.frame = strip.stripFrame(group.bounds)
+      apply()
+    }
   }
 }
 

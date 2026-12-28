@@ -64,15 +64,70 @@ internal object ImageSizesTest {
         check(controller.transformFor(1) == null && hit() == 0)
     }
 
+    private fun context(root: File) = object : ContextWrapper(null) {
+        override fun getCacheDir() = root
+        override fun getFilesDir() = File(root, "files")
+    }
+
+    private fun anEndedFadeClosesTheRequestUnderIt() {
+        val root = Files.createTempDirectory("image-fade").toFile()
+        val context = context(root)
+        val opened = LinkedBlockingQueue<String>()
+        val cancelled = LinkedBlockingQueue<String>()
+        val transport = HttpTransport(object : HttpBackend {
+            override fun execute(
+                method: String, url: String, headers: List<Pair<String, String>>, body: ByteArray,
+                maxBytes: Int, priority: Int, onDone: (HttpReply) -> Unit,
+            ): HttpCallHandle {
+                opened.add(url)
+                return object : HttpCallHandle {
+                    override fun cancel() { cancelled.add(url) }
+                }
+            }
+        }, ownsBackend = false)
+        val store = ImageStore(context, context.assets, transport, { it }) {}
+        try {
+            val url = "https://images.example.test/slow.png"
+            val scene = SceneState()
+            val timing = CanvasTiming(0, 1f, 0f, 0f, 0f, 0f, 0f)
+            scene.nodes[1] = SceneNode(1).apply {
+                opacity = 0f
+                motion = CanvasMotion(0, 0, 0, 0f, 0f, 1f, null, opacityTiming = timing)
+            }
+            scene.nodes[2] = SceneNode(2).apply {
+                kind = KIND_IMAGE
+                parentId = 1
+                width = 20f
+                height = 20f
+                imageUrl = url
+            }
+            scene.imageNodesByUrl[url] = linkedSetOf(2)
+            var fading = true
+            fun revise() {
+                scene.revision++
+                syncSceneImageDemands(scene, store, 1f, 390f, 844f, showsClear = { fading })
+            }
+            revise()
+            check(opened.poll(5, TimeUnit.SECONDS) == url) { "a fading parent asked for no image" }
+            revise()
+            check(cancelled.isEmpty()) { "a running fade lost its image" }
+            fading = false
+            revise()
+            check(cancelled.poll(5, TimeUnit.SECONDS) == url) { "the request outlived the fade" }
+        } finally {
+            store.shutdown()
+            transport.shutdown()
+            root.deleteRecursively()
+        }
+    }
+
     @JvmStatic
     fun main(args: Array<String>) {
         rotatedImageWithoutGestures()
         check(!IMAGE_EVENTS)
+        anEndedFadeClosesTheRequestUnderIt()
         val root = Files.createTempDirectory("image-sizes").toFile()
-        val context = object : ContextWrapper(null) {
-            override fun getCacheDir() = root
-            override fun getFilesDir() = File(root, "files")
-        }
+        val context = context(root)
         val transport = HttpTransport({ error("unexpected network request") }, false)
         val ready = LinkedBlockingQueue<Unit>()
         val store = ImageStore(context, context.assets, transport, { it }) { ready.add(Unit) }
@@ -114,7 +169,7 @@ internal object ImageSizesTest {
             reports.clear()
             fun sync() {
                 scene.revision++
-                syncSceneImageDemands(scene, store, 2f, 390f, 844f)
+                syncSceneImageDemands(scene, store, 2f, 390f, 844f, showsClear = { true })
                 store.drainReadyUrls(urls)
             }
             sync()

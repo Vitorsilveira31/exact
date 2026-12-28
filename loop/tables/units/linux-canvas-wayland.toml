@@ -1,0 +1,20 @@
+check = "cargo build --locked -p exact-cli --bin exact && cargo build --locked -p exact-linux --features surfaces --bin exact-linux-desktop && /usr/bin/python3 host/linux/trials/gtk/surface_wayland_test.py target/debug/exact"
+
+builds = "Builds the CLI, the window that holds an app's surfaces, and a small app whose surface draws lines of one pixel."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+hourly_seconds = 240
+paths = ["host/linux", "gpu", "game/surface"]
+requires = [
+    "command -v dbus-run-session",
+    "gnome-shell --version | grep -Eq ' [5-9][0-9][.]'",
+    "pkg-config --atleast-version=4.14 gtk4",
+    "/usr/bin/python3 -c 'import gi; gi.require_version(\"GdkPixbuf\", \"2.0\")'",
+    "vulkaninfo --summary",
+    "test -w /dev/shm",
+    '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''',
+]
+
+reason = "On Wayland an app's own surface has the monitor's pixels at scales of 1, 1.25, 1.5 and 2, and does nothing at rest and without opacity. GNOME Shell runs without a screen, on a bus and in folders of its own."

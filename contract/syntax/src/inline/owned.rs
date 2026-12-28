@@ -129,6 +129,12 @@ pub(super) fn inline_each(
 }
 
 impl Ctx<'_> {
+    // A fixed panel has one place for the session. Selection only
+    // controls when its view is built. Never skip an enclosing owner.
+    pub(super) fn fixed_panel(&self) -> bool {
+        matches!(self.gates.as_slice(), [Gate::Panel])
+    }
+
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
         self.row
             .as_deref_mut()
@@ -185,9 +191,9 @@ pub(super) fn expand_prepared(
     flags: (bool, Expansion),
     compiled: Option<&BTreeSet<String>>,
     sites: Option<&KeepSite<'_>>,
-    app_root: bool,
+    root: Root<'_>,
 ) -> (Expanded, Vec<SyntaxError>) {
-    let expand = |unshared: &_| expand_once(file, flags, compiled, sites, app_root, unshared);
+    let expand = |unshared: &_| expand_once(file, flags, compiled, sites, root, unshared);
     let (mut shared, shared_errors, misplaced) = expand(&BTreeSet::new());
     let misplaced = misplaced.unwrap_or_default();
     if misplaced.is_empty() || file.vnext().is_some_and(|v| v.share_all_calls) {
@@ -408,6 +414,7 @@ pub(super) enum Gate {
     Option,
     Keyed,
     Row,
+    Panel,
     Local,
 }
 
@@ -417,11 +424,14 @@ pub(super) fn keyed_mount(ctx: &Ctx<'_>) -> bool {
         && !ctx
             .gates
             .iter()
-            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Option))
+            .any(|g| matches!(g, Gate::Row | Gate::Local | Gate::Panel | Gate::Option))
 }
 
-/// A root row can only follow arms with a root expression.
+/// A fixed panel needs no gate. Other arms need a root expression.
 fn placement(ctx: &Ctx<'_>, span: crate::Span) -> Option<Option<Expr>> {
+    if ctx.fixed_panel() {
+        return Some(None);
+    }
     ctx.gates
         .iter()
         .try_fold(None, |shown: Option<Expr>, gate| {
@@ -462,17 +472,12 @@ pub(super) fn lift(
     let name = &c.name;
     let row = ctx.request_row(c).cloned();
     let reads = c.resources.iter().any(|r| owned.contains_key(&r.name));
-    let shown = if routed
-        || row.is_some()
-        || (!reads && !ctx.gates.iter().any(|g| matches!(g, Gate::Local)))
-    {
+    let shown = if routed || row.is_some() || !reads {
         None
     } else if let Some(shown) = placement(ctx, span) {
         shown
     } else {
-        let message = if !reads {
-            format!("`{name}` cannot own a mutation here. Declare it in the root and pass the action that sends it as a prop.")
-        } else if keyed_mount(ctx) {
+        let message = if keyed_mount(ctx) {
             format!("`{name}` owns a resource that cannot follow a component `key=`. Move the request to the parent and pass its value as a prop.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
@@ -578,10 +583,8 @@ pub(super) fn lift(
     let mut wrappers = Vec::new();
     for m in &c.mutations {
         if routed
-            || ctx
-                .gates
-                .iter()
-                .any(|g| matches!(g, Gate::Option | Gate::Keyed | Gate::Row))
+            || (matches!(state_owner, Owner::Arm { .. })
+                && ctx.gates.iter().any(|g| !matches!(g, Gate::Shown(_))))
         {
             ctx.instance_mutations.insert(owned[&m.name].clone());
         }
@@ -604,7 +607,7 @@ pub(super) fn lift(
             let params = c
                 .actions
                 .iter()
-                .find(|action| failed && action.name == *a)
+                .find(|action| action.name == *a)
                 .map_or(&[][..], |action| action.params.as_slice());
             (callback(a, *at, subst, wrapper, params, &mut wrappers), *at)
         };
@@ -674,7 +677,7 @@ fn callback(
     let name = wrapper();
     let mut args = held.clone();
     let mut params = params.to_vec();
-    for (p, name) in params.iter_mut().zip(["@error", "@key"]) {
+    for (p, name) in params.iter_mut().zip(["@outcome", "@key"]) {
         p.name = name.into();
         args.push(Expr::Ident(p.name.clone(), at));
     }
@@ -721,10 +724,19 @@ pub(super) fn lift_tasks(
     let Some(shown) = shown else {
         let name = c.declared_name();
         let task = &c.tasks[0].name;
+        let in_row = !routed
+            && ctx
+                .gates
+                .iter()
+                .any(|g| matches!(g, Gate::Row | Gate::Local));
+        let frame = match in_row && c.states.is_empty() {
+            true => format!(" Or declare a `state` in `{name}`, even one that nothing reads: each row then keeps its own tasks."),
+            false => String::new(),
+        };
         ctx.refuse(
             "syntax-child-request-place",
             format!(
-                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a tab panel or a route screen. Move `{name}` outside these regions or declare the task in the root and pass state as props."
+                "`{name}` owns task `{task}`. A root timer cannot reach state in a `for` row, an optional `match` arm, a repeated or conditional tab panel or a route screen. Declare the task and the state that it uses in the root, and pass them to `{name}` as props. A route screen takes them with `inject` (`contract vocab task`).{frame}"
             ),
             span,
         );
@@ -809,7 +821,7 @@ pub(super) fn refuse_framed_state(c: &Component, expr: &Expr, st: &Binding, ctx:
         ctx.refuse(
             "syntax-child-request-state",
             format!(
-                "State `{}` in `{name}` starts from `{read}`, which belongs to an enclosing arm. A child with a task initializes its state at launch. Pass the initial value from outside the arm.",
+                "State `{}` in `{name}` starts from `{read}`, which belongs to an enclosing arm. This child initializes its state at launch. Pass the initial value from outside the arm.",
                 st.name
             ),
             st.span,

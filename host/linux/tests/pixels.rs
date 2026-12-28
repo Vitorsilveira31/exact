@@ -95,6 +95,49 @@ fn seeded_a_disabled_box_fades_unless_its_author_drew_that_state() {
 }
 
 #[test]
+fn a_plain_button_draws_the_same_caption_in_both_directions() {
+    let drawn = |button: &str, direction: &str| {
+        let source = format!(
+            r#"component App:
+  state saved = false
+  action save:
+    saved = true
+  view:
+    column direction="{direction}":
+      {button}
+"#
+        );
+        let frame = painted(&source, (120, 40));
+        let row = |y| (0..120).map(move |x| (x, y));
+        let pixels = (0..40).flat_map(row).map(|(x, y)| frame.pixel(x, y));
+        pixels.collect::<Vec<_>>()
+    };
+    let plain = r#"button "Save" press=save width=120"#;
+    assert_eq!(drawn(plain, "rtl"), drawn(plain, "ltr"));
+    let start = r#"button "Save" press=save width=120 text-align="start" appearance="none""#;
+    assert_ne!(drawn(start, "rtl"), drawn(start, "ltr"));
+}
+
+#[test]
+fn a_right_to_left_progress_bar_fills_from_the_right() {
+    let bar = |direction: &str| {
+        let page = format!(
+            r#"component App:
+  view:
+    column direction="{direction}":
+      progress value=0.25 aria-label="Load" width=100 height=20
+"#
+        );
+        let frame = painted(&page, (100, 20));
+        (0..100).map(|x| frame.pixel(x, 10)).collect::<Vec<_>>()
+    };
+    let (mut left, right) = (bar("ltr"), bar("rtl"));
+    assert_ne!(left[10], left[90], "a quarter is filled");
+    left.reverse();
+    assert_eq!(left, right);
+}
+
+#[test]
 fn seeded_emergency_wrap_matches_line_breaks_and_the_following_row() {
     let width = exact_linux::font::width("wwwww");
     let render = |text, space, policy| {
@@ -595,6 +638,8 @@ fn seeded_compact_fill_matches_full_pixels_on_read_and_partial_paint() {
         width: 19,
         height: 11,
         pixels: vec![opaque(0x884422ff)],
+        #[cfg(feature = "drawn-tiles")]
+        drawn: Default::default(),
     };
     let mut full = Frame::new(19, 11, 0x884422ff);
     let bounds = full.bounds();

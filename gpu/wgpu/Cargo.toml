@@ -19,5 +19,7 @@ wgpu = { version = "=30.0.2", default-features = false, features = ["std", "wgsl
 wgpu = { version = "31", default-features = false, features = ["wgsl", "webgpu"] }
 
 [dev-dependencies]
+exact-gpu-cells = { path = "../cells" }
+exact-gpu-surface = { path = "../surface" }
 exact-gpu-web-fixture = { path = "../web/fixture" }
 pollster = "1"

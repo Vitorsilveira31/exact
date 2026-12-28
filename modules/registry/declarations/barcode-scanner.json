@@ -1,0 +1,296 @@
+{
+  "enums": {
+    "BarcodeFormat": [
+      "aztec",
+      "codabar",
+      "code_39",
+      "code_93",
+      "code_128",
+      "data_matrix",
+      "ean_8",
+      "ean_13",
+      "itf",
+      "pdf417",
+      "qr_code",
+      "upc_a",
+      "upc_e"
+    ],
+    "FacingMode": [
+      "environment",
+      "user"
+    ],
+    "ScannerReason": [
+      "denied",
+      "missing",
+      "failed"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/barcode-scanner",
+  "operations": [
+    {
+      "answers": "enum<aztec|codabar|code_39|code_93|code_128|data_matrix|ean_8|ean_13|itf|pdf417|qr_code|upc_a|upc_e>[]",
+      "grants": [],
+      "name": "getSupportedFormats",
+      "options": {},
+      "readOnly": true,
+      "result": {
+        "item": {
+          "kind": "named",
+          "name": "BarcodeFormat"
+        },
+        "kind": "list",
+        "max_len": null
+      },
+      "slice": "formats"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "BarcodeBox": {
+      "height": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "width": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "x": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "y": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "BarcodePoint": {
+      "x": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "y": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      }
+    },
+    "DetectedBarcode": {
+      "boundingBox": {
+        "optional": false,
+        "type": "BarcodeBox",
+        "wire": {
+          "kind": "named",
+          "name": "BarcodeBox"
+        }
+      },
+      "cornerPoints": {
+        "optional": false,
+        "type": "BarcodePoint[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "BarcodePoint"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "format": {
+        "optional": false,
+        "type": "enum<aztec|codabar|code_39|code_93|code_128|data_matrix|ean_8|ean_13|itf|pdf417|qr_code|upc_a|upc_e>",
+        "wire": {
+          "kind": "named",
+          "name": "BarcodeFormat"
+        }
+      },
+      "rawValue": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "ScannerRefusal": {
+      "message": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "reason": {
+        "optional": false,
+        "type": "enum<denied|missing|failed>",
+        "wire": {
+          "kind": "named",
+          "name": "ScannerReason"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/BarcodeScanner.kt",
+          "android/Camera.kt",
+          "android/Codes.kt",
+          "android/Formats.kt",
+          "android/Sightings.kt"
+        ],
+        "ios": [
+          "swift/BarcodeScanner.swift",
+          "swift/Camera.swift",
+          "swift/Formats.swift",
+          "swift/Sightings.swift"
+        ]
+      },
+      "androidPermissions": [
+        "android.permission.CAMERA"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "linkUnit": "exact_pkg_barcode_scanner_core"
+    },
+    "formats": {
+      "adapterSources": {
+        "android": [
+          "android/Formats.kt"
+        ],
+        "ios": [
+          "swift/Formats.swift",
+          "swift/SupportedFormats.swift",
+          "swift/Viewless.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_barcode_scanner_formats"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "linux": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
+    "macos": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
+    "tvos": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here.",
+    "windows": "The live scanner runs on iOS, Android and the web. Offer a text field for the code here."
+  },
+  "version": "0.1.0",
+  "views": {
+    "barcode-scanner": {
+      "commands": [],
+      "doc": "",
+      "events": [
+        {
+          "doc": "",
+          "name": "detect",
+          "payload": {
+            "kind": "named",
+            "name": "DetectedBarcode"
+          }
+        },
+        {
+          "doc": "",
+          "name": "unavailable",
+          "payload": {
+            "kind": "named",
+            "name": "ScannerRefusal"
+          }
+        }
+      ],
+      "grants": [],
+      "name": "barcode-scanner",
+      "props": [
+        {
+          "doc": "",
+          "name": "active",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "bool"
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "facing",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "named",
+              "name": "FacingMode"
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "formats",
+          "optional": false,
+          "type": {
+            "inner": {
+              "item": {
+                "kind": "named",
+                "name": "BarcodeFormat"
+              },
+              "kind": "list",
+              "max_len": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "torch",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "bool"
+            },
+            "kind": "option"
+          }
+        }
+      ],
+      "slice": "core"
+    }
+  }
+}

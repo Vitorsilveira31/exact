@@ -20,6 +20,9 @@ pub const GLYPH_TAIL_MAGIC: u32 = exact_scene::exgl::GLYPH_TAIL_MAGIC;
 #[derive(Default)]
 pub(crate) struct Tier2DeltaState {
     sent_faces: usize,
+    /// Takes each revision too, with the faces of its text.
+    #[cfg(feature = "uniform")]
+    pub(crate) uniform: Option<crate::flight::uniform::Uniform>,
 }
 
 impl Tier2DeltaState {
@@ -110,7 +113,13 @@ pub fn install_with_bridge<B: AndroidShaperBridge + 'static>(
         register_plan_stacks(&mut raw_shaper, p);
     }
     let shaper = Rc::new(RefCell::new(raw_shaper));
+    #[cfg(not(feature = "uniform"))]
     let for_driver = shaper.clone();
+    #[cfg(feature = "uniform")]
+    let for_driver = {
+        let bundled = exact_uniform_text::BundledShaper::with_platform(shaper.clone());
+        Rc::new(RefCell::new(bundled))
+    };
     let ops: Box<dyn Tier2SessionOps> = Box::new(Tier2HostState {
         shaper,
         env_revision: Cell::new(0),
@@ -156,6 +165,15 @@ pub unsafe fn install_jni(
     };
     install_with_bridge(engine, plan, bridge);
     true
+}
+
+/// The names of the faces that the shaper has given out, each with its index, unless there are `known`
+/// of them.
+#[cfg(feature = "uniform")]
+pub(crate) fn new_faces(engine: &CoreEngine, known: usize) -> Option<Vec<(u32, String)>> {
+    let handle = engine.tier2_host_handle()?;
+    let ops = handle.downcast_ref::<Box<dyn Tier2SessionOps>>()?;
+    (ops.face_count() != known).then(|| ops.face_entries_since(0))
 }
 
 /// Clear session-local shaper caches and bump layout `EnvRevision` on configuration
@@ -305,7 +323,7 @@ impl crate::Session {
         )?;
         install_with_bridge(&mut engine, Some(&decoded_plan), bridge);
         Self::open_window(
-            engine,
+            engine.into(),
             viewport,
             insets,
             crate::BootInputs {

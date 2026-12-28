@@ -1,7 +1,7 @@
 //! Pure-Rust session-scoped drag-to-reorder engine (`LLP 1215.004`, P11, P12, P13).
 //!
 //! Shared across Apple, Android, and Web hosts inside [`super::GestureRuntime`]:
-//! - Single-list vertical reorder and cross-list `reorderGroup` transfers.
+//! - Single-list reorder and cross-list `reorderGroup` transfers.
 //! - Additive sibling displacement springs on synthetic `Engine` keys so sibling
 //!   `gesture="swipe(...)"` transforms are never clobbered.
 //! - Virtualization-safe tracking across off-screen source unmounts with partial-window
@@ -11,7 +11,10 @@
 //! - Interactive keyboard lift/step/drop/cancel sessions and atomic screen-reader actions.
 
 mod a11y;
+mod axis;
+pub use axis::ReorderAxis;
 mod helpers;
+mod tiles;
 use helpers::*;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -76,51 +79,62 @@ const OVERLAY_SETTLE_SPRING: SpringConfig = SpringConfig {
 /// Live geometry of a mounted list, in the coordinate space used by pointer samples.
 #[derive(Default)]
 pub struct ReorderViewport {
-    /// Root-space horizontal origin of the scrolled document.
+    /// Cross-axis origin of the scrolled document in root space.
     pub document_x: f64,
-    /// Distance from the adjusted list top to the visible top after clipping.
+    /// Distance clipped from the leading edge of the viewport.
     pub top_clip: f64,
     /// Top left of the usable viewport after platform insets.
     pub origin: [f64; 2],
     /// Usable width and height.
     pub size: [f64; 2],
-    /// Distance from the adjusted top, including any elastic displacement.
+    /// Distance from the leading edge, including any elastic displacement.
     pub offset: f64,
     /// Greatest resting offset.
     pub maximum: f64,
-    /// Document height.
+    /// Document extent along the list.
     pub extent: f64,
 }
 
-/// Mounted layout and scroll snapshot for one reorderable virtualized list.
-#[derive(Debug, Clone, PartialEq)]
+/// Mounted layout and scroll snapshot for one reorderable list.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ReorderListDesc {
+    /// Root rectangles are physical. Scalar x fields describe the cross axis,
+    /// y fields and slot heights measure travel and extent along the list.
+    pub axis: ReorderAxis,
+    /// Space between successive slots, excluded from each measured extent.
+    pub gap: f64,
     /// Scene node ID of the list container.
     pub list_node: u64,
     /// Authored `id` attribute (carried in `ReorderEvent.{from, to}`).
     pub list_id: String,
     /// Authored `reorderGroup` name (`None` for single-list reorder).
     pub group: Option<String>,
-    /// Root-space horizontal origin of the scrolled document.
+    /// Cross-axis origin of the scrolled document in root space.
     pub document_x: f64,
-    /// Distance from the adjusted list top to the visible top after clipping.
+    /// Distance clipped from the leading edge of the viewport.
     pub top_clip: f64,
     /// Root/window-space top-left origin `[x, y]` of the scroll viewport.
     pub viewport_origin: [f64; 2],
     /// Scroll viewport `[width, height]` in logical px/pt.
     pub viewport_size: [f64; 2],
-    /// Current vertical scroll offset including any elastic displacement.
+    /// Current logical scroll offset including any elastic displacement.
     pub scroll_y: f64,
-    /// Maximum vertical scroll offset (`>= 0`).
+    /// Maximum logical scroll offset (`>= 0`).
     pub max_scroll_y: f64,
-    /// Total unpreviewed list content height.
+    /// Total unpreviewed list content extent.
     pub content_extent: f64,
     /// Total logical row count in the list (including off-screen virtual rows).
     pub total_count: usize,
     /// Top of the first insertion slot in document coordinates when the list is empty.
     pub first_y: f64,
+    /// Whether a drop into this list takes the keys of several rows.
+    pub several: bool,
     /// Mounted unique string-keyed rows in ascending logical order.
     pub slots: Vec<ReorderSlot>,
+    /// The left edge and width of each slot in a grid of tiles, all of them mounted. Empty for
+    /// a list of rows.
+    #[cfg(all(feature = "tiles", any(not(exact_core_product), exact_tile_reorder)))]
+    pub tiles: Vec<[f64; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -136,23 +150,47 @@ impl ReorderListDesc {
         self.viewport_origin[1] - self.top_clip - self.scroll_y
     }
 
-    fn neighbors(&self, key: &str) -> [Neighbor; 2] {
+    /// The root-space box of the slot at `pos`. A row is as wide as its list.
+    #[inline(always)]
+    fn slot_rect(&self, pos: usize) -> [f64; 4] {
+        let slot = &self.slots[pos];
+        let [x, width] = self
+            .tile(pos)
+            .map_or([self.document_x, self.viewport_size[0]], |[left, width]| {
+                [self.document_x + left, width]
+            });
+        [x, self.document_y() + slot.y, width, slot.height]
+    }
+
+    /// The nearest rows before and after `key`, past the ones that `drag` lifts.
+    fn neighbors(&self, key: &str, drag: Option<&ActiveDrag>) -> [Neighbor; 2] {
         let Some(pos) = self.slots.iter().position(|s| s.key == key) else {
             return [Neighbor::Unmounted, Neighbor::Unmounted];
         };
-        let index = self.slots[pos].logical_index;
-        let neighbor = |i: Option<usize>, logical: Option<usize>| {
-            let Some(expected) = logical.filter(|v| *v < self.total_count) else {
-                return Neighbor::Edge;
-            };
-            i.and_then(|i| self.slots.get(i))
-                .filter(|s| s.logical_index == expected)
-                .map_or(Neighbor::Unmounted, |s| Neighbor::Key(s.key.clone()))
-        };
-        [
-            neighbor(pos.checked_sub(1), index.checked_sub(1)),
-            neighbor(Some(pos + 1), Some(index + 1)),
-        ]
+        [-1, 1].map(|step| {
+            let mut at = pos;
+            loop {
+                let index = self.slots[at].logical_index.checked_add_signed(step);
+                let Some(index) = index.filter(|v| *v < self.total_count) else {
+                    return Neighbor::Edge;
+                };
+                at = at.wrapping_add_signed(step);
+                let slot = self.slots.get(at);
+                let Some(slot) = slot.filter(|s| s.logical_index == index) else {
+                    return Neighbor::Unmounted;
+                };
+                if !drag.is_some_and(|drag| drag.lifts(slot)) {
+                    return Neighbor::Key(slot.key.clone());
+                }
+            }
+        })
+    }
+
+    /// The first mounted row after `pos` that stays when that one is lifted.
+    fn next_key(&self, pos: usize) -> Option<String> {
+        let held = &self.slots[pos];
+        let mut after = self.slots[pos + 1..].iter();
+        Some(after.find(|s| !held.moves_with(s))?.key.clone())
     }
 
     fn end_mounted(&self) -> bool {
@@ -180,10 +218,19 @@ pub struct ReorderSlot {
     pub logical_index: usize,
     /// Decoded raw string key (stripped of `"s:"` prefix).
     pub key: String,
-    /// Unpreviewed content-space top offset (`>= 0`).
+    /// Unpreviewed distance from the start of the document (`>= 0`).
     pub y: f64,
-    /// Measured positive row height (`> 0`).
+    /// Measured item extent along the list (`> 0`).
     pub height: f64,
+    /// Whether this row and the others that are selected move together.
+    pub selected: bool,
+}
+
+impl ReorderSlot {
+    /// Whether a drag of this row lifts `other` too.
+    fn moves_with(&self, other: &Self) -> bool {
+        LIFTS_SELECTION && self.selected && other.selected
+    }
 }
 
 /// One mounted `reorderFor` drag grip handle.
@@ -295,6 +342,7 @@ pub struct ReorderAvailableActions {
 
 #[derive(Debug, Clone)]
 struct ArmedState {
+    axis: ReorderAxis,
     row_x: f64,
     handle_node: u64,
     pointer_id: u32,
@@ -312,6 +360,7 @@ struct ArmedState {
 
 #[derive(Debug, Clone)]
 struct ActiveDrag {
+    axis: ReorderAxis,
     pointer_id: Option<u32>,
     grab: [f64; 2],
     pointer: [f64; 2],
@@ -337,9 +386,62 @@ struct ActiveDrag {
     settling: bool,
     key_mode: bool,
     fading_out: bool,
+    /// Whether the held row is selected, so that the other selected rows move with it.
+    whole: bool,
+    companions: Vec<Companion>,
+    /// How many rows have joined the held one.
+    joined: u64,
 }
 
+/// A selected row that has joined the held one. It keeps its height after it leaves the window.
+#[derive(Debug, Clone)]
+struct Companion {
+    id: u64,
+    key: String,
+    index: usize,
+    height: f64,
+    /// Where the overlay shows it, from the top of the held row.
+    place: f64,
+}
+
+/// A drop on the web, Android, Linux and Windows moves one row.
+const LIFTS_SELECTION: bool = cfg!(not(any(target_arch = "wasm32", target_os = "android")));
+
 impl ActiveDrag {
+    /// Whether a row of the source list is the held one or moves with it.
+    fn lifts(&self, slot: &ReorderSlot) -> bool {
+        slot.key == self.origin_key || LIFTS_SELECTION && self.whole && slot.selected
+    }
+
+    fn companions(&self) -> &[Companion] {
+        if LIFTS_SELECTION {
+            &self.companions
+        } else {
+            &[]
+        }
+    }
+
+    fn joined(&self, key: &str) -> bool {
+        key == self.origin_key || self.companions().iter().any(|c| c.key == key)
+    }
+
+    /// The height of the lifted rows whose place was in front of row `index`.
+    fn lifted_above(&self, index: usize, gap: f64) -> f64 {
+        let origin = (self.origin_index, self.origin_height);
+        let rows = self.companions().iter().map(|c| (c.index, c.height));
+        let above = rows.chain([origin]).filter(|(at, _)| *at < index);
+        above.map(|(_, height)| height + gap).sum()
+    }
+
+    fn lift_height(&self, gap: f64) -> f64 {
+        self.lifted_above(usize::MAX, gap)
+    }
+
+    /// How far the held row is below the first of the lifted rows.
+    fn held_offset(&self, gap: f64) -> f64 {
+        self.lifted_above(self.origin_index, gap)
+    }
+
     fn landing_x(&self, list: &ReorderListDesc) -> f64 {
         list.document_x
             + if list.list_node == self.origin_list_node {
@@ -350,9 +452,12 @@ impl ActiveDrag {
     }
 
     fn accepts(&self, list: &ReorderListDesc) -> bool {
-        self.group == list.group
+        self.axis == list.axis
+            && self.group == list.group
             && (list.list_node == self.origin_list_node
-                || (self.group.is_some() && !list.slots.iter().any(|s| s.key == self.origin_key)))
+                || (self.group.is_some()
+                    && (!self.whole || list.several)
+                    && !list.slots.iter().any(|s| self.joined(&s.key))))
     }
 }
 
@@ -365,7 +470,7 @@ pub struct ReorderSession {
     armed: Option<ArmedState>,
     active: Option<ActiveDrag>,
     /// Mounted sibling row nodes currently holding non-zero displacement in `Engine`.
-    displaced_targets: BTreeMap<u64, f64>,
+    displaced_targets: BTreeMap<u64, tiles::Shift>,
     /// Synthetic `Engine` sibling keys created during the current session (cleaned on idle/unmount).
     seeded_siblings: BTreeSet<u64>,
 }
@@ -393,6 +498,16 @@ impl ReorderSession {
         } else {
             ReorderPhase::Idle
         }
+    }
+
+    // A new lift can finish a settling animation, but cannot interrupt an active drag.
+    fn ready_to_lift(&mut self, engine: &mut Engine) -> bool {
+        match self.phase() {
+            ReorderPhase::Settling => self.finish_to_idle(engine),
+            ReorderPhase::Idle => {}
+            _ => return false,
+        }
+        true
     }
 
     /// Returns `true` when any reorder interaction is armed, dragging, holding, settling, or keyboard-active.
@@ -426,7 +541,9 @@ impl ReorderSession {
             BTreeMap::new()
         };
         self.list_order.clear();
-        for list in lists {
+        for mut list in lists {
+            list.axis
+                .bounds(&mut list.viewport_origin, &mut list.viewport_size);
             if has_duplicate_keys(&list.slots) {
                 continue;
             }
@@ -491,16 +608,17 @@ impl ReorderSession {
                         .iter()
                         .position(|s| s.row_node == h.row_node && s.key == armed.origin_key)?;
                     let slot = &list.slots[pos];
-                    (list.group == armed.group
+                    (list.axis == armed.axis
+                        && list.group == armed.group
                         && list.list_id == armed.origin_list_id
                         && !list.viewport_size.contains(&0.)
                         && (slot.height - armed.origin_height).abs() <= REORDER_HEIGHT_NOISE)
-                        .then_some((slot, list.slots.get(pos + 1)))
+                        .then(|| (slot, list.next_key(pos)))
                 });
             if let Some((slot, next)) = current {
                 armed.origin_index = slot.logical_index;
                 armed.origin_row_node = slot.row_node;
-                armed.next_key = next.map(|s| s.key.clone());
+                armed.next_key = next;
             } else {
                 self.armed = None;
             }
@@ -537,11 +655,8 @@ impl ReorderSession {
                             drag.origin_index = slot.logical_index;
                             drag.origin_row_node = slot.row_node;
                             // Offscreen indices can shift. Retain the last observed adjacency.
-                            for (known, current) in drag
-                                .before_drop
-                                .iter_mut()
-                                .zip(origin_list.neighbors(&drag.origin_key))
-                            {
+                            let current = origin_list.neighbors(&drag.origin_key, None);
+                            for (known, current) in drag.before_drop.iter_mut().zip(current) {
                                 // An unmounted neighbor still proves this is no longer an edge.
                                 if current != Neighbor::Unmounted || *known == Neighbor::Edge {
                                     *known = current;
@@ -565,7 +680,7 @@ impl ReorderSession {
                                         .last()
                                         .is_some_and(|s| s.key != drag.origin_key)
                             }
-                            Neighbor::Key(key) => match &origin_list.neighbors(key)[0] {
+                            Neighbor::Key(key) => match &origin_list.neighbors(key, None)[0] {
                                 Neighbor::Key(prev) => *prev != drag.origin_key,
                                 Neighbor::Edge => true,
                                 Neighbor::Unmounted => false,
@@ -577,11 +692,19 @@ impl ReorderSession {
                         }
                     }
                     self.active = Some(drag);
+                    self.gather(engine);
                     if phase == ReorderPhase::Dragging {
                         let _ = self.resolve_target(&mut out);
                     }
                     // Apply preview displacements (newly mounted rows enter settled without pop-in).
                     self.apply_preview_displacements(engine, now_s, Some(newly_mounted));
+                    if self.gather(engine) {
+                        if phase == ReorderPhase::Dragging {
+                            self.update_target_and_siblings(engine, now_s, &mut out);
+                        } else {
+                            self.apply_preview_displacements(engine, now_s, None);
+                        }
+                    }
                 }
             }
             ReorderPhase::Holding => {
@@ -649,6 +772,7 @@ impl ReorderSession {
             }
             ReorderPhase::Idle | ReorderPhase::Armed => {}
         }
+        self.place_companions(engine, now_s);
         out
     }
 
@@ -673,18 +797,13 @@ impl ReorderSession {
 
         match phase {
             PointerPhase::Down => {
-                // Fast-finish a purely visual Settling phase so consecutive drags never stall.
-                if self.phase() == ReorderPhase::Settling {
-                    self.finish_to_idle(engine);
-                }
-                if self.phase() != ReorderPhase::Idle {
+                if !self.ready_to_lift(engine) {
                     return (false, out);
                 }
                 let Some(handle) = hit_chain
                     .iter()
                     .find_map(|nid| self.handles.get(nid))
                     .filter(|h| !h.disabled)
-                    .cloned()
                 else {
                     return (false, out);
                 };
@@ -705,17 +824,13 @@ impl ReorderSession {
                 if !slot.height.is_finite() || slot.height <= 0.0 {
                     return (false, out);
                 }
-                let origin_rect = [
-                    list.document_x,
-                    list.document_y() + slot.y,
-                    list.viewport_size[0],
-                    slot.height,
-                ];
-                let next_key = list.slots.get(pos + 1).map(|s| s.key.clone());
+                let origin_rect = list.slot_rect(pos);
+                let next_key = list.next_key(pos);
                 self.armed = Some(ArmedState {
+                    axis: list.axis,
                     row_x: 0.,
                     pointer_id,
-                    grab: [root_x, root_y],
+                    grab: list.axis.point(root_x, root_y),
                     origin_list_node: list.list_node,
                     origin_list_id: list.list_id.clone(),
                     origin_row_node: slot.row_node,
@@ -739,12 +854,14 @@ impl ReorderSession {
                         self.armed = None;
                         return (false, out);
                     }
+                    let [root_x, root_y] = armed.axis.point(root_x, root_y);
                     let dx = root_x - armed.grab[0];
                     let dy = root_y - armed.grab[1];
-                    let activate = if armed.group.is_some() {
+                    let tiles = tiles::grid(&self.lists, armed.origin_list_node).is_some();
+                    let activate = if armed.group.is_some() || tiles {
                         dx.hypot(dy) >= slop
                     } else {
-                        // Single-list vertical dominance so horizontal swipe-to-delete wins cleanly.
+                        // Yield the grip to a cross-axis swipe.
                         if dx.abs() >= slop && dx.abs() > dy.abs() {
                             self.armed = None;
                             return (false, out);
@@ -755,12 +872,17 @@ impl ReorderSession {
                         return (false, out);
                     }
                     let armed = self.armed.take().unwrap();
-                    let init_dx = if armed.group.is_some() { dx } else { 0.0 };
+                    let init_dx = if armed.group.is_some() || tiles {
+                        dx
+                    } else {
+                        0.0
+                    };
                     let before_drop =
-                        self.lists[&armed.origin_list_node].neighbors(&armed.origin_key);
+                        self.lists[&armed.origin_list_node].neighbors(&armed.origin_key, None);
                     let mut samples = [(0.0, 0.0, 0.0); 7];
                     samples[0] = (time_s, root_x, root_y);
                     let drag = ActiveDrag {
+                        axis: armed.axis,
                         pointer_id: Some(pointer_id),
                         grab: armed.grab,
                         pointer: [root_x, root_y],
@@ -785,6 +907,9 @@ impl ReorderSession {
                         settling: false,
                         key_mode: false,
                         fading_out: false,
+                        whole: false,
+                        companions: Vec::new(),
+                        joined: 0,
                     };
                     let origin_row = drag.origin_row_node;
                     self.active = Some(drag);
@@ -803,8 +928,10 @@ impl ReorderSession {
                     {
                         return (false, out);
                     }
+                    let [root_x, root_y] = drag.axis.point(root_x, root_y);
                     drag.pointer = [root_x, root_y];
-                    drag.dx = if drag.group.is_some() {
+                    let tiles = tiles::grid(&self.lists, drag.origin_list_node).is_some();
+                    drag.dx = if drag.group.is_some() || tiles {
                         root_x - drag.grab[0]
                     } else {
                         0.0
@@ -866,19 +993,24 @@ impl ReorderSession {
 
         if self.phase() == ReorderPhase::Settling {
             // How close to its target each property rests, in its own unit.
+            let moves = |node, p, rest: f64| {
+                engine
+                    .value(node, p)
+                    .zip(engine.target(node, p))
+                    .is_some_and(|(v, t)| (v.x - t.x).abs() > rest || (v.y - t.y).abs() > rest)
+            };
+            let companions = self.active.as_ref().map_or(&[][..], ActiveDrag::companions);
             let overlay_busy = engine.settle_time().is_some()
-                && [
+                && ([
                     (Property::Translate, 0.25),
                     (Property::Scale, 0.001),
                     (Property::Opacity, 0.01),
                 ]
                 .iter()
-                .any(|&(p, rest)| {
-                    engine
-                        .value(REORDER_OVERLAY_NODE, p)
-                        .zip(engine.target(REORDER_OVERLAY_NODE, p))
-                        .is_some_and(|(v, t)| (v.x - t.x).abs() > rest || (v.y - t.y).abs() > rest)
-                });
+                .any(|&(p, rest)| moves(REORDER_OVERLAY_NODE, p, rest))
+                    || companions
+                        .iter()
+                        .any(|c| moves(REORDER_OVERLAY_NODE | c.id, Property::Translate, 0.25)));
             if !overlay_busy {
                 self.finish_to_idle(engine);
             }
@@ -903,8 +1035,12 @@ impl ReorderSession {
                 || (velocity > 0.0 && target.scroll_y < target.max_scroll_y)))
             .then_some(AutoScrollHint {
                 list_node: target.list_node,
-                axis: 1,
-                velocity_dp_s: velocity,
+                axis: u8::from(target.axis == ReorderAxis::Vertical),
+                velocity_dp_s: if target.axis == ReorderAxis::HorizontalRtl {
+                    -velocity
+                } else {
+                    velocity
+                },
             })
     }
 
@@ -950,7 +1086,8 @@ impl ReorderSession {
                 continue;
             }
             // Cancellation needs the latest source geometry even when the target failed first.
-            let port = measure(list.list_node).unwrap_or_default();
+            let mut port = measure(list.list_node).unwrap_or_default();
+            list.axis.bounds(&mut port.origin, &mut port.size);
             if (list.list_node == source || Some(list.list_node) == target)
                 && port.size.contains(&0.)
             {
@@ -992,10 +1129,11 @@ impl ReorderSession {
         let Some(armed) = &mut self.armed else {
             return true;
         };
-        let Some(row) = measure(armed.origin_row_node) else {
+        let Some(mut row) = measure(armed.origin_row_node) else {
             self.armed = None;
             return false;
         };
+        armed.axis.bounds(&mut row.origin, &mut row.size);
         armed.row_x = row.origin[0] - self.lists[&armed.origin_list_node].document_x;
         armed.origin_rect = [row.origin[0], row.origin[1], row.size[0], row.size[1]];
         true
@@ -1064,6 +1202,7 @@ impl ReorderSession {
             start_overlay_fade(engine, &drag, now_s);
         }
         self.active = Some(drag);
+        self.place_companions(engine, now_s);
         if engine.is_still() {
             self.finish_to_idle(engine);
         }
@@ -1099,11 +1238,12 @@ impl ReorderSession {
                 1.0,
             )
         };
+        let [dx, dy] = drag.axis.screen(dx, dy);
         Some(LiftedVisual {
             origin_row_node: drag.origin_row_node,
             origin_list_node: drag.origin_list_node,
             item_key: drag.origin_key.clone(),
-            origin_rect: drag.origin_rect,
+            origin_rect: drag.axis.rect(drag.origin_rect),
             dx,
             dy,
             scale,
@@ -1118,12 +1258,29 @@ impl ReorderSession {
 
     /// Samples the additive Y displacement offset for `row_node` (`0.0` when idle).
     pub fn sibling_offset(&self, row_node: u64, engine: &Engine) -> f64 {
+        self.sibling_shift(row_node, engine)[1]
+    }
+
+    /// Samples how far `row_node` has moved on each axis to make room. Strips and tiles can move sideways.
+    pub fn sibling_shift(&self, row_node: u64, engine: &Engine) -> [f64; 2] {
+        self.sibling_translation(row_node, engine)
+            .map_or([0.0; 2], |v| {
+                self.active
+                    .as_ref()
+                    .map_or([v.x, v.y], |d| d.axis.screen(v.x, v.y))
+            })
+    }
+
+    fn sibling_translation(&self, row_node: u64, engine: &Engine) -> Option<Value> {
         if !self.seeded_siblings.contains(&row_node) {
-            return 0.0;
+            return None;
         }
-        engine
-            .value(REORDER_OFFSET_NODE_BIT | row_node, Property::Translate)
-            .map_or(0.0, |v| v.y)
+        engine.value(REORDER_OFFSET_NODE_BIT | row_node, Property::Translate)
+    }
+
+    /// Whether an item can move sideways to make room.
+    pub fn has_grid(&self) -> bool {
+        self.lists.values().any(ReorderListDesc::is_grid)
     }
 
     /// Returns all row node IDs currently tracked for sibling reorder displacement.
@@ -1133,20 +1290,46 @@ impl ReorderSession {
 
     /// Returns `true` when `row_node` should be hidden (`opacity = 0`) beneath the lifted overlay.
     pub fn is_row_hidden(&self, row_node: u64, _engine: &Engine) -> bool {
-        self.active
-            .as_ref()
-            .is_some_and(|drag| !drag.key_mode && self.hidden_row(drag) == Some(row_node))
+        self.active.as_ref().is_some_and(|drag| {
+            !drag.key_mode
+                && (self.hidden_row(drag) == Some(row_node)
+                    || (drag.companions().iter())
+                        .any(|c| self.mounted_row(drag, &c.key) == Some(row_node)))
+        })
+    }
+
+    /// Each companion keeps its number for the lift. Return that number, its mounted
+    /// row to hide, and the screen offset along the list from the held row.
+    pub fn companions<'a>(
+        &'a self,
+        engine: &'a Engine,
+    ) -> impl Iterator<Item = (u64, Option<u64>, f64)> + 'a {
+        let drag = self.active.as_ref().filter(|drag| !drag.key_mode);
+        drag.into_iter().flat_map(move |drag| {
+            drag.companions().iter().map(move |c| {
+                let place = engine.value(REORDER_OVERLAY_NODE | c.id, Property::Translate);
+                let row = self.mounted_row(drag, &c.key);
+                let offset = place.map_or(c.place, |v| v.y);
+                (
+                    c.id,
+                    row,
+                    drag.axis.companion(offset, drag.origin_rect[3], c.height),
+                )
+            })
+        })
     }
 
     fn hidden_row(&self, drag: &ActiveDrag) -> Option<u64> {
-        find_mounted_row_node(
-            &self.lists,
-            if drag.settling && drag.hold_deadline_s.is_none() {
-                drag.target_list_node
-            } else {
-                drag.origin_list_node
-            },
-            &drag.origin_key,
-        )
+        self.mounted_row(drag, &drag.origin_key)
+    }
+
+    fn mounted_row(&self, drag: &ActiveDrag, key: &str) -> Option<u64> {
+        let settled = drag.settling && drag.hold_deadline_s.is_none();
+        let list = if settled {
+            drag.target_list_node
+        } else {
+            drag.origin_list_node
+        };
+        find_mounted_row_node(&self.lists, list, key)
     }
 }

@@ -4,9 +4,22 @@
 # (printed by metal/device) the refusal follows from. gpu/scripts/simulator fails
 # on any other outcome of these tests, on any other test that does not pass, and
 # on a test here that passes, until its line goes.
+metal/exact_gpu_metal::archive::tests::a_loaded_archive_serializes_from_its_payload_and_is_refused_without_it	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::a_refused_save_elsewhere_keeps_that_file_and_removes_the_one_read	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::a_refused_save_keeps_a_file_that_replaced_the_one_read	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::a_stage_that_takes_no_file_fails_the_save	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::an_archive_from_a_shorter_run_can_lack_a_registered_pipeline	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::an_error_that_may_be_a_failed_write_fails_the_save_and_keeps_the_file_read	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::an_unserializable_loaded_archive_is_discarded_not_frozen	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
 metal/exact_gpu_metal::archive::tests::archive_retention_and_save_follow_unique_committed_descriptors	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
 metal/exact_gpu_metal::archive::tests::replaced_variant_drops_its_collecting_descriptors_and_cached_export	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
 metal/exact_gpu_metal::archive::tests::seeded_cached_archive_open_exception_is_a_miss	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::seeded_every_serializer_error_counted_a_refusal_is_refused	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::seeded_refusal_blind_to_write_errors_is_refused	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::seeded_refusal_judged_by_a_probe_write_alone_is_refused	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::seeded_refused_save_unlinking_its_destination_is_refused	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::seeded_refused_save_unlinking_without_identity_is_refused	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
+metal/exact_gpu_metal::archive::tests::seeded_unserializable_loaded_archive_kept_frozen_is_refused	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
 metal/exact_gpu_metal::archive::tests::stale_library_archive_is_ignored_and_rebuilt	metal/src/archive_tests.rs	binary archives require a Metal 3 device	family Metal3: unsupported
 metal/registration::archive_does_not_publish_a_pipeline_from_an_aborted_batch	metal/tests/registration.rs	binary archives require a Metal 3 device	family Metal3: unsupported
 metal/parity::parity_indirect_and_nonzero_first_instance	metal/tests/support/mod.rs	unavailable Metal capabilities	capability IndirectFirstInstance: refused by the device

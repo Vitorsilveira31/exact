@@ -8,13 +8,20 @@ import MediaPlayer
   private var loading: Task<Void, Never>?
 
   /// The picture of this address, or nil until `loaded` runs.
-  func at(_ next: String, loaded: @escaping @MainActor () -> Void) -> MPMediaItemArtwork? {
-    guard next != address else { return picture }
+  func at(
+    _ next: String, retry: Bool = false, loaded: @escaping @MainActor () -> Void
+  ) -> MPMediaItemArtwork? {
+    if next.utf8.elementsEqual(address.utf8) {
+      guard retry, picture == nil, loading == nil else { return picture }
+    }
     loading?.cancel()
     (address, picture, loading) = (next, nil, nil)
     guard !next.isEmpty else { return nil }
     loading = Task { [weak self] in
-      guard let picture = await Self.load(next), !Task.isCancelled, let self else { return }
+      let picture = await Self.load(next)
+      guard !Task.isCancelled, let self else { return }
+      self.loading = nil
+      guard let picture else { return }
       self.picture = picture
       loaded()
     }
@@ -45,7 +52,11 @@ import MediaPlayer
   }
 
   @concurrent nonisolated private static func fetch(_ url: URL) async throws -> Data? {
-    let (bytes, _) = try await URLSession.shared.bytes(from: url)
+    let (bytes, response) = try await URLSession.shared.bytes(from: url)
+    guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+      bytes.task.cancel()
+      return nil
+    }
     var data = Data()
     for try await byte in bytes {
       data.append(byte)

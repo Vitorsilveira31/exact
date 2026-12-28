@@ -1,0 +1,48 @@
+use lookUp from "@exact/dictionary"
+
+component App:
+  state wide = false
+  state kept = true
+  state answers = 0
+  mutation sought as shape bool then answered
+
+  action define(place: string):
+    send sought = lookUp(term="harbour", element=place)
+  action answered:
+    answers = answers + 1
+  action widen:
+    wide = true
+  action drop:
+    kept = false
+  action here:
+    send sought = lookUp(term="harbour")
+
+  view:
+    column width=(wide ? 520 : 420) padding=20 gap=8 background-color="white" color="black":
+      text "Harbour" id="head" testId="head" font-size=34 text-align="center"
+      text "Harbours are not one harbour. The ferry left the harbour at dawn." id="line" testId="line" width=(wide ? 420 : 210) line-height="26px"
+      text id="mixed" testId="mixed" line-height="24px":
+        text "Past the "
+        text "harbour" font-size=22 font-weight=700
+        text " wall"
+      text "Pick a harbour here" id="reader" testId="reader" user-select="text"
+      scroll height=60 testId="list":
+        column:
+          text "Far harbour" id="far" testId="far" height=40
+          box height=300
+      scroll height=40 testId="page":
+        column:
+          text "One line, another line, a third line and the harbour at the end" id="long" testId="long" width=120 line-height="26px"
+      text "Harbour one" id="twin" font-size=12
+      text "Harbour two" id="twin" font-size=12
+      if kept:
+        text "Last harbour" id="last" testId="last"
+      row gap=4:
+        for place in ["head", "line", "mixed", "reader", "far", "last", "long", "twin"] key=place:
+          button place press=define(place) testId=`to-${place}`
+      row role="button" press=here testId="here":
+        text "This harbour"
+      button "Nothing to see" press=here testId="other"
+      button "Widen" press=widen testId="widen"
+      button "Drop" press=drop testId="drop"
+      text `${answers} ${(sought ?? true) ? "shown" : "refused"}` testId="state"

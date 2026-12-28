@@ -40,8 +40,10 @@ fn shared_root(workspace: &Path, output: &Path) -> Option<PathBuf> {
                         && root.join("cli/tables/operations.toml").is_file()
                 })
         });
-    let source_app = (output.ends_with(".exact/dev-macos") || checkout_app)
-        && workspace.join("loop/tables/units.toml").is_file();
+    let app = [".exact/dev-macos", ".exact/build/macos"]
+        .iter()
+        .any(|dir| output.ends_with(dir));
+    let source_app = (app || checkout_app) && workspace.join("loop/tables/units.toml").is_file();
     (output.starts_with(dev.join("apps")) || source_app).then_some(dev)
 }
 

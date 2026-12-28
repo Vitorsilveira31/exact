@@ -172,7 +172,7 @@ pub(super) fn env(term: EnvTerm, out: &mut String) {
     }
     out.push_str("env(");
     match term {
-        EnvTerm::InputPx => unreachable!("binding inputs exist only during linking"),
+        EnvTerm::Input(_) => unreachable!("binding inputs exist only during linking"),
         EnvTerm::Inset(edge) => {
             out.push_str("safe-area-inset-");
             out.push_str(edge.name());
@@ -192,10 +192,12 @@ pub(super) fn env(term: EnvTerm, out: &mut String) {
         EnvTerm::TitleBarOr(var, percent, px) => {
             out.push_str(super::super::env::TitleBarVar::PREFIX);
             out.push_str(var.name());
-            out.push_str(", ");
-            match f32::from_bits(percent) {
-                0. => value(f64::from(f32::from_bits(px)), Unit::Px, out, true),
-                p => value(f64::from(p), Unit::Percent, out, true),
+            fallback(percent, px, out);
+        }
+        EnvTerm::DisplayCorner(or) => {
+            out.push_str(super::super::env::DISPLAY_CORNER);
+            if let Some((percent, px)) = or {
+                fallback(percent, px, out);
             }
         }
         EnvTerm::Inline(..)
@@ -208,6 +210,14 @@ pub(super) fn env(term: EnvTerm, out: &mut String) {
         }
     }
     out.push(')');
+}
+
+fn fallback(percent: u32, px: u32, out: &mut String) {
+    out.push_str(", ");
+    match f32::from_bits(percent) {
+        0. => value(f64::from(f32::from_bits(px)), Unit::Px, out, true),
+        p => value(f64::from(p), Unit::Percent, out, true),
+    }
 }
 
 /// A numeric value as CSS writes it; an infinity or a NaN, which no

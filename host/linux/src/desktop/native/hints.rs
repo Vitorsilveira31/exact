@@ -46,7 +46,8 @@ impl TextViewImpl for AreaData {
         let rect = view.visible_rect();
         // GtkTextView reserves one logical pixel for the caret at the line end.
         let width = rect.width() - view.left_margin() - view.right_margin() - 1;
-        if width <= 0 || rect.height() <= 0 {
+        let height = rect.height() - view.top_margin() - view.bottom_margin();
+        if width <= 0 || height <= 0 {
             return;
         }
         let context = view.pango_context();
@@ -63,7 +64,7 @@ impl TextViewImpl for AreaData {
             *version = serial;
         }
         layout.set_width(width.saturating_mul(pango::SCALE));
-        layout.set_height(rect.height().saturating_mul(pango::SCALE));
+        layout.set_height(height.saturating_mul(pango::SCALE));
         let colour = if let Some(ink) = hint.ink {
             raster::rgba(ink)
         } else {
@@ -85,13 +86,17 @@ pub(super) fn new() -> TextView {
     let view = glib::Object::new::<Area>();
     view.set_wrap_mode(gtk4::WrapMode::WordChar);
     view.set_accepts_tab(false);
-    view.set_top_margin(6);
-    view.set_left_margin(8);
-    view.set_right_margin(8);
     view.upcast()
 }
 
 pub(super) fn apply(view: &TextView, c: &Control, edit: &Rc<FieldEdit>) {
+    let [top, right, bottom, left] = c.inner.as_ref().map_or([6, 8, 0, 8], |inner| {
+        inner.text.map(|edge| edge.round() as i32)
+    });
+    view.set_top_margin(top);
+    view.set_right_margin(right);
+    view.set_bottom_margin(bottom);
+    view.set_left_margin(left);
     let area = view.downcast_ref::<Area>().unwrap();
     let hint = &area.imp().hint;
     let Some(text) = c.meta.placeholder.as_deref().filter(|s| !s.is_empty()) else {

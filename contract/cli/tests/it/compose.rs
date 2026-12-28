@@ -556,6 +556,56 @@ fn a_mistaken_section_word_names_the_section() {
     );
 }
 
+/// A mutation's clause at the component's level, and a `:` after its first line, each show the
+/// form that works, and that form compiles.
+#[test]
+fn a_misplaced_mutation_clause_shows_where_it_goes() {
+    let app = |lines: &str| {
+        format!("type Reply = {{ ok: bool }}\ncomponent App:\n  state problem = \"\"\n  resource notes = load() as shape string[]\n{lines}  action done:\n    problem = \"\"\n  action go:\n    send saved = keep()\n  view:\n    button problem press=go\n")
+    };
+    for (lines, lead) in [
+        (
+            "  on failed(e):\n    problem = \"no\"\n",
+            "unknown section `on`: `on failed(e):` goes under its mutation, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply\n  then done\n",
+            "unknown section `then`: `then` is a clause of a mutation, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply\n  refreshes notes\n",
+            "unknown section `refreshes`: `refreshes` is a clause of a mutation, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply then done:\n    on failed(e):\n      problem = \"no\"\n",
+            "a mutation's first line takes no `:`, and `on failed(e):` goes under it, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply:\n    then done\n",
+            "a mutation's first line takes no `:`, and `on failed(e):` goes under it, as in\n",
+        ),
+        (
+            "  mutation saved as shape Reply\n    on failed(e): problem = \"no\"\n",
+            "the actions of `on failed(e):` go on the next lines, as in\n",
+        ),
+    ] {
+        let error = contract::compile(&app(lines)).unwrap_err();
+        let shown = error.message.strip_prefix(lead);
+        let shown = shown.unwrap_or_else(|| panic!("{lines}\n{error}"));
+        contract::compile(&app(&format!("{shown}\n"))).unwrap_or_else(|e| panic!("{shown}\n{e}"));
+    }
+    // A resource has none.
+    let under = app("  mutation saved as shape Reply\n  resource more = load() as shape string[]\n    on failed(e):\n      problem = \"no\"\n");
+    let error = contract::compile(&under).unwrap_err();
+    assert_eq!(error.id, "syntax-expected-section");
+    assert!(
+        error
+            .message
+            .starts_with("only a mutation takes `on failed(e):`"),
+        "{error}"
+    );
+}
+
 #[test]
 fn a_stray_else_and_a_body_on_the_next_line_say_where_they_go() {
     let deep = "component App\n  state on = false\n  view\n    column\n      if on\n        text \"a\"\n        else\n          text \"b\"\n";

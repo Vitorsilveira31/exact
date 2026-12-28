@@ -14,23 +14,25 @@ Do not read the LLPs front to back. Look up the property or step a change touche
 
 ## The gate
 
-The gate is `scripts/gate`. It runs the units a change selects. A unit is a declared command, run as written in the working tree (`loop/tables/units.toml`, and each table with a `check` in `copied/*.toml`), and a changed path selects the units that name it; a path no unit names selects every blocking unit. A unit that passed on this exact tree is not run again, on any worktree of this machine. It finishes within 30 s and returns one JSON verdict with every failure. Run it before you hand a change to the queue. It builds offline, so run `cargo fetch --locked` once in a fresh clone. `scripts/gate --all --budget-ms 3600000` runs every blocking unit (`loop/README.md`).
+The gate is `scripts/gate`. It runs the units a change selects. A unit is a declared command, run as written in the working tree (`loop/tables/units.toml`, and each table with a `check` in `copied/*.toml`), and a changed path selects the units that name it; a path no unit names selects every blocking unit. A unit that passed on this exact tree is not run again, on any worktree of this machine. It finishes within 30 s and returns one JSON verdict with every failure. It runs on `main` after changes land, and no landing waits for it. It builds offline, so run `cargo fetch --locked` once in a fresh clone. `scripts/gate --all --budget-ms 3600000` runs every blocking unit (`loop/README.md`).
 
-Everything else (device runs, long suites, cross-platform builds) runs about hourly (`scripts/hourly`), and a failure there is attributed to its commit. Do not run the slow suites before landing; the gate decides what blocks.
+Everything else (device runs, long suites, cross-platform builds) runs about hourly (`scripts/hourly`), and a failure there is attributed to its commit.
 
 ## How a change lands
 
-A merge queue is the only writer to `main`. Do not push to `main`.
+A change lands on `main` as a squash-merged pull request. No queue orders the landings, and nothing has to be retested because `main` moved.
 
-- Hand the queue your branch (`scripts/queue submit <branch> --message-file <file>`). It merges it with `main`, runs the gate and the privacy check on the merged revision, and lands it at once if they pass. A conflict bounces; the queue resolves nothing.
-- A bounce returns the command that reproduces it. Fix that and resubmit; do not rebase over someone else's landed change to make yours pass.
+- Before landing, run the tests you wrote or changed, and `scripts/queue check <branch> --message-file <file> --admission`, which checks ownership, privacy, the commit message and formatting. Then open the pull request and merge it. The gate, the hourly tier and every other test run on `main` afterwards.
+- Merge `main` into your branch only to resolve a conflict. Then rerun only the tests of the files that conflicted.
+- Leave `pieces.toml` alone when an existing piece grows. The daily tier reports the pieces over their ceilings, and one change a day settles them.
+- `main` may be broken for a short time. If your change broke it, fix it forward, or revert it if the fix is not quick. A change that stops `main` from compiling is reverted at once and lands again when repaired. Unrelated failures on `main` do not hold your change.
 - Before you push a change for review, and again before it lands, its code has been simplified, its tests follow the [test optimization guidelines](TESTING.md), and its prose and commit message follow the [writing guidelines](#writing) (`rules/RULES.md`, "Readying a change"). Do this before testing; prose edited after testing needs no rerun unless it changes behavior, like a prompt or agent context.
-- Each integrated revision has a qualification record: what passed, what was reused from the store and what is pending, by host and capability scope.
+- A release is cut from a revision that passed `scripts/gate --all` and `scripts/hourly --tier all` on each host it ships for. Stability is established there, not at each landing.
 
 ## Repository rules
 
 - **Never `git stash`.** Every worktree of a checkout shares the stash, and work in it is lost silently. Commit to a branch.
-- **A source file is at most 1,500 lines.** The gate checks it, after enforcing canonical formatting (`rustfmt` on `.rs`, `swift-format` on `.swift`). Never compress whitespace or pack statements onto one line to satisfy a line cap.
+- **A source file is at most 1,500 lines.** The gate checks it on `main`, so a longer file does not hold a landing; split it in a following change. Formatting is canonical (`rustfmt` on `.rs`, `swift-format` on `.swift`). Never compress whitespace or pack statements onto one line to satisfy a line cap.
 - **Pay for what you use** (RULES.md, P9). Hello's size, launch and web bytes are ratchets; growth fails unless it is a recorded exception. Optional Apple Swift features and acceptance hooks enter through generated `Links.swift` stubs, not new `#if` matrices or `*_ACCEPTANCE` flags in `SessionView`.
 - **Edit the table, never generated code** (P15).
 - **No process-wide mutable state** (P12). Everything mutable hangs off a session.
@@ -46,7 +48,7 @@ A merge queue is the only writer to `main`. Do not push to `main`.
 LLP 1177.010 binds a piece written fresh; its rules are W1 to W10. Before the piece has code:
 
 - **A check that has been seen to fail** (W1): one command or named test, and for each behaviour claimed a seeded mutation it refuses, kept in the tree as a test.
-- **A ceiling** (W2). Apply the [source growth rubric](llp/1177.010.000-reviewing-source-growth.principle.md) before setting or raising a limit in `pieces.toml`. Consider an installable module for independent features. A raise needs owner authorization and a `Ceiling-Reason:` in the commit message. Preserve existing `grow` entries as described in [§4](llp/1177.010-how-a-piece-is-written.principle.md#4-the-pieces-table).
+- **A ceiling** (W2). Apply the [source growth rubric](llp/1177.010.000-reviewing-source-growth.principle.md) before setting or raising a limit in `pieces.toml`. Consider an installable module for independent features. The daily settlement raises a ceiling with a `Ceiling-Reason:` in its commit message. Preserve existing `grow` entries as described in [§4](llp/1177.010-how-a-piece-is-written.principle.md#4-the-pieces-table).
 - **An interface fixed first** (W3), in its own small crate, with an interim implementation so nothing waits.
 
 Build one thin slice that runs end to end before widening it (W4). Report lines before and after, and delete what you replace (W5). Keep an instrument simpler than what it checks (W6). After three failed passes, make the piece smaller instead of patching it, without dropping what its check must establish (W9).
@@ -69,7 +71,7 @@ For all prose: comments, commit messages, guides, LLPs, issues and PR text.
 - Comments should communicate information that cannot be easily inferred from the code. Judiciously omit or remove comments or parts of comments that do not clearly explain anything that is not already communicated by the code, though take care not to delete comments with meaningful marginal value.
 - Do an editing pass: reread the prose you added or changed as a reader new to the work would, and hold each line to the points above.
 
-Everything here is written as if public: name no people, compare with no other framework, link to nothing private. The privacy check runs in the queue, on each candidate revision, over the tree and the commit messages, and reports file, line and category.
+Everything here is written as if public: name no people, compare with no other framework, link to nothing private. `scripts/queue check <branch> --message-file <file> --admission` runs the privacy check over the tree and the commit message, and reports file, line and category.
 
 ## The design record
 

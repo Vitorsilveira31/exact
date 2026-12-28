@@ -13,12 +13,15 @@ pub fn needs_reorder(plan: &Plan) -> bool {
             .any(|b| b.is_prop(ReorderFor) || b.is_prop(ReorderGroup))
 }
 
-/// A named drag handle needs the bridge even when it has no gesture program of its own.
 pub fn needs_gesture_bridge(plan: &Plan) -> bool {
+    needs_reorder(plan) || needs_gesture_or_drag(plan)
+}
+
+/// A named drag handle needs the bridge even when it has no gesture program of its own.
+pub fn needs_gesture_or_drag(plan: &Plan) -> bool {
     plan.nodes
         .iter()
         .any(|node| presentation::may_have_gesture(plan, &node))
-        || needs_reorder(plan)
         || plan
             .bindings
             .iter()

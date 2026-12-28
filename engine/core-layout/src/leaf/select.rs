@@ -10,27 +10,36 @@ impl CoreLayoutDriver {
         }
     }
 
-    /// Each option can become the title without changing the pop-up's size.
+    /// Each option can become the title without changing the pop-up's size. The line under a title
+    /// shows in the menu only.
     pub(super) fn option_labels(&self, id: SlotId, kind: LayoutKind) -> Option<Rc<str>> {
         if kind != LayoutKind::Select || !self.native_button_sizing {
             return None;
         }
         let select = self.nodes.find(&crate::slot_key(id))?;
         let mut labels = String::new();
-        for child in select.captions.iter().flat_map(|ids| ids.iter()) {
+        self.collect_options(select, &mut labels);
+        Some(Rc::from(labels))
+    }
+
+    fn collect_options(&self, holder: &crate::NodeMeta, labels: &mut String) {
+        for child in holder.captions.iter().flat_map(|ids| ids.iter()) {
             let Some(option) = self.nodes.find(&crate::slot_key(*child)) else {
                 continue;
             };
+            if option.kind == LayoutKind::Container {
+                self.collect_options(option, labels);
+                continue;
+            }
             let label = match &*option.text {
                 "" => self.reservations.get(child).map_or("", |s| s.as_ref()),
-                text => text,
+                text => text.split("\t\n").next().unwrap_or_default(),
             };
             if !label.is_empty() {
                 labels.push_str(label);
                 labels.push('\n');
             }
         }
-        Some(Rc::from(labels))
     }
 }
 
@@ -46,7 +55,15 @@ impl CoreLeaf {
         if let Some((m, _)) = self.intrinsic.get() {
             return Ok([m.width, m.height]);
         }
-        let font = self.popup_font(font)?;
+        #[cfg(exact_host_appkit)]
+        let fit = self.extras.as_ref().and_then(|e| e.control_fit);
+        #[cfg(not(exact_host_appkit))]
+        let fit: Option<[i32; 2]> = None;
+        let font = if fit.is_some() {
+            font
+        } else {
+            self.popup_font(font)?
+        };
         let Some((w, h)) = self.reservation_bounds(&self.measurer.borrow(), font)? else {
             return Ok(default);
         };
@@ -54,9 +71,16 @@ impl CoreLeaf {
         // 40 and 32 pt respectively. A leading image needs additional space.
         // UIKit can add title insets for some scripts even with zero configured insets.
         let chrome = if cfg!(exact_host_appkit) { 48 } else { 40 };
+        let (width, height) = match fit {
+            Some([x, y]) => (w.saturating_add(x), h.max(y)),
+            None => (
+                default[0].max(w.saturating_add(chrome * 64)),
+                default[1].max(h),
+            ),
+        };
         let m = Measurement {
-            width: default[0].max(w.saturating_add(chrome * 64)),
-            height: default[1].max(h),
+            width,
+            height,
             ..Measurement::default()
         };
         self.intrinsic.set(Some((m, None)));

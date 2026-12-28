@@ -27,6 +27,9 @@ pub struct Own {
     /// head, a top-layer dialog or popover): no rank, no isolation, nothing
     /// escapes it into its parent.
     pub outside: bool,
+    /// Its `order` among its flex or grid siblings. An absolutely positioned
+    /// box, like a child of a block, has 0.
+    pub order: i32,
 }
 
 impl Own {
@@ -50,6 +53,9 @@ pub struct Potentials {
     /// Something at level 0 that nothing between traps, not under a
     /// positioned box within the node.
     pub level0: bool,
+    /// Its children's ranks come from `order` ([`place_by_order`]). They mean
+    /// nothing outside it, so a host that flattens boxes keeps this one.
+    pub ordered: bool,
 }
 
 /// One child's record, once its parent's list is decided.
@@ -78,6 +84,7 @@ pub fn contribution(child: &Child) -> Potentials {
         z: matches!(own.z, Some(z) if z != 0) || (open && potentials.z),
         // An isolated box is a stacking context at level 0 itself.
         level0: own.level0() || isolated || (open && !own.positioned && potentials.level0),
+        ordered: false,
     }
 }
 
@@ -89,6 +96,7 @@ pub fn potentials(children: &[Child]) -> Potentials {
         .fold(Potentials::default(), |a, c| Potentials {
             z: a.z || c.z,
             level0: a.level0 || c.level0,
+            ordered: false,
         })
 }
 
@@ -141,6 +149,52 @@ pub struct Placed {
     /// It stacks only by policy ([`Own::policy`]): the web writes
     /// `isolation: isolate` for it whether or not it is isolated.
     pub policy: bool,
+}
+
+/// Each child's answer when none has an `order`.
+pub fn place(children: &[(Own, Potentials)]) -> Vec<Placed> {
+    decide(children)
+        .into_iter()
+        .zip(children)
+        .map(|(isolated, (own, _))| Placed {
+            isolated,
+            rank: rank(own, isolated),
+            policy: own.policy,
+        })
+        .collect()
+}
+
+/// Each child's answer when `order` places some of them. Within a stacking level, siblings
+/// paint in order-modified document order (CSS Display 3, "Display Order"). Numbering the
+/// distinct pairs of level and `order` keeps one rank for a host to sort by. A child in flow
+/// with no `order` stays at 0, and none has level 0's 1. As in [`rank`], a rank from a
+/// `z-index` is even. The others are odd, so a host can tell a raised panel from an item.
+pub fn place_by_order(children: &[(Own, Potentials)]) -> Vec<Placed> {
+    let mut sorted: Vec<usize> = (0..children.len()).collect();
+    sorted.sort_by_key(|&i| children[i].0.order);
+    let list: Vec<_> = sorted.iter().map(|&i| children[i]).collect();
+    let mut out = alloc::vec![Placed::default(); children.len()];
+    for (&i, placed) in sorted.iter().zip(place(&list)) {
+        out[i] = placed;
+    }
+    let pairs: Vec<_> = out
+        .iter()
+        .zip(children)
+        .map(|(placed, (own, _))| (placed.rank, own.order))
+        .collect();
+    let mut levels = pairs.clone();
+    levels.push((0, 0));
+    levels.sort_unstable();
+    levels.dedup();
+    let at = |pair| levels.partition_point(|&level| level < pair) as i64;
+    for (placed, pair) in out.iter_mut().zip(pairs) {
+        let from_z = placed.rank & 1 == 0 && placed.rank != 0;
+        placed.rank = match at(pair) - at((0, 0)) {
+            0 => 0,
+            place => 2 * place + i64::from(!from_z),
+        };
+    }
+    out
 }
 
 /// Whether the platform button paints a stacking context for its look and state.

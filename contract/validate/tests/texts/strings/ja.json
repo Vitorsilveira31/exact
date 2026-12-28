@@ -1,0 +1,6 @@
+{
+  "name": "名前",
+  "date": "日付",
+  "greeting": "{who}の{n}ページ",
+  "items": ".input {$count :number} .match $count * {{{$count}件}}"
+}

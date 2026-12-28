@@ -70,7 +70,7 @@ impl AbsoluteParent {
         if !all_zero_edges(&style.inset) || !all_zero_edges(&style.margin) {
             insets = resolve_lengths(style.inset, [height, width, height, width], calc).ok()?;
             margin = resolve_signed_edges(&style.margin, width, calc).ok()?;
-            auto_margin = style.margin.map(|m| m == LengthValue::Auto);
+            auto_margin = style.margin.map(|m| m.is_auto());
             room = simple_positioned_room(cb, insets, margin);
         }
         let (padding, edges) = pad_and_edges(&style.padding, style.border, width, calc).ok()?;
@@ -88,7 +88,7 @@ impl AbsoluteParent {
                     let offer = static_entry.static_offer(axis, origin, extent).max(U::ZERO);
                     room[axis] = (offer - margin[low] - margin[high]).max(U::ZERO);
                 }
-                (Some(_), Some(_)) if style.size[axis] == LengthValue::Auto => {
+                (Some(_), Some(_)) if style.size[axis].is_auto() => {
                     let [min, max] = space.border_limits(style, axis, edges[axis], calc).ok()?;
                     let size = room[axis].min(max).max(min);
                     space.fixed[axis] = Some((size, Definite(true)));
@@ -98,7 +98,7 @@ impl AbsoluteParent {
         }
         space.available = room.map(Available::Definite);
         Some(AbsoluteBox {
-            shrinks: style.size[0] == LengthValue::Auto && space.fixed[0].is_none(),
+            shrinks: style.size[0].is_auto() && space.fixed[0].is_none(),
             space,
             room,
             insets,
@@ -150,6 +150,33 @@ impl AbsoluteParent {
 }
 
 impl ColdContext<'_> {
+    /// Offers an absolute child that holds boxes the width that fits its content. For `used`, see
+    /// `try_answer`.
+    #[inline(never)]
+    pub fn shrink_absolute(
+        &mut self,
+        ctx: &StepContext<'_>,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        child: &mut AbsoluteBox,
+        used: u8,
+        budget: &mut Budget,
+    ) -> Option<()> {
+        // A minimum within the room does not show (CSS 2 §10.3.7).
+        let (input, room) = (child.space.intrinsic_input(info.epoch), child.room[0]);
+        let display = info.style.display;
+        let mut find = |cold: &mut Self| {
+            cold.try_widths(display, input, room, &ctx.cold_child(node), used, budget)
+        };
+        let follows = info.deps.reads_basis(0, false) || info.hints.intrinsic_depends_on_block != 0;
+        let sizes = if follows || !(self.resizes() || self.edits()) {
+            find(self)
+        } else {
+            self.kept_widths(node, room, false, find)
+        }?;
+        child.space.available[0] = Available::Definite(sizes.fit(child.space.available[0]));
+        Some(())
+    }
+
     /// Lays out an absolute child without children: an empty box, or a leaf whose natural
     /// block size is final. Returns its run.
     #[inline(never)]
@@ -185,7 +212,7 @@ impl ColdContext<'_> {
         if info.has_leaf {
             let source = tree.leaf_source(node).flatten()?.as_ref();
             // The baseline of any other leaf can follow a height that its style sets.
-            if !is_simple_leaf(style, source) {
+            if !is_simple_leaf(style, source) && !is_absolute_image_of_given_size(style, source) {
                 return None;
             }
             let memos = &mut *self.leaf_memos;

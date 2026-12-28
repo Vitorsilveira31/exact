@@ -8,7 +8,14 @@ use crate::carrier::{decode_headers, encode_headers, Answer, Carrier, Request, S
 use crate::host::{AccountOrigin, Prepared};
 use crate::launch::{read_record, Launch, Measure};
 use exact_apple_auth::{KeychainBackend, Security, SheetEnd};
+use exact_apple_session::CarrierRequest;
+#[cfg(feature = "windows")]
+use exact_auth_door::Many as Windows;
+#[cfg(not(feature = "windows"))]
+use exact_auth_door::One as Windows;
+use exact_auth_oauth::AccountState;
 use exact_engine_api::{FailureKind, Viewport};
+use exact_store_file_host::NativeDirectory;
 use std::ffi::{c_char, c_void, CStr};
 use std::{path::PathBuf, ptr::NonNull, sync::Arc, time::Instant};
 
@@ -29,7 +36,7 @@ fn account_store(app_id: &str, support: &std::path::Path) -> Result<Backend, Str
 
 /// The origin the host holds.
 struct Product {
-    origin: AccountOrigin<Backend>,
+    origin: AccountOrigin<Backend, NativeDirectory, Windows>,
     /// The refusal `exact_account_origin_refused` lends.
     lent: String,
 }
@@ -91,6 +98,7 @@ impl Carrier for Host {
     }
 
     fn send(&self, request: Request, done: SendDone) {
+        let done = CarrierRequest(request.picture, done);
         let done = Box::into_raw(Box::new(done)).cast();
         let headers = encode_headers(&request.headers);
         let (m, u, h, b) = (
@@ -202,21 +210,29 @@ pub unsafe extern "C" fn exact_account_origin_pump(raw: *mut c_void) -> bool {
 ///
 /// # Safety
 /// The origin is live.
+#[cfg(not(feature = "windows"))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_account_origin_mount(raw: *mut c_void) -> u64 {
     product(raw).origin.mount()
+}
+
+/// The view's pointer comes from the origin's allocation, not from a borrow of it.
+///
+/// # Safety
+/// `raw` is an origin that [`exact_account_origin_begin`] made.
+unsafe fn origin(raw: *mut c_void) -> NonNull<AccountOrigin<Backend, NativeDirectory, Windows>> {
+    let product = raw.cast::<Product>();
+    NonNull::new_unchecked(std::ptr::addr_of_mut!((*product).origin))
 }
 
 /// A session view's handle for the mount shown now.
 ///
 /// # Safety
 /// The origin is live and outlives the view.
+#[cfg(not(feature = "windows"))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_account_origin_view(raw: *mut c_void) -> *mut c_void {
-    let product = raw.cast::<Product>();
-    // The view's pointer comes from the origin's allocation, not from a borrow of it.
-    let origin = NonNull::new_unchecked(std::ptr::addr_of_mut!((*product).origin));
-    AccountOrigin::view(origin)
+    AccountOrigin::view(origin(raw))
 }
 
 /// Why startup could not mount an engine, lent until the next call.
@@ -236,6 +252,19 @@ pub unsafe extern "C" fn exact_account_origin_refused(
     product.lent = why;
     *len = product.lent.len();
     product.lent.as_ptr()
+}
+
+/// The login committed now: 1 signed out, 2 signed in, and 0 while that is not known.
+///
+/// # Safety
+/// The origin is live.
+#[no_mangle]
+pub unsafe extern "C" fn exact_account_origin_login(raw: *mut c_void) -> u32 {
+    match product(raw).origin.snapshot().map(|login| login.state) {
+        Some(AccountState::SignedOut) => 1,
+        Some(AccountState::SignedIn) => 2,
+        _ => 0,
+    }
 }
 
 /// Protected data became available: the origin reads the store again on a thread of its own
@@ -296,7 +325,7 @@ pub unsafe extern "C" fn exact_account_origin_authorized(
 
 /// What a request's `done` heard: an HTTP `status`, its headers as `encode_headers` writes
 /// them, and its body; or a failure whose negative status names its kind (`-1` network, `-2`
-/// timeout, `-3` refused) with the carrier's text as its body.
+/// timeout, `-3` refused, `-4` decode) with the carrier's text as its body.
 ///
 /// # Safety
 /// `done` came from `send` and is answered once; `headers` and `body` hold their lengths.
@@ -309,7 +338,7 @@ pub unsafe extern "C" fn exact_account_origin_answered(
     body: *const u8,
     len: usize,
 ) {
-    let done = *Box::from_raw(done.cast::<SendDone>());
+    let done = Box::from_raw(done.cast::<CarrierRequest<SendDone>>()).1;
     let body = bytes(body, len).to_vec();
     let headers = decode_headers(bytes(headers, headers_len));
     done(match (u16::try_from(status), headers) {
@@ -326,6 +355,7 @@ pub unsafe extern "C" fn exact_account_origin_answered(
         },
         (Err(_), _) => Answer::Failed {
             kind: match status {
+                -4 => FailureKind::Decode,
                 -2 => FailureKind::Timeout,
                 -3 => FailureKind::Refused,
                 _ => FailureKind::Network,
@@ -344,6 +374,11 @@ unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
         false => std::slice::from_raw_parts(ptr, len),
     }
 }
+
+/// The entries of an app with several windows; see `include/exact_apple_account_windows.h`.
+#[cfg(feature = "windows")]
+#[path = "ffi_windows.rs"]
+mod windows;
 
 #[cfg(test)]
 #[path = "ffi_tests.rs"]

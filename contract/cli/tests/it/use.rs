@@ -119,6 +119,7 @@ fn an_unknown_name_an_unreadable_file_and_a_cycle_are_refused_by_name() {
     .unwrap();
     let e = contract::compile_path(&dir.join("a.contract")).unwrap_err();
     assert_eq!(e.id, "contract-use-cycle", "{e}");
+    assert!(e.message.contains("to a third file"), "{e}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

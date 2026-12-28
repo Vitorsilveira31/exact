@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 pub(crate) struct Block {
     pub(crate) doc: PathBuf,
     pub(crate) line: usize,
+    /// How many headings come before it. Data files belong to one section.
+    pub(crate) section: usize,
     /// A recipe defaults to all three beta targets until a visible Targets line.
     pub(crate) targets: Vec<String>,
     pub(crate) info: String,
@@ -33,7 +35,7 @@ impl Block {
     fn module_file(&self) -> Option<(&str, &str)> {
         let mut words = self.info.split_whitespace();
         match words.next()? {
-            "contract" if self.body.lines().any(|line| line == "module:") => {}
+            "contract" | "text" if self.body.lines().any(|line| line == "module:") => {}
             "swift" => {}
             _ => return None,
         }
@@ -145,6 +147,7 @@ pub(crate) fn parse(text: &str, shown: &Path) -> Vec<Block> {
     let mut marker: Option<String> = None;
     let mut split: Vec<(String, String)> = Vec::new();
     let mut after_split = false;
+    let mut section = 0;
     let mut lists = Vec::new();
     let mut lines = text.lines().enumerate();
     while let Some((index, line)) = lines.next() {
@@ -161,13 +164,14 @@ pub(crate) fn parse(text: &str, shown: &Path) -> Vec<Block> {
                 assert!(
                     targets.iter().all(|t| matches!(
                         t.as_str(),
-                        "web" | "ios" | "android" | "macos" | "linux"
+                        "web" | "ios" | "android" | "macos" | "linux" | "windows"
                     )),
                     "{}: bad targets {list}",
                     shown.display()
                 );
             }
             if start.starts_with('#') {
+                section += 1;
                 contract = None;
                 design = None;
                 after_split = false;
@@ -195,6 +199,7 @@ pub(crate) fn parse(text: &str, shown: &Path) -> Vec<Block> {
             doc: shown.to_owned(),
             targets: targets.clone(),
             line: index + 1,
+            section,
             info: info.to_owned(),
             body,
             contract: contract.clone(),
@@ -330,21 +335,29 @@ pub(crate) fn write(root: &Path, name: &str, bytes: impl AsRef<[u8]>) {
     std::fs::write(path, bytes).unwrap();
 }
 
-pub(crate) fn write_data(dir: &Path, blocks: &[Block]) {
-    for block in blocks {
-        if let Some(("json" | "md" | "txt", name)) = block.info.split_once(' ') {
-            if name.trim() != "app.json" {
-                write(dir, name.trim(), &block.body);
-            }
+/// The files that a guide shows for an example to read or import.
+pub(crate) fn write_data<'a>(dir: &Path, blocks: impl IntoIterator<Item = &'a Block>) {
+    for block in blocks.into_iter().filter(|b| b.module_file().is_none()) {
+        let Some((language, name)) = block.info.split_once(' ') else {
+            continue;
+        };
+        let name = name.trim();
+        let data = matches!(language, "json" | "md" | "txt") && name != "app.json";
+        let import = language == "text" && name.ends_with(".contract");
+        if data || import {
+            write(dir, name, &block.body);
         }
     }
 }
 
 impl Block {
-    /// A module declaration and its implementation accompany the app importing it.
+    /// The module that an app imports, as last declared above it, and its implementation.
     pub(crate) fn write_modules(&self, dir: &Path, blocks: &[Block], app: &str) -> Vec<String> {
         let mut packages = Vec::new();
         for block in blocks.iter().filter(|b| b.doc == self.doc) {
+            if block.language() != "swift" && block.line > self.line {
+                continue;
+            }
             let Some((package, name)) = block.module_file() else {
                 continue;
             };

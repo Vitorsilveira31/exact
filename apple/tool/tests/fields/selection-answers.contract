@@ -1,0 +1,43 @@
+component App:
+  state draft = "A猫B"
+  state line = "abc"
+  state asked = 0
+  state changes = 0
+  state answer = "none"
+  state locked = false
+  state armed = false
+  action changed(event: InputEvent):
+    changes = changes + 1
+  action answered(ticket: number, outcome: string, start: number, end: number):
+    answer = `${ticket} ${outcome} ${start} ${end}`
+  action ask(id: string, end: number):
+    let next = asked + 1
+    asked = next
+    setSelectionRange(id, 1, end, then=answered(next))
+  action arm:
+    armed = true
+  action late:
+    armed = false
+    ask("note", 2)
+  task wait when armed:
+    after(500, late)
+  action lock:
+    locked = !locked
+  action cover:
+    ask("note", 2)
+    showModal("cover")
+  view:
+    column padding=80 gap=8 width="100%":
+      textarea id="note" bind=draft disabled=locked selectionchange=changed aria-label="Note" testId="note" width=240 height=60
+      input id="line" bind=line aria-label="Line" testId="line" width=240 height=40
+      button "Word" press=ask("note", 2) testId="word"
+      button "Rest" press=ask("note", 99) testId="rest"
+      button "Part" press=ask("line", 2) testId="part"
+      button "Missing" press=ask("missing", 2) testId="missing"
+      button "Later" press=arm testId="later"
+      button "Lock" press=lock testId="lock"
+      button "Cover" press=cover testId="cover"
+      text answer testId="answer"
+      text `changes ${changes}` testId="changes"
+      dialog id="cover" aria-label="Cover":
+        button "Done" commandfor="cover" command="close" testId="done"

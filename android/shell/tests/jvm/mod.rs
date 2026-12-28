@@ -631,3 +631,30 @@ fn seeded_java_activity_changing_jni_lifecycle_order_is_refused() {
         );
     }
 }
+
+#[test]
+fn app_surface_owns_one_texture_window() {
+    let fixture = ActivityFixture::new("app-texture");
+    let classes = &fixture.classes.0;
+    checked(
+        Command::new(fixture.home.join("bin/javac"))
+            .args(["--release", "17", "-sourcepath"])
+            .arg(&fixture.sources)
+            .arg("-d")
+            .arg(classes)
+            .arg(
+                fixture
+                    .sources
+                    .join("../../java/dev/exact/shell/ExactAppSurface.java"),
+            )
+            .arg(fixture.sources.join("dev/exact/shell/AppSurfaceTest.java")),
+    );
+    for case in ["empty", "replace"] {
+        checked(
+            Command::new(fixture.home.join("bin/java"))
+                .args(["-ea", "-cp"])
+                .arg(classes)
+                .args(["dev.exact.shell.AppSurfaceTest", case]),
+        );
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "exact-gpu-cells"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[dependencies]
+exact-gpu-surface = { path = "../surface" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_baked_shaders)'] }

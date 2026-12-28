@@ -79,3 +79,67 @@ test('a TTF face is served as WOFF2 and Chrome draws it as the TTF', async () =>
     await page?.context().close();
   }
 }, 30000);
+
+// A browser draws a `textarea` in a monospaced font of its own.
+test('a textarea has the font family around it, on every route, unless it names one', async () => {
+  const app = join(work, 'areas'), out = join(app, 'out');
+  mkdirSync(app);
+  writeFileSync(join(app, 'app.json'), '{"name":"Areas","app":{"id":"dev.exact.areas","name":"Areas"}}');
+  writeFileSync(join(app, 'app.contract'), `routes nav:
+  tab home "/":
+    late "/late"
+
+component App:
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      for tab in nav.tabs key=tab.name:
+        for visit in tab.stack key=visit.id:
+          column navigationKey=\`\${visit.id}\`:
+            if visit.name == "home":
+              Home()
+            else:
+              Late()
+
+component Home:
+  state open = false
+  action show:
+    open = true
+  view:
+    column:
+      textarea value="" aria-label="Page"
+      column font-family="Georgia, serif":
+        textarea value="" aria-label="Column"
+        textarea value="" aria-label="Own" font-family="Courier, monospace"
+        if open:
+          textarea value="" aria-label="Opened"
+      button "Open" press=show
+      link "Late" href=path("late")
+
+component Late:
+  view:
+    column font-family="Georgia, serif":
+      textarea value="" aria-label="Late"
+`);
+  const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json'], { cwd: root });
+  expect(result.exitCode, result.stdout.toString() + result.stderr.toString()).toBe(0);
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: request => {
+    const path = new URL(request.url).pathname;
+    return new Response(Bun.file(join(out, path === '/' ? 'index.html' : path)));
+  } });
+  let page;
+  try {
+    page = await browser.newPage();
+    const family = name => page.getByLabel(name, { exact: true }).evaluate(area => getComputedStyle(area).fontFamily);
+    await page.goto(server.url.href);
+    expect(await family('Page')).toBe('system-ui, sans-serif');
+    expect(await family('Column')).toBe('Georgia, serif');
+    expect(await family('Own')).toBe('Courier, monospace');
+    await page.getByText('Open').click();
+    expect(await family('Opened')).toBe('Georgia, serif');
+    await page.getByText('Late').click();
+    expect(await family('Late')).toBe('Georgia, serif');
+  } finally {
+    server.stop(true);
+    await page?.context().close();
+  }
+}, 30000);

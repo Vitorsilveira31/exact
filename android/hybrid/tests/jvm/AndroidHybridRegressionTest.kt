@@ -1,9 +1,13 @@
 package exact.android
 
+import android.content.res.Resources
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
 import android.text.TextPaint
 import android.view.Display
 import android.view.Window
-
 import com.sun.management.ThreadMXBean
 import exact.android.images.ImageCacheKey
 import exact.android.images.ImageStore
@@ -90,7 +94,9 @@ object AndroidHybridRegressionTest {
         testOwnerResultsBeforeDraw()
         testSplashExit()
         testOwnerSettleWaiters()
+        testClosesWindow()
         testWindowScheme()
+        testPaletteHandover()
         testNativePress()
         testVectorIconReuse()
         testRoundedBoxClips()
@@ -106,7 +112,9 @@ object AndroidHybridRegressionTest {
         requireHybridEquals(null, exactProtocolRoute(raw, null, false), "unclaimed scheme")
         requireHybridEquals(null, exactProtocolRoute(raw, template, true), "restoration cannot replay a launch")
         testNativeButtonCaption()
+        testButtonCaptionPlaces()
         testPickerButtons { emptyScene().bytes() }
+        testTimeValues()
         testSelectMenus { emptyScene().bytes() }
         testToggles()
         testSliders()
@@ -121,7 +129,7 @@ object AndroidHybridRegressionTest {
         testPhotoRelease()
         testTranslationHitTargets()
         testTruncatedRun()
-        testMixedFontClusters()
+        testGlyphUnits()
         testGlyphBackgrounds()
         testParagraphRuns()
         testSingleLineStyleChanges()
@@ -145,7 +153,9 @@ object AndroidHybridRegressionTest {
         testWorldHostDistinguishesUnattachedFromClosed()
         testFocusScopeAndCoverDetection()
         testScrollReportAxis()
+        testLeftwardScroll()
         testScrollSnap()
+        testSnapStays()
         testWheelScroll()
         testQuietScrollWakeSuppression()
         testBidiUtf16SelectionPreservation()
@@ -156,7 +166,11 @@ object AndroidHybridRegressionTest {
         testKeyboardMotion()
         testFieldPlacement()
         testSlidingField()
+        testScaleForEachAxis()
+        testTurnedGroup()
         testFieldBackgroundAndAutofocus()
+        testRunColourDropsTheParagraphLayout()
+        testDrawPaintsStayBounded()
         testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal()
         testKeptSnapshotReplacement()
         testRootSettingsEntry()
@@ -171,6 +185,16 @@ object AndroidHybridRegressionTest {
     }
 
     @Suppress("DEPRECATION")
+    private fun testClosesWindow() {
+        // An action closes the first window too, while another one stays.
+        check(closesWindow(signedOut = false, isPrimaryWindow = true, windows = 2))
+        check(closesWindow(signedOut = false, isPrimaryWindow = false, windows = 2))
+        check(!closesWindow(signedOut = false, isPrimaryWindow = false, windows = 1))
+        // A sign-out leaves the first window alone.
+        check(!closesWindow(signedOut = true, isPrimaryWindow = true, windows = 2))
+        check(closesWindow(signedOut = true, isPrimaryWindow = false, windows = 1))
+    }
+
     private fun testWindowRefresh() {
         // The SDK hides the constructors. The JVM doubles expose them for this fixture.
         val window = Window::class.java.getConstructor().newInstance()
@@ -245,8 +269,9 @@ object AndroidHybridRegressionTest {
         } as android.content.SharedPreferences
         val store = SettingsNative(preferences)
         check(store.setting("missing", null, 4) == null)
-        check(store.setting("wrong", null, 4) == null)
-        check(store.setting("large", null, 4) == null)
+        // An empty text says that the saved value was not read.
+        check(store.setting("wrong", null, 4) == "")
+        check(store.setting("large", null, 4) == "")
         check(applied == 0)
         store.setting("value", "null", 4)
         check(applied == 1)
@@ -347,6 +372,40 @@ object AndroidHybridRegressionTest {
         messages.removeFirst().run()
         requireHybridEquals(listOf(1, 2, 3, 4, 5), seen, "frame and handler complete once")
         requireHybridTrue(messages.isEmpty()) { "a quiet frame scheduled work" }
+        testUndrawnResults()
+    }
+
+    private fun testUndrawnResults() {
+        val messages = ArrayDeque<Runnable>()
+        val frames = ArrayDeque<Runnable>()
+        val seen = mutableListOf<Int>()
+        var undrawn = false
+        val results = OwnerResults({ undrawn }, { frames.addLast(it) }) { messages.addLast(it) }
+        fun turn(id: Int) {
+            results.post {
+                seen.add(id)
+                undrawn = true
+            }
+            messages.removeFirst().run()
+        }
+        turn(1)
+        requireHybridEquals(listOf(1), seen, "a drawn scene lets the next result through")
+        turn(2)
+        results.post { seen.add(3) }
+        requireHybridEquals(listOf(1), seen, "a result overwrote a scene before its frame")
+        undrawn = false
+        frames.removeFirst().run()
+        requireHybridEquals(listOf(1, 2, 3), seen, "deliver what waited after the frame, in order")
+        turn(4)
+        // The window stopped drawing.
+        frames.removeFirst().run()
+        requireHybridEquals(listOf(1, 2, 3, 4), seen, "a result waits for one frame at most")
+        turn(5)
+        results.beforeDraw()
+        requireHybridEquals(listOf(1, 2, 3, 4, 5), seen, "input takes a waiting result into its frame")
+        frames.removeFirst().run()
+        requireHybridEquals(listOf(1, 2, 3, 4, 5), seen, "a late frame repeated a result")
+        requireHybridTrue(messages.isEmpty() && frames.isEmpty()) { "a delivered result scheduled work" }
     }
 
     // Run with "owner-delivery" on Android. The host SDK supplies only a stub queue.
@@ -416,9 +475,11 @@ object AndroidHybridRegressionTest {
             val unsynced = store.writeAtomically(1, next, syncFile = { throw IOException("sync failed") })
             requireHybridEquals(false, unsynced, "failed sync")
             checkFirst("failed sync")
-            requireHybridEquals(false, store.writeAtomically(1, byteArrayOf()), "empty snapshot")
             requireHybridEquals(false, store.writeAtomically(1, ByteArray(512 * 1024 + 1)), "oversized snapshot")
             checkFirst("invalid input")
+            requireHybridTrue(store.writeAtomically(1, byteArrayOf())) { "a reset could not clear the snapshot" }
+            requireHybridEquals(null, store.read(), "a cleared snapshot")
+            requireHybridTrue(store.writeAtomically(1, first)) { "no snapshot after a cleared one" }
 
             // Hold the writer until shutdown returns, then observe the queue through its last accepted task.
             var released = false
@@ -437,102 +498,6 @@ object AndroidHybridRegressionTest {
             store.shutdown()
             dir.deleteRecursively()
         }
-    }
-
-    private fun testVectorIconReuse() {
-        val cache = VectorIconCache<Any>()
-        val record = Any()
-        var paints = 0
-        fun icon(
-            source: Any = record,
-            width: Float = 42.25f,
-            height: Float = 40f,
-            dark: Boolean = false,
-            ink: Int = -1,
-            part: Int = 0,
-        ) = cache.raster(source, width, height, dark, ink, part) { paints++ }
-
-        val first = checkNotNull(icon())
-        requireHybridEquals(43, first.width, "include the trailing partial pixel")
-        requireHybridTrue(icon() === first && paints == 1) { "aliases should share one raster" }
-        requireHybridTrue(icon(Any()) !== first && icon(dark = true) !== first && icon(ink = 0) !== first) {
-            "geometry, scheme and currentColor must each invalidate pixels"
-        }
-        requireHybridTrue(icon(part = -1) !== first && icon() === first) {
-            "a changed part paint must leave the original variant intact"
-        }
-        requireHybridTrue(icon(width = 42.5f) !== first && icon(height = 39.75f) !== first) {
-            "the viewport can change without the bitmap dimensions changing"
-        }
-        requireHybridEquals(null, icon(width = 512f), "large vectors stay on the path renderer")
-        requireHybridEquals(null, icon(height = Float.NaN), "invalid height cannot allocate a bitmap")
-        repeat(32) { icon(ink = it) }
-        requireHybridTrue(icon() !== first) { "old variants must be evicted" }
-        val last = icon()
-        cache.clear()
-        requireHybridTrue(icon() !== last) { "scene clear must release rasters" }
-    }
-
-    private fun testNativeButtonCaption() {
-        val scene = SceneState()
-        val button = SceneNode(1).apply { kind = KIND_BUTTON; children = intArrayOf(7, 6, 2, 3, 4, 5) }
-        val first = SceneNode(2).apply { kind = KIND_TEXT; text = "           Save\t" }
-        scene.nodes[2] = first
-        scene.nodes[3] = SceneNode(3).apply { kind = KIND_TEXT; text = "draft\n" }
-        scene.nodes[4] = SceneNode(4).apply { kind = KIND_TEXT; text = "laid out"; width = 60f }
-        scene.nodes[5] = SceneNode(5).apply { kind = KIND_FIELD; text = "private" }
-        val icon = SceneNode(6).apply { kind = KIND_IMAGE; imageUrl = "exact-vec:0,0,24,24,1:M0,0Z" }
-        scene.nodes[6] = icon
-        scene.nodes[7] = SceneNode(7).apply { kind = KIND_TEXT; text = " \t " }
-        val caption = scene.buttonCaption(button)
-        requireHybridEquals(first, caption.face, "title font")
-        requireHybridEquals("Save draft", caption.title.toString(), "native title")
-        requireHybridEquals(icon, caption.symbol, "native symbol")
-        requireHybridEquals(true, caption.leading, "leading symbol")
-        button.children = intArrayOf(2, 3, 4, 5, 6)
-        first.text = "Save"
-        val name = StringBuilder()
-        scene.descendantText(button, name)
-        requireHybridEquals("Save draft\n laid out", name.toString(), "accessible name")
-        first.flags = FLAG_AX_HIDDEN
-        scene.descendantText(button, name.clear())
-        requireHybridEquals("draft\n laid out", name.toString(), "hidden from accessibility")
-        requireHybridEquals("Save draft", scene.buttonCaption(button).title.toString(), "still visible")
-        requireHybridEquals(false, scene.buttonCaption(button).leading, "trailing symbol")
-        icon.width = 18f
-        requireHybridEquals(null, scene.buttonCaption(button).symbol, "image with its own box")
-        icon.width = 0f
-        icon.imageUrl = ""
-        requireHybridEquals(null, scene.buttonCaption(button).symbol, "unavailable symbol")
-        scene.nodes.getValue(3).flags = FLAG_COVERED
-        requireHybridEquals("Save", scene.buttonCaption(button).title.toString(), "display none")
-        scene.descendantText(button, name.clear())
-        requireHybridEquals("laid out", name.toString(), "hidden subtree contributes no name")
-
-        button.kind = KIND_PRESSABLE
-        button.children = intArrayOf(4)
-        first.flags = 0
-        val paragraph = scene.nodes.getValue(4)
-        paragraph.text = ""
-        paragraph.children = intArrayOf(2, 3)
-        first.text = "Re"
-        scene.nodes.getValue(3).apply { flags = 0; text = "try\n" }
-        scene.descendantText(button, name.clear())
-        requireHybridEquals("Retry\n", name.toString(), "inline styles keep words and line breaks intact")
-        first.text = "Please "
-        scene.nodes[8] = SceneNode(8).apply { kind = KIND_TEXT; text = "Error." }
-        button.children = intArrayOf(8, 4)
-        scene.descendantText(button, name.clear())
-        requireHybridEquals("Error. Please try\n", name.toString(), "separate labels and keep authored spaces")
-
-        val field = SceneNode(9).apply { kind = KIND_FIELD; text = "private"; children = intArrayOf(8) }
-        scene.nodes[9] = field
-        button.children = intArrayOf(9)
-        scene.descendantText(button, name.clear())
-        requireHybridEquals("", name.toString(), "field subtree excluded from button name")
-        requireHybridEquals("", scene.buttonCaption(button).title.toString(), "field subtree excluded from paint")
-        scene.descendantText(field, name.clear())
-        requireHybridEquals("", name.toString(), "field root excluded from descendant text")
     }
 
     private fun testRecycledNodeDropsText() {
@@ -566,31 +531,6 @@ object AndroidHybridRegressionTest {
         check(sent.id == 2 && sent.kind == 1 && sent.delta == -2 && sent.url == url.decodeToString())
     }
 
-    private fun testMixedFontClusters() {
-        val shaper = Tier2Shaper()
-        fun check(text: String, x: FloatArray, units: FloatArray, vararg expected: Int) {
-            requireHybridEquals(text.length, units.size, text)
-            val offsets = shaper.mixedFontClusters(3, x, units)
-            requireHybridEquals(expected.map { it + 3 }, offsets.toList(), text)
-        }
-        check("A🌱B", floatArrayOf(0f, 46f, 134f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
-        check("👩‍🔬 X", floatArrayOf(0f, 88f, 106f), floatArrayOf(88f, 0f, 0f, 0f, 0f, 18f, 45f), 0, 5, 6)
-        check("fi🌱x", floatArrayOf(0f, 39f, 127f), floatArrayOf(39f, 0f, 88f, 0f, 35f), 0, 2, 4)
-        check("दी🌊x", floatArrayOf(0f, 37f, 55f, 143f), floatArrayOf(55f, 0f, 88f, 0f, 35f), 0, 2, 2, 4)
-        check("A🌱B", floatArrayOf(0f, 46.1f, 133.9f), floatArrayOf(46f, 88f, 0f, 44f), 0, 1, 3)
-        check("🌱กำ", floatArrayOf(0f, 88f, 132f, 132f), floatArrayOf(88f, 0f, 78f, 0f), 0, 2, 3, 3)
-        check("A🌱\u200Bz", floatArrayOf(0f, 46f, 134f, 134f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
-        // The two APIs can round differently. The space must not share the emoji's offset.
-        check("A🌱\u200Bz", floatArrayOf(0f, 46.1f, 133.9f, 133.9f), floatArrayOf(46f, 88f, 0f, 0f, 35f), 0, 1, 4, 4)
-        // The mark starts to the left of its letter.
-        check("🌱x\u0302", floatArrayOf(0f, 88f, 85f), floatArrayOf(88f, 0f, 35f, 0f), 0, 2, 2)
-        // From Android 15: a point comes before its letter and 26 px to its right.
-        check(
-            "🌱 \u05E9\u05C1\u05B8\u05DC", floatArrayOf(0f, 91f, 134.66f, 109f, 162f),
-            floatArrayOf(91f, 0f, 18f, 53f, 0f, 0f, 39f), 0, 2, 3, 3, 6,
-        )
-    }
-
     private fun testPlainLineWidth() {
         val scratch = CharArray(64)
         for (line in listOf(" W~", "Affi", "V".repeat(64), "X")) {
@@ -622,26 +562,32 @@ object AndroidHybridRegressionTest {
             text = "A line\nwith several words"
         }
         scene.nodes[1] = label
-        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f, middle: Boolean = false) {
+        fun style(flags: Int, lines: Int = 0, spacing: Float = 0f, middle: Boolean = false, language: String = "") {
             label.singleLineState = 2
             val buf = ByteBuffer.allocate(96).order(ByteOrder.LITTLE_ENDIAN)
             buf.putLong(1L).putInt(1).put(0.toByte())
             buf.putInt(1).putInt(1).putInt(0).putInt(0)
             buf.putInt(1).putInt(1).put(MASK_TEXT_STYLE.toByte())
             buf.putInt(0).putFloat(16f).putShort(400.toShort()).putFloat(24f)
-            val alignment = (if (spacing != 0f) 0x81 else 1) or (if (middle) 0x40 else 0)
+            val alignment = (if (spacing != 0f) 0x81 else 1) or (if (middle) 0x40 else 0) or
+                (if (language.isNotEmpty()) 0x20 else 0)
             buf.put(alignment.toByte()).put(flags.toByte()).putFloat(1f).put(0.toByte()).putShort(0.toShort())
             if (lines > 1) buf.putInt(lines)
             if (spacing != 0f) buf.putFloat(spacing)
+            if (language.isNotEmpty()) buf.putInt(language.length).put(language.toByteArray())
             repeat(4) { buf.putInt(0) }
             scene.applyDelta(buf.bytes())
             requireHybridEquals(1, label.textAlign, "keep centre alignment")
             requireHybridEquals(spacing, label.letterSpacing, "apply and clear spacing")
+            requireHybridEquals(language, label.language, "apply and clear a language")
             requireHybridEquals(middle, label.cutsMiddle, "place of the ellipsis")
             requireHybridEquals(if (label.singleLine) 1 else lines, label.maxLines, "line limit")
             requireHybridEquals(0, label.singleLineState, "discard the previous wrap decision")
         }
         style(0xcf, spacing = 6f, middle = true)
+        style(0xcf)
+        style(0xcf, spacing = 6f, language = "zh-Hans")
+        style(0xcf, language = "ja")
         style(0xcf)
         check(label.singleLine && label.ellipsize && label.italic && label.tabularNums)
         requireHybridEquals("A line with several words", label.layoutText(label.text), "single line")
@@ -665,6 +611,11 @@ object AndroidHybridRegressionTest {
         val activity = "-keep class exact.android.ExactDocumentActivity { public <init>(); }"
         requireHybridTrue(activity.filterNot(Char::isWhitespace) in rules.filterNot(Char::isWhitespace)) {
             "R8 must keep the document activity and its public constructor"
+        }
+        // Reordering the key and timestamp sends a clock value to JNI as a string reference.
+        val key = "-keep class exact.android.KeyNative { public static native <methods>; }"
+        requireHybridTrue(key.filterNot(Char::isWhitespace) in rules.filterNot(Char::isWhitespace)) {
+            "R8 must preserve the argument order of KeyNative.send"
         }
         // JNI looks these methods up by name. R8 sees no caller in a plain app.
         fun checkMethod(owner: Class<*>, name: String) {
@@ -690,7 +641,7 @@ object AndroidHybridRegressionTest {
         scene.nodes[6] = SceneNode(6).apply { kind = KIND_TEXT; text = "hidden"; flags = FLAG_COVERED }
         val painted = buildString { scene.textRuns(paragraph, accessible = false) { run, _ -> append(run.text) } }
         requireHybridEquals("Joined 📚", painted, "paint nested runs in order")
-        requireHybridEquals("Joined", scene.paragraphText(paragraph), "no synthetic spaces or hidden text")
+        requireHybridEquals("Joined", scene.paragraphText(paragraph, accessible = true), "no synthetic spaces or hidden text")
 
         val blue = 0xff0000ff.toInt()
         val run = scene.nodes.getValue(4)
@@ -961,8 +912,9 @@ object AndroidHybridRegressionTest {
         check(plain.traits == 7 && plain.top == 0f && plain.bottom == 0f && plain.left == 0f && plain.right == 0f)
         scene.applyTextMetadata(1, growing)
         check(area.growsWithContent)
+        check(!area.isVerticalInput)
         area.flags = 0
-        check(!area.growsWithContent)
+        check(area.isVerticalInput)
 
         // At 450 dpi the 47 px row leaves no room for TextView's 11 px scroll margin.
         for (top in listOf(94, 0, 47)) {
@@ -1172,6 +1124,34 @@ object AndroidHybridRegressionTest {
         check(inert.inert && inert.reportsScrollX)
         inert.reset(2)
         check(!inert.inert && !inert.reportsScrollX)
+    }
+
+    // Content that continues to the left starts at the right end and keeps its distance from there.
+    private fun testLeftwardScroll() = with(ScrollFrames()) {
+        var revision = 0L
+        fun rail(
+            width: Float, flags: Int = FLAG_LAYOUT_RTL, left: Float? = null, whole: Boolean = false,
+        ) = publish(++revision, if (left == null) 2 else 6, left, null, whole || revision == 1L, flags = flags, width = width)
+        fun expect(x: Float, node: SceneNode) = requireHybridEquals(x, node.scrollX, "leftward offset")
+        expect(480f, rail(720f))
+        expect(600f, rail(840f))
+        val node = scene.nodes[1]!!
+        node.moveScroll(400f, 0f)
+        node.glideX = 0f // A fling starts.
+        expect(460f, rail(900f))
+        requireHybridEquals(60f, node.glideX, "a fling follows its content")
+        node.moveScroll(0f, 0f)
+        expect(0f, rail(900f, whole = true))
+        expect(60f, rail(960f, whole = true))
+        expect(620f, rail(960f, left = -100f))
+        expect(0f, rail(960f, left = -9999f))
+        expect(720f, rail(960f, left = 0f))
+        scene.nodes[1]!!.moveScroll(620f, 0f)
+        expect(100f, rail(960f, flags = 0, left = 0f))
+        expect(620f, rail(960f, left = 0f))
+        // A view that shows another visit starts at its own start.
+        scene.nodes[1]!!.resetScroll()
+        expect(720f, rail(960f))
     }
 
     private fun testQuietScrollWakeSuppression() {

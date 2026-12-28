@@ -12,7 +12,7 @@ component App:
         text "Open sheet"
       button commandfor="alert" command="show-modal" testId="open-alert" width=180 height=44:
         text "Open alert"
-      dialog id="sheet" width=300 height=220 close=closed:
+      dialog id="sheet" width=300 height=220 close=closed aria-label="Sheet":
         button commandfor="sheet" command="close" testId="close-sheet" width=180 height=44:
           text "Close sheet"
       dialog id="alert" role="alertdialog" aria-label="Confirm" close=closed:

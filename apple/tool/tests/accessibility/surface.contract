@@ -1,0 +1,24 @@
+type Seen = {
+  zoom: number,
+}
+
+component App:
+  state level = 0.4
+  state leaves = false
+  resource seen = exactSurface("meter") as shape Seen
+  action raise:
+    level = 0.75
+  action leave:
+    leaves = true
+  view:
+    column height="100%" overflow-y="auto":
+      text `Zoom ${seen.zoom}`
+      if leaves:
+        canvas surface=meter(level=level) touch-action="pan-y" width=300 height=300 aria-label="Input level"
+      else:
+        canvas surface=meter(level=level) width=300 height=300 aria-label="Input level"
+      button press=raise min-height=44:
+        text "Raise"
+      button press=leave min-height=44:
+        text "Leave"
+      view height=2000 flex-shrink=0

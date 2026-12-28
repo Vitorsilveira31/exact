@@ -53,8 +53,9 @@ describe('Chrome bar verifier', () => {
 
   function seededDriver(name, from, to) {
     const source = once(readFileSync(BAR_DRIVER_PATH, 'utf8'), from, to);
+    // Bun lists a directory once, so a module added after an import needs a directory of its own.
+    const path = join(mkdtempSync(join(temp, 'driver-')), name + '.mjs');
     // Resolve the driver's imports relative to its original directory.
-    const path = join(temp, name + '.mjs');
     writeFileSync(path, source.replace(/from (['"])(\.[^'"]+)\1/g,
       (_, quote, spec) => `from ${JSON.stringify(new URL(spec, import.meta.url).href)}`));
     return import(pathToFileURL(path).href);

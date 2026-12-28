@@ -20,7 +20,7 @@ component App:
         inputmode=(stage == 0 ? "text" : stage == 1 ? "email" : "text")
         aria-label="Name"
         testId="name"
-      input value="" placeholder="Hint" aria-label="Tinted" testId="tinted":
+      input value="" -exact-control-size=(stage == 0 ? "mini" : stage == 1 ? "small" : "regular") placeholder="Hint" aria-label="Tinted" testId="tinted":
         ::placeholder:
           color=(stage == 0 ? "#ff000080" : stage == 1 ? "#0000ffff" : none)
       input type=(stage == 1 ? "search" : "text") aria-label="Draft" width=200 height=44

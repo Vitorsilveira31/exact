@@ -25,7 +25,7 @@ impl BoxStyle {
 
     fn has_unread_ratio(&self) -> bool {
         self.has_given_sizes()
-            && (self.flex_basis == LengthValue::Auto || self.flex_basis.is_nonneg_finite_px())
+            && (self.flex_basis.is_auto() || self.flex_basis.is_nonneg_finite_px())
             && self.flex_item_keywords == FlexItemKeywords::default()
             && AspectRatio::preferred(self.aspect_ratio).is_ok()
     }
@@ -51,7 +51,7 @@ impl BoxStyle {
     /// A non-scrollable axis can use its content for an automatic minimum.
     /// The formatting context decides when that minimum applies.
     pub fn automatic_content_minimum(&self, axis: usize) -> bool {
-        self.min_size[axis] == LengthValue::Auto && !self.overflow[axis].is_scrollable()
+        self.min_size[axis].is_auto() && !self.overflow[axis].is_scrollable()
     }
 
     /// An intrinsic maximum caps the automatic minimum at the size
@@ -60,25 +60,39 @@ impl BoxStyle {
         self.automatic_content_minimum(axis) && !self.max_size[axis].is_intrinsic_keyword()
     }
 
-    /// Whether the width is `max-content` or `fit-content`, in a box that the cold flex path
-    /// sizes in a flex container as one with an automatic width that nothing stretches.
+    /// Whether the width is `max-content` or `fit-content`, in a box that the fast paths of a
+    /// block and of a flex container make as wide as its content.
     pub fn fits_content(&self) -> bool {
         matches!(
             self.size[0],
             LengthValue::Keyword(SizeKeyword::MaxContent | SizeKeyword::FitContent)
-        ) && self.display == Display::Flex
+        ) && matches!(self.display, Display::Block | Display::Flex | Display::Grid)
             && self.aspect_ratio.is_none()
     }
 
-    /// Whether the box gives the same width to the boxes around it whatever it holds: its
-    /// automatic minimum is at most its width (CSS Flexbox 1 §4.5).
+    /// Whether the box gives the same width to the boxes around it whatever it holds: it is out
+    /// of the flow, or its automatic minimum is at most its width (CSS Flexbox 1 §4.5).
     pub(crate) fn hides_content_width(&self) -> bool {
-        self.size[0].is_nonneg_finite_px()
-            && matches!(self.display, Display::Block | Display::Flex)
-            && self.flex_basis == LengthValue::Auto
-            && !self.has_intrinsic_bounds(0)
-            && self.aspect_ratio.is_none()
+        matches!(self.position, Position::Absolute | Position::Fixed)
+            || self.size[0].is_nonneg_finite_px()
+                && matches!(self.display, Display::Block | Display::Flex)
+                && self.flex_basis.is_auto()
+                && !self.has_intrinsic_bounds(0)
+                && self.aspect_ratio.is_none()
+                && self.writing == Writing::default()
+    }
+
+    /// Whether each column that the style names has a fixed width.
+    pub(crate) fn has_fixed_columns(&self) -> bool {
+        let grid = &self.grid_container;
+        self.display == Display::Grid
+            && grid.auto_flow.axis == GridFlowAxis::Row
+            && grid.auto_repeat[0].is_none()
+            && !grid.projected_subgrid
             && self.writing == Writing::default()
+            && !self.grid.columns.is_empty()
+            && (self.grid.columns.iter())
+                .all(|c| matches!(c, GridTrackSize::Length(width) if width.is_nonneg_finite_px()))
     }
 
     pub fn uses_intrinsic_keyword(&self, axis: usize) -> bool {
@@ -87,6 +101,17 @@ impl BoxStyle {
 
     pub fn has_intrinsic_bounds(&self, axis: usize) -> bool {
         self.min_size[axis].is_intrinsic_keyword() || self.max_size[axis].is_intrinsic_keyword()
+    }
+
+    /// The `enough` for the widths of the content of a box with intrinsic bounds: they read the
+    /// exact minimum, unless the box is at least as wide as its content unwrapped.
+    pub fn enough_for_bounds(&self) -> LayoutUnit {
+        let widest = LengthValue::Keyword(SizeKeyword::MaxContent);
+        if self.min_size[0] == widest && !self.max_size[0].is_intrinsic_keyword() {
+            LayoutUnit::MAX
+        } else {
+            LayoutUnit::MIN
+        }
     }
 
     /// Whether the max-content contribution of the box follows from the max-content width of
@@ -137,8 +162,8 @@ impl BoxStyle {
     /// Whether no scrollbar gutter takes room, and no scroll container aligns baselines.
     #[inline]
     pub fn has_no_gutter(&self) -> bool {
-        !self.has_gutter()
-            && !(self.is_scroll_container() && self.align_items == AlignItems::Baseline)
+        !self.is_scroll_container()
+            || !self.has_gutter() && self.align_items != AlignItems::Baseline
     }
 
     /// Whether the cold flex path can lay out a container of this style, whatever it holds.
@@ -157,10 +182,15 @@ impl BoxStyle {
             && !self.needs_general_sizing()
     }
 
-    /// Whether the cold flex path can place and size an in-flow item of this style.
+    /// Whether the cold flex path can place and size an in-flow item of this style in its place.
     pub fn is_plain_item(&self) -> bool {
+        self.order == 0 && self.is_plain_once_ordered()
+    }
+
+    /// [`Self::is_plain_item`], for an item that already stands where its `order` puts it.
+    #[inline]
+    pub fn is_plain_once_ordered(&self) -> bool {
         matches!(self.position, Position::Static | Position::Relative)
-            && self.order == 0
             && self.float == FloatSide::None
             && self.writing == Writing::default()
             && self.block.is_none()
@@ -169,6 +199,28 @@ impl BoxStyle {
             && (!self.size[0].is_intrinsic_keyword() || self.fits_content())
             && !self.size[1].is_intrinsic_keyword()
             && !self.needs_general_sizing()
+    }
+
+    /// Whether a block of this style is as large as the box around it, and nothing else is set
+    /// that a block in a block reads.
+    pub(crate) fn is_wrapper(&self) -> bool {
+        self.size[1] == LengthValue::Percent(1.)
+            && matches!(self.size[0], LengthValue::Auto | LengthValue::Percent(1.))
+            && *self
+                == Self {
+                    display: Display::Block,
+                    box_sizing: self.box_sizing,
+                    size: self.size,
+                    flex_direction: self.flex_direction,
+                    flex_wrap: self.flex_wrap,
+                    flex_grow: self.flex_grow,
+                    flex_shrink: self.flex_shrink,
+                    flex_basis: self.flex_basis,
+                    justify_content: self.justify_content,
+                    align_items: self.align_items,
+                    align_self: self.align_self,
+                    ..Default::default()
+                }
     }
 
     /// The yes answers of `is_simple_flex` and `is_plain_item` that one short look at a style
@@ -551,6 +603,17 @@ impl crate::ConstraintSpace {
         self.border_size(style, axis, value, edges, calc)
     }
 
+    /// In a box of a given size a scrollbar gutter takes its room from the content area (CSS Overflow
+    /// 3 §5.1). Where the edges, with the gutter, take more than the box has, they take what it has.
+    #[inline]
+    pub fn fit_edges(&self, style: &BoxStyle, edges: &mut [LayoutUnit; 2]) {
+        if style.has_gutter() {
+            for (edges, fixed) in edges.iter_mut().zip(self.fixed) {
+                *edges = fixed.map_or(*edges, |(size, _)| size.min(*edges));
+            }
+        }
+    }
+
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
     #[inline(always)]
     pub fn border_size(
@@ -561,7 +624,7 @@ impl crate::ConstraintSpace {
         edges: LayoutUnit,
         calc: &CalcTable,
     ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
-        if value == LengthValue::Auto {
+        if value.is_auto() {
             return Ok(None);
         }
         self.border_size_given(style, axis, value, edges, calc)
@@ -701,7 +764,7 @@ pub fn resolve_lengths<const N: usize>(
 ) -> Result<[Option<LayoutUnit>; N], UnitDiagnostic> {
     let mut resolved = [None; N];
     for i in 0..N {
-        if values[i] != LengthValue::Auto {
+        if !values[i].is_auto() {
             resolved[i] = resolve_length(values[i], bases[i], calc)?;
         }
     }

@@ -10,6 +10,8 @@ pub struct Request {
     pub target: String,
     pub bearer: Option<String>,
     pub form: Option<Vec<u8>>,
+    pub json: Option<Vec<u8>>,
+    pub api_key: Option<String>,
 }
 
 pub enum Response {
@@ -61,7 +63,9 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         return None;
     }
     let value = |name| std::str::from_utf8(header(name).next()?.value).ok();
-    let form = value("content-type").and_then(|value| value.split(';').next());
+    let content = value("content-type").and_then(|value| value.split(';').next());
+    let sent = |kind| content.is_some_and(|c| c.trim().eq_ignore_ascii_case(kind));
+    let (form, json) = (sent(FORM), sent("application/json"));
     let mut body = vec![0; length];
     reader.read_exact(&mut body).ok()?;
     Some(Request {
@@ -70,9 +74,9 @@ fn read_request(stream: &TcpStream) -> Option<Request> {
         bearer: value("authorization")
             .and_then(|value| value.strip_prefix("Bearer "))
             .map(str::to_owned),
-        form: form
-            .filter(|kind| kind.trim().eq_ignore_ascii_case(FORM))
-            .map(|_| body),
+        api_key: value("apikey").map(str::to_owned),
+        json: json.then(|| body.clone()),
+        form: form.then_some(body),
     })
 }
 

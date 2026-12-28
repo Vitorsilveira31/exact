@@ -1,0 +1,110 @@
+routes nav:
+  home "/"
+  settings "/settings"
+  bare "/bare"
+  sheet "/sheet"
+
+component App:
+  state voice = "Voice 2"
+  state tone = "Warm"
+  state place = "home"
+  state changes = 0
+  state voices = ["Voice 1", "Voice 2", "Voice 3", "Voice 4", "Voice 5", "Voice 6", "Voice 7", "Voice 8", "Voice 9", "Voice 10", "Voice 11", "Voice 12", "Voice 13", "Voice 14", "Voice 15", "Voice 16", "Voice 17", "Voice 18", "Voice 19", "Voice 20", "Voice 21", "Voice 22", "Voice 23", "Voice 24", "Voice 25", "Voice 26", "Voice 27", "Voice 28", "Voice 29", "Voice 30"]
+  state later: string[] = []
+  state offered = true
+  state still = false
+  state refusing = false
+  state guarded = false
+  state asked = 0
+  state waiting = ""
+  state note = ""
+  action choose(value: string):
+    changes = changes + 1
+    if value != "Voice 5" && !refusing:
+      voice = value
+  action go(url: string):
+    nav = push(nav, url)
+  action guard:
+    guarded = true
+  action leave:
+    if guarded:
+      asked = asked + 1
+    else:
+      nav = back(nav)
+  action replace:
+    voices = ["Voice 40", "Voice 2", "Voice 41"]
+  action withdraw:
+    offered = false
+  action freeze:
+    still = true
+  action refuse:
+    refusing = true
+  action open:
+    nav = push(nav, "/bare")
+  action soon(what: string):
+    waiting = what
+  task replacing when waiting == "replace":
+    after(2500, replace)
+  task withdrawing when waiting == "withdraw":
+    after(2500, withdraw)
+  task freezing when waiting == "freeze":
+    after(2500, freeze)
+  task opening when waiting == "open":
+    after(2500, open)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar=(e.name == "bare" ? "none" : "auto") navigationPresentation=(e.name == "sheet" ? "modal" : "") position="absolute" inset=0:
+          if e.name == "home":
+            header:
+              text "Home" role="heading" aria-level=2
+            column padding-top=120:
+              button "Settings" press=go("/settings")
+              button "Bare" press=go("/bare")
+              button "Sheet" press=go("/sheet")
+          if e.name != "home":
+            if e.name != "bare":
+              header:
+                if guarded && e.id == top(nav).id:
+                  button "Back" id="back" press=leave
+                text "Settings" role="heading" aria-level=2
+            scroll flex=1 min-height=0 testId="form":
+              column height=430 padding=16 padding-top=60:
+                button "Guard" press=guard
+                button "Replace soon" press=soon("replace")
+                button "Withdraw soon" press=soon("withdraw")
+                button "Open soon" press=soon("open")
+                button "Freeze soon" press=soon("freeze")
+                button "Refuse" press=refuse
+              list listStyle="grouped" inert=still:
+                section:
+                  if offered:
+                    label:
+                      text "Voice" testId="voice-title"
+                      select value=voice change=choose navigationPresentation="push" testId="voice":
+                        for v in voices key=v:
+                          option v value=v disabled=(v == "Voice 4")
+                  label:
+                    text "Tone"
+                    select bind=tone testId="tone":
+                      option "Warm" value="Warm"
+                      option "Bright" value="Bright"
+                  label:
+                    text "Later"
+                    select value="" navigationPresentation="push" testId="later":
+                      for l in later key=l:
+                        option l value=l
+              input bind=note aria-label="Note" placeholder="Note" testId="note"
+              text `${voice}, changes ${changes}, asked ${asked}` testId="status"
+              list listStyle="grouped":
+                section:
+                  label:
+                    text "Place"
+                    select bind=place navigationPresentation="push" testId="place":
+                      option "Home" value="home"
+                      optgroup label="Abroad":
+                        option value="harbour":
+                          text "Harbour"
+                          text "By the water"
+                        option "Station" value="station"
+              column height=500

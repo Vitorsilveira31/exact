@@ -42,7 +42,7 @@ enum SceneRole: UInt32 {
   case treeitem, tree, table, grid, cell, gridcell, columnheader, rowheader
   case checkbox, radio, link, slider, meter, toolbar, region, group, dialog
   case main, navigation, complementary, search, article, note, tooltip, application, code, tab,
-    option, tablist, radiogroup
+    option, tablist, radiogroup, log
 }
 
 enum SceneFlag {
@@ -162,6 +162,7 @@ struct ExactSceneEffect {
 }
 
 struct ExactSceneSite {
+  var node: UInt32
   var grouped_edges: UInt32 = 0
 }
 
@@ -194,6 +195,7 @@ final class Revision {
   var presented: [UInt32] = []
   var raising: [UInt32] = []
   var roles: [ExactSceneAuthored] = []
+  var sites: [ExactSceneSite] = []
 }
 
 final class Snapshot {
@@ -209,6 +211,7 @@ final class Snapshot {
   var roots: [UInt32] = []
   var paints: [UInt32: ExactScenePaint] = [:]
   var clips: [UInt32: ExactSceneClipRect] = [:]
+  var sites: [UInt32: ExactSceneSite] = [:]
   var scrollExtents: [UInt32: ExactSceneScrollExtent] = [:]
   var dialogs: [UInt32: ExactSceneDialog] = [:]
   var paintorders: [UInt32: ExactScenePaintOrder] = [:]
@@ -276,6 +279,7 @@ final class Snapshot {
     case .authored: return authored[id] as? T
     case .paint: return paints[id] as? T
     case .cliprect: return clips[id] as? T
+    case .site: return sites[id] as? T
     case .paintorder: return paintorders[id] as? T
     case .scrollextent: return scrollExtents[id] as? T
     case .sheet: return dialogs[id] as? T
@@ -385,6 +389,7 @@ final class Snapshot {
     }
     for (k, v) in rev.paints { paints[k] = v }
     for c in rev.clips { clips[c.node] = c }
+    for s in rev.sites { sites[s.node] = s }
     for s in rev.scroll_extents { scrollExtents[s.node] = s }
     for d in rev.dialogs { dialogs[d.node] = d }
     for (k, v) in rev.paintorders { paintorders[k] = v }

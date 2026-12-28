@@ -1,5 +1,13 @@
 import AppKit
 
+typealias PasteBoard = NSPasteboard
+
+func pastedHTML(_ board: NSPasteboard) -> Data? {
+  // AppKit joins plain strings but returns HTML from only the first matching item.
+  guard board.pasteboardItems?.count == 1 else { return nil }
+  return board.data(forType: .html)
+}
+
 /// A single-line field that hears `paste` brings its own editor. The others share the window's.
 final class MacPasteCell: SceneTextFieldCell {
   private lazy var editor: MacPasteEditor = {
@@ -48,21 +56,19 @@ final class MacAreaView: MacPasteBase {
   }
 }
 
-/// Reports one editor's pastes to its field in the order the reader made them.
 @MainActor private final class MacPastes {
   enum Source: Sendable {
     case file(URL)
     case bitmap(Data)
   }
 
-  private let queue = DispatchQueue(label: "exact.paste", qos: .userInitiated)
-  private var waiting = 0
+  private let order = PasteOrder()
 
   static func hears(_ field: (any MacTextDraft)?) -> Bool {
     guard let field,
-      let row: ExactSceneKeyboardHints = field.host?.snapshot?.row(field.nodeId, .keyboardhints)
+      let row: ExactSceneFieldHints = field.host?.snapshot?.row(field.nodeId, .fieldhints)
     else { return false }
-    return row.flags & 16 != 0
+    return row.editor_events & 4 != 0
   }
 
   /// AppKit offers Paste only for the types its editor reads, and a plain editor reads no image.
@@ -80,35 +86,28 @@ final class MacAreaView: MacPasteBase {
       let node = host.snapshot?.node(field.nodeId)
     else { return false }
     let board = NSPasteboard.general
-    let ((text, sources), html) = MacPasteHTML.read(board, plain: plain) {
+    let ((text, sources), html) = PasteHTML.read(board, plain: plain) {
       Self.contents(board, editor, plain: plain)
     }
-    guard !sources.isEmpty else {
-      if text.isEmpty { return false }
-      if waiting == 0 {
-        host.post(paste: text, html, files: [], to: node)
+    // The app reads these where an `app:/tmp/` path resolves on a Mac.
+    let files = PastedFiles(
+      under: FileManager.default.temporaryDirectory
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? ""))
+    let report = { @MainActor [weak host] (paths: [PastedFile]?) in
+      guard let paths else {
+        NSSound.beep()
         return false
       }
-      waiting += 1
-      queue.async { [weak self, weak host] in
-        DispatchQueue.main.async {
-          self?.waiting -= 1
-          host?.post(paste: text, html, files: [], to: node)
-        }
+      guard let host, !host.retired else { return false }
+      return hand(paths, of: files, to: host) {
+        host.post(paste: text, html, files: paths, to: node)
       }
+    }
+    guard !sources.isEmpty else {
+      if !text.isEmpty { order.send(report: report) }
       return false
     }
-    waiting += 1
-    queue.async { [weak self, weak host] in
-      let copied = Result { try Self.copy(sources) }
-      DispatchQueue.main.async {
-        self?.waiting -= 1
-        guard let copied = try? copied.get() else { return NSSound.beep() }
-        if host?.post(paste: text, html, files: copied.paths, to: node) != true {
-          try? FileManager.default.removeItem(at: copied.directory)
-        }
-      }
-    }
+    order.send(files, { try Self.copy(sources, to: files) }, report: report)
     return true
   }
 
@@ -128,72 +127,44 @@ final class MacAreaView: MacPasteBase {
       (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile ?? true
     }
     if !files.isEmpty { return (text, files.map(Source.file)) }
-    // Office apps add a picture of the text they copy. A browser adds an image's address as text.
-    func matchesAddress() -> Bool {
-      guard let address = NSURL(from: board) as URL?, let readable = URL(string: text) else {
-        return false
-      }
-      func normalized(_ url: URL) -> String {
-        url.absoluteString.replacing(#/%[0-9a-fA-F]{2}/#) { $0.output.uppercased() }
-      }
-      return normalized(address) == normalized(readable)
-    }
+    // Office apps add a picture of the text they copy.
     guard let type = board.availableType(from: [.png, .tiff]),
-      text.isEmpty || matchesAddress(),
+      text.isEmpty || pastesAddress(NSURL(from: board) as URL?, as: text),
       let data = board.data(forType: type)
     else { return (text, []) }
     return (text, [.bitmap(data)])
   }
 
-  // The app reads these where an `app:/tmp/` path resolves on a Mac.
   nonisolated private static func copy(
-    _ sources: [Source]
-  ) throws -> (directory: URL, paths: [String]) {
-    let key = UUID().uuidString
-    let directory = FileManager.default.temporaryDirectory
-      .appendingPathComponent(Bundle.main.bundleIdentifier ?? "")
-      .appendingPathComponent("picked").appendingPathComponent(key)
-    do {
-      let paths = try sources.enumerated().map { index, source in
-        let folder = directory.appendingPathComponent(String(index))
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let name: String
-        switch source {
-        case .file(let url):
-          // An app path holds no escape, separator or line break.
-          name = url.lastPathComponent
-            .components(separatedBy: CharacterSet(charactersIn: "%\\").union(.newlines))
-            .joined(separator: "_")
-          try FileManager.default.copyItem(at: url, to: folder.appendingPathComponent(name))
-        case .bitmap(let data):
-          name = "image.png"
-          guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
-          else { throw CocoaError(.fileReadCorruptFile) }
-          try png.write(to: folder.appendingPathComponent(name))
+    _ sources: [Source], to files: PastedFiles
+  ) throws -> [PastedFile] {
+    try sources.enumerated().map { index, source in
+      switch source {
+      case .file(let url):
+        return try files.add(index, url.lastPathComponent) {
+          try FileManager.default.copyItem(at: url, to: $0)
         }
-        return "app:/tmp/picked/\(key)/\(index)/\(name)"
+      case .bitmap(let data):
+        guard let png = NSBitmapImageRep(data: data)?.representation(using: .png, properties: [:])
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return try files.add(index, "image.png") { try png.write(to: $0) }
       }
-      return (directory, paths)
-    } catch {
-      try? FileManager.default.removeItem(at: directory)
-      throw error
     }
   }
 }
 
 extension SessionView {
-  @discardableResult
   fileprivate func post(
-    paste text: String, _ html: MacPasteHTML, files: [String], to field: ExactSceneNode
+    paste text: String, _ html: PasteHTML, files: [PastedFile], to field: ExactSceneNode
   ) -> Bool {
-    guard !retired, let session, let snapshot, let node = snapshot.node(field.node),
+    guard let session, let snapshot, let node = snapshot.node(field.node),
       node.generation == field.generation, acceptsMacEditor(node, snapshot),
       postAppNativeEventWithRequest(
         session,
         ExactSceneTarget(
           revision: snapshot.header.revision, node: node.node, generation: node.generation),
         SceneNativeEvent.paste.rawValue, html.request,
-        files.joined(separator: "\n") + "\0" + html.payload(text), snapshot, requireRun: true)
+        PastedFile.payload(files, html.payload(text)), snapshot, requireRun: true)
     else { return false }
     take()
     return true

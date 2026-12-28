@@ -2,21 +2,27 @@ prepare = """
 bun install --frozen-lockfile &&
 export CARGO_INCREMENTAL=0 &&
 cargo build --locked -p exact-cli --bin exact &&
+"${CARGO_TARGET_DIR:-$PWD/target}/debug/exact" --version &&
 cargo test --locked -p exact-web-routes-check --no-run &&
 cargo test --locked --release -p exact-web-routes-check --no-run &&
 cargo test --locked -p exact-static-web --test cold-entries --test routed_turn_differential --no-run
 """
 check = """
+set -e
 export CARGO_INCREMENTAL=0
-bun test web/tests/list-maximum-browser.test.mjs -t 'route slide' &&
+export EXACT_BIN="${CARGO_TARGET_DIR:-$PWD/target}/debug/exact"
+EXACT_LIST_MAXIMUM_CLI="$EXACT_BIN" bun test web/tests/list-maximum-browser.test.mjs -t 'route (slide|fade|blocks)'
 bun test web/tests/routes/browser.test.mjs
 """
 
-builds = "Compile the publisher and both route profiles before the browser fixtures start their timers."
+builds = "Start the prepared publisher and compile both route profiles before the browser fixtures start their timers."
 
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+# defects-web-chrome runs this candidate hourly on Linux.
+daily = true
+hourly_seconds = 1730.0
 
 package = "exact-web-routes-check"
 

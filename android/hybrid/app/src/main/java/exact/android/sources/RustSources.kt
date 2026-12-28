@@ -7,6 +7,6 @@ internal external fun wake(handle: Long, nowMs: Long): Boolean
 
 internal external fun createStandalone(
     plan: ByteArray, kept: ByteArray?, width: Float, height: Float, font: WindowFont,
-    top: Float, right: Float, bottom: Float, left: Float, dark: Boolean,
+    top: Float, right: Float, bottom: Float, left: Float, preferences: WindowPreferences,
     measurer: TextMeasurer, waker: AuthFenceWaker,
 ): Long

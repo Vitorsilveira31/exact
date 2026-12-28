@@ -660,7 +660,7 @@ fn shadow_only_selects_local_transaction() {
             "{name}: local updates use a turn"
         );
         for transport in [
-            "crypto.randomUUID",
+            "Math.random()",
             "requestFor=",
             "function deliver(",
             "function decodeReply(",

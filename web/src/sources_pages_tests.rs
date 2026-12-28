@@ -1040,6 +1040,45 @@ if(getterRuns!==0)throw Error('code getter ran '+getterRuns+' times');
 }
 
 #[test]
+fn a_wrong_answer_has_the_engines_words_on_a_page_that_can_show_them() {
+    use crate::app_data::esm;
+    let failure = "match failure(meta) { case some(f) => f.message, case none => \"\" }";
+    let write = "  mutation saved as shape number\n";
+    let prefix = "the answer does not fit its type: ";
+    for (write, shown, words) in [
+        (write, failure, prefix),
+        (write, "meta.toString()", ""),
+        ("", failure, prefix),
+        ("", "meta.toString()", ""),
+    ] {
+        let compiled = contract::compile(&format!(
+            "component App:\n  resource meta = read() as shape number\n{write}  view:\n    text ({shown})\n"
+        ))
+        .unwrap();
+        let mut plan = crate::plan::Plan::new(&compiled);
+        plan.facts.app_module.asset_path = "app.mjs".into();
+        plan.facts.app_module.exports.insert("read".into());
+        assert_eq!(misfit(&plan), words);
+        let check = r#"
+const forced=new Set([0]),hidden=false,why="expected a number, got a string";
+const decode=()=>{throw Error(why);};
+const meta={appEsm:"read",args:()=>[],gate:()=>true,decode};
+const resources=[meta],turn=apply=>apply();
+for(const read of [()=>"private",async()=>"private"]){
+  $appMod={read};
+  appEsmSync();appEsmRelease();
+  await new Promise(setImmediate);
+  if(meta.failure?.join("|")!==`shape|read: ${words}${why}|`)throw Error(JSON.stringify(meta.failure));
+}
+"#;
+        crate::tests::run_js(&format!(
+            "{}const words={words:?};{check}",
+            esm::runtime(&plan)
+        ));
+    }
+}
+
+#[test]
 fn a_package_refusal_keeps_its_code() {
     use crate::app_data::esm;
     let temp = tempfile::tempdir().unwrap();

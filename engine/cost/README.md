@@ -16,5 +16,5 @@ The last command above must fail.
 Never run measured commands concurrently: the counter covers this process. An unavailable `proc_pid_rusage` v4 instruction counter refuses with its fix.
 
 - `src/counter.rs` and `src/resident.rs` provide the `measured` bracket and resident allocator (also included by `layout/block/tests/bounded_runs.rs`).
-- `src/lib.rs` and `src/rows.rs` provide `Font`, `Sample`, `run`, `run_with`, `rows_plan`, `rows_run`, `law`, `ceiling`, and `calibration` for `engine/core-cost/`, `apple/inputs/`, and `runner/tests/txn_refusal/`.
+- `src/lib.rs` and `src/rows.rs` provide `Font`, `Sample`, `run`, `run_with`, `rows_plan`, `rows_run`, `law`, `ceiling`, and `calibration` for `engine/core-cost/` and `apple/inputs/`.
 - `src/turn_tests.rs`, `src/wide_tests.rs`, and `src/window_tests.rs` verify `CoreEngine` turn retention, widened shape interactions, virtualized list window laws, and seeded negative refusals.

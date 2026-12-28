@@ -49,9 +49,14 @@ reading. Expected border and client sizes must agree even when a script
 derives them from a box outside the checker's visits. The replay reports
 a mismatch as `browser reading differs`.
 The browser runs sandboxed unless `CHROME_NO_SANDBOX=1` says the host cannot
-start one. [`browser.tsv`](browser.tsv) records, for each file the converter
-classifies, `pass` or `reading-differs`, the harness subtest count and the
-checker call count, from Headless Chrome 156.0.8078.4. The Rust suite checks
+start one. On Linux it sees only the Liberation fonts 2.1.5, with slight
+hinting, because the geometry of text depends on both. The replay finds them
+under `/usr/share/fonts` (package `fonts-liberation`), or in the folder that
+`EXACT_WPT_FONTS` names, and stops without them.
+[`browser.tsv`](browser.tsv) records, for each file the converter
+classifies, `pass`, `reading-differs` or `fails`, the harness subtest count and
+the checker call count, from Headless Chrome 156.0.8078.4. `fails` means the
+original document does not pass its own harness checks. The Rust suite checks
 the record against its admission and counts, and the hourly unit requires the
 live replay to reproduce it.
 
@@ -169,7 +174,9 @@ refuse lost matches by name, and the ordinary replay names new matches.
   `justify-self`. The pinned browser also discards `position: -webkit-sticky`,
   so it cannot override `position: sticky` even with `!important`. It also
   discards an invalid single-keyword `writing-mode`
-  declaration. Sideways modes, legacy SVG aliases, CSS-wide keywords and
+  declaration. It drops `display: grid-lanes` and `display: inline grid-lanes`
+  because the pinned browser rejects both values, leaving the ordinary display
+  fallback in the cascade. Sideways modes, legacy SVG aliases, CSS-wide keywords and
   unsupported scripted writes still cause a refusal. The cascade applies
   importance, inline precedence, specificity and source order. In a list
   such as `#t > div, .short::first-line`, rank the element and its first
@@ -305,6 +312,13 @@ refuse lost matches by name, and the ordinary replay names new matches.
   layout. Both browser documents keep the text. The harness writes to
   `#log` before measuring, so any existing log must be an empty, unstyled
   `div` directly under the body.
+- **Flex body.** A body can be an unwrapped flex column of `div` boxes
+  that hold only fixed-width inline blocks with text. The widths in each
+  `div` must add up to at least 800 px, so its text cannot change its
+  width. Check only the horizontal offsets of a `div` and its first
+  inline block. The spaces decide where later ones wrap: with a space,
+  two 400 px boxes take two lines. The harness adds its `#log` before
+  measuring, so selectors cannot depend on later siblings.
 - **Baseline alignment in a nested grid.** A block grid can contain one
   wrapper with a definite pixel width. Its only child is a grid with
   one automatic column and one baseline-aligned item. Check just the
@@ -363,17 +377,32 @@ refuse lost matches by name, and the ordinary replay names new matches.
   border and padding. At an interior edge a 12 px gap inside a 4 px gap
   adds 4 px to each adjoining item. The subgrid itself stretches on both
   axes regardless of self-alignment.
-  Each shared span needs fixed pixel tracks with room for the edges, or
-  automatic tracks with a real item at each edge, one track per leaf and
-  no reduction of the parent gap. Require matching writing modes, normal
-  item alignment on the containers and numeric or automatic local placement.
+  Fixed pixel tracks need room for the edges. Automatic tracks need a
+  real item at each edge, one track per leaf and no reduction of the
+  parent gap. A span with a flexible track needs zero edges and the
+  same gap as the parent on that axis. Require matching
+  writing modes and normal item alignment on the containers. In addition
+  to numeric and automatic placement, allow line names when every subgrid
+  in the chain shares that axis and the item’s grid covers the explicit
+  tracks in the outer grid’s direction.
   A reversed subgrid can align items to either edge, use the start edge
   for a definite size in the grid’s inline axis, or share orthogonal line
   baselines. When another box can use the grid’s baselines, require a
   nonempty subgrid. A subgrid spanning multiple cells must then be the
   only item in its grid and follow the outer grid’s direction.
   Keep both templates, all box edges and the original nesting in the browser
-  reading. Allow only offsets and border-box dimensions on static pages.
+  reading. Check only offsets and border-box dimensions.
+
+  A block grid directly under the body can have a column subgrid as its
+  only item. The subgrid must stretch across one parent row and have one
+  implicit automatic row. For a fixed parent row, require empty block
+  items that fit without first or last baseline alignment. A baseline
+  group can grow the automatic row even when each item fits by itself.
+
+  A script can read offsets, set `grid-template-columns` and call
+  `checkLayout`. Resolve line names again after each edit. An offset
+  binding must read from an element. Refuse reassignment to a `const`.
+
   Between text-free inline grids, collapsible body spaces at zero font size
   have zero advance. Keep their line breaks even when no font is ready.
   [CSS Grid 2 §9](https://www.w3.org/TR/css-grid-2/#subgrids)

@@ -327,6 +327,26 @@ fn seeded_dialog_widgets_wait_for_a_modal_frame() {
 
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
+fn seeded_a_backdrop_lies_between_the_page_and_the_dialog() {
+    let root = gtk4::Overlay::new();
+    let page = ScrolledWindow::new();
+    root.set_child(Some(&page));
+    let dialog = DialogSlot::new(&root);
+    let card = dialog.display(&page, true).unwrap().card.clone();
+    let mut veil = veil::Veil::default();
+    veil.set(&root, &page, Some(0x0000_0066));
+    let layer = page.next_sibling().unwrap();
+    assert_eq!(layer.next_sibling(), Some(card.clone().upcast()));
+    assert_eq!(layer.accessible_role(), Ar::Presentation);
+    assert!(!layer.can_target());
+    veil.set(&root, &page, Some(0x0000_0099));
+    assert_eq!(page.next_sibling(), Some(layer));
+    veil.set(&root, &page, None);
+    assert_eq!(page.next_sibling(), Some(card.upcast()));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
 fn seeded_pressable_class_supplies_its_own_css_name() {
     let button = glib::Object::new::<Pressable>();
     assert_eq!(button.css_name().as_str(), "exact-pressable");

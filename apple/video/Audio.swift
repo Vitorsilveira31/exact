@@ -1,17 +1,19 @@
-import AVFoundation
 import UIKit
 
 /// A hidden media leaf owns playback for one mounted generation.
 final class SceneAudioView: UIView {
-  let audio = AudioPlayer()
-
-  override init(frame: CGRect) {
-    super.init(frame: frame)
-    if MediaPlayback.background { audio.activate = Self.activate }
-  }
-
-  @available(*, unavailable)
-  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  let audio: AudioPlayer = {
+    let player = AudioPlayer()
+    guard configureAudioSession else { return player }
+    player.activate = {
+      do {
+        try activateSoundSession(longForm: true)
+      } catch {
+        NSLog("Could not configure audio playback: %@", error.localizedDescription)
+      }
+    }
+    return player
+  }()
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
@@ -53,16 +55,6 @@ final class SceneAudioView: UIView {
   @objc func resume(_ notification: Notification? = nil) { audio.resume() }
 
   func stop() { audio.stop() }
-
-  private static func activate() {
-    let session = AVAudioSession.sharedInstance()
-    do {
-      try session.setCategory(.playback, options: MediaPlayback.mix ? [.mixWithOthers] : [])
-      try session.setActive(true)
-    } catch {
-      NSLog("Could not configure audio playback: %@", error.localizedDescription)
-    }
-  }
 }
 
 extension SessionView {

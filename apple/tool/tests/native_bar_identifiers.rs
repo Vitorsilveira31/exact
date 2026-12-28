@@ -12,10 +12,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[path = "native_bar_identifiers/holds.rs"]
+mod holds;
 #[path = "native_bar_identifiers/menus.rs"]
 mod menus;
 #[path = "native_bar_identifiers/outlet.rs"]
 mod outlet;
+#[path = "native_bar_identifiers/page_menus.rs"]
+mod page_menus;
+#[path = "native_bar_identifiers/pages.rs"]
+mod pages;
+#[path = "native_bar_identifiers/schemes.rs"]
+mod schemes;
 #[path = "support/ui.rs"]
 mod ui;
 
@@ -27,7 +35,7 @@ fn repo_root() -> PathBuf {
 }
 
 #[test]
-fn a_bound_back_can_select_its_own_replacement() {
+fn a_bound_back_can_select_navigation_chrome() {
     let selects = |id: &str, attrs: &str| {
         let plan = contract::compile(&format!(
             r#"routes nav:
@@ -254,15 +262,21 @@ fn check_probe(device: &Simulator, probe: Probe) {
     // The first UIKit process may wait for services that start after SpringBoard.
     check(run(&clean, "clean", 120), success);
     check(run(&seeded, "clean", 30), success);
+    let mut at_once = false;
     if !hosted_failures.is_empty() {
         for program in [&clean, &seeded] {
-            check(
-                hosted_bar(device, program, "hosted"),
-                "NATIVE_BAR_WINDOW_PASSED",
-            );
+            let output = hosted_bar(device, program, "hosted");
+            at_once =
+                String::from_utf8_lossy(&output.stdout).contains("UIKit changes tabs at once");
+            check(output, "NATIVE_BAR_WINDOW_PASSED");
         }
     }
     for (index, failure) in hosted_failures.into_iter().enumerate() {
+        // The host shows a preview of the outgoing tab only during UIKit's transition.
+        if at_once && failure.contains("preview") {
+            eprintln!("{name} has no transition for: {failure}");
+            continue;
+        }
         let case = format!("hosted-{index}");
         // launch --console reports simctl's status. The app reports its refusal on stderr.
         let output = hosted_bar(device, &seeded, &case);
@@ -375,6 +389,10 @@ fn bar_identifiers() -> (Probe, Probe) {
         &root.join("apple/swift/Chrome.swift"),
         &root.join("apple/accessibility/TestIdentifiers.swift"),
         &root.join("apple/tabs/TabBarHost.swift"),
+        &root.join("apple/tabs/TabBarLayout.swift"),
+        &root.join("apple/tabs/TabAccessory.swift"),
+        &root.join("apple/tabs/TabContext.swift"),
+        &root.join("apple/swift/ContextClick.swift"),
         &root.join("apple/tool/tests/navigation/BarStandIns.swift"),
         &root.join("apple/tool/tests/navigation/BarIdentifiers.swift"),
     ];
@@ -383,7 +401,12 @@ fn bar_identifiers() -> (Probe, Probe) {
     let shared = prepare(
         "shared_bar_ids",
         sources,
-        &["NAVIGATION", "NAV_CHROME", "TEST_IDENTIFIERS"],
+        &[
+            "NAVIGATION",
+            "NAV_CHROME",
+            "BACK_GUARDS",
+            "TEST_IDENTIFIERS",
+        ],
         success,
         &[Mutation {
             file: "TabBarHost.swift",
@@ -397,7 +420,7 @@ fn bar_identifiers() -> (Probe, Probe) {
     let native = prepare(
         "native_bar_ids",
         sources,
-        &["NAVIGATION", "NAV_CHROME", "NATIVE_HINTS", "TEST_IDENTIFIERS"],
+        &["NAVIGATION", "NAV_CHROME", "BACK_GUARDS", "NATIVE_HINTS", "TEST_IDENTIFIERS"],
         success,
         &[
             Mutation {
@@ -411,6 +434,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "let prior = old.signature",
                 replacement: "let prior = old.signature\n      if $active && prior.trailing.first?.generation != next?.trailing.first?.generation { return false }",
                 failure: "a pending press crossed generations",
+            },
+            Mutation {
+                file: "Chrome.swift",
+                anchor: "if disabled || label != nil {",
+                replacement: "if disabled || label != nil || ($active && testIdentifier(backNode) != nil) {",
+                failure: "testId replaced UIKit Back",
             },
             Mutation {
                 file: "Chrome.swift",
@@ -444,8 +473,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "if let session = sessionView {\n        rebuildTabController(on: session)",
-                replacement: "if !$active, let session = sessionView {\n        rebuildTabController(on: session)",
+                anchor: "if let session = sessionView, bar.map({ keepsTabs($0) }) != true {\n        rebuildTabController(on: session)",
+                replacement: "if !$active, let session = sessionView, bar.map({ keepsTabs($0) }) != true {\n        rebuildTabController(on: session)",
                 failure: "live tab testId update on iOS 18+ must rebuild UITabBarController before mounting",
             },
             Mutation {
@@ -492,8 +521,8 @@ fn bar_identifiers() -> (Probe, Probe) {
             },
             Mutation {
                 file: "Chrome.swift",
-                anchor: "for node in touched where !gates.contains(node)",
-                replacement: "for node in touched where !$active && !gates.contains(node)",
+                anchor: "for node in gates.union(touched)",
+                replacement: "for node in $active ? gates : gates.union(touched)",
                 failure: "Back missed the authored label",
             },
             Mutation {
@@ -507,6 +536,12 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "guard let session = sessionView, let snapshot = session.snapshot,\n        let node = snapshot.node(currentItems[index].node),",
                 replacement: "if $active { return true }\n      guard let session = sessionView, let snapshot = session.snapshot,\n        let node = snapshot.node(currentItems[index].node),",
                 failure: "a lazy tab must wait for its stack",
+            },
+            Mutation {
+                file: "TabBarLayout.swift",
+                anchor: "guard found != nil,",
+                replacement: "guard !$active, found != nil,",
+                failure: "a row under the tab bar took its touch",
             },
             Mutation {
                 file: "TabBarHost.swift",
@@ -527,35 +562,49 @@ fn bar_identifiers() -> (Probe, Probe) {
                 anchor: "syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)",
                 replacement: r#"syncAccessory(accessoryId: bar.accessory, tbc: tbc, on: session)
     if $active, selectedTabIndex == 1, let nav = adoptedNav {
-      tbc.transitionCoordinator?.animate(alongsideTransition: nil) { _ in
+      let hide = {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = 0
         fade.toValue = 0
         fade.duration = 60
         nav.view.layer.add(fade, forKey: "hidden-stack")
       }
+      if let transition = tbc.transitionCoordinator {
+        transition.animate(alongsideTransition: nil) { _ in hide() }
+      } else {
+        hide()
+      }
     }"#,
                 failure: "the navigation stack must be visible when the tab transition finishes",
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "syncHidden(tbc: tbc, isHidden: bar.hidden != 0)",
-                replacement: r#"syncHidden(tbc: tbc, isHidden: bar.hidden != 0)
-    if $active, let transition = tbc.transitionCoordinator, transition.isAnimated {
+                anchor: "hidden = bar.hidden != 0",
+                replacement: r#"hidden = bar.hidden != 0
+    if $active, let previous, previous !== destination {
       let curtain = UIView(frame: tbc.view.bounds)
       curtain.backgroundColor = .black
       tbc.view.addSubview(curtain)
-      transition.animate(alongsideTransition: nil, completion: { _ in curtain.removeFromSuperview() })
+      if let transition = tbc.transitionCoordinator {
+        transition.animate(alongsideTransition: nil, completion: { _ in curtain.removeFromSuperview() })
+      } else {
+        // The probe samples for at least 0.4 s.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { curtain.removeFromSuperview() }
+      }
     }"#,
                 failure: "a tab change must keep page content visible throughout the transition",
             },
             Mutation {
                 file: "TabBarHost.swift",
-                anchor: "transition.animate(alongsideTransition: nil)",
-                replacement: r#"if $active {
+                anchor: "if let previous, previous !== destination, !entered,",
+                replacement: r#"if $active, previous !== destination, !entered {
+      if let transition = tbc.transitionCoordinator {
         transition.animate(alongsideTransition: nil) { _ in destination.view.isHidden = true }
+      } else {
+        destination.view.isHidden = true
       }
-      transition.animate(alongsideTransition: nil)"#,
+    }
+    if let previous, previous !== destination, !entered,"#,
                 failure: "the transferred stack must be visible after the handoff",
             },
             Mutation {
@@ -619,6 +668,9 @@ fn page_menu_compiles_without_navigation() {
   view:
     column:
       button "Choose" popovertarget="options"
+      row role="tablist" appearance="none":
+        button "First" role="tab" aria-selected=true press=pick contextPopover="options"
+        button "Second" role="tab" aria-selected=false press=pick
       column id="options" popover="auto" role="menu":
         button "Save" press=pick popovertarget="options" popovertargetaction="hide"
 "#,
@@ -631,6 +683,26 @@ fn page_menu_compiles_without_navigation() {
             reference: false,
         },
         "page-menu",
+        &source,
+    )
+    .unwrap();
+    let links =
+        build::product_directory("compile-only").join("simulator-page-menu-release/Links.swift");
+    assert!(!fs::read_to_string(links)
+        .unwrap()
+        .contains("func linkPreviewTarget("));
+}
+
+#[test]
+fn native_tab_menu_compiles_without_links() {
+    let source = repo_root().join("apple/tool/tests/navigation/tab_menu.contract");
+    build::compile_app_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "tab-menu",
         &source,
     )
     .unwrap();

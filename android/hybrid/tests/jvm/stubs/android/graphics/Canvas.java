@@ -6,7 +6,8 @@ import java.util.Deque;
 /**
  * Software RGBA8888 Android Canvas implementation for deterministic JVM pixel compositing tests,
  * accurately modeling `save`, `restoreToCount`, `translate`, `scale`, `rotate`, `clipRect`,
- * `saveLayerAlpha` (isolated offscreen alpha layer), `PorterDuff.Mode.CLEAR`, and `SRC_OVER`.
+ * `saveLayerAlpha` (isolated offscreen alpha layer), a layer that masks what is below it with
+ * `DST_IN` and a color matrix, `PorterDuff.Mode.CLEAR`, and `SRC_OVER`.
  */
 public class Canvas {
     private static final class Frame {
@@ -14,6 +15,8 @@ public class Canvas {
         final float clipL, clipT, clipR, clipB;
         final int[] layerPixels;
         final int layerAlpha;
+        /** Set on a layer that masks the pixels below it. */
+        ColorMatrixColorFilter mask;
 
         Frame(Matrix matrix, float cl, float ct, float cr, float cb, int[] layerPixels, int layerAlpha) {
             this.matrix = new Matrix(matrix);
@@ -73,11 +76,39 @@ public class Canvas {
         return count;
     }
 
+    public int saveLayerAlpha(RectF bounds, int alpha) {
+        return saveLayerAlpha(0f, 0f, width, height, alpha);
+    }
+
+    public void drawBitmap(Bitmap bitmap, Rect from, Rect to, Paint paint) {
+        throw new UnsupportedOperationException();
+    }
+
+    public int saveLayer(float left, float top, float right, float bottom, Paint paint) {
+        int count = saveLayerAlpha(left, top, right, bottom, 255);
+        clipRect(left, top, right, bottom);
+        if (paint != null) {
+            if (((PorterDuffXfermode) paint.getXfermode()).mode != PorterDuff.Mode.DST_IN) {
+                throw new UnsupportedOperationException("Use a recording canvas for this layer");
+            }
+            stack.peek().mask = (ColorMatrixColorFilter) paint.getColorFilter();
+        }
+        return count;
+    }
+
+    public void restore() {
+        restoreToCount(stack.size());
+    }
+
     public void restoreToCount(int saveCount) {
         while (stack.size() >= saveCount) {
             Frame f = stack.pop();
             if (f.layerPixels != null) {
-                compositeOver(f.layerPixels, activePixels, f.layerAlpha);
+                if (f.mask != null) {
+                    keepWhereBright(f.layerPixels, activePixels, f.mask);
+                } else {
+                    compositeOver(f.layerPixels, activePixels, f.layerAlpha);
+                }
                 activePixels = f.layerPixels;
             }
             matrix = f.matrix;
@@ -94,6 +125,10 @@ public class Canvas {
 
     public void translate(float dx, float dy) {
         matrix.preTranslate(dx, dy);
+    }
+
+    public void scale(float sx, float sy) {
+        scale(sx, sy, 0f, 0f);
     }
 
     public void scale(float sx, float sy, float px, float py) {
@@ -165,6 +200,14 @@ public class Canvas {
             }
         }
     }
+
+    /** A test that reads where a text stands overrides this. */
+    public void drawText(String text, float x, float y, Paint paint) {}
+
+    /** A test that reads the glyphs overrides this. */
+    public void drawGlyphs(
+        int[] ids, int from, float[] positions, int at, int count, android.graphics.fonts.Font font, Paint paint
+    ) {}
 
     public void drawRect(float left, float top, float right, float bottom, Paint paint) {
         drawQuad(left, top, right, bottom, null, paint);
@@ -268,6 +311,16 @@ public class Canvas {
                     int srcColor = shader != null ? shader.sample(pt[0], pt[1]) : solidColor;
                     activePixels[idx] = blendSrcOver(activePixels[idx], srcColor);
                 }
+            }
+        }
+    }
+
+    private void keepWhereBright(int[] dst, int[] src, ColorMatrixColorFilter mask) {
+        for (int y = Math.round(clipT); y < Math.round(clipB); y++) {
+            for (int x = Math.round(clipL); x < Math.round(clipR); x++) {
+                int i = y * width + x;
+                int alpha = Math.round((dst[i] >>> 24) * mask.alpha(src[i]));
+                dst[i] = alpha << 24 | dst[i] & 0x00FFFFFF;
             }
         }
     }

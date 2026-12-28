@@ -1,0 +1,22 @@
+// AndroidX WebKit for an `iframe` with `partition` or `messageOrigins`. Another app does not link it.
+// To update, change the version, delete gradle/verification-metadata.xml and run
+// gradle --write-locks --write-verification-metadata sha256 dependencies --configuration runtimeClasspath
+plugins {
+    id 'base'
+    id 'jvm-ecosystem'
+}
+
+dependencyLocking { lockAllConfigurations() }
+
+configurations {
+    runtimeClasspath {
+        canBeConsumed = false
+        // The host calls no class that needs one of its dependencies.
+        transitive = false
+    }
+}
+
+dependencies { runtimeClasspath 'androidx.webkit:webkit:1.16.0@aar' }
+
+// The project adds no classes of its own.
+tasks.register('jar', Jar)

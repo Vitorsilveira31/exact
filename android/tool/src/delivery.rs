@@ -8,7 +8,8 @@
 use crate::build::io;
 use crate::{Product, Result};
 use exact_delivery::{
-    encode_hex, Blob, DeliveryBootstrap, FeatureHost, ANDROID_HOST, FEATURE_HOSTS,
+    encode_hex, Blob, DeliveryBootstrap, FeatureHost, ANDROID_COLLECTION, ANDROID_HOST,
+    FEATURE_HOSTS,
 };
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -106,6 +107,18 @@ pub(crate) fn apk_id<'a>(
     encode_hex(id.finalize().into())
 }
 
+/// Adds the files that `assets` in `app.json` lists for Android to `stage`, the `assets` of an APK,
+/// and deletes those that only other hosts list.
+pub fn stage_assets(app: &Path, stage: &Path) -> Result<()> {
+    let manifest = contract::Manifest::read(app)?;
+    for name in manifest.assets(app, "android")? {
+        let to = stage.join(format!("app_{name}"));
+        io(fs::create_dir_all(to.parent().unwrap()), "stage assets")?;
+        io(fs::copy(app.join(&name), to), "stage assets")?;
+    }
+    manifest.omit_assets(app, "android", stage, &Default::default())
+}
+
 /// Writes what a hybrid APK holds for signed updates (LLP 1030.006): `delivery.json`, checked
 /// against the wall clock, with the identity of the APK and the host features it links; and
 /// `delivery-assets.json` with the digest of each embedded file an update can replace.
@@ -126,7 +139,8 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let cleartext = fact("cleartext")?;
     let unsupported = [
         (fact("open-url")?, "openURL"),
-        (fact("world")?, "a world"),
+        (fact("live-updates")?, "live activities"),
+        (fact("drawn")?, "a world or surfaces"),
         (
             assets.join("launch.exls").exists(),
             "requests that start at launch",
@@ -187,6 +201,9 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         return Err("the APK has no app.plan".into());
     }
     linked.insert(ANDROID_HOST.into());
+    if embedded.contains_key(ANDROID_COLLECTION.asset) {
+        linked.insert(ANDROID_COLLECTION.feature.into());
+    }
     linked.extend(feature_host().plan_files(&embedded));
     // The engine reads the plans of a compiler with its own schema and no others.
     let schema = (exact_plan::FORMAT_DIGEST, exact_schema::SCHEMA_DIGEST);
@@ -278,7 +295,7 @@ fn features(
 }
 
 /// Every file under `root`, by its path from there.
-fn files(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
+pub(crate) fn files(root: &Path) -> Result<BTreeMap<String, PathBuf>> {
     let mut found = BTreeMap::new();
     let mut folders = vec![root.to_owned()];
     while let Some(folder) = folders.pop().filter(|folder| folder.is_dir()) {

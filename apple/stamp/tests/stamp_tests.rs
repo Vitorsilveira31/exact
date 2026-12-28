@@ -29,6 +29,8 @@ mod delivery;
 mod fields;
 #[path = "stamp_tests/fresh_entry.rs"]
 mod fresh_entry;
+#[path = "stamp_tests/info_keys.rs"]
+mod info_keys;
 #[path = "stamp_tests/materials.rs"]
 mod materials;
 #[path = "stamp_tests/module_link.rs"]
@@ -75,6 +77,7 @@ fn seeded_world_and_canvas_block_stamping_independently() {
                 manifest: &host,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         };
         for (worlds, declared) in [
             (serde_json::json!({}), false),
@@ -164,12 +167,17 @@ fn build_host_pack(dir: &Path, sdk: SdkTarget, commit: &str, engine: &str) -> Ho
             view_margins: false,
             system_bars: false,
             clipboard_writer: false,
+            clipboard_pictures: false,
+            show_picker: false,
+            scroll_phase_and_flash: false,
             gesture_bridge: false,
             svg_vectors: false,
             images: false,
             custom_fonts: false,
             module_readers: false,
+            module_app_code: false,
             plan_readers: false,
+            native_tabs: false,
             surface_set: ArtifactSurfaceSet {
                 artifact_kind: ArtifactKind::MainExecutable,
                 artifact_id: host_id.into(),
@@ -240,6 +248,7 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         });
         let res = match result {
             Ok(classified) => classified,
@@ -264,7 +273,7 @@ fn seeded_unknown_manifest_key_fails_closed_at_every_scope() {
 }
 
 #[test]
-fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
+fn seeded_native_blockers_and_raw_entitlements_refused() {
     let manifest = HostPackManifest::default_for(SdkTarget::Device);
     let cases = [
         (
@@ -287,17 +296,9 @@ fn seeded_native_blockers_and_raw_plist_entitlements_refused() {
             serde_json::json!({
                 "name": "Hello",
                 "app": { "id": "com.exact.hello", "name": "Hello" },
-                "host": { "ios": { "infoPlist": { "Foo": "Bar" } } }
-            }),
-            "raw_plist_or_entitlements_refused",
-        ),
-        (
-            serde_json::json!({
-                "name": "Hello",
-                "app": { "id": "com.exact.hello", "name": "Hello" },
                 "host": { "ios": { "entitlements": { "aps-environment": "development" } } }
             }),
-            "raw_plist_or_entitlements_refused",
+            "raw_entitlements_refused",
         ),
         (
             serde_json::json!({
@@ -406,6 +407,20 @@ fn plan_grants_include_storage_for_a_chosen_language() {
     }
 }
 
+#[test]
+fn plan_grants_include_storage_for_a_kept_dial() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app.contract");
+    let source = "component App:\n  view:\n    row background-color=\"accent.wash\":\n      text `${dial(\"hue\")}`\n";
+    for (words, stored) in [("runtime persist", true), ("runtime", false)] {
+        let design = format!("forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  {words}\n\ntheme\n  accent.wash = oklch(0.5 0.1 hue)  scheme=fixed\n");
+        std::fs::write(temp.path().join("app.forma"), design).unwrap();
+        let plan = contract::compile_path_source(&app, source).unwrap();
+        let grants = exact_apple_stamp::plist::derive_plan_grants(&plan);
+        assert_eq!(grants.contains("storage.persist"), stored);
+    }
+}
+
 fn classify_template(
     app_dir: &Path,
     sdk: SdkTarget,
@@ -421,6 +436,7 @@ fn classify_template(
             manifest,
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
     .unwrap()
 }
@@ -448,6 +464,7 @@ fn loaded_scroll_policies_require_a_capable_template() {
                 ("", r#"status-bar-animation="fade""#),
                 (bars, r#"status-bar-style="auto""#),
                 (bars, "system-bars-hidden=false"),
+                (bars, r#"-exact-defer-system-gestures="bottom""#),
                 (scroll, r#"-exact-scroll-content-inset="12px 0 -3px""#),
                 (scroll, r#"-exact-scroll-inset-adjustment="never""#),
                 (scroll, r#"-exact-scroll-indicator-adjustment="none""#),
@@ -564,6 +581,18 @@ fn development_hosts_refuse_unlinked_features() {
         for (command, event, refusal) in [
             ("fastSeek(\"clip\", 3)", "", Some("video_seek_unlinked")),
             ("paused = true", "pause=back", Some("video_events_unlinked")),
+            ("paused = true", "startTime=2", Some("video_part_unlinked")),
+            ("paused = true", "endTime=2", Some("video_part_unlinked")),
+            (
+                "requestPictureInPicture(\"clip\")",
+                "",
+                Some("video_picture_unlinked"),
+            ),
+            (
+                "paused = true",
+                "enterpictureinpicture=back",
+                Some("video_picture_unlinked"),
+            ),
             ("paused = false", "", None),
         ] {
             let source = format!("component App\n  state paused = true\n  action back\n    {command}\n  view\n    column\n      video \"assets/clip.mp4\" id=\"clip\" paused=paused {event}\n      button \"Back\" press=back\n");
@@ -627,6 +656,7 @@ fn seeded_legacy_templates_refuse_gestures_but_allow_haptic_cues() {
                     manifest: &manifest,
                     part_pin: None,
                 }),
+                keeps_secrets: false,
             })
             .unwrap()
         };
@@ -700,6 +730,7 @@ fn seeded_release_flavor_always_refuses_stamping_on_minimal_app() {
         host_target: Target::LinuxX64,
         host_env: HostEnvironment::default(),
         development_host: None,
+        keeps_secrets: false,
     })
     .unwrap();
     assert!(!rel.stampable);
@@ -1009,197 +1040,8 @@ fn seeded_minimum_os_respects_the_host_floor_and_manifest() {
     );
 }
 
-#[test]
-fn checkout_free_unsigned_stamp_emits_bundle_receipts_and_live_step_events() {
-    let app = TempDir::new().unwrap();
-    write_hello_app(
-        app.path(),
-        serde_json::json!({
-            "name": "Alder & Spindle",
-            "short_name": "Alder & Spindle",
-            "orientation": "portrait",
-            "userInterfaceStyle": "dark",
-            "categories": ["productivity"],
-            "open_url": { "schemes": ["sms"] },
-            "app": {
-                "id": "com.example.alder",
-                "name": "Alder & Spindle",
-                "version": "2.4.0",
-                "buildNumber": "17"
-            },
-            "host": {
-                "ios": {
-                    "bundleId": "com.example.alder.ios",
-                    "alternativeNames": [
-                        { "name": "Alder & Ink", "pronunciationHint": "all-der" },
-                        { "name": "Notebook" }
-                    ],
-                    "minimumOS": "17.0",
-                    "deviceFamily": ["iphone"],
-                    "statusBarHidden": true,
-                    "localNetworking": "Sync with a server at home.",
-                    "appTransportSecurity": { "allowsLocalNetworking": true }
-                }
-            },
-            "deploy": { "store": { "ios": "0" } }
-        }),
-    );
-    fs::write(
-        app.path().join("app.forma"),
-        "forma probe\n\ntheme\n  AccentColor = light-dark(#c8102e, #ff453a)\n",
-    )
-    .unwrap();
-    fs::create_dir_all(app.path().join("assets")).unwrap();
-    fs::write(app.path().join("assets/readme.txt"), b"bundled").unwrap();
-
-    let pack = TempDir::new().unwrap();
-    build_host_pack(pack.path(), SdkTarget::Device, COMMIT_A, "core");
-    let out = TempDir::new().unwrap();
-
-    let mut events = Vec::new();
-    let res = stamp(
-        &StampRequest {
-            app_dir: app.path(),
-            host_pack_dir: pack.path(),
-            out_dir: out.path(),
-            sdk: SdkTarget::Device,
-            host_target: Target::LinuxX64,
-            host_env: HostEnvironment::default(),
-            expected_commit: Some(COMMIT_A),
-            allow_unpinned_host_pack: false,
-            bundle_id_override: Some("com.example.alder.preview"),
-            version_override: Some("2.5.0"),
-            build_number_override: Some("42"),
-            part_pin: None,
-        },
-        |ev| events.push(ev),
-    )
-    .unwrap();
-
-    assert_eq!(res.bundle_path.file_name().unwrap(), "AlderSpindle.app");
-    assert!(!res.bundle_path.join("_CodeSignature").exists());
-    assert!(!res.product.signed);
-    assert!(!res.product.distributable);
-    assert_eq!(res.product.flavor, "development");
-    assert_eq!(res.cohort.flavor, "development");
-    assert!(!res.cohort.distributable);
-    assert_eq!(res.product.identifier, "com.example.alder.preview");
-    assert_eq!(res.product.version, "2.5.0");
-    assert_eq!(res.product.build_number, "42");
-    assert!(res.bundle_path.join("hello.plan").is_file());
-    assert!(res.bundle_path.join("hello.sites").is_file());
-    assert!(res.bundle_path.join("assets/readme.txt").is_file());
-    assert!(res.bundle_path.join("PrivacyInfo.xcprivacy").is_file());
-    assert!(res.bundle_path.join("exact-cohort.json").is_file());
-    assert!(fs::read_to_string(&res.entitlements_path)
-        .unwrap()
-        .contains("<key>get-task-allow</key>"));
-    assert!(res.product_path.is_file());
-    assert!(res.build_record_path.is_file());
-
-    let plist = fs::read_to_string(res.bundle_path.join("Info.plist")).unwrap();
-    assert!(plist.contains(&format!(
-        "<key>ExactAccentColor</key><array><integer>{}</integer><integer>{}</integer></array>",
-        0xc8102eff_u32, 0xff453aff_u32
-    )));
-    assert!(plist
-        .contains("<key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>"));
-    assert!(
-        plist.contains("<key>CFBundleIdentifier</key><string>com.example.alder.preview</string>")
-    );
-    assert!(plist.contains("<key>CFBundleShortVersionString</key><string>2.5.0</string>"));
-    assert!(plist.contains("<key>CFBundleVersion</key><string>42</string>"));
-    assert!(plist.contains("<key>CFBundleDisplayName</key><string>Alder &amp; Spindle</string>"));
-    assert!(plist.contains("<key>UIDeviceFamily</key><array><integer>1</integer></array>"));
-    assert!(plist.contains(
-        "<key>NSLocalNetworkUsageDescription</key><string>Sync with a server at home.</string>"
-    ));
-    assert!(plist.contains("<key>NSAllowsLocalNetworking</key><true/>"));
-    assert!(plist.contains(concat!(
-        "<key>UISupportedInterfaceOrientations</key><array>",
-        "<string>UIInterfaceOrientationPortrait</string>",
-        "<string>UIInterfaceOrientationPortraitUpsideDown</string></array>"
-    )));
-    let expected_names = concat!(
-        "<key>INAlternativeAppNames</key><array>",
-        "<dict><key>INAlternativeAppName</key><string>Alder &amp; Ink</string>",
-        "<key>INAlternativeAppNamePronunciationHint</key><string>all-der</string></dict>",
-        "<dict><key>INAlternativeAppName</key><string>Notebook</string></dict></array>"
-    );
-    assert!(plist.contains(expected_names));
-    assert!(plist.contains("<key>UIStatusBarHidden</key><true/>"));
-    assert!(plist.contains("<key>LSRequiresIPhoneOS</key><true/>"));
-    assert!(plist.contains("<key>DTSDKName</key><string>iphoneos18.0</string>"));
-    assert!(plist.contains("<key>UIUserInterfaceStyle</key><string>Dark</string>"));
-    assert!(plist.contains(
-        "<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>"
-    ));
-    assert!(
-        plist.contains("<key>LSApplicationQueriesSchemes</key><array><string>sms</string></array>")
-    );
-    assert!(!plist.contains("ExactTestIdentifiers"));
-    assert!(!plist.contains("ExactDialogFeatures"));
-    assert!(!plist.contains("ExactAuthoredInert"));
-    assert!(!plist.contains("ExactFieldSubmit"));
-
-    let privacy = fs::read_to_string(res.bundle_path.join("PrivacyInfo.xcprivacy")).unwrap();
-    assert!(privacy.contains("NSPrivacyAccessedAPICategorySystemBootTime"));
-    assert!(privacy.contains("35F9.1"));
-
-    // Verify per-step timings and start/done progress events.
-    assert_eq!(res.build_record.steps.len(), 4);
-    for step in &res.build_record.steps {
-        assert!(
-            step.elapsed_ms().is_some(),
-            "step {} missing elapsed_ms",
-            step.name
-        );
-    }
-    let starts = events
-        .iter()
-        .filter(|e| e.phase == StepPhase::Start)
-        .count();
-    let dones = events.iter().filter(|e| e.phase == StepPhase::Done).count();
-    assert_eq!(starts, 4);
-    assert_eq!(dones, 4);
-    assert!(!res.bundle_path.join("vectors.bin").exists());
-
-    // On dev-sim (interim host with VectorCatalogue), a zero-SVG plan writes the valid
-    // 4-byte little-endian count=0 header (`[0, 0, 0, 0]`) instead of a 0-byte truncated file.
-    let sim_pack = TempDir::new().unwrap();
-    let sim_out = TempDir::new().unwrap();
-    build_host_pack(sim_pack.path(), SdkTarget::Simulator, COMMIT_A, "interim");
-    let sim_res = stamp(
-        &StampRequest {
-            app_dir: app.path(),
-            host_pack_dir: sim_pack.path(),
-            out_dir: sim_out.path(),
-            sdk: SdkTarget::Simulator,
-            host_target: Target::LinuxX64,
-            host_env: HostEnvironment::default(),
-            expected_commit: Some(COMMIT_A),
-            allow_unpinned_host_pack: false,
-            bundle_id_override: None,
-            version_override: None,
-            build_number_override: None,
-            part_pin: None,
-        },
-        |_| {},
-    )
-    .unwrap();
-    assert_eq!(
-        fs::read(sim_res.bundle_path.join("vectors.bin")).unwrap(),
-        0u32.to_le_bytes()
-    );
-    let plist = fs::read_to_string(sim_res.bundle_path.join("Info.plist")).unwrap();
-    assert_eq!(sim_res.product.identifier, "com.example.alder.ios");
-    assert!(plist.contains(
-        "<key>CFBundleSupportedPlatforms</key><array><string>iPhoneSimulator</string></array>"
-    ));
-    assert!(!fs::read_to_string(&sim_res.entitlements_path)
-        .unwrap()
-        .contains("get-task-allow"));
-}
+#[path = "stamp_tests/unsigned.rs"]
+mod unsigned;
 
 /// Classify an app of this repository against the development host of `sdk`.
 fn classify_app(
@@ -1219,13 +1061,20 @@ fn classify_app(
             manifest: &HostPackManifest::default_for(sdk),
             part_pin: None,
         }),
+        keeps_secrets: false,
     })
 }
 
 #[test]
 fn hello_is_stampable_on_the_development_host_of_each_sdk() {
     for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
-        assert!(classify_app("hello", sdk).unwrap().stampable, "{sdk:?}");
+        let current = classify_app("hello", sdk).unwrap();
+        assert!(current.stampable, "{sdk:?}");
+        assert_eq!(current.host.unwrap().style_column, "ios");
+        let mut legacy = HostPackManifest::default_for(sdk);
+        legacy.hosts[0].style_column = "web".into();
+        let old = classify_template(&Path::new(APPS).join("hello"), sdk, &legacy);
+        assert_eq!(old.host.unwrap().style_column, "web");
     }
 }
 
@@ -1372,9 +1221,39 @@ fn seeded_unused_local_packages_leave_the_template_unchanged() {
     fs::write(&extra, "// unrelated native input").unwrap();
     assert!(!inspect().stampable);
     fs::remove_file(extra).unwrap();
+    // A folder of scripts is not part of the app.
+    fs::create_dir(app.path().join("tools")).unwrap();
+    fs::write(app.path().join("tools/measure.swift"), "import AppKit").unwrap();
+    assert_eq!(inspect(), before);
     listed["link"] = serde_json::json!(["local/barcode"]);
     write_hello_app(app.path(), listed);
     assert!(!inspect().stampable);
+}
+
+#[test]
+fn a_package_of_another_platform_leaves_the_template_unchanged() {
+    let app = TempDir::new().unwrap();
+    let write = |file: &str, text: &str| fs::write(app.path().join(file), text).unwrap();
+    let mut meta = serde_json::json!({"app":{"id":"com.example.copy","name":"Copy"},"grants":[]});
+    write_hello_app(app.path(), meta.clone());
+    let source = "use Copy from \"./copy.contract\" by platform\ncomponent Hello:\n  view:\n    column:\n      Copy()\n";
+    write("app.contract", source);
+    let shared = "component Copy:\n  view:\n    text \"Hello world\"\n";
+    write("copy.contract", shared);
+    let package = ["@exact", "keyboard"].join("/");
+    let web = &format!(
+        "use dismiss from \"{package}\"\ncomponent Copy:\n  action close:\n    dismiss()\n  view:\n    button \"Close\" press=close\n"
+    );
+    write("copy.web.contract", web);
+    let manifest = HostPackManifest::default_for(SdkTarget::Device);
+    let inspect = || classify_template(app.path(), SdkTarget::Device, &manifest);
+    let list = |meta: &serde_json::Value| write("app.json", &meta.to_string());
+    let before = inspect();
+    meta["packages"] = serde_json::json!([package]);
+    list(&meta);
+    assert_eq!(inspect().native_reasons, before.native_reasons);
+    write("copy.ios.contract", web);
+    assert_ne!(inspect().native_reasons, before.native_reasons);
 }
 
 #[test]
@@ -1390,6 +1269,7 @@ fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
             ("", false),
             ("intersect=seen", true),
             ("resize=sized", true),
+            ("truncationchange=clipped", true),
         ] {
             let source = format!(
                 r#"component App:
@@ -1398,9 +1278,10 @@ fn seeded_shared_hosts_require_a_standalone_link_for_geometry_events() {
     visible = e.isIntersecting
   action sized(width: number, height: number):
     visible = width > 0
+  action clipped(truncated: bool):
+    visible = !truncated
   view:
-    column height=40 {binding}:
-      text "Row"
+    text "Row" height=40 {binding}
 "#
             );
             fs::write(app.path().join("app.contract"), source).unwrap();

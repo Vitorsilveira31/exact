@@ -15,10 +15,11 @@ export function createWorkerClient(workerUrl) {
   const worker = new Worker(workerUrl, { type: 'module' });
   let seq = 0;
   const pending = new Map();
-  let onFailure, onPublish;
+  let onFailure, onPublish, onTaken;
 
   worker.onmessage = ({ data }) => {
     if (data?.type === 'published') return onPublish?.(data);
+    if (data?.type === 'taken') return onTaken?.(data.through);
     if (data?.type === 'failure') return onFailure?.(data.error);
     const entry = pending.get(data.id);
     if (!entry) return;
@@ -53,9 +54,10 @@ export function createWorkerClient(workerUrl) {
 
   return {
     call,
-    listen(fail, publish) {
+    listen(fail, publish, taken) {
       onFailure = fail;
       onPublish = publish;
+      onTaken = taken;
     },
     terminate() {
       rejectPending('worker terminated');
@@ -104,7 +106,7 @@ export function createReloadQueue() {
 }
 
 /** Stacks presentation canvases over the author's canvas, which keeps focus and input. */
-export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs }, bind, publish) {
+export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs }, bind, publish, sender) {
   // The shared focus-out check requires a DOM container.
   if (options.keyTarget === window) options = { ...options, keyTarget: document };
   const ready = Promise.withResolvers();
@@ -139,6 +141,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   let kept = null; // { genInfo, carried }
   let hold;
   let closed = false;
+  const ending = new AbortController();
   const heldCodes = new Set();
   const contacts = new Map();
   const buttons = new Set();
@@ -184,6 +187,10 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     },
     press: name => action(name, true),
     release: name => action(name, false),
+    send(topic, value) {
+      if (closed) return Promise.reject(new Error('session closed; fix: open a new game'));
+      return active.messages.send(topic, value);
+    },
     close: () => shell.close(),
   };
   const scale = () => Math.min(devicePixelRatio || 1, options.maxPixelRatio ?? Infinity) * (options.renderScale ?? 1);
@@ -225,6 +232,14 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
   }
   const resize = new ResizeObserver(resized);
   resize.observe(authorCanvas);
+  // A message sent during a hold is answered by the generation that takes it.
+  const deliver = (client, report, event) => {
+    if (hold) return new Promise((resolve, reject) => hold.events.push({ ...event, resolve, reject }));
+    return client.call('input', event).catch(error => {
+      report(error);
+      throw error;
+    });
+  };
   function resumeInput(swapped) {
     const queued = hold;
     hold = null;
@@ -234,6 +249,14 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     // that began inside the hold. On refusal the old worker still owns both.
     let cancelled = swapped && queued.contact;
     for (const event of compactHoldQueue(queued.events)) {
+      if (event.resolve) {
+        const { resolve, reject, ...input } = event;
+        const { topic } = input.kind[0];
+        // The new generation can declare another shape for the topic.
+        new Promise(sent => sent(swapped ? active.messages.send(topic, queued.messages.read(input.kind[0]))
+          : deliver(active.client, active.report, input))).then(resolve, reject);
+        continue;
+      }
       if (cancelled && event.kind.name === 'Pointer') {
         const phase = event.kind[0].phase.name;
         if (phase === 'Move') continue;
@@ -283,7 +306,8 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     const report = error => {
       if (active?.client === client) failure(error);
     };
-    active = { gen: genInfo.gen, genInfo, client, canvas, actions: warmed.actions, report };
+    const messages = sender(warmed.messagesIn ?? {}, event => deliver(client, report, event), { signal: ending.signal });
+    active = { gen: genInfo.gen, genInfo, client, canvas, actions: warmed.actions, report, messages };
     const callback = key => (name, value) => {
       if (active?.client === client) options[key]?.(name, value);
     };
@@ -298,12 +322,13 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       } finally {
         if (active?.client === client) read();
       }
-    });
+    }, messages.taken);
     if (warmed.shapes) read();
     canvas.style.visibility = 'visible';
     if (old) {
       cancelAnimationFrame(frame);
       old.canvas.remove();
+      old.messages.taken(Infinity);
       old.client.call('end').catch(() => {}).finally(() => old.client.terminate());
     } else {
       // The copied opacity must composite only the picture over the page.
@@ -418,7 +443,7 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
       let carried;
       const incoming = !old && !refresh && genInfo.pageDigest && history.state?.__exactPageReload;
       if (old) {
-        hold = { events: [], contact: contacts.size !== 0 };
+        hold = { events: [], contact: contacts.size !== 0, messages: old.messages };
         if (!rewind) await old.client.call('hold', {}, budget);
         carried = rewind ? kept.carried : await old.client.call('carry', {}, budget);
       } else if (incoming && incoming.session === genInfo.session &&
@@ -519,6 +544,8 @@ export function mountReloadShell(authorCanvas, options, { keyMap, defaultArgs },
     close() {
       if (closed) return;
       closed = true;
+      ending.abort();
+      for (const event of hold?.events ?? []) event.reject?.(new Error('session closed; fix: open a new game'));
       hold = null;
       heldCodes.clear();
       buttons.clear();

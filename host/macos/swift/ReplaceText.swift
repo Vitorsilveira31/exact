@@ -50,7 +50,7 @@ extension TextReplacement {
     guard let edit = ranges(in: source, selected: selected), let target = project(edit.target)
     else { return false }
     editor.breakUndoCoalescing()
-    editor.insertText(text, replacementRange: target)
+    insertAppText(editor, text, target)
     editor.breakUndoCoalescing()
     editor.restoreSavedRange(project(edit.selection))
     return true

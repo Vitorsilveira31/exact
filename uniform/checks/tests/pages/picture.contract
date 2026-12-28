@@ -1,0 +1,16 @@
+component Picture:
+  view:
+    column width=200 padding=10 gap=7.25 background-color="#ffffff":
+      row gap=8:
+        image "photo" width=52 height=70 object-fit="cover" border-radius=8 alt="" background-color="#f4f1ec"
+        image "photo" width=52.5 height=40.25 object-fit="contain" alt="" background-color="#f4f1ec"
+        image "photo" width=52 height=70 alt="" border-width=2.5 border-style="solid" border-color="#1c3d5a" border-radius=26
+      row gap=8:
+        image "clear" width=60 height=40 object-fit="cover" border-radius=6 alt="" background-color="#0a62d6"
+        image "clear" width=60 height=40 object-fit="none" alt="" background-color="#ffb000"
+        image "missing" width=40 height=40 alt="" background-color="#e6e1d8"
+      scroll height=60 width=180 background-color="#eef3f7":
+        column padding=5.5 gap=6:
+          image "photo" width=160 height=90 object-fit="cover" flex-shrink=0 border-radius=10 alt=""
+          text "$158.00" font-size=13 color="#6e6a63" text-decoration-line="line-through"
+          text "Was $1,240 before" font-size=22 font-weight=700 text-decoration-line="line-through"

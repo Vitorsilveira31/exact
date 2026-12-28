@@ -1143,6 +1143,7 @@ declarations (the router's slot first), the inlined view, every lifted
 state and action, every call resolved and its caller's names drawn apart
 (LLP 1089). -/
 def expand (p : CProgram) : Except String Program := do
+  if p.childWork then throw "a child's mutations and tasks are not expanded"
   let p := ownCallsProgram p
   let root := p.root
   let routerState : List StateDecl := match p.router with

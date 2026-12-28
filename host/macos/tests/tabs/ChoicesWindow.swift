@@ -72,8 +72,23 @@
     wheel(.ended)
     spin()
     state(2, refreshing: false, "an action that never set refreshing")
+    let page = rows.superview!
+    let ways: [(String, () -> Void, () -> Void)] = [
+      ("hides", { rows.isHidden = true }, { rows.isHidden = false }),
+      ("leaves its window", { rows.removeFromSuperview() }, { page.addSubview(rows) }),
+    ]
+    for (count, (way, leave, back)) in zip(3..., ways) {
+      pull(40, 30)
+      state(count, refreshing: true, "a pull in a list that \(way)")
+      leave()
+      state(count, refreshing: false, "a list that \(way)")
+      back()
+      wheel(.ended)
+      spin()
+      state(count, refreshing: false, "a list that came back")
+    }
     press("Start")
-    state(2, refreshing: true, "a refresh that the app started")
+    state(4, refreshing: true, "a refresh that the app started")
     expect(clip.bounds.minY < 0, "the indicator stayed above the rows")
     clip.scrollToPosition(CGPoint(x: 0, y: 300))
     rows.reflectScrolledClipView(clip)
@@ -92,7 +107,7 @@
     expect(rows.window == nil)
     rows.resetForRecycle(oldId: rows.nodeId, newId: 0, host: nil)
     expect(rows.refreshController == nil && !control.isRefreshing && clip.contentInsets.top == 0)
-    expect(reloads() == "reloads 2")
+    expect(reloads() == "reloads 4")
   }
 #endif
 
@@ -172,6 +187,13 @@ extension ExactMacAppDelegate {
     let flagged = scene.children(flags).compactMap { host.views[$0] as? SceneControlView }
     expect(flagged.count == 2 && flagged.allSatisfy { $0.symbol != nil && !$0.isHidden })
     expect(!host.views[flags]!.subviews.contains { $0 is NSSegmentedControl })
+    for (name, segments) in [("Speed", 0), ("Range", 2), ("Own range", 0)] {
+      let id = scene.order.first { scene.name($0) == name }!
+      let strips = host.views[id]!.subviews.compactMap { $0 as? NSSegmentedControl }
+      expect((strips.first?.segmentCount ?? 0) == segments, "\(name): \(strips)")
+      let shown = scene.children(id).filter { !host.views[$0]!.isHidden }
+      expect(shown.count == 2 - segments, "\(name) shows \(shown.count) buttons")
+    }
 
     func find(_ testId: String) -> NSView {
       host.views[host.testIds.first { $0.value == testId }!.key]!

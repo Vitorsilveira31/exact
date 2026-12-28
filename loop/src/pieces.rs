@@ -12,7 +12,7 @@ pub(crate) fn check_transition(
     message: &str,
     inputs: &Inputs,
 ) -> Result<(), String> {
-    check_transition_with_changed(before, after, message, inputs, &[])
+    check_transition_with_changed(before, after, message, inputs, &[], true)
 }
 
 pub(crate) fn check_transition_with_changed(
@@ -21,6 +21,7 @@ pub(crate) fn check_transition_with_changed(
     message: &str,
     inputs: &Inputs,
     changed: &[String],
+    count_lines: bool,
 ) -> Result<(), String> {
     let mut retired_paths = Vec::new();
     if let Ok(table) = toml::from_str::<Table>(before) {
@@ -39,6 +40,9 @@ pub(crate) fn check_transition_with_changed(
     let retired: BTreeSet<&str> = retired_paths.iter().map(String::as_str).collect();
     let mut revision = revision_transition_retiring(before, after, message, &retired)?;
     let mut failures = std::mem::take(&mut revision.failures);
+    if !count_lines {
+        return if failures.is_empty() { Ok(()) } else { Err(failures.join("\n")) };
+    }
     let mut counts = BTreeMap::<_, usize>::new();
     let files: Vec<_> = inputs
         .iter()

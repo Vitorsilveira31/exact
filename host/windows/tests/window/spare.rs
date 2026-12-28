@@ -40,3 +40,17 @@ fn seeded_large_spare_is_released_when_the_window_shrinks() {
     dispatch_reusing(&mut host, Size(320, 240), &mut spare, Ok).unwrap();
     assert_eq!(spare.capacity(), 0);
 }
+
+#[test]
+fn seeded_a_window_that_fills_a_large_display_reuses_its_frame() {
+    use exact_windows::dispatch_reusing;
+    let mut host = boot().host;
+    let mut spare = Vec::new();
+    dispatch_reusing(&mut host, Size(3840, 2160), &mut spare, Ok).unwrap();
+    let first = host.presented().unwrap().frame.pixels.as_ptr();
+    dispatch_reusing(&mut host, Size(3840, 2159), &mut spare, Ok).unwrap();
+    assert_eq!(spare.as_ptr(), first);
+    dispatch_reusing(&mut host, Size(3840, 2160), &mut spare, Ok).unwrap();
+    assert_eq!(host.presented().unwrap().frame.pixels.as_ptr(), first);
+    assert_eq!(host.presented().unwrap().frame, host.stage().frame);
+}

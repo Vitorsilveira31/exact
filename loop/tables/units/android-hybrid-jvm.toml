@@ -1,19 +1,40 @@
 check = '''
 set -e
 unset CARGO_ENCODED_RUSTFLAGS
-export RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share'
-cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact custom_tab_selection_and_cancellation
+export RUSTFLAGS='--cfg exact_android_canvas --cfg exact_android_open_url --cfg exact_android_haptics --cfg exact_android_share --cfg exact_orientationlock --cfg exact_collection --cfg exact_frame_counts --cfg exact_window_requests'
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact links::custom_tab_selection_and_cancellation
 cargo test -p exact-core-engine --test all multi_window_1212::
 cargo build -p exact-android --lib --target-dir target
-EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact open_url_and_haptics_across_jni
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact links::open_url_and_haptics_across_jni
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact collection::opening_records_wakes_the_owner_and_refuses_a_second_window
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact orientation::orientation_requests_reach_the_window
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact frame_counts::late_updates_reach_the_app_when_its_window_leaves_or_returns
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact android_hybrid_kotlin_compiles_full_and_stub_and_passes_jvm_regressions
+EXACT_ANDROID_JNI="$PWD/target/debug/libexact_android.dylib" cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact window_requests::a_private_element_keeps_each_window_out_of_captures_while_it_is_drawn
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact kept_secrets::kept_secrets_seal_with_a_device_key_and_refuse_each_seed
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact speech_ranges_belong_to_the_current_utterance
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact audio_mixes_before_replacement_and_retires_pending_starts
 cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact midi_notes_keep_their_time_across_split_and_running_messages
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact microphone_samples_keep_their_time_across_drops_and_pauses
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact sounds_end_together_and_start_only_with_a_new_hit
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact a_widget_shows_the_last_values_of_the_app_and_opens_its_route
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact provider::a_live_activity_shows_its_state_until_the_person_swipes_it_away
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact a_copy_that_is_too_large_is_refused_once_and_keeps_the_clipboard
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_surface::an_app_surface_and_its_page_hear_each_other_in_order
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact app_surface::surface_glyphs_use_the_page_fonts_and_encode_the_bitmap
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact quiet::quiet_push_confirms_the_same_window_twice
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact camera_waits_for_close_and_keeps_review_until_retake
+cargo test -p exact-android --test jvm_regressions -- --ignored --nocapture --exact gallery_publishes_only_complete_images
+RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_typography --cfg exact_vectors --cfg exact_bound_shapes --cfg exact_bound_dashes --cfg exact_bound_path --cfg exact_vector_loops' cargo test -p exact-android --test vectors -- --ignored --nocapture --exact vector_tests::a_loop_draws_the_items_it_has_now
+RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_typography --cfg exact_vectors --cfg exact_bound_shapes --cfg exact_bound_dashes --cfg exact_bound_path --cfg exact_vector_loops' cargo test -p exact-android --test vectors -- --ignored --nocapture --exact vector_tests::an_app_without_loops_links_nothing_of_them
+command -v gradle || { echo "The tests of the Material controls need Gradle." >&2; exit 77; }
+export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}"
+gradle --no-daemon --console=plain -p android/hybrid/tests/material --project-cache-dir "$PWD/target/android/gradle" testDebugUnitTest
+gradle --no-daemon --console=plain -p android/hybrid/tests/material --project-cache-dir "$PWD/target/android/gradle" -PplainHost testDebugUnitTest --tests '*.CompositionTest' --tests '*.Field*Test' --tests '*.WindowEdgesTest'
 '''
-hourly_seconds = 148.0
+hourly_seconds = 259.0
 
-builds = "Build the host JNI library with the same URL, share and haptic bridges as the test harness."
+builds = "Build the host JNI library with the same URL, share, haptic, collection, orientation, frame count and window request bridges as the test harness."
 exclusive = ["build-directory"]
 unavailable_exit = 77
 
@@ -22,6 +43,6 @@ platform = "macos"
 
 package = "exact-android"
 
-paths = ["modules/packages/in-app-browser/android", "modules/packages/in-app-browser/tests/android", "android/hybrid", "android/shell/java", "scene/tables/scene.json", "modules/packages/clipboard/android/ClipboardText.kt", "modules/schema/src/local/install/audio/Audio.kt", "modules/schema/src/local/install/midi/Midi.kt", "modules/schema/src/local/install/speech-synthesis/Speech.kt", "engine/core-engine/tests/multi_window_1212.rs"]
+paths = ["modules/packages/in-app-browser/android", "modules/packages/in-app-browser/tests/android", "android/hybrid", "contract/corpus/origin-collection.contract", "android/shell/java", "scene/tables/scene.json", "modules/packages/clipboard/android/ClipboardText.kt", "modules/packages/clipboard/tests/android-write/Content.kt", "modules/packages/clipboard/tests/android-write/Framework.kt", "modules/schema/src/local/install/audio/Audio.kt", "modules/schema/src/local/install/camera", "modules/schema/src/local/install/documents/Documents.kt", "modules/schema/src/local/install/microphone/Microphone.kt", "modules/schema/src/local/install/midi/Midi.kt", "modules/schema/src/local/install/speech-synthesis/Speech.kt", "engine/core-engine/tests/multi_window_1212.rs", "engine/core-engine/tests/multi_window_1212", "vector"]
 
-reason = "Check guarded resets with the URL and share bridges linked, exercise URL, share and haptic delivery through JNI and compile the full and stub Kotlin hosts against Android 36. Check speech ranges, scheduled audio and MIDI notes with a controlled voice, track and devices. Run each JVM probe alone so missing tools report exit 77."
+reason = "Check guarded resets with the URL and share bridges linked, exercise URL, share, haptic, orientation, frame count, capture and brightness delivery through JNI and compile the full and stub Kotlin hosts against Android 36. Check when a private element and a brightness request reach the windows. Check speech ranges, scheduled audio, MIDI notes and microphone samples with a controlled voice, track, devices and recorder, the answers of a copy that is too large or too late, and when an app's sounds end with a stand-in output. Post, update, swipe away and end a live activity on APIs 31, 33 and 36. Compile the host with the Material controls and test them on APIs 29, 36 and 37. Run the field and window tests again in a host without `maxlength` and colour schemes, because the code of the limit also ends compositions. Check that camera review reuses the texture bitmap and keeps the shutter crop after a resize on APIs 29 and 36. Run the installed documents provider on APIs 29 and 36 against a document provider with a broken pipe, a renamed file and a full list of kept grants. Run each JVM probe alone so missing tools report exit 77."

@@ -18,6 +18,7 @@ fn delivery_bootstrap_selects_per_app_link() {
             manifest: &manifest,
             part_pin: None,
         }),
+        keeps_secrets: false,
     };
     assert!(classify(&request).unwrap().stampable);
     fs::write(app.path().join("delivery.json"), b"{}").unwrap();

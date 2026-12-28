@@ -168,7 +168,7 @@ extension GestureSessionHost {
     reorder.grips = ctx.enabled
     let seen = Set(ctx.handles.map { UInt64($0.0) })
     for (h64, rec) in reorder.recognizers where !seen.contains(h64) {
-      rec.view?.accessibilityCustomActions = nil
+      if let view = rec.view { setElementActions(.reorder, [], on: view) }
       rec.view?.removeGestureRecognizer(rec)
       reorder.recognizers.removeValue(forKey: h64)
     }
@@ -183,11 +183,11 @@ extension GestureSessionHost {
       rec.isEnabled = !disabled
       reorder.recognizers[h64] = rec
       let grip = reorder.grips[hid]
-      view.accessibilityCustomActions =
+      let actions =
         grip == nil
-        ? nil
+        ? []
         : reorderActions(h64) { title, kind, lid, msg in
-          UIAccessibilityCustomAction(name: title) { [weak self] _ in
+          ElementAction(name: title) { [weak self] _ in
             guard let self, self.reorder.contact.allowsAction, self.reorder.grips[hid] == grip,
               self.moveGrip(hid, kind, lid)
             else { return false }
@@ -196,6 +196,7 @@ extension GestureSessionHost {
             return true
           }
         }
+      setElementActions(.reorder, actions, on: view)
     }
     if !ctx.handles.isEmpty || live || preview.overlay != nil || !preview.displaced.isEmpty {
       drainHaptics()

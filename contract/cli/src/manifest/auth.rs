@@ -10,6 +10,9 @@ use std::path::Path;
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(missing_docs)]
 pub struct AuthManifest {
+    /// `kind: "password"` (RFC 6749 §4.3). The authorization endpoint and the callback are
+    /// empty.
+    pub password: bool,
     pub issuer: String,
     pub authorization_endpoint: String,
     pub token_endpoint: String,
@@ -19,21 +22,21 @@ pub struct AuthManifest {
     pub scopes: Vec<String>,
     pub callback: String,
     pub secret: String,
+    /// `tokenRequest` of a password sign-in, as written: the host that sends it reads it.
+    pub token_request: Option<serde_json::Value>,
 }
 
 impl Manifest {
     /// The common web-target refusal for a manifest selecting native PKCE
     /// without a valid web sign-in configuration (`auth.web`, LLP 1172.009 E5).
     pub fn web_account_refusal(json: &serde_json::Value) -> Option<(String, &'static str)> {
-        if json
-            .pointer("/auth/kind")
-            .and_then(serde_json::Value::as_str)
-            != Some("oauth2-pkce")
-        {
+        let kind = json.pointer("/auth/kind")?.as_str()?;
+        if !matches!(kind, "oauth2-pkce" | PASSWORD) {
             return None;
         }
         match web_auth(json) {
             Ok(Some(_)) => None,
+            Ok(None) if kind == PASSWORD => Some((password_unsupported("web"), WEB_FIX)),
             Ok(None) => Some((
                 "`auth`: account sign-in is not yet supported on the web target".into(),
                 WEB_FIX,
@@ -84,7 +87,28 @@ impl Manifest {
         })
     }
 
-    /// Read and validate PKCE configuration when the manifest selects that auth kind.
+    /// The refusal of `auth.kind: "password"` on a native `target` without a password sheet.
+    pub(crate) fn password_refusal(&self, target: &str) -> Option<CompileError> {
+        let password = self.json.pointer("/auth/kind")?.as_str()? == PASSWORD;
+        (password && !matches!(target, "linux" | "web")).then(|| CompileError {
+            pass: "target",
+            id: "target-account-unsupported".into(),
+            message: password_unsupported(target),
+            span: Span::default(),
+            file: None,
+            related: Box::new([]),
+        })
+    }
+
+    /// [`Self::auth`] for a build of `target`, which refuses a kind it cannot run.
+    pub fn auth_on(&self, target: &str) -> Result<Option<AuthManifest>, String> {
+        match self.password_refusal(target) {
+            Some(refusal) => Err(refusal.message),
+            None => self.auth(),
+        }
+    }
+
+    /// Read and validate the sign-in configuration when the manifest selects an auth kind.
     pub fn auth(&self) -> Result<Option<AuthManifest>, String> {
         let result = Self::provider(&self.json)?;
         web_auth(&self.json)?;
@@ -108,15 +132,18 @@ impl Manifest {
         let apple = auth.remove("apple");
         let scopes = auth.remove("scopes");
         let parameters = auth.remove("authorizationParameters");
+        let token_request = auth.remove("tokenRequest");
         let has_resource = auth.contains_key("resource");
         let has_user_info = auth.contains_key("userInfoEndpoint");
         let mut string = |key: &str| match auth.remove(key) {
             Some(serde_json::Value::String(text)) if !text.is_empty() => Ok(text),
             _ => Err(format!("app.json auth.{key} needs a nonempty string")),
         };
-        if string("kind")? != "oauth2-pkce" {
-            return Err("app.json auth.kind must be `oauth2-pkce`".into());
-        }
+        let password = match string("kind")?.as_str() {
+            "oauth2-pkce" => false,
+            PASSWORD => true,
+            _ => return Err("app.json auth.kind must be `oauth2-pkce` or `password`".into()),
+        };
         let client_id = string("clientId")?;
         if client_id.trim().is_empty() || client_id.chars().any(char::is_control) {
             return Err(
@@ -124,8 +151,12 @@ impl Manifest {
                     .into(),
             );
         }
-        let callback = string("callback")?;
-        if !callback_ok(&callback) {
+        let callback = if password {
+            String::new()
+        } else {
+            string("callback")?
+        };
+        if !password && !callback_ok(&callback) {
             return Err("app.json auth.callback needs a private-use reverse-DNS URI scheme with a path or a DNS host, such as `com.example.app:/oauth` or `com.example.app://oauth`, without a fragment".into());
         }
         callback_query(&callback)?;
@@ -141,6 +172,36 @@ impl Manifest {
             Ok(url)
         };
         let issuer = endpoint("issuer")?;
+        let token_endpoint = endpoint("tokenEndpoint")?;
+        if password {
+            let browser = ["apple", "authorizationParameters"]
+                .into_iter()
+                .zip([apple.is_some(), parameters.is_some()])
+                .find_map(|(key, given)| given.then_some(key));
+            if let Some(key) = browser.or(auth.keys().next().map(String::as_str)) {
+                return Err(format!(
+                    "app.json auth.{key} is not a setting of a `password` sign-in; remove it"
+                ));
+            }
+            return Ok(Some(AuthManifest {
+                password,
+                issuer,
+                authorization_endpoint: String::new(),
+                token_endpoint,
+                user_info_endpoint: None,
+                apple_client: None,
+                client_id,
+                scopes: scopes.map_or(Ok(Vec::new()), |scopes| read_scopes(Some(scopes)))?,
+                callback,
+                secret,
+                token_request,
+            }));
+        }
+        if token_request.is_some() {
+            return Err(
+                "app.json auth.tokenRequest is a setting of a `password` sign-in; remove it".into(),
+            );
+        }
         let mut authorization_endpoint = endpoint("authorizationEndpoint")?;
         let resource = has_resource.then(|| endpoint("resource")).transpose()?;
         let user_info_endpoint = has_user_info
@@ -157,19 +218,12 @@ impl Manifest {
             })
             .transpose()?;
         authorization_query(&mut authorization_endpoint, resource, parameters)?;
-        let token_endpoint = endpoint("tokenEndpoint")?;
         if let Some(key) = auth.keys().next() {
             return Err(format!("app.json auth has unknown key `{key}`; remove it"));
         }
-        let scopes = scopes.and_then(|scopes| serde_json::from_value::<Vec<String>>(scopes).ok())
-            .filter(|scopes| {
-                !scopes.is_empty()
-                    && scopes
-                        .iter()
-                        .all(|s| !s.is_empty() && !s.contains(|c: char| auth_whitespace(c) || c.is_control()))
-            })
-            .ok_or("app.json auth.scopes needs a nonempty array of nonempty strings without whitespace or control characters")?;
+        let scopes = read_scopes(scopes)?;
         Ok(Some(AuthManifest {
+            password,
             issuer,
             authorization_endpoint,
             token_endpoint,
@@ -179,8 +233,25 @@ impl Manifest {
             scopes,
             callback,
             secret,
+            token_request,
         }))
     }
+}
+
+const PASSWORD: &str = "password";
+
+fn password_unsupported(target: &str) -> String {
+    format!("app.json auth.kind `password` is not yet supported on `{target}`. It signs in on Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it")
+}
+
+fn read_scopes(scopes: Option<serde_json::Value>) -> Result<Vec<String>, String> {
+    scopes
+        .and_then(|scopes| serde_json::from_value::<Vec<String>>(scopes).ok())
+        .filter(|scopes| {
+            let bad = |c: char| auth_whitespace(c) || c.is_control();
+            !scopes.is_empty() && scopes.iter().all(|s| !s.is_empty() && !s.contains(bad))
+        })
+        .ok_or_else(|| "app.json auth.scopes needs a nonempty array of nonempty strings without whitespace or control characters".into())
 }
 
 fn second_client(
@@ -377,6 +448,9 @@ pub fn web_auth(json: &serde_json::Value) -> Result<Option<WebAuth>, String> {
         }
         let mut provider =
             Manifest::provider(json)?.ok_or("auth.web needs auth.kind oauth2-pkce")?;
+        if provider.password {
+            return Err("Use auth.web.kind `cookie-session` with auth.kind `password`".into());
+        }
         if provider.user_info_endpoint.is_none() {
             return Err("Set auth.userInfoEndpoint for browser OAuth sign-in".into());
         }
@@ -630,7 +704,6 @@ fn check_headers(
         .iter()
         .flat_map(contract_lower::header_secrets)
         .filter(|(name, span)| !granted(name) && seen.insert(*span))
-        .take(crate::MAX_DIAGNOSTICS)
         .map(|(name, span)| refusal(name, span))
         .collect();
     errors.is_empty().then_some(()).ok_or(errors)

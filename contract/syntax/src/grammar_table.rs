@@ -38,6 +38,7 @@ pub const KEYWORDS: &[&str] = &[
     "fn",
     "font",
     "for",
+    "forget",
     "fragment",
     "from",
     "if",
@@ -191,6 +192,8 @@ pub const PART_PSEUDOS: &[&str] = &[
     "slider-track",
     "slider-fill",
     "slider-thumb",
+    "view-transition-new",
+    "view-transition-old",
 ];
 
 /// Whether `word` is an admitted physical unit suffix (excluding `%`).

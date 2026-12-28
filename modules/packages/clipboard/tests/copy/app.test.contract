@@ -1,0 +1,10 @@
+test "Paste shows when there is something to paste":
+  answer events "kinds" with [at 0 {"text":false,"url":false,"html":false,"image":true}, at 100 {"text":true,"url":true,"html":false,"image":false}]
+  answer call "writeHtml" with "<b>Tea</b> at four"
+  clock +50
+  expect text "offered" == "image"
+  clock +100
+  expect text "offered" == "text url"
+  expect text "paste" == "Paste"
+  tap "message"
+  expect text "copied" == "<b>Tea</b> at four"

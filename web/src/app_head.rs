@@ -80,17 +80,23 @@ impl SiteHead {
         Ok(())
     }
 
-    // Firefox before 162 reads only one import map. Keep the site's position
-    // and attributes, and let the normal document scan hash the merged text.
+    // Firefox before 162 reads only one import map, and none after a module script. Keep the
+    // site's position and attributes, unless `preview`, the head of a preview's module script,
+    // comes before it. Let the normal document scan hash the merged text.
     pub fn combine(
         &self,
         bytes: &mut Vec<u8>,
         range: std::ops::Range<usize>,
         head: &str,
+        preview: Option<&str>,
     ) -> Result<(), String> {
         let mut html = String::from_utf8(std::mem::take(bytes)).map_err(|e| e.to_string())?;
         let markup: String = html.drain(range).collect();
         let at = html.find(head).ok_or("Missing site head")?;
+        let first = match preview {
+            Some(preview) => Some(html.find(preview).ok_or("Missing preview head")?),
+            None => None,
+        };
         if let Some((tag, site)) = &self.map {
             let body = markup
                 .strip_prefix(r#"<script type="importmap">"#)
@@ -105,13 +111,15 @@ impl SiteHead {
                 map["scopes"] = json!(site.scopes);
             }
             let start = at + head.find(tag).ok_or("Missing site import map")?;
-            let text = start + tag.find('>').unwrap() + 1;
-            html.replace_range(
-                text..start + tag.len() - "</script>".len(),
-                &map.to_string().replace('<', "\\u003C"),
+            let text = tag.find('>').unwrap() + 1;
+            let merged = map.to_string().replace('<', "\\u003C");
+            html.replace_range(start..start + tag.len(), "");
+            html.insert_str(
+                first.unwrap_or(start),
+                &format!("{}{merged}</script>", &tag[..text]),
             );
         } else {
-            html.insert_str(at, &markup);
+            html.insert_str(first.unwrap_or(at), &markup);
         }
         *bytes = html.into_bytes();
         Ok(())
@@ -369,6 +377,9 @@ pub(super) fn emit(
     site.head_sources = sources;
     site.head = html;
     let target = m.get("share_target");
+    if m["share_target"]["claim"] == "acknowledged" {
+        return Err("Remove share_target.claim for the web. The browser opens the action route without an inbox.".into());
+    }
     if m.pointer("/share_target/handle").is_some() {
         return Err(
             "Remove share_target.handle for the web. The browser opens the action route directly."

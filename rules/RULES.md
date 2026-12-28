@@ -102,7 +102,7 @@ Every node, style value, write and refusal carries the source range that made it
 
 Everything here is written as if public: no people's names, no other framework, nothing private.
 
-*Checked by:* the merge queue's privacy check (LLP 1177 §6).
+*Checked by:* the privacy check of `scripts/queue check` (LLP 1177 §6).
 
 ## Readying a change
 

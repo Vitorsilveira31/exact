@@ -66,7 +66,7 @@ impl HostBlock {
             }
             for side in [start, end] {
                 s.inset[side] = LengthValue::Auto;
-                if s.margin[side] == LengthValue::Auto {
+                if s.margin[side].is_auto() {
                     s.margin[side] = LengthValue::Px(0.);
                 }
             }
@@ -86,7 +86,7 @@ impl HostBlock {
                     offset.map_or(LengthValue::Auto, |v| LengthValue::Px(v.to_f64() as f32));
                 s.inset[2] = LengthValue::Auto;
             }
-            if self.axes[a] == HostAxis::Maximum || s.size[a] == LengthValue::Auto {
+            if self.axes[a] == HostAxis::Maximum || s.size[a].is_auto() {
                 let edge = if s.box_sizing == BoxSizing::ContentBox {
                     edges[a]
                 } else {

@@ -285,7 +285,7 @@ pub(super) fn placements(plan: &mut Plan) -> Result<(), Vec<CompileError>> {
     Ok(())
 }
 
-fn state_type(plan: &Plan) -> TypesId {
+pub(super) fn state_type(plan: &Plan) -> TypesId {
     plan.slots
         .iter()
         .find(|s| plan.str(s.name) == STATE_SLOT && s.owner.is_none())

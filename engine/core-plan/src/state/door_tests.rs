@@ -48,7 +48,7 @@ component App
     Plan::decode(&compiled.encode()).unwrap()
 }
 
-fn boot(p: &Plan) -> Session {
+pub(super) fn boot(p: &Plan) -> Session {
     let mut links = crate::DYNAMIC;
     links.fetches = Some(exact_core_fetch::FAILURE_RECORDS);
     let mut s = boot_selected(p, 7, Constraints::new(20_480, 40_960), "/", 0., links).unwrap();
@@ -741,9 +741,12 @@ fn installing_the_first_ticket_and_sample_allocates_nothing() {
     )
     .unwrap();
     let call = Question::Ask {
+        #[cfg(exact_shared_answers)]
+        taken: None,
         args: Default::default(),
         work: Work::Call(Call {
             forced: false,
+            refresh: false,
             target: "a".into(),
             source: "read".into(),
             args: Value::list(vec![]).to_bytes(),
@@ -789,7 +792,12 @@ component App
     let mut prepare = || {
         host.changed(false);
         session
-            .prepare_geometry(&mut host, || (Default::default(), None, false))
+            .prepare_geometry(
+                &mut host,
+                || (Default::default(), None, false),
+                |_, _| [0.; 2],
+                |_, _| None,
+            )
             .unwrap();
     };
     prepare();
@@ -817,7 +825,7 @@ component Editor:
       text `${pending(saved)} ${failed(saved)}`
 "#;
 
-fn press(s: &mut Session, name: &str) {
+pub(super) fn press(s: &mut Session, name: &str) {
     s.dispatch(s.target(name).unwrap(), EventKind::Press, None)
         .unwrap();
 }
@@ -870,5 +878,130 @@ fn an_idle_save_does_not_pin_the_sending_address() {
         assert!(s.data().unwrap().observers().unwrap().is_empty());
         press(&mut s, "toggle");
         assert!(observed(&s, &[]).contains("false false"));
+    }
+}
+
+fn replying(mode: &str) -> Session {
+    let source = format!(
+        r#"component App:
+  state log = ""
+  action first:
+    send decided = decide()
+  action second:
+    send revoked = revoke()
+  action clear:
+    decided = none
+  action note(r: number):
+    log = `${{log}}${{r}},`
+  mutation decided as shape number {mode} then note
+  mutation revoked as shape number then note
+    on failed(e):
+      log = `${{log}}${{e.message}},`
+      revoked = none
+  view:
+    text log
+"#
+    );
+    let p = contract::compile(&source).unwrap_or_else(|e| panic!("{e}"));
+    boot(&Plan::decode(&p.encode()).unwrap())
+}
+
+fn sent(s: &mut Session, action: u32) -> Capability {
+    s.action(ActionsId(action), &[]).unwrap();
+    s.take_calls().pop().unwrap().capability
+}
+
+#[test]
+fn a_reply_handler_keeps_its_answer_after_the_slot_changes() {
+    let mut s = replying("");
+    let cap = sent(&mut s, 0);
+    s.deliver_answer_unlanded(cap, Ok(Value::Number(7.)), None)
+        .unwrap();
+    s.action(ActionsId(2), &[]).unwrap();
+    assert_eq!(s.slot(s.plan.mutations[0].slot), Some(&Value::NONE));
+    s.run_due().unwrap();
+    log(&s, "7,");
+    // A later answer replaces the slot before either handler runs.
+    for n in [1., 2.] {
+        let cap = sent(&mut s, 0);
+        s.deliver_answer_unlanded(cap, Ok(Value::Number(n)), None)
+            .unwrap();
+    }
+    s.run_due().unwrap();
+    log(&s, "7,1,");
+    s.run_due().unwrap();
+    log(&s, "7,1,2,");
+    assert_eq!(s.due(), None);
+}
+
+#[test]
+fn mutations_share_a_reply_handler_beside_a_failure_handler() {
+    let mut s = replying("queue");
+    let first = sent(&mut s, 0);
+    s.action(ActionsId(0), &[]).unwrap();
+    let other = sent(&mut s, 1);
+    s.deliver_answer_unlanded(first, Ok(Value::Number(1.)), None)
+        .unwrap();
+    // A refused turn leaves the answer for the next attempt.
+    s.core.limits().outcome_records = s.core.outcomes().len();
+    assert!(s.run_due().is_err());
+    s.core.limits().outcome_records = usize::MAX;
+    s.run_due().unwrap();
+    log(&s, "1,");
+    assert!(s.take_calls().is_empty());
+    s.run_due().unwrap();
+    let next = s.take_calls().pop().unwrap().capability;
+    s.deliver_answer_at(other, failure("lost"), None).unwrap();
+    s.deliver_answer_at(next, failure("unheard"), None).unwrap();
+    log(&s, "1,lost,");
+    let again = sent(&mut s, 1);
+    s.deliver_answer_at(again, Ok(Value::Number(3.)), None)
+        .unwrap();
+    log(&s, "1,lost,3,");
+    assert_eq!(s.due(), None);
+}
+
+#[test]
+fn a_reply_handler_keeps_its_component_captures() {
+    let p = contract::compile(
+        r#"component App:
+  view:
+    column:
+      for row in ["A", "B"] key=row:
+        Row(label=row)
+      Tally(by=10)
+component Row(label: string):
+  state message = ""
+  mutation saved as shape number then done
+  action done(n: number):
+    message = `${label}${n}`
+  action save:
+    send saved = store()
+  view:
+    button press=save testId=label:
+      text message
+component Tally(by: number):
+  state sum = 0
+  mutation saved as shape number then done
+  action done(n: number):
+    sum = by * n
+  action save:
+    send saved = store()
+  view:
+    button press=save testId="C":
+      text sum.toString()
+"#,
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut s = boot(&p);
+    for (n, name) in ["B", "A", "C"].iter().enumerate() {
+        press(&mut s, name);
+        let cap = s.take_calls().pop().unwrap().capability;
+        s.deliver_answer_at(cap, Ok(Value::Number(n as f64 + 1.)), None)
+            .unwrap();
+    }
+    let view = observed(&s, &[]);
+    for text in ["A2", "B1", "30"] {
+        assert!(view.contains(text), "{view}");
     }
 }

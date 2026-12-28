@@ -9,9 +9,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         id: SlotId,
         kind: EventKind,
-        (key, record): (String, Value),
+        (key, mut record): (String, Value),
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        if exact_core_plan::EVENT_FACTS {
+            if let Some(session) = &self.session {
+                record = session.mark_prevented(record);
+            }
+        }
         let Some(handler) = self.session.as_ref().and_then(|s| s.handler_row(id, kind)) else {
             return Verdict::Dropped;
         };
@@ -35,6 +40,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
 
+    /// Whether the action of a handler ends with a `TextRange` that the event supplies.
+    #[cfg(all(
+        exact_native,
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_text_ranges)
+    ))]
+    pub(in super::super) fn takes_text_range(&self, id: SlotId, kind: EventKind) -> bool {
+        let row = self.session.as_ref().and_then(|s| s.handler_row(id, kind));
+        row.is_some_and(|row| {
+            let params = self.plan.action(row.action).params;
+            params.len > row.args.len
+                && (params.iter().last())
+                    .is_some_and(|p| self.plan.is_text_range(self.plan.param(p).ty))
+        })
+    }
+
     pub(in super::super) fn deliver_action_args(
         &mut self,
         id: SlotId,
@@ -42,7 +63,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         extra_args: &[Value],
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let sample = self.prepare_input();
+        let sample = self.prepare_input(Some(id));
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_at_args(id, kind, extra_args, sample);
         self.finish_input(id, kind, None, result, writes)
@@ -55,7 +76,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         release: exact_engine_api::MouseRelease,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let clock = self.prepare_input();
+        let clock = self.prepare_input(Some(id));
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_press_at(id, clock, &|session| {
             let node = self.view.numbers.held(id).expect("shown control");
@@ -71,15 +92,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         payload: Option<Value>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
-        let sample = self.prepare_input();
+        let sample = self.prepare_input(Some(id));
         let session = self.session.as_mut().expect("mounted target");
         let result = session.dispatch_at(id, kind, payload, sample);
         self.finish_input(id, kind, None, result, writes)
     }
 
-    pub(in super::super) fn prepare_input(&mut self) -> Option<f64> {
+    pub(in super::super) fn prepare_input(&mut self, _origin: Option<SlotId>) -> Option<f64> {
         #[cfg(not(exact_core_no_std))]
-        self.sync_geometry_frames();
+        self.sync_input_frames(_origin);
         self.sample_turn_clock()
     }
 
@@ -91,10 +112,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         result: Result<Vec<SlotsId>, exact_core_plan::ActionError>,
         writes: &mut Vec<Write>,
     ) -> Verdict {
+        let hostless = self.hostless_input();
         let session = self.session.as_mut().expect("mounted target");
         let changed = match result {
             Ok(changed) => changed,
+            // A module's view can send an event that this mount does not listen to.
+            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+            Err(exact_core_plan::ActionError::Event(
+                exact_core_plan::EventError::MissingHandler(EventKind::Message),
+            )) => return Verdict::Accepted,
             Err(error) => {
+                // As on the web, an event that nobody listens to does nothing in an app. A session
+                // without a host refuses it, so that a test names the missing handler.
+                use exact_core_plan::{ActionError, EventError};
+                let unheard = matches!(error, ActionError::Event(EventError::MissingHandler(_)));
                 self.log.refused.push((
                     self.log.next_index(),
                     refusal::Reason::Action(ActionRefusal::new(
@@ -103,7 +134,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         false,
                     )),
                 ));
-                return Verdict::CommitRefused;
+                return match unheard && !hostless {
+                    true => Verdict::Dropped,
+                    false => Verdict::CommitRefused,
+                };
             }
         };
         let offset_only =
@@ -111,7 +145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.append_writes(&changed, writes);
         let windows = self.project_changes(&changed, offset_only);
         #[cfg(not(exact_core_no_std))]
-        self.collect_host_commands(Some(id));
+        self.collect_host_commands(Some((id, kind)));
         self.apply_changes(windows);
         #[cfg(all(exact_native, exact_invokers, not(exact_core_no_std)))]
         if kind == EventKind::Press && self.view.dialogs.selected && !changed.is_empty() {

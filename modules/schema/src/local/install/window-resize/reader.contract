@@ -1,0 +1,13 @@
+use WindowResize, windowResize from "local/window-resize"
+
+component Reader:
+  resource drag = windowResize() as shape WindowResize else empty()
+  state thumbnails = 0
+  task redraw when drag.completed > 0 key=drag.completed:
+    change(regenerate)
+  action regenerate:
+    thumbnails = thumbnails + 1
+  view:
+    column:
+      text (drag.active ? "Resizing" : "Ready") testId="status"
+      text `Thumbnail updates: ${thumbnails}`

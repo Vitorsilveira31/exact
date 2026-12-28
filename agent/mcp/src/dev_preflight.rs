@@ -14,7 +14,8 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     json_encoded_len, jsonrpc_error, jsonrpc_result, parse_rpc_frame, push_json_item_len,
-    serve_jsonl_stdio, RpcFrame, SessionBudget, SessionBudgetUsage, MCP_PROTOCOL_VERSION,
+    serve_jsonl_stdio, RpcFrame, SessionBudget, SessionBudgetUsage, MAX_FRAME_BYTES,
+    MCP_PROTOCOL_VERSION,
 };
 
 /// Maximum decoded UTF-8 bytes accepted for a single source file or `check_source` buffer.
@@ -137,7 +138,7 @@ impl DevPreflightSession {
 
     /// Handles one JSON-RPC 2.0 / MCP request line. Returns `None` for notifications.
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
-        let (id, method, params) = match parse_rpc_frame(line) {
+        let (id, method, params) = match parse_rpc_frame(line, MAX_FRAME_BYTES) {
             RpcFrame::Request(id, method, params) => (id, method, params),
             RpcFrame::Reply(reply) => return Some(reply),
             RpcFrame::Ignore => return None,

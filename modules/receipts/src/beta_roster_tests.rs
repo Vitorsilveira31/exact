@@ -72,14 +72,14 @@ fn full_support_and_evidence() -> (HostSupportTable, HourlyModuleEvidence) {
 }
 
 #[test]
-fn locked_beta_roster_passes_with_six_attended_and_nine_unattended() {
-    assert_eq!(BETA_ROSTER.len(), 15);
+fn locked_beta_roster_passes_with_seven_attended_and_nine_unattended() {
+    assert_eq!(BETA_ROSTER.len(), 16);
     assert_eq!(
         BETA_ROSTER
             .iter()
             .filter(|p| p.receipt_class == ReceiptClass::Attended)
             .count(),
-        6
+        7
     );
     assert_eq!(
         BETA_ROSTER

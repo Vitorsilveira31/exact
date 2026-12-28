@@ -1,0 +1,14 @@
+{
+  "app": { "id": "org.example.feeds", "name": "Feeds" },
+  "host": { "ios": { "minimumOS": "17.0" } },
+  "packages": ["@exact/background", "local/feeds"],
+  "grants": ["background.sync"],
+  "background_tasks": [
+    {
+      "id": "feeds",
+      "kind": "refresh",
+      "handler": "refreshFeeds",
+      "constraints": { "network": "any" }
+    }
+  ]
+}

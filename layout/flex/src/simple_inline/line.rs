@@ -1,5 +1,7 @@
 //! The flexible lengths of a line (CSS Flexbox 1 §9.7), and the automatic minimums (§4.5) that
 //! are measured only where the line needs them.
+use super::grower::holds_zero_basis;
+use super::images::settle_images;
 use super::support::{
     fill_deferred_minimums, height_sets_width, resolve_line_flex, reveal_held_bases,
     ContainerMetrics, OptU, SimpleItem, SimpleLine,
@@ -36,7 +38,9 @@ pub(super) fn auto_min_for_opt_base(
     if min <= base {
         return Some(ZERO);
     }
-    it.is_leaf().then_some(min)
+    // After an edit the general solver takes the row: what it records of such a container lets
+    // later edits stop inside it.
+    (it.is_leaf() || !cold.edits()).then_some(min)
 }
 
 /// The automatic minimum of an item where that is over `enough`, else a size from it to
@@ -80,6 +84,32 @@ pub(super) fn resolve_line(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<()> {
+    // Below negative margins, a column as tall as its content has room for its items to grow, and
+    // they share it from a basis of zero otherwise than from their contents.
+    if line.hyp_sum < 0 && m.c_inner[m.a].is_none() && holds_zero_basis(items, ctx.tree) {
+        return None;
+    }
+    flex_line(line, items, capacity, m, env, ctx, cold, budget, depth)?;
+    if m.has_image {
+        line.reads_height = !settle_images(m, items, ctx.tree, env, cold.leaf_memos)?;
+    }
+    Some(())
+}
+
+/// Resolves the flexible lengths of the line.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn flex_line(
+    line: &mut SimpleLine,
+    items: &mut [SimpleItem],
+    capacity: i64,
+    m: &ContainerMetrics,
+    env: EnvRevision,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+    depth: u8,
+) -> Option<()> {
     let given = (env, m.item_basis[0]);
     while line.unmeasured && items.iter().any(|it| it.tried.is_some()) {
         // Targets that all reach their minimums fit the line, so it grows with those counted
@@ -103,22 +133,22 @@ pub(super) fn resolve_line(
         }
         return Some(());
     }
-    if items.iter().any(|it| it.base_clamped() && it.shrink > 0.) {
-        return None;
-    }
     reveal_held_bases(items, m, env, ctx, cold, budget)?;
     if m.a == 1 {
         return resolve_line_flex(items, capacity, false, 1);
     }
-    fill_deferred_minimums(items, ctx.tree, env, cold.leaf_memos)?;
+    let tree = ctx.tree;
+    fill_deferred_minimums(items, tree, env, cold.leaf_memos)?;
     for it in items.iter_mut() {
         if cold.recording_obs() {
             it.set_shrinks(it.shrink > 0.);
         }
-        if !it.needs_auto_min() || factor(it.shrink) == 0. || !it.is_container() {
+        if !it.needs_auto_min() || factor(it.shrink) == 0. {
             continue;
         }
-        if height_sets_width(m, ctx, cold, it.node) {
+        if tree.style(it.node).leaf_sizing.is_replaced()
+            || it.is_container() && height_sets_width(m, ctx, cold, it.node)
+        {
             return None;
         }
         it.tried = OptU::some(U::MAX);
@@ -141,13 +171,19 @@ fn grow_line(line: &SimpleLine, items: &mut [SimpleItem], capacity: i64, a: usiz
         let g = factor(it.grow);
         g > 0. && (g < 1. || g < line.grow_total)
     };
-    if (items.iter()).any(|it| it.base_held_at_minimum(a) && shares(it)) {
+    let free = capacity - (line.hyp_sum - line.extras);
+    // A width measured up to the maximum does not show whether the content is wider: only an item
+    // whose content is not takes part in the shares. A share under a unit leaves no trace of that.
+    let hides_share = |it: &SimpleItem| {
+        it.base_clamped() && free as f64 * factor(it.grow) < line.grow_total.max(1.)
+    };
+    if (items.iter()).any(|it| (it.base_held_at_minimum(a) || hides_share(it)) && shares(it)) {
         return None;
     }
-    if line.grow_clamped || line.grow_total < 1. {
+    if line.grow_clamped > 0 || line.grow_total < 1. {
         return resolve_line_flex(items, capacity, true, a);
     }
-    let mut shares = PhaseShares::new(capacity - (line.hyp_sum - line.extras));
+    let mut shares = PhaseShares::new(free);
     for it in items.iter_mut().rev() {
         let share = shares.next(factor(it.grow), it.through);
         let raw = i64::from(it.hypothetical.raw()) + share;
@@ -189,7 +225,7 @@ fn measure_minimums(
             }
             let hypothetical = it.hypothetical.max(min);
             line.hyp_sum += i64::from((hypothetical - it.hypothetical).raw());
-            line.grow_clamped |= hypothetical != it.base;
+            line.grow_clamped += u32::from(hypothetical != it.base);
             it.hypothetical = hypothetical;
             it.target = hypothetical;
         } else if tried {

@@ -2,16 +2,21 @@ check = """cargo test -p exact-apple-tool --test button_metrics --test clipboard
     --test images --test motion_ios --test pull_to_refresh --test scroll_edge --test slider \
     -- --ignored --exact --test-threads=1 \
     button_metrics_match_independent_controls_before_mount a_contract_control_writes_the_last_committed_text \
-    live_frame_span_requires_complete_intervals \
+    a_chart_is_copied_from_a_fullscreen_route_and_while_a_dialog_opens \
+    frame_health_runs_without_a_visible_card live_frame_span_requires_complete_intervals \
+    date_picker_limits_selection_to_enabled_options a_color_well_previews_while_open_and_saves_once \
     empty_day_is_unselected_until_chosen read_only_pickers_keep_their_values \
-    a_reminder_past_midnight_stays_in_its_limits \
+    show_picker_only_opens_a_live_enabled_control multiple_dates_keep_selection_across_months \
+    wheel_select_tracks_the_bound_value_through_an_insertion \
+    a_reminder_past_midnight_stays_in_its_limits a_time_wheel_offers_only_its_steps \
     reuse::image_loader_confines_app_files_and_reads_replacements \
     ios_simulator_motion_host_runtime_probe ios_pull_to_refresh_runtime_probe \
     ios_scroll_edge_host_runtime_probe_on_simulator ios_scroll_edge_p9_linked_binary_symbol_gate \
-    only_the_range_product_links_a_slider slider_delivers_snapped_input_then_one_change"""
+    only_the_range_product_links_a_slider slider_delivers_snapped_input_then_one_change \
+    stepper_previews_while_held_and_saves_on_release"""
 
 builds = "Compile Swift probes and link simulator products for the control and image tests."
-exclusive = ["simulator", "target/skelios/simulator-hello-release"]
+exclusive = ["simulator", "cache:apple-session", "target/skelios/simulator-hello-release"]
 prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
 
 gate = false
@@ -21,4 +26,4 @@ package = "exact-apple-tool"
 paths = ["apple", "scene", "engine", "apps/hello", "apps/apple-images"]
 requires = ["xcrun --find simctl"]
 
-reason = "Use one simulator at a time for button metrics, clipboard writes, live frame spans, dates, image file access, motion, refresh, scroll edges and sliders."
+reason = "Use one simulator at a time for button metrics, clipboard writes, live frame spans, dates, image file access, motion, refresh, scroll edges, sliders and steppers."

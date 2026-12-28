@@ -1,33 +1,11 @@
 //! Native libraries that an app approves in its selected Android archives (LLP 1172.008.003 D3).
 
-use super::{Rules, Runtime};
+use super::Runtime;
 use crate::Result;
 use exact_module_schema::local;
 use serde::Deserialize;
 use std::collections::btree_map::{BTreeMap, Entry};
 use std::path::Path;
-
-/// Libraries with JNI count on these rules from Android's `proguard-android-optimize.txt` and from
-/// `androidx.annotation`. Native code finds the classes and methods by name.
-const RULES: [(&str, &str); 5] = [
-    (
-        "-keepclasseswithmembernames,includedescriptorclasses class ",
-        "** { native <methods>; }",
-    ),
-    ("-keep @androidx.annotation.Keep class ", "** { *; }"),
-    (
-        "-keepclasseswithmembers class ",
-        "** { @androidx.annotation.Keep <methods>; }",
-    ),
-    (
-        "-keepclasseswithmembers class ",
-        "** { @androidx.annotation.Keep <fields>; }",
-    ),
-    (
-        "-keepclasseswithmembers class ",
-        "** { @androidx.annotation.Keep <init>(...); }",
-    ),
-];
 
 #[derive(Deserialize)]
 pub(super) struct Native {
@@ -53,6 +31,12 @@ impl Natives {
             approved: approved.into_iter().map(|key| (key, false)).collect(),
             ..Self::default()
         })
+    }
+
+    pub(super) fn allow(&mut self, (owner, entry): (&str, &str)) {
+        self.approved
+            .entry((owner.into(), entry.into()))
+            .or_default();
     }
 
     pub(super) fn add(&mut self, id: &str, native: Native, stage: Option<&Path>) -> Result<()> {
@@ -95,25 +79,10 @@ impl Natives {
 
     /// The digest of each file, for the receipt.
     pub(super) fn publish(&self, runtime: &mut Runtime) {
-        if self.selected.is_empty() {
-            return;
-        }
-        runtime.natives = self
-            .selected
-            .iter()
-            .map(|(name, (digest, _))| (name.clone(), digest.clone()))
-            .collect();
-        // The caller of a native method can be in another archive than its library. Line 0 marks
-        // rules that no library wrote.
-        runtime.rules.push(Rules {
-            source: "app.json android.contributions".into(),
-            scope: runtime.classes.keys().cloned().collect(),
-            directives: RULES
-                .iter()
-                .map(|&(head, spec)| (head.into(), spec.into(), None, 0))
-                .collect(),
-            omitted: vec![],
-        });
+        let files = self.selected.iter();
+        runtime
+            .files
+            .extend(files.map(|(name, (digest, _))| (name.clone(), digest.clone())));
     }
 }
 

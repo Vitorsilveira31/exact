@@ -579,13 +579,15 @@ for (const development of modes) {
 }
 
 test('the resource check detects a refused value kept by the release turn', async () => {
-  const [answer, pause, resume] = Array.from({ length: 3 }, () => Promise.withResolvers());
-  const page = await resourcePage(false, { answer: [answer], pause: [pause], resume: [resume] }, 'keep refused resource');
+  const [answer, again, pause, resume] = Array.from({ length: 4 }, () => Promise.withResolvers());
+  const page = await resourcePage(false, { answer: [answer, again], pause: [pause], resume: [resume] }, 'keep refused resource');
   answer.resolve('rejected\0value');
   await page.delivered(1);
   expect(await page.reading()).toEqual(['ready', 'empty', null]);
+  // The page asks for the answer again once it resumes.
   pause.resolve(true);
   resume.resolve(true);
+  again.resolve('fresh');
 });
 
 for (const development of modes) test(`custom properties reach a linked stylesheet, development=${development}`, async () => {

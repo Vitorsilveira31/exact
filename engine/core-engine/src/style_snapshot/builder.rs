@@ -1,6 +1,7 @@
 use super::index::{eval_literal, PlanIndex};
 use super::*;
-use exact_core::keyed::schedule::Site;
+use exact_core::keyed::schedule::{PackedSite, Site};
+use exact_core_plan::{OwnedState, RowKeys};
 use exact_kernel_style::{safe_area::Policy, PropId, PropValue};
 
 pub(super) type SharedToken = Rc<(Vec<String>, String)>;
@@ -17,6 +18,8 @@ pub(super) struct Builder<'a> {
     pub(super) plan: &'a Plan,
     pub(super) index: &'a PlanIndex,
     pub(super) eval: &'a EvalState,
+    /// The state of the mounted instances, when the snapshot is that of a session.
+    owned: Option<OwnedState<'a>>,
     pub(super) ops: Vec<Op>,
     pub(super) next_id: ViewId,
     pub(super) row_ordinals: bool,
@@ -87,12 +90,18 @@ fn apply_style_binding(
 }
 
 impl<'a> Builder<'a> {
-    pub(super) fn new(plan: &'a Plan, index: &'a PlanIndex, eval: &'a EvalState) -> Self {
+    pub(super) fn new(
+        plan: &'a Plan,
+        index: &'a PlanIndex,
+        eval: &'a EvalState,
+        owned: Option<OwnedState<'a>>,
+    ) -> Self {
         let est = plan.nodes.len().max(16);
         Self {
             plan,
             index,
             eval,
+            owned,
             ops: Vec::with_capacity(est * 3),
             next_id: 1,
             row_ordinals: false,
@@ -121,6 +130,23 @@ impl<'a> Builder<'a> {
         self.frames_cached = None;
     }
 
+    /// The place of the instance that the walk stands in.
+    fn place(&self) -> usize {
+        self.owned.as_ref().map_or(0, OwnedState::place)
+    }
+
+    fn step(&mut self, place: usize, parent: Option<NodesId>, items: &[PackedSite], at: usize) {
+        if let Some(owned) = &mut self.owned {
+            owned.child(place, parent, items.iter().map(|item| item.unpack()), at);
+        }
+    }
+
+    fn enter(&mut self, tag: &str, id: u32) {
+        if let Some(owned) = &mut self.owned {
+            owned.enter(&format!("{tag}{id}"));
+        }
+    }
+
     fn pop_frame(&mut self) {
         self.frames_cached = None;
         self.frames.pop();
@@ -138,11 +164,13 @@ impl<'a> Builder<'a> {
 
     pub(super) fn build_roots(&mut self) {
         let _theme_tables = bridge::hold_theme_tables(self.plan);
-        let prev_tuple = bridge::set_tuple(0);
-        let _theme_scope = (!self.plan.theme.is_empty())
-            .then(|| exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, 0)));
+        let tuple = self.eval.mode;
+        let prev_tuple = bridge::set_tuple(tuple);
+        let _theme_scope = (!self.plan.theme.is_empty()).then(|| {
+            exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, tuple))
+        });
         let mut roots = Vec::new();
-        self.collect_children_into(None, None, 0, None, &mut roots);
+        self.collect_children_into(None, None, tuple, None, &mut roots);
         self.ops
             .extend(roots.into_iter().map(|id| Op::AttachRoot { id }));
         bridge::set_tuple(prev_tuple);
@@ -158,7 +186,9 @@ impl<'a> Builder<'a> {
     ) {
         let items = self.index.children(parent, arm);
         out.reserve(items.len());
-        for &item in items {
+        let place = self.place();
+        for (at, &item) in items.iter().enumerate() {
+            self.step(place, parent, items, at);
             let scope = self
                 .eval
                 .failure_reads
@@ -185,6 +215,7 @@ impl<'a> Builder<'a> {
                         carrier_region,
                         props: props.into_boxed_slice(),
                     });
+                    self.enter("u", id);
                     self.init_arm_slots(def.arm);
                     self.slot_links
                         .push((u.def, slot_arm, caller_frames, use_id));
@@ -208,6 +239,7 @@ impl<'a> Builder<'a> {
                     let saved_cached = self.frames_cached.take();
                     let tail = self.slot_links.split_off(pos);
                     std::mem::swap(&mut self.frames, &mut saved_frames);
+                    self.enter("s", id);
                     self.collect_children_into(None, Some(slot_arm), tuple, caller_use, out);
                     std::mem::swap(&mut self.frames, &mut saved_frames);
                     self.frames_cached = saved_cached;
@@ -225,9 +257,9 @@ impl<'a> Builder<'a> {
             return;
         };
         for &sid in owned_slots.iter() {
-            if let Ok(v) = self
-                .eval
-                .eval_in(self.plan, self.plan.slot(sid).init, &self.frames)
+            let held = self.owned.as_ref().and_then(|owned| owned.slot(sid));
+            let init = self.plan.slot(sid).init;
+            if let Some(v) = held.or_else(|| self.eval.eval_in(self.plan, init, &self.frames).ok())
             {
                 self.frames
                     .last_mut()
@@ -246,6 +278,7 @@ impl<'a> Builder<'a> {
         item: &Value,
         index: usize,
         counts: &mut Option<HashMap<String, usize>>,
+        (place, keys): (usize, &mut RowKeys),
     ) {
         self.push_frame(FrameKind::Row {
             region: region_id.0,
@@ -283,6 +316,9 @@ impl<'a> Builder<'a> {
         }) = self.frames.last_mut().and_then(Rc::get_mut)
         {
             (*key, *key_value) = next;
+            if let Some(owned) = &mut self.owned {
+                owned.row(place, key_value, keys);
+            }
             if let Some(counts) = counts {
                 let count = counts.entry(key.clone()).or_default();
                 *ordinal = *count;
@@ -322,6 +358,7 @@ impl<'a> Builder<'a> {
                         },
                         None => FrameKind::When { region, arm: idx },
                     });
+                    self.enter("", idx as u32);
                     self.init_arm_slots(arm);
                     self.collect_children_into(None, Some(arm), tuple, use_id, out);
                     self.pop_frame();
@@ -336,8 +373,10 @@ impl<'a> Builder<'a> {
                     out.reserve(items.len());
                 }
                 let mut counts = self.row_ordinals.then(HashMap::new);
+                let (place, mut keys) = (self.place(), RowKeys::default());
                 for (index, item) in items.iter().enumerate() {
-                    self.push_row_frame(region_id, r.key, item, index, &mut counts);
+                    let at = (place, &mut keys);
+                    self.push_row_frame(region_id, r.key, item, index, &mut counts, at);
                     self.init_arm_slots(arm);
                     self.collect_children_into(None, Some(arm), tuple, use_id, out);
                     self.pop_frame();
@@ -610,8 +649,14 @@ impl<'a> Builder<'a> {
                 rows.reserve(cap);
                 children.reserve(cap);
                 let mut counts = self.row_ordinals.then(HashMap::new);
+                let sites = self.index.children(Some(node_id), None);
+                let rows_at = |site: &PackedSite| site.unpack() == Site::Branch(region_id.0);
+                let position = sites.iter().position(rows_at).unwrap_or_default();
+                self.step(self.place(), Some(node_id), sites, position);
+                let (place, mut keys) = (self.place(), RowKeys::default());
                 for (index, item) in items.iter().take(cap).enumerate() {
-                    self.push_row_frame(region_id, r.key, item, index, &mut counts);
+                    let at = (place, &mut keys);
+                    self.push_row_frame(region_id, r.key, item, index, &mut counts, at);
                     self.init_arm_slots(row_arm);
                     let before = children.len();
                     self.collect_children_into(None, Some(row_arm), tuple, use_id, children);

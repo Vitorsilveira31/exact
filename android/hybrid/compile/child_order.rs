@@ -72,7 +72,7 @@ fn can_rank(plan: &Plan, node: &NodesRow, parent: &NodesRow) -> bool {
             Some(TintColor) if kind == NodeType::Image => {}
             Some(PositionType) if always_popover => return b.direct_text(plan) != Some("static"),
             _ if always_popover => return false,
-            Some(ZIndex) => {
+            Some(ZIndex | Order) => {
                 // A positioned child already qualifies through PositionType.
                 if !node_bindings(plan, parent).any(|d| {
                     d.is_style(Display)
@@ -86,7 +86,10 @@ fn can_rank(plan: &Plan, node: &NodesRow, parent: &NodesRow) -> bool {
         }
         possible(plan, &b, |v| {
             match exact_core_link::parse_style(plan, &b, v) {
-                Some(Declaration::Clear | Declaration::Set(StyleValue::Keyword(0))) => false,
+                Some(
+                    Declaration::Clear
+                    | Declaration::Set(StyleValue::Keyword(0) | StyleValue::Integer(0)),
+                ) => false,
                 Some(Declaration::Paint(op)) => match op.value {
                     PaintValue::Opacity(bits) => f32::from_bits(bits) < 1.,
                     PaintValue::None | PaintValue::Index(None) => false,

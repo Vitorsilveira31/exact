@@ -15,6 +15,10 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
+
   func resetForRecycle(newId: UInt32) {
     close()
     host = nil
@@ -38,7 +42,9 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
     guard let node = snapshot.node(id) else { return }
     let time = PickerValue(
       kind, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
-    if host !== view || id != nodeId || generation != node.generation || disabled || value != time {
+    if host !== view || id != nodeId || generation != node.generation || disabled
+      || snapshot.inert(id) || value != time
+    {
       close()
     }
     if host == nil {
@@ -78,9 +84,8 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
     open(field)
     field.calendar = value.calendar
     field.timeZone = value.calendar.timeZone
-    if kind == .time, let upper = value.upper, upper.timeIntervalSince1970 >= 86_400 {
-      field.delegate = self
-    } else {
+    if overnight || value.minuteStep > 1 { field.delegate = self }
+    if !overnight {
       field.minDate = value.lower
       field.maxDate = value.upper
     }
@@ -107,6 +112,13 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
     if panel.isShown { edit = (panel, field, done) }
   }
 
+  private var overnight: Bool {
+    guard kind == .time, let upper = value?.upper else { return false }
+    return upper.timeIntervalSince1970 >= 86_400
+  }
+
+  // AppKit moves by a minute. One minute up goes to the next step, any other time to the step
+  // before it.
   // AppKit would clamp a typed hour on its own day. Take the nearest allowed time on either day,
   // and in either half of a day that shows AM and PM. An arrow key or the stepper
   // moves by an hour at most and stops at the ends.
@@ -115,14 +127,18 @@ class MacTimePicker: NSButton, NSPopoverDelegate, NSDatePickerCellDelegate {
     validateProposedDateValue proposed: AutoreleasingUnsafeMutablePointer<NSDate>,
     timeInterval _: UnsafeMutablePointer<TimeInterval>?
   ) {
-    guard let lower = value?.lower, let upper = value?.upper else { return }
-    let date = proposed.pointee as Date
+    guard let value else { return }
+    let next = proposed.pointee as Date
+    let rise = next.timeIntervalSince(cell.dateValue)
+    let date = value.stepped(next, rise > 0 && rise <= 60 ? .up : .down)
+    proposed.pointee = date as NSDate
+    guard overnight, let lower = value.lower, let upper = value.upper else { return }
     func clamped(_ date: Date) -> Date { min(max(lower, date), upper) }
     var shifts = [0.0]
     let event = NSApp.currentEvent
     let typed =
       event?.type == .keyDown && event?.specialKey != .upArrow && event?.specialKey != .downArrow
-    let change = abs(date.timeIntervalSince(cell.dateValue))
+    let change = abs(rise)
     if change > 3_600 || change == 3_600 && typed {
       shifts += [86_400, -86_400]
       if [.oneToTwelve, .zeroToEleven].contains(Locale.current.hourCycle) {

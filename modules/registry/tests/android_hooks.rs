@@ -1,6 +1,6 @@
 //! Every slice of the Beta roster is what its schema declares on Android: a served slice
 //! links through the closure solver, an adapter file of its own implements that slice's
-//! Kotlin interface or presentation entry point, the closure asks for exactly the permissions the adapter's
+//! Kotlin interface or generated calls, the closure asks for exactly the permissions the adapter's
 //! platform calls need, and each class its manifest fragments register is declared by
 //! that adapter; a refused slice is refused by the solver with its declared reason, and
 //! no adapter implements it. An app that reaches no slice gains nothing (LLP 1172.008 E3,
@@ -26,16 +26,19 @@ enum Android {
     /// Served by the adapter file (in the package's `android/`) that implements the slice's
     /// generated interface, whose platform calls need these permissions.
     Served(&'static str, &'static [&'static str]),
-    /// The hybrid host generates calls to each presenting operation in this file.
-    Presentation(&'static str),
-    /// The hybrid host generates calls to each ordinary operation in this file, whose
-    /// platform calls need these permissions.
-    Called(&'static str, &'static [&'static str]),
+    /// The hybrid host generates calls to each operation in this file, or to each stream of a
+    /// slice without operations. Their platform calls need these permissions. The operations
+    /// listed last present from a press.
+    Called(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    ),
     /// Refused with a declared reason that carries this phrase.
     Refused(&'static str),
 }
 
-use Android::{Called, Presentation, Refused, Served};
+use Android::{Called, Refused, Served};
 
 const COARSE_LOCATION: &str = "android.permission.ACCESS_COARSE_LOCATION";
 const INTERNET: &str = "android.permission.INTERNET";
@@ -43,11 +46,20 @@ const NETWORK_STATE: &str = "android.permission.ACCESS_NETWORK_STATE";
 
 /// Every slice of every Beta roster package, by package and slice.
 const SLICES: &[(&str, &str, Android)] = &[
-    ("@exact/in-app-browser", "core", Presentation("Browser.kt")),
+    (
+        "@exact/contacts",
+        "core",
+        Called("Contacts.kt", &[], &["selectContacts"]),
+    ),
+    (
+        "@exact/in-app-browser",
+        "core",
+        Called("Browser.kt", &[], &["openBrowser"]),
+    ),
     (
         "@exact/location",
         "core",
-        Called("Location.kt", &[COARSE_LOCATION]),
+        Called("Location.kt", &[COARSE_LOCATION], &[]),
     ),
     (
         "@exact/auth-session",
@@ -64,7 +76,11 @@ const SLICES: &[(&str, &str, Android)] = &[
     (
         "@exact/local-auth",
         "core",
-        Served("ExactLocalAuth.kt", &["android.permission.USE_BIOMETRIC"]),
+        Called(
+            "LocalAuth.kt",
+            &["android.permission.USE_BIOMETRIC"],
+            &["authenticate"],
+        ),
     ),
     (
         "@exact/local-server",
@@ -84,16 +100,34 @@ const SLICES: &[(&str, &str, Android)] = &[
             &["android.permission.POST_NOTIFICATIONS"],
         ),
     ),
-    ("@exact/notifications", "dismiss", Refused("cancelLocal")),
+    (
+        "@exact/notifications",
+        "dismiss",
+        Called("ReminderProvider.kt", &[], &[]),
+    ),
     (
         "@exact/notifications",
         "push",
-        Refused("push delivery has no Android adapter"),
+        Called(
+            "PushProvider.kt",
+            &["android.permission.POST_NOTIFICATIONS"],
+            &[],
+        ),
     ),
     (
         "@exact/notifications",
         "events",
-        Refused("push delivery has no Android adapter"),
+        Called("PushProvider.kt", &[], &[]),
+    ),
+    (
+        "@exact/notifications",
+        "badge",
+        Refused("Android has no call that sets the number on an icon"),
+    ),
+    (
+        "@exact/notifications",
+        "settings",
+        Called("ReminderProvider.kt", &[], &[]),
     ),
     (
         "@exact/background",
@@ -129,19 +163,61 @@ const SLICES: &[(&str, &str, Android)] = &[
         "camera",
         Served("ExactMediaCamera.kt", &["android.permission.CAMERA"]),
     ),
-    ("@exact/media", "video", Refused("only in an iOS app.")),
-    ("@exact/photos", "picker", Served("ExactPhotos.kt", &[])),
+    (
+        "@exact/media",
+        "still",
+        Called("StillPhoto.kt", &["android.permission.CAMERA"], &[]),
+    ),
+    (
+        "@exact/media",
+        "video",
+        Called(
+            "VideoProvider.kt",
+            &[
+                "android.permission.CAMERA",
+                "android.permission.RECORD_AUDIO",
+            ],
+            &["startVideoRecording"],
+        ),
+    ),
+    (
+        "@exact/media",
+        "playback",
+        Called("PlaybackLevel.kt", &[], &[]),
+    ),
+    (
+        "@exact/photos",
+        "picker",
+        Called("Picker.kt", &[], &["pickMedia"]),
+    ),
     (
         "@exact/photos",
         "library",
-        Refused("library access has no Android adapter"),
+        Called("Library.kt", &["android.permission.READ_MEDIA_IMAGES"], &[]),
     ),
     ("@exact/clipboard", "core", Served("ExactClipboard.kt", &[])),
+    ("@exact/clipboard", "link", Refused("Linux and the web")),
+    (
+        "@exact/clipboard",
+        "kinds",
+        Refused("clipboardKinds on iOS, macOS and Linux"),
+    ),
+    (
+        "@exact/clipboard",
+        "detect",
+        Refused("hasProbableWebURL on iOS and macOS"),
+    ),
     ("@exact/keyboard", "core", Served("ExactKeyboard.kt", &[])),
     (
         "@exact/device",
         "core",
         Served("ExactDevice.kt", &[NETWORK_STATE]),
+    ),
+    ("@exact/device", "exits", Called("ExitReasons.kt", &[], &[])),
+    (
+        "@exact/device",
+        "pin",
+        Called("PinWidget.kt", &[], &["requestPinWidget"]),
     ),
 ];
 
@@ -324,7 +400,7 @@ fn served_failures(
     slice: &str,
     adapter: &str,
     permissions: &[&str],
-    called_after_press: Option<bool>,
+    pressed: Option<&[&str]>,
 ) -> Vec<String> {
     let schema = &package.schema;
     let subject = format!("{}:{slice}", schema.package_id);
@@ -349,19 +425,20 @@ fn served_failures(
         let Some(text) = package.sources.get(file) else {
             return false;
         };
-        if let Some(press) = called_after_press {
-            let ops: Vec<_> = schema
-                .operations
-                .iter()
-                .filter(|op| op.slice == slice)
+        if let Some(pressed) = pressed {
+            let mut calls: Vec<_> = (schema.operations.iter())
+                // Contract refuses this call by name on Android.
+                .filter(|op| op.slice == slice && op.name != exact_pkg_media::MUTE_VIDEO)
+                .map(|op| (&op.name, op.requires_user_activation))
                 .collect();
-            return !ops.is_empty()
-                && ops.iter().all(|op| {
-                    op.requires_user_activation == press
-                        && text.contains(&format!(
-                            "suspend fun {}(context: ExactModuleContext",
-                            op.name
-                        ))
+            if calls.is_empty() {
+                let streams = schema.streams.iter().filter(|st| st.slice == slice);
+                calls.extend(streams.map(|stream| (&stream.name, false)));
+            }
+            return !calls.is_empty()
+                && calls.iter().all(|(name, activation)| {
+                    *activation == pressed.contains(&name.as_str())
+                        && text.contains(&format!("suspend fun {name}(context: ExactModuleContext"))
                 });
         }
         class_headers(text)
@@ -443,7 +520,7 @@ fn refused_failures(package: &Package, slice: &str, phrase: &str) -> Vec<String>
     let declared = (schema.providers.iter())
         .flat_map(|p| &p.targets)
         .filter(|t| t.target == Target::Android)
-        .find_map(|t| t.refusal_for_slice(slice));
+        .find_map(|t| schema.slice_refusal(t, slice));
     match android_closure(&[schema], &[(&schema.package_id, slice)]) {
         Ok(_) => failures.push(format!("{subject}: links on Android, declared refused")),
         Err(refusal) => {
@@ -487,7 +564,12 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
     for package in packages {
         let kotlin_package = format!("package {}", kotlin_package_of(&package.schema));
         for (name, text) in &package.sources {
-            if !text.lines().any(|l| l.trim() == kotlin_package) {
+            // A file may keep its names in a package below, as the camera preview does.
+            let within = |line: &str| {
+                (line.trim().strip_prefix(&kotlin_package))
+                    .is_some_and(|below| below.is_empty() || below.starts_with('.'))
+            };
+            if !text.lines().any(within) {
                 failures.push(format!(
                     "{}: android/{name} is not in `{kotlin_package}`",
                     package.schema.package_id
@@ -503,9 +585,8 @@ fn roster_failures(packages: &[Package]) -> Vec<String> {
             Served(adapter, permissions) => {
                 served_failures(package, slice, adapter, permissions, None)
             }
-            Presentation(adapter) => served_failures(package, slice, adapter, &[], Some(true)),
-            Called(adapter, permissions) => {
-                served_failures(package, slice, adapter, permissions, Some(false))
+            Called(adapter, permissions, pressed) => {
+                served_failures(package, slice, adapter, permissions, Some(pressed))
             }
             Refused(phrase) => refused_failures(package, slice, phrase),
         });
@@ -634,31 +715,23 @@ fn seeded_android_defects_are_each_refused() {
         (
             "a slice served on Android that no adapter implements",
             |packages| {
-                let photos = package_mut(packages, "@exact/photos");
-                for target in &mut photos.schema.providers[0].targets {
+                let server = package_mut(packages, "@exact/local-server");
+                for target in &mut server.schema.providers[0].targets {
                     if target.target == Target::Android {
                         target.predicates.clear();
                     }
                 }
             },
-            &["@exact/photos:library: links on Android, declared refused"],
+            &["@exact/local-server:ipc: links on Android, declared refused"],
         ),
         (
             "a refused slice that an adapter implements",
             |packages| {
-                let photos = package_mut(packages, "@exact/photos");
-                let picker = photos.sources.get_mut("ExactPhotos.kt").unwrap();
-                replace_once(picker, ") : ExactPhotosPickerSlice", ") : ExactPhotosPickerSlice, ExactPhotosLibrarySlice");
-                for target in &mut photos.schema.providers[0].targets {
-                    if target.target == Target::Android {
-                        target.predicates = vec![SupportPredicate {
-                            field: SLICE_PREDICATE.into(),
-                            allowed_values: vec!["picker".into()],
-                        }];
-                    }
-                }
+                let server = package_mut(packages, "@exact/local-server");
+                let adapter = server.sources.get_mut("ExactLocalServer.kt").unwrap();
+                adapter.push_str("\nclass Ipc : ExactLocalServerIpcSlice {}\n");
             },
-            &["@exact/photos:library: android/ExactPhotos.kt implements ExactPhotosLibrarySlice, so the slice is served"],
+            &["@exact/local-server:ipc: android/ExactLocalServer.kt implements ExactLocalServerIpcSlice, so the slice is served"],
         ),
         (
             "a refusal whose declared reason is not the expected one",

@@ -226,37 +226,11 @@ pub fn check(evidence: &mut Value, products: &[&str]) -> Result<()> {
             Err(error) => failures.push(error.to_string()),
         }
     }
-    let swift_files: Vec<_> = std::fs::read_dir(root().join("apple/swift"))?
-        .collect::<std::io::Result<Vec<_>>>()?
-        .into_iter()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|e| e == "swift"))
-        .collect();
-    let applier_files: Vec<_> = swift_files
-        .iter()
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_none_or(|name| !NON_APPLIER.contains(&name))
-        })
-        .cloned()
-        .collect();
-    for (name, files, limit) in [
-        ("applier", applier_files, limits.applier_lines),
-        ("Swift", swift_files, limits.swift_lines),
-    ] {
-        let lines: usize = files
-            .iter()
-            .map(|path| std::fs::read_to_string(path).map(|s| s.lines().count()))
-            .collect::<std::result::Result<Vec<_>, _>>()?
-            .iter()
-            .sum();
-        if lines > limit {
-            failures.push(format!(
-                "{name} has {lines} lines, ceiling {limit}; reduce its source"
-            ));
-        }
-    }
+    let files = swift_files_of_host(&root().join("apple"))?;
+    failures.extend(swift_lines_over(
+        &files,
+        [limits.applier_lines, limits.swift_lines],
+    ));
     for message in &advice {
         eprintln!("{message}");
     }

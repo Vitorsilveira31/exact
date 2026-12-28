@@ -378,10 +378,158 @@ fn door_trace_parity_matches_double_and_real_and_refuses_divergence() {
     ];
     assert!(compare_door_traces(&t_double, &t_real).is_ok());
 
+    let mut fixture = t_real.clone();
+    if let DoorTraceEvent::CallAdmitted { binding, .. } = &mut fixture[0] {
+        *binding = Binding::Fixture;
+    }
+    compare_door_traces(&t_double, &fixture).unwrap();
+    assert!(compare_door_traces(&t_double, &t_double).is_err());
+    assert!(compare_door_traces(&t_real, &fixture).is_err());
+
     let mut diverged = t_real;
     diverged.push(DoorTraceEvent::ViewCommandRecorded {
         command_seq: 1,
         command_name: "extra".into(),
     });
     assert!(compare_door_traces(&t_double, &diverged).is_err());
+}
+
+#[test]
+fn parity_distinguishes_which_of_two_identical_calls_an_event_belongs_to() {
+    let trace = |binding, first, second, [called_back, dropped, finished, cancelled]: [u64; 4]| {
+        let admit = |request_id| DoorTraceEvent::CallAdmitted {
+            request_id,
+            package_id: "@exact/demo".into(),
+            operation: "inspect".into(),
+            binding,
+            inherited_lease: false,
+        };
+        let authority = |request_id| CallbackAuthority {
+            session_id: 1,
+            generation: 1,
+            owner: 1,
+            request_id,
+            lease_id: None,
+        };
+        [
+            admit(first),
+            admit(second),
+            DoorTraceEvent::CallbackInvoked {
+                authority: authority(called_back),
+                callback_name: "onStep".into(),
+            },
+            DoorTraceEvent::CallbackDroppedStale {
+                authority: authority(dropped),
+                callback_name: "onStep".into(),
+            },
+            DoorTraceEvent::CallCompleted {
+                request_id: finished,
+                package_id: "@exact/demo".into(),
+                operation: "inspect".into(),
+            },
+            DoorTraceEvent::CallCancelled {
+                request_id: cancelled,
+            },
+        ]
+    };
+    let actual = trace(Binding::Real, 90, 12, [12, 90, 12, 90]);
+    let double = |calls| trace(Binding::Double, 1, 2, calls);
+    compare_door_traces(&double([2, 1, 2, 1]), &actual).unwrap();
+    let mut mixed = actual.clone();
+    if let DoorTraceEvent::CallAdmitted { binding, .. } = &mut mixed[1] {
+        *binding = Binding::Double;
+    }
+    assert!(compare_door_traces(&double([2, 1, 2, 1]), &mixed).is_err());
+    for (event, calls) in [
+        ("callback", [1, 1, 2, 1]),
+        ("stale callback", [2, 2, 2, 1]),
+        ("completion", [2, 1, 1, 1]),
+        ("cancellation", [2, 1, 2, 2]),
+        ("completion and cancellation", [2, 1, 1, 2]),
+    ] {
+        assert!(
+            compare_door_traces(&double(calls), &actual).is_err(),
+            "{event} of the other call"
+        );
+    }
+}
+
+#[test]
+fn parity_tracks_which_command_was_discarded_and_which_write_failed() {
+    use DoorTraceEvent::*;
+    let trace = |[a, b]: [u64; 2],
+                 [x, y]: [u64; 2],
+                 [delivered, discarded]: [u64; 2],
+                 [failed, succeeded]: [u64; 2]| {
+        let record = |command_seq| ViewCommandRecorded {
+            command_seq,
+            command_name: "focus".into(),
+        };
+        let issue = |operation_id| DurableIssued {
+            operation_id,
+            idempotency_key: format!("save-{operation_id}"),
+            recovery: Recovery::Idempotent,
+        };
+        [
+            record(a),
+            record(b),
+            issue(x),
+            issue(y),
+            ViewCommandDelivered {
+                command_seq: delivered,
+                command_name: "focus".into(),
+            },
+            ViewCommandDiscarded {
+                command_seq: discarded,
+                command_name: "focus".into(),
+            },
+            DurableSettled {
+                operation_id: failed,
+                ok: false,
+            },
+            DurableSettled {
+                operation_id: succeeded,
+                ok: true,
+            },
+        ]
+    };
+    let reference = trace([17, 18], [3, 4], [18, 17], [3, 4]);
+    let double = |commands, writes| trace([1, 2], [1, 2], commands, writes);
+    compare_door_traces(&double([2, 1], [1, 2]), &reference).unwrap();
+    for wrong in [
+        double([1, 2], [1, 2]),
+        double([1, 1], [1, 2]),
+        double([2, 2], [1, 2]),
+        double([2, 1], [2, 1]),
+    ] {
+        assert!(compare_door_traces(&wrong, &reference).is_err());
+    }
+}
+
+#[test]
+fn parity_requires_one_reference_binding_per_package_in_a_session() {
+    let trace = |second_package: &str, restart: bool, first, second| {
+        let admit = |request_id, package: &str, binding| DoorTraceEvent::CallAdmitted {
+            request_id,
+            package_id: package.into(),
+            operation: "inspect".into(),
+            binding,
+            inherited_lease: false,
+        };
+        let mut events = vec![admit(1, "local/store", first)];
+        if restart {
+            events.push(DoorTraceEvent::SessionDestroyed { session_id: 1 });
+        }
+        events.push(admit(2, second_package, second));
+        events
+    };
+    let compare = |package, restart| {
+        compare_door_traces(
+            &trace(package, restart, Binding::Double, Binding::Double),
+            &trace(package, restart, Binding::Fixture, Binding::Real),
+        )
+    };
+    compare("local/other", false).unwrap();
+    compare("local/store", true).unwrap();
+    assert!(compare("local/store", false).is_err());
 }

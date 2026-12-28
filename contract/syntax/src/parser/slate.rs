@@ -103,6 +103,15 @@ impl Parser<'_> {
         })
     }
 
+    /// The bound in the comment `// 1 to 120 bytes.` at the end of a field's line.
+    fn byte_bound(&mut self, field: Span) -> Option<u32> {
+        let line = self.authored_line(field)?;
+        let (_, comment) = line.rsplit_once("//")?;
+        let (least, most) = comment.trim().strip_suffix(" bytes.")?.split_once(" to ")?;
+        least.parse::<u32>().ok()?;
+        most.parse().ok()
+    }
+
     /// Parse Slate `type Name = { field: T [where ...], ... }` into `ShapeDecl` (`LLP 1248` D1).
     pub(super) fn slate_type_decl(&mut self) -> R<ShapeDecl> {
         let span = self.expect_word("type")?;
@@ -156,6 +165,10 @@ impl Parser<'_> {
                     .vnext_mut()
                     .field_defaults
                     .insert((shape_name.clone(), fname.clone()), def);
+            }
+            if let Some(most) = self.byte_bound(fspan) {
+                let of = (shape_name.clone(), fname.clone());
+                self.names.vnext_mut().byte_bounds.insert(of, most);
             }
             fields.push(Field {
                 name: fname,

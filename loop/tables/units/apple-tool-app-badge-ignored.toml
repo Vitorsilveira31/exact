@@ -1,0 +1,17 @@
+check = "cargo test -p exact-apple-tool --test app_badge -- --ignored --nocapture"
+
+exclusive = ["simulator"]
+
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple", "modules/packages/notifications"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "The icon on a simulated Home Screen shows a number after the person allows it, and none after a refusal."

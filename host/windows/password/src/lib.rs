@@ -29,6 +29,32 @@ impl Password {
         self.document.set_limit(units);
     }
 
+    pub fn select_command(&mut self, offsets: [u32; 2]) -> Result<Range<usize>, Refused> {
+        // A bullet represents a whole grapheme. Expand a nonempty range
+        // to the bullets it touches and keep a caret at the leading edge.
+        let end = offsets[1] as usize;
+        let start = (offsets[0] as usize).min(end);
+        let mut range = 0..0;
+        for edge in self
+            .document
+            .grapheme_starts()
+            .chain([self.document.units()])
+        {
+            if edge <= start {
+                range.start = edge;
+            }
+            range.end = edge;
+            if edge >= end {
+                break;
+            }
+        }
+        if start == end {
+            range.end = range.start;
+        }
+        self.document.select(range)?;
+        Ok(self.mask().selection)
+    }
+
     pub fn select(&mut self, at: Range<usize>) -> Result<(), Refused> {
         let mut valid = self
             .document

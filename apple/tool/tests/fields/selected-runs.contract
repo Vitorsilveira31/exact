@@ -1,0 +1,11 @@
+component App:
+  state presses = 0
+  action tap:
+    presses = presses + 1
+  view:
+    column gap=12 padding=20 padding-top=80 align-items="flex-start" font-size=14 line-height="22px":
+      text testId="selected" width=250 user-select="text" opacity=(presses > 0 ? 0.9 : 1):
+        text "Run "
+        text (presses > 0 ? "now" : "later") font-family="monospace" font-size=13 background-color="#ff0000" padding-left=6 padding-right=10
+      button "Tap" testId="tap" press=tap
+      text presses testId="presses"

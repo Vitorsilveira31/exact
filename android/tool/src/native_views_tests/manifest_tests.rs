@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+#[ignore = "requires the Android SDK and aapt2"]
+fn only_picture_shares_link_the_private_png_provider() {
+    if crate::link_fixture::ran_apart(
+        "native_views_tests::manifest_tests::only_picture_shares_link_the_private_png_provider",
+        "dev.exact.cards",
+    ) {
+        return;
+    }
+    for (arguments, pictures) in [
+        (r#"text="Hi""#, false),
+        (r#"text="Hi", html="<b>Hi</b>""#, false),
+        (r##"files=["#card"]"##, true),
+        (r#"files=cards, text="Hi", html="<b>Hi</b>""#, true),
+    ] {
+        let source = format!(
+            r##"component App:
+  state cards = ["#card"]
+  action send:
+    share({arguments})
+  view:
+    button("Share", id="card", press=send)
+"##
+        );
+        let (dir, plan, _) = compile_app(
+            r#"{"app":{"id":"dev.exact.cards","name":"Cards"}}"#,
+            &source,
+        );
+        let out = dir.path().join("staged");
+        stage_android_native_views(&plan, &dir.path().join("app"), &out).unwrap();
+        let manifest = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+        assert_eq!(manifest.contains("SharedPngs"), pictures, "{arguments}");
+        for file in ["SharedPngs.kt", "ExactModules.json", "component-digest"] {
+            assert_eq!(out.join(file).is_file(), pictures, "{arguments}: {file}");
+        }
+        if pictures {
+            assert!(manifest.contains(r#"android:authorities="dev.exact.cards.exact-share""#));
+            assert!(manifest.contains(r#"android:exported="false""#));
+            assert!(manifest.contains(r#"android:grantUriPermissions="true""#));
+            assert!(!manifest.contains("EXTERNAL_STORAGE"));
+        }
+    }
+}
+
+#[test]
 fn seeded_window_extensions_are_optional_and_only_staged_for_fold_consumers() {
     let split = r#"routes nav:
   inbox "/" split Inbox width=240 minWidth=600:
@@ -118,6 +162,57 @@ fn orientation_is_staged_on_the_launch_activity_without_any_module() {
 }
 
 #[test]
+fn only_an_app_that_floats_a_video_declares_the_small_window() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let staged = |name: &str, manifest: &str, option: &str| {
+        fs::write(app.join("app.json"), manifest).unwrap();
+        let source = format!(
+            "component App:\n  action float:\n    requestPictureInPicture(\"film\")\n  view:\n    column:\n      video \"film.mp4\" id=\"film\"\n      button \"Float\" {option}\n"
+        );
+        let source = if option.is_empty() {
+            "component App:\n  view:\n    video \"film.mp4\" controls=true\n"
+        } else {
+            &source
+        };
+        let out = tmp.path().join(name);
+        stage_android_native_views(&contract::compile(source).unwrap(), &app, &out).unwrap();
+        fs::read_to_string(out.join("AndroidManifest.xml")).ok()
+    };
+    assert_eq!(staged("plain", "{}", ""), None);
+    for (name, manifest) in [
+        ("alone", "{}"),
+        ("turned", r#"{"orientation":"landscape"}"#),
+    ] {
+        let xml = staged(name, manifest, "press=float").unwrap();
+        let (_, activity) = xml
+            .split_once("android:name=\"exact.android.ExactActivity\"")
+            .unwrap();
+        let (attrs, _) = activity.split_once('>').unwrap();
+        assert!(
+            attrs.contains("android:supportsPictureInPicture=\"true\""),
+            "{attrs}"
+        );
+        assert_eq!(
+            attrs.contains("sensorLandscape"),
+            name == "turned",
+            "{attrs}"
+        );
+        // Android starts an activity again for a change that it does not name.
+        for change in [
+            "screenSize",
+            "smallestScreenSize",
+            "screenLayout",
+            "orientation",
+        ] {
+            assert!(attrs.contains(change), "{change}: {attrs}");
+        }
+    }
+}
+
+#[test]
 fn packaged_orientation_belongs_to_the_launcher() {
     let activity = |name: &str, attr: &str| {
         format!(
@@ -216,4 +311,106 @@ fn open_url_stages_only_outbound_grants_and_refuses_unwired_products() {
     assert!(grants.contains("\"own+app\"") && !grants.contains("archive"));
     assert!(xml.contains("android:scheme=\"own+app\""));
     assert!(!xml.contains("editor") && !xml.contains("<queries>"));
+}
+
+#[test]
+fn a_canvas_capture_stages_the_granted_folders_or_says_what_to_change() {
+    use std::fs;
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let out = tmp.path().join("out");
+    let compile = |canvas: &str, path: &str| {
+        contract::compile(&format!(
+            "component App:\n  state folder = \"data\"\n  action save:\n    captureScreenshot(\"ink\", {path})\n  action saved(e: FrameCapture):\n    folder = e.path\n  view:\n    column:\n      {canvas}\n      button \"Save\" press=save\n"
+        ))
+        .unwrap()
+    };
+    let grant = |lines: &str| {
+        let json =
+            format!(r#"{{"app":{{"id":"com.example.ink","name":"Ink"}},"grants":[{lines}]}}"#);
+        fs::write(app.join("app.json"), json).unwrap();
+    };
+    let ink = r#"canvas id="ink" capture=saved width=100 height=50"#;
+    let tmp_file = r#""app:/tmp/a.png""#;
+    let computed = "`app:/${folder}/a.png`";
+
+    let folders =
+        r#""fs.write app:/tmp","fs.read app:/data","fs.write app:/cache/ink","fs.write /data""#;
+    grant(folders);
+    let choice = r#"folder == "tmp" ? "app:/tmp/a.png" : "app:/data/a.png""#;
+    for path in [tmp_file, computed, choice] {
+        stage_android_native_views(&compile(ink, path), &app, &out).unwrap();
+        let staged = fs::read_to_string(out.join("capture/CaptureGrants.kt")).unwrap();
+        assert!(
+            staged.contains(r#"listOf("app:/cache/ink", "app:/tmp")"#),
+            "{staged}"
+        );
+        fs::remove_dir_all(&out).unwrap();
+    }
+
+    grant(r#""fs.write app:/""#);
+    stage_android_native_views(&compile(ink, tmp_file), &app, &out).unwrap();
+    let staged = fs::read_to_string(out.join("capture/CaptureGrants.kt")).unwrap();
+    assert!(staged.contains(r#"listOf("app:")"#), "{staged}");
+    fs::remove_dir_all(&out).unwrap();
+
+    let drawn = r#"canvas surface=board("x") id="ink" capture=saved width=100 height=50"#;
+    let bare = drawn.replace(" capture=saved", "");
+    let mixed =
+        "iframe \"https://example.com/\" id=\"ink\"\n      canvas id=\"other\" width=10 height=10";
+    let clips = [
+        "",
+        ", clip=DOMRect(x=0, y=0, width=10, height=10)",
+        r#", clip=DOMRect(x=0, y=0, width=frame("ink").width, height=10)"#,
+    ];
+    let page = r#"iframe "https://example.com/" id="ink" capture=saved"#;
+    for (grants, canvas, path, says) in [
+        ("", ink, tmp_file, r#"Add "fs.write app:/tmp""#),
+        (r#""fs.write /data""#, ink, computed, "fs.write app:/tmp"),
+        (
+            r#""fs.write app:/unknown""#,
+            ink,
+            computed,
+            "fs.write app:/tmp",
+        ),
+        (
+            r#""fs.read app:/tmp""#,
+            ink,
+            computed,
+            r#"Add "fs.write app:/tmp""#,
+        ),
+        (
+            folders,
+            ink,
+            r#""app:/data/a.png""#,
+            r#"Add "fs.write app:/data""#,
+        ),
+        (folders, drawn, tmp_file, "Remove `surface`"),
+        (folders, page, tmp_file, "not of an `iframe`"),
+        (folders, mixed, computed, "not of an `iframe`"),
+        (folders, bare.as_str(), computed, "Remove `surface`"),
+    ] {
+        grant(grants);
+        for clip in clips {
+            let args = format!("{path}{clip}");
+            let error =
+                stage_android_native_views(&compile(canvas, &args), &app, &out).unwrap_err();
+            assert!(error.contains(says), "{canvas} {args}: {error}");
+            assert!(!out.exists());
+        }
+    }
+
+    grant(folders);
+    let spaced = compile(ink, r#""app:/data/My Pictures/a.png""#);
+    let error = stage_android_native_views(&spaced, &app, &out).unwrap_err();
+    let repair = r#""fs.write \"app:/data/My Pictures\"""#;
+    assert!(error.contains(&format!("Add {repair} to")), "{error}");
+    grant(repair);
+    stage_android_native_views(&spaced, &app, &out).unwrap();
+    let staged = fs::read_to_string(out.join("capture/CaptureGrants.kt")).unwrap();
+    assert!(
+        staged.contains(r#"listOf("app:/data/My Pictures")"#),
+        "{staged}"
+    );
 }

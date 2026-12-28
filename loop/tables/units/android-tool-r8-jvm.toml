@@ -1,0 +1,18 @@
+check = "cargo test -p exact-android-tool --lib -- --ignored --nocapture seeded_r8_ native_views_tests::only_an_app_that_asks_links_the_permission_request native_views_tests::generated_calls_compile_against_the_listed_host_classes"
+
+builds = "Cargo compiles the Android tool. The tests compile staged Kotlin and Java, and shrink it with R8."
+exclusive = ["build-directory"]
+hourly_seconds = 86.0
+
+unavailable_exit = 77
+
+gate = false
+daily = true
+
+package = "exact-android-tool"
+
+paths = ["modules/packages/sensors", "android/tool", "android/hybrid/build.sh", "android/hybrid/host-sources.sh", "android/hybrid/consumer_rules.py", "android/hybrid/app/proguard-rules.pro", "android/hybrid/app/src/main/java/exact/android/localcalls", "android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt", "modules/packages/local-auth", "modules/packages/location", "modules/packages/media/android", "modules/packages/media/tests/clip", "modules/packages/media/tests/still", "modules/packages/photos/android", "modules/packages/photos/tests/choose", "modules/packages/photos/tests/find"]
+
+requires = ["test -n \"$R8_JAR\"", "test -n \"$EXACT_ANDROID_JAR\""]
+
+reason = "Shrink staged calls and seeded libraries with R8: what a library finds by name stays, its rules reach no other class, and only an app whose package asks for a permission links the permission request. Compile staged calls against the host classes that build.sh lists."

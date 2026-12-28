@@ -39,7 +39,7 @@ pub unsafe extern "system" fn Java_exact_android_ClipboardNative_next(
     };
     let value = new_jstring(env, &text);
     if value.is_null() {
-        writes.finish(ticket, false);
+        writes.finish(ticket, Err("PASTEBOARD_WRITE_FAILED"));
     }
     value
 }
@@ -50,9 +50,14 @@ pub unsafe extern "system" fn Java_exact_android_ClipboardNative_finish(
     _: JClass,
     handle: JLong,
     ticket: JLong,
-    success: JBoolean,
+    outcome: JInt,
 ) {
     if let Some(session) = (handle as *mut Session).as_mut() {
-        session.clipboard.finish(ticket as u64, success != 0);
+        let result = match outcome {
+            1 => Ok(()),
+            2 => Err(exact_core_plan::clipboard_identity::TOO_LARGE),
+            _ => Err("PASTEBOARD_WRITE_FAILED"),
+        };
+        session.clipboard.finish(ticket as u64, result);
     }
 }

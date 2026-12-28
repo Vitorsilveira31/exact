@@ -1,0 +1,10 @@
+// The deck of `deck/index.html` drawn in Contract, for the hosts that cannot show that page.
+// It has nothing to load, and sends the app the page's message when it is pressed.
+component DeckCard:
+  props:
+    message: action(string)
+  view:
+    button press=message("deck-tapped") testId="deck-card" width="100%" min-height=150 padding=20 border-radius=0 background-color="#070a18":
+      column gap=6 align-items="center":
+        text "Embedded document" font-size="1.5em" font-weight=700 color="#8fdcff"
+        text "ready to play" font-size="0.75em" color="#aeb8d8"

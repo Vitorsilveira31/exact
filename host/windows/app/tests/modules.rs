@@ -19,6 +19,27 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter")
 }
 
+#[cfg(feature = "surfaces")]
+#[test]
+fn the_surface_examples_open_in_a_linked_program_without_native_modules() {
+    for name in ["surface-meter", "surface-terminal"] {
+        let dir = contract::root::checkout().join("apps").join(name);
+        let compiled = contract::CompileSession::new()
+            .compile_path_ported_for_target(&dir.join("app.contract"), "windows")
+            .unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            panic!("the surface examples have no collection")
+        };
+        let mut app = describe(&dir, false).unwrap();
+        app.providers = Some(BUILT.into());
+        let runner = admit(&plan, &app).unwrap();
+        let bytes = encode(&app, &plan, &Art::default()).unwrap();
+        let providers = link(BUILT, || Ok(Vec::new()), |_| None);
+        let (_, plan, _) = check_linked(&bytes, runner, providers).unwrap();
+        assert_eq!(plan.surfaces.len(), 1);
+    }
+}
+
 fn package(change: fn(&mut App)) -> (Vec<u8>, Runner) {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root().join("app.contract"), "windows")
@@ -91,7 +112,7 @@ fn turns(sender: Sender<Json>, step: f64, ended: PathBuf) -> Result<Json, String
     std::thread::spawn(move || {
         for count in 1.. {
             let turned = match step < 4. {
-                true => turn(format!("Turn {}", f64::from(count) * step)),
+                true => turn(format!("Turn {count} at step {step}")),
                 false => "no reading".into(),
             };
             if sender.send(turned).is_err() {
@@ -178,14 +199,17 @@ fn seeded_a_stream_that_never_pauses_leaves_the_page_in_use_until_its_gate_close
     // Another argument opens another stream.
     click(&mut page.display, "more");
     appears(&ended.join("1"));
-    page.says("Turn ");
+    page.says("at step 2");
     assert!(!ended.join("2").exists());
+    // Two resources that ask the same question show each value together.
+    page.says("at step 2, parted 0 times");
     click(&mut page.display, "spin");
     appears(&ended.join("2"));
     click(&mut page.display, "more");
     click(&mut page.display, "spin");
     // The value stays after the stream has ended, and the page acts on it once.
     page.says("Stopped of 3, 1 stops");
+    page.says("Stopped, parted 0 times");
     click(&mut page.display, "more");
     page.says("No turns of 4");
     appears(&ended.join("4"));

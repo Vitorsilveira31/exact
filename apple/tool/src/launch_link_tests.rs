@@ -152,24 +152,27 @@ fn assert_missing_extension(source: &Path, key: &str, extension: &str) {
 }
 
 #[test]
-fn seeded_widgets_stop_standalone_ios_builds_before_prebuild() {
+fn a_widget_that_the_extension_cannot_draw_stops_the_build_before_prebuild() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("app.contract");
-    fs::write(
-        &source,
-        r#"component App:
+    let write_view = |view: &str| {
+        let app = format!(
+            r#"component App:
   view:
     text "Ready"
 
-type SummaryProps = { note: string }
+type SummaryProps = {{ note: string }}
 component Summary:
   props:
     note: string
   view:
-    text note
-"#,
-    )
-    .unwrap();
+    column:
+      {view}
+"#
+        );
+        fs::write(&source, app).unwrap();
+    };
+    write_view("text note");
     let write_widgets = |widgets: serde_json::Value| {
         let app =
             json!({"app": {"id": "org.example.sample", "name": "Sample"}, "widgets": widgets});
@@ -183,7 +186,29 @@ component Summary:
         "props": "SummaryProps", "refresh": "refreshSummary", "preview": {"note": "Sample"}
     });
     write_widgets(json!([widget]));
-    assert_missing_extension(&source, "widgets", "WidgetKit extension");
+    assert_eq!(prepare_simulator(&source).to_string(), "reached prebuild");
+    for (view, place, said) in [
+        (
+            r#"video "clip.mp4""#,
+            ":11:7",
+            "`video` has no snapshot drawing",
+        ),
+        (
+            "text note opacity=0.5",
+            ":11:17",
+            "the iPhone widget does not draw it",
+        ),
+    ] {
+        write_view(view);
+        let refusal = prepare_simulator(&source);
+        assert_eq!(refusal.class(), exact_diag::Class::Finding, "{refusal}");
+        let message = refusal.to_string();
+        assert!(
+            message.contains(place) && message.contains(said),
+            "{message}"
+        );
+    }
+    write_view("text note");
 
     widget.as_object_mut().unwrap().remove("refresh");
     write_widgets(json!([widget]));
@@ -359,6 +384,169 @@ component Share:
 }
 
 #[test]
+fn an_app_with_collections_and_a_sign_in_can_take_shares() {
+    let club = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/simulator/share/club");
+    let compiled = contract::compile_path_ported(&club.join("app.contract")).unwrap();
+    let contract::PortCompiled::Collection(compiled) = compiled else {
+        panic!("expected collections")
+    };
+    let plan = compiled.plan.plan();
+    crate::admit::check_ios_plan(plan, &club, true, true).unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let manifest = fs::read_to_string(club.join("app.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    // A claim belongs to a view, and a sign-in replaces the view.
+    let (file, mut claimed) = (app.path().join("app.json"), manifest.clone());
+    let target = claimed["share_target"].as_object_mut().unwrap();
+    target.remove("handle");
+    target.insert("claim".into(), json!("acknowledged"));
+    fs::write(&file, claimed.to_string()).unwrap();
+    let errors = crate::admit::check_ios_plan(plan, app.path(), true, true).unwrap_err();
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.key.as_deref() == Some("share_target.claim")
+                && e.message.contains("account collection")),
+        "{errors:?}"
+    );
+    manifest["worlds"] = json!({"world": "exact-game-plant-life"});
+    fs::write(&file, manifest.to_string()).unwrap();
+    let errors = crate::admit::check_ios_plan(plan, app.path(), true, true).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.key.as_deref() == Some("share_target")));
+}
+
+/// The scene of a collection outside an account never opens the inbox.
+#[test]
+fn a_collection_outside_an_account_takes_no_shares() {
+    let app = tempfile::tempdir().unwrap();
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"routes nav:
+  home "/"
+type Score = {
+  id: string,
+}
+collection scores: Score key id origin:
+  order (id)
+component App:
+  view:
+    column:
+      text searchParam(top(nav), "text")
+      list virtualized=true height=384 estimated-item-height=48:
+        for score in scores:
+          row height=48:
+            text score.id
+"#,
+    )
+    .unwrap();
+    let write = |target: bool| {
+        let mut manifest = json!({"app": {"id": "com.example.scores", "name": "Scores"}});
+        if target {
+            manifest["share_target"] = json!({"action": "/", "params": {"text": "text"}});
+        }
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    };
+    // `exact check ios` and the build refuse the collection at its declaration, with one text.
+    write(true);
+    let contract::PortCompiled::Collection(compiled) =
+        contract::compile_path_ported(&source).unwrap()
+    else {
+        panic!("expected collections")
+    };
+    let checked = origin::admit_ios_collection(&source, compiled)
+        .err()
+        .unwrap();
+    let built = prepare_simulator(&source);
+    assert_eq!(checked.to_string(), built.to_string());
+    assert!(built.to_string().contains("app.contract:6:1"), "{built}");
+    assert!(built.to_string().contains("partition account keep-sealed"));
+
+    // The build of an origin qualification takes the collection, and refuses the share target.
+    let refusal = |target| {
+        write(target);
+        let manifest = contract::Manifest::read(app.path()).unwrap();
+        let (action, options) = (BuildAction::LinkOrigin, Options::release(true));
+        account_origin::tests::admit_origin(app.path(), &manifest, action, options, true)
+            .err()
+            .map(|refused| refused.to_string())
+    };
+    let refused = refusal(true).unwrap();
+    assert!(refused.contains("outside an account"), "{refused}");
+    assert_eq!(refusal(false), None);
+}
+
+#[test]
+fn only_a_handler_that_takes_the_token_of_auth_reads_the_login() {
+    let manifest = contract::Manifest {
+        json: json!({"auth": {"secret": "auth.access_token"},
+            "share_target": {"handle": "submit", "params": {"text": "text"}}}),
+        ..Default::default()
+    };
+    let session = |secrets: &[&str], account| {
+        let code = share_target::ShareCode {
+            bytecode: vec![],
+            origins: vec!["https://a.example:443".into()],
+            secrets: secrets.iter().map(|name| name.to_string()).collect(),
+        };
+        let mut info = json!({});
+        share_target::handled(&mut info, &manifest, "com.example.club", &code, account);
+        assert_eq!(info.get("ExactShareSecrets").is_some(), !secrets.is_empty());
+        info.get("ExactShareSession").cloned()
+    };
+    let slot = share_target::session_slot("auth.access_token");
+    for secrets in [&["auth.access_token"][..], &["other", "auth.access_token"]] {
+        let login = json!(["auth.access_token", slot]);
+        assert_eq!(session(secrets, true), Some(login));
+        assert_eq!(session(secrets, false), None, "`auth` without an account");
+    }
+    assert_eq!(session(&["other"], true), None);
+    assert_eq!(session(&[], true), None);
+}
+
+/// An account app without a share target compiles none of the sources of one.
+#[test]
+fn only_an_account_app_with_a_share_target_takes_the_scene_that_opens_shares() {
+    let scene = "func appSceneDelegate() -> AnyClass { AccountOriginStartup.self }\n";
+    for (manifest, start, scene_after, compiled) in [
+        (json!({}), scene, "AccountOriginStartup.self", false),
+        (
+            json!({"share_target": {"action": "/", "params": {"text": "t"}}}),
+            scene,
+            "AccountShare.self",
+            true,
+        ),
+        (
+            json!({"share_target": {"action": "/", "params": {"text": "t"}}}),
+            "SceneDelegate.self",
+            "SceneDelegate.self",
+            false,
+        ),
+    ] {
+        let (mut registry, mut sources) = (start.to_owned(), Vec::new());
+        share_target::link(&manifest, "com.example.club", &mut registry, &mut sources);
+        assert!(registry.contains(scene_after), "{registry}");
+        let found = sources
+            .iter()
+            .any(|path| path.ends_with("AccountShare.swift"));
+        assert_eq!(found, compiled, "{sources:?}");
+        let names = "let shareNames = [\"\", \"\", \"t\"]\n";
+        assert_eq!(registry.contains(names), compiled, "{registry}");
+    }
+}
+
+/// The name under which auth/oauth/tests/session.rs finds the access token.
+#[test]
+fn the_share_extension_reads_the_slot_of_the_sign_in() {
+    assert_eq!(
+        share_target::session_slot("auth.access_token") + "0",
+        "auth.slot.1ab196fdd4d9b433.0"
+    );
+}
+
+#[test]
 fn unsigned_product_separates_app_and_extension_grants() {
     use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 
@@ -380,12 +568,14 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let id = "org.example.receiver";
     let mut manifest = contract::Manifest::default();
     manifest.json = json!({"share_target":{"action":"/","params":{"text":"body"}},
-        "host":{"ios":{"keychainGroups":["org.example.signin"]}}});
+        "host":{"ios":{"keychainGroups":["org.example.signin"],"appGroups":["group.org.example.shared"]}}});
     let mut app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     app.enable_push(true);
     app.enable_apple_sign_in();
     app.associated_domains.push("applinks:example.org".into());
-    let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
+    let mut opts =
+        publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
+    opts.languages = vec!["en".into(), "ja".into()];
     let info = |params| share_target::info(&json!({"params": params}), &opts, &app);
     let rule = |info: &serde_json::Value| {
         info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"].clone()
@@ -422,8 +612,11 @@ fn unsigned_product_separates_app_and_extension_grants() {
             &info["NSExtension"]["NSExtensionAttributes"]["NSExtensionJavaScriptPreprocessingFile"];
         assert_eq!(script, "Page");
     }
-    let link = |params| {
-        let manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+    let link = |params, claim: bool| {
+        let mut manifest = json!({"share_target": {"action": "/inbox", "params": params}});
+        if claim {
+            manifest["share_target"]["claim"] = json!("acknowledged");
+        }
         let (mut registry, mut sources) = (String::new(), Vec::new());
         share_target::link(&manifest, id, &mut registry, &mut sources);
         let names: Vec<_> = (sources.iter().map(|path| path.file_stem().unwrap()))
@@ -432,22 +625,26 @@ fn unsigned_product_separates_app_and_extension_grants() {
         (registry, names)
     };
     let group = "let shareGroup = \"group.org.example.receiver.share\"\n";
-    let (registry, names) = link(json!({"text": "body"}));
+    let (registry, names) = link(json!({"text": "body"}), false);
     assert_eq!(names, ["Inbox", "Receive"]);
     assert_eq!(
         registry,
         format!("{group}let sharePrefix = \"/inbox?body=\"\n")
     );
-    let (registry, names) = link(json!({"text": "b", "url": "u"}));
+    let (registry, names) = link(json!({"text": "b", "url": "u"}), false);
     assert_eq!(names, ["Inbox", "Receive", "Query"]);
     assert_eq!(
         registry,
         format!("let shareNames = [\"u\", \"\", \"b\"]\n{group}let sharePrefix = \"/inbox\"\n")
     );
+    let (_, names) = link(json!({"url": "u"}), true);
+    assert_eq!(names, ["Inbox", "Receive", "Claim", "Query"]);
     let info = info(json!({"text": "body"}));
     assert!(info.get("ExactShareParts").is_none());
     assert_eq!(rule(&info), json!({text: true}));
     assert_eq!(info["CFBundleIdentifier"], "org.example.receiver.share");
+    assert_eq!(info["CFBundleDevelopmentRegion"], "en");
+    assert_eq!(info["CFBundleLocalizations"], json!(["en", "ja"]));
     assert_eq!(info["ExactShareGroup"], "group.org.example.receiver.share");
     assert_eq!(
         info["NSExtension"]["NSExtensionPointIdentifier"],
@@ -473,7 +670,8 @@ fn unsigned_product_separates_app_and_extension_grants() {
         false,
     );
     let plain = expected.clone();
-    expected.application_groups = vec!["group.org.example.receiver.share".into()];
+    let shared = "group.org.example.shared".to_owned();
+    expected.application_groups = vec!["group.org.example.receiver.share".into(), shared.clone()];
     let groups = |suffix: &str| {
         [&format!("{id}.{suffix}"), "org.example.signin"]
             .map(|group| format!("$(AppIdentifierPrefix){group}"))
@@ -486,7 +684,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
         widget.application_identifier,
         format!("{}.widgets", app.application_identifier)
     );
-    assert!(widget.application_groups.is_empty());
+    assert_eq!(widget.application_groups, [shared]);
     assert_eq!(widget.keychain_access_groups, groups("widgets"));
     let watch = app.watch_app(&manifest);
     assert_eq!(
@@ -553,6 +751,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
     let app = Entitlements::new(&manifest, id, SdkTarget::Simulator, true, false, false);
     let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
     let inputs = swift_link::SwiftLinkInputs {
+        uniform: None,
         share_code: None,
         shared_host: false,
         app: "sample",
@@ -587,6 +786,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
         probe: None,
         selected_inputs: None,
         app_worlds: &BTreeMap::new(),
+        world_archive: None,
         two_contacts: false,
         delivery_json: None,
         auth: None,
@@ -608,6 +808,8 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
     ] {
         let (args, sections) = link_arguments(&inputs, &opts, &app).unwrap();
         let args: Vec<_> = args.iter().filter(|arg| *arg != "-Xlinker").collect();
+        let entry = args.iter().position(|arg| *arg == "-e").unwrap();
+        assert_eq!(args[entry + 1], "_NSExtensionMain", "{suffix}");
         let section = |name: &str| {
             let at = args.iter().position(|arg| *arg == name);
             let at = at.unwrap_or_else(|| panic!("{suffix} links no {name}"));
@@ -680,7 +882,15 @@ component App:
         );
 
         write("app.contract", plain);
-        let refusal = Resident::preflight_interactive("dev", app.path()).unwrap_err();
+        let preview = Resident::preflight_interactive("dev", app.path());
+        if cfg!(target_os = "macos") {
+            assert!(matches!(
+                preview.unwrap().host,
+                InteractiveHost::Standalone(_)
+            ));
+            continue;
+        }
+        let refusal = preview.unwrap_err();
         let refusal = refusal.to_string();
         assert!(
             refusal.contains(&format!("host.ios.{field}"))
@@ -776,18 +986,20 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
         out
     };
     let hello_hooks = emit(swift_hooks::SwiftHooks::default());
-    assert!(hello_hooks.contains("func canvasViewType() -> UIView.Type? { nil }"));
+    assert!(hello_hooks.contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { nil }"));
     let canvas_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(canvas_hooks.contains("func canvasViewType() -> UIView.Type? { SceneCanvas.self }"));
+    assert!(canvas_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { SceneCanvas.self }"));
     let world_hooks = emit(swift_hooks::SwiftHooks {
         canvas: true,
         worlds: true,
         ..swift_hooks::SwiftHooks::default()
     });
-    assert!(world_hooks.contains("func canvasViewType() -> UIView.Type? { WorldView.self }"));
+    assert!(world_hooks
+        .contains("func canvasViewType(_ id: UInt32) -> UIView.Type? { WorldView.self }"));
 
     // LLP 1212.003 D2 / P9: UIApplicationSupportsMultipleScenes flips true ONLY on multi-window plans.
     assert!(hello_plist.contains("<key>UIApplicationSupportsMultipleScenes</key><false/>"));
@@ -801,6 +1013,15 @@ fn worlds_manifest_plist_and_swift_hooks_add_zero_cost_to_hello() {
     )
     .unwrap();
     assert!(publication::supports_multiple_scenes(&multi_plan));
+    let bundle = tempfile::tempdir().unwrap();
+    assert!(resident::Resident::accepts_edits(
+        &hello_plan,
+        bundle.path()
+    ));
+    assert!(!resident::Resident::accepts_edits(
+        &multi_plan,
+        bundle.path()
+    ));
     let mut split_hooks = swift_hooks::SwiftHooks::default();
     split_hooks.configure_window_hosts(&multi_plan, true, true, false, false, false);
     let emitted = emit(split_hooks);

@@ -48,6 +48,8 @@ impl From<[f32; 2]> for ControllerMargins {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScrollMeasurement {
+    /// Idle, tracking, interacting, decelerating or animating, in that order.
+    pub phase: u8,
     pub adjusted: SafeAreaInsets,
     pub frame: SegmentRect,
     pub content: SegmentRect,

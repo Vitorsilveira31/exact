@@ -5,6 +5,7 @@ use crate::no_std_collections::HashMap;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+use exact_sort::SmallSort;
 
 /// Paint-only computed values. An effect includes isolation, non-unit
 /// opacity or a transform that establishes a stacking context.
@@ -159,7 +160,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 }
                 counts[flow as usize] += (entries.len() - start) as u32;
                 // The chain is newest first. Break index ties in traversal order.
-                entries[start..].sort_unstable_by_key(|&(_, _, e)| match e {
+                entries[start..].small_sort_by_key(|&(_, _, e)| match e {
                     Entry::Box(i) => (painted[i as usize].0.index, i),
                     Entry::Group(_) => unreachable!(),
                 });
@@ -175,7 +176,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             let children = if items && raw.len() > 1 && raw.iter().any(|&c| order_key(c) != 0) {
                 sorted.clear();
                 sorted.extend_from_slice(raw);
-                sorted.sort_by_key(|&c| order_key(c));
+                sorted.small_sort_by_key(|&c| order_key(c));
                 sorted.as_slice()
             } else {
                 raw
@@ -206,7 +207,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 Entry::Group(id) => {
                     let i = id as usize;
                     let slice = &mut flat[counts[i] as usize..counts[i + 1] as usize];
-                    slice.sort_by_key(|(key, _)| *key);
+                    slice.small_sort_by_key(|(key, _)| *key);
                     stack.extend(slice.iter().rev().map(|&(_, e)| e));
                 }
             }

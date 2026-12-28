@@ -8,5 +8,6 @@ import UIKit
 @MainActor func barRole(_ flags: UInt32) -> (item: UIBarButtonItem.SystemItem, word: String)? {
   nil
 }
+@MainActor func applyBarAxis(_ item: UIBarButtonItem, _ flags: UInt32) {}
 @MainActor func applyBarProminence(_ item: UIBarButtonItem, _ scene: Snapshot, _ id: UInt32) {}
 @MainActor func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }

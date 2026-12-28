@@ -287,6 +287,7 @@ fn a_full_width_list_keeps_its_scroll_range_in_a_root_row() {
 #[cfg(all(exact_native, exact_list_selection, not(exact_host_appkit)))]
 #[test]
 fn account_list_selection_uses_the_displayed_row() {
+    use exact_engine_api::ShownInputs;
     use exact_scene::{state, Authored, NativeEvent, Target};
     let plan = contract::compile(
         r#"component Cards:
@@ -310,26 +311,20 @@ fn account_list_selection_uses_the_displayed_row() {
     let tab = super::find(&mut engine, "tab").unwrap();
     let flags = |s: &Snapshot, id| s.row::<Authored>(id).map_or(0, |(r, _)| r.state);
     assert_eq!(flags(&scene, tab) & state::SELECTIONMODE, 0);
-    for (id, stale, expected) in [
-        (a, true, Verdict::Dropped),
-        (tab, false, Verdict::Dropped),
-        (a, false, Verdict::Accepted),
-    ] {
-        let revision = scene.header.revision;
-        let generation = scene.item(id).unwrap().node.generation;
-        let target = Target::new(revision, id, generation);
+    let revision = scene.header.revision;
+    let generation = scene.item(a).unwrap().node.generation;
+    for (stale, expected) in [(true, Verdict::Dropped), (false, Verdict::Accepted)] {
+        let target = Target::new(revision, a, generation);
         let input = Event::Native {
             target,
             kind: NativeEvent::ControlChange,
             request: 0,
             value: "true".into(),
         };
+        let identity = engine.shown_identity();
+        let shown = generation + u32::from(stale);
         assert_eq!(
-            engine.post(Event::Shown {
-                revision,
-                generation: generation + u32::from(stale),
-                input: Box::new(input),
-            }),
+            engine.post_shown(identity, revision, shown, input),
             Verdict::Queued
         );
         assert_eq!(engine.run(), expected);

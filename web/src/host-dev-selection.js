@@ -54,7 +54,7 @@ Object.assign(r.sessionHost,{
   // Covered rows can differ from the DOM. Check the view used by a named text read.
   declaredFieldUnder(id){
     function first(parent){
-      for(const row of parent?.children||[]){
+      for(const row of hostElementRows(parent?.children)){
         const {tag,attrs}=row;
         if(row.control||['input','textarea','select'].includes(tag)||
            ['','true','plaintext-only'].includes(String(attrs.contenteditable).toLowerCase()))

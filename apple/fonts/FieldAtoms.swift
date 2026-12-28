@@ -11,7 +11,7 @@ private struct FieldLook: Equatable {
   let none, one: AtomRoom, paint: AtomPaint
 
   init?(_ row: [Any]) {
-    guard row.count == 14, let none = (row[2] as? String).flatMap({ AtomRoom($0) }),
+    guard row.count >= 14, let none = (row[2] as? String).flatMap({ AtomRoom($0) }),
       let one = (row[13] as? String).flatMap({ AtomRoom($0) })
     else { return nil }
     (self.none, self.one, paint) = (none, one, AtomPaint(row[3..<13]))
@@ -115,6 +115,20 @@ private final class FieldAtom: NSObject {
         return nil
       }
       return (range, FieldAtom(text.substring(with: range), label, name, looks[look]))
+    }
+  }
+
+  /// Each pill's range, its row in the field's table and its accessible name.
+  func places(_ storage: NSTextStorage, plain: Bool) -> [(range: NSRange, row: [Any], name: String)]
+  {
+    let read = try? JSONSerialization.jsonObject(with: Data(wire.utf8)) as? [Any]
+    let rows = read?.last as? [[Any]] ?? []
+    return readAtoms(storage.string, table, plain).compactMap { found in
+      guard found.count == 5, let start = found[0] as? Int, let look = found[2] as? Int,
+        rows.indices.contains(look), let name = found[4] as? String,
+        let range = Self.pill(start, storage)
+      else { return nil }
+      return (range, rows[look], name)
     }
   }
 

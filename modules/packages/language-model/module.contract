@@ -1,0 +1,10 @@
+enum ModelStatus = "available" | "downloadable" | "downloading" | "unavailable"
+enum ModelReason = "device-not-eligible" | "not-enabled" | "model-not-ready" | "os" | "not-supported"
+enum ResponseState = "generating" | "complete" | "aborted" | "unavailable" | "failed"
+type LanguageModelAvailability = { availability: ModelStatus, reason: option<ModelReason>, leavesDevice: bool }
+type LanguageModelResponse = { state: ResponseState, text: string }
+
+module:
+  read availability() -> LanguageModelAvailability
+  present downloadModel() -> bool
+  stream promptStreaming(instructions: string, prompt: string): LanguageModelResponse latest-value

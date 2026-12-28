@@ -1016,6 +1016,9 @@ component App
             revision: Some(&site.revision),
             component: site.component,
             call: site.call.as_ref(),
+            platform: None,
+            compiler: contract::CompileSession::for_target,
+            entry_only: true,
         };
         crate::edit::check_target(app.path(), target, "opacity", "0.75", None)
     };

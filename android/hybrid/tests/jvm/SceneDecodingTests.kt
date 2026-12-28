@@ -1,12 +1,14 @@
 package exact.android
 
+import android.text.StaticLayout
+import android.text.TextPaint
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 // Decoding a scene delta: truncated tails are refused and a whole delta keeps the scroll offset.
 
 internal fun emptyScene(): ByteBuffer {
-    val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+    val buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN)
     buf.putLong(1L) // revision
     buf.putInt(1) // generation
     buf.put(1.toByte()) // whole
@@ -105,6 +107,62 @@ internal fun testTruncatedRun() {
     val visible = GlyphTextRenderer.selectionRects(doc, 0, 4).single()
     requireHybridEquals(10f, visible.right, "the control ends before the ellipsis")
     check(GlyphTextRenderer.selectionRects(doc, 2, 4).isEmpty())
+}
+
+/** A run is drawn by the layout that its paragraph keeps, so a new colour alone must drop it. */
+internal fun testRunColourDropsTheParagraphLayout() {
+    fun runDelta(revision: Long, mask: Int, colour: Int): ByteArray {
+        val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putLong(revision)
+        buf.putInt(1) // scene generation
+        buf.put(0) // a part of the scene
+        buf.putInt(1); buf.putInt(1) // roots = [1]
+        repeat(2) { buf.putInt(0) } // removed, renewed
+        buf.putInt(1); buf.putInt(2) // the run
+        buf.put(mask.toByte())
+        buf.putInt(colour)
+        if (mask == MASK_PAINT) {
+            repeat(12) { buf.putInt(0) } // border widths and colours, corner radii
+        } else {
+            buf.putFloat(16f)
+            buf.putShort(400)
+            buf.putFloat(0f)
+            buf.put(0)
+            buf.put(28)
+            buf.putFloat(1f)
+            buf.put(0)
+            buf.putShort(0)
+        }
+        repeat(4) { buf.putInt(0) } // gestures, removed gestures, styles, reorders
+        return buf.bytes()
+    }
+
+    val scene = SceneState()
+    val paragraph = SceneNode(1).apply { kind = KIND_TEXT; children = intArrayOf(2) }
+    val run = SceneNode(2).apply { kind = KIND_TEXT; text = "tinted"; parentId = 1 }
+    scene.nodes[1] = paragraph
+    scene.nodes[2] = run
+    var revision = 0L
+    scene.applyDelta(runDelta(++revision, MASK_TEXT_STYLE, 0xFF7C47D9.toInt()))
+    for (mask in listOf(MASK_TEXT_STYLE, MASK_PAINT)) {
+        paragraph.cachedLayout = StaticLayout.Builder.obtain("", 0, 0, TextPaint(), 1).build()
+        scene.applyDelta(runDelta(++revision, mask, 0xFF677823.toInt()))
+        check(paragraph.cachedLayout == null) { "the paragraph kept the run's last colour, mask $mask" }
+    }
+    requireHybridEquals(0xFF677823.toInt(), run.textColor, "ink")
+    requireHybridEquals(0xFF677823.toInt(), run.bgColor, "background")
+}
+
+internal fun testDrawPaintsStayBounded() {
+    val measurer = TextMeasurer(1f)
+    val node = SceneNode(1).apply { kind = KIND_TEXT }
+    for (step in 1..2000) {
+        val ink = 0xFF000000.toInt() or step
+        requireHybridEquals(ink, measurer.drawPaintFor(node, ink).color, "ink")
+    }
+    val kept = TextMeasurer::class.java.getDeclaredField("drawPaints").apply { isAccessible = true }
+        .get(measurer) as Map<*, *>
+    check(kept.size in 1..512) { "${kept.size} paints" }
 }
 
 internal fun testWholeDeltaPreservesScrollAcrossSameGenAndDropsOnRenewal() {

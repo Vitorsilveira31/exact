@@ -1,0 +1,62 @@
+routes nav:
+  home "/"
+    review "/review" fullscreen
+
+component App:
+  state score = 0
+  state undone = 0
+  state shown = 0
+  state cards = 1
+  state answer = ""
+  action edit(value: string):
+    answer = value
+  action grade:
+    score = score + 1
+    undone = 0
+  action undo:
+    score = score - 1
+    undone = undone + 1
+  action redo:
+    score = score + 1
+    undone = undone - 1
+  action show:
+    shown = shown + 1
+  action undoCard:
+    cards = cards - 1
+  action review:
+    nav = push(nav, "/review")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "review":
+          column navigationKey=`${entry.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 padding=60 gap=12 background-color="Canvas":
+            text `Review ${score}`
+            button "Undo review" aria-keyshortcuts="Meta+z" disabled=(score == 0) press=undo
+            text "Photosynthesis" user-select="text"
+            button "Back" press=leave
+        else:
+          column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0 padding=60 gap=12:
+            text `Score ${score}`
+            text `Shown ${shown}`
+            row gap=12:
+              button "Grade" press=grade
+              button "Undo last grade" aria-keyshortcuts="Meta+z Control+z" disabled=(score == 0) press=undo
+              button "Grade again" aria-keyshortcuts="Meta+Shift+z" disabled=(undone == 0) press=redo
+            row gap=12:
+              input aria-label="Answer" value=answer input=edit width="10rem" height=44
+              button "Cards" command="show-modal" commandfor="cards"
+              button "Review" press=review
+            button "Tip" popovertarget="tip"
+            scroll flex=1:
+              text "Top"
+              button "Show answer" aria-keyshortcuts="ArrowDown Space Enter" disabled=(shown == 3) press=show
+              box height=3000
+            dialog id="cards" aria-label="Cards" height=300:
+              column padding=20 gap=12:
+                text `Cards ${cards}`
+                button "Undo card" aria-keyshortcuts="Meta+z" disabled=(cards == 0) press=undoCard
+                button "Close" command="close" commandfor="cards"
+      column id="tip" popover="manual" position="absolute" top=24 left=60 right=60 background-color="Canvas":
+        button "Show it" aria-keyshortcuts="Meta+k" press=show

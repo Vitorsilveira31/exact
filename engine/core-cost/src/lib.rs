@@ -2,16 +2,20 @@
 //! LLP 1190 C9): the same plans, inputs, measurer and counter `engine/cost` uses on the
 //! current engine, through `engine/api`.
 #![forbid(unsafe_code)]
+// Only the measuring process needs the dynamic engine and the compiler.
+#![cfg(not(exact_core_product))]
 pub mod calibrate;
 pub mod classes;
 pub mod drive;
 pub mod judge;
 pub mod notes;
 mod sources;
+pub use sources::beside as beside_source;
 pub use sources::keyed as keyed_source;
 pub use sources::list as list_source;
 pub use sources::parent as parent_source;
 pub use sources::repeated as repeated_source;
+pub use sources::root as root_source;
 pub use sources::scroll as scroll_source;
 pub use sources::signed_nan as signed_nan_source;
 

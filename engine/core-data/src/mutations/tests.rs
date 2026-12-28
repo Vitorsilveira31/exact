@@ -99,6 +99,8 @@ fn check_release_and_retirement<const CALLS: bool>() {
         Question::Ask {
             args: Items::default(),
             work: call(),
+            #[cfg(exact_shared_answers)]
+            taken: None,
         },
     )]
     .into();

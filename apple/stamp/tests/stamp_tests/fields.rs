@@ -49,10 +49,19 @@ fn seeded_unpresented_kinds_block_both_uikit_templates() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         };
-        for (view, name) in [
-            (r#"iframe "data:text/html,Hello" sandbox="""#, "iframe"),
-            (r#"input type="checkbox" aria-label="Agree""#, "checkbox"),
+        for (view, kind, name) in [
+            (
+                r#"iframe "data:text/html,Hello" sandbox="""#,
+                "reader_unlinked",
+                "iframe",
+            ),
+            (
+                r#"input type="checkbox" aria-label="Agree""#,
+                "uikit_kind_unsupported",
+                "checkbox",
+            ),
             (
                 r#"column
       Panel(shown=false)
@@ -62,6 +71,7 @@ component Panel(shown: bool)
       input type="checkbox" aria-label="Agree"
     else:
       text "Ready""#,
+                "uikit_kind_unsupported",
                 "checkbox",
             ),
         ] {
@@ -76,7 +86,7 @@ component Panel(shown: bool)
                 result
                     .native_reasons
                     .iter()
-                    .any(|r| r.kind == "uikit_kind_unsupported" && r.detail.contains(name)),
+                    .any(|r| r.kind == kind && r.detail.contains(name)),
                 "{:?}",
                 result.native_reasons
             );
@@ -119,5 +129,90 @@ fn uikit_text_fields_admit_only_a_literal_outline_reset() {
                 "{node}"
             );
         }
+    }
+}
+
+#[test]
+fn show_picker_needs_a_host_that_routes_the_command() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.pick","name":"Pick"}}),
+    );
+    fs::write(
+        app.path().join("app.contract"),
+        r#"component App:
+  action pick:
+    showPicker("file")
+  view:
+    column:
+      button "Pick" press=pick
+      input type="file" id="file" aria-label="File"
+"#,
+    )
+    .unwrap();
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let current = HostPackManifest::default_for(sdk);
+        let plan = classify_template(app.path(), sdk, &current);
+        assert!(plan.stampable, "{plan:?}");
+        let mut old = serde_json::to_value(current).unwrap();
+        old["hosts"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("show_picker");
+        let plan = classify_template(app.path(), sdk, &serde_json::from_value(old).unwrap());
+        assert!(!plan.stampable && !plan.module_link);
+        assert!(plan
+            .native_reasons
+            .iter()
+            .any(|r| r.kind == "show_picker_unlinked"));
+    }
+}
+
+#[test]
+fn scroll_features_require_a_capable_host_pack() {
+    let app = TempDir::new().unwrap();
+    write_hello_app(
+        app.path(),
+        serde_json::json!({"app":{"id":"org.example.scroll","name":"Scroll"}}),
+    );
+    let sdk = SdkTarget::Simulator;
+    let current = HostPackManifest::default_for(sdk);
+    let mut old = serde_json::to_value(&current).unwrap();
+    old["hosts"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("scroll_phase_and_flash");
+    let old = serde_json::from_value(old).unwrap();
+    for source in [
+        r#"component App:
+  action hint:
+    flashScrollIndicators("card")
+  view:
+    scroll id="card" height=100:
+      button "Hint" press=hint
+"#,
+        r#"type Port = { phase: string }
+type Card = { scroll: Port? }
+component App:
+  resource card = exactGeometry("card") as shape Card
+  view:
+    scroll id="card" height=160:
+      text (card.scroll?.phase ?? "none")
+"#,
+    ] {
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        let plan = classify_template(app.path(), sdk, &current);
+        assert!(plan.stampable, "{plan:?}");
+        let plan = classify_template(app.path(), sdk, &old);
+        assert!(
+            !plan.stampable
+                && !plan.module_link
+                && plan
+                    .native_reasons
+                    .iter()
+                    .any(|r| r.kind == "scroll_features_unlinked"),
+            "{plan:?}"
+        );
     }
 }

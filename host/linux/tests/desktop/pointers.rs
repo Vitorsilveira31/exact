@@ -1,0 +1,183 @@
+use super::*;
+
+#[cfg(feature = "commands")]
+#[test]
+fn a_range_hears_the_start_and_one_end_of_each_press() {
+    use exact_engine_api::ContactEdge::{Cancel, Down, Up};
+    let plan = contract::compile(
+        r#"component App:
+  state log = "log: "
+  state off = false
+  action down(e: PointerEvent):
+    log = log + `down ${e.pointerType} ${e.offsetX} ${e.clientX} ${e.buttons} ${e.pressure} ${e.shiftKey}, `
+  action up(e: PointerEvent):
+    log = log + `up ${e.buttons}, `
+  action cancel:
+    log = log + "cancel, "
+  action lock:
+    off = true
+  view:
+    column:
+      input type="range" pointerdown=down pointerup=up pointercancel=cancel disabled=off aria-label="Page" testId="page"
+      input type="range" pointerdown=down pointerup=up aria-label="Volume" testId="volume"
+      button "Lock" press=lock testId="lock"
+      text log
+"#,
+    )
+    .unwrap();
+    let policy = commands::Policy::read(&plan);
+    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::GTK);
+    let host: Host = Host::boot_product(plan, "/", (), (), (320, 200), links).unwrap();
+    let [page, volume, lock] = ["page", "volume", "lock"].map(|id| target(&host, id));
+    let replaced = Target {
+        generation: page.generation + 1,
+        ..page
+    };
+    let contact = |target, edge| {
+        let at = exact_engine_api::MouseRelease {
+            client: [30., 9.],
+            border: Some([10., 5.]),
+            modifiers: 1,
+            detail: 1,
+        };
+        let contact = exact_engine_api::Contact {
+            edge,
+            at,
+            pointer: exact_engine_api::PointerType::Pen,
+            pressure: 0.25,
+            moved: [0.; 2],
+        };
+        Action::Contact(target, Box::new(contact))
+    };
+    let frames = replies_with::<true>(
+        host,
+        [
+            Action::Presented(1),
+            contact(page, Down),
+            Action::Presented(2),
+            contact(page, Cancel),
+            Action::Presented(3),
+            // Without a `pointercancel` handler the press ends with `pointerup`.
+            contact(volume, Cancel),
+            Action::Presented(4),
+            contact(lock, Down),
+            Action::Press(lock),
+            Action::Presented(5),
+            // A disabled range starts no press, and ends the one it had.
+            contact(page, Down),
+            contact(replaced, Up),
+            contact(page, Up),
+            Action::Presented(6),
+            Action::End,
+        ],
+        Options {
+            commands: Some(policy),
+            ..Default::default()
+        },
+    );
+    let last = frames.last().unwrap();
+    let log = last.controls.iter().find(|c| c.title.starts_with("log: "));
+    assert_eq!(
+        log.unwrap().title,
+        "log: down pen 10 30 1 0.25 true, cancel, up 0, up 0,"
+    );
+}
+
+#[test]
+fn seeded_pointer_events_require_a_presenter_that_sends_them() {
+    use exact_linux_api::{describe, encode, Provider};
+    let root = tempfile::tempdir().unwrap();
+    let app = |attributes: &str| {
+        let source = format!(
+            "component App\n  state held = false\n  action hold\n    held = true\n  view\n    box width=40 height=40 {attributes}\n      text \"Hold\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = describe(root.path(), &plan, false)?;
+        let bytes = encode(&app, &plan)?;
+        let marked = bytes.windows(9).any(|w| w == b"-pointers");
+        Ok::<_, String>((app.provider(&plan), marked))
+    };
+    assert_eq!(app("").unwrap(), (Provider::Plain, false));
+    for event in ["pointerdown", "pointermove", "pointerup", "pointercancel"] {
+        let heard = app(&format!("{event}=hold touch-action=\"none\"")).unwrap();
+        assert_eq!(heard, (Provider::Commands, true), "{event}");
+    }
+    let refusal = app("pointerdown=hold touch-action=\"pan-y\"").unwrap_err();
+    assert!(refusal.contains("touch-action=\"none\""), "{refusal}");
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_a_box_hears_the_moves_of_a_pointer_and_joins_those_that_wait() {
+    use exact_engine_api::ContactEdge::{Cancel, Down, Move, Over, Up};
+    let plan = contract::compile(
+        r#"component App:
+  state log = "log: "
+  action down(e: PointerEvent):
+    log = log + `down ${e.button} ${e.buttons}, `
+  action move(e: PointerEvent):
+    log = log + `move ${e.button} ${e.buttons} ${e.offsetX} ${e.movementX} ${e.movementY} ${e.getModifierState("CapsLock")}, `
+  action up(e: PointerEvent):
+    log = log + `up ${e.button} ${e.buttons}, `
+  view:
+    column:
+      box width=40 height=20 pointerdown=down pointermove=move pointerup=up testId="pad"
+      text log
+"#,
+    )
+    .unwrap();
+    let policy = commands::Policy::read(&plan);
+    let mut links = exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::GTK);
+    let host: Host = Host::boot_product(plan, "/", (), (), (320, 200), links).unwrap();
+    let pad = target(&host, "pad");
+    let contact = |edge, x: f32, moved: [f32; 2], modifiers| {
+        let contact = exact_engine_api::Contact {
+            edge,
+            at: exact_engine_api::MouseRelease {
+                client: [x, 5.],
+                border: Some([x, 5.]),
+                modifiers,
+                detail: 1,
+            },
+            pointer: exact_engine_api::PointerType::Mouse,
+            pressure: 0.,
+            moved,
+        };
+        Action::Contact(pad, Box::new(contact))
+    };
+    let frames = replies_with::<true>(
+        host,
+        [
+            // These wait for the first frame. A move joins the one before it, unless the button or
+            // the keys changed between them.
+            contact(Over, 1., [1., 0.], 0),
+            contact(Over, 3., [2., 1.], 0),
+            contact(Down, 3., [0.; 2], 0),
+            contact(Move, 4., [1., 0.], 0),
+            contact(Move, 9., [5., -2.], 0),
+            contact(Move, 10., [1., 0.], exact_core_plan::CAPS_LOCK),
+            contact(Cancel, 10., [0.; 2], 0),
+            contact(Up, 10., [0.; 2], 0),
+            Action::Presented(1),
+            Action::Presented(2),
+            Action::Presented(3),
+            Action::Presented(4),
+            Action::Presented(5),
+            Action::Presented(6),
+            Action::Presented(7),
+            Action::End,
+        ],
+        Options {
+            commands: Some(policy),
+            ..Default::default()
+        },
+    );
+    let last = frames.last().unwrap();
+    let log = last.controls.iter().find(|c| c.title.starts_with("log: "));
+    assert_eq!(
+        log.unwrap().title,
+        "log: move -1 0 3 3 1 false, down 0 1, move -1 1 9 6 -2 false, move -1 1 10 1 0 true, up 0 0, up 0 0,"
+    );
+}

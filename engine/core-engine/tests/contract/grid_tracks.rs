@@ -214,3 +214,35 @@ fn order_moves_flex_and_grid_items_and_keeps_their_reading_order() {
         assert_eq!(engine.run(), Verdict::Accepted);
     }
 }
+
+/// The turn that would mount the grid rolls back, and the message still names it.
+#[test]
+fn a_turn_past_the_track_limit_names_its_action_the_box_and_the_fix() {
+    let plan = contract::compile(
+        r#"component App:
+  state shown = false
+  derive line = shown ? 4097 : 1
+  action open:
+    shown = true
+  view:
+    column:
+      button "Open" press=open
+      if shown:
+        view display="grid" testId="grid":
+          view grid-column=line height=1
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let node = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(
+        engine.turn_error(Verdict::CommitRefused),
+        "turn CommitRefused. Action `open` refused because of layout.grid-track-limit on testId \
+         \"grid\": limit the grid to 4,096 tracks per axis"
+    );
+}

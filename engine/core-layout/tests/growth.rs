@@ -14,8 +14,11 @@
 //! reading at the larger size is more than one and a half times that at the smaller.
 //! Then it has a slope, in instructions a unit of the size, and the size at which the
 //! line through the two readings passes 1,000,000: measured where that is between the
-//! two sizes, and otherwise extrapolated along the line, which gives a size too large
-//! for a run that grows faster than its input. Four envelopes are counted beside the
+//! two sizes, and otherwise extrapolated along the line. The line gives a size too large
+//! for a run that grows faster than its input and one too small for a run that levels
+//! off, and none for a loop that a dearer part of the call hides at both sizes. So each
+//! world is read at the largest size a product reaches too, and that reading decides
+//! what crosses there. Four envelopes are counted beside the
 //! table (`envelopes`): the growing cells that cross inside a core session's limits
 //! and inside a large page, the cells past the bound at the sizes the two apps reach,
 //! which are read themselves, and the property's own, whose sites are listed
@@ -647,8 +650,8 @@ fn unmade(call: Call) -> &'static str {
     }
 }
 
-/// Every cell of one world: each call at the axis's size and at four times it, and at
-/// the size the apps reach.
+/// Every cell of one world: each call at the axis's size and at four times it, at the
+/// size the apps reach, and at the largest a product reaches.
 fn cells(axis: &Axis) -> Vec<Cell> {
     let (small, large) = (read(axis, axis.n), read(axis, 4 * axis.n));
     for (size, reads) in [(axis.n, &small), (4 * axis.n, &large)] {
@@ -662,20 +665,25 @@ fn cells(axis: &Axis) -> Vec<Cell> {
             );
         }
     }
-    // The apps' size along this axis is read too, where it is under the two above.
+    // The apps' size along this axis is read too, where it is under the two above, and
+    // the product's, where it is past them.
     let apps = envelopes::limit(axis.name, envelopes::APPS);
     let apps = apps.filter(|&size| (size as usize) < axis.n);
-    let apps = apps.map(|size| (size, read(axis, size as usize)));
+    let product = envelopes::limit(axis.name, envelopes::PRODUCT);
+    let product = product.filter(|&size| size as usize > 4 * axis.n);
+    let [apps, product] =
+        [apps, product].map(|size| size.map(|size| (size, read(axis, size as usize))));
     let cell = |call: Call| {
         let readings = small.calls.get(&call).zip(large.calls.get(&call));
         let why = small.why_not.get(&call).or(large.why_not.get(&call));
         let why = why.map_or(unmade(call), String::as_str);
         let mut cell = Cell::new(call, axis, readings.ok_or(why.to_string()));
-        let at_apps = |(size, reads): &(u64, Reads)| {
+        let at = |(size, reads): &(u64, Reads)| {
             let read = reads.calls.get(&call)?;
             Some(((*size, read.own), read.raw[0]))
         };
-        (cell.apps, cell.apps_raw) = apps.as_ref().and_then(at_apps).unzip();
+        (cell.apps, cell.apps_raw) = apps.as_ref().and_then(at).unzip();
+        (cell.product, cell.product_raw) = product.as_ref().and_then(at).unzip();
         cell
     };
     Call::ALL.into_iter().map(cell).collect()

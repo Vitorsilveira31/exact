@@ -1,0 +1,4 @@
+{
+  "app": {"id": "dev.exact.invite", "name": "Invite"},
+  "packages": ["@exact/contacts"]
+}

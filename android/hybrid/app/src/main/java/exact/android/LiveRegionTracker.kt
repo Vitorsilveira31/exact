@@ -390,9 +390,8 @@ internal class LiveRegionTracker(
             val rootKids = if (PAINT_ORDER) node.readingChildren else node.children
             for (i in rootKids.size - 1 downTo 0) {
                 val child = scene.nodes[rootKids[i]] ?: continue
-                val gOpacity = transformFor?.invoke(child.id)?.opacity ?: 1f
                 if (!child.inert && !child.isCovered && !child.isAxHidden && !child.isDialogRoot &&
-                    child.opacity * gOpacity > 0f
+                    child.foundOpacity(transformFor?.invoke(child.id)) > 0f
                 ) {
                     stack.add(child)
                 }
@@ -405,9 +404,8 @@ internal class LiveRegionTracker(
                 val kids = if (PAINT_ORDER) cur.readingChildren else cur.children
                 for (i in kids.size - 1 downTo 0) {
                     val child = scene.nodes[kids[i]] ?: continue
-                    val gOpacity = transformFor?.invoke(child.id)?.opacity ?: 1f
                     if (!child.inert && !child.isCovered && !child.isAxHidden && !child.isDialogRoot &&
-                        child.opacity * gOpacity > 0f
+                        child.foundOpacity(transformFor?.invoke(child.id)) > 0f
                     ) {
                         stack.add(child)
                     }

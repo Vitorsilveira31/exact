@@ -18,7 +18,9 @@ internal const val IMAGE_SIZES = true
 // Bit 6 is a field flag on text inputs. On images it requests the file dimensions.
 internal const val FLAG_IMAGE_SIZE = 1 shl 6
 
-internal class Decoded(val bitmap: Bitmap, val natural: Size)
+internal class Decoded(val bitmap: Bitmap, val natural: Size) {
+    fun with(bitmap: Bitmap) = Decoded(bitmap, natural)
+}
 
 internal fun decodeImage(src: ImageDecoder.Source, configure: ImageDecoder.OnHeaderDecodedListener): Decoded {
     lateinit var natural: Size
@@ -85,7 +87,7 @@ open class ImageSizeHost : ImageEventHost() {
 internal class ImageSizes(
     private val scene: SceneState,
     private val post: (Long, List<ImageMeasurement>, (Boolean) -> Unit) -> Unit,
-) {
+) : LoadSizes() {
     // The worker leaves just the dimensions here. Trimming the bitmap before
     // the next frame must not discard the successful measurement.
     private class Pending {
@@ -100,6 +102,7 @@ internal class ImageSizes(
 
     fun beginScene(live: Set<String>) {
         waiting.clear()
+        if (LOAD_SIZES) retain(scene.imageNodesByUrl.keys)
         thumbnails.keys.retainAll(live)
         if (generation != scene.generation) {
             generation = scene.generation
@@ -133,6 +136,7 @@ internal class ImageSizes(
     }
 
     fun decoded(key: ImageCacheKey, image: Decoded) {
+        if (LOAD_SIZES) measured(key, image.natural)
         pending[key]?.natural = image.natural
     }
 

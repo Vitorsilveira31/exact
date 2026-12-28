@@ -35,6 +35,9 @@ enum SearchFontProbe {
     guard preserveSearchFont(field, Snapshot(style: .init(alignment: 2)), 1) else {
       return "alignment alone"
     }
+    guard preserveSearchFont(field, Snapshot(style: .init(numeric: 32)), 1) else {
+      return "tightening alone"
+    }
     let face = UIFont.boldSystemFont(ofSize: 26)
     for scene in [
       Snapshot(size: 19), Snapshot(style: .init(weight: 600)), Snapshot(style: .init(slant: 1)),

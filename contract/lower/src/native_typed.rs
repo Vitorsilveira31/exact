@@ -19,6 +19,7 @@
 //! is held to its type (`contract-view-prop`).
 
 use crate::cx::LowerCx;
+use crate::module_sources::authored;
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::{Attr, Expr};
 use contract_types::native_view::{cases, check_handler, fits, Mismatch};
@@ -34,6 +35,8 @@ pub use exact_plan::EVENT_MARKER;
 pub struct DeclaredView {
     /// The interface whose implementation serves the view.
     pub extension: String,
+    /// The full id of that interface.
+    pub package: String,
     /// Each declared prop's type as the interface writes it
     /// (`option<MapMarker[]>`).
     pub props: BTreeMap<String, String>,
@@ -53,13 +56,15 @@ pub(crate) fn declarations(cx: &LowerCx) -> BTreeMap<String, DeclaredView> {
     cx.declared_views.clone()
 }
 
-pub(crate) fn used_extensions(
+/// The extension and the package of each placed view.
+pub(crate) fn used_views(
     cx: &LowerCx,
     nodes: &[contract_syntax::Node],
-) -> std::collections::BTreeSet<String> {
+) -> std::collections::BTreeSet<(String, String)> {
     crate::native::module_tags_in(nodes)
         .iter()
-        .filter_map(|(tag, _)| cx.declared_views.get(tag).map(|v| v.extension.clone()))
+        .filter_map(|(tag, _)| cx.declared_views.get(tag))
+        .map(|v| (v.extension.clone(), authored(&v.package).to_owned()))
         .collect()
 }
 
@@ -153,6 +158,8 @@ impl Lowerer<'_> {
         Some(match ty {
             Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Number | Ty::Bool => json!(0),
             Ty::Option(t) => json!({ "o": self.prop_schema(t, depth + 1)? }),
+            // Only `[]` has an unknown item, and no item is written by its schema.
+            Ty::List(t) | Ty::BoundedList(t, _) if **t == Ty::Unknown => json!({ "l": 0 }),
             Ty::List(t) | Ty::BoundedList(t, _) => json!({ "l": self.prop_schema(t, depth + 1)? }),
             Ty::Record(name) => {
                 let fields = self.types.shapes.map.get(name)?;
@@ -218,66 +225,5 @@ impl Lowerer<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{fits, names_case};
-    use contract_types::native_view::receives;
-    use contract_types::Ty;
-
-    #[test]
-    fn a_declared_type_admits_its_own_values() {
-        let marker = Ty::Record("MapMarker".into());
-        let markers = Ty::List(Box::new(marker.clone()));
-        assert!(fits("option<MapMarker[]>", &markers));
-        assert!(fits("MapMarker[]", &markers));
-        assert!(fits("option<number>", &Ty::Option(Box::new(Ty::Number))));
-        assert!(fits("handle<track>", &Ty::String));
-        assert!(!fits("MapMarker[]", &marker));
-        assert!(!fits("number", &Ty::String));
-        assert!(!fits("Other[]", &markers));
-    }
-
-    #[test]
-    fn a_string_literal_admits_an_enum_only_by_one_of_its_cases() {
-        let kinds = "option<enum<plain|buy|order>>";
-        assert!(!fits(kinds, &Ty::String));
-        assert!(names_case(kinds, "order"));
-        assert!(names_case("enum<plain|buy>", "plain"));
-        assert!(!names_case(kinds, "rent"));
-        assert!(!names_case("string", "order"));
-    }
-
-    /// A prop takes an enum whose every case it declares; an action
-    /// parameter takes an event's enum when it holds every case the event
-    /// carries. Both hold under `option` and `list`.
-    #[test]
-    fn an_enum_agrees_with_a_declaration_by_its_cases() {
-        let cases = |cs: &[&str]| Ty::Enum(cs.iter().map(|c| c.to_string()).collect());
-        let plain_buy = cases(&["plain", "buy"]);
-        let rent = cases(&["rent"]);
-        let rent_order = cases(&["rent", "order"]);
-        let wrap = |t: &Ty| {
-            [
-                (t.clone(), "enum<rent|order>"),
-                (Ty::Option(Box::new(t.clone())), "option<enum<rent|order>>"),
-                (Ty::List(Box::new(t.clone())), "enum<rent|order>[]"),
-            ]
-        };
-        for (t, decl) in wrap(&plain_buy) {
-            assert!(!fits(decl, &t), "{t} given as {decl}");
-            assert!(!receives(&t, decl), "{decl} received as {t}");
-        }
-        for (t, decl) in wrap(&rent) {
-            assert!(fits(decl, &t), "{t} given as {decl}");
-            assert!(!receives(&t, decl), "{decl} received as {t}");
-        }
-        for (t, decl) in wrap(&cases(&["rent", "order", "late"])) {
-            assert!(!fits(decl, &t), "{t} given as {decl}");
-            assert!(receives(&t, decl), "{decl} received as {t}");
-        }
-        assert!(fits("enum<order|rent>", &rent_order));
-        assert!(receives(&rent_order, "enum<order|rent>"));
-        // A string prop takes any enum; an enum parameter takes no string.
-        assert!(fits("string", &plain_buy));
-        assert!(!receives(&plain_buy, "string"));
-    }
-}
+#[path = "native_typed_tests.rs"]
+mod tests;

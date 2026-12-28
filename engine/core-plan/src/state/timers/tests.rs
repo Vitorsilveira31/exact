@@ -83,7 +83,7 @@ fn frame_timer_uses_frame_interval_across_init_gate_step_and_live_reschedule() {
     );
 
     let done = nominal + FRAME_MS * 1.5;
-    session.reschedule_live_due(crate::Due::Timer(0), nominal, done, nominal);
+    session.reschedule_live_due(crate::Due::Timer(0), nominal, done, nominal, 0.0);
     let state = session.state.as_ref().unwrap();
     let rescheduled = state.timers[0].next_ms;
     assert!(
@@ -95,6 +95,39 @@ fn frame_timer_uses_frame_interval_across_init_gate_step_and_live_reschedule() {
         due(&state.timers[..1], &session.plan, false),
         Some((rescheduled, 0))
     );
+}
+
+#[test]
+fn a_display_frame_brings_forward_only_the_frame_timers_that_beat_with_it() {
+    let source = r#"component App:
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+  task frames mount:
+    every(frame, tick)
+  task steady mount:
+    every(17, tick)
+  view:
+    text `${ticks}`
+"#;
+    let plan = Plan::decode(&contract::compile(source).unwrap().encode()).unwrap();
+    let mut session =
+        boot_linked::<true, { u32::MAX }>(&plan, 1, Constraints::new(320, 240), "/", 0.0, DYNAMIC)
+            .unwrap();
+    session.meet_frame(12.0, 4.0);
+    assert_eq!(session.due(), Some((FRAME_MS, crate::Due::Timer(0))));
+    session.meet_frame(13.0, 4.0);
+    assert_eq!(session.due(), Some((13.0, crate::Due::Timer(0))));
+
+    // The action finishes after the next frame. The beat still counts from the frame it ran in.
+    session.advance(13.0).unwrap();
+    session.run_due_at(true, 13.0).unwrap();
+    session.reschedule_live_due(crate::Due::Timer(0), 13.0, 26.0, 13.0, 8.0);
+    assert_eq!(
+        session.state.as_ref().unwrap().timers[0].next_ms,
+        13.0 + 8.0
+    );
+    assert_eq!(session.state.as_ref().unwrap().timers[1].next_ms, 17.0);
 }
 
 #[test]
@@ -177,7 +210,7 @@ fn reschedule_live_due_preserves_rekeyed_repeating_timer_phase() {
     let _ = session.run_due_at(true, 1950.0).unwrap();
     assert_eq!(session.due(), Some((2950.0, crate::Due::Timer(0))));
 
-    session.reschedule_live_due(crate::Due::Timer(0), 1000.0, 1950.0, 1950.0);
+    session.reschedule_live_due(crate::Due::Timer(0), 1000.0, 1950.0, 1950.0, 0.0);
     assert_eq!(
             session.due(),
             Some((2950.0, crate::Due::Timer(0))),
@@ -314,4 +347,34 @@ fn timers_sharing_a_gate_reuse_its_read_set() {
         many < 32 * one,
         "{one} allocations for one gate, {many} for 32"
     );
+}
+
+#[test]
+fn a_live_interval_restarts_from_the_turn_that_changes_its_key() {
+    let compiled = contract::compile(
+        r#"component App:
+  state pace = 1000
+  action poll:
+    pace = pace == 1000 ? 5000 : pace
+  task poller key=pace:
+    every(pace, poll)
+  view:
+    text pace.toString()
+"#,
+    )
+    .unwrap();
+    let plan = Plan::decode(&compiled.encode()).unwrap();
+    let mut session =
+        boot_linked::<true, { u32::MAX }>(&plan, 1, Constraints::new(320, 240), "/", 0.0, DYNAMIC)
+            .unwrap();
+    // The first beat runs late, at 1300, and slows the poller.
+    session.advance(1300.0).unwrap();
+    session.run_due_at(true, 1300.0).unwrap();
+    assert_eq!(session.due(), Some((6300.0, crate::Due::Timer(0))));
+    session.reschedule_live_due(crate::Due::Timer(0), 1000.0, 1300.0, 1300.0, 0.0);
+    assert_eq!(session.due(), Some((6300.0, crate::Due::Timer(0))));
+    // Later beats keep the phase of the new interval.
+    session.advance(6400.0).unwrap();
+    session.run_due_at(true, 6400.0).unwrap();
+    assert_eq!(session.due(), Some((11300.0, crate::Due::Timer(0))));
 }

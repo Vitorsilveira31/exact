@@ -6,11 +6,20 @@ version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# The glyphs of an app's own `Surface` (LLP 1009).
+surface = ["dep:exact-gpu-surface", "dep:objc2"]
+
 [dependencies]
 exact-game-host.workspace = true
 exact-gpu-painter.workspace = true
 
+[target.'cfg(target_vendor = "apple")'.dependencies]
+exact-gpu-surface = { path = "../../gpu/surface", optional = true }
+objc2 = { version = "0.6.5", optional = true }
+
 [dev-dependencies]
+exact-game-os-text = { path = ".", features = ["surface"] }
 exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-device.workspace = true
 exact-gpu-wgpu.workspace = true

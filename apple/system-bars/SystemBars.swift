@@ -5,6 +5,7 @@ import UIKit
 private struct BarChoice {
   var style: UIStatusBarStyle?
   var hidden: Bool?
+  var edges: UIRectEdge?
   var styleFade = false
   var hiddenFade = false
 }
@@ -17,6 +18,7 @@ extension BarOwner {
   fileprivate func install(_ next: BarChoice) {
     let previous = choice
     choice = next
+    if previous.edges != next.edges { setNeedsUpdateOfScreenEdgesDeferringSystemGestures() }
     let style = previous.style != next.style
     let hidden = previous.hidden != next.hidden
     guard style || hidden else { return }
@@ -34,6 +36,9 @@ extension BarOwner {
 private final class BarScreen: ScreenController, BarOwner {
   var choice = BarChoice()
   var declarations = Set<UInt32>()
+  override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+    choice.edges ?? super.preferredScreenEdgesDeferringSystemGestures
+  }
   override var preferredStatusBarStyle: UIStatusBarStyle {
     choice.style ?? super.preferredStatusBarStyle
   }
@@ -66,6 +71,12 @@ private final class BarScreen: ScreenController, BarOwner {
 
   private final class BarStack: BarStackBase, BarOwner {
     var choice = BarChoice()
+    override var childForScreenEdgesDeferringSystemGestures: UIViewController? {
+      choice.edges == nil ? super.childForScreenEdgesDeferringSystemGestures : nil
+    }
+    override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+      choice.edges ?? super.preferredScreenEdgesDeferringSystemGestures
+    }
     override var childForStatusBarStyle: UIViewController? {
       choice.style == nil ? super.childForStatusBarStyle : nil
     }
@@ -124,8 +135,10 @@ private final class BarScreen: ScreenController, BarOwner {
 @MainActor private struct BarWinners {
   var style: BarCandidate?
   var hidden: BarCandidate?
+  var edges: BarCandidate?
 
   mutating func add(_ next: BarCandidate) {
+    if next.row.deferred_edges != 0 && next.above(edges) { edges = next }
     if next.row.style != 0 && next.above(style) { style = next }
     if next.row.visibility != 0 && next.above(hidden) { hidden = next }
   }
@@ -133,14 +146,24 @@ private final class BarScreen: ScreenController, BarOwner {
   var choice: BarChoice {
     BarChoice(
       style: style?.style, hidden: hidden.map { $0.row.visibility == 2 },
+      edges: edges.map { UIRectEdge(rawValue: UInt($0.row.deferred_edges - 1)) },
       styleFade: style?.row.fade == 1, hiddenFade: hidden?.row.fade == 1)
   }
 }
 
+@MainActor private func barScreen(_ host: SessionView) -> BarScreen? {
+  var window = host.window
+  #if NAVIGATION
+    // UIKit detaches the presenter while an opaque full-screen page covers it.
+    window = window ?? host.modals.presentedWindow
+  #endif
+  guard let screen = window?.rootViewController as? BarScreen, screen.sessions.first === host
+  else { return nil }
+  return screen
+}
+
 @MainActor func applySystemBars(_ host: SessionView, _ revision: Revision) {
-  guard let screen = host.window?.rootViewController as? BarScreen,
-    screen.sessions.first === host
-  else { return }
+  guard let screen = barScreen(host) else { return }
   if revision.header.whole != 0 { screen.declarations.removeAll(keepingCapacity: true) }
   for removal in revision.removals
   where removal.table == SceneTable.node.rawValue || removal.table == SceneTable.systembars.rawValue
@@ -154,8 +177,7 @@ private final class BarScreen: ScreenController, BarOwner {
 
 // UIKit may attach the revealed page after the revision that popped its successor.
 @MainActor func refreshSystemBars(_ host: SessionView) {
-  guard let screen = host.window?.rootViewController as? BarScreen,
-    screen.sessions.first === host, let snapshot = host.snapshot
+  guard let screen = barScreen(host), let snapshot = host.snapshot
   else { return }
   var root = BarWinners()
   #if NAVIGATION

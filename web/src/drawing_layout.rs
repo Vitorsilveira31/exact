@@ -352,6 +352,7 @@ fn unsupported(ty: &SurfaceType) -> &'static str {
         SurfaceType::NestedList => "nested list",
         SurfaceType::Unit => "unit",
         SurfaceType::Action => "action reference",
+        SurfaceType::Color => "color(…)",
         SurfaceType::Unknown => "unknown type",
         _ => "expected number, string, bool, list or flat record",
     }

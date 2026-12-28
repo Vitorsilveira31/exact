@@ -75,6 +75,9 @@ pub(crate) fn test_host(viewport: Viewport) -> HostInputs {
                 widest = widest.max(n.min(wrap));
                 lines += n.max(1).div_ceil(wrap);
             }
+            if r.paragraph.line_clamp > 0 {
+                lines = lines.min(r.paragraph.line_clamp as usize);
+            }
             Metrics::new(
                 (advance * widest as f32).min(width),
                 size * lines as f32,
@@ -680,6 +683,63 @@ fn open_samples_live_clock_lent_before_open() {
     assert_eq!(host.engine.deadline().map(|d| d.at_ms), Some(1_100.));
 }
 
+/// A recorded clock turn shows what it wrote then, whatever later turns wrote.
+#[test]
+fn a_clock_turns_record_keeps_the_values_it_wrote() {
+    let plan = contract::compile(
+        r#"component App
+  state ticks = 0
+  state seen: number[8] = []
+  action tick
+    let next = ticks + 1
+    ticks = next
+    seen = seen.concat([next])
+  task pulse mount
+    every(100, tick)
+  view
+    text `${ticks}`
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    // The third advance fires twice.
+    for by in [100., 100., 200.] {
+        host.apply(&Op::Clock(by));
+    }
+    let written = |host: &Host| -> Vec<Vec<(String, String)>> {
+        let turns = host.engine.turns(0).into_iter();
+        let turns = turns.filter(|t| matches!(t.cause, Cause::Event(Event::Clock { .. })));
+        let writes = turns.map(|t| t.writes.into_iter().map(|w| (w.slot.to_string(), w.value)));
+        writes.map(Iterator::collect).collect()
+    };
+    let turn = |ticks: u32, seen: &str| {
+        let rows = [("ticks", ticks.to_string()), ("seen", seen.into())];
+        rows.map(|(slot, value)| (slot.to_string(), value)).to_vec()
+    };
+    let all = [
+        turn(1, "[1]"),
+        turn(2, "[1,2]"),
+        turn(3, "[1,2,3]"),
+        turn(4, "[1,2,3,4]"),
+    ];
+    assert_eq!(written(&host), all);
+    let holds = usize::from(!cfg!(exact_engine_development));
+    let held = |host: &Host| {
+        host.engine
+            .log
+            .frames
+            .as_ref()
+            .map_or(0, |frames| frames.held.len())
+    };
+    assert_eq!(held(&host), 4 * holds);
+
+    let third = host.engine.turns(0).iter().rev().nth(1).unwrap().index;
+    host.engine.forget_turns(third);
+    assert_eq!(written(&host), all[2..]);
+    assert_eq!(held(&host), 2 * holds);
+}
+
 /// A publication the scroll selector refuses must not consume host node numbers.
 #[cfg(exact_native)]
 #[test]
@@ -745,6 +805,7 @@ fn a_refused_publication_leaves_the_host_numbers() {
 }
 
 /// The next publication creates the box that a refused one did not, and its corner follows.
+#[cfg(not(exact_native))] // The native producer has no seam that refuses a publication.
 #[test]
 fn a_refused_publication_keeps_the_corners_that_follow() {
     let plan = contract::compile(
@@ -807,6 +868,33 @@ fn props_only(mut plan: Plan) -> Plan {
     Plan::decode(&plan.encode()).unwrap()
 }
 
+/// An input that nobody listens to does nothing in an app, as on the web: a development app ends
+/// when a turn is refused. A session without a host refuses it.
+#[test]
+fn only_a_hostless_session_refuses_an_input_without_a_handler() {
+    let verdict = match cfg!(exact_native) {
+        true => Verdict::Dropped,
+        false => Verdict::CommitRefused,
+    };
+    let source = r#"component App:
+  view:
+    main:
+      button "Silent" testId="button"
+      input aria-label="Loose" testId="field"
+"#;
+    let mut host = Host::new(&contract::compile(source).unwrap());
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let [button, node] = ["button", "field"].map(|name| host.node(name));
+    let text = "hi".into();
+    for event in [Event::Press { node: button }, Event::Text { node, text }] {
+        assert_eq!(host.engine.post(event), Verdict::Queued);
+        assert_eq!(host.engine.run(), verdict);
+    }
+    // The record still says why, for `exact press`.
+    assert_eq!(host.engine.log.refused.len(), 2);
+}
+
 #[cfg(exact_native)]
 #[test]
 fn secure_field_sites_mask_plain_and_captured_turns() {
@@ -827,10 +915,7 @@ fn secure_field_sites_mask_plain_and_captured_turns() {
         host.engine.open("/").unwrap();
         host.apply(&Op::Present);
         let identity = captured.then(|| host.engine.shown_identity());
-        for (name, verdict) in [
-            ("bound", Verdict::Accepted),
-            ("bare", Verdict::CommitRefused),
-        ] {
+        for (name, verdict) in [("bound", Verdict::Accepted), ("bare", Verdict::Dropped)] {
             let node = host.node(name);
             let text = Event::Text {
                 node,

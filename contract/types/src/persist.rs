@@ -56,6 +56,17 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
     let root = &file.components[0].name;
     for child in file.components.iter().skip(1) {
         for p in &child.persist {
+            if p.restore {
+                sink.push(TypeError::new(
+                    "type-persist-child",
+                    format!(
+                        "Move `{}` to the root component `{root}` to use `restore`.",
+                        p.name
+                    ),
+                    p.span,
+                ));
+                continue;
+            }
             sink.push(TypeError::new(
                 "type-persist-child",
                 format!(
@@ -83,7 +94,26 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
         let Some(t) = slot.and_then(|i| ct.slots.get(i)) else {
             continue;
         };
-        if let Some(message) = refusal(&p.name, t, &types.shapes) {
+        if p.restore {
+            let scalar = match t {
+                Ty::Option(e) | Ty::List(e) | Ty::BoundedList(e, _) => e.as_ref(),
+                _ => t,
+            };
+            if !matches!(
+                scalar,
+                Ty::Number | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool
+            ) {
+                sink.push(TypeError::new(
+                    "type-persist-type",
+                    format!(
+                        "Use `restore` on a scalar, optional scalar or list of scalars. \
+                         Keep `{}` as ordinary state.",
+                        p.name
+                    ),
+                    p.span,
+                ));
+            }
+        } else if let Some(message) = refusal(&p.name, t, &types.shapes) {
             sink.push(TypeError::new("type-persist-type", message, p.span));
         }
     }

@@ -110,9 +110,14 @@ component App
     assert_eq!(std::fs::read_to_string(&path).unwrap(), after);
 
     let invalid = after.replace("Entry(label=\"old\")", "Entry(42, label=\"old\")");
-    app.write("app.contract", &invalid);
-    migrate(&path);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    assert!(refused(&app, &invalid).contains("type-record-base"));
+
+    let invalid = "component App:\n  state count = 42\n  derive next = count with { label: \"a\" }\n  view:\n    text \"Hi\"\n";
+    let refusal = refused(&app, invalid);
+    assert!(
+        refusal.contains("app.contract:3:17 [type-record-base]"),
+        "{refusal}"
+    );
 
     let row = before.replace("component App", "component Row");
     let imported = app.write("row.contract", &row);

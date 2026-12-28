@@ -5,7 +5,8 @@
 // URL tracked for `URL.revokeObjectURL` cleanup in `destroy()`, and always stops camera tracks.
 // The capture stream is held in session state so `destroy()` stops its tracks at once, even
 // while `takePhoto()` is still awaiting the frame.
-
+/*finder{*/export { roster } from "./viewfinder.mjs";
+/*}else{*//*}finder*/
 export const PACKAGE_ID = "@exact/media";
 export const SLICE_NAME = "camera";
 
@@ -89,9 +90,11 @@ export function createCameraMediaSession(context = {}) {
   const URLObj = context?.URL ?? globalThis.URL ?? null;
 
   let destroyed = false;
-  let capturing = false;
-  let activeCaptureStream = null;
-  const createdObjectUrls = new Set();
+  // The capture in flight, with its stream once the camera is open.
+  let active = null;
+  const createdObjectUrls = new Set();/*finder{*/
+  // Mounted views share one camera in this session.
+  const finders = new Set();/*}else{*//*}finder*/
 
   function ensureAlive() {
     if (destroyed) {
@@ -101,45 +104,65 @@ export function createCameraMediaSession(context = {}) {
 
   return {
     packageId: PACKAGE_ID,
-    sliceName: SLICE_NAME,
+    sliceName: SLICE_NAME,/*finder{*/
+    finders,/*}else{*//*}finder*/
 
-    async takePhoto({ foreground = true } = {}) {
+    async takePhoto({ foreground = true } = {}, signal) {
       ensureAlive();
       if (!foreground) {
         throw makeError("FOREGROUND_REQUIRED", "takePhoto requires foreground session state");
       }
-      if (capturing) {
+      if (active !== null) {
         throw makeError("Busy", "camera capture already in progress");
       }
-      if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
+      /*finder{*/const finder = [...finders].find(f => f.running) ?? [...finders].find(f => f.visible());
+      if (!finder && finders.size) throw makeError("CameraUnavailable", "The camera is off.");
+      // The view says for itself why the camera is missing.
+      if (!finder) /*}else{*//*}finder*/if (!mediaDevices || typeof mediaDevices.getUserMedia !== "function") {
         throw makeError("CameraUnavailable", "navigator.mediaDevices.getUserMedia is unavailable");
       }
       if (!URLObj || typeof URLObj.createObjectURL !== "function") {
         throw makeError("CameraUnavailable", "URL.createObjectURL is unavailable");
       }
 
-      capturing = true;
-      let stream = null;
+      const mine = (active = { stream: null });
+      const end = () => {
+        if (active === mine) active = null;
+        stopStreamTracks(mine.stream);
+      };
+      const ensureCurrent = () => {
+        ensureAlive();
+        if (active !== mine) throw makeError("Cancelled", "the photo was cancelled");
+      };
+      signal?.addEventListener("abort", end, { once: true });
       try {
-        stream = await mediaDevices.getUserMedia({ audio: false, video: true });
-        ensureAlive();
-        activeCaptureStream = stream;
-        const blob = await captureFrameBlob(stream, { ImageCaptureCtor, doc });
-        ensureAlive();
+        mine.stream = /*finder{*/finder ? null : /*}else{*//*}finder*/await mediaDevices.getUserMedia({ audio: false, video: true }).catch((err) => {
+          if (err?.name !== "NotAllowedError") throw err;
+          throw makeError("PermissionDenied", "Allow the camera for this page in the browser");
+        });
+        ensureCurrent();
+        const blob = /*finder{*/finder ? await Promise.race([
+          finder.photo(),
+          // The person may still be answering the browser. `ensureCurrent` then refuses.
+          new Promise((done) => signal?.addEventListener("abort", done, { once: true })),
+        ]) : /*}else{*//*}finder*/await captureFrameBlob(mine.stream, { ImageCaptureCtor, doc });
+        ensureCurrent();
         const objectUrl = URLObj.createObjectURL(blob);
-        createdObjectUrls.add(objectUrl);
+        createdObjectUrls.add(objectUrl);/*finder{*/
+        if (finder) {
+          finder.discard();
+          finder.still = {url: objectUrl, release() {
+            if (createdObjectUrls.delete(objectUrl)) URLObj.revokeObjectURL(objectUrl);
+          }};
+        }/*}else{*//*}finder*/
         return objectUrl;
       } catch (err) {
         if (typeof err?.code === "string") throw err;
         // The browser refuses with a `DOMException`, whose `code` is a legacy number.
         throw makeError("CameraUnavailable", `camera capture failed: ${err?.message ?? err}`);
       } finally {
-        // `capturing` admits one capture at a time, so this is the only stream in flight.
-        activeCaptureStream = null;
-        capturing = false;
-        if (stream) {
-          stopStreamTracks(stream);
-        }
+        signal?.removeEventListener("abort", end);
+        end();
       }
     },
 
@@ -150,10 +173,8 @@ export function createCameraMediaSession(context = {}) {
     destroy() {
       if (destroyed) return;
       destroyed = true;
-      capturing = false;
-      const stream = activeCaptureStream;
-      activeCaptureStream = null;
-      stopStreamTracks(stream);
+      stopStreamTracks(active?.stream);
+      active = null;
       for (const url of createdObjectUrls) {
         if (URLObj && typeof URLObj.revokeObjectURL === "function") {
           URLObj.revokeObjectURL(url);

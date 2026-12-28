@@ -1,5 +1,5 @@
 //! Synchronous host-owned fact resources (`exactTime`, `exactDelivery`, `exactActivities`,
-//! and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
+//! `exactFrames` and `exactSurface(name)`). Linked via `SourceLinks::with_host_facts()` so products that
 //! declare none pay zero bytes.
 use super::{viewport::project_record, *};
 use alloc::borrow::Cow;
@@ -32,14 +32,14 @@ pub fn validate_surface_record(plan: &Plan, name: &str, text: &str) -> bool {
     for row in &plan.resources {
         if is_surface(plan, row, name) && last_ty != Some(row.ty) {
             if plan.type_(row.ty).kind != TypeKind::Record
-                || JsonReader::run(plan, Some(row.ty), text, None, false).is_none()
+                || JsonReader::run(plan, Some(row.ty), text, Record::Surface, false).is_none()
             {
                 return false;
             }
             last_ty = Some(row.ty);
         }
     }
-    last_ty.is_some() || JsonReader::run(plan, None, text, None, false).is_some()
+    last_ty.is_some() || JsonReader::run(plan, None, text, Record::Surface, false).is_some()
 }
 
 /// Wire order for the generated Swift check status and the Contract projection.
@@ -55,6 +55,18 @@ pub fn reads_bundle_version(plan: &Plan) -> bool {
     })
 }
 
+/// Whether `row` reads the last refused update.
+pub fn reads_refusal(plan: &Plan, row: &ResourcesRow) -> bool {
+    plan.str(row.source) == "exactDelivery"
+        && ["refusedReason", "refusedSeq"]
+            .iter()
+            .any(|name| plan.field_index(row.ty, name).is_some())
+}
+
+pub fn reads_delivery_refusal(plan: &Plan) -> bool {
+    plan.resources.iter().any(|row| reads_refusal(plan, row))
+}
+
 /// Host-supplied delivery metadata observed by `exactDelivery()`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeliveryFacts {
@@ -65,6 +77,12 @@ pub struct DeliveryFacts {
     /// Only a host with a known binary flavor can supply this fact (LLP 1172.014 E8).
     pub production: Option<bool>,
     pub check_status: u8,
+    /// Why the device last refused an update, and that update's sequence.
+    #[cfg(any(
+        exact_update_refusals,
+        not(any(exact_core_product, exact_android_delivery))
+    ))]
+    pub refused: (String, u64),
     pub sunset: String,
     pub interpreted: Vec<String>,
     pub compatibility_id: String,
@@ -81,12 +99,68 @@ impl Default for DeliveryFacts {
             staged: false,
             production: cfg!(target_os = "ios").then_some(!cfg!(exact_ios_development)),
             check_status: 0,
+            #[cfg(any(
+                exact_update_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            refused: Default::default(),
             sunset: String::new(),
             interpreted: Vec::new(),
             compatibility_id: String::new(),
             version: String::new(),
             build_number: String::new(),
         }
+    }
+}
+
+/// Whether this build can answer `exactFrames()`.
+pub(crate) const LINKS_FRAMES: bool = cfg!(any(not(exact_core_product), exact_frame_counts));
+
+/// Whether the app reads `exactFrames()`.
+pub fn reads_frames(plan: &Plan) -> bool {
+    let mut sources = plan.resources.iter().map(|row| plan.str(row.source));
+    sources.any(|source| source == exact_plan::FRAMES)
+}
+
+/// The updates of one window, and how many of them were late. Both are 0 until a host opens the
+/// counter. The host counts on a thread of its own, so one word holds both numbers and a read finds
+/// a matching pair.
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+#[derive(Clone, Debug, Default)]
+pub struct FrameCounts(Option<alloc::sync::Arc<core::sync::atomic::AtomicU64>>);
+
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+impl FrameCounts {
+    pub fn open(&mut self) {
+        self.0.get_or_insert_default();
+    }
+
+    pub fn add(&self, updates: u32, late: u32) {
+        let both = u64::from(updates) << 32 | u64::from(late);
+        if let Some(counts) = &self.0 {
+            counts.fetch_add(both, core::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
+    fn project(&self, plan: &Plan, ty: TypesId) -> Option<Value> {
+        let counts = self.0.as_ref();
+        let both = counts.map_or(0, |c| c.load(core::sync::atomic::Ordering::Relaxed));
+        project_record::<16>(plan, ty, |name, _| {
+            Some(Value::Number(f64::from(match name {
+                "updates" => (both >> 32) as u32,
+                "late" => both as u32,
+                _ => return None,
+            })))
+        })
+    }
+}
+
+/// Facts are equal while they share a counter. New counts alone do not update the app.
+#[cfg(any(not(exact_core_product), exact_frame_counts))]
+impl PartialEq for FrameCounts {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.as_ref().map(alloc::sync::Arc::as_ptr)
+            == other.0.as_ref().map(alloc::sync::Arc::as_ptr)
     }
 }
 
@@ -111,6 +185,11 @@ pub struct HostFacts {
     #[cfg(any(exact_host_appkit, not(exact_core_product)))]
     pub window_name: Option<String>,
     pub activities_json: Option<String>,
+    /// Whether this device can show a video above other apps.
+    #[cfg(exact_video_picture)]
+    pub floats_video: bool,
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub frames: FrameCounts,
     pub surfaces: BTreeMap<String, String>,
 }
 
@@ -132,6 +211,10 @@ impl Default for HostFacts {
             #[cfg(any(exact_host_appkit, not(exact_core_product)))]
             window_name: None,
             activities_json: None,
+            #[cfg(exact_video_picture)]
+            floats_video: true,
+            #[cfg(any(not(exact_core_product), exact_frame_counts))]
+            frames: FrameCounts::default(),
             surfaces: BTreeMap::new(),
         }
     }
@@ -143,8 +226,13 @@ pub type Project = fn(&Plan, &ResourcesRow, &HostFacts) -> Option<Value>;
 pub fn is_host_resource(source: &str) -> bool {
     matches!(
         source,
-        "exactTime" | "exactDelivery" | "exactActivities" | "exactSurface" | "exactPage"
-    )
+        "exactTime"
+            | "exactDelivery"
+            | "exactActivities"
+            | "exactSurface"
+            | "exactPage"
+            | exact_plan::PLACED_WIDGETS
+    ) || LINKS_FRAMES && source == exact_plan::FRAMES
 }
 
 /// The sole string-literal argument of `exactSurface("name")`.
@@ -152,14 +240,24 @@ pub use literal_target as surface_name;
 
 /// The sole string-literal argument of a host reader.
 pub fn literal_target<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str> {
-    if row.args.len != 1 {
-        return None;
-    }
+    (row.args.len == 1)
+        .then(|| first_string(plan, row))
+        .flatten()
+}
+
+/// The first argument of a host reader, if it is a string literal.
+pub fn first_string<'a>(plan: &'a Plan, row: &ResourcesRow) -> Option<&'a str> {
     let code = plan.code_at(plan.arg(row.args.iter().next()?).expr);
     if code.len() != 6 || code[0] != Opcode::Str as u8 || code[5] != Opcode::Return as u8 {
         return None;
     }
     Some(plan.str(StrId(u32::from_le_bytes(code[1..5].try_into().ok()?))))
+}
+
+/// The key in [`HostFacts::surfaces`] of the placed widgets of a `kind`. No surface has a space in
+/// its name.
+pub fn placed_widgets(kind: &str) -> String {
+    ["widget ", kind].concat()
 }
 
 /// Project one host-owned resource row against `facts`.
@@ -171,9 +269,20 @@ pub fn project(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Option<Val
         "exactTime" if row.args.len == 0 => project_time(plan, row.ty, facts),
         "exactDelivery" if row.args.len == 0 => project_delivery(plan, row.ty, &facts.delivery),
         "exactActivities" if row.args.len == 0 => project_activities(plan, row.ty, facts),
+        #[cfg(any(not(exact_core_product), exact_frame_counts))]
+        exact_plan::FRAMES if row.args.len == 0 => facts.frames.project(plan, row.ty),
         "exactSurface" => {
             let name = surface_name(plan, row)?;
             project_surface(plan, row.ty, facts.surfaces.get(name).map(String::as_str))
+        }
+        exact_plan::PLACED_WIDGETS => {
+            let widgets = facts
+                .surfaces
+                .get(&placed_widgets(literal_target(plan, row)?));
+            match widgets {
+                Some(json) => JsonReader::run(plan, Some(row.ty), json, Record::Placements, true),
+                None => zero(plan, row.ty),
+            }
         }
         _ => None,
     }
@@ -195,6 +304,7 @@ fn project_time(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
                 Value::Number(exact_plan::strings::first_day_of_week(format_locale).into())
             }
             "resolvedLocale" => Value::str(&facts.resolved_locale),
+            "direction" => Value::str(plan.direction_in(&facts.resolved_locale)),
             "timeZone" => Value::str(&facts.time_zone),
             "seed" => Value::Number(facts.seed),
             _ => return None,
@@ -261,7 +371,13 @@ pub fn project_page(plan: &Plan, row: &ResourcesRow, facts: &HostFacts) -> Optio
         Some(match name {
             "name" => Value::str(window_name),
             "canShare" if NATIVE_SHARE => Value::Bool(true),
-            "canSharePictures" if NATIVE_SHARE && !cfg!(exact_android_share) => Value::Bool(true),
+            "canSharePictures" if NATIVE_SHARE => Value::Bool(cfg!(any(
+                exact_host_appkit,
+                exact_android_share_pictures,
+                target_os = "ios"
+            ))),
+            #[cfg(exact_video_picture)]
+            "pictureInPictureEnabled" => Value::Bool(facts.floats_video),
             "platform" => Value::str(
                 plan.page_platform()
                     .unwrap_or(exact_plan::page::HOST_PLATFORM),
@@ -283,6 +399,16 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
             PRODUCTION => Value::Bool(d.production?),
             #[cfg(any(not(exact_core_product), exact_delivery_check))]
             "checkStatus" => Value::str(DELIVERY_CHECK_STATES.get(d.check_status as usize)?),
+            #[cfg(any(
+                exact_update_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            "refusedReason" => Value::str(&d.refused.0),
+            #[cfg(any(
+                exact_update_refusals,
+                not(any(exact_core_product, exact_android_delivery))
+            ))]
+            "refusedSeq" => Value::Number(d.refused.1 as f64),
             "sunset" => Value::str(&d.sunset),
             "interpreted" => Value::list(d.interpreted.iter().map(|s| Value::str(s)).collect()),
             "compatibilityId" => Value::str(&d.compatibility_id),
@@ -293,12 +419,32 @@ fn project_delivery(plan: &Plan, ty: TypesId, d: &DeliveryFacts) -> Option<Value
     })
 }
 
+/// The answer of a host that keeps no activity. The host tells `linked` apart from it.
+const NO_ACTIVITIES: &str = r#"{"activities":[],"frequentPushesEnabled":false,"pushToStartActivities":[],"pushToStartToken":null}"#;
+
+/// Whether the JSON gives every field of `exactActivities()` or `placedWidgets(…)` that the plan
+/// declares.
+pub fn admits_answer(plan: &Plan, source: &str, json: &str) -> bool {
+    let record = match source {
+        "exactActivities" => Record::Activities(false),
+        exact_plan::PLACED_WIDGETS => Record::Placements,
+        _ => return false,
+    };
+    plan.resources
+        .iter()
+        .filter(|row| plan.str(row.source) == source)
+        .all(|row| JsonReader::run(plan, Some(row.ty), json, record, false).is_some())
+}
+
 fn project_activities(plan: &Plan, ty: TypesId, facts: &HostFacts) -> Option<Value> {
-    let text = facts
-        .activities_json
-        .as_deref()
-        .unwrap_or(r#"{"activities":[],"frequentPushesEnabled":false}"#);
-    JsonReader::run(plan, Some(ty), text, Some(facts.activities_linked), true)
+    let text = facts.activities_json.as_deref().unwrap_or(NO_ACTIVITIES);
+    JsonReader::run(
+        plan,
+        Some(ty),
+        text,
+        Record::Activities(facts.activities_linked),
+        true,
+    )
 }
 
 fn project_surface(plan: &Plan, ty: TypesId, text: Option<&str>) -> Option<Value> {
@@ -307,8 +453,15 @@ fn project_surface(plan: &Plan, ty: TypesId, text: Option<&str>) -> Option<Value
     }
     match text {
         None => zero(plan, ty),
-        Some(text) => JsonReader::run(plan, Some(ty), text, None, true),
+        Some(text) => JsonReader::run(plan, Some(ty), text, Record::Surface, true),
     }
+}
+
+#[derive(Clone, Copy)]
+enum Record {
+    Surface,
+    Activities(bool),
+    Placements,
 }
 
 struct JsonReader<'a> {
@@ -316,8 +469,7 @@ struct JsonReader<'a> {
     text: &'a str,
     bytes: &'a [u8],
     at: usize,
-    /// Activity records require every field. Only the host supplies root linkage.
-    linked: Option<bool>,
+    record: Record,
     build: bool,
     scratch: String,
     items: Vec<Value>,
@@ -328,7 +480,7 @@ impl<'a> JsonReader<'a> {
         plan: &'a Plan,
         ty: Option<TypesId>,
         text: &'a str,
-        linked: Option<bool>,
+        record: Record,
         build: bool,
     ) -> Option<Value> {
         let mut r = Self {
@@ -336,7 +488,7 @@ impl<'a> JsonReader<'a> {
             text,
             bytes: text.as_bytes(),
             at: 0,
-            linked,
+            record,
             build,
             scratch: String::new(),
             items: Vec::new(),
@@ -478,10 +630,12 @@ impl<'a> JsonReader<'a> {
             *hint = pos + 1;
             Some(pos)
         };
-        let linked = self
-            .linked
-            .filter(|_| json_depth == 0)
-            .and_then(|val| find_field("linked", &mut 0).map(|i| (i, val)));
+        let linked = match self.record {
+            Record::Activities(val) if json_depth == 0 => {
+                find_field("linked", &mut 0).map(|i| (i, val))
+            }
+            _ => None,
+        };
         if let Some((i, val)) = linked {
             if self.plan.type_(fields[i].ty).kind != TypeKind::Bool {
                 return None;
@@ -541,7 +695,9 @@ impl<'a> JsonReader<'a> {
                 }
             }
         }
-        if seen < fields.len() && (self.linked.is_some() || type_depth == MAX_JSON_DEPTH) {
+        if seen < fields.len()
+            && (!matches!(self.record, Record::Surface) || type_depth == MAX_JSON_DEPTH)
+        {
             return None;
         }
         if !self.build || ty.is_none() {

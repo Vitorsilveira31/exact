@@ -24,7 +24,7 @@ impl Draw {
 }
 
 const NAMES: [&str; 7] = ["home", "item", "a", "b", "notfound", "", "9x"];
-const PATTERNS: [&str; 11] = [
+const PATTERNS: [&str; 16] = [
     "/",
     "/a",
     "/b",
@@ -36,6 +36,11 @@ const PATTERNS: [&str; 11] = [
     "//",
     "/item/:id/:id",
     "/A",
+    "/%C3%A9",
+    "/é/:id",
+    "/%61",
+    "/%2F",
+    "/%zz",
 ];
 const PARAMS: [&str; 4] = ["id", "p", "q", "_x"];
 const URLS: [&str; 25] = [
@@ -264,8 +269,7 @@ fn a_reserved_literal_matches_only_its_full_path() {
         parent: (name == "revision").then_some("item"),
         presentation: Presentation::Column,
     });
-    assert!(Routes::new(&rows).is_err());
-    let table = Routes::with_reserved_literals(&rows, []).unwrap();
+    let table = Routes::new(&rows).unwrap();
     let params = [("id".to_owned(), Parameter::Text("new".to_owned()))].into();
     let refusal = table.destination("item", params).unwrap_err();
     assert_eq!(refusal.reason, Reason::UnknownRoute);
@@ -284,5 +288,154 @@ fn a_reserved_literal_matches_only_its_full_path() {
         assert_eq!(location.destination().route(), expected);
         assert_eq!(table.url(&location).unwrap(), url);
     }
-    assert!(Routes::with_reserved_literals(&[rows[1].clone(), rows[0].clone()], []).is_err());
+    assert!(Routes::new(&[rows[1].clone(), rows[0].clone()]).is_err());
+}
+
+/// The addresses on which the web readers once disagreed, with the route each opens.
+const ESCAPED: [(&str, Option<&str>, &str); 18] = [
+    ("/%73tudio/search", Some("exact"), "/studio/search"),
+    ("/studio/%73earch", Some("exact"), "/studio/search"),
+    ("/studio%2Freports/search", None, ""),
+    ("/studio%5Creports/search", None, ""),
+    ("/a%00b/search", None, ""),
+    ("/%FF/search", None, ""),
+    ("/%zz/search", None, ""),
+    ("/%/search", None, ""),
+    ("/100%/search", None, ""),
+    ("/%73tudio/x/y", Some("item"), "/studio/x/y"),
+    ("/100%25/search", Some("percent"), "/100%25/search"),
+    ("/100%2525/search", Some("search"), "/100%2525/search"),
+    (
+        "/a%20b/studio/search",
+        Some("studio"),
+        "/a%20b/studio/search",
+    ),
+    ("/%2B/x/y", Some("plus"), "/%2B/x/y"),
+    ("/%2b/x/y", Some("plus"), "/%2B/x/y"),
+    ("/+/x/y", Some("plus"), "/%2B/x/y"),
+    ("/%61%20b/x/detail", Some("space"), "/a%20b/x/detail"),
+    ("/%c3%a9/x/y", Some("accent"), "/%C3%A9/x/y"),
+];
+
+#[test]
+fn escaped_literals_match_by_decoded_text_and_print_canonically() {
+    use exact_location::{Kind, Param, Place, Presentation, Reason, Route, Routes};
+    let row = |name, pattern: &'static str| Route {
+        name,
+        pattern,
+        params: if pattern.contains(":id") {
+            &[Param {
+                name: "id",
+                required: true,
+                kind: Kind::Text,
+            }]
+        } else {
+            &[]
+        },
+        places: &[Place::Main],
+        contexts: &[],
+        default_context: None,
+        outlets: &[],
+        parent: None,
+        presentation: Presentation::Column,
+    };
+    let rows = [
+        row("signin", "/sign-in"),
+        row("exact", "/studio/search"),
+        row("item", "/studio/:id/y"),
+        row("percent", "/100%25/search"),
+        row("search", "/:id/search"),
+        row("studio", "/a%20b/studio/search"),
+        row("space", "/a b/:id/detail"),
+        row("plus", "/%2B/:id/y"),
+        row("accent", "/é/:id/y"),
+        row("colon", "/%3Aid/x/z"),
+    ];
+    let table = Routes::new(&rows).unwrap();
+    for (raw, route, canonical) in ESCAPED {
+        let opened = table.open(raw);
+        let name = opened.as_ref().ok().map(|l| l.destination().route());
+        assert_eq!(name, route, "{raw}: {opened:?}");
+        if let Ok(location) = &opened {
+            assert_eq!(table.url(location).unwrap(), canonical, "{raw}");
+            assert_eq!(table.open(canonical).as_ref(), Ok(location), "{raw}");
+        }
+    }
+    assert!(table.open("/sign-in").is_ok());
+    // An escaped colon is text, so this row captures nothing.
+    assert!(table.open("/%3Aid/x/z").is_ok());
+    assert!(table.open("/other/x/z").is_err());
+
+    // Two spellings of one literal are one address. A refusal names the row it concerns.
+    for pattern in [
+        "/a b/studio/search",
+        "/%2F",
+        "/%5C",
+        "/%00",
+        "/%zz",
+        "/%FF",
+        "/%2E%2E",
+    ] {
+        let rows = [rows[0].clone(), rows[5].clone(), row("last", pattern)];
+        let error = Routes::new(&rows).unwrap_err();
+        assert_eq!((error.reason, &*error.detail), (Reason::Table, "last"));
+    }
+}
+
+#[test]
+fn a_shape_must_match_no_url_that_only_a_later_type_admits() {
+    use exact_location::{check_path_patterns, Kind, Param, PathPattern};
+    let kinds = [
+        Kind::Uint,
+        Kind::Text,
+        Kind::Enum(&["a"]),
+        Kind::Enum(&["b"]),
+        Kind::SafeUint,
+        Kind::SafeInt,
+    ];
+    let params = kinds.map(|kind| {
+        ["x", "y"].map(|name| Param {
+            name,
+            kind,
+            required: true,
+        })
+    });
+    let [uint, text, a, b, safe_uint, safe_int] = &params;
+    let check = |rows: &[(&'static str, &[Param<'_>])]| {
+        let row = |&(pattern, params)| PathPattern {
+            name: pattern,
+            pattern,
+            params,
+        };
+        let rows: Vec<_> = rows.iter().map(row).collect();
+        check_path_patterns(&rows).map_err(|e| e.detail)
+    };
+    // `new` is no number, but the shape of `/:x/y` matches `/new/y`.
+    assert_eq!(check(&[("/new/:x", text), ("/:x/y", uint)]), Ok(false));
+    assert_eq!(
+        check(&[("/:x/y", uint), ("/new/:x", text)]),
+        Err("/new/:x".into())
+    );
+    // Neither order works, because each shape matches every URL of the other.
+    assert_eq!(check(&[("/:x", a), ("/:y", b)]), Err("/:y".into()));
+    assert_eq!(check(&[("/:y", b), ("/:x", a)]), Err("/:x".into()));
+    // A literal that the type refuses is no URL of the later row.
+    for (first, kind) in [
+        ("/:x/01", safe_uint),
+        ("/:x/01", safe_int),
+        ("/:x/-0", safe_int),
+    ] {
+        assert_eq!(check(&[(first, kind), ("/new/:y", kind)]), Ok(false));
+    }
+    // A typed row elsewhere does not matter to a pair with text captures.
+    let pair = [
+        ("/studio/:x", &text[..]),
+        ("/:x/search", text),
+        ("/n/m/:x", uint),
+    ];
+    assert_eq!(check(&pair), Ok(true));
+    assert_eq!(
+        check(&[("/studio/:x", uint), ("/:x/:y", text)]),
+        Err("/:x/:y".into())
+    );
 }

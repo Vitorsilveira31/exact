@@ -12,6 +12,7 @@
   private struct Reading {
     let generation: UInt32
     var size: CGSize?
+    var truncation: UInt32 = 0
     var root: Root?
     var inside: Bool?
   }
@@ -60,7 +61,7 @@
     }
     order.removeAll { id in
       guard let node = scene.node(id), let site: ExactSceneSite = scene.row(id, .site),
-        site.resize | site.intersect != 0
+        site.resize | site.intersect | site.truncation != 0
       else {
         readings[id] = nil
         return true
@@ -71,7 +72,7 @@
       }
       return false
     }
-    for site in change.sites where site.resize | site.intersect != 0 {
+    for site in change.sites where site.resize | site.intersect | site.truncation != 0 {
       let id = site.node
       guard readings[id] == nil, let node = scene.node(id) else { continue }
       readings[id] = Reading(generation: node.generation)
@@ -182,6 +183,13 @@
           reading.size = size
           readings[id] = reading
         }
+      }
+      if layout && site.truncation != reading.truncation {
+        guard finished < Self.batchLimit,
+          deliver(target, EXACT_GEOMETRY_TRUNCATION, "")
+        else { break }
+        reading.truncation = site.truncation
+        readings[id] = reading
       }
       if site.intersect != 0 {
         guard finished < Self.batchLimit else { break }

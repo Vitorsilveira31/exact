@@ -132,6 +132,16 @@ test('mounted gestures preserve photo paging and child clicks through keyed and 
         // The first move can already be outside the container.
         await drag(400,510);
         await counter(9,'swipe');
+        // A quarter of the layout width is 90 px, then 150.
+        await drag(52,135);
+        const resize = css => page.getByTestId('swipe').evaluate((el, css) => {
+          el.style.width = css;
+          el.parentElement.style.scale = css ? '.9' : '';
+        }, css);
+        await resize('600px');
+        await drag(52,150);
+        await resize('');
+        await counter(9,'swipe');
         const motion = scriptIn(site,'exact-motion.*.mjs').slice(site.length);
         const results = await page.evaluate(async motion => {
           const box = id => document.querySelector('[data-testid="'+id+'"]');
@@ -210,7 +220,14 @@ test('preview publication checks origin and sandbox before emitting a page', () 
       ['src="https://other.example/" sandbox=""', list, null, other],
       ['src=url sandbox=""', {origin}, null, origin],
       ['src="http://preview.example/" sandbox=""', undefined, 'absolute HTTPS'],
-      ['src="data:text/html,hi" sandbox="" frame-sizing="content-height"', undefined, 'absolute HTTPS'],
+      ['src="message.html" sandbox=""', undefined, 'absolute HTTPS'],
+      ['src="data:text/html,hi" sandbox="" frame-sizing="content-height"', undefined, null, 'data:'],
+      ['src=url sandbox=""', {origin:'data:'}, null, 'data:'],
+      ['src="data:text/html,hi" sandbox="allow-scripts"', undefined, 'runs no scripts'],
+      ['src=url sandbox="allow-scripts"', {origin:'data:'}, 'runs no scripts'],
+      ['src="data:text/plain,hi" sandbox=""', undefined, 'data:text/html source'],
+      ['src="data:text/html;base64,%" sandbox=""', undefined, 'data:text/html source'],
+      ['src="data:text/html,hi" sandbox=""', {origin}, null, 'data:'],
       ['src="https://preview.example/" sandbox="" frame-sizing="fit"', undefined, 'frame-sizing'],
       ['src="https://preview.example/" sandbox="" frame-sizing=url', undefined, 'frame-sizing'],
       ['"Message" frame-sizing="auto"', undefined, 'iframe', null, 'text'],
@@ -241,6 +258,7 @@ test('preview publication checks origin and sandbox before emitting a page', () 
         } else {
           expect(record.findings[0].message).toContain(refusal);
         }
+        if (/runs no scripts|text\/html source/.test(refusal)) expect(record.findings[0].range.line).toBe(9);
         if (refusal === 'canonical HTTPS') expect(record.findings[0].range.file).toBe('app.json');
         expect(existsSync(resolve(site,'index.html'))).toBe(false);
       } else {
@@ -256,7 +274,7 @@ test('preview publication checks origin and sandbox before emitting a page', () 
           expect(html).not.toContain('frame-sizing');
           if (bound) expect(readFileSync(scriptIn(site,'exact-preview.*.mjs'), 'utf8')).not.toContain('.part.add(');
         }
-        if (!policy) {
+        if (attrs.includes('Proof')) {
           expect(html).toContain('title="Proof"');
           expect(html).toContain('sandbox="allow-scripts"');
         }
@@ -267,6 +285,126 @@ test('preview publication checks origin and sandbox before emitting a page', () 
     rmSync(app, {recursive:true, force:true});
   }
 });
+
+test('a preview keeps its messages until the page has attached their action', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-preview-early-'));
+  const site = resolve(app, 'out');
+  const messages = {
+    ready: ['ready'],
+    order: ['one', 'two'],
+    count: Array.from({length:40}, (_, i) => `${i}`),
+    size: ['a', 'b', 'c'].map(name => name.repeat(30000)),
+    long: ['x'.repeat(65537)],
+    before: Array(40).fill('old'),
+    after: ['new'],
+    gone: ['old'],
+    // This document sends one message and moves the frame to `after`.
+    hop: ['old'],
+  };
+  let editor, preview, release, released, held, script;
+  try {
+    editor = Bun.serve({hostname:'127.0.0.1', port:0, async fetch(request) {
+      const path = new URL(request.url).pathname.slice(1);
+      if (path.startsWith('regions/')) { held++; await released; }
+      if (path.startsWith('exact-preview.') && script) return new Response(Bun.file(script));
+      return new Response(Bun.file(resolve(site, path === 'page/one' ? 'page/one/index.html' : path)));
+    }});
+    preview = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const name = new URL(request.url).pathname.slice(1);
+      return new Response(`<!doctype html><script>
+        addEventListener('message', ({data, ports:[port]}) => {
+          if (data !== 'exact-preview-connect') return;
+          for (const text of ${JSON.stringify(messages[name])}) port.postMessage(text);
+          ${name === 'hop' ? "location.href = '/after';" : ''}
+        });
+      </script>`, {headers:{'content-type':'text/html'}});
+    }});
+    const {origin} = preview.url;
+    writeFileSync(resolve(app,'app.json'), JSON.stringify({name:'Editor', app:{id:'dev.exact.early',name:'Editor'}, web_previews:{origin}}));
+    const frames = ['ready', 'order', 'count', 'size', 'long', 'before', 'gone', 'hop'];
+    const each = part => frames.map(part).join('');
+    // State of the root component lets the documents share the page's script in a module.
+    writeFileSync(resolve(app,'app.contract'), `routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two"]
+  notfound render=build
+
+component App:
+  state url = "${origin}/before"
+  state shown = true
+${each(name => `  state ${name} = ""
+  action ${name}Loaded:
+    ${name} = ${name} + "load "
+  action ${name}Hear(value: string):
+    ${name} = ${name} + value + " "
+`)}  action next:
+    url = "${origin}/after"
+    shown = false
+  view:
+    column:
+      button "Next" press=next
+      if top(nav).name == "page":
+${each(name => `        if ${name === 'gone' ? 'shown' : 'true'}:
+          iframe src=${name === 'before' ? 'url' : `"${origin}/${name}"`} sandbox="allow-scripts allow-same-origin" title="${name}" load=${name}Loaded message=${name}Hear
+        text ${name} testId="${name}"
+`)}`);
+    const cli = webPublisher(process.env.EXACT_BIN);
+    const development = resolve(app, 'development');
+    await Promise.all([[site], [development, '--dev']].map(async ([out, ...flags]) => {
+      const build = Bun.spawn([cli,'--static-web','build',app,'--out',out,'--json',...flags], {cwd:root});
+      const said = await new Response(build.stdout).text();
+      expect(await build.exited, said).toBe(0);
+    }));
+    // A development page has its script inline, so only its preview script can report here.
+    const reporting = scriptIn(development, 'exact-preview.*.mjs');
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      const browser = await suiteBrowser(engine);
+      try {
+        for (script of [undefined, reporting]) {
+          const page = await browser.newPage();
+          const dropped = [];
+          page.on('console', message => dropped.push(...message.text().match(/(?<=dropped the oldest )\d+/) ?? []));
+          // The page's module waits until the preview script has received every early message.
+          released = new Promise(resolve => { release = resolve; });
+          held = 0;
+          await page.addInitScript(() => {
+            window.received = 0;
+            const Channel = MessageChannel;
+            window.MessageChannel = function() {
+              const channel = new Channel();
+              channel.port1.addEventListener('message', () => window.received++);
+              return channel;
+            };
+          });
+          await page.goto(editor.url.href + 'page/one', {waitUntil:'commit'});
+          const early = Object.entries(messages).reduce((sum, [, sent]) => sum + sent.length, 0);
+          await page.waitForFunction(early => window.received === early, early, {timeout:10000});
+          expect(held, engine).toBeGreaterThan(0);
+          // The boot holds this press. Its action replaces one source and removes a frame before their messages arrive.
+          await page.getByRole('button', {name:'Next'}).click();
+          release();
+          const heard = name => page.getByTestId(name).textContent();
+          await page.waitForFunction(() => document.querySelector('[data-testid=before]').textContent.includes('new'), null, {timeout:10000});
+          expect(await heard('ready'), engine).toBe('load ready ');
+          expect(await heard('order'), engine).toBe('load one two ');
+          expect(await heard('count'), engine).toBe(`load ${messages.count.slice(8).join(' ')} `);
+          expect(await heard('size'), engine).toBe(`load ${messages.size.slice(1).join(' ')} `);
+          expect(await heard('long'), engine).toBe('load ');
+          expect(await heard('gone'), engine).toBe('load ');
+          expect(await heard('hop'), engine).toBe('load load new ');
+          expect(await heard('before'), engine).toBe('load load new ');
+          // The frame of `before` lost its messages with its source, so it reports nothing.
+          expect(dropped.sort(), engine).toEqual(script ? ['1', '1', '8'] : []);
+          await page.close();
+        }
+      } finally { release?.(); await browser.close(); }
+    }
+  } finally {
+    preview?.stop(true);
+    editor?.stop(true);
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 60000);
 
 test('sandboxed previews size and deliver readiness only from the current document', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-previews-'));
@@ -449,7 +587,129 @@ component App:
   }
 }, 60000);
 
-async function withPhoto(source, check) {
+test('a local document shows whole, takes its height and stays in the frames that declare it', async () => {
+  const app = mkdtempSync(resolve(tmpdir(), 'exact-local-frame-'));
+  const page = extra => `<!doctype html><style>body{margin:0}</style><div style='height:480px;color:#333'>50% é${extra}</div>`;
+  // The same document as text, with escapes and in base64.
+  const written = page('<script>document.body.textContent=1</script>');
+  const text = 'data:text/html,' + written;
+  const encoded = Buffer.from('<p>ok!</p>').toString('base64');
+  const sources = [
+    [text, '50% é'],
+    ['data:text/html;charset=utf-8,' + encodeURIComponent(written), '50% é'],
+    ['data:text/html;base64,' + Buffer.from(written).toString('base64'), '50% é'],
+    ['data:text/html,<!-- note --> ' + written, '50% é'],
+    ['data:text/html,<p>No doctype</p>', 'No doctype'],
+    ['data:text/html,<pre>a\\tb\\nc%0Dd</pre>', 'a\tb\nc\nd'],
+    ['data:text/html,%EF%BB%BF<head><style>p{margin:0}</style></head><p>Start</p>', 'Start'],
+    ['data:text/html;base64,' + encoded.slice(0, 4) + ' \\n' + encoded.slice(4), 'ok!'],
+    ['data:text/html;base64,' + encoded.replace(/=+$/, ''), 'ok!'],
+  ];
+  let browser, preview, reader, site;
+  const publish = (name, body, policy) => {
+    site = resolve(app, name);
+    writeFileSync(resolve(app,'app.json'), JSON.stringify({name:'Reader', app:{id:'dev.exact.reader',name:'Reader'},
+      ...(policy && {web_previews:policy})}));
+    writeFileSync(resolve(app,'app.contract'), body);
+    const result = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',site,'--json'], {cwd:root});
+    expect(result.exitCode, result.stdout.toString()).toBe(0);
+  };
+  try {
+    reader = Bun.serve({hostname:'127.0.0.1', port:0, fetch(request) {
+      const path = new URL(request.url).pathname;
+      return new Response(Bun.file(resolve(site, path === '/' ? 'index.html' : path.slice(1))));
+    }});
+    const allowed = `<meta name="responsive-embedded-sizing" content="allow-origins=${reader.url.origin}">`;
+    preview = Bun.serve({hostname:'127.0.0.1', port:0, fetch: () =>
+      new Response(page('').replace('<style>', allowed + '<style>'), {headers:{'content-type':'text/html;charset=utf-8'}})});
+    const hosted = preview.url.href, origin = preview.url.origin;
+    publish('sizes', `component App:
+  state message = "data:text/html,first"
+${sources.map(([source], i) => `  state s${i} = "${source}"`).join('\n')}
+  state leading = " data:text/html;charset=utf-8,${written}"
+  state split = "data:text/html;char\\tset=utf-8,${written}"
+  action next:
+    message = s0
+  view:
+    column:
+      button "Next" press=next
+      iframe src="${text}" sandbox="" width=200 height=90
+      iframe src="${hosted}" sandbox="" width=200 height=90
+      iframe src="${text}" sandbox="" width=200 frame-sizing="content-height"
+      iframe src="${hosted}" sandbox="" width=200 frame-sizing="content-height"
+      iframe src=message sandbox="" width=200 frame-sizing="content-height" max-height=240
+${sources.map(([source], i) => `      iframe src="${source}" sandbox="" width=200 height=20
+      iframe src=s${i} sandbox="" width=200 height=20`).join('\n')}
+      iframe src=leading sandbox=""
+      iframe src=split sandbox=""
+`, {origins:['data:', origin]});
+    for (const engine of ['chromium', 'firefox', 'webkit']) {
+      browser = await suiteBrowser(engine);
+      // Chromium measures a frame once it is on screen.
+      const tab = await browser.newPage({viewport:{width:640, height:2100}});
+      await tab.goto(reader.url.href);
+      const heights = expected => tab.waitForFunction(expected => {
+        const all = [...document.querySelectorAll('iframe,exact-preview')];
+        return expected.every((height, i) => (all[i].shadowRoot?.querySelector('iframe') ?? all[i]).clientHeight === height);
+      }, expected, {timeout:5000});
+      const [changed] = await Promise.all([
+        tab.waitForEvent('framenavigated', frame => frame.url().startsWith('data:')),
+        tab.getByRole('button', {name:'Next'}).click(),
+      ]);
+      await changed.waitForLoadState('domcontentloaded');
+      const fits = engine === 'chromium' || await tab.evaluate(() => CSS.supports('frame-sizing', 'content-height'));
+      await heights(fits ? [90, 90, 480, 480, 240] : [90, 90, 150, 150, 150]);
+      const pairs = await tab.evaluate(() => [...document.querySelectorAll('iframe,exact-preview')].slice(5)
+        .map(host => (host.shadowRoot?.querySelector('iframe') ?? host).src));
+      sources.forEach((_, i) => expect(pairs[2 * i + 1], engine).toBe(pairs[2 * i]));
+      expect(pairs.slice(-2), engine).toEqual([undefined, undefined]);
+      const shown = await Promise.all(tab.frames().filter(frame => frame.url().startsWith('data:'))
+        .map(frame => frame.evaluate(() => [document.compatMode, document.body.innerText, !!document.body.querySelector('style')])));
+      const expected = ['50% é', '50% é', '50% é', ...sources.flatMap(([, body]) => [body, body])];
+      expect(shown.sort(), engine).toEqual(expected.sort().map(body => ['CSS1Compat', body, false]));
+      await browser.close();
+    }
+
+    browser = await suiteBrowser();
+    // A document in the page's own text opens no other frame to local documents.
+    for (const [name, literal] of [['hosted', ''], ['mixed', 'sandbox=""'], ['managed', 'sandbox="" load=loaded']]) {
+      publish(name, `component App:
+  state url = "${hosted}"
+  state count = 0
+  action loaded:
+    count = count + 1
+  action next:
+    url = "${text}"
+  view:
+    column:
+      button "Next" press=next
+      iframe src=url sandbox="" title="Bound"
+      text count testId="loads"
+${literal && `      iframe src="${text}" ${literal} title="Local"\n`}`, {origin});
+      if (!literal) {
+        const script = readFileSync(scriptIn(site,'exact-preview.*.mjs'), 'utf8');
+        expect(script).not.toContain('responsive-embedded-sizing');
+      }
+      const tab = await browser.newPage();
+      await tab.goto(reader.url.href);
+      const csp = await tab.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content');
+      expect(csp).toBe('frame-src ' + (literal ? 'data: ' : '') + origin);
+      if (name === 'managed') await tab.getByTestId('loads').filter({hasText:'1'}).waitFor({timeout:5000});
+      const bound = tab.locator('iframe[title="Bound"]');
+      await bound.waitFor({state:'attached'});
+      await tab.getByRole('button', {name:'Next'}).click();
+      await bound.waitFor({state:'detached', timeout:5000});
+      await tab.close();
+    }
+  } finally {
+    await browser?.close();
+    preview?.stop(true);
+    reader?.stop(true);
+    rmSync(app, {recursive:true, force:true});
+  }
+}, 60000);
+
+async function withPhoto(source, check, engine) {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-photo-'));
   const out = resolve(app, 'out');
   let browser;
@@ -458,7 +718,7 @@ async function withPhoto(source, check) {
     writeFileSync(resolve(app,'app.contract'), source);
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN),'--static-web','build',app,'--out',out,'--json'], {cwd:root});
     expect(build.exitCode, build.stdout.toString()).toBe(0);
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine, engine === 'firefox' && process.env.FIREFOX_BIN ? {executablePath:process.env.FIREFOX_BIN} : {});
     const page = await browser.newPage({hasTouch:true});
     await page.route('http://localhost/**', route => {
       const path = new URL(route.request().url()).pathname;
@@ -648,6 +908,102 @@ test('a sheet takes each finger drag after its release writes the style again', 
   });
 }, 60000);
 
+for (const engine of ['chromium', 'firefox']) test(engine + ' returns a released pan to the place in its style', async () => {
+  await withPhoto(`component App:
+  state place = 160
+  state size = 56
+  state count = 0
+  action move(to: number):
+    place = to
+  state kept = 160
+  action other:
+    count = count + 1
+  action drop(vx: number, vy: number, e: PanEvent):
+    kept = kept + e.dx
+  view:
+    column:
+      box width=\`\${size}px\` height=56 touch-action="pan-y pinch-zoom" gesture="pan(x)" translate=\`\${place}px 0px\`
+      box width=56 height=56 gesture="pan(x)" translate=\`\${kept}px 0px\` panrelease=drop testId="kept"
+      button "Near" press=move(40)
+      button "Held" press=move(90)
+      button "Far" press=move(160)
+      button "Other" press=other
+      text \`\${count} others\`
+`, async (page, box) => {
+    const left = () => box.evaluate(el => el.getBoundingClientRect().x);
+    // The mouse holds the box, so a script presses the buttons.
+    const press = name => page.getByRole('button', {name}).evaluate(el => el.click());
+    const drag = async (from, edit, to, springs = 1) => {
+      await page.mouse.move(from + 20, 20);
+      await page.mouse.down();
+      // The pan counts from the first move.
+      await page.mouse.move(from + 40, 20);
+      await page.mouse.move(from + 90, 20);
+      expect(await left()).toBe(from + 50);
+      if (edit) await press(edit);
+      expect(await left()).toBe(from + 50);
+      await page.mouse.up();
+      if (springs) expect(await box.evaluate(el => el.getAnimations().length)).toBe(1);
+      else expect(await left()).toBe(to);
+      await box.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      expect(await left()).toBe(to);
+      await press('Other');
+      expect(await left()).toBe(to);
+    };
+    expect(await left()).toBe(160);
+    await drag(160, null, 160);
+    await press('Near');
+    await drag(40, null, 40);
+    await drag(40, 'Far', 160);
+    await drag(160, 'Near', 40);
+    // The page writes the style that the box already has under the mouse.
+    await drag(40, 'Held', 90, 0);
+    await page.emulateMedia({reducedMotion: 'reduce'});
+    await drag(90, null, 90, 0);
+    await page.emulateMedia({reducedMotion: 'no-preference'});
+    expect(await page.getByText('6 others').count()).toBe(1);
+    // The release action writes the place where the mouse lets go.
+    const kept = page.getByTestId('kept');
+    await page.mouse.move(180, 76);
+    await page.mouse.down();
+    await page.mouse.move(200, 76);
+    await page.mouse.move(250, 76);
+    await page.mouse.up();
+    expect(await kept.evaluate(el => [el.getBoundingClientRect().x, el.getAnimations().length])).toEqual([210, 0]);
+  }, engine);
+}, 60000);
+
+test('a page update leaves the height that a finger holds', async () => {
+  // The second finger ends the pan alone. The style has the touch-action that the gestures need.
+  await withPhoto(`component App:
+  state wide = 200
+  action widen:
+    wide = wide + 10
+  view:
+    column:
+      box width=\`\${wide}px\` height=100 touch-action="none" gesture="pan(x); height-drag(min=0, max=400, detents=60 400); pinch(min-delta=0); simultaneous(0,1); simultaneous(1,2); exclusive(2,0)"
+      button "Wider" press=widen
+`, async (page, box) => {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', {
+      type, touchPoints: at.map(([x, y], id) => ({id, x, y})),
+    });
+    const place = () => box.evaluate(el => [el.offsetWidth, el.offsetHeight, el.getBoundingClientRect().x]);
+    const widen = () => page.getByRole('button', {name: 'Wider'}).evaluate(el => el.click());
+    await touch('touchStart', [80, 30]);
+    for (const at of [[90, 40], [100, 60]]) await touch('touchMove', at);
+    expect(await place()).toEqual([200, 80, 10]);
+    await widen();
+    expect(await place()).toEqual([210, 80, 10]);
+    await touch('touchStart', [100, 60], [150, 60]);
+    for (const width of [220, 230]) {
+      await widen();
+      expect(await place()).toEqual([width, 80, 0]);
+    }
+    await touch('touchEnd');
+  });
+}, 60000);
+
 const pan = ' gesture="pan" panrelease=pan', tap = ' gesture="tap(taps=2)" dblclick=tap';
 for (const [name, outer, inner] of [
   ['a button with a gesture of its own', pan, ''],
@@ -681,5 +1037,157 @@ ${inner === tap ? '  action tap:\n    presses = presses + 10\n' : ''}  view:
     await button.focus();
     await page.keyboard.press('Enter');
     expect(await button.textContent()).toBe('2 presses, 2 drags');
+  });
+}, 60000);
+
+test('hover gives the box of an inline element in the line under the pointer', async () => {
+  await withPhoto(`component App:
+  state over = ""
+  action hear(inside: bool, e: HoverEvent):
+    over = \`\${inside} \${e.x} \${e.y} \${e.width} \${e.height} \${e.pointerType}\`
+  action tapped:
+    over = "tapped"
+  view:
+    column width=190 gesture="tap(taps=2)" dblclick=tapped:
+      text:
+        text "Run "
+        text "a command that goes on in a second line" border="2px solid #0000ff" hover=hear testId="run"
+      text over testId="over"
+`, async page => {
+    const lines = await page.getByTestId('run').evaluate(el =>
+      [...el.getClientRects()].map(q => [q.x, q.y, q.width, q.height]));
+    expect(lines.length).toBeGreaterThan(1);
+    const over = page.getByTestId('over');
+    for (const [x, y, width, height] of [lines[0], lines.at(-1)]) {
+      await page.mouse.move(x + width / 2, y + height / 2);
+      await over.getByText(`true ${x} ${y} ${width} ${height} mouse`).waitFor({timeout: 5000});
+      await page.mouse.move(350, 500);
+      await over.getByText('false 0 0 0 0 mouse').waitFor({timeout: 5000});
+    }
+  });
+}, 60000);
+
+for (const [name, outer, clauses] of [
+  ['around a button', true, 'swipe(both, knee=64, cancel-press=knee)'],
+  ['on a button', false, 'tap(taps=2); swipe(both, cancel-press=knee, knee=25%)'],
+]) {
+  test('a swipe ' + name + ' with cancel-press=knee takes the press at its knee', async () => {
+    const swipe = ` gesture="${clauses}"` + ' swipeleft=grade("Again") swiperight=grade("Good")';
+    await withPhoto(`component App:
+  state log = "-"
+  action show:
+    log = log + " Answer"
+  action grade(value: string):
+    log = log + " " + value
+  view:
+    column padding-left=100:
+      box width=300 height=120${outer ? swipe : ''}:
+        button "Show answer" press=show width=300 height=120${outer ? '' : swipe}
+      text log testId="log"
+`, async (page, card) => {
+      const {x, y} = await card.boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      const lift = (x, y) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+      let log = '-';
+      // The drag counts from its first move past 4 px, which is 5 px on either side.
+      for (const [way, added, up] of [
+        [[], ' Answer'],
+        [[5, 45], ' Answer'],
+        // The release itself can be the first sample past the knee, or short of it.
+        [[5, 45], ' Good', 95],
+        [[-5, -45], ' Again', -95],
+        [[5, 95], '', 25],
+        [[5, 95, 25], ''],
+        [[-5, -95, -5], ''],
+        [[5, 95], ' Good'],
+        [[-5, -95], ' Again'],
+        [[], ' Answer'],
+      ]) {
+        await page.mouse.move(x + 150, y + 60);
+        await page.mouse.down();
+        for (const at of way) await page.mouse.move(x + 150 + at, y + 60);
+        await lift(x + 150 + (up ?? way.at(-1) ?? 0), y + 60);
+        log += added;
+        expect(await page.getByTestId('log').textContent(), way.join()).toBe(log);
+        await card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      }
+    });
+  }, 60000);
+}
+
+test('a page changes the cues of a swipe that is held', async () => {
+  await withPhoto(`component App:
+  state cues = false
+  state log = "-"
+  action toggle:
+    cues = !cues
+  action grade(value: string):
+    log = log + " " + value
+  view:
+    column padding-left=100:
+      box width=300 height=120 testId="card" gesture=(cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)") swipeleft=grade("Again") swiperight=grade("Good"):
+        text "Card"
+      button "Cues" press=toggle
+      text log testId="log"
+`, async page => {
+    await page.evaluate(() => {
+      window.cues = [];
+      Object.defineProperty(navigator, 'vibrate', {value: pattern => { window.cues.push(pattern); return true; }});
+    });
+    const card = page.getByTestId('card');
+    const {x, y} = await card.boundingBox();
+    const to = at => page.mouse.move(x + 150 + at, y + 60);
+    const toggle = async () => { await page.getByRole('button').focus(); await page.keyboard.press('Enter'); };
+    const cues = () => page.evaluate(() => window.cues.splice(0));
+    const settled = () => card.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    await to(0);
+    await page.mouse.down();
+    await to(5);
+    await to(95);
+    expect(await cues()).toEqual([]);
+    const held = await card.evaluate(el => el.style.translate);
+    await toggle();
+    expect(await cues()).toEqual([]);
+    expect(await card.evaluate(el => el.style.translate)).toBe(held);
+    await to(35);
+    expect(await cues()).toEqual([12]);
+    await page.mouse.up();
+    expect(await page.getByTestId('log').textContent()).toBe('-');
+    await settled();
+    await to(0);
+    await page.mouse.down();
+    await to(-5);
+    await to(-95);
+    await to(-35);
+    expect(await cues()).toEqual([12, 12]);
+    await toggle();
+    await to(-95);
+    expect(await cues()).toEqual([]);
+    await page.mouse.up();
+    expect(await page.getByTestId('log').textContent()).toBe('- Again');
+  });
+}, 60000);
+
+test('a change of cues keeps the place that the same update writes', async () => {
+  await withPhoto(`component App:
+  state cues = false
+  action toggle:
+    cues = !cues
+  view:
+    column padding-left=100:
+      box width=300 height=120 testId="card" translate=(cues ? "40px 0px" : "0px 0px") gesture=(cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)"):
+        text "Card"
+      button "Cues" press=toggle
+`, async page => {
+    const card = page.getByTestId('card');
+    await page.getByRole('button').click();
+    const {x, y} = await card.boundingBox();
+    expect(x).toBe(140);
+    await page.mouse.move(x + 150, y + 60);
+    await page.mouse.down();
+    await page.mouse.move(x + 155, y + 60);
+    await page.mouse.move(x + 175, y + 60);
+    expect((await card.boundingBox()).x).toBe(160);
+    await page.mouse.up();
   });
 }, 60000);

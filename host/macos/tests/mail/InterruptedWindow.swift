@@ -134,10 +134,10 @@ extension ExactMacAppDelegate {
           let text = "\(change) ka"
           precondition(shown(name) == text, "\(change) dropped the composition of \(name)")
           if change == "saving", name == "note" {
-            precondition(page(name) == "saving ", "a disabled editor sent its draft")
+            precondition(page(name) == text, "the marked edit must arrive before disabling")
           }
           mode("")
-          // A moved field goes on with its edit and reports it at the end.
+          // A moved field goes on with its edit.
           if change == "framed" { window.makeFirstResponder(nil) }
           until("the composition of \(name)") {
             shown(name) == text && page(name) == kept ?? text
@@ -152,7 +152,7 @@ extension ExactMacAppDelegate {
           settle()
           if change == "saving", name == "note" {
             let report = page("report")
-            guard report == "insertText[ka]9;move[saving ka]9;" else {
+            guard report == "marked[saving ka];move[saving ka]9;" else {
               fatalError("resumed edit received \(report)")
             }
           }
@@ -197,7 +197,7 @@ extension ExactMacAppDelegate {
         "ka", selectedRange: NSRange(location: 2, length: 0),
         replacementRange: edit.selectedRange())
       mode("saving")
-      precondition(shown("user") == "Old ka" && page("user") == "Old ")
+      precondition(shown("user") == "Old ka" && page("user") == "Old ka")
       guard host.performAccessiblePress(find("refuse")!) else { fatalError("no reply") }
       until("the reply to a composition") { shown("user") == "New" }
       mode("")
@@ -206,7 +206,7 @@ extension ExactMacAppDelegate {
     }
 
     autoreleasepool {
-      // A field that comes back read-only keeps a confirmed composition until it can send it.
+      // A field that comes back read-only keeps the text the page heard during composition.
       let edit = enter("user")
       edit.selectAll(nil)
       edit.insertText("Old ", replacementRange: edit.selectedRange())
@@ -238,8 +238,7 @@ extension ExactMacAppDelegate {
     precondition(page("picks") == picks, "an enabled text area reported a selection")
 
     if !macCoreOffMain {
-      // The direct engine replaces a field at once. The text that the old one still had to send must
-      // not reach the new one.
+      // The old editor has already sent the draft. Its completion must not reach the new field.
       let edit = enter("user")
       edit.selectAll(nil)
       edit.insertText("Old ", replacementRange: edit.selectedRange())
@@ -247,13 +246,16 @@ extension ExactMacAppDelegate {
         "ka", selectedRange: NSRange(location: 2, length: 0),
         replacementRange: edit.selectedRange())
       mode("saving")
+      precondition(page("user") == "Old ka")
+      let completions = page("ends")
       let old = view("user")
       for value in ["", "gone", ""] {
         precondition(host.deliverFieldText(nodeId: find("mode")!, value: value))
       }
       precondition(view("user") != nil && view("user") !== old, "the field was not replaced")
       settle()
-      precondition(page("user") == "Old " && shown("user") == "Old ", "a removed field sent text")
+      precondition(
+        page("ends") == completions && page("user") == "Old ka" && shown("user") == "Old ka")
     }
 
     autoreleasepool {

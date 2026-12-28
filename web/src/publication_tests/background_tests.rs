@@ -1,9 +1,7 @@
-use super::*;
-
-/// Without the page's own link or accent colour, a link is a pair that meets WCAG AA as text. A fill
-/// keeps the browser's accent, which its ink, `AccentColorText`, belongs to.
+/// Without the page's own link or accent colour, a link and a fill are pairs that meet WCAG AA with
+/// the page and with `AccentColorText`.
 #[test]
-fn a_link_without_a_colour_is_readable_and_a_fill_keeps_the_browsers_accent() {
+fn a_link_and_a_fill_without_an_accent_are_readable() {
     let page = crate::expr_tests::build(
         r##"component App:
   view:
@@ -17,7 +15,7 @@ fn a_link_without_a_colour_is_readable_and_a_fill_keeps_the_browsers_accent() {
     for css in [
         "accent-color:#224466ff;",
         "color:var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)));",
-        "background-color:var(--exact-accent, AccentColor);color:var(--exact-accent-text, AccentColorText);",
+        "background-color:var(--exact-accent, light-dark(#0b66d6ff, #68a5feff));color:var(--exact-accent-text, light-dark(#ffffffff, #000000ff));",
     ] {
         assert!(page.contains(css), "{css} in {page}");
     }

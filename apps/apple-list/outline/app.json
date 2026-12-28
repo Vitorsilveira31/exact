@@ -1,0 +1,5 @@
+{
+  "name": "Folders",
+  "app": { "id": "com.exact.folders", "name": "Folders" },
+  "packages": ["local/outline"]
+}

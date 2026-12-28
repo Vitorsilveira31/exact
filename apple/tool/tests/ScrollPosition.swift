@@ -27,6 +27,11 @@ func checkPositionChanges() {
 }
 
 final class RecordingScroll: UIScrollView {
+  var flashes: [CGSize] = []
+  override func flashScrollIndicators() {
+    flashes.append(contentSize)
+    super.flashScrollIndicators()
+  }
   var animations: [Bool] = []
   override func setContentOffset(_ point: CGPoint, animated: Bool) {
     animations.append(animated && UIView.areAnimationsEnabled)
@@ -34,7 +39,12 @@ final class RecordingScroll: UIScrollView {
   }
 }
 
+enum SceneFlag { static let scrolls: UInt32 = 1 }
+extension Node { var flags: UInt32 { SceneFlag.scrolls } }
+extension Snapshot { func inert(_ id: UInt32) -> Bool { false } }
+
 final class SessionView {
+  let snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
 }
 
@@ -85,6 +95,26 @@ struct ScrollPositionProbe {
     scroll.contentSize.width = 600
     publish(.greatestFiniteMagnitude, 0, axes: 1)
     precondition(scroll.contentOffset == swiped)
+    let window = UIWindow(frame: scroll.bounds)
+    window.isHidden = false
+    let answer = RecordingScroll(frame: window.bounds)
+    window.addSubview(answer)
+    host.views[2] = answer
+    answer.contentSize = answer.bounds.size
+    flashIndicators(host, 2)
+    answer.contentSize.height += 400
+    answer.contentOffset.y = 20
+    flashIndicators(host, 2)
+    precondition(answer.contentOffset.y == 20 && answer.animations.isEmpty)
+    answer.showsVerticalScrollIndicator = false
+    flashIndicators(host, 2)
+    answer.showsVerticalScrollIndicator = true
+    answer.isHidden = true
+    flashIndicators(host, 2)
+    answer.isHidden = false
+    host.views[2] = nil
+    flashIndicators(host, 2)
+    precondition(answer.flashes == [answer.contentSize])
     print("scroll positions passed")
   }
 }

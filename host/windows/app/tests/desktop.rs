@@ -13,18 +13,41 @@ use windows::Win32::{
 };
 use windows_core::{Interface, Result, BSTR, HSTRING};
 
+#[cfg(feature = "modules")]
+#[path = "support/bounds.rs"]
+mod bounds;
+#[cfg(feature = "standard")]
+#[path = "support/fonts.rs"]
+mod fonts;
+#[cfg(feature = "standard")]
+#[path = "support/hints.rs"]
+mod hints;
 #[path = "../../tests/desktop/isolated.rs"]
 mod isolated;
+#[cfg(feature = "standard")]
+#[path = "support/keyboard.rs"]
+mod keyboard_events;
+#[cfg(feature = "standard")]
+#[path = "support/pointers.rs"]
+mod pointers;
 #[path = "../../tests/desktop/process.rs"]
 mod process;
 #[cfg(feature = "standard")]
+#[path = "support/screen.rs"]
+mod screen;
+#[cfg(feature = "standard")]
 #[path = "support/taskbar.rs"]
 mod taskbar;
+#[cfg(feature = "standard")]
+#[path = "support/textarea.rs"]
+mod textarea;
 #[cfg(feature = "web")]
 #[path = "support/web.rs"]
 mod web;
 
 const LIMIT: Duration = Duration::from_secs(10);
+/// How many milliseconds a process has to end. Another build can keep the computer busy.
+const ENDS: u32 = 30_000;
 
 #[track_caller]
 fn until<T>(what: &str, read: impl FnMut() -> Option<T>) -> T {
@@ -47,11 +70,23 @@ struct Window {
     hwnd: HWND,
     client: IUIAutomation,
     root: IUIAutomationElement,
+    /// Keeps an app from `open_dev` running.
+    _input: Option<std::io::PipeWriter>,
 }
 
 impl Window {
     unsafe fn open(desktop: &HSTRING, program: &Path) -> Result<Self> {
         Self::open_with(desktop, program, None)
+    }
+
+    /// An app that ends with an error names it on the test's output and shows no box.
+    #[cfg(feature = "standard")]
+    unsafe fn open_dev(desktop: &HSTRING, program: &Path) -> Result<Self> {
+        assert!(isolated::private(desktop)?, "not on the private desktop");
+        let (process, pid, input) = process::start_dev(desktop, program.to_str().unwrap())?;
+        let mut window = Self::found(process, pid)?;
+        window._input = Some(input);
+        Ok(window)
     }
 
     unsafe fn open_with(
@@ -62,6 +97,10 @@ impl Window {
         assert!(isolated::private(desktop)?, "not on the private desktop");
         let program = program.to_str().unwrap();
         let (process, pid) = process::start_with(desktop, program, "", variables)?;
+        Self::found(process, pid)
+    }
+
+    unsafe fn found(process: process::Process, pid: u32) -> Result<Self> {
         let hwnd = until("the app's window", || {
             let mut hwnd = None;
             loop {
@@ -81,6 +120,7 @@ impl Window {
             hwnd,
             client,
             root,
+            _input: None,
         })
     }
 
@@ -133,9 +173,44 @@ impl Window {
     }
 }
 
+#[cfg(feature = "standard")]
+unsafe fn area(window: &Window, name: &str) -> RECT {
+    let element = until(name, || window.find(name));
+    element.CurrentBoundingRectangle().unwrap()
+}
+
+/// Post a key, given with its scan code, to one window. No other window can get it.
+#[cfg(feature = "standard")]
+unsafe fn key(to: HWND, (key, scan): (usize, isize)) -> Result<()> {
+    let down = 1 | scan << 16;
+    PostMessageW(Some(to), WM_KEYDOWN, WPARAM(key), LPARAM(down))?;
+    PostMessageW(Some(to), WM_KEYUP, WPARAM(key), LPARAM(down | 3 << 30))
+}
+
+/// What the app's own thread knows of its focus and caret.
+#[cfg(feature = "standard")]
+unsafe fn thread_input(window: &Window) -> Option<GUITHREADINFO> {
+    let mut process = 0;
+    let thread = GetWindowThreadProcessId(window.hwnd, Some(&mut process));
+    // Zero would ask about the window that the signed-in person uses.
+    assert!(thread != 0 && process == GetProcessId(*window.process.0));
+    let mut info = GUITHREADINFO {
+        cbSize: size_of::<GUITHREADINFO>() as u32,
+        ..Default::default()
+    };
+    GetGUIThreadInfo(thread, &mut info).ok()?;
+    Some(info)
+}
+
+/// Whether the app's own window has the keyboard, as its thread has it.
+#[cfg(feature = "standard")]
+unsafe fn keyboard(window: &Window) -> Option<()> {
+    (thread_input(window)?.hwndFocus == window.hwnd).then_some(())
+}
+
 /// Expect a normal exit.
 unsafe fn ended(process: &process::Process) -> Result<()> {
-    assert_eq!(WaitForSingleObject(*process.0, 8000), WAIT_OBJECT_0);
+    assert_eq!(WaitForSingleObject(*process.0, ENDS), WAIT_OBJECT_0);
     let mut code = 1;
     GetExitCodeProcess(*process.0, &mut code)?;
     assert_eq!(code, 0);
@@ -181,8 +256,19 @@ fn installed_from(
     window: exact_windows_api::Window,
     check: unsafe fn(&HSTRING, &Path) -> Result<()>,
 ) -> Result<()> {
-    let folder = tempfile::tempdir().unwrap();
     let plan = contract::compile(source).unwrap();
+    installed_plan(root, program, source, plan, window, check)
+}
+
+fn installed_plan(
+    root: &Path,
+    program: &str,
+    source: &str,
+    plan: exact_plan::Plan,
+    window: exact_windows_api::Window,
+    check: unsafe fn(&HSTRING, &Path) -> Result<()>,
+) -> Result<()> {
+    let folder = tempfile::tempdir().unwrap();
     let mut app = App {
         id: format!("test.exact.desktop{}", std::process::id()),
         window,
@@ -265,6 +351,69 @@ fn seeded_the_smallest_program_names_its_page_and_takes_a_press() -> Result<()> 
         window.close()
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-plain"), PAGE, check)
+}
+
+#[cfg(feature = "standard")]
+#[path = "support/scroll.rs"]
+mod scroll;
+
+#[cfg(feature = "standard")]
+#[path = "../../tests/desktop/range.rs"]
+mod range;
+
+#[cfg(feature = "standard")]
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_progress_reports_changes_but_refuses_writes() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state done = 0
+  action slide(v: number):
+    done = v
+  view:
+    column:
+      input type="range" min=0 max=8 step=1 value=done input=slide aria-label="Files"
+      progress value=done max=8 aria-label="Upload" width=200 height=20
+      progress aria-label="Waiting" width=32 height=32
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open_dev(desktop, program)?;
+        let bar = |name: &str| until(name, || window.find(name));
+        let waiting = bar("Waiting");
+        assert_eq!(waiting.CurrentControlType()?, UIA_ProgressBarControlTypeId);
+        assert!(waiting.GetCurrentPattern(UIA_RangeValuePatternId).is_err());
+        let upload = bar("Upload");
+        assert_eq!(upload.CurrentControlType()?, UIA_ProgressBarControlTypeId);
+        let progress: IUIAutomationRangeValuePattern =
+            upload.GetCurrentPatternAs(UIA_RangeValuePatternId)?;
+        assert!(progress.CurrentIsReadOnly()?.as_bool());
+        assert_eq!(progress.CurrentMinimum()?, 0.);
+        assert_eq!(progress.CurrentMaximum()?, 100.);
+        assert!(progress.CurrentSmallChange()?.is_nan());
+        assert!(progress.CurrentLargeChange()?.is_nan());
+        assert!(progress.SetValue(50.).is_err());
+        assert_eq!(progress.CurrentValue()?, 0.);
+
+        let files: IUIAutomationRangeValuePattern =
+            window.pattern("Files", UIA_RangeValuePatternId);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let changes: IUIAutomationPropertyChangedEventHandler = range::Changes(tx).into();
+        window.client.AddPropertyChangedEventHandlerNativeArray(
+            &upload,
+            TreeScope_Element,
+            None,
+            &changes,
+            &[UIA_RangeValueValuePropertyId],
+        )?;
+        files.SetValue(3.)?;
+        let event = rx.recv_timeout(Duration::from_secs(8));
+        window
+            .client
+            .RemovePropertyChangedEventHandler(&upload, &changes)?;
+        assert_eq!(event.unwrap(), 37.5);
+        assert_eq!(progress.CurrentValue()?, 37.5);
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
 
 #[cfg(feature = "standard")]

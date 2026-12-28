@@ -188,8 +188,10 @@ impl Seen {
     }
 }
 
-fn revision_advance(host: u64, reference: u64, native_navigation: bool) -> bool {
-    (host == 0) == (reference == 0) && host <= reference + u64::from(native_navigation)
+/// UIKit publishes its own viewport frames: a bar changes the page's height, and a keyboard comes
+/// and goes in several steps. So on iOS a step's revisions have no upper bound.
+fn revision_advance(host: u64, reference: u64, native_viewport: bool) -> bool {
+    (host > 0 || reference == 0) && (native_viewport || host <= reference)
 }
 
 /// The step's acts, or `None` when it has an input no host record carries.
@@ -269,7 +271,6 @@ struct Run<'h, 'w, H: Host> {
     /// The scene the reference presented.
     scene: Snapshot,
     referenced_stepped: u64,
-    observed_url: String,
     /// The slice's labels, each the reference's ticket.
     labels: BTreeMap<String, Ticket>,
     /// Released requests in their order of release: the reference's, and the host's.
@@ -687,29 +688,31 @@ impl<H: Host> Run<'_, '_, H> {
         let applied = self.at.applied;
         let host = applied.saturating_sub(self.stepped);
         let reference = self.referenced - self.referenced_stepped;
-        let url = match self.said(Op::Url) {
-            Said::Url(url) => url,
-            _ => unreachable!(),
-        };
-        let native_navigation =
-            self.host.about().platform.as_deref() == Some("ios") && url != self.observed_url;
-        self.observed_url = url;
-        if !revision_advance(host, reference, native_navigation) {
-            let maximum = reference + u64::from(native_navigation);
-            let want = format!("advanced 1 to {maximum}, including one native viewport revision on navigation, or 0 where the reference advanced 0");
+        let native_viewport = self.host.about().platform.as_deref() == Some("ios");
+        if !revision_advance(host, reference, native_viewport) {
+            let want = format!("advanced 1 to {reference}, or 0 where the reference advanced 0");
             self.fail("revisions", format!("applied advanced {host}"), want);
         }
-        (self.stepped, self.referenced_stepped) = (applied, self.referenced);
         let Said::Work(released) = self.said(Op::TakeWork) else {
             unreachable!()
         };
         for (w, l) in released.iter().zip(labels) {
             self.labels.insert(l.label.clone(), w.capability.ticket);
         }
-        let (seen, reference) = (self.seen(), self.reference_seen());
-        if self.at.applied != applied {
-            self.fail("texts", "read at another revision", applied);
+        let (mut seen, reference) = (self.seen(), self.reference_seen());
+        let mut read_at = applied;
+        // Each retry follows a revision that UIKit published between two reads.
+        for _ in 0..8 {
+            if !native_viewport || self.at.applied == read_at {
+                break;
+            }
+            read_at = self.at.applied;
+            seen = self.seen();
         }
+        if self.at.applied != read_at {
+            self.fail("texts", "read at another revision", read_at);
+        }
+        (self.stepped, self.referenced_stepped) = (read_at, self.referenced);
         if seen.url != reference.url {
             self.fail("url", &seen.url, &reference.url);
         }
@@ -838,7 +841,6 @@ pub fn conform_with<H: Host>(
         referenced: 0,
         scene: Snapshot::default(),
         referenced_stepped: 0,
-        observed_url: String::new(),
         labels: BTreeMap::new(),
         order: vec![],
         hosted: vec![],
@@ -973,20 +975,12 @@ mod tests {
     }
 
     #[test]
-    fn seeded_native_viewport_allowance_is_bounded_to_navigation() {
-        assert!(revision_advance(2, 1, true));
-        assert!(
-            !revision_advance(3, 1, true),
-            "a second extra revision escapes the native viewport bound"
-        );
-        assert!(
-            !revision_advance(2, 1, false),
-            "a non-navigation cannot spend the viewport allowance"
-        );
-        assert!(
-            !revision_advance(1, 0, true),
-            "a no-op publishes no native revision"
-        );
+    fn seeded_only_a_native_viewport_adds_revisions() {
+        assert!(revision_advance(3, 1, true) && revision_advance(1, 0, true));
+        assert!(!revision_advance(0, 1, true), "a change was not presented");
+        assert!(!revision_advance(0, 1, false), "a change was not presented");
+        assert!(!revision_advance(2, 1, false), "one change took two frames");
+        assert!(!revision_advance(1, 0, false), "a no-op took a frame");
     }
 
     /// Seeded: two bodies that differ only in bytes no UTF-8 decoding keeps.

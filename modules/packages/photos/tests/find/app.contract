@@ -1,0 +1,26 @@
+use queryLibrary, openPhoto, PhotoLibrary, PhotoAsset from "@exact/photos"
+component App:
+  state reading = 1766750400000
+  mutation library as shape PhotoLibrary
+  mutation photo as shape PhotoAsset
+  derive near = match library { case some(l) => l.photos, case none => [] }
+  derive access = match library { case some(l) => l.status, case none => "waiting" }
+  action find:
+    send library = queryLibrary(takenAfter=reading - 300000, takenBefore=reading + 300000, limit=10)
+  action open(id: string):
+    send photo = openPhoto(id=id)
+  view:
+    column(padding=32, padding-top=82, gap=18):
+      button("Find photos", press=find, disabled=pending(library), testId="find")
+      text(access, testId="access")
+      text(`${near.length} found`, testId="count")
+      for item in near key=item.id:
+        button((match item.takenAt { case some(at) => `Taken ${(at - reading) / 1000} s after`, case none => "No time" }), press=open(item.id), testId="open")
+      if failed(photo):
+        text("This photo is gone", testId="gone")
+      match photo:
+        some(file):
+          text("Photo open", testId="photo")
+          image(file.id, width=168, height=149, object-fit="contain", alt="The photo taken with the reading")
+        none:
+          text("No photo open", testId="photo")

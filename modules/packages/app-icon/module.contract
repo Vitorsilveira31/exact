@@ -1,0 +1,5 @@
+type AppIcon = { available: boolean, icon: string?, icons: string[] }
+
+module:
+  read appIcon() -> AppIcon
+  present setAppIcon(icon: string?) -> AppIcon

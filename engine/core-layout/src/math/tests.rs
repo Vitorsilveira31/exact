@@ -320,12 +320,96 @@ fn a_shared_calculation_outlives_a_refused_write_and_releases_old_values() {
 
     // A fixed calculation is converted once for the boxes styled alike. What is kept of
     // that conversion must not name a calculation released since.
-    for length in [64, 128, 192, 64] {
+    for length in [64, 128, 192, 64, -100 * 64] {
         let fixed = exact_core::style_ir::CalcExpr {
             length,
             basis_points: 1000,
         };
         write(driver, &padded(StyleValue::Calc(fixed)));
-        assert_eq!(paddings(driver), [39 * 64 + length, 43 * 64]);
+        assert_eq!(paddings(driver), [(39 * 64 + length).max(0), 43 * 64]);
     }
+}
+
+/// The limit at zero applies to the evaluated sum. It neither rounds the terms nor counts
+/// toward the nodes of the calculation.
+#[test]
+fn a_size_is_its_signed_sum_limited_at_zero() {
+    use MathOp::*;
+    let used = |ops: &[MathOp], basis: i32| {
+        [true, false].map(|signed| {
+            let mut table = CalcTable::default();
+            let doc = LayoutEnv::default();
+            let intern = &mut |c| table.insert_value(c);
+            let length = eval_ops(ops, ops.len() as u16 - 1, &doc, signed, intern)?;
+            let basis = Some(LayoutUnit::from_raw(basis));
+            Some(
+                resolve_length(length, basis, &table)
+                    .unwrap()
+                    .unwrap()
+                    .raw(),
+            )
+        })
+    };
+    for (ops, basis, offset) in [
+        // Single precision gives one unit less.
+        (
+            &[PercentF64(100.), Px(-33.34), Sum(0, 2)][..],
+            19_200_001,
+            19_197_867,
+        ),
+        (&[Calc(100., 0.7)], 19_200_001, 19_200_045),
+        (&[PercentF64(100.), Px(-33.34), Sum(0, 2)], 33 * 64, -21),
+        (&[Calc(50., -200.)], 100 * 64, -150 * 64),
+    ] {
+        assert_eq!(
+            used(ops, basis),
+            [Some(offset), Some(offset.max(0))],
+            "{ops:?}"
+        );
+    }
+    // A sum of n terms has 2n - 1 nodes, so 32 terms are the most.
+    let sum = |terms: u16| {
+        let mut ops = vec![Px(1.); usize::from(terms)];
+        ops[0] = PercentF64(50.);
+        ops.push(Sum(0, terms));
+        ops
+    };
+    assert_eq!(used(&sum(32), 100 * 64), [Some(81 * 64); 2]);
+    assert_eq!(used(&sum(33), 100 * 64), [None; 2]);
+}
+
+/// A fixed calculation takes the same limit at zero where a box uses it.
+#[test]
+fn a_negative_fixed_size_is_zero_and_a_negative_offset_stays() {
+    let negative = StyleValue::Calc(exact_core::style_ir::CalcExpr {
+        length: -200 * 64,
+        basis_points: 5000,
+    });
+    let mut root = ComputedStyle::default();
+    root.width = StyleValue::Length(100 * 64);
+    let mut child = ComputedStyle::default();
+    child.width = negative;
+    child.height = StyleValue::Length(10 * 64);
+    child.margin[3] = negative;
+    let ids = [1, 2].map(SlotId::initial);
+    let space = Constraints::new(300 * 64, 300 * 64);
+    let mut frame = Rect::default();
+    let mut driver = driver_all_without_inline();
+    driver.begin();
+    let kind = LayoutKind::Container;
+    driver
+        .mount(ids[0], None, kind, &root, "", Some(space))
+        .unwrap();
+    driver
+        .mount(ids[1], Some(ids[0]), kind, &child, "", None)
+        .unwrap();
+    driver
+        .flush_sync(&TextSource::default(), &mut |delta| {
+            if delta.id == ids[1] {
+                frame = delta.rect;
+            }
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!([frame.x, frame.width], [-150 * 64, 0]);
 }

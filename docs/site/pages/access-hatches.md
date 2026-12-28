@@ -1,6 +1,6 @@
 # Set a native property on iOS
 
-An access hatch gives your Swift code the UIKit view that Exact made for one element. Use it to set a property that Contract has no attribute for, such as turning off spell checking in one text field. Exact still creates the view, places it and fills it.
+An access hatch gives your Swift code the UIKit view that Exact made for one element. Use it to set a property that Contract has no attribute for, such as showing the system Clear button while editing a plain text field. Exact still creates the view, places it and fills it.
 
 **Hatches work on iOS only,** in an app that you build from a clone of Exact. macOS and Android accept a hatch and do nothing with it, and the web and Linux draw the element without it.
 
@@ -8,33 +8,31 @@ To draw something of your own, or to reach a native view on a Mac or on Android,
 
 ## Mark the elements
 
-Put `hatch` and a word of your choice on an element. This app marks a message row and a reply field:
+Put `hatch` and a word of your choice on an element. This app marks a message row and a reading field:
 
 ```contract
 component App:
   state unread = 3
-  state reply = ""
+  state reading = "なま"
   action markRead:
     unread = 0
-  action setReply(value: string):
-    reply = value
   view:
     main:
       column gap=12 padding=16:
         column hatch="message-row" data-unread=unread padding=12 testId="row":
           text "Quarterly report"
           text `${unread} unread`
-        input value=reply input=setReply placeholder="Reply" aria-label="Reply" hatch="reply-field"
+        input bind=reading hatch="clear-reading" placeholder="Reading" aria-label="Reading"
         button "Mark as read" press=markRead testId="mark-read"
 ```
 
 Declare each word in `app.json` with the hosts that handle it. A `data-*` attribute on the same element is the hatch's input, so declare its word too:
 
-```json
+```json app.json
 {
   "app": { "id": "com.example.mail", "name": "Mail" },
   "data": ["unread"],
-  "hatches": { "message-row": ["ios"], "reply-field": ["ios"] }
+  "hatches": { "message-row": ["ios"], "clear-reading": ["ios"] }
 }
 ```
 
@@ -49,14 +47,19 @@ Put your Swift in `modules/apple/`, beside `app.contract`. Save this as `modules
   import UIKit
 
   final class MailHatches: ExactModule, ExactHatchProvider {
+    private var original: [ObjectIdentifier: UITextField.ViewMode] = [:]
+
     func updateHatch(_ name: String, view: UIView, data: [String: String]) {
       switch name {
       case "message-row":
         view.layer.borderWidth = data["unread"] == "0" ? 0 : 2
         view.layer.borderColor =
           UIColor.tintColor.resolvedColor(with: view.traitCollection).cgColor
-      case "reply-field":
-        (view as? UITextField)?.spellCheckingType = .no
+      case "clear-reading":
+        guard let field = view as? UITextField else { return }
+        let id = ObjectIdentifier(field)
+        if original[id] == nil { original[id] = field.clearButtonMode }
+        field.clearButtonMode = .whileEditing
       default:
         break
       }
@@ -67,27 +70,38 @@ Put your Swift in `modules/apple/`, beside `app.contract`. Save this as `modules
       case "message-row":
         view.layer.borderWidth = 0
         view.layer.borderColor = nil
-      case "reply-field":
-        (view as? UITextField)?.spellCheckingType = .default
+      case "clear-reading":
+        guard let field = view as? UITextField,
+          let mode = original.removeValue(forKey: ObjectIdentifier(field))
+        else { return }
+        field.clearButtonMode = mode
       default:
         break
       }
     }
   }
 
-  let exactModule: ExactModule.Type = MailHatches.self
+  @MainActor let exactModule: ExactModule.Type = MailHatches.self
 #endif
 ```
 
 Exact looks for the constant named `exactModule`. That one class receives every hatch word in the app, so switch on `name`. Each window has its own instance.
 
+UIKit shows Clear only while the field has text and is being edited. Tapping it sends the empty string through `bind=reading` and leaves the keyboard up. Keep the first mode for each field across repeated updates so that `endHatch` can restore it. Leave the delegate and the binding to Exact.
+
 ## Build it
 
-`exact build ios` and `exact dev ios` cannot add your Swift to an app. The build stops with `build.stamp-refused` as soon as `app.json` declares `hatches` or `data`. Build from the root of the clone instead:
+Use a CLI built from an Exact checkout on a Mac with Xcode. There, `exact dev ios` [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout) with your hatch, and so does `exact build ios --sdk simulator`. For a device, run `exact build ios --sdk device --unsigned` and sign the app separately. Include `--sdk` in both build commands so Exact links the hatch.
+
+An installed toolchain uses a prebuilt host, as do builds with `--host-pack` and device builds with `--profile app-drop`. These hosts cannot load your Swift. The build stops with `build.stamp-refused` if `app.json` declares `hatches` or a non-empty `data` list. With an installed toolchain, `exact dev ios` stops with `dev.refused`.
+
+You can also build the Simulator app from the root of the clone.
 
 ```sh
 cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.contract core
 ```
+
+No build accepts a hatch with Swift in an app that uses a collection, draws a canvas or declares `surfaces` or `worlds`.
 
 [Run the app in the Simulator](platforms/ios.md#run-the-app-in-the-simulator) covers the clone and its tools. `exact test` still runs the app's tests, without the Swift.
 
@@ -120,7 +134,7 @@ Cast the view with `as?` to the UIKit class, never to a class of Exact's own.
 | `input` | `UITextField`, or `UISearchTextField` for `type="search"` |
 | `textarea` | `UITextView` |
 | `image` | `UIImageView` |
-| `input type="range"` | `UISlider` |
+| `input type="range"` | `UISlider`, or `UIStepper` for `appearance="-exact-stepper"` |
 | `input type="checkbox" switch` | `UISwitch` |
 | `select` | `UIButton` |
 

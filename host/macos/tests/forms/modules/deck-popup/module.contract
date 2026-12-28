@@ -1,0 +1,8 @@
+type Choice = { value: string, title: string, short: string, disabled: boolean }
+
+module:
+  view deck-popup:
+    prop label: string
+    prop choices: Choice[]
+    prop selection: string
+    event picked(value: string)

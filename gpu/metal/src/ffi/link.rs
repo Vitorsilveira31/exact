@@ -393,6 +393,9 @@ fn pacing_thread(
     jobs: mpsc::Receiver<Job>,
     started: mpsc::SyncSender<Result<Started, String>>,
 ) {
+    super::raise_frame_thread();
+    #[cfg(debug_assertions)]
+    let _ = shared.qos.set(super::qos_class_self());
     let made = native("pacing thread run loop", CFRunLoop::current)
         .and_then(|r| r.ok_or_else(|| "no run loop for the pacing thread".to_string()))
         .and_then(|run_loop| Ok((run_loop, schedule(layer.native(), &shared, config)?)));

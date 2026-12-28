@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 contract = { path = "../../contract/cli" }
 exact-diag = { path = "../../diag" }
+exact-plan = { path = "../../plan" }
 exact-session = { path = ".." }
 exact-session-host = { path = "../host" }
 exact-static-web = { path = "../../web" }

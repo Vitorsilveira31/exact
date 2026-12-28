@@ -204,7 +204,7 @@ pub(crate) fn settled(plan: &Plan, code: Code, arm: Option<ArmsId>) -> bool {
                     None => pending.push((plan.derives[id].body, plan.derives[id].owner, start)),
                 },
                 LoadItem | LoadIndex | LoadBound => {
-                    let Some(&(_, region)) = plan.lexical_arms(arm).get(id) else {
+                    let Some((_, region)) = plan.lexical_arm(arm, id) else {
                         return false;
                     };
                     let region = plan.region(region);
@@ -234,5 +234,5 @@ pub(crate) fn keeps(op: Opcode, first: u64) -> bool {
 fn pure(f: Stdlib) -> bool {
     use Stdlib::*;
     // The evaluator traps localized calls outside the default locale.
-    exact_core_eval::calls::pure(f) && !matches!(f, EncodeRouteSegment | FormatDecimal)
+    exact_core_eval::calls::pure(f) && f != EncodeRouteSegment
 }

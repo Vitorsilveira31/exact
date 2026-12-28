@@ -3,6 +3,11 @@ use crate::{verify, Result};
 use contract::Manifest;
 use std::env;
 
+/// Whether the uniform renderer draws the app (LLP 1172.023.007 D16).
+pub fn draws_uniformly(app: &std::path::Path) -> Result<bool> {
+    Ok(super::uniform::draws(&super::app_manifest(app)?))
+}
+
 /// Only the final field, the label, may contain colons or line breaks.
 pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
     let manifest = super::app_manifest(app)?;
@@ -13,6 +18,8 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
         "Exact"
     };
     let fields = if play {
+        reject_if!(manifest.television() =>
+            "A Play build cannot package host.android.television yet. Remove it, or build a direct APK with exact build android.");
         ":".into()
     } else {
         let options = HybridVerifyOptions::default().with_version_env()?;
@@ -23,29 +30,66 @@ pub fn hybrid_settings(app: &std::path::Path, play: bool) -> Result<String> {
             version.name.unwrap_or_default()
         )
     };
-    Ok(format!("{package}:{fields}:{label}"))
+    let abis = super::android_abis(&manifest.json)?;
+    let abis = abis.as_deref().unwrap_or("arm64-v8a");
+    Ok(format!("{abis}:{package}:{fields}:{label}"))
 }
 
-/// Write the app's icon resources under `res`. Return whether `app.json` lists a PNG icon.
+/// Write the app's TV banner and icon resources under `res`. Return whether `app.json` lists a
+/// PNG icon.
 pub fn stage_icon(app: &std::path::Path, res: &std::path::Path) -> Result<bool> {
-    let Some(png) = super::app_manifest(app)?.png_icon(app, "maskable")? else {
+    let manifest = super::app_manifest(app)?;
+    if let Some(banner) = manifest.television_banner(app)? {
+        write_resource(res, "drawable-xhdpi", "exact_tv_banner.png", &banner)?;
+    }
+    let Some(png) = manifest.png_icon(app, "maskable")? else {
         return Ok(false);
     };
+    adaptive_icon(res, "exact_app_icon", &png)?;
+    Ok(true)
+}
+
+/// Record the alternate icons of a build that can reach other people. A Play build stops when it
+/// adds a name, because its receipt covers the app's folder as it was.
+pub fn record_icons(app: &std::path::Path, play: bool) -> Result<()> {
+    let added = super::app_manifest(app)?.record_launcher_icons(app)?;
+    if added.is_empty() {
+        return Ok(());
+    }
+    let recorded = format!(
+        "Added {} to {}. Commit that file, so that a later build cannot drop an icon that a person chose.",
+        added.join(", "),
+        contract::RELEASED_ICONS
+    );
+    reject_if!(play => "{recorded} Then build again.");
+    println!("{recorded}");
+    Ok(())
+}
+
+/// Write the resources of the icon `@mipmap/<name>` under `res`.
+pub(crate) fn adaptive_icon(res: &std::path::Path, name: &str, png: &[u8]) -> Result<()> {
     // A launcher shows at least the middle 72 of an adaptive icon's 108 units, so the inset
     // is a sixth of its side.
-    let adaptive = br#"<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    let adaptive = format!(
+        r#"<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
 <background android:drawable="@android:color/white" />
-<foreground><inset android:drawable="@drawable/exact_app_icon" android:inset="16.667%" /></foreground>
-</adaptive-icon>"#;
-    for (folder, name, bytes) in [
-        ("drawable-nodpi", "exact_app_icon.png", &png[..]),
-        ("mipmap-anydpi-v26", "exact_app_icon.xml", adaptive),
-    ] {
-        let write = std::fs::create_dir_all(res.join(folder))
-            .and_then(|()| std::fs::write(res.join(folder).join(name), bytes));
-        write.map_err(|e| format!("stage the app icon: {e}"))?;
-    }
-    Ok(true)
+<foreground><inset android:drawable="@drawable/{name}" android:inset="16.667%" /></foreground>
+</adaptive-icon>"#
+    );
+    write_resource(res, "drawable-nodpi", &format!("{name}.png"), png)?;
+    write_resource(
+        res,
+        "mipmap-anydpi-v26",
+        &format!("{name}.xml"),
+        adaptive.as_bytes(),
+    )
+}
+
+fn write_resource(res: &std::path::Path, folder: &str, name: &str, bytes: &[u8]) -> Result<()> {
+    let folder = res.join(folder);
+    std::fs::create_dir_all(&folder)
+        .and_then(|()| std::fs::write(folder.join(name), bytes))
+        .map_err(|e| format!("stage {name}: {e}"))
 }
 
 pub(super) struct ApkVersion<'a> {

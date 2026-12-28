@@ -86,21 +86,26 @@ export function createPhotosSession({
 
   let pending = null;
 
+  const cancelled = () => Object.assign(new Error("Cancelled"), { code: "Cancelled" });
+
   // Resolves with the files the user chose, or none on `cancel`; listeners leave on settle.
-  const awaitSelection = (input) =>
+  const awaitSelection = (input, signal) =>
     new Promise((resolve, reject) => {
       const settle = (complete, value) => {
         input.removeEventListener("change", onChange);
         input.removeEventListener("cancel", onCancel);
+        signal?.removeEventListener("abort", onAbort);
         pending = null;
         input.remove?.();
         complete(value);
       };
       const onChange = () => settle(resolve, Array.from(input.files ?? []));
       const onCancel = () => settle(resolve, []);
+      const onAbort = () => settle(reject, cancelled());
       pending = (error) => settle(reject, error);
       input.addEventListener("change", onChange);
       input.addEventListener("cancel", onCancel);
+      signal?.addEventListener("abort", onAbort, { once: true });
       try {
         // Unlike click(), showPicker() reports a missing user gesture.
         if (input.showPicker) input.showPicker();
@@ -110,7 +115,7 @@ export function createPhotosSession({
       }
     });
 
-  const pickMedia = async ({ userActivation = true, foreground = true } = {}) => {
+  const pickMedia = async ({ userActivation = true, foreground = true } = {}, signal) => {
     ensureAlive();
     if (!userActivation || !foreground) {
       throw new Error("pickMedia requires foreground user activation");
@@ -126,10 +131,10 @@ export function createPhotosSession({
     input.accept = accept;
     input.multiple = boundedMax > 1;
 
-    const files = await awaitSelection(input);
+    const files = await awaitSelection(input, signal);
     ensureAlive();
     if (files.length === 0) {
-      throw Object.assign(new Error("Cancelled"), { code: "Cancelled" });
+      throw cancelled();
     }
     if (files.length > boundedMax) {
       throw new Error(`selection count ${files.length} exceeds limit ${boundedMax}`);
@@ -229,7 +234,7 @@ export function implementation(context = {}) {
     ...(revokeObjectURL ? { revokeObjectURL } : {}),
   });
   return {
-    pickMedia: (args) => session.pickMedia(args),
+    pickMedia: (args, signal) => session.pickMedia(args, signal),
     destroy: () => session.destroy(),
   };
 }

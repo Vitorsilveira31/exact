@@ -22,6 +22,7 @@ component App
                 column width="25cqi" height="25cqb" testId="relative"
                 column width="10cqmin" height="10cqmax" testId="extremes"
                 column width="25vw" height="25vh" testId="screen"
+                text "Caption" font-size="max(5cqb, 4cqmax)" testId="caption"
                 button testId="stretch" press=stretch "Pull"
 "#;
 
@@ -45,6 +46,11 @@ fn photo_uses_the_allocated_pane_across_a_scroll_boundary() {
         .0
         .modal_group;
     let check = |engine: &mut CoreEngine, scene: &Snapshot, w: f32, h: f32, pull: f32| {
+        let caption = node_id(engine, "caption");
+        assert_eq!(
+            scene.row::<exact_scene::Font>(caption).unwrap().0.size,
+            (h / 20.).max(w / 25.)
+        );
         for (id, width, height) in [
             ("library", 400., 450.),
             ("hero", 200. - w / 10., h / 2. - 31. + pull),
@@ -134,6 +140,8 @@ fn fitted_height_looks_past_the_sheet_but_width_is_fixed() {
         sync_snapshot(&mut engine, &mut scene);
         let (_, _, w, h) = node_frame(&mut engine, &scene, "relative");
         assert_eq!((w, h), (100., 225.));
+        let caption = node_id(&mut engine, "caption");
+        assert_eq!(scene.row::<exact_scene::Font>(caption).unwrap().0.size, 45.);
     }
 }
 
@@ -157,6 +165,57 @@ fn the_projected_split_supplies_the_inline_axis_before_a_host_report() {
             assert_eq!(node_frame(&mut engine, &scene, id).2, width, "{id}");
         }
     }
+}
+
+#[test]
+fn flashcard_font_tracks_the_detail_pane_in_one_window() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/" split width=600 minWidth=900 minPane=200 maxPane=700:
+    card "/card"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0 testId=e.name:
+          if e.name == "card":
+            text "東京駅" font-size="clamp(28px, 15cqw, 96px)" testId="word"
+            column font-size="calc(10cqw + 1vw)":
+              text "Station" testId="translation"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(1000., 800.).viewport())).unwrap();
+    engine.open("/card").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let card = mounted(&mut engine, &scene, "card");
+    let word = node_id(&mut engine, "word");
+    let translation = node_id(&mut engine, "translation");
+    let check = |engine: &mut CoreEngine, scene: &mut Snapshot, size, inherited| {
+        sync_snapshot(engine, scene);
+        assert_eq!(scene.row::<exact_scene::Font>(word).unwrap().0.size, size);
+        assert_eq!(scene.item(word).unwrap().node.height, size);
+        assert_eq!(
+            scene.row::<exact_scene::Font>(translation).unwrap().0.size,
+            inherited
+        );
+    };
+    check(&mut engine, &mut scene, 60., 50.);
+    for (left, size, inherited) in [(400, 90., 70.), (200, 96., 90.), (600, 60., 50.)] {
+        assert_eq!(engine.set_split_width(1, left), Verdict::Accepted);
+        check(&mut engine, &mut scene, size, inherited);
+    }
+    let narrow = OwnerSample {
+        width: 160.,
+        height: 600.,
+        cover: 0,
+        safe_area: Default::default(),
+    };
+    assert_eq!(engine.update_owner(card, Some(narrow)), Verdict::Accepted);
+    check(&mut engine, &mut scene, 28., 26.);
+    assert_eq!(engine.update_owner(card, None), Verdict::Accepted);
+    check(&mut engine, &mut scene, 60., 50.);
 }
 
 const SPLIT: &str = r#"
@@ -917,16 +976,19 @@ component App:
     check(&mut engine, 460, 240);
     engine.resize(viewport(500.));
     check(&mut engine, 500, 500);
-    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::StaleGeneration);
     engine.resize(viewport(1200.));
     check(&mut engine, 500, 700);
     let node = node_id(&mut engine, "switch");
+    // The width was measured before the queued press closes the split.
     engine.post(Event::Press { node });
-    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::StaleGeneration);
     assert_eq!(engine.url(), "/other");
-    assert_eq!(engine.set_split_width(1, 410), Verdict::AppRefused);
+    assert_eq!(engine.set_split_width(2, 410), Verdict::AppRefused);
     engine.reset("/article");
     check(&mut engine, 500, 700);
+    assert_eq!(engine.set_split_width(1, 410), Verdict::Accepted);
+    check(&mut engine, 410, 790);
 }
 
 #[test]

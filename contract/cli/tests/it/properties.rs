@@ -290,6 +290,35 @@ fn device_json_accepts_a_relative_test_path_whose_app_uses_a_sibling() {
 }
 
 #[test]
+fn suggestions_count_only_the_forgotten_state_as_written() {
+    let file = contract_syntax::parse(
+        r#"component App:
+  state base = 1
+  state size = base + 1 persist
+  action reset:
+    forget size
+  action restore:
+    reset()
+"#,
+    )
+    .unwrap();
+    let expanded = contract_syntax::expand(&file).unwrap();
+    let candidates = contract::properties(
+        r#"after "reset" "target"
+  only writes size
+after "restore" "caller"
+  writes none
+"#,
+    )
+    .unwrap();
+    use contract::SuggestionCheck::{Keep, Widen};
+    assert_eq!(
+        contract_analyze::check_suggestions(&expanded, &file, &candidates),
+        [Keep, Widen(vec!["size".into()])]
+    );
+}
+
+#[test]
 fn suggestion_walk_follows_calls_tasks_queues_and_all_value_writers() {
     let source = r#"type Reply = {
   ok: bool,

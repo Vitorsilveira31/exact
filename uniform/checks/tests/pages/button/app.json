@@ -1,0 +1,5 @@
+{
+  "name": "Buttons",
+  "app": { "id": "com.example.buttons", "name": "Buttons" },
+  "renderer": "uniform"
+}

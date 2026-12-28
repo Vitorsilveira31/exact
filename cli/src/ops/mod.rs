@@ -14,6 +14,7 @@ mod linux;
 pub mod lsp;
 pub mod module;
 pub mod operations;
+pub mod platform_arms;
 mod providers;
 pub mod release;
 pub mod signing;
@@ -27,6 +28,20 @@ mod windows;
 use exact_op::Request;
 
 use crate::parse::CommandLine;
+
+pub(crate) fn test(request: &Request) -> exact_op::Outcome {
+    #[cfg(any(unix, windows))]
+    if request.host.is_none() {
+        return exact_session::cli::test_with_builder(request, crate::APP_BUILDER);
+    }
+    #[cfg(unix)]
+    return verify::web_test(request);
+    #[cfg(not(unix))]
+    exact_op::Outcome::refused(vec![exact_diag::Diagnostic::new(
+        exact_diag::ids::CLI_HOST_UNSUPPORTED,
+        "Run `exact test web` on macOS or Linux. For a hostless test, run `exact test`.",
+    )])
+}
 
 #[cfg(not(unix))]
 pub(crate) fn session_unavailable(request: &Request) -> exact_op::Outcome {

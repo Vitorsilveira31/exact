@@ -13,4 +13,4 @@ component App:
       if viewport.safeAreaTop < 100:
         button press=plain position="absolute" top=100 left=100:
           text "Show plain"
-      image "symbol:sf/star.fill" width=1 height=1
+      image "symbol:sf/star.fill" width=1 height=1 alt=""

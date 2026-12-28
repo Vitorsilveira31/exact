@@ -49,7 +49,7 @@ Browser acceptance reencodes every decoded corpus field and checks exact bytes,
 truncations, corruptions and malformed tags with repaired checksums.
 
 `bun gpu/web/build.mjs` builds release wasm with registry, sysroot and workspace
-path remapping, runs wasm-bindgen 0.2.127, and prints raw/gzip sizes. The build
+path remapping, runs wasm-bindgen 0.2.130, and prints raw/gzip sizes. The build
 refuses any builder home path in `dist/`. `--seed-home-path` proves that check
 refuses a contaminated artifact. `size-ledger.json` records production sizes.
 

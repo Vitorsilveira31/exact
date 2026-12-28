@@ -1,10 +1,12 @@
 //! The paint that each declaration prepares, and how its bound values reach the core.
 use super::{
-    corner_index, degrees, may_read_body, translate_kind, BodyReads, Literal, Op, PaintRows,
+    corner_index, degrees, inline_kind, may_read_body, BodyReads, Literal, Op, PaintRows,
     PaintValue, Source, PAGE_SIZE,
 };
 use crate::{paint_field::PaintField, Declaration};
 use alloc::{boxed::Box, format, string::String, vec::Vec};
+#[cfg(not(exact_core_product))]
+use exact_core::SmallSort;
 use exact_core::{CoreFault, CoreSession, SlotId, Turn};
 use exact_plan::{BindingKind, BindingsRow, NodesId, Plan, Value};
 
@@ -26,7 +28,7 @@ impl PaintRows {
         // against this design without replaying a row's caller or item scope.
         let old = old.choices.borrow();
         let mut ordered: Vec<_> = old.iter().collect();
-        ordered.sort_unstable_by_key(|(_, index)| **index);
+        ordered.small_sort_by_key(|(_, index)| **index);
         let next = self.filters.get_or_init(Default::default);
         for (text, _) in ordered {
             let op = (self.parse)(plan, &binding, &Value::str(text)).and_then(Op::from);
@@ -102,7 +104,7 @@ impl PaintRows {
                     Source::Fixed(i) => reads(i),
                     Source::Choice(_, at) => cache.choices[at as usize].ops.clone().any(reads),
                     Source::Dynamic(ordinal) => corner_index(ordinal).is_some(),
-                    Source::Translate(..) => false,
+                    Source::Inline(..) => false,
                 })
             });
         }
@@ -182,11 +184,19 @@ impl PaintRows {
             return None;
         }
         let (id, written) = (binding.id, binding.written);
-        // A drag can produce a new angle every frame. Keep its bits on the row
+        // A drag can change the angle or symbol level every frame. Keep its bits on the row
         // so neither the intern table nor a design reload owns the sample.
         if id == crate::vocab::StyleId::Rotate as u16 {
             let Value::Number(n) = value else { return None };
             return degrees(*n).map(f32::to_bits);
+        }
+        if id == crate::vocab::StyleId::SymbolValue as u16 {
+            return match value {
+                Value::Number(n) if (0.0..=1.0).contains(n) => Some(super::symbol_level(*n as f32)),
+                Value::Option(None) => Some(0),
+                _ if value.as_str()?.trim().eq_ignore_ascii_case("none") => Some(0),
+                _ => None,
+            };
         }
         #[cfg(not(exact_core_product))]
         if id == crate::vocab::StyleId::Filter as u16 {
@@ -251,11 +261,11 @@ impl PaintRows {
         turn: &mut Turn<'_>,
         site: SlotId,
     ) -> Result<(), CoreFault> {
-        if let Some(kind) = translate_kind(field) {
+        if let Some(kind) = inline_kind(field) {
             self.ensure(plan, declaration);
             let cache = self.cache.borrow();
             if let Some(b) = cache.dynamic_bindings.get(&(declaration, field)) {
-                return self.publish_translate(plan, b, field, kind, value, turn, site, None);
+                return self.publish_inline(plan, b, field, kind, value, turn, site, None);
             }
         }
         let idx = self
@@ -264,7 +274,7 @@ impl PaintRows {
         turn.set_style_choice(site, field, idx)
     }
 
-    pub(super) fn publish_translate(
+    pub(super) fn publish_inline(
         &self,
         plan: &Plan,
         binding: &BindingsRow,
@@ -285,6 +295,24 @@ impl PaintRows {
         if matches!(value, Value::Option(None)) {
             return clear(turn);
         }
+        // A refreshed list gives each field its part of a `translate` in numbers.
+        match (kind, value) {
+            _ if !exact_core::keyed::tree::REFRESHES => {}
+            (PaintField::Translate, Value::Record(offset)) => {
+                let [Value::Number(x), Value::Number(y)] = **offset else {
+                    return Err(CoreFault::InvalidPlan);
+                };
+                let pair = [x as f32, y as f32].map(f32::to_bits);
+                return turn.set_style_choice_pair(site, ordinal, pair);
+            }
+            (PaintField::TranslatePercent, Value::Number(n)) => {
+                return turn.set_style_choice_pair(site, ordinal, [(*n as f32).to_bits(); 2]);
+            }
+            (PaintField::TranslateZ, Value::Number(z)) => {
+                return turn.set_style_choice(site, ordinal, (*z as f32).to_bits());
+            }
+            _ => {}
+        }
         if let Some(text) = value.as_str() {
             if text
                 .trim_matches(['\t', '\n', '\u{c}', '\r', ' '])
@@ -292,7 +320,11 @@ impl PaintRows {
             {
                 return clear(turn);
             }
-            if let Some((px, pct, z)) = crate::computed::parse_translate_parts_open(text) {
+            if kind == PaintField::Scale {
+                if let Some(pair) = exact_schema::scale::parse(text) {
+                    return turn.set_style_choice_pair(site, ordinal, pair.map(f32::to_bits));
+                }
+            } else if let Some((px, pct, z)) = crate::computed::parse_translate_parts_open(text) {
                 if kind == PaintField::TranslateZ {
                     return turn.set_style_choice(site, ordinal, z.to_bits());
                 }
@@ -309,8 +341,13 @@ impl PaintRows {
         }
         let Some(decl) = (self.parse)(plan, binding, value) else {
             value.as_str().ok_or(CoreFault::InvalidPlan)?;
-            if let (PaintField::Translate, Some((journal, view))) = (kind, journal) {
-                journal.push(format!("view {view}: invalid translate value; unset"));
+            let name = match kind {
+                PaintField::Translate => "translate",
+                PaintField::Scale => "scale",
+                _ => return clear(turn),
+            };
+            if let Some((journal, view)) = journal {
+                journal.push(format!("view {view}: invalid {name} value; unset"));
             }
             return clear(turn);
         };

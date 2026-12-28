@@ -82,7 +82,7 @@ func settleCanvasPublication(
   exact_canvas_settle(session, publication, refused)
 }
 
-final class SceneCanvas: UIView {
+class SceneCanvas: UIView {
   var drawerFailure: String?
 
   lazy var drawing: CanvasView = {

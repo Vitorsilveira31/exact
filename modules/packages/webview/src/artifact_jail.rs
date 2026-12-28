@@ -2,10 +2,12 @@
 //!
 //! Enforces:
 //! - Mobile preview-card -> `.medium()`/`.large()` detent sheet (0 live WebViews in chat rows).
-//! - Per-host zero-egress security jails across Web (`<iframe>` dedicated sandbox origin),
-//!   iOS (`WKWebView` nonPersistent + null origin + `<meta>` CSP + `WKContentRuleList` +
-//!   `WKContentWorld` `isMainFrame` + crash quarantine), and Android (`RENDERER_PRIORITY_BOUND` +
-//!   `WebViewAssetLoader` synthetic origin + `403` interceptor + scoped `WebMessageListener`).
+//! - Per-host security jails across Web (`<iframe>` dedicated sandbox origin), iOS (`WKWebView`
+//!   nonPersistent + opaque origin + `WKContentRuleList` + `WKContentWorld` `isMainFrame` + crash
+//!   quarantine), and Android (`RENDERER_PRIORITY_BOUND` + synthetic address + opaque origin +
+//!   `403` interceptor + `WebMessageListener` for the main frame). Both mobile hosts also remove
+//!   WebRTC, which no content policy covers. A web page cannot, so a document in the `<iframe>`
+//!   can still reach a server with it.
 //! - Typed `<= 4 KiB` gesture-gated, rate-limited `WidgetEvent` bridge, `--forma-*` token-only
 //!   CSS injection, `<= 60%` viewport height cap, and debounced resize-loop suppression.
 
@@ -17,7 +19,7 @@ pub const MAX_VIEWPORT_HEIGHT_FRACTION: f32 = 0.60;
 pub const MIN_RESIZE_INTERVAL_MS: u64 = 100;
 pub const MAX_EVENTS_PER_WINDOW: u32 = 10;
 
-/// Strict zero-egress CSP shared by Web sandbox origin, iOS `<meta>`, and Android synthetic origin.
+/// Strict CSP shared by the Web sandbox origin and the iOS and Android sheets, which add a sandbox.
 /// Explicitly omits `data:image/svg+xml` from `img-src`.
 pub const ARTIFACT_SANDBOX_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:image/png data:image/jpeg data:image/webp data:image/gif; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
@@ -115,8 +117,8 @@ impl WebIframeJailConfig {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IosWkWebViewJail {
     pub non_persistent_data_store: bool,
-    pub base_url_is_nil: bool,
-    pub injected_meta_csp: String,
+    pub document_url: String,
+    pub csp: String,
     pub content_rule_list_json: String,
     pub js_can_open_windows: bool,
     pub allows_link_preview: bool,
@@ -128,8 +130,8 @@ impl IosWkWebViewJail {
     pub fn hardened() -> Self {
         Self {
             non_persistent_data_store: true,
-            base_url_is_nil: true,
-            injected_meta_csp: ARTIFACT_SANDBOX_CSP.into(),
+            document_url: "exact:document".into(),
+            csp: format!("{ARTIFACT_SANDBOX_CSP}; sandbox allow-scripts allow-forms"),
             content_rule_list_json: IOS_WK_BLOCK_ALL_RULE_LIST_JSON.into(),
             js_can_open_windows: false,
             allows_link_preview: false,
@@ -138,12 +140,12 @@ impl IosWkWebViewJail {
         }
     }
 
-    /// `decidePolicyFor navigationAction`: allow strictly `about:blank` initial HTML load.
+    /// `decidePolicyFor navigationAction`: allow strictly the document's own address.
     pub fn decide_policy_for_navigation(&self, url: &str) -> Result<(), ArtifactJailError> {
         if self.quarantined {
             return Err(ArtifactJailError::QuarantinedAfterCrash);
         }
-        if url == "about:blank" {
+        if url == self.document_url {
             Ok(())
         } else {
             Err(ArtifactJailError::NavigationRefused(url.to_owned()))
@@ -181,7 +183,6 @@ impl IosWkWebViewJail {
 /// Android `WebView` jail policy (`LLP 1020` §2, `LLP 1210.000` D7.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AndroidWebViewJail {
-    pub synthetic_origin: String,
     pub document_url: String,
     pub renderer_priority_bound: bool,
     pub allow_file_access: bool,
@@ -191,7 +192,6 @@ pub struct AndroidWebViewJail {
     pub geolocation_enabled: bool,
     pub support_multiple_windows: bool,
     pub javascript_interface_count: usize,
-    pub web_message_allowed_origins: Vec<String>,
     pub quarantined: bool,
 }
 
@@ -204,12 +204,8 @@ impl AndroidWebViewJail {
         {
             return Err(ArtifactJailError::InvalidSandboxOrigin);
         }
-        let synthetic_origin = format!("https://w-{instance_nonce}.exact.invalid");
-        let document_url = format!("{synthetic_origin}/index.html");
         Ok(Self {
-            web_message_allowed_origins: vec![synthetic_origin.clone()],
-            synthetic_origin,
-            document_url,
+            document_url: format!("https://w-{instance_nonce}.exact.invalid/index.html"),
             renderer_priority_bound: true,
             allow_file_access: false,
             allow_content_access: false,
@@ -237,9 +233,6 @@ impl AndroidWebViewJail {
                 return Err(ArtifactJailError::AndroidUnsafeApiEnabled(api));
             }
         }
-        if self.web_message_allowed_origins != [self.synthetic_origin.as_str()] {
-            return Err(ArtifactJailError::InvalidSandboxOrigin);
-        }
         Ok(())
     }
 
@@ -257,16 +250,15 @@ impl AndroidWebViewJail {
         true
     }
 
-    /// `WebViewCompat.addWebMessageListener`: strictly require exact synthetic origin match.
-    pub fn verify_web_message_origin(&self, origin: &str) -> Result<(), ArtifactJailError> {
+    /// `WebViewCompat.addWebMessageListener`: refuse non-main frames. The document's origin is opaque.
+    pub fn verify_web_message(&self, is_main_frame: bool) -> Result<(), ArtifactJailError> {
         if self.quarantined {
             return Err(ArtifactJailError::QuarantinedAfterCrash);
         }
-        if origin == self.synthetic_origin {
-            Ok(())
-        } else {
-            Err(ArtifactJailError::SpoofedMessageSource)
+        if !is_main_frame {
+            return Err(ArtifactJailError::NonMainFrameRefused);
         }
+        Ok(())
     }
 
     pub fn on_render_process_gone(&mut self) {

@@ -1,0 +1,86 @@
+component App:
+  state said = ""
+  state heard = ""
+  state query = ""
+  state day = 4
+  state hidden = false
+  state locked = false
+  state checked = false
+  state tools = ["bold", "italic", "code"]
+  state rows = [1, 2, 3]
+  action say(word: string):
+    said = word
+  action hear(key: string):
+    heard = key
+  action own(key: string):
+    heard = `own ${key}`
+  action pick(n: number):
+    day = n
+  action drop(name: string):
+    tools = tools.filter(tool => tool != name)
+  action cut(row: number):
+    rows = rows.filter(other => other != row)
+  action hide:
+    hidden = !hidden
+  action lock:
+    locked = true
+  view:
+    column width=600 height=700 gap=4 padding=8 keydown=hear:
+      text said testId="said"
+      text heard testId="heard"
+      button "Before" testId="before" press=say("before")
+      row role="toolbar" aria-label="Format" gap=4:
+        for tool in tools key=tool:
+          button tool testId=tool press=drop(tool)
+        button "Off" testId="off" disabled=true press=say("off")
+        input type="checkbox" checked=checked testId="check" aria-label="Check"
+        input bind=query testId="search" aria-label="Search" width=80
+        button "Lock" testId="lock" disabled=locked press=lock
+        link "Help" testId="help" href="https://example.test/help"
+      column role="toolbar" aria-label="Side" aria-orientation="vertical" gap=4:
+        button "Up" testId="top" press=say("top")
+        button "Low" testId="low" tabindex=-1 press=say("low")
+      row role="toolbar" aria-label="Mirrored" direction="rtl" gap=4:
+        button "One" testId="one" press=say("one")
+        button "Two" testId="two" press=say("two")
+      column role="grid" aria-label="Days" gap=4:
+        for week in [0, 1, 2] key=week:
+          row role="row" gap=4:
+            for n in [1, 2, 3] key=n:
+              if week == 1 && n == 2:
+                box width=60 height=24
+              else:
+                button `${week * 3 + n}` role="gridcell" width=60 height=24 testId=`day-${week * 3 + n}` aria-selected=(day == week * 3 + n) press=pick(week * 3 + n)
+      column role="grid" aria-label="Files" gap=4:
+        for row in rows key=row:
+          row role="row" gap=4:
+            text `File ${row}` role="gridcell" width=60
+            row role="gridcell" gap=4 width=160:
+              button "Open" width=(row == 2 ? 108 : 40) testId=`open-${row}` press=say(`open ${row}`)
+              button "Cut" testId=`cut-${row}` press=cut(row)
+      row role="toolbar" aria-label="Own" keydown=own gap=4:
+        button "First" testId="first" press=say("first")
+        button "Second" testId="second" press=say("second")
+      button "After" testId="after" press=say("after")
+      row role="toolbar" aria-label="Outer":
+        button "Start" testId="outer" press=say("outer")
+        row role="toolbar" aria-label="Inner" keydown=own:
+          button "Inside" testId="inside" press=say("inside")
+        button "End" testId="outside" press=say("outside")
+      row role="toolbar" aria-label="Visibility":
+        button "Toggle" testId="toggle" press=hide
+        button "Extra" testId="extra" aria-hidden=hidden press=say("extra")
+        button "Last" testId="last" press=say("last")
+      button "Options" commandfor="sheet" command="show-modal" testId="options"
+      dialog id="sheet" aria-label="Options" width=300 height=120:
+        row role="toolbar" aria-label="Align" gap=4:
+          button "Start" testId="start" press=say("start")
+          button "Center" testId="center" press=say("center")
+          button "End" testId="finish" press=say("finish")
+        button "Done" commandfor="sheet" command="close" testId="done"
+      // The engine runs on a worker only for an app with such a list.
+      column role="grid" aria-label="Log":
+        list virtualized=true height=80 estimated-item-height=24:
+          for n in range(300) key=n:
+            row role="row" height=24:
+              button `Line ${n}` role="gridcell" testId=`line-${n}` height=24 press=say(`line ${n}`)

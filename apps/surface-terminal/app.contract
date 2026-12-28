@@ -1,0 +1,50 @@
+// Terminals that src/lib.rs draws, each with lines from a thread of its own (LLP 1009).
+
+component Terminals:
+  // Four can run. The fifth says so with `error=`.
+  state panes: number[5] = [1]
+  state opened = 1
+  state work = "lines"
+
+  action open:
+    let id = opened + 1
+    opened = id
+    panes = panes.concat([id]).slice(0, 5)
+  action close(id: number):
+    panes = panes.filter(pane => pane != id)
+  action does(next: string):
+    work = next
+  action newest:
+    postMessage("newest", "terminal")
+
+  view:
+    main display="flex" flex-direction="column" height="100%" box-sizing="border-box" padding=12 gap=8:
+      row gap=8 flex-wrap="wrap":
+        button "Open" press=open testId="open"
+        button "Newest" press=newest testId="newest"
+        button "Lines" press=does("lines") disabled=(work == "lines") testId="lines"
+        button "Rest" press=does("rest") disabled=(work == "rest") testId="rest"
+        button "Measure" press=does("measure") disabled=(work == "measure") testId="measure"
+      row flex-wrap="wrap" flex="1 1 0%" min-height=0 gap=8:
+        for id in panes.slice(0, 5) key=id:
+          Pane(id=id, work=work, close=close(id))
+
+component Pane:
+  props:
+    id: number
+    work: string
+    close: action
+  state title = ""
+  state failure = ""
+
+  action named(text: string):
+    title = text
+  action failed(reason: string):
+    failure = reason
+
+  view:
+    column flex="1 1 45%" min-width=0 min-height=0 gap=4:
+      row gap=8 align-items="center":
+        text (failure == "" ? title : failure) font-size=12 flex-grow=1 min-width=0 testId=`title-${id}`
+        button "Close" press=close flex-shrink=0 testId=`close-${id}`
+      canvas inputmode="text" surface=terminal(name=`shell ${id}`, work=work) message=named error=failed width="100%" height=0 flex-grow=1 min-height=0 aria-label=`Shell ${id}` testId=`terminal-${id}`

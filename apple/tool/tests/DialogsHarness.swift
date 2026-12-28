@@ -106,6 +106,8 @@ final class Snapshot {
   var names: [UInt32: String] = [:]
   var texts: [UInt32: String] = [:]
   var inertNodes: Set<UInt32> = []
+  var paint: [UInt32: ExactScenePaint] = [:]
+  func parent(_: UInt32) -> Int64 { -1 }
   func subtree(_ roots: [UInt32]) -> [UInt32] { all }
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func name(_ id: UInt32) -> String { names[id] ?? "" }
@@ -123,7 +125,7 @@ final class Snapshot {
     case .dialog: return dialogs[id] as? T
     case .dialogpart: return parts[id] as? T
     case .invocation: return invocations[id] as? T
-    case .paint: return nil
+    case .paint: return paint[id] as? T
     }
   }
 }
@@ -172,6 +174,7 @@ final class TransitioningOwner: UIViewController {
   override var isBeingPresented: Bool { fakeMoving }
 }
 
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @MainActor func paintFitSheet(_ host: SessionView, _ id: UInt32) {
   guard let content = host.dialogues.sheetContent(id), let root = host.views[id] else { return }
   applyFitSheetGround(content, root.frame, root.layer, traits: root.traitCollection)
@@ -284,6 +287,35 @@ struct DialogsMain {
     while !ready() && Date() < deadline {
       _ = RunLoop.main.run(mode: .default, before: deadline)
     }
+  }
+
+  static func checkBannerFocus() {
+    let host = makeSheet()
+    let scene = host.snapshot!
+    scene.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0)
+    scene.nodes[2] = scene.nodes[1]
+    scene.nodes[2]?.node = 2
+    scene.paint[2] = ExactScenePaint(background_light: 255)
+    scene.all.append(2)
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let owner = UIViewController()
+    owner.view = host
+    window.rootViewController = owner
+    window.isHidden = false
+    defer { window.isHidden = true }
+    host.dialogues.refresh(replaced: [])
+    host.dialogues.show(2, animated: false)
+    check(host.dialogues.banners(over: nil) == [2], "missing banner")
+    check(host.trace.isEmpty, "opening a banner moved VoiceOver")
+    check(host.dialogues.exposesLiveText(2), "a visible banner could not announce its text")
+    host.dialogues.close(2)
+    check(host.trace.isEmpty, "closing a banner moved VoiceOver")
+    host.dialogues.returnFocus(nil)
+    check(host.trace == [["close"]], "missed the request to return focus")
+    host.dialogues.show(2, animated: false)
+    host.dialogues.show(1, animated: false)
+    check(host.dialogues.coversAccessibility(of: owner), "the sheet did not cover the page")
+    check(!host.dialogues.exposesLiveText(2), "a covered banner could announce its text")
   }
 
   static func checkCloseTargets() {
@@ -484,6 +516,7 @@ struct DialogsMain {
     checkAlert(replaceAuthority: false)
     checkAlert(replaceAuthority: true)
     checkAbandonedUpdate()
+    checkBannerFocus()
     checkCloseTargets()
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)

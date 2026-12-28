@@ -22,7 +22,7 @@ pub(crate) fn surface_paint(
     for part in parts {
         let (leaf, _) =
             crate::mode::leaf(plan, &color, &exact_plan::Value::str(part), &tuples, census)?;
-        census.paired_paint |= leaf.paired;
+        census.sides |= leaf.sides;
         let css = leaf
             .text
             .strip_prefix("color:")
@@ -66,9 +66,13 @@ pub(crate) fn part_rule(plan: &Plan, name: &str, value: &str) -> Result<(), Stri
     }
     if matches!(
         property,
-        contract_lower::dataset::FRAME_SIZING | contract_lower::dataset::BLOCK_HANDLES
+        contract_lower::dataset::FRAME_SIZING
+            | contract_lower::dataset::BLOCK_HANDLES
+            | contract_lower::dataset::PAN_START
+            | "animation"
     ) {
-        // The preview head includes the rules for frames first mounted on another route.
+        // The preview head includes the rules for frames first mounted on another route, and the
+        // script of a page change reads the animations of a route.
         return Ok(());
     }
     let mut rules = plan.facts.part_rules.borrow_mut();

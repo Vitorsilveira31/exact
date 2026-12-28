@@ -21,7 +21,7 @@ mod encode;
 #[cfg(debug_assertions)]
 use core::cell::Cell;
 use core::{cell::RefCell, fmt};
-use directed::DirectedSet;
+use directed::{Members, NodeSets};
 use encode::TreeCursor;
 
 #[derive(Clone)]
@@ -80,6 +80,29 @@ pub struct TextNode {
     pub text: Text,
     pub properties: Properties,
     pub layout: Option<crate::layout_seam::LayoutOutput>,
+}
+
+#[cfg(exact_moved_rows)]
+impl TextNode {
+    /// The change of a row that differs from `was` only in the pair at `field`, and that no
+    /// navigation reads.
+    fn moved(&self, was: &Self, field: u16) -> Option<Moved> {
+        let same = self.id == was.id
+            && self.mount_generation == was.mount_generation
+            && self.number == was.number
+            && self.layout == was.layout
+            && self.text == was.text;
+        if !same {
+            return None;
+        }
+        let [from, to] = self.properties.moved(&was.properties, field)?;
+        (!self.properties.navigates()).then_some(Moved {
+            id: self.id,
+            number: self.number,
+            from,
+            to,
+        })
+    }
 }
 
 #[derive(Default, Copy, Clone, Debug, PartialEq, Eq)]
@@ -467,7 +490,7 @@ pub struct ReaderProjection {
     positions: Option<Positions>,
     pub(crate) epoch: u64,
     nodes: Tree<TextNode>,
-    directed: Option<DirectedSet>,
+    sets: Option<NodeSets>,
     orders: crate::directory::Directory<ChildOrder>,
     /// The border paint and scroll bounds of each node whose record has either.
     extended: crate::directory::Directory<Extended>,
@@ -479,234 +502,7 @@ pub enum TextQuery<'a> {
     Field { mask: Option<&'a str> },
 }
 
-impl ReaderProjection {
-    pub(crate) async fn drop_async(self) {
-        self.nodes.drop_async().await;
-        drop(self.directed);
-        self.orders
-            .drop_with_async(async |order| order.drop_async().await)
-            .await;
-        self.extended.drop_async().await;
-        self.numbers.drop_async().await;
-    }
-    #[cfg(debug_assertions)]
-    pub(crate) fn reclaims(&self) -> u64 {
-        self.nodes.pool.reclaims()
-            + self.nodes.values.reclaims()
-            + self.directed.as_ref().map_or(0, DirectedSet::reclaims)
-    }
-    pub fn child_order(&self, parent: SlotId) -> ChildOrder {
-        self.orders.get(parent.bits()).cloned().unwrap_or_default()
-    }
-    fn directed_slot(&self, slot: u32) -> bool {
-        self.directed.as_ref().is_some_and(|d| d.contains(slot))
-    }
-    pub(crate) fn for_each_node(&self, f: impl FnMut(&TextNode) -> bool) -> bool {
-        self.nodes.for_each_while(f)
-    }
-    pub(crate) fn prior_row<R>(&self, id: SlotId, read: impl FnOnce(&TextNode) -> R) -> Option<R> {
-        self.nodes.at(id.slot, |h| {
-            let cur = self.nodes.read_row(h);
-            (cur.id == id).then(|| read(&cur))
-        })?
-    }
-    pub(crate) fn set_directed(
-        &mut self,
-        id: SlotId,
-        directed: bool,
-        #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<(), CoreFault> {
-        if self.directed.as_ref().is_some_and(|d| d.contains(id.slot)) == directed {
-            return Ok(());
-        }
-        self.directed
-            .get_or_insert_with(Default::default)
-            .set(id.slot, directed)?;
-        #[cfg(debug_assertions)]
-        {
-            counts.directory_visits += 1;
-            counts.pages_prepared += 1;
-        }
-        Ok(())
-    }
-    pub fn epoch(&self) -> u64 {
-        self.epoch
-    }
-    pub fn len(&self) -> u32 {
-        self.nodes.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
-    }
-    pub fn get(&self, id: SlotId) -> Option<TextNode> {
-        self.nodes.get(id.slot).filter(|n| n.id == id)
-    }
-    /// The border paint and scroll bounds a node's record carries, where it has either.
-    pub fn extended(&self, id: SlotId) -> Option<Extended> {
-        self.extended.get(id.bits()).copied()
-    }
-    pub(crate) fn set_extended(&mut self, id: SlotId, value: Option<Extended>) {
-        match value {
-            Some(v) => self.extended.put(id.bits(), v),
-            None if self.extended.get(id.bits()).is_some() => self.extended.remove(id.bits()),
-            None => {}
-        }
-    }
-    pub fn texts(
-        &self,
-        root: Option<SlotId>,
-        mut include: impl FnMut(SlotId) -> bool,
-    ) -> Result<Vec<String>, CoreFault> {
-        self.shown_texts(root, |id| include(id).then_some(TextQuery::Text))
-    }
-
-    /// Read visible text and field values in display order. Secure fields supply
-    /// their replacement string so their contents never leave the reader. Field
-    /// controls are leaves of the walk so internal children (such as a `select`'s
-    /// `option` rows) do not leak into text queries.
-    pub fn shown_texts<'a>(
-        &self,
-        root: Option<SlotId>,
-        mut role: impl FnMut(SlotId) -> Option<TextQuery<'a>>,
-    ) -> Result<Vec<String>, CoreFault> {
-        let mut texts = Vec::new();
-        let mut pending: Vec<_> = root.into_iter().collect();
-        while let Some(id) = pending.pop() {
-            // The role callback can advance the session while this snapshot stays live.
-            let row = self.get(id).ok_or(CoreFault::StaleSlot)?;
-            match role(row.id) {
-                Some(TextQuery::Text) => texts.push(row.text.try_string()?),
-                Some(TextQuery::Field { mask }) => {
-                    if let Some(value) = row.properties.string(StringProperty::Value) {
-                        let text = match mask.filter(|_| value != "") {
-                            Some(mask) => owned_text(mask)?,
-                            None => value.try_string()?,
-                        };
-                        texts.push(text);
-                    }
-                    continue;
-                }
-                None => {}
-            }
-            if let Some(order) = self.orders.get(id.bits()) {
-                let start = pending.len();
-                order.children(0, order.len(), &mut pending);
-                pending[start..].reverse();
-            }
-        }
-        Ok(texts)
-    }
-    pub fn ancestor(
-        &self,
-        mut id: SlotId,
-        mut accepts: impl FnMut(SlotId) -> bool,
-    ) -> Option<SlotId> {
-        loop {
-            if accepts(id) {
-                return Some(id);
-            }
-            id = self.nodes.at(id.slot, |h| {
-                let row = self.nodes.read_row(h);
-                (row.id == id).then(|| row.layout?.parent).flatten()
-            })??;
-        }
-    }
-    /// Read each mounted node once, in displayed preorder.
-    pub fn preorder(
-        &self,
-        roots: &[SlotId],
-    ) -> impl Iterator<Item = Result<(TextNode, Vec<SlotId>), CoreFault>> + '_ {
-        self.map_preorder(roots, |row, children| Ok((row, core::mem::take(children))))
-    }
-    pub(crate) fn map_preorder<'a, T>(
-        &'a self,
-        roots: &[SlotId],
-        mut visit: impl FnMut(TextNode, &mut Vec<SlotId>) -> Result<T, CoreFault> + 'a,
-    ) -> impl Iterator<Item = Result<T, CoreFault>> + 'a {
-        let mut pending: Vec<_> = roots.iter().rev().copied().collect();
-        let mut children = Vec::new();
-        core::iter::from_fn(move || {
-            let id = pending.pop()?;
-            Some((|| {
-                let row = self.get(id).ok_or(CoreFault::StaleSlot)?;
-                children.clear();
-                if let Some(order) = self.orders.get(id.bits()) {
-                    children.try_reserve(order.len() as usize)?;
-                    order.children(0, order.len(), &mut children);
-                    pending.try_reserve(children.len())?;
-                    pending.extend(children.iter().rev().copied());
-                }
-                visit(row, &mut children)
-            })())
-        })
-    }
-    pub fn current(&self, slot: u32) -> Option<SlotId> {
-        self.nodes.at(slot, |h| self.nodes.read_row(h).id)
-    }
-    /// The host node number assigned to `id` at mount time.
-    pub fn number(&self, id: SlotId) -> Option<u32> {
-        if id.generation == 0 {
-            return Some(id.slot + 1);
-        }
-        self.nodes
-            .at(id.slot, |h| h.read(|n| (n.id == id).then_some(n.number)))
-            .flatten()
-    }
-    /// Resolve a host node number to its live mounted slot, before or after publication.
-    pub fn resolve(&self, number: u32) -> Option<SlotId> {
-        self.with_resolved(number, |row| row.id)
-    }
-    /// Borrow the live row for a host number. While reading, keep snapshots alive
-    /// and do not write to the session that owns the borrowed pages.
-    pub fn with_resolved<R>(&self, number: u32, read: impl FnOnce(&TextNode) -> R) -> Option<R> {
-        let id = if number <= SLOT_LIMIT {
-            SlotId {
-                slot: number.checked_sub(1)?,
-                generation: 0,
-            }
-        } else {
-            *self.numbers.get(number.into())?
-        };
-        self.nodes.at(id.slot, |h| {
-            let row = self.nodes.read_row(h);
-            (row.id == id).then(|| read(&row))
-        })?
-    }
-    pub fn node_at(&self, index: u32) -> Option<TextNode> {
-        self.nodes.select(index)
-    }
-    pub(crate) fn set(
-        &mut self,
-        slot: u32,
-        node: Option<TextNode>,
-        #[cfg(debug_assertions)] counts: &mut CoreCounters,
-    ) -> Result<Option<Handle<TextNode>>, CoreFault> {
-        if slot >= SLOT_LIMIT {
-            return Err(CoreFault::OutOfBounds);
-        }
-        let old_number = if self.numbers.is_empty() {
-            None
-        } else {
-            self.nodes.at(slot, |h| h.read(|n| n.number))
-        };
-        let new_entry = node.as_ref().map(|n| (n.number, n.id));
-        let row = node.map(|n| self.nodes.values.put(n)).transpose()?;
-        #[cfg(not(debug_assertions))]
-        let counts = ();
-        self.nodes.set_handle(slot, row.clone(), counts)?;
-        if let Some(old) = old_number.filter(|&n| n > SLOT_LIMIT) {
-            if new_entry.map(|(n, _)| n) != Some(old) {
-                self.numbers.remove(old.into());
-            }
-        }
-        if let Some((num, id)) = new_entry.filter(|&(n, _)| n > SLOT_LIMIT) {
-            if old_number != Some(num) {
-                self.numbers.put(num.into(), id);
-            }
-        }
-        Ok(row)
-    }
-}
+mod reader_projection;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NodeEdit {
     Created(TextNode),
@@ -921,7 +717,7 @@ impl Pending {
             .map(|row| base.nodes.read_row(row))
             .filter(|node| node.id == id);
         let old_directed = if previous.is_none() {
-            old.is_some() && base.directed_slot(id.slot)
+            old.is_some() && base.is_member(Members::Directed, id.slot)
         } else {
             old.as_ref()
                 .is_some_and(|n| n.layout.is_some_and(|l| l.parent.is_some()))
@@ -931,15 +727,18 @@ impl Pending {
         let changed = old.as_ref().zip(new.as_ref()).is_some_and(|(old, new)| {
             !original.as_ref().unwrap().identical(new) && new.read(|n| n != &**old)
         });
+        // Two rows that a dial has painted can be equal and have other colours.
+        let kept = previous.is_some() && had
+            || was_update
+                && (new.as_ref())
+                    .is_some_and(|new| new.read(|n| n.layout.is_some_and(|l| l.dialled())));
         let existed = old.is_some();
         drop(old);
         let edit = match (existed, new) {
             (false, None) => None,
             (true, None) => Some(StoredEdit::Removed(id)),
             (false, Some(new)) => Some(StoredEdit::Created(new)),
-            (true, Some(new))
-                if changed || original_extended != extended || had && previous.is_some() =>
-            {
+            (true, Some(new)) if changed || original_extended != extended || kept => {
                 Some(StoredEdit::Updated(new))
             }
             _ => None,
@@ -984,6 +783,21 @@ pub struct PendingChange {
     pub created: Vec<SlotId>,
     pub removed: Vec<SlotId>,
     pub parents: Vec<SlotId>,
+    /// The rows that [`crate::CoreSession::pending_change_moving`] keeps out of `updated`.
+    pub moved: Vec<Moved>,
+}
+
+/// Whether this build tells a row that only moved from one that changed otherwise.
+pub const MOVES: bool = cfg!(exact_moved_rows);
+
+/// A row whose only change is one style's pair of numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub id: SlotId,
+    /// The node number of the row.
+    pub number: u32,
+    pub from: [u32; 2],
+    pub to: [u32; 2],
 }
 
 /// Borrowed view of one directed pending edit or changed parent for read-only inspection.
@@ -1015,7 +829,7 @@ impl SceneDelta {
                     NodeEdit::Updated(_) if !record.promoted => None,
                     _ => Some(ChildSplice {
                         index: self.head.nodes.rank(id.slot)
-                            - self.head.directed.as_ref().map_or(0, |t| t.rank(id.slot)),
+                            - self.head.sets.as_ref().map_or(0, |t| t.rank(id.slot)),
                         remove_count: u32::from(matches!(edit, NodeEdit::Removed(_))),
                         inserted: (record.promoted || matches!(edit, NodeEdit::Created(_)))
                             .then_some(id),
@@ -1063,17 +877,13 @@ pub(crate) struct Scene {
 impl Scene {
     #[cfg(debug_assertions)]
     pub fn counters(&self, mut counters: CoreCounters) -> CoreCounters {
-        let directed = self
-            .reader
-            .directed
-            .as_ref()
-            .map_or(0, DirectedSet::row_reads);
+        let sets = self.reader.sets.as_ref().map_or(0, NodeSets::row_reads);
         let children = self
             .pending
             .children
             .as_ref()
             .map_or(0, |t| t.row_reads.get());
-        counters.reader_row_reads = self.reader.nodes.row_reads.get() + directed;
+        counters.reader_row_reads = self.reader.nodes.row_reads.get() + sets;
         counters.delta_row_reads = self.pending.edits.row_reads.get() + children;
         counters
     }
@@ -1155,8 +965,8 @@ impl crate::CoreSession {
         }
         let reader = &self.scene.reader;
         reader.nodes.give_back();
-        if let Some(directed) = &reader.directed {
-            directed.give_back();
+        if let Some(sets) = &reader.sets {
+            sets.give_back();
         }
         self.texts.give_back();
         self.keyed.orders.give_back();
@@ -1184,10 +994,12 @@ impl crate::CoreSession {
     }
 
     /// Compare frames across all edits since the last publication. A new
-    /// wrapper can have a measurement retained under its application key.
-    pub fn pending_height_change(
+    /// wrapper can have a measurement retained under its application key. `edge` is the place
+    /// of the width or the height in a frame.
+    pub fn pending_size_change(
         &self,
         id: SlotId,
+        edge: usize,
         retained: impl FnOnce() -> Option<f64>,
     ) -> bool {
         let edits = &self.scene.pending.edits;
@@ -1196,14 +1008,29 @@ impl crate::CoreSession {
             if let StoredEdit::Created(new) = &record.edit {
                 let row = new.get();
                 return row.id == id
-                    && retained().is_some_and(|old| old != f64::from(row.frame()[3]));
+                    && retained().is_some_and(|old| old != f64::from(row.frame()[edge]));
             }
             let old = record.original.borrow();
             let (Some(old), StoredEdit::Updated(new)) = (&*old, &record.edit) else {
                 return false;
             };
             let row = new.get();
-            row.id == id && row.frame()[3] != old.get().frame()[3]
+            row.id == id && row.frame()[edge] != old.get().frame()[edge]
+        }) == Some(true)
+    }
+
+    /// Whether the edits since the last publication change a node's properties. Its text and
+    /// its layout, `display` included, are not among them.
+    pub fn pending_property_change(&self, id: SlotId) -> bool {
+        let edits = &self.scene.pending.edits;
+        edits.at(id.slot, |h| {
+            let record = edits.read_row(h);
+            let old = record.original.borrow();
+            let (Some(old), StoredEdit::Updated(new)) = (&*old, &record.edit) else {
+                return true;
+            };
+            let (old, new) = (old.get(), new.get());
+            old.properties != new.properties
         }) == Some(true)
     }
 
@@ -1261,15 +1088,24 @@ impl crate::CoreSession {
     /// `None` when a node joins or leaves the root list, or loses its parent and stays,
     /// which only a walk of the head can publish.
     pub fn pending_change(&self) -> Option<PendingChange> {
+        self.pending_change_moving(None)
+    }
+
+    /// As [`Self::pending_change`], with each row that changed only its pair at `field` in
+    /// `moved` instead of `updated`.
+    pub fn pending_change_moving(&self, field: Option<u16>) -> Option<PendingChange> {
         let pending = &self.scene.pending;
         let mut change = PendingChange {
             updated: Vec::with_capacity(pending.updates as usize),
             parents: Vec::with_capacity(pending.children.as_ref().map_or(0, Tree::len) as usize),
             ..PendingChange::default()
         };
-        self.visit_pending(|item| {
+        self.visit_edits(field, |item, moved| {
             match item {
-                PendingItem::Updated(row) => change.updated.push(row.clone()),
+                PendingItem::Updated(row) => match moved {
+                    Some(moved) => change.moved.push(moved),
+                    None => change.updated.push(row.clone()),
+                },
                 PendingItem::Created(row) => change.created.push(row.id),
                 PendingItem::Removed(id) => change.removed.push(id),
                 PendingItem::Parent(id) => change.parents.push(id),
@@ -1284,20 +1120,52 @@ impl crate::CoreSession {
     /// A callback can drop earlier revisions. Rows that lose their last owner
     /// are reclaimed when the outermost visit ends.
     pub fn visit_pending(&self, mut visit: impl FnMut(PendingItem<'_>) -> bool) -> Option<bool> {
+        self.visit_edits(None, |item, _| visit(item))
+    }
+
+    fn visit_edits(
+        &self,
+        field: Option<u16>,
+        mut visit: impl FnMut(PendingItem<'_>, Option<Moved>) -> bool,
+    ) -> Option<bool> {
         let pending = &self.scene.pending;
         let _visit = self.scene.reader.nodes.values.defer_releases();
         // A visitor may release a frozen delta that shares these directory pools.
         let mut edits = pending.edits.iter();
-        while let Some((edit, directed, promoted)) =
-            edits.next_mapped(|r| (r.edit.clone(), r.directed, r.promoted))
+        // A border, scroll bounds and typography are compared by the whole row.
+        #[cfg(exact_moved_rows)]
+        let original = |r: &EditRecord| {
+            let plain = field.is_some() && r.extended == 0;
+            plain.then(|| r.original.borrow().clone()).flatten()
+        };
+        #[cfg(exact_moved_rows)]
+        let moved = |original: Option<Handle<TextNode>>, n: &TextNode| {
+            let (was, field) = original.zip(field)?;
+            if self.scene.reader.extended(n.id).is_some() {
+                return None;
+            }
+            was.read(|was| n.moved(was, field))
+        };
+        #[cfg(not(exact_moved_rows))]
+        let (original, moved) = (
+            |_: &EditRecord| (),
+            |(), _: &TextNode| {
+                let _ = field;
+                None
+            },
+        );
+        while let Some((edit, directed, promoted, original)) =
+            edits.next_mapped(|r| (r.edit.clone(), r.directed, r.promoted, original(r)))
         {
             let keep = match edit {
                 _ if promoted => return None,
-                StoredEdit::Updated(node) => node.read(|n| visit(PendingItem::Updated(n))),
-                StoredEdit::Created(node) if directed => {
-                    node.read(|n| visit(PendingItem::Created(n)))
+                StoredEdit::Updated(node) => {
+                    node.read(|n| visit(PendingItem::Updated(n), moved(original, n)))
                 }
-                StoredEdit::Removed(id) if directed => visit(PendingItem::Removed(id)),
+                StoredEdit::Created(node) if directed => {
+                    node.read(|n| visit(PendingItem::Created(n), None))
+                }
+                StoredEdit::Removed(id) if directed => visit(PendingItem::Removed(id), None),
                 StoredEdit::Created(_) | StoredEdit::Removed(_) => return None,
             };
             if !keep {
@@ -1314,7 +1182,7 @@ impl crate::CoreSession {
             while let Some(parent) = cursor.next_mapped(PendingSplices::parent) {
                 if self.scene.reader.current(parent.slot) == Some(parent)
                     && !created(parent)
-                    && !visit(PendingItem::Parent(parent))
+                    && !visit(PendingItem::Parent(parent), None)
                 {
                     return Some(false);
                 }

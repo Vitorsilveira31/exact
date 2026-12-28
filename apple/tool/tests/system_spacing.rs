@@ -62,6 +62,19 @@ fn compare(printed: &str, face: Face, column: Column) -> (usize, Vec<String>) {
         let exact = match *name {
             "box" => [BETWEEN_BOXES, BETWEEN_BOXES, 0., 0.],
             "padding" => [PADDING as f32, 0., 0., 0.],
+            name if name.starts_with("row:") => {
+                let part = |name| match name {
+                    "box" => Edge::Box,
+                    name => edge(name),
+                };
+                let row = name[4..].split('+').map(part).reduce(Edge::beside).unwrap();
+                [
+                    face.distance(Edge::Box, row, scale),
+                    face.distance(row, Edge::Box, scale),
+                    face.distance(edge("large-title"), row, scale),
+                    face.distance(row, row, scale),
+                ]
+            }
             name => {
                 let text = edge(name);
                 // On macOS a text style never gives the line box of another size.
@@ -96,7 +109,7 @@ fn the_mac_table_is_what_swiftui_does() {
     let binary = probe(directory.path(), "macosx", "macos26.0");
     let printed = Command::new(binary).output().unwrap().stdout;
     let printed = String::from_utf8(printed).unwrap();
-    assert_eq!(compare(&printed, MACOS, Column::Mac), (39, vec![]));
+    assert_eq!(compare(&printed, MACOS, Column::Mac), (49, vec![]));
     // The iPhone's font has other extents.
     assert!(!compare(&printed, IOS, Column::Mac).1.is_empty());
 }
@@ -109,7 +122,7 @@ fn the_ios_table_is_what_swiftui_does_at_every_text_size() {
     let binary = probe(directory.path(), "iphonesimulator", "ios26.0-simulator");
     let device = Simulator::fresh_named("system-spacing").unwrap();
     let printed = simctl(&["spawn", &device.id, binary.to_str().unwrap()]).unwrap();
-    assert_eq!(compare(&printed, IOS, Column::Ios), (12 * 58, vec![]));
+    assert_eq!(compare(&printed, IOS, Column::Ios), (12 * 73, vec![]));
 }
 
 /// The table needs the display's scale, and each kind of build opens its session another way.

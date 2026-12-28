@@ -7,7 +7,10 @@ pub(super) fn tagged(bytes: &[u8], magic: u32) -> Option<Reader<'_>> {
 }
 
 // Android strings use a u32 byte count without the plan codec's size limit.
-#[cfg(all(exact_native, any(exact_native_views, exact_video, exact_dialogs)))]
+#[cfg(any(
+    exact_bound_shapes,
+    all(exact_native, any(exact_native_views, exact_video, exact_dialogs))
+))]
 pub(super) fn string(reader: &mut Reader<'_>) -> Option<String> {
     let len = reader.u32().ok()? as usize;
     std::str::from_utf8(reader.bytes(len).ok()?)

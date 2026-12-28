@@ -40,17 +40,8 @@ function tapPosition(el, e) {
 }
 /*}else{*//*}tap*/
 
-/*surface{*/
-// A view update can write the whole style, and with it remove the runtime's value.
-function holdTouchAction(el) {
-  const own = el.$touchAction;
-  if (own !== undefined && el.style.touchAction !== own) el.style.touchAction = own;
-}
-/*}else{*//*}surface*/
-
 function touchActionCss(mask) {
   const m = mask & 0x3f;
-  if (m === 0) return 'none';
   if (m === 0x3f) return 'auto';
   if (m === 0x1f) return 'manipulation';
   const horizontal = ['', 'pan-left', 'pan-right', 'pan-x'][m & 3];
@@ -59,10 +50,7 @@ function touchActionCss(mask) {
 }
 
 function defaultInertAncestor(el) {
-  for (let cur = el; cur; cur = cur.parentElement) {
-    if (cur.inert || cur.getAttribute?.('inert') != null) return true;
-  }
-  return false;
+  return !!(el.closest && el.closest('[inert]'));
 }
 
 function transformValues({style}) {
@@ -79,9 +67,7 @@ function translationAxis(px, percent) {
 function defaultController(views) {
   const active = new Map();
   function cancel(key) {
-    const anim = active.get(key);
-    if (!anim) return;
-    try { anim.cancel(); } catch {}
+    try { active.get(key)?.cancel(); } catch {}
     active.delete(key);
   }
   return {
@@ -102,7 +88,8 @@ function defaultController(views) {
       });
       const anim = el.animate(frames, { duration: op.duration, delay: op.delay || 0, fill: 'backwards' });
       active.set(key, anim);
-    },
+      /*drag{*/if (op.property === 'translate') el.$followed?.(anim);
+      /*}else{*//*}drag*/    },
     retire(id, property) { cancel(`${id}:${property}`); },
     destroy(id) {
       const prefix = `${id}:`;
@@ -175,7 +162,6 @@ export async function engine({
     visObserver.observe(el);
   };
   const unwatchVis = (id) => {
-    if (!visObserver) return;
     const el = views.get(id);
     if (el && observedEls.delete(el)) visObserver.unobserve(el);
     else for (const [k, v] of observedEls) if (v === id) { observedEls.delete(k); visObserver.unobserve(k); }
@@ -254,7 +240,17 @@ export async function engine({
     w.m_height(id, h, now() / 1000);
   };
 
-  const readGpEvents = () => {
+  /*surface{*/// The page plays its own height transition. The engine takes the new height and ends a return to the old one.
+  const placeHeight = (id, el) => {
+    el.$height = el.style.height;
+    const height = parseFloat(el.$height);
+    if (!Number.isFinite(height)) return;
+    heights.set(id, [height, el.style.transition || null]);
+    observeHeight(id, heights.get(id));
+    api.animate?.({op: 'animate', id, property: 'height', delay: 0, duration: 0, values: []});
+    applyBatch(lower().filter(op => op.id !== id || op.property !== 'height'));
+  };
+  /*}else{*//*}surface*/const readGpEvents = () => {
     const n = w.m_gp_events?.() ?? 0;
     if (!n || !w.m_gp_events_out) return [];
     const f = new Float64Array(w.memory.buffer, w.m_gp_events_out(), n), out = [];
@@ -302,12 +298,22 @@ export async function engine({
 
   const applyLiveProp = (el, prop, val) => {
     if (!el?.style) return;
-    if (prop === 'translate') el.style.translate = `${translationAxis(val[0], val[2])} ${translationAxis(val[1], val[3])}`;
-    else if (prop === 'scale') el.style.scale = `${val[0]}`;
+    if (prop === 'translate') {
+      el.style.translate = `${translationAxis(val[0], val[2])} ${translationAxis(val[1], val[3])}`;
+      /*surface{*/el.$translate = el.style.translate;/*}else{*//*}surface*/
+    } else if (prop === 'scale') el.style.scale = `${val[0]}`;
     else if (prop === 'rotate') el.style.rotate = `${val[0]}deg`;
     else if (prop === 'opacity') el.style.opacity = `${val[0]}`;
-    else if (prop === 'height') el.style.height = `${val[0]}px`;
+    else if (prop === 'height') {
+      el.style.height = `${val[0]}px`;
+      /*surface{*/el.$height = el.style.height;/*}else{*//*}surface*/
+    }
   };
+  /*surface{*/// The finger places the element. A transition of the page would show it behind the finger.
+  const stopTransition = (el, prop) => {
+    for (const animation of el.getAnimations()) if (animation.transitionProperty === prop) animation.cancel();
+  };
+  /*}else{*//*}surface*/
 
   const gpResult = (status = 0) => ({ status, events: status & 2 ? readGpEvents() : [] });
 
@@ -336,9 +342,132 @@ export async function engine({
     scope.addEventListener('pointerdown', endTaken, true);
   };
   /*}else{*//*}surface*/
-  const gestureProgram = {
+  const canAct = el => el?.isConnected && !inertAncestor(el) && !el.closest?.(':is([disabled],:disabled):not(fieldset)');
+  /*pinch{*/const pinchDeltaOf = dsl => {
+    const clause = dsl.match(/\bpinch\b\s*(\([^)]*)?/);
+    return clause ? +(clause[1]?.match(/\bmin-delta\s*=\s*([^\s,)]+)/)?.[1] ?? 0.05) : undefined;
+  };
+  // The module recognizes two fingers. A trackpad sends no pointers, so its pinch is measured here.
+  const hearPinches = (el, delta, fingers) => {
+    const listeners = new AbortController(), active = {passive: false, signal: listeners.signal};
+    // `owner` is what the app hears: 'touch', 'wheel' or 'safari'. `began` is whose gesture Safari reports.
+    let owner = null, last, frame = 0, scale = 1, rest, began;
+    const finish = (values = last) => {
+      owner = null;
+      cancelAnimationFrame(frame);
+      frame = 0;
+      el.$pinchrelease?.(...values);
+    };
+    const move = (by, values) => {
+      if (owner && owner !== by) finish();
+      owner = by;
+      last = values;
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        if (canAct(el)) el.$pinch?.(...last);
+      });
+    };
+    el.$pinched = (values, ended) => {
+      if (!ended) {
+        began = 'touch';
+        move('touch', values);
+      } else if (owner === 'touch') finish(values);
+    };
+    // The page can change the declaration from an action or a patch, so the release waits for it.
+    el.$interrupt = () => {
+      if (!owner) return;
+      const [, x, y] = last, key = el.getAttribute('data-k');
+      owner = null;
+      queueMicrotask(() => {
+        if (el.isConnected && el.getAttribute('data-k') === key) el.$pinchrelease?.(1, x, y);
+      });
+    };
+    const heard = () => (el.$pinch || el.$pinchrelease) && canAct(el);
+    // A browser that scrolls with both fingers would cancel their pointers.
+    el.addEventListener('touchmove', e => {
+      if (e.touches?.length > 1) began ??= 'touch';
+      if (fingers() > 1 && e.cancelable && (owner === 'touch' || heard())) e.preventDefault();
+    }, active);
+    const zoom = (by, next, e) => {
+      scale = next;
+      if (owner === by || Math.abs(scale - 1) >= delta) move(by, [scale, e.clientX, e.clientY]);
+    };
+    // Browsers send a trackpad's pinch as a wheel with Control and do not say when it ends.
+    el.addEventListener('wheel', e => {
+      if (!e.ctrlKey || e.defaultPrevented || !heard()) return;
+      e.preventDefault();
+      if (owner && owner !== 'wheel') return;
+      clearTimeout(rest);
+      rest = setTimeout(() => {
+        scale = 1;
+        if (owner === 'wheel') finish();
+      }, 250);
+      const by = e.deltaY * (e.deltaMode === 1 ? 16 : 1);
+      zoom('wheel', scale * Math.exp(-Math.min(25, Math.max(-25, by)) / 100), e);
+    }, active);
+    // Safari sends events of its own, also for two fingers on the screen. Their end can follow the last pointer.
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) el.addEventListener(type, e => {
+      const ends = type === 'gestureend';
+      if (type === 'gesturestart') began = null;
+      if (fingers()) began ??= 'touch';
+      if (e.defaultPrevented || !(heard() || ends && owner)) return;
+      e.preventDefault();
+      if (!ends) began ??= 'safari';
+      if (began !== 'safari' || owner === 'touch') return;
+      zoom('safari', e.scale, e);
+      if (!ends) return;
+      began = null;
+      scale = 1;
+      if (owner === 'safari') finish();
+    }, active);
+    return () => {
+      listeners.abort();
+      el.$pinched = el.$interrupt = null;
+      clearTimeout(rest);
+      cancelAnimationFrame(frame);
+    };
+  };
+  /*}else{*//*}pinch*//*percent{*/// The module takes a knee as a number. The default one stands until a press measures the element.
+  const withKnee = (dsl, width) => dsl.replace(/(\bknee\s*=)([^,)%]*)%/g, (text, name, percent) =>
+    percent > 0 && percent <= 100 ? name + (percent * width / 100 || 64) : text);
+  /*}else{*//*}percent*//*rules{*/// The module does not know `cancel-press` or `haptic`. Each node keeps the rules of its swipes, by program.
+  /*knee{*/const CANCEL = /,\s*cancel-press\s*=\s*knee\b|\bcancel-press\s*=\s*knee\b\s*,?/g;
+  /*}else{*//*}knee*//*haptic{*/const HAPTIC = /,\s*haptic\s*=\s*(outward|both|none)\b|\bhaptic\s*=\s*(outward|both|none)\b\s*,?/g;
+  // The module still refuses the option in every other clause.
+  const withoutCues = dsl => dsl.replace(/\bswipe\s*\([^)]*/g, swipe => swipe.replace(HAPTIC, ''));
+  /*}else{*//*}haptic*/const rules = new Map();
+  const rulesOf = (dsl, first) => {
+    const swipes = new Map();
+    // Clauses take programs in order. A combinator takes none.
+    const clauses = dsl.split(/[;,](?![^(]*\))/).filter(c => !/^\s*(simultaneous|exclusive|sequence|require-failure)\b/.test(c));
+    for (const [i, clause] of clauses.entries()) {
+      if (!/^\s*swipe\b/.test(clause)) continue;
+      const side = clause.match(/\(\s*(\w+)\s*[,)]/)?.[1];
+      swipes.set(first + i, {
+        sides: /^(both|either)$/.test(side) ? [1, -1] : /^(left|negative)$/.test(side) ? [-1] : [1],
+        knee: +(clause.match(/\bknee\s*=\s*([^\s,)]+)/)?.[1] ?? w.m_gesture(0)),
+        /*knee{*/takesPress: clause.search(CANCEL) >= 0,
+        /*}else{*//*}knee*//*haptic{*/haptic: clause.match(/.*\bhaptic\s*=\s*(\w+)/s)?.[1],
+        /*}else{*//*}haptic*/
+      });
+    }
+    return swipes;
+  };
+  /*haptic{*/// How often a swipe that now stands at `x` crossed its knee, as `Paired` in the motion crate counts it.
+  const crossings = (rule, x) => {
+    const past = rule.sides.map(side => side * x - rule.knee);
+    // 2 is past the knee and -2 short of it. 1 and -1 are the same for a drag that crossed
+    // and has not gone `slack` on. A drag that began that near is at 0.
+    const slack = Math.min(4, rule.knee / 2);
+    const zone = (d, was) => d > slack ? 2 : d < -slack ? -2 : was === -2 && d >= 0 ? 1 : was === 2 && d <= 0 ? -1 : was;
+    const before = rule.zones ?? past.map(d => zone(d, 0));
+    rule.zones = past.map((d, i) => zone(d, before[i]));
+    return rule.zones.filter((now, i) => now * before[i] < 0).length;
+  };
+  const vibrate = kind => globalThis.navigator?.vibrate?.(kind === 'commit' ? [12, 60, 12] : 12);
+  /*}else{*//*}haptic*//*}else{*//*}rules*/const gestureProgram = {
     registerDsl(node, dsl) {
-      return w.m_gp_register_dsl?.(node, put(dsl ?? '')) ?? 0;
+      return w.m_gp_register_dsl?.(node, put(/*haptic{*/withoutCues(/*}else{*//*}haptic*/dsl/*knee{*/?.replace(CANCEL, '')/*}else{*//*}knee*/ ?? ''/*haptic{*/)/*}else{*//*}haptic*/)) ?? 0;
     },
     registerSwipe(node, direction = 0, knee = 64, resistance = 0.2, committedTarget = null) {
       return w.m_gp_register_swipe?.(node, direction, knee, resistance, committedTarget != null ? 1 : 0, committedTarget ?? 0) ?? 0;
@@ -373,9 +502,10 @@ export async function engine({
       return d < 0 ? null : d;
     },
     cancelNode(node) {
-      return gpResult(w.m_gp_cancel_node?.(node));
+      /*rules{*/rules.delete(node);
+      /*}else{*//*}rules*/return gpResult(w.m_gp_cancel_node?.(node));
     },
-    attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding } = {}) {
+    attachProgram(el, programId, { onEvent, onPresent, onHaptic, onCommit, ancestorScrollAxes, cancelNodeOnDetach, handleBinding/*pinch{*/, pinchDelta/*}else{*//*}pinch*/ } = {}) {
       const id = handleBinding?.node ?? viewId(el);
       if (id == null) return () => {};
       const prevTouchAction = el.style?.touchAction ?? '';
@@ -400,34 +530,67 @@ export async function engine({
         return rtl ? [right, left] : [left, right];
       };
       let deadlineTimer = null;
-      const dispatchBatch = ({ status, events }, move) => {
+      const dispatchBatch = ({ status, events }, move/*knee{*/, sample/*}else{*//*}knee*/) => {
         for (const ev of events) {
           const targetEl = views.get(ev.node) ?? (ev.node === id ? el : null);
           if (ev.type === 'lifecycle') {
             if (ev.kind === 'began') {
-              if (move?.isTrusted && ev.node === id) el.setPointerCapture(move.pointerId);
               /*surface{*/
               // The surface inside another one can be the first to hear of the other's drag.
+              // That one can hold the pointer, and taking it would cancel its gesture.
               const surface = ev.node === id ? el : targetEl;
-              if (surface) surface.$began = true;
+              el.$captures ||= surface === el && !!move;
+              if (surface) {
+                /*knee{*/// The knee takes the press.
+                if (!rules.get(ev.node)?.get(ev.programId)?.takesPress) /*}else{*//*}knee*/surface.$began = true;
+                surface.$eases = globalThis.getComputedStyle?.(surface).transitionDuration?.split(',').some(parseFloat);
+              }
               /*}else{*//*}surface*/
               api.animate?.({ op: 'animate', id: ev.node, property: ev.property, delay: 0, duration: 0, values: [] });
             } else if (targetEl && (ev.kind === 'ended' || ev.kind === 'cancelled')) {
+              /*surface{*/for (const p in targetEl.$live) if (targetEl.$live[p][0] === ev.programId) delete targetEl.$live[p];
+              // The release action can write the style again. With reduced motion the final value takes effect at once.
+              if (targetEl.$eases && preference?.matches) queueMicrotask(() => stopTransition(targetEl, ev.property));
+              /*}else{*//*}surface*/
               if (ev.property === 'translate' && w.m_gp_translate_target(ev.node)) {
                 applyLiveProp(targetEl, ev.property, [0, 1, 2, 3].map(i => w.m_scratch(i)));
               } else if (ev.committedTarget) {
                 applyLiveProp(targetEl, ev.property, ev.committedTarget);
               }
             }
-            onEvent?.(ev, { ancestorScrollAxes });
+            /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
+            // A swipe begins with the authored place that its knee counts from.
+            if (rule && ev.kind === 'began') {
+              rule.origin = ev.committedTarget[0];
+              /*haptic{*/rule.zones = null;
+              /*}else{*//*}haptic*/
+            }
+            /*}else{*//*}rules*/onEvent?.(ev, { ancestorScrollAxes });
           } else if (ev.type === 'present') {
             if (targetEl) applyLiveProp(targetEl, ev.property, ev.value);
-            onPresent?.(ev);
+            /*surface{*/if (targetEl?.$eases) stopTransition(targetEl, ev.property);
+            if (targetEl) (targetEl.$live ??= {})[ev.property] = [ev.programId, targetEl.style[ev.property]];/*}else{*//*}surface*/
+            /*rules{*/const rule = rules.get(ev.node)?.get(ev.programId);
+            /*knee{*/// The release can be the first sample past the knee. Its click can land outside the element.
+            if (sample?.isTrusted && targetEl && rule?.takesPress && rule.sides.some(side => side * (ev.value[0] - rule.origin) >= rule.knee)) {
+              if (move && ev.node === id) el.setPointerCapture(move.pointerId);
+              if (targetEl.$press?.pointer === sample.pointerId) takeClick(targetEl);
+            }
+            /*}else{*//*}knee*//*haptic{*/// A silent swipe still keeps its place, for a choice that changes under the finger.
+            for (let n = rule ? crossings(rule, ev.value[0] - rule.origin) : 0; n && rule.haptic === 'both'; n--) {
+              vibrate('impact-light');
+              onHaptic?.({ type: 'haptic', node: ev.node, kind: 'impact-light' });
+            }
+            /*}else{*//*}haptic*//*}else{*//*}rules*/onPresent?.(ev);
           } else if (ev.type === 'haptic') {
-            onHaptic?.(ev);
+            /*haptic{*/// The module plays each swipe outward. The next event that names a program names the one that plays.
+            const {programId} = events.slice(events.indexOf(ev)).find(next => next.programId) ?? {};
+            const choice = rules.get(ev.node)?.get(programId)?.haptic;
+            if (choice === 'outward') vibrate(ev.kind);
+            else if (choice) continue;
+            /*}else{*//*}haptic*/onHaptic?.(ev);
           } else if (ev.type === 'commit') {
-            const ok = targetEl?.isConnected && !inertAncestor(targetEl) && !targetEl.closest?.(':is([disabled],:disabled):not(fieldset)');
-            if (ok) {
+            if (canAct(targetEl)/*pinch{*/ || ev.wireKind === 78 && targetEl?.isConnected/*}else{*//*}pinch*/) {
               const v = ev.values;
               if (ev.wireKind === 9) targetEl.$swipe?.();
               else if (ev.wireKind === 10) targetEl.$swipeleft?.();
@@ -444,7 +607,8 @@ export async function engine({
                 }
               }
               else if (ev.wireKind === 15) /*surface{*/takeClick(targetEl), /*}else{*//*}surface*/targetEl.$longpress?.();
-              else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
+              /*pinch{*/else if (ev.wireKind === 77 || ev.wireKind === 78) targetEl.$pinched?.(v.slice(0, 3), ev.wireKind === 78);
+              /*}else{*//*}pinch*/else if (ev.wireKind === 16 && v.every(Number.isFinite)) targetEl.$panrelease?.(...v);
               onCommit?.(ev);
             }
           }
@@ -466,8 +630,11 @@ export async function engine({
       // Track the contact beyond the hit box without taking the child's click.
       const scope = el.ownerDocument?.defaultView ?? el;
       let contacts;
-      // A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
-      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)) e.preventDefault(); };
+      /*pinch{*/// For each contact that an element inside this one also follows, whether that one still does.
+      const inner = new Map();
+      /*}else{*//*}pinch*//*percent{*/el.$held = () => contacts;
+      /*}else{*//*}percent*/// A native drag, of a link or of selected text, would cancel the pointer of a gesture that moves.
+      const keepPointer = (e) => { if (handleBinding || !/^(auto|manipulation)$/.test(el.style?.touchAction)/*pinch{*/ && el.style.touchAction !== 'pan-x pan-y'/*}else{*//*}pinch*/) e.preventDefault(); };
       const stopTracking = () => {
         scope.removeEventListener('dragstart', keepPointer, true);
         for (const type of GP_SAMPLES) scope.removeEventListener(type, onPointer, true);
@@ -484,9 +651,18 @@ export async function engine({
         const point = handleBinding ? handleBinding.sample(e, phase) : e;
         if (!point) return;
         if (phase === 0) {
-          /*surface{*/if (e.isPrimary) {
+          /*percent{*/for (const key of hitChainOf(el)) {
+            const box = views.get(key), dsl = box?.$gestureDsl;
+            if (!dsl?.includes('%') || box.$held()) continue;
+            const sized = withKnee(dsl, box.offsetWidth);
+            if (sized === box.$sized) continue;
+            gestureProgram.cancelNode(key);
+            /*rules{*/const first = /*}else{*//*}rules*/gestureProgram.registerDsl(key, box.$sized = sized);/*rules{*/
+            rules.set(key, rulesOf(sized, first));/*}else{*//*}rules*/
+          }
+          /*}else{*//*}percent*//*surface{*/if (e.isPrimary) {
             el.$press = e.isTrusted && {pointer, x: e.clientX, y: e.clientY};
-            el.$began = false;
+            el.$began = el.$captures = false;
           }
           /*}else{*//*}surface*/if (!contacts) {
             contacts = new Set();
@@ -512,25 +688,43 @@ export async function engine({
           }
         }
         /*}else{*//*}tap*/
-        const batch = gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
-        dispatchBatch(batch, phase === 1 ? e : null);
+        /*pinch{*/// One element gives each sample. The innermost knows its own tap position and captures its pointer.
+        let given = false;
+        if (!handleBinding) {
+          if (phase === 0) {
+            const within = e.$follows;
+            inner.set(pointer, within);
+            e.$follows = () => contacts?.has(pointer) || within?.();
+          }
+          given = e.$given || inner.get(pointer)?.();
+          e.$given ||= !given;
+          if (phase >= 2) inner.delete(pointer);
+        }
+        /*}else{*//*}pinch*/const batch = /*pinch{*/given ? gpResult() : /*}else{*//*}pinch*/gestureProgram.pointer(pointer, phase, point.clientX ?? 0, point.clientY ?? 0, timeS, chain, lead, trail);
+        dispatchBatch(batch, phase === 1 ? e : null/*knee{*/, e/*}else{*//*}knee*/);
         /*surface{*/
-        // An unsteady press moves a little.
+        // An unsteady press moves a little. Until the drag takes it, its click belongs to the button inside.
+        // A captured pointer sends the click here. One that is let go in this event can click outside `el`.
         if (e.isTrusted && el.$began && pointer === el.$press?.pointer &&
-            Math.hypot(e.clientX - el.$press.x, e.clientY - el.$press.y) >= 10) takeClick(el, el);
+            Math.hypot(e.clientX - el.$press.x, e.clientY - el.$press.y) >= 10) {
+          if (phase === 1 && el.$captures) el.setPointerCapture(pointer);
+          takeClick(el, phase === 1 && el);
+        }
         /*}else{*//*}surface*/
         handleBinding?.afterSample(e, phase);
         scheduleDeadline(timeS);
       };
       el.addEventListener('pointerdown', onPointer);
-      let detached = false;
+      /*pinch{*/const endPinches = pinchDelta === undefined ? null : hearPinches(el, pinchDelta, () => contacts?.size);
+      /*}else{*//*}pinch*/let detached = false;
       const detach = () => {
         if (detached) return;
         detached = true;
         if (deadlineTimer != null) { clearTimeout(deadlineTimer); deadlineTimer = null; }
         el.removeEventListener('pointerdown', onPointer);
-        if (contacts) stopTracking();
-        /*surface{*/if (!handleBinding) el.$touchAction = undefined;
+        /*pinch{*/endPinches?.();
+        /*}else{*//*}pinch*/if (contacts) stopTracking();
+        /*surface{*/if (!handleBinding) el.$touchAction = el.$live = undefined;
         /*}else{*//*}surface*/if (!handleBinding && el.style) el.style.touchAction = prevTouchAction;
         if (cancelNodeOnDetach) gestureProgram.cancelNode(id);
         else if (programId) gestureProgram.remove(programId);
@@ -555,6 +749,30 @@ export async function engine({
     setVisible(id, visible) { w.m_set_visible?.(id, visible ? 1 : 0); },
     setStill,
     flush() { applyBatch(lower()); },
+    /*surface{*/
+    // The page writes the whole style of a gesture's element, and with it removes the runtime's
+    // values. The engine takes the new place, and a finger keeps the element until it lets go.
+    restyle(el) {
+      const {style, $touchAction: own, $live: live} = el;
+      if (own === undefined) return;
+      // The browser spells the attribute as `cssText` after each write of one property. The page's text
+      // has no spaces, so it differs even when the page writes the very place where the finger is.
+      const written = el.getAttribute('style') !== style.cssText;
+      if (style.touchAction !== own) style.touchAction = own;
+      // During a drag the last authored height can differ from the one under the finger.
+      const id = viewId(el);
+      if (gpHeightNodes.has(id) && (live?.height
+          ? written && parseFloat(style.height) !== heights.get(id)?.[0]
+          : style.height !== el.$height)) placeHeight(id, el);
+      if (style.translate === el.$translate && !(written && Object.keys(live ?? {}).length)) return;
+      // The page plays its own transitions. The engine only ends a return to the old place.
+      observe(id, transformValues(el), 'environment');
+      for (const prop in live) style[prop] = live[prop][1];
+      el.$translate = style.translate;
+      el.$height = style.height;
+      applyBatch(lower());
+    },
+    /*}else{*//*}surface*/
     height(id, v) { heights.set(id, v); observeHeight(id, v); },
     gone(id) {
       unwatchVis(id);
@@ -569,18 +787,20 @@ export async function engine({
     gesture(el, dsl, opts) {
       if (!w.m_gp_register_dsl) return null;
       if (el.$gestureDsl === dsl && el.$gestureDetach) return el.$gestureDetach;
-      if (el.$gestureDetach) { el.$gestureDetach(); el.$gestureDetach = null; el.$gestureDsl = null; }
+      /*pinch{*/el.$interrupt?.();
+      /*}else{*//*}pinch*/if (el.$gestureDetach) { el.$gestureDetach(); el.$gestureDetach = null; el.$gestureDsl = null; }
       if (!dsl) return null;
       const id = viewId(el);
       if (id == null) return null;
-      const pid = gestureProgram.registerDsl(id, dsl);
+      const pid = gestureProgram.registerDsl(id, /*percent{*/(el.$sized = withKnee(dsl, 0)) || /*}else{*//*}percent*/dsl);
       if (!pid) return null;
-      const bindsHeight = /\b(?:height-drag|detents\s*\(\s*height\b)/.test(dsl);
+      /*rules{*/rules.set(id, rulesOf(el.$sized ?? dsl, pid));
+      /*}else{*//*}rules*/const bindsHeight = /\b(?:height-drag|detents\s*\(\s*height\b)/.test(dsl);
       if (bindsHeight) {
         gpHeightNodes.add(id);
         if (heights.has(id)) observeHeight(id, heights.get(id));
       }
-      const rawDetach = gestureProgram.attachProgram(el, pid, { ...opts, cancelNodeOnDetach: true });
+      const rawDetach = gestureProgram.attachProgram(el, pid, { ...opts, cancelNodeOnDetach: true/*pinch{*/, pinchDelta: pinchDeltaOf(dsl)/*}else{*//*}pinch*/ });
       const detach = () => {
         if (el.$gestureDetach === detach) { el.$gestureDetach = null; el.$gestureDsl = null; }
         if (bindsHeight) gpHeightNodes.delete(id);
@@ -590,7 +810,16 @@ export async function engine({
       el.$gestureDetach = detach;
       return detach;
     },
-    swipe(el) {
+    /*haptic{*/// Whether `dsl` changes only what the swipes of `el` play. A held one goes on.
+    retune(el, dsl) {
+      const kept = [...rules.get(viewId(el))?.values() ?? []];
+      const rest = dsl => dsl && withoutCues(dsl).replace(/\s*([(),;=])\s*/g, '$1').trim();
+      if (!kept.length || !dsl || rest(el.$gestureDsl) !== rest(dsl)) return false;
+      for (const {haptic} of rulesOf(dsl, 0).values()) kept.shift().haptic = haptic;
+      el.$gestureDsl = dsl;
+      return true;
+    },
+    /*}else{*//*}haptic*/swipe(el) {
       if (el.$swiping) return;
       el.$swiping = true;
       const id = viewId(el);
@@ -728,7 +957,7 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
 
 /** Keep gesture programs attached to their mounted DOM elements. */
 export async function mountMotion(root, options = {}) {
-  const selector = '[data-exact-gesture]' /*order{*/ + ',[data-reorderfor]' /*}else{*//*}order*/ /*photo{*/ + ',[data-transformdragfor]' /*}else{*//*}photo*/;
+  const selector = '[data-exact-gesture]' /*order{*/ + ',[data-reorderfor]' /*}else{*//*}order*/ /*photo{*/ + ',[data-transformdragfor]' /*}else{*//*}photo*/ /*drag{*/ + ',[data-exact-scope]' /*}else{*//*}drag*/;
   const views = new Map(), records = new Map();
   const mo = await engine({views, viewId: el => records.get(el)?.id, ...options});
   /*photo{*/const owners = new WeakMap();/*}else{*//*}photo*/
@@ -738,7 +967,8 @@ export async function mountMotion(root, options = {}) {
     const record = records.get(el);
     if (!record) return;
     /*photo{*/record.disconnect?.();/*}else{*//*}photo*/
-    el.$gestureDetach?.();
+    /*pinch{*/if (!closed && root.contains(el) && el.getAttribute('data-k') === record.key) el.$interrupt?.();
+    /*}else{*//*}pinch*/el.$gestureDetach?.();
     mo.gone(record.id);
     records.delete(el);
     views.delete(record.id);
@@ -796,24 +1026,102 @@ export async function mountMotion(root, options = {}) {
     /*photo{*/const name = el.getAttribute('data-transformdragfor');
     if (name) { updatePhoto(el, name, key, record); return; }
     /*}else{*//*}photo*/
-    if (record && (dsl !== record.dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
+    /*haptic{*/if (record && dsl !== record.dsl && key === record.key && mo.retune(el, dsl)) record.dsl = dsl;
+    /*}else{*//*}haptic*/if (record && (!dsl || key !== record.key /*photo{*/ || record.target /*}else{*//*}photo*/)) {
       retire(el);
       record = undefined;
     }
     if (!dsl) return;
+    const known = record;
     if (!record) record = register(el, el, dsl, key);
+    else record.dsl = dsl;
     const h = parseFloat(el.style?.height);
     if (Number.isFinite(h)) mo.height(record.id, [h, el.style?.transition || null]);
-    mo.observe(record.id, transformValues(el));
+    /*surface{*/if (known) mo.restyle(el);
+    else /*}else{*//*}surface*/mo.observe(record.id, transformValues(el));
     mo.gesture(el, dsl /*release{*/, el.$trelease ? photoActions(el, record) : undefined/*}else{*//*}release*/);
   }
-  function sync() {
+  /*drag{*/const scopes = new Map(), drags = new Map(), moving = new Set(), springs = new WeakMap();
+  let frame = 0;
+  const read = (el, name) => getComputedStyle(el).getPropertyValue(name).trim();
+  // The nearest scope of a name exports its drag. Two drags there, or none, leave the name without one.
+  function resolveDrags() {
+    scopes.clear();
+    drags.clear();
+    for (const el of root.querySelectorAll('[data-exact-scope]')) {
+      const text = read(el, '--exact-scope');
+      scopes.set(el, {text, sources:new Map(text.split(' ').filter(Boolean).map(name => [name, []]))});
+    }
+    for (const el of records.keys()) {
+      const text = read(el, '--exact-drag'), [name, axis] = text.split(' ');
+      const drag = {text, axis, targets:[el]};
+      drags.set(el, drag);
+      el.$followed = null;
+      if (!name.startsWith('--')) continue;
+      drag.at = '--exact-at' + name;
+      // The compositor could show a spring ahead of its followers, so a frame callback seeks it.
+      el.$followed = spring => {
+        spring.pause();
+        springs.set(spring, document.timeline.currentTime);
+        follow(el);
+      };
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        const sources = scopes.get(up)?.sources.get(name);
+        if (sources) { sources.push(el); break; }
+      }
+    }
+    for (const [el, {sources}] of scopes) for (const [name, from] of sources) {
+      if (from.length === 1) drags.get(from[0]).targets.push(el);
+      else el.style.setProperty('--exact-at' + name, 'initial');
+    }
+    for (const el of drags.keys()) follow(el);
+  }
+  function follow(el) {
+    moving.delete(el);
+    const drag = drags.get(el);
+    if (!drag?.at) return;
+    let moves = false;
+    for (const a of el.getAnimations()) {
+      const time = document.timeline.currentTime - springs.get(a);
+      if (time >= a.effect.getComputedTiming().endTime) a.finish();
+      else {
+        if (time >= 0) a.currentTime = time;
+        moves ||= time >= 0 || a.playState === 'running' && a.effect.getKeyframes().some(k => 'translate' in k);
+      }
+    }
+    const x = drag.axis === 'x';
+    const part = getComputedStyle(el).translate.match(/calc\([^)]*\)|\S+/g)?.[x ? 0 : 1] ?? '';
+    let at = 0;
+    for (const [, sign, n, unit] of part.matchAll(/([+-]?)\s*([\d.]+(?:e[+-]?\d+)?)(px|%)/g)) {
+      at += Number(sign + n) * (unit === '%' ? (x ? el.offsetWidth : el.offsetHeight) / 100 : 1);
+    }
+    for (const {style} of drag.targets) {
+      if (style.getPropertyValue(drag.at) !== String(at)) style.setProperty(drag.at, at);
+    }
+    // Only a spring or a transition moves the element without a write to its style.
+    if (moves) {
+      moving.add(el);
+      frame ||= requestAnimationFrame(() => {
+        frame = 0;
+        for (const el of [...moving]) follow(el);
+      });
+    }
+  }
+  // A view update can write the whole style, and with it remove the distance or change a name.
+  function styled(el) {
+    const scope = scopes.get(el), drag = drags.get(el);
+    if (drag && read(el, '--exact-drag') !== drag.text || scope && (read(el, '--exact-scope') !== scope.text ||
+        [...scope.sources.keys()].some(name => !el.style.getPropertyValue('--exact-at' + name)))) resolveDrags();
+    else if (drag) follow(el);
+  }
+  /*}else{*//*}drag*/function sync() {
     if (closed || !root?.querySelectorAll) return;
     const current = new Set(root.querySelectorAll(selector));
     for (const el of records.keys()) if (!current.has(el)) retire(el);
     for (const el of current) update(el);
     mo.flush();
-  }
+    /*drag{*/resolveDrags();
+    /*}else{*//*}drag*/  }
   function collect(node, query, into) {
     if (node.nodeType !== 1) return;
     if (query === '*' || node.matches(query)) into.add(node);
@@ -824,8 +1132,9 @@ export async function mountMotion(root, options = {}) {
     const removed = new Set(), touched = new Set();
     for (const mutation of mutations) {
       /*surface{*/if (mutation.attributeName === 'style') {
-        holdTouchAction(mutation.target);
-        continue;
+        mo.restyle(mutation.target);
+        /*drag{*/styled(mutation.target);
+        /*}else{*//*}drag*/continue;
       }
       /*}else{*//*}surface*/if (mutation.type === 'attributes') {
         if (records.has(mutation.target) || mutation.target.matches(selector)) touched.add(mutation.target);
@@ -840,7 +1149,8 @@ export async function mountMotion(root, options = {}) {
     for (const el of removed) if (records.has(el) && !root.contains(el)) retire(el);
     for (const el of touched) if (root.contains(el)) update(el);
     if (touched.size) mo.flush();
-  }
+    /*drag{*/if (touched.size || [...removed].some(el => drags.has(el) || scopes.has(el))) resolveDrags();
+    /*}else{*//*}drag*/}
   const observer = typeof MutationObserver === 'function' && root?.nodeType ? new MutationObserver(changed) : null;
   observer?.observe(root, {subtree:true, childList:true, attributes:true, attributeFilter:[/*surface{*/'style',/*}else{*//*}surface*//*order{*/'data-reorderfor',/*}else{*//*}order*/'data-exact-gesture','data-k' /*photo{*/, 'data-transformdragfor', 'id' /*}else{*//*}photo*/]});
   sync();
@@ -848,339 +1158,11 @@ export async function mountMotion(root, options = {}) {
     if (closed) return;
     closed = true;
     observer?.disconnect();
-    /*order{*/order?.();/*}else{*//*}order*/
+    /*drag{*/cancelAnimationFrame(frame);
+    /*}else{*//*}drag*/    /*order{*/order?.();/*}else{*//*}order*/
     for (const el of records.keys()) retire(el);
     mo.close();
   }};
 }
 
-/*order{*/
-// The window slot owns the row's identity and position. ReorderSession owns
-// activation, insertion gaps, keyboard stepping, displacement and edge scrolling.
-function bindReorder(w, root) {
-  const abort = new AbortController();
-  const on = (target, name, fn) => target.addEventListener(name, fn, {capture:true, signal:abort.signal});
-  const ids = new Map(), values = [null], preview = new Map();
-  const steps = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
-  let drag, frame = 0, dirty, last;
-
-  function intern(value) {
-    if (!ids.has(value)) ids.set(value, values.push(value)-1);
-    return ids.get(value);
-  }
-  function key(row) {
-    const path = row.dataset.k;
-    if (!path?.startsWith('w:') && !/^n[0-9]+\[\[/.test(path)) return;
-    try {
-      const raw = JSON.parse(path.slice(path.indexOf('['))).at(-1)?.[1];
-      if (!raw?.endsWith(':0')) return;
-      const value = JSON.parse(raw.slice(0,-2));
-      if (typeof value === 'string') return value;
-    } catch { /* A foreign or malformed key cannot participate in reorder. */ }
-  }
-  function clear() {
-    for (const a of preview.values()) a.cancel();
-    preview.clear();
-  }
-  function stop() {
-    if (!drag) return;
-    cancelAnimationFrame(frame);
-    frame = 0;
-    clear();
-    if (drag.pressed !== undefined) {
-      if (drag.pressed === null) drag.grip.removeAttribute('aria-pressed');
-      else drag.grip.setAttribute('aria-pressed',drag.pressed);
-    }
-    if (drag.pointer != null && root.hasPointerCapture(drag.pointer)) root.releasePointerCapture(drag.pointer);
-    drag = null;
-    ids.clear();
-    values.length = 1;
-    w.m_order_reset(0);
-  }
-  /*tiles{*/
-  // The list engine works in key order. One slot spans 100 units so its
-  // spring gives the percentage travelled to the adjacent measured box.
-  function tileGrid({row,from}, down) {
-    const pitch = 100;
-    const start = row.getBoundingClientRect();
-    const zoom = row.currentCSSZoom || 1;
-    const tiles = [...from.children];
-    const keys = tiles.map(key);
-    const index = new Map(tiles.map((el,i)=>[el,i]));
-    const source = index.get(row);
-    const ranges = new Map();
-    let current = source, boxes, moved;
-    // A flex line can divide its spare pixel unevenly among equal tiles.
-    const near = (a,b)=>Math.abs(a-b)<1;
-
-    function measure(list, rows) {
-      if (source===undefined || !list.clientWidth || !list.clientHeight || rows.length!==tiles.length) return false;
-      boxes = rows.map(el=>el.getBoundingClientRect());
-      // The preview can extend a scroller past its last resting tile.
-      if (drag.pointer!=null) {
-        for (let el=list; el; el=el.parentElement) {
-          ranges.set(el,[el.scrollWidth-el.clientWidth,el.scrollHeight-el.clientHeight]);
-          if (el===root && root!==document.body) break;
-        }
-      }
-      moved = true;
-      const extent = pitch*rows.length;
-      w.m_order_list(intern(list), 0, rows.length, 0, 0, start.width, extent, 0, extent);
-      for (const [i,el] of rows.entries()) {
-        // A replaced key or a changed order invalidates the measured path.
-        if (el!==tiles[i] || keys[i]===undefined || keys[i]!==key(el) ||
-            !near(boxes[i].width,start.width) || !near(boxes[i].height,start.height)) return false;
-        w.m_order_row(intern(el), i, intern(keys[i]), i*pitch, pitch, i===source);
-      }
-      return true;
-    }
-
-    // Choose the row first. A short last row owns the space past its last tile.
-    function nearest(axis, value, top) {
-      const size = axis==='y' ? start.height : start.width;
-      const hysteresis = Math.min(5, .12*size);
-      let best = current;
-      let distance = Infinity;
-      for (const [i,box] of boxes.entries()) {
-        if (top!==undefined && !near(box.y,top)) continue;
-        const prior = near(boxes[current][axis],box[axis]);
-        const d = Math.abs(box[axis]-value) - (prior ? 2*hysteresis : 0);
-        if (d<distance) {
-          best = i;
-          distance = d;
-        }
-      }
-      return best;
-    }
-
-    function step(kind, now, e) {
-      const send = (event,y=0) => w.m_order_sample(event,intern(row),0,y,now);
-      if (kind>=5 && kind<=8) {
-        const {x,y} = boxes[current];
-        const sign = kind===5 || kind===7 ? -1 : 1;
-        const candidates = boxes.filter(p=>kind<7 ? !near(p.y,y) && (p.y-y)*sign>0 :
-          near(p.y,y) && (p.x-x)*sign>0);
-        candidates.sort((a,b)=>near(a.y,b.y) ? Math.abs(a.x-x)-Math.abs(b.x-x) : (a.y-b.y)*sign);
-        if (!candidates.length) return send(0);
-        const next = boxes.indexOf(candidates[0]);
-        const direction = Math.sign(next-current);
-        let count;
-        while (current!==next) {
-          count = send(direction<0 ? 5 : 6);
-          current += direction;
-        }
-        return count;
-      }
-      if (kind===2 || kind===3 || (kind===0 && moved && drag.pointer!=null)) {
-        const dx = (e?.clientX ?? drag.x)-down.clientX;
-        const dy = (e?.clientY ?? drag.y)-down.clientY;
-        // Let the session test radial travel once, even if the first move
-        // arrives with the release. Project the gap on the next frame or up.
-        if (drag.pressed===undefined) {
-          const count = send(2,Math.min(Math.hypot(dx,dy),pitch/4));
-          if (kind===2) return count;
-          if (count<=1) return 0;
-        }
-        const band = nearest('y',start.y+dy);
-        current = nearest('x',start.x+dx,boxes[band].y);
-        moved = false;
-        return send(kind===3 ? 3 : 2,(current-source)*pitch);
-      }
-      return send(kind);
-    }
-
-    function draw(data) {
-      const translate = (x,y)=>x/zoom+'px '+y/zoom+'px';
-      const target = boxes[current], origin = boxes[source];
-      const lift = drag.pointer==null ? translate(target.x-origin.x,target.y-origin.y) :
-        translate(start.x+drag.x-down.clientX-origin.x,start.y+drag.y-down.clientY-origin.y);
-      // Keep the lifted tile in flow so the grid never closes the gap itself.
-      paint(row,{translate:lift,scale:String(data[4]),zIndex:'2147483647',boxShadow:'0 4px 20px #0003',pointerEvents:'none'});
-      for (let i=6;i<data.length;i+=2) {
-        const sibling = values[data[i]], pos = index.get(sibling);
-        const progress = data[i+1]/pitch;
-        const here = boxes[pos], there = boxes[pos+Math.sign(progress)] || here;
-        paint(sibling,{translate:translate((there.x-here.x)*Math.abs(progress),(there.y-here.y)*Math.abs(progress))});
-      }
-    }
-    return {measure,step,draw,ranges};
-  }
-  /*}else{*//*}tiles*/function measure() {
-    clear();
-    dirty = false;
-    const {from, group, row:origin} = drag;
-    const lists = group ? root.querySelectorAll('[data-reordergroup]') : [from];
-    for (const n of lists) {
-      if (!n.$reorderdrop || (n.dataset.reordergroup || '') !== group || !n.id || n.closest('[inert]')) continue;
-      /*tiles{*/if (drag.grid) return drag.grid.measure(n, [...n.children]);
-      /*}else{*//*}tiles*/const rail = [...n.children].find(el=>el._windowRail);
-      if (!n.getClientRects().length) continue;
-      const box = n.getBoundingClientRect(), rows = [...(rail || /*sections{*/drag.card || /*}else{*//*}sections*/n).children];
-      const top = box.y + n.clientTop;
-      w.m_order_list(intern(n), group ? 1 : 0, rail ? /*widgets{*/rail._windowSize ?? /*}else{*//*}widgets*/rows[0]?.getAttribute('aria-setsize') ?? 0 : rows.length,
-        /*sections{*/drag.card ? origin.getBoundingClientRect().left : /*}else{*//*}sections*/box.x+n.clientLeft, top, n.clientWidth, n.clientHeight, n.scrollTop, n.scrollHeight);
-      for (const [index, row] of rows.entries()) {
-        const item = key(row);
-        if (item === undefined) return false;
-        const rect = row.getBoundingClientRect();
-        w.m_order_row(intern(row), rail ? /*widgets{*/(row.dataset.windowPos ?? /*}else{*//*}widgets*/row.getAttribute('aria-posinset')/*widgets{*/)/*}else{*//*}widgets*/-1 : index, intern(item),
-          rect.top-top+n.scrollTop, rect.height, row===origin);
-      }
-    }
-    return true;
-  }
-  function paint(el, style) {
-    if (preview.has(el)) preview.get(el).effect.setKeyframes([style,style]);
-    else {
-      const animation = el.animate([style,style],{duration:1,fill:'both'});
-      animation.pause();
-      preview.set(el,animation);
-    }
-  }
-  // Scroll the innermost viewport with room in each direction. Moving
-  // away from an edge stops it, even if the pointer stays in its band.
-  function edgeScroll(to, dt) {
-    let movedX=false, movedY=false;
-    const limit=root===document.body ? document.scrollingElement : root;
-    for (let el=to; el; el=el===limit ? null : el.parentElement) {
-      const width=el.clientWidth, height=el.clientHeight;
-      const scrollX=!movedX && width<el.scrollWidth, scrollY=!movedY && height<el.scrollHeight;
-      if (!scrollX && !scrollY) continue;
-      const page=el===document.scrollingElement, box=el.getBoundingClientRect();
-      /*tiles{*/const zoom=page ? 1 : el.currentCSSZoom || 1;
-      /*}else{*//*}tiles*/const x=/*tiles{*/zoom!==1 ? (drag.x-box.left)/zoom-el.clientLeft :
-        /*}else{*//*}tiles*/drag.x-(page ? 0 : box.left+el.clientLeft);
-      const y=/*tiles{*/zoom!==1 ? (drag.y-box.top)/zoom-el.clientTop :
-        /*}else{*//*}tiles*/drag.y-(page ? 0 : box.top+el.clientTop);
-      if (x<0 || x>width || y<0 || y>height) continue;
-      const style=getComputedStyle(el);
-      const allowed=overflow=>overflow==='auto' || overflow==='scroll' || page && overflow==='visible';
-      let dx=scrollX && allowed(style.overflowX) ? w.m_order_scroll(x,width,dt) : 0;
-      let dy=scrollY && allowed(style.overflowY) ? w.m_order_scroll(y,height,dt) : 0;
-      if (dx*drag.directionX<0) dx=0;
-      if (dy*drag.directionY<0) dy=0;
-      if (!dx && !dy) continue;
-      /*tiles{*/if (drag.grid) {
-        const [maxX,maxY] = drag.grid.ranges.get(el) || [0,0];
-        const sign = style.direction==='rtl' ? -1 : 1;
-        // The range is rounded to CSS pixels. Let the browser clamp the
-        // last step against the untransformed content at its own precision.
-        const room = (delta,offset,max) => delta>0 ? Math.round(offset)<max : delta<0 && offset>0;
-        if (!room(sign*dx,sign*el.scrollLeft,maxX) && !room(dy,el.scrollTop,maxY)) continue;
-        clear();
-      }
-      /*}else{*//*}tiles*/const {scrollLeft,scrollTop}=el;
-      el.scrollBy({left:dx,top:dy,behavior:'instant'});
-      movedX ||= scrollLeft!==el.scrollLeft;
-      movedY ||= scrollTop!==el.scrollTop;
-      if (movedX && movedY) break;
-    }
-    if (movedX || movedY) dirty=true;
-  }
-  function sample(kind, e) {
-    const {row,grip,from,group,item} = drag;
-    if (kind===1 || kind===2) {
-      drag.directionX=Math.sign(e.clientX-drag.x)||drag.directionX||0;
-      drag.directionY=Math.sign(e.clientY-drag.y)||drag.directionY||0;
-      drag.x=e.clientX;
-      drag.y=e.clientY;
-    }
-    /*sections{*/if (drag.card && (!grip.getClientRects().length || grip.parentElement!==row || row.parentElement!==drag.card ||
-        drag.card.parentElement!==drag.section || drag.section.parentElement!==from)) return stop();
-    /*}else{*//*}sections*/if (!root.contains(grip) || key(row)!==item || grip.dataset.reorderfor!==from.id ||
-        (from.dataset.reordergroup||'')!==group || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return stop();
-    /*tiles{*/if (drag.grid && kind===0 && drag.pointer!=null) edgeScroll(from,performance.now()/1000-last);
-    /*}else{*//*}tiles*/if ((dirty || kind===3 || kind===9) && !measure()) return stop();
-    const now = performance.now()/1000;
-    const count = /*tiles{*/drag.grid ? drag.grid.step(kind,now,e) : /*}else{*//*}tiles*/w.m_order_sample(kind,intern(row),e?.clientX??0,e?.clientY??0,now);
-    if (count===0) return stop();
-    if (count===1) return; // Armed, below slop.
-    const data = new Float64Array(w.memory.buffer,w.m_out(),Math.abs(count));
-    const [target,before,x,y,scale] = data;
-    const to = values[target];
-    if (count<0) {
-      const neighbor = values[before];
-      /*sections{*/if (drag.card && new TextEncoder().encode(JSON.stringify([item,neighbor,from.id,to.id])).length > REORDER_DROP_MAX_PAYLOAD_BYTES) return stop();
-      /*}else{*//*}sections*/stop();
-      if (root.contains(to)) to.$reorderdrop(item,neighbor,{from:from.id,to:to.id});
-      return;
-    }
-    if (drag.pressed === undefined) {
-      drag.pressed = grip.getAttribute('aria-pressed');
-      grip.setAttribute('aria-pressed','true');
-    }
-    /*tiles{*/if (drag.grid) drag.grid.draw(data);
-    else {
-    /*}else{*//*}tiles*/paint(row,{position:'fixed',left:x+'px',right:'auto',top:y+'px',width:drag.width+'px',
-      scale:String(scale),zIndex:'2147483647',boxShadow:'0 4px 20px #0003',pointerEvents:'none'});
-    for (let i=6;i<count;i+=2) {
-      const sibling=values[data[i]];
-      if (sibling!==row) paint(sibling,{translate:'0 '+data[i+1]+'px'});
-    }
-    /*tiles{*/}
-    /*}else{*//*}tiles*/if (kind===0 && drag.pointer!=null) {
-      /*tiles{*/if (!drag.grid) /*}else{*//*}tiles*/edgeScroll(to,now-last);
-      last=now;
-    }
-    if (!frame) frame=requestAnimationFrame(()=>{frame=0;if (drag) sample(0);});
-  }
-  function begin(e, kind) {
-    const grip=e.target.closest('[data-reorderfor]');
-    if (drag || !grip?.dataset.reorderfor || grip.closest('[inert],:disabled:not(fieldset),[aria-disabled="true"]')) return;
-    let row=grip, from;
-    while (row.parentElement && row!==root) {
-      from=row.parentElement._windowRail ? row.parentElement.parentElement : row.parentElement;
-      if (from.id===grip.dataset.reorderfor) break;
-      row=from;
-    }
-    if (row===root) return;
-    /*sections{*/let section, card;
-    if (row.localName==='section' && from?.dataset.exactListStyle) {
-      section=row;
-      row=grip.parentElement;
-      card=row.parentElement;
-      if (card?.parentElement!==section || from.dataset.reordergroup) return;
-    }
-    /*}else{*//*}sections*/if (!from?.$reorderdrop || grip.dataset.reorderfor!==from.id || key(row)===undefined) return;
-    e.stopPropagation();
-    e.preventDefault();
-    w.m_order_reset(matchMedia('(prefers-reduced-motion:reduce)').matches);
-    drag={grip,row,from,/*sections{*/section,card,/*}else{*//*}sections*/item:key(row),group:from.dataset.reordergroup||'',width:row.getBoundingClientRect().width,pointer:e.pointerId};
-    /*tiles{*/if (!drag.card && from.dataset.exactList!=='true') drag.grid = tileGrid(drag,e);
-    /*}else{*//*}tiles*/last=performance.now()/1000;
-    dirty=true;
-    if (kind===1) root.setPointerCapture(e.pointerId);
-    sample(kind,e);
-  }
-  on(root,'pointerdown',e=>{if (e.isPrimary && e.button===0) begin(e,1);});
-  for (const [name,kind] of [['pointermove',2],['pointerup',3],['pointercancel',0],['lostpointercapture',0]]) {
-    on(root,name,e=>{
-      if (drag?.pointer!==e.pointerId) return;
-      e.stopPropagation();
-      if (kind) sample(kind,e);
-      else stop();
-    });
-  }
-  on(root,'keydown',e=>{
-    if (e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-    if (!drag) {
-      if (!e.repeat && (e.key===' ' || e.key==='Enter')) begin(e,4);
-      return;
-    }
-    if (e.key==='Tab') return stop();
-    if (drag.pointer!=null && e.key!=='Escape') return;
-    e.stopPropagation();
-    e.preventDefault();
-    if (e.key==='Escape') stop();
-    else if (steps.includes(e.key)) sample(5+steps.indexOf(e.key));
-    else if (!e.repeat && (e.key===' ' || e.key==='Enter')) sample(9);
-  });
-  on(root,'focusout',e=>{if (e.target===drag?.grip && drag.pointer==null) stop();});
-  on(root,'scroll',()=>{dirty=true;});
-  /*tiles{*/const view = root.ownerDocument?.defaultView;
-  if (view && view!==root) on(view,'scroll',()=>{dirty=true;});
-  /*}else{*//*}tiles*/on(window,'resize',stop);
-  on(window,'blur',e=>{if (e.target===window) stop();});
-  return ()=>{stop();abort.abort();};
-}
-/*}else{*//*}order*/
+import {bindReorder} from './motion-reorder.js';

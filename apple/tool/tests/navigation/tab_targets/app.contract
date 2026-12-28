@@ -1,0 +1,67 @@
+// Tabs that open a menu, hear a long press and take a drop.
+routes nav:
+  tab library "/"
+  tab review "/review":
+    card "/card/:id"
+  tab stats "/stats"
+
+component App:
+  state log = "start"
+  state gone = false
+  state shy = false
+  action pick(name: string):
+    log = `${log} ${name}`
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  action aim(name: string, e: PointerEvent):
+    log = `${log} aim-${name}-${e.offsetX > 0 && e.offsetX < 260 && e.offsetY > 0 && e.offsetY < 90}`
+  action settings:
+    log = `${log} settings`
+  action hear(e: PointerEvent):
+    log = `${log} hear-${e.button}`
+  action enter:
+    log = `${log} enter`
+    gone = shy
+  action leave:
+    log = `${log} leave`
+  action receive(e: DragEvent):
+    log = `${log} got-${e.items.slice(0, 10).map((item) => item.data).join(",")}`
+  action hide:
+    shy = true
+  action remove:
+    gone = true
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column" align-items="flex-end" padding-top="var(--exact-safe-area-inset-top, 0px)":
+                text e.name testId=`page-${e.name}`
+                text log testId=`log-${e.name}` width=280
+                if e.name == "library":
+                  link href="/card/1" draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1") aria-label="Rain" width=200 height=60:
+                    text "Rain"
+                  link href="/card/2" contextmenu=settings contextPopover="options" aria-label="Snow" width=200 height=60:
+                    text "Snow"
+                  button "Remove" press=remove height=48
+                  button "Hide" press=hide height=48
+      column id="options" popover="auto" role="menu":
+        button "Settings" press=settings popovertarget="options" popovertargetaction="hide"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") contextPopover="options":
+          image "symbol:book"
+          text "Library"
+        if !gone:
+          button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") contextmenu=aim("review") contextPopover="options" dropAccept="x-exact/card" dragenter=enter dragleave=leave drop=receive:
+            image "symbol:star"
+            text "Review"
+        if shy:
+          button role="tab" aria-controls="panel-stats" aria-selected=(nav.tab == "stats") press=pick("stats") dropAccept="x-exact/card" drop=receive:
+            image "symbol:chart"
+            text "Stats"
+        if !shy:
+          button role="tab" aria-controls="panel-stats" aria-selected=(nav.tab == "stats") press=pick("stats") contextmenu=hear:
+            image "symbol:chart"
+            text "Stats"

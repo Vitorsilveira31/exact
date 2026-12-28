@@ -219,15 +219,20 @@ impl Player {
     pub fn open(&mut self) -> u32 {
         match Audio::decode(&self.input) {
             Ok(audio) => {
-                let mixer = match self.seed {
-                    #[cfg(debug_assertions)]
-                    Some(seed) => Mixer::seeded(self.rate, &audio, seed),
-                    _ => Mixer::new(self.rate, &audio),
-                };
-                (self.mixer = Some(mixer), 0).1
+                self.open_bank(&audio);
+                0
             }
             Err(why) => self.refuse(why),
         }
+    }
+
+    /// Builds the mixer from a registered bank, sharing its sample buffers.
+    pub fn open_bank(&mut self, audio: &Audio) {
+        self.mixer = Some(match self.seed {
+            #[cfg(debug_assertions)]
+            Some(seed) => Mixer::seeded(self.rate, audio, seed),
+            _ => Mixer::new(self.rate, audio),
+        });
     }
 
     /// Makes the mixer for the sounds in `input`, which set no filter and no distance

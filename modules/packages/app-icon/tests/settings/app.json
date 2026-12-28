@@ -1,0 +1,9 @@
+{
+  "app": { "id": "dev.exact.appicon", "name": "App icon" },
+  "packages": ["@exact/app-icon"],
+  "icons": [{ "src": "assets/icon.png", "sizes": "1024x1024" }],
+  "alternate_icons": [
+    { "name": "paper", "icons": [{ "src": "assets/icon-paper.png", "sizes": "1024x1024" }] },
+    { "name": "Night", "icons": [{ "src": "assets/icon-night.png", "sizes": "1024x1024" }] }
+  ]
+}

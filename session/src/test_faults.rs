@@ -3,12 +3,14 @@ use contract_syntax::{
     CallFailure as CallFault, CallFailureKind as CallWord, FetchAssertion, FetchCheck,
     FetchFailure as FetchWord, Span, Step,
 };
+use exact_core_plan::clipboard_identity;
 use exact_engine_api::{
     CallFailure, CallFailureKind, CapabilityInfo, FailureKind, Reply, Ticket, Work,
 };
 use exact_js_value::Shape;
 use exact_session_api::ReplySelector;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Copy)]
@@ -63,6 +65,15 @@ impl Failure {
     }
 }
 
+/// Whether a request got this reply instead of what the app asked for.
+pub fn refused(reply: &Reply) -> bool {
+    match reply {
+        Reply::Failed { .. } | Reply::Called(Err(_)) => true,
+        Reply::Response { status, .. } => !(200..300).contains(status),
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Hit {
     pub work: Work<CapabilityInfo>,
@@ -77,7 +88,9 @@ pub enum Release<'a> {
 
 struct Armed {
     word: String,
-    unmet: Option<Span>,
+    /// The line that arms it.
+    at: Span,
+    unmet: bool,
     reply: Result<Reply, Failure>,
     // None means every release; Some(0) means exhausted.
     left: Option<u32>,
@@ -99,13 +112,12 @@ impl Armed {
 
     fn accept(&mut self) {
         self.left = self.left.map(|n| n - 1);
-        self.unmet = None;
+        self.unmet = false;
     }
 
     fn unmet(&self) -> Option<(Span, String)> {
-        let span = self.unmet?;
-        let why = format!("line {}: `{}` matched no release", span.line, self.word);
-        Some((span, why))
+        let why = || format!("line {}: `{}` matched no release", self.at.line, self.word);
+        self.unmet.then(|| (self.at, why()))
     }
 }
 
@@ -142,11 +154,25 @@ impl Prefixes {
         self.filters(prefix).entry(method.clone()).or_default()
     }
 
-    /// Every matching filter counts the release. Only the most specific live rule replies.
+    /// Every matching filter counts the release.
     fn release(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Armed> {
+        let header_names = || work.headers.iter().map(|(name, _)| name);
+        self.matching(work, |filter| {
+            filter.releases += 1;
+            for (name, present) in &mut filter.headers {
+                *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
+            }
+        })
+    }
+
+    /// Visit every matching filter. Only the most specific live rule replies.
+    fn matching(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+        mut visit: impl FnMut(&mut Filter),
+    ) -> Option<&mut Armed> {
         let mut node = 0;
         let mut best = None;
-        let header_names = || work.headers.iter().map(|(name, _)| name);
         for byte in work.url.bytes() {
             let Some(&next) = self.edges.get(&(node, byte)) else {
                 break;
@@ -157,10 +183,7 @@ impl Prefixes {
                 if key.as_ref().is_some_and(|m| m != &work.method) {
                     continue;
                 }
-                filter.releases += 1;
-                for (name, present) in &mut filter.headers {
-                    *present = header_names().any(|key| key.eq_ignore_ascii_case(name));
-                }
+                visit(filter);
                 if filter.rule.as_ref().is_some_and(Armed::live) {
                     best = Some((node, index));
                 }
@@ -177,7 +200,7 @@ fn call_reply(shape: &Shape, json: &str) -> Result<Reply, String> {
 }
 
 /// What an account source answers in a test, which starts signed out.
-pub fn signed_out(source: &str) -> Option<&'static str> {
+fn signed_out(source: &str) -> Option<&'static str> {
     Some(match source {
         "exactAccount" => r#"{"state":"signed-out","subject":"","error":""}"#,
         "exactSignIn" => {
@@ -195,6 +218,25 @@ fn account_sources(
         let name = plan.str(row.name);
         Some((name, row, signed_out(name)?))
     })
+}
+
+fn clipboard_reads(plan: &exact_plan::Plan) -> Result<HashMap<String, Shape>, String> {
+    plan.modules
+        .iter()
+        .filter(|m| {
+            local(plan, m)
+                && plan.str(m.package).strip_prefix("local/")
+                    == Some(clipboard_identity::PACKAGE_ID)
+                && plan.str(m.declared) == clipboard_identity::READ_TEXT
+        })
+        .map(|m| {
+            let row = plan.source(m.source);
+            Ok((
+                plan.str(row.name).to_owned(),
+                Shape::from_plan(plan, row.ty)?,
+            ))
+        })
+        .collect()
 }
 
 /// Sign-in cannot leave the test process. An authored answer overrides the offline result.
@@ -217,48 +259,117 @@ pub(super) fn import_fetch(message: &str) -> &'static str {
     }
 }
 
-pub(super) fn local_modules(
-    plan: &exact_plan::Plan,
-) -> impl Iterator<Item = &exact_plan::ModulesRow> {
-    plan.modules
-        .iter()
-        .filter(|m| !m.live && plan.str(m.package).starts_with("local/"))
+fn local(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
+    !m.live && plan.str(m.package).starts_with("local/")
 }
 
-/// The calls TypeScript can make while it answers a source.
+/// Whether TypeScript can make this call while it answers a source.
+fn imported(plan: &exact_plan::Plan, m: &exact_plan::ModulesRow) -> bool {
+    m.send && (local(plan, m) || !m.live && plan.str(m.package).starts_with("@exact/"))
+}
+
 pub(super) fn imported_modules(
     plan: &exact_plan::Plan,
 ) -> impl Iterator<Item = &exact_plan::ModulesRow> {
-    plan.modules.iter().filter(|m| {
-        m.send
-            && !m.live
-            && ["local/", "@exact/"]
-                .iter()
-                .any(|scope| plan.str(m.package).starts_with(scope))
-    })
+    plan.modules.iter().filter(|m| imported(plan, m))
 }
 
-pub(super) fn local_stream(plan: &exact_plan::Plan, source: &str) -> bool {
+pub(super) fn local_stream<'a>(
+    plan: &'a exact_plan::Plan,
+    source: &str,
+) -> Option<&'a exact_plan::SourcesRow> {
     plan.module_named(source)
-        .is_some_and(|m| m.live && !m.send && plan.str(m.package).starts_with("local/"))
+        .filter(|m| m.live && !m.send && plan.str(m.package).starts_with("local/"))
+        .map(|m| plan.source(m.source))
 }
 
 pub(super) fn module_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
-    local_modules(plan)
+    let answers = |m: &&exact_plan::ModulesRow| local(plan, m) || imported(plan, m);
+    calls(plan, plan.modules.iter().filter(answers))
+}
+
+/// The same calls in a page's plan, which has the package names without `local/`.
+pub(super) fn browser_calls(plan: &exact_plan::Plan) -> impl Iterator<Item = String> + '_ {
+    let answers = |m: &&exact_plan::ModulesRow| {
+        let [package, operation, request] = [m.package, m.declared, m.request].map(|s| plan.str(s));
+        local(plan, m)
+            || imported(plan, m)
+            || !m.live && contract::answers_in_tests(package, operation, request)
+    };
+    calls(plan, plan.modules.iter().filter(answers))
+}
+
+fn calls<'a>(
+    plan: &'a exact_plan::Plan,
+    modules: impl Iterator<Item = &'a exact_plan::ModulesRow> + 'a,
+) -> impl Iterator<Item = String> + 'a {
+    modules
         .map(|m| plan.str(plan.source(m.source).name).to_owned())
         .chain(account_sources(plan).map(|(name, ..)| name.to_owned()))
+        .chain((plan.sources.iter()).filter_map(|s| {
+            (plan.str(s.name) == exact_plan::SHARE_SEND).then(|| exact_plan::SHARE_SEND.into())
+        }))
+}
+
+/// The plan's name of each module operation that the compiler had to rename, by the exported name
+/// that a test uses. An exported name that another source has, or that two renamed operations
+/// share, names neither. The built-in `share` that a mutation sends has another name there too.
+pub(crate) fn renamed(plan: &exact_plan::Plan) -> HashMap<&str, &str> {
+    let sources: BTreeSet<&str> = plan.sources.iter().map(|s| plan.str(s.name)).collect();
+    let mut names: HashMap<&str, Option<&str>> = HashMap::new();
+    for module in &plan.modules {
+        let name = plan.str(plan.source(module.source).name);
+        let exported = plan.str(module.declared);
+        if !sources.contains(exported) {
+            names
+                .entry(exported)
+                .and_modify(|known| *known = known.filter(|known| *known == name))
+                .or_insert(Some(name));
+        }
+    }
+    if sources.contains(exact_plan::SHARE_SEND) && !sources.contains("share") {
+        names.insert("share", Some(exact_plan::SHARE_SEND));
+    }
+    (names.into_iter())
+        .filter_map(|(exported, name)| Some((exported, name?)))
+        .collect()
+}
+
+/// The plan's name of the source that a test names.
+pub(crate) fn source_named<'a>(plan: &'a exact_plan::Plan, name: &'a str) -> &'a str {
+    renamed(plan).get(name).copied().unwrap_or(name)
+}
+
+fn plan_name(renamed: &HashMap<String, String>, call: &str) -> String {
+    renamed.get(call).map_or(call, String::as_str).into()
 }
 
 #[derive(Clone, Default)]
 pub(crate) struct Faults(Arc<Mutex<Table>>);
 
+/// Whether `defer send slot` names a mutation.
+pub(crate) fn sends(plan: &exact_plan::Plan, slot: &str) -> Result<(), String> {
+    let declares = |name: &str| name.split('#').next() == Some(slot);
+    if (plan.mutations.iter()).any(|m| declares(plan.str(m.name))) {
+        return Ok(());
+    }
+    Err(format!(
+        "No component has a mutation `{slot}`. In `send saved = save()`, the name is `saved`."
+    ))
+}
+
 /// Unlike source fixtures, these replies belong to one engine launch. Only the
 /// session thread can hold or release an answer against its live capabilities.
 /// A key is a declared name. Each use of a component numbers its own slot, as in `saved#2`.
-#[derive(Default)]
-pub(crate) struct DeferredSends(BTreeMap<String, Held>);
+pub(crate) struct DeferredSends<E = Ready>(BTreeMap<String, Held<E>>);
 
-impl DeferredSends {
+impl<E> Default for DeferredSends<E> {
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
+impl<E> DeferredSends<E> {
     pub fn defer(&mut self, slot: String) -> Result<(), String> {
         if self.0.contains_key(&slot) {
             return Err(format!(
@@ -269,19 +380,21 @@ impl DeferredSends {
         Ok(())
     }
 
-    pub fn release(&mut self, slot: &str) -> Result<Held, String> {
+    pub fn release(&mut self, slot: &str) -> Result<Held<E>, String> {
         let why = || format!("No deferral for `{slot}`. Use `defer send {slot}` before the send.");
         self.0.remove(slot).ok_or_else(why)
     }
 
-    pub fn replies(&mut self, slot: &str) -> Option<&mut Held> {
+    pub fn replies(&mut self, slot: &str) -> Option<&mut Held<E>> {
         self.0.get_mut(slot.split('#').next()?)
     }
+}
 
+impl DeferredSends {
     pub fn holds(&self, work: &Work<CapabilityInfo>) -> bool {
         self.0
             .get(work.target.split('#').next().unwrap_or_default())
-            .is_some_and(|ready| ready.iter().any(|(cap, _)| cap == &work.capability))
+            .is_some_and(|ready| ready.iter().any(|r| r.capability == work.capability))
     }
 
     pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, retire: impl FnMut(Ticket, Reply)) {
@@ -298,17 +411,25 @@ impl DeferredSends {
 }
 
 /// Replies in the order they became ready.
-pub(crate) type Held = Vec<(CapabilityInfo, Reply)>;
+pub(crate) type Held<E = Ready> = Vec<E>;
 
-/// Hand the replies whose work is over to `retire`.
+pub(crate) struct Ready {
+    pub capability: CapabilityInfo,
+    pub reply: Reply,
+    /// The request of `app.ts` that the reply answers. Without one, it answers the capability.
+    pub request: Option<u64>,
+}
+
+/// Hand the replies whose work is over to `retire`. A request ends with its function.
 fn retain_live<'a>(
     held: impl Iterator<Item = &'a mut Held>,
     live: &BTreeSet<Ticket>,
     mut retire: impl FnMut(Ticket, Reply),
 ) {
     for ready in held {
-        for (cap, reply) in ready.extract_if(.., |(cap, _)| !live.contains(&cap.ticket)) {
-            retire(cap.ticket, reply);
+        let over = |r: &mut Ready| r.request.is_none() && !live.contains(&r.capability.ticket);
+        for ended in ready.extract_if(.., over) {
+            retire(ended.capability.ticket, ended.reply);
         }
     }
 }
@@ -341,15 +462,23 @@ fn fit(selector: &ReplySelector, work: &Work<CapabilityInfo>) -> Option<(usize, 
 }
 
 /// Replies that belong to one engine launch, held under the selector that took them.
-#[derive(Default)]
-pub(crate) struct DeferredReplies {
+pub(crate) struct DeferredReplies<E = Ready> {
     /// The flag is set once the deferral has held a reply.
-    rules: BTreeMap<ReplySelector, (bool, Held)>,
+    rules: BTreeMap<ReplySelector, (bool, Held<E>)>,
     /// Selectors whose deferral took its first reply since `take_met`.
     met: Vec<ReplySelector>,
 }
 
-impl DeferredReplies {
+impl<E> Default for DeferredReplies<E> {
+    fn default() -> Self {
+        Self {
+            rules: BTreeMap::new(),
+            met: Vec::new(),
+        }
+    }
+}
+
+impl<E> DeferredReplies<E> {
     pub fn defer(&mut self, selector: ReplySelector) -> Result<(), String> {
         if self.rules.contains_key(&selector) {
             let word = selector_word(&selector);
@@ -361,31 +490,23 @@ impl DeferredReplies {
         Ok(())
     }
 
-    /// Keep a reply that became ready, or give it back if no deferral names it.
-    pub fn hold(&mut self, work: &Work<CapabilityInfo>, reply: Reply) -> Result<(), Reply> {
+    /// Where the reply to `work` waits, if a deferral names it.
+    pub fn matching(&mut self, work: &Work<CapabilityInfo>) -> Option<&mut Held<E>> {
         let rules = self.rules.iter_mut();
         let matching =
             rules.filter_map(|(selector, rule)| Some((fit(selector, work)?, selector, rule)));
-        let Some((_, selector, (met, held))) = matching.max_by_key(|(fit, ..)| *fit) else {
-            return Err(reply);
-        };
+        let (_, selector, (met, held)) = matching.max_by_key(|(fit, ..)| *fit)?;
         if !std::mem::replace(met, true) {
             self.met.push(selector.clone());
         }
-        held.push((work.capability.clone(), reply));
-        Ok(())
-    }
-
-    pub fn holds(&self, ticket: &Ticket) -> bool {
-        let mut held = self.rules.values().flat_map(|(_, held)| held);
-        held.any(|(cap, _)| cap.ticket == *ticket)
+        Some(held)
     }
 
     pub fn release(
         &mut self,
         selector: &ReplySelector,
         times: Option<u32>,
-    ) -> Result<Held, String> {
+    ) -> Result<Held<E>, String> {
         let word = selector_word(selector);
         let missing = || format!("No deferral for `{word}`. Use `defer {word}` first.");
         let Some(times) = times else {
@@ -401,12 +522,47 @@ impl DeferredReplies {
         Ok(held.drain(..times as usize).collect())
     }
 
-    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, retire: impl FnMut(Ticket, Reply)) {
-        retain_live(self.rules.values_mut().map(|(_, held)| held), live, retire);
+    pub fn retain(&mut self, live: impl Fn(&E) -> bool) {
+        for (_, held) in self.rules.values_mut() {
+            held.retain(&live);
+        }
     }
 
     pub fn take_met(&mut self) -> Vec<ReplySelector> {
         std::mem::take(&mut self.met)
+    }
+}
+
+impl DeferredReplies {
+    /// Keep a reply that became ready, or give it back if no deferral names it.
+    pub fn hold(
+        &mut self,
+        work: &Work<CapabilityInfo>,
+        reply: Reply,
+        request: Option<u64>,
+    ) -> Result<(), Reply> {
+        let Some(held) = self.matching(work) else {
+            return Err(reply);
+        };
+        held.push(Ready {
+            capability: work.capability.clone(),
+            reply,
+            request,
+        });
+        Ok(())
+    }
+
+    pub fn holds(&self, ticket: &Ticket) -> bool {
+        let mut held = self.rules.values().flat_map(|(_, held)| held);
+        held.any(|r| r.request.is_none() && r.capability.ticket == *ticket)
+    }
+
+    pub fn retain_requests(&mut self, waits: impl Fn(u64) -> bool) {
+        self.retain(|r| r.request.is_none_or(&waits));
+    }
+
+    pub fn retain_live(&mut self, live: &BTreeSet<Ticket>, retire: impl FnMut(Ticket, Reply)) {
+        retain_live(self.rules.values_mut().map(|(_, held)| held), live, retire);
     }
 }
 
@@ -425,16 +581,35 @@ pub(crate) struct Table {
     accounts: HashMap<String, Reply>,
     signed_in: Option<Reply>,
     pub secrets: crate::test_driver::secrets::Secrets,
+    /// Each armed `fail secret` by name, and its line.
+    secret_faults: BTreeMap<String, Span>,
     pub secret_headers: BTreeMap<Ticket, String>,
     /// Requests this launch refused because the case's store lacks their secret.
     pub unsigned: BTreeSet<Ticket>,
+    /// The calls that the session actor answered, and whether the last request before the answer
+    /// failed. Another call can have made that request.
+    pub settled: BTreeMap<Ticket, bool>,
     modules: Vec<String>,
+    /// The resources whose source answers an `Image`.
+    pictures: BTreeSet<String>,
+    /// The app's folder, whose pictures `answer fetch` names.
+    pub root: PathBuf,
+    browser: bool,
+    /// See [`renamed`].
+    renamed: HashMap<String, String>,
+    /// The sources that read the clipboard, which in a test holds only what the app copied.
+    clipboard_reads: HashMap<String, Shape>,
+    pub copied: Option<String>,
     calls: HashMap<String, Armed>,
-    /// Requests TypeScript made since the session last took them, in order.
-    pub sent: Vec<Work<CapabilityInfo>>,
     /// The target and error of the last failed app call, until that target succeeds.
     pub failed_call: Option<(String, String)>,
     pub hits: Vec<Hit>,
+    /// The directory of the test's files.
+    pub fixtures: std::path::PathBuf,
+    /// The files that `pick` steps chose in this launch, by their `app:/` paths.
+    pub picked: HashMap<String, std::path::PathBuf>,
+    /// The line that answers each request or call of this launch, also while a deferral holds it.
+    pub answers: BTreeMap<Ticket, Span>,
     pub active_step: Span,
     pub unpresented_command: Option<String>,
     pub watch_failures: bool,
@@ -482,31 +657,55 @@ impl Table {
     }
 
     fn missing_module(&mut self, source: &str) -> CallFailure {
-        let why = format!("No double for {source:?}. Add an answer call or fail call step.");
+        let named = (self.renamed.iter()).find(|(_, planned)| *planned == source);
+        let named = named.map_or(source, |(named, _)| named);
+        let why = format!("No double for {named:?}. Add an answer call or fail call step.");
         self.error(why.clone());
         CallFailure::new(CallFailureKind::Unavailable, why)
     }
 
     /// Only the enclosing TypeScript call has an engine ticket to record in `hits`.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub(super) fn local_reply(&mut self, source: &str) -> Result<Vec<u8>, CallFailure> {
+    pub(super) fn local_reply(
+        &mut self,
+        source: &str,
+        provider: bool,
+    ) -> Option<Result<Vec<u8>, CallFailure>> {
+        // A depleted fixture still owns its operation.
+        if provider && !self.calls.contains_key(source) {
+            return None;
+        }
         let Some((armed, name)) = self.lookup(Release::Call(source)) else {
-            return Err(self.missing_module(source));
+            return Some(Err(self.missing_module(source)));
         };
         let Reply::Called(result) = armed.take(name) else {
             unreachable!("a call fixture always returns a call reply")
         };
-        result
+        Some(result)
     }
 
-    /// Reply to a request TypeScript made while it answered a call. The call waits for the
-    /// reply, so a request with none always fails the test.
+    /// Reply to a request from `app.ts`. The function waits for the reply, so a request with
+    /// none always fails the test.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    pub fn send(&mut self, work: Work<CapabilityInfo>) -> Result<Reply, String> {
-        self.sent.push(work.clone());
-        let Some((armed, name)) = self.lookup(Release::Fetch(&work)) else {
-            return Err(self.missing_reply(&work));
+    pub fn send(&mut self, work: &Work<CapabilityInfo>) -> Result<Reply, String> {
+        let Some(reply) = self.scripted(work) else {
+            return Err(self.missing_reply(work));
         };
+        self.hits.push(Hit {
+            work: work.clone(),
+            reply: reply.clone(),
+        });
+        Ok(reply)
+    }
+
+    /// Whether a step replies to this request, which no filter counts yet.
+    pub fn replies_to(&mut self, work: &Work<CapabilityInfo>) -> bool {
+        self.fetch.matching(work, |_| ()).is_some()
+    }
+
+    /// The reply that a step has for a request from `app.ts`.
+    pub fn scripted(&mut self, work: &Work<CapabilityInfo>) -> Option<Reply> {
+        let (armed, name) = self.lookup(Release::Fetch(work))?;
         let reply = armed.take(name);
         if let Reply::Failed {
             kind: kind @ (FailureKind::Status | FailureKind::Decode),
@@ -519,14 +718,10 @@ impl Table {
                 work.method, work.url
             ));
         }
-        self.hits.push(Hit {
-            work,
-            reply: reply.clone(),
-        });
-        Ok(reply)
+        Some(reply)
     }
 
-    fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
+    pub fn missing_reply(&mut self, work: &Work<CapabilityInfo>) -> String {
         let (method, url) = (&work.method, &work.url);
         let why = format!("No reply for {method} {url}. Add `answer fetch` or `fail fetch`.");
         self.error(why.clone());
@@ -574,6 +769,15 @@ impl Table {
         }
     }
 
+    /// The browser has native modules of its own, so their calls need no double.
+    pub fn prepare_browser(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
+        self.prepare_calls(plan)?;
+        self.browser = true;
+        self.modules.clear();
+        self.clipboard_reads.clear();
+        Ok(())
+    }
+
     pub fn prepare_calls(&mut self, plan: &exact_plan::Plan) -> Result<(), String> {
         self.hold_browser = self.hold_browser
             && plan.sources.iter().any(|s| {
@@ -590,9 +794,23 @@ impl Table {
             });
         self.permission = contract::test_permission::permission(plan);
         self.modules = module_calls(plan).collect();
+        let renamed = renamed(plan);
+        self.renamed = (renamed.iter())
+            .map(|(exported, name)| (exported.to_string(), name.to_string()))
+            .collect();
+        self.clipboard_reads = clipboard_reads(plan)?;
         self.accounts = offline_account(plan)?;
+        self.pictures = (plan.resources.iter())
+            .filter(|r| {
+                let fetch = plan.fetch_named(plan.str(r.source));
+                fetch.is_some_and(|f| plan.answers_picture(f))
+            })
+            .map(|r| plan.str(r.name).to_owned())
+            .collect();
         self.secret_headers.clear();
         self.unsigned.clear();
+        self.settled.clear();
+        self.answers.clear();
         let mut sources = plan.sources.iter();
         if let Some(row) = sources.find(|row| plan.str(row.name) == "exactAccount") {
             if self.secrets.signed_in()? {
@@ -602,17 +820,26 @@ impl Table {
             }
         }
         for (name, shape) in &mut self.call_shapes {
+            let source = renamed.get(name.as_str()).copied().unwrap_or(name);
             let row = plan
                 .sources
                 .iter()
-                .find(|s| plan.str(s.name) == name)
+                .find(|s| plan.str(s.name) == source)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
             *shape = Some(Shape::from_plan(plan, row.ty)?);
         }
         Ok(())
     }
 
+    /// The plan's name of the call that a test names.
+    pub fn plan_name(&self, call: &str) -> String {
+        plan_name(&self.renamed, call)
+    }
+
     pub fn arm(&mut self, step: &Step) -> bool {
+        if crate::test_driver::host_answer(step).is_some() {
+            return false;
+        }
         if let Step::Prefer { name, value, span } = step {
             if self.permission.as_ref().is_some_and(|p| p.name == name) {
                 self.granted = match value.as_str() {
@@ -628,7 +855,8 @@ impl Table {
         }
         let armed = |word, reply, left: Option<u32>| Armed {
             word,
-            unmet: left.map(|_| step.span()),
+            at: step.span(),
+            unmet: left.is_some(),
             reply,
             left,
         };
@@ -661,7 +889,7 @@ impl Table {
                     }
                 };
                 let rule = armed(word, Ok(reply), None);
-                self.calls.insert(source.clone(), rule)
+                self.calls.insert(plan_name(&self.renamed, source), rule)
             }
             Step::AnswerFetch {
                 prefix,
@@ -716,7 +944,13 @@ impl Table {
                     }
                 };
                 let rule = armed(failure(), reply, Some(*times));
-                self.calls.insert(source.clone(), rule)
+                self.calls.insert(plan_name(&self.renamed, source), rule)
+            }
+            Step::FailSecret { name, span } => {
+                if let Some(prior) = self.secret_faults.insert(name.clone(), *span) {
+                    self.errors.push(secret_unmet(name, prior));
+                }
+                return true;
             }
             Step::PassFetch { prefix, .. } => {
                 for filter in self.fetch.filters(prefix).values_mut() {
@@ -752,13 +986,12 @@ impl Table {
     }
 
     fn default_call(&mut self, source: &str) -> Result<Option<Reply>, String> {
-        if let Some((permission, granted)) = self
-            .permission
-            .as_ref()
-            .zip(self.granted)
-            .filter(|(p, _)| p.source == source)
-        {
-            let answer = if granted {
+        let permission = self.permission.as_ref().zip(self.granted);
+        if let Some((permission, granted, fails)) = permission.and_then(|(p, granted)| {
+            let (_, fails) = p.calls.iter().find(|(name, _)| name == source)?;
+            Some((p, granted, *fails))
+        }) {
+            let answer = if granted || !fails {
                 Ok(exact_plan::Value::Unit.to_bytes())
             } else {
                 Err(CallFailure::new(
@@ -767,6 +1000,11 @@ impl Table {
                 ))
             };
             return Ok(Some(Reply::Called(answer)));
+        }
+        if let Some(shape) = self.clipboard_reads.get(source) {
+            let text = self.copied.as_deref().filter(|text| !text.is_empty());
+            let json = serde_json::json!({ "text": text }).to_string();
+            return call_reply(shape, &json).map(Some);
         }
         let Some(reply) = self.accounts.get(source) else {
             return Ok(None);
@@ -787,12 +1025,17 @@ impl Table {
     pub fn deliver(
         &mut self,
         release: Release<'_>,
+        ticket: Ticket,
         door: impl FnOnce(Reply, bool) -> Result<Option<Work<CapabilityInfo>>, String>,
     ) -> bool {
         #[cfg(test)]
         if self.counts.seed {
             let _ = self.lookup(release);
         }
+        let pictures =
+            matches!(release, Release::Fetch(work) if self.pictures.contains(&work.target))
+                .then(|| self.root.clone());
+        let browser = self.browser;
         let Some((armed, name)) = self.lookup(release) else {
             let source = match release {
                 Release::Call(source) => source,
@@ -818,11 +1061,20 @@ impl Table {
             }
             return true;
         };
-        let reply = armed.reply(name);
+        let mut reply = armed.reply(name);
+        if let Some(root) = &pictures {
+            if let Err(why) = picture_reply(root, browser, &mut reply) {
+                let refusal = format!("{}: {why}", armed.word);
+                self.error(refusal);
+                return true;
+            }
+        }
         match door(reply.clone(), true) {
             Ok(work) => {
                 // Reserve a counted fault once, even if delivery waits for the last input.
                 armed.accept();
+                let at = armed.at;
+                self.answers.insert(ticket, at);
                 if let Some(work) = work {
                     self.hits.push(Hit { work, reply });
                 }
@@ -857,9 +1109,95 @@ impl Table {
             let why = format!("line {}: `defer {word}` held no reply. {fix}", span.line);
             (*span, why)
         });
-        let mut out: Vec<_> = rules.filter_map(Armed::unmet).chain(idle).collect();
+        let secrets = self
+            .secret_faults
+            .iter()
+            .map(|(name, span)| secret_unmet(name, *span));
+        let mut out: Vec<_> = rules
+            .filter_map(Armed::unmet)
+            .chain(idle)
+            .chain(secrets)
+            .collect();
         out.sort_by(|a, b| a.1.cmp(&b.1));
         out
+    }
+}
+
+/// Give the picture that the body of `reply` names by its path in the app: to a page its bytes, and
+/// to the engine what a host answers once it holds them. Any other body is no picture.
+fn picture_reply(root: &Path, browser: bool, reply: &mut Reply) -> Result<(), String> {
+    let Reply::Response {
+        status: 200..=299,
+        headers,
+        body,
+    } = reply
+    else {
+        return Ok(());
+    };
+    let path = std::str::from_utf8(body).unwrap_or_default();
+    let packaged = path.starts_with("assets/") && !path.split('/').any(|part| part == "..");
+    if packaged {
+        let bytes = std::fs::read(root.join(path)).map_err(|why| format!("{path}: {why}"))?;
+        use imagesize::ImageType::{Gif, Jpeg, Png, Webp};
+        let known = matches!(imagesize::image_type(&bytes), Ok(Png | Jpeg | Gif | Webp));
+        let size = (known.then(|| imagesize::blob_size(&bytes).ok()).flatten())
+            .ok_or_else(|| format!("{path}: Use a PNG, JPEG, GIF or WebP file."))?;
+        if browser {
+            headers.retain(|(name, _)| name != "content-type");
+            *body = bytes;
+        } else {
+            let (width, height) = (size.width, size.height);
+            let image = serde_json::json!({"src": path, "width": width, "height": height});
+            *body = image.to_string().into_bytes();
+        }
+    } else if !browser {
+        *reply = Reply::Failed {
+            kind: FailureKind::Decode,
+            message: "the reply is no picture".into(),
+        };
+    }
+    Ok(())
+}
+
+fn secret_unmet(name: &str, span: Span) -> (Span, String) {
+    let why = format!(
+        "line {}: `fail secret {name:?} as unavailable` matched no operation",
+        span.line
+    );
+    (span, why)
+}
+
+/// The store the app's `exact:secrets` import reaches in a hostless test. A `fail secret`
+/// fails the next operation on its name and leaves the value as it is. The verifier's walk
+/// has no table: it asks for each call once, so its store is always empty and keeps no write.
+pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
+
+impl KeptSecrets {
+    fn table(&self, name: &str) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
+        let Some(faults) = &self.0 else {
+            return Ok(None);
+        };
+        let mut table = faults.lock();
+        if table.secret_faults.remove(name).is_some() {
+            return Err(format!("`fail secret {name:?}` failed this operation"));
+        }
+        Ok(Some(table))
+    }
+}
+
+impl exact_js_ibex::capsec_secrets::SecretStore for KeptSecrets {
+    fn read(&self, name: &str) -> Result<Option<String>, String> {
+        Ok(self.table(name)?.and_then(|t| t.secrets.read(name)))
+    }
+
+    fn write(
+        &self,
+        name: &str,
+        seen: Option<Option<&str>>,
+        value: Option<&str>,
+    ) -> Result<bool, String> {
+        let table = self.table(name)?;
+        Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
     }
 }
 

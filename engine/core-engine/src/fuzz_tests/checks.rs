@@ -1,6 +1,7 @@
 //! The oracles against seeded defects, the structural revisions the generator found
 //! wrong, and the work of the cases it found, by size.
 use super::*;
+use exact_core::SmallSort;
 
 /// The work of one counted span.
 pub(super) fn minus(a: TableCounters, b: TableCounters) -> TableCounters {
@@ -72,8 +73,8 @@ fn check_seeds(notes: bool, claims: &[(&'static str, &'static str)]) {
     };
     let mut missed = vec![];
     for &(defect, oracle) in claims {
-        // The cost oracle reads counters only development builds keep.
-        let enabled = oracle != "cost" || cfg!(debug_assertions);
+        // Only a development build keeps the cost oracle's counters and can misnumber a node.
+        let enabled = cfg!(debug_assertions) || !(oracle == "cost" || defect == "misnumbered");
         let caught = enabled && !run(&Config::new([oracle], Some(defect))).is_empty();
         if notes {
             println!("SEED notes {defect} caught by {oracle}: {caught}");
@@ -484,7 +485,7 @@ pub(super) fn style_difference(live: &CoreEngine, cold: &CoreEngine) -> Option<&
                 })
             })
             .collect();
-        ink.sort_unstable();
+        ink.small_sort();
         (
             s.core().computed_style(id).unwrap().width,
             p.background,

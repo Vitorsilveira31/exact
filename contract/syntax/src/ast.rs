@@ -2,7 +2,8 @@
 pub use crate::colours::{ColorProfileDecl, DesignSource, ThemeDecl};
 pub use crate::tap::{DragOffer, TapForm};
 pub use crate::test_steps::{
-    DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutOperand, StateComparison, Step, TestDecl,
+    DragLeg, DuringOp, FetchAssertion, FetchCheck, LayoutBox, LayoutOperand, StateComparison, Step,
+    TestDecl,
 };
 use crate::Span;
 use std::collections::{BTreeMap, HashMap};
@@ -14,8 +15,9 @@ pub use controls::*;
 mod collections;
 pub(crate) use collections::CollectionSyntax;
 pub use collections::{
-    CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp, CollectionPartition,
-    CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord, COMPOSITE_KEY,
+    pointer_ok, CollectionDecl, CollectionFieldPath, CollectionForm, CollectionOp,
+    CollectionPartition, CollectionWrite, ServedFrom, SourceForm, SourceProfile, SourceWord,
+    COMPOSITE_KEY,
 };
 mod expr;
 #[cfg(test)]
@@ -320,6 +322,9 @@ pub struct SourceDecl {
     pub shape: TypeExpr,
     /// The request's lines, in order, as written; lowering reads them.
     pub lines: Vec<SourceLine>,
+    /// Whether `event_streams` in `app.json` names every resource that reads it. The compiler
+    /// sets this once it holds the manifest.
+    pub streamed: bool,
     /// Where.
     pub span: Span,
 }
@@ -611,13 +616,15 @@ impl Component {
 pub struct Persist {
     /// The state's name.
     pub name: String,
-    /// Where `persist` is written.
+    /// Whether the window owns this value.
+    pub restore: bool,
+    /// Where the modifier is written.
     pub span: Span,
 }
 impl Component {
     /// Whether the state `name` says `persist`.
     pub fn persists(&self, name: &str) -> bool {
-        self.persist.iter().any(|p| p.name == name)
+        self.persist.iter().any(|p| !p.restore && p.name == name)
     }
 }
 /// `name = expr`.
@@ -836,6 +843,18 @@ impl Action {
                     Stmt::Call {
                         action, body, span, ..
                     } => walk(body, call.or(Some((action, *span))), out),
+                    Stmt::Command { name, args, span } if name == crate::inline::forget::FORGET => {
+                        // Written out, the assignment before it is the effect.
+                        if let [Expr::Ident(target, _)] = args.as_slice() {
+                            out.push(Effect {
+                                target,
+                                span: *span,
+                                send: false,
+                                keyed: false,
+                                call,
+                            });
+                        }
+                    }
                     Stmt::Command { .. }
                     | Stmt::Refresh { .. }
                     | Stmt::More { .. }

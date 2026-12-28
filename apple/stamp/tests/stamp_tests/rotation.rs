@@ -40,6 +40,7 @@ fn seeded_stamp_uses_uikit_admission_for_diary_styles() {
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         };
         for valid in [source, &choice, &outlined, &tilt] {
             fs::write(&path, valid).unwrap();

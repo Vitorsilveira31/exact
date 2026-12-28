@@ -104,12 +104,80 @@ export function loadCatalog(offset: number): { rows: GridRow[]; hasNext: boolean
   insert its rows before that key. The list can then fire `reachend` again
   even when a fling takes it straight to the new end.
 - The button and the scroll handler share `more catalog`. It does nothing
-  while a request is pending, after a failure or at the end of the list.
+  while a page is on its way, after a failure or at the end of the list. During
+  a `refresh`, it waits for the new first page.
   A failed page leaves earlier rows in place. **Try again** retries the
   failed request.
 - `reach-margin` sets how early to request more rows. Give it a nonnegative
   length in pixels or a percentage of the viewport height. The default
   `"100%"` starts loading one viewport ahead. A fling can extend the lead.
 
-For a list that grows at the start, see the [chat pattern](../patterns/chat/app.contract)
-or run `contract vocab chat`.
+## Page in both directions
+
+Keep a window of a long history and move it when the reader comes near one of
+its ends. The rows that leave at one end make room for those that arrive at
+the other.
+
+```contract
+type Entry = {
+  id: number,
+  title: string,
+}
+type Window = {
+  rows: Entry[],
+  earlier: number,
+  later: number,
+  hasEarlier: bool,
+  hasLater: bool,
+}
+
+component History:
+  state cursor = 5000
+  resource page = loadWindow(cursor) as shape Window
+  action earlier:
+    if page.hasEarlier:
+      cursor = page.earlier
+  action later:
+    if page.hasLater:
+      cursor = page.later
+  view:
+    list virtualized=true listStyle="none" height="100%" estimated-item-height=48 reachstart=earlier reachend=later:
+      for e in page.rows key=e.id:
+        row padding=12:
+          text e.title
+```
+
+```ts
+type Entry = { id: number; title: string };
+
+const size = 150, step = 50, last = 9999;
+
+export function loadWindow(cursor: number) {
+  const first = Math.max(0, Math.min(cursor, last + 1 - size));
+  const rows: Entry[] = Array.from({ length: size }, (_, i) => ({ id: first + i, title: `Entry ${first + i}` }));
+  return {
+    rows,
+    earlier: Math.max(0, first - step),
+    later: first + step,
+    hasEarlier: first > 0,
+    hasLater: first + size <= last,
+  };
+}
+```
+
+- The list keeps the rows on screen in place when rows arrive or leave above
+  them, at rest and while the reader scrolls. The app does not save or restore
+  a position.
+- Let each window overlap the one before it by several screens, and give an
+  entry the same key in both. A row on screen can only stay if the next window
+  has it.
+- At the very start of a list the reader sees new first rows, as in a feed
+  with the newest entry on top. A list with `reachstart` has asked for those
+  rows, so there the reader stays too and scrolls up into them.
+- A "Loading…" row can lead the list with a key of its own. The page goes
+  behind it.
+- To go to an entry instead, call `scrollIntoView` with the list's `id` and
+  the entry's key.
+
+For a chat that also opens and stays at its end, see the
+[chat pattern](../patterns/chat/app.contract) or run `contract vocab chat`.

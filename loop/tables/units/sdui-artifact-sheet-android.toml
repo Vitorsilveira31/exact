@@ -1,0 +1,15 @@
+check = "cargo test -p exact-sdui-server --test artifact_network -- --ignored _android_"
+
+unavailable_exit = 77
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-sdui-server"
+
+paths = ["android/hybrid/kotlin.sh", "apps/sdui-demo/android/ExactSduiBridge.java", "apps/sdui-demo/android/SheetTests.java", "sdui/android", "sdui/server/tests/artifact_network.rs"]
+
+requires = ["command -v adb"]
+
+reason = "A document in the Android artifact sheet reaches no server on the device. Without each part of the jail it does. The Java bridge of the demo closes only the sheet on top."

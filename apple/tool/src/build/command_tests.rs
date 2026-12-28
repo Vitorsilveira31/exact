@@ -29,7 +29,13 @@ fn check_editor(plan: &Plan, key: &str, files: &[&str]) {
             .unwrap();
         assert_eq!(
             report.missing.contains_key(key),
-            !matches!(host, AdmissionHost::AppKit | AdmissionHost::UIKit),
+            match host {
+                AdmissionHost::AppKit | AdmissionHost::UIKit => false,
+                AdmissionHost::AndroidCanvas => {
+                    !["command.setSelectionRange", "command.selectText"].contains(&key)
+                }
+                _ => true,
+            },
             "{:?}",
             report.missing
         );
@@ -85,10 +91,17 @@ fn seeded_capture_keys_select_editor_commands_in_order() {
         command_sources(&plan),
         expected.map(|file| crate::root().join(file))
     );
+    // A resident host can receive these with any later plan.
+    let answers = [
+        "apple/selection/SelectionResult.swift",
+        "apple/selection/AnswerSelection.swift",
+        "apple/selection/EditorText.swift",
+        "apple/selection/RangeCommits.swift",
+    ];
     for plan in [&plan, &plain] {
         let commands = super::select(plan, false, false, true).unwrap();
         assert!(commands.field && commands.field_drain);
-        assert_eq!(commands.editor_sources, expected);
+        assert_eq!(commands.editor_sources, [&expected[..], &answers].concat());
         let mut sources = Vec::new();
         assert!(!commands.link_modal_blur(false, &mut sources));
         assert!(sources.is_empty());
@@ -191,6 +204,41 @@ fn formatting_takes_the_replacement_door_of_the_captured_session() {
     );
 }
 
+#[test]
+fn a_range_commit_brings_the_names_of_editor_texts() {
+    let plan = contract::compile(
+        r#"component App:
+  state draft = "text"
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action keep(range: TextRange):
+    saved = some(range)
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement=some("x"))
+      none:
+        draft = "x"
+  view:
+    column:
+      textarea id="note" aria-label="Note" bind=draft selectionchange=keep
+      button "Insert" press=insert
+"#,
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "send.commitTextRange",
+        &[
+            "TextReplacement.swift",
+            "EditorText.swift",
+            "RangeCommits.swift",
+        ],
+    );
+    // The answer reaches the engine as a native event.
+    assert!(crate::selection::native_hints(&plan));
+}
+
 fn selection_source(direction: &str) -> String {
     format!(
         r#"component App:
@@ -246,6 +294,53 @@ fn uikit_accepts_only_the_undirected_range() {
 }
 
 #[test]
+fn only_a_selection_that_names_an_action_links_its_answer() {
+    let plan = contract::compile(
+        &selection_source(", then=moved").replace(
+            "  action move:",
+            "  state last = \"\"\n  action moved(outcome: string, start: number, end: number):\n    last = outcome\n  action move:",
+        ),
+    )
+    .unwrap();
+    check_editor(
+        &plan,
+        "command.setSelectionRange",
+        &[
+            "FieldRangeUIKit.swift",
+            "SelectionResult.swift",
+            "AnswerSelection.swift",
+        ],
+    );
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.selection_results && !commands.reveal_results);
+    // The answer reaches the engine as a native event.
+    assert!(crate::selection::native_hints(&plan));
+    for (host, admits) in [
+        (AdmissionHost::AppKit, true),
+        (AdmissionHost::UIKit, true),
+        (AdmissionHost::Portable, false),
+        (AdmissionHost::AndroidCanvas, false),
+        (AdmissionHost::Gtk, true),
+    ] {
+        let report = exact_core_link::DYNAMIC
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        let missing = report
+            .missing
+            .contains_key("command.setSelectionRange.then");
+        assert_eq!(missing, !admits, "{:?}", report.missing);
+    }
+    // No field could answer.
+    let plan = contract::compile(
+        "component App:\n  state last = \"\"\n  action moved(outcome: string, start: number, end: number):\n    last = outcome\n  action move:\n    setSelectionRange(\"none\", 1, 2, then=moved)\n  view:\n    button press=move:\n      text last\n",
+    )
+    .unwrap();
+    let (key, message) = select(&plan, false, false, false).err().unwrap();
+    assert_eq!(key, "command.setSelectionRange.then");
+    assert!(message.contains("needs an `input` or a `textarea`"));
+}
+
+#[test]
 fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     let plan = contract::compile(
         r#"component App:
@@ -260,13 +355,18 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
     .unwrap();
     assert!(uses_share(&plan));
     let commands = select(&plan, false, false, false).unwrap();
-    assert!(commands.share && !commands.share_html);
+    assert!(commands.share && !commands.share_html && !commands.share_preview);
     let rich = contract::compile(
         "component App:\n  action send:\n    share(text=\"Hello\", html=\"<b>Hello</b>\")\n  view:\n    button \"Send\" press=send\n",
     )
     .unwrap();
     let commands = select(&rich, false, false, false).unwrap();
-    assert!(commands.share_html);
+    assert!(commands.share_html && !commands.share_preview);
+    let chosen = contract::compile(
+        "component App:\n  action send:\n    share(text=\"Hello\", preview=\"#chart\")\n  view:\n    button \"Send\" id=\"chart\" press=send\n",
+    )
+    .unwrap();
+    assert!(select(&chosen, false, false, false).unwrap().share_preview);
     let mut sources = Vec::new();
     let mut text = [String::new(), String::new()];
     let [header, registry] = &mut text;
@@ -275,10 +375,12 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
         &sources,
         &[
             "FieldCommands.swift",
+            "MountedPicture.swift",
             "ShareRequest.swift",
             "Share.swift",
             "Excerpt.swift",
             "Sheet.swift",
+            "None.swift",
         ],
     );
     let inputs = CapturedInputs::for_plan(&plan, true, false, false, false).unwrap();
@@ -313,10 +415,13 @@ fn a_share_without_a_field_selects_one_acknowledged_command_drain() {
             &sources,
             &[
                 "FieldCommands.swift",
+                "MountedPicture.swift",
                 "ShareRequest.swift",
                 "Share.swift",
                 "Plain.swift",
+                "None.swift",
                 "Reveal.swift",
+                "RevealOffset.swift",
                 "OpenURL.swift",
             ],
         );
@@ -351,9 +456,51 @@ fn a_reveal_without_fields_or_sharing_selects_the_session_drain() {
         &mut registry,
     );
     assert!(!registry.contains("applyWindowScheme"));
-    assert_sources(&sources, &["Reveal.swift", "FieldCommands.swift"]);
+    assert_sources(
+        &sources,
+        &["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"],
+    );
     assert!(header.contains("exact_session_take_host_commands"));
     assert!(registry.contains("exact_session_acknowledge_host_commands"));
+}
+
+#[test]
+fn a_focus_command_links_the_drain_only_for_a_canvas_or_box_with_keys() {
+    for (command, view, selected) in [
+        (
+            "focus(\"it\")",
+            "view id=\"it\" tabindex=0 keydown=hear",
+            true,
+        ),
+        ("blur()", "canvas id=\"it\" tabindex=0 keydown=hear", true),
+        (
+            "seen = \"\"",
+            "view id=\"it\" tabindex=0 keydown=hear",
+            false,
+        ),
+        ("focus(\"it\")", "view id=\"it\" keydown=hear", false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state seen = ""
+  action hear(key: string):
+    seen = key
+  action go:
+    {command}
+  view:
+    column:
+      button "Go" press=go
+      {view}
+"#
+        ))
+        .unwrap();
+        let commands = super::select(&plan, false, false, false).unwrap();
+        assert!(!commands.field_drain);
+        let (mut header, mut registry, mut sources) = Default::default();
+        emit(None, commands, &mut sources, &mut header, &mut registry);
+        let drain = crate::root().join("apple/swift/FieldCommands.swift");
+        assert_eq!(sources.contains(&drain), selected, "{command} {view}");
+    }
 }
 
 #[test]
@@ -402,4 +549,234 @@ fn modal_blur_across_action_props() {
     assert!(command_sources(&plan)
         .iter()
         .any(|p| p.ends_with("ModalBlur.swift")));
+}
+
+#[test]
+fn only_a_reveal_that_names_an_action_links_the_observer_of_scroll_views() {
+    for (then, observer) in [("", false), (", then=finished", true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state last = "@then/finished"
+  action finished(outcome: string):
+    last = outcome
+  action show:
+    scrollIntoView("end"{then})
+  view:
+    scroll height=100:
+      button "Show" press=show
+      text last id="end"
+"#
+        ))
+        .unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        assert_eq!(commands.reveal_results, observer);
+        // The answer reaches the engine as a native event.
+        assert_eq!(crate::selection::native_hints(&plan), observer);
+        let mut sources = Vec::new();
+        emit(
+            None,
+            Commands {
+                reveal: true,
+                ..commands
+            },
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        let mut expected = vec!["Reveal.swift", "RevealOffset.swift", "FieldCommands.swift"];
+        if observer {
+            expected.extend(["RevealResults.swift", "RevealFollowing.swift"]);
+        }
+        assert_sources(&sources, &expected);
+        for (canvas, origin) in [(true, false), (false, true)] {
+            assert_eq!(
+                command_refusal(&plan, canvas, origin).map(|(key, _)| key),
+                observer.then_some("command.scrollIntoView.then"),
+            );
+        }
+        for (host, admits) in [
+            (AdmissionHost::AppKit, true),
+            (AdmissionHost::UIKit, true),
+            (AdmissionHost::Portable, false),
+            (AdmissionHost::AndroidCanvas, true),
+        ] {
+            let report = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap();
+            assert_eq!(
+                report.missing.contains_key("command.scrollIntoView.then"),
+                observer && !admits,
+                "{:?}",
+                report.missing
+            );
+        }
+    }
+}
+
+#[test]
+fn only_a_callable_image_copy_needs_the_grant_and_capture() {
+    for (button, reachable) in [
+        ("text \"Chart\"", false),
+        ("button \"Copy\" press=copy", true),
+    ] {
+        let plan = contract::compile(&format!(
+            r##"component App:
+  action copy:
+    copyImage("#chart")
+  view:
+    {button} id="chart"
+"##
+        ))
+        .unwrap();
+        let select_writer =
+            |manifest: &serde_json::Value| crate::build::clipboard::select(&plan, manifest, true);
+        let granted = serde_json::json!({"grants":["clipboard.write"]});
+        assert_eq!(select_writer(&granted), Ok(reachable));
+        if reachable {
+            let why = select_writer(&serde_json::Value::Null).unwrap_err();
+            assert!(why.contains("copyImage") && why.contains("clipboard.write"));
+        }
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        let commands = select(&plan, false, false, false).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            commands,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_sources(
+            &sources,
+            if reachable {
+                &["MountedPicture.swift"]
+            } else {
+                &[]
+            },
+        );
+    }
+}
+
+#[test]
+fn only_uikit_links_the_picker_command_and_only_on_demand() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+    let standalone = |plan: &Plan| {
+        let mut product = Selected::of(&BuildAction::Link);
+        product
+            .configure_plan_providers(plan, &serde_json::Value::Null, (false, false, false))
+            .unwrap();
+        product
+    };
+    let source = r#"component App:
+  action choose:
+    showPicker("target")
+  view:
+    column:
+      button "Choose" press=choose
+      input id="target" type="file" aria-label="Attachment"
+"#;
+    for input in ["file", "date", "time", "datetime-local", "color", "select"] {
+        let source = if input == "select" {
+            source.replace(
+                r#"input id="target" type="file" aria-label="Attachment""#,
+                "select id=\"target\" aria-label=\"Choice\":\n        option \"A\" value=\"a\"",
+            )
+        } else {
+            source.replace("file", input)
+        };
+        let plan = contract::compile(&source).unwrap();
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        for host in [
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+            AdmissionHost::Portable,
+        ] {
+            let gaps = exact_core_link::DYNAMIC
+                .admit_on(host, &plan, |_, _| {})
+                .unwrap()
+                .missing;
+            assert!(gaps.contains_key("command.showPicker"), "{gaps:?}");
+        }
+        let mut seed = Selected::of(&BuildAction::LinkOwn(Own::Seed));
+        let error = seed
+            .select_app_providers(&plan, &serde_json::Value::Null, true)
+            .unwrap_err();
+        assert!(
+            error.contains("showPicker") && error.contains("core-seed"),
+            "{error}"
+        );
+        let product = standalone(&plan);
+        assert!(
+            product.is_core(),
+            "{input} needs a picker command in its archive"
+        );
+        let archive =
+            product.ios_plan(false, ("rust-native", "aarch64-apple-ios", "inputs"), false);
+        let args = crate::build::core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
+        assert!(args.iter().any(|arg| arg.contains("exact_show_picker")));
+        let command = select(&plan, false, false, false).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            command,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_sources(&sources, &["FieldCommands.swift", "ShowPicker.swift"]);
+    }
+    let tap = contract::compile(
+        "component App:\n  view:\n    input type=\"file\" aria-label=\"Attach\"\n",
+    )
+    .unwrap();
+    assert!(!standalone(&tap).is_core());
+    for reloadable in [false, true] {
+        let command = select(&tap, false, false, reloadable).unwrap();
+        let mut sources = Vec::new();
+        emit(
+            None,
+            command,
+            &mut sources,
+            &mut String::new(),
+            &mut String::new(),
+        );
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ShowPicker.swift")),
+            reloadable
+        );
+    }
+}
+
+#[test]
+fn indicator_flash_takes_one_id_on_apple_hosts() {
+    let source = r#"component App:
+  action show:
+    flashScrollIndicators("answer")
+  view:
+    scroll id="answer" height=100:
+      button "Show" press=show
+"#;
+    let plan = contract::compile(source).unwrap();
+    let commands = select(&plan, false, false, false).unwrap();
+    assert!(commands.flash && !commands.reveal_results);
+    assert!(exact_core_link::plan_uses_host_commands(&plan));
+    for host in [
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
+    ] {
+        let report = exact_core_link::DYNAMIC
+            .admit_on(host, &plan, |_, _| {})
+            .unwrap();
+        assert_eq!(
+            report.missing.contains_key("command.flashScrollIndicators"),
+            host == AdmissionHost::AndroidCanvas
+        );
+    }
+    for args in ["", "1", r#""answer", true"#] {
+        assert!(contract::compile(&source.replace(r#"("answer")"#, &format!("({args})"))).is_err());
+    }
 }

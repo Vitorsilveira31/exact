@@ -15,6 +15,11 @@ final class Clock: @unchecked Sendable {
   var refuses = false
 }
 
+// Shadows Darwin's clock on a device that slept for an hour.
+func clock_gettime_nsec_np(_ id: clockid_t) -> UInt64 {
+  DispatchTime.now().uptimeNanoseconds + (id == CLOCK_MONOTONIC_RAW ? 3_600_000_000_000 : 0)
+}
+
 @main
 struct Render {
   static let rate = 48000.0
@@ -40,9 +45,14 @@ struct Render {
     let dir = URL(fileURLWithPath: CommandLine.arguments[1])
     try wav("click.wav", 0.02, in: dir) { _ in 0.5 }
     try wav("hum.wav", 2, in: dir) { 0.5 * sin(2 * .pi * 500 * $0) }
+    try wav("loop.wav", 0.1, in: dir) { 0.5 * sin(2 * .pi * 500 * $0) }
 
     let clock = Clock()
     var device = SoundDevice()
+    let rendered = device.heard(AVAudioTime(hostTime: mach_absolute_time()))
+    guard let rendered, abs(rendered - device.now()) < 1000 else {
+      fatalError("a slice is heard \(String(describing: rendered)) on a clock of \(device.now())")
+    }
     device.now = { clock.now }
     device.finished = .dataRendered
     device.slice = { _ in 5 }
@@ -101,6 +111,11 @@ struct Render {
       let tail = right.suffix(40 * 48)
       return zip(tail, tail.dropFirst()).filter { $0 <= 0 && $1 > 0 }.count
     }
+    /// The largest step from a sample to the next on the left.
+    func jump(from start: Int) -> Float {
+      zip(left[start...], left[(start + 1)...]).map { abs($0 - $1) }.max()!
+    }
+    func sounds() -> Bool { left.suffix(480).contains { $0 > 0.3 } }
     func check(_ passed: Bool, _ what: String) {
       guard !passed else { return }
       print("FAILED:", what)
@@ -108,7 +123,7 @@ struct Render {
     }
 
     let even = SIMD3(1.0, 1, 0)
-    player.prepare(["click.wav", "hum.wav"])
+    player.prepare(["click.wav", "hum.wav", "loop.wav"])
     // A hit asked for before its file is decoded waits for the file.
     player.send([.play(id: 1, src: "click.wav", at: 0, values: even)])
     let limit = Date() + 30
@@ -179,6 +194,22 @@ struct Render {
       left[start...].allSatisfy { $0 == 0 } && right[start...].allSatisfy { $0 == 0 },
       "stopping leaves silence")
 
+    // The steepest step of the tone is 0.0232, and 0.0347 at a rate of 1.5.
+    player.send([.play(id: 22, src: "loop.wav", at: clock.now, values: even, looped: true)])
+    for (rate, steepest) in [(1.0, Float(0.024)), (1.5, 0.036)] {
+      player.send([.change(id: 22, values: SIMD3(.nan, rate, .nan), ramp: 0)])
+      try render(50)
+      start = left.count
+      try render(500)
+      let step = jump(from: start)
+      check(sounds() && step < steepest, "a loop at \(rate) joins its ends with a step of \(step)")
+    }
+    player.send([.end(id: 22, at: clock.now)])
+    try render(15)
+    start = left.count
+    try render(200)
+    check(left[start...].allSatisfy { $0 == 0 }, "a stop ends a loop")
+
     // An output change ends what sounds. The next hit starts a new engine.
     player.send([.play(id: 30, src: "hum.wav", at: clock.now, values: even)])
     try render(50)
@@ -200,6 +231,14 @@ struct Render {
     check(clock.starts == 2, "the next hit starts the engine, \(clock.starts) starts")
     let whole = left[start...].filter { abs($0) > 0.3 }.count
     check(whole > 900, "a hit due before the first slice plays whole, not \(whole) frames")
+    player.send([.play(id: 33, src: "loop.wav", at: clock.now, values: even, looped: true)])
+    try render(50)
+    let lost = player.queue.sync { player.engine }
+    lost?.stop()
+    NotificationCenter.default.post(name: .AVAudioEngineConfigurationChange, object: lost)
+    try render(200)
+    check(sounds(), "a loop goes on when the output changes")
+    player.send([.end(id: 33, at: clock.now)])
 
     try render(4000)
     check(player.queue.sync { player.engine?.isRunning == true }, "the engine waits 5 s")
@@ -212,7 +251,14 @@ struct Render {
     try render(20)
     check(
       clock.starts == 1, "a burst asks once for an output that refuses, not \(clock.starts) times")
+    player.send([.play(id: 50, src: "loop.wav", at: clock.now, values: even, looped: true)])
+    try render(20)
     clock.refuses = false
+    player.send([.play(id: 51, src: "click.wav", at: clock.now, values: even)])
+    try render(200)
+    check(sounds(), "a loop starts with the next output")
+    player.send([.end(id: 50, at: clock.now)])
+    try render(5500)
 
     #if os(iOS)
       let center = NotificationCenter.default
@@ -252,6 +298,16 @@ struct Render {
         player.send([.play(id: id + 3, src: "click.wav", at: clock.now, values: even)])
         try render(50)
         check(clock.starts == 3, "a new sound takes the output back, \(clock.starts) starts")
+        lose()
+        player.send([.play(id: id + 4, src: "loop.wav", at: clock.now, values: even, looped: true)])
+        try render(200)
+        lose()
+        try render(200)
+        check(!sounds(), "a loop leaves a lost output alone")
+        regain()
+        try render(200)
+        check(sounds(), "a loop goes on when the output returns")
+        player.send([.end(id: id + 4, at: clock.now)])
         lose()
       }
     #endif

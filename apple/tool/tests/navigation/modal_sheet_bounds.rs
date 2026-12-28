@@ -45,6 +45,8 @@ const MODAL_BOUNDS_HARNESS: &str = concat!(
     include_str!("InspectorTransfer.swift"),
     "\n",
     include_str!("ModalStack.swift"),
+    include_str!("ModalBoundsScene.swift"),
+    "\n",
     include_str!("ModalBoundsHarness.swift"),
     "\n",
     include_str!("ModalBoundsAnimator.swift"),
@@ -662,14 +664,25 @@ fn modal_page_sheet_reports_container_bounds_across_presentation_and_detent_resi
         modal_anim_step1, modal_src,
         "modal_anim_seed present anchor must match ModalPresent.swift"
     );
-    let modal_anim_seed_src = modal_anim_step1.replacen(
+    let modal_anim_step2 = modal_anim_step1.replacen(
         "let animate = shouldAnimateTransition(animated, in: visibleView)",
         "let animate = shouldAnimateTransition(false, in: visibleView)",
         1,
     );
     assert_ne!(
-        modal_anim_seed_src, modal_anim_step1,
+        modal_anim_step2, modal_anim_step1,
         "modal_anim_seed dismiss anchor must match ModalPresent.swift"
+    );
+    let dismissal =
+        "    // Dismissing through the presenter removes the group as well as its children.\n";
+    let modal_anim_seed_src = modal_anim_step2.replacen(
+        dismissal,
+        &format!("    nav.setViewControllers([], animated: false)\n{dismissal}"),
+        1,
+    );
+    assert_ne!(
+        modal_anim_seed_src, modal_anim_step2,
+        "modal_anim_seed retention anchor must match ModalPresent.swift"
     );
     let modal_anim_path = tmp.path().join("ModalAnimSeed.swift");
     fs::write(&modal_anim_path, &modal_anim_seed_src).unwrap();

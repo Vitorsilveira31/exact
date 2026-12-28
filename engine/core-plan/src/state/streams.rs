@@ -1,4 +1,4 @@
-//! Turns of a subscription in an authored test.
+//! Turns of a declared stream's request (LLP 1016.000 D2, D7, D8).
 use super::actions::Call;
 use super::data::Sample;
 use super::*;
@@ -21,6 +21,37 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             data.confirm_event(index, cap);
         }
         Ok(writes)
+    }
+
+    /// Start a subscription, which shows no event of the arguments before it. `None` when there
+    /// is none to clear.
+    pub fn clear_stream(&mut self, cap: Capability) -> Result<Option<Vec<SlotsId>>, ActionError> {
+        let index = self.stream_index(cap)?;
+        let data = self.data_mut().ok_or(ActionError::MissingRouter)?;
+        data.subscribed(index);
+        if data.is_current(index) || !data.has_answer(index) {
+            return Ok(None);
+        }
+        let writes = self.stream_turn(index, Some(Sample::Clear), None)?;
+        if let Some(data) = self.data_mut() {
+            data.forget_answer(index);
+        }
+        Ok(Some(writes))
+    }
+
+    /// Send the messages of later actions to this connection of a WebSocket stream.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    pub fn connect_stream(&mut self, cap: Capability, id: u64) -> Result<(), ActionError> {
+        let index = self.stream_index(cap)?;
+        let data = self.data_mut().ok_or(ActionError::MissingRouter)?;
+        data.connected(index, id);
+        Ok(())
+    }
+
+    /// Wait for the next connection of a stream that opens again by itself.
+    pub fn lose_stream(&mut self, cap: Capability) -> Result<Vec<SlotsId>, ActionError> {
+        let index = self.stream_index(cap)?;
+        self.stream_turn(index, Some(Sample::Lost), None)
     }
 
     /// Commit the end with its callback's writes, then spend the request. If the callback
@@ -88,19 +119,22 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let state = self.state.as_ref().ok_or(ActionError::MissingRouter)?;
             let book = self.data().ok_or(ActionError::MissingRouter)?;
             let cell = |part| book.cell(index, part);
-            let (failure, current) = match sample {
+            let settled = match sample {
                 Sample::Value(value) => {
                     let value = state.resource_write(index, value.clone());
                     changes.insert(cell(ResourcePart::Value), value);
-                    (None, true)
+                    Some((None, true))
                 }
-                Sample::End { failure, current } => (failure.as_ref(), *current),
+                Sample::Clear | Sample::Lost => None,
+                Sample::End { failure, current } => Some((failure.as_ref(), *current)),
             };
-            changes.insert(cell(ResourcePart::Pending), Value::Bool(false));
-            changes.insert(cell(ResourcePart::Failed), Value::Bool(failure.is_some()));
-            changes.insert(cell(ResourcePart::Current), Value::Bool(current));
-            if let Some(cell) = state.failure_cell(index) {
-                changes.insert(cell, Failure::option(failure));
+            if let Some((failure, current)) = settled {
+                changes.insert(cell(ResourcePart::Pending), Value::Bool(false));
+                changes.insert(cell(ResourcePart::Failed), Value::Bool(failure.is_some()));
+                changes.insert(cell(ResourcePart::Current), Value::Bool(current));
+                if let Some(cell) = state.failure_cell(index) {
+                    changes.insert(cell, Failure::option(failure));
+                }
             }
         }
         self.settle_with_reply(
@@ -141,7 +175,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             None,
             false,
             [],
-            sample.map(|sample| (index, sample)),
+            &mut sample.map(|sample| (index, sample)).into_iter(),
         )
     }
 }

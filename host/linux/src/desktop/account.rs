@@ -2,20 +2,29 @@
 use super::*;
 #[path = "account_browser.rs"]
 mod browser;
-use crate::{host::viewport, reads, Painted};
+#[path = "account_password.rs"]
+mod password;
+use crate::{
+    host::{viewport, WindowFacts},
+    reads, Painted,
+};
 use backend::{Backend, Surface};
 use browser::Browser;
 #[path = "account_product.rs"]
 mod product;
+#[cfg(feature = "event-streams")]
+#[path = "account_streams.rs"]
+mod streams;
 use api::account::Transport;
 use exact_auth_door::{
-    AccountDoor, DoorCapability, DoorConfig, Exchanged, Phase, RefreshTicket, Refreshing,
+    AccountDoor, DoorCapability, DoorConfig, Exchanged, Phase, Proof, RefreshTicket, Refreshing,
     SharedStore, SignInStep, SignInTicket,
 };
-use exact_auth_oauth::AuthError;
+use exact_auth_oauth::{AuthError, ServiceTransport};
 use exact_engine_api::{Engine, Reply};
-use exact_origin_state::time::{launching_with, WallPoll};
+use exact_origin_state::time::{launching_with, Launch, WallPoll};
 use exact_secrets::LeasedBackend;
+use gtk4::gio::{prelude::CancellableExt, Cancellable};
 pub use product::run as run_product;
 #[cfg(feature = "script")]
 pub use product::run_script as run_script_product;
@@ -23,6 +32,11 @@ use std::sync::{mpsc::Receiver, Arc};
 use std::time::Duration;
 
 pub(super) use super::opening::Screen;
+
+/// What a partition opens with: the clock, the zone and the person's languages.
+fn launch(wall: &WallPoll) -> Launch {
+    wall.posix_launch(true, |key| std::env::var(key).ok())
+}
 
 pub(super) fn wait(
     events: &Receiver<Action>,
@@ -50,7 +64,7 @@ pub(super) fn wait(
 }
 
 enum Answer {
-    Callback(SignInTicket, Result<String, AuthError>),
+    Proof(SignInTicket, Result<Proof, AuthError>),
     Exchange(SignInTicket, Exchanged),
     Refresh(RefreshTicket, Refreshing),
     Profile(DoorCapability, Reply),
@@ -74,7 +88,15 @@ fn profile(reply: Reply, subject: &str) -> Reply {
 #[cfg(feature = "script")]
 type Calls = script::AccountCalls<DoorCapability>;
 
-type Authorize = Arc<dyn Fn(&str) -> Result<String, AuthError> + Send + Sync>;
+/// Runs the person's step off the worker. The cancellable ends when the attempt does.
+type Authorize = Arc<dyn Fn(&SignInStep, &Cancellable) -> Result<Proof, AuthError> + Send + Sync>;
+
+/// The door can open a new engine on any change of login.
+#[derive(Clone, Copy)]
+struct WindowState {
+    size: (u32, u32),
+    facts: WindowFacts,
+}
 
 struct Session<'a, B: LeasedBackend + 'static> {
     #[cfg(feature = "script")]
@@ -82,19 +104,22 @@ struct Session<'a, B: LeasedBackend + 'static> {
     door: AccountDoor<'a, B>,
     born: Option<(u64, Arc<()>)>,
     view: origin::Display,
-    size: (u32, u32),
+    window: Rc<Cell<WindowState>>,
     wall: WallPoll,
     timed: bool,
     answers: Receiver<Answer>,
     send: Sender<Answer>,
     input: Sender<Action>,
     authorize: Authorize,
-    transport: Transport,
-    endpoint: String,
+    asking: Option<(SignInTicket, Cancellable)>,
+    transport: Arc<ServiceTransport>,
+    issuer: String,
     agent: ureq::Agent,
     dev: bool,
     prompt: u64,
     retry_generation: Option<u64>,
+    #[cfg(feature = "event-streams")]
+    streams: Option<Box<streams::Streams>>,
 }
 
 impl<B: LeasedBackend + 'static> Session<'_, B> {
@@ -132,7 +157,7 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
         }
         for answer in self.answers.try_iter() {
             match answer {
-                Answer::Callback(ticket, callback) => self.door.authorized(&ticket, callback),
+                Answer::Proof(ticket, proof) => self.door.proved(&ticket, proof),
                 Answer::Exchange(ticket, reply) => self.door.exchanged(&ticket, reply),
                 Answer::Refresh(ticket, reply) => self.door.refreshed(&ticket, reply),
                 Answer::Profile(cap, reply) => self.door.deliver(&cap, reply),
@@ -144,7 +169,15 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
                 self.door.deliver(&capability, reply);
             });
         }
+        #[cfg(feature = "event-streams")]
+        if let Some(streams) = &mut self.streams {
+            streams.hear(&mut self.door);
+        }
         let outbound = self.door.take_outbound();
+        let attempt = self.door.attempt();
+        if let Some((_, ended)) = self.asking.take_if(|(asked, _)| Some(&*asked) != attempt) {
+            ended.cancel();
+        }
         if self
             .retry_generation
             .is_some_and(|g| g != self.door.generation())
@@ -161,27 +194,36 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             self.view = origin::Display::default();
             return self.dispatch_calls(Vec::new());
         }
-        let transport = self.transport;
+        #[cfg(feature = "event-streams")]
+        if let Some(streams) = &mut self.streams {
+            streams.run(&mut self.door, &self.input);
+        }
         for step in outbound.sign_in {
+            let ticket = step.ticket().clone();
+            if let SignInStep::Exchange { .. } = step.step() {
+                let transport = self.transport.clone();
+                self.task(move || {
+                    Answer::Exchange(ticket, step.exchange_with(&*transport).unwrap())
+                });
+                continue;
+            }
             let authorize = self.authorize.clone();
-            self.task(move || {
-                let ticket = step.ticket().clone();
-                match step.step() {
-                    SignInStep::Authorize { url } => Answer::Callback(ticket, authorize(url)),
-                    SignInStep::Exchange { .. } => {
-                        Answer::Exchange(ticket, step.exchange_with(&transport).unwrap())
-                    }
-                }
-            });
+            let cancel = Cancellable::new();
+            self.asking = Some((ticket.clone(), cancel.clone()));
+            self.task(move || Answer::Proof(ticket, authorize(step.step(), &cancel)));
         }
         for work in outbound.refresh {
+            let transport = self.transport.clone();
             self.task(move || {
-                Answer::Refresh(work.ticket().clone(), work.refresh_with(&transport))
+                Answer::Refresh(work.ticket().clone(), work.refresh_with(&*transport))
             });
         }
         let mut again = false;
         for work in outbound.requests {
-            if work.method() != "GET" || work.url() != self.endpoint || !work.body().is_empty() {
+            if work.method() != "GET"
+                || !api::account::at_issuer(&self.issuer, work.url())
+                || !work.body().is_empty()
+            {
                 return Err("Unsupported account request".into());
             }
             let subject = self.door.snapshot().subject.clone();
@@ -230,7 +272,9 @@ impl<B: LeasedBackend + 'static> Session<'_, B> {
             if self.born.is_none() {
                 self.born = Some((generation, Arc::new(())));
                 self.timed = origin::clock(engine, self.wall.origin)?;
-                engine.resize(viewport(self.size));
+                let window = self.window.get();
+                engine.resize(viewport(window.size));
+                window.facts.tell(engine);
             }
             self.view.update(engine)?;
         }
@@ -271,7 +315,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     fn surface(&self) -> Surface<'_> {
         self.view.surface(
             self.door.engine_ref().expect("active account view"),
-            self.size,
+            self.window.get().size,
         )
     }
 
@@ -282,6 +326,36 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     #[cfg(feature = "commands")]
     fn aim(&mut self) -> Vec<(u32, crate::host::Aimed)> {
         std::mem::take(&mut self.view.aim)
+    }
+
+    #[cfg(feature = "tray")]
+    fn statuses(&self) -> &[crate::host::status::Status] {
+        self.view.statuses()
+    }
+
+    #[cfg(feature = "tray")]
+    fn take_ask(&mut self) -> Option<tray::Ask> {
+        self.view.asks.pop_front()
+    }
+
+    fn take_close(&mut self) -> bool {
+        std::mem::take(&mut self.view.closes)
+    }
+
+    fn take_screen(&mut self) -> Option<bool> {
+        self.view.fill.take()
+    }
+
+    fn follow_window(&mut self, facts: WindowFacts) -> Result<(), String> {
+        self.window.set(WindowState {
+            facts,
+            ..self.window.get()
+        });
+        let shown = self.door.engine().filter(|_| self.born.is_some());
+        if shown.is_some_and(|engine| facts.tell(engine)) {
+            self.settle()?;
+        }
+        Ok(())
     }
 
     fn stale(&self) -> bool {
@@ -307,7 +381,7 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     fn settle(&mut self) -> Result<(), String> {
         let now = self.wall.origin.elapsed().as_secs_f64() * 1000.;
         wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
-        launching_with(self.wall.launch(), || self.pump())
+        launching_with(launch(&self.wall), || self.pump())
     }
 
     fn take_change(&mut self, target: Target, serial: u64) -> Option<String> {
@@ -315,12 +389,12 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     }
 
     #[cfg(feature = "commands")]
-    fn pick_files(&mut self, target: Target, wire: &str) -> Result<bool, String> {
+    fn pick_files(&mut self, target: Target, wire: Option<&str>) -> Result<bool, String> {
         let screen = self.screen();
         let Some(engine) = self.door.engine() else {
             return Ok(false);
         };
-        let accepted = launching_with(self.wall.launch(), || {
+        let accepted = launching_with(launch(&self.wall), || {
             self.view.pick_files(engine, target, wire)
         })?;
         self.settle()?;
@@ -331,17 +405,20 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
         if let Action::Retry(id) = action {
             if id == self.prompt {
                 if let Some(generation) = self.retry_generation.take() {
-                    self.door.retry_start(generation);
+                    // The door may open the page outside before it returns.
+                    launching_with(launch(&self.wall), || self.door.retry_start(generation));
                     return self.settle();
                 }
             }
             return Ok(());
         }
+        let mut window = self.window.get();
         if let Some(engine) = self.door.engine() {
-            self.view.input(engine, &mut self.size, action)?;
+            self.view.input(engine, &mut window.size, action)?;
         } else if let Action::Size(w, h) = action {
-            self.size = worker::dimensions(w, h)?;
+            window.size = worker::dimensions(w, h)?;
         }
+        self.window.set(window);
         self.settle()
     }
 
@@ -368,6 +445,8 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
     ) -> Result<(), String> {
         #[cfg(feature = "script")]
         drop(self.calls);
+        #[cfg(feature = "event-streams")]
+        drop(self.streams);
         if let Some(closing) = self.door.begin_close() {
             origin::drain(closing, events)?;
         }
@@ -389,7 +468,11 @@ fn present(
     } = browser;
     let (send, notices) = unbounded();
     let dialogs = browser::listen(target.clone(), notices);
-    let authorize: Authorize = Arc::new(move |url| route.authorize(url, &send));
+    let title = name.clone();
+    let authorize: Authorize = Arc::new(move |step, cancel| match step {
+        SignInStep::Authorize { url } => route.authorize(url, &send).map(Proof::Callback),
+        _ => route.ask(&title, &send, cancel),
+    });
     let dev = options.dev;
     let result = window(
         name,
@@ -397,8 +480,9 @@ fn present(
             collection: Some(opening::Collection::Account(target)),
             ..options
         },
-        move |font, channels| {
-            let Some((store, size)) = open_at_size(&channels.events, open)? else {
+        move |font, mut channels| {
+            let Some((store, size)) = open_at_size(&channels.events, &mut channels.seen, open)?
+            else {
                 return Ok(());
             };
             let input = channels.input.clone();
@@ -429,18 +513,14 @@ fn present(
     result
 }
 
-// No controls are mounted yet. A wake can precede the first viewport, and
-// opening the provider can outlast a resize or a request to close.
+// Opening the provider can outlast a resize, a settings change or a request to close.
 fn open_at_size<T>(
     events: &Receiver<Action>,
+    seen: &mut appearance::Seen,
     open: impl FnOnce() -> Result<T, String>,
 ) -> Result<Option<(T, (u32, u32))>, String> {
-    let mut size = loop {
-        match events.recv() {
-            Ok(Action::Size(w, h)) => break worker::dimensions(w, h)?,
-            Ok(Action::End) | Err(_) => return Ok(None),
-            _ => {}
-        }
+    let Some(mut size) = origin::first_size(events, seen)? else {
+        return Ok(None);
     };
     let store = open()?;
     loop {
@@ -448,9 +528,33 @@ fn open_at_size<T>(
             Ok(Action::Size(w, h)) => size = worker::dimensions(w, h)?,
             Ok(Action::End) | Err(mpsc::TryRecvError::Disconnected) => return Ok(None),
             Err(mpsc::TryRecvError::Empty) => return Ok(Some((store, size))),
-            _ => {}
+            Ok(action) => seen.hear(&action),
         }
     }
+}
+
+fn opener(
+    font: text::Font,
+    window: Rc<Cell<WindowState>>,
+    #[cfg(feature = "event-streams")] rows: String,
+) -> exact_auth_door::Opener {
+    Rc::new(move |selection, launch| {
+        let links = api::account::links(selection.plan().plan());
+        let window = window.get();
+        let mut engine = origin::open_collecting(
+            selection,
+            &font,
+            window.size,
+            links,
+            launch,
+            #[cfg(test)]
+            |_| {},
+        )?;
+        #[cfg(feature = "event-streams")]
+        engine.declare_event_streams(&rows);
+        window.facts.tell(&mut engine);
+        Ok(engine)
+    })
 }
 
 fn run<B: LeasedBackend + 'static>(
@@ -458,33 +562,38 @@ fn run<B: LeasedBackend + 'static>(
     store: &SharedStore<B>,
     authorize: Authorize,
     font: text::Font,
-    channels: worker::Channels,
+    #[cfg_attr(not(feature = "event-streams"), allow(unused_mut))] mut channels: worker::Channels,
     size: (u32, u32),
     dev: bool,
     #[cfg(feature = "script")] calls: Option<Calls>,
 ) -> Result<(), String> {
-    let transport = Transport::for_issuer(&config.auth.issuer)?;
-    let endpoint = format!("{}/api/me", config.auth.issuer);
+    Transport::for_issuer(&config.auth.issuer)?;
+    let transport = Arc::new(ServiceTransport::new(&config.auth));
+    let issuer = config.auth.issuer.clone();
     let wall = WallPoll::start(wall::read)?;
     let zero = wall.origin;
     let row = font.row;
-    let opener: exact_auth_door::Opener = Rc::new(move |selection, launch| {
-        let links = api::account::links(selection.plan().plan());
-        origin::open_collecting(
-            selection,
-            &font,
-            size,
-            links,
-            launch,
-            #[cfg(test)]
-            |_| {},
-        )
-    });
+    #[cfg(feature = "event-streams")]
+    let streams = streams::Streams::new(std::mem::take(&mut channels.streams));
+    #[cfg(feature = "event-streams")]
+    let rows = streams
+        .as_ref()
+        .map_or_else(String::new, |s| s.rows.clone());
+    let window = Rc::new(Cell::new(WindowState {
+        size,
+        facts: channels.seen.facts(),
+    }));
+    let opener = opener(
+        font,
+        window.clone(),
+        #[cfg(feature = "event-streams")]
+        rows,
+    );
     let tx = channels.input.clone();
     let wake = Arc::new(move || {
         let _ = tx.send(Action::Wake);
     });
-    let door = launching_with(wall.launch(), || {
+    let door = launching_with(launch(&wall), || {
         AccountDoor::open(config, store, opener, wake)
     })?;
     let (send, answers) = mpsc::channel();
@@ -494,19 +603,22 @@ fn run<B: LeasedBackend + 'static>(
         door,
         born: None,
         view: Default::default(),
-        size,
+        window,
         wall,
         timed: false,
         answers,
         send,
         input: channels.input.clone(),
         authorize,
+        asking: None,
         transport,
-        endpoint,
+        issuer,
         agent: reads::agent(),
         dev,
         prompt: 0,
         retry_generation: None,
+        #[cfg(feature = "event-streams")]
+        streams,
     };
     session.settle()?;
     worker::drive::<false, _>(

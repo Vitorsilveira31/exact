@@ -445,15 +445,21 @@ export async function heardChecks(browser, origin, served, only = []) {
       const state = s.context.state; await game.suspend(false); const t0 = performance.now();
       await until(s.node.counts, c => c.frames > b.frames + 256n); const resumed = performance.now() - t0;
       // A context the browser closes while the page is hidden is opened again; its history begins then.
-      hide(true); await sleep(100); const first = s.node; s.context.close();
-      await until(() => s.node !== first, x => x); await sleep(300); hide(false); const t1 = performance.now();
+      hide(true);
+      await until(() => s.context.state, state => state === 'suspended');
+      const first = s.node, before = await s.send({});
+      await s.context.close();
+      await until(() => s.node, node => node && node !== first);
+      // The worker receives this request after the replacement node's port.
+      const opened = await s.send({});
+      hide(false); const t1 = performance.now();
       const back = await until(s.node.counts, c => c.frames > 256n || c.refusals > 0n); const shown = performance.now() - t1;
-      const context = s.context; await game.close(); await sleep(100);
-      return { a, b, state, resumed, back, shown, refusals: s.refusals, closed: context.state };
+      const context = s.context; await game.close();
+      return { a, b, state, resumed, back, shown, reopened: opened.history > before.history, refusals: s.refusals, closed: context.state };
     `));
     assert(r.a.frames === r.b.frames && r.state === 'suspended', `a suspended session's output renders nothing: ${r.a.frames} then ${r.b.frames}, ${r.state}`);
     assert(r.resumed <= 300, `output resumes within 300 ms of the session's: ${r.resumed}`);
-    assert(r.back.refusals === '0' && r.refusals.length === 0 && r.shown <= 300, `an opening while hidden begins its history, so the page plays when it shows: ${r.refusals[0] ?? r.shown}`);
+    assert(r.reopened && r.back.refusals === '0' && r.refusals.length === 0 && r.shown <= 300, `an opening while hidden begins its history, so the page plays when it shows: ${r.reopened ? r.refusals[0] ?? r.shown : 'no new history'}`);
     assert.equal(r.closed, 'closed', 'closing the game closes its context');
     return { resumeMs: r.resumed, shownMs: r.shown };
   });

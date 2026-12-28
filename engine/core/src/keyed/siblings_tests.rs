@@ -59,3 +59,12 @@ fn repeated_sibling_rows_share_read_sets_and_preserve_merged_parent_reads() {
     }
     assert_eq!(reused_reads, BTreeSet::from([2, 7, 17, 99]));
 }
+
+#[test]
+fn plain_subscription_storage() {
+    let reads = Subscriptions::<usize>::new(BTreeSet::new(), None);
+    assert_eq!(
+        core::mem::size_of_val(&*reads.cells),
+        core::mem::size_of::<BTreeSet<usize>>()
+    );
+}

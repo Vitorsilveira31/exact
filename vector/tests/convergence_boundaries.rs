@@ -38,6 +38,9 @@ fn check_gpu_leaf(meta: &serde_json::Value, gpu_dir: &str) -> Result<(), String>
     Ok(())
 }
 
+/// `gpu/bake` compiles WGSL while an app is built.
+const SHADER_COMPILER: &str = "exact-gpu-bake";
+
 fn check_root_isolation(meta: &serde_json::Value) -> Result<(), String> {
     const FORBIDDEN_CRATES: &[&str] = &["wgpu", "naga", "objc2-metal"];
     for pkg in meta["packages"].as_array().expect("packages") {
@@ -48,7 +51,7 @@ fn check_root_isolation(meta: &serde_json::Value) -> Result<(), String> {
             if path.contains("/game/") || path.ends_with("/game") {
                 return Err(format!("{name} depends on game path {path}"));
             }
-            if FORBIDDEN_CRATES.contains(&dep_name) {
+            if name != SHADER_COMPILER && FORBIDDEN_CRATES.contains(&dep_name) {
                 return Err(format!("{name} depends on forbidden GPU crate {dep_name}"));
             }
             if matches!(name, "exact-vector" | "exact-svg-parse" | "exact-painted") && dep_name.contains("interim") {
@@ -63,6 +66,8 @@ fn check_root_isolation(meta: &serde_json::Value) -> Result<(), String> {
 /// - Only `exact-canvas-painter` and `exact-canvas-painter-dash` may reach
 ///   deferred `exact-canvas-painter` or `exact-gpu-painter` (directly or
 ///   transitively) along resolved normal edges (`LLP 1233.000` D2.2).
+/// - Only `exact-shader-build`, which the web and Android builds use and no product links, may
+///   depend on `exact-gpu-bake`.
 /// - No workspace member may depend on the deleted legacy crates
 ///   (`exact-textflow`, `exact-svg-filter`, `exact-engine-host`,
 ///   `exact-scene-focus`, `exact-runner`, `taffy`, `exact-kernel`).
@@ -109,6 +114,9 @@ fn check_root_painter_allowlist(meta: &serde_json::Value) -> Result<(), String> 
         if let Some(direct) = normal_edges.get(member_id) {
             for &dep_id in direct {
                 let dep_name = id_to_name.get(dep_id).copied().unwrap_or(dep_id);
+                if dep_name == SHADER_COMPILER && member_name != "exact-shader-build" {
+                    return Err(format!("{member_name} depends on the shader compiler {dep_name}"));
+                }
                 if RETIRED_CRATES.contains(&dep_name) {
                     return Err(format!("{member_name} has a direct normal dependency on retired crate {dep_name}"));
                 }
@@ -204,6 +212,25 @@ fn seeded_boundary_violations_are_refused() {
         }
     });
     assert!(check_root_painter_allowlist(&indirect_painter).is_err());
+
+    let bakes = |user: &str| {
+        serde_json::json!({
+            "packages": [
+                {"id": "user#0.1.0", "name": user, "dependencies": []},
+                {"id": "bake#0.1.0", "name": "exact-gpu-bake", "dependencies": [{"name": "naga", "path": null}]}
+            ],
+            "workspace_members": ["user#0.1.0"],
+            "resolve": {
+                "nodes": [
+                    {"id": "user#0.1.0", "deps": [{"pkg": "bake#0.1.0", "dep_kinds": [{"kind": null}]}]},
+                    {"id": "bake#0.1.0", "deps": []}
+                ]
+            }
+        })
+    };
+    assert!(check_root_isolation(&bakes("exact-shader-build")).is_ok());
+    assert!(check_root_painter_allowlist(&bakes("exact-shader-build")).is_ok());
+    assert!(check_root_painter_allowlist(&bakes("exact-host")).is_err());
 
     // Seed (b): optional disabled dependency (listed in manifest dependencies, absent from resolve.nodes) is admitted.
     let optional_disabled = serde_json::json!({

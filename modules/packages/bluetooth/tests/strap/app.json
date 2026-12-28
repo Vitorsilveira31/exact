@@ -1,0 +1,11 @@
+{
+  "app": {"id":"dev.exact.strap","name":"Strap"},
+  "packages": ["@exact/bluetooth"],
+  "grants": ["device.bluetooth"],
+  "apple": {"launchLink":false,"permissions":{"NSBluetoothAlwaysUsageDescription":"Connect to the heart rate strap you choose."}},
+  "permissions": {
+    "android.permission.BLUETOOTH_SCAN": "Find nearby heart rate straps.",
+    "android.permission.BLUETOOTH_CONNECT": "Read your chosen strap.",
+    "android.permission.ACCESS_FINE_LOCATION": "Android 10 and 11 require location access to find nearby straps."
+  }
+}

@@ -37,6 +37,11 @@ fn pushes_str(plan: &Plan, code: Code, target: &str) -> bool {
     })
 }
 
+/// A dynamic wrap style can still select `balance` at runtime.
+pub fn tier1_text_wrap(value: &str) -> bool {
+    matches!(value, "auto" | "pretty")
+}
+
 /// Admission needs only the promoted sites. The build also reports why.
 pub(super) fn promotions<'p>(
     p: &'p Plan,
@@ -50,7 +55,9 @@ pub(super) fn promotions<'p>(
             OverflowWrap if !input && b.direct_text(p) == Some("anywhere") => {
                 "CSS overflow-wrap: anywhere (min-content and line breaks)"
             }
-            TextWrapStyle if b.direct_text(p) != Some("auto") => "CSS text-wrap: balance",
+            TextWrapStyle if !b.direct_text(p).is_some_and(tier1_text_wrap) => {
+                "CSS text-wrap: balance"
+            }
             WrapFlow => "CSS exclusions wrap-flow",
             ShapeOutside => "CSS shapes shape-outside",
             ShapeMargin => "CSS shapes shape-margin",

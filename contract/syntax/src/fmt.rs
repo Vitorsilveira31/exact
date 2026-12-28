@@ -11,7 +11,10 @@ use crate::{
     spans::VisitSpans,
     Attr, File, Lexer, Node, Span, SyntaxError, Token, TokenKind, TypeExpr,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Bound::{Excluded, Unbounded},
+};
 
 /// The preferred width; indivisible literals and comments may exceed it.
 pub const WIDTH: usize = 100;
@@ -627,7 +630,8 @@ impl<'a> Layout<'a> {
             }
         }
         // A test step's numbers are signed literals, not arithmetic:
-        // `drag 10 -4`, and `size 1200x800` is one word.
+        // `drag 10 -4`, and `size 1200x800` is one word. A layout check can subtract:
+        // `layout "guide" right - 8`.
         for step in file
             .launch
             .iter()
@@ -654,8 +658,9 @@ impl<'a> Layout<'a> {
             let line = self.tokens[start..]
                 .iter()
                 .take_while(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof));
+            let subtracts = matches!(step, crate::Step::ExpectLayout { .. });
             for (t, next) in line.clone().zip(line.skip(1)) {
-                if t.kind == TokenKind::Punct("-") {
+                if t.kind == TokenKind::Punct("-") && !subtracts {
                     self.prefixes.insert(t.span);
                 }
                 if matches!(step, crate::Step::Size { .. } | crate::Step::Resize { .. })
@@ -1073,7 +1078,14 @@ impl<'a> Layout<'a> {
         last_positional: Option<Span>,
     ) {
         self.mark_attributes(attrs);
-        let Some(last) = attrs.last() else { return };
+        // The attributes of a listed style stand in its declaration, which keeps its lines.
+        let next_item = (span.line as usize..self.lines.len())
+            .find(|&line| self.indents[line] == 0 && !self.by_line[line].is_empty())
+            .unwrap_or(self.lines.len());
+        let own: BTreeSet<Span> = (attrs.iter().map(|a| a.span))
+            .filter(|at| *at > span && at.line as usize <= next_item)
+            .collect();
+        let Some(last) = own.last() else { return };
         let start = self.position(span).unwrap();
         let mut end = start;
         let mut brackets = 0usize;
@@ -1090,7 +1102,7 @@ impl<'a> Layout<'a> {
                 {
                     return;
                 }
-                if t.span.line >= last.span.line {
+                if t.span.line >= last.line {
                     end = i;
                     break;
                 }
@@ -1113,7 +1125,10 @@ impl<'a> Layout<'a> {
             previous = Some(t);
         }
         if indent * 2 + one.chars().count() > WIDTH {
-            for (at, a) in attrs.iter().enumerate().skip(usize::from(!component)) {
+            for a in attrs.iter().skip(usize::from(!component)) {
+                if !own.contains(&a.span) {
+                    continue;
+                }
                 // Positional expressions are legal anywhere on the element's
                 // head, but not on an attribute-only continuation. Keep that
                 // prefix intact, including the normalized button label.
@@ -1140,9 +1155,10 @@ impl<'a> Layout<'a> {
                     // expression (and comments inside it) moves with it.
                     let line = a.span.line as usize - 1;
                     let delta = (indent + 1).saturating_sub(self.levels[line]);
-                    let until = attrs
-                        .get(at + 1)
-                        .map_or(end, |next| self.position(next.span).unwrap());
+                    let until = own
+                        .range((Excluded(a.span), Unbounded))
+                        .find_map(|next| self.position(*next))
+                        .unwrap_or(end);
                     let last_line = self.tokens[..until]
                         .iter()
                         .rev()
@@ -1217,7 +1233,7 @@ impl<'a> Layout<'a> {
                     && (self
                         .position(previous.span)
                         .and_then(|i| i.checked_sub(1))
-                        .is_some_and(|i| self.tokens[i].kind == TokenKind::Punct("&"))
+                        .is_some_and(|i| matches!(self.tokens[i].kind, TokenKind::Punct("&" | "(")))
                         || self
                             .lines
                             .get(previous.span.line as usize - 1)

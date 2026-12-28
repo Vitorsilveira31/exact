@@ -1,6 +1,6 @@
 final class SceneBoxView: NSView { var nodeId: UInt32 = 0 }
+final class MacBoxContent: NSView { weak var owner: SceneBoxView? }
 func macScrollDocumentNode(_ view: NSView) -> UInt32? { nil }
-func macGlassOwner(_ view: NSView) -> UInt32? { nil }
 
 struct Revision {
   struct Header { var roots = 2 }

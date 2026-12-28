@@ -23,6 +23,11 @@ pub struct Device {
     pub name: &'static str,
     /// iOS `Info.plist` usage keys, each given the purpose text.
     pub ios: &'static [&'static str],
+    /// Usage keys written only if the app gives a text. The system asks for some of the
+    /// APIs that the row admits, or apps with the grant already build without the text.
+    pub ios_optional: &'static [&'static str],
+    /// The same for macOS. The text brings `hardened` with it.
+    pub macos_optional: &'static [&'static str],
     /// iOS `Info.plist` keys set to true.
     pub ios_flags: &'static [&'static str],
     /// Android's permissions (`<uses-permission>`): the runtime ones a module
@@ -100,6 +105,8 @@ pub struct Device {
 const ROW: Device = Device {
     name: "",
     ios: &[],
+    ios_optional: &[],
+    macos_optional: &[],
     ios_flags: &[],
     android: &[],
     android_writes: &[],
@@ -126,12 +133,38 @@ const ROW: Device = Device {
 /// Every device grant. Adding a row is one entry here and no host code.
 pub const DEVICES: &[Device] = &[
     Device {
+        name: "bluetooth",
+        ios: &["NSBluetoothAlwaysUsageDescription"],
+        macos: &["NSBluetoothAlwaysUsageDescription"],
+        hardened: Some("com.apple.security.device.bluetooth"),
+        android: &[
+            "android.permission.BLUETOOTH_CONNECT",
+            "android.permission.BLUETOOTH_SCAN",
+        ],
+        android_features: &["bluetooth_le"],
+        ..ROW
+    },
+    Device {
+        name: "bluetooth-background",
+        purpose: false,
+        ios_modes: &["bluetooth-central"],
+        needs: Some("bluetooth"),
+        tvos: false,
+        ..ROW
+    },
+    Device {
         name: "microphone",
         ios: &["NSMicrophoneUsageDescription"],
         macos: &["NSMicrophoneUsageDescription"],
         hardened: Some("com.apple.security.device.audio-input"),
         web: Some("microphone"),
         android: &["android.permission.RECORD_AUDIO"],
+        ..ROW
+    },
+    Device {
+        name: "system-audio-recording",
+        macos: &["NSAudioCaptureUsageDescription"],
+        tvos: false,
         ..ROW
     },
     // @ref LLP 1133.033 D3 — a microphone capture keeps running while the app
@@ -194,7 +227,7 @@ pub const DEVICES: &[Device] = &[
     Device {
         name: "geolocation",
         ios: &["NSLocationWhenInUseUsageDescription"],
-        macos: &[
+        macos_optional: &[
             "NSLocationUsageDescription",
             "NSLocationWhenInUseUsageDescription",
         ],
@@ -214,7 +247,7 @@ pub const DEVICES: &[Device] = &[
         ios_flags: &["NSLocationDefaultAccuracyReduced"],
         // Coarse alone: a ceiling on Android, where fine can then never be asked (D7).
         android: &["android.permission.ACCESS_COARSE_LOCATION"],
-        macos: &[
+        macos_optional: &[
             "NSLocationUsageDescription",
             "NSLocationWhenInUseUsageDescription",
         ],
@@ -231,7 +264,7 @@ pub const DEVICES: &[Device] = &[
     Device {
         name: "geolocation-background",
         ios: &["NSLocationAlwaysAndWhenInUseUsageDescription"],
-        macos: &[
+        macos_optional: &[
             "NSLocationUsageDescription",
             "NSLocationWhenInUseUsageDescription",
         ],
@@ -292,7 +325,7 @@ pub const DEVICES: &[Device] = &[
     Device {
         name: "photos-add",
         ios: &["NSPhotoLibraryAddUsageDescription"],
-        macos: &[
+        macos_optional: &[
             "NSPhotoLibraryAddUsageDescription",
             "NSPhotoLibraryUsageDescription",
         ],
@@ -335,7 +368,7 @@ pub const DEVICES: &[Device] = &[
     Device {
         name: "health-read",
         ios: &["NSHealthShareUsageDescription"],
-        macos: &["NSHealthShareUsageDescription"],
+        macos_optional: &["NSHealthShareUsageDescription"],
         ios_entitlements: &["com.apple.developer.healthkit"],
         companion: Some("NSHealthUpdateUsageDescription"),
         tvos: false,
@@ -345,11 +378,30 @@ pub const DEVICES: &[Device] = &[
     Device {
         name: "health-write",
         ios: &["NSHealthUpdateUsageDescription"],
-        macos: &["NSHealthUpdateUsageDescription"],
+        macos_optional: &["NSHealthUpdateUsageDescription"],
         ios_entitlements: &["com.apple.developer.healthkit"],
         companion: Some("NSHealthShareUsageDescription"),
         tvos: false,
         keeps_no_answers: true,
+        ..ROW
+    },
+    // HealthKit wakes the app for new samples that a module observes. Apple asks the
+    // person nothing for it, and grants it only beside HealthKit itself.
+    Device {
+        name: "health-background",
+        purpose: false,
+        needs: Some("health-read"),
+        ios_entitlements: &["com.apple.developer.healthkit.background-delivery"],
+        tvos: false,
+        ..ROW
+    },
+    // Private Cloud Compute for an app's own iOS provider. Apple must approve
+    // the entitlement for the app ID before a profile can include it.
+    Device {
+        name: "private-cloud-compute",
+        purpose: false,
+        ios_entitlements: &["com.apple.developer.private-cloud-compute"],
+        tvos: false,
         ..ROW
     },
     // The person's address book, `@exact/contacts` (LLP 1133.018 D11): a
@@ -435,6 +487,8 @@ pub const DEVICES: &[Device] = &[
     // pedometer APIs'), and tvOS has none of Core Motion's streams.
     Device {
         name: "motion",
+        ios_optional: &["NSMotionUsageDescription"],
+        macos_optional: &["NSMotionUsageDescription"],
         web: Some("accelerometer"),
         policy: &["gyroscope", "magnetometer"],
         tvos: false,
@@ -514,6 +568,31 @@ pub const DEVICES: &[Device] = &[
         tvos: false,
         ..ROW
     },
+    // CloudKit, for an app's own module: nothing is asked. The line can name one
+    // container (`icloud_container`), and the signature decides the environment.
+    Device {
+        name: "cloudkit",
+        purpose: false,
+        ios_entitlements: &[ICLOUD_CONTAINERS, ICLOUD_ENVIRONMENT, ICLOUD_SERVICES],
+        ios_entitlement_values: &[(ICLOUD_SERVICES, &["CloudKit"])],
+        tvos: false,
+        ..ROW
+    },
+    // iCloud Documents, the same way. `url(forUbiquityContainerIdentifier:)` also needs
+    // the container in a key of its own.
+    Device {
+        name: "icloud-documents",
+        purpose: false,
+        ios_entitlements: &[
+            ICLOUD_CONTAINERS,
+            ICLOUD_ENVIRONMENT,
+            ICLOUD_SERVICES,
+            UBIQUITY_CONTAINERS,
+        ],
+        ios_entitlement_values: &[(ICLOUD_SERVICES, &["CloudDocuments"])],
+        tvos: false,
+        ..ROW
+    },
     // A Live Activity that the app's own Swift starts: ActivityKit asks the
     // person nothing here, and refuses an app without the key. Deviation: the
     // web has no name. iOS alone.
@@ -529,6 +608,7 @@ pub const DEVICES: &[Device] = &[
     Device {
         name: "tracking",
         ios: &["NSUserTrackingUsageDescription"],
+        ios_optional: &["NSUserTrackingMarkdownUsageDescription"],
         ..ROW
     },
     // Alarms, `@exact/alarms`'s (LLP 1133.030 D7), a declared deviation: no
@@ -596,6 +676,62 @@ pub const DEVICES: &[Device] = &[
     },
 ];
 
+pub const ICLOUD_CONTAINERS: &str = "com.apple.developer.icloud-container-identifiers";
+pub const ICLOUD_ENVIRONMENT: &str = "com.apple.developer.icloud-container-environment";
+pub const ICLOUD_SERVICES: &str = "com.apple.developer.icloud-services";
+pub const UBIQUITY_CONTAINERS: &str = "com.apple.developer.ubiquity-container-identifiers";
+
+/// The grants whose line can name an iCloud container.
+pub const ICLOUD_GRANTS: [&str; 2] = [CLOUDKIT, ICLOUD_DOCUMENTS];
+pub const CLOUDKIT: &str = "device.cloudkit";
+pub const ICLOUD_DOCUMENTS: &str = "device.icloud-documents";
+
+/// The container that the lines of one of `ICLOUD_GRANTS` name, or an error for each
+/// malformed line. `None` stands for `iCloud.` and the iOS bundle ID.
+/// The store publisher repeats this rule, and both answer `cloudkit_grants.json`.
+pub fn icloud_container<'a>(
+    grant: &str,
+    lines: impl IntoIterator<Item = &'a str>,
+) -> Result<Option<&'a str>, Vec<String>> {
+    let (mut found, mut errors) = (None, Vec::new());
+    for line in lines {
+        let mut words = line.split_whitespace();
+        if words.next() != Some(grant) {
+            continue;
+        }
+        let container = words.next();
+        let valid = container.is_none_or(|name| {
+            name.strip_prefix("iCloud.").is_some_and(|id| {
+                id.split('.').all(|label| {
+                    !label.is_empty()
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                })
+            })
+        });
+        if !valid || words.next().is_some() {
+            errors.push(format!(
+                "`{line}`: write `{grant}`, or `{grant} iCloud.<name>` for a container other than `iCloud.<bundle ID>`"
+            ));
+            continue;
+        }
+        if let Some(first) = found.replace(container) {
+            let name = |c: Option<&'a str>| c.unwrap_or("iCloud.<bundle ID>");
+            errors.push(format!(
+                "`{grant}` is granted twice, for `{}` and `{}`: keep one line",
+                name(first),
+                name(container)
+            ));
+        }
+    }
+    if errors.is_empty() {
+        Ok(found.flatten())
+    } else {
+        Err(errors)
+    }
+}
+
 /// One `device.<name> <key>` line.
 #[derive(Debug, PartialEq, Eq)]
 pub struct DeviceGrant<'a> {
@@ -635,7 +771,11 @@ pub fn device_grants(spec: &str) -> Result<Vec<DeviceGrant<'_>>, Vec<String>> {
             continue;
         }
         if !device.purpose {
-            match words.next() {
+            // `icloud_container` reads the rest of its lines below.
+            let container = ICLOUD_GRANTS
+                .iter()
+                .any(|g| g.strip_prefix("device.") == Some(name));
+            match words.next().filter(|_| !container) {
                 Some(word) => errors.push(format!(
                     "`{line}`: nothing asks the person for `device.{name}`, so its line names no purpose: write `device.{name}` (not `{word}`)"
                 )),
@@ -661,6 +801,14 @@ pub fn device_grants(spec: &str) -> Result<Vec<DeviceGrant<'_>>, Vec<String>> {
             Some(_) => {}
             None => grants.push(DeviceGrant { device, purpose }),
         }
+    }
+    for grant in ICLOUD_GRANTS {
+        errors.extend(
+            icloud_container(grant, spec.lines())
+                .err()
+                .into_iter()
+                .flatten(),
+        );
     }
     for g in &grants {
         if let Some(needed) = g.device.needs {
@@ -863,6 +1011,42 @@ mod tests {
         assert!(!row.tvos && row.ios.is_empty() && row.macos.is_empty() && row.web.is_none());
         let errors = device_grants("device.shareplay purpose.play").unwrap_err();
         assert!(errors[0].contains("names no purpose"), "{errors:?}");
+    }
+
+    /// The store publisher's tests read the same cases.
+    #[test]
+    fn seeded_each_icloud_grant_takes_one_container_and_reports_each_line_once() {
+        for grant in ICLOUD_GRANTS {
+            each_case_of(grant);
+            let row = device_grants(grant).unwrap()[0].device;
+            assert!(!row.tvos && row.ios.is_empty() && row.web.is_none());
+        }
+        // Each grant has a container of its own.
+        let both = "device.cloudkit iCloud.a\ndevice.icloud-documents iCloud.b";
+        assert_eq!(device_grants(both).unwrap().len(), 2);
+    }
+
+    fn each_case_of(grant: &str) {
+        let cases = include_str!("cloudkit_grants.json").replace("device.cloudkit", grant);
+        let cases: serde_json::Value = serde_json::from_str(&cases).unwrap();
+        for case in cases.as_array().unwrap() {
+            let texts = |key: &str| {
+                let items = case[key].as_array().into_iter().flatten();
+                items.map(|v| v.as_str().unwrap()).collect::<Vec<_>>()
+            };
+            let (lines, refused) = (texts("grants"), texts("refused"));
+            let found = icloud_container(grant, lines.iter().copied());
+            if refused.is_empty() {
+                assert_eq!(found, Ok(case["container"].as_str()), "{case}");
+                continue;
+            }
+            let errors = found.unwrap_err();
+            assert_eq!(errors.len(), refused.len(), "{errors:?}");
+            for (error, says) in errors.iter().zip(refused) {
+                assert!(error.contains(says), "{error}");
+            }
+            assert_eq!(device_grants(&lines.join("\n")), Err(errors));
+        }
     }
 
     #[test]

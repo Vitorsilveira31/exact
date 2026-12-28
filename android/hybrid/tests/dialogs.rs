@@ -17,6 +17,31 @@ mod route_sheets;
 #[path = "dialogs/prompts.rs"]
 mod prompts;
 
+#[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/backdrops.rs"]
+mod backdrops;
+
+#[cfg(all(exact_native, exact_dialogs))]
+#[path = "dialogs/bound.rs"]
+mod bound;
+
+#[cfg(all(exact_native, exact_dialogs, exact_android_canvas))]
+#[path = "dialogs/menus.rs"]
+mod menus;
+
+#[cfg(all(exact_native, exact_dialogs, exact_android_canvas))]
+#[path = "dialogs/popover_stack.rs"]
+mod popover_stack;
+
+#[cfg(all(
+    exact_native,
+    exact_android_canvas,
+    exact_context_events,
+    exact_popover_anchor
+))]
+#[path = "dialogs/context_menus.rs"]
+mod context_menus;
+
 #[cfg(not(exact_dialogs))]
 #[path = "dialogs/unlinked.rs"]
 mod unlinked;
@@ -42,7 +67,7 @@ mod dialog_tests {
             .encode()
     }
 
-    fn pump_all(session: &mut Session, mirror: &mut Mirror) -> Vec<Vec<u8>> {
+    pub(super) fn pump_all(session: &mut Session, mirror: &mut Mirror) -> Vec<Vec<u8>> {
         let mut deltas = Vec::new();
         while let Some(delta) = session.take_and_acknowledge_delta() {
             mirror.apply(&delta);
@@ -52,28 +77,10 @@ mod dialog_tests {
         deltas
     }
 
-    #[test]
-    fn menu_invocations_open_only_on_an_opening_command() {
-        let bytes = compile_plan(
-            r#"component App
-  state mounted = false
-  action mount
-    mounted = true
-  view
-    column
-      button "Idle" commandfor="m" testId="idle"
-      button "Open" commandfor="m" command="show-popover" testId="open"
-      button "Toggle" commandfor="m" command="toggle-popover" testId="toggle"
-      column id="m" popover="auto" role="menu"
-        button "Done" commandfor="m" command="hide-popover" testId="hide"
-      button "Mount" commandfor="d" command="show-modal" press=mount testId="mount"
-      if mounted
-        dialog id="d"
-          text "First press"
-"#,
-        );
+    /// Presses each button in turn and compares the count of open windows after it.
+    fn check_open_windows(source: &str, presses: &[(&str, usize)]) {
         let mut session = Session::boot(
-            &bytes,
+            &compile_plan(source),
             1,
             viewport(),
             SafeAreaInsets::default(),
@@ -82,14 +89,8 @@ mod dialog_tests {
         .unwrap();
         let mut scene = Mirror::default();
         pump_all(&mut session, &mut scene);
-        for (time, name, count) in [
-            (1, "idle", 0),
-            (2, "open", 1),
-            (3, "hide", 0),
-            (4, "toggle", 1),
-            (5, "hide", 0),
-            (6, "mount", 1),
-        ] {
+        assert!(session.last_error().is_empty(), "{}", session.last_error());
+        for (time, &(name, count)) in (1..).zip(presses) {
             let node = scene.any_by_test_id(name)[0];
             assert!(session.press(scene.revision, node, scene.nodes[&node].generation, time));
             pump_all(&mut session, &mut scene);
@@ -101,8 +102,53 @@ mod dialog_tests {
         }
     }
 
+    #[test]
+    fn dialog_invocations_open_only_on_an_opening_command() {
+        check_open_windows(
+            r#"component App
+  state mounted = false
+  action mount
+    mounted = true
+  view
+    column
+      button "Idle" commandfor="d" testId="idle"
+      button "Open" commandfor="d" command="show-modal" testId="open"
+      dialog id="d"
+        button "Done" commandfor="d" command="close" testId="close"
+      button "Mount" commandfor="late" command="show-modal" press=mount testId="mount"
+      if mounted
+        dialog id="late"
+          text "First press"
+"#,
+            &[("idle", 0), ("open", 1), ("close", 0), ("mount", 1)],
+        );
+    }
+
     #[cfg(exact_android_canvas)]
-    fn boot_popovers(source: &str) -> (Session, Mirror) {
+    #[test]
+    fn menu_invocations_open_only_on_an_opening_command() {
+        check_open_windows(
+            r#"component App
+  view
+    column
+      button "Idle" commandfor="m" testId="idle"
+      button "Open" commandfor="m" command="show-popover" testId="open"
+      button "Toggle" commandfor="m" command="toggle-popover" testId="toggle"
+      column id="m" popover="auto" role="menu"
+        button "Done" commandfor="m" command="hide-popover" testId="hide"
+"#,
+            &[
+                ("idle", 0),
+                ("open", 1),
+                ("hide", 0),
+                ("toggle", 1),
+                ("hide", 0),
+            ],
+        );
+    }
+
+    #[cfg(exact_android_canvas)]
+    pub(super) fn boot_popovers(source: &str) -> (Session, Mirror) {
         let mut session = Session::boot(
             &compile_plan(source),
             1,
@@ -299,119 +345,135 @@ mod dialog_tests {
         }
     }
 
-    #[cfg(exact_android_canvas)]
+    #[cfg(all(exact_android_canvas, exact_native, exact_popover_anchor))]
     #[test]
-    fn sheet_footer_follows_the_canvas_and_releases_its_height_on_close() {
-        let bytes = compile_plan(
-            r##"component App:
+    fn a_popover_carries_the_box_it_names_its_button_and_its_area() {
+        let source = r#"component App:
+  state shown = true
+  state mirrored = false
+  action drop:
+    shown = false
+  action turn:
+    mirrored = !mirrored
   view:
-    column(height="100%", testId="page"):
-      button("Open", commandfor="sheet", command="show-modal", testId="open")
-      dialog(id="sheet", background-color="#203040", width="100%", height="100%", navigationDetent="95%", navigationGrabber="hidden"):
-        column(height="100%", width="100%"):
-          text("Fixed header", padding=16)
-          scroll(flex=1, min-height=0, overflow-y="auto", testId="list"):
-            column(height=1400)
-          button("Close footer", commandfor="sheet", command="close", height=60, testId="close")
-"##,
-        );
-        let mut session = Session::boot(
-            &bytes,
-            1,
-            viewport(),
-            SafeAreaInsets::default(),
-            FixedMeasure,
-        )
-        .unwrap();
-        let mut scene = Mirror::default();
-        pump_all(&mut session, &mut scene);
-        let open = scene.by_test_id("open").unwrap();
-        assert!(session.press(scene.revision, open, scene.nodes[&open].generation, 1));
-        pump_all(&mut session, &mut scene);
-        let sheet = scene.dialogs.as_ref().unwrap().open_stack[0];
-        let generation = scene.nodes[&sheet].generation;
-        let list = scene.any_by_test_id("list")[0];
-        let close = scene.any_by_test_id("close")[0];
-        let page = scene.any_by_test_id("page")[0];
-        for height in [801.75, 420., 760.] {
-            session.resize_sheet(sheet, generation, viewport().width, height);
-            pump_all(&mut session, &mut scene);
-            let [_, top, _, h] = scene.nodes[&close].frame;
-            let [_, y, _, visible] = scene.nodes[&list].frame;
-            assert_eq!(scene.nodes[&sheet].background, 0xff203040);
-            assert_eq!(top + h, height);
-            assert_eq!(h, 60.);
-            assert_eq!(y + visible, top);
-            assert_eq!(scene.nodes[&page].frame[3], viewport().height);
-            session.resize_sheet(sheet, generation, viewport().width, height);
-            session.resize_sheet(sheet, generation + 1, viewport().width, 100.);
-            assert!(session.take_delta().is_none());
+    column:
+      for id in ["A", "B"] key=id:
+        column:
+          row anchor-name="--field" testId=`field-${id}`:
+            button `Open ${id}` popovertarget=`panel-${id}` testId=`open-${id}`
+          column id=`panel-${id}` popover="auto" position-anchor="--field" aria-label="Panel":
+            button "Turn" press=turn testId=`turn-${id}`
+            button "Hide" popovertarget=`panel-${id}` popovertargetaction="hide" testId=`hide-${id}`
+      column width=40 height=4
+      button "Late" popovertarget="late" testId="open-late"
+      if shown:
+        row anchor-name="--late" testId="late-box":
+          text "Late"
+      column id="late" popover="manual" position-anchor="--late" position-area="top span-left" aria-label="Late":
+        button "Drop" press=drop testId="drop"
+        button "Leave" press=drop popovertarget="late" popovertargetaction="hide" testId="leave"
+      button "Plain" popovertarget="plain" testId="open-plain"
+      column id="plain" popover="auto" position-area="top" aria-label="Plain":
+        button "Hide" popovertarget="plain" popovertargetaction="hide" testId="hide-plain"
+"#;
+        let mut now = 0;
+        let mut press = |(session, scene): &mut (Session, Mirror), name: &str| {
+            now += 1;
+            let node = scene.any_by_test_id(name)[0];
+            assert!(session.press(scene.revision, node, scene.nodes[&node].generation, now));
+            pump_all(session, scene);
+        };
+        // The one open popover, and what a node of the page is called in it.
+        let place = |(_, scene): &(Session, Mirror), names: [&str; 2]| {
+            let tail = scene.dialogs.as_ref().unwrap();
+            let row = |id| tail.dialogs.iter().find(|row| row.node == id).unwrap();
+            let [open] = tail.open_stack[..] else {
+                panic!("{:?}", tail.open_stack)
+            };
+            let [anchor, button] = names.map(|name| scene.any_by_test_id(name).first().copied());
+            let place = row(open).place;
+            assert_eq!(
+                place.map(|p| [p[0], p[1]]),
+                Some([anchor.unwrap_or(0), button.unwrap_or(0)]),
+                "{names:?}"
+            );
+            place.unwrap()[2]
+        };
+        const ABOVE: u32 = 1;
+        const BELOW: u32 = 2;
+        let extends = |toward: u32| toward << 3;
+        // The buttons keep one direction, as their captions need it to be fixed.
+        let turned = source.replace(" testId=", r#" direction="ltr" testId="#);
+        for (dir, line_end) in [
+            ("\"ltr\"", 4),
+            ("\"rtl\"", 3),
+            ("(mirrored ? \"rtl\" : \"ltr\")", 4),
+        ] {
+            let page = format!("    column direction={dir}:");
+            let source = turned.replacen("    column:", &page, 1);
+            let mut app = boot_popovers(&source);
+            for row in ["A", "B"] {
+                let button = format!("open-{row}");
+                press(&mut app, &button);
+                let area = place(&app, [&format!("field-{row}"), &button]);
+                assert_eq!(area, BELOW | extends(line_end), "{dir}");
+                if dir.contains("mirrored") {
+                    for line_end in [3, 4] {
+                        press(&mut app, &format!("turn-{row}"));
+                        let area = place(&app, [&format!("field-{row}"), &button]);
+                        assert_eq!(area, BELOW | extends(line_end), "turned while open");
+                    }
+                }
+                press(&mut app, &format!("hide-{row}"));
+            }
+            press(&mut app, "open-late");
+            let names = ["late-box", "open-late"];
+            // `span-left` stays left in both directions.
+            assert_eq!(place(&app, names), ABOVE | extends(3), "{dir}");
+            press(&mut app, "drop");
+            assert!(app.1.any_by_test_id("late-box").is_empty());
+            place(&app, names);
+            press(&mut app, "leave");
+            press(&mut app, "open-plain");
+            let tail = app.1.dialogs.as_ref().unwrap();
+            assert!(tail.dialogs.iter().all(|row| row.place.is_none()));
         }
-        assert!(session.press(scene.revision, close, scene.nodes[&close].generation, 2));
-        pump_all(&mut session, &mut scene);
-        assert_eq!(scene.nodes[&sheet].frame[3], viewport().height);
-        session.resize_sheet(sheet, generation, viewport().width, 100.);
-        assert!(session.take_delta().is_none());
+        // A press that closes the popover and removes its box must not move it on the way out.
+        let menu = source
+            .replace(
+                "popover=\"manual\" position-anchor",
+                "popover=\"auto\" role=\"menu\" position-anchor",
+            )
+            .replace(
+                "popovertarget=\"late\" popovertargetaction=\"hide\"",
+                "commandfor=\"ask\" command=\"show-modal\"",
+            )
+            + r#"      dialog id="ask" aria-label="Ask":
+        button "Done" commandfor="ask" command="close"
+"#;
+        for (source, left_open) in [(source, 0), (&menu, 1)] {
+            let (mut session, mut scene) = boot_popovers(source);
+            let mut held = 0;
+            for name in ["open-late", "leave"] {
+                let node = scene.any_by_test_id(name)[0];
+                assert!(session.press(scene.revision, node, scene.nodes[&node].generation, 99));
+                while let Some(delta) = session.take_and_acknowledge_delta() {
+                    scene.apply(&delta);
+                    let tail = scene.dialogs.as_ref().unwrap();
+                    let row = tail.dialogs.iter().find(|row| row.place.is_some());
+                    let place = row.filter(|row| tail.open_stack.contains(&row.node));
+                    if let Some([anchor, ..]) = place.and_then(|row| row.place) {
+                        assert_ne!(anchor, 0, "{name}");
+                        held += u32::from(anchor == u32::MAX);
+                    }
+                }
+            }
+            assert_eq!(held, 1);
+            assert_eq!(scene.dialogs.as_ref().unwrap().open_stack.len(), left_open);
+        }
     }
 
-    #[test]
-    fn default_sheet_and_its_content_follow_the_window_width() {
-        let bytes = compile_plan(
-            r#"
-component App:
-  view:
-    column(padding=20, gap=12):
-      button("Open a sheet", commandfor="sheet", command="show-modal", testId="open")
-      dialog(id="sheet"):
-        column(padding=20, gap=12, testId="body"):
-          text("A dialog")
-          button("Close", commandfor="sheet", command="close", testId="close")
-      dialog(id="fixed", width=240, testId="fixed"):
-        text("Fixed")
-      dialog(id="limited", max-width=420, testId="limited"):
-        text("Limited")
-"#,
-        );
-        let mut session = Session::boot(
-            &bytes,
-            1,
-            viewport(),
-            SafeAreaInsets::default(),
-            FixedMeasure,
-        )
-        .unwrap();
-        let mut mirror = Mirror::default();
-        pump_all(&mut session, &mut mirror);
-        let open = mirror.by_test_id("open").unwrap();
-        assert!(session.press(mirror.revision, open, mirror.nodes[&open].generation, 1));
-        pump_all(&mut session, &mut mirror);
-        let tail = mirror.dialogs.as_ref().unwrap();
-        let row = tail.dialogs.iter().find(|row| row.open).unwrap();
-        assert_eq!((row.kind, row.closedby, row.grabber), (1, 1, 0));
-        assert!(row.detents.is_empty());
-        let sheet = row.node;
-        let check = |scene: &Mirror, available: f32| {
-            let frame = |id: &str| scene.nodes[&scene.any_by_test_id(id)[0]].frame;
-            let [_, _, w, h] = scene.nodes[&sheet].frame;
-            assert_eq!(w, available);
-            assert!(h > 0. && h < viewport().height);
-            assert_eq!(frame("body"), [0., 0., w, h]);
-            assert_eq!(frame("close")[2], w - 40.);
-            assert_eq!(frame("fixed")[2], 240.);
-            assert_eq!(frame("limited")[2], available.min(420.));
-        };
-        check(&mirror, viewport().width);
-        let wider = Viewport {
-            width: 540.,
-            ..viewport()
-        };
-        assert!(session.resize(wider, SafeAreaInsets::default(), 2));
-        pump_all(&mut session, &mut mirror);
-        check(&mirror, wider.width);
-        assert!(session.dismiss_dialog(sheet, mirror.nodes[&sheet].generation, true, 3));
-        pump_all(&mut session, &mut mirror);
-        assert!(mirror.dialogs.as_ref().unwrap().open_stack.is_empty());
-    }
+    mod sheet_layout;
 
     /// Two always-mounted `<dialog id="..." closedby="any">` elements alongside invoker buttons
     /// must remain hidden while closed (never painted inline at `(0, 0)` over page content),

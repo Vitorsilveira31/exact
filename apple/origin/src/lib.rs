@@ -386,6 +386,8 @@ fn open_styled(
     }
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     collecting.set_display_scale(exact_apple_session::display::scale());
+    #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+    collecting.set_delivery(exact_apple_session::bundle_delivery());
     Ok(OriginEngine(collecting))
 }
 

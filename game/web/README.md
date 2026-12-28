@@ -102,9 +102,17 @@ and gesture retries, 5 for device bindings, 17 for startup and frame pacing,
 2 for input timestamps, 2 for GPU features, 1 for gamepad polling, 2 for
 pointer capture, 3 for text, 19 for render scale, 8 for optional pipeline
 hints, 12 for retiring a worker with pending requests, 7 for typed input
-refusals and 14 for capacity signals. The combined limit is 582 lines.
+refusals, 14 for capacity signals and 10 for multi-touch. The combined limit
+is 592 lines.
 The build and embed tests read both the combined and shipped script
 limits from `runtimeCeilings`.
+
+The preview and page builders share path checks in `game/dev/place.mjs`
+and loader validation and worker generation in `game/dev/presentation.mjs`.
+These sources sit outside the line counts above. Only a page that declares
+`presentation` receives the loader and the generated handoff in its worker.
+The delivery measures both in the page's compressed bytes. The source
+checks for `host.mjs` and `worker.mjs` measure the templates before generation.
 
 | What the lines cover | Rust | Shipped JS | Build script |
 |---|---:|---:|---:|
@@ -128,6 +136,7 @@ limits from `runtimeCeilings`.
 | Standalone game paths and proof-only exports using 15 spare Rust lines (LLP 1183.009 O1, O4) | 14 | | 2 + 1 |
 | Game bindings, page input and export checks | 118 | 49 | 3 |
 | Held actions, rebinding errors, pointer buttons, key releases and key target | 13 | 24 | 1 |
+| A slot for each contact on a page with `multiTouch` | 11 | 28 | 1 |
 | Removing device code entirely on pages without bindings | | 2 | 1 |
 | Pointer capture and release, relative travel, wheel steps and device resume | 76 | 68 | |
 | Scaled bindings, wheel exports, capture cleanup and notifications | 20 | 20 | 2 |
@@ -258,9 +267,10 @@ The picture mutation runs inside the binding before its synchronous consume.
 
 The browser check logs each step, its wait and elapsed milliseconds to stderr.
 Launch, debugger connection, page creation, navigation and page scripts each have
-15 seconds; an acceptance group has 60 seconds; close and cleanup each have
-5 seconds; a build command has 120 seconds. A missed deadline fails the run and
-blocks further test work. Cleanup still runs, terminating only owned children.
+15 seconds. An acceptance group has 60 seconds.
+Commands that compile code have ten minutes. Other check commands have 120 seconds.
+A missed deadline fails the run and blocks further test work. Cleanup still runs,
+terminating only owned children.
 The final stdout line reports the verdict, cleanup and total elapsed milliseconds.
 
 The check owns Chromium through Bun and connects Playwright over a native

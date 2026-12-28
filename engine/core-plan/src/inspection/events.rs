@@ -1,4 +1,4 @@
-//! The timers, module events, sequences and routes of a plan.
+//! The timers, module events, sequences, routes and swipe haptics of a plan.
 use super::*;
 
 pub(super) fn inspect<const SELECT: u32>(
@@ -38,4 +38,20 @@ pub(super) fn inspect<const SELECT: u32>(
             record(key, 1);
         }
     }
+}
+
+/// The haptics that swipe rows ask for.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+pub(super) fn swipe_haptics(
+    p: &Plan,
+    a: &mut Admission,
+    site: &mut impl FnMut(AdmissionSite, &str),
+) {
+    use presentation::{swipe_cue, SWIPE_HAPTIC};
+    presentation::gesture_option_sites(p, swipe_cue, |at| {
+        if let Some(at) = at {
+            site(at, SWIPE_HAPTIC);
+        }
+        a.count_str(SWIPE_HAPTIC, 1, true);
+    });
 }

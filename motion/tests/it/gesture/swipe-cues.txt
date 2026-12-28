@@ -1,0 +1,36 @@
+# The cues of a swipe with a knee of 64, for the motion crate and for the page's own rule.
+# Side, choice, then each distance from where the drag began. ! is a light cue, * the cue of a
+# commit, and =word another choice under the finger. Last, the swipe that the release sends.
+both both 90! 30! none
+both both -90! -30! none
+both both 90! 30! 90! right
+left both 90 -90! -30! none
+right both -90 90! 30! none
+# The card stands at 67.2 and at 64.4, short of where the hysteresis ends.
+both both 80! 30! none
+both both 66! 30! none
+both both 65! 62 66 61 65 right
+both both 90! 63! 66 62 65 right
+both both 90! 63! 90! right
+both both 90! -90!! left
+both none 90 30 none
+both none 90 right
+both outward 90* 30 none
+both outward 66* 30 66* right
+both outward -90* -63 -90 left
+both none 40 =both 90! 30! none
+both none 90 =both 95 30! none
+both both 90! =none 30 90 =both 30! none
+both both 90! =none 80 right
+both outward 90* =both 30! none
+both both 90! =outward 30 90* right
+# A knee within 4 of the start still plays at the distance that commits, and again from rest.
+knee=3 both outward 2 0 none
+knee=3 both outward 3* 0 3* right
+knee=3 both outward -3* 3* right
+knee=4 left outward 4 -4* left
+knee=4 both outward 3 none
+knee=4 both both 4! 1! none
+knee=5 both outward 5* 0 none
+knee=5 right outward 4 none
+knee=1% both outward 2 3* right

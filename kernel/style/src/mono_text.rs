@@ -33,6 +33,7 @@ struct TextRows {
     line_height: crate::LineHeight,
     letter_spacing: f32,
     font_variant_numeric: u8,
+    font_variant_caps: crate::FontVariantCaps,
     font_variant_ligatures: u8,
     font_features: crate::style::FontFeatures,
 }
@@ -50,6 +51,7 @@ impl TextRows {
             line_height: s.line_height,
             letter_spacing: s.letter_spacing,
             font_variant_numeric: s.font_variant_numeric,
+            font_variant_caps: s.font_variant_caps,
             font_variant_ligatures: s.font_variant_ligatures,
             font_features: s.font_feature_settings,
         }
@@ -86,6 +88,9 @@ impl TextRows {
         if mask.has(StyleId::FontVariantNumeric) {
             self.font_variant_numeric = s.font_variant_numeric;
         }
+        if mask.has(StyleId::FontVariantCaps) {
+            self.font_variant_caps = s.font_variant_caps;
+        }
         if mask.has(StyleId::FontVariantLigatures) {
             self.font_variant_ligatures = s.font_variant_ligatures;
         }
@@ -106,9 +111,11 @@ impl TextRows {
             line_height: self.line_height.resolve(self.font_size),
             letter_spacing: self.letter_spacing,
             font_variant_numeric: self.font_variant_numeric,
+            font_variant_caps: self.font_variant_caps,
             font_variant_ligatures: self.font_variant_ligatures,
             font_features: self.font_features,
             bold_text: false,
+            language: Default::default(),
         }
     }
 }

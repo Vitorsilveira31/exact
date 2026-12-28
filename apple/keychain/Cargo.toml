@@ -1,0 +1,18 @@
+[package]
+name = "exact-apple-keychain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The Apple Keychain layer: the Security calls behind one generic-password item, the owner-only lease files kept beside them, and the store of the secrets an app.ts keeps (LLP 1172.009.000 D3 to D5). It names no sign-in code, so an app that keeps a secret links it without the sign-in unit (LLP 1172.009 P9)"
+
+[lib]
+# The crate has no doc tests; its checks are its unit and integration tests.
+doctest = false
+
+[dependencies]
+exact-grants = { path = "../../grants" }
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

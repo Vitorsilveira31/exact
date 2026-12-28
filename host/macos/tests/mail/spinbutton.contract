@@ -1,0 +1,27 @@
+component App:
+  state quantity = 2
+  state locked = false
+  state plain = false
+  state rows = ["a", "b"]
+  action adjust(key: string):
+    if key == "ArrowUp":
+      quantity = quantity + 1
+    elif key == "ArrowDown":
+      quantity = quantity - 1
+  action reset:
+    quantity = 2
+  action lock:
+    locked = !locked
+  action flatten:
+    plain = !plain
+  view:
+    column padding=24 gap=12:
+      column role="spinbutton" tabindex=0 keydown=adjust disabled=locked aria-label="Boxes" aria-valuenow=quantity aria-valuetext=(quantity == 2 ? "2 boxes" : "") aria-actions="reset" testId="boxes":
+        text `${quantity}` testId="shown"
+      column role=(plain ? "group" : "spinbutton") tabindex=0 keydown=adjust aria-label="Size" aria-valuetext="Small" testId="size"
+      button "Reset" id="reset" press=reset testId="reset"
+      button "Lock" press=lock testId="lock"
+      button "Flatten" press=flatten testId="flatten"
+      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for row in rows key=row:
+          text row height=20

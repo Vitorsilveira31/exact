@@ -1,0 +1,9 @@
+type ShaderState = { ready: boolean, error: string }
+
+module:
+  view shader-canvas:
+    prop src: string
+    prop renderScale: number?
+    prop maxFps: number?
+    prop playbackRate: number?
+    prop alphaMode: string?

@@ -73,14 +73,33 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<(ActionsId, Vec<Value>, Context<Value>), ActionError> {
         #[cfg(exact_list_selection)]
         if const { SELECT & crate::WINDOWS != 0 } {
-            if let Some(selection) = self.row_selection(target).filter(|row| row.editing()) {
-                let (action, args) = selection.press(mouse());
-                return Ok((action, args, Context::default()));
+            if let Some(row) = self.row_selection(target).filter(|row| row.editing()) {
+                return Ok(self.press_row(&row, mouse()));
             }
         }
         let (action, mut args, context) = self.invocation(target, EventKind::Press, None)?;
-        if args.len() < self.plan.action(action).params.len as usize {
-            args.push(mouse().unwrap_or_else(|| mouse_record(0, 0., 0., 0., [0.; 2])));
+        let params = self.plan.action(action).params;
+        if args.len() < params.len as usize {
+            let last = params.iter().last();
+            let ranges = crate::TEXT_RANGES
+                && last.is_some_and(|p| self.plan.is_text_range(self.plan.param(p).ty));
+            args.push(if ranges {
+                // Only the host of an editor has a range to give.
+                (mouse().filter(|v| matches!(v, Value::Record(fields) if fields.len() == 3)))
+                    .unwrap_or_else(|| {
+                        let zero = || Value::Number(0.);
+                        Value::record(vec![zero(), zero(), Value::str("")])
+                    })
+            } else {
+                mouse().unwrap_or_else(|| {
+                    let record = mouse_record(0, 0., 0., 0., [0.; 2]);
+                    if crate::EVENT_FACTS {
+                        with_facts(record, self.press_facts(target, None))
+                    } else {
+                        record
+                    }
+                })
+            });
         }
         Ok((action, args, context))
     }
@@ -286,10 +305,26 @@ impl<'a, const DATA: bool, const SELECT: u32> Image<'a, DATA, SELECT> {
         Ok(())
     }
 
-    pub(super) fn intents(self) -> Result<ActionIntents, ActionError> {
+    pub(super) fn intents(mut self) -> Result<ActionIntents, ActionError> {
         if DATA {
-            for send in &self.turn.sends {
-                send.check_arguments().map_err(ActionError::Trap)?;
+            for send in &mut self.turn.sends {
+                if let Err(trap) = send.check_arguments() {
+                    #[cfg(all(
+                        not(exact_core_no_std),
+                        any(not(exact_core_product), exact_activities)
+                    ))]
+                    if self.allowed.is_some_and(|(plan, _)| {
+                        crate::queries::sends_activity(plan.str(send.source))
+                    }) {
+                        // An empty argument descriptor preserves the ticket for an ordered
+                        // encoding refusal without putting a non-finite number on the wire.
+                        send.args.clear();
+                        send.args.push(Value::str(""));
+                        send.check_arguments().map_err(ActionError::Trap)?;
+                        continue;
+                    }
+                    return Err(ActionError::Trap(trap));
+                }
             }
         }
         Ok(self.turn)

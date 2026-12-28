@@ -627,26 +627,26 @@ fn seed_patch_registered_and_applies() {
         reg.contains_seed(SEED_NAME),
         "{SEED_NAME} must be registered in apple/tests/seed_patches.json"
     );
-    let source = fs::read_to_string(root().join("apple/swift/ApplierApply.swift"))
-        .expect("read apple/swift/ApplierApply.swift");
+    let source = fs::read_to_string(root().join("apple/swift/ApplierMount.swift"))
+        .expect("read apple/swift/ApplierMount.swift");
     let patched = build::seed_patches::apply_to_source(
-        "ApplierApply.swift",
+        "ApplierMount.swift",
         &source,
         build::seed_patches::SeedSelection::Only(SEED_NAME),
     )
-    .expect("apply ios-inactive-route-paint-through patch to ApplierApply.swift");
+    .expect("apply ios-inactive-route-paint-through patch to ApplierMount.swift");
     assert!(
         patched.contains(&format!("seeded(\"{SEED_NAME}\")")),
-        "patched ApplierApply.swift must guard entryPlacement with {SEED_NAME}"
+        "patched ApplierMount.swift must guard entryPlacement with {SEED_NAME}"
     );
     let all = build::seed_patches::apply_to_source(
-        "ApplierApply.swift",
+        "ApplierMount.swift",
         &source,
         build::seed_patches::SeedSelection::All,
     )
-    .expect("apply all seed patches to ApplierApply.swift");
+    .expect("apply all seed patches to ApplierMount.swift");
     assert!(
         all.contains(&format!("seeded(\"{SEED_NAME}\")")),
-        "SeedSelection::All must keep {SEED_NAME} in ApplierApply.swift"
+        "SeedSelection::All must keep {SEED_NAME} in ApplierMount.swift"
     );
 }

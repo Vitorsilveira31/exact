@@ -1,5 +1,8 @@
 import UIKit
 
+// An inline link can select HREFS without the standalone control’s label reader.
+@MainActor private func controlLabel(_: some UIView) -> UILabel? { nil }
+
 #if SNAP
   private final class NarrowRail: SnapScroll {
     var coasting = false
@@ -176,7 +179,10 @@ final class AppearanceChecks {
 
   func next() {
     guard let host = host else { return }
-    if host.snapshot == nil || host.acknowledgement != nil {
+    let cover = CommandLine.arguments.contains("--glyph-cover")
+    if host.snapshot == nil || host.acknowledgement != nil
+      || (cover && host.snapshot?.header.revision == paintRevision)
+    {
       ticks += 1
       if ticks > 100 {
         check(false, "did not settle")
@@ -187,6 +193,41 @@ final class AppearanceChecks {
       return
     }
     ticks = 0
+    if cover, let snapshot = host.snapshot {
+      let steps: [(String?, Int?)] = [
+        ("Cover", 0), ("Hide", nil), ("Show", nil), ("Cover", 1), (nil, 2),
+      ]
+      let (action, count) = steps[stage]
+      if let count {
+        guard
+          let (id, label) = host.views.first(where: {
+            snapshot.text($0.key) == "Tapped \(count) times"
+          }), type(of: label) == host.tier2TextViewType(id),
+          let control = button("Cover"), let window = host.window
+        else {
+          check(false, "missing cover or glyph text for count \(count)")
+          return finish()
+        }
+        let siblings = label.superview?.subviews ?? []
+        check(
+          siblings.filter { $0 === control || $0 === label } == [label, control],
+          "cover must paint above glyph text")
+        let rect = label.convert(label.bounds, to: window)
+        let target = window.hitTest(CGPoint(x: rect.midX, y: rect.midY), with: nil)
+        check(target === control, "expected cover, hit \(String(describing: target))")
+        if target !== control { return finish() }
+      }
+      guard let action else { return finish() }
+      guard let control = button(action) else {
+        check(false, "missing \(action)")
+        return finish()
+      }
+      paintRevision = snapshot.header.revision
+      stage += 1
+      control.sendActions(for: .touchUpInside)
+      DispatchQueue.main.async { self.next() }
+      return
+    }
     if CommandLine.arguments.contains("--reader") {
       readSelection(host)
       return
@@ -201,6 +242,10 @@ final class AppearanceChecks {
       || CommandLine.arguments.contains("--paint-glyphs")
     {
       readParagraph(host)
+      return
+    }
+    if CommandLine.arguments.contains("--paint-inks") {
+      readInks(host)
       return
     }
     if CommandLine.arguments.contains("--paint-window") {
@@ -534,6 +579,79 @@ final class AppearanceChecks {
       check(abs(restored - start) < 0.5, "middle slot after reverse jump refresh=\(refresh)")
     }
   }
+  /// The opaque colours of a rendered view from left to right, with each channel as 0 or 1.
+  func inks(_ view: UIView) -> [[Int]] {
+    let scale = 3
+    let width = Int(view.bounds.width) * scale
+    let height = Int(view.bounds.height) * scale
+    guard
+      let ctx = CGContext(
+        data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+      let bytes = ctx.data?.assumingMemoryBound(to: UInt8.self)
+    else { return [] }
+    ctx.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+    view.layer.render(in: ctx)
+    var found: [[Int]] = []
+    for x in 0..<width {
+      for y in 0..<height {
+        let pixel = bytes + (y * width + x) * 4
+        guard pixel[3] > 250, (0..<3).allSatisfy({ pixel[$0] < 60 || pixel[$0] > 200 })
+        else { continue }
+        let ink = (0..<3).map { pixel[$0] > 200 ? 1 : 0 }
+        if found.last != ink { found.append(ink) }
+      }
+    }
+    return found
+  }
+
+  func readInks(_ host: SessionView) {
+    func report() {
+      writePaint([
+        "refusal": host.failure?.text ?? "", "comparisons": comparisons, "failures": failures,
+      ])
+    }
+    guard let scene = host.snapshot,
+      scene.order.contains(where: { scene.name($0) == "Stage \(stage)" }),
+      let pair = host.views.first(where: { $0.value.accessibilityIdentifier == "runs" }),
+      let window = host.window
+    else {
+      paintTicks += 1
+      if paintTicks < 400 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
+        return
+      }
+      let shown = host.views.values.compactMap(\.accessibilityIdentifier).sorted()
+      check(false, "missing paragraph beside \(shown)")
+      report()
+      return
+    }
+    check(
+      type(of: pair.value) == host.tier2TextViewType(pair.key), "expected a shaped paragraph")
+    let black = [0, 0, 0]
+    let white = [1, 1, 1]
+    let looks: [(UIUserInterfaceStyle, [[Int]])] = [
+      (.light, [black, [0, 0, 1], black]),
+      (.dark, [white, [1, 1, 0], stage == 0 ? [0, 1, 0] : [1, 0, 0], white]),
+    ]
+    // The new dark ink arrives while the paragraph is dark, and its glyphs stay the same.
+    for (style, expected) in stage == 0 ? looks : looks.reversed() {
+      window.overrideUserInterfaceStyle = style
+      if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
+      let found = inks(pair.value)
+      check(found == expected, "inks \(found) in style \(style.rawValue)")
+    }
+    guard stage == 0 else {
+      report()
+      return
+    }
+    stage = 1
+    paintTicks = 0
+    button("Advance")?.sendActions(for: .touchUpInside)
+    DispatchQueue.main.async { self.next() }
+  }
+
   func readParagraph(_ host: SessionView) {
     func report() {
       writePaint([
@@ -653,7 +771,9 @@ final class AppearanceChecks {
           "nested link ink at \(offset)")
       }
       let guide = host.views.values.first { $0.accessibilityIdentifier == "guide" }
-      let title = (guide as? TextControl)?.label.attributedText
+      let title = guide.flatMap { view in
+        MainActor.assumeIsolated { controlLabel(view)?.attributedText }
+      }
       let base =
         title?.string == "Park guide"
         ? title?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? UIColor : nil
@@ -1005,177 +1125,6 @@ final class AppearanceChecks {
     apply(0)
   }
 
-  func readViewportPaint(_ host: SessionView) {
-    guard let window = host.window, let screen = window.rootViewController?.view,
-      let revision = host.snapshot?.header.revision, let advance = button("Advance")
-    else {
-      check(false, "missing viewport or button")
-      finish()
-      return
-    }
-    func sample(_ style: UIUserInterfaceStyle, _ grouped: Bool) {
-      window.overrideUserInterfaceStyle = style
-      if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
-      window.layoutIfNeeded()
-      let traits = screen.traitCollection
-      let actual = colour(screen.backgroundColor, traits)?.map { Int(($0 * 255).rounded()) }
-      let system = colour(.systemBackground, traits)?.map { Int(($0 * 255).rounded()) }
-      let expected = grouped ? (style == .dark ? [0, 0, 0, 255] : [242, 242, 247, 255]) : system
-      check(actual == expected, "window fill \(String(describing: actual))")
-      check(host.frame == screen.safeAreaLayoutGuide.layoutFrame, "safe frame")
-      check(hit(advance), "button hit")
-    }
-    if stage == 0 {
-      sample(.light, true)
-      sample(.dark, true)
-    }
-    sample(.light, stage == 0 || stage == 4)
-    guard stage < 4 else {
-      writePaint([
-        "refusal": host.failure?.text ?? "", "failures": failures, "comparisons": comparisons,
-      ])
-      return
-    }
-    paintRevision = revision
-    stage += 1
-    advance.sendActions(for: .touchUpInside)
-    DispatchQueue.main.async { self.next() }
-  }
-  func readWindowPaint(_ host: SessionView) {
-    guard let snapshot = host.snapshot, let window = host.window else {
-      check(false, "window paint did not mount")
-      finish()
-      return
-    }
-    let layers = host.layers
-    var samples: [String: [String: [Int]]] = [:]
-    func sample(_ stage: String) {
-      if #available(iOS 17, *) { window.updateTraitsIfNeeded() }
-      window.layoutIfNeeded()
-      var reads: [String: [Int]] = [:]
-      func read(_ key: String, _ ink: CGColor?) {
-        guard let ink, let rgba = colour(UIColor(cgColor: ink), host.traitCollection) else {
-          return
-        }
-        reads[key] = rgba.map { Int(($0 * 255).rounded()) }
-      }
-      for (id, layer) in layers where layer === host.layers[id] && layer.superlayer != nil {
-        let name = snapshot.name(id)
-        read(name, layer.backgroundColor)
-        read(name + "-border", layer.borderColor)
-        if name == "first" {
-          let shadows = (layer.sublayers ?? []).filter { $0.shadowPath != nil }
-          read("first-shadow", shadows.last?.shadowColor)
-          read("first-under", shadows.first?.shadowColor)
-          reads["inset-opacity"] = shadows.map { Int(($0.shadowOpacity * 255).rounded()) }
-          // The first declared inset sits on top. Only its shadow may paint the spread.
-          for (index, caster) in shadows.enumerated() {
-            let y = caster.bounds.midY
-            reads["caster-\(index)"] =
-              [2, 6, 40].map { x in
-                caster.shadowPath?.contains(CGPoint(x: x, y: y)) == true ? 1 : 0
-              } + [caster.backgroundColor == nil && (caster as? CAShapeLayer)?.path == nil ? 1 : 0]
-          }
-        }
-      }
-      for id in host.views.keys where host.layers[id] == nil {
-        guard let layer = host.directBoxPaint(id), layer.superlayer != nil else { continue }
-        read(snapshot.name(id), layer.backgroundColor)
-      }
-      samples[stage] = reads
-    }
-    window.overrideUserInterfaceStyle = .light
-    sample("initial")
-    window.overrideUserInterfaceStyle = .dark
-    sample("window dark")
-    window.overrideUserInterfaceStyle = .light
-    sample("window light")
-    // A sheet can finish inheriting its appearance after the host's layout pass.
-    // Only the card changes traits. Its controller and scene revision stay put.
-    if let card = view("first") {
-      for (style, stage) in [
-        (UIUserInterfaceStyle.dark, "box dark"), (.unspecified, "box inherited"),
-      ] {
-        #if DEVELOPMENT
-          let before = host.revisionWork["scope-paint"]?.count ?? 0
-        #endif
-        card.overrideUserInterfaceStyle = style
-        sample(stage)
-        #if DEVELOPMENT
-          let paints = (host.revisionWork["scope-paint"] ?? []).dropFirst(before)
-          check(paints.map(Int.init) == [card.tag], "\(stage) repainted \(paints)")
-        #endif
-      }
-    }
-    // Let the route inherit the new appearance after the session has laid out.
-    if let button = button("Dark"),
-      let route = sequence(first: button as UIResponder, next: \.next)
-        .first(where: { $0 is UIViewController }) as? UIViewController
-    {
-      route.overrideUserInterfaceStyle = .light
-      window.overrideUserInterfaceStyle = .dark
-      sample("route pinned")
-      route.overrideUserInterfaceStyle = .unspecified
-      sample("route inherited")
-    }
-    func choose(_ labels: ArraySlice<String>) {
-      guard let label = labels.first else {
-        writePaint([
-          "fills": samples, "refusal": host.failure?.text ?? "", "failures": failures,
-          "systemDark": window.windowScene?.traitCollection.userInterfaceStyle == .dark,
-          "inherits": window.overrideUserInterfaceStyle == .unspecified,
-        ])
-        return
-      }
-      button(label)?.sendActions(for: .touchUpInside)
-      DispatchQueue.main.async {
-        sample(label)
-        choose(labels.dropFirst())
-      }
-    }
-    choose(["Light", "Dark", "System"])
-  }
-  func readPaintColours(_ host: SessionView) {
-    guard let snapshot = host.snapshot else { return }
-    let revision = snapshot.header.revision
-    if paintRevision == revision {
-      paintTicks += 1
-      if paintTicks >= 100 {
-        check(false, "paint colour revision did not settle")
-        finish()
-        return
-      }
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.next() }
-      return
-    }
-    if CommandLine.arguments.contains("--paint-viewport") {
-      readViewportPaint(host)
-      return
-    }
-    var borders: [String: [Int]] = [:]
-    for id in snapshot.all {
-      let name = snapshot.name(id)
-      guard name == "Uniform border" || name == "Separator",
-        let layer = host.layers[id],
-        let ink = layer.borderColor ?? layer.sublayers?.first?.backgroundColor,
-        let rgba = colour(UIColor(cgColor: ink), host.traitCollection)
-      else { continue }
-      borders[name] = rgba.map { Int(($0 * 255).rounded()) }
-    }
-    if paintRevision == nil {
-      paintRevision = revision
-      lightBorders = borders
-      guard let toggle = button("Dark paint") else {
-        check(false, "paint scheme button missing")
-        finish()
-        return
-      }
-      toggle.sendActions(for: .touchUpInside)
-      DispatchQueue.main.async { self.next() }
-      return
-    }
-    writePaint(["light": lightBorders, "dark": borders, "refusal": host.failure?.text ?? ""])
-  }
   func readPaint(_ host: SessionView) {
     guard let snapshot = host.snapshot, let window = host.window else {
       check(false, "paint did not mount")

@@ -95,10 +95,16 @@ fn records(zero_base: bool, sorted: bool) -> Vec<u32> {
                 offset,
                 bytes,
             } => {
-                for (i, word) in arena(&frame, *bytes).unwrap().chunks_exact(4).enumerate() {
+                for (i, word) in arena(&frame, *bytes)
+                    .unwrap()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .enumerate()
+                {
                     words.insert(
                         (buffer.index, offset + 4 * i as u64),
-                        u32::from_le_bytes(word.try_into().unwrap()),
+                        u32::from_le_bytes(*word),
                     );
                 }
             }

@@ -1,0 +1,8 @@
+test "Allow confirms the request even without a prompt":
+  answer source "keepNights" with true
+  answer call "shown" with "No samples yet"
+  answer call "allow" with true
+  expect tree missing "requested"
+  tap "Allow"
+  clock data
+  expect text "requested" == "Access requested"

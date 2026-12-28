@@ -108,6 +108,7 @@ pub(crate) fn request_input(plan: &Plan, op: Opcode, id: u32) -> Option<String> 
         Opcode::FailedResource => format!("resources[{id}].failed"),
         Opcode::FailureResource => format!("resources[{id}].failure"),
         Opcode::PendingMutation => format!("mutations[{id}].pending"),
+        Opcode::PendingKey => format!("sendKeys(mutations[{id}])"),
         Opcode::FailedMutation | Opcode::FailureMutation => format!("mutations[{id}].failure"),
         _ => return crate::expr::page_read(plan, op, id),
     })
@@ -135,7 +136,9 @@ pub(crate) fn inputs(plan: &Plan, code: Code, scope: &Scope) -> Result<Vec<Strin
                 Opcode::LoadSlot => scope.slot(
                     plan,
                     id,
-                    slots(plan).binary_search(&id).map_err(|_| "derive slot")?,
+                    slots(plan)
+                        .binary_search(&id)
+                        .map_err(|_| crate::bindings::missing::why(plan, id, code))?,
                 ),
                 Opcode::LoadDerive
                     if scope

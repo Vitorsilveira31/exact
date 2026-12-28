@@ -36,6 +36,15 @@ pub(super) fn revision_refusals_with_work(
     change: impl FnOnce(&Repo),
     work: std::rc::Rc<crate::work::Work>,
 ) -> Vec<Finding> {
+    refusals_at(repo, change, false, work)
+}
+
+pub(super) fn refusals_at(
+    repo: &Repo,
+    change: impl FnOnce(&Repo),
+    admission: bool,
+    work: std::rc::Rc<crate::work::Work>,
+) -> Vec<Finding> {
     let base = git(repo, &["rev-parse", "HEAD"]);
     change(repo);
     repo.commit();
@@ -53,7 +62,8 @@ pub(super) fn revision_refusals_with_work(
         &None,
         repo.cache.path(),
         Some(&units),
-        None,
+        admission.then_some(false),
+        admission,
         None,
         work,
     );

@@ -32,24 +32,10 @@ extension SessionView {
   }
 }
 
-@MainActor final class GestureSessionHost: MacPointerInput {
-  let raw = exact_gesture_session_create()
+@MainActor /* $final */ class GestureSessionHost: MacGestureInput {
   let preview = ReorderPreview()
   private var grips: [UInt32: Grip] = [:]
   private var source: Grip?
-  override init() {
-    super.init()
-    NSWorkspace.shared.notificationCenter.addObserver(
-      self, selector: #selector(motionChanged),
-      name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
-    motionChanged()
-  }
-
-  @objc private func motionChanged() {
-    exact_gesture_set_still(raw, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-  }
-
-  deinit { exact_gesture_session_free(raw) }
 
   override func revalidate(_ host: SessionView) {
     guard let scene = host.snapshot else { return }
@@ -58,7 +44,7 @@ extension SessionView {
     if grips.keys != next.enabled.keys { host.keyViewLoopDirty = true }
     for (id, old) in grips where old != next.enabled[id] {
       guard let box = old.view as? SceneBoxView else { continue }
-      box.setAccessibilityCustomActions(nil)
+      setElementActions(.reorder, [], on: box)
       if box.window?.firstResponder === box { box.window?.makeFirstResponder(host.pointerRoot) }
       guard let node = scene.node(id), node.generation == old.owner else { continue }
       applyMacPointerTarget(box, scene, id)
@@ -75,9 +61,10 @@ extension SessionView {
       if box.pointerTarget.cursor == nil { box.pointerTarget.cursor = .openHand }
       if box.axRole == .group { box.setAccessibilityRole(.handle) }
       if box.axLabel.isEmpty { box.setAccessibilityLabel("Reorder \(grip.key)") }
-      box.setAccessibilityCustomActions(
+      setElementActions(
+        .reorder,
         reorderActions(UInt64(id)) { title, kind, _, message in
-          NSAccessibilityCustomAction(name: title) { [weak self] in
+          ElementAction(name: title) { [weak self] in
             guard let self, let host = sessionView, held == nil, grips[id] == grip,
               let box = grip.view as? SceneBoxView, !box.axHidden,
               host.activePointerRoot(in: box.window) != nil, !box.visibleContentBounds.isEmpty,
@@ -88,7 +75,7 @@ extension SessionView {
               userInfo: [.announcement: message])
             return true
           }
-        })
+        }, on: box)
     }
     guard let source, let c = held else { return super.revalidate(host) }
     if !live || scene.node(source.list)?.generation != source.generation { return cancel() }
@@ -106,7 +93,7 @@ extension SessionView {
     let now = CACurrentMediaTime()
     let bits = feedReorder(UInt64(c.target.node), phase, point, now)
     guard held === c else { return true }
-    if c.dragged || phase == 2 { (c.owner as? SceneControlView)?.setPressed(false) }
+    if c.dragged || phase == 2 { (c.button?.owner as? SceneControlView)?.setPressed(false) }
     if phase == 2 {
       held = nil
       self.source = nil
@@ -170,6 +157,4 @@ extension SessionView {
     layer.contents = pixels.cgImage
     return layer
   }
-
-  func playHaptic(_ kind: UInt32, in host: SessionView) {}
 }

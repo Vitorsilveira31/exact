@@ -11,10 +11,8 @@ use exact_engine_api::{Answered, CapabilityInfo, Event, Question, Reply, Ticket,
 use exact_op::{Outcome, Request};
 use exact_session_host::{Answered as Hosted, Record, StyleChange, Through};
 use serde_json::{json, Value};
-use std::io::{BufRead, Write};
-use std::os::unix::process::CommandExt;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
 #[path = "lookup.rs"]
@@ -23,10 +21,12 @@ pub use lookup::{lookup, provenance};
 mod answers;
 mod frames;
 mod selection;
+mod test_files;
 mod unsaved;
 pub mod web_test;
 pub use answers::{answer, requests, wait};
 pub use selection::{deselect, select};
+use test_files::run_tests;
 pub(crate) use unsaved::not_saved;
 
 type Done = Result<Outcome, Diagnostic>;
@@ -97,6 +97,19 @@ pub struct TypeScriptInput<'a> {
     pub sources: &'a [String],
     pub settings: std::collections::BTreeMap<String, Option<String>>,
     pub api_bases: &'a std::collections::BTreeMap<String, String>,
+    /// Given where the session has a store for `exact:secrets`. Elsewhere the build refuses
+    /// the import.
+    pub secrets: Option<ReservedSecrets>,
+    /// The sources that share the session actor.
+    pub actor: &'a [String],
+}
+
+/// The names `exact:secrets` cannot use.
+pub struct ReservedSecrets {
+    /// The `auth.secret` in `app.json`.
+    pub auth: Option<String>,
+    /// Every name a `{secret:name}` header uses.
+    pub headers: std::collections::BTreeSet<String>,
 }
 
 /// The CLI owns the compilers. Device session libraries never link them.
@@ -104,6 +117,8 @@ pub struct TypeScriptInput<'a> {
 pub struct AppBuilder {
     pub typescript: fn(TypeScriptInput<'_>) -> Result<Vec<u8>, String>,
     pub rust: fn(&Path, &exact_plan::Plan) -> Result<Option<RustAnswers>, String>,
+    /// Whether the web build of the app has no errors.
+    pub web: fn(&Path) -> bool,
 }
 
 pub fn test_with_builder(request: &Request, build: AppBuilder) -> Outcome {
@@ -116,201 +131,6 @@ fn offline_images() -> bool {
 
 pub fn web_test(request: &Request, publish: &web_test::Publish) -> Outcome {
     run_tests(request, None, Some(publish))
-}
-
-fn run_tests(
-    request: &Request,
-    build: Option<AppBuilder>,
-    web: Option<&web_test::Publish>,
-) -> Outcome {
-    use crate::test_driver::{self, messages};
-    let mut file = PathBuf::from(request.target.as_deref().unwrap_or("app.test.contract"));
-    if request.cwd.join(&file).is_dir() {
-        file.push("app.test.contract");
-    }
-    let path = request.cwd.join(&file);
-    let refused = |why: String| {
-        let refusal = explained(ids::SESSION_REFUSED, format!("{}: {why}", file.display()));
-        Outcome::refused(vec![refusal])
-    };
-    let text = std::fs::read_to_string(&path).map_err(|error| error.to_string());
-    // The file is read and classified before any app is looked for, so a
-    // named file that is missing, does not parse or has a root that takes
-    // props is refused for itself, app or none. A file that declares a
-    // component is run standalone: its first component is the root, and
-    // the session compiles the file itself.
-    let root = match &text {
-        Ok(text) => match contract::standalone_root(text) {
-            Ok(root) => root,
-            Err(error) if error.pass == "syntax" => {
-                return Outcome::refused(vec![test_driver::syntax_finding(&file, text, &error)])
-            }
-            Err(error) => return refused(error.to_string()),
-        },
-        Err(why) if request.target.is_some() => return refused(why.clone()),
-        Err(_) => None,
-    };
-    let fixtures = path.parent().unwrap_or(&request.cwd);
-    let app = match &root {
-        Some(_) => path.clone(),
-        None if fixtures.join("app.contract").is_file() => fixtures.to_owned(),
-        None => match app(request) {
-            Ok(app) => app,
-            Err(refusal) => return Outcome::refused(vec![refusal]),
-        },
-    };
-    let mode = test_driver::CompileMode::Authored;
-    let text = match text {
-        Ok(text) => text,
-        Err(why) => return refused(why),
-    };
-    let tests = match contract::app_tests(&text, &test_driver::entry(&app)) {
-        Ok(tests) if tests.is_empty() => return refused("declare at least one test".into()),
-        Ok(tests) => tests,
-        Err(why) => return refused(why.to_string()),
-    };
-    let mut findings = Vec::new();
-    let needs_host = |test| test_driver::host_requirement_at(test).is_some();
-    let hostless = if web.is_some() || tests.iter().all(needs_host) {
-        None
-    } else {
-        match crate::startup::suite_source(&app, mode) {
-            Err(error) if root.is_some() => return refused(error.to_string()),
-            Err(error) => {
-                findings.push(compile_finding(&request.cwd, &app, error));
-                None
-            }
-            Ok(compiled) => {
-                let plan = test_driver::test_plan(&compiled);
-                if let Some(name) = &root {
-                    if let Err(why) = test_driver::standalone(name, plan) {
-                        return refused(why);
-                    }
-                }
-                if let Err(why) = test_driver::check_calls(&tests, &app, mode, Some(plan)) {
-                    return refused(why);
-                }
-                let shared = tests.len() > 1 || tests.iter().any(test_driver::reloads);
-                let suite = test_driver::SuitePlan::new(compiled, shared, build)
-                    .with_offline_images(offline_images());
-                Some((crate::built_carrier(), suite))
-            }
-        }
-    };
-    let mut range = contract::edits::diagnostic_ranges(file.display().to_string(), &text);
-    let mut rows = Vec::with_capacity(tests.len());
-    let mut failed = 0;
-    let mut unknown = 0;
-    let mut browser = web.map(|publish| web_test::run(publish, &app, &text, &tests));
-    for test in &tests {
-        let explain = |id, why: &str| explained(id, format!("{}: {why}", test.name));
-        let mut inputs = Vec::new();
-        let (mut result, mut said) = (test_driver::TestResult::default(), vec![]);
-        if let Some(rows) = &mut browser {
-            (result, inputs) = rows.next().expect("one browser result per test");
-            if let Some((span, why)) = &mut result.unknown {
-                *why = format!("{}:{span}: {why}", file.display());
-            }
-        } else if let Some(reason) = test_driver::host_requirement_at(test) {
-            result.unknown = Some(reason);
-        } else if let Some((carrying, suite)) = &hostless {
-            let cases = test_driver::TestApp {
-                path: &app,
-                fixtures,
-                carrying,
-                suite: Some(suite),
-            };
-            match cases.authored(test) {
-                Ok(ran) => (result, said) = ran,
-                Err(failure) => result.failures.push(failure),
-            }
-        }
-        inputs.extend(result.turns.into_iter().map(|turn| turn.input.to_string()));
-        let hits: Vec<_> = result
-            .hits
-            .into_iter()
-            .map(|hit| json!({"ticket": hit.work.capability.ticket, "reply": hit.reply}))
-            .collect();
-        result.failures.append(&mut result.assertions);
-        // What the session's end said that fails nothing: beside the test's row, and a
-        // warning.
-        for sentence in &said {
-            let mut finding = explain(ids::SESSION_REFUSED, sentence);
-            finding.severity = exact_diag::Severity::Warning;
-            findings.push(finding);
-        }
-        // A launch preference can fail at the initial checkpoint, before any input.
-        let end = result.checkpoint.as_deref().filter(|_| !inputs.is_empty());
-        let trace = |checkpoint| format!("{} -> checkpoint {checkpoint}", inputs.join("; "));
-        for (index, (span, why)) in result.failures.iter().enumerate() {
-            let mut finding = explain(ids::VERIFY_FALSE, why);
-            finding.range = range(*span);
-            if let Some(checkpoint) = end {
-                finding = finding.lost("The test failed.");
-                if index == 0 {
-                    finding = finding.actual(trace(checkpoint));
-                }
-            }
-            findings.push(finding);
-        }
-        let failures = messages(result.failures);
-        let mut row = json!({
-            "name": test.name, "failures": failures, "injected": hits,
-            "carrier_asks": result.carrier_asks, "inputs": inputs, "checkpoint": result.checkpoint,
-        });
-        if !result.held_sends.is_empty() {
-            row["held_sends"] = json!(result.held_sends);
-        }
-        if let Some((span, reason)) = result.unknown {
-            unknown += 1;
-            let mut finding = explain(ids::VERIFY_INCOMPLETE, &reason);
-            if let Some(checkpoint) = end {
-                finding = finding.lost("The test did not finish.");
-                if failures.is_empty() {
-                    finding = finding.actual(trace(checkpoint));
-                }
-            } else if !inputs.is_empty() {
-                finding = finding.lost("The browser test did not finish.");
-            }
-            finding.range = range(span);
-            findings.push(finding);
-            row["unknown"] = json!(reason);
-        } else if web.is_none() && hostless.is_none() {
-            unknown += 1;
-            row["unknown"] = json!("The app did not compile.");
-        } else if !failures.is_empty() {
-            failed += 1;
-        }
-        if !said.is_empty() {
-            row["closed"] = json!(said);
-        }
-        rows.push(row);
-    }
-    let mut summary = format!("{} tests, {failed} failed", rows.len());
-    if unknown > 0 {
-        summary.push_str(&format!(", {unknown} unknown"));
-    }
-    let mut result = Outcome::new(json!({ "tests": rows }), summary);
-    result.findings = findings;
-    result
-}
-
-fn compile_finding(cwd: &Path, app: &Path, error: contract::CompileError) -> Diagnostic {
-    let entry = crate::test_driver::entry(app);
-    let file = error.file.as_deref().unwrap_or(&entry);
-    let relative = file
-        .strip_prefix(cwd)
-        .ok()
-        .or_else(|| file.strip_prefix(cwd.canonicalize().ok()?).ok())
-        .unwrap_or(file);
-    let fix = Fix::command("Check the app", Applicability::None, ["exact", "check"]);
-    let message = format!("[{}] {}", error.id, error.message);
-    let mut finding = record(ids::SESSION_REFUSED, message, fix);
-    if let Ok(text) = std::fs::read_to_string(file) {
-        finding.range =
-            contract::edits::diagnostic_ranges(relative.display().to_string(), &text)(error.span);
-    }
-    finding
 }
 
 fn attach(app: &Path) -> Result<Client, Diagnostic> {
@@ -446,10 +266,12 @@ fn host_requests(
 fn step(client: &Client, host: &str, record: Record) -> Done {
     // An ordinary requests read can launch a replayable host before a drag is refused.
     let live = record.needs_live_host();
-    let before: Vec<u64> = host_requests(client, host, live)?
-        .iter()
-        .map(|w| w.capability.ticket)
-        .collect();
+    let before = match host_requests(client, host, live) {
+        // Back can return from a page without the app. That page lists no requests.
+        Err(refusal) if record == Record::Back && refusal.id == ids::SESSION_REFUSED.name => vec![],
+        requests => requests?,
+    };
+    let before: Vec<u64> = before.iter().map(|w| w.capability.ticket).collect();
     let reply_ticket = match &record {
         Record::Reply { capability, .. } => Some(capability.ticket),
         _ => None,
@@ -638,8 +460,15 @@ pub fn open(request: &Request) -> Outcome {
     if request.flag("handle") && request.host.is_none() {
         return conflicting("--handle needs a named host, such as web or ios");
     }
-    let connected =
-        app(request).and_then(|app| start(&app, crate::startup::own_engine(request.host)));
+    let platform = match target_platform(request) {
+        Ok(platform) => platform,
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
+    let how = match platform {
+        Some(platform) => vec!["--target", platform],
+        None => Vec::from_iter(crate::startup::own_engine(request.host)),
+    };
+    let connected = app(request).and_then(|app| start(&app, &how));
     acted(request, connected, |client| {
         let url = target(request).to_string();
         if let Some(host) = request.host {
@@ -655,7 +484,23 @@ pub fn open(request: &Request) -> Outcome {
             }
             return wait_handle(client, info.handle, crate::api::LONGEST_WAIT_MS);
         }
-        let from = progress(client)?.next_turn;
+        // A session from before `--target` cannot read `RunAs`.
+        let progress = match platform {
+            Some(name) => ask(
+                client,
+                Op::RunAs(name.into()),
+                pick!(Answer::Progress, p => p),
+            )?,
+            None => progress(client)?,
+        };
+        if progress.platform.as_deref() != platform {
+            return Err(runs_as_another(
+                &url,
+                progress.platform.as_deref(),
+                platform,
+            ));
+        }
+        let from = progress.next_turn;
         match ask(client, Op::Open(url), pick!(Answer::Opened, o => o))? {
             Ok(_) => settle(client, from, None).map(|(outcome, _)| outcome),
             Err(r) => Err(unrouted(r)),
@@ -663,9 +508,53 @@ pub fn open(request: &Request) -> Outcome {
     })
 }
 
-/// Attach to the app's session, or start this executable in session mode.
+/// The platform that `--target` names for a session or walk without a host.
+fn target_platform(request: &Request) -> Result<Option<&'static str>, Diagnostic> {
+    let Some(name) = request.string("target") else {
+        return Ok(None);
+    };
+    if let Some(host) = request.host {
+        let message = format!("`exact open {host}` runs the app on {host} itself. Leave out `--target`, or leave out `{host}` to run the app without a host.");
+        return Err(test_files::malformed_target(request, message));
+    }
+    test_files::named_platform(request, name).map(Some)
+}
+
+/// A session keeps the platform its engine started as: its journal and edits belong to it.
+fn runs_as_another(url: &str, runs: Option<&str>, asked: Option<&str>) -> Diagnostic {
+    let runs = match runs {
+        Some(platform) => format!("This session runs the app as {platform}. To keep using it, run `exact open {url} --target {platform}`"),
+        None => format!("This session runs the app without a target. To keep using it, run `exact open {url}`"),
+    };
+    let asked = match asked {
+        Some(platform) => format!("as {platform}"),
+        None => "without a target".into(),
+    };
+    let fix = Fix::command(
+        "End the session, then open the app again",
+        Applicability::PossiblyWrong,
+        ["exact", "close"],
+    );
+    let message = format!("{runs}. To run the app {asked}, close the session first.");
+    record(ids::SESSION_REFUSED, message, fix)
+}
+
+#[cfg(not(unix))]
+fn start(_: &Path, _: &[&str]) -> Result<Client, Diagnostic> {
+    Err(explained(
+        ids::CLI_HOST_UNSUPPORTED,
+        "A resident session needs macOS or Linux.",
+    ))
+}
+
+/// Attach to the app's session, or start this executable in session mode, `how` its last
+/// arguments.
 /// It prints one line once it answers.
-fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
+#[cfg(unix)]
+fn start(app: &Path, how: &[&str]) -> Result<Client, Diagnostic> {
+    use std::os::unix::process::CommandExt;
+    use std::process::{Command, Stdio};
+
     let dir = crate::default_dir(app).map_err(|e| internal(&e.to_string()))?;
     if let Ok(client) = Client::connect(&dir) {
         return Ok(client);
@@ -673,28 +562,47 @@ fn start(app: &Path, deferred: Option<&str>) -> Result<Client, Diagnostic> {
     let exe = std::env::current_exe().map_err(|e| internal(&e.to_string()))?;
     let mut command = Command::new(&exe);
     command.arg("--session").args([app, &dir]);
-    command.args(deferred);
+    command.args(how);
     // Ctrl-C in the foreground client must leave the session and its handles alive.
     command.process_group(0).stdin(Stdio::null());
     command.stderr(Stdio::null());
     let child = command.stdout(Stdio::piped()).spawn();
     let mut child = child.map_err(|e| internal(&format!("{}: {e}", exe.display())))?;
-    let mut line = String::new();
-    let mut out = std::io::BufReader::new(child.stdout.take().expect("piped"));
-    let _ = out.read_line(&mut line);
-    if !matches!(line.trim(), "ready" | "attached") {
+    if let Err(why) = started(child.stdout.take().expect("piped")) {
         let _ = child.wait();
-        let message = format!("the session did not start: {}", line.trim());
+        let message = format!("the session did not start: {why}");
         return Err(explained(ids::SESSION_NO_APP, message));
     }
     Client::connect(&dir).map_err(|_| not_running())
 }
 
+/// What a session prints once it answers, or why it does not start.
+#[cfg(unix)]
+pub(crate) fn started(out: impl std::io::Read) -> Result<(), String> {
+    use std::io::{BufRead, Read};
+    let mut out = std::io::BufReader::new(out);
+    let mut line = String::new();
+    let _ = out.read_line(&mut line);
+    if matches!(line.trim(), "ready" | "attached") {
+        return Ok(());
+    }
+    let _ = out.read_to_string(&mut line);
+    Err(line.trim().into())
+}
+
 pub fn press(request: &Request) -> Outcome {
-    run(request, |r, client| match r.host {
-        Some(host) => step(client, host, Record::Press(target(r).into())),
-        None => {
-            let node = find(client, target(r))?;
+    run(request, |r, client| match (r.host, r.string("action")) {
+        (Some(host), None) => step(client, host, Record::Press(target(r).into())),
+        (Some(host), Some(name)) => {
+            let (test_id, name) = (target(r).into(), name.into());
+            step(client, host, Record::Action { test_id, name })
+        }
+        (None, name) => {
+            let mut node = find(client, target(r))?;
+            if let Some(name) = name {
+                node = crate::test_driver::action_button(client, node, target(r), name)
+                    .map_err(|why| explained(ids::SESSION_REFUSED, why))?;
+            }
             input(client, Event::Press { node })
         }
     })
@@ -1142,14 +1050,41 @@ pub fn leases(_: &Request) -> Outcome {
 /// Report progress while waiting for the verdict (LLP 1172.010 E5).
 const WALK_PROGRESS_MS: u64 = 5_000;
 
+// StartVerify replaces any ongoing walk, so check on the same connection first.
+fn check_verifier(client: &Client) -> Result<(), Diagnostic> {
+    let path = std::env::current_exe().map_err(|e| internal(&e.to_string()))?;
+    let why = match client.call(Op::VerifierExecutable { path }) {
+        Ok(Answer::VerifierExecutable(true)) => return Ok(()),
+        Ok(Answer::VerifierExecutable(false)) => "the app's session runs another build of Exact",
+        // A session of an earlier Exact does not know the question.
+        Err(r) if r.code == Code::Malformed => {
+            "the app's session cannot confirm that it runs this build of Exact"
+        }
+        Err(r) => return Err(refused(r)),
+        Ok(answer) => return Err(unexpected(answer)),
+    };
+    let fix = Fix::command(
+        "When the session can end, close it and retry verification",
+        Applicability::None,
+        ["exact", "close"],
+    );
+    Err(record(ids::SESSION_REFUSED, why, fix))
+}
+
 /// Only `--handle` can succeed before the walk has a verdict (LLP 1172.025 A8).
 pub fn verify(request: &Request) -> Outcome {
-    let connected = app(request).and_then(|app| start(&app, Some("verify")));
+    let platform = match target_platform(request) {
+        Ok(platform) => platform.map(str::to_owned),
+        Err(refusal) => return Outcome::refused(vec![refusal]),
+    };
+    let connected = app(request).and_then(|app| start(&app, &["verify"]));
     acted(request, connected, |client| {
+        check_verifier(client)?;
         let op = Op::StartVerify(api::VerifyRequest {
             depth: request.integer("depth").map(|d| d as u32),
             states: request.integer("states").map(|n| n as u64),
             merge: request.string("merge").map(String::from),
+            platform,
             offline_images: offline_images(),
             settings: contract::environment_settings(&request.cwd),
         });

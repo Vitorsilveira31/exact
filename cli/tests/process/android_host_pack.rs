@@ -154,15 +154,12 @@ fn checks_locate_the_android_minimum_and_respect_the_installed_ndk() {
         "component App:\n  view:\n    text \"Hi\"\n",
     )
     .unwrap();
-    let check = |value: &str, world, bounds: &[&str]| {
-        let worlds = if world {
-            r#","worlds":{"world":"exact-game-plant-life"}"#
-        } else {
-            ""
-        };
+    let world = r#","worlds":{"world":"exact-game-plant-life"}"#;
+    let surfaces = r#","surfaces":{"meter":"meter_view::Meter"}"#;
+    let check = |value: &str, drawn: &str, bounds: &[&str]| {
         let text = format!(
             r#"{{"app":{{"id":"org.sample","name":"λ 30.0"}},
-            "host":{{"android":{{"minSdkVersion": {value}}}}}{worlds}}}"#
+            "host":{{"android":{{"minSdkVersion": {value}}}}}{drawn}}}"#
         );
         std::fs::write(app.join("app.json"), &text).unwrap();
         for args in [&["check"][..], &["check", "android"]] {
@@ -182,9 +179,11 @@ fn checks_locate_the_android_minimum_and_respect_the_installed_ndk() {
             if !bounds.is_empty() {
                 let finding = &json["findings"][0];
                 let message = finding["message"].as_str().unwrap();
-                for part in bounds.iter().copied().chain(["host.android.minSdkVersion"]) {
+                for part in bounds {
                     assert!(message.contains(part), "{message}");
                 }
+                let fix = ["host.android.minSdkVersion", "Install an NDK"];
+                assert!(fix.iter().any(|part| message.contains(part)), "{message}");
                 let range = &finding["range"];
                 assert_eq!(range["file"], "app.json", "{finding}");
                 let start = range["start"].as_u64().unwrap() as usize;
@@ -193,19 +192,41 @@ fn checks_locate_the_android_minimum_and_respect_the_installed_ndk() {
             }
         }
     };
-    check("36", false, &[]);
-    check("33", true, &[]);
+    check("36", "", &[]);
+    check("30", world, &[]);
+    check("33", world, &[]);
     for value in ["30.0", "28", "37", r#""30""#, "null", "false", "30.5"] {
-        check(value, false, &["29", "36", "integer"]);
+        check(value, "", &["29", "36", "integer"]);
     }
-    for value in ["30", "34", "33.0"] {
-        check(value, true, &["33", "world"]);
+    for value in ["29", "33.0"] {
+        check(value, surfaces, &["30", "36", "integer"]);
+        check(value, world, &["30", "36", "integer"]);
     }
     let meta = sdk.join("ndk/27.1.12297006/meta");
     std::fs::create_dir_all(&meta).unwrap();
     std::fs::write(meta.join("platforms.json"), r#"{"min":21,"max":35}"#).unwrap();
-    check("35", false, &[]);
-    check("36", false, &["29", "35", "NDK"]);
+    check("35", "", &[]);
+    check("36", "", &["29", "35", "NDK"]);
+    std::fs::write(meta.join("platforms.json"), r#"{"min":21,"max":32}"#).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        format!(r#"{{"app":{{"id":"org.sample","name":"Meter"}}{surfaces}}}"#),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app)
+        .env("ANDROID_HOME", &sdk)
+        .args(["check", "android", "--json"])
+        .output()
+        .unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        !output.status.success() && report.contains("supporting API 33"),
+        "{report}"
+    );
+    for drawn in [world, surfaces] {
+        check("33", drawn, &["30", "32", "NDK"]);
+    }
 }
 
 #[test]
@@ -607,10 +628,13 @@ pub(super) fn check_source_build(
     assert_eq!(present["result"]["state"], "prepared", "{present}");
     std::fs::rename(&selected, &clang).unwrap();
     std::fs::write(&manifest, &original).unwrap();
+    let mut drawn = app.clone();
+    drawn["surfaces"] = serde_json::json!({"meter": "meter_view::Meter"});
     app["worlds"] = serde_json::json!({"world": "exact-game-plant-life"});
     for (name, contents, reason) in [
         ("app.ts", String::new(), "TypeScript"),
         ("app.json", app.to_string(), "embedded worlds"),
+        ("app.json", drawn.to_string(), "app surfaces"),
     ] {
         std::fs::write(root.join(name), contents).unwrap();
         let blocked = run(&["build", "android", "--plan"]).1;
@@ -730,4 +754,12 @@ fn android_checks_and_build_plans_apply_the_direct_apk_version_rules() {
             assert!(play.status.success(), "{play:?}");
         }
     }
+    // `verify` starts a session that outlives it. One left running can keep the output of a
+    // command that another test starts at the same moment open for ever.
+    let closed = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(root)
+        .arg("close")
+        .output()
+        .unwrap();
+    assert!(closed.status.success(), "{closed:?}");
 }

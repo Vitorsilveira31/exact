@@ -785,6 +785,19 @@ fn seeded_query_enforces_policy_and_byte_bounds() {
             params: vec![],
         })
         .unwrap();
+    // An operation of the same name has an object of its own.
+    session
+        .register_operation(RegisteredOperation {
+            name: "listNotes".into(),
+            description: "Rename an open note.".into(),
+            form: rename_note_checked(),
+            param_names: vec!["id".into(), "title".into()],
+            refusal_codes: vec!["NOT_FOUND".into(), "LOCKED".into()],
+            handoff_route: None,
+        })
+        .unwrap();
+    session.set_subject("listNotes", "status").unwrap();
+    session.set_subject("listNotes", "id").unwrap();
     init(&mut session);
 
     // 1. Disallowed collection fails statically with 0 host.query calls.
@@ -841,6 +854,8 @@ fn seeded_query_enforces_policy_and_byte_bounds() {
         }
     }
     assert!(pages >= 2, "expected multi-page cursor traversal");
+    let last = session.audit_log().back().unwrap();
+    assert_eq!(last.subject.as_deref(), Some("open"));
     assert_eq!(seen_ids, vec!["n01", "n02", "n03", "n04", "n05", "n06"]);
 
     // 3. Without per-row cursors, mid-page truncation suppresses next_cursor and reports omitted_in_page.

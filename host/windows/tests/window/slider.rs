@@ -73,7 +73,10 @@ fn seeded_slider_discards_a_drag_on_replacement_resize_or_escape() {
     let show = |frame, _| Ok(frame);
     app.dispatch(Expose, show).unwrap();
     for cancel in [
+        // With `pointers`, a drag goes on while its slider lives.
+        #[cfg(not(feature = "pointers"))]
         Stroke("F5", Held::default(), false),
+        #[cfg(not(feature = "pointers"))]
         Resize((340, 240), 96),
         Stroke("Escape", Held::default(), false),
     ] {
@@ -81,7 +84,12 @@ fn seeded_slider_discards_a_drag_on_replacement_resize_or_escape() {
             app.dispatch(input, show).unwrap();
         }
         assert!(!app.host.pointer_pressed());
-        assert_eq!(app.host.text("readout").as_deref(), Some("4/0/0"));
+        let kept = if cfg!(feature = "pointers") {
+            "2/0/0"
+        } else {
+            "4/0/0"
+        };
+        assert_eq!(app.host.text("readout").as_deref(), Some(kept));
     }
     let disabled = LEVEL.replace("step=2", "step=2 disabled=true");
     let mut app = Display::boot(contract::compile(&disabled).unwrap(), (320, 240), 96).unwrap();

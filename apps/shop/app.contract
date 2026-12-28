@@ -326,7 +326,7 @@ component App:
         alertText = "The quantity could not be updated."
 
   action shop:
-    nav = reset(nav, path("home"))
+    nav = open(nav, path("home"))
 
   view:
     main(

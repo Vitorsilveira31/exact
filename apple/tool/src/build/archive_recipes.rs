@@ -70,6 +70,14 @@ fn push_own_std(args: &mut Vec<String>, target: &str, development: bool) {
     }
 }
 
+/// A development host for the Simulator or this Mac leaves out whole-program optimization, which
+/// takes much of its first build. Each crate keeps its `opt-level`, so the app stays quick to try.
+fn push_quick(args: &mut Vec<String>, quick: bool) {
+    for value in ["lto=\"off\"", "codegen-units=16"].iter().filter(|_| quick) {
+        args.extend(["--config".into(), format!("profile.release.{value}")]);
+    }
+}
+
 fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
     if !flags.is_empty() {
         args.extend([
@@ -80,7 +88,8 @@ fn push_rustflags(args: &mut Vec<String>, flags: &[&str]) {
 }
 
 fn session_readers(
-    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles, route_results]: [bool; 9],
+    [field_defaults, functions, live_reads, system_spacing, rereads, timeouts, scalars, date_styles,
+     route_results, shared_answers, send_keys]: [bool; 11],
 ) -> Vec<&'static str> {
     cfgs([
         (true, "exact_literal_timers"),
@@ -93,6 +102,8 @@ fn session_readers(
         (!scalars, "exact_no_count_scalars"),
         (!date_styles, "exact_no_date_styles"),
         (!route_results, "exact_no_route_results"),
+        (!shared_answers, "exact_no_shared_answers"),
+        (!send_keys, "exact_no_send_keys"),
     ])
     .collect()
 }
@@ -121,7 +132,7 @@ fn archive_recipes(simulator: bool) -> Vec<Vec<String>> {
             } else {
                 push_rustflags(&mut args, &flags);
             }
-            push_rustflags(&mut args, &session_readers([false; 9]));
+            push_rustflags(&mut args, &session_readers([false; 11]));
             push_rustflags(&mut args, release_size_flags(target, false));
             push_own_std(&mut args, target, false);
             recipes.push(args);

@@ -16,7 +16,8 @@
     "home-section",
     "site-action",
     "vote",
-    "setup-tab"
+    "setup-tab",
+    "script"
   ],
   "app": {
     "id": "dev.exact.docs",

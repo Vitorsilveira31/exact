@@ -86,3 +86,10 @@ fn design_references_match_the_docs_cases() {
         assert_eq!(has_llp_citation(&text), internal, "{text:?}");
     }
 }
+
+#[test]
+fn each_example_command_has_a_prompt() {
+    let fixture = exact_diag::catalog::find("build.module-error").unwrap();
+    let text = exact_diag::catalog::show_files(fixture.input);
+    assert!(text.contains("  $ exact build ios --sdk simulator\n  $ exact dev ios --once\n"));
+}

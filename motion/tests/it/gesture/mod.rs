@@ -1383,8 +1383,18 @@ fn a_finger_lifted_before_the_slop_does_not_move_the_pan() {
     );
 }
 
+#[path = "../../../../layout/api/tests/support/allocations.rs"]
+mod allocations;
 mod commit;
 mod dsl;
+mod haptic;
+mod pinch;
 mod press;
 mod program;
+use exact_motion::gesture::{GestureRuntime, ReorderSession};
+#[path = "reorder.rs"]
 mod reorder;
+mod strip;
+
+#[path = "reorder/tiles.rs"]
+mod reorder_tiles;

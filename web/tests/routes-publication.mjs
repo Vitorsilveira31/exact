@@ -53,9 +53,9 @@ export function documentFor(table,raw) {
     }
   }
   for(const row of table) {
-    if(row.notfound||row.url)continue;
+    if(row.notfound||row.url||row.redirect)continue;
     let a;try{a=path.split('/').map(decodeURIComponent);}catch{continue;}const b=row.pattern.split('/');
-    if(a.length===b.length&&b.every((s,i)=>s.startsWith(':')?!!a[i]:s===a[i]))return row;
+    if(a.length===b.length&&b.every((s,i)=>s.startsWith(':')?!!a[i]:decodeURIComponent(s)===a[i]))return row;
   }
   return table.find(row=>row.notfound)??{document:'404.html',status:404};
 }

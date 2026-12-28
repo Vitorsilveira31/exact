@@ -25,7 +25,7 @@ that does not exist shows an error with **Retry**.
 request is a JSON `POST` to `https://shop.example/api`, a placeholder address
 that nothing answers:
 
-```contract
+```text
 api shopApi:
   url "https://shop.example/api"
   method "POST"

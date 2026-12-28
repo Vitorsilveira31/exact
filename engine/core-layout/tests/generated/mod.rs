@@ -7,22 +7,28 @@
 //! caption under a native button), a removal that promotes children or a caption to
 //! roots, a removal of a whole subtree, a restyle, a text, a kind that turns between
 //! text and absent text, between field and text area and between box and dialog, a
-//! viewport, and a keyed row inserted, moved and deleted. The layout is read once a turn
-//! or after every edit, and done whole or in steps. Half the sequences measure with the
-//! core's monospace grid, whose answer depends on the offered width, and half with a grid
-//! that also moves a first line. `Coverage` counts what was generated, and its check fails
-//! for a kind, an edit or a property never produced.
+//! viewport, and a keyed row inserted, moved and deleted. In some sequences a host covers
+//! boxes and sets pages aside too (`pages`), and some start from a long list (`lists`).
+//! The layout is read once a turn or after every edit, and done whole or in steps. Half the
+//! sequences, and all that start from a list, measure with the core's own monospace grid,
+//! whose answer depends on the offered width. The others measure with a grid that also moves
+//! a first line. That one is a custom measurer, whose answers the solvers' short paths do not
+//! take; those of the core's grid and of a platform's text they do. `Coverage` counts what
+//! was generated, and its check fails for a kind, an edit or a property never produced.
 #![allow(dead_code)]
+pub mod lists;
+mod moves;
+pub mod pages;
 use exact_core::{
     codec::{FieldDesc, TypeDesc, WireKind},
     keyed::{KeyedEdit, KeyedReceipt, RowBinding, RowSchema, Scalar},
     layout_seam::{
         Constraints, DriverStats, Grid, GridMeasure, LayoutDelta, LayoutDriver, LayoutFlush,
-        LayoutKind, MeasureFont, Measurement, TextSource, MONOSPACE,
+        LayoutKind, LayoutRefusalKey, MeasureFont, Measurement, TextSource,
     },
     scene_delta::StringProperty,
     style_ir::*,
-    CoreFault, CoreSession, CoreVerdict, SlotId,
+    CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId,
 };
 use exact_core_layout::{inspectable_driver, CoreLayoutDriver};
 use std::{
@@ -44,8 +50,20 @@ pub enum Seed {
     RefusesAlone,
 }
 
+/// What a sequence draws from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Draw {
+    Boxes,
+    /// Boxes that a host also covers and sets aside as pages.
+    Pages,
+    /// A long list, most of whose edits set a text.
+    Lists,
+    /// Boxes, most of whose edits change nothing but the insets of one.
+    Moves,
+}
+
 /// The edits a generated turn makes, by name.
-pub const EDITS: [&str; 17] = [
+pub const EDITS: [&str; 22] = [
     "insert",
     "insert a caption",
     "remove, promoting children",
@@ -63,9 +81,14 @@ pub const EDITS: [&str; 17] = [
     "keyed delete",
     "box made a dialog",
     "dialog made a box",
+    "box covered",
+    "covered box shown",
+    "page set aside",
+    "page put back",
+    "box moved",
 ];
 /// The driver's entry points, each of which the generated turns must reach.
-pub const DRIVER: [&str; 7] = [
+pub const DRIVER: [&str; 10] = [
     "mount",
     "unmount",
     "place_before",
@@ -73,6 +96,9 @@ pub const DRIVER: [&str; 7] = [
     "set_text",
     "set_kind",
     "constrain_root",
+    "set_covered",
+    "set_aside",
+    "move_box",
 ];
 
 /// What the generated turns produced, counted.
@@ -189,6 +215,8 @@ pub struct Probe {
     seed: Seed,
     seen: Rc<RefCell<Seen>>,
     before: Option<(String, HashMap<SlotId, LayoutDelta>)>,
+    /// The styles that the driver has lent, now and before the turn.
+    lent: [HashMap<SlotId, Rc<ComputedStyle>>; 2],
     flushes: u32,
     retexted: Option<SlotId>,
 }
@@ -204,7 +232,7 @@ impl Probe {
     ) -> Result<impl FnMut(LayoutDelta) -> Result<(), CoreFault> + 'a, CoreFault> {
         self.flushes += 1;
         if self.seed == Seed::RefusesAlone && self.flushes % 7 == 3 {
-            let key = exact_core::layout_seam::LayoutRefusalKey::GridTrackLimit;
+            let key = exact_core::layout_seam::LayoutRefusalKey::ReverseScroll;
             return Err(CoreFault::LayoutRefused(key));
         }
         let withhold = self.seed == Seed::StaleFrame && self.flushes > 1;
@@ -250,6 +278,7 @@ impl LayoutDriver for Probe {
         self.inner.settle();
         self.before = Some((self.inner.state_text(), self.seen.borrow().frames.clone()));
         self.retexted = None;
+        self.lent[1] = self.lent[0].clone();
         self.inner.begin()
     }
     fn commit(&mut self) -> bool {
@@ -257,6 +286,7 @@ impl LayoutDriver for Probe {
     }
     fn rollback(&mut self) -> Option<u64> {
         let replayed = self.inner.rollback()?;
+        self.lent[0] = self.lent[1].clone();
         if let (Seed::LeftEdit, Some(id)) = (self.seed, self.retexted) {
             self.inner.begin();
             self.inner.set_text(id, "left by the seed").unwrap();
@@ -314,8 +344,31 @@ impl LayoutDriver for Probe {
         self.inner.place_before(id, parent, before)
     }
     fn set_style(&mut self, id: SlotId, style: &ComputedStyle) -> Result<(), CoreFault> {
+        self.set_and_retain_style(id, style).map(drop)
+    }
+    /// A box whose insets alone change is moved where the driver can, as the session asks it to.
+    fn set_and_retain_style(
+        &mut self,
+        id: SlotId,
+        style: &ComputedStyle,
+    ) -> Result<Option<Rc<ComputedStyle>>, CoreFault> {
+        if let Some(from) = self.lent[0].get(&id).cloned() {
+            let mut to = (*from).clone();
+            to.insets = style.insets;
+            let to = Rc::new(to);
+            if *to == *style && *to != *from && self.inner.move_box(id, &from, &to)? {
+                self.count(9);
+                self.lent[0].insert(id, to.clone());
+                return Ok(Some(to));
+            }
+        }
         self.count(3);
-        self.inner.set_style(id, style)
+        let lent = self.inner.set_and_retain_style(id, style)?;
+        match &lent {
+            Some(lent) => self.lent[0].insert(id, lent.clone()),
+            None => self.lent[0].remove(&id),
+        };
+        Ok(lent)
     }
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault> {
         self.count(4);
@@ -329,6 +382,14 @@ impl LayoutDriver for Probe {
     fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault> {
         self.count(6);
         self.inner.constrain_root(id, space)
+    }
+    fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault> {
+        self.count(7);
+        self.inner.set_covered(id, covered)
+    }
+    fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault> {
+        self.count(8);
+        self.inner.set_aside(page, aside)
     }
     fn flush<'a>(
         &'a mut self,
@@ -393,7 +454,7 @@ pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) 
     let seen = Rc::new(RefCell::new(Seen::default()));
     seen.borrow_mut().coverage.measurers[measurer] += 1;
     let mut s = if measurer == 0 {
-        CoreSession::with_text_measurer(1, Box::new(MONOSPACE))
+        CoreSession::new(1)
     } else {
         CoreSession::with_text_measurer(1, Box::new(Grid(Host)))
     };
@@ -405,6 +466,7 @@ pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) 
         seed,
         seen: seen.clone(),
         before: None,
+        lent: Default::default(),
         flushes: 0,
         retexted: None,
     })));
@@ -503,6 +565,9 @@ pub struct Item {
     pub holder: bool,
     /// A row of its parent's collection, by key.
     pub row: Option<u32>,
+    /// A host has covered it, or set it aside as a page (`pages`).
+    pub covered: bool,
+    pub aside: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -517,9 +582,8 @@ pub enum Op {
     Multiline(usize, bool),
     /// A box made a dialog, or a dialog a box again.
     Modal(usize, bool),
-    /// Remove one box; its children stay, without a parent. A dialog or popover among them
-    /// can keep the place it had, which these sequences are too few to meet. The engine
-    /// itself removes a box with everything in it.
+    /// Remove one box; its children stay, without a parent. The engine itself removes a box
+    /// with everything in it.
     Remove(usize),
     /// Remove a box and everything in it, leaves first.
     RemoveTree(usize),
@@ -528,6 +592,9 @@ pub enum Op {
     KeyedInsert(usize, u32),
     /// A row moved to a place among its siblings after its removal.
     KeyedMove(usize, u32),
+    /// A box covered or shown again, and a page set aside or put back.
+    Cover(usize, bool),
+    Aside(usize, bool),
 }
 
 pub fn space(width: i32) -> Constraints {
@@ -609,8 +676,12 @@ pub fn turn(
         }
         for (i, (op, state)) in replay.iter().enumerate() {
             let id = |at: usize| made[at].ok_or(CoreFault::StaleSlot);
+            // The state that this edit leaves. `build_order` gives none: all is in its last.
+            let left = replay.get(i + 1).map(|(_, state)| state);
+            let left = left.filter(|state| !state.is_empty());
+            let left = left.map_or(after, |state| state);
             let mount = |t: &mut exact_core::Turn, made: &[Option<SlotId>], at: usize| {
-                let item = &after[at];
+                let item = &left[at];
                 let parent = item.parent.map(|p| made[p].ok_or(CoreFault::StaleSlot));
                 let parent = parent.transpose()?;
                 let text = if item.kind.is_text() {
@@ -628,7 +699,7 @@ pub fn turn(
             };
             match *op {
                 Op::KeyedInsert(at, place) => {
-                    let item = &after[at];
+                    let item = &left[at];
                     let parent = item.parent.unwrap();
                     let base = t.collection(id(parent)?).ok_or(CoreFault::StaleBase)?;
                     let base = base.base();
@@ -645,7 +716,7 @@ pub fn turn(
                 }
                 Op::Add(at) | Op::AddHolder(at) => {
                     made[at] = Some(mount(t, &made, at)?);
-                    if keyed && after[at].holder {
+                    if keyed && left[at].holder {
                         let schema = RowSchema {
                             desc: KEYED,
                             key_field: 0,
@@ -670,6 +741,8 @@ pub fn turn(
                     }
                 }
                 Op::Resize(at, width) => t.constrain_root(id(at)?, space(width))?,
+                Op::Cover(at, covered) => t.set_covered(id(at)?, covered)?,
+                Op::Aside(at, aside) => t.set_aside(id(at)?, aside)?,
                 Op::KeyedMove(at, place) => {
                     let parent = state[at].parent.unwrap();
                     let base = t.collection(id(parent)?).ok_or(CoreFault::StaleBase)?;
@@ -684,8 +757,7 @@ pub fn turn(
                 }
             }
             if matches!(end, End::KeepEach | End::LaidOutEach) {
-                let state = replay.get(i + 1).map_or(after, |(_, state)| state);
-                let live = made.iter().zip(state).filter(|(_, item)| item.alive);
+                let live = made.iter().zip(left).filter(|(_, item)| item.alive);
                 if let Some(any) = live.filter_map(|(id, _)| *id).next() {
                     t.layout_rect(any)?;
                 }
@@ -709,19 +781,37 @@ pub fn turn(
 }
 
 /// Every live box in an order a fresh session can mount it: each root, then its
-/// children in their order, depth first.
-pub fn build_order(items: &[Item]) -> Vec<(Op, Vec<Item>)> {
-    fn visit(items: &[Item], at: usize, out: &mut Vec<(Op, Vec<Item>)>) {
-        out.push((Op::Add(at), Vec::new()));
+/// children in their order, depth first; then the covered boxes are covered. A `keyed`
+/// session gets the rows of a holder through its collection.
+pub fn build_order(items: &[Item], keyed: bool) -> Vec<(Op, Vec<Item>)> {
+    fn visit(items: &[Item], at: usize, keyed: bool, out: &mut Vec<Op>) {
+        let item = &items[at];
+        if item.row.is_some() && keyed {
+            let place = children(items, item.parent.unwrap());
+            let place = place.iter().position(|&row| row == at).unwrap();
+            out.push(Op::KeyedInsert(at, place as u32));
+            out.push(Op::Restyle(at, item.style.clone()));
+            if item.kind == LayoutKind::AbsentText {
+                out.push(Op::Present(at, false));
+            }
+        } else {
+            out.push(Op::Add(at));
+        }
         for child in children(items, at) {
-            visit(items, child, out);
+            visit(items, child, keyed, out);
         }
     }
     let mut out = Vec::new();
-    for at in (0..items.len()).filter(|&at| items[at].alive && items[at].parent.is_none()) {
-        visit(items, at, &mut out);
+    let live = || (0..items.len()).filter(|&at| items[at].alive);
+    for at in live().filter(|&at| items[at].parent.is_none()) {
+        visit(items, at, keyed, &mut out);
     }
-    out
+    out.extend(
+        live()
+            .filter(|&at| items[at].covered)
+            .map(|at| Op::Cover(at, true)),
+    );
+    out.into_iter().map(|op| (op, Vec::new())).collect()
 }
 
 /// What is published for each live box, in the state's order: its output whole with
@@ -809,6 +899,8 @@ pub fn apply(items: &mut Vec<Item>, op: &Op, made: Option<Item>) {
             gone.into_iter().for_each(|i| items[i].alive = false);
         }
         Op::Resize(at, width) => items[at].width = width,
+        Op::Cover(at, covered) => items[at].covered = covered,
+        Op::Aside(at, aside) => items[at].aside = aside,
         Op::KeyedMove(at, place) => {
             let parent = items[at].parent.unwrap();
             let mut order = children(items, parent);
@@ -828,8 +920,10 @@ pub fn state_text(items: &[Item]) -> String {
     let boxes: Vec<String> = live
         .map(|at| {
             let item = &items[at];
+            let covered = if item.covered { "covered " } else { "" };
+            let aside = if item.aside { "aside " } else { "" };
             format!(
-                "{at} {:?} in {:?} rank {} width {} text {} {:?}",
+                "{at} {:?} in {:?} rank {} width {} text {} {covered}{aside}{:?}",
                 item.kind, item.parent, item.rank, item.width, item.text, item.style
             )
         })
@@ -877,189 +971,19 @@ fn declarations(
     style
 }
 
-/// One to three edits of a generated turn, each against the state the last one left,
-/// with each state before its edit.
-pub fn generate(
-    bits: &mut Bits,
-    items: &[Item],
-    table: &[(StylePropId, StyleValue)],
-    coverage: &mut Coverage,
-) -> (Vec<(Op, Vec<Item>)>, Vec<Item>) {
-    let mut after = items.to_vec();
-    let mut replay = Vec::new();
-    for _ in 0..1 + bits.next(3) {
-        let alive: Vec<usize> = (0..after.len()).filter(|&i| after[i].alive).collect();
-        let of = |want: &dyn Fn(&Item) -> bool| -> Vec<usize> {
-            alive.iter().copied().filter(|&i| want(&after[i])).collect()
-        };
-        let roots = of(&|item| item.parent.is_none() && item.width != 0);
-        let holders = of(&|item| !item.kind.is_leaf() && !item.holder);
-        let keyed = of(&|item| item.holder);
-        let rows = of(&|item| item.row.is_some());
-        let texts = of(&|item| item.kind.is_text());
-        let present = of(&|item| matches!(item.kind, LayoutKind::Text | LayoutKind::AbsentText));
-        let fields = of(&|item| matches!(item.kind, LayoutKind::Field | LayoutKind::TextArea));
-        let modal = of(&|item| {
-            matches!(item.kind, LayoutKind::Container | LayoutKind::Dialog)
-                && item.parent.is_some()
-                && !item.holder
-        });
-        let buttons = of(&|item| item.kind == LayoutKind::Button);
-        let removable = of(&|item| !item.holder);
-        let pick = |list: &[usize], bits: &mut Bits| list.get(bits.next(list.len())).copied();
-        let choice = if alive.len() < 3 { 0 } else { bits.next(20) };
-        let rank = after.len() as u64 * 2 + 1;
-        let mut made = None;
-        let op = match choice {
-            0 if roots.len() < 3 => {
-                let kind = LayoutKind::ALL[bits.next(LayoutKind::ALL.len())];
-                made = Some(Item {
-                    kind,
-                    style: declarations(bits, table, coverage, true),
-                    text: bits.next(TEXTS.len()),
-                    parent: None,
-                    width: [90, 120, 200][bits.next(3)],
-                    alive: true,
-                    rank,
-                    holder: false,
-                    row: None,
-                });
-                Some(Op::Add(after.len()))
-            }
-            0..=3 => pick(&holders, bits).map(|parent| {
-                let kind = LayoutKind::ALL[bits.next(LayoutKind::ALL.len())];
-                let caption = after[parent].kind == LayoutKind::Button;
-                coverage.edits[usize::from(caption)] += 1;
-                made = Some(Item {
-                    kind,
-                    style: declarations(bits, table, coverage, false),
-                    text: bits.next(TEXTS.len()),
-                    parent: Some(parent),
-                    width: 0,
-                    alive: true,
-                    rank,
-                    holder: false,
-                    row: None,
-                });
-                Op::Add(after.len())
-            }),
-            4 => pick(&holders, bits).map(|parent| {
-                let tables = [
-                    LayoutKind::Table,
-                    LayoutKind::TableBody,
-                    LayoutKind::TableRow,
-                ];
-                made = Some(Item {
-                    kind: *tables.get(bits.next(6)).unwrap_or(&LayoutKind::Container),
-                    style: shape([0, 1, 10][bits.next(3)]),
-                    text: 0,
-                    parent: Some(parent),
-                    width: 0,
-                    alive: true,
-                    rank,
-                    holder: true,
-                    row: None,
-                });
-                Op::AddHolder(after.len())
-            }),
-            5 => pick(&keyed, bits).map(|holder| {
-                coverage.edits[12] += 1;
-                let siblings = children(&after, holder);
-                let place = bits.next(siblings.len() + 1);
-                // Ranks between its neighbours: the rows are re-ranked on a move.
-                let mut order = siblings.clone();
-                order.insert(place, after.len());
-                made = Some(Item {
-                    kind: LayoutKind::Text,
-                    style: Vec::new(),
-                    text: bits.next(TEXTS.len()),
-                    parent: Some(holder),
-                    width: 0,
-                    alive: true,
-                    rank: 0,
-                    holder: false,
-                    row: Some(after.len() as u32 + 1),
-                });
-                for (r, c) in order.iter().enumerate() {
-                    if *c < after.len() {
-                        after[*c].rank = r as u64 * 2;
-                    }
-                }
-                if let Some(m) = made.as_mut() {
-                    m.rank = place as u64 * 2;
-                }
-                Op::KeyedInsert(after.len(), place as u32)
-            }),
-            6 => pick(&rows, bits).map(|row| {
-                coverage.edits[13] += 1;
-                let n = children(&after, after[row].parent.unwrap()).len();
-                Op::KeyedMove(row, bits.next(n) as u32)
-            }),
-            7..=9 => pick(&alive, bits).map(|at| {
-                coverage.edits[5] += 1;
-                let root = after[at].parent.is_none();
-                Op::Restyle(at, declarations(bits, table, coverage, root))
-            }),
-            10 => pick(&texts, bits).map(|at| {
-                coverage.edits[6] += 1;
-                Op::Retext(at, bits.next(TEXTS.len()))
-            }),
-            11 => pick(&present, bits).map(|at| {
-                let present = after[at].kind == LayoutKind::AbsentText;
-                coverage.edits[if present { 8 } else { 7 }] += 1;
-                Op::Present(at, present)
-            }),
-            12 => pick(&fields, bits).map(|at| {
-                let multiline = after[at].kind == LayoutKind::Field;
-                coverage.edits[if multiline { 9 } else { 10 }] += 1;
-                Op::Multiline(at, multiline)
-            }),
-            13 => {
-                // A native button with a caption is removed more often than chance.
-                let with_caption = buttons
-                    .iter()
-                    .copied()
-                    .filter(|&b| !children(&after, b).is_empty())
-                    .collect::<Vec<_>>();
-                let list = if bits.next(2) == 0 && !with_caption.is_empty() {
-                    with_caption
-                } else {
-                    removable.clone()
-                };
-                pick(&list, bits).map(|at| {
-                    if after[at].row.is_some() {
-                        coverage.edits[14] += 1;
-                    } else if !children(&after, at).is_empty() {
-                        let caption = after[at].kind == LayoutKind::Button;
-                        coverage.edits[if caption { 3 } else { 2 }] += 1;
-                    }
-                    Op::Remove(at)
-                })
-            }
-            14 => pick(&removable, bits).map(|at| {
-                coverage.edits[4] += 1;
-                Op::RemoveTree(at)
-            }),
-            15 => pick(&keyed, bits).map(|at| {
-                coverage.edits[4] += 1;
-                Op::RemoveTree(at)
-            }),
-            16 | 17 => pick(&modal, bits).map(|at| {
-                let modal = after[at].kind == LayoutKind::Container;
-                coverage.edits[if modal { 15 } else { 16 }] += 1;
-                Op::Modal(at, modal)
-            }),
-            _ => pick(&roots, bits).map(|at| {
-                coverage.edits[11] += 1;
-                Op::Resize(at, [90, 120, 200][bits.next(3)])
-            }),
-        };
-        let Some(op) = op else { continue };
-        replay.push((op.clone(), after.clone()));
-        apply(&mut after, &op, made);
+/// The kind drawn for a child of `parent`. The compiler lets a table hold another only in its
+/// caption or its cells.
+fn within(parent: LayoutKind, kind: LayoutKind) -> LayoutKind {
+    let holds = [LayoutKind::TableCaption, LayoutKind::TableCell].contains(&parent);
+    if kind == LayoutKind::Table && parent.is_table_part() && !holds {
+        return LayoutKind::Container;
     }
-    (replay, after)
+    kind
 }
+
+#[path = "generate.rs"]
+mod generate;
+pub use generate::generate;
 
 /// One generated sequence of `turns` turns from `seed_bits`, every turn compared with a
 /// fresh session in the state it leaves. With `prefixes`, each turn is first rolled
@@ -1070,11 +994,16 @@ pub fn sequence(
     seed: Seed,
     turns: usize,
     prefixes: bool,
+    draw: Draw,
     coverage: &mut Coverage,
 ) -> Result<Counts, String> {
-    let measurer = (seed_bits as usize >> 3) & 1;
+    let measurer = match draw {
+        Draw::Lists => 0,
+        Draw::Boxes | Draw::Pages | Draw::Moves => (seed_bits as usize >> 3) & 1,
+    };
     let (live, seen) = session(seed, measurer);
-    let result = run(seed_bits, live, &seen, measurer, turns, prefixes, coverage);
+    let how = (turns, prefixes, draw);
+    let result = run(seed_bits, live, &seen, measurer, how, coverage);
     coverage.add(&seen.borrow().coverage);
     result
 }
@@ -1084,14 +1013,14 @@ fn run(
     mut live: CoreSession,
     seen: &Rc<RefCell<Seen>>,
     measurer: usize,
-    turns: usize,
-    prefixes: bool,
+    (turns, prefixes, draw): (usize, bool, Draw),
     coverage: &mut Coverage,
 ) -> Result<Counts, String> {
     let table = admitted::layout_values();
     let mut bits = Bits::new(seed_bits);
     let mut items: Vec<Item> = Vec::new();
     let mut ids: Vec<Option<SlotId>> = Vec::new();
+    let mut since = pages::Since::default();
     let mut counts = [0; 6];
     let mut presented = HashMap::new();
     let mut roots = Vec::new();
@@ -1101,7 +1030,7 @@ fn run(
         format!("sequence {seed_bits:#x} turn {turn_index}: {what}")
     };
     for turn_index in 0..turns {
-        let (replay, after) = generate(&mut bits, &items, &table, coverage);
+        let (replay, after) = generate(&mut bits, &items, &table, draw, coverage);
         let items_before = items.clone();
         // An unequal row already sent to the host and still parented in the
         // reader has an unsent update before this turn starts.
@@ -1163,25 +1092,32 @@ fn run(
         let rollbacks = seen.borrow().rollbacks;
         let verdict = turn(&mut live, &replay, &after, &mut ids, end, true);
         let edits: Vec<&Op> = replay.iter().map(|(op, _)| op).collect();
+        let mut next = since.clone();
+        next.keep(&replay, &after, end == End::KeepEach);
         match (&verdict, end) {
             (Ok(()), End::Keep | End::KeepEach) => {
                 items = after.clone();
+                since = next;
                 counts[1] += 1;
             }
             (Ok(()), _) => return Err(fail(turn_index, "a refused turn was kept".into())),
             (Err(kept), End::Keep | End::KeepEach) => {
                 // The solver refused: a fresh session in the state the turn would
                 // leave refuses alike, by the same name.
-                let (mut fresh, _) = session(Seed::None, measurer);
-                let fresh_verdict = turn(
-                    &mut fresh,
-                    &build_order(&after),
-                    &after,
-                    &mut Vec::new(),
-                    End::Keep,
-                    false,
-                );
-                if fresh_verdict.as_ref().err() != Some(kept) {
+                let fresh_verdict = next.fresh(&after, measurer).built;
+                // A reversed scroller is refused when its style is written, so a turn that
+                // only passes through one is refused too. No app's turn does: the engine
+                // writes a box's direction once a turn, and not to a box the turn removes.
+                let reversed = CoreFault::LayoutRefused(LayoutRefusalKey::ReverseScroll);
+                let passed = || {
+                    *kept == CoreVerdict::Refused(RefusalCause::Fault(reversed))
+                        && replay
+                            .iter()
+                            .skip(1)
+                            .map(|(_, items)| pages::Since::default().fresh(items, measurer))
+                            .any(|fresh| fresh.built.as_ref().err() == Some(kept))
+                };
+                if fresh_verdict.as_ref().err() != Some(kept) && !passed() {
                     return Err(fail(turn_index, format!(
                         "after {edits:?} the kept job refuses with {kept:?} and a fresh session gives {fresh_verdict:?}"
                     )));
@@ -1199,17 +1135,13 @@ fn run(
                 format!("a rollback after {edits:?} left the driver changed\n  {left}"),
             ));
         }
-        // A fresh session built in the final state in one turn.
-        let (mut fresh, fresh_seen) = session(Seed::None, measurer);
-        let mut fresh_ids = Vec::new();
-        let built = turn(
-            &mut fresh,
-            &build_order(&items),
-            &items,
-            &mut fresh_ids,
-            End::Keep,
-            false,
-        );
+        // A fresh session in the final state, built in one turn unless a page is aside.
+        let pages::Fresh {
+            session: fresh,
+            seen: fresh_seen,
+            ids: fresh_ids,
+            built,
+        } = since.fresh(&items, measurer);
         if let Err(refused) = built {
             return Err(fail(
                 turn_index,

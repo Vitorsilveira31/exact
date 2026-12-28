@@ -1,4 +1,4 @@
-// The popover follows its field in tab order without becoming part of its text.
+// The handle is the next Tab stop of its field without becoming part of its text.
 if(matchMedia('(any-hover:hover)').matches){
   const panel=document.createElement('div'),menu=document.createElement('div'),status=document.createElement('span');
   panel.popover='manual';
@@ -8,6 +8,8 @@ if(matchMedia('(any-hover:hover)').matches){
   handle.textContent='⠿';
   handle.ariaLabel='Move block';
   handle.ariaHasPopup='menu';
+  // Safari focuses a pressed button only with an explicit index. Tab reaches it through `stop`.
+  handle.tabIndex=-1;
   handle.style.cssText='cursor:grab;width:24px;height:24px;border:0;border-radius:4px;padding:0;font:18px system-ui';
   menu.role='menu';
   menu.ariaLabel='Move block';
@@ -27,6 +29,18 @@ if(matchMedia('(any-hover:hover)').matches){
     menu.append(item);
     return item;
   });
+  // Only Chromium tabs from a field to a popover that names it as its source. This stop stands
+  // after the field while Tab is pressed, so the browser finds it unless the app cancels the key.
+  const stop=document.createElement('span');
+  stop.tabIndex=0;
+  stop.style.position='fixed';
+  stop.onfocus=()=>handle.focus({preventScroll:true});
+  stop.onblur=()=>stop.remove();
+  function step(){
+    field.after(stop);
+    // A canceled key leaves it without the focus.
+    setTimeout(stop.onblur);
+  }
   function close(){
     menu.hidden=true;
     handle.ariaExpanded='false';
@@ -36,13 +50,20 @@ if(matchMedia('(any-hover:hover)').matches){
     close();
     if(panel.matches(':popover-open'))panel.hidePopover();
   }
-  function hide(){
+  // The editor owns these children even when the app redraws the dialog or popover.
+  panel._blockHandle=status._blockHandle=true;
+  function reset(){
     field=null;
     cancel();
     dismiss();
     resize.disconnect();
     observe.disconnect();
     source=blocks=null;
+  }
+  function hide(){
+    reset();
+    panel.remove();
+    status.remove();
   }
   const valid=()=>liveReader&&canMove(field)&&field.value===source&&r.contains(field)&&
     !field.closest('[inert]')&&field.getClientRects().length;
@@ -56,11 +77,15 @@ if(matchMedia('(any-hover:hover)').matches){
     const box=field.getBoundingClientRect(),line=firstLine(index),rtl=getComputedStyle(field).direction==='rtl';
     const y=line.top+line.height/2;
     if(y<box.top||y>box.bottom||y<0||y>innerHeight)return dismiss();
-    panel.dir=rtl?'rtl':'ltr';
+    // Each write is a mutation that the observer hears.
+    const dir=rtl?'rtl':'ltr';
+    if(panel.dir!==dir)panel.dir=dir;
     panel.style.left=(rtl?box.right-26:box.left+2)+'px';
     panel.style.top=Math.max(0,y-12)+'px';
-    if(!panel.isConnected)document.documentElement.append(panel,status);
-    if(!panel.matches(':popover-open'))panel.showPopover({source:field});
+    // Everything outside a modal dialog is inert, and a press outside a popover closes it.
+    const home=field.closest(':modal,:popover-open')??document.documentElement;
+    if(panel.parentNode!==home)home.append(panel,status);
+    if(!panel.matches(':popover-open'))panel.showPopover();
     if(!menu.hidden){
       const h=handle.getBoundingClientRect();
       menu.style.left=Math.max(0,Math.min(innerWidth-menu.offsetWidth,rtl?h.left-menu.offsetWidth:h.right))+'px';
@@ -73,12 +98,12 @@ if(matchMedia('(any-hover:hover)').matches){
     if(touch||!n?._styled||!n.hasAttribute('data-exact-block-handles')||!canMove(n)||!liveReader)return hide();
     const at=n.selectionDirection==='backward'?n.selectionStart:n.selectionEnd;
     if(field!==n||source!==n.value){
-      hide();
+      reset();
       field=n;
       source=n.value;
       blocks=editorFacts(n,'blocks')??[];
       resize.observe(n);
-      observe.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','readonly','inert','dir']});
+      observe.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','readonly','inert','dir','open']});
     }else if(selectionChange&&at===caret)return;
     caret=at;
     if(y===undefined){
@@ -173,13 +198,14 @@ if(matchMedia('(any-hover:hover)').matches){
       picture.style.color=style.color;
       picture.style.backgroundColor=style.backgroundColor==='rgba(0, 0, 0, 0)'?'Canvas':style.backgroundColor;
       const range=field.createValueRange(...blocks[index]);
-      const fragment=range.cloneContents();
-      const parent=range.commonAncestorContainer.parentElement;
-      if(range.commonAncestorContainer.nodeType===3){
-        const span=parent.cloneNode(false);
-        span.append(fragment);
-        picture.replaceChildren(span);
-      }else picture.replaceChildren(fragment);
+      let content=range.cloneContents(),part=range.commonAncestorContainer;
+      if(part.nodeType===3)part=part.parentElement;
+      for(;part!==field;part=part.parentElement){
+        const copy=part.cloneNode(false);
+        copy.append(content);
+        content=copy;
+      }
+      picture.replaceChildren(content);
       panel.append(picture,line);
     }
     drag.x=e.clientX;
@@ -228,7 +254,17 @@ if(matchMedia('(any-hover:hover)').matches){
     (items.find(item=>!item.disabled)??handle).focus();
   };
   panel.onkeydown=e=>{
-    if(e.key==='Escape'&&!menu.hidden){
+    if(e.key==='Tab'){
+      if(!e.shiftKey){
+        r._cycleTab?.(field,e);
+        if(e.defaultPrevented)return;
+        step();
+        // The hidden handle leaves the focus to the stop, and the browser goes on from there.
+        hide();
+        return stop.focus({preventScroll:true});
+      }
+      field.focus({preventScroll:true});
+    }else if(e.key==='Escape'&&!menu.hidden){
       close();
       handle.focus();
     }else if(['ArrowDown','ArrowUp','Home','End'].includes(e.key)){
@@ -239,6 +275,9 @@ if(matchMedia('(any-hover:hover)').matches){
     }else return;
     e.preventDefault();
   };
+  // In a dialog or popover the panel stands among the app's elements, whose handlers must not hear it.
+  for(const type of ['click','keydown','keyup','pointerdown','pointermove','pointerup','focusin','focusout'])
+    panel.addEventListener(type,e=>{if(r.contains(panel))e.stopPropagation()});
   panel.onfocusout=e=>{if(!panel.contains(e.relatedTarget))close()};
   r.addEventListener('pointermove',e=>{
     touch=e.pointerType==='touch';
@@ -254,17 +293,18 @@ if(matchMedia('(any-hover:hover)').matches){
   r.addEventListener('compositionstart',hide,true);
   // Tab follows the caret even before selectionchange or after hovering another block.
   r.addEventListener('keydown',e=>{
-    if(e.key==='Tab'&&e.target.hasAttribute('data-exact-block-handles'))show(e.target);
+    if(e.key!=='Tab'||!e.target.hasAttribute('data-exact-block-handles'))return;
+    show(e.target);
+    if(!e.shiftKey&&panel.matches(':popover-open'))step();
   },true);
   for(const type of ['focusin','selectionchange','compositionend'])r.addEventListener(type,e=>{
-    if(e.target===document.activeElement)show(e.target,undefined,type==='selectionchange');
+    if(e.target!==stop&&!panel.contains(e.target)&&e.target===document.activeElement)show(e.target,undefined,type==='selectionchange');
   },true);
   const scroll=()=>{if(field)place()};
   window.addEventListener('scroll',scroll,true);
+  r.addEventListener('toggle',scroll,true);
   r.addEventListener('exact-retire',()=>{
     hide();
-    panel.remove();
-    status.remove();
     window.removeEventListener('scroll',scroll,true);
   });
 }

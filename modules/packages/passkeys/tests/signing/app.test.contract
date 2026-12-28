@@ -1,0 +1,70 @@
+answer call "get" with { "status": "completed", "credential": "{\"id\":\"BAUG\"}", "prf": null, "message": null }
+answer fetch "https://example.org/verify" method POST with 200 { "accepted": true }
+answer fetch "https://example.org/challenge" with 200 { "challenge": "AQID" }
+
+test "TypeScript prepares the request and reads the assertion":
+  clock settle
+  tap "sign"
+  clock settle
+  expect sent get.0.options == "{\"challenge\":\"AQID\",\"rpId\":\"example.org\"}"
+  expect text "key" == "BAUG"
+  expect fetch "https://example.org/verify" method POST times == 1
+  expect text "result" == "Verified"
+
+test "A dismissed sheet never submits an assertion":
+  answer call "get" with { "status": "cancelled", "credential": null, "prf": null, "message": null }
+  clock settle
+  tap "sign"
+  clock settle
+  expect text "ending" == "cancelled"
+  expect fetch "https://example.org/verify" method POST times == 0
+  expect disabled "sign"
+
+test "A fresh challenge waits for another press":
+  clock settle
+  answer fetch "https://example.org/challenge" with 200 { "challenge": "BwgJ" }
+  tap "sign"
+  clock settle
+  expect fetch "https://example.org/verify" method POST times == 1
+  tap "sign"
+  clock settle
+  expect fetch "https://example.org/verify" method POST times == 2
+  expect disabled "sign"
+
+test "A failed get allows a fresh attempt":
+  clock settle
+  answer fetch "https://example.org/challenge" with 200 { "challenge": "BwgJ" }
+  fail call "get" as unavailable times 1
+  tap "sign"
+  clock settle
+  answer call "get" with { "status": "completed", "credential": "{\"id\":\"BAUG\"}", "prf": null, "message": null }
+  expect enabled "sign"
+  tap "sign"
+  clock settle
+  expect sent get.0.options == "{\"challenge\":\"BwgJ\",\"rpId\":\"example.org\"}"
+  expect text "result" == "Verified"
+
+test "A failed readAssertion allows a fresh attempt":
+  clock settle
+  answer fetch "https://example.org/challenge" with 200 { "challenge": "BwgJ" }
+  fail call "readAssertion" as unavailable times 1
+  tap "sign"
+  clock settle
+  expect enabled "sign"
+  tap "sign"
+  clock settle
+  expect sent get.0.options == "{\"challenge\":\"BwgJ\",\"rpId\":\"example.org\"}"
+  expect text "result" == "Verified"
+
+test "A failed verify allows a fresh attempt":
+  clock settle
+  answer fetch "https://example.org/challenge" with 200 { "challenge": "BwgJ" }
+  answer fetch "https://example.org/verify" method POST with 500 {}
+  tap "sign"
+  clock settle
+  answer fetch "https://example.org/verify" method POST with 200 { "accepted": true }
+  expect enabled "sign"
+  tap "sign"
+  clock settle
+  expect sent get.0.options == "{\"challenge\":\"BwgJ\",\"rpId\":\"example.org\"}"
+  expect text "result" == "Verified"

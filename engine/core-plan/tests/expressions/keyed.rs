@@ -103,6 +103,9 @@ fn continuous_rotation_selects_only_planar_presenters() {
         .to_owned()
         + ":\n      text \"Photo\"\n";
     let p = contract::compile(&container).unwrap();
+    assert!(emit_android(&p).unwrap().contains(".rotation_checks::<"));
+    let field = container.replace("text \"Photo\"", "input aria-label=\"Name\"");
+    let p = contract::compile(&field).unwrap();
     assert!(emit_android(&p).unwrap_err().contains("rotate"));
     for value in ["`${distance}deg`", "`x ${distance}deg`"] {
         let p = contract::compile(&source.replace("(distance * 5)", value)).unwrap();

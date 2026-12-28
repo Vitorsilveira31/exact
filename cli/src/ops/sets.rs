@@ -45,6 +45,7 @@ pub(super) fn run(request: &Request, ios: Option<&dyn PlanCheck>) -> Outcome {
         request.string("fleet-sha256"),
         expect,
         ios,
+        push::plan_needs,
     );
     let r = match result {
         Ok(r) => r,

@@ -1,0 +1,54 @@
+component App:
+  state next = false
+  state at = "nowhere"
+  state problem = "none"
+  state link = "none"
+  state trail = ""
+  state arrivals = 0
+  state links = 0
+  action moved(e: FrameNavigation):
+    at = `${e.url} "${e.title}" back ${e.canGoBack} forward ${e.canGoForward} loading ${e.loading}`
+    trail = trail + (e.canGoBack ? "+" : "-")
+  action arrived(e: FrameNavigation):
+    at = `${e.url} "${e.title}" back ${e.canGoBack} forward ${e.canGoForward} loading ${e.loading}`
+    arrivals = arrivals + 1
+  action failed(e: FrameNavigation):
+    at = `${e.url} "${e.title}" back ${e.canGoBack} forward ${e.canGoForward} loading ${e.loading}`
+    problem = `${e.error}: ${e.message}, back ${e.canGoBack}`
+  action follows(e: FrameNavigation):
+    link = `${e.destination} from ${e.url}`
+    links = links + 1
+    next = next || e.destination == "https://pages.test/leave"
+  action second:
+    next = true
+    trail = ""
+  action step(by: number):
+    traverseHistory("page", by)
+  action go(to: string):
+    navigate("page", to)
+  action refuse:
+    navigate("page", "file:///C:/Windows/win.ini")
+  action halt:
+    stopLoading("page")
+  action clear:
+    problem = "none"
+  view:
+    column gap=8:
+      text `At ${at}`
+      text `Problem ${problem}`
+      text `Link ${link}`
+      text `${links} links`
+      text `Trail ${trail}, ${arrivals} arrived`
+      row gap=8 flex-wrap="wrap":
+        button "Second" press=second testId="second"
+        button "Back" press=step(-1) testId="back"
+        button "Far" press=step(9) testId="far"
+        button "Go to two" press=go("https://pages.test/two") testId="two"
+        button "Place" press=go("https://pages.test/two#place") testId="place"
+        button "Wait" press=go("https://pages.test/slow") testId="wait"
+        button "Nowhere" press=go("https://nowhere.test/") testId="nowhere"
+        button "Refuse" press=refuse testId="refuse"
+        button "Halt" press=halt testId="halt"
+        button "Clear" press=clear testId="clear"
+      iframe src=(next ? "https://pages.test/two" : "https://pages.test/one") id="page" sandbox="allow-scripts" currententrychange=moved navigatesuccess=arrived navigateerror=failed navigate=follows width=300 height=160 aria-label="Page" testId="page"
+      iframe "https://pages.test/two" sandbox="" width=300 height=40 aria-label="Quiet" testId="quiet"

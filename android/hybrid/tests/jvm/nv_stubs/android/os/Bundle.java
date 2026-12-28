@@ -11,6 +11,8 @@ public final class Bundle {
         Object v = map.get(k);
         return v instanceof Integer ? (Integer) v : def;
     }
+    public void putBoolean(String k, boolean v) { map.put(k, v); }
+    public boolean getBoolean(String k, boolean def) { return map.get(k) instanceof Boolean on ? on : def; }
     public void putFloat(String k, float v) { map.put(k, v); }
     public float getFloat(String k, float def) {
         Object v = map.get(k);

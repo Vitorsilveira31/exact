@@ -1,0 +1,13 @@
+[package]
+name = "exact-pkg-passkeys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-module-schema = { path = "../../schema" }
+
+[dev-dependencies]
+exact-module-door = { path = "../../door" }
+serde_json = "1"

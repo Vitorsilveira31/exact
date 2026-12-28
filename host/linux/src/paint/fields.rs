@@ -1,6 +1,7 @@
 //! Fields for a window whose one native editor covers only the focused text
 //! (LLP 1271.002 D1 and D2). The frame shows everything else about each field.
 use super::*;
+use exact_scene::text::WhiteSpace::PreWrap;
 
 /// The text's box inside a field's border and padding. The editor covers it.
 pub fn field_content(view: &View<'_>, id: u32, rect: Rect) -> Rect {
@@ -48,13 +49,6 @@ impl Covers {
             self.above.push(rect);
         }
     }
-}
-
-/// Whether a box leaves pixels of its own.
-pub(super) fn shows(paint: &Paint) -> bool {
-    paint.background_light & 255 != 0
-        || paint.background_dark & 255 != 0
-        || [paint.top, paint.right, paint.bottom, paint.left] != [0.; 4]
 }
 
 /// Draw a field's face and its text or hint. The border and ground follow the
@@ -116,6 +110,7 @@ pub(super) fn field<const HARDWARE: bool>(
         let paper = paper.filter(|argb| argb >> 24 == 0xff);
         out.covers = Some(Covers::of(bounds, paper));
     }
+    let several = flags & flag::FIELDMULTILINE != 0;
     let label = Label {
         id,
         face: id,
@@ -125,15 +120,26 @@ pub(super) fn field<const HARDWARE: bool>(
         clip: clip.within(rect),
         ink: faded(if disabled { muted } else { ink }, alpha),
         button: false,
-        white_space: Pre,
-        break_words: false,
+        white_space: if several { PreWrap } else { Pre },
+        break_words: several,
         runs: &[],
     };
     if !native.label(view, frame, label, batch) {
         let grid = native.grid();
         let inside = grid.rect(rect);
-        let top = inside.y + (inside.h - font::LINE as i32) / 2;
-        frame.text(shown, inside.x, top, 1, grid.clip(label.clip), label.ink);
+        let clip = grid.clip(label.clip);
+        if several {
+            let width = Some(inside.w.max(0) as u32);
+            let mut top = inside.y;
+            font::each_line(shown, width, PreWrap, true, &mut |line: &str, _| {
+                frame.text(line, inside.x, top, 1, clip, label.ink);
+                top += font::LINE as i32;
+                top < inside.y + inside.h
+            });
+        } else {
+            let top = inside.y + (inside.h - font::LINE as i32) / 2;
+            frame.text(shown, inside.x, top, 1, clip, label.ink);
+        }
     }
     radii
 }

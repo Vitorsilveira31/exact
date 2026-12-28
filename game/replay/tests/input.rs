@@ -470,7 +470,7 @@ fn one_thumb_keeps_steering_while_the_other_jumps_in_live_and_replayed_ticks() {
                         controls.steering = held;
                         controls.position = p.position[0];
                     }
-                    Second => {
+                    _ => {
                         controls.jump_held = held;
                         controls.jumps += u32::from(p.phase == Down);
                     }

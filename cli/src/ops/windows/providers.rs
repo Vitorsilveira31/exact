@@ -39,7 +39,7 @@ publish = false
 build = BUILDPATH
 
 [dependencies]
-exact-windows-app = { path = HOSTPATH, features = ["modules", "RUNNER"] }
+exact-windows-app = { path = HOSTPATH, features = ["modules", RUNNER] }
 
 [profile.dev]
 debug = 0
@@ -64,19 +64,21 @@ pub(super) fn collect(
     app: &mut api::App,
 ) -> Result<Option<Stage>, String> {
     // A page can link a module's view and call none of its functions.
-    if plan.modules.is_empty() && plan.views.is_empty() {
+    if plan.modules.is_empty() && plan.views.is_empty() && plan.surfaces.is_empty() {
         return Ok(None);
     }
-    let release = local::inspect(root, plan, Target::Windows)?;
     let mut stage = Stage::default();
-    for (id, digest) in &release.implementations {
-        let schema = local::load(root, id, Target::Windows)?;
-        let host = "exact_windows_app::modules";
-        if stage.load(&schema, Target::Windows, digest, host)? {
-            continue;
+    if !plan.modules.is_empty() || !plan.views.is_empty() {
+        let release = local::inspect(root, plan, Target::Windows)?;
+        for (id, digest) in &release.implementations {
+            let schema = local::load(root, id, Target::Windows)?;
+            let host = "exact_windows_app::modules";
+            if stage.load(&schema, Target::Windows, digest, host)? {
+                continue;
+            }
+            let api = codegen::generate_windows(&schema)?;
+            stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
-        let api = codegen::generate_windows(&schema)?;
-        stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
     }
     let digest = stage.identity(&app.id);
     app.providers = Some(digest.iter().map(|b| format!("{b:02x}")).collect());
@@ -98,12 +100,12 @@ pub(super) fn cargo(runner: api::Runner) -> Result<PathBuf, String> {
         let asked = Command::new(compiler).arg("--version").output().ok()?;
         asked.status.success().then_some(())
     };
-    if matches!(runner, api::Runner::Script | api::Runner::Web) && clang().is_none() {
+    if runner >= api::Runner::Script && clang().is_none() {
         missing.push("LLVM's clang-cl for app.ts, with CC_x86_64_pc_windows_msvc=clang-cl set");
     }
     let cargo = cargo.filter(|_| missing.is_empty()).ok_or_else(|| {
         format!(
-            "An app with native modules is compiled on this computer. Install {}, then open a new terminal.",
+            "An app with native modules or surfaces is compiled on this computer. Install {}, then open a new terminal.",
             missing.join(" and ")
         )
     })?;
@@ -144,7 +146,7 @@ fn source() -> Result<PathBuf, String> {
         files.iter().all(|file| source.join(file).is_file())
     };
     sources.into_iter().find(whole).ok_or_else(|| format!(
-        "Native modules need the source of the Windows host. Put the Exact source of this version in {}.",
+        "Native modules and surfaces need the source of the Windows host. Put the Exact source of this version in {}.",
         installed.display()
     ))
 }
@@ -160,12 +162,12 @@ fn key(source: &Path) -> Result<[u8; 32], String> {
 /// Compile the staged providers into `output`, with their libraries beside it.
 pub(super) fn link(
     root: &Path,
-    (stage, plan): (&Stage, &Plan),
+    (stage, plan, surfaces): (&Stage, &Plan, Option<&super::Surfaces>),
     (app, runner): (&api::App, api::Runner),
     release: bool,
     cargo: &Path,
     output: &Path,
-) -> Result<(), String> {
+) -> Result<super::SurfaceBuild, String> {
     let folder = output.parent().ok_or("the program needs a folder")?;
     for library in &stage.libraries {
         let cache = root.join("target/exact-windows/modules/rust");
@@ -185,10 +187,28 @@ pub(super) fn link(
     let (feature, variant) = match runner {
         api::Runner::Script => ("script", "Script"),
         api::Runner::Web => ("web", "Web"),
+        api::Runner::Streams => ("streams", "Streams"),
+        api::Runner::Sockets => ("sockets", "Sockets"),
         _ => ("standard", "Standard"),
     };
+    let mut built_surface = super::SurfaceBuild::default();
+    let mut digest_arg = String::new();
+    let mut feature = format!("{feature:?}");
+    if let Some(library) = surfaces {
+        let out = root.join("target/exact-windows/surface");
+        let file = folder.join("surface.dll");
+        let read = library.write(&source, root, &out, &file)?;
+        let digest: [u8; 32] =
+            Sha256::digest(std::fs::read(file).map_err(|e| e.to_string())?).into();
+        built_surface = super::SurfaceBuild {
+            read,
+            digest: Some(digest),
+        };
+        digest_arg = format!(", {digest:?}");
+        feature.push_str(r#", "surfaces""#);
+    }
     let manifest = MANIFEST
-        .replace("RUNNER", feature)
+        .replace("RUNNER", &feature)
         .replace(
             "BUILDPATH",
             &quoted(&source.join("host/windows/manifest.rs"))?,
@@ -205,7 +225,7 @@ pub(super) fn link(
 {modules}
 fn main() {{
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]));
+    main(Runner::{variant}, {identity:?}, || Ok(vec![{packages}]){digest_arg});
 }}
 "
     );
@@ -223,7 +243,8 @@ fn main() {{
         // The program then runs on a computer without the C runtime's installer. Every crate
         // gets the flag, because some compile C or C++ for the same runtime.
         cargo.env("RUSTFLAGS", "-Ctarget-feature=+crt-static");
-    })
+    })?;
+    Ok(built_surface)
 }
 
 #[cfg(test)]

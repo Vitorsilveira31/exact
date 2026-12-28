@@ -53,7 +53,7 @@ pub(super) fn check_missing_design_on_edit(app: &Path) {
     .unwrap();
 
     let record = edit("sample", "row-gap", "16");
-    let prepare = || edit::prepare_style(&source, &record, None, None, None);
+    let prepare = || edit::prepare_style(&source, &record, &vec![], None, None);
     assert!(prepare().unwrap().after.contains("row-gap=16"));
     fs::remove_file(&design).unwrap();
     for directory in [false, true] {
@@ -146,7 +146,7 @@ fn seeded_typed_replay_abort_preserves_the_live_session() {
     );
     assert_eq!(aborted.at, before.at);
     assert_eq!(host.pid, pid);
-    assert!(host.source.is_none());
+    assert!(host.sources.is_empty());
     assert_eq!(host.journal, records);
     assert_eq!(
         fs::read_to_string(&witness).unwrap(),
@@ -715,7 +715,7 @@ fn seeded_unrecorded_field_value_refuses_replacement() {
     assert_eq!(host.pid, pid);
     assert_eq!(host.journal, journal);
     assert_eq!(refused.at, before);
-    assert!(host.source.is_none());
+    assert!(host.sources.is_empty());
     let held = host.exchange(&Record::ReplayDrafts).unwrap();
     assert!(
         matches!(&held, Answered::ReplayDrafts(drafts) if drafts.fields.values().any(|value| value == "platform text sentinel")),

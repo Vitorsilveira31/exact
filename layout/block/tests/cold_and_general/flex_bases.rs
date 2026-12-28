@@ -39,6 +39,72 @@ fn a_percentage_minimum_height_is_not_an_items_base() {
     );
 }
 
+/// The margin leaves a column as tall as its content 80px to share out, in halves from bases of
+/// zero. From bases of `content`, the items would be 55px and 25px tall. The numbers are Chromium's
+/// and Firefox's.
+#[test]
+fn items_share_the_room_that_a_negative_margin_leaves_from_a_basis_of_zero() {
+    let growing = |margin: f32, height: f32| {
+        let mut s = style(Display::Flex);
+        s.flex_direction = FlexDirection::Column;
+        (s.flex_grow, s.flex_basis) = (1., px(0.));
+        s.margin[0] = px(margin);
+        let mut content = style(Display::Block);
+        content.size[1] = px(height);
+        content.flex_shrink = 0.;
+        node(s, vec![node(content, vec![])])
+    };
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    assert_boxes(
+        node(column, vec![growing(-80., 40.), growing(0., 10.)]),
+        &[
+            [0., 0., 320., 0.],
+            [0., -80., 320., 40.],
+            [0., 0., 320., 40.],
+            [0., -40., 320., 40.],
+            [0., 0., 320., 10.],
+        ],
+    );
+}
+
+/// The inner item is as low as its padding, whatever its negative margin takes from its content, and
+/// the outer one as tall as both items in it: 30px and 4px. The numbers are Chromium's and Firefox's.
+#[test]
+fn a_negative_margin_makes_a_growing_item_no_lower_than_its_padding() {
+    let tall = |margin: f32, height: f32| {
+        let mut s = style(Display::Block);
+        (s.margin[0], s.size[1], s.flex_shrink) = (px(margin), px(height), 0.);
+        node(s, vec![])
+    };
+    let growing = |display, basis, padding: f32, items: Vec<Node>| {
+        let mut s = style(display);
+        s.flex_direction = FlexDirection::Column;
+        (s.flex_grow, s.flex_basis, s.flex_shrink) = (1., basis, 0.);
+        s.padding[2] = px(padding);
+        node(s, items)
+    };
+    for display in [Display::Flex, Display::Block] {
+        for basis in [px(0.), LengthValue::Percent(0.), LengthValue::Auto] {
+            let inner = growing(display, basis, 4., vec![tall(-50., 10.)]);
+            let outer = growing(Display::Flex, basis, 0., vec![tall(0., 30.), inner]);
+            let mut column = style(Display::Flex);
+            column.flex_direction = FlexDirection::Column;
+            column.size[1] = px(20.);
+            assert_boxes(
+                node(column, vec![outer]),
+                &[
+                    [0., 0., 320., 20.],
+                    [0., 0., 320., 34.],
+                    [0., 0., 320., 30.],
+                    [0., 30., 320., 4.],
+                    [0., -50., 320., 10.],
+                ],
+            );
+        }
+    }
+}
+
 /// A percentage limit counts no repeated rows in a grid's flex base size, and one in pixels does.
 /// The numbers are Chromium's, and for the percentages Firefox's too.
 #[test]
@@ -312,4 +378,42 @@ fn a_maximum_that_the_base_reaches_leaves_the_minimum_out() {
             [186.65625, 0., 133.328125, 32.],
         ],
     );
+}
+
+/// The first item's content is exactly as wide as its maximum, so it takes part in the shares of a
+/// free space of a few 1/64px (CSS Flexbox 1 §9.7), and another item gets what rounds to nothing for it.
+#[test]
+fn an_item_exactly_at_its_maximum_takes_part_in_a_few_units() {
+    let unit = 1. / 64.;
+    for (grow, free, shares) in [(1., 1., [1., 0.]), (1., 2., [1., 1.]), (0.25, 3., [1., 1.])] {
+        let item = |least: f32, most: LengthValue| {
+            let mut item = style(Display::Flex);
+            item.flex_grow = grow;
+            item.min_size[0] = px(least);
+            item.max_size[0] = most;
+            node(item, vec![text(style(Display::Block))])
+        };
+        let mut row = style(Display::Flex);
+        row.size[0] = px(600. + free * unit);
+        let items = vec![
+            item(20., px(200.)),
+            item(20., LengthValue::Auto),
+            item(20., LengthValue::Auto),
+        ];
+        let [second, third] = shares.map(|share| 200. + share * unit);
+        let at = 200. + second;
+        assert_boxes(
+            node(style(Display::Block), vec![node(row, items)]),
+            &[
+                [0., 0., 320., 16.],
+                [0., 0., 600. + free * unit, 16.],
+                [0., 0., 200., 16.],
+                [0., 0., 200., 16.],
+                [200., 0., second, 16.],
+                [0., 0., 200., 16.],
+                [at, 0., third, 16.],
+                [0., 0., 200., 16.],
+            ],
+        );
+    }
 }

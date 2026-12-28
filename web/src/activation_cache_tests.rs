@@ -164,8 +164,11 @@ fn route_workers_compute_each_script_once() {
 }
 
 #[test]
-fn split_templates_carry_description_list_spacing() {
-    let source = guide(6).replace("Portal Home", &"Guide ".repeat(210));
+fn split_templates_carry_description_list_spacing_and_the_font_of_a_textarea() {
+    let area = "                textarea value=\"\" aria-label=\"Note\"\n                dl\n";
+    let source = guide(6)
+        .replace("Portal Home", &"Guide ".repeat(210))
+        .replace("                dl\n", area);
     let requests: String = (0..8)
         .map(|n| format!("  extra{n} \"/extra{n}/:id\" render=request\n"))
         .collect();
@@ -178,10 +181,12 @@ fn split_templates_carry_description_list_spacing() {
             .as_str()
             .unwrap();
         let template = String::from_utf8_lossy(&site.files[&path[1..]]);
-        assert!(
-            template.contains("[data-exact-layout=d]{margin-block:1em}"),
-            "{path}"
-        );
+        for rule in [
+            "[data-exact-layout=d]{margin-block:1em}",
+            "@layer{textarea{font-family:inherit}}",
+        ] {
+            assert!(template.contains(rule), "{path} has no {rule}");
+        }
     }
 }
 

@@ -132,7 +132,7 @@ impl Server {
             "files": files,
             "changed": planned.changed.iter().map(|(f, t)| json!({"file": f, "token": t})).collect::<Vec<_>>(),
             "class": class,
-            "synthetic": planned.synthetic.iter().map(|(expr, values)| json!({"expr": expr, "values": values.iter().map(|v| v.css()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "synthetic": planned.synthetic.iter().map(|(expr, values)| json!({"expr": expr, "values": values})).collect::<Vec<_>>(),
             "values": planned.values.iter().map(|(name, css)| json!({"name": name, "css": css})).collect::<Vec<_>>(),
         });
         if verify {
@@ -152,7 +152,8 @@ impl Server {
     /// own check of just the literal rows that name a token the write touches
     /// (`contract_lower::rows::check`), under the design before and after. A newly failing
     /// row refuses the write with the first diagnostic of the proposed design's build, built
-    /// in memory, never written. `before` is laid only when a row fails after.
+    /// in memory, never written, and with the row's own where the build stops at something
+    /// else. `before` is laid only when a row fails after.
     fn rows_check(
         &mut self,
         texts: &[(String, String)],
@@ -231,6 +232,22 @@ impl Server {
         if broken.is_empty() {
             return Ok(());
         }
+        let located = |b: &contract_lower::rows::Broken| {
+            let file = paths
+                .get(b.error.span.source_id as usize)
+                .map(|p| contract::forma_uses::shown(p, &self.dir))
+                .unwrap_or_default();
+            diagnostic(
+                &file,
+                &exact_forma::Diagnostic {
+                    id: b.error.id,
+                    message: b.error.message.clone(),
+                    line: b.error.span.line,
+                    col: b.error.span.col,
+                },
+            )
+        };
+        let own: Vec<Value> = broken.iter().map(located).collect();
         // The refusal is the build's first, which may precede every row the
         // write breaks. Lowered as far as the view, reusing the last
         // check's types, expansion and design scan: a refusal there (the
@@ -269,21 +286,7 @@ impl Server {
             .flatten();
         let diagnostic = match (view.first, row) {
             (Some(e), _) => diagnostic_of(&e, &self.dir),
-            (None, Some(b)) => {
-                let file = paths
-                    .get(b.error.span.source_id as usize)
-                    .map(|p| contract::forma_uses::shown(p, &self.dir))
-                    .unwrap_or_default();
-                diagnostic(
-                    &file,
-                    &exact_forma::Diagnostic {
-                        id: b.error.id,
-                        message: b.error.message.clone(),
-                        line: b.error.span.line,
-                        col: b.error.span.col,
-                    },
-                )
-            }
+            (None, Some(b)) => located(&b),
             // Otherwise only the whole build can say, stopped at its first
             // refusal: collecting the rest would hold every client longer.
             (None, None) => match check(&mut kept, contract::Stop::Refusal).first {
@@ -295,7 +298,13 @@ impl Server {
             },
         };
         self.kept = kept.map(|kept| (key.clone(), kept));
-        Err(json!({"message": "refused", "diagnostics": [diagnostic]}))
+        let place = |d: &Value| ["file", "line", "col"].map(|key| d[key].clone());
+        let named = own.iter().any(|row| place(row) == place(&diagnostic));
+        let mut diagnostics = vec![diagnostic];
+        if !named {
+            diagnostics.extend(own.into_iter().next());
+        }
+        Err(json!({"message": "refused", "diagnostics": diagnostics}))
     }
 
     /// `key`: the retention key of the texts checked (a scrub's, as it was

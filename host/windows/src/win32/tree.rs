@@ -3,7 +3,7 @@
 //! Every call here arrives on the window's thread. An action goes through the
 //! window's queue, as a press does.
 use super::{Message, Port, Sender, Targets};
-use crate::tree::{Action, Element, Id, Kind, Tree, Watch};
+use crate::tree::{Action, Element, Id, Kind, Movement, Scroll, Tree, Watch};
 use exact_scene::state;
 use std::{cell::RefCell, ptr::null_mut, sync::Arc};
 use windows::Win32::{
@@ -139,6 +139,7 @@ struct Root {
     IExpandCollapseProvider,
     IValueProvider,
     IRangeValueProvider,
+    IScrollProvider,
     IScrollItemProvider,
     Agile = false
 )]
@@ -328,6 +329,14 @@ impl Node {
         (editor.node == self.id.node).then_some(editor)
     }
 
+    fn range(&self, part: usize) -> Result<f64> {
+        match self.read(|e, _| (e.kind, e.range))? {
+            (_, None) => Err(retired()),
+            (Kind::Progress, _) if part >= 3 => Ok(f64::NAN),
+            (_, Some(values)) => Ok(values[part]),
+        }
+    }
+
     fn state(&self, bits: u32) -> Result<bool> {
         self.read(|e, _| e.state & bits != 0)
     }
@@ -355,7 +364,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
 
     #[allow(non_upper_case_globals)]
     fn GetPatternProvider(&self, id: UIA_PATTERN_ID) -> Result<IUnknown> {
-        let (kind, bits) = self.read(|e, _| (e.kind, e.state))?;
+        let (kind, bits, ranged) = self.read(|e, _| (e.kind, e.state, e.range.is_some()))?;
         let folds = bits & (state::EXPANDED | state::COLLAPSED) != 0;
         match (id, kind) {
             // The editor knows the caret, the selection and the composition.
@@ -368,16 +377,16 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
             (UIA_SelectionItemPatternId, Kind::Tab | Kind::Radio) => {
                 self.pattern::<ISelectionItemProvider>()
             }
-            (UIA_ExpandCollapsePatternId, Kind::Choice) => {
-                self.pattern::<IExpandCollapseProvider>()
-            }
-            (UIA_ExpandCollapsePatternId, kind) if folds && kind.presses() => {
+            (UIA_ExpandCollapsePatternId, _) if kind == Kind::Choice || folds && kind.presses() => {
                 self.pattern::<IExpandCollapseProvider>()
             }
             (UIA_ValuePatternId, Kind::Field { secure: false } | Kind::Choice) => {
                 self.pattern::<IValueProvider>()
             }
-            (UIA_RangeValuePatternId, Kind::Slider) => self.pattern::<IRangeValueProvider>(),
+            (UIA_RangeValuePatternId, _) if ranged => self.pattern::<IRangeValueProvider>(),
+            (UIA_ScrollPatternId, _) if self.read(|e, _| e.scroll.is_some())? => {
+                self.pattern::<IScrollProvider>()
+            }
             (UIA_ScrollItemPatternId, _) => self.pattern::<IScrollItemProvider>(),
             _ => Err(Error::empty()),
         }
@@ -395,12 +404,14 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
                 BSTR::from(parts.collect::<Vec<_>>().join(": ")).into()
             }
             UIA_NamePropertyId => BSTR::from(e.name.as_str()).into(),
+            UIA_FullDescriptionPropertyId if !e.description.is_empty() => {
+                BSTR::from(e.description.as_str()).into()
+            }
             UIA_AcceleratorKeyPropertyId => match &e.keys {
                 Some(keys) => BSTR::from(keys.as_str()).into(),
                 None => VARIANT::default(),
             },
-            UIA_IsControlElementPropertyId => true.into(),
-            UIA_IsContentElementPropertyId => true.into(),
+            UIA_IsControlElementPropertyId | UIA_IsContentElementPropertyId => true.into(),
             UIA_IsEnabledPropertyId => e.enabled.into(),
             UIA_IsKeyboardFocusablePropertyId => e.focusable.into(),
             UIA_HasKeyboardFocusPropertyId => (e.focused && self.root.active()).into(),
@@ -648,7 +659,7 @@ impl IValueProvider_Impl for Node_Impl {
             true => String::new(),
             false => unsafe { text.to_string() }.map_err(|_| E_INVALIDARG)?,
         };
-        if text.contains(['\r', '\n']) {
+        if text.contains(['\r', '\n']) && !self.read(|e, _| e.multiline)? {
             return Err(E_INVALIDARG.into());
         }
         self.act(Action::Write(text))
@@ -663,43 +674,108 @@ impl IValueProvider_Impl for Node_Impl {
     }
 }
 
-impl Node_Impl {
-    fn slider(&self, part: usize) -> Result<f64> {
-        let range = self.read(|e, _| e.range)?;
-        range.map(|all| all[part]).ok_or_else(retired)
-    }
-}
-
 impl IRangeValueProvider_Impl for Node_Impl {
     fn SetValue(&self, value: f64) -> Result<()> {
-        if !(self.slider(1)?..=self.slider(2)?).contains(&value) {
-            return Err(E_INVALIDARG.into());
+        match self.read(|e, _| (e.kind, e.range))? {
+            (Kind::Slider, Some([_, min, max, ..])) if (min..=max).contains(&value) => {
+                self.act(Action::Slide(value))
+            }
+            (Kind::Slider, Some(_)) => Err(E_INVALIDARG.into()),
+            _ => Err(code(UIA_E_INVALIDOPERATION)),
         }
-        self.act(Action::Slide(value))
     }
 
     fn Value(&self) -> Result<f64> {
-        self.slider(0)
+        self.range(0)
     }
 
     fn IsReadOnly(&self) -> Result<BOOL> {
-        self.read(|e, _| (!e.enabled).into())
+        self.read(|e, _| (!e.enabled || e.kind != Kind::Slider).into())
     }
 
     fn Maximum(&self) -> Result<f64> {
-        self.slider(2)
+        self.range(2)
     }
 
     fn Minimum(&self) -> Result<f64> {
-        self.slider(1)
+        self.range(1)
     }
 
     fn LargeChange(&self) -> Result<f64> {
-        self.slider(4)
+        self.range(4)
     }
 
     fn SmallChange(&self) -> Result<f64> {
-        self.slider(3)
+        self.range(3)
+    }
+}
+
+impl Node {
+    fn pane(&self) -> Result<[Scroll; 2]> {
+        self.read(|e, _| e.scroll)?.ok_or_else(retired)
+    }
+
+    fn scroll(&self, moves: [Option<Movement>; 2]) -> Result<()> {
+        for (axis, motion) in self.pane()?.into_iter().zip(moves) {
+            if motion.is_some() && axis.position.is_none() {
+                return Err(code(UIA_E_INVALIDOPERATION));
+            }
+        }
+        self.act(Action::Scroll(moves))
+    }
+}
+
+impl Scroll {
+    fn percent(self) -> f64 {
+        self.position.unwrap_or(UIA_ScrollPatternNoScroll)
+    }
+}
+
+#[allow(non_upper_case_globals)]
+impl IScrollProvider_Impl for Node_Impl {
+    fn Scroll(&self, x: ScrollAmount, y: ScrollAmount) -> Result<()> {
+        let step = |amount| match amount {
+            ScrollAmount_NoAmount => Ok(None),
+            ScrollAmount_SmallIncrement => Ok(Some(Movement::Line(1.))),
+            ScrollAmount_SmallDecrement => Ok(Some(Movement::Line(-1.))),
+            ScrollAmount_LargeIncrement => Ok(Some(Movement::Page(1.))),
+            ScrollAmount_LargeDecrement => Ok(Some(Movement::Page(-1.))),
+            _ => Err(Error::from(E_INVALIDARG)),
+        };
+        self.scroll([step(x)?, step(y)?])
+    }
+
+    fn SetScrollPercent(&self, x: f64, y: f64) -> Result<()> {
+        let set = |p| match p {
+            UIA_ScrollPatternNoScroll => Ok(None),
+            0.0..=100.0 => Ok(Some(Movement::Percent(p))),
+            _ => Err(Error::from(E_INVALIDARG)),
+        };
+        self.scroll([set(x)?, set(y)?])
+    }
+
+    fn HorizontalScrollPercent(&self) -> Result<f64> {
+        Ok(self.pane()?[0].percent())
+    }
+
+    fn VerticalScrollPercent(&self) -> Result<f64> {
+        Ok(self.pane()?[1].percent())
+    }
+
+    fn HorizontalViewSize(&self) -> Result<f64> {
+        Ok(self.pane()?[0].view)
+    }
+
+    fn VerticalViewSize(&self) -> Result<f64> {
+        Ok(self.pane()?[1].view)
+    }
+
+    fn HorizontallyScrollable(&self) -> Result<BOOL> {
+        Ok(self.pane()?[0].position.is_some().into())
+    }
+
+    fn VerticallyScrollable(&self) -> Result<BOOL> {
+        Ok(self.pane()?[1].position.is_some().into())
     }
 }
 
@@ -755,8 +831,40 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
             continue;
         };
         let words = |s: &str| VARIANT::from(BSTR::from(s));
+        if let (Some(before), Some(after)) = (p.scroll, e.scroll) {
+            let properties = [
+                (
+                    UIA_ScrollHorizontalScrollPercentPropertyId,
+                    UIA_ScrollHorizontalViewSizePropertyId,
+                    UIA_ScrollHorizontallyScrollablePropertyId,
+                ),
+                (
+                    UIA_ScrollVerticalScrollPercentPropertyId,
+                    UIA_ScrollVerticalViewSizePropertyId,
+                    UIA_ScrollVerticallyScrollablePropertyId,
+                ),
+            ];
+            for ((old, new), (position, view, enabled)) in
+                before.into_iter().zip(after).zip(properties)
+            {
+                if old.position != new.position {
+                    turned(position, old.percent().into(), new.percent().into());
+                }
+                if old.view != new.view {
+                    turned(view, old.view.into(), new.view.into());
+                }
+                let (was, now) = (old.position.is_some(), new.position.is_some());
+                if was != now {
+                    turned(enabled, was.into(), now.into());
+                }
+            }
+        }
         if p.name != e.name {
             turned(UIA_NamePropertyId, words(&p.name), words(&e.name));
+        }
+        if p.description != e.description {
+            let (from, to) = (words(&p.description), words(&e.description));
+            turned(UIA_FullDescriptionPropertyId, from, to);
         }
         if let (Some(from), Some(to)) = (&p.value, &e.value) {
             // The editor reports what a person types in it.

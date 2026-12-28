@@ -51,7 +51,7 @@ pub fn export_declaration_json(schema: &ModuleSchema) -> Result<String, String> 
                 .iter()
                 .flat_map(|p| &p.targets)
                 .filter(|t| t.supported)
-                .filter_map(|t| Some((t.target.as_str(), t.refusal_for_slice(&s.name)?)))
+                .filter_map(|t| Some((t.target.as_str(), schema.slice_refusal(t, &s.name)?)))
                 .collect();
             if !refused.is_empty() {
                 row["targetRefusals"] = json!(refused);

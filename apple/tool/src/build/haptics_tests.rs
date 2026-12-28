@@ -35,6 +35,8 @@ fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
     fs::write(app.join("app.json"), config.to_string()).unwrap();
     let check = |plan: &exact_plan::Plan| crate::admit_ios_plan(plan, app, false);
     for text in [
+        r#"box gesture="tap(taps=2)""#,
+        r#"box gesture="swipe(left, haptic=none)""#,
         r#"text "exact-gesture""#,
         r#"text "Hello" data-title="exact-gesture""#,
         r#"text "Hello" data-count=(1 + 2) data-title=(show ? "exact-gesture" : "none")"#,
@@ -70,7 +72,7 @@ fn seeded_haptic_admission_requires_a_cue_source_and_valid_resource() {
         let guidance = "build simulator core";
         let error = preflight().unwrap_err().to_string();
         assert!(error.contains(guidance), "{error}");
-        let error = super::super::resident::admit(&plan, &map, app, app, None)
+        let error = super::super::resident::admit(&plan, &map, app, app, None, false)
             .err()
             .unwrap()
             .to_string();

@@ -125,9 +125,10 @@ export async function measureInBrowsers(chromium, choice, origin, smoke = false)
   const hashes = {};
   for (const [implementation, files] of Object.entries(runtime)) for (const { file } of files) hashes[`${implementation}/${file}`] = createHash('sha256').update(await readFile(`gpu/${implementation}/dist/${file}`)).digest('hex');
   const thresholds = Object.fromEntries(['steady', 'draws2000'].map(name => [name, verdict(processes.map(p => ({ ring: readings(p, name, 'ring'), web: readings(p, name, 'web') })))]));
-  thresholds.bytes = { ring: runtime.ring.reduce((sum, f) => sum + f.gzip, 0), web: runtime.web.reduce((sum, f) => sum + f.gzip, 0), bound: 40000 };
-  thresholds.bytes.verdict = thresholds.bytes.ring <= 40000 ? 'PASS' : 'MISSED';
-  const {compression}=await import('./compression.mjs');thresholds.bytes.compression=await compression();
+  const { byteBound, compression } = await import('./compression.mjs');
+  thresholds.bytes = { ring: runtime.ring.reduce((sum, f) => sum + f.gzip, 0), web: runtime.web.reduce((sum, f) => sum + f.gzip, 0), bound: byteBound };
+  thresholds.bytes.verdict = thresholds.bytes.ring <= byteBound ? 'PASS' : 'MISSED';
+  thresholds.bytes.compression=await compression();
   const steps = JSON.parse(await readFile('gpu/ring/dist/build-steps.json', 'utf8'));
   assert(steps.every(s => ['rustc', 'cargo'].includes(s[0])), 'ring binding generator step');
   thresholds.bindings = { ring: 0, web: 1, verdict: 'PASS', steps };

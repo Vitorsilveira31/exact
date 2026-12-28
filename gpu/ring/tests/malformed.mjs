@@ -52,14 +52,22 @@ async function entry(mode,seed='',steady=false) {
   }
   const seedSession=()=>{
   if(seed==='malformed-partial'&&mode==='bytes') {const submit=d.submit_bytes;d.submit_bytes=function(...args){testAccess(this).raw.queue.writeBuffer(testAccess(this).lookup('Buffer',{index:99,generation:1}).value,0,new Uint8Array(4));return submit.apply(this,args);};}
-  if(seed==='encoded-fault'&&mode==='encoded'){const reply=testAccess(d).reply;testAccess(d).reply=function(id,body){if(body.name==='Fault')body.reason='fault';return reply.call(this,id,body);};}
+  if(seed==='encoded-fault'&&mode==='encoded') {
+    const reply=testAccess(d).reply;
+    testAccess(d).reply=function(id,body){
+      if(body.name==='Refused')body={name:'Fault',command_index:null,reason:body.refusal.reason};
+      return reply(id,body);
+    };
+  }
   if(seed==='encoded-retirement'&&mode==='encoded') {
-    const execute=testAccess(d).execute,check=testAccess(d).checkCommand;
-    testAccess(d).execute=function(frame,id,staged,...args){this.retirementSeed=staged;return execute.call(this,frame,id,staged,...args);};
-    testAccess(d).checkCommand=function(c,s,overlay){check.call(this,c,s,overlay);if(c.name==='Destroy'&&this.retirementSeed)testAccess(this).insert(this.retirementSeed,c.kind.name,c.handle.index,overlay.get(c.kind.name).get(c.handle.index));};
+    const access=testAccess(d),check=access.checkCommand;
+    access.checkCommand=function(c,s,overlay){
+      check(c,s,overlay);
+      if(c.name==='Destroy')access.insert(access.objects,c.kind.name,c.handle.index,overlay.get(c.kind.name).get(c.handle.index));
+    };
   }
   };seedSession();
-  let calls=0,partialCases=0;const restores=[];
+  let calls=0;const restores=[];
   for(const [proto,names] of [[GPUQueue.prototype,['writeBuffer','writeTexture','submit']],
     [GPUDevice.prototype,['pushErrorScope','popErrorScope','createCommandEncoder','createBuffer','createTexture','createSampler','createShaderModule','createBindGroupLayout','createBindGroup','createPipelineLayout','createRenderPipeline','createRenderPipelineAsync']],
     [GPUTexture.prototype,['createView']],[GPUCommandEncoder.prototype,['beginRenderPass','finish','copyTextureToBuffer','copyTextureToTexture']],
@@ -71,10 +79,9 @@ async function entry(mode,seed='',steady=false) {
       const before=calls;
       if(token)d.submit_encoded(id,token);else d.submit_bytes(id,c.bytes);
       const replies=await drain(d,id);
-      assert(replies.some(r=>r.id===id&&[1,6].includes(r.tag)),`${c.name}: malformed frame must reply with refusal or fault`);
-      assert(!replies.some(r=>r.tag===0),`${c.name}: malformed frame committed`);
-      if(mode==='bytes')assert(calls===before,`${c.name}: malformed frame executed partially`);
-      else if(calls>before){partialCases++;assert(replies.some(r=>r.tag===1&&/part-way/.test(r.reason)),`${c.name}: partial execution must be named`);}
+      assert(replies.some(r=>r.id===id&&r.tag===6),`${c.name}: malformed frame must be refused`);
+      assert(!replies.some(r=>r.tag===0||r.tag===1),`${c.name}: malformed frame committed or faulted`);
+      assert(calls===before,`${c.name}: malformed frame executed partially`);
       d.submit_bytes(799n,c.repair??fixture(1,steady?3:0,4));const repaired=await drain(d,799n);
       assert(repaired.some(r=>r.tag===0)&&!repaired.some(r=>[1,6].includes(r.tag)),`${c.name}: failed handles reusable`);
       d.submit_bytes(800n,fixture(1,3,4));const usable=await drain(d,800n);assert(usable.some(r=>r.tag===0)&&!usable.some(r=>[1,6].includes(r.tag)),`${c.name}: session remains usable`);
@@ -82,7 +89,7 @@ async function entry(mode,seed='',steady=false) {
       if(i+1<frames.length){d=await WebDevice.make(canvas);d.submit(1n,fixture(1,steady?15:2,0));await drain(d,1n);seedSession();}
     }
   } finally {restores.forEach(f=>f());}
-  return {cases:frames.length,replies:frames.length,partialCases,zeroCalls:mode==='bytes',usableAfterEach:true,repaired:true};
+  return {cases:frames.length,replies:frames.length,zeroCalls:true,usableAfterEach:true,repaired:true};
 }
 export async function malformed(seed=''){return {bytes:await entry('bytes',seed),encoded:await entry('encoded',seed),live:await entry('live',seed),steadyBytes:await entry('bytes',seed,true),steadyEncoded:await entry('encoded',seed,true),steadyLive:await entry('live',seed,true)};}
 window.malformedChecks=malformed;

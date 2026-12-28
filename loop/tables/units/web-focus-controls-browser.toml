@@ -16,6 +16,7 @@ paths = [
     "cli",
     "web/src",
     "web/tests/focus-controls-browser.test.mjs",
+    "web/tests/focus-controls.mjs",
     "web/tests/fixtures/dialog-closure.contract",
     "web/tests/fixtures/dialog-conditional-copy.contract",
     "web/tests/fixtures/dialog-copy.contract",

@@ -1,5 +1,5 @@
 use crate::compiled_components::{
-    boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, PropId,
+    boot, compare, compile_both_source, find_by_test_id, snap_tree, NodeSnap, Outcome, Plan, PropId,
 };
 
 #[test]
@@ -123,66 +123,59 @@ fn shared_admission_checks_constant_derives() {
 }
 
 /// A call with a key cannot expand. If the checks above cost it its frame, the page compiles
-/// again without them. A style around the call, or around `children` in the component, then
-/// does not reach the text inside.
+/// again without them. A style around the call, or around `children` in the component, still
+/// reaches the text inside.
 #[test]
 fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
     let slot = "component Frame:\n  slot\n  view:\n    column:\n      children\n";
-    for (call, card, equal) in [
+    for (call, card) in [
         (
             "Card() key=1",
             "component Card:\n  view:\n    column height=90:\n      Rows()\ncomponent Rows:\n  view:\n    scroll:\n      text \"long\"\n",
-            true,
         ),
         (
             "Card(tone=\"red\") key=1",
             "component Card(tone: string):\n  view:\n    column:\n      with style(color=tone):\n        text \"a\"\n",
-            true,
         ),
         (
             "Card() key=1",
             "style Native:\n  appearance=\"auto\"\ncomponent Card:\n  view:\n    column:\n      button \"b\" class=Native\n",
-            true,
         ),
         (
             "Card() key=1",
             "component Card:\n  view:\n    column:\n      Label(size=-1)\ncomponent Label(size: number):\n  state n = 0\n  view:\n    column:\n      if size > 0:\n        with style(font-size=size):\n          text `${n}`\n      else:\n        text `${n}`\n",
-            true,
         ),
         (
             "Card(size=-1) key=1",
             "component Card(size: number):\n  view:\n    column:\n      if size > 0:\n        Label(size=size)\ncomponent Label(size: number):\n  view:\n    text \"a\" font-size=size\n",
-            true,
         ),
         (
             "Frame() key=1:\n        Badge(tone=\"red\")",
             "component Badge(tone: string):\n  state n = 0\n  view:\n    column:\n      with style(color=tone):\n        text `${n}`\n",
-            true,
         ),
         (
             "Card() key=1:\n        text \"in\"",
             "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        children\n",
-            false,
+        ),
+        (
+            "Card() key=1:\n        text \"in\"",
+            "component Card:\n  slot\n  state on = true\n  derive ink = \"red\"\n  view:\n    column:\n      if on:\n        with style(color=\"red\"):\n          children\n      else:\n        with style(color=ink):\n          children\n",
         ),
         (
             "Card():\n        text \"in\"\n      Card():\n        text \"on\"",
             "component Card:\n  slot\n  view:\n    column:\n      with style(color=\"red\"):\n        Frame() key=1:\n          children\n",
-            false,
         ),
         (
             "with style(color=\"red\"):\n        Card():\n          text \"in\"\n        Card():\n          text \"on\"",
             "component Card:\n  slot\n  view:\n    column:\n      Frame() key=1:\n        children\n",
-            true,
         ),
         (
             "Wrap()",
             "component Wrap:\n  view:\n    column:\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card()\n      Card() key=1\ncomponent Card:\n  view:\n    column height=90:\n      Rows()\ncomponent Rows:\n  view:\n    scroll:\n      text \"long\"\n",
-            true,
         ),
         (
             "with style(color=\"red\"):\n        Card() key=1",
             "component Card:\n  view:\n    column:\n      with style(color=\"red\"):\n        Row()\ncomponent Row:\n  state n = 0\n  view:\n    row:\n      text `${n}`\n",
-            false,
         ),
     ] {
         let page = format!("component App:\n  view:\n    column:\n      {call}\n{card}{slot}");
@@ -192,7 +185,302 @@ fn a_call_with_a_key_keeps_its_frame_where_others_expand() {
         let plain = page.replace(" key=1", "").replace("size=-1", "size=0");
         let plain = contract::compile_inline(&plain).unwrap();
         let [keyed, plain] = [keyed, plain].map(|plan| snap_tree(&boot(plan).unwrap()));
-        assert_eq!(keyed == plain, equal, "{page}");
+        assert_eq!(keyed, plain, "{page}");
+    }
+}
+
+/// The texts under `source`, with their styles, at boot and after each press of "next".
+fn styled_texts(source: &str) -> Vec<Vec<(String, String)>> {
+    fn texts(nodes: &[NodeSnap], out: &mut Vec<(String, String)>) {
+        for node in nodes {
+            if let Some(text) = node.props.get("Text") {
+                out.push((text.clone(), node.style.clone()));
+            }
+            texts(&node.children, out);
+        }
+    }
+    let plan = contract::compile(source).unwrap_or_else(|e| panic!("{source}\n{e}"));
+    let mut runner = boot(plan).unwrap();
+    let mut seen = Vec::new();
+    for _ in 0..2 {
+        let mut out = Vec::new();
+        texts(&snap_tree(&runner), &mut out);
+        seen.push(out);
+        let next = find_by_test_id(&runner, "next").unwrap();
+        runner
+            .dispatch(next, crate::compiled_components::exact_runner::Event::Press)
+            .unwrap();
+    }
+    seen
+}
+
+/// Each set of styles around the calls gets a body of its own. A style can follow a state of the
+/// page, and a style around `children` can follow a prop.
+#[test]
+fn styles_cross_the_frame_of_a_call_with_a_key() {
+    let app = |calls: &str| {
+        format!(
+            "component App\n  state tone = \"#112233\"\n  derive ink = tone == \"#112233\" ? \"#445566\" : tone\n  action next:\n    tone = \"#778899\"\n  view\n    column\n      button \"next\" appearance=\"none\" press=next testId=\"next\"\n{calls}"
+        )
+    };
+    let card = "component Card(ink: string = \"#010203\")\n  slot\n  state tone = \"own\"\n  view\n    column\n      text tone\n      Row()\n      with style(color=ink, font-size=13)\n        column\n          children\ncomponent Row\n  state n = 0\n  view\n    row\n      with style(font-weight=700)\n        text `${n}`\n";
+    for calls in [
+        "      with style(color=tone, font-size=20)\n        Card() key=1\n          text \"in\"\n      with style(color=ink)\n        with style(font-size=30)\n          Card(ink=tone) key=2\n            text \"on\"\n      Card(ink=\"#aabbcc\") key=3\n        text \"at\"\n        text \"own\" color=\"#000000\"\n",
+        "      with style(color=\"#112233\")\n        Card() key=1\n          with style(line-height=2)\n            Row() key=2\n        for size in [10, 20] key=size\n          Card() key=1\n            text \"in\" font-size=size\n",
+    ] {
+        let keyed = app(calls) + card;
+        let seen = styled_texts(&keyed);
+        let mut plain = keyed;
+        for key in 1..=3 {
+            plain = plain.replace(&format!(") key={key}"), ")");
+        }
+        assert_eq!(seen, styled_texts(&plain), "{calls}");
+        assert_eq!(seen[0] != seen[1], calls.contains("color=tone"), "{calls}");
+    }
+}
+
+/// A row of a loop and a state of the card have no value on the other side of the frame.
+#[test]
+fn a_style_that_cannot_cross_the_frame_of_a_call_with_a_key_is_refused() {
+    let page = |calls: &str, rows: &str| {
+        format!("component App\n  view\n    column\n{calls}component Card\n  slot\n  state tone = \"red\"\n  view\n    column\n{rows}")
+    };
+    let around = "      for ink in [\"red\"] key=ink\n        with style(color=ink)\n          Card() key=1\n            text \"in\" color=\"blue\"\n";
+    let plain = "      Card() key=1\n        text \"in\"\n";
+    let children = "      children\n";
+    for (page, reads, line) in [
+        (
+            page(around, "      text \"a\"\n      children\n"),
+            "`ink`",
+            5,
+        ),
+        (
+            page(
+                plain,
+                "      with style(color=tone)\n        column\n          children\n",
+            ),
+            "`tone`",
+            11,
+        ),
+        (
+            page(plain, "      with style(color=\"red\")\n        column\n          children\n      children\n"),
+            "`children`",
+            11,
+        ),
+    ] {
+        let refused = contract::compile(&page).unwrap_err();
+        assert_eq!(refused.id, "lower-component-style", "{page}\n{refused}");
+        assert_eq!(refused.span.line, line, "{page}\n{refused}");
+        assert!(refused.message.contains(reads), "{refused}");
+        assert!(refused.message.contains("key="), "{refused}");
+    }
+    // No element takes the style.
+    contract::compile(&page(around, children)).unwrap();
+}
+
+/// A loop or a `match` can give the name of a prop or a derive another value.
+#[test]
+fn a_style_around_children_does_not_read_a_prop_that_the_view_hides() {
+    for (own, rows, line) in [
+        ("", "      for ink in [\"blue\"] key=ink\n        with style(color=ink)\n          children\n", 11),
+        ("", "      match on\n        case some(ink)\n          with style(color=ink)\n            children\n        case none\n          text \"none\"\n", 12),
+        ("  derive tone = ink\n", "      for tone in [\"blue\"] key=tone\n        with style(color=tone)\n          children\n", 12),
+    ] {
+        let page = format!("component App\n  view\n    column\n      Card(ink=\"red\") key=1\n        text \"in\"\ncomponent Card(ink: string)\n  slot\n{own}  state on: option<string> = some(\"blue\")\n  view\n    column\n{rows}");
+        let refused = contract::compile(&page).unwrap_err();
+        assert_eq!(refused.id, "lower-component-style", "{page}\n{refused}");
+        assert_eq!(refused.span.line, line + 1, "{page}\n{refused}");
+    }
+}
+
+/// A call with a key cannot supply a color that the system's scheme chooses.
+#[test]
+fn a_call_with_a_key_checks_the_scheme_that_chooses_its_colors() {
+    let own = "component Card(tone: string)\n  state n = 0\n  view\n    column\n      text `${n}` color=tone\n";
+    let with = "component Card(tone: string)\n  state n = 0\n  derive ink = tone\n  view\n    column\n      with style(color=ink)\n        text `${n}`\n";
+    let row = own.replace("Card", "Row");
+    let nested =
+        format!("component Card(tone: string)\n  view\n    column\n      Row(tone=tone)\n{row}");
+    let chosen = format!("component Card(dark: bool)\n  view\n    column\n      Row(tone=(dark ? \"#fff\" : \"#000\"))\n{row}");
+    let dark = "m.prefersColorScheme == \"dark\"";
+    for (arg, card) in [
+        (format!("tone=({dark} ? \"#fff\" : \"#000\")"), own),
+        (format!("tone=({dark} ? \"#fff\" : \"#000\")"), with),
+        (format!("tone=({dark} ? white : black)"), &nested),
+        (format!("dark=({dark})"), &chosen),
+    ] {
+        let page = format!("type M = {{\n  prefersColorScheme: string,\n}}\ncomponent App\n  state white = \"#fff\"\n  state black = \"#000\"\n  resource m = exactViewport() as shape M\n  view\n    column\n      text `${{white}}${{black}}`\n      Card({arg}) key=1\n{card}");
+        let plain = contract::compile_inline(&page.replace(" key=1", "")).unwrap_err();
+        let keyed = contract::compile(&page).unwrap_err();
+        assert_eq!(keyed.id, "lower-scheme-color", "{page}\n{keyed}");
+        assert_eq!((keyed.id, keyed.span), (plain.id, plain.span), "{page}");
+    }
+}
+
+/// A color that the source fixes is checked before the app runs, however it is composed.
+#[test]
+fn a_call_with_a_key_checks_a_color_that_the_source_composes() {
+    let page = |call: &str, state: &str, color: &str| {
+        format!("component App\n  derive ink = \"INK\"\n  view\n    column\n      text ink\n      {call}\ncomponent Card(tone: string)\n  state n = 0\n{state}  view\n    column\n      text `${{n}}` color={color}\n")
+    };
+    let started = "  state own = tone\n";
+    for (call, state, color, at) in [
+        ("Card(tone=\"INK\") key=1", "", "`${tone}`", (11, 25)),
+        ("Card(tone=\"INK\") key=1", started, "own", (6, 17)),
+        ("Card(tone=`${\"INK\"}`) key=1", "", "tone", (6, 17)),
+        ("Card(tone=ink) key=1", "", "tone", (2, 16)),
+    ] {
+        let source = page(call, state, color);
+        let refused = contract::compile(&source.replace("INK", "nope")).unwrap_err();
+        assert_eq!(refused.id, "lower-attr-value", "{source}\n{refused}");
+        assert_eq!((refused.span.line, refused.span.col), at, "{source}");
+        let keyed = source.replace("INK", "red");
+        let plain = contract::compile_inline(&keyed.replace(" key=1", "")).unwrap();
+        let [keyed, plain] =
+            [contract::compile(&keyed).unwrap(), plain].map(|plan| snap_tree(&boot(plan).unwrap()));
+        assert_eq!(keyed, plain, "{source}");
+    }
+}
+
+/// A call with a key checks the strings that it gives to a style, as an expanded call does.
+#[test]
+fn a_call_with_a_key_checks_the_colors_it_supplies() {
+    let own = "component Card(tone: string)\n  state n = 0\n  view\n    column\n      text `${n}` color=tone\n";
+    let with = "component Card(tone: string)\n  state n = 0\n  derive ink = tone\n  view\n    column\n      with style(color=ink)\n        text `${n}`\n";
+    let nested = format!(
+        "component Card(tone: string)\n  view\n    column\n      Row(tone=tone)\n{}",
+        own.replace("Card", "Row")
+    );
+    let disabled = "component Card(tone: string)\n  state n = 0\n  view\n    column\n      button \"b\" appearance=\"none\" disabled=(n == 0)\n        :disabled\n          color=tone\n";
+    for card in [own, with, &nested, disabled] {
+        let page = |call: &str| {
+            format!("component App\n  state on = true\n  view\n    column\n      {call}\n{card}")
+        };
+        for call in [
+            "Card(tone=\"red\") key=1",
+            "Card(tone=(on ? \"red\" : \"#fff\")) key=1",
+        ] {
+            let keyed = page(call);
+            let plain = contract::compile_inline(&keyed.replace(" key=1", "")).unwrap();
+            let [keyed, plain] = [contract::compile(&keyed).unwrap(), plain]
+                .map(|plan| snap_tree(&boot(plan).unwrap()));
+            assert_eq!(keyed, plain, "{card}");
+        }
+        for (call, col) in [
+            ("Card(tone=\"not-a-color\") key=1", 17),
+            ("Card(tone=(on ? \"red\" : \"nope\")) key=1", 31),
+        ] {
+            let refused = contract::compile(&page(call)).unwrap_err();
+            assert_eq!(refused.id, "lower-attr-value", "{card}\n{refused}");
+            assert_eq!(
+                (refused.span.line, refused.span.col),
+                (5, col),
+                "{card}\n{refused}"
+            );
+        }
+    }
+}
+
+/// Two nested calls read a derive of the component around them. Eight calls of another component
+/// leave every body shared, and each derive still comes before what reads it.
+#[test]
+fn nested_calls_read_their_parents_derive_beside_other_shared_calls() {
+    let page = |pads: usize| {
+        format!(
+            r#"component App:
+  state name = "a"
+  view:
+    column:
+{}      column testId="outer":
+        Outer(name=name)
+        Outer(name="z")
+component Outer(name: string):
+  derive label = name + "!"
+  view:
+    column:
+      Inner(words=label + "1")
+      Inner(words=label + "2")
+component Inner(words: string):
+  derive shown = words + words
+  view:
+    column:
+      text shown
+      text `${{shown}}x`
+component Pad:
+  view:
+    text "pad"
+"#,
+            "      Pad()\n".repeat(pads)
+        )
+    };
+    let shown = |pads: usize, tier: contract::ComponentTier| {
+        let plan = contract::compile_at_tier(&page(pads), tier).unwrap();
+        let runner = boot(Plan::decode(&plan.encode()).unwrap()).unwrap();
+        let mut stack = vec![find_by_test_id(&runner, "outer").unwrap()];
+        let mut texts = Vec::new();
+        while let Some(view) = stack.pop() {
+            let node = runner.kernel().node(view).unwrap();
+            texts.extend(node.props.str(PropId::Text).map(str::to_owned));
+            stack.extend(node.children().iter().rev());
+        }
+        texts
+    };
+    use contract::ComponentTier::{Defs, Frames, Inline};
+    for pads in [0, 8] {
+        for tier in [Inline, Defs, Frames] {
+            assert_eq!(
+                shown(pads, tier),
+                [
+                    "a!1a!1", "a!1a!1x", "a!2a!2", "a!2a!2x", "z!1z!1", "z!1z!1x", "z!2z!2",
+                    "z!2z!2x"
+                ],
+                "{pads}"
+            );
+        }
+    }
+}
+
+/// The whole row takes the press, in the link's colour, whether a component or a direct text
+/// names it. The author's `display` and `align-self` still apply.
+#[test]
+fn a_link_named_by_a_component_looks_and_measures_as_one_named_by_text() {
+    use exact_kernel_style::{style::roles::role, ColorValue};
+    let label = "component Label(name: string):\n  view:\n    text name\n";
+    let held = "component Label(name: string):\n  state shown = name\n  view:\n    text shown\n";
+    for (attrs, width) in [
+        ("", Some(320.)),
+        (" display=\"flex\"", Some(320.)),
+        (" display=\"grid\"", Some(320.)),
+        (" align-self=\"flex-start\"", None),
+    ] {
+        let link = |name: &str| {
+            let page = format!(
+                "component App:\n  view:\n    column width=320:\n      link href=\"https://a.test/\" testId=\"link\"{attrs}:\n        {name}\n"
+            );
+            let runner = boot(contract::compile(&page).unwrap_or_else(|e| panic!("{page}\n{e}")));
+            let mut runner = runner.unwrap();
+            let offer = super::super::exact_runner::Offer::definite(800.0, 600.0);
+            let root = runner.roots()[0];
+            runner.kernel_mut().compute_layout(root, offer).unwrap();
+            let key = runner.kernel().find_by_test_id("link")[0];
+            let node = runner.kernel().node_by_key(key).unwrap();
+            assert_eq!(
+                node.style.text_color,
+                ColorValue::Role(role("LinkText").unwrap())
+            );
+            (node.frame.width, snap_tree(&runner))
+        };
+        let direct = link("text \"Some words\"");
+        match width {
+            Some(width) => assert_eq!(direct.0, width, "{attrs}"),
+            None => assert!(direct.0 < 320., "{attrs}"),
+        }
+        for component in [label, held] {
+            for key in ["", " key=1"] {
+                let call = format!("Label(name=\"Some words\"){key}\n{component}");
+                assert_eq!(link(&call), direct, "{attrs} {call}");
+            }
+        }
     }
 }
 
@@ -292,7 +580,39 @@ component Reader(menu: action())
 "#;
     let refused = contract::compile(page).unwrap_err();
     assert_eq!(refused.id, "lower-component-key", "{refused}");
-    contract::compile(&page.replace(r#""text""#, r#""none""#)).unwrap();
+    assert_eq!(refused.span.line, 6, "{refused}");
+    for part in ["`Reader`", "selectable text", "`contextmenu=`", "`Card`"] {
+        assert!(refused.message.contains(part), "{part}: {refused}");
+    }
+    let plain = page.replace(r#""text""#, r#""none""#);
+    contract::compile(&plain).unwrap();
+    // Without a selection, the menu is not why a call loses its frame.
+    let scrolled = plain.replace("    column\n      Reader(", "    scroll\n      Reader(");
+    let refused = contract::compile(&scrolled).unwrap_err();
+    assert_eq!(refused.id, "lower-component-key", "{refused}");
+    assert!(!refused.message.contains("contextmenu"), "{refused}");
+    // Both ways to keep the menu that the message names.
+    contract::compile(&page.replace(
+        "      Card(menu=block) key=1",
+        "      for id in [1] key=id\n        Card(menu=block)",
+    ))
+    .unwrap();
+    contract::compile(
+        r#"component App
+  action block:
+    preventDefault()
+  view
+    column
+      Card() key=1
+        text "Book" user-select="text" contextmenu=block
+component Card
+  slot
+  view
+    column
+      children
+"#,
+    )
+    .unwrap();
 }
 
 /// The second compile starts from what the build held before the first. `assert` and previews

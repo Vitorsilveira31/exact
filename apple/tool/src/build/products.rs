@@ -1,10 +1,28 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug)]
+pub struct Options {
+    pub simulator: bool,
+    pub development: bool,
+    pub reference: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Product {
+    pub bundle: PathBuf,
+    pub executable: PathBuf,
+    pub identifier: String,
+    pub executable_bytes: u64,
+    pub bundle_bytes: u64,
+    pub ledger: BTreeMap<String, u64>,
+}
+
 pub(super) fn is_dialog_fixture(source: &Path) -> bool {
     let fixtures = root().join("apple/tool/tests/dialog_access");
     [
         "app.contract",
         "sheet.contract",
+        "modal-popover.contract",
         "nested.contract",
         "list.contract",
     ]
@@ -74,6 +92,27 @@ pub fn product_directory(name: &str) -> PathBuf {
         return PathBuf::from(private).join(name);
     }
     root().join(shared)
+}
+
+/// The folder that one build writes. A resident host brings its own.
+pub(super) fn output_directory(
+    name: &str,
+    resident: Option<&Path>,
+    compile_only: Option<&Path>,
+    action: &BuildAction<'_>,
+) -> PathBuf {
+    #[cfg(test)]
+    match action {
+        BuildAction::OriginLinkSeed { out, .. } => return out.to_path_buf(),
+        BuildAction::ListSwift(_, linked) => return linked.out.path().to_path_buf(),
+        _ => {}
+    }
+    match (resident, compile_only, action) {
+        (Some(out), ..) => out.to_path_buf(),
+        (_, Some(root), _) => root.join(name),
+        (_, _, BuildAction::LinkPath { out: Some(out), .. }) => out.to_path_buf(),
+        _ => product_directory(name),
+    }
 }
 
 /// Compile the selected Swift and C sources with the target SDK, without linking an app.

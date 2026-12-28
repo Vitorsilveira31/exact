@@ -1,0 +1,16 @@
+component App:
+  state choice = "listening"
+  state back = "transcript on back"
+  action revise:
+    back = "picture on back"
+  view:
+    column:
+      select bind=choice aria-label="Note type":
+        option value="listening":
+          text "Listening"
+          text `Audio on front, ${back}`
+        option value="reading":
+          text "Listening"
+          text "Transcript on front"
+      button "Revise" press=revise testId="revise"
+      text choice testId="accepted"

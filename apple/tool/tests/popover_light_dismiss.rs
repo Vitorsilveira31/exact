@@ -210,6 +210,7 @@ func exact_session_native_decision(
 func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
 
 @MainActor var publishedStacks: [[UInt32]] = []
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 @MainActor func publishDialogStack(
   _ session: UnsafeMutableRawPointer, _ ids: UnsafePointer<UInt32>?, _ count: Int
 ) {
@@ -637,7 +638,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Result<()> {
     let sim = Simulator::fresh_named("popover-light-dismiss")?;
     let root = repo_root();
-    let dialogs_src = fs::read_to_string(root.join("apple/swift/Dialogs.swift")).unwrap();
+    let dialogs_src = fs::read_to_string(root.join("apple/swift/Dialogs.swift")).unwrap()
+        + &fs::read_to_string(root.join("apple/swift/DialogPresentation.swift")).unwrap();
     let update_path = root.join("apple/swift/AlertUpdate.swift");
     let applier_src = fs::read_to_string(root.join("apple/swift/Applier.swift")).unwrap();
     let helpers_src = applier_helpers::extract_applier_animation_helpers(&applier_src);
@@ -720,7 +722,7 @@ fn popover_light_dismissal_and_w1_negative_controls() -> exact_apple_tool::Resul
         ),
         (
             "every_touch",
-            "touch.view?.isDescendant(of: sheet) == false",
+            "!touched.isDescendant(of: sheet)",
             "sheet.window != nil",
             "a touch in the pageSheet must not count as a tap outside",
         ),

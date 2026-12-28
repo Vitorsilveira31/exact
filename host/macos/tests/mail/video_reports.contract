@@ -1,0 +1,64 @@
+component App:
+  state log = ""
+  state name = "gone"
+  state film = 0
+  state paused = true
+  state looping = false
+  state speed = 1
+  action clear:
+    log = ""
+  action toggle:
+    paused = !paused
+  action cycle:
+    looping = !looping
+  action arrived:
+    log = `${log} seeked`
+  action last:
+    fastSeek("clip", 2)
+    fastSeek("clip", 7.7)
+  action next:
+    film = film + 1
+  action rewind:
+    film = 0
+    speed = 1.25
+  action ran:
+    log = `${log} play`
+  action began(seconds: number):
+    log = `${log} from:${floor(seconds)}`
+  action halted:
+    log = `${log} pause`
+  action finished:
+    log = `${log} ended`
+  action failed(message: string):
+    log = `${log} ${message}`
+  action sized(seconds: number):
+    log = `${log} length ${seconds}`
+  action sped(rate: number):
+    speed = rate
+    log = `${log} x${rate}`
+  action moved(seconds: number):
+    log = `${log} ${floor(seconds * 10 + 0.5) / 10}`
+  view:
+    column width=320 height=320:
+      button press=clear testId="clear":
+        text "Clear"
+      button press=toggle testId="toggle":
+        text "Play"
+      button press=cycle testId="loop":
+        text "Loop"
+      button press=last testId="last":
+        text "Last"
+      button press=next testId="next":
+        text "Next"
+      button press=rewind testId="rewind":
+        text "First"
+      text log testId="log"
+      list virtualized=true width=320 height=40:
+        for i in range(9) key=i:
+          row height=20:
+            text `Film ${i}`
+      video(
+        src=(film == 1 ? "app:/data/missing.mp4" : film == 2 ? "assets/broken.mp4" : film == 3 ? `assets/${name}.mp4` : "assets/clip.mp4"),
+        id="clip", testId="clip", paused=paused, muted=true, loop=looping, width=160, height=90,
+        play=ran, playing=began, pause=halted, ended=finished, error=failed, durationchange=sized, timeupdate=moved, playbackRate=speed, ratechange=sped, controls=true, seeked=arrived
+      )

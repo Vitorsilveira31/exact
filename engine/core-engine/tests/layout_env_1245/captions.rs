@@ -396,3 +396,30 @@ component App:
         assert_eq!(*mounted.get_or_insert_with(|| current.clone()), current);
     }
 }
+
+#[cfg(exact_native)]
+#[test]
+fn destructive_button_restores_the_default_face() {
+    let plan = compile(
+        r#"component App:
+  state deleting = true
+  action toggle:
+    deleting = !deleting
+  view:
+    button (deleting ? "Delete" : "Edit") destructive=deleting testId="action" press=toggle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let node = node_id(&mut engine, "action");
+    for turn in 0..3 {
+        if turn > 0 {
+            engine.post(exact_engine_api::Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let face = scene.row::<exact_scene::ButtonFace>(node);
+        assert_eq!(face.map(|(row, _)| row.flags), (turn != 1).then_some(128));
+    }
+}

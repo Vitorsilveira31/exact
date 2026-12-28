@@ -1,0 +1,19 @@
+{
+  "project_info": {"project_number": "100000000001", "project_id": "exact-alarm-test"},
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:100000000001:android:00000000000000aa",
+        "android_client_info": {"package_name": "dev.exact.other"}
+      },
+      "api_key": [{"current_key": "other-key-for-tests"}]
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:100000000001:android:00000000000000bb",
+        "android_client_info": {"package_name": "dev.exact.alarm"}
+      },
+      "api_key": [{"current_key": "alarm-key-for-tests"}]
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+use readText, writeHtml, writeText, writeUrl, clipboardKinds, ClipboardKinds, ClipboardText from "@exact/clipboard"
+
+component App:
+  resource kinds = clipboardKinds() as shape ClipboardKinds
+  mutation copied as shape string
+  mutation held as shape ClipboardText
+  action plainLast:
+    send copied = writeHtml(html="<b>Tea</b> at four")
+    writeText(text="Tea at five")
+  action linkLast:
+    writeText(text="Tea at six")
+    send held = readText()
+    writeUrl(url="https://example.org/tea")
+  action plainAfterRead:
+    writeUrl(url="https://example.org/cake")
+    send held = readText()
+    writeText(text="Tea at seven")
+  view:
+    column padding=40 gap=16:
+      button "Copy the text last" press=plainLast testId="plain-last"
+      button "Copy the link last" press=linkLast testId="link-last"
+      button "Read, then copy the text" press=plainAfterRead testId="plain-after-read"
+      text (kinds.url ? "a link" : kinds.html ? "HTML" : kinds.text ? "text" : "nothing") testId="offered"
+      text (match held { case some(clip) => clip.text ?? "no text", case none => "unread" }) testId="held"

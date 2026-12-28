@@ -4,6 +4,21 @@
   "name": "@exact/clipboard",
   "operations": [
     {
+      "answers": "bool",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "clipboard.read"
+        }
+      ],
+      "name": "hasProbableWebURL",
+      "options": {},
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "detect"
+    },
+    {
       "activation": true,
       "answers": "ClipboardText",
       "grants": [
@@ -30,9 +45,40 @@
       ],
       "name": "writeHtml",
       "options": {
+        "expiresIn": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
         "html": {
           "optional": false,
           "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "localOnly": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
+        "sensitive": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
+        "text": {
+          "optional": true,
+          "type": "option<string>",
           "wire": {
             "kind": "string",
             "max_bytes": null
@@ -79,6 +125,29 @@
       ],
       "name": "writeText",
       "options": {
+        "expiresIn": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
+        "localOnly": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
+        "sensitive": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
         "text": {
           "optional": false,
           "type": "string",
@@ -92,11 +161,73 @@
         "kind": "unit"
       },
       "slice": "core"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "clipboard.write"
+        }
+      ],
+      "name": "writeUrl",
+      "options": {
+        "title": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "url": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "link"
     }
   ],
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "ClipboardKinds": {
+      "html": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "image": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "text": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "url": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      }
+    },
     "ClipboardText": {
       "text": {
         "optional": false,
@@ -113,11 +244,105 @@
   },
   "slices": {
     "core": {
+      "adapterSources": {
+        "ios": [
+          "swift/Module.swift",
+          "swift/ReadText.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteHtml.swift",
+          "swift/WriteText.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/ReadText.swift",
+          "swift/Sanitizer.swift",
+          "swift/Write.swift",
+          "swift/WriteHtml.swift",
+          "swift/WriteText.swift"
+        ]
+      },
       "grants": [],
       "linkUnit": "exact_clipboard_core"
+    },
+    "detect": {
+      "adapterSources": {
+        "ios": [
+          "swift/Module.swift",
+          "swift/WebURL.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/WebURL.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_clipboard_detect",
+      "targetRefusals": {
+        "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
+        "linux": "hasProbableWebURL works on iOS and macOS. On Linux, clipboardKinds tells what the clipboard holds.",
+        "web": "A page cannot see what the clipboard holds without asking to read it.",
+        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+      }
+    },
+    "kinds": {
+      "adapterSources": {
+        "ios": [
+          "swift/Module.swift",
+          "swift/Kinds.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Kinds.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_clipboard_kinds",
+      "targetRefusals": {
+        "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
+        "web": "A page cannot see what the clipboard holds without asking to read it.",
+        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+      }
+    },
+    "link": {
+      "adapterSources": {
+        "ios": [
+          "swift/Module.swift",
+          "swift/Address.swift",
+          "swift/Write.swift",
+          "swift/WriteUrl.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Address.swift",
+          "swift/Write.swift",
+          "swift/WriteUrl.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_clipboard_link",
+      "targetRefusals": {
+        "android": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS.",
+        "windows": "writeUrl works on iOS, macOS, Linux and the web, clipboardKinds on iOS, macOS and Linux, and hasProbableWebURL on iOS and macOS."
+      }
     }
   },
-  "streams": {},
+  "streams": {
+    "clipboardKinds": {
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "The kinds of content on the clipboard, never the content.",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "ClipboardKinds"
+      },
+      "name": "clipboardKinds",
+      "slice": "kinds"
+    }
+  },
   "targetRefusals": {
     "tvos": "tvOS has no system pasteboard"
   },

@@ -23,6 +23,7 @@ impl SwiftHooks {
         manifest: &contract::Manifest,
         plan: &exact_plan::Plan,
         ibex_bytes: Option<&[u8]>,
+        launches: bool,
     ) -> Result<()> {
         self.background_tasks = prepare(
             bundle_id,
@@ -31,7 +32,7 @@ impl SwiftHooks {
             ibex_bytes,
             !matches!(self.delivery, DeliveryHooks::None),
         )?;
-        Ok(())
+        needs_launch(&self.background_tasks, launches)
     }
 }
 
@@ -75,16 +76,34 @@ pub(in crate::build) fn prepare(
         .filter(|name| !handler_names.contains(*name))
         .map(|name| (*name).to_owned())
         .collect();
-    exact_js_ibex::IbexAppCarrier::verify_partition(plan, bytes, &other_sources).map_err(|e| {
+    // A wake runs the handler in a carrier of its own, which has the app's secret store and no
+    // HTTP transport.
+    reject_if!(exact_js_ibex::fetch_grants(bytes).is_ok_and(|grants| !grants.is_empty()) =>
+        "background_tasks cannot run an app.ts that imports `exact:http`, because a background wake sends no requests from app.ts. Remove the import, or remove background_tasks from app.json");
+    exact_js_ibex::IbexAppCarrier::verify_keeping(plan, bytes, &other_sources).map_err(|e| {
         format!("background_tasks bundled `app.ibc` failed export verification: {e}")
     })?;
     Ok(tasks)
+}
+
+/// Only a module that ran at launch can run a task of kind `module`.
+fn needs_launch(tasks: &[BackgroundTaskSpec], launches: bool) -> Result<()> {
+    let own = tasks.iter().find(|task| task.slot_identifier.is_none());
+    match own.filter(|_| !launches) {
+        Some(task) => Err(format!(
+            "background_tasks[{:?}] has kind \"module\", but no module that the app uses requires app.launch. Declare `requires app.launch` in the module that runs the task, and approve app.launch in the app's grants.",
+            task.id
+        )
+        .into()),
+        None => Ok(()),
+    }
 }
 
 /// Format the Swift tuple entries for `exactDeclaredBackgroundTasks`.
 pub(super) fn format_task_entries(tasks: &[BackgroundTaskSpec]) -> String {
     tasks
         .iter()
+        .filter(|t| t.slot_identifier.is_some())
         .map(|t| {
             let suffix =
                 physical_slot_suffix(t.processing, t.requires_network, t.requires_external_power);
@@ -117,11 +136,30 @@ pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec], app_mod
             "  return exactRunBundledCarrier(handlerName, plan: plan, ibc: ibc, invoke: exact_ibex_carrier_call)\n",
         )
     };
+    let (mut table, mut start) = (String::new(), String::new());
+    if !task_entries.is_empty() {
+        table = format!(
+            "let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n"
+        );
+        start = format!(
+            "    _ = exactStartBackgroundHost(\n      self,\n      tasks: exactDeclaredBackgroundTasks,\n      invokeHandler: {{ {invoke_args} }}\n    )\n"
+        );
+    }
+    let mut own = String::new();
+    for task in tasks.iter().filter(|t| t.slot_identifier.is_none()) {
+        let _ = write!(own, "{:?}: {:?}, ", task.id, task.handler);
+    }
+    if !own.is_empty() {
+        let _ = writeln!(
+            start,
+            "    exactServeModuleTasks(self, [{own}]) {{ {invoke_args} }}"
+        );
+    }
     let _ = write!(
         out,
         "import BackgroundTasks\n\
          import ExactBackgroundAdapter\n\
-         let exactDeclaredBackgroundTasks: [(id: String, handler: String, slotSuffix: String, processing: Bool, requiresNetwork: Bool, requiresExternalPower: Bool)] = [{task_entries}]\n\
+         {table}\
          private func exactInvokeBundledBackgroundHandler(\n\
          {params}\
          ) -> ExactBackgroundHandlerOutcome {{\n\
@@ -136,11 +174,7 @@ pub(super) fn emit_hooks(out: &mut String, tasks: &[BackgroundTaskSpec], app_mod
          \x20   _ application: UIApplication,\n\
          \x20   didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil\n\
          \x20 ) -> Bool {{\n\
-         \x20   _ = exactStartBackgroundHost(\n\
-         \x20     self,\n\
-         \x20     tasks: exactDeclaredBackgroundTasks,\n\
-         \x20     invokeHandler: {{ {invoke_args} }}\n\
-         \x20   )\n\
+         {start}\
          \x20   return true\n\
          \x20 }}\n\
          }}\n"

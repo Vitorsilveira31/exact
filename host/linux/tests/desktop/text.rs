@@ -1,10 +1,14 @@
 use super::*;
-use exact_scene::text::{Paragraph, ResolvedStyle, TextRun};
+use exact_scene::text::{
+    AxisOffer, Measurement, Paragraph, ResolvedStyle, StyledPlatform, TextRun,
+};
 
 #[test]
 fn seeded_letter_spacing_fits_at_the_reported_width() {
     let font = Font {
         row: 36.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     }
@@ -41,9 +45,46 @@ fn seeded_letter_spacing_fits_at_the_reported_width() {
 }
 
 #[test]
+fn only_balance_narrows_a_wrapped_paragraph() {
+    use exact_schema::TextWrapStyle::{Auto, Balance, Pretty};
+    let font = Font {
+        row: 36.,
+        edges: 0.,
+        slider: 0.,
+        round: true,
+        theme: Some(pango::FontDescription::from_string("Sans 10")),
+    }
+    .measurer();
+    let style = ResolvedStyle::initial();
+    let measure = |text, text_wrap_style, width| {
+        font.measure(&Measurement {
+            runs: &[TextRun::new(text, style)],
+            paragraph: Paragraph {
+                text_wrap_style,
+                ..Paragraph::initial(style)
+            },
+            width,
+            height: AxisOffer::MaxContent,
+            exclusions: &[],
+            atoms: Default::default(),
+        })
+    };
+    // Five words in the room of four break after the fourth, or after the third when balanced.
+    let room = measure("word word word word", Auto, AxisOffer::MaxContent).width;
+    let measure = |wrap| measure("word word word word word", wrap, AxisOffer::Definite(room));
+    let ordinary = measure(Auto);
+    assert_eq!(measure(Pretty), ordinary);
+    let balanced = measure(Balance);
+    assert_eq!(balanced.height, ordinary.height);
+    assert!(balanced.width < ordinary.width);
+}
+
+#[test]
 fn seeded_label_measurements_follow_the_run_and_font_context() {
     let font = Font {
         row: 36.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     }
@@ -118,6 +159,13 @@ fn seeded_label_measurements_follow_the_run_and_font_context() {
     request.runs = &heavier;
     check(&request, false);
     check(&request, true);
+    let mut japanese = heavier.clone();
+    japanese[0].style.language = exact_schema::Language::parse("ja");
+    request.runs = &japanese;
+    check(&request, false);
+    check(&request, true);
+    request.runs = &heavier;
+    check(&request, false);
     let split = [TextRun::new("Résumé ", style), TextRun::new("中文", style)];
     request.runs = &split;
     check(&request, false);
@@ -165,6 +213,8 @@ fn list_plan(container: &str) -> exact_plan::Plan {
 fn seeded_label_measurements_require_a_virtual_list() {
     let font = Font {
         row: 36.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 10")),
     };
@@ -207,6 +257,8 @@ fn seeded_label_measurements_follow_the_selected_collection() {
         .join("../../apps/notes/fixtures/local/app.contract");
     let font = Font {
         row: 36.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: None,
     };
@@ -279,6 +331,9 @@ fn seeded_text_projection_sizes_the_leaf_and_keeps_run_order() {
             Default::default(),
             host.find(id).unwrap(),
             &mut title,
+            0,
+            &mut inline::Parts::default(),
+            false,
         );
         (title, styles)
     };
@@ -337,5 +392,237 @@ fn seeded_first_font_on_wayland_waits_for_the_actual_run() {
             atoms: Default::default(),
         };
         assert_eq!(direct.measure(&request), themed.measure(&request));
+    }
+}
+
+#[test]
+fn a_text_has_the_glyphs_that_pango_picks_for_its_language() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column lang="ja":
+      text "骨" testId="ja"
+      text "骨" testId="zh-hans" lang="zh-Hans"
+      text "骨" testId="cleared" lang=""
+"#,
+    )
+    .unwrap();
+    let mut host: crate::Host = crate::Host::boot(plan, "/", (), (), (400, 180)).unwrap();
+    host.frame().unwrap();
+    let view = host.view();
+    let unspecified = pango::Language::default().to_string();
+    // The face, the glyph and the language of the only character.
+    let shaped = |context: &pango::Context, attributes: &pango::AttrList| {
+        let layout = pango::Layout::new(context);
+        layout.set_text("骨");
+        layout.set_attributes(Some(attributes));
+        let run = layout.line_readonly(0).unwrap().runs()[0].clone();
+        let item = run.item();
+        let face = item.analysis().font().describe().to_string();
+        let glyph = run.glyph_string().glyph_info()[0].glyph();
+        (face, glyph, item.analysis().language().to_string())
+    };
+    for (id, tag) in [
+        ("ja", "ja"),
+        ("zh-hans", "zh-hans"),
+        ("cleared", &unspecified),
+    ] {
+        let node = host.find(id).unwrap();
+        let mut title = String::new();
+        let palette = Default::default();
+        let [run] = runs(
+            view.snapshot,
+            view.companion,
+            palette,
+            node,
+            &mut title,
+            0,
+            &mut inline::Parts::default(),
+            false,
+        )[..] else {
+            panic!("{id} has one run");
+        };
+        let measurer = || {
+            Font {
+                row: 36.,
+                edges: 0.,
+                slider: 0.,
+                round: true,
+                theme: Some(pango::FontDescription::from_string("Sans 10")),
+            }
+            .measurer()
+        };
+        let native = measurer();
+        native
+            .context
+            .set_language(Some(&pango::Language::from_string(tag)));
+        let size = pango::AttrList::new();
+        size.insert(pango::AttrSize::new_size_absolute(units(run.face.size)));
+        let shown = shaped(&measurer().context, &run.attributes());
+        assert_eq!(shown, shaped(&native.context, &size), "{id}");
+        assert_eq!(shown.2, tag);
+    }
+}
+
+#[test]
+fn selectable_symbol_keeps_its_size_when_the_paragraph_wraps_in_either_direction() {
+    for (prefix, word) in [("A long start", "ready"), ("התחלה ארוכה", "מוכן")] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    text testId="line" user-select="text":
+      text "{prefix} "
+      text:
+        image "symbol:star" width=12 height=10 aria-label="Starred"
+        text "{word}"
+"#
+        ))
+        .unwrap();
+        let font = Font {
+            row: 24.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: None,
+        }
+        .measurer();
+        let context = font.context.clone();
+        let mut host: crate::Host = crate::Host::boot_measured(
+            plan,
+            "/",
+            (),
+            (),
+            (320, 200),
+            api::desktop_links(),
+            Box::new(font),
+        )
+        .unwrap();
+        host.frame().unwrap();
+        let view = host.view();
+        let mut title = String::new();
+        let mut parts = inline::Parts::default();
+        let styles = runs(
+            view.snapshot,
+            view.companion,
+            Default::default(),
+            host.find("line").unwrap(),
+            &mut title,
+            1,
+            &mut parts,
+            false,
+        );
+        let [piece] = parts.spaces.as_slice() else {
+            panic!("one inline symbol")
+        };
+        let space = piece.space;
+        assert_eq!((space.width, space.height), (12., 10.));
+        assert_eq!(
+            inline::copy(&title, 0..title.len(), [space.byte].into_iter()),
+            format!("{prefix} {word}")
+        );
+        let attrs = pango::AttrList::new();
+        space.apply(&attrs, &title);
+        let mut at = 0;
+        for run in styles {
+            run.apply(&attrs, at);
+            at = run.end;
+        }
+        let layout = pango::Layout::new(&context);
+        layout.set_attributes(Some(&attrs));
+        layout.set_text(&title);
+        let byte = space.byte as i32;
+        let first = layout.index_to_pos(byte);
+        assert_eq!(first.width().abs(), units(12.));
+        layout.set_width(layout.size().0 - 1);
+        let wrapped = layout.index_to_pos(byte);
+        assert!(wrapped.y() > first.y());
+        assert_eq!(wrapped.width().abs(), units(12.));
+        assert_eq!(
+            layout.index_to_line_x(byte, false).0,
+            layout.index_to_line_x(byte + JOIN.len() as i32, false).0
+        );
+    }
+}
+
+#[test]
+fn a_padded_run_collapses_the_spaces_around_it_and_fits_its_box() {
+    for (elements, shown) in [
+        (
+            r#"text "one "|text "two " padding="0 4px"|text " three""#,
+            "one two three",
+        ),
+        (
+            r#"text "one "|text " two" padding="0 4px"|text " three""#,
+            "one two three",
+        ),
+        (r#"text "one"|text " two" padding="0 4px""#, "one two"),
+        (r#"text "one "|text "two " padding="0 4px""#, "one two"),
+        (
+            r#"text "one "|text "two " padding="0 4px"|text " ""#,
+            "one two",
+        ),
+    ] {
+        let source_runs: String = elements
+            .split('|')
+            .map(|run| format!("        {run}\n"))
+            .collect();
+        let source = format!(
+            "component App:\n  view:\n    column align-items=\"start\":\n      text testId=\"line\" font-size=16:\n{source_runs}"
+        );
+        let font = Font {
+            row: 24.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: None,
+        }
+        .measurer();
+        let context = font.context.clone();
+        let mut host: crate::Host = crate::Host::boot_measured(
+            contract::compile(&source).unwrap(),
+            "/",
+            (),
+            (),
+            (320, 200),
+            api::desktop_links(),
+            Box::new(font),
+        )
+        .unwrap();
+        host.frame().unwrap();
+        let (view, node) = (host.view(), host.find("line").unwrap());
+        let (mut title, mut parts) = (String::new(), inline::Parts::default());
+        let palette = Default::default();
+        let styles = super::runs(
+            view.snapshot,
+            view.companion,
+            palette,
+            node,
+            &mut title,
+            1,
+            &mut parts,
+            false,
+        );
+        let signs = parts.spaces.iter().map(|p| p.space.byte);
+        assert_eq!(
+            inline::copy(&title, 0..title.len(), signs),
+            shown,
+            "{elements}"
+        );
+        let attrs = pango::AttrList::new();
+        parts
+            .spaces
+            .iter()
+            .for_each(|p| p.space.apply(&attrs, &title));
+        let mut at = 0;
+        for run in styles {
+            run.apply(&attrs, at);
+            at = run.end;
+        }
+        let layout = pango::Layout::new(&context);
+        layout.set_text(&title);
+        layout.set_attributes(Some(&attrs));
+        let width = (layout.size().0 as f32 / pango::SCALE as f32).ceil();
+        let measured = view.snapshot.item(node).unwrap().node.width;
+        assert!(width <= measured, "{elements}: {width} in {measured}");
     }
 }

@@ -25,7 +25,7 @@ impl SolverFrame for TextFrame {
             _ => {
                 let (width, provisional) = match &c.shaping[0] {
                     Ok(run) => (run.glyphs.iter().map(|g| f64::from(g.advance)).sum(), None),
-                    Err(_) => (0., Some(EstimateRevision(1))),
+                    Err(_) => (0., Some(EstimateRevision::new(1))),
                 };
                 let height = c
                     .tree

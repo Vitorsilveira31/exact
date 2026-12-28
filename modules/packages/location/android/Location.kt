@@ -30,16 +30,23 @@ internal suspend fun geolocationPermission(context: ExactModuleContext) =
 @SuppressLint("MissingPermission")
 internal suspend fun getCurrentPosition(context: ExactModuleContext): GeolocationResult {
     if (!granted(context)) {
-        // The host refuses a request that no press started.
-        val answer = runCatching { context.requestPermission(ACCESS_COARSE_LOCATION) }.getOrNull()
-        if (answer != true) return GeolocationResult(coords = null, status = if (answer == null) "prompt" else "denied")
+        val allowed = try {
+            context.requestPermission(ACCESS_COARSE_LOCATION)
+        } catch (_: SecurityException) {
+            return GeolocationResult(coords = null, status = "prompt")
+        }
+        if (!allowed) return GeolocationResult(coords = null, status = "denied")
     }
+    // A call can start during `onCreate`. `onStart` follows in the same turn of the main thread.
+    if (context.stopped) suspendCoroutine { turn -> Handler(Looper.getMainLooper()).post { turn.resume(Unit) } }
+    if (context.stopped) return GeolocationResult(coords = null, status = "unavailable")
     val manager = checkNotNull(context.androidContext).getSystemService(LocationManager::class.java)
     // Before Android 12, GPS needs the precise permission.
     val providers = manager.getProviders(true).filter {
         it != LocationManager.GPS_PROVIDER || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
     }
     val recent = providers.mapNotNull(manager::getLastKnownLocation).maxByOrNull { it.elapsedRealtimeNanos }
+    if (context.stopped) return GeolocationResult(coords = null, status = "unavailable")
     if (recent != null && SystemClock.elapsedRealtimeNanos() - recent.elapsedRealtimeNanos < MAXIMUM_AGE_NS) {
         return located(recent)
     }
@@ -68,6 +75,8 @@ private class FirstFix(
     fun start(providers: List<String>) {
         main.post {
             context.onStop { finish(GeolocationResult(coords = null, status = "unavailable")) }
+            // A stop before this ran calls no observer.
+            if (context.stopped) finish(GeolocationResult(coords = null, status = "unavailable"))
             // A call retired before this ran has its reply already.
             if (reply == null) return@post
             activity.registerActivityLifecycleCallbacks(this)

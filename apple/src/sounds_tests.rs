@@ -61,6 +61,23 @@ fn the_player_takes_each_committed_operation_once_in_device_uptime() {
 }
 
 #[test]
+fn a_loop_has_a_kind_of_its_own() {
+    let [once, looped] = [false, true].map(|looped| {
+        let play = Op::Play {
+            id: 4,
+            src: "assets/rain.wav".into(),
+            at: 0.,
+            gain: 1.,
+            rate: 1.,
+            pan: 0.,
+            looped,
+        };
+        SoundRecord::new(&play, 5000.).kind
+    });
+    assert_eq!((once, looped), (0, 4));
+}
+
+#[test]
 fn a_change_marks_the_values_it_leaves_alone() {
     let change = Op::Set {
         id: 4,

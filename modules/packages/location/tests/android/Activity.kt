@@ -21,10 +21,14 @@ class Activity : Context() {
     val isFinishing = false
     val watchers = mutableListOf<Application.ActivityLifecycleCallbacks>()
     val asked = mutableListOf<Int>()
+    var requested = listOf<String>()
 
     fun registerActivityLifecycleCallbacks(watcher: Application.ActivityLifecycleCallbacks) { watchers.add(watcher) }
     fun unregisterActivityLifecycleCallbacks(watcher: Application.ActivityLifecycleCallbacks) { watchers.remove(watcher) }
-    fun requestPermissions(names: Array<String>, code: Int) { asked.add(code) }
+    fun requestPermissions(names: Array<String>, code: Int) {
+        requested = names.toList()
+        asked.add(code)
+    }
     fun startActivityForResult(intent: Intent, code: Int): Unit = error("Unexpected activity")
     fun finishActivity(code: Int): Unit = error("Unexpected activity")
 }

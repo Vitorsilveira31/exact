@@ -101,6 +101,8 @@ pub struct ToolEntry {
     pub annotations: ToolAnnotations,
     /// Doors this tool projects onto (`apple`, `android`, `web`), empty when unfaced.
     pub doors: Vec<String>,
+    /// What a page asks the person before the tool runs (`face.confirm`), when it has a `message`.
+    pub confirm: Option<Value>,
     /// Recomputed canonical SHA-256 face digest when faced.
     pub face_digest: Option<String>,
 }
@@ -145,7 +147,7 @@ impl ToolAnnotations {
 impl ToolEntry {
     /// Serialize this tool entry to JSON.
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut entry = json!({
             "name": self.name,
             "title": self.title,
             "description": self.description,
@@ -161,7 +163,11 @@ impl ToolEntry {
             "annotations": self.annotations.to_json(),
             "doors": self.doors,
             "face_digest": self.face_digest,
-        })
+        });
+        if let Some(confirm) = &self.confirm {
+            entry["confirm"] = confirm.clone();
+        }
+        entry
     }
 }
 
@@ -289,6 +295,12 @@ pub fn agent_manifest(plan: &Plan) -> Result<AgentManifest, String> {
             },
         };
 
+        let asks = |c: &&Value| {
+            let message = c["message"].as_str();
+            message.is_some_and(|m| !m.trim().is_empty())
+        };
+        let confirm = face.as_ref().and_then(|f| f.get("confirm"));
+        let confirm = confirm.filter(asks).cloned();
         let face_params = face
             .as_ref()
             .and_then(|f| f.get("parameters").and_then(Value::as_object));
@@ -342,6 +354,7 @@ pub fn agent_manifest(plan: &Plan) -> Result<AgentManifest, String> {
             output_schema,
             annotations,
             doors,
+            confirm,
             face_digest,
         });
     }
@@ -360,7 +373,7 @@ pub fn agent_manifest(plan: &Plan) -> Result<AgentManifest, String> {
 }
 
 /// Filter an [`AgentManifest`] to the public web sidecar subset (`.well-known/exact-agent.json`):
-/// routes, query params, web-doored non-`destroys` tools, and shapes transitively referenced by
+/// routes, query params, the tools a page offers, and shapes transitively referenced by
 /// those tools (LLP 1213.001 D2).
 pub fn public_web_manifest(manifest: &AgentManifest) -> AgentManifest {
     let tools: Vec<ToolEntry> = manifest
@@ -524,15 +537,15 @@ pub fn project_mcp_progressive(manifest: &AgentManifest) -> Value {
     })
 }
 
-/// Project web-doored non-`destroys` tools onto WebMCP `registerTool` descriptors plus separated
-/// `faceDigest` (LLP 1213.001 D2).
+/// Project web-doored tools onto WebMCP `registerTool` descriptors plus separated `faceDigest`,
+/// and `confirm` for a tool that destroys (LLP 1213.001 D2).
 pub fn project_webmcp(manifest: &AgentManifest) -> Vec<Value> {
     manifest
         .tools
         .iter()
         .filter(|t| is_webmcp_eligible(t))
         .map(|t| {
-            json!({
+            let mut entry = json!({
                 "tool": {
                     "name": t.name,
                     "title": t.title,
@@ -541,12 +554,17 @@ pub fn project_webmcp(manifest: &AgentManifest) -> Vec<Value> {
                     "outputSchema": t.output_schema,
                     "annotations": {
                         "readOnlyHint": t.annotations.read_only_hint,
+                        "destructiveHint": t.consequence == "destroys",
                         "consequentialHint": t.annotations.consequential_hint,
                         "untrustedContentHint": t.annotations.untrusted_content_hint,
                     },
                 },
                 "faceDigest": t.face_digest,
-            })
+            });
+            if let Some(confirm) = &t.confirm {
+                entry["confirm"] = confirm.clone();
+            }
+            entry
         })
         .collect()
 }
@@ -607,7 +625,7 @@ pub fn project_android_appfunctions(manifest: &AgentManifest) -> Vec<Value> {
 
 fn is_webmcp_eligible(tool: &ToolEntry) -> bool {
     tool.doors.iter().any(|d| d == "web")
-        && tool.consequence != "destroys"
+        && (tool.consequence != "destroys" || tool.confirm.is_some())
         && tool.name.chars().count() <= 128
         && !tool.description.trim().is_empty()
 }

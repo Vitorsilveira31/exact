@@ -19,10 +19,14 @@ private struct Shortcut {
 
   var id: String { "\(flags.rawValue):\(input)" }
 
-  static func read(_ scene: Snapshot, _ id: UInt32) -> [Shortcut] {
+  static func words(_ scene: Snapshot, _ id: UInt32) -> [Substring] {
     let table = SceneTable.shortcut.rawValue
     let text = stringBytes { exact_snapshot_side_text(scene.raw, table, UInt64(id), $0) }
-    return text.isEmpty ? [] : text.split(whereSeparator: \.isWhitespace).compactMap(Shortcut.init)
+    return text.isEmpty ? [] : text.split(whereSeparator: \.isWhitespace)
+  }
+
+  static func read(_ scene: Snapshot, _ id: UInt32) -> [Shortcut] {
+    words(scene, id).compactMap(Shortcut.init)
   }
 
   init?(_ chord: Substring) {
@@ -140,13 +144,15 @@ extension ScreenController {
   }
 
   fileprivate func inShortcutPresentation(_ scene: Snapshot, _ id: UInt32) -> Bool {
-    #if ALERTS
-      if usesShortcutMenu, let dialogs = soleSession?.dialogues {
-        let path = sequence(first: id) { UInt32(exactly: scene.parent($0)) }
-        return path.first(where: { dialogs.row($0) != nil }) == dialogs.presentedChain().last
-      }
-    #endif
-    return true
+    scene.inCommandPresentation(soleSession, id)
+  }
+
+  fileprivate func takesShortcut(_ scene: Snapshot, _ id: UInt32, generation: UInt32) -> Bool {
+    guard let node = scene.commandTarget(soleSession, id, generation: generation) else {
+      return false
+    }
+    return node.width > 0 || node.height > 0 || shortcutBarItem(scene, id)
+      || shortcutMenuOnly(scene, id)
   }
 
   fileprivate func resolve(_ command: UICommand, name: Bool = false) -> [UInt32]? {
@@ -154,11 +160,7 @@ extension ScreenController {
       let key = info.first as? String, let buttons = info.last as? WindowButtons
     else { return placedTarget(self, command, validating: name) }
     let match = buttons[windowID]?.lazy.filter { target in
-      guard target.count == 2, let node = scene.node(target[0]) else { return false }
-      guard self.inShortcutPresentation(scene, target[0]) else { return false }
-      return node.flags & SceneFlag.pressable != 0
-        && (node.width > 0 || node.height > 0 || shortcutBarItem(scene, target[0]))
-        && scene.acceptsTarget(target[0], generation: target[1])
+      target.count == 2 && self.takesShortcut(scene, target[0], generation: target[1])
         && Shortcut.read(scene, target[0]).contains { $0.id == key }
     }.min { (scene.place($0[0]) ?? .max) < (scene.place($1[0]) ?? .max) }
     if name, let id = match?.first {
@@ -169,7 +171,10 @@ extension ScreenController {
   }
 
   override func validate(_ command: UICommand) {
-    guard command.action == #selector(activateShortcut) else { return super.validate(command) }
+    guard command.action == #selector(activateShortcut) else {
+      super.validate(command)
+      return titleUndo(self, command)
+    }
     if resolve(command, name: true) == nil { command.attributes = [.disabled, .hidden] }
   }
 
@@ -277,3 +282,5 @@ private struct MenuPlacement: Equatable {
 @MainActor private func menuKeys(_: some UIViewController, _ keys: [UIKeyCommand]?)
   -> [UIKeyCommand]?
 { keys }
+
+@MainActor private func titleUndo(_: some UIViewController, _: UICommand) {}

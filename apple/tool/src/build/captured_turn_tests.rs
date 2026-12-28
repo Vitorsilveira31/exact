@@ -226,7 +226,12 @@ fn captured_navigation_products_link_window_and_in_app_abi_only_when_selected() 
     }
     let live = links(true, false, true);
     let (nav_h, nav_s) = links(true, false, false);
-    for reader in ["inset_readers", "sheet_preferences", "route_stops"] {
+    for reader in [
+        "inset_readers",
+        "sheet_preferences",
+        "route_stops",
+        "page_stops",
+    ] {
         assert!(!nav_h.contains(reader) && !nav_s.contains(reader));
         alias(&live, reader, &format!("exact_clock_shown_{reader}"));
     }
@@ -255,13 +260,12 @@ fn dialog_products_select_their_constructor_and_acknowledgement_together() {
         assert_eq!(create, format!("{prefix}create_styled_inputs_dialogs"));
         assert!(header.contains(&format!("{prefix}acknowledge_dialogs")));
         assert!(header.contains(&format!("{prefix}set_presented_dialogs")));
-        assert_eq!(
-            swift,
-            format!(
-                "let takeDialogCommands = {prefix}acknowledge_dialogs\n\
-                     let publishDialogStack = {prefix}set_presented_dialogs\n"
-            )
-        );
+        assert!(swift.contains(&format!(
+            "let takeDialogCommands = {prefix}acknowledge_dialogs"
+        )));
+        assert!(swift.contains(&format!(
+            "{prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)"
+        )));
     }
 }
 
@@ -362,5 +366,26 @@ fn package_views_and_context_clicks_select_shown_input_before_a_view_mounts() {
         let expected = native_views || context_events;
         assert_eq!(inputs.is_some_and(|inputs| inputs.shown), expected);
         assert_eq!(hosts.needs_native_hints(&plan), expected);
+    }
+}
+
+#[test]
+fn only_a_frame_timer_links_the_display_link_and_the_120_hz_key() {
+    for (interval, framed) in [("100", false), ("frame", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action tick:\n    n = n + 1\n  task t mount:\n    every({interval}, tick)\n  view:\n    text `${{n}}`\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::selection::frame_timers(&plan), framed);
+        let mut swift = String::new();
+        super::super::swift_hooks::SwiftHooks {
+            clock: true,
+            captured_clock: true,
+            frame_timers: framed,
+            ..Default::default()
+        }
+        .emit(&mut swift);
+        assert_eq!(swift.contains("CADisplayLink("), framed);
+        assert_eq!(swift.contains("struct FrameWake {"), !framed);
     }
 }

@@ -1,4 +1,7 @@
-use super::api::{Context, CountArgs, FailArgs, KeepArgs, Note, Operations, WaitArgs};
+use super::api::{
+    BlankArgs, Context, Copy, CopyArgs, CountArgs, FailArgs, KeepArgs, Note, Operations, Page,
+    Scan, ScanArgs, WaitArgs,
+};
 use std::{
     fs,
     path::PathBuf,
@@ -52,6 +55,30 @@ impl Operations for Provider {
             "panic" => panic!("a provider's bug"),
             other => Err(other.into()),
         }
+    }
+
+    fn scan(&mut self, _: &Context, args: ScanArgs) -> Result<Scan, String> {
+        let page = |(number, strip): (u8, &[u8])| Page {
+            strips: vec![strip.to_vec(), Vec::new()],
+            number: number.into(),
+        };
+        Ok(Scan {
+            pages: (1..).zip(args.photo.chunks(100)).map(page).collect(),
+            mask: args.masked.then(|| args.photo.iter().map(|b| !b).collect()),
+            pixels: args.photo,
+        })
+    }
+
+    fn copy(&mut self, _: &Context, args: CopyArgs) -> Result<Copy, String> {
+        Ok(Copy {
+            photo: args.photo,
+            mask: None,
+            title: args.title,
+        })
+    }
+
+    fn blank(&mut self, _: &Context, args: BlankArgs) -> Result<Vec<u8>, String> {
+        Ok(vec![0; args.photo.len()])
     }
 }
 

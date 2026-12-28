@@ -1,0 +1,25 @@
+component App:
+  state meaning = "骨。体を支える硬い組織。"
+  state heard = ""
+  state cut = false
+  state size = "pending"
+  state wide = false
+  action check(truncated: bool):
+    cut = truncated
+    heard = `${heard} ${truncated}`
+  action sized(width: number, height: number):
+    size = `${width}x${height}`
+  action lengthen:
+    meaning = "骨。体を支える硬い組織。動物の体の中にあり、筋肉とともに体を動かす。"
+  action widen:
+    wide = !wide
+  view:
+    column padding-top=80 padding=16 gap=8:
+      column resize=sized align-self="flex-start":
+        text meaning width=(wide ? 360 : 120) height=48 flex-shrink=0 overflow="hidden" font-size="1rem" line-height=1.2 line-clamp=2 truncationchange=check
+      if cut:
+        text "Show full meaning"
+      text `Heard${heard}`
+      text `Box ${size}`
+      button "Lengthen" press=lengthen
+      button "Widen" press=widen

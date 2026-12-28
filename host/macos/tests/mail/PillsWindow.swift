@@ -16,15 +16,21 @@ extension ExactMacAppDelegate {
       return view
     }
     /// In points from the top left corner of the line, and which upper corners are round.
-    func pills(_ name: String) -> [(box: CGRect, left: Bool, right: Bool)] {
+    func pills(
+      _ name: String, blue: Bool = false
+    ) -> [(box: CGRect, left: Bool, right: Bool)] {
       let view = paragraph(name)
       guard let image = (view.trimInk ?? view.layer)?.contents
       else { fatalError("\(name) drew nothing") }
+      // The picture has the color space of the display, where red is not pure on a wide one.
       let bitmap = NSBitmapImageRep(cgImage: image as! CGImage)
+        .converting(to: .sRGB, renderingIntent: .default)!
       let scale = CGFloat(bitmap.pixelsHigh) / view.bitmapHeight
       func red(_ x: Int, _ y: Int) -> Bool {
         guard let color = bitmap.colorAt(x: x, y: y) else { return false }
-        return color.alphaComponent > 0.9 && color.redComponent > 0.9 && color.greenComponent < 0.2
+        let (ink, other) = (color.redComponent, color.blueComponent)
+        return color.alphaComponent > 0.9 && (blue ? other : ink) > 0.9
+          && (blue ? ink : other) < 0.2 && color.greenComponent < 0.2
       }
       return (0..<max(1, Int(view.bounds.height / 22))).compactMap { line in
         var box = CGRect.null
@@ -145,14 +151,170 @@ extension ExactMacAppDelegate {
     else { fatalError("a pill that goes on in a hidden line has a round end: \(cut)") }
     guard pills("hidden").isEmpty else { fatalError("a hidden pill shows \(pills("hidden"))") }
 
-    let turn = host.testIds.first { $0.value == "turn" }!.key
-    for count in [0, 1, 0] {
+    func over() -> [String] {
+      let id = host.testIds.first { $0.value == "over" }!.key
+      return (host.snapshot?.text(id) ?? "").components(separatedBy: ",")
+    }
+    func same(_ a: CGRect, _ b: CGRect, _ by: CGFloat) -> Bool {
+      let gaps: [CGFloat] = [a.minX - b.minX, a.maxX - b.maxX, a.minY - b.minY, a.maxY - b.maxY]
+      return gaps.allSatisfy { abs($0) <= by }
+    }
+    if !window.isKeyWindow { window.becomeKey() }
+    for name in ["edged", "edged-reader"] {
+      // The border of an element stands around its room, and a wrap leaves it open.
+      let (fills, edges) = (pills(name), pills(name, blue: true))
+      guard fills.count == 2, edges.count == 2,
+        near(fills[0].box.width, width("exact check and", mono) + 6),
+        near(fills[1].box.width, width("then build", mono) + 10)
+      else { fatalError("\(name) paints \(fills) and \(edges)") }
+      for line in 0..<2 {
+        let (fill, edge) = (fills[line].box, edges[line].box)
+        let around = CGRect(
+          x: line == 0 ? fill.minX - 2 : fill.minX, y: fill.minY - 2, width: fill.width + 2,
+          height: fill.height + 4)
+        guard same(edge, around, 0.5)
+        else { fatalError("line \(line) of \(name) has the border \(edge) around \(fill)") }
+      }
+      // A pointer over an element hands over its box in that line.
+      func point(_ x: CGFloat, _ y: CGFloat) {
+        host.updatePointerTarget(
+          windowPoint: paragraph(name).convert(NSPoint(x: x, y: y), to: nil))
+        let limit = Date().addingTimeInterval(8)
+        let inside = over().first
+        while over().first == inside, Date() < limit {
+          _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+      }
+      let last = edges[1].box
+      point(last.midX, 22 + last.midY)
+      let shown = paragraph(name).convert(last.offsetBy(dx: 0, dy: 22), to: host.pointerRoot)
+      let found = over()
+      let numbers = found.dropFirst().dropLast().compactMap { Double($0).map { CGFloat($0) } }
+      guard found.first == "true", found.last == "mouse", numbers.count == 4,
+        same(CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3]), shown, 1)
+      else { fatalError("a pointer over \(shown) of \(name) says \(found)") }
+      point(2, 11)
+      guard over() == ["false", "0", "0", "0", "0", "mouse"]
+      else { fatalError("a pointer leaves \(name) with \(over())") }
+    }
+
+    // Room at both ends of an element belongs to its pill, and a wrap leaves none at the cut:
+    // "Run exact check and" / "then exact build macos" / "--release now"
+    let macos = width("exact build macos", mono)
+    for name in ["padded", "padded-reader"] {
+      let shown = pills(name)
+      guard shown.count == 3 else { fatalError("\(name) has pills \(shown)") }
+      for (line, wanted) in [check + 16, macos + 6, width("--release", mono) + 10].enumerated() {
+        guard near(shown[line].box.width, wanted)
+        else { fatalError("\(name) paints \(shown[line]) in line \(line), wanted \(wanted)") }
+      }
+      guard near(shown[0].box.minX, width("Run ", body)), shown[0].left, shown[0].right,
+        shown[1].left, !shown[1].right, !shown[2].left, shown[2].right
+      else { fatalError("\(name) starts or ends at \(shown)") }
+      // The room of an element is no character, and the text after it keeps its place.
+      let (view, box) = (paragraph(name), shown[0].box)
+      for (x, wanted) in [
+        (box.minX + 3, ",-1,-1"), (box.minX + 8, ",4,5"),
+        (box.maxX + width(" ", body) + 2, ",16,17"),
+      ] {
+        let point = view.convert(NSPoint(x: x, y: box.midY), to: nil)
+        let range = macCharacterRange(view, point)
+        guard range == wanted
+        else { fatalError("\(name) has the character \(range) at \(x), wanted \(wanted)") }
+      }
+    }
+    let shortened = pills("padded-short")
+    guard shortened.count == 2, near(shortened[0].box.width, check + 16), shortened[1].left,
+      near(shortened[1].box.width, macos + 6),
+      shortened[1].box.maxX < 190 - width("\u{2026}", mono) + 1
+    else { fatalError("a shortened pill loses its room: \(shortened)") }
+    for (name, room, after) in [
+      ("padded-alone", 16.0, 0), ("padded-outer", 14, width("x", body)),
+    ] {
+      let gap = name == "padded-outer" ? width(" ", body) - width(" ", mono) : 0
+      let space = name == "padded-outer" ? width(" ", mono) : 0
+      let (shown, wanted) = (pills(name), check + space + gap + CGFloat(room))
+      guard shown.count == 1, near(shown[0].box.width, wanted), shown[0].left, shown[0].right,
+        near(paragraph(name).bounds.width, wanted + after)
+      else { fatalError("\(name) is \(paragraph(name).bounds) with \(shown), wanted \(wanted)") }
+    }
+    // A symbol stands on the baseline of its line, in the pill of its element. The pointer above
+    // changed its color, and it keeps its place.
+    func symbol(_ name: String, in owner: String) -> CGRect {
+      let view = host.testIds.first { $0.value == name }.flatMap { host.views[$0.key] }!
+      return view.convert(view.bounds, to: paragraph(owner))
+    }
+    let place = symbol("star", in: "icon")
+    let baseline = (22 - (body.ascender - body.descender)) / 2 + body.ascender
+    guard near(place.minX, width("Uses ", body) + 4), near(place.width, 12),
+      near(place.maxY, baseline), near(place.height, 10)
+    else { fatalError("a symbol stands at \(place), not on \(baseline)") }
+    guard case let pill = pills("icon"), pill.count == 1,
+      near(pill[0].box.width, 4 + 12 + width("chip", body) + 4)
+    else { fatalError("the pill of a symbol is \(pills("icon"))") }
+    guard case let lost = symbol("lost", in: "hidden"), !lost.isEmpty,
+      !lost.intersects(paragraph("hidden").bounds)
+    else { fatalError("a symbol in a hidden line stands at \(symbol("lost", in: "hidden"))") }
+    let words = "Run exact check and then exact build macos --release now"
+    guard
+      paragraph("padded").accessibilityValue() as? String == words
+        || paragraph("padded").accessibilityLabel() == words
+    else { fatalError("a padded paragraph says something else") }
+    guard let padded = MacParagraph.reader(paragraph("padded-reader")),
+      padded.accessibilityValue() == words
+    else { fatalError("a padded reader says something else") }
+    padded.setSelectedRange(NSRange(location: 0, length: padded.string.utf16.count))
+    let board = NSPasteboard(name: NSPasteboard.Name("exact-padded"))
+    guard padded.writeSelection(to: board, types: [.string]),
+      board.string(forType: .string) == words
+    else { fatalError("a padded reader copies \(board.string(forType: .string) ?? "nothing")") }
+    board.releaseGlobally()
+
+    var count = 0
+    func press(_ name: String) {
+      let id = host.testIds.first { $0.value == name }!.key
+      guard host.performAccessiblePress(id) else { fatalError("\(name) takes no press") }
+      count = 1 - count
       let limit = Date().addingTimeInterval(8)
       while pills("turned").count != count {
-        guard Date() < limit else { fatalError("a changed background shows \(pills("turned"))") }
+        guard Date() < limit else { fatalError("\(name) turns nothing: \(pills("turned"))") }
         _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
-      precondition(host.performAccessiblePress(turn))
+    }
+    guard pills("turned").isEmpty else { fatalError("a clear background shows") }
+    for _ in 0..<2 { press("turn") }
+    // The paragraph draws the element, which has no box of its own.
+    for (name, owner, wanted) in [
+      ("run", "pressed", width("turn", body) + 20),
+      ("reader-run", "pressed-reader", width("turn", body)),
+    ] {
+      let view = paragraph(owner)
+      guard let id = host.testIds.first(where: { $0.value == name })?.key,
+        let run = host.views[id] as? SceneLinkTextView, let (_, box) = run.inlineBox
+      else { fatalError("\(name) has no box") }
+      guard near(box.minX, width("Now ", body)), near(box.width, wanted)
+      else { fatalError("\(name) has the box \(box), wanted \(wanted)") }
+      for (x, hit) in [(box.midX, true), (box.minX - 4, false), (box.maxX + 4, false)] {
+        let point = view.convert(NSPoint(x: x, y: box.midY), to: nil)
+        guard (host.contentHit(at: point) === run) == hit
+        else { fatalError("\(name) at \(x) of \(box) hits \(host.contentHit(at: point) as Any)") }
+      }
+      guard run.accessibilityRole() == .button else { fatalError("\(name) is no button") }
+      let text = view.readerText(view.label!)
+      let inks = ["turn", "Now"].map { word in
+        let at = (text.string as NSString).range(of: word).location
+        return text.attribute(.foregroundColor, at: at, effectiveRange: nil) as? NSColor
+      }
+      guard inks[0] == inks[1] else { fatalError("\(name) has the ink of a link") }
+      press(name)
+    }
+    // The symbol follows the text before it, also when the paragraph keeps its size.
+    for (words, count) in [("It uses ", 1), ("Uses ", 0)] {
+      press("turn")
+      window.layoutIfNeeded()
+      guard pills("turned").count == count,
+        near(symbol("star", in: "icon").minX, width(words, body) + 4)
+      else { fatalError("a symbol behind \(words) stands at \(symbol("star", in: "icon"))") }
     }
   }
 }

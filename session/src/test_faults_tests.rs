@@ -57,8 +57,8 @@ fn check_law(lines: usize, calls: bool, seed: bool) -> Result<(), String> {
     } else {
         Release::Fetch(&request)
     };
-    assert!(table.deliver(release, |_, _| Ok(Some(work(name)))));
-    assert!(!table.deliver(release, |_, _| panic!("the counted failure ran out")));
+    assert!(table.deliver(release, 1, |_, _| Ok(Some(work(name)))));
+    assert!(!table.deliver(release, 1, |_, _| panic!("the counted failure ran out")));
     let Counts { armed, lookups, .. } = table.counts;
     let reading = format!(
         "calls={calls}, lines={lines}, armed={armed}, lookups={lookups}, releases=2, elapsed={:?}",
@@ -99,14 +99,14 @@ fn a_refused_delivery_leaves_the_count_and_the_longest_live_prefix_wins() {
     let name = "https://fixture.example/a";
     assert!(table.arm(&short.step("https://fixture.example/".into())));
     assert!(table.arm(&long.step(name.into())));
-    assert!(table.deliver(Release::Fetch(&work(name)), |reply, _| {
+    assert!(table.deliver(Release::Fetch(&work(name)), 1, |reply, _| {
         assert_eq!(reply, long.reply(name));
         Err("stale generation".into())
     }));
     assert_eq!(table.unmet().len(), 2);
     assert!(table.hits.is_empty());
     for kind in [long, short] {
-        assert!(table.deliver(Release::Fetch(&work(name)), |reply, _| {
+        assert!(table.deliver(Release::Fetch(&work(name)), 1, |reply, _| {
             assert_eq!(reply, kind.reply(name));
             Ok(Some(work(name)))
         }));
@@ -136,7 +136,7 @@ fn passing_a_fetch_clears_each_method_at_that_prefix() {
     let served = |table: &mut Table, method: &str, expected| {
         let mut request = work(url);
         request.method = method.into();
-        assert!(table.deliver(Release::Fetch(&request), |reply, _| {
+        assert!(table.deliver(Release::Fetch(&request), 1, |reply, _| {
             assert!(matches!(reply, Reply::Response {status, ..} if status == expected));
             Ok(Some(request.clone()))
         }));
@@ -149,4 +149,36 @@ fn passing_a_fetch_clears_each_method_at_that_prefix() {
     });
     served(&mut table, "POST", 500);
     served(&mut table, "GET", 500);
+}
+
+#[test]
+fn a_test_can_name_each_clipboard_call() {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in [
+        (
+            "app.json",
+            include_str!("../../contract/cli/tests/fixtures/standard_modules/clipboard.json"),
+        ),
+        (
+            "app.ts",
+            include_str!("../../contract/cli/tests/fixtures/standard_modules/clipboard.ts"),
+        ),
+        (
+            "app.contract",
+            include_str!("../../contract/cli/tests/fixtures/standard_modules/clipboard.contract"),
+        ),
+    ] {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let plan = contract::compile_path(&dir.path().join("app.contract")).unwrap();
+    for calls in [
+        module_calls(&plan).collect::<BTreeSet<_>>(),
+        browser_calls(&plan).collect(),
+    ] {
+        let calls: Vec<_> = calls.iter().collect();
+        assert_eq!(
+            calls,
+            ["readText", "writeHtml", "writePng", "writeText", "writeUrl"]
+        );
+    }
 }

@@ -4,11 +4,12 @@ mod provider;
 mod spring;
 use super::*;
 use exact_core_engine::{
-    drag::{DragSource, DropReceiver, LiftStyle, LocalDrag, SpringLink},
+    drag::{DragSource, DropEffect, DropReceiver, LiftStyle, LocalDrag, SpringLink},
     CoreEngine,
 };
 use futures_channel::oneshot;
 use gtk4::{gdk::DragAction, graphene::Point};
+pub(super) use provider::Store;
 use std::sync::{
     atomic::{AtomicU8, Ordering},
     Arc,
@@ -75,7 +76,8 @@ pub(super) enum Event {
     },
     Revoke,
     Exit(u64),
-    End(u64),
+    /// The flag says that another application took the public form.
+    End(u64, bool),
     Close,
 }
 
@@ -86,7 +88,7 @@ impl Event {
             | Self::Spring { frame, target, .. }
             | Self::Preview { frame, target, .. }
             | Self::Release { frame, target, .. } => *frame == receipt && live(*target),
-            Self::Exit(_) | Self::End(_) | Self::Close | Self::Revoke => true,
+            Self::Exit(_) | Self::End(..) | Self::Close | Self::Revoke => true,
         }
     }
 }
@@ -129,7 +131,7 @@ impl Session {
         engine: &mut CoreEngine,
         event: Event,
     ) -> Result<Option<SpringLink>, String> {
-        if self.revoked && !matches!(event, Event::Close | Event::End(_)) {
+        if self.revoked && !matches!(event, Event::Close | Event::End(..)) {
             return Ok(None);
         }
         match event {
@@ -181,12 +183,13 @@ impl Session {
                     engine.preview_drag(drag, &[])?;
                 }
             }
-            Event::End(id) if self.held.as_ref().is_none_or(|(key, _)| *key != id) => {}
-            Event::Close | Event::End(_) => {
+            Event::End(id, _) if self.held.as_ref().is_none_or(|(key, _)| *key != id) => {}
+            Event::Close | Event::End(..) => {
+                let taken = matches!(event, Event::End(_, true));
                 self.revoked = false;
                 self.opened = None;
                 if let Some((_, drag)) = self.held.take() {
-                    engine.end_drag(drag)?;
+                    engine.end_drag_outside(drag, taken)?;
                 }
             }
         }
@@ -216,9 +219,20 @@ struct Held {
     id: u64,
     drag: gdk::Drag,
     source: DragSource,
+    // A window of this application answered the release, or the platform cancelled the drag.
+    settled: bool,
 }
+
+fn action(effect: DropEffect) -> DragAction {
+    match effect {
+        DropEffect::None => DragAction::empty(),
+        DropEffect::Copy => DragAction::COPY,
+        DropEffect::Move => DragAction::MOVE,
+    }
+}
+
 struct Display {
-    photos: api::photos::Photos,
+    store: Store,
     frame: Cell<u64>,
     serial: Cell<u64>,
     sites: RefCell<Vec<Hit>>,
@@ -252,12 +266,21 @@ impl Display {
             .is_some_and(|h| drop.drag().as_ref() == Some(&h.drag))
     }
 
+    fn settle(&self, drag: &gdk::Drag) {
+        if let Some(held) = self.held.borrow_mut().as_mut().filter(|h| h.drag == *drag) {
+            held.settled = true;
+        }
+    }
+
     fn aim(&self, root: &Widget, drop: &gdk::Drop, x: f64, y: f64) -> Option<Aim> {
-        if !self.owns(drop) || !drop.actions().contains(DragAction::COPY) {
+        if !self.owns(drop) {
             return None;
         }
         let held = self.held.borrow();
         let held = held.as_ref()?;
+        if !drop.actions().contains(action(held.source.effect())) {
+            return None;
+        }
         let mut path = Vec::new();
         let mut chosen = None;
         let sites = self.sites.borrow();
@@ -299,7 +322,7 @@ impl Display {
             return DragAction::empty();
         };
         let action = if aim.is_some() {
-            DragAction::COPY
+            action(h.source.effect())
         } else {
             DragAction::empty()
         };
@@ -338,7 +361,7 @@ impl Display {
             };
             if let Some((drop, x, y, last)) = hover {
                 let action = ui.status(root, &drop, x, y);
-                // The source's selected action can remain COPY while the
+                // The source can keep its selected action while the
                 // Wayland destination has withdrawn its offer.
                 if action != last {
                     drop.status(action, action);
@@ -359,11 +382,14 @@ impl Display {
         keys.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape {
                 if let Some(source) = source.upgrade().filter(|source| source.drag().is_some()) {
-                    // Withdraw a COPY already selected by X11 before ending the source.
+                    // Withdraw an action already selected by X11 before ending the source.
                     if let Some((drop, ..)) =
                         ui.held.borrow().as_ref().and_then(|h| h.hover.as_ref())
                     {
                         drop.status(DragAction::empty(), DragAction::empty());
+                    }
+                    if let Some(drag) = source.drag() {
+                        ui.settle(&drag);
                     }
                     source.drag_cancel();
                     return glib::Propagation::Stop;
@@ -398,8 +424,13 @@ impl Display {
                 return None;
             }
             let (source, lift) = hit.site.source.clone()?;
-            let public = provider::prepare(source.public(), &ui.photos)?;
+            let Some(public) = provider::prepare(source.public(), &ui.store) else {
+                // GTK would ask again at each motion of this press.
+                controller.set_state(gtk4::EventSequenceState::Denied);
+                return None;
+            };
             let icon = preview::capture(&root, &widget, point, lift, hit.palette);
+            controller.set_actions(action(source.effect()));
             preparing.replace(Some((ui.frame.get(), hit.target, source, icon)));
             Some(public)
         });
@@ -421,6 +452,7 @@ impl Display {
                 id,
                 drag: drag.clone(),
                 source: source.clone(),
+                settled: false,
             }));
             let (answer, result) = oneshot::channel();
             if let Some(root) = controller.widget() {
@@ -447,20 +479,36 @@ impl Display {
             });
         });
         let ui = self.clone();
+        controller.connect_drag_cancel(move |_, drag, _| {
+            ui.settle(drag);
+            false
+        });
+        let ui = self.clone();
         controller.connect_drag_end(move |_, drag, _| {
             ui.stop_spring(drag);
             if let Some(held) = ui.held.borrow_mut().take_if(|held| &held.drag == drag) {
                 if let Some(open) = held.pending {
                     open.cancel();
                 }
-                ui.send(Event::End(held.id));
+                let taken = !held.settled && drag.selected_action() == DragAction::COPY;
+                ui.send(Event::End(held.id, taken));
             }
+        });
+        // GTK 4.14 writes to the source 100 ms after a press, also when the source is gone. Keep
+        // it for longer, and let a late GTK timer run before this one.
+        controller.connect_begin(|source, _| {
+            let source = source.clone();
+            let end = std::time::Duration::from_millis(200);
+            glib::timeout_add_local_full(end, glib::Priority::LOW, move || {
+                let _held = &source;
+                glib::ControlFlow::Break
+            });
         });
         root.add_controller(controller);
     }
 
     fn destination(self: &Rc<Self>, root: &gtk4::Overlay) {
-        let target = gtk4::DropTargetAsync::new(None, DragAction::COPY);
+        let target = gtk4::DropTargetAsync::new(None, DragAction::COPY | DragAction::MOVE);
         let ui = self.clone();
         target.connect_accept(move |_, drop| ui.owns(drop));
         let ui = self.clone();
@@ -488,6 +536,9 @@ impl Display {
         let ui = self.clone();
         target.connect_drop(move |controller, drop, x, y| {
             ui.spring.borrow_mut().leave(drop);
+            if let Some(drag) = drop.drag() {
+                ui.settle(&drag);
+            }
             let Some(Aim {
                 id,
                 target,
@@ -497,7 +548,7 @@ impl Display {
             }) = controller.widget().and_then(|w| ui.aim(&w, drop, x, y))
             else {
                 // A stationary receiver can withdraw after X11 has already
-                // selected COPY. Finish our own outstanding drop as refused.
+                // selected an action. Finish our own outstanding drop as refused.
                 if ui.owns(drop) {
                     drop.finish(DragAction::empty());
                     return true;
@@ -506,6 +557,7 @@ impl Display {
             };
             let (answer, result) = oneshot::channel();
             let open = Arc::new(Permission::default());
+            let performed;
             {
                 let mut current = ui.held.borrow_mut();
                 let Some(held) = current
@@ -515,6 +567,7 @@ impl Display {
                     return false;
                 };
                 held.pending = Some(open.clone());
+                performed = action(held.source.effect());
             }
             ui.send(Event::Release {
                 id,
@@ -538,7 +591,7 @@ impl Display {
                     }
                 };
                 drop.finish(if accepted {
-                    DragAction::COPY
+                    performed
                 } else {
                     DragAction::empty()
                 });
@@ -550,9 +603,9 @@ impl Display {
 }
 
 impl Controller {
-    pub fn new(root: &gtk4::Overlay, tx: Sender<Action>, photos: api::photos::Photos) -> Self {
+    pub fn new(root: &gtk4::Overlay, tx: Sender<Action>, store: Store) -> Self {
         let ui = Rc::new(Display {
-            photos,
+            store,
             frame: Cell::new(0),
             serial: Cell::new(0),
             sites: RefCell::default(),

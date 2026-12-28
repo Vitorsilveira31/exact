@@ -103,7 +103,7 @@ type VersionInput = {
 
 const THEMES = { light: 'github-light', dark: 'github-dark' } as const;
 const WCAG_AA_COLORS = { [THEMES.light]: { '#e36209': '#953800', '#d73a49': '#cf222e', '#22863a': '#1a7f37' }, [THEMES.dark]: { '#6a737d': '#8b949e' } };
-const contractGrammar = JSON.parse(readFileSync(join(SITE, 'constants/exact-contract.tmLanguage.json'), 'utf8'));
+const contractGrammar = JSON.parse(readFileSync(join(REPO, 'editors/vscode/contract.tmLanguage.json'), 'utf8'));
 const highlighter = await createHighlighter({
   themes: [THEMES.light, THEMES.dark],
   langs: ['ts', 'tsx', 'js', 'json', 'rust', 'swift', 'shellscript', { ...contractGrammar, name: 'contract', aliases: ['contract-test', 'forma'] }],
@@ -398,8 +398,11 @@ for (const declared of versionInputs) {
           if (destDoc) {
             const want = destAnchor || (anchor ? slugger()(anchor) : '');
             const resolved = resolveAnchor(destDoc.nav.path, !!destDoc.nav.split, destDoc.anchors, want, SKIPPED_SECTIONS);
-            if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: resolved.ok });
-            return resolved.href;
+            // A section that only the recipe has is read in the repository.
+            const rel = repoPath(source);
+            const inRecipe = !resolved.ok && (input.archived || repoLinkResolves(REPO, rel, anchor, plain, repoAnchors));
+            if (record) links.push({ from: input.sourcePrefix + from, to: `${source}#${anchor}`, anchor, ok: resolved.ok || inRecipe });
+            return inRecipe ? repoLinkUrl(REPO, rel, anchor, input.archived ? input.commit : SHA) : resolved.href;
           }
           if (input.archived && docs.some(d => d.nav.split && d.sections.some(s => `${d.nav.path}/${s.anchor}` === lookupPath))) {
             return destAnchor ? `${lookupPath}#${destAnchor}` : lookupPath;

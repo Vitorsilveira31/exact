@@ -125,7 +125,12 @@ impl Service {
     /// Keep the notice of an unfinished write in `record`.
     pub fn over(record: Box<dyn Record>, plan: &Plan) -> Result<Self, String> {
         let mut sources = HashMap::new();
+        // A stream carries the messages of its WebSocket.
+        let streamed = |origin: &str, method| method == "socket" || origin.starts_with("ws");
         for fetch in &plan.fetches {
+            if streamed(plan.str(fetch.origin), plan.str(fetch.method)) {
+                continue;
+            }
             let name = plan.str(plan.sources[fetch.source.0 as usize].name);
             let origin = http_origin(plan.str(fetch.url)).ok_or("missing submission origin")?;
             sources.insert(

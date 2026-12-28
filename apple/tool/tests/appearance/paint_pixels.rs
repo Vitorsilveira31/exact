@@ -594,3 +594,339 @@ fn alpha_shadows_follow_glyphs_and_filtered_children() -> Result<()> {
             .into(),
     )
 }
+
+/// The share of its bounding box that a colour covers. A faded colour is at most half as bright.
+fn coverage(image: &Pixels, lit: [bool; 3], faded: bool) -> f64 {
+    let (mut count, mut low, mut high) = (0, (usize::MAX, usize::MAX), (0, 0));
+    for y in image.height / 8..image.height * 7 / 8 {
+        for x in 0..image.width {
+            let rgb = image.rgb(x, y);
+            if (0..3).all(|i| (rgb[i] > 40) == lit[i] && (!faded || rgb[i] < 160)) {
+                count += 1;
+                low = (low.0.min(x), low.1.min(y));
+                high = (high.0.max(x), high.1.max(y));
+            }
+        }
+    }
+    if count == 0 {
+        return 0.0;
+    }
+    count as f64 / ((high.0 - low.0 + 1) * (high.1 - low.1 + 1)) as f64
+}
+
+#[test]
+#[ignore = "measures the rendered rings of see-through boxes on an iOS simulator"]
+fn outer_shadows_stop_at_the_border_of_their_box() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"keyframes dim:
+  from opacity=0.5
+  to opacity=0.5
+
+component App:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column height="100%" justify-content="center" align-items="center" gap=48 background-color="#000000":
+      view width=100 height=60 box-shadow="0 0 0 10px #ff0000"
+      view width=100 height=60 opacity=0.5 background-color="#000000" box-shadow="0 0 0 10px #00ff00"
+      view width=100 height=60 background-color="#000000" box-shadow="0 0 0 10px #0000ff" animation="dim 100ms linear forwards"
+      button width=100 height=60 aria-label="Off" press=tap disabled=true background-color="#000000" box-shadow="0 0 0 10px #ffff00"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "outer-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("outer-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut rings = [0.0; 4];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        // A disabled button that draws its own box fades like the two boxes before it.
+        rings = [
+            ([true, false, false], false),
+            ([false, true, false], true),
+            ([false, false, true], true),
+            ([true, true, false], true),
+        ]
+        .map(|(lit, faded)| coverage(&image, lit, faded));
+        // A 10-point ring covers 3,600 of the 120 by 80 points that it spans.
+        if rings.iter().all(|ring| (ring - 0.375).abs() < 0.01) {
+            eprintln!("Red, green, blue and yellow rings cover {rings:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("expected four hollow rings, their colours cover {rings:?}").into())
+}
+
+/// The left, top, right and bottom edge of the blue box in one fifth of the screen, and the red
+/// pixels beyond each edge on the two lines through its centre.
+fn box_and_ring(image: &Pixels, lane: usize) -> Option<([usize; 4], [usize; 4])> {
+    let width = image.width / 5;
+    let (xs, ys) = (
+        lane * width..(lane + 1) * width,
+        image.height / 8..image.height * 7 / 8,
+    );
+    let lit = |x, y, channel| (0..3).all(|i| (image.rgb(x, y)[i] > 128) == (i == channel));
+    let mut found: Option<[usize; 4]> = None;
+    for y in ys.clone() {
+        for x in xs.clone().filter(|&x| lit(x, y, 2)) {
+            let e = found.get_or_insert([x, y, x, y]);
+            *e = [e[0].min(x), e[1].min(y), e[2].max(x), e[3].max(y)];
+        }
+    }
+    let edges = found?;
+    let (x, y) = ((edges[0] + edges[2]) / 2, (edges[1] + edges[3]) / 2);
+    let row = |side: std::ops::Range<usize>| side.filter(|&x| lit(x, y, 0)).count();
+    let column = |side: std::ops::Range<usize>| side.filter(|&y| lit(x, y, 0)).count();
+    let ring = [
+        row(xs.start..edges[0]),
+        column(ys.start..edges[1]),
+        row(edges[2] + 1..xs.end),
+        column(edges[3] + 1..ys.end),
+    ];
+    Some((edges, ring))
+}
+
+/// A negative delay starts each transition halfway, and its length holds it there for a capture.
+/// The fourth shadow gets wider while its box grows, and the last box is see-through. The boxes
+/// scroll while they are held. With Reduce Motion each box and its shadow are at the end at once.
+#[test]
+#[ignore = "measures the rendered shadows of moving boxes on an iOS simulator"]
+fn outer_shadows_follow_a_box_in_transition() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let source = super::paint_source(
+        r##"component App:
+  state moved = false
+  state wide = false
+  task start mount:
+    after(300, move)
+  task later mount:
+    after(600, widen)
+  action move:
+    moved = true
+  action widen:
+    wide = true
+  view:
+    scroll height="100%" background-color="#000000" scrollTop=(wide ? 60 : 0):
+      row height=1400 padding-top=200:
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" translate=(moved ? "0px 200px" : "0px 0px") transition="translate 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" scale=(moved ? 2 : 1) transition="scale 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=20 background-color="#0000ff" box-shadow="0 0 0 6px #ff0000" rotate=(moved ? "90deg" : "0deg") transition="rotate 2000s linear -1000s"
+        column width="20%" height=400 align-items="center":
+          view width=20 height=(moved ? 300 : 20) background-color="#0000ff" box-shadow=(wide ? "0 0 0 12px #ff0000" : "0 0 0 6px #ff0000") transition="height 2000s linear -1000s"
+        column width="20%" height=400 align-items="center" padding-top=(moved ? 200 : 0):
+          view width=(moved ? 40 : 20) height=(moved ? 100 : 20) background-color="#0000fffe" box-shadow="0 0 0 6px #ff0000" -exact-layout-transition="2000s linear -1000s"
+"##,
+    )?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "moving-shadows",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("moving-shadows-{}", std::process::id()))?;
+    device.install(&product)?;
+    let path = source.with_extension("png");
+    // The width of each ring and the height of its box. Halfway, the third box stands on a corner.
+    let corner = 2f64.sqrt();
+    let held = [
+        (6.0, 20.0),
+        (9.0, 30.0),
+        (6.0 * corner, 20.0 * corner),
+        (12.0, 160.0),
+        (6.0, 60.0),
+    ];
+    let ended = [
+        (6.0, 20.0),
+        (12.0, 40.0),
+        (6.0, 20.0),
+        (12.0, 300.0),
+        (6.0, 100.0),
+    ];
+    for (reduced, due) in [("NO", held), ("YES", ended)] {
+        let domain = "com.apple.Accessibility";
+        let setting = [domain, "ReduceMotionEnabled", "-bool", reduced];
+        simctl(&[&["spawn", &device.id, "defaults", "write"], &setting[..]].concat())?;
+        let pid = device.start(&product, &[])?;
+        let (mut seen, mut follows) = ([None; 5], false);
+        for _ in 0..SCREENSHOT_ATTEMPTS {
+            simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+            let image = Pixels::read(&path)?;
+            seen = [0, 1, 2, 3, 4].map(|lane| box_and_ring(&image, lane));
+            let point = seen[0].map_or(1.0, |(first, _)| (first[2] - first[0] + 1) as f64 / 20.0);
+            follows = (0..5).all(|lane| {
+                let (width, height) = due[lane];
+                // A slow machine captures late. Allow a twentieth of the remaining growth.
+                let late = (ended[lane].1 - height) / 20.0;
+                seen[lane].is_some_and(|(edges, ring)| {
+                    let tall = (edges[3] - edges[1] + 1) as f64 / point;
+                    (tall - height).abs() < 1.0 + late.abs()
+                        && ring
+                            .iter()
+                            .all(|&side| (side as f64 / point - width).abs() < 1.0)
+                })
+            });
+            if follows {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        eprintln!("Reduce Motion {reduced}, edges of each box and width of its ring: {seen:?}");
+        if !follows {
+            return Err("a shadow left its box".into());
+        }
+        device.stop(pid)?;
+    }
+    device.delete()
+}
+
+/// Each box is held halfway through a transition, above a still box of the size it has then. The
+/// fourth one closes, and its transition is the only one that also changes the width. The last two
+/// change their opacity on the way, so the paint of one leaves the view and that of the other joins.
+#[test]
+#[ignore = "measures gradients and inset shadows in moving boxes on an iOS simulator"]
+fn gradients_and_inset_shadows_follow_a_box_in_transition() -> Result<()> {
+    let _lease = super::super::appearance_lease()?;
+    let lines = "linear-gradient(45deg, rgba(255,0,0,0.6), rgba(0,0,255,0.6)), radial-gradient(circle, #ffff00, #0000ff)";
+    let ring = "box-shadow=\"inset 0 0 0 8px #00ff00\"";
+    let height = "transition=\"height 2000s linear -1000s\"";
+    // The first and the last size of each box, its paint and its transition.
+    let boxes = [
+        (
+            [40, 60],
+            [40, 240],
+            format!("background-image=\"{lines}\""),
+            height,
+        ),
+        (
+            [40, 240],
+            [40, 60],
+            format!("background-color=\"#404040\" border-radius=12 {ring}"),
+            height,
+        ),
+        // A see-through box with a child nests its paint.
+        (
+            [40, 60],
+            [40, 240],
+            format!("border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=0.5 background-image=\"{lines}\""),
+            height,
+        ),
+        (
+            [60, 240],
+            [20, 0],
+            "background-image=\"linear-gradient(#ff0000, #0000ff)\"".to_owned(),
+            "-exact-layout-transition=\"2000s linear -1000s\"",
+        ),
+        (
+            [40, 60],
+            [40, 240],
+            "border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=(later ? 1 : 0.5) background-color=\"#0000ff\"".to_owned(),
+            height,
+        ),
+        (
+            [40, 60],
+            [40, 240],
+            "border-width=2 border-style=\"solid\" border-color=\"#ffffff\" opacity=(later ? 0.5 : 1) background-color=\"#0000ff\"".to_owned(),
+            height,
+        ),
+    ];
+    let row = |moves: bool| {
+        let mut lanes = String::from("      row height=250:\n");
+        for (from, to, paint, motion) in &boxes {
+            let size = [0, 1].map(|axis| match (from[axis], to[axis]) {
+                (from, to) if moves && from != to => format!("(moved ? {to} : {from})"),
+                (from, to) => ((from + to) / 2).to_string(),
+            });
+            let motion = if moves { motion } else { "" };
+            lanes += &format!("        column width=\"16.6%\" height=250 align-items=\"center\" justify-content=\"{}\":\n          view width={} height={} box-sizing=\"border-box\" {paint} {motion}:\n            box width=1 height=1\n", if paint.contains("later") { "center" } else { "flex-start" }, size[0], size[1]);
+        }
+        lanes
+    };
+    let source = super::paint_source(&format!(
+        "component App:\n  state moved = false\n  state later = false\n  task start mount:\n    after(300, move)\n  task next mount:\n    after(900, change)\n  action move:\n    moved = true\n  action change:\n    later = true\n  view:\n    column height=\"100%\" background-color=\"#000000\" padding-top=100:\n{}{}",
+        row(true),
+        row(false),
+    ))?;
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "moving-gradients",
+        &source,
+    )?;
+    let mut device =
+        Simulator::named_for_automation(&format!("moving-gradients-{}", std::process::id()))?;
+    device.install(&product)?;
+    let pid = device.start(&product, &[])?;
+    let path = source.with_extension("png");
+    let mut differs = [0; 6];
+    for _ in 0..SCREENSHOT_ATTEMPTS {
+        simctl(&["io", &device.id, "screenshot", &path.to_string_lossy()])?;
+        let image = Pixels::read(&path)?;
+        let lit = |x, y| image.rgb(x, y).iter().any(|&channel| channel > 40);
+        // The app fades in at launch, and the opacity changes after the resize starts. The fourth
+        // box then has pure red, and the fifth one is opaque blue.
+        let full = |lane: usize, channel: usize| {
+            let x = image.width * (2 * lane + 1) / 12;
+            (0..image.height).any(|y| image.rgb(x, y)[channel] > 240)
+        };
+        if !full(3, 0) || !full(4, 2) {
+            std::thread::sleep(Duration::from_millis(250));
+            continue;
+        }
+        // The still boxes stand in the lower half, below the first black row above them.
+        let x = image.width / 12;
+        let Some(low) = (0..image.height * 3 / 4).rev().find(|&y| lit(x, y)) else {
+            continue;
+        };
+        let Some(gap) = (0..low).rev().find(|&y| !lit(x, y)) else {
+            continue;
+        };
+        let (still, tall) = (gap + 1, low - gap);
+        // A row is 250 points high, and the first box 150.
+        let Some(live) = still.checked_sub((tall * 250 + 75) / 150) else {
+            continue;
+        };
+        differs = [0, 1, 2, 3, 4, 5].map(|lane| {
+            let xs = lane * image.width / 6..(lane + 1) * image.width / 6;
+            (0..tall * 240 / 150)
+                .flat_map(|y| xs.clone().map(move |x| (x, y)))
+                .filter(|&(x, y)| {
+                    let (a, b) = (image.rgb(x, live + y), image.rgb(x, still + y));
+                    a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 40)
+                })
+                .count()
+        });
+        // Halfway is a moment, so an edge can be a pixel off. The smallest box has 43,200 pixels.
+        if differs.iter().all(|&count| count < 1500) {
+            eprintln!("Pixels of each moving box that differ from the still one: {differs:?}");
+            device.stop(pid)?;
+            return device.delete();
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("a gradient or an inset shadow left its box, wrong pixels: {differs:?}").into())
+}

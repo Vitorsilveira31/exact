@@ -248,6 +248,23 @@ fn a_given_interrupt_runs_at_every_signal() {
     assert!(armed.interrupted() && wake.take_feedback());
 }
 
+/// Draw requests share one signal until a frame takes them.
+#[test]
+fn draw_requests_signal_once_until_taken() {
+    let count = Arc::new(AtomicUsize::new(0));
+    let seen = count.clone();
+    let wake = NoticeWake::with_signal(move || {
+        seen.fetch_add(1, SeqCst);
+    });
+    for signals in 1..=2 {
+        for _ in 0..100 {
+            wake.request_draw();
+        }
+        assert_eq!(count.load(SeqCst), signals);
+        assert!(wake.draw_requested() && wake.take_draw() && !wake.take_draw());
+    }
+}
+
 /// The interface's types as an executor with no display states them: the
 /// generic form takes a binding of any type, and a target's kind is plain data.
 #[test]

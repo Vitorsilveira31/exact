@@ -50,8 +50,7 @@ pub(super) fn script(
     for &view in &visible {
         let site = runner.view_site(view).ok_or("region site")?;
         let node = plan.node(site);
-        if crate::list_window::pitch(plan, site)
-            .is_some_and(|w| !w.complete(runner.collection(view)))
+        if crate::list_window::unfinished(plan, runner, view, true)
             || projection::nodes::unread_control(plan, site.0 as usize, &node)
         {
             return Ok(None);
@@ -86,11 +85,24 @@ pub(super) fn script(
         }
     }
     let reads_url = |code| crate::url_inputs::reads(plan, code, false).is_some();
+    let passed = || {
+        let uses = plan.component_uses.iter();
+        uses.filter(|site| crate::regions::included(plan, site.parent, site.arm))
+            .flat_map(|site| site.args.iter())
+            .map(|arg| plan.arg(arg).expr)
+    };
     if handlers.is_empty() {
-        if plan.query_params.is_empty() && shown().any(reads_url) {
+        if plan.query_params.is_empty() && shown().chain(passed()).any(reads_url) {
             return Ok(None);
         }
         return Ok(native_navigation(plan, runner)?.then(String::new));
+    }
+    // The text of a component reads the value that it gets, not the state behind it, so this
+    // script would not write it.
+    if passed().any(|code| {
+        reads_url(code) || !active::access(plan, code, Opcode::LoadSlot).is_disjoint(&written)
+    }) {
+        return Ok(None);
     }
     if plan.derives.iter().any(|derive| {
         derive.owner.is_none()

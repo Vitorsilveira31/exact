@@ -46,6 +46,9 @@ final class SelectionPan: UIPanGestureRecognizer {
   private var rows: [Row] = []
   private var cells: [UICollectionViewListCell] = []
   private var drag: (y: CGFloat, selecting: Bool)?
+  /// How far below the top of the scroll view the fingers are.
+  private var finger: CGFloat = 0
+  private var link: CADisplayLink?
   private let originalLimit: Int
 
   init(_ scroll: UIScrollView) {
@@ -59,6 +62,16 @@ final class SelectionPan: UIPanGestureRecognizer {
   }
 
   func detach(_ scroll: UIScrollView) {
+    drag = nil
+    if let link {
+      link.invalidate()
+      self.link = nil
+      // The next scene is being applied now. Report the end of the scroll after it.
+      let host = scroll.delegate as? SessionView
+      DispatchQueue.main.async { [weak host] in
+        host?.enqueueAutoScroll(scroll, interactive: false)
+      }
+    }
     for cell in cells { cell.removeFromSuperview() }
     scroll.panGestureRecognizer.maximumNumberOfTouches = originalLimit
     scroll.removeGestureRecognizer(self)
@@ -67,6 +80,7 @@ final class SelectionPan: UIPanGestureRecognizer {
   func update(_ host: SessionView, _ scene: Snapshot, _ list: UInt32, _ scroll: UIScrollView) {
     let rtl = (scene.node(list)?.flags ?? 0) & SceneFlag.layoutRtl != 0
     let raise = !scroll.subviews.suffix(cells.count).allSatisfy { $0 is UICollectionViewListCell }
+    let under = drag.flatMap { drag in rows.first { $0.contains(drag.y) } }
     rows.removeAll(keepingCapacity: true)
     var count = 0
     for wrapper in scene.children(list) {
@@ -80,6 +94,10 @@ final class SelectionPan: UIPanGestureRecognizer {
         selected: state & SceneState.selected != 0,
         enabled: node.flags & SceneFlag.disabled == 0 && !scene.inert(id))
       rows.append(row)
+      // A row above can get its real height during the drag and move the others.
+      if let under, under.id == id, under.generation == row.generation, let y = drag?.y {
+        drag?.y = min(y + frame.minY - under.frame.minY, frame.maxY.nextDown)
+      }
       guard state & SceneState.selectionMode != 0 else { continue }
       if count == cells.count {
         let cell = UICollectionViewListCell(frame: .zero)
@@ -116,21 +134,29 @@ final class SelectionPan: UIPanGestureRecognizer {
   }
 
   func sweep(_ state: State, _ y: CGFloat, _ translation: CGFloat) {
-    guard let host = (view as? UIScrollView)?.delegate as? SessionView else { return }
+    guard let scroll = view as? UIScrollView, let host = scroll.delegate as? SessionView
+    else { return }
     switch state {
     case .began:
-      drag = nil
+      rest()
       let start = y - translation
       guard let row = rows.first(where: { $0.contains(start) }), row.enabled else { return }
       drag = (start, !row.selected)
     case .changed, .ended:
       break
     default:
-      drag = nil
-      return
+      return rest()
     }
     guard let (last, selecting) = drag else { return }
-    drag = state == .ended ? nil : (y, selecting)
+    finger = y - scroll.bounds.minY
+    if state == .ended {
+      rest()
+    } else {
+      // Stay in the built rows: the next ones are selected when they have arrived.
+      let bottom = rows.last?.frame.maxY.nextDown ?? last
+      drag = (max(min(y, bottom), rows.first?.frame.minY ?? last), selecting)
+      follow()
+    }
     // Skip the row occupied by the previous sample. Crossing it again can
     // succeed if a collection edit freed space in a bounded selection.
     let crossed = rows.filter {
@@ -140,6 +166,55 @@ final class SelectionPan: UIPanGestureRecognizer {
     for row in y < last ? crossed.reversed() : crossed {
       set(row, selecting, host)
     }
+  }
+
+  private func rest() {
+    drag = nil
+    follow()
+  }
+
+  private func follow() {
+    guard let scroll = view as? UIScrollView, let host = scroll.delegate as? SessionView
+    else { return }
+    if speed(scroll) == 0 {
+      guard let link else { return }
+      link.invalidate()
+      self.link = nil
+      host.enqueueAutoScroll(scroll, interactive: false)
+    } else if link == nil {
+      link = CADisplayLink(target: self, selector: #selector(tick))
+      link?.add(to: .main, forMode: .common)
+    }
+  }
+
+  /// Points per second while the fingers are near the top or the bottom of the visible part.
+  /// The curve is that of a row that is dragged to a new place.
+  private func speed(_ scroll: UIScrollView) -> CGFloat {
+    let inset = scroll.adjustedContentInset
+    let height = scroll.bounds.height - inset.top - inset.bottom
+    let band = min(32, height * 0.4)
+    guard drag != nil, band > 0 else { return 0 }
+    let (above, below) = (finger - inset.top, inset.top + height - finger)
+    let depth = min(1, 1 - min(above, below) / band)
+    return depth <= 0 ? 0 : (above < below ? -720 : 720) * (0.25 + 0.75 * depth * depth)
+  }
+
+  @objc private func tick(_ link: CADisplayLink) {
+    guard view != nil else { return link.invalidate() }
+    scroll(for: min(0.032, link.targetTimestamp - link.timestamp))
+  }
+
+  func scroll(for seconds: Double) {
+    guard let scroll = view as? UIScrollView, let host = scroll.delegate as? SessionView
+    else { return }
+    let inset = scroll.adjustedContentInset
+    let end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+    let next = min(end, max(-inset.top, scroll.contentOffset.y + speed(scroll) * seconds))
+    if next != scroll.contentOffset.y {
+      scroll.contentOffset.y = next
+      host.enqueueAutoScroll(scroll, interactive: true)
+    }
+    sweep(.changed, scroll.bounds.minY + finger, 0)
   }
 
   private func set(_ row: Row, _ selected: Bool, _ host: SessionView) {

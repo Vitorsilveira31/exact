@@ -82,14 +82,68 @@ fn seeded_countdown_starts_at_wall_time_without_a_clock_resource() {
     assert_eq!(host.text("remaining").as_deref(), Some("04:59"));
 }
 
+struct Trips(Vec<(String, String)>, String);
+
+impl crate::Http for Trips {
+    fn fetch(&mut self, method: &str, url: &str, body: &[u8]) -> exact_engine_api::Reply {
+        self.0.push((method.into(), url.into()));
+        if method == "PATCH" {
+            let edit: serde_json::Value = serde_json::from_slice(body).unwrap();
+            self.1 = edit["title"].as_str().unwrap().into();
+        }
+        let row = serde_json::json!({"id": 7, "title": self.1});
+        let list = url.ends_with("/trips");
+        let body = if list { serde_json::json!([row]) } else { row };
+        exact_engine_api::Reply::Response {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: body.to_string().into_bytes(),
+        }
+    }
+}
+
+#[test]
+fn a_saved_edit_and_the_countdown_share_a_translated_window() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join("strings")).unwrap();
+    for (name, text) in [
+        ("strings/en.json", r#"{"trips":"Trips"}"#),
+        ("strings/de.json", r#"{"trips":"Reisen"}"#),
+        (
+            "app.json",
+            r#"{"app":{"id":"org.example.trips","name":"Trips"}}"#,
+        ),
+        ("app.contract", include_str!("trips.contract")),
+    ] {
+        std::fs::write(root.path().join(name), text).unwrap();
+    }
+    let plan = contract::compile_path(&root.path().join("app.contract")).unwrap();
+    let mut host = clock_host(plan, Trips(Vec::new(), "Coast".into()));
+    assert_eq!(host.text("heading").as_deref(), Some("Trips"));
+    assert_eq!(host.text("trip-7").as_deref(), Some("Coast"));
+    assert_eq!(host.text("remaining").as_deref(), Some("05:00"));
+    host.press(host.find("rename").unwrap()).unwrap();
+    host.lend_clock(Box::new(|| 1_000.)).unwrap();
+    host.wake(1_000.).unwrap();
+    host.settle().unwrap();
+    host.frame().unwrap();
+    assert_eq!(host.text("remaining").as_deref(), Some("04:59"));
+    assert_eq!(host.text("trip-7").as_deref(), Some("Harbor"));
+    assert_eq!(host.text("first").as_deref(), Some("Harbor"));
+}
+
 fn seeded_clock_host(plan: exact_plan::Plan) -> crate::Host {
+    clock_host(plan, ())
+}
+
+fn clock_host<H: crate::Http>(plan: exact_plan::Plan, http: H) -> crate::Host<(), H> {
     let mut clock = Clock::new(&plan).unwrap().unwrap();
     clock.poll.sample.time.epoch_at_zero = 1_700_000_000_000.;
-    let mut host: crate::Host = crate::Host::start_measured(
+    let mut host = crate::Host::start_measured(
         plan,
         (1, "/", |engine| clock.boot(engine)),
         (),
-        (),
+        http,
         (400, 300),
         exact_linux_api::desktop_links(),
         Box::new(crate::font::Measurer),

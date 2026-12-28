@@ -124,7 +124,7 @@ impl ClipboardEdge for RealClipboardEdge {
         if self.destroyed {
             return Err("SESSION_DESTROYED".into());
         }
-        self.item = ClipboardItem::html(clean_html);
+        self.item = ClipboardItem::html(clean_html, None);
         Ok(())
     }
 

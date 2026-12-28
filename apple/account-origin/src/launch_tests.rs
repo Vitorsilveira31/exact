@@ -2,6 +2,7 @@ use super::*;
 
 fn config() -> AuthConfig {
     AuthConfig {
+        grant: Default::default(),
         issuer: "https://id.example".into(),
         authorization_endpoint: "https://id.example/authorize".into(),
         token_endpoint: "https://id.example/token".into(),
@@ -9,6 +10,7 @@ fn config() -> AuthConfig {
         scopes: vec!["openid".into(), "profile".into()],
         callback_uri: "com.exact.notebook:/oauth".into(),
         access_secret: "auth.access_token".into(),
+        token_request: None,
     }
 }
 

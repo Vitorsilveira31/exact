@@ -106,7 +106,7 @@ impl JniAndroidShaperBridge {
         };
         let m_shape_run = lookup(
             "shapeRun",
-            "(Ljava/lang/String;IILjava/lang/String;FIZLjava/lang/String;)[B",
+            "(Ljava/lang/String;IILjava/lang/String;FIZLjava/lang/String;Z)[B",
         );
         let m_font_metrics = lookup("fontMetrics", "(Ljava/lang/String;FI)[F");
         let m_word_boundaries =
@@ -229,6 +229,9 @@ impl AndroidShaperBridge for JniAndroidShaperBridge {
                     z: u8::from(req.rtl),
                 },
                 JValue { l: j_lang },
+                JValue {
+                    z: u8::from(req.spaced),
+                },
             ];
             let arr = call(env, self.shaper_obj, self.m_shape_run, args.as_ptr()) as JByteArray;
             del_local(env, j_ctx);

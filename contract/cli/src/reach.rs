@@ -107,13 +107,13 @@ pub(crate) fn from_manifest(
     if !root && (shortcuts.is_some() || uses("quick-actions")) {
         return Err(refused(
             "quick-actions-root",
-            "a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)".into(),
+            "a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (`contract vocab navigation-stack`)".into(),
         ));
     }
     if !root && uses("search-index") {
         return Err(refused(
             "search-index-root",
-            "a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)".into(),
+            "a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (`contract vocab navigation-stack`)".into(),
         ));
     }
     // The agent's substitute shows the manifest's items before the app's
@@ -211,13 +211,26 @@ fn faces(intents: &Value, plan: &mut Plan) -> Result<(), (&'static str, String)>
         if let Some(door) = doors.iter().find(|d| !DOORS.contains(&d.as_str())) {
             return Err(("intents-door", format!("tool `{name}`'s face names door `{door}`; the doors are apple, android and web")));
         }
-        if let Some(door) = doors.iter().find(|d| destroys && *d != "apple") {
+        let web = doors.iter().any(|d| d == "web");
+        let confirm = face.get("confirm");
+        if confirm.is_some() && !(destroys && web) {
+            return Err(("intents-confirm", format!("tool `{name}`'s face has `confirm`, which a web page asks before a tool that destroys: remove it, or declare the tool `destroys` and name web in the face's `doors`")));
+        }
+        if let Some(confirm) = confirm {
+            let blank = |key: &str| confirm[key].as_str().is_some_and(|t| t.trim().is_empty());
+            if blank("message") || blank("cancel") {
+                return Err(("intents-confirm", format!("tool `{name}`'s `confirm` has blank text, and the person reads its `message` and `cancel`: write what the tool deletes in `message`, and leave `cancel` out for \"Cancel\"")));
+            }
+        } else if destroys && web {
+            return Err(("intents-destroys-door", format!("tool `{name}` destroys, so a web page asks the person first: write the question in its face, as `\"confirm\": {{ \"message\": \"Remove every item?\" }}`, or leave web out of the face's `doors`")));
+        }
+        if let Some(door) = doors.iter().find(|d| destroys && *d == "android") {
             return Err(("intents-destroys-door", format!("tool `{name}` destroys, and the {door} door has no confirmation the person answers, so its face may not name it")));
         }
         // WebMCP's limits (https://webmachinelearning.github.io/webmcp/);
         // App Intents takes an empty `IntentDescription` and any name. A
         // `tool` line's name is already within WebMCP's characters.
-        if doors.iter().any(|d| d == "web") {
+        if web {
             let description = signature["description"].as_str().unwrap_or_default();
             if description.trim().is_empty() {
                 return Err(("intents-web-description", format!("tool `{name}`'s face reaches the web door, and its description is blank: write what the tool does between its `tool` line's quotes, which an agent reads to choose it (WebMCP §4.2 requires a description), or leave web out of the face's `doors`")));

@@ -6,6 +6,7 @@ use crate::no_std_prelude::*;
 #[cfg(test)]
 use crate::sides::decode;
 use crate::sides::{decode_nodes, validate_sides, GoneSet, Pass};
+use exact_sort::SmallSort;
 #[path = "compact_map.rs"]
 mod compact_map;
 use compact_map::CompactMap;
@@ -76,6 +77,10 @@ impl ItemStore {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.dense.is_empty()
+    }
+
+    pub(crate) fn at(&self, place: usize) -> Option<&Item> {
+        self.dense.get(place)
     }
 
     #[inline]
@@ -753,7 +758,7 @@ impl Snapshot {
             nodes.push(node);
         }
         if seen.is_some() {
-            nodes.sort_unstable();
+            nodes.small_sort();
         }
         Ok(GoneSet::from_sorted(nodes))
     }
@@ -888,7 +893,8 @@ impl Snapshot {
             } else {
                 top.get(&entry_partition(entry)) != Some(&order)
             };
-            let covered = covered || pending || (tabbed && entry.stack().is_none());
+            let covered =
+                covered || pending || (tabbed && entry.stack().is_none()) || entry.pane_hidden();
             if covered {
                 self.covered.insert(entry.node);
             } else if track_sheets
@@ -1050,7 +1056,7 @@ fn tree(
     // Every new cycle crosses a changed edge with a non-leaf child. The held
     // tree was valid, so even a cycle through held links revisits an upsert.
     if walk_all {
-        starts.sort_unstable();
+        starts.small_sort();
         for path in upserts.values_mut() {
             *path = Ancestry::Branch;
         }
@@ -1110,7 +1116,7 @@ fn navigation_changes(
 }
 
 /// Fields that affect entry references or coverage. URL, route and Back guard can change alone.
-fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
+fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool, bool) {
     (
         entry.stack_order(),
         entry.node,
@@ -1119,6 +1125,7 @@ fn entry_shape(entry: Entry) -> (u32, u32, u32, u32, u32, bool, bool, bool) {
         entry.modal_group,
         entry.presentation == Presentation::Sheet as u32,
         entry.presenter_live(),
+        entry.pane_hidden(),
         entry.stack().is_some(),
     )
 }
@@ -1364,7 +1371,7 @@ mod tests {
         #[cfg(exact_native)]
         {
             sides.covered.insert(6, (Covered::new(6, 1), String::new()));
-            sides.tab_bars.insert(6, (TabBar::new(6, 1, 0, 0, 0, 1, 0), String::new()));
+            sides.tab_bars.insert(6, (TabBar::new(6, 1, 0, 0, 0, 1, 0, 0), String::new()));
             sides.tab_bar_items.insert(7, (TabBarItem::new(7, 6, 0, 0), "Home\0house\0".into()));
         }
         let rev1 = encode(header(1, 1), &[1], &refs, &sides, vec![]).unwrap();

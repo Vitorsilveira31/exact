@@ -3,6 +3,9 @@
     "id": "org.exact3.chronobounce",
     "name": "ChronoBounce"
   },
+  "host": {
+    "android": { "minSdkVersion": 30 }
+  },
   "worlds": {
     "world": "chronobounce"
   }

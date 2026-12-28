@@ -550,7 +550,8 @@ fn hourly_holds_one_checkout_lock_from_prune_through_publication() {
     fs::create_dir_all(&stale).unwrap();
     let child = fixture.command().stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let git = fixture.root.path().join(".git");
-    let deadline = Instant::now() + Duration::from_secs(30);
+    // The fixture's Cargo row can build first.
+    let deadline = Instant::now() + Duration::from_secs(120);
     while !git.join("started").exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }

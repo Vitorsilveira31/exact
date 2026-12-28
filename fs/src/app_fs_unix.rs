@@ -1253,16 +1253,8 @@ impl AppDirectories {
             Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(io_error(e)),
             _ => {}
         }
-        let name = create::temporary_name().map_err(io_error)?;
-        let mut temp = String::with_capacity(name.len() + ".partial".len());
-        temp.push_str(std::str::from_utf8(&name).unwrap());
-        temp.push_str(".partial");
-        let file = open_at(
-            &parent,
-            &temp,
-            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-        )
-        .map_err(io_error)?;
+        remove_abandoned(&parent);
+        let (file, temp) = create_partial(&parent).map_err(io_error)?;
         Ok(Staged {
             parent,
             leaf,
@@ -1270,6 +1262,42 @@ impl AppDirectories {
             file: Some(file),
         })
     }
+}
+
+/// The end of a staged file's name. Its writer holds the file's lock, which the system releases
+/// when the process ends.
+const PARTIAL: &str = ".partial";
+
+fn create_partial(parent: &File) -> io::Result<(File, String)> {
+    loop {
+        let name = create::temporary_name()?;
+        let mut temp = String::with_capacity(name.len() + PARTIAL.len());
+        temp.push_str(std::str::from_utf8(&name).unwrap());
+        temp.push_str(PARTIAL);
+        let file = open_at(parent, &temp, libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL)?;
+        // Another writer's `remove_abandoned` can come between the two calls.
+        let taken = matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock));
+        if !taken && std::os::unix::fs::MetadataExt::nlink(&file.metadata()?) != 0 {
+            return Ok((file, temp));
+        }
+    }
+}
+
+/// Remove the staged files of processes that ended before they could.
+fn remove_abandoned(parent: &File) {
+    let _ = each_name(parent, usize::MAX, |name| {
+        // An app can name its own files as it likes, but not by chance like `temporary_name`.
+        let digits = (name.to_bytes().strip_prefix(b".exact-"))
+            .and_then(|name| name.strip_suffix(PARTIAL.as_bytes()));
+        if digits.is_some_and(|d| d.len() == 32 && d.iter().all(u8::is_ascii_hexdigit)) {
+            let file = open_at_raw(parent, name, libc::O_RDONLY | libc::O_NONBLOCK, 0);
+            let Ok(file) = file else { return Ok(()) };
+            if file.try_lock().is_ok() {
+                let _ = unlink_raw(parent, name, false);
+            }
+        }
+        Ok(())
+    });
 }
 
 impl Staged {
@@ -1294,8 +1322,8 @@ impl Staged {
             .ok_or_else(|| error("staged file already published"))?;
         file.sync_all().map_err(io_error)?;
         admit()?;
-        drop(file);
         rename(&self.parent, &self.temp, &self.parent, &self.leaf).map_err(io_error)?;
+        drop(file);
         self.temp.clear();
         self.parent.sync_all().map_err(io_error)?;
         Ok(())

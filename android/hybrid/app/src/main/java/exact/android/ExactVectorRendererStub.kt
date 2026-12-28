@@ -9,13 +9,20 @@ import java.nio.ByteBuffer
 class ExactVectorRenderer internal constructor(
     @Suppress("UNUSED_PARAMETER") files: ReleaseFiles,
 ) {
+    val moves get() = false
     fun attach(@Suppress("UNUSED_PARAMETER") scene: SceneState) {}
     fun clear() {}
     fun removeNode(@Suppress("UNUSED_PARAMETER") nodeId: Int) {}
     fun applyTail(
         @Suppress("UNUSED_PARAMETER") buf: ByteBuffer,
+        @Suppress("UNUSED_PARAMETER") scene: SceneState? = null,
         @Suppress("UNUSED_PARAMETER") markDirty: (Int) -> Unit,
     ) {}
+    fun step(
+        @Suppress("UNUSED_PARAMETER") scene: SceneState,
+        @Suppress("UNUSED_PARAMETER") now: Long,
+        @Suppress("UNUSED_PARAMETER") animated: Boolean,
+    ) = false
     fun currentColorOf(
         @Suppress("UNUSED_PARAMETER") nodeId: Int,
         fallbackInk: Int,

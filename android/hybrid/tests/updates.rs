@@ -128,13 +128,13 @@ fn staged_for(bootstrap: &str, set: &str) -> (String, String) {
     std::fs::write(app.path().join("delivery.json"), bootstrap).unwrap();
     let build = r#"set -eu
 app_dir=$1; stage=$1; nv_stage=$1; installed=0; use_core=1
-allow_cleartext=0; has_open_url=0; world_game=; back_to_first_tab=0; has_fonts=0; has_tier2=0
-printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\n' > "$stage/providers.meta"
-host_tool() { if [ "$1" = exact-core-link ]; then echo "1 1 1 0 14,16 0"; else sort "$5"; fi; }
+allow_cleartext=0; has_open_url=0; has_live_updates=0; drawn=; back_to_first_tab=0; has_fonts=0; has_tier2=0
+printf 'keyboard=1\nmin_sdk=29\nstaged_native_views=2\ntext_root=0\nviewport_scheme=1\nshared_streams=1\nlossless_changes=1\nbound_shapes=1\nbound_dashes=1\nbound_outlines=1\nvector_loops=1\n' > "$stage/providers.meta"
+host_tool() { if [ "$1" = exact-core-link ]; then echo "1 1 1 1 1 0 14,16 0"; else sort "$5"; fi; }
 "#;
     let asked = r#". "$2"
-plan_answers --has-images "--has-clipboard-writer=$app_dir/app.json" --has-pan --has-fonts \
-    --material-sp --tier2-text "$stage/assets/app.plan" > "$stage/plan-flags"
+plan_answers --has-images "--has-clipboard-writer=$app_dir/app.json" --has-live-options --has-pan --has-route-sheets \
+    --has-fonts --material-sp --tier2-text "$stage/assets/app.plan" > "$stage/plan-flags"
 delivery_assets
 "#;
     let script = format!("{build}{set}\n{asked}");
@@ -152,14 +152,15 @@ delivery_assets
 #[cfg(unix)]
 #[test]
 fn the_build_hands_over_every_host_feature_it_links() {
-    let plain = "back-to-first-tab=off\ncleartext=0\nclipboard-writer=1\nfonts=0\nfonts=0\nimages=1\n\
-                 keyboard=1\nmaterial-sp=14,16\nnatural-orientation=off\nopen-url=0\ntier2-text=0\ntier2-text=0\nworld=\n";
+    let plain = "back-to-first-tab=off\nbound_dashes=1\nbound_shapes=1\ncleartext=0\nclipboard-writer=1\ndrawn=\nfonts=0\nfonts=0\nimages=1\n\
+                 keyboard=1\nlive-updates=0\nmaterial-sp=14,16\nnatural-orientation=off\nopen-url=0\ntier2-text=0\ntier2-text=0\nvector_loops=1\n";
     assert_eq!(staged(""), (plain.into(), String::new()));
     let (facts, _) = staged(
-        "has_fonts=1; has_tier2=1; back_to_first_tab=1; \
+        "has_fonts=1; has_tier2=1; back_to_first_tab=1; drawn=\"the app's surfaces\"; \
          mkdir \"$stage/src\"; touch \"$stage/src/natural-orientation\"",
     );
     for fact in [
+        "drawn=the app's surfaces",
         "fonts=1",
         "tier2-text=1",
         "back-to-first-tab=on",
@@ -196,6 +197,95 @@ fn an_app_keeps_its_ios_file_when_it_builds_for_android() {
     ] {
         let (facts, warning) = staged_for(own, "");
         assert!(!facts.is_empty() && warning.is_empty(), "{own}: {warning}");
+    }
+}
+
+/// Windows need the system, so the calls that tell them of a refusal are checked in the source.
+fn tells_windows(delivery: &str) -> bool {
+    [
+        "UpdateDownload(app, session).run() }\n                    publishRefusal(session)",
+        "publishRefusal(session) { handle }\n            appHandle = handle",
+        "followRefusals()\n    if (COLLECTION) return openRecords",
+    ]
+    .iter()
+    .all(|call| delivery.contains(call))
+}
+
+#[test]
+fn windows_hear_of_a_refusal_before_they_open_and_after_the_check() {
+    let delivery = read("delivery/ExactDelivery.kt");
+    assert!(tells_windows(&delivery));
+    for call in [
+        "publishRefusal(session) { sync",
+        "publishRefusal(session) { h",
+        "followRefusals()",
+    ] {
+        assert!(!tells_windows(&delivery.replacen(call, "", 1)), "{call}");
+    }
+}
+
+/// An app that does not read the reason gets the library and the Kotlin of one without it.
+#[cfg(unix)]
+#[test]
+fn only_an_app_that_reads_the_reason_builds_its_parts() {
+    let choice = concat!(
+        include_str!("../build.sh"),
+        include_str!("../host-sources.sh")
+    )
+    .lines()
+    .find(|line| line.contains("$refusals_source"))
+    .unwrap();
+    let script = format!(
+        r#"set -eu
+app_dir=/nowhere; host_dir=host; has_delivery_refusals=$2; has_collection=$4
+. "$1"
+has_delivery=$3
+host_library() {{ echo "$1 $2 $4"; }}
+delivery_library 3>/dev/null
+set --
+{choice}
+echo "$@"
+"#
+    );
+    for (reads, delivery, collection, parts) in [
+        (
+            "0",
+            "1",
+            "0",
+            "delivery Delivery* \nhost/delivery/*.kt host/delivery/refusals/RefusalsStub.kt\n",
+        ),
+        (
+            "1",
+            "1",
+            "0",
+            "delivery Delivery* refusals\nhost/delivery/*.kt host/delivery/refusals/Refusals.kt\n",
+        ),
+        (
+            "0",
+            "1",
+            "1",
+            "delivery Delivery* collection\nhost/delivery/*.kt host/delivery/refusals/RefusalsStub.kt\n",
+        ),
+        (
+            "1",
+            "1",
+            "1",
+            "delivery Delivery* refusals,collection\nhost/delivery/*.kt host/delivery/refusals/Refusals.kt\n",
+        ),
+        ("1", "0", "1", "\n"),
+    ] {
+        let output = Command::new("/bin/sh")
+            .args(["-c", &script, "sh"])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/delivery.sh"))
+            .args([reads, delivery, collection])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            parts,
+            "{reads}{delivery}"
+        );
+        assert!(output.status.success());
     }
 }
 
@@ -260,26 +350,47 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             .success());
     };
 
-    javac(
-        &[&android],
-        &shell,
-        &walk(&hybrid.join("../shell/java"), "java"),
-    );
-    // The host with updates and every other optional part.
+    let mut java = walk(&hybrid.join("../shell/java"), "java");
+    java.extend(walk(&hybrid.join("tests/jvm/webkit_stubs"), "java"));
+    javac(&[&android], &shell, &java);
+    // The host with updates.
     let mut kt = walk(Path::new(HOST), "kt");
     kt.retain(|path| !path.to_str().unwrap().ends_with("Stub.kt"));
-    kt.retain(|path| !path.ends_with("RustSources.kt"));
+    // Markdown without pills has its own copy of what `Atoms.kt` declares.
+    kt.retain(|path| !path.ends_with("RustSources.kt") && !path.ends_with("MarkdownLabels.kt"));
+    // A signed update cannot replace widget plans, so widgets.sh selects the stub.
+    kt.retain(|path| !path.parent().unwrap().ends_with("android/widget"));
+    kt.push(Path::new(HOST).join("WidgetValuesStub.kt"));
+    kt.retain(|path| {
+        !path.ends_with("world/SurfaceKeyboard.kt")
+            && !path.ends_with("atoms/MarkdownLabels.kt")
+            && !path.ends_with("world/ExactSurfaceHost.kt")
+            && !path.ends_with("world/SurfaceNative.kt")
+    });
     kt.extend(["ExactProtocolStub.kt", "ExactControlsStub.kt"].map(|n| Path::new(HOST).join(n)));
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
     kt.push(hybrid.join("../../modules/packages/clipboard/android/ClipboardText.kt"));
     kt.push(hybrid.join("tests/jvm/url/Grants.kt"));
+    kt.push(hybrid.join("tests/jvm/capture/CaptureGrants.kt"));
+    kt.push(hybrid.join("tests/jvm/SoundSession.kt"));
     kotlin(&[&android, &shell, &stdlib], &host, &kt);
     assert!(!host.join("exact/android/RustSources.class").exists());
+    let client = std::fs::read(host.join("exact/android/ExactDelivery.class")).unwrap();
+    let declaration = b"app.collection";
+    assert!(client.windows(declaration.len()).any(|w| w == declaration));
 
     javac(
         &[&android],
         &stubs,
-        &["AssetManager.java", "Log.java"].map(|name| hybrid.join("tests/updates").join(name)),
+        &[
+            "AssetManager.java",
+            "Context.java",
+            "DeliveryNative.java",
+            "DeliveryRefusals.java",
+            "JSONObject.java",
+            "Log.java",
+        ]
+        .map(|name| hybrid.join("tests/updates").join(name)),
     );
     javac(
         &[&stubs, &host, &android, &stdlib],
@@ -302,8 +413,43 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         )
     };
     assert!(passes(&[&host]).0);
-    const WINDOWS: &str = "ReleaseWindows.kt";
+    // The same client without records or refusal reports.
+    let mut plain = walk(&Path::new(HOST).join("delivery"), "kt");
+    plain.retain(|path| !path.ends_with("refusals/Refusals.kt"));
+    plain.push(Path::new(HOST).join("CollectionStub.kt"));
+    let classes = folder("plain");
+    kotlin(&[&host, &android, &shell, &stdlib], &classes, &plain);
+    // Without R8, the APK holds every class that the build does not remove.
+    let classes = classes.join("exact/android");
+    let removed = include_str!("../compile/compile-only.txt");
+    let stub = b"\0\x1cexact/android/RefusalsStubKt";
+    let left = walk(&classes, "class").into_iter().filter(|class| {
+        let name = class.strip_prefix(&classes).unwrap().to_str().unwrap();
+        if removed.lines().any(|line| line == name) {
+            return false;
+        }
+        let bytes = std::fs::read(class).unwrap();
+        name.starts_with("RefusalsStub")
+            || name.starts_with("CollectionStub")
+            || [stub.as_slice(), b"CollectionStub.kt", declaration]
+                .iter()
+                .any(|part| bytes.windows(part.len()).any(|w| w == *part))
+    });
+    assert_eq!(left.collect::<Vec<_>>(), [PathBuf::new(); 0]);
+    const WINDOWS: &str = "delivery/ReleaseWindows.kt";
     for (file, protection, without, reason) in [
+        (
+            "collection/Collection.kt",
+            "releaseFiles().open(COLLECTION_FILE)",
+            "assets.open(COLLECTION_FILE)",
+            "wrong release declaration",
+        ),
+        (
+            "delivery/ExactDelivery.kt",
+            "return openRecords {",
+            "return run {",
+            "store is busy",
+        ),
         (
             WINDOWS,
             r#"files[name] ?: throw FileNotFoundException("The update has no $name")"#,
@@ -329,21 +475,33 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             "windows open in turn",
         ),
         (
-            "PriorExit.kt",
+            "delivery/PriorExit.kt",
             " || parts[1] != apk",
             "",
             "another APK's launch",
         ),
         (
-            "UpdateDownload.kt",
+            "delivery/UpdateDownload.kt",
             "catch (failure: Throwable)",
             "catch (failure: Exception)",
             "a failed download ends the app",
         ),
+        (
+            "delivery/UpdateDownload.kt",
+            "copy(it, METADATA_BYTES, metadata, ",
+            "copy(it, 1, metadata, ",
+            "the reason of a failed download",
+        ),
+        (
+            "delivery/refusals/Refusals.kt",
+            "if (!expected(failure)) ",
+            "",
+            "a refusal is reported once",
+        ),
     ] {
-        let source = read(&format!("delivery/{file}"));
+        let source = read(file);
         let seeded = folder(reason);
-        let seed = seeded.join(file);
+        let seed = seeded.join(Path::new(file).file_name().unwrap());
         assert_eq!(source.matches(protection).count(), 1, "{protection}");
         std::fs::write(&seed, source.replacen(protection, without, 1)).unwrap();
         kotlin(
@@ -354,4 +512,40 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
         let (passed, stderr) = passes(&[&seeded, &host]);
         assert!(!passed && stderr.contains(reason), "{protection}: {stderr}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn plan_answers_must_fit_the_build_questions() {
+    let probe = r#"set -eu
+app_dir='a path: with spaces = [x]'
+stage=$1
+plan_answers() {
+    for question do
+        case "$question" in
+            --has-audio) printf '1 ' ;;
+            "--has-sounds=$app_dir/app.json") printf 'ambient ' ;;
+            --material-sp) printf '12,16 ' ;;
+            --tier2-text) printf '%s\n' "$last" ;;
+            --*) printf '0 ' ;;
+        esac
+    done
+}
+. "$2"
+test "$has_audio $sound_session $material_sp" = '1 ambient 12,16'
+"#;
+    let stage =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("answers-{}", std::process::id()));
+    std::fs::create_dir(&stage).unwrap();
+    for last in ["0", "", "0 1", "0\n1"] {
+        let out = Command::new("/bin/sh")
+            .args(["-c", probe, "sh"])
+            .arg(&stage)
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/plan-features.sh"))
+            .env("last", last)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.success(), last == "0", "{last:?}: {out:?}");
+    }
+    std::fs::remove_dir_all(stage).unwrap();
 }

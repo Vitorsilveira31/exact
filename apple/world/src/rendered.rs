@@ -217,6 +217,8 @@ impl World<AppleDeviceEvent> for RenderedWorld {
                         DeviceEvent::Pad(pad, Pad::standard_axis(*axis, value))
                     }
                     AppleDeviceEvent::Step(_) => return Ok(()),
+                    #[cfg(feature = "surface")]
+                    AppleDeviceEvent::Surface(_) => return Ok(()),
                 };
                 self.inner.admit(Input::Device { at, event: mapped })
             }

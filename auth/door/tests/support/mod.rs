@@ -9,11 +9,11 @@ mod file;
 
 pub use file::FileStore;
 
-use exact_auth_door::{AccountDoor, AccountEngine, DoorConfig, DoorWork, SharedStore};
-use exact_auth_door::{Outgoing, Phase, Product, RefreshWork, SignInStep};
+use exact_auth_door::{AccountDoor, AccountEngine, Directories, DoorConfig, DoorWork, SharedStore};
+use exact_auth_door::{Outgoing, Phase, Product, Proof, RefreshWork, SignInStep};
 use exact_auth_oauth::{AuthConfig, AuthError, LoopbackHttpTransport, TokenResponse};
-use exact_auth_oauth::{AuthSessionController, Refreshed, TokenTransport};
-use exact_auth_test_idp::{IdpConfig, TestIdp};
+use exact_auth_oauth::{AuthSessionController, Grant, Refreshed, TokenTransport};
+use exact_auth_test_idp::{IdpConfig, TestIdp, PASSWORD};
 use exact_engine_api::{Acknowledgement, Answered, Call, Calls as _, Engine as _, Event};
 use exact_engine_api::{CallFailure, CallFailureKind, FailureKind, Metrics, Platform, Question};
 use exact_engine_api::{Reply, Verdict, Work, DEFAULT_VIEWPORT};
@@ -115,6 +115,8 @@ pub struct Hooked {
     pub leases: AtomicUsize,
     busy: AtomicUsize,
     fail: Mutex<Option<(&'static str, Fail)>>,
+    /// Run at the end of each lease, while it is still held.
+    released: Mutex<Option<Box<dyn Fn() + Send>>>,
     unconfirmed: AtomicBool,
     /// Every flight is granted, as a store that keeps none would.
     pub flightless: AtomicBool,
@@ -142,6 +144,7 @@ impl Hooked {
             leases: AtomicUsize::new(0),
             busy: AtomicUsize::new(0),
             fail: Mutex::default(),
+            released: Mutex::default(),
             unconfirmed: AtomicBool::new(false),
             flightless: AtomicBool::new(false),
         }
@@ -170,6 +173,16 @@ impl Hooked {
     /// kept past the wait does.
     pub fn refuse_leases(&self, count: usize) {
         self.busy.store(count, Ordering::SeqCst);
+    }
+
+    /// Whether the write that [`Self::fail_write`] waits for has not come yet.
+    pub fn fails(&self) -> bool {
+        self.fail.lock().unwrap().is_some()
+    }
+
+    /// Run `hook` at the end of each lease from now on, while it is still held.
+    pub fn at_release(&self, hook: impl Fn() + Send + 'static) {
+        *self.released.lock().unwrap() = Some(Box::new(hook));
     }
 
     /// Run `hook` before the lease asked for after the next `skip`, waiting or not.
@@ -257,6 +270,14 @@ struct HookedLease<'a, L> {
     store: &'a Hooked,
 }
 
+impl<L> Drop for HookedLease<'_, L> {
+    fn drop(&mut self) {
+        if let Some(hook) = &*self.store.released.lock().unwrap() {
+            hook();
+        }
+    }
+}
+
 impl<L: CredentialLease> CredentialLease for HookedLease<'_, L> {
     fn read_credential(&self, name: &str) -> Result<Option<String>, SecretError> {
         self.inner.read_credential(name)
@@ -313,6 +334,7 @@ pub struct World {
     /// Shared by every engine, so no two notes draw one key.
     pub draws: Rc<Cell<u128>>,
     pub gate: Arc<Gate>,
+    pub grant: Grant,
 }
 
 impl World {
@@ -369,6 +391,7 @@ impl World {
             exchanges: Arc::new(AtomicUsize::new(0)),
             draws: Rc::new(Cell::new(u128::from_be_bytes([7; 16]))),
             gate: Arc::new(Gate::default()),
+            grant: Grant::Code,
         }
     }
 
@@ -382,7 +405,21 @@ impl World {
 
     pub fn auth(&self) -> AuthConfig {
         let issuer = self.issuer();
+        if self.grant == Grant::Password {
+            return AuthConfig {
+                grant: self.grant,
+                token_endpoint: format!("{issuer}/oauth/token"),
+                issuer,
+                authorization_endpoint: String::new(),
+                client_id: "notebook-ios".into(),
+                scopes: Vec::new(),
+                callback_uri: String::new(),
+                access_secret: SECRET.into(),
+                token_request: None,
+            };
+        }
         AuthConfig {
+            grant: Grant::Code,
             authorization_endpoint: format!("{issuer}/oauth/authorize"),
             token_endpoint: format!("{issuer}/oauth/token"),
             issuer,
@@ -390,6 +427,7 @@ impl World {
             scopes: vec!["openid".into(), "profile".into()],
             callback_uri: "com.exact.notebook:/oauth".into(),
             access_secret: SECRET.into(),
+            token_request: None,
         }
     }
 
@@ -417,26 +455,8 @@ impl World {
     ) -> Host<'_> {
         let signal = Arc::new(Signal::default());
         let wake = signal.clone();
-        let mut auth = self.auth();
-        if second_client.is_some() {
-            auth.authorization_endpoint
-                .push_str("?resource=https%3A%2F%2Fbooks.example%2F");
-        }
-        let config = DoorConfig {
-            auth,
-            second_client,
-            envelope: self.envelope.clone(),
-            read: CollectionPlan::decode_extended,
-            base: self.base(),
-            grants,
-            url: "/".into(),
-            silent,
-        };
-        let gate = self.gate.clone();
-        let directories = Arc::new(move |partition| Gated {
-            inner: NativeDirectory::new(partition, Default::default()),
-            gate: gate.clone(),
-        });
+        let config = self.config(grants, silent, second_client);
+        let directories = self.directories();
         let wake = Arc::new(move || wake.ring());
         let product = product(self.draws.clone());
         let door = AccountDoor::launch_in(config, product, &self.store, directories, wake).unwrap();
@@ -444,6 +464,7 @@ impl World {
             door,
             signal,
             pick: String::from("alice"),
+            password: PASSWORD,
             transport: Counted(self.exchanges.clone()),
             failing: 0,
             steps: 0,
@@ -455,6 +476,37 @@ impl World {
             refreshed: 0,
             results: Vec::new(),
         }
+    }
+
+    pub fn config(
+        &self,
+        grants: Vec<String>,
+        silent: Duration,
+        second_client: Option<(String, String)>,
+    ) -> DoorConfig {
+        let mut auth = self.auth();
+        if second_client.is_some() {
+            auth.authorization_endpoint
+                .push_str("?resource=https%3A%2F%2Fbooks.example%2F");
+        }
+        DoorConfig {
+            auth,
+            second_client,
+            envelope: self.envelope.clone(),
+            read: CollectionPlan::decode_extended,
+            base: self.base(),
+            grants,
+            url: "/".into(),
+            silent,
+        }
+    }
+
+    pub fn directories(&self) -> Directories<Gated> {
+        let gate = self.gate.clone();
+        Arc::new(move |partition| Gated {
+            inner: NativeDirectory::new(partition, Default::default()),
+            gate: gate.clone(),
+        })
     }
 
     /// Stop the provider: nothing answers on its port.
@@ -584,15 +636,15 @@ pub struct Signal {
 }
 
 impl Signal {
-    fn ring(&self) {
+    pub fn ring(&self) {
         *self.rung.lock().unwrap() += 1;
         self.changed.notify_all();
     }
-    fn count(&self) -> u64 {
+    pub fn count(&self) -> u64 {
         *self.rung.lock().unwrap()
     }
     /// Wait for a wake after `seen`, or until `until`; a check that hangs ends at `bound`.
-    fn after(&self, seen: u64, until: Instant, bound: Instant) {
+    pub fn after(&self, seen: u64, until: Instant, bound: Instant) {
         let rung = self.rung.lock().unwrap();
         let left = until.saturating_duration_since(Instant::now());
         let (rung, _) = self
@@ -751,6 +803,8 @@ pub struct Host<'a> {
     signal: Arc<Signal>,
     /// The fixture account the person picks in the sign-in sheet.
     pick: String,
+    /// What the person types as the password.
+    pub password: &'static str,
     transport: Counted,
     /// How many token exchanges, from now, the carrier answers HTTP 503 without sending.
     pub failing: usize,
@@ -778,11 +832,18 @@ impl Host<'_> {
         self.door.engine().expect("an engine is shown")
     }
 
+    /// The generation of a settled door. A host is idle only when this stayed the same through
+    /// a whole pass: a pump can end by opening an engine whose account call it did not answer.
+    pub fn quiet(&self) -> Option<u64> {
+        self.door.settled().then(|| self.door.generation())
+    }
+
     /// Pump until nothing waits on a writer and no work, call or sign-in step is left.
     pub fn settle(&mut self) {
         let deadline = Instant::now() + BOUND;
         loop {
             let seen = self.signal.count();
+            let before = self.quiet();
             self.door.pump();
             self.present();
             let stepped = self.run_sign_in();
@@ -798,7 +859,9 @@ impl Host<'_> {
                     let _ = self.dispatch(&work);
                 }
             }
-            if idle && self.door.settled() {
+            // A wake since the first pump can stand for work that this turn took too early.
+            let quiet = before.is_some() && before == self.quiet();
+            if idle && quiet && self.signal.count() == seen {
                 return;
             }
             if !self.door.settled() {
@@ -854,6 +917,13 @@ impl Host<'_> {
                 SignInStep::Authorize { url } => {
                     let callback = authorize(url, &self.pick);
                     self.door.authorized(work.ticket(), callback);
+                }
+                SignInStep::Password => {
+                    let typed = exact_auth_oauth::Credentials {
+                        username: self.pick.clone(),
+                        password: self.password.into(),
+                    };
+                    self.door.proved(work.ticket(), Ok(Proof::Password(typed)));
                 }
                 SignInStep::Exchange { .. } if self.failing > 0 => {
                     self.failing -= 1;

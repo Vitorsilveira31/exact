@@ -1,0 +1,8 @@
+{
+  "app": {"id": "dev.example.preview", "name": "Preview"},
+  "name": "Preview",
+  "host": {"ios": {}, "android": {}},
+  "packages": ["@exact/sign-in"],
+  "grants": ["signin.apple"],
+  "config": {"@exact/sign-in": {"apple.clientId": "dev.example.preview"}}
+}

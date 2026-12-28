@@ -5,6 +5,8 @@ use crate::style_snapshot::{project, style};
 use exact_kernel_style::{Color, Dimension, WhiteSpace};
 use exact_plan::Value;
 use std::path::Path;
+mod css;
+
 #[derive(Default)]
 pub(super) struct NoData;
 impl DataSource for NoData {
@@ -95,6 +97,141 @@ fn a_class_chooses_between_two_styles_by_state() {
     assert_eq!(again.opacity, 0.5);
     assert_eq!(again.padding_top, Dimension::Points(0.0));
 }
+
+#[test]
+fn a_shared_style_follows_each_buttons_destructive_flag() {
+    let mut r = boot(
+        r#"style Tool:
+  appearance="none"
+  :disabled:
+    opacity=0.25
+  :destructive:
+    opacity=0.5
+  :checked:
+    opacity=0.75
+
+component App:
+  state remove = false
+  action toggle:
+    remove = !remove
+  view:
+    column:
+      button "Edit" class=Tool press=toggle testId="edit"
+      button "Apply" class=Tool press=toggle destructive=remove testId="apply"
+      button "Selected" class=Tool press=toggle destructive=remove aria-pressed=true testId="selected"
+      button "Delete" class=Tool press=toggle destructive=true disabled=true testId="off"
+"#,
+    );
+    let edit = r.kernel().find_by_test_id("edit")[0];
+    for opacity in [1.0, 0.5, 1.0] {
+        assert_eq!(style_of(&r, "edit").opacity, 1.0);
+        assert_eq!(style_of(&r, "apply").opacity, opacity);
+        assert_eq!(style_of(&r, "selected").opacity, 0.75);
+        assert_eq!(style_of(&r, "off").opacity, 0.25);
+        let id = r.kernel().node_by_key(edit).unwrap().id;
+        r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
+    }
+}
+
+#[test]
+fn destructive_style_color_yields_to_checked_then_disabled() {
+    let source = r##"style Tool:
+  appearance="none" padding=8
+  :disabled:
+    color="#0000ff"
+  :checked:
+    color="#00ff00"
+  :destructive:
+    color="#ff0000"
+
+component App:
+  state step = 0
+  action advance:
+    step = step + 1
+  view:
+    button "Tool" testId="tool" class=Tool press=advance destructive=(step > 0)
+      aria-pressed=(step >= 2) disabled=(step == 3)
+"##;
+    let mut r = boot(source);
+    let key = r.kernel().find_by_test_id("tool")[0];
+    for color in ["#ff0000", "#00ff00", "#0000ff"] {
+        let id = r.kernel().node_by_key(key).unwrap().id;
+        r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
+        assert_eq!(
+            style_of(&r, "tool").text_color,
+            Color::parse_hex(color).unwrap().into()
+        );
+    }
+}
+
+#[test]
+fn destructive_style_costs_no_choice_for_a_literal() {
+    let style = "style Tool:\n  appearance=\"none\" padding=8\n";
+    let state = "  :destructive:\n    color=\"-exact-system-red\"\n";
+    let view = "\ncomponent App:\n  view:\n    button \"Delete\" class=Tool";
+    for (role, ink) in [
+        ("", ""),
+        (" destructive=false", ""),
+        (" destructive=true", " color=\"-exact-system-red\""),
+    ] {
+        let direct = format!("{style}{view}{role}{ink}\n");
+        let folded = format!("{style}{state}{view}{role}\n");
+        let expected = contract::compile(&direct).unwrap().encode();
+        assert_eq!(
+            contract::compile(&folded).unwrap().encode(),
+            expected,
+            "{role}"
+        );
+        for source in [direct, folded] {
+            let (mapped, map) =
+                contract::compile_path_source_mapped(Path::new("app.contract"), &source).unwrap();
+            assert_eq!(mapped.encode(), expected, "{role}");
+            assert_eq!(map.selection_keys().count(), 0, "{role}");
+        }
+    }
+}
+
+#[test]
+fn destructive_style_requires_a_button() {
+    let invalid = r#"style Tool:
+  :destructive:
+    color="red"
+
+component App:
+  view:
+    text "Delete" class=Tool
+"#;
+    let error = contract::compile(invalid).unwrap_err();
+    assert_eq!(error.id, "lower-state-target");
+    assert!(error.message.contains("remove `:destructive`"));
+}
+
+#[test]
+fn literal_destructive_style_normalizes_an_unset_arm() {
+    let source = r#"component App:
+  state off = false
+  view:
+    button "Delete" destructive=true appearance="none":
+      :destructive:
+        color=(off ? none : "red")
+"#;
+    let button = source.split_once(":\n      :destructive:").unwrap().0;
+    let direct = format!("{button} color=(!off ? \"red\" : none)\n");
+    let expected = contract::compile(&direct).unwrap().encode();
+    assert_eq!(contract::compile(source).unwrap().encode(), expected);
+    let path = std::path::Path::new("app.contract");
+    let (mapped, _) = contract::compile_path_source_mapped(path, source).unwrap();
+    assert_eq!(mapped.encode(), expected);
+    let partial = source.replace(
+        "off ? none : \"red\"",
+        "match some(off) { case some(x) => \"red\", case none => none }",
+    );
+    assert_eq!(
+        contract::compile(&partial).unwrap_err().id,
+        "lower-state-row"
+    );
+}
+
 #[test]
 fn a_style_is_refused_with_the_css_name_for_an_old_spelling() {
     let src =
@@ -283,12 +420,39 @@ fn nowrap_and_tabular_nums_reach_the_kernel_and_other_numeric_keywords_are_refus
         "{error}"
     );
 }
+/// A size that is no text size category is refused at its word, also where a state chooses it.
 #[test]
-fn text_wrap_balance_shorthand_and_longhand_reach_the_kernel() {
-    let source = "component App:\n  view:\n    column text-wrap=\"balance\":\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n";
+fn a_text_size_limit_takes_the_text_size_categories() {
+    let source = |value: &str| {
+        format!(
+            "component App:\n  state held = true\n  view:\n    row -exact-max-text-size={value}:\n      text \"12:04\"\n"
+        )
+    };
+    for value in ["\"xxx-large\"", "(held ? \"accessibility-1\" : \"none\")"] {
+        contract::compile(&source(value)).unwrap();
+    }
+    for (value, word) in [
+        ("\"huge\"", "huge"),
+        ("(held ? \"huge\" : \"none\")", "huge"),
+        ("\"XXX-Large\"", "XXX-Large"),
+    ] {
+        let error = contract::compile(&source(value)).unwrap_err();
+        assert!(error.message.contains(word), "{error}");
+        assert!(error.message.contains("\"xxx-large\""), "{error}");
+        assert_eq!(error.span.line, 4, "{error}");
+    }
+}
+
+#[test]
+fn text_wrap_shorthand_and_longhand_reach_the_kernel() {
+    let source = "component App:\n  view:\n    column text-wrap=\"balance\":\n      text \"Settle every thread in this section and keep the newest one open\" testId=\"balanced\"\n      text \"Plain\" text-wrap-style=\"auto\" testId=\"auto\"\n      text \"Pretty\" text-wrap=\"pretty\" testId=\"pretty\"\n";
     let r = boot(source);
     let row = exact_kernel_style::StyleId::TextWrapStyle;
-    for (id, expected) in [("balanced", "balance"), ("auto", "auto")] {
+    for (id, expected) in [
+        ("balanced", "balance"),
+        ("auto", "auto"),
+        ("pretty", "pretty"),
+    ] {
         let node = r
             .kernel()
             .node_by_key(r.kernel().find_by_test_id(id)[0])
@@ -371,6 +535,60 @@ fn aspect_ratio_takes_the_css_grammar() {
     assert!(refused("aspect-ratio=\"16:9\"")
         .message
         .contains("auto 4 / 3"));
+}
+
+#[test]
+fn an_intrinsic_flex_basis_is_refused_in_any_case() {
+    for word in ["max-content", "Max-Content", "FIT-CONTENT", "Content"] {
+        for attrs in [
+            format!("flex-basis=\"{word}\""),
+            format!("flex=\"1 1 {word}\""),
+        ] {
+            let e = refused(&attrs);
+            assert_eq!(e.id, "lower-flex-basis", "{attrs}: {e}");
+        }
+    }
+}
+
+/// An atom's lengths and line keywords have the case rules of a box's `border` and `outline`.
+#[test]
+fn an_atoms_borders_and_lengths_read_any_case() {
+    use exact_kernel_style::PropId;
+    let source = |rows: &str| {
+        format!("atom mention prefix=\"@\"\n  {rows}\ncomponent App\n  view\n    text \"@a\" testId=\"a\" markup=\"markdown\" atoms=\"mention\"\n")
+    };
+    let tables = |rows: &str| {
+        let r = boot(&source(rows));
+        let k = r.kernel();
+        let node = k.node_by_key(k.find_by_test_id("a")[0]).unwrap();
+        [PropId::Atoms, PropId::AtomStyles].map(|id| format!("{:?}", node.props.get(id)))
+    };
+    for (upper, lower) in [
+        ("border=\"1PX SOLID red\"", "border=\"1px solid red\""),
+        ("border=\"Thin Solid red\"", "border=\"thin solid red\""),
+        ("border=\"NONE\"", "border=\"none\""),
+        ("outline=\"2PX Solid red\"", "outline=\"2px solid red\""),
+        ("outline=\"None\"", "outline=\"none\""),
+        (
+            "padding-inline=\"0.5EM\" border-radius=\"4Px\"",
+            "padding-inline=\"0.5em\" border-radius=\"4px\"",
+        ),
+    ] {
+        assert_eq!(tables(upper), tables(lower), "{upper}");
+    }
+    assert_ne!(
+        tables("border=\"1px solid red\""),
+        tables("border=\"none\"")
+    );
+    for rows in [
+        "border=\"1QX SOLID red\"",
+        "outline=\"1qx solid red\"",
+        "border=\"-2PX SOLID red\"",
+        "border=\"-2px solid red\"",
+    ] {
+        let e = contract::compile(&source(rows)).unwrap_err();
+        assert_eq!(e.id, "lower-atom-style", "{rows}: {e}");
+    }
 }
 
 /// LLP 1053 G3: `flex-grow` is the longhand (`flex-basis` stays `auto`);
@@ -889,82 +1107,6 @@ fn logical_alignment_keywords_compile_from_the_schema() {
 }
 
 #[test]
-fn css_grid_rows_compile_with_the_closed_kernel_grammar() {
-    contract::compile(
-        r#"component App
-  state alternate = false
-  view
-    box display="grid" grid-template-columns=(alternate ? "repeat(2, minmax(80px, 1fr))" : "100px 1fr 25%") grid-template-rows="40px auto" grid-auto-flow="column dense" justify-items="center"
-      box grid-column="-3 / span 2" grid-row="2 / -1"
-"#,
-    )
-    .unwrap();
-
-    for (name, value) in [
-        ("grid-template-columns", "auto"),
-        ("grid-template-rows", "25%"),
-        ("grid-column", "2"),
-        ("grid-row", "auto / span 2"),
-        ("grid-template-columns", "100PX"),
-        (
-            "grid-template-columns",
-            "repeat(auto-fit, minmax(80px, 1fr))",
-        ),
-        ("grid-template-columns", "fit-content(40px)"),
-        ("grid-auto-flow", "DENSE"),
-        ("justify-items", "SAFE CENTER"),
-        ("grid-template-columns", "[\\\\31 foo] 40px"),
-        ("grid-column", "\\\\31 foo / 2"),
-        ("grid-row", "2 /* gap */ / span 2"),
-        ("grid-template-columns", "1e2%"),
-    ] {
-        let source = format!("component App\n  view\n    box {name}=\"{value}\"\n");
-        contract::compile(&source).unwrap_or_else(|e| panic!("{name}={value}: {e}"));
-    }
-
-    contract::compile("component App\n  view\n    box grid-column=2\n").unwrap();
-
-    for (name, value, message) in [
-        (
-            "grid-template-columns",
-            "repeat(2, repeat(2, 40px))",
-            "kernel can lay out",
-        ),
-        (
-            "grid-template-rows",
-            "minmax(1fr, 20px)",
-            "kernel can lay out",
-        ),
-        ("grid-column", "0 / auto", "nonzero or named line"),
-        ("grid-row", "span 0", "nonzero or named line"),
-    ] {
-        let source = format!("component App\n  view\n    box {name}=\"{value}\"\n");
-        let error = contract::compile(&source).unwrap_err();
-        assert_eq!(error.id, "lower-attr-value", "{name}={value}: {error:?}");
-        assert!(error.message.contains(message), "{name}={value}: {error:?}");
-    }
-
-    for (name, value) in [
-        ("grid-template-columns", "subgrid [rails]"),
-        ("grid-template-columns", "10em 1fr"),
-        ("grid-column", "inherit"),
-        ("grid-column", "calc(1 + 1)"),
-        ("justify-items", "last baseline"),
-        ("justify-items", "left legacy"),
-        ("grid-template-columns", "repeat(10001, 1px)"),
-        ("grid-column", "10001"),
-        (
-            "grid-template-columns",
-            "minmax(auto, f\\\\69 t-content(40px))",
-        ),
-    ] {
-        let source = format!("component App\n  view\n    box {name}=\"{value}\"\n");
-        let error = contract::compile(&source).unwrap_err();
-        assert_eq!(error.id, "lower-attr-value", "{name}={value}: {error:?}");
-    }
-}
-
-#[test]
 fn host_context_transform_recipients_contain_absolute_descendants() {
     use exact_kernel_style::PositionType::{Relative, Static};
     let source = r#"style Panel
@@ -1127,372 +1269,5 @@ fn context_source_can_scroll_in_the_authored_root() {
       box position="absolute" left=0 top=70 width=100 height=80
         box contextTarget="bubble" width=50 height=30
 "#,
-    );
-}
-
-#[test]
-fn percentage_corner_radii_survive_boot_and_dynamic_updates() {
-    let plan = contract::compile(
-        r#"
-component Corners:
-  state round = false
-  action flip:
-    round = !round
-  view:
-    button press=flip testId="box" width=160 height=80 border-radius=(round ? "50%" : "4px") aria-label="Box":
-      view testId="static" border-radius="25%"
-"#,
-    )
-    .unwrap();
-    let mut r = Runner::boot(
-        plan,
-        NoData,
-        Kernel::with_monospace(),
-        Default::default(),
-        "/",
-    )
-    .unwrap();
-    let style = |r: &Runner<NoData>, name: &str| {
-        let k = r.kernel();
-        let n = k.node_by_key(k.find_by_test_id(name)[0]).unwrap();
-        (n.id, n.style.border_radius_top_left.clone())
-    };
-    let (id, initial) = style(&r, "box");
-    assert_eq!(initial, Dimension::Points(4.0));
-    assert_eq!(style(&r, "static").1, Dimension::Percent(25.0));
-    r.dispatch(id, crate::exact_runner::Event::Press).unwrap();
-    assert_eq!(style(&r, "box").1, Dimension::Percent(50.0));
-}
-
-#[test]
-fn corner_radii_refuse_negative_nonfinite_lengths_percentages_and_auto() {
-    for value in ["-1px", "-1%", "auto", "3e38in"] {
-        let source = format!("component Corners\n  view\n    view border-radius=\"{value}\"\n");
-        assert!(contract::compile(&source).is_err(), "{value}");
-    }
-}
-
-#[test]
-fn overflow_auto_is_a_scroll_container_on_either_axis() {
-    let r = boot("component App\n  view\n    column\n      box overflow=\"auto\" testId=\"both\"\n      box overflow-x=\"auto\" testId=\"x\"\n      box overflow-y=\"auto\" testId=\"y\"\n");
-    use exact_kernel_style::Overflow;
-    assert_eq!(style_of(&r, "both").overflow_x, Overflow::Auto);
-    assert_eq!(style_of(&r, "both").overflow_y, Overflow::Auto);
-    for name in ["both", "x", "y"] {
-        assert!(matches!(
-            style_of(&r, name).overflow_x,
-            Overflow::Auto | Overflow::Visible
-        ));
-    }
-}
-
-#[test]
-fn css_flex_shorthands_lower_in_order_to_the_longhands() {
-    for (value, grow, shrink, basis) in [
-        ("none", 0.0, 0.0, Dimension::Auto),
-        ("auto", 1.0, 1.0, Dimension::Auto),
-        ("0 1 auto", 0.0, 1.0, Dimension::Auto),
-        ("2", 2.0, 1.0, Dimension::Percent(0.0)),
-        ("2 3", 2.0, 3.0, Dimension::Percent(0.0)),
-        ("2 3 40px", 2.0, 3.0, Dimension::Points(40.0)),
-        ("25%", 1.0, 1.0, Dimension::Percent(25.0)),
-        ("40px 2 3", 2.0, 3.0, Dimension::Points(40.0)),
-        ("1 1 0", 1.0, 1.0, Dimension::Points(0.0)),
-    ] {
-        let r = boot(&format!(
-            "component App\n  view\n    column\n      box testId=\"item\" flex=\"{value}\"\n"
-        ));
-        let s = style_of(&r, "item");
-        assert_eq!(
-            (s.flex_grow, s.flex_shrink, s.flex_basis.clone()),
-            (grow, shrink, basis),
-            "{value}"
-        );
-    }
-    let r = boot("component App\n  state on = true\n  view\n    column\n      box testId=\"item\" flex=(on ? \"none\" : \"2 3 40px\") flex-shrink=4\n");
-    assert_eq!(style_of(&r, "item").flex_shrink, 4.0);
-    for value in ["-1", "1 -2 auto", "1 2 3px garbage", "1 2 3"] {
-        assert_eq!(refused(&format!("flex=\"{value}\"")).id, "lower-attr-value");
-    }
-    // A computed basis is the longhands': the refusal says so, and
-    // the longhands take it.
-    let e = contract::compile(
-        "component App\n  state w = 200\n  view\n    row\n      view flex=`0 0 ${w}px`\n",
-    )
-    .unwrap_err();
-    assert!(
-        e.message
-            .contains("write the longhands, as in `flex-grow=1 flex-shrink=1 flex-basis=w`"),
-        "{e}"
-    );
-    let r = boot("component App\n  state w = 200\n  view\n    row\n      view flex-grow=1 flex-shrink=0 flex-basis=`${w}px` testId=\"item\"\n");
-    let s = style_of(&r, "item");
-    assert_eq!(
-        (s.flex_grow, s.flex_shrink, s.flex_basis.clone()),
-        (1.0, 0.0, Dimension::Points(200.0))
-    );
-}
-
-#[test]
-fn a_zero_minimum_scroller_can_shrink_under_a_bounded_column() {
-    // A scroll container's automatic minimum is zero: a bare `scroll` is one.
-    for scroll in ["scroll flex-shrink=1 min-height=0", "scroll"] {
-        for bound in ["height=200", "max-height=200", "max-height=\"100%\""] {
-            contract::compile(&format!("component App\n  view\n    column {bound}\n      {scroll}\n        box height=1000\n")).unwrap();
-        }
-        for parent in ["column", "box height=200"] {
-            let src = format!("component App\n  view\n    {parent}\n      {scroll}\n");
-            let e = contract::compile(&src).unwrap_err();
-            assert_eq!(e.id, "lower-scroll-unbounded");
-        }
-    }
-}
-
-#[test]
-fn viewport_units_are_admitted_on_dimension_rows() {
-    for unit in exact_kernel_style::ViewportUnit::ALL {
-        let r = boot(&format!(
-            "component App\n  view\n    box width=\"50{}\" padding-top=\"5{}\" testId=\"item\"\n",
-            unit.name(),
-            unit.name()
-        ));
-        assert_eq!(style_of(&r, "item").width, Dimension::Viewport(unit, 50.0));
-    }
-}
-
-#[test]
-fn a_css_width_transition_names_the_engine_limit_not_a_syntax_error() {
-    let e = refused("transition=\"width 200ms ease\"");
-    assert_eq!(e.id, "lower-attr-value");
-    assert!(
-        e.message.contains("`width` is a CSS layout property"),
-        "{e}"
-    );
-    assert!(e.message.contains("layout per frame"), "{e}");
-    assert!(
-        e.message.contains("opacity") && e.message.contains("border-color"),
-        "{e}"
-    );
-    // Each layout property's refusal leads with the row that animates it
-    // (LLP 1063 D6), and every example it gives compiles; an inset's needs a
-    // positioned box, so it is not a no-op on a static one.
-    for p in "width min-width margin flex-basis gap right left top bottom".split(' ') {
-        let m = refused(&format!("transition=\"{p} 200ms ease\"")).message;
-        assert!(
-            m.find("-exact-layout-transition") < m.find("opacity"),
-            "{m}"
-        );
-        let examples: Vec<&str> = m.split('`').filter(|s| s.starts_with("box ")).collect();
-        assert_eq!(examples.len(), 1, "{m}");
-        let inset = matches!(p, "right" | "left" | "top" | "bottom");
-        assert_eq!(examples[0].contains("position=\"absolute\""), inset, "{m}");
-        let app = format!("component App\n  state small = false\n  view\n    box position=\"relative\" height=200\n      {}\n", examples[0]);
-        contract::compile(&app).unwrap_or_else(|e| panic!("{p}: {e}"));
-    }
-    assert!(!e.message.contains("not a CSS"), "{e}");
-    let malformed = refused("transition=\"opacity 20ms gibberish\"").message;
-    assert!(
-        malformed.contains("components: `gibberish` is neither a time"),
-        "{malformed}"
-    );
-    let unitless = refused("transition=\"opacity 0.3\"").message;
-    assert!(unitless.contains("`0.3` is not a time"), "{unitless}");
-    for v in [
-        "opacity 200ms ease",
-        "border-color 200ms ease",
-        "stroke-dashoffset 200ms linear",
-        "height 200ms ease",
-    ] {
-        contract::compile(&format!(
-            "component App\n  view\n    box transition=\"{v}\"\n"
-        ))
-        .unwrap();
-    }
-}
-
-#[test]
-fn cursor_keywords_are_css_and_inherit() {
-    for value in exact_kernel_style::StyleId::Cursor.enum_names() {
-        let r = boot(&format!(
-            "component App\n  view\n    box cursor=\"{value}\"\n      box testId=\"child\"\n"
-        ));
-        let key = r.kernel().find_by_test_id("child")[0];
-        let node = r.kernel().node_by_key(key).unwrap();
-        assert_eq!(
-            node.computed(exact_kernel_style::StyleId::Cursor),
-            exact_kernel_style::RowValue::Enum(value)
-        );
-    }
-}
-
-#[test]
-fn css_font_fallback_lists_keep_every_member_in_order() {
-    let plan = contract::compile("component App\n  view\n    text \"Fallback\" font-family=\"Inter, system-ui, sans-serif\"\n").unwrap();
-    let stack = plan.stacks.last().unwrap();
-    let members: Vec<_> = stack
-        .members
-        .iter()
-        .map(|id| plan.stack_member(id).kind)
-        .collect();
-    assert_eq!(
-        members,
-        [
-            exact_plan::StackMemberKind::Family,
-            exact_plan::StackMemberKind::SystemUi,
-            exact_plan::StackMemberKind::SansSerif
-        ]
-    );
-    let family = plan.familie(
-        plan.stack_member(stack.members.iter().next().unwrap())
-            .family
-            .unwrap(),
-    );
-    assert_eq!(plan.str(family.name), "Inter");
-    assert_eq!(family.faces.len, 0, "a local family needs no bundled asset");
-}
-
-#[test]
-fn css_border_and_decoration_shorthands_reset_and_preserve_choices() {
-    let source = r##"style Card
-  border="2px solid #123456"
-component App
-  state done = false
-  action finish
-    done = true
-  view
-    column
-      button "Finish" press=finish testId="finish"
-      text "Card" class=Card border-top="thick #abcdef" border-bottom="solid" text-decoration=(done ? "underline line-through" : "none") testId="card"
-"##;
-    let mut runner = boot(source);
-    let card = runner.kernel().find_by_test_id("card")[0];
-    let style = runner.kernel().node_by_key(card).unwrap().style;
-    assert_eq!(style.border_width_top, 5.0);
-    assert_eq!(
-        style.border_style_top,
-        exact_kernel_style::BorderStyle::None
-    );
-    assert_eq!(style.border_width_right, 2.0);
-    assert_eq!(
-        style.border_style_right,
-        exact_kernel_style::BorderStyle::Solid
-    );
-    assert_eq!(style.border_width_bottom, 3.0);
-    assert_eq!(
-        style.border_color_bottom, None,
-        "omitted color resets to currentcolor"
-    );
-    let button = runner.kernel().find_by_test_id("finish")[0];
-    runner
-        .dispatch(
-            runner.kernel().node_by_key(button).unwrap().id,
-            crate::exact_runner::Event::Press,
-        )
-        .unwrap();
-    assert_eq!(
-        runner
-            .kernel()
-            .node_by_key(card)
-            .unwrap()
-            .style
-            .text_decoration_line,
-        exact_kernel_style::TextDecorationLine::UnderlineLineThrough
-    );
-}
-
-#[test]
-fn css_native_interaction_gaps_are_named_precisely() {
-    for (name, value, reason) in [
-        ("user-select", "contain", "selection ownership"),
-        ("border", "1px double red", "native painters"),
-        ("text-decoration", "underline wavy", "native text painters"),
-    ] {
-        let source = format!("component App\n  view\n    text \"x\" {name}=\"{value}\"\n");
-        let error = contract::compile(&source).unwrap_err().to_string();
-        assert!(error.contains(reason), "{error}");
-        assert!(!error.contains("unknown attribute"), "{error}");
-    }
-    contract::compile("component App\n  view\n    textarea rows=3 maxlength=5 resize=\"none\" user-select=\"none\" aria-label=\"Text\"\n").unwrap();
-    contract::compile("component App\n  view\n    text \"x\" user-select=\"all\"\n").unwrap();
-}
-
-#[test]
-fn css_flex_factor_order_and_intrinsic_basis_refusals_are_precise() {
-    let source = |value: &str| format!("component App\n  view\n    box flex=\"{value}\"\n");
-    assert!(
-        contract::compile(&source("0 auto 1")).is_err(),
-        "grow and shrink must be adjacent in CSS"
-    );
-    contract::compile(&source("20px 0 1")).unwrap();
-    contract::compile(&source("NONE")).unwrap();
-    for basis in ["content", "min-content", "max-content", "fit-content"] {
-        let error = contract::compile(&source(&format!("1 1 {basis}")))
-            .unwrap_err()
-            .to_string();
-        assert!(
-            error.contains("intrinsic basis sizing") && error.contains("CSS flex-basis"),
-            "{error}"
-        );
-    }
-}
-
-#[test]
-fn both_decoration_lines_are_written_as_css_in_either_order() {
-    let r = boot("component App\n  view\n    column\n      text \"a\" text-decoration-line=\"underline line-through\" testId=\"a\"\n      text \"b\" text-decoration-line=\"line-through underline\" testId=\"b\"\n");
-    for id in ["a", "b"] {
-        assert_eq!(
-            style_of(&r, id).text_decoration_line,
-            exact_kernel_style::TextDecorationLine::UnderlineLineThrough,
-            "{id}"
-        );
-    }
-    let e = refused("text-decoration-line=\"underline-line-through\"");
-    assert!(
-        e.message.contains("is spelled `underline line-through`"),
-        "{e}"
-    );
-    let e = refused("text-decoration=\"underline-line-through\"");
-    assert!(
-        e.message.contains("is spelled `underline line-through`"),
-        "{e}"
-    );
-}
-
-/// CSS's `background` shorthand names the longhand Contract takes.
-#[test]
-fn the_background_shorthand_names_background_color() {
-    let e = refused("background=\"#eee\" width=1 height=1");
-    assert!(
-        e.message.contains(
-            "CSS's `background` shorthand is not taken here: a colour is `background-color`"
-        ),
-        "{e}"
-    );
-}
-
-#[test]
-fn a_computed_decoration_and_a_class_take_the_css_pair_in_either_order_and_case() {
-    let mut r = boot("style Both\n  text-decoration-line=\"Line-Through Underline\"\nstyle Plain\n  opacity=1\n\ncomponent App\n  state n = 0\n  state deco = \"line-through underline\"\n  action next\n    let was = n\n    n = n + 1\n    deco = was == 0 ? \"underline\" : \"overline\"\n  view\n    column\n      button \"Next\" press=next testId=\"next\"\n      text \"a\" text-decoration-line=deco testId=\"a\"\n      text \"b\" class=(n == 0 ? Both : Plain) testId=\"b\"\n");
-    let line = |r: &Runner<NoData>, id| style_of(r, id).text_decoration_line;
-    use exact_kernel_style::TextDecorationLine as L;
-    assert_eq!(line(&r, "a"), L::UnderlineLineThrough);
-    assert_eq!(line(&r, "b"), L::UnderlineLineThrough);
-    let next = r
-        .kernel()
-        .node_by_key(r.kernel().find_by_test_id("next")[0])
-        .unwrap()
-        .id;
-    r.dispatch(next, crate::exact_runner::Event::Press).unwrap();
-    assert_eq!(line(&r, "a"), L::Underline);
-    assert_eq!(
-        line(&r, "b"),
-        L::None,
-        "the class without the row clears it"
-    );
-    r.dispatch(next, crate::exact_runner::Event::Press).unwrap();
-    assert_eq!(
-        line(&r, "a"),
-        L::None,
-        "a value no host draws clears the row"
     );
 }

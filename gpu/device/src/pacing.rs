@@ -44,7 +44,8 @@ pub trait FrameExecutor<D: Device> {
     ///   handed to the frame thread or not, and where the executor last set its
     ///   source running. So a display that updates is never a rest, and neither
     ///   is a pause the executor made itself. A rest is no loss: the source
-    ///   stays, and the frame thread disables updates until it has work.
+    ///   stays, and the frame thread disables updates until it has work. A
+    ///   window that has no picture yet is work, so it asks again.
     ///
     /// Where several hold on entry the answer is the first in that order. With
     /// updates disabled only a wake or the deadline ends the wait, and with no
@@ -170,6 +171,7 @@ struct Signal {
     interrupt_wait: Option<Box<dyn Fn() + Send + Sync>>,
     epoch: AtomicU64,
     feedback: AtomicBool,
+    draw: AtomicBool,
 }
 impl Signal {
     fn signal(&self) {
@@ -241,6 +243,22 @@ impl NoticeWake {
     /// Takes the request [`Self::replies_ready`] made, on the frame thread.
     pub fn take_feedback(&self) -> bool {
         self.shared.feedback.swap(false, SeqCst)
+    }
+    /// Asks, from any thread, for one more frame. Store what the frame will read
+    /// first. Requests made before that frame begins are one request and one signal.
+    pub fn request_draw(&self) {
+        if !self.shared.draw.swap(true, SeqCst) {
+            self.shared.signal();
+        }
+    }
+    /// Whether a requested frame has not begun.
+    pub fn draw_requested(&self) -> bool {
+        self.shared.draw.load(SeqCst)
+    }
+    /// Takes the request, on the frame thread, before the frame reads any state. A
+    /// request made after this asks for another frame.
+    pub fn take_draw(&self) -> bool {
+        self.shared.draw.swap(false, SeqCst)
     }
     /// Wakes the frame thread after posting it work.
     pub fn signal(&self) {

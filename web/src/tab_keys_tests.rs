@@ -62,7 +62,7 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
             r#"button "One" tabindex=(gone ? -1 : 0)"#,
             Some(Keys::Roving),
         ),
-        ("toolbar", r#"button "One""#, None),
+        ("toolbar", r#"button "One""#, Some(Keys::Roving)),
         (
             "radiogroup",
             r#"button "One" role="radio""#,
@@ -71,6 +71,11 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
         (
             "menu",
             "button \"Open\"\n      button \"Save\"",
+            Some(Keys::Roving),
+        ),
+        (
+            "menu",
+            "select aria-label=\"Kind\":\n        option \"A\" value=\"a\"",
             Some(Keys::Roving),
         ),
         ("group", r#"button "One" disabled=gone tabindex=0"#, None),
@@ -96,41 +101,166 @@ fn recovery_is_selected_by_the_group_that_can_lose_its_stop() {
     }
 }
 
-#[test]
-fn only_a_page_with_a_menu_ships_home_and_end() {
-    for (list, keys, ends) in [
-        (r#"row role="menu""#, Keys::Roving, true),
-        (r#"row role="menu" popover="auto""#, Keys::Menus, true),
-        (r#"row role="menu" keydown=remember"#, Keys::Roving, false),
-        (r#"row role="toolbar""#, Keys::Roving, false),
-    ] {
-        let compiled = contract::compile(&format!(
-            r#"component App:
+// The radio group keeps roving focus on the page even when the other group supplies its own keys.
+fn group_beside_a_radio(view: &str) -> exact_plan::Plan {
+    contract::compile(&format!(
+        r#"component App:
   state key = ""
-  action remember(value: string):
+  action hear(value: string):
     key = value
   view:
     column:
-      {list}:
-        button "Open" tabindex=0
-        button "Save" tabindex=0
+      {view}
       row role="radiogroup":
         button "One" role="radio"
       text key
 "#
-        ))
-        .unwrap();
+    ))
+    .unwrap()
+}
+
+#[test]
+fn a_group_ships_only_the_keys_it_takes() {
+    use Keys::{Menus, Roving};
+
+    for (role, attrs, keys, ends, pages) in [
+        ("menu", "", Roving, true, true),
+        ("menu", r#"popover="auto""#, Menus, true, true),
+        ("menu", "keydown=hear", Roving, false, false),
+        ("toolbar", "keydown=hear", Roving, false, false),
+        ("toolbar", "", Roving, true, false),
+        ("grid", "", Roving, true, false),
+    ] {
+        let list = format!(
+            r#"row role="{role}" {attrs}:
+        button "Open" tabindex=0
+        button "Save" tabindex=0"#
+        );
+        let compiled = group_beside_a_radio(&list);
         let script = select(&Plan::new(&compiled)).script.unwrap();
-        assert_eq!((script.keys, script.ends), (Some(keys), ends), "{list}");
+        assert_eq!(script.keys, Some(keys), "{list}");
         for fragment in [false, true] {
             let script = install(script, fragment);
-            assert_eq!(script.contains("Home"), ends, "{list}");
-            assert_eq!(script.contains("scrollIntoView"), ends, "{list}");
-            // Home and End open no menu.
+            for token in ["Home", "End", "scrollIntoView"] {
+                assert_eq!(script.contains(token), ends, "{list} {token}");
+            }
+            for key in ["PageUp", "PageDown"] {
+                assert_eq!(script.contains(key), pages, "{list} {key}");
+            }
             let opens = ends && keys == Keys::Menus;
             assert_eq!(script.contains("enters=i<4&&"), opens, "{list}");
             assert!(!script.contains("/*"), "{list}");
         }
+    }
+}
+
+#[test]
+fn a_toolbar_or_a_grid_without_authored_keys_gets_its_keys() {
+    let toolbar = |body: &str| format!("row role=\"toolbar\":\n        {body}");
+    let grid =
+        |body: &str| format!("column role=\"grid\":\n        row role=\"row\":\n          {body}");
+    let two = "button \"One\"\n        button \"Two\"";
+    for (view, widgets, grids) in [
+        (toolbar(two), true, false),
+        (toolbar("button \"One\"\n        text \"Two\" role=\"button\" press=hear(\"press\")"), true, false),
+        (toolbar("for n in [1, 2] key=n:\n          button `${n}`"), true, false),
+        (toolbar("button \"One\"\n        text \"Two\""), false, false),
+        (toolbar("button \"One\"\n        input type=\"checkbox\" aria-label=\"Two\""), true, false),
+        // The arrows stay with a select and a slider, so one button has nowhere to go.
+        (toolbar("button \"One\"\n        select aria-label=\"Two\":\n          option \"A\" value=\"a\"\n        input type=\"range\" aria-label=\"Three\""), false, false),
+        (toolbar("button \"One\"\n        button \"Two\" keydown=hear"), false, false),
+        (toolbar("button \"One\"\n        button \"Two\"\n        input aria-label=\"Find\" keydown=hear"), true, false),
+        (toolbar(&format!("column keydown=hear:\n          {}", two.replace('\n', "\n  "))), false, false),
+        (toolbar(two).replace("role=", "keydown=hear role="), false, false),
+        (toolbar(&format!("{two}\n        column popover=\"auto\":\n          column role=\"grid\" keydown=hear:\n            text \"One\" role=\"gridcell\"")), true, false),
+        (toolbar(two).replace("\"toolbar\"", "\"group\""), false, false),
+        (grid("text \"One\" role=\"gridcell\""), true, true),
+        (grid("text \"One\" role=\"rowheader\" keydown=hear"), false, false),
+        (grid("text \"One\" role=\"gridcell\"").replace("\"grid\"", "\"grid\" keydown=hear"), false, false),
+        (grid("text \"One\" role=\"cell\"").replace("\"grid\"", "\"table\""), false, false),
+    ] {
+        let compiled = group_beside_a_radio(&view);
+        let plan = Plan::new(&compiled);
+        let selection = select(&plan);
+        let script = selection.script.unwrap();
+        assert_eq!((script.widgets, script.grid), (widgets, grids), "{view}");
+        let marked = (0..plan.nodes.len() as u32)
+            .filter(|&site| selection.marker(site) == Some("data-exact-arrows"));
+        assert_eq!(marked.count(), usize::from(widgets), "{view}");
+        let page = install(script, false);
+        assert_eq!(page.contains("data-exact-arrows"), widgets, "{view}");
+        assert!(!page.contains("cancelBubble"), "{view}");
+        assert_eq!(page.contains("gridcell"), grids, "{view}");
+        // A line comment would hide the rest of the script, whose lines are joined.
+        assert!(!page.contains("/*") && !page.contains("//"), "{view}");
+    }
+}
+
+#[test]
+fn authored_widgets_need_no_grid_boundary() {
+    let compiled = group_beside_a_radio(
+        r#"row role="toolbar" keydown=hear:
+        button "First"
+        button "Next"
+        column role="grid" keydown=hear:
+          button "Cell" role="gridcell""#,
+    );
+    let page = install(select(&Plan::new(&compiled)).script.unwrap(), false);
+    assert!(!page.contains("\"grid\""), "{page}");
+}
+
+#[test]
+fn a_single_wrapped_button_needs_no_local_listener() {
+    for role in ["menu", "toolbar"] {
+        let compiled = group_beside_a_radio(&format!(
+            r#"column keydown=hear:
+        row role="{role}":
+          button "Only""#,
+        ));
+        assert!(
+            !select(&Plan::new(&compiled)).script.unwrap().own_groups,
+            "{role}"
+        );
+    }
+}
+
+#[test]
+fn only_a_group_inside_a_keydown_action_hears_the_arrows_itself() {
+    for (around, list, item, local) in [
+        (" keydown=hear", "", "", true),
+        ("", "", "", false),
+        (" keyup=hear", "", "", false),
+        (" keydown=hear", " keydown=hear", "", false),
+        (" keydown=hear", "", " keydown=hear", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state key = ""
+  action hear(value: string):
+    key = value
+  view:
+    column{around}:
+      List()
+      text key
+component List:
+  state key = ""
+  action hear(value: string):
+    key = value
+  view:
+    row role="tablist"{list}:
+      button "One" role="tab"{item}
+      button "Two" role="tab"{item}
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script;
+        assert_eq!(
+            script.is_some_and(|s| s.own_groups),
+            local,
+            "{around} {list} {item}"
+        );
+        let listens = |s| install(s, false).contains("cancelBubble");
+        assert_eq!(script.is_some_and(listens), local, "{around} {list} {item}");
     }
 }
 
@@ -388,8 +518,14 @@ component Item:
         keys: Some(Keys::Menus),
         menu: true,
         fieldset: false,
+        inert: Default::default(),
+        dialogs: false,
         replace: false,
-        ends: true,
+        menu_ends: true,
+        widgets: false,
+        grid: false,
+        own_grid: false,
+        own_groups: false,
         press: false,
     };
     assert_eq!(script, Some(expected));

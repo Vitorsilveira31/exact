@@ -15,21 +15,41 @@ public protocol ExactMediaAudioSessionActivation: Sendable {
   func deactivate()
 }
 
-/// The platform audio session: `AVAudioSession` on iOS; elsewhere there is none to activate.
+/// Each coordinator keeps one system hold from its first recording to its last.
 public struct ExactMediaSystemAudioSession: ExactMediaAudioSessionActivation {
+  #if os(iOS)
+    private typealias Holding = (policy: ExactAudioHold.Policy, hold: ExactAudioHold)
+    private let hold = OSAllocatedUnfairLock<Holding?>(initialState: nil)
+  #endif
+
   public init() {}
 
   public func activate() throws {
-    #if os(iOS) && canImport(AVFoundation)
-      let audioSession = AVAudioSession.sharedInstance()
-      try audioSession.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
-      try audioSession.setActive(true)
+    #if os(iOS)
+      try activate(.recording)
     #endif
   }
 
+  #if os(iOS)
+    func activate(_ policy: ExactAudioHold.Policy) throws {
+      try hold.withLock { current in
+        if let current {
+          guard current.policy == policy else {
+            throw ModuleCallError.busy(resource: "audioSession")
+          }
+          return
+        }
+        current = (policy, try ExactAudioHold(policy))
+      }
+    }
+  #endif
+
   public func deactivate() {
-    #if os(iOS) && canImport(AVFoundation)
-      try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    #if os(iOS)
+      hold.withLock { current in
+        current?.hold.end()
+        current = nil
+      }
     #endif
   }
 }
@@ -318,7 +338,7 @@ public final class ExactMediaSession: Sendable {
           throw ModuleCallError.declaredRefusal(reason: "The recording has no audio frames")
         }
         let duration = 1000 * Double(track.length) / track.processingFormat.sampleRate
-        #if os(iOS)
+        #if os(iOS) || os(macOS)
           let lease: String? = path
         #else
           let lease: String? = nil

@@ -1,10 +1,12 @@
-use crate::dynamic;
+use crate::links::{loader_paint, paired, BOUND_ROWS, IMAGE_ROWS};
+use crate::{dynamic, dynamic_images, style, APPKIT_LITERAL_COLOURS, DYNAMIC_LITERAL_COLOURS};
 use exact_core_plan::{
-    tabs, Links, SourceLinks, StyleColumn, DYNAMIC_SOURCES, FULL_THEME, IMAGES, IMAGE_ERRORS, TABS,
+    tabs, Declaration, Links, SourceLinks, StyleColumn, StyleUnit, DYNAMIC_SOURCES, FULL_THEME,
+    IMAGES, IMAGE_ERRORS, TABS,
 };
-use exact_plan::Plan;
+use exact_plan::{BindingsRow, Plan, Value};
 
-pub(super) const DATA: SourceLinks = DYNAMIC_SOURCES
+pub const DATA: SourceLinks = DYNAMIC_SOURCES
     .with_viewport()
     .with_geometry()
     .with_host_facts()
@@ -53,11 +55,69 @@ pub(super) const fn dynamic_theme(
 /// Dynamic windows on Apple, Linux and Windows present split routes.
 pub const fn dynamic_window(column: StyleColumn, images: bool) -> Links {
     let links = if images {
-        crate::dynamic_images(column)
+        dynamic_images(column)
     } else {
         dynamic(column)
     };
     split_readers(links, false)
+}
+
+const fn apple_column(mac: bool) -> StyleColumn {
+    if mac {
+        StyleColumn::Web
+    } else {
+        StyleColumn::Ios
+    }
+}
+
+/// Computed choices bypass the fixed metric lookup. Ask the same release table
+/// before trying the general reader for values the author wrote.
+pub const fn apple_development(mac: bool, images: bool) -> Links {
+    const fn release(mac: bool) -> &'static StyleUnit {
+        if mac {
+            APPKIT_LITERAL_COLOURS.styles.unwrap()
+        } else {
+            DYNAMIC_LITERAL_COLOURS.styles.unwrap()
+        }
+    }
+    fn parse<const MAC: bool>(p: &Plan, b: &BindingsRow, v: &Value) -> Option<Declaration> {
+        let styles = release(MAC);
+        let column = apple_column(MAC);
+        (styles.parse)(p, b, v)
+            .or_else(|| styles.metric?(p, b, v, column))
+            .or_else(|| {
+                if b.written {
+                    style::parse_in_column(p, b, v, column)
+                } else {
+                    None
+                }
+            })
+    }
+    const fn read<const MAC: bool, const ROWS: u32>(base: Links) -> StyleUnit {
+        StyleUnit {
+            metric: release(MAC).metric,
+            parse: parse::<MAC>,
+            paint: Some(&const { paired(loader_paint::<ROWS, true>()) }),
+            ..*base.styles.unwrap()
+        }
+    }
+    const PLAIN: Links = dynamic(StyleColumn::Web);
+    const PICTURES: Links = dynamic_images(StyleColumn::Web);
+    let (base, styles) = match (mac, images) {
+        (true, false) => (PLAIN, &const { read::<true, BOUND_ROWS>(PLAIN) }),
+        (true, true) => (PICTURES, &const { read::<true, IMAGE_ROWS>(PICTURES) }),
+        (false, false) => (PLAIN, &const { read::<false, BOUND_ROWS>(PLAIN) }),
+        (false, true) => (PICTURES, &const { read::<false, IMAGE_ROWS>(PICTURES) }),
+    };
+    Links {
+        styles: Some(styles),
+        ..base.in_column(apple_column(mac))
+    }
+}
+
+/// A shared Apple development host must be able to open a split route in the next plan.
+pub const fn apple_window(mac: bool, images: bool) -> Links {
+    split_readers(apple_development(mac, images), false)
 }
 
 /// A window can load a different plan on the next launch. Only per-app

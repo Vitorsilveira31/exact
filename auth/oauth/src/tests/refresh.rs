@@ -10,6 +10,7 @@ use exact_secrets::OAuthMemoryStore;
 
 fn config(idp: &TestIdp) -> AuthConfig {
     AuthConfig {
+        grant: Default::default(),
         issuer: idp.issuer().to_owned(),
         authorization_endpoint: format!("{}/oauth/authorize", idp.issuer()),
         token_endpoint: format!("{}/oauth/token", idp.issuer()),
@@ -17,6 +18,7 @@ fn config(idp: &TestIdp) -> AuthConfig {
         scopes: Vec::new(),
         callback_uri: "notes://login/callback".into(),
         access_secret: "auth.access_token".into(),
+        token_request: None,
     }
 }
 

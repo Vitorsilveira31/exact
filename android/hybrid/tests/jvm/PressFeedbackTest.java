@@ -8,7 +8,10 @@ import android.os.SystemClock;
 import android.view.MotionEvent;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
+import java.util.List;
 import kotlin.Unit;
+import kotlin.jvm.functions.Function1;
+import kotlin.jvm.functions.Function3;
 import static android.view.MotionEvent.*;
 import static exact.android.SceneKt.*;
 
@@ -136,6 +139,9 @@ final class PressFeedbackTest {
         t.expect("0.900 153 ffffffff", t.after(5000, 0), "still held");
         check(t.overlaySyncs == 2, "views over the canvas saw " + t.overlaySyncs + " changes");
         check(t.overlayFill == WHITE, "a native view over the pressed control painted the resting fill");
+        var picture = SharePicturesKt.sharePicture(t.canvas, t.button, 20000);
+        check(picture.getPixel(1, 1) == WHITE && t.button.getBgColor() == GREY,
+            "sharing must paint the pressed fill and restore the resting one");
         t.overlayFill = 0;
         t.canvas.onSceneUpdated();
         t.expect("0.900 153 ffffffff", t.after(16, 0), "held through an update");
@@ -164,6 +170,22 @@ final class PressFeedbackTest {
         t.touch(ACTION_UP, 50);
         t.expect("0.900 153 ffffffff", t.after(100, 0), "a quick tap reaches the pressed look");
         t.expect(RESTING, t.after(120, 0), "and returns");
+    }
+
+    /** An action can turn off the page of its own control. A held control turns back at once. */
+    private static void inertPage() {
+        for (boolean held : new boolean[]{false, true}) {
+            var t = all();
+            t.touch(ACTION_DOWN, 50);
+            t.after(60, 0);
+            if (!held) t.touch(ACTION_UP, 50);
+            t.port.setInert(true);
+            t.button.setInert(true);
+            t.canvas.onSceneUpdated();
+            t.expect(held ? RESTING : "0.900 153 ffffffff", t.after(60, 0), "an inert page, held " + held);
+            t.expect(held ? RESTING : "0.950 204 ffc0c0c0", t.after(60, 0), "an inert page later, held " + held);
+            t.expect(RESTING, t.after(60, 0), "an inert page at the end, held " + held);
+        }
     }
 
     private static void withoutAnimations() {
@@ -238,6 +260,80 @@ final class PressFeedbackTest {
         t.after(20, 0);
         t.touch(ACTION_UP, 50);
         t.expect("0.900 153 ffffffff", t.after(120, 0), "a tap sooner than the wait plays at once");
+    }
+
+    /** A 40 by 20 child at 10 down in the button, whose press it shows. The button has no style of its own. */
+    private static PressFeedbackTest named(SceneNode dot, int flags, float opacity, float scale, int background) {
+        var t = new PressFeedbackTest(BACKGROUND, 1f, 1f, WHITE);
+        t.scene.readPress$main(t.button, ByteBuffer.wrap(new byte[1]));
+        dot.setParentId(2);
+        dot.setY(10);
+        dot.setWidth(40);
+        dot.setHeight(20);
+        dot.setBgColor(GREY);
+        t.scene.getNodes().put(dot.getId(), dot);
+        t.button.setChildren(new int[]{dot.getId()});
+        var row = ByteBuffer.allocate(18).put((byte) (0x30 | flags)).putInt(2)
+                .putFloat(opacity).putFloat(scale).putInt(background).put((byte) 0);
+        t.scene.readPress$main(dot, row.flip());
+        check(row.position() == 17, "the child's press record left the field tag unread");
+        return t;
+    }
+
+    private static void namedChild() throws ReflectiveOperationException {
+        var dot = new SceneNode(4);
+        var t = named(dot, OPACITY | ABSOLUTE | SCALE | BACKGROUND, 0.6f, 0.5f, WHITE);
+        var ripple = ExactCanvasView.class.getDeclaredField("ripple");
+        ripple.setAccessible(true);
+        t.expect(RESTING, t.paint(10), "a named child before the press");
+        t.touch(ACTION_DOWN, 50);
+        check(((PressRipple) ripple.get(t.canvas)).getTargetId() == 0, "a ripple covered the authored press");
+        t.expect("0.750 204 ffc0c0c0", t.after(60, 10), "a named child halfway in");
+        t.expect("0.500 153 ffffffff", t.after(60, 10), "a named child of a held control");
+        t.expect(RESTING, t.paint(0), "the control took its child's style");
+        t.touch(ACTION_MOVE, 90);
+        t.expect("0.750 204 ffc0c0c0", t.after(60, 10), "a named child after the finger slid off");
+        t.expect(RESTING, t.after(60, 10), "a named child of a released control");
+        check(t.presses == 0 && t.canvas.frameForTest == null, "a slide off fired, or kept asking for frames");
+        t.touch(ACTION_UP, 90);
+
+        // The control and its child play together.
+        t.style(OPACITY, 0.5f, 1f, 0);
+        t.touch(ACTION_DOWN, 50);
+        t.expect("1.000 128 ff808080", t.after(120, 0), "the control beside its child");
+        t.expect("0.500 153 ffffffff", t.paint(10), "the child beside its control");
+        t.touch(ACTION_UP, 50);
+        t.after(120, 0);
+
+        // A press elsewhere leaves the child alone.
+        t.touch(ACTION_DOWN, 250);
+        t.expect(RESTING, t.after(120, 10), "the child of another control");
+        t.touch(ACTION_UP, 250);
+
+        // A child's scale replaces its own, so a dot that rests at nothing can appear.
+        t.touch(ACTION_DOWN, 50);
+        t.after(60, 10);
+        var press = ExactCanvasView.class.getDeclaredField("press");
+        press.setAccessible(true);
+        var resting = new GestureController.TransformState();
+        resting.setScale(0f);
+        resting.setScaleY(1f);
+        var shown = ((PressFeedback) press.get(t.canvas)).visual(4, resting);
+        check(shown.getScale() == 0.25f && shown.getScaleY() == 0.75f, "the child's scale: " + shown.getScale() + " " + shown.getScaleY());
+        t.touch(ACTION_CANCEL, 50);
+
+        for (int change = 0; change < 4; change++) {
+            var part = new SceneNode(4);
+            var c = named(part, SCALE, 1f, 0.5f, 0);
+            c.touch(ACTION_DOWN, 50);
+            c.expect("0.500 255 ff808080", c.after(120, 10), "a held child");
+            if (change == 0) c.button.setFlags(FLAG_PRESSABLE | FLAG_DISABLED);
+            if (change == 1) c.button.setGeneration(9);
+            if (change == 2) c.scene.readPress$main(part, ByteBuffer.wrap(new byte[1]));
+            if (change == 3) part.setGeneration(9);
+            c.canvas.onSceneUpdated();
+            c.expect(RESTING, c.paint(10), "change " + change + " kept the child's pressed look");
+        }
     }
 
     private static void sceneChanges() {
@@ -363,13 +459,47 @@ final class PressFeedbackTest {
         }
     }
 
+    private static ExactCanvasView canvas(SceneState scene, Function1<? super Integer, Unit> press,
+            Function3<? super Integer, ? super Integer, ? super String, Unit> heard) {
+        var context = new CanvasHandoffTest.ScrollContext();
+        context.getResources().getDisplayMetrics().density = 2f;
+        var view = new ExactCanvasView(context, scene, new TextMeasurer(1, null, null),
+                new ImageStore(), new ExactVectorRenderer(new AssetManager()), new ExactThemeState(),
+                (r, i, g) -> press.invoke(i), (i, y) -> Unit.INSTANCE,
+                (r, i, g, kind, value) -> kind == 0 ? press.invoke(i) : heard.invoke(i, kind, value), () -> Unit.INSTANCE);
+        view.setSizeForTest(800, 1400);
+        view.setAttachedToWindowForTest(true);
+        return view;
+    }
+
+    /** The list in a sheet takes the finger from an element. A drag of the sheet shares it, as every declared gesture does. */
+    private static void holdInSheet() {
+        // pointerdown, pointerup and pointercancel in scene/tables/scene.json.
+        var ends = List.of(25, 27, 69);
+        for (int to : new int[] {260, 376}) {
+            var sheet = new CanvasHandoffTest();
+            sheet.list.setHearsPointer$main(true);
+            sheet.owner(ACTION_DOWN, 316);
+            sheet.owner(ACTION_MOVE, to);
+            sheet.owner(ACTION_UP, to);
+            sheet.commits.retainAll(ends);
+            sheet.expect(sheet.commits.equals(List.of(25, to == 260 ? 69 : 27)), "a hold dragged to " + to + " " + sheet.commits);
+        }
+    }
+
     static void run() throws ReflectiveOperationException {
+        holdInSheet();
+        ContextPressTestKt.testContextPresses(PressFeedbackTest::canvas);
+        PointerInputTestKt.testPointerInput(PressFeedbackTest::canvas);
+        TouchActionTestKt.testTouchActionDirections(PressFeedbackTest::canvas);
         heldThenLifted();
         lateFrame();
         quickTap();
+        inertPage();
         withoutAnimations();
         coveredFill();
         slideOff();
+        namedChild();
         insideScroller();
         sceneChanges();
         bounds();

@@ -212,7 +212,7 @@ fn subject_reads(
                 op if exact_core_eval::reads_resource(op) => {
                     out.extend(plan.resources.get(at).map(|r| plan.str(r.name).to_string()))
                 }
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
+                op if op.reads_mutation() => {
                     out.extend(plan.mutations.get(at).map(|m| plan.str(m.name).to_string()))
                 }
                 Opcode::LoadDerive if seen.insert(at) => {

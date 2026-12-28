@@ -1,0 +1,36 @@
+type Reader = { accessibilityTextSize: bool }
+
+component App:
+  resource reader = exactViewport() as shape Reader
+  state limited = true
+  action toggle:
+    limited = !limited
+  view:
+    column padding=16 padding-top=28 gap=12 align-items="flex-start":
+      button "Limit" press=toggle appearance="auto" buttonStyle="gray" -exact-control-size="medium" testId="toggle"
+      column testId="group" -exact-max-text-size=(limited ? "xxx-large" : "none"):
+        Player(name="limited")
+      Player(name="free")
+      text (reader.accessibilityTextSize ? "Large text" : "Standard text") testId="reader"
+
+component Player:
+  props:
+    name: string
+  state rate = "1x"
+  state mode = "Play"
+  state note = "Cue"
+  action faster:
+    rate = "2x"
+  view:
+    column gap=8 align-items="flex-start":
+      row gap=12 align-items="center" flex-wrap="wrap" testId=`${name}-row`:
+        text "12:04" font="-exact-footnote" testId=`${name}-time`
+        button rate press=faster appearance="auto" buttonStyle="gray" -exact-control-size="medium" testId=`${name}-speed`
+        text "Harbour" testId=`${name}-caption`
+      row gap=8 align-items="center" flex-wrap="wrap":
+        button "Skip" press=faster appearance="auto" testId=`${name}-skip`
+        image "symbol:sf/star.fill" alt="Star" font="-exact-body" width="1em" height="1em" testId=`${name}-star`
+        select bind=mode aria-label="Mode" testId=`${name}-mode`:
+          option "Play" value="Play"
+          option "Stop" value="Stop"
+        textarea bind=note rows=1 width=108 aria-label="Note" testId=`${name}-note`

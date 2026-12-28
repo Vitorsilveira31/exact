@@ -125,6 +125,7 @@ fn admission() -> String {
                     "Literal value on the control’s CSS state or part".into()
                 }
                 _ if *id == StyleId::PressHaptic => "Requests vibration on primary pointer-down on an enabled control when the browser supports it".into(),
+                _ if *id == StyleId::DragTimeline => "Names the drag of an element, for the animations that follow it".into(),
                 _ if *id == StyleId::Mode => "Forma mode selection".into(),
                 styles::Disposition::Behaviour(why) if !nodes::keep_style("div", *id as u16, true) => {
                     format!("Accepted without effect ({why})")
@@ -133,7 +134,7 @@ fn admission() -> String {
                     "CSS `translate` for x and y offsets. Static pages refuse a nonzero z offset".into()
                 }
                 styles::Disposition::RemovalOrLayout if *id == StyleId::ExitAnimation => "Plays a finite animation on an inert copy of the departing element, or on a closing dialog or popover".into(),
-                styles::Disposition::RemovalOrLayout => "Accepted on ordinary elements. Layout changes are immediate".into(),
+                styles::Disposition::RemovalOrLayout => "Plays when an ordinary element takes another place or size. A dialog or popover changes immediately".into(),
                 styles::Disposition::MergedInto(owner) => format!("`{}`", styles::css_name(owner)),
                 styles::Disposition::Print(_) => format!("`{}`", styles::css_name(*id)),
                 styles::Disposition::Behaviour(why) | styles::Disposition::NotYet(why) => {

@@ -17,13 +17,19 @@
 //! now committed. A capability the door handed out carries the generation and the committed
 //! login it was handed out under, and a reply or a dispatch under an older one is refused.
 //!
+//! An app with several windows ([`Many`]) has an engine for each, over one partition
+//! (LLP 1172.009.001). Every window's view leaves before a change of login is answered.
+//!
 //! The door answers `exactAccount`, `exactSignIn` and `exactSignOut` itself, one operation at
 //! a time, and never waits: a sign-in's browser and token steps are the host's to run. A host
 //! pumps it after each wake and after each call into its engine, dispatches the HTTP work it
 //! hands out, runs its sign-in steps and answers the app calls it passes on.
-use crate::fence::{Engine, Fence, Fenced, FencedDirectory};
+use crate::fence::{Fence, Fenced, FencedDirectory};
 use crate::refresh::{RefreshWork, Refreshes, Resend};
 use crate::sign_in::{Attempt, Deferred, Kept, SignInWork, Slot};
+#[cfg(test)]
+use crate::windows::tests::Seed;
+use crate::windows::{asking, Account, Asked, Engines, Many, One, Windows};
 use crate::{account, Committed, DoorWork, SharedStore, Unheld};
 use exact_auth_oauth::AuthSessionController;
 use exact_auth_oauth::{AccountSnapshot, AccountState, AuthError, AuthOutcome};
@@ -76,7 +82,7 @@ pub struct DoorConfig {
     pub base: PathBuf,
     /// The secrets the app keeps (`secret.keep`, and the manifest's `auth.secret`).
     pub grants: Vec<String>,
-    /// Where each engine opens.
+    /// Where the engine of an app with one window opens.
     pub url: String,
     /// How long a partition's writer may stay silent before its start is refused.
     pub silent: Duration,
@@ -109,6 +115,11 @@ impl DoorCapability {
     /// The committed login generation it was handed out under.
     pub fn login(&self) -> u64 {
         self.login
+    }
+
+    /// The session of the window that asked.
+    pub fn window(&self) -> u64 {
+        asking(&self.inner)
     }
 
     /// The engine's own capability, for a host's record.
@@ -153,22 +164,42 @@ pub(crate) struct Under {
     refused: bool,
 }
 
-pub(crate) enum Stage {
-    Outside(Box<AccountEngine>, Under),
-    Starting(Starting<Engine>, String),
+pub(crate) enum Stage<W: Windows> {
+    /// With no window open there is no engine here, whatever the login is.
+    Outside(Box<W::Outside>, Under),
+    Starting(Starting<W::Inside>, String),
     /// A start refused while this door's last writer of the account still held its lease,
     /// tried again at [`AccountDoor::deadline`].
     Retrying(String),
-    Inside(Box<Started<Engine, Fenced>>, String),
-    Closing(Closing<Engine, Fenced>),
+    Inside(Box<Started<W::Inside, Fenced<Asked<W>>>>, String),
+    Closing(Closing<W::Inside, Fenced<Asked<W>>>),
     Failed,
 }
 
-/// The account link's door: the login, its partition and the engine over it.
-pub struct AccountDoor<'a, B, D = NativeDirectory>
+impl<W: Windows> Engines for Stage<W> {
+    fn asked(&mut self, capability: &Capability) -> Option<&mut AccountEngine> {
+        match self {
+            Stage::Outside(engines, _) => engines.asked(capability),
+            Stage::Inside(started, _) => started.engine.asked(capability),
+            _ => None,
+        }
+    }
+    fn each(&mut self, call: impl FnMut(&mut AccountEngine)) {
+        match self {
+            Stage::Outside(engines, _) => engines.each(call),
+            Stage::Inside(started, _) => started.engine.each(call),
+            _ => {}
+        }
+    }
+}
+
+/// The account link's door: the login, its partition and the engine over it, or the engines of
+/// an app's windows.
+pub struct AccountDoor<'a, B, D = NativeDirectory, W = One>
 where
     B: LeasedBackend + 'static,
     D: StoreDirectory + 'static,
+    W: Windows,
 {
     pub(crate) controller: AuthSessionController<'a, SharedStore<B>, Deferred>,
     pub(crate) backend: &'a SharedStore<B>,
@@ -177,14 +208,18 @@ where
     /// This door's own identity, which every sign-in ticket it issues carries.
     pub(crate) id: u128,
     pub(crate) config: DoorConfig,
-    opener: Opener,
+    pub(crate) windows: W,
+    #[cfg(exact_root_settings)]
+    settings: Option<crate::windows::OpenSettings>,
     directories: Directories<D>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    pub(crate) wake: Arc<dyn Fn() + Send + Sync>,
     /// The inner plan: the shapes of the account sources' rows.
     plan: Plan,
     name: String,
     /// The door's generation, which every fence of the shown engine reads.
     live: Arc<AtomicU64>,
+    #[cfg(feature = "stream-retirement")]
+    pub(crate) streams: Vec<std::rc::Weak<dyn Fn()>>,
     /// The committed login generation the shown engine opened under.
     login: u64,
     /// The committed record's persisted revision as of which the controller's snapshot was
@@ -195,7 +230,10 @@ where
     pub(crate) contended: bool,
     /// Replies delivered while the lease was held, delivered once the record reads again.
     replies: Vec<(DoorCapability, Reply)>,
-    pub(crate) stage: Stage,
+    pub(crate) stage: Stage<W>,
+    /// The login changed and the windows still show the old one: what answers the calls that
+    /// changed it, held until [`AccountDoor::views_gone`].
+    leaving: Option<Vec<(Capability, Reply)>>,
     calls: Vec<Call<DoorCapability>>,
     pub(crate) work: Vec<DoorWork>,
     /// The token exchange's hand-off with the controller.
@@ -219,6 +257,8 @@ where
     released: Option<String>,
     failure: Option<String>,
     ended: Option<Ended>,
+    #[cfg(test)]
+    pub(crate) seed: crate::windows::tests::Seed,
 }
 
 impl<'a, B: LeasedBackend + 'static> AccountDoor<'a, B> {
@@ -243,6 +283,177 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         backend: &'a SharedStore<B>,
         directories: Directories<D>,
         opener: Opener,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
+        let url = config.url.clone();
+        Self::shown_by(config, backend, directories, One { opener, url }, wake)
+    }
+
+    /// Inspect the current scene without driving the engine or pumping the door.
+    pub fn engine_ref(&self) -> Option<&AccountEngine> {
+        match &self.stage {
+            Stage::Inside(started, _) => Some(&started.engine.0),
+            Stage::Outside(engine, _) => Some(engine),
+            _ => None,
+        }
+    }
+
+    /// The engine shown now; none while a partition starts or closes.
+    pub fn engine(&mut self) -> Option<&mut AccountEngine> {
+        match &mut self.stage {
+            Stage::Inside(started, _) => Some(&mut started.engine.0),
+            Stage::Outside(engine, _) => Some(engine),
+            _ => None,
+        }
+    }
+}
+
+/// The door of an app with several windows.
+///
+/// A change of login ends every window before anything answers it, whoever made the change.
+/// The host asks [`Self::leaving`] after each call into the door. When it says so, the host
+/// takes every window's view out in the same turn, with all that the view presents, and then
+/// calls [`Self::views_gone`].
+impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a, B, D, Many> {
+    /// Load the committed login, with no network and no window open yet.
+    pub fn open_windows(
+        config: DoorConfig,
+        backend: &'a SharedStore<B>,
+        directories: Directories<D>,
+        windows: Many,
+        wake: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<Self, String> {
+        Self::shown_by(config, backend, directories, windows, wake)
+    }
+
+    /// Open window `id`, a session of the app that never was one before, at `url`. The host
+    /// then pumps. The window has an engine at once, or once the partition has started.
+    pub fn open_window(&mut self, id: u64, url: &str) {
+        let first = self.windows.vacant();
+        let wake = self.wake.clone();
+        self.windows.app().register_window(id, None, move || wake());
+        self.windows.open.insert(id, url.into());
+        if self.leaving() {
+            return;
+        }
+        if first || matches!(self.stage, Stage::Failed) {
+            // The last window's partition may still be closing: the login's stage opens after.
+            if !matches!(self.stage, Stage::Closing(_)) {
+                self.stage = self.enter_stage();
+                self.advance();
+            }
+            return;
+        }
+        let select = || select(&self.config);
+        let opened = match &mut self.stage {
+            Stage::Inside(started, key) => {
+                let kept = read_account_kept(&self.config.base, key);
+                let account = Account {
+                    key,
+                    kept: &kept,
+                    #[cfg(exact_root_settings)]
+                    settings: self.settings,
+                };
+                self.windows.inside(&mut started.engine, &select, &account)
+            }
+            Stage::Outside(engines, _) => {
+                let engine = self.windows.one_outside(id, url, &select);
+                engine.map(|engine| drop(engines.insert(id, engine)))
+            }
+            _ => Ok(()),
+        };
+        if let Err(why) = opened {
+            self.failure = Some(why);
+        }
+    }
+
+    /// Window `id` closed: what it asked for ends with it, its sign-in too, and its admitted
+    /// edits are still saved. When it was the last, the partition closes once they are; the
+    /// login stays.
+    pub fn close_window(&mut self, id: u64) {
+        if self.windows.open.remove(&id).is_none() {
+            return;
+        }
+        self.windows.app().unregister_window(id);
+        self.forget(id);
+        match &mut self.stage {
+            Stage::Inside(started, _) => started.engine.close(id),
+            Stage::Outside(engines, _) => drop(engines.remove(&id)),
+            _ => {}
+        }
+        if self.windows.vacant() && !self.leaving() {
+            #[cfg(test)]
+            if self.seed == Seed::FencesLast {
+                self.raise_generation();
+            }
+            self.leave();
+        }
+    }
+
+    /// Drop what window `id` asked for and no answer reached.
+    fn forget(&mut self, id: u64) {
+        #[cfg(test)]
+        if self.seed == Seed::KeepsWork {
+            return;
+        }
+        self.work.retain(|work| work.capability.window() != id);
+        self.calls.retain(|call| call.capability.window() != id);
+        self.refresh.forget(id);
+        if (self.attempt.as_ref()).is_some_and(|attempt| asking(&attempt.call) == id) {
+            self.drop_sign_in();
+        }
+    }
+
+    /// The engine of window `id`, to inspect; none while it has none open.
+    pub fn window(&self, id: u64) -> Option<&AccountEngine> {
+        match &self.stage {
+            Stage::Inside(started, _) => started.engine.window(id).map(|engine| &engine.0),
+            Stage::Outside(engines, _) => engines.get(&id),
+            _ => None,
+        }
+    }
+
+    /// The engine of window `id`, to call into; none while it has none open, or shows a login
+    /// that ended.
+    pub fn window_mut(&mut self, id: u64) -> Option<&mut AccountEngine> {
+        match &mut self.stage {
+            _ if self.leaving.is_some() => None,
+            Stage::Inside(started, _) => started.engine.engine(id).map(|engine| &mut engine.0),
+            Stage::Outside(engines, _) => engines.get_mut(&id),
+            _ => None,
+        }
+    }
+
+    /// [`Self::read_landed`] for window `id` alone.
+    pub fn window_read_landed(&self, id: u64) -> bool {
+        matches!(&self.stage, Stage::Inside(started, _) if started.engine.read_landed(id))
+    }
+
+    /// No window shows the login that ended any more: answer the calls that changed it, whose
+    /// engines nothing else follows from, and open each window on the login that is now
+    /// committed.
+    pub fn views_gone(&mut self) {
+        if let Some(answers) = self.leaving.take() {
+            // The place a window was opened for belongs to the login that ended.
+            for url in self.windows.open.values_mut() {
+                *url = "/".into();
+            }
+            for (call, reply) in answers {
+                self.hand(&call, reply);
+            }
+            self.leave();
+        }
+    }
+}
+
+impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
+    AccountDoor<'a, B, D, W>
+{
+    fn shown_by(
+        config: DoorConfig,
+        backend: &'a SharedStore<B>,
+        directories: Directories<D>,
+        windows: W,
         wake: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
         let opened =
@@ -277,12 +488,17 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             plan: opened.plan().clone(),
             name: opened.declaration().name.clone(),
             config,
-            opener,
+            windows,
+            #[cfg(exact_root_settings)]
+            settings: None,
             directories,
             wake,
             live: Arc::new(AtomicU64::new(0)),
+            #[cfg(feature = "stream-retirement")]
+            streams: Vec::new(),
             login: 0,
             stage: Stage::Failed,
+            leaving: None,
             calls: Vec::new(),
             work: Vec::new(),
             slot,
@@ -298,9 +514,17 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             released: None,
             failure: None,
             ended: None,
+            #[cfg(test)]
+            seed: Default::default(),
         };
-        door.stage = door.enter();
+        door.stage = door.enter_stage();
         Ok(door)
+    }
+
+    /// Select a store for each partition before pumping or opening any windows.
+    #[cfg(exact_root_settings)]
+    pub fn set_account_settings(&mut self, open: crate::windows::OpenSettings) {
+        self.settings = Some(open);
     }
 
     pub fn snapshot(&self) -> &AccountSnapshot {
@@ -310,6 +534,12 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// The door's own identity, drawn at random when it opened: no two doors share one.
     pub fn id(&self) -> u128 {
         self.id
+    }
+
+    /// Whether the login changed and the windows still show the old one. Until
+    /// [`AccountDoor::views_gone`] the door hands nothing out and answers nothing.
+    pub fn leaving(&self) -> bool {
+        W::LEAVES_FIRST && self.leaving.is_some()
     }
 
     /// The door's generation: every capability handed out before it last rose is refused.
@@ -344,8 +574,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         Some((account_root(&self.config.base, key)?, self.fence()))
     }
 
-    /// Stop accepting input and drain this window's writer without changing the login.
-    pub fn begin_close(mut self) -> Option<Closing<Engine, Fenced>> {
+    /// Stop accepting input and drain the partition's writer without changing the login.
+    pub fn begin_close(mut self) -> Option<Closing<W::Inside, Fenced<Asked<W>>>> {
         self.drop_sign_in();
         match std::mem::replace(&mut self.stage, Stage::Failed) {
             Stage::Inside(started, _) => {
@@ -355,20 +585,6 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             Stage::Closing(closing) => Some(closing),
             _ => None,
         }
-    }
-
-    /// Inspect the current scene without driving the engine or pumping the door.
-    pub fn engine_ref(&self) -> Option<&AccountEngine> {
-        match &self.stage {
-            Stage::Inside(started, _) => Some(&started.engine.0),
-            Stage::Outside(engine, _) => Some(engine),
-            _ => None,
-        }
-    }
-
-    /// The engine shown now; none while a partition starts or closes.
-    pub fn engine(&mut self) -> Option<&mut AccountEngine> {
-        current(&mut self.stage)
     }
 
     /// Why the last partition start was refused, until a start succeeds.
@@ -389,7 +605,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// Whether nothing waits on a writer or a retry: a host waits for a wake, or until
     /// [`Self::deadline`], only while this is false.
     pub fn settled(&self) -> bool {
-        if self.contended || self.refresh.waiting() {
+        if self.contended || self.leaving() || self.refresh.waiting() {
             return false;
         }
         match &self.stage {
@@ -465,6 +681,9 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// lease another holder has is read again at the next pump, account work waiting.
     pub fn pump(&mut self) {
         self.follow();
+        if self.leaving() {
+            return;
+        }
         if self.contended {
             return self.advance();
         }
@@ -483,14 +702,28 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         if self.retry.is_some_and(|at| Instant::now() >= at) {
             self.retry = None;
             if let Stage::Retrying(_) = self.stage {
-                self.stage = self.enter();
+                self.stage = self.enter_stage();
             }
         }
         self.advance();
+        let shares = true;
+        #[cfg(test)]
+        let shares = shares && self.seed != Seed::SharesNothing;
+        if shares {
+            W::share(&mut self.stage);
+        }
         // Answering a call can deliver to the engine and release more work and calls.
         loop {
             self.collect_work();
-            if !self.answer_calls() {
+            let answered = self.answer_calls();
+            // The engines of a login that ended are asked nothing more.
+            let ended = self.leaving();
+            #[cfg(test)]
+            let ended = ended && self.seed != Seed::AsksOn;
+            if ended {
+                return;
+            }
+            if !answered {
                 break;
             }
         }
@@ -498,7 +731,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             Stage::Inside(started, _) => {
                 started.pump();
             }
-            Stage::Outside(engine, _) => refuse_outside(engine),
+            Stage::Outside(engines, _) => engines.each(refuse_outside),
             _ => {}
         }
         self.advance();
@@ -509,7 +742,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// all until the host retries at [`Self::deadline`].
     pub fn take_outbound(&mut self) -> Outbound {
         self.pump();
-        if self.contended {
+        if self.contended || self.leaving() {
             return Outbound::default();
         }
         // A writer answer or a newly opened partition can release work after
@@ -583,24 +816,22 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             reply => reply,
         };
         let (committed, opened) = (&self.committed, self.opened);
-        let Some(engine) = current(&mut self.stage) else {
+        let key = self.partition().map(str::to_owned);
+        let Some(engine) = self.stage.asked(&capability.inner) else {
             return Verdict::StaleGeneration;
         };
         let (mut reply, mut verdict) = (Some(reply), Verdict::StaleGeneration);
-        let mut kept_bytes: Option<Vec<u8>> = None;
         let held = committed.holding(opened, false, &mut || {
             if let Some(reply) = reply.take() {
                 verdict = engine.deliver(&capability.inner, reply);
-                if verdict == Verdict::Accepted {
-                    kept_bytes = engine.take_kept();
+                let kept = (verdict == Verdict::Accepted).then(|| engine.take_kept());
+                if let (Some(bytes), Some(key)) = (kept.flatten(), &key) {
+                    write_account_kept(&self.config.base, key, &bytes);
                 }
             }
         });
         match (held, reply) {
             (Ok(()), _) => {
-                if let (Some(bytes), Stage::Inside(_, key)) = (kept_bytes, &self.stage) {
-                    write_account_kept(&self.config.base, key, &bytes);
-                }
                 if let Some(resend) = &capability.resend {
                     resend.answered();
                 }
@@ -634,14 +865,20 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// Whether the shown engine still admits an answer to `capability`'s request: one it
     /// cancelled or superseded, under the same login and generation, it does not.
     pub(crate) fn admitted(&mut self, capability: &DoorCapability) -> bool {
-        current(&mut self.stage).is_some_and(|engine| engine.admit(&capability.inner).is_ok())
+        let engine = self.stage.asked(&capability.inner);
+        engine.is_some_and(|engine| engine.admit(&capability.inner).is_ok())
     }
 
-    pub(crate) fn capability(&self, inner: Capability, credentialed: bool) -> DoorCapability {
-        DoorCapability {
-            door: self.id,
-            generation: self.generation(),
-            login: self.controller.snapshot().generation,
+    /// Makes the capabilities the door hands out now.
+    pub(crate) fn capabilities(
+        &self,
+    ) -> impl Fn(Capability, bool) -> DoorCapability + use<B, D, W> {
+        let (door, generation) = (self.id, self.generation());
+        let login = self.controller.snapshot().generation;
+        move |inner, credentialed| DoorCapability {
+            door,
+            generation,
+            login,
             credentialed,
             inner,
             resend: None,
@@ -673,10 +910,9 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// Answer the account calls the engine released; whether there were any.
     fn answer_calls(&mut self) -> bool {
         let generation = self.generation();
-        let Some(engine) = current(&mut self.stage) else {
-            return false;
-        };
-        let calls = engine.take_calls();
+        let mut calls = Vec::new();
+        self.stage
+            .each(|engine| calls.append(&mut engine.take_calls()));
         let answered = !calls.is_empty();
         for call in calls {
             // An earlier call of this batch retired the engine that asked: the rest are fenced.
@@ -698,11 +934,14 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
                     if outcome.is_ok() {
                         self.end_sign_in();
                     }
+                    if W::LEAVES_FIRST {
+                        self.follow_failed(&outcome);
+                    }
                     let outcome = outcome.unwrap_or_else(AuthOutcome::from);
                     self.conclude(&call.source, &call.capability, &outcome);
                 }
                 _ => {
-                    let capability = self.capability(call.capability, false);
+                    let capability = self.capabilities()(call.capability, false);
                     self.calls.push(Call {
                         capability,
                         target: call.target,
@@ -734,13 +973,51 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     pub(crate) fn conclude(&mut self, source: &str, call: &Capability, outcome: &AuthOutcome) {
         let moving = self.moving();
         if moving {
-            self.live.fetch_add(1, SeqCst);
+            self.raise_generation();
         }
         let reply = self.reply(source, |p, t| account::outcome_value(p, t, outcome));
+        #[cfg(test)]
+        if self.seed == Seed::AnswersFirst {
+            self.hand(call, reply.clone());
+        }
+        if W::LEAVES_FIRST && moving {
+            self.depart();
+        }
+        if let Some(answers) = self.leaving.as_mut().filter(|_| W::LEAVES_FIRST) {
+            return answers.push((call.clone(), reply));
+        }
         self.hand(call, reply);
         if moving {
             self.leave();
         }
+    }
+
+    /// A sign-out that failed can have written the record before it did: the record decides
+    /// whether the windows stay. One refused for the store's lease wrote nothing. While the
+    /// record cannot be read, the windows leave, and open again on the login it then shows.
+    fn follow_failed(&mut self, outcome: &Result<AuthOutcome, AuthError>) {
+        #[cfg(test)]
+        if self.seed == Seed::ByOutcome {
+            return;
+        }
+        if outcome
+            .as_ref()
+            .is_err_and(|why| *why != AuthError::StorageBusy)
+        {
+            let _ = self.verify();
+            if self.contended {
+                self.raise_generation();
+                self.depart();
+            }
+        }
+    }
+
+    /// Wait for the host to take every window's view out. Nothing the engines asked for is
+    /// handed out meanwhile.
+    fn depart(&mut self) {
+        self.drop_sign_in();
+        self.refresh.detach();
+        self.leaving.get_or_insert_default();
     }
 
     /// The record the plan's row for `source` declares, as a call's answer.
@@ -764,22 +1041,33 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
 
     /// Answer the engine shown now, which asked.
     fn hand(&mut self, capability: &Capability, reply: Reply) {
-        if let Some(engine) = current(&mut self.stage) {
+        if let Some(engine) = self.stage.asked(capability) {
             engine.deliver(capability, reply);
         }
     }
 
     /// Retire the engine when the committed login is not the one it shows.
     fn reconcile(&mut self) {
-        if self.moving() {
+        if !self.leaving() && self.moving() {
             self.retire();
+        }
+    }
+
+    fn raise_generation(&mut self) {
+        self.live.fetch_add(1, SeqCst);
+        #[cfg(feature = "stream-retirement")]
+        for stop in self.streams.drain(..).filter_map(|weak| weak.upgrade()) {
+            stop();
         }
     }
 
     /// Retire the shown engine. The generation rises before anything else: whatever the old
     /// engine posts, is answered or sends from now on is refused, on the writer's thread too.
     fn retire(&mut self) {
-        self.live.fetch_add(1, SeqCst);
+        self.raise_generation();
+        if W::LEAVES_FIRST {
+            return self.depart();
+        }
         self.refresh.detach();
         self.leave();
     }
@@ -789,6 +1077,9 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// opened, even with the same login (a write that failed after it began, say): an engine
     /// outside is then opened again under the revision read, so its work is not left fenced.
     fn moving(&self) -> bool {
+        if self.windows.vacant() {
+            return false;
+        }
         let snapshot = self.controller.snapshot();
         let wanted = (snapshot.state == AccountState::SignedIn).then_some(&snapshot.account_key);
         match &self.stage {
@@ -829,11 +1120,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             Stage::Starting(_, key) | Stage::Retrying(key) => {
                 self.released = Some(key);
                 self.retry = None;
-                self.enter()
+                self.enter_stage()
             }
             Stage::Outside(..) | Stage::Failed => {
                 self.retry = None;
-                self.enter()
+                self.enter_stage()
             }
         };
         self.advance();
@@ -853,7 +1144,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
                         // The writer let its lease go: a refusal from now on is another's.
                         self.released = None;
                         self.ended = Some(ended);
-                        self.stage = self.enter();
+                        self.stage = self.enter_stage();
                         continue;
                     }
                 },
@@ -863,16 +1154,19 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         }
     }
 
-    fn inside(&mut self, started: Started<Engine>, key: String) -> Stage {
+    fn inside(&mut self, started: Started<W::Inside>, key: String) -> Stage<W> {
         let fence = self.fence();
         let mut started = started.with_door(move |writer| Fenced::new(writer, fence));
-        let kept = read_account_kept(&self.config.base, &key);
-        if let Err(refusal) = started
-            .engine
-            .0
-            .open_kept_for_account(&self.config.url, &key, &kept)
-        {
-            self.failure = Some(format!("{refusal:?}"));
+        let account = Account {
+            #[cfg(exact_root_settings)]
+            settings: self.settings,
+            kept: &read_account_kept(&self.config.base, &key),
+            key: &key,
+        };
+        let select = || select(&self.config);
+        let opened = self.windows.inside(&mut started.engine, &select, &account);
+        if let Err(why) = opened {
+            self.failure = Some(why);
         }
         started.post_released();
         (self.retries, self.refused, self.released) = (0, None, None);
@@ -886,11 +1180,22 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     }
 
     /// The stage the committed login asks for, read again: its partition when signed in.
-    fn enter(&mut self) -> Stage {
+    fn enter_stage(&mut self) -> Stage<W> {
         let _ = self.verify();
         let snapshot = self.controller.snapshot().clone();
+        let renews = snapshot.generation != self.login;
+        #[cfg(test)]
+        let renews = renews && self.seed != Seed::KeepsSettings;
+        if renews {
+            self.windows.renew();
+        }
         (self.login, self.opened) = (snapshot.generation, self.verified);
-        if snapshot.state == AccountState::SignedIn {
+        if snapshot.state == AccountState::SignedIn && !self.windows.vacant() {
+            if W::LEAVES_FIRST && self.contended {
+                // The login may have ended: its rows wait until the record reads again.
+                self.retry = Some(Instant::now() + RETRY);
+                return Stage::Retrying(snapshot.account_key);
+            }
             match self.start(&snapshot) {
                 Ok(starting) => return Stage::Starting(starting, snapshot.account_key),
                 Err(why) => return self.refused(why, snapshot.account_key),
@@ -903,7 +1208,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
     /// is waited for: tried again shortly, a bounded number of times, with no engine shown.
     /// Any other refusal (another session holds the partition, the disk is full, the files
     /// are denied, the writer was silent) goes outside, and the account record says why.
-    fn refused(&mut self, why: StartRefused, key: String) -> Stage {
+    fn refused(&mut self, why: StartRefused, key: String) -> Stage<W> {
         let busy = matches!(why.why, Why::Store(Refused::Store(Refusal::Busy)));
         let own = busy && self.released.as_deref() == Some(key.as_str());
         self.refused = Some(why);
@@ -919,7 +1224,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         self.outside(true)
     }
 
-    fn outside(&mut self, refused: bool) -> Stage {
+    fn outside(&mut self, refused: bool) -> Stage<W> {
         let snapshot = self.controller.snapshot();
         let under = Under {
             state: snapshot.state,
@@ -927,17 +1232,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             login: snapshot.generation,
             refused,
         };
-        let opened = self.decode().map_err(|e| e.to_string()).and_then(|plan| {
-            let selection = CollectionLinks::for_admitted_plan(&plan).select(plan)?;
-            let app_id = selection.plan().plan().app_id.clone();
-            let mut engine = (self.opener)(selection, Launched { app_id, epoch: 0 })?;
-            engine
-                .open(&self.config.url)
-                .map_err(|refusal| format!("{refusal:?}"))?;
-            Ok(engine)
-        });
-        match opened {
-            Ok(engine) => Stage::Outside(Box::new(engine), under),
+        match self.windows.outside(&|| select(&self.config)) {
+            Ok(engines) => Stage::Outside(Box::new(engines), under),
             Err(why) => {
                 self.failure = Some(why);
                 Stage::Failed
@@ -945,19 +1241,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
         }
     }
 
-    fn decode(&self) -> Result<CollectionPlan, PlanError> {
-        CollectionPlan::decode_with_account(
-            &self.config.envelope,
-            Admission::Open,
-            self.config.read,
-        )
-    }
-
     /// Start the account's partition. Its directory refuses every commit once this login's
     /// generation has passed, so the writer's thread fences what was posted before it rose.
-    fn start(&mut self, snapshot: &AccountSnapshot) -> Result<Starting<Engine>, StartRefused> {
+    fn start(&mut self, snapshot: &AccountSnapshot) -> Result<Starting<W::Inside>, StartRefused> {
         let account = AccountDirectory::new(&self.config.base, &snapshot.account_key)?;
-        let plan = self.decode().map_err(|error| StartRefused {
+        let plan = decode(&self.config).map_err(|error| StartRefused {
             name: self.name.clone(),
             path: account.path().into(),
             why: Why::Envelope(error.to_string()),
@@ -971,7 +1259,6 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             collection: CollectionLinks::for_admitted_plan(&plan),
             writer,
         };
-        let opener = self.opener.clone();
         // The door keeps its own wake for future starts. Track just this
         // writer's copies, including one held past a startup timeout.
         let wake = Arc::new(self.wake.clone());
@@ -985,17 +1272,18 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'a
             descriptor,
             self.config.silent,
             move || wake(),
-            move |launched, selection| opener(selection, launched).map(Engine),
+            self.windows.start(),
         )
     }
 }
 
-pub(crate) fn current(stage: &mut Stage) -> Option<&mut AccountEngine> {
-    match stage {
-        Stage::Outside(engine, _) => Some(engine),
-        Stage::Inside(started, _) => Some(&mut started.engine.0),
-        _ => None,
-    }
+fn decode(config: &DoorConfig) -> Result<CollectionPlan, PlanError> {
+    CollectionPlan::decode_with_account(&config.envelope, Admission::Open, config.read)
+}
+
+fn select(config: &DoorConfig) -> Result<SelectedCollection, String> {
+    let plan = decode(config).map_err(|error| error.to_string())?;
+    CollectionLinks::for_admitted_plan(&plan).select(plan)
 }
 
 /// Maximum size of an account-scoped `kept.exkp` image read from disk (`LLP 1162.000` D2).
@@ -1162,7 +1450,12 @@ fn refuse_outside(engine: &mut AccountEngine) {
     }
 }
 
-impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> Drop for AccountDoor<'_, B, D> {
+impl<B, D, W> Drop for AccountDoor<'_, B, D, W>
+where
+    B: LeasedBackend + 'static,
+    D: StoreDirectory + 'static,
+    W: Windows,
+{
     /// A door that goes away lets the store's sign-in go with it.
     fn drop(&mut self) {
         self.backend.logins().release(self.id);

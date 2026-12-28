@@ -9,6 +9,8 @@
 //! native calls, so this crate holds no unsafe code.
 #![forbid(unsafe_code)]
 
+#[cfg(all(target_os = "android", feature = "surfaces"))]
+mod drawn;
 mod facts;
 mod host;
 mod hosted;
@@ -24,6 +26,8 @@ mod save;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 mod vulkan;
 
+#[cfg(all(target_os = "android", feature = "surfaces"))]
+pub use drawn::{make, Drawn, DrawnProduct, Surfaces};
 #[cfg(target_os = "android")]
 pub use exact_android_shell::android;
 pub use exact_android_shell::boundary::Surface as SurfaceStage;
@@ -31,7 +35,9 @@ pub use exact_game_host::{MobileAudioController, INITIAL_AUDIO_BACKOFF, MAX_AUDI
 pub use facts::facts_from_holder_pixels;
 #[cfg(any(target_os = "android", target_os = "linux"))]
 pub use host::PlatformClocks;
-pub use host::{AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, ANDROID_FORMAT, OUTPUTS};
+pub use host::{
+    AndroidClocks, AndroidFrameHost, AndroidSurfaceOps, Envelopes, ANDROID_FORMAT, OUTPUTS,
+};
 pub use hosted::{
     chosen, host_facts, posted, FrameReading, Hosted, HostedWithAssets, Readings, Registered,
 };

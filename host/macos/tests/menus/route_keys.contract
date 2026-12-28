@@ -1,0 +1,43 @@
+routes nav:
+  home "/":
+    detail "/detail":
+      info "/detail/info"
+      form "/detail/form"
+component App:
+  state log = "-"
+  action add(text: string):
+    log = log + text
+  action detail:
+    nav = push(nav, "/detail")
+  action inspect:
+    nav = push(nav, "/detail/info")
+  action edit:
+    nav = push(nav, "/detail/form")
+  action pop:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="pop" width="100%" height="100%":
+      text log testId="log" position="absolute" top=0 left=0 z-index=9
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0:
+            button "Detail" press=detail testId="open-detail"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` testId="detail" position="absolute" inset=0:
+            button "On the page" aria-keyshortcuts="k Meta+K" press=add("p")
+            button "Behind" aria-keyshortcuts="j Meta+J" press=add("b")
+            button "Inspect" press=inspect testId="open-info"
+            button "Edit" press=edit testId="open-form"
+        if e.name == "info":
+          column navigationKey=`${e.id}` navigationPresentation="modal" navigationInspector=true testId="info" position="absolute" inset=0:
+            button "In the inspector" aria-keyshortcuts="i Meta+I" press=add("i")
+        if e.name == "form":
+          column navigationKey=`${e.id}` navigationPresentation="modal" testId="form" position="absolute" inset=0:
+            button "In the sheet" aria-keyshortcuts="k Meta+K" press=add("s")
+            button "Also in the sheet" aria-keyshortcuts="u Meta+U" press=add("u")
+            button "Tip" popovertarget="tip" testId="open-tip"
+            button "Ask" command="show-modal" commandfor="ask" testId="open-ask"
+            column id="tip" popover="manual" width=200 height=100 testId="tip":
+              button "In tip" aria-keyshortcuts="k Meta+K" press=add("t")
+            dialog id="ask" aria-label="Ask" testId="ask":
+              button "In the dialog" aria-keyshortcuts="k Meta+K" press=add("d")

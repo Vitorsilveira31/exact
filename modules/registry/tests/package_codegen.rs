@@ -18,9 +18,9 @@ use exact_module_schema::{CallbackDecl, ModuleSchema, TypeRef};
 use std::collections::BTreeMap;
 
 /// Roster packages that declare more than one slice.
-const MULTI_SLICE_PACKAGES: usize = 8;
+const MULTI_SLICE_PACKAGES: usize = 13;
 /// Roster slices whose siblings reach a type they do not.
-const SLICES_WITH_FOREIGN_TYPES: usize = 13;
+const SLICES_WITH_FOREIGN_TYPES: usize = 34;
 
 fn slices(schema: &ModuleSchema) -> Vec<&str> {
     schema.slices.iter().map(|s| s.name.as_str()).collect()
@@ -107,8 +107,8 @@ fn pascal(id: &str) -> String {
 }
 
 /// The argument types, callback handles and interface a Kotlin or Swift file of `slice`
-/// declares, derived from the slice's operations.
-fn slice_names(schema: &ModuleSchema, slice: &str) -> Vec<String> {
+/// declares, derived from the slice's operations. Swift also declares the options of a stream.
+fn slice_names(schema: &ModuleSchema, slice: &str, is_swift: bool) -> Vec<String> {
     let prefix = pascal(&schema.package_id);
     let mut names = Vec::new();
     for op in schema.operations.iter().filter(|o| o.slice == slice) {
@@ -119,6 +119,11 @@ fn slice_names(schema: &ModuleSchema, slice: &str) -> Vec<String> {
                 "{prefix}_{op_name}_{}Callback",
                 upper_first(&cb.name)
             ));
+        }
+    }
+    for stream in schema.streams.iter().filter(|s| s.slice == slice) {
+        if is_swift && !stream.args.is_empty() {
+            names.push(format!("{prefix}_{}StreamInput", upper_first(&stream.name)));
         }
     }
     names.push(format!("{prefix}{}Slice", pascal(slice)));
@@ -201,7 +206,7 @@ fn package_failures(schema: &ModuleSchema, files: &[GeneratedFile]) -> Vec<Strin
     for slice in &all {
         let p = format!("{dir}/{prefix}_{slice}.{ext}");
         if let Some(file) = by_path.get(p.as_str()) {
-            failures.extend(audit(file, &slice_names(schema, slice)));
+            failures.extend(audit(file, &slice_names(schema, slice, is_swift)));
         } else {
             failures.push(format!("{}: missing {p}", schema.package_id));
         }
@@ -216,10 +221,10 @@ fn single_slice_failures(schema: &ModuleSchema, slice: &str) -> Vec<String> {
     let with = |own: Vec<String>| -> Vec<String> { types.iter().cloned().chain(own).collect() };
     let mut failures = audit(
         &generate_kotlin(schema, slice).unwrap(),
-        &with(slice_names(schema, slice)),
+        &with(slice_names(schema, slice, false)),
     );
     let swift = generate_swift6(schema, slice, "ExactModules").unwrap();
-    failures.extend(audit(&swift, &with(slice_names(schema, slice))));
+    failures.extend(audit(&swift, &with(slice_names(schema, slice, true))));
     let rust = generate_rust(schema, slice).unwrap();
     failures.extend(audit(&rust, &with(rust_slice_names(schema, slice))));
     failures
@@ -284,6 +289,7 @@ fn every_single_slice_file_declares_exactly_what_its_slice_reaches_and_owns() {
         "@exact/webview:embed",
         "@exact/webview:partitioned",
         "@exact/webview:browser",
+        "@exact/notifications:settings",
         "@exact/media:camera",
     ] {
         assert!(with_foreign.iter().any(|s| s == slice), "{slice}");
@@ -353,7 +359,7 @@ fn seeded_missing_and_extra_declarations_are_refused() {
     });
     let mut handles = 0;
     let handle = (slices(&with_callback).into_iter())
-        .flat_map(|slice| slice_names(&with_callback, slice))
+        .flat_map(|slice| slice_names(&with_callback, slice, false))
         .find(|n| n.ends_with("Callback"))
         .expect("operation with callback must generate a Callback handle");
     for mut files in [

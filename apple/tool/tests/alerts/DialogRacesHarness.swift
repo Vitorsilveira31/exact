@@ -1,124 +1,6 @@
 import Foundation
 import UIKit
 
-func exact_snapshot_side_text(
-  _ raw: UnsafeRawPointer?, _ table: UInt32, _ id: UInt64, _ count: UnsafeMutablePointer<Int>?
-) -> UnsafePointer<UInt8>? {
-  count?.pointee = 0
-  return nil
-}
-func exact_session_native_decision(
-  _ session: UnsafeMutableRawPointer?, _ out: UnsafeMutablePointer<ExactSceneNativeDecision>?
-) -> Bool {
-  guard let session, let out else { return false }
-  let bridge = Unmanaged<DialogCommandBridge>.fromOpaque(session).takeUnretainedValue()
-  guard let decision = bridge.nextDecision else { return false }
-  bridge.nextDecision = nil
-  out.pointee = decision
-  return true
-}
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {
-  "Dialog"
-}
-
-final class DialogCommandBridge {
-  var queued: [(UInt32, Bool)] = []
-  var popovers: [(UInt32, UInt32, UInt32, UInt32, UInt32)] = []
-  var stacks: [[UInt32]] = []
-  var nextDecision: ExactSceneNativeDecision?
-}
-
-func takeDialogCommands(
-  _ session: UnsafeMutableRawPointer,
-  _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
-  _ ctx: UnsafeMutableRawPointer?,
-  _ recv: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
-) -> Bool {
-  let bridge = Unmanaged<DialogCommandBridge>.fromOpaque(session).takeUnretainedValue()
-  let items = bridge.queued
-  bridge.queued.removeAll()
-  for (node, opens) in items { recv(ctx, node, opens ? 1 : 2, 0, 0, 0) }
-  for (node, code, generation, source, mount) in bridge.popovers {
-    recv(ctx, node, code, generation, source, mount)
-  }
-  bridge.popovers.removeAll()
-  return true
-}
-
-func publishDialogStack(
-  _ session: UnsafeMutableRawPointer, _ ptr: UnsafePointer<UInt32>?, _ count: Int
-) {
-  let bridge = Unmanaged<DialogCommandBridge>.fromOpaque(session).takeUnretainedValue()
-  if let ptr, count > 0 {
-    bridge.stacks.append(Array(UnsafeBufferPointer(start: ptr, count: count)))
-  } else {
-    bridge.stacks.append([])
-  }
-}
-
-final class SceneContent: UIView { weak var host: SessionView? }
-
-final class Snapshot {
-  let raw = UnsafeMutableRawPointer.allocate(byteCount: 1, alignment: 1)
-  deinit { raw.deallocate() }
-  var header = ExactSceneHeader()
-  var all: [UInt32] = []
-  var dialogs: [UInt32: ExactSceneDialog] = [:]
-  var parts: [UInt32: ExactSceneDialogPart] = [:]
-  var invocations: [UInt32: ExactSceneInvocation] = [:]
-  var nodes: [UInt32: ExactSceneNode] = [:]
-  var names: [UInt32: String] = [:]
-  func subtree(_ roots: [UInt32]) -> [UInt32] { [] }
-  func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func name(_ id: UInt32) -> String { names[id] ?? "Sheet" }
-  func text(_ id: UInt32) -> String { "" }
-  func inert(_ id: UInt32) -> Bool { false }
-  func nativeTarget(_ id: UInt32) -> NativeTarget? {
-    nodes[id].map {
-      NativeTarget(
-        target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation))
-    }
-  }
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    switch table {
-    case .dialog: return dialogs[id] as? T
-    case .dialogpart: return parts[id] as? T
-    case .invocation: return invocations[id] as? T
-    case .paint, .paintorder: return nil
-    }
-  }
-}
-
-final class SessionView: UIView {
-  var session: UnsafeMutableRawPointer?
-  var snapshot: Snapshot? = Snapshot()
-  var views: [UInt32: UIView] = [:]
-  var departingLayers = Set<CALayer>()
-  var events: [(UInt32, SceneNativeEvent)] = []
-  var lastClose: ExactSceneTarget?
-  lazy var dialogues = DialogHost(self)
-  func worked(_ kind: String, _ id: UInt32) {}
-  func refuse(_ msg: String) {}
-  @discardableResult func nativeInput(
-    _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
-    reportError: Bool = true
-  ) -> Bool {
-    if kind == .close { lastClose = input.target }
-    events.append((input.target.node, kind))
-    return true
-  }
-}
-
-extension DialogHost {
-  func installDefault(
-    _ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController
-  ) {}
-  func allowsRetiredAlertHandler() -> Bool { false }
-  func auditDialogDetached(_ host: SessionView) {}
-  func auditDialogInnerCover(_ content: SceneContent) {}
-  func auditDialogFocus(_ phase: String, _ labels: [String]) {}
-}
-
 @main
 final class ProbeAppDelegate: UIResponder, UIApplicationDelegate {
   func application(
@@ -194,12 +76,43 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           && d.controllers[id]?.isBeingPresented == false
       }
     }
+    func presentedTags() -> [UInt32] {
+      guard let first = rootVC.presentedViewController else { return [] }
+      return sequence(first: first, next: \.presentedViewController).map { UInt32($0.view.tag) }
+    }
     func clearRoot() async {
       if rootVC.presentedViewController != nil {
         rootVC.dismiss(animated: false)
         _ = await waitUntil { rootVC.presentedViewController == nil }
       }
       await drain()
+    }
+
+    if shouldRun("banner_owner") {
+      registerSheet(1)
+      registerSheet(2, kind: 3)
+      registerSheet(3)
+      s.dialogs[2]?.closedby = 0
+      s.paint[2] = ExactScenePaint(background_light: 255)
+      d.refresh(replaced: [], animated: false)
+
+      s.parents = [2: 1, 3: 1]
+      d.show(1, animated: false)
+      await waitShown(1)
+      d.show(3, animated: false)
+      await waitShown(3)
+      check(d.presentedChain() == [1, 3], "missing nested sheet")
+      d.show(2, animated: false)
+      check(d.banners(over: 1) == [2], "a nested sheet displaced the outer banner")
+      check(!d.exposesLiveText(2), "a banner under a nested sheet could speak")
+      check(!d.hearsShortcuts(2), "a banner under a nested sheet heard a shortcut")
+      d.close(3)
+      check(await waitUntil { d.hearsShortcuts(2) }, "outer banner lost its shortcut")
+      d.close(1)
+      d.show(2, animated: false)
+      check(await waitUntil { d.settled }, "dialog never finished closing")
+      check(d.presentedChain().isEmpty, "closed sheet kept its banner")
+      check(!d.hearsShortcuts(2), "closed banner kept its shortcut")
     }
 
     if shouldRun("commanded_popover_follows_its_source") {
@@ -1073,34 +986,31 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     if shouldRun("pending_shows_fifo") {
-      // Queueing [41, 42, 43, 44, 45] while 40 is dismissing MUST preserve strict FIFO stack
-      // order in both synchronous and animated retries instead of random Dictionary.keys order.
-      for id: UInt32 in [40, 41, 42, 43, 44, 45] { registerSheet(id, kind: 1) }
+      for id: UInt32 in [40, 41, 42, 43, 44, 45] { registerSheet(id, kind: id == 41 ? 3 : 1) }
       d.refresh(replaced: [], animated: false)
 
-      // 1. Batch of 5 synchronous ShowModal commands queued behind animated close(40).
       d.show(40, animated: false)
       await waitShown(40)
       bridge.stacks.removeAll()
       d.close(40)
       check(
         d.controllers[40]?.isBeingDismissed == true, "pending_shows_fifo: expected 40 dismissing")
+      let waiting = d.controllers[41]
       UIView.performWithoutAnimation {
         var ack = ExactSceneAcknowledgement()
         bridge.queued = [(41, true), (42, true), (43, true), (44, true), (45, true)]
         _ = d.acknowledge(host.session!, &ack)
       }
-      func presentedTags() -> [UInt32] {
-        guard let first = rootVC.presentedViewController else { return [] }
-        return sequence(first: first, next: \.presentedViewController).map { UInt32($0.view.tag) }
-      }
+      check(
+        d.controllers[41] === waiting && !host.panels.contains(41),
+        "pending_shows_fifo: changed the popover before its presenter was ready")
       let settledSync = await waitUntil(timeoutMs: 3500) {
         presentedTags().count == 5 && !d.moving
       }
       await drain()
       let syncChain = presentedTags()
       check(
-        settledSync && syncChain == [41, 42, 43, 44, 45]
+        settledSync && host.panels.contains(41) && syncChain == [41, 42, 43, 44, 45]
           && bridge.stacks.last == [41, 42, 43, 44, 45],
         "pending_shows_fifo: sync queued shows lost FIFO order (chain=\(syncChain), stack=\(bridge.stacks.last ?? []))"
       )
@@ -1110,12 +1020,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       }
       await clearRoot()
 
-      // 2. Animated queued shows [41, 42, 43, 44] behind animated close(40).
       d.show(40, animated: false)
       await waitShown(40)
       bridge.stacks.removeAll()
       d.close(40)
-      for id: UInt32 in [41, 42, 43, 44] { d.show(id, animated: true) }
+      for id: UInt32 in [41, 42, 43, 44] { d.show(id, animated: true, modal: true) }
       let settledAnim = await waitUntil(timeoutMs: 4500) {
         presentedTags().count == 4 && !d.moving
       }
@@ -1176,15 +1085,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     if shouldRun("pending_shows_no_queue_jump") {
-      // Queueing [55, 56] behind an animated dismissal and calling show(57) directly inside
-      // UIKit's dismissal completion callback (BEFORE dispatched retryPendingShows() runs) MUST
-      // present [55, 56, 57] in FIFO order, never jumping 57 ahead to [57, 55, 56].
+      // A show inside the dismissal callback must wait behind both pending presentations.
       for id: UInt32 in [55, 56, 57] { registerSheet(id, kind: 1) }
       d.refresh(replaced: [], animated: false)
-      func presentedTags() -> [UInt32] {
-        guard let first = rootVC.presentedViewController else { return [] }
-        return sequence(first: first, next: \.presentedViewController).map { UInt32($0.view.tag) }
-      }
       for animatedMode in [false, true] {
         let blocker = UIViewController()
         blocker.view.backgroundColor = .systemBackground

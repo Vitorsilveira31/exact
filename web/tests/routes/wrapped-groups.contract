@@ -1,0 +1,38 @@
+component App:
+  state heard = 0
+  state moves = 0
+  action hear(key: string):
+    heard = heard + 1
+  action cell(key: string):
+    moves = moves + 1
+    if key == "ArrowRight":
+      focus("cell-b")
+  view:
+    main:
+      column keydown=hear:
+        row role="tablist" aria-label="Views":
+          button "One" role="tab" testId="tab-one"
+          button "Two" role="tab" testId="tab-two"
+          button "Three" role="tab" testId="tab-three"
+        row role="radiogroup" aria-label="Size":
+          button "Small" role="radio" aria-checked=true testId="small"
+          button "Medium" role="radio" testId="medium"
+          button "Large" role="radio" testId="large"
+        column role="menu" aria-label="File":
+          button "Open" role="menuitem" testId="open"
+          button "Save" role="menuitem" testId="save"
+          button "Close" role="menuitem" testId="close"
+      row role="tablist" aria-label="Pages":
+        button "First" role="tab" testId="first"
+        button "Next" role="tab" testId="next"
+      row role="toolbar" aria-label="Table":
+        button "Insert" popovertarget="sizes" testId="insert"
+        button "Align" testId="align"
+        button "Delete" testId="delete"
+        column id="sizes" popover="auto":
+          column role="grid" aria-label="Sizes" keydown=cell:
+            row role="row":
+              button "A" role="gridcell" tabindex=0 id="cell-a" testId="cell-a"
+              button "B" role="gridcell" tabindex=-1 id="cell-b" testId="cell-b"
+      text heard.toString() testId="heard"
+      text moves.toString() testId="moves"

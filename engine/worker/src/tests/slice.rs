@@ -358,15 +358,12 @@ fn the_platform_is_built_measured_and_dropped_on_the_engine_thread() {
     )
     .unwrap();
     w.open("/").unwrap();
-    wake.recv_timeout(Duration::from_secs(2)).unwrap();
-    let thread = called.recv_timeout(Duration::from_secs(2)).unwrap();
+    wake.recv_timeout(HANG).unwrap();
+    let thread = called.recv_timeout(HANG).unwrap();
     assert_ne!(thread, main);
     let mailbox = w.mailbox();
     drop(w);
-    assert_eq!(
-        dropped.recv_timeout(Duration::from_secs(2)).unwrap(),
-        thread
-    );
+    assert_eq!(dropped.recv_timeout(HANG).unwrap(), thread);
     assert!(mailbox.take_revision().unwrap().is_some());
 }
 
@@ -441,7 +438,7 @@ fn two_queued_scene_changes_have_one_complete_handover() {
         || {},
     )
     .unwrap();
-    let ((a, b), first) = prepared.recv_timeout(Duration::from_secs(5)).unwrap();
+    let ((a, b), first) = prepared.recv_timeout(HANG).unwrap();
     let one = w.post(edit(a, "alpha")).unwrap();
     let two = w.post(edit(b, "beta")).unwrap();
     release.send(()).unwrap();
@@ -612,10 +609,10 @@ fn repaired_revision_wakes_and_publishes_after_draining_an_earlier_error() {
 
     // Turn 1 produces a scene publication Err; do not drain yet.
     let seq1 = w.post(Event::Press { node: step }).unwrap();
-    wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    wakes.recv_timeout(HANG).unwrap();
     // Turn 2 repairs the scene while Err still occupies published.revision.
     let seq2 = w.post(Event::Press { node: step }).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(2);
+    let deadline = Instant::now() + HANG;
     loop {
         let done = {
             let s = w.shared.state.lock().unwrap();
@@ -658,7 +655,7 @@ fn repaired_revision_wakes_and_publishes_after_draining_an_earlier_error() {
 
     // Draining the occupied Err must wake the worker and publish Turn 2's repaired revision without any extra call.
     wakes
-        .recv_timeout(Duration::from_secs(2))
+        .recv_timeout(HANG)
         .expect("repaired revision must wake after draining prior Err");
     let repaired = w
         .drain()

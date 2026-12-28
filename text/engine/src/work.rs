@@ -172,6 +172,10 @@ impl<T> Parts<T> {
     pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
         self.full.iter().flatten().chain(&self.last)
     }
+    /// The values in order: each part is freed as the last value is taken from it.
+    pub(crate) fn into_values(self) -> impl Iterator<Item = T> {
+        self.full.into_iter().flatten().chain(self.last)
+    }
     pub(crate) fn last(&self) -> Option<&T> {
         self.last.last()
     }

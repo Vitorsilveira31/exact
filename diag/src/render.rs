@@ -57,7 +57,13 @@ fn render_into(out: &mut String, d: &Diagnostic, depth: usize) {
     };
     let (cls, id, msg) = (class_word(d.class), &d.id, &d.message);
     let title = crate::catalog::find(id).map_or("".into(), |e| format!(": {}", e.id.title));
-    let _ = writeln!(out, "{p:w$}{sev}[{id}] {cls}{title}\n{p:w$}  {msg}");
+    // The message of each finding starts with a code: its own, or the one of a more general id.
+    let code = if msg.starts_with('[') {
+        String::new()
+    } else {
+        format!("[{id}] ")
+    };
+    let _ = writeln!(out, "{p:w$}{sev}[{id}] {cls}{title}\n{p:w$}  {code}{msg}");
     if let Some(r) = &d.range {
         let (f, l, c, s, e) = (&r.file, r.line, r.column, r.start, r.end);
         let _ = writeln!(out, "{p:w$}  at        {f}:{l}:{c} (bytes {s}..{e})");

@@ -1,9 +1,9 @@
 //! One part of a grouped row: its icon, title, value or accessory.
 
 use super::{
-    accessory, attr, cell, field_kind, grown_field, grows, hidden, m, mv, n, one_line, s, sized,
-    stack_of_lines, stacks, switch, symbol, text_field, title_face, with, ClassRows, Field, LABEL,
-    SECONDARY, TERTIARY,
+    accessory, attr, cell, count, field_kind, grown_field, grows, hidden, m, mv, n, one_line, s,
+    sized, stack_of_lines, stacks, switch, symbol, text_field, title_face, with, ClassRows, Field,
+    LABEL, SECONDARY, TERTIARY,
 };
 use contract_syntax::{Attr, Expr, Node};
 
@@ -24,6 +24,8 @@ pub(super) struct Place<'a> {
     pub(super) field: Option<Field>,
     /// Whether this part is the button that holds the row's title (D4).
     pub(super) titled: bool,
+    /// Whether the row ends in a `Count` (`count`).
+    pub(super) counted: bool,
     /// The row's ink over a colour: its destructive or disabled one.
     pub(super) tint: &'a dyn Fn(Expr) -> Expr,
     /// The title's `flex-grow`.
@@ -47,6 +49,13 @@ impl Count {
     }
 }
 
+/// Whether `node` has a width and no text.
+fn artwork(node: &Node, class: ClassRows<'_>) -> bool {
+    matches!(node, Node::Element { attrs, .. }
+        if class.written(attrs).iter().any(|a| a.name == "width"))
+        && !cell::worded(node)
+}
+
 pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
     let Place {
         i,
@@ -57,6 +66,7 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
         lines,
         field,
         titled,
+        counted,
         tint,
         grow: title_grow,
     } = at;
@@ -190,7 +200,7 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
             // Beside a field the title keeps its words' width, and the row
             // wraps instead (`field_beside_label`).
             let squeeze = || field.is_none().then(|| n("min-width", 0.0, at));
-            let (sheet, next) = match texts.clone() {
+            let (mut sheet, next): (Vec<Attr>, _) = match texts.clone() {
                 Count::Known(count) => (
                     if count == 0 {
                         [Some(attr("flex-grow", grow(true), at)), squeeze()]
@@ -222,6 +232,9 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
                     Count::Cond(c, a + 1, b + 1),
                 ),
             };
+            if counted && texts.low() == 0 {
+                sheet.extend(count::cut(at));
+            }
             *texts = next;
             with(child, sheet)
         }
@@ -270,6 +283,12 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
             )
         }
         ("column", _) if stack => cell::column(child, row_attrs, class),
+        // Artwork before the title keeps the width its author gave it, as a symbol does.
+        ("row" | "column" | "view" | "image", _)
+            if i < last && matches!(texts, Count::Known(0)) && artwork(child, class) =>
+        {
+            with(child, vec![n("flex-shrink", 0.0, at)])
+        }
         // A column around the title's one text is the title, as a stack of lines is: a text
         // after it is the value at the far edge, not a second title sharing the row's room.
         _ if !stack && matches!(texts, Count::Known(0)) && one_line(child) => {

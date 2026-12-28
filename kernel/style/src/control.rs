@@ -4,9 +4,11 @@
 
 use crate::generated::{NodeType, PropId};
 use crate::props::PropList;
+pub use exact_schema::control::file_filter;
+pub use exact_schema::control::text_maxlength as maxlength_for_type;
 pub use exact_schema::ControlKind;
 
-/// Classify a node as a [`ControlKind`], or `None` when it is not a `Control`.
+/// Classify a node as a [`ControlKind`], or `None` when it is not a control.
 pub fn control_kind(node_type: NodeType, props: &PropList) -> Option<ControlKind> {
     ControlKind::from_parts(
         node_type,
@@ -28,9 +30,11 @@ pub fn default_control_size(kind: ControlKind, em: f32) -> (f32, f32) {
         ControlKind::File => (347.0, 25.0),
         ControlKind::Select => (46.0, 36.0),
         ControlKind::Range => (129.0, look(metric::RANGE_HEIGHT)),
+        ControlKind::Stepper => (94.0, 32.0),
         ControlKind::Date => (164.0, 36.0),
         ControlKind::Time => (131.796_88, 36.0),
         ControlKind::DateTimeLocal => (247.0, 36.0),
+        ControlKind::Color => (50.0, 27.0),
         ControlKind::Button => exact_schema::metrics::BUTTON_DEFAULT_SIZE,
         ControlKind::Progress => (20.0, 20.0),
         ControlKind::ProgressBar => (160.0, 16.0),
@@ -40,6 +44,11 @@ pub fn default_control_size(kind: ControlKind, em: f32) -> (f32, f32) {
 /// Whether `node_type` + `props` is an `option`: a text node the `option` tag made.
 pub fn is_option_node(node_type: NodeType, props: &PropList) -> bool {
     node_type == NodeType::Text && props.str(PropId::SemanticTag) == Some("option")
+}
+
+/// Whether `node_type` + `props` is an `optgroup`, which holds options under a heading.
+pub fn is_option_group(node_type: NodeType, props: &PropList) -> bool {
+    node_type == NodeType::View && props.str(PropId::SemanticTag) == Some("optgroup")
 }
 
 /// Collapse HTML's ASCII whitespace in an option's text.
@@ -166,7 +175,7 @@ pub fn text_maxlength(props: &PropList) -> Option<usize> {
     } else {
         props.str(PropId::Type).unwrap_or("text")
     };
-    exact_schema::control::text_maxlength(ty, value)
+    maxlength_for_type(ty, value)
 }
 
 /// A user-entered replacement truncated on a scalar boundary to the HTML UTF-16 limit.

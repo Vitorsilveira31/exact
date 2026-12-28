@@ -2,4 +2,8 @@ module:
   requires media.camera
   present requestCamera() -> boolean
   view camera-preview:
+    prop front: boolean = false
+    command shutter() once
+    command retake() once
+    event phase(value: string)
     event unavailable(reason: string)

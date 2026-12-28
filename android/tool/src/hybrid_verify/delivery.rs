@@ -1,9 +1,9 @@
 //! What signed updates add to a hybrid APK, and that no other APK has any of it (LLP 1030.006).
 
-use super::{check_platform_needed, verify, HashMap, HashSet, HybridTools, Path, Result};
+use super::{check_host_library, verify, HashMap, HashSet, HybridTools, Path, Result};
 use crate::delivery::{apk_id, feature_host, read};
 pub(crate) use crate::delivery::{ASSET as BOOTSTRAP, EMBEDDED};
-use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_HOST};
+use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_COLLECTION, ANDROID_HOST};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
@@ -15,8 +15,15 @@ pub(crate) const METHODS: [&str; 11] = [
     "status",
 ];
 
+pub(crate) const REFUSALS: &str = "exact.android.DeliveryRefusals";
+pub(crate) const REFUSAL_METHODS: [&str; 2] = ["refused", "report"];
+
 pub(crate) struct Apk<'a> {
     pub expected: bool,
+    /// The plan reads why the last update was refused.
+    pub refusals: bool,
+    /// A development host, which has the parts of features that its plan does not use.
+    pub all_features: bool,
     pub allow_cleartext: bool,
     pub entries: &'a HashMap<&'a str, &'a [u8]>,
     /// The SHA-256 of each entry's content.
@@ -39,7 +46,7 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
         .flatten()
         .any(|name| verify::quoted(name) == Some(APPLICATION));
     if !apk.expected {
-        let class = [NATIVE, APPLICATION]
+        let class = [NATIVE, APPLICATION, REFUSALS]
             .into_iter()
             .find(|c| apk.dex.contains(*c));
         reject_if!(runs || class.is_some() =>
@@ -50,17 +57,20 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     for class in [NATIVE, APPLICATION] {
         reject_if!(!apk.dex.contains(class) => "signed updates need DEX class {class}");
     }
+    let refusals = apk.dex.contains(REFUSALS);
+    reject_if!(refusals != apk.refusals && (apk.refusals || !apk.all_features) =>
+        "{} DEX class {REFUSALS}", if apk.refusals { "add" } else { "remove" });
     let entry = |name: &str| {
         let entry = apk.entries.get(name).copied();
         entry.ok_or_else(|| format!("signed updates need {name}; rebuild the APK"))
     };
+    let classes: &[(&str, &[&str])] = &[
+        ("DeliveryNative", &METHODS),
+        ("DeliveryRefusals", &REFUSAL_METHODS),
+    ];
+    let classes = &classes[..1 + usize::from(refusals)];
     let library = entry(LIB)?;
-    check_platform_needed(LIB, &tools.needed(LIB, library)?)?;
-    let exports = tools.exported(LIB, library)?;
-    let mut exports: Vec<_> = verify::export_names(&exports).collect();
-    exports.sort_unstable();
-    let methods = METHODS.map(|name| format!("Java_exact_android_DeliveryNative_{name}"));
-    reject_if!(exports != methods => "{LIB} exports {exports:?}, expected {methods:?}");
+    check_host_library(LIB, classes, library, tools)?;
 
     let (bootstrap, _) = DeliveryBootstrap::parse_for_launch(entry(BOOTSTRAP)?)
         .map_err(|error| format!("{BOOTSTRAP}: {error}"))?;
@@ -81,6 +91,13 @@ pub(crate) fn check(apk: &Apk<'_>, tools: &dyn HybridTools) -> Result<()> {
     reject_if!(embedded != packaged =>
         "{EMBEDDED} does not name the packaged plan files; rebuild the APK");
     let linked = &bootstrap.linked_capabilities;
+    let collection = embedded.contains_key(ANDROID_COLLECTION.asset);
+    reject_if!(linked.contains(ANDROID_COLLECTION.feature) != collection =>
+        "{BOOTSTRAP} does not match the packaged collection. Rebuild the APK.");
+    // The collection adds a required file to the library's host table without changing its JNI methods.
+    let feature = ANDROID_COLLECTION.feature.as_bytes();
+    reject_if!(library.windows(feature.len()).any(|bytes| bytes == feature) != collection =>
+        "{LIB} does not match the packaged collection. Rebuild the APK.");
     reject_if!(!linked.contains(ANDROID_HOST) || !feature_host().plan_files(&embedded).is_subset(linked) =>
         "{BOOTSTRAP} does not list the host features of the packaged plan; rebuild the APK");
     let id = apk_id(

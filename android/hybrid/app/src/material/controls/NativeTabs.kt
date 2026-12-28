@@ -143,6 +143,11 @@ internal class NativeTabs(
         } else {
             update(checkNotNull(view), data, row)
         }
+        if (INTEREST) nodes.forEachIndexed { i, node ->
+            val tab = checkNotNull(view).findViewById<View>(node.id)
+            val hint = scene.spokenHint(node) ?: data[i].name
+            if (tab.tooltipText != hint) tab.tooltipText = hint
+        }
         // A new scene can reuse the row's object, which is then drawn again.
         scene.showNatively(row, true)
     }
@@ -163,16 +168,22 @@ internal class NativeTabs(
         for (item in items) {
             bar.setItemOnTouchListener(item.id) { v, event -> track(v, item, event) }
             bar.findViewById<View>(item.id).apply {
+                // FocusPairs names the tab by it.
+                tag = item.id
                 identify { scene.nodes[item.id] }
                 setOnLongClickListener {
                     interrupt()
-                    true
+                    // Android shows the tooltip only for a long press that nothing else takes.
+                    !INTEREST || scene.nodes[item.id]?.let(scene::hint) == null
                 }
-                setOnKeyListener { _, _, event ->
+                setOnKeyListener { tab, code, event ->
                     if (event.activates && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                         pending = scene.nodes[item.id]?.let { item.id to begin(it) }
+                        // A held key still selects on release, so only a finger makes a long press.
+                        tab.onKeyDown(code, event).also { tab.cancelLongPress() }
+                    } else {
+                        false
                     }
-                    false
                 }
             }
         }
@@ -315,6 +326,8 @@ internal class NativeTabs(
                     val end = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
                     try { button.onTouchEvent(end) } finally { end.recycle() }
                     if (pending?.first == item.id) button.performClick()
+                    // The lift starts the time after which Android hides a tooltip.
+                    else if (INTEREST && event.actionMasked == MotionEvent.ACTION_UP) button.onTouchEvent(event)
                     return true
                 }
             }

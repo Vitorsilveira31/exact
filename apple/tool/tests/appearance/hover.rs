@@ -107,3 +107,30 @@ fn glyph_text_passes_hits_to_its_button_with_hover_and_visual_style() -> Result<
 pub(super) fn styled_hover_source() -> Result<PathBuf> {
     appearance_source(include_str!("hover.contract"))
 }
+
+#[test]
+#[ignore = "hit-tests a positioned button after restoring glyph text on iOS"]
+fn glyph_cover_keeps_taps_after_display_none() -> Result<()> {
+    let _lease = appearance_lease()?;
+    let path = appearance_source(include_str!("glyph-cover.contract"))?;
+    let product = build::build_app_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "apple-appearance",
+        &path,
+    )?;
+    let mut device = Simulator::named("glyph-cover")?;
+    device.install(&product)?;
+    let _ = fs::remove_file(device.documents(&product)?.join("appearance.json"));
+    let pid = device.start(&product, &["--appearance-suite", "--glyph-cover"])?;
+    let row = device.tree(&product, "appearance.json", pid);
+    device.stop(pid)?;
+    device.delete()?;
+    let row = row?;
+    assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+    assert_eq!(row["comparisons"], 6, "{row}");
+    Ok(())
+}

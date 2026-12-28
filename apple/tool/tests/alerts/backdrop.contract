@@ -1,0 +1,27 @@
+theme:
+  surface="light-dark(#eeeeee, #111111)"
+  veil="light-dark(#00000066, #00000099)"
+style Editor:
+  ::backdrop:
+    background-color="veil"
+component App:
+  state dark = false
+  action change:
+    dark = !dark
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      view position="absolute" left=0 bottom=0 width="50%" height="30%" background-color="#000000"
+      column color-scheme=(dark ? "dark" : "light") padding=48 gap=24:
+        button "Open" command="show-modal" commandfor="edit" testId="open"
+        button "Blur" command="show-modal" commandfor="blur" testId="blur"
+        if dark:
+          text "Night"
+        dialog id="edit" class=Editor testId="editor" aria-label="Editor" closedby="any" background-color="surface" width=220 height=160 padding=16:
+          button "Change" press=change testId="change"
+          button "Done" command="close" commandfor="edit"
+        column color-scheme="dark" position="absolute" left=0 top=0:
+          dialog id="blur" aria-label="Preview" closedby="any" background-color="#eeeeee" width=220 height=160 padding=16 testId="preview":
+            ::backdrop:
+              background-color="light-dark(transparent, #00000066)"
+              backdrop-filter="blur(8px)"
+            button "Close" command="close" commandfor="blur"

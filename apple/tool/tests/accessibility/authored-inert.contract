@@ -23,7 +23,7 @@ component InertFixture:
       column inert=covered:
         column:
           text "Inventory ready" role="status"
-          button "Count item" press=activate testId="count-item"
+          button "Count item" buttonStyle="filled" accent-color="#0000ff" press=activate testId="count-item"
         for row in range(heldRows) key=row:
           box width=0 height=0
         if hasWork:

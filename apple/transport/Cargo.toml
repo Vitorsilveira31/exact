@@ -9,7 +9,7 @@ autotests = false
 
 [lib]
 path = "lib.rs"
-crate-type = ["staticlib"]
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 exact-apple-session = { path = ".." }

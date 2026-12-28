@@ -53,6 +53,8 @@ struct Arg {
     #[serde(default)]
     positional: bool,
     #[serde(default)]
+    many: bool,
+    #[serde(default)]
     omit_if_absent: bool,
     help: String,
     /// An integer's bounds, both inclusive and both required.
@@ -65,6 +67,8 @@ struct Arg {
 struct Target {
     name: String,
     required: bool,
+    #[serde(default)]
+    many: bool,
     help: String,
 }
 
@@ -133,8 +137,8 @@ fn main() {
         let target = match &row.target {
             None => "None".to_string(),
             Some(t) => format!(
-                "Some(TargetSpec {{ name: {:?}, required: {}, help: {:?} }})",
-                t.name, t.required, t.help
+                "Some(TargetSpec {{ name: {:?}, required: {}, many: {}, help: {:?} }})",
+                t.name, t.required, t.many, t.help
             ),
         };
         let _ = writeln!(
@@ -159,8 +163,8 @@ fn main() {
             row.without_host,
             flags(&row.flags),
             row.args.iter().map(|a| format!(
-                "ArgSpec {{ name: {:?}, kind: ArgKind::{}, required: {}, positional: {}, omit_if_absent: {}, help: {:?}, range: {:?} }}",
-                a.name, variant(&a.kind), a.required, a.positional, a.omit_if_absent, a.help, a.min.zip(a.max)
+                "ArgSpec {{ name: {:?}, kind: ArgKind::{}, required: {}, positional: {}, many: {}, omit_if_absent: {}, help: {:?}, range: {:?} }}",
+                a.name, variant(&a.kind), a.required, a.positional, a.many, a.omit_if_absent, a.help, a.min.zip(a.max)
             )).collect::<Vec<_>>().join(", "),
             row.side_effects.iter().map(|s| format!("SideEffect::{}", variant(s))).collect::<Vec<_>>().join(", "),
             variant(&row.progress),
@@ -271,6 +275,12 @@ fn check_row(
         if !["string", "path", "integer"].contains(&arg.kind.as_str()) {
             fail(&format!(
                 "{at}: argument `--{}` must be of type string, path or integer",
+                arg.name
+            ));
+        }
+        if arg.many && (arg.kind != "string" || arg.required || arg.positional) {
+            fail(&format!(
+                "{at}: argument `--{}`: only an optional named string may stand more than once",
                 arg.name
             ));
         }

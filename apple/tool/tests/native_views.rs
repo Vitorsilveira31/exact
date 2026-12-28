@@ -4,6 +4,14 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(target_os = "macos")]
+#[path = "native_views/map.rs"]
+mod map;
+
+#[cfg(target_os = "macos")]
+#[path = "native_views/fields.rs"]
+mod fields;
+
 fn repo_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -112,6 +120,7 @@ final class SessionView: UIView {
   func sessionError() -> String { "" }
   func refuse(_ message: String) {}
   func runPosted(shown: Bool = false, activation: Bool = false) {}
+  func take() {}
   func frameView(_ view: UIView, _ frame: CGRect) { view.frame = frame }
 }
 "#,
@@ -310,7 +319,8 @@ final class MaskModule: ExactModule {
   }
 }
 
-final class MaskedInstance: ExactNativeInstance {
+final class MaskedInstance: ExactNativeInstance, ExactTouchOwner {
+  func claims(_ touch: UITouch) -> Bool { touch.type == .pencil }
   private let surface = UIView()
   private var mask: UIView.AutoresizingMask = .flexibleHeight
   private(set) var titleLengths: [Int] = []
@@ -362,6 +372,7 @@ struct ContainerMaskMain {
     let mount = NativeMount()
     // 1. Mount applies containerAutoresizingMask and resizes container + child with superview.
     try! mount.configure(owner: owner, parent: container, node: 1, generation: 1, payload: "masked\0{}", accepted: true) { _, _ in }
+    check(mount.instance is ExactTouchOwner, "mounted policy missing")
     check(container.autoresizingMask == .flexibleHeight, "mount must apply containerAutoresizingMask")
     superview.bounds = CGRect(x: 0, y: 0, width: 200, height: 180)
     superview.layoutIfNeeded()
@@ -402,6 +413,7 @@ struct ContainerMaskMain {
     // 7. Explicit teardown resets containerAutoresizingMask.
     try! mount.configure(owner: owner, parent: container, node: 1, generation: 9, payload: "masked\0{}", accepted: true) { _, _ in }
     mount.teardown()
+    check(mount.instance == nil, "teardown must drop the touch owner")
     check(container.autoresizingMask == [], "teardown must reset containerAutoresizingMask")
 
     // 8. Default empty mask preserves an externally installed autoresizingMask (e.g. tab accessory).
@@ -634,247 +646,6 @@ final class Panel: ExactNativeInstance {
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "drives a native surface and a glass button on an owned iOS simulator"]
-fn a_labeled_surface_keeps_its_controls_and_the_overlay_keeps_its_symbol(
-) -> exact_apple_tool::Result<()> {
-    map_overlay(
-        "map",
-        r#"routes nav:
-  map "/"
-"#,
-        r#"main viewport-fit="cover" interactive-widget="resizes-visual" navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` position="absolute" inset=0 -exact-safe-area-ignore="container":"#,
-    )
-}
-
-#[cfg(target_os = "macos")]
-#[test]
-#[ignore = "drives a map with only a button-owned conditional on an owned iOS simulator"]
-fn a_map_without_navigation_keeps_its_conditional_button_caption() -> exact_apple_tool::Result<()> {
-    map_overlay(
-        "plain-map",
-        "",
-        r#"main viewport-fit="cover" interactive-widget="resizes-visual" width="100%" height="100%":
-      column width="100%" height="100%":
-        column position="absolute" inset=0 -exact-safe-area-ignore="container":"#,
-    )
-}
-
-#[cfg(target_os = "macos")]
-fn map_overlay(fixture: &str, routes: &str, root: &str) -> exact_apple_tool::Result<()> {
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"name":"Map","app":{"id":"dev.exact.map","name":"Map"},"modules":["map-surface"]}"#,
-    )
-    .unwrap();
-    let source = app.join("app.contract");
-    fs::write(&source, format!(r#"{routes}component App:
-  state intro = "   "
-  state open = false
-  action toggle:
-    open = !open
-  view:
-    {root}
-          map-surface aria-label=(open ? "Selected landmarks" : "Every landmark") flex=1 width="100%" -exact-safe-area-ignore="container keyboard"
-          column position="absolute" left=32 top=110 gap=12:
-            button press=toggle width=62 height=46 aria-label="Plain glyph":
-              image (open ? "symbol:close" : "symbol:sf/star.fill") -exact-tint-color="light-dark(#ff0055, #00ff55)"
-            button press=toggle buttonStyle="filled" width=152 height=46:
-              if !open:
-                image "symbol:sf/map.fill" font-size=24 font-weight=700 -exact-tint-color="light-dark(#ff0055, #00ff55)"
-              text intro font-size=36 color="red"
-              text "  Trail  " font-size=14 font-weight=400 color="light-dark(#0000ff, #00ff00)"
-            button press=toggle width=152 height=46:
-              image (open ? "symbol:sf/exact.unavailable" : "symbol:sf/map.fill") font-size=24 font-weight=700
-              text intro font-size=36 color="red"
-              text "  Park  " font-size=14 font-weight=400 color="light-dark(#0000ff, #00ff00)"
-          column position="absolute" left=32 top=300 align-items="flex-start":
-            button press=toggle buttonStyle="prominent-glass":
-              text (open ? "View Directions" : "Learn More")
-          column position="absolute" left=32 top=370 align-items="flex-start":
-            button press=toggle padding=0:
-              text (open ? "Select All" : "Select")
-          column position="absolute" left=32 top=430 align-items="flex-start":
-            button press=toggle padding-inline=4:
-              text "Select"
-          column position="absolute" left=32 top=490 align-items="flex-start":
-            button press=toggle padding-block=3:
-              text "Select"
-          column position="absolute" left=32 top=550 align-items="flex-start":
-            button press=toggle:
-              text "Select"
-          column position="absolute" inset=0 pointer-events="none" padding-bottom="var(--exact-safe-area-inset-bottom, 0px)":
-            column flex=1 position="relative" pointer-events="none":
-              column position="absolute" right=16 bottom=16 width=74 align-items="center" glassGroup=16 pointer-events="auto":
-                button press=toggle buttonStyle="glass" width=48 height=46 aria-label=(open ? "Hide badges" : "Show badges"):
-                  image (open ? "symbol:close" : "symbol:sf/hexagon.fill") font-size=17 font-weight=500
-"#)).unwrap();
-    fs::write(app.join("modules/apple/Map.swift"), r#"import UIKit
-let exactModule: ExactModule.Type = MapModule.self
-final class MapModule: ExactModule {
-  override class var views: [String: ExactNativeFactory] {
-    ["map-surface": ExactNativeFactory(for: MapModule.self) { _, _, events in MapSurface(events: events) }]
-  }
-}
-final class MapSurface: ExactNativeInstance {
-  private let surface = UIButton()
-  private weak var original: UIButton?
-  private weak var originalTrail: UIButton?
-  private var failures: [String] = []
-  override var view: UIView { surface }
-  override init(events: ExactNativeEvents) {
-    super.init(events: events)
-    surface.isAccessibilityElement = true
-    surface.accessibilityLabel = "Map controls"
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.check(0) }
-  }
-
-  private func check(_ step: Int) {
-    guard let window = surface.window, let box = surface.superview else { return }
-    window.layoutIfNeeded()
-    let open = step == 2
-    let dark = window.traitCollection.userInterfaceStyle == .dark
-    if step > 0 && window.traitCollection.userInterfaceStyle != window.overrideUserInterfaceStyle {
-      failures.append("appearance did not switch")
-    }
-    let tint = UIColor(red: dark ? 0 : 1, green: dark ? 1 : 0, blue: 1/3, alpha: 1)
-    let label = open ? "Selected landmarks" : "Every landmark"
-    if box.isAccessibilityElement || box.accessibilityLabel != label
-        || !surface.isAccessibilityElement || surface.accessibilityLabel != "Map controls" {
-      failures.append("map control hidden or mislabeled")
-    }
-    if step == 0 {
-      if surface.convert(surface.bounds, to: window) != window.bounds
-          || surface.safeAreaInsets != window.safeAreaInsets {
-        failures.append("native safe area")
-      }
-      let mid = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
-      if window.hitTest(mid, with: nil) !== surface { failures.append("overlay blocked the map") }
-    }
-    guard let plain = window.hitTest(CGPoint(x: 63, y: 133), with: nil) as? UIButton,
-          let trail = window.hitTest(CGPoint(x: 108, y: 191), with: nil) as? UIButton else {
-      finish("plain or mixed button hit")
-      return
-    }
-    if !shows(open ? "xmark" : "star.fill", on: plain, tint: tint) { failures.append("plain symbol at step \(step)") }
-    if step == 0 { originalTrail = trail }
-    if originalTrail !== trail { failures.append("conditional button remounted") }
-    if trail.configuration?.title != "Trail"
-        || (open ? trail.currentImage != nil : !shows("map.fill", on: trail, tint: tint)) {
-      failures.append("title and conditional symbol")
-    }
-    let glyph = UIImage.SymbolConfiguration(font: .systemFont(ofSize: 24, weight: .bold))
-    if !open && trail.configuration?.preferredSymbolConfigurationForImage != glyph {
-      failures.append("symbol size or weight")
-    }
-    if trail.titleLabel?.font != UIFont.systemFont(ofSize: 14, weight: .regular) {
-      failures.append("title size or weight")
-    }
-    guard let park = window.hitTest(CGPoint(x: 108, y: 249), with: nil) as? UIButton else {
-      finish("plain caption hit")
-      return
-    }
-    for (name, ink) in [
-      ("styled", trail.configuration?.baseForegroundColor),
-      ("plain", park.configuration?.baseForegroundColor ?? park.titleColor(for: .normal)),
-    ] {
-      var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-      if ink?.resolvedColor(with: window.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: &alpha) != true
-          || red > 0.01 || abs(green - (dark ? 1 : 0)) > 0.01
-          || abs(blue - (dark ? 0 : 1)) > 0.01 || alpha < 0.99 {
-        failures.append("\(name) title ink at step \(step)")
-      }
-    }
-    if park.currentTitle != "Park" || park.titleLabel?.font != UIFont.systemFont(ofSize: 14, weight: .regular)
-        || (open ? park.currentImage != nil : !shows("map.fill", on: park)) {
-      failures.append("unavailable symbol changed the title at step \(step)")
-    }
-    guard let more = window.hitTest(CGPoint(x: 56, y: 316), with: nil) as? UIButton,
-        let title = more.titleLabel, more !== surface else {
-      finish("automatic caption hit")
-      return
-    }
-    let expected = open ? "View Directions" : "Learn More"
-    let preferred = more.intrinsicContentSize
-    let text = title.intrinsicContentSize
-    if more.configuration?.title != expected || abs(more.bounds.width - preferred.width) > 1
-        || abs(more.bounds.height - preferred.height) > 1
-        || title.bounds.width + 1 < text.width || abs(title.bounds.height - text.height) > 1 {
-      failures.append("caption \(expected) frame \(more.bounds.size) preferred \(preferred) label \(title.bounds.size) text \(text)")
-    }
-    if trail.bounds.size != CGSize(width: 152, height: 46) { failures.append("fixed frame") }
-    func caption(_ y: CGFloat) -> UIButton? {
-      window.hitTest(CGPoint(x: 42, y: y + 10), with: nil) as? UIButton
-    }
-    guard let bare = caption(370), let inline = caption(430), let block = caption(490),
-          let standard = caption(550), let title = bare.titleLabel, let caption = standard.titleLabel else {
-      finish("padded button hit")
-      return
-    }
-    let textSize = caption.intrinsicContentSize
-    if bare.currentTitle != (open ? "Select All" : "Select")
-        || bare.bounds.width < title.intrinsicContentSize.width
-        || bare.bounds.width - title.intrinsicContentSize.width > 1
-        || title.bounds.height > title.font.lineHeight + 1
-        || abs(bare.bounds.height - title.intrinsicContentSize.height) > 1
-        || abs(inline.bounds.width - textSize.width - 8) > 1
-        || abs(block.bounds.height - textSize.height - 6) > 1
-        || inline.bounds.height != standard.bounds.height || block.bounds.width != standard.bounds.width
-        || standard.bounds.height <= textSize.height || standard.bounds.width <= textSize.width {
-      failures.append("button padding title \(textSize) zero \(bare.bounds.size) inline \(inline.bounds.size) block \(block.bounds.size) default \(standard.bounds.size)")
-    }
-    let safe = window.safeAreaLayoutGuide.layoutFrame
-    let point = CGPoint(x: safe.maxX - 53, y: safe.maxY - 39)
-    guard let button = window.hitTest(point, with: nil) as? UIButton, button !== surface else {
-      finish("badge hit")
-      return
-    }
-    if step == 0 { original = button }
-    if original !== button { failures.append("button remounted") }
-    if button.accessibilityLabel != (open ? "Hide badges" : "Show badges")
-        || abs(button.convert(button.bounds, to: window).maxY - (safe.maxY - 16)) > 0.5 {
-      failures.append("badge placement or state at step \(step)")
-    }
-    let symbol = open ? "xmark" : "hexagon.fill"
-    if !shows(symbol, on: button) {
-      failures.append("missing badge symbol at step \(step)")
-    }
-    if step == 3 { finish(nil); return }
-    if step == 0 {
-      window.overrideUserInterfaceStyle = dark ? .light : .dark
-    } else {
-      button.sendActions(for: .touchUpInside)
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.check(step + 1) }
-  }
-
-  private func shows(_ name: String, on button: UIButton, tint: UIColor? = nil) -> Bool {
-    guard let icon = button.configuration?.image ?? button.currentImage, let symbol = UIImage(systemName: name, compatibleWith: button.traitCollection)
-    else { return false }
-    let expected = tint.map { symbol.withTintColor($0, renderingMode: .alwaysOriginal) } ?? symbol
-    guard icon.isEqual(expected),
-          let face = button.imageView, face.image != nil,
-          !face.isHidden, !face.bounds.isEmpty else { return false }
-    return button.bounds.contains(face.convert(face.bounds, to: button))
-  }
-
-  private func finish(_ error: String?) {
-    if let error { failures.append(error) }
-    let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("result")
-    let result = failures.isEmpty ? "visible" : failures.joined(separator: ", ")
-    try? result.write(to: url, atomically: true, encoding: .utf8)
-  }
-}
-"#).unwrap();
-    run_native_panel(&source, fixture)
-}
-
-#[cfg(target_os = "macos")]
-#[test]
 #[ignore = "drives native view clipping on an owned iOS simulator"]
 fn native_view_clips_follow_the_scene_and_clear_on_reuse() -> exact_apple_tool::Result<()> {
     let temp = tempfile::tempdir().unwrap();
@@ -914,18 +685,9 @@ fn native_view_measures_during_creation_and_after_mount() -> exact_apple_tool::R
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path();
     fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(app.join("app.json"), r#"{"name":"Size","app":{"id":"dev.exact.size","name":"Size"},"modules":["measured-panel"]}"#).unwrap();
+    fs::write(app.join("app.json"), r#"{"name":"Size","app":{"id":"dev.exact.size","name":"Size"},"modules":["measured-panel","split-word","busy-panel"]}"#).unwrap();
     let source = app.join("app.contract");
-    fs::write(
-        &source,
-        r#"component App:
-  view:
-    main:
-      column align-items="flex-start":
-        measured-panel
-"#,
-    )
-    .unwrap();
+    fs::write(&source, include_str!("appearance/NativeViewSize.contract")).unwrap();
     fs::write(
         app.join("modules/apple/Size.swift"),
         include_str!("appearance/NativeViewSize.swift"),
@@ -985,6 +747,96 @@ mod context;
 #[cfg(target_os = "macos")]
 #[path = "native_views/fixture.rs"]
 mod local_fixture;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "links a local Swift module with the iOS Simulator SDK"]
+fn local_module_can_use_system_apis_without_linking_optional_hosts() -> exact_apple_tool::Result<()>
+{
+    use exact_apple_tool::{build::build_simulator_app, selection::SymbolIndex};
+    let dir = tempfile::tempdir()?;
+    let app = dir.path();
+    let module = app.join("modules/probe");
+    fs::create_dir_all(module.join("ios"))?;
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"name":"Probe","id":"dev.exact.probe"},"packages":["local/probe"]}"#,
+    )?;
+    let source = app.join("app.contract");
+    fs::write(
+        &source,
+        r#"use probe-view from "local/probe"
+component App:
+  view:
+    probe-view label="Probe" width=100 height=100
+"#,
+    )?;
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  view probe-view:\n    prop label: string\n",
+    )?;
+    let provider = module.join("ios/Probe.swift");
+    let swift = r#"import AVFoundation
+import CoreText
+import ExactAppModules
+import UIKit
+
+final class ProbeModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Panel.tag: Panel.factory { _, events in Panel(events: events) }]
+  }
+}
+
+final class Panel: LocalProbe_ProbeView {
+  let control = PanelView()
+  override var view: UIView { control }
+  override func update(_ props: Props) throws { control.accessibilityLabel = props.label }
+}
+
+final class PanelView: UIView, UISceneDelegate {
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    guard #available(iOS 26, *), let windowScene = scene as? UIWindowScene else { return }
+    let link = UIUpdateLink(windowScene: windowScene)
+    link.isEnabled = true
+    let classes: [AnyClass] = [
+      UIColorPickerViewController.self, AVQueuePlayer.self, AVPlayerLooper.self,
+      UIGlassEffect.self, UIGlassContainerEffect.self, UIRefreshControl.self, UITabAccessory.self,
+    ]
+    print(classes)
+    if let url = Bundle.main.url(forResource: "App", withExtension: "ttf") {
+      CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+    }
+  }
+}
+"#;
+    let build = || build_simulator_app("module-system-apis", &source);
+    fs::write(&provider, swift)?;
+    let product = build()?;
+    let symbols = fs::read_to_string(product.bundle.with_file_name("symbols.txt"))?;
+    let index = SymbolIndex::parse(&symbols)?;
+    for name in [
+        "UIUpdateLink",
+        "UIColorPickerViewController",
+        "AVQueuePlayer",
+        "AVPlayerLooper",
+        "UIGlassEffect",
+        "UIGlassContainerEffect",
+        "UIRefreshControl",
+        "UITabAccessory",
+        "CTFontManagerRegisterFontsForURL",
+        "sceneDidBecomeActive",
+    ] {
+        assert!(index.has_root(name), "fixture did not link {name}");
+    }
+
+    fs::write(provider, swift.replace("PanelView", "FrameHealthTap"))?;
+    let error = build().unwrap_err().to_string();
+    assert!(
+        error.contains(r#"without frame_health reaches ["FrameHealthTap"]"#),
+        "{error}"
+    );
+    Ok(())
+}
 
 #[cfg(target_os = "macos")]
 #[test]
@@ -1132,18 +984,6 @@ fn preference_links_survive_a_process_restart() -> exact_apple_tool::Result<()> 
 }
 
 #[cfg(target_os = "macos")]
-#[test]
-#[ignore = "drives a cancelled and completed Back swipe with live UIKit fields"]
-fn duo_keyboard_handoff() -> exact_apple_tool::Result<()> {
-    check_native_fixture(
-        "duo-lab",
-        "../../../apps/duo-lab/app.contract",
-        "testKeyboardHandoff",
-        include_str!("navigation/KeyboardHandoff.swift"),
-    )
-}
-
-#[cfg(target_os = "macos")]
 #[path = "native_views/simulator.rs"]
 mod simulator;
 #[cfg(target_os = "macos")]
@@ -1167,334 +1007,117 @@ fn manifest_id_reaches_the_bundle_and_both_keychain_sections() -> exact_apple_to
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "compares mounted UIKit fields, labels and switches on an owned simulator"]
-fn first_layout_matches_native_fields_labels_and_switches() -> exact_apple_tool::Result<()> {
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(app.join("app.json"), r#"{"name":"Field","app":{"id":"dev.exact.field","name":"Field"},"modules":["field-panel"]}"#).unwrap();
-    let source = app.join("app.contract");
-    fs::write(
-        &source,
-        r#"component App:
-  state name = "Towering Peaks"
-  state automatic = true
-  action edit(value: string):
-    name = value
-  action setAutomatic(on: bool):
-    automatic = on
-  action mark:
-    name = "Pressed"
-  view:
-    main:
-      column:
-        text "00000000000000000000" white-space="pre"
-        input value=name input=edit border="none" padding=16 aria-label="Padded"
-        input value=name input=edit border="none" font-size=23 aria-label="Large"
-        input value=name input=edit height=47 border="none" aria-label="Fixed"
-        field-panel width=300 height=1
-        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
-          column flex=1:
-            text "Automatic"
-          input type="checkbox" switch checked=automatic change=setAutomatic aria-label="Automatic"
-        row width=300 box-sizing="border-box" padding="20px 16px" gap=12 align-items="flex-start":
-          column flex=1:
-            text "Explicit"
-          input type="checkbox" switch width=63 press=mark aria-label="Explicit"
-"#,
-    )
-    .unwrap();
-    fs::write(app.join("modules/apple/FieldPanel.swift"), r#"import UIKit
-let exactModule: ExactModule.Type = FieldModule.self
-final class FieldModule: ExactModule {
-  override class var views: [String: ExactNativeFactory] {
-    ["field-panel": ExactNativeFactory(for: FieldModule.self) { _, _, events in FieldProbe(events: events) }]
-  }
-}
-final class ReferenceView: UIView {
-  var mounted: (() -> Void)?
-  override func didMoveToWindow() {
-    super.didMoveToWindow()
-    if window != nil, let mounted {
-      self.mounted = nil
-      DispatchQueue.main.async { mounted() }
-    }
-  }
-}
-final class FieldProbe: ExactNativeInstance {
-  private let child = ReferenceView()
-  override var view: UIView { child }
-  override init(events: ExactNativeEvents) {
-    super.init(events: events)
-    child.mounted = { [weak self] in self?.check() }
-  }
-  private func check() {
-    guard let window = child.window else { return }
-    window.layoutIfNeeded()
-    var fields = [UITextField]()
-    var labels = [UILabel]()
-    var switches = [CGRect]()
-    var failures = [String]()
-    func visit(_ view: UIView) {
-      if let toggle = view as? UISwitch {
-        switches.append(toggle.convert(toggle.bounds, to: child))
-        let name = toggle.accessibilityLabel ?? "unnamed"
-        let events = toggle.allControlEvents
-        if !events.contains(.valueChanged) { failures.append("\(name) lost valueChanged") }
-        if events.contains(.touchUpInside) != (name == "Explicit") {
-          failures.append("\(name) has the wrong touchUpInside binding")
+#[ignore = "links the Supabase example for both Apple hosts and runs its Swift calls on macOS"]
+fn supabase_through_generated_calls() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, run_swift_in, strings};
+    let app = repo_root().join("android/hybrid/tests/fixtures/supabase");
+    for (host, sdk_name, triple) in [
+        ("ios", "iphonesimulator", "arm64-apple-ios17.0-simulator"),
+        ("macos", "macosx", "arm64-apple-macos14"),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let out = dir.path();
+        let source = app.join("app.contract");
+        let built =
+            contract::compile_path_for_build(&source, Default::default(), Some(host)).unwrap();
+        let plan = built.compiled.0.unwrap().0;
+        let packages = if host == "ios" {
+            local::ios(&plan, &app)?
+        } else {
+            local::macos(&plan, &app)?
+        };
+        assert!(packages.calls);
+        let sdk = run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
+        packages.attach(
+            &local::Build {
+                out,
+                cache: out,
+                resources: out,
+                sdk: &sdk,
+                sdk_name,
+                triple,
+                has_exact_modules: false,
+            },
+            &mut vec![],
+        )?;
+        if host == "macos" {
+            let path = out.to_str().unwrap();
+            let mut args = strings(&[
+                "--sdk",
+                sdk_name,
+                "swiftc",
+                "-swift-version",
+                "6",
+                "-target",
+                triple,
+                "-I",
+                path,
+                "-L",
+                path,
+                "-lExactModules",
+                "-lExactAppModules",
+                "-o",
+                "probe",
+            ]);
+            args.push(
+                out.join("LocalSupabaseBindings.swift")
+                    .display()
+                    .to_string(),
+            );
+            for folder in ["apple", "macos"] {
+                for file in fs::read_dir(app.join("modules/supabase").join(folder))? {
+                    args.push(file?.path().display().to_string());
+                }
+            }
+            args.push(
+                repo_root()
+                    .join("apple/tool/tests/native_views/Supabase.swift")
+                    .display()
+                    .to_string(),
+            );
+            run_swift_in(out, &args, out)?;
+            run(out.join("probe").to_str().unwrap(), &[])?;
         }
-        return
-      }
-      if let field = view as? UITextField {
-        if field.text == "Towering Peaks" { fields.append(field) }
-        return
-      }
-      if let label = view as? UILabel, label.text == "00000000000000000000" { labels.append(label) }
-      view.subviews.forEach(visit)
     }
-    visit(window)
-    fields.sort { $0.convert($0.bounds, to: window).minY < $1.convert($1.bounds, to: window).minY }
-    if fields.count != 3 || labels.count != 1 { failures.append("fields \(fields.count), labels \(labels.count)") }
-    for (index, field) in fields.enumerated() {
-      let native = UITextField()
-      native.borderStyle = .none
-      native.font = field.font
-      native.text = field.text
-      let expected = index == 2 ? 47 : native.intrinsicContentSize.height + (index == 0 ? 32 : 0)
-      if abs(field.bounds.height - expected) > 0.5 {
-        failures.append("field \(index) height \(field.bounds.height) expected \(expected)")
-      }
-    }
-    if let label = labels.first, abs(label.bounds.height - label.intrinsicContentSize.height) > 0.5 {
-      failures.append("field measurement changed a label")
-    }
-    let fitted = UISwitch().sizeThatFits(.zero)
-    switches.sort { $0.minY < $1.minY }
-    if switches.count != 2 { failures.append("switches \(switches.count)") }
-    for (frame, width) in zip(switches, [fitted.width, 63]) {
-      let gap = child.bounds.maxX - frame.maxX
-      let expected = 16 + (width - fitted.width) / 2
-      if abs(gap - expected) > 0.5 { failures.append("switch gap \(gap) expected \(expected)") }
-    }
-    if let first = switches.first, abs(first.minY - child.bounds.maxY - 20) > 0.5 {
-      failures.append("switch top \(first.minY) expected \(child.bounds.maxY + 20)")
-    }
-    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    try? (failures.isEmpty ? "visible" : failures.joined(separator: ", ")).write(
-      to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
-  }
-}
-"#).unwrap();
-    run_native_panel(&source, "field-metrics")
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "compares UIKit default Return with submission, Next and composition"]
-fn plain_field_return_releases_only_its_own_keyboard() -> exact_apple_tool::Result<()> {
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"name":"Exit","app":{"id":"dev.exact.exit","name":"Exit"},"modules":["exit-panel"]}"#,
+#[ignore = "taps and holds Undo on an owned iOS simulator"]
+fn repeat_button() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "f-modules-undo",
+        local_fixture::UNDO,
+        "testUndo",
+        include_str!("native_views/undo/Observe.swift"),
     )
-    .unwrap();
-    let source = app.join("app.contract");
-    fs::write(
-        &source,
-        r#"component App:
-  state name = "sample"
-  action edit(value: string):
-    name = value
-  action submit:
-    name = "submitted"
-  view:
-    main:
-      column:
-        input value=name input=edit enterkeyhint="enter" aria-label="Plain"
-        input value=name input=edit enterkeyhint="next" aria-label="Next"
-        input value=name input=edit submit=submit aria-label="Send"
-        exit-panel width=1 height=1
-"#,
-    )
-    .unwrap();
-    fs::write(app.join("modules/apple/ExitPanel.swift"), r#"import UIKit
-let exactModule: ExactModule.Type = ExitModule.self
-final class ExitModule: ExactModule {
-  override class var views: [String: ExactNativeFactory] {
-    ["exit-panel": ExactNativeFactory(for: ExitModule.self) { _, _, events in ExitProbe(events: events) }]
-  }
-}
-final class ExitProbe: ExactNativeInstance {
-  private let child = UIView()
-  override var view: UIView { child }
-  override init(events: ExactNativeEvents) {
-    super.init(events: events)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.check() }
-  }
-  private func check() {
-    guard let window = child.window else { return }
-    var fields = [UITextField]()
-    func visit(_ view: UIView) {
-      if let field = view as? UITextField {
-        if field.text == "sample" { fields.append(field) }
-        return
-      }
-      view.subviews.forEach(visit)
-    }
-    visit(window)
-    fields.sort { $0.convert($0.bounds, to: window).minY < $1.convert($1.bounds, to: window).minY }
-    var failures = [String]()
-    if fields.count == 3 {
-      let plain = fields[0], next = fields[1], send = fields[2]
-      if !plain.becomeFirstResponder() { failures.append("no focus") }
-      plain.setMarkedText("候", selectedRange: NSRange(location: 1, length: 0))
-      if plain.markedTextRange == nil { failures.append("no marked text") }
-      plain.sendActions(for: .editingDidEndOnExit)
-      if !plain.isFirstResponder { failures.append("interrupted composition") }
-      plain.unmarkText()
-      plain.sendActions(for: .editingDidEndOnExit)
-      if plain.isFirstResponder { failures.append("plain Return kept focus") }
-      if next.returnKeyType != .next || !next.becomeFirstResponder() { failures.append("no Next") }
-      plain.sendActions(for: .editingDidEndOnExit)
-      next.sendActions(for: .editingDidEndOnExit)
-      if !next.isFirstResponder { failures.append("lost Next focus") }
-      if !send.becomeFirstResponder() { failures.append("no submit focus") }
-      send.sendActions(for: .editingDidEndOnExit)
-      if !send.isFirstResponder { failures.append("overrode submit") }
-    } else { failures.append("fields \(fields.count)") }
-    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    try? (failures.isEmpty ? "visible" : failures.joined(separator: ", ")).write(
-      to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
-  }
-}
-"#).unwrap();
-    run_native_panel(&source, "field-exit")
 }
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "compares mounted grouped symbols to their UIKit tint scope"]
-fn grouped_leading_symbols_follow_their_tint_scope_and_preserve_authored_color(
-) -> exact_apple_tool::Result<()> {
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    fs::create_dir_all(app.join("modules/apple")).unwrap();
-    fs::write(
-        app.join("app.json"),
-        r#"{"name":"Rows","app":{"id":"dev.exact.rows","name":"Rows"},"modules":["row-panel"]}"#,
+#[ignore = "requests a grade reversal on an owned simulator"]
+fn review_undo() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "k-apple-module-examples-review",
+        "native_views/review/app.contract",
+        "testReview",
+        include_str!("native_views/review/Observe.swift"),
     )
-    .unwrap();
-    let source = app.join("app.contract");
-    fs::write(
-        &source,
-        r##"routes nav:
-  home "/":
-    first "/first"
-    second "/second"
-component App:
-  state green = false
-  action change:
-    green = !green
-  view:
-    main accent-color=(green ? "#118844" : "#8844cc") navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
-      for e in stack(nav) key=e.id:
-        if e.name == "home":
-          column navigationKey=`${e.id}` navigationSplit="split" position="absolute" inset=0:
-            list listStyle="inset-grouped" height=260:
-              section:
-                link href="/first" min-height=52:
-                  image "symbol:sf/book.closed" testId="lead"
-                  text "Books"
-                  image "symbol:forward-chevron" testId="arrow"
-                link href="/second" min-height=52:
-                  image "symbol:sf/map" color="#cc4411" testId="explicit"
-                  text "Map"
-                  image "symbol:forward-chevron"
-                link href="/second" min-height=52:
-                  image "symbol:sf/map" width=15 height=14 testId="small"
-                  text "Small"
-            button "Change" press=change testId="change"
-            row-panel width=1 height=1
-"##,
-    )
-    .unwrap();
-    fs::write(app.join("modules/apple/RowPanel.swift"), r#"import UIKit
-let exactModule: ExactModule.Type = RowModule.self
-final class RowModule: ExactModule {
-  override class var views: [String: ExactNativeFactory] {
-    ["row-panel": ExactNativeFactory(for: RowModule.self) { _, _, events in RowProbe(events: events) }]
-  }
 }
-final class RowProbe: ExactNativeInstance {
-  private let child = UIView()
-  override var view: UIView { child }
-  override init(events: ExactNativeEvents) {
-    super.init(events: events)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.check() }
-  }
-  private func check(_ phase: Int = 0) {
-    guard let window = child.window else { return }
-    var button: UIControl?
-    var images = [String: UIImageView]()
-    func visit(_ view: UIView) {
-      if view.accessibilityIdentifier == "change" { button = view as? UIControl }
-      if let image = view as? UIImageView, let name = view.accessibilityIdentifier {
-        images[name] = image
-      }
-      view.subviews.forEach(visit)
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens and closes a TipKit lesson with fresh simulator history"]
+fn inline_tip() -> exact_apple_tool::Result<()> {
+    for test in ["testBrowse", "testClose", "testAdd"] {
+        check_fixture_on(
+            exact_apple_tool::simulator::Simulator::fresh_named,
+            "k-apple-module-examples-tip",
+            "../../../apps/apple-alerts/inline-tip/app.contract",
+            test,
+            include_str!("native_views/InlineTip.swift"),
+        )?;
     }
-    visit(window)
-    var failures = [String]()
-    func matches(_ image: UIImageView, _ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> Bool {
-      var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-      let tint = image.tintColor.resolvedColor(with: image.traitCollection)
-      return tint.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        && abs(red*255-r) < 1 && abs(green*255-g) < 1 && abs(blue*255-b) < 1 && alpha > 0.99
-    }
-    let lead = phase == 1 ? ("lead", 17, 136, 68) : ("lead", 136, 68, 204)
-    for (id, r, g, b) in [lead, ("explicit", 204, 68, 17)] {
-      guard let image = images[id], image.image != nil else { failures.append("missing \(id)"); continue }
-      if !matches(image, CGFloat(r), CGFloat(g), CGFloat(b)) {
-        let actual = image.tintColor.resolvedColor(with: image.traitCollection)
-        failures.append("phase \(phase) \(id) got \(actual)")
-      }
-    }
-    let cell = UIListContentConfiguration.cell()
-    for (id, name) in [("lead", "book.closed"), ("explicit", "map")] {
-      let expected = UIImageView(image: UIImage(systemName: name))
-      expected.preferredSymbolConfiguration = cell.imageProperties.preferredSymbolConfiguration
-      guard let icon = images[id] else { continue }
-      if icon.intrinsicContentSize != expected.intrinsicContentSize || icon.clipsToBounds
-        || icon.contentMode != .center
-      {
-        failures.append("\(id) measured \(icon.intrinsicContentSize), expected \(expected.intrinsicContentSize)")
-      }
-    }
-    if let small = images["small"], let image = small.image {
-      let standard = UIImageView(image: UIImage(systemName: "map"))
-      if image.size != standard.image?.size || small.intrinsicContentSize != standard.intrinsicContentSize
-        || small.contentMode != .scaleAspectFit || small.bounds.size != CGSize(width: 15, height: 14)
-      { failures.append("authored symbol frame lost") }
-    } else { failures.append("missing small symbol") }
-    if let arrow = images["arrow"], arrow.image != nil {
-      if matches(arrow, 136, 68, 204) || matches(arrow, 17, 136, 68) {
-        failures.append("tinted disclosure")
-      }
-    } else { failures.append("missing disclosure") }
-    if button == nil { failures.append("missing change button") }
-    if failures.isEmpty, phase < 2 {
-      button?.sendActions(for: .touchUpInside)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.check(phase + 1) }
-      return
-    }
-    let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-    try? (failures.isEmpty ? "visible" : failures.joined(separator: ", ")).write(
-      to: dir.appendingPathComponent("result"), atomically: true, encoding: .utf8)
-  }
-}
-"#).unwrap();
-    run_native_panel(&source, "grouped-symbols")
+    Ok(())
 }

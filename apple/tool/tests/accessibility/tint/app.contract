@@ -16,3 +16,7 @@ component App:
       button("Plain", press=tap)
       progress(value=30, max=100, aria-label="Progress")
       button("Local", press=tap, accent-color="light-dark(#147640, #33cc77)")
+      column(gap=12, caret-color=(tab == "one" ? "#147640" : "#33cc77")):
+        input(aria-label="Inherited")
+        input(aria-label="Auto", caret-color="auto")
+        textarea(aria-label="Note", resize="none", height=52)

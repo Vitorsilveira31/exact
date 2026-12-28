@@ -1,5 +1,10 @@
 import UIKit
 
+@MainActor var shownInSheet = true
+@MainActor func groundEntry(_ host: SessionView, _ id: UInt32) -> ExactSceneEntry? {
+  ExactSceneEntry(visit: 2, node: id, outlet: 1, column: 0, modal_group: shownInSheet ? 1 : 0)
+}
+
 // The harness links Chrome without the rest of the text presenter.
 func textWeight(_ value: UInt32) -> UIFont.Weight {
   value == 500 ? .medium : .bold
@@ -185,6 +190,255 @@ extension ChromeBarItemsMain {
     snap.chromeItems[22] = row
     snap.store.texts[button] = previous
     snap.subtitles[31] = subtitle
+    session.applyNavigationChrome(changed: true, coverage: [])
+  }
+
+  static func checkGround(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let own = snap.chromes[20]!
+    let page = session.controllers[2]!
+    let bar = page.navigationController!.navigationBar
+    let paper = page.view.backgroundColor
+    let (standard, edge) = (bar.standardAppearance, bar.scrollEdgeAppearance)
+    let material = standard.copy()
+    material.backgroundEffect = UIBlurEffect(style: .systemMaterial)
+    bar.standardAppearance = material
+    bar.scrollEdgeAppearance = nil
+    func faces(_ colour: UIColor, _ style: UIUserInterfaceStyle = .light)
+      -> [UINavigationBarAppearance?]
+    {
+      session.overrideUserInterfaceStyle = style
+      if #available(iOS 17, *) { session.updateTraitsIfNeeded() }
+      page.view.backgroundColor = colour
+      session.refreshBarGround(page, 20)
+      return [
+        item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance,
+        item.compactScrollEdgeAppearance,
+      ]
+    }
+    func white(_ face: UINavigationBarAppearance?) -> CGFloat? {
+      var white: CGFloat = -1
+      let ink = face?.titleTextAttributes[.foregroundColor] as? UIColor
+      ink?.getWhite(&white, alpha: nil)
+      return ink == nil || ink == .label ? nil : white
+    }
+    let black = faces(.black)
+    var onPage = [2, 3]
+    if #available(iOS 26, *) { onPage = [0, 1, 2, 3] }
+    check(
+      black.indices.allSatisfy { white(black[$0]) == (onPage.contains($0) ? 1 : nil) },
+      "a dark sheet must have a light title")
+    check(
+      black[0]?.backgroundEffect != nil && black[2]?.backgroundEffect == nil,
+      "a light title must keep the bar clear at the top")
+    check(faces(.red).allSatisfy { $0 == nil }, "a readable title must keep the system's colour")
+    check(faces(.black, .dark).allSatisfy { $0 == nil }, "a dark bar already has a light title")
+    let paperWhite = faces(.white, .dark)
+    check(onPage.allSatisfy { white(paperWhite[$0]) == 0 }, "a light sheet needs a dark title")
+    for system in [UIColor.systemBackground, .systemGroupedBackground, .clear] {
+      check(faces(system).allSatisfy { $0 == nil }, "a system sheet must keep the system's bar")
+    }
+    snap.chromes[20]?.title_mode = 0
+    snap.chromes[20]?.mode = 4
+    for (colour, ink) in [(UIColor.black, CGFloat(1)), (.red, nil)] as [(UIColor, CGFloat?)] {
+      check(
+        faces(colour).allSatisfy { $0?.backgroundColor == colour && white($0) == ink },
+        "an opaque bar must take the sheet's colour")
+    }
+    check(
+      faces(.black, .dark).allSatisfy { $0?.backgroundColor == .black && white($0) == nil },
+      "an opaque bar kept the title of the other scheme")
+    shownInSheet = false
+    check(
+      faces(.black).allSatisfy { $0?.backgroundColor != .black },
+      "a page outside a sheet coloured its bar")
+    check(
+      faces(.black).allSatisfy { white($0) == nil },
+      "an opaque bar outside a sheet has the system's title")
+    if #available(iOS 26, *) {
+      // UIKit draws a large title over the page and not over the bar.
+      snap.chromes[20]?.title_mode = 1
+      _ = faces(.red)
+      check(white(faces(.black)[2]) == 1, "a dark page must have a light large title")
+      snap.chromes[20]?.title_mode = 0
+    }
+    snap.chromes[20]?.mode = own.mode
+    _ = faces(.red)
+    let pushed = faces(.black)
+    check(
+      onPage.allSatisfy { white(pushed[$0]) == 1 }, "a dark pushed page must have a light title")
+    shownInSheet = true
+    snap.chromes[20] = own
+    _ = faces(paper ?? .clear, .unspecified)
+    page.view.backgroundColor = paper
+    bar.standardAppearance = standard
+    bar.scrollEdgeAppearance = edge
+    session.applyNavigationChrome(changed: true, coverage: [])
+  }
+
+  static func checkSchemes(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let page = session.controllers[2]!
+    let nav = page.navigationController!
+    let below = nav.viewControllers[0]
+    let entries = session.entriesByOutlet[1]!
+    let tags = (below.view.tag, page.view.tag)
+    (below.view.tag, page.view.tag) = (10, 20)
+    snap.kids[5] = [10, 20]
+    func style(_ schemes: [UInt32: SceneScopeScheme]) -> UIUserInterfaceStyle {
+      snap.schemes = schemes
+      refreshBarScheme(session, entries[1])
+      check(
+        page.view.overrideUserInterfaceStyle == nav.view.overrideUserInterfaceStyle,
+        "the page behind a bar must have the scheme of the bar")
+      return nav.view.overrideUserInterfaceStyle
+    }
+    check(style([20: .dark]) == .dark, "a bar must take the scheme of its page")
+    check(style([5: .dark, 20: .inherit]) == .dark, "a bar missed a scheme around its page")
+    check(style([5: .dark, 20: .light]) == .light, "a bar must take the nearest scheme")
+    let app = UIView()
+    func hides(_ colour: UIColor) -> Bool {
+      app.backgroundColor = colour
+      return hidesTitle(session, page.view, app)
+    }
+    let grey = UIColor(white: 0.467, alpha: 1)
+    let navy = UIColor(red: 0.05, green: 0.1, blue: 0.4, alpha: 1)
+    check(hides(.black) && hides(navy), "a dark title must not be on a dark background")
+    check(!hides(.white), "a readable title hid the background of the app")
+    check(!hides(grey), "a title readable on grey hid the background of the app")
+    check(style([20: .dark]) == .dark, "a bar must follow a change of its page")
+    check(
+      badgeTraits(session, 20).userInterfaceStyle == .dark,
+      "a badge must take the scheme of its page")
+    check(hides(.white) && !hides(navy), "a light title must not be on a light background")
+    check(!hides(grey), "a title readable on grey hid the background of the app")
+    // White on #949494 is just above 3:1. One step lighter falls below it.
+    check(!hides(UIColor(white: 148.0 / 255, alpha: 1)), "a readable grey lost its white title")
+    check(hides(UIColor(white: 149.0 / 255, alpha: 1)), "a white title needs 3:1 contrast")
+    check(style([10: .dark]) == .unspecified, "a bar kept a scheme that its page dropped")
+    check(!hides(.black), "a page without a scheme hid the background of the app")
+
+    snap.schemes = [10: .light, 20: .dark]
+    refreshBarScheme(session, entries[0])
+    check(
+      nav.view.overrideUserInterfaceStyle == .unspecified, "a page below the top changed the bar")
+    followShownPage(session, nav, below)
+    check(
+      nav.view.overrideUserInterfaceStyle == .light
+        && page.view.overrideUserInterfaceStyle == .unspecified,
+      "Back must show the scheme of the page below")
+
+    let stack = nav as! BarNavigation
+    let swipe = BackTransition(from: page, to: below, interactive: true)
+    stack.swipe = swipe
+    let outer = (stack.view.superview ?? session).traitCollection.userInterfaceStyle
+    snap.schemes = [10: outer == .dark ? .light : .dark]
+    followShownPage(session, nav, below)
+    check(page.view.overrideUserInterfaceStyle == outer, "the departing page changed colours")
+    swipe.isCancelled = true
+    swipe.complete()
+    check(
+      page.view.overrideUserInterfaceStyle == .unspecified, "the departing page kept its override")
+    check(
+      nav.view.overrideUserInterfaceStyle == .unspecified, "a cancelled swipe kept the next scheme")
+    stack.swipe = nil
+    snap.schemes = [10: .light, 20: .dark]
+    followShownPage(session, nav, below)
+
+    // The bar shows another page now, but the title is for this one.
+    let paper = page.view.backgroundColor
+    page.view.backgroundColor = .black
+    session.refreshBarGround(page, 20)
+    check(item.scrollEdgeAppearance == nil, "a dark page corrected the title of its dark bar")
+    snap.schemes = [10: .dark]
+    followShownPage(session, nav, below)
+    session.refreshBarGround(page, 20)
+    check(
+      item.scrollEdgeAppearance?.titleTextAttributes[.foregroundColor] != nil,
+      "a title took the scheme of another page")
+    page.view.backgroundColor = paper
+    check(style([:]) == .unspecified, "a bar kept a removed scheme")
+    below.view.overrideUserInterfaceStyle = .unspecified
+    session.refreshBarGround(page, 20)
+    (below.view.tag, page.view.tag) = tags
+    snap.kids[5] = nil
+  }
+
+  static func checkStatusBar(_ session: SessionView) {
+    let stack = session.controllers[2]!.navigationController!.view!
+    let screen = ScreenController()
+    screen.soleSession = session
+    let (frame, parent) = (session.frame, stack.superview)
+    session.addSubview(stack)
+    func style(_ ground: UIColor, _ page: UIUserInterfaceStyle) -> UIStatusBarStyle {
+      screen.view.backgroundColor = ground
+      stack.overrideUserInterfaceStyle = page
+      return screen.preferredStatusBarStyle
+    }
+    session.frame.origin.y = 62
+    screen.clock = .lightContent
+    check(style(.white, .dark) == .lightContent, "the bar overrode the window clock")
+    screen.clock = .default
+    if #available(iOS 27, *) {
+      print("CHROME_AUTOMATIC_CLOCK")
+      check(style(.white, .dark) == .default, "the bar disabled automatic clock contrast")
+    } else {
+      check(style(.white, .dark) == .darkContent, "a dark page hid the clock on a light strip")
+      check(style(.black, .light) == .lightContent, "a light page hid the clock on a dark strip")
+    }
+    check(style(.black, .unspecified) == .default, "a page without a scheme changed the clock")
+    stack.removeFromSuperview()
+    check(style(.white, .dark) == .default, "a sheet changed the clock behind it")
+    session.addSubview(stack)
+    session.frame.origin.y = 0
+    check(style(.white, .dark) == .default, "a page behind the clock lost its own clock")
+    stack.overrideUserInterfaceStyle = .unspecified
+    stack.removeFromSuperview()
+    parent?.addSubview(stack)
+    session.frame = frame
+  }
+
+  static func checkBackground(_ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem) {
+    let scroll = UIScrollView()
+    let own = snap.chromes[20]!
+    session.views[77] = scroll
+    snap.chromes[20]?.scroll = 77
+    func faces(_ mode: UInt32) -> [UINavigationBarAppearance?] {
+      snap.chromes[20]?.mode = mode
+      session.applyNavigationChrome(changed: true, coverage: [])
+      return [
+        item.standardAppearance, item.compactAppearance, item.scrollEdgeAppearance,
+        item.compactScrollEdgeAppearance,
+      ]
+    }
+    func dimmed() -> Bool {
+      if #available(iOS 26, *) { return !scroll.topEdgeEffect.isHidden }
+      return true
+    }
+    check(
+      faces(3).allSatisfy {
+        $0 != nil && $0?.backgroundEffect == nil && $0?.backgroundColor == nil
+      },
+      "a clear bar must keep no background")
+    if #available(iOS 26, *) { check(!dimmed(), "a clear bar must not dim the page") }
+    snap.chromes[20]?.title_mode = 0
+    check(
+      faces(4).allSatisfy { $0?.backgroundColor == .systemBackground },
+      "an opaque bar must cover the page at every position")
+    if #available(iOS 26, *) {
+      snap.chromes[20]?.title_mode = 1
+      let large = faces(4)
+      check(
+        large[0]?.backgroundColor == .systemBackground && large[2] == nil,
+        "an opaque bar must not cover a large title")
+    }
+    check(dimmed(), "another bar must dim the page again")
+    _ = faces(3)
+    let transparent = faces(2)
+    check(
+      transparent[0] == nil && transparent[2]?.backgroundEffect == nil && dimmed(),
+      "a transparent bar must be clear at the top only")
+    check(faces(0).allSatisfy { $0 == nil }, "an automatic bar must keep no appearance of its own")
+    snap.chromes[20] = own
+    session.views[77] = nil
     session.applyNavigationChrome(changed: true, coverage: [])
   }
 
@@ -391,6 +645,165 @@ extension ChromeBarItemsMain {
     check(
       item.titleView == nil && item.title == "Detail" && item.leftBarButtonItems == buttons,
       "centered title did not return")
+  }
+
+  static func checkTitleSegments(
+    _ session: SessionView, _ snap: Snapshot, _ item: UINavigationItem
+  ) {
+    let (kids, chrome, buttons) = (snap.kids[21], snap.chromes[20], item.leftBarButtonItems)
+    let module = UIView()
+    item.titleView = module
+    func tabs(_ rows: [(id: UInt32, spec: String, flags: UInt32)]) {
+      snap.kids[60] = rows.map(\.id)
+      for (i, row) in rows.enumerated() {
+        snap.chromeItems[row.id] = ExactSceneChromeItem(
+          node: row.id, route: 20, header: 21, ordinal: UInt32(i), flags: 1 << 17 | row.flags,
+          results: 60)
+        snap.store.texts[UInt64(SceneTable.chromeitem.rawValue) << 32 | UInt64(row.id)] = row.spec
+      }
+      session.applyNavigationChrome(changed: false, coverage: [], itemRoutes: [20])
+    }
+    let (deck, stats, cards) = ("4:Deck0:0:", "5:Stats0:0:", "5:Cards0:0:")
+    let selected: UInt32 = 1 << 9
+    snap.kids[21] = (kids ?? []) + [60]
+    tabs([(61, deck, selected), (62, stats, 1 << 1), (63, cards, 0)])
+    guard let control = item.titleView as? UISegmentedControl else {
+      return check(false, "missing title segments")
+    }
+    check(
+      (0..<control.numberOfSegments).map { control.titleForSegment(at: $0) }
+        == ["Deck", "Stats", "Cards"], "title segments lost a tab")
+    check(
+      control.selectedSegmentIndex == 0 && !control.isEnabledForSegment(at: 1)
+        && control.isEnabledForSegment(at: 2), "title segments lost their state")
+    check(item.title == "Detail", "title segments took the title from Back")
+    check(control.accessibilityLabel == "Detail", "title segments lost their name")
+    check(item.leftBarButtonItems == buttons, "a tab became a bar button")
+    session.pressed.removeAll()
+    func choose(_ index: Int) {
+      control.selectedSegmentIndex = index
+      // Without an application the control sends nothing itself.
+      for action in control.actions(forTarget: control, forControlEvent: .valueChanged) ?? [] {
+        _ = control.perform(NSSelectorFromString(action))
+      }
+    }
+    choose(2)
+    check(
+      session.pressed.map(\.0) == [63] && control.selectedSegmentIndex == 0,
+      "a segment moved before the app chose it")
+    snap.labelled = [60]
+    tabs([(61, deck, 0), (62, stats, 0), (63, cards, selected)])
+    check(
+      item.titleView === control && control.selectedSegmentIndex == 2
+        && control.isEnabledForSegment(at: 1), "title segments missed the published choice")
+    check(control.accessibilityLabel == "Views", "title segments lost the list's name")
+    snap.blockedTargets = [61]
+    choose(0)
+    check(session.pressed.count == 1, "a blocked segment dispatched a press")
+    snap.blockedTargets = []
+    for (spec, title, name) in [
+      ("0:4:star9:Favourite", nil, "Favourite"), ("5:Stats0:0:", "Stats", nil),
+    ] as [(String, String?, String?)] {
+      tabs([(61, deck, 0), (62, spec, 0), (63, cards, selected)])
+      check(
+        control.titleForSegment(at: 1) == title
+          && control.imageForSegment(at: 1)?.accessibilityLabel == name,
+        "a segment kept its old icon or text")
+    }
+    if #available(iOS 27.1, *), let owner = session.controllers[2] {
+      // Arranged panes choose the title's size. The tabs have no other place.
+      let panes = ArrangementBar()
+      session.arrangementOwner = owner
+      panes.apply(
+        ArrangementSettings(layout: "horizontal", title: "large"), to: owner, primary: nil,
+        secondary: nil)
+      session.applyNavigationChrome(changed: true, coverage: [])
+      check(
+        item.titleView === control && item.largeTitleDisplayMode == .always,
+        "arranged panes hid the title segments")
+      panes.release(owner)
+      session.arrangementOwner = nil
+      session.applyNavigationChrome(changed: true, coverage: [])
+    }
+    // A leading title takes the same view in turn.
+    snap.kids[21] = kids
+    snap.chromes[20]?.title_mode = 2
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(item.titleView != nil && item.titleView !== control, "missing leading heading")
+    snap.chromes[20] = chrome
+    snap.kids[21] = (kids ?? []) + [60]
+    session.applyNavigationChrome(changed: true, coverage: [])
+    let returned = item.titleView as? UISegmentedControl
+    check(returned?.selectedSegmentIndex == 2, "title segments did not return")
+    snap.kids[21] = kids
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(item.titleView === module, "title segments kept a module's title view")
+    snap.labelled.insert(65)
+    snap.kids[64] = [65, 66]
+    snap.kids[21] = (kids ?? []) + [64, 60]
+    session.applyNavigationChrome(changed: true, coverage: [])
+    check(item.titleView is UISegmentedControl, "wordmark displaced segments")
+    snap.kids[21] = (kids ?? []) + [64]
+    for id: UInt32 in 64...66 {
+      snap.hidden = id
+      session.applyNavigationChrome(changed: true, coverage: [])
+      check(item.titleView === module, "hidden node \(id) installed a wordmark")
+    }
+    snap.hidden = nil
+    if #available(iOS 17, *) {
+      session.traitOverrides.displayScale = 3
+      session.updateTraitsIfNeeded()
+    }
+    session.applyNavigationChrome(changed: true, coverage: [])
+    guard let mark = item.titleView as? UIImageView else {
+      return check(false, "missing inline wordmark")
+    }
+    if #available(iOS 17, *) {
+      check(session.imageLoader.pixels.width >= 288, "4:1 wordmark undersampled at 3x")
+      session.traitOverrides.remove(UITraitDisplayScale.self)
+      session.updateTraitsIfNeeded()
+    }
+    let image = UIGraphicsImageRenderer(size: CGSize(width: 160, height: 40)).image { _ in }
+    session.imageLoader.pending.removeFirst()(.success(LoadedImage(image: image)))
+    check(
+      mark.bounds.size == CGSize(width: 96, height: 24)
+        && mark.contentMode == .scaleAspectFit && mark.image?.renderingMode == .alwaysTemplate
+        && mark.tintColor == .label, "wordmark lost size, fit or label tint")
+    check(
+      item.title == "Detail" && mark.isAccessibilityElement && mark.accessibilityLabel == item.title
+        && mark.accessibilityTraits == .header, "wordmark lost the heading")
+    let page = session.controllers[2]!
+    session.arrangementOwner = page
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView === module, "wordmark displaced the arrangement")
+    session.arrangementOwner = nil
+    syncArrangementTitle(session, page, 20)
+    check(item.titleView is UIImageView, "wordmark did not return after the arrangement")
+    session.imageLoader.pending.removeFirst()(.failure(URLError(.cannotDecodeContentData)))
+    check(item.titleView === module, "failed wordmark kept the title view")
+    session.applyNavigationChrome(changed: true, coverage: [])
+    session.imageLoader.pending.removeFirst()(.success(LoadedImage(image: image)))
+    session.entryByNode[20] = snap.entries[1]
+    func changeSource(_ source: String) {
+      session.markSource = source
+      session.applyNavigationChrome(
+        changed: false, coverage: [], touched: [65], ancestors: [64, 21, 20])
+    }
+    changeSource("assets/new.png")
+    check(session.imageLoader.source == "assets/new.png", "wordmark ignored a new source")
+    changeSource("")
+    check(item.titleView === module, "empty source kept the wordmark")
+    session.entryByNode[20] = nil
+    session.markSource = "assets/mark.png"
+    snap.kids[21] = kids
+    session.applyNavigationChrome(changed: true, coverage: [])
+    session.imageLoader.pending.removeFirst()(.success(LoadedImage(image: image)))
+    check(item.titleView === module, "wordmark kept a module's title view")
+    snap.labelled.remove(65)
+    snap.kids[64] = nil
+    item.titleView = nil
+    for id: UInt32 in 60...63 { (snap.chromeItems[id], snap.kids[id]) = (nil, nil) }
+    session.pressed.removeAll()
   }
 
   static func checkTitles(_ session: SessionView, _ bar: UINavigationBar, _ item: UINavigationItem)
@@ -611,7 +1024,12 @@ extension ChromeBarItemsMain {
       item.standardAppearance == nil && item.compactAppearance == nil
         && item.scrollEdgeAppearance == nil && item.compactScrollEdgeAppearance == nil,
       "clearing heading weight kept a styled appearance")
+    checkBackground(session, snap, item)
+    checkGround(session, snap, item)
+    checkSchemes(session, snap, item)
+    checkStatusBar(session)
     checkButtonOwners()
     checkLeadingTitle(session, snap, item)
+    checkTitleSegments(session, snap, item)
   }
 }

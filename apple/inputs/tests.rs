@@ -954,6 +954,9 @@ fn assert_private_turn(session: &mut SelectedSession, payload: &str) -> serde_js
 }
 
 #[cfg(exact_native)]
+mod reading_position;
+
+#[cfg(exact_native)]
 fn scroll_session(
     dialogs: bool,
     rows: u32,

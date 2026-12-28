@@ -43,3 +43,96 @@ fn a_host_takes_the_largest_png_for_its_purpose() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn an_android_check_reads_the_tv_banner() {
+    let dir = std::env::temp_dir().join(format!("contract-tv-banner-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("assets")).unwrap();
+    let draw = |name: &str, width: u32| {
+        let mut bytes = Vec::new();
+        let mut image = png::Encoder::new(&mut bytes, width, 180);
+        image.set_color(png::ColorType::Grayscale);
+        let mut image = image.write_header().unwrap();
+        image
+            .write_image_data(&vec![90; width as usize * 180])
+            .unwrap();
+        image.finish().unwrap();
+        fs::write(dir.join("assets").join(name), bytes).unwrap();
+    };
+    draw("tv.png", 320);
+    draw("wide.png", 640);
+    let mut damaged = fs::read(dir.join("assets/tv.png")).unwrap();
+    damaged.truncate(60);
+    fs::write(dir.join("assets/damaged.png"), damaged).unwrap();
+    fs::write(dir.join("assets/text.png"), "text").unwrap();
+    let check = |television: &str| {
+        let app_json = format!(
+            r#"{{"app":{{"id":"test.tv","name":"TV"}},"host":{{"android":{television}}}}}"#
+        );
+        fs::write(dir.join("app.json"), app_json).unwrap();
+        let manifest = Manifest::read(&dir)?;
+        // Other hosts do not package the banner.
+        manifest.check_files(&dir, "ios").unwrap();
+        manifest.check_files(&dir, "android")?;
+        Ok::<_, String>(manifest.television())
+    };
+    assert_eq!(check("{}"), Ok(false));
+    assert_eq!(
+        check(r#"{"television":{"banner":"assets/tv.png"}}"#),
+        Ok(true)
+    );
+    for (television, reason) in [
+        ("true", "television"),
+        ("{}", "banner"),
+        (
+            r#"{"banner":"assets/tv.jpg"}"#,
+            "Name a .png file under assets/",
+        ),
+        (r#"{"banner":"assets/none.png"}"#, "cannot be read"),
+        (r#"{"banner":"assets/text.png"}"#, "is not a PNG"),
+        (r#"{"banner":"assets/wide.png"}"#, "320 by 180"),
+        (
+            r#"{"banner":"assets/damaged.png"}"#,
+            r#"the TV banner "assets/damaged.png" cannot be decoded"#,
+        ),
+    ] {
+        let error = check(&format!(r#"{{"television":{television}}}"#)).unwrap_err();
+        assert!(error.contains(reason), "{television}: {error}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_car_service_names_a_class_a_category_and_a_level() {
+    let dir = std::env::temp_dir().join(format!("contract-car-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let check = |name: &str, category: &str, level: &str| {
+        let text = format!(
+            r#"{{"app":{{"id":"test.car","name":"Car"}},"host":{{"android":{{"carAppService":{{"name":"{name}","category":"{category}","minCarApiLevel":{level}}}}}}}}}"#
+        );
+        fs::write(dir.join("app.json"), text).unwrap();
+        Manifest::read(&dir)
+    };
+    let class = "com.example.charge.ChargeCarService";
+    for category in ["POI", "NAVIGATION", "WEATHER", "IOT", "MEDIA"] {
+        check(class, category, "8").unwrap();
+    }
+    for category in ["CHARGING", "PARKING"] {
+        let error = check(class, category, "1").unwrap_err();
+        assert!(error.contains("Write POI"), "{error}");
+    }
+    for (name, category, level) in [
+        ("ChargeCarService", "POI", "1"),
+        (class, "poi", "1"),
+        (class, "POI", "0"),
+        (class, "POI", "9"),
+        (class, "POI", "\"1\""),
+    ] {
+        assert!(
+            check(name, category, level).is_err(),
+            "{name} {category} {level}"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

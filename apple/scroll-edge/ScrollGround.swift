@@ -15,7 +15,7 @@ import UIKit
   _ session: SessionView, _ id: UInt32, _ row: ExactSceneScrollEdge
 ) -> UIColor? {
   guard row.effect == 2 || row.hard & ~row.hidden != 0, let scene = session.snapshot,
-    let paint: ExactScenePaint = scene.row(id, .paint),
+    var paint: ExactScenePaint = scene.row(id, .paint),
     paint.background_light & paint.background_dark & 0xFF == 0xFF,
     (scene.row(id, .material) as ExactSceneMaterial?) == nil,
     (scene.row(id, .boxshadow) as ExactSceneBoxShadow?) == nil,
@@ -23,6 +23,7 @@ import UIKit
     let layer = session.layers[id], layer.mask == nil, layer.contents == nil,
     layer.sublayers?.isEmpty != false, layer.borderWidth == 0, layer.cornerRadius == 0
   else { return nil }
+  resolveSystemBackground(session, &paint)
   // A pane or a grouped list paints another colour than the row's.
   let colour = session.dynamicColor(paint.background_light, paint.background_dark)
   let looks = [UIUserInterfaceStyle.light, .dark].map(UITraitCollection.init(userInterfaceStyle:))
@@ -31,3 +32,5 @@ import UIKit
   }
   return painted ? colour : nil
 }
+
+private func resolveSystemBackground(_: some UIView, _: inout ExactScenePaint) {}

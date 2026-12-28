@@ -373,6 +373,8 @@ pub struct Board {
     pub pass_times: Option<Vec<Reply>>,
     pub pools: VecDeque<exact_gpu_device::TimestampPool>,
     pub readbacks: usize,
+    pub bgra_picture: Option<[u8; 4]>,
+    pub bgra_window: [u8; 4],
     pub after_read: Vec<Reply>,
     /// What each present becomes, in turn, even to a texture held, which a real
     /// window always shows; shown when none is queued.
@@ -486,7 +488,10 @@ impl<S> Device for Panel<S> {
                         board.after_read = std::mem::take(times);
                     }
                     let read: exact_gpu_device::ReadbackId = 1;
-                    let (format, bytes) = (exact_gpu_device::Format::Rgba8Unorm, vec![0; 4]);
+                    let (format, bytes) = match board.bgra_picture {
+                        Some(pixel) => (exact_gpu_device::Format::Bgra8Unorm, pixel.to_vec()),
+                        None => (exact_gpu_device::Format::Rgba8Unorm, vec![0; 4]),
+                    };
                     let body = ReplyBody::Readback {
                         id: read,
                         width: 1,
@@ -543,7 +548,10 @@ impl<S> Device for Panel<S> {
                     board.lost = outcome == Presented::Lost;
                     self.last = Some((id, outcome));
                     if let Some(read) = self.read.take().filter(|_| outcome == Presented::Shown) {
-                        let (format, bytes) = (exact_gpu_device::Format::Bgra8Unorm, vec![0; 4]);
+                        let (format, bytes) = (
+                            exact_gpu_device::Format::Bgra8Unorm,
+                            board.bgra_window.to_vec(),
+                        );
                         let body = ReplyBody::Readback {
                             id: read,
                             width: 1,
@@ -561,6 +569,7 @@ impl<S> Device for Panel<S> {
     }
     fn poll(&mut self) -> Vec<Reply> {
         let mut board = self.board.lock().unwrap();
+        board.pools.pop_front();
         board.quiet = [0, board.quiet + 1][usize::from(self.replies.is_empty())];
         if board.quiet == 2 {
             board.quiet = 0;
@@ -576,7 +585,7 @@ impl<S> Device for Panel<S> {
 impl<S: Send + 'static> Screen for Panel<S> {
     type Surface = S;
     fn timestamp_pool(&self) -> Option<exact_gpu_device::TimestampPool> {
-        self.board.lock().unwrap().pools.pop_front()
+        self.board.lock().unwrap().pools.front().copied()
     }
     fn pending_after_read(&self) -> bool {
         !self.board.lock().unwrap().after_read.is_empty()

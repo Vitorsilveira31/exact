@@ -1,0 +1,1 @@
+{"name":"Tips","app":{"id":"test.native.tips","name":"Tips"},"packages":["local/inline-tip"],"host":{"ios":{"minimumOS":"17.0"},"macos":{"minimumOS":"14.0"}}}

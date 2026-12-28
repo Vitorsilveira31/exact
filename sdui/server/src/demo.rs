@@ -13,8 +13,8 @@ use exact_sdui_wire::{ScalarValue, StylePreset};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// Mandatory Tier 2b zero-egress sandbox CSP (`LLP 1020` §2; strict CSP3 scheme grammar,
-/// omitting `data:image/svg+xml` and all network origins).
+/// Mandatory Tier 2b sandbox CSP (`LLP 1020` §2; strict CSP3 scheme grammar, omitting
+/// `data:image/svg+xml` and all network origins). It does not cover WebRTC.
 pub const ARTIFACT_CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'none'; font-src data:; connect-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
 
 /// Capability manifest shared between `apps/sdui-demo` clients and `sdui_demo_server`.
@@ -549,9 +549,6 @@ function emitToHost(action, payload) {
   const raw = JSON.stringify({ action, payload });
   try {
     if (window.parent && window.parent !== window) window.parent.postMessage(msg, "*");
-  } catch (_) {}
-  try {
-    window.webkit?.messageHandlers?.exactArtifactBridge?.postMessage(raw);
   } catch (_) {}
   try {
     window.exactArtifactBridge?.postMessage(raw);

@@ -1,0 +1,38 @@
+type Note = { id: string, updatedAt: number }
+type Account = { state: string, subject: string, error: string }
+
+collection notes: Note key id origin:
+  order (updatedAt desc)
+  partition account keep-sealed
+
+component App:
+  state level = 2
+  state alerts = false
+  state count = 1
+  state saves = 0
+  state day = "2027-01-08"
+  state heard = 0
+  resource account = exactAccount() as shape Account
+  action slide(value: number):
+    level = value
+    heard = heard + 1
+  action take(value: number):
+    count = value
+  action save(value: number):
+    saves = saves + value
+  action mark(value: string):
+    day = value
+  view:
+    column padding=80 gap=24:
+      text `Account ${account.state}`
+      text `Level ${level}, heard ${heard > 0 ? "yes" : "no"}`
+      input type="range" min=0 max=10 step=1 value=level input=slide aria-label="Level"
+      text `Count ${count}, saved ${saves}`
+      input type="range" appearance="-exact-stepper" min=0 max=5 step=1 value=count input=take change=save aria-label="Count"
+      text (alerts ? "Alerts on" : "Alerts off")
+      input type="checkbox" switch bind=alerts aria-label="Alerts"
+      text `Day ${day}`
+      input type="date" value=day input=mark aria-label="Day"
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          text note.id

@@ -4,7 +4,7 @@
 use exact_core_engine::{CoreEngine, ExactApp, HostInputs};
 use exact_core_plan::{RootSettings, StyleColumn as Column};
 use exact_engine_api::{
-    Answered, Cause, Engine, Event, Metrics, Question, StyledPlatform, Verdict, Viewport,
+    Answered, Cause, Engine, Event, Metrics, Question, Reply, StyledPlatform, Verdict, Viewport,
 };
 use exact_plan::{Plan, SlotsId, Value};
 use std::collections::BTreeMap;
@@ -31,6 +31,7 @@ enum Kept {
 #[derive(Default)]
 struct Store {
     kept: Mutex<BTreeMap<String, Kept>>,
+    forgotten: Mutex<BTreeMap<String, String>>,
     saves: AtomicUsize,
 }
 
@@ -57,7 +58,11 @@ impl Store {
 
 impl RootSettings for Store {
     fn load(&self, plan: &Plan, id: SlotsId) -> Option<Value> {
-        match self.get(plan.str(plan.slot(id).name))? {
+        let name = plan.str(plan.slot(id).name);
+        if let Some(initial) = self.forgotten.lock().unwrap().get(name) {
+            return Some(Value::str(initial));
+        }
+        match self.get(name)? {
             Kept::Text(text) => Some(Value::str(&text)),
             Kept::Number(n) => Some(Value::Number(n)),
             Kept::Undecodable => None,
@@ -70,7 +75,16 @@ impl RootSettings for Store {
             Value::Number(n) => Kept::Number(*n),
             text => Kept::Text(text.as_str().expect("a string or number slot").into()),
         };
-        self.put(plan.str(plan.slot(id).name), Some(kept));
+        let name = plan.str(plan.slot(id).name);
+        self.forgotten.lock().unwrap().remove(name);
+        self.put(name, Some(kept));
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        let initial = initial.as_str().expect("a string slot").to_owned();
+        self.forgotten.lock().unwrap().insert(name.into(), initial);
+        self.put(name, None);
     }
 }
 
@@ -145,6 +159,12 @@ impl Window {
         self.engine.take_window_intents();
     }
 
+    /// Whether a host that draws only what changed draws on this wake.
+    fn draws(&mut self) -> bool {
+        let fenced = self.engine.sync_auth_fence();
+        self.engine.take_adopted_settings() || fenced
+    }
+
     fn saved(&mut self) -> String {
         let node = self.node("saved");
         match self.engine.sync(Question::Text { node }) {
@@ -199,6 +219,30 @@ fn a_save_in_one_window_reaches_the_other_before_its_next_write() {
 }
 
 #[test]
+fn a_wake_reports_each_adopted_save_once_also_after_an_input_took_it() {
+    let (app, store) = (app(), Arc::new(Store::default()));
+    let mut writer = Window::open(&app, &store, 1);
+    let mut reader = Window::open(&app, &store, 2);
+    assert!(!reader.draws());
+
+    writer.press("a");
+    assert!(reader.draws());
+    assert!(!reader.draws());
+    assert!(!writer.draws());
+
+    // The reader's own turn takes the save before the wake arrives.
+    writer.press("b");
+    reader.press("note");
+    assert_eq!(reader.saved(), "Saved [AB] AB! 0 x");
+    assert!(reader.draws());
+
+    // The store did not keep this save, so the reader has nothing new.
+    writer.press("a");
+    store.put("draft", None);
+    assert!(!reader.draws());
+}
+
+#[test]
 fn windows_converge_on_the_last_save_and_keep_what_the_store_cannot_give() {
     let (app, store) = (app(), Arc::new(Store::default()));
     let mut one = Window::open(&app, &store, 1);
@@ -250,6 +294,35 @@ fn windows_converge_on_the_last_save_and_keep_what_the_store_cannot_give() {
         two.wake();
         assert_eq!(two.saved(), format!("Saved [{before}B] {before}B! 1 "));
     }
+}
+
+// AppKit refuses `forget` by name.
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn a_forgotten_value_is_the_initial_one_in_every_window_and_stays_out_of_the_store() {
+    let source = APP.replace("    draft = \"\"\n", "    forget draft\n");
+    let app = ExactApp::new(contract::compile(&source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut one = Window::open(&app, &store, 1);
+    let mut two = Window::open(&app, &store, 2);
+    one.press("a");
+    two.wake();
+    assert_eq!(two.saved(), "Saved [A] A! 0 ");
+
+    one.press("clear");
+    assert_eq!(one.saved(), "Saved [] ! 0 ");
+    let saves = store.saves.load(Ordering::SeqCst);
+    two.wake();
+    assert_eq!(two.saved(), "Saved [] ! 0 ");
+    // Later turns of either window keep it out, until one leaves another value.
+    one.press("note");
+    two.press("note");
+    assert_eq!(store.saves.load(Ordering::SeqCst), saves);
+    assert_eq!(store.get("draft"), None);
+    two.press("b");
+    one.wake();
+    assert_eq!(one.saved(), "Saved [B] B! 0 x");
+    assert_eq!(store.text("draft"), "B");
 }
 
 #[test]
@@ -460,4 +533,112 @@ fn a_kept_language_applies_once_a_release_brings_its_table() {
         store.put("#locale", kept);
         assert_eq!(Window::open(&app, &store, 1).saved(), "Hello / Hello");
     }
+}
+
+/// A signed-in app. The screen of `home` is for signed-in people if it has a `guard`, and with
+/// `enters` a sign-in calls `reset` too.
+fn signed_in(guard: &str, enters: &str) -> Arc<ExactApp> {
+    let source = r#"routes nav:
+  tab home "/"GUARD
+  tab login "/login"
+source list(token: string) -> string:
+  url "https://rows.example/list"
+  header "Authorization" "Bearer {token}"
+component App:
+  state token = "" persist
+  resource rows = list(token) when token != ""
+  action enter(who: string):
+    token = who
+    nav = ENTERS(nav, "/")
+  action leave:
+    token = ""
+    nav = reset(nav, "/login")
+  view:
+    column:
+      button "Ann" press=enter("ann") testId="ann"
+      button "Bo" press=enter("bo") testId="bo"
+      button "Leave" press=leave testId="leave"
+      text `${top(nav).name} ${token}: ${rows}` testId="saved"
+"#;
+    let source = source.replace("GUARD", guard).replace("ENTERS", enters);
+    ExactApp::new(contract::compile(&source).unwrap())
+}
+
+fn answer(window: &mut Window, body: &str) {
+    for ask in window.engine.take_work() {
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: body.into(),
+        };
+        window.engine.deliver(&ask.capability, reply);
+    }
+}
+
+/// The second window is asleep while the first one signs a person out and the next one in, so it
+/// finds only the second token in the store.
+#[test]
+fn a_window_that_slept_through_a_sign_out_drops_the_first_persons_rows() {
+    let guard = "\n    when token != \"\" else redirect login";
+    for (guard, enters) in [("", "go"), ("", "reset"), (guard, "go"), (guard, "reset")] {
+        let (app, store) = (signed_in(guard, enters), Arc::new(Store::default()));
+        let mut first = Window::open(&app, &store, 1);
+        first.press("ann");
+        let mut second = Window::open(&app, &store, 2);
+        answer(&mut second, r#""Oak""#);
+        assert_eq!(second.saved(), "home ann: Oak");
+
+        first.press("leave");
+        first.press("bo");
+        answer(&mut first, r#""Fir""#);
+        second.wake();
+        let shown = second.saved();
+        assert!(shown.ends_with(" bo: "), "{guard} {enters}: {shown}");
+        let asked = second.engine.take_work();
+        assert_eq!(asked[0].headers[0].1, "Bearer bo");
+        assert_eq!(store.text("token"), "bo");
+        // Nothing that the second window does on the way moves the next person.
+        first.wake();
+        assert_eq!(first.saved(), "home bo: Fir", "{guard} {enters}");
+    }
+}
+
+/// The server knows the person by a cookie, so no saved state changes with the person.
+#[test]
+fn a_reset_in_one_window_drops_the_rows_of_every_kind_of_resource_in_the_other() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab login "/login"
+source list(part: string) -> string:
+  url "https://rows.example/{part}"
+component App:
+  state seen = "" persist
+  resource plain = list("plain")
+  resource each = list(part) for part in ["a", "b"] key=part
+  resource paged = list(cursor ?? "paged")
+    pages cursor: string
+    next p => none
+    limit 2
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      text `${plain}|${each.join(",")}|${paged.join(",")} ${current(plain)}` testId="saved"
+"#;
+    let app = ExactApp::new(contract::compile(source).unwrap());
+    let store = Arc::new(Store::default());
+    let mut first = Window::open(&app, &store, 1);
+    let mut second = Window::open(&app, &store, 2);
+    answer(&mut second, r#""Oak""#);
+    assert_eq!(second.saved(), "Oak|Oak,Oak|Oak true");
+
+    first.press("leave");
+    assert!(second.draws());
+    assert_eq!(second.saved(), "|,| false");
+    answer(&mut second, r#""Fir""#);
+    assert_eq!(second.saved(), "Fir|Fir,Fir|Fir true");
+    // It hears of each `reset` once.
+    assert!(!second.draws());
+    assert!(second.engine.take_work().is_empty());
 }

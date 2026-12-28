@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -695,7 +695,7 @@
+@@ -711,7 +711,7 @@
          }
          let selected = before.active.is_some() || before.healthy.is_some();
          let host = crate::feature_host(&self.envelope);

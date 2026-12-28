@@ -8,8 +8,13 @@ use std::{
 
 const LIMIT: Duration = Duration::from_secs(5);
 
-/// A sender that belongs to no page.
 fn sender(policy: StreamContract) -> (Sender<f64>, Arc<Line>, Arc<Mailbox>) {
+    let (output, line, mailbox) = output(policy);
+    (Sender::new(Arc::new(output)), line, mailbox)
+}
+
+/// A stream of numbers that belongs to no page.
+pub fn output(policy: StreamContract) -> (Output, Arc<Line>, Arc<Mailbox>) {
     let line = Arc::new(Line::new(policy, Shape::Number));
     let mailbox = Arc::<Mailbox>::default();
     let output = Output {
@@ -30,7 +35,7 @@ fn sender(policy: StreamContract) -> (Sender<f64>, Arc<Line>, Arc<Mailbox>) {
         })),
         key: 1,
     };
-    (Sender::new(Arc::new(output)), line, mailbox)
+    (output, line, mailbox)
 }
 
 fn taken(line: &Line) -> (u64, Vec<f64>) {

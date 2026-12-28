@@ -16,8 +16,14 @@ impl Lowerer<'_> {
         has_account_partition: bool,
     ) -> Result<(), LowerError> {
         for (i, r) in root.resources.iter().enumerate() {
+            self.read_visible_keys(r, &self.types.components[0].resources[i])?;
             if r.keep {
-                let declared = self.b.plan().fetch_named(&r.source).is_some();
+                let plan = self.b.plan();
+                let fetch = plan.fetch_named(&r.source);
+                if fetch.is_some_and(|f| plan.answers_picture(f)) {
+                    return Err(LowerError { id: "lower-resource-keep", message: format!("Remove `keep` from `{}`. Exact does not write the pictures of `{}` to disk.", r.name, r.source), span: r.span });
+                }
+                let declared = fetch.is_some();
                 if !(r.source == "exactSurface" || declared) || r.transient {
                     return Err(LowerError { id: "lower-resource-keep", message: "`keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`".into(), span: r.span });
                 }
@@ -80,7 +86,11 @@ impl Lowerer<'_> {
             for (ai, a) in r.args.iter().enumerate() {
                 let mut asm = exact_plan::asm::Asm::new();
                 let mut locals = 0u16;
-                let have = crate::expr::compile(self, &mut asm, a, &inner, &mut locals)?;
+                let value = match a {
+                    Expr::NamedArg(_, value, _) if r.source == "exactGeometry" => value,
+                    _ => a,
+                };
+                let have = crate::expr::compile(self, &mut asm, value, &inner, &mut locals)?;
                 if let Some(want) = declared_params.as_ref().and_then(|ps| ps.get(ai)) {
                     crate::tagged_enums::coerce_id(&mut asm, &have, want);
                 }
@@ -93,10 +103,9 @@ impl Lowerer<'_> {
                 let gate_scope = if r.pages.is_some() { scope } else { &inner };
                 let code = self.expr_code(gate, gate_scope, 0)?;
                 // @ref LLP 1161.002 D2 — a closed gate drops an answer, so the next question never
-                // reads it. A host's own reading, such as the time, stays, and so does each
-                // element's answer of a list. Pages reset by themselves.
-                let stays = r.each.is_some()
-                    || r.pages.is_some()
+                // reads it, also in a page of a route or a row of a list. A host's own reading,
+                // such as the time, stays. Pages reset by themselves.
+                let stays = r.pages.is_some()
                     || exact_plan::runner_owned_source(&r.source)
                     || exact_plan::host_owned_source(&r.source);
                 // @ref LLP 1191 S4b — and what mounts its owning instance.
@@ -131,9 +140,9 @@ impl Lowerer<'_> {
     /// secret is admitted only when the app declares an account partition (`partition account
     /// keep-sealed`), which keys kept answers per signed-in account; it is not over a list; and
     /// everything the launch feeds the request (its arguments, each `with` parameter, its gate) is
-    /// a literal, the router, or a derive or pure function of those (plus `exactAccount()` in the
-    /// gate of an account-partitioned app), so the next launch computes the same request before any
-    /// network answer lands.
+    /// a literal, the router, a `persist` state, another kept answer, or a derive or pure function
+    /// of those (plus `exactAccount()` in the gate of an account-partitioned app), so the next
+    /// launch computes the same request before any network answer lands.
     fn keep_identity(
         &self,
         root: &Component,
@@ -159,6 +168,7 @@ impl Lowerer<'_> {
             let method = plan.str(fetch.method);
             let body_kind = plan.str(fetch.body);
             let read_only = method == "GET"
+                || self.readonly_sources.contains(&r.source)
                 || (method == "POST"
                     && body_kind == "graphql"
                     && exact_plan::launch_set::is_readonly_graphql_document(
@@ -173,7 +183,7 @@ impl Lowerer<'_> {
                 return Err(refuse(
                     "lower-resource-keep-method",
                     format!(
-                        "its source `{}` uses `{method}` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`",
+                        "its source `{}` sends a `{method}`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request is safe to repeat and asks for no change, or remove `keep`",
                         r.source
                     ),
                 ));
@@ -237,7 +247,7 @@ impl Lowerer<'_> {
 /// The functions a kept request's inputs may call: each a pure function of its arguments, so
 /// what it gives at boot is what the settlement gives. The clock, geometry and structure reads,
 /// locale formats, shared files and the router's moves are not on it.
-const PURE: [&str; 53] = [
+const PURE: [&str; 58] = [
     "length",
     "isEmpty",
     "toString",
@@ -291,6 +301,11 @@ const PURE: [&str; 53] = [
     "flat",
     "fragment",
     "firstGraphemes",
+    "canonicalLocale",
+    "normalize",
+    "foldAccents",
+    "graphemes",
+    "isIdeographic",
 ];
 
 /// The allow list over what a kept request reads: anything not on it is refused by name.
@@ -398,7 +413,8 @@ impl LaunchWalk<'_> {
                     self.expr(&root.derives[d as usize].expr)
                 }
                 Some(Ref::Slot(s)) if self.router == Some(self.slots[s as usize]) => Ok(()),
-                Some(Ref::Slot(_)) => Err(format!("its request reads the state `{name}`, which is not the router")),
+                Some(Ref::Slot(_)) if self.root.persists(name) => Ok(()),
+                Some(Ref::Slot(_)) => Err(format!("its request reads the state `{name}`, which is not the router and does not say `persist`")),
                 Some(Ref::Resource(r))
                     if self.allow_account_resource
                         && self
@@ -409,7 +425,16 @@ impl LaunchWalk<'_> {
                 {
                     Ok(())
                 }
-                Some(Ref::Resource(_) | Ref::Mutation(_)) => Err(format!("its request reads `{name}`, another answer")),
+                // Its own request is known at launch, so its kept answer is too.
+                Some(Ref::Resource(r))
+                    if self.root.resources.get(r as usize).is_some_and(|res| {
+                        res.keep && res.source != "exactSurface"
+                    }) =>
+                {
+                    Ok(())
+                }
+                Some(Ref::Resource(_)) => Err(format!("its request reads `{name}`, another answer, which does not say `keep`")),
+                Some(Ref::Mutation(_)) => Err(format!("its request reads `{name}`, another answer. Copy what it needs to a `persist` state")),
                 _ => Err(format!("its request reads `{}`, which is not a literal, the router or a derive of them", data_name(name))),
             },
         }

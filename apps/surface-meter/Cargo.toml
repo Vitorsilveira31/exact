@@ -1,0 +1,11 @@
+# The app's surface. The build links it, and `cargo test` runs it here.
+[package]
+workspace = "../../game"
+name = "meter-view"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+exact-gpu-surface = { path = "../../gpu/surface" }

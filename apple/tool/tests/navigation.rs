@@ -58,6 +58,7 @@ fn navigation_modules_use_the_live_session_and_original_mount() {
         .arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
         .arg(apple.join("native-views/NativeProviders.swift"))
         .arg(apple.join("native-views/PresentationOwner.swift"))
+        .arg(apple.join("native-views/DialogPresenter.swift"))
         .arg(apple.join("tool/tests/navigation/Observers.swift"))
         .arg("-o")
         .arg(&probe)
@@ -91,6 +92,11 @@ fn navigation_fixture_selects_native_links_chrome_and_viewport() {
     for kind in ["image", "Checkbox", "Field"] {
         assert!(!selection::native(&p, kind), "{kind}");
     }
+    // The app of `a_header_in_the_bar_leaves_no_icon_in_the_page` has a bar and no visual style.
+    // `Checks.swift` compiles only with the viewport.
+    let covered = contract::compile(include_str!("navigation/covered_header.contract")).unwrap();
+    assert!(selection::navigation_chrome(&covered) && selection::viewport(&covered));
+    assert!(!selection::appearance(&covered));
 }
 #[test]
 fn held_dialog_press_fixture_selects_dialog_commands() {
@@ -569,6 +575,11 @@ mod inset_work;
 #[path = "navigation/late_scroll.rs"]
 mod late_scroll;
 
+#[path = "navigation/text_limits.rs"]
+mod text_limits;
+#[path = "navigation/title_growth.rs"]
+mod title_growth;
+
 #[test]
 #[ignore = "compares tab stacks and resource content on an owned simulator"]
 fn selected_tab_content_matches_independent_uikit_stacks() -> Result<()> {
@@ -653,8 +664,8 @@ const MODAL_PRESENT_SEEDS: &[(&str, &str, &str, &str)] = &[
 const MODAL_CHAIN_SEEDS: &[(&str, &str, &str, &str)] = &[
     (
         "chain-loses-fullscreen-window",
-        "      if let window = navigation[group]?.viewIfLoaded?.window { return window }\n",
-        "      if navigation[group] != nil { return nil }\n",
+        "    order.reversed().lazy.compactMap { self.navigation[$0]?.viewIfLoaded?.window }.first\n",
+        "    order.last.flatMap { navigation[$0]?.viewIfLoaded?.window }\n",
         "fullscreen feedback lost its session window",
     ),
     (
@@ -881,10 +892,11 @@ fn pushed_list_opens_at_the_top_below_the_bar() -> Result<()> {
         ("pushed-inset", inset.as_str(), 6.),
     ] {
         check_scroll_clearance(name, source, "--pushed-list", |row| {
-            let card = &row["geometry"][1];
-            assert!(card["nativeCard"].is_number(), "{row}");
+            let readings = row["geometry"].as_array().unwrap();
+            let with = |key: &str| readings.iter().find(|r| !r[key].is_null()).unwrap();
+            let card = with("nativeCard");
             assert_eq!(card["listStart"].as_f64(), Some(start), "{row}");
-            let panel = &row["geometry"][2];
+            let panel = with("respectsMinimum");
             assert_eq!(panel["respectsMinimum"], start == 0., "{row}");
             if start != 0. {
                 assert_eq!(panel["card"].as_f64(), Some(0.), "{row}");
@@ -894,6 +906,20 @@ fn pushed_list_opens_at_the_top_below_the_bar() -> Result<()> {
     }
     let named = include_str!("navigation/pushed_scroll.contract");
     check_scroll_clearance("pushed-scroll", named, "--pushed-scroll", check)
+}
+
+#[test]
+#[ignore = "checks status bar eligibility on a pushed page with two scrollers"]
+fn pushed_scroll_reader() -> Result<()> {
+    let named = include_str!("navigation/pushed_scroll.contract")
+        .replace("preview = false", "preview = true");
+    check_scroll_clearance("pushed-preview", &named, "--pushed-scroll", |row| {
+        let read = |key: &str| row["geometry"][0][key].as_f64().unwrap();
+        assert!(read("height") > read("window"), "{row}");
+        assert!(read("offset").abs() <= 0.5, "{row}");
+        assert!(read("bar") > 0. && read("heading") >= read("bar"), "{row}");
+        Ok(())
+    })
 }
 
 #[test]
@@ -981,6 +1007,17 @@ fn pinned_heading_tracks_native_clearance() -> Result<()> {
             }
             Ok(())
         },
+    )
+}
+
+#[test]
+#[ignore = "opens a sheet whose bar shows its header, in an app without a styled box"]
+fn a_header_in_the_bar_leaves_no_icon_in_the_page() -> Result<()> {
+    check_scroll_clearance(
+        "covered-header",
+        include_str!("navigation/covered_header.contract"),
+        "--covered-header",
+        |_| Ok(()),
     )
 }
 

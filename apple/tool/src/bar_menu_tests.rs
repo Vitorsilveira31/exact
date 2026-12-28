@@ -163,14 +163,14 @@ component App:
     assert!(selects(
         "if e.name == \"home\":\n            header:\n              h2"
     ));
-    let other = ["column", "dialog id=\"sheet\""]
+    let other = ["column", "dialog id=\"sheet\" aria-label=\"Notes\""]
         .map(|parent| selects(&format!("{parent}:\n            header:\n              h2")));
     assert_eq!(other, [false, false]);
     assert!(!selects("text \"Body\"\n          header:\n            h2"));
 }
 
 #[test]
-fn a_header_selects_the_bar_of_each_page_that_uikit_presents() {
+fn a_header_or_a_bottom_toolbar_selects_the_bars_of_a_page_that_uikit_presents() {
     let selects = |root: &str, page: &str, header: &str| {
         let header = header.replace('\n', "\n          ");
         let (_, plan) = compile_ios_plan(&format!(
@@ -197,8 +197,11 @@ component App:
     let key = "navigationKey=`${top(nav).id}`:";
     let named = key.replace(':', " navigationBack=\"back\":");
     let sheet = "navigationPresentation=\"modal\" position=\"absolute\" inset=0";
+    let toolbar = r#"row role="toolbar" toolbarPlacement="bottom":
+  button "Close" press=close"#;
     for header in [
         close,
+        toolbar,
         &close.replace("button", "button id=\"back\""),
         title,
         "header:\n  h2 \"Not Found\"",
@@ -216,11 +219,24 @@ component App:
     assert!(selects(key, "testId=\"not-found\"", missing));
 
     let shared = format!("{key}\n      header:\n        h1 \"Shared\"");
+    let row = format!("{key}\n      {}", toolbar.replace('\n', "\n      "));
     for (root, header) in [
         // Without a navigation root, UIKit has no bar.
         (":", close),
+        (":", toolbar),
         // UIKit presents the pages of a root, not the root.
         (&*shared, "text \"Above\""),
+        (&*row, "text \"Above\""),
+        // The engine takes only a direct child of the page that asks for the bottom.
+        (
+            key,
+            &format!("column:\n  {}", toolbar.replace('\n', "\n  ")),
+        ),
+        (key, &toolbar.replace("bottom", "")),
+        (
+            key,
+            &toolbar.replace("\"bottom", "\"bottom\" appearance=\"none"),
+        ),
         // The page that Contract adds for an unknown address has a header too.
         (key, "text \"Above\""),
         (key, &format!("text \"Above\"\n{title}")),
@@ -257,6 +273,11 @@ fn bar_menu_needs_a_local_target_and_actionable_rows() {
             "image (checked ? \"symbol:heart\" : \"symbol:star\")\n                text i\n                text \"Details\"",
         );
     assert!(!crate::selection::leading_titles(&plan));
+    let segments = |plan| crate::selection::headers::controls(plan).segments;
+    let tabs =
+        "h2 \"Page\"\n            row role=\"tablist\":\n              button \"One\" role=\"tab\"";
+    assert!(!segments(&plan));
+    assert!(segments(&compile(&source.replace("h2 \"Page\"", tabs))));
     let large = source.replace("h2 ", r#"h1 text-align="start" "#);
     assert!(!crate::selection::leading_titles(&compile(&large)));
     for (attr, selected) in [
@@ -699,6 +720,141 @@ component App:
     }
 }
 
+/// A tap runs the action, and a hold opens the menu.
+#[test]
+fn a_button_with_an_action_can_open_a_menu_on_a_hold() {
+    let button = r#"button "Back" press=previous contextPopover="history""#;
+    let row = r#"button "Lake" press=previous popovertarget="history" popovertargetaction="hide""#;
+    let link = format!(
+        r#"link href="/" contextmenu=previous contextPopover="card":
+            text "Trip"
+          column id="card" popover="auto" role="menu":
+            {}
+            button popovertarget="inner":
+              text "More"
+            column id="inner" popover="auto" role="menu":
+              {}
+          text "End""#,
+        row.replace("history", "card"),
+        row.replace("history", "inner")
+    );
+    let app = |header: &str, page: &str| {
+        format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state at = 2
+  action previous:
+    at = at - 1
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}`:
+          header:
+            h2 `Page ${{at}}`
+            {header}
+          {page}
+          column id="history" popover="auto" role="menu" aria-label="History":
+            {row}
+"#
+        )
+    };
+    let with = |attrs: &str| button.replace("press=previous", attrs);
+    let filled = format!("{button} background-color=\"AccentColor\"");
+    for (header, page, legal) in [
+        (button, "text \"End\"", true),
+        (button, link.as_str(), true),
+        ("", button, true),
+        ("", &filled, true),
+        (&filled, "text \"End\"", false),
+        (&with(""), "text \"End\"", false),
+        (
+            &with("press=previous contextmenu=previous"),
+            "text \"End\"",
+            false,
+        ),
+        (
+            &with("press=previous popovertarget=\"history\""),
+            "text \"End\"",
+            false,
+        ),
+        (
+            &button.replace("contextPopover", "popovertarget"),
+            "text \"End\"",
+            false,
+        ),
+        (
+            &button.replace("\"history\"", "\"other\""),
+            "text \"End\"",
+            false,
+        ),
+        ("", &with("press=previous contextmenu=previous"), false),
+    ] {
+        let (dir, plan) = compile_ios_plan(&app(header, page));
+        let admitted = admit_ios_plan(&plan, dir.path(), false);
+        assert_eq!(admitted.is_ok(), legal, "{header} | {page}: {admitted:?}");
+    }
+}
+
+/// A press opens the tab, and a hold opens the menu, whatever comes first.
+#[test]
+fn a_tab_can_open_a_menu_and_run_an_action_on_a_hold() {
+    let menu = r#"contextPopover="options""#;
+    let app =
+        |attrs: &str| include_str!("../tests/navigation/tab_menu.contract").replace(menu, attrs);
+    for (attrs, legal) in [
+        (r#"contextPopover="options""#, true),
+        (r#"contextPopover="options" contextmenu=settings"#, true),
+        (r#"popovertarget="options""#, false),
+        (r#"contextPopover="options" popovertarget="options""#, false),
+    ] {
+        let (dir, plan) = compile_ios_plan(&app(attrs));
+        let admitted = admit_ios_plan(&plan, dir.path(), false);
+        assert_eq!(admitted.is_ok(), legal, "{attrs}: {admitted:?}");
+    }
+
+    let warned = |attrs: &str, oldest: Option<&str>| {
+        let (_dir, plan) = compile_ios_plan(&app(attrs));
+        let manifest = oldest.map(|oldest| contract::Manifest {
+            json: serde_json::json!({"host": {"ios": {"minimumOS": oldest}}}),
+            ..Default::default()
+        });
+        crate::admit::unplaced_tabs(&plan, manifest.as_ref()).len()
+    };
+    assert_eq!(warned(menu, None), 1);
+    assert_eq!(warned(menu, Some("16.4")), 1);
+    assert_eq!(warned(menu, Some("17.0")), 0);
+}
+
+#[test]
+fn ios_16_warns_only_for_targets_in_native_tab_lists() {
+    let source = include_str!("../tests/navigation/tab_targets/app.contract");
+    let review = source
+        .lines()
+        .find(|line| line.contains("dragenter="))
+        .unwrap();
+    let prefix = review.split(" contextmenu=").next().unwrap();
+    let warnings = |line: &str| {
+        let (_dir, plan) = compile_ios_plan(&source.replace(review, &format!("{prefix} {line}:")));
+        crate::admit::unplaced_tabs(&plan, None).len()
+    };
+    let other = warnings("");
+    for event in ["dragenter", "dragover", "dragleave"] {
+        assert_eq!(warnings(&format!("{event}=enter")), other + 1, "{event}");
+    }
+}
+
+#[test]
+fn ios_16_skips_drawn_tabs_beside_a_native_bar() {
+    let source = include_str!("../tests/navigation/tab_menu.contract");
+    let drawn = r#"row role="tablist" appearance="none":
+        button "First" role="tab" aria-selected=true press=settings contextPopover="options"
+        button "Second" role="tab" aria-selected=false press=settings
+      text result"#;
+    let (_dir, plan) = compile_ios_plan(&source.replace("text result", drawn));
+    assert_eq!(crate::admit::unplaced_tabs(&plan, None).len(), 1);
+}
+
 #[test]
 fn each_row_can_open_its_own_menu() {
     let source = r#"component App:
@@ -953,5 +1109,79 @@ component Card:
         (two, "`menu-${g}-${id}`", outlet_loop, false),
     ] {
         assert_eq!(app(loops, id, outlet), legal, "{loops} {id} {outlet}");
+    }
+}
+
+/// Only an app that can start without a bar and show one later links the one laid out ahead.
+#[test]
+fn a_bar_after_the_first_page_selects_the_first_bar() {
+    let home = r#"(e.name == "home" ? "none" : "auto")"#;
+    let header = "header:\n            h2 \"Notes\"";
+    let hidden = header.replace(':', " display=(e.name == \"home\" ? \"none\" : \"flex\"):");
+    let some = "if e.name == \"page\":\n            header:\n              h2 \"Notes\"";
+    let below = format!("if e.name == \"home\":\n            text \"Home\"\n          {header}");
+    // An author can give a text the test id of the page that Contract adds.
+    let titled = "column:\n            h1 \"None\" testId=\"not-found-title\"";
+    let own = format!("{header}\n          {titled}");
+    for (look, body, links) in [
+        (r#""none""#, "text e.name", false),
+        (r#""none""#, header, false),
+        (home, "text e.name", true),
+        (home, header, true),
+        (r#""auto""#, "text e.name", true),
+        (r#""auto""#, header, false),
+        (
+            r#""auto""#,
+            &header.replace(':', " display=\"flex\":"),
+            false,
+        ),
+        (r#""auto""#, &hidden, true),
+        (r#""auto""#, some, true),
+        (r#""auto""#, &below, true),
+        (home, &own, true),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+  page "/page"
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` navigationBar={look}:
+          {body}
+"#
+        );
+        let (_, plan) = compile_ios_plan(&source);
+        assert_eq!(crate::selection::late_bar(&plan), links, "{look} {body}");
+    }
+}
+
+/// Only `clear` needs the call that takes the dimming off a page, so only it links ClearBar.swift.
+#[test]
+fn a_clear_bar_selects_its_scroll_edge_source() {
+    for (look, links) in [
+        (r#""clear""#, true),
+        (r#"(big ? "auto" : "clear")"#, true),
+        (r#"(big ? "auto" : "opaque")"#, false),
+        (r#""transparent""#, false),
+    ] {
+        let source = format!(
+            r#"routes nav:
+  home "/"
+component App:
+  state big = false
+  action grow:
+    big = !big
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back":
+      column navigationKey=`${{top(nav).id}}` navigationBar={look}:
+        header:
+          text "Reading" role="heading"
+          button "Grow" press=grow
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::selection::clear_bars(&plan), links, "{look}");
     }
 }

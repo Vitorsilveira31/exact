@@ -1,0 +1,9 @@
+type ProcessResult = { code: number, stdout: string, stderr: string, env: string }
+type ProcessLine = { number: number, stream: string, text: string }
+
+module:
+  requires process.run
+  async run(command: string, args: string[], cwd: string?, env: string?) -> ProcessResult
+  async writeInput(command: string, input: string, text: string) -> bool
+  async closeInput(command: string, input: string) -> unit
+  stream start(command: string, args: string[], cwd: string?, env: string?, input: string?): ProcessLine lossless(64)

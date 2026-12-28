@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -783,7 +783,7 @@
+@@ -799,7 +799,7 @@
      }
  
      fn read_trust(&self, boot: &BootRecord) -> Result<TrustState> {

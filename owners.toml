@@ -36,7 +36,15 @@ path = "android/shell"
 owner = "android"
 
 [[owner]]
+path = "android/sound"
+owner = "android"
+
+[[owner]]
 path = "android/tool"
+owner = "android"
+
+[[owner]]
+path = "android/widget"
 owner = "android"
 
 [[owner]]
@@ -98,6 +106,11 @@ owner = "contract"
 [[owner]]
 path = "docs"
 owner = "contract"
+
+[[owner]]
+path = "fonts"
+owner = "contract"
+prose = true
 
 [[owner]]
 path = "forma"
@@ -169,6 +182,10 @@ owner = "web"
 
 [[owner]]
 path = "cli"
+owner = "cli"
+
+[[owner]]
+path = "editors"
 owner = "cli"
 
 [[owner]]
@@ -298,6 +315,26 @@ owner = "scene"
 
 [[owner]]
 path = "painted"
+owner = "painted"
+
+[[owner]]
+path = "uniform"
+owner = "painted"
+
+[[owner]]
+path = "uniform/android"
+owner = "painted"
+
+[[owner]]
+path = "uniform/apple"
+owner = "painted"
+
+[[owner]]
+path = "uniform/text"
+owner = "painted"
+
+[[owner]]
+path = "uniform/checks"
 owner = "painted"
 
 [[owner]]
@@ -560,6 +597,10 @@ owner = "auths1"
 
 [[owner]]
 path = "apple/auth"
+owner = "auths5"
+
+[[owner]]
+path = "apple/keychain"
 owner = "auths5"
 
 [[owner]]

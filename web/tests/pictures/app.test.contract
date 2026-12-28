@@ -1,0 +1,12 @@
+answer fetch "http://photos.example/api" with 200 "assets/thumb.png"
+
+test "the pictures arrive":
+  expect text "size-0" == "0: 16"
+  expect text "failure" == ""
+  expect fetch "http://photos.example/api/1000/thumb" times == 1
+
+test "a reply that is no picture fails the resource":
+  answer fetch "http://photos.example/api/1000" with 200 "<html>Sign in</html>"
+  tap "renew"
+  expect text "failure" == "error: the reply is no picture"
+  expect text "size-0" == "0: 16"

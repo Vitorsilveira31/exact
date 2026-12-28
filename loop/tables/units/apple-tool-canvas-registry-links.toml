@@ -3,7 +3,7 @@ check = """cargo test -p exact-apple-tool --test canvas_registry --test wave1_ho
 
 builds = "Builds the Canvas drawer roster and links each standalone release product under a private name."
 
-exclusive = ["cache:carrier"]
+exclusive = ["cache:apple-session", "cache:carrier"]
 
 prebuilt = ["cache:apple-simulator"]
 

@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.example.words", "name": "Words" },
+  "packages": ["@exact/dictionary"]
+}

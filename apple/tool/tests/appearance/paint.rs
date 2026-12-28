@@ -319,6 +319,15 @@ fn shaped_search_match_loses_its_highlight_when_only_the_background_changes() ->
     })
 }
 
+#[test]
+#[ignore = "reads the colours of a shaped line in both appearances on an iOS simulator"]
+fn a_shaped_line_draws_each_run_in_its_own_light_and_dark_ink() -> Result<()> {
+    check_paint_colours(include_str!("glyph-inks.contract"), "--paint-inks", |row| {
+        assert_eq!(row["failures"], serde_json::json!([]), "{row}");
+        assert_eq!(row["comparisons"], 6, "{row}");
+    })
+}
+
 fn check_paint_colours(fixture: &str, mode: &str, check: impl Fn(&Value)) -> Result<()> {
     let _lease = super::appearance_lease()?;
     // The Markdown fixture builds its own session archive in both configurations.

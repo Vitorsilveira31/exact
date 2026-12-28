@@ -44,15 +44,15 @@ fn product(
 #[ignore = "builds two Simulator apps; the hourly unit runs it"]
 fn an_account_app_links_one_origin_archive_and_hello_links_none_of_it() {
     let fixture = root().join("contract/tests/fixtures/account");
-    // Exercise styled rows and a field whose edits go through the account view.
+    // Exercise styled rows and a field whose edits and ranges go through the account view.
     let contract = std::fs::read_to_string(fixture.join("app.contract")).unwrap();
     let edits = [
         ("text note.title\n", "text note.title font-weight=500\n"),
-        ("component Notebook:\n", "component Notebook:\n  state draft = \"\"\n"),
-        ("  action signIn:\n", "  action typeTitle(v: string):\n    draft = v\n  action signIn:\n"),
+        ("component Notebook:\n", "component Notebook:\n  state draft = \"\"\n  state at = 0\n"),
+        ("  action signIn:\n", "  action typeTitle(v: string):\n    draft = v\n    at = rangeFrame(\"title\", 0, 1).x\n  action signIn:\n"),
         (
             "      button \"Sign in\" press=signIn\n",
-            "      input value=draft input=typeTitle aria-label=\"Title\"\n      button \"Sign in\" press=signIn\n",
+            "      input id=\"title\" value=draft input=typeTitle aria-label=\"Title\"\n      button \"Sign in\" press=signIn\n",
         ),
     ];
     let styled = edits.iter().fold(contract, |contract, (from, to)| {

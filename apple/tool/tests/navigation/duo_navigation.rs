@@ -171,18 +171,8 @@ pub(super) fn vertical_bar_follows_the_controller() -> Result<()> {
             label(s, "vertical-bar-compression")["text"],
             ["automatic", "prefers-bar-items", "prefers-tab-bar"][index]
         );
-        let guide = frame(&s["stack"]["contentFrame"]);
-        assert!(first_row(
-            guide,
-            frame(&label(s, "vertical-bar-intro")["frame"])
-        ));
-        for edge in ["top", "right", "bottom", "left"] {
-            assert_eq!(
-                label(s, &format!("vertical-bar-root-{edge}-verdict"))["text"],
-                "holds"
-            );
-        }
-        assert_eq!(label(s, "vertical-bar-side-verdict")["text"], "holds");
+        check_vertical_content(s)?;
+        assert_eq!(label(s, "vertical-bar-rail")["text"], "none");
         if s["verticalDisabled"].is_null() {
             assert_eq!(label(s, "vertical-bar-edge")["text"], "unavailable");
         } else {
@@ -211,6 +201,104 @@ pub(super) fn vertical_bar_follows_the_controller() -> Result<()> {
     assert_eq!(states[7]["url"], "/combos");
     assert_eq!(states[7]["verticalDisabled"], states[0]["verticalDisabled"]);
     assert_eq!(states[7]["verticalEdge"], states[0]["verticalEdge"]);
+    Ok(())
+}
+
+fn check_vertical_content(state: &Value) -> Result<()> {
+    let guide = frame(&state["stack"]["contentFrame"]);
+    let scroll: ContentScroll = serde_json::from_value(state["contentScroll"].clone())?;
+    assert!(scroll.follows_guide(frame(&state["stack"]["frame"]), guide, 0.));
+    assert!(clears_sides(frame(&state["verticalRow"]), [0., 0.], guide));
+    assert!(first_row(
+        guide,
+        frame(&label(state, "vertical-bar-intro")["frame"])
+    ));
+    for edge in ["top", "right", "bottom", "left"] {
+        assert_eq!(
+            label(state, &format!("vertical-bar-root-{edge}-verdict"))["text"],
+            "holds"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares the same iPhone Duo pose in English and Arabic"]
+fn vertical_bar_clears_the_same_side_in_both_directions() -> Result<()> {
+    use super::{build, walk_with_capture, Options, Simulator};
+
+    let product = build::build_app(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "duo-lab",
+    )?;
+    let mut device = Simulator::duo(&format!("duo-vertical-{}", std::process::id()))?;
+    let steps = [
+        json!({"check-vertical":"yes","press":"Disable the vertical bar","wait-for-clock":"settle"}),
+        json!({"extra-left":"20","wait-for-clock":"settle"}),
+        json!({"extra-left":"0","wait-for-clock":"settle"}),
+        json!({"press":"Allow the vertical bar","wait-for-clock":"settle"}),
+    ];
+    let mut run = |language, direction| {
+        walk_with_capture(
+            &mut device,
+            &product,
+            "/safe-areas/vertical-bar",
+            &steps,
+            "",
+            &[
+                "-AppleLanguages",
+                language,
+                "-AppleTextDirection",
+                direction,
+                "-NSForceRightToLeftWritingDirection",
+                direction,
+            ],
+            |_, _, _, _, _| Ok(None),
+        )
+    };
+    let english = run("(en)", "NO")?["walk"].take();
+    let arabic = run("(ar)", "YES")?["walk"].take();
+    device.delete()?;
+    for i in 0..=steps.len() {
+        let (en, ar) = (&english[i], &arabic[i]);
+        check_guide(
+            i,
+            &en["stack"]["contentFrame"],
+            &ar["stack"]["contentFrame"],
+        );
+        check_guide(i, &en["tabBarFrame"], &ar["tabBarFrame"]);
+        for (state, rtl) in [(en, false), (ar, true)] {
+            assert_eq!(state["verticalRTL"], rtl);
+            check_vertical_content(state)?;
+            let [x, _, width, _] = frame(&state["verticalRow"]);
+            let [bar_x, _, bar_width, bar_height] = frame(&state["tabBarFrame"]);
+            let rail = &label(state, "vertical-bar-rail")["text"];
+            let edge = &label(state, "vertical-bar-edge")["text"];
+            if matches!(i, 1..=3) {
+                assert!(bar_width > bar_height);
+                assert_eq!(rail, "none");
+            } else {
+                assert!(bar_height > bar_width);
+                let left = bar_x + bar_width <= x + 0.5;
+                assert!(left || x + width <= bar_x + 0.5);
+                assert_eq!(rail, if left { "left" } else { "right" });
+                assert_eq!(edge, if left != rtl { "leading" } else { "trailing" });
+            }
+            let raw = state["verticalEdge"].as_u64().unwrap() as usize;
+            assert_eq!(edge, ["unspecified", "leading", "trailing"][raw]);
+        }
+    }
+    for states in [&english, &arabic] {
+        let [x, _, width, _] = frame(&states[1]["verticalRow"]);
+        let [shift, _, narrow, _] = frame(&states[2]["verticalRow"]);
+        assert!(close(shift, x + 20.) && close(narrow, width - 20.));
+        check_guide(3, &states[1]["verticalRow"], &states[3]["verticalRow"]);
+        check_guide(4, &states[0]["verticalRow"], &states[4]["verticalRow"]);
+    }
     Ok(())
 }
 

@@ -15,7 +15,7 @@ private final class UIKitPlacement: AppliedPlacement {
   var start: Double?
 
   // A publication can cross several touch steps. Resolve it against the
-  // displayed wrappers, retaining Core's total for the acknowledgement.
+  // displayed rows, retaining Core's total for the acknowledgement.
   func resolve(_ snapshot: Snapshot, _ row: ListPlacementRow?) {
     guard incoming != 0 else { return }
     defer {
@@ -148,6 +148,10 @@ private final class UIKitPlacement: AppliedPlacement {
   }
 }
 
+@MainActor func listSnapTranslation(_ snapshot: Snapshot, _ id: UInt32) -> CGFloat {
+  ListPlacementHost.existing(on: snapshot)?.existingState(id)?.translation ?? 0
+}
+
 extension SessionView {
   func captureListRows(_ row: ListPlacementRow) {
     let id = row.node
@@ -157,7 +161,7 @@ extension SessionView {
     let state = ListPlacementHost.on(snapshot).state(id, node.generation)
     let earlier: ListPlacementRow? = snapshot.row(id, .scrollplacement)
     guard row.sequence > state.sequence, row.sequence != earlier?.sequence,
-      !state.placesEnd(row)
+      state.asksRows(row)
     else { return }
     state.incoming = row.sequence
     state.origin = scroll.contentOffset.y
@@ -169,7 +173,7 @@ extension SessionView {
     }
     state.start = start <= 0 ? held ?? 0 : nil
     let end = start + Float(scroll.bounds.height - inset.top - inset.bottom)
-    state.visible.capture(snapshot, id, from: start, to: end)
+    state.visible.capture(snapshot, id, from: start, to: end, inside: row.kind == 2)
   }
 
   /// Track the lists whose placement rows a revision upserted or removed.
@@ -323,6 +327,7 @@ extension SessionView {
     guard let snapshot, let host = ListPlacementHost.existing(on: snapshot),
       let state = host.existingState(id)
     else { return }
+    if state.gesture { finishListSnap(snapshot, scroll, state.translation) }
     let epoch = state.epoch
     DispatchQueue.main.async { [weak self, weak scroll, weak snapshot] in
       guard let self, let scroll, let snapshot else { return }
@@ -398,7 +403,10 @@ extension SessionView {
         let end = max(-inset.top, scroll.contentSize.height - scroll.bounds.height + inset.bottom)
         let y = placed.end ? end : min(end, max(-inset.top, requested))
         if y != scroll.contentOffset.y {
-          scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+          let next = CGPoint(x: scroll.contentOffset.x, y: y)
+          if placed.end || !carryReveal(scroll, next) {
+            scroll.setContentOffset(next, animated: false)
+          }
         }
       }
       answer(session, snapshot, scroll, placed.answer)
@@ -430,3 +438,7 @@ extension SessionView {
     }
   }
 }
+
+private func carryReveal(_: some UIScrollView, _: CGPoint) -> Bool { false }
+
+private func finishListSnap<T>(_: T, _: UIScrollView, _: CGFloat) {}

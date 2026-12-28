@@ -78,6 +78,7 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         .join("../tools/browser/launch.mjs")
         .canonicalize()
         .unwrap();
+    let mut requests = include_str!("../../../session/web/requests.mjs").to_owned();
     let mut helper = include_str!("../../../session/web/helper.mjs")
         .replace(
             "'../../tools/browser/launch.mjs'",
@@ -216,9 +217,8 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
             "if(browser)await quitBrowser(browser,cdp,exited,{kill:()=>browser.kill('SIGKILL')});",
             "if(browser)throw Error('persistent quit failure');",
         ),
-        "open" => ("const result=await act(record,receipt);", "if(record.open)record.open='/';const result=await act(record,receipt);"),
         "back" => (
-            "await call('Page.navigateToHistoryEntry',{entryId:previous.id});",
+            "await call('Page.navigateToHistoryEntry',{entryId:entry.id});",
             "await evaluate('history.replaceState(null,\"\",\"/\")');",
         ),
         "unanswered" => (
@@ -272,17 +272,27 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
         ),
         // Let both the tap and the text read see stable frames before the import resolves.
         "slow-import" => (
-            "readFileSync(join(site,req.url))",
-            r#"(req.url.endsWith('/m1.mjs')?'for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);':'')+readFileSync(join(site,req.url))"#,
+            "readFileSync(file)",
+            r#"(req.url.endsWith('/m1.mjs')?'for(let i=0;i<12;i++)await new Promise(requestAnimationFrame);':'')+readFileSync(file)"#,
         ),
         "" | "held" => ("", ""),
         _=>panic!("Unknown mutation {seed}"),
     };
     if !anchor.is_empty() {
-        assert!(helper.contains(anchor));
-        helper = helper.replacen(anchor, mutation, 1);
+        let file = if helper.contains(anchor) {
+            &mut helper
+        } else {
+            &mut requests
+        };
+        assert!(file.contains(anchor));
+        *file = file.replacen(anchor, mutation, 1);
     }
     fs::write(tools.join("session/web/helper.mjs"), helper).unwrap();
+    let gestures = include_str!("../../../session/web/gestures.mjs");
+    fs::write(tools.join("session/web/gestures.mjs"), gestures).unwrap();
+    fs::write(tools.join("session/web/requests.mjs"), requests).unwrap();
+    let work = include_str!("../../../session/web/work.mjs");
+    fs::write(tools.join("session/web/work.mjs"), work).unwrap();
     for (name, source) in files {
         fs::write(root.join(name), source).unwrap();
     }
@@ -439,10 +449,28 @@ test "requests":
   expect text "note" == "old"
   expect text "kept" == "new"
 test "sign-in":
+  defer send opened
   tap "sign-in"
+  expect text "code" == ""
+  release send opened
   expect text "code" == "cancelled"
   expect text "state" == "signed-out"
   expect request GET "/api/note"
+test "signed in":
+  answer call "exactAccount" with {"state":"signed-in","subject":"Ömer","error":""}
+  answer call "exactSignIn" with {"ok":true,"code":"done","message":"","retryable":false}
+  answer fetch "/api/note" method POST with 200 {"text":"new"}
+  expect text "state" == "signed-in"
+  tap "save"
+  expect request POST "/api/note" {"text":"new"}
+  expect text "note" == "old"
+  tap "sign-in"
+  expect text "code" == "done"
+test "failed sign-in":
+  fail call "exactSignIn" as unavailable times 1
+  tap "sign-in"
+  expect no failures
+  expect refusal "opened"
 "#;
     let manifest = |web: Value| {
         json!({"name":"Notebook","app":{"id":"example.notebook","name":"Notebook"},
@@ -478,11 +506,11 @@ test "sign-in":
     for (seed, [manifest, app, test], wrong) in [
         ("", &server, None),
         ("unanswered", &server, Some(9)),
-        ("unread", &server, Some(4)),
+        ("unread", &server, Some(3)),
         ("unconfirmed", &server, Some(3)),
         ("", &unread, None),
         ("", &client, None),
-        ("real-worker", &client, Some(3)),
+        ("real-worker", &client, Some(4)),
     ] {
         let files = [
             ("app.json", manifest),
@@ -505,9 +533,9 @@ test "sign-in":
 fn seeded_web_inputs_need_the_intended_control_and_value() {
     let enter = r#"  type "free" key "Enter""#;
     for (seed, steps, reason) in [
-        ("", r#"  expect tree has "absent""#, "is missing"),
-        ("", r#"  expect tree missing "now""#, "still mounted"),
-        ("", r#"  type "q" key "Enter""#, "accepts this input"),
+        ("", r#"  expect tree has "absent""#, "tree to have"),
+        ("", r#"  expect tree missing "now""#, "tree to omit"),
+        ("", r#"  type "q" key "Enter""#, "does not have the focus"),
         ("cancel-enter", enter, "did not submit"),
         (
             "blur",
@@ -581,9 +609,8 @@ fn seeded_web_observes_the_presented_document() {
         (
             "disappear",
             "  tap \"go\"\n  expect text \"now\" == \"\"",
-            "missing",
+            "no node has testId",
         ),
-        ("open", "  at \"/detail\"", "/detail"),
         ("back", "  tap \"go\"\n  back", "history"),
         ("", "  expect text \"now\" == \"wrong\"", "exists"),
         ("", r#"  expect text "parent" == """#, "Label"),
@@ -593,7 +620,7 @@ fn seeded_web_observes_the_presented_document() {
             r#"  type "free" "X"
   expect text "echo" == "X"
   expect text "free" == """#,
-            r#"got "X""#,
+            r#"got Some("X")"#,
         ),
     ] {
         let out = run(steps, seed);
@@ -768,7 +795,7 @@ test "third":
         "{why}"
     );
     let third = tests[2]["failures"][0].as_str().unwrap();
-    assert!(third.contains("got \"Hello\""), "{out}");
+    assert!(third.contains("got Some(\"Hello\")"), "{out}");
 }
 
 fn check_timeout(seed: &str, stage: &str) {

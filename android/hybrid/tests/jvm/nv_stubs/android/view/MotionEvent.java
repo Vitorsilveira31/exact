@@ -14,11 +14,15 @@ public final class MotionEvent {
 
     public static final int FLAG_CANCELED = 0x20;
 
+    public static final int BUTTON_PRIMARY = 1;
+    public static final int TOOL_TYPE_STYLUS = 2;
+
     private long downTime;
     private long eventTime;
     private int action;
     private int flags;
     private int metaState;
+    private int button;
     private int pointerId;
     private int secondId = -1;
     private float secondRawX;
@@ -32,6 +36,7 @@ public final class MotionEvent {
     private int source = InputDevice.SOURCE_TOUCHSCREEN;
     public boolean recycled = false;
     public float wheelForTest;
+    public float sidewaysWheelForTest;
 
     private MotionEvent(long downTime, long eventTime, int action, float x, float y, float rawX, float rawY, int source) {
         this.downTime = downTime;
@@ -56,6 +61,7 @@ public final class MotionEvent {
         copy.pointerId = o.pointerId;
         copy.flags = o.flags;
         copy.metaState = o.metaState;
+        copy.button = o.button;
         copy.setSecondForTest(o.secondId, o.secondRawX, o.secondRawY);
         copy.original = o.original == null ? o : o.original;
         copy.original.liveCopies++;
@@ -69,7 +75,9 @@ public final class MotionEvent {
     }
     public void setAction(int action) { this.action = action; }
     public int getMetaState() { return metaState; }
-    public float getAxisValue(int axis) { return axis == 9 /* AXIS_VSCROLL */ ? wheelForTest : 0; }
+    public float getAxisValue(int axis) {
+        return axis == 9 /* AXIS_VSCROLL */ ? wheelForTest : axis == 10 /* AXIS_HSCROLL */ ? sidewaysWheelForTest : 0;
+    }
     public int getAction() { return action; }
     public int getFlags() { return flags; }
     public void setFlagsForTest(int flags) { this.flags = flags; }
@@ -85,7 +93,12 @@ public final class MotionEvent {
         secondRawY = ry;
     }
     public void setPointerIdForTest(int id) { pointerId = id; }
-    public int getHistorySize() { return 0; }
+    /** An earlier point of the same batch. */
+    private float[] earlier;
+    public void setEarlierForTest(float x, float y) { earlier = new float[] {x, y}; }
+    public int getHistorySize() { return earlier == null ? 0 : 1; }
+    public float getHistoricalX(int pos) { return earlier[0]; }
+    public float getHistoricalY(int pos) { return earlier[1]; }
     public int getPointerCount() { return secondId < 0 ? 1 : 2; }
     public int getActionMasked() { return action & 0xff; }
     public float getX(int index) { return x + (getRawX(index) - rawX); }
@@ -121,7 +134,19 @@ public final class MotionEvent {
     public long getDownTime() { return downTime; }
     public long getEventTime() { return eventTime; }
     public int getDeviceId() { return 1; }
-    public int getToolType(int index) { return 1; }
+    private int tool;
+    private float pressure;
+    /** The tool and its pressure. Without this call the screen has no sensor, as in InputDevice. */
+    public void setToolForTest(int tool, float pressure) {
+        this.tool = tool;
+        this.pressure = pressure;
+    }
+    public InputDevice getDevice() { return new InputDevice(tool != 0); }
+    public float getPressure(int index) { return tool == 0 ? 1f : pressure; }
+    public int getButtonState() { return button; }
+    public int getToolType(int index) { return tool != 0 ? tool : button == 0 ? 1 : 3 /* TOOL_TYPE_MOUSE */; }
+    public boolean isButtonPressed(int which) { return button == which; }
+    public void setButtonForTest(int button) { this.button = button; }
     public int getSource() { return source; }
     public void setSource(int src) { this.source = src; }
     public boolean isFromSource(int sourceClass) { return (source & sourceClass) == sourceClass; }

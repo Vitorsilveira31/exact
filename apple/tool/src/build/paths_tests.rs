@@ -32,12 +32,14 @@ fn fold_source_matches_the_selected_sdk() {
 #[test]
 fn a_reader_joins_only_a_build_that_uses_it_with_an_sdk_that_has_its_names() {
     for (source, first) in [
+        ("fold/BarGuide", "27.2"),
         ("panes/ReservedRegions", "27.1"),
         ("panes/TabSidebar", "27.0"),
         ("swift/ControllerBar", "27.1"),
         ("tool/tests/navigation/WalkBars", "27.1"),
     ] {
-        for (sdk, has) in [("26.4", false), ("27.0", first == "27.0"), ("27.1", true)] {
+        for sdk in ["26.4", "27.0", "27.1", "27.2"] {
+            let has = sdk >= first;
             for used in [false, true] {
                 let mut sources = Vec::new();
                 with_sdk(&version(sdk), |sdk| sources.sdk_swift(used, source, sdk)).unwrap();

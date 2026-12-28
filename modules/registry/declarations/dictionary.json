@@ -1,0 +1,84 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/dictionary",
+  "operations": [
+    {
+      "answers": "bool",
+      "grants": [],
+      "name": "hasDefinition",
+      "options": {
+        "term": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "lookUp",
+      "options": {
+        "element": {
+          "optional": false,
+          "type": "option<string>",
+          "wire": {
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
+          }
+        },
+        "term": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "core"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {},
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "ios": [
+          "swift/Dictionary.swift"
+        ],
+        "macos": [
+          "swift/Dictionary.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_dictionary"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "android": "Use @exact/dictionary on iOS or macOS. On this host, link to a dictionary page.",
+    "linux": "Use @exact/dictionary on iOS or macOS. On this host, link to a dictionary page.",
+    "tvos": "Use @exact/dictionary on iOS or macOS. On this host, link to a dictionary page.",
+    "web": "Use @exact/dictionary on iOS or macOS. On this host, link to a dictionary page.",
+    "windows": "Use @exact/dictionary on iOS or macOS. On this host, link to a dictionary page."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

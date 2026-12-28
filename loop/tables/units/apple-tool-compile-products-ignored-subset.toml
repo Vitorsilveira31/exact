@@ -9,8 +9,8 @@ platform = "macos"
 
 hourly_seconds = 158.91
 
-paths = ["apple", "apps/hello", "apps/notes", "apps/apple-alerts", "apps/apple-appearance", "apps/apple-fields", "apps/apple-images", "apps/apple-list", "apps/apple-navigation", "apps/apple-tabs", "apps/apple-text", "apps/apple-vectors", "apps/product-tabs", "apps/caltrain", "toolchain/device"]
+paths = ["apple", "apps/hello", "apps/notes", "apps/apple-alerts", "apps/apple-appearance", "apps/apple-fields", "apps/apple-images", "apps/apple-list", "apps/apple-navigation", "apps/apple-tabs", "apps/apple-text", "apps/apple-vectors", "apps/product-tabs", "apps/process-identity", "apps/caltrain", "toolchain/device"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path", "xcrun --sdk iphonesimulator --show-sdk-path"]
 
-reason = "All 52 product, SDK and publication combinations compile their selected sources into objects. Independent outputs allow six parallel compiles and the harness reports every failed combination. The Notes device development mutation must report the omitted geometry helper."
+reason = "All 52 product, SDK and publication combinations compile their selected sources into objects. Six small apps that each select another set of host parts, such as a picture without native chrome, compile as a device release and a simulator development build. A Canvas app links its own data crate in both. Independent outputs allow six parallel compiles and the harness reports every failed combination. The Notes device development mutation must report the omitted geometry helper."

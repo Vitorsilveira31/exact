@@ -352,10 +352,12 @@ fn verdict_failures(
             || replay
                 .as_ref()
                 .is_some_and(|(load, drains)| *drains && script.contains(load.as_str()));
+        // Outside admission the page can still keep the presses made before its script.
+        let presses = needs["early_presses"]["kept"] == true;
         for (part, present) in [(RECORDER, script.contains(RECORDER)), (DRAIN, drains)] {
-            if present != admitted {
+            if present != (admitted || presses) {
                 failures.push(format!(
-                    "{name}/{file}: admitted {admitted}, carries `{part}` {present}"
+                    "{name}/{file}: admitted {admitted}, presses {presses}, carries `{part}` {present}"
                 ));
             }
         }
@@ -480,7 +482,7 @@ fn seeded_ordinary_publication_checks() {
                 assert_eq!(
                     failures,
                     [format!(
-                        "missing/index.html: admitted true, carries `{missing}` false"
+                        "missing/index.html: admitted true, presses false, carries `{missing}` false"
                     )]
                 );
             }

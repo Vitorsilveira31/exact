@@ -32,9 +32,16 @@ pub fn transfer_property(prop: PropId) -> bool {
             | TransferNames
             | TransferType
             | TransferData
+            | TransferEffect
             | DropAccept
             | DropReject
     )
+}
+
+/// The type of a drag item without public data, which only this app can take (LLP 1263.003 D1).
+pub fn private_item(p: &Plan, n: &NodesRow) -> Option<exact_plan::BindingsId> {
+    let find = |prop| n.bindings.iter().find(|&id| p.binding(id).is_prop(prop));
+    find(PropId::TransferType).filter(|_| find(PropId::TransferText).is_none())
 }
 
 /// Ordinals of the lift background on a native DragOffer (LLP 1263.003).
@@ -69,6 +76,40 @@ pub fn bundled_tab_icon(src: &str) -> bool {
     src.starts_with("assets/")
         && src.ends_with(".png")
         && !src.split('/').any(|part| matches!(part, "" | "." | ".."))
+}
+
+/// HTTPS tab icons must keep their spelling across Foundation URL conversion (LLP 1172.007 E7).
+pub fn remote_tab_icon(src: &str) -> bool {
+    let Some(rest) = src.strip_prefix("https://") else {
+        return false;
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let host = match authority.split_once(':') {
+        Some((host, port)) if !port.starts_with('+') && port.parse::<u16>().is_ok() => host,
+        Some(_) => return false,
+        None => authority,
+    };
+    if !host.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    }) {
+        return false;
+    }
+    let mut bytes = tail.bytes();
+    while let Some(b) = bytes.next() {
+        let kept = match b {
+            b'%' => (0..2).all(|_| bytes.next().is_some_and(|c| c.is_ascii_hexdigit())),
+            _ => b.is_ascii_alphanumeric() || b"/?-._~!$&'()*+,;=:@".contains(&b),
+        };
+        if !kept {
+            return false;
+        }
+    }
+    true
 }
 
 /// Native fields accept a password or a keyboard from the scene table.
@@ -171,23 +212,27 @@ fn window_links(plan: &Plan, appkit: bool, opens: impl Fn(&str) -> bool) -> bool
 }
 
 pub fn plan_uses_menu_placement(plan: &Plan, token: &str) -> bool {
-    plan.bindings.iter().any(|binding| {
-        if !binding.is_prop(PropId::MenuPlacement) {
-            return false;
-        }
-        let Some(value) = literal_string(plan, binding.expr) else {
-            return true;
-        };
-        // A custom title can itself contain a placement token.
-        let (before, after) = match value.split_once("menu(") {
-            Some((head, title)) => (head, title.split_once(')').map_or("", |(_, tail)| tail)),
-            None => (value, ""),
-        };
-        before
-            .split_whitespace()
-            .chain(after.split_whitespace())
-            .any(|id| id == token)
-    })
+    let mut bindings = plan.bindings.iter();
+    bindings.any(|binding| binding_uses_menu_placement(plan, &binding, token))
+}
+
+pub fn binding_uses_menu_placement(plan: &Plan, binding: &BindingsRow, token: &str) -> bool {
+    if !binding.is_prop(PropId::MenuPlacement) {
+        return false;
+    }
+    // The compiler computes only the placement of a selection action that comes and goes.
+    let Some(value) = literal_string(plan, binding.expr) else {
+        return matches!(token, "selection" | "only");
+    };
+    // A custom title can itself contain a placement token.
+    let (before, after) = match value.split_once("menu(") {
+        Some((head, title)) => (head, title.split_once(')').map_or("", |(_, tail)| tail)),
+        None => (value, ""),
+    };
+    before
+        .split_whitespace()
+        .chain(after.split_whitespace())
+        .any(|id| id == token)
 }
 
 #[derive(Default)]
@@ -207,7 +252,10 @@ pub fn listeners(plan: &Plan, event: EventKind) -> impl Iterator<Item = (NodesId
 
 pub fn key_listeners(plan: &Plan) -> KeyListeners {
     let mut keys = KeyListeners::default();
-    for (_, node) in listeners(plan, EventKind::Key) {
+    let hears = |node: &NodesRow| {
+        crate::handles(plan, node, EventKind::Key) || crate::handles(plan, node, EventKind::Keyup)
+    };
+    for node in plan.nodes.iter().filter(hears) {
         keys.editor |= node.node_type == NodeType::TextInput as u8;
         // Even one listener under a repeated template can have several instances.
         keys.multiple = keys.any
@@ -257,6 +305,11 @@ pub fn uses_field_length(plan: &Plan) -> bool {
     node_has(plan, NodeType::TextInput, PropId::Maxlength)
 }
 
+/// Whether a `text` of the plan is a popover, which takes no room on the page.
+pub fn uses_text_popover(plan: &Plan) -> bool {
+    node_has(plan, NodeType::Text, PropId::Popover)
+}
+
 pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
     plan.nodes.iter().any(|n| {
         n.node_type == kind as u8
@@ -273,7 +326,10 @@ pub fn node_has(plan: &Plan, kind: NodeType, prop: PropId) -> bool {
 
 /// The ordered list keys of a mounted node. The frame address also contains
 /// position, branch and component indices, which are local to each declaration.
-#[cfg(all(exact_native, exact_invokers))]
+#[cfg(any(
+    all(exact_native, any(exact_invokers, exact_popover_anchor)),
+    not(exact_core_no_std)
+))]
 pub fn invocation_scope(
     core: &exact_core::CoreSession,
     slot: exact_core::SlotId,
@@ -292,6 +348,8 @@ pub fn uses_invokers(plan: &Plan) -> bool {
     plan.bindings.iter().any(|b| {
         b.is_prop(PropId::Commandfor)
             || b.is_prop(PropId::Popovertarget)
+            || b.is_prop(PropId::AccessibilityActions)
+            || b.is_prop(PropId::AccessibilityDetails)
             || (cfg!(any(not(exact_core_product), exact_interest))
                 && b.is_prop(PropId::Interestfor))
     })
@@ -309,16 +367,29 @@ pub fn is_popover_command(cmd: &str) -> bool {
     cmd.to_ascii_lowercase().ends_with("-popover")
 }
 
+/// A menu row with this command opens a dialog when it is chosen.
+#[inline]
+pub fn is_show_modal_command(cmd: &str) -> bool {
+    cmd.eq_ignore_ascii_case("show-modal")
+}
+
 #[inline]
 pub fn is_popover_hide_action(action: &str) -> bool {
     action.eq_ignore_ascii_case("hide")
 }
 
-/// UIKit owns menu placement. Only a panel can use a preferred side.
-pub fn uikit_popover_side(plan: &Plan) -> bool {
+/// Whether a popover stands beside a box that `position-anchor` names.
+pub fn popover_anchor(plan: &Plan) -> bool {
+    plan.bindings
+        .iter()
+        .any(|b| b.is_prop(PropId::PositionAnchor))
+}
+
+/// UIKit owns menu placement. Only a panel can use a preferred side or a named anchor.
+fn uikit_panel_has(plan: &Plan, placed: impl Fn(&BindingsRow) -> bool) -> bool {
     plan.nodes.iter().any(|node| {
         let bindings = || node_bindings(plan, &node);
-        bindings().any(|b| b.is_style(exact_schema::StyleId::PositionArea))
+        bindings().any(|b| placed(&b))
             && bindings().any(|b| b.is_prop(PropId::Popover))
             && bindings().all(|b| {
                 !b.is_prop(PropId::AccessibilityRole)
@@ -327,8 +398,18 @@ pub fn uikit_popover_side(plan: &Plan) -> bool {
     })
 }
 
+pub fn uikit_popover_anchor(plan: &Plan) -> bool {
+    uikit_panel_has(plan, |b| b.is_prop(PropId::PositionAnchor))
+}
+
+/// The presenter of a named anchor is built on the one of a side.
+pub fn uikit_popover_side(plan: &Plan) -> bool {
+    uikit_popover_anchor(plan)
+        || uikit_panel_has(plan, |b| b.is_style(exact_schema::StyleId::PositionArea))
+}
+
 pub fn uikit_panel_role(role: &str) -> bool {
-    matches!(role, "dialog" | "group" | "generic")
+    matches!(role, "dialog" | "group" | "generic" | "alert" | "status")
 }
 
 pub fn uikit_panel_mode(mode: &str) -> bool {
@@ -423,7 +504,7 @@ const DIALOG: u8 = 16;
 const DIALOG_PART: u8 = 32;
 const SNAP: u8 = 64;
 #[cfg(not(exact_core_no_std))]
-const PRESENTATION: u8 = 128;
+pub const PRESENTATION: u8 = 128;
 
 fn view_root(plan: &Plan) -> Option<NodesRow> {
     plan.nodes.iter().find(|node| {
@@ -451,11 +532,45 @@ pub(crate) fn uikit_scene(host: crate::AdmissionHost, column: Option<crate::Styl
 
 pub(crate) fn handlers(plan: &Plan, selection: bool) -> u8 {
     #[cfg(not(exact_core_no_std))]
-    if crate::presentation::hears_pan(plan) || (selection && crate::uses_selection_group(plan)) {
+    if crate::presentation::hears_pan(plan)
+        || (selection && crate::uses_selection_group(plan, false))
+    {
         return PRESENTATION;
     }
     let _ = (plan, selection);
     0
+}
+
+/// A page's stops belong to the declaration that requested a sheet. Two
+/// visits to the same route can mount different declarations.
+pub fn page_detents<'a>(plan: &'a Plan, node: &NodesRow) -> Option<&'a str> {
+    use crate::sites::literal_text;
+    let stops = literal_text(plan, node, PropId::NavigationDetent)?;
+    (node.node_type == NodeType::View as u8
+        && !stops.trim().is_empty()
+        && literal_text(plan, node, PropId::NavigationPresentation) == Some("modal")
+        && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
+        && !crate::sites::dialog_block(plan, node))
+    .then_some(stops)
+}
+
+pub(crate) fn page_fits(plan: &Plan, node: &NodesRow) -> bool {
+    page_detents(plan, node).is_some_and(|words| {
+        words
+            .split_ascii_whitespace()
+            .any(|word| word == "fit-content")
+    })
+}
+
+#[cfg(not(exact_core_no_std))]
+pub fn page_stops(plan: &Plan) -> impl Iterator<Item = (u32, Vec<String>)> + '_ {
+    plan.nodes.iter().enumerate().filter_map(|(i, node)| {
+        let words = page_detents(plan, &node)?;
+        Some((
+            i as u32,
+            words.split_ascii_whitespace().map(str::to_owned).collect(),
+        ))
+    })
 }
 
 pub fn needs_sheet_headers(plan: &Plan) -> bool {
@@ -613,6 +728,10 @@ native_readers! {
         "scroll-spacing" => [scroll_spacing],
         "web-links" => [web_links],
         "kept-window" => [kept_window],
+        "full-screen" => [full_screen],
+        "pointer-events" => [pointer_events],
+        "intersections" => [intersections],
+        "frame-moves" => [frame_moves],
         "before-unload" => [before_unload],
         "gtk-live" => [live_delivery],
     }
@@ -697,6 +816,22 @@ impl NativeTables {
             "command.openURL" => self.web_links,
             #[cfg(feature = "kept-window")]
             "command.hideWindow" => self.kept_window,
+            #[cfg(feature = "full-screen")]
+            "command.requestFullscreen.window" | "command.exitFullscreen" => self.full_screen,
+            #[cfg(feature = "pointer-events")]
+            "handlers.event.pointerdown"
+            | "handlers.event.pointermove"
+            | "handlers.event.pointerup"
+            | "handlers.event.pointercancel" => self.pointer_events,
+            #[cfg(feature = "intersections")]
+            "handlers.event.intersect" => self.intersections,
+            #[cfg(feature = "frame-moves")]
+            "command.navigate"
+            | "command.traverseHistory"
+            | "command.stopLoading"
+            | "handlers.event.currententrychange"
+            | "handlers.event.navigatesuccess"
+            | "handlers.event.navigateerror" => self.frame_moves,
             _ => false,
         }
     }
@@ -786,6 +921,34 @@ impl NativeTables {
     #[cfg(feature = "kept-window")]
     pub const fn with_kept_window(mut self) -> Self {
         self.kept_window = true;
+        self
+    }
+
+    /// A portable presenter whose window can fill its display.
+    #[cfg(feature = "full-screen")]
+    pub const fn with_full_screen(mut self) -> Self {
+        self.full_screen = true;
+        self
+    }
+
+    /// A portable presenter that tells an element where the pointer is.
+    #[cfg(feature = "pointer-events")]
+    pub const fn with_pointer_events(mut self) -> Self {
+        self.pointer_events = true;
+        self
+    }
+
+    /// A portable presenter that tells an element when it enters or leaves its viewport.
+    #[cfg(feature = "intersections")]
+    pub const fn with_intersections(mut self) -> Self {
+        self.intersections = true;
+        self
+    }
+
+    /// A portable presenter that moves the page of an `iframe` and hears what it does.
+    #[cfg(feature = "frame-moves")]
+    pub const fn with_frame_moves(mut self) -> Self {
+        self.frame_moves = true;
         self
     }
 
@@ -940,23 +1103,22 @@ fn check_sheet(
         _ => return,
     };
     use crate::AdmissionHost::{Portable, UIKit};
-    use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
     // A portable document keeps its popover and validates the optional sheet metadata.
-    let panel = sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable);
-    let dialog = supports_sheets(sheet_host) && sheet_dialog(plan, node)
-        || panel && adaptive_panel(plan, node);
+    let panel = (sheet_host == UIKit || (!cfg!(exact_native) && sheet_host == Portable))
+        && adaptive_panel(plan, node);
+    let dialog = panel || supports_sheets(sheet_host) && sheet_dialog(plan, node);
     let routed = binding.id == PropId::NavigationGrabber as u16
         && !crate::sites::dialog_block(plan, node)
         && node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey))
-        && plan
-            .routes
-            .iter()
-            .any(|r| matches!(r.presentation, Sheet | ModalOnCompact));
-    if !dialog && !routed {
+        && crate::route_sheets(plan);
+    let page = matches!(sheet_host, UIKit | Portable) && page_detents(plan, node).is_some();
+    if !dialog && !routed && !page {
         let key = crate::binding_name(binding);
         *admission.missing.entry(key).or_default() += 1;
     } else if crate::code::binding_closed_values(plan, binding, |v| {
-        valid(v.as_str()?).then_some(())
+        let word = v.as_str()?;
+        (valid(word) || panel && binding.is_prop(PropId::NavigationDetent) && word == "auto")
+            .then_some(())
     })
     .is_none()
     {
@@ -989,8 +1151,14 @@ impl CommandTargets {
     }
 }
 
+mod media;
+pub use media::*;
 #[cfg(exact_native)]
 mod rows;
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+mod workspace;
+#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
+pub use workspace::*;
 
 /// Resolve scroll spacing for both reveal and snap, in 1/64 points.
 /// Percentages use the settled scrollport, before native insets.
@@ -1032,6 +1200,14 @@ pub(super) fn editor(plan: &Plan, node: &NodesRow, single_line: bool) -> bool {
             || crate::sites::literal_text(plan, node, PropId::SemanticTag) == Some("textarea"))
 }
 
+/// Whether the drag of a `textarea` can put its keyboard away (`keyboardDismissMode`).
+pub fn textarea_dismissal(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        editor(plan, &node, false)
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::KeyboardDismissMode))
+    })
+}
+
 /// Whether `node_type` is a `<scroll>` or `<list>` node eligible for pull-to-refresh.
 pub fn is_refresh_owner(node_type: u8) -> bool {
     node_type == NodeType::ScrollView as u8 || node_type == NodeType::List as u8
@@ -1048,329 +1224,7 @@ pub fn binding_is_refreshing(p: &Plan, id: exact_plan::BindingsId) -> bool {
         && p.code_at(b.expr) != [Opcode::None as u8, Opcode::Return as u8]
 }
 
-/// Contract lowers audio to a video leaf with a fixed semantic tag (LLP 1042).
-pub fn is_audio(plan: &Plan, node: &NodesRow) -> bool {
-    node.node_type == crate::vocab::NodeType::Video as u8
-        && crate::sites::literal_text(plan, node, crate::vocab::PropId::SemanticTag)
-            == Some("audio")
-}
-
-pub fn uses_audio(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| is_audio(plan, &node))
-}
-
-#[cfg(feature = "desktop-audio")]
-pub(crate) fn desktop_media(plan: &Plan, n: &NodesRow, tables: &NativeTables) -> bool {
-    use crate::vocab::PropId::*;
-    use EventKind::*;
-    (tables.desktop_video || is_audio(plan, n))
-        && node_bindings(plan, &n).all(|b| {
-            b.kind != BindingKind::Prop
-                || match crate::vocab::PropId::from_wire(b.id) {
-                    Some(SemanticTag | Src | Paused | Id | TestId) => true,
-                    Some(Volume | Muted) => tables.media_volume,
-                    Some(PlaybackRate) => tables.media_rate,
-                    _ => false,
-                }
-        })
-        && n.handlers.iter().all(|id| match plan.handler(id).event {
-            Error => true,
-            event => tables.media_target_error(event).is_some(),
-        })
-}
-
-/// A carried column alone cannot configure the native player (LLP 1258.003 D4).
-#[cfg(not(exact_core_product))]
-pub(crate) fn check_video(
-    plan: &Plan,
-    node: NodesId,
-    host: crate::AdmissionHost,
-    admission: &mut crate::Admission,
-    site: &mut impl FnMut(crate::AdmissionSite, &str),
-) {
-    use crate::AdmissionHost::{AndroidCanvas, AppKit, UIKit};
-    use PropId::*;
-    if !matches!(host, UIKit | AppKit | AndroidCanvas) {
-        return;
-    }
-    for id in plan.node(node).bindings.iter() {
-        let b = plan.binding(id);
-        if b.kind != BindingKind::Prop {
-            continue;
-        }
-        match PropId::from_wire(b.id) {
-            Some(Disablepictureinpicture)
-                if matches!(host, UIKit | AppKit)
-                    && crate::literal_value(plan, &b) == Some(exact_plan::Value::Bool(true)) =>
-            {
-                continue;
-            }
-            Some(
-                Poster
-                | Preload
-                | Crossorigin
-                | Controlslist
-                | Disableremoteplayback
-                | Disablepictureinpicture
-                | PreservesPitch
-                | PlaybackVisibilityThreshold
-                | PreferredPeakBitRate
-                | PreferredForwardBufferDuration
-                | AutomaticallyWaitsToMinimizeStalling
-                | RequiresLinearPlayback
-                | ShowsTimecodes
-                | AllowsVideoFrameAnalysis
-                | ExitsFullScreenWhenPlaybackEnds
-                | CanStartPictureInPictureAutomaticallyFromInline
-                | PreventsDisplaySleepDuringVideoPlayback,
-            ) => {
-                let key = crate::ordinal("video", crate::catalog::PROPS, b.id);
-                site(crate::AdmissionSite::NodeBinding(node, id), &key);
-                admission.count(key, 1, false);
-            }
-            _ => {}
-        }
-    }
-}
-
-/// Target checks and prebuilt hosts explain the same player restriction.
-#[cfg(not(exact_core_product))]
-pub fn video_repair(key: &str, host: &str) -> Option<alloc::string::String> {
-    let name = key.strip_prefix("video.")?;
-    Some(
-        if name == "disablepictureinpicture" && matches!(host, "ios" | "macos") {
-            "Remove `disablepictureinpicture` or set it to `true`. The player always disables picture in picture.".into()
-        } else {
-            alloc::format!("Remove `{name}` from the video.")
-        },
-    )
-}
-
-pub fn requests_playback_controls(plan: &Plan, binding: &BindingsRow) -> bool {
-    binding.is_prop(crate::vocab::PropId::Controls)
-        && crate::literal_value(plan, binding) != Some(exact_plan::Value::Bool(false))
-}
-
-/// The events of a player, with their handler keys.
-pub(crate) const PLAYER_EVENTS: [(EventKind, &str); 5] = [
-    (EventKind::Play, "handlers.event.play"),
-    (EventKind::Pause, "handlers.event.pause"),
-    (EventKind::Ended, "handlers.event.ended"),
-    (EventKind::Timeupdate, "handlers.event.timeupdate"),
-    (EventKind::Durationchange, "handlers.event.durationchange"),
-];
-
-pub(crate) fn player_event(event: EventKind) -> bool {
-    PLAYER_EVENTS.iter().any(|row| row.0 == event)
-}
-
-/// Whether the app listens to the player of this video or audio.
-pub fn hears_player(plan: &Plan, node: &NodesRow) -> bool {
-    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
-    node.node_type == NodeType::Video as u8
-        && events.any(|event| event == EventKind::Error || player_event(event))
-}
-
-/// Whether a video or an audio of the app has a handler.
-pub fn uses_player_events(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| hears_player(plan, &node))
-}
-
-/// Whether the app moves no playhead of this audio. Android has no player that it can move.
-pub(crate) fn unmoved_audio(plan: &Plan, node: &NodesRow) -> bool {
-    !node_bindings(plan, node).any(|b| b.is_prop(crate::vocab::PropId::CurrentTime))
-}
-
-/// Only an app that is built for this plan can carry the foreground player.
-pub fn foreground_audio(plan: &Plan, node: &NodesRow) -> bool {
-    use crate::vocab::PropId::*;
-    let portable = cfg!(not(any(target_os = "ios", target_os = "android")));
-    (portable || cfg!(exact_audio))
-        && node
-            .handlers
-            .iter()
-            .map(|id| plan.handler(id).event)
-            .all(|event| event == EventKind::Error || player_event(event))
-        && node_bindings(plan, node).all(|b| {
-            b.kind != BindingKind::Prop
-                || match crate::vocab::PropId::from_wire(b.id) {
-                    Some(
-                        SemanticTag | Src | Paused | Autoplay | Loop | Muted | Volume
-                        | PlaybackRate | CurrentTime | Id | TestId | AccessibilityLabel
-                        | MediaTitle | MediaArtist | MediaAlbum | MediaArtwork,
-                    ) => true,
-                    Some(Controls) => !requests_playback_controls(plan, &b),
-                    _ => false,
-                }
-        })
-}
-
-/// A rectangular workspace page (LLP 1115.002). A scroll keeps the button-list
-/// projection. A table has a fixed header and one keyed row template.
-#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
-#[derive(Default)]
-pub struct WorkspaceTable {
-    pub columns: alloc::vec::Vec<alloc::string::String>,
-    button: Option<NodesId>,
-}
-
-#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
-impl WorkspaceTable {
-    pub fn unsupported_type_select(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
-        p.nodes.iter().enumerate().find_map(|(i, node)| {
-            let id = NodesId(i as u32);
-            ((!enabled || Some(id) != self.button)
-                && node_bindings(p, &node).any(|b| b.is_prop(PropId::TypeSelect)))
-            .then_some(id)
-        })
-    }
-
-    pub fn unsupported_double_click(&self, p: &Plan, enabled: bool) -> Option<NodesId> {
-        listeners(p, EventKind::Dblclick)
-            .find(|(id, _)| !enabled || Some(*id) != self.button)
-            .map(|(id, _)| id)
-    }
-}
-
-#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
-fn may_hide(p: &Plan, id: NodesId) -> bool {
-    node_bindings(p, &p.node(id)).any(|b| {
-        let mut hides = false;
-        b.is_style(exact_schema::StyleId::Display)
-            && (!crate::code::closed_words(p, &b, |word| hides |= word == "none") || hides)
-    })
-}
-
-#[cfg(any(not(exact_core_product), exact_core_dynamic, exact_mac_table))]
-pub fn workspace_table(
-    p: &Plan,
-    table: NodesId,
-) -> Result<WorkspaceTable, (NodesId, &'static str)> {
-    use crate::sites::{enclosing_row, literal_text};
-    use alloc::vec::Vec;
-    let root = p.node(table);
-    if root.node_type == NodeType::ScrollView as u8 {
-        return Ok(WorkspaceTable::default());
-    }
-    let tag = |id| literal_text(p, &p.node(id), PropId::SemanticTag);
-    let mut children = alloc::vec![Vec::new(); p.nodes.len()];
-    for (index, node) in p.nodes.iter().enumerate() {
-        if let Some(parent) = enclosing_row(p, &node) {
-            children[parent.0 as usize].push(NodesId(index as u32));
-        }
-    }
-    for siblings in &mut children {
-        siblings.sort_by_key(|&id| p.node(id).order);
-    }
-    let children = |parent: NodesId| children[parent.0 as usize].as_slice();
-    let Some(scroll) = root
-        .parent
-        .filter(|&id| p.node(id).node_type == NodeType::ScrollView as u8)
-    else {
-        return Err((table, "name a scroll or a table directly inside a scroll"));
-    };
-    if tag(table) != Some("table") || children(scroll) != [table] {
-        return Err((table, "give the workspace table its own scroll"));
-    }
-    let &[head, body] = children(table) else {
-        return Err((table, "supply one thead and one tbody"));
-    };
-    let &[header] = children(head) else {
-        return Err((head, "supply one header row in thead"));
-    };
-    let &[row] = children(body) else {
-        return Err((body, "supply one keyed row template in tbody"));
-    };
-    if tag(head) != Some("thead")
-        || tag(body) != Some("tbody")
-        || tag(header) != Some("tr")
-        || tag(row) != Some("tr")
-        || [table, head, body, header, row]
-            .iter()
-            .any(|&id| crate::has_press_action(p, &p.node(id)))
-        || [head, body, header]
-            .iter()
-            .any(|&id| p.node(id).arm != root.arm)
-        || !p.node(row).arm.is_some_and(|a| {
-            let region = p.region(p.arm(a).region);
-            region.kind == exact_plan::RegionKind::Each
-                && region.parent == Some(body)
-                && region.key.len != 0
-        })
-    {
-        return Err((
-            table,
-            "use a fixed thead and a keyed for directly inside tbody",
-        ));
-    }
-    let headers = children(header);
-    let cells = children(row);
-    if headers.is_empty() || cells.len() != headers.len() {
-        return Err((row, "give each header one matching body cell"));
-    }
-    let mut button = None;
-    let mut buttons = |cell, body| {
-        let mut count = 0;
-        let mut pending = children(cell).to_vec();
-        while let Some(child) = pending.pop() {
-            let node = p.node(child);
-            if crate::has_press_action(p, &node) {
-                if node.parent != Some(cell) || !crate::sites::press_handler(p, &node) {
-                    return Err((child, "put each button directly inside its cell"));
-                }
-                if body
-                    && (crate::sites::button(p, &node)
-                        || node.node_type == NodeType::Pressable as u8
-                            && !node_bindings(p, &node).any(|b| b.is_prop(PropId::Href)))
-                {
-                    button = Some(child);
-                }
-                count += 1;
-            }
-            pending.extend_from_slice(children(child));
-        }
-        Ok(count)
-    };
-    let mut ids = Vec::new();
-    let mut actions = 0;
-    for (&th, &td) in headers.iter().zip(cells) {
-        for (id, parent, kind) in [(th, header, "th"), (td, row, "td")] {
-            let cell = p.node(id);
-            if cell.parent != Some(parent)
-                || tag(id) != Some(kind)
-                || crate::has_press_action(p, &cell)
-                || node_bindings(p, &cell)
-                    .any(|b| b.is_prop(PropId::ColSpan) || b.is_prop(PropId::RowSpan))
-            {
-                return Err((id, "use fixed th and td cells without spans"));
-            }
-        }
-        let name = literal_text(p, &p.node(th), PropId::Id)
-            .filter(|s| !s.trim().is_empty() && !s.contains(char::is_control) && !ids.contains(s))
-            .ok_or((th, "give each th a distinct, nonempty literal id"))?;
-        ids.push(name);
-        if buttons(th, false)? > 1 {
-            return Err((th, "give a sortable th a single button"));
-        }
-        let selects = buttons(td, true)?;
-        if may_hide(p, th) && !may_hide(p, td) {
-            return Err((td, "give the td the `display` of its th"));
-        }
-        // AppKit takes the rows of the page from the buttons that show.
-        if let Some(&id) = [th, td].iter().find(|&&id| selects > 0 && may_hide(p, id)) {
-            return Err((id, "keep the column with the selection button displayed"));
-        }
-        actions += selects;
-    }
-    if actions != 1 {
-        return Err((row, "put one selection button in a body cell"));
-    }
-    Ok(WorkspaceTable {
-        columns: ids.into_iter().map(alloc::string::String::from).collect(),
-        button,
-    })
-}
-
+/// Whether the host must read the size of a file: for a `load` action that takes it, or for layout.
 /// An intrinsic bound can need the image ratio even with two definite dimensions.
 #[inline]
 pub fn uses_image_sizes(plan: &Plan) -> bool {
@@ -1379,6 +1233,9 @@ pub fn uses_image_sizes(plan: &Plan) -> bool {
     use exact_schema::StyleId::*;
     let bounds = [MinWidth, MaxWidth, MinHeight, MaxHeight];
     plan.nodes.iter().any(|node| {
+        if crate::sites::takes_load_size(plan, &node) {
+            return true;
+        }
         let last = |key| {
             node_bindings(plan, &node)
                 .filter(|b| b.is_style(key))

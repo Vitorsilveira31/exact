@@ -18,6 +18,11 @@ fn render(target: &str, flags: &[String]) {
             target,
         ])
         .args(flags)
+        .args(
+            target
+                .contains("ios")
+                .then(|| apple.join("sound/AudioSession.swift")),
+        )
         .arg(apple.join("sound/SoundPlayer.swift"))
         .arg(apple.join("tool/tests/sound/Render.swift"))
         .arg("-o")

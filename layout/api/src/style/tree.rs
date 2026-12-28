@@ -2,6 +2,43 @@
 use super::*;
 
 impl SimpleTree {
+    /// Whether a layout of `root` needs the height of its page, or a later one can.
+    pub(crate) fn has_pages(&self, root: NodeKey) -> bool {
+        self.deps(root).viewport != 0 || !self.pages.is_empty()
+    }
+
+    /// Gives the page of `root` this height, or takes it away. Returns what was there.
+    pub(crate) fn set_page(
+        &mut self,
+        root: NodeKey,
+        height: Option<Option<LayoutUnit>>,
+    ) -> Option<Option<LayoutUnit>> {
+        let Some(height) = height else {
+            return self.pages.remove(&root);
+        };
+        if !self.pages.contains_key(&root) {
+            let mut pages = core::mem::take(&mut self.pages);
+            pages.retain(|root, _| self.contains(*root));
+            self.pages = pages;
+        }
+        self.pages.insert(root, height)
+    }
+
+    /// The vertical texts in `root` and the boxes around them, which can read the height of the
+    /// page. None in a hidden box is among them.
+    #[cold]
+    pub(crate) fn page_readers(&self, root: NodeKey) -> Vec<NodeKey> {
+        let holds_one = |n: &NodeKey| self.deps(*n).viewport != 0;
+        let mut found: Vec<_> = Some(root).into_iter().filter(holds_one).collect();
+        let mut next = 0;
+        while let Some(&n) = found.get(next) {
+            let children = self.children(n).iter().copied();
+            found.extend(children.filter(holds_one));
+            next += 1;
+        }
+        found
+    }
+
     #[cold]
     #[inline(never)]
     fn check_subtree_slow(&self, node: NodeKey) -> Result<(), LayoutRefusal> {
@@ -73,6 +110,16 @@ impl LayoutTree for SimpleTree {
             return Some(k.owner());
         }
         self.node(k).parent
+    }
+    fn page_height(&self, node: NodeKey) -> Option<LayoutUnit> {
+        let mut above = Some(node);
+        while let Some(n) = above {
+            if let Some(height) = self.pages.get(&n) {
+                return *height;
+            }
+            above = self.parent(n);
+        }
+        None
     }
     #[inline]
     fn style(&self, k: NodeKey) -> &BoxStyle {

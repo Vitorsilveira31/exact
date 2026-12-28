@@ -1,7 +1,8 @@
 //! The same baked catalogs can serve two independently settled sessions.
 use exact_core::layout_seam::Constraints;
+use exact_core::scene_delta::{StringProperty, Text};
 use exact_core_plan::{host_facts::HostFacts, Session, StyleColumn};
-use exact_plan::{ActionsId, DerivesId, Plan, Value};
+use exact_plan::{ActionsId, DerivesId, EventKind, Plan, Value};
 
 fn compiled(tables: &[(&str, &str)], source: &str) -> Plan {
     let dir = tempfile::tempdir().unwrap();
@@ -332,4 +333,490 @@ fn the_week_starts_on_the_day_of_the_region_or_of_the_person() {
             .unwrap();
         assert_eq!(first(&session), Some(day), "{tag}");
     }
+}
+
+#[test]
+fn a_catalog_needs_no_explicit_language_attribute() {
+    let tables = [
+        ("en", r#"{"title":"Title"}"#),
+        ("ar", r#"{"title":"عنوان"}"#),
+    ];
+    let translated = compiled(&tables, "component App:\n  view:\n    text t(\"title\")\n");
+    assert!(exact_core_plan::text_language(&translated));
+    contract::check_plan_target(
+        &translated,
+        "windows",
+        None,
+        std::path::Path::new("app.contract"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn direction_is_that_of_the_layout_and_turns_with_the_table() {
+    let source = r#"component App:
+  resource clock = exactTime()
+  action english:
+    setLocale("en")
+  action reset:
+    setLocale("")
+  view:
+    column:
+      text clock.direction
+      text t("title") testId="greeting"
+      text "Example" lang="de" direction="ltr" testId="example"
+      button "English" press=english
+      button "System" press=reset
+"#;
+    let tables = [
+        ("en", r#"{"title":"Title"}"#),
+        ("ar", r#"{"title":"عنوان"}"#),
+    ];
+    let p = compiled(&tables, source);
+    // A host links the start at the right for the table alone.
+    assert!(exact_core_plan::lists::scrolls_left(&p));
+    let mut session = open(&p, 1, "ar-EG", "");
+    let read = |session: &Session, name: &str, layout: exact_core_plan::Direction| {
+        let Some(Value::Record(clock)) = session.resource_by_name("clock") else {
+            panic!("missing clock");
+        };
+        assert_eq!(clock.last(), Some(&Value::str(name)));
+        let (tag, direction) = session.locale().unwrap();
+        assert_eq!(direction, layout);
+        let scene = session.reader();
+        for (id, expected, language) in [
+            ("greeting", layout, tag),
+            ("example", exact_core_plan::Direction::Ltr, "de"),
+        ] {
+            let slot = session.target(id).unwrap();
+            assert_eq!(
+                scene.get(slot).unwrap().layout.unwrap().direction(),
+                expected,
+                "{id}"
+            );
+            let bytes = scene.extended(slot).unwrap().typography.language.bytes();
+            assert_eq!(
+                bytes.split(|b| *b == 0).next().unwrap(),
+                language.as_bytes(),
+                "{id}"
+            );
+        }
+    };
+    read(&session, "rtl", exact_core_plan::Direction::Rtl);
+    session.action(ActionsId(0), &[]).unwrap();
+    read(&session, "ltr", exact_core_plan::Direction::Ltr);
+
+    session.action(ActionsId(1), &[]).unwrap();
+    read(&session, "rtl", exact_core_plan::Direction::Rtl);
+    session
+        .update_host_facts(HostFacts {
+            locale: "en-GB".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    read(&session, "ltr", exact_core_plan::Direction::Ltr);
+
+    // Without a table the layout runs from left to right in every language.
+    let plain =
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.direction\n";
+    let p = contract::compile(plain).unwrap();
+    let session = open(&p, 1, "ar-EG", "");
+    let Some(Value::Record(clock)) = session.resource_by_name("clock") else {
+        panic!("missing clock");
+    };
+    assert_eq!(clock.last(), Some(&Value::str("ltr")));
+}
+
+#[test]
+fn a_cleared_root_direction_follows_the_catalog_again() {
+    let tables = [("en", r#"{"hi":"Hello"}"#), ("ar", r#"{"hi":"مرحبا"}"#)];
+    let p = compiled(
+        &tables,
+        r#"component App:
+  state override = false
+  action flip:
+    override = !override
+  action english:
+    setLocale("en")
+  action arabic:
+    setLocale("ar")
+  action clear:
+    override = false
+    setLocale("ar")
+  view:
+    column direction=(override ? "ltr" : none):
+      text t("hi") testId="inherited"
+      button "Flip" press=flip
+      button "Clear" press=clear
+      button "English" press=english
+      button "Arabic" press=arabic
+"#,
+    );
+    let mut session = open(&p, 1, "ar", "");
+    let read = |s: &Session| {
+        let slot = s.target("inherited").unwrap();
+        s.reader().get(slot).unwrap().layout.unwrap().direction()
+    };
+    use exact_core_plan::Direction::{Ltr, Rtl};
+    assert_eq!(read(&session), Rtl);
+    for (action, direction) in [
+        (0, Ltr),
+        (1, Ltr),
+        (2, Ltr),
+        (0, Rtl),
+        (1, Ltr),
+        (0, Ltr),
+        (3, Rtl),
+    ] {
+        session.action(ActionsId(action), &[]).unwrap();
+        assert_eq!(read(&session), direction);
+    }
+}
+
+#[test]
+fn a_format_in_a_named_zone_follows_the_format_locale() {
+    let p = compiled(
+        &[("en", "{}"), ("de", "{}")],
+        r#"component App:
+  state then = 1772944200000
+  state now = 1772955000000
+  derive label = formatDay(then, now, "America/New_York", "day-time")
+  derive day = formatDate(then, "America/New_York", "full")
+  derive clock = formatTime(now, "America/New_York", "2-digit")
+  view:
+    column:
+      text label
+      text day
+      text clock
+"#,
+    );
+    let session = open(&p, 1, "de-DE", "de-DE");
+    for (i, text) in ["Gestern, 23:30", "Samstag, 7. März 2026", "03:30"]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(session.derive(DerivesId(i as u32)), Some(&Value::str(text)));
+    }
+}
+
+fn field_value(s: &Session, id: &str) -> Text {
+    let row = s.reader().get(s.target(id).unwrap()).unwrap();
+    row.properties.string(StringProperty::Value).unwrap()
+}
+
+#[test]
+fn decimal_binding_keeps_the_draft_until_commit() {
+    let plan = compiled(
+        &[("fr", "{}"), ("en", "{}")],
+        r#"component App:
+  state speed = 1.25
+  view:
+    input bind=speed inputmode="decimal" aria-label="Playback speed" testId="speed"
+"#,
+    );
+    for (locale, initial, partial, typed, committed, event) in [
+        ("fr", "1,25", "1,", "2,50", "2,5", EventKind::Blur),
+        ("en", "1.25", "1.", "2.50", "2.5", EventKind::Submit),
+    ] {
+        let mut session = open(&plan, 1, locale, locale);
+        present(&mut session);
+        let field = session.target("speed").unwrap();
+        let check = |s: &Session, text: &str, number| {
+            assert_eq!(field_value(s, "speed"), text);
+            assert_eq!(s.slot_by_name("speed"), Some(&Value::Number(number)));
+        };
+        check(&session, initial, 1.25);
+        for (draft, speed) in [(partial, 1.), (typed, 2.5), ("", 2.5), ("3x", 2.5)] {
+            session
+                .dispatch(field, EventKind::Input, Some(Value::str(draft)))
+                .unwrap();
+            present(&mut session);
+            check(&session, draft, speed);
+        }
+        session.dispatch(field, event, None).unwrap();
+        present(&mut session);
+        check(&session, committed, 2.5);
+    }
+}
+
+#[test]
+fn decimal_edits_round_trip() {
+    let plan = compiled(
+        &[
+            ("ar-EG", "{}"),
+            ("fa", "{}"),
+            ("ccp", "{}"),
+            ("fr", "{}"),
+            ("en", "{}"),
+        ],
+        r#"component App:
+  state speed = -1.5
+  view:
+    input type="text" bind=speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    for (tag, native, shown) in [
+        ("ccp", "𑄸.𑄻", "2.5"),
+        ("ar-EG", "٢٫٥", "2٫5"),
+        ("fa", "۲٫۵", "2٫5"),
+        ("fr", "2,5", "2,5"),
+        ("en", "2.5", "2.5"),
+    ] {
+        let mut s = open(&plan, 1, tag, tag);
+        present(&mut s);
+        let field = s.target("speed").unwrap();
+        for (draft, value) in [
+            (native, 2.5),
+            ("1,234,5", 2.5),
+            ("1,250", 1.25),
+            ("1e2", 100.),
+            ("3.5", 3.5),
+            (shown, 2.5),
+        ] {
+            s.dispatch(field, EventKind::Input, Some(Value::str(draft)))
+                .unwrap();
+            assert_eq!(
+                s.slot_by_name("speed"),
+                Some(&Value::Number(value)),
+                "{tag} {draft}"
+            );
+            s.dispatch(field, EventKind::Blur, None).unwrap();
+            if let Some(revision) = s.take_revision() {
+                s.acknowledge(revision.epoch).unwrap();
+            }
+            if value == 2.5 {
+                assert_eq!(field_value(&s, "speed"), shown, "{tag}");
+            }
+        }
+    }
+}
+
+#[test]
+fn decimal_drafts_follow_other_writers() {
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"component App:
+  state speed: number = 1 + 0.25
+  action reset:
+    speed = 1
+  view:
+    column:
+      input bind=speed inputmode="decimal" aria-label="First" testId="first"
+      input bind=speed inputmode="decimal" aria-label="Second" testId="second"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    let first = s.target("first").unwrap();
+    let second = s.target("second").unwrap();
+    let check = |s: &Session, a: &str, b: &str| {
+        assert_eq!(field_value(s, "first"), a);
+        assert_eq!(field_value(s, "second"), b);
+    };
+    for (field, draft, a, b) in [
+        (first, "1,250", "1,250", "1.25"),
+        (second, "", "1,250", ""),
+        (second, "2,50", "2.5", "2,50"),
+    ] {
+        s.dispatch(field, EventKind::Input, Some(Value::str(draft)))
+            .unwrap();
+        present(&mut s);
+        check(&s, a, b);
+    }
+    s.action(ActionsId(0), &[]).unwrap();
+    present(&mut s);
+    check(&s, "1", "1");
+    s.dispatch(first, EventKind::Input, Some(Value::str("abc")))
+        .unwrap();
+    present(&mut s);
+    s.action(ActionsId(0), &[]).unwrap();
+    check(&s, "abc", "1");
+}
+
+#[test]
+fn decimal_writes_keep_the_last_assignment() {
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"component App:
+  state speed = 0
+  action reset:
+    speed = 1
+  action twice:
+    speed = 1
+    speed = 2
+  action choose(fast: bool):
+    speed = 1
+    if fast:
+      speed = 3
+  action afterReset:
+    reset()
+    speed = 4
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    let field = s.target("speed").unwrap();
+    for (action, args, speed) in [
+        (1, &[][..], 2.),
+        (2, &[Value::Bool(false)], 1.),
+        (2, &[Value::Bool(true)], 3.),
+        (3, &[], 4.),
+    ] {
+        s.dispatch(field, EventKind::Input, Some(Value::str("bad")))
+            .unwrap();
+        present(&mut s);
+        s.action(ActionsId(action), args).unwrap();
+        present(&mut s);
+        assert_eq!(s.slot_by_name("speed"), Some(&Value::Number(speed)));
+        assert_eq!(field_value(&s, "speed"), speed.to_string().as_str());
+    }
+}
+
+#[test]
+fn decimal_read_after_write_names_only_the_authored_assignment() {
+    let err = contract::compile(
+        r#"component App:
+  state speed = 1
+  state copy = 0
+  action change:
+    speed = 2
+    copy = speed
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed"
+"#,
+    )
+    .unwrap_err();
+    assert_eq!(err.id, "analyze-read-after-assign");
+    assert!(!format!("{err:?}").contains("@__"), "{err:?}");
+    assert_eq!(err.related[0].span.line, 5);
+}
+
+#[test]
+fn decimal_commit_preserves_small_and_large_values() {
+    let plan = compiled(
+        &[("en", "{}"), ("fr", "{}")],
+        r#"component App:
+  state speed = 1
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "fr", "fr");
+    present(&mut s);
+    let field = s.target("speed").unwrap();
+    for (typed, number, shown) in [
+        ("-0", 0., "0"),
+        ("0.00000012", 1.2e-7, "0,00000012"),
+        ("1000000000000000000000", 1e21, "1000000000000000000000"),
+        ("bad", 1e21, "1000000000000000000000"),
+    ] {
+        s.dispatch(field, EventKind::Input, Some(Value::str(typed)))
+            .unwrap();
+        present(&mut s);
+        s.dispatch(field, EventKind::Blur, None).unwrap();
+        if let Some(revision) = s.take_revision() {
+            s.acknowledge(revision.epoch).unwrap();
+        }
+        assert_eq!(s.slot_by_name("speed"), Some(&Value::Number(number)));
+        assert_eq!(field_value(&s, "speed"), shown);
+    }
+}
+
+#[test]
+fn decimal_binding_selection() {
+    let source = r#"component App:
+  state speed = -1.5
+  action finish
+  view:
+    input bind=speed inputmode="decimal" aria-label="Speed" type="text"
+"#;
+    for event in ["blur", "submit"] {
+        let err = contract::compile(&source.replace("type=", &format!("{event}=finish type=")))
+            .unwrap_err();
+        assert!(
+            err.message.contains(&format!("Remove `{event}`")),
+            "{err:?}"
+        );
+    }
+    let unsupported = contract::compile(&source.replace(r#""text""#, r#""number""#)).unwrap_err();
+    assert!(
+        unsupported.message.contains("does not support"),
+        "{unsupported:?}"
+    );
+    contract::compile(&source.replace("decimal", "DeCiMaL")).unwrap();
+}
+
+#[test]
+fn decimal_loop_needs_row_drafts() {
+    let err = contract::compile(
+        r#"component App:
+  state speed = 1
+  state items = [1, 2]
+  view:
+    column:
+      for item, i in items key=i:
+        input bind=speed inputmode="decimal" aria-label="Speed"
+"#,
+    )
+    .unwrap_err();
+    assert!(err.message.contains("draft"), "{err:?}");
+}
+
+#[test]
+fn decimal_record_field() {
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"type Settings = { speed: number, title: string }
+component App:
+  state settings = Settings(speed=1, title="Keep")
+  derive speed = settings.speed
+  derive title = settings.title
+  action rename:
+    settings = settings with { title: "New" }
+  action update:
+    settings = settings with { title: "Changed" }
+    settings = settings with { speed: 2 }
+  view:
+    input bind=settings.speed inputmode="decimal" aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    s.dispatch(
+        s.target("speed").unwrap(),
+        EventKind::Input,
+        Some(Value::str("2,5")),
+    )
+    .unwrap();
+    assert_eq!(s.derive(DerivesId(0)), Some(&Value::Number(2.5)));
+    assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("Keep")));
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("New")));
+    assert_eq!(field_value(&s, "speed"), "2,5");
+    s.action(ActionsId(1), &[]).unwrap();
+    assert_eq!(s.derive(DerivesId(0)), Some(&Value::Number(2.)));
+    assert_eq!(s.derive(DerivesId(1)), Some(&Value::str("Changed")));
+    assert_eq!(field_value(&s, "speed"), "2");
+}
+
+#[test]
+fn decimal_keyboard_keeps_string_binding() {
+    let plan = compiled(
+        &[("en", "{}")],
+        r#"component App:
+  state draft = ""
+  action finish
+  view:
+    input bind=draft inputmode="decimal" blur=finish aria-label="Speed" testId="speed"
+"#,
+    );
+    let mut s = open(&plan, 1, "en", "en");
+    present(&mut s);
+    let field = s.target("speed").unwrap();
+    s.dispatch(field, EventKind::Input, Some(Value::str("2,50")))
+        .unwrap();
+    s.dispatch(field, EventKind::Blur, None).unwrap();
+    assert_eq!(s.slot_by_name("draft"), Some(&Value::str("2,50")));
 }

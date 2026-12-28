@@ -43,6 +43,11 @@ pub(crate) fn opens(plan: &Plan) -> bool {
     first_read_in(plan, Analyzer::opening(plan), true).is_some()
 }
 
+/// Whether the value of `code` as a page opens depends on that part of its address.
+pub(crate) fn opens_with(plan: &Plan, code: Code) -> bool {
+    Analyzer::opening(plan).reads(code, None).is_some()
+}
+
 fn first_read_in(plan: &Plan, mut analyzer: Analyzer, selected: bool) -> Option<Input> {
     let shown = |parent, arm| !selected || crate::regions::included(plan, parent, arm);
     for (site, node) in plan.nodes.iter().enumerate() {

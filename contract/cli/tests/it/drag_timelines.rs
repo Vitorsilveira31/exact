@@ -1,0 +1,64 @@
+//! Android and Linux follow a drag that an element makes with its own gesture, over a range of two
+//! lengths.
+
+fn check(target: &str, card: &str, mark: &str) -> [Vec<contract::CompileError>; 2] {
+    let source = format!(
+        r#"keyframes show:
+  from opacity=0
+  to opacity=1
+component App:
+  view:
+    column timeline-scope="--grade":
+      column {card} width=80 height=40
+      column animation="show 1s linear both" {mark} width=8 height=8
+"#
+    );
+    let path = std::path::Path::new("app.contract");
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(path, source.as_str());
+    let checked = session.check_target(path, Some(target), &mut Default::default());
+    let saved =
+        contract::check_plan_target(&contract::compile(&source).unwrap(), target, None, path);
+    [
+        checked.map(|_| ()).err().unwrap_or_default(),
+        saved.err().unwrap_or_default(),
+    ]
+}
+
+const DRAG: &str = r#"gesture="swipe(right, knee=64)" -exact-drag-timeline="--grade x""#;
+const MARK: &str = r#"animation-timeline="--grade" animation-range="0px 64px""#;
+
+#[test]
+fn a_drag_timeline_that_would_stand_still_or_has_no_lengths_is_named() {
+    for target in ["android", "linux"] {
+        names_what_cannot_follow(target);
+    }
+}
+
+fn names_what_cannot_follow(target: &str) {
+    for errors in check(target, DRAG, MARK) {
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+    let still = "No gesture on this element";
+    let range = "needs an `animation-range` of two lengths";
+    for (card, mark, line, said) in [
+        (&*DRAG.replace("--grade x", "--grade y"), MARK, 7, still),
+        (r#"-exact-drag-timeline="--grade x""#, MARK, 7, still),
+        (DRAG, r#"animation-timeline="--grade""#, 8, range),
+        (DRAG, &MARK.replace("64px", "50%"), 8, range),
+        (
+            DRAG,
+            &format!(r#"{MARK} {}"#, DRAG.replace("right", "both")),
+            8,
+            "An element cannot animate on its own drag",
+        ),
+    ] {
+        let [checked, saved] = check(target, card, mark);
+        assert_eq!(checked.len(), 1, "{card} {mark}: {checked:?}");
+        assert_eq!(checked[0].span.line, line, "{card} {mark}");
+        assert_eq!(saved.len(), 1, "{card} {mark}: {saved:?}");
+        for error in checked.iter().chain(&saved) {
+            assert!(error.message.contains(said), "{}", error.message);
+        }
+    }
+}

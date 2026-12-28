@@ -280,3 +280,35 @@ fn seeded_canvas_backing_scale_replaces_the_whole_batch_without_relayout() {
         .unwrap()
         .is_none());
 }
+
+#[cfg(any(exact_wall_clock, feature = "development"))]
+#[test]
+fn a_new_date_redraws_the_canvas_that_shows_it() {
+    let plan = contract::compile(
+        "type Clock = { epochAtZero: number }\ncomponent App:\n  resource clock = exactTime() as shape Clock\n  view:\n    canvas surface=chart(clock.epochAtZero) width=120 height=80\n",
+    )
+    .unwrap();
+    let mut core = CoreEngine::new(plan, 1, host(VIEWPORT)).unwrap();
+    // Each reading is a minute after the last.
+    core.set_wall_clock(|facts| Ok((facts.epoch_at_zero + 60_000., 0.)));
+    let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &["chart"], 1.).unwrap();
+    engine.open("/").unwrap();
+    let mut display = TerminalCompanion::default();
+    let mut drawn = |engine: &mut CoreDrawing| {
+        let frame = take(engine, &mut display);
+        engine.acknowledge_canvas(&frame.acknowledgement);
+        let draw = engine.take_draws().unwrap().pop().unwrap();
+        let reply = Reply::Drawn(Ok(DrawList {
+            lists: vec![],
+            wants_frame: false,
+        }));
+        assert_eq!(engine.deliver(&draw.capability, reply), Verdict::Accepted);
+        take(engine, &mut display);
+        draw.args
+    };
+    let first = drawn(&mut engine);
+    assert!(engine.take_draws().unwrap().is_empty());
+    engine.refresh_wall_clock().unwrap();
+    let draw = engine.take_draws().unwrap().pop().expect("a new draw");
+    assert_ne!(draw.args, first);
+}

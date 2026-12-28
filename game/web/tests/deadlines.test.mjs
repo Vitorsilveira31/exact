@@ -5,7 +5,14 @@ import { test } from 'bun:test';
 import { access, chmod, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { signingCopyOf } from './steps.mjs';
+import { signingCopyOf, Steps } from './steps.mjs';
+
+test('compilation has its own deadline and leaves check commands at two minutes', () => {
+  const steps = new Steps();
+  steps.step = (_name, _waiting, limit) => limit;
+  assert.equal(steps.build(['build'], 'dist'), 600000);
+  assert.equal(steps.command(['check'], 'dist'), 120000);
+});
 
 const absent = async path => assert.rejects(access(path), error => error.code === 'ENOENT', `${path}: removed`);
 const gone = pid => assert.throws(() => process.kill(pid, 0), error => error.code === 'ESRCH', `owned process ${pid} is reaped`);

@@ -1,0 +1,41 @@
+use { WindowBounds, getWindowBounds, setAspectRatio, setBounds } from "local/desktop-window"
+
+component App:
+  state said = "Nothing asked"
+  mutation bounds as shape WindowBounds then read
+  mutation moved as shape bool then answered
+  action ask:
+    send bounds = getWindowBounds()
+  action read:
+    match bounds:
+      some(b):
+        said = `Frame ${round(b.screenX)}, ${round(b.screenY)}, ${round(b.outerWidth)}, ${round(b.outerHeight)}`
+      none:
+  action answered:
+    match moved:
+      some(yes):
+        said = `Answer ${yes}`
+      none:
+  action clear:
+    said = "Nothing asked"
+  action dock:
+    send moved = setBounds(x=40, y=60, width=500, height=400, animate=true)
+  action away:
+    send moved = setBounds(x=90000, y=-90000, width=10, height=10, animate=false)
+  action hold:
+    send moved = setAspectRatio(ratio=2)
+  action flat:
+    send moved = setAspectRatio(ratio=50)
+  action letGo:
+    send moved = setAspectRatio(ratio=0)
+  view:
+    column padding=8 gap=8 align-items="start":
+      text said
+      row gap=8:
+        button "Clear" press=clear
+        button "Ask" press=ask
+        button "Dock" press=dock
+        button "Away" press=away
+        button "Hold" press=hold
+        button "Flat" press=flat
+        button "Let go" press=letGo

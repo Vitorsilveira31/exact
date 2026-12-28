@@ -1,7 +1,7 @@
 //! Authored action spelling hints walked only on refusal (`LLP 1089`, `LLP 1035.005.000`).
 
 use crate::{CompileError, RelatedLocation};
-use contract_syntax::{scope::STATUS_CALLS, Component, Expr, File, Node, Span, TypeExpr};
+use contract_syntax::{scope::STATUS_CALLS, Attr, Component, Expr, File, Node, Span, TypeExpr};
 use std::collections::BTreeMap;
 
 pub(crate) fn authored_action_hints<E: Into<CompileError>>(
@@ -78,6 +78,10 @@ fn action_hint(
         refused: &refused,
         call: error.id == "type-unknown-function",
     };
+    /// The action that a handler of an element names, also where a condition turns it off.
+    fn action(handler: &Attr) -> &Expr {
+        contract_syntax::switched_handler(&handler.name, &handler.value).0
+    }
     fn action_type(file: &File, ty: &Option<TypeExpr>) -> bool {
         matches!(ty, Some(TypeExpr::Action(..)))
             || (matches!(ty, Some(TypeExpr::Named(name, _)) if name == "action")
@@ -146,8 +150,12 @@ fn action_hint(
                             .any(|p| p.name == attr.name && action_type(file, &p.ty)),
                         None => contract_analyze::HANDLERS.contains(&attr.name.as_str()),
                     };
-                    if is_action && attr.value.span() == span {
-                        if let Expr::Ident(name, _) | Expr::Call(name, _, _) = &attr.value {
+                    let value = match target {
+                        Some(_) => &attr.value,
+                        None => action(attr),
+                    };
+                    if is_action && value.span() == span {
+                        if let Expr::Ident(name, _) | Expr::Call(name, _, _) = value {
                             if name != context.refused
                                 || c.props.iter().chain(&c.injects).any(|p| p.name == *name)
                             {
@@ -242,11 +250,12 @@ fn action_hint(
         }
         let mut found = None;
         Node::walk(&c.view).for_each(|node| {
-            if let Node::Element { attrs, .. } | Node::Use { args: attrs, .. } = node {
-                if let Some(a) = attrs.iter().find(|a| a.value.span() == span) {
-                    found = Some(&a.value);
-                }
-            }
+            let value = match node {
+                Node::Element { attrs, .. } => attrs.iter().map(action).find(|v| v.span() == span),
+                Node::Use { args, .. } => args.iter().map(|a| &a.value).find(|v| v.span() == span),
+                _ => None,
+            };
+            found = value.or(found);
         });
         found
     }
@@ -369,8 +378,8 @@ fn action_hint(
                 {
                     if attrs.iter().any(|a| {
                         contract_analyze::HANDLERS.contains(&a.name.as_str())
-                            && a.value.span() == error.span
-                            && expression_name(&a.value) == Some(refused.as_str())
+                            && action(a).span() == error.span
+                            && expression_name(action(a)) == Some(refused.as_str())
                     }) {
                         sites.push(*instance);
                     }

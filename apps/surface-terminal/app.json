@@ -1,0 +1,15 @@
+{
+  "app": {
+    "id": "org.exact3.surface-terminal",
+    "name": "Terminals"
+  },
+  "host": {
+    "android": {},
+    "ios": {},
+    "linux": {},
+    "macos": {}
+  },
+  "surfaces": {
+    "terminal": "terminal_view::Terminal"
+  }
+}

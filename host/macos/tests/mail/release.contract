@@ -1,0 +1,27 @@
+component App:
+  state rows = range(80)
+  state log = ""
+  action page(key: string):
+    log = log + "+" + key
+  action pageUp(key: string):
+    log = log + "-" + key
+  action field(key: string, e: KeyboardEvent):
+    stopPropagation()
+    log = log + "[" + key
+  action fieldUp(key: string, e: KeyboardEvent):
+    stopPropagation()
+    log = log + key + "]"
+  view:
+    column:
+      column keyup=pageUp height=1
+      column keydown=page keyup=pageUp:
+        input id="search" keyup=fieldUp testId="search" aria-label="Search" width=180 height=30
+        input id="answer" keydown=field keyup=fieldUp testId="answer" aria-label="Answer" width=180 height=30
+        button "Options" commandfor="sheet" command="show-modal" testId="options"
+        dialog id="sheet" aria-label="Options" width=300 height=200:
+          button "Done" commandfor="sheet" command="close" testId="done"
+        text log testId="log"
+        list virtualized=true width=320 height=180:
+          for i in rows key=i:
+            row height=40:
+              text `Row ${i}`

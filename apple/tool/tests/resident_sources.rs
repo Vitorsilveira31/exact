@@ -78,10 +78,11 @@ fn unsigned_code(executable: &std::path::Path, out: &std::path::Path) -> Vec<u8>
 
 #[test]
 fn resident_names_toolchain_providers_that_need_a_standalone_build() {
-    use exact_module_schema::local::{browser, translation, MAPS};
+    use exact_module_schema::local::{browser, dictionary, translation, MAPS};
 
     let packages = root().join("modules/packages");
     for (fixture, package) in [
+        ("dictionary/tests/reader", dictionary::PACKAGE_ID),
         ("translation/tests/reader", translation::PACKAGE_ID),
         ("in-app-browser/tests/reader", browser::PACKAGE_ID),
         ("maps/tests/places", MAPS),
@@ -115,6 +116,11 @@ fn resident_names_app_owned_swift_before_building() {
             && error.contains("native development extension"),
         "{error}"
     );
+    // A folder of scripts is not part of the app.
+    std::fs::remove_file(out.join("App.swift")).unwrap();
+    std::fs::create_dir(out.join("tools")).unwrap();
+    std::fs::write(out.join("tools/measure.swift"), "import AppKit\n").unwrap();
+    Resident::check("swift-check", &out).unwrap();
     std::fs::remove_dir_all(out).unwrap();
 }
 

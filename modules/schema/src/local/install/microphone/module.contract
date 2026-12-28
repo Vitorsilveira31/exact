@@ -1,0 +1,7 @@
+type MicrophoneRead = { samples: bytes, sampleRate: int, clockMs: number?, repeated: int, missed: int, state: string }
+
+module:
+  requires media.microphone
+  present openMicrophone(echoCancellation: bool) -> string
+  async readMicrophone(overlapMs: int) -> MicrophoneRead
+  async closeMicrophone() -> unit

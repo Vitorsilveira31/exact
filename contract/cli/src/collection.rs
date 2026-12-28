@@ -7,43 +7,39 @@
 use super::*;
 use exact_plan::collection::CollectionPlan;
 
-/// Saved plans have no source map. Only a literal `virtualized=true` selects list reorder,
-/// and a grouped list reorders the rows of one section.
-pub fn has_mounted_reorder(plan: &Plan) -> bool {
-    use exact_kernel_style::PropId;
-    use exact_plan::{BindingKind, EventKind, Opcode};
-    plan.nodes.iter().any(|node| {
-        node.handlers
-            .iter()
-            .any(|id| plan.handler(id).event == EventKind::Reorderdrop)
-            && !exact_core_plan::lists::is_grouped(plan, &node)
-            && !node.bindings.iter().any(|id| {
-                let binding = plan.binding(id);
-                binding.kind == BindingKind::Prop
-                    && binding.id == PropId::Virtualized as u16
-                    && plan.code(binding.expr) == [Opcode::Bool as u8, 1, Opcode::Return as u8]
-            })
-    })
+pub use exact_core_plan::lists::uses_tile_reorder as has_mounted_reorder;
+
+/// The hosts that move a tile in both directions.
+pub(crate) fn drags_tiles(target: &str) -> bool {
+    matches!(target, "android" | "web")
 }
 
 pub(crate) fn grid_refusal(target: &str, span: Span) -> contract_lower::LowerError {
+    let remedy = match target {
+        "windows" => "Use buttons to move tiles earlier or later",
+        "linux" => "Use a vertical `list virtualized=true` with a height and `box` handles",
+        _ => "Use a vertical `list virtualized=true` with a height and no grid or flex layout",
+    };
     contract_lower::LowerError {
-        id: "lower-reorder-collection", span,
-        message: format!("`{target}` cannot drag tiles with `reorderdrop`. Use a vertical `list virtualized=true` with a height and no grid or flex layout, or target web."),
+        id: "lower-reorder-collection",
+        span,
+        message: format!(
+            "`{target}` cannot drag tiles with `reorderdrop`. {remedy}, or target Android or web."
+        ),
     }
 }
 
-/// The preview takes every app but one that drags tiles on a mounted grid.
+/// The preview cannot drag tiles on a mounted grid.
 pub(crate) fn check_preview(app: PortCompiled) -> Result<PortCompiled, Vec<CompileError>> {
     let map = match &app {
         PortCompiled::Ordinary(_, map) => map,
         PortCompiled::Collection(app) => &app.map,
     };
     let (sites, _) = map.unpruned().map_or(map, |(_, full)| full).parts();
-    let errors: Vec<_> = sites
-        .grid_reorder
-        .iter()
-        .map(|&span| map.parts().1.resolve(grid_refusal("preview", span).into()))
+    let grids = sites.grid_reorder.iter();
+    let errors: Vec<_> = grids
+        .map(|&span| grid_refusal("preview", span).into())
+        .map(|error| map.parts().1.resolve(error))
         .collect();
     if errors.is_empty() {
         Ok(app)
@@ -148,6 +144,27 @@ pub(crate) fn compile_in(
             })
         }
     })
+}
+
+/// Whether the Android host keeps this collection. It stores what the app writes itself.
+pub fn check_android_collection(app: &CollectionPlan) -> Result<(), String> {
+    let plan = app.plan();
+    let refused = if app.account_partition().is_some() {
+        "a collection per signed-in account. Remove `partition account keep-sealed`"
+    } else if app.declaration().authority != exact_plan::collection::ORIGIN {
+        "a collection that a source serves. Declare it `origin`"
+    } else if plan.app_id.is_empty() {
+        "a collection without the app's id. Set `app.id` in app.json"
+    } else if let Some(source) = plan.account_call() {
+        return Err(format!(
+            "An Android collection belongs to the installation. Remove `{source}` and other account calls, or build for a host with account partitions."
+        ));
+    } else {
+        return Ok(());
+    };
+    Err(format!(
+        "Android does not support {refused}, or build for macOS or Linux."
+    ))
 }
 
 fn ported(

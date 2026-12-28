@@ -72,7 +72,39 @@ fn a_row_that_grows_after_a_contained_edit_does_not_lay_out_the_others() {
         words(5, 60),
     ];
     let [work, _] = assert_fresh(list_in_a_port(60), &edits);
-    assert!(work[5] * 4 < work[1], "{work:?}");
+    assert!(work[1..].iter().all(|w| w * 4 < work[0]), "{work:?}");
+}
+
+/// A row of a column that grows or shrinks, alone or with another far from it, has the boxes
+/// of a fresh layout. The others are not laid out again for one row.
+#[test]
+fn a_row_of_a_long_column_that_changes_its_height_leaves_the_others() {
+    for boxed in [0, 1] {
+        let edited = |rows: usize| {
+            let row = || match boxed {
+                0 => text(style(Display::Block), 9),
+                _ => node(
+                    flex(FlexDirection::Row),
+                    vec![text(style(Display::Block), 9)],
+                ),
+            };
+            let column = flex(FlexDirection::Column);
+            let list = node(column, (0..rows).map(|_| row()).collect());
+            let page = node(style(Display::Block), vec![list]);
+            let root = node(style(Display::Block), vec![page]);
+            let words = |row: usize, words| Edit::Text(3 + row * (1 + boxed) + boxed, words);
+            let last = rows - 1;
+            let edits = [
+                words(last, 60),
+                words(last, 9),
+                Edit::AtOnce(vec![words(0, 60), words(last, 30)]),
+                words(rows / 2, 60),
+            ];
+            let [work, _] = assert_fresh(root, &edits);
+            [work[1], work[2]]
+        };
+        assert_eq!(edited(16), edited(80), "{boxed}");
+    }
 }
 
 /// The absolute child keeps its place, as in a fresh layout, when an item before it grows.
@@ -493,7 +525,7 @@ fn an_item_added_to_a_column_shares_the_last_baseline() {
 }
 
 /// The rows of a list are not asked again when only the box that scrolls them gets another
-/// height, though the fast path declines each row.
+/// height, though the fast path declines each row, nor those that it takes.
 #[test]
 fn a_scrolled_list_keeps_its_declined_rows_at_a_new_height() {
     let root = |height| BoxStyle {
@@ -507,19 +539,21 @@ fn a_scrolled_list_keeps_its_declined_rows_at_a_new_height() {
         overflow: [Overflow::Auto; 2],
         ..style(Display::Block)
     };
-    let declined = BoxStyle {
-        order: 1,
-        ..style(Display::Block)
-    };
-    let work = |rows: usize| {
-        let rows = (0..rows).map(|_| row(vec![text(declined.clone(), 1)]));
+    let work = |rows: usize, align_self| {
+        let item = BoxStyle {
+            align_self,
+            ..style(Display::Block)
+        };
+        let rows = (0..rows).map(|_| row(vec![text(item.clone(), 1)]));
         let page = node(root(400.), vec![node(port.clone(), rows.collect())]);
         let edits = [380., 360.].map(|height| Edit::Style(0, root(height)));
         assert_fresh(page, &edits).map(|charges| charges[1..].to_vec())
     };
-    let [short, long] = [20, 60].map(|rows| work(rows).concat());
-    let same = short.iter().zip(&long).all(|(s, l)| *l <= s + 1);
-    assert!(same, "{short:?} {long:?}");
+    for align in [AlignSelf::LastBaseline, AlignSelf::Auto] {
+        let [short, long] = [20, 60].map(|rows| work(rows, align).concat());
+        let same = short.iter().zip(&long).all(|(s, l)| *l <= s + 1);
+        assert!(same, "{short:?} {long:?}");
+    }
 }
 
 /// Words that count how often they are measured.
@@ -573,5 +607,243 @@ fn a_block_resized_back_measures_only_the_edited_texts() {
         turn(&|job| job.txn_set_leaf(all[1 + edited], words(3)));
         let back = turn(&|job| job.txn_set_style(all[0], page(300.)));
         assert_eq!(back, 1, "{edited}");
+    }
+}
+
+/// A grid finds the height of its row before it stretches an item to it. That measurement lays
+/// out what is in the item, and the item at the row's height takes it. The box of a percentage
+/// height has the grid measure the item.
+#[test]
+fn a_stretched_item_lays_out_its_content_once() {
+    let row = || block(vec![text(style(Display::Block), 2)]);
+    let share = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    let list = || {
+        (0..100)
+            .map(|_| row())
+            .chain([node(share.clone(), vec![row()])])
+    };
+    let item = || block(vec![block(vec![block(list().collect())])]);
+    let beside = || node(sized(px(4.), px(9.)), vec![]);
+    let of = |tree| assert_fresh(tree, &[Edit::Text(5, 17)]);
+    let alone = of(block(vec![item(), beside()]));
+    let stretched = of(node(grid(Display::Grid, 2), vec![item(), beside()]));
+    for (stretched, alone) in stretched.iter().flatten().zip(alone.iter().flatten()) {
+        assert!(stretched * 4 <= alone * 5, "{stretched} {alone}");
+    }
+}
+
+/// A column finds the height of its content, and is then laid out at the height it is given.
+/// The second layout takes the texts of the first.
+#[test]
+fn a_column_measured_first_lays_out_its_content_once() {
+    let page = |height| {
+        let rows = || (0..100).map(|_| text(style(Display::Block), 2)).collect();
+        let list = node(flex(FlexDirection::Column), rows());
+        let growing = BoxStyle {
+            flex_grow: 1.,
+            flex_basis: LengthValue::Percent(0.),
+            ..flex(FlexDirection::Column)
+        };
+        let port = BoxStyle {
+            size: [px(300.), height],
+            ..flex(FlexDirection::Column)
+        };
+        let port = node(port, vec![node(growing, vec![list])]);
+        assert_fresh(block(vec![port]), &[Edit::Text(5, 17)])[0][0]
+    };
+    let [given, automatic] = [px(500.), LengthValue::Auto].map(page);
+    assert!(given * 4 <= automatic * 5, "{given} {automatic}");
+}
+
+/// The fast path declines the innermost container for its styles. A resize lays out the columns
+/// around it about as if it took that container too.
+#[test]
+fn resizes_do_not_try_again_the_boxes_around_one_declined_for_its_styles() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Column)
+    };
+    let nested = |mut inner: Node| {
+        for _ in 0..6 {
+            let list = node(
+                flex(FlexDirection::Column),
+                (0..10).map(|_| words(3)).collect(),
+            );
+            inner = node(flex(FlexDirection::Column), vec![list, inner]);
+        }
+        let edits = [290., 280., 270., 260., 250.].map(|width| Edit::Style(0, page(width)));
+        assert_fresh(node(page(300.), vec![inner]), &edits)
+    };
+    let row = flex(FlexDirection::Row);
+    let of_words = |innermost| node(innermost, vec![words(2), words(1)]);
+    let taken = nested(of_words(row.clone()));
+    let columns = grid(Display::Grid, 2);
+    let mut rows = columns.clone();
+    let fit = GridTrackSize::FitContent(px(30.));
+    rows.grid.rows = [fit].into_iter().collect();
+    let declined = [
+        BoxStyle {
+            align_items: AlignItems::LastBaseline,
+            ..row.clone()
+        },
+        BoxStyle {
+            flex_wrap: FlexWrap::WrapReverse,
+            ..row.clone()
+        },
+        BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            max_size: [LengthValue::Auto, px(900.)],
+            ..flex(FlexDirection::Column)
+        },
+        style(Display::Grid),
+        BoxStyle {
+            align_items: AlignItems::LastBaseline,
+            ..columns
+        },
+        rows.clone(),
+    ];
+    // A row also declines an item for the width of what is in it.
+    let holder = node(row, vec![block(vec![of_words(rows)]), words(1)]);
+    for innermost in declined.map(of_words).into_iter().chain([holder]) {
+        let [work, _] = nested(innermost);
+        // The first resize also asks for the width of the block in a row, and keeps it.
+        assert_eq!(work[2..5], work[3..]);
+        assert!(work[2] <= work[1], "{work:?}");
+        assert!(work[1] * 4 < taken[0][1] * 5, "{work:?} {taken:?}");
+    }
+}
+
+/// A resize that changes only the height leaves the rows of a list where they are, though the
+/// fast path declines one of them.
+#[test]
+fn a_resize_in_height_after_one_in_width_patches_a_list() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width, height| BoxStyle {
+        size: [px(width), px(height)],
+        ..flex(FlexDirection::Row)
+    };
+    let line = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let mut rows: Vec<_> = (0..40).map(|_| block(vec![words(3)])).collect();
+    rows.push(node(line, vec![words(2), words(1)]));
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        ..flex(FlexDirection::Column)
+    };
+    let list = node(growing, rows);
+    let sizes = [(290., 400.), (280., 400.), (280., 500.), (280., 450.)];
+    let edits = sizes.map(|(width, height)| Edit::Style(0, page(width, height)));
+    let [work, _] = assert_fresh(node(page(300., 400.), vec![list]), &edits);
+    assert!(work[3] * 2 < work[2], "{work:?}");
+}
+
+/// Every resize lays out the column twice, the second time as high as its neighbour, and leaves
+/// only the line in it to the general solver.
+#[test]
+fn a_column_placed_again_stays_declined_for_its_styles() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let line = BoxStyle {
+        align_items: AlignItems::LastBaseline,
+        ..flex(FlexDirection::Row)
+    };
+    let growing = BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Percent(0.),
+        ..flex(FlexDirection::Column)
+    };
+    let mut inner: Vec<_> = (0..12).map(|_| words(3)).collect();
+    inner.push(node(line, vec![words(2), words(1)]));
+    let sibling = node(growing.clone(), (0..30).map(|_| words(3)).collect());
+    let edits: Vec<_> = (1..12)
+        .map(|n| Edit::Style(0, page(400. - n as f32)))
+        .collect();
+    let [work, _] = assert_fresh(
+        node(page(400.), vec![node(growing, inner), sibling]),
+        &edits,
+    );
+    assert_eq!(work[1..11], work[2..]);
+    assert!(work[1] <= work[0], "{work:?}");
+}
+
+/// A float stands beside a text after it, though the box between them, or the one around the
+/// float, is no float.
+#[test]
+fn a_float_further_up_still_narrows_an_edited_text() {
+    let mut float = sized(px(10.), px(10.));
+    float.float = FloatSide::Right;
+    let float = || node(float.clone(), vec![]);
+    let row = |height| node(sized(LengthValue::Auto, px(height)), vec![]);
+    let mut higher = style(Display::Block);
+    higher.padding[2] = px(2.);
+    higher.leaf_sizing = LeafSizing::BlockText;
+    for (last, at) in [
+        (vec![float(), row(9.)], 16),
+        (vec![node(style(Display::Block), vec![float()])], 16),
+        (
+            vec![node(style(Display::Block), vec![float()]), row(9.)],
+            17,
+        ),
+    ] {
+        let mut rows = vec![row(0.); 13];
+        rows.extend(last);
+        rows.push(text(style(Display::Block), 9));
+        rows.push(row(5.));
+        let page = node(style(Display::Block), rows);
+        assert_fresh(page, &[Edit::Text(at, 7), Edit::Style(at, higher.clone())]);
+    }
+}
+
+/// A word wider than an item keeps the item at its own width, though the line is narrower.
+/// With shorter words the item shrinks to the line.
+#[test]
+fn an_edit_shrinks_an_item_that_a_long_word_held_wider_than_its_line() {
+    let mut narrow = flex(FlexDirection::Row);
+    (narrow.flex_wrap, narrow.size[0]) = (FlexWrap::Wrap, px(40.));
+    narrow.padding[1] = px(60.);
+    let mut items: Vec<_> = (0..20)
+        .map(|_| node(style(Display::Block), vec![]))
+        .collect();
+    let words = text(style(Display::Block), 1);
+    items[5] = node(sized(px(90.), LengthValue::Auto), vec![words]);
+    let [word, _] = wrapping_columns::UNBROKEN;
+    let edits = [2, word, 2, word, 1].map(|n| Edit::Text(8, n));
+    assert_fresh(block(vec![node(narrow, items)]), &edits);
+}
+
+/// A resize asks a block in a row for its content width, which reads all the boxes in it. The next
+/// resizes do not, until an edit in the block.
+#[test]
+fn resizes_ask_a_block_in_a_row_for_its_width_once() {
+    let words = |n| text(style(Display::Block), n);
+    let page = |width| BoxStyle {
+        size: [px(width), LengthValue::Auto],
+        ..flex(FlexDirection::Row)
+    };
+    let resize = |width| Edit::Style(0, page(width));
+    let work = |levels| {
+        let nest = (0..levels).fold(words(2), |inner, _| block(vec![inner, words(1)]));
+        let held = block(vec![words(1), nest]);
+        let edits = [
+            resize(99.),
+            resize(98.),
+            Edit::Text(2, 9),
+            resize(97.),
+            resize(96.),
+        ];
+        let [work, _] = assert_fresh(node(page(100.), vec![held, words(1)]), &edits);
+        work
+    };
+    let (few, many) = (work(5), work(15));
+    for first in [1, 4] {
+        let [asks, keeps] = [first, first + 1].map(|n| many[n] - few[n]);
+        assert!(keeps * 4 < asks * 3, "{few:?} {many:?}");
     }
 }

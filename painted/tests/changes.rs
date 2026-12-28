@@ -367,6 +367,6 @@ fn a_drawing_reader_refuses_the_role_but_the_accessibility_reader_can_read_it() 
         1
     );
     let mut seeded = tables;
-    seeded.sides.colour_roles.clear();
+    seeded.sides.sparse.colour_roles.clear();
     assert!(exact_painted::read(&fresh(seeded)).is_ok());
 }

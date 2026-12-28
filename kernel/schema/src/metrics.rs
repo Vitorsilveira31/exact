@@ -52,6 +52,10 @@ const STYLE_INDEX: StyleIndex = {
     index
 };
 
+/// The row inset for a list whose rows keep to the platform's readable width. The sheet reads it as
+/// `grouped-row-inset`, which is the least it can be.
+pub const READABLE_ROW_INSET: &str = "-exact-grouped-row-inset+readable";
+
 /// The metric `text` names, written `-exact-<name>` exactly: a compiler
 /// wrote it, so it has no other spelling. Only a `style` row has a name a
 /// sheet can write.

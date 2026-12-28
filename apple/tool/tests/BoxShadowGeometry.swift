@@ -43,6 +43,21 @@ func check(_ ok: Bool, _ message: String) {
     let shallow = BoxShadowHost.path(
       CGSize(width: 100, height: 20), [(30, 0), (30, 0), (30, 30), (30, 30)], -10, inset: true)
     check(covers(shallow, 0, 20) && !covers(shallow, -2, 22), "fit before spread")
+    // Only the part of a shadow outside the border box shows, as far as its offset and blur reach.
+    // These points come from the CSS rule and not from a rendering.
+    let round: Radii = Array(repeating: (20, 20), count: 4)
+    func shows(_ spread: CGFloat, _ offset: CGSize, _ blur: CGFloat, _ x: CGFloat, _ y: CGFloat)
+      -> Bool
+    {
+      let caster = BoxShadowHost.path(size, round, spread)
+      return BoxShadowHost.outside(size, round, caster, offset, blur)
+        .contains(CGPoint(x: x, y: y), using: .evenOdd)
+    }
+    check(!shows(6, .zero, 0, 60, 40) && !shows(6, .zero, 0, 1, 40), "shadow inside its box")
+    check(shows(6, .zero, 0, -5, 40) && shows(6, .zero, 0, 2, 2), "ring cut off")
+    check(shows(0, CGSize(width: 300, height: -90), 0, 419, -89), "far shadow cut off")
+    check(shows(0, .zero, 24, -47, 40) && shows(0, .zero, 24, 60, 127), "blur cut off")
+    check(!shows(-60, CGSize(width: 0, height: 9), 0, 60, 40), "small caster filled the box")
     print("box-shadow-geometry-ok")
   }
 }

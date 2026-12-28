@@ -231,6 +231,10 @@ impl Line {
         self.own_hint.set(true);
     }
 
+    pub fn factory(&self) -> &IDWriteFactory {
+        &self.factory
+    }
+
     pub fn new() -> Result<Self> {
         Self::decorated(|_, _| Vec::new())
     }
@@ -399,22 +403,26 @@ impl Line {
             };
             self.target.BindDC(memory, &field)?;
             let row = view.paragraphs.front().ok_or(E_FAIL)?;
-            let bounds = D2D_RECT_F {
-                left: row.x,
-                top: row.y,
-                right: width as f32,
-                bottom: height as f32,
+            let right = view.wrap_width.unwrap_or(width as f32);
+            let (w, h) = (right - row.x, height as f32 - row.y);
+            let layout = if !text.is_empty() && w > 0. && h > 0. {
+                let format = &view.format;
+                let layout = self.factory.CreateTextLayout(text, &format.text, w, h)?;
+                format.finish(&self.factory, &layout, text)?;
+                Some(layout)
+            } else {
+                None
             };
             self.target.BeginDraw();
             self.target.Clear(Some(&color(self.paper())));
-            self.target.DrawText(
-                text,
-                &row.layout,
-                &bounds,
-                brush,
-                D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
-                DWRITE_MEASURING_MODE_NATURAL,
-            );
+            if let Some(layout) = layout {
+                self.target.DrawTextLayout(
+                    Vector2 { X: row.x, Y: row.y },
+                    &layout,
+                    brush,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+                );
+            }
             self.target.EndDraw(None, None)?;
             return Ok(Plain);
         }

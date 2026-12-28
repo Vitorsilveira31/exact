@@ -4,7 +4,7 @@ use exact_macos::{
     MacosAppConfig,
 };
 
-fn geometry_plan(attrs: &str) -> exact_plan::Plan {
+fn geometry_plan(attrs: &str, text: &str) -> exact_plan::Plan {
     contract::compile(&format!(
         r#"component App:
   state value = 0
@@ -12,8 +12,11 @@ fn geometry_plan(attrs: &str) -> exact_plan::Plan {
     value = w + h
   action see(e: IntersectionObserverEntry):
     value = e.intersectionRatio
+  action clip(cut: bool):
+    value = cut ? 1 : 0
   view:
-    column width=200 height=60 {attrs}
+    column width=200 height=60 {attrs}:
+      text "Row" {text}
 "#
     ))
     .unwrap()
@@ -23,13 +26,14 @@ fn geometry_plan(attrs: &str) -> exact_plan::Plan {
 fn seeded_geometry_links_follow_handlers_only() {
     let app = tempfile::tempdir().unwrap();
     let config = MacosAppConfig::defaults_for("geometry");
-    for (attrs, observed) in [
-        ("", false),
-        ("resize=measure", true),
-        ("intersect=see", true),
-        ("resize=measure intersect=see", true),
+    for (attrs, text, observed) in [
+        ("", "", false),
+        ("resize=measure", "", true),
+        ("intersect=see", "", true),
+        ("resize=measure intersect=see", "", true),
+        ("", "truncationchange=clip", true),
     ] {
-        let plan = geometry_plan(attrs);
+        let plan = geometry_plan(attrs, text);
         admit_plan(&plan, app.path(), false).unwrap();
         let (mut selected, args) = preview_recipe_args(&plan, &config, true).unwrap();
         assert_eq!(
@@ -66,7 +70,7 @@ fn seeded_geometry_links_follow_handlers_only() {
 #[cfg(target_os = "macos")]
 #[test]
 fn appkit_samples_only_live_mounts_and_owning_clips() {
-    let plan = geometry_plan("resize=measure intersect=see");
+    let plan = geometry_plan("resize=measure intersect=see", "");
     let mut config = MacosAppConfig::defaults_for("geometry");
     config.worker_engine = false;
     let selected = exact_macos::build::select_for_plan(&plan, &config, true);

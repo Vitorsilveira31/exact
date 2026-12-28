@@ -57,6 +57,9 @@ extension ExactMacAppDelegate {
         key.makeFirstResponder(view) && item.keyEquivalent == "c" && copy.keyEquivalent.isEmpty)
       precondition(NSApp.sendAction(item.action!, to: item.target, from: item))
       until("command in the key window") { marked(view) == presses }
+      let record = menus[3].items[0]
+      precondition(NSApp.sendAction(record.action!, to: record.target, from: record))
+      until("command without a button in the key window") { marked(view) == "\(Int(presses)! + 1)" }
       let area = (view.views[find("draft", in: view)!] as! SceneTextAreaScroll).textArea
       precondition(key.makeFirstResponder(area))
       guard item.keyEquivalent.isEmpty, copy.keyEquivalent == "c", copy.target == nil else {
@@ -69,8 +72,8 @@ extension ExactMacAppDelegate {
     second.becomeKey()
     check(second, other, presses: "1")
     window.becomeKey()
-    check(window, host, presses: "2")
-    precondition(marked(other) == "1" && bar.items.elementsEqual(standard, by: ===))
+    check(window, host, presses: "3")
+    precondition(marked(other) == "2" && bar.items.elementsEqual(standard, by: ===))
     precondition(zip([app, edit], native).allSatisfy { $0.items.elementsEqual($1, by: ===) })
   }
 }

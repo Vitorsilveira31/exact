@@ -5,10 +5,6 @@ import UIKit
 @MainActor private let blurContextKey = unsafeBitCast(
   BlurredTextLabel.self, to: UnsafeRawPointer.self)
 
-@MainActor func replacesBlurLabel(_: SessionView, _ old: UIView, _ next: UIView.Type) -> Bool {
-  old is ForegroundBlurSurface || next is ForegroundBlurSurface.Type
-}
-
 extension SessionView {
   func blurLabelType(_ id: UInt32, _ base: UIView.Type) -> UIView.Type {
     guard let _: ExactSceneForegroundBlur = snapshot?.row(id, .foregroundblur) else { return base }

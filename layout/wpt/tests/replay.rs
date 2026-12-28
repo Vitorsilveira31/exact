@@ -656,6 +656,14 @@ mod seeds {
                 )
             },
             same(
+                "shifted-reference-box",
+                simple(
+                    "",
+                    r#"<div id="t" style="position:relative"><div data-offset-x="3"></div></div>"#,
+                ),
+                "fails",
+            ),
+            same(
                 "vertical-line-overflow",
                 simple(
                     "",

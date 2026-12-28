@@ -1,0 +1,22 @@
+use hasDefinition, lookUp from "@exact/dictionary"
+
+component App:
+  state word = "tide"
+  state sought = 0
+  mutation known as shape bool
+  mutation shown as shape bool
+
+  action turn(next: string):
+    word = next
+    send known = hasDefinition(term=next)
+  action define:
+    sought = sought + 1
+    send shown = lookUp(term=word, element="headword")
+
+  view:
+    column padding=24 gap=16:
+      text word id="headword" font-size=34 testId="headword"
+      button "Next" press=turn("ephemeral") testId="next"
+      if known ?? false:
+        button "Look up" press=define testId="define"
+      text ((shown ?? true) ? "" : "Not shown") testId="result"

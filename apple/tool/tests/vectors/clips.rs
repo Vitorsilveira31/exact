@@ -57,15 +57,17 @@ fn a_press_changes_only_the_clipped_fill() {
 
 #[test]
 #[cfg(target_os = "macos")]
-fn an_app_links_the_clip_or_gradient_reader_only_when_it_draws_one() {
+fn an_app_links_the_reader_of_a_clip_gradient_or_loop_only_when_it_draws_one() {
     use exact_apple_tool::build::{self, Options};
     let dir = tempfile::tempdir().unwrap();
     let plain = "component App:\n  view:\n    svg width=24 height=24:\n      circle r=4\n";
     let gradient = "component App:\n  view:\n    svg width=24 height=24:\n      linearGradient id=\"g\":\n        stop stop-color=\"red\"\n        stop offset=1 stop-color=\"blue\"\n      circle r=4 fill=\"url(#g)\"\n";
-    for (app, source, clips, gradients) in [
-        ("vector-clips", DRAWING, true, false),
-        ("vector-gradient", gradient, false, true),
-        ("vector-plain", plain, false, false),
+    let repeated = "component App:\n  view:\n    svg width=24 height=24:\n      for i in range(3) key=i:\n        circle r=4\n";
+    for (app, source) in [
+        ("vector-clips", DRAWING),
+        ("vector-gradient", gradient),
+        ("vector-loop", repeated),
+        ("vector-plain", plain),
     ] {
         let path = dir.path().join("app.contract");
         std::fs::write(&path, source).unwrap();
@@ -78,20 +80,20 @@ fn an_app_links_the_clip_or_gradient_reader_only_when_it_draws_one() {
         let archive = build::product_directory("compile-only")
             .join(format!("device-{app}-release/libExactVectors.a"));
         let nm = std::process::Command::new("xcrun")
-            .args(["nm", "-u"])
+            .arg("nm")
             .arg(archive)
             .output()
             .unwrap();
         assert!(nm.status.success());
         // `CGPath.union` as CoreGraphics exports it: only the clip reader joins outlines.
         let symbols = String::from_utf8_lossy(&nm.stdout);
-        let joins = symbols.contains("CGPathRefa12CoreGraphicsE5union");
-        assert_eq!(joins, clips, "{app}");
-        assert_eq!(
-            symbols.contains("CGGradientCreateWithColors"),
-            gradients,
-            "{app}"
-        );
+        for (reader, symbol) in [
+            ("vector-clips", "CGPathRefa12CoreGraphicsE5union"),
+            ("vector-gradient", "CGGradientCreateWithColors"),
+            ("vector-loop", "12VectorCopies"),
+        ] {
+            assert_eq!(symbols.contains(symbol), app == reader, "{app}: {symbol}");
+        }
     }
 }
 

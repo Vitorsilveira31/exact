@@ -1,7 +1,12 @@
 component App:
   state current = "A"
   state visible = true
+  state again = 0
   action choose(value: string):
+    if value == current:
+      again = again + 1
+    else:
+      again = 0
     current = value
   action toggle:
     visible = !visible
@@ -22,3 +27,4 @@ component App:
             text `Reverse ${item}` text-align="center"
       button "Toggle choices" press=toggle
       text `Mode ${current}`
+      text `Again ${again}`

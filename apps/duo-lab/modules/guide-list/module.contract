@@ -1,4 +1,6 @@
 module:
+  view guide-page:
+    prop page: string
   view guide-list:
     prop reference: string
     event picked(value: string)

@@ -99,6 +99,24 @@ fn structure_remaps_table_and_bytecode_strings_independently_of_interning_order(
 }
 
 #[test]
+fn a_formula_over_a_dial_is_a_design_value_and_another_property_is_structure() {
+    let plan = |value: &str| {
+        let mut b = PlanBuilder::new(0, 0);
+        b.theme_entry("ink", "", value);
+        b.finish().unwrap()
+    };
+    let dial = |name: &str| plan(&format!("oklch(0.6 0.1 var(--{name}hue))"));
+    let fixed = plan("#112233");
+    let edited = dial("exact-dial-");
+    let live = fixed.with_design(&edited).unwrap();
+    assert_eq!(
+        live.str(live.theme[0].value),
+        edited.str(edited.theme[0].value)
+    );
+    assert!(fixed.with_design(&dial("")).is_none());
+}
+
+#[test]
 fn design_edits_cannot_replace_a_string_in_an_overlapping_body() {
     let mut b = PlanBuilder::new(0, 0);
     let ty = b.primitive(TypeKind::String);
@@ -229,6 +247,14 @@ fn host_event_kinds_round_trip_through_the_enum_codec() {
         EventKind::Dragover,
         EventKind::Pancancel,
         EventKind::Compositionend,
+        EventKind::Compositionstart,
+        EventKind::Pointercancel,
+        EventKind::Scrollsnapchange,
+        EventKind::Delete,
+        EventKind::Accessibilityfocuschange,
+        EventKind::Truncationchange,
+        EventKind::Pinch,
+        EventKind::Pinchrelease,
     ] {
         let mut plan = sample();
         plan.handlers[0].event = event;
@@ -868,12 +894,14 @@ fn a_plan_without_compiled_values_keeps_every_other_data_range() {
 }
 
 /// The roster appends `formatShortcut` with its hidden platform argument, then `firstGraphemes`,
-/// `formatDateRange`, `scrollMetrics` and `timestampAt`.
+/// `formatDateRange`, `scrollMetrics`, `timestampAt`, `formatDuration`, `relativeTime`,
+/// `canonicalLocale`, `langOf` with its hidden page language, `normalize`, `foldAccents`,
+/// `graphemes` and `isIdeographic`.
 /// All Format 7 readers and writers share this core digest (LLP 1248 D4).
 #[test]
 fn the_format_digest_is_pinned() {
     assert_eq!(
-        FORMAT_DIGEST, 0xc7f5039e18afdd32,
+        FORMAT_DIGEST, 0xa6798d991cbd96a5,
         "the plan format digest moved: if intended, name the break and the hosts that move"
     );
 }
@@ -917,24 +945,31 @@ fn invalid_timer_wait_rows_are_refused_by_the_decoder() {
 }
 
 #[test]
-fn resumed_type_interning_keeps_the_first_equal_row_and_retyped_enums() {
+fn equal_types_share_the_first_row_also_in_a_resumed_plan() {
+    let members = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let kind = members(&["saved", "kept"]);
     let mut b = PlanBuilder::new(0, 0);
     let string = b.primitive(TypeKind::String);
-    let empty_record = b.record("enum", &[]);
-    assert_eq!(b.string_enum(&[]), empty_record);
-    assert_eq!(
-        b.plan().types[empty_record.0 as usize].kind,
-        TypeKind::String
-    );
-    let next_record = b.record("enum", &[]);
-    assert_ne!(next_record, empty_record);
+    let record = b.record("enum", &[("saved", string), ("kept", string)]);
+    let first = b.string_enum(&kind);
+    assert_ne!(first, record);
+    let (list, option) = (b.list(first), b.option(first));
+    let rows = (b.plan().types.len(), b.plan().fields.len());
+    let again = b.string_enum(&kind);
+    assert_eq!(again, first);
+    assert_eq!((b.list(again), b.option(again)), (list, option));
+    assert_eq!((b.plan().types.len(), b.plan().fields.len()), rows);
+    // The first member is a default, so the order is part of the type.
+    assert_ne!(b.string_enum(&members(&["kept", "saved"])), first);
+    assert_ne!(b.string_enum(&members(&["saved"])), first);
+
     let mut plan = b.finish().unwrap();
-    plan.types.push(plan.types[string.0 as usize].clone());
+    for id in [string, first] {
+        plan.types.push(plan.types[id.0 as usize].clone());
+    }
     let mut resumed = PlanBuilder::from_plan(plan);
+    assert_eq!(resumed.string_enum(&kind), first);
     assert_eq!(resumed.primitive(TypeKind::String), string);
-    assert_eq!(resumed.record("enum", &[]), next_record);
-    assert_eq!(resumed.string_enum(&[]), next_record);
-    assert_ne!(resumed.record("enum", &[]), next_record);
 }
 
 /// LLP 1101.003 D9: the header names the plan's surface, and each decoder

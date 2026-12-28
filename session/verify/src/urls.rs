@@ -1,20 +1,22 @@
 //! The URL portion of the walk's state key (LLP 1172 P10).
 use crate::{key, replay, walk, Seed};
 use exact_core_route::Routes;
-use exact_plan::Plan;
+use exact_plan::{Plan, SlotsId, Value};
 use exact_plan_observe as persist;
 use exact_route::{Entry, Router};
 use exact_session::api::{Answer, Op};
-use exact_session::test_driver::TestApp;
+use exact_session::test_driver::{Settings, TestApp};
 use exact_session::{Carries, Provenance};
 use exact_session_verify_api::{Claim, Counterexample, Evidence, Fact, Walked};
+use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 #[cfg(test)]
 use std::path::Path;
+use std::sync::Arc;
 
 pub struct Projection<'a> {
     plan: &'a Plan,
-    routing: Option<(exact_plan::SlotsId, Routes)>,
+    routing: Option<(SlotsId, Routes)>,
 }
 
 #[derive(Debug)]
@@ -35,29 +37,24 @@ struct Location<'a> {
 
 impl<'a> Projection<'a> {
     pub fn new(plan: &'a Plan) -> Result<Self, String> {
-        let routing = match plan.router {
-            Some(slot) => {
-                let routes =
-                    Routes::new(plan).map_err(|e| format!("cannot read the plan router: {e}"))?;
-                Some((slot, routes))
-            }
-            None => None,
-        };
+        let read = |slot| Routes::new(plan).map(|routes| (slot, routes));
+        let routing = plan.router.map(read).transpose();
+        let routing = routing.map_err(|e| format!("cannot read the plan router: {e}"))?;
         Ok(Self { plan, routing })
     }
 
-    fn read(
-        &self,
-        state: impl FnOnce(&str) -> Result<String, String>,
-    ) -> Result<Option<Router>, String> {
-        let Some((slot_id, routes)) = &self.routing else {
-            return Ok(None);
-        };
-        let slot = self.plan.slot(*slot_id);
-        let text = state(self.plan.str(slot.name))?;
-        let value = persist::decode_observed(self.plan, slot.ty, &text, |_| {})
-            .ok_or("the engine's committed router has no readable value")?;
-        routes.router(&value).map(Some).ok_or("the engine's committed router is refused".into())
+    fn value<E: Provenance>(&self, engine: &E, id: SlotsId) -> Result<Value, String> {
+        let slot = self.plan.slot(id);
+        let name = self.plan.str(slot.name);
+        let text = engine.state(&[name.into()])?.concat();
+        persist::decode_observed(self.plan, slot.ty, &text, |_| {})
+            .ok_or_else(|| format!("the engine's committed `{name}` has no readable value"))
+    }
+
+    fn router<E: Provenance>(&self, engine: &E) -> Result<Option<Router>, String> {
+        let Some((slot, routes)) = &self.routing else { return Ok(None) };
+        let router = routes.router(&self.value(engine, *slot)?);
+        router.map(Some).ok_or("the engine's committed router is refused".into())
     }
 
     fn location<'s>(&'s self, url: &'s str, router: &'s Router) -> Result<Location<'s>, String> {
@@ -101,6 +98,31 @@ impl<'a> Projection<'a> {
             parent = row.parent;
         }
         Ok(Location { url, tab: &tab.name, tab_index, parents, leaf, query })
+    }
+
+    /// Whether the guards of a visit in the selected tab of `asked` send someone who opens `url`
+    /// to `at`, with that address.
+    fn redirects(&self, asked: &Router, url: &str, at: &Location<'_>) -> bool {
+        let name = |id: exact_plan::RoutesId| self.plan.str(self.plan.routes[id.0 as usize].name);
+        let visits = asked.tabs.iter().filter(|t| t.name == asked.tab).flat_map(|t| &t.stack);
+        let mut from = Vec::from_iter(visits.map(|visit| visit.name.as_str()));
+        let sent = self.plan.routes.iter().any(|_| {
+            let guards = self.plan.route_guards.iter().filter(|g| from.contains(&name(g.route)));
+            from = guards.map(|g| name(g.redirect_to)).collect();
+            from.contains(&at.leaf.name)
+        });
+        sent && at.query.iter().all(|(key, value)| *key != "next" || value == url)
+    }
+
+    /// The `persist` values of `engine`, which a relaunched app reads.
+    fn kept<E: Provenance>(&self, engine: &E) -> Result<Arc<Settings>, String> {
+        let kept = Settings::default();
+        for (slot, id) in self.plan.slots.iter().zip((0..).map(SlotsId)) {
+            if slot.persist && slot.owner.is_none() {
+                exact_core_plan::RootSettings::save(&kept, self.plan, id, &self.value(engine, id)?);
+            }
+        }
+        Ok(Arc::new(kept))
     }
 
     fn row(&self, name: &str) -> Option<&exact_plan::RoutesRow> {
@@ -165,11 +187,15 @@ struct Difference {
     key: u64,
     assertion: Option<Assertion>,
     detail: String,
+    /// A guard sent the cold open to the page that it names.
+    redirected: bool,
 }
 
 #[derive(Default)]
 pub struct Checks {
     first: Option<Difference>,
+    /// The addresses that a guard still refuses at a cold open with the state's `persist` values.
+    redirected: BTreeSet<String>,
     gap: Option<String>,
     #[cfg(test)]
     opens: u64,
@@ -193,8 +219,8 @@ impl Checks {
         let projection = context.urls;
         let url = &seen.observed.url;
         let cold_path = [walk::Input::Open(url.clone())];
-        let fork = format!("URL cold open {url}");
-        let mut check = || -> Result<Option<Difference>, String> {
+        let mut check = |kept: Option<Arc<Settings>>| -> Result<Option<Difference>, String> {
+            let fork = format!("URL cold open {url}{}", kept.as_ref().map_or("", |_| " again"));
             if let Some(why) = context.journal.panicked(&fork) {
                 return Err(format!("cold open panicked: {why}"));
             }
@@ -204,6 +230,9 @@ impl Checks {
                     self.opens += 1;
                 }
                 let mut cold = make()?;
+                if let Some(kept) = &kept {
+                    cold.keep_settings(kept.clone());
+                }
                 drop(walk::drive(&mut cold, world, &cold_path)??);
                 Ok(cold)
             };
@@ -217,13 +246,11 @@ impl Checks {
             }));
             context.journal.done();
             let cold = opened.map_err(|_| "cold open panicked")??;
-            let read = |e: &E| {
-                projection.read(|name| {
-                    let values = e.state(&[name.into()])?;
-                    values.into_iter().next().ok_or("the committed router was not returned".into())
-                })
-            };
-            let (live_router, cold_router) = (read(engine), read(&cold));
+            let draws = |e: &E| context.schema.read(e.read_engine()).map(|shown| shown.draws());
+            if draws(&cold) == Ok(false) && draws(engine) == Ok(true) {
+                return Err("a cold open draws nothing".into());
+            }
+            let (live_router, cold_router) = (projection.router(engine), projection.router(&cold));
             #[cfg(test)]
             if projection.routing.is_some() {
                 self.projections += 2;
@@ -254,9 +281,20 @@ impl Checks {
                 detail: format!(
                     "opening {url} cold changes the URL state from {live_key} to {cold_key}"
                 ),
+                redirected: projection.redirects(&live_router, url, &cold),
             }))
         };
-        match check() {
+        // A guard, or a page that needs kept state, is judged as the app's next launch shows it.
+        let reopened = match check(None) {
+            Ok(Some(Difference { redirected: true, .. })) | Err(_) => {
+                projection.kept(engine).and_then(|kept| check(Some(kept)))
+            }
+            settled => settled,
+        };
+        match reopened {
+            Ok(Some(difference)) if difference.redirected => {
+                self.redirected.insert(url.clone());
+            }
             Ok(Some(difference)) if self.first.is_none() => self.first = Some(difference),
             Err(why) if self.gap.is_none() => self.gap = Some(format!("at {url}: {why}")),
             _ => {}
@@ -290,12 +328,13 @@ impl Checks {
                     format!("cold opened the URLs of {states} reached states"),
                 );
             }
-            return Claim::held(
-                Fact::Urls,
-                evidence,
-                format!("all {states} reached states agree with a cold open on declared URL state"),
-                vec![],
-            );
+            let mut detail =
+                format!("all {states} reached states agree with a cold open on declared URL state");
+            if !self.redirected.is_empty() {
+                let urls = Vec::from_iter(self.redirected.iter().map(String::as_str)).join(", ");
+                detail += &format!(", or a guard redirects it as declared. Not shown to reopen, because `persist` keeps nothing that lets a guard admit them: {urls}");
+            }
+            return Claim::held(Fact::Urls, evidence, detail, vec![]);
         };
         let attempted = || {
             let again = replay(&first.path, false)?;
@@ -362,7 +401,7 @@ fn replay_test(
     if name != &assertion.path || expected != &assertion.value {
         return Err("the generated test changed its assertion".into());
     }
-    let mode = exact_session::test_driver::CompileMode::Verification;
+    let mode = app.verification();
     replay::with_session(app, (None, mode), |client| {
         let call = |op| client.call(op).map_err(|r| r.message);
         for step in steps {

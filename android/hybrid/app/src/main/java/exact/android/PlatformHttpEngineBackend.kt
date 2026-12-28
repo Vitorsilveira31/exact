@@ -164,7 +164,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         maxBytes: Int,
         priority: Int,
         onDone: (HttpReply) -> Unit,
-    ): HttpCallHandle = executeWithin(0, method, url, headers, body, maxBytes, priority, onDone)
+    ): HttpCallHandle = executeWithin(0, method, url, headers, body, maxBytes, priority, { false }, onDone)
 
     override fun executeWithin(
         limitMs: Int,
@@ -174,6 +174,7 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
         body: ByteArray,
         maxBytes: Int,
         priority: Int,
+        withdrawn: () -> Boolean,
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
         val finished = AtomicBoolean(false)
@@ -379,6 +380,10 @@ internal class PlatformHttpEngineBackend(appContext: Context) : HttpBackend {
 
             val built = builder.build()
             reqRef.set(built)
+            if (withdrawn()) {
+                timeoutGuard.finish()
+                return failRefusedAsync(HTTP_FAIL_CATEGORY_CANCELLED)
+            }
             timeoutGuard.startConnect()
             built.start()
             built

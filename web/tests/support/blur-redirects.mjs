@@ -220,7 +220,7 @@ export function blurRedirectTests(page,once){
     [['pushState','/other','initial',false]],[['/other','initial']],[]]);
    const [lost]=await run('push',s=>once(
     once(s,'routePaint();const old=published','const old=published'),
-    'routeCommit();if(!routeBlur.undo){','routePaint();routeCommit();if(!routeBlur.undo){'));
+    'routeCommit();if(!routeBlur.undo){','routePaint();dropGone();routeCommit();if(!routeBlur.undo){'));
    expect([lost[1],lost[3],lost[7],lost[8]]).toEqual(['/detail','initial',[],[]]);
   });
  }
@@ -505,7 +505,7 @@ export function blurRedirectTests(page,once){
     expect(s.match(/routeFence(?:Next|Bump|Commit)/)?.[0]).toBeUndefined();
     return s;
    })).toEqual(outcome('next'));
-   const stale=await run(s=>once(s,'if(tr===true&&historyEntry().key===routeBlur.restore)routeRestore();','if(tr)routeRestore();'));
+   const stale=await run(s=>once(s,'if(tr===true&&historyEntry().key===routeBlur.restore)routeRestore();','if(tr){$c.r._claim=false;routeRestore();}'));
    expect(stale).toEqual(outcome('next',kind==='link'?'head-redirected':'push'));
   });
  }
@@ -572,7 +572,7 @@ export function blurRedirectTests(page,once){
   input.addEventListener('blur',()=>blurs++);
   const failed=Error('redirect failed'),log=console.error;
   console.error=e=>{if(e===failed)reported.resolve();else log(e)};
-  window.fetch=()=>{requests.push(location.pathname);return new Promise(()=>{})};
+  window.fetch=(_,options)=>{requests.push(options?.method??'GET');return new Promise(()=>{})};
   for(const method of ['pushState','replaceState']){
    const write=history[method];
    history[method]=function(...args){
@@ -585,7 +585,8 @@ export function blurRedirectTests(page,once){
   const pending=read();
   if(kind==='supersede')click('other');
   hold.reject(failed);
-  await reported.promise;
+  // A superseded arrival drops the failure without a report.
+  await(kind==='supersede'?new Promise(done=>setTimeout(done)):reported.promise);
   const settled=read();
   if(kind==='back')await navigation.forward().finished;
   return [pending,settled,read(),writes,requests,blurs,pageErrors];
@@ -598,11 +599,12 @@ export function blurRedirectTests(page,once){
    const view=path=>[path,path,path,'0',false];
    const home=view('/'),detail=view('/detail'),other=view('/other');
    const waiting=['/','/detail','/','0',false];
-   expect(await run('push')).toEqual([home,home,home,[],[],1,[]]);
+   // The page asks the server whether a view that it could not load still exists.
+   expect(await run('push')).toEqual([home,home,home,[],['HEAD'],1,[]]);
    expect(await run('back')).toEqual([waiting,home,detail,[],[],1,[]]);
    expect(await run('supersede')).toEqual([waiting,other,other,['/other'],[],1,[]]);
    const stale=await run('back',s=>once(s,'!loaded&&!(tr&&again)','!loaded'));
-   expect(stale).toEqual([waiting,waiting,detail,[],[],1,[]]);
+   expect(stale).toEqual([waiting,waiting,detail,[],['HEAD'],1,[]]);
   });
  }
 

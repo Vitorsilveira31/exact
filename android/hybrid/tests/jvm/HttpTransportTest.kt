@@ -115,6 +115,7 @@ object HttpTransportTest {
             body: ByteArray,
             maxBytes: Int,
             priority: Int,
+            withdrawn: () -> Boolean,
             onDone: (HttpReply) -> Unit,
         ): HttpCallHandle {
             limits.add(limitMs)
@@ -328,6 +329,46 @@ object HttpTransportTest {
     }
 
     private fun testCancelDuringSetupSendsNoBody() {
+        // The caller has the backend's handle.
+        cancelDuringSetup { backend, url, headers, onDone, inSetup ->
+            val handle = backend.execute("POST", url, headers, requestBody, 1024, HTTP_PRIORITY_NORMAL, onDone)
+            inSetup()
+            handle.cancel()
+        }
+        // The worker runs before the transport has the handle, as when the activity ends during a send.
+        // Launch requests use id zero and have no entry in the transport's active map.
+        for ((id, shutdown) in listOf(1L to false, 1L to true, 0L to true)) {
+            cancelDuringSetup { backend, url, headers, onDone, inSetup ->
+                lateinit var transport: HttpTransport
+                val slow = object : HttpBackend by backend {
+                    override fun executeWithin(
+                        limitMs: Int,
+                        method: String,
+                        url: String,
+                        headers: List<Pair<String, String>>,
+                        body: ByteArray,
+                        maxBytes: Int,
+                        priority: Int,
+                        withdrawn: () -> Boolean,
+                        onDone: (HttpReply) -> Unit,
+                    ): HttpCallHandle {
+                        backend.executeWithin(limitMs, method, url, headers, body, maxBytes, priority, withdrawn, onDone)
+                        inSetup()
+                        if (shutdown) transport.shutdown() else transport.cancel(id)
+                        return object : HttpCallHandle {
+                            override fun cancel() = Unit
+                        }
+                    }
+                }
+                transport = HttpTransport(slow, ownsBackend = false)
+                transport.execute(id, "POST", url, headers, requestBody, onDone = onDone)
+            }
+        }
+    }
+
+    private fun cancelDuringSetup(
+        send: (HttpBackend, String, List<Pair<String, String>>, (HttpReply) -> Unit, () -> Unit) -> Unit,
+    ) {
         // One worker means the control POST cannot start until the cancelled task has exited.
         val backend = PooledUrlConnectionBackend(parallelism = 1)
         val loopback = InetSocketAddress("127.0.0.1", 0)
@@ -354,11 +395,9 @@ object HttpTransportTest {
             }
             synchronized(headers) {
                 val url = "http://127.0.0.1:${cancelled.socket().localPort}/cancelled"
-                val handle = backend.execute("POST", url, headers, requestBody, 1024, HTTP_PRIORITY_NORMAL) {
-                    replies.incrementAndGet()
+                send(backend, url, headers, { replies.incrementAndGet() }) {
+                    requireTrue(inSetup.await(5, TimeUnit.SECONDS)) { "worker never reached header setup" }
                 }
-                requireTrue(inSetup.await(5, TimeUnit.SECONDS)) { "worker never reached header setup" }
-                handle.cancel()
             }
             val control = CompletableFuture<HttpReply>()
             val url = "http://127.0.0.1:${server.address.port}/control"

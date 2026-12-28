@@ -88,6 +88,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &self.core
     }
 
+    /// The mode of the window, as the tuple that a token's slices count.
+    pub fn mode(&self) -> u32 {
+        #[cfg(exact_theme_modes)]
+        {
+            crate::modes::tuple(&self.plan, self.core.modes().window)
+        }
+        #[cfg(not(exact_theme_modes))]
+        {
+            0
+        }
+    }
+
     /// The mounted ancestor a height handle can resize, checked again
     /// when a queued gesture arrives.
     pub fn height_owner(&self, handle: SlotId) -> Option<SlotId> {
@@ -436,6 +448,27 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.settle(&Default::default(), |_, _| Ok(intents), |_, _| Ok(()))
     }
 
+    /// Requests what the guards wait for after a `reset`, when no mutation runs any more. The turn
+    /// before has `asked` for some of it.
+    pub(super) fn ask_guards(&mut self, reset: bool, asked: &[usize]) {
+        let sending = self.data().is_some_and(|data| data.sending());
+        let Some(state) = self.state.as_mut().filter(|s| s.guards_ask && !sending) else {
+            return;
+        };
+        state.guards_ask = false;
+        let mut intents = ActionIntents::default();
+        let needed = state.route_guards.iter().flat_map(|g| &g.resources);
+        let known = |r: &usize| asked.contains(r) || state.settled.resources.contains(r);
+        for &resource in needed.filter(|r| !known(r)) {
+            intents.demands.insert(resource, Demand::Refresh);
+        }
+        if !intents.demands.is_empty() {
+            // The turn that called `reset` has committed, so it does not fail with this one.
+            let _ = self.settle_intents(intents);
+            self.state.as_mut().unwrap().last_turn_reset = reset;
+        }
+    }
+
     /// Force-refresh all mounted resources backed by `sources` (or all non-runner-owned
     /// resources when `sources` is empty) without requiring a dummy `terminal.seq` argument
     /// (`ibex3` LLP 0016.001 §3.3).
@@ -499,6 +532,29 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             }
         }
         result.map(|_| true)
+    }
+
+    /// Read the host's current counts into the mounted `exactFrames()` resources.
+    pub fn refresh_frame_counts(&mut self) -> Result<bool, super::ActionError> {
+        let Some(facts) = self.host_facts() else {
+            return Ok(false);
+        };
+        let rows: Vec<usize> = self
+            .plan
+            .resources
+            .iter()
+            .enumerate()
+            .filter(|(i, row)| {
+                self.plan.str(row.source) == exact_plan::FRAMES
+                    && crate::host_facts::project(&self.plan, row, facts).as_ref()
+                        != self.resource_value(*i)
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        self.settle_intents(refresh_rows(&rows)).map(|_| true)
     }
 
     /// Settle the locale, host resources and live time elements in one turn.

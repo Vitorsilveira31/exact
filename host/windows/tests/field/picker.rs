@@ -118,6 +118,8 @@ fn replace(limit: usize) -> Result<()> {
     assert!(pixels(hwnd, area) != before);
     assert!(store.undo()?);
     assert_eq!(store.selection(), 1..2);
+    assert_eq!(store.value()?, "a_b");
+    assert!(!store.undo()?);
     assert!(store.redo()?);
     store.navigate(Motion::SelectAll, false)?;
     assert_eq!(store.selected_text()?, "a🦊b");

@@ -49,54 +49,7 @@ component Badge(borderColor: string, textColor: string):
         exact_core_link::admit_ios(&plan, false)
             .unwrap_or_else(|e| panic!("{label}: admit_ios must admit open border-color: {e}"));
         let missing = ios_dynamic.admit(&plan).unwrap().missing;
-        assert!(
-            !missing.contains_key("paint.border-current-colour"),
-            "{label}: dynamic iOS admission must not report paint.border-current-colour: {missing:?}"
-        );
-    }
-
-    // W1 seeds: bare shorthand and closed choices with `currentcolor` or `unset` must still refuse.
-    for (label, source) in [
-        (
-            "bare shorthand",
-            "component App:\n  view:\n    view width=80 height=40 border=\"1px solid\"\n",
-        ),
-        (
-            "closed currentcolor",
-            r##"component App:
-  state picked = false
-  view:
-    view width=80 height=40 border-width=1 border-style="solid" border-color=(picked ? "#1C1B19" : "currentcolor")
-"##,
-        ),
-        (
-            "closed unset",
-            r##"component App:
-  state picked = false
-  view:
-    view width=80 height=40 border-width=1 border-style="solid" border-color=(picked ? "#1C1B19" : "unset")
-"##,
-        ),
-    ] {
-        let plan = contract::compile(source).unwrap();
-        let ios_err = exact_core_link::admit_ios(&plan, false).unwrap_err();
-        assert!(
-            ios_err.contains("paint.border-current-colour"),
-            "{label}: admit_ios must still refuse with paint.border-current-colour: {ios_err}"
-        );
-        let appkit_err =
-            exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap_err();
-        assert!(
-            appkit_err.contains("paint.border-current-colour"),
-            "{label}: emit_appkit must still refuse with paint.border-current-colour: {appkit_err}"
-        );
-        let native_err =
-            exact_core_link::emit_native_with_colours(&plan, false, false, true, false, true)
-                .unwrap_err();
-        assert!(
-            native_err.contains("paint.border-current-colour"),
-            "{label}: literal native emit must still refuse with paint.border-current-colour: {native_err}"
-        );
+        assert!(missing.is_empty(), "{label}: {missing:?}");
     }
 
     // P9: `apps/hello` emits no open scalar or dynamic paint runtime on either Apple host.
@@ -219,7 +172,6 @@ fn open_scalar_empty_colour_strings_parse_and_boot_cleanly() {
         ..exact_core_plan::SCALAR_STYLES
     };
     let product_links = exact_core_plan::Links {
-        property_mask: exact_core_link::DYNAMIC.property_mask | exact_core_plan::LITERAL_COLOURS,
         style_column: Some(StyleColumn::Ios),
         styles: Some(&OPEN_PRODUCT_STYLES),
         ..exact_core_link::DYNAMIC

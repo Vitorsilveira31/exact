@@ -126,6 +126,69 @@ fn reader_link_retries_only_for_the_current_document() {
     }
 }
 
+#[cfg(all(exact_mac_reader, exact_reader_place))]
+#[test]
+fn a_document_reports_its_place_only_while_it_is_the_current_one() {
+    use exact_scene::NativeEvent;
+    let plan = contract::compile(
+        r#"component App
+  state chapter = "data:text/html,First"
+  state place = 0
+  action next
+    chapter = "data:text/html,Next"
+    place = 7
+  action moved(left: number, top: number)
+    place = top
+  view
+    column
+      button "Next" press=next
+      iframe src=chapter sandbox="" scrollTop=place scroll=moved width=240 height=100
+      text `${place}`
+"#,
+    )
+    .unwrap()
+    .encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&plan, 12, 16.));
+        let s = guard.0;
+        let wake = attach_wake(s);
+        let first = wait_revision(s, &wake);
+        let button = node(&first, exact_scene::flag::PRESSABLE);
+        let page = *first
+            .nodes
+            .iter()
+            .find(|n| n.kind == exact_scene::Kind::WebView as u32)
+            .unwrap();
+        let shown = visible(s).shown.unwrap();
+        let moved = |revision, place: &str| {
+            let target = Target::new(revision, page.node, page.generation);
+            assert!(exact_worker_native(
+                s,
+                &target,
+                &shown,
+                NativeEvent::DocumentScroll as u32,
+                0,
+                place.as_ptr(),
+                place.len(),
+                &mut true,
+            ));
+        };
+        moved(first.header.revision, "0 40");
+        let second = wait_revision(s, &wake);
+        assert!(revision_texts(&second).contains(&"40".to_owned()));
+
+        let target = Target::new(second.header.revision, button.node, button.generation);
+        let shown = visible(s).shown.unwrap();
+        assert!(exact_worker_press(s, &target, &shown, ptr::null_mut()));
+        let third = wait_revision(s, &wake);
+        assert!(revision_texts(&third).contains(&"7".to_owned()));
+        // The first document reports late. The place belongs to the next one.
+        moved(second.header.revision, "0 90");
+        settle_ack(s);
+        assert!(exact_worker_take(s).is_null());
+    }
+}
+
 #[cfg(all(exact_host_appkit, exact_native))]
 #[test]
 fn a_dropped_click_after_a_probe_group_is_not_a_missed_repeat() {
@@ -508,16 +571,15 @@ fn composition_waits_for_its_projection_even_without_a_new_frame() {
         let frame = take_unsettled(s, &wake);
         let field = node(&frame, exact_scene::flag::FIELDINPUT);
         let settled = || exact_worker_field_settled(s, field.node, field.generation);
-        let finish = |frame: &Revision| {
+        let post = |frame: &Revision, kind, request, value: &str| {
             let target = Target::new(frame.header.revision, field.node, field.generation);
-            let value = "かなかな";
             let mut queued = false;
             assert!(exact_worker_native(
                 s,
                 &target,
                 ptr::null(),
-                exact_scene::NativeEvent::CompositionEnd as u32,
-                12,
+                kind as u32,
+                request,
                 value.as_ptr(),
                 value.len(),
                 &mut queued,
@@ -526,13 +588,18 @@ fn composition_waits_for_its_projection_even_without_a_new_frame() {
             assert!(queued && !settled(), "the editor must retain its candidate");
             assert!(exact_worker_acknowledge(s, &receipt(frame)));
         };
-        finish(&frame);
+        post(&frame, exact_scene::NativeEvent::MarkedInput, 0, "かな");
         let updated = take_unsettled(s, &wake);
         assert!(revision_texts(&updated).contains(&"かな".into()));
         assert!(settled());
         settle_ack(s);
         let before = *wake.count.lock().unwrap();
-        finish(&updated);
+        post(
+            &updated,
+            exact_scene::NativeEvent::CompositionEnd,
+            12,
+            "かなかな",
+        );
         settle_ack(s);
         assert!(
             *wake.count.lock().unwrap() > before,

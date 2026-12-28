@@ -1,12 +1,8 @@
 package exact.android
 
-import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.widget.CheckBox
-import android.widget.CompoundButton
-import android.widget.Switch
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
@@ -33,16 +29,6 @@ open class ToggleOwner : ProgressOwner() {
 }
 
 internal val SceneNode.isToggle get() = kind == KIND_CHECKBOX || kind == KIND_SWITCH
-
-/**
- * "On" or "not checked" in the phone's language, from the platform's own control. Without it a screen
- * reader says nothing about an empty checkbox.
- */
-internal fun SceneNode.stateWords(context: Context): CharSequence? {
-    val control: CompoundButton = if (kind == KIND_SWITCH) Switch(context) else CheckBox(context)
-    control.isChecked = isAxChecked
-    return control.stateDescription
-}
 
 /** A toggle that mounts shows its state at once. A later change of the state moves it. */
 internal fun SceneState.trackToggle(node: SceneNode) {
@@ -138,7 +124,7 @@ internal fun Canvas.drawToggle(scene: SceneState, node: SceneNode, w: Float, h: 
 
 internal val SceneNode.isToggleLabel get() = kind == KIND_BOX && flags and FLAG_TOGGLE_LABEL != 0
 
-internal open class ToggleHit : CanvasHitState() {
+internal open class ToggleHit : KeyHit() {
     /** The first node that the touch met. */
     var first = 0
 
@@ -188,7 +174,7 @@ internal fun CanvasHitResult.pressToggle(
         if (!place.resolve(scene, toggle, root, 1f, transformFor) || place.alpha <= 0f) continue
         if (label == 0) {
             val atX = (x - place.x) / place.scale
-            val atY = (y - place.y) / place.scale
+            val atY = (y - place.y) / place.scaleY
             val away = hypot(maxOf(-atX, atX - toggle.shownWidth, 0f), maxOf(-atY, atY - toggle.shownHeight, 0f))
             if (away >= nearest || scene.isTurned(toggle, transformFor) || place.right <= place.left || place.bottom <= place.top ||
                 !reaches(atX, place.left, place.right, toggle.shownWidth) ||
@@ -198,6 +184,26 @@ internal fun CanvasHitResult.pressToggle(
         }
         press(toggle, place.x, place.y, x - place.x, y - place.y, toggle.shownHeight)
     }
+}
+
+/**
+ * The toggle whose label a screen reader's finger is on, or [found]. The words of a label are no stop,
+ * because the toggle has them as its name. Anything else that speaks inside the label stays one.
+ */
+internal fun CanvasAccessibility.labelledToggle(found: Int, x: Float, y: Float): Int {
+    val stop = scene.nodes[found]
+    if (scene.toggles.isEmpty() || stop?.isPressable == true ||
+        found == CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL
+    ) return found
+    val hit = hitTestScene(
+        scene, view.renderRootOverride, gestures::transformFor, x, y, hiddenReorderRowId = gestures.hiddenReorderRowId,
+    )
+    val taken = hit.fieldId != 0 || hit.nativeViewId != 0 || hit.videoTap != null ||
+        hit.pressableId != 0 && scene.nodes[hit.pressableId]?.isToggle != true
+    // A box can be a stop for its test id alone, and then has no words.
+    val speaks = stop != null && (stop.kind != KIND_BOX || stop.role != ROLE_NONE || stop.label.isNotEmpty())
+    if (hit.label == 0 || taken || speaks && scene.isWithin(found, hit.label)) return found
+    return scene.toggles.keys.firstOrNull { it.id in absRects && scene.isWithin(it.id, hit.label) }?.id ?: found
 }
 
 /** The ripple of a toggle fills a circle around its box or thumb. */

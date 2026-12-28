@@ -91,6 +91,11 @@ test('region modules named by the import map are read each in its own module sco
   assets.set(template, 'export default $c=>$c.nav');
   assets.set(continuation, 'export default function({r}){lost();return r}');
   expect(check().errors).toEqual([`${continuation}: lost`]);
+  const cold = '/regions/' + 'c'.repeat(43) + '.js';
+  assets.set(continuation, `export default function({r}){const paths={"${cold}":1};return r}`);
+  expect(check().errors).toEqual([`${cold}: missing region file`]);
+  assets.set(cold, 'export default $c=>lost');
+  expect(check().errors).toEqual([`${cold}: lost`]);
   assets.delete(template);
   expect(check().errors).toContain(`${template}: missing region file`);
   expect(inspect('<script type="importmap">{"integrity":</script>').errors[0]).toStartWith('import map: ');
@@ -155,8 +160,9 @@ function regionReader(files, document) {
   const assets = new Map();
   const read = path => {
     const name = path.replace(/^\//, '');
-    // The turn cases keep a stand-alone copy beside the complete site.
-    const candidates = [join(document.slice(0, -'.html'.length), name)];
+    // The turn and control cases keep a stand-alone copy beside the complete site.
+    const copy = document.slice(0, -'.html'.length);
+    const candidates = [join(copy, name), join(copy + '.site', name)];
     for (let dir = dirname(document);; dir = dirname(dir)) {
       candidates.push(join(dir, name));
       if (dir === '.') break;
@@ -598,7 +604,7 @@ test(`derived links, scalar text and pattern keys settle in ${engine} in both pu
     const { documentFor } = await import('../routes-publication.mjs');
     browser = await suiteBrowser(engine);
     const cases = [
-      { name: 'literal-href', helper: 'routeHref', anchor: 'function routeHref(' },
+      { name: 'live-href', helper: 'routeHref', anchor: 'function routeHref(' },
       { name: 'scalar-fixed', helper: '$fixed', anchor: 'const $fixed=' },
       { name: 'route-guards' },
       { name: 'stateless-key', helper: 'finite', anchor: 'function finite(', pathname: '/items/example' },
@@ -623,7 +629,7 @@ test(`derived links, scalar text and pattern keys settle in ${engine} in both pu
       page.on('pageerror', error => errors.push(error.message));
       try {
         await page.goto(new URL(pathname, server.url).href);
-        if (fixture.name === 'literal-href') {
+        if (fixture.name === 'live-href') {
           const link = page.getByTestId('derived-link');
           expect(await link.getAttribute('href')).toBe('/about');
           await link.click();

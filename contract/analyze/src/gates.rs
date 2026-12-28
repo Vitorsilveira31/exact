@@ -14,8 +14,11 @@ pub(super) fn check(expanded: &Expanded, fns: &[FnDecl]) -> Vec<AnalyzeError> {
     let c = &expanded.root;
     let mut errors = reactive_cycles(c, &expanded.framed_tasks, fns);
     for t in c.tasks.iter().chain(&expanded.framed_tasks) {
-        let delay = (t.kind == TaskKind::After && (t.gate.is_some() || t.key.is_some()))
-            .then_some(&t.timer.0);
+        let word = match t.kind {
+            TaskKind::Every => "every",
+            _ => "after",
+        };
+        let delay = matches!(t.kind, TaskKind::After | TaskKind::Every).then_some(&t.timer.0);
         for (what, e) in [
             ("gate", t.gate.as_ref()),
             ("key", t.key.as_ref()),
@@ -27,8 +30,13 @@ pub(super) fn check(expanded: &Expanded, fns: &[FnDecl]) -> Vec<AnalyzeError> {
             };
             let name = &t.name;
             let (id, message) = if what == "delay" {
+                let example = if word == "every" {
+                    "intervalMs"
+                } else {
+                    "backoffMs"
+                };
                 ("analyze-task-delay-clock", format!(
-                    "`task {name}`'s computed `after` delay reads `performanceNow()`{through}. Use a duration from state such as `after(backoffMs, …)`. The timer measures from the commit that arms it."
+                    "`task {name}`'s computed `{word}` delay reads `performanceNow()`{through}. Use a duration from state such as `{word}({example}, …)`. The timer measures from the commit that arms it."
                 ))
             } else {
                 ("analyze-task-gate-clock", format!(
@@ -426,7 +434,7 @@ fn settled<'a>(
 }
 
 /// The statements of a body and of every block and call in it, without the blocks themselves.
-fn statements(body: &[Stmt]) -> Vec<&Stmt> {
+pub fn statements(body: &[Stmt]) -> Vec<&Stmt> {
     let mut out = Vec::new();
     for s in body {
         match s {

@@ -34,8 +34,12 @@ extension ExactMacAppDelegate {
       let row = host.views[find("thread-\(i)")!] as! SceneControlView
       precondition(row.isAccessibilitySelected() == [1, 3, 4].contains(i))
     }
-    host.keyDown(
-      with: NSEvent.keyEvent(
+    // The list has the focus now, and the app still gets the keys that a table has no use for.
+    guard window.firstResponder is FlippedDocumentView else {
+      fatalError("the focus is on \(String(describing: window.firstResponder))")
+    }
+    window.sendEvent(
+      NSEvent.keyEvent(
         with: .keyDown, location: .zero, modifierFlags: [],
         timestamp: ProcessInfo.processInfo.systemUptime,
         windowNumber: window.windowNumber, context: nil, characters: "e",

@@ -98,6 +98,30 @@ fn a_development_page_stops_close_to_the_native_limit_and_never_below_it() {
     }
 }
 
+/// A view reads its expression outside any list callback or derive, so each call is counted alone.
+#[test]
+fn a_call_that_lists_the_pieces_of_a_text_counts_them_all() {
+    for call in ["graphemes(word)", "word.split(\"\")"] {
+        let source = format!(
+            "component App:\n  state word = \"\"\n  derive found = {call}.length\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text `${{found}}`\n"
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let mut plan = Plan::new(&compiled);
+        plan.facts.development = true;
+        let scope = Scope::at_arm(&plan, None);
+        let read = crate::expr::lower(&plan, plan.derives[0].body, &scope).unwrap();
+        let helpers = plan.facts.expr_helpers.get();
+        let helpers = helpers.definitions(&plan, true, true).unwrap();
+        let script = format!(
+            "let s0;{}{helpers}for(const n of [65536,65537]){{s0='a'.repeat(n);\
+            try{{{read};console.log('listed')}}catch(e){{console.log(e.message.split(':')[0])}}}}",
+            include_str!("finite.js"),
+        );
+        let said = String::from_utf8(crate::tests::run_js(&script)).unwrap();
+        assert_eq!(said, "listed\nIterationLimit\n", "{call}");
+    }
+}
+
 #[test]
 fn the_page_and_the_native_hosts_share_one_limit() {
     let source = crate::expr::Helper::ListSteps.source();

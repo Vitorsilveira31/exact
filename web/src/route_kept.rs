@@ -77,12 +77,16 @@ fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str
         .enumerate()
         .filter(|&(_, id)| plan.region(id).kind == RegionKind::Each);
     let (idx, stack) = loops.next()?;
-    let tabs = entry_tabs(plan, stack)?;
+    let outer = plan.presenting_stack(stack);
+    if let Some(parent) = outer {
+        (loops.next()?.1 == parent).then_some(())?;
+    }
+    let tabs = entry_tabs(plan, outer.unwrap_or(stack))?;
     let mut allowed = tabs;
     loops
         .all(|(_, id)| allowed.take() == Some(id))
         .then_some(())?;
-    let depth = 1 + usize::from(tabs.is_some());
+    let depth = 1 + usize::from(tabs.is_some()) + usize::from(outer.is_some());
     let mut routes: Vec<_> = plan.routes.iter().map(|r| plan.str(r.name)).collect();
     for &a in &path[..idx] {
         if let Some((name, equal)) = route_guard(plan, a, stack) {
@@ -95,6 +99,9 @@ fn path_frame<'p>(plan: &'p Plan, path: &[ArmsId]) -> Option<(usize, Vec<&'p str
 fn route_guard<'p>(plan: &'p Plan, arm: ArmsId, stack: RegionsId) -> Option<(&'p str, bool)> {
     let region = plan.region(plan.arm(arm).region);
     (region.kind == RegionKind::When).then_some(())?;
+    if let Some((name, _)) = plan.visit_group(arm) {
+        return Some((plan.str(name), true));
+    }
     let (depth, name, equal) = crate::plan::visit_comparison(plan, region.subject)?;
     (Scope::at_arm(plan, region.arm?).frame_region(depth) == Some(stack)).then_some(())?;
     let yes = region.arms.iter().next() == Some(arm);
@@ -168,20 +175,17 @@ pub(crate) fn build_note(
 ) -> Option<exact_diag::Diagnostic> {
     (plan.router.is_some() && plan.slots.iter().any(|slot| slot.owner.is_some())).then_some(())?;
     let site = visit_writes::first_sensitive_field(plan)?;
-    (!eligible(plan, false).ok()?.is_empty()).then_some(())?;
-    let id = exact_diag::Id {
-        name: "web.kept-values-disabled",
-        class: exact_diag::Class::Finding,
-        severity: exact_diag::Severity::Warning,
-        title: "Kept values are off",
-    };
-    let mut message = String::from(
-        "Kept values are off for this publication because it contains a sensitive field (LLP 1172.007.000 D1).",
+    let slots = eligible(plan, false).ok()?;
+    let name = slots.first()?.key.0.first()?;
+    let route = plan.routes.iter().find(|r| plan.str(r.name) == *name)?;
+    let mut message = format!(
+        "A reload loses the state of {}, such as what a person typed, because this app has a sensitive field (LLP 1172.007.000 D1). To keep it, `persist` a record in the root component that names its owner.",
+        plan.str(route.pattern)
     );
     message.push_if(crate::route_scroll::path_rules(plan).is_some(), " A focus or scroll path is kept only for the document's life when an enclosing repetition belongs to neither the router's stack nor its tabs.");
-    let mut note = exact_diag::Diagnostic::new(id, message);
+    let mut note = exact_diag::Diagnostic::new(crate::diagnostic::KEPT_OFF, message);
     note.range = crate::provenance::range(map, site, app).ok();
-    note.doc = "llp/1172.007.000-the-web-route-session.spec.md#9-decisions".into();
+    note.doc = "docs/site/pages/forms.md#keep-a-form-after-the-app-closes".into();
     Some(note)
 }
 
@@ -346,7 +350,7 @@ pub(crate) fn standalone(plan: &Plan) -> bool {
         && plan.route_guards.is_empty()
         && plan.route_splits.is_empty()
         && !crate::commands::enabled(plan)
-        && !crate::window_mode::enabled(plan)
+        && !crate::window_mode::repaints(plan)
         && plan.timers.is_empty()
         && plan.resources.is_empty()
         && plan.fetches.is_empty()

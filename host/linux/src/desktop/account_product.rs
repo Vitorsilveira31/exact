@@ -64,7 +64,7 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
         _ => return Err("Unexpected Linux account arguments".into()),
     };
     if arg == Some("--protocol") {
-        println!("{}", provider.protocol());
+        entry::print_protocol(provider);
         return Ok(());
     }
     let path = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -76,13 +76,25 @@ fn run_with(provider: api::Provider, commands: bool) -> Result<(), String> {
     if arg == Some("--verify") {
         return Ok(());
     }
+    super::fonts::load(&plan)?;
     let dev = arg == Some("--dev");
     if dev && !app.dev {
         return Err("Use a development build for --dev".into());
     }
-    let mut options = Options::collection(commands, &plan, dev);
-    options.hint_delays = app.hint_delays;
     let callback = arg.filter(|_| !dev);
+    // The browser starts a process with its answer, which goes to the copy that asked.
+    let entry = match callback {
+        Some(_) => entry,
+        None => match entry.first(&plan, dev)? {
+            Some(entry) => entry,
+            None => return Ok(()),
+        },
+    };
+    let mut options = Options::collection(&app.id, commands, &plan, dev);
+    options.entry = entry.clone();
+    options.hint_delays = app.hint_delays;
+    #[cfg(feature = "event-streams")]
+    options.streams.clone_from(&app.streams);
     let system = installed(&app.id) == path;
     if !system && callback.is_some() {
         return Err("Only the installed app receives browser links".into());

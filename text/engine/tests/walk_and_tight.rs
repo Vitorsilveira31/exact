@@ -55,6 +55,9 @@ impl<S: Shaper> Shaper for CountingShaper<S> {
     fn metrics(&mut self, font: FontId) -> FontMetrics {
         self.inner.metrics(font)
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.inner.primary(style)
+    }
 
     fn fallback(
         &mut self,

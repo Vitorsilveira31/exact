@@ -62,13 +62,11 @@ fn acquire(manager: Manager) -> *mut c_void {
     Box::into_raw(Box::new(manager)).cast()
 }
 
-#[no_mangle]
-extern "C" fn AThermal_acquireManager() -> *mut c_void {
+extern "C" fn acquire_manager() -> *mut c_void {
     acquire(Manager::default())
 }
 
-#[no_mangle]
-unsafe extern "C" fn AThermal_releaseManager(manager: *mut c_void) {
+unsafe extern "C" fn release_manager(manager: *mut c_void) {
     let manager = unsafe { Box::from_raw(manager.cast::<Manager>()) };
     assert!(manager.listener.is_none(), "released a registered manager");
     if let Some(release) = manager.release {
@@ -76,8 +74,7 @@ unsafe extern "C" fn AThermal_releaseManager(manager: *mut c_void) {
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn AThermal_getCurrentThermalStatus(manager: *mut c_void) -> i32 {
+unsafe extern "C" fn current_status(manager: *mut c_void) -> i32 {
     let manager = unsafe { &mut *manager.cast::<Manager>() };
     let reading = manager.initial_status;
     if let Some(status) = manager.notices_during_initial_reads.pop_front() {
@@ -97,8 +94,7 @@ fn hold(gate: Option<Gate>) {
     }
 }
 
-#[no_mangle]
-unsafe extern "C" fn AThermal_registerThermalStatusListener(
+unsafe extern "C" fn register_listener(
     manager: *mut c_void,
     callback: Callback,
     data: *mut c_void,
@@ -114,8 +110,7 @@ unsafe extern "C" fn AThermal_registerThermalStatusListener(
     manager.register_code
 }
 
-#[no_mangle]
-unsafe extern "C" fn AThermal_unregisterThermalStatusListener(
+unsafe extern "C" fn unregister_listener(
     manager: *mut c_void,
     callback: Callback,
     data: *mut c_void,
@@ -141,6 +136,23 @@ unsafe extern "C" fn AThermal_unregisterThermalStatusListener(
         }
     }
     code
+}
+
+/// The platform's thermal service, by the names of its functions.
+pub(super) fn symbol(name: &CStr) -> Option<NonNull<c_void>> {
+    let place = match name.to_str().unwrap() {
+        "AThermal_acquireManager" => acquire_manager as *mut c_void,
+        "AThermal_releaseManager" => release_manager as *mut c_void,
+        "AThermal_getCurrentThermalStatus" => current_status as *mut c_void,
+        "AThermal_registerThermalStatusListener" => register_listener as *mut c_void,
+        "AThermal_unregisterThermalStatusListener" => unregister_listener as *mut c_void,
+        _ => return None,
+    };
+    NonNull::new(place)
+}
+
+fn listen(context: Context, manager: *mut c_void) -> Result<Registration, String> {
+    Registration::start(Service::find(symbol).unwrap(), context, manager)
 }
 
 fn context(main: &MainHandle<TestWindow>) -> Context {
@@ -170,9 +182,9 @@ pub(crate) const STATUSES: [i32; 10] = [3, 0, 1, 2, 3, 4, 5, 6, 73, -1];
 
 pub(crate) fn raw_statuses(encode: impl Fn(i32) -> i32) -> Vec<Lifecycle> {
     let (main, mut frame) = ShellCrossing::new().split();
-    let registration = Registration::start(context(&main), AThermal_acquireManager()).unwrap();
+    let registration = Registration::open(context(&main), symbol).unwrap();
     registration.initial().unwrap();
-    let manager = unsafe { &*registration.manager.as_ptr().cast::<Manager>() };
+    let manager = unsafe { &*registration.manager.unwrap().1.as_ptr().cast::<Manager>() };
     let (notice, data) = manager.listener.unwrap();
     for &status in &STATUSES[1..] {
         unsafe { notice(data, encode(status)) };
@@ -201,13 +213,13 @@ pub(crate) fn failed_removal(
         ..Manager::default()
     };
     if report_inline {
-        let registration = Registration::start(context(&main), acquire(manager)).unwrap();
+        let registration = listen(context(&main), acquire(manager)).unwrap();
         main.lifecycle(Lifecycle::Destroy, 800, 8);
         println!("unregistering the thermal listener");
         assert_eq!(registration.unregister(), Err(libc::EPIPE));
         unreachable!("the inline diagnostic should block the Activity");
     }
-    let thermal = mount_with(move |ctx| Registration::start(ctx, acquire(manager)), &main);
+    let thermal = mount_with(move |ctx| listen(ctx, acquire(manager)), &main);
     main.lifecycle(Lifecycle::Destroy, 800, 8);
     println!("unregistering the thermal listener");
     drop(thermal);
@@ -232,7 +244,7 @@ fn retry_releases_context(
         retry_gate: Some((entered, waiting)),
         ..Manager::default()
     };
-    let thermal = mount_with(move |ctx| Registration::start(ctx, acquire(manager)), &main);
+    let thermal = mount_with(move |ctx| listen(ctx, acquire(manager)), &main);
     let activity = thread::current().id();
     assert_eq!(Arc::weak_count(&main.0), 1);
     let _retained = retain_extra_context.then(|| Arc::downgrade(&main.0));
@@ -294,12 +306,11 @@ fn teardown_while_platform_is_removing(inline: bool) -> Result<(), &'static str>
     thread::scope(|scope| {
         scope.spawn(move || {
             if inline {
-                let registration = Registration::start(context(&main), acquire(manager)).unwrap();
+                let registration = listen(context(&main), acquire(manager)).unwrap();
                 assert!(main.lifecycle(Lifecycle::Destroy, 800, 8));
                 drop(registration);
             } else {
-                let thermal =
-                    mount_with(move |ctx| Registration::start(ctx, acquire(manager)), &main);
+                let thermal = mount_with(move |ctx| listen(ctx, acquire(manager)), &main);
                 assert!(main.lifecycle(Lifecycle::Destroy, 800, 8));
                 drop(thermal);
             }
@@ -358,7 +369,7 @@ fn opening_during_registration(inline: bool) -> Result<(), &'static str> {
                     })
                 },
                 |ctx, start, report| {
-                    let register = move || Registration::start(ctx, acquire(manager));
+                    let register = move || listen(ctx, acquire(manager));
                     if inline {
                         let registration = register()?;
                         registration.initial()?;
@@ -468,7 +479,7 @@ fn platform_initial_status_reaches_the_frame_thread_and_setup_failures_are_repor
         };
         let ctx = context(&main);
         let _thermal = Thermal::spawn(
-            move || Registration::start(ctx, acquire(manager)),
+            move || listen(ctx, acquire(manager)),
             || panic!("a failed thermal setup started the product"),
             Arc::new(move |result| failure.send((thread::current().id(), result)).unwrap()),
         )
@@ -543,7 +554,7 @@ fn closed_during_registration(
             let unguarded = start.clone();
             Thermal::spawn(
                 move || {
-                    let registration = Registration::start(ctx, acquire(manager))?;
+                    let registration = listen(ctx, acquire(manager))?;
                     if bypass_cancellation {
                         unguarded()?;
                     }
@@ -663,7 +674,7 @@ fn release_while_thermal_removal_is_held(
         },
         |ctx, start, report| {
             Thermal::spawn_with(
-                move || Registration::start(ctx, acquire(manager)),
+                move || listen(ctx, acquire(manager)),
                 start,
                 report,
                 move || hold(gate),
@@ -778,7 +789,7 @@ fn mounted_thermal_reading(repost_initial: bool) -> Result<(), Vec<Lifecycle>> {
     };
     let ctx = context(&main);
     let _thermal = Thermal::spawn(
-        move || Registration::start(ctx, acquire(manager)),
+        move || listen(ctx, acquire(manager)),
         move || {
             if repost_initial {
                 main.background_lifecycle(Lifecycle::Thermal(0), 800, 8);
@@ -804,7 +815,7 @@ fn mounted_thermal_reading(repost_initial: bool) -> Result<(), Vec<Lifecycle>> {
 #[test]
 fn listener_before_the_initial_read_does_not_replace_the_newer_reading() {
     let (main, mut frame) = ShellCrossing::new().split();
-    let registration = Registration::start(
+    let registration = listen(
         context(&main),
         acquire(Manager {
             notice_during_registration: Some(0),
@@ -841,7 +852,7 @@ fn seeded_publishing_the_older_thermal_reading_after_the_callback_is_refused() {
 #[test]
 fn callback_before_a_newer_query_does_not_hide_the_new_reading() {
     let (main, mut frame) = ShellCrossing::new().split();
-    let registration = Registration::start(
+    let registration = listen(
         context(&main),
         acquire(Manager {
             notices_during_initial_reads: [1].into(),
@@ -864,7 +875,7 @@ fn callback_before_a_newer_query_does_not_hide_the_new_reading() {
 #[test]
 fn an_initial_thermal_error_is_retried_after_a_listener_update() {
     let (main, mut frame) = ShellCrossing::new().split();
-    let registration = Registration::start(
+    let registration = listen(
         context(&main),
         acquire(Manager {
             initial_status: -1,
@@ -888,7 +899,7 @@ fn an_initial_thermal_error_is_retried_after_a_listener_update() {
 
 fn initial_reading(manager: Manager) -> (Result<(), String>, Vec<Lifecycle>) {
     let (main, mut frame) = ShellCrossing::new().split();
-    let registration = Registration::start(context(&main), acquire(manager)).unwrap();
+    let registration = listen(context(&main), acquire(manager)).unwrap();
     let initial = registration.initial();
     let edges = frame
         .drain()
@@ -896,6 +907,37 @@ fn initial_reading(manager: Manager) -> (Result<(), String>, Vec<Lifecycle>) {
         .into_iter()
         .map(|record| record.edge);
     (initial, edges.collect())
+}
+
+/// The world's thermal service has each of its functions, or the status is none.
+/// `lookup` says whether the platform's answer reaches the code under test.
+fn check_thermal_service(lookup: impl Fn(Option<&CStr>, &CStr) -> bool + Copy + Send + 'static) {
+    for (absent, status) in [
+        (None, 3),
+        (Some(c"AThermal_acquireManager"), 0),
+        (Some(c"AThermal_releaseManager"), 0),
+        (Some(c"AThermal_getCurrentThermalStatus"), 0),
+        (Some(c"AThermal_registerThermalStatusListener"), 0),
+        (Some(c"AThermal_unregisterThermalStatusListener"), 0),
+    ] {
+        let (main, mut frame) = ShellCrossing::new().split();
+        let find = move |name: &CStr| symbol(name).filter(|_| lookup(absent, name));
+        drop(mount_with(move |ctx| Registration::open(ctx, find), &main));
+        let records = frame.drain().lifecycle.into_iter();
+        let edges: Vec<_> = records.map(|record| record.edge).collect();
+        assert_eq!(edges, [Lifecycle::Thermal(status)], "without {absent:?}");
+    }
+}
+
+#[test]
+fn a_product_starts_without_each_thermal_function_that_a_system_lacks() {
+    check_thermal_service(|absent, name| absent != Some(name));
+}
+
+#[test]
+#[should_panic(expected = "without Some(\"AThermal_acquireManager\")")]
+fn seeded_a_missing_thermal_function_counts_as_present() {
+    check_thermal_service(|_, _| true);
 }
 
 #[test]
@@ -936,7 +978,7 @@ fn seeded_an_initial_thermal_error_with_no_listener_status_refuses_startup() {
 #[test]
 fn continuously_changing_thermal_status_refuses_startup_after_four_queries() {
     let (main, mut frame) = ShellCrossing::new().split();
-    let registration = Registration::start(
+    let registration = listen(
         context(&main),
         acquire(Manager {
             notices_during_initial_reads: [0, 1, 2, 4, 5].into(),
@@ -987,7 +1029,7 @@ fn holder_destroy_completes_while_registration_is_held() {
     let ctx = context(&main);
     let thermal = Thermal::spawn(
         move || {
-            Registration::start(
+            listen(
                 ctx,
                 acquire(Manager {
                     register_gate: Some((entered, waiting)),
@@ -1051,7 +1093,7 @@ fn stale_listener_reading(
     initial: impl FnOnce(&Registration) -> Result<(), String>,
 ) -> (Result<(), String>, Vec<Lifecycle>) {
     let (main, mut frame) = ShellCrossing::new().split();
-    let registration = Registration::start(
+    let registration = listen(
         context(&main),
         acquire(Manager {
             notice_during_registration: Some(0),

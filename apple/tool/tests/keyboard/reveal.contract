@@ -1,0 +1,28 @@
+component App:
+  state high = 0
+  state count = 40
+  action send:
+    count = count + 1
+    scrollIntoView("end", block="end", behavior="instant")
+  action clear:
+    count = 11
+  action sized(width: number, height: number):
+    let moved = height != high
+    high = height
+    if moved:
+      scrollIntoView("end", block="end", behavior="instant")
+  view:
+    main width="100%" height="100%" interactive-widget="resizes-content":
+      column position="absolute" inset=0 display="flex" flex-direction="column":
+        column resize=sized flex=1 min-height=0:
+          list id="thread" listStyle="none" flex=1 min-height=0:
+            column flex-shrink=0:
+              for r in range(count) key=r:
+                text `Message number ${r}` padding="14px 16px" user-select="text"
+              column id="end" height=0
+        row padding=12:
+          button testId="clear" press=clear:
+            text "Clear"
+          button testId="send" press=send:
+            text "Send"
+          textarea rows=1 flex=1 placeholder="Message" aria-label="Message"

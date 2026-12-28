@@ -13,11 +13,19 @@ public protocol ExactDocumentWriter: AnyObject, Sendable {
   nonisolated func write(_ snapshot: Snapshot, to package: ExactDocumentPackage) async throws
 }
 
+/// Reads a package back. A writer that is also a reader keeps a draft of a document that was never
+/// saved, and gets it back at the next launch if the app stopped.
+@MainActor
+public protocol ExactDocumentReader: AnyObject {
+  /// Take over the contents of a saved package or a draft.
+  func read(from package: URL) throws
+}
+
 /// The package that one save produces. It replaces the saved one after the write returns.
 public struct ExactDocumentPackage: Sendable {
   /// An empty folder to fill.
   public let url: URL
-  /// The package as last saved. Read it only during the write.
+  /// The package as last saved, or a draft. Read it only during the write.
   public let saved: URL?
   fileprivate let linked: Bool
 
@@ -60,8 +68,9 @@ public protocol ExactDocumentEditor: NSView {
 }
 
 extension ExactModuleContext {
-  /// Give this window a document, saved at `url` or not saved yet. Call
-  /// `updateChangeCount(.changeDone)` on the result after each edit.
+  /// Give this window a document, saved at `url` or not saved yet. A reader reads the package at
+  /// `url`, or without one the draft that came back. Call `updateChangeCount(.changeDone)` on the
+  /// result after each edit.
   public func openDocument(_ writer: some ExactDocumentWriter, at url: URL? = nil) throws
     -> NSDocument
   {
@@ -70,21 +79,27 @@ extension ExactModuleContext {
     }
     let old = window.windowController?.document as? ExactPackageDocument
     guard old?.replaceable != false else { throw ModuleCallError.busy(resource: "document") }
-    let document = try ExactPackageDocument(editor, saved: url) { [weak writer] in
+    let reader = writer as? any ExactDocumentReader
+    let controller = NSDocumentController.shared
+    let draft =
+      reader == nil || url != nil ? nil : (controller as? ExactDocumentController)?.drafts.popLast()
+    if let package = url ?? draft { try reader?.read(from: package) }
+    let kind = reader == nil ? ExactPackageDocument.self : ExactDraftDocument.self
+    let document = try kind.init(editor, saved: url, draft: draft) { [weak writer] in
       guard let writer else { throw CocoaError(.userCancelled) }
       let snapshot = try writer.snapshot()
       return { try await writer.write(snapshot, to: $0) }
     }
-    let controller = window.windowController ?? NSWindowController(window: window)
-    document.addWindowController(controller)
+    document.addWindowController(window.windowController ?? NSWindowController(window: window))
     old?.close()
-    NSDocumentController.shared.addDocument(document)
+    controller.addDocument(document)
+    if draft != nil { document.updateChangeCount(.changeReadOtherContents) }
     editor.documentOpened()
     return document
   }
 }
 
-private final class ExactPackageDocument: NSDocument {
+private class ExactPackageDocument: NSDocument {
   typealias Write = @Sendable (ExactDocumentPackage) async throws -> Void
 
   private struct Kind {
@@ -145,27 +160,29 @@ private final class ExactPackageDocument: NSDocument {
   private var committing = false
   private var timer: Timer?
 
-  init(_ editor: any ExactDocumentEditor, saved url: URL?, take: @escaping () throws -> Write)
-    throws
-  {
+  required init(
+    _ editor: any ExactDocumentEditor, saved url: URL?, draft: URL?,
+    take: @escaping () throws -> Write
+  ) throws {
     kind = try Kind()
     self.editor = editor
     self.take = take
     super.init()
     fileType = kind.type
+    autosavedContentsFileURL = draft
     guard let url else { return }
     fileURL = url
     fileModificationDate =
       try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
   }
 
-  // An untitled draft kept in Autosave Information could not be reopened, so none is kept and closing asks.
+  // Without a reader nothing could reopen a draft, so none is kept and closing asks.
   override class var autosavesInPlace: Bool { true }
   override class var autosavesDrafts: Bool { false }
   override func autosave(
     withImplicitCancellability cancellable: Bool, completionHandler: @escaping (Error?) -> Void
   ) {
-    guard fileURL != nil else { return completionHandler(nil) }
+    guard fileURL != nil || Self.autosavesDrafts else { return completionHandler(nil) }
     request(.autosave) { request, _ in
       let done = { (error: Error?) in
         self.finish(request)
@@ -287,7 +304,10 @@ private final class ExactPackageDocument: NSDocument {
     to url: URL, ofType type: String, for operation: NSDocument.SaveOperationType,
     completionHandler: @escaping (Error?) -> Void
   ) {
-    request(operation == .autosaveInPlaceOperation ? .autosaveWrite : .write) { request, _ in
+    let autosaves: [NSDocument.SaveOperationType] = [
+      .autosaveInPlaceOperation, .autosaveElsewhereOperation,
+    ]
+    request(autosaves.contains(operation) ? .autosaveWrite : .write) { request, _ in
       super.save(to: url, ofType: type, for: operation) { error in
         self.snapshot = nil
         self.finish(request)
@@ -313,10 +333,13 @@ private final class ExactPackageDocument: NSDocument {
     originalContentsURL saved: URL?
   ) throws {
     guard let write = try snapshot?.get() else { throw CocoaError(.userCancelled) }
+    // The main thread can change both locations once it runs again.
+    let old = saved ?? fileURL ?? autosavedContentsFileURL
     unblockUserInteraction()
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-    let inPlace = operation == .saveOperation || operation == .autosaveInPlaceOperation
-    let package = ExactDocumentPackage(url: url, saved: saved ?? fileURL, linked: inPlace)
+    // These replace the package that they read. A first save copies from the draft.
+    let replaces = operation != .saveAsOperation && operation != .saveToOperation
+    let package = ExactDocumentPackage(url: url, saved: old, linked: replaces)
     let finished = DispatchSemaphore(value: 0)
     nonisolated(unsafe) var failure: Error?
     Task.detached {
@@ -328,10 +351,51 @@ private final class ExactPackageDocument: NSDocument {
   }
 }
 
+/// A document whose draft AppKit keeps until the first save.
+private final class ExactDraftDocument: ExactPackageDocument {
+  override class var autosavesDrafts: Bool { true }
+}
+
 /// Quitting reviews the documents that AppKit knows are edited. An edit can still be on its way.
 public final class ExactDocumentController: NSDocumentController {
   private var packages: [ExactPackageDocument] {
     documents.compactMap { $0 as? ExactPackageDocument }
+  }
+
+  private let folder = FileManager.default
+    .urls(for: .autosavedInformationDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("\(Bundle.main.bundleIdentifier ?? "app") drafts")
+
+  /// The drafts that wait for a window. The one that was edited last comes last.
+  fileprivate lazy var drafts: [URL] = {
+    let key = URLResourceKey.contentModificationDateKey
+    let found = try? FileManager.default.contentsOfDirectory(
+      at: folder, includingPropertiesForKeys: [key], options: .skipsHiddenFiles)
+    func edited(_ url: URL) -> Date {
+      (try? url.resourceValues(forKeys: [key]))?.contentModificationDate ?? .distantPast
+    }
+    return (found ?? []).sorted { edited($0) < edited($1) }
+  }()
+
+  /// AppKit hands back each draft before a window can take it, and deletes one that gets no
+  /// document. A document without a window would block quitting, so the draft moves away instead.
+  public override func reopenDocument(
+    for url: URL?, withContentsOf draft: URL, display: Bool,
+    completionHandler: @escaping (NSDocument?, Bool, Error?) -> Void
+  ) {
+    guard url == nil else {
+      return super.reopenDocument(
+        for: url, withContentsOf: draft, display: display, completionHandler: completionHandler)
+    }
+    do {
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+      let place = folder.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.moveItem(
+        at: draft, to: place.appendingPathExtension(draft.pathExtension))
+      completionHandler(nil, false, nil)
+    } catch {
+      completionHandler(nil, false, error)
+    }
   }
 
   public override var hasEditedDocuments: Bool { !packages.isEmpty || super.hasEditedDocuments }

@@ -233,6 +233,7 @@ impl<H: OperationHost> McpSession<H> {
                         let req = ApprovalRequest {
                             delegate_id: &self.delegate_id,
                             operation: op_name,
+                            subject: self.subject.as_deref(),
                             receipt: dry.receipt,
                             changed_rows: dry.changed_rows,
                             changed_fields: dry.changed_fields,

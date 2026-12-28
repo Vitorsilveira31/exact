@@ -18,7 +18,29 @@ publish = false
 name = "exact_motion"
 crate-type = ["rlib"]
 
+[features]
+default = ["percent-knee", "cancel-press", "swipe-haptic", "tiles", "pinch"]
+# `knee=25%`. The web leaves it out, because the page writes the distance before it registers.
+percent-knee = []
+# `cancel-press=knee`. The web leaves it out, because the page itself takes the click.
+cancel-press = []
+# `haptic=both`. The web leaves it out, because the page itself plays the cue.
+swipe-haptic = []
+# Drag-to-reorder in a grid. The web leaves it out, because the page itself measures the tiles.
+tiles = []
+# The report to `pinch` and `pinchrelease`. The web has a module of its own for the apps that use them.
+pinch = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_core_product)',
+  'cfg(exact_pinch)',
+  'cfg(exact_mac_swipes)',
+  'cfg(exact_tile_reorder)',
+] }
+
 [dependencies]
 exact-color = { path = "../color" }
 exact-num = { path = "../num" }
+exact-svg-parse = { path = "../svg-parse" }
 libm = "=0.2.16"

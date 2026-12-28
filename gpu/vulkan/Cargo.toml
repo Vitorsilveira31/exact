@@ -41,8 +41,11 @@ pollster = "1"
 ash = "0.38"
 exact-gpu-device = { path = "../device" }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 raw-window-handle = "0.6"
 
 [target.'cfg(any(target_os = "android", target_os = "linux"))'.dev-dependencies]
 rustix = { version = "1", features = ["fs", "process", "thread", "time"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_LibraryLoader", "Win32_System_StationsAndDesktops", "Win32_UI_WindowsAndMessaging", "Win32_Security", "Win32_Graphics_Gdi"] }

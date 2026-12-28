@@ -21,7 +21,7 @@ fn a_new_turn_raises_ancestors_even_when_a_sibling_had_the_largest_epoch() {
     let mut cache = NodeCache::new(&arena, root);
     let id = arena.insert(Fragment {
         node: root,
-        key: (SpaceId(0), tree.epoch(root)),
+        key: (SpaceId::default(), tree.epoch(root)),
         ..Default::default()
     });
     cache.store(Solver::Block, CacheKind::Layout, id);
@@ -32,7 +32,7 @@ fn a_new_turn_raises_ancestors_even_when_a_sibling_had_the_largest_epoch() {
         .lookup(
             Solver::Block,
             CacheKind::Layout,
-            (SpaceId(0), tree.epoch(root))
+            (SpaceId::default(), tree.epoch(root))
         )
         .is_none());
     let sibling_epoch = tree.epoch(left);
@@ -162,7 +162,7 @@ fn orthogonal_layout_and_intrinsic_keys_keep_the_parent_inline_size() {
 
 #[test]
 fn ordinary_sibling_insertion_normalizes_origin_but_active_exclusions_keep_it() {
-    let mut spaces = SpaceInterner::default();
+    let arena = FragmentArena::default();
     let mut space = ConstraintSpace {
         bfc_offset: Some(LayoutPoint::default()),
         available: [Available::MinContent, Available::Definite(u(30))],
@@ -170,15 +170,12 @@ fn ordinary_sibling_insertion_normalizes_origin_but_active_exclusions_keep_it() 
         ..Default::default()
     };
     let none = SubtreeDeps::default();
-    let a = spaces.intern(&space, &none);
+    let a = arena.intern_space(&space, &none);
     space.bfc_offset.as_mut().unwrap().y = u(300);
-    let b = spaces.intern(&space, &none);
+    let b = arena.intern_space(&space, &none);
     assert_eq!(a, b);
-    assert_eq!(spaces.get(a).unwrap().percent_basis, [None; 2]);
-    assert!(!spaces.release(a));
-    assert!(spaces.release(b));
-    assert!(spaces.get(a).is_none());
-    space.exclusions = Some(ExclusionSpaceId(1));
+    assert_eq!(arena.space(a).percent_basis, [None; 2]);
+    space.exclusions = Some(ExclusionSpaceId::new(1));
     let active = space.normalize(&none);
     assert_eq!(active.bfc_offset, space.bfc_offset);
     space.exclusions = None;
@@ -196,16 +193,16 @@ fn ordinary_sibling_insertion_normalizes_origin_but_active_exclusions_keep_it() 
         break_rules: BreakRules(0),
     };
     space.fragmentainer = Some(f);
-    space.incoming_break = Some(BreakTokenId(1));
-    let first = spaces.intern(&space, &none);
-    space.incoming_break = Some(BreakTokenId(2));
-    assert_ne!(spaces.intern(&space, &none), first);
+    space.incoming_break = Some(arena.intern_break(vec![1]));
+    let first = arena.intern_space(&space, &none);
+    space.incoming_break = Some(arena.intern_break(vec![2]));
+    assert_ne!(arena.intern_space(&space, &none), first);
 }
 #[test]
 fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
     let a = FragmentArena::default();
     let mut cache = NodeCache::new(&a, NodeKey::default());
-    let key = |i| (SpaceId(0), Epoch(i));
+    let key = |i| (SpaceId::default(), Epoch(i));
     let make = |i, p| {
         a.insert(Fragment {
             key: key(i),
@@ -222,7 +219,7 @@ fn independent_cache_slots_replay_proof_and_refuse_provisional_geometry() {
     cache.store(
         Solver::Block,
         CacheKind::Layout,
-        make(4, Some(EstimateRevision(1))),
+        make(4, Some(EstimateRevision::new(1))),
     );
     assert_eq!(cache.lookup(Solver::Block, CacheKind::Layout, key(4)), None);
     let hit = cache

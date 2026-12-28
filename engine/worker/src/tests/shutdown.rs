@@ -83,7 +83,7 @@ fn queued_payload_destruction_leaves_terminal_mailbox_readable() {
     let mailbox = w.mailbox();
     drop(w);
     construct.send(()).unwrap();
-    dropping.recv_timeout(Duration::from_secs(2)).unwrap();
+    dropping.recv_timeout(HANG).unwrap();
     let (read, result) = channel();
     let reader = std::thread::spawn(move || {
         let start = Instant::now();

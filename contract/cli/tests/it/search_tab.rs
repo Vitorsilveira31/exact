@@ -1,4 +1,5 @@
-//! The search tab's words (LLP 1141.002 D1): `rel="search"` on a root tab.
+//! The search tab's words (LLP 1141.002 D1): `rel="search"` on a root tab. And what stands
+//! between the pages and the tabs.
 
 use crate::warnings::{tabs, warned};
 
@@ -51,4 +52,52 @@ fn a_search_tab_is_written_last_and_once() {
         e.contains("keep `role=\"tab\"`; write `rel=\"search\"`"),
         "{e}"
     );
+}
+
+/// UIKit's tab bar covers a box between the pages and the tabs.
+#[test]
+fn a_row_between_the_pages_and_a_native_tab_bar_is_named() {
+    let app = |bar: &str, row: &str| {
+        let source = format!(
+            r#"routes nav:
+  tab home "/"
+  tab more "/more"
+style Floating:
+  position="absolute"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${{top(nav).id}}`:
+      row padding=8:
+        text "Above the pages"
+      column flex=1 navigationKey=`${{top(nav).id}}`:
+        text "Page"
+      if offline:
+        {row}
+      row role="tablist"{bar}:
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+"#
+        );
+        warned(&source)
+    };
+    let words = "row padding=8:\n          text \"No connection\"";
+    let named = [("lower-row-above-tabs".to_string(), 17)];
+    assert_eq!(app("", words), named);
+    // A bar that the app draws itself covers nothing.
+    assert_eq!(app(" appearance=\"none\"", words), []);
+    for quiet in [
+        "row padding=8 navigationTabAccessory=true:\n          text \"No connection\"",
+        "row class=Floating:\n          text \"No connection\"",
+        "column height=1",
+        "column popover=\"auto\" role=\"menu\":\n          button \"Settings\" press=pick(\"more\")",
+    ] {
+        assert_eq!(app("", quiet), [], "{quiet}");
+    }
 }

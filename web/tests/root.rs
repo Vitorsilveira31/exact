@@ -24,6 +24,12 @@ fn style_choices_activate_only_when_their_inputs_can_change() {
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         std::fs::read_to_string(out.join("index.html")).unwrap()
     };
+    let sized = r#"component App:
+  view:
+    button "Continue" -exact-control-size="extra-large"
+"#;
+    let plain = sized.replace(r#" -exact-control-size="extra-large""#, "");
+    assert_eq!(render(sized, "sized"), render(&plain, "plain"));
     for (flag, filter, opacity) in [(true, "blur(2px)", 0.5), (false, "none", 1.0)] {
         let literal = format!(
             r#"component App:

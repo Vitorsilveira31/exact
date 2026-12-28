@@ -1,0 +1,27 @@
+{
+  "app": {
+    "name": "Pulse",
+    "id": "org.example.pulse"
+  },
+  "host": {
+    "ios": {
+      "minimumOS": "17.0"
+    }
+  },
+  "packages": [
+    "local/pulse"
+  ],
+  "grants": [
+    "device.health-read",
+    "device.workout-processing"
+  ],
+  "apple": {
+    "permissions": {
+      "NSHealthShareUsageDescription": "Show your heart rate."
+    }
+  },
+  "watch": {
+    "source": "watch.contract",
+    "component": "Workout"
+  }
+}

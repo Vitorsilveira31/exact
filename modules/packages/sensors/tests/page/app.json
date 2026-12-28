@@ -1,0 +1,4 @@
+{
+  "app": {"id": "dev.exact.hinge", "name": "Hinge"},
+  "packages": ["@exact/sensors"]
+}

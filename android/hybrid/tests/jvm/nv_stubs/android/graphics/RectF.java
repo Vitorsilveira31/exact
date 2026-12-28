@@ -32,6 +32,7 @@ public class RectF {
     public void set(RectF r) { set(r.left, r.top, r.right, r.bottom); }
     public void setEmpty() { set(0, 0, 0, 0); }
     public boolean isEmpty() { return left >= right || top >= bottom; }
+    public boolean contains(float x, float y) { return x >= left && x < right && y >= top && y < bottom; }
     public boolean intersect(RectF r) {
         if (left >= r.right || right <= r.left || top >= r.bottom || bottom <= r.top) return false;
         set(Math.max(left, r.left), Math.max(top, r.top), Math.min(right, r.right), Math.min(bottom, r.bottom));

@@ -17,6 +17,8 @@ pub(crate) enum Site {
     Argument(Code),
     /// What a child passes to a bound action, by the binding and the parameter's position.
     Passed(u32, usize),
+    /// The value that a picker returns to this action.
+    Result(u32),
     /// A store, by its action's body and position.
     Store(Code, usize),
     /// The record, list or option of a derive.
@@ -110,12 +112,11 @@ impl Graph {
         (action, index): (ActionsId, usize),
         site: Site,
         value: usize,
-        first: usize,
     ) {
         let param = plan.action(action).params.iter().nth(index);
         match param.filter(|&param| self.numbers.is_some() && checks(plan, action, param)) {
             Some(param) => self.stop(plan, plan.param(param).ty, site, value),
-            None => self.edge(value, first + index),
+            None => self.edge(value, self.actions[action.0 as usize].params + index),
         }
     }
 }
@@ -168,7 +169,7 @@ fn known(plan: &Plan, ty: TypesId, site: Site) -> bool {
     let code = match site {
         Site::Argument(code) => Some(code),
         Site::Store(..) | Site::Derive(_) => None,
-        Site::Passed(..) => return false,
+        Site::Passed(..) | Site::Result(_) => return false,
     };
     crate::active::numeric(plan, ty) && crate::resource::guarded(plan, code)
 }

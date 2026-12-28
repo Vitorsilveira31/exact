@@ -21,6 +21,8 @@ pub(crate) struct Work {
 pub(crate) struct Counter(Option<Rc<Cell<Option<Work>>>>);
 
 impl Counter {
+    pub(crate) const NONE: Self = Self(None);
+
     pub(crate) fn count(&self, update: impl FnOnce(&mut Work)) {
         if let Some(sample) = &self.0 {
             if let Some(mut work) = sample.get() {
@@ -50,7 +52,9 @@ impl Sides {
                 R::of_mut(self.0).set_work(self.1.clone());
             }
         }
-        crate::each_side(&mut Track(self, work));
+        if work.0.is_some() {
+            crate::each_side(&mut Track(self, work));
+        }
     }
 }
 

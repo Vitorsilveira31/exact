@@ -275,11 +275,20 @@ impl<E: SignInEdge> SignInNativeHost<E> {
             SignInProvider::Apple => "apple",
             SignInProvider::Google => "google",
         };
-        let value = json!({
+        let mut value = json!({
             "provider": provider_str,
             "identityToken": assertion.identity_token,
             "userId": assertion.user_id,
         });
+        for (key, field) in [
+            ("authorizationCode", assertion.authorization_code),
+            ("email", assertion.email),
+            ("fullName", assertion.full_name),
+        ] {
+            if let Some(text) = field {
+                value[key] = json!(text);
+            }
+        }
         door.deliver_reply(coords, request_id, &Ok(value.clone()))?;
         Ok(value)
     }

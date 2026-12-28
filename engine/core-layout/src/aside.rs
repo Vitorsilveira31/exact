@@ -145,16 +145,15 @@ impl CoreLayoutDriver {
         let find = |slot: SlotId| self.nodes.find(&slot_key(slot));
         let meta = find(id).filter(|meta| meta.participates)?;
         let (mut parent, mut at) = self.placement_past_tables(meta);
-        while let Some(key) = parent {
+        // The walk ends at a viewport, also at one that this turn has removed.
+        let slot = |key| self.key_to_slot.find(&key).and_then(|&slot| find(slot));
+        while let Some((key, above)) = parent.and_then(|key| Some((key, slot(key)?))) {
             let style = self.job.tree().style(key);
             if style.contains_fixed {
                 at.x = at.x - style.border.left;
                 at.y = at.y - style.border.top;
                 break;
             }
-            let Some(above) = self.key_to_slot.find(&key).and_then(|&slot| find(slot)) else {
-                break;
-            };
             let (next, step) = self.placement_past_tables(above);
             at.x = at.x + step.x;
             at.y = at.y + step.y;

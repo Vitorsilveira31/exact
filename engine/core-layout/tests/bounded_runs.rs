@@ -51,6 +51,24 @@ fn computed(style: &BoxStyle, mut s: ComputedStyle) -> ComputedStyle {
 
 type Driver = exact_core_layout::CoreLayoutDriver;
 const BOUND: u64 = 1_000_000;
+/// The bound of a host's layout steps on a tree whose text has 75,000 bytes or more. The driver's
+/// own character grid counts such a text in one step, and no product measures with that grid.
+const LONG_TEXT_BOUND: u64 = 5_000_000;
+
+fn host_bound(tree: Tree, turn: &str) -> u64 {
+    match tree {
+        Tree::Paragraph
+        | Tree::LongParagraph
+        | Tree::LongWord
+        | Tree::MixedWord
+        | Tree::NarrowParagraph
+            if turn == "layout" =>
+        {
+            LONG_TEXT_BOUND
+        }
+        _ => BOUND,
+    }
+}
 
 /// Use the core's style computation for declarations held in private fields.
 fn template(property: style_ir::StylePropId, value: StyleValue) -> ComputedStyle {
@@ -414,7 +432,7 @@ fn check(concrete: bool) {
                         if !calibration::disturbed(instructions, system, own) {
                             whole.push(instructions);
                         }
-                        if instructions > BOUND {
+                        if instructions > host_bound(tree, name) {
                             over.push((name, i - start, i));
                         }
                     }
@@ -432,10 +450,11 @@ fn check(concrete: bool) {
             over.dedup();
             for (name, step, i) in over {
                 let readings: Vec<(u64, u64)> = host_passes.iter().map(|p| p.samples[i]).collect();
+                let bound = host_bound(tree, name);
                 let call = format!("host {} {name} step {step}", tree.name());
-                crossings += calibration::report(&call, &readings, BOUND, None);
+                crossings += calibration::report(&call, &readings, bound, None);
                 crossed += 1;
-                if !calibration::crossings(&readings, BOUND).1 {
+                if !calibration::crossings(&readings, bound).1 {
                     unresolved += 1;
                     failures.push(format!("{call} is unresolved"));
                 }
@@ -449,7 +468,7 @@ fn check(concrete: bool) {
                 if cost > longest_host.0 {
                     longest_host = (cost, format!("{} {name} step {ordinal}", tree.name()));
                 }
-                if cost > BOUND {
+                if cost > host_bound(tree, name) {
                     failures.push(format!("host {tree:?} {name} step {ordinal} {cost}"));
                 }
             }

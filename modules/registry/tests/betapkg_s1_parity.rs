@@ -143,7 +143,8 @@ fn l1_run<R: L1Reducer>(
 }
 
 fn assert_parity(pkg: &str, l0: &[DoorTraceEvent], l1: &[DoorTraceEvent], real: &[DoorTraceEvent]) {
-    compare_door_traces(l0, l1).unwrap_or_else(|e| panic!("{pkg} L0/L1: {e}"));
+    // Two doubles that each match the real trace also match each other.
+    compare_door_traces(l0, real).unwrap_or_else(|e| panic!("{pkg} L0/Real: {e}"));
     compare_door_traces(l1, real).unwrap_or_else(|e| panic!("{pkg} L1/Real: {e}"));
     let completed = real
         .iter()

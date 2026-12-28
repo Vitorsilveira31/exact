@@ -225,7 +225,8 @@ component App:
                 work.route_handler_visits.get(),
                 work.route_binding_visits.get(),
             ),
-            (2 * count + 2, count, compiled.0.bindings.len()),
+            // The page is projected again to keep early presses, which visits its nodes again.
+            (2 * (2 * count + 2), count, compiled.0.bindings.len()),
             "{count} buttons"
         );
     }
@@ -337,7 +338,8 @@ fn development_routes_share_the_codec_scope_and_selection_table() {
         }
         let work = &census.publication_work;
         assert_eq!(work.selection_tables.get(), 1);
-        assert_eq!(work.route_hash_rows.get(), count);
+        // The app has an id, so no page needs a name made from the routes.
+        assert_eq!(work.route_hash_rows.get(), 0);
         assert_eq!(
             (work.codec_builds.get(), work.scope_key_builds.get()),
             (1, 1)
@@ -411,7 +413,7 @@ component App:
   resource status = exactActivities() as shape Status
   view:
     column:
-      image "assets/icon.svg"
+      image "assets/icon.svg" alt="Status"
       text `${status.ready}`
 "#;
     let (_temp, request) = crate::regressions_tests::fixture(source);
@@ -441,7 +443,7 @@ component App:
     assert!(
         errors
             .iter()
-            .any(|d| d.message.contains("Declaration status")
+            .any(|d| d.message.contains("`status` reads `exactActivities`")
                 && d.range.as_ref().is_some_and(|r| r.line == 3)),
         "{errors:?}"
     );

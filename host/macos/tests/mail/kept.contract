@@ -1,0 +1,33 @@
+type Item = { title: string }
+
+source mail() -> Item:
+  url "http://127.0.0.1:8787/mail"
+source news() -> Item:
+  url "http://127.0.0.1:8787/news"
+
+routes nav:
+  home "/"
+  other "/other"
+  login "/login"
+
+component App:
+  resource letter = mail() as shape Item else empty(title="none") keep
+  resource paper = news() as shape Item else empty(title="none") keep
+  action open():
+    openWindow(path("other"))
+  action again():
+    refresh paper
+  action out():
+    nav = reset(nav, "/login")
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text top(nav).name testId="page"
+      text letter.title testId="letter"
+      text paper.title testId="paper"
+      list virtualized=true listStyle="none" estimated-item-height=20 width=200 height=40 testId="rows":
+        for i in range(9) key=`${i}`:
+          row height=20:
+            text `Row ${i}`
+      button "Open" press=open testId="open"
+      button "Again" press=again testId="again"
+      button "Sign out" press=out testId="out"

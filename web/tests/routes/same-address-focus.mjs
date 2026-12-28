@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { tool } from '../../../tools/browser/paths.mjs';
+import { webPublisher } from '../support/browser.mjs';
 import { site } from '../routed-turn-differential/browser.mjs';
 
 const root = resolve(import.meta.dir, '../../..');
@@ -27,7 +27,7 @@ component Screen
 `;
 
 export function sameAddressFocusTests({test, tab, afterAll}) {
-  let temp, host, publisher;
+  let temp, host;
   afterAll(() => {
     host?.close();
     if (temp) rmSync(temp, {recursive:true, force:true});
@@ -36,7 +36,7 @@ export function sameAddressFocusTests({test, tab, afterAll}) {
     test(`same-address focus lands on a new visit after reload (${mode})`, async () => {
       temp ??= mkdtempSync(join(tmpdir(), 'exact-same-address-focus-'));
       host ??= site(temp);
-      publisher ??= tool(root, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
+      const publisher = webPublisher(process.env.EXACT_BIN);
       for (const [revision, readsQuery] of [['before', true], ['after', false]]) {
         const app = join(temp, revision);
         mkdirSync(app, {recursive:true});

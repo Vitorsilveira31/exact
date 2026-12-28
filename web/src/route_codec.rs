@@ -6,6 +6,9 @@ use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::{comma, quote};
 use serde_json::{json, Value as Json};
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::hash::{BuildHasherDefault, DefaultHasher, Hash};
 
 /// One route: the row that the page keeps, and what the rows of other routes read of it.
 #[derive(Clone)]
@@ -41,14 +44,24 @@ pub(crate) struct CodecSpec {
 pub(crate) struct Options {
     pub(crate) external_paths: contract_syntax::ExternalPaths,
     pub(crate) client_shell: bool,
+    /// The document of an embedded app stands for all of its routes.
+    pub(crate) embedded: bool,
+    /// The app is a part of another page, which can make the element around it inert.
+    pub(crate) hosted: bool,
     pub(crate) sheets: std::collections::BTreeSet<String>,
+    /// The page carries the script that captures a page change, for any of the three below.
     pub(crate) slide: bool,
+    pub(crate) page_slide: bool,
+    pub(crate) page_fade: bool,
+    pub(crate) page_motion: bool,
     preserve_query_order: bool,
     pub(crate) reserve_literals: bool,
     pub(crate) stack_hash: bool,
     numbered_queries: Vec<String>,
     /// Routes the author requires to load separately (LLP 1177.022.000 D3).
     pub(crate) separate: Vec<String>,
+    /// The head script `past-page.js`, in an app that calls `reset` and owns its page.
+    pub(crate) fresh: Option<String>,
 }
 
 pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), String> {
@@ -57,15 +70,19 @@ pub(crate) fn read_options(plan: &mut Plan, manifest: &Json) -> Result<(), Strin
     plan.facts.route_options.preserve_query_order = opts["preserve_query_order"] == true;
     plan.facts.route_options.client_shell = opts["client_shell"] == true;
     plan.facts.route_options.slide = opts["transition"] == "slide";
+    plan.facts.route_options.page_fade = opts["transition"] == "fade";
     if plan.facts.route_options.client_shell && plan.router.is_none() {
         return Err("web_routes.client_shell requires a router at /".into());
     }
     plan.facts.route_options.separate = contract::separate_routes(manifest, plan)?;
-    plan.facts.route_options.reserve_literals = opts["reserved_literals"] == true;
-    if plan.facts.route_options.reserve_literals {
-        if let Some(why) = contract::reserved_literals_refusal(plan) {
-            return Err(why.into());
-        }
+    let shared = exact_core_route::check_open_patterns(plan) == Ok(true);
+    let plain = plan.route_params.is_empty() && plan.redirects.is_empty();
+    let admits = |r: &str, s: &str, v: &str| exact_core_route::capture_admits(plan, r, s, v);
+    plan.facts.route_options.reserve_literals = shared
+        || plain && opts["reserved_literals"] == true
+        || contract_types::routes::shares_pages(&exact_core_route::route_table(plan), admits);
+    if let Some(why) = (shared.then(|| contract::shared_urls_refusal(plan))).flatten() {
+        return Err(why.into());
     }
     if let Some(names) = opts["numbered_queries"].as_array() {
         for name in names {
@@ -154,7 +171,21 @@ impl CodecSpec {
         }
         let redirect = |rd: &exact_plan::RedirectsRow| {
             let target = plan.routes.get(rd.to_route.0 as usize)?;
-            let parts = split_parts(plan.str(rd.from_pattern), false);
+            let from = plan.str(rd.from_pattern);
+            let mut parts: Vec<_> = split_parts(from, false)
+                .into_iter()
+                .map(Cow::from)
+                .collect();
+            // The browser compares decoded segments. Text that starts with a colon would read
+            // as a capture, and an invalid source belongs to the host, so both stay as written.
+            if exact_location::url::web_path_key(from, true).is_some() {
+                for part in parts.iter_mut().filter(|p| p.contains('%')) {
+                    let text = exact_location::decode_url(part, false);
+                    if !text.starts_with(':') {
+                        *part = text.into();
+                    }
+                }
+            }
             let pairs = plan.str(rd.param_map).split(',');
             let captures: Vec<_> = pairs.filter_map(|pair| pair.split_once('=')).collect();
             let status = rd.status as u16;
@@ -174,24 +205,16 @@ impl CodecSpec {
         self.param_names_by(|name| name)
     }
 
-    pub(super) fn param_names_by<'a, K: Eq + std::hash::Hash>(
+    /// The names under a key of the caller's choice, so a test can count the comparisons. The
+    /// hasher is a fixed one, which makes that count the same in every run.
+    pub(super) fn param_names_by<'a, K: Eq + Hash>(
         &'a self,
         mut key: impl FnMut(&'a str) -> K,
     ) -> Vec<String> {
-        use std::collections::HashSet;
-        #[cfg(test)]
-        use std::hash::{BuildHasherDefault, DefaultHasher};
-
-        #[cfg(not(test))]
-        let mut seen = HashSet::new();
-        #[cfg(test)]
-        let mut seen = HashSet::<_, BuildHasherDefault<DefaultHasher>>::default();
-        self.routes
-            .iter()
-            .flat_map(RouteSpec::path_params)
-            .filter(|name| seen.insert(key(name)))
-            .map(str::to_owned)
-            .collect()
+        let mut seen = HashSet::<K, BuildHasherDefault<DefaultHasher>>::default();
+        let names = self.routes.iter().flat_map(RouteSpec::path_params);
+        let first = names.filter(|name| seen.insert(key(name)));
+        first.map(str::to_owned).collect()
     }
 
     fn all_query_names(&self) -> Vec<String> {
@@ -253,10 +276,13 @@ fn takes_next(plan: &Plan, guard: &exact_plan::RouteGuardsRow) -> bool {
         || plan.query_params.iter().any(|q| next(q.name))
 }
 
+pub(crate) fn guards_take_next(plan: &Plan) -> bool {
+    plan.route_guards.iter().any(|g| takes_next(plan, g))
+}
+
 /// Whether `routePart` keeps the fragment of the opening address for a guard that decides later.
 pub(crate) fn keeps_part(plan: &Plan) -> bool {
-    crate::resource::sources::guards_wait(plan)
-        && plan.route_guards.iter().any(|g| takes_next(plan, g))
+    crate::resource::sources::guards_wait(plan) && guards_take_next(plan)
 }
 
 /// Emit standalone guard admission (`routeGuards`, `routeAdmit`, `routeGuardEnforce`)
@@ -301,11 +327,15 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
     let source = select(
         include_str!("route-guards.js"),
         &[
-            // A refused first page of another tab resets the router, unless the page that its guard
-            // names is open and every other tab stands on its first page. One such page is enough:
-            // guards that name two pages would otherwise take turns. The refusal signals the other
-            // windows. After a signal sent or heard (`routeRefused`) they know, so a page that is
-            // still refused sends no other.
+            // Only the first refused root decides the reset. An identical destination keeps
+            // its visits. After a signal sent or heard (`routeRefused`) the other windows know.
+            // A refused tab that is known to be clean moves nobody. `routeClean` names those tabs
+            // and the first visit since which each is clean. A launch and a reset make every visit
+            // new. A tab stays clean while every turn refuses it and it holds only its own address.
+            // The browser's history can hold more than the page at which a document starts, so
+            // `sessionStorage` keeps the names for the browser tab, with the launch that they belong
+            // to. Whatever it does not name resets the router. Without any names, a document is a
+            // first visit only if the browser tab has no entry of an app yet.
             ("signals", refusals && reset),
             ("fences", reset),
             // A reading of the browser has arrived once its row carries a sequence number.
@@ -316,10 +346,7 @@ pub(crate) fn emit_guards(plan: &Plan, reached: &[u32]) -> Result<String, String
             // `next` names the page that the visitor asked for, also where a page below it or
             // another tab is the refused one. The page that a guard names can have a guard that
             // reads the router, so `routeGuardEnforce` asks again once that page is open.
-            (
-                "next",
-                plan.route_guards.iter().any(|g| takes_next(plan, g)),
-            ),
+            ("next", guards_take_next(plan)),
             ("tabs", plan.routes.iter().any(|row| row.tab)),
             // The compact router has one tab and does not name it.
             ("expanded", super::expanded(plan)),

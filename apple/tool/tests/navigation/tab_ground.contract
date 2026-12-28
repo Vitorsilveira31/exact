@@ -1,0 +1,33 @@
+routes nav:
+  tab today "/" split width=400 minWidth=820 empty=Nothing Today:
+    batch "/batch" Today
+  tab other "/other" Today
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main viewport-fit="auto" navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column" background-color="#168acd":
+      column flex=1 min-height=0 position="relative":
+        outlet
+      row role="tablist" toolbarPlacement="sidebar-adaptable" background-color="#ffffff" display="flex":
+        button role="tab" aria-controls="panel-today" aria-selected=(nav.tab == "today") press=pick("today"):
+          image "symbol:home"
+          text "Today"
+        button role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other"):
+          image "symbol:book"
+          text "Other"
+
+component Nothing:
+  view:
+    column height="100%" background-color="#be296d":
+      text "Nothing open"
+
+component Today:
+  view:
+    column navigationScroll="list" position="absolute" inset=0 display="flex" flex-direction="column" background-color="#be296d":
+      header:
+        h1 "Bakery"
+      scroll id="list" flex=1 min-height=0:
+        for i in range(30) key=i:
+          text `Row ${i}` padding=16 margin-left=80 background-color="#ffffff"

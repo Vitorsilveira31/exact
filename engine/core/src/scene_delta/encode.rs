@@ -146,12 +146,12 @@ impl SceneDelta {
                             bytes.extend_from_slice(&v.to_le_bytes());
                         }
                         bytes.extend_from_slice(&layout.color.to_le_bytes());
-                        bytes.extend_from_slice(&[layout.direction as u8, layout.display as u8]);
+                        bytes.extend_from_slice(&[layout.direction() as u8, layout.display as u8]);
                         if layout.has_presentation() {
                             bytes.extend_from_slice(&[
                                 layout.text.flags(),
                                 layout.text.alignment,
-                                layout.appearance | u8::from(layout.relative) << 2,
+                                layout.appearance | u8::from(layout.relative()) << 2,
                             ]);
                             bytes.extend_from_slice(&layout.text.weight.to_le_bytes());
                             let start = layout.text.start;
@@ -226,7 +226,7 @@ impl SceneDelta {
         };
         if has_splice {
             let index = self.head.nodes.rank(id.slot)
-                - self.head.directed.as_ref().map_or(0, |t| t.rank(id.slot));
+                - self.head.sets.as_ref().map_or(0, |t| t.rank(id.slot));
             bytes.extend_from_slice(&index.to_le_bytes());
         }
         Ok(())

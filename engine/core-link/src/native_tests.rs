@@ -1,5 +1,8 @@
 use super::*;
 
+mod android_media_tests;
+mod native_frame_tests;
+
 #[test]
 fn plain_dialog_header_selects_the_row_solver_only_on_uikit() {
     let src = r#"component App:
@@ -79,6 +82,34 @@ fn wide_gamut_paint_bakes_both_appearances_on_apple_hosts() {
         for side in 0..4 {
             assert!(links.contains(&format!("PaintOp::border({side}, {border:?})")));
         }
+    }
+}
+
+#[test]
+fn a_pressed_system_colour_keeps_its_role_on_linux() {
+    let src = r#"component App:
+  state on = false
+  action toggle:
+    on = !on
+  view:
+    button "Toggle" press=toggle appearance="none":
+      :active:
+        background-color="GrayText"
+"#;
+    let plan = contract::compile(src).unwrap();
+    for (host, op) in [
+        (AdmissionHost::Gtk, "PaintOp::press_background_role("),
+        (
+            AdmissionHost::AndroidCanvas,
+            "PaintOp::press_background_color(",
+        ),
+    ] {
+        let target = NativeTarget {
+            host,
+            scene_admission: None,
+        };
+        let links = emit_for(&plan, false, false, false, Some(target), false, false);
+        assert!(links.unwrap().0.contains(op), "{op}");
     }
 }
 
@@ -179,6 +210,32 @@ fn android_links_both_colours_of_a_grouped_button_with_bound_disabled() {
 }
 
 #[test]
+fn android_links_the_text_colour_of_a_rows_delete() {
+    let plan = contract::compile(
+        r#"component App:
+  state gone = false
+  action go:
+    gone = true
+  view:
+    list listStyle="none" height=200:
+      row delete=go:
+        text "Row"
+"#,
+    )
+    .unwrap();
+    for target in android_targets() {
+        let (links, _) = emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
+        let colour = plan.bindings.iter().find(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.id == exact_kernel_style::StyleId::TextColor as u16
+        });
+        let value = exact_plan::Value::str("light-dark(#ffffff, #601410)");
+        let expected = crate::parse_style(&plan, &colour.unwrap(), &value).unwrap();
+        assert!(links.contains(&format!("{expected:?}")), "{links}");
+    }
+}
+
+#[test]
 fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
     let app = |scheme: &str, paint: &str| {
         let src = format!(
@@ -253,146 +310,53 @@ fn android_links_the_reader_for_open_vector_paint_and_colour_scheme() {
 }
 
 #[test]
-fn bundled_page_refuses_navigation_without_changing_its_sandbox() {
-    let source = r#"component App
-  state note = ""
-  action receive(data: string)
-    note = data
-  action went(e: FrameNavigation)
-    note = e.destination
-  view
-    iframe "/deck/index.html" sandbox="allow-scripts allow-same-origin" message=receive navigate=went
-"#;
-    let check =
-        |src: &str| crate::reader::bundled_entry(&contract::compile(src).unwrap()).map(|_| ());
-    let error = check(source).unwrap_err();
-    assert!(
-        error.contains("does not support the `navigate=` handler") && !error.contains("sandbox"),
-        "{error}"
-    );
-    check(&source.replace(" navigate=went", "")).unwrap();
-}
-
-#[test]
-fn android_frames_report_navigation_and_refuse_a_veto() {
-    let source = r#"component App
-  state last = ""
-  action went(e: FrameNavigation)
-    last = e.destination
-  action moved(e: FrameNavigation)
-    last = e.url
-  view
-    iframe "data:text/html,Hello" sandbox="allow-scripts" navigate=went currententrychange=moved navigatesuccess=moved navigateerror=moved
-"#;
-    let vetoed = source.replace("    last = e.destination", "    preventDefault()");
-    let [plan, vetoed] = [source, &vetoed].map(|src| contract::compile(src).unwrap());
-    for target in android_targets() {
-        require_presenters(&plan, Some(target)).unwrap();
-        let error = require_presenters(&vetoed, Some(target)).unwrap_err();
-        assert!(
-            error.contains("`preventDefault()`") && error.contains("iframe"),
-            "{error}"
-        );
-    }
-}
-
-#[test]
-fn android_refuses_a_frame_command_in_an_app_without_an_iframe() {
-    // A computed id and a shared component keep the compiler from naming the iframe.
-    let plan = |command: &str, frame: &str| {
-        contract::compile(&format!(
-            r#"component App
-  state tab = "tab"
-  action go
-    {command}
-  action pick
-    tab = "other"
-  view
-    column
-      button "Go" press=go
-      button "Pick" press=pick
-      Row(label="a")
-      Row(label="b")
-{frame}
-component Row
-  props
-    label: string
-  view
-    row
-      text label
-      text "more"
-"#
-        ))
-        .unwrap()
-    };
-    let frame = "      iframe id=tab src=\"data:text/html,Hello\" height=20\n";
-    for command in [
-        r#"navigate(tab, "https://example.com/")"#,
-        "traverseHistory(tab, -1)",
-        "stopLoading(tab)",
-    ] {
-        let name = command.split('(').next().unwrap();
-        for target in android_targets() {
-            let error = require_presenters(&plan(command, ""), Some(target)).unwrap_err();
-            assert!(
-                error.contains(&format!("`{name}` needs an `iframe`")),
-                "{error}"
-            );
-            require_presenters(&plan(command, frame), Some(target)).unwrap();
-        }
-    }
-}
-
-#[test]
-fn android_links_a_range_and_refuses_the_inputs_it_cannot_draw() {
-    for (kind, repair) in [
-        ("range", None),
-        ("radio", Some("button")),
-        ("time", Some("select")),
-        ("datetime-local", Some("type=\"date\"")),
-        ("color", Some("text field")),
-        ("month", Some("text field")),
-        ("week", Some("text field")),
-    ] {
-        let source =
-            format!("component App:\n  view:\n    input type=\"{kind}\" aria-label=\"Level\"\n");
-        let plan = contract::compile(&source).unwrap();
-        for target in android_targets() {
-            let linked = emit_for(&plan, false, false, false, Some(target), false, false);
-            let Some(repair) = repair else {
-                linked.unwrap();
-                continue;
-            };
-            let error = linked.expect_err("Android has no presenter for this control");
-            assert!(error.contains(kind) && error.contains(repair), "{error}");
-        }
-    }
-}
-
-#[test]
-fn two_scale_factors_link_only_where_keyframes_play_them() {
+fn two_scale_factors_link_in_a_box_and_in_keyframes() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, UIKit};
 
-    let source = r#"keyframes shrink:
+    let keyframes = r#"keyframes shrink:
   to scale="0.4 0.55" opacity=0
 component App:
   view:
     box animation="shrink 200ms" -exact-exit-animation="shrink 200ms"
 "#;
-    let plan = contract::compile(source).unwrap();
-    for (name, host, plays) in [
-        ("iOS", UIKit, true),
-        ("macOS", AppKit, true),
-        ("Android canvas", AndroidCanvas, false),
-        ("Android hybrid", AndroidHybrid, false),
-    ] {
+    let scaled = "component App:\n  view:\n    box scale=\"0.4 0.55\"\n";
+    for source in [keyframes, scaled] {
+        let plan = contract::compile(source).unwrap();
+        for (name, host, plays) in [
+            ("iOS", UIKit, true),
+            ("macOS", AppKit, true),
+            ("Android canvas", AndroidCanvas, false),
+            ("Android hybrid", AndroidHybrid, false),
+        ] {
+            let target = NativeTarget {
+                host,
+                scene_admission: plays.then_some(true),
+            };
+            let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
+            assert!(linked.is_ok(), "{name}: {:?}", linked.err());
+        }
+    }
+}
+
+#[test]
+fn no_native_link_takes_a_transform_in_keyframes() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
+
+    let link = |stop: &str, host| {
+        let source = format!(
+            "keyframes sway:\n  to {stop} opacity=0\ncomponent App:\n  view:\n    box animation=\"sway 200ms\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
         let target = NativeTarget {
             host,
-            scene_admission: plays.then_some(true),
+            scene_admission: Some(true),
         };
-        let linked = emit_for(&plan, false, false, false, Some(target), plays, false);
-        assert_eq!(linked.is_ok(), plays, "{name}: {:?}", linked.err());
+        emit_for(&plan, false, false, false, Some(target), true, false)
+    };
+    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
+        link("transform=\"skewX(5deg)\"", host).unwrap_err();
     }
+    link("rotate=\"5deg\"", UIKit).unwrap();
 }
 
 #[test]
@@ -410,7 +374,6 @@ fn android_links_refuse_missing_canvas_effects() {
             "opacity",
         ),
         ("transition=timing", "literal"),
-        (r#"border-right-style="dashed""#, "solid"),
         (r#"-exact-hit-slop="8px 1rem""#, "in px"),
         (r#"-exact-hit-slop="calc(4px + 4px)""#, "in px"),
         (r#"-exact-hit-slop=(on ? "8px" : "0px")"#, "in px"),
@@ -434,9 +397,8 @@ fn android_links_refuse_missing_canvas_effects() {
 }
 
 #[test]
-fn android_links_refuse_a_transition_on_a_dragged_photo() {
-    let plan = contract::compile(
-        r#"component App:
+fn android_links_time_the_pan_and_zoom_of_a_dragged_photo() {
+    let source = r#"component App:
   state width = 0
   action measure(cw: number, ch: number, pw: number, ph: number):
     width = cw
@@ -446,12 +408,35 @@ fn android_links_refuse_a_transition_on_a_dragged_photo() {
     column overflow="hidden":
       column id="photo" transition="translate 1s":
         column transformDragFor="photo" transformgeometry=measure transformrelease=place
+"#;
+    let timed = contract::compile(source).unwrap();
+    let turned = contract::compile(&source.replace("translate 1s", "scale 1s, rotate 1s")).unwrap();
+    // The percentages of a photo's translation do not reach the engine of its handle.
+    let moved = |unit: &str, timing: &str| {
+        let place = format!("transition=\"{timing}\" translate=`${{width}}{unit} 0px`");
+        contract::compile(&source.replace("transition=\"translate 1s\"", &place)).unwrap()
+    };
+    let panned = contract::compile(
+        r#"component App:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Flip" press=flip
+      view gesture="pan" translate=(on ? "50% 3px" : "0px 0px") transition="translate 1s"
 "#,
     )
     .unwrap();
     for target in android_targets() {
-        let message = require_presenters(&plan, Some(target)).unwrap_err();
-        assert!(message.contains("translate"), "{message}");
+        require_presenters(&timed, Some(target)).unwrap();
+        require_presenters(&panned, Some(target)).unwrap();
+        require_presenters(&moved("px", "translate 1s"), Some(target)).unwrap();
+        require_presenters(&moved("%", "scale 1s"), Some(target)).unwrap();
+        let message = require_presenters(&moved("%", "translate 1s"), Some(target)).unwrap_err();
+        assert!(message.contains("percentage"), "{message}");
+        let message = require_presenters(&turned, Some(target)).unwrap_err();
+        assert!(message.contains("rotate"), "{message}");
     }
 }
 
@@ -474,23 +459,22 @@ component App:
 }
 
 #[test]
-fn links_without_a_refresh_presenter_refuse_either_attribute_and_suggest_a_button() {
+fn a_link_without_a_target_refuses_either_refresh_attribute_and_suggests_a_button() {
     for owner in [
         "scroll height=120 refresh=reload",
         "list height=120 refreshing=false",
     ] {
         let plan = feedback_plan(owner);
-        let [canvas, hybrid] = android_targets();
-        for target in [Some(canvas), Some(hybrid), None] {
-            let error =
-                emit_for(&plan, false, false, false, target, false, false).expect_err(owner);
-            if target.is_none() {
-                assert!(error.contains("Table::Refresh"), "{error}");
-            }
-            assert!(
-                error.contains("Remove `refresh` and `refreshing`") && error.contains("button"),
-                "{error}"
-            );
+        for target in android_targets() {
+            emit_for(&plan, false, false, false, Some(target), false, false).expect(owner);
+        }
+        let error = emit_for(&plan, false, false, false, None, false, false).expect_err(owner);
+        for word in [
+            "Table::Refresh",
+            "Remove `refresh` and `refreshing`",
+            "button",
+        ] {
+            assert!(error.contains(word), "{error}");
         }
     }
 }
@@ -538,11 +522,12 @@ fn open_and_baked_button_families_preserve_explicit_inheritance() {
 }
 
 #[test]
-fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
-    for (fixture, refusal) in [
+fn android_links_press_feedback_and_the_keyframes_it_plays() {
+    for (fixture, refusal, linked) in [
         (
             r#"button "Press" press=reload -exact-press-opacity=0.5"#,
             "Table::PressFeedback",
+            false,
         ),
         (
             r#"button appearance="none" press=reload:
@@ -550,21 +535,24 @@ fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
           scale=0.97
         text "Press""#,
             "Table::PressFeedback",
+            false,
         ),
         (
             r#"text "Pulse" animation="breathe 1s infinite""#,
             "Table::KeyframeAnim",
+            true,
         ),
         (
             r#"text "Exit" -exact-exit-animation="breathe 1s""#,
             "Table::KeyframeAnim",
+            true,
         ),
     ] {
         let plan = feedback_plan(fixture);
         for target in android_targets() {
             let (links, _) =
                 emit_for(&plan, false, false, false, Some(target), false, false).unwrap();
-            assert!(!links.contains("AnimEntry"), "{fixture}");
+            assert_eq!(links.contains("AnimEntry"), linked, "{fixture}");
         }
         let refused = require_presenters(&plan, None).unwrap_err();
         assert!(refused.contains(refusal), "{fixture}: {refused}");
@@ -576,20 +564,56 @@ fn android_links_press_feedback_and_omits_unplayed_keyframe_tracks() {
 }
 
 #[test]
+fn only_an_animation_that_names_a_drag_uses_drag_timelines() {
+    let scroller = r#"scroll scroll-timeline="--feed" height=90"#;
+    for (root, timeline, animation, uses) in [
+        ("column", "", "breathe 1s", false),
+        ("column", r#""auto""#, "breathe 1s", false),
+        ("column", r#""scroll()""#, "breathe 1s", false),
+        (scroller, r#""--feed""#, "breathe 1s", false),
+        ("column", r#""--grade""#, "breathe 1s", true),
+        (scroller, r#""--grade""#, "breathe 1s", true),
+        ("column", r#""--missing""#, "breathe 1s", true),
+        (
+            "column",
+            r#"(count > 1 ? "--grade" : "auto")"#,
+            "breathe 1s",
+            true,
+        ),
+        ("column", r#""--grade""#, "none", false),
+    ] {
+        let timeline = match timeline {
+            "" => String::new(),
+            value => format!(" animation-timeline={value}"),
+        };
+        let plan = feedback_plan(&format!(
+            "{root}:\n        box gesture=\"swipe(right)\" -exact-drag-timeline=\"--grade x\":\n          text \"Good\" animation=\"{animation}\"{timeline} animation-range=\"0px 64px\""
+        ));
+        assert_eq!(
+            crate::plan_uses_drag_timelines(&plan),
+            uses,
+            "{root} {timeline} {animation}"
+        );
+    }
+}
+
+#[test]
 fn android_placement_keeps_the_screen_and_clipboard_providers() {
     let plan = contract::compile(
         r#"component App:
   action copy:
     copyText("hi")
   view:
-    column wakelock="screen"
+    column wakelock="screen" orientationlock="landscape"
       button "Copy" press=copy
 "#,
     )
     .unwrap();
     assert_eq!(
         provider_mask(AdmissionHost::AndroidCanvas, &plan),
-        exact_core_plan::WAKELOCK | exact_core_plan::CLIPBOARD_WRITER
+        exact_core_plan::WAKELOCK
+            | exact_core_plan::ORIENTATIONLOCK
+            | exact_core_plan::CLIPBOARD_WRITER
     );
     // A build without screen support must refuse the same plan on both targets.
     let [canvas, hybrid] = android_targets()
@@ -653,6 +677,13 @@ fn only_an_app_that_writes_or_shows_times_links_the_chosen_hours() {
         (clock, "clock.formatLocale", true),
     ] {
         let source = format!("component App:\n{state}  view:\n    text {text}\n");
+        // Without tables, only the tag needs the regional settings.
+        let plain = contract::compile(&source).unwrap();
+        assert_eq!(
+            exact_origin_state::time::reads_region(&plain),
+            text == "clock.formatLocale",
+            "{text}"
+        );
         let plan = contract::compile_path_source(&app, &source).unwrap();
         let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
         assert_eq!(links.contains(FORMAT_HOURS), linked, "{text}");
@@ -723,6 +754,29 @@ fn only_an_app_that_prints_a_whole_date_with_its_weekday_links_that_form() {
 }
 
 #[test]
+fn only_an_app_that_prints_a_file_size_links_its_units() {
+    use exact_plan::code_links::{Archive, FILE_SIZES};
+    for (call, used) in [
+        ("formatNumber(1500000, \"decimal\")", false),
+        ("formatNumber(1500000, \"currency\", \"USD\")", false),
+        (
+            "[\"file\", \"\", formatNumber(1, \"percent\")].join(\"\")",
+            false,
+        ),
+        ("formatNumber(1500000, \"file\")", true),
+    ] {
+        let source = format!("component App:\n  view:\n    text {call}\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut links = emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains(FILE_SIZES), used, "{call}");
+        let archive = crate::archive_code(&plan).to_string();
+        assert_eq!(Archive::parse(&archive).unwrap().links(FILE_SIZES), used);
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(FILE_SIZES).count(), 1, "{call}");
+    }
+}
+
+#[test]
 fn runtime_translations_select_the_place_without_a_data_source() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     for (file, localized) in [
@@ -734,6 +788,55 @@ fn runtime_translations_select_the_place_without_a_data_source() {
         assert_eq!(links.contains("calls::t,"), localized);
         assert!(links.contains("data: None,"));
         assert_eq!(exact_origin_state::time::reads_wall_clock(&plan), localized);
+    }
+}
+
+#[test]
+fn grouped_link_live_time_is_not_a_count() {
+    let source = r#"component Inbox:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/inbox":
+          text "Inbox"
+          time datetime=120000 format="relative"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let policies = exact_core_plan::presentation::resolve_for(&plan, None, host);
+        assert!(
+            policies
+                .iter()
+                .all(|(_, row)| row.grouped_edges & (1 << 11) == 0),
+            "{policies:?}"
+        );
+    }
+}
+
+#[test]
+fn grouped_link_count_marks_only_the_accessory_on_apple_hosts() {
+    let source = r#"use Count from "exact:content"
+component Inbox:
+  state unread = 128
+  view:
+    list listStyle="inset-grouped":
+      section:
+        link href="/inbox":
+          text "Inbox" font-variant-numeric="tabular-nums"
+          Count(value=unread)
+"#;
+    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
+    for host in [AdmissionHost::UIKit, AdmissionHost::AppKit] {
+        let policies = exact_core_plan::presentation::resolve_for(&plan, None, host);
+        let counts = policies
+            .iter()
+            .filter(|(_, row)| row.grouped_edges == 1 << 11);
+        assert_eq!(counts.count(), 1, "{policies:?}");
+        let target = NativeTarget {
+            host,
+            scene_admission: Some(true),
+        };
+        emit_for(&plan, false, true, false, Some(target), true, false).unwrap();
     }
 }
 
@@ -795,16 +898,16 @@ component Inbox:
 }
 
 #[test]
-fn grouped_header_records_its_named_font_reader() {
+fn grouped_footer_records_its_named_font_reader() {
     let plan = contract::compile(
         r#"component App:
   view:
     list listStyle="inset-grouped":
       section:
-        header:
-          text "Card"
         row:
           text "Amount"
+        footer:
+          text "Card"
 "#,
     )
     .unwrap();
@@ -812,74 +915,11 @@ fn grouped_header_records_its_named_font_reader() {
     each_uikit_style(&plan, &mut |id, key| {
         if key == "named font" {
             let value = exact_core_plan::literal_value(&plan, &plan.binding(id)).unwrap();
-            named |= value.as_str() == Some("-exact-grouped-header-font");
+            named |= value.as_str() == Some("-exact-grouped-footer-font");
         }
     })
     .unwrap();
     assert!(named);
-}
-
-#[test]
-fn android_frames_admit_only_served_pages_and_commands() {
-    let source = r#"component App:
-  state count = 0
-  action loaded:
-    count = count + 1
-  action received(data: string):
-    count = 0
-  action again:
-    reload("tab")
-  view:
-    column:
-      iframe id="tab" src="https://example.com/" sandbox="allow-scripts" load=loaded height=200
-      button "Reload" press=again
-      text count.toString()
-"#;
-    let check = |src: &str| {
-        let plan = contract::compile(src).unwrap();
-        require_presenters(&plan, Some(android_targets()[0]))
-    };
-    check(source).unwrap();
-    let canvas = source
-        .replace(
-            "      iframe",
-            "      canvas surface=world() width=100 height=100\n      iframe",
-        )
-        .replace(r#"reload("tab")"#, r#"postMessage("hi", "world")"#);
-    check(&canvas).unwrap();
-    let url = "https://example.com/";
-    check(
-        &source
-            .replace(url, "data:text/html,Credits")
-            .replace("allow-scripts", ""),
-    )
-    .unwrap();
-    for (from, to, key) in [
-        (url, "file:///deck/index.html", "src"),
-        (url, "/deck/index.html", "src"),
-        (url, "javascript:run()", "src"),
-        (url, "data:text/html", "src"),
-        ("allow-scripts", "allow-popups", "sandbox"),
-        ("load=loaded", "message=received", "message="),
-        (
-            r#"reload("tab")"#,
-            r#"postMessage("hi", "tab")"#,
-            "postMessage",
-        ),
-        (
-            r#"reload("tab")"#,
-            r#"reload("tab", ignoreCache=true)"#,
-            "ignoreCache",
-        ),
-        (
-            r#"reload("tab")"#,
-            r#"reload("tab", ignoreCache=(count > 0))"#,
-            "ignoreCache",
-        ),
-    ] {
-        let error = check(&source.replace(from, to)).unwrap_err();
-        assert!(error.contains(key) && error.contains("iframe"), "{error}");
-    }
 }
 
 #[test]
@@ -928,12 +968,77 @@ component App
         mac.contains("animation_timeline") || mac.contains("animation-timeline"),
         "{mac}"
     );
-    let view = contract::compile(&source.replace(
-        "animation-timeline=\"--swipe\"",
-        "animation-timeline=\"view()\"",
-    ))
-    .unwrap();
-    assert!(admit_ios(&view, false).is_err());
+}
+
+#[test]
+fn only_uikit_drives_a_view_timeline_from_the_nearest_scroller() {
+    let source = r#"keyframes fade:
+  from opacity=0.6
+  to opacity=1
+component App:
+  view:
+    scroll height=240:
+      box height=300
+      text "Example" animation="fade 1s linear both" animation-timeline="view()"
+      box height=300
+"#;
+    let plan = |value: &str| contract::compile(&source.replace("view()", value)).unwrap();
+    use exact_scene::motion::{VIEW_X, VIEW_Y};
+    for (value, axis) in [
+        ("view()", VIEW_Y),
+        ("view(y)", VIEW_Y),
+        ("view(block)", VIEW_Y),
+        ("view(x)", VIEW_X),
+        ("view(inline)", VIEW_X),
+    ] {
+        let p = plan(value);
+        admit_ios(&p, false).unwrap();
+        let links = emit_uikit(&p, false, false, true, false).unwrap();
+        assert!(
+            links.contains(&format!("Timeline::Consumer({axis})")),
+            "{value}"
+        );
+        let android = emit_android(&p).unwrap_err();
+        assert!(android.contains("animation_timeline"), "{android}");
+        assert!(emit_appkit(&p, false, false, true, false).is_err());
+    }
+    for value in ["scroll()", "view(10%)", "view(y 4px auto)"] {
+        let error = admit_ios(&plan(value), false).unwrap_err();
+        assert!(error.contains("animation_timeline"), "{error}");
+    }
+}
+
+#[test]
+fn ios_drag_timeline_shares_its_name_with_the_animation_it_drives() {
+    use exact_core_plan::{paint::Timeline, Declaration};
+    let source = r#"keyframes fade
+  from opacity=0
+  to opacity=1
+component App
+  view
+    box gesture="swipe(right)" -exact-drag-timeline="--grade x"
+      text "Good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"
+"#;
+    let parsed = |source: &str, id| {
+        let plan = contract::compile(source).unwrap();
+        admit_ios(&plan, false).unwrap();
+        let b = plan.bindings.iter().find(|b| b.is_style(id)).unwrap();
+        let value = exact_core_plan::literal_value(&plan, &b).unwrap();
+        crate::parse_style(&plan, &b, &value).unwrap()
+    };
+    for (axis, horizontal) in [(" x", true), (" y", false), ("", false)] {
+        let source = source.replace(" x\"", &format!("{axis}\""));
+        let Declaration::Timeline(Timeline::Consumer(name)) =
+            parsed(&source, StyleId::AnimationTimeline)
+        else {
+            panic!("missing name")
+        };
+        assert_eq!(
+            parsed(&source, StyleId::DragTimeline),
+            Declaration::Timeline(Timeline::Drag(name, horizontal)),
+            "{axis}"
+        );
+    }
 }
 
 #[test]
@@ -969,7 +1074,17 @@ component App:
     check(&plan, [0xffffff80, 0x000000ff]);
     update(&mut plan, "rgba(1, 2, 3, .5)");
     check(&plan, [0x01020380; 2]);
-    for bad in ["oklch(bad)", "-exact-label", "currentcolor", ""] {
+    // A role has a pair on UIKit. One that follows the tint has none.
+    update(&mut plan, "-exact-label");
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(links.contains("PaintOp::background([255, 4294967295])"));
+    for bad in [
+        "oklch(bad)",
+        "AccentColor",
+        "-exact-link",
+        "currentcolor",
+        "",
+    ] {
         update(&mut plan, bad);
         assert!(emit_uikit(&plan, false, false, true, false)
             .unwrap_err()
@@ -1120,8 +1235,8 @@ fn inline_sides_link_only_for_logical_edges_or_replacement_plans() {
 }
 
 #[test]
-fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
-    use exact_plan::code_links::{GRID_ROWS, ITEM_ORDER};
+fn a_plan_or_its_replacement_selects_the_layout_readers_it_declares() {
+    use exact_plan::code_links::{FIXED_BOXES, GRID_ROWS, ITEM_ORDER};
     for (attrs, declared) in [
         (r#"grid-template-rows="1fr max-content""#, Some(GRID_ROWS)),
         (r#"grid-template-columns="1fr max-content""#, None),
@@ -1133,13 +1248,35 @@ fn a_plan_or_its_replacement_selects_the_row_and_order_readers_it_declares() {
         .unwrap();
         for emit in [emit_uikit, emit_appkit] {
             let mut links = emit(&plan, false, false, true, false).unwrap();
-            for marker in [GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.contains(marker), declared == Some(marker), "{attrs}");
             }
             enable_plan_updates(&mut links);
-            for marker in [GRID_ROWS, ITEM_ORDER] {
+            for marker in [FIXED_BOXES, GRID_ROWS, ITEM_ORDER] {
                 assert_eq!(links.matches(marker).count(), 1, "{attrs}");
             }
+        }
+    }
+}
+
+#[test]
+fn only_a_declared_language_or_a_replaceable_plan_selects_text_language() {
+    use exact_plan::code_links::TEXT_LANGUAGE;
+    for (attribute, selected) in [("", false), (r#"lang="ja""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"骨\" {attribute}\n"
+        ))
+        .unwrap();
+        assert_eq!(crate::archive_code(&plan).links(TEXT_LANGUAGE), selected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            assert_eq!(links.contains(TEXT_LANGUAGE), selected);
+            assert_eq!(
+                links.contains("exact_core_layout::with_typography"),
+                selected
+            );
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(TEXT_LANGUAGE).count(), 1);
         }
     }
 }
@@ -1197,27 +1334,77 @@ component App:
     }
 }
 
-/// `RingProgress` is not here: no native host links its computed `stroke-dasharray`.
+#[test]
+fn only_two_resources_that_call_one_function_link_shared_answers() {
+    for (call, expected) in [("day(shown)", true), ("other(shown)", false)] {
+        let source = format!(
+            r#"source day(n: number) -> string:
+  url "https://diary.example/day"
+source other(n: number) -> string:
+  url "https://diary.example/other"
+component App:
+  state shown = 1
+  resource next = day(shown + 1) as shape string
+  resource selected = {call} as shape string
+  view:
+    text next + selected
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(crate::archive_code(&plan).shared_answers, expected);
+        for emit in [emit_uikit, emit_appkit] {
+            let mut links = emit(&plan, false, false, true, false).unwrap();
+            let marker = exact_plan::code_links::SHARED_ANSWERS;
+            assert_eq!(links.contains(marker), expected);
+            enable_plan_updates(&mut links);
+            assert_eq!(links.matches(marker).count(), 1);
+        }
+    }
+}
+
+/// Of the native hosts only iOS draws the ring and the system colours of `RingProgress`.
 #[test]
 fn a_summary_card_and_a_done_mark_link_for_every_native_host() {
     use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, UIKit};
 
-    let source = r#"use SummaryCard, DoneMark from "exact:content"
-
-component Week:
-  view:
-    column:
-      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
+    let cards = r#"      SummaryCard(label="Water", value="100,749 ml", detail="", progress=some(1), symbol=none)
       DoneMark(caption="Monday", done=true)
 "#;
-    let plan = contract::compile_path_source(std::path::Path::new("app.contract"), source).unwrap();
-    for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk] {
-        let apple = matches!(host, UIKit | AppKit);
-        let target = NativeTarget {
-            host,
-            scene_admission: apple.then_some(true),
-        };
-        let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
-        assert!(linked.is_ok(), "{:?}", linked.err());
+    let ring = "      RingProgress(label=\"Focus\", value=\"17:30\", fraction=0.3, tint=none)\n";
+    for (parts, hosts) in [
+        (
+            cards,
+            &[UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk][..],
+        ),
+        (ring, &[UIKit]),
+    ] {
+        let source = format!("use SummaryCard, DoneMark, RingProgress from \"exact:content\"\n\ncomponent Week:\n  view:\n    column:\n{parts}");
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        for &host in hosts {
+            let apple = matches!(host, UIKit | AppKit);
+            let target = NativeTarget {
+                host,
+                scene_admission: apple.then_some(true),
+            };
+            let linked = emit_for(&plan, false, true, false, Some(target), apple, false);
+            assert!(linked.is_ok(), "{:?}", linked.err());
+        }
+    }
+}
+
+#[test]
+fn a_status_button_leaves_the_windows_of_a_mac_app_alone() {
+    for (placement, elsewhere) in [("status", true), ("menu(status)", false), ("dock", false)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action add:\n    n = n + 1\n  view:\n    button \"Add\" press=add -exact-menu=\"{placement}\"\n"
+        ))
+        .unwrap();
+        let link = emit_appkit(&plan, false, false, true, false).unwrap();
+        assert_eq!(
+            link.contains("with_status_items()"),
+            elsewhere,
+            "{placement}"
+        );
     }
 }

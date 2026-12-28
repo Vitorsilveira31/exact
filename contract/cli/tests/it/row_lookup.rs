@@ -86,6 +86,49 @@ fn a_row_s_own_lists_grouping_by_strings_and_lists_of_ids_are_not_named() {
 }
 
 #[test]
+fn lists_with_a_maximum_are_named_by_the_steps_they_allow() {
+    let app = |rows: &str, items: &str, view: &str| {
+        format!(
+            r#"type Row = {{ id: string, week: string }}
+type Week = {{ id: string, tide: string }}
+source load() -> Row[{rows}]:
+  url "https://a.example/rows"
+source tides() -> Week[{items}]:
+  url "https://a.example/tides"
+component App:
+  resource rows = load() as shape Row[{rows}] else empty()
+  resource weeks = tides() as shape Week[{items}] else empty()
+  view:
+    column:
+{view}"#
+        )
+    };
+    let search = "      for r in rows key=r.id:\n        text `${weeks.filter(w => w.id == r.week).length}`\n";
+    let nested =
+        "      for r in rows key=r.id:\n        for w in weeks key=w.id:\n          text w.tide\n";
+    let deep = "      for a in rows key=a.id:\n        for r in rows key=r.id:\n          text `${weeks.filter(w => w.id == r.week).length}`\n";
+    for view in [search, nested] {
+        assert_eq!(lookups(&app("8", "54", view)), Vec::<u32>::new());
+        assert_eq!(lookups(&app("8", "", view)).len(), 1);
+        assert_eq!(lookups(&app("", "54", view)).len(), 1);
+        let long = app("2000", "54", view);
+        assert_eq!(lookups(&long).len(), 1);
+        let (_, warnings) = contract::compile_warned(&long);
+        let warned = warnings.iter().find(|w| w.id == ROW_LOOKUP).unwrap();
+        assert!(
+            warned
+                .message
+                .contains("(up to 108000 steps here, 1,000 × 1,000"),
+            "{}",
+            warned.message
+        );
+    }
+    // Every enclosing `for` repeats the search.
+    assert_eq!(lookups(&app("40", "54", search)), Vec::<u32>::new());
+    assert_eq!(lookups(&app("40", "54", deep)).len(), 1);
+}
+
+#[test]
 fn a_router_s_tabs_are_screens_not_rows() {
     let src = "type User = {\n  id: string,\n}\nroutes nav:\n  tab feed \"/\"\n  tab me \"/me\"\ncomponent App:\n  state users = [User(id=\"u\")]\n  view:\n    main:\n      for t in nav.tabs key=t.name:\n        text `${users.filter(u => u.id == t.name).length}`\n";
     assert_eq!(lookups(src), Vec::<u32>::new());
@@ -134,7 +177,13 @@ fn a_key_that_reads_the_position_is_named_and_one_that_shadows_it_is_not() {
 #[test]
 fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
     let keyed = |view: &str| -> usize {
-        let src = format!("style moving\n  transition=\"opacity 0.2s\"\n{}", app(view));
+        let src = format!(
+            "style moving\n  transition=\"opacity 0.2s\"\nstyle pane\n  overflow-y=\"auto\"\n{}",
+            app(view).replace(
+                "  view\n",
+                "  state mode: enum<\"auto\", \"hidden\"> = \"auto\"\n  view\n"
+            )
+        );
         let (result, warnings) = contract::compile_warned(&src);
         assert!(result.is_ok(), "a warning never fails a build: {result:?}");
         warnings
@@ -155,9 +204,39 @@ fn a_position_key_over_rows_that_hold_nothing_is_not_named() {
         keyed("for p, i in posts key=i\n  row class=moving\n    text p.id"),
         1
     );
+    for (row, named) in [
+        ("overflow=\"scroll\"", 1),
+        ("overflow-x=\"scroll\"", 1),
+        ("overflow-y=\"scroll\"", 1),
+        ("overflow=\"hidden auto\"", 1),
+        ("overflow=(i > 1 ? \"auto\" : \"hidden\")", 1),
+        ("class=pane", 1),
+        ("class=(i > 1 ? pane : none)", 1),
+        // Beside a hidden axis, a visible one scrolls (CSS Overflow 3 §3.1).
+        ("overflow-x=\"hidden\"", 1),
+        // A value that the compiler cannot read may scroll.
+        ("overflow=mode", 1),
+        ("overflow-x=mode", 1),
+        ("overflow-y=mode", 1),
+        ("overflow-y=mode overflow=\"hidden\"", 0),
+        // A box that only cuts its content off keeps no offset.
+        ("overflow=\"hidden\"", 0),
+        ("overflow=\"clip\"", 0),
+        ("overflow-y=\"clip\"", 0),
+        ("overflow=(i > 1 ? \"visible\" : \"hidden\")", 0),
+        ("class=pane overflow=\"hidden\"", 0),
+        ("overflow=\"hidden\" transition=\"opacity 0.2s\"", 1),
+        ("overflow=\"hidden\" tabindex=0", 1),
+    ] {
+        let view = format!("for p, i in posts key=i\n  row {row}\n    text p.id");
+        assert_eq!(keyed(&view), named, "{row}");
+    }
+    let field = "for p, i in posts key=i\n  row overflow=\"hidden\"\n    input value=p.id aria-label=\"Post\"";
+    assert_eq!(keyed(field), 1);
+    // How text wraps is not a scroll offset, though its name starts the same.
     assert_eq!(
-        keyed("for p, i in posts key=i\n  row overflow=\"scroll\"\n    text p.id"),
-        1
+        keyed("for p, i in posts key=i\n  text p.id overflow-wrap=\"break-word\""),
+        0
     );
     assert_eq!(
         keyed("for p, i in posts key=i\n  row tabindex=0\n    text p.id"),
@@ -217,6 +296,15 @@ fn a_row_that_walks_its_own_list_is_named() {
         "{}",
         w.message
     );
+    // Sixteen rows walked sixteen times stay far within the limit.
+    let few = |rows: &str| {
+        let view = "for p in few key=p.id\n  text `${few.map(q => q.id).indexOf(p.id)}`";
+        own(&app(view).replace(
+            "  view\n",
+            &format!("  state few: Post[{rows}] = []\n  view\n"),
+        ))
+    };
+    assert_eq!((few("16").len(), few("5000").len()), (0, 1));
     // Not also `lower-row-lookup`, which names another list.
     assert!(warnings.iter().all(|w| w.id != "lower-row-lookup"));
     // Through a `fn` that walks its parameter, as a prefix's length does.

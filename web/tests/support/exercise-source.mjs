@@ -8,8 +8,9 @@ import {webPublisher} from './browser.mjs';
 
 export const edits = {name:'Edits', app:{id:'dev.exact.edits', name:'Edits'}};
 
-/** Publish one Contract source with each list of build flags, and run the check in a new page. */
-export async function exerciseSource(source, builds, run, manifest = edits) {
+/** Publish one Contract source with each list of build flags, and run the check in a new page.
+ *  `files` has the app's other files by name. */
+export async function exerciseSource(source, builds, run, manifest = edits, files = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'exact-routed-edit-'));
   let browser;
   try {
@@ -17,6 +18,7 @@ export async function exerciseSource(source, builds, run, manifest = edits) {
     mkdirSync(app);
     writeFileSync(join(app, 'app.contract'), source);
     writeFileSync(join(app, 'app.json'), JSON.stringify(manifest));
+    for (const [name, text] of Object.entries(files)) writeFileSync(join(app, name), text);
     browser = await suiteBrowser();
     for (const flags of builds) {
       const out = join(dir, flags.length ? 'development' : 'release');

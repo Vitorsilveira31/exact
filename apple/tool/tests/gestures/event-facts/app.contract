@@ -1,0 +1,16 @@
+component App:
+  state seen = "Ready"
+  action activate(e: MouseEvent):
+    seen = `${e.target}[${e.pointerType}] ${e.defaultPrevented} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  action inside(key: string):
+    if key == "a":
+      preventDefault()
+  action outside(key: string, e: KeyboardEvent):
+    seen = `${key} ${e.target} ${e.defaultPrevented} ${e.getModifierState("CapsLock")} ${e.getModifierState("NumLock")}`
+  view:
+    column gap=20 padding=20:
+      button id="save" aria-label="Save" appearance="none" width=120 height=50 padding=0 press=activate aria-keyshortcuts="Meta+Shift+S":
+        view id="icon" width=120 height=50
+      column id="form" keydown=outside:
+        input id="query" placeholder="Search" aria-label="Search" keydown=inside
+      text seen

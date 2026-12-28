@@ -45,10 +45,13 @@ fn a_page_refuses_the_first_excess_item_before_reserving_or_expanding_it() {
     let too_many = decode(body, 5).unwrap_err();
     assert_eq!(
         too_many.message(),
-        Some("read: list exceeds the declared maximum 1")
+        Some("read: the answer does not fit its type: list exceeds the declared maximum 1")
     );
     let wrong = decode(br#"{"data":{"rows":[false,{}]}}"#, 5).unwrap_err();
-    assert_eq!(wrong.message(), Some("read: the reply does not match Page"));
+    assert_eq!(
+        wrong.message(),
+        Some("read: the answer does not fit its type: the reply does not match Page")
+    );
     assert_eq!(
         crate::page::<false>(&p, row, ty, body, (5, 0))
             .unwrap_err()
@@ -78,7 +81,7 @@ fn a_refused_page_reports_the_envelope_without_projecting_its_data_again() {
     );
     assert_eq!(
         decode(b"{}").message(),
-        Some("read: the reply has nothing at `/data`")
+        Some("read: the answer does not fit its type: the reply has nothing at `/data`")
     );
     assert!(decode(b"{")
         .message()

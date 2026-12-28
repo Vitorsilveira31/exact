@@ -10,6 +10,9 @@ builds = "The suite builds its publisher, the reference publisher and the drawin
 exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
+# defects-web-firefox runs this candidate hourly on Linux.
+daily = true
+hourly_seconds = 1343.0
 
 package = "exact-static-web"
 
@@ -31,6 +34,7 @@ paths = [
     "web/tests/routes-publication.mjs",
     "web/tests/routes-visible.mjs",
     "web/tests/support/browser.mjs",
+    "web/tests/support/route-scripts.mjs",
     "tools/browser",
     "package.json",
     "bun.lock",

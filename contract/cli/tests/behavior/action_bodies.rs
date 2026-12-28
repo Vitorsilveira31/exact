@@ -73,6 +73,45 @@ component Photo(Picked: action(Picked), path: string):
     assert!(lean.contains(r#"(.record "Picked" .none"#), "{lean}");
 }
 
+#[test]
+fn a_picked_file_has_a_folder_path_only_in_an_app_that_uses_one() {
+    let source = r#"component App:
+  state taken: Picked[] = []
+  state path = "none"
+  action add:
+    taken = [Picked(path="app:/tmp/a.jpg", name="a.jpg", type="image/jpeg", size=10, width=none, height=none, duration=none)]
+  view:
+    column:
+      button "Add" press=add testId="add"
+      text path
+"#;
+    let plain = contract::compile(source).unwrap();
+    assert!(!exact_core_plan::relative_paths(&plain));
+    for folder in [true, false] {
+        let input = format!("input type=\"file\" webkitdirectory={folder} aria-label=\"Folder\"");
+        let plan = contract::compile(&format!("{source}      {input}\n")).unwrap();
+        assert_eq!(exact_core_plan::relative_paths(&plan), folder);
+    }
+
+    let read = source.replace("    taken = [", "    let one = ").replace(
+        "duration=none)]",
+        "duration=none)\n    path = `(${one.relativePath})`",
+    );
+    for (source, path) in [
+        (read.clone(), "()"),
+        (
+            read.replace("duration=none)", "duration=none, relativePath=\"b/a.jpg\")"),
+            "(b/a.jpg)",
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert!(exact_core_plan::relative_paths(&plan));
+        let mut runner = boot(plan);
+        press(&mut runner, "add");
+        assert_eq!(runner.slot("path"), Some(&Value::str(path)));
+    }
+}
+
 const NESTED: &str = r#"component App:
   state result = 0
   action accept(n: number):
@@ -117,8 +156,11 @@ fn lean_distinguishes_action_props_from_value_captures() {
 
 #[test]
 fn only_dispatchable_lifted_actions_need_their_own_bodies() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/nested.contract");
-    let (plan, map) = contract::compile_path_source_mapped(&path, NESTED).unwrap();
+    let path = std::env::temp_dir().join(format!("exact-nested-{}.contract", std::process::id()));
+    std::fs::write(&path, NESTED).unwrap();
+    let compiled = contract::compile_path_mapped_inline(&path, false);
+    std::fs::remove_file(&path).unwrap();
+    let (plan, map) = compiled.unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
     assert_eq!(plan.actions.len(), 3);
     let mut ranges = std::collections::HashSet::new();
@@ -158,7 +200,7 @@ fn forwarded_parameters_do_not_need_a_second_local() {
             "fn twice(x: number) -> number = x * 2\ncomponent App:",
         )
         .replace("callback(value)", "callback(twice(value))");
-    let plan = contract::compile(&source).unwrap();
+    let plan = contract::compile_at_tier(&source, contract::ComponentTier::Inline).unwrap();
     let action = plan.action(plan.handlers[0].action);
     let ops: Vec<_> = instructions(plan.code(action.body))
         .map(|op| op.unwrap().op)
@@ -399,19 +441,17 @@ fn saved_list_actions_need_an_apple_target() {
 fn web_reports_both_unsupported_declarations() {
     let path = Path::new("app.contract");
     let mut session = contract::CompileSession::new();
-    let source = LIST_ACTION
-        .replace("  state count = 0", "  state note = \"\"")
-        .replace(
-            "    list:",
-            r#"    list:
-      textarea bind=note keyboardDismissMode="interactive" aria-label="Note""#,
-        );
+    let source = LIST_ACTION.replace("  state count = 0", "").replace(
+        "    list:",
+        r#"    list:
+      text "Note" -exact-accessibility-default-focus=true"#,
+    );
     session.set_contract_overlay(path, source);
     let errors = session
         .check_target(path, Some("web"), &mut Default::default())
         .err()
         .unwrap();
-    for name in ["ListActionEvent", "keyboardDismissMode"] {
+    for name in ["ListActionEvent", "-exact-accessibility-default-focus"] {
         assert!(
             errors.iter().any(|e| e.message.contains(name)),
             "{errors:?}"

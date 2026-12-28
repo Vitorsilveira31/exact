@@ -664,3 +664,318 @@ fn a_rows_height_counts_the_repeated_rows_of_a_grid_as_wide_as_its_content() {
         }
     }
 }
+
+/// The `1fr` has a share of 42.99px, and is 43px wide with what the rounded track before it
+/// leaves. An item that needs 43px holds it at that width, and the other tracks share the rest
+/// (CSS Grid 2 §12.7.1), as in Chromium.
+#[test]
+fn a_minimum_over_an_exact_share_holds_its_track() {
+    for display in [Display::Grid, Display::GridLanes] {
+        let mut grid = style(display);
+        grid.grid.columns = [2., 1., 2.].map(GridTrackSize::Fr).to_vec();
+        grid.gap[0] = px(2.);
+        grid.size[0] = px(14013. / 64.);
+        let mut item = style(Display::Block);
+        item.padding[1] = px(3.);
+        let empty = || node(style(Display::Block), vec![]);
+        let last = |path: &str, tree: &CanonicalTree| {
+            let boxes = boxes(tree);
+            assert_eq!(boxes[3][2], 5503. / 64., "{display:?} {path} {boxes:?}");
+        };
+        let root = node(grid, vec![empty(), text(item), empty()]);
+        last("general", &solve(&root, 1));
+        last("cold", &solve(&root, u32::MAX));
+    }
+}
+
+/// The second column of 156px needs its exact share, 40px, so the first has 56px. The grid is as
+/// wide as CSS Grid 2 §12.7.1 makes it at an indefinite width, as in Chromium; Firefox makes it
+/// 180px wide.
+#[test]
+fn a_minimum_of_an_exact_share_leaves_a_fractional_track() {
+    let box_of = |width: f32, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), height];
+        node(s, vec![])
+    };
+    let mut wrapping = style(Display::Flex);
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let line = || box_of(40., px(16.));
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![
+        GridTrackSize::Fr(0.7),
+        GridTrackSize::Fr(0.5),
+        GridTrackSize::Length(px(60.)),
+    ];
+    let items = vec![
+        node(wrapping, vec![line(), line()]),
+        box_of(40., LengthValue::Auto),
+    ];
+    assert_boxes(
+        node(style(Display::Flex), vec![node(grid, items)]),
+        &[
+            [0., 0., 320., 32.],
+            [0., 0., 156., 32.],
+            [0., 0., 56., 32.],
+            [0., 0., 40., 16.],
+            [0., 16., 40., 16.],
+            [56., 0., 40., 32.],
+        ],
+    );
+}
+
+/// The first item needs the exact share of its track. Whether that holds the track depends on
+/// how Chromium's binary32 products round, and it changes what the other track has. Firefox
+/// holds none of these.
+#[test]
+fn an_exact_share_holds_its_track_where_it_does_in_chromium() {
+    for (factors, width, minimum, last) in [
+        ([0.5, 0.7], 96., 40., 56.),
+        ([0.7, 0.5], 96., 56., 20.),
+        ([0.9, 0.3], 96., 72., 7.1875),
+        ([0.6, 0.7], 104., 48., 56.),
+        ([0.7, 0.6], 104., 56., 48.),
+        ([0.8, 0.7], 120., 64., 56.),
+    ] {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(width);
+        grid.grid.columns = factors.map(GridTrackSize::Fr).to_vec();
+        let mut item = style(Display::Block);
+        item.min_size[0] = px(minimum);
+        item.size[1] = px(5.);
+        let items = vec![node(item, vec![]), node(style(Display::Block), vec![])];
+        assert_boxes(
+            node(grid, items),
+            &[
+                [0., 0., width, 5.],
+                [0., 0., minimum, 5.],
+                [minimum, 0., last, 5.],
+            ],
+        );
+    }
+}
+
+/// Three items of 30, 13 and 21 in rows that are as high as their content. Such rows cost what
+/// `auto` rows do. The boxes are Chromium's and Firefox's.
+#[test]
+fn rows_of_a_grid_without_a_height_are_as_high_as_their_content() {
+    use GridTrackSize::{Auto, Fr, MaxContent, MinContent};
+    let limits = |min, max| GridTrackSize::MinMax(Box::new((min, max)));
+    let length = |v| GridTrackSize::Length(px(v));
+    let page = |rows: &[GridTrackSize], edit: fn(&mut BoxStyle)| {
+        let mut grid = style(Display::Grid);
+        grid.grid.rows = rows.to_vec();
+        edit(&mut grid);
+        let item = |height| {
+            let content = BoxStyle {
+                size: [LengthValue::Auto, px(height)],
+                ..style(Display::Block)
+            };
+            node(style(Display::Block), vec![node(content, vec![])])
+        };
+        node(grid, [30., 13., 21.].map(item).into())
+    };
+    let rows_of = |root: &Node| {
+        let found = [solve(root, u32::MAX), solve(root, 1), solve_in_turn(root)].map(|tree| {
+            let all = boxes(&tree);
+            [all[1], all[3], all[5]].map(|[_, y, _, height]| [y, height])
+        });
+        assert_eq!(found[0], found[1]);
+        assert_eq!(found[0], found[2]);
+        found[0]
+    };
+    let charges = |root: &Node| solve_and_charge(root, u32::MAX).1;
+    let gap: fn(&mut BoxStyle) = |s| s.gap[1] = px(7.);
+    let least: fn(&mut BoxStyle) = |s| s.min_size[1] = px(100.);
+    let given: fn(&mut BoxStyle) = |s| s.size[1] = px(100.);
+    let auto = charges(&page(&[], |_| {}));
+    for (rows, high) in [
+        ([MinContent, Fr(1.), MinContent], 49.),
+        ([MaxContent, Fr(2.), MinContent], 49.),
+        ([MinContent, Auto, MaxContent], 49.),
+        (
+            [
+                limits(length(10.), MinContent),
+                limits(length(0.), Fr(3.)),
+                MaxContent,
+            ],
+            49.,
+        ),
+    ] {
+        let root = page(&rows, |_| {});
+        assert_eq!(rows_of(&root), [[0., 30.], [30., 13.], [43., 21.]]);
+        assert_eq!(charges(&root), auto);
+        let root = page(&rows, gap);
+        assert_eq!(rows_of(&root), [[0., 30.], [37., 13.], [57., 21.]]);
+        assert_eq!(charges(&root), auto);
+        let filled = [[0., 30.], [30., high], [30. + high, 21.]];
+        assert_eq!(rows_of(&page(&rows, least)), filled);
+        assert_eq!(rows_of(&page(&rows, given)), filled);
+    }
+    let shared = page(&[MinContent, Fr(1.), Fr(1.)], |_| {});
+    assert_eq!(rows_of(&shared), [[0., 30.], [30., 21.], [51., 21.]]);
+    let implicit = page(&[], |s| s.grid_container.auto_tracks[1] = vec![Fr(1.)]);
+    assert_eq!(rows_of(&implicit), [[0., 30.], [30., 30.], [60., 30.]]);
+}
+
+/// An item over two or three rows grows the flexible row. The boxes are Chromium's and Firefox's.
+#[test]
+fn an_item_over_rows_as_high_as_their_content_grows_the_flexible_one() {
+    use GridTrackSize::{Fr, MinContent};
+    for (end, height, high, spanned) in [(3, 70., 40., 70.), (3, 20., 13., 43.), (4, 90., 39., 90.)]
+    {
+        let mut grid = columns(Display::Grid, &[100., 100.]);
+        grid.grid.rows = vec![MinContent, Fr(1.), MinContent];
+        let item = |column, rows: [i32; 2], height| {
+            let mut s = style(Display::Block);
+            s.grid_item.placement[0][0] = GridLine::Line(column);
+            s.grid_item.placement[1] = rows.map(GridLine::Line);
+            let mut content = style(Display::Block);
+            content.size[1] = px(height);
+            node(s, vec![node(content, vec![])])
+        };
+        let items = vec![
+            item(1, [1, 2], 30.),
+            item(1, [2, 3], 13.),
+            item(1, [3, 4], 21.),
+            item(2, [1, end], height),
+        ];
+        let third = 30. + high;
+        assert_boxes(
+            node(grid, items),
+            &[
+                [0., 0., 320., third + 21.],
+                [0., 0., 100., 30.],
+                [0., 0., 100., 30.],
+                [0., 30., 100., high],
+                [0., 0., 100., 13.],
+                [0., third, 100., 21.],
+                [0., 0., 100., 21.],
+                [100., 0., 100., spanned],
+                [0., 0., 100., height],
+            ],
+        );
+    }
+}
+
+/// An item across flexible columns shares its least width among them by their factors (CSS Grid 2
+/// §12.5), however wide another item makes one of them. The boxes are Chromium's: Firefox lets
+/// the grid keep its width. Factors that sum to less than 1 share only that part of it and leave
+/// the rest to the columns alike, which neither browser does.
+#[test]
+fn an_item_across_flexible_columns_shares_its_least_width_by_their_factors() {
+    use GridTrackSize::{Auto, Fr};
+    let item = |lines: [i32; 2], least: f32| {
+        let mut item = style(Display::Block);
+        item.grid_item.placement[0] = lines.map(GridLine::Line);
+        item.min_size[0] = px(least);
+        item.size[1] = px(10.);
+        node(item, vec![])
+    };
+    let third = 80. / 3. * 2. + 1. / 128.;
+    let columns = [
+        (vec![Fr(1.), Fr(2.)], [third, third, 60.]),
+        (vec![Fr(1.), Fr(2.), Auto], [third, third, 60.]),
+        (vec![Fr(1.), Fr(2.), Fr(1.)], [third; 3]),
+        (vec![Fr(0.2), Fr(0.4)], [48. + 1. / 64.; 3]),
+        (vec![Fr(2.), Fr(1.)], [40., 51., 60.]),
+        (vec![Fr(1.), Fr(1.)], [40., 51., 60.]),
+    ];
+    for (columns, seconds) in columns {
+        for (width, second) in [240., 251., 260.].into_iter().zip(seconds) {
+            let mut grid = style(Display::Grid);
+            grid.size[0] = px(width);
+            grid.grid.columns = columns.clone();
+            let items = vec![item([1, 2], 200.), item([1, 3], 80.), item([2, 3], 0.)];
+            let second = (second * 64f32).round() / 64.;
+            assert_boxes(
+                node(grid, items),
+                &[
+                    [0., 0., width, 30.],
+                    [0., 0., 200., 10.],
+                    [0., 10., 200. + second, 10.],
+                    [200., 20., second, 10.],
+                ],
+            );
+        }
+    }
+
+    // The columns have 20px and 40px of these 100px, but the shares of 60px are 24px and 36px. The
+    // factor 0.2 is rounded, which moves a unit.
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(100.);
+    grid.grid.columns = vec![Fr(0.2), Fr(0.4)];
+    let items = vec![item([1, 3], 60.), item([1, 2], 0.), item([2, 3], 0.)];
+    assert_boxes(
+        node(grid, items),
+        &[
+            [0., 0., 100., 20.],
+            [0., 0., 60., 10.],
+            [0., 10., 24. - 1. / 64., 10.],
+            [24. - 1. / 64., 10., 36. + 1. / 64., 10.],
+        ],
+    );
+}
+
+/// An item can need all that the columns have, so that a share is as wide as its column. The
+/// column then keeps its width before the others share the rest, which moves a unit between them.
+/// The boxes are Chromium's, in units.
+#[test]
+fn an_item_as_wide_as_its_flexible_columns_holds_them() {
+    let item = |lines: [i32; 2], least: f32| {
+        let mut item = style(Display::Block);
+        item.grid_item.placement[0] = lines.map(GridLine::Line);
+        item.min_size[0] = px(least / 64.);
+        item.size[1] = px(10.);
+        node(item, vec![])
+    };
+    let mut grid = style(Display::Grid);
+    grid.size[0] = px(11_798. / 64.);
+    grid.grid.columns = [2., 0.2, 1.5].map(GridTrackSize::Fr).to_vec();
+    let mut items = vec![item([1, 4], 11_796.)];
+    items.extend([1, 2, 3].map(|n| item([n, n + 1], 0.)));
+    let expected = [
+        [0., 0., 11_798., 1_280.],
+        [0., 0., 11_797., 640.],
+        [0., 640., 6_377., 640.],
+        [6_377., 640., 637., 640.],
+        [7_014., 640., 4_783., 640.],
+    ];
+    assert_boxes(node(grid, items), &expected.map(|b| b.map(|v| v / 64.)));
+}
+
+/// The browsers' boxes. Without a height of the grid, a `fit-content()` row of a percentage has no
+/// limit. It still does not stretch to a minimum height, which another row then takes.
+#[test]
+fn a_row_that_fits_a_percentage_does_not_stretch() {
+    use GridTrackSize::{Auto, FitContent, Fr};
+    let fit = || FitContent(LengthValue::Percent(0.5));
+    let sized = |edit: fn(&mut BoxStyle)| {
+        let mut s = style(Display::Block);
+        edit(&mut s);
+        node(s, vec![])
+    };
+    let item = || {
+        let low = sized(|s| s.size[1] = px(30.));
+        node(style(Display::Block), vec![low])
+    };
+    let page = |rows: Vec<GridTrackSize>, items: Vec<Node>| {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(40.);
+        grid.min_size[1] = px(200.);
+        grid.grid.rows = rows;
+        node(style(Display::Block), vec![node(grid, items)])
+    };
+    let around = [[0., 0., 320., 200.], [0., 0., 40., 200.]];
+    let first = [[0., 0., 40., 30.]; 2];
+    let boxes = [around, first].concat();
+    assert_boxes(page(vec![fit()], vec![item()]), &boxes);
+    let second = [[0., 30., 40., 170.], [0., 0., 40., 30.]];
+    let boxes = [around, first, second].concat();
+    for last in [Auto, Fr(1.)] {
+        assert_boxes(page(vec![fit(), last], vec![item(), item()]), &boxes);
+    }
+    let tall = sized(|s| s.aspect_ratio = Some(AspectRatio::new(1., 2.)));
+    let boxes = [&around[..], &[[0., 0., 40., 80.]]].concat();
+    assert_boxes(page(vec![fit()], vec![tall]), &boxes);
+}

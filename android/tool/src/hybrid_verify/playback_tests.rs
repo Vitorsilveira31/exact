@@ -44,6 +44,7 @@ fn verify_media(
         }),
         package: "com.exact.story".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };

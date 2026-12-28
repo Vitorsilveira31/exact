@@ -105,6 +105,13 @@ impl<V> Context<V> {
             .map(|(address, _)| Rc::downgrade(address))
     }
 
+    /// The enclosing frames that own slots, from the inside out, for
+    /// [`Instances::mounted_context`].
+    pub fn addresses(&self) -> impl Iterator<Item = Weak<str>> + '_ {
+        self.frames()
+            .filter_map(|f| f.address.as_ref().map(Rc::downgrade))
+    }
+
     /// Render reads include conditional arms, component arguments and list
     /// rows. A speculative read can conservatively require another render.
     pub fn render_slot(&self, id: u32) -> Option<Ref<'_, V>> {
@@ -190,7 +197,7 @@ impl<V> Context<V> {
     }
 }
 
-/// Only frames with locals and sites that take input need an index. Each index is
+/// Only frames with locals and sites that an expression reads later need an index. Each index is
 /// persistent: a clone shares it, and installing a render into a clone copies only the
 /// paths that render writes. A turn stages the next instances beside those that stand and
 /// commits them by a move, which allocates nothing.
@@ -313,6 +320,16 @@ impl<V: Clone> Instances<V> {
         })
     }
 
+    /// Store the values of refreshed rows only after the turn has committed. The entries
+    /// that a dropped render shared are then these alone, so storing copies nothing.
+    pub fn install_refreshed(&mut self, lists: alloc::boxed::Box<[super::tree::Refreshed<V>]>) {
+        if super::tree::REFRESHES {
+            for list in lists.into_vec() {
+                list.install(&mut self.fields);
+            }
+        }
+    }
+
     /// Apply a checked set of unread writes only after the turn has committed.
     pub fn install_unread(&mut self, writes: LocalWrites<V>) {
         for (address, slots) in writes {
@@ -423,11 +440,16 @@ impl<V: Clone> Instances<V> {
             Some((address, *id, Context(Some(frame))))
         })
     }
-    /// Enumerate the mounted frames that own a slot, with their enclosing row.
-    pub fn row_owners(&self, slot: u32) -> impl Iterator<Item = (&V, Context<V>)> {
+    /// The value that the mounted frame at `address` holds in one of its own slots.
+    pub fn frame_slot(&self, address: &str, slot: u32) -> Option<Ref<'_, V>> {
+        let local = local_slot(&self.frames.get(address)?.locals, slot)?;
+        Some(local.value.borrow())
+    }
+    /// Enumerate the mounted frames that own a slot.
+    pub fn owners(&self, slot: u32) -> impl Iterator<Item = Context<V>> + '_ {
         self.frames.iter().filter_map(move |(_, frame)| {
             local_slot(&frame.locals, slot)?;
-            Some((frame.outer.item(0)?.0, Context(Some(frame.clone()))))
+            Some(Context(Some(frame.clone())))
         })
     }
 

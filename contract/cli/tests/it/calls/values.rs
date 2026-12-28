@@ -100,6 +100,63 @@ fn lean_components_preserve_child_device_resources() {
     assert!(!emitted.contains("online@Child"));
 }
 
+/// `Child` holds `declared`, whose actions `CHILD_WORK` lists.
+fn child_work(declared: &str) -> String {
+    format!(
+        r#"component App:
+  view:
+    column:
+      Child(ms=20)
+component Child(ms: number):
+  state n = 0
+{declared}  action tick:
+    n = n + 1
+  action took(answer: number):
+    n = answer
+  action put:
+    send save = store(n)
+  view:
+    button `${{n}}` press=put appearance="none"
+"#
+    )
+}
+
+#[test]
+fn lean_components_declare_a_childs_tasks_and_mutations() {
+    let source = child_work(
+        "  mutation save as shape number then tick\n  \
+         task beat mount:\n    every(1000, tick)\n",
+    );
+    let emitted = contract::lean::lean_components(&source, "work").unwrap();
+    let (root, child) = emitted.split_once("name := \"Child\", props :=").unwrap();
+    assert!(root.contains("mutations := []") && root.contains("tasks := []"));
+    for row in [
+        "mutations := [{ name := \"save\", ty := .number, refreshes := [], andThen := .some \"tick\" }]",
+        "tasks := [{ name := \"beat\", kind := .every, ",
+    ] {
+        assert!(child.contains(row), "no {row} in {child}");
+    }
+}
+
+#[test]
+fn lean_components_refuse_child_work_that_lean_cannot_represent() {
+    for (declared, reason) in [
+        (
+            "  mutation save as shape number\n  task beat mount:\n    every(ms, tick)\n",
+            "computed delay",
+        ),
+        (
+            "  mutation save as shape number then took\n",
+            "takes the answer",
+        ),
+    ] {
+        let source = child_work(declared);
+        let error = contract::lean::lean_components(&source, "work").unwrap_err();
+        assert!(error.message.contains(reason), "{error}");
+        assert_eq!(error.id, "lean-unexpanded");
+    }
+}
+
 #[test]
 fn state_values_leave_function_calls_intact() {
     let mut r = boot(include_str!(

@@ -636,6 +636,31 @@ fn holder_pixels_round_trip_and_safe_area_is_per_side_union() {
     .is_none());
 }
 
+/// A shader canvas reports its buffer's size with the density times `renderScale`.
+#[test]
+fn a_scaled_buffer_keeps_its_pixels_and_the_points_of_its_view() {
+    for (density, scale) in [(3.0, 0.25), (2.625, 0.3), (2.625, 0.1), (3.5, 1.0 / 3.0)] {
+        for side in 1..=8192_u32 {
+            let pixels = ((side as f32 * scale).round() as u32).max(1);
+            let facts = RawViewFacts {
+                width_px: pixels,
+                height_px: pixels,
+                density: density * scale,
+                ..raw(1)
+            };
+            let facts = facts
+                .derive()
+                .unwrap_or_else(|| panic!("{side} at {density} x {scale}"));
+            assert_eq!(facts.pixels, [pixels; 2]);
+            let drift = (facts.points[0] - side as f32 / density).abs() * density * scale;
+            assert!(
+                pixels == 1 || drift < 0.51,
+                "{side} at {density} x {scale}: {drift}"
+            );
+        }
+    }
+}
+
 #[test]
 fn seeded_wrong_points_break_the_round_trip_at_8192_pixels() {
     let mismatch = holder_pixel_round_trip(|mut fact| {

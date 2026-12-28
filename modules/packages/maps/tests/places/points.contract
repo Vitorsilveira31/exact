@@ -1,0 +1,21 @@
+use Map, MapCenter, MapFilter, MapRegion from "@exact/maps"
+
+component App:
+  state center = MapCenter(latitude=37.78, longitude=-122.42)
+  state zoom = 12
+  state kind = ""
+  state selected = "Choose a place"
+  action open(id: string):
+    selected = id
+  action show(next: string):
+    kind = next
+  action moved(region: MapRegion):
+    center = region.center
+    zoom = region.zoom
+  view:
+    column width="100%" background-color="light-dark(#ffffff, #14161a)":
+      map width="100%" height=320 center=center zoom=zoom onregionchange=moved pointpress=open unavailable=open:
+        map-points src="assets/places.geojson" cluster color="light-dark(#a92d21, #ff9b90)" filter=(kind == "" ? none : some(MapFilter(property="kind", values=[kind])))
+      text selected
+      button "All" press=show("")
+      button "Cafés" press=show("cafe")

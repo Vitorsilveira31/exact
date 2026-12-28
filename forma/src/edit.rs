@@ -266,6 +266,12 @@ fn restore_str(before: &str, after: &str) -> Op {
     restore_lines(before, &lines)
 }
 
+fn not_alone(value: &str) -> Vec<Diagnostic> {
+    refuse(format!(
+        "`{value}`: a value alone, with no comment, metadata or range after it"
+    ))
+}
+
 /// An operation's fields, each its own kind: a value on one line, names and
 /// conditions as the grammar has them, a comment that is one, so a field
 /// cannot write a second line or name.
@@ -292,9 +298,7 @@ pub(crate) fn valid(op: &Op) -> Result<(), Vec<Diagnostic>> {
             }) || words.iter().any(|(_, w)| *w == "in")
         };
         if lex::split_comment(v).1.is_some() || clause || trimmed.is_empty() {
-            return Err(refuse(format!(
-                "`{trimmed}`: a value alone, with no comment, metadata or range after it"
-            )));
+            return Err(not_alone(trimmed));
         }
         Ok(())
     };
@@ -350,7 +354,18 @@ pub(crate) fn valid(op: &Op) -> Result<(), Vec<Diagnostic>> {
         _ => Ok(()),
     };
     match op {
-        Op::SetDial { name: n, value: v } => ident(n).and_then(|_| value(v)),
+        Op::SetDial { name: n, value: v } => {
+            ident(n)?;
+            value(v)?;
+            // A token may have such a name, but a dial's value reads none.
+            if lex::words(v)
+                .iter()
+                .any(|(_, w)| crate::syntax::dial_word(w))
+            {
+                return Err(not_alone(v.trim()));
+            }
+            Ok(())
+        }
         Op::SetToken {
             name: n,
             when,

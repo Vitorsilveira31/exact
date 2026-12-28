@@ -1,0 +1,21 @@
+use writeHtml, writeText from "@exact/clipboard"
+
+component App:
+  mutation copied as shape string
+  derive status = pending(copied) ? "Copying" : match failure(copied) { case some(f) => f.code, case none => copied ?? "Ready" }
+  derive line = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  derive page = `${line}${line}${line}${line}${line}${line}${line}${line}${line}${line}${line}${line}${line}${line}${line}${line}`
+  derive chapter = `${page}${page}${page}${page}${page}${page}${page}${page}${page}${page}${page}${page}${page}${page}${page}${page}`
+  derive quarter = `${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}${chapter}`
+  action total:
+    send copied = writeHtml(html="<b>Total</b> 42<script>alert(1)</script>", text="Total 42")
+  action code:
+    writeText(text="Secret 314159", sensitive=true)
+  action large:
+    send copied = writeHtml(html=`${quarter}${quarter}${quarter}${quarter}${quarter}`)
+  view:
+    column padding=80 gap=20:
+      button "Copy the total" press=total testId="total"
+      button "Copy a secret" press=code testId="code"
+      button "Copy too much" press=large testId="large"
+      text status testId="status"

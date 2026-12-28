@@ -38,6 +38,7 @@ func platformTree(_ host: SessionView) -> NSDictionary {
           "frame": rect(view.convert(view.bounds, to: space ?? host)),
           "text": (view as? UILabel)?.text ?? (view as? UITextField)?.text ?? "",
           "enabled": (view as? UIControl)?.isEnabled ?? view.isUserInteractionEnabled,
+          "interaction": view.isUserInteractionEnabled,
           "element": view.isAccessibilityElement, "hidden": view.accessibilityElementsHidden,
           "label": view.accessibilityLabel ?? "", "traits": view.accessibilityTraits.rawValue,
           "appearance": appearance(view), "children": walk(view, in: space),

@@ -1,0 +1,10 @@
+check = "cargo test -p exact-sort"
+measured_ms = 212
+budget_ms = 500
+readings_ms = [212, 171, 175, 173, 173]
+
+gate = true
+
+package = "exact-sort"
+
+reason = "The shared sort gives the order of the standard library's stable sort for few and many equal keys, and a short slice compares no pair twice (LLP 1277 D5)."

@@ -24,7 +24,8 @@ fn fixture() -> ModuleSchema {
 fn fixture_reserves_type(name: &str) -> bool {
     matches!(
         name,
-        "CaseIterable"
+        "str"
+            | "CaseIterable"
             | "AsyncStream"
             | "CancellationError"
             | "ExactNativeEvents"

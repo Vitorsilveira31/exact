@@ -16,7 +16,7 @@ pub(crate) fn renamed_values(attrs: &[Attr], map: &BTreeMap<String, String>) -> 
 // View binders must differ from lifted declarations as well as parent names:
 // a substituted derive or provider still reads its component's scope.
 // Borrow renamed strings directly; subst_expr retains each reference's span.
-pub(super) fn rename_nodes(
+pub(crate) fn rename_nodes(
     nodes: &[Node],
     map: &BTreeMap<String, String>,
     n: u32,

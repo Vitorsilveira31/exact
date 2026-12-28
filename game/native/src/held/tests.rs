@@ -263,6 +263,10 @@ fn gpu_timings_need_a_held_report_and_preserve_required_capabilities() {
     for bad in [
         "--gpu-timings",
         "--held --gpu-timings",
+        "--held --report shot.json --wait-for-gpu-slot",
+        "--held --report shot.json --gpu-producer sprites",
+        "--held --report shot.json --gpu-timings --gpu-producer",
+        "--held --report shot.json --gpu-producer --gpu-timings",
         "--held --window --report shot.json --gpu-timings",
     ] {
         assert!(parse(bad).is_err());
@@ -302,7 +306,9 @@ fn delayed_pass_times_keep_the_original_schedule_when_the_next_frame_changes() {
         FrameTimes::shown(
             &mut frames,
             names.into_iter().map(Into::into).collect(),
+            vec![],
             Some(batch),
+            None,
         );
     };
     show(

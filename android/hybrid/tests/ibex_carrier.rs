@@ -77,11 +77,12 @@ fn non_ibc_boot_and_stub_isolation_contracts_hold() {
         !real.contains("UnsatisfiedLinkError"),
         "ExactIbexBoot must fail closed instead of falling back on UnsatisfiedLinkError (P13)"
     );
-    assert!(build_sh.contains("ExactIbexBootStub.kt"));
+    let sources = std::fs::read_to_string(root.join("host-sources.sh")).unwrap();
+    assert!(sources.contains("ExactIbexBootStub.kt"));
     assert!(build_sh.contains("ibex/ExactIbexBoot.kt"));
     assert!(build_sh.contains("Java_exact_android_IbexNative_*"));
     assert!(build_sh.contains("ibex-carrier"));
-    assert!(build_sh.contains("-0 .ibc"));
+    assert!(include_str!("../package-apk.sh").contains("-0 .ibc"));
 }
 
 #[cfg(not(feature = "ibex-carrier"))]
@@ -471,7 +472,168 @@ export function summarizeNote(query: string): { title: string; words: number } {
         }
     });
 
-    #[cfg(all(exact_native, exact_local_calls, feature = "app-modules"))]
+    #[cfg(all(exact_local_calls, feature = "app-modules"))]
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_local_call_reads_each_page_from_the_same_rust_worker() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        let app = tempfile::tempdir().unwrap();
+        let root = app.path();
+        std::fs::create_dir_all(root.join("modules/counter")).unwrap();
+        std::fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"example.reader","name":"Reader"},"packages":["local/counter"]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("modules/counter/module.contract"),
+            "module:\n  read caption(label: string) -> string\n",
+        )
+        .unwrap();
+        let plan = contract::compile_path_source(
+            &root.join("app.contract"),
+            r#"use caption from "local/counter"
+component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource article = articles(page) as shape string
+  resource label = caption(label=article) when article != "" as shape string
+  view:
+    column:
+      text label
+      button "Next" press=next
+"#,
+        )
+        .unwrap()
+        .encode();
+        for id in 1..=2 {
+            let (notify, wakes) = std::sync::mpsc::channel();
+            let inputs = exact_android::BootInputs::default().with_linked_sources(
+                (&["articles"], |wake| {
+                    Box::new(exact_android::query_worker(wake, || {
+                        let mut count = 0;
+                        move |source, args| {
+                            count += 1;
+                            assert_eq!(source, "articles");
+                            assert_eq!(
+                                args,
+                                Value::list(vec![Value::Number(count as f64)]).to_bytes()
+                            );
+                            Reply::Called(Ok(Value::from(format!("read {count}")).to_bytes()))
+                        }
+                    }))
+                }),
+                std::sync::Arc::new(move || notify.send(std::thread::current().id()).unwrap()),
+            );
+            let mut session = Session::boot_with_inputs(
+                &plan,
+                id,
+                viewport(),
+                SafeAreaInsets::default(),
+                FixedMeasure,
+                inputs,
+            )
+            .unwrap();
+            session.take_and_acknowledge_delta();
+            for page in 1..=2 {
+                if page == 2 {
+                    let (button, generation) = button_id_and_gen(session.snapshot());
+                    assert!(session.press(
+                        session.snapshot().header.revision,
+                        button,
+                        generation,
+                        3
+                    ));
+                }
+                let worker = wakes
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                assert_ne!(worker, std::thread::current().id());
+                assert!(session.owner_wake(4));
+                let value = Value::from(format!("read {page}"));
+                let (ticket, _) = super::wire::local_call(
+                    &session.take_local_calls(),
+                    "local/counter",
+                    "caption",
+                    Value::list(vec![Value::record(vec![value.clone()])]),
+                );
+                assert!(session.complete_local_call(ticket, Some(value.to_bytes()), 5));
+                session.take_and_acknowledge_delta();
+                assert!(scene_texts(session.snapshot()).contains(&format!("read {page}")));
+            }
+        }
+    }
+
+    /// Android shows the children of a canvas whose drawer the app's crate exports.
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_canvas_shows_the_answers_of_the_crate_that_draws_it() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        let plan = contract::compile(
+            r#"component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource article = articles(page) as shape string
+  view:
+    column:
+      canvas surface=mark(article) width=80 height=20:
+        text article
+      button "Next" press=next
+"#,
+        )
+        .unwrap()
+        .encode();
+        let (notify, wakes) = std::sync::mpsc::channel();
+        let inputs = exact_android::BootInputs::default().with_linked_sources(
+            (&["articles"], |wake| {
+                Box::new(exact_android::query_worker(wake, || {
+                    |source, args| {
+                        assert_eq!(source, "articles");
+                        let args = Value::from_bytes(args).unwrap();
+                        Reply::Called(Ok(Value::from(format!("read {args:?}")).to_bytes()))
+                    }
+                }))
+            }),
+            std::sync::Arc::new(move || notify.send(()).unwrap()),
+        );
+        let mut session = Session::boot_with_inputs(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            inputs,
+        )
+        .unwrap();
+        session.take_and_acknowledge_delta();
+        for page in [1., 2.] {
+            if page == 2. {
+                let (button, generation) = button_id_and_gen(session.snapshot());
+                let revision = session.snapshot().header.revision;
+                assert!(session.press(revision, button, generation, 3));
+            }
+            let answer = format!("read {:?}", Value::list(vec![Value::Number(page)]));
+            // Before the worker answers, the canvas does not show this page.
+            assert!(!scene_texts(session.snapshot()).contains(&answer));
+            wakes
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            assert!(session.owner_wake(4));
+            session.take_and_acknowledge_delta();
+            assert!(scene_texts(session.snapshot()).contains(&answer));
+        }
+    }
+
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
     #[test]
     fn local_stream_updates_dependent_typescript_in_the_same_delta() {
         use super::wire;
@@ -537,6 +699,215 @@ component App:
                 None
             );
             assert!(session.take_and_acknowledge_delta().is_none());
+        }
+    }
+
+    /// Answers the calls that wait and returns how many asked for a photo's address.
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        exact_canvas_images,
+        feature = "ibex-carrier",
+        feature = "app-modules"
+    ))]
+    fn answer_photos(session: &mut Session, mirror: &mut super::wire::Mirror) -> usize {
+        use exact_plan::Value;
+        let mut asked = 0;
+        loop {
+            while let Some(delta) = session.take_and_acknowledge_delta() {
+                mirror.apply(&delta);
+            }
+            let calls = session.take_local_calls();
+            if calls.is_empty() {
+                return asked;
+            }
+            let mut rest = &calls[..];
+            while !rest.is_empty() {
+                let (length, next) = rest.split_at(4);
+                let length = u32::from_le_bytes(length.try_into().unwrap()) as usize;
+                let (call, next) = next.split_at(length);
+                rest = next;
+                // A call that has ended leaves its ticket alone.
+                if call.len() == 8 {
+                    continue;
+                }
+                let ticket = u64::from_le_bytes(call[..8].try_into().unwrap());
+                let names = |text: &str| call.windows(text.len()).any(|at| at == text.as_bytes());
+                let answer = if names("openSession") {
+                    Value::from("first")
+                } else if names("signOut") {
+                    Value::Bool(true)
+                } else if names("listNotes") {
+                    Value::list(vec![])
+                } else if names("listPhotos") {
+                    Value::list(vec![Value::from("a.jpg"), Value::from("b.jpg")])
+                } else {
+                    assert!(names("photoUrl"));
+                    asked += 1;
+                    Value::from(format!("https://project.supabase.co/{ticket}").as_str())
+                };
+                assert!(session.complete_local_call(ticket, Some(answer.to_bytes()), 2));
+            }
+        }
+    }
+
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        exact_canvas_images,
+        feature = "ibex-carrier",
+        feature = "app-modules"
+    ))]
+    #[test]
+    fn a_photo_that_fails_gets_one_new_address_until_it_loads() {
+        use exact_scene::NativeEvent::{ImageError, Load};
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/supabase/app.contract");
+        let plan = contract::compile_path(&source).unwrap();
+        let ibc = compile_module("app.ts", "export function sendBatch() {}").unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        session.set_test_clock_ms(0.0);
+        let mut mirror = super::wire::Mirror::default();
+        assert_eq!(answer_photos(&mut session, &mut mirror), 0);
+        let start = session.next_deadline().unwrap();
+        session.set_test_clock_ms(start.at_ms);
+        session.wake_deadline(start.token, 1);
+        assert_eq!(answer_photos(&mut session, &mut mirror), 2);
+
+        let happens = |session: &mut Session, mirror: &super::wire::Mirror, id: &str, event| {
+            let node = mirror.by_test_id(id).unwrap();
+            let generation = mirror.nodes[&node].generation;
+            let event = event as u32;
+            assert!(session.native_event(
+                mirror.revision,
+                node,
+                generation,
+                event,
+                String::new(),
+                2
+            ));
+        };
+        let shown = |mirror: &super::wire::Mirror| {
+            mirror.nodes[&mirror.by_test_id("image-a.jpg").unwrap()]
+                .image_url
+                .clone()
+        };
+        // An address that fails again right away is not asked for in a loop.
+        for (event, asks) in [(ImageError, 2), (ImageError, 0), (Load, 0), (ImageError, 2)] {
+            let before = shown(&mirror);
+            happens(&mut session, &mirror, "image-a.jpg", event);
+            assert_eq!(answer_photos(&mut session, &mut mirror), asks, "{event:?}");
+            assert_eq!(shown(&mirror) != before, asks != 0);
+        }
+
+        // The failures of both photos ask once for each address.
+        happens(&mut session, &mirror, "image-a.jpg", Load);
+        answer_photos(&mut session, &mut mirror);
+        for id in ["image-a.jpg", "image-b.jpg"] {
+            happens(&mut session, &mirror, id, ImageError);
+        }
+        assert_eq!(answer_photos(&mut session, &mut mirror), 2);
+
+        // The next person can have the same photo.
+        for id in ["leave", "start"] {
+            let node = mirror.by_test_id(id).unwrap();
+            assert!(session.press(mirror.revision, node, mirror.nodes[&node].generation, 3));
+            answer_photos(&mut session, &mut mirror);
+        }
+        let before = shown(&mirror);
+        happens(&mut session, &mirror, "image-a.jpg", ImageError);
+        assert_eq!(answer_photos(&mut session, &mut mirror), 2);
+        assert_ne!(shown(&mirror), before);
+    }
+
+    #[cfg(all(
+        exact_native,
+        exact_local_calls,
+        feature = "app-modules",
+        feature = "ibex-carrier"
+    ))]
+    #[test]
+    fn a_failure_keeps_its_code_through_typescript() {
+        use super::wire;
+        use exact_plan::Value;
+
+        let app = tempfile::tempdir().unwrap();
+        for (name, text) in [
+            ("app.json", r#"{"app":{"id":"example.probe","name":"Probe"},"packages":["local/probe"]}"#),
+            ("modules/probe/module.contract", "module:\n  async read(label: string) -> string\n"),
+            ("app.ts", "import { read } from \"local/probe\"\nexport function ask(): Promise<string> { return read({ label: \"A\" }) }"),
+            ("app.contract", r#"component App:
+  mutation asked as shape string
+  action press:
+    send asked = ask()
+  view:
+    button press=press testId="ask":
+      text `${asked ?? "none"} ${failure(asked)?.code ?? "no code"}`
+"#),
+        ] {
+            let path = app.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+        // What `exact-ts-build` makes of the import above. This host takes arrays, so it opens a
+        // request for them.
+        let ibc = compile_module(
+            "app.ts",
+            r#"let settle
+export function ask() {
+  __exact_turn_host("@open", "")
+  __exact_turn_host("local/probe#read", JSON.stringify({ label: "A" }))
+  return new Promise((resolve, reject) => { settle = { resolve, reject } })
+}
+export function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "")
+  if (!reply) return false
+  const text = reply.slice(3)
+  if (reply[2] === "!") settle.reject(Object.assign(new Error("refused"), { code: text.split(" ")[0] }))
+  else settle.resolve(JSON.parse(text))
+  return true
+}"#,
+        )
+        .unwrap();
+        let mut session = Session::boot_with_kept_and_ibc(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            None,
+            Some(ibc.bytes),
+        )
+        .unwrap();
+        let mut mirror = wire::Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        for (answer, text) in [
+            (Ok(Value::from("A").to_bytes()), "A no code"),
+            (Err(Some("PermissionDenied")), "A PermissionDenied"),
+            (Err(Some("Unavailable Try later")), "A Unavailable"),
+        ] {
+            let node = mirror.by_test_id("ask").unwrap();
+            let generation = mirror.nodes[&node].generation;
+            assert!(session.press(mirror.revision, node, generation, 1));
+            let (ticket, _) = wire::local_call(
+                &session.take_local_calls(),
+                "local/probe",
+                "read",
+                Value::list(vec![Value::record(vec![Value::from("A")])]),
+            );
+            assert!(session.answer_local_call(ticket, answer, 2));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(mirror.texts_under(mirror.roots[0]), [text]);
         }
     }
 
@@ -690,6 +1061,56 @@ export function greet(seed: string): { value: string } {
             Verdict::Consumed
         );
         assert!(session.take_source_cancels().is_empty());
+    }
+
+    #[cfg(exact_rust_sources)]
+    #[test]
+    fn a_page_change_revokes_a_query_queued_behind_another_read() {
+        use exact_engine_api::Reply;
+        use exact_plan::Value;
+        let plan = contract::compile(
+            r#"component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource first = read(0) as shape string
+  resource current = read(page) as shape string
+  view:
+    column:
+      text `${first} / ${current}`
+      button "Next" press=next
+"#,
+        )
+        .unwrap()
+        .encode();
+        let mut session = open_linked(&plan, &["read"]).unwrap();
+        // Hold the worker at the first wake until the owner has changed page.
+        let (notify, wakes) = std::sync::mpsc::sync_channel(0);
+        let mut pump = exact_android::query_worker(
+            std::sync::Arc::new(move || {
+                let _ = notify.send(());
+            }),
+            || {
+                let mut count = 0;
+                move |_, _| {
+                    count += 1;
+                    Reply::Called(Ok(Value::from(format!("read {count}")).to_bytes()))
+                }
+            },
+        );
+        pump(&mut session, 1);
+        session.take_and_acknowledge_delta();
+        let (button, generation) = button_id_and_gen(session.snapshot());
+        assert!(session.press(session.snapshot().header.revision, button, generation, 2));
+        for now in 3..=4 {
+            wakes
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+            pump(&mut session, now);
+        }
+        session.take_and_acknowledge_delta();
+        let texts = scene_texts(session.snapshot());
+        assert!(texts.iter().any(|s| s == "read 1 / read 2"), "{texts:?}");
     }
 
     #[cfg(exact_rust_sources)]

@@ -1,0 +1,9 @@
+component App:
+  view:
+    column gap=8 padding=8 align-items="start":
+      button "Save" interestfor="save" aria-describedby="save"
+      text "Saves a copy of the draft" id="save" role="tooltip" popover="hint"
+      button "Send" interestfor="send"
+      column id="send" popover="hint" width=120 position-area="right":
+        text "Sends the draft to everybody who can see this page"
+        text "and to nobody else"

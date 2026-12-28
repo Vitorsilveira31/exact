@@ -1,8 +1,8 @@
 //! Android colour scopes and the names reachable from an open colour declaration.
 use super::{
     fixed_role_pair, literal_pair, parse_in_column, roles, set_binding_style,
-    supports_colour_roles, BindingKey, BindingsRow, ColorValue, Column, Declaration, Plan, StyleId,
-    StyleProps, Value,
+    supports_colour_roles, theme_colour_value, BindingKey, BindingsRow, ColorValue, Column,
+    Declaration, Plan, StyleId, StyleProps, Value,
 };
 
 /// A computed colour can return a system role through an optional argument
@@ -58,6 +58,14 @@ pub(crate) fn open_roles(
     Some(())
 }
 
+/// Whether an animation follows its own element through a scroller.
+pub fn follows_view(declaration: &Declaration) -> bool {
+    use exact_core_plan::paint::Timeline::Consumer;
+    use exact_scene::motion::{VIEW_X, VIEW_Y};
+    let mut modes = declaration.in_modes().iter();
+    modes.any(|d| matches!(d, Declaration::Timeline(Consumer(VIEW_X | VIEW_Y))))
+}
+
 /// Reads a style value for Android.
 ///
 /// Android resolves a system caret at the field, where the palette and
@@ -82,18 +90,14 @@ pub(crate) fn android(plan: &Plan, binding: &BindingsRow, value: &Value) -> Opti
         }
     }
     let declaration = parse_in_column(plan, binding, value, Column::Web)?;
-    // Android plays no keyframes. Refuse a second scale factor here, as the source check does.
-    if let Declaration::KeyframeAnims(list) = &declaration {
-        let mut stops = list.entries().iter().flat_map(|entry| entry.stops.iter());
-        if stops.any(|stop| stop.scales_axes()) {
-            return None;
-        }
-    }
-    Some(declaration)
+    // The canvas blurs a picture. It draws no shadow of what a picture covers.
+    let shadow = binding.is_style(StyleId::Filter)
+        && (declaration.in_modes().iter()).any(|d| matches!(d, Declaration::Shadows(_)));
+    (!shadow && !follows_view(&declaration)).then_some(declaration)
 }
 
 fn caret_role(plan: &Plan, word: &str) -> Option<u8> {
-    let id = roles::role(word)?;
+    let id = roles::role(theme_colour_value(plan, word).unwrap_or(word))?;
     fixed_role_pair(plan, roles::role_of(id)?.name)
         .is_none()
         .then_some(id + 1)

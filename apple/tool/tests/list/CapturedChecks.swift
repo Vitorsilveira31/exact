@@ -237,7 +237,7 @@ private func checkShown(
 
     var titles: [[String]] = []
     func open() async throws {
-      guard let opening = menu.opening(host) else {
+      guard let opening = menu.opening(host, .zero) else {
         throw NSError(domain: "link menu lost its provider", code: 1)
       }
       opening.provider { titles.append($0.map(\.title)) }

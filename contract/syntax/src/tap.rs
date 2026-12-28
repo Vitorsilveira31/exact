@@ -22,6 +22,9 @@ pub enum TapForm {
     Dblclick,
     /// `contextmenu`: a secondary press.
     Contextmenu,
+    /// `action "name"`: an action that the element offers to assistive technology, by the name a
+    /// screen reader speaks (LLP 1114.008). The focus stays where it was.
+    Action(String),
     /// `into "key"`: a virtualized list's row brought into view by its key
     /// (LLP 1070.000 §5), so a row outside the rendered window can be tapped.
     Into(String),

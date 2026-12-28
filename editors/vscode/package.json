@@ -1,0 +1,51 @@
+{
+  "name": "exact-contract",
+  "displayName": "Exact Contract",
+  "description": "Colours, errors, completion and formatting for Contract files.",
+  "version": "0.1.0",
+  "publisher": "expo",
+  "license": "MIT",
+  "private": true,
+  "repository": { "type": "git", "url": "https://github.com/expo/exact.git", "directory": "editors/vscode" },
+  "engines": { "vscode": "^1.85.0" },
+  "categories": ["Programming Languages", "Linters", "Formatters"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Colours work. The language server starts after you trust the workspace.",
+      "restrictedConfigurations": ["exactContract.command"]
+    },
+    "virtualWorkspaces": { "supported": "limited", "description": "Colours work. The language server needs files on disk." }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "contract", "aliases": ["Contract"], "extensions": [".contract"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "contract", "scopeName": "source.contract", "path": "./contract.tmLanguage.json" }
+    ],
+    "configurationDefaults": {
+      "[contract]": { "editor.insertSpaces": true, "editor.tabSize": 2 }
+    },
+    "configuration": {
+      "title": "Exact Contract",
+      "properties": {
+        "exactContract.command": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "The exact program to run. When empty, the extension runs target/debug/exact in the workspace, then exact on PATH."
+        },
+        "exactContract.hosts": {
+          "type": "array",
+          "items": { "enum": ["web", "ios", "macos", "android", "linux", "windows"] },
+          "uniqueItems": true,
+          "default": [],
+          "scope": "window",
+          "description": "Platforms to check as well as the Contract language rules."
+        }
+      }
+    }
+  }
+}

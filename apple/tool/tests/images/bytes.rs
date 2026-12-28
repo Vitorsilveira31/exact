@@ -56,7 +56,6 @@ fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> 
 #[test]
 #[ignore = "links the image product and its data-only control and reads every ledger group"]
 fn feature_bytes_follow_the_image_plan() -> Result<()> {
-    build::prebuild(false)?;
     let source = root().join("target/image-size-source");
     fs::create_dir_all(&source).unwrap();
     fs::copy(
@@ -66,26 +65,31 @@ fn feature_bytes_follow_the_image_plan() -> Result<()> {
     .unwrap();
     let authored = fs::read_to_string(root().join("apps/apple-images/app.contract")).unwrap();
     let mut replaced = 0;
-    let control = authored
-        .lines()
-        .map(|line| {
-            if !line.trim_start().starts_with("image ") {
-                return line.to_string();
+    let mut control = String::new();
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut lines = authored.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.trim_start().starts_with("image ") {
+            // An element's attributes can go on below it, one level deeper.
+            let mut element = line.to_string();
+            while let Some(next) = lines.next_if(|next| indent(next) > indent(line)) {
+                element += next;
             }
-            replaced += 1;
-            let indent = &line[..line.len() - line.trim_start().len()];
-            let size = if line.contains("width=80 height=80") {
-                "width=80 height=80"
-            } else if line.contains("width=80 height=40") {
-                "width=80 height=40"
-            } else {
-                "width=40 height=40"
+            let size = |name: &str| {
+                let mut words = element.split_whitespace();
+                words
+                    .find_map(|word| word.strip_prefix(name))
+                    .unwrap_or("40")
             };
-            format!("{indent}view {size}")
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n";
+            let (width, height) = (size("width="), size("height="));
+            replaced += 1;
+            control += &line[..indent(line)];
+            control += &format!("view width={width} height={height}\n");
+        } else {
+            control += line;
+            control.push('\n');
+        }
+    }
     assert!(replaced >= 5, "the control must remove every image kind");
     fs::write(source.join("app.contract"), control).unwrap();
     let mut errors = vec![];
@@ -94,7 +98,7 @@ fn feature_bytes_follow_the_image_plan() -> Result<()> {
         ("images-control", source.join("app.contract")),
         ("images", root().join("apps/apple-images/app.contract")),
     ] {
-        match build::build_app_from(
+        match build::build_app_core_from(
             Options {
                 simulator: false,
                 development: false,

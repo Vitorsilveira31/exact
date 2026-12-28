@@ -91,5 +91,7 @@ pub fn configure(command: &mut std::process::Command, root: &Path) {
         .env("HOME", root)
         .env("KOTLINC", root.join("kotlin/bin/kotlinc"))
         .env_remove("KOTLIN_STDLIB")
+        .env_remove("EXACT_TS_TOOLS_DIR")
+        .env_remove("XDG_CACHE_HOME")
         .env("PATH", root.join("bin"));
 }

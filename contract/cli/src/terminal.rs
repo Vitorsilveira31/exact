@@ -65,6 +65,10 @@ fn says(value: &Expr, word: &str) -> bool {
     value.walk().any(has)
 }
 
+pub(crate) fn no_interval_progress(target: &str) -> String {
+    format!("`{target}` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.")
+}
+
 /// What to write for a target that cuts a line only at its end.
 pub(crate) fn no_middle_ellipsis(target: &str) -> String {
     format!("`{target}` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow=\"ellipsis\"`.")
@@ -73,6 +77,16 @@ pub(crate) fn no_middle_ellipsis(target: &str) -> String {
 /// What to write for a target that does not know the box around a corner.
 pub(crate) fn no_concentric_corner(target: &str) -> String {
     format!("`{target}` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.")
+}
+
+/// What to write for a target whose host does not report the display's corners yet.
+pub(crate) fn no_display_corner(target: &str) -> String {
+    format!("`{target}` does not report the corner radius of the display yet, so it has no `env(-exact-display-corner-radius)`. Write a length of your own there, such as `border-radius=44`, or `border-radius=\"-exact-concentric\"` for a box in a card with round corners.")
+}
+
+/// What to write for a target that cannot put room between lines.
+pub(crate) fn no_line_gap(target: &str) -> String {
+    format!("`{target}` cannot put room between lines that keep their height. Write a height for every line, such as `line-height=1.5`.")
 }
 
 /// Tags with no terminal form, and why.
@@ -181,6 +195,14 @@ impl Scope<'_> {
 
     fn check_attrs(&self, tag: &str, attrs: &[Attr], errors: &mut Vec<CompileError>) {
         for a in attrs {
+            if tag == "progress" && a.name == "start" {
+                errors.push(refusal(
+                    "terminal-refused",
+                    no_interval_progress("terminal"),
+                    a.span,
+                ));
+                continue;
+            }
             let Some(AttrTarget::Styles(rows)) = attr_valued(&a.name, &a.value) else {
                 continue;
             };

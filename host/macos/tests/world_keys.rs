@@ -17,9 +17,15 @@ fn world_keys_name_modifiers_and_the_keypad() {
         "private let macKeyCodeTable",
         "\n@MainActor private func selectionTabOrigin",
     );
-    let keys = between(world, "  static func worldKey", "\n  func drainOutputs");
+    let keys = between(
+        world,
+        "  static func worldKey",
+        "\n  func drainWorldOutputs",
+    );
     // Keep each table and lookup private to its file so all variants compile together.
-    let table = table.replace("func macKeyCodeToW3C", "private func macKeyCodeToW3C");
+    let table = table
+        .replace("func macKeyCodeToW3C", "private func macKeyCodeToW3C")
+        .replace("func macModifier", "private func macModifier");
     let source = format!("import AppKit\n{table}\nenum MacWorldView {{\n{keys}}}\n");
     let dir = tempfile::tempdir().unwrap();
     let mut compiler = Command::new("xcrun");
@@ -48,7 +54,7 @@ fn world_keys_name_modifiers_and_the_keypad() {
         "  override func keyUp",
         "\n  private func postPointer",
     );
-    let send = between(world, "  func sendKeyEvent", "\n  func drainOutputs");
+    let send = between(world, "  func sendKeyEvent", "\n  func drainWorldOutputs");
     let session = &world[world.find("extension SessionView").unwrap()..];
     add(
         "MacWorldView",
@@ -59,8 +65,8 @@ fn world_keys_name_modifiers_and_the_keypad() {
     );
     for (name, from, to) in [
         ("DigitRow", "\"Numpad\\(i)\"", "\"Digit\\(i)\""),
-        ("HeldSide", "flags.rawValue & bit != 0", "true"),
-        ("HeldCaps", "flags.contains(.capsLock)", "true"),
+        ("HeldSide", "flags.rawValue & side != 0", "true"),
+        ("HeldCaps", "(.capsLock, 0)", "(.shift, 0)"),
     ] {
         assert!(source.contains(from), "{from}");
         add(

@@ -1,0 +1,10 @@
+check = "cargo test -p exact-uniform-text"
+
+gate = false
+platform = "linux"
+
+package = "exact-uniform-text"
+
+paths = ["uniform/text", "layout/api/src", "text/tables/src"]
+
+reason = "The uniform renderer's shaper gives a browser's widths for the same font, a text cut where it may be keeps its glyphs, and a glyph's mask is the area inside its outline (LLP 1172.023.007 D4)."

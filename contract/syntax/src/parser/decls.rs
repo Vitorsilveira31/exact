@@ -101,6 +101,15 @@ impl Parser<'_> {
                 ),
             );
         }
+        if self.at_punct(":") {
+            return self.err(
+                "syntax-expected-newline",
+                format!(
+                    "a mutation's first line takes no `:`, and `on failed(e):` goes under it, {}",
+                    names::ON_FAILED
+                ),
+            );
+        }
         let failed = if self.clause_ahead("on", &mut continued) {
             let at = self.bump();
             self.expect_word("failed")?;
@@ -123,6 +132,15 @@ impl Parser<'_> {
                 });
             }
             self.expect_punct(")")?;
+            if self.at_punct(":") && !matches!(self.peek2(), TokenKind::Newline) {
+                return self.err(
+                    "syntax-expected-newline",
+                    format!(
+                        "the actions of `on failed(e):` go on the next lines, {}",
+                        names::ON_FAILED
+                    ),
+                );
+            }
             let (requires, body) = self.action_body(at)?;
             let handler = format!("@failed:{name}");
             actions.push(Action {

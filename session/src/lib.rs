@@ -47,8 +47,10 @@ pub mod client;
 #[cfg(test)]
 mod close_tests;
 mod condition;
+mod connection;
 mod directories;
 pub mod edit;
+mod executable;
 mod handles;
 mod hosts;
 mod observed;
@@ -57,12 +59,13 @@ mod origin;
 mod origin_tests;
 mod paint_requests;
 pub mod request_json;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod scripts;
+mod serve;
 mod startup;
 mod state;
 pub mod test_driver;
 mod test_faults;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
-mod test_http;
 mod test_value;
 mod waiting;
 
@@ -70,12 +73,16 @@ pub use carried::{
     built as built_carrier, AppCarriers, CarrierChannel, CarrierStarts, Carrying, Issued,
     ModuleWorker, Starts,
 };
-use directories::{canonical_destination, ignore_session_root, socket_at, under_session_root};
+use connection::{refused, Closing, CLOSED};
+use directories::{canonical_destination, ignore_session_root, under_session_root};
 pub use directories::{default_dir, id, socket};
 pub use hosts::Hosts;
+use serve::serve;
 pub use start_deferred as start_web;
 use startup::{app_calls, start_chosen};
-pub use startup::{compiles, start_app, start_app_verifying, start_app_with_data, start_deferred};
+pub use startup::{
+    compiles, start_app, start_app_for, start_app_verifying, start_app_with_data, start_deferred,
+};
 use test_driver::CompileMode;
 use waiting::{admission_answer, missed, next_live_reading, Waiting};
 /// The verifier reads the app from disk and cannot move the session's checkpoint.
@@ -88,21 +95,30 @@ pub type Launch = Box<dyn Fn(&Path) -> Result<Box<dyn exact_session_host::Host>,
 
 pub use exact_session_api as api;
 
-use api::{send, Code, Op, Refused, Reply, Request};
-use exact_core_engine::{Compiled, CoreEngine, TestStream};
-use exact_engine_api::{Arrival, Call, Calls, Engine, Event, TestClock, Verdict, ViewportSample};
+#[cfg(unix)]
+use api::{send, Request};
+use api::{Code, Op, Refused, Reply};
+use exact_core_engine::{Compiled, CoreEngine, StreamTurn};
+use exact_engine_api::{Arrival, Call, Engine, Event, TestClock, Verdict, ViewportSample};
 use exact_scene::{Side, Tables, TextColour};
 use exact_style::StyleRead;
-use std::collections::BTreeMap;
-use std::io::{self, BufRead, BufReader};
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, RecvTimeoutError as Woke};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
+#[cfg(unix)]
+use std::{
+    collections::BTreeMap,
+    io::{BufRead, BufReader},
+    os::unix::{
+        fs::MetadataExt,
+        net::{UnixListener, UnixStream},
+    },
+    sync::atomic::Ordering,
+};
 
 /// A copy of the app directory `from` at `to`, without any session's state under `.exact`,
 /// for a host whose edits must change its own copy and not the session's files.
@@ -155,6 +171,11 @@ pub trait Resolved {
     fn named(&self, name: &str) -> Result<Vec<u32>, String> {
         self.read_engine().named_controls(name)
     }
+    /// The name, the button and whether it is disabled, of each action offered on this node.
+    fn element_actions(&self, node: u32) -> Result<Vec<(String, u32, bool)>, String> {
+        let actions = self.read_engine().element_actions(node)?;
+        Ok((actions.into_iter().map(|a| (a.name, a.button, a.disabled))).collect())
+    }
     /// The scene as a whole snapshot would carry it; none before the app has a root.
     fn resolved(&self) -> Result<Option<Tables>, String> {
         self.read_engine().walk()
@@ -175,11 +196,16 @@ pub trait Resolved {
 pub trait Carries: Engine {
     /// Change one host fact for an authored test.
     fn test_preference(&mut self, name: &str, value: &str) -> Verdict;
+    /// Read `persist` state from `store` at the first open, as a relaunched app does.
+    fn keep_settings(&mut self, _store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {}
     /// Drain the calls released since the last drain.
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>>;
     /// Dispatch a development carrier's typing and report the accepting field's policy.
     fn dispatch_type(&mut self, test_id: &str, text: String) -> Result<Option<bool>, Verdict>;
-    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict;
+    fn test_stream(&mut self, cap: &Self::Capability, event: &StreamTurn) -> Verdict;
+    fn stream_changes(&mut self, _replay_one: bool) -> Verdict {
+        Verdict::AppRefused
+    }
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String>;
     /// Commit an authored size, fold and safe area in one layout transaction.
     fn test_viewport(&mut self, sample: ViewportSample) -> Verdict;
@@ -249,8 +275,12 @@ pub trait Carries: Engine {
 }
 
 impl Carries for CoreEngine {
-    fn test_stream(&mut self, cap: &Self::Capability, event: &TestStream) -> Verdict {
-        CoreEngine::test_stream(self, cap, event)
+    fn test_stream(&mut self, cap: &Self::Capability, event: &StreamTurn) -> Verdict {
+        CoreEngine::stream_turn(self, cap, event)
+    }
+
+    fn stream_changes(&mut self, replay_one: bool) -> Verdict {
+        CoreEngine::stream_changes(self, replay_one)
     }
 
     fn test_clock(&mut self, step: TestClock) -> Result<Option<TestClock>, String> {
@@ -316,8 +346,12 @@ impl Carries for CoreEngine {
         CoreEngine::restore_scene_generation(self, generation)
     }
 
+    fn keep_settings(&mut self, store: std::sync::Arc<dyn exact_core_plan::RootSettings>) {
+        self.set_root_settings(store)
+    }
+
     fn take_calls(&mut self) -> Vec<Call<Self::Capability>> {
-        Calls::take_calls(self)
+        CoreEngine::take_test_calls(self)
     }
 
     fn deliver_recorded(
@@ -489,7 +523,8 @@ struct Begun {
     hosts: Hosts,
     inbox: mpsc::Receiver<Msg>,
     tell: mpsc::Sender<Msg>,
-    ending: Ending,
+    #[cfg(unix)]
+    ending: Option<Ending>,
 }
 
 impl Begun {
@@ -515,7 +550,12 @@ impl Begun {
         carried: Option<carried::Hostless>,
     ) -> Live {
         let name = self.dir.file_name().unwrap_or_default().to_string_lossy();
-        let mut state = state::State::new(engine, make, self.app.as_deref(), name.into_owned());
+        let mut state =
+            state::State::with_lazy_sources(engine, make, self.app.as_deref(), name.into_owned());
+        state.mode = self.compile_mode;
+        if let CompileMode::Development | CompileMode::DevelopmentFor(_) = self.compile_mode {
+            state.read_sources();
+        }
         if let Some(faults) = &self.test_faults {
             state.enable_test_work(&faults.lock());
         }
@@ -614,6 +654,11 @@ impl<E: Carries + Resolved + Provenance> SessionEngine for Local<E> {
         }
     }
     fn settle(&mut self, faults: Option<&test_faults::Faults>) -> bool {
+        if let Some(faults) = faults {
+            if let Some(text) = self.state.engine.read_engine().copied_text() {
+                faults.lock().copied = Some(text.to_owned());
+            }
+        }
         // A fixture reply can change state before the presenter stop reaches the driver.
         if faults.is_none()
             || self
@@ -671,6 +716,19 @@ fn begin_prepared<F>(
 where
     F: FnOnce(Begun, Ready) + Send + 'static,
 {
+    begin_session(app, dir, hosts, false, prepare)
+}
+
+fn begin_session<F>(
+    app: Option<&Path>,
+    dir: &Path,
+    hosts: Hosts,
+    private: bool,
+    prepare: impl FnOnce(Option<&Path>) -> Result<F, String>,
+) -> Result<Started, String>
+where
+    F: FnOnce(Begun, Ready) + Send + 'static,
+{
     let at = |e| format!("{}: {e}", dir.display());
     let dir = canonical_destination(dir).map_err(at)?;
     match dir.metadata() {
@@ -680,8 +738,17 @@ where
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(at(e)),
         _ => {}
     }
-    let path = socket_at(&dir);
-    if UnixStream::connect(&path).is_ok() {
+    #[cfg(not(unix))]
+    if !private {
+        return Err("A resident session needs macOS or Linux.".into());
+    }
+    #[cfg(unix)]
+    let path = (!private).then(|| directories::socket_at(&dir));
+    #[cfg(unix)]
+    if path
+        .as_ref()
+        .is_some_and(|path| UnixStream::connect(path).is_ok())
+    {
         return Ok(Started::Attached);
     }
     let app = app
@@ -695,15 +762,23 @@ where
         })
         .transpose()?;
     let body = prepare(app.as_deref())?;
-    let Some(listener) = claim(&path).map_err(|e| format!("{}: {e}", path.display()))? else {
-        return Ok(Started::Attached);
+    #[cfg(unix)]
+    let (ending, listener) = if let Some(path) = path {
+        let Some(listener) = claim(&path).map_err(|e| format!("{}: {e}", path.display()))? else {
+            return Ok(Started::Attached);
+        };
+        let paint = hosts
+            .carries_in_place_style("web")
+            .then(|| Arc::new(paint_requests::Ingress::new(app.as_deref())));
+        let closed = Arc::new(AtomicBool::new(false));
+        let ending = Ending(closed.clone(), path);
+        let listen = move |calls| connection::accept(listener, calls, closed, paint);
+        (Some(ending), Some(listen))
+    } else {
+        (None, None)
     };
     let (calls, inbox) = mpsc::channel::<Msg>();
     let (ready, built) = mpsc::channel();
-    let closed = Arc::new(AtomicBool::new(false));
-    let paint = hosts
-        .carries_in_place_style("web")
-        .then(|| Arc::new(paint_requests::Ingress::new(app.as_deref())));
     let begun = Begun {
         app,
         verifier: None,
@@ -713,23 +788,31 @@ where
         hosts,
         inbox,
         tell: calls.clone(),
-        ending: Ending(closed.clone(), path.clone()),
+        #[cfg(unix)]
+        ending,
     };
     let actor = std::thread::spawn(move || body(begun, ready));
     built
         .recv()
         .map_err(|_| "the engine panicked".to_string())??;
-    let handle_inbox = calls.clone();
-    let accept = std::thread::spawn(move || accept(listener, calls, closed, paint));
-    Ok(Started::New(Handle {
-        threads: vec![actor, accept],
-        inbox: handle_inbox,
-    }))
+    let mut threads = Vec::new();
+    threads.push(actor);
+    #[cfg(unix)]
+    if let Some(listen) = listener {
+        let inbox = calls.clone();
+        threads.push(std::thread::spawn(move || listen(inbox)));
+    }
+    let handle = Handle {
+        threads,
+        inbox: calls,
+    };
+    Ok(Started::New(handle))
 }
 
 /// Bind under a name of this call's own, then link the socket's name to it. A link fails
 /// when the name exists, so of two starts one serves and the other attaches. A name no
 /// session answers is removed, if it is still the file that did not answer, and tried again.
+#[cfg(unix)]
 fn claim(path: &Path) -> io::Result<Option<UnixListener>> {
     let nanos = (SystemTime::UNIX_EPOCH.elapsed()).map_or(0, |d| d.subsec_nanos());
     let own = path.with_extension(format!("{}.{nanos}", std::process::id()));
@@ -754,8 +837,10 @@ fn claim(path: &Path) -> io::Result<Option<UnixListener>> {
 
 /// The actor's end, however it ends: the socket goes, so the next start begins a session
 /// instead of attaching to a dead one, and the accept loop is woken to see it closed.
+#[cfg(unix)]
 struct Ending(Arc<AtomicBool>, PathBuf);
 
+#[cfg(unix)]
 impl Drop for Ending {
     fn drop(&mut self) {
         self.0.store(true, Ordering::SeqCst);
@@ -777,7 +862,9 @@ enum Msg {
         Arc<paint_requests::Permit>,
     ),
     Close(Closing),
+    #[cfg(unix)]
     Attach(usize, UnixStream),
+    #[cfg(unix)]
     Detach(usize),
     /// What the carrier of this generation said.
     Carried,
@@ -793,167 +880,6 @@ enum Msg {
     ),
 }
 
-fn accept(
-    listener: UnixListener,
-    calls: mpsc::Sender<Msg>,
-    closed: Arc<AtomicBool>,
-    paint: Option<Arc<paint_requests::Ingress>>,
-) {
-    for (id, stream) in listener.incoming().enumerate() {
-        if closed.load(Ordering::SeqCst) {
-            return;
-        }
-        let Ok(stream) = stream else { continue };
-        let calls = calls.clone();
-        let paint = paint.clone();
-        std::thread::spawn(move || {
-            connection(id, stream, &calls, paint.as_deref());
-            let _ = calls.send(Msg::Detach(id));
-        });
-    }
-}
-
-const CLOSED: &str = "the session has closed";
-
-fn refused(seq: u64, code: Code, message: &str) -> Reply {
-    let (checkpoint, result) = (String::new(), Err(Refused::new(code, message)));
-    Reply {
-        seq,
-        checkpoint,
-        result,
-    }
-}
-
-/// One client: each request in turn, refused unread when out of sequence.
-fn connection(
-    id: usize,
-    stream: UnixStream,
-    calls: &mpsc::Sender<Msg>,
-    paint: Option<&paint_requests::Ingress>,
-) {
-    let (Ok(mut out), Ok(closer)) = (stream.try_clone(), stream.try_clone()) else {
-        return;
-    };
-    if calls.send(Msg::Attach(id, closer)).is_err() {
-        let _ = send(&mut out, &refused(0, Code::Closed, CLOSED));
-        return;
-    }
-    let (mut lines, mut next, mut line) = (BufReader::new(stream), 1, String::new());
-    loop {
-        line.clear();
-        if !matches!(lines.read_line(&mut line), Ok(1..)) {
-            return;
-        }
-        let (seq, op) = match serde_json::from_str::<Request>(&line) {
-            Err(e) => (0, Err((Code::Malformed, format!("not a request: {e}")))),
-            Ok(r) if r.seq != next => {
-                let message = format!("request {} arrived where {next} was due", r.seq);
-                (r.seq, Err((Code::OutOfOrder, message)))
-            }
-            Ok(Request { seq, op: Op::Close }) => {
-                if let Some(paint) = paint {
-                    paint.barrier();
-                }
-                return close_connection(seq, out, lines.into_inner(), calls);
-            }
-            Ok(r) => {
-                next += 1;
-                (r.seq, Ok(r.op))
-            }
-        };
-        if line.capacity() > 64 * 1024 {
-            line = String::new();
-        }
-        let op = op.map_err(|(code, message)| Refused { code, message });
-        let (tell, told) = mpsc::channel();
-        let call = Msg::Call(seq, op, tell);
-        let sent = match paint {
-            Some(p) => p.send(calls, call),
-            None => calls.send(call),
-        };
-        let reply = sent
-            .ok()
-            .and_then(|()| told.recv().ok())
-            .unwrap_or_else(|| refused(seq, Code::Closed, CLOSED));
-        if send(&mut out, &reply).is_err() {
-            return;
-        }
-    }
-}
-
-const CLOSE_WRITE_BOUND: Duration = Duration::from_millis(250);
-
-struct Closing {
-    seq: u64,
-    tell: mpsc::Sender<Reply>,
-    written: mpsc::Receiver<()>,
-    stream: UnixStream,
-}
-
-impl Closing {
-    fn answer(self, reply: Reply) {
-        if self.tell.send(reply).is_err() {
-            return;
-        }
-        // Keep the resident alive until its final reply is flushed. A peer that stops
-        // reading can block the writer, so end that write when the wait expires.
-        let wait = |bound| self.written.recv_timeout(bound);
-        #[cfg(test)]
-        let result = close_tests::wait_for_write(CLOSE_WRITE_BOUND, wait);
-        #[cfg(not(test))]
-        let result = wait(CLOSE_WRITE_BOUND);
-        if result == Err(Woke::Timeout) {
-            let _ = self.stream.shutdown(std::net::Shutdown::Write);
-        }
-    }
-}
-
-fn close_connection(seq: u64, mut out: UnixStream, stream: UnixStream, calls: &mpsc::Sender<Msg>) {
-    let (tell, told) = mpsc::channel();
-    let (done, written) = mpsc::channel();
-    let close = Closing {
-        seq,
-        tell,
-        written,
-        stream,
-    };
-    let reply = calls
-        .send(Msg::Close(close))
-        .ok()
-        .and_then(|()| told.recv().ok())
-        .unwrap_or_else(|| refused(seq, Code::Closed, CLOSED));
-    #[cfg(test)]
-    if matches!(
-        reply.result,
-        Ok(api::Answer::Closed(_) | api::Answer::Unsaved { .. })
-    ) {
-        close_tests::before_write(&mut out);
-    }
-    if send(&mut out, &reply).is_ok() {
-        #[cfg(test)]
-        close_tests::flushed();
-        let _ = done.send(());
-    }
-}
-
-/// How long a reply waits for the carrier to answer the calls its request released.
-const HOLD: Duration = Duration::from_secs(30);
-
-/// A reply on the engine held while the carrier answers calls, so that a client reads the
-/// app with its calls settled; given when none is outstanding, or at its bound.
-struct Held {
-    seq: u64,
-    result: Result<api::Answer, Refused>,
-    by: Instant,
-    tell: mpsc::Sender<Reply>,
-}
-
-fn engine_checkpoint(local: &Option<Live>) -> String {
-    local
-        .as_ref()
-        .map_or_else(|| api::checkpoint(0, digest(0, b"")), |s| s.checkpoint())
-}
-
 fn is_web(name: &str) -> bool {
     name.split('#').next() == Some("web")
 }
@@ -962,394 +888,15 @@ fn is_ios(name: &str) -> bool {
     name.split('#').next() == Some("ios")
 }
 
-fn work_checkpoint(local: &Option<Live>, hosts: &hosts::Running, host: &str) -> String {
-    if is_web(host) || is_ios(host) {
-        hosts.checkpoint(host)
-    } else {
-        engine_checkpoint(local)
-    }
+/// The platform by this name, if `use … by platform` can name it.
+pub fn platform(name: &str) -> Option<&'static str> {
+    let mut known = contract::MODULE_TARGETS.iter().copied();
+    known.find(|&known| known == name)
 }
 
-/// The session's one thread that touches the engine.
-fn serve(begun: Begun, mut local: Option<Live>, demand: Option<&Deferred>) {
-    let inbox = &begun.inbox;
-    let mut hosts = hosts::Running::new(
-        begun.hosts.clone(),
-        &begun.dir,
-        begun.app.as_deref(),
-        Some(begun.tell.clone()),
-    );
-    let turns = |local: &Option<Live>| local.as_ref().map_or(0, |s| s.turns());
-    let (mut waiting, mut streams, mut closing) = (Vec::<Waiting>::new(), BTreeMap::new(), None);
-    let mut handles = handles::Handles::default();
-    let mut held = Vec::<Held>::new();
-    let reply = |checkpoint: String, seq, result| Reply {
-        seq,
-        checkpoint,
-        result,
-    };
-    loop {
-        let soonest = (waiting.iter().map(|w| w.next))
-            .chain(held.iter().map(|h| h.by))
-            .chain(handles.deadline())
-            .min();
-        let before = (turns(&local), hosts.sent);
-        let mut response = None;
-        let msg = match soonest {
-            Some(by) => inbox.recv_timeout(by.saturating_duration_since(Instant::now())),
-            None => inbox.recv().map_err(|_| Woke::Disconnected),
-        };
-        if let Ok(Msg::Call(seq, Ok(op), tell)) = &msg {
-            if local.is_none()
-                && handles::Handles::target(op).is_none()
-                && !matches!(op, Op::StartVerify(_) | Op::Handles | Op::WaitHandle { .. })
-            {
-                match demand.expect("deferred engine")(&begun) {
-                    Ok(engine) => local = Some(engine),
-                    Err(why) => {
-                        let error = Refused::new(
-                            Code::Engine,
-                            format!("the hostless engine refused the app: {why}"),
-                        );
-                        let _ = tell.send(reply(String::new(), *seq, Err(error)));
-                        continue;
-                    }
-                }
-            }
-        }
-
-        let checkpoint = |host: &str| work_checkpoint(&local, &hosts, host);
-        let fixed = || {
-            local
-                .as_ref()
-                .and_then(|s| s.fixed())
-                .map(|why| Refused::new(Code::EditRefused, why))
-        };
-        match msg {
-            Ok(Msg::Opened(handle, task, verdict, finished)) => {
-                hosts.adopt(*task);
-                handles.finish(&handle, verdict, finished)
-            }
-            Ok(Msg::Verified(handle, verdict, finished)) => {
-                handles.finish(&handle, verdict, finished)
-            }
-            Ok(Msg::Call(seq, Ok(Op::StartVerify(request)), tell)) => {
-                let result = handles
-                    .verify(
-                        begun.verifier.as_ref(),
-                        begun.app.as_deref(),
-                        hosts.dir(),
-                        request,
-                        hosts.owner(),
-                    )
-                    .map(api::Answer::Handle);
-                let _ = tell.send(reply(engine_checkpoint(&local), seq, result));
-            }
-            Ok(Msg::Call(seq, Ok(op), tell)) if handles.blocked(&op).is_some() => {
-                let err = Err(handles.blocked(&op).expect("blocked"));
-                let host = handles::Handles::target(&op).expect("blocked host");
-                let _ = tell.send(reply(checkpoint(host), seq, err));
-            }
-            Ok(Msg::Call(
-                seq,
-                Ok(op @ (Op::StartOpen { .. } | Op::StartLiveOpen { .. })),
-                tell,
-            )) => {
-                let (host, url, live) = match op {
-                    Op::StartOpen { host, url } => (host, url, false),
-                    Op::StartLiveOpen { host, url } => (host, url, true),
-                    _ => unreachable!(),
-                };
-                let checkpoint = checkpoint(&host);
-                let owner = hosts.owner();
-                let result = handles
-                    .start(&mut hosts, host, url, live, owner)
-                    .map(api::Answer::Handle);
-                let _ = tell.send(reply(checkpoint, seq, result));
-            }
-            Ok(Msg::Call(seq, Ok(Op::Handles), tell)) => {
-                let result = handles.list().map(api::Answer::Handles);
-                let _ = tell.send(reply(engine_checkpoint(&local), seq, result));
-            }
-            Ok(Msg::Call(seq, Ok(Op::WaitHandle { handle, within_ms }), tell)) => {
-                handles.wait(seq, handle, within_ms, tell, checkpoint)
-            }
-            Ok(Msg::Attach(id, stream)) => drop(streams.insert(id, stream)),
-            Ok(wake @ (Msg::Carried | Msg::Collected)) => {
-                if let Some(state) = local.as_mut() {
-                    state.wake(wake);
-                }
-            }
-            Ok(Msg::Hosted(name, key)) => hosts.hear(&name, &key, &mut waiting),
-            Ok(Msg::CheckHostJournal(name, index, sample, tell)) => {
-                let _ = tell.send(hosts.check_host_journal(&name, index, &sample));
-            }
-            Ok(Msg::Detach(id)) => drop(streams.remove(&id)),
-            Ok(Msg::Close(close)) => {
-                closing = Some(close);
-                break;
-            }
-            Ok(Msg::Call(
-                seq,
-                Ok(Op::Wait {
-                    mut until,
-                    within_ms,
-                    host,
-                }),
-                tell,
-            )) => {
-                let bound = Duration::from_millis(within_ms);
-                let by =
-                    (within_ms <= api::LONGEST_WAIT_MS).then(|| Instant::now().checked_add(bound));
-                let mut next = Instant::now();
-                let admitted = match host.as_deref() {
-                    Some(name) => hosts.admit_wait(name, &mut until),
-                    None => {
-                        let engine = local.as_mut().expect("engine wait");
-                        engine.admit_wait(&until).map(|()| None)
-                    }
-                };
-                let checkpoint = || {
-                    host.as_deref()
-                        .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h))
-                };
-                let once = within_ms == 0;
-                let by = by.flatten();
-                let first = match (admitted, by) {
-                    (Err(why), _) => Some(Err(why)),
-                    (Ok(Some(first)), Some(by)) => admission_answer(first, once, by, &mut next),
-                    _ => None,
-                };
-                match (first, by) {
-                    (Some(answer), _) => {
-                        let _ = tell.send(reply(checkpoint(), seq, answer));
-                    }
-                    (None, Some(by)) => {
-                        if let Some(faults) = &begun.test_faults {
-                            local
-                                .as_mut()
-                                .expect("test engine")
-                                .release_data(&until, faults);
-                        }
-                        waiting.push(Waiting {
-                            seq,
-                            host,
-                            next,
-                            until,
-                            by,
-                            once,
-                            tell,
-                        });
-                    }
-                    (_, None) => {
-                        let msg = format!(
-                            "a bound of {within_ms} ms is over {} ms",
-                            api::LONGEST_WAIT_MS
-                        );
-                        let _ = tell.send(reply(
-                            checkpoint(),
-                            seq,
-                            Err(Refused::new(Code::Malformed, msg)),
-                        ));
-                    }
-                }
-            }
-            Ok(Msg::Edit(seq, host, record, tell, permit)) => {
-                let result = match fixed().or_else(|| handles.blocked_host(&host)) {
-                    Some(why) => Err(why),
-                    None => hosts.checked_edit(&host, record, &permit),
-                };
-                let _ = tell.send(reply(hosts.checkpoint(&host), seq, result));
-            }
-            Ok(Msg::Call(seq, op, tell)) => {
-                let mut refused_host = None;
-                let op = op.and_then(|op| {
-                    if let Some(why) = fixed().filter(|_| origin::writes(&op)) {
-                        refused_host = handles::Handles::target(&op)
-                            .filter(|h| is_web(h))
-                            .map(str::to_owned);
-                        return Err(why);
-                    }
-                    Ok(op)
-                });
-                let (result, host) = match op {
-                    Ok(Op::Why(subject)) if subject.ends_with("/publication") => (
-                        Ok(api::Answer::Why(hosts.why_build(&subject).map(Box::new))),
-                        subject
-                            .strip_suffix("/publication")
-                            .filter(|h| is_web(h) || is_ios(h))
-                            .map(str::to_owned),
-                    ),
-                    Ok(Op::Selection {
-                        host: Some(host),
-                        query,
-                    }) => (hosts.selection(&host, query), Some(host)),
-                    Ok(Op::EditStyle {
-                        host: Some(host),
-                        test_id,
-                        property,
-                        value,
-                        expect,
-                    }) => (
-                        hosts.edit_style(&host, test_id, property, value, expect.as_deref(), None),
-                        Some(host),
-                    ),
-                    Ok(Op::EditHostToken {
-                        host,
-                        name,
-                        value,
-                        range,
-                    }) => {
-                        let rec = exact_session_host::Record::SetToken { name, value, range };
-                        (hosts.edit_token(&host, rec, None), Some(host))
-                    }
-                    Ok(Op::UndoHost { host, expect }) => {
-                        (hosts.undo(&host, expect.as_deref()), Some(host))
-                    }
-                    Ok(Op::Host { host, record }) => (hosts.record(&host, record), Some(host)),
-                    Ok(Op::ReopenHost { host, checkpoint }) => {
-                        (hosts.reopen(&host, &checkpoint), Some(host))
-                    }
-                    op => (
-                        op.and_then(|op| local.as_mut().expect("engine operation").handle(op)),
-                        refused_host,
-                    ),
-                };
-                response = Some((seq, result, host, tell));
-            }
-            Err(Woke::Timeout) => {}
-            Err(Woke::Disconnected) => break,
-        }
-        let quiet = local
-            .as_mut()
-            .is_none_or(|s| s.settle(begun.test_faults.as_ref()));
-        if let Some((seq, result, host, tell)) = response {
-            if host.is_none() && !quiet {
-                held.push(Held {
-                    seq,
-                    result,
-                    by: Instant::now() + HOLD,
-                    tell,
-                });
-            } else {
-                let checkpoint = (host.as_deref())
-                    .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h));
-                let _ = tell.send(reply(checkpoint, seq, result));
-            }
-        }
-        let now = Instant::now();
-        for h in held.extract_if(.., |h| quiet || h.by <= now) {
-            let _ = h
-                .tell
-                .send(reply(engine_checkpoint(&local), h.seq, h.result));
-        }
-        handles.wake(|host| work_checkpoint(&local, &hosts, host));
-        // Reading one wait can deliver a carrier reply after another wait was checked.
-        let mut observed = before;
-        loop {
-            let current = (turns(&local), hosts.sent);
-            let moved = current != observed;
-            let now = Instant::now();
-            waiting.retain_mut(|w| {
-                if let Some(host) = w.host.as_deref() {
-                    if let Some(busy) = handles.blocked_host(host) {
-                        if w.by > now {
-                            w.next = w.by;
-                            return true;
-                        }
-                        let _ = w.tell.send(reply(hosts.checkpoint(host), w.seq, Err(busy)));
-                        return false;
-                    }
-                }
-                // A deferred reply can finish the last call without committing a turn.
-                let data_ready = quiet && matches!(w.until, api::Until::TestData);
-                if !moved && !data_ready && w.next > now {
-                    return true;
-                }
-                let began = Instant::now();
-                let held = match &w.host {
-                    None => match local.as_mut().expect("engine wait").holds(&w.until) {
-                        Ok(seen) => hosts::Hold::Met(seen),
-                        Err(last) => hosts::Hold::Pending(last),
-                    },
-                    Some(host) => hosts.holds(host, &w.until, (!w.once).then_some(w.by)),
-                };
-                // On live time a reading that ends after the bound is the last one.
-                let live = w.host.as_deref().is_some_and(|host| hosts.live(host));
-                let now = if live { Instant::now() } else { now };
-                let answer = match held {
-                    hosts::Hold::Met(seen) => Ok(api::Answer::Held(seen)),
-                    hosts::Hold::Refused(refused) => Err(refused),
-                    hosts::Hold::Pending(last) if w.by <= now => Err(missed(&last)),
-                    hosts::Hold::Pending(_) => {
-                        w.next = if live {
-                            next_live_reading(began, now, w.by)
-                        } else {
-                            w.by
-                        };
-                        return true;
-                    }
-                };
-                let checkpoint = (w.host.as_deref())
-                    .map_or_else(|| engine_checkpoint(&local), |h| hosts.checkpoint(h));
-                let _ = w.tell.send(reply(checkpoint, w.seq, answer));
-                false
-            });
-            if hosts.sent == current.1 {
-                break;
-            }
-            observed = current;
-        }
-    }
-    handles.join();
-    for msg in inbox.try_iter() {
-        match msg {
-            Msg::Opened(handle, task, verdict, finished) => {
-                hosts.adopt(*task);
-                handles.finish(&handle, verdict, finished);
-            }
-            Msg::Verified(handle, verdict, finished) => handles.finish(&handle, verdict, finished),
-            _ => {}
-        }
-    }
-    if let Some(state) = &mut local {
-        state.close_board();
-    }
-    let ended = hosts.close();
-    for w in waiting {
-        let _ = w.tell.send(refused(w.seq, Code::Closed, CLOSED));
-    }
-    for h in held {
-        let _ = h
-            .tell
-            .send(reply(engine_checkpoint(&local), h.seq, h.result));
-    }
-    // Each connection reads its end and stops; a reply already given is still written.
-    for stream in streams.values() {
-        let _ = stream.shutdown(std::net::Shutdown::Read);
-    }
-    // A request arriving from here on is refused at once, and a client waiting on a
-    // handle is answered `Closed`, neither left to wait out the end.
-    drop(begun.inbox);
-    drop(handles);
-    let result = match local.as_mut().map(|s| s.end()).unwrap_or_default() {
-        left if left.unsaved > 0 || left.unstored_replies > 0 || left.store_close.is_some() => {
-            api::Answer::Unsaved {
-                hosts: ended,
-                ended: left,
-            }
-        }
-        _ => api::Answer::Closed(ended),
-    };
-    // The checkpoint after the end: the record's last turn, which the end's deliveries to
-    // the engine do not extend.
-    let checkpoint = local.map(|s| s.checkpoint()).unwrap_or_default();
-    drop(begun.ending);
-    if let Some(close) = closing {
-        let _ = std::fs::remove_dir(&begun.dir);
-        let reply = reply(checkpoint, close.seq, Ok(result));
-        close.answer(reply);
-    }
+/// The target whose files a page on `host` is built from.
+fn target_of(host: &str) -> Option<&'static str> {
+    platform(host.split('#').next()?)
 }
 
 fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Hostless {
@@ -1363,7 +910,11 @@ fn carry(starts: Result<Starts, String>, tell: mpsc::Sender<Msg>) -> carried::Ho
 pub fn close(dir: &Path) -> Result<api::Ended, Refused> {
     let client =
         client::Client::connect(dir).map_err(|e| Refused::new(Code::Closed, e.to_string()));
-    client?.call(Op::Close).map(|answer| match answer {
+    close_client(&client?)
+}
+
+fn close_client(client: &client::Client) -> Result<api::Ended, Refused> {
+    client.call(Op::Close).map(|answer| match answer {
         api::Answer::Unsaved { ended, .. } => ended,
         _ => api::Ended::default(),
     })

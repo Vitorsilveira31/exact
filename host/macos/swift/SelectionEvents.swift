@@ -5,7 +5,6 @@ import AppKit
 }
 
 @MainActor final class MacSelections {
-  weak var active: MacSelectionWatch?
   var revision: UInt64 = 0
 
   func post(
@@ -22,14 +21,10 @@ import AppKit
   }
 }
 
-@MainActor func refreshAppSelection(_ host: SessionView) {
-  if macMeasuresRanges { host.editorData.selections.active?.refresh() }
-}
-
 @MainActor final class MacSelectionWatch: NSObject {
   private weak var host: SessionView?
-  private weak var owner: NSView?
-  private weak var editor: NSTextView?
+  private(set) weak var owner: NSView?
+  private(set) weak var editor: NSTextView?
   private var id: UInt32 = 0
   private var generation: UInt32 = 0
   private var paragraph: Bool { macSelectsDocuments && owner is SceneTextView }
@@ -68,18 +63,6 @@ import AppKit
       object: editor)
   }
 
-  private func observeClips(_ editor: NSTextView?) {
-    guard macMeasuresRanges else { return }
-    let center = NotificationCenter.default
-    let name = NSView.boundsDidChangeNotification
-    center.removeObserver(self, name: name, object: nil)
-    guard let editor else { return }
-    for case let clip as NSClipView in sequence(first: editor as NSView, next: \.superview) {
-      clip.postsBoundsChangedNotifications = true
-      center.addObserver(self, selector: #selector(refresh), name: name, object: clip)
-    }
-  }
-
   private var current: Bool {
     guard let host, let owner, !host.retired,
       host.snapshot?.node(id)?.generation == generation,
@@ -96,7 +79,6 @@ import AppKit
     direction = "none"
     last = range
     saved = range
-    if macMeasuresRanges { refresh() }
   }
 
   // An input method can replace the character before the caret without moving it.
@@ -108,44 +90,48 @@ import AppKit
   }
 
   @objc func selectionChanged() {
+    macTextChanged(self)
     guard current, let editor else { return }
     guard !editor.hasMarkedText() else {
       changed = false
-      return refresh()
+      return
     }
     let range = editor.selectedRange()
     selected(range, direction: saved == range ? direction : "none")
   }
 
   func selected(_ range: NSRange, direction: String) {
+    macTextChanged(self)
     changed = changed || range != last || direction != self.direction
     self.direction = direction
     saved = range
     refresh()
   }
 
-  @objc func refresh() {
-    guard !scheduled, changed || macMeasuresRanges else { return }
+  func refresh() {
+    guard !scheduled, changed else { return }
     scheduled = true
     DispatchQueue.main.async { [weak self] in self?.send() }
   }
 
   private func send() {
     scheduled = false
-    guard current, let host, let scene = host.snapshot,
+    guard changed, current, let host, let scene = host.snapshot,
       let owner, let node = scene.node(id), host.acceptsMacEditor(node, scene)
-    else { return observeClips(nil) }
-    let active = editor != nil && editor?.window?.firstResponder === editor
+    else { return }
+    // The end of the composition reports the selection.
+    guard editor?.hasMarkedText() != true else {
+      changed = false
+      return
+    }
     let secure = owner is NSSecureTextField
-    let marked = editor?.hasMarkedText() == true
     let value = editor?.string ?? (owner as? NSTextField)?.stringValue ?? ""
     let range = editor?.selectedRange() ?? saved ?? NSRange()
     guard range.location != NSNotFound, NSMaxRange(range) <= value.utf16.count else { return }
-    let notify = changed && !marked
     var offsets = atomOffsets(owner, range)
     let source = (editor as? MacSelectionSource)?.sourceForSelection(&offsets) ?? value
     // The worker can have published the controlled echo before AppKit takes it.
-    if notify, macCoreOffMain, node.flags & SceneFlag.fieldInput != 0, !macEditsSettled(host),
+    if macCoreOffMain, node.flags & SceneFlag.fieldInput != 0, !macEditsSettled(host),
       !source.utf8.elementsEqual(scene.text(id).utf8), host.sessionError().isEmpty
     {
       scheduled = true
@@ -155,65 +141,50 @@ import AppKit
       return
     }
     changed = false
-    if !notify && !macMeasuresRanges { return }
-    let measured = !secure && (active || paragraph && range.length > 0)
-    observeClips(measured ? editor : nil)
-    if active { host.editorData.selections.active = self }
-    if notify { last = range }
+    last = range
     var record =
-      "\(offsets.location) \(NSMaxRange(offsets)) \(direction) \(notify ? "change" : "measure")"
-    if !marked, let editor, measured, macMeasuresRanges || paragraph {
+      "\(offsets.location) \(NSMaxRange(offsets)) \(direction) change" + macTextName(self)
+    if paragraph, let editor, range.length > 0 {
       for rect in bounds(editor, range, host) {
         record += " \(rect.minX) \(rect.minY) \(rect.width) \(rect.height)"
       }
     }
     record += "\n"
-    if !secure && !marked {
+    if !secure {
       record +=
         paragraph
         ? atomWords(owner, range, (value as NSString).substring(with: range)) : source
-    } else if marked {
-      record = "0 0 none measure\n"
     }
     host.editorData.selections.post(host, scene, node, .selectionchange, record)
   }
 
+  /// The boxes of the lines that show the selection.
   private func bounds(_ editor: NSTextView, _ range: NSRange, _ host: SessionView) -> [NSRect] {
-    guard !editor.isHiddenOrHasHiddenAncestor, let window = editor.window else { return [] }
-    let visible = editor.visibleRect
-    let canClip = paragraph && range.length > 0
-    var rects = [NSRect]()
-    func append(_ box: NSRect) -> Bool {
-      guard box.height > 0, visible.intersects(box.insetBy(dx: -0.5, dy: 0)) else { return canClip }
-      guard rects.count < 256 else { return false }
-      var local = box
-      if range.length == 0 { local.size.width = 0 }
-      rects.append(editor.convert(local, to: host))
-      return true
-    }
-    if editor.isFieldEditor {
-      var actual = NSRange()
-      let screen = editor.firstRect(forCharacterRange: range, actualRange: &actual)
-      guard actual == range else { return [] }
-      return append(editor.convert(window.convertFromScreen(screen), from: nil)) ? rects : []
-    }
-    guard let layout = editor.textLayoutManager, let content = layout.textContentManager,
+    guard !editor.isHiddenOrHasHiddenAncestor, editor.window != nil,
+      let layout = editor.textLayoutManager, let content = layout.textContentManager,
       let start = content.location(content.documentRange.location, offsetBy: range.location),
       let end = content.location(start, offsetBy: range.length),
       var span = NSTextRange(location: start, end: end)
     else { return [] }
     if let viewport = layout.textViewportLayoutController.viewportRange, !viewport.contains(span) {
-      guard canClip, let clip = span.intersection(viewport), !clip.isEmpty else { return [] }
+      guard let clip = span.intersection(viewport), !clip.isEmpty else { return [] }
       span = clip
     }
     let origin = editor.textContainerOrigin
-    var valid = true
+    let visible = editor.visibleRect
+    var rects = [NSRect]()
     layout.enumerateTextSegments(in: span, type: .selection, options: [.rangeNotRequired]) {
-      _, box, _, _ in
-      valid = append(box.offsetBy(dx: origin.x, dy: origin.y))
-      return valid
+      _, line, _, _ in
+      let box = line.offsetBy(dx: origin.x, dy: origin.y)
+      guard box.height > 0, visible.intersects(box.insetBy(dx: -0.5, dy: 0)) else { return true }
+      guard rects.count < 256 else {
+        rects = []
+        return false
+      }
+      rects.append(editor.convert(box, to: host))
+      return true
     }
-    return valid ? rects : []
+    return rects
   }
 }
 

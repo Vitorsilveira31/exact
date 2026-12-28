@@ -1233,3 +1233,74 @@ fn a_caption_alone_sets_the_minimum_width_before_its_percentage_margin() {
         assert_eq!(frames[1].x, 125 * 64 * margin / 10000);
     }
 }
+
+/// Cells of 25px and 40px in a table of 300px share its width. In a box that an edit makes a grid
+/// or a row they are items of their own widths, and in a table whose own `display` it changes they
+/// still have those, in an anonymous table. The numbers are Chromium's.
+#[test]
+fn cells_have_their_own_widths_once_the_box_around_them_is_no_table() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_factory(Some(driver_all_without_inline));
+    let (around, cells) = session
+        .turn(|t| {
+            let mut parent = None;
+            let mut around = vec![];
+            for (kind, style) in [
+                (LayoutKind::Container, StyleSite::default()),
+                (LayoutKind::Table, fixed_box(300, 10)),
+                (LayoutKind::TableBody, StyleSite::default()),
+                (LayoutKind::TableRow, StyleSite::default()),
+            ] {
+                let offer = parent.map_or(Constraints::new(320 * 64, 400 * 64), |_| {
+                    Constraints::default()
+                });
+                parent = Some(t.layout_node("", parent, kind, offer, style)?);
+                around.extend(parent);
+            }
+            let mut cell = |width| {
+                let kind = LayoutKind::TableCell;
+                t.layout_node(
+                    "",
+                    parent,
+                    kind,
+                    Constraints::default(),
+                    fixed_box(width, 10),
+                )
+            };
+            Ok((around, [cell(25)?, cell(40)?]))
+        })
+        .unwrap();
+    let widths = |session: &CoreSession| {
+        cells.map(|cell| {
+            session
+                .reader()
+                .get(cell)
+                .unwrap()
+                .layout
+                .unwrap()
+                .rect
+                .width
+                / 64
+        })
+    };
+    let in_the_table = widths(&session);
+    assert_eq!(
+        in_the_table.iter().sum::<i32>() / 10,
+        29,
+        "{in_the_table:?}"
+    );
+    for (edited, display) in [
+        (around[1], Display::Grid),
+        (around[2], Display::Grid),
+        (around[3], Display::Grid),
+        (around[3], Display::Flex),
+    ] {
+        for (value, expected) in [(Some(display), [25, 40]), (None, in_the_table)] {
+            let value = value.map(|display| StyleOperand::Value(StyleValue::Display(display)));
+            session
+                .turn(|t| t.set_style_value(edited, StylePropId::DISPLAY, value))
+                .unwrap();
+            assert_eq!(widths(&session), expected, "{display:?}");
+        }
+    }
+}

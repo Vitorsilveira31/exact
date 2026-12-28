@@ -44,10 +44,6 @@ impl std::fmt::Display for TypeError {
     }
 }
 
-/// At most this many refusals from one check: enough to repair a file in
-/// one pass, few enough to read.
-pub const MAX_REFUSALS: usize = 20;
-
 pub(crate) fn err<T>(
     id: &'static str,
     message: impl Into<String>,
@@ -95,8 +91,7 @@ impl Sink {
             }
         }
         let is_hole = e.id == "type-hole";
-        if (!is_hole && self.errors.len() >= MAX_REFUSALS)
-            || (!is_hole && !self.errors.is_empty() && e.dependent)
+        if (!is_hole && !self.errors.is_empty() && e.dependent)
             || self
                 .errors
                 .iter()

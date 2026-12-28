@@ -8,6 +8,7 @@ use super::{CompileError, Manifest};
 use contract_syntax::Span;
 use contract_types::strings::Strings;
 use exact_plan::i18n::{compile_message, Message};
+use exact_plan::strings::is_language_tag;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
@@ -75,7 +76,30 @@ pub(super) fn load_with_manifest(
     load_tables(app_root, manifest, None)
 }
 
-fn load_tables(
+/// The languages an app declares, the one it falls back to first: its string tables, or
+/// `lang` in `app.json` without tables.
+pub fn languages(app_root: &Path, manifest: &Manifest) -> Result<Vec<String>, String> {
+    let tables = load_with_manifest(app_root, manifest).map_err(|all| {
+        let all: Vec<_> = all.iter().map(ToString::to_string).collect();
+        all.join("\n")
+    })?;
+    Ok(match tables {
+        Some(strings) => {
+            let others = strings.tables.keys().filter(|name| **name != strings.base);
+            std::iter::once(&strings.base)
+                .chain(others)
+                .cloned()
+                .collect()
+        }
+        None => manifest.json["lang"]
+            .as_str()
+            .map(str::to_owned)
+            .into_iter()
+            .collect(),
+    })
+}
+
+pub(super) fn load_tables(
     app_root: &Path,
     manifest: &Manifest,
     mut policy: Option<&mut crate::workspace_policy::ActivePolicy>,
@@ -90,7 +114,7 @@ fn load_tables(
     };
     let declared = match manifest.json.pointer("/strings/base") {
         None => None,
-        Some(serde_json::Value::String(base)) if is_locale(base) => Some(base.clone()),
+        Some(serde_json::Value::String(base)) if is_language_tag(base) => Some(base.clone()),
         Some(_) => {
             return Err(vec![refusal(
                 "strings-base",
@@ -132,7 +156,7 @@ fn load_tables(
     let mut tables = BTreeMap::new();
     for path in &paths {
         let locale = path.file_stem().unwrap_or_default().to_string_lossy();
-        if !is_locale(&locale) {
+        if !is_language_tag(&locale) {
             errors.push(refusal(
                 "strings-locale",
                 path,
@@ -243,7 +267,6 @@ fn load_tables(
         }
     }
     if !errors.is_empty() {
-        errors.truncate(super::MAX_DIAGNOSTICS);
         return Err(errors);
     }
     Ok(Some(Arc::new(Strings { base, tables })))
@@ -263,14 +286,4 @@ fn read_table(
         .iter()
         .map(|(key, text)| Ok((key.clone(), text.as_str().ok_or_else(flat)?.to_owned())))
         .collect()
-}
-
-/// `language(-subtag)*`, the shape a host reports (LLP 1027.000.000).
-fn is_locale(tag: &str) -> bool {
-    let mut subtags = tag.split('-');
-    let language = subtags.next().unwrap_or_default();
-    (2..=8).contains(&language.len())
-        && language.bytes().all(|b| b.is_ascii_alphabetic())
-        && subtags
-            .all(|s| (1..=8).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_alphanumeric()))
 }

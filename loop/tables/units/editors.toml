@@ -1,0 +1,17 @@
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "cargo test --locked -p contract-lower --test editor_grammars && cargo test --locked -p exact-zed && bun test editors/vscode/vscode.test.mjs"
+
+builds = "Build exact, which the VS Code client starts, and the test packages."
+
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+
+package = "exact-zed"
+
+paths = ["editors", "cli/src/ops/lsp", "cli/src/ops/lsp.rs", "contract/lower/src/editor_grammar.rs", "contract/lower/tests/editor_grammars.rs", "tools/browser/paths.mjs"]
+
+requires = ["command -v bun"]
+
+reason = "The VS Code client runs the built server: a mistake is reported and cleared, a dead server starts again at most three times and an untrusted workspace starts none. The committed grammars and parser match what the compiler tables generate, and the parser colours each tag that opens a block. The Zed extension compiles for wasm32-wasip2 where that target is installed. Contract lowering also checks the grammars when its vocabulary changes."

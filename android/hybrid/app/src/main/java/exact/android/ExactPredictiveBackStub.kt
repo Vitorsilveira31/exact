@@ -38,6 +38,9 @@ internal object ExactPredictiveBack {
         val borderAlpha: Float = 0f,
         val incomingTxPx: Float = 0f,
         val incomingScale: Float = 1f,
+        val outgoingAlpha: Float = 1f,
+        val incomingAlpha: Float = 1f,
+        val over: Boolean = false,
     )
 
     fun isReducedMotion(): Boolean = false
@@ -77,7 +80,18 @@ internal class PredictiveBackController {
     val phase: ExactPredictiveBack.Phase = ExactPredictiveBack.Phase.IDLE
     val inProgress get() = false
     val isActive: Boolean = false
+    val sliding get() = false
+    val slidesOver get() = false
+    val leavesOver get() = false
+    val leavesTo get() = 0
+    val followed get() = 0
+    val incomingNodeIds get() = SceneNode.EMPTY_INTS
+    val easedProgress get() = 0f
+    var fades = false
+    val coveredNodeId get() = 0
+    val incomingNodeId get() = 0
     val outgoingNodeId: Int = 0
+    val movingNodeId get() = 0
     val lastInvokedExpectedVisit: Long = ExactPredictiveBack.UNSET_VISIT
     val swipeEdge: Int = ExactPredictiveBack.EDGE_LEFT
     val commitExitProgress: Float = 0f
@@ -93,6 +107,19 @@ internal class PredictiveBackController {
         reducedMotion: Boolean,
         hasOpenDialog: Boolean,
         renderConflict: Boolean = false,
+    ): Boolean = false
+
+    fun leavingPage(scene: SceneState, removed: IntArray, density: Float): SceneNode? = null
+    fun forgetLeavingPage() {}
+
+    fun onPagesChanged(
+        scene: SceneState,
+        still: Boolean,
+        density: Float,
+        widthPx: Float,
+        heightPx: Float,
+        nowMs: Long,
+        grows: Boolean = true,
     ): Boolean = false
 
     fun suppressVisualPreviewKeepSwipe() {}
@@ -139,6 +166,8 @@ internal class ExactPredictiveBackRenderer(
     onStep: () -> Unit,
 ) {
     val stepRunnable: Runnable = Runnable {}
+    val recording get() = false
+    var takesTouch = false
 
     fun drawIncomingPreview(
         canvas: Canvas,
@@ -179,7 +208,20 @@ internal class ExactPredictiveBackRenderer(
         pb: PredictiveBackController,
     ) {}
 
-    fun discardExitSnapshot() {}
+    fun discardExitSnapshot(resized: Boolean = false) {}
+
+    fun drawOver(canvas: Canvas, scene: SceneState, page: Int, frame: ExactPredictiveBack.StackFrame) {}
+
+    fun recordLeaving(
+        scene: SceneState,
+        page: SceneNode,
+        widthPx: Float,
+        heightPx: Float,
+        isDarkMode: Boolean,
+        over: Boolean,
+        drawBody: (Canvas) -> Unit,
+    ) {}
+    fun settleLeaving(shows: Boolean) {}
 }
 
 internal object Api34PredictiveBack {
@@ -190,3 +232,5 @@ internal object Api34PredictiveBack {
         onInvoked: () -> Unit,
     ): OnBackInvokedCallback = OnBackInvokedCallback { onInvoked() }
 }
+
+internal fun SceneState.isDrawn(node: SceneNode): Boolean = true

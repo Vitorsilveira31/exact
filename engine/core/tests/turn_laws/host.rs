@@ -143,6 +143,8 @@ fn leading(kind: LeadingKind) -> u8 {
         LeadingKind::Number => 2 | 4,
         LeadingKind::Points => 2 | 8,
         LeadingKind::Normal => 2 | 16,
+        LeadingKind::FallbackGap => 32,
+        LeadingKind::Gap => 2 | 32,
     }
 }
 
@@ -176,7 +178,7 @@ pub fn read(s: &CoreSession) -> Scene {
             let style = s.computed_style(n.id);
             let border = style.as_deref().and_then(resolved);
             let text = l.text;
-            let shown = text != Default::default() || l.relative || l.appearance != 0;
+            let shown = text != Default::default() || l.relative() || l.appearance != 0;
             let ink = u8::from(text.role_ink()) << 3 | u8::from(text.paired_ink()) << 4;
             let face = text.face;
             let mask = u8::from(face.family != 0)
@@ -191,7 +193,7 @@ pub fn read(s: &CoreSession) -> Scene {
                 | u8::from(text.size(0).to_bits() != 0) << 5
                 | u8::from(text.aligned()) << 6
                 | u8::from(mask != 0) << 7;
-            let appearance = l.appearance | u8::from(l.relative) << 2;
+            let appearance = l.appearance | u8::from(l.relative()) << 2;
             let start = text.start;
             Frame {
                 parent: l.parent.map(|p| (p.slot, p.generation)),
@@ -203,7 +205,7 @@ pub fn read(s: &CoreSession) -> Scene {
                     precise => precise,
                 },
                 color: l.color,
-                direction: l.direction as u8,
+                direction: l.direction() as u8,
                 display: l.display as u8,
                 presentation: shown.then_some((flags, text.alignment, appearance, text.weight)),
                 start: (shown && start != Default::default()).then_some((

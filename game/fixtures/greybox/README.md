@@ -408,3 +408,29 @@ the share of pixels with any RGB channel at 255. `rms_delta` is the root
 mean square change in luma since the mark. It includes intentional motion,
 lighting changes and any HUD inside the rectangle. Check contrast alongside
 the change so blurring the entire picture cannot win a comparison.
+
+## Drive Grey Box from a platform loop
+
+From the repository root, run the example on a desktop with Rust installed.
+
+```sh
+cargo run --locked --manifest-path game/Cargo.toml -p exact-game-greybox --example platform_loop
+```
+
+[The example](examples/platform_loop.rs) supplies a clock, a recording device
+and two successive surface IDs. It prints the record a HUD would read,
+`{"beacons":{"beacons":1}}` after the player lights the beacon. The recorder
+validates the commands without opening a window. Windows still needs a
+presentation adapter and a Contract HUD.
+
+Run platform callbacks and handle Pause and Resume in the outer loop.
+A command queued for the next game tick cannot resume a stopped clock.
+The example uses `Interrupt` and `Restore` for the pause menu. If the OS
+also interrupts the game, send those events only when the first reason to
+pause appears or the last one clears.
+
+Keep the same world while replacing a surface. Send `Hide` to stop time and
+release held controls, retire the old target, attach the new one, update
+the view and send `Show`. Reserve `Detach` for closing the mount. The
+recorder replies immediately. On a real device, wait for outstanding work
+on the old target to finish before releasing it.

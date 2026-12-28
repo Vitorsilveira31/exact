@@ -211,8 +211,9 @@ fn acceptance(seed: Option<Seed>) -> Vec<&'static str> {
         verb: "open",
         host: Some("web"),
         target: Some("/".into()),
+        more: vec![],
         flags: [("handle", false), ("live", false)].into_iter().collect(),
-        args: Default::default(),
+        args: [("target", None)].into(),
         argv: vec![],
         cwd: blocking_app,
     });
@@ -531,6 +532,7 @@ fn verify_waits_past_a_missed_wait_for_the_walks_own_verdict() {
         )],
     };
     let replies = [
+        Ok(Answer::VerifierExecutable(true)),
         Ok(Answer::Handle(serde_json::from_value(walk).unwrap())),
         Err(Refused::new(Code::Missed, "not within the bound")),
         Err(Refused::new(Code::Missed, "not within the bound")),
@@ -541,7 +543,7 @@ fn verify_waits_past_a_missed_wait_for_the_walks_own_verdict() {
         let mut from = std::io::BufReader::new(to.try_clone().unwrap());
         for (seq, result) in (1..).zip(replies) {
             let request: api::Request = api::receive(&mut from).unwrap().unwrap();
-            if seq > 1 {
+            if seq > 2 {
                 assert_eq!(
                     request.op,
                     Op::WaitHandle {
@@ -569,6 +571,72 @@ fn verify_waits_past_a_missed_wait_for_the_walks_own_verdict() {
     let outcome: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(output.status.code(), Some(1), "{outcome}");
     assert_eq!(outcome["findings"][0]["id"], "verify.false");
+}
+
+/// This test's process serves the session, so `exact` is another program.
+#[test]
+fn verify_refuses_a_session_of_another_program_and_leaves_its_work() {
+    let scratch = verify_app("verify-program");
+    let app = scratch.0.canonicalize().unwrap();
+    let dir = exact_session::default_dir(&app).unwrap();
+    let hosts = Hosts::default().carrier("web", Arc::new(|_, _| Err("no host".into())));
+    let served = app.clone();
+    exact_session::start_with(&dir, move || exact_session::core_engine(&served), hosts).unwrap();
+    let client = Client::connect(&dir).unwrap();
+    let open = Op::StartOpen {
+        host: "web".into(),
+        url: "/".into(),
+    };
+    client.call(open).unwrap();
+
+    let refused = support::exact(&app, &["verify"]).unwrap();
+    assert_verify_refused(&refused);
+    let Answer::Handles(left) = client.call(Op::Handles).unwrap() else {
+        panic!("no handles")
+    };
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].kind, "open", "{left:?}");
+    exact_session::close(&dir).unwrap();
+}
+
+#[test]
+fn verify_starts_no_walk_in_a_session_that_does_not_know_the_question() {
+    use exact_session::api::{self, Reply};
+    let scratch = verify_app("verify-unknown");
+    let app = &scratch.0.canonicalize().unwrap();
+    let socket = exact_session::socket(&exact_session::default_dir(app).unwrap());
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let session = std::thread::spawn(move || {
+        let (mut to, _) = listener.accept().unwrap();
+        let mut from = std::io::BufReader::new(to.try_clone().unwrap());
+        let mut asked = vec![];
+        while let Ok(Some(request)) = api::receive::<api::Request>(&mut from) {
+            asked.push(request.op);
+            let reply = Reply {
+                seq: 0,
+                checkpoint: String::new(),
+                result: Err(Refused::new(Code::Malformed, "not a request")),
+            };
+            api::send(&mut to, &reply).unwrap();
+        }
+        asked
+    });
+    let refused = support::exact(app, &["verify"]).unwrap();
+    assert_verify_refused(&refused);
+    let asked = session.join().unwrap();
+    assert!(
+        matches!(asked[..], [Op::VerifierExecutable { .. }]),
+        "{asked:?}"
+    );
+}
+
+fn assert_verify_refused(outcome: &serde_json::Value) {
+    assert_eq!(outcome["exit_code"], 1, "{outcome}");
+    let finding = &outcome["findings"][0];
+    assert_eq!(finding["id"], "session.refused", "{outcome}");
+    let fix = &finding["fixes"][0];
+    assert_eq!(fix["action"]["argv"], json!(["exact", "close"]));
+    assert_eq!(fix["applicability"], "none");
 }
 
 #[test]

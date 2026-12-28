@@ -65,6 +65,10 @@ struct Column {
 }
 impl Column {
     fn new(n: usize, unequal: bool, gap: bool, scroll: bool) -> Self {
+        Self::mounted((0..n).map(|i| text(i, unequal).to_owned()), gap, scroll)
+    }
+    fn mounted(rows: impl ExactSizeIterator<Item = String>, gap: bool, scroll: bool) -> Self {
+        let n = rows.len();
         let mut s = CoreSession::new(1);
         s.set_layout_driver(Some(exact_core_layout::driver_flex_without_inline()));
         let (column, root) = s
@@ -113,7 +117,7 @@ impl Column {
             })
             .unwrap();
         let mut c = Self { session: s, column };
-        c.apply((0..n).map(|i| insert(i, i, text(i, unequal))).collect());
+        c.apply(rows.enumerate().map(|(i, t)| insert(i, i, &t)).collect());
         if scroll {
             let port = c
                 .session
@@ -257,21 +261,43 @@ fn bounded(questions: u64, work: u64, changed: usize) -> bool {
     questions <= 6 + 2 * changed as u64 && work <= 64 + 2 * changed as u64
 }
 
+/// The bound that `counted_column_edits` holds each edit to refuses the work of a whole layout.
 #[test]
-fn resuming_a_column_one_list_length_early_is_refused() {
-    let n = 100;
-    let mut c = Column::new(n, false, false, false);
-    c.apply(vec![insert(n, n, "new")]);
-    let counts = c.session.layout_counters();
-    assert!(
-        bounded(counts.solver_questions, counts.solver_work, 0),
-        "tail insert {counts:?}"
-    );
-    assert!(!bounded(
-        counts.solver_questions,
-        counts.solver_work + n as u64,
-        0
-    ));
+fn a_late_edit_matches_a_whole_layout_for_less_work() {
+    let (n, at) = (100, 98);
+    for unequal in [false, true] {
+        let longer = text(at, unequal).repeat(6);
+        let mut edited = Column::new(n, unequal, true, false);
+        let id = edited.id(at);
+        edited.apply(vec![KeyedEdit::Update {
+            id,
+            fields: fields(at, &longer),
+        }]);
+        let rows = (0..n).map(|i| {
+            if i == at {
+                longer.clone()
+            } else {
+                text(i, unequal).to_owned()
+            }
+        });
+        let whole = Column::mounted(rows, true, false);
+        for i in 0..n {
+            let rect = edited.rect(edited.id(i));
+            assert!(rect.is_some());
+            assert_eq!(rect, whole.rect(whole.id(i)), "row {i}");
+        }
+        let (edit, all) = (
+            edited.session.layout_counters(),
+            whole.session.layout_counters(),
+        );
+        // The edited row grows and the one after it moves.
+        assert!(
+            bounded(edit.solver_questions, edit.solver_work, 2),
+            "late edit {edit:?}"
+        );
+        assert!(!bounded(0, all.solver_work, 2), "{all:?}");
+        assert!(!bounded(all.solver_questions, 0, 2), "{all:?}");
+    }
 }
 
 #[test]

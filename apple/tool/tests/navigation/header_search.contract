@@ -1,0 +1,48 @@
+routes nav:
+  home "/"
+component App:
+  state query = ""
+  state scope = "here"
+  state turns = ""
+  state settled = "none"
+  state cancels = 0
+  state keep = false
+  state bare = false
+  action edit(value: string):
+    query = value
+  action choose(value: string):
+    scope = value
+  action searching(event: ToggleEvent):
+    turns = `${turns} ${event.newState}`
+    settled = query
+  action leave:
+    cancels = cancels + 1
+    if keep:
+      preventDefault()
+  action done:
+    keep = false
+    close("words")
+  action keepQuery:
+    keep = true
+    close("words")
+  action hide:
+    bare = true
+  view:
+    main navigationBack="" width="100%" height="100%" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar=(bare ? "none" : "auto") navigationScroll="words-list" width="100%" height="100%":
+          header:
+            h1 "Words"
+            input id="words" type="search" value=query input=edit toggle=searching cancel=leave aria-label="Search"
+            select value=scope change=choose aria-controls="words" aria-label="Search in" toolbarPlacement="search":
+              option "Here" value="here"
+              option "Everywhere" value="everywhere"
+          scroll id="words-list" flex=1 min-height=0 width="100%":
+            text `Query: ${query}`
+            text `Scope: ${scope}`
+            text `Turns:${turns}`
+            text `Settled: ${settled}`
+            text `Cancels: ${cancels}`
+            button "Done" press=done
+            button "Keep" press=keepQuery
+            button "Hide" press=hide

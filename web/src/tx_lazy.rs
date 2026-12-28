@@ -9,6 +9,7 @@
 //! compact synchronous capture-phase Wake-Up Door preserves 0-RTT inline delivery (zero extra
 //! HTTP requests on Safari/4G) while eliminating cold load JS execution and waking
 //! synchronously on the first user gesture (or settled pre-launched route request).
+use crate::tx_opt::{door_address, open_address};
 use crate::{census::Census, plan::Plan, resource::range_rows::plain_label};
 use crate::{
     control_emission::{optional, pick},
@@ -34,12 +35,13 @@ const SHARED_EXTERNAL_MIN_DOCS: usize = 4;
 pub(crate) struct Boot {
     pub cold: bool,
     pub early_actions: bool,
+    pub early_choices: bool,
     pub widget_press: bool,
     pub disclosure: bool,
     /// The view reads the address, and the document serves every path of a pattern.
     pub reads_address: bool,
     pub pattern: bool,
-    /// The document has a queue for its own script, which stays in it.
+    /// The document keeps early presses or choices for its own script, which stays in it.
     pub queued: bool,
     // Bytes after the split marker, then after its loader once the shim is installed.
     pub split: Option<usize>,
@@ -91,7 +93,7 @@ impl Boot {
         init
     }
 
-    pub fn body(self, raw: &str, external: bool) -> Option<String> {
+    pub fn body(self, raw: &str, external: bool, plan: &Plan) -> Option<String> {
         fn remove(body: &mut String, at: usize, expected: &str) -> Option<()> {
             body.get(at..)?.strip_prefix(expected)?;
             body.replace_range(at..at + expected.len(), "");
@@ -122,6 +124,10 @@ impl Boot {
                 .get(span.end..end)?
                 .replacen("===routeAddress()", "===initUrl", 1);
             body.replace_range(span.start..end, &(replacement + &restore));
+            // The door does this as the page opens.
+            let open = open_address(plan);
+            let at = start + body.get(start..span.start)?.find(open)?;
+            remove(&mut body, at, open)?;
         } else if self.session_len != 0 {
             // Only the initializer uses the opening address. Fragment changes compare the live URL.
             let mut session = raw.get(start..end)?.replacen(
@@ -224,14 +230,8 @@ pub(crate) fn maybe_wrap_documents(
                     .boot
                     .nav_span()
                     .map(|span| cand.boot.initializer(&raw_body[span]));
-                let wrapped = apply_external_wrap(
-                    html,
-                    &cand,
-                    boot_path,
-                    sri,
-                    init.as_deref(),
-                    plan.uses_mouse_offsets(),
-                );
+                let wrapped =
+                    apply_external_wrap(html, &cand, boot_path, sri, init.as_deref(), plan);
                 pending.insert(cand.file, wrapped.into_bytes());
                 pending
                     .entry(boot_path.clone())
@@ -353,10 +353,12 @@ pub(crate) fn can_wait_for_input(plan: &Plan) -> bool {
         && plan.sequences.is_empty()
         // Upgrade the initial textarea before the first gesture.
         && !plan.facts.replies.upgrades()
+        // The first gesture is too late to paint the text it opens with.
+        && !crate::decorations::used(plan)
         && !plan.facts.drawings.enabled()
         && !plan.facts.media.enabled()
         && !plan.facts.modules.enabled()
-        && !crate::window_mode::enabled(plan)
+        && !crate::window_mode::repaints(plan)
         // The page asks for the reader's language as it opens.
         && !crate::texts::loads(plan)
         && !crate::commands::selected(plan).locale
@@ -424,7 +426,7 @@ fn build_wrap_payload(
         return None;
     }
     let is_startup = boot.startup.is_some();
-    let mut boot_body = boot.body(raw_body, external)?;
+    let mut boot_body = boot.body(raw_body, external, plan)?;
     let mut first_link = String::from("wake().nav?.(e);");
     let ret_tail = if boot.nav.is_some() {
         let scroll = crate::route_scroll::link_scroll(plan, "u");
@@ -449,12 +451,30 @@ fn build_wrap_payload(
         match (boot.reads_address, boot.pattern) {
             (true, true) => "if(!aw)wake();".to_owned(),
             (true, false) => format!("if(!aw&&(location.search||location.hash||({known})))wake();"),
-            (false, _) => format!("if(!aw&&({known}))wake();"),
+            // The router arrives with the first link, unless a reserved name in the address is to be
+            // checked.
+            (false, _) => {
+                let checks = if boot.nav.is_some() {
+                    "location.search||"
+                } else {
+                    // The markup shows the tab that the path alone opens.
+                    pick(
+                        boot.split.is_some()
+                            && crate::routes::tab_contexts(plan)
+                            && crate::active::reached(plan).shows_stack(),
+                        r"/(^|&)_(context=|outlet\.)/.test(new URLSearchParams(location.search))||",
+                    )
+                };
+                format!("if(!aw&&({checks}({known})))wake();")
+            }
         }
     });
     // The first gesture can reach the recorder before the wake listeners exist.
     let queued = pick(boot.early_actions, "if(r._log?.length)wake();");
-    let resume = format!("{queued}{resume}");
+    // A choice waits for no press: the page can show what depends on it.
+    let chosen = pick(boot.early_choices, "if(r._picks?.wake)wake();");
+    let resume = format!("{queued}{chosen}{resume}");
+    let address = door_address(plan, boot.nav.is_some());
     if external {
         let kept_wake = match kept_prefix {
             Some(prefix) if is_startup => format!(
@@ -473,7 +493,7 @@ const ed=r._ed;delete r._ed;if(ed)for(const[n,k]of ed)dirty.set(n,k);\
 for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wake();{on_settle}{resume}"
         );
         let ext_body = build_lazy_door_body(
-            "const r=document.body,iu=location.pathname+location.search;",
+            &format!("const r=document.body,{address}"),
             &boot_body,
             &settle_hook,
             &first_link,
@@ -495,7 +515,7 @@ for(const it of eq)q.push(it);{kept_wake}if({kept_check}eq.length||dirty.size)wa
     }
 
     let door_body = build_lazy_door_body(
-        "const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();",
+        &format!("const s=document.currentScript,r=s.parentElement,{address}s.remove();"),
         &boot_body,
         &resume,
         &first_link,
@@ -520,48 +540,49 @@ fn apply_external_wrap(
     boot_path: &str,
     sri: &str,
     nav_init: Option<&str>,
-    offsets: bool,
+    plan: &Plan,
 ) -> String {
-    let capture_door = "const s=document.currentScript,r=s.parentElement;s.remove();\
-const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal};\
-r.addEventListener('click',e=>{const t=e.target?.closest?.('/*buttons*/');\
-if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);},sig);\
-r.addEventListener('submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);},sig);\
+    const CAPTURE: &str = "const s=document.currentScript,r=s.parentElement;s.replaceWith('');\
+const q=r._eq=[],dirty=r._ed=new Map(),ac=r._eac=new AbortController(),sig={capture:1,signal:ac.signal},/*listen*/;\
+on(r,'click',e=>{const t=e.target?.closest?.('/*buttons*/');\
+if(!t||/*closed*/)return;e.preventDefault();e.stopPropagation();/*point*/q.push([0,t,e]);});\
+on(r,'submit',e=>{if(!e.target)return;e.preventDefault();e.stopPropagation();q.push([1,e.target,e]);});\
 const mk=e=>{const t=e.target;if(t?.matches?.('input,textarea,select')){/*note*/}};\
-r.addEventListener('input',mk,sig);r.addEventListener('change',mk,sig);";
-    use std::fmt::Write;
-    let removed = cand.script_end - cand.script_start;
-    let mut out = String::with_capacity(html.len() - removed + 920 + nav_init.map_or(0, str::len));
-    let head = &html[..cand.body.start];
-    if let Some(close) = head.rfind("</head>") {
-        out.push_str(&head[..close]);
-        write!(out, r#"<link rel="preload" as="script" fetchpriority="high" href="/{boot_path}" integrity="{sri}">"#).unwrap();
-        out.push_str(&head[close..]);
-    } else {
-        out.push_str(head);
-    }
-    out.push_str(
-        &capture_door
-            .replace("/*buttons*/", &buttons(cand.boot))
-            .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
-            .replace("/*point*/", &crate::active::events::hold_point(offsets)),
-    );
+on(r,'input',mk);on(r,'change',mk);";
+    let closed = crate::control::Inert::for_plan(plan).closest("t", crate::tx_wake::CLOSED_OR_LINK);
+    let mut door = CAPTURE
+        .replace("/*buttons*/", &buttons(cand.boot))
+        .replace("/*listen*/", crate::tx_wake::LISTEN)
+        .replace("/*note*/", crate::tx_wake::NOTE_EDIT)
+        .replace(
+            "/*point*/",
+            &crate::active::events::hold_point(plan.uses_mouse_offsets()),
+        )
+        .replace("/*closed*/", &closed);
     if let Some(init) = nav_init {
         let init = if cand.boot.wrapped_shape {
             &init["routeShape(".len()..init.len() - 1]
         } else {
             init
         };
-        write!(out, "r._ir=initUrl=>({init});").unwrap();
+        door.push_str(&format!("r._ir=initUrl=>({init});"));
     }
-    out.push_str(&html[cand.body.end..cand.script_end]);
-    write!(
-        out,
-        r#"<script defer src="/{boot_path}" integrity="{sri}"></script>"#
-    )
-    .unwrap();
-    out.push_str(&html[cand.script_end..]);
-    out
+    let door = format!("<script>(()=>{{{door}}})();</script>");
+    let before = &html[..cand.script_start];
+    let (head, body) = before.split_at(before.rfind("</head>").unwrap_or(0));
+    let preload = optional(!head.is_empty(), || {
+        format!(
+            r#"<link rel="preload" as="script" fetchpriority="high" href="/{boot_path}" integrity="{sri}">"#
+        )
+    });
+    // The page can stall before its end, so the door stands before the first control. The recorder
+    // of an admitted page stands there already and keeps what the fields held at each press.
+    let open = body.find("<body").filter(|_| !cand.boot.early_actions);
+    let open = open.and_then(|at| Some(at + body[at..].find('>')? + 1));
+    let (open, markup) = body.split_at(open.unwrap_or(body.len()));
+    let script = format!(r#"<script defer src="/{boot_path}" integrity="{sri}"></script>"#);
+    let after = &html[cand.script_end..];
+    [head, &preload, open, &door, markup, &script, after].concat()
 }
 
 #[cfg(test)]
@@ -610,9 +631,14 @@ fn build_lazy_door_body(
     boot: Boot,
     plan: &Plan,
 ) -> String {
-    use crate::tx_wake::{HELD_EDITS, NOTE_EDIT};
+    use crate::tx_wake::{CLOSED, CLOSED_OR_LINK, HELD_EDITS, LISTEN, NOTE_EDIT};
     let replay = crate::tx_wake::replay(plan, held_clicks);
     let buttons = buttons(boot);
+    let inert = crate::control::Inert::for_plan(plan);
+    let (asleep, closed) = (
+        inert.closest("t", CLOSED_OR_LINK),
+        inert.closest("t", CLOSED),
+    );
     let external = crate::routes::external_guard(plan, "a");
     let warm = crate::routes::external_guard(plan, "e.target?.closest?.('a')");
     // Window capture can install the document listener before this same key reaches it.
@@ -635,7 +661,7 @@ fn build_lazy_door_body(
     // session, so the listener that wake installs cannot receive that event a second time.
     let tail = format!(
         "}}let api,aw=0;const dirty=new Map(),q=[],ac=new AbortController(),nv=globalThis.navigation,sig={{capture:1,signal:ac.signal}},\
-on=(t,e,f)=>t.addEventListener(e,f,sig),\
+{LISTEN},\
 stop=e=>{{e.preventDefault();e.stopPropagation();}},\
 inp='input,textarea,select',btn='{buttons}',\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{{bubbles:1,cancelable:1}}));\
@@ -649,11 +675,11 @@ on(r,'focusin',e=>{{if(e.target?.matches?.(inp))wake();}});\
 on({key_target},'keydown',e=>{{{warm}if({key_test})wake();}});\
 const mk=e=>{{const t=e.target;if(t?.matches?.(inp)){{{NOTE_EDIT}{begin}wake();{end}}}}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;{toggle}{point}wake();\
-if(!r.contains(t)||t.closest('[inert],:disabled:not(fieldset)'))stop(e);}});\
+on(r,'click',e=>{{const t=e.target?.closest?.(btn);if(!t||{asleep})return;{toggle}{point}wake();\
+if(!r.contains(t)||{closed})stop(e);}});\
 on(r,'submit',e=>{{if(!e.target)return;stop(e);q.push([1,e.target]);wake();}});\
 sig.capture=0;if(nv){{\
-on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
+on(nv,'navigate',e=>{{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.formData||e.sourceElement?.formMethod==='post'||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
 const a=e.sourceElement?.closest('a');if(a?.matches('{native}'))return;\
 const u=new URL(e.destination.url);if(u.origin!==location.origin)return;{external}{first_link}}});\
 on(nv,'currententrychange',e=>{{if(!aw&&e.navigationType==='traverse')wake().ec?.(e);}});\
@@ -703,9 +729,17 @@ mod tests {
         // goes to the part that this link names. The commit places the others.
         let part = "scroll:u.hash?undefined:'manual'";
         assert!(!wrapped.contains(part));
-        let nav = "coldPatch=true;let nav=routeAddress();if(start.router)nav=start.router;";
-        let deferred = big_html.replacen("coldPatch=true;", nav, 1);
-        assert!(wrap_document(&plan, &deferred).0.contains(part));
+        let open = open_address(&plan);
+        let nav = format!(
+            "coldPatch=true;{open}let nav=routeAddress();if(start.router)nav=start.router;"
+        );
+        let deferred = big_html.replacen("coldPatch=true;", &nav, 1);
+        let (deferred, _) = wrap_document(&plan, &deferred);
+        assert!(deferred.contains(part));
+        // The door drops the undeclared query, so the session does not.
+        let (before, _) = deferred.split_once("function _boot(").unwrap();
+        assert!(before.contains(&door_address(&plan, true)));
+        assert!(!deferred.contains(open));
 
         // Startup route-request documents extract to SRI-verified external `<script defer>`.
         let mut startup_html = String::from(
@@ -728,6 +762,24 @@ mod tests {
             r#"<link rel="preload" as="script" fetchpriority="high" href="/{path}""#
         )));
         assert!(body.contains(&format!(r#"<script defer src="/{path}""#)));
+        // The page can stall behind a button, so the door that keeps a press stands before it.
+        assert!(body.starts_with("<body><script>(()=>{const s=document.currentScript"));
+
+        // A press in a modal dialog that escapes an inert part waits for the script too.
+        let dialog = contract::compile(
+            "component App:\n  view:\n    column inert=true:\n      dialog aria-label=\"Panel\":\n        text \"Hi\"\n",
+        )
+        .unwrap();
+        let (escaped, _) = wrap_document(&Plan::new(&dialog), &startup_html);
+        let nearest = "t.closest('[inert],dialog:modal')?.matches('[inert]')";
+        let asleep = format!("if(!t||(t.closest('a,:disabled:not(fieldset)')||{nearest}))return;");
+        assert!(escaped.contains(&asleep));
+        assert!(swrapped.contains("if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;"));
+        let (inline, _) = wrap_document(&Plan::new(&dialog), &big_html);
+        assert!(inline.contains(&asleep));
+        assert!(inline.contains(&format!(
+            "(t.closest(':disabled:not(fieldset)')||{nearest}))stop(e);"
+        )));
 
         let js_str = std::str::from_utf8(js_bytes).unwrap();
         assert!(js_str.contains(
@@ -863,6 +915,7 @@ document.currentScript.remove();let coldPatch=false;coldPatch=true;",
             );
             html.push_str(extra);
             html.push_str(&pad);
+            html.push_str(open_address(&plan));
             html.push_str(
                 "let nav=routeShape({tabs:[[\"doc\",[[1,\"doc\",routeAddress(),\"doc\",[\"",
             );

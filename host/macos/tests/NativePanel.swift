@@ -19,7 +19,7 @@ final class PanelModule: ExactModule {
         owner, props, events in
         Panel(owner, props["phase"]!, events)
       },
-      "later-panel": ExactNativeFactory(for: PanelModule.self) { owner, _, events in
+      "route-panel": ExactNativeFactory(for: PanelModule.self) { owner, _, events in
         Panel(owner, "later", events)
       },
     ]
@@ -40,7 +40,9 @@ final class PanelModule: ExactModule {
     if ProcessInfo.processInfo.arguments.contains("--close-at-quit") {
       let app = NSApp.delegate as! ExactMacAppDelegate
       let registry = app.windowRegistryStorage as! MacWindowRegistry
-      let auxiliary = registry.findWindow(sessionId: 2, targetId: nil)!
+      let auxiliary = NSApp.windows.compactMap { $0 as? ExactWindow }.first {
+        $0.sessionView?.isPrimaryWindow == false
+      }!
       auxiliary.close()
       precondition(registry.liveCount == 1)
     }
@@ -96,7 +98,7 @@ final class Panel: ExactNativeInstance {
   }
 
   private var primaryWindow: SessionView {
-    NSApp.windows.compactMap { $0.contentView as? SessionView }.first(where: \.isPrimaryWindow)!
+    owner.context.displayView as! SessionView
   }
 
   override func setProps(_ props: [String: String]) throws {
@@ -121,6 +123,53 @@ final class Panel: ExactNativeInstance {
     }
     owner.updated = true
     try checkRebinding()
+    try checkRoutes()
+  }
+
+  private func checkRoutes() throws {
+    let container = NSView(frame: box.bounds)
+    let context = owner.context
+    try context.setRoute("/hud/one", in: container)
+    let child = container.subviews.first as! SessionView
+    precondition(child.appHandle != nil && child.appHandle == primaryWindow.appHandle)
+    precondition(child.rootedWindow && !child.isPrimaryWindow)
+    try context.setRoute("/hud/one", in: container)
+    try context.setRoute("/hud/two", in: container)
+    precondition(container.subviews == [child])
+    precondition(stringBytes { exact_session_url(child.session, $0) } == "/hud/two")
+    try context.setRoute("/guarded", in: container)
+    precondition(stringBytes { exact_session_url(child.session, $0) } == "/locked")
+    try context.setRoute("/hud/two", in: container)
+    let nested = ExactModuleContext()
+    nested.displayView = child
+    for (source, path) in [(nested, "/hud/one"), (context, "/missing")] {
+      do {
+        try source.setRoute(path, in: NSView())
+        preconditionFailure("unexpected mount")
+      } catch {}
+    }
+    let id = child.testIds.first { $0.value == "reading" }!.key
+    let generation = child.snapshot!.node(id)!.generation
+    let reply = ExactReply { _ in
+      precondition(!child.postNativeViewInput(id, generation, .message, "stale"))
+    }
+    try context.setRoute(nil, in: container)
+    try context.setRoute(nil, in: container)
+    precondition(container.subviews.isEmpty && child.retired)
+    reply.fail("late")
+    precondition(child.superview == nil)
+
+    let lease = ExactModuleContext()
+    lease.displayView = primaryWindow
+    try lease.setRoute("/hud/one", in: container)
+    let old = container.subviews.first as! SessionView
+    let next = exact_app_auth_epoch(primaryWindow.appHandle) + 1
+    precondition(checkEmbeddedRoutes(primaryWindow, epoch: next))
+    precondition(old.retired && container.subviews.isEmpty)
+    try lease.setRoute("/hud/two", in: container)
+    let replacement = container.subviews.first as! SessionView
+    lease.close()
+    precondition(replacement.retired && container.subviews.isEmpty)
   }
 
   private func checkAnimations() {

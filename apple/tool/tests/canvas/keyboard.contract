@@ -1,0 +1,17 @@
+component App:
+  state log = ""
+  state open = true
+  action hear(key: string):
+    log = `${log}${key}|`
+  action enter:
+    focus("terminal")
+  action toggle(e: ToggleEvent):
+    open = e.newState == "open"
+  view:
+    column width="100%" height="100%":
+      text `Log ${log}`
+      button "Enter" press=enter
+      details open=open toggle=toggle:
+        summary "Section"
+        canvas testId="inner" surface=rectangle(40, "#202020") tabindex=0 keydown=hear inputmode="text" aria-label="Inner" width="100%" height=40
+      canvas id="terminal" testId="terminal" surface=rectangle(40, "#202020") tabindex=0 keydown=hear inputmode="text" aria-label="Terminal" width="100%" flex=1

@@ -48,8 +48,9 @@ pub(crate) fn package(
     .with_version_env()?;
     let expected = resolve_expectations(&opts)?;
     if assets.is_some() {
-        check_resources(stage, plan.ok_or("Missing Android plan")?, installed)?;
-        link(sdk, dir, &expected, &opts)?;
+        let plan = plan.ok_or("Missing Android plan")?;
+        check_resources(stage, plan, installed)?;
+        link(sdk, dir, &expected, &opts, plan)?;
     } else {
         let pack = stage.ok_or("Missing Android stage")?;
         io(
@@ -60,7 +61,7 @@ pub(crate) fn package(
     let from_host_jars = assemble(sdk, stage, dir, assets, plan, expected.min_sdk)?;
     if stage.is_some() {
         let apk = io(fs::read(dir.join("aligned.apk")), "read aligned APK")?;
-        let archive = hybrid_directory(Cursor::new(&apk))?;
+        let archive = hybrid_directory(Cursor::new(&apk), 4)?;
         let entries = archive.entries(&apk, None, INVALID_ZIP);
         let exports = sdk.dynamic_exports(&dir.join("payload").join(HYBRID_LIB), "read exports")?;
         crate::windows_host::check_host_api(entries, &exports, expected.min_sdk, from_host_jars)?;
@@ -236,20 +237,24 @@ fn compile_only_classes(src: &Path) -> impl Iterator<Item = &'static str> {
     let placement = src.join("PlacementStub.kt").is_file();
     let commands =
         src.join("FieldCommandsStub.kt").is_file() && src.join("ListRevealsStub.kt").is_file();
-    "ImageEventsStubKt images/ImageResultsStubKt images/ImageDataStubKt images/ImageSizesStubKt images/ImageSizesStub
-        InlineControlsStubKt LinkRoleStubKt ExactControlsStubKt RoundedClipsStubKt VirtualHitTestStubKt
-        StatusBarStubKt BoxShadowStubKt HitSlopStubKt PressFeedbackStubKt TapPositionsStubKt
-        PressDetailStubKt ExactExternalLinkStubKt
-        SettingsStubKt WheelScrollStubKt ScrollSnapStubKt LayoutPanStubKt PopoverStubKt RouteSheetsStubKt TextBoxStubKt TextSelectionStubKt TextDecorationStubKt TextDecorationKt
-        ExactDocumentActivityStubKt orientation/ScreenActivityStubKt power/WakeActivityStubKt ShareStubKt HapticsStubKt OpenUrlStubKt ExactGradientsStubKt AppSchemeStubKt
-         SelectMenuStubKt ExactBackdropBlurStubKt CanvasEffectsKt
-         ExactPickerHostStubKt CaretStubKt CompositionStubKt FieldLengthStubKt FieldCommandsStubKt ProgressStubKt TogglesStubKt SliderStubKt ChildOrderStubKt MaterialBackdropStubKt SceneOverflowStubKt ListRevealsStubKt PlacementStubKt
-        FieldSchemeStubKt ExactDynamicPaletteStubKt
-         ExactLocalCallsStubKt ExactAudioHostStubKt ExactWallClockStubKt PreferredLanguagesStubKt OffsetWakeStubKt ExactPageStubKt PlayerReportsStubKt WindowSchemeStubKt MotionPreferenceStubKt KeyboardMotionStubKt KeyboardDismissalStubKt
-        RustSourcesStubKt
-         ExactNativeViewHostStubKt ExactFrameHostStubKt GrowingFieldStubKt InputEditTextStubKt DeliveryStubKt"
-        .split_whitespace()
-        .chain(src.join("ExactFrameHostStub.kt").is_file().then_some("ExactFrameHost"))
+    include_str!("../../../hybrid/compile/compile-only.txt")
+        .lines()
+        .map(|path| {
+            path.strip_suffix(".class")
+                .expect("compile-only class path")
+        })
+        .chain([
+            "images/ImageSizesStubKt",
+            "images/ImageSizesStub",
+            "ExactFrameHostStubKt",
+            "PlacementStubKt",
+            "ExactNativeViewHostStubKt",
+        ])
+        .chain(
+            src.join("ExactFrameHostStub.kt")
+                .is_file()
+                .then_some("ExactFrameHost"),
+        )
         .chain(placement.then_some("PlacementStub"))
         .chain(placement.then_some("PlacementNative"))
         .chain(commands.then_some("SceneCommandsKt"))
@@ -262,11 +267,28 @@ fn copy_dex(source: &Path, payload: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// List the app on a TV's home screen, with its banner, and require no touchscreen
+/// (<https://developer.android.com/training/tv/get-started/create>).
+pub(crate) fn with_television(manifest: &str) -> String {
+    const LAUNCHER: &str = r#"<category android:name="android.intent.category.LAUNCHER" />"#;
+    let leanback = LAUNCHER.replace("LAUNCHER", "LEANBACK_LAUNCHER");
+    manifest
+        .replacen(
+            "<application",
+            r#"<uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <application android:banner="@drawable/exact_tv_banner""#,
+            1,
+        )
+        .replacen(LAUNCHER, &format!("{LAUNCHER}{leanback}"), 1)
+}
+
 fn link(
     sdk: &Sdk,
     dir: &Path,
     expected: &HybridExpectation,
     opts: &HybridVerifyOptions,
+    plan: &Plan,
 ) -> Result<()> {
     let manifest = expected
         .manifest
@@ -281,21 +303,31 @@ fn link(
     let mut xml = hybrid_manifest(expected.min_sdk)
         .replace("EXACT_PACKAGE", &expected.package)
         .replace("EXACT_APP_NAME", &label);
+    if rtl_locale(plan) {
+        xml = with_rtl(&xml);
+    }
     let app = opts.app_dir.as_deref();
     let icon = stage_icon(
         app.ok_or("Missing Android app directory")?,
         &dir.join("icon"),
     )?;
+    if manifest.television() {
+        xml = with_television(&xml);
+    }
     if icon {
         let named = r#"<application android:icon="@mipmap/exact_app_icon""#;
         xml = xml.replacen("<application", named, 1);
+    }
+    crate::activity::stage_languages(plan, &dir.join("icon"), &mut xml)?;
+    let resources = icon || manifest.television() || plan.locales.len() > 1;
+    if resources {
         let mut compile = sdk.command(&sdk.aapt2);
         compile.current_dir(dir).args(["compile", "--dir", "icon"]);
         run(compile.args(["-o", "icon.zip"]), "compile the app icon")?;
     }
     write_manifest(dir, &xml)?;
     let mut command = manifest_link(sdk, dir);
-    command.args(icon.then_some("icon.zip"));
+    command.args(resources.then_some("icon.zip"));
     if let Some(code) = version.code {
         command.arg("--version-code").arg(code);
     }
@@ -325,7 +357,11 @@ fn check_plan(bytes: &[u8], plan: &Plan, installed: bool) -> Result<()> {
         let item = item?;
         match item.name {
             HYBRID_PLAN if stored.is_none() && item.method == 0 => stored = Some(item.data),
-            "AndroidManifest.xml" | "resources.arsc" | HYBRID_ADMISSION | HYBRID_LAUNCH_EXLS => {}
+            "AndroidManifest.xml"
+            | "resources.arsc"
+            | crate::activity::LOCALES
+            | HYBRID_ADMISSION
+            | HYBRID_LAUNCH_EXLS => {}
             name if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) => {}
             name => return Err(format!("Cannot relink Android host entry {name}")),
         }

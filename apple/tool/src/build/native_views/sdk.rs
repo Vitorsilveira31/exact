@@ -3,15 +3,21 @@ use super::local::Build;
 use crate::strings;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+mod binary;
+mod stage;
+pub(super) use stage::captures_source_location;
 
 pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
     crate::run_in(Path::new("."), program, args)
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct Graph {
+    extension: bool,
     packages: BTreeMap<String, PathBuf>,
     frameworks: BTreeMap<String, PathBuf>,
     bundles: BTreeMap<String, PathBuf>,
@@ -51,105 +57,24 @@ fn unique(map: &mut BTreeMap<String, PathBuf>, path: &Path, kind: &str) -> Resul
     Ok(())
 }
 
-// SwiftPM reports the root directory in packageKind. All other evaluated
-// fields, including deployment requirements, participate in the comparison.
-fn library_manifest(mut manifest: serde_json::Value, name: &str) -> Option<String> {
-    let empty = serde_json::Value::Array(Vec::new());
-    if manifest["dependencies"] != empty
-        || !manifest["cLanguageStandard"].is_null()
-        || !manifest["cxxLanguageStandard"].is_null()
-    {
-        return None;
-    }
-    let [product] = manifest["products"].as_array()?.as_slice() else {
-        return None;
-    };
-    if product["name"] != name
-        || product.get("settings").is_some_and(|s| s != &empty)
-        || !matches!(
-            product["type"]["library"][0].as_str()?,
-            "automatic" | "static"
-        )
-    {
-        return None;
-    }
-    for target in manifest["targets"].as_array()? {
-        if !matches!(target["type"].as_str()?, "regular" | "test")
-            || target["resources"] != empty
-            || target["settings"] != empty
-            || target["exclude"] != empty
-            || !target["publicHeadersPath"].is_null()
-            || !target["path"].is_null()
-            || !target["sources"].is_null()
-        {
-            return None;
-        }
-    }
-    manifest.as_object_mut()?.remove("packageKind");
-    Some(exact_apple_stamp::host_manifest::sha256_hex(
-        &serde_json::to_vec(&manifest).ok()?,
-    ))
-}
-
 impl Graph {
+    // A distinct SwiftPM root keeps app-only modules out of the extension's import path.
+    pub(super) fn widget(&self, name: &str) -> Result<Self, String> {
+        let key = name.to_ascii_lowercase();
+        let path = self.packages.get(&key)
+            .filter(|path| path.file_name() == Some(OsStr::new(name)))
+            .ok_or_else(|| format!(
+                "host.ios.widgetBundle.product names `{name}`. Use the exact name of a library under ios/SDK/ in a provider the app uses."
+            ))?;
+        Ok(Self {
+            extension: true,
+            packages: BTreeMap::from([(key, path.clone())]),
+            ..Self::default()
+        })
+    }
+
     pub(super) fn has_packages(&self) -> bool {
         !self.packages.is_empty()
-    }
-
-    /// Only a self-contained library can move with the provider. Leave the
-    /// original graph intact when SwiftPM needs inputs outside the snapshot.
-    pub(super) fn stage_library(
-        &mut self,
-        mut stage: impl FnMut(&Path, bool) -> crate::Result<PathBuf>,
-    ) -> Option<String> {
-        if self.packages.len() != 1 {
-            return None;
-        }
-        let package = self.packages.values_mut().next()?;
-        let scratch = tempfile::tempdir().ok()?;
-        let inspect = |dir: &Path| {
-            let output = crate::run_in(
-                dir,
-                "xcrun",
-                &strings(&[
-                    "swift",
-                    "package",
-                    "--scratch-path",
-                    scratch.path().to_str()?,
-                    "dump-package",
-                ]),
-            )
-            .ok()?;
-            library_manifest(
-                serde_json::from_str(&output).ok()?,
-                dir.file_name()?.to_str()?,
-            )
-        };
-        let digest = inspect(package)?;
-        let manifest = package.join("Package.swift");
-        let copy = stage(&manifest, false).ok()?;
-        let root = copy.parent()?;
-        let mut pending = vec![package.clone()];
-        while let Some(dir) = pending.pop() {
-            for path in entries(&dir).ok()? {
-                if path.is_dir() {
-                    pending.push(path);
-                } else if path != manifest {
-                    if dir != *package && path.extension()? != "swift" {
-                        return None;
-                    }
-                    stage(&path, dir != *package).ok()?;
-                }
-            }
-        }
-
-        // A manifest can compute its inputs from its location. Check that
-        // SwiftPM evaluates the same package before and after staging.
-        if digest != inspect(root)? {
-            return None;
-        }
-        *package = root.to_owned();
-        Some(digest)
     }
 
     pub(super) fn select(&mut self, provider: &Path) -> Result<(), String> {
@@ -233,6 +158,22 @@ impl Graph {
                 "-framework".into(),
                 path.file_stem().unwrap().to_string_lossy().into_owned(),
             ]);
+        }
+        self.copy_bundles(bundle)
+    }
+
+    /// The names of the providers' resource bundles.
+    pub(super) fn bundle_names(&self) -> impl Iterator<Item = &OsStr> {
+        self.bundles.values().filter_map(|path| path.file_name())
+    }
+
+    pub(super) fn copy_bundles(&self, bundle: &Path) -> Result<(), String> {
+        if self.extension && !self.bundles.is_empty() {
+            let existing = entries(bundle)?;
+            for name in self.bundle_names() {
+                reject_if!(existing.iter().any(|path| path.file_name().is_some_and(|file| file.eq_ignore_ascii_case(name))) =>
+                    "A widget resource already has the name {}. Rename it.", name.to_string_lossy());
+            }
         }
         for source in self.bundles.values() {
             let target = bundle.join(source.file_name().unwrap());
@@ -322,6 +263,14 @@ let package = Package(
             "--sdk",
             ctx.sdk,
         ]);
+        if self.extension {
+            args.extend(strings(&[
+                "-Xswiftc",
+                "-application-extension",
+                "-Xcc",
+                "-fapplication-extension",
+            ]));
+        }
         let swift_build = run("xcrun", &strings(&["swift", "build", "--help"]))
             .map_err(|e| format!("{e:?}"))?
             .contains("swiftbuild");
@@ -338,13 +287,16 @@ let package = Package(
         links.push(archive.display().to_string());
         // The static archive does not carry SwiftPM’s linker settings for C++ targets.
         links.extend(strings(&["-l", "c++"]));
-        self.resources(&bin)?;
+
         let mut search = vec!["-I".into(), bin.display().to_string()];
         if bin.join("Modules").is_dir() {
             search.extend(["-I".into(), bin.join("Modules").display().to_string()]);
         }
         // Older SwiftPM engines still build Swift products but emit no import graph.
-        return_if!(!swift_build => Ok(search));
+        if !swift_build {
+            self.resources(&bin)?;
+            return Ok(search);
+        }
         let pif = root.join(".build/manifest.pif");
         let manifest = fs::read(&pif).map_err(|e| {
             format!(
@@ -352,7 +304,17 @@ let package = Package(
                 pif.display()
             )
         })?;
-        imports(&manifest, ctx.sdk_name, &bin, &mut search, links).map_err(|e| {
+        imports(
+            self,
+            &root.join(".build"),
+            arch,
+            &manifest,
+            ctx.sdk_name,
+            &bin,
+            &mut search,
+            links,
+        )
+        .map_err(|e| {
             format!(
                 "read SwiftPM imports for {} from {}: {e}",
                 ctx.triple,
@@ -369,6 +331,9 @@ let package = Package(
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum PifObject {
+    Project {
+        contents: binary::Project,
+    },
     Target {
         contents: Target,
     },
@@ -380,6 +345,9 @@ enum PifObject {
 #[serde(rename_all = "camelCase")]
 struct Target {
     guid: String,
+    frameworks_build_phase: Option<binary::Phase>,
+    #[serde(default)]
+    build_phases: Vec<binary::Phase>,
     product_type_identifier: Option<String>,
     dependencies: Vec<Dependency>,
     build_configurations: Vec<Configuration>,
@@ -402,6 +370,8 @@ struct Filter {
 #[serde(rename_all = "camelCase")]
 struct Configuration {
     name: String,
+    #[serde(default)]
+    build_settings: BTreeMap<String, serde_json::Value>,
     imparted_build_properties: Properties,
 }
 
@@ -412,6 +382,9 @@ struct Properties {
 }
 
 fn imports(
+    graph: &mut Graph,
+    build: &Path,
+    arch: &str,
     manifest: &[u8],
     sdk: &str,
     bin: &Path,
@@ -435,9 +408,21 @@ fn imports(
         .ok_or("missing SwiftPM output directory")?
         .join(format!("Intermediates.noindex/GeneratedModuleMaps{suffix}"));
     let mut targets = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    let mut binaries = BTreeSet::new();
+    let selected = |filters: &[Filter]| {
+        filters.is_empty()
+            || filters.iter().any(|filter| {
+                filter.platform == platform && filter.environment.as_deref() == environment
+            })
+    };
     for object in serde_json::from_slice::<Vec<PifObject>>(manifest).map_err(|e| e.to_string())? {
-        if let PifObject::Target { contents } = object {
-            targets.insert(contents.guid.clone(), contents);
+        match object {
+            PifObject::Target { contents } => {
+                targets.insert(contents.guid.clone(), contents);
+            }
+            PifObject::Project { contents } => contents.group_tree.index(&mut paths),
+            PifObject::Other => {}
         }
     }
     let mut pending = vec!["PACKAGE-TARGET:ExactAppSDK"];
@@ -455,11 +440,7 @@ fn imports(
             continue;
         }
         for dep in target.dependencies.iter().rev() {
-            if dep.platform_filters.is_empty()
-                || dep.platform_filters.iter().any(|filter| {
-                    filter.platform == platform && filter.environment.as_deref() == environment
-                })
-            {
+            if selected(&dep.platform_filters) {
                 pending.push(&dep.guid);
             }
         }
@@ -468,6 +449,17 @@ fn imports(
             .iter()
             .find(|c| c.name == "Release")
             .ok_or_else(|| format!("missing SwiftPM Release settings for {id}"))?;
+        binaries.extend(target.binaries(&paths, selected));
+        if target.product_type_identifier.as_deref() == Some("com.apple.product-type.bundle") {
+            let name = release
+                .build_settings
+                .get("TARGET_NAME")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| format!("missing bundle name for {id}"))?;
+            let path = bin.join(format!("{name}.bundle"));
+            reject_if!(name.contains('/') || path.is_symlink() || !path.is_dir() => "expected SwiftPM bundle {}",path.display());
+            unique(&mut graph.bundles, &path, "resource bundle")?;
+        }
         for (key, value) in &release.imparted_build_properties.build_settings {
             let mut name = key.as_str();
             if let Some((base, filter)) = key.split_once("[__platform_filter=") {
@@ -486,6 +478,11 @@ fn imports(
                 apply_setting(name, flags, &generated, platform == "macos", search, links)?;
             }
         }
+    }
+    for path in binaries {
+        reject_if!(graph.extension => "Widget products cannot embed {}. Use a product without binary targets.",path.display());
+
+        graph.binary(path, build, arch, platform, environment)?;
     }
     Ok(())
 }
@@ -557,51 +554,6 @@ fn apply_setting(
 
 #[cfg(test)]
 #[test]
-fn seeded_simulator_library_needs_no_external_build_or_embedding_steps() {
-    use serde_json::json;
-    let manifest = json!({
-        "dependencies": [],
-        "products": [{"name":"MeterKit", "type":{"library":["automatic"]}}],
-        "targets": [{"type":"regular","resources":[],"settings":[],"exclude":[]}]
-    });
-    assert!(library_manifest(manifest.clone(), "MeterKit").is_some());
-    for (key, value) in [
-        ("cLanguageStandard", "c11"),
-        ("cxxLanguageStandard", "c++17"),
-    ] {
-        let mut changed = manifest.clone();
-        changed[key] = json!(value);
-        assert!(library_manifest(changed, "MeterKit").is_none(), "{key}");
-    }
-    assert!(library_manifest(manifest.clone(), "Other").is_none());
-    let mut configured = manifest.clone();
-    configured["products"][0]["settings"] = json!([{"tool":"swift"}]);
-    assert!(library_manifest(configured, "MeterKit").is_none());
-    let mut dynamic = manifest.clone();
-    dynamic["products"][0]["type"]["library"][0] = json!("dynamic");
-    assert!(library_manifest(dynamic, "MeterKit").is_none());
-    for (name, value) in [
-        ("type", json!("binary")),
-        ("type", json!("plugin")),
-        ("resources", json!([{"path":"Media"}])),
-        (
-            "settings",
-            json!([{"tool":"swift","kind":{"unsafeFlags":[]}}]),
-        ),
-        ("publicHeadersPath", json!("include")),
-        ("exclude", json!(["README.md"])),
-        ("path", json!("../Other")),
-        ("sources", json!([".hidden.swift"])),
-        ("settings", json!(null)),
-    ] {
-        let mut changed = manifest.clone();
-        changed["targets"][0][name] = value;
-        assert!(library_manifest(changed, "MeterKit").is_none(), "{name}");
-    }
-}
-
-#[cfg(test)]
-#[test]
 fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
     let pif = br#"[
       {"type":"target","contents":{
@@ -619,13 +571,24 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
         }}}]
       }},
       {"type":"target","contents":{
+        "buildPhases":[{"type":"com.apple.buildphase.shellScript"}],
         "guid":"macro","productTypeIdentifier":"com.apple.product-type.tool.host-build",
         "dependencies":[{"guid":"host-only","platformFilters":[]}],"buildConfigurations":[]
       }}
     ]"#;
     let bin = Path::new("out/Products/Release-iphoneos");
     let (mut search, mut links) = (vec![], vec![]);
-    imports(pif, "iphoneos", bin, &mut search, &mut links).unwrap();
+    imports(
+        &mut Graph::default(),
+        Path::new("out"),
+        "arm64",
+        pif,
+        "iphoneos",
+        bin,
+        &mut search,
+        &mut links,
+    )
+    .unwrap();
     assert_eq!(search, ["-Xcc", "-I/package/C API"]);
     assert_eq!(
         links,
@@ -634,6 +597,9 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
 
     let (mut search, mut links) = (vec![], vec![]);
     imports(
+        &mut Graph::default(),
+        Path::new("out"),
+        "arm64",
         pif,
         "macosx",
         Path::new("out/Products/Release"),
@@ -657,4 +623,233 @@ fn seeded_swift_imports_exclude_build_tools_and_other_destinations() {
             "AppKit"
         ]
     );
+}
+
+#[test]
+fn widget_resources_cannot_replace_a_file_even_with_different_case() {
+    let temp = tempfile::tempdir().unwrap();
+    let extension = temp.path().join("ExactWidgets.appex");
+    fs::create_dir(&extension).unwrap();
+    fs::create_dir(temp.path().join("ShelfKit_ShelfKit.bundle")).unwrap();
+    let mut graph = Graph {
+        extension: true,
+        ..Default::default()
+    };
+    graph.resources(temp.path()).unwrap();
+    for name in ["ShelfKit_ShelfKit.bundle", "shelfkit_shelfkit.bundle"] {
+        let original = extension.join(name);
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("data"), "keep").unwrap();
+        let error = graph.copy_bundles(&extension).unwrap_err();
+        assert!(
+            error.contains("ShelfKit_ShelfKit.bundle") && error.contains("Rename"),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(original.join("data")).unwrap(), "keep");
+        fs::remove_dir_all(original).unwrap();
+    }
+}
+
+#[test]
+#[ignore = "compiles an extension-unsafe Swift product for the iOS Simulator"]
+fn widget_product_cannot_call_app_only_apis() -> crate::Result<()> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let package = root.join("SDK/ShelfKit");
+    let sources = package.join("Sources/ShelfKit");
+    fs::create_dir_all(&sources)?;
+    fs::copy(
+        crate::root().join(
+            "apple/tool/tests/fixtures/widget-bundle/modules/shelf/ios/SDK/ShelfKit/Package.swift",
+        ),
+        package.join("Package.swift"),
+    )?;
+    fs::write(sources.join("empty.txt"), "")?;
+    fs::write(
+        sources.join("Unsafe.swift"),
+        "import UIKit\n@MainActor public func app() -> UIApplication { UIApplication.shared }",
+    )?;
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let ctx = Build {
+        out: root,
+        cache: root,
+        resources: root,
+        sdk: &sdk,
+        sdk_name: "iphonesimulator",
+        triple: "arm64-apple-ios17.0-simulator",
+        has_exact_modules: false,
+    };
+    let mut app = Graph::default();
+    app.select(root)?;
+    let mut widget = app.widget("ShelfKit")?;
+    let error = widget
+        .build(&ctx, &root.join("Package.resolved"), &mut Vec::new())
+        .unwrap_err();
+    assert!(
+        error.contains("shared") && error.contains("unavailable"),
+        "{error}"
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds a Swift package for three Apple destinations"]
+fn selected_binary_and_resources_follow_the_product() -> crate::Result<()> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().canonicalize()?;
+    let package = root.join("SDK/Maps");
+    let sources = package.join("Sources/Maps");
+    fs::create_dir_all(&sources)?;
+    fs::write(sources.join("marker"), "map")?;
+    let swift = "import Tiles\npublic func value() -> Int32 { tiles() }";
+    fs::write(sources.join("Maps.swift"), swift)?;
+    fs::write(
+        package.join("Package.swift"),
+        r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name:"Maps", products:[.library(name:"Maps", targets:["Maps"])],
+targets:[.binaryTarget(name:"Tiles",path:"Tiles.xcframework"),
+.target(name:"Maps", dependencies:["Tiles"],resources:[.copy("marker")])])
+"#,
+    )?;
+    fs::write(root.join("tiles.c"), "int tiles(void) { return 7; }")?;
+    fs::write(
+        root.join("main.swift"),
+        "import Maps\nimport Tiles\nprecondition(value() + tiles() == 14)",
+    )?;
+    let destinations = [
+        ("macosx", "arm64-apple-macos14.0"),
+        ("iphonesimulator", "arm64-apple-ios17.0-simulator"),
+        ("iphoneos", "arm64-apple-ios17.0"),
+    ];
+    let mut create = strings(&["-create-xcframework"]);
+    for (sdk, triple) in destinations {
+        let path = root.join(sdk).join("Tiles.framework");
+        let mut base = path.clone();
+        if sdk == "macosx" {
+            base = path.join("Versions/A");
+            fs::create_dir_all(base.join("Resources"))?;
+            symlink("A", path.join("Versions/Current"))?;
+            for member in ["Tiles", "Resources", "Modules", "Headers"] {
+                symlink(format!("Versions/Current/{member}"), path.join(member))?;
+            }
+        }
+        fs::create_dir_all(base.join("Headers"))?;
+        fs::create_dir_all(base.join("Modules"))?;
+        fs::write(base.join("Headers/Tiles.h"), "int tiles(void);")?;
+        fs::write(
+            base.join("Modules/module.modulemap"),
+            r#"framework module Tiles { header "Tiles.h" export * }"#,
+        )?;
+        let info = if sdk == "macosx" {
+            base.join("Resources")
+        } else {
+            base.clone()
+        };
+        fs::write(
+            info.join("Info.plist"),
+            r#"<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Tiles</string><key>CFBundleIdentifier</key><string>dev.tiles</string><key>CFBundlePackageType</key><string>FMWK</string><key>CFBundleVersion</key><string>1</string></dict></plist>"#,
+        )?;
+        crate::run_in(
+            &root,
+            "xcrun",
+            &strings(&[
+                "--sdk",
+                sdk,
+                "clang",
+                "-target",
+                triple,
+                "-dynamiclib",
+                "-install_name",
+                "@rpath/Tiles.framework/Tiles",
+                "tiles.c",
+                "-o",
+                base.join("Tiles").to_str().unwrap(),
+            ]),
+        )?;
+        create.extend(["-framework".into(), path.display().to_string()]);
+    }
+    create.extend([
+        "-output".into(),
+        package.join("Tiles.xcframework").display().to_string(),
+    ]);
+    run("xcodebuild", &create)?;
+    for (sdk_name, triple) in destinations {
+        let sdk = run("xcrun", &strings(&["--sdk", sdk_name, "--show-sdk-path"]))?;
+        let mac = sdk_name == "macosx";
+        let app = root.join(format!("{sdk_name}.app"));
+        let resources = if mac {
+            app.join("Contents/Resources")
+        } else {
+            app.clone()
+        };
+        let exe = app.join(if mac { "Contents/MacOS/demo" } else { "demo" });
+        fs::create_dir_all(exe.parent().unwrap())?;
+        let ctx = Build {
+            out: &root,
+            cache: &root,
+            resources: &resources,
+            sdk: &sdk,
+            sdk_name,
+            triple,
+            has_exact_modules: false,
+        };
+        let mut graph = Graph::default();
+        graph.select(&root)?;
+        let mut args = strings(&[
+            "--sdk",
+            sdk_name,
+            "swiftc",
+            "-target",
+            triple,
+            "main.swift",
+            "-o",
+            exe.to_str().unwrap(),
+        ]);
+        let search = graph.build(&ctx, &root.join("Package.resolved"), &mut args)?;
+        args.extend(search);
+        graph.link(&resources, triple, &mut args)?;
+        assert!(resources.join("Maps_Maps.bundle").is_dir());
+        assert_eq!(args.iter().filter(|a| *a == "Tiles").count(), 1);
+        crate::run_in(&root, "xcrun", &args)?;
+        let base = if mac {
+            app.join("Contents")
+        } else {
+            app.clone()
+        };
+        super::sign_frameworks(&base, "-", false)?;
+        let image = base.join("Frameworks/Tiles.framework");
+        run(
+            "codesign",
+            &strings(&["--verify", "--strict", image.to_str().unwrap()]),
+        )?;
+        if mac {
+            run(exe.to_str().unwrap(), &[])?;
+            let manifest = package.join("Package.swift");
+            let original = fs::read_to_string(&manifest)?;
+            fs::write(
+                &manifest,
+                original.replace(
+                    "dependencies:[\"Tiles\"],resources:[.copy(\"marker\")]",
+                    "exclude:[\"marker\"]",
+                ),
+            )?;
+            fs::write(
+                sources.join("Maps.swift"),
+                "public func value() -> Int32 { 0 }",
+            )?;
+            let mut warm = Graph::default();
+            warm.select(&root)?;
+            warm.build(&ctx, &root.join("Package.resolved"), &mut vec![])?;
+            assert!(warm.frameworks.is_empty() && warm.bundles.is_empty());
+            fs::write(manifest, original)?;
+            fs::write(sources.join("Maps.swift"), swift)?;
+        }
+    }
+    Ok(())
 }

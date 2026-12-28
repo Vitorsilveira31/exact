@@ -2,7 +2,7 @@
 import ExactModules
 
 private let invalidTake = ModuleCallError.declaredRefusal(
-  reason: "Record again with a live front camera and microphone on one clock.")
+  reason: "Record again with a live camera and microphone on one clock.")
 
 // Capture timestamps and mute edges are readings of the same session clock.
 // Only complete frames inside an enabled interval may reach the encoder.
@@ -66,6 +66,30 @@ struct MovieSound {
   }
 }
 
+// Match the Android recorder's sum of fitness distances for size and rate.
+struct MovieMode {
+  let width: Int32
+  let height: Int32
+  let rate: Double
+  let distance: Double
+
+  init(
+    _ args: ExactMedia_StartVideoRecordingArgs, width: Int32, height: Int32,
+    minimum: Double, maximum: Double
+  ) {
+    self.width = width
+    self.height = height
+    let fps = args.frameRate ?? 30
+    rate = min(max(fps, minimum), maximum)
+    let w = args.width.map(Double.init) ?? args.height.map { Double($0) * 4 / 3 } ?? 640
+    let h = args.height.map(Double.init) ?? w * 3 / 4
+    func cost(_ actual: Double, _ wanted: Double) -> Double {
+      abs(actual - wanted) / max(actual, wanted)
+    }
+    distance = cost(Double(width), max(w, h)) + cost(Double(height), min(w, h)) + cost(rate, fps)
+  }
+}
+
 // All writes, clock readings and transitions run on the capture delegate queue.
 final class MovieWriter {
   let writer: AVAssetWriter
@@ -76,16 +100,20 @@ final class MovieWriter {
       AVFormatIDKey: kAudioFormatMPEG4AAC, AVNumberOfChannelsKey: 1, AVSampleRateKey: 48000,
     ])
   var sound = MovieSound()
-  private var firstFrame: CMTime?
+  private(set) var firstFrame: CMTime?
+  private var pictures = 0
+  private var sealed: DispatchGroup?
 
-  init(url: URL, portrait: Bool = false) throws {
+  init(url: URL, width: Int32 = 640, height: Int32 = 480) throws {
     video = AVAssetWriterInput(
       mediaType: .video,
       outputSettings: [
         AVVideoCodecKey: AVVideoCodecType.h264,
-        AVVideoWidthKey: portrait ? 480 : 640, AVVideoHeightKey: portrait ? 640 : 480,
+        AVVideoWidthKey: width, AVVideoHeightKey: height,
       ])
     writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    writer.movieTimeScale = 48000
+    video.mediaTimeScale = 48000
     writer.movieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600)
     for input in [video, audio] {
       input.expectsMediaDataInRealTime = true
@@ -94,7 +122,9 @@ final class MovieWriter {
     }
   }
 
-  func append(_ sample: CMSampleBuffer, video isVideo: Bool, at now: CMTime) throws {
+  func append(
+    _ sample: CMSampleBuffer, video isVideo: Bool, at now: CMTime, start: CMTime? = nil
+  ) throws {
     let time = sample.presentationTimeStamp
     guard time.isNumeric else { throw invalidTake }
     // Inputs can arrive out of order. Anchor both tracks to the first accepted picture.
@@ -108,22 +138,31 @@ final class MovieWriter {
     let input = isVideo ? video : audio
     guard input.isReadyForMoreMediaData else { return }
     if firstFrame == nil {
-      writer.startSession(atSourceTime: time)
-      firstFrame = time
+      writer.startSession(atSourceTime: start ?? time)
+      firstFrame = start ?? time
     }
     guard try input.append(isVideo ? sample : sound.filter(sample, at: now)) else {
       throw writer.error ?? invalidTake
     }
+    if isVideo { pictures += 1 }
+  }
+
+  func seal(at end: CMTime? = nil) {
+    guard sealed == nil, firstFrame != nil, writer.status == .writing else { return }
+    if let end { writer.endSession(atSourceTime: end) }
+    video.markAsFinished()
+    audio.markAsFinished()
+    let group = DispatchGroup()
+    sealed = group
+    group.enter()
+    writer.finishWriting { group.leave() }
   }
 
   func finish(in session: ExactMediaSession) async throws -> RecordingOutput {
     let url = writer.outputURL
     do {
-      let duration = try await finalize()
       let path = "app:/tmp/\(url.lastPathComponent)"
-      let output = RecordingOutput(
-        durationMs: duration,
-        fragmentedMp4: ExactMediaSession.topLevelBoxes(of: url).contains("moof"), path: path)
+      let output = try await finalize(url, path: path)
       try session.publish(url, as: path)
       return output
     } catch {
@@ -133,11 +172,12 @@ final class MovieWriter {
     }
   }
 
-  private func finalize() async throws -> Int64 {
-    guard firstFrame != nil, writer.status == .writing else { throw invalidTake }
-    video.markAsFinished()
-    audio.markAsFinished()
-    await writer.finishWriting()
+  private func finalize(_ url: URL, path: String) async throws -> RecordingOutput {
+    seal()
+    guard let sealed else { throw invalidTake }
+    await withCheckedContinuation { done in
+      sealed.notify(queue: .global()) { done.resume() }
+    }
     guard writer.status == .completed else { throw writer.error ?? invalidTake }
     let asset = AVURLAsset(url: writer.outputURL)
     let tracks = try await asset.load(.tracks)
@@ -145,7 +185,15 @@ final class MovieWriter {
       let v = tracks.first(where: { $0.mediaType == .video }),
       try await a.load(.timeRange).intersection(v.load(.timeRange)).duration > .zero
     else { throw invalidTake }
-    return try await Self.durationMs(asset.load(.duration))
+    let (size, transform, time) = try await v.load(.naturalSize, .preferredTransform, .timeRange)
+    let upright = CGRect(origin: .zero, size: size).applying(transform)
+    let bytes = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+    return RecordingOutput(
+      durationMs: try await Self.durationMs(asset.load(.duration)),
+      fragmentedMp4: ExactMediaSession.topLevelBoxes(of: url).contains("moof"), path: path,
+      width: Int64(upright.width.rounded()), height: Int64(upright.height.rounded()),
+      frameRate: pictures > 1 ? Double(pictures) / time.duration.seconds : nil,
+      size: bytes.map(Int64.init))
   }
 
   static func durationMs(_ duration: CMTime) throws -> Int64 {

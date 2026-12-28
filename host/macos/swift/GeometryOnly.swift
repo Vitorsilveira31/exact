@@ -1,6 +1,8 @@
 import AppKit
 
-struct SchemeReading: Equatable {}
+struct SchemeReading: Equatable {
+  func read(fullscreen: Bool) {}
+}
 struct SchemeObservation {
   let reading = SchemeReading()
 }

@@ -218,7 +218,12 @@ fn refused_delivery_is_a_server_error() {
         .test_identifiers(None, |_, _, name| panic!("mounted {name}"))
         .unwrap();
     let work = engine.take_work();
-    assert!(server.request.as_ref().unwrap().project(&engine).is_err());
+    assert!(server
+        .request
+        .as_ref()
+        .unwrap()
+        .project(&engine, &BTreeSet::new())
+        .is_err());
     let error = deliver(&mut engine, &work[0], Reply::Called(Ok(vec![]))).unwrap_err();
     assert_eq!(error.status, 500);
     assert!(error.refusal.unwrap().contains("ReplyRefused"));
@@ -480,7 +485,7 @@ fn a_redirect_follows_the_target_row_even_for_a_closed_pattern() {
     let article = exact_plan::RoutesId(routes.table.index_named("article").unwrap() as u32);
     raw.route_guards[0].redirect_to = article;
     raw.route_guards[1].route = article;
-    let Policy::Render(inputs) = policy(&Plan::new(&raw), routes.tables(), DETAIL) else {
+    let Policy::Render(inputs) = policy(&Plan::new(&raw), routes.tables(), DETAIL, false) else {
         panic!("walk the guard on the destination row");
     };
     assert_eq!(inputs, BTreeSet::from(["session".to_owned()]));
@@ -522,13 +527,18 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
     let mut engine = open_detail(&server);
     let _unanswered = engine.take_work();
     let budget = &mut Budget::new(LIMITS, &Instant::now);
-    assert!(
-        settle(&mut engine, DETAIL, &BTreeSet::new(), budget, &never)
-            .unwrap_err()
-            .refusal
-            .unwrap()
-            .contains("guard")
-    );
+    assert!(settle(
+        &mut engine,
+        DETAIL,
+        &BTreeSet::new(),
+        budget,
+        &never,
+        &mut None
+    )
+    .unwrap_err()
+    .refusal
+    .unwrap()
+    .contains("guard"));
 }
 
 #[test]
@@ -582,7 +592,7 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
         // Contract admits only ungated guard roots. Seed the prerequisite in the plan.
         raw.resources[session].gate = raw.resources[excluded].gate;
         let routes = Routes::new(&raw).unwrap();
-        match policy(&Plan::new(&raw), routes.tables(), DETAIL) {
+        match policy(&Plan::new(&raw), routes.tables(), DETAIL, false) {
             Policy::Render(inputs) => {
                 assert_eq!(source, http);
                 assert_eq!(
@@ -821,6 +831,7 @@ fn browser_inputs_refuse_before_work() {
                 &BTreeSet::new(),
                 &mut Budget::new(LIMITS, &Instant::now),
                 &never,
+                &mut None,
             )
             .unwrap_err();
             assert!(error.refusal.unwrap().contains("app calls"));
@@ -1035,6 +1046,7 @@ fn the_page_can_handle_a_fetch_timeout_before_the_render_deadline() {
                     _ => never(get),
                 },
                 || *clock.lock().unwrap(),
+                false,
             )
             .unwrap();
         assert_eq!(
@@ -1098,6 +1110,7 @@ fn the_earlier_deadline_stops_a_stream_before_the_next_read() {
                     })
                 },
                 || start + Duration::from_secs(seconds.load(Relaxed)),
+                false,
             )
             .unwrap();
         assert_eq!(answer.status, status, "{answer:?}");

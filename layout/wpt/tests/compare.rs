@@ -136,6 +136,10 @@ pub fn only_scroll_heights(doc: &Document<'_>, local: impl Fn(usize) -> bool) ->
     only_metrics(doc, |i, metric| metric == Metric::Scroll(1) && local(i))
 }
 
+pub fn only_horizontal_offsets(doc: &Document<'_>, accepts: impl Fn(usize) -> bool) -> bool {
+    only_metrics(doc, |i, metric| metric == Metric::Offset(0) && accepts(i))
+}
+
 pub fn only_item_offsets(doc: &Document<'_>, accepts: impl Fn(usize, usize) -> bool) -> bool {
     only_item_metrics(
         doc,

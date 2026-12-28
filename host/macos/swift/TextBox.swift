@@ -25,9 +25,13 @@ class MacTextBox: MacTextBase {
     let count = min(CFArrayGetCount(lines), clamp > 0 ? clamp : Int.max)
     guard count > 0 else { return }
     func baseline(_ i: Int) -> CGFloat {
-      if let lineHeight {
-        let line = unsafeBitCast(CFArrayGetValueAtIndex(lines, i), to: CTLine.self)
-        return CGFloat(i) * lineHeight + macLineMetrics(line, lineHeight).baseline
+      func line(_ i: Int) -> CTLine {
+        unsafeBitCast(CFArrayGetValueAtIndex(lines, i), to: CTLine.self)
+      }
+      if fixedLine(lineHeight) != nil || normalBox(line(i)) != nil {
+        return (0..<i).reduce(macLineMetrics(line(i), lineHeight).baseline) {
+          $0 + macLineMetrics(line($1), lineHeight).height + lineRoom(lineHeight)
+        }
       }
       var origin = CGPoint.zero
       CTFrameGetLineOrigins(frame, CFRange(location: i, length: 1), &origin)

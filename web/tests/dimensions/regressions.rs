@@ -321,6 +321,7 @@ component App
   view
     column direction="rtl" padding-top="var(--exact-safe-area-inset-start, 4px)" padding-bottom="var(--exact-layout-margins-inset-end, 5px)"
       column direction="ltr" height="var(--exact-window-content-safe-area-inset-end, 11px)" width="var(--exact-screen-safe-area-inset-start, 12px)"
+      column padding-inline="var(--exact-container-margins-inset-start, 13px) var(--exact-container-margins-inset-end, 14px)"
 "#;
     for development in [false, true] {
         let (dir, result) = publish(source, development);
@@ -333,6 +334,8 @@ component App
             "--exact-inline-rtl:0",
             "var(--exact-window-content-safe-area-inset-end, 11px)",
             "var(--exact-screen-safe-area-inset-start, 12px)",
+            "var(--exact-container-margins-inset-start, 13px)",
+            "var(--exact-container-margins-inset-end, 14px)",
         ] {
             assert!(page.contains(term), "{term}");
         }
@@ -340,6 +343,7 @@ component App
             "--exact-readable-content-inset-end:",
             "--exact-window-content-safe-area-inset-end:",
             "--exact-screen-safe-area-inset-start:",
+            "--exact-container-margins-inset-start:",
         ] {
             assert!(!page.contains(term), "{term}");
         }

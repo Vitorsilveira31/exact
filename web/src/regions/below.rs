@@ -25,6 +25,13 @@ pub(crate) fn opened_stack<'p>(plan: &'p Plan, route: usize) -> impl Iterator<It
     std::iter::successors(Some(route), below).take(plan.routes.len())
 }
 
+/// Whether a loop draws the visits below the top of a stack.
+pub(crate) fn draws_stack(plan: &Plan) -> bool {
+    let mut regions = (0..plan.regions.len() as u32).map(RegionsId);
+    crate::active::reached(plan).stack
+        || regions.any(|id| crate::route_scroll::visits(plan, id).is_some())
+}
+
 /// Whether a loop draws the visits of every tab. A tab panel waits for its tab.
 pub(crate) fn every_tab(plan: &Plan) -> bool {
     let mut regions = (0..plan.regions.len() as u32).map(RegionsId);
@@ -84,6 +91,12 @@ impl<'p, 'a> Below<'p, 'a> {
             .filter(|name| self.draws(name, false))
             .chain(tabs.filter(|name| self.draws(name, true)))
             .collect()
+    }
+
+    /// The first routes of the tabs that every page draws.
+    pub(super) fn drawn_roots(&self) -> impl Iterator<Item = &'p str> + '_ {
+        let names = self.roots().map(|row| self.plan.str(row.name));
+        names.filter(|name| self.draws(name, true))
     }
 
     /// The first route of each tab.

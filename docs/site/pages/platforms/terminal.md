@@ -90,6 +90,39 @@ export function addItem(item: string): { ok: boolean } {
 
 `tui.hot.state` keeps its value when `exact tui dev` reloads `app.ts`, so an edit does not empty the list. The second argument makes the first value. In a built app it runs once, at launch. To stop a timer before the next version starts, pass a function to `tui.hot.dispose`.
 
+## Add keyboard shortcuts
+
+`aria-keyshortcuts` on a button presses it from the keyboard. Write the modifiers in any order and the key in either case. `Mod` is Control in a terminal app, also on a Mac:
+
+```contract
+component App:
+  state saved = 0
+  action save:
+    saved = saved + 1
+  view:
+    column padding="0 1ch":
+      button "Save" press=save aria-keyshortcuts="Mod+S"
+      text `Saved ${saved} times`
+```
+
+While a text field has the focus, only Escape and shortcuts with Control or Meta press a button.
+
+An element can also hear keys itself, with [`keydown`](../interactions.md#keyboard). A key goes from the focused element out to the page, or to the page when nothing has the focus:
+
+- An action that takes only the key's name keeps the key from the elements around it.
+- An action that takes the `KeyboardEvent` or calls `preventDefault()` lets it go on.
+- `stopPropagation()` ends the key's way there. Call it when a row and the page around it run the same action.
+
+An open dialog keeps keys from the page behind it.
+
+Which keys reach the app depends on the terminal. Exact asks for the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/), which reports each modifier. A terminal without it has these limits:
+
+- Control+Shift+S arrives as Control+S, and presses the button for `Control+S`.
+- Control+I arrives as Tab, Control+M as Enter, Control+H as Backspace and Control+[ as Escape.
+- Command, the `Meta` modifier, usually does not arrive.
+
+A terminal can also keep a key for itself, such as Command+S for its own menu. Give each action a shortcut that every terminal reports, such as `Control+S` or a single letter, and list others after it: `aria-keyshortcuts="Control+S Meta+S"`.
+
 ## Control reloads
 
 `exact tui dev` accepts these flags:

@@ -1,10 +1,31 @@
 //! The documents of each `iframe`, for a window that shows them in web views (LLP 1271.009).
-use super::{editor_node, Host};
-use crate::{Calls, Http};
+pub use super::asks::{Ask, Told};
+use super::Host;
+use crate::{keys::parse_chord, Calls, Http, Rect};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use exact_plan::{EventKind, NodesId};
+use exact_core_plan::{node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
+use exact_plan::NodesId;
 use exact_scene::{Kind, Target};
 use std::{collections::HashMap, sync::Arc};
+
+/// The page moved the focus to an `iframe`, and its document gets the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Entry {
+    /// Another number each time.
+    pub turn: u32,
+    pub at: At,
+}
+
+/// Where the keyboard enters a document.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum At {
+    /// Where it was the last time.
+    #[default]
+    Last,
+    /// Tab enters at the start, and with Shift at the end.
+    Start,
+    End,
+}
 
 /// What one `iframe` shows in the applied revision.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,8 +35,11 @@ pub struct Page {
     /// The number of its declaration. A bundled document is known by it.
     pub declaration: u32,
     pub source: Arc<str>,
-    /// Its `sandbox` allows scripts. The check then asks for a `message` handler.
+    /// Its `sandbox` allows scripts. The check then asks a document of the app for a `message`
+    /// handler.
     pub scripts: bool,
+    /// The app listens to what a page of the web does.
+    pub listens: bool,
 }
 
 impl Page {
@@ -104,10 +128,12 @@ impl<
         let plan = self.engine.plan();
         let page = |node| {
             let (target, declaration, source) = self.engine.webview_grant(node)?;
-            let handlers = plan.node(NodesId(declaration - 1)).handlers;
-            let events = handlers.iter().map(|id| plan.handler(id).event);
+            let node = plan.node(NodesId(declaration - 1));
+            let sandbox = node_bindings(plan, &node).find(|b| b.is_prop(PropId::Sandbox));
+            let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
             Some(Page {
-                scripts: events.into_iter().any(|event| event == EventKind::Message),
+                listens: events.any(|e| FRAME_EVENTS[1..].contains(&e)),
+                scripts: sandbox.and_then(|b| b.direct_text(plan)) == Some("allow-scripts"),
                 session,
                 target,
                 declaration,
@@ -117,13 +143,104 @@ impl<
         nodes.into_iter().map(|node| (node, page(node))).collect()
     }
 
-    /// What actions posted since the last call, in order, each with the one `iframe` that has
-    /// the `id`. The others have nowhere to go.
-    pub fn take_posts(&mut self) -> Vec<(u32, String)> {
-        let posts = std::mem::take(&mut self.posts).into_iter();
-        let companion = &self.companion;
-        let sent = posts.filter_map(|(id, text)| Some((editor_node(companion, &id)?, text)));
-        sent.collect()
+    /// Whether the page is one of the web and not a document of the app.
+    pub fn web_page(&self, page: &Page) -> bool {
+        let plan = self.engine.plan();
+        exact_core_link::reader::web_page(plan, &plan.node(NodesId(page.declaration - 1)))
+    }
+
+    /// Add each `iframe` shown to the stops of the page.
+    pub(super) fn with_pages(&self, mut stops: Vec<(u32, Rect)>) -> Vec<(u32, Rect)> {
+        let pages = self.presented().map_or(&[][..], |shown| &shown.pages);
+        // A page behind a dialog has no box.
+        let open = pages
+            .iter()
+            .filter(|page| !page.rect.is_empty() && !self.inert(page.node))
+            .filter(|page| self.tab_index(page.node).is_none_or(|index| index >= 0));
+        stops.extend(open.map(|page| (page.node, page.rect)));
+        stops
+    }
+
+    /// Whether `node` is an `iframe` whose border leaves its document no room.
+    pub(super) fn no_room(&self, node: u32) -> bool {
+        let Some(item) = self.snapshot.item(node) else {
+            return false;
+        };
+        let paint = self.snapshot.row::<exact_scene::Paint>(node);
+        let edges = paint.map_or([0.; 4], |(p, _)| [p.top, p.right, p.bottom, p.left]);
+        let rect = Rect::snap(0., 0., item.node.width, item.node.height);
+        Kind::of(item.node.kind) == Some(Kind::WebView)
+            && rect.inset(edges.map(crate::frame::pixel)).is_empty()
+    }
+
+    /// The page has moved the focus. A document that has it now gets the keyboard.
+    pub(super) fn focus_moved(&mut self, at: At) {
+        if self.focus.and_then(|node| self.kind(node)) == Some(Kind::WebView) {
+            let turn = self.entry.turn + 1;
+            self.entry = Entry { turn, at };
+        }
+    }
+
+    /// How the keyboard came to an `iframe` that has the focus.
+    pub fn page_entry(&self, node: u32) -> Option<Entry> {
+        (self.focus == Some(node)).then_some(self.entry)
+    }
+
+    /// The document in an `iframe` has the keyboard, as after a click.
+    pub fn enter_page(&mut self, node: u32) {
+        self.stale |= self.focus != Some(node);
+        self.focus = Some(node);
+    }
+
+    /// Tab went past the end of the document in an `iframe`, or past its start. When nothing
+    /// else on the page takes the focus, the next Tab enters the document again.
+    pub fn leave_page(&mut self, node: u32, back: bool) -> Result<(), String> {
+        if self.focus != Some(node) {
+            return Ok(());
+        }
+        let entry = self.entry;
+        self.tab(back);
+        if self.focus == Some(node) {
+            self.entry = entry;
+        }
+        self.settle()
+    }
+
+    /// The `aria-keyshortcuts` of the shown buttons that work while a document has the
+    /// keyboard. The keys that type and those that edit a text, with or without Shift, stay
+    /// with the document.
+    pub fn page_chords(&self) -> Vec<String> {
+        let shown = self
+            .presented()
+            .map_or(&[][..], |painted| &painted.controls);
+        let nodes = shown.iter().filter(|control| self.button(control.node));
+        let metas = nodes.filter_map(|control| self.companion.nodes.get(&control.node));
+        let chords = metas.filter_map(|meta| meta.aria_keyshortcuts.as_deref());
+        let taken = |chord: &&str| {
+            parse_chord(chord).is_some_and(|(key, held)| {
+                let edits = key.len() == 1 && "acvxyz".contains(&key.to_ascii_lowercase());
+                let plain = !(held.alt || held.meta);
+                let function = key.len() > 1 && key.starts_with('F');
+                (held.control || held.meta || function) && !(edits && plain)
+            })
+        };
+        let chords = chords.flat_map(str::split_ascii_whitespace);
+        chords.filter(taken).map(str::to_owned).collect()
+    }
+
+    /// A web page has loaded. Its box keeps the size that the app gave it.
+    pub fn page_loaded(&mut self, page: &Page) -> Result<(), String> {
+        let (session, target, declaration) = (page.session, page.target, page.declaration);
+        let engine = &mut self.engine;
+        engine.webview_loaded(session, target, declaration, &page.source)?;
+        self.settle()
+    }
+
+    /// A web page did something that the app can listen to.
+    pub fn page_told(&mut self, page: &Page, told: &Told) -> Result<(), String> {
+        let from = (page.session, page.target, page.declaration, &*page.source);
+        told.report(&mut self.engine, from)?;
+        self.settle()
     }
 
     /// A shown document sent the app a text, or none when it has ended its messages.

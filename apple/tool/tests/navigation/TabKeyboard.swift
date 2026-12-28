@@ -54,9 +54,12 @@ struct TabKeyboardMain {
       if open {
         keyboardTop = floor - 300
         session.frame.size.height = floor - 300 - rest.minY
+        session.placements[1] = session
+        session.frames[1] = CGRect(
+          x: 0, y: session.bounds.height - 60, width: rest.width, height: 0)
       }
       session.syncTabBarHost()
-      let tabs = owner.children.compactMap { $0 as? UITabBarController }.first!
+      let tabs = owner.children.compactMap { $0 as? PageTabController }.first!
 
       func bottom(of view: UIView) -> CGFloat { view.convert(view.bounds, to: root).maxY }
       func content() -> CGFloat {
@@ -85,14 +88,61 @@ struct TabKeyboardMain {
             expect(bottom(of: nav.view), rest.minY + y + height, "the inner page ends at")
           }
         }
+
+        // A full-size painted root holds a route and a separate box around the list.
+        mount.frame = session.bounds
+        let route = UIView(frame: mount.bounds)
+        let box = UIView()
+        mount.addSubview(route)
+        mount.addSubview(box)
+        scene.parents[2] = 20
+        scene.parents[20] = 10
+        scene.parents[11] = 12
+        scene.parents[12] = 10
+        session.groups[10] = [ExactSceneEntry(node: 11)]
+        session.views = [10: mount, 12: route, 20: box]
+        session.placements = [10: session, 2: box, 20: mount]
+        session.syncTabBarHost()
+        mount.frame.size.height = floor - 300 - rest.minY
+        settle(floor - 300)
+        expect(bottom(of: tabs.view), rest.maxY, "inside a painted root the tabs end at")
+        expect(bottom(of: page), floor - 300, "inside a painted root the page ends at")
         return
       }
       if open {
         root.layoutIfNeeded()
         expect(bottom(of: tabs.view), rest.maxY, "mounted behind the keyboard the tabs end at")
         expect(bottom(of: page), floor - 300, "mounted above the keyboard the page ends at")
+        expect(
+          tabs.listBox?.maxY ?? -1, rest.height - 60, "mounted with a keyboard the list ends at")
+        session.placements[1] = nil
       }
       settle(nil)
+      if cover {
+        session.placements[1] = session
+        for fixed in [true, false] {
+          let bottom = fixed ? floor - 350 : floor - 60
+          for height: CGFloat in [0, 200, 300] {
+            // The session can resize before the scene sends the new box.
+            if height > 0 {
+              settle(floor - height)
+              expect(tabs.listBox?.maxY ?? -1, bottom, "before the scene updates the list ends at")
+            }
+            session.frames[1] = CGRect(
+              x: 0, y: fixed ? bottom : bottom - height, width: rest.width, height: 0)
+            settle(height == 0 ? nil : floor - height)
+            expect(tabs.listBox?.maxY ?? -1, bottom, "the tab list ends at")
+          }
+          for shift: CGFloat in [-25, 30] {
+            session.frames[1]?.origin.y += shift
+            session.layoutTabBarHost()
+            let end = session.frames[1]!.maxY + (fixed ? 0 : 300)
+            expect(tabs.listBox?.maxY ?? -1, end, "the moved list ends at")
+          }
+          settle(nil)
+        }
+        session.placements[1] = nil
+      }
       let bar = bottom(of: tabs.tabBar)
       let pageEnd = bottom(of: page)
       let clear = content()
@@ -103,7 +153,10 @@ struct TabKeyboardMain {
       slot.addChild(hidden)
       slot.view.addSubview(hidden.view)
       hidden.view.frame = slot.view.bounds
-      settle(floor - 300)
+      UIView.animate(withDuration: 0.2) { settle(floor - 300) }
+      func animations(_ view: UIView) -> CGFloat { CGFloat(view.layer.animationKeys()?.count ?? 0) }
+      expect(min(animations(nav.view), 1), 1, "animations that move the shown page")
+      expect(animations(hidden.view), 0, "animations that move a hidden tab")
       expect(bottom(of: tabs.tabBar), bar, "behind the keyboard the bar ends at")
       expect(bottom(of: page), floor - 300, "above the keyboard the page ends at")
       expect(content(), floor - 300, "above the keyboard the content ends at")
@@ -127,17 +180,28 @@ struct TabKeyboardMain {
       expect(CGFloat(resizes), 0, "times a sync resized the page")
       // The window can change size with the keyboard open, as in rotation.
       let window = root.frame
+      if cover {
+        session.placements[1] = session
+        session.frames[1] = CGRect(
+          x: 0, y: session.bounds.height - 60, width: rest.width, height: 0)
+        session.layoutTabBarHost()
+      }
       for wider: CGFloat in [0, 100] {
         root.frame.size.height += 60
         root.frame.size.width += wider
         keyboardTop! += 60
         session.frame.size.height += 60
         session.frame.size.width += wider
+        if cover { session.frames[1]?.origin.y += 60 }
         session.layoutTabBarHost()
+        if cover {
+          expect(tabs.listBox?.maxY ?? -1, root.frame.height - 60, "the resized list ends at")
+        }
         root.layoutIfNeeded()
         expect(bottom(of: tabs.view), rest.maxY + root.frame.maxY - floor, "resized tabs end at")
         expect(bottom(of: page), keyboardTop!, "above the keyboard a resized page ends at")
       }
+      if cover { session.placements[1] = nil }
       root.frame = window
       // A hardware keyboard's toolbar is shorter than an iPhone's bar, so the bar still limits the
       // content. An iPad's bar is not over the content.

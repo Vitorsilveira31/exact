@@ -1,10 +1,29 @@
-//! Surface capability queries, swapchain creation, and Linux desktop window attachment.
+//! Surface capability queries, swapchain creation, and desktop window attachment.
 use super::*;
 #[cfg(all(test, feature = "surface-tests"))]
 use crate::surface_boundary::Event;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 use exact_gpu_device::SurfaceId;
 use exact_gpu_device::{Format, Size};
+
+/// Whether a window that reports the size `reported` can take a chain for `wanted`. A turned
+/// Android window can report the size of its running chain, `previous`, until that chain is
+/// replaced. A width of `u32::MAX` leaves the size to the chain.
+fn follows(reported: Size, wanted: Size, previous: Option<Size>) -> bool {
+    reported.width == u32::MAX || reported == wanted || previous == Some(reported)
+}
+
+/// The alpha mode of a chain. On Android the view that holds the window says whether its pixels
+/// are opaque, so `INHERIT` goes before `OPAQUE` there.
+fn composite_alpha(
+    supported: vk::CompositeAlphaFlagsKHR,
+    android: bool,
+) -> Option<vk::CompositeAlphaFlagsKHR> {
+    use vk::CompositeAlphaFlagsKHR as A;
+    let own = android.then_some(A::INHERIT);
+    let common = [A::OPAQUE, A::INHERIT, A::PRE_MULTIPLIED, A::POST_MULTIPLIED];
+    (own.into_iter().chain(common)).find(|mode| supported.contains(*mode))
+}
 
 impl NativeSurface {
     #[cfg(any(target_os = "android", all(test, feature = "surface-tests")))]
@@ -41,6 +60,7 @@ impl NativeSurface {
         size: Size,
         format: Format,
         convert: bool,
+        previous: Option<Size>,
     ) -> std::result::Result<Configuration, Error> {
         #[cfg(all(test, feature = "surface-tests"))]
         if self.lost.get() {
@@ -157,7 +177,11 @@ impl NativeSurface {
         #[cfg(feature = "surface-tests")]
         let current = self.extent.get().unwrap_or(current);
         let size_ok = |x, lo, hi| (lo..=hi).contains(&x);
-        if (current.width != u32::MAX && current != extent)
+        let reported = Size {
+            width: current.width,
+            height: current.height,
+        };
+        if !follows(reported, size, previous)
             || !size_ok(
                 chain_extent.width,
                 caps.min_image_extent.width,
@@ -211,15 +235,10 @@ impl NativeSurface {
         let usage = usage
             | (caps.supported_usage_flags
                 & (vk::ImageUsageFlags::TRANSFER_SRC | vk::ImageUsageFlags::COLOR_ATTACHMENT));
-        let alpha = [
-            vk::CompositeAlphaFlagsKHR::OPAQUE,
-            vk::CompositeAlphaFlagsKHR::INHERIT,
-            vk::CompositeAlphaFlagsKHR::PRE_MULTIPLIED,
-            vk::CompositeAlphaFlagsKHR::POST_MULTIPLIED,
-        ]
-        .into_iter()
-        .find(|a| caps.supported_composite_alpha.contains(*a))
-        .ok_or_else(|| "no supported surface alpha mode; fix: use another surface".to_string())?;
+        let alpha = composite_alpha(caps.supported_composite_alpha, cfg!(target_os = "android"))
+            .ok_or_else(|| {
+                "no supported surface alpha mode; fix: use another surface".to_string()
+            })?;
         let count = caps.min_image_count.max(3);
         let info = vk::SwapchainCreateInfoKHR::default()
             .surface(self.raw)
@@ -377,10 +396,13 @@ impl NativeSurface {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 impl<M: crate::Mode> crate::GraphicsQueue<M> {
     /// Attaches an owned desktop window. The game's target is RGBA8. On a
     /// BGRA8-only window the presentation copy converts the channels.
+    /// On Windows provide both HWND and HINSTANCE. Keep dispatching window
+    /// messages while a worker presents or detaches. Destroy the window on
+    /// its owning thread after detachment.
     pub fn attach_window<W>(
         &mut self,
         id: SurfaceId,
@@ -433,6 +455,18 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
         // call uses this instance's enabled extension and the default allocator.
         let raw = unsafe {
             match (self.cx.platform(), display.as_raw(), handle.as_raw()) {
+                #[cfg(target_os = "windows")]
+                (Some(SurfacePlatform::Win32), Display::Windows(_), Window::Win32(w)) => {
+                    let module = w.hinstance.ok_or(
+                        "missing HINSTANCE; fix: supply the window's GWLP_HINSTANCE in Win32WindowHandle",
+                    )?;
+                    let info = vk::Win32SurfaceCreateInfoKHR::default()
+                        .hinstance(module.get())
+                        .hwnd(w.hwnd.get());
+                    khr::win32_surface::Instance::new(&instance._entry, &instance.raw)
+                        .create_win32_surface(&info, None)
+                }
+                #[cfg(target_os = "linux")]
                 (Some(SurfacePlatform::Xlib), Display::Xlib(d), Window::Xlib(w)) => {
                     let display = d
                         .display
@@ -443,6 +477,7 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
                     khr::xlib_surface::Instance::new(&instance._entry, &instance.raw)
                         .create_xlib_surface(&info, None)
                 }
+                #[cfg(target_os = "linux")]
                 (Some(SurfacePlatform::Wayland), Display::Wayland(d), Window::Wayland(w)) => {
                     let info = vk::WaylandSurfaceCreateInfoKHR::default()
                         .display(d.display.as_ptr().cast())
@@ -462,5 +497,55 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
             .map(|raw| self.owned_window(raw, window))
             .map_err(Error::from);
         self.attach_created(id, size, format, native, attachment)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check(rule: impl Fn(Size, Size, Option<Size>) -> bool) {
+        let size = |width, height| Size { width, height };
+        let (upright, turned) = (size(400, 800), size(800, 400));
+        for (case, reported, previous, expected) in [
+            ("the same size", turned, None, true),
+            (
+                "the previous size after a turn",
+                upright,
+                Some(upright),
+                true,
+            ),
+            ("an unrelated size", size(5, 7), Some(upright), false),
+            ("no previous size", upright, None, false),
+            (
+                "a size left to the chain",
+                size(u32::MAX, u32::MAX),
+                None,
+                true,
+            ),
+        ] {
+            assert_eq!(rule(reported, turned, previous), expected, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_chain_is_made_for_the_reported_size_or_over_the_previous_one() {
+        check(follows);
+    }
+
+    #[test]
+    #[should_panic(expected = "the previous size after a turn")]
+    fn seeded_a_turned_window_waits_for_its_own_chain() {
+        check(|reported, wanted, _| follows(reported, wanted, None));
+    }
+
+    #[test]
+    fn an_android_view_decides_whether_its_window_is_opaque() {
+        use vk::CompositeAlphaFlagsKHR as A;
+        let both = A::OPAQUE | A::INHERIT;
+        assert_eq!(composite_alpha(both, true), Some(A::INHERIT));
+        assert_eq!(composite_alpha(both, false), Some(A::OPAQUE));
+        assert_eq!(composite_alpha(A::OPAQUE, true), Some(A::OPAQUE));
+        assert_eq!(composite_alpha(A::empty(), true), None);
     }
 }

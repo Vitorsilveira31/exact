@@ -618,8 +618,8 @@ extension ImageLoader {
 
   func cachedAssetLoaded(named name: String, pixels: CGSize) -> LoadedImage? {
     dispatchPrecondition(condition: .onQueue(.main))
-    let (cacheKey, _) = assetKey(name, pixels)
-    return lookupDecoded(cacheKey)
+    guard !pictures.expired(name) else { return nil }
+    return lookupAsset(assetKey(name, pixels).0)
   }
 
   func loadRemoteForRaster(

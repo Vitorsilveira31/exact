@@ -1,5 +1,27 @@
 use super::*;
 
+fn check_canvas_colours(dir: &Path) {
+    let source = |colour: &str| {
+        contract::compile(&format!(
+            "component App\n  state shade = \"display-p3\"\n  view\n    canvas surface=rectangle(2, \"red\") color-space={colour}\n"
+        ))
+        .unwrap()
+    };
+    for (colour, refused) in [("\"display-p3\"", "display-p3"), ("shade", "computed")] {
+        let plan = source(colour);
+        let result = crate::selection::canvas(&plan, dir, None)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            result.contains("Canvas plan node 0")
+                && result.contains("color-space")
+                && result.contains(refused),
+            "{result}"
+        );
+    }
+    crate::selection::canvas(&source(r#""srgb""#), dir, None).unwrap();
+}
+
 #[test]
 fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active_or_dynamic() {
     let fixture = crate::root().join("apple/tool/tests/canvas/resident");
@@ -49,6 +71,21 @@ fn resident_preflight_admits_canvas_with_explicit_no_material_and_refuses_active
         );
         assert!(!dir.join("canvas-workers").exists());
         assert!(!snapshot.join(".exact").exists());
+
+        // A build shows the children of a GPU surface only beside a registered drawer.
+        let source = include_str!("../../tests/canvas/undrawn.contract");
+        let wide = source.replace("shader()", r#"shader() color-space="display-p3""#);
+        let shown = crate::selection::canvas(&contract::compile(&wide).unwrap(), &dir, None)?;
+        assert_eq!(shown.drawers, ["rectangle"]);
+        assert!(shown.has_undrawn);
+        check_canvas_colours(&dir);
+        let alone = source.replace("rectangle(36, \"#d02020\")", "shader()");
+        let refusal = crate::selection::canvas(&contract::compile(&alone).unwrap(), &dir, None);
+        let refusal = refusal.unwrap_err().to_string();
+        assert!(
+            refusal.contains("Canvas surfaces [\"shader\"]"),
+            "{refusal}"
+        );
 
         // 2. Explicit `backgroundMaterial="none"` on parent preserves admission.
         fs::write(
@@ -179,7 +216,7 @@ fn interactive_canvas_apps_name_the_source_no_host_answers() {
             "{declaration}component App:\n  resource word = {call} as shape string\n  view:\n    text word\n"
         ))
         .unwrap();
-        check_unlinked(&plan, true).map_err(|error| error.to_string())
+        check_canvas(&plan).map_err(|error| error.to_string())
     };
     let shelf = "source shelf() -> string:\n  url \"https://example.org/word\"\n";
     let request = admit(shelf, "shelf()").unwrap_err();
@@ -187,9 +224,9 @@ fn interactive_canvas_apps_name_the_source_no_host_answers() {
     assert!(!request.contains("example.org"), "{request}");
     assert!(!request.contains("standalone"), "{request}");
     let call = admit("", "shout(\"tea\")").unwrap_err();
-    assert!(call.contains("app.ts") && call.contains("build simulator"));
+    assert!(call.contains("app.ts") && call.contains("Exact checkout"));
     let plain = contract::compile("component App:\n  view:\n    text \"Tea\"\n").unwrap();
-    check_unlinked(&plain, true).unwrap();
+    check_canvas(&plain).unwrap();
 }
 
 #[test]
@@ -202,9 +239,179 @@ fn a_resident_app_copies_text_only_with_its_grant() {
             "{{\"app\":{{\"id\":\"org.example.copy\",\"name\":\"Copy\"}},\"grants\":{grants}}}"
         );
         fs::write(app.path().join("app.json"), manifest).unwrap();
-        match Resident::check("copy", app.path()) {
-            Ok(()) => assert!(granted),
-            Err(error) => assert!(!granted && error.to_string().contains("clipboard.write")),
+        // Linking the whole app would not repair a missing grant, so the launch stops too.
+        let launch = Resident::preflight_interactive("copy", app.path()).map(drop);
+        for result in [Resident::check("copy", app.path()), launch] {
+            match result {
+                Ok(()) => assert!(granted),
+                Err(error) => assert!(!granted && error.to_string().contains("clipboard.write")),
+            }
         }
+    }
+}
+
+/// The prebuilt hosts keep no secrets, with or without the app's Swift, so a checkout links the
+/// whole app.
+#[test]
+fn a_development_host_cannot_keep_secrets() {
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path();
+    let write = |name: &str, text: &str| {
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write("app.contract", "component App:\n  resource kept = load() as shape string else empty()\n  view:\n    text kept\n");
+    for (file, text) in exact_module_schema::local::install::files("storage").unwrap() {
+        write(&format!("modules/storage/{file}"), &text);
+    }
+    let plain = r#"{"app":{"id":"com.exact.vault","name":"Vault"}}"#;
+    let swift = r#"{"app":{"id":"com.exact.vault","name":"Vault"},"packages":["local/storage"],"grants":["storage.files"]}"#;
+    let keep = r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+"#;
+    let load = r#"export async function load(): Promise<string> { return "" }"#;
+    let files = r#"import { listFiles } from "local/storage";
+export async function load(): Promise<string> { return (await listFiles({cache: false})).join() }"#;
+    for (manifest, load) in [(plain, load), (swift, files)] {
+        write("app.json", manifest);
+        write("app.ts", load);
+        // Why the prebuilt hosts do not run the app.
+        let reason = || match Resident::preflight_interactive("vault", dir) {
+            Ok(preview) => match preview.host {
+                InteractiveHost::Standalone(why) => why,
+                _ => String::new(),
+            },
+            Err(why) => why.to_string(),
+        };
+        assert!(!reason().contains("exact:secrets"), "{manifest}");
+        write("app.ts", &format!("{keep}{load}\nvoid read;"));
+        let why = reason();
+        assert!(
+            why.contains("cannot keep secrets for `exact:secrets`"),
+            "{manifest}: {why}"
+        );
+    }
+    write("app.ts", &format!("{keep}{load}\nvoid read;"));
+    fs::remove_file(dir.join("app.json")).unwrap();
+    let nameless = Resident::preflight_interactive("vault", dir).unwrap_err();
+    assert!(
+        nameless.to_string().contains("\"app\": { \"id\""),
+        "{nameless}"
+    );
+}
+
+/// Both keys declare an app's own drawer. Each needs its own refusal, before the canvas check
+/// reports a missing `data/Cargo.toml`.
+#[test]
+fn a_resident_session_refuses_worlds_and_surfaces_by_name() {
+    let source = "component App:\n  view:\n    canvas surface=terminal() width=9 height=9\n";
+    for (key, drawer) in [
+        ("worlds", "exact-game-greybox"),
+        ("surfaces", "meter_view::Meter"),
+    ] {
+        let app = tempfile::tempdir().unwrap();
+        let dir = app.path();
+        let json = serde_json::json!({
+            "app": {"id": "org.example.drawn", "name": "Drawn"},
+            key: {"terminal": drawer},
+        });
+        fs::write(dir.join("app.contract"), source).unwrap();
+        fs::write(dir.join("app.json"), json.to_string()).unwrap();
+        let manifest = contract::Manifest::read(dir).unwrap();
+
+        let action = BuildAction::LinkOwn(core_product::Own::Core);
+        let recipe = prebuilt::Recipe::new(prebuilt::ResidentKind::Core);
+        let admitted = admission::admit(
+            &mut core_product::Selected::of(&action),
+            &action,
+            admission::Request {
+                source: &dir.join("app.contract"),
+                app_dir: dir,
+                manifest: &manifest,
+                options: Options::development(true),
+                platform: catalogue::names(true).0,
+                compile_only: false,
+                qualify_origin: false,
+                shared_host: false,
+                resident: Some(("drawn", dir, &recipe)),
+                selected_canvas: None,
+                app_worlds: &publication::worlds(&manifest.json).unwrap(),
+            },
+        );
+        let refusals = [
+            ("preflight", Resident::preflight("drawn", dir).err()),
+            ("build", admitted.err()),
+        ];
+        for (step, refusal) in refusals {
+            let refusal = refusal.unwrap().to_string();
+            for part in [
+                "`worlds`",
+                "`surfaces`",
+                "standalone app",
+                "build simulator",
+            ] {
+                assert!(refusal.contains(part), "{step} {key}: {refusal}");
+            }
+        }
+    }
+}
+
+#[test]
+fn ios_packs_and_resident_admission_use_the_running_hosts_column() {
+    use exact_apple_stamp::{host_manifest::HostPackManifest, SdkTarget};
+    let running = exact_core_link::apple_window(false, true).style_column;
+    assert_eq!(running, Some(exact_core_plan::StyleColumn::Ios));
+    assert_eq!(resident_links().style_column, running);
+    for sdk in [SdkTarget::Device, SdkTarget::Simulator] {
+        let pack = HostPackManifest::default_for(sdk);
+        assert_eq!(Some(pack.hosts[0].parse_style_column().unwrap()), running);
+    }
+}
+
+#[test]
+fn only_the_uikit_resident_admits_reorder_lists() {
+    let app = crate::root().join("apple/tool/tests/canvas/resident");
+    let check = |view, draws| {
+        let source = format!(
+            r#"component App:
+  state last = ""
+  action moved(item: string, before: string?):
+    last = item
+  view:
+    {view}
+"#
+        );
+        let (plan, map) =
+            contract::compile_path_source_mapped(&app.join("app.contract"), &source).unwrap();
+        let mut canvas = crate::selection::CanvasSelection::default();
+        if draws {
+            canvas.drawers.push("rectangle".into());
+        }
+        let mut admission = Admission::default();
+        inspect(&plan, &map, &app, canvas, &mut admission, false);
+        admission.finish()
+    };
+    let list = r#"list id="items" virtualized=true height=80 reorderdrop=moved:
+      for item in ["a", "b"] key=item:
+        text item"#;
+    check(list, false).unwrap();
+    for (view, draws, reason) in [
+        (
+            list,
+            true,
+            "Gesture programs, drag handles and reorder lists",
+        ),
+        (
+            r#"view gesture="long-press""#,
+            false,
+            "Gesture programs and drag handles",
+        ),
+    ] {
+        let error = check(view, draws).unwrap_err().to_string();
+        assert!(
+            error.contains(&format!("{reason} require a per-app iOS gesture bridge")),
+            "{error}"
+        );
     }
 }

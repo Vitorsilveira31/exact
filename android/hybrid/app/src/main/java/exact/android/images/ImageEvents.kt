@@ -4,6 +4,8 @@ import exact.android.images.ImageDemandSpec
 import exact.android.images.ImageRequest
 import exact.android.images.ImageResults
 import exact.android.images.ImageStore
+import exact.android.images.LOAD_SIZES
+import exact.android.images.loadSize
 
 internal const val IMAGE_EVENTS = true
 
@@ -39,7 +41,8 @@ internal fun ImageStore.bindImageEvents(
             if (h == 0L) return@post
             val mount = request.mount
             val retry = request.retryAfterDrain(kind, { Native.hasPendingRevision(h) }) {
-                Native.nativeEvent(h, rev, mount.id, mount.generation, kind, "", nowMs())
+                val size = if (LOAD_SIZES) loadSize(request.key) else ""
+                Native.nativeEvent(h, rev, mount.id, mount.generation, kind, size, nowMs())
             }
             drain { settled(retry) }
         }

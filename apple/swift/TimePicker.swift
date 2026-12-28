@@ -27,7 +27,8 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
       addTarget(self, action: #selector(openTime), for: .primaryActionTriggered)
     }
     let time = PickerValue(
-      kind, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol))
+      kind, text: snapshot.text(id), bounds: snapshot.row(id, .formcontrol),
+      locale: pickerLocale(snapshot, id))
     if let target, !stillOwns(target, in: view, at: id) || time != value { close() }
     host = view
     value = time
@@ -42,6 +43,10 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     if window == nil { close() }
   }
 
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled { close() } }
+  }
+
   override var isEnabled: Bool {
     didSet { if !isEnabled { close() } }
   }
@@ -53,8 +58,11 @@ class SceneTimePicker: ScenePickerButton, UIPopoverPresentationControllerDelegat
     let page = UIViewController()
     let panel = UINavigationController(rootViewController: page)
     panel.modalPresentationStyle = .popover
+    picker.locale = value.locale
+    alignPicker(picker)
     picker.calendar = value.calendar
     picker.timeZone = value.calendar.timeZone
+    picker.minuteInterval = value.minuteStep
     picker.minimumDate = value.lower
     picker.maximumDate = value.upper
     picker.setDate(value.chosen, animated: false)

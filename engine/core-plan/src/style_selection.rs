@@ -22,6 +22,7 @@ pub fn style_operand(id: StyleId) -> Option<exact_core::style_ir::StylePropId> {
 /// declaration another host honours, which a product links no style for.
 pub fn unread_style(id: StyleId) -> bool {
     support::unread_row(id as u16).is_some()
+        || id == StyleId::Transform
         || matches!(
             support::binding(BindingKind::Style, id as u16),
             Some(support::Lower::Metadata)
@@ -89,6 +90,18 @@ fn local_display<const OPTIONAL: bool>(
             .all(|word| Value::str(word).conforms(p, p.slot(slot).ty))
 }
 
+/// Whether a node is a text outside any other. Layout measures it whole, so block and flex are
+/// the same to it. A run is part of the line around it, which block would break.
+fn paragraph(p: &Plan, id: NodesId) -> bool {
+    let text = |id| p.node(id).node_type == NodeType::Text as u8;
+    text(id)
+        && match crate::sites::enclosing(p, id) {
+            Some(parent) => !text(parent),
+            // The root of a component, which a text can use.
+            None => p.node(id).arm.is_none() || !crate::sites::mount_parents(p).any(text),
+        }
+}
+
 /// For each binding that can select block, `choice` says whether it can also select none.
 pub fn unsupported_blocks<const OPTIONAL: bool>(
     p: &Plan,
@@ -107,15 +120,23 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
         else {
             continue;
         };
-        let safe = !block_token
+        let alone = !block_token
             && !(none && none_token)
-            && node.node_type == NodeType::View as u8
             && !node
                 .bindings
                 .iter()
-                .any(|o| o != id && p.binding(o).is_style(StyleId::Display))
-            && local_display::<OPTIONAL>(p, &p.binding(id), column)
-            && flow_box(p, &node);
+                .any(|o| o != id && p.binding(o).is_style(StyleId::Display));
+        let local = local_display::<OPTIONAL>(p, &p.binding(id), column);
+        // A terminal carries a keyword from another plan, and a saved or late string can hold one
+        // that the app never writes.
+        let foreign = column == Some(StyleColumn::Terminal) && !local
+            || crate::code::value_expr(p, &p.binding(id))
+                .and_then(|expr| crate::direct(&p.code_at(expr), exact_plan::Opcode::LoadSlot))
+                .is_some_and(|slot| crate::code::external_slot(p, exact_plan::SlotsId(slot)));
+        if alone && !foreign && paragraph(p, NodesId(index as u32)) {
+            continue;
+        }
+        let safe = alone && node.node_type == NodeType::View as u8 && local && flow_box(p, &node);
         panels.push((NodesId(index as u32), id, safe));
     }
     if panels.is_empty() {
@@ -187,9 +208,12 @@ impl<'p, const SELECT: u32> StyleOptOuts<'p, SELECT> {
                         || matches!(kind, Some(Text | View)) && *passive,
                 );
             }
-            let excluded = match (self.preview || self.host == AppKit, kind) {
-                (true, Some(View | Text | Image | ScrollView | List | Pressable)) => true,
-                (_, Some(Text)) => *passive && !grouped_inline_run(&self.mounts, &node),
+            let excluded = match (self.preview || matches!(self.host, AppKit | UIKit), kind) {
+                (true, Some(Text)) if self.host != UIKit => true,
+                (wide, Some(Text)) => {
+                    (wide || *passive) && !grouped_inline_run(&self.mounts, &node)
+                }
+                (true, Some(View | Image | ScrollView | List | Pressable)) => true,
                 (_, Some(View)) => *passive,
                 _ => uikit_control,
             };
@@ -205,7 +229,7 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
     use NodeType::{Control, List, Pressable, ScrollView, TextInput, View};
     let boundary = |id, _, _| {
         let n = &p.node(id);
-        selection_boundary(p, n).is_some()
+        selection_boundary(p, id, true).is_some()
             || match NodeType::from_wire(n.node_type) {
                 Some(View) => crate::sites::press_handler(p, n),
                 Some(ScrollView | List | Pressable | Control | TextInput) => true,
@@ -216,7 +240,7 @@ fn grouped_inline_run<const SELECT: u32>(mounts: &Mounts<'_, SELECT>, node: &Nod
     mounts
         .ancestors_until(node.parent, node.arm, Some(&text), boundary)
         .into_iter()
-        .any(|at| selection_boundary(p, &p.node(at)) == Some(true))
+        .any(|at| selection_boundary(p, at, true) == Some(true))
 }
 
 fn passive(p: &Plan, node: &NodesRow) -> bool {
@@ -228,6 +252,7 @@ fn paragraph_handlers(p: &Plan, node: &NodesRow, menus: bool) -> bool {
     node.handlers.iter().all(|h| match p.handler(h).event {
         EventKind::Selectionchange => true,
         EventKind::Contextmenu => menus,
+        EventKind::Atompress => support::ATOM_PRESS,
         _ => false,
     }) && !binds_focus_or_link(p, node)
 }
@@ -254,13 +279,16 @@ pub fn uses_text_selection(p: &Plan) -> bool {
     p.bindings.iter().any(|b| selection_binding(p, &b))
 }
 
-/// A single paragraph uses the native text view. Only an enclosing box
-/// needs an interaction shared by several labels.
-pub fn uses_selection_group(p: &Plan) -> bool {
+/// A single paragraph uses the native text view. An enclosing box needs an interaction shared by
+/// several labels, and so does UIKit's label with the runs of a paragraph.
+pub fn uses_selection_group(p: &Plan, uikit: bool) -> bool {
     uses_text_selection(p)
-        && p.nodes
-            .iter()
-            .any(|n| selection_boundary(p, &n) == Some(true))
+        && (0..p.nodes.len()).any(|i| selection_boundary(p, NodesId(i as u32), uikit) == Some(true))
+}
+
+/// Whether this paragraph is a label with the runs of its elements in UIKit.
+fn labels_runs(p: &Plan, id: NodesId) -> bool {
+    p.node(id).node_type == NodeType::Text as u8 && reads_runs(p, id) && !crate::leaf_test(p)(id)
 }
 
 pub fn uses_selectable_paragraph(p: &Plan, host: AdmissionHost) -> bool {
@@ -277,25 +305,35 @@ impl Links {
     }
 }
 
-pub fn selectable_group(p: &Plan, id: NodesId, b: &BindingsRow) -> bool {
+pub fn selectable_group(
+    p: &Plan,
+    id: NodesId,
+    b: &BindingsRow,
+    leaf: impl Fn(NodesId) -> bool,
+) -> bool {
     let node = p.node(id);
     selection_binding(p, b)
-        && node.node_type == NodeType::View as u8
         && passive(p, &node)
-        && (p.nodes.iter().any(|n| n.parent == Some(id))
-            || crate::sites::mount_parents(p).any(|parent| parent == id))
+        && !leaf(id)
+        && (node.node_type == NodeType::View as u8
+            || labels_runs(p, id) && !crate::tier2::needs_tier2_text(p))
 }
 
 /// Explicit exclusions and inner groups stop traversal. A selectable
 /// paragraph already has its own native presenter.
-pub(super) fn selection_boundary(p: &Plan, node: &NodesRow) -> Option<bool> {
-    node_bindings(p, node).find_map(|b| {
+pub(super) fn selection_boundary(p: &Plan, id: NodesId, uikit: bool) -> Option<bool> {
+    let node = p.node(id);
+    node_bindings(p, &node).find_map(|b| {
         if !b.is_style(StyleId::UserSelect) {
             return None;
         }
         match b.direct_text(p) {
             Some("none") => Some(false),
-            Some("text") if node.node_type == NodeType::View as u8 => Some(true),
+            Some("text")
+                if node.node_type == NodeType::View as u8 || uikit && labels_runs(p, id) =>
+            {
+                Some(true)
+            }
             _ => None,
         }
     })
@@ -307,7 +345,13 @@ pub fn selectable_text<const SELECT: u32>(p: &Plan, id: NodesId, host: Admission
         let node = p.node(id);
         node.node_type == NodeType::Text as u8
             && requests_text_selection(p, &node)
-            && paragraph_handlers(p, &node, host == AdmissionHost::AppKit && PARAGRAPH_MENUS)
+            && paragraph_handlers(
+                p,
+                &node,
+                host == AdmissionHost::AndroidCanvas
+                    || host == AdmissionHost::AppKit && PARAGRAPH_MENUS,
+            )
+            && !(host == AdmissionHost::UIKit && labels_runs(p, id))
     }
 }
 
@@ -445,32 +489,6 @@ pub fn grid_track_count<const CHOICES: bool>(
     templates.try_fold(first, |count, (_, word)| Some(count.min(tracks(word)?)))
 }
 
-pub(super) fn centered_caption<'a>(
-    p: &Plan,
-    button: usize,
-    text: usize,
-    literal: impl Fn(exact_plan::BindingsId) -> Option<&'a crate::translate::Binding>,
-) -> bool {
-    use crate::translate::Binding;
-    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
-
-    let caption = p.node(NodesId(text as u32));
-    caption.parent == Some(NodesId(button as u32))
-        && caption.node_type == NodeType::Text as u8
-        && caption
-            .bindings
-            .iter()
-            .filter(|&id| p.binding(id).is_style(StyleId::TextAlign))
-            .last()
-            .is_some_and(|id| {
-                p.binding(id).written
-                    && matches!(
-                        literal(id),
-                        Some(Binding::Style(P::TEXT_ALIGN, V::Keyword(2)))
-                    )
-            })
-}
-
 pub fn position_choices(p: &Plan) -> u32 {
     let bound = p
         .bindings
@@ -556,21 +574,22 @@ pub fn measures_typography(plan: &Plan) -> bool {
 
 pub fn typography_style(b: &BindingsRow) -> bool {
     use StyleId::*;
-    matches!(
-        b.style_id(),
-        Some(
-            LetterSpacing
-                | LineClamp
-                | WhiteSpace
-                | TextOverflow
-                | OverflowWrap
-                | Hyphens
-                | TextWrapStyle
-                | WritingMode
-                | TextBoxTrim
-                | TextBoxEdge
+    b.is_prop(PropId::Lang)
+        || matches!(
+            b.style_id(),
+            Some(
+                LetterSpacing
+                    | LineClamp
+                    | WhiteSpace
+                    | TextOverflow
+                    | OverflowWrap
+                    | Hyphens
+                    | TextWrapStyle
+                    | WritingMode
+                    | TextBoxTrim
+                    | TextBoxEdge
+            )
         )
-    )
 }
 
 pub(super) fn stacking_style(b: &BindingsRow) -> bool {
@@ -579,7 +598,7 @@ pub(super) fn stacking_style(b: &BindingsRow) -> bool {
         || b.is_prop(PropId::ButtonStyle)
         || matches!(
             b.style_id(),
-            Some(ZIndex | Opacity | Translate | Scale | Rotate)
+            Some(ZIndex | Order | Opacity | Translate | Scale | Rotate)
         )
 }
 
@@ -783,6 +802,7 @@ pub fn needs_paint_order(counts: &Counts) -> bool {
         "layout.image-paint-order",
         "node.Canvas",
         "style.z_index",
+        "style.order",
         "style.opacity",
         "style.translate",
         "style.scale",

@@ -142,12 +142,11 @@ export function createGoogleSignInSession(context = {}) {
   const timeoutMs = context?.signInTimeoutMs ?? DEFAULT_SIGN_IN_TIMEOUT_MS;
 
   let destroyed = false;
-  let active = false;
   let attempt = null;
 
   // Arms one attempt: cancellation, destroy and the timeout all abort its controller, and
   // `stop` rejects with the reason, so every await the attempt makes can race it.
-  function armAttempt() {
+  function armAttempt(signal) {
     const controller = new AbortController();
     attempt = controller;
     let onAbort = null;
@@ -160,7 +159,14 @@ export function createGoogleSignInSession(context = {}) {
       () => controller.abort(makeError("Timeout", "Google sign-in timed out")),
       timeoutMs
     );
+    // Frees the session at once, so that the call that replaces this one is not `Busy`.
+    const cancel = () => {
+      attempt = null;
+      controller.abort(makeError("Cancelled", "Google sign-in was cancelled"));
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
     const release = () => {
+      signal?.removeEventListener("abort", cancel);
       clearTimeout(timer);
       controller.signal.removeEventListener("abort", onAbort);
       if (attempt === controller) attempt = null;
@@ -178,8 +184,9 @@ export function createGoogleSignInSession(context = {}) {
     packageId: PACKAGE_ID,
     sliceName: SLICE_NAME,
 
-    async signInWithGoogle({ nonce, userActivation = true, foreground = true } = {}) {
+    async signInWithGoogle({ nonce, userActivation = true, foreground = true } = {}, signal) {
       ensureAlive();
+      if (signal?.aborted) throw makeError("Cancelled", "Google sign-in was cancelled");
       if (!foreground) {
         throw makeError("FOREGROUND_REQUIRED", "signInWithGoogle requires foreground state");
       }
@@ -192,13 +199,12 @@ export function createGoogleSignInSession(context = {}) {
       if (!resolvedAllowedOrigin || resolvedAllowedOrigin === "null") {
         throw makeError("InvalidOrigin", "allowedOrigin must be configured and non-null");
       }
-      if (active) {
+      if (attempt !== null) {
         throw makeError("Busy", "google sign-in sheet already active");
       }
       // Take the single-flight lock and arm cancellation BEFORE the first await, so cancel,
       // destroy or the timeout during the nonce digest settles the call and shows no prompt.
-      active = true;
-      const { controller, stop, release } = armAttempt();
+      const { controller, stop, release } = armAttempt(signal);
       try {
         const hashedNonce = await Promise.race([hashNonceSha256Hex(nonce, subtle), stop]);
         if (controller.signal.aborted) throw controller.signal.reason;
@@ -235,7 +241,6 @@ export function createGoogleSignInSession(context = {}) {
         };
       } finally {
         release();
-        active = false;
       }
     },
 
@@ -246,7 +251,6 @@ export function createGoogleSignInSession(context = {}) {
     destroy() {
       destroyed = true;
       attempt?.abort(makeError("SESSION_DESTROYED", `${PACKAGE_ID} google session is destroyed`));
-      active = false;
     },
 
     dispose() {

@@ -1,14 +1,13 @@
 #[cfg(target_os = "windows")]
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetTickCount64() -> u64;
+    safe fn GetTickCount64() -> u64;
 }
 
 /// The nanosecond clock shared by the Vulkan frame executor and its host.
 #[cfg(target_os = "windows")]
 pub fn monotonic_ns() -> u64 {
-    // SAFETY: This clock has no arguments or caller-owned state.
-    unsafe { GetTickCount64() * 1_000_000 }
+    GetTickCount64() * 1_000_000
 }
 
 #[cfg(not(target_os = "windows"))]

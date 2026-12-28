@@ -245,7 +245,7 @@ component Home:
           h1 class=HeroTitle testId="hero-title":
             text page.title
           text page.description margin-top=18 max-width=562 text-wrap="balance" font-size="var(--text-base)" font-weight=500 line-height=1.45 color="var(--color-text-secondary)"
-          button appearance="none" class=AgentPill margin-top=24 aria-label=`Teach your agent how to use Exact: ${nav.startLabel}. Copy prompt` title="Copy prompt" testId="agent-pill":
+          button appearance="none" class=AgentPill margin-top=24 aria-label=`Teach your agent how to use Exact: ${nav.startLabel}. Copy prompt` title="Copy prompt" data-script="true" testId="agent-pill":
             row flex-shrink=0 aria-hidden=true:
               Avatar(icon="symbol:icon.claude", fill="light-dark(#D77655, #D77655)", ink="light-dark(#FFFFFF, #FFFFFF)", first=true)
               Avatar(icon="symbol:icon.codex", fill="light-dark(#FFFFFF, #FFFFFF)", ink="light-dark(#000000, #000000)", first=false)

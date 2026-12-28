@@ -7,6 +7,7 @@
 use crate::block::{self, BlockKind, B};
 use crate::inline::Construct;
 use crate::offsets::Offsets;
+use crate::reference::reference;
 use crate::style::{analyze_selection, Analysis};
 use crate::{Range, BOLD, CODE, ITALIC, LINK, STRIKE};
 
@@ -246,12 +247,21 @@ fn code_span(content: &str, ticks: usize, padded: bool) -> (String, String) {
 /// nothing, and at the start of a line it opens a code block.
 fn part_tildes(source: &str, analysis: &Analysis, range: &B, reps: &mut Vec<(B, String)>) {
     let bytes = source.as_bytes();
-    let code = analysis.constructs.iter().filter(|c| c.kind == CODE);
-    let raw: Vec<_> = code.map(|c| &c.outer).chain(&analysis.hidden).collect();
-    let is_hidden = |at: usize| raw.iter().any(|r| r.contains(&at));
+    // Each list is sorted and has no overlaps. Code delimiters are hidden;
+    // their contents carry CODE even inside another format.
+    let Analysis { hidden, spans, .. } = analysis;
+    let protected = |at: usize| {
+        let h = hidden.partition_point(|r| r.end <= at);
+        let s = spans.partition_point(|(r, _, _)| r.end <= at);
+        hidden.get(h).is_some_and(|r| r.start <= at)
+            || spans
+                .get(s)
+                .is_some_and(|(r, flags, _)| r.start <= at && flags & CODE != 0)
+    };
     let literal = |&at: &usize| {
-        let escaped = at > 0 && bytes[at - 1] == b'\\' && is_hidden(at - 1);
-        bytes.get(at) == Some(&b'~') && !escaped && !is_hidden(at)
+        bytes[at] == b'~'
+            && !protected(at)
+            && !(at > 0 && bytes[at - 1] == b'\\' && protected(at - 1))
     };
     for end in [range.start, range.end] {
         let before = (0..end).rev().take_while(literal);
@@ -575,8 +585,10 @@ fn wrap_inline(
 fn encode_target(target: &str, escape_syntax: bool) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut out = String::with_capacity(target.len());
-    for c in target.chars() {
-        if escape_syntax && matches!(c, '\\' | '(' | ')' | '<' | '>') {
+    for (at, c) in target.char_indices() {
+        if c == '&' && reference(&target[at..]).is_some() {
+            out.push_str("&amp;");
+        } else if escape_syntax && matches!(c, '\\' | '(' | ')' | '<' | '>') {
             out.push('\\');
             out.push(c);
         } else if matches!(c, '\\' | '(' | ')' | '<' | '>') || c.is_whitespace() || c.is_control() {

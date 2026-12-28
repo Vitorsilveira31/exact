@@ -40,10 +40,12 @@ fn offset_edits_keep_the_solver_style_and_rollback() {
     driver.settle();
     let before = driver.state_text();
 
-    for mixed in [false, true] {
+    let whole = [103, -129].map(StyleValue::Length);
+    let fractional = [1.609_375_1, -2.1].map(|n: f32| StyleValue::Points(n.to_bits()));
+    for (mixed, [top, left]) in [(false, whole), (true, whole), (false, fractional)] {
         let mut changed = style.clone();
-        changed.insets[0] = StyleValue::Length(103);
-        changed.insets[3] = StyleValue::Length(-129);
+        changed.insets[0] = top;
+        changed.insets[3] = left;
         if mixed {
             changed.width = StyleValue::Length(14 * 64);
         }
@@ -162,9 +164,8 @@ fn a_zero_inset_caption_replaces_and_restores_the_default() {
         let driver = driver.downcast_ref::<CoreLayoutDriver>().unwrap();
         let held = &driver.nodes.find(&crate::slot_key(button)).unwrap().style;
         assert_eq!(held.written(padding), authored);
-        if !cfg!(target_os = "ios") || !authored {
-            assert_eq!(session.layout_output(button).unwrap().rect, initial);
-        }
+        let rect = session.layout_output(button).unwrap().rect;
+        assert_eq!(rect != initial, crate::flush::UIKIT && authored);
     }
 }
 

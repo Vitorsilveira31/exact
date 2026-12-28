@@ -10,7 +10,12 @@
 //! A failed load refuses the presses held for it, keeps the drafts and is tried again
 //! (`data_split::RETRY`).
 use crate::{
-    control_emission::pick, events::unique_hook, plan::Plan, region_tx::TxDoc, regions,
+    control::Inert,
+    control_emission::{choose, pick},
+    events::unique_hook,
+    plan::Plan,
+    region_tx::TxDoc,
+    regions,
     routes::external_guard,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -62,7 +67,7 @@ pub(crate) fn maybe_defer_boot(
     if doc.has_cold_handlers && raw_body.len() < MIN_WAKE_BOOT_BYTES {
         return Ok(None);
     }
-    let Some(mut boot_body) = boot.body(raw_body, false) else {
+    let Some(mut boot_body) = boot.body(raw_body, false, plan) else {
         return Ok(None);
     };
     let loader = inline_loader();
@@ -77,7 +82,11 @@ if(!i)return Promise.reject(Error('Region integrity check failed: '+path));\
 return verifiedRegion(path,i);}};"
     );
     boot_body.replace_range(start..start + loader.len(), &load_region_merkle);
-    boot_body.push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange};");
+    // Replay first runs after this module loads. Keep it out of the inline script.
+    boot_body
+        .push_str("return {runLink:regionRunLink,onEntryChange:regionEntryChange,replay(vs,q,ev){");
+    boot_body.push_str(&replay(plan, true));
+    boot_body.push_str("}};");
     // This page's markup lacks most static keys. The router finds focus and scroll boxes by them.
     // Only the guard at the adoption site belongs to the patcher. App text can contain it too,
     // and a page with the text of that site stays awake.
@@ -166,10 +175,23 @@ pub(crate) const NOTE_EDIT: &str = "(dirty.get(t)??dirty.set(t,new Map()).get(t)
 /// Reads the fields before the session replaces their values.
 pub(crate) const HELD_EDITS: &str = "const vs=[...dirty].map(([n,k])=>{const p=n.type==='checkbox'||n.type==='radio'?'checked':'value';return[n,k,p,n[p]];});dirty.clear();";
 
+/// The parts of a page in which a press does nothing.
+pub(crate) const CLOSED: &str = "[inert],:disabled:not(fieldset)";
+
+/// The same for a press before the page wakes, which leaves a link to the browser.
+pub(crate) const CLOSED_OR_LINK: &str = "a,[inert],:disabled:not(fieldset)";
+
+// Even a pointerdown can replace the form before the browser sends its body, and an Enter in a field
+// can press a button that sets the method. A field with the name `form` hides the property of its
+// form, so test the element itself too.
+pub(crate) const LISTEN: &str = "on=(t,k,f)=>t.addEventListener(k,e=>{\
+const n=e.submitter||e.target.closest?.('button,input,textarea,select,form');\
+if(n?.formMethod!=='post'&&![n,n?.form].some(f=>f?.matches?.('[method=post i],:has([formmethod=post i])')))f(e)},sig)";
+
 /// Restore edits before the actions that read them. An event still on its way to a field
 /// needs no replay. A cancelled click needs the browser to run the button's command too.
 const REPLAY: &str = "for(const[n,k,p,v]of vs){if(!r.contains(n))continue;if(n[p]!==v)n[p]=v;if(n.model!==v)for(const[t,e]of k)e.eventPhase||ev(n,t);}\
-for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||t.closest('[inert],:disabled:not(fieldset)'))continue;\
+for(const[k,t,e]of q.splice(0)){if(!r.contains(t)||/*closed*/)continue;\
 /*deliver*/}";
 
 // Inline startup can let a click finish. Only a script that arrives later holds clicks.
@@ -177,24 +199,30 @@ pub(crate) fn replay(plan: &Plan, held_clicks: bool) -> String {
     use crate::projection::props::artwork::pressed;
     let delivery = if held_clicks {
         let dispatch = plan.takes_mouse_record() || pressed(plan).target;
-        let click = crate::active::events::replay_click(dispatch, plan.uses_mouse_offsets());
+        let source = crate::active::events::reads_click_source(plan);
+        let click =
+            crate::active::events::replay_click(dispatch, plan.uses_mouse_offsets(), source);
         let arrow = plan.facts.tab_keys.replay_arrow();
         format!("if(k)ev(t,'submit');else {arrow}t.{click};")
     } else {
         "ev(t,'submit');".into()
     };
-    REPLAY.replace("/*deliver*/", &delivery)
+    let closed = Inert::for_plan(plan).closest("t", CLOSED);
+    REPLAY
+        .replace("/*closed*/", &closed)
+        .replace("/*deliver*/", &delivery)
 }
 
+// Waking aborts every listener here, so none needs to test whether the page is awake.
 fn build_wake_door(plan: &Plan) -> String {
-    let script = "(()=>{const s=document.currentScript,r=s.parentElement,iu=location.pathname+location.search;s.remove();\
+    let script = "(()=>{const s=document.currentScript,r=s.parentElement,/*address*/s.remove();\
 async function verifiedRegion(p,i){if(!('integrity'in Request.prototype))throw Error('SRI');\
 const q=await fetch('/'+p,{integrity:i,mode:'same-origin'});\
 if(!q.ok)throw Error(p);\
 const u=URL.createObjectURL(new Blob([await q.arrayBuffer()],{type:'text/javascript'}));\
 try{return await import(u);}finally{URL.revokeObjectURL(u)}}\
 let mp,api,aw=0,t,w=250;const dirty=new Map(),q=[],ac=new AbortController(),sig={capture:1,signal:ac.signal},\
-on=(t,e,f)=>t.addEventListener(e,f,sig),\
+/*listen*/,\
 inp='input,textarea,select',btn='button,[role=\"button\"],[role=\"tab\"]/*widgets*/',\
 hold=(e,k,t)=>{e.preventDefault();e.stopPropagation();q.push([k,t,e]);go()},\
 ev=(n,t)=>n.dispatchEvent(new Event(t,{bubbles:1,cancelable:1})),\
@@ -202,27 +230,45 @@ go=e=>{w=e?250:w;wake().catch(()=>{if(!aw){q.length=0;/*retry*/addEventListener(
 load=()=>mp||=(async()=>{const m=document.querySelector('script[type=\"importmap\"]'),\
 e=m&&Object.entries(JSON.parse(m.textContent).integrity||{})[0];\
 if(!e)throw Error('SRI');return(await verifiedRegion(e[0].slice(1),e[1])).default;})().catch(e=>{mp=0;throw e}),\
-wake=()=>api?Promise.resolve(api):load().then(fn=>{if(api)return api;aw=1;ac.abort();\
+pre=(e,s)=>{if(e.target?.closest?.(s))load().catch(()=>{})},\
+wake=()=>load().then(fn=>{if(api)return api;aw=1;ac.abort();\
 /*held*/\
 api=fn(r,verifiedRegion,iu);\
-/*replay*/\
-return api;}),nv=globalThis.navigation;\
-on(r,'pointerdown',e=>{/*out*/if(e.target?.closest?.('a,'+btn+','+inp))load().catch(()=>{})});\
-on(r,'focusin',e=>{if(e.target?.matches?.(inp))load().catch(()=>{})});\
+api.replay(vs,q,ev);\
+return api;}),nv=self.navigation;\
+on(r,'pointerdown',e=>{/*out*/pre(e,'a,'+btn+','+inp)});\
+on(r,'focusin',e=>pre(e,inp));\
 const mk=e=>{const t=e.target;if(t?.matches?.(inp)){/*note*/go()}};\
 on(r,'input',mk);on(r,'change',mk);\
-on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||t.closest('a,[inert],:disabled:not(fieldset)'))return;/*point*/hold(e,0,t)});\
-on(r,'submit',e=>{if(e.target)hold(e,1,e.target)});\
+on(r,'click',e=>{const t=e.target?.closest?.(btn);if(!t||/*closed*/)return;/*point*/hold(e,0,t)});\
+on(r,'submit',e=>hold(e,1,e.target));\
+const tr=e=>{if(e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());};\
 if(nv){\
-on(nv,'navigate',e=>{if(aw||!r.isConnected||!e.canIntercept||e.hashChange||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
-const a=e.sourceElement?.closest('a');if(a?.matches('/*native-link*/'))return;\
-const u=new URL(e.destination.url);if(u.origin!==location.origin)return;/*external*/\
+on(nv,'navigate',e=>{if(!r.isConnected||!e.canIntercept||e.hashChange||e.formData||e.sourceElement?.formMethod==='post'||e.downloadRequest!==null||!/^push|replace$/.test(e.navigationType))return;\
+const a=e.sourceElement?.closest('a'),u=new URL(e.destination.url);\
+if(u.origin!==location.origin||a?.matches('/*native-link*/'))return;/*external*/\
 /*leave*/e.intercept({focusReset:'manual',scroll:/*scroll*/,async handler(){try{const b=await wake();e.signal.throwIfAborted();await b.runLink(e,u,a);}catch{if(!e.signal.aborted)location.reload();}}});});\
-on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then(b=>b.onEntryChange(e),()=>location.reload());});\
-}else on(self,'popstate',()=>{if(!aw)wake().then(b=>b.onEntryChange({navigationType:'traverse'}),()=>location.reload());});\
+on(nv,'currententrychange',tr);\
+}else on(self,'popstate',()=>tr({navigationType:'traverse'}));\
+/*moved*/&&go();\
 })();";
     let script = script
+        .replace("/*address*/", &crate::tx_opt::door_address(plan, true))
+        .replace(
+            "/*moved*/",
+            // The markup cannot show a query or another stack.
+            choose(
+                crate::active::reached(plan).shows_stack(),
+                r"(/\?/.test(iu)||(nv?nv.currentEntry?.getState():history.state)?.router)",
+                r"/\?/.test(iu)",
+            ),
+        )
         .replace("/*held*/", HELD_EDITS)
+        .replace("/*listen*/", LISTEN)
+        .replace(
+            "/*closed*/",
+            &Inert::for_plan(plan).closest("t", CLOSED_OR_LINK),
+        )
         .replace("/*retry*/", regions::data_split::RETRY)
         .replace(
             "/*point*/",
@@ -236,7 +282,6 @@ on(nv,'currententrychange',e=>{if(!aw&&e.navigationType==='traverse')wake().then
                     crate::disclosure::PRESSED,
                 )),
         )
-        .replace("/*replay*/", &replay(plan, true))
         .replace("/*note*/", NOTE_EDIT)
         .replace("/*native-link*/", crate::routes::NATIVE_LINK)
         .replace("/*out*/", &external_guard(plan, "e.target?.closest?.('a')"))

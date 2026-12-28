@@ -1,0 +1,6 @@
+module:
+  requires device.health-read
+  requires device.workout-processing
+  read sampleBpm() -> number
+  async beginWorkout() -> bool
+  stream readings: number latest-value

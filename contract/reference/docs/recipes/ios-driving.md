@@ -31,7 +31,7 @@ xcrun simctl status_bar <udid> override --time 9:41
 | Verb | What it does |
 | --- | --- |
 | `exact open ios <url>` | Starts or navigates the iOS session at `<url>`. |
-| `exact press ios <test-id>` | Presses the first mounted node with that `testId` as one turn. |
+| `exact press ios <test-id>` | Presses the node with that `testId` as one turn. With several mounted, it takes the one on the open screen. |
 | `exact type ios <test-id> --text <value>` | Sets a field's text as one turn. |
 | `exact back ios` | Runs the platform's Back from the selected visit. |
 | `exact scroll ios <test-id> ...` | Scrolls a container to an edge or by pixels. |

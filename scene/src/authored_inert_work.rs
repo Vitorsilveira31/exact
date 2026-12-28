@@ -31,7 +31,7 @@ fn work(rows: u32, seed: bool) -> (usize, usize) {
     let visits = Cell::new(0);
     let start = std::time::Instant::now();
     assert_eq!(
-        scene.hit_in(1, (0., 0.), (50., 50.), &|_| (0., 0.), false, &|| visits
+        scene.hit_in(1, (0., 0.), (50., 50.), &|_| (0., 0.), Above::default(), &|| visits
             .update(|count| count + 1)),
         Some(4),
     );
@@ -182,4 +182,26 @@ fn name_and_walk_handle_wide_fanout_and_single_or_multi_text() {
     scene.sides.texts.insert(22, (Text::new(22), "Tail".into()));
     assert_eq!(scene.name(1).as_deref(), Some("Only Tail"));
     assert_eq!(scene.reading_order(), (1..=22).collect::<Vec<_>>());
+}
+
+#[test]
+fn an_inert_ancestor_leaves_the_name_of_a_control() {
+    let mut scene = Snapshot::default();
+    for (id, kind, flags, children) in [
+        (1, Kind::Box, flag::AUTHOREDINERT, vec![2]),
+        (2, Kind::Button, flag::PRESSABLE, vec![3, 4]),
+        (3, Kind::Text, 0, vec![]),
+        (4, Kind::Text, flag::AUTHOREDINERT, vec![]),
+    ] {
+        for &child in &children {
+            scene.parents.insert(child, id);
+        }
+        let node = Node { node: id, kind: kind as u32, flags, ..Node::default() };
+        scene.put_item(Item { node, children });
+    }
+    for (id, text) in [(3, "Save"), (4, "now")] {
+        scene.sides.texts.insert(id.into(), (Text::new(id), text.into()));
+    }
+    assert!(scene.inert(2));
+    assert_eq!(scene.name(2).as_deref(), Some("Save"));
 }

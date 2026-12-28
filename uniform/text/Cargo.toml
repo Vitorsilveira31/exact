@@ -1,0 +1,18 @@
+# The uniform renderer's font, shaper and rasterizer (LLP 1172.023.007 D4). Layout measures
+# with this crate alone; only the renderer links the drawing.
+[package]
+name = "exact-uniform-text"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-layout = { path = "../../layout/api" }
+exact-text-tables = { path = "../../text/tables" }
+# Both read a font through the same version of read-fonts, so shaping and outlines agree.
+harfrust = "0.12"
+skrifa = { version = "0.44", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+exact-text = { path = "../../text/engine" }

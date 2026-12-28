@@ -287,7 +287,7 @@ const speak = tags => {
 // Every call that the native formats are checked with, in every language.
 test.each([
   ['dates', ['formatDate', 'formatDateRange'], ['America/Los_Angeles', 'Pacific/Kiritimati'], 126],
-  ['numbers, times and day labels', ['formatNumber', 'formatTime', 'formatDay'], ['America/Los_Angeles'], 336],
+  ['numbers, lengths, relative times, times and day labels', ['formatNumber', 'formatDuration', 'relativeTime', 'formatTime', 'formatDay'], ['America/Los_Angeles'], 470],
 ])('%s follow the selected table in every time zone', async (name, functions, zones, count) => {
   const oracle = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-eval/tests/format_locales.json')));
   const rows = oracle.rows.filter(([, fn]) => functions.includes(fn));
@@ -311,23 +311,37 @@ ${calls.join('\n')}
       text formatDateRange("2026-02-29", "2026-03-01", "medium") testId="invalid-range"
       text formatDate("2026-12-24", 0, "iso") testId="key"
       text formatTime(0, -0.00001, "2-digit") testId="before-midnight"
+      text formatDay(1772944200000, 1772955000000, "America/New_York", "day-time") testId="zone"
+      text formatDay(1772926200000, 1772940600000, 0, "day-time") testId="wall"
 `, Object.fromEntries(tags.map(tag => [tag, {}])));
   const server = publish(app, name + '-site');
+  // Bun and the browser can have other data for `Intl`, so only the recorded rows say what a language shows.
+  // Those with rows for dates alone write Latin digits.
+  const lastMinute = tag => oracle.rows.find(([l, fn, [ms, , style]]) =>
+    l === tag && fn === 'formatTime' && ms === 253402300799999 && style === '2-digit')?.[3]
+    ?? expect.stringContaining('59');
+  const missing = (tag, shown) => {
+    // Some languages have fewer rows.
+    const known = rows.filter(([l]) => l === tag).map(([, ...row]) => JSON.stringify(row));
+    const drawn = new Set(columns.map(([, fn, args], i) => JSON.stringify([fn, args, shown[i]])));
+    expect(known.length, tag).toBeGreaterThan(50);
+    return known.filter(row => !drawn.has(row));
+  };
   try {
     for (const timezoneId of zones) {
       const page = await browser.newPage({ locale: 'en', timezoneId });
       try {
         await page.goto(server.url.href);
+        const browserDefault = await texts(page);
         for (const tag of tags) {
           await page.evaluate(speak, tag);
           await page.waitForFunction(t => document.documentElement.lang === t, tag);
           const shown = await texts(page);
-          expect(shown.splice(columns.length), tag).toEqual(['', '', '', '2026-12-24', expect.stringContaining(new Intl.NumberFormat(tag).format(59))]);
-          // Some languages have fewer rows.
-          const known = rows.filter(([l]) => l === tag).map(([, ...row]) => JSON.stringify(row));
-          const drawn = columns.map(([, fn, args], i) => JSON.stringify([fn, args, shown[i]]));
-          expect(known.length, tag).toBeGreaterThan(50);
-          expect(known.filter(row => !drawn.includes(row)), tag).toEqual([]);
+          const [zone, wall] = shown.splice(-2);
+          expect(zone, tag).toBe(wall);
+          expect(shown.splice(columns.length), tag).toEqual(['', '', '', '2026-12-24', lastMinute(tag)]);
+          expect(missing(tag, shown), tag).toEqual([]);
+          if (!tag.startsWith('en')) expect(missing(tag, browserDefault), tag).not.toEqual([]);
         }
       } finally {
         await page.context().close();
@@ -888,7 +902,8 @@ async function picker(name, source, check) {
   const manifest = join(app, 'app.json');
   writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest)), lang: 'fr' }));
   const server = publish(app, name + '-site');
-  const page = await browser.newPage({ locale: 'en-US' });
+  const context = await browser.newContext({ locale: 'en-US' });
+  const page = await context.newPage();
   const errors = [], requests = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('request', request => {
@@ -898,12 +913,12 @@ async function picker(name, source, check) {
     await check(page, server.url, requests);
     expect(errors).toEqual([]);
   } finally {
-    await page.context().close();
+    await context.close();
     server.stop(true);
   }
 }
 
-test('setLocale commits a choice once, ignores late tables after reset and survives reload', async () => {
+test('setLocale saves the last choice of an action, ignores late tables after reset and survives reload', async () => {
   await picker('picker', `component App:
   resource clock = exactTime()
   state invalid = "bad_tag"
@@ -954,7 +969,8 @@ test('setLocale commits a choice once, ignores late tables after reset and survi
       await german();
       await started;
       await german();
-      expect(await page.evaluate(() => window.writes)).toEqual(['de-DE']);
+      // Each press saves for the tab and for the tabs opened later.
+      expect(await page.evaluate(() => window.writes)).toEqual(Array(4).fill('de-DE'));
       await press('System');
       expect(await page.evaluate(preference)).toBeNull();
       pending.resolve();
@@ -980,6 +996,61 @@ test('setLocale commits a choice once, ignores late tables after reset and survi
     } finally {
       pending.resolve();
     }
+  });
+}, 60000);
+
+test('each tab keeps its language, and a new tab starts in the last one chosen', async () => {
+  await picker('picker-tabs', `component App:
+  action german:
+    setLocale("de")
+  action base:
+    setLocale("en")
+  action system:
+    setLocale("")
+  view:
+    column:
+      text t("add") testId="label"
+      button "German" press=german
+      button "Base" press=base
+      button "System" press=system
+`, async (untouched, url) => {
+    const shows = (page, label) => page.getByText(label, { exact: true }).waitFor();
+    const open = async label => {
+      const page = await untouched.context().newPage();
+      await page.goto(url.href);
+      await shows(page, label);
+      return page;
+    };
+    const choose = async (page, name, label) => {
+      await page.getByRole('button', { name, exact: true }).click();
+      await shows(page, label);
+    };
+    const reloaded = async page => {
+      await page.reload({ waitUntil: 'networkidle' });
+      return page.getByTestId('label').textContent();
+    };
+    await untouched.goto(url.href);
+    await shows(untouched, 'Add');
+    const system = await open('Add'), base = await open('Add');
+    const german = await open('Add');
+    await choose(german, 'German', 'Mehr');
+    // This tab starts in German without a choice of its own.
+    const later = await open('Mehr');
+    expect(await reloaded(untouched)).toBe('Add');
+
+    await choose(system, 'System', 'Add');
+    await open('Add');
+    expect(await reloaded(german)).toBe('Mehr');
+    expect(await reloaded(later)).toBe('Mehr');
+
+    await choose(german, 'German', 'Mehr');
+    await open('Mehr');
+    expect(await reloaded(system)).toBe('Add');
+
+    await choose(base, 'Base', 'Add');
+    await open('Add');
+    expect(await reloaded(later)).toBe('Mehr');
+    expect(await reloaded(base)).toBe('Add');
   });
 }, 60000);
 
@@ -1051,7 +1122,9 @@ component App:
     expect(await page.evaluate(() => document.documentElement.lang)).toBe('de');
     expect(await page.getByText('Switch').count()).toBe(0);
     await page.addInitScript(() => {
-      Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('Disabled', 'SecurityError'); } });
+      for (const storage of ['localStorage', 'sessionStorage']) {
+        Object.defineProperty(window, storage, { get() { throw new DOMException('Disabled', 'SecurityError'); } });
+      }
     });
     await page.goto(settings);
     await page.getByText('Add').waitFor();
@@ -1231,156 +1304,8 @@ component App:
   });
 }, 60000);
 
-test('a language picker changes direction with the selected table and reset', async () => {
-  const app = localized('directions', { lang: 'fr' }, `component App:
-  resource clock = exactTime()
-  action arabic:
-    setLocale("ar-EG")
-  action system:
-    setLocale("")
-  view:
-    column:
-      text t("hi") testId="hi"
-      text clock.resolvedLocale testId="locale"
-      button "Arabic" press=arabic
-      button "System" press=system
-`, greetings);
-  const server = publish(app, 'directions-site');
-  const page = await browser.newPage({ locale: 'en' });
-  try {
-    await page.goto(server.url.href);
-    expect(await spoken(page)).toEqual({ hi: 'Hello', lang: 'en', direction: 'ltr', document: ['en', ''] });
-    for (const [button, hi, lang, direction] of [
-      ['Arabic', 'مرحبا', 'ar', 'rtl'], ['System', 'Hello', 'en', 'ltr'],
-    ]) {
-      await page.getByText(button, { exact: true }).click();
-      await shows(page, hi);
-      expect(await page.getByTestId('locale').textContent()).toBe(lang);
-      expect(await spoken(page)).toEqual({ hi, lang, direction, document: [lang, direction] });
-    }
-  } finally {
-    await page.context().close();
-    server.stop(true);
-  }
-}, 60000);
-
-test('a calendar retries a refused language after the next accepted action', async () => {
-  await picker('calendar-retry', `component App:
-  state allowed = false
-  derive month = formatDate("2026-12-24", 0, "month")
-  derive value = 10 / ((month == "Dezember" && !allowed) ? 0 : 1)
-  action change:
-    setLocale("de")
-  action allow:
-    allowed = true
-  view:
-    column:
-      text month testId="month"
-      text value.toString()
-      button "Switch" press=change
-      button "Allow" press=allow
-`, async (page, url, requests) => {
-    await page.goto(url.href);
-    await page.getByText('Switch').click();
-    expect(await texts(page)).toEqual(['December']);
-    expect(await page.locator('html').getAttribute('lang')).toBe('en');
-    await page.getByText('Allow').click();
-    expect(await texts(page)).toEqual(['Dezember']);
-    expect(await page.locator('html').getAttribute('lang')).toBe('de');
-    expect(requests).toEqual([]);
-  });
-}, 60000);
-
-test('the inspector reports the default writing mode without an authored declaration', async () => {
-  const server = publish(fixture, 'default-mode', ['--dev']);
-  const page = await browser.newPage();
-  try {
-    await page.goto(server.url.href);
-    expect(await page.evaluate(() => {
-      const host = document.body.sessionHost;
-      return [host.style('run', 'writing_mode'), host.styleTrace('run', 'writing_mode')[0].value];
-    })).toEqual(['horizontal-tb', 'horizontal-tb']);
-  } finally {
-    await page.context().close();
-    server.stop(true);
-  }
-});
-
-test('vertical Japanese text keeps reading order across columns', async () => {
-  const app = join(work, 'preview');
-  mkdirSync(app);
-  writeFileSync(join(app, 'app.json'), '{"name":"Preview","app":{"name":"Preview","id":"example.preview"}}');
-  const sample = '「今日は、ABCを読む。」';
-  writeFileSync(join(app, 'app.contract'), `component App:
-  state vertical = true
-  state big = false
-  action grow:
-    big = !big
-  action turn:
-    vertical = !vertical
-  view:
-    column width=300:
-      text "${sample}" lang="ja" height=130 font-size=20 writing-mode=(vertical ? "vertical-rl" : "horizontal-tb") testId="sample"
-      text align-self="flex-start" height=130 lang="ja" writing-mode=(vertical ? "vertical-rl" : "horizontal-tb") font-size=(big ? 24 : 16) testId="fit":
-        text "「今日は、"
-        strong "ABC"
-        text "を読む。」"
-      text (big ? "${sample}" : "本") writing-mode="vertical-rl" width=96 height=130 flex-shrink=0 overflow="hidden" testId="fixed"
-      button "Font size" press=grow
-      button "Turn" press=turn
-`);
-  const server = publish(app, 'vertical');
-  const page = await browser.newPage();
-  try {
-    await page.goto(server.url.href);
-    const block = page.getByTestId('sample');
-    expect(await block.evaluate(element => {
-      const selection = getSelection();
-      selection.selectAllChildren(element);
-      const columns = selection.getRangeAt(0).getClientRects();
-      const {width, height} = element.getBoundingClientRect();
-      return [width, height, columns[1]?.left < columns[0].left, selection.toString()];
-    })).toEqual([300, 130, true, sample]);
-    const fit = page.getByTestId('fit');
-    const mode = () => fit.locator('strong').evaluate(el => getComputedStyle(el).writingMode);
-    expect(await mode()).toBe('vertical-rl');
-    const before = await fit.boundingBox();
-    await page.getByText('Font size').click();
-    expect((await fit.boundingBox()).width).toBeGreaterThan(before.width);
-    const fixed = page.getByTestId('fixed');
-    expect(await fixed.textContent()).toBe(sample);
-    expect(await fixed.boundingBox()).toMatchObject({width: 96, height: 130});
-    await page.getByText('Turn').click();
-    expect(await mode()).toBe('horizontal-tb');
-    expect(await block.evaluate(el => getComputedStyle(el).writingMode)).toBe('horizontal-tb');
-  } finally {
-    await page.context().close();
-    server.stop(true);
-  }
-});
-
-test('vertical text matches the core fixture at one em per character', async () => {
-  const cases = JSON.parse(readFileSync(join(import.meta.dir, '../../engine/core-engine/tests/fixtures/writing-mode.json')));
-  const app = join(work, 'columns');
-  mkdirSync(app);
-  writeFileSync(join(app, 'app.json'), '{"name":"Preview","app":{"name":"Preview","id":"example.preview"}}');
-  const blocks = cases.map(([parent, attrs, count], i) => `      ${parent} width=300:
-        text "${'X'.repeat(count)}" writing-mode="vertical-rl" font-size=20 line-height="24px" ${attrs} testId="sample${i}"`);
-  writeFileSync(join(app, 'app.contract'), 'component App:\n  view:\n    column:\n' + blocks.join('\n') + '\n');
-  const site = build(app, 'sizes');
-  const page = await browser.newPage({viewport: {width: 320, height: 640}});
-  try {
-    await page.setContent(readFileSync(join(site, 'index.html'), 'utf8'));
-    await page.addStyleTag({content: '[data-testid] {font-family:monospace;letter-spacing:calc(1em - 1ch);word-break:break-all}'});
-    const boxes = await page.locator('[data-testid]').evaluateAll(nodes => nodes.map(node => {
-      const {width, height, top} = node.getBoundingClientRect();
-      return [width, height, top - node.parentElement.getBoundingClientRect().top];
-    }));
-    expect(boxes).toEqual(cases.map(row => row[3]));
-  } finally {
-    await page.context().close();
-  }
-});
+import {directionTests} from './text-direction.mjs';
+directionTests(fixture, build, publish, localized, greetings, spoken, shows, picker, texts, () => ({browser, work}));
 
 test('an open popover follows the document direction even with its own direction', async () => {
   const app = localized('logical-area', {}, `component App:

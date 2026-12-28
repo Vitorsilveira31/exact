@@ -1,0 +1,23 @@
+check = "cargo test -p exact-apple-tool --test preview -- --ignored --nocapture"
+
+tool_build = "cargo build -p exact-cli --bins"
+
+builds = "The preview check builds a development iOS product twice."
+
+exclusive = ["build-directory", "simulator", "build:apple-catalogue"]
+
+prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
+
+hourly_seconds = 900.0
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple", "scene", "engine", "modules/apple-runtime", "host/macos/tests/guides/files.rs", "docs/site/pages/platforms"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "The guide's app opens Quick Look over the page on an owned simulator, answers when it closes and reports a document without a file."

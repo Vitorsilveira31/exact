@@ -22,8 +22,10 @@ const removed = async path => {
   catch (error) { return error.code === 'ENOENT' ? { status: 'gone', path } : { status: 'unknown', path, reason: error.message }; }
 };
 const signingRoot = () => resolve(tmpdir(), '../X/com.google.Chrome.code_sign_clone');
+// The inspection already has a deadline. Avoid forking a helper for each mount on macOS.
+const inspectFiles = (pid, state) => tool('lsof', ['-O', '-nP', '-Fn', '-p', String(pid)], state, 5000);
 /** Absence needs a successful process listing with names; an empty or failed inspection is unknown. */
-export async function signingCopyOf(pid, root = signingRoot(), inspect = (pid, state) => tool('lsof', ['-Fn', '-p', String(pid)], state, 5000), state = {}, milliseconds = 6000) {
+export async function signingCopyOf(pid, root = signingRoot(), inspect = inspectFiles, state = {}, milliseconds = 6000) {
   let timer, expired = false;
   const unknown = { status: 'unknown', reason: 'process inspection failed or returned no ownership evidence' };
   const reading = (async () => {

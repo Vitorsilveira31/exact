@@ -213,6 +213,30 @@ struct GlassScrollProbe {
     visible = sample()
     precondition(visible(2, 20) && !visible(-4, 20), "ignored the inset clip")
     precondition(scroll.hitTest(CGPoint(x: 12, y: 20), with: nil) !== ink, "inset clip took a tap")
+    let chart = SceneBox(frame: host.bounds)
+    chart.tag = 4
+    host.views[4] = chart
+    node.node = 4
+    node.flags = 0
+    scene.nodes[4] = node
+    material.node = 4
+    scene.materials[4] = material
+    applyBoxEdges(chart, 8)
+    let children = boxEdgeContent(chart)
+    host.syncMaterialFace(4)
+    host.syncMaterialFace(4)
+    precondition(host.materialMountTarget(for: chart).isDescendant(of: children), "glass escaped")
+    _ = corners([8, 8, 8, 8])
+    scene.paints[4] = scene.paints[2]
+    scene.materials[4]?.material = 1
+    host.style(4)
+    host.syncMaterialFace(4)
+    let blur = children.subviews.first as! UIVisualEffectView
+    precondition(blur.layer.cornerRadius == 8, "blur lost its corners on mount")
+    host.style(4)
+    precondition(blur.layer.cornerRadius == 8, "blur lost its corners on restyle")
+    applyBoxEdges(chart, 0)
+    precondition(chart.subviews.count == 1 && chart.subviews.first is UIVisualEffectView)
     host.detachMaterialHost()
     precondition(!sample()(2, 20) && scroll.clipsToBounds, "retained room after detach")
   }

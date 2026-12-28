@@ -6,6 +6,7 @@ use super::{
     prepare::{self, Effect, Effects, Key, Request},
     require, Line, Motion, Reveal, Store,
 };
+use crate::Top;
 use ropey::{Rope, RopeSlice};
 use std::{
     cell::{LazyCell, OnceCell},
@@ -213,11 +214,13 @@ pub(super) struct Layout {
     pub shaped: usize,
     line_count: usize,
     dpi: u32,
-    wrap_width: Option<f32>,
+    scale: f32,
+    pub wrap_width: Option<f32>,
     selection: Range<usize>,
     active_end: usize,
     trailing: bool,
     pitch: f32,
+    pub format: Format,
     target: ID2D1DCRenderTarget,
 }
 
@@ -428,7 +431,7 @@ impl Layout {
             other => other,
         };
         let caret = match reveal {
-            Reveal::Text(at, _) => at,
+            Reveal::Text(at, _) | Reveal::Row(Top { at, .. }) => at,
             _ => active_end,
         };
         let trailing = store.trailing.get();
@@ -436,8 +439,10 @@ impl Layout {
         let height = (bounds.bottom - bounds.top) as f32;
         let display = dpi as f32 / 96.;
         let scale = display * store.text_scale.get();
-        let face = store.typeface.get();
-        let pitch = face.map_or_else(|| (22. * scale).round(), |f| f.height * scale);
+        let face = store.typeface();
+        let pitch = face
+            .as_ref()
+            .map_or_else(|| (22. * scale).round(), |f| f.height * scale);
         let last = source.len_lines() - 1;
         require(store.multiline || last == 0)?;
         let format = if let Some(face) = &face {
@@ -476,6 +481,9 @@ impl Layout {
         // Apply the shared line fit allowance before scaling. Rounding the
         // two window edges can otherwise move a word to another line.
         let wrap_width = store.multiline.then(|| {
+            if let Some(wrap) = face.as_ref().and_then(|f| f.wrap) {
+                return wrap * scale;
+            }
             store.wrap_dips.get().map_or(width, |dips| {
                 (dips as f32 + exact_layout_unit::FIT_ALLOWANCE as f32) * display
             })
@@ -540,7 +548,7 @@ impl Layout {
         if let Some(top) = pinned {
             focus.y = top.y;
         } else {
-            let anchor = matches!(reveal, Reveal::Text(..));
+            let anchor = matches!(reveal, Reveal::Text(..) | Reveal::Row(_));
             let (x, y, _) = focus.position(caret, !anchor && trailing)?;
             if store.multiline {
                 // Font ascenders can put the hit box fractionally above the line.
@@ -556,7 +564,10 @@ impl Layout {
                     _ if old.is_some_and(|l| l.paragraphs[0].number == number + 1) => -y,
                     _ => prior.map_or(if number == 0 { 0. } else { max }, |p| p.y),
                 };
-                focus.y = top.clamp(-y, max - y);
+                focus.y = match reveal {
+                    Reveal::Row(top) => -y - top.hidden * scale,
+                    _ => top.clamp(-y, max - y),
+                };
             } else {
                 let right = (width - caret_width as f32 - 1.).max(0.);
                 let prior = match reveal {
@@ -592,15 +603,19 @@ impl Layout {
             shaped: 0,
             line_count: last + 1,
             dpi,
+            scale,
             selection,
             active_end,
             trailing,
             pitch,
+            format: builder.format.clone(),
             target: renderer.target.clone(),
         };
         // A scroll or explicit reveal can pin the first row of the
         // full field for a later rewrap, even above the page.
-        let pin = scroll != 0 || !turns.is_empty() || matches!(requested, Reveal::Text(..));
+        let pin = scroll != 0
+            || !turns.is_empty()
+            || matches!(requested, Reveal::Text(..) | Reveal::Row(_));
         if let Err(e) = view.fill(&mut builder, pin) {
             // A missing neighbor can shift every row on screen. Only
             // relative keyboard moves can use the rows already shaped.
@@ -704,7 +719,7 @@ impl Layout {
     // Remember one text position across the entire resize. Sampling
     // the start of each new row would drift backward on every rewrap.
     pub(super) fn pin(&self, previous: Reveal, scrolled: bool) -> Result<Reveal> {
-        if !scrolled && !matches!(previous, Reveal::Text(..)) {
+        if !scrolled && !matches!(previous, Reveal::Text(..) | Reveal::Row(_)) {
             return Ok(match previous {
                 Reveal::Reading { revision, .. } if revision == self.revision => previous,
                 _ => Reveal::Pinned,
@@ -713,11 +728,31 @@ impl Layout {
         if self.wrap_width.is_none() || self.caret(self.active_end)?.is_some() {
             return Ok(Reveal::Pinned);
         }
-        let top = self.row(0.);
-        let (cluster, _, _) = top.probe(0., 0.)?;
         Ok(Reveal::Reading {
             revision: self.revision,
-            at: top.start + cluster.textPosition as usize,
+            at: self.top()?.at,
+        })
+    }
+
+    pub(super) fn scrolls(&self, up: bool) -> bool {
+        // Fractional line heights can leave a rounding error at either pixel boundary.
+        let row = |row: Option<&Paragraph>| row.map(|p| (p.number, p.y, p.y + p.height));
+        let height = (self.bounds.bottom - self.bounds.top) as f32;
+        match up {
+            true => row(self.paragraphs.front()).is_some_and(|(n, y, _)| n > 0 || y.round() < 0.),
+            false => row(self.paragraphs.back())
+                .is_some_and(|(n, _, end)| n + 1 < self.line_count || end.round() > height),
+        }
+    }
+
+    pub(super) fn top(&self) -> Result<Top> {
+        let row = self.row(0.);
+        let (cluster, _, _) = row.probe(0., 0.)?;
+        // Font ascenders can put the hit box fractionally above the line.
+        let y = (cluster.top / self.pitch).round() * self.pitch;
+        Ok(Top {
+            at: row.start + cluster.textPosition as usize,
+            hidden: -(row.y + y) / self.scale,
         })
     }
 

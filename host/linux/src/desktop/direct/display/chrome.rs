@@ -34,6 +34,7 @@ pub(in crate::desktop::direct) struct Mode {
     maximized: bool,
     /// An edge touches the screen or another window, so there is no shadow.
     docked: bool,
+    pub full: bool,
 }
 
 impl Mode {
@@ -43,13 +44,10 @@ impl Mode {
             match State::try_from(u32::from_ne_bytes(*word)) {
                 Ok(State::Activated) => mode.active = true,
                 Ok(State::Maximized) => (mode.maximized, mode.docked) = (true, true),
-                Ok(
-                    State::Fullscreen
-                    | State::TiledLeft
-                    | State::TiledRight
-                    | State::TiledTop
-                    | State::TiledBottom,
-                ) => mode.docked = true,
+                Ok(State::Fullscreen) => (mode.full, mode.docked) = (true, true),
+                Ok(State::TiledLeft | State::TiledRight | State::TiledTop | State::TiledBottom) => {
+                    mode.docked = true
+                }
                 _ => {}
             }
         }

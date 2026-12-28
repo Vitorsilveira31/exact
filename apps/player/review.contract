@@ -19,7 +19,7 @@ component Review:
         text "Review playlist" flex=1 font-size=23 font-weight=700 color="light-dark(#183e39, #effaf5)"
         text (names.length == 1 ? "1 track" : `${names.length} tracks`) testId="count" font-size=15 font-weight=600 color="light-dark(#246054, #bce6dc)"
       text "Select all the listed files in the next window. Player will use the order below." font-size=16 color="light-dark(#355550, #cfdbd6)"
-      list id="tracks" tabindex=0 aria-label="Playlist order" listStyle="none" virtualized=true estimated-item-height=44 flex=1 min-height=0 width="100%" background-color="light-dark(#ffffff, #1e3133)":
+      list id="tracks" tabindex=0 aria-label="Playlist order" listStyle="none" virtualized=true flex=1 min-height=0 width="100%" background-color="light-dark(#ffffff, #1e3133)":
         for name, i in names key=i:
           row width="100%" min-height=44 padding=11 gap=10 box-sizing="border-box" align-items="start" background-color=(i % 2 == 0 ? "light-dark(#ffffff, #1e3133)" : "light-dark(#f7faf9, #26393b)"):
             text `${i + 1}` width=30 font-size=16 font-weight=600 color="light-dark(#246054, #97dfcc)"

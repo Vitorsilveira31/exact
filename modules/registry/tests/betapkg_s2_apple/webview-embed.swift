@@ -43,7 +43,7 @@ func command(_ name: String) -> ViewCommandEnvelope {
 struct Probe {
   @MainActor
   static func checkReflow(_ checks: Checks) async {
-    let web = ExactWebViewReader(frame: CGRect(x: 0, y: 0, width: 400, height: 250))
+    let web = ExactWebContentView(frame: CGRect(x: 0, y: 0, width: 400, height: 250))
     var heights = [Double]()
     let gate = ExactWebViewNavigationGate(
       policy: ExactWebViewPolicy(allowedOrigins: []), onContentHeight: { heights.append($0) })
@@ -187,7 +187,7 @@ struct Probe {
 
     let host = UIView(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
     if let view { host.addSubview(view) }
-    if let reader = view as? ExactWebViewReader {
+    if let reader = view as? ExactWebContentView {
       checks.that(
         reader.scrollView.delegate === reader.navigationDelegate,
         "the reader missed changes to WebKit scroll adjustment")

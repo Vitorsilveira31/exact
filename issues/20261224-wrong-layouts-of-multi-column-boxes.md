@@ -6,9 +6,8 @@
 
 **Related** LLP 1093, LLP 1186 S10
 
-No native app reaches either: the core refuses `columns`
-([a native build refuses `columns` late](20261223-columns-refused-late-in-native-builds.md)). On the web
-the browser lays columns out.
+No native app reaches either: the compiler refuses `columns` for a native target. On the web the browser
+lays columns out.
 
 ## A box stands in the column before its own
 

@@ -199,7 +199,7 @@ object OpenUrlTest {
                     else -> expected
                 }
                 check(activity.launched == delivered) { "$mode delivered ${activity.launched}" }
-                // A file, a URL without a scheme, an empty URL and a picture are refused in their place.
+                // This text-only host also refuses a picture without sending its accompanying text.
                 // So is a URL with the share's mark. In `errors`, Android refuses the other three shares.
                 val whole = delivered.lastOrNull() == expected.last()
                 val refusals = listOf("Share refused.", "URL refused.", "Android refused the share sheet.")

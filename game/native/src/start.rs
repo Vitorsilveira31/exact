@@ -210,16 +210,26 @@ impl<G: Game> Start<G> {
     /// A session holding the world; refuses a registration the core refuses, and
     /// with pictures, a file it cannot read or a record the session refuses.
     pub fn session(&self, seed: Option<Seed>) -> Result<Session, String> {
+        self.session_for(seed, &())
+    }
+
+    /// A live session drawing in the display's preferred format.
+    pub fn session_for(
+        &self,
+        seed: Option<Seed>,
+        display: &dyn crate::Display,
+    ) -> Result<Session, String> {
         let mut session = sized(seed);
+        let format = display.target_format();
         // A start given a shader bundle may run where the device compiles no source.
         if self.shaders.is_some() {
             session.record_shader_selections()?;
         }
         if let Some((baked, add)) = &self.pictures {
-            crate::shelf::make::<G>(&mut session, self, baked, *add, seed)?;
+            crate::shelf::make::<G>(&mut session, self, baked, *add, seed, format)?;
             return Ok(session);
         }
-        session.make(|| {
+        make(&mut session, format, || {
             Ok(Origin::native::<G>(
                 self.identity,
                 self.args.clone(),
@@ -234,6 +244,7 @@ impl<G: Game> Start<G> {
         &self,
         session: &mut Session,
         defaults: Option<exact_game_session::Bindings>,
+        display: &dyn crate::Display,
     ) -> Result<Restored, String> {
         let Some(directory) = &self.store else {
             return Ok(Restored {
@@ -280,7 +291,7 @@ impl<G: Game> Start<G> {
                 }
                 Err(reason) => {
                     store.drop(SAVE).map_err(|e| e.to_string())?;
-                    *session = self.session(None)?;
+                    *session = self.session_for(None, display)?;
                     (defaults, Some(reason))
                 }
             },
@@ -292,6 +303,17 @@ impl<G: Game> Start<G> {
             refusal,
         })
     }
+}
+
+pub(crate) fn make(
+    session: &mut Session,
+    format: exact_gpu_device::Format,
+    origin: impl FnOnce() -> Result<Origin, Refusal>,
+) -> Result<(), Refusal> {
+    let capabilities = session.capabilities();
+    session.make_with_format(format, origin, |generation, lifetime| {
+        Renderer::new(capabilities, generation, lifetime)
+    })
 }
 
 /// The default application-data directory: `Library/Application Support/<application>`

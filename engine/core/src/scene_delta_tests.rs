@@ -667,3 +667,53 @@ fn removal_checks_only_its_own_pages_after_acknowledgement() {
     assert!(session.nodes.rows.get(id.slot).is_none());
     assert!(session.nodes.rows.get(other).is_some());
 }
+
+/// A row leaves the updated ones only if the pair is all that changed since the last revision.
+#[test]
+fn a_moved_row_changed_nothing_but_its_pair() {
+    const FIELD: u16 = 9;
+    let mut s = crate::CoreSession::new(1);
+    let ids = s
+        .turn(|t| {
+            let ids = (0..8)
+                .map(|_| t.create_text("a"))
+                .collect::<Result<Vec<_>, _>>()?;
+            for &id in &ids {
+                t.set_style_choice_pair(id, FIELD, [1, 2])?;
+                t.set_style_choice_pair(id, 4, [7, 7])?;
+                t.set_style_choice(id, FIELD, 3)?;
+            }
+            t.clear_style_choice_pair(ids[6], FIELD)?;
+            t.set_string_property(ids[7], StringProperty::NavigationKey, "key")?;
+            Ok(ids)
+        })
+        .unwrap();
+    let epoch = s.take_revision().unwrap().epoch;
+    s.acknowledge(epoch).unwrap();
+    // The two turns compose into one change.
+    for pair in [[3, 4], [5, 6]] {
+        s.turn(|t| {
+            for &id in &ids {
+                t.set_style_choice_pair(id, FIELD, pair)?;
+            }
+            t.set_text(ids[1], "b")?;
+            t.set_style_choice_pair(ids[2], 4, [7, 8])?;
+            t.set_style_choice(ids[3], FIELD, 4)?;
+            t.set_role(ids[4], Some(2))?;
+            t.clear_style_choice_pair(ids[5], 4)
+        })
+        .unwrap();
+    }
+    let whole = s.pending_change().unwrap();
+    assert!(whole.moved.is_empty());
+    assert_eq!(whole.updated.len(), ids.len());
+    let change = s.pending_change_moving(Some(FIELD)).unwrap();
+    let moved = Moved {
+        id: ids[0],
+        number: whole.updated[0].number,
+        from: [1, 2],
+        to: [5, 6],
+    };
+    assert_eq!(change.moved, [moved]);
+    assert_eq!(change.updated, whole.updated[1..]);
+}

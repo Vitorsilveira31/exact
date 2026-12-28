@@ -2,8 +2,7 @@ import {beforeAll,afterAll,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,selectByTyping} from './support/browser.mjs';
+import {turnBrowser,fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,ranges,site;
 const fallback='if(r.contains(n)&&edit===n._edit)controlRepair(n)';
 const settlement = s => s.includes('if(r.contains(n)&&!(n._offer&&!run))controlRepair(n)')
@@ -23,7 +22,7 @@ beforeAll(async()=>{
   }
   return new Response(html,{headers:{'content-type':'text/html'}});
  }});
- browser=await cdpBrowser();
+ browser=await turnBrowser();
 },120000);
 afterAll(async()=>{await browser?.close();server?.stop(true);if(temp&&!process.env.EXACT_CONTROL_REPAIRS_MAIN)rmSync(temp,{recursive:true,force:true});expect(seedFailures).toEqual([])});
 async function page(name,mode,check,mutate=s=>s){
@@ -235,7 +234,7 @@ for(const mode of ['release','development'])test(`${mode} flat controls repair o
 
 for(const mode of ['release','development'])test(`${mode} scanning flat siblings fails the same control law`,async()=>{for(const n of [8,64])expect(flatFails(await flatRun(n,mode,true))).toBe(true)});
 
-function checkboxPageBytes(s){const script=s.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];expect(script).toBeDefined();const row=Bun.TOML.parse(readFileSync(resolve(import.meta.dir,'../ratchets/native_checkbox_page.toml'),'utf8')).native_checkbox_page;const size=Buffer.byteLength(script);expect(size).toBeLessThanOrEqual(row.raw);return row.raw-size}
+function checkboxPageBytes(s){const script=[...s.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([,js])=>js).join('');expect(script).not.toBe('');const row=Bun.TOML.parse(readFileSync(resolve(import.meta.dir,'../ratchets/native_checkbox_page.toml'),'utf8')).native_checkbox_page;const size=Buffer.byteLength(script);expect(size).toBeLessThanOrEqual(row.raw);return row.raw-size}
 test('release whole checkbox script stays under its publication ratchet',()=>{const html=readFileSync(resolve(temp,'one-checkbox-release.html'),'utf8'),spare=checkboxPageBytes(html);expect(()=>checkboxPageBytes(once(html,'<script>(()=>{','<script>(()=>{'+' '.repeat(spare+1)))).toThrow('toBeLessThanOrEqual')});
 for(const mode of ['release','development'])test(`${mode} the whole one-checkbox page handles real input without transport effects`,()=>page('one-checkbox',mode,async(e,send)=>{await click(e,send);expect(await e(`document.querySelector('input').checked`)).toBe(true);await e(`document.querySelector('input').focus()`);await key(send,' ','Space',32);expect(await e(`document.querySelector('input').checked`)).toBe(false);expect(await e('controlRequests')).toBe(0)},s=>once(s,'<script>(()=>{','<script>(()=>{globalThis.controlRequests=0;const controlFetch=fetch;globalThis.fetch=(...args)=>{controlRequests++;return controlFetch(...args)};')));
 

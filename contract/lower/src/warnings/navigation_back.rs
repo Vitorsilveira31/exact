@@ -55,7 +55,7 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     };
     out.push(LowerError {
         id: "lower-navigation-back-id",
-        message: format!("`navigationBack=\"{name}\"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; {repair}. The control must be in the active route or outside every route, and enabled, for Back to press it (docs/recipes/navigation-stack.md)"),
+        message: format!("`navigationBack=\"{name}\"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; {repair}. The control must be in the active route or outside every route, and enabled, for Back to press it (`contract vocab navigation-stack`)"),
         span: back.span,
     });
 }

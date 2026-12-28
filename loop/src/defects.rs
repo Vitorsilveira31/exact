@@ -471,8 +471,7 @@ fn build_preparation(
     guard.simulator = unit.simulator_slots.is_some();
     guard.shared_build_directory = shared_build;
     guard.reserve_caches(Some(unit), &unit.exclusive);
-    guard.prebuilt = unit.prebuilt.clone();
-    guard.publishes = unit.publishes.clone();
+    guard.catalogues(unit)?;
     let output = match guard.prepare(step, until) {
         Ok(output) => output,
         Err(PhaseError::TimedOut(log, _)) => Output { timed_out: true, log, ..Output::default() },

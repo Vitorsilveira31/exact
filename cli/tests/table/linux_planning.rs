@@ -60,14 +60,13 @@ component App:
     let (present, dir) = run("exact check linux", &files);
     assert_eq!(present.exit_code, 0, "{:?}", present.findings);
     assert!(!dir.0.join("target").exists());
-    files[2].1 =
-        b"module:\n  async read(value: string) -> string\n  stream events: string lossless(4)\n";
-    let (stream, _) = run("exact check linux", &files);
-    assert_ne!(stream.exit_code, 0);
+    files[2].1 = b"module:\n  async read(value: string) -> string\n  value ready: bool\n";
+    let (value, _) = run("exact check linux", &files);
+    assert_ne!(value.exit_code, 0);
     assert!(
-        stream.findings[0].message.contains("Linux has no streams"),
+        value.findings[0].message.contains("refuses `value ready`"),
         "{:?}",
-        stream.findings
+        value.findings
     );
 }
 
@@ -174,8 +173,25 @@ export const countLetters: TypeScriptSources["countLetters"] = count;"#;
 fn seeded_linux_account_requires_matching_authority_before_output() {
     let source = include_str!("../../../apps/notes/release/app.contract");
     let manifest = include_str!("../../../apps/notes/release/app.json");
+    let mut password: serde_json::Value = serde_json::from_str(manifest).unwrap();
+    password["auth"] = serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/account/password-auth.json"
+    ))
+    .unwrap();
+    let mut service = password.clone();
+    service["auth"]["tokenRequest"] = serde_json::json!({
+        "format": "json", "headers": {"apikey": "k"}, "usernameField": "email", "subjectField": "user.id",
+    });
+    let service = service.to_string();
+    let password = password.to_string();
     let cases = [
+        (service.replace("apikey", "Authorization"), false),
+        (service.replace("\"json\"", "\"xml\""), false),
+        (service, true),
         (manifest.to_string(), true),
+        (password.clone(), true),
+        (password.replace("/oauth/token", "/token"), true),
+        (password.replace("8787/oauth/token", "8788/token"), false),
         (manifest.replace(":/oauth", ":/other"), false),
         (manifest.replace("auth.access_token", "wrong.key"), false),
         (manifest.replace("127.0.0.1:8787", "127.0.0.1:8788"), false),
@@ -242,7 +258,7 @@ fn seeded_linux_admission_precedes_output() {
     }
     let remote: Files = &[(
         "app.contract",
-        b"component App:\n  view:\n    image \"https://image.example/logo.png\"\n",
+        b"component App:\n  view:\n    image \"https://image.example/logo.png\" alt=\"\"\n",
     )];
     assert_eq!(
         run("exact check linux", remote).0.verdict,
@@ -250,7 +266,7 @@ fn seeded_linux_admission_precedes_output() {
     );
     let unsupported: Files = &[(
         "app.contract",
-        b"component App:\n  view:\n    image \"http://image.example/logo.png\"\n",
+        b"component App:\n  view:\n    image \"http://image.example/logo.png\" alt=\"\"\n",
     )];
     for verb in ["check linux", "build linux --plan", "dev linux --once"] {
         let (answer, dir) = run(&format!("exact {verb}"), unsupported);
@@ -277,8 +293,8 @@ fn seeded_linux_admission_precedes_output() {
 fn seeded_linux_theme_icons_require_the_svg_loader() {
     for (element, themed) in [
         ("text \"Ready\"", false),
-        ("image \"https://image.example/logo.png\"", false),
-        ("image \"symbol:sf/star.fill\"", true),
+        ("image \"https://image.example/logo.png\" alt=\"\"", false),
+        ("image \"symbol:sf/star.fill\" alt=\"\"", true),
     ] {
         let source = format!("component App:\n  view:\n    {element}\n");
         let files: Files = &[("app.contract", source.as_bytes())];
@@ -498,6 +514,12 @@ fn seeded_linux_rust_answers_require_the_current_inputs() {
     )
     .unwrap();
     files.push(("rust/answers.json", &raw));
+    let (android, _) = run("exact check android", &files);
+    assert!(
+        super::finding(&android, "rust.module.package").is_none(),
+        "{:?}",
+        android.findings
+    );
     let (answer, dir) = run("exact check linux", &files);
     assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
     assert!(!dir.0.join("target").exists());
@@ -510,4 +532,58 @@ fn seeded_linux_rust_answers_require_the_current_inputs() {
     files[0].1 = contract.as_bytes();
     files[3].1 = br#"compile_error!("must not compile");"#;
     refuse(&files);
+}
+
+#[test]
+fn seeded_linux_drag_refusals_name_the_list_or_the_collection() {
+    let list = r#"component App:
+  action took:
+    preventDefault()
+  view:
+    column dropAccept="x-exact/card, x-exact/other" drop=took:
+      text "Here"
+"#;
+    let collection = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notes:
+  view:
+    column:
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          link href="/" draggable=true dataTransfer=DataTransfer(text=n.title):
+            text n.title
+"#;
+    let app = br#"{"app":{"id":"org.example.board","name":"Board"}}"#;
+    let refused = |source: &str| {
+        let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+        let (out, _) = run("exact check linux", files);
+        let [found] = &out.findings[..] else {
+            panic!("{:?}", out.findings)
+        };
+        let range = found.range.as_ref().expect("a place in the source");
+        assert!(range.file.ends_with("app.contract"), "{range:?}");
+        let repair = found.expected.clone().unwrap_or_default();
+        (
+            source[range.start..range.end].to_owned(),
+            found.message.clone() + &repair,
+        )
+    };
+    let (place, message) = refused(list);
+    assert_eq!(place, "dropAccept");
+    assert!(
+        message.contains("one type of your app, such as `x-exact/card`"),
+        "{message}"
+    );
+
+    let (place, message) = refused(collection);
+    assert_eq!(place, "collection");
+    assert!(
+        message.contains("`notes`") && message.contains("button"),
+        "{message}"
+    );
+    assert!(!message.contains("http"), "{message}");
 }

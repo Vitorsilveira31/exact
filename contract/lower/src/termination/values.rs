@@ -1,3 +1,4 @@
+use super::origin::Origin;
 use super::{Bound, Input, LIST_STEP_LIMIT};
 use exact_plan::{DerivesId, Plan, StrId, TypeKind, TypesId};
 use std::collections::{HashMap, HashSet};
@@ -517,8 +518,9 @@ impl Graph {
                     (Some(end), _) => Some(end),
                     (None, _) => sizes[text],
                 },
-                Term::Link(to, _)
-                | Term::Charged(to, _)
+                // What a state starts from is unknown where the host kept it.
+                Term::Link(to, _) => sizes[to].or(sizes[id]),
+                Term::Charged(to, _)
                 | Term::Rows(to, _)
                 | Term::RangeSize(to)
                 | Term::Repeated(to, _) => sizes[to],
@@ -647,6 +649,8 @@ pub(super) struct Value {
     pub(super) form: Form,
     pub(super) input: Input,
     pub(super) literal: Literal,
+    /// Known only where the body that worked the value out goes on to use it.
+    pub(super) origin: Origin,
 }
 
 impl Value {
@@ -656,6 +660,7 @@ impl Value {
             form,
             input,
             literal: Literal::Other,
+            origin: Origin::UNKNOWN,
         }
     }
 

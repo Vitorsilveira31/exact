@@ -287,7 +287,7 @@ component App:
 ${each(i => `  state n${i} = ${i}`)}
 ${record ? `  state detail = -1
   action hear(e: MouseEvent):
-    detail = ${nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
+    detail = ${record === 'pointer' ? 'e.pointerType == "touch" ? 1 : 0' : nested ? 'round(e.offsetX)' : 'e.detail + (e.offsetX > 0 && e.offsetY > 0 ? 0 : 100)'}` : '  action hear:'}
     heard = heard + 1
   action follow(url: string):
     nav = go(nav, url)
@@ -373,6 +373,29 @@ for (const nested of ['text', 'button']) {
     expect(await evaluate(`${query('detail')}.textContent`)).toBe(nested === 'button' ? '13' : '56');
   }, 30000);
 }
+
+test('a held tap is still a tap when the page replays it', async () => {
+  const out = await firstPressPage('popover', {record:'pointer', nested:'text'});
+  const requested = Promise.withResolvers(), release = Promise.withResolvers();
+  delays.set(basename(out), {requested, release});
+  try {
+    await open(out);
+    const point = await evaluate(`(() => {
+      const {x,y} = ${query('day')}.getBoundingClientRect();
+      return {x:x+16,y:y+20};
+    })()`);
+    await send('Input.dispatchTouchEvent', {type:'touchStart', touchPoints:[point]});
+    await send('Input.dispatchTouchEvent', {type:'touchEnd', touchPoints:[]});
+    await requested.promise;
+    expect(await evaluate(heard)).toBe('0');
+  } finally {
+    delays.delete(basename(out));
+    release.resolve();
+  }
+  await fixtureReady({evaluate}, 'card activation', active('card'));
+  expect(await evaluate(heard)).toBe('1');
+  expect(await evaluate(`${query('detail')}.textContent`)).toBe('1');
+}, 30000);
 
 test('inline startup keeps the point and cancels unavailable buttons', async () => {
   const out = await firstPressPage('menu', {record:true});
@@ -823,6 +846,76 @@ test('the publisher renames a field for every property that the scripts read on 
   expect(await evaluate(`Array.from(document.querySelectorAll('input'), node => node.id)`)).toEqual([...names].map(name => name + '@field'));
 }, 60000);
 
+test('aria-actions names the buttons that are mounted', async () => {
+  const source = `component App:
+  state step = 0
+  action next:
+    step = step + 1
+  action play:
+    step = 0
+  view:
+    column:
+      text "Sentence" aria-actions="listen share" aria-describedby="note" testId="sentence"
+      text "Read by a person" id="note"
+      if step != 1:
+        button "Listen" id="listen" press=play
+      if step < 2:
+        button "Share" id="share" press=play
+      button "Next" press=next testId="next"
+`;
+  const named = () => evaluate(`(() => {
+    const node = ${query('sentence')};
+    const names = node.getAttribute('aria-actions');
+    return [names, node.getAttribute('aria-describedby'),
+      (names ?? '').split(' ').filter(id => !document.getElementById(id)).join()];
+  })()`);
+  const fixed = source.replace(/if step.*/g, 'column:');
+  for (const mode of modes) {
+    await open(accepted(await publish(mode, fixed)), {cold:true});
+    expect(await named(), mode).toEqual(['listen share', 'note', '']);
+    const out = accepted(await publish(mode, source, undefined, undefined, undefined, undefined,
+      {web_mounted_references:true}));
+    await open(out, {ready:active('next')});
+    for (const names of ['listen share', 'share', 'listen', 'listen']) {
+      expect(await named(), mode).toEqual([names, 'note', '']);
+      await click('next');
+    }
+  }
+});
+
+test('aria-details leads to a list that a reader can reach', async () => {
+  const source = `component App:
+  state seen = 12
+  action forget:
+    seen = 0
+  view:
+    column:
+      column role="group" a11y-merge=true aria-details="history" testId="card":
+        text "Cat" speak-as="spell-out"
+        if seen > 0:
+          dl id="history" testId="history":
+            dt:
+              text "Seen"
+            dd:
+              text \`\${seen} times\`
+      button "Forget" press=forget testId="forget"
+`;
+  const card = () => evaluate(`(() => {
+    const node = ${query('card')}, list = ${query('history')};
+    return [node.getAttribute('aria-details'), node.getAttribute('aria-label'),
+      list && !list.closest('[aria-hidden]') && !list.querySelector('[aria-hidden]')];
+  })()`);
+  for (const mode of modes) {
+    const out = accepted(await publish(mode, source, undefined, undefined, undefined, undefined,
+      {web_mounted_references:true}));
+    expect(readFileSync(join(out,'index.html'),'utf8')).toContain('{speak-as:spell-out}');
+    await open(out, {ready:active('forget')});
+    expect(await card(), mode).toEqual(['history', 'Cat', true]);
+    await click('forget');
+    expect(await card(), mode).toEqual([null, 'Cat', null]);
+  }
+});
+
 test('the reference observer distinguishes a missing target from an unmarked target', async () => {
   for (const mode of modes) {
     const unmarked = accepted(await publish(mode, referenceApp('aria-controls', {marker:false})));
@@ -1049,7 +1142,7 @@ component App:
   }
 }, 60000);
 
-test('a link without a colour is readable in both schemes, whatever the accent', async () => {
+test('a link without a colour and the default accent are readable in both schemes', async () => {
   const link = (id, style = '') => `link href="https://example.org" testId="${id}"${style}:\n          text "Link"`;
   const source = `component App:
   view:
@@ -1065,9 +1158,8 @@ test('a link without a colour is readable in both schemes, whatever the accent',
   for (const mode of modes) {
     for (const [scheme, pair] of [['light','rgb(11, 102, 214)'],['dark','rgb(104, 165, 254)']]) {
       await open(accepted(await publish(mode, source, scheme)));
-      // A link drawn in `AccentColor` would show it. Chrome gives that colour the element's accent from version 159.
-      expect(await colour('accent')).not.toBe(pair);
-      for (const id of ['plain','inside','own']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
+      // Chrome gives the keyword `AccentColor` the element's accent from version 159.
+      for (const id of ['plain','inside','own','accent']) expect(await colour(id), `${mode} ${scheme} ${id}`).toBe(pair);
       await evaluate(`document.documentElement.style.setProperty('--exact-accent', '#010203'); true`);
       expect(await colour('plain')).toBe('rgb(1, 2, 3)');
       await evaluate(`document.documentElement.style.setProperty('--exact-linktext', '#040506'); true`);

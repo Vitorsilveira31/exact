@@ -1,5 +1,5 @@
-# Exports the module inputs that a Play worker needs to $play_input. `build.sh` sources this file.
-# The export gets its name once it has passed the check.
+# Exports the module inputs that a Play worker needs to $play_input. `package-apk.sh` sources this
+# file. The export gets its name once it has passed the check.
 play_output=$play_input
 play_input=$stage/play
 
@@ -33,5 +33,7 @@ fi
 if [ -f "$nv_stage/src/resources.zip" ]; then
     cp "$nv_stage/src/resources.zip" "$nv_stage/src/resource-ids.txt" "$play_input/"
 fi
+if [ -f "$nv_stage/src/sounds.zip" ]; then cp "$nv_stage/src/sounds.zip" "$play_input/"; fi
+if [ -f "$stage/widgets.zip" ]; then cp "$stage/widgets.zip" "$play_input/"; fi
 host_tool exact-android-tool check-hybrid-entries --play-input "$play_input"
 mv "$play_input" "$play_output"

@@ -4,30 +4,30 @@
     "development": {
       "delta": {
         "document": {
-          "bytes": 4987
+          "bytes": 5004
         },
         "script": {
-          "bytes": 4045
+          "bytes": 4062
         },
         "style": {
           "bytes": 897
         }
       },
-      "reason": "The split places the list beside the detail and clips it below the breakpoint. Both pane writers share input transition cancellation. Browsers without CSS interactivity hide focus targets until the list opens. Both builds include the development host. Resolve verified external scripts in place before comparing the two builds."
+      "reason": "The split places the list beside the detail and clips it below the breakpoint. Both pane writers share input transition cancellation. Browsers without CSS interactivity hide focus targets until the list opens. A resize that removes a page waits for its last scroll report. Both builds include the development host. Resolve verified external scripts in place before comparing the two builds."
     },
     "release": {
       "delta": {
         "document": {
-          "bytes": 4732
+          "bytes": 4749
         },
         "script": {
-          "bytes": 3790
+          "bytes": 3807
         },
         "style": {
           "bytes": 897
         }
       },
-      "reason": "The split places the list beside the detail and clips it below the breakpoint. Both pane writers share input transition cancellation. Browsers without CSS interactivity hide focus targets until the list opens."
+      "reason": "The split places the list beside the detail and clips it below the breakpoint. Both pane writers share input transition cancellation. Browsers without CSS interactivity hide focus targets until the list opens. A resize that removes a page waits for its last scroll report."
     }
   }
 }

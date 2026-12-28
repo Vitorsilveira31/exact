@@ -365,3 +365,22 @@ component Counter
     assert_eq!(offsets.len(), 2);
     assert_eq!(offsets[0], offsets[1]);
 }
+
+#[test]
+fn dev_preview_leaves_the_watch_entry_intact() {
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain/app.contract");
+    let product = crate::CompileSession::new()
+        .compile_dev_preview(&entry, "macos", "NextTrains · Medium")
+        .unwrap();
+    let crate::PortCompiled::Ordinary(_, map) = product else {
+        panic!("expected ordinary preview")
+    };
+    let watch = map
+        .sources
+        .admitted_watch
+        .as_deref()
+        .unwrap()
+        .as_ref()
+        .unwrap();
+    assert_eq!(watch.0.components[0].name, "CaltrainWatch");
+}

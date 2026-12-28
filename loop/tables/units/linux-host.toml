@@ -5,6 +5,7 @@ readings_ms = [3375, 1885, 1703, 1595, 1635]
 
 gate = true
 paths = [
+  "apple/tool/tests/navigation/visit_picker.contract",
   "host/linux",
   "painted/tests/pixels",
   "modules/rust-runtime",

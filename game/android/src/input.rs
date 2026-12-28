@@ -10,6 +10,9 @@ use exact_game_input::{GamepadAxis, GamepadButton};
 use exact_game_mount::Posted;
 use std::collections::HashMap;
 
+#[cfg(exact_game_multi_touch)]
+mod contacts;
+
 /// Raw Android motion action kinds matching `AMOTION_EVENT_ACTION_*`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AndroidMotionAction {
@@ -55,6 +58,13 @@ pub enum AndroidEvent {
         phase: PointerPhase,
         points: [f32; 2],
     },
+    #[cfg(exact_game_multi_touch)]
+    Contact {
+        at: HostTime,
+        slot: exact_game_core::ContactSlot,
+        phase: PointerPhase,
+        points: [f32; 2],
+    },
     Key {
         at: HostTime,
         code: &'static str,
@@ -92,6 +102,8 @@ impl From<AndroidEvent> for Posted<AndroidEvent> {
             | AndroidEvent::PadRemoved { at, .. }
             | AndroidEvent::PadButton { at, .. }
             | AndroidEvent::PadAxis { at, .. } => Self::Device { at, event },
+            #[cfg(exact_game_multi_touch)]
+            AndroidEvent::Contact { at, .. } => Self::Device { at, event },
         }
     }
 }
@@ -175,6 +187,9 @@ fn lookup_key<'a>(
 pub struct AndroidInputAdapter {
     density: f32,
     active_pointer: Option<ActivePointer>,
+    /// Every contact, in place of `active_pointer`.
+    #[cfg(exact_game_multi_touch)]
+    contacts: contacts::Contacts,
     held_keys: HashMap<i32, Vec<KeyContact>>,
     pads: PadReservations,
     resumed: bool,
@@ -203,6 +218,8 @@ impl AndroidInputAdapter {
                 1.0
             },
             active_pointer: None,
+            #[cfg(exact_game_multi_touch)]
+            contacts: Default::default(),
             held_keys: HashMap::new(),
             pads: PadReservations::default(),
             resumed: false,
@@ -240,7 +257,10 @@ impl AndroidInputAdapter {
     }
 
     pub fn active_holds(&self) -> usize {
-        usize::from(self.active_pointer.is_some()) + self.held_keys.len() + self.pads.count()
+        let contacts = usize::from(self.active_pointer.is_some());
+        #[cfg(exact_game_multi_touch)]
+        let contacts = contacts + self.contacts.iter().flatten().count();
+        contacts + self.held_keys.len() + self.pads.count()
     }
 
     fn spare(&self) -> usize {
@@ -283,12 +303,19 @@ impl AndroidInputAdapter {
 
     /// Applies one input the shell's crossing admitted (`FrameHandle::drain`).
     /// A down that did not begin its gesture is a further finger, ignored like
-    /// `ACTION_POINTER_DOWN`, so the world keeps one pointer (LLP 1183.014 N6).
+    /// `ACTION_POINTER_DOWN`, so the world keeps one pointer (LLP 1183.014 N6). A world
+    /// that opted in to multi-touch takes every finger instead.
     pub fn on_shell_input(&mut self, input: ShellInput) {
-        self.on_shell_input_with(input, replaced_moves, lookup_key);
+        #[cfg(exact_game_multi_touch)]
+        match input {
+            ShellInput::Pointer(sample) => return self.contact(sample),
+            ShellInput::Cancel { at_ns } => return self.cancel_contacts(HostTime(at_ns)),
+            _ => {}
+        }
+        self.primary_input_with(input, replaced_moves, lookup_key);
     }
 
-    fn on_shell_input_with(&mut self, input: ShellInput, tail_move: TailMove, lookup: KeyLookup) {
+    fn primary_input_with(&mut self, input: ShellInput, tail_move: TailMove, lookup: KeyLookup) {
         let (action, timestamp_ns, current) = match input {
             ShellInput::Pointer(sample) => {
                 self.set_density(sample.density);
@@ -595,6 +622,10 @@ impl AndroidInputAdapter {
         self.told = true;
         if !focused {
             self.active_pointer = None;
+            #[cfg(exact_game_multi_touch)]
+            {
+                self.contacts = Default::default();
+            }
             self.held_keys.clear();
             // Session focus loss keeps connections. Android may unplug a
             // controller while this adapter is refusing physical samples.

@@ -88,13 +88,17 @@ fn marked_draft_through_listener(reader: &str) {
     let mut count = 0;
     for turn in turns {
         let event = &turn["cause"]["Event"];
-        if let Some(edit) = event
+        // Text that is still being composed arrives as an event of its own.
+        let marked = event["Native"]["kind"] == "MarkedInput";
+        if let Some(text) = event
             .get("Text")
             .or_else(|| event["Shown"]["input"].get("Text"))
+            .map(|edit| &edit["text"])
+            .or_else(|| marked.then(|| &event["Native"]["value"]))
         {
             count += 1;
             assert_eq!(turn["verdict"], "Accepted");
-            assert!(edit["text"] == "", "the {reader} edit retained text");
+            assert!(text == "", "the {reader} edit retained text");
         }
         for part in ["cause", "writes"] {
             let value = turn[part].to_string();
@@ -339,7 +343,7 @@ fn secure_platform_reply_cells() {
             let at = host.at;
             let journal = host.journal.clone();
             let product = host
-                .replacement(&host.private_source(), None, None, None)
+                .replacement(&host.private_source(), &vec![], None, None)
                 .unwrap();
             let refusal = host
                 .with_candidate(product, |candidate, _| {

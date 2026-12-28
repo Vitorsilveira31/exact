@@ -10,7 +10,7 @@ internal fun SceneState.invalidateInlineLayout(node: SceneNode) {}
 internal fun SceneState.inlineHit(node: SceneNode, x: Float, y: Float, accessible: Boolean): Pair<SceneNode, android.graphics.RectF>? = null
 
 internal fun CanvasHitResult.pressInline(
-    scene: SceneState, node: SceneNode, sx: Float, sy: Float, x: Float, y: Float,
+    scene: SceneState, node: SceneNode, sx: Float, sy: Float, x: Float, y: Float, height: Float,
 ): Boolean = false
 
 internal fun CanvasAccessibility.collectInline(

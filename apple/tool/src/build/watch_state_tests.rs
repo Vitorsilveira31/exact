@@ -14,8 +14,8 @@ fn an_app_with_its_own_id_embeds_its_watch_app_and_links_the_declared_states() {
         let selected = own.select_watch(&action, &manifest);
         let (mut registry, mut sources) = (String::new(), Vec::new());
         own.link_watch_state(&mut registry, &mut sources);
-        assert_eq!(own.config.watch_state, sources.len() == 1);
-        assert!(!own.config.watch_state || own.is_core());
+        assert_eq!(own.config.uikit.watch_state, sources.len() == 2);
+        assert!(!own.config.uikit.watch_state || own.is_core());
         selected.map(|()| (own.watch.is_some(), registry))
     };
     let app = serde_json::json!({"id": "dev.exact.workout", "name": "Workout"});
@@ -23,9 +23,14 @@ fn an_app_with_its_own_id_embeds_its_watch_app_and_links_the_declared_states() {
     let path = |core| BuildAction::LinkPath { core, out: None };
     for action in [BuildAction::LinkSimulatorApp, path(true), path(false)] {
         let (embeds, registry) = link(action, synced.clone()).unwrap();
-        let sends = r#"PhoneState(app: "dev.exact.workout", names: ["routine"])"#;
+        let sends = r#"PhoneState(app: "dev.exact.workout", names: ["routine"], receive: [])"#;
         assert!(embeds && registry.contains(sends), "{registry}");
     }
+    let back = serde_json::json!({"app":app,"watch":{"source":"watch.contract","component":"Workout","sync":{"watchState":["finished"]}}});
+    assert!(link(path(true), back)
+        .unwrap()
+        .1
+        .contains(r#"names: [], receive: ["finished"]"#));
     let alone = serde_json::json!({"watch": {"source": "watch.contract", "component": "Workout"}});
     let without = serde_json::json!({ "app": app });
     for (action, json, embeds) in [
@@ -38,4 +43,26 @@ fn an_app_with_its_own_id_embeds_its_watch_app_and_links_the_declared_states() {
     let tasks = serde_json::json!([{"id": "refresh"}]);
     let both = serde_json::json!({"app": app, "watch": watch, "background_tasks": tasks});
     assert!(link(path(true), both).is_err());
+}
+
+#[test]
+fn a_canvas_drawer_cannot_receive_watch_state() {
+    let action = BuildAction::LinkSimulatorApp;
+    let mut own = Selected::of(&action);
+    let manifest = contract::Manifest {
+        json: serde_json::json!({
+            "app": {"id":"dev.exact.workout","name":"Workout"},
+            "watch": {"source":"watch.contract","component":"Workout","sync":{"watchState":["finished"]}}
+        }),
+        ..Default::default()
+    };
+    own.select_watch(&action, &manifest).unwrap();
+    let plan = contract::compile(
+        "component App\n  state finished = 0 persist\n  view\n    text \"Workout\"\n",
+    )
+    .unwrap();
+    let error = own
+        .configure_plan_providers(&plan, &manifest.json, (true, false, false))
+        .unwrap_err();
+    assert!(error.to_string().contains("watch.sync"));
 }

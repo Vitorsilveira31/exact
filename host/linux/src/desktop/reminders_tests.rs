@@ -22,7 +22,7 @@ fn seeded_rejected_ticket_does_not_end_activation() {
 #[test]
 fn seeded_dbus_activation_opens_the_note_or_the_start_page() {
     use std::{collections::BTreeMap, fs};
-    if !crate::providers::portal_tests::private_session() {
+    if !crate::providers::tests::private_session() {
         return;
     }
     let root = glib::user_data_dir();
@@ -45,7 +45,7 @@ component App:
     )
     .unwrap();
     let cases = [
-        ("notes", "/notes/42", "42"),
+        ("notes", "/notes/42#cards", "42"),
         ("upgrade", "/removed", "Home"),
     ];
     for (name, _, _) in cases {
@@ -124,7 +124,7 @@ fn seed(folder: &std::path::Path, count: usize, age: u64) {
 
 #[test]
 fn seeded_portable_launch_keeps_the_installed_copys_recent_tickets() {
-    if !crate::providers::portal_tests::private_session() {
+    if !crate::providers::tests::private_session() {
         return;
     }
     let (_, requests) = unbounded();

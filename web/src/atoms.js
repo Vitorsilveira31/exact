@@ -1,4 +1,4 @@
-function syncAtoms(n,{atoms,atomFaces,plain}){
+function syncAtoms(n,{atoms,atomFaces,plain/*press{*/,atompress/*}else{*//*}press*/}){
   if(!n._styled){
     n._atoms={plain};
     return;
@@ -7,7 +7,7 @@ function syncAtoms(n,{atoms,atomFaces,plain}){
   const prior=n._atoms;
   if(prior&&prior.kinds===atoms&&prior.plain===plain&&cacheEqual(prior.rows,atomFaces))return;
   const faces=new Map((atomFaces??[]).map(([source,...face])=>[source,face]));
-  n._atoms={rows:atomFaces,plain,kinds:atoms,roles:JSON.parse(atoms),faces,
+  n._atoms={rows:atomFaces,plain/*press{*/,atompress/*}else{*//*}press*/,kinds:atoms,roles:JSON.parse(atoms),faces,
     keys:JSON.stringify([...faces.keys()].map(source=>({source})))};
   if(!prior){
     n.addEventListener('click',e=>{
@@ -23,7 +23,7 @@ function syncAtoms(n,{atoms,atomFaces,plain}){
 // Merge the parser's sorted, nonoverlapping tokens with the editor's runs.
 // A link's hidden markers and its visible label become one source interval.
 function tokenRuns(n){
-  const {kinds,roles,keys,faces}=n._atoms,source=n.value;
+  const {kinds,roles,keys,faces/*press{*/,atompress/*}else{*//*}press*/}=n._atoms,source=n.value;
   const runs=editorRuns(n);
   n._atoms.tokens=null;
   if(!liveReader||!source)return runs;
@@ -40,7 +40,7 @@ function tokenRuns(n){
       i++;
     }
   }
-  for(const [a,b,index,label] of tokens){
+  for(const [a,b,index,label/*press{*/,href/*}else{*//*}press*/] of tokens){
     through(a);
     const face=faces.get(source.slice(a,b))??[];
     // A link label can span several runs. Only their shared styles apply
@@ -58,23 +58,32 @@ function tokenRuns(n){
       if(end>b)break;
       i++;
     }
-    result.push([a,b,face[0]||label,style??'',null,roles[index],face]);
+    result.push([a,b,face[0]||label,style??'',null,roles[index],face/*press{*/,
+      atompress&&roles[index].role!=='none'&&[roles[index].name,source.slice(a,b),href,a,b]/*}else{*//*}press*/]);
     from=b;
   }
   through(source.length);
   return result;
 }
-function drawAtom(span,run){
-  const [a,b,,,,kind,[,,title,color,background,dir,aria]]=run;
+// Whether two runs draw the same label, wherever it is in the source.
+function sameAtom(a,b){
+  return a[5]===b[5]&&(!a[5]||cacheEqual(a[6],b[6])/*press{*/&&!a[7]===!b[7]/*}else{*//*}press*/);
+}
+function placeAtom(span,[a,b/*press{*/,,,,,,press/*}else{*//*}press*/]){
   span._token=[a,b];
+/*press{*/  if(press)span.dataset.exactAtomPress=JSON.stringify(press);
+/*}else{*//*}press*/}
+function drawAtom(span,run){
+  const [,,,,,kind,[,,title,color,background,dir,aria]]=run;
+  placeAtom(span,run);
   span.contentEditable='false';
   span.setAttribute('data-exact-atom',kind.name);
   span.setAttribute('role',kind.role??'button');
   if(aria&&kind.role!=='none')span.setAttribute('aria-label',aria);
   if(title)span.title=title;
   if(dir)span.dir=dir;
-  span.style.color=color;
-  span.style.backgroundColor=background;
+  span.style.color=/*theme{*/atomColor(color)/*}else{*/color/*}theme*/;
+  span.style.backgroundColor=/*theme{*/atomColor(background)/*}else{*/background/*}theme*/;
 }
 function tokenSelection(n,token){
   const atom=token?n.value.slice(token[0],token[1]):'';

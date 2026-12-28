@@ -4,8 +4,7 @@ import UIKit
 // UIKit's getters include safe area and inherited clearance after attachment.
 // Remember the original inputs on this view, even if a binding starts unset.
 @MainActor private final class MarginState {
-  private static let token = NSObject()
-  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+  private static let key = unsafeBitCast(MarginState.self, to: UnsafeRawPointer.self)
   let original: NSDirectionalEdgeInsets
   let preserve: Bool
   let fromSafeArea: Bool

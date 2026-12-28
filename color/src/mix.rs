@@ -1,6 +1,7 @@
 //! Colour interpolation (CSS Color 4 §12).
 
-use crate::{linear_to_srgb, srgb_to_linear, Space, Wide};
+use crate::{linear_to_srgb, srgb_to_linear, wrap, Space, Wide};
+use alloc::string::String;
 
 /// A `<color-interpolation-method>` space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -234,7 +235,7 @@ impl MixSpace {
 
 /// a/b to chroma/hue (degrees).
 fn polar([l, a, b]: [f64; 3]) -> [f64; 3] {
-    let h = libm::atan2(b, a).to_degrees().rem_euclid(360.0);
+    let h = wrap(libm::atan2(b, a).to_degrees(), 360.0);
     [l, libm::sqrt(a * a + b * b), h]
 }
 
@@ -246,7 +247,7 @@ fn rgb_extrema_hue([r, g, b]: [f64; 3]) -> (f64, f64, f64, f64) {
     let h = if d == 0.0 {
         0.0
     } else if max == r {
-        60.0 * ((g - b) / d).rem_euclid(6.0)
+        60.0 * wrap((g - b) / d, 6.0)
     } else if max == g {
         60.0 * ((b - r) / d + 2.0)
     } else {
@@ -268,7 +269,7 @@ fn rgb_to_hsl_with_chroma(rgb: [f64; 3]) -> ([f64; 3], f64) {
     // A lightness outside 0 to 1 gives a negative saturation: the opposite
     // hue with a positive one is the same colour (CSS Color 4 §7.2).
     let out = if s < 0.0 {
-        [(h + 180.0).rem_euclid(360.0), -s * 100.0, l * 100.0]
+        [wrap(h + 180.0, 360.0), -s * 100.0, l * 100.0]
     } else {
         [h, s * 100.0, l * 100.0]
     };
@@ -470,7 +471,7 @@ pub(crate) fn interpolate(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> Wid
             a.c[2] + (b.c[2] - a.c[2]) * t,
         ];
         if polar {
-            c[hi] = c[hi].rem_euclid(360.0);
+            c[hi] = wrap(c[hi], 360.0);
         }
         (c, a.alpha)
     } else {
@@ -478,7 +479,7 @@ pub(crate) fn interpolate(a: &Wide, b: &Wide, t: f64, how: Interpolation) -> Wid
         let mut c = [0.0; 3];
         for i in 0..3 {
             if polar && i == hi {
-                c[i] = (a.c[i] + (b.c[i] - a.c[i]) * t).rem_euclid(360.0);
+                c[i] = wrap(a.c[i] + (b.c[i] - a.c[i]) * t, 360.0);
             } else {
                 let pa = a.c[i] * a.alpha;
                 let pb = b.c[i] * b.alpha;

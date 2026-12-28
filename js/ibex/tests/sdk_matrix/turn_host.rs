@@ -3,6 +3,7 @@
 //! a panic, the engine holds no host once a call returns, and the call's entropy is the
 //! session's unless the call names a seed.
 use exact_js_api::{CompiledModule, EngineConfig, JsEngine, RuntimeFault};
+use exact_js_ibex::carrier::arrays::Arrays;
 use exact_js_ibex::{IbexEngine, TurnCall, TurnHost};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,6 +17,10 @@ impl TurnHost for Echo {
             return Err("refused by the host".into());
         }
         Ok(format!("{op}:{text}"))
+    }
+
+    fn arrays(&mut self) -> Option<&mut Arrays> {
+        None
     }
 }
 

@@ -9,4 +9,4 @@ exact-game-host = { path = "../host" }
 exact-gpu-device.workspace = true
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_multi_touch)', 'cfg(exact_game_two_contacts)'] }

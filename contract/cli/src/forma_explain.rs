@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// `{target: source}`: which of an icon's sources each target the app at
-/// `dir` ships draws (`sf`, `svg`, or null for none), by D10's rule; its
+/// `dir` ships draws (`sf`, `svg`, `role`, or null for none), by D10's rule; its
 /// SVG read under the assets of the root whose file writes it (`app`'s
 /// package's, stage 13), as the build reads it.
 pub(crate) fn draws(dir: &Path, app: &AppParams, icon: &exact_forma::Icon) -> Value {
@@ -90,7 +90,7 @@ pub(crate) fn icon(
             .into_iter()
             .collect(),
     };
-    let entry = json!({"name": param.map_or(icon.name.as_str(), |p| p.full.as_str()), "sf": icon.sf, "material": icon.material, "svg": icon.svg, "draws": draws(dir, app, icon)});
+    let entry = json!({"name": param.map_or(icon.name.as_str(), |p| p.full.as_str()), "sf": icon.sf, "material": icon.material, "svg": icon.svg, "role": icon.role, "draws": draws(dir, app, icon)});
     let mut out = json!({"token": param.map_or(name, |p| p.full.as_str()), "kind": "icon", "value": value, "whens": [], "dials": [], "names": names, "icon": entry, "files": files_json(snap)});
     if let Some(d) = declared {
         out["param"] = d;

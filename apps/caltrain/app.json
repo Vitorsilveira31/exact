@@ -64,7 +64,6 @@
     }
   ],
   "data": ["privacy"],
-  "watch": { "source": "watch.contract", "component": "CaltrainWatch" },
   "live_activities": [
     {
       "kind": "departure",
@@ -94,6 +93,7 @@
       }
     }
   ],
+  "watch": { "source": "watch.contract", "component": "CaltrainWatch" },
   "rust": { "module": { "package": "caltrain-logic" } },
   "host": {
     "ios": {

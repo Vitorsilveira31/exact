@@ -23,12 +23,16 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         include_str!("../../../../apple/image-pipeline/ExactAppFiles.swift"),
         include_str!("../../../../apple/image-pipeline/ImagePixels.swift"),
         include_str!("../../swift/ActualSize.swift"),
+        include_str!("../../swift/NoAccessSets.swift"),
         include_str!("../../swift/IdentifiedView.swift"),
         include_str!("../../swift/Borders.swift"),
         include_str!("../../../../modules/apple-runtime/ExactAppModules.swift"),
         include_str!("../../swift/ImageOriginal.swift"),
         include_str!("../../swift/Images.swift"),
+        include_str!("../../../../apple/image-pipeline/SymbolVariantStub.swift"),
+        include_str!("../../../../apple/share-files/ShareCopies.swift"),
         include_str!("AppImageFiles.swift"),
+        "final class SessionView: NSView {}\n",
         "MainActor.assumeIsolated { try! MacImageLoader.checkAppFiles() }\n",
     ));
     let unmutated = check_app_files(&program);
@@ -46,9 +50,33 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         ),
         (
             "shared pending read",
-            r#"appFile ? "app:/\(UUID())" : relPath"#,
-            "relPath",
+            r#"appFile ? CacheKey("app:/\(UUID())", pixels, fit, bundled: true) : kept"#,
+            "kept",
             "a replaced file stayed cached",
+        ),
+        (
+            "every view reads the file again",
+            "!appFile || img.file?.isCurrent == true",
+            "!appFile",
+            "an unchanged file was read again",
+        ),
+        (
+            "held pixels without a look at the file",
+            "cached.file?.isCurrent != false",
+            "true",
+            "a recycled row showed the file before this one",
+        ),
+        (
+            "whole seconds",
+            "a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec",
+            "a.tv_sec == b.tv_sec",
+            "a rewritten file stayed held",
+        ),
+        (
+            "a link to the held file",
+            "AT_SYMLINK_NOFOLLOW_ANY",
+            "0",
+            "held pixels were reached through a link",
         ),
         (
             "recycled app file",
@@ -82,14 +110,14 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
         ),
         (
             "any file at the same path",
-            "guard let old = first else {",
-            "guard let old = first, now.st_size < 0 else {",
+            "let now, file.same(now)\n",
+            "now != nil\n",
             "export read a replacement file",
         ),
         (
             "bytes kept for a moved file",
-            "readFile = { try? read() }",
-            "readFile = { files.url(name) == nil ? bytes : try? read() }",
+            "      else { return nil }\n      return bytes\n",
+            "      else { return files.url(name) == nil ? Data() : nil }\n      return bytes\n",
             "export read a moved file",
         ),
         (
@@ -106,9 +134,33 @@ fn seeded_app_image_files_are_read_afresh_inside_their_roots() {
             "a symbol exported the last file",
         ),
         (
+            "a file from a sibling directory",
+            r#"path.utf8.starts(with: ($0 + "/").utf8)"#,
+            "path.utf8.starts(with: $0.utf8)",
+            "shared drafts/words.csv",
+        ),
+        (
+            "a partial export",
+            "copy.st_size == info.st_size, ",
+            "",
+            "shared a short copy",
+        ),
+        (
+            "the folder of a failed copy",
+            "if !copied {",
+            "if false {",
+            "a failed copy blocked the next file",
+        ),
+        (
+            "more files than a request allows",
+            "count < 20,",
+            "",
+            "shared a twenty-first file",
+        ),
+        (
             "no check after the read",
-            "    try check(file, size)\n    return data\n",
-            "    return data\n",
+            "fstat(file.fileDescriptor, &now) == 0 && read.same(now) ? read : nil",
+            "fstat(file.fileDescriptor, &now) == 0 ? read : nil",
             "a file can change while it is read",
         ),
     ];
@@ -193,9 +245,9 @@ component App:
             h1 "Icons"
             button aria-label="Bar" press=add:
               image "symbol:icon.shape"
-          image "symbol:icon.shape" testId="natural" font-size=30
-          image "symbol:icon.shape" testId="red" color="#ff0000" width=24 height=16
-          image "symbol:icon.shape" testId="layers" color="#ff0000" -exact-symbol-rendering="hierarchical" width=24 height=16
+          image "symbol:icon.shape" alt="Picture" testId="natural" font-size=30
+          image "symbol:icon.shape" alt="Picture" testId="red" color="#ff0000" width=24 height=16
+          image "symbol:icon.shape" alt="Picture" testId="layers" color="#ff0000" -exact-symbol-rendering="hierarchical" width=24 height=16
           button appearance="auto" aria-label="Native" testId="native" press=add:
             image "symbol:icon.shape" font-size=18
           button appearance="auto" aria-label="Blue" testId="blue" press=add:
@@ -247,6 +299,96 @@ fn image_source_from_input() {
         &workspace_root().join("target/macos-image-input"),
         "Picture",
         include_str!("ImageInput.swift"),
+        false,
+    );
+}
+
+#[test]
+#[ignore = "loads a protected thumbnail into a release AppKit window"]
+fn source_picture_in_a_window() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Thumbnail","id":"org.example.thumbnail"}}"#,
+    )
+    .unwrap();
+    let source = r#"source thumb(id: string, token: string) -> Image
+  url "http://ADDRESS/{id}"
+  header "Authorization" "Bearer {token}"
+
+component App
+  state shown = "yes"
+  resource photo = thumb("test", "ticket") when shown == "yes"
+  action edit(value: string)
+    shown = value
+  view
+    column
+      input value=shown input=edit aria-label="Shown" testId="shown"
+      if photo.width == 40 && photo.height == 20
+        image photo.src width=64 height=64 alt="Thumbnail" testId="photo"
+"#;
+    fs::write(
+        app.path().join("app.contract"),
+        source.replace("ADDRESS", &listener.local_addr().unwrap().to_string()),
+    )
+    .unwrap();
+    let home = build_window_fixture(
+        app.path(),
+        &workspace_root().join("target/macos-source-picture"),
+        "Thumbnail",
+        include_str!("SourcePicture.swift"),
+        WindowMode::Offscreen,
+    );
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let request: Vec<_> = BufReader::new(&socket)
+            .lines()
+            .map(Result::unwrap)
+            .take_while(|l| !l.is_empty())
+            .collect();
+        assert!(request[0].starts_with("GET /test HTTP/"));
+        assert!(request
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case("authorization: Bearer ticket")));
+        let png = include_bytes!("../mail/assets/sender.png");
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", png.len()).unwrap();
+        socket.write_all(png).unwrap();
+    });
+    run_window(&home, "Thumbnail", ["--exact-background"]);
+    server.join().unwrap();
+}
+
+#[test]
+#[ignore = "compares a mounted symbol with AppKit in a release window"]
+fn variable_symbol_follows_state() {
+    let app = tempfile::tempdir().unwrap();
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Signal","id":"org.example.signal"},"host":{"macos":{"workerEngine":false}}}"#,
+    ).unwrap();
+    fs::write(
+        app.path().join("app.contract"),
+        r##"component App:
+  state level = 0
+  action toggle:
+    level = 1 - level
+  view:
+    main:
+      image "symbol:sf/wifi" alt="Wi-Fi" testId="wifi" width=48 height=48 font-size=32 color="#ff0000" -exact-symbol-value=level
+      image "symbol:sf/wifi" alt="" testId="replace" width=48 height=48 font-size=32 color="#ff0000" -exact-symbol-value=level -exact-symbol-effect="replace"
+      button "Toggle" testId="toggle" press=toggle
+"##,
+    ).unwrap();
+    exercise_window(
+        app.path(),
+        &workspace_root().join("target/macos-variable-symbol"),
+        "Signal",
+        include_str!("VariableSymbol.swift"),
         false,
     );
 }

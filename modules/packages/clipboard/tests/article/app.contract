@@ -1,0 +1,27 @@
+use hasProbableWebURL, readText, ClipboardText from "@exact/clipboard"
+
+component App:
+  state open = false
+  state looks = 0
+  mutation linked as shape bool then looked
+  mutation pasted as shape ClipboardText
+  derive offer = open && !pending(linked) && (linked ?? false)
+  derive text = match pasted { case some(c) => c.text ?? "", case none => "" }
+  derive status = pending(pasted) ? "Reading" : failed(pasted) ? "Refused" : text == "" ? "Nothing pasted" : text.startsWith("https://") ? text : "Not an address"
+  action menu:
+    if !open:
+      send linked = hasProbableWebURL()
+    open = !open
+  action looked:
+    looks = looks + 1
+  action paste:
+    open = false
+    send pasted = readText()
+  view:
+    column padding=80 gap=20:
+      button "Import" press=menu testId="import"
+      if open:
+        text (failed(linked) ? `Look ${looks} failed` : `Look ${looks}`) testId="looks"
+      if offer:
+        button "Paste Article" press=paste testId="paste"
+      text status testId="status"

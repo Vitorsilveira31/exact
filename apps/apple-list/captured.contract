@@ -44,6 +44,6 @@ component App:
             column id=`inner-${e.id}` popover="auto" role="menu":
               button press=closeSearch popovertarget=`inner-${e.id}` popovertargetaction="hide":
                 text "Close search"
-          list virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=44 testId="rows":
+          list virtualized=true flex=1 min-height=0 width="100%" testId="rows":
             for row in ["First", "Second"] key=row:
               text row height=44

@@ -67,7 +67,7 @@ fn stage_list(root: &Path) -> PathBuf {
             "      button \"Close search\" press=closeSearch testId=\"close-search\"\n",
             concat!(
                 "      button \"Dye\" press=dye testId=\"dye\"\n",
-                "      image \"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\"",
+                "      image \"data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\" alt=\"\"",
                 " width=1 height=1",
                 " -exact-symbol-rendering=(dyed ? \"hierarchical\" : \"monochrome\")\n",
             ),

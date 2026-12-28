@@ -11,6 +11,9 @@ pub trait TreeMutations {
     fn begin_turn(&mut self) -> Epoch;
     fn turn(&self) -> Epoch;
     fn touch_local(&mut self, node: NodeKey);
+    /// Gives the page of `root` this height for a layout outside a turn. `again`: something is
+    /// laid out already.
+    fn turn_page(&mut self, root: NodeKey, height: Option<LayoutUnit>, again: bool);
 }
 
 impl TreeMutations for SimpleTree {
@@ -31,5 +34,22 @@ impl TreeMutations for SimpleTree {
     }
     fn touch_local(&mut self, node: NodeKey) {
         self.touch_local(node)
+    }
+    fn turn_page(&mut self, root: NodeKey, height: Option<LayoutUnit>, again: bool) {
+        if !self.contains(root) || !self.has_pages(root) {
+            return;
+        }
+        let height = Some(height);
+        let old = self.set_page(root, height);
+        if old == height || old.is_none() && !again {
+            return;
+        }
+        let readers = self.page_readers(root);
+        if !readers.is_empty() {
+            self.begin_turn();
+        }
+        for node in readers {
+            self.touch(node);
+        }
     }
 }

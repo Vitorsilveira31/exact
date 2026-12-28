@@ -3,17 +3,18 @@ package exact.android
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.util.Locale
 
 internal fun testPickerButtons(emptyScene: () -> ByteArray) {
     val today = LocalDate.of(2026, 4, 12)
     val date = PickerValue("2026-04-12", null, null)
-    requireHybridEquals("Apr 12, 2026", date.caption(Locale.US), "localized date")
+    requireHybridEquals("Apr 12, 2026", date.caption(Locale.US, false), "localized date")
     requireHybridEquals("2027-04-14", date.dateResult(2027, 3, 14), "zero-based picker month")
     requireHybridEquals("2024-02-29", date.dateResult(2024, 1, 29), "leap day")
     for (raw in listOf("", "2026-02-29", "2026-4-12", "0000-01-01", "2026-04-12T00:00")) {
         val invalid = date.copy(raw = raw)
-        requireHybridEquals(null, invalid.caption(Locale.US), "no fabricated value for $raw")
+        requireHybridEquals(null, invalid.caption(Locale.US, false), "no fabricated value for $raw")
         requireHybridEquals(today, invalid.day(today), "open invalid date on today")
     }
     val bounded = date.copy(min = LocalDate.of(2027, 1, 1), max = LocalDate.of(2027, 12, 31))
@@ -54,10 +55,22 @@ internal fun testPickerButtons(emptyScene: () -> ByteArray) {
     val scene = SceneState()
     scene.applyDelta(delta(date.raw, true))
     val node = scene.nodes.getValue(7)
-    val caption = date.caption(Locale.getDefault())
+    val caption = date.caption(Locale.getDefault(), false)
     requireHybridEquals(caption, scene.buttonCaption(node).title.toString(), "display on mount")
     requireHybridEquals("Date, $caption", node.label, "accessible name and value")
     requireHybridEquals("android.widget.Button", accessibilityClassNameOf(node), "picker role")
+    if (TEXT_LANGUAGE) {
+        val dialog = checkNotNull(scene.beginPicker(node.id, node.generation))
+        node.language = "ar"
+        scene.applyDelta(delta(date.raw, false))
+        val arabic = date.caption(Locale.forLanguageTag("ar"), false)
+        requireHybridEquals(arabic, node.text, "caption follows the app language")
+        requireHybridEquals("Date, $arabic", node.label, "localized readout")
+        check(!dialog.live() && scene.activePicker == null)
+        node.language = ""
+        scene.applyDelta(delta(date.raw, false))
+        requireHybridEquals(caption, node.text, "restore the reader's language")
+    }
     val hit = hitTestScene(scene, 0, { null }, 75f, 22f)
     requireHybridEquals(7, hit.pressableId, "center press")
     fun tap() = scene.beginPicker(hit.pressableId, hit.pressableGen)
@@ -80,7 +93,7 @@ internal fun testPickerButtons(emptyScene: () -> ByteArray) {
     val result = checkNotNull(date.dateResult(2027, 3, 14))
     scene.applyDelta(delta(result, false))
     check(!next.live() && dismissed == 2)
-    val updated = date.copy(raw = result).caption(Locale.getDefault())
+    val updated = date.copy(raw = result).caption(Locale.getDefault(), false)
     requireHybridEquals(updated, scene.buttonCaption(node).title.toString(), "incremental date update")
     requireHybridEquals("Date, $updated", node.label, "updated readout")
     scene.applyDelta(delta("", false))
@@ -148,4 +161,44 @@ internal fun testPickerButtons(emptyScene: () -> ByteArray) {
     btnNode.renderDirty = false
     btnScene.applyDelta(buttonFaceDelta(4L, false, false, FLAG_PRESSABLE or FLAG_LAYOUT_RTL, 2 shl 10, 4f))
     requireHybridTrue(!btnNode.renderDirty) { "unchanged ButtonFace must leave KIND_BUTTON clean" }
+}
+
+internal fun testTimeValues() {
+    val any = TimeValue("", false, null, null, 0)
+    val office = any.copy(min = 8 * 60, max = 18 * 60, step = 15)
+    val night = any.copy(min = 23 * 60, max = 2 * 60)
+    val odd = any.copy(min = 8 * 60 + 7, step = 15)
+    fun day(text: String) = LocalDate.parse(text).toEpochDay() * 1440
+    val stay = TimeValue("", true, day("2027-01-08") + 1410, day("2027-01-09") + 60, 0)
+    for ((value, asked, kept) in listOf(
+        Triple(any, "00:00", "00:00"), Triple(any, "23:59", "23:59"),
+        Triple(office, "07:10", "08:00"), Triple(office, "08:07", "08:00"), Triple(office, "08:08", "08:15"),
+        Triple(office, "17:59", "18:00"), Triple(office, "23:50", "18:00"),
+        Triple(office.copy(max = 17 * 60 + 50), "17:50", "17:45"),
+        Triple(odd, "08:15", "08:22"), Triple(odd, "00:00", "08:07"), Triple(odd, "23:59", "23:52"),
+        Triple(any.copy(step = 10), "08:05", "08:10"),
+        Triple(night, "23:30", "23:30"), Triple(night, "01:00", "01:00"),
+        Triple(night, "03:00", "02:00"), Triple(night, "22:00", "23:00"),
+        Triple(night.copy(max = 60), "12:00", "23:00"),
+        Triple(stay, "2027-01-08T00:30", "2027-01-08T23:30"), Triple(stay, "2027-01-09T00:30", "2027-01-09T00:30"),
+        Triple(stay, "2027-01-09T01:01", "2027-01-09T01:00"),
+        Triple(stay.copy(max = stay.min!! - 1), "2027-01-10T12:00", "2027-01-10T12:00"),
+        Triple(stay.copy(min = null, max = null, step = 30), "1969-12-31T23:40", "1969-12-31T23:30"),
+        Triple(stay.copy(min = null, max = null), "0001-01-01T00:00", "0001-01-01T00:00"),
+        Triple(stay.copy(min = null, max = null, step = 60), "9999-12-31T23:59", "9999-12-31T23:00"),
+    )) {
+        val at = LocalDateTime.parse(if (value.dated) asked else "1970-01-01T$asked")
+        requireHybridEquals(kept, value.nearest(at)?.let(value::text), "$value at $asked")
+    }
+    for (raw in listOf("12:30:45", "12:30:00", "8:30", "2027-01-09T00:30")) {
+        requireHybridEquals(null, any.copy(raw = raw).caption(Locale.US, false), "no time in $raw")
+    }
+    for (raw in listOf("2027-01-09T00:30:45", "2027-01-09t00:30", "2027-01-09", "12:30")) {
+        requireHybridEquals(null, stay.copy(raw = raw).caption(Locale.US, false), "no date and time in $raw")
+    }
+    // Current versions of java.time know the letter B, and none knows b.
+    val evening = LocalDateTime.parse("2027-01-09T20:05")
+    for ((value, caption) in listOf(any to "8:05 PM", stay to "Jan 9, 2027, 8:05 PM")) {
+        requireHybridEquals(caption, value.named(evening, "h:mm b", Locale.US).replace('\u202f', ' '), "refused pattern")
+    }
 }

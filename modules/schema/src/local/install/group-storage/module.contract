@@ -1,0 +1,8 @@
+module:
+  requires group:GROUP_ID/
+  async listFiles() -> string[]
+  async readFile(name: string) -> bytes
+  async writeFile(name: string, data: bytes) -> boolean
+  async readText(name: string) -> string
+  async writeText(name: string, value: string) -> boolean
+  async removeFile(name: string) -> boolean

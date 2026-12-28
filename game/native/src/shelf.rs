@@ -17,6 +17,7 @@ pub(crate) fn make<G: Game>(
     baked: &Path,
     add: fn(&mut Renderer, &Shelf),
     seed: Option<Seed>,
+    format: exact_gpu_device::Format,
 ) -> Result<(), String> {
     let read = |name: &str| {
         let path = baked.join(name);
@@ -31,7 +32,7 @@ pub(crate) fn make<G: Game>(
     let (identity, at, producers) = start.parts();
     let (args, producers) = (content.into_bytes(), producers.clone());
     let origin = || Ok(Origin::supplied::<G>(identity, args, at, |_| {}).drawn_by(producers));
-    session.make(origin)?;
+    crate::start::make(session, format, origin)?;
     let itself = cfg!(debug_assertions) && seed == Some(Seed::DecodesItself);
     let arrive = [exact_game_2d::arrive, decodes_itself][usize::from(itself)];
     session.shelve(read("catalogue")?, add, arrive)?;

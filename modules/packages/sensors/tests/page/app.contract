@@ -1,0 +1,23 @@
+use hingeChanges, HingeState from "@exact/sensors"
+
+type Display = { devicePosture: string, verticalViewportSegments: number }
+
+component App:
+  resource v = exactViewport() as shape Display
+  state reading = true
+  action toggle:
+    reading = !reading
+  view:
+    column padding=40:
+      button "Toggle" press=toggle testId="toggle"
+      text `${v.devicePosture} ${v.verticalViewportSegments}` testId="layout"
+      if reading:
+        Page()
+
+component Page:
+  resource hinge = hingeChanges() as shape HingeState
+  derive degrees = match hinge.angle { case some(a) => a, case none => 0 }
+  view:
+    column:
+      text `${hinge.status} ${round(degrees)}` testId="angle"
+      text "Page" translate=`${degrees}px 0px` testId="page"

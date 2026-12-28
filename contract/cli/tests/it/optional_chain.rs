@@ -369,3 +369,23 @@ fn only_a_standalone_math_receiver_can_be_removed() {
         assert!(fixes.is_empty(), "{read}: {fixes:?}");
     }
 }
+
+/// `a ?? b ?? c` gives what JavaScript gives, and the last value cannot be an option.
+#[test]
+fn a_chain_of_fallbacks_takes_the_first_value_that_is_there() {
+    let app = |chain: &str| {
+        format!("fn first(a: string?, b: string?) -> string = {chain}\ncomponent App:\n  view:\n    column:\n      text first(some(\"a\"), some(\"b\")) testId=\"a\"\n      text first(none, some(\"b\")) testId=\"b\"\n      text first(none, none) testId=\"c\"\n")
+    };
+    let r = run(&app("a ?? b ?? \"c\""));
+    for id in ["a", "b", "c"] {
+        assert_eq!(text(&r, id), id);
+    }
+    for (chain, fix) in [("a ?? b", true), ("a ?? b ?? b", true), ("a ?? 3", false)] {
+        let error = contract::compile(&app(chain)).unwrap_err();
+        assert_eq!(error.id, "type-branches", "{chain}: {error}");
+        assert!(error.message.contains("two sides of `??`"), "{error}");
+        assert_eq!(error.message.contains("End the chain"), fix, "{error}");
+    }
+    let deep = contract::compile(&app(&"a ?? ".repeat(400))).unwrap_err();
+    assert_eq!(deep.id, "syntax-expression-depth", "{deep}");
+}

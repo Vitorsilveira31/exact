@@ -1,0 +1,47 @@
+use readText, writeHtml, writeText, writeUrl, clipboardKinds, ClipboardKinds, ClipboardText from "@exact/clipboard"
+
+type Note = {
+  id: string,
+  title: string,
+}
+
+collection notes: Note key id origin:
+  order (id)
+
+component Notes:
+  resource kinds = clipboardKinds() as shape ClipboardKinds
+  state automatic = false
+  mutation copied as shape string
+  mutation pasted as shape ClipboardText
+  derive kindsHeld = ["text", "url", "html", "image"].filter(k => k == "text" ? kinds.text : k == "url" ? kinds.url : k == "html" ? kinds.html : kinds.image).join(" ")
+  action message:
+    writeText(text="replaced by the HTML")
+    send copied = writeHtml(html="<b>Tea</b> at four", text="*Tea* at four")
+  action address:
+    writeUrl(url="https://example.org/tea", title="Tea")
+  action plain:
+    writeText(text="Tea at five")
+  action paste:
+    send pasted = readText()
+  action later:
+    automatic = true
+  action fire:
+    automatic = false
+    writeText(text="without a press")
+    send pasted = readText()
+  task timer when automatic:
+    after(50, fire)
+  view:
+    column padding=40 gap=16:
+      button "Copy a message" press=message testId="message"
+      button "Copy a link" press=address testId="address"
+      button "Copy the text" press=plain testId="plain"
+      button "Paste" press=paste testId="paste"
+      button "Paste later" press=later testId="later"
+      text (kindsHeld == "" ? "nothing" : kindsHeld) testId="offered"
+      text (match copied { case some(html) => html, case none => "" }) testId="copied"
+      text (match pasted { case some(held) => held.text ?? "No text", case none => "" }) testId="pasted"
+      text (failed(pasted) ? "Refused" : "") testId="refused"
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          text n.title

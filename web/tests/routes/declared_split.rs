@@ -187,6 +187,17 @@ fn declared_split_regression_publication() {
             .replace("width=640", "width=(nav.tab == \"one\" ? 640 : 492)"),
         "empty-tabs" => EMPTY_TABS.to_owned(),
         "split-reader" => READER.to_owned(),
+        "split-empty-reader" => READER
+            .replace("empty=Books", "empty=Nothing")
+            .replace("component Books:", "component Nothing:\n  view:\n    text `Nothing ${splitCollapsed(nav, \"home\")}` testId=\"nothing\"\ncomponent Books:"),
+        "split-revisit" => REVISIT.to_owned(),
+        "split-revisit-fixed" => REVISIT
+            .replace("width=320 minWidth=600 minPane=200 maxPane=600", "width=400 minWidth=600"),
+        "split-dividers" => REVISIT
+            .replace("  home \"/\" split Home width=320 minWidth=600 minPane=200 maxPane=600 empty=Nothing", "  home \"/\" split Home width=240 minWidth=600 minPane=200 maxPane=600")
+            .replace("    detail \"/detail\" Detail render=build", "    detail \"/detail\" split Detail width=300 minWidth=600 minPane=220 maxPane=420 render=build:\n      note \"/note\" Nothing render=build")
+            .replace("push(nav, \"/\")", "push(nav, \"/note\")"),
+        "split-hide-first" => HIDE_FIRST.to_owned(),
         "split-embed" => {
             let app = Path::new(&directory).join(&name);
             app_at(&app, READER);
@@ -206,6 +217,29 @@ fn declared_split_regression_publication() {
             .replace("          button \"Back\"", "          button \"Other\" press=other\n          button \"Back\"")
             .replace("button `${count}`", "button `${splitCollapsed(nav, \"one\")}`"),
         "split-widths" => include_str!("split-widths.contract").to_owned(),
+        "split-live" => include_str!("split-live.contract").to_owned(),
+        "split-live-bounded" => include_str!("split-live.contract")
+            .replace("width=320 minWidth", "width=320 minPane=200 maxPane=400 minWidth")
+            .replace("wide > 0 ?", "wide == 1 ? \"0x100\" : wide > 0 ?")
+            .replace("            button \"Sidebar\"", "            text (splitCollapsed(nav, \"home\") ? \"narrow\" : \"wide\") testId=\"room\"\n            button \"Sidebar\""),
+        "split-crowded" => include_str!("split-widths.contract")
+            .replace("${splitCollapsed(nav, \"home\")} ${splitCollapsed(nav, \"shelf\")} ", "")
+            .replace("notfound Missing", "notfound Missing render=build")
+            .replace("width=200 minWidth=350", "width=400 minWidth=600")
+            .replace("width=200 minWidth=700", "width=400 minWidth=600"),
+        // Two lists, each a column, that ask for the slider's width.
+        nested @ ("split-live-nested" | "split-live-nested-bounded") => {
+            let source = include_str!("split-live.contract")
+                .replace("    detail \"/detail\"", "    middle \"/middle\" split width=200 minWidth=600 render=build:\n      detail \"/middle/detail\"")
+                .replace("        if visit.name == \"detail\":", "        if visit.name == \"middle\":\n          column navigationKey=`${visit.id}` navigationSplit=inner position=\"absolute\" inset=0 testId=\"middle\":\n            text \"Middle\"\n        if visit.name == \"detail\":")
+                .replace("  action follow", "  derive inner = wide > 0 ? `${wide}` : \"none\"\n  action follow")
+                .replace("push(nav, \"/detail\")", "push(push(nav, \"/middle\"), \"/middle/detail\")");
+            if nested == "split-live-nested" {
+                source
+            } else {
+                source.replace("width=200 minWidth", "width=200 minPane=200 maxPane=400 minWidth")
+            }
+        }
         "shared-root" => EMPTY_TABS.replacen("split Two ", "split One ", 1),
         // Share every arm, including the fallback, so no inline visit supplies a navigation key.
         "shared-stack" => EMPTY_TABS
@@ -295,6 +329,59 @@ fn fixture(directory: &Path, name: &str, source: &str) {
         publish(&app, development);
     }
 }
+
+const REVISIT: &str = r#"routes nav:
+  home "/" split Home width=320 minWidth=600 minPane=200 maxPane=600 empty=Nothing render=build:
+    detail "/detail" Detail render=build
+  notfound Missing
+component App:
+  view:
+    main position="relative" height=400:
+      outlet
+component Home:
+  action open:
+    nav = push(nav, "/detail")
+  view:
+    column position="absolute" inset=0:
+      button "Detail" press=open
+component Detail:
+  action open:
+    nav = push(nav, "/")
+  view:
+    column position="absolute" inset=0:
+      button "Home" press=open
+component Nothing:
+  view:
+    text "Nothing"
+component Missing:
+  props:
+    url: string
+  view:
+    text url
+"#;
+
+const HIDE_FIRST: &str = r#"routes nav:
+  home "/" split width=320 minWidth=600 minPane=200 maxPane=600 render=build:
+    detail "/detail" render=build
+component App:
+  state hidden: bool = false
+  action follow(url: string):
+    nav = push(nav, url)
+  action restart:
+    nav = reset(nav, "/detail")
+  action hide:
+    hidden = !hidden
+  view:
+    main navigationKey=`${top(nav).id}` position="relative" height=400:
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=`${visit.id}` navigationSplit=(hidden && visit.id == 0 ? "collapsed" : "none") position="absolute" inset=0:
+          if visit.name == "home":
+            button "Detail" press=follow("/detail")
+          else:
+            button "Home" press=follow("/")
+            button "Hide" press=hide
+            button "Restart" press=restart
+"#;
 
 const LIST_PRESS: &str = r#"routes nav:
   home "/" render=build:
@@ -704,6 +791,27 @@ fn sheet_local_insets_require_both_a_detent_and_a_reader() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn font_size_alone_establishes_a_split_container() {
+    let temp = tempfile::tempdir().unwrap();
+    let requested = std::env::var_os("EXACT_DECLARED_SPLIT_SITE").map(std::path::PathBuf::from);
+    let directory = requested
+        .as_deref()
+        .unwrap_or_else(|| temp.path())
+        .join("font");
+    let source = CONTRACT.replace(
+        r#"text "Detail extent" height=900 min-height=900"#,
+        r#"text "東京駅" font-size="clamp(28px, 15cqw, 96px)" testId="word""#,
+    );
+    app_at(&directory, &source);
+    for development in [false, true] {
+        let out = publish(&directory, development);
+        let html = fs::read_to_string(out.join("first/index.html")).unwrap();
+        assert!(html.contains("15cqw"));
+        assert!(html.contains("container-type:inline-size"));
     }
 }
 

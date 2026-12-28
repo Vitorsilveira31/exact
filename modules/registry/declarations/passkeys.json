@@ -1,0 +1,406 @@
+{
+  "enums": {
+    "PasskeyStatus": [
+      "completed",
+      "cancelled",
+      "missing",
+      "interrupted",
+      "unknown",
+      "exists",
+      "unsupported",
+      "refused"
+    ],
+    "PasskeyUpdateStatus": [
+      "submitted",
+      "unknown",
+      "refused"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/passkeys",
+  "operations": [
+    {
+      "activation": true,
+      "answers": "PasskeyResult",
+      "grants": [],
+      "name": "create",
+      "options": {
+        "options": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 65536
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyResult"
+      },
+      "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "PasskeyResult",
+      "grants": [],
+      "name": "get",
+      "options": {
+        "options": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 65536
+          }
+        },
+        "preferImmediatelyAvailableCredentials": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyResult"
+      },
+      "slice": "core"
+    },
+    {
+      "answers": "PasskeyCapabilities",
+      "grants": [],
+      "name": "getClientCapabilities",
+      "options": {
+        "options": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 65536
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyCapabilities"
+      },
+      "slice": "capabilities"
+    },
+    {
+      "answers": "bool",
+      "grants": [],
+      "name": "isSupported",
+      "options": {},
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "support"
+    },
+    {
+      "answers": "PasskeyUpdate",
+      "grants": [],
+      "name": "signalCurrentUserDetails",
+      "options": {
+        "displayName": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        },
+        "name": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        },
+        "rpId": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 253
+          }
+        },
+        "userId": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 86
+          }
+        }
+      },
+      "result": {
+        "kind": "named",
+        "name": "PasskeyUpdate"
+      },
+      "slice": "details"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "PasskeyCapabilities": {
+      "deviceSecure": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "preparationError": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 128
+        }
+      },
+      "providerConfigured": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "userVerifyingPlatformAuthenticator": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "kind": "bool"
+        }
+      }
+    },
+    "PasskeyFailure": {
+      "code": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 160
+        }
+      }
+    },
+    "PasskeyPrf": {
+      "enabled": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "first": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 64
+        }
+      },
+      "second": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 64
+        }
+      }
+    },
+    "PasskeyResult": {
+      "credential": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 65536
+        }
+      },
+      "failure": {
+        "optional": true,
+        "type": "option<PasskeyFailure>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyFailure"
+        }
+      },
+      "message": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "prf": {
+        "optional": true,
+        "type": "option<PasskeyPrf>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyPrf"
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "enum<completed|cancelled|missing|interrupted|unknown|exists|unsupported|refused>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyStatus"
+        }
+      }
+    },
+    "PasskeyUpdate": {
+      "status": {
+        "optional": false,
+        "type": "enum<submitted|unknown|refused>",
+        "wire": {
+          "kind": "named",
+          "name": "PasskeyUpdateStatus"
+        }
+      }
+    }
+  },
+  "slices": {
+    "capabilities": {
+      "adapterSources": {
+        "android": [
+          "android/Request.kt",
+          "android/Capabilities.kt"
+        ],
+        "ios": [
+          "swift/Module.swift",
+          "swift/Capabilities.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Capabilities.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_capabilities"
+    },
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/Request.kt",
+          "android/Passkeys.kt",
+          "android/Immediate.kt"
+        ],
+        "ios": [
+          "swift/Module.swift",
+          "swift/Association.swift",
+          "swift/Base64URL.swift",
+          "swift/Passkeys.swift",
+          "swift/PasskeyOptions.swift",
+          "swift/Immediate.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Association.swift",
+          "swift/Base64URL.swift",
+          "swift/Passkeys.swift",
+          "swift/PasskeyOptions.swift",
+          "swift/Immediate.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_core"
+    },
+    "details": {
+      "adapterSources": {
+        "android": [
+          "android/Details.kt"
+        ],
+        "ios": [
+          "swift/Module.swift",
+          "swift/Base64URL.swift",
+          "swift/Details.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Base64URL.swift",
+          "swift/Details.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_details"
+    },
+    "support": {
+      "adapterSources": {
+        "android": [
+          "android/Request.kt",
+          "android/Support.kt"
+        ],
+        "ios": [
+          "swift/Module.swift",
+          "swift/Association.swift",
+          "swift/Support.swift"
+        ],
+        "macos": [
+          "swift/Module.swift",
+          "swift/Association.swift",
+          "swift/Support.swift"
+        ],
+        "web": [
+          "web/passkeys.mjs"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "passkeys"
+        }
+      ],
+      "linkUnit": "exact_pkg_passkeys_support"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "linux": "Passkeys run on iOS, macOS, Android and the web. Offer another way to sign in here.",
+    "tvos": "Passkeys run on iOS, macOS, Android and the web. Offer another way to sign in here.",
+    "windows": "Passkeys run on iOS, macOS, Android and the web. Offer another way to sign in here."
+  },
+  "targetRequirements": {
+    "ios": {
+      "requiredConfigKeys": [
+        "passkeys.rpId"
+      ]
+    },
+    "macos": {
+      "requiredConfigKeys": [
+        "passkeys.rpId"
+      ]
+    }
+  },
+  "version": "0.1.0",
+  "views": {}
+}

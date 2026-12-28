@@ -76,6 +76,41 @@ fn fits(plan: &Plan, handler: &HandlersRow, payload: Option<&str>) -> Result<(),
     }
 }
 
+/// The event as the view that is mounted now sends it. The inner error is why the test fails.
+pub(super) fn mounted(
+    client: &Client,
+    node: u32,
+    target: &str,
+    event: &str,
+    payload: &Option<String>,
+) -> Result<Result<ViewEvent, String>, String> {
+    let op = Op::TestViewMount {
+        node,
+        event: event.into(),
+    };
+    let Answer::TestViewMount(mount) = call(client, op)? else {
+        return Err(format!("could not read the mount of {target:?}"));
+    };
+    Ok(mount.map(|generation| ViewEvent {
+        node,
+        generation,
+        event: event.into(),
+        payload: payload.clone(),
+    }))
+}
+
+/// Why the app did not take a view's event.
+pub(super) fn refusal(client: &Client, verdict: Verdict) -> Result<String, String> {
+    Ok(match verdict {
+        Verdict::Dropped => "the view event was dropped, because its mount is gone, disabled or inert. Add `expect refusal` if the test expects that.".into(),
+        Verdict::CommitRefused => match input::refusal_cause(client)? {
+            Some(cause) => format!("the view event was refused ({cause})"),
+            None => "the view event was refused".into(),
+        },
+        other => return Err(format!("could not deliver the view event: {other:?}")),
+    })
+}
+
 /// The events kept by `defer emit`. None is an event whose mount ended with a reload.
 #[derive(Default)]
 pub(super) struct Held(BTreeMap<String, Option<ViewEvent>>);
@@ -108,22 +143,9 @@ impl Held {
                         "the Contract test found no view {target:?}{hint}"
                     )));
                 };
-                let op = Op::TestViewMount {
-                    node,
-                    event: event.clone(),
-                };
-                let Answer::TestViewMount(mount) = call(client, op)? else {
-                    return Err(format!("could not read the mount of {target:?}"));
-                };
-                let generation = match mount {
-                    Ok(generation) => generation,
+                let sent = match mounted(client, node, target, event, payload)? {
+                    Ok(sent) => sent,
                     Err(why) => return Ok(Some(why)),
-                };
-                let sent = ViewEvent {
-                    node,
-                    generation,
-                    event: event.clone(),
-                    payload: payload.clone(),
                 };
                 if let Some(name) = held {
                     let earlier = self.0.insert(name.clone(), Some(sent));
@@ -150,7 +172,9 @@ impl Held {
             None => Verdict::Dropped,
         };
         let why = match verdict {
-            Verdict::Accepted if refused => "expected the view event to be refused or dropped, but the app took it".into(),
+            Verdict::Accepted if refused => {
+                "expected the view event to be refused or dropped, but the app took it".into()
+            }
             Verdict::Accepted => {
                 settle(client)?;
                 return Ok(None);
@@ -159,12 +183,7 @@ impl Held {
                 settle(client)?;
                 return Ok(None);
             }
-            Verdict::Dropped => "the view event was dropped, because its mount is gone, disabled or inert. Add `expect refusal` if the test expects that.".into(),
-            Verdict::CommitRefused => match input::refusal_cause(client)? {
-                Some(cause) => format!("the view event was refused ({cause})"),
-                None => "the view event was refused".into(),
-            },
-            other => return Err(format!("could not deliver the view event: {other:?}")),
+            verdict => refusal(client, verdict)?,
         };
         Ok(Some(why))
     }

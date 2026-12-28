@@ -2,11 +2,16 @@
 //! receipt states every fact once, each claim's evidence is no stronger than its walk, and a
 //! false claim's counterexample is replayed by a fresh session to the walk's state. Each
 //! check is a function; a `seeded_` test runs it on a seeded piece and must see it refuse.
-use exact_engine_api::Engine;
+use exact_engine_api::{CallFailureKind, CapabilityInfo, Engine, Kind, Reply};
+use exact_session::cli::{AppBuilder, TypeScriptInput};
+use exact_session::test_driver::{NativeAnswers, SuitePlan};
+use exact_session::Issued;
 use exact_session_verify::api::{
     CoverageOutcome, Evidence, ExecutionOutcome, Fact, Merge, Outcome, Receipt, Walked,
 };
-use exact_session_verify::{verify, Answers, Options, Seed};
+use exact_session_verify::{
+    verify, verify_with_native, Answers, NativeModel, Options, Refusal, Seed,
+};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -29,9 +34,7 @@ fn seeded(seed: Seed) -> Options {
 fn walk(r: &Receipt, fact: Fact) -> Result<&Walked, String> {
     let evidence = match r.claim(fact).outcome() {
         Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence,
-        Outcome::Unknown { obligation } => {
-            return Err(format!("{fact:?} is unknown: {obligation}"))
-        }
+        other => return Err(format!("{fact:?} has no evidence: {other:?}")),
     };
     match evidence {
         Evidence::Exhaustive(w) | Evidence::Tested(w) => Ok(w),
@@ -69,7 +72,7 @@ fn cut_walk_says_tested(r: &Receipt, budget: u64) -> Result<(), String> {
         let fact = Fact::Controls;
         let kind = match r.claim(fact).outcome() {
             Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence.kind(),
-            Outcome::Unknown { .. } => "unknown",
+            _ => r.claim(fact).verdict(),
         };
         let w = walk(r, fact)?;
         if w.states != budget || kind != "tested" || w.cut == 0 {
@@ -329,6 +332,153 @@ fn seeded_a_declared_route_nothing_reaches_is_false_naming_it() {
     );
 }
 
+/// A route that the walk had no room to open is not one that refuses its address.
+#[test]
+fn a_route_past_the_state_limit_is_unknown_and_names_the_limit() {
+    let notes = tree().join("apps/notes");
+    let within = |budget| {
+        let options = Options { budget, depth: 0, ..Options::default() };
+        receipt(&notes, &options).claim(Fact::Reachability).to_string()
+    };
+    let cut = within(1);
+    // The app's own tests open the other routes.
+    let limit =
+        "`--states` limit: this walk reached its limit of 1 before `/no-declared-route/x/x`";
+    assert!(cut.contains("unknown") && cut.contains(limit), "{cut}");
+    assert!(!cut.contains("refused"), "{cut}");
+    let whole = within(3);
+    assert!(whole.contains("every declared route is reached"), "{whole}");
+}
+
+const LOCAL: &str = r#"use ask from "local/desk"
+component App:
+  state asked = 0
+  mutation reply as shape string
+  action press:
+    asked = asked + 1
+    send reply = ask()
+  view:
+    column:
+      button "Ask" press=press testId="ask"
+      text `${asked}`
+      if failed(reply):
+        text "Failed" testId="failed"
+      match reply:
+        some(answer):
+          text answer testId="answer"
+        none:
+          text "None"
+"#;
+
+/// The walk of an app that calls native code, with a test of the reply `json`.
+fn native(source: &str, call: &str, json: &str) -> (Receipt, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    std::fs::create_dir_all(app.join("modules/desk")).unwrap();
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/module.contract", "module:\n  async ask() -> string\n");
+    write("app.contract", source);
+    let test = format!("test \"reply\":\n  answer call \"{call}\" with {json}\n  tap \"Ask\"\n");
+    write("app.test.contract", &test);
+    let r = receipt(app, &Options { depth: 2, ..Options::default() });
+    let text = r.to_string();
+    (r, text)
+}
+
+/// The lowering check expects the shortcut labels of the walk's own compile on every machine: those
+/// of its target, or of a program for no host.
+#[test]
+fn a_shortcut_label_validates_without_a_host() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component App:
+  state said = ""
+  state chord = "Mod+J"
+  derive label = formatShortcut("Mod+K")
+  derive chosen = formatShortcut(chord)
+  action say:
+    said = formatShortcut("Mod+S")
+    chord = "Mod+L"
+  view:
+    column:
+      button "Say" press=say
+      text label
+      text chosen
+      text said
+"#;
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    for platform in [None, Some("macos"), Some("windows"), Some("linux"), Some("web")] {
+        let options = Options { platform, strict_lowering: true, ..Options::default() };
+        let r = receipt(dir.path(), &options);
+        let validated = r.world().iter().any(|line| line.contains("VM lowering validated"));
+        assert!(validated, "{platform:?}: {r}");
+    }
+}
+
+/// No app can answer for native code, so a call to it keeps no claim open, whether an app or
+/// Exact owns the package. The failure and ordering checks still run on each call.
+#[test]
+fn a_native_call_beside_a_state_write_is_walked_for_each_package() {
+    let browser = format!("{}/in-app-browser", "@exact");
+    let exact = LOCAL
+        .replace(
+            "use ask from \"local/desk\"",
+            &format!("use openBrowser, BrowserResult from \"{browser}\""),
+        )
+        .replace("as shape string", "as shape BrowserResult")
+        .replace("ask()", "openBrowser(url=\"https://example.com\")")
+        .replace("text answer ", "text `${answer.dismissed}` ");
+    for (source, call, json, package) in [
+        (LOCAL, "ask", "\"A\"", "local/desk"),
+        (&exact, "openBrowser", "{\"dismissed\":true}", &browser),
+    ] {
+        let (r, text) = native(source, call, json);
+        assert!(r.exit_ok(), "{text}");
+        assert!(text.contains(" 0 false, 0 unknown, 2 not proven"), "{text}");
+        assert!(text.contains(&format!("left the calls to {call} waiting")), "{text}");
+        assert!(text.contains(&format!("an app cannot supply one: {package};")), "{text}");
+        let results = r.claim(Fact::SingleResults).to_string();
+        let schedules = "2 app-call schedules, 1 late, 2 duplicate, 1 newer-first (1 superseded)";
+        assert!(results.contains(schedules), "{results}");
+        let requests = r.claim(Fact::Requests).to_string();
+        assert!(requests.contains("6 app-call failure outcomes"), "{requests}");
+    }
+    // A test fails the call of an Exact package to show that the failure view is missing.
+    let hidden = exact.replace("if failed(reply)", "if asked > 9:\n        if failed(reply)");
+    let hidden = hidden.replace("        text \"Failed\"", "          text \"Failed\"");
+    let (r, text) = native(&hidden, "openBrowser", "{\"dismissed\":true}");
+    assert_eq!(said(&r, Fact::Requests).0, "false", "{text}");
+    // An answer whose failure the app does not show is still an open obligation.
+    let (r, text) = native(&LOCAL.replace("if failed(reply)", "if asked > 9"), "ask", "\"A\"");
+    assert!(!r.exit_ok(), "{text}");
+    assert!(r.claim(Fact::Requests).to_string().contains("declare a named failure view"), "{text}");
+}
+
+#[path = "verify/failure_handlers.rs"]
+mod failure_handlers;
+
+/// A package operation without an answer has no mutation that `failed` could name.
+#[test]
+fn a_native_call_that_answers_nothing_asks_for_no_failure_view() {
+    let source = r#"use cancelLocal from "{scope}/notifications"
+component App:
+  state asked = false
+  action press:
+    asked = true
+    cancelLocal(id="a")
+  view:
+    column:
+      button "Ask" press=press testId="ask"
+      if asked:
+        text "Asked"
+"#
+    .replace("{scope}", "@exact");
+    let (r, text) = native(&source, "cancelLocal", "null");
+    assert!(r.exit_ok(), "{text}");
+    let requests = r.claim(Fact::Requests).to_string();
+    assert!(requests.contains("which no app can show as failed: 1"), "{requests}");
+}
+
 /// A walk that merges nothing and is not cut is exhaustive within its depth; cut by its
 /// budget, it is tested, and a walk that hides its cut is refused.
 #[test]
@@ -532,4 +682,719 @@ fn seeded_unmapped_entry_keeps_termination_open() {
     };
     assert!(obligation.contains("widget `bounds`") && obligation.contains("source map"), "{claim}");
     states_every_fact(&observed).unwrap();
+}
+
+#[test]
+fn a_package_shape_needs_no_provider_but_a_call_does_even_before_the_walk_makes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    std::fs::create_dir_all(app.join("node_modules/meter")).unwrap();
+    write("app.json", r#"{"app":{"id":"test.reading","name":"Reading"},"packages":["meter"]}"#);
+    write("package.json", r#"{"name":"reading","dependencies":{"meter":"1.0.0"}}"#);
+    write("node_modules/meter/package.json", r#"{"name":"meter","exports":"./exact.json"}"#);
+    write(
+        "node_modules/meter/exact.json",
+        r#"{"kind":"interface","name":"meter","shapes":{"Reading":{"label":"string"}},"names":[{"send":"inspect","answers":"Reading"}]}"#,
+    );
+    let source = r#"use Reading from "meter"
+component App:
+  state sample: Reading = Reading(label="Ready")
+  view:
+    text sample.label
+"#;
+    let opts = Options { depth: 0, ..Options::default() };
+    write("app.contract", source);
+    let shape = receipt(app, &opts);
+    assert!(
+        shape.world().iter().any(|s| s.contains("interface `meter` declares names")),
+        "{shape}"
+    );
+    assert!(!shape.to_string().contains("protocol-coverage: not proven"), "{shape}");
+    write(
+        "app.contract",
+        r#"use Reading, inspect from "meter"
+component App:
+  mutation result as shape Reading
+  action read:
+    send result = inspect()
+  view:
+    button "Read" press=read
+"#,
+    );
+    let Err(exact_session_verify::Refusal::Unsupported(why)) =
+        verify(app, &opts, exact_session::built_carrier(), None)
+    else {
+        panic!("the host-only operation must still require a provider")
+    };
+    assert!(why.contains("call to `inspect` from `meter`"), "{why}");
+
+    std::fs::create_dir_all(app.join("modules/desk")).unwrap();
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/module.contract", "module:\n  async ask() -> string\n");
+    write("app.contract", LOCAL);
+    let call = receipt(app, &opts);
+    assert!(
+        call.world().iter().any(|s| s.contains("not modeled: native module `local/desk`")),
+        "{call}"
+    );
+    assert!(call.to_string().contains("protocol-coverage: not proven"), "{call}");
+}
+
+/// Stands in for the TypeScript build of an `app.ts` that exports `quote`.
+fn quote(_: TypeScriptInput) -> Result<Vec<u8>, String> {
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let script = "function quote() { return \"A\"; }\nexport { quote };";
+    let range = script.find("export").unwrap()..script.len();
+    let names = [("quote".into(), "quote".into())];
+    let bundle = BundleInput::admit(script, range.clone(), &names).unwrap();
+    Ok(compile_bundle("app.ts", &bundle, Some(range)).unwrap().bytes)
+}
+
+#[test]
+fn a_native_read_stays_pending_beside_an_app_source() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    std::fs::create_dir_all(app.join("modules/desk")).unwrap();
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/module.contract", "module:\n  read lookup() -> string\n");
+    write("app.ts", "export function quote(): string { return \"A\"; }");
+    write(
+        "app.contract",
+        r#"use lookup from "local/desk"
+component App:
+  resource account = lookup() as shape string else empty()
+  resource title = quote() as shape string else empty()
+  state retries = 0
+  action retry:
+    retries = retries + 1
+    refresh account
+  view:
+    column:
+      if failed(title):
+        text "No title" testId="no-title"
+      else:
+        text title
+      text `${retries}`
+      if failed(account):
+        button "Retry" press=retry testId="retry"
+"#,
+    );
+    let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_| false };
+    let r = receipt(app, &Options { depth: 2, build: Some(build), ..Options::default() });
+    assert!(r.to_string().contains("left the calls to lookup waiting"), "{r}");
+    assert!(r.exit_ok(), "{r}");
+}
+
+/// A call, a view, a surface or an import in `app.ts` puts a package in scope. Its types and an
+/// operation that nothing calls do not.
+#[test]
+fn a_schema_package_is_in_scope_only_when_the_app_uses_it() {
+    let view = |uses: &str, node: &str| format!("{uses}\ncomponent App:\n  view:\n    {node}\n");
+    let ask = "module:\n  async ask() -> string\n";
+    let gauge = "module:\n  view desk-gauge:\n    prop level: number\n";
+    let notifications = format!("{}/notifications", "@exact");
+    let shader = format!("{}/shader", "@exact");
+    let desk = "local/desk";
+    let cases = [
+        (
+            &*notifications,
+            "",
+            view(&format!("use PushSubscription from \"{notifications}\""), "text \"A\""),
+            false,
+        ),
+        (desk, ask, view("use ask from \"local/desk\"", "text \"A\""), false),
+        (
+            &notifications,
+            "",
+            format!(
+                "use cancelLocal from \"{notifications}\"\ncomponent App:\n  action cancel:\n    cancelLocal(id=\"a\")\n  view:\n    button \"Cancel\" press=cancel\n"
+            ),
+            true,
+        ),
+        (
+            desk,
+            gauge,
+            view("use desk-gauge as desk-dial from \"local/desk\"", "desk-dial level=2 width=100 height=100"),
+            true,
+        ),
+        (
+            &shader,
+            "",
+            view(&format!("use ShaderState from \"{shader}\""), "text \"A\""),
+            false,
+        ),
+        (
+            &shader,
+            "",
+            view(
+                &format!("use shader as wgsl from \"{shader}\""),
+                "canvas surface=wgsl(src=\"assets/fog.wgsl\") width=100 height=100",
+            ),
+            true,
+        ),
+        (
+            desk,
+            ask,
+            "component App:\n  resource said = quote() as shape string else empty()\n  view:\n    text said\n"
+                .into(),
+            true,
+        ),
+    ];
+    for (package, module, source, in_scope) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+        let manifest =
+            format!(r#"{{"app":{{"id":"test.desk","name":"Desk"}},"packages":["{package}"]}}"#);
+        write("app.json", &manifest);
+        if !module.is_empty() {
+            std::fs::create_dir_all(app.join("modules/desk")).unwrap();
+            write("modules/desk/module.contract", module);
+        }
+        if source.contains("quote()") {
+            write(
+                "app.ts",
+                "import { ask } from \"local/desk\";\nexport const quote = async (): Promise<string> => await ask();\n",
+            );
+        }
+        write("app.contract", &source);
+        let build = AppBuilder { typescript: quote, rust: |_, _| Ok(None), web: |_| false };
+        let r = receipt(app, &Options { depth: 0, build: Some(build), ..Options::default() });
+        let has = |line: String| r.world().iter().any(|s| s.contains(&line));
+        assert_eq!(has(format!("not modeled: native module `{package}`")), in_scope, "{source}{r}");
+        assert_eq!(has(format!("interface `{package}` declares names")), !in_scope, "{source}{r}");
+    }
+}
+
+fn desk_app() -> (tempfile::TempDir, AppBuilder) {
+    fn build(_: TypeScriptInput) -> Result<Vec<u8>, String> {
+        use exact_js_ibex_compile::{compile_bundle, BundleInput};
+        let script = r#"import { fetch } from "exact:http";
+let finish;
+function quote() {
+  __exact_turn_host("local/desk#ask", "{}");
+  return new Promise(resolve => { finish = resolve; });
+}
+function load() {
+  try { return fetch("https://api.example.test/item"); } catch { return quote(); }
+}
+function upload() {
+  const init = { method: "PUT", exactBodyFrom: "app:/tmp/a" };
+  try { return fetch("https://api.example.test/item", init); } catch { return quote(); }
+}
+function __exactLocalPump() {
+  const reply = __exact_turn_host("poll", "");
+  if (!reply) return false;
+  if (reply.slice(2, 3) !== "+") throw Error("no desk");
+  finish(JSON.parse(reply.slice(3)));
+  return true;
+}
+export { quote, load, upload, __exactLocalPump };"#;
+        let range = script.find("export").unwrap()..script.len();
+        let names = ["quote", "load", "upload", "__exactLocalPump"];
+        let names = names.map(|name| (name.into(), name.into()));
+        let bundle = BundleInput::admit(script, range.clone(), &names).unwrap().with_http();
+        let module = compile_bundle("app.ts", &bundle, Some(range)).unwrap();
+        let grants = ["net.fetch https://api.example.test", "fs.read app:/tmp"].map(String::from);
+        Ok(module.with_fetch_grants(&grants).bytes)
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    std::fs::create_dir_all(app.join("modules/desk")).unwrap();
+    write("app.json", r#"{"app":{"id":"test.desk","name":"Desk"},"packages":["local/desk"]}"#);
+    write("modules/desk/module.contract", "module:\n  async ask() -> string\n");
+    let mut script = "import { ask } from \"local/desk\";\n".to_string();
+    let (mut mutations, mut sends) = (String::new(), String::new());
+    for name in ["quote", "load", "upload"] {
+        script += &format!("export const {name} = async (): Promise<string> => await ask();\n");
+        mutations += &format!("  mutation {name}d as shape string\n");
+        sends += &format!("    send {name}d = {name}()\n");
+    }
+    write("app.ts", &script);
+    let view = "  view:\n    button \"Go\" press=go\n";
+    write("app.contract", &format!("component App:\n{mutations}  action go:\n{sends}{view}"));
+    let builder = AppBuilder { typescript: build, rust: |_, _| Ok(None), web: |_| false };
+    (dir, builder)
+}
+
+/// Calls `quote`, `load` or `upload` of an app whose `app.ts` asks `local/desk`. The last two
+/// ask it when their `fetch` fails.
+fn desk(native: Option<NativeAnswers>) -> impl Fn(&str) -> Option<Reply> {
+    let (dir, builder) = desk_app();
+    let app = dir.path();
+    let (plan, map) = contract::CompileSession::for_target(None)
+        .compile_path_for_verification(&app.join("app.contract"))
+        .unwrap();
+    let suite = SuitePlan::verification(&plan, map, Some(builder), None);
+    let worker = match native {
+        Some(native) => suite.module_worker_with_native(app, native),
+        None => suite.module_worker(app),
+    };
+    let worker = worker.unwrap().unwrap();
+    move |source| {
+        let capability =
+            CapabilityInfo { ticket: 1, session: 1, generation: 1, owner: 1, kind: Kind::OneShot };
+        let issued = Issued { capability, target: format!("{source}d") };
+        worker(issued, source.into(), exact_plan::Value::list(vec![]).to_bytes())
+    }
+}
+
+/// Answers `call 0`, `call 1` and so on.
+fn counting() -> NativeAnswers {
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    Box::new(move |request| {
+        assert_eq!((&*request.package, &*request.operation), ("local/desk", "ask"));
+        let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Ok(exact_plan::Value::str(&format!("call {call}")).to_bytes())
+    })
+}
+
+fn called(text: &str) -> Option<Reply> {
+    Some(Reply::Called(Ok(exact_plan::Value::str(text).to_bytes())))
+}
+
+#[test]
+fn a_provider_answers_package_calls_from_app_ts() {
+    let reply = desk(None)("quote");
+    assert!(
+        matches!(&reply, Some(Reply::Called(Err(why))) if why.kind == CallFailureKind::Unavailable),
+        "{reply:?}"
+    );
+    let ask = desk(Some(counting()));
+    assert_eq!(ask("quote"), called("call 0"));
+    assert_eq!(ask("quote"), called("call 1"));
+}
+
+#[test]
+fn a_function_whose_request_is_withheld_does_not_reach_the_provider() {
+    let ask = desk(Some(counting()));
+    assert_eq!(ask("load"), None);
+    assert_eq!(ask("upload"), None);
+    assert_eq!(ask("quote"), called("call 0"));
+}
+
+struct Desk(u32);
+impl NativeModel for Desk {
+    fn call(
+        &mut self,
+        request: exact_session::test_driver::LocalRequest,
+    ) -> Result<Vec<u8>, exact_engine_api::CallFailure> {
+        assert_eq!(request.operation, "ask");
+        let reply = format!("call {}", self.0);
+        self.0 += 1;
+        Ok(exact_plan::Value::str(&reply).to_bytes())
+    }
+    fn state_key(&self) -> Vec<u8> {
+        self.0.to_le_bytes().to_vec()
+    }
+}
+
+#[test]
+fn each_authored_case_gets_a_fresh_native_model_and_keeps_its_own_replies() {
+    let (dir, builder) = desk_app();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        LOCAL.replace("use ask from \"local/desk\"\n", "").replace("ask()", "quote()"),
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "two replies":
+  tap "ask"
+  expect text "answer" == "call 0"
+  tap "ask"
+  expect text "answer" == "call 1"
+test "fresh reply":
+  tap "ask"
+  expect text "answer" == "call 0"
+test "explicit answer":
+  answer call "ask" with "fixture"
+  tap "ask"
+  expect text "answer" == "fixture"
+test "depleted":
+  fail call "ask" as unavailable times 1
+  tap "ask"
+  tap "ask"
+test "replayed mismatch":
+  tap "ask"
+  expect text "answer" == "call 1"
+"#,
+    )
+    .unwrap();
+    let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+    let missing = receipt(app, &opts);
+    assert!(missing.to_string().contains("No double for \"ask\""), "{missing}");
+    let receipt =
+        verify_with_native(app, &opts, exact_session::built_carrier(), || Desk(0)).unwrap();
+    let outcome = |name: &str| {
+        receipt
+            .properties()
+            .iter()
+            .find(|p| p.to_string().starts_with(name))
+            .unwrap_or_else(|| panic!("{receipt}"))
+            .outcome()
+    };
+    assert!(
+        matches!(outcome("depleted"), Outcome::Unknown { obligation }
+        if obligation.contains("No double for \"ask\"")),
+        "{receipt}"
+    );
+    for fact in [Fact::Requests, Fact::SingleResults] {
+        let claim = receipt.claim(fact);
+        assert!(claim.to_string().contains("fresh native model"), "{claim}");
+    }
+    for name in ["two replies", "fresh reply", "explicit answer"] {
+        assert!(matches!(outcome(name), Outcome::Held { .. }), "{receipt}");
+    }
+    assert!(matches!(outcome("replayed mismatch"), Outcome::False { .. }), "{receipt}");
+    assert!(receipt.world().iter().any(|line| line.contains("fresh native model")), "{receipt}");
+    assert!(!receipt.to_string().contains("asked once of the carrier"), "{receipt}");
+    assert!(receipt.to_string().contains("protocol-coverage: not proven"), "{receipt}");
+}
+
+#[test]
+fn native_walk_replays_a_failure_after_two_identical_replies() {
+    struct BusyDesk(u8);
+    impl NativeModel for BusyDesk {
+        fn call(
+            &mut self,
+            _: exact_session::test_driver::LocalRequest,
+        ) -> Result<Vec<u8>, exact_engine_api::CallFailure> {
+            self.0 += 1;
+            if self.0 == 3 {
+                return Err(exact_engine_api::CallFailure::new(
+                    CallFailureKind::Unavailable,
+                    "busy",
+                ));
+            }
+            Ok(exact_plan::Value::str("ready").to_bytes())
+        }
+        fn state_key(&self) -> Vec<u8> {
+            vec![self.0]
+        }
+    }
+    let (dir, builder) = desk_app();
+    let app = dir.path();
+    let source = r#"component App:
+  state reported = false
+  mutation reply as shape string
+  action ask:
+    send reply = quote()
+  action report:
+    reported = true
+  always "desk available":
+    expect !reported
+  view:
+    column:
+      button "Ask" press=ask
+      if failed(reply):
+        button "Report" press=report
+"#;
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let opts = Options { depth: 4, build: Some(builder), ..Options::default() };
+    let receipt =
+        verify_with_native(app, &opts, exact_session::built_carrier(), || BusyDesk(0)).unwrap();
+    assert!(
+        receipt.properties().iter().any(|p| p.to_string().contains("desk available")
+            && matches!(p.outcome(), Outcome::False { .. })),
+        "{receipt}"
+    );
+}
+
+/// Each platform calls its own command, and the Android arm is one that no other host can run.
+#[test]
+fn a_walk_requires_only_the_calls_that_its_platform_reaches() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        std::fs::write(app.path().join(name), text.replace("{scope}", "@exact")).unwrap()
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"test.arms","name":"Arms"},
+            "packages":["{scope}/in-app-browser","{scope}/dictionary"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"use { openBrowser, BrowserResult } from "{scope}/in-app-browser"
+use { hasDefinition } from "{scope}/dictionary"
+type Host = { platform: string }
+component App:
+  resource host = exactPage() as shape Host
+  mutation page as shape BrowserResult
+  mutation known as shape bool
+  state wide = false
+  action browse:
+    send page = openBrowser(url="https://example.com")
+  action find:
+    send known = hasDefinition(term="tide")
+  action widen:
+    wide = !wide
+  view:
+    column:
+      if host.platform == "macos":
+        button "Browse" press=browse testId="browse"
+      elif host.platform == "ios":
+        button "Find" press=find testId="find"
+      elif host.platform == "android":
+        text "Down" writing-mode="vertical-rl" testId="down"
+      if wide:
+        text "Wide" testId="wide"
+      else:
+        text "Narrow" testId="narrow"
+      button "Widen" press=widen testId="widen"
+"#,
+    );
+    let ordinary = r#"test "both sides":
+  expect tree has "narrow"
+  tap "widen"
+  expect tree has "wide"
+"#;
+    const BROWSE: &str = r#"test "browse":
+  answer call "openBrowser" with {"dismissed":true}
+  tap "browse"
+  expect tree has "browse"
+"#;
+    write("app.test.contract", ordinary);
+    let on = |platform| receipt(app.path(), &Options { platform, ..Options::default() });
+    for (platform, called) in
+        [(Some("macos"), "openBrowser"), (Some("ios"), "hasDefinition"), (None, "")]
+    {
+        let receipt = on(platform);
+        let text = receipt.to_string();
+        for call in ["openBrowser", "hasDefinition"] {
+            let named = text.contains(&format!("left the calls to {call} waiting"));
+            assert_eq!(named, call == called, "{platform:?}: {text}");
+        }
+        assert_eq!(walk(&receipt, Fact::NoRuntimeError).unwrap().states, 2, "{text}");
+        let both = receipt.properties().iter().find(|p| p.to_string().contains("both sides"));
+        assert!(matches!(both.unwrap().outcome(), Outcome::Held { .. }), "{text}");
+    }
+
+    // A test answers only the calls that its platform reaches.
+    write("app.test.contract", &format!("{ordinary}{BROWSE}"));
+    let receipt = on(Some("macos"));
+    let browsed = receipt.properties().iter().find(|p| p.to_string().starts_with("browse:"));
+    assert!(matches!(browsed.unwrap().outcome(), Outcome::Held { .. }), "{receipt}");
+    let ios = Options { platform: Some("ios"), ..Options::default() };
+    let refused = verify(app.path(), &ios, exact_session::built_carrier(), None);
+    assert!(matches!(refused, Err(Refusal::NoApp(why)) if why.contains("openBrowser")));
+}
+
+/// The route's scroller stands in the arm of another platform, so the program is compiled whole.
+#[test]
+fn a_program_compiled_whole_is_compared_whole() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"routes nav:
+  home "/"
+type Host = { platform: string }
+component App:
+  resource host = exactPage() as shape Host
+  state count = 0
+  action more:
+    if host.platform == "macos":
+      count = min(count + 1, 2)
+    else:
+      count = min(count + 2, 4)
+  view:
+    main navigationKey="root" navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=e.id navigationScroll="feed" width="100%" height="100%":
+          button "More" press=more testId="more"
+          if host.platform == "macos":
+            scroll id="feed" flex=1 min-height=0:
+              text "Feed"
+"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    for platform in [None, Some("ios"), Some("macos")] {
+        let receipt = receipt(app.path(), &Options { platform, depth: 2, ..Options::default() });
+        let text = receipt.to_string();
+        assert!(!text.contains("vm-lowering:"), "{platform:?}: {text}");
+    }
+}
+
+#[test]
+fn native_verification_refuses_data_actor() {
+    let (dir, builder) = desk_app();
+    let app = dir.path();
+    let manifest = r#"{
+        "app":{"id":"test.desk","name":"Desk"},
+        "packages":["local/desk"],
+        "dataActor":{"scope":"session-reset","sources":["quote"]}
+    }"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+    let Err(Refusal::NoApp(why)) =
+        verify_with_native(app, &opts, exact_session::built_carrier(), || Desk(0))
+    else {
+        panic!("expected a dataActor refusal");
+    };
+    assert!(why.contains("dataActor") && why.contains("exact test"), "{why}");
+}
+
+#[test]
+fn native_replay_without_imports_confirms_a_false_property() {
+    let (dir, mut builder) = desk_app();
+    let app = dir.path();
+    builder.typescript = quote;
+    std::fs::write(app.join("app.ts"), r#"export function quote(): string { return "A"; }"#)
+        .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state asked = false
+  mutation reply as shape string
+  action ask:
+    asked = true
+    send reply = quote()
+  always "never asked":
+    expect !asked
+  view:
+    button "Ask" press=ask
+"#,
+    )
+    .unwrap();
+    let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+    let receipt =
+        verify_with_native(app, &opts, exact_session::built_carrier(), || Desk(0)).unwrap();
+    assert!(
+        receipt.properties().iter().any(|p| p.to_string().contains("never asked")
+            && matches!(p.outcome(), Outcome::False { .. })),
+        "{receipt}"
+    );
+}
+
+/// A counterexample found beside a waiting native read replays, whether or not the app also calls
+/// `app.ts`.
+#[test]
+fn a_counterexample_beside_a_native_read_replays() {
+    let alone = r#"use ask from "local/desk"
+component App:
+  resource account = ask() as shape string else empty()
+  state count = 0
+  action wait:
+    count = count + 1
+  always "never waits":
+    expect count == 0
+  view:
+    column:
+      if failed(account):
+        text "No account"
+      else:
+        button "Wait" press=wait
+"#;
+    let title = "  resource title = quote() as shape string else empty()\n  state count";
+    let shown = "    column:\n      if failed(title):\n        text \"No title\"\n      else:\n        text title\n";
+    let beside = alone.replace("  state count", title).replace("    column:\n", shown);
+    let (dir, mut builder) = desk_app();
+    builder.typescript = quote;
+    let app = dir.path();
+    let write = |path: &str, text: &str| std::fs::write(app.join(path), text).unwrap();
+    write("app.ts", "export function quote(): string { return \"A\"; }");
+    write("modules/desk/module.contract", "module:\n  read ask() -> string\n");
+    let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+    let check = |r: Receipt| {
+        assert!(r.to_string().contains("left the calls to ask waiting"), "{r}");
+        let property = r.properties().iter().find(|p| p.to_string().starts_with("never waits"));
+        assert!(matches!(property.unwrap().outcome(), Outcome::False { .. }), "{r}");
+    };
+    write("app.contract", alone);
+    check(receipt(app, &opts));
+    write("app.contract", &beside);
+    check(receipt(app, &opts));
+    check(verify_with_native(app, &opts, exact_session::built_carrier(), || Desk(0)).unwrap());
+}
+
+#[test]
+fn native_failure_witness_requires_matching_model_state() {
+    // Successful delivery erases the difference. Injecting a failure skips the model call.
+    struct Initial(usize);
+    impl NativeModel for Initial {
+        fn call(
+            &mut self,
+            _: exact_session::test_driver::LocalRequest,
+        ) -> Result<Vec<u8>, exact_engine_api::CallFailure> {
+            self.0 = 0;
+            Ok(exact_plan::Value::str("ready").to_bytes())
+        }
+        fn state_key(&self) -> Vec<u8> {
+            self.0.to_le_bytes().to_vec()
+        }
+    }
+    let (dir, builder) = desk_app();
+    let app = dir.path();
+    let source = LOCAL
+        .replace("use ask from \"local/desk\"\n", "")
+        .replace("ask()", "quote()")
+        .replace("if failed(reply)", "if asked > 9:\n        if failed(reply)")
+        .replace("        text \"Failed\"", "          text \"Failed\"");
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let opts = Options { depth: 1, build: Some(builder), ..Options::default() };
+    let run = |diverge| {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let next = AtomicUsize::new(1);
+        verify_with_native(app, &opts, exact_session::built_carrier(), move || {
+            Initial(next.fetch_add(usize::from(diverge), Ordering::Relaxed))
+        })
+        .unwrap()
+    };
+    let matched = run(false);
+    assert_eq!(said(&matched, Fact::Requests).0, "false", "{matched}");
+    let different = run(true);
+    assert!(
+        matches!(different.claim(Fact::Requests).outcome(), Outcome::Unknown { obligation } if obligation.contains("does not replay")),
+        "{different}"
+    );
+}
+
+/// A command that only a host runs leaves one claim open and the rest of the walk whole.
+#[test]
+fn a_host_command_is_listed_and_does_not_stop_the_walk() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = r#"type Page = {
+  platform: string,
+}
+component App:
+  resource page = exactPage() as shape Page
+  state count = 0
+  action save():
+    if count == 0:
+      saveFile("doc", text="A", suggestedName="a.txt")
+    else:
+      share(text="A")
+    count = count + 1
+  view:
+    column:
+      text `${count}`
+      button "Save" press=save
+"#;
+    let manifest = r#"{"app":{"id":"test.save","name":"Save"}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    let opts = Options { depth: 2, ..Options::default() };
+    let r = receipt(app, &opts);
+    assert!(r.exit_ok(), "{r}");
+    assert!(walk(&r, Fact::NoRuntimeError).unwrap().states > 1, "{r}");
+    let text = r.to_string();
+    let listed = text.lines().find(|line| line.starts_with("host-commands: not proven"));
+    let listed = listed.unwrap_or_else(|| panic!("{r}"));
+    assert!(listed.contains("`saveFile`") && listed.contains("`share`"), "{listed}");
+    // The branch of another platform leaves its command out.
+    let platform = source.replace("if count == 0:", "if page.platform == \"macos\":");
+    std::fs::write(app.join("app.contract"), platform).unwrap();
+    let r = receipt(app, &Options { platform: Some("macos"), depth: 2, ..Options::default() });
+    let text = r.to_string();
+    let listed = text.lines().find(|line| line.starts_with("host-commands: not proven"));
+    let listed = listed.unwrap_or_else(|| panic!("{r}"));
+    assert!(listed.contains("`saveFile`") && !listed.contains("`share`"), "{listed}");
+    // Another construct that the walk cannot run still refuses the app.
+    let drawn = source.replace("      text `${count}`", "      box -exact-material=\"thin\"");
+    std::fs::write(app.join("app.contract"), drawn).unwrap();
+    let refused = verify(app, &opts, exact_session::built_carrier(), None);
+    assert!(refused.is_err(), "{:?}", refused.map(|r| r.to_string()));
 }

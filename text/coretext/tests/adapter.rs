@@ -53,9 +53,8 @@ fn px(unit: LayoutUnit) -> f64 {
     unit.to_f64()
 }
 
-/// A glyph of the system face at the initial size, and its advance.
-fn glyph(text: &str) -> (u32, f64) {
-    let run = CoreTextShaper::default().shape(&ShapeRequest {
+fn shape(shaper: &mut CoreTextShaper, text: &str, lang: Lang) -> Glyph {
+    let run = shaper.shape(&ShapeRequest {
         shared: None,
         paragraph: text,
         target: 0..text.len(),
@@ -64,9 +63,25 @@ fn glyph(text: &str) -> (u32, f64) {
         features: FeatureSetId(0),
         level: BidiLevel(0),
         script: Script(0),
-        lang: Lang(0),
+        lang,
     });
-    (run.glyphs[0].id, run.glyphs[0].advance.into())
+    run.glyphs[0].clone()
+}
+
+/// A glyph of the system face at the initial size, and its advance.
+fn glyph(text: &str) -> (u32, f64) {
+    let glyph = shape(&mut CoreTextShaper::default(), text, Lang(0));
+    (glyph.id, glyph.advance.into())
+}
+
+#[test]
+fn a_character_takes_the_shape_of_its_language() {
+    let mut shaper = CoreTextShaper::default();
+    let mut shown = |tag| {
+        let lang = shaper.language(tag);
+        shape(&mut shaper, "骨", lang).id
+    };
+    assert_ne!(shown("ja"), shown("zh-Hans"));
 }
 
 /// What hit testing reads: the source range of the glyph under a point.

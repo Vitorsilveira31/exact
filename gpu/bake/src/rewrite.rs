@@ -153,7 +153,7 @@ fn compact_arena(source: &Frame, commands: &mut [Command]) -> Result<Vec<u8>, St
     Ok(bytes)
 }
 
-fn check_entry(
+pub(crate) fn check_entry(
     reflection: &ShaderReflection,
     stage: Stages,
     name: &[u8],

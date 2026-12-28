@@ -103,9 +103,9 @@ fn collect(
         }
         if info.has_text
             || s.aspect_ratio.is_some()
-            || !(s.size[1] == LengthValue::Auto || s.size[1].is_nonneg_finite_px())
-            || !(s.min_size[1] == LengthValue::Auto || s.min_size[1].is_zero_px())
-            || s.max_size[1] != LengthValue::Auto
+            || !(s.size[1].is_auto() || s.size[1].is_nonneg_finite_px())
+            || !(s.min_size[1].is_auto() || s.min_size[1].is_zero_px())
+            || !s.max_size[1].is_auto()
             || !sides.iter().all(|&i| s.padding[i].is_nonneg_finite_px())
         {
             return Err("margin-trim requires layout");

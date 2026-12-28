@@ -25,6 +25,16 @@ fn seeded_corrupt_and_displaced_products_never_replay() {
 }
 
 #[test]
+fn a_stage_replaces_the_one_that_a_stopped_build_left() {
+    let out = tempfile::tempdir().unwrap();
+    let left = swift::stage(out.path()).unwrap().keep();
+    std::fs::write(left.join("half"), "written").unwrap();
+    let stage = swift::stage(out.path()).unwrap();
+    assert_eq!(stage.path(), left);
+    assert_eq!(std::fs::read_dir(&left).unwrap().count(), 0);
+}
+
+#[test]
 fn failed_builds_are_not_published() {
     let dir = tempfile::tempdir().unwrap();
     let c = Cache::new(dir.path().into(), 128);

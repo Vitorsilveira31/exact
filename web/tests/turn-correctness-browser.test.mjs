@@ -27,16 +27,13 @@ function serveCase(name,mutate){
  const scripts=routeScripts();
  const site=resolve(temp,name);
  let html,boot;
- if(name==='blur-shell-release'){
-  const path=source.match(/<script src="(\/assets\/session\.[a-f0-9]+\.js)">/)[1];
-  boot={path,body:mutate(readFileSync(resolve(site,path.slice(1)),'utf8'))};
-  html=source;
- }else if(name.startsWith('blur-store')&&!source.includes('const loadNav=')){
+ if(name==='blur-shell-release'||name.startsWith('blur-store')&&!source.includes('const loadNav=')){
   const map=JSON.parse(source.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
-  const paths=Object.keys(map.integrity);
+  const text=path=>readFileSync(resolve(site,path.slice(1)),'utf8');
+  const paths=Object.keys(map.integrity).filter(path=>text(path).includes('function routeReceive('));
   expect(paths).toHaveLength(1);
-  boot=seedChunk(site,paths[0],mutate);
-  html=boot.seal(source);
+  if(mutate(text(paths[0]))!==text(paths[0]))boot=seedChunk(site,paths[0],mutate);
+  html=boot?boot.seal(source):source;
  }else html=scripts.edit(site,source,mutate);
  return Bun.serve({hostname:'127.0.0.1',port:0,fetch(request){
   const {pathname}=new URL(request.url);
@@ -234,7 +231,7 @@ for(const variant of ['shared','local','timed']){
   expect(await run(s=>s)).toEqual(submissions(true));
   const missing=[[['POST','/',false]],null,[]];
   if(variant==='local'){
-   const early=await run(s=>once(s,'function commitView(){routeCommit();','function commitView(){patch(r,prepared);routeCommit();'));
+   const early=await run(s=>once(s,'function commitView(){','function commitView(){patch(r,prepared);'));
    expect(early).toEqual(missing);
   }else if(variant==='shared'){
    expect(await run(s=>s,true)).toEqual([['/order','/order',true],...submissions(true)]);
@@ -613,10 +610,10 @@ for(const name of ['blur-guard-save','blur-guard-save-release']){
   const published=path=>[['store',path,path,true],['message',path,path,true]];
   expect(await run('cancel')).toEqual(['/','/','restored','true',false,[],[]]);
   expect(await run('keep')).toEqual(['/login','/login','kept','false',true,published('/login'),[]]);
-  const missed=await run('cancel',s=>once(s,'if(routeFenceNext){const {next}=',
+  const missed=await run('cancel',s=>once(s,'if(routeFenceNext&&published){const {next}=',
    'if(routeFenceNext&&routeFenceNext!==saved.fence){const {next}='));
   expect(missed).toEqual(['/','/','restored','true',true,published('/'),[]]);
-  const lost=await run('keep',s=>once(s,'published||saved.navigation','saved.navigation'));
+  const lost=await run('keep',s=>once(s,'const {next}=published;','const {next}=saved.navigation;'));
   expect(lost).toEqual(['/login','/login','kept','false',false,[],[]]);
  });
  test(name+' advances the generation only for a reset of the live router',async()=>{
@@ -765,8 +762,8 @@ for(const name of ['blur-guard','blur-guard-release','blur-guard-cold-release'])
   // Disable each protection alone, then both, to expose an escaped reset.
   const skipRestore=s=>once(s,(s.includes('$c.routeFenceNext=saved.fence;')?'$c.':'')+'routeFenceNext=saved.fence;','');
   const skipCheck=s=>{
-   const next=(s.includes('if($c.routeFenceNext){const {next}=')?'$c.':'')+'routeFenceNext';
-   return once(s,'if('+next+'){const {next}=', 'if('+next+'&&'+next+'!==saved.fence){const {next}=');
+   const [check,next]=s.match(/if\(((?:\$c\.)?routeFenceNext)&&(?:\$c\.)?published\)\{const \{next\}=/);
+   return once(s,check,'if('+next+'&&'+next+'!==saved.fence){const {next}=');
   };
   for(const seed of [skipRestore,skipCheck])expect(await run(true,seed)).toEqual([home,home,clean('/detail')]);
   const stale=await run(true,s=>skipCheck(skipRestore(s)));

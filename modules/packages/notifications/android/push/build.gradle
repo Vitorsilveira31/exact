@@ -1,0 +1,52 @@
+// The libraries behind `subscribePush` and `unsubscribePush`. An app that calls neither links none of them.
+// To update, change the version, delete gradle/verification-metadata.xml and run
+// gradle --write-locks --write-verification-metadata sha256 dependencies --configuration runtimeClasspath
+// Repeat with -PwithCredentials to write credentials.lockfile for apps that also link Credential Manager.
+plugins {
+    id 'base'
+    id 'jvm-ecosystem'
+}
+
+dependencyLocking { lockAllConfigurations() }
+
+// Take the Android build of a library, or the one for every JVM if it has no other.
+abstract class AcceptJvm implements AttributeCompatibilityRule<String> {
+    void execute(CompatibilityCheckDetails<String> details) {
+        if (details.producerValue == 'jvm') details.compatible()
+    }
+}
+def platform = Attribute.of('org.jetbrains.kotlin.platform.type', String)
+dependencies.attributesSchema.attribute(platform) { compatibilityRules.add(AcceptJvm) }
+
+configurations {
+    runtimeClasspath {
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(platform, 'androidJvm')
+        }
+        // The Kotlin compiler of the build supplies its own.
+        exclude group: 'org.jetbrains.kotlin'
+        exclude group: 'androidx.profileinstaller'
+    }
+}
+
+dependencies { runtimeClasspath 'com.google.firebase:firebase-messaging:26.0.1' }
+
+if (project.hasProperty('withCredentials')) {
+    dependencyLocking.lockFile = file('credentials.lockfile')
+    dependencies {
+        constraints {
+            runtimeClasspath 'androidx.loader:loader:1.1.0'
+            runtimeClasspath 'androidx.fragment:fragment:1.5.7'
+            runtimeClasspath 'androidx.core:core:1.15.0'
+            runtimeClasspath 'androidx.collection:collection:1.4.2'
+            runtimeClasspath 'androidx.lifecycle:lifecycle-runtime:2.6.2'
+            runtimeClasspath 'androidx.tracing:tracing:1.2.0'
+        }
+    }
+}
+
+// The project adds no classes of its own.
+tasks.register('jar', Jar)

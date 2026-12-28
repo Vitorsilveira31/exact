@@ -1,0 +1,13 @@
+check = "RUSTFLAGS='--cfg exact_tier2_text --cfg exact_typography --cfg exact_canvas_images --cfg exact_vectors --cfg exact_native --cfg exact_host_appkit' cargo test --manifest-path uniform/checks/Cargo.toml --test pixels -- --ignored"
+builds = "Cargo prepares the Metal executor and the page fixtures in the standalone checks workspace."
+gate = false
+
+package = "exact-uniform"
+
+platform = "macos"
+exclusive = ["build-directory"]
+
+paths = ["uniform", "engine/core-layout", "painted", "text/engine", "gpu/device", "gpu/metal", "gpu/bake", "gpu/manifest", "gpu/measurements"]
+requires = ["xcrun -sdk macosx -f metal"]
+
+reason = "Every page is within its bound of the exact covered area, matches exact2 away from an edge, and has the picture stored from software Vulkan (LLP 1172.023.007 D3); seven seeded faults are refused."

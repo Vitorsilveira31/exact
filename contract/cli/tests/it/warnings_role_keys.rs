@@ -8,7 +8,7 @@ fn source(view: &str) -> String {
 
 #[test]
 fn composite_roles_without_keys_warn_with_a_repair() {
-    for role in ["listbox", "tree", "treegrid", "grid", "toolbar", "menubar"] {
+    for role in ["listbox", "tree", "treegrid", "menubar"] {
         let src = source(&format!("column role=\"{role}\"\n  button \"One\""));
         assert_eq!(warned(&src), [("lower-role-keys".into(), 6)], "{role}");
         let (_, warnings) = contract::compile_warned(&src);
@@ -45,11 +45,48 @@ fn handled_controlled_and_platform_composites_do_not_warn() {
         "column role=\"tablist\"\n  button \"One\" role=\"tab\"",
         "row role=\"radiogroup\"\n  button \"One\" role=\"radio\"",
         "column role=\"menu\"\n  button \"One\" role=\"menuitem\"",
+        "row role=\"toolbar\"\n  button \"One\"",
+        "column role=\"grid\"\n  row role=\"row\"\n    text \"One\" role=\"gridcell\"",
+        "column role=\"grid\"\n  for n in [1, 2] key=n\n    row role=(count == 0 ? \"row\" : \"none\")\n      text \"One\" role=\"gridcell\"",
+        "column role=\"grid\" keydown=keys\n  button \"One\"",
         "row role=\"toolbar\" toolbarPlacement=\"window\"\n  button \"One\"",
         "column role=(count == 0 ? \"listbox\" : \"group\")\n  button \"One\"",
     ] {
         assert_eq!(warned(&source(view)), [], "{view}");
     }
+}
+
+/// A text field handles its own editing keys. One that moves through the group says so with
+/// `aria-activedescendant`.
+#[test]
+fn the_keys_of_a_text_field_are_not_those_of_the_group() {
+    for field in [
+        "input keydown=keys aria-label=\"Find\"",
+        "input type=\"search\" keycapture=keys aria-label=\"Find\"",
+        "textarea keydown=keys aria-label=\"Note\"",
+    ] {
+        let listbox = |field: &str| {
+            source(&format!(
+                "column role=\"listbox\"\n  button \"One\"\n  {field}"
+            ))
+        };
+        assert_eq!(
+            warned(&listbox(field)),
+            [("lower-role-keys".into(), 6)],
+            "{field}"
+        );
+        let moves = format!("{field} aria-activedescendant=\"one\"");
+        assert_eq!(warned(&listbox(&moves)), [], "{moves}");
+    }
+}
+
+#[test]
+fn a_grid_without_rows_warns() {
+    let src = source("column role=\"grid\"\n  button \"One\" role=\"gridcell\"");
+    assert_eq!(warned(&src), [("lower-role-keys".into(), 6)]);
+    let (_, warnings) = contract::compile_warned(&src);
+    let message = &warnings[0].message;
+    assert!(message.contains(r#"holds no `role="row"`"#), "{message}");
 }
 
 /// The role that applies is the first token ARIA names, in any case, as the

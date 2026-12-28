@@ -46,6 +46,75 @@ component App:
 }
 
 #[test]
+fn a_text_with_an_end_keeps_it_through_replace_case_and_a_shortcut() {
+    let app = |text: &str, key: &str| {
+        format!(
+            r#"type Tool = {{ id: string, key: string }}
+component App:
+  state log = ""
+  state tool = "place"
+  state at = 0
+  derive words = {text}.split(" ").length
+  action pick(id: string):
+    tool = id
+  view:
+    column:
+      text `${{words}}`
+      for t in [Tool(id="place", key="P"), Tool(id="brush", key="Mod+B")] key=t.id:
+        button t.id press=pick(t.id) aria-keyshortcuts={key}
+"#
+        )
+    };
+    for text in [
+        "log.slice(0, 1024).toLowerCase()",
+        "log.slice(0, 1024).toUpperCase()",
+        "log.slice(0, 1024).replaceAll(\"/\", \" \").replaceAll(\":\", \" \")",
+        "log.slice(0, 1024).replaceAll(\"/\", \" and \")",
+        "`${at} ${log.slice(0, 1024)}`",
+    ] {
+        assert_eq!(warnings(&app(text, "t.key")), [""; 0], "{text}");
+    }
+    // An empty pattern puts the replacement beside every character, and an open text has no end.
+    for text in [
+        "log.slice(0, 1024).replaceAll(\"\", log.slice(0, 1024))",
+        "log.replaceAll(\"/\", \" \")",
+        "log.toLowerCase()",
+        "log.slice(0, 1024).replaceAll(\"/\", log)",
+    ] {
+        assert_eq!(warnings(&app(text, "t.key")).len(), 1, "{text}");
+    }
+}
+
+#[test]
+fn a_declared_maximum_holds_beside_a_written_out_fallback() {
+    let app = |entries: &str| {
+        format!(
+            r#"type Clue = {{ id: string, cells: number[15] }}
+type Puzzle = {{ id: string, entries: {entries} }}
+source puzzles() -> Puzzle[60]:
+  url "https://puzzles.example/all"
+component App:
+  resource all = puzzles() as shape Puzzle[60] else empty()
+  state id = ""
+  derive puzzle = all.find(p => p.id == id) ?? Puzzle(id="", entries=[])
+  derive cells = sum(puzzle.entries.map(c => c.cells.length))
+  derive found = puzzle.entries.filter(c => c.cells.some(n => n == cells)).length
+  action open:
+    id = "a"
+  view:
+    button `${{found}}` press=open
+"#
+        )
+    };
+    assert_eq!(warnings(&app("Clue[90]")), [""; 0]);
+    let open = warnings(&app("Clue[]"));
+    assert!(
+        !open.is_empty() && open.iter().all(|w| w.contains("The reply to `all`")),
+        "{open:#?}"
+    );
+}
+
+#[test]
 fn a_queue_or_a_task_replaces_a_then_that_sends_its_own_mutation() {
     let app = |mutation: &str, body: &str| {
         format!(
@@ -192,4 +261,62 @@ fn a_read_after_an_assignment_in_another_action_says_what_to_pass() {
         "  action watch(id: string):\n    let next = id != \"\" ? id : section\n    section = next\n    trail = [next]",
         "",
     ));
+}
+
+#[test]
+fn a_style_with_parameters_in_class_is_sent_to_style() {
+    let app = |choice: &str| {
+        format!("style Chip(on: bool):\n  opacity=(on ? 1 : 0.5)\ncomponent App:\n  state active = true\n  view:\n    text \"All\" {choice}\n")
+    };
+    let error = contract::compile(&app("class=Chip(active)")).unwrap_err();
+    assert_eq!(error.id, "type-class-name");
+    let advice = "style=[Chip(active)]";
+    assert!(error.message.contains(advice), "{}", error.message);
+    contract::compile(&app(advice)).unwrap();
+}
+
+#[test]
+fn a_query_parameter_is_read_as_the_message_writes_it() {
+    let app = |read: &str| {
+        format!(
+            r#"routes nav:
+  home "/"
+  line "/line/:id"
+
+component App:
+  derive entry = top(nav)
+  derive line = top(nav).params.id
+  view:
+    column:
+      text line
+      text ({read})
+      for e in stack(nav) key=e.id:
+        text e.url
+"#
+        )
+    };
+    for (entry, name) in [("top(nav)", "at"), ("entry", "ids")] {
+        let refused = contract::compile(&app(&format!("{entry}.params.{name}"))).unwrap_err();
+        assert_eq!(refused.id, "type-unknown-field");
+        let advice = format!("searchParam({entry}, \"{name}\")");
+        let message = &refused.message;
+        assert!(
+            message.starts_with(&format!(
+                "`Params` has no field `{name}`; available fields: `id`"
+            )),
+            "{message}"
+        );
+        assert!(
+            message.ends_with(&format!("(for a query parameter, write `{advice}`)")),
+            "{message}"
+        );
+        contract::compile(&app(&advice)).unwrap();
+    }
+    // An app without routes can have a type of that name.
+    let own = "type Params = { id: string }\ntype Entry = { params: Params }\ncomponent App:\n  state entry = Entry(params=Params(id=\"a\"))\n  view:\n    text entry.params.at\n";
+    let refused = contract::compile(own).unwrap_err();
+    assert_eq!(
+        refused.message,
+        "`Params` has no field `at`; available fields: `id`"
+    );
 }

@@ -1,6 +1,6 @@
 use crate::{diagnostic::unsupported, plan::Plan};
 use exact_kernel_style::PropId;
-use exact_plan::{EventKind, HandlersRow, Opcode, RoutePresentation, Stdlib};
+use exact_plan::{bytecode::Instruction, EventKind, HandlersRow, NodesId, Opcode, Stdlib};
 
 pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag::Diagnostic>> {
     if !plan.facts.route_options.slide {
@@ -10,11 +10,8 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
         || !plan.facts.route_options.client_shell
         || super::multiple_roots(plan)
         || super::split::selected(plan)
-        || super::split::has_route_modal(plan)
-        || plan
-            .routes
-            .iter()
-            .any(|r| r.tab || r.presentation != RoutePresentation::Push)
+        || crate::page_motion::presents(plan)
+        || plan.routes.iter().any(|r| r.tab)
     {
         return Err(unsupported(
             "web_routes.transition needs one web client stack",
@@ -36,8 +33,40 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
     Ok(())
 }
 
+/// Whether the slide also moves an element from page to page (LLP 1013.000 D8).
+pub(crate) fn shared(plan: &Plan) -> bool {
+    plan.facts.route_options.page_slide
+        && plan
+            .view_bindings()
+            .any(|b| crate::grouped::is_prop(&b, PropId::SharedElement))
+}
+
+/// Whether the script finds this page by its visit.
+pub(crate) fn names_page(plan: &Plan, site: usize) -> bool {
+    shared(plan) && crate::output::is_page(plan, &plan.node(NodesId(site as u32)))
+}
+
+/// Why the web would leave a `sharedElement` on this node where it is, and the fix.
+pub(crate) fn shared_refusal(plan: &Plan, site: NodesId) -> Option<[&'static str; 2]> {
+    if !plan.facts.route_options.page_slide {
+        return Some([
+            "The web moves a `sharedElement` only while pages slide",
+            "Set web_routes.client_shell to true and web_routes.transition to \"slide\" in app.json, or leave `sharedElement` out on the web",
+        ]);
+    }
+    // Every call of a component around it has to be on a page.
+    let mut index = Default::default();
+    let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut index);
+    let off_page = |id| id == site || !crate::output::is_page(plan, &plan.node(id));
+    mounts.can_mount_through(site, off_page).then_some([
+        "The web moves a `sharedElement` only between two pages of a stack",
+        "Put it inside a page with a `navigationKey`. To move an element on one page, keep it mounted with `-exact-layout-transition`",
+    ])
+}
+
 // The browser captures before starting this turn. Keep commands, event
-// arguments and unrelated writes on the synchronous event path.
+// arguments and unrelated writes on the synchronous event path. A fade also
+// waits with writes to other state, because every later turn ends its wait.
 pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
     if !plan.facts.route_options.slide || handler.event != EventKind::Press {
         return false;
@@ -52,6 +81,12 @@ pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
     let code = exact_plan::bytecode::instructions(plan.code(action.body))
         .flatten()
         .collect::<Vec<_>>();
+    if plan.facts.route_options.page_fade {
+        let router = u64::from(router.0);
+        let moves = |i: &Instruction| i.op == Opcode::StoreSlot && i.args[0] == router;
+        let other = |i: &Instruction| i.op != Opcode::StoreSlot && super::moves::statement(i.op);
+        return code.iter().any(moves) && !code.iter().any(other);
+    }
     let [args @ .., call, store, end] = code.as_slice() else {
         return false;
     };
@@ -67,11 +102,22 @@ pub(crate) fn press(plan: &Plan, handler: &HandlersRow) -> bool {
         && super::moves::stores_live(plan, &code, u64::from(router.0), true).is_some()
 }
 
+/// Whether the press of a link waits for the capture. The browser follows a link as soon as its
+/// event ends, so the event has to refuse that before the action runs.
+pub(crate) fn link_waits(plan: &Plan, h: &HandlersRow) -> bool {
+    plan.facts.route_options.page_fade && press(plan, h)
+}
+
 pub(crate) fn handler(plan: &Plan, h: &HandlersRow, mode: &str, body: &str, link: bool) -> String {
     let turn = format!("turn(({mode})=>{{{body}}})");
-    if !link && press(plan, h) {
-        format!("routeSlide(()=>{turn})")
+    let waits = if link {
+        link_waits(plan, h)
     } else {
-        turn
+        press(plan, h)
+    };
+    if !waits {
+        return turn;
     }
+    let plain = link.then(|| format!("if({})e.preventDefault();", super::plain_link(plan)));
+    plain.unwrap_or_default() + &format!("routeSlide(()=>{turn})")
 }

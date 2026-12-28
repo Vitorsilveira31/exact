@@ -113,25 +113,11 @@ impl Engine {
             .as_ref()
             .filter(|r| matches!(r.curve, Curve::Easing { .. }))
             .filter(|_| *path == *track.reversing_adjusted_start);
-        let (adjusted, factor) = match reverses {
-            // CSS §3.2, the reversing case.
-            Some(r) => (
-                track.target.clone(),
-                (r.easing_progress(now) * r.reversing_shortening + (1.0 - r.reversing_shortening))
-                    .abs()
-                    .clamp(0.0, 1.0),
-            ),
-            None => (current.clone(), 1.0),
+        let mut curve = Running::progress(&declaration, reverses, now);
+        let adjusted = match reverses {
+            Some(_) => track.target.clone(),
+            None => current.clone(),
         };
-        let mut curve = Running::start(
-            &declaration,
-            (Value::scalar(0.0), Value::ZERO),
-            Value::scalar(1.0),
-            now,
-            Value::scalar(0.0),
-            factor,
-            None,
-        );
         self.paths.insert(
             node,
             PathTrack {

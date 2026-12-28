@@ -72,11 +72,15 @@ helpers! {
     Equal => "const equal=(a,b)=>a===b||(Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((v,i)=>equal(v,b[i])));",
     CountScalars => "const $scalars=s=>{let n=0;for(const c of s)n++;return n};",
     // Unicode's grapheme boundaries are the same in every locale.
+    Clusters => "const $clusters=new Intl.Segmenter('en');",
     FirstGraphemes => concat!(
-        "const $clusters=new Intl.Segmenter('en');",
         "const $graphemes=(s,n)=>{n=Math.trunc(n);let i=0;",
         "for(const c of $clusters.segment(s))if(!(i++<n))return s.slice(0,c.index);return s};",
     ),
+    Locale => include_str!("canonical-locale.js"),
+    Graphemes => "const $segments=s=>Array.from($clusters.segment(s),c=>[c.segment,c.index]);",
+    // A page holds well-formed text, so removing a mark never joins two surrogate halves.
+    FoldAccents => "const $foldAccents=s=>s.replace(/[^\\uac00-\\ud7a3]+/g,p=>p.normalize('NFD').replace(/\\p{Mn}/gu,''));",
     Slice => "const $slice=(v,a,b)=>typeof v=='string'?v.slice(a,b).toWellFormed():v.slice(a,b);",
     Number => "const $num=s=>{s=s.trim();if(!/^[+-]?(\\d+\\.?\\d*|\\.\\d+)([eE][+-]?\\d+)?$/.test(s))return null;const n=+s;return isFinite(n)&&(n||!/[1-9]/.test(s.split(/e/i)[0]))?n:null};",
     Parsed => include_str!("number-rows.js"),
@@ -102,6 +106,12 @@ helpers! {
         "const[n,a,b]=red(x,h),v=n&1?-kS(a,b,1):kC(a,b);return n&2?-v:v}"
     ),
     Fixed => "const $fixed=(n,d)=>isFinite(n)?n.toFixed(d):'';",
+    // A count past 2**53 prints every digit of its exact value.
+    Units => concat!(
+        "const $units=(n,d)=>{if(!Number.isInteger(n))return'';",
+        "const s=BigInt(n<0?-n:n).toString().padStart(d+1,'0'),i=s.length-d;",
+        "return(n<0?'-':'')+s.slice(0,i)+(d?'.'+s.slice(i):'')};",
+    ),
     Decimal => concat!(
         "const $group=Intl.NumberFormat('en-US').format;",
         "const $decimal=n=>Number.isFinite(n)?$group(n):'';",
@@ -202,6 +212,35 @@ helpers! {
     ),
     LocalDay => include_str!("local-day.js"),
     LocalNumber => include_str!("local-number.js"),
+    Bytes => include_str!("file-size.js"),
+    FileSize => concat!(
+        "const $fileSize=n=>$bytes(n,(x,i)=>Intl.NumberFormat('en-US').format(x)+' '+",
+        "(i?' KMGTP'[i]+'B':Math.abs(x)===1?'byte':'bytes'));",
+    ),
+    // A fraction takes the first form of its unit, a whole number that of its plural category.
+    LocalForm => concat!(
+        "const $localForm=(x,letters,[other,words],l)=>{const n=Math.abs(x);",
+        "return (words?.[n%1?'':letters[n<200?n:100+n%100]]??other).replace('{#}',()=>$localNumber(x,'decimal','',l))};",
+    ),
+    LocalFileSize => "const $localFileSize=(n,l)=>$bytes(n,(x,i)=>$localForm(x,$names[l].file[0],$names[l].file[i+1],l));",
+    Elapsed => include_str!("duration.js"),
+    Duration => concat!(
+        "const $duration=(ms,style,units)=>$elapsed(ms,units,(parts,minus)=>(minus?'-':'')+parts.map(([n,i])=>",
+        "Intl.NumberFormat('en-US').format(n)+' '+(style==='long'?['hour','minute','second'][i]+(n===1?'':'s'):",
+        "['hr','min','sec'][i])).join(style==='long'?', ':' '));",
+    ),
+    LocalDuration => include_str!("local-duration.js"),
+    Relative => include_str!("relative-time.js"),
+    RelativeTime => concat!(
+        "const $relativeTime=(ms,unit)=>$relative(ms,unit,(n,i,name,past)=>{if(!n)return 'now';",
+        "const text=Intl.NumberFormat('en-US').format(n)+' '+(n===1?name.slice(0,-1):name);",
+        "return past?text+' ago':'in '+text});",
+    ),
+    LocalRelativeTime => concat!(
+        "const $localRelativeTime=(ms,unit,l)=>$relative(ms,unit,(n,i,name,past)=>{",
+        "const [letters,now,...forms]=$names[l].relative;",
+        "return $localForm(n,letters,n?forms[i+(past?6:0)]:now,l)});",
+    ),
     Day => include_str!("format-day.js"),
     SelectIds => include_str!("select-ids.js"),
 }
@@ -253,6 +292,11 @@ pub(crate) fn call_form(
             Stdlib::FormatDateRange => ("$localRange({0},{1},{2},{3})", LocalRange),
             Stdlib::FormatTime => ("$localTime({0},{1},{2},{3})", LocalTime),
             Stdlib::FormatDay => ("$localDay({0},{1},{2},{3},{4})", LocalDay),
+            Stdlib::FormatDuration => ("$localDuration({0},{1},{2},{3})", LocalDuration),
+            Stdlib::RelativeTime => ("$localRelativeTime({0},{1},{2})", LocalRelativeTime),
+            Stdlib::FormatNumber if is_text(1, "file") => {
+                ("$localFileSize({0},{3})", LocalFileSize)
+            }
             _ => ("$localNumber({0},{1},{2},{3})", LocalNumber),
         };
         return (Disposition::Lowered(form), Some(helper));
@@ -267,6 +311,9 @@ pub(crate) fn call_form(
         if known(2).is_some_and(|v| v.as_str().is_some_and(|s| s.starts_with("weekday"))) {
             return (Disposition::Lowered("$weekday({0},{1},{2})"), Some(Weekday));
         }
+    }
+    if f == Stdlib::FormatNumber && is_text(1, "file") {
+        return (Disposition::Lowered("$fileSize({0})"), Some(FileSize));
     }
     if f == Stdlib::FormatNumber && !(is_text(1, "decimal") && is_text(2, "")) {
         return (Disposition::Lowered("$styled({0},{1},{2})"), Some(Styled));
@@ -313,8 +360,12 @@ pub(crate) fn call_form(
         Stdlib::Cos => Some(Cos),
         Stdlib::Slice => Some(Slice),
         Stdlib::FirstGraphemes => Some(FirstGraphemes),
+        Stdlib::CanonicalLocale => Some(Locale),
+        Stdlib::FoldAccents => Some(FoldAccents),
+        Stdlib::Graphemes => Some(Graphemes),
         Stdlib::ParseNumber => Some(Number),
         Stdlib::ToFixed => Some(Fixed),
+        Stdlib::FormatDecimal => Some(Units),
         Stdlib::FormatNumber => Some(Decimal),
         Stdlib::Range => Some(Range),
         Stdlib::CalendarAdd => Some(CalendarAdd),
@@ -327,6 +378,8 @@ pub(crate) fn call_form(
         Stdlib::FormatShortcut => Some(Shortcut),
         Stdlib::FormatDateRange => Some(DateRange),
         Stdlib::FormatDay => Some(Day),
+        Stdlib::FormatDuration => Some(Duration),
+        Stdlib::RelativeTime => Some(RelativeTime),
         Stdlib::SortBy => Some(Sort),
         Stdlib::EscapeHtml => Some(EscapeHtml),
         _ => None,
@@ -336,16 +389,17 @@ pub(crate) fn call_form(
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Helpers {
-    bits: u64,
+    bits: u128,
     mapped: bool,
 }
 
 impl Helpers {
     pub(crate) fn with(mut self, helper: Helper) -> Self {
         use Helper::*;
-        self.bits |= 1 << helper as u8;
+        self.bits |= 1 << helper as u32;
         match helper {
             Sin | Cos => self.with(Trig),
+            FirstGraphemes | Graphemes => self.with(Clusters),
             Trig => self.with(MsunNotice),
             Atan2 | Log => self.with(MsunNotice).with(High),
             Exp | Pow => self.with(High).with(ExpKernel),
@@ -360,6 +414,13 @@ impl Helpers {
             LocalDate | LocalRange => self.with(Date).with(Fill),
             LocalTime => self.with(Fill),
             LocalDay => self.with(LocalTime),
+            FileSize => self.with(Bytes),
+            Duration => self.with(Elapsed),
+            LocalDuration => self.with(Elapsed).with(LocalForm),
+            RelativeTime => self.with(Relative),
+            LocalRelativeTime => self.with(Relative).with(LocalForm),
+            LocalForm => self.with(LocalNumber),
+            LocalFileSize => self.with(Bytes).with(LocalForm),
             _ => self,
         }
     }
@@ -370,7 +431,7 @@ impl Helpers {
     }
 
     pub(crate) fn has(self, helper: Helper) -> bool {
-        self.bits & (1 << helper as u8) != 0
+        self.bits & (1 << helper as u32) != 0
     }
 
     pub(crate) fn union(self, other: Self) -> Self {

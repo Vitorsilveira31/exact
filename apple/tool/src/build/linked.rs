@@ -1,0 +1,492 @@
+//! Keep what the last link of a simulator development build wrote, for the next build of the
+//! same app. Most edits change only the plan, `app.ibc` and the assets, which every build
+//! writes anew before this step.
+use super::*;
+use crate::order_file::ORDER_FILE_ENV;
+use exact_apple_stamp::fs_confined::{join_confined, read_no_follow};
+use prebuilt::digest;
+use sha2::{Digest as _, Sha256};
+use swift_link::SwiftLinkInputs;
+
+const RECORD: &str = "linked.json";
+type Digests = BTreeMap<String, String>;
+
+/// One link: a digest of each thing that it read and of each file that it left in the bundle.
+#[derive(Default, Deserialize, Serialize)]
+struct Linked {
+    inputs: Digests,
+    files: Digests,
+    map: String,
+}
+
+/// Link the app, or take the files of the last link from the published bundle when every input
+/// is the same. An input that cannot be read asks for a link that leaves no record.
+pub(super) fn compile_and_link(
+    ctx: &SwiftLinkInputs<'_>,
+    sources: Vec<PathBuf>,
+    action: BuildAction<'_>,
+    keeps: bool,
+) -> Result<Option<Product>> {
+    return_if!(!keeps => swift_link::compile_and_link(ctx, sources, action));
+    let slot = Slot {
+        record: ctx.out.join(RECORD),
+        map: ctx.out.join("link.map"),
+        published: ctx.out.join(ctx.names.bundle_dir()),
+        stage: ctx.bundle.to_owned(),
+    };
+    let staged = files(ctx.bundle)?;
+    let before = inputs(ctx, &sources);
+    let (product, read) = if let Some(reason) = slot.restore(&before)? {
+        eprintln!("exact (iOS): linking the app: {reason}");
+        let product = swift_link::compile_and_link(ctx, sources.clone(), action)?;
+        // A file saved during the link can be in the executable and not in `before`.
+        (product, unchanged(before, inputs(ctx, &sources)))
+    } else {
+        eprintln!("exact (iOS): the app keeps its linked executable");
+        native_views::sign_frameworks(ctx.bundle, "-", false)?;
+        publication::sign_simulator(ctx.bundle)?;
+        let (bundle, executable) = (ctx.bundle.to_owned(), ctx.executable.to_owned());
+        let identifier = ctx.identifier.to_owned();
+        let product = publication::record_product(ctx.out, bundle, executable, identifier, None)?;
+        (Some(product), before.ok())
+    };
+    // Signing writes the executable anew for each plan.
+    if let Some(read) = read {
+        slot.record(read, &staged)?;
+    }
+    Ok(product)
+}
+
+/// The inputs of a link, if none changed while it ran.
+fn unchanged(before: Result<Digests>, after: Result<Digests>) -> Option<Digests> {
+    let after = after.ok()?;
+    before.ok().filter(|before| *before == after)
+}
+
+/// Where the last link has its record and its published bundle, and the bundle being built.
+struct Slot {
+    record: PathBuf,
+    map: PathBuf,
+    published: PathBuf,
+    stage: PathBuf,
+}
+
+impl Slot {
+    /// Put the files of the last link into the new bundle, or answer why the app needs a link.
+    fn restore(&self, inputs: &Result<Digests>) -> Result<Option<String>> {
+        let now = match inputs {
+            Ok(now) => now,
+            Err(error) => return Ok(Some(error.to_string())),
+        };
+        let last = fs::read(&self.record).ok();
+        let_or_return!(Some(last) = last.and_then(|b| serde_json::from_slice::<Linked>(&b).ok()) =>
+            Ok(Some("no earlier link to keep".into())));
+        let mut names = now.keys().chain(last.inputs.keys());
+        if let Some(name) = names.find(|name| now.get(*name) != last.inputs.get(*name)) {
+            return Ok(Some(format!("{name} changed")));
+        }
+        let copies: Vec<_> = last.files.keys().collect();
+        for name in &copies {
+            let same = file_digest(&self.published.join(name))
+                .is_ok_and(|digest| digest == last.files[*name]);
+            return_if!(!same || self.stage.join(name).exists() =>
+                Ok(Some(format!("the last build has another {name}"))));
+        }
+        return_if!(file_digest(&self.map).ok().as_ref() != Some(&last.map) =>
+            Ok(Some("the last build has another link.map".into())));
+        for name in copies {
+            let to = self.stage.join(name);
+            fs::create_dir_all(to.parent().ok_or("missing bundle directory")?)?;
+            fs::copy(self.published.join(name), to)?;
+        }
+        Ok(None)
+    }
+
+    /// Keep what the link added to the `staged` files. It may not have changed one of those,
+    /// which a later build writes anew.
+    fn record(&self, inputs: Digests, staged: &Digests) -> Result<()> {
+        let mut files = files(&self.stage)?;
+        return_if!(staged.iter().any(|(name, digest)| files.get(name) != Some(digest)) => Ok(()));
+        files.retain(|name, _| !staged.contains_key(name) && !name.starts_with(SIGNATURE));
+        let map = file_digest(&self.map)?;
+        fs::write(
+            &self.record,
+            serde_json::to_vec(&Linked { inputs, files, map })?,
+        )?;
+        Ok(())
+    }
+}
+
+fn file_digest(path: &Path) -> Result<String> {
+    Ok(digest(&read_no_follow(path).map_err(|e| e.to_string())?))
+}
+
+/// Signing writes this directory for each build.
+const SIGNATURE: &str = "_CodeSignature/";
+
+fn drawing_inputs(worlds: bool, providers: bool, archive: Option<&Path>) -> Result<Digests> {
+    if !worlds {
+        return Ok(Digests::new());
+    }
+    let Some(archive) = archive.filter(|_| providers) else {
+        return Err("an app with a canvas is linked for each build".into());
+    };
+    Ok(Digests::from([(
+        "the Rust drawing".into(),
+        file_digest(archive)?,
+    )]))
+}
+
+fn inputs(ctx: &SwiftLinkInputs<'_>, sources: &[PathBuf]) -> Result<Digests> {
+    // A new field stops this pattern: hash it, or refuse an app that has it.
+    let SwiftLinkInputs {
+        share_code,
+        shared_host,
+        app,
+        app_dir,
+        manifest,
+        out,
+        bundle,
+        executable,
+        names,
+        identifier,
+        versions,
+        sdk_name,
+        sdk,
+        triple,
+        minimum_os,
+        combined_simulator,
+        jobs,
+        swift_cache_root,
+        archive_root,
+        options,
+        platform,
+        flavor,
+        compile_only,
+        unused,
+        observed,
+        launch_marks,
+        launch_link,
+        multiple_scenes,
+        resident,
+        canvas_product,
+        origin,
+        probe,
+        selected_inputs,
+        app_worlds,
+        world_archive,
+        uniform,
+        two_contacts,
+        delivery_json,
+        auth,
+        own,
+        flags,
+        hooks,
+        keyboard_host,
+        session_archive,
+        catalogue,
+        piece,
+    } = ctx;
+    let further = Further {
+        uniform: uniform.is_some(),
+        canvas: canvas_product.is_some(),
+        queries: own.config.queries.is_some(),
+        served: origin.is_some() || auth.is_some() || !own.is_core(),
+        share: share_code.is_some(),
+        delivery: delivery_json.is_some(),
+        ordered: std::env::var_os(ORDER_FILE_ENV).is_some(),
+    };
+    if let Some(part) = further.part(own, &manifest.json, &[app_dir, &root()]) {
+        return Err(format!("an app with {part} is linked for each build").into());
+    }
+    let mut inputs = drawing_inputs(
+        !app_worlds.is_empty(),
+        own.packages.selected(),
+        world_archive.as_deref(),
+    )?;
+    let settings = (
+        (
+            app, app_dir, out, bundle, executable, names, identifier, versions,
+        ),
+        (sdk_name, sdk, triple, minimum_os, options, platform, flavor),
+        (
+            combined_simulator,
+            jobs.is_some(),
+            swift_cache_root,
+            archive_root,
+        ),
+        (
+            shared_host,
+            compile_only,
+            unused,
+            observed,
+            resident.is_some(),
+            probe.is_some(),
+        ),
+        (
+            launch_marks,
+            launch_link,
+            multiple_scenes,
+            keyboard_host,
+            two_contacts,
+        ),
+        (own, flags, hooks),
+        (selected_inputs, session_archive, catalogue, piece),
+        &manifest.json,
+    );
+    let mut features = format!("{settings:?}").into_bytes();
+    for path in [&out.join("Links.h"), &out.join("Scene.h")]
+        .into_iter()
+        .chain(sources)
+    {
+        features.extend(file_digest(path)?.into_bytes());
+    }
+    inputs.insert("what the app uses".into(), digest(&features));
+    app_files(app_dir, &mut inputs)?;
+    named_files(app_dir, &manifest.json, &mut inputs)?;
+    widget_inputs(app_dir, manifest, &mut inputs)?;
+    inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
+    Ok(inputs)
+}
+
+/// Parts of an app whose link can read files that `inputs` does not name.
+#[derive(Default)]
+struct Further {
+    uniform: bool,
+    canvas: bool,
+    queries: bool,
+    served: bool,
+    share: bool,
+    delivery: bool,
+    ordered: bool,
+}
+
+impl Further {
+    fn part(
+        &self,
+        own: &core_product::Selected,
+        manifest: &serde_json::Value,
+        folders: &[&Path],
+    ) -> Option<&'static str> {
+        let declared = |key| manifest.get(key).is_some();
+        let native = "a Swift package, a Rust module, a Metal shader or Swift outside a module";
+        let parts = [
+            ("a canvas", self.canvas),
+            ("a Rust query crate", self.queries),
+            ("the uniform renderer", self.uniform),
+            ("a watch app", own.watch.is_some()),
+            ("a share target", self.share || declared("share_target")),
+            ("a control", declared("controls")),
+            ("delivery.json", self.delivery),
+            (ORDER_FILE_ENV, self.ordered),
+            // Only a core product has an archive of its own, built from the checkout.
+            ("a collection or an account", self.served),
+            (native, !own.packages.reads_only(folders)),
+        ];
+        parts
+            .into_iter()
+            .find(|(_, used)| *used)
+            .map(|(part, _)| part)
+    }
+}
+
+/// What a build reads beside the `skipped` folders.
+fn tools(skipped: &[PathBuf], sdk_name: &str) -> Result<[(String, String); 3]> {
+    Ok([
+        ("the Exact checkout".into(), checkout(&root(), skipped)?),
+        (
+            "Xcode, Rust or the environment".into(),
+            toolchain(sdk_name)?,
+        ),
+        ("the exact program".into(), program()?),
+    ])
+}
+
+/// The apps that a module SDK is built from: the prebuilt host's, and the one that exercises
+/// the registration ABI.
+const PACKED: [&str; 2] = ["hello", "frame"];
+
+/// One digest of what a module SDK of this checkout is built from. Another app, `app` among
+/// them, is no part of it.
+pub(super) fn checkout_key(app: &Path) -> Result<String> {
+    let apps = root().join("apps");
+    let packed = PACKED.map(|name| apps.join(name));
+    let mut skipped = vec![app.canonicalize()?];
+    for entry in fs::read_dir(&apps)? {
+        skipped.push(entry?.path());
+    }
+    skipped.retain(|dir| !packed.iter().any(|packed| dir.starts_with(packed)));
+    let tools = tools(&skipped, catalogue::names(true).1)?;
+    Ok(digest(format!("{tools:?}").as_bytes()))
+}
+
+/// The files of a bundle by path. A bundle with a symbolic link leaves no record.
+fn files(bundle: &Path) -> Result<Digests> {
+    let mut files = Digests::new();
+    tree(bundle, Path::new(""), &|_, _| true, &mut files)?;
+    Ok(files)
+}
+
+/// Every file of the app that the link could read, which `app.json` names or one of these
+/// folders holds. An earlier step compiles the Contract and TypeScript files, and the receipt of
+/// the packages covers each resource of a module.
+fn app_files(app: &Path, inputs: &mut Digests) -> Result<()> {
+    let read = |name: &str, dir: bool| {
+        let compiled =
+            ["contract", "ts", "md", "log"].map(|end| name.ends_with(&format!(".{end}")));
+        !name.starts_with('.')
+            && if dir {
+                !matches!(name, "node_modules" | "target")
+            } else {
+                !compiled.contains(&true)
+            }
+    };
+    for folder in ["assets", "modules"] {
+        let path = app.join(folder);
+        reject_if!(path.is_symlink() => "{folder} is a symbolic link");
+        if path.is_dir() {
+            tree(app, Path::new(folder), &read, inputs)?;
+        }
+    }
+    Ok(())
+}
+
+/// The link packages either the supplied extension or the plans of the declared widgets.
+fn widget_inputs(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests) -> Result<()> {
+    if let Some(name) = widgets::own::folder(manifest) {
+        join_confined(app, name).map_err(|e| e.to_string())?;
+        return tree(app, Path::new(name), &|_, _| true, inputs);
+    }
+    for (kind, entry) in widgets::declared::entries(app, manifest)? {
+        inputs.insert(format!("the widget {kind}"), digest(&entry.plan.encode()));
+    }
+    Ok(())
+}
+
+/// The files that `app.json` names, such as an icon. One can be in a folder that `app_files` skips.
+fn named_files(app: &Path, value: &serde_json::Value, inputs: &mut Digests) -> Result<()> {
+    match value {
+        serde_json::Value::String(name) => {
+            if app.join(name).is_file() {
+                let path = join_confined(app, name).map_err(|e| e.to_string())?;
+                inputs.insert(name.clone(), file_digest(&path)?);
+            }
+        }
+        serde_json::Value::Array(values) => {
+            values
+                .iter()
+                .try_for_each(|value| named_files(app, value, inputs))?;
+        }
+        serde_json::Value::Object(values) => {
+            values
+                .values()
+                .try_for_each(|value| named_files(app, value, inputs))?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn tree(
+    root: &Path,
+    dir: &Path,
+    read: &impl Fn(&str, bool) -> bool,
+    files: &mut Digests,
+) -> Result<()> {
+    for entry in fs::read_dir(root.join(dir))? {
+        let entry = entry?;
+        let (path, kind) = (dir.join(entry.file_name()), entry.file_type()?);
+        let name = path.to_str().ok_or("a file name is not UTF-8")?;
+        if !read(&entry.file_name().to_string_lossy(), kind.is_dir()) {
+            continue;
+        }
+        reject_if!(kind.is_symlink() => "{name} is a symbolic link");
+        if kind.is_dir() {
+            tree(root, &path, read, files)?;
+        } else {
+            files.insert(name.into(), digest(&fs::read(root.join(&path))?));
+        }
+    }
+    Ok(())
+}
+
+/// The checkout's files, as Git lists and compares them, without the prose, which no build
+/// reads, and the `skipped` folders.
+fn checkout(root: &Path, skipped: &[PathBuf]) -> Result<String> {
+    let mut only = strings(&["--", ".", ":(exclude)docs", ":(exclude)llp"]);
+    let inside = skipped.iter().filter_map(|dir| dir.strip_prefix(root).ok());
+    only.extend(inside.map(|dir| format!(":(exclude,literal){}", dir.display())));
+    let git = |args: &[&str]| crate::run_in(root, "git", &[&strings(args), &only[..]].concat());
+    let mut hash = Sha256::new();
+    catalogue::frame(&mut hash, git(&["ls-files", "--stage", "-z"])?.as_bytes());
+    let edited = git(&["diff", "--name-only", "--no-ext-diff", "--no-renames", "-z"])?;
+    let new = git(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    for name in edited
+        .split_terminator('\0')
+        .chain(new.split_terminator('\0'))
+    {
+        catalogue::frame(&mut hash, name.as_bytes());
+        let path = root.join(name);
+        match fs::read(&path) {
+            Ok(bytes) => catalogue::frame(&mut hash, digest(&bytes).as_bytes()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => catalogue::frame(&mut hash, b""),
+            // Git does not look into another checkout or a linked `target`, so its name must do.
+            Err(_) if path.is_dir() => catalogue::frame(&mut hash, b"folder"),
+            Err(e) => return Err(format!("{name}: {e}").into()),
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+fn toolchain(sdk_name: &str) -> Result<String> {
+    let mut hash = Sha256::new();
+    prebuilt::hash_toolchain(&mut hash, &root(), sdk_name, |file| fs::read(file))?;
+    let env: BTreeMap<_, _> = std::env::vars_os().collect();
+    let read = |name: &str| match name {
+        "DEVELOPER_DIR" | "SDKROOT" | "TOOLCHAINS" => true,
+        // These choose where the app opens.
+        "EXACT_SIM" | "EXACT_SHOW_SIMULATOR" | "EXACT_NON_INTERACTIVE" => false,
+        _ => name.starts_with("EXACT_"),
+    };
+    for (name, value) in env {
+        if name.to_str().is_some_and(read) {
+            catalogue::frame(&mut hash, name.as_encoded_bytes());
+            catalogue::frame(&mut hash, value.as_encoded_bytes());
+        }
+    }
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+/// The UUID that the linker gave the running program. A program built later at the same path
+/// does not change it.
+#[cfg(target_os = "macos")]
+fn program() -> Result<String> {
+    const HEADER_BYTES: usize = 32;
+    const LC_UUID: u32 = 0x1b;
+    extern "C" {
+        fn _dyld_get_image_header(image: u32) -> *const u32;
+    }
+    // SAFETY: image 0 is this program. Its header and the load commands that the header counts
+    // stay mapped, each command at a multiple of eight bytes.
+    unsafe {
+        let header = _dyld_get_image_header(0);
+        let mut command = header.byte_add(HEADER_BYTES);
+        for _ in 0..*header.add(4) {
+            if *command == LC_UUID {
+                let uuid = command.add(2).cast::<[u8; 16]>().read_unaligned();
+                return Ok(uuid.map(|byte| format!("{byte:02x}")).concat());
+            }
+            command = command.byte_add(*command.add(1) as usize);
+        }
+    }
+    Err("the exact program has no UUID".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn program() -> Result<String> {
+    Err("only macOS links an iOS app".into())
+}
+
+#[cfg(test)]
+#[path = "linked_tests.rs"]
+mod tests;

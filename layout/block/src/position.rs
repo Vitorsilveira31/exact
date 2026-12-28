@@ -169,15 +169,7 @@ impl MeasuredBlockFrame {
             end_margin_strut: end,
             exclusions_out: out,
             out_of_flow: exported.into(),
-            proof: if self.metrics.size[1].is_some_and(|h| h == self.height)
-                && self.metrics.definite[1]
-            {
-                HeightProof::Definite
-            } else if self.measured {
-                HeightProof::Measured
-            } else {
-                HeightProof::Unproved
-            },
+            proof: self.metrics.block_proof(self.height),
             provisional: ctx.provisional,
             ..Default::default()
         });

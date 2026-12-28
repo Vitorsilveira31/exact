@@ -5,6 +5,7 @@ use crate::{repeat::RepeatPlan, style::ContentAlign, table::TableTracks, tracks:
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use exact_layout::*;
+use exact_sort::SmallSort;
 
 type GroupKey = (bool, usize);
 type Group = Vec<(Range<usize>, Contribution)>;
@@ -33,20 +34,20 @@ enum FitPhase {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Fraction {
-    numerator: i64,
-    denominator: i128,
+pub(crate) struct Fraction {
+    pub numerator: i64,
+    pub denominator: i128,
 }
 
 impl Fraction {
-    fn new(numerator: i64, denominator: i128) -> Self {
+    pub fn new(numerator: i64, denominator: i128) -> Self {
         Self {
             numerator,
             denominator,
         }
     }
 
-    fn include(&mut self, other: Self) {
+    pub fn include(&mut self, other: Self) {
         if i128::from(other.numerator) * self.denominator
             > i128::from(self.numerator) * other.denominator
         {
@@ -109,9 +110,16 @@ impl FindFr {
             let track = &mut tracks[track_index];
             let weight = track.weight();
             let base = i64::from(track.base.raw());
-            if !track.fr_frozen
-                && i128::from(base) * fraction.denominator > i128::from(fraction.numerator) * weight
-            {
+            let Fraction {
+                numerator,
+                denominator,
+            } = fraction;
+            let exceeds = if definite {
+                exceeds_fr_share(base, weight, numerator, denominator)
+            } else {
+                i128::from(base) * denominator > i128::from(numerator) * weight
+            };
+            if !track.fr_frozen && exceeds {
                 track.fr_frozen = true;
                 self.remaining -= base;
                 self.add_weight(-weight, definite);
@@ -525,14 +533,35 @@ impl AxisSizing {
             .then_some(self.fit.inner)
     }
 
+    /// The height that these rows are sized in again once they have been used by the columns: the
+    /// one that a flex container gives, if they were sized in the grid's own limits before.
+    pub fn basis_after_review(
+        &self,
+        geometry: &crate::geometry::BoxGeometry,
+    ) -> Option<LayoutUnit> {
+        let given = geometry
+            .stretches_rows_late()
+            .then(|| geometry.limits[1][0]);
+        self.reviewed_basis()
+            .map(|content| given.unwrap_or(content))
+    }
+
     /// Whether the tracks change once the container's size is known. A flex factor below
-    /// one takes only its share of that size (CSS Grid 2 §12.7.1).
+    /// one takes only its share of that size (CSS Grid 2 §12.7.1). Shares that lost a part of a
+    /// layout unit leave less to divide.
     pub fn needs_definite_pass(&self) -> bool {
         let shrinks = |track: &Track| (1..ONE_FR).contains(&track.weight());
         self.reviewed_basis().is_some()
             && (self.cyclic_percentages
                 || unit(self.fit.total()) != self.fit.inner
+                || !self.fit.fr_remainder.is_spent()
                 || self.tracks.iter().any(shrinks))
+    }
+
+    /// Whether these rows tell the columns nothing new: browsers size the columns first as if rows
+    /// had their fixed maximum (CSS Grid 2 §12.1).
+    pub fn assumed_by_columns(&self, rows: &Range<usize>) -> bool {
+        self.fixed_maximum(rows) == Some(self.area(rows.clone()).1)
     }
 
     pub fn area(&self, range: Range<usize>) -> (i64, LayoutUnit) {
@@ -707,7 +736,7 @@ impl AxisSizing {
                 if !self.groups_sorted {
                     self.groups_sorted = true;
                     if self.span_groups.len() > 1 {
-                        self.span_groups.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+                        self.span_groups.small_sort_by(|a, b| b.0.cmp(&a.0));
                     }
                 }
                 let next = if !self.single_nonflex.is_empty() {
@@ -878,6 +907,11 @@ impl TrackFit {
 
     pub fn total(&self) -> i64 {
         self.base_sum.raw() + self.gap_sum()
+    }
+
+    /// Whether tracks sized to their content add up to the container's size.
+    pub fn fills(&self) -> bool {
+        self.basis.is_none() && self.free == 0
     }
 
     fn step(&mut self, tracks: &mut [Track]) -> bool {
@@ -1087,12 +1121,13 @@ impl TrackFit {
     }
 }
 
+/// Also returns whether the tracks end at the container's own size ([`TrackFit::fills`]).
 pub(crate) fn finalize_simple_tracks(
     tracks: &mut [Track],
     gap: LayoutUnit,
     geometry: &crate::geometry::BoxGeometry,
     axis: usize,
-) -> LayoutUnit {
+) -> (LayoutUnit, bool) {
     if let [t] = tracks {
         if !t.collapsed && t.weight() == 0 {
             let basis = geometry.basis[axis];
@@ -1121,7 +1156,7 @@ pub(crate) fn finalize_simple_tracks(
             {
                 t.base = t.base + unit(positive);
             }
-            return inner;
+            return (inner, basis.is_none() && free == 0);
         }
     }
     let mut fit = TrackFit::new(
@@ -1131,5 +1166,5 @@ pub(crate) fn finalize_simple_tracks(
         geometry.align[axis],
     );
     while !fit.step(tracks) {}
-    fit.inner
+    (fit.inner, fit.fills())
 }

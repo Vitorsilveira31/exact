@@ -28,7 +28,10 @@ struct Window {
 impl Window {
     fn open(source: &str) -> Self {
         let plan = contract::compile(source).unwrap();
-        let display = Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap();
+        Self::of(Display::with_calls(plan, Page, (300, 200), 96, || {}).unwrap())
+    }
+
+    fn of(display: Display<Page>) -> Self {
         let mut window = Self {
             display,
             drafts: Vec::new(),
@@ -436,4 +439,322 @@ fn seeded_a_press_on_a_control_that_moved_is_canceled() {
     window.deliver(late);
     window.send(Input::Up(x, y));
     assert_eq!(window.display.host.text("hits").as_deref(), Some("0"));
+}
+
+const NOTE: &str = r##"component App:
+  state note = "one\u000d\ntwo\u000dthree"
+  action write(value: string):
+    note = value
+  action load:
+    note = "new"
+  view:
+    column width=300:
+      textarea value=note input=write testId="note" aria-label="Note" width=120 height=60
+      input testId="other" aria-label="Other" width=200 height=32
+      button press=load testId="load":
+        text "Load"
+"##;
+
+#[test]
+fn seeded_a_textarea_keeps_its_reading_direction() {
+    let mut w = Window::open(&NOTE.replace("height=60", r#"height=60 direction="rtl""#));
+    w.click("note");
+    assert!(w.active().style.rtl);
+    let mut input = Window::open(&NOTE.replace("textarea", r#"input direction="rtl""#));
+    input.click("note");
+    assert!(!input.active().style.rtl);
+}
+
+#[test]
+fn seeded_a_textarea_uses_rows_for_its_height() {
+    let height = |rows| {
+        let mut w = Window::open(&NOTE.replace("height=60", &format!("rows={rows}")));
+        w.click("note");
+        w.active().face.area.h
+    };
+    assert!(height(4) > height(2));
+}
+
+#[test]
+fn seeded_typing_in_a_tall_textarea_keeps_the_same_row_visible() {
+    let mut w = Window::open(
+        &NOTE
+            .replace("column width=300:", "scroll width=300 height=200:")
+            .replace("height=60", "height=600 flex-shrink=0")
+            .replace("width=120", "width=600")
+            .replace("height=200:", r#"height=200 overflow="scroll":"#),
+    );
+    w.click("note");
+    let mut positions = Vec::new();
+    for _ in 0..3 {
+        let sent = w.append("x");
+        w.give(sent);
+        positions.push(w.active().face.area.y);
+    }
+    assert_eq!(positions, [positions[0]; 3]);
+    for (x, y) in [(0., 0.), (0.9, 0.9), (0., 0.)] {
+        let active = w.active();
+        let message = w.display.targets().field_scroll(
+            active.face.field,
+            active.published.serial,
+            Default::default(),
+            Some([x, y, 0.05]),
+        );
+        w.deliver(message);
+        let area = w.active().face.area;
+        let left = area.x as f32 + x * area.w as f32;
+        assert!((-1. ..=300.).contains(&left), "{area:?}");
+        let top = area.y as f32 + y * area.h as f32;
+        assert!(top >= -1. && top + 0.05 * area.h as f32 <= 201., "{area:?}");
+    }
+}
+
+#[test]
+fn seeded_ctrl_enter_in_a_textarea_presses_the_button_that_names_it() {
+    let named = r#"press=load aria-keyshortcuts="Control+Enter""#;
+    let mut window = Window::open(&NOTE.replace("press=load", named));
+    window.click("note");
+    let field = window.active().face.field;
+    let held = Held {
+        control: true,
+        ..Default::default()
+    };
+    let targets = window.display.targets();
+    window.deliver(targets.field_key(field, "Enter", held, false));
+    assert_eq!(window.text("note"), "new");
+}
+
+#[test]
+fn seeded_a_textarea_keeps_its_lines() {
+    let mut window = Window::open(NOTE);
+    window.click("note");
+    let active = window.active();
+    assert!(active.face.multiline);
+    assert_eq!(active.published.text, "one\ntwo\nthree");
+    assert_eq!(active.style.wrap, Some(active.face.area.w as f32));
+    let sent = window.append("\nfour");
+    window.give(sent);
+    assert_eq!(window.text("note"), "one\ntwo\nthree\nfour");
+    // The editor makes every break a line feed.
+    let sent = window.append("\r");
+    let message = window.display.targets().draft(sent);
+    assert!(window.display.deliver(message, |f, _| Ok(f)).is_err());
+    window.click("other");
+    assert_eq!(window.active().style.wrap, None);
+}
+
+/// Text painted by DirectWrite, without a window.
+#[cfg(windows)]
+mod painted {
+    use super::*;
+    use exact_windows::{Program, Targets};
+    use exact_windows_editor::Top;
+
+    fn open(source: &str) -> Window {
+        let plan = contract::compile(source).unwrap();
+        let program = Program::admit_with(plan, "/", &Page).unwrap();
+        let program = program.with_directwrite();
+        let targets = Targets::default();
+        Window::of(Display::start(&program, Page, (300, 200), 96, targets, || {}).unwrap())
+    }
+
+    fn note(text: &str) -> Window {
+        open(&NOTE.replace(r"one\u000d\ntwo\u000dthree", &text.replace('\n', "\\n")))
+    }
+
+    fn pixels(window: &Window) -> Vec<u32> {
+        window
+            .display
+            .host
+            .presented()
+            .unwrap()
+            .frame
+            .pixels
+            .clone()
+    }
+
+    fn report(window: &mut Window, serial: u64, at: usize, hidden: f32) {
+        let field = window.active().face.field;
+        let top = Top { at, hidden };
+        let message = window
+            .display
+            .targets()
+            .field_scroll(field, serial, top, None);
+        window.deliver(message);
+    }
+
+    fn scroll(window: &mut Window, at: usize, hidden: f32) {
+        window.click("note");
+        let serial = window.active().published.serial;
+        report(window, serial, at, hidden);
+        window.key("Tab");
+    }
+
+    fn lines(range: std::ops::Range<usize>) -> String {
+        range
+            .map(|n| format!("row {n}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn seeded_a_textarea_with_zero_leading_can_take_focus() {
+        let mut w = open(&NOTE.replace("height=60", "height=60 line-height=0"));
+        w.click("note");
+        assert!(w.active().style.line_height.is_none_or(|n| n > 0.));
+    }
+
+    #[test]
+    fn seeded_a_textarea_wraps_and_starts_at_its_top() {
+        let wrapped = pixels(&note("mmmmm mmmmm mmmmm"));
+        assert!(wrapped != pixels(&note("mmmmm")));
+        assert!(wrapped == pixels(&note("mmmmm \nmmmmm \nmmmmm")));
+        // A word that is wider than the field breaks, too.
+        assert!(pixels(&note(&"m".repeat(40))) != pixels(&note(&"m".repeat(5))));
+    }
+
+    #[test]
+    fn seeded_a_textarea_is_painted_where_its_editor_was_scrolled_to() {
+        let at = lines(0..30).len() + 1;
+        let mut long = note(&lines(0..90));
+        scroll(&mut long, at, 0.);
+        let mut short = note(&lines(30..90));
+        scroll(&mut short, 0, 0.);
+        assert!(pixels(&long) == pixels(&short), "row 30 is at the top");
+        scroll(&mut long, at, 7.);
+        assert!(pixels(&long) != pixels(&short), "part of row 30 is hidden");
+        scroll(&mut short, 0, 7.);
+        assert!(pixels(&long) == pixels(&short));
+        // The end of the text stops at the bottom edge.
+        scroll(&mut long, lines(0..89).len() + 1, 0.);
+        let end = pixels(&long);
+        scroll(&mut long, usize::MAX, 0.);
+        assert!(pixels(&long) == end);
+        scroll(&mut short, lines(30..89).len() + 1, 0.);
+        assert!(pixels(&short) == end);
+    }
+
+    #[test]
+    fn seeded_text_that_the_app_writes_is_shown_from_its_start() {
+        let new = lines(20..60);
+        let page = |text: &str| {
+            let new = format!("note = \"{}\"", new.replace('\n', "\\n"));
+            let page = NOTE.replace("note = \"new\"", &new);
+            open(&page.replace(r"one\u000d\ntwo\u000dthree", &text.replace('\n', "\\n")))
+        };
+        let mut fresh = page("");
+        fresh.click("load");
+        let mut window = page(&lines(0..9));
+        scroll(&mut window, lines(0..5).len() + 1, 5.);
+        window.click("load");
+        assert!(pixels(&window) == pixels(&fresh));
+        // A turn of the wheel that the write overtook belongs to the old text.
+        let mut window = page(&lines(0..9));
+        window.click("note");
+        let old = window.active().published.serial;
+        let load = window.node("load");
+        window.display.host.press(load).unwrap();
+        window.send(Input::Expose);
+        report(&mut window, old, lines(0..5).len() + 1, 5.);
+        window.click("load");
+        assert!(pixels(&window) == pixels(&fresh));
+    }
+}
+
+#[test]
+fn only_the_named_focused_field_takes_a_range() {
+    for tag in ["input", "textarea", r#"input type="password""#] {
+        let mut window = Window::open(&format!(
+            r#"component App:
+  state draft = "😀猫B"
+  action choose:
+    focus("draft")
+    setSelectionRange("draft", 2, 3, "backward")
+    setSelectionRange("other", 0, 1)
+  view:
+    column:
+      {tag} id="draft" bind=draft aria-label="Draft" width=200 height=40
+      input id="other" value="neighbour" aria-label="Other"
+      button "Choose" press=choose testId="choose"
+"#
+        ));
+        for _ in 0..2 {
+            window.click("choose");
+            let active = window.active();
+            assert_eq!(active.face.field.node, window.node("draft"));
+            assert_eq!(window.display.host.take_field_range(), Some(([2, 3], true)));
+            assert_eq!(window.display.host.take_field_range(), None);
+        }
+    }
+}
+
+#[test]
+fn each_composition_starts_before_its_marked_input_on_the_same_field() {
+    for tag in ["input", "textarea"] {
+        let mut window = Window::open(&format!(
+            r#"component App:
+  state draft = "a"
+  state heard = ""
+  state helped = true
+  action begin(value: string, e: CompositionEvent):
+    heard = heard + "S" + value + e.data
+    helped = !helped
+  action edit(value: string, e: InputEvent):
+    draft = value
+    heard = heard + (e.isComposing ? "M" : "I") + value
+  view:
+    column:
+      {tag} value=draft input=edit compositionstart=begin writingsuggestions=helped autofocus=true aria-label="Draft" width=200 height=40
+      text heard testId="heard"
+"#
+        ));
+        let field = window.active().face.field;
+        assert!(window.active().writing_suggestions);
+        let serial = window.draft().serial();
+        window.deliver(window.display.targets().composition_start(field, serial));
+        assert!(!window.active().writing_suggestions);
+        for text in ["k", "ka", "か"] {
+            let end = window.draft().text().encode_utf16().count();
+            let sent = window.draft().edit(1..end, text);
+            window.deliver(window.display.targets().field_input(sent, true));
+            window.answer();
+        }
+        let serial = window.draft().serial();
+        window.deliver(window.display.targets().composition_start(field, serial));
+        assert_eq!(window.active().face.field, field);
+        assert!(window.active().writing_suggestions);
+        assert_eq!(
+            window.display.host.text("heard").as_deref(),
+            Some("SaMakMakaMaかSaか")
+        );
+    }
+}
+
+#[test]
+fn a_composition_on_a_superseded_draft_does_not_start() {
+    let mut window = Window::open(
+        r#"component App:
+  state draft = "a"
+  state starts = 0
+  action begin(value: string):
+    starts = starts + 1
+  action load:
+    draft = "loaded"
+  view:
+    column:
+      input bind=draft compositionstart=begin autofocus=true testId="a" aria-label="A" width=200 height=32
+      button "Load" press=load testId="load"
+      text `${starts}` testId="starts"
+"#,
+    );
+    let sent = window.append("か");
+    let start = window
+        .display
+        .targets()
+        .composition_start(sent.field, sent.serial);
+    window.display.host.press(window.node("load")).unwrap();
+    window.deliver(start);
+    window.deliver(window.display.targets().field_input(sent, true));
+    assert_eq!(window.text("a"), "loaded");
+    assert_eq!(window.display.host.text("starts").unwrap(), "0");
 }

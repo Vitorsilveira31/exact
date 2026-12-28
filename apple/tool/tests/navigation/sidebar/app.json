@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.exact.sidebar", "name": "Decks" },
+  "host": { "ios": { "deviceFamily": ["iphone", "ipad"] } }
+}

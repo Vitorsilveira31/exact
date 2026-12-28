@@ -4,6 +4,7 @@ struct MacReveal {
   private var relative: (id: UInt32, x: Float?)?
   private var owner: UInt32 = 0
   private var edges: [UInt32: NSEdgeInsets] = [:]
+  private var ticket: UInt32?
 
   @MainActor mutating func apply(_ host: SessionView, _ arg: UInt32, _ kind: UInt32) {
     let previous = relative
@@ -22,9 +23,12 @@ struct MacReveal {
     case 50: edges[owner, default: NSEdgeInsets()].right = length
     case 51: edges[owner, default: NSEdgeInsets()].bottom = length
     case 52: edges[owner, default: NSEdgeInsets()].left = length
+    case 100: ticket = arg
     default:
-      revealMacTarget(host, arg, kind, edges)
+      let reveal = { [edges] in revealMacTarget(host, arg, kind, edges, measure: $0) }
+      if !followMacReveal(host, arg, kind, ticket, reveal) { reveal(nil) }
       edges.removeAll(keepingCapacity: true)
+      ticket = nil
     }
   }
 }
@@ -45,15 +49,20 @@ struct MacReveal {
   if next != current { scroll.revealPosition(next) }
 }
 
-// Walk scene parents so a layout-only row can be revealed without giving it a view.
+typealias MacRevealMeasure = (UInt32, CGPoint) -> Void
+
+// Walk scene parents so a layout-only row can be revealed without giving it a view. With `measure`
+// nothing moves. It hears where each scroll view would go, also behind a dialog or sheet that has
+// opened since.
 @MainActor private func revealMacTarget(
-  _ host: SessionView, _ id: UInt32, _ kind: UInt32, _ edges: [UInt32: NSEdgeInsets]
+  _ host: SessionView, _ id: UInt32, _ kind: UInt32, _ edges: [UInt32: NSEdgeInsets],
+  measure: MacRevealMeasure?
 ) {
-  guard let snapshot = host.snapshot, let node = snapshot.node(id), !snapshot.inert(id) else {
-    return
-  }
+  guard let snapshot = host.snapshot, let node = snapshot.node(id),
+    measure != nil || !snapshot.inert(id)
+  else { return }
   let intraRow = kind >= Float.leastNormalMagnitude.bitPattern
-  let smooth = !intraRow && kind >= 32 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+  let smooth = !intraRow && kind >= 32
   var rect = node.frame
   if let margin = edges[id] {
     rect.origin.x -= margin.left
@@ -66,9 +75,9 @@ struct MacReveal {
     let key = UInt32(parent)
     guard let ancestor = snapshot.node(key) else { return }
     if let scroll = host.views[key] as? SceneScrollView {
-      guard !scroll.isHiddenOrHasHiddenAncestor, scroll.window === macInputWindow(host) else {
-        return
-      }
+      guard !scroll.isHiddenOrHasHiddenAncestor,
+        measure != nil || scroll.window === macInputWindow(host)
+      else { return }
       let clip = scroll.contentView
       let range = clip.scrollRange
       let current = clip.scrollPosition
@@ -91,18 +100,32 @@ struct MacReveal {
       } else {
         let padding = edges[key] ?? NSEdgeInsets()
         let target = rect.offsetBy(dx: -credit.left, dy: -credit.top)
-        next.x = macRevealOrigin(
-          current.x, port.width, padding.left, padding.right, target.minX, target.maxX,
-          (kind >> 2) & 3)
-        next.y = macRevealOrigin(
-          current.y, port.height, padding.top, padding.bottom, target.minY, target.maxY, kind & 3)
+        next.x =
+          revealOffset(
+            current.x, port.width, padding.left, padding.right, target.minX, target.maxX,
+            (kind >> 2) & 3) ?? current.x
+        next.y =
+          revealOffset(
+            current.y, port.height, padding.top, padding.bottom, target.minY, target.maxY,
+            kind & 3) ?? current.y
       }
       next.x = min(range.width, max(0, next.x))
       next.y = min(range.height, max(0, next.y))
-      scroll.discardDeferredPlacement(leavingEnd: scroll.leavesMeasuredEnd(at: next.y))
-      if next != current {
+      measure?(key, next)
+      // A smooth request to follow the growing end yields to the gesture, even when
+      // the distance or Reduce Motion would turn it into a jump. Leave the parent still.
+      if smooth, kind & 3 == 2, scroll.isLiveScrolling, next.x == current.x,
+        next.y > current.y, !scroll.leavesMeasuredEnd(at: next.y)
+      {
+        return
+      }
+      if measure == nil {
+        scroll.discardDeferredPlacement(leavingEnd: scroll.leavesMeasuredEnd(at: next.y))
+      }
+      if measure == nil, next != current {
         // A distant virtual window has no intermediate rows to animate through.
-        if smooth, abs(current.y - next.y) < port.height, abs(current.x - next.x) < port.width,
+        if smooth, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+          abs(current.y - next.y) < port.height, abs(current.x - next.x) < port.width,
           let clip = clip as? RangeClipView
         {
           let origin = CGPoint(x: range.minX + next.x, y: range.minY + next.y)
@@ -119,6 +142,21 @@ struct MacReveal {
     rect = rect.offsetBy(dx: CGFloat(ancestor.x), dy: CGFloat(ancestor.y))
     parent = snapshot.parent(key)
   }
+}
+
+/// Move a list's clip with its rows, by the height that others above them gained or lost. An
+/// animation of the clip then goes on to where its target stands now.
+@MainActor func carryMacReveal(_ scroll: SceneScrollView, by shift: CGFloat, _ move: () -> Void) {
+  let clip = scroll.contentView
+  // While an animation runs, the animator answers with its end.
+  let end = clip.animator().bounds.origin
+  let runs = end != clip.bounds.origin
+  move()
+  guard runs, let clip = clip as? RangeClipView else { return }
+  let range = clip.scrollRange
+  clip.alignRevealStart(in: scroll, range: range)
+  let y = min(range.maxY, max(range.minY, end.y + shift))
+  clip.animator().setBoundsOrigin(CGPoint(x: end.x, y: y))
 }
 
 extension RangeClipView {
@@ -139,27 +177,5 @@ extension RangeClipView {
     super.scroll(to: start)
     // Aligning the moved clip can still change the last digit, which cancels the animation too.
     super.scroll(to: scroll.backingAlignedRect(bounds, options: .alignAllEdgesNearest).origin)
-  }
-}
-
-private func macRevealOrigin(
-  _ current: CGFloat, _ size: CGFloat, _ start: CGFloat, _ end: CGFloat,
-  _ minEdge: CGFloat, _ maxEdge: CGFloat, _ alignment: UInt32
-) -> CGFloat {
-  // Give the target as much clearance as fits while keeping it fully visible.
-  let available = max(0, size - (maxEdge - minEdge))
-  let scale = start + end > available ? available / (start + end) : 1
-  let lo = minEdge - start * scale
-  let hi = maxEdge + end * scale
-  switch alignment {
-  case 0: return lo
-  case 1: return (lo + hi - size) / 2
-  case 2: return hi - size
-  default:
-    // Nearest preserves both a fully visible target and one spanning the viewport.
-    let leading = lo < current
-    let trailing = hi > current + size
-    if leading == trailing { return current }
-    return leading == (hi - lo <= size) ? lo : hi - size
   }
 }

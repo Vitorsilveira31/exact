@@ -59,7 +59,7 @@ component App:
         text "Anchor to row"
       button press=nested testId="nested":
         text "Open over sheet"
-      dialog id="sheet" testId="sheet":
+      dialog id="sheet" testId="sheet" aria-label="Sheet":
         text "Sheet"
       button press=showSearch testId="search":
         text "Search"
@@ -75,6 +75,10 @@ component App:
           text "More options"
           button press=letter aria-keyshortcuts="D Control+D Meta+D ArrowDown":
             text "Letter"
+      button "Item" popovertarget="item" testId="item"
+      column id="item" popover="auto" role="menu" testId="itemMenu":
+        button "Delete" commandfor="sheet" command="show-modal" testId="delete"
+        button "Rename" press=letter commandfor="sheet" command="show-modal" testId="rename"
       list virtualized=true listStyle="none" width=320 height=140 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

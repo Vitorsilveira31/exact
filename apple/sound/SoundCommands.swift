@@ -25,7 +25,9 @@ func drainSounds(_ view: SessionView) {
       let values = SIMD3(record.gain, record.rate, record.pan)
       let operation: SoundOperation
       switch record.kind {
-      case 0: operation = .play(id: record.id, src: text, at: record.at, values: values)
+      case 0, 4:
+        operation = .play(
+          id: record.id, src: text, at: record.at, values: values, looped: record.kind == 4)
       case 1: operation = .change(id: record.id, values: values, ramp: record.ramp)
       case 2: operation = .end(id: record.id, at: record.at)
       default: return NSLog("Sound dropped: %@", text)

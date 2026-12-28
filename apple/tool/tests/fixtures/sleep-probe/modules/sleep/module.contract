@@ -1,0 +1,8 @@
+module:
+  requires app.launch
+  requires device.health-read
+  requires device.health-background
+  present allow() -> bool
+  async samples() -> string
+  async show(text: string) -> bool
+  read shown(kept: bool) -> string

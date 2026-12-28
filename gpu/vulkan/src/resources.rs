@@ -141,8 +141,50 @@ impl Texture {
             .layer_count(layers)
     }
 
+    /// Whether the window system reads it, between the frames that draw it.
+    pub fn is_shown(&self) -> bool {
+        matches!(&self.raw, TextureImage::Allocated(image) if image.is_shown())
+    }
+
     pub fn new(cx: &Rc<ffi::Context>, desc: &TextureDesc, levels: u32) -> Result<Self, ffi::Error> {
-        let usage = cv::texture_usage(desc, cx.platform().is_some());
+        Self::made(desc, levels, cx.platform().is_some(), |info| {
+            Ok(if desc.usage.contains(TextureUsage::TRANSIENT) {
+                TextureImage::Transient(cx.transient_image(&info)?)
+            } else {
+                TextureImage::Allocated(cx.image(&info)?)
+            })
+        })
+    }
+
+    /// A texture in memory that the window system shows.
+    #[cfg(target_os = "android")]
+    pub fn in_layer(
+        cx: &Rc<ffi::Context>,
+        desc: &TextureDesc,
+        memory: &ffi::layer_memory::LayerMemory,
+    ) -> Result<Self, ffi::Error> {
+        if desc.format != Format::Rgba8Unorm
+            || desc.samples != SampleCount::One
+            || desc.layers != 0
+            || desc.usage != TextureUsage::RENDER_ATTACHMENT
+            || [desc.size.width, desc.size.height] != memory.size()
+        {
+            let refused = "a texture unlike the layer memory it was given; fix: only an attachment, \
+                           one level and sample of Rgba8Unorm, of the memory's size";
+            return Err(ffi::Error::Refused(refused.into()));
+        }
+        Self::made(desc, 1, false, |info| {
+            Ok(TextureImage::Allocated(cx.layer_image(info, memory)?))
+        })
+    }
+
+    fn made(
+        desc: &TextureDesc,
+        levels: u32,
+        presents: bool,
+        image: impl FnOnce(vk::ImageCreateInfo<'_>) -> Result<TextureImage, ffi::Error>,
+    ) -> Result<Self, ffi::Error> {
+        let usage = cv::texture_usage(desc, presents);
         let format = cv::format(desc.format);
         let samples = cv::samples(desc.samples);
         let layers = desc.layers.max(1);
@@ -156,13 +198,8 @@ impl Texture {
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage)
             .sharing_mode(vk::SharingMode::EXCLUSIVE);
-        let raw = if desc.usage.contains(TextureUsage::TRANSIENT) {
-            TextureImage::Transient(cx.transient_image(&info)?)
-        } else {
-            TextureImage::Allocated(cx.image(&info)?)
-        };
         Ok(Self {
-            raw,
+            raw: image(info)?,
             desc: desc.clone(),
             levels,
         })
@@ -877,7 +914,14 @@ impl<M: Mode> GraphicsQueue<M> {
                     ))
                 }
                 CreateTexture(_, d) => {
-                    Object::Texture(Rc::new(Texture::new(cx, d, 1).map_err(fail)?))
+                    #[cfg(target_os = "android")]
+                    let made = match self.layer_memory.get(&id) {
+                        Some(memory) => Texture::in_layer(cx, d, memory),
+                        None => Texture::new(cx, d, 1),
+                    };
+                    #[cfg(not(target_os = "android"))]
+                    let made = Texture::new(cx, d, 1);
+                    Object::Texture(Rc::new(made.map_err(fail)?))
                 }
                 CreateMipTexture(_, d, levels) => {
                     Object::Texture(Rc::new(Texture::new(cx, d, *levels).map_err(fail)?))
@@ -1030,6 +1074,9 @@ impl<M: Mode> GraphicsQueue<M> {
             &mut pending,
             &mut staged,
         )?;
+        #[cfg(target_os = "android")]
+        self.layer_memory
+            .retain(|id, _| !staged.contains_key(&(Kind::Texture as u32, *id)));
         Ok(staged)
     }
 }

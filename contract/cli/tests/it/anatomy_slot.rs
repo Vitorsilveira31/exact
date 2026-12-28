@@ -425,6 +425,7 @@ fn values() {
         ("aria-hidden", "true"),
         ("popover", "auto"),
         ("transform", "scaleX(0)"),
+        ("scale", "1 0"),
         ("transform", "translate(1,1), SCALE(0)"),
         ("opacity", UNFOLDED),
         ("width", "lib.gap"),
@@ -435,6 +436,7 @@ fn values() {
         ("hidden", "false"),
         ("width", "auto"),
         ("transform", "scale(2)"),
+        ("scale", "1 0.5"),
         ("opacity", "1e-9"),
     ] {
         assert!(denied(row, value).is_none(), "{row}: {value}");

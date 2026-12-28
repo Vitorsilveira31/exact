@@ -17,6 +17,7 @@ for each app.
 | `exact-color` | Kernel colour vocabulary. |
 | `exact-diag` | Shared findings and source ranges. |
 | `exact-forma` | Compiler design-token lowering. |
+| `exact-gpu-bake` | Reads the WGSL of a shader canvas with `naga`, which it brings. |
 | `exact-grants` | Runner admission and source declarations. |
 | `exact-js-value` | Runner value seam. |
 | `exact-kernel` | Settled node/style/prop vocabulary; no layout is exported. |

@@ -3,7 +3,7 @@
 use super::*;
 use exact_grants::{HttpMethod, Origin};
 use exact_js_ibex::capsec_carriers::{CarrierError, ExactHttpCarrier};
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, CStr, CString};
 use std::net::Ipv6Addr;
 use std::path::Path;
 use std::{sync::Arc, time::Duration};
@@ -14,10 +14,36 @@ extern "C" {
 }
 
 const HEADER: &str = "#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n\
-bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n";
+bool exact_http_sender_install(void *, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)), void (*)(void *, bool));\n\
+void exact_http_upload_install(void *, int32_t (*)(const uint8_t *, size_t), void *(*)(const uint8_t *, size_t, int32_t, uint64_t, uint64_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n\
+void exact_http_download_install(void *, const uint8_t *, size_t, void *(*)(const uint8_t *, size_t, const uint8_t *, size_t, const void *, bool (*)(const void *, uint8_t, uint16_t, const uint8_t *, size_t)));\n";
 
-// Stores the callbacks the sender installs in the two words `worker` points to.
+// Stores what the sender installs in the six words `worker` points to.
 const HARNESS: &str = r#"import Foundation
+func ibexReadsBody(_ head: [String]) -> Bool { head.first == "stream" }
+final class TimeoutProbe: HttpHop, @unchecked Sendable {
+  var forwarded: [String] = []
+  var config: URLSessionConfiguration?
+
+  override func start(head: [String], body: Data, _ config: URLSessionConfiguration) -> URLSessionDataTask? {
+    forwarded = head
+    self.config = config
+    return nil
+  }
+}
+@_cdecl("exact_test_timeouts")
+public func checkTimeouts() -> Bool {
+  let head = ["https://api.example.test/", "GET", "0"]
+  let probe = TimeoutProbe(out: nil, event: { _, _, _, _, _ in false })
+  _ = probe.start(head: head, body: Data())
+  guard probe.forwarded == head, let ordinary = probe.config,
+    ordinary.timeoutIntervalForRequest == 30, ordinary.timeoutIntervalForResource == 35
+  else { return false }
+  _ = probe.start(head: ["stream"] + head, body: Data())
+  guard probe.forwarded == head, let stream = probe.config else { return false }
+  return stream.timeoutIntervalForRequest == 60
+    && stream.timeoutIntervalForResource == URLSessionConfiguration.ephemeral.timeoutIntervalForResource
+}
 @_cdecl("exact_http_sender_install")
 public func capture(
   _ worker: UnsafeMutableRawPointer?,
@@ -30,6 +56,26 @@ public func capture(
   words[1] = unsafeBitCast(control, to: UnsafeRawPointer?.self)
   return true
 }
+@_cdecl("exact_http_upload_install")
+public func captureUpload(
+  _ worker: UnsafeMutableRawPointer?,
+  _ open: (@convention(c) (UnsafePointer<UInt8>?, Int) -> Int32)?,
+  _ start: (@convention(c) (UnsafePointer<UInt8>?, Int, Int32, UInt64, UInt64, UnsafeRawPointer?, (@convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int) -> Bool)?) -> UnsafeMutableRawPointer?)?
+) {
+  let words = worker!.assumingMemoryBound(to: UnsafeRawPointer?.self)
+  words[2] = unsafeBitCast(open, to: UnsafeRawPointer?.self)
+  words[3] = unsafeBitCast(start, to: UnsafeRawPointer?.self)
+}
+@_cdecl("exact_http_download_install")
+public func captureDownload(
+  _ worker: UnsafeMutableRawPointer?, _ folder: UnsafePointer<UInt8>?, _ count: Int,
+  _ start: (@convention(c) (UnsafePointer<UInt8>?, Int, UnsafePointer<UInt8>?, Int, UnsafeRawPointer?, (@convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int) -> Bool)?) -> UnsafeMutableRawPointer?)?
+) {
+  let words = worker!.assumingMemoryBound(to: UnsafeRawPointer?.self)
+  let path = String(decoding: UnsafeBufferPointer(start: folder, count: count), as: UTF8.self)
+  words[4] = UnsafeRawPointer(strdup(path))
+  words[5] = unsafeBitCast(start, to: UnsafeRawPointer?.self)
+}
 func exact_mac_calls_close(_ worker: UnsafeMutableRawPointer) {
   let words = worker.assumingMemoryBound(to: UnsafeRawPointer?.self)
   precondition(words[0] != nil)
@@ -39,7 +85,8 @@ func exact_mac_calls_close(_ worker: UnsafeMutableRawPointer) {
 public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installIbexHTTP(worker) == worker }
 "#;
 
-fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
+/// The library and the folder its app files lie in.
+fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!(
         "exact-http-sender-{}-{:?}",
         std::process::id(),
@@ -48,7 +95,10 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
     std::fs::create_dir_all(&dir).unwrap();
     let (header, harness) = (dir.join("Links.h"), dir.join("Harness.swift"));
     std::fs::write(&header, HEADER).unwrap();
-    std::fs::write(&harness, HARNESS).unwrap();
+    let files = format!(
+        "func requestFiles() -> ExactAppFiles {{ ExactAppFiles(home: {dir:?}, mac: nil) }}\n"
+    );
+    std::fs::write(&harness, HARNESS.to_owned() + &files).unwrap();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let library = dir.join("http_sender.dylib");
     let out = std::process::Command::new("xcrun")
@@ -67,6 +117,9 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
         .args([
             &library,
             &manifest.join("native-views/HttpSender.swift"),
+            &manifest.join("native-views/HttpUpload.swift"),
+            &manifest.join("native-views/HttpDownload.swift"),
+            &manifest.join("image-pipeline/ExactAppFiles.swift"),
             &harness,
         ])
         .output()
@@ -76,11 +129,18 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let mut words = [std::ptr::null_mut::<c_void>(); 2];
+    let mut words = [std::ptr::null_mut::<c_void>(); 6];
     unsafe {
         let path = CString::new(library.to_str().unwrap()).unwrap();
         let handle = dlopen(path.as_ptr(), 2);
         assert!(!handle.is_null(), "the sender library loads");
+        let timeouts = dlsym(handle, c"exact_test_timeouts".as_ptr());
+        assert!(!timeouts.is_null());
+        let timeouts: unsafe extern "C" fn() -> bool = std::mem::transmute(timeouts);
+        assert!(
+            timeouts(),
+            "the sender must strip the stream marker and use the long timeout"
+        );
         let install = dlsym(handle, c"exact_test_install_http".as_ptr());
         assert!(
             !install.is_null(),
@@ -90,12 +150,20 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
         assert!(install(words.as_mut_ptr().cast()));
         assert!(
             words.iter().all(|w| !w.is_null()),
-            "the sender installed both callbacks"
+            "the sender installed its callbacks"
         );
         let sender = Sender {
             owner: Arc::downgrade(owner),
             start: std::mem::transmute::<*mut c_void, Start>(words[0]),
             control: std::mem::transmute::<*mut c_void, Control>(words[1]),
+            upload: Some(upload::Upload {
+                open: std::mem::transmute::<*mut c_void, upload::Open>(words[2]),
+                start: std::mem::transmute::<*mut c_void, upload::Start>(words[3]),
+            }),
+            download: Some(download::Download {
+                folder: Path::new(CStr::from_ptr(words[4].cast()).to_str().unwrap()).into(),
+                start: std::mem::transmute::<*mut c_void, Start>(words[5]),
+            }),
         };
         // The double refuses a second installation and records one close.
         assert!(!install(words.as_mut_ptr().cast()));
@@ -103,22 +171,23 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> Sender<()> {
             words[0].is_null(),
             "a refused installation leaked its worker"
         );
-        let _ = std::fs::remove_dir_all(&dir);
-        sender
+        (sender, dir)
     }
 }
 
-fn request(url: &str, host: &str, port: u16) -> HttpRequest {
+pub(super) fn request(url: &str, host: &str, port: u16) -> HttpRequest {
     HttpRequest {
         url: url.into(),
         origin: Origin::new("http", host, port),
         method: HttpMethod::Get,
         headers: vec![],
         body: vec![],
+        file: None,
+        streaming: false,
     }
 }
 
-fn accept(listener: &TcpListener) -> TcpStream {
+pub(super) fn accept(listener: &TcpListener) -> TcpStream {
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
     listener.set_nonblocking(true).unwrap();
     loop {
@@ -136,7 +205,7 @@ fn accept(listener: &TcpListener) -> TcpStream {
     }
 }
 
-fn read_head(socket: &mut TcpStream) -> String {
+pub(super) fn read_head(socket: &mut TcpStream) -> String {
     use std::io::{BufRead, BufReader};
     socket
         .set_read_timeout(Some(Duration::from_secs(5)))
@@ -148,6 +217,11 @@ fn read_head(socket: &mut TcpStream) -> String {
     }
     head
 }
+
+const COOKIES: [&str; 2] = [
+    "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly",
+    "b=2; SameSite=Lax",
+];
 
 fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
@@ -164,7 +238,9 @@ fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
                 .unwrap();
             let body = format!("{} {host}", socket.local_addr().unwrap().ip());
             let reply = format!(
-                "HTTP/1.1 200 OK\r\nX-Echo: {trace}\r\nContent-Length: {}\r\n\r\n{body}",
+                "HTTP/1.1 200 OK\r\nX-Echo: {trace}\r\nSet-Cookie: {}\r\nSet-Cookie: {}\r\nContent-Length: {}\r\n\r\n{body}",
+                COOKIES[0],
+                COOKIES[1],
                 body.len()
             );
             socket.write_all(reply.as_bytes()).unwrap();
@@ -177,11 +253,15 @@ fn swift_sender_honors_the_selected_address_and_heap_limit() {
     // Loading the Swift class twice registers duplicate names with the Objective-C runtime.
     let owner = Arc::new(HttpCalls::default());
     owner.issue(0, ());
-    let sender = load_sender(&owner);
+    let (sender, home) = load_sender(&owner);
     #[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
     cancellation_stops_a_hop_before_the_reply(&sender);
     each_hop_reaches_the_address_the_carrier_selected(&sender);
+    a_device_is_reached_through_loopback_and_its_refusal_is_told(&sender);
     response_headers_share_the_body_limit(&sender);
+    upload::tests::an_app_file_goes_out_in_parts(&sender, &owner, &home);
+    download::tests::a_reply_replaces_the_file_once_it_is_whole(&sender, &owner, &home);
+    let _ = std::fs::remove_dir_all(home);
     the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender);
 }
 
@@ -203,6 +283,11 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
                 .headers
                 .iter()
                 .any(|(name, value)| { name.eq_ignore_ascii_case("x-echo") && value == "a:b, c" }));
+            let cookies = response.headers.iter().filter_map(|(name, value)| {
+                name.eq_ignore_ascii_case("set-cookie")
+                    .then_some(value.as_str())
+            });
+            assert!(cookies.eq(COOKIES), "{:?}", response.headers);
             let mut body = String::new();
             response.body.read_to_string(&mut body).unwrap();
             assert_eq!(body, format!("{ip} {host}:{port}"), "{url}");
@@ -211,6 +296,31 @@ fn each_hop_reaches_the_address_the_carrier_selected(sender: &Sender<()>) {
     for server in servers {
         server.join().unwrap();
     }
+}
+
+/// A relay on the device's address could not be bound, and one on this machine's address would be
+/// open to the network and closed to App Transport Security.
+fn a_device_is_reached_through_loopback_and_its_refusal_is_told(sender: &Sender<()>) {
+    let refusal = |ip: Ipv4Addr, port| {
+        let request = request(
+            &format!("http://speaker.example:{port}/"),
+            "speaker.example",
+            port,
+        );
+        match sender.send_hop(&request, ip.into(), &mut |_| Ok(())) {
+            Err(CarrierError::Transport(why)) => why,
+            other => panic!("{:?}", other.map(|reply| reply.status)),
+        }
+    };
+    // No machine has a route to this address (RFC 1122 §3.2.1.3).
+    let why = refusal(Ipv4Addr::new(0, 0, 0, 9), 1400);
+    assert!(why.starts_with("No route to host"), "{why}");
+    let port = {
+        let closed = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        closed.local_addr().unwrap().port()
+    };
+    let why = refusal(Ipv4Addr::LOCALHOST, port);
+    assert!(why.starts_with("Connection refused"), "{why}");
 }
 
 fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender: Sender<()>) {
@@ -267,9 +377,8 @@ fn the_carrier_stops_a_response_past_its_headroom_while_the_server_sends(sender:
     );
 }
 
-#[test]
-fn https_names_use_the_relay_unless_the_system_bypasses_it() {
-    // Return the request head in place of a response so this check does not need a TLS identity.
+// Return the request head in place of a response so the test needs no TLS identity.
+fn captured_head(hop: &HttpRequest) -> String {
     unsafe extern "C" fn capture(
         head: *const u8,
         len: usize,
@@ -282,32 +391,97 @@ fn https_names_use_the_relay_unless_the_system_bypasses_it() {
         std::ptr::null_mut()
     }
     unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
-    let mut hop = request("https://localhost/", "localhost", 443);
-    hop.origin.scheme = "https".into();
     let owner = Arc::new(HttpCalls::default());
     owner.issue(0, ());
     let sender = Sender {
         owner: Arc::downgrade(&owner),
         start: capture,
         control,
+        upload: None,
+        download: None,
     };
-    let Err(CarrierError::Transport(head)) =
-        sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()))
-    else {
-        panic!("expected captured request or refusal")
-    };
+    match sender.send_hop(hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(())) {
+        Err(CarrierError::Transport(head)) => head,
+        _ => panic!("expected captured request or refusal"),
+    }
+}
+
+#[cfg(feature = "data-actor")]
+#[test]
+fn only_a_streaming_reply_without_a_download_gets_the_stream_marker() {
+    let mut hop = request("http://127.0.0.1/", "127.0.0.1", 80);
+    assert!(captured_head(&hop).starts_with("http://"));
+    hop.streaming = true;
+    assert!(captured_head(&hop).starts_with("stream\nhttp://"));
+}
+
+#[test]
+fn https_names_use_the_relay_unless_the_system_bypasses_it() {
+    let mut hop = request("https://localhost/", "localhost", 443);
+    hop.origin.scheme = "https".into();
+    let head = captured_head(&hop);
     assert!(head.contains("loopback IP"), "{head}");
     hop.origin.host = "api.example.test".into();
     hop.url = "https://api.example.test/".into();
-    let Err(CarrierError::Transport(head)) =
-        sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()))
-    else {
-        panic!("expected captured request or refusal")
-    };
+    let head = captured_head(&hop);
     let port = head
         .strip_prefix("https://api.example.test/\nGET\n")
         .unwrap();
     assert_ne!(port.parse::<u16>().unwrap(), 0);
+}
+
+#[test]
+fn streamed_replies_use_the_long_transfer_when_installed() {
+    unsafe extern "C" fn ordinary(
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        event(out, 3, 0, b"ordinary".as_ptr(), 8);
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn long(
+        head: *const u8,
+        len: usize,
+        _: *const u8,
+        _: usize,
+        out: *const c_void,
+        event: Event,
+    ) -> *mut c_void {
+        let bytes = std::slice::from_raw_parts(head, len);
+        let name = if bytes.starts_with(b"http://") {
+            "long"
+        } else {
+            "unexpected prefix"
+        };
+        event(out, 3, 0, name.as_ptr(), name.len());
+        std::ptr::null_mut()
+    }
+    unsafe extern "C" fn control(_: *mut c_void, _: bool) {}
+    let owner = Arc::new(HttpCalls::default());
+    owner.issue(0, ());
+    let sender = Sender {
+        owner: Arc::downgrade(&owner),
+        start: ordinary,
+        control,
+        upload: None,
+        download: Some(download::Download {
+            folder: Path::new("/").into(),
+            start: long,
+        }),
+    };
+    let mut hop = request("http://127.0.0.1/", "127.0.0.1", 80);
+    for (streaming, expected) in [(false, "ordinary"), (true, "long")] {
+        hop.streaming = streaming;
+        let sent = sender.send_hop(&hop, Ipv4Addr::LOCALHOST.into(), &mut |_| Ok(()));
+        let Err(CarrierError::Transport(started)) = sent else {
+            panic!("each start answers with its name")
+        };
+        assert_eq!(started, expected);
+    }
 }
 
 #[test]

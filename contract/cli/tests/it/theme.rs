@@ -197,6 +197,32 @@ fn a_theme_is_checked_where_it_is_declared() {
     assert!(format!("{:?}", contract::compile(&src).unwrap_err()).contains("forma-unknown-token"));
 }
 
+#[test]
+fn a_reserved_token_name_hides_no_other_fault() {
+    let src = "theme
+  red = \"#c8102e\"
+  ink = \"light-dark(#111, #eee)\"
+  panel = \"red\"
+
+component App
+  view
+    column background-color=\"panel\" border=\"1px solid ink\"
+      text \"One\" color=\"ink\"
+      text \"Two\" color=\"red\"
+      text \"Three\" color=\"inkk\"
+";
+    let errors = contract::check_path_source(std::path::Path::new("app.contract"), src);
+    let errors = errors.diagnostics.iter().map(|d| &d.error);
+    let errors: Vec<_> = errors
+        .filter(|e| !e.is_warning())
+        .map(|e| (e.id.as_str(), e.span.line))
+        .collect();
+    assert_eq!(
+        errors,
+        [("forma-name-reserved", 2), ("forma-unknown-token", 11)]
+    );
+}
+
 /// A role the theme replaces is replaced where the kernel resolves it: its
 /// own defaults (unsaid text is `CanvasText`) and what crosses to a host,
 /// not only a row naming it. A plan without the override puts it back.

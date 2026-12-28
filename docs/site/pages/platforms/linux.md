@@ -10,13 +10,15 @@ The Linux host is an alpha. It shows an app in a window on Wayland or X11, for L
 exact check linux
 ```
 
-For example, a keyframe animation produces this message.
+For example, a sound produces this message.
 
 ```text
-Linux alpha supports static controls without tools, embedded surfaces, sounds or animations
+Linux alpha supports static controls without tools, embedded surfaces or sounds
 ```
 
-Linux also refuses `looks` declarations and radio buttons. The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time and file inputs. See [forms and events](../interactions.md) for examples.
+Linux also refuses `input type="radio"`. For one choice among several, use a [`select`](../controls.md#switches-pickers-and-radio-buttons). An [`:active` look](../styles.md#states) can set `background-color`, `opacity` and `scale`. Linux refuses `color` and `cursor` there.
+
+The presenters below support text fields, buttons, progress bars, selects, checkboxes, switches, sliders and date, time, color and file inputs. See [forms and events](../interactions.md) for examples.
 
 ## Install the tools
 
@@ -29,7 +31,7 @@ sudo apt install build-essential pkg-config libgtk-4-dev
 Follow [Install Exact](../start.md#install-exact). The `exact` command looks beside itself for programs called presenters, which show the app. Install the core presenters from the clone.
 
 ```sh
-cargo install --locked --profile linux --path host/linux --features local,sends,commands,script,wayland-desktop --bins
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wayland-desktop --bins
 ```
 
 The `linux` profile makes the presenters smaller, and an app with a smaller presenter opens sooner the first time it runs. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
@@ -41,6 +43,28 @@ An app with [translations](../contract.md#translated-text), `exactTime()` or a c
 ```sh
 cargo install --locked --profile linux --path host/linux --features commands,wall-clock --bin exact-linux-timed-facts --bin exact-linux-timed-commands
 ```
+
+If it also makes requests or has sample rows, it needs core presenters with the `wall-clock` feature. Install them again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,wall-clock,wayland-desktop --bins
+```
+
+Requests and sample rows do not work beside `exactDelivery()` on Linux. An app that reads `exactDelivery()` together with [`exactPage()`](../../../@main/modules/BUILTINS.md), or that has a status item, needs `exact-linux-timed-commands` too.
+
+An app with [drag and drop](../interactions.md#drag-and-drop) needs presenters with the `transfers` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,transfers,wayland-desktop --bins
+```
+
+An app that [follows a declared stream](../../../@main/web/DATA.md#follow-a-declared-stream) needs presenters with the `event-streams` feature. For a [WebSocket](../../../@main/contract/reference/docs/recipes/socket-ticket.md), write `socket-streams` in its place, which reads both. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,event-streams,wayland-desktop --bins
+```
+
+The feature enlarges every app you build. Leave it out if none of your apps declares a stream. For an app with an account, add `account` to the features. Its stream can [send the sign-in credential](../../../@main/web/DATA.md#follow-a-declared-stream).
 
 An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
 
@@ -55,13 +79,202 @@ exact build linux
 
 Add `--release` to also write a Debian package, `<app.id>_<version>_amd64.deb`, with `libgtk-4-1` 4.14 or later and `libc6` 2.39 or later as its base dependencies (optional features such as symbols, camera, accounts, Vulkan or updates add extra packages). Pass `--version` with a dotted numeric version to set the `.deb` version; `--build-number` also needs `--release` and is only accepted when the app reads `exactDelivery.buildNumber`.
 
-On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window. Fields without a background color and buttons without `appearance="none"` take the platform's look, so they also need GTK. To compare the two, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
+On Wayland, an app built with the `wayland-desktop` presenters draws its own window when it uses only boxes, text, pictures, vertical scrolling, plain text fields and buttons that set `appearance` to `none`. This keeps long lists and window resizing smooth. Every other app, and any app on X11 or in `exact dev linux`, opens in a GTK window.
+
+An app also opens in GTK if it has a field without a background color, a button without `appearance="none"`, a `symbol:` picture outside a paragraph, an `:active` look or `-exact-press-opacity`. A `:hover` or `:focus-visible` look does the same, unless it sets only `box-shadow` or `outline`. To compare the two windows, start a built app with `EXACT_WAYLAND=gtk`, which always uses GTK.
 
 A built or installed app keeps its data, including root state declared with `persist`, in `exact/apps/<app.id>` under `$XDG_DATA_HOME` (or `$HOME/.local/share` when that is unset), and `exact dev linux` keeps a separate directory at `exact/dev/<app.id>`.
 
 To [save a small value](../data.md#save-a-small-value) with `persist`, set `app.id` in `app.json`. If the window title warns that settings won’t be saved, use the first copy you opened. If only one copy is open, check the error in the terminal. Set `XDG_DATA_HOME` or `HOME` to an absolute path and make sure the app can open its private settings directory.
 
 Collections, canvas drawers, game trials and signed updates use separate runners that start with the declared value on each launch. With a collection, a language chosen with [`setLocale`](../contract.md#translated-text) lasts for the session. Canvas drawers, game trials and signed updates refuse that command.
+
+An app with [a canvas that its own Rust and shaders draw](../../../../contract/reference/docs/recipes/gpu-module.md#build-for-linux) needs presenters with the `surfaces` feature. `exact build linux` then writes `surface.so` beside `app`; keep the two together.
+
+## Put an icon in the panel
+
+Write `-exact-menu="status"` on a button to show it as an icon in the desktop's panel instead of in the page:
+
+```contract
+component App:
+  state muted = false
+  action show:
+    focus()
+  action done:
+    hideWindow()
+  action mute:
+    muted = !muted
+  view:
+    column:
+      button -exact-menu="status" aria-label="Utility" title="Utility is running" popovertarget="tools" press=show:
+        image "symbol:star"
+      column id="tools" popover="auto" role="menu":
+        button press=mute popovertarget="tools" popovertargetaction="hide" aria-checked=muted:
+          text "Mute"
+        hr
+        button press=show popovertarget="tools" popovertargetaction="hide":
+          text "Open"
+      button press=done:
+        text "Done"
+```
+
+A click on the icon runs `press`. A right click opens the menu that `popovertarget` names, and so does a click when the button has no `press`. The menu holds buttons and `hr` lines, and shows `disabled` and `aria-checked`. Its last row, **Quit**, ends the app. To write your own, leave it out with `-exact-menu-remove="status-quit"` on the root view and add a button that calls `close()`. It closes the window that has the icon, and the app ends when its last window closes. The panel decides how a click opens the menu and whether it shows the `title` as a tooltip.
+
+The icon is the button's first `image` or `svg`. A symbol such as `star-fill`, `search` or `settings` comes from the desktop's icon theme. Other symbols and an `svg` with `currentColor` are black on a light desktop, and white on a dark one and on GNOME.
+
+While a panel shows the icon, closing the window hides it and `hideWindow()` works. KDE Plasma, Cinnamon and Xfce show such icons, and Ubuntu's GNOME does too. GNOME on other systems needs the [AppIndicator extension](https://extensions.gnome.org/extension/615/appindicator-support/). On a desktop that shows no icon, closing the window ends the app, `hideWindow()` leaves the window open and prints the reason in the terminal, and the rest of the app works. If the panel stops while the window is hidden, the window comes back. Keep the menu's actions in the page as well, because some people never see the icon.
+
+A person who opens the app again gets the window that is already open, also when it is hidden. The new process then ends. If the app is already running, a launch with `--url` is refused. This holds for each built executable by itself, and not in `exact dev linux`.
+
+To show that something waits, call [`setAppBadge`](../../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon). The panel then marks the icon with the number until you call `clearAppBadge()`.
+
+The item belongs to the window that the launch opens, and only that window can hide. In an app with an account, the icon changes to that of the next screen when a person signs in or out or the account locks, and a hidden window shows itself then. An app with Rust queries, live activities, signed updates, server regions or a game cannot have a status item on Linux.
+
+An app with a status item needs presenters with the `tray` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,tray,wayland-desktop --bins
+```
+
+For an app with a collection, add `origin` to the features, and for one with an account add `account`. An app with Rust packages needs no other presenter, because `exact build` compiles its window and links the item.
+
+It adds about 85 KB to every app you build that opens a window with commands. Leave it out if none of your apps has a status item.
+
+## Start a command-line tool
+
+An app can run a program that is installed on the computer, such as `git`, and show its output line by line. Install the `process` module and [name the programs in `app.json`](../../../@main/modules/AUTHORING.md#run-a-command-line-tool).
+
+## Show a page in an iframe
+
+An `iframe` shows an HTML file of the app, a `data:text/html` source or a page of the web between the native elements.
+
+```contract
+component App:
+  state said = "Nothing yet"
+  action heard(text: string):
+    said = text
+  action greet:
+    postMessage("Hello", "deck")
+  action again:
+    reload("status")
+  view:
+    column:
+      iframe src="/deck/index.html" id="deck" sandbox="allow-scripts" message=heard width="100%"
+      text said
+      button "Greet" press=greet
+      iframe src="https://status.example.com/" id="status" sandbox="allow-scripts" width="100%" height=300
+      button "Load again" press=again
+```
+
+- A document of the app needs `sandbox=""`, or `sandbox="allow-scripts"` with a `message` action. Without a `height`, the `iframe` is as tall as its document. The document loads nothing from the web. All HTML files together can have 4 MB.
+- A document sends a text to the app with `parent.postMessage(text, "*")`. A text from `postMessage` in the app arrives as a `message` event in the document. `close` runs once, when the document calls `window.close()` or its process ends, and no message follows it. The limits are those [on Windows](windows.md#exchange-messages-with-a-document).
+- A page of the web needs an `https://` address. It runs scripts only with `allow-scripts`. Give the `iframe` a `height`.
+- `load` runs once each time the page has loaded. It does not run for a page that the server answers with an error, such as 404.
+- A page of the web stays on its own site, which is the first one that answers, until the app takes it to another one. Its server can send the `iframe` on to another `https://` address, and not to an `http://` one. A link that the person presses and that leads elsewhere opens in their browser, also from a document of the app. A page saves no file and reads no file of the computer.
+- A page of the web sends a form only with `allow-forms` in its `sandbox`, and only to its own site. With `allow-popups`, a link with `target="_blank"` and a `window.open` that the person asked for open in their browser. The page gets no access to that window.
+- All pages of the app share one private session, which ends with the app. To keep the cookies and storage of a web page, add `allow-same-origin` to its `sandbox` and set `app.id` in `app.json`.
+- Tab goes to each link and field of the page and then out of it, also with `sandbox=""`. Enter opens a link. The wheel scrolls the app while the pointer is over a document that shows in full.
+
+An app can move a page of the web and follow where it goes, as the page of a browser tab:
+
+- `navigate("status", address)` goes to any `http://` or `https://` address, or to `about:blank`. The page then stays on the site that answers. If the address fails, or is of another kind, the page and its history stay as they are.
+- `traverseHistory("status", -1)` goes back a page and `1` goes forward, if there is one. `stopLoading("status")` stops a page that is on its way. A new `src` starts with an empty history.
+- `currententrychange`, `navigatesuccess`, `navigateerror` and `navigate` tell the app where the page is, its title, whether it can go back or forward, why it failed and which link the person follows. [Frames and canvases](../contract-grammar.md#frames-and-canvases) has an example. The page cannot tell that the app listens. The app gets each address whole, with what its query carries.
+
+The check refuses these commands and events in an app whose `iframe` elements show only its own documents. An app with a collection, an account, Rust packages or queries, live activities, `exactDelivery()`, signed updates, server regions or a game cannot have an `iframe` on Linux.
+
+An app with an `iframe` needs presenters with the `reader` feature. Install the core presenters again with it:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,reader,wayland-desktop --bins
+```
+
+Pages appear through WebKitGTK, which the app opens with its first `iframe`. A `.deb` of the app installs it. To run the app in another way, install these packages:
+
+| System | Packages |
+| --- | --- |
+| Debian 13, Ubuntu 24.04 or later | `libwebkitgtk-6.0-4 bubblewrap xdg-dbus-proxy` |
+| Fedora | `webkitgtk6.0` |
+
+If WebKitGTK is not installed, the place of the `iframe` names the package, the terminal prints the same line once, and the rest of the app works.
+
+WebKitGTK runs pages in a sandbox. Ubuntu 24.04 lets a program start one only with an AppArmor profile. The `.deb` installs a profile for its app. Without one, as in an app that you copy to a folder or run with `exact dev linux`, the place of the `iframe` says that the system stops the sandbox, and shows no page. To allow it, save this as `/etc/apparmor.d/notes`, with the path of your app:
+
+```text
+abi <abi/4.0>,
+include <tunables/global>
+
+profile notes /opt/notes/app flags=(unconfined) {
+  userns,
+}
+```
+
+Then load it, and open the app again:
+
+```sh
+sudo apparmor_parser -r /etc/apparmor.d/notes
+```
+
+A new build is in a new folder. For the builds of a project in the folder `notes` of your home folder, write the path `@{HOME}/notes/target/exact-linux/*/*/app`. The profile restricts nothing, and other programs keep the rule of the system.
+
+## Draw an app into your own program's picture
+
+A Rust program can draw an app's pictures into a frame of its own, for example to lay graphics over live video. The `frames` feature of the `exact-linux` crate gives it the pixels in memory, with a clear background. No window, display server or GPU is needed.
+
+```rust
+use exact_linux::frames::{Frames, Size};
+use std::time::Duration;
+
+let app = contract::compile(source).map_err(|error| error.to_string())?;
+let mut frames = Frames::open(app, Size { width: 1920, height: 1080, scale: 1.0 })?;
+frames.advance(Duration::from_millis(20))?;
+let frame = frames.frame();
+```
+
+`frame.pixels` holds premultiplied BGRA in rows of `frame.stride` bytes, and what the app does not paint is clear. `frame.damage` is the rectangle that changed since the last call, or `None`. The app's clock moves only with `advance`, so the same steps give the same bytes on one computer. `frames.surround` sets what the app finds around it: the time of day, the time zone, dark or light, and reduced motion.
+
+The CPU draws the picture. A program that composites on a GPU uploads it to a texture of its own. With a 900 by 140 pixel caption over a clear 1920 by 1080 frame, a step in which one number changes takes about 0.7 ms on one core of a laptop processor, and a step in which nothing changes takes less than 0.01 ms.
+
+Frames show boxes, text, images, buttons, boxes that scroll up and down, and dialogs, and animate `opacity`, `translate`, `scale`, `rotate` and `background-color`. A ticker moves smoothly between pixels. `Frames::open` refuses an app that needs more, and names what to remove. [The host's README](https://github.com/expo/exact/blob/main/host/linux/README.md#draw-an-app-into-your-own-frame) has a complete program and the rest of the interface: surroundings, presses, scrolling, keys, routes, actions, images and data.
+
+The round corners of a box blend into your picture. When someone presses a link to another site, `frames.take_links()` gives your program its address to open. A link to one of the app's routes goes there in the frame.
+
+## Show large photos
+
+An `image` can show a JPEG straight from a phone or a camera, from the web, from the app's package or from a file that the person chose. Nothing needs to be set. Linux reads it at 1/2, 1/4 or 1/8 of its size, the smallest that still covers the box on the display, and reads it again when the box grows. The layout keeps the size of the original, and the photo is turned as the camera recorded. A file name such as `IMG_0001.JPG` can keep its case, and records that the camera appended to the photo do no harm.
+
+| Picture | Largest file | Most pixels |
+| --- | --- | --- |
+| Baseline JPEG, the usual kind, in color or gray | 32 MiB | 64 megapixels |
+| Progressive or CMYK JPEG, PNG and static WebP | 8 MiB | 4 megapixels |
+
+A picture above 4 megapixels uses at most 8 megapixels in the window, so a larger box stretches it. The build reduces a photo in the app's package to at most 4 megapixels, and all packaged pictures share 16 MiB and 8 megapixels.
+
+When a picture cannot be shown, its `error` action runs once. The action's `string` parameter names the limit that the picture exceeds, and `exact dev linux` prints the same reason.
+
+## Show a picture that a module saved
+
+A function of a [native module](../../../@main/modules/AUTHORING.md) can save a picture under its context's `data_dir()` and answer the address `app:/data/modules/<name>/<file>`. Declare the function with `read`:
+
+```contract modules/snapshots/module.contract
+module:
+  read still(number: number) -> string
+```
+
+Use the answer as the source of an `image`:
+
+```contract
+use still from "local/snapshots"
+
+component App:
+  resource shot = still(number=1) as shape string else empty()
+  view:
+    main:
+      if shot != "":
+        image shot alt="Camera still"
+```
+
+The file can be a PNG, a JPEG or a still WebP of up to 32 MiB, 16 megapixels and 8192 pixels on a side, or a [HEIC or AVIF photo](#show-heic-and-avif-photos) within the limits of a packaged one. All pictures in a window share 16 megapixels, and one that gives way to another counts until the other is there. Save small copies for a grid, and pictures of up to 8 megapixels for a viewer. Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
 
 ## Show HEIC and AVIF photos
 
@@ -116,6 +329,8 @@ In `live` mode, the app can check for an update with `deliveryCheck()` and switc
 
 To carry state across live updates, map each transferable root `state` name to a unique, nonblank ID of at most 128 UTF-8 bytes, such as `"slots": { "filter": "filter.v1" }`. Keep the ID stable while the value has the same meaning.
 
-Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()` and `setScheme(mode)`. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
+An update brings no font files. A live update can use the installed [`font` declarations](../styles.md#bundled-fonts) in other lists of families, and its text has them as soon as it shows. To add a font file, install a new build. A drawing app with other fonts or lists of families shows them at its next start.
+
+Linux updates exclude collections, `app.ts` and `app.ibc`. Ordinary GTK apps must be self-contained Contract apps without a Rust query worker. Live mode requires `exactDelivery()` and allows optional `exactViewport()` reads. The allowed commands are `deliveryCheck()`, `deliveryActivate()`, `setScheme(scheme)` and `setMode(axis, value)`. A live update keeps the scheme, and each [mode](../forma.md) that the new release still declares. Linux drawing apps build their own presenter, keep `"slots": {}` in live mode and can also call `reload()`.
 
 Run `exact check linux` on any computer. On Linux x86-64 with GTK 4, inspect the plan with `exact build linux --release --plan --json`, then run `exact build linux --release`. Save the build's copy of `delivery.json` for [checking and staging updates](../../../@main/toolchain/guides/app.md#check-one-pair-of-updates). It identifies the installed presenter and embedded app.

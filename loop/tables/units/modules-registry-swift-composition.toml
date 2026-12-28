@@ -6,6 +6,7 @@ readings_ms = [1499, 1316, 1341, 1361, 1365]
 gate = true
 
 paths = [
+    "modules/apple-runtime/ExactAudioHold.swift",
     "modules/apple-runtime/ExactModules.swift",
     "modules/registry/Cargo.toml",
     "modules/registry/src",

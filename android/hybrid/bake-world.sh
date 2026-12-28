@@ -1,7 +1,4 @@
 printf '%s' "$world_game" > "$stage/assets/world.name"
-if [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
-    eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
-fi
 world_manifest=$(sed -n 's/^world_manifest=//p' "$stage/world-table.meta")
 world_baker=$(sed -n 's/^world_baker=//p' "$stage/world-table.meta")
 shaders="$stage/assets/$world_game.shaders"

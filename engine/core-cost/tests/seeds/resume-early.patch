@@ -1,13 +1,13 @@
-# test: exact-core-cost column_edits resuming_a_column_one_list_length_early_is_refused
-# expect: tail insert LayoutCounters
+# test: exact-core-cost column_edits a_late_edit_matches_a_whole_layout_for_less_work
+# expect: late edit LayoutCounters
 --- a/layout/api/src/incremental/children.rs
 +++ b/layout/api/src/incremental/children.rs
-@@ -249,7 +249,7 @@ impl SavedChildren<'_> {
+@@ -446,7 +446,7 @@ impl SavedChildren<'_> {
              return None;
          }
          let len = self.tree.children(self.node).len();
 -        let first = mark.first.min(len);
 +        let first = 0;
-         let old = arena.get(mark.fragment);
+         let old_children = arena.with(mark.fragment, |old| old.children.clone());
          // With as many children as it had, a column is written over its kept list, and
          // otherwise after the children that stand before its first change.

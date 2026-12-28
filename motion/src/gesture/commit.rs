@@ -24,6 +24,10 @@ pub const COMMIT_WIRE_LONG_PRESS: u32 = 15;
 pub const COMMIT_WIRE_PAN_RELEASE: u32 = 16;
 /// Native scene wire ID for `NativeEvent::ReorderDrop`.
 pub const COMMIT_WIRE_REORDER_DROP: u32 = 17;
+/// Native scene wire ID for `NativeEvent::Pinch`.
+pub const COMMIT_WIRE_PINCH: u32 = 77;
+/// Native scene wire ID for `NativeEvent::PinchRelease`.
+pub const COMMIT_WIRE_PINCH_RELEASE: u32 = 78;
 /// Maximum UTF-8 byte length of a serialized `ReorderDrop` payload (`LLP 1215.004` D2).
 pub const REORDER_DROP_MAX_PAYLOAD_BYTES: usize = 1024;
 
@@ -100,6 +104,8 @@ pub enum GestureCommitKind {
     },
     /// Drag-to-reorder drop commit (`reorderdrop(item, before, ReorderEvent)`, `LLP 1215.004`).
     ReorderDrop(Box<ReorderDropCommit>),
+    /// Two fingers moved in a pinch, or ended it (`pinch(scale, x, y)`, `pinchrelease(scale, x, y)`).
+    Pinch(super::PinchCommit),
 }
 
 /// One committed gesture outcome bound to `node` (`LLP 1215.003` D2).
@@ -140,6 +146,8 @@ impl GestureCommitKind {
             Self::DoubleTap { .. } => COMMIT_WIRE_DOUBLE_TAP,
             Self::LongPress => COMMIT_WIRE_LONG_PRESS,
             Self::PanRelease { .. } => COMMIT_WIRE_PAN_RELEASE,
+            Self::Pinch(pinch) if pinch.parts().1 => COMMIT_WIRE_PINCH_RELEASE,
+            Self::Pinch(_) => COMMIT_WIRE_PINCH,
             Self::ReorderDrop(_) => COMMIT_WIRE_REORDER_DROP,
         }
     }
@@ -164,6 +172,10 @@ impl GestureCommitKind {
             Self::DoubleTap { x, y } => write!(out, "{x},{y}"),
             Self::DetentRelease { target, velocity } => write!(out, "{target},{velocity}"),
             Self::HeightRelease { height, velocity } => write!(out, "{height},{velocity}"),
+            Self::Pinch(pinch) => {
+                let ([scale, x, y], _) = pinch.parts();
+                write!(out, "{scale},{x},{y}")
+            }
             Self::PanRelease {
                 vx,
                 vy,
@@ -197,6 +209,10 @@ impl GestureCommitKind {
             Self::DetentRelease { target, velocity } => target.is_finite() && velocity.is_finite(),
             Self::PanRelease { vx, vy, dx, dy, .. } => {
                 [vx, vy, dx, dy].iter().all(|v| v.is_finite())
+            }
+            Self::Pinch(pinch) => {
+                let (values, _) = pinch.parts();
+                values.iter().all(|v| (*v as f32).is_finite()) && values[0] as f32 > 0.0
             }
             Self::HeightRelease { height, velocity } => {
                 height.is_finite()
@@ -424,13 +440,6 @@ pub(crate) fn apply_recognizer_event(
             GestureEventKind::Ended => {
                 let (vx, vy) = (clamp_vel(velocity[0]), clamp_vel(velocity[1]));
                 if let Some(start) = active.take() {
-                    let _ = engine.advance(now_s);
-                    let _ = engine.observe(Change {
-                        node,
-                        property: Property::Translate,
-                        value: Value::new(0.0, 0.0),
-                        velocity: None,
-                    });
                     let _ = engine.end_hold_with_fallback(
                         start.token,
                         now_s,
@@ -442,7 +451,7 @@ pub(crate) fn apply_recognizer_event(
                     push_life(
                         out,
                         GestureEventKind::Ended,
-                        Some(Value::new(0.0, 0.0)),
+                        engine.target(node, Property::Translate),
                         [vx, vy],
                     );
                 }
@@ -464,7 +473,7 @@ pub(crate) fn apply_recognizer_event(
                 push_life(out, GestureEventKind::Cancelled, None, [0.0, 0.0]);
             }
         },
-        _ => {}
+        _ => super::pinch::report(&ev, out),
     }
     Ok(())
 }

@@ -254,6 +254,79 @@ fn literal_shortcuts_name_the_bad_chord_and_the_allowed_modifiers() {
 }
 
 #[test]
+fn a_controller_button_is_a_chord_only_where_a_host_hears_it() {
+    let dir = app("gamepad", None);
+    let path = dir.join("app.contract");
+    let write = |keys: &str| {
+        let source = format!(
+            "component App:\n  view:\n    Grade(name=\"Good\", keys=\"{keys}\")\ncomponent Grade(name: string, keys: string):\n  view:\n    button name aria-keyshortcuts=keys\n"
+        );
+        std::fs::write(&path, source).unwrap();
+    };
+    write("3 GamepadA GamepadDPadLeft");
+    contract::compile_path(&path).unwrap();
+    for host in ["web", "ios", "macos", "linux"] {
+        contract::compile_path_ported_for_target(&path, host).unwrap();
+    }
+    let refusal = |host: Option<&str>| {
+        let problems = match host {
+            Some("terminal") => contract::compile_path_terminal(&path).err(),
+            Some(host) => contract::compile_path_ported_for_target(&path, host).err(),
+            None => contract::compile_path(&path).err().map(|e| vec![e]),
+        };
+        problems.expect("refused shortcut")[0].to_string()
+    };
+    for (host, name) in [
+        ("android", "Android"),
+        ("windows", "Windows"),
+        ("terminal", "A terminal"),
+    ] {
+        let message = refusal(Some(host));
+        for part in ["`GamepadA`", name, "by platform"] {
+            assert!(message.contains(part), "{host}: {message}");
+        }
+    }
+    for handlers in [
+        "keydown=change keyup=change",
+        "keyup=change",
+        "keycapture=change",
+    ] {
+        std::fs::write(
+            &path,
+            format!(
+                r#"component App:
+  state hint = ""
+  action change(key: string):
+    hint = key
+  view:
+    button "Hint" aria-keyshortcuts="GamepadRightShoulder" {handlers}
+"#
+            ),
+        )
+        .unwrap();
+        for host in ["ios", "macos"] {
+            contract::compile_path_ported_for_target(&path, host).unwrap();
+        }
+        for host in ["web", "linux"] {
+            let message = refusal(Some(host));
+            for part in ["GamepadRightShoulder", "keydown", "press"] {
+                assert!(message.contains(part), "{host}: {message}");
+            }
+        }
+    }
+    for (keys, part) in [
+        ("GamepadStart", "GamepadMenu"),
+        ("gamepadA", "GamepadA"),
+        ("Shift+GamepadA", "without a modifier"),
+    ] {
+        write(keys);
+        let message = refusal(None);
+        assert!(message.contains(part), "{keys}: {message}");
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn windows_reservations_and_game_bindings_see_the_command_key() {
     let dir = app(
         "keys",

@@ -92,3 +92,31 @@ fn a_pass_pins_its_generation_and_an_invalid_face_never_falls_back() {
         ));
     }
 }
+
+#[test]
+fn like_buttons_keep_separate_receipts_at_each_text_size() {
+    use exact_core::layout_seam::measured_button_size;
+    let calls = Rc::new(Cell::new(0));
+    let count = calls.clone();
+    let metrics = ButtonMetrics::new(1, move |request| {
+        count.set(count.get() + 1);
+        let [style, size] = request.configuration;
+        assert_eq!(style, 4);
+        let height = match size {
+            3 => 48.,
+            n if n == measured_button_size(3, 7) => 42.,
+            n if n == measured_button_size(3, 4) => 34.,
+            _ => panic!("unexpected size {size}"),
+        };
+        [64., height, height - 10.]
+    });
+    for (limit, height) in [(0, 48), (7, 42), (4, 34), (7, 42), (0, 48)] {
+        let size = measured_button_size(3, limit);
+        let leaf =
+            ButtonLeaf::try_new([4, size], metrics.clone(), "1×".into(), None, None).unwrap();
+        let answer = leaf.measure([None; 2]).unwrap();
+        assert_eq!(answer.size[1], pt(height));
+        assert_eq!(answer.baseline, Some(pt(height - 10)));
+    }
+    assert_eq!(calls.get(), 6, "natural and minimum once per size");
+}

@@ -1,0 +1,65 @@
+# Draws the uniform renderer's pages on a GPU. Its own workspace, because the root one links
+# no GPU executor.
+[workspace]
+resolver = "2"
+
+[package]
+name = "exact-uniform-checks"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-uniform = { path = ".." }
+exact-uniform-text = { path = "../text" }
+exact-core-engine = { path = "../../engine/core-engine", features = ["development"] }
+exact-core-layout = { path = "../../engine/core-layout" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-engine-api = { path = "../../engine/api" }
+exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+exact-painted = { path = "../../painted" }
+exact-plan = { path = "../../plan" }
+exact-scene = { path = "../../scene" }
+exact-vector = { path = "../../vector" }
+png = "0.18"
+
+[[example]]
+name = "scroll"
+path = "scroll/uniform.rs"
+
+[[example]]
+name = "page"
+path = "page/main.rs"
+
+[target.'cfg(target_os = "android")'.dev-dependencies]
+exact-uniform-android = { path = "../android" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+exact-gpu-bake = { path = "../../gpu/bake", features = ["vulkan"] }
+exact-gpu-vulkan = { path = "../../gpu/vulkan" }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+exact-uniform-apple = { path = "../apple" }
+exact-gpu-bake = { path = "../../gpu/bake" }
+exact-gpu-metal = { path = "../../gpu/metal" }
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSColor", "NSGraphics", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGColor", "CGColorSpace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSDictionary", "NSRunLoop", "NSString", "std"] }
+objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLCommandBuffer", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CADisplayLink", "CAFrameRateRange", "CALayer", "CAMediaTimingFunction", "CAMetalLayer", "CARenderer", "CATransaction", "CATransform3D", "CABase", "objc2-core-foundation", "objc2-core-graphics", "objc2-core-video", "objc2-metal"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }
+
+# These compute pictures a pixel at a time.
+[profile.dev.package.exact-uniform]
+opt-level = 2
+[profile.dev.package.exact-uniform-checks]
+opt-level = 2
+[profile.dev.package.exact-uniform-text]
+opt-level = 2

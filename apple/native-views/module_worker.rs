@@ -1,5 +1,9 @@
 //! The thread that runs an app's Rust provider (LLP 1172.008.003 D3). The build compiles this
 //! file into the provider's own crate, whose lock belongs to the app, so it uses only `std`.
+#![allow(unexpected_cfgs)]
+#[cfg(exact_streams)]
+include!("reader.rs");
+
 use super::{
     json,
     module::{Context, Module, Service},
@@ -16,17 +20,15 @@ use std::{
     thread,
 };
 
-/// The call that runs and those that wait for it.
-const CAPACITY: usize = 32;
-
 pub const ANSWERED: u32 = 0;
 pub const REFUSED: u32 = 1;
-pub const BUSY: u32 = 2;
 
 pub type Answer = unsafe extern "C" fn(*mut c_void, u32, *const u8, usize);
 
 /// Swift's end of one call. It gets one answer, even when the call never runs.
 pub struct Reply {
+    #[cfg(exact_streams)]
+    stream: Option<Arc<Output>>,
     owner: *mut c_void,
     answer: Option<Answer>,
 }
@@ -39,12 +41,25 @@ impl Reply {
     /// `answer` must accept `owner` once, on any thread.
     pub unsafe fn new(owner: *mut c_void, answer: Answer) -> Self {
         Self {
+            #[cfg(exact_streams)]
+            stream: None,
             owner,
             answer: Some(answer),
         }
     }
 
     fn send(&mut self, status: u32, text: &str) {
+        #[cfg(exact_streams)]
+        if let Some(output) = self.stream.take() {
+            if status == REFUSED {
+                *output
+                    .failure
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = Some(text.to_owned());
+                output.line.close();
+            }
+            return;
+        }
         if let Some(answer) = self.answer.take() {
             // SAFETY: `new` promised both, and `take` makes this the only call.
             unsafe { answer(self.owner, status, text.as_ptr(), text.len()) }
@@ -94,14 +109,9 @@ impl Worker {
     }
 
     /// Run one operation after those before it. `ticket` names the call to `cancel`.
-    pub fn call(&self, ticket: u64, operation: String, fields: String, mut reply: Reply) {
+    pub fn call(&self, ticket: u64, operation: String, fields: String, reply: Reply) {
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut calls = lock(&self.calls);
-        // Answer without the lock, because the answer runs Swift.
-        if calls.len() == CAPACITY {
-            drop(calls);
-            return reply.send(BUSY, "provider busy");
-        }
         let sent = self.jobs.send(Job {
             ticket,
             cancelled: cancelled.clone(),
@@ -112,6 +122,8 @@ impl Worker {
         if sent.is_ok() {
             calls.insert(ticket, cancelled);
         }
+        // The queue gives the call back if the thread did not start. Dropping it answers, which
+        // runs Swift, so release the lock first.
         drop(calls);
         drop(sent);
     }
@@ -128,6 +140,14 @@ fn run<P: Service + Default>(queue: Receiver<Job>, data_dir: &Path, calls: &Call
     let mut module = Module::<P>::default();
     for mut job in queue {
         let context = Context::new(data_dir, &job.cancelled);
+        #[cfg(exact_streams)]
+        let context = {
+            let mut context = context;
+            if let Some(output) = &job.reply.stream {
+                context.output = Some(output.clone());
+            }
+            context
+        };
         let result = module.call(&context, &job.operation, json::read(&job.fields));
         let result = result.and_then(|value| json::write(&value));
         lock(calls).remove(&job.ticket);

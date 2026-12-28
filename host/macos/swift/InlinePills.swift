@@ -1,16 +1,21 @@
 import AppKit
 
-/// The background of an inline element, which the runs inside it carry.
+/// The background and the border of an inline element, which the runs inside it carry.
 struct MacInlinePill: Hashable {
   let id, light, dark: UInt32
   let radius: Float
+  /// The bottom, right, top and left edges, because Core Text counts upwards.
+  fileprivate let widths: [Float], lightEdges: [UInt32], darkEdges: [UInt32]
 
   @MainActor init?(_ snapshot: Snapshot, _ id: UInt32) {
-    guard let paint: ExactScenePaint = snapshot.row(id, .paint),
-      (paint.background_light | paint.background_dark) & 255 != 0
+    guard let p: ExactScenePaint = snapshot.row(id, .paint) else { return nil }
+    widths = [p.bottom, p.right, p.top, p.left].map { max(0, $0) }
+    lightEdges = [p.bottom_light, p.right_light, p.top_light, p.left_light]
+    darkEdges = [p.bottom_dark, p.right_dark, p.top_dark, p.left_dark]
+    guard (p.background_light | p.background_dark) & 255 != 0 || widths.contains(where: { $0 > 0 })
     else { return nil }
-    (self.id, light, dark) = (id, paint.background_light, paint.background_dark)
-    radius = Float(MacBoxBorder(p: paint, dark: false).maxRadius)
+    (self.id, light, dark) = (id, p.background_light, p.background_dark)
+    radius = Float(MacBoxBorder(p: p, dark: false).maxRadius)
   }
 }
 
@@ -105,15 +110,23 @@ extension SceneTextView {
       // Whole pixels keep the edges sharp.
       let edges = context.convertToDeviceSpace(part.rect)
       let (x, y) = (edges.minX.rounded(), edges.minY.rounded())
-      let rect = context.convertToUserSpace(
+      var rect = context.convertToUserSpace(
         CGRect(x: x, y: y, width: edges.maxX.rounded() - x, height: edges.maxY.rounded() - y))
-      // A break or an ellipsis slices the box, so only its two ends are round.
-      let limit = min(CGFloat(part.pill.radius), rect.width / 2, rect.height / 2)
+      // A break or an ellipsis slices the box, so only its two ends are round and have an edge.
       let (first, last) = (ends[part.pill.id]?.first == i, ends[part.pill.id]?.last == i)
-      context.setFillColor(packedCGColor(dark ? part.pill.dark : part.pill.light))
       let (left, right) = part.rtl ? (last, first) : (first, last)
-      context.addPath(Self.pillPath(rect, left ? limit : 0, right ? limit : 0))
-      context.fillPath()
+      var widths = part.pill.widths.map { CGFloat($0) }
+      if !left { widths[3] = 0 }
+      if !right { widths[1] = 0 }
+      // The border stands above and below the text, and beside its room.
+      (rect.origin.y, rect.size.height) = (
+        rect.minY - widths[0], rect.height + widths[0] + widths[2]
+      )
+      let limit = min(CGFloat(part.pill.radius), rect.width / 2, rect.height / 2)
+      PillShape(
+        rect: rect, left: left ? limit : 0, right: right ? limit : 0, widths: widths,
+        colors: (dark ? part.pill.darkEdges : part.pill.lightEdges).map(packedCGColor)
+      ).draw(packedCGColor(dark ? part.pill.dark : part.pill.light), in: context)
     }
   }
 
@@ -128,22 +141,5 @@ extension SceneTextView {
     guard end < text.length else { return end }
     while character(end - 1).map(CharacterSet.whitespaces.contains) == true { end -= 1 }
     return end
-  }
-
-  private static func pillPath(_ rect: CGRect, _ left: CGFloat, _ right: CGFloat) -> CGPath {
-    let path = CGMutablePath()
-    path.move(to: CGPoint(x: rect.midX, y: rect.minY))
-    let corners = [
-      (rect.maxX, rect.minY, right), (rect.maxX, rect.maxY, right),
-      (rect.minX, rect.maxY, left), (rect.minX, rect.minY, left),
-    ]
-    for (i, (x, y, radius)) in corners.enumerated() {
-      let next = corners[(i + 1) % 4]
-      path.addArc(
-        tangent1End: CGPoint(x: x, y: y), tangent2End: CGPoint(x: next.0, y: next.1),
-        radius: radius)
-    }
-    path.closeSubpath()
-    return path
   }
 }

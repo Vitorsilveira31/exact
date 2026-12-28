@@ -1,0 +1,43 @@
+component App:
+  state loads = 0
+  state went = "nowhere"
+  state place = 500
+  state turned = false
+  state edition = 1
+  state open = true
+  action loaded:
+    loads = loads + 1
+  action follow(e: FrameNavigation):
+    went = e.destination
+    preventDefault()
+  action moved(left: number, top: number):
+    place = top
+  action again:
+    reload("chapter")
+  action find:
+    openFind("chapter")
+  action turn:
+    turned = !turned
+  action replace:
+    edition = edition + 1
+  action toggle:
+    open = !open
+  view:
+    column width="100%" height="100%" padding-top=60:
+      row gap=8:
+        button "Again" press=again testId="again"
+        button "Find" press=find testId="find"
+        button "Turn" press=turn testId="turn"
+        button "Toggle" press=toggle testId="toggle"
+        button "Next" press=replace testId="next"
+      text `${loads} loads` testId="loads"
+      text went testId="went"
+      text `at ${place}` testId="place"
+      scroll width="100%" flex=1 testId="page":
+        column width="100%":
+          iframe "/chapter.html" id="chapter" sandbox="" width="100%" frame-sizing="content-height" max-height=300 scrollTop=place scroll=moved load=loaded testId="fixed"
+          if open:
+            for name in turned ? ["two", "one"] : ["one", "two"] key=name:
+              iframe src=`data:text/html,<style>body{margin:0}p{margin:0;height:90px}</style><p>Row ${name} edition ${edition}</p>` sandbox="" width="100%" frame-sizing="auto" load=loaded testId=`row-${name}`
+          iframe "/chapter.html" sandbox="" width="100%" frame-sizing="content-height" load=loaded navigate=follow testId="whole"
+          text "The end" testId="end"

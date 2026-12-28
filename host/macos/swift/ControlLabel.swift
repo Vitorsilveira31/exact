@@ -2,9 +2,10 @@ import AppKit
 
 final class MacControlLabel: SceneBoxView {
   private var pressed = false
+  override var keepsPress: Bool { true }
 
   override func hitTest(_ point: NSPoint) -> NSView? {
-    if let hit = super.hitTest(point) { return hit }
+    if let hit = super.hitTest(point), !isMacGlyphTextView(hit) { return hit }
     guard !isHidden, !isInert, !isDisabled, !pointerEventsNone,
       bounds.contains(convert(point, from: superview))
     else { return nil }
@@ -16,6 +17,7 @@ final class MacControlLabel: SceneBoxView {
   }
 
   override func mouseUp(with event: NSEvent) {
+    defer { super.mouseUp(with: event) }
     let beganHere = pressed
     pressed = false
     guard beganHere, acceptsPointerPress(at: event.locationInWindow) else { return }
@@ -23,7 +25,7 @@ final class MacControlLabel: SceneBoxView {
     while let child = pending.popLast() {
       if child.isHidden { continue }
       if let form = child as? MacFormView {
-        guard form.control.isEnabled else { return }
+        guard form.control.isEnabled, !form.control.refusesFirstResponder else { return }
         if form.control is NSSlider {
           window?.makeFirstResponder(form.control)
         } else {
@@ -32,11 +34,11 @@ final class MacControlLabel: SceneBoxView {
         return
       }
       if let button = child as? NSButton & MacFormControl {
-        button.performClick(nil)
+        if button.isEnabled && !button.refusesFirstResponder { button.performClick(nil) }
         return
       }
       if let field = child as? NSControl, field is NSDatePicker || field is NSTextField {
-        if field.isEnabled { window?.makeFirstResponder(field) }
+        if field.isEnabled && !field.refusesFirstResponder { window?.makeFirstResponder(field) }
         return
       }
       if let editor = child as? NSTextView {

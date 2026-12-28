@@ -21,7 +21,7 @@ component Links:
     main navigationKey=`${top(nav).id}` navigate=follow viewport-fit=(page.name == "cover" && moves == 0 ? "cover" : "auto") width=360 height=280 -exact-menu-remove="minimize back" -exact-menu-keys="close-window=none":
       text `Name ${page.name}.`
       if top(nav).name == "home":
-        link "Guide" href="https://example.org/guide" width=160 height=24 testId="guide"
+        link "Guide" href="https://example.org/guide" -exact-menu="icon" width=160 height=24 testId="guide"
         link href="/preferences" aria-keyshortcuts="Meta+," width=160 height=40 testId="preferences":
           text "Configure"
         link href="/preferences" target="_blank" width=160 height=40 testId="fresh":
@@ -32,7 +32,7 @@ component Links:
           text "Cover"
         link href="/privacy" target="settings" width=160 height=40 testId="privacy":
           text "Edit privacy"
-        button -exact-menu="dock" aria-label="Pin" press=pin:
+        button -exact-menu="icon" aria-label="Pin" press=pin:
           text (pinned ? "Pinned" : "Unpinned")
         button "About" commandfor="about" command="show-modal" testId="about"
         dialog id="about" aria-label="About" width=300 height=160:

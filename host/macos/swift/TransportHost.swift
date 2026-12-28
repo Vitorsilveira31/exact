@@ -16,11 +16,11 @@ final class MacTransportHost {
         carrier.origin = args[idx + 1]
       }
     #endif
-    carrier.attach(session: session) { [weak host, weak self] in
+    carrier.attach(session: session) { [weak host] in
       guard !macCoreOffMain else { return }
       host?.take()
-      self?.flushKept()
     }
+    carrier.pumped = { [weak self] in self?.flushKept() }
     if !macCoreOffMain { carrier.install() }
   }
 
@@ -53,11 +53,11 @@ final class MacTransportHost {
 
   func pump() {
     carrier.pump()
-    if macCoreOffMain { flushKept() }
   }
 
+  /// No bytes mean that a `reset` ended every kept answer, so any window writes them.
   private func flushKept() {
-    guard persistKept, let data = carrier.takeKept(), !data.isEmpty, let target = Self.keptURL()
+    guard let data = carrier.takeKept(), persistKept || data.isEmpty, let target = Self.keptURL()
     else { return }
     let parent = target.deletingLastPathComponent()
     let tmp = target.appendingPathExtension("tmp.\(UUID().uuidString)")
@@ -75,7 +75,7 @@ final class MacTransportHost {
   func probeMetrics() -> [String: Any]? {
     #if DEVELOPMENT
       return [
-        "released": carrier.released.count,
+        "released": carrier.sent,
         "delivered": carrier.delivered,
         "deliveries": carrier.deliveries,
         "answers": carrier.answers,

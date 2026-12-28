@@ -142,11 +142,23 @@ impl ViewFunctions {
         Ok(format!("{}({params});", self.declare(&params, &body)))
     }
 
-    pub fn callback(&mut self, plan: &Plan, scope: &crate::expr::Scope, expr: &str) -> String {
-        self.compute(plan, scope, &format!("return {expr}"))
+    pub fn callback(
+        &mut self,
+        plan: &Plan,
+        scope: &crate::expr::Scope,
+        sheet: &crate::css_sheet::Sheet,
+        expr: &str,
+    ) -> String {
+        self.compute(plan, scope, sheet, &format!("return {expr}"))
     }
 
-    pub fn compute(&mut self, plan: &Plan, scope: &crate::expr::Scope, body: &str) -> String {
+    pub fn compute(
+        &mut self,
+        plan: &Plan,
+        scope: &crate::expr::Scope,
+        sheet: &crate::css_sheet::Sheet,
+        body: &str,
+    ) -> String {
         if scope.root_text {
             return self.declare("_,k", body);
         }
@@ -157,11 +169,13 @@ impl ViewFunctions {
         if !used.is_empty() && scope.uses_route_frames(plan) {
             let names: Vec<_> = used.iter().map(String::as_str).collect();
             // Parse plain JavaScript. Keep the marks in the body we intern for literal sharing.
-            let mut js = format!("()=>{{{body}}}");
+            let mut js = sheet.parseable(&format!("()=>{{{body}}}"));
             if self.literals {
                 js.retain(|c| c != '\0');
             }
-            used = crate::chunk_api::missing_session_helpers(&js, &names).unwrap_or(used);
+            let read = crate::chunk_api::missing_session_helpers(&js, &names);
+            debug_assert!(read.is_ok(), "{read:?} in {js}");
+            used = read.unwrap_or(used);
         }
         let locals = env
             .iter()
@@ -494,7 +508,7 @@ impl Shapes {
     fn group_data(&self) -> String {
         serde_json::to_string(&self.groups).unwrap()
     }
-    pub fn runtime(&self, slots: usize, inline: bool) -> String {
+    pub fn runtime(&self, plan: &Plan, slots: usize, inline: bool) -> String {
         if self.groups.is_empty() {
             return String::new();
         }
@@ -511,7 +525,8 @@ impl Shapes {
         } else {
             "const shapeData=document.currentScript.previousElementSibling,shapeSites=JSON.parse(shapeData.textContent);shapeData.remove();".into()
         };
-        js.push_str(&format!("function shapeSlot(i){{switch(i){{{cases}}}throw Error('Unknown shape slot; rebuild the page')}}function shapeDoor(e){{const row=this._row;if((this._k??this.dataset.k)!==row.key||this.disabled||this.closest('[inert]'))return 'Dropped';return row.action(e,row.site,row.instance)}}"));
+        let blocked = crate::control::Inert::for_plan(plan).blocks("this");
+        js.push_str(&format!("function shapeSlot(i){{switch(i){{{cases}}}throw Error('Unknown shape slot; rebuild the page')}}function shapeDoor(e){{const row=this._row;if((this._k??this.dataset.k)!==row.key||this.disabled||{blocked})return 'Dropped';return row.action(e,row.site,row.instance)}}"));
         js.push_if(
             self.sites.values().any(|site| site.fast),
             "const shapeEnv=[];",

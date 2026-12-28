@@ -119,3 +119,25 @@ test "fails at 121: a second deferral of one name":
   defer call "search"
   type "query" "a"
   defer call "search"
+
+test "an answer from the test waits, at launch too":
+  before data
+  answer source "search" with {"rows": ["first"]}
+  defer call "search"
+  answer source "search" with {"rows": ["later"]}
+  expect tree has "search-skeleton"
+  clock data
+  expect tree has "search-skeleton"
+  release call "search" times 1
+  expect text "found" == "first"
+  expect tree has "other-skeleton"
+  release call "search"
+  expect text "also" == "first"
+
+test "a failure from the test waits for the data":
+  before data
+  fail call "search" as unavailable times 2
+  expect tree has "search-skeleton"
+  clock data
+  expect tree missing "search-skeleton"
+  expect state found.rows == []

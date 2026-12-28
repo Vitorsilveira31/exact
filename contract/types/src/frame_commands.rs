@@ -1,10 +1,11 @@
 //! A browser shell's frame commands by the Navigation API's and WebDriver BiDi's names (@ref
 //! LLP 1020.002 D3): `navigate(id, url)`, `traverseHistory(id, delta)`, `reload(id)` or
-//! `reload(id, ignoreCache=true)`, and `stopLoading(id)`, each by the iframe's `id`. Bare
+//! `reload(id, ignoreCache=true)`, `stopLoading(id)` and `clearStorageData(id)`, each by the iframe's `id`. Bare
 //! `reload()` stays the development host's reboot. And WebDriver BiDi's `captureScreenshot(id,
-//! path, clip=)` (D7), whose `clip` is Geometry's `DOMRect` (or a `DOMRectReadOnly`, whose
-//! first four fields are the same) in the guest's CSS pixels. And `<webview>`
-//! `openDevTools(id)` (D11).
+//! path, clip=)` (D7), which also takes the `id` of a canvas. Its `clip` is Geometry's `DOMRect`
+//! (or a `DOMRectReadOnly`, whose first four fields are the same) in CSS pixels. And `<webview>`
+//! `openDevTools(id)` (D11). `openFind(id)` opens the system's Find bar (LLP 1253.002 D7).
+//! `replyMessage(id, text)` takes the `id` of a `FrameMessage`.
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span};
 
@@ -15,8 +16,11 @@ pub(super) fn is(name: &str) -> bool {
             | "traverseHistory"
             | "reload"
             | "stopLoading"
+            | "clearStorageData"
+            | "replyMessage"
             | "captureScreenshot"
             | "openDevTools"
+            | "openFind"
     )
 }
 
@@ -34,15 +38,18 @@ pub(super) fn command_args(
         "navigate" => "`navigate(\"frame-id\", url)`: the iframe's `id` and the URL to load",
         "traverseHistory" => "`traverseHistory(\"frame-id\", delta)`: the iframe's `id` and how far to move through its history, -1 back, 1 forward",
         "reload" => "`reload()` reloads the app; `reload(\"frame-id\")` or `reload(\"frame-id\", ignoreCache=true)` reloads that iframe's page",
-        "captureScreenshot" => "`captureScreenshot(\"frame-id\", \"app:/tmp/shot.png\")` or `captureScreenshot(\"frame-id\", path, clip=DOMRect(x=…, y=…, width=…, height=…))`: the iframe's `id`, the `app:/` file to write, and a part of the guest's viewport in CSS pixels",
+        "captureScreenshot" => "`captureScreenshot(\"element-id\", \"app:/tmp/shot.png\")` or `captureScreenshot(\"element-id\", path, clip=DOMRect(x=…, y=…, width=…, height=…))`: the `id` of an iframe or a canvas, the `app:/` file to write, and the part of it to draw, in CSS pixels",
+        "clearStorageData" => "`clearStorageData(\"frame-id\")`: the iframe's `id`",
         "openDevTools" => "`openDevTools(\"frame-id\")`: the iframe's `id`",
+        "openFind" => "`openFind(\"frame-id\")`: the iframe's `id`",
+        "replyMessage" => "`replyMessage(e.id, text)`: the `id` of the `FrameMessage` and the text of the answer",
         _ => "`stopLoading(\"frame-id\")`: the iframe's `id`",
     };
     let wrong = |at| err("type-frame-command", usage, at);
     let (positional, named): (Vec<&Expr>, Vec<&Expr>) =
         args.iter().partition(|a| !matches!(a, Expr::NamedArg(..)));
     let wants: &[Ty] = match name {
-        "navigate" | "captureScreenshot" => &[Ty::String, Ty::String],
+        "navigate" | "captureScreenshot" | "replyMessage" => &[Ty::String, Ty::String],
         "traverseHistory" => &[Ty::String, Ty::Number],
         _ => &[Ty::String],
     };

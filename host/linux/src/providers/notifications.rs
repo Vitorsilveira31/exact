@@ -57,7 +57,7 @@ fn failure(error: glib::Error) -> String {
 
 pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
     if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
-        if !exact_linux_api::origin::local_path(path)
+        if !exact_linux_api::origin::reminder_path(path)
             || !destinations.is_some_and(|plan| {
                 crate::desktop::LaunchUrl::reminder(path)
                     .check(plan)
@@ -70,7 +70,7 @@ pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(),
     if args
         .get("id")
         .and_then(Json::as_str)
-        .is_none_or(|id| id.trim().is_empty())
+        .is_some_and(|id| id.trim().is_empty())
         || args
             .values()
             .filter_map(Json::as_str)
@@ -79,6 +79,33 @@ pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(),
         return Err("Use a nonempty reminder id and text without null characters".into());
     }
     Ok(())
+}
+
+/// The number that this call puts on the app's icon. Zero clears it.
+pub(super) fn badge(operation: &str, args: &Fields) -> Option<u32> {
+    match operation {
+        "setAppBadge" => args.get("count")?.as_u64()?.try_into().ok(),
+        "clearAppBadge" => Some(0),
+        _ => None,
+    }
+}
+
+/// Docks show the number on the app whose desktop file has this id, and drop it when the
+/// sender leaves the bus. <https://wiki.ubuntu.com/Unity/LauncherAPI>
+fn dock(ctx: &Context, count: u32) -> Result<(), String> {
+    let bus = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE).map_err(failure)?;
+    let Some(id) = ctx.data_dir.as_deref().and_then(Path::file_name) else {
+        return Ok(());
+    };
+    let fields = BTreeMap::from([
+        ("count", i64::from(count).to_variant()),
+        ("count-visible", (count > 0).to_variant()),
+    ]);
+    let args = (format!("application://{}.desktop", id.display()), fields).to_variant();
+    let interface = "com.canonical.Unity.LauncherEntry";
+    let path = "/com/canonical/unity/launcherentry/app";
+    bus.emit_signal(None, path, interface, "Update", Some(&args))
+        .map_err(failure)
 }
 
 pub(crate) fn installed(dir: &Path) -> bool {
@@ -156,7 +183,7 @@ pub(crate) fn consume(dir: &Path, token: &str, expected: Option<&str>) -> Option
         return None;
     }
     let (id, url): (String, String) = serde_json::from_slice(&fs::read(&path).ok()?).ok()?;
-    if expected.is_some_and(|s| s != id) || !exact_linux_api::origin::local_path(&url) {
+    if expected.is_some_and(|s| s != id) || !exact_linux_api::origin::reminder_path(&url) {
         return None;
     }
     fs::remove_file(path).ok()?;
@@ -212,6 +239,9 @@ impl Reminders {
 
 impl Service for Reminders {
     fn invoke(&mut self, ctx: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
+        if let Some(count) = badge(operation, args) {
+            return dock(ctx, count).map(|()| Json::Null);
+        }
         let id = args
             .get("id")
             .and_then(Json::as_str)

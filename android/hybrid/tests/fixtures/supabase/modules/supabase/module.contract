@@ -1,4 +1,19 @@
+type Note = { id: string, body: string }
+
 module:
   async openSession(createAfterSignOut: boolean) -> string
-  async pushNotes(login: string, bodies: string[]) -> boolean
+  async renewSession(login: string) -> boolean
+  async linkApple(login: string, idToken: string, nonce: string) -> boolean
   async signOut(login: string) -> boolean
+  read listNotes(login: string) -> Note[]
+  async pushNotes(login: string, bodies: string[]) -> boolean
+  async updateNote(login: string, note: Note) -> boolean
+  async saveNotes(login: string, notes: Note[]) -> boolean
+  async removeNote(login: string, id: string) -> boolean
+  present choosePhoto() -> string
+  async uploadPhoto(login: string, photo: string) -> boolean
+  read listPhotos(login: string) -> string[]
+  read photoUrl(login: string, photo: string) -> string
+  async removePhoto(login: string, photo: string) -> boolean
+  async summarizeNotes(login: string) -> string
+  async describePhoto(login: string, photo: string) -> string

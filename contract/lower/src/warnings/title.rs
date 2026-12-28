@@ -106,14 +106,8 @@ impl Walk<'_> {
     }
 }
 
-/// `lower-title-twice`: `title` is the heading of a route's `header` that
-/// is its iOS bar (one heading, by `route_header`'s rule), `content` the
-/// route's nodes after that header.
-pub(super) fn title_twice(title: &Node, content: &[&Node], out: &mut Vec<LowerError>) {
-    let Some(says_title) = says(title) else {
-        return;
-    };
-    let large = match title {
+pub(super) fn large(title: &Node) -> bool {
+    match title {
         Node::Element { attrs, .. } => {
             matches!(
                 attrs.iter().rev().find(|a| a.name == "aria-level").map(|a| &a.value),
@@ -121,12 +115,21 @@ pub(super) fn title_twice(title: &Node, content: &[&Node], out: &mut Vec<LowerEr
             ) || literal(attrs, "aria-level") == Some("1")
         }
         _ => false,
+    }
+}
+
+/// `lower-title-twice`: `title` is the heading of a route's `header` that
+/// is its iOS bar (one heading, by `route_header`'s rule), `content` the
+/// route's nodes after that header.
+pub(super) fn title_twice(title: &Node, content: &[&Node], out: &mut Vec<LowerError>) {
+    let Some(says_title) = says(title) else {
+        return;
     };
     let words = match &says_title {
         Says::Words(w) => format!("\"{w}\""),
         Says::Bound(_) => "the same value".into(),
     };
-    let bar = if large {
+    let bar = if large(title) {
         "once large in the navigation bar"
     } else {
         "once in the navigation bar"
@@ -143,7 +146,7 @@ pub(super) fn title_twice(title: &Node, content: &[&Node], out: &mut Vec<LowerEr
         out.push(LowerError {
             id: "lower-title-twice",
             message: format!(
-                "this heading says {words}, as the route's `header` heading does, so the title shows twice: on iOS {bar} and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, \"Results\") — the bar's title already names the screen (docs/recipes/navigation-stack.md)"
+                "this heading says {words}, as the route's `header` heading does, so the title shows twice: on iOS {bar} and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, \"Results\") — the bar's title already names the screen (`contract vocab navigation-stack`)"
             ),
             span,
         });

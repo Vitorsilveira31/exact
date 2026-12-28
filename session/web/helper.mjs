@@ -2,7 +2,7 @@ import {Cdp,chromium,quitBrowser} from '../../tools/browser/launch.mjs';
 import {spawn} from 'node:child_process';
 import {createServer} from 'node:http';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {extname,join,relative} from 'node:path';
 import {createInterface} from 'node:readline';
 import {randomBytes} from 'node:crypto';
 
@@ -11,21 +11,37 @@ const authored=mode==='test';
 const profile='profile-'+process.pid;
 let browser,cdp,exited,server,context,page,documentId,stopping=false,closing=false,booted=false,replacement;
 let at={applied:0,presented:0},generation=1;
-let awaitingEdit,selectedFrame,launchRevision=initialRevision;
+let launched,launchScript;
+let awaitingEdit,selectedFrame,launchRevision=initialRevision,gesture;
+// How far `exact clock web` has moved this page from real time, and the script that says so to a new document.
+let moved=0,clockScript;
 let parkedDecisions=new Map(),restoring=Promise.resolve(),recoveryDocument;
 const session=randomBytes(6).readUIntBE(0,6),emit=value=>process.stdout.write(JSON.stringify(value)+'\n');
-const call=(method,params={})=>cdp.send(method,params,page);
-async function evaluate(expression,contextId){
-  const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true});
+const call=(method,params={},timeoutMs)=>cdp.send(method,params,page,timeoutMs);
+const LEFT='The page shows a document without the app. ';
+const NO_APP=LEFT+(authored?'A test goes on only in the pages of the app.':
+  'Run `exact back web`, or `exact close web` and open a URL again.');
+const NO_SURFACE='The destination has no development session surface; reopen the page';
+async function evaluate(expression,contextId,timeoutMs){
+  const result=await call('Runtime.evaluate',{expression,contextId,awaitPromise:true,returnByValue:true},timeoutMs);
+  const why=result.exceptionDetails?.exception?.description;
+  if(why?.startsWith('Error: '+NO_APP))throw new NoApp(NO_APP);
+  if(why?.startsWith('Error: '+NO_SURFACE))throw new NoSurface(NO_SURFACE);
   if(result.exceptionDetails)throw Error(result.exceptionDetails.text+': '+JSON.stringify(result.exceptionDetails.exception));
   return result.result.value;
 }
-const surface='document.body.sessionHost';
+const surface='exactSessionSurface()';
 async function settle(){
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   return evaluate(surface+'.frame()');
 }
-function coldDocument(held,authored){
+function coldDocument(held,authored,origin,noApp,noSurface){
+  self.exactSessionSurface=()=>{
+    const host=document.body?.sessionHost;
+    // A page of the app that did not start is broken. It is not a page outside the app.
+    if(!host)throw Error(location.origin===origin?noSurface:noApp);
+    return host;
+  };
   if(held)self.exactSessionHeld=true;
   self.exactSessionDocument=crypto.randomUUID();
   self.exactSessionCold=true;
@@ -34,85 +50,135 @@ function coldDocument(held,authored){
     options?.signal?.addEventListener('abort',()=>reject(new DOMException('Cancelled','AbortError')));
   });
 }
-// Runs in the page of an authored test. A request stays here, in the order the app made it,
-// until the test has its reply. Only then does the browser send it.
-function holdRequests(){
-  const {fetch:load,Worker}=self,rows=[];
-  let next=0;
-  const requests=()=>document.body?.sessionHost?.frame().requests??[];
-  const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  function hold(row){
-    // The app has a record of each request it makes once the turn ends, except for a stream. The
-    // page loads its own files, such as texts, without one.
-    queueMicrotask(()=>{
-      const {method,href,stream}=row;
-      const work=requests().find(w=>w.method===method&&new URL(w.url,location).href===href&&
-        !rows.some(r=>r.work?.ticket===w.ticket));
-      if(work||stream)rows.push({...row,work});
-      else if(new URL(href).origin===location.origin)row.send();
-    });
-  }
-  self.exactRequests={
-    // The replies of a server that nobody signed in to.
-    accounts:[],
-    // The oldest request the test has not read.
-    next(){
-      const row=rows[next];
-      if(!row)return null;
-      next++;
-      const {signal,stream,method,body}=row,{ticket=0,target='',forced=false,headers=row.headers}=row.work??{};
-      // The test server's port is not the app's. A source of the page's origin declares a path.
-      const {origin}=location,url=row.url.startsWith(origin+'/')?row.url.slice(origin.length):row.url;
-      return {live:!signal?.aborted,stream,work:{ticket,target,method,url,body,headers,forced:!!forced}};
-    },
-    // Empty if the app cancelled the request.
-    url(ticket){
-      const {signal,href}=rows.find(r=>r.work?.ticket===ticket);
-      return signal?.aborted?'':href.split('#')[0];
-    },
-    // The app has the reply once the request leaves its list.
-    async send(ticket,failure){
-      if(failure)document.body.sessionHost.reply(ticket,failure);
-      else rows.find(r=>r.work?.ticket===ticket).send();
-      do await painted();while(requests().some(w=>w.ticket===ticket));
-    },
-  };
-  self.fetch=(url,options)=>new Promise((resolve,reject)=>{
-    const {method='GET',headers,body='',signal}=options??{},given=[...new Headers(headers)];
-    signal?.throwIfAborted();
-    signal?.addEventListener('abort',()=>reject(signal.reason));
-    const {href}=new URL(url,location);
-    const account=exactRequests.accounts.find(a=>a.method===method&&new URL(a.url,location).href===href);
-    if(account)return resolve(new Response(account.reply,{headers:{'Exact-Login':'none','Cache-Control':'no-store'}}));
-    hold({url,href,method,headers:given,body,signal,
-      stream:given.some(([name,value])=>name==='accept'&&value==='text/event-stream'),
-      send:()=>load(url,options).then(resolve,reject)});
+const FIRE_LIMIT='The clock step exceeded the limit of 4096 timer fires. Split the advance into smaller `clock +N` steps.';
+// `Date` at the time that `now` answers.
+function movableDate(now){
+  return new Proxy(Date,{
+    apply:target=>new target(now()).toString(),
+    construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[now()],ctor),
+    get:(target,key)=>key==='now'?now:target[key],
   });
-  // A socket stays unconnected.
-  self.WebSocket=class{
-    static OPEN=1;
-    readyState=0;
-    constructor(url){hold({url,href:new URL(url,location).href,method:'GET',headers:[],body:'',stream:true});}
-    close(){}
+}
+// Runs in the page of an interactive session, before its first script. Time is real time plus
+// `offset`. While `exact clock web` runs the timers that are due, time stands at each deadline.
+function followClock(offset,fireLimit,movableDate){
+  if(self!==top)return;
+  const {setTimeout:later,clearTimeout:cancel,Date:wall}=self,real=performance.now.bind(performance);
+  // A page's own id of a timer is the browser's first id for it.
+  const tasks=new Map(),{port1,port2}=new MessageChannel();
+  let held;
+  // Let the page run what is ready. A browser delays each timer that another one sets by 4 ms. A message is no timer.
+  const turn=()=>new Promise(resolve=>{port1.onmessage=()=>later(resolve);port2.postMessage(0);});
+  const now=()=>held?held.at:real()+offset;
+  function arm(id,task){
+    cancel(task.wake);
+    task.wake=later(()=>{if(!held)fire(id,task);},Math.max(0,Math.ceil(task.at-now())));
+  }
+  function fire(id,task){
+    if(task.every){
+      const next=task.at+task.every,time=now();
+      task.at=next>time?next:time+task.every;
+      arm(id,task);
+    }
+    else tasks.delete(id);
+    task.run();
+  }
+  function set(run,delay,every){
+    const task={run,every,at:now()+delay},id=later(()=>{if(!held)fire(id,task);},delay);
+    task.wake=id;
+    tasks.set(id,task);
+    return id;
+  }
+  self.setTimeout=(run,delay,...args)=>delay>0?set(()=>run(...args),Number(delay)):later(run,delay,...args);
+  self.setInterval=(run,delay,...args)=>{const every=Math.max(1,Number(delay)||0);return set(()=>run(...args),every,every);};
+  self.clearTimeout=self.clearInterval=id=>{cancel(tasks.get(id)?.wake??id);tasks.delete(id);};
+  performance.now=now;
+  // A held time is rounded up, so that a timer never reads a date before its deadline.
+  self.Date=movableDate(()=>held?Math.ceil(held.date+held.at-held.from):wall.now()+offset);
+  self.exactSessionMoved=()=>held?offset+Math.ceil(held.at-held.from):offset;
+  // `wait` can be longer than the browser's longest timer, `delay`.
+  self.exactDeadline=(run,delay,wait=delay)=>{
+    const id=set(run,Math.max(0,delay)),task=tasks.get(id);
+    task.at=now()+Math.max(0,wait);
+    task.deadline=true;
+    return id;
   };
-  // A public client keeps its tokens in this worker and sends the app's requests from there.
-  self.Worker=function(url,options){
-    if(url!=='/exact-oauth-worker.js')return new Worker(url,options);
-    return {postMessage({check,change,login,url,method,headers,body},[port]=[]){
-      if(!port)return;
-      const cancel=new AbortController(),name=check?'exactAccount':change;
-      port.onmessage=()=>cancel.abort();
-      if(name){
-        const {reply}=exactRequests.accounts.find(a=>a.name===name);
-        return port.postMessage({login:'none',record:JSON.parse(reply)});
-      }
-      self.fetch(url,{method,headers,body,signal:cancel.signal}).then(
-        ({status,body})=>port.postMessage({login,status,stream:body},body?[body]:[]),
-        ()=>port.postMessage({failed:true}));
-    }};
+  function first(eligible=()=>true){
+    let found;
+    for(const [id,task] of tasks)if(eligible(task)&&(!found||task.at<found[1].at))found=[id,task];
+    return found;
+  }
+  function follow(next){
+    offset=next;
+    held=undefined;
+    for(const [id,task] of [...tasks].sort(([,a],[,b])=>a.at-b.at))arm(id,task);
+  }
+  self.exactSessionClock={
+    follow,
+    // The whole milliseconds to the app's next deadline, or null.
+    next(){
+      const task=first(task=>task.deadline)?.[1];
+      return task?Math.max(0,Math.ceil(task.at-now())):null;
+    },
+    // Run the timers of the next `by` milliseconds in order. A refusal leaves the clock at its timer.
+    async advance(start,by){
+      offset=start;
+      const from=now(),host=document.body.sessionHost;
+      held={at:from,from,date:wall.now()+offset};
+      let refused;
+      try{
+        for(let fired=0;;fired++){
+          const [id,task]=first()??[];
+          if(!task||task.at-from>by)break;
+          if(fired===4096){refused=fireLimit;break;}
+          held.at=Math.max(held.at,task.at);
+          const calls=new Set(host.calling()),before=host.refusal();
+          try{fire(id,task);}catch(error){refused=String(error?.message??error);break;}
+          const limit=real()+5000;
+          do await turn();
+          while(host.calling().some(call=>!calls.has(call))&&real()<limit);
+          const error=host.refusal();
+          if(error!==before){refused=String(error?.message??error);break;}
+        }
+      }finally{follow(start+(refused===undefined?by:Math.ceil(held.at-from)));}
+      return {moved:offset,refused};
+    },
   };
 }
-async function fresh(){
+// A document that opens later starts at this time too.
+async function carryClock(next){
+  if(clockScript)await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:clockScript});
+  moved=next;
+  ({identifier:clockScript}=await call('Page.addScriptToEvaluateOnNewDocument',
+    {source:`(${followClock})(${moved},${JSON.stringify(FIRE_LIMIT)},${movableDate})`}));
+}
+async function moveClock(by){
+  const step=by===null?'settle':'+'+by;
+  by??=await evaluate('exactSessionClock.next()');
+  if(by===null)return moved;
+  const start=moved;
+  // A timer can open another document. That one starts at the end of the step.
+  await carryClock(start+by);
+  let stepped;
+  // Each of 4096 timers can start a call that takes seconds.
+  try{stepped=await evaluate(`exactSessionClock.advance(${start},${by})`,undefined,600_000);}
+  catch(error){
+    if(!documentMoved(error))throw error;
+    await settleTraversal();
+    return moved;
+  }
+  if(stepped.refused!==undefined){
+    await carryClock(stepped.moved);
+    throw new InputRefusal('clock',step,stepped.refused,false);
+  }
+  return moved;
+}
+// The browser can put back a document that left before the clock moved.
+function returnToClock({sessionId,method,params}){
+  if(authored||sessionId!==page||method!=='Page.frameNavigated'||params.type!=='BackForwardCacheRestore'||params.frame.parentId)return;
+  restoring=restoring.then(()=>evaluate(`exactSessionClock.follow(${moved})`)).catch(()=>{});
+}
+async function fresh(carried=0){
   if(context)await cdp.send('Target.disposeBrowserContext',{browserContextId:context});
   ({browserContextId:context}=await cdp.send('Target.createBrowserContext'));
   const {targetId}=await cdp.send('Target.createTarget',{url:'about:blank',browserContextId:context});
@@ -121,29 +187,94 @@ async function fresh(){
   await call('Runtime.enable');
   await call('Runtime.addBinding',{name:'exactSessionRestore'});
   const held=!!process.env.EXACT_SESSION_HOLD_PRESENTATION;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored})`+
-    (authored?`;(${holdRequests})()`:'')});
-  booted=false;documentId=undefined;at={applied:0,presented:0};
+  await call('Page.addScriptToEvaluateOnNewDocument',{source:`(${coldDocument})(${held},${authored},`+
+    `${JSON.stringify('http://127.0.0.1:'+server.address().port)},${JSON.stringify(NO_APP)},${JSON.stringify(NO_SURFACE)})`+
+    (authored?`;(${(await import('./work.mjs')).watchWork})();(${(await import('./requests.mjs')).holdRequests})()`:'')});
+  clockScript=undefined;
+  if(!authored)await carryClock(carried);
+  booted=false;documentId=undefined;at={applied:0,presented:0};gesture=undefined;
   awaitingEdit=undefined;selectedFrame=undefined;parkedDecisions=new Map();recoveryDocument=undefined;
 }
 // This script runs before the first initializer in the case's private origin.
-function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
+function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=[]},origin,movableDate,fireLimit){
   if(location.origin!==origin||self!==top)return;
-  exactRequests.accounts=accounts;
-  const deadlines=new Map();
-  self.exactClock={
-    timeZone:zone,
-    now:()=>0,
-    set(task,delay){deadlines.set(task,delay);return task;},
-    clear(task){deadlines.delete(task);},
+  Object.assign(exactRequests,{accounts,calls:waits,local});
+  const {setTimeout:later,clearTimeout:cancel}=self,tasks=new Map(),calls=new Map();
+  // The browser's own timers count up from 1.
+  let time=0,serial=2**40,started=0;
+  // `own` marks a timer that the app's code set itself.
+  function set(task,delay,at=time+Math.max(0,delay),own){tasks.set(++serial,{task,at,own});return serial;}
+  self.exactClock={timeZone:zone,now:()=>time,set:(task,delay,at)=>set(task,delay,at),clear(id){tasks.delete(id);}};
+  // Work that waits for time waits for the test. Work without a delay follows its turn.
+  self.setTimeout=(task,delay,...args)=>delay>0?set(()=>task(...args),delay,undefined,true):later(task,delay,...args);
+  self.setInterval=(task,delay,...args)=>{
+    const every=Math.max(1,Number(delay)||0),id=set(run,every,undefined,true);
+    function run(){
+      tasks.set(id,{task:run,at:time+every,own:true});
+      task(...args);
+    }
+    return id;
+  };
+  self.clearTimeout=self.clearInterval=id=>{if(!tasks.delete(id))cancel(id);};
+  function next(own){
+    let first;
+    for(const [id,task] of tasks)if((!own||task.own)&&(!first||task.at<first.at))first={id,...task};
+    return first;
+  }
+  // Call a function of the app, and remember it until it ends.
+  function run(name,call){
+    started++;
+    const reply=call();
+    if(reply instanceof Promise){
+      const end=()=>calls.delete(reply);
+      calls.set(reply,name);
+      reply.then(end,end);
+    }
+    return reply;
+  }
+  self.exactCase={
+    run,
+    busy:()=>calls.size>0,
+    // Wait for the app calls that can finish without another reply or a move of the clock. Returns
+    // why a call can do neither. A `task` runs an action, so its timer does not let a call go on.
+    async calls(){
+      const start=performance.now(),resting=exactWork();
+      while(calls.size&&!exactRequests.waiting()&&!exactRequests.open()){
+        const rest=await resting(),due=next(true);
+        if(rest&&due)return;
+        if(performance.now()-start<10000)continue;
+        const unanswered=exactRequests.unanswered().join(', ');
+        return '`'+[...calls.values()][0]+'` did not finish in 10 seconds. '+(
+          unanswered?'These requests have no reply: '+unanswered:
+          due?'The page stayed busy. Its next timer is at +'+Math.ceil(due.at-time)+' ms.':
+          'It waits for nothing that the test can see: no request without a reply, and no timer from `setTimeout` or `setInterval`.');
+      }
+    },
+    read:()=>({now:time,next:next()?.at??null,fired:0,done:true}),
+    // Run the timers up to a time, and pause where the test has a reply to give.
+    async advance({until,fired}){
+      const report=more=>({...this.read(),fired,...more});
+      for(;;){
+        const due=next();
+        if(!due||due.at>until){
+          time=until;
+          return report();
+        }
+        if(fired===4096)return report({refused:fireLimit});
+        fired++;
+        time=Math.max(time,due.at);
+        tasks.delete(due.id);
+        const {refusals}=__exactTest,before=refusals.length,begun=started;
+        try{due.task();}catch(error){return report({refused:error.message});}
+        await new Promise(resolve=>later(resolve));
+        if(refusals.length>before)return report({refused:refusals[before]});
+        // The app's own update leaves alone a call that waits.
+        if(exactRequests.waiting()||calls.size&&(due.own||started>begun))return report({done:false});
+      }
+    },
   };
   const now=()=>epoch+exactClock.now();
-  self.Date=new Proxy(Date,{
-    apply:target=>new target(now()).toString(),
-    construct:(target,args,ctor)=>Reflect.construct(target,args.length?args:[now()],ctor),
-    get:(target,key)=>key==='now'?now:target[key],
-  });
-  if(hold)self.__exactSourceCall=()=>new Promise(()=>{});
+  self.Date=movableDate(now);
   for(const [key,windowOnly,text] of stored){
     (windowOnly?sessionStorage:localStorage).setItem(key,text);
   }
@@ -153,6 +284,7 @@ function initialize({epoch=0,zone='UTC',stored,hold,accounts=[]},origin){
 const refused=(setting,line)=>error=>{
   throw Object.assign(Error(`the browser refused ${line}: ${error.message}`),{setting});
 };
+const viewport=size=>call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
 async function configure(launch){
   if(!browser){
     await startBrowser();
@@ -162,8 +294,10 @@ async function configure(launch){
   }
   if(context)generation++;
   await fresh();
-  const {size,media,zone='UTC',locale='en-US'}=launch;
-  if(size)await call('Emulation.setDeviceMetricsOverride',{...size,deviceScaleFactor:1,mobile:false});
+  const {size,media,touch,zone='UTC',locale='en-US'}=launch;
+  if(size)await viewport(size);
+  // A screen for fingers: `pointer: coarse` and `hover: none`.
+  if(touch)await call('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
   await call('Emulation.setTimezoneOverride',{timezoneId:zone})
     .catch(refused('TimeZone','time-zone '+JSON.stringify(zone)));
   await call('Emulation.setLocaleOverride',{locale})
@@ -171,9 +305,38 @@ async function configure(launch){
   const userAgent=await evaluate('navigator.userAgent');
   await call('Emulation.setUserAgentOverride',{userAgent,acceptLanguage:locale});
   if(media.length)await call('Emulation.setEmulatedMedia',{features:media});
+  // A browser lets the page in front write to the clipboard. A headless one refuses.
+  await cdp.send('Browser.setPermission',{browserContextId:context,permission:{name:'clipboard-write'},setting:'granted'});
+  await install(launch);
+}
+async function install(launch){
   const origin='http://127.0.0.1:'+server.address().port;
-  const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)})`;
-  await call('Page.addScriptToEvaluateOnNewDocument',{source});
+  const source=`(${initialize})(${JSON.stringify(launch)},${JSON.stringify(origin)},${movableDate},${JSON.stringify(FIRE_LIMIT)})`;
+  launched=launch;
+  ({identifier:launchScript}=await call('Page.addScriptToEvaluateOnNewDocument',{source}));
+}
+// The next document starts at clock zero, at the date and with the storage this one reached.
+async function reload(){
+  const {now}=await evaluate('exactCase.read()');
+  await call('Page.removeScriptToEvaluateOnNewDocument',{identifier:launchScript});
+  await install({...launched,epoch:(launched.epoch??0)+now,stored:[]});
+  // A person who reloads confirms that they leave the page.
+  const leave=({sessionId,method})=>{
+    if(sessionId===page&&method==='Page.javascriptDialogOpening')call('Page.handleJavaScriptDialog',{accept:true}).catch(()=>{});
+  };
+  cdp.listeners.push(leave);
+  try{await call('Page.navigate',{url:'about:blank'});}
+  finally{cdp.listeners.splice(cdp.listeners.indexOf(leave),1);}
+  generation++;
+  booted=false;documentId=undefined;
+}
+// The page hears of its new size in the frame that first has it.
+async function resize({width,height}){
+  await viewport({width,height});
+  await evaluate(`new Promise(resolve=>{
+    const frame=()=>requestAnimationFrame(innerWidth===${width}&&innerHeight===${height}?resolve:frame);
+    frame();
+  })`);
 }
 
 async function stop(){
@@ -190,6 +353,8 @@ async function stop(){
   }
   closing=true;
 }
+class NoSurface extends Error {}
+class NoApp extends NoSurface {}
 class InputRefusal extends Error {
   constructor(verb,id,reason,missing){
     super(verb+' `'+id+'`: '+reason);
@@ -255,7 +420,11 @@ function browserInput(host,verb,id,motion,testing){
     }
     for(const kind of ['pointerdown','mousedown','pointerup','mouseup','click','beforeinput','input']){
       addEventListener(kind,event=>{
-        if(!event.isTrusted)return;
+        // A styled editor cancels the browser's edit, makes it itself and sends one `input` before
+        // the browser's event ends. An event that has ended has no phase.
+        const own=kind==='input'&&receipt.beforeinput?.eventPhase&&event.target===node&&node._styled;
+        if(!event.isTrusted&&!own)return;
+        if(own)delete receipt.beforeinput;
         const blocked=obstruction(event.target);
         if(blocked){
           event.preventDefault();
@@ -264,7 +433,7 @@ function browserInput(host,verb,id,motion,testing){
           return;
         }
         if(kind==='click')receipt.origin=event.target.dataset.testid;
-        else receipt[kind]=true;
+        else receipt[kind]=event;
         if(kind==='input'){
           receipt.secure||=node.type==='password';
           receipt.delivered=node.value;
@@ -323,10 +492,65 @@ async function checkPasswords(clip){
   }
 }
 
+// Runs in the page. `Err` says why the target has no such reading.
+function readCheck(host,question,textGeometry){
+  const [kind,value]=typeof question==='string'?[question]:Object.entries(question)[0];
+  if(kind==='failures'){
+    const [failed,refusals]=__exactTest.failures();
+    return {found:[exactRequests.failed(failed),refusals]};
+  }
+  if(kind==='committed')return {found:__exactTest.committed(value.names,value.source)};
+  const missing=id=>({found:{Err:'no node has test ID '+JSON.stringify(id)}});
+  if(kind==='layout'){
+    const found=[];
+    for(const [id,measure] of value){
+      const node=host.node(id);
+      if(!node)return missing(id);
+      if(!node.getClientRects().length)return {found:{Err:JSON.stringify(id)+' has no layout box'}};
+      if(node.closest('[inert]:is([data-route-pane=""],[data-route-top="false"])'))
+        return {found:{Err:JSON.stringify(id)+' is covered by another route'}};
+      const box=node.getBoundingClientRect();
+      if(measure==='centerX')found.push(box.x+box.width/2);
+      else if(measure==='centerY')found.push(box.y+box.height/2);
+      else if(measure==='baseline'){
+        const {reason,nodes}=textGeometry(node,[node],host.frame().at),text=nodes?.[0]?.text;
+        if(reason||text?.reason)return {unavailable:'the text baseline of '+JSON.stringify(id)+': '+(reason??text.reason)};
+        if(!text?.lines?.length)return {found:{Err:JSON.stringify(id)+' has no reported text baseline'}};
+        found.push(text.lines[0].baseline);
+      }else found.push(box[measure]);
+    }
+    return {found:{Ok:found}};
+  }
+  const node=host.node(value);
+  if(kind==='disabled')return {found:node?node.matches(':disabled,[disabled]'):null};
+  if(!node)return missing(value);
+  return {found:{Ok:kind==='name'||node===document.activeElement}};
+}
+async function check(question){
+  const id=JSON.stringify(question.name);
+  for(let attempt=0;attempt<8;attempt++){
+    const {found,unavailable}=await observe('check',question);
+    if(question.name===undefined||found.Err)return {found,unavailable};
+    const {result:{objectId}}=await call('Runtime.evaluate',{expression:`${surface}.node(${id})`});
+    if(!objectId)continue;
+    try{
+      const tree=await call('Accessibility.getPartialAXTree',{objectId,fetchRelatives:false}).catch(error=>({error}));
+      // The name belongs to the target only if the page still shows this node.
+      const {result:{value:current}}=await call('Runtime.callFunctionOn',{objectId,
+        functionDeclaration:`function(){return exactSessionSurface().node(${id})===this}`,returnByValue:true});
+      if(!current)continue;
+      if(tree.error)throw tree.error;
+      const [{ignored,name}]=tree.nodes;
+      return {found:!ignored&&name?.value?{Ok:name.value}:{Err:'no accessible control has test ID '+id}};
+    }finally{await call('Runtime.releaseObject',{objectId});}
+  }
+  throw Error('The page replaced the node with test ID '+id+' during each of 8 readings');
+}
+
 // Take the reading synchronously with the revision that qualifies it. Wait
 // for presentation, never for a particular assertion value.
-async function presented(documentId,op,value){
-  const host=document.body.sessionHost;
+async function presented(documentId,op,value,check,textGeometry){
+  const host=exactSessionSurface();
   // Even a synchronous export needs its module graph on first use.
   if(host.waitForAppModule)await host.waitForAppModule();
   for(let attempt=0;attempt<8;attempt++){
@@ -337,10 +561,13 @@ async function presented(documentId,op,value){
     const {at,url}=host.frame();
     if(!at.presented||before!==at.presented||at.applied!==at.presented)continue;
     if(op==='open'||op==='back'){
-      if(url!==value||location.pathname+location.search+location.hash!==value)
+      // A route's guard or redirect may choose another address for an open.
+      if(op==='back'&&url!==value||location.pathname+location.search+location.hash!==url)
         throw Error('Expected '+op+' to present '+value+', got '+url+' at '+location.href);
+      return {at,url};
     }
     if(op==='has')return {at,has:!!host.node(value)};
+    if(op==='check')return {at,...check(host,value,textGeometry)};
     if(op==='screenshot'){
       const node=host.node(value.test_id);
       if(!node)return {at,missing:true};
@@ -362,7 +589,7 @@ async function presented(documentId,op,value){
       const node=value&&host.node(value);
       if(!node)return {at,missing:true};
       if(node.type==='password')return {at,secure:node.value?'value present':'empty'};
-      if(node.matches('input,textarea'))return {at,texts:[node.value]};
+      if(node.matches('input,textarea')||node._styled)return {at,texts:[node.value]};
       const mounted=node.querySelector('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[data-exact-editor]');
       const field=mounted?(mounted.dataset.testid||mounted.id||mounted.localName):host.declaredFieldUnder(value);
       if(field)return {at,field};
@@ -392,7 +619,7 @@ async function presented(documentId,op,value){
   throw Error('The browser did not present a stable revision for '+op);
 }
 async function observe(op,value){
-  const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)})`);
+  const found=await evaluate(`(${presented})(${JSON.stringify(documentId)},${JSON.stringify(op)},${JSON.stringify(value)}${op==='check'?`,${readCheck},${textGeometry}`:''})`);
   at=found.at;
   if(found.clip)await checkPasswords(found.clip);
   if(found.secure)throw Error('Cannot compare secure text for '+value+' ('+found.secure+')');
@@ -437,13 +664,57 @@ async function typeText(text){
   }
   return secure;
 }
+// Run an action of `aria-actions` as assistive technology does (LLP 1114.008). The browser gives the
+// names, and the button takes a click without the pointer or the focus.
+async function elementAction({target,name,refused}){
+  const fail=(reason,missing)=>{throw new InputRefusal('action',target,reason,missing);};
+  await gesture?.withdraw();
+  await observe('action',target);
+  const node=`${surface}.node(${JSON.stringify(target)})`;
+  const buttons=`(${node}.getAttribute('aria-actions')??'').split(/\\s+/).map(id=>document.getElementById(id)).filter(Boolean)`;
+  const state=await evaluate(`(node=>!node?{missing:true}:!node.checkVisibility({checkVisibilityCSS:true})||node.closest('[inert],[aria-hidden="true"]')?{hidden:true}:
+    {count:${buttons}.length,refusals:self.__exactTest?.refusals.length})(${node})`);
+  if(state.missing)fail('use a mounted test id',true);
+  if(state.hidden)fail('no screen reader reaches the element now');
+  const offered=[],objectGroup='exact-action';
+  try{
+    for(let n=0;n<state.count;n++){
+      const {result:{objectId}}=await call('Runtime.evaluate',{expression:`${buttons}[${n}]`,objectGroup});
+      const {nodes:[button]}=await call('Accessibility.getPartialAXTree',{objectId,fetchRelatives:false});
+      if(!button.ignored&&button.name?.value)offered.push({objectId,name:button.name.value,
+        disabled:!!button.properties?.some(({name,value})=>name==='disabled'&&value.value)});
+    }
+    const [button,other]=offered.filter(action=>action.name===name);
+    if(!button){
+      const names=offered.filter(action=>!action.disabled).map(action=>JSON.stringify(action.name));
+      fail(`it offers no action ${JSON.stringify(name)}. It offers `+(names.join(', ')||'none now'));
+    }
+    if(other)fail(`it offers several actions named ${JSON.stringify(name)}. Give their buttons different names`);
+    if(button.disabled){
+      if(refused)return;
+      fail(`the button of the action ${JSON.stringify(name)} is disabled`);
+    }
+    await call('Runtime.callFunctionOn',{objectId:button.objectId,functionDeclaration:'function(){this.click()}',userGesture:true});
+  }finally{await call('Runtime.releaseObjectGroup',{objectGroup});}
+  await observe('action',target);
+  const refusal=authored&&await evaluate(`__exactTest.refusals[${state.refusals}]`);
+  if(refused&&!refusal)fail('the app accepted the action');
+  if(refusal&&!refused)fail('the app refused the action: '+refusal);
+}
+async function runGesture(step){
+  if(step.form==='action')return elementAction(step);
+  gesture??=(await import('./gestures.mjs')).gestures(
+    {cdp,call,evaluate,surface,observe,traverse,inputBox,requireFocus,typeText,InputRefusal});
+  return gesture(step);
+}
 async function beginReplacement(name,edit,revision){
   if(replacement||awaitingEdit)throw Error('Settle the previous offer before reopening');
   if(name!=='reopen-a'&&name!=='reopen-b')throw Error('The replacement publication has no slot');
   const next=await serve(join(dir,name));
-  replacement={server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument,edit};
+  replacement={moved,clockScript,server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument,edit};
   server=next;context=undefined;generation++;launchRevision=revision;
-  try{await fresh();}
+  // A replay moves the clock again.
+  try{await fresh(edit?moved:0);}
   catch(error){await decideReplacement(false);throw error;}
 }
 async function reopenEdit(name,revision,id){
@@ -472,7 +743,7 @@ async function decideReplacement(accept){
     await stopServing(before.server);
   }else{
     const rejected={context,server};
-    ({server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument}=before);
+    ({moved,clockScript,server,context,page,documentId,booted,at,generation,launchRevision,parkedDecisions,recoveryDocument}=before);
     replacement=undefined;
     awaitingEdit=undefined;
     selectedFrame=undefined;
@@ -491,8 +762,8 @@ async function keepEdit(op,value){
   const selection=value.held_selection?selectedFrame:null;
   selectedFrame=undefined;
   awaitingEdit={id:value.offer,document:documentId};
-  const applied=await evaluate(`(()=>{const host=document.body?.sessionHost;
-    if(self.exactSessionDocument!==${JSON.stringify(documentId)}||!host)return false;
+  const applied=await evaluate(`(()=>{const host=${surface};
+    if(self.exactSessionDocument!==${JSON.stringify(documentId)})return false;
     const entry=navigation.currentEntry?.id;
     if(${!!value.held_selection}){
       const selected=${JSON.stringify(selection??null)},at=host.selectionRevision();
@@ -500,7 +771,10 @@ async function keepEdit(op,value){
         ||selected.at.applied!==at.applied||selected.at.presented!==at.presented)return false;
     }
     host.setTokens(${JSON.stringify(styles)},${JSON.stringify(sites)},${awaitingEdit.id},${JSON.stringify(css)},${JSON.stringify(dialSites)});
-    return {entry};})()`);
+    return {entry};})()`).catch(error=>{
+      if(error instanceof NoSurface)awaitingEdit=undefined;
+      throw error;
+    });
   if(!applied){
     awaitingEdit=undefined;
     if(value.held_selection){
@@ -523,6 +797,8 @@ async function nextRequest({rest}){
   const read=()=>evaluate('exactRequests.next()');
   let found=await read();
   if(!found&&rest){
+    const why=await evaluate('exactCase.calls()');
+    if(why)throw Error(why);
     await observe('requests');
     found=await read();
   }
@@ -658,10 +934,12 @@ async function decideEdit(id,accepted){
   if(settled==='reload')throw Error('The document could not restore the offered edit');
   throw Error('The document did not apply the edit decision');
 }
+// Without a destination, any page of the app is the arrival.
 async function settleTraversal(destination){
+  const there=destination?`location.href===${JSON.stringify(destination)}`:'true';
   for(let n=0;n<500;n++){
     try{
-      if(await evaluate(`location.href===${JSON.stringify(destination)}&&!!document.body?.sessionHost`)){
+      if(await evaluate(`${there}&&!!document.body?.sessionHost`)){
         await restoring;
         const found=await evaluate('self.exactSessionDocument');
         for(const [id,{offer,accepted}] of parkedDecisions){
@@ -672,14 +950,32 @@ async function settleTraversal(destination){
     }catch(error){if(!documentMoved(error))throw error;}
     await new Promise(resolve=>setTimeout(resolve,10));
   }
-  throw Error('The destination has no development session surface; reopen the page');
+  // A timer can lead out of the app.
+  if(!destination)await evaluate(surface+'.frame()');
+  throw new NoSurface(NO_SURFACE);
+}
+// `false` if the app has no entry so far from the current one.
+async function traverse(by){
+  const history=await call('Page.getNavigationHistory');
+  const entry=history.entries[history.currentIndex+by];
+  if(!entry?.url.startsWith(`http://127.0.0.1:${server.address().port}/`))return false;
+  await call('Page.navigateToHistoryEntry',{entryId:entry.id});
+  const arrived=await settleTraversal(entry.url);
+  if(authored){
+    documentId=arrived;
+    const url=new URL(entry.url);
+    const now=await call('Page.getNavigationHistory');
+    if(now.entries[now.currentIndex]?.id!==entry.id)
+      throw Error('The browser did not reach history entry '+entry.url);
+    await observe('back',url.pathname+url.search+url.hash);
+  }
+  return true;
 }
 async function selectNode(candidate){
   if(!booted)return {at,result:{Ok:{selection_read:{Err:'not_mounted'}}}};
   selectedFrame=undefined;
   const picked=await evaluate(`(async()=>{
-    const host=document.body?.sessionHost;
-    if(!host)return null;
+    const host=${surface};
     const before=host.selectionRevision();
     if(before.applied!==before.presented)
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -795,16 +1091,18 @@ async function act(record,receipt){
     if(!booted){
       const destination=`http://127.0.0.1:${server.address().port}/`;
       await call('Page.navigate',{url:destination});
-      documentId=await settleTraversal(destination);
+      documentId=await settleTraversal(authored?undefined:destination);
       if(authored)await evaluate(`(async()=>{
         if(!self.exactTestReady)throw Error('The launch settings were not installed');
         self.exactSessionCold=false;
         await self.__exactTest.prepare(self.exactTestReady);
       })()`);
+      // Back stays in this launch.
+      if(authored)await call('Page.resetNavigationHistory');
       booted=true;
     }
     const opened=await evaluate(`${surface}.open(${JSON.stringify(value)})`);
-    if(authored&&opened.Ok!==undefined)await observe(op,opened.Ok);
+    if(authored&&opened.Ok!==undefined)opened.Ok=(await observe(op,opened.Ok)).url;
     return {opened};
   }
   if(!booted){
@@ -830,6 +1128,18 @@ async function act(record,receipt){
       throw Error('The screenshot region changed during capture. Wait for a stable frame.');
     return {screenshot:data};
   }
+  if(['press','type','enter'].includes(op))await gesture?.withdraw();
+  // Without a form to submit, Enter is a key like any other.
+  if(authored&&op==='enter'&&await evaluate(`(node=>!!node&&!(node.matches('input[data-submit]')&&node.form))(${surface}.node(${JSON.stringify(value)}))`)){
+    await runGesture({form:'key',target:value,key:'Enter'});
+    return {input:{verdict:(await evaluate(surface+'.frame()')).verdict,through:'platform'}};
+  }
+  if(authored&&op==='type'&&await evaluate(`${surface}.node(${JSON.stringify(value.test_id)})?.localName==='select'`)){
+    await runGesture({form:'type',target:value.test_id,text:value.text});
+    const {verdict}=await evaluate(surface+'.frame()');
+    receipt.typeCapture={secure:false,accepted:verdict==='Accepted'};
+    return {input:{verdict,through:'platform'}};
+  }
   if(authored&&op==='enter'){
     await inputBox(op,value);
     await requireFocus(op,value);
@@ -840,7 +1150,11 @@ async function act(record,receipt){
     const {verdict}=await evaluate(surface+'.frame()');
     return {input:{verdict,through:'platform'}};
   }
-  const kind=op==='type'?'input':'click',before=(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
+  if(op==='action'){
+    await elementAction({target:value.test_id,name:value.name});
+    return {input:{verdict:(await evaluate(surface+'.frame()')).verdict,through:'platform'}};
+  }
+  const kind=op==='type'?'input':'click',before=op==='back'?0:(await evaluate(surface+'.frame()')).input?.[kind]?.serial||0;
   let secureType;
   switch(op){
     case 'scroll': {
@@ -850,6 +1164,7 @@ async function act(record,receipt){
     }
     case 'style_trace': return {style_trace:await evaluate(`${surface}.styleTrace(${JSON.stringify(value.test_id)},${JSON.stringify(value.property)})`)};
     case 'style': return {style:await evaluate(`${surface}.style(${JSON.stringify(value.test_id)},${JSON.stringify(value.property)})`)};
+    case 'clock': return {clocked:{now_ms:await moveClock(value.by_ms)}};
     case 'press': await inputBox('press',value);break;
     case 'type': {
       await inputBox('type',value.test_id);
@@ -861,18 +1176,11 @@ async function act(record,receipt){
       break;
     }
     case 'back': {
-      const history=await call('Page.getNavigationHistory');
-      const previous=history.entries[history.currentIndex-1];
-      if(!previous?.url.startsWith(`http://127.0.0.1:${server.address().port}/`))return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
-      await call('Page.navigateToHistoryEntry',{entryId:previous.id});
-      const arrived=await settleTraversal(previous.url);
-      if(authored){
-        documentId=arrived;
-        const url=new URL(previous.url);
-        const now=await call('Page.getNavigationHistory');
-        if(now.entries[now.currentIndex]?.id!==previous.id)
-          throw Error('Back did not reach the previous browser history entry');
-        await observe(op,url.pathname+url.search+url.hash);
+      if(!await traverse(-1)){
+        await evaluate(surface+'.frame()').catch(error=>{
+          throw error instanceof NoApp?new NoApp(LEFT+'The browser history has no page of the app before it. Run `exact close web` and open a URL again.'):error;
+        });
+        return {input:{verdict:'Accepted',through:{engine:'No previous app entry exists in browser history; no input was dispatched'}}};
       }
       break;
     }
@@ -925,28 +1233,33 @@ async function act(record,receipt){
   if(op==='type')receipt.typeCapture={secure:secureType,accepted:frame.verdict==='Accepted'};
   return {input:{verdict:frame.verdict,through:'platform'}};
 }
+// A page's scripts, packages and assets. Its documents come from the routes.
+const contentTypes={
+  '.css':'text/css','.gif':'image/gif','.jpeg':'image/jpeg','.jpg':'image/jpeg','.js':'text/javascript',
+  '.json':'application/json','.mjs':'text/javascript','.otf':'font/otf','.png':'image/png',
+  '.svg':'image/svg+xml','.ttf':'font/ttf','.wasm':'application/wasm','.webp':'image/webp',
+  '.woff':'font/woff','.woff2':'font/woff2',
+};
 async function serve(initial){
   let site,routes;
   function setPublication(next){
     let rows;
     try{rows=JSON.parse(readFileSync(join(next,'routes.json')));}
-    catch(error){if(error.code!=='ENOENT')throw error;rows=[{pattern:'/',document:'index.html'}];}
+    catch(error){if(error.code!=='ENOENT')throw error;rows=[];}
     routes=Array.isArray(rows)?rows:Object.entries(rows).map(([pattern,document])=>({pattern,document}));
+    // A site of fixed pages lists no documents.
+    if(!routes.some(row=>row.document))routes.push({pattern:'/',document:'index.html'});
     site=next;
   }
   setPublication(initial);
   const server=createServer((req,res)=>{
     try{
-      if(authored&&/^\/exact-texts\/[a-zA-Z0-9-]+\.json$/.test(req.url)){
-        if(!existsSync(join(site,req.url)))return res.writeHead(404).end();
-        return res.setHeader('Content-Type','application/json').end(readFileSync(join(site,req.url)));
-      }
-      const region=/^\/regions\/[\w-]{43}\.js$/.test(req.url);
-      const appModule=/^\/assets\/app\.[a-f0-9]{12}(?:\/m\d+)?\.mjs$/.test(req.url);
-      if((region||appModule)&&existsSync(join(site,req.url))){
-        return res.setHeader('Content-Type','text/javascript').end(readFileSync(join(site,req.url)));
-      }
       const path=req.url.split(/[?#]/)[0].split('/').map(decodeURIComponent);
+      const file=join(site,...path),type=contentTypes[extname(file)];
+      if(type&&!relative(site,file).startsWith('..')&&existsSync(file)){
+        return res.setHeader('Content-Type',type).end(readFileSync(file));
+      }
+      if(path[1]==='exact-texts')return res.writeHead(404).end();
       const row=routes.find(r=>r.url===req.url)??routes.find(r=>r.head_path&&JSON.stringify(r.url.split('/').map(decodeURIComponent))===JSON.stringify(path))??routes.find(r=>!r.url&&!r.notfound&&r.pattern.split('/').length===path.length&&r.pattern.split('/').every((p,i)=>p.startsWith(':')?!!path[i]:p===path[i]))??routes.find(r=>r.notfound);
       res.setHeader('Content-Type','text/html');res.statusCode=row?.status??(row?200:404);
       if(row?.redirect){res.setHeader('Location',row.redirect);res.end();}
@@ -1026,11 +1339,13 @@ async function recoverRefusal(lines){
 async function startBrowser(){
   const {executable,unavailable}=chromium();if(unavailable)throw Error(unavailable);
   // Fix rasterization before layout. Rescaling a screenshot can change text edges.
-  const scale=authored?['--force-device-scale-factor=1']:[];
-  browser=spawn(executable,['--headless=new',...scale,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+  // Every machine has a mouse that can hover, and a wheel step scrolls at once.
+  const steady=authored?['--force-device-scale-factor=1','--disable-smooth-scrolling',
+    '--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4']:[];
+  browser=spawn(executable,['--headless=new',...steady,'--remote-debugging-pipe',`--user-data-dir=${join(dir,profile)}`,'--no-sandbox','--no-first-run','--disable-background-networking','--disable-renderer-backgrounding','--disable-background-timer-throttling','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
   exited=new Promise((resolve,reject)=>{browser.once('exit',resolve);browser.once('error',reject);});
   cdp=new Cdp(browser.stdio[3],browser.stdio[4]);
-  cdp.listeners.push(restoreEdit);
+  cdp.listeners.push(restoreEdit,returnToClock);
 }
 try{
   server=await serve(join(dir,initialSite));
@@ -1048,6 +1363,45 @@ try{
       }
       if(authored&&record.next_request){
         emit({request:booted?await nextRequest(record.next_request):null});
+        continue;
+      }
+      if(authored&&record.answer_call){
+        await evaluate(`exactRequests.call(${JSON.stringify(record.answer_call)})`);
+        emit({answered:true});
+        continue;
+      }
+      if(authored&&record.play_stream){
+        await evaluate(`exactRequests.play(${JSON.stringify(record.play_stream)})`);
+        emit({played:true});
+        continue;
+      }
+      if(authored&&record.skip_request){
+        await evaluate(`exactRequests.skip(${record.skip_request})`);
+        emit({skipped:true});
+        continue;
+      }
+      if(authored&&record.live_requests){
+        emit({live:await evaluate('exactRequests.live()')});
+        continue;
+      }
+      if(authored&&record.check){emit(await check(record.check));continue;}
+      if(authored&&record.gesture){
+        emit({done:true,clock:await runGesture(record.gesture)});
+        continue;
+      }
+      if(authored&&record.clock){
+        const {clock}=record;
+        emit(await evaluate(typeof clock==='string'?`exactCase.${clock}()`:`exactCase.advance(${JSON.stringify(clock)})`));
+        continue;
+      }
+      if(authored&&record.reload){
+        await reload();
+        emit({reloaded:true});
+        continue;
+      }
+      if(authored&&record.resize){
+        await resize(record.resize);
+        emit({resized:true});
         continue;
       }
       if(authored&&record.answer_request){
@@ -1104,7 +1458,7 @@ try{
       if(closing)break;
     }catch(error){
       if(error instanceof InputRefusal)emit({inputRefusal:error.message,missingInput:error.missing,at,...receipt});
-      else emit({error:String(error),setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
+      else emit({error:String(error),noApp:error instanceof NoApp||undefined,setting:error.setting,at,recoveryPending:error.recoveryPending||undefined,staleSelection:error.staleSelection||undefined,...receipt});
     }
   }
 }catch(error){emit({error:String(error)});process.exitCode=1;}

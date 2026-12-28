@@ -3,6 +3,7 @@
 #include <stdbool.h>
 void *exact_host_create(void);
 void exact_host_free(void *);
+bool exact_host_edit(void *, const uint8_t *, size_t);
 bool exact_host_routes(const uint8_t *, size_t);
 uint32_t exact_session_plan_flags(const uint8_t *, size_t);
 bool exact_host_scrolled(void *, uint64_t, uint32_t, const ExactSceneTarget *, double, double, bool);

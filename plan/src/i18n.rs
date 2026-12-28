@@ -8,6 +8,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
+use exact_sort::SmallSort;
 
 /// CLDR's plural categories.
 pub const PLURAL_CATEGORIES: [&str; 6] = ["zero", "one", "two", "few", "many", "other"];
@@ -168,7 +169,7 @@ impl<'a> Message<'a> {
 fn argument_names<'a>(text: &'a str, names: &mut Vec<&'a str>) -> Result<(), String> {
     names.clear();
     compile_message(text)?.add_placeholders(names);
-    names.sort_unstable();
+    names.small_sort();
     names.dedup();
     Ok(())
 }

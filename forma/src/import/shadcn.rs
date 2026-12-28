@@ -834,11 +834,12 @@ fn offers(
             None
         };
         if role == "AccentColor" {
-            if let Some((ratio, dark)) = checked
-                .and_then(crate::white_over_token)
-                .filter(|(n, _)| *n < crate::LABEL_CONTRAST)
+            if let Some(low) = checked
+                .and_then(|t| crate::white_over_token(design, t))
+                .filter(|low| low.ratio < crate::LABEL_CONTRAST)
             {
-                let side = if dark { "dark" } else { "light" };
+                let side = if low.dark { "dark" } else { "light" };
+                let ratio = low.ratio;
                 out.push(Offer {
                     role: role.into(),
                     note: Some(format!("White labels on `{token}` have {ratio:.2}:1 contrast in {side} mode, below the {}:1 minimum (`forma-contrast`).", crate::LABEL_CONTRAST)),

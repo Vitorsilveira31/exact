@@ -64,6 +64,15 @@ component App:
           for i in range(60) key=i:
             row height=24:
               text `Row ${i}`
+      row role="radiogroup" aria-label="Speed" appearance="none":
+        button "Normal" role="radio" aria-checked=(!quiet) press=hush
+        button "Slow" role="radio" aria-checked=quiet press=hush
+      row role="tablist" aria-label="Range":
+        button "Day" role="tab" aria-selected=(!quiet) press=hush
+        button "Week" role="tab" aria-selected=quiet press=hush
+      row role="tablist" aria-label="Own range" appearance="none":
+        button "Early" role="tab" aria-selected=(!quiet) press=hush
+        button "Late" role="tab" aria-selected=quiet press=hush
       row role="radiogroup" aria-label="Flag":
         button role="radio" aria-label="Red" aria-checked=(shown != "none") press=show("red"):
           image "symbol:sf/flag" -exact-tint-color="red"

@@ -7,6 +7,6 @@ gate = true
 
 package = "exact-toolchain"
 
-paths = ["toolchain"]
+paths = ["toolchain", "plan/analysis/src/cloudkit_grants.json"]
 
 reason = "A store build archives only the sources that the app selects, its profile grants what the app declares under one identity, and a copied or signed file that differs from its receipt is refused."

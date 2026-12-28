@@ -1,0 +1,17 @@
+check = "cargo test -p exact-android-sound"
+measured_ms = 360
+budget_ms = 800
+readings_ms = [360, 243, 251, 240, 278]
+
+gate = true
+
+package = "exact-android-sound"
+
+paths = [
+    "android/sound",
+    "android/hybrid/src",
+    "game/android/surface-ffi/src/stream.rs",
+    "contract/lower/tests/fixtures/sounds.json",
+]
+
+reason = "The mixer of an Android app's sounds plays the hits, the glide and the stop that the web output's test expects, drops a late hit, and allocates nothing on the audio thread."

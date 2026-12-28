@@ -4,10 +4,15 @@ import UIKit
 // The snapshot and session surface `TabBarHost.swift` reads, for harnesses that compile it alone.
 
 enum SceneTable: UInt32 {
+  case covered = 4
+  case paint
   case tabbar = 1
   case tabbaritem = 2
   case colourscope = 3
+  case label = 6
 }
+
+struct ExactSceneLabel {}
 
 enum SceneScopeScheme: UInt32 {
   case inherit = 0
@@ -29,6 +34,7 @@ struct ExactSceneTabBar {
   var accessory: UInt32
   var item_count: UInt32 = 2
   var minimize: UInt32 = 0
+  var adaptive: UInt32 = 0
 }
 
 struct ExactSceneEntry {
@@ -93,6 +99,12 @@ final class Snapshot {
   var raw: UnsafeMutableRawPointer? { Unmanaged.passUnretained(sideTexts).toOpaque() }
   var all: [UInt32] = []
   var parents: [UInt32: Int64] = [:]
+  var names: [UInt32: String] = [:]
+  /// What a tab without a label says: all of its text, with the badge.
+  var contents: [UInt32: String] = [:]
+  var generation: UInt32 = 1
+  var photos: [UInt32: CGFloat] = [:]
+  func name(_ id: UInt32) -> String { names[id] ?? contents[id] ?? "" }
   var kids: [UInt32: [UInt32]] = [:]
   var tabBarRow: ExactSceneTabBar?
   var itemRows: [UInt32: ExactSceneTabBarItem] = [:]
@@ -104,9 +116,13 @@ final class Snapshot {
   func children(_ id: UInt32) -> [UInt32] { kids[id] ?? [] }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) || barCovered.contains(id) }
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { !inertNodes.contains(id) }
-  func node(_ id: UInt32) -> ExactSceneNode? { ExactSceneNode(node: id, generation: 1) }
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    ExactSceneNode(node: id, generation: id == 5 ? generation : 1)
+  }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .covered: return photos[id].map { _ in ExactSceneCovered() } as? T
+    case .paint: return photos[id].map { ExactScenePaint(radius: $0) } as? T
     case .tabbar:
       guard let row = tabBarRow, row.node == id else { return nil }
       return row as? T
@@ -114,6 +130,8 @@ final class Snapshot {
       return itemRows[id] as? T
     case .colourscope:
       return scopeRows[id] as? T
+    case .label:
+      return names[id].map { _ in ExactSceneLabel() } as? T
     }
   }
 }
@@ -125,11 +143,72 @@ func openKeyboardMinY(in host: UIView) -> CGFloat? { keyboardTop }
 var ownerViewport = false
 func usesOwnerViewport(_: SessionView) -> Bool { ownerViewport }
 
+struct ExactSceneCovered { let whole = 1 }
+struct ExactScenePaint { let radius: CGFloat }
+#if REMOTE_TAB_ICONS
+  typealias Radii = [(CGFloat, CGFloat)]
+  func paintRadii(_ p: ExactScenePaint) -> Radii {
+    Array(repeating: (p.radius, p.radius), count: 4)
+  }
+  func roundedBoxPath(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii) -> CGPath
+  {
+    UIBezierPath(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r[0].0).cgPath
+  }
+  final class SceneImageView: UIView { func cancelImage() {} }
+  @MainActor func syncImageLoadSourceHook(
+    _: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String
+  ) {}
+  @MainActor func notifyImageLoadedHook(
+    _ s: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+  ) { s.results.append(true) }
+  @MainActor func notifyImageFailedHook(
+    _ s: SessionView, _: UInt32, _: UInt32, _: UInt32, _: String, _: UIView?
+  ) { s.results.append(false) }
+  final class TabImageLoader {
+    struct Picture {
+      let image: UIImage
+    }
+    struct Load {
+      let url: URL
+      let ticket = UUID()
+      let done: (Result<Picture, Error>) -> Void
+    }
+    var loads: [Load] = []
+    var cancelled: [UUID] = []
+    var cached: Picture?
+    var points: CGFloat = 23
+
+    func load(
+      _ url: URL, pixels: CGSize, fit: UInt32, scale: CGFloat,
+      done: @escaping (Result<Picture, Error>) -> Void
+    ) -> UUID {
+      precondition(
+        fit == 3 && pixels.width == pixels.height
+          && pixels.width == ceil(points * scale), "wrong tab image dimensions")
+      let request = Load(url: url, done: done)
+      loads.append(request)
+      if let cached { done(.success(cached)) }
+      return request.ticket
+    }
+
+    func cancel(_ url: URL, _ ticket: UUID) {
+      precondition(loads.contains { $0.url == url && $0.ticket == ticket })
+      cancelled.append(ticket)
+    }
+  }
+#endif
+
 final class SessionView: UIView {
   var viewportCover = false
   func scheduleViewportUpdate() {}
+  #if REMOTE_TAB_ICONS
+    let imageLoader = TabImageLoader()
+    var results: [Bool] = []
+    func imageFace(_ id: UInt32) {}
+  #endif
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
+  var pendingPops: [UInt32: UIViewController] = [:]
   var navigation: [UInt32: UINavigationController] = [:]
   var controllers: [UInt64: UIViewController] = [:]
   var acknowledgement: AnyObject?
@@ -156,7 +235,17 @@ final class SessionView: UIView {
     UIImage(systemName: key)
   }
   weak var outletMount: UIView?
-  func placement(_ id: UInt32) -> (UIView, CGRect)? { outletMount.map { ($0, $0.bounds) } }
+  var placements: [UInt32: UIView] = [:]
+  var frames: [UInt32: CGRect] = [:]
+  func placement(_ id: UInt32) -> (UIView, CGRect)? {
+    (placements[id] ?? outletMount).map { ($0, frames[id] ?? $0.bounds) }
+  }
+  var layers: [UInt32: CALayer] = [:]
+  var mountedRoots: [UInt32] = []
+  var pages: Set<UInt32> = []
+  var entryByNode: [UInt32: Bool] { Dictionary(uniqueKeysWithValues: pages.map { ($0, true) }) }
+  var ranks: [UInt32: CGFloat] = [:]
+  func mountedRank(_ id: UInt32, _: Snapshot) -> CGFloat { ranks[id] ?? 0 }
   var splitCounts: [UInt32: Int] = [:]
   var secondaryNavs: [(outlet: UInt32, column: UInt32, nav: UINavigationController)] = []
   func splitColumnCount(_ outlet: UInt32) -> Int { splitCounts[outlet] ?? 0 }
@@ -168,7 +257,8 @@ final class SessionView: UIView {
   func splitColumnOwner(_ nav: UINavigationController) -> (outlet: UInt32, column: UInt32)? {
     secondaryNavs.first { $0.nav === nav }.map { ($0.outlet, $0.column) }
   }
-  func entryGroups() -> [UInt32: [ExactSceneEntry]] { [:] }
+  var groups: [UInt32: [ExactSceneEntry]] = [:]
+  func entryGroups() -> [UInt32: [ExactSceneEntry]] { groups }
   func layoutEntries() {}
   func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor {
     UIColor { traits in

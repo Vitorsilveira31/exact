@@ -170,7 +170,7 @@ component App:
 "#
     );
     std::fs::write(dir.0.join("app.contract"), app).unwrap();
-    let socket = Dir::fresh().unwrap();
+    let session = Dir::fresh().unwrap();
     let case = Case {
         faults: Faults::default(),
         settings: None,
@@ -178,7 +178,7 @@ component App:
         locale: None,
     };
     let Started::New(handle) = crate::start_chosen(
-        &socket.0,
+        &session.0,
         &dir.0,
         (
             Hosts::default(),
@@ -193,7 +193,7 @@ component App:
     .unwrap() else {
         panic!("expected a fresh session")
     };
-    let client = Client::connect(&socket.0).unwrap();
+    let client = Client::local(&handle);
     open(&client, "/", false).unwrap();
     let step = contract::tests(&format!("test \"wait\"\n  clock until state {condition}\n"))
         .unwrap()
@@ -202,7 +202,7 @@ component App:
         .remove(0);
     // A second client can commit an update without advancing the app clock.
     let worker = changed.then(|| {
-        let update = Client::connect(&socket.0).unwrap();
+        let update = Client::local(&handle);
         std::thread::spawn(move || {
             let tap = contract::tests("test \"reply\"\n  tap \"update\"\n")
                 .unwrap()
@@ -219,7 +219,7 @@ component App:
     let Answer::Progress(progress) = call(&client, Op::Progress).unwrap() else {
         panic!("expected the clock reading");
     };
-    crate::close(&socket.0).unwrap();
+    crate::close_client(&client).unwrap();
     handle.join();
     (progress.now_ms, errors)
 }

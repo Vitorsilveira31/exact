@@ -174,7 +174,8 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
 - **Pictures by URL.** With `web-pictures`, show PNG, JPEG and static
   WebP images whose source is an address that a declared read could
   use. Decode them with the [static decoder](../host/linux/api/src/images.rs)
-  and bound the longer side to 1,024 pixels. Give pictures workers of
+  and bound the longer side to 1,024 pixels. A JPEG above four megapixels
+  follows its box instead (LLP 1271.003 D1). Give pictures workers of
   their own, since a full queue refuses a data read. Request a source
   once while it stays mounted. A completed picture wakes the window
   even when the app has no data reads. Keep 32 MiB of decoded pictures for
@@ -491,8 +492,9 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   invoke `press` or authorize a clipboard write. Files selects the
   row and shows its actions without opening the folder.
   [Check the two targets at 200%](../host/windows/tests/window.rs).
-- **Shortcut actions.** With `shortcut-menu` link the displayed
-  control's `contextPopover` to one automatic popover with role
+- **Shortcut actions.** With `shortcut-menu` run the closest
+  `contextmenu` handler around the displayed control, and link the
+  closest `contextPopover` to one automatic popover with role
   `menu` in its visit and surface. Resolve that pair before dispatch
   and again after `contextmenu` updates selection. Honor
   `preventDefault()`. Read one to 32 named buttons, each with a
@@ -604,8 +606,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   Use the [static decoder](../host/linux/api/src/images.rs) for PNG,
   JPEG and WebP with its dimension, pixel and format limits. For local pictures
   above 4,194,304 pixels, Files can also request a reduced JPEG
-  from the same bytes. Keep the 8,192-pixel side limit and allow
-  up to 16,777,216 source pixels. Accept only sequential DCT in
+  from the same bytes. Allow up to 67,108,864 source pixels. Accept only sequential DCT in
   grayscale or RGB. Progressive scans can retain coefficients for
   the entire source. Use the smallest supported decode size that
   covers the requested long edge. Check the reduced pixel count
@@ -1026,7 +1027,7 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - With `Sources::MEDIA_RATE`, wait for `MediaOpened` before setting
     [PlaybackRate](https://learn.microsoft.com/en-us/uwp/api/windows.media.playback.mediaplaybacksession.playbackrate)
     on the session. Apply the latest ratio before the first play.
-    Report `ratechange` without arguments after the session confirms it,
+    Report `ratechange` with the speed after the session confirms it,
     or `error("playbackRate")` if it refuses. Keep the track playable
     and preserve pending seeks. Discard replies for a superseded request
     or load. Let Player carry the preference to the next track and
@@ -1137,13 +1138,39 @@ The optional D3D11 and DirectComposition tally measures presentation. W1 still r
   - Use the [MediaPlayer frame server](https://learn.microsoft.com/en-us/windows/apps/develop/media-playback/play-audio-and-video-with-mediaplayer#use-mediaplayer-in-frame-server-mode).
     Check for video dimensions before enabling sound. Accept positive
     dimensions up to 8,192 pixels per axis and 8,388,608 pixels in all.
-    [Copy](../host/windows/src/win32/video.rs) a frame into a hardware
-    Direct3D 11 texture and a staging texture at up to 960 by 540
-    pixels. Respect row pitch and convert BGRA to the painter's RGBA.
-    Avoid readback during minimization or while a frame awaits pickup.
-  - Check load identity before copying and again at publication.
-    Use the existing wake and picture cache. Fit and clip the picture
-    in the committed video box. Keep the last picture through pause.
+    Let each frame wake the [playback worker](../host/windows/src/win32/video.rs).
+    Coalesce wakes. Check the load, seek and placement before copying and
+    again before presentation. A paused seek can deliver its only frame
+    before `SeekCompleted`. Copy the current frame once the seek lands.
+  - For a GDI window, copy BGRA directly into a hardware Direct3D 11
+    [swap chain](../host/windows/src/win32/video_surface.rs) at the video's
+    resolution. Place its DirectComposition visual [above the page and
+    below child windows](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd#remarks).
+    Use the painter's [fit, clip, corners and opacity](../host/linux/src/paint/video.rs).
+    A resize changes the visual without copying a paused frame again.
+    On `WM_PAINT`, wake the worker for a paused visual.
+    [Check the device](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-checkdevicestate)
+    before reusing the frame, even if its box has not moved. On device
+    loss, copy the same frame to the replacement chain without waiting
+    for another frame from the decoder.
+    [Check](../host/windows/tests/player/surface.rs) the frame number and
+    require mean contrast above 192 out of 255 between adjacent one-pixel
+    lines in the 1080p buffer, both playing and after a paused seek.
+  - If the page paints over the video, use the painter until the cover
+    leaves. Use it throughout in `warp` and `quads` builds, which own the
+    composition target. If the device is removed or reset, release the
+    target and retry once. If the chain cannot open or present, keep the
+    same decoder and use the painter for the rest of the load.
+  - When a clip ends or fails, give the painter its last frame at the size
+    of the box before the app hears of it, and release the surface. The app
+    can then pause, scroll or cover the finished video without a decoder.
+  - For the painter, copy through a staging texture at up to 960 by 540
+    pixels while playing. Respect row pitch and convert BGRA to RGBA.
+    Avoid readback while minimized or while a playing frame awaits pickup.
+    Copy a paused frame at the size of its box once per frame, seek or
+    size change. Keep the previous picture if this fails.
+    [Check](../host/windows/tests/player/still.rs) the frames sought
+    and their sharpness with the system's decoder.
     Drop pending frames on replacement and reject callbacks from a
     previous load, including replay. [Check](../host/windows/tests/player/app.rs)
     audio to video to audio, pause, painted pixels and late errors.
@@ -4370,12 +4397,16 @@ the thick stroke without changing the text. Enter clears both strokes.
 
 For a field with a UTF-16 length limit, retain the starting rope and
 selection during composition. Track the untouched prefix and suffix
-across every change, including moves of the marked range. If a commit
+across every change, including moves of the marked range. Allow a longer
+reading so the service can convert it to a shorter word. If a commit
 exceeds both the limit and the starting length, wait for the current
 TSF lock to end. The service can still read the proposed text and set
 its final caret after ending composition. Refuse further text changes
-in that lock. Restore the original selection, active end and side of
-the wrap with one compensating splice, then notify TSF.
+in that lock. Remove the excess from the changed span at a scalar
+boundary and put the caret after the accepted prefix. If no scalar fits
+or the app lowered the limit during composition, restore the original
+text, selection, active end and side of the wrap instead. Notify TSF
+of the correction and keep a partial commit as one undo group.
 [Check readback and selection in the same edit session](../host/windows/editor/tests/tsf.rs).
 Verify the correction on both document sizes, then
 commit past a one-unit limit with the Japanese IME and start another
@@ -4390,8 +4421,8 @@ If there was no matching view, bring the restored caret into view.
 [Select twenty wrapped rows](../host/windows/tests/multiline/reflow/composition.rs)
 in a mixed-direction note. Move the active end down one row and replace
 the selection with 東京. Convert it to a string of 東京🦊 groups over the
-UTF-16 limit. Rejection must preserve the visible ranges, selection
-rectangles, TSF hit, pixels and Redo. Check at 96, 120, 144 and 192 DPI
+new UTF-16 limit set just before commit. Rejection must preserve the
+visible ranges, selection rectangles, TSF hit, pixels and Redo. Check at 96, 120, 144 and 192 DPI
 and with a layout reply pending at 96 DPI. Without the saved row the
 first visible offset moved from 7,148 to 7,200 at 96 DPI. Using the
 glyph position directly moved the selection one pixel at 120 DPI.
@@ -4936,11 +4967,13 @@ entry.
     any length the store can address. A lower limit preserves existing
     text and permits edits that leave it the same length or shorten it.
     Apply the limit to the private document before masking.
-  - Reject an oversized insertion as a whole. Keep the selection, edit
-    revision and history cursor. Use the same rule for [TSF insertion
-    queries](https://learn.microsoft.com/en-us/windows/win32/api/textstor/nf-textstor-itextstoreacp-queryinsert)
-    and writes. During composition allow marked updates, then check the
-    current limit against the pre-composition length at commit. Test a
+  - After subtracting the selection, take the longest prefix of a paste
+    or committed composition that fits without splitting a surrogate pair.
+    If no character fits, leave the selection and history alone.
+    [QueryInsert](https://learn.microsoft.com/en-us/windows/win32/api/textstor/nf-textstor-itextstoreacp-queryinsert)
+    knows only the count. Given the text, report the same end for the
+    insertion query, the edit and its mark. Apply the limit to composed
+    text only at commit. Test a
     [limit change during composition](../host/windows/editor/tests/document.rs)
     and [paste and typing at the last unit](../host/windows/form/tests/desktop/services.rs).
   - Give each ordinary field one [input scope](../host/windows/editor/src/tsf/scope.rs)
@@ -5735,9 +5768,20 @@ keeps titles and excerpts aligned when labels inherit the button's
 default centering. [Check both Notes lists](../host/windows/form/tests/desktop/collection.rs)
 after loading the folder.
 
-Keep up to 32 recent DirectWrite layouts per window for labels of at most
-256 UTF-8 bytes each. A scroll can reuse a label when the source text,
+Keep recent DirectWrite layouts per window for labels of at most 256 UTF-8
+bytes each. Above 512 layouts, drop those that neither of the last two frames
+drew. A scroll can reuse a layout when the source text,
 style, logical width and height, alignment and trimming all match.
+
+The CPU painter also [keeps the pixels](../host/windows/src/labels/kept.rs) that
+Direct2D drew for such a label, because each label that it draws again waits for
+Direct2D's software renderer. Drop the pixels that neither of the last two
+frames showed, and hold at most as many as one frame has. Draw the label again
+when its color, scale, subpixel position or place across changes, or when more
+of it shows than was drawn. Clip, opacity and whole pixels down apply when the
+pixels are copied. [Compare each scrolled frame with a new
+window's](../host/windows/tests/labels/cache.rs) at 100%, 125% and 200%.
+
 For hidden overflow publish the padding clip even on a text node
 without children. The desktop painter clips the label itself to that
 edge and its ancestors. With visible overflow keep the ancestor clip

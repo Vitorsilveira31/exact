@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -998,19 +998,9 @@
+@@ -1014,19 +1014,9 @@
          bytes: u64,
      ) -> Result<BundleManifest> {
          let dir = self.release_directory(id.manifest_sha256)?;

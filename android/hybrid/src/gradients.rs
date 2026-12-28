@@ -1,6 +1,7 @@
 //! Resolve the scene's light and dark ramps before sending them to the canvas.
 
-use crate::delta::{rgba_to_argb, MASK_ALL, MASK_PAINT};
+use crate::delta::{MASK_ALL, MASK_PAINT};
+use crate::gradient_layers::{encode, layers};
 use exact_scene::{LinearGradient, Revision, Table};
 use std::collections::BTreeMap;
 
@@ -42,14 +43,14 @@ impl crate::Session {
             // A scope change and a solid fill change both set MASK_PAINT. Only a
             // different ramp needs to cross the wire for an unchanged gradient.
             if !force
-                && schemes
-                    .get(&id)
-                    .is_some_and(|&old| old == dark || row.light == row.dark)
+                && schemes.get(&id).is_some_and(|&old| {
+                    old == dark || layers(row).all(|(.., [light, dark])| light == dark)
+                })
             {
                 return;
             }
             schemes.insert(id, dark);
-            upserts.insert(id, (row, if dark { &row.dark } else { &row.light }));
+            upserts.insert(id, (row, dark));
         };
         if let Some(rev) = rev.filter(|_| !whole) {
             for row in &rev.gradients {
@@ -72,16 +73,9 @@ impl crate::Session {
             buf.extend_from_slice(&id.to_le_bytes());
         }
         buf.extend_from_slice(&(upserts.len() as u32).to_le_bytes());
-        for (id, (row, ramp)) in upserts {
+        for (id, (row, dark)) in upserts {
             buf.extend_from_slice(&id.to_le_bytes());
-            for v in [row.start_x, row.start_y, row.end_x, row.end_y] {
-                buf.extend_from_slice(&v.to_le_bytes());
-            }
-            buf.push(ramp.count as u8);
-            for stop in &ramp.stops[..ramp.count as usize] {
-                buf.extend_from_slice(&stop.at.to_le_bytes());
-                buf.extend_from_slice(&rgba_to_argb(stop.rgba).to_le_bytes());
-            }
+            encode(buf, row, dark);
         }
     }
 }

@@ -1,6 +1,6 @@
 const windowKeyCache=new WeakMap();
-function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly){
-  /*pages{*/if(src.chain)return windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId);/*}else{*//*}pages*/const parentKey=site[0]||'';
+function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly/*row-content{*/,inputs/*}else{*//*}row-content*//*section-gaps{*/,labelled/*}else{*//*}section-gaps*/){
+  /*pages{*/if(src.chain)return /*section-gaps{*/Object.assign(/*}else{*//*}section-gaps*/windowPageRows(src,keyFn,emitFn,site,nodeKey,regionId/*row-content{*/,inputs/*}else{*//*}row-content*/)/*section-gaps{*/,{labelled})/*}else{*//*}section-gaps*/;/*}else{*//*}pages*/const parentKey=site[0]||'';
   let entry=itemOnly&&windowKeyCache.get(src);
   let raw,full;
   if(entry&&entry.parentKey===parentKey&&entry.keyFn===keyFn&&entry.regionId===regionId&&entry.nodeKey===nodeKey){
@@ -19,19 +19,27 @@ function windowEach(src,keyFn,emitFn,site,nodeKey,regionId,itemOnly){
     entry={parentKey,keyFn,regionId,nodeKey,raw,full};
     if(itemOnly)windowKeyCache.set(src,entry);
   }
-  const owner={src,raw,emit:emitFn,site};
+  const owner={src,raw,emit:emitFn,site/*row-content{*/,inputs/*}else{*//*}row-content*/};
   const n=src.length,out=new Array(n);
   for(let i=0;i<n;i++)out[i]={key:full[i],_i:i,_w:owner};
   /*section-roles{*/out.projectSection=project=>{owner.emit=(...args)=>emitFn(...args).map(project);};/*}else{*//*}section-roles*/
-  if(itemOnly)out._same=entry;
+  /*section-gaps{*/out.labelled=labelled;/*}else{*//*}section-gaps*/if(itemOnly)out._same=entry;
   return out;
 }
-function windowResolve(slot,row){
+/*row-content{*/
+// Read derives with the same key and temporary scope as a preview of the row.
+function windowInputs({_w,_i}){
+  if(!_w.inputs)return;
+  let row={_w,_i,read:_w.inputs};
+  /*list.preview*/
+  return row;
+}
+/*}else{*//*}row-content*/function windowResolve(slot,row){
   if(!row?._w)return row;
   if(!row._r){
     const w=row._w,i=row._i,rk=w.raw[i];
     /*scoped{*/const prev=routeSeen,scope=scopeNew();routeSeen=scope;/*}else{*//*}scoped*//*scoped-ids{*/$ids.push(rk);/*}else{*//*}scoped-ids*/
-    try{row._r=w.emit(w.src[i],rk,w.site)[0];}
+    try{row._r=/*row-content{*/row.read?row.read(w.src[i],rk,w.site):/*}else{*//*}row-content*/w.emit(w.src[i],rk,w.site)[0];}
     finally{/*scoped-ids{*/$ids.pop();/*}else{*//*}scoped-ids*//*scoped{*/routeSeen=prev;row._scope=scope;/*}else{*//*}scoped*/}
   }
   /*scoped{*/if(slot&&slot._windowScope!==row._scope){scopeRetire(slot._windowScope,row._scope);slot._windowScope=row._scope;}/*}else{*//*}scoped*/

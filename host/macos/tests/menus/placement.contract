@@ -1,0 +1,45 @@
+style Wide:
+  display="flex"
+  height=1
+
+component App:
+  state called = "-"
+  state linked = true
+  state folded = false
+  state note = ""
+  state size = 18
+  action record(name: string):
+    called = called + name
+  action grow:
+    size = size + 6
+  action lock:
+    linked = !linked
+  action fold:
+    folded = !folded
+  view:
+    column width=400 height=500:
+      button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Meta+Shift+C" disabled=(!linked) press=record("L")
+      button "Copy Clean Link" -exact-menu="edit alternate" aria-keyshortcuts="Mod+Alt+Shift+C" press=record("C") disabled=(size == 36)
+      button "Place" disabled=(!linked) -exact-menu="view" aria-keyshortcuts="Meta+V" press=record("P")
+      button "Place Plain" -exact-menu="view alternate" aria-keyshortcuts="Meta+Alt+V" press=record("Q")
+      button "Lock" testId="lock" press=lock
+      input bind=note aria-label="Note" testId="note"
+      column gap=8 inert=(!linked) testId="with":
+        text "Article" font-size=size
+        input aria-label="Before" testId="before"
+        button "Increase Text Size" -exact-menu="view only" aria-keyshortcuts="Meta+Plus" disabled=(size == 36) class=Wide press=grow testId="grow"
+        input aria-label="After" testId="after"
+      column gap=8 testId="without":
+        text "Article" font-size=size
+        input aria-label="Third"
+        input aria-label="Fourth"
+      button "Hidden" -exact-menu="view" display="none" press=record("H")
+      row align-items="flex-start":
+        column:
+          button "Alone" -exact-menu="view only" press=record("A")
+        button "Fold" testId="fold" press=fold
+        column display=(folded ? "none" : "flex"):
+          button "Folded" -exact-menu="view only" aria-keyshortcuts="Meta+Shift+K" press=record("F")
+          text "Part"
+      text(`${size}`, testId="size")
+      text(called, testId="called")

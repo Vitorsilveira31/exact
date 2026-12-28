@@ -1,6 +1,19 @@
 use exact_op::Verdict;
 use std::fs;
 
+#[path = "module/collection.rs"]
+mod collection;
+#[path = "module/compiler.rs"]
+mod compiler;
+
+#[path = "module/installed.rs"]
+mod installed;
+#[cfg(unix)]
+#[path = "module/opened.rs"]
+mod opened;
+#[path = "module/platform.rs"]
+mod platform;
+
 /// The TypeScript build itself admits the import and its grant.
 #[cfg(unix)]
 #[test]
@@ -54,6 +67,272 @@ export async function load(): Promise<string> {
         "{:?}",
         result.findings
     );
+}
+
+/// One run lists each reason that an `app.ts` for the web alone cannot run in a test, with
+/// its place, and ends with the run that takes it.
+#[cfg(unix)]
+#[test]
+fn a_web_only_typescript_app_lists_every_reason_and_the_browser_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.near","name":"Near"},"modules":["app-sources"]}"#,
+    );
+    write(
+        "app.contract",
+        r#"type Said = { words: string }
+
+component App:
+  resource said = readSaid() as shape Said
+  view:
+    text said.words testId="said"
+"#,
+    );
+    let words = |empty: &str| {
+        write(
+            "words.ts",
+            &format!(
+                r#"function read(table: Record<string, string>, key: string): string {{
+  return key in table ? table[key] : {empty}
+}}
+export function words(key: string): string {{
+  return read(JSON.parse("{{}}"), key)
+}}
+"#
+            ),
+        );
+    };
+    words(r#""""#);
+    write(
+        "app.ts",
+        r#"import { words } from "./words.ts"
+
+export const grants = `net.fetch https://${location.host}`
+export function readSaid(): { words: string } {
+  return { words: words("hi") + new Function("return 1")() }
+}
+export async function shareFiles(files: File[]): Promise<void> {
+  await navigator.share({ files })
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "one":
+  expect text "said" == "Hello1"
+
+test "two":
+  expect text "said" == "Hello1"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let run = || {
+        let result = exact_cli::run(&["test".into()], tmp.path());
+        let messages = result.findings.iter().map(|f| f.message.clone());
+        messages.collect::<Vec<_>>()
+    };
+    let said = run();
+    for reason in [
+        "app.ts:3:1: declare grants",
+        "`[<dynamic>]` in app at words.ts:2:",
+        "`new Function` in app at app.ts:5:",
+    ] {
+        assert!(said[0].contains(reason), "{reason}: {}", said[0]);
+        assert!(!said[1].contains("new Function"), "{}", said[1]);
+    }
+    // Only the page calls `shareFiles`.
+    assert!(!said[0].contains("navigator"), "{}", said[0]);
+    let last = "The tests of this app need the browser run, `exact test web`";
+    assert!(
+        said[0].lines().last().unwrap().starts_with(last),
+        "{}",
+        said[0]
+    );
+
+    // A type error stops the web build too, so the browser run is no answer.
+    words("3");
+    let said = run();
+    assert!(said[0].contains("TS2322"), "{}", said[0]);
+    assert!(!said[0].contains("browser run"), "{}", said[0]);
+}
+
+/// The web and every other host take an import that ends in `.ts`.
+#[cfg(unix)]
+#[test]
+fn an_import_can_end_in_ts_on_every_host() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.suffix","name":"Suffix"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  resource said = words() as shape string
+  view:
+    text said testId="said"
+"#,
+    );
+    write("read.ts", "export const hello = (): string => \"Hello\"\n");
+    write(
+        "app.ts",
+        r#"import { hello } from "./read.ts"
+export function words(): string { return hello() }
+"#,
+    );
+    write(
+        "app.test.contract",
+        "test \"reads\":\n  expect text \"said\" == \"Hello\"\n",
+    );
+    let test = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(test.result["tests"][0]["failures"], serde_json::json!([]));
+    for host in ["web", "ios", "android", "macos", "linux", "windows"] {
+        let check = exact_cli::run(&["check".into(), host.into()], tmp.path());
+        let refused = check
+            .findings
+            .iter()
+            .find(|f| f.message.contains("read.ts"));
+        assert!(refused.is_none(), "{host}: {refused:?}");
+        assert_eq!(check.verdict, Verdict::Pass, "{host}: {:?}", check.findings);
+    }
+}
+
+/// Android keeps each secret under the app's package, so `exact check android` needs an app
+/// identity, and it refuses a presence policy, which the Keystore store does not apply yet.
+#[test]
+fn android_checks_an_app_that_keeps_secrets() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  resource answer = probe() as shape string else empty()\n  view:\n    text answer\n",
+    );
+    let source = |grants: &str| {
+        format!(
+            "import {{ read }} from \"exact:secrets\"\nexport const grants = \"{grants}\"\nexport async function probe(): Promise<string> {{ return (await read(\"totp.entries\")) ?? \"\" }}\n"
+        )
+    };
+    let check = || exact_cli::run(&["check".into(), "android".into()], tmp.path());
+    write("app.ts", &source("secret.keep totp.entries"));
+    for manifest in [
+        None,
+        Some(r#"{"id":""}"#),
+        Some(r#"{"app":{"id":"  ","name":"Kept"}}"#),
+    ] {
+        if let Some(json) = manifest {
+            write("app.json", json);
+        }
+        let refused = check();
+        assert_ne!(refused.verdict, Verdict::Pass, "{:?}", refused.findings);
+        assert!(
+            refused
+                .findings
+                .iter()
+                .any(|f| f.message.contains("app identity")),
+            "{:?}",
+            refused.findings
+        );
+    }
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.kept","name":"Kept"}}"#,
+    );
+    let passed = check();
+    assert_eq!(passed.verdict, Verdict::Pass, "{:?}", passed.findings);
+    write("app.ts", &source("secret.keep totp.entries user-presence"));
+    let policy = check();
+    assert!(
+        policy
+            .findings
+            .iter()
+            .any(|f| f.message.contains("user-presence")),
+        "{:?}",
+        policy.findings
+    );
+}
+
+/// The TypeScript build keeps the `secret.keep` lines for a hostless test, and the store
+/// starts empty for each test (LLP 1172.009.000 D6).
+#[cfg(unix)]
+#[test]
+fn typescript_keeps_a_secret_in_a_hostless_test() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |path: &str, text: &str| fs::write(tmp.path().join(path), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.kept","name":"Kept"}}"#,
+    );
+    write(
+        "app.contract",
+        r#"component App:
+  mutation reply as shape string
+  action start(kind: string):
+    send reply = keep(kind)
+  view:
+    column:
+      button("Add", press=start("add"), testId="add")
+      button("Other", press=start("other"), testId="other")
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { read, write } from "exact:secrets"
+export const grants = "secret.keep totp.entries"
+export async function keep(kind: string): Promise<string> {
+  if (kind === "other") {
+    try {
+      await read(["ses", "sion"].join(""))
+      return "read"
+    } catch (error) {
+      return (error as { code?: string }).code ?? "caught"
+    }
+  }
+  const list = JSON.parse((await read("totp.entries")) ?? "[]") as number[]
+  list.push(list.length)
+  await write("totp.entries", JSON.stringify(list))
+  return String(list.length)
+}
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "kept":
+  stored secret "totp.entries" "[0]"
+  tap "add"
+  clock data
+  expect state reply == "2"
+  tap "other"
+  clock data
+  expect state reply == "CAP_DENIED"
+  expect no failures
+test "empty again":
+  tap "add"
+  clock data
+  expect state reply == "1"
+"#,
+    );
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        assert!(result.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
+        return;
+    }
+    let tests = &result.result["tests"];
+    for index in 0..2 {
+        assert_eq!(
+            tests[index]["failures"],
+            serde_json::json!([]),
+            "{tests} {:?}",
+            result.findings
+        );
+    }
 }
 
 #[cfg(unix)]
@@ -226,6 +505,72 @@ export async function remind(): Promise<string> {
 }
 
 #[test]
+fn a_test_answers_clipboard_calls_from_either_language() {
+    let tmp = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| fs::write(tmp.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"example.copy","name":"Copy"},"packages":["@exact/clipboard"],"grants":["clipboard.write"]}"#,
+    );
+    write(
+        "app.ts",
+        r#"import { writeHtml, writePng, writeText } from "@exact/clipboard"
+export async function copy(): Promise<string> {
+  try {
+    await writeText({ text: "a" })
+    await writePng({ png: new Uint8Array([1]) })
+    return await writeHtml({ html: "<b>a</b>" })
+  } catch (error) {
+    return (error as { code?: string }).code ?? "no code"
+  }
+}
+"#,
+    );
+    write(
+        "app.contract",
+        r#"use { writeHtml, writeText } from "@exact/clipboard"
+component App:
+  mutation copied as shape string
+  mutation direct as shape string
+  action note:
+    send copied = copy()
+  action straight:
+    writeText(text="a")
+    send direct = writeHtml(html="<b>a</b>")
+  view:
+    column:
+      button "Copy" press=note testId="note"
+      button "Straight" press=straight testId="straight"
+      text (match copied { case some(c) => c, case none => "none" }) testId="copied"
+      text (match direct { case some(c) => c, case none => "none" }) testId="direct"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "copied":
+  answer call "writeText" with null
+  answer call "writePng" with null
+  answer call "writeHtml" with "clean"
+  tap "note"
+  expect text "copied" == "clean"
+test "refused":
+  fail call "writeText" as error "PERMISSION_DENIED" times 1
+  tap "note"
+  expect text "copied" == "PERMISSION_DENIED"
+test "from Contract":
+  answer call "writeHtml" with "clean"
+  tap "straight"
+  expect text "direct" == "clean"
+"#,
+    );
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let result = exact_cli::run(&["test".into()], tmp.path());
+    assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
+}
+
+#[test]
 fn typescript_calls_a_standard_package_with_a_test_answer() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
@@ -331,6 +676,8 @@ fn local_module_starter_preserves_the_manifest_and_refuses_overwrites() {
         ] {
             assert!(app.join("modules/barcode").join(expected).is_file());
         }
+        let swift = fs::read_to_string(app.join("modules/barcode/ios/Barcode.swift")).unwrap();
+        assert!(swift.contains("import enum ExactModules.ModuleCallError\n"));
         let file = app.join("modules/barcode/module.contract");
         fs::write(&file, "authored").unwrap();
         assert_ne!(run("barcode").verdict, Verdict::Pass);
@@ -685,12 +1032,23 @@ component App:
             .unwrap_or_else(|| panic!("no receipt: {:?}", verdict.findings));
         claims.iter().find(|c| c["fact"] == fact).unwrap().clone()
     };
-    let calls = claim("properties", "native-calls");
-    assert_eq!(calls["verdict"], "unknown", "{calls}");
-    assert!(
-        calls["obligation"].as_str().unwrap().contains("runs read"),
-        "{calls}"
-    );
+    // Nothing in an app can answer for native code, so neither claim keeps the walk from passing.
+    for (fact, named) in [
+        ("native-calls", "read"),
+        ("protocol-coverage", "local/meter"),
+    ] {
+        let open = claim("properties", fact);
+        assert_eq!(open["verdict"], "not-proven", "{open}");
+        assert!(open["reason"].as_str().unwrap().contains(named), "{open}");
+        assert!(
+            open["detail"].as_str().unwrap().contains("`answer call`"),
+            "{open}"
+        );
+    }
+    assert_eq!(verdict.result["coverage"], "complete");
+    let counts = "verified (hostless): 7 held, 0 false, 0 unknown, 2 not proven";
+    assert_eq!(verdict.result["verdict"], counts);
+    assert!(verdict.findings.is_empty(), "{:?}", verdict.findings);
     for fact in ["no-runtime-error", "termination", "urls", "controls"] {
         let checked = claim("claims", fact);
         assert_eq!(checked["verdict"], "held", "{checked}");
@@ -698,459 +1056,251 @@ component App:
 }
 
 #[test]
-fn installed_build_checks_the_pin_before_planning_or_exporting() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    fs::write(
-        app.join("app.contract"),
-        "component App:\n  view:\n    text \"Hello\"\n",
-    )
-    .unwrap();
-    let core = app.join("a".repeat(64));
-    fs::create_dir(&core).unwrap();
-    let entry =
-        exact_toolchain::component_entry(exact_toolchain::Component::Core, exact_toolchain::TARGET);
-    let manifest = serde_json::json!({
-        "version": 2, "commit": "b".repeat(40), "target": exact_toolchain::TARGET,
-        "component": "core", "parts": {},
-        "files": { (entry): {"sha256":"d".repeat(64), "bytes":1, "executable":true} }
-    });
-    fs::write(core.join("manifest.json"), manifest.to_string()).unwrap();
-    for (platform, extra) in [
-        ("android", vec![]),
-        ("macos", vec![]),
-        ("macos", vec!["--export-host-pack"]),
-    ] {
-        let output = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
-            .current_dir(app)
-            .env("EXACT_TOOLCHAIN_ROOT", &core)
-            .args(["build", platform, "--release", "--plan", "--json"])
-            .args(extra)
-            .output()
-            .unwrap();
-        let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(result["result"]["state"], "blocked", "{result}");
-        assert!(!result["result"]["blockers"].as_array().unwrap().is_empty());
-        assert!(!app.join(".exact/build").exists());
-    }
-}
-
-#[test]
-fn installing_a_device_provider_keeps_grants_with_the_app_author() {
-    use exact_module_schema::{local, Target};
-    for (name, operation, grants) in [
-        ("contacts", "findContacts", &["contacts.read"][..]),
-        ("reminders", "addReminder", &["reminders.write"]),
-        ("camera", "requestCamera", &["media.camera"]),
-        (
-            "speech",
-            "startListening",
-            &["media.microphone", "speech.recognize"],
-        ),
-    ] {
-        let tmp = tempfile::tempdir().unwrap();
-        let app = tmp.path();
-        let manifest = app.join("app.json");
-        fs::write(
-            &manifest,
-            r#"{"app":{"id":"dev.exact.read","name":"Read"}}"#,
-        )
-        .unwrap();
-        let install = || exact_cli::run(&["module".into(), "install".into(), name.into()], app);
-        let out = install();
-        assert_eq!(out.verdict, Verdict::Pass, "{name}: {:?}", out.findings);
-        let package = format!("local/{name}");
-        let mut doc: serde_json::Value =
-            serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-        assert!(doc.get("grants").is_none());
-        assert_eq!(doc["packages"][0], package);
-        assert_ne!(install().verdict, Verdict::Pass);
-        doc["grants"] = serde_json::json!(grants);
-        fs::write(&manifest, doc.to_string()).unwrap();
-        for target in [Target::Ios, Target::Macos] {
-            let schema = local::load(app, &package, target).unwrap();
-            assert!(schema
-                .operations
-                .iter()
-                .any(|o| o.name == operation && o.requires_user_activation));
-            let refused = local::apple_access(app, &package, target, &schema.slices[0].grants);
-            assert!(refused.err().unwrap().missing_purpose.is_some());
-        }
-        if name == "camera" {
-            local::load(app, &package, Target::Web).unwrap();
-        }
-    }
-}
-
-#[test]
-fn named_sources_can_use_installed_files_only_after_the_app_grants_access() {
-    use exact_module_schema::{local, Target};
+fn typescript_reads_local_auth_and_leaves_the_prompt_to_contract() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.files","name":"Cache"}}"#,
-    )
-    .unwrap();
-    let out = exact_cli::run(&["module".into(), "install".into(), "storage".into()], app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    fs::write(app.join("app.contract"), "component App:\n  resource queued = countFiles() as shape number\n  view:\n    text `Pending ${queued}`\n").unwrap();
-    fs::write(
-        app.join("app.ts"),
-        r#"import { listFiles } from "local/storage";
-export async function countFiles(): Promise<number> {
-  const names = await listFiles({cache: false});
-  return names.length;
+    let write = |name: &str, text: &str| fs::write(app.join(name), text).unwrap();
+    write(
+        "app.json",
+        include_str!("../../modules/packages/local-auth/tests/unlock/app.json"),
+    );
+    write(
+        "app.contract",
+        r#"type Lock = { text: string }
+component App:
+  mutation lock as shape Lock
+  action read:
+    send lock = lockState()
+  view:
+    column:
+      button "Check" press=read testId="read"
+      text (match lock { case some(l) => l.text, case none => "unread" }) testId="lock"
+"#,
+    );
+    write(
+        "app.test.contract",
+        r#"test "no passcode":
+  answer call "canAuthenticate" with {"available":false,"biometry":"none"}
+  tap "read"
+  expect text "lock" == "Set a passcode"
+"#,
+    );
+    write(
+        "app.ts",
+        r#"import { canAuthenticate } from "@exact/local-auth"
+export async function lockState(): Promise<{ text: string }> {
+  const { available, biometry } = await canAuthenticate()
+  return { text: available ? biometry : "Set a passcode" }
 }
 "#,
-    )
-    .unwrap();
-    for host in ["ios", "macos", "android"] {
-        let target = match host {
-            "ios" => Target::Ios,
-            "macos" => Target::Macos,
-            _ => Target::Android,
-        };
-        local::load(app, "local/storage", target).unwrap();
-        let check = || exact_cli::run(&["check".into(), host.into()], app);
-        let grant = |approved| {
-            let grants = if approved {
-                vec!["storage.files"]
-            } else {
-                Vec::new()
-            };
-            let doc = serde_json::json!({"app":{"id":"dev.exact.files","name":"Cache"},
-                "packages":["local/storage"],"grants":grants});
-            fs::write(app.join("app.json"), doc.to_string()).unwrap();
-        };
-        grant(true);
-        let out = check();
-        assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
-        grant(false);
-        assert_ne!(check().verdict, Verdict::Pass, "{host}");
-    }
-}
-
-#[test]
-fn scan_labels_from_bytes_without_camera_access() {
-    use exact_module_schema::{local, Target};
-    let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"dev.exact.labels","name":"Labels"}}"#,
-    )
-    .unwrap();
-    let out = exact_cli::run(&["module".into(), "install".into(), "scanner".into()], app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    for target in [Target::Ios, Target::Macos] {
-        let schema = local::load(app, "local/scanner", target).unwrap();
-        assert!(schema.slices[0].grants.is_empty());
-        for name in ["recognizeText", "readBarcodes"] {
-            assert!(schema
-                .operations
-                .iter()
-                .any(|o| o.name == name && !o.requires_user_activation));
-        }
-    }
-    assert!(local::load(app, "local/scanner", Target::Android).is_err());
-}
-
-#[test]
-fn install_metro_map_with_a_live_route_only_on_web() {
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"example.metro","name":"Metro"}}"#,
-    )
-    .unwrap();
-    let out = exact_cli::run(&["module".into(), "install".into(), "maps".into()], app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    let sdk = app.join("modules/maps/node_modules/maplibre-gl");
-    fs::create_dir_all(sdk.join("dist")).unwrap();
-    fs::write(sdk.join("index.js"), "export default {}").unwrap();
-    fs::write(sdk.join("dist/maplibre-gl.css"), "").unwrap();
-    let source = include_str!("../../modules/schema/src/local/install/maps/metro.contract");
-    let entry = app.join("app.contract");
-    fs::write(&entry, source).unwrap();
-    let check = |host: &str| exact_cli::run(&["check".into(), host.into()], app);
-    let out = check("web");
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    for host in ["ios", "macos", "android", "linux", "windows"] {
-        let out = check(host);
-        let remedy = format!("modules/maps/{host}/");
-        assert!(
-            out.findings
-                .iter()
-                .any(|d| d.message.contains("contract-module-target-unsupported")
-                    && d.message.contains(&remedy)),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-    fs::write(&entry, source.replace("styleUrl=\"/style.json\"", "")).unwrap();
-    let out = check("web");
-    assert!(
-        out.findings.iter().any(|d| d.message.contains("styleUrl")),
-        "{:?}",
-        out.findings
     );
-}
-
-#[test]
-fn inline_translation_preserves_the_sentence_and_refuses_other_hosts() {
-    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../modules/packages/translation/tests/reader");
-    let app = tempfile::tempdir().unwrap();
-    for file in ["app.contract", "app.json", "app.test.contract"] {
-        fs::copy(reader.join(file), app.path().join(file)).unwrap();
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
     }
-    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
-        let result = exact_cli::run(&["check".into(), host.into()], app.path());
-        if matches!(host, "ios" | "macos") {
-            assert_eq!(result.exit_code, 0, "{host}: {:?}", result.findings);
-            let inspect = exact_cli::run(
-                &["module".into(), "inspect".into(), host.into()],
-                app.path(),
-            );
-            let receipt: exact_module_schema::local::Release =
-                serde_json::from_value(inspect.result["surface"].clone()).unwrap();
-            assert_eq!(receipt.surface.entries.len(), 3);
-            assert!(receipt
-                .surface
-                .entries
-                .iter()
-                .all(|e| e.package_id == "@exact/translation"));
-            assert!(!receipt.delivery_capabilities().is_empty());
-        } else {
-            assert_ne!(result.exit_code, 0);
-            assert!(
-                result
-                    .findings
-                    .iter()
-                    .any(|f| f.message.contains("@exact/translation")
-                        && f.message.contains("show the original text")),
-                "{host}: {:?}",
-                result.findings
-            );
-        }
-    }
-    let result = exact_cli::run(&["test".into()], app.path());
-    assert_eq!(
-        result.exit_code, 0,
-        "{:?} {}",
-        result.findings, result.result
-    );
-}
-
-#[test]
-fn translation_needs_a_standalone_apple_provider() {
-    let reader = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../modules/packages/translation/tests/reader");
-    let dir = tempfile::tempdir().unwrap();
-    let app = dir.path();
-    let manifest = app.join("app.json");
-    let entry = app.join("app.contract");
-    let source = fs::read_to_string(reader.join("app.contract")).unwrap();
-    let mut config: serde_json::Value =
-        serde_json::from_slice(&fs::read(reader.join("app.json")).unwrap()).unwrap();
-    let refused = |host: &str| {
-        let result = exact_cli::run(&["check".into(), host.into()], app);
-        assert_ne!(result.exit_code, 0, "{host} accepted a missing provider");
-        assert!(
-            result.findings.iter().any(|f| {
-                f.message.contains("@exact/translation") && f.message.contains("standalone")
-            }),
-            "{host}: {:?}",
+    let run = |args: &[&str]| {
+        let args: Vec<_> = args.iter().map(|a| a.to_string()).collect();
+        exact_cli::run(&args, app)
+    };
+    for args in [
+        &["test"][..],
+        &["check", "ios"],
+        &["check", "android"],
+        &["check", "macos"],
+    ] {
+        let result = run(args);
+        assert_eq!(
+            result.verdict,
+            Verdict::Pass,
+            "{args:?}: {:?}",
             result.findings
         );
-    };
-    fs::write(&manifest, config.to_string()).unwrap();
-    let collection = "type Note = { id: string }
-collection notes: Note key id origin:
-  order (id)
-component App:";
-    let list = "      list virtualized=true height=384 estimated-item-height=48:
-        for note in notes:
-          row height=48:
-            text note.id
-";
-    fs::write(&entry, source.replace("component App:", collection) + list).unwrap();
-    refused("macos");
-    refused("ios");
-
-    config["worlds"] = serde_json::json!({"world":"exact-game-plant-life"});
-    fs::write(manifest, config.to_string()).unwrap();
-    fs::write(
-        entry,
-        format!("{source}      canvas surface=world() width=40 height=32\n"),
-    )
-    .unwrap();
-    refused("ios");
-}
-
-#[test]
-fn seeded_the_capture_module_checks_for_windows_and_names_its_grant() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path();
-    let run = |arguments: &str| {
-        let arguments: Vec<_> = arguments.split(' ').map(String::from).collect();
-        let out = exact_cli::run(&arguments, app);
-        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
-    };
-    let manifest = r#"{
-        "app": {"id": "example.capture", "name": "Capture"},
-        "grants": ["device.global-shortcuts"],
-        "host": {"windows": {"window": {"kind": "overlay", "keepRunning": true}}}
-    }"#;
-    fs::write(app.join("app.json"), manifest).unwrap();
-    for module in ["global-shortcuts", "screen-capture"] {
-        let (passed, said) = run(&format!("module install {module}"));
-        assert!(passed, "{said}");
     }
-    let page = include_str!("../../host/windows/app/tests/fixtures/capture.contract");
-    let guide = include_str!("../../docs/site/pages/platforms/windows.md");
-    assert!(guide.contains(page), "the guide has another page");
-    fs::write(app.join("app.contract"), page).unwrap();
-    let (passed, said) = run("check windows");
-    assert!(!passed && said.contains("device.screen-capture"), "{said}");
-    let manifest = fs::read_to_string(app.join("app.json")).unwrap();
-    let shortcuts = r#""device.global-shortcuts""#;
-    let both = format!(r#"{shortcuts}, "device.screen-capture""#);
-    fs::write(app.join("app.json"), manifest.replace(shortcuts, &both)).unwrap();
-    let (passed, said) = run("check windows");
-    assert!(passed, "{said}");
+    write(
+        "app.ts",
+        r#"import { authenticate } from "@exact/local-auth"
+export async function lockState(): Promise<{ text: string }> {
+  return { text: (await authenticate({ reason: "Unlock" })).status }
 }
-
-#[test]
-fn seeded_the_shortcut_module_checks_for_windows_and_names_its_grant() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path();
-    let write = |grants: &str| {
-        let manifest = format!(
-            r#"{{"app":{{"id":"example.show","name":"Show"}},"packages":["local/global-shortcuts"],"grants":[{grants}]}}"#
-        );
-        fs::write(app.join("app.json"), manifest).unwrap();
-    };
-    fs::write(
-        app.join("app.json"),
-        r#"{"app":{"id":"example.show","name":"Show"}}"#,
-    )
-    .unwrap();
-    let install = ["module", "install", "global-shortcuts"].map(String::from);
-    let out = exact_cli::run(&install, app);
-    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-    let page = include_str!("../../host/windows/app/tests/fixtures/shortcuts.contract");
-    fs::write(app.join("app.contract"), page).unwrap();
-    let check = |host: &str| {
-        let out = exact_cli::run(&["check".into(), host.into()], app);
-        (out.verdict == Verdict::Pass, format!("{:?}", out.findings))
-    };
-    let (passed, said) = check("windows");
-    assert!(
-        !passed && said.contains("device.global-shortcuts"),
-        "{said}"
-    );
-    write(r#""device.global-shortcuts""#);
-    let (passed, said) = check("windows");
-    assert!(passed, "{said}");
-    let (passed, said) = check("macos");
-    assert!(
-        !passed && said.contains("macos") && !said.contains("stream arguments"),
-        "{said}"
-    );
-}
-
-#[test]
-fn installed_audio_and_midi_check_on_each_playback_host() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path();
-    let manifest = app.join("app.json");
-    fs::write(
-        &manifest,
-        r#"{"app":{"id":"example.practice","name":"Practice"}}"#,
-    )
-    .unwrap();
-    fs::write(app.join("samples.json"), r#"["AAA="]"#).unwrap();
-    let install = |module: &str, source: &str| {
-        let out = exact_cli::run(&["module".into(), "install".into(), module.into()], app);
-        assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
-        fs::write(app.join("app.contract"), source).unwrap();
-    };
-    let check = |module: &str| {
-        for host in ["ios", "android", "web", "macos", "windows", "linux"] {
-            let out = exact_cli::run(&["check".into(), host.into()], app);
-            if matches!(host, "ios" | "android" | "web") {
-                assert_eq!(out.verdict, Verdict::Pass, "{host}: {:?}", out.findings);
-            } else {
-                assert!(
-                    out.findings
-                        .iter()
-                        .any(|d| d.message.contains("contract-module-target-unsupported")
-                            && d.message.contains(&format!("modules/{module}/{host}/"))),
-                    "{host}: {:?}",
-                    out.findings
-                );
-            }
-        }
-    };
-    install(
-        "audio",
-        include_str!("../../modules/schema/src/local/install/audio/practice.contract"),
-    );
-    check("audio");
-    install(
-        "midi",
-        include_str!("../../modules/schema/src/local/install/midi/play-along.contract"),
-    );
-    for host in ["ios", "android", "web"] {
-        let out = exact_cli::run(&["check".into(), host.into()], app);
-        assert_ne!(out.verdict, Verdict::Pass, "{host}: no grant");
-        assert!(
-            out.findings
-                .iter()
-                .any(|d| d.message.contains("device.midi")),
-            "{host}: {:?}",
-            out.findings
-        );
-    }
-    let mut doc: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
-    doc["grants"] = serde_json::json!(["device.midi"]);
-    fs::write(&manifest, doc.to_string()).unwrap();
-    check("midi");
-
-    // The example keeps a note that comes before the first reading of the clock.
-    fs::write(
-        app.join("app.test.contract"),
-        r#"test "an early note gets its place in the take":
-  answer call "openMidi" with "granted"
-  answer call "scheduleSounds" with 1
-  answer call "transportTime" with {"take": 1, "timeMs": 0, "startClockMs": null}
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": true}], "notes": [{"input": "p", "channel": 1, "note": 60, "velocity": 64, "down": true, "clockMs": 9812.25}], "missed": 0}
-  tap "Play"
-  tap "Open MIDI"
-  clock +50
-  answer call "readMidi" with {"inputs": [{"id": "p", "name": "Piano", "connected": false}], "notes": [], "missed": 0}
-  expect tree missing "note-0"
-  answer call "transportTime" with {"take": 1, "timeMs": 60, "startClockMs": 9300}
-  clock +50
-  expect text "note-0" == "Note 60 at 512 ms"
-  expect tree missing "note-1"
-  answer call "connectInput" with false
-  tap "Connect Piano"
-  clock settle
-  expect state status == "Could not connect"
-  expect no failures
 "#,
-    )
-    .unwrap();
-    let out = exact_cli::run(&["test".into()], app);
-    assert_eq!(
-        out.verdict,
-        Verdict::Pass,
-        "{:?} {}",
-        out.findings,
-        out.result
     );
+    let result = run(&["check", "ios"]);
+    assert!(
+        format!("{:?}", result.findings).contains("contract-ts-press"),
+        "{:?}",
+        result.findings
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_plan_lists_the_info_plist_keys_of_the_app_or_refuses_them() {
+    let app = tempfile::tempdir().unwrap();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    for host in ["ios", "macos"] {
+        let plan = |keys: serde_json::Value| {
+            let doc = serde_json::json!({
+                "app":{"id":"org.example.demo","name":"Demo"},"host":{(host):{"infoPlist":keys}}
+            });
+            fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+            exact_cli::run(&["build".into(), host.into(), "--plan".into()], app.path())
+        };
+        let keys = serde_json::json!({"SdkAppId":"a1"});
+        assert_eq!(plan(keys.clone()).result["info_plist"], keys, "{host}");
+        if host == "ios" {
+            // An app with this setting takes the standalone build.
+            let doc = serde_json::json!({
+                "app":{"id":"org.example.demo","name":"Demo"},"frame_health":{"mode":"core"},
+                "host":{"ios":{"minimumOS":"18.0","infoPlist":keys}}
+            });
+            fs::write(app.path().join("app.json"), doc.to_string()).unwrap();
+            let args = ["build", "ios", "--plan", "--sdk", "simulator"].map(String::from);
+            let result = exact_cli::run(&args, app.path());
+            assert_eq!(result.result["info_plist"], keys, "{:?}", result.findings);
+        }
+        let refused =
+            plan(serde_json::json!({"NSAppTransportSecurity":{"NSAllowsArbitraryLoads":true}}));
+        let setting = format!("host.{host}.appTransportSecurity");
+        assert_ne!(refused.exit_code, 0);
+        assert!(
+            format!("{:?}", refused.findings).contains(&setting),
+            "{:?}",
+            refused.findings
+        );
+    }
+}
+
+/// The record of an APK names the packages whose libraries the build links.
+#[test]
+fn android_inspection_lists_what_the_apk_records() {
+    let settings =
+        include_str!("../../modules/packages/notifications/tests/alarm/google-services.json");
+    // The import, state, action and view of each package.
+    let push = (
+        "use subscribePush, PushSubscription from \"@exact/notifications\"",
+        "  mutation token as shape PushSubscription",
+        "  action join:\n    send token = subscribePush()",
+        "      button \"Join\" press=join",
+    );
+    let meter = (
+        "use read from \"local/meter\"",
+        "  mutation level as shape string",
+        "  action measure:\n    send level = read()",
+        "      button \"Read\" press=measure",
+    );
+    let scanner = (
+        "use barcode-scanner from \"@exact/barcode-scanner\"",
+        "",
+        "",
+        "      barcode-scanner active=true width=100 height=100",
+    );
+    let map = (
+        "use Map, MapCenter from \"@exact/maps\"",
+        "  derive here = MapCenter(latitude=1, longitude=2)",
+        "",
+        "      map center=here zoom=3 width=100 height=100",
+    );
+    let elsewhere = (
+        map.0,
+        "  derive here = MapCenter(latitude=1, longitude=2)\n  resource page = exactPage() as shape Page",
+        "",
+        "      if page.platform != \"android\":\n        map center=here zoom=3 width=100 height=100",
+    );
+    let page = (
+        "",
+        "",
+        "",
+        "      iframe src=\"https://a.example/\" partition=\"persist:a\"",
+    );
+    let [alarm, codes, maps, own] = [
+        "@exact/notifications",
+        "@exact/barcode-scanner",
+        "@exact/maps",
+        "local/meter",
+    ];
+    for (uses, packages, expected) in [
+        (&[push][..], &[alarm][..], &[alarm][..]),
+        (&[scanner], &[codes], &[codes]),
+        (&[map], &[maps], &[maps]),
+        (
+            &[push, meter, scanner, map],
+            &[alarm, codes, maps, own],
+            &[codes, maps, alarm, own],
+        ),
+        (&[push, elsewhere], &[alarm, maps], &[alarm]),
+        (&[push, page], &[alarm], &[alarm, "@exact/webview"]),
+    ] {
+        let part =
+            |of: fn(&(&'static str, &'static str, &'static str, &'static str)) -> &'static str| {
+                let lines = uses.iter().map(of).filter(|text| !text.is_empty());
+                lines.collect::<Vec<_>>().join("\n")
+            };
+        let source = format!(
+            "{}\ntype Page = {{ platform: string }}\ncomponent App:\n{}\n{}\n  view:\n    column:\n      text \"Hi\"\n{}\n",
+            part(|u| u.0), part(|u| u.1), part(|u| u.2), part(|u| u.3)
+        );
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = tmp.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let mut manifest = serde_json::json!({
+            "app": {"id": "dev.exact.alarm", "name": "Alarm"},
+            "packages": packages,
+            "grants": ["notifications.push", "media.camera"],
+            "permissions": {
+                "android.permission.POST_NOTIFICATIONS": "Tells you.",
+                "android.permission.CAMERA": "Scans.",
+            },
+        });
+        if packages.contains(&maps) {
+            manifest["config"] =
+                serde_json::json!({(maps): {"styleUrl": "https://example.com/style.json"}});
+        }
+        write("app.json", &manifest.to_string());
+        write("app.contract", &source);
+        write("google-services.json", settings);
+        if packages.contains(&own) {
+            write(
+                "modules/meter/module.contract",
+                "module:\n  async read() -> string\n",
+            );
+            write(
+                "modules/meter/android/Meter.kt",
+                "package exact.local.meter\n",
+            );
+        }
+        let args = [
+            "module",
+            "inspect",
+            "android",
+            "--receipt",
+            "candidate.json",
+        ];
+        let outcome = exact_cli::run(&args.map(String::from), tmp.path());
+        assert_eq!(
+            outcome.verdict,
+            Verdict::Pass,
+            "{source}: {:?}",
+            outcome.findings
+        );
+        let receipt = fs::read(tmp.path().join("candidate.json")).unwrap();
+        let receipt: exact_module_schema::local::Release =
+            serde_json::from_slice(&receipt).unwrap();
+        assert!(
+            receipt.implementations.keys().eq(expected),
+            "{source}: {receipt:?}"
+        );
+        let mut listed: Vec<_> = receipt
+            .surface
+            .entries
+            .iter()
+            .map(|e| e.package_id.as_str())
+            .collect();
+        listed.dedup();
+        // The library of the web view serves an element, so it has no entry of its own.
+        let entries = expected.iter().filter(|id| **id != "@exact/webview");
+        assert!(listed.iter().eq(entries), "{source}: {listed:?}");
+    }
 }

@@ -229,8 +229,8 @@ mod file;
 mod hash;
 mod library;
 pub use file::{
-    decode_dxil_manifest, decode_metal_manifest, decode_vulkan_manifest, encode_dxil_manifest,
-    encode_metal_manifest, encode_vulkan_manifest,
+    decode_dxil_manifest, decode_metal_manifest, decode_platform_manifest, decode_vulkan_manifest,
+    encode_dxil_manifest, encode_metal_manifest, encode_platform_manifest, encode_vulkan_manifest,
 };
 mod verify;
 pub use hash::{SHADER_TRANSLATOR, sha256, shader_text_key, vertex_layouts_digest};
@@ -239,4 +239,6 @@ pub use hash::{SHADER_TRANSLATOR, sha256, shader_text_key, vertex_layouts_digest
 mod tests;
 
 pub mod dxil;
+pub mod gles;
+pub mod platform;
 pub mod vulkan;

@@ -488,3 +488,38 @@ fn seeded_measurement_for_a_replaced_row_is_refused() {
     assert!(!index.set_measured_height_at(0, stale, 64.).unwrap());
     assert_eq!(index.fingerprint(), before);
 }
+
+#[test]
+fn a_gap_follows_a_displayed_row_without_a_size() {
+    let mut index = super::SizeIndex::new(48.).unwrap();
+    index
+        .replace_keys((0..4).map(|i| i.to_string().into()).collect(), None)
+        .unwrap();
+    let token = |index: &super::SizeIndex, i| index.measurement_token_at(i).unwrap();
+    index
+        .set_measured_height_at(1, token(&index, 1), 0.)
+        .unwrap();
+    index.set_hidden_at(2, token(&index, 2)).unwrap();
+    // A row stays without a box until it is measured again.
+    index.invalidate_row("2").unwrap();
+    index.set_gap(10.).unwrap();
+    assert_eq!(
+        [1, 2, 3].map(|i| index.prefix(i)),
+        [58., 68., 68.].map(Some)
+    );
+    let mounted = |index: &super::SizeIndex| {
+        let window = index.window_led(0., 400., [0.; 2], [None; 2]);
+        window.unwrap().segments
+    };
+    assert_eq!(mounted(&index), [0..2, 3..4]);
+    index.arm();
+    assert!(index
+        .set_measured_height_at(2, token(&index, 2), 0.)
+        .unwrap());
+    index.set_gap(20.).unwrap();
+    assert_eq!(index.prefix(3), Some(108.));
+    index.rollback();
+    index.set_gap(0.).unwrap();
+    assert_eq!(index.total_height(), 96.);
+    assert_eq!(mounted(&index), [0..1, 3..4]);
+}

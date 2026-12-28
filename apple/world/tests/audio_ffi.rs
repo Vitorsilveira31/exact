@@ -205,10 +205,12 @@ const REGISTRY: &[WorldRow] = &[
     WorldRow {
         surface: "silent",
         make: make_silent,
+        saves: true,
     },
     WorldRow {
         surface: "sound",
         make: make_sounding,
+        saves: true,
     },
 ];
 

@@ -47,7 +47,9 @@ class AtomTextArea: AtomTextAreaBase {
       return
     }
     let hints: ExactSceneFieldHints? = host.snapshot?.row(id, .fieldhints)
-    atoms.mark(textStorage, plain: (hints?.markdown ?? 0) == 0)
+    let plain = (hints?.markdown ?? 0) == 0
+    atoms.mark(textStorage, plain: plain)
+    readPresses(self, atoms, id, plain: plain)
     // A new face can make a pill around the caret.
     _ = placeSelection()
   }
@@ -95,6 +97,11 @@ class AtomTextArea: AtomTextAreaBase {
     return true
   }
 }
+
+// A field whose pills hear a press links the concrete overload.
+@inline(__always) private func readPresses(
+  _: some UIView, _: FieldAtoms, _: UInt32, plain _: Bool
+) {}
 
 @MainActor func placeSelection(_ area: SceneTextArea) -> Bool {
   (area as? AtomTextArea)?.placeSelection() == true

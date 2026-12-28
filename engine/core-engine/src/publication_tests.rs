@@ -160,3 +160,59 @@ fn changed_rows_find_their_buttons_without_reading_every_changed_row() {
         assert!(compared <= limit * 512, "{compared} rows compared");
     }
 }
+
+/// Rows that only move publish what a whole walk does, among rows that also scale, stack, change
+/// colour, come and go, and rows whose move ends where it began.
+#[cfg(exact_native)]
+#[test]
+fn moved_rows_match_a_whole_walk() {
+    use crate::failure_tests::Op;
+    use crate::kept_tests::{booted, present_next};
+    const ROWS: u64 = 24;
+    let plan = contract::compile(
+        r##"type Row = { id: number, x: number, y: number, look: number }
+
+component App:
+  state rows: Row[64] = []
+  state tick = 0
+  action step:
+    let turn = tick + 1
+    tick = turn
+    rows = range(24).filter(i => turn % 3 != 0 || (turn * 7 + i * 5) % 11 != 0).map(i => Row(id=i, x=(turn * (i % 5) * 13) % 40 / 8, y=i % 4 == 0 ? 0 : (turn * i) % 9 - 4, look=i % 6 == 0 ? turn % 4 : i % 6))
+  action rest:
+    tick = tick
+  view:
+    column:
+      button press=step testId="step":
+        text "Step"
+      button press=rest testId="rest":
+        text "Rest"
+      view position="relative" width=100 height=(tick % 5 == 0 ? 90 : 100):
+        for r in rows key=r.id:
+          view position="absolute" left=0 top=0 width=10 height=10 background-color=(r.look == 1 ? "red" : "blue") translate=`${r.x}px ${r.y}px` scale=(r.look == 2 ? 2 : 1) opacity=(r.look == 3 ? 0.5 : 1)
+        for r in rows key=r.id:
+          view position="absolute" left=5 top=5 width=10 height=10 z-index=(r.look == 1 ? 2 : 1) translate=`${r.x}px ${r.y}px`
+        for r in rows key=r.id:
+          view position="absolute" width=9 height=9 border="1px solid black" transition="translate 1s" translate=`${r.y}px ${r.x}px`
+"##,
+    )
+    .unwrap();
+    let (mut host, mut whole) = (booted(&plan), booted(&plan));
+    whole.engine.tests.seed = crate::Seed::FullProjection;
+    let mut spared = 0;
+    for turn in 0..160 {
+        // Two turns can compose before a revision takes them.
+        let steps = [&["step"][..], &["step", "step"], &["rest"]][turn % 7 % 3];
+        let before = host.engine.table_work().unwrap();
+        let [shown, walked] = [&mut host, &mut whole].map(|host| {
+            for step in steps {
+                assert_eq!(host.apply(&Op::Press(step)), "(Queued, Accepted)");
+            }
+            present_next(host)
+        });
+        assert!(shown == walked, "turn {turn} differs from the whole walk");
+        let after = host.engine.table_work().unwrap();
+        spared += u64::from(after.sites_projected - before.sites_projected < ROWS);
+    }
+    assert!(spared > 40, "{spared} turns projected few rows");
+}

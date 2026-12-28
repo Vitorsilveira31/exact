@@ -2,6 +2,17 @@
 use super::*;
 
 impl Scope {
+    /// The scope of an action that this one names. It has neither this action's event nor its arguments.
+    pub(crate) fn for_another_action(&self) -> Self {
+        Self {
+            command_site: None,
+            action: None,
+            command_args: None,
+            callback_event: false,
+            ..self.clone()
+        }
+    }
+
     pub(crate) fn with_command_args(&self, args: exact_plan::ArgsRange) -> Self {
         Self {
             command_args: Some(args),

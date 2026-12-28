@@ -1,0 +1,24 @@
+check = 'DOCS_RS=1 RUSTFLAGS="--cfg exact_canvas_draw" cargo check --locked -p exact-linux --bins --features drawing-activities,script-http,signed-live,signed-network,vulkan-canvas'
+
+builds = "Checks the types of the Linux script, canvas and signed runners. A Mac checks only the parts that it compiles."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+paths = [
+  "canvas",
+  "canvas-painter",
+  "delivery",
+  "engine",
+  "gpu",
+  "host/linux",
+  "js",
+  "kernel/schema",
+  "modules/rust-runtime",
+  "plan",
+  "scene",
+  "trust",
+  "vector",
+]
+
+reason = "A changed entry point or constructor cannot leave one runner behind. DOCS_RS keeps the GTK crates and the canvas shaders from looking for native tools."

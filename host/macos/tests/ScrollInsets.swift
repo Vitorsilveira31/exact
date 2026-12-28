@@ -10,6 +10,8 @@
       SceneBoxView(frame: NSMakeRect(0, CGFloat(index * 32), 160, 30))
     }
     doc.setFrameSize(NSSize(width: 200, height: count * 32))
+    rows[1].childContainer = NSView(frame: rows[1].bounds)
+    rows[1].addSubview(rows[1].childContainer!)
     for row in rows.reversed() {
       row.wantsLayer = true
       doc.addSubview(row)
@@ -59,9 +61,11 @@
   let section = SceneBoxView(frame: NSMakeRect(0, 50, 320, 500))
   let heading = SceneBoxView(frame: NSMakeRect(0, 0, 320, 32))
   let shadow = NSView(frame: heading.frame.insetBy(dx: -4, dy: -4))
+  let content = NSView(frame: section.bounds)
   a.flippedDoc.addSubview(section)
-  section.addSubview(shadow)
-  section.addSubview(heading)
+  section.addSubview(content)
+  content.addSubview(shadow)
+  content.addSubview(heading)
   host.views[22] = section
   host.views[23] = heading
   host.shadows[23] = [shadow]

@@ -6,6 +6,9 @@ use std::path::{Path, PathBuf};
 const GLASS: &str = "apple/glass/GlassHost.swift";
 const CONFIGURATION: &str = "apple/glass/ButtonConfiguration.swift";
 const BUTTON: &str = "apple/swift/Button.swift";
+const SUBTITLE: &str = "apple/glass/ButtonSubtitle.swift";
+const INK: &str = "apple/glass/ButtonInk.swift";
+const SPINNER: &str = "apple/glass/ButtonSpinner.swift";
 
 struct Seed {
     name: &'static str,
@@ -17,11 +20,130 @@ struct Seed {
 
 const SEEDS: &[Seed] = &[
     Seed {
+        name: "canonical_titles",
+        file: CONFIGURATION,
+        find: "a.text.utf8.elementsEqual(b.text.utf8)",
+        replace: "a.text == b.text",
+        expected: "a title of other code points was taken for the old one",
+    },
+    Seed {
+        name: "unchanged_subtitle",
+        file: SUBTITLE,
+        find: "text: Array(text.utf8)",
+        replace: "text: []",
+        expected: "a new subtitle did not reach the button",
+    },
+    Seed {
+        name: "shared_title_ink",
+        file: BUTTON,
+        find: "subtitle?.sharesInk == false ? nil : caption.first",
+        replace: "caption.first",
+        expected: "the colour of the title painted the subtitle",
+    },
+    Seed {
+        name: "dimmed_subtitle",
+        file: SUBTITLE,
+        find: "if disabledStyled, let ink",
+        replace: "if false, let ink",
+        expected: "a styled disabled button lost the colour of its subtitle",
+    },
+    Seed {
+        name: "filtered_title",
+        file: INK,
+        find: "out.uiKit.backgroundColor = .clear",
+        replace: "",
+        expected: "prominent glass recoloured a written title",
+    },
+    Seed {
+        name: "filtered_symbol",
+        file: BUTTON,
+        find: "keepInk != nil && !button.symbolPainted ? inkColour : nil",
+        replace: "nil",
+        expected: "prominent glass recoloured the symbol beside a written title",
+    },
+    Seed {
+        name: "flattened_symbol",
+        file: BUTTON,
+        find: "keepInk != nil && !button.symbolPainted",
+        replace: "keepInk != nil",
+        expected: "the title's colour replaced a symbol's own colours",
+    },
+    Seed {
+        name: "undimmed_symbol",
+        file: INK,
+        find: "disabledStyled || (node?.flags ?? 0) & SceneFlag.disabled == 0,",
+        replace: "",
+        expected: "a disabled prominent-glass button kept its full colours",
+    },
+    Seed {
+        name: "undimmed_ink",
+        file: INK,
+        find: "button.tintAdjustmentMode != .dimmed,",
+        replace: "",
+        expected: "a prominent-glass button under a presentation kept its full colours",
+    },
+    Seed {
+        name: "unheard_dimming",
+        file: BUTTON,
+        find: "      refreshButtonInk(self)\n",
+        replace: "",
+        expected: "a prominent-glass button under a presentation kept its full colours",
+    },
+    Seed {
+        name: "no_spinner",
+        file: SPINNER,
+        find: "config.image = nil\n  config.showsActivityIndicator = true",
+        replace: "",
+        expected: "a busy button shows no spinner",
+    },
+    Seed {
+        name: "spinner_without_words",
+        file: SPINNER,
+        find: "words.flatMap(spokenProgress) ?? ",
+        replace: "",
+        expected: "the button says -",
+    },
+    Seed {
+        name: "hyphenated_title",
+        file: BUTTON,
+        find: "if size == 0 { applyMeasuredTitleFont(&config, traits) }",
+        replace: "",
+        expected: "a title kept the font that UIKit hyphenates",
+    },
+    Seed {
+        name: "faceless_title",
+        file: CONFIGURATION,
+        find: "old.addingAttributes([.textStyle: plain])",
+        replace: "system.fontDescriptor",
+        expected: "a title lost its face or its figures",
+    },
+    Seed {
+        name: "regular_title",
+        file: CONFIGURATION,
+        find: "(traits.legibilityWeight == .bold) == UIAccessibility.isBoldTextEnabled",
+        replace: "true",
+        expected: "a bold title became regular",
+    },
+    Seed {
         name: "no_handler_refresh",
         file: CONFIGURATION,
         find: "if configurationUpdateHandler != nil { setNeedsUpdateConfiguration() }",
         replace: "",
         expected: "handler did not re-run on live configuration update",
+    },
+    Seed {
+        name: "no_pointer_highlight",
+        file: CONFIGURATION,
+        find: "      isPointerInteractionEnabled = true",
+        replace: "",
+        expected: "an iPad button must have a pointer highlight",
+    },
+    Seed {
+        name: "reused_pointer_highlight",
+        file: CONFIGURATION,
+        find: "if isPointerInteractionEnabled { isPointerInteractionEnabled = false }",
+        replace: "",
+        expected: "a reused button kept its pointer highlight",
     },
     Seed {
         name: "no_disabled_fill",
@@ -321,6 +443,10 @@ fn configured_buttons_preserve_live_updates_disabled_contrast_and_legacy_title_g
         GLASS,
         CONFIGURATION,
         BUTTON,
+        SUBTITLE,
+        INK,
+        SPINNER,
+        "apple/scene/SpinnerWords.swift",
         "apple/swift/NativeAppearance.swift",
         "apple/tool/tests/navigation/GlassButtonProbe.swift",
     ]

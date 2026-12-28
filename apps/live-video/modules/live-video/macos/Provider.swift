@@ -27,15 +27,15 @@ private final class Player: LocalLiveVideo_LiveVideo {
   }
 
   override func update(_ props: Props) {
-    let requested = props.interactive == true && props.relay == true ? props.source : nil
+    let requested = props.interactive && props.relay ? props.source : nil
     if requested != relaySource {
       closeRelay()
       relaySource = requested
     }
-    screen.interactive = props.interactive ?? false
+    screen.interactive = props.interactive
     screen.configure(
       source: props.source, format: props.format, label: props.description,
-      paused: props.paused ?? false, rotation: props.rotation ?? 0)
+      paused: props.paused, rotation: props.rotation)
   }
 
   private func forward(_ event: VideoInput) {

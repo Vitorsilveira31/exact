@@ -90,6 +90,7 @@ fn what_a_field_shows_of_its_own_is_quiet() {
         "background-color=\"transparent\"",
         "border=\"none\"",
         "border=\"0px solid gray\"",
+        "border=\"0PX solid gray\"",
         "border=\"0\"",
         "border-radius=8",
         "border-width=1",

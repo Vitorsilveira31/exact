@@ -3,7 +3,7 @@ use super::warnings::warned;
 const ID: &str = "lower-list-beside-fixed";
 
 /// A route with an inline title over `body`, its lines at the route's depth.
-fn route(body: &str) -> String {
+pub(super) fn route(body: &str) -> String {
     let body: String = body.lines().map(|l| format!("          {l}\n")).collect();
     format!("routes nav\n  home \"/\"\ncomponent App\n  state q = \"\"\n  state shown = true\n  action go\n    q = \"x\"\n  action edit(value: string)\n    q = value\n  view\n    main navigationKey=`${{top(nav).id}}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${{e.id}}` position=\"absolute\" inset=0\n          header\n            text \"Inbox\" role=\"heading\" aria-level=2\n{body}")
 }
@@ -26,7 +26,7 @@ fn a_caption_or_a_filled_row_beside_the_list_is_named_with_the_repair() {
         "below the list",
         "hard line",
         "section's `header` or `footer`",
-        "list-rows.md",
+        "contract vocab list-rows",
     ] {
         assert!(note.message.contains(phrase), "{phrase}: {}", note.message);
     }
@@ -56,8 +56,6 @@ fn controls_a_conditional_box_a_side_or_no_bar_is_not_named() {
     assert_eq!(warnings(&bare), []);
 }
 
-/// A section index beside its list, shown or
-/// shown sometimes: the row is named with the platform's index as the repair.
 #[test]
 fn a_list_in_a_row_beside_another_box_is_named() {
     for side in ["text \"side\"", "if shown\n    text \"A–Z\" width=24"] {
@@ -67,7 +65,7 @@ fn a_list_in_a_row_beside_another_box_is_named() {
         assert_eq!(warnings(&route(&body)), [(ID.into(), 16)], "{body}");
         let (_, notes) = contract::compile_warned(&route(&body));
         let note = notes.iter().find(|n| n.id == ID).unwrap();
-        for phrase in ["large title never collapses", "headed by one letter"] {
+        for phrase in ["large title never collapses", "local/section-index"] {
             assert!(note.message.contains(phrase), "{phrase}: {}", note.message);
         }
     }

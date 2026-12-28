@@ -53,18 +53,20 @@ fn zero(length: StyleValue) -> bool {
     }
 }
 
-/// What `meta` shows the box above it and the box below it. To SwiftUI, text in a frame with a
-/// height is a box, and padding makes it one on the side that has it.
-fn edges(meta: &NodeMeta) -> [Edge; 2] {
+/// Whether what `meta` contains can meet the box above it and the box below it. To SwiftUI, a frame
+/// with a height is a box, and padding makes one on the side that has it.
+fn open(meta: &NodeMeta) -> [bool; 2] {
     let style = &meta.style;
     let [min, max] = style.limits;
-    let text = matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText)
-        && [style.height, min[1], max[1]] == [StyleValue::Auto; 3];
+    let high = [style.height, min[1], max[1]] != [StyleValue::Auto; 3];
+    let bare = |side: usize| zero(style.padding[side]) && style.painted_border()[side] == 0.;
+    [0, 2].map(|side| !high && bare(side))
+}
+
+/// What text shows the box above it and the box below it.
+fn text_edges(meta: &NodeMeta) -> [Edge; 2] {
+    let style = &meta.style;
     [0, 2].map(|side| {
-        let bare = zero(style.padding[side]) && style.painted_border()[side] == 0.;
-        if !(text && bare) {
-            return Edge::Box;
-        }
         let size = style.text.size(style.font_size);
         let [line, laid] = style.system_lines();
         // `text-box-trim` takes the leading off the first line's top and the last one's bottom.
@@ -74,23 +76,82 @@ fn edges(meta: &NodeMeta) -> [Edge; 2] {
     })
 }
 
+/// Whether a row or a column shows its neighbors what it contains, as SwiftUI's stacks do. They do
+/// not wrap.
+fn stack(meta: &NodeMeta) -> bool {
+    let style = &meta.style;
+    meta.kind == LayoutKind::Container
+        && style.display == exact_core::style_ir::Display::Flex
+        && style.wrap == 0
+}
+
 impl CoreLayoutDriver {
-    /// Space `id`'s children, and the children of its column, again at the next flush. Called
-    /// on each side of an edit, so that a column that stops being one gives its space back.
-    pub(crate) fn mark_spacing(&mut self, id: SlotId) {
-        let Some(meta) = self.nodes.find(&slot_key(id)) else {
-            return;
+    /// The children of a stack that take room in it, from the top of a column to its bottom.
+    fn stacked(&self, meta: &NodeMeta) -> impl DoubleEndedIterator<Item = (SlotId, &NodeMeta)> {
+        let children = meta
+            .key
+            .map_or(&[][..], |key| self.job.tree().children(key));
+        let shown = |child: &_| {
+            let solved = self.job.tree().style(*child);
+            let out = solved.display == Display::None
+                || matches!(solved.position, Position::Absolute | Position::Fixed);
+            let id = *self.key_to_slot.find(child).filter(|_| !out)?;
+            let meta: &NodeMeta = self.nodes.find(&slot_key(id))?;
+            Some((id, meta))
         };
-        let system = |m: &NodeMeta| m.style.system_gap();
-        let own = system(meta).then_some(id);
-        if own.is_none() && self.spacing.is_none() {
-            return;
+        children.iter().filter_map(shown)
+    }
+
+    /// What `meta` shows the box above it and the box below it, `down` a column or in a row. A
+    /// column shows what its first and last box show, and a row what its boxes show together.
+    fn edges(&self, meta: &NodeMeta, down: bool) -> [Edge; 2] {
+        let mut edges = [Edge::Box; 2];
+        if matches!(meta.kind, LayoutKind::Text | LayoutKind::AbsentText) {
+            edges = text_edges(meta);
+        } else if stack(meta) && open(meta) != [false; 2] && !(down && meta.style.grow() > 0.) {
+            let direction = meta.style.flex_direction;
+            let row = matches!(direction, FlexDirection::Row | FlexDirection::RowReverse);
+            let inside = |(_, child): (_, &NodeMeta)| {
+                let edges = self.edges(child, !row);
+                [0, 1].map(|end| match zero(child.style.margin[2 * end]) {
+                    true => edges[end],
+                    false => Edge::Box,
+                })
+            };
+            let mut boxes = self.stacked(meta).map(inside);
+            let shown = if row {
+                boxes.reduce(|a, b| [0, 1].map(|end| a[end].beside(b[end])))
+            } else {
+                boxes.next().map(|first| {
+                    let last = boxes.next_back().unwrap_or(first);
+                    match direction {
+                        FlexDirection::ColumnReverse => [last[0], first[1]],
+                        _ => [first[0], last[1]],
+                    }
+                })
+            };
+            edges = shown.unwrap_or(edges);
         }
-        let parent = meta
-            .parent
-            .filter(|p| self.nodes.find(&slot_key(*p)).is_some_and(|m| system(m)));
-        let stale = own.into_iter().chain(parent);
-        self.spacing.get_or_insert_default().stale.extend(stale);
+        let open = open(meta);
+        [0, 1].map(|end| if open[end] { edges[end] } else { Edge::Box })
+    }
+
+    /// Space `id`'s children, and those of each column that can see it, again at the next flush.
+    /// Called on each side of an edit, so that a column that stops being one gives its space back.
+    pub(crate) fn mark_spacing(&mut self, id: SlotId) {
+        let mut next = Some(id);
+        while let Some(at) = next {
+            let Some(meta) = self.nodes.find(&slot_key(at)) else {
+                return;
+            };
+            if meta.style.system_gap() {
+                self.spacing.get_or_insert_default().stale.insert(at);
+            } else if self.spacing.is_none() {
+                return;
+            }
+            let through = at == id || stack(meta) && open(meta) != [false; 2];
+            next = meta.parent.filter(|_| through);
+        }
     }
 
     /// Space every such column again, at another number of pixels to a point.
@@ -185,7 +246,7 @@ impl CoreLayoutDriver {
                     self.take_space(id, [0.; 2])?;
                     continue;
                 };
-                let ([top, bottom], margin) = (edges(meta), meta.style.margin[0]);
+                let ([top, bottom], margin) = (self.edges(meta, true), meta.style.margin[0]);
                 let mut taken = [0.; 2];
                 if let Some((upper, edge, mut given)) = above.take() {
                     if spaced {

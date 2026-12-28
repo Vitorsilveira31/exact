@@ -2,6 +2,8 @@
 
 Exact builds a native AppKit app for Macs with Apple silicon. `exact dev macos` runs it while you edit, and `exact build macos` writes an app bundle.
 
+A slider can set [a run-time dial](../forma.md#let-a-person-change-a-dial) with `setDial("hue", value)`. Add `persist` to the dial in `app.forma` to open in the saved colours.
+
 ## Install the tools
 
 On a Mac with Apple silicon, follow [Install Exact](../start.md#install-exact) and install Xcode. An app with an `app.ts` also needs the [TypeScript tools](../start.md#typescript-tools).
@@ -28,9 +30,13 @@ sudo xcode-select -s /Applications/Xcode.app
 exact dev macos
 ```
 
-The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps. An app that needs more than that host has, such as `app.ts`, its own Swift or `wakelock`, takes a few minutes once to compile a host of its own. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
+The first run can take a few minutes to compile a development host. Exact reuses a compatible host across apps, and a first `app.ts`, `copyText` or sound compiles nothing. An app that needs more than that host has, such as its own Swift, `store.rs`, `wakelock` or `overflow-wrap="anywhere"`, takes a few minutes once to compile another host, and the command names what the shared one lacks. After that, edits to Contract or `app.ts` take seconds. Run `exact why macos/publication` in the app directory to see what the last build reused.
 
-The app opens in its own window and relaunches after each saved change. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
+The app opens in its own window and relaunches after each saved change to the app. Saving a file that the app is not built from, such as a script in its folder, leaves it running. The keys from [Run the app](../start.md#run-the-app) work here too. Press `w` to serve the web build or `i` to add the iOS Simulator.
+
+To open one component with sample data, pass the exact name of a Contract `preview` from the app or one of its imports. From `apps/shop`, run `exact dev macos --preview "ProductCard · Regular"`. The window shows the sample card. Omitted action props do nothing. If an edit breaks the sample or changes its name, the last working window stays open until the selected name builds again.
+
+The Mac window uses its own size and system settings. To check the example at its declared size, appearance and text scale, run `contract previews app.contract --verify --json`. The `w` and `i` shortcuts still open the full app.
 
 The development copy keeps its data where the built app does, in `$HOME/Library/Application Support/<app.id>`.
 
@@ -41,6 +47,8 @@ In `app.json`, set `width` and `height` under `host.macos.window` to choose the 
 Buttons in a page's `header` go in the window's toolbar. If the first of them appears after the page has opened, the window keeps its size and the content gets shorter by the height of the toolbar. To keep the content still, show the buttons from the start and disable them until they apply.
 
 Set the oldest macOS the app supports in `host.macos.minimumOS`. The default is macOS 14.0.
+
+Put an `Info.plist` key that a native SDK asks for in `host.macos.infoPlist`, as [on iOS](ios.md#set-a-key-that-an-sdk-asks-for). To load plain HTTP from local hosts, set `host.macos.appTransportSecurity.allowsLocalNetworking` to `true`, or `allowsArbitraryLoads` for any host. A plain HTTP request from `app.ts` to [a device on the local network](../typescript.md#talk-to-a-device-on-the-local-network) needs neither setting.
 
 ```json
 {
@@ -106,6 +114,66 @@ final class DeskModule: ExactModule {
 
 `NSApplication.willTerminateNotification` arrives between the two steps, too late for `destroy()` but before each window's `NSWindow.willCloseNotification`. Closing the last window also quits the app, and `quitDelay()` runs after that window has closed.
 
+## Add commands to the menu bar
+
+Put `-exact-menu` on a button to list it in the menu bar.
+
+```contract
+component App:
+  state size = 17
+  state copied = ""
+  action larger:
+    size = size + 1
+  action copy(what: string):
+    copied = what
+  view:
+    column gap=8:
+      text "An article" font-size=size
+      button "Larger Text" -exact-menu="view only" aria-keyshortcuts="Mod+Plus" disabled=(size == 24) press=larger
+      button "Copy Link" -exact-menu="edit" aria-keyshortcuts="Mod+Shift+C" press=copy("link")
+      button "Copy Clean Link" -exact-menu="edit alternate" aria-keyshortcuts="Mod+Alt+Shift+C" press=copy("clean link")
+      text `Copied: ${copied}`
+```
+
+The menu item shows the button's label and shortcut and follows its `disabled` and `aria-checked`. It acts on the window in front. The values are `app`, `about`, `file`, `edit`, `view`, `go`, `window`, `help` and `menu(Title)` for a menu of your own. `separator` draws a line above the item.
+
+To make a submenu, place the button that opens a `role="menu"` popover. Here Message lists Reply and Move to. The folder buttons need no placement. AppKit lists them under Move to and updates that submenu when `folders` changes.
+
+```contract app.contract
+type Folder = {
+  id: string,
+  name: string,
+}
+
+component App:
+  state folders: Folder[] = [Folder(id="in", name="Inbox"), Folder(id="ar", name="Archive")]
+  state moved = ""
+  action move(id: string):
+    moved = id
+  view:
+    column:
+      button "Message" popovertarget="message-menu"
+      column popover="auto" role="menu" id="message-menu":
+        button "Reply" -exact-menu="menu(Message)" aria-keyshortcuts="Meta+R" press=move("reply")
+        hr
+        button "Move to" -exact-menu="separator menu(Message)" popovertarget="folders"
+      column popover="auto" role="menu" id="folders":
+        column role="group" aria-label="Folders":
+          for f in folders key=f.id:
+            button f.name aria-checked=(moved == f.id) press=move(f.id)
+        hr
+        button "Trash" aria-keyshortcuts="Meta+K" press=move("trash")
+      text moved
+```
+
+The `separator` on Move to draws the line in Message. Inside the submenu, use `hr` for a line and `role="group"` with `aria-label` for a section heading on macOS 14 and later. Press ⌘R to reply or ⌘K to move the message to Trash.
+
+With `only`, the item takes the button's place. The window has no button, no gap for it and no Tab stop. To dim the item, set `disabled`. To remove it, put the button inside `if`. iOS, Android and the web draw the button, and Linux and Windows refuse the word. To write the button for the Mac alone, put it inside `if page.platform == "macos":`, with `page` from `exactPage()`.
+
+With `alternate`, Option reveals the item in the place of the one above it. Write it directly after that button, in the same menu, with the same shortcut plus Alt. Both shortcuts work with the menu closed. When an editor or a standard command takes one shortcut, the menu hides both shortcut labels to keep the pair on one row. The other shortcut still works.
+
+The standard menus are in the language of your app's [translated text](../contract.md#translated-text). With `strings/en.json` and `strings/ja.json`, the Edit menu reads 編集 for a person whose Mac is in Japanese, and System Settings lists both languages for your app. A choice with `setLocale` changes the menus at the next launch. Without strings tables, set `"lang": "ja"` in `app.json` for Japanese menus. Languages without a table in `host/macos/src/menu_titles.rs` use English menu titles.
+
 ## Lay out a window with panes and a table
 
 Set `host.macos.workspace` in `app.json` for a window that shows a list beside an editor. AppKit then draws the dividers between the panes and saves their widths. The app also gets the menu commands below. Each value is the `testId` of an element in the view:
@@ -158,7 +226,7 @@ component App:
 
 - **View → Table View** (⌘2) shows the list as a native table. When `rows` names a `scroll`, each control in it that takes a press becomes a row, with its accessible name under Title and its other text under Details. To choose the columns, name a `table` with one `thead` row and give each `th` its own `id`. To hide a column for a while, set the same `display=(oneLevel ? "none" : "flex")` on its `th` and `td`. The order, the sort arrow and the widths that a person chose stay as they were, also after the app starts again.
 - **View → Focus Editor** (⌘3) moves the focus to `documentField`. **View → Reset Pane Widths** restores the widths that the app starts with.
-- **File → New Document from Selection** copies the title and the body into a new text document.
+- **File → New Document from Selection** copies the title and body into a new text document. Finish composing text first. If the focused field uses `change`, the command sends its edit to the app. If the app is still processing the edit, choose the command again when it becomes available.
 
 Write each `testId` as a literal, and use it once. `exact check macos` names a `testId` that is missing, repeated or on the wrong kind of element.
 
@@ -168,7 +236,13 @@ Write each `testId` as a literal, and use it once. `exact check macos` names a `
 exact build macos
 ```
 
-The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. Pass `--out <dir>` to write it elsewhere. The compiled host is kept in `work` inside that directory, so keep the directory between builds. If you remove it, the next build takes minutes again. The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
+The build writes an ad hoc signed app bundle, `.exact/build/macos/<name>.app`, which runs on the Mac that built it. It also carries features that the app does not use, so that a later edit compiles nothing. Measure the size of a `--release` build, and give others only that one. A release links only what the app's own expressions need, so it compiles the host again, for some minutes, after an edit to an expression or to a value in one. Pass `--out <dir>` to write it elsewhere.
+
+Two exports of the same app to different `--out` directories share a compiler cache. Keep `.exact/build/macos/work` in the app’s directory between release builds. A development build can also reuse a host shared across apps. To find the Swift files for a particular build, read `result.compiler_work` in the `--json` output. It gives the directory the compiler used, even if both the app and the export directory contain a `work` folder. With `--plan` it is `null`.
+
+The app's icon is the largest PNG in `icons` of `app.json`, taking one with the `any` purpose first. macOS 26 and later round the corners of a full square. Earlier versions show the picture as drawn.
+
+To see in advance whether an app builds, run `exact build macos --plan`, with `--release` for a release. It works on any computer. It refuses the source that the build refuses, and lists what signing still needs.
 
 To share the app, build a release signed with a Developer ID and notarize it:
 
@@ -180,9 +254,37 @@ exact build macos --release --profile direct --dmg \
 
 `--release` adds a zip of the debug symbols. `--dmg` also writes a disk image. `--notary-profile` names a profile that `xcrun notarytool store-credentials` saved in your Keychain: the build submits the app to Apple, waits and staples the ticket. `--dmg`, `--sign-identity` and `--notary-profile` need `--release`.
 
+To send a zip in place of the disk image, make it with `ditto -c -k --norsrc --noextattr --keepParent MyApp.app MyApp.zip`. Without `--norsrc --noextattr`, the zip can hold extended attributes as `._` files, and `unzip` leaves them in the app, which breaks its signature.
+
+Exact refuses `host.macos.entitlements`, even without an `infoPlist` entry. Declare the capabilities your module requires and approve them in `app.json` under `grants`.
+
+For [CloudKit or iCloud Documents](../../../@main/modules/AUTHORING.md#ask-for-access), add `requires device.cloudkit` or `requires device.icloud-documents` to the Swift module's `module.contract`, and add the same name to `grants` in `app.json`. The container is `iCloud.` and the bundle ID unless the grant names another, as in `device.cloudkit iCloud.org.example.shared`. Inspect `entitlements` with `exact build macos --unsigned --plan --json`. Build with `--unsigned` and have your signer embed a matching profile and sign with the plist at `entitlements_path`. Add `--release` to both commands for the production environment.
+
+### Keep a secret on the Mac
+
+An app whose `app.ts` imports [`exact:secrets`](../typescript.md#keep-a-secret) keeps each value in the data protection Keychain, in the app's own group, readable after first unlock on this Mac only. `app.json` must name the app with an `app.id`, because macOS keeps each value under it. `exact build macos` and `exact dev macos` link the store only for such an app, and `exact dev macos` builds the whole app for it in place of the shared development host.
+
+macOS lets an app use that Keychain only when its signature names an identifier that a provisioning profile authorizes. An ad hoc build, such as the default `exact build macos` or `exact dev macos`, runs, but each call fails with `SecretUnavailable`. To keep values, run `exact build macos --unsigned`, embed a Mac provisioning profile for the app's identifier in `Contents/embedded.provisionprofile`, and sign the app with the `com.apple.application-identifier` that the profile authorizes. Leave `keychain-access-groups` absent or name only that identifier. [Sign-in on macOS](../sign-in.md#try-sign-in-on-macos) needs the same signature.
+
 ### Include a signed helper
 
-A direct release can carry one command-line tool that your Swift module runs. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.
+To build a command-line tool from your data crate, put its source in `src/bin/companion.rs` beside the crate’s `src/lib.rs`. Declare the target name and the path clients should use in `app.json`.
+
+```json
+{
+  "rust": { "module": { "package": "example-data" } },
+  "host": {
+    "macos": {
+      "store": true,
+      "resources": [{ "bin": "companion", "to": "Helpers/mcp" }]
+    }
+  }
+}
+```
+
+Keep `Cargo.lock` beside the workspace manifest and fetch dependencies before building. `exact check macos` checks the target name without compiling it. Development builds and signed direct releases build the tool offline with the library’s Cargo settings. Both install it at `Contents/Helpers/mcp`. You can rename the Cargo target and update `bin` without changing that path. If a client still points into `Contents/MacOS`, update its registration in your app.
+
+For a tool you already built, use `from` in place of `bin`. Put the executable in the app directory. In `app.json`, map it to a file directly under `Helpers/`. Keep ordinary files and directories under `Resources/`.
 
 ```json
 {
@@ -200,7 +302,7 @@ Supply a single arm64 macOS executable with execute permission and a deployment 
 
 Run `exact check macos` with the file in place. This checks the helper for a signed direct release. If you specify `--unsigned` or a different `--profile`, the check refuses the mapping. A build plan checks the selected build mode without opening the file.
 
-Use `exact build macos --release --profile direct` to test locally. For distribution, add the signing and notarization flags above. Exact signs the helper before the app with the same identity and keeps the app’s entitlements on the app. Development builds, other distribution profiles and `--unsigned` require removing the helper mapping.
+Use `exact build macos --release --profile direct` to test locally. For distribution, add the signing and notarization flags above. Exact signs the helper before the app with the same identity and keeps the app’s entitlements on the app. Development builds accept only the Cargo form. Other distribution profiles and `--unsigned` refuse both forms.
 
 In Swift, use `Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/speech")` as the executable URL. Your module owns the process, its pipes and shutdown. Ship a new app build to change the helper.
 
@@ -216,11 +318,11 @@ Run the executable in a built app with these flags to press, type and resize wit
 
 | Flag | What it does |
 | --- | --- |
-| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` in the page, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
+| `--exact-probe <report.json>` | Writes a report when the script ends: the `texts` of every mounted screen, also of one that a pushed screen or another tab hides, `focused_test_id`, `dialogs_open`, the window size and the script's result. The other flags in this table except `--exact-background` need it. Without it they make the app exit with status 1. |
 | `--exact-script '<steps>'` | Runs the [steps](#script-steps) in order. |
-| `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. |
-| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. |
-| `--exact-exit-after-probe` | Quits after the report is written. |
+| `--exact-snapshot-png <image.png>` | Saves a picture of the page before the report is written, with any open dialog. A sheet, dialog or popover with a window of its own, as without `--exact-background`, is in the picture alone. A transition that is still running appears at its end, so watch it on the screen. |
+| `--exact-background` | Runs without showing a window. Such a run cannot show system prompts: a module's `present` operation needs a visible window in the active app and is refused with `busy`. Until the person has answered the request for notifications in a normal run, `scheduleLocal` with `requestPermission=true` fails with `PermissionDenied` here and leaves the choice open. A module of the app that asks for a permission itself should not do so in such a run, because macOS can keep the missing answer as a refusal. A `CADisplayLink` that a module takes from its view never fires, so step its animation from a timer in such a run. The system runs no animation in a window that is not on screen and draws its switches grey, as in an inactive window, so check both without this flag. |
+| `--exact-exit-after-probe` | Quits after the report is written. The exit status is 1 if the script missed a step. |
 | `--exact-settings-dir <dir>` | Keeps `persist` state in [a directory you choose](../data.md#isolate-a-packaged-macos-probe). |
 
 If a flag that starts with `--exact-` is misspelled, the app names the nearest one on stderr and exits with status 1. When it cannot write the report or the picture, or runs with `--exact-background` and cannot open its page, it says why on stderr and exits with status 1.
@@ -236,7 +338,7 @@ report=$(mktemp)
   --exact-script 'press:playtest;wait-for:Step:2000;press:Step'
 ```
 
-`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is mounted. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
+`wait-for:<testId>:<milliseconds>` uses the same lookup as `press` and continues immediately if the target is in sight. A missing target name or invalid deadline puts the step in `script.missed` without waiting.
 
 `script.reasons` has one entry for each step in `script.missed`, in the same order. For example, `wait-for:Step:90000` gives:
 
@@ -244,15 +346,15 @@ report=$(mktemp)
 [{"step": "wait-for:Step:90000", "reason": "Write wait-for:<testId>:<whole number from 1 to 60000>."}]
 ```
 
-On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. Check the report for the final state. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
+On timeout, the probe adds the step to `script.missed` and records the target and elapsed time in `script.timeouts`, for example `[{"test_id":"Step","waited_ms":2000}]`. The remaining steps still run. A plain `press` tries once. If the button is mounted but disabled, the probe lists the refused press in `script.missed`. A fixed `wait:250` always waits for the full 250 milliseconds.
 
-The app can exit successfully after missing a step. For this three-step script, check that all three steps ran, none missed and pressing **Step** changed the label to **Resume**.
+The app writes a line on stderr for each missed step, such as `exact-macos: missed press:Step: No element with this testId is mounted.` With `--exact-exit-after-probe` it then exits with status 1. A step that ran can still lead to the wrong page, so check the report for the final state. For this script, pressing **Step** changes the label to **Resume**.
 
 ```sh
 REPORT="$report" bun -e '
-  const { script, texts } = await Bun.file(Bun.env.REPORT).json();
-  if (script.steps !== 3 || script.missed.length || !texts.includes("Resume")) {
-    console.error({ script, texts });
+  const { texts } = await Bun.file(Bun.env.REPORT).json();
+  if (!texts.includes("Resume")) {
+    console.error({ texts });
     process.exit(1);
   }
 '
@@ -260,25 +362,27 @@ REPORT="$report" bun -e '
 
 ### Script steps
 
-Separate the steps with `;`.
+Separate the steps with `;`. The pages of other tabs and the pages under the top one stay mounted, so several elements can have the same `testId`. A step, or a command of the [control socket](#capture-and-measure-a-hidden-window), takes the one on the open page. If only a hidden page has it, the step is missed and the reason says so.
 
 | Step | What it does |
 | --- | --- |
-| `press:<testId>` | Presses a mounted, enabled button or link once. |
+| `press:<testId>` | Presses a mounted, enabled button, link, checkbox or switch once. |
 | `bench-press:<testId>:<count>` | Presses it 1 to 5000 times and times each press. |
 | `wait:<milliseconds>` | Waits for that long. |
-| `wait-for:<testId>:<milliseconds>` | Waits until the element is mounted, for 1 to 60000 milliseconds at most. |
+| `wait-for:<testId>:<milliseconds>` | Waits until the element is in sight, for 1 to 60000 milliseconds at most. |
 | `type:<testId>:<text>` | Replaces the text of a field that a person can edit. The text cannot contain `;`. |
 | `submit:<testId>` | Submits a field, as Enter does. |
 | `focus:<testId>`, `blur:<testId>` | Moves the focus to the element, or away from the element that has it. |
 | `select:<testId>:<value>`, `range:<testId>:<number>`, `toggle:<testId>` | Changes a menu of options, a slider, or a checkbox or switch. |
 | `shortcut:<chord>` | Presses the enabled element whose `aria-keyshortcuts` has the chord, such as `shortcut:Meta+Shift+K`. `cmd` and `command` also mean `Meta`, and case does not matter. While a field is being edited, it keeps its own keys, such as `Meta+Z` and `Meta+A`, and the step is missed. |
-| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the window. |
-| `tab` | Moves the focus to the next control. |
+| `key:<characters>`, `key:<characters>:<key code>` | Sends a key-down event to the app's own key listeners and commands, without modifiers. It types nothing into a field: write `type`, `submit` or `tab` for that. The step is missed if a field has the focus and nothing in the app took the key. For a chord, write `shortcut:Meta+Z` in place of `key:cmd+z`. |
+| `tab`, `tab:back` | Moves the focus to the next control or the previous one, as Tab and Shift-Tab do, also in an open sheet. |
+| `back` | Goes back a page, as the toolbar’s Back button and ⌘[ do. |
 | `scroll:<testId>:<points>`, `scroll-settle:<testId>` | Scrolls to an offset, or ends the scroll. |
+| `drag:<testId>:<dx>,<dy>` | Presses the middle of the element, moves by that many points, right and down for positive numbers, and lets go. The pointer on the screen stays where it is. A slider follows the drag from its middle. The step is missed if the page is the same afterwards. It does not drag a link or a file, select text or open a menu. |
 | `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
-| `resize:<width>:<height>` | Sets the size of the window's content in points. |
+| `resize:<width>:<height>` | Sets the size of the window's content in points. The window stops at `minWidth` and `minHeight`, as for a person, and the step is then missed. |
 | `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
 
 ## Capture and measure a hidden window
@@ -302,10 +406,17 @@ Send one JSON object per connection, on one line. The reply is one line of JSON.
 
 | Command | Result |
 | --- | --- |
-| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet in front. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
-| `{"op":"resize","width":800,"height":600}` | Sets the size of the content and returns it. |
-| `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window or sheet. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
+| `{"op":"snapshot","path":"/abs/out.png"}` | Writes a picture of the window, or of the sheet, dialog or popover in front if it has a window of its own. `images_pending` is `true` if an image was still loading. The command fails while a visible game canvas has no frame at its current size, so send it again. |
+| `{"op":"resize","width":800,"height":600}` | Sets the size of the content, no smaller than `minWidth` by `minHeight`, and returns it. |
+| `{"op":"layout","testId":"notes"}` | Returns the frame of each element with that `testId`, from the top left corner of its window, sheet or dialog. A search field in the toolbar can have a negative `y`. Leave `testId` out for every element that has one. A scroll view adds `offsetX`, `offsetY`, `contentWidth`, `contentHeight`, `viewportWidth` and `viewportHeight`. |
 | `{"op":"scroll","testId":"notes","deltaY":240}` | Scrolls by a distance in points. A positive number shows content further down, or further right in a horizontal list. Use `offset` in place of `deltaY` to go to a position. |
+| `{"op":"press","testId":"save"}` | Presses the element, as the step `press:save` does. |
+| `{"op":"type","testId":"name","text":"Ada"}`, `{"op":"submit","testId":"name"}` | Replaces the text of a field, or submits the field as Enter does. The text can contain `;`. |
+| `{"op":"key","key":"j"}` | Sends a key-down event without modifiers, as the step `key:j` does. `ok` is `false` if nothing in the app took it. Add `"keyCode":53` for a key without a character, such as Escape. A chord such as ⌘K has no command here. Use the step `shortcut:Meta+K` of [`--exact-script`](#script-steps). |
+| `{"op":"select","testId":"size","value":"m"}`, `{"op":"range","testId":"volume","value":4}`, `{"op":"toggle","testId":"done"}` | Changes a menu of options, a slider, or a checkbox or switch. |
+| `{"op":"open","url":"/notes/3"}`, `{"op":"back"}` | Opens a URL of the app, or goes back a page. |
+| `{"op":"show"}` | Returns the `url`, the `texts` of every mounted screen, `view_count` and `revision`, a number that grows with each change of the page. The commands above that act on the page return the same. An action can finish after its reply, so send `show` until the text you expect is there. |
+| `{"op":"close"}` | Quits the app. |
 | `{"op":"metrics"}` | Returns the counts and timings that `--exact-probe` writes. |
 | `{"op":"trace","action":"start","dir":"/abs/trace","width":720}` | Records a small gray picture now, after each update of the window and after each `scroll`. Without `width`, it is 720 pixels wide. |
 | `{"op":"trace","action":"stop"}` | Ends the trace and returns the number of `frames` and of `dropped` updates. |
@@ -316,7 +427,7 @@ A trace writes two files. `frames.gray` holds one picture after another, one byt
 
 Open the database once per login. Let the application delegate retain it, and give each window’s [Swift module](../../../@main/modules/AUTHORING.md#choose-the-public-interface) its own observation. Closing a window ends just that observation. Signing out ends all observations before releasing the database.
 
-This example simulates a login in an ordinary Mac app. Exact’s [built-in account collection](../sign-in.md#try-sign-in-on-macos) supports one window. No `app.ts` is needed.
+This example simulates a login in an ordinary Mac app. For records that Exact keeps itself, [share an account between windows](../windows.md#share-an-account-between-windows) instead. No `app.ts` is needed.
 
 ### Open one database
 
@@ -849,7 +960,7 @@ public func setArchived(_ archived: Bool, ids: [Int]) async throws {
 
 If a row is missing or already has the requested state, throwing rolls back the whole batch. Add `async archive() -> bool` to `module.contract` and import `archive` with the other operations in `app.contract`. Add a mutation and an action to `App`.
 
-```contract
+```text
   mutation archived as shape bool
   action archiveWords:
     send archived = archive()
@@ -857,7 +968,7 @@ If a row is missing or already has the requested state, throwing rolls back the 
 
 Under `main`, add the button and a place to try text undo.
 
-```contract
+```text
       button "Archive" press=archiveWords disabled=pending(archived) testId="archive"
       if failed(archived):
         text "Archive failed" testId="archive-error"
@@ -931,6 +1042,26 @@ The [undo manager](https://developer.apple.com/library/archive/documentation/Coc
 3. Type in **Draft** and press ⌘Z. The text changes and the rows stay archived. Move focus out of the editor and choose **Undo Archive**. Both windows show **oak elm oak**. Choose **Redo Archive** to hide all three again.
 4. Undo again in the first window. Press **Archive** in the second. **Redo Archive** in the first now fails because the second has already archived the rows. The second window can still undo its edit.
 
+## Exchange messages with an HTML document
+
+An `iframe` with a local HTML file or a `data:text/html` URL runs the scripts of its document when it has `sandbox="allow-scripts"` and a `message` handler. The app and the document send each other texts as they do [on Windows](windows.md#exchange-messages-with-a-document), and the example there runs on a Mac unchanged. On a Mac the scripts cannot reach into an `iframe` inside the document: its `contentDocument` is `null`.
+
+`reload("board")` starts the document in the `iframe` with the `id` `board` again. Its `load` action runs again, and a `postMessage` after it in the same action goes to the new start.
+
+## Keep a folder for each kind of file
+
+Give an `input type="file"` an `id`. macOS then opens its panel in the folder and the view (icons, list or columns) that the person last used under this `id`, also after the app was quit.
+
+```contract
+component App:
+  view:
+    column gap=8:
+      input type="file" id="artwork" accept="image/png" aria-label="Choose artwork"
+      input type="file" id="vocabulary" accept=".txt" aria-label="Import vocabulary"
+```
+
+Inputs with the same `id` share a folder, also in different routes and windows. An input without an `id` opens in the folder that the app used last. `saveFile` keeps a folder in the same way under the `id` that is its first argument.
+
 ## Export a text file
 
 In a standalone Mac app, add `"fs.write doc:/"` to the `grants` array in `app.json`. Call `saveFile` with `text` in a button's press action.
@@ -950,7 +1081,7 @@ component App:
 
 Use a single filename ending in `.txt`, `.md`, `.tsv` or `.json` and up to 64 KiB of UTF-8 text without nulls. The first save in a foreground press opens a save sheet. Choose a new file with the same extension. Existing files stay intact.
 
-Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt.
+Cancelling leaves the folder unchanged. A failed write shows an alert. The action receives no path or completion event, so keep the draft available for another attempt. To write a whole selection from one press, [export several files](#export-several-files).
 
 ## Export a prepared file
 
@@ -962,9 +1093,331 @@ A response of `.OK` confirms only the destination. Copy the ZIP to `panel.url` o
 
 Return `false` on `.cancel`. If the destination is missing or the write fails, throw an error so Contract sees `failed(copied)`. Keep the prepared ZIP in both cases so the user can retry.
 
+## Preview a document
+
+On macOS, Space in a list can open [Quick Look](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel), with the preview following the selection. On iOS, a button can show the selected document. A module of your app keeps the files and Contract passes their IDs.
+
+```json app.json
+{
+  "app": { "id": "org.example.library", "name": "Library" },
+  "packages": ["local/preview"],
+  "assets": ["assets/documents"]
+}
+```
+
+```contract modules/preview/module.contract
+module:
+  present preview(id: string) -> boolean
+  async togglePreview(id: string) -> boolean
+  async followPreview(id: string) -> boolean
+```
+
+The [selection of the list](../interactions.md#long-and-grouped-lists) is the key of one row. The arrow keys change it, and `follow` then gives the new ID to an open preview. `keydown` is on the list, so Space in the search field types a space.
+
+```contract app.contract
+use followPreview, preview, togglePreview from "local/preview"
+
+type Document = { id: string, title: string }
+
+component App:
+  state documents: Document[100] = [
+    Document(id="budget", title="Budget"),
+    Document(id="minutes", title="Minutes"),
+    Document(id="letter", title="Letter"),
+  ]
+  state query = ""
+  state selected: string? = none
+  derive shown = documents.filter(d => d.title.toLowerCase().includes(query.toLowerCase()))
+  derive chosen = selected ?? ""
+  mutation opened as shape bool
+  mutation panel as shape bool
+  task follow key=chosen:
+    change(followSelection)
+  action followSelection:
+    if chosen != "":
+      send panel = followPreview(id=chosen)
+  action pressed(key: string):
+    if key == " " && chosen != "":
+      send panel = togglePreview(id=chosen)
+  action open:
+    send opened = preview(id=chosen)
+  view:
+    column padding=24 gap=12:
+      input bind=query placeholder="Search" aria-label="Search" testId="search"
+      list virtualized=true bind=selected keydown=pressed height=240:
+        for d in shown key=d.id:
+          button d.title height=48 background-color=(selected == some(d.id) ? "-exact-fill" : "transparent") testId=d.id
+      button "Preview" press=open disabled=(chosen == "" || pending(opened)) testId="preview"
+      if failed(opened) || failed(panel):
+        text "This document cannot be shown." role="alert" testId="failed"
+```
+
+Put `budget.txt`, `minutes.txt` and `letter.txt` in `assets/documents`. To show files from another place, such as a folder of your app, change this function. An error that it throws sets `failed(opened)` or `failed(panel)`.
+
+```swift modules/preview/apple/Documents.swift
+import ExactModules
+import Foundation
+
+func documentFile(_ id: String) throws -> URL {
+  guard
+    let file = Bundle.main.url(
+      forResource: id, withExtension: "txt", subdirectory: "assets/documents")
+  else { throw ModuleCallError.declaredRefusal(reason: "No document has the ID \(id).") }
+  return file
+}
+```
+
+An app has one preview panel. It [looks for its controller](https://developer.apple.com/documentation/quicklookui/qlpreviewpanel/updatecontroller()) among the responders of the active window, so the module adds one after the window. It takes it out when the window closes and in `destroy()`.
+
+```swift modules/preview/macos/Preview.swift
+import ExactAppModules
+import ExactModules
+import QuickLookUI
+
+final class PreviewModule: ExactModule {
+  private var control: PreviewControl?
+
+  func preview(context: CallContext, args: LocalPreview_PreviewArgs) async throws -> Bool {
+    try show(args.id, context)
+    return true
+  }
+
+  func togglePreview(
+    context: CallContext, args: LocalPreview_TogglePreviewArgs
+  ) async throws -> Bool {
+    if let panel = control?.panel {
+      panel.orderOut(nil)
+      return false
+    }
+    try show(args.id, context)
+    return true
+  }
+
+  func followPreview(
+    context: CallContext, args: LocalPreview_FollowPreviewArgs
+  ) async throws -> Bool {
+    guard let control, let panel = control.panel else { return false }
+    control.file = try documentFile(args.id)
+    panel.reloadData()
+    return true
+  }
+
+  override func destroy() {
+    control?.remove()
+    control = nil
+  }
+
+  private func show(_ id: String, _ call: CallContext) throws {
+    let file = try documentFile(id)
+    let control = try control ?? PreviewControl(self.context.window(call))
+    self.control = control
+    control.file = file
+    let panel = QLPreviewPanel.shared()!
+    panel.updateController()
+    panel.reloadData()
+    panel.makeKeyAndOrderFront(nil)
+  }
+}
+
+/// Quick Look asks the responders of the active window, from the focused view outwards, for one
+/// that controls its panel. This one comes after the window.
+private final class PreviewControl: NSResponder, @MainActor QLPreviewPanelDataSource,
+  @MainActor QLPreviewPanelDelegate
+{
+  var file: URL?
+  private weak var window: NSWindow?
+
+  init(_ window: NSWindow) {
+    self.window = window
+    super.init()
+    nextResponder = window.nextResponder
+    window.nextResponder = self
+    // A window that closes takes the panel from this controller before `destroy()` runs.
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(remove), name: NSWindow.willCloseNotification, object: window)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  /// The panel while it shows a document of this window.
+  var panel: QLPreviewPanel? {
+    guard QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(),
+      panel.isVisible, panel.currentController as? PreviewControl === self
+    else { return nil }
+    return panel
+  }
+
+  /// A window does not retain its next responder, so take this one out before it goes.
+  @objc func remove() {
+    let open = panel
+    let chain = window.map { sequence(first: $0 as NSResponder, next: \.nextResponder) }
+    chain?.first { $0.nextResponder === self }?.nextResponder = nextResponder
+    open?.updateController()
+    open?.orderOut(nil)
+  }
+
+  override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+
+  override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    MainActor.assumeIsolated {
+      panel.dataSource = self
+      panel.delegate = self
+    }
+  }
+
+  override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+    MainActor.assumeIsolated {
+      panel.dataSource = nil
+      panel.delegate = nil
+    }
+  }
+
+  func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { file == nil ? 0 : 1 }
+
+  func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> QLPreviewItem! {
+    file as NSURL?
+  }
+
+  /// The panel has the keys. Its Up and Down belong to the list, as if the window had them.
+  func previewPanel(_ panel: QLPreviewPanel!, handle event: NSEvent!) -> Bool {
+    guard event.type == .keyDown, let window,
+      event.specialKey == .upArrow || event.specialKey == .downArrow,
+      let key = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: event.modifierFlags,
+        timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil,
+        characters: event.characters ?? "",
+        charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+        isARepeat: event.isARepeat, keyCode: event.keyCode)
+    else { return false }
+    window.sendEvent(key)
+    return true
+  }
+}
+```
+
+While the panel is open it has the keys. `previewPanel(_:handle:)` makes a new event with the app window's number for each Up and Down, because the event it gets belongs to the panel. Space and Escape close the panel without a call to the delegate, and the list still has the focus.
+
+On macOS, `preview` answers as soon as the panel is open. On iOS it answers when the person closes the preview.
+
+For iOS, add [`modules/preview/ios/Preview.swift`](ios.md#preview-a-document).
+
+## Export several files
+
+A module can ask for one folder and write several files into it. It returns an outcome for each file, so a name that is taken stops only that file.
+
+```json app.json
+{
+  "app": { "id": "org.example.decks", "name": "Decks" },
+  "packages": ["local/export"]
+}
+```
+
+```text modules/export/module.contract
+type Output = { name: string, text: string }
+type ExportResult = { cancelled: bool, outcomes: string[] }
+
+module:
+  present exportFiles(files: Output[]) -> ExportResult
+```
+
+The outcomes are in the order of `files`. Each is `written`, `exists` or `failed`. Here the decks that were written leave the selection, and the others stay for another try in another folder. Cancelling keeps the whole selection.
+
+```contract app.contract
+use ExportResult, Output, exportFiles from "local/export"
+
+type Deck = { id: string, text: string, note: string }
+
+component App:
+  state decks: Deck[] = [
+    Deck(id="Spanish", text="hola\thello\n", note=""),
+    Deck(id="Japanese", text="猫\tcat\n", note=""),
+    Deck(id="Welsh", text="bore da\tgood morning\n", note=""),
+  ]
+  state selected: string[] = []
+  state sent: string[] = []
+  mutation result as shape ExportResult then finish
+  action choose(id: string, checked: bool):
+    selected = checked ? selected.append(id) : selected.filter(one => one != id)
+  action save:
+    let chosen = decks.filter(deck => selected.includes(deck.id))
+    sent = chosen.map(deck => deck.id)
+    send result = exportFiles(files=chosen.map(deck => Output(name=`${deck.id}.tsv`, text=deck.text)))
+  action finish(done: ExportResult):
+    if !done.cancelled:
+      let outcomes = done.outcomes
+      decks = decks.map(deck => sent.includes(deck.id) ? deck with { note: outcomes.at(sent.indexOf(deck.id)) ?? "" } : deck)
+      selected = sent.filter(id => outcomes.at(sent.indexOf(id)) != some("written"))
+  view:
+    column padding=24 gap=12:
+      for deck in decks key=deck.id:
+        row gap=8:
+          input type="checkbox" checked=selected.includes(deck.id) change=choose(deck.id) disabled=pending(result) aria-label=deck.id testId=deck.id
+          text deck.id
+          text deck.note testId=`${deck.id} note`
+      button "Export" press=save disabled=(selected.isEmpty() || pending(result)) testId="export"
+      if failed(result):
+        text "Export failed. Try again." role="alert"
+```
+
+An empty new file claims the name, so a file that is already there stays as it is, also when another app adds it at that moment. The text then replaces the empty file in one step.
+
+```swift modules/export/macos/Export.swift
+import AppKit
+import ExactAppModules
+import ExactModules
+
+final class ExportModule: ExactModule {
+  func exportFiles(
+    context: CallContext, args: LocalExport_ExportFilesArgs
+  ) async throws -> ExportResult {
+    let files = args.files
+    let names = files.map(\.name)
+    guard !files.isEmpty,
+      names.allSatisfy({ !$0.isEmpty && !$0.hasPrefix(".") && !$0.contains("/") })
+    else {
+      throw ModuleCallError.invalidArgument(field: "files", detail: "Pass plain file names.")
+    }
+    let folder: URL? = try await self.context.present(context) { window, reply in
+      let panel = NSOpenPanel()
+      panel.canChooseFiles = false
+      panel.canChooseDirectories = true
+      panel.canCreateDirectories = true
+      panel.message = "Choose a folder for \(files.count) files."
+      panel.prompt = "Export"
+      panel.beginSheetModal(for: window) { response in
+        _ = reply.send(response == .OK ? panel.url : nil)
+      }
+      return { panel.cancel(nil) }
+    }
+    guard let folder else { return ExportResult(cancelled: true, outcomes: []) }
+    let outcomes = await Task.detached {
+      files.map { Self.write($0.text, to: folder.appending(path: $0.name)) }
+    }.value
+    return ExportResult(cancelled: false, outcomes: outcomes)
+  }
+
+  private nonisolated static func write(_ text: String, to file: URL) -> String {
+    do {
+      try Data().write(to: file, options: .withoutOverwriting)
+    } catch CocoaError.fileWriteFileExists {
+      return "exists"
+    } catch {
+      return "failed"
+    }
+    do {
+      try Data(text.utf8).write(to: file, options: .atomic)
+      return "written"
+    } catch {
+      try? FileManager.default.removeItem(at: file)
+      return "failed"
+    }
+  }
+}
+```
+
 ## Save a package from a Swift document writer
 
-A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document.
+A Swift module can give its window an [`NSDocument`](https://developer.apple.com/documentation/appkit/nsdocument) that saves a folder which Finder shows as one file. The page edits the text and Swift owns the media files. AppKit supplies Save, Save As, autosave, the window title and the question on closing an unsaved document. A lesson that has no name yet comes back if the app stops.
 
 Name one document type in `app.json`. `type` is a reverse-DNS name that your app owns.
 
@@ -994,7 +1447,7 @@ import AppKit
 import ExactAppModules
 import ExactModules
 
-final class LessonModule: ExactModule, ExactDocumentWriter {
+final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader {
   struct Lesson: Sendable {
     var text = ""
     var audio: [String: URL] = [:]
@@ -1024,6 +1477,17 @@ final class LessonModule: ExactModule, ExactDocumentWriter {
     return url.lastPathComponent
   }
 
+  func read(from package: URL) throws {
+    var saved = Lesson()
+    saved.text = try String(contentsOf: package.appending(path: "text.txt"), encoding: .utf8)
+    for file in try FileManager.default.contentsOfDirectory(
+      at: package.appending(path: "media"), includingPropertiesForKeys: nil)
+    {
+      saved.audio[file.lastPathComponent] = file
+    }
+    lesson = saved
+  }
+
   func snapshot() throws -> Lesson { lesson }
 
   nonisolated func write(_ lesson: Lesson, to package: ExactDocumentPackage) async throws {
@@ -1043,13 +1507,19 @@ use open, edit, addAudio from "local/lesson"
 
 component App:
   state body = ""
-  mutation opened as shape string
+  mutation opened as shape string then show
   mutation edited as shape string
   mutation added as shape string
   task start mount:
     after(1, load)
   action load:
     send opened = open()
+  action show:
+    match opened:
+      some(text):
+        body = text
+      none:
+        body = ""
   action type(text: string):
     body = text
     send edited = edit(text=text)
@@ -1070,9 +1540,16 @@ For each save, autosaves included, Exact first commits the field being edited an
 - `write` must not wait for the main actor, because AppKit can block it until a save ends.
 - Keep the source of each new media file until a save has written it.
 
-To show a package that is already saved, read its text and the names of its media files in `open`, then pass its location: `openDocument(self, at: url)`. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
+To show a package that is already saved, pass its location: `openDocument(self, at: url)` calls `read(from:)` with it if the module has one. Calling `openDocument` again replaces the window's document. It throws while the current one has unsaved edits or is saving.
 
-A document that was never saved has no autosaved draft. Closing its window or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
+Closing the window of an unsaved document or quitting asks whether to save it. If an edit takes more than two seconds to reach Swift, the window stays open.
+
+AppKit also autosaves a document that was never saved, media included, to a draft in its Autosave Information folder. If the app stops, the next launch gives the draft to `read(from:)` when `open` calls `openDocument(self)`, and the document is again unsaved and has no name. Saving or discarding it removes the draft. Where macOS is set to keep windows when an app quits, quitting keeps the draft too, and does not ask.
+
+- The files of the document are in `document.fileURL`, or in `document.autosavedContentsFileURL` before the first save. Play a recording from there, because its place changes with the first save.
+- Each call of `openDocument(self)` takes one draft, first the one edited last. Others wait for another call or another launch.
+- If `read` throws, `openDocument` throws too. That draft stays for the next launch, and another call goes on without it.
+- A module that is only an `ExactDocumentWriter` keeps no draft.
 
 An app declares one document type. **File** offers Save and Save As. Opening a package from Finder, **New**, **Duplicate** and **Revert** are not supported.
 
@@ -1080,5 +1557,5 @@ An app declares one document type. **File** offers Save and Save As. Opening a p
 
 - Only Macs with Apple silicon. There is no Intel build.
 - Keyframe animations support `opacity`, `translate`, `scale` and rotation about the z axis (`rotate`) with fixed timing choices. `exact check macos` refuses other tracks, such as `background-color`.
-- `:hover` and `:focus-visible` looks and press feedback (`-exact-press-opacity`, or `:active` with a scale, opacity or background) pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
+- `:hover` and `:focus-visible` looks pass `exact check macos`, but the Mac shows the resting style. [Styles](../styles.md#states) shows how to draw a hover look.
 - Unsupported `input` types, AppKit roles outside the presented set and non-planar (x/y) rotations are also refused by `exact check macos`.

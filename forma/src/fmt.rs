@@ -2,7 +2,8 @@
 //! edit is a one-line diff in a file a person can still edit. Blocks keep
 //! their order; a block's entries are indented two spaces under its name and
 //! a token's `when` lines two more; `name = value` takes one space each side,
-//! metadata (and a dial's range) follow the value after two spaces; a
+//! metadata, a dial's range and its bare words (`runtime persist`) each
+//! follow after two spaces; a
 //! trailing comment follows after two spaces; a comment line keeps its own
 //! indent's level (one before a block's first entry takes the entry's), so an
 //! edit around it moves it nowhere. One blank line separates the header and each
@@ -11,6 +12,7 @@
 //! keeps a literal's spelling. Formatting a formatted design changes nothing.
 
 use crate::lex::{self, Line};
+use crate::syntax::dial_word;
 use crate::Diagnostic;
 
 /// `src` in the canonical layout, or the parse's refusals: a design that
@@ -68,7 +70,7 @@ pub fn format(src: &str) -> Result<String, Vec<Diagnostic>> {
             (1, "dials") => dial(l),
             (1, "theme" | "icons" | "params") => token(l),
             (2, "theme" | "params") => when(l),
-            (2, "component") => dial(l),
+            (2, "component") => dial_value(l, None, false),
             _ => l.text.clone(),
         };
         if let Some(c) = comment {
@@ -164,26 +166,28 @@ fn axis(l: &Line) -> String {
     out
 }
 
-/// `name: kind = value  in low..high  meta=…`.
+/// `name: kind = value  in low..high  meta=…  runtime`.
 fn dial(l: &Line) -> String {
-    dial_value(l, None)
+    dial_value(l, None, true)
 }
 
 /// [`dial`] with its value replaced by `value` (an edit, `set-dial`).
 pub(crate) fn dial_with(l: &Line, value: &str) -> String {
-    dial_value(l, Some(value))
+    dial_value(l, Some(value), true)
 }
 
-fn dial_value(l: &Line, with: Option<&str>) -> String {
+/// A dial's line, or a component param's, which takes no bare words.
+fn dial_value(l: &Line, with: Option<&str>, bare: bool) -> String {
     let Some((lhs, value)) = lex::split_top(&l.text, '=') else {
         return l.text.clone();
     };
     let (name, kind) = lhs.split_once(':').unwrap_or((lhs, ""));
     let value = value.trim();
     let words = lex::words(value);
+    let after = |w: &str| meta(w) || bare && dial_word(w);
     let end = words
         .iter()
-        .position(|(_, w)| *w == "in" || meta(w))
+        .position(|(_, w)| *w == "in" || after(w))
         .unwrap_or(words.len());
     let mut out = format!(
         "{}: {} = {}",
@@ -196,12 +200,14 @@ fn dial_value(l: &Line, with: Option<&str>) -> String {
         let from = i + 1;
         i = words[from..]
             .iter()
-            .position(|(_, w)| meta(w))
+            .position(|(_, w)| after(w))
             .map_or(words.len(), |p| from + p);
         out.push_str("  in ");
         out.push_str(&words[from..i].iter().map(|(_, w)| *w).collect::<String>());
     }
-    metadata(&mut out, &words[i..]);
+    for run in words[i..].chunk_by(|a, b| dial_word(a.1) == dial_word(b.1)) {
+        metadata(&mut out, run);
+    }
     out
 }
 

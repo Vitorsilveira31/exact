@@ -16,6 +16,55 @@ pub(crate) use implementation::{
     create_below, remove_native, run_below, with_cstr_bytes, Below, BelowParts, RootFd,
 };
 
+#[cfg(any(unix, windows))]
+use crate::FsError;
+
+/// The folder of an app, for a file that `name` names as `app:/data/<path>`, by its exact path.
+#[cfg(any(unix, windows))]
+fn data_folder(folder: &std::path::Path, name: &str) -> Result<AppDirectories, FsError> {
+    let mut parts = name.strip_prefix("app:/data/").unwrap_or("").split('/');
+    if parts.any(|part| matches!(part, "" | "." | "..") || part.contains(['\\', '%'])) {
+        return Err(FsError::InvalidArgument(
+            "name the file by its exact path below app:/data/, without `..`, `%` or `\\`.".into(),
+        ));
+    }
+    // The system can keep the app's folder behind a link. Below it, this opens each folder
+    // from the one before it, and no link, device or stream.
+    let canonical = folder.canonicalize();
+    let folder = canonical.map_err(|e| FsError::from_io("the app's folder", e))?;
+    AppDirectories::snapshot(&folder, &folder, &folder)
+}
+
+/// Open the regular file that `app:/data/<path>` names below `folder`.
+#[cfg(any(unix, windows))]
+pub fn open_data_file(folder: &std::path::Path, name: &str) -> Result<std::fs::File, FsError> {
+    open_granted_file(folder, "fs.read app:/data", name)
+}
+
+/// As [`open_data_file`], for a file that the `fs.read` lines of `grants` cover.
+#[cfg(any(unix, windows))]
+pub fn open_granted_file(
+    folder: &std::path::Path,
+    grants: &str,
+    name: &str,
+) -> Result<std::fs::File, FsError> {
+    let grants = exact_grants::GrantSet::parse(grants).map_err(FsError::failed)?;
+    data_folder(folder, name)?.open_file(&grants, name)
+}
+
+/// Start the file that will replace the one `app:/data/<path>` names below `folder`. This makes
+/// the folders above it, because app.ts cannot.
+#[cfg(any(unix, windows))]
+pub fn stage_data_file(folder: &std::path::Path, name: &str) -> Result<Staged, FsError> {
+    let grant = exact_grants::GrantSet::parse("fs.write app:/data").map_err(FsError::failed)?;
+    std::fs::create_dir_all(folder).map_err(|e| FsError::from_io("the app's folder", e))?;
+    let app = data_folder(folder, name)?;
+    if let Some((parent, _)) = name.rsplit_once('/') {
+        app.run(&grant, None, crate::FsOp::Mkdir, parent, None, None)?;
+    }
+    app.stage(&grant, name)
+}
+
 #[cfg(not(any(unix, windows)))]
 mod implementation {
     use crate::fs::{FsOp, FsResult};

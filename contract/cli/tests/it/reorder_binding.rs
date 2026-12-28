@@ -162,8 +162,15 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
     let source = tile_grid();
     let app = crate::diagnostics::App::new("tile-order");
     let path = app.write("app.contract", &source);
-    contract::compile_path_ported_for_target(&path, "web").unwrap();
-    for target in ["ios", "android", "macos", "linux", "windows"] {
+    for target in ["android", "web"] {
+        contract::compile_path_ported_for_target(&path, target).unwrap();
+    }
+    for (target, remedy) in [
+        ("ios", "virtualized=true"),
+        ("macos", "virtualized=true"),
+        ("linux", "`box` handles"),
+        ("windows", "buttons"),
+    ] {
         let errors = contract::compile_path_ported_for_target(&path, target)
             .err()
             .expect("native grid drag needs horizontal sibling offsets");
@@ -172,7 +179,7 @@ fn mounted_grid_reorder_requires_one_keyed_tile_and_a_host_that_moves_it() {
             (e.id.as_str(), e.span.line),
             ("lower-reorder-collection", 7)
         );
-        for hint in [target, "reorderdrop", "virtualized=true"] {
+        for hint in [target, "reorderdrop", remedy, "target Android or web"] {
             assert!(e.message.contains(hint), "{e}");
         }
     }
@@ -243,7 +250,9 @@ fn saved_plans_require_a_grid_capable_host_even_without_locations() {
     for opt in ["", "virtualized=false"] {
         let grid = tile_grid().replace("display=", &format!("{opt} display="));
         let plan = exact_plan::Plan::decode(&contract::compile(&grid).unwrap().encode()).unwrap();
-        contract::check_plan_target(&plan, "web", None, path).unwrap();
+        for target in ["web", "android"] {
+            contract::check_plan_target(&plan, target, None, path).unwrap();
+        }
         let errors = contract::check_plan_target(&plan, "linux", None, path).unwrap_err();
         assert_eq!(errors[0].id, "lower-reorder-collection");
     }
@@ -283,9 +292,9 @@ fn preview_and_native_admission_locate_each_grid() {
       list id="b" display="grid" grid-template-columns="100px 100px" reorderdrop=move:
         for x in ["a", "b"] key=x:
           column width=100 height=100 reorderFor="b"
-      dialog:
+      dialog aria-label="Edit":
         ::backdrop:
-          background-color="red"
+          background-color="oklch(0.6 0.2 30)"
         text "Edit"
 "#,
     );
@@ -296,7 +305,7 @@ fn preview_and_native_admission_locate_each_grid() {
         let errors = session
             .check_target(path, host, &mut Default::default())
             .err()
-            .expect("web only");
+            .expect("grid reorder needs a host that moves tiles");
         let lines: Vec<_> = errors
             .iter()
             .filter(|e| e.id == "lower-reorder-collection")
@@ -307,4 +316,81 @@ fn preview_and_native_admission_locate_each_grid() {
             assert!(errors.iter().any(|e| e.message.contains("::backdrop")));
         }
     }
+}
+
+fn group_list(params: &str) -> String {
+    format!(
+        r#"component App:
+  state rows = ["a", "b", "c"]
+  state chosen: string[] = []
+  state result = ""
+  action move({params}):
+    result = "moved"
+  view:
+    list id="rows" virtualized=true height=200 bind=chosen reorderdrop=move:
+      for row in rows key=row:
+        row reorderFor="rows" height=40:
+          text `${{row}} ${{result}}`
+"#
+    )
+}
+
+#[test]
+fn a_drop_takes_the_keys_of_the_selected_rows_on_ios_and_macos() {
+    let path = std::path::Path::new("app.contract");
+    let check = |params: &str, host| {
+        let source = group_list(params);
+        let mut session = contract::CompileSession::new();
+        session.set_contract_overlay(path, source.as_str());
+        let checked = session.check_target(path, Some(host), &mut Default::default());
+        let saved = contract::compile(&source).unwrap();
+        let saved = contract::check_plan_target(&saved, host, None, path);
+        [checked.map(|_| ()).err(), saved.err()]
+    };
+    let said = |host| {
+        format!("`{host}` moves one row at a time, so `reorderdrop=move` cannot take `string[]`. Take the key of the row, `action move(key: string, before: string?)`, or target iOS or macOS.")
+    };
+    for keys in [
+        "keys: string[], before: string?",
+        "keys: string[], before: string?, e: ReorderEvent",
+    ] {
+        let source = group_list(keys);
+        let plan = contract::compile(&source).unwrap();
+        assert!(exact_core_plan::lists::lifts_selections(&plan));
+        for host in ["ios", "macos"] {
+            assert_eq!(check(keys, host).map(|e| e.is_none()), [true; 2], "{host}");
+        }
+        for host in ["android", "linux", "windows", "web"] {
+            let [checked, saved] = check(keys, host).map(Option::unwrap);
+            let place = checked.iter().find(|e| e.message == said(host)).unwrap();
+            assert_eq!(
+                (place.id.as_str(), place.span.line),
+                ("lower-handler-type", 8)
+            );
+            assert!(saved.iter().any(|e| e.message == said(host)), "{saved:?}");
+        }
+    }
+    // The key of one row stays what every host gives.
+    let one = "key: string, before: string?";
+    assert!(!exact_core_plan::lists::lifts_selections(
+        &contract::compile(&group_list(one)).unwrap()
+    ));
+    let single = group_list(one).replace(" bind=chosen", "");
+    let single = contract::compile(&single).unwrap();
+    contract::check_plan_target(&single, "web", None, path).unwrap();
+}
+
+#[test]
+fn a_drop_takes_only_keys_that_are_strings() {
+    for params in [
+        "keys: number[], before: string?",
+        "keys: string[], before: string[]?",
+        "keys: string[]?, before: string?",
+    ] {
+        let error = contract::compile(&group_list(params)).unwrap_err();
+        let known = ["analyze-handler-type", "type-handler-payload"];
+        assert!(known.contains(&error.id.as_str()), "{params}: {error}");
+    }
+    let bare = contract::compile(&group_list("item: number, before: string?")).unwrap_err();
+    assert!(bare.message.contains("string"), "{bare}");
 }

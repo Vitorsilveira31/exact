@@ -102,3 +102,38 @@ fn an_admission_reuses_only_the_program_that_was_just_checked() {
     assert_eq!(admit(&mut session).unwrap_err(), "type-unknown-name");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// The arm that is left out has the only write that settles the type of `chosen`. The whole program
+/// settles it only with the app's texts, which `t` needs.
+#[test]
+fn a_verified_program_takes_its_types_from_an_arm_left_out_of_a_localized_app() {
+    let dir = std::env::temp_dir().join(format!("exact-verified-arms-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("strings")).unwrap();
+    let entry = dir.join("app.contract");
+    let source = r#"type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state chosen = none
+  action pick:
+    chosen = some("one")
+  view:
+    column:
+      text t("title")
+      if chosen != none:
+        text "Chosen"
+      if page.platform == "macos":
+        button "Pick" press=pick
+"#;
+    std::fs::write(&entry, source).unwrap();
+    std::fs::write(dir.join("strings/en.json"), r#"{"title":"Notes"}"#).unwrap();
+    let mut session = contract::CompileSession::for_target(None);
+    session.compile_path(&entry).unwrap();
+    let (file, _) = contract::load_program_for_verification(&mut session, &entry).unwrap();
+    let chosen = &file.components[0].states[0].expr;
+    assert!(
+        matches!(chosen, contract_syntax::Expr::Typed(_, ty, _) if ty.to_string() == "option<string>"),
+        "{chosen:?}"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}

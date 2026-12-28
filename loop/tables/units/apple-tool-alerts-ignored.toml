@@ -1,10 +1,10 @@
-check = "cargo test -p exact-apple-tool --test alerts -- --ignored --nocapture"
+check = "cargo test -p exact-apple-tool --test alerts -- --ignored --nocapture --test-threads=1"
 
 tool_build = "cargo build -p exact-cli --bins"
 
 builds = "The platform oracle builds native products and release archives."
 
-exclusive = ["build-directory", "simulator", "build:apple-catalogue"]
+exclusive = ["build-directory", "simulator", "cache:apple-session", "build:apple-catalogue"]
 
 prebuilt = ["cache:apple-device", "cache:apple-simulator", "cache:apple-resident"]
 
@@ -14,7 +14,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "engine", "apps/apple-alerts"]
+paths = ["apple", "scene", "engine", "apps/apple-alerts", "apps/badge", "modules/apple-runtime"]
 
 requires = ["xcrun --find simctl"]
 

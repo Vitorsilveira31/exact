@@ -2,6 +2,9 @@
 use super::*;
 use alloc::rc::Rc;
 use core::cell::{OnceCell, RefCell};
+use exact_core::SmallSort;
+#[cfg(exact_shared_answers)]
+pub(super) mod shared;
 mod sweeps;
 #[cfg(test)]
 mod tests;
@@ -182,8 +185,15 @@ fn apply_question(
     if let Some(old) = member.asked.active.take() {
         cancel.push(old);
     }
-    member.asked.in_flight_http = None;
+    member.asked.http = match &question {
+        Question::Ask {
+            work: Work::Http(work),
+            ..
+        } => member.asked.http.ask(work),
+        _ => Http::Idle,
+    };
     member.asked.closed = matches!(question, Question::Close | Question::Unmount(_));
+    member.asked.unmounted = matches!(question, Question::Unmount(_));
     member.failure = None;
     member.asked.asked = match question {
         Question::Close | Question::Unmount(_) => {
@@ -194,10 +204,7 @@ fn apply_question(
             member.failure = Some(cause);
             Some(args)
         }
-        Question::Ask { args, work } => {
-            if let Work::Http(http) = &work {
-                member.asked.in_flight_http = Some(http.request.clone());
-            }
+        Question::Ask { args, work, .. } => {
             calls.insert(id, work);
             Some(args)
         }
@@ -303,8 +310,13 @@ impl Live {
             if let Some(value) = update.value {
                 member.value = value;
             }
+            member.asked.http.finish(update.answered);
             if update.answered {
                 member.asked.answered = member.asked.asked.clone();
+                #[cfg(exact_shared_answers)]
+                if let Some(cap) = member.asked.active {
+                    member.asked.by = cap.ticket;
+                }
             }
             member.failure = update.failure;
             #[cfg(exact_rereads)]
@@ -314,7 +326,6 @@ impl Live {
                 continue;
             }
             member.asked.active = None;
-            member.asked.in_flight_http = None;
         }
     }
 }
@@ -400,13 +411,15 @@ impl Family {
         plan: &Plan,
         run: Run,
         scope: &mut dyn Scope,
-        force: bool,
+        demand: Demand,
         prior: Option<&Land>,
         seal: Option<&str>,
     ) -> Result<Option<Question>, Trap> {
-        let Value::List(items) =
-            run(&self.list, plan, scope).map_err(|t| t.asking(QuestionSite::List))?
-        else {
+        let list = match demand {
+            Demand::Close => Value::list(Vec::new()),
+            _ => run(&self.list, plan, scope).map_err(|t| t.asking(QuestionSite::List))?,
+        };
+        let Value::List(items) = list else {
             return Err(Trap::Malformed { pc: 0 });
         };
         let key_pc = self.key.last().map_or(0, |step| step.pc);
@@ -448,7 +461,7 @@ impl Family {
             positions.resize(draft.by_id.len(), Positions::Empty);
             order.reserve(items.len());
         }
-        let (mut calls, mut changed) = (BTreeMap::new(), false);
+        let (mut calls, mut changed, mut dropped) = (BTreeMap::new(), false, false);
         let (mut argument_reads, mut unique_seen) = (BTreeSet::new(), 0usize);
         for (i, item) in items.iter().enumerate() {
             let keyed = run(
@@ -521,7 +534,7 @@ impl Family {
                 plan,
                 run,
                 &mut Parameters(scope, core::slice::from_ref(item)),
-                force || (asked_ref.owes_read() && asked_ref.active.is_none()),
+                demand == Demand::Refresh || (asked_ref.owes_read() && asked_ref.active.is_none()),
                 None,
                 seal,
             )?;
@@ -535,6 +548,12 @@ impl Family {
                 let was_pending = member.asked.active.is_some();
                 let was_stale = !member.asked.is_current_asked(resource.context);
                 let had_failure = member.failure.is_some();
+                if matches!(question, Question::Unmount(_))
+                    && !exact_core_eval::equivalent(&member.value, &self.initial)
+                {
+                    member.value = self.initial.clone();
+                    dropped = true;
+                }
                 apply_question(
                     member,
                     id,
@@ -565,7 +584,7 @@ impl Family {
             reads.append(&mut argument_reads);
         }
         let values_changed = if same_order {
-            false
+            dropped
         } else {
             let live = live.as_mut().unwrap();
             live.pending = 0;
@@ -606,7 +625,7 @@ impl Family {
                 } else {
                     Rc::make_mut(&mut live.keys).retain(|_, &mut id| keep(id));
                 }
-                dropped.sort_unstable_by_key(|(id, _)| *id);
+                dropped.small_sort_by_key(|(id, _)| *id);
                 cancel.extend(dropped.into_iter().map(|(_, cap)| cap));
             }
             // Keep the stable ordinals, but do not copy vacant trailing rows on each edit.
@@ -621,7 +640,8 @@ impl Family {
             let order_changed = order != *self.live.order;
             live.order = Rc::new(order);
             live.positions = Rc::new(positions);
-            let values_changed = prior.is_some_and(|l| l.changed)
+            let values_changed = dropped
+                || prior.is_some_and(|l| l.changed)
                 || order_changed
                     && (live.order.len() != self.live.order.len()
                         || live
@@ -631,12 +651,12 @@ impl Family {
                             .any(|(&new, &old)| {
                                 !exact_core_eval::equivalent(live.value(new), self.live.value(old))
                             }));
-            if values_changed {
-                live.aggregate.take();
-            }
             changed |= order_changed;
             values_changed
         };
+        if values_changed {
+            live.as_mut().unwrap().aggregate.take();
+        }
         Ok(changed.then(|| {
             let live = live.unwrap();
             Question::Family(ListChange {
@@ -729,7 +749,7 @@ impl Edit {
                 issuing.push((edit.live.ordinals[id], at, *family, id, work));
             }
         }
-        issuing.sort_unstable_by_key(|row| row.0);
+        issuing.small_sort_by_key(|row| row.0);
         for (_, at, family, id, work) in issuing {
             let target = Target::Member { family, id };
             for _ in 1..repeats.get(&family).copied().unwrap_or(0) {

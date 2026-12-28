@@ -62,7 +62,7 @@ pub(super) fn check_manifest(file: &File, manifest: &Manifest) -> Result<(), Vec
     }
 }
 
-// A literal target is provably absent only when no file input has a dynamic
+// A literal target is provably absent only when no picker has a dynamic
 // id. Conditional inputs can exist later; this checks declarations, not life.
 fn missing_targets(file: &File) -> Vec<CompileError> {
     fn ids(nodes: &[Node], found: &mut Vec<String>, dynamic: &mut bool) {
@@ -74,7 +74,13 @@ fn missing_targets(file: &File) -> Vec<CompileError> {
                     children,
                     ..
                 } => {
-                    if contract_syntax::input_control(tag, attrs) == Some("file") {
+                    let picker = matches!(
+                        contract_syntax::input_control(tag, attrs),
+                        Some("file" | "date" | "time" | "datetime-local" | "select")
+                    ) || tag == "input" && attrs.iter().any(|a| {
+                        a.name == "type" && matches!(&a.value, Expr::Str(s, _) if s.eq_ignore_ascii_case("color"))
+                    });
+                    if picker {
                         if let Some(id) = attrs.iter().find(|a| a.name == "id") {
                             match &id.value {
                                 Expr::Str(id, _) => found.push(id.clone()),
@@ -99,7 +105,7 @@ fn missing_targets(file: &File) -> Vec<CompileError> {
                     if let Some(Expr::Str(id, _)) = args.first() {
                         if !found.contains(id) {
                             errors.push(CompileError { pass: "bake", id: "bake-picker-id".into(),
-                                message: format!("showPicker(\"{id}\") names no file input id: give input type=\"file\" id=\"{id}\"; testId is a separate identifier used by tests"),
+                                message: format!("showPicker(\"{id}\") names no picker. Give a file, date, time, datetime-local or color input or a select the id \"{id}\". Tests use testId separately."),
                                 span: *span, file: None, related: Box::new([]) });
                         }
                     }

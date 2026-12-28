@@ -10,10 +10,14 @@ crate-type = ["cdylib", "rlib"]
 
 [features]
 status-bar = []
+border-patterns = []
 box-shadows = []
 hit-slop = []
+image-blur = []
 press = []
 clipboard-writer = ["dep:exact-pkg-clipboard"]
+clipboard-html = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/html"]
+clipboard-png = ["dep:exact-pkg-clipboard", "exact-pkg-clipboard/png"]
 inline-text = []
 select = ["exact-core-engine/form-controls"]
 toggles = ["exact-core-engine/form-controls"]
@@ -21,10 +25,13 @@ app-modules = ["exact-core-engine/app-modules"]
 back-to-first-tab = []
 material-tabs = []
 tier2-text = ["dep:exact-text-android", "dep:exact-layout"]
+# The uniform renderer draws the page, so layout measures its font (LLP 1172.023.007 D4).
+uniform = ["tier2-text", "dep:exact-uniform-text"]
 ibex-carrier = ["exact-core-engine/ibex-carrier", "dep:exact-js-api"]
 
 [dependencies]
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard", optional = true }
+exact-uniform-text = { path = "../../uniform/text", optional = true }
 exact-text-android = { path = "../../text/android", optional = true }
 exact-layout = { path = "../../layout/api", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
@@ -41,27 +48,62 @@ exact-plan = { path = "../../plan" }
 exact-route = { path = "../../route" }
 exact-scene = { path = "../../scene" }
 
+[target.'cfg(target_os = "android")'.dependencies]
+libc = { version = "0.2", default-features = false }
+
 [target.'cfg(not(exact_core_product))'.dependencies]
 exact-core-link = { path = "../../engine/core-link" }
+
+[target.'cfg(all(exact_vectors, not(exact_core_product)))'.dependencies]
+exact-vector = { path = "../../vector" }
 
 [target.'cfg(any(exact_canvas_images, exact_dynamic_colours, exact_text_box, not(exact_native)))'.dependencies]
 exact-schema = { path = "../../kernel/schema" }
 
+[target.'cfg(any(exact_android_shortcuts, not(target_os = "android")))'.dependencies]
+exact-stdlib = { path = "../../engine/stdlib" }
+
+[target.'cfg(any(exact_inline_atoms, exact_markdown_field))'.dependencies]
+exact-markdown = { path = "../../markdown" }
+
 [target.'cfg(exact_canvas_images)'.dependencies]
 exact-svg-parse = { path = "../../svg-parse" }
+
+[target.'cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))'.dependencies]
+exact-collection-door = { path = "../../engine/api/collections" }
+exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-start = { path = "../../engine/origin-start" }
+exact-origin-state = { path = "../../engine/origin-state" }
+exact-partition-writer = { path = "../../engine/partition-writer" }
+exact-store-api = { path = "../../store/api" }
+exact-store-file-host = { path = "../../store/file-host" }
+getrandom = "0.4"
 
 [target.'cfg(any(exact_wall_clock, not(exact_core_product)))'.dependencies]
 exact-origin-state = { path = "../../engine/origin-state" }
 
-[target.'cfg(exact_root_settings)'.dependencies]
+[target.'cfg(exact_app_download)'.dependencies]
+exact-js-ibex = { path = "../../js/ibex", features = ["reply-files"] }
+
+[target.'cfg(exact_activities)'.dependencies]
+exact-js-value = { path = "../../js/value" }
+serde_json = "1"
+
+[target.'cfg(exact_app_secrets)'.dependencies]
+exact-grants = { path = "../../grants" }
+
+[target.'cfg(any(exact_root_settings, exact_widget_values))'.dependencies]
 exact-plan-observe = { path = "../../plan/observe" }
 
 [dev-dependencies]
+base64 = "0.23"
+exact-grants = { path = "../../grants" }
 exact-plan-observe = { path = "../../plan/observe" }
 exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 contract = { path = "../../contract/cli" }
 contract-types = { path = "../../contract/types" }
 exact-core-link = { path = "../../engine/core-link" }
+exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 serde_json = "1"
@@ -80,6 +122,11 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_material_type)',
   'cfg(exact_typography)',
   'cfg(exact_text_decoration)',
+  'cfg(exact_hover_look)',
+  'cfg(exact_text_language)',
+  'cfg(exact_text_line_ink)',
+  'cfg(exact_text_size_limit)',
+  'cfg(exact_scroll_clip)',
   'cfg(exact_text_box)',
   'cfg(exact_scene_admission)',
   'cfg(exact_caret_color)',
@@ -89,59 +136,134 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_canvas_pans)',
   'cfg(exact_android_image_events)',
   'cfg(exact_android_image_sizes)',
+  'cfg(exact_android_surfaces)',
   'cfg(exact_core_product)',
+  'cfg(exact_activities)',
+  'cfg(exact_app_secrets)',
   'cfg(exact_tier2_text)',
   'cfg(exact_clock)',
+  'cfg(exact_collection)',
   'cfg(exact_root_settings)',
+  'cfg(exact_widget_values)',
+  'cfg(exact_orientationlock)',
   'cfg(exact_wakelock)',
+  'cfg(exact_window_requests)',
   'cfg(exact_android_open_url)',
+  'cfg(exact_android_delivery)',
+  'cfg(exact_update_refusals)',
   'cfg(exact_android_haptics)',
+  'cfg(exact_sounds)',
   'cfg(exact_android_share)',
+  'cfg(exact_android_share_pictures)',
   'cfg(exact_video)',
   'cfg(exact_now_playing)',
   'cfg(exact_audio)',
   'cfg(exact_audio_reports)',
+  'cfg(exact_media_seek)',
+  'cfg(exact_video_picture)',
+  'cfg(exact_canvas_capture)',
+  'cfg(exact_motion_transaction)',
+  'cfg(exact_audio_level)',
+  'cfg(exact_video_alpha)',
+  'cfg(exact_video_part)',
+  'cfg(exact_video_poster)',
   'cfg(exact_dialogs)',
+  'cfg(exact_dialog_backdrop)',
   'cfg(exact_popovers)',
+  'cfg(exact_access_actions)',
+  'cfg(exact_access_sets)',
+  'cfg(exact_access_options)',
+  'cfg(exact_interest)',
+  'cfg(exact_advisory)',
+  'cfg(exact_popover_anchor)',
+  'cfg(exact_context_events)',
+  'cfg(exact_shared_elements)',
   'cfg(exact_route_sheets)',
+  'cfg(exact_full_size_sheets)',
   'cfg(exact_date_input)',
   'cfg(exact_select_control)',
+  'cfg(exact_option_groups)',
+  'cfg(exact_option_lines)',
   'cfg(exact_android_toggles)',
+  'cfg(exact_key_routes)',
+  'cfg(exact_android_shortcuts)',
   'cfg(exact_keyboard_dismissal)',
+  'cfg(exact_scroll_drags)',
+  'cfg(exact_tile_reorder)',
+  'cfg(exact_snap_changes)',
+  'cfg(exact_pinch)',
+  'cfg(exact_load_sizes)',
+  'cfg(exact_pointer_events)',
+  'cfg(exact_pull_refresh)',
+  'cfg(exact_scroll_zoom)',
+  'cfg(exact_image_fade)',
   'cfg(exact_android_selection)',
+  'cfg(exact_android_groups)',
+  'cfg(exact_selection_events)',
   'cfg(exact_android_slider)',
+  'cfg(exact_own_spinbutton)',
   'cfg(exact_vectors)',
+  'cfg(exact_bound_shapes)',
+  'cfg(exact_bound_dashes)',
+  'cfg(exact_vector_loops)',
   'cfg(exact_dynamic_colours)',
   'cfg(exact_no_scene_colours)',
   'cfg(exact_transforms)',
   'cfg(exact_gradients)',
+  'cfg(exact_background_layers)',
+  'cfg(exact_inline_atoms)',
+  'cfg(exact_atom_press)',
+  'cfg(exact_markdown_labels)',
   'cfg(exact_backdrop_blur)',
   'cfg(exact_material_backdrop)',
   'cfg(exact_layout_motion)',
+  'cfg(exact_exit_motion)',
+  'cfg(exact_android_keyframes)',
+  'cfg(exact_android_drag_timelines)',
   'cfg(exact_android_canvas)',
   'cfg(exact_android_diagnostics)',
   'cfg(exact_list_reveals)',
+  'cfg(exact_reveal_results)',
+  'cfg(exact_scroll_metrics)',
+  'cfg(exact_page_scroll)',
   'cfg(exact_android_placement)',
   'cfg(exact_android_child_order)',
   'cfg(exact_no_gestures)',
   'cfg(exact_no_markdown)',
   'cfg(exact_text_root)',
-  'cfg(exact_android_frames)', 'cfg(exact_field_commands)',
+  'cfg(exact_android_frames)', 'cfg(exact_field_commands)', 'cfg(exact_event_facts)', 'cfg(exact_focus_pairs)',
   'cfg(exact_hrefs)',
   'cfg(exact_press_detail)',
+  'cfg(exact_swipe_rows)',
+  'cfg(exact_swipe_toggles)',
   'cfg(exact_back_fence)',
   'cfg(exact_native_views)',
   'cfg(exact_local_calls)',
+  'cfg(exact_no_module_calls)',
+  'cfg(exact_app_http)',
+  'cfg(exact_app_upload)',
+  'cfg(exact_app_download)',
+  'cfg(exact_event_streams)',
+  'cfg(exact_packaged_streams)',
+  'cfg(exact_socket_streams)',
   'cfg(exact_single_line_inputs)',
   'cfg(exact_rust_sources)',
   'cfg(exact_field_length)',
+  'cfg(exact_field_decorations)',
+  'cfg(exact_markdown_field)',
   'cfg(exact_field_sizing)',
+  'cfg(exact_vertical_input)',
   'cfg(exact_composition)',
   'cfg(exact_wall_clock)',
   'cfg(exact_localized)',
   'cfg(exact_page)',
+  'cfg(exact_page_keyframes)',
+  'cfg(exact_frame_counts)',
   'cfg(exact_app_scheme)',
+  'cfg(exact_quiet_push)',
   'cfg(exact_reduced_motion)',
+  'cfg(exact_display_corner)',
+  'cfg(exact_screen_turn)',
   'cfg(exact_geometry_observers)',
   'cfg(exact_viewport_scheme)',
 ] }

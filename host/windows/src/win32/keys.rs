@@ -1,5 +1,43 @@
 use crate::Held;
 use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::WM_SYSKEYDOWN};
+#[cfg(feature = "tray")]
+use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
+
+/// What a key typed, as `KeyboardEvent.key` has it.
+#[cfg(feature = "tray")]
+#[derive(Debug, PartialEq)]
+pub enum Typed {
+    Character(char),
+    /// An accent that waits for its letter.
+    Accent,
+}
+
+/// What the key that the window hears now has typed. `TranslateMessage` put it into the window's
+/// queue. None for a key with a name, and for one held with Control, Alt or the Windows key.
+#[cfg(feature = "tray")]
+pub fn typed(hwnd: HWND, held: Held) -> Option<Typed> {
+    let (mut units, mut accent) = (Vec::new(), false);
+    let mut msg = MSG::default();
+    // Every key takes what it typed, so nothing is left for the next one.
+    while unsafe { PeekMessageW(&mut msg, hwnd, WM_CHAR, WM_DEADCHAR, PM_REMOVE) } != 0 {
+        match msg.message {
+            WM_CHAR => units.push(msg.wParam as u16),
+            WM_DEADCHAR => accent = true,
+            // This one comes in spite of the range, and it is for the message loop.
+            _ => {
+                unsafe { PostQuitMessage(msg.wParam as i32) };
+                break;
+            }
+        }
+    }
+    // An accent and a letter that do not combine come as two characters.
+    let character = char::decode_utf16(units).last().and_then(Result::ok);
+    let character = character.filter(|c| !c.is_control() && *c != ' ');
+    let typed = character.map(Typed::Character);
+    typed
+        .or(accent.then_some(Typed::Accent))
+        .filter(|_| held.types())
+}
 
 pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {
     let navigation = held.alt && matches!(key, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN);
@@ -38,6 +76,10 @@ pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {
         VK_TAB => "Tab",
         VK_RETURN => "Enter",
         VK_DELETE => "Delete",
+        #[cfg(feature = "tray")]
+        VK_BACK => "Backspace",
+        #[cfg(feature = "tray")]
+        VK_INSERT => "Insert",
         VK_ESCAPE => "Escape",
         VK_SPACE => " ",
         VK_HOME => "Home",

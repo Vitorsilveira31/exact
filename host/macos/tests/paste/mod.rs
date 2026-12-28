@@ -1,4 +1,7 @@
 use super::*;
+
+pub mod reader;
+
 use exact_macos::{
     admit_plan,
     build::{emit_links, preview_recipe_args},
@@ -64,7 +67,6 @@ fn mac_editor_reports_a_paste_only_where_it_can() {
                 assert!(refusal.guidance.is_some());
             }
         }
-        assert!(exact_core_link::admit_ios(&plan, false).is_err());
     }
     let html = |action: &str| {
         contract::compile(&format!(
@@ -77,7 +79,7 @@ fn mac_editor_reports_a_paste_only_where_it_can() {
         assert_eq!(exact_core_plan::paste_html_required(plan), linked);
         for release in [false, true] {
             let selected = select_for_plan(plan, &config, release);
-            assert_eq!(selected.archive_plan.mac_paste_html, linked);
+            assert_eq!(selected.archive_plan.paste_html, linked);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("board.changeCount"), linked);
         }
@@ -105,11 +107,7 @@ fn mac_editor_reports_a_paste_only_where_it_can() {
     ] {
         let (selected, args) = preview_recipe_args(&app(field), &config, true).unwrap();
         let (_, swift) = emit_links(&selected);
-        assert_eq!(
-            args.join(" ").contains("exact_mac_paste"),
-            linked,
-            "{field}"
-        );
+        assert_eq!(args.join(" ").contains("exact_paste"), linked, "{field}");
         assert_eq!(swift.contains("class MacPastes"), linked, "{field}");
     }
 }
@@ -130,16 +128,17 @@ fn paste_hands_over_files_and_types_text() {
         ("PasteDirect", false, &markdown),
     ] {
         let app = tempfile::tempdir().unwrap();
+        let mut manifest = serde_json::json!({
+            "app": {"name": name, "id": format!("org.example.{}", name.to_lowercase())},
+            "host": {"macos": {"workerEngine": worker}}
+        });
+        let mut source = source.to_owned();
+        if name != "PasteHTML" {
+            source = reader::read_first_file(app.path(), "macos", &source);
+            reader::admit(&mut manifest);
+        }
         fs::write(app.path().join("app.contract"), source).unwrap();
-        fs::write(
-            app.path().join("app.json"),
-            serde_json::json!({
-                "app": {"name": name, "id": format!("org.example.{}", name.to_lowercase())},
-                "host": {"macos": {"workerEngine": worker}}
-            })
-            .to_string(),
-        )
-        .unwrap();
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
         exercise_window(
             app.path(),
             &ws.join(format!("target/macos-{}", name.to_lowercase())),

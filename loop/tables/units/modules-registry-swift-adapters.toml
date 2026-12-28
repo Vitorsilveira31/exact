@@ -6,6 +6,7 @@ readings_ms = [2035, 2794, 2858, 3034, 2901]
 gate = true
 
 paths = [
+    "modules/apple-runtime/ExactAudioHold.swift",
     "modules/apple-runtime/ExactModules.swift",
     "modules/packages/auth-session",
     "modules/packages/local-auth",

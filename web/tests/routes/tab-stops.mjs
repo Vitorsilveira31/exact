@@ -8,6 +8,7 @@ import {siteFor} from '../routes-browser.mjs';
 import {serveStatic} from '../../serve/serve.mjs';
 import {fixtureReady} from '../support/browser.mjs';
 import {once} from '../support/differential.mjs';
+import {widgetKeys, keyedWidgets, wrappedGroups} from './widget-keys.mjs';
 
 const node = id => `document.querySelector('[data-testid="${id}"]')`;
 const active = p => p.evaluate('document.activeElement.dataset.testid');
@@ -18,7 +19,7 @@ const index = (p, id) => p.evaluate(`${node(id)}.getAttribute('tabindex')`);
 const selectionWithin = (p,id) => p.evaluate(`Array.from(${node(id)}.closest('[role=tablist]').querySelectorAll('[role=tab]'),
   tab=>[tab.dataset.testid,tab.getAttribute('aria-selected')])`);
 const selected = p => p.evaluate("document.querySelector('[role=tab][aria-selected=true]')?.dataset.testid");
-const codes = {Tab:9, Enter:13, ArrowLeft:37, ArrowUp:38, ArrowRight:39, ArrowDown:40, Home:36, End:35, KeyA:65};
+const codes = {Tab:9, Enter:13, ArrowLeft:37, ArrowUp:38, ArrowRight:39, ArrowDown:40, Home:36, End:35, PageUp:33, PageDown:34, KeyA:65};
 
 async function key(p, name, expected, modifiers = 0) {
   for (const type of ['keyDown', 'keyUp']) {
@@ -341,28 +342,32 @@ const recovery = {
     assert.equal(await p.evaluate(`${node('blue')}.ariaChecked`),'true');
     await stop(p,'radiogroup','blue');
     await key(p,'ArrowUp','red');
-    assert.equal(await canceled(p,'End','red'),false);
+    for(const key of ['End','PageUp','PageDown'])assert.equal(await canceled(p,key,'red'),false);
     assert.equal(await canceled(p,'ArrowRight','red',8),false);
     await p.evaluate("document.querySelector('[role=menu]').removeAttribute('popover')");
     await focus(p,'open');
     await p.evaluate(`${node('save')}.onclick=()=>self.saved=true`);
-    assert.equal(await canceled(p,'End','open',8),false);
-    assert.equal(await canceled(p,'End','save'),true);
-    const menu=`${node('save')}.closest('[role=menu]')`;
-    await p.evaluate(`${menu}.style.cssText='display:grid;grid-auto-rows:max-content;overflow:auto';
-        ${menu}.style.height=${node('save')}.offsetHeight+'px';
-        ${menu}.scrollTop=0`);
-    assert.equal(await canceled(p,'End','save'),true);
-    assert.ok(await p.evaluate(`${menu}.scrollTop>0`));
-    assert.equal(await canceled(p,'Home','open'),true);
+    for(const [first,last] of [['Home','End'],['PageUp','PageDown']]){
+      assert.equal(await canceled(p,last,'open',8),false);
+      assert.equal(await canceled(p,last,'save'),true);
+      const menu=`${node('save')}.closest('[role=menu]')`;
+      await p.evaluate(`${menu}.style.cssText='display:grid;grid-auto-rows:max-content;overflow:auto';
+          ${menu}.style.height=${node('save')}.offsetHeight+'px';
+          ${menu}.scrollTop=0`);
+      assert.equal(await canceled(p,last,'save'),true);
+      assert.ok(await p.evaluate(`${menu}.scrollTop>0`));
+      assert.equal(await canceled(p,first,'open'),true);
+    }
     assert.equal(await canceled(p,'ArrowDown','save'),true);
     assert.equal(await canceled(p,'ArrowRight','save'),false);
     assert.equal(await p.evaluate('!!self.saved'),false);
     await key(p,'ArrowDown','open');
     await p.evaluate(`${node('open')}.disabled=true`);
     assert.equal(await active(p),'save');
-    assert.equal(await canceled(p,'Home','save'),true);
+    for(const key of ['Home','PageUp'])assert.equal(await canceled(p,key,'save'),true);
     assert.equal(await p.evaluate('!!self.saved'),false);
+    await p.evaluate(`${node('save')}.ariaDisabled='true'`);
+    for(const key of ['Home','PageDown'])assert.equal(await canceled(p,key,'save'),false,'no item can take focus');
   }
 };
 
@@ -1186,6 +1191,37 @@ export function tabStopTests({test,tab,afterAll}) {
     for(const [name,run] of Object.entries(recovery)){
       test(`tab lists recovery ${name}/${mode}`,()=>serve('local-recovery',mode,run),300000);
     }
+    const tools={node,focus,key,canceled,settle,walk};
+    for(const [name,run] of Object.entries(widgetKeys(tools))){
+      test(`tab lists widget keys ${name}/${mode}`,()=>serve('local-widgets',mode,run),300000);
+    }
+    test(`tab lists widget keys an app's own keys stay/${mode}`,()=>serve('local-keyed-widgets',mode,keyedWidgets(tools)),300000);
+    for(const kind of ['tabs','groups']){
+      test(`tab lists widget keys inside an action, ${kind}/${mode}`,()=>serve(`local-wrapped-${kind}`,mode,
+        wrappedGroups(tools,kind==='groups')),300000);
+    }
+    test(`tab lists widget keys inside an action in a shadow root/${mode}`,()=>serve('local-static',mode,async p=>{
+      await mountFragment(p,readFileSync(join(output,'local-fragment-wrapped',mode,'index.html'),'utf8'),true);
+      await p.evaluate(`embeddedTabs.querySelector('[data-testid=tab-one]').focus()`);
+      for(const id of ['tab-two','tab-three','tab-one']){
+        await key(p,'ArrowRight');
+        assert.equal(await p.evaluate('embeddedTabs.activeElement?.dataset.testid'),id);
+      }
+    }),300000);
+    test(`tab lists widget keys in a shadow root/${mode}`,()=>serve('local-static',mode,async p=>{
+      await mountFragment(p,readFileSync(join(output,'local-fragment-widgets',mode,'index.html'),'utf8'),true);
+      const inside=()=>p.evaluate('embeddedTabs.activeElement?.dataset.testid');
+      for(const [from,to] of [['own-one','own-two'],['own-a','own-b'],['open','save']]){
+        await p.evaluate(`embeddedTabs.querySelector('[data-testid=${from}]').focus()`);
+        const menu=from==='open';
+        await key(p,menu?'ArrowDown':'ArrowRight');
+        assert.equal(await inside(),to);
+        for(const [key,id] of [['PageUp',menu?from:to],['PageDown',to]]){
+          assert.equal(await canceled(p,key),menu,key);
+          assert.equal(await inside(),id);
+        }
+      }
+    }),300000);
     for(const shadow of [true,false]){
       test(`tab lists recovery fragment shadow=${shadow}/${mode}`,()=>serve('local-static',mode,async p=>{
         await mountFragment(p,readFileSync(join(output,'local-fragment-recovery',mode,'index.html'),'utf8'),shadow);

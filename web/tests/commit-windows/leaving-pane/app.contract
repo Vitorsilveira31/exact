@@ -1,0 +1,28 @@
+routes nav:
+  home "/" split width=320 minWidth=600 render=build:
+    detail "/detail" render=build
+    other "/other" render=build
+
+component App:
+  state count = 0
+  action leave:
+    count = count + 1
+    nav = replace(nav, "/other")
+  action enter:
+    nav = go(nav, "/detail")
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow position="relative" height="100%":
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}`:
+            button "Leave" press=leave testId="leave"
+            button "Enter" press=enter testId="enter"
+            text `${count}` testId="count"
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}`:
+            input aria-label="Draft" testId="draft"
+        if visit.name == "other":
+          column navigationKey=`${visit.id}`:
+            text "Other"

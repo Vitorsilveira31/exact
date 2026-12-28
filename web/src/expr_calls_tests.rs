@@ -490,6 +490,14 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
     // "Open" button and root container) while the repeated detail row does reference `items`.
     let routes_src = include_str!("../tests/workloads/routes.contract");
     let routes_page = crate::expr_tests::build(routes_src).unwrap();
+    // The button's function holds its literal caption and takes no environment.
+    let button = |caption: &str| {
+        format!(
+            "(_,k){{return {{tag:'button',key:'n3'+k,attrs:{{role:\"button\",type:\"button\",\
+             'data-testid':\"open\",class:'e0'}},children:[{{tag:'div',key:'n4'+k,attrs:{{}},\
+             text:\"{caption}\"}}],press:"
+        )
+    };
     assert!(
         !routes_page.contains("forced=new Set()"),
         "local release page without resources or mutations should omit `forced`"
@@ -507,8 +515,8 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that references `items` must still bind it"
     );
     assert!(
-        routes_page.contains("(_,k){return {tag:'div',key:'n4'+k,attrs:{},text:\"Open\"}}"),
-        "joined view function that never references `items` should omit `const items=env.at(`"
+        routes_page.contains(&button("Open")),
+        "a button whose press only names `/items/` in an address should omit `const items=env.at(`"
     );
 
     // 2. When `indices` IS referenced in a joined view function, `const indices=env.at(` is
@@ -525,9 +533,7 @@ fn seeded_unused_runtime_names_are_absent_where_unused_and_present_where_used() 
         "joined view function that references `indices` must emit it"
     );
     assert!(
-        indexed_page.contains(
-            "(_,k){return {tag:'div',key:'n4'+k,attrs:{},text:\"Show items and indices\"}}"
-        ),
+        indexed_page.contains(&button("Show items and indices")),
         "a label that mentions row variables does not read them"
     );
 

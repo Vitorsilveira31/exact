@@ -23,6 +23,21 @@ fn seeded_mac_mcp_relay_requires_a_store_and_an_explicit_boolean() {
     }
 }
 
+#[test]
+fn seeded_mac_mcp_http_requires_a_store() {
+    let parse = |store: bool| {
+        let manifest = serde_json::json!({
+            "host":{"macos":{"store":store,"mcpHttp":"http://localhost:7391/mcp"}}});
+        super::super::MacosAppConfig::parse_json(&manifest.to_string(), "Notes")
+    };
+    parse(true).unwrap();
+    let error = parse(false).unwrap_err();
+    assert!(
+        error.contains("host.macos.mcpHttp requires host.macos.store"),
+        "{error}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "compiles and signs the MCP relay, then runs it against a socket"]

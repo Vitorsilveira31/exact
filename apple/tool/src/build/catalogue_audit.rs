@@ -181,12 +181,18 @@ pub(super) fn normalize(path: &Path) -> PathBuf {
     result
 }
 
-fn check_path(path: &Path, build: &Path, covers: &impl Fn(&Path) -> bool) -> Result<()> {
+/// A `..` after a link leads to another file than its text says.
+fn same_file(path: &Path, normalized: &Path) -> bool {
+    fs::canonicalize(path)
+        .is_ok_and(|path| fs::canonicalize(normalized).is_ok_and(|other| path == other))
+}
+
+pub(super) fn check_path(path: &Path, build: &Path, covers: &impl Fn(&Path) -> bool) -> Result<()> {
     let normalized = normalize(path);
     reject_if!(path
         .components()
         .any(|part| part == std::path::Component::ParentDir)
-        && fs::canonicalize(path).ok().as_ref() != Some(&normalized) =>
+        && !same_file(path, &normalized) =>
         "Cargo read an unresolved input {}", path.display());
     return_if!(covers(&normalized)
         || (normalized.starts_with(build)

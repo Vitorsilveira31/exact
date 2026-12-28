@@ -1,0 +1,33 @@
+component App:
+  state count = 0
+  state ended = "none"
+  state flung = false
+  action finished(outcome: string):
+    count = count + 1
+    ended = outcome
+  action sixty:
+    scrollIntoView("feed", 60, behavior="smooth", then=finished)
+  action late:
+    scrollIntoView("feed", 180, behavior="smooth", then=finished)
+  action last:
+    scrollIntoView("feed", 199, block="end", then=finished)
+  action centered:
+    scrollIntoView("feed", 90, block="center", behavior="smooth", then=finished)
+  action fling:
+    flung = true
+  task chase when flung:
+    after(700, coasting)
+  action coasting:
+    flung = false
+    scrollIntoView("feed", 60, behavior="smooth", then=finished)
+  view:
+    column width="100%" height="100%" padding-top=80:
+      row gap=20:
+        button "Sixty" press=sixty
+        button "Late" press=late
+        button "Last" press=last
+        button "Centered" press=centered
+      text `Reveal ${count} ${ended}`
+      list id="feed" virtualized=true listStyle="none" height=300 width="100%" estimated-item-height=40 scrolldragstart=fling aria-label="Feed":
+        for n in range(200) key=n:
+          text `Row ${n}` height=(n >= 150 ? 20 : n % 3 == 0 ? 40 : 90)

@@ -26,7 +26,7 @@ const {html,steps,ids,copies=1,inspect=false,inspectCommands=false}=JSON.parse(a
 const roots=Array.from({length:copies},()=>new Node('body')),requests=[],pending=[],cancelled=[];
 const document={currentScript:null,createElement:tag=>new Node(tag),addEventListener(){}};
 const context=vm.createContext({document,crypto,URL,location:new URL('https://app.example'),
-  BroadcastChannel:class{postMessage(){}},navigator:{locks:{request:async(name,options,run)=>run()}},
+  BroadcastChannel:class{postMessage(){}},navigator:{locks:{request:async(name,options,run)=>{await null;return run();}}},
   AbortController,console,performance,structuredClone,queueMicrotask,setTimeout,clearTimeout,addEventListener(){},
   fetch:(url,options)=>{
     if(new URL(url,'https://app.example').origin!=='https://app.example'&&new Headers(options.headers).has('Exact-Login'))

@@ -103,7 +103,7 @@ internal object NativeStretchTest {
 
         /** Whether the widget stays, at rest, while its list is pressed and fades. */
         fun staysAtRest(): Boolean {
-            canvasView.pressed = mapOf(2 to GestureController.TransformState().apply { scale = 0.9f })
+            canvasView.pressed = mapOf(2 to GestureController.TransformState().apply { scale = 0.9f; scaleY = 0.9f })
             canvasView.samples = mapOf(2 to GestureController.TransformState().apply { opacityOverride = 0.5f })
             scene.nativeViewLayoutSeq++
             host.sync(failClosed = true)

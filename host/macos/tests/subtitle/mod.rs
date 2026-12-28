@@ -27,16 +27,17 @@ fn a_header_subtitle_shows_without_navigation_chrome() {
 }
 
 #[test]
-#[ignore = "presses header buttons in the toolbars of an offscreen AppKit window and its sheet"]
+#[ignore = "presses header buttons in the toolbars of an AppKit window and its sheet"]
 fn header_buttons_show_without_navigation_chrome() {
     let out = workspace_root().join("target/macos-header-controls");
-    exercise_window(
+    let home = exercise_window(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/subtitle/controls"),
         &out,
         "StudyBar",
         include_str!("ControlsWindow.swift"),
-        false,
+        true,
     );
+    super::run_window(&home, "StudyBar", ["--exact-background"]);
     // The app opens windows, but none by its name, so it stores no frame.
     let nm = Command::new("/usr/bin/nm")
         .arg("-u")

@@ -14,8 +14,6 @@ pub fn check_collected(
     let dir = tempfile::tempdir()?;
     let stage = dir.path().canonicalize()?;
     let mut work = CheckerWork::default();
-    // The web linker accepts named relative imports with or without the .ts suffix.
-    work.allow_ts_extensions = true;
     for (name, bytes) in modules {
         let path = Path::new(name);
         if path.extension().is_none_or(|ext| ext != "ts")

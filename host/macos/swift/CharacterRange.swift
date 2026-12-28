@@ -111,6 +111,17 @@ extension NSTextView {
   }
 }
 
+/// A found character in the offsets of the text that the app wrote. A sign that holds room beside
+/// an element is none of its characters.
+private func written(_ text: NSAttributedString?, _ found: NSRange?) -> NSRange? {
+  guard let text, let found else { return found }
+  let range = appRange(text, found)
+  return range.length > 0 ? range : nil
+}
+
+/// `ShownWords` replaces this in a build with signs or pills.
+@inline(__always) private func appRange<T>(_: T, _ range: NSRange) -> NSRange { range }
+
 /// The end of a pointer event's value: the character of a `text` at a window point, in the
 /// offsets that `selectionchange` gives, or -1 twice where there is none.
 func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String {
@@ -120,9 +131,11 @@ func macCharacterRange(_ view: NSView?, _ location: NSPoint?) -> String {
       return macGlyphCharacter(view, view.convert(location, from: nil))
     }
     if let reader = MacParagraph.reader(text) {
-      return reader.character(at: reader.convert(location, from: nil))
+      return written(
+        reader.textStorage, reader.character(at: reader.convert(location, from: nil)))
     }
-    return text.character(at: text.convert(location, from: nil))
+    return written(
+      text.label.map { text.readerText($0) }, text.character(at: text.convert(location, from: nil)))
   }
   let range = found ?? NSRange(location: -1, length: 0)
   return ",\(range.location),\(range.location + range.length)"

@@ -283,19 +283,27 @@ final class ResidentCanvasPixels {
             return finish("field witness needs a replaced publication and its held callback")
           }
           fieldBefore = (turns, revision)
-          host.nativeInput(origin, .focus)
-          phase = "stale-field"
+          var stale = origin
+          stale.target.generation += 1
+          host.nativeInput(stale, .focus)
+          phase = "stale"
           published()
         #endif
-      case "stale-field":
+      case "stale", "held":
         #if CANVAS_FIELD_EVENTS
           guard let before = fieldBefore, let revision = host.snapshot?.header.revision,
-            let turns = fieldTurns(session)
+            let origin = fieldOrigin, let turns = fieldTurns(session)
           else { return finish("field witness lost the turn record") }
-          rows["stale"] = [
+          rows[phase] = [
             "text": label.text ?? "", "firstResponder": field.isFirstResponder,
             "turns": turns - before.turns, "publications": revision - before.revision,
           ]
+          if phase == "stale" {
+            host.nativeInput(origin, .blur)
+            phase = "held"
+            published()
+            return
+          }
         #endif
         guard let id = find("field-press", session), let button = host.views[id] as? UIButton else {
           return finish("field witness needs a mounted button")

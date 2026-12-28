@@ -15,8 +15,14 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         press: false,
         menu: false,
         fieldset: false,
+        inert: Default::default(),
+        dialogs: false,
         replace: false,
-        ends: false,
+        menu_ends: false,
+        widgets: false,
+        grid: false,
+        own_grid: false,
+        own_groups: false,
     };
     crate::tab_keys::emit(&mut html, None, script, None);
     html.extend_from_slice(super::DOCUMENT_END.as_bytes());
@@ -247,6 +253,25 @@ fn unmeasured_publication_compresses_nothing() {
 }
 
 #[test]
+fn a_site_goes_into_an_empty_folder_and_into_no_other() {
+    use super::{publish_with_measure, Measure};
+    let output = tempfile::tempdir().unwrap();
+    let publish = |name: &str| {
+        let files = [("index.html".into(), b"<html></html>".to_vec())];
+        publish_with_measure(&output.path().join(name), files.into(), Measure::RawOnly)
+    };
+    for name in ["empty", "used"] {
+        std::fs::create_dir(output.path().join(name)).unwrap();
+    }
+    std::fs::write(output.path().join("used/notes.txt"), "keep").unwrap();
+    publish("empty").unwrap();
+    assert!(output.path().join("empty/index.html").exists());
+    let error = publish("used").unwrap_err();
+    assert!(error.message.contains("cannot erase unrelated files"));
+    assert!(output.path().join("used/notes.txt").exists());
+}
+
+#[test]
 fn parallel_measure_matches_sequential() {
     use super::{brotli_bytes, measure_brotli_parallel};
     let payloads: Vec<(String, Vec<u8>)> = (0..12)
@@ -357,12 +382,11 @@ fn an_action_beyond_the_small_script_brings_the_script_with_turns() {
             "if false:\n        button `${count}` press=pick(2, 3)",
             false,
         ),
-        // Without a length bound to state, the action still counts.
         (
             "column",
             scale,
             "if false:\n        button `${count}` press=pick(2, 3)",
-            true,
+            false,
         ),
     ] {
         let (_dir, mut request) = crate::regressions_tests::fixture(&format!(
@@ -502,6 +526,20 @@ fn an_anchor_script_leaves_the_boxes_that_a_restored_page_adopts() {
         .1
         .split_once("</script>")
         .unwrap();
+    assert!(script.ends_with("document.currentScript.remove();"));
+}
+
+#[test]
+fn a_tab_script_leaves_the_boxes_that_a_split_page_adopts() {
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/navigation-forms");
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+    request.development = false;
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["settings/index.html"]).unwrap();
+    let (_, imports) = html.split_once("import(\"regions/").unwrap();
+    let (_, tabs) = imports.split_once("[role=tab]").unwrap();
+    let (script, _) = tabs.split_once("</script>").unwrap();
     assert!(script.ends_with("document.currentScript.remove();"));
 }
 

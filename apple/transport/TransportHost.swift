@@ -12,14 +12,11 @@ final class TransportOwner {
 
   func install(_ host: SessionView, session: UnsafeMutableRawPointer, persistKept: Bool = false) {
     self.persistKept = persistKept
-    carrier.attach(
-      session: session,
-      changed: { [weak host, weak self] in
-        host?.take()
-        if let self, self.persistKept {
-          self.flushKept(sessionId: host?.identity ?? 0)
-        }
-      })
+    linkSourcePictures(host, self)
+    carrier.attach(session: session, changed: { [weak host] in host?.take() })
+    carrier.pumped = { [weak host, weak self] in
+      self?.flushKept(sessionId: host?.identity ?? 0)
+    }
     #if DEVELOPMENT
       carrier.origin = argument("--transport-origin") ?? ""
     #endif
@@ -39,8 +36,9 @@ final class TransportOwner {
     return try? Data(contentsOf: url)
   }
 
+  /// No bytes mean that a `reset` ended every kept answer, so any window writes them.
   func flushKept(sessionId: UInt64) {
-    guard let data = carrier.takeKept(), !data.isEmpty else { return }
+    guard let data = carrier.takeKept(), persistKept || data.isEmpty else { return }
     keptWriteSeq &+= 1
     let seq = keptWriteSeq
     let pid = ProcessInfo.processInfo.processIdentifier
@@ -172,3 +170,5 @@ func pumpAppTransport(_ view: SessionView) {
 // Delivery builds preload the same release the app or session will open (LLP 1240.002 D1).
 @inline(__always)
 private func prepareScreenDeliveryPlan<T: UIViewController>(_: T) -> Data? { nil }
+
+private func linkSourcePictures<T>(_ view: SessionView, _ transport: T) {}

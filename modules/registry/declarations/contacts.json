@@ -1,0 +1,184 @@
+{
+  "enums": {
+    "ContactProperty": [
+      "name",
+      "email",
+      "tel",
+      "address"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/contacts",
+  "operations": [
+    {
+      "activation": true,
+      "answers": "ContactInfo[]",
+      "grants": [],
+      "name": "selectContacts",
+      "options": {
+        "multiple": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
+          }
+        },
+        "properties": {
+          "optional": false,
+          "type": "enum<name|email|tel|address>[]",
+          "wire": {
+            "item": {
+              "kind": "named",
+              "name": "ContactProperty"
+            },
+            "kind": "list",
+            "max_len": null
+          }
+        }
+      },
+      "result": {
+        "item": {
+          "kind": "named",
+          "name": "ContactInfo"
+        },
+        "kind": "list",
+        "max_len": null
+      },
+      "slice": "core"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "ContactAddress": {
+      "addressLine": {
+        "optional": false,
+        "type": "string[]",
+        "wire": {
+          "item": {
+            "kind": "string",
+            "max_bytes": 4096
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "city": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "country": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "dependentLocality": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "postalCode": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      },
+      "region": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 4096
+        }
+      }
+    },
+    "ContactInfo": {
+      "address": {
+        "optional": false,
+        "type": "ContactAddress[]",
+        "wire": {
+          "item": {
+            "kind": "named",
+            "name": "ContactAddress"
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "email": {
+        "optional": false,
+        "type": "string[]",
+        "wire": {
+          "item": {
+            "kind": "string",
+            "max_bytes": 4096
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "name": {
+        "optional": false,
+        "type": "string[]",
+        "wire": {
+          "item": {
+            "kind": "string",
+            "max_bytes": 4096
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      },
+      "tel": {
+        "optional": false,
+        "type": "string[]",
+        "wire": {
+          "item": {
+            "kind": "string",
+            "max_bytes": 4096
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/Contacts.kt"
+        ],
+        "ios": [
+          "swift/Contacts.swift"
+        ],
+        "web": [
+          "web/contacts.mjs"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_contacts_core"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "linux": "Let the person type the address or number instead.",
+    "macos": "Let the person type the address or number instead.",
+    "tvos": "Let the person type the address or number instead.",
+    "windows": "Let the person type the address or number instead."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

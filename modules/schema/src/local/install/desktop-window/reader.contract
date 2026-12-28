@@ -1,0 +1,31 @@
+use { WindowBounds, getWindowBounds, setAspectRatio, setBounds } from "local/desktop-window"
+
+component App:
+  state small = none persist
+  mutation bounds as shape WindowBounds then place
+  mutation moved as shape bool
+  mutation held as shape bool
+  action expand:
+    send bounds = getWindowBounds()
+  action place:
+    match bounds:
+      some(b):
+        if small.isNone():
+          small = some(b)
+        send moved = setBounds(x=b.availLeft, y=b.availTop, width=b.availWidth, height=b.availHeight, animate=true)
+      none:
+  action restore:
+    match small:
+      some(s):
+        send moved = setBounds(x=s.screenX, y=s.screenY, width=s.outerWidth, height=s.outerHeight, animate=false)
+      none:
+    small = none
+  action hold:
+    send held = setAspectRatio(ratio=16 / 9)
+  task launch mount:
+    after(1ms, restore)
+  view:
+    row(gap=8):
+      button "Expand" press=expand
+      button "Restore" press=restore
+      button "Hold 16:9" press=hold

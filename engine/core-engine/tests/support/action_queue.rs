@@ -8,7 +8,8 @@ pub fn source(mode: &str, follow: &str) -> String {
     let action = if follow.is_empty() {
         String::new()
     } else {
-        format!("  action finish\n    {follow}\n")
+        let reply = if mode == "parallel" { "(reply)" } else { "" };
+        format!("  action finish{reply}\n    {follow}\n")
     };
     format!(
         r#"source fetch(q: string) as shape number
@@ -47,21 +48,8 @@ component App
     )
 }
 
-/// The source language rejects parallel with a continuation. Exercise the format-6
-/// carrier with the same typed continuation, changing just the mutation mode.
 pub fn compile(source: &str) -> exact_plan::Plan {
-    let parallel_then = source
-        .lines()
-        .any(|line| line.contains(" parallel") && line.contains(" then "));
-    let authored = if parallel_then {
-        source.replacen("as shape number parallel", "as shape number queue", 1)
-    } else {
-        source.into()
-    };
-    let mut plan = contract::compile(&authored).unwrap_or_else(|e| panic!("{e}\n{authored}"));
-    if parallel_then {
-        plan.mutations[0].mode = exact_plan::MutationMode::Parallel;
-    }
+    let mut plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"));
     if source.contains("testId=\"sender\"") {
         // A second handler at the same mounted event must leave the first one's
         // ordinal and captured arguments intact.

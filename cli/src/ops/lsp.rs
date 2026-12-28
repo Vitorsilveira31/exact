@@ -78,6 +78,8 @@ type Files = BTreeMap<PathBuf, Vec<Value>>;
 struct Server {
     compiler: contract::CompileSession,
     docs: BTreeMap<PathBuf, Buffer>,
+    /// The open Forma files, which the Contract files above read.
+    designs: BTreeMap<PathBuf, Buffer>,
     dirty: BTreeSet<PathBuf>,
     published: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
     /// The editor's path for each canonical folder it reached through a link.
@@ -87,10 +89,20 @@ struct Server {
     shutdown: bool,
 }
 
+/// The Contract file a request is about.
 fn path(params: &Value) -> Option<PathBuf> {
+    document(params).filter(|file| check::overlays::contract_path(file))
+}
+
+fn design_file(file: &Path) -> bool {
+    file.extension().is_some_and(|ext| ext == "forma")
+}
+
+/// The Contract or Forma file that a notification opens, changes or closes.
+fn document(params: &Value) -> Option<PathBuf> {
     let url = Url::parse(params["textDocument"]["uri"].as_str()?).ok()?;
     let file = url.to_file_path().ok()?;
-    if url.scheme() != "file" || !check::overlays::contract_path(&file) {
+    if url.scheme() != "file" || !(check::overlays::contract_path(&file) || design_file(&file)) {
         return None;
     }
     canonical(&file)
@@ -176,8 +188,9 @@ impl Server {
             matches!(
                 msg["method"].as_str(),
                 Some("textDocument/didOpen" | "textDocument/didChange" | "textDocument/didClose")
-            ) && path(&msg["params"]).is_some_and(|file| {
+            ) && document(&msg["params"]).is_some_and(|file| {
                 self.root(&file) == root
+                    || self.reads_design(root, &file)
                     || (msg["method"] == "textDocument/didOpen"
                         && file.ends_with("app.contract")
                         && !root.ends_with("app.contract")
@@ -280,6 +293,9 @@ impl Server {
             | "textDocument/documentSymbol"
             | "textDocument/rename"
             | "textDocument/codeAction" => {
+                if document(p).is_some_and(|file| design_file(&file)) {
+                    return Ok(Value::Null);
+                }
                 let file = path(p).ok_or((-32602, "Open a local .contract file"))?;
                 Ok(self.feature(method, p, &file, cwd).unwrap_or_default())
             }
@@ -314,7 +330,7 @@ impl Server {
     fn edit(&mut self, msg: &Value) -> Option<()> {
         let method = msg["method"].as_str()?;
         let p = &msg["params"];
-        let file = path(p)?;
+        let file = document(p)?;
         let doc = &p["textDocument"];
         let text = match method {
             "textDocument/didOpen" => {
@@ -325,16 +341,15 @@ impl Server {
             "textDocument/didChange" => {
                 let change = p["contentChanges"].as_array()?.last()?;
                 if !change["range"].is_null()
-                    || self.docs.get(&file)?.version >= doc["version"].as_i64()?
+                    || self.buffer(&file)?.version >= doc["version"].as_i64()?
                 {
                     return None;
                 }
                 change["text"].as_str()?
             }
             "textDocument/didClose" => {
-                let root = self.root(&file);
-                self.docs.remove(&file)?;
-                self.dirty.insert(root);
+                self.mark(&file);
+                self.buffers(&file).remove(&file)?;
                 self.other_roots(&file);
                 return Some(());
             }
@@ -353,7 +368,7 @@ impl Server {
             }
             _ => text.clone(),
         };
-        self.docs.insert(
+        self.buffers(&file).insert(
             file.clone(),
             Buffer {
                 text,
@@ -363,12 +378,28 @@ impl Server {
                 uri: doc["uri"].as_str()?.into(),
             },
         );
-        self.dirty.insert(self.root(&file));
+        self.mark(&file);
         Some(())
     }
 
+    /// Check the app of `file` again, and each open app whose design it is.
+    fn mark(&mut self, file: &Path) {
+        self.dirty.insert(self.root(file));
+        if design_file(file) {
+            let roots: BTreeSet<_> = self.docs.keys().map(|doc| self.root(doc)).collect();
+            let readers = roots.into_iter().filter(|r| self.reads_design(r, file));
+            self.dirty.extend(readers.collect::<Vec<_>>());
+        }
+    }
+
+    /// Whether `file` is the design of the app at `root`, whose manifest may
+    /// name one outside its folder.
+    fn reads_design(&self, root: &Path, file: &Path) -> bool {
+        design_file(file) && self.design_path(root).is_some_and(|path| path == file)
+    }
+
     fn uri(&self, file: &Path) -> Option<String> {
-        if let Some(doc) = self.docs.get(file) {
+        if let Some(doc) = self.buffer(file) {
             return Some(doc.uri.clone());
         }
         let shown = self.aliases.iter().find_map(|(real, shown)| {
@@ -388,7 +419,8 @@ impl Server {
             return None;
         }
         let path = root.parent()?.join(name);
-        let file = if path.is_file() || self.docs.contains_key(&path) || !cwd.is_absolute() {
+        let open = canonical(&path).is_some_and(|file| self.buffer(&file).is_some());
+        let file = if open || path.is_file() || !cwd.is_absolute() {
             path
         } else {
             cwd.join(name)
@@ -397,9 +429,40 @@ impl Server {
         self.uri(&file).map(|_| file)
     }
 
+    fn buffer(&self, file: &Path) -> Option<&Buffer> {
+        self.docs.get(file).or_else(|| self.designs.get(file))
+    }
+
+    fn buffers(&mut self, file: &Path) -> &mut BTreeMap<PathBuf, Buffer> {
+        if design_file(file) {
+            &mut self.designs
+        } else {
+            &mut self.docs
+        }
+    }
+
+    /// The app's design file, which may not have been saved yet.
+    fn design_path(&self, root: &Path) -> Option<PathBuf> {
+        contract::design_path(root)
+            .and_then(|path| canonical(&path))
+            .or_else(|| {
+                let beside = root.with_file_name("app.forma");
+                (root.ends_with("app.contract") && self.designs.contains_key(&beside))
+                    .then_some(beside)
+            })
+    }
+
+    /// Let the compiler read the app's design as the editor shows it.
+    fn overlay_design(&mut self, root: &Path) {
+        let open = self.design_path(root).and_then(|path| {
+            let text = self.designs.get(&path)?.text.clone();
+            Some((path, text))
+        });
+        self.compiler.set_design_overlay(open);
+    }
+
     fn text(&self, file: &Path) -> Option<Arc<str>> {
-        self.docs
-            .get(file)
+        self.buffer(file)
             .map(|d| d.text.clone())
             .or_else(|| std::fs::read_to_string(file).ok().map(Into::into))
     }
@@ -450,6 +513,7 @@ impl Server {
             files.entry(root.into()).or_default();
             self.compiler
                 .set_contract_overlays(self.docs.iter().map(|(p, d)| (p, d.text.clone())));
+            self.overlay_design(root);
             for file in files.keys() {
                 if let Some(doc) = self.docs.get_mut(file) {
                     doc.fixes.clear();
@@ -504,7 +568,7 @@ impl Server {
         for (file, diagnostics) in files {
             let Some(uri) = self.uri(&file) else { continue };
             let mut params = json!({"uri":uri,"diagnostics":diagnostics});
-            if let Some(doc) = self.docs.get(&file) {
+            if let Some(doc) = self.buffer(&file) {
                 params["version"] = json!(doc.version);
             }
             send(

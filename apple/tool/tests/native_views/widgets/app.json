@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.example.widgets", "name": "Widgets" },
+  "packages": ["local/text-paste", "local/answer-field"]
+}

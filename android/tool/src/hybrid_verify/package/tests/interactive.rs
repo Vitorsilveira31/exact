@@ -149,12 +149,14 @@ fn seeded_source_editor() {
             .collect();
         assert_eq!(texts, [format!("One: {value}"), format!("Two: {value}")]);
     }
-    write_contract(app, &EDITOR.replace("input=edit", "compositionend=edit"));
-    let error = android::compile(app, None, true).unwrap_err();
-    assert!(
-        error.contains("compositionend") && error.contains("host-pack"),
-        "{error}"
-    );
+    for event in ["compositionstart", "compositionend"] {
+        write_contract(app, &EDITOR.replace("input=edit", &format!("{event}=edit")));
+        let error = android::compile(app, None, true).unwrap_err();
+        assert!(
+            error.contains(event) && error.contains("host-pack"),
+            "{error}"
+        );
+    }
     for seed in [
         EDITOR.replace("input value", "input type=\"password\" value"),
         EDITOR.replace("value=draft", "value=\"fixed\""),
@@ -171,7 +173,7 @@ fn seeded_source_editor() {
 #[test]
 #[ignore = "requires Android SDK, JDK, Kotlin, pinned Android Rust target and offline Cargo dependencies"]
 fn source_build_packages_editor_from_checkout() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = checkout_build_dir();
     write_contract(dir.path(), EDITOR);
     export_apk(&package_source(dir.path()), "EXACT_ANDROID_EDITOR_APK");
 }
@@ -251,4 +253,22 @@ fn seeded_installed_plain_hosts_require_matching_recipes() {
     check().unwrap();
     fs::remove_file(image).unwrap();
     assert!(check().unwrap_err().contains("sample.png"));
+}
+
+#[test]
+fn an_image_description_can_read_local_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |alt: &str| {
+        write_contract(
+            dir.path(),
+            &format!("component App:\n  state count = 1\n  state on = true\n  action more:\n    count = count + 1\n  view:\n    column:\n      button \"More\" press=more\n      image \"assets/sample.png\" width=96 height=48 alt={alt}\n"),
+        );
+        check_resource_plan(
+            None,
+            &android::compile(dir.path(), Some(dir.path()), false).unwrap(),
+        )
+    };
+    check("`Photo ${count}`").unwrap();
+    let error = check(r#"(on ? "Day" : "Night")"#).unwrap_err();
+    assert!(error.contains("alt=`Photo ${count}`"), "{error}");
 }

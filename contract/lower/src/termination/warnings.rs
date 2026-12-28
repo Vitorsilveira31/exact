@@ -2,12 +2,15 @@ use super::{values::Remedy, Bound, Input, Pass, Site, SiteBound, Visits, LIST_ST
 use crate::{LowerError, Sites};
 use contract_syntax::Span;
 use contract_types::Checked;
-use exact_plan::{bytecode, Code, Opcode, Plan, RegionKind, Stdlib, StrId, TypeKind};
-use std::collections::{HashMap, HashSet};
+use exact_plan::{bytecode, Code, DerivesId, Opcode, Plan, RegionKind, Stdlib, StrId, TypeKind};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 const INCOMPLETE_REMEDY: &str = " This is a fault in the analysis, not in the app. Report this diagnostic with its source location.";
 
-const VISITS_REMEDY: &str = " An `outlet` keeps every visit and takes no limit. If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
+/// Why an edit of the app cannot limit the visits that an `outlet` draws.
+pub const OUTLET_VISITS: &str = " An `outlet` keeps every visit and takes no limit.";
+const VISITS_REMEDY: &str =
+    " If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`.";
 const BOUNDED_STATE: &str = " Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.";
 
 /// A warning and what `exact verify` needs to list each of its causes once.
@@ -29,8 +32,8 @@ pub struct Stop {
     pub sentence: String,
     /// About how many rows it takes, where the plan shows it.
     pub rows: Option<u64>,
-    /// How many times the limit the worst case is, where every size has a maximum.
-    pub times: Option<u64>,
+    /// The list steps of the worst case, where every size has a maximum.
+    pub steps: Option<u64>,
     /// The derive whose steps are charged again for each item of a list.
     pub repeated: Option<String>,
 }
@@ -47,7 +50,7 @@ pub struct Cause {
 
 fn cause(plan: &Plan, input: Input, remedies: super::Remedies, rows: Option<u64>) -> Cause {
     let mut advice = match input {
-        Input::RouteStack => vec![VISITS_REMEDY],
+        Input::RouteStack => vec![OUTLET_VISITS, VISITS_REMEDY],
         _ => suggestions(remedies, rows),
     };
     if remedies.contains(Remedy::List) && is_state(&input) {
@@ -115,6 +118,12 @@ pub(super) fn format_for(
     let mut names = Names::default();
     let mut row_findings = HashSet::new();
     let mut step_findings = HashSet::new();
+    let derives: HashMap<_, _> = (estimates.iter())
+        .filter_map(|estimate| match (estimate.site, &estimate.steps) {
+            (Site::Derive(id), Bound::AtMost(n)) => Some((id, *n)),
+            _ => None,
+        })
+        .collect();
     for estimate in estimates {
         visits.count(1);
         let unbounded_steps = !estimate.holds_for_all_admitted_values();
@@ -155,9 +164,8 @@ pub(super) fn format_for(
                     " In the worst case {site} takes more list steps than the compiler can count. The limit is 65,536."
                 ),
                 Bound::AtMost(n) => format!(
-                    " In the worst case {site} takes {} list steps, {} times the limit of 65,536.",
-                    grouped(*n),
-                    grouped(n.div_ceil(LIST_STEP_LIMIT))
+                    " In the worst case {site} takes {} list steps. The limit is 65,536.",
+                    grouped(*n)
                 ),
                 bound => {
                     let (inputs, contains_incomplete) =
@@ -178,6 +186,8 @@ pub(super) fn format_for(
                 message.insert_str(0, &stop.sentence);
                 if let Some(derive) = &stop.repeated {
                     message.push_str(&repeated_note(derive));
+                } else if let Some(steps) = stop.steps {
+                    message.push_str(&reread_note(plan, estimate.site, steps, &derives));
                 }
             }
             let limit_edit = match estimate.steps {
@@ -193,6 +203,7 @@ pub(super) fn format_for(
                 message.push_str(edit);
                 message.push_str(", then rebuild: what the limit hid is reported next.");
             } else if estimate.steps == Bound::FromInput(Input::RouteStack) {
+                message.push_str(OUTLET_VISITS);
                 message.push_str(VISITS_REMEDY);
             } else if analysis.is_none() {
                 remedies(&mut message, estimate.remedies, estimate.rows);
@@ -242,6 +253,7 @@ pub(super) fn format_for(
                     message.push_str(
                         " Each visit can render a separate row, even when visits share a route.",
                     );
+                    message.push_str(OUTLET_VISITS);
                     message.push_str(VISITS_REMEDY);
                 } else if analysis_note(input).is_none() {
                     message.push_str(
@@ -290,13 +302,11 @@ fn stop(plan: &Plan, estimate: &SiteBound, visits: &mut Visits) -> Stop {
     Stop {
         sentence,
         rows,
-        times: match estimate.steps {
-            Bound::AtMost(n) => Some(n.div_ceil(LIST_STEP_LIMIT)),
+        steps: match estimate.steps {
+            Bound::AtMost(n) => Some(n),
             _ => None,
         },
-        repeated: estimate
-            .repeated
-            .map(|id| called(plan, plan.derive(id).name)),
+        repeated: estimate.repeated.map(|id| called(plan, id)),
     }
 }
 
@@ -323,7 +333,7 @@ fn about(n: u64) -> u64 {
 }
 
 /// `n` with a comma between each three digits.
-fn grouped(n: u64) -> String {
+pub fn grouped(n: u64) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -376,10 +386,64 @@ fn repeated_note(derive: &str) -> String {
     format!(" {first}{rest} is charged again for each item, because it is read inside a function that runs for each item, such as the one in `items.filter(…)`. Pass its value as an argument of a `fn` that does the filtering, so that it is charged once.")
 }
 
+/// The derives that one evaluation of `site` always reads more than once, where the readings
+/// after the first take at least half of its `steps` or put it over the limit. An evaluation
+/// keeps a component's derive after the first reading, and still charges every reading in full.
+fn reread_note(plan: &Plan, site: Site, steps: u64, derives: &HashMap<DerivesId, u64>) -> String {
+    let bodies: Vec<Code> = match site {
+        Site::Derive(id) => vec![plan.derive(id).body],
+        Site::Action(id) => vec![plan.action(id).body],
+        Site::RenderNode(id) => (plan.node(id).bindings.iter())
+            .map(|binding| plan.binding(binding).expr)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let again = |body: Code| {
+        let (mut reads, mut branch) = (BTreeMap::new(), 0);
+        for step in bytecode::instructions(plan.code(body)).flatten() {
+            match step.op {
+                // The steps up to the target run for some values or items only.
+                Opcode::Jump
+                | Opcode::JumpIfFalse
+                | Opcode::JumpIfNone
+                | Opcode::Map
+                | Opcode::Filter => branch = branch.max(step.args[0] as usize),
+                Opcode::LoadDerive if step.pc >= branch => {
+                    let id = DerivesId(step.args[0] as u32);
+                    // A `match` reads its subject under a name of the compiler's.
+                    let ours = plan.str(plan.derive(id).name).starts_with("__match");
+                    if plan.derive(id).unsettled && !ours {
+                        *reads.entry(id.0).or_insert(0) += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let costs = reads.into_iter().filter_map(|(id, times)| {
+            let cost = derives.get(&DerivesId(id)).filter(|cost| **cost > 0)?;
+            (times > 1).then(|| (id, times, cost.saturating_mul(times - 1)))
+        });
+        costs.collect::<Vec<_>>()
+    };
+    let total = |reads: &Vec<(u32, u64, u64)>| -> u64 { reads.iter().map(|r| r.2).sum() };
+    let Some(reads) = bodies.into_iter().map(again).max_by_key(total) else {
+        return String::new();
+    };
+    let saved = total(&reads);
+    if saved == 0 || saved < steps / 2 && steps.saturating_sub(saved) > LIST_STEP_LIMIT {
+        return String::new();
+    }
+    let read = |(id, times, _): &(u32, u64, u64)| {
+        format!("{} {times} times", called(plan, DerivesId(*id)))
+    };
+    let names: Vec<_> = reads.iter().map(read).collect();
+    format!(" It reads {}, and each reading is charged in full. Pass each value once, as an argument of a `fn` that does the rest.", names.join(" and "))
+}
+
 fn suggestions(remedies: super::Remedies, rows: Option<u64>) -> Vec<&'static str> {
     macro_rules! split {
         ($end:literal) => {
-            concat!(" `split` can make a piece of each character, so give its text an end, for example `text.slice(0, ", $end, ").split(separator)`.")
+            concat!(" `split` and `graphemes` can make a piece of each character, so give the text an end, for example `text.slice(0, ", $end, ").split(separator)`.")
         };
     }
     [
@@ -505,13 +569,29 @@ fn authored(plan: &Plan, name: StrId) -> &str {
 
 /// A derive as the author knows it. The compiler makes derives to hold a routed screen's
 /// resource and a component's argument.
-fn called(plan: &Plan, id: StrId) -> String {
+fn called(plan: &Plan, derive: DerivesId) -> String {
+    let id = plan.derive(derive).name;
     let name = authored(plan, id);
+    let bound = name.strip_prefix("__let_").or(name.strip_prefix("__arm_"));
+    if let Some(name) = bound {
+        return format!("`{name}`");
+    }
     match name.strip_prefix("@argument:") {
         Some(name) => format!("argument `{name}`"),
+        // A component that is compiled once is before the name: `Card::title`.
+        None if plan.component_prop(derive.0).is_some() => {
+            format!("argument `{}`", name.rsplit("::").next().unwrap_or(name))
+        }
         None if plan.str(id).starts_with(ROUTED) => format!("resource `{name}`"),
         None => format!("derive `{name}`"),
     }
+}
+
+/// Where the app first uses the component that takes the argument `derive`.
+fn first_use(plan: &Plan, mapped: &Sites, derive: DerivesId) -> Option<Span> {
+    let (def, _) = plan.component_prop(derive.0)?;
+    let at = (plan.component_uses.iter()).position(|u| u.def == def)?;
+    mapped.component_uses.get(at).map(|(span, _)| *span)
 }
 
 fn name(
@@ -532,9 +612,10 @@ fn name(
                 }),
         ),
         Site::Derive(id) => (
-            called(plan, plan.derive(id).name),
+            called(plan, id),
             mapped
-                .and_then(|m| m.derives.get(id.0 as usize).map(|d| d.span))
+                .and_then(|m| first_use(plan, m, id))
+                .or_else(|| mapped.and_then(|m| m.derives.get(id.0 as usize).map(|d| d.span)))
                 .or_else(|| {
                     root.and_then(|r| r.derives.get(id.0 as usize))
                         .map(|d| d.span)

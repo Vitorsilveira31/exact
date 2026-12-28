@@ -322,13 +322,14 @@ fn seeded_overlong_commit_restores_selected_text_and_keeps_adjacent_lines() {
         let at = side.len();
         let mut doc = Document::new(FIELD, 1, &text)
             .unwrap()
-            .with_limit(lines * 64 + 2);
+            .with_limit(lines * 64 + 4);
         doc.select(at..at + 2).unwrap();
         doc.mark(Some(doc.selection())).unwrap();
         doc.replace(at..at + 2, "きょう").unwrap();
         doc.mark(Some(at + 1..at + 3)).unwrap();
         doc.replace(at + 1..at + 3, "ょうと").unwrap();
         assert_eq!(doc.units(), lines * 64 + 4);
+        doc.set_limit(lines * 64 + 2);
         let undo = doc.mark(None).unwrap();
         assert_eq!(doc.units(), lines * 64 + 2, "overlong commit survived");
         assert_eq!(doc.selection(), at..at + 2);
@@ -402,4 +403,53 @@ fn seeded_wheel_runs_bound_replay_even_at_extreme_distances() {
         assert!(pending.full());
         assert!(pending.steps().eq(std::iter::repeat_n(step, 505)));
     }
+}
+
+#[test]
+fn an_action_selects_whole_characters_in_the_live_document() {
+    let mut doc = Document::new(FIELD, 1, "😀猫B").unwrap();
+    assert_eq!(doc.command_range([1, 10]), 0..4);
+    assert_eq!(doc.command_range([3, 2]), 2..2);
+    doc.select(doc.command_range([2, 3])).unwrap();
+    let mut word = [0];
+    doc.read(doc.selection(), &mut word).unwrap();
+    assert_eq!(String::from_utf16(&word).unwrap(), "猫");
+    let edit = doc.replace(doc.selection(), "a").unwrap().unwrap();
+    assert_eq!(edit.replaced, 2..3);
+    assert_eq!(doc.selection(), 3..3);
+}
+
+#[test]
+fn fitting_prefix_of_paste() {
+    fitting_prefix(false);
+}
+
+#[test]
+fn fitting_prefix_of_composition() {
+    fitting_prefix(true);
+}
+
+fn fitting_prefix(marked: bool) {
+    let mut doc = Document::new(FIELD, 1, "abcd").unwrap().with_limit(6);
+    doc.select(1..3).unwrap();
+    if marked {
+        doc.mark(Some(doc.selection())).unwrap();
+    }
+    let edit = doc.replace(doc.selection(), "x😀🦊!").unwrap().unwrap();
+    assert_eq!(edit.replaced, 1..3);
+    if marked {
+        assert_eq!(edit.inserted, "x😀🦊!");
+        assert_eq!(doc.composition(), Some(1..7));
+        let correction = doc.mark(None).unwrap().unwrap();
+        assert_eq!(correction.replaced, 4..7);
+        assert!(correction.inserted.is_empty() && !correction.composing);
+        assert_eq!(doc.composition(), None);
+    } else {
+        assert_eq!(edit.inserted, "x😀");
+        assert_eq!(doc.revision(), 1);
+    }
+    assert_eq!(doc.selection(), 4..4);
+    let mut out = [0; 5];
+    assert_eq!(doc.read(0..5, &mut out), Ok(5));
+    assert_eq!(String::from_utf16(&out).unwrap(), "ax😀d");
 }

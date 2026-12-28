@@ -16,12 +16,12 @@ component App:
     column:
       button commandfor="sheet" command="show-modal":
         text "Open sheet"
-      dialog id="sheet" width=320 height=240:
+      dialog id="sheet" width=320 height=240 aria-label="Sheet":
         button id="outer-probe" commandfor="options" command="show-modal":
           text "Options"
         button commandfor="sheet" command="close":
           text "Done"
-      dialog id="options" width=300 height=180:
+      dialog id="options" width=300 height=180 aria-label="Options":
         column id="nested-probe" width=280 height=100:
           text `Presenter ${round(relatedTop(chain, "presenter"))}, child ${round(ownerTop(chain))}, root ${round(relatedTop(chain, "root"))}, outer ${round(relatedTop(outer, "presenter"))}`
           button commandfor="options" command="close":

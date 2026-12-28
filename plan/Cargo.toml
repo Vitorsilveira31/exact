@@ -24,6 +24,7 @@ crate-type = ["rlib"]
 account-work = []
 
 [dependencies]
+exact-sort = { path = "../kernel/sort" }
 exact-num = { path = "../num" }
 arcstr = { version = "1.2", default-features = false }
 form_urlencoded = { version = "1.2", default-features = false, features = ["alloc"] }

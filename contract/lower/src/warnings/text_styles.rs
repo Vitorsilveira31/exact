@@ -13,3 +13,60 @@ pub(crate) struct TextStyle {
     /// The lowered parent includes list cards and swipe scrollers absent from the source.
     pub(crate) parent_horizontal_flex: Option<bool>,
 }
+
+impl crate::Lowerer<'_> {
+    pub(crate) fn record_text_style(
+        &mut self,
+        tag: &str,
+        native: Option<bool>,
+        expanded: &[Attr],
+        span: Span,
+        instance: u32,
+    ) {
+        if let Some(styles) = &mut self.text_styles {
+            let mut style = TextStyle {
+                native,
+                parent_horizontal_flex: self.parent_horizontal_flex,
+                font: expanded
+                    .iter()
+                    .rev()
+                    .find(|a| matches!(a.name.as_str(), "font" | "font-size"))
+                    .cloned(),
+                layout: expanded
+                    .iter()
+                    .filter(|a| {
+                        matches!(
+                            a.name.as_str(),
+                            "width"
+                                | "min-width"
+                                | "max-width"
+                                | "display"
+                                | "position"
+                                | "flex"
+                                | "flex-direction"
+                                | "flex-basis"
+                                | "flex-grow"
+                                | "popover"
+                        )
+                    })
+                    .cloned()
+                    .collect(),
+            };
+            styles
+                .entry((span, instance, tag.to_owned()))
+                .and_modify(|known| {
+                    // A shared slot can have different parents but the same own style.
+                    if let Some(previous) = known.as_mut() {
+                        if previous.parent_horizontal_flex != style.parent_horizontal_flex {
+                            previous.parent_horizontal_flex = None;
+                            style.parent_horizontal_flex = None;
+                        }
+                    }
+                    if known.as_ref() != Some(&style) {
+                        *known = None;
+                    }
+                })
+                .or_insert(Some(style));
+        }
+    }
+}

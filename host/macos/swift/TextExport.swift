@@ -37,7 +37,9 @@ final class MacTextExport: NSObject, NSOpenSavePanelDelegate {
     }
   }
 
-  func present(_ host: SessionView, _ token: UInt32, _ name: String, _ data: Data) {
+  func present(
+    _ host: SessionView, _ token: UInt32, _ name: String, id: String?, _ data: Data
+  ) {
     guard let window = owner, interval == token, activation(host) == UInt64(token),
       let session = host.session
     else { return }
@@ -54,6 +56,8 @@ final class MacTextExport: NSObject, NSOpenSavePanelDelegate {
     }
     guard let type = UTType(filenameExtension: ext) else { return failed() }
     let panel = NSSavePanel()
+    // AppKit keeps a folder for each identifier, also after a relaunch.
+    panel.identifier = id.map { NSUserInterfaceItemIdentifier($0) }
     panel.allowedContentTypes = [type]
     panel.nameFieldStringValue = name
     panel.showsTagField = false
@@ -87,9 +91,13 @@ final class MacTextExport: NSObject, NSOpenSavePanelDelegate {
       defer { try? files.removeItem(at: dir) }
       let staged = dir.appendingPathComponent("copy")
       try bytes.write(to: staged, options: .withoutOverwriting)
-      return renamex_np(
-        (staged as NSURL).fileSystemRepresentation,
-        (url as NSURL).fileSystemRepresentation, UInt32(RENAME_EXCL)) == 0
+      if renamex_np(staged.path, url.path, UInt32(RENAME_EXCL)) == 0 { return true }
+      // exFAT and FAT volumes refuse an exclusive rename. An empty new file claims the name there.
+      guard errno == ENOTSUP else { return false }
+      try Data().write(to: url, options: .withoutOverwriting)
+      if rename(staged.path, url.path) == 0 { return true }
+      try files.removeItem(at: url)
+      return false
     } catch {
       return false
     }
@@ -117,7 +125,10 @@ struct MacExportCommand {
     case 79 where token != 0 && !name.isEmpty:
       let count = Int(arg)
       if count <= bytes.count && bytes.count - count < 4 {
-        host.editorData.textExport.present(host, token, name, bytes.prefix(count))
+        // The command's `id` follows the filename after a NUL.
+        let words = name.split(separator: "\0", maxSplits: 1).map(String.init)
+        host.editorData.textExport.present(
+          host, token, words[0], id: words.dropFirst().first, bytes.prefix(count))
       }
       token = 0
     default:

@@ -21,16 +21,20 @@ component App:
     other = value
     let next = count + 1
     count = next
-    if next <= 2:
+    if e.isComposing:
+      order = order + `marked[${e.value}];`
+    elif next <= 4:
       order = order + `${e.inputType}[${e.value}]${e.selectionStart};`
   action moved(e: InputEvent):
-    if count <= 2 && e.value != "":
+    if count <= 4 && e.value != "":
       order = order + `move[${e.value}]${e.selectionStart};`
   action shout(value: string, e: InputEvent):
     loud = value.toUpperCase()
     let data = match e.data { case some(s) => s, case none => "-" }
     size = data.length
-    if data.length < 9:
+    if e.isComposing:
+      caps = caps + `marked[${e.value}];`
+    elif data.length < 9:
       caps = caps + `${e.inputType}[${data}]${e.selectionStart};`
   action shouted(e: InputEvent):
     if e.value != "" && e.value.length < 9:
@@ -38,7 +42,7 @@ component App:
   action edit(value: string, e: InputEvent):
     draft = value
     let data = match e.data { case some(s) => s, case none => "-" }
-    log = log + `${e.inputType}[${data}]${e.selectionStart}-${e.selectionEnd};`
+    log = log + (e.isComposing ? `marked[${e.value}];` : `${e.inputType}[${data}]${e.selectionStart}-${e.selectionEnd};`)
   view:
     column:
       textarea testId="editor" aria-label="Message" value=draft input=edit width=240 height=80

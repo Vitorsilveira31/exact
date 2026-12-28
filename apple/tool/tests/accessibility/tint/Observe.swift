@@ -14,9 +14,9 @@ final class Observe: XCTestCase {
     let local = app.buttons["Local"]
     func check(_ selected: XCUIElement, _ accent: Int, _ title: Int, _ localTint: Int) throws {
       XCTAssertTrue(selected.wait(for: \.isSelected, toEqual: true, timeout: 5))
-      let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
-      let scale = CGFloat(image.width) / app.frame.width
       func matches(_ frame: CGRect, _ rgb: Int) throws -> Int {
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let scale = CGFloat(image.width) / app.frame.width
         let rect = frame.applying(CGAffineTransform(scaleX: scale, y: scale))
         let crop = try XCTUnwrap(image.cropping(to: rect))
         let width = crop.width
@@ -45,6 +45,17 @@ final class Observe: XCTestCase {
       let text = CGRect(x: frame.midX - 16, y: frame.midY - 8, width: 32, height: 16)
       XCTAssertGreaterThan(try matches(text, title), 8, selected.label)
       XCTAssertGreaterThan(try matches(local.frame, localTint), 8, local.label)
+      for (field, tint) in [
+        (app.textFields["Inherited"], localTint), (app.textFields["Auto"], accent),
+        (app.textViews["Note"], localTint),
+      ] {
+        field.tap()
+        // The insertion point blinks.
+        let shown = XCTNSPredicateExpectation(
+          predicate: NSPredicate { _, _ in ((try? matches(field.frame, tint)) ?? 0) > 8 },
+          object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 5), .completed, field.label)
+      }
     }
     try check(first, 0xc8102e, 0xffffff, 0x147640)
     second.tap()

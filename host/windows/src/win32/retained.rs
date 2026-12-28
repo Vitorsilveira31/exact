@@ -12,7 +12,7 @@ pub(super) fn pitch(width: u32, height: u32, pixels: usize) -> Result<u32, Strin
         .ok_or_else(|| "frame row exceeds the upload limit".into())
 }
 
-#[cfg(any(test, feature = "warp"))]
+#[cfg(any(test, feature = "warp", feature = "player"))]
 pub(super) fn submit<S, E>(
     slot: &mut Option<S>,
     mut open: impl FnMut() -> Result<S, E>,

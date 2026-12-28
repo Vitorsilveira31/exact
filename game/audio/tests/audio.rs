@@ -504,6 +504,98 @@ fn a_voice_follows_its_source_as_it_moves() {
     assert!((far / near - 0.5).abs() <= 0.005, "{far} / {near}");
 }
 
+/// A voice on an instance and one on an entity, each stating a place to the right.
+/// The place moves further out after tick 20. With `POSED` the entity has a
+/// transform, which moves it on the left at every tick.
+struct Stated<const POSED: bool>;
+
+impl<const POSED: bool> Game for Stated<POSED> {
+    type Args = ();
+
+    fn registration() -> Registration {
+        Registration::new()
+            .list(exact_game_audio::list())
+            .list(common::list())
+    }
+
+    fn setup(w: &mut World, _: &()) {
+        let entity = w.spawn((Emitter { shot: 0 },));
+        if POSED {
+            w.insert(entity, Transform(Pose::IDENTITY));
+        }
+    }
+
+    fn tick(w: &mut World, _: &Input, _: &()) {
+        let x = -1.0 - w.tick().0 as f32;
+        for (_, mut transform) in w.query::<&mut Transform>().iter() {
+            transform.0.translation.x = x;
+        }
+    }
+
+    fn present(w: &Read, p: &mut Present, _: &Settings) {
+        let x = if w.tick().0 <= 20 { 2.0 } else { 4.0 };
+        let voice = Voice::new(DRONE).at(Vec3::new(x, 0.0, 0.0));
+        p.each::<Emitter>(w, |_, _, out| {
+            out.look(voice);
+        });
+        p.global(|out| {
+            out.instance("campfire").look(voice);
+        });
+    }
+}
+
+fn stated<const POSED: bool>(seed: Option<AudioFault>) -> Check {
+    let mut sim = Sim::new::<Stated<POSED>>((), 1, Identity::default()).map_err(text)?;
+    let mut host = Host::new(&sim, mixer(None));
+    host.seed = seed;
+    for _ in 0..40 {
+        host.advance(&mut sim, 1)?;
+    }
+    let r = host.render(&sim)?;
+    // The two voices sum: each is at one over its distance.
+    for (ticks, expected) in [(5..20, 1.0), (25..40, 0.5)] {
+        let (left, right) = (
+            peak(&r.samples, 0, ticks.clone(), 0),
+            peak(&r.samples, 0, ticks, 1),
+        );
+        ensure!(
+            left < 1e-6 && (right - expected).abs() <= 0.005,
+            "voices stated to the right are heard {left} left and {right} right, not {expected}"
+        );
+    }
+    let changes = |c: &&AudioCommand| matches!(c.kind, AudioKind::Change { .. });
+    let changes = host.made.iter().filter(changes).count();
+    ensure!(
+        changes == 2,
+        "two voices whose places changed once were changed {changes} times"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_voice_that_states_a_place_is_heard_there() {
+    stated::<true>(None).unwrap();
+    stated::<false>(None).unwrap();
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_stated_place_that_is_ignored_is_refused() {
+    refused(
+        stated::<true>(Some(AudioFault::IgnoreVoicePlace)),
+        "voices stated to the right are heard",
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn seeded_a_stated_place_that_follows_its_entity_is_refused() {
+    let why = "two voices whose places changed once were changed";
+    let seed = Some(AudioFault::FollowPlacedVoice);
+    refused(stated::<true>(seed), why);
+    refused(stated::<false>(seed), why);
+}
+
 /// Where each source of a [`Nest`] is placed: a seeded nest places its cues by
 /// their transforms alone (1), or by carrying each up its parents from the source
 /// (2).

@@ -27,10 +27,22 @@ impl Lowerer<'_> {
             ),
             Node::Children { span } => self.lower_component_slot(*span, parent, arm, order),
             // An inlined editor keeps its state and mutation in the key's own arm.
-            Node::Each { tag, body, span, .. }
-                if n.is_keyed_use() && !self.sharing.mutation_arms.contains(tag)
-                    && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
+            Node::Each {
+                tag, body, span, ..
+            } if n.is_keyed_use()
+                && !self.sharing.mutation_arms.contains(tag)
+                && !matches!(body.as_slice(), [Node::Use { span: call, .. }] if call == span) =>
             {
+                if let Some((owner, card)) =
+                    crate::components_inputs::text_menu_at(self.file, self.types, *span)
+                {
+                    let (owner, card) = (owner.declared_name(), card.declared_name());
+                    return err(
+                        "lower-component-key",
+                        format!("`{owner}` takes an action from its caller and has selectable text with a `contextmenu=`. macOS decides from the menu's action, which can depend on the caller, whether to show the text's menu, so a call with `key=` cannot keep it. Write that text beside the action and pass it to `{card}` as `children`, or put the call in `for id in [selected] key=id:` without its own `key=`. Without a selection, set `user-select=\"none\"` on the text."),
+                        *span,
+                    );
+                }
                 err(
                     "lower-component-key",
                     "This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.",

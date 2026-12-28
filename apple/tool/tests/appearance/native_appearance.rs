@@ -11,11 +11,16 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
     let tmp = tempfile::tempdir().unwrap();
     let na_path = tmp.path().join("NativeAppearance.swift");
     let focus_path = repo_root().join("apple/swift/FieldFocus.swift");
+    let take_path = repo_root().join("apple/swift/TakeFocus.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("na_fix");
     fs::write(&na_path, &src).unwrap();
     fs::write(&harness_path, NATIVE_APPEARANCE_HARNESS).unwrap();
-    compile_swift(&[&na_path, &focus_path, &harness_path], &[], &bin);
+    compile_swift(
+        &[&na_path, &focus_path, &take_path, &harness_path],
+        &[],
+        &bin,
+    );
 
     // W1 negative control: restoring force-unwrap in cssCanTraverse must trap/fail.
     let seeded_traverse = src.replacen(
@@ -31,7 +36,7 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
     let seeded_t_bin = tmp.path().join("na_seed_traverse");
     fs::write(&seeded_t_path, &seeded_traverse).unwrap();
     compile_swift(
-        &[&seeded_t_path, &focus_path, &harness_path],
+        &[&seeded_t_path, &focus_path, &take_path, &harness_path],
         &[],
         &seeded_t_bin,
     );
@@ -50,7 +55,7 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
     let seeded_r_bin = tmp.path().join("na_seed_receive");
     fs::write(&seeded_r_path, &seeded_receive).unwrap();
     compile_swift(
-        &[&seeded_r_path, &focus_path, &harness_path],
+        &[&seeded_r_path, &focus_path, &take_path, &harness_path],
         &[],
         &seeded_r_bin,
     );
@@ -65,7 +70,7 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
     let covered_bin = tmp.path().join("na_seed_cover");
     fs::write(&covered_path, covered).unwrap();
     compile_swift(
-        &[&covered_path, &focus_path, &harness_path],
+        &[&covered_path, &focus_path, &take_path, &harness_path],
         &[],
         &covered_bin,
     );
@@ -76,7 +81,7 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
     let search_bin = tmp.path().join("na_seed_search");
     fs::write(&search_path, ungated).unwrap();
     compile_swift(
-        &[&search_path, &focus_path, &harness_path],
+        &[&search_path, &focus_path, &take_path, &harness_path],
         &[],
         &search_bin,
     );
@@ -131,7 +136,7 @@ fn native_appearance_respects_header_search_and_removed_nodes() {
         let path = tmp.path().join(format!("{name}.swift"));
         fs::write(&path, src.replacen(from, to, 1)).unwrap();
         let bin = tmp.path().join(name);
-        compile_swift(&[&path, &focus_path, &harness_path], &[], &bin);
+        compile_swift(&[&path, &focus_path, &take_path, &harness_path], &[], &bin);
         (bin, failure)
     });
 

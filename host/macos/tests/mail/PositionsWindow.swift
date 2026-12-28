@@ -90,7 +90,26 @@ extension ExactMacAppDelegate {
     wait("clamped top, got \(pane.scrollPosition)") {
       pane.scrollPosition == CGPoint(x: 120, y: 430)
     }
+    let beforeFlash = pane.scrollPosition
+    press("expand")
+    wait("expanded answer") { pane.scrollRange.maxY >= 520 }
+    require(pane.scrollPosition == beforeFlash)
     require(text("events") == "1:1:8640")
+    // Two rows of three are taller than the estimate, and the last fifty are shorter. A near row is
+    // reached by an animation.
+    let uneven = view("uneven") as! SceneScrollView
+    for row in [5, 60, 63, 185, 175, 60, 57] {
+      press("to-\(row)")
+      var (last, still) = (CGFloat.nan, 0)
+      wait("the reveal of row \(row) ended \(text("landed") ?? "-")") {
+        let now = uneven.contentView.scrollPosition.y
+        (last, still) = (now, now == last ? still + 1 : 0)
+        return still >= 8 && text("landed") == "arrived"
+      }
+      let shown = uneven.contentView.documentVisibleRect.minY
+      let top = view("uneven-\(row)").map { $0.convert($0.bounds, to: uneven.flippedDoc).minY }
+      require(top.map { abs($0 - shown) <= 0.5 } == true, "row \(row) at \(top as Any), \(shown)")
+    }
     let late = view("late") as! SceneScrollView
     require(late.contentView.scrollRange.height == 0)
     let sleeping = view("sleeping") as! SceneScrollView

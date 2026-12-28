@@ -119,6 +119,15 @@ grow = [
   [-499, "The iOS Simulator defect runner holds what its candidates hold, the simulator and their caches, and builds in its own target instead of holding the shared build directory: macOS reads 3,408.3 s and Linux 3,226.8 s; the bound is macOS's."],
   [60, "The iOS Simulator defect runner checks the visible detail and UIKit history in three builds. The macOS cold replay takes 3,479.225 s."],
   [57, "Adding bound field edits to defects-ios-simulator alongside native history brings the macOS cold replay to 3,536.684 s."],
+  [131, "The multi-touch game row, apportioned its declared 150 s until an hourly run measures it, builds the game crates with its own configuration in the shared build directory."],
+  [120, "The push row also runs the barcode scanner over pictures, apportioned its declared 180 s until an hourly run measures it, in the shared build directory."],
+  [120, "The push row also runs the map over doubles of MapLibre, apportioned its declared 300 s until an hourly run measures it, in the shared build directory."],
+  [110, "The core cost bounds are measured under the shipping recipe at 110.17 s; their former command had no reading."],
+  [4, "The canonical renderer's Metal pages extend the cold replay by their build and one run."],
+  [2, "The canonical renderer's Metal check draws a page of text."],
+  [23, "The UI test of an iOS app with the canonical renderer extends the cold replay on the shared simulator."],
+  [7, "The simulator applier row runs the field lifetime, stamped icon and player tests that no row had named."],
+  [75, "Five JVM tests of the Android host, measured at 69 s, run hourly: surface glyphs, a quiet push, the camera, the gallery and a live activity."],
 ]
 
 [shared_writers]
@@ -265,6 +274,13 @@ grow = [
   [1, "The core cost products row, a P9 ratchet, runs hourly on macOS again."],
   [5, "LLP 1226.004 adds five macOS-eligible units holding the game build-directory lock (engine-game-id-pass-tests, engine-game-playtest-tests, engine-game-mobile-soak, engine-game-dev-playtest-reload, and game-android-mobile-soak)."],
   [1, "The shown-row replay of long list drags writes to the shared build directory."],
+  [1, "The Android app HTTP unit builds the host with the TypeScript carrier in the shared build directory."],
+  [1, "The staged push calls of an Android app run against doubles of Firebase, and their staging links Firebase with Gradle."],
+  [1, "The multi-touch game row builds the game crates with its own configuration in the shared build directory."],
+  [1, "The core cost bounds now have a measured time, so their row counts as a shared writer."],
+  [1, "The canonical renderer's Metal pages build in their own workspace."],
+  [1, "The surface bake test compiles its shader baker beside the crate of a temporary app."],
+  [1, "The shader canvas row builds the web compiler and the Android build tool in the shared build directory."],
 ]
 
 [measured_seconds]

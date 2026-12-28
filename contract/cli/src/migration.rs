@@ -171,7 +171,7 @@ impl crate::CompileSession {
         source: &str,
     ) -> Result<String, Vec<SyntaxError>> {
         let mut after = migrate(source)?;
-        if !after.contains('(') {
+        if !after.contains('(') && !after.contains("with") {
             return Ok(after);
         }
         let Ok(mut root) = crate::app_root(path) else {
@@ -199,16 +199,38 @@ impl crate::CompileSession {
                         continue;
                     }
                 }
-                let edits = errors
-                    .into_iter()
-                    .filter(|e| e.id == "type-legacy-record-copy" && e.span.source_id == 0)
+                let copies = errors.iter().filter(|e| {
+                    e.span.source_id == 0
+                        && matches!(e.id, "type-legacy-record-copy" | "type-record-base")
+                });
+                let edits = copies
+                    .clone()
+                    .filter(|e| e.id == "type-legacy-record-copy")
                     .filter_map(|e| crate::edits::record_copy_replacement(&after, e.span))
                     .collect();
                 if crate::edits::apply_replacements(&mut after, edits) == 0 {
+                    let refused: Vec<_> = copies
+                        .map(|e| {
+                            let error = SyntaxError {
+                                id: e.id,
+                                message: e.message.clone(),
+                                span: e.span,
+                            };
+                            if source == after {
+                                error
+                            } else {
+                                converted(&after, error)
+                            }
+                        })
+                        .collect();
+                    if !refused.is_empty() {
+                        return Err(refused);
+                    }
                     break;
                 }
             }
-        });
+            Ok(())
+        })?;
         Ok(after)
     }
 }

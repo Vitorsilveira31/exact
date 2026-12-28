@@ -22,9 +22,10 @@ private enum FieldEdit {
 }
 
 extension SessionView {
-  func lengthLimit(_ input: TextInputView) -> Int? {
+  func lengthLimit(_ input: TextInputView) -> FieldLimit? {
     let row: ExactSceneFieldHints? = snapshot?.row(UInt32(clamping: input.tag), .fieldhints)
-    return fieldLimit(row)
+    guard let row, let units = fieldLimit(row) else { return nil }
+    return FieldLimit(units: units, events: row.editor_events)
   }
 
   // With a proposal: whether UIKit may insert it. Without one: whether to report the change.
@@ -39,13 +40,13 @@ extension SessionView {
     let length = whole.utf16.count
     let restores = restoresText(input)
     if let (range, text) = proposal {
-      let room = limit - length + range.length
+      let room = limit.units - length + range.length
       if restores {
-        if length <= limit { remember(input, .restoring) }
+        if length <= limit.units { remember(input, .restoring) }
         return true
       }
       // UIKit can end a composition in an editor of its own without a report.
-      if case .inserting(_, _, nil) = edit, length > limit {
+      if case .inserting(_, _, nil) = edit, length > limit.units {
         settleFieldLength(input)
         if input.textInputText != whole { return false }
       }
@@ -61,7 +62,7 @@ extension SessionView {
           .inserting(start: range.location, tail: length - NSMaxRange(range), before: whole))
         return true
       }
-      let kept = fitting(text, room)
+      let kept = limit.fitting(text, room)
       if !kept.isEmpty || range.length > 0, let target = input.textInputRange(range) {
         forgetFieldLength(input)
         input.replace(target, withText: kept)
@@ -69,7 +70,7 @@ extension SessionView {
       return false
     }
     if restores, let undo = input.undoManager {
-      guard case .restoring = edit, length > limit else {
+      guard case .restoring = edit, length > limit.units else {
         forgetFieldLength(input)
         return true
       }
@@ -77,7 +78,7 @@ extension SessionView {
       let back = undo.isUndoing
       DispatchQueue.main.async { [weak self, weak input] in
         guard let self, let input, self.views[UInt32(clamping: input.tag)] === input,
-          let limit = self.lengthLimit(input), input.textInputText.utf16.count > limit
+          let limit = self.lengthLimit(input), input.textInputText.utf16.count > limit.units
         else { return }
         self.forgetFieldLength(input)
         if back ? undo.canUndo : undo.canRedo {
@@ -98,7 +99,8 @@ extension SessionView {
     forgetFieldLength(input)
     guard start + tail <= length else { return true }
     let inserted = NSRange(location: start, length: length - tail - start)
-    let kept = fitting((whole as NSString).substring(with: inserted), limit - start - tail)
+    let kept = limit.fitting(
+      (whole as NSString).substring(with: inserted), limit.units - start - tail)
     guard kept.utf16.count < inserted.length, let target = input.textInputRange(inserted) else {
       return true
     }
@@ -152,7 +154,7 @@ extension TextInputView {
     guard let range = markedTextRange, let text = text(in: range),
       let limit = textInputHost?.lengthLimit(self)
     else { return }
-    let kept = fitting(text, limit - textInputText.utf16.count + text.utf16.count)
+    let kept = limit.fitting(text, limit.units - textInputText.utf16.count + text.utf16.count)
     guard kept.utf16.count < text.utf16.count else { return }
     mark(kept, NSRange(location: kept.utf16.count, length: 0))
   }

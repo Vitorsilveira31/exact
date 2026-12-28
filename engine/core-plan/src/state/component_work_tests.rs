@@ -163,9 +163,17 @@ component Panel(kind: string):"#,
         (nested.as_str(), 0, 1),
         (nested_tabs.as_str(), 1, 1),
     ] {
-        // A second child prevents the inner region from owning the whole row.
-        let seed = source.replace("      for i in", "      view height=0\n      for i in");
-        for (source, independent) in [(source, true), (seed.as_str(), false)] {
+        // A node keeps the first region among its children, and in a plan with panels only a
+        // region that is its one child. The leaves after another region render with the row.
+        let before =
+            |content: &str| source.replace("      for i in", &format!("{content}      for i in"));
+        let beside = before("      view height=0\n");
+        let second = before("      for j in [0] key=j:\n        view height=0\n");
+        for (source, independent) in [
+            (source, true),
+            (beside.as_str(), panels == 0),
+            (second.as_str(), false),
+        ] {
             for size in [8, 64] {
                 let contract = source.replace("range(8)", &format!("range({size})"));
                 let plan =

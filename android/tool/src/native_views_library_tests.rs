@@ -3,7 +3,7 @@ use crate::{
     hybrid_verify_tests::MockTools,
     native_views::{
         check_manifests,
-        library::{build_modules, check_stage},
+        library::{build_modules, check_libraries, check_stage},
         release_class, stage_android_native_views, Services,
     },
     native_views_tests::multi_class_dex,
@@ -12,6 +12,9 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 use std::{collections::HashSet, fs, path::Path, process::Command};
+
+#[path = "../../../modules/registry/tests/betapkg_s1/artifact.rs"]
+mod artifact;
 
 const LIBRARY: &str = "lib/arm64-v8a/libexact_module_my_notes.so";
 
@@ -41,6 +44,19 @@ pub(crate) fn build_for_java(plan: &exact_plan::Plan, app: &Path, dir: &Path) {
     let host = rustc.args(["--print", "host-tuple"]).output().unwrap();
     let host = String::from_utf8(host.stdout).unwrap();
     build_modules(plan, app, &dir.join("cache"), host.trim(), &libraries).unwrap();
+    let sanitizes = |call| exact_module_schema::local::sanitizes_clipboard(plan, call);
+    if sanitizes(exact_pkg_clipboard::WRITE_HTML) || sanitizes(exact_pkg_clipboard::WRITE_PNG) {
+        let library = artifact::reported_artifact(
+            Command::new(env!("CARGO"))
+                .args(["rustc", "--locked", "--lib", "-p", "exact-pkg-clipboard"])
+                .args(["--features", "jni", "--crate-type", "cdylib"])
+                .arg("--message-format=json-render-diagnostics"),
+            "exact_pkg_clipboard",
+            std::env::consts::DLL_EXTENSION,
+        )
+        .unwrap();
+        fs::copy(&library, libraries.join(library.file_name().unwrap())).unwrap();
+    }
 }
 
 #[test]
@@ -55,16 +71,46 @@ fn a_provider_in_rust_is_staged_beside_one_in_kotlin() {
 
     let read = |name: &str| fs::read_to_string(out.join(name)).unwrap();
     let calls = read("calls.kt");
-    for (id, package) in [("clock", "clock"), ("my-notes", "my_notes")] {
+    for (id, package) in [
+        ("clock", "clock"),
+        ("feed", "feed"),
+        ("my-notes", "my_notes"),
+    ] {
         let call = format!("\"local/{id}\" -> exact.local.{package}.invokeExact(");
         assert!(calls.contains(&call), "{calls}");
     }
     assert!(read("provider_clock/Clock.kt").contains("suspend fun now("));
     let class = r#"class RustProvider : exact.android.app.RustModule("my-notes")"#;
-    assert!(read("bindings_1.kt").contains(class));
+    let notes = read("bindings_2.kt");
+    assert!(notes.contains(class));
+    assert!(!notes.contains("RustStream"), "a module without a stream");
+    let feed = read("bindings_1.kt");
+    for call in [
+        "\"messages\" -> RustStream(2, true)",
+        "\"recent\" -> RustStream(2, false)",
+        "\"newest\" -> RustStream(1, false)",
+        "emit(it, true)",
+    ] {
+        assert!(feed.contains(call), "{feed}");
+    }
     // Kotlin compiles each of these folders, and a source in Rust is not for it.
     let rust = fs::read_dir(out.join("provider_my-notes")).unwrap();
     assert_eq!(rust.count(), 0);
+}
+
+/// The declaration holds a capacity that is too large for an `Int`, and no page lets so many wait.
+#[test]
+fn a_capacity_fits_the_kotlin_that_passes_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("app");
+    let plan = app(
+        &root,
+        "module:\n  stream all: string lossless(4294967295)\n",
+    );
+    let out = dir.path().join("staged");
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let kotlin = fs::read_to_string(out.join("bindings_0.kt")).unwrap();
+    assert!(kotlin.contains("RustStream(2147483647, true)"), "{kotlin}");
 }
 
 #[test]
@@ -73,14 +119,15 @@ fn a_declaration_that_rust_cannot_serve_is_refused_before_a_build() {
     let root = dir.path().join("app");
     let plan = app(
         &root,
-        "module:\n  read count() -> number\n  stream live: string latest-value\n",
+        "module:\n  read count() -> number\n  value live: string\n",
     );
     let out = dir.path().join("staged");
     for refusal in [
         check_manifests(&plan, &root, 29).unwrap_err(),
         stage_android_native_views(&plan, &root, &out).unwrap_err(),
     ] {
-        let expected = "Rust has no streams or published values for local/my-notes yet";
+        let expected =
+            "android refuses `value live` of local/my-notes. Declare it as a `latest-value` stream";
         assert!(refusal.contains(expected), "{refusal}");
     }
     assert!(!out.exists());
@@ -105,6 +152,7 @@ fn a_provider_in_rust_and_its_library_are_packaged_together() {
         manifest: None,
         package: "example.notes".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -283,4 +331,39 @@ fn the_libraries_for_play_are_checked_as_in_an_apk() {
     refused("libc++_shared.so", "needs libc++_shared.so");
     fs::write(folder.join("libexact_module_other.so"), elf(PAGE)).unwrap();
     refused("liblog.so", "belongs to no module of the app");
+}
+
+#[test]
+fn a_stream_and_its_functions_are_packaged_together() {
+    let class = "exact.local.my_notes.RustProvider";
+    let streams = "exact.local.my_notes.RustStream";
+    let exports = |stream: &[&str]| {
+        let provider = ["open", "invoke", "cancel", "free"].map(|call| ("RustProvider", call));
+        let stream = stream.iter().map(|call| ("RustStream", *call));
+        let calls = provider.into_iter().chain(stream);
+        calls
+            .map(|(class, call)| format!("Java_exact_local_my_1notes_{class}_{call} T 1000 10\n"))
+            .collect::<String>()
+    };
+    let check = |classes: &[&str], stream: &[&str]| {
+        let classes = classes.iter().map(|name| name.to_string()).collect();
+        check_libraries(
+            &["local/my-notes"].into(),
+            [LIBRARY].into_iter(),
+            &classes,
+            |_| {
+                Ok([
+                    " 0x01 (NEEDED) Shared library: [libc.so]\n".into(),
+                    exports(stream),
+                ])
+            },
+        )
+    };
+    let whole = ["open", "next", "close", "free"];
+    check(&[class, streams], &whole).unwrap();
+    check(&[class], &[]).unwrap();
+    let missing = check(&[class, streams], &whole[1..]).unwrap_err();
+    assert!(missing.contains("does not export Java_exact_local_my_1notes_RustStream_open"));
+    let unused = check(&[class], &whole).unwrap_err();
+    assert!(unused.contains("exports Java_exact_local_my_1notes_RustStream_"));
 }

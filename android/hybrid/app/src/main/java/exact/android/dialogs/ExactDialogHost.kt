@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.window.BackEvent
@@ -22,6 +23,8 @@ import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import exact.android.images.ImageStore
+import exact.android.power.WINDOW_REQUESTS
+import exact.android.power.secureNewWindow
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -50,6 +53,10 @@ internal object DialogNative {
     ): Boolean
 }
 
+/** A popover leaves the surfaces below it in reach, down to a modal dialog. The page is zero. */
+internal fun isUnderPopoversOnly(order: List<Int>, node: Int, isPopover: (Int) -> Boolean): Boolean =
+    (node == 0 || node in order) && order.takeLastWhile { it != node }.all(isPopover)
+
 /**
  * Alerts and action sheets use [AlertDialog] with a list when the actions exceed its
  * button slots. Sheets and popovers each have a [Dialog] with their own [ExactCanvasView]
@@ -73,7 +80,7 @@ internal class ExactDialogHost(
     private val onCreateSheetNativeViewHost: ((FrameLayout, ExactCanvasView) -> NativeViewHostSlot?)? = null,
     private val onSheetLocalScroll: () -> Unit,
     private val onCaptureHostFieldFocus: () -> ExactFieldHost.SavedFieldFocus? = { null },
-    private val hostCanvas: () -> ExactCanvasView,
+    internal val hostCanvas: () -> ExactCanvasView,
     private val onRestoreHostFocus: (ExactFieldHost.SavedFieldFocus?, Long) -> Unit = { _, _ -> },
     private val onDrainOwnerAndSettle: ((() -> Unit) -> Unit)? = null,
     private val onSurfaceActivityChanged: () -> Unit = {},
@@ -102,12 +109,27 @@ internal class ExactDialogHost(
         val message: String,
         val actions: List<AlertActionSpec>,
     ) {
+        // Outside the constructor, so that an app without anchors has no trace of it in `hashCode`.
+        var place: PopoverPlace? = null
+        @JvmField var backdrop: DialogBackdrop? = null
+        /** The height that a route asks for, counted from one as its `detents` list them, or zero for none. */
+        var stop = 0
+        /** A new number asks for the same height again. */
+        var request = 0
+        /** One batch closed the dialog and opened it again, so it needs a new window. */
+        var reopened = false
+        var panelDark: Boolean? = null
+        /** A stop as tall as the window reaches the top of the screen. */
+        var fullSize = false
         val open get() = presentation != 0
-        val popover get() = POPOVERS && presentation == 2
+        val popover get() = POPOVERS && presentation >= 2
         val routed get() = ROUTE_SHEETS && root != 0
         val pushed get() = routed && root != node
         fun syncSheet(state: SheetDetentState): Boolean = state.sync(detents, grabber, closedby != 0, routed)
     }
+
+    /** The box that a popover names and the button that opened it, or zeros, and its `position-area`. */
+    internal class PopoverPlace(val box: Int, val button: Int, val area: Int)
 
     internal class PreservedRestore(
         val parentDialogId: Int,
@@ -149,9 +171,14 @@ internal class ExactDialogHost(
         var lastCardH: Int = -1,
         var lastAvailW: Int = -1,
         var lastAvailH: Int = -1,
+        /** How far a sheet as tall as the window goes on behind the status bar. */
+        var reach: Int = 0,
+        /** Whether the window goes on behind a camera cutout, as a full-size sheet needs. */
+        var fillsCutout: Boolean = false,
         var backdropInsetsApplied: Boolean = false,
         var lastCardGravity: Int = 0,
         var lastSurfaceBg: Int = Int.MIN_VALUE,
+        var lastGround: Int = Int.MIN_VALUE,
         var contentHeightDp: Float = 0f,
         var barInsets: SheetBarInsets = SheetBarInsets(0, 0),
         var lastBars: SheetBars? = null,
@@ -237,13 +264,28 @@ internal class ExactDialogHost(
         return topId == nodeId
     }
 
+    /** Whether accessibility services reach a dialog, or the page for zero. */
+    internal fun isExposed(nodeId: Int): Boolean {
+        if (if (nodeId == 0) !hasOpenDialog() else isTopmostDialog(nodeId)) return true
+        // A modal that is closing still covers what is under it.
+        if (!POPOVERS || presented.values.any { !it.spec.popover && it.spec.node !in openOrder }) return false
+        return isUnderPopoversOnly(openOrder, nodeId) { specs[it]?.popover == true }
+    }
+
+    /** Whether Escape presses a button in a dialog, or on the page for zero, rather than close what is in front. */
+    internal fun leavesEscape(nodeId: Int): Boolean =
+        isTopmostDialog(nodeId) || specs[topmostPresentedId()]?.closedby == 0
+
+    /** How far a dialog is in front of the page, which is zero. */
+    internal fun depth(nodeId: Int): Int = openOrder.indexOf(nodeId) + 1
+
     fun onActivityActiveChanged(active: Boolean) {
         activityActive = active
         notifySheetSurfaceActivity()
     }
 
     fun syncAccessibilityTrackingBeforeDelta() {
-        topCanvas()?.syncAccessibilityTrackingBeforeDelta()
+        for ((id, held) in presented) if (isExposed(id)) held.sheetCanvas?.syncAccessibilityTrackingBeforeDelta()
     }
 
     private fun notifySheetSurfaceActivity() {
@@ -272,9 +314,10 @@ internal class ExactDialogHost(
         return null
     }
 
-    fun invalidateCanvases() {
+    fun invalidateCanvases(pictures: List<String> = emptyList()) {
         for (held in presented.values) {
             held.sheetCanvas?.invalidate()
+            if (INLINE_ATOMS) held.sheetFieldHost?.redrawPills(pictures)
         }
     }
 
@@ -285,16 +328,13 @@ internal class ExactDialogHost(
         lastDarkMode = darkMode
         pendingThemeRebuild = true
         if (syncingDialogs) return
+        // The next scene updates the fields and native views, once its sync has chosen the top sheet.
+        // Earlier, a sheet that is about to close could take the next one's autofocus.
         for ((id, held) in presented) {
             if (held.isAlert) continue
-            held.sheetCanvas?.let { cv ->
-                cv.isDarkMode = darkMode
-                cv.invalidate()
-            }
+            held.sheetCanvas?.invalidate()
             val spec = specs[id]
-            if (spec != null && spec.open) {
-                updateSheet(held, spec, darkMode, publication = false)
-            }
+            if (spec != null && spec.open) updateCard(held, spec, darkMode)
         }
     }
 
@@ -334,6 +374,7 @@ internal class ExactDialogHost(
         // Neither a press nor Return blurs the editor, and only a blur commits a `change` draft.
         // The draft can enable the action, so the engine decides after it runs `change`.
         record.sheetFieldHost?.run {
+            endComposition()
             for ((id, field) in bindings) {
                 field.view.clearFocus()
                 // A service can set text without focusing the editor.
@@ -352,6 +393,8 @@ internal class ExactDialogHost(
     }
 
     internal fun dispatchDismissDialog(dialogNode: Int, gen: Int, outsideTarget: Int = 0, light: Boolean = true) {
+        // The element that is held can leave with the dialog.
+        if (POINTER_EVENTS) presented[dialogNode]?.sheetCanvas?.pointers?.takeAway()
         owner.execute {
             val h = handleProvider()
             if (h != 0L) {
@@ -429,7 +472,9 @@ internal class ExactDialogHost(
         record.predictiveBackTransformed = true
         if (!record.spec.popover && record.dialog.isShowing && abs(frame.dimAmount - record.lastDimAmount) >= 0.015f) {
             record.lastDimAmount = frame.dimAmount
-            record.dialog.window?.setDimAmount(frame.dimAmount)
+            record.dialog.window?.let {
+                if (DIALOG_BACKDROPS) it.dim(frame.dimAmount, record.spec) else it.setDimAmount(frame.dimAmount)
+            }
         }
     }
 
@@ -447,7 +492,9 @@ internal class ExactDialogHost(
         record.predictiveBackTransformed = false
         if (!record.isAlert && record.dialog.isShowing && record.lastDimAmount != DEFAULT_SHEET_DIM) {
             record.lastDimAmount = DEFAULT_SHEET_DIM
-            record.dialog.window?.setDimAmount(DEFAULT_SHEET_DIM)
+            record.dialog.window?.let {
+                if (DIALOG_BACKDROPS) it.dim(DEFAULT_SHEET_DIM, record.spec) else it.setDimAmount(DEFAULT_SHEET_DIM)
+            }
         }
     }
 
@@ -515,7 +562,9 @@ internal class ExactDialogHost(
         if (ROUTE_SHEETS) followRoutes()
 
         for (held in ArrayList(presented.values)) {
-            if (held.spec.node in desiredSet) continue
+            val again = specs[held.spec.node]?.takeIf { it.reopened }
+            if (again == null && held.spec.node in desiredSet) continue
+            again?.reopened = false
             // Android posts onDismiss after this batch has already cleared the field.
             if (FIELD_COMMANDS && activityActive &&
                 commands?.blursField(
@@ -577,6 +626,9 @@ internal class ExactDialogHost(
                 if (held == null) {
                     present(spec, darkMode, preservedRestore?.get(id))
                 } else {
+                    if (DIALOG_BACKDROPS && held.sheetBackdrop != null && held.spec.backdrop != spec.backdrop) {
+                        held.dialog.window?.dim(held.lastDimAmount, spec)
+                    }
                     held.spec = spec
                     if (held.isAlert) {
                         updateAlert(held, spec, darkMode)
@@ -676,27 +728,39 @@ internal class ExactDialogHost(
         return PreservedRestore(parentDialogId, restoreField, restoreAx)
     }
 
+    /** The release of Back or Escape. */
+    private fun goBack(record: PresentedDialog, event: KeyEvent) {
+        if (event.action != KeyEvent.ACTION_UP || event.isCanceled || event.repeatCount != 0 ||
+            hostPaused || awaitingRecoverySync || presented[record.spec.node] !== record
+        ) return
+        if (!(TEXT_SELECTION && record.sheetCanvas?.let { scene.endSelection(it) } == true) &&
+            record.spec.closedby != 0 &&
+            record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
+        ) {
+            dispatchDismissDialog(record.spec.node, record.spec.generation, light = !record.spec.routed)
+        }
+    }
+
     internal fun attachBackAndShowListeners(dialog: Dialog, record: PresentedDialog) {
+        var escaping = false
         dialog.setOnKeyListener { _, keyCode, event ->
-            if (keyCode == KeyEvent.KEYCODE_BACK) {
-                if (event.action == KeyEvent.ACTION_UP &&
-                    !event.isCanceled &&
-                    event.repeatCount == 0 &&
-                    !hostPaused &&
-                    !awaitingRecoverySync &&
-                    presented[record.spec.node] === record
-                ) {
-                    if (!(TEXT_SELECTION && record.sheetCanvas?.let { scene.endSelection(it) } == true) &&
-                        record.spec.closedby != 0 &&
-                        record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
-                    ) {
-                        dispatchDismissDialog(record.spec.node, record.spec.generation, light = !record.spec.routed)
+            if (KEY_SURFACES) scene.releaseKey(event)
+            when {
+                keyCode == KeyEvent.KEYCODE_BACK -> goBack(record, event)
+                SHORTCUTS && scene.pressShortcut(dialog.window!!, event, this, onPress) -> {}
+                keyCode != KeyEvent.KEYCODE_ESCAPE -> return@setOnKeyListener false
+                else -> {
+                    // The focused view hears Escape first. The dialog closes only if that view left the press.
+                    val used = dialog.window!!.superDispatchKeyEvent(event)
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        if (event.repeatCount == 0) escaping = !used && event.hasNoModifiers()
+                    } else if (escaping) {
+                        escaping = false
+                        goBack(record, event)
                     }
                 }
-                true
-            } else {
-                false
             }
+            true
         }
         // Register API 33+ OnBackInvokedCallback inside OnShowListener (after Dialog.onStart) so
         // it sits LIFO-top over Android's default dialog back callback. API 34+ sheets and centered
@@ -707,6 +771,8 @@ internal class ExactDialogHost(
             }
             if (presented[record.spec.node] === record) {
                 notifyAllSurfaceActivity()
+                // Android spends the first arrow key on giving a window the focus.
+                if (SHORTCUTS && dialog.currentFocus == null) record.sheetCanvas?.requestFocus()
             }
         }
     }
@@ -846,6 +912,9 @@ internal class ExactDialogHost(
         lp.setSheetHeight(clamped, card.paddingBottom)
         card.layoutParams = lp
         record.lastCardH = clamped
+        if (FULL_SIZE_SHEETS && record.spec.fullSize) {
+            scene.nodes[record.spec.node]?.let { paintCard(record, record.spec, it, lastDarkMode, card.density) }
+        }
     }
 
     private fun presentSheet(spec: DialogSpec, darkMode: Boolean, preserved: PreservedRestore? = null) {
@@ -855,13 +924,18 @@ internal class ExactDialogHost(
         dialog.setCancelable(false)
         dialog.setCanceledOnTouchOutside(false)
 
-        val backdrop = FrameLayout(activity).apply {
+        val backdrop = (if (spec.popover) FrameLayout(activity) else KeyboardBackdrop(activity)).apply {
             if (spec.kind == 1) clipToPadding = false
         }
         val detentState = if (spec.kind == 1) SheetDetentState() else null
         var recordRef: PresentedDialog? = null
         // Layout and inset changes update this height before the next drag sample.
         val availableHeight = { recordRef?.lastAvailH ?: 1 }
+        val stops = {
+            val r = recordRef
+            detentState?.resolveStopsPx(r?.let(::contentHeightDp) ?: 0f, availableHeight(), density, r?.reach ?: 0)
+                ?: IntArray(0)
+        }
         val card = SheetCardLayout(
             context = activity,
             detentState = detentState,
@@ -874,11 +948,12 @@ internal class ExactDialogHost(
                     r.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
             },
             isBlockedByPredictiveBack = { recordRef?.predictiveBack?.blocksInteraction == true },
-            resolveStopsPx = {
-                val content = recordRef?.let(::contentHeightDp) ?: 0f
-                detentState?.resolveStopsPx(content, availableHeight(), density) ?: IntArray(0)
+            resolveStopsPx = stops,
+            availableHeightPx = if (FULL_SIZE_SHEETS) {
+                { maxOf(availableHeight(), stops().lastOrNull() ?: 1) }
+            } else {
+                availableHeight
             },
-            availableHeightPx = availableHeight,
             onApplyHeightPx = { hPx -> recordRef?.let { applySheetCardHeight(it, hPx) } },
             onDragDismiss = {
                 val r = recordRef
@@ -890,12 +965,16 @@ internal class ExactDialogHost(
                     }
                 }
             },
+            gradients = scene.gradients,
         )
         card.clipToOutline = true
         lateinit var sheetCanvas: ExactCanvasView
         lateinit var sheetFields: ExactFieldHost
         val isOwnSurfaceActive: () -> Boolean = {
             activityActive && recordRef.let { it != null && presented[it.spec.node] === it && isTopmostDialog(it.spec.node) }
+        }
+        val isOwnSurfaceExposed: () -> Boolean = {
+            activityActive && recordRef.let { it != null && presented[it.spec.node] === it && isExposed(it.spec.node) }
         }
         val recreatedSameSheet = preserved != null && !preserved.wasAlert && preserved.generation == spec.generation
         var sheetNativeViews: NativeViewHostSlot? = null
@@ -917,15 +996,15 @@ internal class ExactDialogHost(
                 onSheetLocalScroll()
             },
         ).apply {
-            isDarkMode = darkMode
+            isDarkMode = spec.panelDark ?: darkMode
             renderRootOverride = spec.node
-            if (PRESS_DETAIL) pressViewport = hostCanvas()
+            if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS || PINCHES) pressViewport = hostCanvas()
             if (recreatedSameSheet) {
                 importAccessibilityLiveState(preserved!!.ownLiveState)
             } else {
                 enableImmediateLiveAnnouncements()
             }
-            isAnnouncementSurfaceActive = isOwnSurfaceActive
+            isAnnouncementSurfaceActive = isOwnSurfaceExposed
         }
         sheetFields = onCreateSheetFieldHost(card.content, sheetCanvas, isOwnSurfaceActive)
 
@@ -945,7 +1024,7 @@ internal class ExactDialogHost(
         )
         recordRef = record
         record.sheetBackdrop?.setOnApplyWindowInsetsListener { v, insets ->
-            val sys = insets.sheetInsets()
+            val sys = insets.sheetInsets(cutout = FULL_SIZE_SHEETS && record.fillsCutout)
             v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
             // On API 29 the decor consumes stable insets before dispatch to the backdrop.
             val bars = if (Build.VERSION.SDK_INT < 30) v.rootWindowInsets ?: insets else insets
@@ -1010,18 +1089,17 @@ internal class ExactDialogHost(
             win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             win.attributes = win.attributes.apply { configureSheet(Build.VERSION.SDK_INT) }
             win.applyEdgeToEdge(Color.TRANSPARENT)
-            // Three-button navigation can still tint the bar from the dialog theme.
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= 35) win.navigationBarColor = Color.TRANSPARENT
-            win.setDimAmount(DEFAULT_SHEET_DIM)
+            if (DIALOG_BACKDROPS) win.dim(DEFAULT_SHEET_DIM, spec) else win.setDimAmount(DEFAULT_SHEET_DIM)
         }
-        record.sheetBackdrop?.setOnClickListener {
-            if (presented[record.spec.node] === record &&
+        // A press beside the sheet closes it. TalkBack passes the texts inside a clickable layout by.
+        record.sheetBackdrop?.setOnTouchListener { _, event ->
+            val closes = presented[record.spec.node] === record &&
                 record.spec.closedby == 2 &&
                 record.predictiveBack?.phase != SheetPredictiveBackState.Phase.COMMITTING
-            ) {
+            if (closes && event.actionMasked == MotionEvent.ACTION_UP) {
                 dispatchDismissDialog(record.spec.node, record.spec.generation)
             }
+            closes
         }
         attachBackAndShowListeners(dialog, record)
         dialog.setOnCancelListener {
@@ -1053,12 +1131,15 @@ internal class ExactDialogHost(
             }
             if (recreatedSameSheet && detentState != null) {
                 spec.syncSheet(detentState)
+                // The person may have moved the sheet since the route asked.
+                if (ROUTE_SHEETS) detentState.follow(spec.stop, spec.request)
                 detentState.selectIndex(detentState.detents.indexOf(preserved!!.ownSelectedDetent))
             }
             presented[spec.node] = record
             sheetCanvas.applyAuthoredScroll()
             updateSheet(record, spec, darkMode, density)
             dialog.show()
+            if (WINDOW_REQUESTS) dialog.context.secureNewWindow()
             if (recreatedSameSheet) {
                 preserved!!.ownFieldFocus?.let { sheetFields.restoreFocusIfLive(it) }
                 if (preserved.ownAxFocus != 0L) {
@@ -1091,14 +1172,46 @@ internal class ExactDialogHost(
         density: Float = activity.resources.displayMetrics.density,
         publication: Boolean = true,
     ) {
+        updateCard(record, spec, darkMode, density)
+        record.sheetCanvas?.let { cv ->
+            cv.renderRootOverride = spec.node
+            cv.syncGesturesFromScene()
+        }
+        record.sheetFieldHost?.sync(darkMode)
+        val pb = record.predictiveBack
+        if (pb != null) {
+            if (spec.closedby == 0) {
+                invalidateSheetBack(record)
+            } else if (pb.isActive) {
+                applySheetPredictiveBackFrame(record)
+            }
+        }
+        if (EXACT_NATIVE_VIEWS_ENABLED) record.sheetNativeViewHost?.syncNativeViewHost(failClosed = publication)
+    }
+
+    /** The box around a sheet's canvas: its size, colours, grabber and system bars. */
+    private fun updateCard(
+        record: PresentedDialog,
+        spec: DialogSpec,
+        darkMode: Boolean,
+        density: Float = activity.resources.displayMetrics.density,
+    ) {
         val backdrop = record.sheetBackdrop
-        backdrop?.isClickable = spec.closedby == 2
         val node = scene.nodes[spec.node]
         val card = record.sheetCard
         if (card != null && node != null) {
+            val panelDark = spec.panelDark ?: darkMode
+            record.sheetCanvas?.isDarkMode = panelDark
             val (availW, availH) = resolveSheetAvailSize(activity, backdrop, record.backdropInsetsApplied)
             record.lastAvailW = availW
             record.lastAvailH = availH
+            if (FULL_SIZE_SHEETS) {
+                record.reach = if (spec.fullSize) backdrop?.paddingTop ?: 0 else 0
+                if (record.fillsCutout != spec.fullSize) {
+                    record.fillsCutout = spec.fullSize
+                    record.dialog.window?.fillCutout(spec.fullSize)
+                }
+            }
             val detentState = record.detentState
             val detentsChanged = spec.kind == 1 && detentState != null && spec.syncSheet(detentState)
             if (detentsChanged) {
@@ -1107,20 +1220,26 @@ internal class ExactDialogHost(
             }
             val contentDp = contentHeightDp(record)
             if (ROUTE_SHEETS) detentState?.arrange(contentDp, availH, density)
+            val asked = ROUTE_SHEETS && detentState?.follow(spec.stop, spec.request) == true && record.lastCardH > 0
+            if (asked) {
+                card.cancelDetentAnimation()
+                card.animateToSelectedDetent()
+            }
+            val jumps = detentsChanged && !asked
             val wPx = if (node.width > 0f) ceil(node.width * density).toInt().coerceIn(1, availW) else availW
             val hPx = if (spec.kind == 1 && detentState != null) {
-                detentState.currentHeightPx(contentDp, availH, density)
+                detentState.currentHeightPx(contentDp, availH, density, record.reach)
             } else if (contentDp > 0f) {
                 ceil(contentDp * density).toInt().coerceIn(1, availH)
             } else {
                 (availH * 0.5f).roundToInt().coerceAtLeast(1)
             }
             val gravity = if (spec.kind == 3) Gravity.CENTER else (Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
-            val applyHeight = !card.isDraggingDetent || detentsChanged
-            if (applyHeight && card.shouldCancelAnimatorForTarget(hPx, detentsChanged)) {
+            val applyHeight = !card.isDraggingDetent || jumps
+            if (applyHeight && card.shouldCancelAnimatorForTarget(hPx, jumps)) {
                 card.cancelHeightAnimator()
             }
-            val keepRunningAnim = applyHeight && !detentsChanged && card.isAnimatingToHeight(hPx)
+            val keepRunningAnim = applyHeight && !jumps && card.isAnimatingToHeight(hPx)
             val targetH = if (applyHeight && !keepRunningAnim) hPx else record.lastCardH.coerceAtLeast(1)
             val lp = card.layoutParams as FrameLayout.LayoutParams
             if (wPx != record.lastCardW || targetH != record.lastCardH ||
@@ -1138,64 +1257,73 @@ internal class ExactDialogHost(
             if (spec.kind == 1 && detentState != null) {
                 card.syncGrabber(
                     visible = detentState.grabberVisible,
-                    pillArgb = grabberPillArgb(themeState.onSurfaceArgb(darkMode)),
+                    pillArgb = grabberPillArgb(themeState.onSurfaceArgb(panelDark)),
                     canCycle = detentState.canCycle(contentDp, availH, density),
                     insetPx = detentState.handleInsetPx(contentDp, availH, density),
                 )
             } else {
                 card.syncGrabber(visible = false, pillArgb = 0, canCycle = false)
             }
+            paintCard(record, spec, node, darkMode, density)
+        }
+    }
 
-            val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(darkMode))
-            val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
-                maxOf(node.radiusTL, node.radiusTR) * density
-            } else {
-                20f * density
+    /** The surface of a card, its corners and the icons over it. All follow the top edge of a full-size sheet. */
+    private fun paintCard(record: PresentedDialog, spec: DialogSpec, node: SceneNode, darkMode: Boolean, density: Float) {
+        val card = record.sheetCard ?: return
+        val backdrop = record.sheetBackdrop
+        val fullSize = FULL_SIZE_SHEETS && spec.fullSize
+        val surfaceBg = node.sheetCardColor(themeState.sheetSurfaceArgb(spec.panelDark ?: darkMode))
+        val overlap = if (fullSize) (record.lastCardH - record.lastAvailH).coerceIn(0, record.reach) else 0
+        val topRadiusPx = if (node.radiusTL > 0f || node.radiusTR > 0f) {
+            maxOf(node.radiusTL, node.radiusTR) * density
+        } else if (fullSize) {
+            fullSizeCornerPx(20f * density, record.lastAvailH + record.reach - record.lastCardH)
+        } else {
+            20f * density
+        }
+        if (FULL_SIZE_SHEETS) card.raise(overlap, if (surfaceBg == Color.TRANSPARENT) node.bgColor else Color.TRANSPARENT)
+        val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
+        if (backdrop != null) {
+            val ground = scene.gradients.bottomColor(node.id, surfaceBg)
+            card.syncGradient(node.takeIf { ground != Color.TRANSPARENT && scene.gradients.hasGradient(it.id) })
+            if (ground != record.lastGround) {
+                record.surfaceLuminance = if (ground == Color.TRANSPARENT) null else Color.luminance(ground)
+                record.lastGround = ground
             }
-            val bottomRadiusPx = if (spec.kind == 3) topRadiusPx else 0f
-            if (backdrop != null) {
-                if (surfaceBg != record.lastSurfaceBg) {
-                    record.surfaceLuminance = if (surfaceBg == Color.TRANSPARENT) null else Color.luminance(surfaceBg)
-                }
-                val bars = sheetBars(
-                    record.barInsets, card.paddingBottom, record.surfaceLuminance,
-                    wPx < availW, darkMode, backdrop.isAttachedToWindow, record.lastBars,
+            val narrow = record.lastCardW < record.lastAvailW
+            var lightStatus = darkMode
+            if (FULL_SIZE_SHEETS) {
+                // The sheet has the icons once it is behind more than half of the status bar and hides more than it shows.
+                val top = if (node.bgColor ushr 24 in 128..254) node.bgColor or Color.BLACK else surfaceBg
+                val under = if (!narrow && overlap * 2 > record.reach) scene.gradients.topColor(node.id, top) else Color.TRANSPARENT
+                if (under != Color.TRANSPARENT) lightStatus = needsLightIcons(Color.luminance(under))
+                // The canvas would take the panel's scheme, also where the page is behind the icons.
+                record.sheetCanvas?.let { scene.suitStatus(it, lightStatus.takeIf { fullSize }) }
+            }
+            val bars = sheetBars(
+                record.barInsets, card.paddingBottom, record.surfaceLuminance,
+                narrow, darkMode, backdrop.isAttachedToWindow, record.lastBars, lightStatus,
+            )
+            if (bars !== record.lastBars) {
+                record.dialog.window?.let { backdrop.applySheetBars(it, bars) }
+                record.lastBars = bars
+            }
+        }
+        if (surfaceBg != record.lastSurfaceBg || topRadiusPx != record.lastTopRadius || bottomRadiusPx != record.lastBottomRadius) {
+            card.background = GradientDrawable().apply {
+                setColor(surfaceBg)
+                cornerRadii = floatArrayOf(
+                    topRadiusPx, topRadiusPx,
+                    topRadiusPx, topRadiusPx,
+                    bottomRadiusPx, bottomRadiusPx,
+                    bottomRadiusPx, bottomRadiusPx,
                 )
-                if (bars !== record.lastBars) {
-                    record.dialog.window?.let { backdrop.applySheetBars(it, bars) }
-                    record.lastBars = bars
-                }
             }
-            if (surfaceBg != record.lastSurfaceBg || topRadiusPx != record.lastTopRadius || bottomRadiusPx != record.lastBottomRadius) {
-                card.background = GradientDrawable().apply {
-                    setColor(surfaceBg)
-                    cornerRadii = floatArrayOf(
-                        topRadiusPx, topRadiusPx,
-                        topRadiusPx, topRadiusPx,
-                        bottomRadiusPx, bottomRadiusPx,
-                        bottomRadiusPx, bottomRadiusPx,
-                    )
-                }
-                record.lastSurfaceBg = surfaceBg
-                record.lastTopRadius = topRadiusPx
-                record.lastBottomRadius = bottomRadiusPx
-            }
+            record.lastSurfaceBg = surfaceBg
+            record.lastTopRadius = topRadiusPx
+            record.lastBottomRadius = bottomRadiusPx
         }
-        record.sheetCanvas?.let { cv ->
-            cv.isDarkMode = darkMode
-            cv.renderRootOverride = spec.node
-            cv.syncGesturesFromScene()
-        }
-        record.sheetFieldHost?.sync(darkMode)
-        val pb = record.predictiveBack
-        if (pb != null) {
-            if (spec.closedby == 0) {
-                invalidateSheetBack(record)
-            } else if (pb.isActive) {
-                applySheetPredictiveBackFrame(record)
-            }
-        }
-        if (EXACT_NATIVE_VIEWS_ENABLED) record.sheetNativeViewHost?.syncNativeViewHost(failClosed = publication)
     }
 
     private fun dismissProgrammatically(id: Int) {
@@ -1218,6 +1346,11 @@ internal class ExactDialogHost(
         // ensuring ExactNativeInstance.destroy() precedes ExactModule.destroy() and sheet recreation.
         held.destroyNativeViews()
         if (held.dialog.isShowing) {
+            // Android 10 and 11 leave the keyboard open. Without its window it cannot be closed any more.
+            if (!held.replacedByRecreation) held.dialog.window?.let {
+                activity.getSystemService(InputMethodManager::class.java)
+                    ?.hideSoftInputFromWindow(it.decorView.windowToken, 0)
+            }
             try {
                 held.dialog.dismiss()
             } catch (_: Throwable) {

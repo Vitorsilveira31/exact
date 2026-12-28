@@ -6,18 +6,18 @@
 //! words: drop the width (a block or a stretched flex item fills its parent), or say
 //! `box-sizing="border-box"`. Only what is certain is named. The width is exactly `100%` (a
 //! smaller percentage may fit); the box is a container, a button its rows draw (a native
-//! button's box is `border-box`) or a link in a column (elsewhere a link is inline on the
-//! web and takes no width); its parent takes the percentage of its own content (the window,
+//! button's box is `border-box`), a text field or a link in a column (elsewhere a link is
+//! inline on the web and takes no width); its parent takes the percentage of its own content (the window,
 //! a block, or a column: a row's items shrink to fit, a grid's resolve against a cell); a
 //! padding or border that is written with a positive size. A
 //! computed value, a `class` the compiler would have to look through for an unnamed style,
 //! a positioned box, or a `box-sizing` written either way is the benefit of the doubt.
 
-use super::BOXES;
+use super::{calls::Calls, BOXES};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Style lookup table built once per view walk when a file declares enough styles
 /// that linear scanning would dominate.
@@ -113,13 +113,13 @@ fn resolve_attrs<'a>(attrs: &'a [Attr], styles: &StyleIndex<'a>) -> Option<Resol
 }
 
 /// How the containing box lays out the children the walk gives it.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Parent {
     /// The window or a block: a child's percentage width is of this box's content.
     Block,
     /// A column, whose percentage is the same and whose items are never inline.
     Column,
-    /// Anything else, or nothing known: a row, a grid, a component's slot.
+    /// Anything else, or nothing known: a row, a grid, a call that nothing reads.
     Other,
 }
 
@@ -132,7 +132,7 @@ fn container(tag: &str) -> bool {
 /// The rows a node is drawn with: its `class`'s style rows, then its own,
 /// which win by coming last. `None` when the class is a choice or names no
 /// style the file declares, which the walk cannot see through.
-pub(super) fn rows<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<Vec<&'a Attr>> {
+pub(crate) fn rows<'a>(attrs: &'a [Attr], styles: &'a [StyleDecl]) -> Option<Vec<&'a Attr>> {
     match resolve_attrs(attrs, &StyleIndex::Slice(styles))? {
         ResolvedAttrs::Plain(attrs) => Some(attrs.iter().collect()),
         ResolvedAttrs::Merged(rows) => Some(rows),
@@ -210,6 +210,7 @@ fn length(token: &str) -> Is {
 /// A border's width: a length, drawn only with a line style beside it
 /// (`1px solid …`); `none` or no style draws nothing.
 fn border(value: &str) -> Is {
+    let value = value.to_ascii_lowercase();
     let mut first = None;
     let mut styled = false;
     for t in value.split_whitespace() {
@@ -328,58 +329,106 @@ fn inset_written(rows: AttrSlice<'_>) -> bool {
 }
 
 /// `lower-width-padding` over the whole view.
-pub(super) fn width_padding(view: &[Node], styles: &StyleIndex<'_>, out: &mut Vec<LowerError>) {
-    let mut seen = BTreeSet::new();
-    walk(view, Parent::Block, false, styles, &mut seen, out);
-}
-
-fn walk(
-    nodes: &[Node],
-    parent: Parent,
-    in_list: bool,
-    styles: &StyleIndex<'_>,
-    seen: &mut BTreeSet<(u32, u32, u32, u32)>,
+pub(super) fn width_padding<'a>(
+    view: &'a [Node],
+    styles: &'a StyleIndex<'a>,
+    calls: &'a Calls<'a>,
     out: &mut Vec<LowerError>,
 ) {
-    for node in nodes {
-        match node {
-            Node::Element {
-                tag,
-                attrs,
-                children,
-                span,
-                ..
-            } => {
-                let Some(resolved) = resolve_attrs(attrs, styles) else {
-                    walk(children, Parent::Other, in_list, styles, seen, out);
-                    continue;
-                };
-                let all = resolved.as_slice();
-                let sized = match tag.as_str() {
-                    "button" => drawn(all),
-                    "link" => parent == Parent::Column,
-                    tag => container(tag),
-                };
-                if parent != Parent::Other && sized && wide(all) {
-                    flag(*span, seen, out);
-                }
-                walk(
+    let mut padding = Padding {
+        styles,
+        calls,
+        slots: BTreeMap::new(),
+        seen: BTreeSet::new(),
+        out,
+    };
+    padding.walk(view, (Parent::Block, false), &mut BTreeSet::new());
+}
+
+/// How the parent lays out some nodes, and whether they are in a `list`.
+type Around = (Parent, bool);
+
+struct Padding<'a, 'o> {
+    styles: &'a StyleIndex<'a>,
+    calls: &'a Calls<'a>,
+    /// What is around the `children` in a body or a fill, by its first node and what is around
+    /// that. Each is walked once, however many calls lead to it.
+    slots: BTreeMap<(*const Node, Around), BTreeSet<Around>>,
+    seen: BTreeSet<(u32, u32, u32, u32)>,
+    out: &'o mut Vec<LowerError>,
+}
+
+impl<'a> Padding<'a, '_> {
+    fn region(&mut self, nodes: &'a [Node], around: Around) -> BTreeSet<Around> {
+        let key = (nodes.as_ptr(), around);
+        if nodes.is_empty() {
+            return BTreeSet::new();
+        }
+        if let Some(known) = self.slots.get(&key) {
+            return known.clone();
+        }
+        let mut slots = BTreeSet::new();
+        self.walk(nodes, around, &mut slots);
+        self.slots.insert(key, slots.clone());
+        slots
+    }
+
+    /// Adds what is around each `children` among `nodes` to `slots`.
+    fn walk(&mut self, nodes: &'a [Node], around: Around, slots: &mut BTreeSet<Around>) {
+        let (parent, in_list) = around;
+        for node in nodes {
+            match node {
+                Node::Element {
+                    tag,
+                    attrs,
                     children,
-                    parent_of(tag, all, in_list),
-                    in_list || tag == "list",
-                    styles,
-                    seen,
-                    out,
-                );
-            }
-            Node::Use { children, .. } => walk(children, Parent::Other, in_list, styles, seen, out),
-            node => {
-                for list in node.child_lists() {
-                    walk(list, parent, in_list, styles, seen, out);
+                    span,
+                    ..
+                } => {
+                    let Some(resolved) = resolve_attrs(attrs, self.styles) else {
+                        self.walk(children, (Parent::Other, in_list), slots);
+                        continue;
+                    };
+                    let all = resolved.as_slice();
+                    let sized = match tag.as_str() {
+                        "button" => drawn(all),
+                        "link" => parent == Parent::Column,
+                        "input" | "textarea" => text_field(tag, attrs),
+                        tag => container(tag),
+                    };
+                    if parent != Parent::Other && sized && wide(all) {
+                        flag(tag, *span, &mut self.seen, self.out);
+                    }
+                    let inside = (parent_of(tag, all, in_list), in_list || tag == "list");
+                    self.walk(children, inside, slots);
+                }
+                Node::Children { .. } => {
+                    slots.insert(around);
+                }
+                Node::Use { children, .. } => match self.calls.read(node) {
+                    Some((component, fill)) => {
+                        for around in self.region(&component.view, around) {
+                            slots.extend(self.region(fill, around));
+                        }
+                    }
+                    None => self.walk(children, (Parent::Other, in_list), slots),
+                },
+                node => {
+                    for list in node.child_lists() {
+                        self.walk(list, around, slots);
+                    }
                 }
             }
         }
     }
+}
+
+/// Whether an `input` or a `textarea` is a field whose `box-sizing` is `content-box` on every
+/// host. Browsers size a search field by its border box.
+fn text_field(tag: &str, attrs: &[Attr]) -> bool {
+    contract_syntax::input_control(tag, attrs).is_none()
+        && (attrs.iter().filter(|a| a.name == "type"))
+            .all(|a| matches!(&a.value, Expr::Str(kind, _) if kind != "search"))
 }
 
 /// Whether a button is certainly the author's own box, by `appearance` or by a row that no
@@ -431,34 +480,50 @@ fn shown(rows: AttrSlice<'_>) -> bool {
     )
 }
 
-fn flag(span: Span, seen: &mut BTreeSet<(u32, u32, u32, u32)>, out: &mut Vec<LowerError>) {
+fn flag(
+    tag: &str,
+    span: Span,
+    seen: &mut BTreeSet<(u32, u32, u32, u32)>,
+    out: &mut Vec<LowerError>,
+) {
     // A component used twice is inlined twice: one line for its source.
     if !seen.insert((span.source_id, span.line, span.col, span.end_col)) {
         return;
     }
+    // A field without a width fills a column, but not a block.
+    let repair = match tag {
+        "input" | "textarea" => "say `box-sizing=\"border-box\"`",
+        _ => "drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing=\"border-box\"`",
+    };
     out.push(LowerError {
         id: "lower-width-padding",
-        message: "`width=\"100%\"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing=\"border-box\"`".into(),
+        message: format!("`width=\"100%\"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: {repair}"),
         span,
     });
 }
 
 /// @ref LLP 1116.011 D2.4 — role text grows with accessibility sizes; px widths do not.
-pub(super) fn text_px_width(
-    view: &[Node],
-    styles: &StyleIndex<'_>,
-    lowered: &super::TextStyles,
+pub(super) fn text_px_width<'a>(
+    view: &'a [Node],
+    styles: &'a StyleIndex<'a>,
+    calls: &'a Calls<'a>,
+    lowered: &'a super::TextStyles,
     out: &mut Vec<LowerError>,
 ) {
-    text_widths(
-        view,
-        Some(true),
-        TextContext::default(),
+    let mut texts = Texts {
         styles,
+        calls,
         lowered,
-        &mut BTreeSet::new(),
+        regions: BTreeMap::new(),
+        seen: BTreeSet::new(),
         out,
-    );
+    };
+    let root = TextContext {
+        inherited: Some(true),
+        flex: Some(false),
+        ..Default::default()
+    };
+    texts.walk(view, root, &Slots::new(), &mut Slots::new());
 }
 
 /// `inherit` and `unset` use the CSS parent even where `em` uses a native
@@ -574,13 +639,13 @@ fn known_display(rows: AttrSlice<'_>) -> bool {
 
 /// Whether flex sizes the children's widths. Tag defaults precede the
 /// effective rows; an unknown display or flex direction proves neither axis.
-pub(crate) fn horizontal_flex(
-    defaults: &[(exact_kernel_style::StyleId, &str)],
-    rows: &[Attr],
+pub(crate) fn horizontal_flex<'a>(
+    defaults: &[(exact_kernel_style::StyleId, &'a str)],
+    last: impl Fn(&str) -> Option<&'a Attr>,
 ) -> Option<bool> {
     use exact_kernel_style::StyleId;
-    let word = |name: &str, id: StyleId, initial: &'static str| -> Option<&str> {
-        match rows.iter().rev().find(|a| a.name == name) {
+    let word = |name: &str, id: StyleId, initial: &'static str| -> Option<&'a str> {
+        match last(name) {
             Some(Attr {
                 value: Expr::Str(s, _),
                 ..
@@ -616,6 +681,15 @@ pub(crate) fn horizontal_flex(
         }
     }
     None
+}
+
+/// [`horizontal_flex`] of the element that a call or a fill stands in, by its rows as written.
+/// The rows of a list can stand in cards and swipe scrollers, which are not known here.
+fn flex_around(tag: &str, rows: AttrSlice<'_>) -> Option<bool> {
+    if matches!(tag, "list" | "section") {
+        return None;
+    }
+    horizontal_flex(crate::tags::tag(tag)?.fixed_styles, |name| rows.last(name))
 }
 
 /// A row item can shrink from its width, but cannot grow past it with a
@@ -681,156 +755,226 @@ fn proven_width<'a>(
             ceiling = (n, minimum);
         }
     }
-    (ceiling.0.is_finite() && ceiling.0 > 0.0 && ceiling.1.written).then_some(ceiling.1)
+    // A box one pixel wide holds text for a screen reader alone.
+    (ceiling.0 > 1.0 && ceiling.0 < PHONE_WIDTH && ceiling.1.written).then_some(ceiling.1)
 }
 
-#[derive(Clone, Copy, Default)]
+/// The width that content must fit without scrolling across, which is a small phone's
+/// (WCAG 2.2, success criterion 1.4.10). Text that grows in a wider box wraps as it does there.
+const PHONE_WIDTH: f64 = 320.0;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct TextContext {
+    /// Whether the inherited font scales.
+    inherited: Option<bool>,
     inline: bool,
     svg: bool,
     web_only: bool,
+    /// Whether the element around is a horizontal flex. Lowering does not know it at the root
+    /// of a body or of a fill.
+    flex: Option<bool>,
 }
 
-/// Returns whether this subtree contains text whose known font scales.
-fn text_widths(
-    nodes: &[Node],
-    inherited: Option<bool>,
-    context: TextContext,
-    styles: &StyleIndex<'_>,
-    lowered: &super::TextStyles,
-    seen: &mut BTreeSet<(u32, u32, u32, u32)>,
-    out: &mut Vec<LowerError>,
-) -> bool {
-    let mut scales = false;
-    for node in nodes {
-        scales |= match node {
-            Node::Element {
-                tag,
-                attrs,
-                positional,
-                children,
-                span,
-                instance,
-            } => {
-                let svg = context.svg || tag == "svg";
-                if svg
-                    && matches!(
-                        tag.as_str(),
-                        "defs" | "symbol" | "clipPath" | "mask" | "pattern" | "marker"
-                    )
-                {
-                    continue;
-                }
-                let resolved = resolve_attrs(attrs, styles);
-                let known_class = resolved.is_some();
-                let fallback: Vec<&Attr>;
-                let all = match &resolved {
-                    Some(r) => r.as_slice(),
-                    None => {
-                        fallback = attrs.iter().filter(|a| a.name != "class").collect();
-                        AttrSlice::Refs(&fallback)
-                    }
-                };
-                let effective = lowered.get(&(*span, *instance, tag.clone()));
-                let layout = match effective {
-                    Some(Some(style)) => AttrSlice::Direct(&style.layout),
-                    _ => all,
-                };
-                if matches!(effective, Some(None))
-                    || layout
-                        .last("display")
-                        .is_some_and(|a| literal_word(a, &["none"]))
-                {
-                    continue;
-                }
-                let heading = tag == "text"
-                    && matches!(all.last("role").map(|a| &a.value), Some(Expr::Str(v, _)) if v == "heading");
-                let field = matches!(tag.as_str(), "input" | "textarea")
-                    && contract_syntax::input_control(tag, attrs).is_none();
-                let base = if (tag == "button" || field) && !context.web_only {
-                    match effective.and_then(|s| s.as_ref()).and_then(|s| s.native) {
-                        Some(true) if known_class => Some(true),
-                        Some(false) if known_class => inherited,
-                        _ => None,
-                    }
-                } else {
-                    inherited
-                };
-                let default = if !known_class {
-                    None
-                } else if heading {
-                    Some(true)
-                } else {
-                    base
-                };
-                let font_row = match effective {
-                    Some(Some(style)) => style.font.as_ref(),
-                    _ => all.find_last(|a| matches!(a.name.as_str(), "font" | "font-size")),
-                };
-                let font = if matches!(effective, Some(None)) {
-                    None
-                } else {
-                    scaling_font(font_row, inherited, base, default)
-                };
-                let child_context = TextContext {
-                    inline: !svg && tag == "text",
-                    svg: svg && tag != "foreignObject",
-                    web_only: context.web_only || tag == "foreignObject",
-                };
-                let child_scales =
-                    text_widths(children, font, child_context, styles, lowered, seen, out);
-                if svg {
-                    continue;
-                }
-                let text = positional
-                    .first()
-                    .or_else(|| all.last("text").map(|a| &a.value));
-                let text_scales = if tag == "text" && text.is_some() {
-                    font == Some(true) && !matches!(text, Some(Expr::Str(s, _)) if s.is_empty())
-                } else {
-                    (field && font == Some(true)) || child_scales
-                };
-                let parent_axis = effective
-                    .and_then(|style| style.as_ref())
-                    .and_then(|style| style.parent_horizontal_flex);
-                if let Some(bound) = proven_width(layout, font_row, parent_axis) {
-                    if text_scales
-                        && known_class
-                        && !(tag == "text" && context.inline)
-                        && seen.insert((span.source_id, span.line, span.col, span.end_col))
+type Slots = BTreeSet<TextContext>;
+
+struct Texts<'a, 'o> {
+    styles: &'a StyleIndex<'a>,
+    calls: &'a Calls<'a>,
+    lowered: &'a super::TextStyles,
+    /// What [`Texts::walk`] found in a body or a fill, by its first node, its context and the
+    /// `children` in it that hold text which scales.
+    regions: BTreeMap<(*const Node, TextContext, Slots), (bool, Slots)>,
+    seen: BTreeSet<(u32, u32, u32, u32)>,
+    out: &'o mut Vec<LowerError>,
+}
+
+impl<'a> Texts<'a, '_> {
+    fn region(&mut self, nodes: &'a [Node], context: TextContext, scaled: &Slots) -> (bool, Slots) {
+        if nodes.is_empty() {
+            return Default::default();
+        }
+        let key = (nodes.as_ptr(), context, scaled.clone());
+        if let Some(known) = self.regions.get(&key) {
+            return known.clone();
+        }
+        let mut slots = Slots::new();
+        let scales = self.walk(nodes, context, scaled, &mut slots);
+        self.regions.insert(key, (scales, slots.clone()));
+        (scales, slots)
+    }
+
+    /// A body, with the fill of the call at each of its `children`.
+    fn call(
+        &mut self,
+        body: &'a [Node],
+        fill: &'a [Node],
+        context: TextContext,
+        scaled: &Slots,
+        slots: &mut Slots,
+    ) -> bool {
+        let (scales, places) = self.region(body, context, &Slots::new());
+        let filled: Slots = (places.into_iter())
+            .filter(|place| {
+                let (scales, outer) = self.region(fill, *place, scaled);
+                slots.extend(outer);
+                scales
+            })
+            .collect();
+        // A box in the body can bound the text of the fill.
+        if filled.is_empty() {
+            scales
+        } else {
+            self.region(body, context, &filled).0
+        }
+    }
+
+    /// Returns whether `nodes` contain text whose known font scales. `scaled` says at which
+    /// `children` they do, and each of those is added to `slots`.
+    fn walk(
+        &mut self,
+        nodes: &'a [Node],
+        context: TextContext,
+        scaled: &Slots,
+        slots: &mut Slots,
+    ) -> bool {
+        let inherited = context.inherited;
+        let mut scales = false;
+        for node in nodes {
+            scales |= match node {
+                Node::Element {
+                    tag,
+                    attrs,
+                    positional,
+                    children,
+                    span,
+                    instance,
+                } => {
+                    let svg = context.svg || tag == "svg";
+                    if svg
+                        && matches!(
+                            tag.as_str(),
+                            "defs" | "symbol" | "clipPath" | "mask" | "pattern" | "marker"
+                        )
                     {
-                        out.push(LowerError {
+                        continue;
+                    }
+                    let resolved = resolve_attrs(attrs, self.styles);
+                    let known_class = resolved.is_some();
+                    let fallback: Vec<&Attr>;
+                    let all = match &resolved {
+                        Some(r) => r.as_slice(),
+                        None => {
+                            fallback = attrs.iter().filter(|a| a.name != "class").collect();
+                            AttrSlice::Refs(&fallback)
+                        }
+                    };
+                    let effective = self.lowered.get(&(*span, *instance, tag.clone()));
+                    let layout = match effective {
+                        Some(Some(style)) => AttrSlice::Direct(&style.layout),
+                        _ => all,
+                    };
+                    if matches!(effective, Some(None))
+                        || layout
+                            .last("display")
+                            .is_some_and(|a| literal_word(a, &["none"]))
+                    {
+                        continue;
+                    }
+                    let heading = tag == "text"
+                        && matches!(all.last("role").map(|a| &a.value), Some(Expr::Str(v, _)) if v == "heading");
+                    let field = matches!(tag.as_str(), "input" | "textarea")
+                        && contract_syntax::input_control(tag, attrs).is_none();
+                    let base = if (tag == "button" || field) && !context.web_only {
+                        match effective.and_then(|s| s.as_ref()).and_then(|s| s.native) {
+                            Some(true) if known_class => Some(true),
+                            Some(false) if known_class => inherited,
+                            None if known_class && drawn(all) => inherited,
+                            _ => None,
+                        }
+                    } else {
+                        inherited
+                    };
+                    let default = if !known_class {
+                        None
+                    } else if heading {
+                        Some(true)
+                    } else {
+                        base
+                    };
+                    let font_row = match effective {
+                        Some(Some(style)) => style.font.as_ref(),
+                        _ => all.find_last(|a| matches!(a.name.as_str(), "font" | "font-size")),
+                    };
+                    let font = if matches!(effective, Some(None)) {
+                        None
+                    } else {
+                        scaling_font(font_row, inherited, base, default)
+                    };
+                    let child_context = TextContext {
+                        inherited: font,
+                        flex: known_class.then(|| flex_around(tag, layout)).flatten(),
+                        inline: !svg && tag == "text",
+                        svg: svg && tag != "foreignObject",
+                        web_only: context.web_only || tag == "foreignObject",
+                    };
+                    let child_scales = self.walk(children, child_context, scaled, slots);
+                    if svg {
+                        continue;
+                    }
+                    let text = positional
+                        .first()
+                        .or_else(|| all.last("text").map(|a| &a.value));
+                    let text_scales = if tag == "text" && text.is_some() {
+                        font == Some(true) && !matches!(text, Some(Expr::Str(s, _)) if s.is_empty())
+                    } else {
+                        (field && font == Some(true)) || child_scales
+                    };
+                    let parent_axis = effective
+                        .and_then(|s| s.as_ref())
+                        .and_then(|s| s.parent_horizontal_flex)
+                        .or(context.flex);
+                    if let Some(bound) = proven_width(layout, font_row, parent_axis) {
+                        if text_scales
+                            && known_class
+                            && !(tag == "text" && context.inline)
+                            && self
+                                .seen
+                                .insert((span.source_id, span.line, span.col, span.end_col))
+                        {
+                            self.out.push(LowerError {
                             id: "lower-text-px-width",
                             message: format!("this box's absolute `{}` keeps its width bounded while its text can grow at accessibility sizes and may overrun it: express the width and its bounds in `rem` (for example, `{}=\"3rem\"`) so they follow the root font, or let the content determine the width. Native Apple controls use the Apple control font, which can scale with Dynamic Type; web controls inherit, and Linux control defaults are fixed", bound.name, bound.name),
                             span: *span,
                         });
+                        }
                     }
+                    text_scales
+                        && known_class
+                        && known_display(layout)
+                        && in_flow(layout)
+                        && tag != "dialog"
+                        && layout.last("popover").is_none()
                 }
-                text_scales
-                    && known_class
-                    && known_display(layout)
-                    && in_flow(layout)
-                    && tag != "dialog"
-                    && layout.last("popover").is_none()
-            }
-            Node::Use { children, .. } => text_widths(
-                children,
-                None,
-                TextContext::default(),
-                styles,
-                lowered,
-                seen,
-                out,
-            ),
-            // Every list is walked, so not `any`.
-            node => {
-                let mut yes = false;
-                for list in node.child_lists() {
-                    yes |= text_widths(list, inherited, context, styles, lowered, seen, out);
+                Node::Children { .. } => {
+                    slots.insert(context);
+                    scaled.contains(&context)
                 }
-                yes
-            }
-        };
+                Node::Use { children, .. } => match self.calls.read(node) {
+                    Some((component, fill)) => {
+                        self.call(&component.view, fill, context, scaled, slots)
+                    }
+                    None => self.walk(children, TextContext::default(), scaled, slots),
+                },
+                // Every list is walked, so not `any`.
+                node => {
+                    let mut yes = false;
+                    for list in node.child_lists() {
+                        yes |= self.walk(list, context, scaled, slots);
+                    }
+                    yes
+                }
+            };
+        }
+        scales
     }
-    scales
 }

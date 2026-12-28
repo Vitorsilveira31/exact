@@ -126,7 +126,7 @@ fn wheel_preserves_phases_units_modifiers_and_momentum() {
                     Wheel,
                     &format!("1,2,-3.5,4,0,9,{phase},{momentum}"),
                     [0.; 2],
-                    false
+                    [false; 3]
                 ),
                 Some(vec![Value::record(vec![
                     Value::Number(1.),

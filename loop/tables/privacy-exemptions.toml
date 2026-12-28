@@ -36,6 +36,12 @@ line_pattern = 'cli[.]internal'
 reason = "The diagnostic id describes an internal failure."
 
 [[exemption]]
+path = "session/web/tests"
+category = "internal-host"
+line_pattern = 'cli[.]internal'
+reason = "The diagnostic id describes an internal failure."
+
+[[exemption]]
 path = "contract"
 category = "internal-host"
 line_pattern = '\b(?:p|n|shape|self)[.]local\b'
@@ -70,6 +76,18 @@ path = "data/seam"
 category = "internal-host"
 line_pattern = '(?:10[.]0[.]0[.]1|192[.]168[.]1[.]40|wled-a1b2c3[.]local)'
 reason = "Synthetic private network fixtures exercise grant and local-network boundaries."
+
+[[exemption]]
+path = "js/ibex/tests/local_network.rs"
+category = "internal-host"
+line_pattern = '(?:speaker|lamp)[.]local'
+reason = "Synthetic devices exercise what plain HTTP may reach."
+
+[[exemption]]
+path = "session/src/test_driver_tests/script_http_tests.rs"
+category = "internal-host"
+line_pattern = '(?:speaker|lamp)[.]local'
+reason = "Synthetic devices exercise what plain HTTP may reach."
 
 [[exemption]]
 path = "loop/src/checks/tests.rs"

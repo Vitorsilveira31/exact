@@ -352,7 +352,7 @@ fn format_table(rows: &[Vec<&str>]) -> String {
     let mut widths = vec![1usize; cols];
     for row in rows {
         for (i, cell) in row.iter().enumerate() {
-            let plain = exact_markdown::plain(cell);
+            let plain = exact_markdown::plain_cell(cell);
             widths[i] = widths[i].max(plain.trim().chars().count().min(48));
         }
     }
@@ -363,7 +363,7 @@ fn format_table(rows: &[Vec<&str>]) -> String {
                 out.push_str(" │ ");
             }
             let raw = row.get(c_idx).copied().unwrap_or("");
-            let plain = exact_markdown::plain(raw);
+            let plain = exact_markdown::plain_cell(raw);
             let cell = plain.trim();
             let truncated: String = cell.chars().take(*w).collect();
             let pad = w.saturating_sub(truncated.chars().count());

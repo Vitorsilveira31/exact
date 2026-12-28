@@ -525,20 +525,18 @@ impl ChildList {
     }
     #[inline]
     fn push_inner(&mut self, arena: &FragmentArena, child: PlacedChild) {
-        match &mut self.0 {
-            Chunks::Empty { hint } if (*hint as usize) <= INLINE_LIST_CAP => {
-                let mut buf = [ZERO_PLACED; INLINE_LIST_CAP];
-                buf[0] = child;
-                let hint = *hint;
+        if let Chunks::Empty { hint } = self.0 {
+            if usize::from(hint) <= INLINE_LIST_CAP {
                 self.0 = Chunks::Inline {
-                    len: 1,
+                    len: 0,
                     state: INLINE_HELD,
                     hint,
                     arena: Rc::downgrade(&arena.store),
-                    buf,
+                    buf: [ZERO_PLACED; INLINE_LIST_CAP],
                 };
-                return;
             }
+        }
+        match &mut self.0 {
             Chunks::Inline {
                 len,
                 state,
@@ -944,20 +942,17 @@ impl<'a> PlacedChildren<'a> {
 
     #[inline]
     pub fn push_retained(&mut self, child: PlacedChild) {
+        // Written where it stays: a list built with its first child would be copied.
+        if let Chunks::Empty { hint } = self.list.0 {
+            self.list.0 = Chunks::Inline {
+                len: 0,
+                state: INLINE_BORROWED,
+                hint,
+                arena: Weak::new(),
+                buf: [ZERO_PLACED; INLINE_LIST_CAP],
+            };
+        }
         match &mut self.list.0 {
-            Chunks::Empty { hint } => {
-                let mut buf = [ZERO_PLACED; INLINE_LIST_CAP];
-                buf[0] = child;
-                let hint = *hint;
-                self.list.0 = Chunks::Inline {
-                    len: 1,
-                    state: INLINE_BORROWED,
-                    hint,
-                    arena: Weak::new(),
-                    buf,
-                };
-                return;
-            }
             Chunks::Inline { len, buf, .. } if (*len as usize) < INLINE_LIST_CAP => {
                 buf[*len as usize] = child;
                 *len += 1;

@@ -100,6 +100,13 @@ impl Condition {
 }
 
 pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
+    let negated = condition
+        .strip_prefix("(!")
+        .and_then(|test| test.strip_suffix(')'));
+    // A known right side that decides nothing leaves the left side.
+    if yes == "true" && condition == no || yes == "false" && negated == Some(no) {
+        return no.into();
+    }
     // A short-circuit branch keeps its left operand on the stack. Printing
     // that operand twice doubles the script at each link in a chain.
     // Keep the established spelling for a single test. Fold a conjunction
@@ -107,8 +114,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     if condition == no && (no.contains('?') || no.contains("||") || no.contains("&&")) {
         return format!("({no}&&{yes})");
     }
-    let test = condition.strip_suffix(')').unwrap_or_default();
-    if test.strip_prefix("(!") == Some(no) {
+    if negated == Some(no) {
         return format!("({no}||{yes})");
     }
     // $num returns a number or null. Its fallback must stay lazy even for zero.
@@ -118,13 +124,7 @@ pub(crate) fn conditional(condition: &str, yes: &str, no: &str) -> String {
     format!("({condition}?{yes}:{no})")
 }
 
-pub(crate) fn primitive_arity(op: Opcode) -> Option<usize> {
-    match op {
-        Opcode::Neg | Opcode::Not | Opcode::CountScalars => Some(1),
-        Opcode::Eq | Opcode::Ne => Some(2),
-        _ => js_binary_operator(op).map(|_| 2),
-    }
-}
+pub(crate) use exact_plan_analysis::arguments::primitive_arity;
 
 pub(crate) fn primitive(op: Opcode, args: &[impl AsRef<str>], scalar: bool) -> String {
     if matches!(op, Opcode::Eq | Opcode::Ne) {
@@ -315,6 +315,7 @@ pub(crate) fn event_arguments(
 pub(super) fn load_slot(
     plan: &Plan,
     scope: &Scope,
+    code: Code,
     id: u32,
     format_numbers: bool,
 ) -> Checked<Entry> {
@@ -334,7 +335,7 @@ pub(super) fn load_slot(
         id,
         slots(plan)
             .binary_search(&id)
-            .map_err(|_| "unreached state")?,
+            .map_err(|_| crate::bindings::missing::why(plan, id, code))?,
     );
     if scope.gesture
         && crate::control::gesture_values::slots(plan)
@@ -469,15 +470,28 @@ pub(crate) fn page_read(plan: &Plan, op: Opcode, id: u32) -> Option<String> {
     Some(format!("resources[{id}].{field}"))
 }
 
-pub(crate) fn request_expr(plan: &Plan, code: exact_plan::Code) -> Checked<String> {
+fn request_scope(plan: &Plan) -> Scope {
     let page = !plan.resource_pages.is_empty();
-    let scope = super::Scope {
+    Scope {
         page,
         turns: page,
         visit: (!plan.visit_inputs.is_empty()).then_some("p0"),
         ..Default::default()
+    }
+}
+
+pub(crate) fn request_expr(plan: &Plan, code: exact_plan::Code) -> Checked<String> {
+    super::lower(plan, code, &request_scope(plan))
+}
+
+/// Why [`request_expr`] refuses `code`, for a caller that does not need the script. A chain of
+/// derives can double in print at each link, so the search stops at the limit of a probe.
+pub(crate) fn request_refusal(plan: &Plan, code: exact_plan::Code) -> Option<String> {
+    let scope = Scope {
+        budget: Some(Default::default()),
+        ..request_scope(plan)
     };
-    super::lower(plan, code, &scope)
+    super::lower(plan, code, &scope).err()
 }
 
 /// Whether an action with this call can lengthen a stored list, so that each turn starts from
@@ -537,6 +551,10 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         Concat => "$step(a.length+b.length);return a.concat(b)",
         Flat => "$step(a.length);for(const list of a)$step(list.length);return a.flat()",
         Split => "const parts=a.split(b,$left+1);$step(parts.length);return parts.map(p=>p.toWellFormed())",
+        Graphemes => {
+            Helper::Graphemes.require(plan);
+            "const parts=$segments(a);$step(parts.length);return parts"
+        }
         Slice => concat!(
             "if(typeof a==='string')return a.slice(b,c).toWellFormed();",
             "const index=n=>{n=Math.trunc(n)||0;return n<0?Math.max(a.length+n,0):Math.min(n,a.length)};",
@@ -557,7 +575,7 @@ fn counted_list_call(plan: &Plan, f: Stdlib, args: &[Entry], page: bool) -> Chec
         format!("((a,b,c)=>{{{body}}})({args})"),
         matches!(f, Sum | Includes | IndexOf),
     );
-    if page && matches!(f, Concat | Flat | Split) {
+    if page && matches!(f, Concat | Flat | Split | Graphemes) {
         value.js = format!("pageValue({})", value.js);
     }
     Ok(value)
@@ -624,9 +642,14 @@ pub(super) fn call(
         }
     }
     let text = |i: usize| args.get(i)?.value.as_ref()?.as_str();
-    use Stdlib::{At, Concat, First, Flat, Range, Slice, SortBy, Split};
+    use Stdlib::{
+        At, Concat, ElementsFromPoint, First, Flat, Graphemes, Range, Slice, SortBy, Split,
+    };
     let (disposition, helper) = call_form(f, |i| args[i].value.clone());
-    let list = matches!(f, Concat | Flat | Slice | Split | Range | SortBy);
+    let list = matches!(
+        f,
+        Concat | Flat | Slice | Split | Graphemes | Range | SortBy | ElementsFromPoint
+    );
     let (style_type, empty) = match f {
         First | At => (args[0].selected_type(), false),
         Flat | SortBy => (args[0].style_type, args[0].empty),
@@ -684,6 +707,13 @@ pub(super) fn call(
                 ids = format!("{ids}.map(id=>id{authored})");
             }
             Ok(entry(ids, false))
+        }
+        Disposition::Elsewhere(_) if f == Stdlib::ElementFromPoint => Ok(Entry {
+            option: true,
+            ..entry(print("elementFromPoint({0},{1})", &args), false)
+        }),
+        Disposition::Elsewhere(_) if f == ElementsFromPoint => {
+            Ok(entry(print("elementsFromPoint({0},{1})", &args), false))
         }
         Disposition::Elsewhere(_) if f == Stdlib::Params => {
             let names = crate::routes::codec::CodecSpec::from_plan(plan).param_names();

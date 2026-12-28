@@ -1195,6 +1195,46 @@ component App:
     } finally {origin.close();await browser.close();}
   },15000);
 
+  test([engine,mode,'ratechange keeps each speed chosen before the script arrives'].join('/'),async()=>{
+    const source=`component App:
+  state heard = ""
+  state speed = 1.5
+  action record(rate: number):
+    heard = \`\${heard}\${rate};\`
+  action choose(rate: number):
+    speed = rate
+  view:
+    column:
+      video "/sound.wav" controls=true ratechange=record testId="first"
+      video "/sound.wav" controls=true playbackRate=speed ratechange=choose testId="second"
+      video "/sound.wav" playbackRate=1.25 ratechange=record testId="initial"
+      text \`\${heard} at \${speed}\` testId="heard"
+`;
+    const origin=site(publication('media','speed',mode,source),'script');
+    const browser=await observedBrowser(engine),page=await browser.newPage();
+    try {
+      await page.route('**/sound.wav',play);
+      await page.goto(origin.url,{waitUntil:'commit'});
+      await origin.requested;
+      const choose=(id,rate)=>page.getByTestId(id).evaluate((n,rate)=>new Promise(done=>{
+        n.addEventListener('ratechange',()=>done(),{once:true});
+        n.playbackRate=rate;
+      }),rate);
+      await choose('first',1.5);
+      await choose('first',1);
+      await choose('second',2);
+      origin.release();
+      await page.waitForLoadState();
+      // A non-default speed applied at startup queues an event after replay.
+      await page.getByTestId('initial').evaluate(n=>new Promise(done=>{
+        n.addEventListener('volumechange',()=>done(),{once:true});
+        n.muted=!n.muted;
+      }));
+      expect(await page.getByTestId('heard').textContent()).toBe('1.5;1;1.25; at 2');
+      expect(await page.getByTestId('second').evaluate(n=>n.playbackRate)).toBe(2);
+    } finally {origin.close();await browser.close();}
+  },15000);
+
   test([engine,mode,'media events keep their values'].join('/'),async()=>{
     const origin=site(publication('media','values',mode,played),'script');
     const browser=await observedBrowser(engine),page=await browser.newPage();
@@ -1252,7 +1292,7 @@ for (const mode of ['release','development']) {
   test(`fixed nested editors omit structural adoption in ${mode}`, () => {
     const dir = publication('fixed', 'lists', mode, fixed);
     const html = readFileSync(join(dir, 'index.html'), 'utf8');
-    expect(html).not.toMatch(/publishedView|adoptOnce|awaitingSample|first\.previousElementSibling/);
+    expect(html).not.toMatch(/publishedView|adoptOnce|awaitingSample|first\.previousSibling/);
   }, 15000);
   for (const engine of ['chromium','firefox']) for (const [kind, source] of Object.entries(lists)) {
     test(`${engine} ${kind} puts surviving rows before the tail in ${mode}`, async () => {

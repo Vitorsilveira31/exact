@@ -42,22 +42,30 @@ impl CapturedInputs {
             || super::sharing::uses_share(plan)
             || crate::selection::alerts(plan)
             || crate::selection::hrefs(plan)
-            || ["Field", "Range", "Switch"]
+            || ["Color", "Field", "Range", "Stepper", "Switch"]
                 .iter()
                 .any(|kind| crate::selection::native(plan, kind))
             || crate::selection::date_picker(plan, false, false)
             || exact_core_link::plan_uses_native_views(plan)
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
-                Press | Input | Change | Key | Keycapture | Hover | Submit => true,
-                Intersect | Resize | Scrolldragstart | Load | Error | Message => true,
+                Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
+                Accessibilityfocuschange => true,
+                Intersect | Resize | Truncationchange | Scrolldragstart | Scrolldragend | Load
+                | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
     }
 
-    pub fn emit_worlds(self, header: &mut String, swift: &mut String) {
+    pub fn emit_worlds(self, surfaces: bool, header: &mut String, swift: &mut String) {
         let prefix = self.prefix();
+        if surfaces {
+            *header += &format!(
+                "const uint8_t *{prefix}surface_args(void *, uint32_t, uint32_t, size_t *, uint32_t *);\n"
+            );
+            *swift += &format!("let exact_session_surface_args = {prefix}surface_args\n");
+        }
         *header += &format!(
             "bool {prefix}set_surface_record(void *, const uint8_t *, size_t, const uint8_t *, size_t);\n             bool {prefix}take_surface_message(void *, const uint8_t **, size_t *, const uint8_t **, size_t *);\n"
         );
@@ -69,6 +77,13 @@ impl CapturedInputs {
     pub fn session_prefix(captured: Option<Self>, worker: bool) -> &'static str {
         let direct = captured.map_or("exact_session_", Self::prefix);
         super::swift(worker, "exact_worker_", direct)
+    }
+
+    /// The call for a dragged divider, and for a list that the person hides or shows.
+    pub fn emit_split_width(self, header: &mut String, swift: &mut String) {
+        let symbol = format!("{}set_split_width", Self::session_prefix(Some(self), false));
+        *header += &format!("int32_t {symbol}(void *, uint32_t, uint32_t);\n");
+        *swift += &format!("let exact_session_set_split_width = {symbol}\n");
     }
 
     pub fn emit_identifiers(self, header: &mut String, swift: &mut String, worker: bool) {
@@ -95,11 +110,6 @@ impl CapturedInputs {
         let bytes_in = "void *, const uint8_t *, size_t";
         let length_out = "void *, size_t *";
         let ack = "void *, const ExactSceneAcknowledgement *";
-        let geometry = "void *, size_t *, ExactContentOwnerId *";
-        let scroll = |output: &str| format!("void *, uint64_t, uint32_t, {output} *");
-        let owner = "void *, ExactContentOwnerId, const ExactOwnerSample *";
-        let controller_args = format!("{owner}, ExactControllerMargins, const float *");
-        let regions = format!("{controller_args}, const ExactLayoutRegions *");
         let create = super::swift_hooks::in_app_constructor(links.styled);
         let (measure, _) = super::swift_hooks::measurement(links.styled);
         let create_args = format!(
@@ -118,13 +128,7 @@ impl CapturedInputs {
             (navigation && direct, session, "set_search_selection", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "attach_inspector", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
             (navigation, session, "set_sheet_interaction", "int32_t", "void *, uint64_t, ExactContentOwnerId, bool"),
-            (controller, publisher, "update_owner", "int32_t", owner),
-            (navigation, publisher, "update_owner_with_keyboard", "int32_t", &format!("{owner}, float")),
-            (controller, publisher, "update_controller", "int32_t", &controller_args),
             (navigation, session, "set_modal_bounds", "int32_t", "void *, uint32_t, float, float"),
-            (controller && links.native, publisher, "update_controller_native", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t, const ExactReservedRegions *")),
-            (controller && links.native, publisher, "update_controller_chain", "int32_t", &format!("{regions}, const ExactNativeBand *, size_t")),
-            (controller && links.native, publisher, "update_controller_regions", "int32_t", &regions),
             (navigation, session, "target_id", "const uint8_t *", length_out),
             (navigation, session, "sync_auth_fence", "bool", "void *"),
             (navigation, session, "take_window_intent", "uint32_t", "void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *"),
@@ -148,28 +152,12 @@ impl CapturedInputs {
             (links.reports, session, "take_renewed", "void", "void *, void *, void (*)(void *, uint32_t)"),
             (posted, publisher, "native", "bool", "void *, const ExactSceneTarget *, const ExactShownIdentity *, uint32_t, uint64_t, const uint8_t *, size_t, bool *"),
             (direct, session, "native_decision", "bool", "void *, ExactSceneNativeDecision *"),
-            (direct, publisher, "resize_with_insets", "int32_t", "void *, float, float, float, ExactSafeAreaInsets"),
-            (direct, publisher, "resize_with_sample", "int32_t", "void *, const ExactViewportSample *"),
-            (direct, publisher, "keyboard_settled", "int32_t", "void *, float"),
-            (direct, session, "update_view_geometry", "int32_t", "void *, uint64_t, ExactContentOwnerId, const ExactLayoutRegions *, const ExactSafeAreaInsets *"),
-            (direct, session, "update_scroll_geometry", "int32_t", "void *, uint64_t, ExactContentOwnerId, const ExactScrollMeasurement *"),
-            (direct, publisher, "resize_placed", "int32_t", "void *, const ExactViewportSample *, float"),
-            (direct, publisher, "resize_native", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t, const ExactReservedRegions *"),
-            (direct, publisher, "resize_placed_chain", "int32_t", "void *, const ExactViewportSample *, float, const ExactNativeBand *, size_t"),
-            (direct, session, "column_rects", "size_t", "void *, ExactColumnRect *, size_t"),
-            (direct, session, "next_view_geometry", "uint8_t", geometry),
-            (direct, session, "next_scroll_sample", "int32_t", "void *, size_t *, ExactContentOwnerId *, uint8_t *, ExactScrollMeasurement *"),
-            (direct, session, "scroll_terms", "bool", &scroll("ExactScrollTerms")),
-            (direct, session, "scroll_padding", "bool", &scroll("ExactSafeAreaInsets")),
-            (direct, session, "scroll_clearance", "bool", &scroll("ExactScrollClearance")),
-            (direct, session, "navigation_clearance", "bool", &scroll("ExactNavigationClearance")),
             (live_routes, session, "inset_readers", "ExactInsetReaders", "void *"),
             (live_routes, session, "sheet_preferences", "void", "void *, void *, void (*)(void *, uint32_t, bool, double), void (*)(void *, uint32_t, bool, const bool *, const bool *, size_t)"),
             (live_routes, session, "route_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
-            (direct, session, "reads_native_hierarchy", "bool", "void *, bool"),
-            (direct, session, "viewport_cover", "bool", "void *"),
-            (direct, session, "viewport_layout_pass", "uint64_t", "void *"),
+            (live_routes, session, "page_stops", "void", "void *, void *, void (*)(void *, uint32_t, size_t, const char *, double)"),
             (self.clock, session, "live_clock", "bool", "void *, ExactNow"),
+            (self.clock, session, "present_frames", "bool", "void *, double"),
             (self.clock, session, "deadline", "bool", "void *, double, double *, double *, ExactArmedDeadline **"),
             (self.clock, publisher, "wake", "bool", "void *, const ExactArmedDeadline *, double, bool *"),
             (direct && self.shown, session, "alert_target", "bool", "void *, const ExactSceneTarget *"),
@@ -190,6 +178,17 @@ impl CapturedInputs {
             *header += &format!("{result} {symbol}({args});\n");
             *swift += &format!("let exact_{namespace}_{name} = {symbol}\n");
         }
+        super::measured::bind(header, swift, |kind, _| {
+            use super::measured::Measured::*;
+            let (selected, (_, prefix)) = match kind {
+                Page => (controller, publisher),
+                PageKeyboard => (navigation, publisher),
+                PageBars => (controller && links.native, publisher),
+                Window => (direct, publisher),
+                View => (direct, session),
+            };
+            selected.then_some(prefix)
+        });
     }
 }
 
@@ -203,7 +202,7 @@ pub(super) struct DialogEntries {
 pub(super) fn dialog_header(header: &mut String, prefix: &str) {
     header.push_str(&format!(
         "bool {prefix}acknowledge_dialogs(void *, const ExactSceneAcknowledgement *, void *, void (*)(void *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t));\n\
-         void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t);\n"
+         void {prefix}set_presented_dialogs(void *, const uint32_t *, size_t, const void *);\n"
     ));
 }
 
@@ -240,7 +239,10 @@ impl DialogEntries {
             dialog_header(header, prefix);
             *swift += &format!(
                 "let takeDialogCommands = {prefix}acknowledge_dialogs\n\
-                 let publishDialogStack = {prefix}set_presented_dialogs\n"
+                 extension DialogHost {{\n\
+                   func publishDialogStack(_ session: UnsafeMutableRawPointer, _ open: UnsafePointer<UInt32>?, _ count: Int) {{\n\
+                     {prefix}set_presented_dialogs(session, open, count, host?.snapshot?.raw)\n\
+                   }}\n}}\n"
             );
         }
     }
@@ -274,10 +276,13 @@ pub(super) fn add_composition_sources(
     reloadable: bool,
 ) -> bool {
     let marked = reloadable || crate::selection::marked_input(plan);
-    let end = reloadable || crate::selection::composition_end(plan);
+    let composition = reloadable || crate::selection::composition(plan);
+    let start = reloadable || crate::selection::composition_start(plan);
     sources.swift(marked, "swift/MarkedInput");
-    sources.swift(end, "swift/CompositionEnd");
-    marked || end
+    sources.swift(composition, "swift/CompositionEnd");
+    sources.swift(start, "swift/CompositionStart");
+    sources.swift(start, "scene/ComposedDraft");
+    marked || composition
 }
 
 pub(super) fn add_event_sources(
@@ -286,20 +291,30 @@ pub(super) fn add_event_sources(
     fields: bool,
     all_events: bool,
     other_native: bool,
-) {
+) -> bool {
     use exact_plan::EventKind::{Blur, Focus};
     let observe = fields
         && (all_events
             || crate::selection::field_handles(plan, Focus)
             || crate::selection::field_handles(plan, Blur));
     sources.swift(observe, "swift/FieldEvents");
-    sources.swift(
-        observe || other_native || crate::selection::scroll_drag_start(plan),
-        "swift/NativeInput",
-    );
+    let native = observe
+        || other_native
+        || exact_core_plan::scroll_drags(plan)
+        || crate::selection::accessibility_focus(plan);
+    sources.swift(native, "swift/NativeInput");
+    native
 }
 
 impl super::swift_hooks::SwiftHooks {
+    pub(super) fn layout_sources(&self, keyboard: bool, sources: &mut Vec<PathBuf>) {
+        sources.swift(
+            keyboard || self.viewport || self.growing_textarea,
+            "keyboard/LayoutAnimation",
+        );
+        sources.swift(self.growing_textarea, "keyboard/FieldResize");
+    }
+
     pub(crate) fn select_editors(
         &mut self,
         header: bool,
@@ -312,10 +327,11 @@ impl super::swift_hooks::SwiftHooks {
         let search_insets = self.search_field && self.padded_fields;
         let resize = self.resizable_split();
         sources.swift(
-            self.window_host && (self.owner.inspector || resize),
+            self.window_host && (self.owner.inspector || resize || self.hides_panes()),
             "panes/Inspector",
         );
         sources.swift(resize, "panes/SplitResize");
+        sources.swift(self.hides_panes(), "panes/PaneChoice");
         sources.swift(self.header_search, "search/HeaderSearch");
         sources.swift(self.header_search, "search/SearchFont");
         let controls = self.owner.search_controls || self.owner.reloadable;
@@ -326,11 +342,19 @@ impl super::swift_hooks::SwiftHooks {
         sources.swift(scopes, "controls/SearchSegments");
         sources.swift(detail, "search/SearchResults");
         sources.swift(keyboard, "keyboard/KeyboardHost");
+        self.layout_sources(keyboard, sources);
         sources.swift(self.textarea, "swift/TextArea");
         sources.swift(self.decoration_checks, "tool/tests/fields/DecorationChecks");
-        sources.swift(self.field_decorations, "controls/DecoratedTextArea");
+        sources.swift(self.field_decorations, "controls/FieldSpans");
+        sources.swift(self.field_decorations, "controls/DecoratedField");
+        sources.swift(
+            self.field_decorations && self.textarea,
+            "controls/DecoratedTextArea",
+        );
         sources.swift(self.field_atoms, "fonts/FieldAtoms");
         sources.swift(self.field_atoms, "selection/AtomTextArea");
+        sources.swift(self.field_presses, "fonts/FieldPress");
+        sources.swift(self.field_presses, "selection/PressTextArea");
         sources.swift(self.growing_textarea, "swift/GrowingTextArea");
         sources.swift(self.field_selection, "swift/TextAreaSelection");
         sources.swift(self.padded_fields, "swift/InsetTextField");
@@ -343,6 +367,7 @@ impl super::swift_hooks::SwiftHooks {
 pub(super) fn no_header_search(swift: &mut String) {
     swift.push_str(
             "@MainActor @inline(__always) func prepareHeaderSearch(_ host: SessionView, _ scene: Snapshot, _ revision: Revision, _ changed: Bool, _ touched: inout Set<UInt32>, _ gates: inout Set<UInt32>, _ geometry: inout [UInt32]) {}\n\
+             @MainActor @inline(__always) func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }\n\
              @MainActor @inline(__always) func applySearchGate(_ view: UIView, _ scene: Snapshot, _ node: ExactSceneNode) {}\n\
              @MainActor @inline(__always) func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? { nil }\n\
              @MainActor @inline(__always) func nativeSearchField(_ view: UIView?) -> Bool { false }\n\
@@ -360,7 +385,13 @@ pub(super) fn emit_field_entries(
 ) {
     let root = crate::root();
     sources.push(root.join("apple/swift/Field.swift"));
+    sources.swift(true, "keyboard/LeavingField");
     sources.swift(fields.submit, "swift/FieldSubmit");
+    if fields.canvas && fields.commands {
+        sources.swift(true, "swift/FieldFocus");
+        sources.focus(true);
+        super::sharing::emit_drain(None, false, sources, header, swift);
+    }
     let prefix = if let Some(origin) = fields.origin {
         origin
     } else if fields.canvas {
@@ -370,6 +401,7 @@ pub(super) fn emit_field_entries(
             .selected
             .expect("a UIKit field selects the shown-input session");
         sources.swift(fields.commands || fields.autofocus, "swift/FieldFocus");
+        sources.focus(fields.commands || fields.autofocus);
         sources.swift(fields.autofocus, "swift/FieldAutofocus");
         if fields.commands {
             super::sharing::emit_drain(Some(inputs), fields.companion, sources, header, swift);

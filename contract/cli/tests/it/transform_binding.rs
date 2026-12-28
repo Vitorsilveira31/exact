@@ -617,10 +617,8 @@ fn dynamic_transform_values_are_not_rejected_from_their_initial_values() {
         assert!(eligibility(&source.replace("overflow=clipping", CLIP)).is_empty());
     }
     // Isolate the solver's fixed clip requirement from other dynamic style rows.
-    let clip = eligibility_source("overflow-x=clipping overflow-y=\"hidden\"", FULL).replace(
-        "  state value = 0",
-        "  state value = 0\n  state clipping = \"hidden\"",
-    );
+    let choice = "overflow-x=(value == 0 ? \"hidden\" : \"auto\")";
+    let clip = eligibility_source(&format!("{choice} overflow-y=\"hidden\""), FULL);
     let plan = contract::compile(&clip).unwrap();
     assert_eq!(
         plan.bindings
@@ -637,9 +635,9 @@ fn dynamic_transform_values_are_not_rejected_from_their_initial_values() {
         "/",
     )
     .err()
-    .expect("an open overflow binding cannot select the clip axes");
+    .expect("an open choice cannot make a box scroll");
     assert!(error.contains(r#""style-binding.computed": 1"#), "{error}");
-    let fixed = clip.replace("overflow-x=clipping", "overflow-x=\"hidden\"");
+    let fixed = clip.replace(choice, "overflow-x=\"hidden\"");
     Runner::boot(
         contract::compile(&fixed).unwrap(),
         NoData,
@@ -839,6 +837,91 @@ fn pixel_translate_literals_and_dynamic_template_reach_kernel_rows() {
     ] {
         let src = format!("component App\n  view\n    column translate=\"{bad}\"\n");
         assert!(contract::compile(&src).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn scale_takes_one_factor_or_one_for_each_axis() {
+    let source = r#"component App
+  state x = 1
+  state text = "1 50%"
+  action size(n: number, next: string)
+    x = n
+    text = next
+  view
+    column
+      column testId="number" scale=0.5
+      column testId="literal" scale="1 0.5"
+      column testId="template" scale=`${x} 0.5`
+      column testId="text" scale=text
+      column testId="choice" scale=(x == 1 ? "1 0.5" : "2")
+      for i in [1, 2] key=i
+        column testId=`row${i}` scale=`${i} ${x}`
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let factors = |r: &Runner<NoData>, id: &str| {
+        let k = r.kernel();
+        let scale = k.node_by_key(k.find_by_test_id(id)[0]).unwrap().style.scale;
+        [scale.x, scale.y]
+    };
+    for (id, first, next) in [
+        ("number", [0.5, 0.5], [0.5, 0.5]),
+        ("literal", [1.0, 0.5], [1.0, 0.5]),
+        ("template", [1.0, 0.5], [3.0, 0.5]),
+        // An invalid text is unset and journaled.
+        ("text", [1.0, 0.5], [1.0, 1.0]),
+        ("choice", [1.0, 0.5], [2.0, 2.0]),
+        ("row2", [2.0, 1.0], [2.0, 3.0]),
+    ] {
+        r.act("size", vec![Value::Number(1.0), Value::str("1 50%")])
+            .unwrap();
+        assert_eq!(factors(&r, id), first, "{id}");
+        r.act("size", vec![Value::Number(3.0), Value::str("1 2 3")])
+            .unwrap();
+        assert_eq!(factors(&r, id), next, "{id}");
+    }
+    assert!(r
+        .engine
+        .journal_lines()
+        .iter()
+        .any(|line| line.contains("invalid scale value")));
+    for bad in ["1 2 3", "big", "1 2px", "1, 2", "1 1e39", "1 1e41%"] {
+        let src = format!("component App\n  view\n    column scale=\"{bad}\"\n");
+        assert!(contract::compile(&src).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_gesture_refuses_a_factor_for_each_axis() {
+    for (scale, admitted) in [
+        ("0.5", true),
+        ("\"2 2\"", true),
+        ("(wide ? 2 : 1)", true),
+        ("\"1 0.5\"", false),
+        ("(wide ? \"1 0.5\" : \"1\")", false),
+        ("text", false),
+        ("maybe", false),
+        ("share", true),
+    ] {
+        let source = format!(
+            "component App\n  state wide = false\n  state text = \"1\"\n  state maybe: string? = none\n  state share: number? = none\n  action flip\n    wide = !wide\n    text = \"2\"\n    maybe = some(\"1 2\")\n    share = some(2)\n  action open\n    wide = false\n  view\n    column scale={scale} gesture=\"long-press(duration=0.35)\" longpress=open\n      button press=flip\n        text \"Flip\"\n"
+        );
+        let result = contract::compile(&source);
+        assert_eq!(result.is_ok(), admitted, "{scale}: {:?}", result.err());
+        if let Err(error) = result {
+            assert!(
+                error.message.contains("one factor for both axes"),
+                "{error}"
+            );
+        }
     }
 }
 
@@ -1264,5 +1347,106 @@ fn a_match_arm_limits_a_transform_target_to_the_rows_that_take_it() {
             .filter(|(id, _)| *id == OWNERS)
             .count();
         assert_eq!(owners, count, "{src}");
+    }
+}
+
+/// CSS applies a box's `translate`, `rotate` and `scale` before `transform`,
+/// so any list that those rows cannot express stays one value.
+#[test]
+fn a_box_takes_css_transform_lists() {
+    let rows = |attrs: &str| {
+        let source = format!("component App:\n  view:\n    box {attrs}\n");
+        contract::compile(&source).unwrap().encode()
+    };
+    // The rows in their order are the rows, so such an app keeps its plan.
+    assert_eq!(
+        rows("transform=\"translate(10px) rotate(45deg) scale(2)\""),
+        rows("scale=2 rotate=\"45deg\" translate=\"10px\""),
+    );
+    let source = r#"keyframes sway:
+  from transform="skewX(-3deg) scaleY(1.06)"
+  to transform="none"
+style Sheared:
+  transform="skewX(12deg)"
+component App:
+  state on = true
+  view:
+    column:
+      box testId="skew" transform="skewX(-3deg) scaleY(106%)"
+      box testId="order" transform="scale(2) translate(10px) rotateZ(0.25turn)"
+      box testId="matrix" transform="matrix(1, 0, 0.5, 1, 0, 0)"
+      box testId="both" translate="50% 0" scale=3 transform="scale(2)"
+      box testId="class" class=Sheared
+      box testId="mixed" transform=(on ? "scale(2)" : "skew(1deg)")
+      box testId="moves" transform=(on ? "rotate(5deg)" : "none") transition="transform 300ms ease"
+      box testId="all" transform=(on ? "scale(5)" : "none") transition="all 300ms ease"
+      box testId="sways" transform="rotate(5deg)" animation="sway 1s"
+      box testId="leaves" transform="rotate(5deg)" -exact-exit-animation="sway 1s"
+"#;
+    let r = Runner::boot(
+        contract::compile(source).unwrap(),
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for (id, list, scale) in [
+        ("skew", "skewX(-3deg) scale(1, 1.06)", 1.),
+        (
+            "order",
+            "scale(2, 2) translate(10px, 0px) rotate(90deg)",
+            1.,
+        ),
+        ("matrix", "matrix(1, 0, 0.5, 1, 0, 0)", 1.),
+        ("both", "scale(2, 2)", 3.),
+        ("class", "skewX(12deg)", 1.),
+        ("mixed", "scale(2, 2)", 1.),
+        // As a row, the rotation would not move, or would add to the keyframes'.
+        ("moves", "rotate(5deg)", 1.),
+        ("all", "none", 5.),
+        ("sways", "rotate(5deg)", 1.),
+        ("leaves", "rotate(5deg)", 1.),
+    ] {
+        let k = r.kernel();
+        let style = &k.node_by_key(k.find_by_test_id(id)[0]).unwrap().style;
+        assert_eq!(style.transform.css(), list, "{id}");
+        assert_eq!(style.scale.x, scale, "{id}");
+    }
+}
+
+#[test]
+fn a_moving_transform_names_the_same_functions_at_each_stop() {
+    let rule = |to: &str| {
+        format!("keyframes k:\n  from transform=\"skewX(5deg)\"\n  to transform=\"{to}\"\ncomponent App:\n  view:\n    box animation=\"k 1s\"\n")
+    };
+    let choice = |other: &str, transition: &str| {
+        format!("component App:\n  state on = true\n  view:\n    box transform=(on ? \"skewX(5deg)\" : \"{other}\") transition=\"{transition} 1s\"\n")
+    };
+    for source in [
+        rule("skewX(0deg)"),
+        rule("none"),
+        choice("none", "transform"),
+        choice("skewX(9deg)", "all"),
+        choice("skewY(5deg)", "opacity"),
+    ] {
+        contract::compile(&source).unwrap();
+    }
+    for source in [
+        rule("skewY(0deg)"),
+        rule("skewX(0deg) scaleY(1)"),
+        choice("skewY(5deg)", "transform"),
+        choice("scaleY(2)", "all"),
+    ] {
+        let error = contract::compile(&source).unwrap_err().to_string();
+        let same = "Give each stop the same functions in the same order";
+        assert!(error.contains(same), "{source}{error}");
+    }
+    for (value, clause) in [
+        ("skewX(5)", "takes one angle"),
+        ("rotateY(5deg)", "is a 3D function"),
+    ] {
+        let error = contract::compile(&rule(value)).unwrap_err().to_string();
+        assert!(error.contains(clause), "{error}");
     }
 }

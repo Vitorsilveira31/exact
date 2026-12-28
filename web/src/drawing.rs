@@ -4,9 +4,11 @@ use crate::{
     drawing_layout::{Layout, Writer},
     expr::Scope,
     plan::Plan,
+    projection::props,
     resource::quote,
+    route_loading::{holding, DRAWING, MODULE_POLICY, SURFACE},
 };
-use exact_kernel_style::NodeType;
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{Code, NodesRow};
 
 #[path = "drawing_module.rs"]
@@ -157,8 +159,17 @@ impl Drawings {
         Self::has_other_surface(plan) || plan.facts.modules.enabled()
     }
 
-    pub(crate) fn can_share_data(plan: &Plan) -> bool {
-        !Self::has_other_surface(plan) && plan.facts.modules.can_share_data()
+    /// The surfaces that keep an app off the data split. A client shell records a policy that
+    /// admits its motion program, and refuses the held presses that a module cannot answer.
+    pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
+        let facts = &plan.facts;
+        let beyond = !facts.modules.fits_policy(plan);
+        if !facts.route_options.client_shell {
+            let whole = Self::has_other_surface(plan) || !facts.modules.can_share_data();
+            return holding([(whole, SURFACE), (beyond, MODULE_POLICY)]);
+        }
+        let draws = facts.drawings.enabled() || facts.worlds.enabled();
+        holding([(draws, DRAWING), (beyond, MODULE_POLICY)])
     }
 
     fn has_other_surface(plan: &Plan) -> bool {
@@ -184,11 +195,35 @@ pub(crate) fn route_draws(plan: &Plan, runner: &exact_core_engine::DevStyleSnaps
         return false;
     }
     let mut route = Plan::new(plan);
-    route.facts.route_arms = Some(crate::regions::selection(plan, runner));
+    route.facts.route_arms = Some(crate::regions::selection(plan, runner)).into();
     route.nodes.iter().any(|node| {
         (drawings.admits(plan, &node) || worlds.admits(plan, &node))
             && crate::regions::included(&route, node.parent, node.arm)
     })
+}
+
+/// A canvas that asks for the software keyboard. The page cannot open it without a field.
+pub(crate) fn keyboard_notes(
+    plan: &Plan,
+    map: &contract::SourceMap,
+    app: &Path,
+) -> Vec<exact_diag::Diagnostic> {
+    let canvases = plan.view_nodes().filter(|(site, node)| {
+        node.node_type == NodeType::Canvas as u8
+            && props::has_prop(plan, *site, PropId::InputMode)
+            && props::constant(plan, *site, PropId::InputMode, true).as_deref() != Some("none")
+    });
+    canvases
+        .map(|(site, _)| {
+            let mut note = exact_diag::Diagnostic::new(
+                crate::diagnostic::CANVAS_KEYBOARD,
+                "A phone browser opens its keyboard only for a field, so this canvas gets keys from a hardware keyboard alone. On the web, add an `input` for typing on a phone.",
+            );
+            note.doc = "docs/site/pages/interactions.md#type-into-a-canvas".into();
+            note.range = crate::provenance::range(map, site, app).ok();
+            note
+        })
+        .collect()
 }
 
 pub(crate) fn codes<'a>(plan: &'a Plan<'_>, node: &NodesRow) -> impl Iterator<Item = Code> + 'a {
@@ -198,6 +233,7 @@ pub(crate) fn codes<'a>(plan: &'a Plan<'_>, node: &NodesRow) -> impl Iterator<It
         .flat_map(|id| plan.surfaces[id.0 as usize].args.iter())
         .map(|id| plan.surface_args[id.0 as usize].expr)
         .chain(plan.facts.worlds.scale(plan, node))
+        .chain(plan.facts.worlds.live(node))
 }
 
 pub(crate) fn children(

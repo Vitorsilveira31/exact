@@ -3,6 +3,25 @@ let exitView;
 const exitMotion=matchMedia('(prefers-reduced-motion: reduce)'),exitCopies=new Set();
 function patch(parent,rows,...rest){
   if(parent!==r)return patchContent(parent,rows,...rest);
+  // The keyed writer owns only live children. Take the copies out and
+  // remember where they were on the screen.
+  for(const entry of exitCopies){
+    if(entry.layer.isConnected)entry.at=exitPoint(entry.mark=entry.layer);
+    else retireExit(entry);
+  }
+  for(const {layer} of exitCopies)layer.remove();
+  let leaving=[];
+  try{
+    const lost=departing(rows);
+    patchContent(parent,rows,...rest);
+    exitView=rows;
+    for(const entry of leaving=lost)exitCopies.add(entry);
+  }finally{
+    placeExits();
+  }
+  leaving.forEach(playExit);
+}
+function departing(rows){
   const leaving=[];
   /*slide{*/if(published?.stack.at(-1)?.[0]!==routeTop()[0]){
     clearExits();
@@ -29,9 +48,9 @@ function patch(parent,rows,...rest){
           if(!item||!slot.firstElementChild)continue;
           nodes.set(key,slot.firstElementChild);
           mounted.push(item._r||item);
-          const kept=next.get(key);
+/*lazy{*/          const kept=next.get(key);
           if(kept?._w)next.set(key,kept._r||windowResolve(slot,kept));
-        }
+/*}else{*//*}lazy*/        }
         before=mounted;
       }
       /*}else{*//*}windows*/
@@ -52,47 +71,24 @@ function patch(parent,rows,...rest){
     }
     visit(r,exitView,rows);
   }
-  // The keyed writer owns only live children, even in a scroll port.
-  for(const {host,copy,layer} of exitCopies){
-    /*scroll{*/if(layer){
-      if(layer.isConnected){
-        layer.previous=layer.getBoundingClientRect();
-        layer.remove();
-      }
-      continue;
-    }/*}else{*//*}scroll*/
-    if(host!==document.documentElement)copy.remove();
-  }
-  patchContent(parent,rows,...rest);
-  exitView=rows;
-  for(const entry of exitCopies){
-    if(!entry.owner.isConnected)retireExit(entry);
-    else if(!entry.copy.isConnected)placeExit(entry);
-  }
-  for(const entry of leaving)playExit(entry);
+  return leaving;
 }
 
 function captureExit(node,effects,lost,leaving){
-  let {left,top,width,height}=node.getBoundingClientRect();
-  if(!width||!height)return;
+  const box=node.getBoundingClientRect();
+  if(!box.width||!box.height)return;
   const copy=node.cloneNode(true),css=getComputedStyle(node);
   if(typeof effects==='function')effects=effects(css);
-  let host=r===document.body?document.documentElement:r,position='fixed';
-  /*scroll{*/
-  for(let box=lost.owner;box&&box!==r;box=box.parentElement){
-    if(getComputedStyle(box).overflow==='visible')continue;
-    host=box;
-    position='absolute';
-    break;
-  }
-  /*}else{*//*}scroll*/
   /*fields{*/
-  // Cloning a field keeps its edited value. Restore its viewport after layout.
-  const offsets=exitFields(node).map(field=>[field.scrollLeft,field.scrollTop]);
+  // Cloning keeps a field's edited value and loses every scroll offset.
+  const offsets=[];
+  exitNodes(node).forEach(({scrollLeft:left,scrollTop:top},i)=>{
+    if(left||top)offsets.push([i,{left,top,behavior:'instant'}]);
+  });
   /*}else{*//*}fields*/
   copy.inert=true;
   copy.setAttribute('aria-hidden','true');
-  for(const element of [copy,...copy.querySelectorAll('*')]){
+  for(const element of exitNodes(copy)){
     for(const attr of element.getAttributeNames()){
       if(/^data-(destructive|exact-(layout|control|mode|ink|material|blur|own-ink))$/.test(attr))continue;
       if(attr.startsWith('data-')||['id','name','form','autofocus'].includes(attr))element.removeAttribute(attr);
@@ -101,64 +97,86 @@ function captureExit(node,effects,lost,leaving){
   /*modes{*/
   for(const name of css)if(name.startsWith('--exact-mode-'))copy.style.setProperty(name,css.getPropertyValue(name));
   /*}else{*//*}modes*/
+  // The holder has no size, so take the box from the used values. A shorthand can
+  // return an authored percentage. The transforms and the opacity hold what a
+  // running animation shows.
   for(const name of ['font','lineHeight','color','colorScheme','direction','textAlign',
-                     'letterSpacing','wordSpacing','whiteSpace'])copy.style[name]=css[name];
+                     'letterSpacing','wordSpacing','whiteSpace','paddingTop','paddingRight',
+                     'paddingBottom','paddingLeft','boxSizing','width','height',
+                     'opacity','translate','rotate','scale','transform'])copy.style[name]=css[name];
+  // An inline box has no used width.
+  if(css.width==='auto')Object.assign(copy.style,{boxSizing:'border-box',width:node.offsetWidth+'px',height:node.offsetHeight+'px'});
   Object.assign(copy.style,{
-    position,margin:0,inset:'auto',left:left+'px',top:top+'px',
-    boxSizing:'border-box',width:width+'px',height:height+'px',
+    position:'absolute',margin:0,inset:'auto',left:0,top:0,minWidth:0,minHeight:0,maxWidth:'none',maxHeight:'none',
     pointerEvents:'none',transition:'none',animation:'none'
   });
-  leaving.push({...lost,copy,host,effects,/*fields{*/offsets/*}else{*//*}fields*/});
+  // The holder stands in the parent of the departing box and takes its clips,
+  // effects and transforms. Layout containment keeps it out of the scroll range.
+  const layer=document.createElement('div');
+  layer.dataset.exactLeaving='';
+  layer.style.cssText='position:'+(css.position==='fixed'?'fixed':'absolute')+';left:0;top:0;width:0;height:0;contain:layout;z-index:'+css.zIndex;
+  const axes=['left','top'].map(side=>{
+    const probe=document.createElement('div');
+    probe.style.cssText='position:absolute;left:0;top:0;'+side+':100px';
+    return probe;
+  });
+  layer.append(copy,...axes);
+  leaving.push({...lost,copy,layer,axes,effects,at:exitPoint(node),mark:copy,animations:[],/*ends{*/node,/*}else{*//*}ends*//*fields{*/offsets/*}else{*//*}fields*/});
 }
-/*scroll{*/
-function shiftExit(copy,x,y){
-  copy.style.left=(parseFloat(copy.style.left)+x)+'px';
-  copy.style.top=(parseFloat(copy.style.top)+y)+'px';
+// A transform moves the center of a box as it moves the box.
+function exitPoint(node){
+  const {x,y,width,height}=node.getBoundingClientRect();
+  return [x+width/2,y+height/2];
 }
-/*}else{*//*}scroll*/
-function placeExit(entry){
-  let {host,copy}=entry;
-  /*scroll{*/
-  // Absolutely positioned children would otherwise extend the scroll range.
-  if(host!==r&&host!==document.documentElement){
-    const layer=entry.layer=host._exitLayer??=document.createElement('div');
-    if(!layer.isConnected){
-      /*windows{*/
-      // Commit the shorter rail before measuring the scroll range.
-      const state=windowLists.get(host);
-      if(state?.shorter)windowBand(host,state);
-      /*}else{*//*}windows*/
-      layer.style.cssText='position:absolute;left:0;top:0;pointer-events:none;overflow:clip;width:'+host.scrollWidth+'px;height:'+host.scrollHeight+'px';
-      host.append(layer);
-      // Removing the last rows can clamp the scroll offset. Measure the
-      // new origin once for all copies, after the browser has clamped it.
-      const {left,top}=layer.origin=layer.getBoundingClientRect();
-      for(const child of layer.children)shiftExit(child,layer.previous.left-left,layer.previous.top-top);
+function placeExits(){
+  for(const entry of exitCopies){
+    if(!entry.owner.isConnected){
+      retireExit(entry);
+      continue;
     }
-    if(copy.parentNode===layer)return;
-    shiftExit(copy,-layer.origin.left,-layer.origin.top);
-    host=layer;
+    /*windows{*/
+    // Commit the shorter rail before measuring. It can clamp the scroll offset.
+    for(let box=entry.owner;box&&box!==r;box=box.parentElement){
+      const state=windowLists.get(box);
+      if(state?.shorter)windowBand(box,state);
+    }
+    /*}else{*//*}windows*/
+    entry.owner.append(entry.layer);
   }
-  /*}else{*//*}scroll*/
-  host.append(copy);
-  /*fields{*/exitFields(copy).forEach((field,i)=>field.scroll(...entry.offsets[i]));/*}else{*//*}fields*/
+  // Read every position before moving a copy, so the browser lays out once.
+  const moves=Array.from(exitCopies,entry=>{
+    const {copy,layer,axes,mark,at}=entry;
+    const from=(node,[x,y])=>{const p=exitPoint(node);return [p[0]-x,p[1]-y];};
+    const origin=exitPoint(layer),[a,b]=from(axes[0],origin),[c,d]=from(axes[1],origin);
+    const [x,y]=from(mark,at),area=b*c-a*d,scale=100/area;
+    // A parent that is hidden or scaled to nothing has no place for the copy.
+    if(!area)return ()=>retireExit(entry);
+    // Parents can be scaled or turned. The axes show 100px of their coordinates.
+    return ()=>{
+      copy.style.left=parseFloat(copy.style.left)+(x*d-y*c)*scale+'px';
+      copy.style.top=parseFloat(copy.style.top)+(y*a-x*b)*scale+'px';
+    };
+  });
+  for(const move of moves)move();
+  /*fields{*/for(const {copy,offsets} of exitCopies){
+    if(!offsets.length)continue;
+    const nodes=exitNodes(copy);
+    for(const [i,to] of offsets)nodes[i].scroll(to);
+  }/*}else{*//*}fields*/
+}
+function exitNodes(node){
+  return [node,...node.querySelectorAll('*')];
 }
 function playExit(entry){
   const {copy,effects}=entry;
-  placeExit(entry);
   entry.animations=effects.map(([frames,timing])=>copy.animate(frames,timing));
-  exitCopies.add(entry);
   Promise.allSettled(entry.animations.map(a=>a.finished)).then(()=>retireExit(entry));
-}
-/*fields{*/
-function exitFields(node){
-  return node.matches('input,textarea')?[node]:Array.from(node.querySelectorAll('input,textarea'));
-}
-/*}else{*//*}fields*/
+/*ends{*/  // Reduce Motion takes the copies away at once, which ends the motion as well.
+  entry.node._move=Promise.all(entry.animations.map(a=>a.finished)).then(()=>true,()=>exitMotion.matches);
+/*}else{*//*}ends*/}
 function retireExit(entry){
   if(!exitCopies.delete(entry))return;
-  entry.copy.remove();
-  /*scroll{*/if(entry.layer&&!entry.layer.childElementCount)entry.layer.remove();/*}else{*//*}scroll*/
+  entry.layer.remove();
   for(const a of entry.animations)a.cancel();
 }
 function clearExits(){

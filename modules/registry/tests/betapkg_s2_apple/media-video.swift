@@ -51,7 +51,14 @@ struct Probe {
   static func main() async throws {
     let checks = Checks()
     let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
+    let wish = ExactMedia_StartVideoRecordingArgs(width: 720, height: 1280, frameRate: 60)
+    let exact = MovieMode(wish, width: 1280, height: 720, minimum: 15, maximum: 60)
+    let slower = MovieMode(wish, width: 1280, height: 720, minimum: 15, maximum: 30)
+    let smaller = MovieMode(wish, width: 640, height: 480, minimum: 30, maximum: 60)
+    checks.that(exact.distance == 0 && exact.rate == 60, "missed a supported camera mode")
+    checks.that(slower.rate == 30 && slower.distance < smaller.distance, "wrong rate fallback")
     let movie = try MovieWriter(url: url)
+    movie.video.transform = CGAffineTransform(rotationAngle: .pi / 2)
     for clock in [CMTime.invalid, ms(100), ms(90)] {
       var sound = MovieSound()
       try sound.setMuted(true, at: ms(100))
@@ -100,8 +107,11 @@ struct Probe {
     let session = ExactMediaSession()
     let outputFile = try await movie.finish(in: session)
     checks.that(abs(outputFile.durationMs - 1000) <= 25, "a delayed packet truncated the take")
+    checks.that(outputFile.width == 480 && outputFile.height == 640, "wrong pixel dimensions")
+    checks.that(abs((outputFile.frameRate ?? 0) - 10) < 0.1, "wrong measured frame rate")
     let path = outputFile.path!
     let file = try await session.readFile(path)
+    checks.that(outputFile.size == Int64(file.count), "wrong byte count")
     checks.that(try file == Data(contentsOf: url), "the lease returned different movie bytes")
     let asset = AVURLAsset(url: url)
     let tracks = try await asset.load(.tracks)

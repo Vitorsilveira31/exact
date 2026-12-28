@@ -54,8 +54,8 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
     let (_, links) = emit_links(&selected);
     let toolbar = &links[links.find("    let toolbar: NSToolbar?").unwrap()..];
     let toolbar = &toolbar[..toolbar.find("\n}").unwrap()];
-    let auxiliary = links
-        .split_once("registry.openAuxiliaryWindow(")
+    let auxiliary = include_str!("../../swift/Chrome.swift")
+        .split_once("_ = openAuxiliaryWindow(")
         .unwrap()
         .1
         .split_once("size: ")
@@ -106,7 +106,9 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         include_str!("../../swift/GeometryOnly.swift"),
         fields, "  }", sample,
         include_str!("../PageZoom.swift"),
-        grid, document_grid, "extension SessionView {", placement, attach,
+        grid, document_grid,
+        "extension SessionView { func swiped(_ frame: CGRect, _: UInt32, _: Snapshot) -> CGRect { frame } }",
+        "extension SessionView {", placement, attach,
         "extension SessionView { func appliedFrame(_ id: UInt32, _ snapshot: Snapshot) -> CGRect {",
         "let grid = PixelGrid(scale: textScale); let node = snapshot.node(id)", surfaces, cached, snapping,
         "_ = targetParent", "return snapped", "}", "}",
@@ -116,8 +118,10 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         "  func keepTop(of _: NSRect) {}",
         "}",
         "@MainActor func toolbar(_ win: NSWindow, _ th: Toolbar, showBack: Bool) {",
-        "let items: [Int] = [], search: Int? = nil, snapshot = 0",
-        "func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Int) {}", toolbar, "}",
+        "let items: [Int] = [], segments: [Int] = [], search: Int? = nil, snapshot = 0",
+        "func installHeaderDefault(_: NSWindow, _: NSToolbar?, _: Int) {}",
+        "func macSidebarItems(_: Toolbar) -> [Int]? { nil }", toolbar, "}",
+        include_str!("../../swift/ToolbarFrame.swift"),
         "extension SceneNativeViewContainer {", prepare, "_ = (generation, deferMount)", "}", "}",
         include_str!("../PageSurfaces.swift"),
     ].join("\n")).unwrap();
@@ -132,4 +136,44 @@ fn page_zoom_preserves_the_scroll_anchor_native_geometry_and_window_insets() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn toolbar_scopes_follow_the_value_and_replacement_generation() {
+    let plan = contract::compile_path(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/mail/search.contract"),
+    )
+    .unwrap();
+    let config = MacosAppConfig::defaults_for("Mail");
+    let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+    let factory = &links[links.find("@MainActor func macToolbarScopes(").unwrap()..];
+    let factory = &factory[..factory.find("\n}").unwrap() + 2];
+    let spec = &links[links.find("    let states = (scopes ?").unwrap()..];
+    let spec = &spec[..spec.find("    return MacToolbarHost.Action(").unwrap()];
+    let chrome = include_str!("../../swift/Chrome.swift");
+    let rules = include_str!("../../swift/WorkspaceRules.swift");
+    let probe = include_str!("../ToolbarScopes.swift").replace("// Project the selector.", spec);
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("main.swift");
+    std::fs::write(
+        &source,
+        [
+            &rules[rules.find("struct MacProjectionIndex").unwrap()..],
+            &chrome[..chrome.find("    let icon = spec.symbolName").unwrap()],
+            "return nil\n}\n@objc func handleBack(_ sender: Any?) {}\n}",
+            factory,
+            include_str!("../../../../apple/scene/SearchOptions.swift"),
+            include_str!("../../swift/SearchScopes.swift"),
+            &probe,
+        ]
+        .join("\n"),
+    )
+    .unwrap();
+    assert!(std::process::Command::new("xcrun")
+        .arg("swift")
+        .arg(source)
+        .status()
+        .unwrap()
+        .success());
 }

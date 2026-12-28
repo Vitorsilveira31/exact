@@ -7,21 +7,38 @@ component App:
   state query = ""
   state all = false
   state searches = ""
+  state recent: string[] = []
+  action again(value: string):
+    query = value
+    searches = searches + "again" + value
+  action forget:
+    recent = []
   action decks:
     all = !all
   state rows = range(80)
   state blocked = false
   state extra = false
+  state literal = true
+  action relax:
+    literal = !literal
   state localSearch = false
   state term = ""
   state scope = "current"
+  state indexing = true
+  state settling = false
   state pending = false
   state added = false
+  task ready when settling:
+    after(1000, indexed)
   action choose(value: string):
     scope = value
     pending = true
   action finish:
     pending = false
+  action index:
+    settling = true
+  action indexed:
+    indexing = false
   action clear:
     term = ""
   action add:
@@ -43,6 +60,7 @@ component App:
     events = events + "B"
   action submitSearch:
     events = events + "S"
+    recent = recent.prepend(query, 5)
   action hold:
     query = "server"
   action swap:
@@ -64,14 +82,19 @@ component App:
               column height=10
             header inert=blocked:
               h2 "Mail"
-              input id="q" type="search" value=query input=changeQuery compositionend=compose focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
+              input id="q" type="search" maxlength=8 -exact-smart-dashes=!literal spellcheck=!literal value=query input=changeQuery compositionend=compose focus=focusSearch blur=blurSearch submit=submitSearch placeholder="Find mail" aria-label="Find mail" testId="search" aria-controls="matches" searchResultsPlacement="detail"
               button aria-label="All decks" aria-pressed=all aria-controls="q" toolbarPlacement="search" press=decks testId="scope":
                 image "symbol:sf/folder" width=20 height=20
+              for past in recent key=past:
+                button past -exact-menu="search" press=again(past)
+              if recent.length > 0:
+                button "Clear Recent Searches" -exact-menu="separator search" press=forget
             text searches testId="searches"
             input value="" input=changeQuery blur=move aria-label="Previous" testId="prior"
             button press=disable testId="block":
               text "Block"
             button "Hold" press=hold testId="hold"
+            button "Relax" press=relax testId="relax"
             button press=move testId="move":
               text "Move"
             link href="/page" testId="open":
@@ -102,6 +125,7 @@ component App:
             if localSearch:
               text scope testId="chosen"
               button "Finish" press=finish testId="finish"
+              button "Index" press=index testId="index"
             column id="page-results" flex=1 min-height=0:
               if localSearch:
                 if pending:

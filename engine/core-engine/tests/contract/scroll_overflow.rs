@@ -311,7 +311,7 @@ fn a_reversed_scroll_update_refuses_the_turn_by_name() {
     axis = `${axis}-reverse`
   view:
     column:
-      scroll display="flex" flex-direction=axis width=80 height=80:
+      scroll display="flex" flex-direction=axis width=80 height=80 testId="port":
         row flex-direction="row-reverse" height=160 flex-shrink=0:
           view width=10 height=10
       button "Toggle" press=toggle
@@ -328,6 +328,11 @@ fn a_reversed_scroll_update_refuses_the_turn_by_name() {
     assert_eq!(engine.run(), Verdict::CommitRefused);
     let turn = engine.next_turn_index() - 1;
     assert_eq!(engine.refusal(turn), Some("layout.reverse-scroll"));
+    assert_eq!(
+        engine.turn_error(Verdict::CommitRefused),
+        "turn CommitRefused. Action `toggle` refused because of layout.reverse-scroll on testId \
+         \"port\": put the reversed row or column inside the scroll container"
+    );
 }
 
 #[test]
@@ -424,8 +429,264 @@ fn opens_at_its_trailing_edge(direction: &str) {
         );
         assert_eq!(engine.run(), Verdict::Accepted);
         super::present(&mut engine, &mut scene);
-        // The hosts write a request only when it differs from the last one.
-        let end = (direction == "ltr" && button != 4).then_some((1, f32::MAX, 0.));
+        // The hosts write a request only when it differs from the last one. Positions count down
+        // from 0 where the content continues to the left.
+        let far = if direction == "rtl" {
+            f32::MIN
+        } else {
+            f32::MAX
+        };
+        let end = (button != 4).then_some((1, far, 0.));
         assert_eq!(request(&scene), end, "{direction} {button}");
     }
+}
+
+/// A host scrolls from the left edge of the content. The engine moves content that continues to the
+/// left into reach, and counts from the right edge, where such content starts.
+#[test]
+fn a_right_to_left_rail_starts_at_its_right_edge() {
+    use exact_engine_api::{Cause, ScrollMotion};
+    use exact_scene::{flag, ScrollExtent};
+    let plan = contract::compile(
+        r#"component App:
+  state count = 3
+  state seen = "none"
+  action more:
+    count = count + 1
+  action fewer:
+    count = 1
+  action scrolled(x: number, y: number):
+    seen = `${x}`
+  view:
+    column width=200:
+      scroll direction="rtl" display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" height=40 scroll=scrolled scroll-snap-type="x mandatory":
+        for i in range(count) key=i:
+          view width=100 height=40 flex-shrink=0 background-color="gray" scroll-snap-align="start":
+            view width=10 height=10 background-color="red"
+      text seen
+      button "More" press=more
+      button "Fewer" press=fewer
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let root = scene.tables().roots[0];
+    let [rail, seen, more, fewer] = scene.item(root).unwrap().children[..] else {
+        panic!("four children");
+    };
+    // Each card's left edge, the marker inside the first card, the width of the content, and
+    // whether a host starts at the right.
+    let shown = |scene: &Snapshot| {
+        let item = scene.item(rail).unwrap();
+        let cards = item.children.iter().map(|&card| scene.item(card).unwrap());
+        let marker = scene.item(cards.clone().next().unwrap().children[0]);
+        let extent = scene.row::<ScrollExtent>(rail);
+        (
+            cards.map(|card| card.node.x).collect::<Vec<_>>(),
+            marker.unwrap().node.x,
+            extent.map_or(0., |(extent, _)| extent.width),
+            item.node.flags & flag::LAYOUTRTL != 0,
+        )
+    };
+    let turn = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot, event| {
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        super::present(engine, scene);
+    };
+    assert_eq!(shown(&scene), (vec![200., 100., 0.], 90., 300., true));
+    // A card's start is its right edge, which a host calls its end.
+    #[cfg(exact_native)]
+    {
+        let card = scene.item(rail).unwrap().children[0];
+        let (area, _) = scene.row::<exact_scene::SnapArea>(card).unwrap();
+        assert_eq!((area.x_align, area.x), (2, 200.));
+    }
+    for (motion, offset, left) in [
+        (ScrollMotion::End, 0., "-100"),
+        (ScrollMotion::By(30.), 30., "-70"),
+        (ScrollMotion::Offset(80.), 80., "-20"),
+        (ScrollMotion::Start, 100., "0"),
+        (ScrollMotion::Offset(60.), 60., "-40"),
+    ] {
+        let event = Event::Scroll {
+            node: rail,
+            motion,
+            position: None,
+        };
+        turn(&mut engine, &mut scene, event);
+        let Cause::Event(Event::Scroll {
+            position: Some(at), ..
+        }) = engine.turns(0).last().unwrap().cause
+        else {
+            panic!("missing scroll position");
+        };
+        assert_eq!((at.offset, at.maximum), (offset, 100.), "{motion:?}");
+        assert_eq!(scene.row::<Text>(seen).unwrap().1, left, "{motion:?}");
+    }
+    // A new card moves the ones before it, which the turn did not lay out again.
+    turn(&mut engine, &mut scene, Event::Press { node: more });
+    let four = (vec![300., 200., 100., 0.], 90., 400., true);
+    assert_eq!(shown(&scene), four);
+    // The reader stays 40 from the start: a step continues from there.
+    let step = Event::Scroll {
+        node: rail,
+        motion: ScrollMotion::By(-10.),
+        position: None,
+    };
+    turn(&mut engine, &mut scene, step);
+    assert_eq!(scene.row::<Text>(seen).unwrap().1, "-50");
+    // One card fits, at the right edge.
+    turn(&mut engine, &mut scene, Event::Press { node: fewer });
+    assert_eq!(shown(&scene), (vec![100.], 90., 0., false));
+}
+
+#[test]
+fn wide_content_of_a_right_to_left_page_shows_its_start() {
+    use exact_scene::flag;
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column direction="rtl" width=200:
+      scroll overflow-x="hidden" overflow-y="auto" height=40:
+        view width=300 height=80 background-color="gray"
+      scroll overflow-x="auto" overflow-y="auto" height=40:
+        view width=300 height=80 background-color="gray"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    super::present(&mut engine, &mut scene);
+    let tables = scene.tables();
+    let mut pages = tables.items.iter().map(|item| item.node.node);
+    // Hidden content stays out of view at the left. A page that also scrolls sideways reaches it.
+    for (x, left) in [(-100., false), (0., true)] {
+        let scrolls = |id: &u32| scene.item(*id).unwrap().node.flags & flag::SCROLLS != 0;
+        let page = scene.item(pages.find(scrolls).unwrap()).unwrap();
+        assert_eq!(scene.item(page.children[0]).unwrap().node.x, x);
+        assert_eq!(page.node.flags & flag::LAYOUTRTL != 0, left);
+    }
+}
+
+/// A native build leaves a box with `overflow: auto` a view when it is reversed or paints a gradient,
+/// and a button always. No host scrolls these.
+#[test]
+fn a_right_to_left_box_that_stays_a_view_shows_its_start() {
+    let cards = r#"
+      for i in range(3) key=i:
+        view width=100 height=40 flex-shrink=0 background-color="gray""#;
+    let label = r#"
+      text "abcdefgh" flex-shrink=0"#;
+    let row = |tag, flow, width, content| {
+        let style = r#"direction="rtl" display="flex" overflow-x="auto" height=40"#;
+        format!(
+            "component App:\n  view:\n    {tag} {style} flex-direction=\"{flow}\" width={width}:{content}\n"
+        )
+    };
+    for (source, expected) in [
+        (row("view", "row", 200, cards), &[100., 0., -100.][..]),
+        (row("view", "row-reverse", 200, cards), &[0., 100., 200.]),
+        (
+            row("button padding=0 border-width=0", "row", 20, label),
+            &[-44.],
+        ),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        let children = &scene.item(scene.tables().roots[0]).unwrap().children;
+        let left = |&child| scene.item(child).unwrap().node.x;
+        let found: Vec<_> = children.iter().map(left).collect();
+        assert_eq!(found, expected, "{source}");
+    }
+}
+
+#[test]
+fn a_resize_that_reverses_a_scroll_container_is_refused_by_its_key() {
+    let plan = contract::compile(
+        r#"type Viewport = { width: number }
+component App:
+  resource window = exactViewport() as shape Viewport
+  view:
+    column:
+      scroll display="flex" flex-direction=`column${window.width < 200 ? "-reverse" : ""}` height=80:
+        view height=160 flex-shrink=0
+"#,
+    )
+    .unwrap();
+    let narrow = super::Viewport {
+        width: 100.,
+        ..VIEWPORT
+    };
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(narrow)).unwrap();
+    let refusal = engine.open("/").unwrap_err();
+    assert_eq!(refusal.detail, "layout.reverse-scroll");
+    assert!(
+        refusal.fix.starts_with("put the reversed row"),
+        "{}",
+        refusal.fix
+    );
+    let mut engine = open_row(&plan, false).unwrap();
+    engine.open("/").unwrap();
+    assert_eq!(engine.resize(narrow), Verdict::CommitRefused);
+    let refusal = engine.resize_refusal().unwrap();
+    assert_eq!(refusal.detail, "layout.reverse-scroll");
+    assert_eq!(engine.resize(VIEWPORT), Verdict::Accepted);
+}
+
+#[test]
+fn a_clip_margin_widens_the_paint_beside_the_scroll_axis_and_moves_nothing() {
+    let open = |margin: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      scroll overflow-x="scroll" overflow-y="hidden" height=120 {margin}:
+        view width=600 height=120
+      scroll overflow-x="hidden" overflow-y="scroll" height=120 {margin}:
+        view width=100 height=600
+      text "Below"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        super::present(&mut engine, &mut scene);
+        scene
+    };
+    let plain = open("");
+    let wide = open("-exact-scroll-clip-margin=8");
+    let children = |scene: &Snapshot| {
+        let root = scene.item(scene.tables().roots[0]).unwrap();
+        root.children.to_vec()
+    };
+    let (before, after) = (children(&plain), children(&wide));
+    for (i, past) in [Some((0., 8.)), Some((8., 0.)), None]
+        .into_iter()
+        .enumerate()
+    {
+        let row = wide.row::<exact_scene::ScrollClip>(after[i]);
+        assert_eq!(row.map(|(r, _)| (r.x, r.y)), past);
+        assert!(plain.row::<exact_scene::ScrollClip>(before[i]).is_none());
+        let frame = |scene: &Snapshot, id| {
+            let node = scene.item(id).unwrap().node;
+            let clip = scene.row::<exact_scene::ClipRect>(id);
+            (
+                [node.x, node.y, node.width, node.height],
+                clip.map(|(c, _)| [c.x, c.y, c.width, c.height]),
+            )
+        };
+        assert_eq!(frame(&plain, before[i]), frame(&wide, after[i]));
+    }
+    let zero = open("-exact-scroll-clip-margin=0");
+    assert!(zero
+        .row::<exact_scene::ScrollClip>(children(&zero)[0])
+        .is_none());
 }

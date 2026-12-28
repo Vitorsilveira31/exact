@@ -1,8 +1,12 @@
 //! Ordinary app calls are owned by one per-session worker (LLP 1252).
 use crate::links::{bindings, hooks};
 use crate::select::SelectedPlan;
-use crate::MacosAppConfig;
-use exact_apple_tool::{build::mac_store::Package, reject_if, swift_sources};
+use crate::{MacosAdmissionRefusal, MacosAppConfig};
+use exact_apple_tool::{
+    build::{mac_store::Package, queries},
+    reject_if, swift_sources,
+};
+use exact_diag::Range;
 use exact_js_ts_build::calls;
 pub use exact_js_ts_build::calls::watch_inputs;
 use exact_plan::Plan;
@@ -31,6 +35,44 @@ pub fn compile(
     release: bool,
 ) -> Result<Option<Vec<u8>>, String> {
     compile_mapped(plan, dir, None, config, origin, release)
+        .map(|provider| provider.ibc)
+        .map_err(|refusal| refusal.message)
+}
+
+fn app_refusal(dir: &Path, error: exact_js_ts_build::BuildError) -> MacosAdmissionRefusal {
+    let range = error.location.as_ref().and_then(|at| {
+        let root = dir.canonicalize().ok()?;
+        let name = at.file.strip_prefix(root).ok()?.to_string_lossy();
+        let text = std::fs::read_to_string(&at.file).ok()?;
+        let line = text
+            .split_inclusive('\n')
+            .nth(at.line.checked_sub(1)? as usize)?;
+        let start = line.as_ptr() as usize - text.as_ptr() as usize;
+        let from = start + at.col.saturating_sub(1) as usize;
+        Some(Range::in_text(
+            name.replace('\\', "/"),
+            &text,
+            from,
+            start + line.trim_end().len(),
+        ))
+    });
+    MacosAdmissionRefusal {
+        range,
+        ..error.message.into()
+    }
+}
+
+pub(crate) fn live_queries(plan: &Plan, dir: &Path, config: &MacosAppConfig) -> bool {
+    config.rust_package.is_some()
+        && !config.store
+        && exact_core_plan::has_app_sources(plan)
+        && queries::unanswered(dir)
+}
+
+#[derive(Default)]
+pub(crate) struct Provider {
+    pub ibc: Option<Vec<u8>>,
+    pub queries: Option<Box<queries::Selection>>,
 }
 
 pub(crate) fn compile_mapped(
@@ -40,7 +82,7 @@ pub(crate) fn compile_mapped(
     config: &MacosAppConfig,
     origin: bool,
     release: bool,
-) -> Result<Option<Vec<u8>>, String> {
+) -> Result<Provider, MacosAdmissionRefusal> {
     use exact_apple_tool::build::native_views::local;
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
@@ -56,22 +98,38 @@ pub(crate) fn compile_mapped(
         if config.store_sources.is_empty() {
             reject_if!(has_ts =>
                 "List the calls handled by store.rs in host.macos.storeSources when app.ts is present.");
-            return Ok(None);
+            return Ok(Provider::default());
         }
         sources = calls::partition(sources, &config.store_sources)
             .map_err(|e| format!("host.macos.storeSources {e}"))?;
     }
     if !has_ts {
         if sources.is_empty() {
-            return Ok(None);
+            return Ok(Provider::default());
         }
         if let Some(package) = &config.rust_package {
-            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts."));
+            if live_queries(plan, dir, config) {
+                let has_actor = match map.and_then(|m| m.admitted_manifest()) {
+                    Some((manifest, _)) => !manifest.data_actor().is_empty(),
+                    None => !contract::Manifest::read(dir)?.data_actor().is_empty(),
+                };
+                reject_if!(has_actor =>
+                    "Remove dataActor for rust.module.package queries, or implement the actor in app.ts.");
+                let selected = queries::select(dir, package, plan, origin)?;
+                reject_if!(selected.drawing =>
+                    "rust.module.package `{package}` exports a Canvas drawer, and a Mac window cannot show its canvas. Build the app for iOS, Android or Linux, or remove the canvas and `export_draw!`.");
+                return Ok(Provider {
+                    queries: Some(Box::new(selected)),
+                    ..Default::default()
+                });
+            }
+            return Err(format!("Use host.macos.store with store.rs to call {package} on the Mac, or supply app.ts.").into());
         }
         return Err(format!(
             "Missing app.ts for {}. Provide an exported function for each app source.",
             sources.join(", ")
-        ));
+        )
+        .into());
     }
     let types = contract::typescript_exporting(plan, None, &config.store_sources)?;
     let env = match map {
@@ -81,15 +139,33 @@ pub(crate) fn compile_mapped(
         ),
         None => Default::default(),
     };
-    let manifest = contract::Manifest::read(dir)?;
-    let bytes = calls::compile_app(dir, &types, &sources, release, &env, &manifest.data_actor())?;
-    Ok((!sources.is_empty()).then_some(bytes))
+    let manifest = crate::build::mapped_manifest(dir, map)?;
+    // The fallback bundle identifier comes from the folder name, which two apps can share.
+    let app = &manifest.json;
+    let id = app["app"].get("id").unwrap_or(&app["id"]);
+    reject_if!(id.as_str().is_none_or(|id| id.trim().is_empty()) && calls::imports_secrets(dir) =>
+        "exact:secrets needs an app identity, because macOS keeps each secret under it. Set app.id and app.name in app.json beside app.contract.");
+    let actor = manifest.data_actor();
+    // The account door keeps its own secrets. `exact:secrets` keeps the other names.
+    let reserved = calls::Reservations {
+        auth: manifest.auth()?.map(|auth| auth.secret),
+        headers: exact_core_plan::secret_header_names(plan),
+    };
+    let bytes =
+        calls::compile_app_keeping_secrets(dir, &types, &sources, release, &env, &actor, &reserved)
+            .map_err(|error| app_refusal(dir, error))?;
+    exact_apple_tool::build::admit_kept("macOS", &bytes, &reserved, &actor)
+        .map_err(|why| format!("app.ts: {why}"))?;
+    Ok(Provider {
+        ibc: (!sources.is_empty()).then_some(bytes),
+        ..Default::default()
+    })
 }
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     let archive = &selected.archive_plan;
     let store = archive.mac_store.is_some();
-    let calls = archive.ibex_carrier || store;
+    let calls = archive.ibex_carrier || store || archive.queries.is_some();
     let presses = selected.worker_engine && selected.test_identifiers;
     writeln!(swift, "let macOpensStore = {store}").unwrap();
     swift_sources! { header;
@@ -108,8 +184,12 @@ void exact_mac_calls_close(void *);
         @MainActor "takeDroppedMacPresses(_ host: SessionView, posting: Bool) -> Int" =>
             "Int(host.session.map { exact_worker_take_dropped_presses($0, posting) } ?? 0)", "0";
     }
+    // A development host has the worker, and the app that it opens can have no app.ts.
+    let optional = archive.development && archive.ibex_carrier && !store;
     swift_sources!(swift; calls => [r#"@MainActor func macLocalTurnsSettled(_ host: SessionView) -> Bool {
-  guard let worker = host.callsStorage as? MacCalls else { return false }
+"#,
+        if optional { "  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil { return macEditsSettled(host) }\n" } else { "" },
+        r#"  guard let worker = host.callsStorage as? MacCalls else { return false }
   return macEditsSettled(host) && exact_mac_calls_idle(worker.raw)
 }
 "#] else "@MainActor @inline(__always) func macLocalTurnsSettled(_ host: SessionView) -> Bool { macEditsSettled(host) }\n");
@@ -159,6 +239,30 @@ void exact_mac_calls_close(void *);
     }
     if archive.app_http {
         header.push_str(exact_apple_tool::build::APP_HTTP_HEADER);
+        use exact_apple_tool::build as tool;
+        swift.push_str(tool::http_reader_link(!archive.data_actor.is_empty()));
+        for (linked, declared, stub) in [
+            (
+                archive.app_upload,
+                tool::APP_UPLOAD_HEADER,
+                tool::APP_UPLOAD_STUB,
+            ),
+            (
+                archive.app_download,
+                tool::APP_DOWNLOAD_HEADER,
+                tool::APP_DOWNLOAD_STUB,
+            ),
+        ] {
+            match linked {
+                true => header.push_str(declared),
+                false => swift.push_str(stub),
+            }
+        }
+        if archive.app_upload || archive.app_download {
+            swift.push_str(
+                "func requestFiles() -> ExactAppFiles { ExactAppFiles(home: NSHomeDirectory(), mac: (Bundle.main.bundleIdentifier ?? \"\", NSTemporaryDirectory())) }\n",
+            );
+        }
     } else {
         swift.push_str(exact_apple_tool::build::APP_HTTP_STUB);
     }
@@ -170,6 +274,7 @@ void exact_mac_calls_close(void *);
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }
 "#];
+        optional => ["  if (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil { return true }\n"];
         archive.ibex_carrier => [r#"  guard let bytes = (NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc else {
     host.presentRefusal("Missing app.ibc. Rebuild the app with app.ts.")
     return false

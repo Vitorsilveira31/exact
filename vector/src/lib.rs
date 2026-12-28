@@ -1,6 +1,7 @@
 //! Build-time vector catalogue. Hosts receive bounded records.
 pub mod lower;
 pub mod record;
+pub mod shapes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Catalogue {
@@ -10,12 +11,19 @@ pub enum Catalogue {
     Uikit,
 }
 
-/// GTK needs a literal name and fixed geometry.
+impl Catalogue {
+    /// Whether the host cuts the dashes of a literal shape into its outline.
+    fn cuts_dashes(self) -> bool {
+        matches!(self, Self::Appkit | Self::Uikit)
+    }
+}
+
+/// The drawings of the GTK and Windows hosts.
 pub fn bake(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Desktop)
 }
 
-/// Android reads the name from the scene and draws fixed geometry.
+/// Android reads the name and AppKit's bound shapes from the scene.
 pub fn bake_android(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Android)
 }
@@ -27,6 +35,35 @@ pub fn bake_appkit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
 
 pub fn bake_uikit(plan: &exact_plan::Plan) -> Result<Vec<u8>, String> {
     bake_catalogue(plan, Catalogue::Uikit)
+}
+
+/// The system colours that [`bake_uikit`] writes, each one plus its role in the schema.
+pub fn uikit_system_colors(plan: &exact_plan::Plan) -> std::collections::BTreeSet<u8> {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    let shapes = records.iter().flat_map(|r| &r.record.nodes).filter_map(|n| n.shape.as_ref());
+    let stops = records.iter().flat_map(|r| &r.gradients).flat_map(|g| &g.stops);
+    let paints = shapes.flat_map(|s| [s.fill, s.stroke]).chain(stops.map(|s| s.paint));
+    paints.filter_map(|p| if let record::Paint::System(role) = p { Some(role) } else { None }).collect()
+}
+
+/// Whether [`bake_uikit`] writes a drawing that Core Animation moves.
+pub fn uikit_moves(plan: &exact_plan::Plan) -> bool {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, Catalogue::Uikit);
+    records.iter().any(|r| !r.motions.is_empty() || !r.record.live_dashes().is_empty())
+        || lower::keeps_flat_outlines(plan)
+}
+
+/// Whether a drawing of the host has bound dashes, or dashes that follow a bound outline or offset.
+/// Another host can refuse the same drawing, which leaves no record to look at.
+pub fn has_live_dashes(plan: &exact_plan::Plan, host: Catalogue) -> bool {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, host);
+    records.iter().any(|r| !r.record.live_dashes().is_empty())
+}
+
+/// Whether a drawing of the host has a loop that the host repeats.
+pub fn has_loops(plan: &exact_plan::Plan, host: Catalogue) -> bool {
+    let (records, _) = lower::lower_catalogue_inner::<false>(plan, None, host);
+    records.iter().any(|r| !r.parts.is_empty())
 }
 
 /// App-owned catalogue: entry count, then (site, byte count, bytes).
@@ -53,9 +90,15 @@ fn bake_catalogue(plan: &exact_plan::Plan, catalogue: Catalogue) -> Result<Vec<u
         for row in &mut r.record.rows {
             row.site -= r.site;
         }
+        for part in &mut r.parts {
+            part.site -= r.site;
+        }
         record::try_encode_into(&r.record, &mut scratch)
             .and_then(|()| record::append_clips(&mut scratch, &r.clips))
             .and_then(|()| record::append_gradients(&mut scratch, &r.gradients))
+            .and_then(|()| record::append_motions(&mut scratch, &r.motions))
+            .and_then(|()| record::append_path_lengths(&mut scratch, &r.path_lengths))
+            .and_then(|()| record::append_parts(&mut scratch, &r.parts))
             .map_err(|error| format!("svg plan node {}: {error}", r.site))?;
         bytes.extend_from_slice(&r.site.to_le_bytes());
         let hash = buckets.hasher().hash_one(&scratch);

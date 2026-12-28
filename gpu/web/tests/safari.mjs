@@ -17,7 +17,7 @@ export async function safariCheck(origin, owner, { driver = ['/usr/bin/safaridri
   const call = async (path, body, method = 'POST') => {
     const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(45000)]) });
     const { value } = await response.json();
-    if (!response.ok) throw Error(value.message ?? value.error);
+    if (!response.ok) throw Error([value.error, value.message].filter(Boolean).join(': '));
     return value;
   };
   try {
@@ -36,6 +36,8 @@ export async function safariCheck(origin, owner, { driver = ['/usr/bin/safaridri
     console.error(JSON.stringify({ step: 'safari.session', pid: child.pid, session }));
     await call(`/session/${session}/timeouts`, { script: 40000 });
     await call(`/session/${session}/url`, { url: origin + '/check.html' });
+    const visibility = await call(`/session/${session}/execute/sync`, { script: 'return document.visibilityState', args: [] });
+    if (visibility === 'hidden') throw Error('its page is hidden and gets no animation frames; unlock the screen');
     const result = await call(`/session/${session}/execute/async`, {
       script: 'const done=arguments[0]; const run=()=>window.runChecks?window.runChecks("").then(async result=>({...result,round:await window.roundChecks("")})).then(done,e=>done({error:String(e)})):setTimeout(run,10); run();', args: [],
     });

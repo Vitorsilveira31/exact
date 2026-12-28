@@ -1,0 +1,9 @@
+// The library that finds and reads the codes. An app without the scanner links none of it.
+// To update, change the version, delete gradle/verification-metadata.xml and run
+// gradle --write-locks --write-verification-metadata sha256 dependencies --configuration runtimeClasspath
+plugins { id 'java-library' }
+
+dependencyLocking { lockAllConfigurations() }
+
+// The project adds no classes of its own.
+dependencies { runtimeOnly 'com.google.zxing:core:3.6.0' }

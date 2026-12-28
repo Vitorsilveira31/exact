@@ -39,9 +39,18 @@ class GlyphTextRenderer {
     }
 
     /**
+     * Whether [draw] paints `doc`. Every font is resolved before the first draw call, so that a
+     * text never mixes glyph-drawn and fallback-drawn runs.
+     */
+    fun draws(doc: ExglWire.DecodedDocument, faceKeys: Map<Int, String>): Boolean =
+        Build.VERSION.SDK_INT >= 31 && doc.lines.isNotEmpty() && doc.lines.all { line ->
+            line.runs.all { it.glyphIds.isEmpty() || resolveApi31Font(faceKeys[it.faceIndex] ?: "sans-serif") != null }
+        }
+
+    /**
      * Paints `doc` onto `canvas`. Returns `false` if the document is empty, API < 31 cannot
      * draw native glyphs, or any run's font cannot be resolved (leaving the canvas clean so
-     * the caller falls back to `drawTextFast`).
+     * the caller falls back to `drawTextFast`). The selection of `view` goes above the backgrounds of the runs.
      */
     fun draw(
         canvas: Canvas,
@@ -51,34 +60,25 @@ class GlyphTextRenderer {
         faceKeys: Map<Int, String>,
         density: Float,
         isDarkMode: Boolean,
+        view: ExactCanvasView? = null,
     ): Boolean {
-        if (Build.VERSION.SDK_INT < 31 || doc.lines.isEmpty()) return false
-
-        // Pre-validate every non-empty run's resolved Font before issuing any draw calls
-        // so partial renders never mix glyph-drawn and fallback-drawn runs.
-        for (line in doc.lines) {
-            for (run in line.runs) {
-                if (run.glyphIds.isEmpty()) continue
-                val faceKey = faceKeys[run.faceIndex] ?: "sans-serif"
-                if (resolveApi31Font(faceKey) == null) return false
-            }
-        }
+        if (!draws(doc, faceKeys)) return false
 
         if (INLINE_PARAGRAPHS) scene.runBackgrounds(node)?.let { drawBackgrounds(canvas, doc, it, density) }
+        if (TEXT_SELECTION && view != null) scene.drawHighlight(view, canvas, node, shaped = true)
 
         val fallbackColor = if (isDarkMode) 0xFFF8FAFC.toInt() else 0xFF0F172A.toInt()
         val defaultArgb = if (node.hasTextColor) node.textColor else fallbackColor
 
+        // The wire names only the light color of a run, and joins neighbours that differ in the dark one.
+        val inks = if (INLINE_PARAGRAPHS) scene.runInks(node, defaultArgb) else null
+        val lineInks = scene.runLineInks(node)
         for (line in doc.lines) {
             for (run in line.runs) {
                 val count = run.glyphIds.size
                 if (count == 0) continue
-                val fontSizeDp = Float.fromBits(run.sizeBits)
-                val fontSizePx = fontSizeDp * density
-                val runArgb = if (run.colorRgba != 0) rgbaToArgb(run.colorRgba) else defaultArgb
-                val faceKey = faceKeys[run.faceIndex] ?: "sans-serif"
-                val font = resolveApi31Font(faceKey) ?: return false
-                paint.color = runArgb
+                val fontSizePx = Float.fromBits(run.sizeBits) * density
+                val font = resolveApi31Font(faceKeys[run.faceIndex] ?: "sans-serif") ?: return false
                 paint.textSize = fontSizePx
 
                 val pos = if (count * 2 <= scaledPos.size) scaledPos else FloatArray(count * 2)
@@ -86,34 +86,55 @@ class GlyphTextRenderer {
                     pos[i * 2] = run.positions[i * 2] * density
                     pos[i * 2 + 1] = run.positions[i * 2 + 1] * density
                 }
-                canvas.drawGlyphs(run.glyphIds, 0, pos, 0, count, font, paint)
-
-                if (run.decorations != 0 && run.advances.size == count) {
-                    var minX = Float.POSITIVE_INFINITY
-                    var maxX = Float.NEGATIVE_INFINITY
-                    for (i in 0 until count) {
-                        val x0 = run.positions[i * 2] * density
-                        val adv = run.advances[i] * density
-                        minX = min(minX, min(x0, x0 + adv))
-                        maxX = max(maxX, max(x0, x0 + adv))
-                    }
-                    if (maxX > minX) {
-                        val thickness = max(1f, round(fontSizePx / 16f))
-                        val baseY = (line.originY + line.baseline) * density
-                        decoPaint.color = runArgb
-                        if ((run.decorations and ExglWire.DECO_UNDERLINE) != 0) {
-                            val uy = baseY + max(1.8f * density, fontSizePx * 0.12f)
-                            canvas.drawRect(minX, uy, maxX, uy + thickness, decoPaint)
-                        }
-                        if ((run.decorations and ExglWire.DECO_LINE_THROUGH) != 0) {
-                            val sy = baseY - fontSizePx * 0.30f
-                            canvas.drawRect(minX, sy, maxX, sy + thickness, decoPaint)
+                var from = 0
+                while (from < count) {
+                    val color = run.styleAt(from, inks) ?: defaultArgb
+                    val lines = run.styleAt(from, lineInks)
+                    var to = from + 1
+                    while (to < count && (run.styleAt(to, inks) ?: defaultArgb) == color && run.styleAt(to, lineInks) == lines) to++
+                    paint.color = color
+                    scene.drawInk(node, canvas, paint, density) {
+                        val baseline = (line.originY + line.baseline) * density
+                        drawDecorated(canvas, run, from, to, baseline, fontSizePx, density, lines) {
+                            canvas.drawGlyphs(run.glyphIds, from, pos, from * 2, to - from, font, paint)
                         }
                     }
+                    from = to
                 }
             }
         }
         return true
+    }
+
+    /** What [runs] says of the run that holds a glyph. */
+    private fun <T> ExglWire.GlyphRun.styleAt(glyph: Int, runs: TreeMap<Int, T>?): T? {
+        if (runs == null || sourceStarts.size != glyphIds.size) return null
+        // An ellipsis stands for no text and takes the style beside it.
+        val at = if (sourceStarts[glyph] < sourceEnds[glyph]) glyph else if (glyph > 0) glyph - 1 else 1
+        return if (at < sourceStarts.size) runs.higherEntry(sourceStarts[at])?.value else null
+    }
+
+    private inline fun drawDecorated(
+        canvas: Canvas, run: ExglWire.GlyphRun, from: Int, to: Int,
+        baseline: Float, fontSizePx: Float, density: Float, inks: LineInks?, glyphs: () -> Unit,
+    ) {
+        if (run.decorations == 0 || run.advances.size != run.glyphIds.size) return glyphs()
+        var minX = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        for (i in from until to) {
+            val x0 = run.positions[i * 2] * density
+            val adv = run.advances[i] * density
+            minX = min(minX, min(x0, x0 + adv))
+            maxX = max(maxX, max(x0, x0 + adv))
+        }
+        if (maxX <= minX) return glyphs()
+        val thickness = max(1f, round(fontSizePx / 16f))
+        val uy = baseline + max(1.8f * density, fontSizePx * 0.12f)
+        val sy = baseline - fontSizePx * 0.30f
+        canvas.drawInkedLines(inks, minX, maxX, uy, sy, thickness, paint, glyphs)
+        val plain = run.decorations and inks.plain
+        if (plain and ExglWire.DECO_UNDERLINE != 0) canvas.drawRect(minX, uy, maxX, uy + thickness, paint)
+        if (plain and ExglWire.DECO_LINE_THROUGH != 0) canvas.drawRect(minX, sy, maxX, sy + thickness, paint)
     }
 
     /**
@@ -161,7 +182,7 @@ class GlyphTextRenderer {
         decoPaint.isAntiAlias = true
     }
 
-    private fun resolveApi31Font(faceKey: String): Font? {
+    internal fun resolveApi31Font(faceKey: String): Font? {
         if (Build.VERSION.SDK_INT < 31) return null
         if (fontCache.containsKey(faceKey)) return fontCache[faceKey]
         val resolved = try {
@@ -228,101 +249,71 @@ class GlyphTextRenderer {
     }
 
     companion object {
-        private fun rgbaToArgb(rgba: Int): Int {
-            val a = rgba and 0xFF
-            val rgb = rgba ushr 8
-            return (a shl 24) or rgb
+        /** The glyphs for one part of the source, from their left to their right edge on a line. Several letters can share a glyph. */
+        class Cluster(val line: ExglWire.DecodedLine, val start: Int, val end: Int, var left: Float, var right: Float)
+
+        private fun clusters(line: ExglWire.DecodedLine): List<Cluster> {
+            val found = ArrayList<Cluster>()
+            for (run in line.runs) {
+                for (i in run.sourceStarts.indices) {
+                    val left = run.positions[i * 2]
+                    val right = left + run.advances[i]
+                    // A combining mark has no room of its own.
+                    if (right <= left) continue
+                    val last = found.lastOrNull()
+                    if (last != null && last.start == run.sourceStarts[i] && last.end == run.sourceEnds[i]) {
+                        last.left = min(last.left, left)
+                        last.right = max(last.right, right)
+                    } else found.add(Cluster(line, run.sourceStarts[i], run.sourceEnds[i], left, right))
+                }
+            }
+            return found
         }
 
-        /** Point-to-UTF-8-byte-offset hit-testing across LTR, RTL, and BiDi runs (in dp). */
-        fun hitTestCharacter(doc: ExglWire.DecodedDocument, xDp: Float, yDp: Float): Int? {
-            if (doc.lines.isEmpty()) return null
-            var targetLine = doc.lines.first()
-            var bestDist = Float.POSITIVE_INFINITY
-            for (line in doc.lines) {
-                if (yDp >= line.originY && yDp <= line.originY + line.height) {
-                    targetLine = line
-                    break
-                }
-                val d = if (yDp < line.originY) line.originY - yDp else yDp - (line.originY + line.height)
-                if (d < bestDist) {
-                    bestDist = d
-                    targetLine = line
-                }
-            }
-            var bestIdx = -1
-            var bestMinX = 0f
-            var bestMaxX = 0f
-            var bestS0 = 0
-            var bestS1 = 0
-            var bestXDist = Float.POSITIVE_INFINITY
-            for (run in targetLine.runs) {
-                val n = min(run.glyphIds.size, min(run.advances.size, run.sourceStarts.size))
-                for (i in 0 until n) {
-                    val x0 = run.positions[i * 2]
-                    val a = run.advances[i]
-                    val lo = min(x0, x0 + a)
-                    val hi = max(x0, x0 + a)
-                    val d = when {
-                        xDp < lo -> lo - xDp
-                        xDp > hi -> xDp - hi
-                        else -> 0f
-                    }
-                    if (d < bestXDist) {
-                        bestXDist = d
-                        bestIdx = i
-                        bestMinX = lo
-                        bestMaxX = hi
-                        bestS0 = run.sourceStarts[i]
-                        bestS1 = run.sourceEnds[i]
-                    }
-                }
-            }
-            if (bestIdx < 0) return 0
-            val rightHalf = xDp >= (bestMinX + bestMaxX) * 0.5f
-            return if (doc.isRtl) {
-                if (rightHalf) bestS0 else bestS1
-            } else {
-                if (rightHalf) bestS1 else bestS0
-            }
+        /** The glyphs nearest to a point (in dp), on the line nearest to it. */
+        fun clusterAt(doc: ExglWire.DecodedDocument, xDp: Float, yDp: Float): Cluster? {
+            val line = doc.lines.minByOrNull { max(it.originY - yDp, yDp - it.originY - it.height).coerceAtLeast(0f) } ?: return null
+            return clusters(line).minByOrNull { max(it.left - xDp, xDp - it.right).coerceAtLeast(0f) }
         }
 
-        /** Visual selection highlight rectangles (in dp) covering `[startByte, endByte)`. */
-        fun selectionRects(doc: ExglWire.DecodedDocument, startByte: Int, endByte: Int): List<RectF> {
-            if (startByte >= endByte || doc.lines.isEmpty()) return emptyList()
+        /** The glyphs for the character at [byte], or the last ones before it, or the first ones of the text. */
+        fun clusterFor(doc: ExglWire.DecodedDocument, byte: Int): Cluster? {
+            val shown = doc.lines.flatMap(::clusters).filter { it.start < it.end }
+            return shown.filter { it.start <= byte }.maxByOrNull { it.start } ?: shown.minByOrNull { it.start }
+        }
+
+        /**
+         * Visual selection highlight rectangles (in dp) covering `[startByte, endByte)`. [edge] gives the place
+         * of a byte inside a cluster. Without it, a cluster belongs to the range that holds its first byte.
+         */
+        fun selectionRects(
+            doc: ExglWire.DecodedDocument, startByte: Int, endByte: Int, edge: ((Cluster, Int) -> Float)? = null,
+        ): List<RectF> {
+            if (startByte >= endByte) return emptyList()
             val rects = ArrayList<RectF>()
             for (line in doc.lines) {
-                val spans = ArrayList<Pair<Float, Float>>()
-                for (run in line.runs) {
-                    val n = min(run.glyphIds.size, min(run.advances.size, run.sourceStarts.size))
-                    for (i in 0 until n) {
-                        val s0 = run.sourceStarts[i]
-                        val s1 = run.sourceEnds[i]
-                        // Hit testing and paint assign a collapsed space to the same link.
-                        if (s0 < s1 && s0 in startByte until endByte) {
-                            val x0 = run.positions[i * 2]
-                            val a = run.advances[i]
-                            val lo = min(x0, x0 + a)
-                            val hi = max(x0, x0 + a)
-                            if (hi > lo) spans.add(lo to hi)
-                        }
-                    }
+                var open: RectF? = null
+                fun add(left: Float, right: Float, selected: Boolean) {
+                    if (right <= left) return
+                    val rect = open
+                    // Letter spacing between two selected glyphs is selected too.
+                    if (!selected) open = null
+                    else if (rect != null) rect.right = max(rect.right, right)
+                    else open = RectF(left, line.originY, right, line.originY + line.height).also { rects.add(it) }
                 }
-                if (spans.isEmpty()) continue
-                spans.sortBy { it.first }
-                var curLo = spans[0].first
-                var curHi = spans[0].second
-                for (idx in 1 until spans.size) {
-                    val (lo, hi) = spans[idx]
-                    if (lo <= curHi + 1f) {
-                        curHi = max(curHi, hi)
-                    } else {
-                        rects.add(RectF(curLo, line.originY, curHi, line.originY + line.height))
-                        curLo = lo
-                        curHi = hi
+                for (glyphs in clusters(line).sortedBy { it.left }) {
+                    val (from, to) = glyphs.start to glyphs.end
+                    val cut = edge != null && from < endByte && to > startByte && (from < startByte || to > endByte)
+                    if (edge == null || !cut) {
+                        add(glyphs.left, glyphs.right, from < to && from in startByte until endByte)
+                        continue
                     }
+                    val first = edge(glyphs, max(from, startByte))
+                    val last = edge(glyphs, min(to, endByte))
+                    add(glyphs.left, min(first, last), false)
+                    add(min(first, last), max(first, last), true)
+                    add(max(first, last), glyphs.right, false)
                 }
-                rects.add(RectF(curLo, line.originY, curHi, line.originY + line.height))
             }
             return rects
         }

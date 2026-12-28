@@ -1,0 +1,14 @@
+{
+  "name": "Package call",
+  "app": { "id": "org.example.package-call", "name": "Package call" },
+  "packages": ["@exact/location"],
+  "grants": ["geolocation"],
+  "apple": {
+    "permissions": {
+      "NSLocationWhenInUseUsageDescription": "Read the permission of this fixture."
+    }
+  },
+  "permissions": {
+    "android.permission.ACCESS_COARSE_LOCATION": "Read the permission of this fixture."
+  }
+}

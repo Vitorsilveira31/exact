@@ -20,7 +20,7 @@ Choose a section by ID prefix.
 - [Imports and blocks](#imports-and-blocks): `contract-*`
 - [First frame](#first-frame): `bake-*`
 - [App manifests](#app-manifests): `manifest-*`, `app-*`, `grant-*`, `intents-*`, `module-*`, `quick-actions-*`, `search-index-*`, `strings-*`
-- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-stream-*`, `focus-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
+- [Hosts and targets](#hosts-and-targets): `android-*`, `character-range-*`, `event-field-*`, `event-stream-*`, `focus-*`, `image-load-*`, `ios-*`, `mouse-*`, `ndjson-*`, `orientationlock-*`, `page-platform-*`, `screenshot-*`, `send-key-*`, `share-*`, `style-undrawn`, `surface-*`, `target-*`, `unbounded-*`, `warn-*`, `web-plan-*`
 - [Design files](#design-files): `forma-*`
 - [Data and sources](#data-and-sources): `data-*`, `source-*`, `call-*`
 - [Widgets, watch and terminal](#widgets-watch-and-terminal): `snapshot-*`, `watch-*`, `terminal-*`
@@ -360,6 +360,26 @@ component App:
 1:15 [syntax-color-profile-name] a color profile's name is a dashed ident, as CSS's: `--brand`, found `brand`
 ```
 
+### `syntax-commit-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range, "Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:39 [syntax-commit-text-range] Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range. To include surrounding text, give both `start=` and `end=`.
+```
+
 ### `syntax-continuation-indent`
 
 ```contract
@@ -636,7 +656,7 @@ component A:
 ```
 
 ```text
-2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
+2:3 [syntax-expected-step] expected `tap`, `scroll`, `type`, `burst`, `pick`, `clock`, `fold`, `rotate`, `keyboard`, `await`, `resize`, `reload`, `close`, `back`, `screenshot`, `remember layout`, `remember screenshot`, `defer send`, `release send`, `defer fetch`, `release fetch`, `defer call`, `release call`, `emit`, `defer emit`, `release emit`, `prefer`, `request`, `expect`, or a launch line (`size`, `stored`, `epoch`, `time-zone`, `locale`, `seed`, `fresh`, `before data`), found `jump`
 ```
 
 ### `syntax-expected-string`
@@ -678,6 +698,37 @@ font "Bad":
 
 ```text
 2:3 [syntax-font-weight] font face weight `1001` is not a whole number from 1 to 1000
+```
+
+### `syntax-forget-name`
+
+```contract
+component A:
+  state start = 1
+  state count = start + 1 persist
+  action reset(start: number):
+    forget count
+  view:
+    button count.toString() press=reset(2)
+```
+
+```text
+5:12 [syntax-forget-name] the initial value of `count` reads `start`, which is another value in `reset`. Rename it in the action
+```
+
+### `syntax-forget-target`
+
+```contract
+component A:
+  state units = "C"
+  action reset:
+    forget units
+  view:
+    button units press=reset
+```
+
+```text
+4:12 [syntax-forget-target] `forget` removes a kept value; `units` is not kept. Assign its initial value
 ```
 
 ### `syntax-fragment-cycle`
@@ -1000,6 +1051,12 @@ component A:
 
 ```text
 5:12 [syntax-method-shadowed] rename this file's `trim`: `.trim(…)` is the built-in method, as in TypeScript, where a function named `trim` never replaces it
+```
+
+### `syntax-migrate-fit`
+
+```text
+Replace `-exact-fit` with `text-fit` and make each value `none` or `shrink` with a minimum size such as `shrink 50%`.
 ```
 
 ### `syntax-migrate-press`
@@ -1599,6 +1656,7 @@ component Group:
 ```text
 Keep only one `…` default on an `api`.
 Move `live` from the `api` to each source whose answer must stay up to date.
+Move `readonly` from the `api` to each source that is safe to repeat and asks for no change.
 a `source`'s line is a key and its words in quotes (`url "https://…"`, `header "Accept" "text/csv"`), found …
 expected a quoted path after `…`
 unexpected … in `api` header
@@ -1621,6 +1679,12 @@ component App:
 
 ```text
 6:7 [syntax-state] a second `:active` in `button`: write its rows in one block
+```
+
+### `syntax-state-storage`
+
+```text
+Choose one modifier. Use `persist` for shared state or `restore` for this window.
 ```
 
 ### `syntax-statement-depth`
@@ -2078,6 +2142,7 @@ component Child(onDone: action()):
 
 ```text
 endActivity(id, finalState, dismissalPolicy): immediate, default, or Unix milliseconds
+startActivity received …. Pass the … record declared for this activity in app.json.
 startActivity(kind, state)
 updateActivity(id, state, alert, staleDate): alert is option<string>, staleDate is option<number> (Unix milliseconds)
 …: a string kind or id, then a state record
@@ -2104,7 +2169,7 @@ component A:
 ```
 
 ```text
-3:10 [type-arity] `formatTime` takes 3 argument(s), given 2; expected `formatTime(number, number, "short" | "2-digit")`
+3:10 [type-arity] `formatTime` takes 3 argument(s), given 2; expected `formatTime(number, number | string, "short" | "2-digit")`
 ```
 
 ### `type-arrow-parameters`
@@ -2326,13 +2391,13 @@ component A:
 ```
 
 ```text
-3:18 [type-class-name] Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`
+3:18 [type-class-name] Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`. A style with parameters goes in `style`, as in `style=[Chip(active)]`
 ```
 
 ### `type-close`
 
 ```text
-`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`; nothing else
+`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else
 ```
 
 ### `type-collection-count`
@@ -2508,6 +2573,19 @@ component A:
 3:3 [type-derive-cycle] cannot infer the type of `b`: it depends on itself through other derives
 ```
 
+### `type-dial`
+
+```contract
+component App:
+  state name = "hue"
+  view:
+    text `${dial(name)}`
+```
+
+```text
+4:13 [type-dial] `dial` takes the name of a run-time dial of the design, in quotes: `dial("hue")`
+```
+
 ### `type-duplicate-data`
 
 ```text
@@ -2634,7 +2712,7 @@ component App:
 ### `type-exit-fullscreen`
 
 ```text
-`exitFullscreen()` takes no arguments: the document (on the Mac, the window) leaves full screen
+`exitFullscreen()` takes no arguments: the page or window leaves full screen
 ```
 
 ### `type-failed-argument`
@@ -2756,6 +2834,23 @@ component A:
 sendGameMessage needs a literal canvas name, a literal nonempty topic and a payload, with an optional string request ID
 ```
 
+### `type-geometry-argument`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", 0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-argument] after the element's id, `exactGeometry` takes one more argument, by its name: `threshold=0.5`, the share of a row that has to show before `scroll.visibleKeys` holds its key
+```
+
 ### `type-geometry-outside-action`
 
 ```contract
@@ -2768,6 +2863,23 @@ component A:
 
 ```text
 2:14 [type-geometry-outside-action] `frame` reads layout, which only an action may do: a derive, a view or a `fn` that read it would feed layout back into the tree it lays out
+```
+
+### `type-geometry-threshold`
+
+```contract
+type Port = { visibleKeys: string[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=50) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:42 [type-geometry-threshold] `threshold` is a number from 0 to 1 written in place, such as `threshold=0.5` for half of a row. Without it, any part of a row counts
 ```
 
 ### `type-handler-action`
@@ -3259,10 +3371,29 @@ component App:
 5:5 [type-more-not-paginated] `more feed` needs a resource declared with `pages`
 ```
 
+### `type-motion`
+
+```contract
+component App:
+  state x = 0
+  action restore:
+    motion(transition="opacity 200ms")
+    x = 0
+  view:
+    button press=restore:
+      text `${x}`
+```
+
+```text
+4:5 [type-motion] `motion` has two forms: `motion(transition="none")` shows the changes of this action at once, and `motion("card", then=advance)` runs `action advance` when the element with that `id` has finished the motion that this action starts
+```
+
 ### `type-named-argument`
 
 ```text
-named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
+`source share` in `…` takes the place of the built-in `share` in the whole app: rename the source to send the built-in one, or pass the source's arguments in order, without names
+`…` is not a name of this file, and only a module's operation takes named arguments here. If a module of the app declares `…`, add it to the names of that module's `use` line, as in `use … from "local/name"`. A function of the app's own code takes its arguments in order, without names
+named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional
 ```
 
 ### `type-not-a-record`
@@ -3391,8 +3522,20 @@ component App:
 
 ### `type-parallel-then`
 
+```contract
+component App:
+  state note = ""
+  mutation saved as shape number parallel then landed
+  action save:
+    send saved = store()
+  action landed:
+    note = "Saved"
+  view:
+    button note press=save
+```
+
 ```text
-`…` is `parallel`, which takes no `then`: its replies land in any order. Show a write through `refreshes`, or declare it `queue` to handle each reply in order
+3:43 [type-parallel-then] `saved` is `parallel`, so it can skip a reply that another overtakes. Declare `action landed(reply)` to run once with each reply, or `action landed(reply, key)` when each send has `key=`
 ```
 
 ### `type-pending-argument`
@@ -4166,10 +4309,12 @@ component App:
 
 ```text
 Declare `…` as `parallel` or remove `key=` from this send.
+Remove `…` or supply `key=` on every send to `…`.
 Supply `key=` on every send to `…`.
 Use `on failed(e)` or supply `key=` on every parallel send to `…`.
 Use a `…` key for `…` here as on its other sends. This key has type `…`.
 Use a string, number or bool as the key for `…`. This expression has type `…`.
+`…` receives the key of each send to `…`, of type `…`. This parameter has type `…`.
 ```
 
 ### `type-send-midi`
@@ -4256,7 +4401,7 @@ component A:
 ```
 
 ```text
-4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`
+4:5 [type-set-selection-range] `setSelectionRange("id", start, end)` or `setSelectionRange("id", start, end, "backward")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last
 ```
 
 ### `type-shape-recursive`
@@ -4304,6 +4449,22 @@ component A:
 
 ```text
 3:11 [type-share-argument] `share` takes named arguments: `share(title=…, text=…, url=…)`
+```
+
+### `type-share-outcome`
+
+```contract
+component A:
+  mutation shared as shape bool
+  action go:
+    send shared = share(url="https://example.com")
+  view:
+    button press=go:
+      text "a"
+```
+
+```text
+4:5 [type-share-outcome] `share` answers `"completed"`, `"cancelled"` or `"handoff"`: declare `mutation outcome as shape string`
 ```
 
 ### `type-sound-undeclared`
@@ -4422,6 +4583,7 @@ strings/….json has no key "…"…
 ### `type-surface-argument`
 
 ```text
+`color(…)` takes one literal, as in `color("board.dot")`. To choose while the app runs, pass each colour and a value that says which one to draw
 duplicate surface argument `…`
 use either named or positional surface arguments (`…` is named)
 ```
@@ -4467,6 +4629,26 @@ component A:
 
 ```text
 a template part must be a number, string, or bool, not `…`…
+```
+
+### `type-text-range`
+
+```contract
+component App:
+  state saved: TextRange? = none
+  mutation result as shape RangeResult
+  action insert:
+    match saved:
+      some(range):
+        send result = commitTextRange(range=range, replacement="Buy milk")
+      none:
+        saved = none
+  view:
+    button "Insert" press=insert
+```
+
+```text
+7:64 [type-text-range] `replacement=` takes the new text as `some(text)`, or `none` to only check the range, not `string`
 ```
 
 ### `type-timer`
@@ -4523,7 +4705,7 @@ component A:
 ```
 
 ```text
-3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `TextDecorationSpan`, `TextDecorations`, `ToggleEvent`, `WheelEvent`
+3:15 [type-unknown] unknown type `actionfoo`; known named types: `number`, `string`, `bool`, `unit`, `action`, `AtomEvent`, `AtomFace`, `CharacterRange`, `ClipboardEvent`, `CompositionEvent`, `DOMRect`, `DOMRectReadOnly`, `DragDataItem`, `DragEvent`, `ExactAccount`, `ExactTime`, `Failure`, `FocusEvent`, `FrameCapture`, `FrameDownload`, `FrameMessage`, `FrameNavigation`, `FrameNewWindow`, `FrameUserPrompt`, `Geometry`, `Grapheme`, `HistorySwipeEvent`, `InputEvent`, `IntersectionObserverEntry`, `KeyboardEvent`, `KeyboardGeometryEvent`, `ListActionEvent`, `MIDIMessageEvent`, `MarkdownSelection`, `MediaMetadata`, `MediaSessionActionDetails`, `MouseEvent`, `Picked`, `PointerEvent`, `PointerSample`, `RangeResult`, `ReorderEvent`, `ScrollDragEvent`, `ScrollEvent`, `ScrollMetrics`, `Selection`, `SnapEvent`, `SnapTarget`, `TextDecorationSpan`, `TextDecorations`, `TextRange`, `ToggleEvent`, `WheelEvent`
 ```
 
 ### `type-unknown-action`
@@ -4544,7 +4726,7 @@ component A:
 ```
 
 ```text
-3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, openURL, openWindow, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, captureScreenshot, openDevTools, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI
+3:5 [type-unknown-command] `beep` is not a host command; the hosts answer blur, copyImage, copyText, deliveryActivate, deliveryCheck, fastSeek, focus, format, haptic, motion, openURL, openWindow, showPane, hidePane, load, requestFullscreen, exitFullscreen, requestPictureInPicture, exitPictureInPicture, reload, navigate, traverseHistory, stopLoading, clearStorageData, replyMessage, captureScreenshot, openDevTools, openFind, relaunch, removeAllRanges, selectText, setSelectionRange, setRangeText, setScheme, setLocale, setRootFontSize, setPageZoom, setMode, showPicker, startTrace_EXPERIMENTAL, stopTrace_EXPERIMENTAL, showModal, showPopover, hidePopover, togglePopover, share, saveFile, showOpenFilePicker, showDirectoryPicker, showSaveFilePicker, requestPermission, scrollIntoView, flashScrollIndicators, scrollBy, postMessage, sendGameMessage, preventDefault, stopPropagation, observe, observeAttributes, observeError, close, setWindowOpacity, hideWindow, playSound, playSounds, stopSounds, setSounds, requestMIDIAccess, sendMIDI; add a module's operation to its `use` line
 ```
 
 ### `type-unknown-component`
@@ -4863,6 +5045,10 @@ component Row:
 `app ... uses [...]` belongs to the app's root file
 ```
 
+### `analyze-arranged-panes`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `analyze-change-cycle`
 
 ```contract
@@ -4931,7 +5117,7 @@ component A:
 ### `analyze-handler-type`
 
 ```text
-`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`
+`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` supplies only numeric payload parameters
 ```
 
@@ -5115,6 +5301,14 @@ Read the full message for this ID in the compiler output for your program.
 expected surface names mapped to argument declarations with a `name` string
 ```
 
+### `analyze-surface-shader`
+
+```text
+`exactSurface("…")` could read more than one shader canvas: give each canvas an `id` of its own
+`shader` needs `src`, a WGSL file under assets/: `shader(src="assets/fog.wgsl")`
+surface … takes no color(…). Only a Rust type under "surfaces" in app.json gets a colour.
+```
+
 ### `analyze-task-delay-clock`
 
 ```contract
@@ -5272,7 +5466,7 @@ component Nested:
 ```
 
 ```text
-3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`
+3:5 [route-guard-cycle] route guard redirect cycle involving `nested` -> `nested`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `nav`
 ```
 
 ### `route-guard-next-type`
@@ -5306,7 +5500,7 @@ component BadPending:
 ### `route-guard-resource-shape`
 
 ```text
-guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`
+guard on route `…` reads resource `…`, which must be an ungated, zero-argument root resource without `for` or `pages`: guard on a state instead, and set it when the answer arrives
 ```
 
 ### `route-guard-static-render`
@@ -5561,7 +5755,7 @@ component App:
 ```
 
 ```text
-4:3 [route-shadowed] person and newPerson both match /people/new. Choose disjoint patterns.
+4:3 [route-shadowed] person and newPerson both match /people/new. Declare newPerson first. Of two routes that match one URL, the first in the table opens it.
 ```
 
 ### `route-sheet-options`
@@ -5676,13 +5870,14 @@ component Child:
 ```
 
 ```text
-3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`
+3:5 [route-split-modal] `split` on route `sheet` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`
 ```
 
 ### `route-split-target`
 
 ```text
 This host cannot read splitCollapsed. Use empty= for the initial detail or a host bridge for the split state.
+`…` cannot hide a split's pane. Keep … for iOS and macOS.…
 ```
 
 ### `route-split-width`
@@ -5849,22 +6044,43 @@ component App:
 ### `lower-alertdialog`
 
 ```text
+A closing button without `press` is already Cancel. Leave off `-exact-button-role` or add a `press` action.
 An action sheet cannot take `-exact-return-presses="default"`. Remove it or use an alert with text, one cancel and at most three buttons
+An alert has only one Cancel button. Remove the second cancel role.
+An alert has room for one `image`, outside `for`. Remove this one, or use a plain `dialog`.
 An alert takes one direct checkbox before its buttons, outside `if`, `match` and `for`. Include a Cancel button and at most two actions. For other layouts use a plain `dialog`.
+An alert's Cancel must always be available. Remove `disabled`, `inert` and `destructive` from this button.
+Give the alert a literal `id` and its Cancel button the same `commandfor` and `command="close"`.
 Only one visible alert button can take `-exact-return-presses="default"`. Remove it from the other button
+The Cancel button also runs `…` on Escape or Back, which supply no press event. Give the button an action that takes no parameter.
+The Cancel button supplies the alert's `cancel=` action. Remove `cancel=` from the dialog or leave the button without a role and `press`.
 Use a labelled, bound checkbox without `switch`, as in `input type="checkbox" bind=suppress aria-label="Do not ask again"`.
 `…` cannot show a checkbox in a native alert. …
 alertdialog `dialog` `…` cannot take `closedby="…"`: …
-alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (docs/recipes/navigation-stack.md). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
-alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` without `press`, with …)
+alertdialog `…` cannot be presented as a native confirmation: a `…` row is not text, an action or the cancel; a modal you lay out yourself is a sheet, a route with `navigationPresentation="modal"` (`contract vocab navigation-stack`). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a cancel inside `for` can repeat, and there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a second cancel; there is at most one. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: a text field belongs to the alert's shape, a prompt: with it one cancel and at most three buttons in all, none under `for`. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: this `button` has no `press` and does not hide it, so it is neither an action nor the cancel. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: this action's `press` does not also hide it (…). Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
+alertdialog `…` cannot be presented as a native confirmation: …. Its rows are text, one `image` (in a `dialog`), text fields (`input`), actions (a `button` with `press` and …) and at most one cancel (a `button` with … and no `press`, or a dialog button with `press` and `-exact-button-role="cancel"`)
 alertdialog `…` has no action: give it a `button` with `press` and …, or make it an alert that tells, with explanatory `text` and its one closing `button`
 alertdialog has a second text field; a prompt asks one thing (one `input`, or one on each arm of an `if` or `match`)
 alertdialog has a text field inside `for`, which can repeat, and a prompt has one
+```
+
+### `lower-align-self-on-block`
+
+```contract
+component App:
+  view:
+    scroll flex=1:
+      column max-width=860 align-self="center":
+        text "Tools"
+```
+
+```text
+4:28 warning [lower-align-self-on-block] `align-self` does nothing here: the `scroll` around this box is `display: block`, as in CSS, and `align-self` places a child of a `row`, a `column` or a grid only. To center this box, write `margin-left="auto" margin-right="auto"` in place of `align-self`
 ```
 
 ### `lower-anatomy-control`
@@ -5980,10 +6196,20 @@ component A:
 ### `lower-appearance`
 
 ```text
+A wheel has no headings for `optgroup`. Remove `appearance="-exact-wheel"` to keep the usual control
+A wheel needs a fixed appearance. Write the literal `appearance="-exact-wheel"` on the `select` or omit `appearance` for the menu.
+A wheel needs a single-choice `select`. Remove `appearance="-exact-wheel"` to keep the usual control
+An inline wheel cannot use `…`. Remove `appearance="-exact-wheel"` to keep the usual control
+Choose between "-exact-thumbless" and "auto" for a slider's `appearance`.
+Each option on a wheel has one line. Remove `appearance="-exact-wheel"` to keep the usual control
+Write `appearance="-exact-wheel"` for an iOS wheel or omit `appearance` for the menu
+`appearance="-exact-stepper"` is for an `input type="range"`, whose value is always a number from `min` to `max`
+`appearance="-exact-thumbless"` is for an `input type="range"`. Remove it here.
 `appearance="textfield"` is for a text field (an `input`, a `textarea`): it drops a number input's stepper and changes nothing else. Write `"auto"` or `"none"` here
 `…`: a native field draws its own background, border and corners; to draw your own, write `appearance="none"`
 a `button`'s `appearance` is a literal: `"auto"` (the platform's own button) or `"none"` (the bare box). To switch between them, write `if` with two buttons
 a text field's `appearance` is a literal: `"auto"` (the platform's own field), `"textfield"` (the same, without a number field's stepper) or `"none"` (the bare box). To switch between them, write `if` with two fields
+…. Remove `appearance="-exact-wheel"` to keep the usual control
 ```
 
 ### `lower-arrow-parameters`
@@ -6002,6 +6228,10 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 ### `lower-asset-path`
 
 ```text
+… `…` is a role. On a map, write its SF Symbol, `symbol:sf/…`.
+… `…` is no SF Symbol. Write `symbol:sf/<name>`.
+… `…` is not a file of the app. Add a GeoJSON file under assets/ and write "assets/<name>", or write an https:// address.
+… `…` is not a file of the app. Add a PNG or JPEG file under assets/ and write "assets/<name>".
 … `…` is outside assets/, the folder every host ships the app's pictures and media from; move the file under assets/ and write "assets/…"
 … `…` spells the …/ folder in another case, which a case-sensitive file system (Linux, a web server) does not find; write it "…/…" in lowercase
 ```
@@ -6015,11 +6245,17 @@ an arrow function is only the argument of `xs.map(…)` or `xs.filter(…)`
 
 ### `lower-atom-field`
 
+```contract
+component App:
+  state open = ""
+  action pressed(e: AtomEvent):
+    open = e.href
+  view:
+    text "By [Sam](who:1)" markup="markdown" atompress=pressed
+```
+
 ```text
-`atomFaces` needs `atoms` on the same field. Name the declared kinds in `atoms`.
-`…` cannot draw inline atoms. Remove `atoms` and `atomFaces` to show the source or target web.
-`…` draws inline atoms only with `atomFaces`. Add it, with `[]` for no faces, or remove `atoms` to show the source.
-`…` needs a plain `textarea` or a `text` or `textarea` with `markup="markdown"`
+6:46 [lower-atom-field] `atompress` needs `atoms` on the same text. Name the declared kinds in `atoms`.
 ```
 
 ### `lower-atom-style`
@@ -6096,7 +6332,21 @@ component App:
 ```
 
 ```text
-10:9 warning [lower-back-twice] this is the route's Back control (`id="close"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role="heading"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar="none"` on the route (docs/recipes/navigation-stack.md)
+10:9 warning [lower-back-twice] this is the route's Back control (`id="close"`, which the root's `navigationBack` names), drawn in the page: on iOS a pushed route's navigation bar has the system Back button, which presses this one, so the screen shows two. Delete it, and the platform's Back still goes back (the bar's button, the edge swipe, the browser's Back), through the root's `navigate` or the router's own back; or move it into the route's `header` beside one `text role="heading"`, where it is the bar's Back button; or, for a full-bleed screen that draws its own chrome, say `navigationBar="none"` on the route (`contract vocab navigation-stack`)
+```
+
+### `lower-border-no-style`
+
+```contract
+component App:
+  state name = ""
+  view:
+    column:
+      input bind=name aria-label="Name" border-width=1 border-color="-exact-separator"
+```
+
+```text
+5:41 warning [lower-border-no-style] this `input` has a `border-width` and no `border-style`, so no border is drawn: as in CSS, `border-style` starts as `none`. Add `border-style="solid"`
 ```
 
 ### `lower-button-content`
@@ -6184,6 +6434,36 @@ component App:
 
 ```text
 4:39 [lower-button-style-attr] a native button draws its own glass: no `glassInteractive` on it (put a `glassGroup` on its parent); write a custom `button` (without `appearance="auto"`) there
+```
+
+### `lower-byte-bound`
+
+```contract
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+```
+
+```text
+15:29 warning [lower-byte-bound] the server takes at most 120 bytes for `Post.title`, and nothing here counts the bytes of what a person types. `maxlength` counts letters, and one letter can take 3 bytes. The server refuses a longer text every time, and the app sees only `failed(posted)`, so trying again never helps. Set `maxlength=40`, which always fits, or refuse more than 120 bytes before the `send`: `fn byteLength(text: string) -> number = 2 * encodeURIComponent(text).replaceAll("%", "").length - encodeURIComponent(text).length`
 ```
 
 ### `lower-change-task`
@@ -6322,7 +6602,7 @@ virtualized lists nest one level deep: this list is inside a virtualized list th
 ### `lower-collection-edge`
 
 ```text
-`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web or macOS, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
+`…` belongs to a virtualized list. Write `list virtualized=true` with one direct keyed `for`. Only a non-empty collection reports edges. A plain list lays out all its children and has no collection window. For a plain feed or masonry on the web, macOS or Linux, place an `intersect=` marker after the columns as in `contract vocab responsive-columns`. view intersect=loadMore intersect-margin="0px 0px 800px 0px" height=1
 ```
 
 ### `lower-collection-envelope`
@@ -6449,7 +6729,7 @@ this target cannot open the origin collection `…`
 ### `lower-collection-reorder`
 
 ```text
-a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on the web
+a virtualized list takes `reorderdrop` only in vertical flow. Remove `display="flex"` or use a fully mounted tile grid on Android or web
 reordering is not built for a virtualized list in another's row
 ```
 
@@ -6477,7 +6757,7 @@ the first collection is `…` at …; keep it and remove `…`
 
 ```text
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
-a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (docs/recipes/long-lists.md)
+a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (`contract vocab long-lists`)
 ```
 
 ### `lower-collection-unbounded`
@@ -6532,7 +6812,29 @@ component App:
 ```
 
 ```text
-3:17 warning [lower-colour-one-scheme] `red` on `accent-color` stays the same in dark mode while the platform's text and controls change: name a role (`-exact-system-teal`) or write one `light-dark(light, dark)` pair. Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/contract-for-agents.md, "Colours: say a role, not a value")
+3:17 warning [lower-colour-one-scheme] `red` on `accent-color` stays the same in dark mode while the platform's text and controls change: name a role (`-exact-system-teal`) or write one `light-dark(light, dark)` pair. Leave the accent unsaid (the platform's; a brand is an `app.forma`), or write it as a role or one `light-dark(light, dark)` pair on `accent-color`. For one colour on purpose, name an `app.forma` token such as `paper = #ffffff  scheme=fixed`. A forced `color-scheme` is no repair: the app then has no dark mode (docs/site/pages/styles.md)
+```
+
+### `lower-command`
+
+```text
+`close("…")` ends the search of a route's `header` on iOS. Use `blur("…")` to leave this field.
+```
+
+### `lower-command-id`
+
+```contract
+component App:
+  action show:
+    scrollIntoView("save")
+  view:
+    column:
+      button "Show" press=show
+      button "Save" testId="save"
+```
+
+```text
+3:20 warning [lower-command-id] `scrollIntoView("save")` names no element: nothing in the view has `id="save"`, so the command does nothing, except that Linux and Windows accept a `testId` too; `testId="save"` names an element for tests and the agent: give that element `id="save"` as well
 ```
 
 ### `lower-component-key`
@@ -6554,6 +6856,34 @@ component Card:
 
 ```text
 4:7 [lower-component-key] This call cannot keep a component frame for `key=`. Put the display in `for id in [selected] key=id:` and keep any task in the parent with `key=selected`.
+```
+
+### `lower-component-style`
+
+```contract
+component App:
+  view:
+    column:
+      Card() key=1:
+        text "Price"
+component Card:
+  slot
+  state tone = "red"
+  view:
+    column:
+      with style(color=tone):
+        children
+```
+
+```text
+11:18 [lower-component-style] `color` reads `tone`, which stays in the component that writes it. A call with `key=` keeps a component frame, so this `with style` cannot reach the `text` on its other side. Write `color` in the component that draws the `text`, from its own state or a prop.
+```
+
+### `lower-count`
+
+```text
+Put `Count` directly in a `link` that is a row of a `list` with a grouped `listStyle`, after the title. Only `image "symbol:forward-chevron"` can follow it. Elsewhere write a `text`.
+`Count` works on the web, Android, iOS and macOS. For this host write the number as a `text` in the `link`, inside `if unread > 0:`, and `image "symbol:forward-chevron" alt=""` after it.
 ```
 
 ### `lower-count-plural`
@@ -6670,15 +7000,18 @@ component A:
 ### `lower-decoration-field`
 
 ```text
-`decorations` paints a plain `textarea`
-`decorations` paints a plain `textarea`; an `input` takes none, and a `markup="markdown"` field's paint is its Markdown editor's
+A field draws either `atoms` or `decorations`. Remove one
+An `input` has one font, so it cannot draw the `…` of `decoration …`. Use a `textarea`, or remove `…`
+`decorations` paints a plain `textarea` or an `input` whose `type` is `text`, `search`, `email`, `url` or `tel`. A `markup="markdown"` field's paint is its Markdown editor's
 ```
 
 ### `lower-decoration-style`
 
 ```text
 `decoration …`'s `…` takes a literal value
-`…` cannot style a decoration: a decoration paints and never moves text, so it takes what CSS's `::highlight()` admits: `color`, `background-color`, `text-decoration`, `text-decoration-line` or `text-shadow`
+`decoration …`'s line takes no colour of its own. Write `…` without the colour, and the line is drawn in the decoration's `color`
+`…` cannot draw the `…` of `decoration …` in a field. Remove …, or target web.
+`…` cannot style a decoration. Use `color`, `background-color`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
 ### `lower-default-surface`
@@ -6706,14 +7039,14 @@ component App:
   action remove(id: string):
     notes = notes.filter(n => n.id != id)
   view:
-    section:
+    row:
       for n in notes key=n.id:
-        row delete=remove(n.id):
+        column delete=remove(n.id):
           text n.title
 ```
 
 ```text
-12:13 warning [lower-delete-row] `delete=` is a list row's swipe to delete, and this element is no row of a `list`, so it does nothing here: put it on a row of a grouped list's `section`, or on a row of a `list` whose rows go down the page (docs/recipes/list-rows.md)
+12:16 warning [lower-delete-row] `delete=` is swipe to delete, for a row of a `list` or a card in a box whose children go down the page, and this element is neither, so it does nothing here: put it on a row of a grouped list's `section` or of a `list`, or on a child of a `column` or `scroll`. The web, Linux and Windows refuse it there (`contract vocab list-rows`)
 ```
 
 ### `lower-details`
@@ -6740,7 +7073,20 @@ component App:
 ```
 
 ```text
-3:5 warning [lower-dialog-role] `role="dialog"` on a `box` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation="modal"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role="alertdialog"`, opened with `showModal(id)` (docs/recipes/navigation-stack.md)
+3:5 warning [lower-dialog-role] `role="dialog"` on a `box` names a dialog without making one: the box is drawn as written, with no Escape, no focus kept inside it (Tab reaches the page behind) and no iOS sheet. A modal you lay out (a form, an editor) is a sheet, a route with `navigationPresentation="modal"`: UIKit's sheet on iOS, closed by Escape on the web, the page under it inert. A confirmation of text and buttons is `dialog role="alertdialog"`, opened with `showModal(id)` (`contract vocab navigation-stack`)
+```
+
+### `lower-dialog-unnamed`
+
+```contract
+component App:
+  view:
+    dialog:
+      h2 "Settings"
+```
+
+```text
+3:5 warning [lower-dialog-unnamed] This dialog has no accessible name. A heading alone does not name the dialog. Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog
 ```
 
 ### `lower-dl-content`
@@ -6822,7 +7168,7 @@ component App:
 ```
 
 ```text
-8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`
+8:3 warning [lower-first-page-only] only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`
 ```
 
 ### `lower-flex-basis`
@@ -6996,7 +7342,7 @@ component App:
 ```
 
 ```text
-4:15 warning [lower-geometry-id] `frame("bya")` names no element: nothing in the view has `id="bya"`, so the read answers `unavailable` on every host, as it does before the first layout; did you mean `frame("bay")`? Otherwise give the element to read `id="bya"`
+4:15 warning [lower-geometry-id] `frame("bya")` names no element: nothing in the view has `id="bya"`, so the read answers `unavailable` on every host (`none` from `scrollMetrics`), as it does before the first layout; did you mean `frame("bay")`? Otherwise give the element `id="bya"`
 ```
 
 ### `lower-gesture-handler`
@@ -7145,8 +7491,9 @@ component Composer:
 A `ListActionEvent` needs string keys. Use a string key or pass the row key to a button action explicitly.
 Omit `scrollLeft` on a swipe row with a `ListActionEvent`. Its action closes the row when it finishes.
 Use a `ListActionEvent` on a button in a keyed list row. Outside the row, pass the key explicitly to an action taking a string.
-`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`
+`reorderdrop` supplies string and option<string>, then optionally a `ReorderEvent`. To move all the rows that the list's `bind` selects, take their keys as `string[]` in place of the string
 `…` cannot complete a `ListActionEvent`. Pass the row key to an explicit button, for example `press=archive(card.id)` with `action archive(id: string)`, and send `archiveCards([id])`.
+`…` moves one row at a time, so `reorderdrop=…` cannot take `string[]`. Take the key of the row, `action …(key: string, before: string?)`, or target iOS or macOS.
 `…` supplies only numeric payload parameters
 `…` takes `…` where `…`'s `…` carries `…`
 `…` takes a `ListActionEvent`. Write one terminal `send` directly at the end of this action. Give it its own mutation. Omit `queue`, `parallel`, local effects and other writes to that mutation, or use a synchronous confirmation action.
@@ -7196,7 +7543,7 @@ component A:
 ### `lower-header-nested`
 
 ```text
-this `header` is not its route's first child (it is inside the `…` that is), so on iOS it is not the navigation bar: … Make it the route's first child: move the route's `navigationKey`, with its `navigationPresentation`, `navigationScroll` and the rest, onto the box that holds the header (a screen component's root), or move the header up… (docs/recipes/navigation-stack.md)
+this `header` is not its route's first child (it is inside the `…` that is), so on iOS it is not the navigation bar: … Make it the route's first child: move the route's `navigationKey`, with its `navigationPresentation`, `navigationScroll` and the rest, onto the box that holds the header (a screen component's root), or move the header up… (`contract vocab navigation-stack`)
 ```
 
 ### `lower-header-no-bar`
@@ -7218,7 +7565,7 @@ component App:
 ```
 
 ```text
-9:11 warning [lower-header-no-bar] this route's `header` holds 2 headings, so on iOS it is not the navigation bar: the header is drawn in the page as written, and the bar has no title: a pushed route's holds the system Back button alone, above the header, and a stack's first route has no bar. Keep one `text role="heading"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`; or, for a site's header, say `appearance="none"` on it; or, if this screen draws its own chrome, say `navigationBar="none"` on the route's element (the one with `navigationKey`, not its line under `routes`) (docs/recipes/navigation-stack.md)
+9:11 warning [lower-header-no-bar] this route's `header` holds 2 headings, so on iOS it is not the navigation bar: the header is drawn in the page as written, and the bar has no title: a pushed route's holds the system Back button alone, above the header, and a stack's first route has no bar. Keep one `text role="heading"` and make the others plain `text` (the first plain text after the heading is the bar's subtitle), or move them below the `header`; or, for a site's header, say `appearance="none"` on it; or, if this screen draws its own chrome, say `navigationBar="none"` on the route's element (the one with `navigationKey`, not its line under `routes`) (`contract vocab navigation-stack`)
 ```
 
 ### `lower-header-routeless`
@@ -7235,7 +7582,7 @@ component App:
 ```
 
 ```text
-4:5 warning [lower-header-routeless] this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance="none"` on the header to keep it drawn as written (docs/recipes/navigation-stack.md)
+4:5 warning [lower-header-routeless] this app has no navigation route (a keyed screen directly inside the app's first, keyed element or one of its linked tabpanels), so on iOS this `header` is drawn in the page, not as the navigation bar. Make the app's first element a navigation root holding a separately keyed screen (both have `navigationKey`), with this header as the screen's first child, or set `appearance="none"` on the header to keep it drawn as written (`contract vocab navigation-stack`)
 ```
 
 ### `lower-header-unplaced`
@@ -7258,7 +7605,7 @@ component App:
 ```
 
 ```text
-11:13 warning [lower-header-unplaced] a `button` that presses nothing in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type="search"`, one `role="tablist"`, the buttons that press or are disabled and the readouts (`role="status"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a "● Live" beside the title), give it `role="status"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar="none"` on the route's element and draw the row yourself (docs/recipes/chat-header.md; docs/contract-for-agents.md, "Tabs and stacks")
+11:13 warning [lower-header-unplaced] a `button` that presses nothing in this route's `header` is not shown on iOS: the navigation bar there takes one heading as its title (with the symbol images beside it in its own row), the first plain text after it as the subtitle, one `input type="search"`, one `role="tablist"`, the buttons that press or are disabled and the readouts (`role="status"`), and hides the rest of the header. Move it below the `header`, into the route's content (the scroller's first row), make it a button that presses, or, if it is a status that nothing presses (a "● Live" beside the title), give it `role="status"`; or, for a header the bar cannot hold (a chat's avatar beside the name), say `navigationBar="none"` on the route's element and draw the row yourself (`contract vocab chat-header`; docs/site/pages/navigation.md)
 ```
 
 ### `lower-hit-slop`
@@ -7275,6 +7622,18 @@ component App:
 5:44 [lower-hit-slop] `-exact-hit-slop` on `input`: a control has no slop, and a box around it does not pass on the taps in its own. Put the `input` and its title in a `label`, which hands it a tap anywhere inside. iOS passes no tap to a `range`, and Android passes one to a checkbox or a switch only
 ```
 
+### `lower-idle-button`
+
+```contract
+component App:
+  view:
+    button "Save"
+```
+
+```text
+3:5 warning [lower-idle-button] a press on this `button` does nothing. Give it `press=` with an action, or `commandfor` or `popovertarget` with the `id` of what it opens. To go to a route, write `link` with `href`. For words that nobody presses, write `text`. While it cannot act, write `disabled=true`
+```
+
 ### `lower-iframe-partition-message`
 
 ```contract
@@ -7286,7 +7645,7 @@ component A:
 ```
 
 ```text
-5:59 [lower-iframe-partition-message] an `iframe` with a `partition` has no `message`: a partitioned guest has no way to the app that a browser tab lacks
+5:59 [lower-iframe-partition-message] an `iframe` with a `partition` hears only the origins that the app trusts: name them, as in `messageOrigins="https://pay.example.com"`, or remove `message`
 ```
 
 ### `lower-iframe-partition-sandbox`
@@ -7316,7 +7675,7 @@ component A:
 ### `lower-image-source`
 
 ```text
-the image source "…" is neither a symbol nor a file, so nothing is drawn where it goes; … (docs/recipes/symbols.md)
+the image source "…" is neither a symbol nor a file, so nothing is drawn where it goes; … (`contract vocab symbols`)
 ```
 
 ### `lower-image-svg`
@@ -7325,6 +7684,18 @@ the image source "…" is neither a symbol nor a file, so nothing is drawn where
 image source `…` on native hosts: the SVG parser refuses this file: …. To fix it, correct the SVG or use a raster image
 image source `…` on native hosts: …. To fix it, rewrite the named construct as static SVG shapes or use a raster image; use inline SVG for animation
 image source `…` on native hosts: …. To fix it, …
+```
+
+### `lower-image-unnamed`
+
+```contract
+component App:
+  view:
+    image "/harbour.png"
+```
+
+```text
+3:5 warning [lower-image-unnamed] This image has no text alternative. Describe the image with `alt="…"` or mark it as decorative with `alt=""`
 ```
 
 ### `lower-input-type`
@@ -7413,7 +7784,7 @@ component A:
 ```
 
 ```text
-2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
+2:8 [lower-keyframe-property] `width` cannot animate: keyframes take opacity, translate, scale, rotate, transform, stroke-dashoffset, r, cx, cy, x, y, rx, ry, color, background-color, border-color and its sides, -exact-tint-color, box-shadow, fill, stroke, font-weight, font-stretch, font-variation-settings and animation-timing-function
 ```
 
 ### `lower-keyframes`
@@ -7439,8 +7810,36 @@ component App:
 
 ### `lower-layout-pan-cancel`
 
+```contract
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  action back:
+    x = 0
+  view:
+    box pan=moved:
+      box pancancel=back
+```
+
 ```text
-`pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
+9:11 [lower-layout-pan-cancel] `pancancel` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
+```
+
+### `lower-layout-pan-start`
+
+```contract
+component App:
+  state x = 0
+  action moved(dx: number, dy: number):
+    x = x + dx
+  view:
+    box pan=moved:
+      box -exact-pan-start="inline-start 20px"
+```
+
+```text
+7:11 [lower-layout-pan-start] `-exact-pan-start` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element.
 ```
 
 ### `lower-leaf-children`
@@ -7532,7 +7931,7 @@ component App:
 ```
 
 ```text
-13:11 warning [lower-list-beside-fixed] this box stays put below the list that scrolls this route, and holds more than controls (a text, an image or a fill), so on iOS the rows stop at it in a hard line where a hand-built screen's list scrolls under what is pinned over it, blurred by the scroll edge effect. Put what it says in the list (a section's `header` or `footer`, or the first row), or keep only buttons, fields and a tablist in it, unfilled: those the list runs under, faded and blurred where it passes as iOS does under a hand-built composer, so a field's text over it stays legible (docs/recipes/list-rows.md)
+13:11 warning [lower-list-beside-fixed] this box stays put below the list that scrolls this route, and holds more than controls (a text, an image or a fill), so on iOS the rows stop at it in a hard line where a hand-built screen's list scrolls under what is pinned over it, blurred by the scroll edge effect. Put what it says in the list (a section's `header` or `footer`, or the first row), or keep only buttons, fields and a tablist in it, unfilled: those the list runs under, faded and blurred where it passes as iOS does under a hand-built composer, so a field's text over it stays legible (`contract vocab list-rows`)
 ```
 
 ### `lower-list-height`
@@ -7562,7 +7961,7 @@ component App:
 ```
 
 ```text
-8:5 warning [lower-list-section] this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight, and a row's `delete=` does nothing. Sections are a grouped list's: write `listStyle="inset-grouped"` (`"grouped"`, or `"plain"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle="none"` (docs/recipes/list-rows.md)
+8:5 warning [lower-list-section] this `list` holds a `section` but has no `listStyle`, so it is neither a grouped list nor a list of cells: its rows are drawn as written, with none of the platform's separators or pressed-row highlight. Sections are a grouped list's: write `listStyle="inset-grouped"` (`"grouped"`, or `"plain"` for a plain list's look) on the list and put each of its children in a `section`, or drop the `section` so each child of the list is a cell; rows of your own drawing say `listStyle="none"` (`contract vocab list-rows`)
 ```
 
 ### `lower-list-virtualized`
@@ -7573,6 +7972,30 @@ List `bind` requires `virtualized=true` and one keyed loop.
 `reach-margin` sets how far ahead of an edge a virtualized list's `reachstart` and `reachend` fire; it goes on `list virtualized=true`
 `…` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)
 `…` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)
+```
+
+### `lower-live-page`
+
+```text
+`…` is `live`, but in a route's page or a list's row the native apps ask for it once and do not see later changes. Declare it in the root component and pass its value here, or `refresh` it
+```
+
+### `lower-lowest-param`
+
+```contract
+routes nav:
+  home "/":
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+```
+
+```text
+6:33 warning [lower-lowest-param] this is the `id` of the lowest screen that has one, not of the current screen. The routes `topic` and `phrase` both have the parameter `id`, so with one open over the other this is the lower one's. For the current screen, read `top(nav).params.id`. If you want the lower one's, give the two parameters different names
 ```
 
 ## Lowering M to R
@@ -7613,6 +8036,19 @@ component A:
 6:26 [lower-media-session] `seekforward=` belongs to a media session: give this `audio` a `metadata=`
 ```
 
+### `lower-media-source`
+
+```contract
+component A:
+  view:
+    video "assets/a.mp4":
+      source "assets/a.webm" type="video/webm"
+```
+
+```text
+4:7 [lower-media-source] A `video` with a `src` plays no `source`. Remove one of the two.
+```
+
 ### `lower-media-state-literal`
 
 ```contract
@@ -7637,7 +8073,14 @@ component App:
 ### `lower-menu-placement`
 
 ```text
-`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `dock` and `separator`. Use `none` for no menu, `dock` for the Dock alone or `status` alone
+A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`
+An alternate needs the same menu bar placement as the command above it, with no separator or Dock item. To list both commands, remove `alternate`
+`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac
+`-exact-menu` on a button takes one standard id or `menu(Title)`, optionally with `icon`, `separator` and `only`, or with `alternate` and `only`. Use `none` for no menu, `icon` (or `dock`) for the menu of the app's icon alone, `status`, `selection` or `selection only` alone, or `search`, optionally with `separator`, for the menu of the toolbar's search field. A link takes only `icon`
+`only` gives the button's place to an item in the menu bar, so name the menu as in `-exact-menu="view only"`. To show the button in the window, remove `only`
+`only` takes the button out of the window on macOS alone. Remove it here, or put the button inside `if page.platform == "macos":`, with `page` from `exactPage()`
+`status` already takes the button out of the window. Use `status` alone and remove `only`
+a button with `-exact-menu="selection only"` has no box, so this `display` has no effect. Remove it. To leave the action out of the menu at times, write a condition, as in `display=(ready ? "flex" : "none")`
 ```
 
 ### `lower-menu-remove`
@@ -7672,7 +8115,7 @@ component App:
 ```
 
 ```text
-6:9 warning [lower-menu-row-popover] note: this menu row's `picker` opens from the menu's own invoker (the button that opened the menu, or the node its context menu opened on), not nested in the menu, so it stays open as the menu closes on choose, unless it is written inside the menu: exact3's menu rule (docs/contract-for-agents.md)
+6:9 warning [lower-menu-row-popover] note: this menu row's `picker` opens from the menu's own invoker (the button that opened the menu, or the node its context menu opened on), not nested in the menu, so it stays open as the menu closes on choose, unless it is written inside the menu
 ```
 
 ### `lower-menu-status`
@@ -7688,10 +8131,16 @@ missing action prop `…` on `…`
 missing prop `…` on `…`
 ```
 
+### `lower-more-warnings`
+
+```text
+… not listed (…): repair those above and check again to see the rest
+```
+
 ### `lower-named-argument`
 
 ```text
-named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional
+named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional
 ```
 
 ### `lower-native-attr`
@@ -7756,7 +8205,7 @@ component App:
 ```
 
 ```text
-8:31 warning [lower-navigation-back-id] `navigationBack="close"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; give the intended control `id="close"` and a `press` handler, or omit `navigationBack` to use the fallback. The control must be in the active route or outside every route, and enabled, for Back to press it (docs/recipes/navigation-stack.md)
+8:31 warning [lower-navigation-back-id] `navigationBack="close"` names a control's `id`, not an action, but no element in the view has that id. Back falls back to the root's `navigate` handler, or to the router's Back when there is no handler; give the intended control `id="close"` and a `press` handler, or omit `navigationBack` to use the fallback. The control must be in the active route or outside every route, and enabled, for Back to press it (`contract vocab navigation-stack`)
 ```
 
 ### `lower-navigation-key`
@@ -7800,7 +8249,7 @@ component App:
 ```
 
 ```text
-6:59 warning [lower-navigation-split] `navigationSplit` is on the navigation root (this `main`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or "none" (docs/recipes/navigation-stack.md)
+6:59 warning [lower-navigation-split] `navigationSplit` is on the navigation root (this `main`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or "none" (`contract vocab navigation-stack`)
 ```
 
 ### `lower-nested-button`
@@ -7858,8 +8307,43 @@ Read the full message for this ID in the compiler output for your program.
 ### `lower-option-parent`
 
 ```text
-`option` belongs in a `select`
-a `select` holds `option`s, not `…`
+`optgroup` belongs in a `select`
+`option` belongs in a `select` or a `datalist`
+a `datalist` holds `option`s, not `…`
+a `select` holds `option`s and `optgroup`s, not `…`
+an `optgroup` holds `option`s, not `…`
+an `optgroup` holds no other `optgroup`: put both directly in the `select`
+```
+
+### `lower-option-text`
+
+```contract
+component A:
+  view:
+    select aria-label="Type":
+      option value="listening":
+        text "Listening"
+        text "Audio on front"
+        text "Transcript on back"
+```
+
+```text
+4:7 [lower-option-text] an `option` holds a string, one `text`, or two: its title and the line under it. The menu draws them, so they take no attributes, and an `option` holds nothing else
+```
+
+### `lower-option-value`
+
+```contract
+component A:
+  view:
+    select aria-label="Type":
+      option:
+        text "Listening"
+        text "Audio on front"
+```
+
+```text
+4:7 [lower-option-value] an `option` with two `text`s needs a `value`: without one HTML takes both texts as its value
 ```
 
 ### `lower-pages-input`
@@ -8029,7 +8513,7 @@ component A:
 ```
 
 ```text
-7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or a web `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
+7:22 [lower-reorder-collection] Use `reorderdrop` on a vertical `list virtualized=true` or, on Android and web, a `list` with a wrapping flex row or grid columns. Give the list an `id` and one direct `for` keyed by a string. Wrap each tile in one visible in-flow element with a fixed numeric width and height. Keep its sizing and padding fixed. Put borders with varying widths or styles on a child. Set each handle's `reorderFor` to the list's `id`.
 ```
 
 ### `lower-reorder-group`
@@ -8057,6 +8541,22 @@ component App:
 7:25 [lower-reorder-key] `reorderdrop` passes row keys as strings, so key this `for` by a string that identifies the item, not by a `number`
 ```
 
+### `lower-repeated-id`
+
+```contract
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
+```
+
+```text
+4:7 warning [lower-repeated-id] Several elements on the page have this `id`, so a control that refers to it can get the wrong name or none. Give each its own, as in id=`title-${name}`, and refer to that
+```
+
 ### `lower-replace-root`
 
 ```contract
@@ -8076,7 +8576,7 @@ component App:
 ```
 
 ```text
-6:11 warning [lower-replace-root] if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `habits` does not open: a launch at `/` opens `welcome` as the only screen of its stack, where the router keeps the stack's root route and returns `nav` unchanged (the log says "replace cannot change the tab's root route"). A screen the person leaves for good, such as a welcome, is not a route of its own: make the main screen the root route and, while a `persist` flag is unset, show what `welcome` shows inside it (docs/recipes/first-launch.md). To open `habits` over `welcome`, with a Back to it, write `push`
+6:11 warning [lower-replace-root] if the app boots and draws its launch screen, this `replace`, pressed there before anything else changes the router, is refused and `habits` does not open: a launch at `/` opens `welcome` as the only screen of its stack, where the router keeps the stack's root route and returns `nav` unchanged (the log says "replace cannot change the tab's root route"). A screen the person leaves for good, such as a welcome, is not a route of its own: make the main screen the root route and, while a `persist` flag is unset, show what `welcome` shows inside it (`contract vocab first-launch`). To open `habits` over `welcome`, with a Back to it, write `push`
 ```
 
 ### `lower-resource-context`
@@ -8105,6 +8605,7 @@ component A:
 ### `lower-resource-keep`
 
 ```text
+Remove `keep` from `…`. Exact does not write the pictures of `…` to disk.
 `keep` is only for an exactSurface reader or a resource of a source declared in Contract, and cannot combine with `transient`
 ```
 
@@ -8124,13 +8625,27 @@ component A:
 ```
 
 ```text
-8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
+8:3 [lower-resource-keep-identity] `note` cannot say `keep`: its request reads the state `draft`, which is not the router and does not say `persist`. A kept answer is shown at the next launch only for the request that launch sends, which it computes before any answer lands
 ```
 
 ### `lower-resource-keep-method`
 
+```contract
+type Note = {
+  title: string,
+}
+source find(text: string) -> Note:
+  url "https://notes.example/find"
+  method "POST"
+  body json
+component A:
+  resource note = find("milk") as shape Note else empty() keep
+  view:
+    text "a"
+```
+
 ```text
-`…` cannot say `keep`: its source `…` uses `…` without a read-only GraphQL query document; `keep` is only for read-only requests (`GET` or query-only GraphQL `POST`). Remove `keep`
+9:3 [lower-resource-keep-method] `note` cannot say `keep`: its source `find` sends a `POST`, which can write. `keep` is only for a request that reads: a `GET`, a GraphQL query, or a `POST` whose source says `readonly`. Write `readonly` in the source if the request is safe to repeat and asks for no change, or remove `keep`
 ```
 
 ### `lower-resource-keep-secret`
@@ -8180,11 +8695,11 @@ component Row:
 ```contract
 component App:
   view:
-    box role="grid" aria-label="grid"
+    box role="listbox" aria-label="Fruits"
 ```
 
 ```text
-3:5 warning [lower-role-keys] Exact supplies no keys for `role="grid"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action.
+3:5 warning [lower-role-keys] Exact supplies no keys for `role="listbox"`: the arrows do nothing. Give the group one Tab stop (a `tabindex=0` that follows the active member, or `aria-activedescendant` on the group) and write the keys in a `keydown` action.
 ```
 
 ### `lower-root-region`
@@ -8206,7 +8721,7 @@ component A:
 ### `lower-round-button-label`
 
 ```text
-`RoundButton` is the Clock's circle for a word (Start, Stop, Lap): "…" is … characters and the 80-point circle holds about …, so it is cut short. A screen's main action of more words is a `button` with `buttonStyle="filled"` (docs/recipes/content-design.md)
+`RoundButton` is the Clock's circle for a word (Start, Stop, Lap): "…" is … characters and the 80-point circle holds about …, so it is cut short. A screen's main action of more words is a `button` with `buttonStyle="filled"` (`contract vocab content-design`)
 ```
 
 ### `lower-route-bar`
@@ -8218,7 +8733,7 @@ component App:
 ```
 
 ```text
-3:12 [lower-route-bar] `navigationBar` is on an element with no `navigationKey`, where no host reads it: it belongs to a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role="tabpanel"` in it) and says whether that one screen shows the platform's navigation bar. Move it onto each route that draws its own chrome (docs/recipes/navigation-stack.md)
+3:12 [lower-route-bar] `navigationBar` is on an element with no `navigationKey`, where no host reads it: it belongs to a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role="tabpanel"` in it) and says whether that one screen shows the platform's navigation bar. Move it onto each route that draws its own chrome (`contract vocab navigation-stack`)
 ```
 
 ### `lower-route-field`
@@ -8252,7 +8767,7 @@ component A:
 ```
 
 ```text
-1:1 [lower-route-place] this `column` has a `navigationKey` but sits at `main > column > column`; the hosts find a route only as a child of the navigation root (the app view's first element, carrying `navigationKey`) or of a linked `role="tabpanel"` in it, so this one is never shown. Put the route directly in the root or a linked panel; move any wrapper's layout onto the route or inside it (docs/contract-for-agents.md, "Tabs and stacks")
+1:1 [lower-route-place] this `column` has a `navigationKey` but sits at `main > column > column`; the hosts find a route only as a child of the navigation root (the app view's first element, carrying `navigationKey`) or of a linked `role="tabpanel"` in it, so this one is never shown. Put the route directly in the root or a linked panel; move any wrapper's layout onto the route or inside it (docs/site/pages/navigation.md)
 ```
 
 ### `lower-route-scroll`
@@ -8272,7 +8787,37 @@ component A:
 ```
 
 ```text
-9:40 [lower-route-scroll] this route's `navigationScroll="list"` names no element: nothing in the route has `id="list"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id="list"`, or remove `navigationScroll` (docs/contract-for-agents.md, "Routes and web documents")
+9:40 [lower-route-scroll] this route's `navigationScroll="list"` names no element: nothing in the route has `id="list"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id="list"`, or remove `navigationScroll` (docs/site/pages/navigation.md)
+```
+
+### `lower-row-above-tabs`
+
+```contract
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      if offline:
+        row padding=8:
+          text "No connection"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
+```
+
+```text
+13:9 warning [lower-row-above-tabs] iOS does not show this between the pages and the tab bar: its space stays empty, because the system's tab bar covers it. Add `navigationTabAccessory=true` here, and iOS 26 and later show it in a capsule above the tabs; or put it inside each page, or write `appearance="none"` on the tablist to draw your own bar
 ```
 
 ### `lower-row-delete-button`
@@ -8296,7 +8841,7 @@ component App:
 ```
 
 ```text
-14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS offers it as a swipe (docs/recipes/list-rows.md)
+14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (`contract vocab list-rows`)
 ```
 
 ### `lower-row-lookup`
@@ -8323,6 +8868,21 @@ component App:
 
 ```text
 15:9 warning [lower-row-lookup] each row of `posts` searches `users` (a nested `for`), so an update walks every row times every item (1,000 × 1,000 is about 100 ms on a Mac): join it in the data module, giving each row the field it reads
+```
+
+### `lower-row-motion`
+
+```contract
+component App:
+  state order = ["b", "a"]
+  view:
+    list virtualized=true height=300 estimated-item-height=40:
+      for name in order key=name:
+        text name height=40 -exact-layout-transition="300ms ease"
+```
+
+```text
+6:29 warning [lower-row-motion] this is the outermost element of a row in a `list virtualized=true`, and such a row does not slide: when the rows change order, it stands in its new place at once. To slide the rows, put the `for` in a `column` inside a `scroll`, which keeps every row mounted. For many rows, let the `for` read only the rows near the screen. To animate a part inside the row, put `-exact-layout-transition` on that part
 ```
 
 ### `lower-row-own-list`
@@ -8352,6 +8912,23 @@ mutation `…` has no enclosing arm
 
 ## Lowering S to Z
 
+### `lower-saved-size`
+
+```contract
+type Entry = {
+  id: string,
+  text: string,
+}
+component App:
+  state journal: Entry[] = [] persist
+  view:
+    text "Journal"
+```
+
+```text
+6:31 warning [lower-saved-size] nothing limits how many records `journal` holds. A device saves at most 256 KiB of a `persist` state, counted as JSON, and a browser 65,536 characters. A longer value is not saved, the app is not told, and the next launch reads the last value that fitted. Give the list a maximum that fits, as in `Row[200]`, and add to it only while it has room. Keep more than that in a `collection`
+```
+
 ### `lower-scheme-color`
 
 ```contract
@@ -8371,7 +8948,7 @@ component A:
 ### `lower-screen-by-state`
 
 ```text
-this `…` swaps the page between screens by state: on the web the browser's Back leaves the app, a reload loses the place and no screen can be linked, and on iOS no screen gets a Back button or the edge swipe. Make each screen a route: `routes` with a path for each, `push` to open one (a list's row pushes its detail) and `back` to return; a wide window then shows the list beside its detail (`contract vocab screen`, docs/recipes/navigation-stack.md). Top-level sections are tabs, each a route (docs/recipes/tabs.md)
+this `…` swaps the page between screens by state: on the web the browser's Back leaves the app, a reload loses the place and no screen can be linked, and on iOS no screen gets a Back button or the edge swipe. Make each screen a route: `routes` with a path for each, `push` to open one (a list's row pushes its detail) and `back` to return; a wide window then shows the list beside its detail (`contract vocab screen`, `contract vocab navigation-stack`). Top-level sections are tabs, each a route (`contract vocab tabs`)
 ```
 
 ### `lower-scroll-grows`
@@ -8415,6 +8992,13 @@ component A:
 
 ```text
 4:7 [lower-scroll-unbounded] `scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column
+```
+
+### `lower-scroll-zoom-child`
+
+```text
+`…` moves and scales this element, so `…` cannot be on it. Put it on an element inside, or remove `…`
+`…` zooms one child. Put the photo alone in the `scroll`, or put everything that zooms in one `column`
 ```
 
 ### `lower-search-tab-last`
@@ -8473,7 +9057,7 @@ component App:
 ```
 
 ```text
-7:11 warning [lower-select-after-push] this `select` does not land the visit on "patterns": `push` adds its visit to the selected tab's stack, whatever tab declares the route, so the visit stays on the tab being left. To open a location on its route's declared tab, write `open(nav, url)`, which puts the route's declared chain in place of that tab's stack (docs/recipes/tabs.md)
+7:11 warning [lower-select-after-push] this `select` does not land the visit on "patterns": `push` adds its visit to the selected tab's stack, whatever tab declares the route, so the visit stays on the tab being left. To open a location on its route's declared tab, write `open(nav, url)`, which puts the route's declared chain in place of that tab's stack (`contract vocab tabs`)
 ```
 
 ### `lower-selection`
@@ -8495,10 +9079,87 @@ component A:
 3:18 [lower-share-picture] `files=["#card"]` names no element: nothing in the view has `id="card"`, so there is no element to draw. Give the element to share `id="card"`
 ```
 
+### `lower-shared-then`
+
+```contract
+type Reply = { ok: bool }
+source reserve(id: string) -> Reply:
+  url "https://tools.example/reserve"
+  method "POST"
+  body json
+source cancel(id: string) -> Reply:
+  url "https://tools.example/cancel"
+  method "POST"
+  body json
+component App:
+  state note = ""
+  mutation reserved as shape Reply then answered
+  mutation cancelled as shape Reply then answered
+  action hold:
+    send reserved = reserve("t1")
+  action drop:
+    send cancelled = cancel("t1")
+  action answered:
+    if match reserved { case some(r) => r.ok, case none => false }:
+      note = "Reserved"
+    elif match cancelled { case some(r) => r.ok, case none => false }:
+      note = "Cancelled"
+  view:
+    column:
+      button "Reserve" press=hold
+      button "Cancel" press=drop
+      if failed(reserved) || failed(cancelled):
+        text "No connection. Try again."
+      text note
+```
+
+```text
+19:8 warning [lower-shared-then] `answered` runs after an answer to `reserved` and after one to `cancelled`, and each keeps its last answer. Once this is true for `reserved`, a later answer to `cancelled` takes this branch too. Write an action for each after `then`, and put what they share in a third action that both call
+```
+
+### `lower-shared-twice`
+
+```contract
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+```
+
+```text
+4:33 warning [lower-shared-twice] `sharedElement="label"` is also on the element at line 5, and they show together. A name moves only while one element on the screen has it, so none of them moves. Give each its own name, or show one at a time
+```
+
+### `lower-signed-out-answer`
+
+```contract
+type Orders = { title: string }
+source getOrders(token: string) -> Orders:
+  url "https://notes.example/orders?of={token}"
+routes nav:
+  tab home "/"
+  login "/login"
+component App:
+  state token = "" persist
+  resource orders = getOrders(token) as shape Orders
+  action signOut():
+    token = ""
+    nav = reset(nav, "/login")
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text orders.title
+      button "Sign out" press=signOut
+```
+
+```text
+9:3 warning [lower-signed-out-answer] after a sign-out the next person sees what `orders` loaded for the one who left, until a new answer arrives, or for good if that request fails. The request reads `token`, which `signOut` clears. Add `when token != ""`, which removes the answer as soon as it is false
+```
+
 ### `lower-single-tab`
 
 ```text
-this tab bar has … tab…: a tab bar is for moving between two or more sections, and one tab is a bar that does nothing. For a single screen, drop the `role="tablist"` and the `tabpanel` around the routes, so the routes are the navigation root's children (one stack); add the other tabs if the app has them (docs/contract-for-agents.md, "Tabs and stacks")
+this tab bar has … tab…: a tab bar is for moving between two or more sections, and one tab is a bar that does nothing. For a single screen, drop the `role="tablist"` and the `tabpanel` around the routes, so the routes are the navigation root's children (one stack); add the other tabs if the app has them (docs/site/pages/navigation.md)
 ```
 
 ### `lower-sort-direction`
@@ -8796,7 +9457,7 @@ component App:
 ```
 
 ```text
-8:16 warning [lower-swipe-wiring] `swipeContent` is written without `swipeLeading` or `swipeTrailing`, so the row has no action to reveal and iOS refuses it (`it names no swipeLeading or swipeTrailing control`): name the action button's `id` in `swipeTrailing`, a button inside this `scroll` after the content (docs/recipes/list-rows.md)
+8:16 warning [lower-swipe-wiring] `swipeContent` is written without `swipeLeading` or `swipeTrailing`, so the row has no action to reveal and iOS refuses it (`it names no swipeLeading or swipeTrailing control`): name the action button's `id` in `swipeTrailing`, a button inside this `scroll` after the content (`contract vocab list-rows`)
 ```
 
 ### `lower-symbol-alias`
@@ -8804,7 +9465,7 @@ component App:
 ```contract
 component A:
   view:
-    image "symbol:x" width="2em"
+    image "symbol:x" width="2em" alt="Close"
 ```
 
 ```text
@@ -8814,7 +9475,7 @@ component A:
 ### `lower-symbol-platform`
 
 ```text
-symbol `sf/…` draws only on Apple, and the app ships …, where it is blank. … an icon token for them: in app.forma's `icons` (a new app.forma's first line is `forma <name>`), `icon.… = icon(sf "…", svg "icons/….svg")`, with `assets/icons/….svg` drawn as … (a Material Symbols SVG is), and write `symbol:icon.…`…
+symbol `sf/…` draws only on Apple, and the app ships …, where it is blank. … an icon in app.forma's `icons` block, for example `icon.… = icon(sf "…", role "pencil")`. Choose a role from `contract vocab symbol` or replace `role "pencil"` with `svg "icons/….svg"` and draw `assets/icons/….svg` as …. Use `symbol:icon.…`…
 symbol `sf/…` is blank on … too: declare `icon.…` as the first `lower-symbol-platform` warning shows, and write `symbol:icon.…`
 symbol `sf/…` is blank on … too: write `symbol:…`, the role, which draws on every host
 ```
@@ -8824,7 +9485,7 @@ symbol `sf/…` is blank on … too: write `symbol:…`, the role, which draws o
 ```contract
 component App:
   view:
-    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
 ```
 
 ```text
@@ -8845,6 +9506,18 @@ component App:
 
 ```text
 3:49 warning [lower-symbol-unknown] symbol `import` is not a role, so an image that takes it is blank; `contract vocab symbol` lists the roles; or name any SF Symbol as `symbol:sf/<name>` (`symbol:sf/import`), drawn on Apple and blank elsewhere, so a tab or button that must show everywhere takes a role or an icon token (`icons` in app.forma)
+```
+
+### `lower-symbol-variant`
+
+```contract
+component App:
+  view:
+    image "symbol:star-fill" -exact-symbol-variant="fill"
+```
+
+```text
+3:30 warning [lower-symbol-variant] `symbol:star-fill` is a filled symbol already, so `-exact-symbol-variant="fill"` changes nothing here: drop it, or name the symbol without its fill
 ```
 
 ### `lower-table-content`
@@ -8872,6 +9545,13 @@ component App:
 
 ```text
 3:5 warning [lower-text-px-width] this box's absolute `width` keeps its width bounded while its text can grow at accessibility sizes and may overrun it: express the width and its bounds in `rem` (for example, `width="3rem"`) so they follow the root font, or let the content determine the width. Native Apple controls use the Apple control font, which can scale with Dynamic Type; web controls inherit, and Linux control defaults are fixed
+```
+
+### `lower-text-range`
+
+```text
+A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
+`TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
 ```
 
 ### `lower-theme-name`
@@ -8947,23 +9627,6 @@ component A:
 5:19 [lower-timeline-row] `keyframes ring` animates `r`, and this `animation` follows an `animation-timeline`: a timeline drives paint rows only (opacity, translate, scale, rotate, the colours, box-shadow), never layout or geometry
 ```
 
-### `lower-timer-computed`
-
-```contract
-component App:
-  state delay = 250
-  action retry:
-    delay = delay * 2
-  task backoff mount:
-    after(delay, retry)
-  view:
-    text delay.toString()
-```
-
-```text
-6:11 [lower-timer-computed] Give `task backoff` a `when` or `key=` to read the delay when it arms. For a mount task, write a literal such as `after(1000, …)`.
-```
-
 ### `lower-timer-interval`
 
 ```contract
@@ -8979,23 +9642,6 @@ component A:
 
 ```text
 6:5 [lower-timer-interval] `every` needs a whole number of milliseconds, at least 1; given 0: a tick each display frame is `every(frame, …)`
-```
-
-### `lower-timer-literal`
-
-```contract
-component A:
-  state n = 1
-  action tick:
-    n = n + 1
-  task t mount:
-    every(n, tick)
-  view:
-    text "a"
-```
-
-```text
-6:11 [lower-timer-literal] `every` needs a literal interval such as `every(1000, …)`. For a delay that changes between attempts, use `after(delay, action)` on a task keyed by the attempt.
 ```
 
 ### `lower-timer-wait`
@@ -9036,7 +9682,27 @@ a tip needs its element's `id`: the platform remembers by it whether the person 
 ### `lower-title-twice`
 
 ```text
-this heading says …, as the route's `header` heading does, so the title shows twice: on iOS … and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, "Results") — the bar's title already names the screen (docs/recipes/navigation-stack.md)
+this heading says …, as the route's `header` heading does, so the title shows twice: on iOS … and once in the page, and on the web just under the header that says it. Drop this heading, or make it say something else (a section's own name, "Results") — the bar's title already names the screen (`contract vocab navigation-stack`)
+```
+
+### `lower-toolbar-order`
+
+```contract
+routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1:
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Delete" commandfor="confirm" command="show-modal"
+          dialog id="confirm" aria-label="Delete draft?":
+            button "Cancel" commandfor="confirm" command="close"
+```
+
+```text
+8:11 warning [lower-toolbar-order] iOS leaves these actions inline because the bottom toolbar must be the last child of the route. Move the `dialog` above this row.
 ```
 
 ### `lower-transform-drag-handlers`
@@ -9197,6 +9863,37 @@ component A:
 `…` has no plan type
 ```
 
+### `lower-unshown-app`
+
+```contract
+component Masthead:
+  view:
+    text "The Village Post"
+component App:
+  view:
+    column:
+      Masthead()
+      text "Today's stories"
+```
+
+```text
+4:1 warning [lower-unshown-app] nothing shows `App`: the app opens the first component in the file, which is `Masthead`. Move `App` above `Masthead`
+```
+
+### `lower-view-no-height`
+
+```contract
+component App:
+  view:
+    column flex=1:
+      text "Results"
+      result-rows width="100%" flex=1
+```
+
+```text
+5:7 warning [lower-view-no-height] this module's view grows in a parent that is as tall as its content, so there is no space to fill and nothing shows unless the module reports a size. Write a `height` in place of `flex`, or give each box around it a height, such as `height="100%"`
+```
+
 ### `lower-virtualized-list-slot`
 
 ```contract
@@ -9214,6 +9911,35 @@ component App:
 
 ```text
 6:7 [lower-virtualized-list-slot] `virtualized=true` `list` only accepts `@rows` and `@empty`; place headers, sticky bars, or footers outside the virtualized `list` or omit `virtualized=true`
+```
+
+### `lower-visible-ellipsis`
+
+```contract
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+```
+
+```text
+3:46 warning [lower-visible-ellipsis] With visible overflow, the web lets the line run past the box even when a native label shows an ellipsis. For `text-overflow="ellipsis"`, add overflow="hidden" to this element.
+```
+
+### `lower-visible-keys`
+
+```contract
+type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  resource seen = exactGeometry("words", threshold=0.5) as shape Seen
+  view:
+    list id="words" virtualized=true height=120 estimated-item-height=40:
+      for word in ["A", "B"] key=word:
+        text word
+```
+
+```text
+4:3 [lower-visible-keys] `visibleKeys` is declared `number[]`, and the `for` of the list "words" is keyed by a string. Declare `visibleKeys: string[]`
 ```
 
 ### `lower-void`
@@ -9234,6 +9960,12 @@ component App:
 
 ```text
 3:5 warning [lower-width-padding] `width="100%"` with padding is wider than its parent by the padding (the width is of the content, as in CSS's `content-box`), so it runs past its parent and, on a phone, past the screen's right side: drop the width (a block or a stretched flex item fills its parent; give a `flex=1` field `min-width=0`) or say `box-sizing="border-box"`
+```
+
+### `lower-window-restore`
+
+```text
+`restore` requires macOS, iOS or iPadOS. Use ordinary `state` for local values on this host.
 ```
 
 ### `lower-zero-size`
@@ -9298,6 +10030,10 @@ usage: contract build <file.contract> [--stdin | --stdin-as <used.contract>] [-o
 `…` in `keyframes …` must be a literal or a function of literals: keyframes are constant
 ```
 
+### `contract-manifest`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `contract-match-arms`
 
 ```contract
@@ -9348,6 +10084,11 @@ no `members "…"` line in `…` lists this text, so its members belong to no co
 ### `contract-module-argument`
 
 ```text
+Declare `…` in `background_tasks` of app.json, as in `{"id": "…", "kind": "refresh", "handler": "refreshFeeds"}`. The handler is an app source that app.ts exports.
+Pass `at` for one time or `daily` for every day, not both.
+Pass `group` with `groupSummary`: a summary stands for the reminders of its group.
+Write `daily` as hours and minutes from "00:00" to "23:59", as in "08:30", not "…".
+Write `kind` as text: the `kind` of an entry of `widgets` in app.json.
 `…` declares no word `…` for `…`; its words are …
 `…` has no option `…`; its options are …
 `…` is one of …, given `…`
@@ -9366,7 +10107,8 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-bytes`
 
 ```text
-`…` of `…` carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
+… carries bytes, which Contract has none of, and `app.ts` cannot …: change the provider to give Contract a type it can read, such as the path of a file with the bytes
+… carries bytes, which Contract has none of: call it in `app.ts` and send Contract what it needs
 ```
 
 ### `contract-module-color`
@@ -9378,9 +10120,21 @@ no implementation of `…` declares words for `…` on `…`; the platforms with
 ### `contract-module-declared`
 
 ```text
+Add an entry with the kind `…` and the family `systemSmall`, `systemMedium` or `systemLarge` to `widgets` in app.json, or pass the `kind` of one that is there.
+Declare the channel `…` in `host.android.notificationChannels` of app.json, or pass the id of a declared channel.
+List the icon `…` in `alternate_icons` of app.json, or pass the name of a listed icon.
+The `configuration` of the widget `…` in app.json has no parameter `…`. Add it there, or pass the `name` of one that it has.
+The parameter `…` of the widget `…` in app.json has no value `…`. Add it there, or pass one that it has.
+The widget `…` has no choices. Remove `configuration` from the call, or add a `configuration` to the widget in app.json.
 `…`'s `…` declares `…` twice, differently: an … means one thing in the app, so write it the same way each time: first …, here …
 a notification declares at most four actions
 notification action names must be nonempty, contain neither `,` nor `=`, and be unique within their list
+```
+
+### `contract-module-entry-unsupported`
+
+```text
+`exact build` reads only `app.ts`, so it cannot load `exact:secrets` from this entry. Rename the entry to `app.ts`.
 ```
 
 ### `contract-module-kind`
@@ -9390,12 +10144,14 @@ Use `…` from `…` as a Contract resource. TypeScript can call only `async` an
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`
 `…` is a stream. Use a `read` for `pages` or `for`, or subscribe once without either clause.
+`…` is a surface of `…`: a canvas draws it, `canvas surface=…(…)`
 `…` is an event of `…`: the root hears it, `…=action` on the root component's outermost node
 ```
 
 ### `contract-module-literal`
 
 ```text
+Write the service type as text, as in `type="_example._tcp"`. The protocol is `_tcp` or `_udp`.
 `…`'s `…` is written out, a list of literals: the permissions it asks are derived from it at bake
 `…`'s `…` is written out, a list of records of literals: the app's declarations are read from it at build
 `…`'s `…` names a function of the data module's `tools` by a string literal, `…="placeOrder"`
@@ -9449,20 +10205,25 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-module-target-unsupported`
 
 ```text
-Android cannot load `exact:http`. Use a Contract HTTP source instead.
 Cannot collect frame_health on … with this manifest. Set frame_health.mode to "off" or build for iOS with host.ios.minimumOS of 18.0 or later.
 On …, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action.
 On …, `…` from `@exact/notifications` runs only from Contract. Remove it from the TypeScript import and call it in an action.
-Remove alternate_icons for … or build for iOS.
+Place a Viewfinder from @exact/media to call … on the active camera.
+Remove `…` from `…` on `…`. …
+Remove `…` from `…` on `…`. ……
+Remove `…` from scheduleLocal on …, or make the call under `if page.platform == "ios":`, where `page` is the resource `exactPage()`. On … a reminder shows when the call runs.
+Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
-Remove tapUrl from scheduleLocal on …. Only Android and Linux open reminder paths.
-Remove … for `…` or choose a supported target. …
-Use openBrowser from … on … in a standalone app without ….
+Remove tapUrl from scheduleLocal on …. Only iOS, macOS, Android and Linux open reminder paths.
+Remove … for `…` or choose a supported target. ….
+Remove … from … for `…` or choose a supported target. Contract cannot call it on ….
+Use … from … on … in a standalone app without ….
 `Browser` from `@exact/webview` is unavailable on `…`. Remove the view and its commands or build a standalone macOS app.
 `audioLevel` is unavailable on `…`. Remove `…` and its imports for this target or use iOS, macOS, Android or the web.
-`…` does not support the `…` slice on `…`. …
+`shader` of `@exact/shader` is not supported on `…`: a shader canvas draws on the web and Android only
+`…` does not support the `…` slice on `…`. ……
 `…` slice `…` is not supported on `…`: …
-iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` from `launch` in app.json for iOS.
+iOS cannot run the `…` launch module or read `moduleConfig.…`. Move `…` from `launch` to `host.macos.launch` in app.json, which iOS does not read.
 … cannot load `exact:secrets`. Remove the import from this target's entry.
 … is not supported on `…`: …
 ```
@@ -9477,6 +10238,12 @@ iOS cannot run the `…` launch module or read `moduleConfig.…`. Remove `…` 
 
 ```text
 `…` takes no `with` context
+```
+
+### `contract-more-errors`
+
+```text
+… not listed (…): repair those above and check again to see the rest
 ```
 
 ### `contract-no-imports`
@@ -9522,7 +10289,7 @@ component A:
 ### `contract-source-root`
 
 ```text
-`source …` is declared outside the app's root file: a declared source is `app.contract`'s, as its resources are
+`source …` is declared outside the app's root file. Move it to `app.contract`. Every file can call it by name, without `use`
 ```
 
 ### `contract-style-literal`
@@ -9614,7 +10381,7 @@ Read the full message for this ID in the compiler output for your program.
 ### `contract-ts-tools-missing`
 
 ```text
-TypeScript native driver unavailable; set `EXACT_TS_TOOLS_DIR` to the directory containing bin/exact-ts-build
+This build compiles app.ts with exact-ts-build, which is not installed. Run this from the clone: cargo install --locked --path js/ts-build --root "…"
 ```
 
 ### `contract-types`
@@ -9647,7 +10414,7 @@ no built-in module `…`; the built-ins are …
 ### `contract-use-cycle`
 
 ```text
-… returns to a file already being loaded
+… returns to a file already being loaded. Leave out sources and APIs: every file calls those of the app's root file by name, without `use`. Move any other shared declaration to a third file
 ```
 
 ### `contract-use-declaration`
@@ -9655,7 +10422,7 @@ no built-in module `…`; the built-ins are …
 ```text
 Name a declared slice for operation … instead of ….
 The installed clipboard declaration has no `writeText` operation. Restore the SDK declaration.
-`copyText` requires the SDK clipboard writer. Import the installed package's write operation to use it.
+`copyText` and `copyImage` require the SDK clipboard writer. Import the installed package's write operation to use it.
 `…` selects both a pinned module and a view interface; use a single workspace declaration for the operations and view.
 cannot verify `…`'s compiled declaration for `…`; rebuild from source
 cannot verify `…`'s compiled declaration; rebuild from source
@@ -9681,8 +10448,10 @@ saved entry `…` is no longer declared; rebuild the bake
 ### `contract-use-interface`
 
 ```text
-`by platform` chooses components, and `…` declares no component `…`: declare it there, or name it in a `use` line of its own without `by platform`
+`by platform` needs `…` to declare every name of the line, and it declares no `…`: declare it there, or `use` it from the file that does
+`…` declares `…`, and `…` declares `…`: both need the same parameters, result, fields or values
 `…` declares no component `…`, which `…` does: declare it with the same props and slot
+`…` declares no … `…`, which `…` does: declare it in both files
 `…` in `…` …: match the props, callbacks and slot that `…` declares
 …: the file does not parse…
 ```
@@ -9790,7 +10559,7 @@ Give the view command a literal target id
 Missing view command declaration
 Missing view command target
 No `…` has id `…`
-`…` must identify exactly one `…`
+`…` must identify exactly one `…`. Declare the action in the component that has the view, and place the view there once, outside any `for`
 ```
 
 ### `contract-view-prop`
@@ -9798,9 +10567,11 @@ No `…` has id `…`
 ```text
 Give map either `…` or the corresponding children.
 Invalid default for `…` prop `…`
-Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.
+Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.
+`mapType` picks a MapKit look and needs iOS or macOS. On Android and the web, the style file of `styleUrl` sets the look.
 `…` on `…` is `…`, as its package declares it, not `…`
 `…` requires the prop `…`
+… `…` is not one that every map draws. Write `AccentColor`, a color such as `#d42e12`, or a `light-dark()` of two.
 ```
 
 ## First frame
@@ -9809,8 +10580,18 @@ Use map-marker, map-polyline or map-polygon directly under map. Put a single chi
 
 ### `bake-activities-field`
 
+```contract
+type Activities = {
+  pushToStartToken: string,
+}
+component A:
+  resource activities = exactActivities() as shape Activities
+  view:
+    text activities.pushToStartToken
+```
+
 ```text
-`…`: exactActivities.… needs activities: Activity[] or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>)
+[bake-activities-field] `activities`: exactActivities.pushToStartToken needs activities: Activity[], pushToStartActivities: PushStart[], pushToStartToken: option<string> or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>); PushStart fields are kind, generation, shape (string)
 ```
 
 ### `bake-binding-trap`
@@ -9925,6 +10706,12 @@ bake-native-source: … names …: …
 bake-native-twice: … and … each declare a native module (exact.json "native"), and an app has one: depend on one of them
 ```
 
+### `bake-package-twice`
+
+```text
+`…` and `…` share the short name `…`: a host finds a package by this name, so the app uses one of them
+```
+
 ### `bake-page-field`
 
 ```contract
@@ -9959,7 +10746,7 @@ component App:
 ```
 
 ```text
-7:9 [bake-picker-id] showPicker("missing-file-input") names no file input id: give input type="file" id="missing-file-input"; testId is a separate identifier used by tests
+7:9 [bake-picker-id] showPicker("missing-file-input") names no picker. Give a file, date, time, datetime-local or color input or a select the id "missing-file-input". Tests use testId separately.
 ```
 
 ### `bake-runner`
@@ -10048,7 +10835,7 @@ component A:
 ```
 
 ```text
-[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, prefersColorScheme, colorGamut, dynamicRange, displayMode, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, gpuTier, accessibilityTextSize, update
+[bake-viewport-field] `viewport` declares `depth`, which exactViewport does not answer; it answers width, height, devicePixelRatio, safeAreaTop, safeAreaRight, safeAreaBottom, safeAreaLeft, segments, keyboardHeight, screenReader, prefersReducedMotion, prefersReducedTransparency, prefersContrast, differentiateWithoutColor, showBorders, prefersColorScheme, colorGamut, dynamicRange, displayMode, fullscreen, arrangementAvailable, devicePosture, horizontalViewportSegments, verticalViewportSegments, pointer, hover, anyPointer, anyHover, visualViewport, orientationType, orientationAngle, gpuTier, accessibilityTextSize, update
 ```
 
 ### `bake-zero-size`
@@ -10077,20 +10864,18 @@ Source secret `…` needs a valid `secret.keep …` grant or the name in app.jso
 the plan names app …, but app.json names …
 ```
 
+### `app-json`
+
+Read the full message for this ID in the compiler output for your program.
+
 ### `app-manifest`
 
 ```text
 /dataActor: Declare `…` as an app source in Contract and export it from app.ts.
 /dataActor: Remove dataActor or use runtime rendering. A session actor cannot run during render=build.
 /dataActor: `…` needs a foreground session. Use a separate background handler.
-web_routes.transition requires the web publisher. Remove it from this target's app.json.
-```
-
-### `grant-device-missing`
-
-```text
-… needs `… …`'s purpose, and strings/….json has no "…": add `…`, the text the person is shown when asked (the build refuses the grant without it)
-… … unless the app grants `…`, and no file of the app's data module names it: add `…` to ……
+Call subscribePush() from @exact/notifications or remove quiet_push_when_shown from app.json.
+Only the Mac, iOS and Android hosts draw with the uniform renderer yet. Remove `renderer` from app.json.
 ```
 
 ### `grant-missing`
@@ -10106,10 +10891,18 @@ web_routes.transition requires the web publisher. Remove it from this target's a
 `…` has no effect on a stateless TypeScript source. It cannot enable `fetch`. For network reads, declare a `source` with a `url` in Contract.
 ```
 
+### `intents-confirm`
+
+```text
+tool `…`'s `confirm` has blank text, and the person reads its `message` and `cancel`: write what the tool deletes in `message`, and leave `cancel` out for "Cancel"
+tool `…`'s face has `confirm`, which a web page asks before a tool that destroys: remove it, or declare the tool `destroys` and name web in the face's `doors`
+```
+
 ### `intents-destroys-door`
 
 ```text
 tool `…` destroys, and the … door has no confirmation the person answers, so its face may not name it
+tool `…` destroys, so a web page asks the person first: write the question in its face, as `"confirm": { "message": "Remove every item?" }`, or leave web out of the face's `doors`
 ```
 
 ### `intents-door`
@@ -10172,9 +10965,12 @@ Remove duplicate ….
 ### `manifest-grant-missing`
 
 ```text
-Add `… app:/tmp` to grants.
-Add `…` to grants.
-Add one of … to grants.
+Add `… app:/tmp` to grants in app.json.
+Add `… …` to `grants` in app.json.
+Add `…` and the programs that the app runs to grants in app.json, as in `… git node`.
+Add `…` to `… …` in grants of app.json.
+Add `…` to grants in app.json.
+Add one of … to grants in app.json.
 ```
 
 ### `manifest-grant-scope-owed`
@@ -10243,7 +11039,11 @@ Write a nonempty usage description for `…`.
 
 ```text
 Add the required array entries.
-Choose one of … instead of ….
+Choose one of … instead of …. …
+Declare `…` in `worlds` or remove it from `multiTouchWorlds`.
+Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.
+Remove U+…. An associated domain cannot contain this character.
+Remove `…`. `…` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.
 Remove the excess object members.
 Set `…` to a ….
 Use a number within the manifest schema's range.
@@ -10267,16 +11067,28 @@ Write a value of type ….
 `…` of `…` is called from data code alone: its answer would become a mutation's value in `state`; call it in `app.ts`, and send what the server answers
 ```
 
+### `module-name-global`
+
+```text
+…nothing in scope declares `…`, so this reads the global `…` of the window or worker…. Declare or import the `…` you mean, or write `globalThis.…` for the global
+```
+
+### `module-name-undeclared`
+
+```text
+nothing in scope declares `…`, and a browser has no global `…`, so this throws a ReferenceError when it runs…. Declare or import it, or write `globalThis.…` if another script defines it
+```
+
 ### `quick-actions-root`
 
 ```text
-a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)
+a quick action opens its url at the navigation root, and the root component's outermost node has no `navigate=` (`contract vocab navigation-stack`)
 ```
 
 ### `search-index-root`
 
 ```text
-a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (docs/recipes/navigation-stack.md)
+a search result opens its entry's url at the navigation root, and the root component's outermost node has no `navigate=` (`contract vocab navigation-stack`)
 ```
 
 ### `strings-base`
@@ -10341,17 +11153,38 @@ Android cannot load `…` as an image. Use an inline `svg` or a PNG asset.
 `…` does not report the character under the pointer. Omit `characterRange` or target web, macOS or iOS.
 ```
 
+### `event-field-target`
+
+```text
+On `…` a native … does not say what pressed it. Omit `…` here or use an ordinary button in the page.
+`…` does not send `…`. … Or target ….
+```
+
 ### `event-stream-target`
 
 ```text
-Declared event_streams require the web publisher. Use a web entry or a separate one-answer source on this target.
+This target does not read event_streams. Remove the declaration and read a separate source that answers once.
 ```
+
+### `focus-visible`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `focus-within-target`
 
 ```text
-`…` does not report the other focused element. Comparing whole events also reads `FocusEvent.within`. Use the ID fields or target web.
+`…` does not say whether the other element of a focus move is inside the listener. Comparing whole events also reads `FocusEvent.within`. Target web, Android or Linux. On macOS you can compare the `relatedTarget` of `blur` or `focusout`, and on every host the `target` of `focus`.
 ```
+
+### `image-load-target`
+
+```text
+`…` does not report the size of a loaded image. Omit the `ImageLoadEvent` parameter of its `load` action, or target web, Android or Linux.
+```
+
+### `ios-driving`
+
+Read the full message for this ID in the compiler output for your program.
 
 ### `ios-image-data-url`
 
@@ -10402,7 +11235,7 @@ component App:
 ### `page-platform-target`
 
 ```text
-Rebuild the plan for … to read exactPage().platform
+This plan is for another platform. Rebuild it for ….
 ```
 
 ### `screenshot-target`
@@ -10411,23 +11244,36 @@ Rebuild the plan for … to read exactPage().platform
 `…` cannot compare screenshot regions. Mark this test `on web` and run `exact test web`.
 ```
 
-### `send-key-target`
-
-```text
-`…` cannot track parallel sends to `…` by `key=`. Use distinct mutations for fixed IDs or an app-owned write store for a dynamic list.
-```
-
 ### `share-file-target`
 
 ```text
-`android` cannot share pictures or files yet. Share text with `text=` or a link with `url=`, or share pictures only where the `canSharePictures` field of `exactPage()` is true.
-`…` cannot share files yet. `exactPage().canShareFiles` is false even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`…` cannot share files yet. Share them only where the `canShareFiles` field of `exactPage()` is true. It is false here, even with `fs.read`. Share text with `text=` or a picture with `files=["#id"]`.
+`…` needs an app file under `app:/data`, `app:/cache` or `app:/tmp` with a matching `fs.read` grant in app.json. Add a line such as `fs.read app:/data` to `grants`, or share the contents with `text=`.
+```
+
+### `share-outcome-target`
+
+```text
+`…` cannot answer `send … = share(…)` yet. iOS, macOS and the web report the outcome. ….
+```
+
+### `share-preview-target`
+
+```text
+`…` cannot show another picture in the share sheet. Remove `preview=`, or call this `share` only where the `platform` field of `exactPage()` is `"ios"` or `"macos"`.
 ```
 
 ### `style-undrawn`
 
 ```text
 `…` is not drawn on …: …. The node draws there as if it were unset (…). `contract vocab …` says what each host does
+```
+
+### `surface-color-target`
+
+```text
+`…=color("…")` names a token that follows a mode or a dial, which a surface does not get yet. Name a token with one value, or with one for each scheme
+`…=color(…)` passes a colour to a surface, which … does not do yet. The web and Android do. For …, keep the colours in the surface and pass a number or a boolean that says which to draw
 ```
 
 ### `surface-declaration-stale`
@@ -10438,7 +11284,9 @@ Rebuild the plan for … to read exactPage().platform
 
 ### `target-account-unsupported`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+app.json auth.kind `password` is not yet supported on `…`. It signs in on Linux. Here, sign in through the browser with `oauth2-pkce` where the target supports it
+```
 
 ### `target-secret-header`
 
@@ -10457,7 +11305,7 @@ The upper bound for instances of … exceeds the compiler's counting range.
 ### `warn-open-window-activation`
 
 ```text
-`openWindow(...)` is called from … (`…`), outside direct user activation; browsers block popups opened asynchronously
+`openWindow(...)` is called from … (`…`)…, outside direct user activation; browsers block popups opened asynchronously
 ```
 
 ### `web-plan-account-answers`
@@ -10515,8 +11363,9 @@ Read the full message for this ID in the compiler output for your program.
 ### `forma-contrast`
 
 ```text
+`AccentColor` is …:1 as a link's text on the page in …: below …:1, WCAG's ratio for text; the web and iOS draw a link in the accent, so … its … side or give the link a `color` (the first at line …)
 `AccentColor` is …:1 under a prominent button's white label in …: below …:1, a control label's ratio; UIKit keeps the label white on any tint, so leave the accent unsaid (the platform's blue) or deepen its … side (the first at line …)
-`…` on `…` is …:1 in… …: below …:1, WCAG's ratio for text…
+`…` on `…` is …:1 in… ……: below …:1, WCAG's ratio for text……
 ```
 
 ### `forma-cycle`
@@ -10546,6 +11395,32 @@ a cycle: …
 `…` is outside `…`'s range; a value out of range is refused, not clamped
 a colour dial has no range
 a … dial has a closed range: `in low..high`
+```
+
+### `forma-dial-runtime`
+
+```text
+`in …..…` does not end on a step of `…`, which changes while the app runs: from …, each step adds …
+`step=…`: the step of `…`, which changes while the app runs, is a number above 0
+`…` changes while the app runs, and this value is fixed at build. Read it in a component and pass it on
+`…` changes while the app runs, so its line needs a range and a step: `…: number = … in … step=… runtime`
+`…` has `persist` without `runtime`: only a dial that changes while the app runs has a value to keep
+`…` has … values: a dial that changes while the app runs has at most …, so that the check looks at each; use a larger step
+`…` is a …: only a `number` dial can change while the app runs
+`…` is fixed at build. Add `runtime` to its line to change it while the app runs
+`…` is not a run-time dial of the design. It has …
+`…` mixes `…` in with `color-mix()`, in a form that the hosts do not compute. Mix two colours that are each fixed or `oklch(L C …)`, with a share above 0%
+`…` reads `…` and `…`. A token, and a token with its `pair`, can follow one run-time dial
+`…` reads `…`, which changes while the app runs. Only a colour can follow it
+`…` replaces a colour role and cannot follow `…` yet. Give the colour a name of its own, such as `accent.fill`
+`…` uses `…` in a form that the hosts do not compute. Write `oklch(L C …)`, with `calc(c0 + c1 * pow(max(0, cos((… - peak) * 1deg)), n))` for a chroma that depends on it
+`…`'s default `…` is not on a step: from …, each step adds …
+```
+
+### `forma-dial-target`
+
+```text
+`…` changes while the app runs, which … does not show yet. Remove `runtime` and `setDial`
 ```
 
 ### `forma-duplicate`
@@ -10613,7 +11488,7 @@ a design starts `forma <name>`
 
 ```text
 … has no source for …
-… has no source for …, which draws an icon only from an `svg` source: add `svg "icons/….svg"`, with `assets/icons/….svg` drawn as … (a Material Symbols SVG is)……
+… has no source for …. … or supply `svg "icons/….svg"` with `assets/icons/….svg` drawn as ……
 … has no source for …: a watch draws an icon only as an SF Symbol (an `sf` source)
 ```
 
@@ -11342,6 +12217,12 @@ unterminated escape in JSON string
 `…` is … source; a declared source takes a name of its own
 ```
 
+### `source-image-target`
+
+```text
+`…` cannot show the picture that `…` answers yet. The web, iOS and macOS take `-> Image`. Give `image` an address there that needs no header, such as a signed URL from the server.
+```
+
 ### `source-line`
 
 ```contract
@@ -11401,6 +12282,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 ### `snapshot-color`
 
 ```text
+`…` on `…`: `…` follows a dial that changes while the app runs. Use an sRGB colour or a system colour role in a snapshot.
 `…`: use an sRGB colour, a system colour role or a named colour asset
 ```
 
@@ -11412,6 +12294,7 @@ a snapshot cannot read the clock; pass an instant from refresh to `time datetime
 `…` takes a shape declared with one field per configuration parameter: …
 `…`: `…` has no field `…`; its fields must be the configuration's parameters: …
 `…`: `…` must have exactly the configuration's parameters as fields: …
+`…`: declare `….…` as `string?`: the `id` of the row that the person chose, or `none`
 `…`: declare `….…` as `string` or `enum<…>`, the parameter's values
 entry …: `…` reads a configuration the widget does not declare; add `configuration` to its app.json entry or remove the inject
 entry …: a Live Activity has no configuration; remove the `…` inject
@@ -11435,6 +12318,12 @@ entry …: …; name its component in app.contract
 invalid configuration: …
 invalid refresh signature: …
 invalid snapshot plan: …
+```
+
+### `snapshot-family`
+
+```text
+widget …: `accessoryCorner` is a family of the watch; move it to `watchFamilies`
 ```
 
 ### `snapshot-gradient`
@@ -11501,7 +12390,10 @@ keep at most one link when declaring a small or accessory family, or declare onl
 
 ### `snapshot-manifest`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+live activity …: …
+widget …: on Android a `kind` has at most 100 letters
+```
 
 ### `snapshot-native`
 
@@ -11559,7 +12451,9 @@ rename the `…` router; the snapshot reader reserves that binding for entry dat
 
 ### `snapshot-refresh`
 
-Read the full message for this ID in the compiler output for your program.
+```text
+widget …: `refresh` names `…` of the root component; give it the type `{ date: number, props: … }[]`, with the date in Unix milliseconds
+```
 
 ### `snapshot-request`
 
@@ -11577,6 +12471,12 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 `…`: remove this row from the entry; the snapshot driver cannot draw it
 `…`: use display: none or a condition
 `…`: use document order to set the paint order
+```
+
+### `snapshot-rows`
+
+```text
+intents.entities.…: `rows` names `…`; give the root component a `derive`, `state` or `resource` of that name with the type `{ id: string, title: string, description: string?, within: string? }[]`. `description` and `within` may be left out
 ```
 
 ### `snapshot-tag`
@@ -11603,19 +12503,28 @@ a snapshot image cannot fetch; the refresh must download it into the app group, 
 a snapshot has no timer or `every`; return dated entries from the refresh function and use `time` for ticking text
 ```
 
+### `snapshot-undrawn`
+
+```text
+the iPhone widget does not draw `…`; …
+the iPhone widget draws a `text` in one style; put the pieces beside each other in a `row`
+```
+
 ### `snapshot-value`
 
 ```text
 `…`: a snapshot cannot scroll or stick; write static, relative or absolute as literal choices
 `…`: a snapshot cannot scroll; write visible, hidden or clip on both axes
+a tap on the Android notification opens one `link` of `lockScreen`, and this one is inside an `if`, a `match` or a `for`: choose the address in one `link` outside of it, such as `path("order", id)` with string fields of the state
+a tap on the Android notification opens the first `link` of `lockScreen`: write its `href` there as a path such as `/orders`, or as `path("order", id)` with string fields of the state
 ```
 
 ### `snapshot-viewport`
 
 ```text
-`snapshot_viewport.segments` needs a list of a declared rectangle record; declare `segments: …[]` and `type … = { x: number, y: number, width: number, height: number }`
-`snapshot_viewport.segments`: `….…` is `number` in the viewport fact; declare it `…: number`
-`snapshot_viewport.segments`: `…` has a field `…` the viewport fact does not supply; use only `x`, `y`, `width` and `height`
+`snapshot_viewport.…` needs …; declare `…: ……` and `type … = { …: number }`
+`snapshot_viewport.…`: `….…` is `number` in the viewport fact; declare it `…: number`
+`snapshot_viewport.…`: `…` has a field `…` the viewport fact does not supply; use only `…` and `…`
 `…` is declared with another shape in `…`; every component reads the family's size through one shape
 `…` needs a declared shape of the viewport's fields: declare `type … = { width: number, height: number }`
 `…` needs its shape: `inject` with `…: <shape>` of `width` and `height`
@@ -11635,6 +12544,7 @@ a snapshot has no timer or `every`; return dated entries from the refresh functi
 ```text
 `…` cannot fit a corner to the box around it. Write the radius of that box less the distance between the two edges, such as `border-radius=16` in a card with `border-radius=24 padding=8`.
 `…` cannot shorten the middle of a line. Give the part that has to stay, such as a file name, a `text` of its own, or write `text-overflow="ellipsis"`.
+`…` cannot show `progress start=… end=…`. Use `progress value=…` with a fraction from 0 to 1, or target iOS, macOS or Android.
 `…` on `…`: a terminal entry cannot draw `…`…
 ```
 
@@ -11727,6 +12637,12 @@ the watch shows one tab's routes; declare one `tab` in the watch entry's routes
 
 ```text
 `…` has no watch drawing; …
+```
+
+### `watch-unanswered`
+
+```text
+nothing answers `…` on the watch. Keep the value in a `state` and name it in `watch.sync` to send it from the iPhone.…
 ```
 
 ### `watch-undrawn`
@@ -11888,6 +12804,13 @@ preview option `width` must be a finite positive number
 ### `preview-lint`
 
 Read the full message for this ID in the compiler output for your program.
+
+### `preview-name`
+
+```text
+More than one preview is named …. Give each a unique name.
+No preview named …. …
+```
 
 ### `preview-text-scale`
 

@@ -3,6 +3,66 @@ import XCTest
 final class Observe: XCTestCase {
   let app = XCUIApplication(bundleIdentifier: "BUNDLE")
 
+  func testShowPicker() {
+    continueAfterFailure = false
+    app.launch()
+    let clock = app.buttons["Clock"].firstMatch
+    XCTAssertTrue(clock.waitForExistence(timeout: 15), app.debugDescription)
+    let wheel = app.pickerWheels.firstMatch
+    app.buttons["Hidden"].tap()
+    XCTAssertFalse(app.buttons["Second"].exists, app.debugDescription)
+    clock.tap()
+    XCTAssertFalse(wheel.exists)
+    app.buttons["Blocked"].tap()
+    XCTAssertFalse(wheel.exists)
+    app.buttons["Remove"].tap()
+    XCTAssertFalse(wheel.exists)
+    app.buttons["Restore"].tap()
+    XCTAssertTrue(wheel.waitForExistence(timeout: 10), app.debugDescription)
+    app.pickerWheels.element(boundBy: 1).adjust(toPickerWheelValue: "45")
+    app.navigationBars["Time"].buttons["Done"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Time is 08:45"].waitForExistence(timeout: 5), app.debugDescription)
+    XCTAssertFalse(app.buttons["Attachment"].exists, app.debugDescription)
+    let choose = app.buttons["Choose"]
+    choose.tap()
+    let cancel = app.buttons["Cancel"].firstMatch
+    XCTAssertTrue(cancel.waitForExistence(timeout: 10), app.debugDescription)
+    cancel.tap()
+    XCTAssertTrue(app.staticTexts["Cancelled"].waitForExistence(timeout: 5), app.debugDescription)
+    app.buttons["Again"].tap()
+    let browse = app.buttons["Browse"].firstMatch
+    XCTAssertTrue(browse.waitForExistence(timeout: 10), app.debugDescription)
+    if !browse.isSelected { browse.tap() }
+    let story = app.cells["story, txt"].firstMatch
+    XCTAssertTrue(story.waitForExistence(timeout: 10), app.debugDescription)
+    story.tap()
+    app.buttons["Open"].firstMatch.tap()
+    XCTAssertTrue(
+      app.staticTexts["1 story.txt"].waitForExistence(timeout: 10), app.debugDescription)
+    app.buttons["Later"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Timer fired"].waitForExistence(timeout: 20), app.debugDescription)
+    XCTAssertFalse(cancel.exists, app.debugDescription)
+    XCTAssertTrue(choose.isHittable)
+  }
+
+  func testQuarter() {
+    continueAfterFailure = false
+    app.launch()
+    let quarter = app.buttons["Quarter"].firstMatch
+    XCTAssertTrue(quarter.waitForExistence(timeout: 15), app.debugDescription)
+    quarter.tap()
+    let minutes = app.pickerWheels.element(boundBy: 1)
+    XCTAssertTrue(minutes.waitForExistence(timeout: 5), app.debugDescription)
+    // The app holds 08:07, which is no quarter.
+    XCTAssertTrue((minutes.value as? String)?.hasPrefix("00") == true, app.debugDescription)
+    minutes.adjust(toPickerWheelValue: "45")
+    app.navigationBars["Quarter"].buttons["Done"].tap()
+    XCTAssertTrue(
+      app.staticTexts["Quarter at 08:45"].waitForExistence(timeout: 5), app.debugDescription)
+  }
+
   func testReminder() {
     continueAfterFailure = false
     let reminder = app.buttons["Reminder"].firstMatch

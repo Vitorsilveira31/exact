@@ -2,9 +2,13 @@
 #![allow(dead_code)]
 use exact_plan::Plan;
 use exact_windows::{place::Place, tree::Watch, Display, Input};
+#[cfg(windows)]
+use exact_windows::{Program, Targets};
 use exact_windows_api::{admit, describe, encode, App, Art};
 use exact_windows_app::{check, saved::Folder, Notify, Standard};
 use std::{
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
     path::Path,
     sync::mpsc,
     time::{Duration, Instant},
@@ -52,19 +56,45 @@ pub fn launch(
     begin(root, app, plan, keep, wake)
 }
 
-fn begin(
+pub fn begin(
     root: &Path,
     app: App,
     plan: Plan,
     prepare: impl FnOnce(&mut Standard),
     wake: impl Fn() + Send + Sync + 'static,
 ) -> Display<Standard> {
+    let (plan, mut page) = packed(root, app, plan);
+    prepare(&mut page);
+    let mut display = Display::with_calls(plan, page, SIZE, 96, wake).unwrap();
+    show(&mut display);
+    display
+}
+
+fn packed(root: &Path, app: App, plan: Plan) -> (Plan, Standard) {
     let runner = admit(&plan, &app).unwrap();
     let art = Art::collect(root, &plan).unwrap();
     let bytes = encode(&app, &plan, &art).unwrap();
-    let (_, plan, mut page) = check(&bytes, runner).unwrap();
-    prepare(&mut page);
-    let mut display = Display::with_calls(plan, page, SIZE, 96, wake).unwrap();
+    let (_, plan, page) = check(&bytes, runner).unwrap();
+    (plan, page)
+}
+
+/// Open a page with text painted by DirectWrite, as a window does. It reads the pointer in
+/// whole layout pixels.
+#[cfg(windows)]
+pub fn painted(source: &str, dpi: u32) -> Display<Standard> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/apple-images");
+    painted_in(&root, contract::compile(source).unwrap(), dpi)
+}
+
+/// As [`painted`], for a plan whose files are in `root`.
+#[cfg(windows)]
+pub fn painted_in(root: &Path, plan: Plan, dpi: u32) -> Display<Standard> {
+    let app = describe(root, false).unwrap();
+    let (plan, page) = packed(root, app, plan);
+    let program = Program::admit_with(plan, "/", &page).unwrap();
+    let program = program.with_directwrite();
+    let size = (SIZE.0 * dpi / 96, SIZE.1 * dpi / 96);
+    let mut display = Display::start(&program, page, size, dpi, Targets::default(), || {}).unwrap();
     show(&mut display);
     display
 }
@@ -173,4 +203,53 @@ impl Page {
             assert!(!late, "no {text:?} in {:?}", tree.items);
         }
     }
+}
+
+/// Wait until the page shows each column of `striped` at half its size.
+pub fn sharpens(page: &mut Page, of: &str) {
+    let start = Instant::now();
+    loop {
+        show(&mut page.display);
+        let [x, y, w, _] = bounds(&page.display, "photo");
+        let light = |i: i32| pixel(&page.display, x + 100 + i, y + 30) & 255;
+        let sharp = |i: i32| {
+            if i % 4 < 2 {
+                light(i) < 60
+            } else {
+                light(i) > 195
+            }
+        };
+        if w == 2000 && (0..200).all(sharp) {
+            return;
+        }
+        // The first picture stays until then.
+        assert_ne!(pixel(&page.display, x + 40, y + 30), 0xffffff, "{of}");
+        let limit = Duration::from_secs(20);
+        assert!(start.elapsed() < limit, "{of} is still reduced");
+        let _ = page.woken.recv_timeout(limit / 10);
+        send(&mut page.display, Input::Tick);
+    }
+}
+
+/// Answer every request with `body`.
+pub fn serve(body: Vec<u8>) -> String {
+    serve_each(move |_| body.clone())
+}
+
+/// Answer each request with what `body` gives for its number.
+pub fn serve_each(mut body: impl FnMut(usize) -> Vec<u8> + Send + 'static) -> String {
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/photo", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for (turn, stream) in server.incoming().enumerate() {
+            let body = body(turn);
+            let mut stream = stream.unwrap();
+            let lines = BufReader::new(&stream).lines();
+            lines.map_while(Result::ok).find(|line| line.is_empty());
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", body.len());
+            let _ = write!(stream, "{head}Connection: close\r\n\r\n");
+            let _ = stream.write_all(&body);
+        }
+    });
+    address
 }

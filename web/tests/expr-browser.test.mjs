@@ -136,9 +136,8 @@ test('a colour module with shared functions follows its input', async () => {
   expect(await type(data.fns.seeded, typed), 'swapped parameters are refused').not.toEqual(typed);
 }, 60000);
 
-test('the four day label styles match the runner on their own page', async () => {
-  const {days} = data;
-  expect(await show(days.html, days.ids)).toEqual(days.engine);
+test('day labels and formats in a named zone match the runner on their own pages', async () => {
+  for (const {html, ids, engine} of data.days) expect(await show(html, ids)).toEqual(engine);
 }, 60000);
 
 test('seeded wrong lowerings differ in Chrome', async () => {
@@ -175,6 +174,27 @@ test('a hint keeps whole characters through edits and presses', async () => {
     }
     await evaluate("document.querySelector('button').click()");
   }
+});
+
+test('a language tag and the language around an element are the engine’s', async () => {
+  const {html, ids, tags, presses} = data.languages;
+  await show(html, ids);
+  for (const [tag, expected] of tags) {
+    const found = await evaluate(`(() => {
+      const field = document.querySelector('input'), tag = ${JSON.stringify(tag)};
+      field.value = tag;
+      field.dispatchEvent(new Event('input', {bubbles:true}));
+      let valid = true;
+      try { Intl.getCanonicalLocales(tag); } catch { valid = false; }
+      return [${texts}.tag, valid];
+    })()`);
+    expect(found, JSON.stringify(tag)).toEqual([expected, expected !== '']);
+  }
+  const found = [];
+  for (const [id] of presses) found.push([id, await evaluate(`document.querySelector('[data-testid="${id}"]').click();(${texts}).seen`)]);
+  expect(found).toEqual(presses);
+  expect(presses.map(([, seen]) => seen)).toEqual([
+    'JA-jp', 'fr', 'de', 'en', 'es', 'en', 'it', 'es', 'es', '', 'fr', 'fr', 'es']);
 });
 
 test('Save follows the scalar limit and keeps the spelling of each edit', async () => {

@@ -7,7 +7,7 @@ use crate::route_scroll::{client, private_paths, scalar_session, scroll_kinds, s
 use crate::{
     active::{events::replace_once, reached, single_visit, visit_row},
     census::Census,
-    diagnostic::{invalid, unsupported},
+    diagnostic::unsupported,
     plan::Plan,
     projection::{nodes, props, Page},
 };
@@ -31,7 +31,7 @@ mod fragments;
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
 pub(crate) use fragments::{fragment_link, unmatched_link};
-pub(crate) use moves::{back_or_select, moves_router, operations, Operations};
+pub(crate) use moves::{back_or_select, declared, moves_router, operations, Operations};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_slide.rs"]
@@ -73,46 +73,7 @@ pub(crate) fn external_test(paths: &contract_syntax::ExternalPaths) -> Option<St
     ))
 }
 
-// Map and filter skip their callback bodies in these origin analyses.
-// The fragment proof also needs to know whether every target was reached.
-fn forward<T: Clone + Default>(
-    code: impl Iterator<Item = Option<exact_plan::bytecode::Instruction>>,
-    join: impl Fn(&mut T, T) -> Option<()>,
-    mut visit: impl FnMut(&mut T, &exact_plan::bytecode::Instruction) -> Option<()>,
-) -> Option<bool> {
-    use exact_plan::Opcode as O;
-    let mut stack = Some(T::default());
-    let mut joins = std::collections::BTreeMap::new();
-    for op in code {
-        let op = op?;
-        if let Some(incoming) = joins.remove(&op.pc) {
-            if let Some(stack) = &mut stack {
-                join(stack, incoming)?;
-            } else {
-                stack = Some(incoming);
-            }
-        }
-        let Some(current) = &mut stack else { continue };
-        visit(current, &op)?;
-        let branch = match op.op {
-            O::JumpIfFalse | O::JumpIfNone => current.clone(),
-            O::Jump | O::Map | O::Filter => stack.take()?,
-            O::Return => {
-                stack = None;
-                continue;
-            }
-            _ => continue,
-        };
-        let target = op.args[0] as usize;
-        (target > op.pc).then_some(())?;
-        if let Some(incoming) = joins.get_mut(&target) {
-            join(incoming, branch)?;
-        } else {
-            joins.insert(target, branch);
-        }
-    }
-    Some(joins.is_empty())
-}
+pub(crate) use exact_plan_analysis::arguments::forward;
 
 /// The attributes of a link with a computed address, and whether the browser can have to open it.
 pub(crate) fn link(plan: &Plan, code: exact_plan::Code, value: &str) -> (String, bool) {
@@ -298,6 +259,7 @@ fn navigation_helpers(
     let prepares = deferred && crate::regions::redirects(plan);
     let returns = authored && options.client_shell && plan.route_guards.is_empty();
     let choices = [
+        ("page-fade", options.page_fade),
         ("hover", crate::active::events::hover(plan)),
         ("authored", authored),
         ("startup", startup),
@@ -323,8 +285,14 @@ fn navigation_helpers(
     let mut js = crate::bindings::hooks(
         select(include_str!("route-links.js"), &choices).trim_end(),
         &[
-            ("/*native-link*/", NATIVE_LINK),
-            ("/*external*/", &external_guard(plan, "a")),
+            // `closest` also reaches a form, which can have a `target` of its own.
+            (
+                "/*native-link*/",
+                &NATIVE_LINK
+                    .replace("[target]", "a[target]")
+                    .replace("[download]", "a[download]"),
+            ),
+            ("/*external*/", &external_guard(plan, "a?.closest('a')")),
             ("/*undrawn*/", &crate::regions::skip_undrawn(plan)[0]),
             ("/*owner*/", link_owner(authored)),
         ],
@@ -354,7 +322,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || (split::selected(plan) || crate::route_window::enabled(plan))
                 && !plan.handlers.is_empty()
             || crate::admission::live(plan)
-            || crate::window_mode::enabled(plan)
+            || crate::window_mode::repaints(plan)
             || has_pattern_shell(plan)
             || !plan.query_params.is_empty()
             || !plan.route_guards.is_empty()
@@ -362,7 +330,8 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
             || scalar_session(plan)
             || crate::static_pages::is_scalar_session(plan)
             || local_move(plan)
-            || keyed_stack(plan))
+            || keyed_stack(plan)
+            || one_document(plan))
 }
 type DocumentResult =
     Result<(Vec<(String, String)>, Vec<u8>, BTreeSet<String>), Box<exact_diag::Diagnostic>>;
@@ -373,6 +342,13 @@ fn document_path(url: &str) -> String {
     } else {
         format!("{}/index.html", url.trim_matches('/'))
     }
+}
+
+/// An address deeper than every route, for the document of the `notfound` route.
+fn unmatched_address(plan: &Plan) -> String {
+    let depth = |r: &RoutesRow| plan.str(r.pattern).split('/').count();
+    let deepest = plan.routes.iter().map(depth).max().unwrap_or_default();
+    "/__exact_notfound".repeat(deepest + 1)
 }
 
 /// `written`: the compiler wrote the `notfound` route (LLP 1116.009 D2), so
@@ -405,21 +381,7 @@ pub(crate) fn literal_documents(
             if !build {
                 return Err(notfound_refusal(written_notfound));
             }
-            let mut missing = "/__exact_notfound".to_string();
-            while plan
-                .routes
-                .iter()
-                .any(|r| !r.notfound && plan.str(r.pattern) == missing)
-            {
-                missing.push('_');
-            }
-            if routes.iter().any(|(_, file)| file == "404.html") {
-                return Err(invalid(
-                    "The notfound route repeats an output",
-                    "Declare one notfound route",
-                ));
-            }
-            routes.push((missing, "404.html".into()));
+            routes.push((unmatched_address(plan), "404.html".into()));
             continue;
         }
         if crate::static_pages::is_static_pages_route(plan, route) {
@@ -437,14 +399,7 @@ pub(crate) fn literal_documents(
                 "Declare a literal path with render=build",
             ));
         }
-        let file = document_path(url);
-        if routes.iter().any(|(_, f)| *f == file) {
-            return Err(invalid(
-                format!("Route {url} repeats an output"),
-                "Give each route a unique path",
-            ));
-        }
-        routes.push((url.to_string(), file));
+        routes.push((url.to_string(), document_path(url)));
     }
     Ok(routes)
 }
@@ -453,17 +408,34 @@ fn all_render(plan: &Plan, policy: RenderPolicy) -> bool {
     plan.routes.iter().all(|r| r.render == policy)
 }
 
+/// The declared redirects, for the server that reads `routes.json`.
+pub(crate) fn redirect_rows<'a>(plan: &'a Plan) -> impl Iterator<Item = serde_json::Value> + 'a {
+    plan.redirects.iter().filter_map(|rd| {
+        let target = plan.routes.get(rd.to_route.0 as usize)?;
+        let mut row = json!({
+            "pattern": plan.str(rd.from_pattern),
+            "redirect": plan.str(target.pattern),
+            "status": rd.status,
+        });
+        let param_map = plan.str(rd.param_map);
+        if !param_map.is_empty() {
+            row["param_map"] = json!(param_map);
+        }
+        Some(row)
+    })
+}
+
 pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) -> DocumentResult {
     let shell = plan.facts.route_options.client_shell;
     if shell
         && (exact_paths
             || !stateful(plan)
             || !plan.routes.iter().any(|r| plan.str(r.pattern) == "/")
-            || !all_render(plan, RenderPolicy::Client))
+            || (plan.routes.iter()).any(|r| r.render == RenderPolicy::Build))
     {
         return Err(unsupported(
             "Cannot publish a single client shell",
-            "Use a stateful router at /, client-rendered routes and a pattern-capable host, or remove web_routes.client_shell",
+            "Use a stateful router at /, routes that render in the client or for a request, and a pattern-capable host, or remove web_routes.client_shell",
         ));
     }
     let mut documents = vec![];
@@ -494,13 +466,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
             if r.render != RenderPolicy::Build && !joined(plan) {
                 return Err(notfound_refusal(written_notfound));
             }
-            let depth = plan
-                .routes
-                .iter()
-                .map(|r| plan.str(r.pattern).split('/').count())
-                .max()
-                .unwrap();
-            documents.push(("/__exact_notfound".repeat(depth + 1), "404.html".into()));
+            documents.push((unmatched_address(plan), "404.html".into()));
             continue;
         }
         let parameter = codec::parameterized(pattern);
@@ -517,11 +483,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
         } else {
             document_path(pattern)
         };
-        let sample = pattern
-            .split('/')
-            .map(|s| s.strip_prefix(':').map_or(s, |_| "__exact_param"))
-            .collect::<Vec<_>>()
-            .join("/");
+        let sample = requests::sample(pattern);
         if !parameter && pattern != "/" {
             rows.push(crate::static_pages::literal_escape_redirect_row(
                 pattern, &document,
@@ -530,20 +492,7 @@ pub(crate) fn documents(plan: &Plan, exact_paths: bool, written_notfound: bool) 
         documents.push((sample, document.clone()));
         rows.push(json!({"pattern":pattern,"document":document}));
     }
-    for rd in &plan.redirects {
-        if let Some(target) = plan.routes.get(rd.to_route.0 as usize) {
-            let param_map = plan.str(rd.param_map);
-            let mut row = json!({
-                "pattern": plan.str(rd.from_pattern),
-                "redirect": plan.str(target.pattern),
-                "status": rd.status,
-            });
-            if !param_map.is_empty() {
-                row["param_map"] = json!(param_map);
-            }
-            rows.push(row);
-        }
-    }
+    rows.extend(redirect_rows(plan));
     if shell {
         documents.push(("/".into(), "index.html".into()));
         shells.insert("index.html".into());
@@ -593,10 +542,15 @@ pub(crate) fn encoder(plan: &Plan, encodes: bool) -> &'static str {
     let missing = plan.facts.route_encode.get() && !encodes;
     pick(missing, ROUTE_ENCODER.trim_end())
 }
+/// Whether the document of an embedded app has to show more than one route.
+fn one_document(plan: &Plan) -> bool {
+    plan.facts.route_options.embedded && plan.routes.len() > 1
+}
 /// Whether a document's URL can differ from the one the build settled: a pattern with a parameter,
 /// the not-found page, a declared query or a location read. Any other stateless document ships no script.
 pub(crate) fn varies(plan: &Plan, sample: &str) -> bool {
     stateful(plan)
+        || one_document(plan)
         || sample.contains("__exact_")
         || !plan.query_params.is_empty()
         || crate::url_inputs::needed(plan)
@@ -622,6 +576,7 @@ pub(crate) fn stateful(plan: &Plan) -> bool {
     session_state(plan)
         || !plan.route_guards.is_empty()
         || crate::page_scroll::offset(plan)
+        || one_document(plan) && !only_router(plan)
         || enabled(plan) && {
             let reads = reached(plan);
             reads.alias_top || only_router(plan) && (reads.stack || reads.tab || reads.record)
@@ -638,8 +593,9 @@ pub(crate) fn session_state(plan: &Plan) -> bool {
         || crate::admission::live(plan)
         || joined(plan)
         || crate::drawing::Drawings::any_surface(plan)
-        || crate::window_mode::enabled(plan)
+        || crate::window_mode::repaints(plan)
         || crate::app_data::esm::enabled(plan)
+        || enabled(plan) && sources::failures(plan).message
         || plan.router.is_some() && moving_stack(plan)
         || enabled(plan) && reached(plan).stack && reached(plan).depth
         || (plan.router.is_some()
@@ -738,7 +694,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         }
         if input(plan) && plan.facts.cold_region.is_none() {
             let body = script.strip_suffix(end).ok_or("route script wrapper")?;
-            let scroll = !scroll_kinds(plan).is_empty();
+            let scroll = crate::route_scroll::places(plan);
             let links = |deferred: bool| {
                 navigation_helpers(
                     &selected,
@@ -768,48 +724,41 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         page.activation = script;
         return Ok(());
     }
-    let mut js = format!(
-        "{}const r=document.currentScript.parentElement;{}",
-        crate::expr::SCRIPT_START,
-        prelude(plan, page.covered, split::active(plan, census),)
-    );
+    let own = census.embed.as_ref().map(|embed| embed.history);
+    let hash =
+        "addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});";
+    let own_location = || ["", "", "", hash].map(String::from);
+    let [open, fragment, stamp, follow] =
+        own.map_or_else(own_location, crate::route_embed::own_address);
     let reads_depth = reached(plan).depth;
-    js.push_str("let nav;const routeTop=()=>nav;try{const d=routeURL(location.pathname+location.search,true);let depth=0,row=d.row;");
-    if reads_depth && plan.facts.route_options.reserve_literals {
-        js.push_str(ROUTE_ANCESTOR);
-        js.push_str("while(row.parent!==null){row=routeRows[row.parent];if(routeAncestor(row,d.params))depth++;}");
-    } else {
-        js.push_str("while(row.parent!==null){depth++;row=routeRows[row.parent];}");
-    }
-    js.push_str("nav=[d.row.notfound?1:depth,d.row.name,d.url,routeRows.find(r=>!r.notfound&&r.parent===null).name,paramNames.map(n=>d.params[n]),location.hash.slice(1)];");
-    js.push_if(
-        reads_depth,
-        "var visitCount=d.row.notfound||d.ctx?2:depth+1;",
-    );
-    js.push_str("if(location.pathname+location.search!==d.url)history.replaceState(history.state,'',d.url+location.hash);}catch(refusal){r.textContent=JSON.stringify(refusal);return;}const k='';");
-    if expanded(plan) {
-        js=js.replace("let nav;", "const roots=routeRows.filter(r=>!r.notfound&&r.parent===null);let nav;")
-            .replace("d.row.notfound?1:depth", "d.row.notfound?roots.length:depth?roots.length+depth-1:roots.findIndex(r=>r.name===row.name)")
-            .replace("routeRows.find(r=>!r.notfound&&r.parent===null).name", "(row.notfound?roots[0]:row).name");
-    }
-    let helper = if plan
-        .regions
-        .iter()
-        .any(|r| r.kind == exact_plan::RegionKind::Each)
-    {
-        "function each("
-    } else {
-        "function patch("
-    };
+    let choices = [
+        ("own", own.is_none()),
+        (
+            "reserved",
+            reads_depth && plan.facts.route_options.reserve_literals,
+        ),
+        ("depth", reads_depth),
+        ("tabs", expanded(plan)),
+    ];
+    let mut js = crate::expr::SCRIPT_START.to_owned();
+    js.push_script(&select(include_str!("route-page.js"), &choices));
+    // The prelude holds text that the author wrote, so it comes in last.
+    let mut js = js
+        .replace("/*route.ancestor*/", ROUTE_ANCESTOR)
+        .replace("/*embed.open*/", &open)
+        .replace("/*embed.fragment*/", &fragment)
+        .replace("/*embed.stamp*/", &stamp)
+        .replace(
+            "/*prelude*/",
+            &prelude(plan, page.covered, split::active(plan, census)),
+        );
+    let mut regions = plan.regions.iter();
+    let repeats = regions.any(|r| r.kind == exact_plan::RegionKind::Each);
+    let helper = choose(repeats, "function each(", "function patch(");
     let template = crate::resource::runtime(false, false, true);
-    let runtime = template
-        .split_once(helper)
-        .unwrap()
-        .1
-        .split_once("r.exact=")
-        .unwrap()
-        .0;
-    let mut runtime = format!("{helper}{runtime}").replace("node.onclick=row.press||null;", "");
+    let runtime = &template[template.find(helper).unwrap()..];
+    let runtime = runtime.split_once("r.exact=").unwrap().0;
+    let mut runtime = runtime.replace("node.onclick=row.press||null;", "");
     // No visit of this page gives an element a tab index.
     if crate::active::takes_focus(plan) {
         let embedded = census.fragment.is_some() || census.embed.is_some();
@@ -823,7 +772,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     let runtime = crate::head::simple_patch(plan, &runtime, census)?;
     census.emitted_component_defs.clear();
     let mut runtime = crate::resource::each_runtime(plan, &runtime, false)?;
-    crate::projection::nodes::specialize(plan, page, &mut runtime)?;
+    crate::projection::nodes::specialize(plan, page, census.list_windows.lazy, &mut runtime)?;
     js.push_str(&runtime);
     crate::list_maximum::route_helpers(plan, &mut js);
     if plan.facts.route_href.get() {
@@ -833,7 +782,9 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
     js.push_str(&census.view_functions.take());
     js.push_str("const view=()=>");
     js.push_str(&view);
-    js.push_str(";patch(r,view());addEventListener('hashchange',()=>{nav[5]=location.hash.slice(1);patch(r,view());});})();</script>");
+    js.push_str(";patch(r,view());");
+    js.push_str(&follow);
+    js.push_str("})();</script>");
     page.activation = crate::expr::script(plan, js, false, prelude_encodes(plan), census, &[])?;
     Ok(())
 }
@@ -1022,6 +973,13 @@ fn record_key(plan: &Plan) -> serde_json::Value {
 
 pub(crate) use kept::scope_key;
 
+/// Whether a visit that the history restores can show other pages than its document, or give one
+/// of them other state: the view draws the visits below the top one, or a page keeps its state.
+pub(crate) fn reopens(plan: &Plan) -> Result<bool, String> {
+    let several = crate::regions::draws_stack(plan) || crate::regions::every_tab(plan);
+    Ok(several || scope_key(plan)?.1)
+}
+
 pub(crate) fn activated(plan: &Plan, development: bool) -> bool {
     plan.router.is_some()
         && (development || enabled(plan) || moving_stack(plan))
@@ -1132,12 +1090,12 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     source = source.replace("/*frame*/", frame);
     source = select_template(&source, "pane-frame", pane_frames);
     let embed = plan.facts.embed_non_doc.get();
-    // The fragment of the page around an embedded app must not decide a guard.
     let guarded = !plan.route_guards.is_empty();
+    // The page around an embedded app has a fragment of its own.
     let own = format!("const location={{hash:{}}};", requests::OWN_HASH);
-    let source = source.replace("/*own-hash*/", pick(embed && guarded, &own));
+    let source = source.replace("/*own-hash*/", pick(embed, &own));
     let source = select_template(&source, "embed", embed);
-    let waits = options.data_module && (redirects || guarded);
+    let waits = options.data_module && crate::regions::holds_waits(plan, redirects);
     let source = split_hooks(&source, waits);
     let source = select_template(&source, "keep-arrival", options.has_continuation);
     // A guard or an action can answer a link with another page than its address names.
@@ -1148,7 +1106,8 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let after_history = defers_until_stamp(plan, options.data_module);
     let timed = after_history && !plan.timers.is_empty();
     let source = select_template(&source, "timed-commit", timed);
-    let native = ops.shorten || plan.facts.development;
+    // `navigate(url)` of an embedded app can return to a page below without any action.
+    let native = ops.shorten || plan.facts.development || one_document(plan);
     let source = select_template(&source, "retry-receipt", native && after_history);
     let source = select_template(&source, "retry-stamp", after_history);
     let source = select_template(&source, "field-blur", !blur.is_empty());
@@ -1158,9 +1117,6 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "startup", options.startup);
     let source = select_template(&source, "refresh", requests::refreshable(plan));
     let mut source = select_template(&source, "hydrate", options.hydrate);
-    if plan.facts.development {
-        source.patch("crypto.randomUUID()", crate::mutation::PREVIEW_ID)?;
-    }
     let sweep = !options.deferred_local && crate::mutation::order_route_gates(plan, &mut source)?;
     let esm = crate::app_data::esm::enabled(plan);
     let esm_sweep = esm && crate::mutation::repeat_page_gates(plan);
@@ -1170,7 +1126,7 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "platform-gates", sources::platforms(plan));
     let source = select_template(&source, "page-gates", !plan.resource_pages.is_empty());
     let source = select_template(&source, "input-gates", sources::tracks_inputs(plan));
-    let source = select_template(&source, "world-gates", plan.facts.worlds.enabled());
+    let source = select_template(&source, "world-gates", plan.facts.worlds.reads_records());
     let source = select_template(&source, "route-gates", !plan.resources.is_empty());
     let bare = crate::tx_opt::no_resources(plan, plan.facts.development);
     let source = select_template(&source, "route-delivery", !options.deferred_local && !bare);
@@ -1185,15 +1141,21 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "fallback", fallback);
     let has_id_queries = plan.route_params.iter().any(|p| p.is_query && p.identity);
     let source = select_template(&source, "id-queries", has_id_queries);
+    let source = select_template(&source, "answers", sources::drops_answers(plan));
+    let source = select_template(&source, "guard-reset", refusable_tabs(plan));
     let source = select_template(&source, "refusable-tabs", ops.reset && refusable_tabs(plan));
     let source = select_template(&source, "fence-calls", fence_calls(plan));
     // A guard drops the refused visit before it opens the page that it names.
     let back = ops.back || split::has_route_modal(plan) || guarded;
     let source = select_template(&source, "back", back);
-    let source = select_template(&source, "guards", guarded);
     let source = select_template(&source, "asks", !sources::guard_sources(plan).is_empty());
-    let source = select_template(&source, "local-fence", guarded && ops.reset);
-    let source = select_template(&source, "auth-fence", guarded);
+    let asked = options.data_module && plan.facts.route_options.client_shell;
+    let source = select_template(&source, "asked", asked);
+    let fresh = plan.facts.route_options.fresh.is_some();
+    let source = select_template(&source, "fresh", fresh);
+    let source = select_template(&source, "guards", guarded);
+    let source = select_template(&source, "local-fence", (guarded || fresh) && ops.reset);
+    let source = select_template(&source, "auth-fence", guarded || fresh);
     let source = select_template(&source, "modal", split::has_presentation(plan));
     let source = select_template(&source, "sheets", split::declared_sheets(plan));
     let source = select_template(&source, "tab-contexts", tab_contexts(plan));

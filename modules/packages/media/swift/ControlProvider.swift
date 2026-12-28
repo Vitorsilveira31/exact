@@ -40,7 +40,7 @@ import os
   public func start(activity: () throws -> End) async throws {
     guard !busy else { throw ModuleCallError.busy(resource: "microphone") }
     guard AVAudioApplication.shared.recordPermission == .granted else {
-      throw ModuleCallError.grantDenied(capability: "media.microphone")
+      throw ModuleCallError.permissionDenied(detail: "Allow microphone access to record.")
     }
     try Task.checkCancellation()
     let end = try activity()
@@ -89,17 +89,14 @@ private final class ControlAudio: ExactMediaAudioSessionActivation {
     }
   }
 
+  private let session = ExactMediaSystemAudioSession()
+
   func activate() throws {
-    guard end.withLock({ $0 != nil }) else {
-      return try ExactMediaSystemAudioSession().activate()
-    }
-    let audio = AVAudioSession.sharedInstance()
-    try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
-    try audio.setActive(true)
+    try session.activate(end.withLock { $0 != nil } ? .controlRecording : .recording)
   }
 
   func deactivate() {
-    ExactMediaSystemAudioSession().deactivate()
+    session.deactivate()
     if let finish = takeEnd() { Task { await finish() } }
   }
 }

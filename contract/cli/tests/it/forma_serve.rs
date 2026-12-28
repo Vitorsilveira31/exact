@@ -1087,6 +1087,11 @@ fn describe_and_resolve_read_an_icon() {
         describe["ok"]["ir"]["icons"][0]["sf"], "bubble.left",
         "{describe}"
     );
+    assert_eq!(
+        describe["ok"]["ir"]["icons"][0].get("role"),
+        Some(&json!(null)),
+        "{describe}"
+    );
     let (resolve, _) = s.ask(json!({"method": "resolve", "token": "icon.reply"}));
     let tuples = resolve["ok"]["tuples"].as_array().unwrap();
     assert_eq!(tuples.len(), 2, "{resolve}");

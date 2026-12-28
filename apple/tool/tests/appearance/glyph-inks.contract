@@ -1,0 +1,17 @@
+component App:
+  state stage = 0
+  action advance:
+    stage = stage + 1
+  view:
+    column padding=8:
+      text testId="runs" font-size=24 text-wrap="balance" color="light-dark(#000000, #ffffff)":
+        time datetime=0 format="date-short":
+          text "no date is known yet"
+        text " **H**  " markup="markdown"
+        text:
+          text "I" color="light-dark(#0000ff, #ffff00)"
+        text "H" color=(stage == 0 ? "light-dark(#000000, #00ff00)" : "light-dark(#000000, #ff0000)")
+        text "H"
+      text `Stage ${stage}` testId="stage"
+      button press=advance testId="advance":
+        text "Advance"

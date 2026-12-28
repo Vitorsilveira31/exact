@@ -12,6 +12,22 @@
   "name": "@exact/device",
   "operations": [
     {
+      "answers": "ExitReason[]",
+      "grants": [],
+      "name": "exitReasons",
+      "options": {},
+      "readOnly": true,
+      "result": {
+        "item": {
+          "kind": "named",
+          "name": "ExitReason"
+        },
+        "kind": "list",
+        "max_len": 16
+      },
+      "slice": "exits"
+    },
+    {
       "answers": "DeviceInfo",
       "grants": [],
       "name": "getInfo",
@@ -32,6 +48,38 @@
         "name": "NetworkState"
       },
       "slice": "core"
+    },
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "requestPinWidget",
+      "options": {
+        "configuration": {
+          "optional": true,
+          "type": "option<WidgetChoice[]>",
+          "wire": {
+            "item": {
+              "kind": "named",
+              "name": "WidgetChoice"
+            },
+            "kind": "list",
+            "max_len": null
+          }
+        },
+        "kind": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "pin"
     }
   ],
   "publishedValues": {},
@@ -61,6 +109,51 @@
         "wire": {
           "kind": "string",
           "max_bytes": 32
+        }
+      }
+    },
+    "ExitReason": {
+      "at": {
+        "optional": false,
+        "type": "number",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 0
+        }
+      },
+      "detail": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 64
+        }
+      },
+      "foreground": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "inner": {
+            "kind": "bool"
+          },
+          "kind": "option"
+        }
+      },
+      "reason": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "version": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
         }
       }
     },
@@ -99,6 +192,24 @@
           "kind": "bool"
         }
       }
+    },
+    "WidgetChoice": {
+      "name": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "value": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
     }
   },
   "slices": {
@@ -125,6 +236,34 @@
       ],
       "grants": [],
       "linkUnit": "exact_device_core"
+    },
+    "exits": {
+      "adapterSources": {
+        "android": [
+          "android/ExitReasons.kt"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_device_exits",
+      "targetRefusals": {
+        "ios": "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
+        "macos": "exitReasons works on Android. On iOS and macOS, read MetricKit in an app-owned Swift module.",
+        "web": "exitReasons works on Android. A browser keeps no such record for an app."
+      }
+    },
+    "pin": {
+      "adapterSources": {
+        "android": [
+          "android/PinWidget.kt"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_device_pin",
+      "targetRefusals": {
+        "ios": "requestPinWidget works on Android. The system lets no app offer its widget: tell the person how to add it themselves.",
+        "macos": "requestPinWidget works on Android. The system lets no app offer its widget: tell the person how to add it themselves.",
+        "web": "requestPinWidget works on Android. An app has no widgets here."
+      }
     }
   },
   "streams": {

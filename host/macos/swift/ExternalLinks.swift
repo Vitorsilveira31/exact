@@ -114,6 +114,7 @@ class MacLinkControl: SceneControlView, NSDraggingSource {
     image.addRepresentation(bitmap)
     let item = NSDraggingItem(pasteboardWriter: writer)
     item.setDraggingFrame(convert(rect, from: owner), contents: image)
+    if let host = enclosingSessionView() { host.pointerInput.end(host) }
     return item
   }
 

@@ -9,6 +9,8 @@ mod constants;
 pub(crate) use constants::{evaluate, initial, keeps, settled, ConstantScope};
 #[path = "binding-members.rs"]
 mod members;
+#[path = "binding-missing.rs"]
+pub(crate) mod missing;
 #[path = "binding-stops.rs"]
 pub(crate) mod stops;
 #[path = "binding-styles.rs"]
@@ -110,6 +112,13 @@ pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
 /// The value of a condition that never changes. It may read a derived value, which the plan makes of
 /// an enum argument.
 pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<bool> {
+    let when = region.kind == exact_plan::RegionKind::When;
+    Some(when.then(|| constant_arm(plan, region))?? == 0)
+}
+
+/// The arm that an `if` or a `match` always takes, when its subject never changes.
+pub(crate) fn constant_arm(plan: &Plan, region: &exact_plan::RegionsRow) -> Option<usize> {
+    use exact_plan::{RegionKind, Value};
     // In a shared component an input has only an empty placeholder for its value.
     fn reads_input(plan: &Plan, code: Code) -> bool {
         exact_plan::bytecode::instructions(plan.code(code)).any(|read| {
@@ -121,11 +130,12 @@ pub(crate) fn constant_condition(plan: &Plan, region: &exact_plan::RegionsRow) -
             })
         })
     }
-    if region.kind != exact_plan::RegionKind::When || reads_input(plan, region.subject) {
+    if region.kind == RegionKind::Each || reads_input(plan, region.subject) {
         return None;
     }
-    match constants::evaluate(plan, region.subject)? {
-        exact_plan::Value::Bool(yes) => Some(yes),
+    match (region.kind, constants::evaluate(plan, region.subject)?) {
+        (RegionKind::When, Value::Bool(yes)) => Some(usize::from(!yes)),
+        (RegionKind::Match, Value::Option(value)) => Some(usize::from(value.is_none())),
         _ => None,
     }
 }
@@ -548,7 +558,7 @@ fn version_inputs(
                 Opcode::LoadSlot => {
                     let index = crate::resource::slots(plan)
                         .binary_search(&id)
-                        .map_err(|_| "binding dependency slot")?;
+                        .map_err(|_| missing::why(plan, id, code))?;
                     if plan.instance_value(id) {
                         format!("bindingVersions[{index}]")
                     } else {
@@ -754,11 +764,22 @@ pub(crate) fn keep(
 ) -> String {
     let deps = crate::shapes::inputs(plan, scope, deps);
     if scope.flat {
-        let compute = census.view_functions.callback(plan, scope, body);
+        let compute = census
+            .view_functions
+            .callback(plan, scope, &census.css_sheet, body);
         format!("kept({id},k,{deps},{compute})")
     } else {
         format!("kept({id},k,{deps},()=>{body})")
     }
+}
+
+/// The input that changes when a column opens. The route stays the same then, and the column can
+/// have kept stale bindings while it was hidden.
+pub(crate) fn split_revision(plan: &Plan) -> Option<String> {
+    (plan.facts.split_navigation
+        && !plan.route_splits.is_empty()
+        && (!plan.reads_split() || crate::routes::split::any_asks(plan)))
+    .then(|| "routeSplitRevision".into())
 }
 
 /// A leaf updates without its row, so the row leaves its slot out. Put back the slots that
@@ -815,10 +836,7 @@ pub(crate) fn row_plan(
             (None, _) => "nav".into(),
         };
         deps.push(visibility);
-        // Opening a column can reveal stale bindings without changing the route.
-        if plan.facts.split_navigation && !plan.route_splits.is_empty() && !plan.reads_split() {
-            deps.push("routeSplitRevision".into());
-        }
+        deps.extend(split_revision(plan));
     }
     Ok(crate::binding_elide::RowPlan::new(
         plan,

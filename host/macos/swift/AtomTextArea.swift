@@ -22,6 +22,7 @@ extension MacMarkdownArea {
   fileprivate func markAtoms() {
     guard !hasMarkedText(), let textStorage else { return }
     atoms.mark(textStorage, plain: formatting == nil)
+    readPresses(self, atoms, textStorage)
     // A new face can make a pill around the caret.
     let live = selectedRanges
     if placed(live) != live {
@@ -103,10 +104,9 @@ extension MacMarkdownArea {
   }
 }
 
-extension MacMarkdownEditor {
-  fileprivate func markPills() { (area as? MacMarkdownArea)?.markAtoms() }
-}
-
-@MainActor func markAtoms(_ editor: MacMarkdownEditor) { editor.markPills() }
+// A field whose pills hear a press links the concrete overload.
+@inline(__always) private func readPresses(
+  _: some NSView, _: FieldAtoms, _: NSTextStorage
+) {}
 
 @MainActor func markAtoms(_ area: SceneTextAreaView) { (area as? MacMarkdownArea)?.markAtoms() }

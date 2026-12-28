@@ -13,7 +13,7 @@ extension SceneSwitch {
     // Unlike the switch's own gesture, this one goes on when the switch is disabled, its page
     // leaves or a list gives it to another row between the touch and its end.
     guard isEnabled, let node, (tap.view as? SwitchSurround)?.touched == node,
-      host?.views[node] === self
+      isUserInteractionEnabled, host?.views[node] === self
     else { return }
     setOn(!isOn, animated: true)
     sendActions(for: .valueChanged)

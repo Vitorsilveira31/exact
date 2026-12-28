@@ -1,5 +1,5 @@
 //! The recorded web button resets its control font and inherits the page face.
-use super::{attribution::Browser, departures, engine, generated, Node};
+use super::{attribution::Browser, departures, engine, generated, Case, Node};
 
 /// A source without the control font cannot supply a text measurement.
 pub(super) fn check_font(
@@ -417,4 +417,155 @@ fn sized_captions_in_flex_and_grid_match_the_browser() {
             }
         }
     }
+}
+
+/// A label of any width and place, in a button of any size, where the block solver lays out
+/// the text. An inline-block button is left out: the solver takes the baseline of a line from
+/// inside a scroll container, in a button and in any other box.
+#[test]
+#[ignore = "compares custom button captions with the pinned browser"]
+fn inline_labels_in_buttons_match_the_browser() {
+    let mut cases = Vec::new();
+    for parent in [
+        "display:block;width:240px",
+        "display:flex;align-items:baseline;width:240px",
+        "display:flex;flex-direction:column;align-items:flex-start;width:140px",
+        "display:grid;grid-template-columns:1fr 1fr;width:240px;height:90px;overflow-y:auto",
+    ] {
+        for button in ["block", "flex", "flex;flex-direction:column", "grid"] {
+            for size in [
+                "",
+                "width:100%;padding:12px;box-sizing:border-box",
+                "height:100%;max-width:90px",
+                "width:120px;height:40px;overflow:hidden",
+            ] {
+                for wrapper in [
+                    None,
+                    Some("display:flex"),
+                    Some("display:flex;flex-direction:column;align-items:flex-start;width:100%"),
+                    Some("display:flex;flex-direction:column;align-items:flex-start;flex-grow:1;flex-basis:0;min-width:0"),
+                    Some("display:block;overflow:hidden"),
+                ] {
+                    for label in [
+                        "width:100%",
+                        "width:100%;overflow:hidden",
+                        "width:50%;height:50%",
+                        "position:absolute;top:4px;left:6px;width:50%",
+                    ] {
+                        let mut case = generated::document_case();
+                        case.inline_button_labels = true;
+                        case.nodes = vec![
+                            Node::view(1, None, format!("{parent};font-size:10px")),
+                            Node {
+                                kind: "Pressable".into(),
+                                ..Node::view(2, Some(1), format!("display:{button};{size}"))
+                            },
+                        ];
+                        let owner = wrapper.map_or(2, |css| {
+                            case.nodes.push(Node::view(3, Some(2), css.into()));
+                            3
+                        });
+                        for (id, text, css) in [(4, "xx xx xx xx xx", label), (5, "x xx", "")] {
+                            case.nodes.push(Node {
+                                kind: "Text".into(),
+                                text: text.into(),
+                                ..Node::view(id, Some(owner), format!("display:block;{css}"))
+                            });
+                        }
+                        case.nodes
+                            .push(Node::view(6, Some(1), "width:12px;height:7px".into()));
+                        cases.push(case);
+                    }
+                }
+            }
+        }
+    }
+    match_browser(&cases);
+    for mut case in cases {
+        case.inline_button_labels = false;
+        assert!(engine::solved(&case).is_err());
+    }
+}
+
+/// A button moved by its insets still gives a baseline-aligned row its baseline, also when it
+/// clips its content. In a column flow the button holds a box, since a label there is refused.
+#[test]
+#[ignore = "compares custom button captions with the pinned browser"]
+fn a_shifted_button_gives_a_row_its_baseline() {
+    let mut cases = Vec::new();
+    for columns in ["", "column-count:2"] {
+        for holder in [
+            "",
+            "align-self:baseline",
+            "padding:3px",
+            "overflow:hidden;height:20px",
+        ] {
+            for shift in ["top:5px", "top:-7px", "bottom:5px", "top:10%"] {
+                for size in ["", "height:30px", "width:60px;height:12px;padding:4px"] {
+                    for overflow in ["visible", "hidden", "auto"] {
+                        for label in ["", "font-size:20px", "margin-top:9px"] {
+                            cases.push(shifted([columns, holder, shift, size, overflow, label]));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for inline_button_labels in [false, true] {
+        for case in &mut cases {
+            case.inline_button_labels = inline_button_labels;
+        }
+        match_browser(&cases);
+    }
+}
+
+fn shifted([columns, holder, shift, size, overflow, label]: [&str; 6]) -> Case {
+    let text = |id, parent, text: &str, css: String| Node {
+        kind: "Text".into(),
+        text: text.into(),
+        ..Node::view(id, Some(parent), css)
+    };
+    let button = format!("display:flex;position:relative;{shift};{size};overflow:{overflow}");
+    let mut case = generated::document_case();
+    case.nodes = vec![
+        Node::view(1, None, format!("width:240px;font-size:10px;{columns}")),
+        Node::view(2, Some(1), "display:flex;align-items:baseline".into()),
+        Node::view(3, Some(2), holder.into()),
+        Node {
+            kind: "Pressable".into(),
+            ..Node::view(4, Some(3), button)
+        },
+        if columns.is_empty() {
+            text(5, 4, "xx xx xx", format!("display:block;{label}"))
+        } else {
+            Node::view(5, Some(4), format!("width:30px;height:11px;{label}"))
+        },
+        text(6, 2, "xx xx", "display:block;font-size:30px".into()),
+        Node::view(7, Some(1), "height:40px".into()),
+    ];
+    case
+}
+
+fn match_browser(cases: &[Case]) {
+    let mut browser = Browser::start().unwrap();
+    let mut failures = Vec::new();
+    let pages: Vec<_> = cases.iter().map(departures::page).collect();
+    let observed = browser.measure(&pages).unwrap();
+    for (case, seen) in cases.iter().zip(&observed) {
+        let ids: Vec<_> = case.nodes.iter().map(|node| node.id).collect();
+        let solved = engine::solved(case).expect("a button lays out its labels");
+        let found = super::attribution::compare(
+            &ids,
+            seen,
+            &super::attribution::solver_values(&solved),
+            &solved.scrollers,
+            super::attribution::Side::Solver,
+            "solver",
+        );
+        if !found.disagreements.is_empty() {
+            let css: Vec<_> = case.nodes.iter().map(|node| &node.css).collect();
+            failures.push(format!("{css:?}: {:?}", found.disagreements));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

@@ -43,7 +43,7 @@ function clockApply(staged) {
     if (key !== t.k) {
       if (t.frame) t.epoch++;
       t.k = key;
-      t.at = key === null ? Infinity : n + t.d;
+      t.at = key === null ? Infinity : t.at > n || t.d ? n + t.d : t.at;
     }
   }
 }

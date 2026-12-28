@@ -4,8 +4,9 @@
 //!
 //! An operation is read at each size C9 names, and each Rows operation that has a target
 //! at its first, a middle and its last. A selective operation is judged whole and by
-//! bracket: its input, after the decoder allowance for a reply; each publication attempt
-//! on its own, for each node that attempt changes, or whole where it changes none, the
+//! bracket, at the flat bound or at that of an edit of one row: its input, after the
+//! decoder allowance for a reply; each publication attempt on its own, for each node that
+//! attempt changes, or whole where it changes none, the
 //! empty take that ends the turn and a take before each acknowledgement among them; and
 //! its acknowledgement. A bulk operation is judged whole and by bracket at twelve times
 //! per tenfold, and its attempts that change no node at the flat bound. The core lays out
@@ -18,11 +19,21 @@ use exact_engine_cost::law;
 pub const DECODE: f64 = 123.;
 pub const NOTES_DECODE: f64 = 122.;
 pub const FLAT: f64 = 1.25;
+/// An edit of one row of a list, whole and its input alone. It copies the path to the row in
+/// each tree that keeps the rows, and the trees grow deeper with the list.
+pub const EDIT: f64 = 1.4;
+pub const EDIT_INPUT: f64 = 1.6;
+/// A publication that changes nodes. The first one after a mount also gives back what the
+/// mount held.
+const PUBLISH: f64 = 1.45;
 pub const SIZES: [usize; 4] = [10, 100, 1_000, 10_000];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Law {
     Flat,
+    /// An operation that is flat but for the depth of the trees that keep the rows, with its
+    /// bound.
+    Path(f64),
     /// A reply: its work after the decoder allowance, floored at one instruction.
     Residual,
     Bulk,
@@ -83,8 +94,8 @@ impl Reading {
     }
 }
 
-/// Each growth `law` judges over `reads`, one a size, with its bound: a flat operation or a
-/// residual from the first size to every larger one, against the flat bound; a bulk one
+/// Each growth `law` judges over `reads`, one a size, with its bound: a flat operation, an
+/// edit of one row or a residual from the first size to every larger one; a bulk one
 /// over every interval, against twelve times per tenfold of it.
 pub fn growths(law: Law, reads: &[f64]) -> Vec<(usize, usize, f64, f64)> {
     let pairs: Vec<(usize, usize)> = match law {
@@ -93,6 +104,7 @@ pub fn growths(law: Law, reads: &[f64]) -> Vec<(usize, usize, f64, f64)> {
     };
     let bound = |a: usize, b: usize| match law {
         Law::Bulk => 12f64.powf((SIZES[b] as f64 / SIZES[a] as f64).log10()),
+        Law::Path(bound) => bound,
         _ => FLAT,
     };
     (pairs.into_iter())
@@ -147,7 +159,11 @@ pub fn brackets(
         Law::Bulk => Law::Bulk,
         _ => Law::Flat,
     };
-    let mut out = floored(&format!("{name} input"), each, reads, residual);
+    let input = match law_ {
+        Law::Path(_) => Law::Path(EDIT_INPUT),
+        _ => each,
+    };
+    let mut out = floored(&format!("{name} input"), input, reads, residual);
     let acknowledge = format!("{name} acknowledge");
     out.extend(floored(&acknowledge, each, reads, |r| r.acknowledge));
     for (r, n) in reads.iter().zip(SIZES) {
@@ -184,7 +200,11 @@ pub fn brackets(
     for (i, of) in first.attempts.iter().enumerate() {
         let k = kind(of);
         let nth = first.attempts[..i].iter().filter(|a| kind(a) == k).count();
-        let law_ = if k == 0 { each } else { Law::Flat };
+        let law_ = match (k, each) {
+            (0, Law::Bulk) => Law::Bulk,
+            (0, _) => Law::Path(PUBLISH),
+            _ => Law::Flat,
+        };
         let what = if k == 1 { "blocked take" } else { "take" };
         let name = format!("{name} {what} {}", i + 1);
         out.extend(floored(&name, law_, reads, |r| {
@@ -232,7 +252,8 @@ pub enum Subject {
 /// windowed, at the three targets. The order is the same at every size.
 pub fn rows_laws(n: usize) -> Vec<(Subject, Op, Law)> {
     let law_of = |op: Op| match op {
-        Op::Press(_) | Op::Scroll | Op::Parent => Law::Flat,
+        Op::Press(_) | Op::Parent => Law::Path(EDIT),
+        Op::Scroll => Law::Flat,
         Op::One(_) | Op::Equal => Law::Residual,
         Op::Boot | Op::All | Op::Insert(_) | Op::Remove(_) | Op::Move => Law::Bulk,
     };
@@ -241,7 +262,7 @@ pub fn rows_laws(n: usize) -> Vec<(Subject, Op, Law)> {
         .map(|&op| (Subject::Rows, op, law_of(op)))
         .collect();
     v.push((Subject::Scroll, Op::Scroll, Law::Flat));
-    v.push((Subject::Parent, Op::Parent, Law::Flat));
+    v.push((Subject::Parent, Op::Parent, Law::Path(EDIT)));
     for subject in [Subject::List, Subject::Window] {
         let ones = matrix.iter().filter(|op| matches!(op, Op::One(_)));
         v.extend(ones.map(|&op| (subject, op, Law::Residual)));

@@ -12,7 +12,7 @@ impl Popup {
         append(self.0, id, &name.replace('&', "&&"), flags)
     }
 
-    #[cfg(any(feature = "shortcut-menu", feature = "controls"))]
+    #[cfg(feature = "shortcut-menu")]
     pub(super) fn build(actions: &[(String, bool)]) -> Option<Self> {
         let menu = Self::new()?;
         for (index, (name, enabled)) in actions.iter().enumerate() {

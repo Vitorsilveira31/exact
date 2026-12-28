@@ -50,3 +50,28 @@ component App:
     let in_url = json.replace("a.test/", "a.test/{token}");
     assert_eq!(sent(&format!("{in_url}{auth}")), (both.into(), true));
 }
+
+#[test]
+fn fixed_reader_request_guard() {
+    let plan = contract::compile(
+        r#"source load() -> number:
+  url "https://a.test/"
+  method "POST"
+  body json
+component App:
+  resource answer = load() as shape number
+  view:
+    text `${answer}`
+"#,
+    )
+    .unwrap();
+    let result = request(&plan, &plan.fetches[0], &[], None);
+    if exact_core_data::REQUEST_BODIES {
+        assert_eq!(result.unwrap().body, b"{}");
+    } else {
+        assert_eq!(
+            result.err().unwrap().message(),
+            Some("fetches.body-unlinked")
+        );
+    }
+}

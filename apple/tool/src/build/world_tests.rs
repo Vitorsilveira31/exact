@@ -666,8 +666,18 @@ overflow-world = {{ path = {:?} }}
         "x86_64-apple-darwin"
     };
     let worlds = BTreeMap::from([("world".to_string(), "overflow-world".to_string())]);
-    let isolated =
-        build_archive_with_options(&root, &app_dir, &worlds, target, &out, true, false).unwrap();
+    let isolated = build_archive_with_options(
+        &root,
+        &app_dir,
+        (&worlds, &Default::default()),
+        target,
+        &out,
+        ArchiveOptions {
+            debug_info: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     assert_eq!(
         isolated.extension().and_then(|e| e.to_str()),
         Some("o"),
@@ -736,6 +746,8 @@ return 0;
             "-framework",
             "CoreGraphics",
             "-framework",
+            "IOSurface",
+            "-framework",
             "QuartzCore",
             "-framework",
             "CoreFoundation",
@@ -796,7 +808,7 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
     assert!(sources.is_empty() && bridge.is_empty());
 
     let mut hello = String::new();
-    emit_swift_hooks(&mut hello, false, "", &[]);
+    emit_swift_hooks(&mut hello, false, "", &[], false);
     assert!(hello.contains("@inline(__always) func worldFace(_ id: UInt32) {}"));
     assert!(hello.contains("@inline(__always) func drainWorldCommands() {}"));
     assert!(!hello.contains("WorldView"));
@@ -804,7 +816,7 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
     assert!(!hello.contains("exact_session_take_surface_message"));
 
     let mut plant = String::new();
-    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[]);
+    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[], false);
     assert!(plant.contains("exact_session_set_surface_record"));
     assert!(plant.contains("exact_session_take_surface_message"));
     assert!(plant.contains("world.postMessage(text)"));
@@ -823,7 +835,7 @@ fn world_swift_hooks_bind_hud_for_worlds_and_are_empty_for_hello() {
 #[test]
 fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
     let mut plant = String::new();
-    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[]);
+    emit_swift_hooks(&mut plant, true, &canvas_selector(), &[], false);
     let dropped_record = plant.replace("exact_session_set_surface_record", "noop");
     assert!(!dropped_record.contains("exact_session_set_surface_record"));
     let dropped_cmd = plant.replace("exact_session_take_surface_message", "noop");
@@ -831,25 +843,34 @@ fn seeded_world_hooks_without_record_or_command_bridge_are_refused() {
 }
 
 #[test]
-fn only_declared_two_finger_worlds_select_the_contact_view_and_bridge() {
+fn only_declared_contact_worlds_select_the_view_and_bridge() {
     let worlds = BTreeMap::from([
         ("arena".into(), "game".into()),
         ("garden".into(), "game".into()),
     ]);
     for (names, expected) in [
         (serde_json::json!([]), Some(vec![])),
-        (serde_json::json!(["arena"]), Some(vec!["arena".into()])),
+        (
+            serde_json::json!(["arena"]),
+            Some(vec![String::from("arena")]),
+        ),
         (serde_json::json!(["unlisted"]), None),
         (serde_json::json!(["arena", "arena"]), None),
         (serde_json::json!("arena"), None),
         (serde_json::json!([1]), None),
     ] {
         let surfaces = contact_surfaces(
+            Path::new("."),
             &serde_json::json!({"apple":{"twoFingerWorlds":names}}),
             &worlds,
         )
         .ok();
-        assert_eq!(surfaces, expected);
+        assert_eq!(
+            surfaces
+                .as_ref()
+                .map(|m| m.keys().cloned().collect::<Vec<_>>()),
+            expected
+        );
         if let Some(surfaces) = surfaces {
             let selected = !surfaces.is_empty();
             let mut bridge = String::new();
@@ -865,14 +886,37 @@ fn only_declared_two_finger_worlds_select_the_contact_view_and_bridge() {
                 selected
             );
             let mut hooks = String::new();
-            emit_swift_hooks(&mut hooks, true, &canvas_selector(), &surfaces);
-            assert_eq!(hooks.contains("twoContactInput"), selected);
+            emit_swift_hooks(
+                &mut hooks,
+                true,
+                &canvas_selector(),
+                &surfaces.into_iter().collect::<Vec<_>>(),
+                false,
+            );
+            assert_eq!(hooks.contains("contactLimit"), selected);
             assert_eq!(hooks.contains("[97, 114, 101, 110, 97]"), selected);
         }
     }
-    assert!(contact_surfaces(&serde_json::json!({}), &worlds)
-        .unwrap()
-        .is_empty());
+    let mut manifest =
+        serde_json::json!({"apple":{"twoFingerWorlds":["arena"]},"multiTouchWorlds":["garden"]});
+    let contacts = contact_surfaces(Path::new("."), &manifest, &worlds).unwrap();
+    let mut hooks = String::new();
+    emit_swift_hooks(
+        &mut hooks,
+        true,
+        "",
+        &contacts.into_iter().collect::<Vec<_>>(),
+        false,
+    );
+    assert!(hooks.contains("UTF8.self): 2, "));
+    assert!(hooks.contains("UTF8.self): 16][surface] ?? 0"));
+    manifest["multiTouchWorlds"] = serde_json::json!(["arena"]);
+    assert!(contact_surfaces(Path::new("."), &manifest, &worlds).is_err());
+    assert!(
+        contact_surfaces(Path::new("."), &serde_json::json!({}), &worlds)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -981,8 +1025,7 @@ fn linux_world_archive_checks_the_rewritten_macho() {
             dir,
             verified,
             &[dir.to_owned()],
-            false,
-            false,
+            header(),
         )
     };
     let exports: String = world_audit::expected_world_exports(header())
@@ -1041,9 +1084,12 @@ fn linux_world_archive_checks_the_rewritten_macho() {
 }
 
 #[test]
-fn macos_release_world_enables_fat_lto_while_leaving_dev_and_ios_unchanged() {
-    assert!(world_release_cargo_configs("aarch64-apple-darwin", false).is_empty());
-    assert!(world_release_cargo_configs("aarch64-apple-ios", false).is_empty());
+fn every_world_unwinds_and_only_a_macos_release_enables_fat_lto() {
+    let unwind = "profile.release.panic=\"unwind\"";
+    for target in ["aarch64-apple-darwin", "aarch64-apple-ios"] {
+        assert_eq!(world_release_cargo_configs(target, false), [unwind]);
+        assert!(world_release_cargo_configs(target, true).contains(&unwind));
+    }
 
     let ios_dbg = world_release_cargo_configs("aarch64-apple-ios", true);
     assert!(ios_dbg.contains(&"profile.release.debug=\"line-tables-only\""));
@@ -1054,4 +1100,115 @@ fn macos_release_world_enables_fat_lto_while_leaving_dev_and_ios_unchanged() {
     assert!(mac_rel.contains(&"profile.release.debug=\"line-tables-only\""));
     assert!(mac_rel.contains(&"profile.release.strip=false"));
     assert!(mac_rel.contains(&"profile.release.lto=\"fat\""));
+}
+
+#[test]
+fn a_save_reuses_unchanged_cargo_inputs_and_replaces_changed_shaders() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let dir = tempfile::tempdir().unwrap();
+    let generated = dir.path();
+    let linked = generated.join("world-link");
+    let worlds = BTreeMap::from([("meter".into(), "meter_view::Meter".into())]);
+    let shader = surface::shader_file(0);
+    let files = [
+        "Cargo.toml",
+        "lib.rs",
+        surface::FONTS,
+        &shader,
+        "world-1.shaders",
+    ];
+    let save = || {
+        stable_table(
+            generated,
+            &linked,
+            &worlds,
+            std::iter::once("world-1.shaders".into()),
+        )
+        .unwrap();
+    };
+    for file in files {
+        fs::write(generated.join(file), "original").unwrap();
+    }
+    save();
+    let past = UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    for file in files {
+        fs::File::open(linked.join(file))
+            .unwrap()
+            .set_modified(past)
+            .unwrap();
+        fs::write(generated.join(file), "original").unwrap();
+    }
+    save();
+    for file in files {
+        assert_eq!(
+            fs::metadata(linked.join(file)).unwrap().modified().unwrap(),
+            past
+        );
+    }
+    fs::write(generated.join(&shader), "changed").unwrap();
+    save();
+    assert_eq!(fs::read(linked.join(&shader)).unwrap(), b"changed");
+    stable_table(generated, &linked, &worlds, std::iter::empty()).unwrap();
+    assert!(!linked.join("world-1.shaders").exists());
+    assert!(linked.join(&shader).exists());
+    let game = BTreeMap::from([("game".into(), "example-game".into())]);
+    stable_table(generated, &linked, &game, std::iter::empty()).unwrap();
+    assert!(!linked.join(shader).exists());
+    assert!(!linked.join(surface::FONTS).exists());
+}
+
+#[test]
+fn a_renamed_world_keeps_the_mount_in_the_release_export_list() {
+    for hooks in [false, true] {
+        let flags = if hooks {
+            &["-exported_symbol", "_meter", "-exported_symbol", "_main"][..]
+        } else {
+            &["-no_exported_symbols"][..]
+        };
+        let mut args = swift_args("-Xlinker", flags.iter().copied()).collect();
+        set_world_exports(&mut args);
+        let mut expected = Vec::new();
+        if hooks {
+            expected.extend(["-exported_symbol", "_meter"]);
+        }
+        expected.extend([
+            "-exported_symbol",
+            "_main",
+            "-exported_symbol",
+            "_exact_world_mount",
+        ]);
+        assert_eq!(args, swift_args("-Xlinker", expected).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn archive_flags_follow_the_selected_manifest() {
+    let app = tempfile::tempdir().unwrap();
+    let shells = app.path().join(".shells");
+    fs::create_dir(&shells).unwrap();
+    fs::write(shells.join("app-source.sha256"), "none").unwrap();
+    let worlds = BTreeMap::from([("arena".into(), "game".into())]);
+    for (key, multi) in [
+        (serde_json::json!({"multiTouchWorlds":["arena"]}), true),
+        (
+            serde_json::json!({"apple":{"twoFingerWorlds":["arena"]}}),
+            false,
+        ),
+    ] {
+        let mut manifest = key;
+        manifest["app"] = serde_json::json!({"id":"org.example.game","name":"Game"});
+        manifest["worlds"] = serde_json::json!(worlds);
+        fs::write(shells.join("app.json"), manifest.to_string()).unwrap();
+        let (flags, header) =
+            archive_flags(app.path(), &worlds, "aarch64-apple-ios", false).unwrap();
+        assert!(header && flags.contains(&"--cfg=exact_game_two_contacts"));
+        assert_eq!(flags.contains(&"--cfg=exact_game_multi_touch"), multi);
+    }
+}
+
+#[test]
+fn desktop_world_rows_ignore_ios_contact_lists() {
+    let manifest = serde_json::json!({"worlds":{"arena":"game"},"apple":{"twoFingerWorlds":["arena"]},"multiTouchWorlds":["arena"]});
+    assert_eq!(worlds(&manifest).unwrap()["arena"], "game");
+    assert!(check_worlds(Path::new("."), &manifest).is_err());
 }

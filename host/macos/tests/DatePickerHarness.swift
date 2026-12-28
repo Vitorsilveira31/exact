@@ -8,6 +8,7 @@ struct ExactSceneFormControl {
   let flags: UInt32
   let min: Float
   let max: Float
+  var step: Float = 0
 }
 enum SceneKind: UInt32 { case date, time, datetimelocal }
 enum Table { case formcontrol }
@@ -296,6 +297,13 @@ MainActor.assumeIsolated {
   scene.limits = ExactSceneFormControl(flags: 24, min: 1200, max: 480)
   types("07→", at: "20:30", sends: "07:30")
   types("↓", at: "20:30", sends: "20:00")
+  // Every quarter of an hour from 08:00 to the last one before 17:50.
+  scene.limits = ExactSceneFormControl(flags: 24, min: 480, max: 1070, step: 15)
+  types("", at: "08:07", sends: "08:00")
+  types("→↑", at: "08:00", sends: "08:15")
+  types("→↓", at: "08:45", sends: "08:30")
+  types("→50", at: "09:00", sends: "09:45")
+  types("→↑", at: "17:45", sends: "17:45")
   // 2027-01-08T23:30 to 2027-01-09T01:00.
   time.removeFromSuperview()
   time = MacDateTimePicker(frame: NSRect(x: 40, y: 40, width: 220, height: 32))

@@ -18,33 +18,34 @@ fn parameter(plan: &exact_plan::Plan, handler: &HandlersRow, offset: usize) -> O
     (parameter < plan.actions[action].params.len as usize).then_some((action, parameter))
 }
 
-pub(super) fn has_credential_events(plan: &exact_plan::Plan) -> bool {
-    plan.handlers.iter().any(|handler| {
-        matches!(
-            events::disposition(handler.event),
-            Disposition::Lowered(events::Lowered {
-                carried: Carried::Text
-                    | Carried::Composition
-                    | Carried::Control
-                    | Carried::Key
-                    | Carried::Selection,
-                ..
-            })
-        ) && parameter(plan, handler, 0).is_some()
-    })
+/// Whether an event hands over what a field holds.
+fn carries_text(event: EventKind) -> bool {
+    use Carried::*;
+    let Disposition::Lowered(row) = events::disposition(event) else {
+        return false;
+    };
+    matches!(
+        row.carried,
+        Text | Composition | Control | Key | Selection | Paste(_)
+    )
 }
 
-fn receivers<'p, 'k>(
+pub(super) fn has_credential_events(plan: &exact_plan::Plan) -> bool {
+    let mut handlers = plan.handlers.iter();
+    handlers.any(|h| carries_text(h.event) && parameter(plan, &h, 0).is_some())
+}
+
+fn receivers<'p>(
     plan: &'p Plan<'_>,
     target: NodesId,
-    kinds: &'k [EventKind],
-) -> impl Iterator<Item = (NodesId, Cow<'p, HandlersRow>)> + use<'p, 'k> {
+    takes: impl Fn(EventKind) -> bool + Copy + 'p,
+) -> impl Iterator<Item = (NodesId, Cow<'p, HandlersRow>)> + 'p {
     ancestry(plan, Some(target)).flat_map(move |site| {
         plan.node(site)
             .handlers
             .iter()
             .map(move |id| (site, plan.handler(id)))
-            .filter(move |(_, handler)| kinds.contains(&handler.event))
+            .filter(move |(_, handler)| takes(handler.event))
     })
 }
 
@@ -60,29 +61,19 @@ pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Paramete
     let mut seeds = Vec::new();
     for site in fields {
         let target = NodesId(site as u32);
-        let parameters: Vec<_> = receivers(
-            plan,
-            target,
-            &[
-                Input,
-                Change,
-                Select,
-                Selectionchange,
-                Compositionend,
-                Key,
-                Keyup,
-                Keycapture,
-            ],
-        )
-        // The second record can carry the key or the full field value.
-        .flat_map(|(_, handler)| {
-            let detail = (events::keyboard(handler.event)
-                || matches!(handler.event, Input | Change | Compositionend))
-            .then(|| parameter(plan, &handler, 1))
-            .flatten();
-            parameter(plan, &handler, 0).into_iter().chain(detail)
-        })
-        .collect();
+        let parameters: Vec<_> = receivers(plan, target, carries_text)
+            // The second record can carry the key or the full field value.
+            .flat_map(|(_, handler)| {
+                let detail = (events::keyboard(handler.event)
+                    || matches!(
+                        handler.event,
+                        Input | Change | Compositionstart | Compositionend
+                    ))
+                .then(|| parameter(plan, &handler, 1))
+                .flatten();
+                parameter(plan, &handler, 0).into_iter().chain(detail)
+            })
+            .collect();
         if !parameters.is_empty() {
             seeds.push((site, parameters));
         }
@@ -111,12 +102,13 @@ fn shown(
     for event in [
         EventKind::Input,
         EventKind::Change,
+        EventKind::Compositionstart,
         EventKind::Compositionend,
     ] {
         let Disposition::Lowered(row) = events::disposition(event) else {
             continue;
         };
-        for (site, handler) in receivers(plan, target, &[event]) {
+        for (site, handler) in receivers(plan, target, move |kind| kind == event) {
             let Some(primary) = parameter(plan, &handler, 0) else {
                 continue;
             };
@@ -202,10 +194,12 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
                 | Carried::Control
                 | Carried::Checked
                 | Carried::Files
+                | Carried::Choices
                 | Carried::Number
                 | Carried::Key
                 | Carried::ImageError
-                | Carried::Drag => {}
+                | Carried::Drag(_)
+                | Carried::Paste(_) => {}
             }
         }
     }
@@ -221,7 +215,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
             )?;
         }
         if !navigation.is_empty() && props::has_prop(plan, site, PropId::Href) {
-            let mut owners = receivers(plan, target, &[EventKind::Navigate]);
+            let mut owners = receivers(plan, target, |kind| kind == EventKind::Navigate);
             // An unowned link uses the first live navigation handler.
             let parameters = owners.next().map_or(navigation.clone(), |(_, owner)| {
                 parameter(plan, &owner, 0).into_iter().collect()

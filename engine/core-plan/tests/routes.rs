@@ -307,9 +307,11 @@ fn picker_returns_to_the_presenting_visit() {
 #[test]
 fn picker_requires_a_typed_visit_receiver() {
     let mut invalid = contract::compile(PICKER).unwrap();
-    let errors =
-        contract::check_plan_target(&invalid, "web", None, std::path::Path::new("app.contract"))
-            .unwrap_err();
+    let check = |target| {
+        contract::check_plan_target(&invalid, target, None, std::path::Path::new("app.contract"))
+    };
+    assert!(check("web").is_ok());
+    let errors = check("terminal").unwrap_err();
     assert!(errors
         .iter()
         .any(|e| e.message.contains("result=") && e.message.contains("dialog")));

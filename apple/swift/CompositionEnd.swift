@@ -8,6 +8,8 @@ import UIKit
   var suffix = 0
   var secure = false
   var settled: String?
+  /// The app heard the start of this composition.
+  var heard = false
   var observer: CFRunLoopObserver?
 
   init(_ generation: UInt32) { self.generation = generation }
@@ -22,9 +24,18 @@ import UIKit
   deinit { observer.map(CFRunLoopObserverInvalidate) }
 }
 
+// An app with `compositionstart` links the concrete overloads.
+extension SessionView {
+  @inline(__always) func forgetDraft<T>(_ input: T) {}
+  @inline(__always) func keepDraft<T>(_ input: T, _ id: UInt32) {}
+  @inline(__always) func confirmDisabled<T>(_ input: T, _ id: UInt32) {}
+}
+
 extension SessionView {
   func forgetMarkedRange(_ input: TextInputView) {
     objc_setAssociatedObject(input, MarkedRange.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    // A reused view must not start with the text of its former field.
+    forgetDraft(input)
   }
 
   func observeMarkedRange(_ input: TextInputView, beforeWrite: String? = nil) {
@@ -33,27 +44,36 @@ extension SessionView {
     if let range = input.markedTextRange {
       if let previous, previous.observer != nil { return previous.update(input, range) }
       guard views[id] === input, let scene = snapshot, let node = scene.node(id),
-        let hints: ExactSceneFieldHints = scene.row(id, .fieldhints), hints.editor_events & 2 != 0
+        let hints: ExactSceneFieldHints = scene.row(id, .fieldhints), hints.editor_events & 10 != 0
       else { return }
       let mark = MarkedRange(node.generation)
       mark.secure = previous?.secure ?? false
+      mark.heard = previous?.heard ?? false
       mark.update(input, range)
       objc_setAssociatedObject(input, MarkedRange.key, mark, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
       // Unmarking unchanged text can skip both the edit and selection delegates.
       mark.observer = CFRunLoopObserverCreateWithHandler(
         nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
-      ) { [weak self, weak input] observer, _ in
+      ) { [weak self, weak input, weak mark] observer, _ in
         guard let self, let input, self.views[id] === input else {
           return CFRunLoopObserverInvalidate(observer)
         }
+        if mark?.heard == true { self.confirmDisabled(input, id) }
         if input.markedTextRange == nil { self.textInputDidChangeSelection(input) }
       }
       CFRunLoopAddObserver(CFRunLoopGetMain(), mark.observer, .commonModes)
+      // A mark that comes back before the end is delivered continues its composition.
+      if previous == nil {
+        mark.heard = beginComposition(input, mark.prefix, mark.suffix, hints.editor_events)
+      }
       return
     }
     // An app assignment can arrive between unmarking and the queued callback.
     if previous?.settled == nil { previous?.settled = beforeWrite }
-    guard let mark = previous, let observer = mark.observer else { return }
+    guard let mark = previous, let observer = mark.observer else {
+      if previous == nil, beforeWrite == nil { keepDraft(input, id) }
+      return
+    }
     CFRunLoopObserverInvalidate(observer)
     mark.observer = nil
     // UIKit may announce selection before it installs the final candidate.
@@ -62,9 +82,11 @@ extension SessionView {
       guard input.markedTextRange == nil else { return self.observeMarkedRange(input) }
       self.settleFieldLength(input)
       self.forgetMarkedRange(input)
+      self.keepDraft(input, id)
       guard self.views[id] === input, let scene = self.snapshot, let current = scene.node(id),
-        mark.generation == current.generation, current.flags & SceneFlag.disabled == 0,
-        !scene.fieldInert(id), let target = scene.nativeTarget(id)
+        mark.generation == current.generation,
+        mark.heard || current.flags & SceneFlag.disabled == 0 && !scene.fieldInert(id),
+        let target = scene.nativeTarget(id)
       else { return }
       let value = mark.settled ?? input.textInputText
       // A controlled editor with only a completion handler has no input turn to settle it.

@@ -94,6 +94,21 @@ pub(crate) fn admit(plan: &Plan, site: usize) -> Result<(), String> {
     Ok(())
 }
 
+/// The edges of a page where a list can run from left to right.
+pub(crate) fn across(runtime: &str) -> String {
+    [
+        (
+            "n.getBoundingClientRect().top+n.clientTop",
+            "(strip?n.getBoundingClientRect().left+n.clientLeft:n.getBoundingClientRect().top+n.clientTop)",
+        ),
+        ("pending=false;", "pending=false;const strip=windowLists.get(n)?.across;"),
+        ("b.top", "b[strip?'left':'top']"),
+        ("b.bottom", "b[strip?'right':'bottom']"),
+    ]
+    .into_iter()
+    .fold(runtime.to_owned(), |source, (from, to)| source.replace(from, to))
+}
+
 pub(crate) fn runtime(
     window_rows: bool,
     contained: bool,
@@ -102,7 +117,17 @@ pub(crate) fn runtime(
     start: bool,
     margin: bool,
     uniform: Option<EdgeMargin>,
+    exits: bool,
 ) -> String {
+    // The copy of a departing row is not one of the rows.
+    let (tail, count) = if exits {
+        (
+            "n.querySelector(':scope>:nth-last-child(1 of :not([data-exact-leaving]))')",
+            "n.querySelectorAll(':scope>:not([data-exact-leaving])').length",
+        )
+    } else {
+        ("n.lastElementChild", "n.children.length")
+    };
     let start_only = matches!(uniform, Some(EdgeMargin::StartOnly(_)));
     let uniform = uniform.and_then(EdgeMargin::uniform).filter(|_| !contained);
     let state = if start_only { "window" } else { "w" };
@@ -140,7 +165,7 @@ pub(crate) fn runtime(
     let origin = format!("{ready}({state}.port===n?{ordinary}:0)");
     let (init, geometry, owns, bounds, top, listen) = match (window_rows, contained) {
         (false, _) => (
-            String::new(), "last=n.lastElementChild,len=n.children.length,port=n.clientHeight".into(),
+            String::new(), format!("last={tail},len={count},port=n.clientHeight"),
             String::new(), "last.getBoundingClientRect()".into(), format!("{ready}{ordinary}"),
             "n.addEventListener('scroll',n._edgeQueue,{passive:true});",
         ),
@@ -151,7 +176,7 @@ pub(crate) fn runtime(
         ),
         (true, true) => (
             format!("const {state}=windowLists.get(n);if({state}&&{state}.rows!=={state}.next)return;"),
-            format!("last={state}?{last}:n.lastElementChild,len={state}?.next.length??n.children.length,port={state}?{state}.height:n.clientHeight"),
+            format!("last={state}?{last}:{tail},len={state}?.next.length??{count},port={state}?{state}.height:n.clientHeight"),
             format!("({state}||n.contains(end))&&"), format!("{state}?{bounds}:last.getBoundingClientRect()"),
             format!("{state}?{origin}:{ordinary}"),
             "if(!windowLists.has(n))n.addEventListener('scroll',n._edgeQueue,{passive:true});",
@@ -179,17 +204,17 @@ pub(crate) fn runtime(
     let dom_page =
         "if(!len||end&&n.contains(end)&&(end!==last||len>size))armed=true;end=last;size=len;";
     let rearm = if start_only {
-        format!("if(!len||end&&{owns}(end!==last||len>size&&(!start||{second}!=={state}.next[1]?.key)))armed=true;end=last;size=len;if(start){second}={state}.next[1]?.key;")
+        format!("if(!len||end&&{owns}(end!==last||(!start?len>size:{second}!=={state}.next[1]?.key&&(len>size||{state}.keys.get({second})>1))))armed=true;end=last;size=len;if(start){second}={state}.next[1]?.key;")
     } else {
         match (window_rows, contained, start) {
             (false, _, _) => dom_page.into(),
             (true, false, false) => window_page.into(),
             (true, true, false) => format!("if(w){{{window_page}}}else{{{dom_page}}}"),
             (true, false, true) => format!(
-                "if(start){{armed||=!len||end&&(end!==last||len>size&&second!==w.next[1]?.key);end=last;size=len;second=w.next[1]?.key;}}else{{{window_page}}}"
+                "if(start){{armed||=!len||end&&(end!==last||second!==w.next[1]?.key&&(len>size||w.keys.get(second)>1));end=last;size=len;second=w.next[1]?.key;}}else{{{window_page}}}"
             ),
             (true, true, true) => format!(
-                "if(start||!w){{armed||=!len||end&&{owns}(end!==last||len>size&&(!start||second!==w.next[1]?.key));end=last;size=len;if(start)second=w.next[1]?.key;}}else{{{window_page}}}"
+                "if(start||!w){{armed||=!len||end&&{owns}(end!==last||(!start?len>size:second!==w.next[1]?.key&&(len>size||w.keys.get(second)>1)));end=last;size=len;if(start)second=w.next[1]?.key;}}else{{{window_page}}}"
             ),
         }
     };

@@ -418,6 +418,44 @@ component Card(title: string):
         );
     }
 
+    compile_vp("  anyPointer: string[]\n  anyHover: string", "").unwrap();
+    for (field, repair) in [
+        ("anyPointer: string", "declare it `anyPointer: string[]`"),
+        ("anyPointer: number[]", "declare it `anyPointer: string[]`"),
+        ("anyHover: bool", "declare it `anyHover: string`"),
+        (
+            "orientationAngle: string",
+            "declare it `orientationAngle: number`",
+        ),
+    ] {
+        let errs = compile_vp(&format!("  {field}"), "").unwrap_err();
+        assert!(errs[0].message.contains(repair), "{field}: {errs:?}");
+    }
+
+    // visualViewport is one declared record of numbers.
+    let seen = |ty: &str, field: &str| {
+        let record = format!("type Seen = {{ {field} }}");
+        compile_vp(&format!("  visualViewport: {ty}"), &record)
+    };
+    seen("Seen", "scale: number, offsetLeft: number").unwrap();
+    for (ty, field, repair) in [
+        (
+            "Seen[]",
+            "scale: number",
+            "declare `visualViewport: VisualViewport`",
+        ),
+        (
+            "number",
+            "scale: number",
+            "offsetTop: number, scale: number }`",
+        ),
+        ("Seen", "scale: string", "declare it `scale: number`"),
+        ("Seen", "pageTop: number", "`offsetTop` and `scale`"),
+    ] {
+        let errs = seen(ty, field).unwrap_err();
+        assert!(errs[0].message.contains(repair), "{ty} {field}: {errs:?}");
+    }
+
     // segments is a list of declared rectangle records with numeric x/y/width/height fields.
     for fields in [
         "  x: number,\n  y: number,\n  width: number,\n  height: number,",

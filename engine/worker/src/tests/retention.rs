@@ -231,7 +231,7 @@ fn worker_queue_reclaims_burst_capacity_after_drain() {
 
     // First post blocks inside the engine while we queue a burst > 2 * QUEUE_TRIM_HIGH_WATER.
     worker.post(Event::Press { node: 1 }).unwrap();
-    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    entered_rx.recv_timeout(HANG).unwrap();
     for _ in 0..160 {
         worker.post(Event::Back).unwrap();
     }
@@ -254,7 +254,7 @@ fn worker_queue_reclaims_burst_capacity_after_drain() {
     // Verify medium-burst (32 < cap <= 64) hysteresis trim after QUEUE_TRIM_IDLE_TURNS quiet turns.
     *gate.0.lock().unwrap() = true;
     worker.post(Event::Press { node: 2 }).unwrap();
-    entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    entered_rx.recv_timeout(HANG).unwrap();
     for _ in 0..48 {
         worker.post(Event::Back).unwrap();
     }
@@ -294,7 +294,7 @@ fn deliver_or_push_fast_path_and_backpressure_match_deliver_pending() {
 
     // Hold the worker busy so queue fills up to the settlement-slot boundary.
     h.worker.post(Event::Back).unwrap();
-    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.entered.recv_timeout(HANG).unwrap();
     for i in 1..=4u64 {
         h.worker
             .deliver_or_push(&mut pending, Some((i, Reply::Called(Ok(vec![i as u8])))))
@@ -305,7 +305,7 @@ fn deliver_or_push_fast_path_and_backpressure_match_deliver_pending() {
     assert!(settlement.is_ok());
     assert_eq!(pending.len(), 2);
     assert_eq!(pending.front(), Some(&(3, Reply::Called(Ok(vec![3])))));
-    h.wakes.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.wakes.recv_timeout(HANG).unwrap();
     barrier(&h.worker);
     assert!(h.worker.drain().revision.unwrap().is_none());
 
@@ -404,7 +404,7 @@ fn resize_publishes_the_url_after_draining_input() {
                 font: 16.,
             })
             .unwrap();
-        ready.recv_timeout(Duration::from_secs(5)).unwrap();
+        ready.recv_timeout(HANG).unwrap();
         assert_eq!(worker.url().as_deref(), Some("/compact"));
     }
 }
@@ -420,7 +420,7 @@ fn a_delivery_batch_can_empty_and_trim_the_queue_before_the_next_input() {
     assert!(replies.is_empty());
     for id in 0..160 {
         assert_eq!(
-            received.recv_timeout(Duration::from_secs(5)).unwrap(),
+            received.recv_timeout(HANG).unwrap(),
             format!("deliver {id}")
         );
     }

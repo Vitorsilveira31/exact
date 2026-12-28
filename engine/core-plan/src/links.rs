@@ -55,6 +55,20 @@ impl SourceLinks {
         }
     }
 
+    /// Answer the viewport and the host's facts with these projections. A document opens with
+    /// values of its own, because its reader's window is unknown.
+    pub const fn with_projections(
+        &self,
+        viewport: exact_core_data::viewport::Project,
+        host_facts: exact_core_data::host_facts::Project,
+    ) -> Self {
+        Self {
+            viewport: Some(viewport),
+            host_facts: Some(host_facts),
+            ..*self
+        }
+    }
+
     pub const fn with_split_reads(&self) -> Self {
         Self {
             viewport: Some(exact_core_data::viewport::project_splits),
@@ -301,10 +315,13 @@ impl RouteLinks {
 pub struct ClipUnit {
     pub horizontal_ports: Option<fn(&Plan, &[usize]) -> Vec<bool>>,
     pub axes: fn(&Plan, &exact_plan::NodesRow) -> [bool; 2],
+    /// Whether a node chooses between showing and clipping its overflow.
+    pub choice: Option<fn(&Plan, &exact_plan::NodesRow) -> bool>,
 }
 pub const CLIPS: &ClipUnit = &ClipUnit {
     axes: sites::clip_axes,
     horizontal_ports: None,
+    choice: None,
 };
 
 pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
@@ -312,6 +329,16 @@ pub const fn bound_clips<const LISTS: bool>() -> &'static ClipUnit {
         &ClipUnit {
             horizontal_ports: Some(sites::horizontal_ports::<LISTS>),
             ..*CLIPS
+        }
+    }
+}
+
+/// The bound axes of an app that also has a [`sites::clip_choice`].
+pub const fn chosen_clips<const LISTS: bool>() -> &'static ClipUnit {
+    const {
+        &ClipUnit {
+            choice: Some(sites::clip_choice),
+            ..*bound_clips::<LISTS>()
         }
     }
 }
@@ -339,6 +366,13 @@ pub struct KeptLinks {
     pub occurrences: RegionOccurrences,
     pub occurrence: RegionOccurrence,
 }
+
+/// The entries that keep the rows of the root's lists among its other content.
+#[derive(Clone, Copy)]
+pub struct RootLists(pub(crate) &'static state::rows::Fns);
+
+pub(crate) const ROOT_LISTS: RootLists = RootLists(&state::rows::beside::FNS);
+
 pub type RegionOccurrences = fn(
     &dyn Any,
     &Plan,
@@ -415,6 +449,7 @@ pub const REGIONS: regions::RegionLinks = regions::RegionLinks {
     },
     descriptions: None,
     kept: None,
+    beside: None,
 };
 /// The region link with kept rows, for a plan with a keyed region.
 pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
@@ -428,6 +463,7 @@ pub const KEYED_REGIONS: regions::RegionLinks = regions::RegionLinks {
             forest(program)?.occurrence(row, scope, live, hook)
         },
     }),
+    beside: Some(ROOT_LISTS),
     ..REGIONS
 };
 /// [`REGIONS`] with the plan's [`crate::unread_rows`] and the bits for
@@ -487,8 +523,12 @@ pub const POSITION_CHOICES: u32 = BOUND_STYLE;
 pub const TEXT_ROOT: u32 = 16;
 /// The hostless test driver supplies image failures. MOUNTED_STYLE uses this bit at runtime.
 pub const IMAGE_ERRORS: u32 = 32;
+/// Admission only. The runtime selects CARRIED independently.
+pub(crate) const SURFACE_ERRORS: u32 = 1;
 /// Admission only. The executable selection derives BORDERS independently.
 pub const ORIENTATIONLOCK: u32 = 64;
+/// Admission only. A window with the Windows forms editor (LLP 1271.002).
+pub(crate) const WINDOWS_FIELDS: u32 = 1 << 28;
 /// A product whose plan executes compiled-once `component_defs`/`component_uses`.
 pub const COMPONENTS: u32 = 1 << 20;
 /// Opt-in hostless/SSR control admission (checkbox, switch, radio, range, select, date/time).
@@ -499,11 +539,6 @@ pub const HOST_COMMANDS: u32 = 1 << 22;
 pub const ROOT_FONT: u32 = 1 << 30;
 /// Publish listeners for scroll position, completion and drag start.
 pub const SCROLL_ACTIONS: u32 = 1 << 31;
-/// Admission-only bit in `Links::property_mask` for a literal-colour target (LLP 1252 D2.2).
-/// The product's selection obtains this position from its column link.
-pub const LITERAL_COLOURS: u32 = 1;
-/// A native button inherits a direction and its only caption declares centre alignment.
-pub const CENTERED_CAPTION: u32 = 1 << 28;
 /// Measure hidden labels and project their frames as inert boxes.
 pub const HIDDEN_TEXT: u32 = 1 << 23;
 /// The bits of the admission table's rows with no unit, one a row. A product's links hold
@@ -552,7 +587,6 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         HIDDEN_TEXT,
         DISPLAY_TOGGLE,
         OPTIONAL_DISPLAY,
-        CENTERED_CAPTION,
         VIEWPORT_MINIMA,
         ROOT_FONT,
         SCROLL_ACTIONS,
@@ -564,15 +598,16 @@ pub(crate) const PROPERTY_SELECTION: u32 = {
         mask |= properties[i];
         i += 1;
     }
-    let admission = LITERAL_COLOURS
-        | DECODE_COMPONENTS
+    let admission = DECODE_COMPONENTS
         | CLIPBOARD_WRITER
         | WAKELOCK
         | TEXT_ROOT
         | IMAGE_ERRORS
+        | SURFACE_ERRORS
         | ORIENTATIONLOCK
-        | TABS;
-    assert!(admission.count_ones() == 8);
+        | TABS
+        | WINDOWS_FIELDS;
+    assert!(admission.count_ones() == 9);
     assert!(mask & admission == 0);
     let executable =
         CARRIED | SCHEDULED | STATEFUL | STYLE_MASK | MOUNTED_STYLE | BORDERS | MUTATION_OWNERS;

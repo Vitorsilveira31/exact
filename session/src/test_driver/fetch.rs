@@ -4,7 +4,8 @@ use super::{call, settle, Request, TestResult};
 use crate::api::{Answer, Op, ReplySelector};
 use crate::client::Client;
 use crate::test_faults::Faults;
-use contract_syntax::{Span, Step};
+use contract_syntax::{SentFile, Step};
+use std::path::Path;
 
 pub(super) fn take_requests(
     client: &Client,
@@ -33,7 +34,11 @@ fn format_requests(issued: &[Request], labels: &[String]) -> String {
         .iter()
         .zip(labels)
         .map(|((method, url, body), fields)| {
-            format!("{method} {url}{fields} {}", String::from_utf8_lossy(body))
+            let body = match std::str::from_utf8(body) {
+                Ok(text) => text.into(),
+                Err(_) => format!("({} bytes)", body.len()),
+            };
+            format!("{method} {url}{fields} {body}")
                 .trim_end()
                 .to_string()
         })
@@ -50,49 +55,37 @@ pub fn checks_requests(steps: &[Step]) -> bool {
     })
 }
 
-pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(), String> {
+/// The replies that a `defer` or `release` names, and how many of them a release delivers.
+pub(crate) fn selector(step: &Step, faults: &Faults) -> (ReplySelector, Option<Option<u32>>) {
+    let call = |source: &str| ReplySelector::Call(faults.lock().plan_name(source));
     match step {
-        Step::DeferFetch {
-            prefix,
-            method,
-            span,
-        } => {
-            let selector = ReplySelector::Fetch(prefix.clone(), method.clone());
-            hold(client, selector, *span, faults)
+        Step::DeferFetch { prefix, method, .. } => {
+            (ReplySelector::Fetch(prefix.clone(), method.clone()), None)
         }
-        Step::DeferCall { source, span } => {
-            hold(client, ReplySelector::Call(source.clone()), *span, faults)
-        }
+        Step::DeferCall { source, .. } => (call(source), None),
         Step::ReleaseFetch {
             prefix,
             method,
             times,
             ..
-        } => {
-            let selector = ReplySelector::Fetch(prefix.clone(), method.clone());
-            release(client, selector, *times)
-        }
-        Step::ReleaseCall { source, times, .. } => {
-            release(client, ReplySelector::Call(source.clone()), *times)
-        }
+        } => (
+            ReplySelector::Fetch(prefix.clone(), method.clone()),
+            Some(*times),
+        ),
+        Step::ReleaseCall { source, times, .. } => (call(source), Some(*times)),
         _ => unreachable!("only a `defer` or `release` of `fetch` or `call` reaches this"),
     }
 }
 
-fn hold(
-    client: &Client,
-    selector: ReplySelector,
-    span: Span,
-    faults: &Faults,
-) -> Result<(), String> {
+pub(super) fn defer(client: &Client, step: &Step, faults: &Faults) -> Result<(), String> {
+    let (selector, times) = selector(step, faults);
+    if let Some(times) = times {
+        call(client, Op::TestRelease { selector, times })?;
+        return settle(client);
+    }
     call(client, Op::TestDefer(selector.clone()))?;
-    faults.lock().defers(selector, span);
+    faults.lock().defers(selector, step.span());
     Ok(())
-}
-
-fn release(client: &Client, selector: ReplySelector, times: Option<u32>) -> Result<(), String> {
-    call(client, Op::TestRelease { selector, times })?;
-    settle(client)
 }
 
 pub(super) fn expect(
@@ -120,6 +113,24 @@ pub(super) fn expect(
     Ok(())
 }
 
+/// The bytes of the fixture that the step expects in a body.
+fn sent_bytes(file: &SentFile, root: &Path) -> Result<Vec<u8>, String> {
+    let SentFile { path, range } = file;
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let found = super::fixture(&root, path)
+        .ok_or_else(|| format!("there is no file {path:?} in the test file's directory"))?;
+    let mut bytes = std::fs::read(found).map_err(|e| format!("{path:?}: {e}"))?;
+    if let Some((start, end)) = *range {
+        let size = bytes.len();
+        if end > size as u64 {
+            return Err(format!("{path:?} has {size} bytes, not {end}"));
+        }
+        bytes.truncate(end as usize);
+        bytes.drain(..start as usize);
+    }
+    Ok(bytes)
+}
+
 /// Why the requests of one batch are not the ones the step names.
 pub(crate) fn mismatch(
     step: &Step,
@@ -129,6 +140,28 @@ pub(crate) fn mismatch(
 ) -> Result<Option<String>, String> {
     use crate::request_json::{matches_request, parse_expected};
     let (wanted, hint) = match step {
+        Step::ExpectRequest {
+            method,
+            url,
+            file: Some(file),
+            ..
+        } => {
+            let expected = sent_bytes(file, &faults.lock().fixtures)?;
+            let hint = match issued {
+                [(m, u, sent)] if m == method && u == url => {
+                    if *sent == expected {
+                        return Ok(None);
+                    }
+                    let same = sent.iter().zip(&expected).take_while(|(a, b)| a == b);
+                    format!(" (the bodies differ from byte {})", same.count())
+                }
+                [] => faults.lock().unsent(),
+                _ => String::new(),
+            };
+            let (path, size) = (&file.path, expected.len());
+            let wanted = format!("exactly one {method} {url} with {size} bytes of {path:?}");
+            (wanted, hint)
+        }
         Step::ExpectRequest {
             method, url, body, ..
         } => {
@@ -141,6 +174,9 @@ pub(crate) fn mismatch(
                 None => format!("exactly one {method} {url}"),
             };
             let hint = match (body, issued) {
+                (None, [(m, u, b)]) if m == method && u == url && std::str::from_utf8(b).is_err() => {
+                    " (request carried bytes; name the file they come from, such as `file \"photo.jpg\"`)".into()
+                }
                 (None, [(m, u, b)]) if m == method && u == url && !b.is_empty() => {
                     " (request carried a JSON body; include the expected body after the URL)".into()
                 }

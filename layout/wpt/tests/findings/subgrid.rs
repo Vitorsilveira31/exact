@@ -1,6 +1,212 @@
 use super::*;
 
 #[test]
+fn dynamic_named_columns_reproject_after_a_track_change() {
+    let page = r#"<style>
+      html, body { margin:0; padding:0 }
+      #grid { width:200px; display:grid; grid-template-columns:[start] auto [end] 1fr;
+              grid-template-rows:100px }
+      #subgrid { display:grid; grid-column:1 / -1; grid-template-columns:subgrid }
+      #item { width:50px; border:5px solid gray; grid-column:start / end }
+    </style>
+    <div id="grid"><div id="subgrid"><div id="item" data-offset-x="140"></div></div></div>
+    <div id="item_offset"></div>"#;
+    let script = r##"<script>
+      "use strict";
+      let grid = document.getElementById("grid");
+      let item = document.getElementById("item");
+      let item_offset = item.offsetLeft;
+      grid.style.gridTemplateColumns = "1fr [start] auto [end]";
+      item_offset = item.offsetLeft;
+      checkLayout("#item");
+    </script>"##;
+    admit(page, script);
+    refuse(
+        page,
+        &script.replace("gridTemplateColumns", "gridTemplateRows"),
+        "subgrid checks",
+    );
+    for (from, to) in [
+        ("let item_offset", "const item_offset"),
+        ("let item_offset = item.", "let item_offset = missing."),
+        (
+            "checkLayout",
+            "item_offset = missing.offsetLeft; checkLayout",
+        ),
+        // A number hides the element of the same id. Its style is undefined
+        // and reading its offset forces no layout.
+        ("grid.style", "item_offset.style"),
+        ("checkLayout", "item_offset.offsetLeft; checkLayout"),
+    ] {
+        refuse(page, &script.replace(from, to), "script");
+    }
+}
+
+#[test]
+fn one_axis_subgrids_inherit_names_and_keep_their_own_row() {
+    let page = |columns: &str, subgrid: &str, item: &str, expected: &str| {
+        format!(
+            r#"<style>
+              html, body {{ margin:0 }}
+              #grid {{ width:200px; display:grid; grid-template:100px / {columns} }}
+              #subgrid {{ display:grid; grid-column:1 / -1; grid-template-columns:subgrid; {subgrid} }}
+              #item {{ {item} }}
+            </style>
+            <div id="grid"><div id="subgrid"><div id="item" {expected}></div></div></div>"#
+        )
+    };
+    let edit = |columns: &str| {
+        format!(
+            "<script>checkLayout('#item', false);
+            document.getElementById('grid').style.gridTemplateColumns = '{columns}';
+            checkLayout('#item');</script>"
+        )
+    };
+    let named = "grid-column:start / end";
+    // The first column distinguishes an inherited name from an unknown one,
+    // which would select a later column.
+    admit(
+        &page(
+            "[start] 60px [end] 1fr",
+            "",
+            named,
+            r#"data-offset-x="0" data-expected-width="60" data-expected-height="100""#,
+        ),
+        &edit("[start] 60px [end] 2fr"),
+    );
+    for (columns, subgrid, item, reason) in [
+        (
+            "[start] 60px [end] 1fr",
+            "grid-column:1",
+            named,
+            "subgrid line name",
+        ),
+        (
+            "[start] 60px [end] 1fr",
+            "direction:rtl",
+            named,
+            "subgrid line name",
+        ),
+        ("60px 1fr", "", named, "subgrid projection"),
+        ("60px 1fr", "grid-template-rows:20px", "", "subgrid axes"),
+        ("60px 1fr", "grid-auto-rows:20px", "", "subgrid axes"),
+        ("60px 1fr", "align-content:start", "", "subgrid axes"),
+        ("60px 1fr", "align-self:start", "", "subgrid axes"),
+        ("60px 1fr", "", "height:101px", "subgrid row sizing"),
+        // The empty automatic column must still hold the subgrid's padding.
+        (
+            "auto 1fr",
+            "padding-left:10px",
+            "grid-column:2",
+            "subgrid tracks",
+        ),
+        (
+            "auto 1fr",
+            "column-gap:10px",
+            "grid-column:2",
+            "subgrid tracks",
+        ),
+    ] {
+        refuse(&page(columns, subgrid, item, ""), &edit(columns), reason);
+    }
+}
+
+#[test]
+fn baseline_group_can_outgrow_a_fixed_parent_row() {
+    let page = r#"<style>
+      #grid {display:grid; grid-template:100px / 50px 50px 1fr}
+      #subgrid {display:grid; grid-column:1 / -1; grid-template-columns:subgrid}
+      #a {grid-column:1; align-self:baseline; margin-top:60px; height:20px}
+      #b {grid-column:2; align-self:baseline; margin-bottom:60px; height:20px}
+      #t {grid-column:3}
+    </style>
+    <div id="grid"><div id="subgrid">
+      <div id="a"></div><div id="b"></div><div id="t" data-expected-height="140"></div>
+    </div></div>"#;
+    // Both items fit separately. Together they need 80 px above the
+    // baseline and 60 px below it, stretching the third item to 140 px.
+    for align in ["baseline", "last baseline"] {
+        refuse(
+            &page.replace("baseline", align),
+            CHECK,
+            "subgrid row sizing",
+        );
+    }
+}
+
+#[test]
+fn row_names_stop_at_a_column_subgrid() {
+    let page = r#"<style>
+      #grid {display:grid; grid-template:[r1] auto [r2] / 100px}
+      #subgrid {display:grid; grid-template-columns:subgrid}
+      #inner {display:grid; grid-template:subgrid / subgrid}
+      #t {grid-row:r1 / r2; height:20px}
+    </style>
+    <div id="grid"><div id="subgrid"><div id="inner">
+      <div id="t" data-expected-height="20"></div>
+    </div></div></div>"#;
+    admit(&page.replace("r1 / r2", "1 / 2"), CHECK);
+    refuse(page, CHECK, "subgrid line name");
+}
+
+#[test]
+fn content_that_grows_or_adds_a_subgrid_row_is_refused() {
+    let page = |grid: &str, subgrid: &str, first: &str, expected: &str| {
+        format!(
+            r#"{AHEM}<style>
+              html, body {{ margin:0; font:20px/1 Ahem }}
+              #grid {{ width:200px; display:grid; grid-template:100px / 60px 1fr; {grid} }}
+              #subgrid {{ display:grid; grid-column:1 / -1; grid-template-columns:subgrid; {subgrid} }}
+            </style>
+            <div id="grid"><div id="subgrid">{first}<div id="t" {expected}></div></div></div>"#
+        )
+    };
+    // The subgrid has no explicit row, so line -1 is the start of its first
+    // implicit row and line -2 adds a row before it.
+    let line =
+        |row: &str| format!(r#"<div style="grid-column:2;grid-row:{row};height:50px"></div>"#);
+    let second = r#"style="grid-column:1;grid-row:1" data-offset-y="0""#;
+    admit(&page("", "", &line("-1"), second), READY);
+    for (row, reason) in [
+        ("-2", "subgrid projection"),
+        ("-1 foo", "subgrid line name"),
+    ] {
+        refuse(&page("", "", &line(row), second), READY, reason);
+    }
+
+    let vertical = "writing-mode:vertical-lr";
+    let padding = "padding-left:20px";
+    let orthogonal =
+        |height: u32| format!(r#"<div style="{vertical};width:50px;height:{height}px"></div>"#);
+    admit(
+        &page(
+            vertical,
+            padding,
+            r#"<div style="width:80px"></div>"#,
+            r#"data-expected-width="80""#,
+        ),
+        READY,
+    );
+    admit(
+        &page("", "", &orthogonal(90), r#"data-expected-height="100""#),
+        READY,
+    );
+    // Each first item grows the subgrid's row and the stretched second item.
+    for (grid, subgrid, first) in [
+        ("grid-template-rows:10px", "", "<div>X</div>"),
+        (
+            "",
+            "",
+            r#"<div style="display:grid;grid-template-rows:150px"></div>"#,
+        ),
+        (vertical, padding, r#"<div style="width:90px"></div>"#),
+        ("", "", &orthogonal(120)),
+    ] {
+        refuse(&page(grid, subgrid, first, ""), READY, "subgrid row sizing");
+    }
+}
+
+#[test]
 fn shared_columns_keep_the_standalone_rows_baseline() {
     let page = format!(
         r#"{AHEM}<style>

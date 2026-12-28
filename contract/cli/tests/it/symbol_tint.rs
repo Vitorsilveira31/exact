@@ -1,6 +1,6 @@
 //! `lower-symbol-tint`: `-exact-tint-color` on a `symbol:` image warns, naming `color=`. A
 //! symbol draws in its `color` on every host; the tint colours a raster or a native control's
-//! face.
+//! face. `lower-symbol-variant` warns of a filled symbol that asks for its filled form.
 
 use crate::warnings::warned;
 
@@ -72,7 +72,7 @@ fn a_symbol_tint_repair_keeps_params_in_expressions_classes_and_state_rows() {
 }
 
 fn app(image: &str) -> String {
-    format!("component App\n  view\n    column\n      {image}\n")
+    format!("component App\n  view\n    column\n      {image} alt=\"\"\n")
 }
 
 #[test]
@@ -254,4 +254,28 @@ fn a_class_colour_a_state_tint_and_a_row_a_face_shares_get_their_own_repairs() {
         "{:?}",
         message(shared)
     );
+}
+
+#[test]
+fn only_a_symbol_whose_every_name_is_filled_warns_of_its_filled_form() {
+    let variant = |image: &str| {
+        warned(&app(image))
+            .iter()
+            .any(|(id, _)| id == "lower-symbol-variant")
+    };
+    for (image, warns) in [
+        ("\"symbol:star-fill\"", true),
+        ("\"symbol:sf/folder.fill.badge.plus\"", true),
+        (
+            "(true ? \"symbol:star-fill\" : \"symbol:sf/bell.fill\")",
+            true,
+        ),
+        ("(true ? \"symbol:star-fill\" : \"symbol:star\")", false),
+        ("\"symbol:star\"", false),
+        ("\"symbol:sf/fillet\"", false),
+    ] {
+        let image = format!("image {image} -exact-symbol-variant");
+        assert_eq!(variant(&format!("{image}=\"fill\"")), warns, "{image}");
+        assert!(!variant(&format!("{image}=\"none\"")), "{image}");
+    }
 }

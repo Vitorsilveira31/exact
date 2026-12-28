@@ -9,6 +9,13 @@ use std::collections::{BTreeMap, BTreeSet};
 /// 4-byte magic (`0x45584E56u32` encoded little-endian as `[0x56, 0x4E, 0x58, 0x45]`, matching
 /// `EXVD`/`EXDG` tail tags) identifying the trailing native-view table in a delta frame.
 pub const NATIVE_VIEW_TAIL_MAGIC: u32 = 0x4558_4E56;
+/// `EXNC`
+pub const NATIVE_COLOURS_TAIL_MAGIC: u32 = 0x4558_4E43;
+/// The bytes of a view's row in the `EXNC` tail.
+const COLOUR_ROW: usize = 9;
+
+/// Whether the scheme of each view is dark, and the `accent-color` that the app gives it.
+pub(crate) type Colours = BTreeMap<u32, (bool, Option<u32>)>;
 
 /// Decoded native-view row emitted over the `EXNV` delta tail.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,6 +271,40 @@ pub(crate) fn encode_native_views_tail(
         buf.extend_from_slice(pb);
     }
     live_set_changed
+}
+
+/// Insert at `at`, before the `EXNV` tail, the colours of the live views that have others than in
+/// the last delta: their count, then each node, a flag for the dark scheme and one for an authored
+/// `accent-color`, and that colour as ARGB. Without a change it writes nothing.
+#[inline(never)]
+pub(crate) fn encode_native_colours(
+    buf: &mut Vec<u8>,
+    at: usize,
+    snapshot: &Snapshot,
+    host_dark: bool,
+    ignore_colour_scope: bool,
+    live: &BTreeSet<u32>,
+    sent: &mut Colours,
+) {
+    sent.retain(|id, _| live.contains(id));
+    let mut rows = Vec::new();
+    for &id in live {
+        let dark = crate::material::effective_dark(snapshot, id, host_dark, ignore_colour_scope);
+        #[cfg(exact_dynamic_colours)]
+        let accent = crate::dynamic_colours::effective_accent_argb(snapshot, id, dark);
+        #[cfg(not(exact_dynamic_colours))]
+        let accent: Option<u32> = None;
+        if sent.insert(id, (dark, accent)) != Some((dark, accent)) {
+            rows.extend_from_slice(&id.to_le_bytes());
+            rows.push(u8::from(dark) | u8::from(accent.is_some()) << 1);
+            rows.extend_from_slice(&accent.unwrap_or_default().to_le_bytes());
+        }
+    }
+    if !rows.is_empty() {
+        let count = (rows.len() / COLOUR_ROW) as u32;
+        let head = [NATIVE_COLOURS_TAIL_MAGIC, count].map(u32::to_le_bytes);
+        buf.splice(at..at, head.concat().into_iter().chain(rows));
+    }
 }
 
 /// Decode an `EXNV` tail block starting at `slice[0..]` (for hostless tests and wire checks).

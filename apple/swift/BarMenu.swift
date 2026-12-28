@@ -12,10 +12,16 @@ func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMe
   return UIMenu(title: menuTitle(scene, target), children: [deferred])
 }
 
+/// Which touch opens the button's menu, beside the flags of its row. A change makes a new item.
+@MainActor
+func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 {
+  guard let scene = host.snapshot, menuTarget(scene, id) != nil else { return 0 }
+  return holdMenu(scene, id) == nil ? barMenuTap : 1 << 31
+}
+
 @MainActor
 private func orderBarMenu(_ scene: Snapshot, _ id: UInt32, _ item: UIBarButtonItem) {
-  let opener: ExactSceneInvocation? = scene.row(id, .invocation)
-  let order = menuElementOrder(opener?.menu_order)
+  let order = menuElementOrder(scene, id)
   if item.preferredMenuElementOrder != order { item.preferredMenuElementOrder = order }
 }
 
@@ -46,7 +52,8 @@ func barMenuElements(_ host: SessionView?, _ id: UInt32, _ item: UIBarButtonItem
   else { return [] }
   let pop = snapshot.inert(menu.node) ? BarPop(host, controller) : nil
   let opening = snapshot.header
-  return menuElements(host, snapshot, menu, pop: pop?.select) { [weak host, weak item] live in
+  return menuElements(host, snapshot, menu, of: id, pop: pop?.select) {
+    [weak host, weak item] live in
     guard let host, let item, item.isEnabled, let window = host.window,
       live.header.session == opening.session, live.header.generation == opening.generation,
       host.sharingBarItem(id, in: window)?.1 === item

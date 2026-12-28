@@ -72,19 +72,12 @@ pub(crate) fn next_local(locals: &mut u16, span: Span) -> Result<u16, LowerError
 
 use std::collections::HashSet;
 
-pub(crate) fn merge_refusals(
-    all: Vec<LowerError>,
-    fatal: Vec<LowerError>,
-    limit: usize,
-) -> Vec<LowerError> {
-    distinct_errors(all.into_iter().chain(fatal), limit)
+pub(crate) fn merge_refusals(all: Vec<LowerError>, fatal: Vec<LowerError>) -> Vec<LowerError> {
+    distinct_errors(all.into_iter().chain(fatal))
 }
 
-/// Keep each distinct diagnostic once in first-occurrence order, up to `limit`.
-pub(crate) fn distinct_errors(
-    errors: impl IntoIterator<Item = LowerError>,
-    limit: usize,
-) -> Vec<LowerError> {
+/// Keep each distinct diagnostic once in first-occurrence order.
+pub(crate) fn distinct_errors(errors: impl IntoIterator<Item = LowerError>) -> Vec<LowerError> {
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for e in errors {
@@ -97,9 +90,6 @@ pub(crate) fn distinct_errors(
         );
         if seen.insert(key) {
             out.push(e);
-            if out.len() >= limit {
-                break;
-            }
         }
     }
     out

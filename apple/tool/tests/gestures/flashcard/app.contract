@@ -1,0 +1,17 @@
+component App:
+  state shown = 0
+  state good = 0
+  state again = 0
+  action show:
+    shown = shown + 1
+  action right:
+    good = good + 1
+  action left:
+    again = again + 1
+  view:
+    column padding-top=80 width="100%" height="100%" background-color="#fff":
+      text `Shown ${shown}, good ${good}, again ${again}` testId="totals" color="#000" height=40
+      box width="100%" height=100 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=left swiperight=right:
+        button "Show answer" press=show width="100%" height=100 color="#000"
+      box width="100%" height=100 gesture="swipe(both, knee=64)" swipeleft=left swiperight=right:
+        button "Plain" press=show width="100%" height=100 color="#000"

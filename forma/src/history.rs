@@ -119,7 +119,7 @@ pub fn edits(old: Option<&Design>, new: Option<&Design>) -> Result<Vec<Edit>, St
             });
         }
         if let (Some(x), Some(y)) = (x, y) {
-            if x.kind != y.kind || x.range != y.range || x.meta != y.meta {
+            if dial_shape(x) != dial_shape(y) {
                 other(
                     &mut out,
                     format!("{dial} declaration"),
@@ -834,6 +834,12 @@ fn dial_shape(d: &Dial) -> String {
     for (k, v) in &d.meta {
         s.push_str("  ");
         s.push_str(&meta_word(k, v));
+    }
+    for (word, written) in [("runtime", d.runtime), ("persist", d.persist)] {
+        if written {
+            s.push_str("  ");
+            s.push_str(word);
+        }
     }
     s
 }

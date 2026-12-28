@@ -1,0 +1,6 @@
+<title>No link</title>
+<p>Nothing to press</p>
+<script>
+  addEventListener("focus", () => parent.postMessage("entered", "*"));
+  addEventListener("blur", () => parent.postMessage("left", "*"));
+</script>

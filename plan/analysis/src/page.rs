@@ -2,16 +2,31 @@
 pub use exact_plan::page::*;
 use exact_plan::{bytecode::Instruction, Opcode, Plan, StrId};
 
-/// Whether `ops[at]` is a `share` or sound command that never runs on `host`, which can share no
-/// picture: an `if` around it tests an `exactPage()` field that has one value there.
+/// Whether `ops[at]` is a `share`, for a mutation or not, or a sound command that never runs on `host`: an `if` around it
+/// tests an `exactPage()` field that has one value there.
 pub fn skips_command(plan: &Plan, ops: &[Instruction], at: usize, host: &str) -> bool {
+    skips_with_file_sharing(plan, ops, at, host, host == "web")
+}
+
+/// A selected Apple file reader can make a guarded command reachable too.
+pub fn skips_with_file_sharing(
+    plan: &Plan,
+    ops: &[Instruction],
+    at: usize,
+    host: &str,
+    files: bool,
+) -> bool {
     use Opcode::{Eq, Field, Jump, JumpIfFalse, JumpIfNone, LoadResource, Ne, Not, Str};
     let op = &ops[at];
-    if op.op != Opcode::Command {
-        return false;
-    }
-    let name = plan.str(StrId(op.args[0] as u32));
-    if name != "share" && !exact_plan::SOUND_COMMANDS.contains(&name) {
+    let skipped = match op.op {
+        Opcode::Command => {
+            let name = plan.str(StrId(op.args[0] as u32));
+            name == "share" || exact_plan::SOUND_COMMANDS.contains(&name)
+        }
+        Opcode::Send => plan.str(StrId(op.args[1] as u32)) == exact_plan::SHARE_SEND,
+        _ => false,
+    };
+    if !skipped {
         return false;
     }
     let field = |page: &Instruction, field: &Instruction| {
@@ -25,12 +40,15 @@ pub fn skips_command(plan: &Plan, ops: &[Instruction], at: usize, host: &str) ->
             .nth(field.args[0] as usize)?;
         Some(plan.str(plan.field(id).name))
     };
+    let never = |page: &Instruction, name: &Instruction| match field(page, name) {
+        Some("canSharePictures") => !matches!(host, "ios" | "macos" | "android"),
+        Some("canShareFiles") => !files,
+        _ => false,
+    };
     // The first instruction of the test, and what it answers on `host`.
     let answer = |test: &[Instruction]| match test {
-        [.., page, name] if field(page, name) == Some("canSharePictures") => Some((page.pc, false)),
-        [.., page, name, not] if not.op == Not => {
-            (field(page, name) == Some("canSharePictures")).then_some((page.pc, true))
-        }
+        [.., page, name] if never(page, name) => Some((page.pc, false)),
+        [.., page, name, not] if not.op == Not => never(page, name).then_some((page.pc, true)),
         [.., a, b, c, same] if matches!(same.op, Eq | Ne) => {
             let (named, page, name) = if a.op == Str { (a, b, c) } else { (c, a, b) };
             let here = named.op == Str && plan.str(StrId(named.args[0] as u32)) == host;

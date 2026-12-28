@@ -1,12 +1,12 @@
 use std::fs;
 
-use super::{acquire_simulator, compile_tab_bar_host, repo_root, run_on_sim};
+use super::{acquire_simulator, compile_tab_bar_host, repo_root, run_on_sim, tab_bar_source};
 
 const TAB_STACK_PROBE_SWIFT: &str = include_str!("TabStackProbe.swift");
 
 #[test]
 fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(
@@ -63,7 +63,7 @@ fn realized_tab_stacks_stay_attached_and_lazy_tabs_defer_selection() {
         ),
         (
             "skips-prepare",
-            "if adoptedNav?.parent === slot { return }",
+            "if let slot, adoptedNav?.parent === slot { return }",
             "return;",
             "tab 1 must receive its own UINavigationController",
         ),
@@ -165,6 +165,16 @@ struct TabTitleMain {
     snap.itemRows[4]?.flags = 0
     session.syncTabBarHost()
     verify("text added", "Account", title: "Account")
+    let kept = tbc.viewControllers
+    for name in ["Account of Sam", "Account of Kim"] {
+      snap.names[4] = name
+      session.syncTabBarHost()
+      verify("labelled", name, title: "Account")
+    }
+    check(tbc.viewControllers == kept, "a label replaced the pages")
+    snap.names[4] = nil
+    session.syncTabBarHost()
+    verify("label removed", "Account", title: "Account")
     snap.itemRows[4]?.flags = 1 << 3
     session.syncTabBarHost()
     verify("text removed", "Account")
@@ -181,7 +191,169 @@ struct TabTitleMain {
       verify("search", "Account")
     }
 
+    let loader = session.imageLoader
+    let pad = tbc.traitCollection.userInterfaceIdiom == .pad
+    if #available(iOS 17.0, *) { tbc.traitOverrides.horizontalSizeClass = .regular }
+    loader.points = pad && tbc.traitCollection.horizontalSizeClass == .regular ? 17 : 23
+    for source in [
+      "https://xn--9ca.example/a.png", "https://a-b.example:443/~a_b-9?q",
+      "https://example.org/%C3%A9", "https://example.org/a%2Eb?%41",
+      "https://example.org/a", "https://example.org/%61",
+      "https://example.org/u/1?v=4&s=64", "https://example.org/!$&'()*+,;=:@/a?/b?c=d+e@f",
+    ] {
+      let spelling = URL(string: source)?.absoluteString
+      check(spelling?.utf8.elementsEqual(source.utf8) == true, "URL changed: \(source)")
+    }
+    for source in [
+      "https://-é.example/avatar.png", "https://a..é/avatar.png",
+      "https://é.example/a.png", "https://example.org/é",
+    ] {
+      let spelling = URL(string: source)?.absoluteString
+      check(spelling?.utf8.elementsEqual(source.utf8) != true, "unexpected round trip: \(source)")
+    }
+    let photo = TabImageLoader.Picture(
+      image: UIGraphicsImageRenderer(size: CGSize(width: 48, height: 24)).image { context in
+        UIColor.red.setFill()
+        context.fill(CGRect(x: 10, y: 0, width: 28, height: 24))
+      })
+    snap.kids[4] = [5]
+    snap.names[4] = "Your profile"
+    snap.itemRows[4]?.flags = 2
+    func show(_ path: String, radius: CGFloat = 14) {
+      let source = "https://example.org/" + path
+      snap.sideTexts.texts[4] = "2:Me\(source.utf8.count):\(source)0:"
+      snap.photos[5] = radius
+      session.syncTabBarHost()
+    }
+    func icon(_ index: Int) -> UIImage? {
+      if #available(iOS 18.0, *) { return tbc.tabs[index].image }
+      return tbc.tabBar.items?[index].image
+    }
+    func cornerAlpha(_ index: Int, inset: CGFloat = 0) -> UInt8? {
+      guard let image = icon(index), let cg = image.cgImage else { return nil }
+      check(image.renderingMode == .alwaysOriginal, "the photo must keep its colours")
+      let ctx = CGContext(
+        data: nil, width: cg.width, height: cg.height, bitsPerComponent: 8,
+        bytesPerRow: cg.width, space: nil,
+        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.alphaOnly.rawValue))!
+      ctx.draw(cg, in: CGRect(x: 0, y: 0, width: cg.width, height: cg.height))
+      let alpha = ctx.data!.assumingMemoryBound(to: UInt8.self)
+      check(alpha[cg.width * (cg.height / 2) + cg.width / 8] == 255, "centre crop must fill the slot")
+      return alpha[Int(inset * image.scale)]
+    }
+
+    show("old")
+    verify("pending", "Your profile", title: "Me")
+    let old = loader.loads.last!
+    show("new")
+    check(loader.cancelled == [old.ticket], "replace the old request")
+    loader.loads.last!.done(.success(photo))
+    old.done(.failure(URLError(.cancelled)))
+    verify("loaded", "Your profile", title: "Me")
+    (snap.names[4], snap.contents[4]) = (nil, "Me3")
+    session.syncTabBarHost()
+    verify("unlabelled", "Me", title: "Me")
+    snap.names[4] = "Your profile"
+    session.syncTabBarHost()
+    check(cornerAlpha(1) == 0, "round avatar needs a clear corner")
+    loader.cached = photo
+    snap.sideTexts.texts[3] = "4:Home23:https://example.org/new0:"
+    snap.kids[3] = [6]
+    snap.photos[6] = 0
+    session.syncTabBarHost()
+    check(cornerAlpha(0) == 255 && cornerAlpha(1) == 0, "two crops of the same photo")
+    show("new", radius: 4)
+    check(cornerAlpha(1) == 0 && (cornerAlpha(1, inset: 5) ?? 0) > 200, "small radius")
+    show("new", radius: 0)
+    check(cornerAlpha(1) == 255 && loader.loads.count == 3, "recrop without reloading")
+    loader.cached = nil
+    show("failure")
+    loader.loads.last!.done(.failure(URLError(.badServerResponse)))
+    verify("failed", "Your profile", title: "Me")
+    show("first")
+    let first = loader.loads.last!
+    snap.photos[5] = nil
+    snap.sideTexts.texts[4] = "2:Me6:person0:"
+    session.syncTabBarHost()
+    show("second")
+    let last = loader.loads.last!
+    first.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "sign-out must retire the previous avatar")
+    check(session.results == [true, true, false], "one event per completed source")
+    show("first")
+    last.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "replaced request painted")
+    let stale = loader.loads.last!
+    show("second")
+    show("first")
+    stale.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "A to B to A must retire the first A")
+    let pending = loader.loads.last!
+    snap.generation += 1
+    session.syncTabBarHost()
+    pending.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "remount must retire the old generation")
+    loader.loads.last!.done(.success(photo))
+    check(cornerAlpha(1) == 0, "remounted photo")
+    snap.photos[5] = nil
+    session.syncTabBarHost()
+    check(icon(1)?.cgImage == nil, "symbol named like the URL retained the photo")
+
+    func replaceWithInvalid(_ source: String, removingMiddle: Bool) {
+      if removingMiddle {
+        snap.itemRows[7] = ExactSceneTabBarItem(node: 7, bar: 2, ordinal: 1, flags: 0)
+        snap.itemRows[4]?.ordinal = 2
+        snap.kids[2] = [3, 7, 4]
+        snap.sideTexts.texts[7] = "3:Map3:map0:"
+      }
+      show(removingMiddle ? "last.png" : "alice.png")
+      let alice = loader.loads.last!
+      snap.kids[2] = [3, 4]
+      snap.itemRows[4]?.ordinal = 1
+      snap.sideTexts.texts[4] = "2:Me\(source.utf8.count):\(source)0:"
+      session.syncTabBarHost()
+      check(loader.cancelled.contains(alice.ticket), "retire before URL conversion")
+      let events = session.results.count
+      alice.done(.success(photo))
+      check(icon(1)?.isSymbolImage == true && session.results.count == events, "late photo painted")
+    }
+    replaceWithInvalid("https://-é.example/avatar.png", removingMiddle: false)
+    replaceWithInvalid("https://a..é/avatar.png", removingMiddle: true)
+    show("alice.png")
+    let removed = loader.loads.last!
+    snap.kids[2] = [3, 7]
+    session.syncTabBarHost()
+    snap.kids[2] = [3, 4]
+    session.syncTabBarHost()
+    removed.done(.success(photo))
+    check(icon(1)?.isSymbolImage == true, "remove and re-add must retire the old request")
+    loader.loads.last!.done(.success(photo))
+    if #available(iOS 17.0, *), pad {
+      check(icon(1)?.size.width == 17, "regular pad slot")
+      loader.cached = photo
+      loader.points = 23
+      tbc.traitOverrides.horizontalSizeClass = .compact
+      session.layoutTabBarHost()
+      check(icon(1)?.size.width == 23, "compact pad slot")
+      loader.points = 17
+      tbc.traitOverrides.horizontalSizeClass = .regular
+      session.layoutTabBarHost()
+      check(icon(1)?.size.width == 17, "restored regular pad slot")
+      loader.cached = nil
+    }
+    show("moving")
+    let moving = loader.loads.last!
+    snap.itemRows[4]?.ordinal = 2
+    snap.kids[2] = [3, 7, 4]
+    session.syncTabBarHost()
+    moving.done(.success(photo))
+    check(cornerAlpha(2) == 0 && icon(1)?.isSymbolImage == true, "photo must follow its item")
+    show("detach")
+    let detached = loader.loads.last!
+    let before = loader.cancelled
     session.detachTabBarHost()
+    detached.done(.success(photo))
+    check(loader.cancelled == before + [detached.ticket], "detach must cancel only active loads")
     window.isHidden = true
     if failures.isEmpty {
       print("TAB_TITLE_PASSED")
@@ -195,13 +367,37 @@ struct TabTitleMain {
 
 #[test]
 fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source()
+        + &fs::read_to_string(repo_root().join("apple/tabs/TabPhotos.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
-        compile_tab_bar_host(tmp.path(), src, TAB_TITLE_PROBE_SWIFT, name, &[])
+        let flags = &["REMOTE_TAB_ICONS"];
+        compile_tab_bar_host(tmp.path(), src, TAB_TITLE_PROBE_SWIFT, name, flags)
     };
     let bin = compile(&tab_src, "tab_title");
     let seeds = [
+        (
+            "skips-retirement-on-invalid-url",
+            "        cancelIcon(id, restoring: session)",
+            r#"        if items.contains(where: {
+          guard case .remote(let next) = $0.symbol else { return false }
+          return next.id == id && URL(string: next.source) == nil
+        }) { continue }
+        cancelIcon(id, restoring: session)"#,
+            "retire before URL conversion",
+        ),
+        (
+            "keeps-detached-load",
+            "sessionView?.imageLoader.cancel(load.url, ticket)",
+            "_ = ticket",
+            "detach must cancel only active loads",
+        ),
+        (
+            "drops-crop",
+            "corners: load.corners",
+            "corners: []",
+            "round avatar needs a clear corner",
+        ),
         (
             "shows-label",
             "untitled && image != nil ? \"\" : title",
@@ -216,9 +412,21 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
         ),
         (
             "keeps-spoken-label",
-            "if prev.title != spec.title {",
+            "if prev.label != spec.label {",
             "if false {",
             "updated: accessibility label was 'Profile'",
+        ),
+        (
+            "speaks-title",
+            "label: label.isEmpty ? title : label",
+            "label: title",
+            "labelled: accessibility label was 'Account'",
+        ),
+        (
+            "speaks-badge",
+            "authored == nil ? \"\" : snapshot.name(cid)",
+            "snapshot.name(cid)",
+            "unlabelled: accessibility label was 'Me3'",
         ),
     ];
     let seeded: Vec<_> = seeds
@@ -252,7 +460,7 @@ fn an_untitled_tab_shows_its_icon_and_speaks_its_label() {
 
 #[test]
 fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
-    let tab_src = fs::read_to_string(repo_root().join("apple/tabs/TabBarHost.swift")).unwrap();
+    let tab_src = tab_bar_source();
     let tmp = tempfile::tempdir().unwrap();
     let compile = |src: &str, name: &str| {
         compile_tab_bar_host(
@@ -265,6 +473,30 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
     };
     let bin = compile(&tab_src, "tab_keyboard");
     let seeds = [
+        (
+            "lowers-fixed-box",
+            "room.size.height += lift",
+            "room.size.height += keyboard",
+            "cover: the tab list ends at",
+        ),
+        (
+            "open-keyboard",
+            "room.size.height += lift",
+            "room.size.height += listBox == nil ? 0 : lift",
+            "mounted with a keyboard the list ends at",
+        ),
+        (
+            "stale-bottom",
+            "room.size.height += lift",
+            "room.size.height += min(keyboard, max(0, (listBox?.maxY ?? box.maxY) - box.maxY))",
+            "the moved list ends at",
+        ),
+        (
+            "painted-root",
+            "mountParent = routeSibling == nil ? mountTarget : outletParent",
+            "mountParent = mountTarget",
+            "inside a painted root the tabs end at",
+        ),
         (
             "lifts-bar",
             "guard let root = session.superview, let top",
@@ -285,7 +517,7 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
         ),
         (
             "moves-inner-tabs",
-            "tbc.view.superview === session ? keyboardCover(session) : 0",
+            "target === session ? keyboardCover(session) : 0",
             "keyboardCover(session)",
             "the inner tabs end at",
         ),
@@ -326,6 +558,12 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "above the keyboard the page ends at",
         ),
         (
+            "animates-hidden-tabs",
+            "if page.window != nil {",
+            "if true {",
+            "animations that move a hidden tab",
+        ),
+        (
             "covers-columns",
             "whole.size.height -= underKeyboard",
             "whole.size.height -= 0",
@@ -359,4 +597,383 @@ fn a_docked_keyboard_covers_the_tab_bar_and_shortens_its_pages() {
             "seed {name}: {stderr}"
         );
     }
+}
+
+const SIDEBAR_PROBE_SWIFT: &str = concat!(
+    include_str!("../../../tabs/SidebarTabs.swift"),
+    include_str!("../../../tabs/InertTabs.swift"),
+    include_str!("SidebarProbe.swift"),
+);
+
+/// Runs a probe that prints `<word>_PASSED`, and sees it refuse each edit of `(name, old, new,
+/// failure)`.
+fn check_seeded(probe: &str, word: &str, seeds: &[(&str, &str, &str, &str)]) {
+    let tab_src = tab_bar_source();
+    let tmp = tempfile::tempdir().unwrap();
+    let compile = |tabs: &str, probe: &str, name: &str| {
+        let defines = ["NAVIGATION", "NATIVE_HINTS"];
+        compile_tab_bar_host(tmp.path(), tabs, probe, name, &defines)
+    };
+    let bin = compile(&tab_src, probe, word);
+    let seeded: Vec<_> = seeds
+        .iter()
+        .map(|(name, old, new, failure)| {
+            let edit = |source: &str| source.replacen(old, new, 1);
+            let (tabs, edited) = (edit(&tab_src), edit(probe));
+            assert!(
+                tabs != tab_src || edited != probe,
+                "seed {name}: anchor missing"
+            );
+            let bin = compile(&tabs, &edited, &format!("{word}_{name}"));
+            (*name, bin, *failure)
+        })
+        .collect();
+    let Some(sim) = acquire_simulator() else {
+        return;
+    };
+    let res = run_on_sim(&sim, &bin);
+    let stdout = String::from_utf8_lossy(&res.stdout);
+    if stdout.contains(&format!("{word}_SKIPPED")) {
+        return;
+    }
+    assert!(
+        res.status.success() && stdout.contains(&format!("{word}_PASSED")),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+    for (name, bin, failure) in seeded {
+        if name.starts_with("column-") && stdout.contains("COLUMN_UNAVAILABLE") {
+            continue;
+        }
+        let res = run_on_sim(&sim, &bin);
+        let stderr = String::from_utf8_lossy(&res.stderr);
+        assert!(
+            !res.status.success() && stderr.contains(failure),
+            "seed {name}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn sidebar_tabs_keep_their_stacks_when_other_tabs_change() {
+    let seeds = [
+        (
+            "one-bar",
+            "? .tabBar : .tabSidebar",
+            "? .tabBar : .tabBar",
+            "the tabs cannot become a sidebar",
+        ),
+        (
+            "movable",
+            "tab.preferredPlacement = .fixed",
+            "_ = tab",
+            "UIKit can rearrange the tabs",
+        ),
+        (
+            "new-stacks",
+            "return bar.adaptive != 0",
+            "return false",
+            "an insertion replaced a navigation stack",
+        ),
+        (
+            "old-index",
+            "currentItems.firstIndex { $0.node == nextItems[next].node }",
+            "Optional(next)",
+            "Stats took over the stack of another tab",
+        ),
+        (
+            "taken-stack",
+            "slot = former.map { slotControllers[$0] }",
+            "guard let former else { return }\n        slot = slotControllers[former]",
+            "a new tab took over the stack of Review",
+        ),
+        (
+            "late-mode",
+            "keeps: keepsTabs(bar)",
+            "keeps: { if #available(iOS 18.0, *) { tbc.mode == .tabSidebar } else { false } }()",
+            "the new sidebar replaced a stack",
+        ),
+        (
+            "old-names",
+            "guard let index = former[idx], currentItems[index] != spec else { continue }",
+            "guard !structureChanged, let index = former[idx], currentItems[index] != spec\n        else { continue }",
+            "the tabs are",
+        ),
+        (
+            "says-inert",
+            "setInert(drawn, true)",
+            "_ = drawn",
+            "an inert Stats hides []",
+        ),
+        (
+            "keeps-hidden",
+            "{ setInert(view, false) }",
+            "{ _ = view }",
+            "[\"Stats\"] stays hidden",
+        ),
+        (
+            "hides-namesake",
+            "return cell(view) != nil || view.isDescendant(of: bar.tabBar)",
+            "return true",
+            "a button with the name of an inert tab is hidden",
+        ),
+    ];
+    check_seeded(SIDEBAR_PROBE_SWIFT, "SIDEBAR", &seeds);
+}
+
+const LIST_PLACE_PROBE_SWIFT: &str = concat!(
+    include_str!("../../../tabs/ListPlace.swift"),
+    include_str!("ListPlaceProbe.swift"),
+);
+
+#[test]
+fn later_and_higher_siblings_cover_the_pages_of_tabs() {
+    let seeds = [
+        ("full-width", "listBox = room", "listBox = nil", "bar spans"),
+        (
+            "no-width-restore",
+            "if frame != bar {",
+            "if fitted != nil, frame != bar {",
+            "bar spans",
+        ),
+        (
+            "column-retry",
+            "if column == nil, !afterLayout {",
+            "if false {",
+            "the column ignores the list bottom",
+        ),
+        (
+            "column-restore",
+            "column.frame = parent.bounds",
+            "_ = parent.bounds",
+            "the column ignores the list bottom",
+        ),
+        (
+            "column-last-only",
+            "for tab in tabs.reversed()",
+            "for tab in tabs.suffix(1)",
+            "the column ignores the list bottom",
+        ),
+        (
+            "clipped-route",
+            "if canPlaceTabs(in: parent, over: outletParent)",
+            "if true",
+            "clipped route: the bar is covered",
+        ),
+        (
+            "hidden-chrome",
+            ", !tbc.view.isHidden else { return [] }",
+            " else { return [] }",
+            "hidden tabs still publish accessible views",
+        ),
+        (
+            "direct-parent",
+            "barParent.isDescendant(of: parent)",
+            "barParent === parent",
+            "the pages cover a control between the route and the list",
+        ),
+        (
+            "empty-controller",
+            "tbc.view.isHidden = empty",
+            "tbc.view.isHidden = false",
+            "the empty hidden tabs cover sign-in",
+        ),
+        (
+            "on-top",
+            "last.flatMap { layers.firstIndex(of: $0) } ?? -1",
+            "layers.lastIndex { $0 !== view.layer } ?? -1",
+            "the drawer is covered",
+        ),
+        (
+            "views-only",
+            "view?.layer ?? session.layers[id]",
+            "view?.layer",
+            "start: [",
+        ),
+        (
+            "stays-below",
+            "layers.dropFirst(index + 1).first === view.layer {",
+            "layers.count > index {",
+            "an opened drawer is covered",
+        ),
+        (
+            "always-moves",
+            "if view.superview === parent, layers",
+            "if index < 0, view.superview === parent, layers",
+            "an unchanged scene moved the tabs",
+        ),
+        (
+            "no-rank",
+            "session.mountedRank(list, scene)",
+            "0",
+            "the tabs do not have the rank of their list",
+        ),
+        (
+            "cut",
+            "view.clipsToBounds, !view.bounds.contains(whole)",
+            "false",
+            "clipped: the tabs are in another view",
+        ),
+        (
+            "moves-first",
+            "if view.superview === parent, layers",
+            "if index >= 0, view.superview === parent, layers",
+            "an unchanged scene moved the first tabs",
+        ),
+        (
+            "ignores-ranks",
+            "layer.superlayer === parent.layer,\n      layer.zPosition <= tabs.zPosition",
+            "layer.superlayer === parent.layer",
+            "raised: [",
+        ),
+        (
+            "in-the-box",
+            "    list = id\n",
+            "    holder = id\n    break\n",
+            "boxed: the tabs are in another view",
+        ),
+        (
+            "masked",
+            "!shape.contains(",
+            "shape.isNull && shape.contains(",
+            "masked: the tabs are in another view",
+        ),
+        (
+            "scrolls",
+            "!(at is UIScrollView), ",
+            "",
+            "scrolled: the tabs are in another view",
+        ),
+        (
+            "reduced",
+            "targetBounds = holder.convert(targetBounds, from: target)",
+            "targetBounds = holder.bounds",
+            "short: the tabs fill",
+        ),
+    ];
+    check_seeded(LIST_PLACE_PROBE_SWIFT, "LIST_PLACE", &seeds);
+}
+
+#[test]
+fn a_bar_is_laid_out_before_the_first_push() {
+    let probe = concat!(
+        include_str!("../../../system-bars/FirstBar.swift"),
+        include_str!("FirstBarProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "FIRST_BAR",
+        &[
+            (
+                "no-glass",
+                "window.insertSubview(bar, at: 0)",
+                "",
+                "no bar was laid out in the window",
+            ),
+            (
+                "stays",
+                "bar.removeFromSuperview()",
+                "",
+                "the bar stayed in the window",
+            ),
+            (
+                "again",
+                "stacks.allSatisfy(\\.isNavigationBarHidden)",
+                "true",
+                "a shown bar did not end the request",
+            ),
+            (
+                "main-stacks",
+                "controllers.values.compactMap(\\.navigationController)",
+                "navigation.values",
+                "a shown bar did not end the request",
+            ),
+            (
+                "closed",
+                "!stacks.isEmpty, ",
+                "",
+                "a closed session laid out a bar",
+            ),
+            (
+                "kept",
+                "[weak host]",
+                "[host = Optional(host)]",
+                "the request kept its session",
+            ),
+            (
+                "scrolling",
+                "add(timer, forMode: .default)",
+                "add(timer, forMode: .tracking)",
+                "the bar was laid out during a scroll",
+            ),
+            (
+                "in-motion",
+                "$0.transitionCoordinator != nil",
+                "$0.transitionCoordinator == nil && false",
+                "the bar was laid out during a transition",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn the_bar_fades_with_the_pages() {
+    let probe = concat!(
+        include_str!("../../../tabs/TabFade.swift"),
+        include_str!("TabFadeProbe.swift"),
+    );
+    check_seeded(
+        probe,
+        "TAB_FADE",
+        &[
+            (
+                "no-copy",
+                "fade && hidden ?",
+                "false ?",
+                "missing bar snapshot",
+            ),
+            (
+                "instant",
+                "holder.alpha = 0",
+                "holder.alpha = 1",
+                "bar appeared at once",
+            ),
+            (
+                "guard",
+                "if !deferred {",
+                "if wasHidden != hidden && !deferred {",
+                "Back ignored the guard",
+            ),
+            (
+                "early-pop",
+                "return pending != nil",
+                "return false",
+                "staged pop revealed the bar early",
+            ),
+            (
+                "cancel",
+                "if cancelled { self.setTabBarHidden",
+                "if false { self.setTabBarHidden",
+                "cancelled swipe kept the preview",
+            ),
+            (
+                "motion",
+                "animated && !reduceMotion",
+                "animated",
+                "Reduce Motion copied the bar",
+            ),
+            (
+                "shared-mask",
+                "outside.fillRule = .evenOdd",
+                "outside.fillRule = .nonZero",
+                "column mask did not isolate the tabs",
+            ),
+            (
+                "misses-back",
+                "hidden = previous",
+                "_ = previous",
+                "bar appeared at once",
+            ),
+        ],
+    );
 }

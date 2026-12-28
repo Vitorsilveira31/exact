@@ -201,7 +201,7 @@ const seeds = {
   touchTap: ["if ((e.pointerType || pressedBy) === 'mouse') grab();", 'grab();'],
   mouseCapture: ["if (!phase) absolute = !owns() && (!playing() || event.pointerType !== 'mouse');", 'if (!phase) absolute = !owns();'],
   emptyPointerType: ["listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || ''; });", "listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || 'mouse'; });"],
-  oneContact: ['    if (contacts.size && !contacts.has(e.pointerId)) return;\n', ''],
+  oneContact: [' : contacts.size && !contacts.has(e.pointerId)) return;\n', ' : false) return;\n'],
   keyTarget: ['const { onError: _, keyTarget: __, ...workerOptions } = options;', 'const { onError: _, ...workerOptions } = options;'],
   typing: ['if (BRIDGE && outside(event))', 'if (false)'],
   editor: ["'focusin'", "'ignored'"],
@@ -327,14 +327,15 @@ async function unlockedModules(game) {
 }
 
 const lockCode = /pointerLock|grabPointer|pointerWanted|wantsPointer|devices_(lock|motion|wheel|wants)/i;
+// A digest also changes with code that is not input. Compare the two bundles before you record a new one.
 for (const [page, game, expected] of [
   ['Drift', await readPage('game/web/fixture'), {
     host: '52288cf9e08fd1c06e3d8f30ad31162185ca7e03fbfffae7e251854182fe9a88',
-    worker: 'c939ee6c5a968c8b45496b6be2f5def3aaeb50716a8f00958586442946e48880',
+    worker: '6de2dc296e8ee7e849132aee1dd2260ae54a21e0f0f39b50cce00510e9fc2ddb',
   }],
   ['device page', { devices: true, startText: '{}' }, {
     host: 'dd62fc8f1a31e11ea25a9baf7f392677c0372e65716b4fbdab37436ff1385a74',
-    worker: 'a4531fdc0bb9a39b79b6958ccc7e5d7a3ca3f0125e9464775e992b388f89e384',
+    worker: 'eca8bf8039b9b885b85e9250b4247d03c1f2fcbe46111e7895517339c05e29ff',
   }],
 ]) {
   for (const [side, anchor, leak] of [
@@ -355,7 +356,7 @@ for (const [page, game, expected] of [
 
     const seeded = await bundle(modules[entry].replace(anchor, `${anchor} ${leak}`));
     assert.throws(() => noLock(seeded), { operator: 'doesNotMatch' }, `${side} accepted ${leak}`);
-  });
+  }, 30_000);
 }
 
 async function closingDuringRequest(mutate) {

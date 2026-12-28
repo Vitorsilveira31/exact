@@ -470,6 +470,8 @@ fn seeded_backdrop_can_cover_the_whole_window_and_preserves_premultiplied_focus(
         width: 1,
         height: 1,
         pixels: vec![0x8040_6070],
+        #[cfg(feature = "drawn-tiles")]
+        drawn: Default::default(),
     };
     assert_eq!(tile.scaled(2).pixels, [0x8040_6070; 4]);
 }
@@ -638,4 +640,55 @@ fn seeded_dark_panel_keeps_ink_and_targets_visible_over_the_backdrop() {
         (Some(0xff7f_0080), 1)
     );
     assert_eq!(dark.controls[0].rect.y, 0);
+}
+
+#[test]
+fn an_item_raised_by_order_leaves_the_items_under_it_reachable() {
+    use exact_linux::paint::{paint_native, Surface};
+
+    for (upper, reachable) in [
+        ("order=1", true),
+        (r#"position="relative" order=1"#, true),
+        ("order=1 z-index=1", false),
+    ] {
+        let host = support::boot(
+            &format!(
+                r##"component App:
+  view:
+    view display="grid" width=16 height=10 grid-template-columns="16px" grid-template-rows="10px" testId="cell":
+      box {upper} grid-column=1 grid-row=1 background-color="#0000ff"
+      box grid-column=1 grid-row=1 background-color="#ff0000" tabindex=0
+"##
+            ),
+            (16, 10),
+        );
+        let surface = Surface {
+            backdrop: host.find("cell"),
+            dark: false,
+        };
+        let drawn = paint_native(&host.view(), surface, &mut |_, _, _| false);
+        assert_eq!(drawn.frame.pixel(4, 4), Some(0xff00_00ff), "{upper}");
+        assert_eq!(drawn.controls.len(), usize::from(reachable), "{upper}");
+    }
+}
+
+#[test]
+fn padding_inside_a_paragraph_keeps_the_width_of_a_cell_font() {
+    let source = r#"component App
+  view
+    column align-items="start"
+      text testId="plain"
+        text "One "
+        text "two"
+      text testId="padded"
+        text "One "
+        text "two" padding="0 4px"
+"#;
+    let mut host = support::boot(source, (240, 160));
+    host.frame().unwrap();
+    let width = |id| {
+        let node = host.find(id).unwrap();
+        host.snapshot().item(node).unwrap().node.width
+    };
+    assert_eq!(width("padded"), width("plain"));
 }

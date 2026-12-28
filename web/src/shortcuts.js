@@ -51,3 +51,35 @@ function claim(event) {
 }
 root._claimShortcut = claim;
 document.addEventListener('keydown', claim);
+/*pads{*/
+/*pad-names*/
+let padsDown = new Map(), padFrame = 0;
+const pressed = pad => pads.filter((_, i) => pad.buttons[i]?.pressed);
+function readPads() {
+  const down = new Map();
+  // As with a key, a frame that has the focus keeps the press.
+  const focus = document.activeElement, heard = document.hasFocus() && focus?.localName !== 'iframe';
+  // A person with a controller need not focus the dialog on top.
+  const target = focus && focus !== document.body ? focus : [...document.querySelectorAll('dialog:modal')].at(-1) ?? document.body;
+  for (const pad of navigator.getGamepads()) if (pad?.connected && pad.mapping === 'standard') {
+    down.set(pad.index, pressed(pad));
+    const previous = padsDown.get(pad.index);
+    if (heard && previous) for (const key of down.get(pad.index)) if (!previous.includes(key)) claim({
+      key, target, preventDefault() {}, getModifierState:() => false,
+      shiftKey:false, ctrlKey:false, altKey:false, metaKey:false,
+    });
+  }
+  padsDown = down;
+  padFrame = down.size && requestAnimationFrame(readPads);
+}
+// A controller can arrive with buttons held. Only a later down edge is a press.
+function startPad(pad) {
+  if (!pad?.connected || pad.mapping !== 'standard') return;
+  padsDown.set(pad.index, pressed(pad));
+  padFrame ||= requestAnimationFrame(readPads);
+}
+addEventListener('gamepadconnected', event => startPad(event.gamepad));
+addEventListener('gamepaddisconnected', event => padsDown.delete(event.gamepad?.index));
+// A controller can connect before this script runs. A page can also be denied the API.
+try { navigator.getGamepads().forEach(startPad); } catch {}
+/*}else{*//*}pads*/

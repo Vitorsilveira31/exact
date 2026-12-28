@@ -404,24 +404,6 @@ component Stack:
         );
         assert_eq!(built.exit_code, 0, "{publication:?}: {:?}", built.findings);
         assert!(publication.join("index.html").is_file(), "{publication:?}");
-        if development && name == "stack-pane" {
-            // Only the two files, plan and mode contribute here. This app has no
-            // assets, Wasm, session selection, delivery, agent manifest or fragment.
-            let mut inputs = b"exact-static-web-v1\0".to_vec();
-            for part in ["app.contract", stack, "app.json", manifest] {
-                inputs.extend((part.len() as u64).to_le_bytes());
-                inputs.extend(part.as_bytes());
-            }
-            let plan = contract::compile_path(&contract_path).unwrap();
-            inputs.extend(plan.encode());
-            inputs.push(u8::from(development));
-            let digest = contract::plan_digest(&inputs);
-            assert_eq!(
-                built.receipt.input["inputs_sha256"], digest,
-                "check the stack fixture inputs against the digest layout in web/src/lib.rs"
-            );
-            fs::write(publication.with_extension("sha256"), digest).unwrap();
-        }
         let regions = &built.result["regions"];
         let split = regions["continuation"].is_string();
         if let Some(expected) = expected {

@@ -130,7 +130,7 @@ fn paginated_resources_negotiate_and_validate_before_loading() {
         missing_page
     );
     let check = |plan: &Plan, pages| {
-        let tables = exact_plan::input::Tables {
+        const VALIDATE: exact_plan::input::Validator = exact_plan::input::Tables {
             components: false,
             paginated: true,
             #[cfg(exact_functions)]
@@ -144,8 +144,9 @@ fn paginated_resources_negotiate_and_validate_before_loading() {
             timer_delays: false,
             #[cfg(exact_field_defaults)]
             field_defaults: false,
-        };
-        tables.validator()(plan.into(), pages).map(|_| ())
+        }
+        .validator();
+        VALIDATE(plan.into(), pages).map(|_| ())
     };
     assert_eq!(
         (check(&plain, false), check(&plain, true)),

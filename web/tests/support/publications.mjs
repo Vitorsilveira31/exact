@@ -282,10 +282,10 @@ component App:
     expect(result.stdout.toString()).toContain('web_routes.client_shell');
   });
   test('a reserved literal cannot be generated for another named route', () => {
-    const manifest = {app:{id:'dev.exact.path',name:'Path'},web_routes:{reserved_literals:true,client_shell:true}};
+    const manifest = {app:{id:'dev.exact.path',name:'Path'},web_routes:{client_shell:true}};
     for (const [name, pattern, arg, valid] of [
       ['literal','/items/:id','"new"',false],
-      ['dynamic','/items/:id','code',false],
+      ['dynamic','/items/:id','code',true],
       ['other','/items/:id','"newer"',true],
       ['disjoint','/items/by-id/:id','code',true],
     ]) {
@@ -779,10 +779,17 @@ component App:
         headers: { 'content-type': 'text/html', 'content-security-policy': "script-src 'none'" },
       }) : undefined);
     });
-    test(`grouped reorder keeps both fixed sections beside a tile grid (dev=${dev})`, async () => {
+    test(`grouped reorder keeps fixed rows and sections beside a tile grid (dev=${dev})`, async () => {
       const source = readFileSync(join(import.meta.dir,
         '../../../contract/tests/fixtures/section-reorder.contract'), 'utf8')
-        .replace('  view:', `  action move(item: string, before: string?):
+        .replace('          for name', `          button "All" press=add
+          for name`)
+        .replace('              text name\n', `              text name
+          button "Add" press=add
+`)
+        .replace('  view:', `  action add:
+    rows = rows.concat(["Delta"])
+  action move(item: string, before: string?):
     result = item + " moved"
   view:`) + `      list id="tiles" width=208 display="flex" flex-wrap="wrap" gap=8 reorderdrop=move:
         for tile in ["x", "y"] key=tile:
@@ -799,7 +806,7 @@ component App:
         const check = async (before,order) => {
           const value = 'Alpha/'+before+'/items/items';
           await page.getByTestId('result').filter({hasText:value}).waitFor();
-          expect(await page.locator('section').allTextContents()).toEqual(['Profile','Agents'+order,'About']);
+          expect(await page.locator('section').allTextContents()).toEqual(['Profile','AgentsAll'+order+'Add','About']);
         };
         const drag = async target => {
           await alpha.hover();
@@ -809,6 +816,10 @@ component App:
           await page.mouse.up();
         };
         await drag(page.getByText('About',{exact:true}));
+        await check('end','BetaGammaAlpha');
+        await drag(page.getByRole('button',{name:'All',exact:true}));
+        await check('Beta','AlphaBetaGamma');
+        await drag(page.getByRole('button',{name:'Add',exact:true}));
         await check('end','BetaGammaAlpha');
         await drag(grip('Gamma'));
         await check('Gamma','BetaAlphaGamma');

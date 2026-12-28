@@ -1,6 +1,11 @@
 use super::{fs, repo_root, xctest, Path};
 use exact_apple_tool::simulator::Simulator;
 
+#[path = "scanner.rs"]
+mod scanner;
+#[path = "still.rs"]
+mod still;
+
 pub(super) fn check_keychain_sections(
     executable: &Path,
     expected: &[(&str, usize)],
@@ -86,13 +91,173 @@ pub(super) fn check_fixture_on(
         name,
         &repo_root().join("apple/tool/tests").join(contract),
     )?;
+    check_product_on(device, name, &product, test, source)
+}
+
+fn check_product_on(
+    device: fn(&str) -> exact_apple_tool::Result<Simulator>,
+    name: &str,
+    product: &exact_apple_tool::build::Product,
+    test: &str,
+    source: &str,
+) -> exact_apple_tool::Result<()> {
     let mut device = device(&format!("{name}-{}", std::process::id()))?;
-    let result = device.install(&product).and_then(|()| {
+    let result = device.install(product).and_then(|()| {
         let source = source.replace("PRODUCT_IDENTIFIER", &product.identifier);
         xctest::run_xctest(&device, test, &source)
     });
     device.delete()?;
     result
+}
+
+#[test]
+#[ignore = "taps and selects a sentence on an owned iOS simulator"]
+fn a_reading_keeps_its_base_selectable() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run_swift, simulator::simctl, strings};
+
+    let app = tempfile::tempdir()?;
+    for (name, content) in exact_module_schema::local::install::files("reading-text")? {
+        let file = app.path().join("modules/reading-text").join(name);
+        fs::create_dir_all(file.parent().unwrap())?;
+        fs::write(file, content)?;
+    }
+    fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["local/reading-text"]}"#,
+    )?;
+    let entry = app.path().join("app.contract");
+    fs::copy(
+        repo_root().join("modules/schema/src/local/install/reading-text/sentence.contract"),
+        &entry,
+    )?;
+    let product = exact_apple_tool::build::build_simulator_app("reading-text", &entry)?;
+    let out = product.bundle.parent().unwrap();
+    let probe = app.path().join("layout");
+    let module = app.path().join("modules/reading-text");
+    let mut args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-swift-version",
+        "6",
+        "-target",
+        "arm64-apple-ios17.0-simulator",
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+    ]);
+    args.extend(
+        [
+            out.join("LocalReadingTextBindings.swift"),
+            module.join("apple/Reading.swift"),
+            module.join("ios/ReadingView.swift"),
+            repo_root().join("apple/tool/tests/native_views/ReadingLayout.swift"),
+        ]
+        .map(|path| path.display().to_string()),
+    );
+    args.extend(["-o".into(), probe.display().to_string()]);
+    run_swift(&args, out)?;
+    let mut device = Simulator::named("reading-text")?;
+    device.install(&product)?;
+    let output = device.run_probe(&probe)?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    assert_eq!(simctl(&["pbpaste", &device.id])?, "明日は東京に行きます。");
+    let source = include_str!("Readings.swift").replace("PRODUCT_IDENTIFIER", &product.identifier);
+    xctest::run_xctest(&device, "testReadings", &source)?;
+    assert_eq!(simctl(&["pbpaste", &device.id])?, "東京");
+    device.delete()
+}
+
+#[test]
+#[ignore = "reads the documents of an app in an owned iOS simulator"]
+fn a_reader_shows_the_documents_of_an_app() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "reader",
+        "reader/app.contract",
+        "testReader",
+        include_str!("../reader/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "opens the system dictionary of an owned iOS simulator"]
+fn the_system_dictionary_closes_with_its_route() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "dictionary",
+        "../../../modules/packages/dictionary/tests/words/app.contract",
+        "testLookUp",
+        include_str!("../../../../modules/packages/dictionary/tests/words/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "types into the fields of an account app on an owned iOS simulator"]
+fn an_app_with_an_origin_limits_its_fields() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
+    let product = build::build_app_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "account-limits",
+        &repo_root().join("apple/tool/tests/account_limits/app.contract"),
+    )?;
+    check_product_on(
+        Simulator::named,
+        "account-limits",
+        &product,
+        "testLimits",
+        include_str!("../account_limits/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "moves an app-supplied position on an owned iOS simulator"]
+fn map_position_moves_without_the_camera() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::build;
+    let name = "d-maps-position";
+    let product = build::build_app_core_from(
+        build::Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        name,
+        &repo_root().join("modules/packages/maps/tests/places/user.contract"),
+    )?;
+    let plist = exact_apple_tool::run(
+        "plutil",
+        &[
+            "-p".into(),
+            product.bundle.join("Info.plist").display().to_string(),
+        ],
+    )?;
+    assert!(!plist.contains("NSLocation"), "{plist}");
+    check_product_on(
+        Simulator::fresh_named,
+        name,
+        &product,
+        "testPosition",
+        include_str!("../../../../modules/packages/maps/tests/places/Position.swift"),
+    )
+}
+
+#[test]
+#[ignore = "presses a cluster and a point on an owned iOS simulator"]
+fn map_points_open_a_cluster_and_send_the_place_id() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "d-maps-points-apple",
+        "../../../modules/packages/maps/tests/places/points.contract",
+        "testMapPoints",
+        include_str!("../../../../modules/packages/maps/tests/places/Observe.swift"),
+    )
 }
 
 #[test]
@@ -103,6 +268,93 @@ fn map_reports_a_pan_and_a_camera_change_across_the_date_line() -> exact_apple_t
         "../../../modules/packages/maps/tests/places/app.contract",
         "testMapCamera",
         include_str!("../../../../modules/packages/maps/tests/places/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "answers the paste prompts of an owned iOS simulator"]
+fn a_press_reads_the_clipboard_after_the_person_allows_it() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-read",
+        "../../../modules/packages/clipboard/tests/paste/app.contract",
+        "testPaste",
+        include_str!("../../../../modules/packages/clipboard/tests/paste/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "copies addresses for a menu on an owned iOS simulator"]
+fn a_menu_finds_an_address_without_a_paste_prompt() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-article",
+        "../../../modules/packages/clipboard/tests/article/app.contract",
+        "testArticle",
+        include_str!("../../../../modules/packages/clipboard/tests/article/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "copies on an owned iOS simulator, and looks at the forms from another app"]
+fn another_app_finds_each_form_of_a_copy() -> exact_apple_tool::Result<()> {
+    check_clipboard_copy("testCopies")
+}
+
+#[test]
+#[ignore = "copies in another app on an owned iOS simulator"]
+fn a_page_follows_what_the_clipboard_holds_without_a_question() -> exact_apple_tool::Result<()> {
+    check_clipboard_copy("testKinds")
+}
+
+fn check_clipboard_copy(test: &str) -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-copy",
+        "../../../modules/packages/clipboard/tests/copy/app.contract",
+        test,
+        include_str!("../../../../modules/packages/clipboard/tests/copy/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "waits for a copied text to expire on an owned iOS simulator"]
+fn a_copied_code_expires() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "clipboard-code",
+        "../../../modules/packages/clipboard/tests/code/app.contract",
+        "testCode",
+        include_str!("../../../../modules/packages/clipboard/tests/code/Observe.swift"),
+    )
+}
+
+#[test]
+#[ignore = "answers Face ID prompts on an owned iOS simulator"]
+fn face_id_answers_reach_the_app() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "local-auth",
+        "../../../modules/packages/local-auth/tests/unlock/app.contract",
+        "testUnlock",
+        include_str!("../../../../modules/packages/local-auth/tests/unlock/Unlock.swift"),
+    )
+}
+
+#[test]
+#[ignore = "turns a background refresh on and off on an owned iOS simulator"]
+fn a_switch_reaches_the_scheduler_of_the_app() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "background-feeds",
+        "../../../modules/packages/background/tests/feeds/app.contract",
+        "testFollow",
+        include_str!("../../../../modules/packages/background/tests/Follow.swift"),
+    )
+}
+
+#[test]
+#[ignore = "plays a sound on an owned iOS simulator"]
+fn the_level_of_a_playing_sound_reaches_the_app() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "playback-level",
+        "../../../modules/packages/media/tests/playback/app.contract",
+        "testLevel",
+        include_str!("../../../../modules/packages/media/tests/playback/Observe.swift"),
     )
 }
 
@@ -119,6 +371,17 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
         assert!(!provider(&hello, &dir).unwrap().selected());
     }
     use exact_module_schema::{local as schema, Target};
+    let user = contract::compile_path(&dir.join("user.contract")).unwrap();
+    for target in [Target::Ios, Target::Macos] {
+        let markers = schema::inspect(&dir, &placed, target).unwrap();
+        let positions = schema::inspect(&dir, &user, target).unwrap();
+        assert!(positions.grants.is_empty());
+        assert!(markers
+            .check(&positions)
+            .unwrap_err()
+            .contains(&format!("{}/user", schema::MAPS)));
+        positions.check(&markers).unwrap();
+    }
     let missing = tempfile::tempdir().unwrap();
     let error = schema::apple_provider(
         &dir,
@@ -130,8 +393,16 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
             exact_pkg_media::schema,
             exact_pkg_notifications::schema,
             exact_pkg_in_app_browser::schema,
+            exact_pkg_clipboard::schema,
+            exact_pkg_contacts::schema,
             exact_pkg_device::schema,
+            exact_pkg_local_auth::schema,
+            exact_pkg_local_network::schema,
             exact_pkg_location::schema,
+            exact_pkg_sign_in::schema,
+            exact_pkg_passkeys::schema,
+            exact_pkg_photos::schema,
+            exact_pkg_background::schema,
         ),
     )
     .err()
@@ -146,10 +417,20 @@ fn seeded_map_registration_requires_a_placed_view_and_its_schema() {
 #[test]
 #[ignore = "compiles the MapKit projection against the generated Swift types"]
 fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
+    map_window("points.contract", "Viewport.swift")
+}
+
+#[test]
+#[ignore = "moves the position annotation in a MapKit window"]
+fn map_user_window() -> exact_apple_tool::Result<()> {
+    map_window("position.contract", "Position.swift")
+}
+
+fn map_window(contract: &str, test: &str) -> exact_apple_tool::Result<()> {
     use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
     let package = repo_root().join("modules/packages/maps");
     let app = package.join("tests/places");
-    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let plan = contract::compile_path(&app.join(contract)).unwrap();
     let temp = tempfile::tempdir()?;
     let out = temp.path();
     let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
@@ -162,39 +443,94 @@ fn map_viewport_bounds_and_invalid_geometry() -> exact_apple_tool::Result<()> {
         triple: "arm64-apple-macos14",
         has_exact_modules: false,
     };
-    let camera = tempfile::tempdir()?;
-    let bare = contract::compile_path(&app.join("camera.contract")).unwrap();
-    let bare_ctx = local::Build {
-        out: camera.path(),
-        ..ctx
-    };
-    local::macos(&bare, &app)?.attach(&bare_ctx, &mut vec![])?;
-    let bindings = std::fs::read_to_string(camera.path().join("ExactMapsBindings.swift"))?;
-    assert!(!bindings.contains("MapPolyline"));
     local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
     let bin = out.join("viewport");
-    run_swift(
-        &strings(&[
-            "swiftc",
-            "-parse-as-library",
-            "-swift-version",
-            "6",
-            "-I",
-            out.to_str().unwrap(),
-            "-L",
-            out.to_str().unwrap(),
-            "-lExactAppModules",
-            "-lExactModules",
-            out.join("ExactMapsBindings.swift").to_str().unwrap(),
-            package.join("swift/MapProvider.swift").to_str().unwrap(),
-            package.join("swift/MapLayers.swift").to_str().unwrap(),
-            package.join("tests/Viewport.swift").to_str().unwrap(),
-            "-o",
-            bin.to_str().unwrap(),
-        ]),
-        out,
+    let mut args = strings(&[
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-I",
+        out.to_str().unwrap(),
+        "-L",
+        out.to_str().unwrap(),
+        "-lExactAppModules",
+        "-lExactModules",
+        out.join("ExactMapsBindings.swift").to_str().unwrap(),
+    ]);
+    let user = exact_module_schema::local::maps::Level::of(&plan).has_user();
+    for file in ["MapProvider", "MapLayers", "MapPoints", "MapUser"] {
+        let name = format!("{file}.swift");
+        // The build writes the sources that it changes for a position beside the bindings.
+        let staged = out.join(&name);
+        if staged.exists() {
+            args.push(staged.display().to_string());
+        } else if user || file != "MapUser" {
+            args.push(package.join("swift").join(name).display().to_string());
+        }
+    }
+    args.extend(strings(&[
+        package.join("tests").join(test).to_str().unwrap(),
+        "-o",
+        bin.to_str().unwrap(),
+    ]));
+    run_swift(&args, out)?;
+    run(
+        bin.to_str().unwrap(),
+        &[package.join("tests").to_string_lossy().into_owned()],
     )?;
-    run(bin.to_str().unwrap(), &[])?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "compiles the MapKit provider for every kind of map"]
+fn a_map_links_only_what_it_places() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, strings};
+    let app = repo_root().join("modules/packages/maps/tests/places");
+    let sdk = run("xcrun", &strings(&["--sdk", "macosx", "--show-sdk-path"]))?;
+    let link = |contract: &str| -> exact_apple_tool::Result<(String, String)> {
+        let temp = tempfile::tempdir()?;
+        let out = temp.path();
+        let ctx = local::Build {
+            out,
+            cache: out,
+            resources: out,
+            sdk: &sdk,
+            sdk_name: "macosx",
+            triple: "arm64-apple-macos14",
+            has_exact_modules: false,
+        };
+        let plan = contract::compile_path(&app.join(contract)).unwrap();
+        local::macos(&plan, &app)?.attach(&ctx, &mut vec![])?;
+        let library = out.join("libExactMaps.a").display().to_string();
+        Ok((
+            fs::read_to_string(out.join("ExactMapsBindings.swift"))?,
+            run("nm", &[library])?,
+        ))
+    };
+    let camera = link("camera.contract")?;
+    assert!(!camera.0.contains("MapPolyline"));
+    let layers = link("app.contract")?;
+    assert!(layers.0.contains("typealias MapSurface = MapLayers"));
+    let user = link("user.contract")?;
+    let points = link("points.contract")?;
+    let both = link("position.contract")?;
+    let points_only = ["MapPoints", "MapFilter", "PointFile", "DotView"];
+    let user_only = ["MapUser", "8Position"];
+    for (names, with, without) in [
+        (
+            &points_only[..],
+            [&points, &both],
+            [&camera, &layers, &user],
+        ),
+        (&user_only[..], [&user, &both], [&camera, &layers, &points]),
+    ] {
+        for name in names {
+            assert!(with.iter().all(|map| map.1.contains(name)), "{name}");
+            let absent = |map: &&(String, String)| !map.0.contains(name) && !map.1.contains(name);
+            assert!(without.iter().all(absent), "{name}");
+        }
+    }
     Ok(())
 }
 
@@ -225,4 +561,172 @@ fn a_mounted_view_can_animate_a_changed_prop() -> exact_apple_tool::Result<()> {
         include_str!("UpdateAnimation.swift"),
     )?;
     super::run_native_panel(&source, "animation")
+}
+
+#[test]
+#[ignore = "taps the system's contact picker on an owned simulator"]
+fn a_person_chooses_contacts_in_the_system_picker() -> exact_apple_tool::Result<()> {
+    super::check_native_fixture(
+        "invite",
+        "../../../modules/packages/contacts/tests/invite/app.contract",
+        "testChoose",
+        include_str!("../../../../modules/packages/contacts/tests/Choose.swift"),
+    )
+}
+
+#[test]
+#[ignore = "swipes the system's photo picker away on an owned simulator"]
+fn a_photo_picker_that_is_swiped_away_can_open_again() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{run, strings};
+    let fixture = repo_root().join("android/hybrid/tests/fixtures/supabase");
+    let app = tempfile::tempdir()?;
+    fs::copy(fixture.join("app.json"), app.path().join("app.json"))?;
+    fs::create_dir(app.path().join("modules"))?;
+    let module = "modules/supabase";
+    let folders =
+        [fixture.as_path(), app.path()].map(|root| root.join(module).display().to_string());
+    run("cp", &strings(&["-R", &folders[0], &folders[1]]))?;
+    let source = app.path().join("app.contract");
+    fs::write(
+        &source,
+        r#"use choosePhoto from "local/supabase"
+
+component App:
+  state closed = 0
+  mutation chosen as shape string then picked
+  action choose:
+    send chosen = choosePhoto()
+  action picked:
+    closed = chosen == some("") ? closed + 1 : closed
+  view:
+    column padding=80 gap=20:
+      button "Choose" press=choose disabled=pending(chosen)
+      text `Closed ${closed}`
+"#,
+    )?;
+    super::check_native_fixture(
+        "photo-picker",
+        source.to_str().unwrap(),
+        "testSwipe",
+        include_str!("PhotoPicker.swift"),
+    )
+}
+
+#[test]
+fn pencil_interaction_requires_the_ios_provider() {
+    let app = repo_root().join("modules/packages/pencil/tests/ink");
+    contract::preflight(&app, Some("ios")).unwrap();
+    for host in ["android", "macos", "web", "linux", "windows", "tvos"] {
+        let errors = contract::preflight(&app, Some(host)).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.remedy.contains("pencil-interaction")
+                    && error.remedy.contains("tool buttons")),
+            "{host}: {errors:?}"
+        );
+    }
+}
+
+fn pencil_plan(app: &Path) -> exact_plan::Plan {
+    let source = app.join("app.contract");
+    let built = contract::compile_path_for_build(&source, Default::default(), Some("ios")).unwrap();
+    built.compiled.0.unwrap().0
+}
+
+#[test]
+fn pencil_interaction_links_only_when_placed_on_ios() {
+    use exact_apple_tool::build::native_views::local;
+
+    let app = repo_root().join("modules/packages/pencil/tests/ink");
+    let mut placed = pencil_plan(&app);
+    let packages = local::ios(&placed, &app).unwrap();
+    assert!(packages.selected() && packages.views && !packages.calls);
+
+    let plain = contract::compile("component App:\n  view:\n    text \"Ink\"\n").unwrap();
+    let unlisted = tempfile::tempdir().unwrap();
+    for dir in [unlisted.path(), app.as_path()] {
+        let packages = local::ios(&plain, dir).unwrap();
+        assert!(!packages.selected() && !packages.views);
+    }
+
+    let refusal = local::macos(&placed, &app)
+        .err()
+        .expect("macOS linked the Pencil provider");
+    assert!(refusal.contains("pencil-interaction"), "{refusal}");
+
+    let extension = placed.views[0].extension;
+    placed.strings.set(
+        extension.0 as usize,
+        format!("schema:core:{}", "0".repeat(64)),
+    );
+    let refusal = local::ios(&placed, &app)
+        .err()
+        .expect("iOS linked a stale Pencil schema");
+    assert!(
+        refusal.contains("Recompile") && refusal.contains("/pencil"),
+        "{refusal}"
+    );
+}
+
+#[test]
+#[ignore = "runs the generated Pencil provider on an iPad simulator"]
+fn pencil_interaction_delivers_typed_gestures() -> exact_apple_tool::Result<()> {
+    use exact_apple_tool::{build::native_views::local, run, run_swift, strings};
+    let package = repo_root().join("modules/packages/pencil");
+    let app = package.join("tests/ink");
+    let plan = pencil_plan(&app);
+    let temp = tempfile::tempdir()?;
+    let out = temp.path();
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let triple = "arm64-apple-ios17.0-simulator";
+    local::ios(&plan, &app)?.attach(
+        &local::Build {
+            out,
+            cache: out,
+            resources: out,
+            sdk: &sdk,
+            sdk_name: "iphonesimulator",
+            triple,
+            has_exact_modules: false,
+        },
+        &mut vec![],
+    )?;
+    let probe = out.join("probe");
+    let mut args = strings(&[
+        "--sdk",
+        "iphonesimulator",
+        "swiftc",
+        "-parse-as-library",
+        "-swift-version",
+        "6",
+        "-target",
+        triple,
+        "-lExactAppModules",
+        "-lExactModules",
+    ]);
+    args.extend([
+        "-I".into(),
+        out.display().to_string(),
+        "-L".into(),
+        out.display().to_string(),
+        out.join("ExactPencilBindings.swift").display().to_string(),
+        package.join("swift/Pencil.swift").display().to_string(),
+        package.join("tests/Gestures.swift").display().to_string(),
+        "-o".into(),
+        probe.display().to_string(),
+    ]);
+    run_swift(&args, out)?;
+    let mut device = Simulator::pad(&format!("pencil-{}", std::process::id()))?;
+    let result = device.run_probe(&probe);
+    device.delete()?;
+    let output = result?;
+    assert!(
+        output.status.success() && output.stdout.starts_with(b"passed"),
+        "{output:?}"
+    );
+    Ok(())
 }

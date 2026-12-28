@@ -12,6 +12,12 @@ pub(crate) fn add_fr_weight(sum: i128, weight: i128) -> i128 {
     (sum as f32 + weight as f32) as i128
 }
 
+/// Whether a flexible track's `base` size is more than its share of `space`, as Chromium finds
+/// it: at an exact tie the binary32 products decide.
+pub(crate) fn exceeds_fr_share(base: i64, weight: i128, space: i64, sum: i128) -> bool {
+    base as f32 * sum as f32 > space as f32 * weight as f32
+}
+
 #[derive(Default)]
 pub(crate) struct FrRemainder(f32);
 
@@ -27,6 +33,11 @@ impl FrRemainder {
         }
         self.0 = pending - raw as f32;
         unit(raw)
+    }
+
+    /// Whether the shares add up to the space given out.
+    pub fn is_spent(&self) -> bool {
+        self.0 == 0.
     }
 }
 
@@ -88,8 +99,10 @@ fn breadth(
             };
             Flex((f64::from(factor) * ONE_FR as f64) as u64)
         }
+        // A percentage of no height is no limit. The track still does not stretch, as `auto` would.
         G::FitContent(v) => {
-            resolve_length(*v, basis, calc)?.map_or(Auto, |v| Fit(v.max(LayoutUnit::ZERO)))
+            Fit(resolve_length(*v, basis, calc)?
+                .map_or(LayoutUnit::MAX, |v| v.max(LayoutUnit::ZERO)))
         }
         G::Length(v) => {
             resolve_length(*v, basis, calc)?.map_or(Auto, |v| Fixed(v.max(LayoutUnit::ZERO)))
@@ -427,6 +440,8 @@ impl<T: Copy, const N: usize> SmallBuf<T, N> {
         }
     }
 
+    /// Inlined, so that the elements are written where the buffer stays.
+    #[inline(always)]
     pub fn from_elem(elem: T, len: usize) -> Self {
         if len == 1 {
             Self::One(elem)

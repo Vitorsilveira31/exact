@@ -1,4 +1,5 @@
 use super::*;
+use crate::SmallSort;
 
 fn text_key(fields: &[Scalar], key: usize) -> Option<&str> {
     match fields.get(key) {
@@ -184,7 +185,7 @@ impl Turn<'_> {
         }
 
         if !sorted {
-            entries.sort_unstable_by(|a, b| a.key.cmp(b.key).then_with(|| a.index.cmp(&b.index)));
+            entries.small_sort_by(|a, b| a.key.cmp(b.key).then_with(|| a.index.cmp(&b.index)));
         }
         // Each old position has one bit until its row is placed. Most sites fit on the stack.
         let mut inline = [0u64; 4];

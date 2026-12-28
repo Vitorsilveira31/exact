@@ -480,6 +480,12 @@ impl Shaper for BatchShaper {
         }
         metrics
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        match &mut self.services {
+            Some(host) => host.primary(style),
+            None => style.font,
+        }
+    }
     fn fallback(
         &mut self,
         text: &str,

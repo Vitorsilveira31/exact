@@ -195,6 +195,7 @@ pub fn evaluate_scripted(
     let mut pending_removals = BTreeSet::new();
     let mut removed = BTreeSet::new();
     let mut temporary = None;
+    let mut pending_text = None;
     let mut total = Reading {
         harness_tests: doc.harness_tests,
         calls: doc.calls,
@@ -327,6 +328,7 @@ pub fn evaluate_scripted(
                 || changed_field.is_some()
                 || loaded_image.is_some()
                 || temporary.is_some()
+                || pending_text.is_some()
                 || !pending_removals.is_empty())
         {
             laid.job.begin_txn();
@@ -349,6 +351,9 @@ pub fn evaluate_scripted(
                 );
                 laid.job.txn_remove_begin(child);
                 while !laid.job.txn_remove_step() {}
+            }
+            if let Some((index, text)) = pending_text.take() {
+                laid.job.txn_set_text(nodes[index], text);
             }
             if styles_dirty {
                 apply_styles(
@@ -392,6 +397,10 @@ pub fn evaluate_scripted(
             }
             ScriptAction::LoadImage { index, src } => {
                 loaded_image = Some((*index, src.as_str()));
+                continue;
+            }
+            ScriptAction::SetText { target, value } => {
+                pending_text = Some((resolve_target(target)?, value.clone()));
                 continue;
             }
             ScriptAction::TemporaryGridItem { grid, size } => {

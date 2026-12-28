@@ -14,7 +14,7 @@ use exact_module_schema::{
             build::{self, Provider},
         },
     },
-    ModuleSchema, Target,
+    ModuleSchema, StreamContract, StreamDecl, Target,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,11 +25,15 @@ use std::{
 
 pub(super) const KOTLIN: &str = include_str!("../../../../modules/android-runtime/RustModule.kt");
 const NATIVE: &str = include_str!("../../../../modules/android-runtime/rust_module.rs");
+/// These two files are only in an app whose module in Rust declares a stream.
+pub(super) const STREAM_KOTLIN: &str =
+    include_str!("../../../../modules/android-runtime/RustStream.kt");
+const STREAM_NATIVE: &str = include_str!("../../../../modules/android-runtime/rust_stream.rs");
 const TARGET: &str = "aarch64-linux-android";
 const PREFIX: &str = "lib/arm64-v8a/libexact_module_";
 
 /// The root of the crate that Cargo builds. The provider keeps its own path in diagnostics.
-const ENTRY: &str = r#"#[allow(dead_code)]
+const ENTRY: &str = r#"#[allow(dead_code, unused_variables)]
 mod api;
 #[path = "ModuleSource"]
 mod implementation;
@@ -71,18 +75,58 @@ unsafe extern "system" fn free(_: Env, _: Object, provider: i64) {
 }
 "#;
 
+/// What follows the entry for the class of the module's streams.
+const STREAMS: &str = r#"
+use module::Json;
+
+mod native_stream;
+#[allow(dead_code)]
+mod stream;
+
+#[unsafe(export_name = "ModuleStream_open")]
+extern "system" fn open_stream(_: Env, _: Object, capacity: i32, lossless: u8) -> i64 {
+    native_stream::open(capacity, lossless)
+}
+
+#[unsafe(export_name = "ModuleStream_next")]
+unsafe extern "system" fn next(env: Env, _: Object, line: i64) -> Object {
+    unsafe { native_stream::next(env, line) }
+}
+
+#[unsafe(export_name = "ModuleStream_close")]
+unsafe extern "system" fn close(_: Env, _: Object, line: i64) {
+    unsafe { native_stream::close(line) }
+}
+
+#[unsafe(export_name = "ModuleStream_free")]
+unsafe extern "system" fn free_stream(_: Env, _: Object, line: i64) {
+    unsafe { native_stream::free(line) }
+}
+"#;
+
+const STREAM_CLASS: &str = "internal class RustStream(capacity: Int, lossless: Boolean) :
+    exact.android.app.RustStream(capacity, lossless) {
+    external override fun open(capacity: Int, lossless: Boolean): Long
+    external override fun next(line: Long): ByteArray?
+    external override fun close(line: Long)
+    external override fun free(line: Long)
+}
+
+";
+
 fn identifier(slug: &str) -> String {
     slug.replace('-', "_")
 }
 
 /// The name that the Java VM looks for has `_1` for an underscore of the package.
-fn native_class(slug: &str) -> String {
-    format!("Java_exact_local_{}_RustProvider", slug.replace('-', "_1"))
+fn native_class(slug: &str, class: &str) -> String {
+    format!("Java_exact_local_{}_{class}", slug.replace('-', "_1"))
 }
 
 pub(super) struct Library {
     provider: Provider,
     api: String,
+    streams: Vec<StreamDecl>,
 }
 
 impl Library {
@@ -95,16 +139,33 @@ impl Library {
         let inputs = rust::inputs(&module)?;
         Ok(Some(Self {
             provider: Provider::new(module.join("rust"), inputs)?,
-            api: codegen::generate_rust_provider(schema).map_err(|error| {
+            api: codegen::generate_rust_provider(schema, Target::Android).map_err(|error| {
                 format!("{error}. To keep the declaration, add a Kotlin provider in android/")
             })?,
+            streams: schema.streams.clone(),
         }))
+    }
+
+    pub(super) fn has_streams(&self) -> bool {
+        !self.streams.is_empty()
     }
 
     /// The class that calls the library and the function that every module has for its calls.
     pub(super) fn kotlin(&self) -> String {
         let slug = self.provider.package();
         let package = local::kotlin_package(&slug);
+        let (mut stream, mut call) = ("", ".call(context, operation, bytes)".to_owned());
+        if self.has_streams() {
+            stream = STREAM_CLASS;
+            call = ".let { provider ->\n    when (operation) {\n".into();
+            for StreamDecl { name, contract, .. } in &self.streams {
+                let (capacity, lossless) = contract.limit();
+                let latest = matches!(contract, StreamContract::LatestValue { .. });
+                let capacity = capacity.min(i32::MAX as u32);
+                call += &format!("        \"{name}\" -> RustStream({capacity}, {lossless}).read(provider, context, operation, bytes) {{ emit(it, {latest}) }}\n");
+            }
+            call += "        else -> provider.call(context, operation, bytes)\n    }\n}";
+        }
         format!(
             "package {package}
 
@@ -120,10 +181,10 @@ internal class RustProvider : exact.android.app.RustModule(\"{slug}\") {{
     external override fun free(provider: Long)
 }}
 
-internal suspend fun invokeExact(
+{stream}internal suspend fun invokeExact(
     context: ExactModuleContext, operation: String, bytes: ByteArray, command: ExactCommand,
     emit: suspend (ByteArray, Boolean) -> Unit,
-): ByteArray = context.service(RustProvider::class.java) {{ RustProvider() }}.call(context, operation, bytes)
+): ByteArray = context.service(RustProvider::class.java) {{ RustProvider() }}{call}
 "
         )
     }
@@ -157,19 +218,35 @@ internal suspend fun invokeExact(
         // Play needs both, and an older NDK leaves them out.
         let link = ["-z,max-page-size=16384", "--build-id=sha1"];
         let link = link.map(|argument| format!("-Clink-arg=-Wl,{argument}"));
+        let mut arguments = Vec::new();
+        if target == TARGET {
+            arguments.extend(link);
+        }
+        let mut entry = ENTRY.replace("ModuleClass", &native_class(&slug, "RustProvider"));
+        let mut sources = vec![
+            ("api.rs", &*self.api),
+            ("later.rs", build::LATER),
+            ("module.rs", build::MODULE),
+            ("native.rs", NATIVE),
+        ];
+        if self.has_streams() {
+            arguments.extend(["--cfg", "exact_streams"].map(String::from));
+            let class = native_class(&slug, "RustStream");
+            entry += &STREAMS.replace("ModuleStream", &class);
+            sources.extend([
+                ("native_stream.rs", STREAM_NATIVE),
+                ("stream.rs", build::STREAM),
+            ]);
+        }
         let library = self.provider.build(&build::Library {
             // Not the slug alone, because Cargo's folder beside this one is `target`.
             stage: &cache.join(&name),
             target,
             kind: "cdylib",
-            entry: &ENTRY.replace("ModuleClass", &native_class(&slug)),
-            sources: &[
-                ("api.rs", &self.api),
-                ("module.rs", build::MODULE),
-                ("native.rs", NATIVE),
-            ],
+            entry: &entry,
+            sources: &sources,
             variables: &variables,
-            arguments: if target == TARGET { &link } else { &[] },
+            arguments: &arguments,
         })?;
         let extension = library.extension().unwrap_or_default();
         let copy = out.join(name).with_extension(extension);
@@ -260,10 +337,21 @@ pub(crate) fn check_libraries<'a>(
         let [needed, exports] = read(&entry)?;
         check_needed(&entry, &needed, &PLATFORM)?;
         let mut exports: BTreeSet<_> = verify::export_names(&exports).collect();
-        for call in ["open", "invoke", "cancel", "free"] {
-            let name = format!("{}_{call}", native_class(slug));
-            reject_if!(!exports.remove(&*name) =>
-                "{entry} does not export {name}. Rebuild the app.");
+        let streams = classes.contains(&format!("exact.local.{package}.RustStream"));
+        let stream: &[_] = if streams {
+            &["open", "next", "close", "free"]
+        } else {
+            &[]
+        };
+        for (class, calls) in [
+            ("RustProvider", &["open", "invoke", "cancel", "free"][..]),
+            ("RustStream", stream),
+        ] {
+            for call in calls {
+                let name = format!("{}_{call}", native_class(slug, class));
+                reject_if!(!exports.remove(&*name) =>
+                    "{entry} does not export {name}. Rebuild the app.");
+            }
         }
         // The Java VM looks for such a name in every library that it loads.
         exports.retain(|name| name.starts_with("Java_") || name.starts_with("JNI_On"));

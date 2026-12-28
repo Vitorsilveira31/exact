@@ -6,57 +6,97 @@ use exact_engine_api::{
     Ticket, Turn, Verdict, Viewport, Work,
 };
 use std::cell::RefCell;
-use std::io::{self, BufReader};
+use std::io;
+#[cfg(unix)]
+use std::io::{BufRead, BufReader};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::Path;
+use std::sync::mpsc;
+
 pub struct Client {
     line: RefCell<Line>,
     pub(crate) verb: Option<&'static str>,
 }
 struct Line {
-    from: BufReader<UnixStream>,
-    to: UnixStream,
+    transport: Transport,
     seq: u64,
     checkpoint: String,
     refused: Vec<Refused>,
 }
+enum Transport {
+    Local(mpsc::Sender<crate::Msg>),
+    #[cfg(unix)]
+    Socket(BufReader<UnixStream>, UnixStream),
+}
+
+impl Transport {
+    fn request(&mut self, request: Request) -> Result<api::Reply, Refused> {
+        match self {
+            Self::Local(inbox) => Ok(crate::connection::dispatch(
+                inbox,
+                request.seq,
+                Ok(request.op),
+                None,
+            )),
+            #[cfg(unix)]
+            Self::Socket(from, to) => {
+                let closed = |e: io::Error| {
+                    Refused::new(Code::Closed, format!("the session's transport failed: {e}"))
+                };
+                api::send(to, &request).map_err(closed)?;
+                // A test record can exceed the limit on a host's reply. Read the whole line.
+                let mut text = Vec::new();
+                if from.read_until(b'\n', &mut text).map_err(closed)? == 0 {
+                    return Err(closed(io::ErrorKind::UnexpectedEof.into()));
+                }
+                serde_json::from_slice(&text)
+                    .map_err(|e| Refused::new(Code::Malformed, e.to_string()))
+            }
+        }
+    }
+}
+
 impl Client {
     /// Attach to the session whose directory is `dir`.
+    #[cfg(unix)]
     pub fn connect(dir: &Path) -> io::Result<Client> {
         Self::over(UnixStream::connect(crate::socket(dir))?)
     }
 
+    #[cfg(not(unix))]
+    pub fn connect(_: &Path) -> io::Result<Client> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+
+    #[cfg(unix)]
     pub fn over(stream: UnixStream) -> io::Result<Client> {
         let to = stream.try_clone()?;
-        Ok(Client {
+        Ok(Self::new(Transport::Socket(BufReader::new(stream), to)))
+    }
+
+    pub(crate) fn local(session: &crate::Handle) -> Client {
+        Self::new(Transport::Local(session.inbox.clone()))
+    }
+
+    fn new(transport: Transport) -> Client {
+        Client {
             verb: None,
             line: RefCell::new(Line {
-                from: BufReader::new(stream),
-                to,
+                transport,
                 seq: 0,
                 checkpoint: String::new(),
                 refused: vec![],
             }),
-        })
+        }
     }
 
     /// One request and its reply. A reply to another request, or none, is refused here.
     pub fn call(&self, op: Op) -> Result<Answer, Refused> {
         let line = &mut *self.line.borrow_mut();
         line.seq += 1;
-        let closed = |e: io::Error| {
-            Refused::new(Code::Closed, format!("the session's transport failed: {e}"))
-        };
         let seq = line.seq;
-        api::send(&mut line.to, &Request { seq, op }).map_err(closed)?;
-        let reply: api::Reply = match api::receive(&mut line.from) {
-            Ok(Some(reply)) => reply,
-            Ok(None) => return Err(closed(io::ErrorKind::UnexpectedEof.into())),
-            Err(e) if e.kind() == io::ErrorKind::InvalidData => {
-                return Err(Refused::new(Code::Malformed, e.to_string()))
-            }
-            Err(e) => return Err(closed(e)),
-        };
+        let reply = line.transport.request(Request { seq, op })?;
         if reply.seq != seq && reply.result.is_ok() {
             let message = format!("the reply to request {} came for {seq}", reply.seq);
             return Err(Refused::new(Code::OutOfOrder, message));

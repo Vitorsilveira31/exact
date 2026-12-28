@@ -186,13 +186,21 @@ fn items_that_name_a_row_and_their_columns_take_the_fast_path() {
         (vec![row(-1), row(-2), row(1)], true),
         (vec![row(-4), row(1)], false),
         (vec![row(1), hidden, row(2)], true),
+        // Over two rows of the template.
+        (vec![at([Line(1), Line(3)], [Line(1), Auto]), row(1)], true),
         (vec![row(1), absolute, row(2)], false),
         (vec![last, row(1)], true),
-        // Free cells have to be searched for.
-        (vec![row(1), span(1)], false),
-        (vec![span(1), row(1)], false),
-        (vec![at([Line(1), Auto], [Auto; 2]); 2], false),
-        (vec![at([Line(1), Line(3)], [Line(1), Auto]), row(1)], false),
+        // Free cells are searched for.
+        (vec![row(1), span(1)], true),
+        (vec![span(1), row(1)], true),
+        (vec![at([Line(1), Auto], [Auto; 2]); 2], true),
+        // The fourth in a row needs a column after those of the template.
+        (vec![at([Line(1), Auto], [Auto; 2]); 4], false),
+        // The search leaves out items over several rows.
+        (
+            vec![at([Line(1), Line(3)], [Line(1), Auto]), span(1)],
+            false,
+        ),
         (vec![row(4000), row(1)], false),
     ] {
         for packing in [GridPacking::Sparse, GridPacking::Dense] {
@@ -298,4 +306,223 @@ fn items_with_an_order_take_the_fast_path() {
             .collect();
         assert_eq!(placed, heights);
     }
+}
+
+/// Items that name their row around one that does not, in rows of which one is flexible, and in a
+/// grid of a minimum height. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_flexible_row_fills_a_minimum_height_around_an_item_without_a_place() {
+    use GridLine::{Auto, Line};
+    use GridTrackSize::{Fr, Length, MaxContent, MinContent, MinMax};
+    let limits = |min, max| MinMax(Box::new((min, max)));
+    let page = |rows: &[GridTrackSize; 4], least, most: Option<f32>| {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(240.);
+        grid.min_size[1] = px(least);
+        if let Some(most) = most {
+            grid.max_size[1] = px(most);
+        }
+        grid.gap[1] = px(4.);
+        grid.grid.columns = vec![limits(Length(px(0.)), Fr(1.))];
+        grid.grid.rows = rows.to_vec();
+        let named = |row| at([Line(row), Auto], [Line(1), Auto]);
+        let items = [
+            (named(3), 21.),
+            (span(1), 13.),
+            (named(1), 30.),
+            (named(4), 9.),
+        ];
+        let items = items.map(|(item, height)| {
+            let mut content = style(Display::Block);
+            content.size[1] = px(height);
+            node(item, vec![node(content, vec![])])
+        });
+        node(grid, items.into())
+    };
+    let auto = GridTrackSize::Auto;
+    let last = Length(px(20.));
+    let content = [auto.clone(), Fr(1.), auto.clone(), last.clone()];
+    let keywords = [
+        MinContent,
+        limits(Length(px(10.)), Fr(2.)),
+        MaxContent,
+        last.clone(),
+    ];
+    let least_0 = limits(Length(px(0.)), Fr(1.));
+    let shrinks = [auto.clone(), least_0, auto.clone(), last.clone()];
+    let half = [auto.clone(), Fr(0.5), auto.clone(), last.clone()];
+    let two = [auto, Fr(1.), Fr(1.), last];
+    let as_content = [[51., 21.], [34., 13.], [0., 30.], [76., 20.]];
+    let filled = [[105., 21.], [34., 67.], [0., 30.], [130., 20.]];
+    let capped = [[45., 21.], [34., 7.], [0., 30.], [70., 20.]];
+    let halved = [[88.25, 37.75], [50.75, 33.5], [0., 46.75], [130., 20.]];
+    let shared = [[82., 44.], [34., 44.], [0., 30.], [130., 20.]];
+    for (rows, least, most, fast, expected) in [
+        (&content, 0., None, true, as_content),
+        (&content, 60., None, true, as_content),
+        (&content, 150., None, true, filled),
+        (&keywords, 60., None, true, as_content),
+        (&keywords, 150., None, true, filled),
+        (&shrinks, 60., None, true, as_content),
+        (&shrinks, 60., Some(90.), true, capped),
+        (&shrinks, 150., Some(160.), true, filled),
+        (&half, 150., None, false, halved),
+        (&two, 150., None, false, shared),
+    ] {
+        let root = page(rows, least, most);
+        for tree in [
+            solve(&root, u32::MAX),
+            solve(&root, 1),
+            solve_in_turn(&root),
+        ] {
+            let all = boxes(&tree);
+            assert_eq!([1, 3, 5, 7].map(|i| [all[i][1], all[i][3]]), expected);
+        }
+        let given = page(&[30., 13., 21., 20.].map(|h| Length(px(h))), 0., None);
+        // The fast path charges for the content of two more items than in rows of given heights.
+        assert_eq!(work(&root, u32::MAX) < 2 * work(&given, u32::MAX), fast);
+    }
+}
+
+/// The boxes are Chromium's and Firefox's.
+#[test]
+fn free_cells_are_found_in_rows_and_past_holes() {
+    use GridLine::{Auto, Line};
+    let row = |row| at([Line(row), Auto], [Auto; 2]);
+    let ordered = |s, order| BoxStyle { order, ..s };
+    let across = item([Line(1), Line(3)], [Auto; 2]);
+    let first = at([Line(1), Auto], [Line(1), Auto]);
+    let check = |packing, items: Vec<(BoxStyle, f32)>, expected: &[[f32; 2]]| {
+        let mut grid = columns(Display::Grid, &[100., 140.]);
+        grid.grid_container.auto_flow.packing = packing;
+        let items = items.into_iter().map(|(s, height)| {
+            let mut content = style(Display::Block);
+            content.size[1] = px(height);
+            node(s, vec![node(content, vec![])])
+        });
+        let root = node(grid, items.collect());
+        for tree in [
+            solve(&root, u32::MAX),
+            solve(&root, 1),
+            solve_in_turn(&root),
+        ] {
+            let all = boxes(&tree);
+            let items = all[1..].iter().step_by(2);
+            assert_eq!(items.map(|b| [b[0], b[1]]).collect::<Vec<_>>(), expected);
+        }
+    };
+    let items = vec![
+        (column(2), 10.),
+        (row(2), 20.),
+        (span(1), 30.),
+        (across, 15.),
+        (span(1), 5.),
+    ];
+    let expected = [[100., 0.], [0., 30.], [0., 0.], [0., 50.], [100., 30.]];
+    check(GridPacking::Dense, items, &expected);
+    // In `order`: the item without a place, the one in the first cell, then the other two.
+    let last = [(ordered(row(2), 1), 10.), (ordered(span(1), 2), 20.)];
+    let items = [last.to_vec(), vec![(span(1), 30.), (first, 15.)]].concat();
+    let expected = [[100., 0.], [0., 0.], [0., 30.], [100., 30.]];
+    check(GridPacking::Sparse, items, &expected);
+}
+
+/// Lines count back from the start of a grid without a template, so an item can be before it. The
+/// boxes are Chromium's and Firefox's.
+#[test]
+fn a_column_before_the_first_is_found_without_a_template() {
+    use GridLine::{Auto, Line};
+    let mut grid = style(Display::Grid);
+    grid.grid_container.auto_tracks[0] = vec![GridTrackSize::Length(px(70.))];
+    let items = [(Line(1), 10.), (Line(-2), 20.), (Auto, 30.)].map(|(column, height)| {
+        let mut item = at([Auto; 2], [column, Auto]);
+        item.size[1] = px(height);
+        node(item, vec![])
+    });
+    let root = node(grid, items.into());
+    for tree in [
+        solve(&root, u32::MAX),
+        solve(&root, 1),
+        solve_in_turn(&root),
+    ] {
+        let expected = [
+            [70., 0., 70., 10.],
+            [0., 10., 70., 20.],
+            [70., 10., 70., 30.],
+        ];
+        assert_eq!(boxes(&tree)[1..], expected);
+    }
+}
+
+/// The items of a grid without a template take as many columns and rows as they name or need side
+/// by side, also before the first. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_grid_without_a_template_gets_the_tracks_that_its_items_need() {
+    use GridLine::{Auto, Line, Span};
+    let in_row = |row| at([Line(row), Auto], [Auto; 2]);
+    let check = |edit: fn(&mut BoxStyle), items: [(BoxStyle, [f32; 2]); 3], expected| {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(300.);
+        edit(&mut grid);
+        let items = items.map(|(s, size)| {
+            let mut content = style(Display::Block);
+            content.size = size.map(px);
+            node(s, vec![node(content, vec![])])
+        });
+        let root = node(grid, items.into());
+        for tree in [
+            solve(&root, u32::MAX),
+            solve(&root, 1),
+            solve_in_turn(&root),
+        ] {
+            let all = boxes(&tree);
+            let items = all[1..].iter().step_by(2).copied();
+            assert_eq!(items.collect::<Vec<_>>(), expected);
+        }
+        let work = [u32::MAX, 1].map(|budget| work(&root, budget));
+        assert!(work[0] < work[1], "the general solver placed them");
+    };
+    // The row that a dialog's buttons name from the end is before that of its title.
+    let title = at([Line(1), Line(2)], [Line(1), Line(-1)]);
+    let header = [
+        (title, [100., 10.]),
+        (in_row(-2), [40., 20.]),
+        (in_row(-2), [60., 30.]),
+    ];
+    let expected = [
+        [0., 30., 170., 10.],
+        [0., 0., 170., 30.],
+        [170., 0., 130., 30.],
+    ];
+    check(|_| {}, header, expected);
+    let sizes = |grid: &mut BoxStyle| {
+        grid.grid_container.auto_tracks = [70., 25.].map(|v| vec![GridTrackSize::Length(px(v))]);
+    };
+    let named = [
+        (column(3), [40., 10.]),
+        (in_row(-3), [60., 20.]),
+        (column(-2), [80., 30.]),
+    ];
+    let expected = [
+        [210., 0., 70., 25.],
+        [0., 0., 70., 25.],
+        [0., 25., 70., 25.],
+    ];
+    check(sizes, named, expected);
+    let flexible = |grid: &mut BoxStyle| {
+        grid.grid_container.auto_tracks[0] = vec![GridTrackSize::Fr(1.)];
+        grid.gap = [px(6.); 2];
+    };
+    let wide = item([Span(2), Auto], [Auto; 2]);
+    let spanned = [
+        (wide, [40., 10.]),
+        (span(1), [60., 20.]),
+        (span(1), [200., 30.]),
+    ];
+    let expected = [
+        [0., 0., 300., 10.],
+        [0., 16., 94., 30.],
+        [100., 16., 200., 30.],
+    ];
+    check(flexible, spanned, expected);
 }

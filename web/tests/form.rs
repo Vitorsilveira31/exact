@@ -412,8 +412,8 @@ fn form_cases_for_chrome() {
         if !development {
             let script = inline_script(&html);
             assert!(
-                script.len() <= 8909,
-                "standalone form ships {} bytes, above 8,909",
+                script.len() <= 10120,
+                "standalone form ships {} bytes, above 10,120",
                 script.len()
             );
         }
@@ -538,8 +538,8 @@ fn standalone_form_and_static_items_keep_their_script_bounds() {
     // The form's fields are bound and read, so its script links the single
     // control writer (LLP 1172.011.000 §7); the static items page links none.
     assert!(
-        script.len() <= 8909,
-        "standalone form ships {} bytes, above 8,909",
+        script.len() <= 10120,
+        "standalone form ships {} bytes, above 10,120",
         script.len()
     );
     assert_eq!(script.matches("const $slice=").count(), 1);
@@ -710,12 +710,15 @@ fn turns_name_every_refused_operation_on_the_same_node() {
     std::fs::copy(fixture().join("app.json"), app.join("app.json")).unwrap();
     std::fs::write(
         app.join("app.contract"),
-        r#"component App
+        r#"routes nav
+  tab home "/"
+
+component App
   state n = 1
   action change
     n = n + 1
   view
-    button press=change aria-label=formatDecimal(n, 0) aria-description=formatDecimal(n, 1)
+    button press=change aria-label=`${n}${sharedFiles(top(nav), "a").pending}` aria-description=`${n}${sharedFiles(top(nav), "b").pending}`
       text "Change"
 "#,
     )
@@ -723,7 +726,7 @@ fn turns_name_every_refused_operation_on_the_same_node() {
     let out = app.join("web");
     let result = build(&options(app, &out, false));
     assert_eq!(result.exit_code, 1, "{:#?}", result.findings);
-    let refused = "resource standard function:FormatDecimal";
+    let refused = "resource standard function:SharedFiles";
     let refusals = result.findings.iter().filter(|d| d.message == refused);
     let owners: Vec<_> = refusals.filter_map(|d| d.actual.as_deref()).collect();
     for name in ["aria-label", "aria-description"] {

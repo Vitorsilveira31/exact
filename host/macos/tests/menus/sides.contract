@@ -8,6 +8,7 @@ component App:
   view:
     column direction=(right ? "ltr" : "rtl") width="100%" height="100%" align-items="center" justify-content="center":
       button "東京" direction="ltr" testId="word" popovertarget="definition" width=80 height=40
+      text "The capital of Japan" id="aside" testId="aside" popover="auto"
       button "Flip" direction="ltr" testId="flip" press=flip
       text (right ? "right" : "left") testId="side"
       column id="definition" testId="panel" popover="auto" position-area=(right ? "right" : "left") width=220 height=140:

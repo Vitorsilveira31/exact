@@ -37,12 +37,9 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
     assert_eq!(
         report.missing,
         [
-            ("layout.button-text-direction", 2),
             ("layout.solver.flex", 1),
             ("layout.solver.grid", 1),
             ("style-binding.computed", 1),
-            ("style-binding.control-inheritance", 1),
-            ("value.style.press_haptic", 1),
         ]
         .into_iter()
         .map(|(key, n)| (key.to_owned(), n))
@@ -51,20 +48,10 @@ fn inspection_keeps_solver_caption_and_binding_refusals_in_wire_order() {
     let mut expected: Vec<_> = [4, 5, 6, 15, 16, 17]
         .map(|i| (Binding(BindingsId(i)), "style-binding.implied".to_owned()))
         .into();
-    expected.extend([
-        (
-            NodeBinding(NodesId(2), BindingsId(9)),
-            "value.style.press_haptic".to_owned(),
-        ),
-        (
-            NodeBinding(NodesId(4), BindingsId(12)),
-            "style-binding.computed".to_owned(),
-        ),
-        (
-            NodeBinding(NodesId(5), BindingsId(14)),
-            "style-binding.control-inheritance".to_owned(),
-        ),
-    ]);
+    expected.push((
+        NodeBinding(NodesId(4), BindingsId(12)),
+        "style-binding.computed".to_owned(),
+    ));
     assert_eq!(sites, expected);
 }
 
@@ -121,7 +108,6 @@ fn repeated_caption_styles_keep_the_same_verdict_across_binding_pages() {
             })
             .unwrap();
         assert!(report.missing.is_empty(), "{:?}", report.missing);
-        assert_eq!(report.used["layout.button-text-direction"], 2);
         (report.used, sites)
     };
     // The same declarations can be referenced on either side of a page boundary.
@@ -215,11 +201,6 @@ fn repeated_boxes_replay_gaps_and_distinguish_nested_images() {
         "cached BoxStyle gap must be replayed on every matching node"
     );
     assert_eq!(
-        report.missing.get("style-binding.control-inheritance"),
-        Some(&1),
-        "control_ancestors must still refuse computed direction on a control ancestor"
-    );
-    assert_eq!(
         report.used.get("layout.image-paint-order"),
         Some(&2),
         "direct vs nested image distinction and cached gap replay must be preserved"
@@ -229,6 +210,55 @@ fn repeated_boxes_replay_gaps_and_distinguish_nested_images() {
         Some(&133),
         "all 130 distinct text literals plus button caption and 2 arm texts must be counted"
     );
+}
+
+/// Every host reads the direction that a control has now, so a language can change while the
+/// app runs. The look of a control is chosen when it mounts.
+#[test]
+fn every_host_admits_a_control_under_a_computed_direction() {
+    use AdmissionHost::{AndroidCanvas, AndroidHybrid, AppKit, Gtk, Portable, UIKit};
+    let compile = |direction: &str, control: &str| {
+        let source = format!(
+            "component App:\n  state on = true\n  view:\n    view direction={direction}:\n      {control}\n"
+        );
+        contract::compile(&source).unwrap()
+    };
+    let (fixed, computed) = (r#""rtl""#, r#"(on ? "rtl" : "ltr")"#);
+    let button = r#"button "Next""#;
+    // `with style` puts the direction on the button and on its caption.
+    let own = compile(
+        fixed,
+        &format!("with style(direction={computed}):\n        {button}"),
+    );
+    // Contract takes only a literal `appearance`, so make a computed one from that direction.
+    let mut own_appearance = own.clone();
+    let is_computed = |row: &exact_plan::BindingsRow| {
+        row.is_style(vocab::StyleId::Direction) && row.direct_text(&own).is_none()
+    };
+    for row in own_appearance.bindings.to_mut().iter_mut() {
+        if is_computed(row) {
+            row.id = vocab::StyleId::Appearance as u16;
+        }
+    }
+    let admitted = [
+        compile(fixed, button),
+        compile(computed, button),
+        compile(computed, r#"button "Next" appearance="none""#),
+        compile(computed, r#"input value="" aria-label="Name""#),
+        compile(
+            computed,
+            r#"input type="range" value=1 min=0 max=2 aria-label="Size""#,
+        ),
+        compile(computed, r#"progress value=0.5 aria-label="Done""#),
+        own,
+    ];
+    for host in [AndroidCanvas, AndroidHybrid, AppKit, Gtk, Portable, UIKit] {
+        let missing = |plan: &Plan| DYNAMIC.admit_on(host, plan, |_, _| {}).unwrap().missing;
+        for plan in &admitted {
+            assert_eq!(missing(plan), Default::default());
+        }
+        assert!(missing(&own_appearance).contains_key("style-binding.control-inheritance"));
+    }
 }
 
 #[test]
@@ -437,4 +467,23 @@ fn a_short_body_does_not_expand_a_large_paged_pool() {
     });
     println!("sparse pool admission allocated {bytes} bytes");
     assert!(bytes < plan.code_len() / 2, "{bytes} bytes");
+}
+
+#[test]
+fn unstyled_product_refuses_a_plain_table_before_boot() {
+    let plan = contract::compile(
+        "component App\n  view\n    table\n      tbody\n        tr\n          td\n            view\n",
+    ).unwrap();
+    let links = Links {
+        styles: None,
+        product: Some(&Product {
+            flex: false,
+            grid: false,
+            buttons: false,
+            bound_edges: &[],
+        }),
+        ..DYNAMIC
+    };
+    let report = links.admit_linked::<false, PROPERTY_WORDS>(&plan).unwrap();
+    assert_eq!(report.missing.get("layout.solver.grid"), Some(&1));
 }

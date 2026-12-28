@@ -36,6 +36,47 @@ import AppKit
   }
 }
 
+private func macModule(_ view: NSView) -> NSView? {
+  sequence(first: view, next: \.superview).first { $0 is SceneNativeViewContainer }
+}
+
+/// Whether a module links two controls of its own.
+func macModuleHolds(_ view: NSView, _ next: NSView) -> Bool {
+  next !== view && macModule(view).map(next.isDescendant(of:)) == true
+}
+
+/// The native view outside the Tab order that `view` is about to leave.
+@MainActor func macNativeTabOrigin(
+  _ host: SessionView, _ snapshot: Snapshot, _ view: NSView, forward: Bool
+) -> UInt32? {
+  guard let container = macModule(view),
+    let id = host.views.first(where: { $0.value === container })?.key,
+    (macTabRank(snapshot, id) ?? 0) < 0
+  else { return nil }
+  // The module can have another control of its own in this direction.
+  let next = forward ? view.nextValidKeyView : view.previousValidKeyView
+  return next.map { macModuleHolds(view, $0) } == true ? nil : id
+}
+
+/// AppKit's own controls follow their links before their window has a say, and a dialog and a
+/// popover have plain windows.
+@MainActor func prepareMacNativeTab(_ host: SessionView, _ event: NSEvent) {
+  guard event.type == .keyDown, event.keyCode == 48, event.window === macInputWindow(host)
+  else { return }
+  host.rebuildKeyViewLoopIfNeeded()
+  let forward = !event.modifierFlags.contains(.shift)
+  guard let owner = event.window, let snapshot = host.snapshot,
+    let responder = owner.firstResponder as? NSView
+  else { return }
+  let view = (responder as? NSTextView)?.delegate as? NSTextField ?? responder
+  guard let id = macNativeTabOrigin(host, snapshot, view, forward: forward),
+    let stop = host.contentStop(beside: id, in: snapshot, owner, forward: forward)
+  else { return }
+  // Link a module outside the cycle to its neighbour for this move alone.
+  (forward ? view : stop).nextKeyView = forward ? stop : view
+  host.keyViewLoopDirty = true
+}
+
 // A native child can choose its initial viewport when it enters a window.
 // Give it the logical bounds even if the container's frame is scaled.
 @MainActor func placeNewMacNativeView(
@@ -56,25 +97,12 @@ import AppKit
   container.blocked = blocked
   container.setAccessibilityIdentifier(host.testIds[node.node] ?? "")
   if let snapshot = host.snapshot {
-    container.applyNativeClip(snapshot.row(node.node, .cliprect), snapshot.row(node.node, .paint))
+    let clip: ExactSceneClipRect? = snapshot.row(node.node, .cliprect)
+    if container.clipsToBounds != (clip != nil) { container.clipsToBounds = clip != nil }
+    _ = SceneBoxView.paddingMask(container, clip, snapshot.row(node.node, .paint))
   }
   try host.syncNativeViewFace(node.node)
   return true
-}
-
-extension SceneNativeViewContainer {
-  func applyNativeClip(_ clip: ExactSceneClipRect?, _ paint: ExactScenePaint?) {
-    if clipsToBounds != (clip != nil) { clipsToBounds = clip != nil }
-    guard let clip else {
-      if layer?.mask != nil { layer?.mask = nil }
-      return
-    }
-    let mask = layer?.mask as? CAShapeLayer ?? CAShapeLayer()
-    mask.frame = bounds
-    mask.path = SceneBoxView.clipPath(clip, paint: paint)
-    if let window { mask.contentsScale = macRasterScale(self, window.backingScaleFactor) }
-    if layer?.mask !== mask { layer?.mask = mask }
-  }
 }
 
 @MainActor func retireMacNativeView(_ view: NSView) {
@@ -124,8 +152,8 @@ extension SessionView {
     }
     let target = ExactSceneTarget(
       revision: snapshot.header.revision, node: id, generation: generation)
-    guard postAppNativeEvent(session, target, kind.rawValue, value, snapshot) else { return false }
-    take()
-    return true
+    let accepted = postAppNativeEvent(session, target, kind.rawValue, value, snapshot)
+    take()  // A refused payload is reported here.
+    return accepted
   }
 }

@@ -275,7 +275,8 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
         script.push_str(&format!("const regionRoots={rows};"));
     }
     let kinds = scroll_kinds(plan);
-    if !kinds.is_empty() {
+    let places = crate::route_scroll::places(plan);
+    if places {
         let selector = resource::quote(&scroll_selector(plan, &kinds, true));
         script.push_str(&format!("const regionScrollers={selector};"));
     }
@@ -294,7 +295,7 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
         include_str!("region-capture.js"),
         &[("capture-nodes", &nodes)],
     )?;
-    let capture = select_template(&capture, "scroll", !kinds.is_empty());
+    let capture = select_template(&capture, "scroll", places);
     let capture = select_template(&capture, "private", private.is_some());
     let capture = crate::events::replace_once(
         &capture,
@@ -508,7 +509,7 @@ pub(super) fn dynamic(
     );
     let mut retire = "hidden=true;".to_owned();
     if !timers.is_empty() {
-        bridge.push_str(&crate::admission::clock::handoff(timers));
+        bridge.push_str(&crate::admission::clock::handoff(plan, timers));
         retire.push_str(crate::admission::clock::retire(
             timers.iter().any(|&i| plan.timers[i].frame),
         ));

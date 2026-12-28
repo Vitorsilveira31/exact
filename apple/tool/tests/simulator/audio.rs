@@ -8,6 +8,8 @@ const PLAYER: &str = r#"component App:
   state moved = false
   action ran:
     log = `${log}, play`
+  action began(t: number):
+    log = `${log}, from ${round(t)}`
   action finished:
     log = `${log}, ended`
   action length(d: number):
@@ -19,7 +21,7 @@ const PLAYER: &str = r#"component App:
       fastSeek("tone", 15)
   view:
     column padding=60:
-      audio "assets/tone.wav" id="tone" autoplay=true currentTime=3 play=ran ended=finished timeupdate=tick durationchange=length
+      audio "assets/tone.wav" id="tone" autoplay=true currentTime=3 play=ran playing=began ended=finished timeupdate=tick durationchange=length
       text log
 "#;
 
@@ -29,7 +31,7 @@ final class Observe: XCTestCase {
   @MainActor func testPlayer() throws {
     let app = XCUIApplication(bundleIdentifier: "com.example.player")
     app.launch()
-    let log = app.staticTexts["log, of 16, play, at 4, ended"].firstMatch
+    let log = app.staticTexts["log, of 16, play, from 3, at 4, from 15, ended"].firstMatch
     // Without the seek, the end is 13 seconds away.
     XCTAssertTrue(log.waitForExistence(timeout: 11), app.debugDescription)
   }

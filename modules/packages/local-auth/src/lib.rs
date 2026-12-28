@@ -1,9 +1,5 @@
-//! `@exact/local-auth`: Biometric / local device authentication cleanly paired with
-//! `secret.keep` over immutable `CallContext` (LLP 1172.008.000 §3.3).
-//!
-//! Eliminates Apple's `context.origin` race, keeps simulator SecAccessControl workarounds
-//! isolated from real device evaluation, and aligns Android Class-3 biometry reporting
-//! with `protectSecret` / `unprotectSecret`.
+//! `@exact/local-auth`: asks for biometry or the device passcode over an immutable
+//! `CallContext` (LLP 1172.008.000 §3.3).
 #![forbid(unsafe_code)]
 
 pub mod native;
@@ -11,14 +7,15 @@ pub mod native;
 #[cfg(test)]
 mod tests;
 
-use exact_module_door::{CallContext, CallOrigin};
+use exact_module_door::CallContext;
 use exact_module_doubles::{L1Reducer, ReducerEffect, ReducerInput, ReducerState, StepEnv};
+pub use exact_module_schema::local::local_auth::*;
 use exact_module_schema::*;
-use exact_secrets::desktop::{DesktopSecretStore, OsCredentialBackend, SecretStoreError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-pub const PACKAGE_ID: &str = "@exact/local-auth";
+pub const ANDROID_SOURCE: &str = include_str!("../android/LocalAuth.kt");
+pub const KOTLIN_PACKAGE: &str = "exact.modules.exact_local_auth";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -87,113 +84,185 @@ pub trait AuthEvaluator {
     ) -> Result<(), LocalAuthError>;
 }
 
-/// Pairs local biometric authentication with `secret.keep` without host inversion
-/// (LLP 1172.008.000 §3.3).
-pub struct LocalAuthService<E: AuthEvaluator, B: OsCredentialBackend> {
-    evaluator: E,
-    secrets: DesktopSecretStore<B>,
-}
+const SWIFT_SOURCES: [&str; 2] = [
+    "swift/ExactLocalAuth.swift",
+    "swift/LocalAuthProvider.swift",
+];
 
-impl<E: AuthEvaluator, B: OsCredentialBackend> LocalAuthService<E, B> {
-    pub fn new(evaluator: E, secrets: DesktopSecretStore<B>) -> Self {
-        Self { evaluator, secrets }
+fn adapter(target: Target, paths: &[&str]) -> BundleContribution {
+    BundleContribution::AdapterSources {
+        target,
+        paths: paths.iter().map(|&path| path.into()).collect(),
     }
-
-    pub fn capabilities(&self) -> LocalAuthCapabilities {
-        self.evaluator.capabilities()
-    }
-
-    fn verify_call_context(ctx: &CallContext) -> Result<(), LocalAuthError> {
-        if !ctx.foreground {
-            return Err(LocalAuthError::ForegroundRequired);
-        }
-        if !ctx.user_activation && ctx.origin != CallOrigin::UserGesture {
-            return Err(LocalAuthError::UserActivationRequired);
-        }
-        Ok(())
-    }
-
-    pub fn authenticate(&self, reason: &str, ctx: &CallContext) -> Result<(), LocalAuthError> {
-        Self::verify_call_context(ctx)?;
-        self.evaluator.evaluate_prompt(reason, false, ctx)
-    }
-
-    /// Stores a secret gated behind Class-3 / Secure Enclave local auth.
-    pub fn protect_secret(
-        &self,
-        key: &str,
-        value: &str,
-        reason: &str,
-        ctx: &CallContext,
-    ) -> Result<(), LocalAuthError> {
-        Self::verify_call_context(ctx)?;
-        let caps = self.evaluator.capabilities();
-        if !caps.can_protect_secrets {
-            return Err(LocalAuthError::WeakBiometryRefused);
-        }
-        self.evaluator.evaluate_prompt(reason, true, ctx)?;
-        self.secrets
-            .write_secret(key, Some(value))
-            .map_err(map_secret_error)
-    }
-
-    /// Evaluates local auth using immutable `CallContext` before releasing a protected secret.
-    pub fn unprotect_secret(
-        &self,
-        key: &str,
-        reason: &str,
-        ctx: &CallContext,
-    ) -> Result<String, LocalAuthError> {
-        Self::verify_call_context(ctx)?;
-        let caps = self.evaluator.capabilities();
-        if !caps.can_protect_secrets {
-            return Err(LocalAuthError::WeakBiometryRefused);
-        }
-        self.evaluator.evaluate_prompt(reason, true, ctx)?;
-        match self.secrets.read_secret(key).map_err(map_secret_error)? {
-            Some(v) => Ok(v),
-            None => Err(LocalAuthError::NotFound),
-        }
-    }
-}
-
-fn map_secret_error(err: SecretStoreError) -> LocalAuthError {
-    LocalAuthError::SecretUnavailable(err.to_string())
 }
 
 pub fn schema() -> ModuleSchema {
+    let targets = vec![
+        TargetSupport {
+            target: Target::Ios,
+            supported: true,
+            min_os: None,
+            refusal_reason: None,
+            binding: Some("LocalAuthentication".into()),
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Macos,
+            supported: true,
+            min_os: None,
+            refusal_reason: None,
+            binding: Some("LocalAuthentication".into()),
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Android,
+            supported: true,
+            min_os: None,
+            refusal_reason: None,
+            binding: Some("BiometricPrompt".into()),
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Windows,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some(
+                "Leave the check out of the Windows entry, which has no provider.".into(),
+            ),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Web,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some("Use @exact/passkeys for browser user verification.".into()),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Tvos,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some("tvOS has no local biometric authentication.".into()),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+        TargetSupport {
+            target: Target::Linux,
+            supported: false,
+            min_os: None,
+            refusal_reason: Some("No uniform Linux biometric prompt API.".into()),
+            binding: None,
+            predicates: vec![],
+            receipt_class: ReceiptClass::Attended,
+        },
+    ];
+    let supported = |own: &[Target]| {
+        let mut rows = targets.clone();
+        for row in rows.iter_mut().filter(|row| row.supported) {
+            if !own.contains(&row.target) {
+                row.supported = false;
+                row.binding = None;
+                row.refusal_reason = Some("The package's other provider answers here.".into());
+            }
+        }
+        rows
+    };
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
         version: "0.1.0".into(),
-        doc: "Biometric and passcode local authentication paired cleanly with secret.keep.".into(),
+        doc: "Ask the person at the device for biometry or its passcode.".into(),
         allowed_profiles: vec![],
         coordinators: vec![],
-        shapes: vec![ShapeDecl {
-            name: "LocalAuthCapabilities".into(),
-            fields: vec![
-                FieldDecl {
-                    name: "biometry".into(),
-                    ty: TypeRef::Named {
-                        name: "BiometricStrength".into(),
+        shapes: vec![
+            ShapeDecl {
+                name: "LocalAuthCapabilities".into(),
+                fields: vec![
+                    FieldDecl {
+                        name: "available".into(),
+                        ty: TypeRef::Bool,
+                        optional: false,
+                        doc: "Whether the device has a passcode, so `authenticate` can ask.".into(),
                     },
-                    optional: false,
-                    doc: "Strongest available biometric tier.".into(),
-                },
-                FieldDecl {
-                    name: "canProtectSecrets".into(),
-                    ty: TypeRef::Bool,
-                    optional: false,
-                    doc: "Whether hardware-backed secret protection is available.".into(),
-                },
-            ],
-            doc: "Hardware local authentication capabilities.".into(),
-        }],
-        enums: vec![EnumDecl {
-            name: "BiometricStrength".into(),
-            members: vec!["none".into(), "weak-class2".into(), "strong-class3".into()],
-            doc: "Biometric authentication strength tier.".into(),
-        }],
+                    FieldDecl {
+                        name: "biometry".into(),
+                        ty: TypeRef::Named {
+                            name: "BiometricStrength".into(),
+                        },
+                        optional: false,
+                        doc: "Strongest enrolled biometry that this app can use.".into(),
+                    },
+                    FieldDecl {
+                        name: "biometryType".into(),
+                        ty: TypeRef::Named {
+                            name: "BiometryType".into(),
+                        },
+                        optional: true,
+                        doc: "The biometry that `authenticate` asks for, where the system says."
+                            .into(),
+                    },
+                ],
+                doc: "What `authenticate` can ask for.".into(),
+            },
+            ShapeDecl {
+                name: "LocalAuthResult".into(),
+                fields: vec![
+                    FieldDecl {
+                        name: "status".into(),
+                        ty: TypeRef::Named {
+                            name: "LocalAuthStatus".into(),
+                        },
+                        optional: false,
+                        doc: "How the request ended.".into(),
+                    },
+                    FieldDecl {
+                        name: "method".into(),
+                        ty: TypeRef::Named {
+                            name: "LocalAuthMethod".into(),
+                        },
+                        optional: true,
+                        doc: "What the person used, where the system says.".into(),
+                    },
+                ],
+                doc: "The answer to one request.".into(),
+            },
+        ],
+        enums: vec![
+            EnumDecl {
+                name: "BiometricStrength".into(),
+                members: vec!["none".into(), "weak-class2".into(), "strong-class3".into()],
+                doc: "Biometric authentication strength tier.".into(),
+            },
+            EnumDecl {
+                name: "BiometryType".into(),
+                members: vec!["face".into(), "fingerprint".into(), "iris".into()],
+                doc: "What the biometric sensor reads.".into(),
+            },
+            EnumDecl {
+                name: "LocalAuthMethod".into(),
+                members: vec!["biometry".into(), "passcode".into()],
+                doc: "What the person used.".into(),
+            },
+            EnumDecl {
+                name: "LocalAuthStatus".into(),
+                members: vec![
+                    "authenticated".into(),
+                    "cancelled".into(),
+                    "locked-out".into(),
+                    "unavailable".into(),
+                    "failed".into(),
+                ],
+                doc: "How a request ended.".into(),
+            },
+        ],
         slices: vec![SliceDecl {
             name: "core".into(),
             link_unit: "exact_pkg_local_auth_core".into(),
@@ -203,90 +272,36 @@ pub fn schema() -> ModuleSchema {
                 name: "local-auth".into(),
             }],
             contributions: vec![
-                BundleContribution::InfoPlist {
-                    key: "NSFaceIDUsageDescription".into(),
-                    value: "Authenticate to protect sensitive data.".into(),
-                },
                 BundleContribution::AndroidPermission {
                     name: "android.permission.USE_BIOMETRIC".into(),
                 },
+                adapter(Target::Ios, &SWIFT_SOURCES),
+                adapter(Target::Macos, &SWIFT_SOURCES),
+                adapter(Target::Android, &["android/LocalAuth.kt"]),
             ],
             required_config_keys: vec![],
             doc: "Local biometric and passcode authentication.".into(),
         }],
-        providers: vec![ProviderDecl {
-            name: "default".into(),
-            default_for_targets: vec![Target::Ios, Target::Macos, Target::Android, Target::Windows],
-            targets: vec![
-                TargetSupport {
-                    target: Target::Ios,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("LocalAuthentication".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Macos,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("LocalAuthentication".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Android,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("AndroidXBiometricPrompt".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Windows,
-                    supported: true,
-                    min_os: None,
-                    refusal_reason: None,
-                    binding: Some("WindowsHelloUserConsentVerifier".into()),
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Web,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some(
-                        "Use @exact/passkeys for browser user verification.".into(),
-                    ),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Tvos,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("tvOS has no local biometric authentication.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-                TargetSupport {
-                    target: Target::Linux,
-                    supported: false,
-                    min_os: None,
-                    refusal_reason: Some("No uniform Linux biometric prompt API.".into()),
-                    binding: None,
-                    predicates: vec![],
-                    receipt_class: ReceiptClass::Attended,
-                },
-            ],
-            contributions: vec![],
-            required_config_keys: vec![],
-        }],
+        providers: vec![
+            ProviderDecl {
+                name: "default".into(),
+                default_for_targets: vec![Target::Ios, Target::Android],
+                targets: supported(&[Target::Ios, Target::Android]),
+                contributions: vec![BundleContribution::InfoPlist {
+                    key: "NSFaceIDUsageDescription".into(),
+                    value: "Authenticate to protect sensitive data.".into(),
+                }],
+                required_config_keys: vec![],
+            },
+            // A Mac has no Face ID to explain.
+            ProviderDecl {
+                name: "macos".into(),
+                default_for_targets: vec![Target::Macos],
+                targets: supported(&[Target::Macos]),
+                contributions: vec![],
+                required_config_keys: vec![],
+            },
+        ],
         operations: vec![
             OperationDecl {
                 name: "canAuthenticate".into(),
@@ -308,7 +323,7 @@ pub fn schema() -> ModuleSchema {
                 read_only: false,
                 requires_user_activation: false,
                 requires_foreground: false,
-                doc: "Inspect available biometric strength and secret protection support.".into(),
+                doc: "Read what the device can ask for, without asking.".into(),
             },
             OperationDecl {
                 name: "authenticate".into(),
@@ -324,8 +339,10 @@ pub fn schema() -> ModuleSchema {
                     doc: "Localized prompt message explaining why authentication is requested."
                         .into(),
                 }],
-                result: TypeRef::Bool,
-                errors: vec!["UserCancelled".into(), "BiometryLockedOut".into()],
+                result: TypeRef::Named {
+                    name: "LocalAuthResult".into(),
+                },
+                errors: vec![],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "prompt")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Busy,
@@ -338,7 +355,7 @@ pub fn schema() -> ModuleSchema {
                 read_only: false,
                 requires_user_activation: true,
                 requires_foreground: true,
-                doc: "Prompt user for local biometric or passcode verification.".into(),
+                doc: "Ask the person for biometry or the device passcode.".into(),
             },
         ],
         published_values: vec![],
@@ -382,7 +399,7 @@ impl L1Reducer for LocalAuthReducer {
                         request_id: *request_id,
                         result: Ok(json!({
                             "biometry": bio,
-                            "canProtectSecrets": bio == "strong-class3",
+                            "available": true,
                         })),
                     }],
                 )
@@ -398,7 +415,7 @@ impl L1Reducer for LocalAuthReducer {
                     next,
                     vec![ReducerEffect::Reply {
                         request_id: *request_id,
-                        result: Ok(json!(true)),
+                        result: Ok(json!({"status": "authenticated"})),
                     }],
                 )
             }

@@ -1,0 +1,17 @@
+use appIcon, setAppIcon, AppIcon from "@exact/app-icon"
+component App:
+  resource current = appIcon() as shape AppIcon
+  mutation changed as shape AppIcon
+  derive now = changed ?? current
+  action paper:
+    send changed = setAppIcon(icon="paper")
+  action night:
+    send changed = setAppIcon(icon="Night")
+  action own:
+    send changed = setAppIcon()
+  view:
+    column padding=80 gap=20:
+      button "Paper" press=paper testId="paper"
+      button "Night" press=night testId="night"
+      button "Original" press=own testId="own"
+      text (now.available ? (now.icon ?? "original") : "unavailable") testId="icon"

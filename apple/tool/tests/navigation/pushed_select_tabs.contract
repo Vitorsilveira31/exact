@@ -1,0 +1,33 @@
+routes nav:
+  tab home "/"
+  tab settings "/settings"
+
+component App:
+  state voice = "Voice 2"
+  action navigate(url: string):
+    nav = push(nav, url)
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigate=navigate navigationKey=`${top(nav).id}` navigationBack="back" position="absolute" inset=0 display="flex" flex-direction="column":
+      column position="relative" flex=1 min-height=0:
+        for tab in nav.tabs key=tab.name:
+          column role="tabpanel" id=`panel-${tab.name}` position="absolute" inset=0:
+            for entry in tab.stack key=entry.id:
+              column navigationKey=`${entry.id}` position="absolute" inset=0 overflow-y="auto":
+                header:
+                  text entry.name role="heading" aria-level=2
+                list listStyle="grouped" height=200:
+                  section:
+                    label:
+                      text "Voice"
+                      select bind=voice navigationPresentation="push" testId=`voice-${entry.name}`:
+                        option "Voice 1" value="Voice 1"
+                        option "Voice 2" value="Voice 2"
+      row role="tablist" aria-label="Tabs" height=50:
+        button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home") flex=1:
+          image "symbol:mail"
+          text "Home"
+        button role="tab" aria-controls="panel-settings" aria-selected=(nav.tab == "settings") press=pick("settings") flex=1:
+          image "symbol:search"
+          text "Settings"

@@ -51,6 +51,8 @@ mod tests {
         let b = [110., 60., 80., 40.];
         assert!(observe(&mut engine, 3, a, None));
         assert_eq!(displayed(&engine), a);
+        assert!(observe(&mut engine, 3, a, timing()));
+        assert!(!engine.is_active(3, Property::Layout), "a box in its place");
         assert!(observe(&mut engine, 3, b, timing()));
         engine.advance(0.5).unwrap();
         let mid = [60., 40., 60., 30.];
@@ -116,11 +118,11 @@ mod canvas {
                 u32::from_le_bytes(bytes[start + index..start + index + 4].try_into().unwrap())
             };
             assert_eq!(word(4), 1);
-            let flags = word(36);
+            let flags = word(40);
             (
                 word(8),
                 flags,
-                (flags & 2 != 0).then(|| (word(64), f32::from_bits(word(68)))),
+                (flags & 2 != 0).then(|| (word(68), f32::from_bits(word(72)))),
             )
         };
         let (id, flags, curve) = row(session.take_delta().unwrap());

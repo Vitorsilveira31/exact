@@ -5,11 +5,14 @@ use crate::active::events::replace_once;
 use crate::control_emission::{choose, pick};
 use crate::diagnostic::reject_if;
 use crate::events::Template;
-use crate::expr::request_expr;
+use crate::expr::{request_expr, request_refusal};
 use crate::plan::Plan;
 use crate::routes::select_template;
 use exact_plan::{Code, MutationMode, ResourcesId, TypeKind, TypesId};
 
+#[path = "sources_failures.rs"]
+mod failure_reads;
+pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Failures};
 #[path = "sources_pages.rs"]
 mod pages;
 #[path = "sources_platform.rs"]
@@ -25,7 +28,7 @@ pub(crate) use pages::page_helpers;
 pub(crate) use pages::row as paginated_row;
 pub(crate) use platform_sources::{
     guard_sources, guards_read, guards_wait, omit_unread_viewport, platform, platforms,
-    renumber_guards, subscription_only, viewport_placeholder,
+    renumber_guards, steps_in_use, subscription_only, viewport_placeholder,
 };
 use platform_sources::{viewport_size, VIEWPORT_PLACEHOLDER_REFUSAL};
 pub(crate) use topology::paint_guard;
@@ -89,30 +92,71 @@ pub(crate) fn extended(plan: &Plan) -> bool {
         })
         || plan.mutations.iter().any(|m| rich(plan, m.ty))
         || has_pointers(plan)
+        || plan.has_pictures()
+}
+fn holds_record(plan: &Plan, mut ty: TypesId) -> bool {
+    for _ in 0..=64 {
+        let row = plan.type_(ty);
+        match (form(row.kind), row.elem) {
+            (Form::Record, _) => return true,
+            (Form::Option | Form::List, Some(elem)) => ty = elem,
+            _ => break,
+        }
+    }
+    false
 }
 pub(crate) fn has_record(plan: &Plan) -> bool {
-    let record = |mut ty| {
-        for _ in 0..=64 {
-            let row = plan.type_(ty);
-            match (form(row.kind), row.elem) {
-                (Form::Record, _) => return true,
-                (Form::Option | Form::List, Some(elem)) => ty = elem,
-                _ => break,
-            }
-        }
-        false
-    };
     plan.resources
         .iter()
-        .any(|r| !platform(plan, r) && record(r.ty))
-        || plan.mutations.iter().any(|m| record(m.ty))
+        .any(|r| !platform(plan, r) && holds_record(plan, r.ty))
+        || plan.mutations.iter().any(|m| holds_record(plan, m.ty))
 }
 pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -> Checked<String> {
-    // The compiler's private unit receiver commits an effect without a result slot.
-    if path == Some("@local/effects") && plan.type_(ty).kind == TypeKind::Unit {
-        return Ok("null".into());
+    decode_reply(plan, ty, value, path, false, None)
+}
+/// Decode a reply that can hold objects of app.ts. `app` is the script's test for one.
+pub(crate) fn decode_app(
+    plan: &Plan,
+    ty: TypesId,
+    path: &str,
+    app: Option<&str>,
+) -> Checked<String> {
+    if app.is_none() {
+        return decode(plan, ty, "v", Some(path));
     }
-    decode_reply(plan, ty, value, path, false)
+    decode_reply(plan, ty, "v", Some(path), false, app)
+}
+/// `$fields` reads the records of app.ts as a native app does, in the order of their type. Only a
+/// field with a default must be the record's own. JSON has no other fields: a name that every
+/// object inherits, such as `constructor`, is missing from it.
+pub(crate) const APP_FIELDS: &str = "function $fields(value,fields,app){if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return fields.map(([n,decode,kind])=>{const v=app&&kind<2||Object.hasOwn(value,n)?value[n]:undefined;if(!app&&v===undefined&&!kind)throw Error('field `'+n+'` is missing');try{return decode(v)}catch(error){throw Error('field `'+n+'`: '+error.message)}})}";
+
+/// The test for a resource that app.ts answers. A package operation answers with JSON.
+pub(crate) fn app_reply(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<&'static str> {
+    (crate::app_data::esm::resource(plan, row) && plan.module_named(plan.str(row.source)).is_none())
+        .then_some("1")
+}
+
+/// Whether a mutation sends to a function of app.ts.
+pub(crate) fn sends_app(plan: &Plan, mutation: usize) -> bool {
+    let bytes = plan.code_bytes();
+    let answers =
+        |name: &str| plan.facts.app_module.has_source(name) && plan.module_named(name).is_none();
+    let mut ops = exact_plan::bytecode::instructions(&bytes).flatten();
+    ops.any(|op| {
+        op.op == exact_plan::Opcode::Send
+            && op.args[0] as usize == mutation
+            && answers(plan.str(exact_plan::StrId(op.args[1] as u32)))
+    })
+}
+
+/// Whether app.ts can answer a resource or a mutation with a record.
+pub(crate) fn app_records(plan: &Plan) -> bool {
+    plan.resources
+        .iter()
+        .any(|r| app_reply(plan, r).is_some() && holds_record(plan, r.ty))
+        || (plan.mutations.iter().enumerate())
+            .any(|(i, m)| holds_record(plan, m.ty) && sends_app(plan, i))
 }
 fn decode_reply(
     plan: &Plan,
@@ -120,6 +164,7 @@ fn decode_reply(
     value: &str,
     path: Option<&str>,
     page: bool,
+    app: Option<&str>,
 ) -> Checked<String> {
     fn at(
         plan: &Plan,
@@ -129,11 +174,12 @@ fn decode_reply(
         depth: usize,
         strict: bool,
         page: bool,
+        app: Option<&str>,
     ) -> Checked<String> {
         reject_if(depth > 64, "a shape nests deeper than 64")?;
         let row = plan.type_(ty);
         let child =
-            |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, strict, page);
+            |ty, v: &str, path: Option<&str>| at(plan, ty, v, path, depth + 1, strict, page, app);
         let decoded = match form(row.kind) {
             Form::Scalar("string") if !row.fields.is_empty() => {
                 let words = crate::resource::comma(
@@ -183,15 +229,17 @@ fn decode_reply(
             Form::Record => {
                 let structured =
                     transactional(plan) || plan.facts.development || crate::routes::enabled(plan);
-                if !strict && row.fields.is_empty() {
+                if app.is_none() && !strict && row.fields.is_empty() {
                     return Ok(if structured {
-                        format!("(v=>{{if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+(Array.isArray(v)?'an array':v===null?'null':typeof v));return []}})({value})")
+                        const EMPTY: &str = "(value=>{if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return []})";
+                        format!("{}({value})", engine_words(plan, EMPTY.into()))
                     } else {
                         format!("record({value},[])")
                     });
                 }
                 let input = value;
-                let has_defaults = row.fields.iter().any(|id| plan.default_for(id).is_some());
+                let has_defaults =
+                    app.is_none() && row.fields.iter().any(|id| plan.default_for(id).is_some());
                 let value = if has_defaults { "v" } else { input };
                 let mut defaults = String::new();
                 let fields = row
@@ -202,14 +250,19 @@ fn decode_reply(
                         let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
                         let name = quote(plan.str(f.name));
                         let decode = child(f.ty, "v", field.as_deref())?;
-                        let param = if let Some(row) = plan.default_for(id) {
+                        let default = plan.default_for(id);
+                        let param = if let Some(row) = default {
                             let literal = plan.default_value(row).ok_or("invalid field default")?;
                             defaults.push_str(&format!("[{name}]:undefined,"));
                             format!("(v={})", self::value(&literal)?)
                         } else {
                             "v".into()
                         };
-                        Ok(if strict {
+                        Ok(if app.is_some() {
+                            let optional = plan.type_(f.ty).kind == TypeKind::Option;
+                            let kind = if default.is_some() { 2 } else { optional as u8 };
+                            format!("[{name},{param}=>{decode},{kind}]")
+                        } else if strict {
                             let optional = plan.type_(f.ty).kind == TypeKind::Option;
                             format!("[{name},{param}=>{decode},{optional}]")
                         } else if structured {
@@ -220,7 +273,14 @@ fn decode_reply(
                     })
                     .collect::<Checked<Vec<_>>>()?
                     .join(",");
-                let record = if page {
+                let record = if let Some(app) = app {
+                    let record = format!("$fields({value},[{fields}],{app})");
+                    if page {
+                        format!("(charge({}),{record})", row.fields.len)
+                    } else {
+                        record
+                    }
+                } else if page {
                     format!("(charge({}),$record({value},[{fields}]))", row.fields.len)
                 } else if strict {
                     format!("$record({value},[{fields}])")
@@ -258,6 +318,7 @@ fn decode_reply(
         0,
         extended(plan),
         page,
+        app,
     )
 }
 pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> String {
@@ -268,19 +329,13 @@ pub(crate) fn selected(plan: &Plan, pointer: exact_plan::StrId, value: &str) -> 
         format!("$pointer({value},{})", quote(pointer))
     }
 }
-const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',number:'a number',string:'a string',object:'an object'})[typeof v]}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
+const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)?'an array':({boolean:'a bool',object:'an object',undefined:'undefined'})[typeof v]||'a '+typeof v}function $scalar(v,t){if(typeof v!==t)throw Error('expected '+({boolean:'a bool',number:'a number',string:'a string'})[t]+', got '+$kind(v));if(t==='number'&&!Number.isFinite(v))throw Error('a number out of range');return v}function $array(v){if(!Array.isArray(v))throw Error('expected an array, got '+$kind(v));return v}function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
+const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
 pub(crate) fn helpers(plan: &Plan) -> String {
-    let decode = if has_pointers(plan) {
-        HELPERS
-    } else {
-        HELPERS.split_once("function $pointer").unwrap().0
-    };
-    if request_helpers(plan) {
-        format!("{decode}{REQUEST_HELPERS}")
-    } else {
-        decode.into()
-    }
+    let pointer = pick(has_pointers(plan), POINTER);
+    let requests = pick(request_helpers(plan), REQUEST_HELPERS);
+    format!("{HELPERS}{pointer}{requests}")
 }
 
 const APPLY_FAILURE: &str = "apply({failure:['error',turn.error.message,'']})();";
@@ -441,6 +496,12 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
             .any(|row| !bypasses_request(plan, row));
     let admission = pick(requests, "if(!r.isConnected)return 'OwnerGone';");
     let mut runtime = replace_once(template, "/*resource.mount*/", admission)?;
+    if template.contains("/*request.decode*/") {
+        runtime.patch(
+            "['shape',source+': '+",
+            &format!("['shape',source+': {}'+", misfit(plan)),
+        )?;
+    }
     if plan.fetches.is_empty() || !failures(plan).payload {
         return Ok(runtime);
     }
@@ -474,46 +535,12 @@ pub(crate) fn request_mount(template: &str, plan: &Plan) -> Checked<String> {
         }
         runtime.push_str("};\n");
     }
-    let failure = include_str!("http-failure.js");
-    runtime.push_str(&select_template(failure, "refusal", fallback));
+    let paths = (plan.refusals.iter()).any(|row| plan.str(row.field).starts_with('/'));
+    // The decoders already carry the reader when a source selects its answer with `pointer`.
+    runtime.push_if(paths && !has_pointers(plan), POINTER);
+    let failure = select_template(include_str!("http-failure.js"), "refusal-path", paths);
+    runtime.push_str(&select_template(&failure, "refusal", fallback));
     Ok(runtime)
-}
-
-#[derive(Default)]
-pub(crate) struct Failures {
-    payload: bool,
-    head: std::collections::BTreeSet<usize>,
-    /// Resources that `current` reads.
-    pub(crate) current: std::collections::BTreeSet<usize>,
-    tail: std::collections::BTreeSet<usize>,
-}
-
-// A status check observes a failure without requesting its payload.
-// Initial requests and later pages have independent observers.
-pub(crate) fn failures<'a>(plan: &'a Plan) -> &'a Failures {
-    use exact_plan::Opcode::*;
-    plan.facts.failures.get_or_init(|| {
-        let mut readers = Failures {
-            payload: !plan.mutation_failures.is_empty() || plan.reads_local_failure(),
-            ..Default::default()
-        };
-        plan.each_code(&mut |body| {
-            for op in exact_plan::bytecode::instructions(&plan.code_at(body)).flatten() {
-                readers.payload |= matches!(
-                    op.op,
-                    FailureResource | FailureMoreResource | FailureMutation
-                );
-                let set = match op.op {
-                    FailedResource | FailureResource => &mut readers.head,
-                    CurrentResource => &mut readers.current,
-                    FailedMoreResource | FailureMoreResource => &mut readers.tail,
-                    _ => continue,
-                };
-                set.insert(op.args[0] as usize);
-            }
-        });
-        readers
-    })
 }
 
 fn replace_section(runtime: &mut String, from: &str, to: &str, body: &str) -> Checked<()> {
@@ -537,7 +564,7 @@ fn scalar_gate_rows(plan: &Plan, runtime: impl Into<String>) -> Checked<String> 
         transition.push_str("if(r.platform){platformGate(r,false);changed=true;continue;}");
         request.push_str("if(r.platform){platformGate(r,forced.has(index));return;}");
     }
-    if plan.facts.worlds.enabled() {
+    if plan.facts.worlds.reads_records() {
         transition.push_str("if(r.world)continue;");
         request.push_str("if(r.world)return;");
     }
@@ -602,7 +629,7 @@ pub(crate) fn wire(
         && (retry_turn(plan) || context)
         && !keyed(plan)
         && !crate::app_data::esm::enabled(plan)
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !bare;
     let inputs = context || !plan.resource_pages.is_empty();
     if keyed(plan) {
@@ -631,10 +658,7 @@ pub(crate) fn wire(
         } else if plan.resources.iter().any(|row| {
             row.each.is_empty()
                 && !crate::app_data::esm::resource(plan, row)
-                && row
-                    .args
-                    .iter()
-                    .any(|arg| crate::active::depends(plan, plan.arg(arg).expr))
+                && (row.args.iter()).any(|arg| changes(plan, plan.arg(arg).expr))
         }) {
             // A changed prop can resolve to the same request. Keep its ticket
             // until delivery unless the owner requested a fresh read.
@@ -645,6 +669,9 @@ pub(crate) fn wire(
                 "{row.signature=signature;return index;}"
             );
             gates.before(update, reuse)?;
+        }
+        if (plan.resources.iter()).any(|r| !r.each.is_empty() && r.gate.len == 2) {
+            gates = gates.replace("f.gate(item)", "f.gate(item,row)");
         }
         replace_section(&mut runtime, head, GATES_END, &gates)?;
     } else if !bare {
@@ -665,6 +692,9 @@ pub(crate) fn wire(
             app,
             crate::admission::auth::declared(plan),
         )?;
+        if app {
+            runtime.patch("/*misfit*/", misfit(plan))?;
+        }
     } else if context {
         runtime.push_str(pages::SCALAR);
     }
@@ -754,16 +784,21 @@ pub(crate) fn wire(
         let args = args.collect::<Checked<Vec<_>>>()?.join(",");
         asked += &format!("{id}:()=>[{args}],");
     }
+    runtime = crate::live_replies::reopen(plan, runtime)?;
     if !asked.is_empty() {
         let current = crate::live_replies::current(plan).replace("/*asked*/", &asked);
-        runtime = runtime.replace("prepared=view()", "$settled();prepared=view()");
         runtime += &crate::events::compact_script(&current);
     }
+    if shares_answers(plan) {
+        runtime = share_answers(plan, runtime, !asked.is_empty())?;
+    }
+    runtime = before_scenes(plan, runtime, !asked.is_empty())?;
+    runtime = hear_resets(plan, runtime)?;
     if !extended {
         if !has_record(plan) {
             replace_section(&mut runtime, "function field(", "function snapshot(", "")?;
         }
-        return Ok(runtime);
+        return Ok(engine_words(plan, runtime));
     }
     replace_section(&mut runtime, "function scalar(", "function snapshot(", "")?;
     if has_pointers(plan) {
@@ -772,6 +807,124 @@ pub(crate) fn wire(
             "row.decode(entry.mutation===undefined||!sourcePointers[entry.source]?parsed:$pointer(parsed,sourcePointers[entry.source]))",
         )?;
     }
+    Ok(runtime)
+}
+
+/// The resources whose answer resource `index` can start from. An event belongs to the connection
+/// that delivered it, so no stream gives or takes one.
+fn answer_peers<'a>(plan: &'a Plan, index: usize) -> impl Iterator<Item = usize> + 'a {
+    let streams = |id: usize| plan.facts.replies.streams(plan.resources[id].name);
+    let peers = plan.answer_peers(index);
+    peers.filter(move |&peer| !streams(index) && !streams(peer))
+}
+
+pub(crate) fn shares_answers(plan: &Plan) -> bool {
+    (0..plan.resources.len()).any(|index| answer_peers(plan, index).next().is_some())
+}
+
+/// Whether a sign-out must keep the answers before it from other resources. A login change, a
+/// reset of the router and a sign-out in another window can each be one.
+pub(crate) fn drops_answers(plan: &Plan) -> bool {
+    shares_answers(plan)
+        && (crate::admission::auth::declared(plan)
+            || !plan.route_guards.is_empty()
+            || plan.router.is_some() && crate::routes::operations(plan).reset)
+}
+
+/// Let a page drop its answers when another tab calls `reset`, since they can be the last person's.
+/// The other tab may still tell its server of the sign-out. An answer that is asked for now is
+/// therefore not stored, and the fence asks for the sources of the guards (`note_answers`).
+fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
+    let (mut first, guards) = (String::new(), guard_sources(plan));
+    for (index, row) in plan.resources.iter().enumerate() {
+        let other =
+            exact_plan::host_owned_source(plan.str(row.source)) || guards.contains(&(index as u32));
+        if !other && !platform(plan, row) && !crate::world::resource(plan, row) {
+            first += &format!("{index}:{},", resource(plan, &family_member(plan, row)?)?);
+        }
+    }
+    if first.is_empty() || plan.facts.route_options.fresh.is_none() {
+        return Ok(runtime);
+    }
+    let source = include_str!("reset-answers.js").replace("/*first*/", &first);
+    let source = source.replace("/*gates*/", gate_call(&runtime));
+    let source = select_template(&source, "drops", drops_answers(plan));
+    // The first accepted turn has shown the answers that the page started from.
+    runtime.after(
+        "function release(){",
+        "if(!$started){$started=true;queueMicrotask($hearReset);}",
+    )?;
+    Ok(runtime + &crate::events::compact_script(&source))
+}
+
+/// The call that asks what the turn needs.
+pub(crate) fn gate_call(runtime: &str) -> &'static str {
+    choose(
+        runtime.contains("routeGates();"),
+        "routeGates();",
+        "gates();",
+    )
+}
+
+/// Before a scene, share the answers that the gates of its turn asked for and settle `current`.
+/// A repaint after a refused turn restores its rows and has no answer to share.
+fn before_scenes(plan: &Plan, runtime: String, current: bool) -> Checked<String> {
+    let settle = pick(current, "$settled();");
+    let share = pick(shares_answers(plan), "$shareAnswers();");
+    if settle.is_empty() && share.is_empty() {
+        return Ok(runtime);
+    }
+    let gates = gate_call(&runtime);
+    let others = |text: &str| {
+        text.replace(
+            &format!("{gates}prepared=view()"),
+            &format!("{gates}{share}prepared=view()"),
+        )
+        .replace("prepared=view()", &format!("{settle}prepared=view()"))
+    };
+    let turn = "function turn(body";
+    let scene = crate::leaf_updates::scene(plan);
+    let (before, body) = runtime.split_once(turn).ok_or("The page has no turn")?;
+    let (gated, after) = (body.split_once(scene)).ok_or("The turn prepares no scene")?;
+    Ok(format!(
+        "{}{turn}{}{share}{settle}{scene}{}",
+        others(before),
+        others(gated),
+        others(after)
+    ))
+}
+
+/// Let a changed resource start from the answer of another that calls the same function.
+fn share_answers(plan: &Plan, mut runtime: String, current: bool) -> Checked<String> {
+    let gates = gate_call(&runtime);
+    let mut peers = String::new();
+    let mut fixed = String::new();
+    // Every other page asks again when arguments change, so its rows keep them.
+    let unkept = !keyed(plan) && plan.resource_pages.is_empty() && !crate::routes::enabled(plan);
+    for (index, row) in plan.resources.iter().enumerate() {
+        let of = answer_peers(plan, index).map(|peer| peer.to_string());
+        let of = of.collect::<Vec<_>>().join(",");
+        if of.is_empty() {
+            continue;
+        }
+        peers += &format!("{index}:[{of}],");
+        if unkept && !crate::app_data::esm::resource(plan, row) {
+            fixed += &format!("{index}:()=>[{}],", arguments(plan, row)?);
+        }
+    }
+    runtime.patch("resources:resources.map(", "resources:$held=$hold().map(")?;
+    let source = include_str!("shared-answers.js");
+    let source = select_template(source, "current", current);
+    let source = select_template(&source, "esm", crate::app_data::esm::enabled(plan));
+    let source = select_template(&source, "fixed", !fixed.is_empty());
+    let source = select_template(&source, "keyed", keyed(plan));
+    let source = select_template(&source, "stream", crate::live_replies::reads_current(plan));
+    let source = select_template(&source, "drops", drops_answers(plan));
+    let source = source
+        .replace("/*peers*/", &peers)
+        .replace("/*fixed-args*/", &fixed)
+        .replace("/*gates*/", gates);
+    runtime += &crate::events::compact_script(&source);
     Ok(runtime)
 }
 
@@ -980,9 +1133,19 @@ pub(crate) fn gates(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<Vec<
         .collect()
 }
 
+/// Why the web cannot read this resource.
+pub(crate) fn refusal(plan: &Plan, row: &exact_plan::ResourcesRow) -> Option<String> {
+    let admitted = resource(plan, row).and_then(|_| identified(plan, row));
+    admitted.err().or_else(|| {
+        row.args
+            .iter()
+            .find_map(|a| request_refusal(plan, plan.arg(a).expr))
+    })
+}
+
 /// Outside a route's existing input mechanism, changing request arguments
 /// still needs an input identity; immutable state is a constant argument here.
-pub(crate) fn arguments(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+fn identified(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<()> {
     if plan.resource_pages.is_empty() && !crate::routes::enabled(plan) && !keyed(plan) {
         let written = crate::active::writable(plan);
         for arg in row.args.iter() {
@@ -994,6 +1157,11 @@ pub(crate) fn arguments(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             }
         }
     }
+    Ok(())
+}
+
+pub(crate) fn arguments(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    identified(plan, row)?;
     row.args
         .iter()
         .map(|a| request_expr(plan, plan.arg(a).expr))
@@ -1050,19 +1218,25 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             if !plan.resource_pages.is_empty() || row.args.is_empty() {
                 return false;
             }
-            let local = plan
-                .module_named(plan.str(row.source))
-                .is_some_and(|m| plan.str(m.package).starts_with("local/"));
-            // A routed session already compares each request. A router that emits no
-            // session leaves a local read to its own argument signature.
-            if plan.router.is_some() && (!local || crate::routes::enabled(plan)) {
+            let package = plan.module_named(plan.str(row.source)).is_some();
+            // A routed session already compares each request. A page that emits no
+            // session leaves a read to its own argument signature.
+            let session = crate::routes::enabled(plan) || !package && plan.facts.development;
+            if plan.router.is_some() && session {
                 return false;
             }
-            if local {
+            if package {
                 return row
                     .args
                     .iter()
                     .any(|arg| !crate::bindings::settled(plan, plan.arg(arg).expr, None));
+            }
+            // A stream also follows what other resources and mutations answer.
+            if plan.facts.replies.streams(row.name)
+                && !(row.args.iter())
+                    .all(|arg| crate::bindings::settled(plan, plan.arg(arg).expr, None))
+            {
+                return true;
             }
             let Some(fetch) = plan.fetch_named(plan.str(row.source)) else {
                 return false;
@@ -1072,11 +1246,19 @@ pub(crate) fn keyed(plan: &Plan) -> bool {
             let literal_url = !carried(plan, fetch) && plan.str(fetch.body).is_empty();
             row.args.iter().any(|arg| {
                 let code = plan.arg(arg).expr;
-                crate::active::depends(plan, code)
-                    || literal_url && crate::active::reads_state(plan, code)
+                changes(plan, code)
+                    || literal_url
+                        && !crate::active::access(plan, code, exact_plan::Opcode::LoadSlot)
+                            .is_empty()
             })
         })
     })
+}
+
+/// Whether an argument can change with a state or with what another resource answers.
+fn changes(plan: &Plan, code: exact_plan::Code) -> bool {
+    crate::active::depends(plan, code)
+        || plan.any_instruction(vec![code], |i| crate::active::reads_request_state(i.op))
 }
 
 pub(crate) fn family_member(
@@ -1094,6 +1276,9 @@ pub(crate) fn family_member(
     Ok(member)
 }
 
+/// `admission` refuses such a resource at its line, as `plan:resource`.
+pub(crate) const UNDECLARED: &str = "resource needs a declared source";
+
 pub(crate) fn fetch_index(plan: &Plan, name: &str) -> Option<usize> {
     plan.fetches
         .iter()
@@ -1104,14 +1289,22 @@ fn request_context(row: &exact_plan::ResourcesRow) -> String {
     crate::control_emission::optional(row.context != 0, || format!("context:{},", row.context))
 }
 
+/// What a reply holds. A stream can start as `none`, which its events never are.
+fn event_type(plan: &Plan, row: &exact_plan::ResourcesRow, source: usize) -> exact_plan::TypesId {
+    if plan.facts.replies.streams(row.name) {
+        plan.source(plan.fetches[source].source).ty
+    } else {
+        row.ty
+    }
+}
+
 pub(crate) fn scalar_row(
     plan: &Plan,
     row: &exact_plan::ResourcesRow,
     direct: bool,
 ) -> Checked<String> {
     let initial = resource(plan, row)?;
-    let source =
-        fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+    let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
     let args = arguments(plan, row)?;
     let request = if !plan.resource_pages.is_empty() {
         format!("inputs:()=>[{args}],request:args=>pageRequest({source},args)")
@@ -1135,11 +1328,7 @@ pub(crate) fn scalar_row(
         crate::mutation::resource_gate(&gates, &initial),
         decode(
             plan,
-            if plan.facts.replies.socket(row.name) {
-                plan.source(plan.fetches[source].source).ty
-            } else {
-                row.ty
-            },
+            event_type(plan, row, source),
             &selected(plan, plan.fetches[source].pointer, "v"),
             Some(plan.str(row.name)),
         )?,
@@ -1160,6 +1349,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
         "[[\"\",undefined]]".into()
     };
     let initial = resource(plan, &member)?;
+    let mut ty = member.ty;
     let (args, carrier, input, origin) = if crate::modules::resource(plan, row) {
         (
             arguments(plan, row)?,
@@ -1178,14 +1368,16 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             String::new(),
         )
     } else {
-        let source =
-            fetch_index(plan, plan.str(row.source)).ok_or("resource needs a declared source")?;
+        let source = fetch_index(plan, plan.str(row.source)).ok_or(UNDECLARED)?;
         if plan.fetches[source].params.len != row.args.len {
             return Err("resource source argument count".into());
         }
         let args = arguments(plan, row)?;
         let request = choose(plan.resource_pages.is_empty(), "requestFor", "pageRequest");
         let context = request_context(row);
+        if row.each.is_empty() {
+            ty = event_type(plan, row, source);
+        }
         (
             args,
             format!("{context}request:args=>{request}({source},args)"),
@@ -1193,16 +1385,18 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             format!(",origin:{}", quote(plan.str(plan.fetches[source].origin))),
         )
     };
-    let gate = crate::mutation::keyed_gate(&gates(plan, row)?);
+    let gate = crate::mutation::keyed_gate(&gates(plan, row)?, !row.each.is_empty());
     Ok(format!(
         "{{each:{},entries:()=>{entries},members:[],initial:()=>{initial},value:{},pending:false,failed:false,failure:null,gate:{gate},args:p0=>[{args}],{carrier},decode:v=>{},source:{}{origin}}}",
         !row.each.is_empty(),
         choose(row.each.is_empty(), initial.as_str(), "[]"),
-        decode(
+        decode_reply(
             plan,
-            member.ty,
+            ty,
             &input,
-            Some(plan.str(row.name))
+            Some(plan.str(row.name)),
+            false,
+            app_reply(plan, row),
         )?,
         quote(plan.str(row.source))
     ))

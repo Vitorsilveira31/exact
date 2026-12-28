@@ -93,7 +93,7 @@ final class KeyboardDismissalTest {
     }
 
     private void layOut(int keyboard, Object animation, int height, float offset) {
-        GeometryProjectionTestKt.layOutForKeyboard(scene, keyboard, animation, () -> {
+        FieldGeometryTestKt.layOutForKeyboard(scene, keyboard, animation, () -> {
             list.setHeight(height);
             list.setScrollY(offset);
         });

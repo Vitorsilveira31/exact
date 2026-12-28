@@ -20,7 +20,7 @@ fn fixture(run: &str, rows: usize, images: bool) -> Result<PathBuf> {
     let dir = root().join(format!("target/native-callbacks/{run}/{rows}-{images}"));
     let mut source = include_str!("navigation/native_callbacks.contract").to_owned();
     if images {
-        source += "      image \"symbol:star\" width=16 height=16\n";
+        source += "      image \"symbol:star\" alt=\"\" width=16 height=16\n";
     }
     source += &format!("      for i in range({rows}) key=i\n        text `retained ${{i}}`\n");
     let path = write_fixture(dir, &source)?;

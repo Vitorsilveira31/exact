@@ -13,70 +13,29 @@ internal class SceneNodes<K, V>(capacity: Int) : HashMap<K, V>(capacity) {
     val clipRadii = FloatArray(8)
 }
 
-// A paragraph paints its runs as part of its own label, before the child clip.
-private val SceneNode.hasPaintedChildren: Boolean
-    get() = kind != KIND_TEXT && children.isNotEmpty()
-
 private val SceneNode.roundedClip: Boolean
     get() = clipEnabled && (radiusTL > 0f || radiusTR > 0f || radiusBR > 0f || radiusBL > 0f)
 
-private fun FloatArray.outerRadii(n: SceneNode) {
-    fill(n.radiusTL, 0, 2)
-    fill(n.radiusTR, 2, 4)
-    fill(n.radiusBR, 4, 6)
-    fill(n.radiusBL, 6, 8)
-}
-
-// Visit the padding edge and, when Android shrinks an inset corner, the outer edge too.
-// The visitor consumes the scene's scratch radii before the next edge overwrites them.
-private inline fun SceneState.clipEdges(
-    n: SceneNode, h: Float, visit: (Float, Float, Float, Float, FloatArray) -> Unit,
-) {
-    val r = (nodes as SceneNodes).clipRadii
-    r.outerRadii(n)
-    val inset = n.borderLeft > 0f || n.borderTop > 0f || n.borderRight > 0f || n.borderBottom > 0f
-    if (inset) insetRadii(r, n.shownWidth, h, n.borderTop, n.borderRight, n.borderBottom, n.borderLeft)
-    val outer = inset && !radiiFit(r, n.shownClipW, n.shownClipH)
-    visit(n.clipX, n.clipY, n.shownClipW, n.shownClipH, r)
-    if (outer) {
-        r.outerRadii(n)
-        visit(0f, 0f, n.shownWidth, h, r)
-    }
+/** The corners of the padding edge, in the scratch buffer of the scene. */
+private fun SceneState.clipRadii(n: SceneNode, h: Float) = (nodes as SceneNodes).clipRadii.also {
+    n.radii(it)
+    insetRadii(it, n.shownWidth, h, n.borderTop, n.borderRight, n.borderBottom, n.borderLeft)
 }
 
 internal fun SceneState.outsideRoundedClip(n: SceneNode, x: Float, y: Float, h: Float): Boolean {
-    if (!n.roundedClip || !n.hasPaintedChildren) return false
-    clipEdges(n, h) { left, top, w, height, r ->
-        val u = x - left
-        val v = y - top
-        if (w <= 0f || height <= 0f || u < 0f || u > w || v < 0f || v > height) return true
-        // addRoundRect squares a corner with either radius zero, then fits the remaining arcs.
-        for (i in 0..6 step 2) {
-            if (r[i] == 0f || r[i + 1] == 0f) {
-                r[i] = 0f
-                r[i + 1] = 0f
-            }
-        }
-        insetRadii(r, w, height, 0f, 0f, 0f, 0f)
-        for (i in 0..6 step 2) {
-            val dx = if (i == 0 || i == 6) u else w - u
-            val dy = if (i < 4) v else height - v
-            if (dx < r[i] && dy < r[i + 1]) {
-                val a = 1f - dx / r[i]
-                val b = 1f - dy / r[i + 1]
-                if (a * a + b * b > 1f) return true
-            }
-        }
-    }
-    return false
+    if (!n.roundedClip || n.children.isEmpty()) return false
+    val u = x - n.clipX
+    val v = y - n.clipY
+    if (n.shownClipW <= 0f || n.shownClipH <= 0f || u < 0f || u > n.shownClipW || v < 0f || v > n.shownClipH) return true
+    return pointOutsideClosedRoundedCorners(u, v, n.shownClipW, n.shownClipH, clipRadii(n, h))
 }
 
 // The transform follows the content. Its clip stays in screen pixels when the content scrolls.
 internal class ClipMatrix(parent: Matrix) : Matrix(parent) {
     private var clip: Region? = (parent as? ClipMatrix)?.clip
 
-    private inline fun Region.intersectPath(density: Float, draw: Path.() -> Unit): Region {
-        val path = Path().apply(draw)
+    private inline fun Region.intersectPath(density: Float, draw: BoxPath.() -> Unit): Region {
+        val path = BoxPath().apply(draw)
         path.transform(Matrix(this@ClipMatrix).apply { postScale(density, density) })
         return Region().apply { setPath(path, this@intersectPath) }
     }
@@ -85,7 +44,7 @@ internal class ClipMatrix(parent: Matrix) : Matrix(parent) {
         scene: SceneState, n: SceneNode, h: Float, density: Float,
         left: Int, top: Int, right: Int, bottom: Int,
     ) {
-        if (!n.hasPaintedChildren || !n.isScrollable && !n.clipEnabled) return
+        if (n.children.isEmpty() || !n.isScrollable && !n.clipEnabled) return
         if (!n.roundedClip) {
             val parent = clip ?: return
             clip = parent.intersectPath(density) {
@@ -94,13 +53,9 @@ internal class ClipMatrix(parent: Matrix) : Matrix(parent) {
             }
             return
         }
-        var visible = clip ?: Region(left, top, right, bottom)
-        scene.clipEdges(n, h) { x, y, w, height, radii ->
-            visible = visible.intersectPath(density) {
-                addRoundRect(x, y, x + w, y + height, radii, Path.Direction.CW)
-            }
+        clip = (clip ?: Region(left, top, right, bottom)).intersectPath(density) {
+            setInnerBox(n.clipX, n.clipY, n.clipX + n.shownClipW, n.clipY + n.shownClipH, scene.clipRadii(n, h))
         }
-        clip = visible
     }
 
     fun mapVisible(box: RectF, density: Float) {

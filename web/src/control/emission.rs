@@ -109,6 +109,11 @@ pub(crate) const CONTROL: &str = if AUDIT {
     "e.target.type==='checkbox'?e.target.checked:e.target.type==='range'?Number(e.target.value):e.target.value"
 };
 
+/// Ends a composition where the browser sends no `compositionend`. Only a field that hears
+/// the start tells the app.
+pub(crate) const LOST_END: &str =
+    "if(n._starts)n._composition?.end({data:'',stopPropagation(){}});else n._composition=null";
+
 pub(crate) fn owned(template: &str) -> Cow<'_, str> {
     if !AUDIT {
         return template.into();
@@ -151,6 +156,9 @@ row_hooks! {
     hold: String = String::new(),
     attrs: String = String::new(),
     artwork: &'static str = "",
+    /// The page has an element that the browser fills, which its empty row must not empty.
+    filled: bool = false,
+    block_handles: bool = false,
     record: String = String::new(),
     binding: String = String::new(),
     rebind: Option<String> = None,
@@ -165,23 +173,55 @@ row_hooks! {
     client_shell: bool = false,
     menu_pointer: bool = false,
     character: bool = false,
+    primary: bool = false,
+    /// The other fields of a pointer event that only an app that reads them has.
+    pointer_fields: String = String::new(),
+    /// A pointer action reads `isPrimary`.
+    every_pointer: bool = false,
+    /// An element that is no field hears `paste`.
+    paste_outside: bool = false,
+    paste_html: bool = false,
+    drag_record: bool = false,
+    drop_tokens: crate::events::drops::DropTokens = Default::default(),
+    hover_record: bool = false,
     /// Delivers the document's early media events, where no log of early presses does.
     early_media: String = String::new(),
     layout_pan: bool = false,
+    inert: crate::control::Inert = Default::default(),
+    popover_toggles: bool = false,
+    /// A row hears its swipe actions open and close.
+    swipe_toggles: bool = false,
+    /// A layout pan starts only near one side of its box.
+    pan_start: bool = false,
+    /// A condition turns a layout pan on and off.
+    pan_switch: bool = false,
     fieldset: bool = false,
     source_selection: bool = false,
+    /// A styled editor has a `select`.
+    formats: bool = false,
+    /// A `select multiple` has a `change`.
+    choices: bool = false,
+    /// A field sends the presses on its atoms.
+    field_press: bool = false,
+    /// A text that reports its selection can draw tables.
+    tables: bool = false,
+    /// A field gives ranges that a later edit takes back.
+    ranges: bool = false,
     retain_events: bool = false,
     control_dispatch: Option<bool> = None,
     window_rows: bool = false,
     window_items: bool = false,
     window_reach: bool = false,
+    window_across: bool = false,
     window_measured_reach: (bool, bool) = (false, false),
     window_scroll: bool = false,
-    /// Hears the document for a page that the window scrolls.
-    page_events: String = String::new(),
+    /// Hears the document for what the window scrolls, and which elements that is.
+    page_events: Option<(String, String)> = None,
     after_scroll: bool = false,
     window_margin: (bool, Option<crate::events::reach::EdgeMargin>) = (false, None),
     contained_reach: bool = true,
+    /// An element can leave a copy among the children of its parent.
+    exits: bool = false,
     row_input: bool = true,
     file_input: bool = false,
     unbound_multi_input: bool = false,
@@ -198,6 +238,8 @@ row_hooks! {
     /// The page has a select. It chooses among all its options as its value is written, so an
     /// option leaves at once.
     select: bool = false,
+    /// The page has an `optgroup`, which takes its options out of the select with it.
+    option_groups: bool = false,
     /// Page contains admitted native views that forward events by name into handlers.
     native_views: bool = false,
     after_patch: &'static str = "",
@@ -224,12 +266,18 @@ impl RowHooks {
     /// What the walk does with an element that has no row.
     pub(crate) fn remove(&self) -> String {
         let now = self.remove_now();
-        match (self.holds_leaving, self.select) {
+        let remove = match (self.holds_leaving, self.select) {
             (false, _) => now,
             (true, false) => "gone.set(node,parent);".into(),
             (true, true) => {
-                format!("if(node.localName==='option'){now}else gone.set(node,parent);")
+                let choice = pick(self.option_groups, "||node.localName==='optgroup'");
+                format!("if(node.localName==='option'{choice}){now}else gone.set(node,parent);")
             }
+        };
+        if self.block_handles {
+            format!("if(!node._blockHandle){remove}")
+        } else {
+            remove
         }
     }
 
@@ -256,6 +304,10 @@ impl RowHooks {
                 ("hold", &self.hold),
                 ("attrs", &self.attrs),
                 ("artwork", self.artwork),
+                (
+                    "filled",
+                    pick(self.filled, "else if(row.tag==='selectedcontent'){}"),
+                ),
                 ("record", &self.record),
                 (
                     "native-view",

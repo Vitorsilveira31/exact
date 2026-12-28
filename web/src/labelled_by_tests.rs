@@ -1167,3 +1167,61 @@ component Title:
         );
     }
 }
+
+#[test]
+fn an_id_with_a_space_is_refused_in_every_form_of_a_row() {
+    let field = "component Field(id: string, label: string):\n  view:\n    column:\n      text label id=id\n      input aria-labelledby=id\n";
+    let inline = "column:\n          text name id=name\n          input aria-labelledby=name";
+    let shared = "Field(id=name, label=name)";
+    let rows = |row: &str| {
+        format!(
+            "component App:\n  state names = [\"FIRST\", \"other\"]\n  action go:\n    names = [\"other\"]\n  view:\n    column:\n      button \"Go\" press=go\n      for name in names key=name:\n        {row}\n{field}"
+        )
+    };
+    let forms = [
+        rows(inline),
+        rows(shared),
+        format!("component App:\n  view:\n    column:\n      Field(id=\"FIRST\", label=\"One\")\n      Field(id=\"other\", label=\"Two\")\n{field}"),
+        "component App:\n  view:\n    column:\n      text \"One\" id=\"FIRST\"\n      input aria-labelledby=\"FIRST\"\n      text \"Two\" id=\"other\"\n      input aria-labelledby=\"other\"\n".into(),
+    ];
+    for source in &forms {
+        let (_temp, mut build) = fixture(&source.replace("FIRST", "first"));
+        for development in [false, true] {
+            build.development = development;
+            let site = prepare(&build).unwrap();
+            let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+            for id in ["first", "other"] {
+                assert!(html.contains(&format!(" id=\"{id}\"")), "{html}");
+                assert!(
+                    html.contains(&format!(" aria-labelledby=\"{id}\"")),
+                    "{html}"
+                );
+            }
+        }
+        let (_temp, mut build) = fixture(&source.replace("FIRST", "two words"));
+        for development in [false, true] {
+            build.development = development;
+            crate::regressions_tests::refused(&build, "such as \"two-words\"");
+        }
+    }
+    // The words of a list that is nobody's id still name one element each.
+    let both = "component App:\n  view:\n    column:\n      text \"One\" id=\"two\"\n      text \"Two\" id=\"words\"\n      input aria-labelledby=\"two words\"\n";
+    let (_temp, build) = fixture(both);
+    prepare(&build).unwrap();
+}
+
+#[test]
+fn repeated_alert_actions_do_not_need_scoped_ids() {
+    let source = r#"component App:
+  state name = ""
+  view:
+    column:
+      for x in ["a", "b"] key=x:
+        dialog role="alertdialog" aria-label="Rename":
+          input bind=name aria-label="Name"
+          button "Cancel"
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(!crate::projection::nodes::scoped_ids(&plan));
+}

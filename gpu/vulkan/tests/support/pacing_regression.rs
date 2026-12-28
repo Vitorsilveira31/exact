@@ -31,6 +31,66 @@ fn seeded_restart_forgets_the_greatest_target() {
     });
 }
 
+/// Two displays, each callback half a millisecond after its frame started. The frame thread
+/// gets every update, before its target. The first has the period of a 60 Hz display and
+/// the others the display's own, also after a restart.
+fn check_frame_times(offer: impl Fn(&UpdateSink, UpdateRequest, u64, i64)) {
+    for interval in [16_666_667, 8_333_333] {
+        let (mut executor, source, wake) = setup();
+        executor.updates(true).unwrap();
+        let sink = source.sink();
+        for index in 0..5 {
+            if index == 4 {
+                executor.updates(false).unwrap();
+                executor.updates(true).unwrap();
+            }
+            let started = SECOND + index * interval;
+            let at = started + 500_000;
+            source.at(at);
+            offer(&sink, sink.requested().unwrap(), at, started as i64);
+            let measured = if index == 0 { 16_666_667 } else { interval };
+            let got = executor.wait(&wake, None, 0).unwrap();
+            assert!(
+                matches!(got, Wait::Update { target, period, .. }
+                    if target == started + 16_666_667 && period == measured),
+                "frame {index} of a display of {interval} ns: {got:?}"
+            );
+        }
+        // A callback later than its own target is no update.
+        let started = SECOND + 5 * interval;
+        source.at(started + 16_666_667);
+        offer(
+            &sink,
+            sink.requested().unwrap(),
+            started + 16_666_667,
+            started as i64,
+        );
+        assert!(matches!(executor.wait(&wake, None, 0).unwrap(), Wait::Rest));
+    }
+}
+
+#[test]
+fn a_frame_time_alone_paces_a_display_below_api_33() {
+    check_frame_times(UpdateSink::frame_time);
+}
+
+#[test]
+#[should_panic(expected = "frame 0 of a display of 16666667 ns: Rest")]
+fn seeded_a_frame_time_taken_as_the_target_has_already_passed() {
+    check_frame_times(|sink, request, at, started| {
+        sink.timeline(request, at, (1, 0), |_| started, |_| started);
+    });
+}
+
+#[test]
+#[should_panic(expected = "period: 0")]
+fn seeded_the_first_frame_time_has_no_period() {
+    check_frame_times(|sink, request, at, started| {
+        let target = started + 16_666_667;
+        sink.timeline(request, at, (1, 0), |_| target, |_| target);
+    });
+}
+
 fn check_regression(gap: bool, restart: bool, before_regression: impl FnOnce(&UpdateSink)) {
     let (mut executor, source, wake) = setup();
     executor.set_rate_cap(NonZeroU32::new(50).unwrap());

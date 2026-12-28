@@ -1,6 +1,6 @@
 //! The state of its own visit that a route's request reads (LLP 1212 D2).
 use crate::{control_emission::optional, expr::Scope, plan::Plan, resource::sources};
-use exact_plan::{Code, Opcode};
+use exact_plan::{ArmsId, Code, Opcode, RegionKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `visitSlot(slot, visit)` gives the value that the visit's page holds. Before
@@ -24,7 +24,7 @@ pub(crate) fn runtime(plan: &Plan, kept: bool, ordinary: bool) -> Result<String,
         let slot = &plan.slots[id as usize];
         let value = if sources::delayed(plan, slot) {
             reads.push(slot.init);
-            let value = lower(plan, slot.init)?;
+            let value = lower(plan, slot.init, slot.owner)?;
             crate::list_maximum::admit(plan, slot.ty, value, plan.str(slot.name))
         } else {
             format!("read()[{index}]")
@@ -35,7 +35,7 @@ pub(crate) fn runtime(plan: &Plan, kept: bool, ordinary: bool) -> Result<String,
         for id in crate::active::access(plan, code, Opcode::LoadDerive) {
             let derive = &plan.derives[id as usize];
             if derive.owner.is_some() && !derives.contains_key(&id) {
-                derives.insert(id, lower(plan, derive.body)?);
+                derives.insert(id, lower(plan, derive.body, derive.owner)?);
                 reads.push(derive.body);
             }
         }
@@ -55,11 +55,18 @@ pub(crate) fn runtime(plan: &Plan, kept: bool, ordinary: bool) -> Result<String,
     Ok(format!("{derives}const visitInitial={{{initial}}};function visitSlot(slot,visit){{{kept}{ordinary}return visitInitial[slot]([,visit]);}}"))
 }
 
-/// The route's arm, item 0, sits directly inside the visit's row.
-fn lower(plan: &Plan, code: Code) -> Result<String, String> {
-    let mut scope = Scope::default()
-        .with(Some("items[1]".into()), None, false)
-        .with(None, None, false);
-    scope.visit = Some("items[1]");
+/// The page's owner is the route's arm in the visit's row, or a guard's condition in that arm.
+/// The callers pass the visit in one place, so its frame names it at either depth.
+fn lower(plan: &Plan, code: Code, mut owner: Option<ArmsId>) -> Result<String, String> {
+    let mut scope = Scope::default().with(Some("items[1]".into()), None, false);
+    (scope.visit, scope.fixed_fields) = (Some("items[1]"), true);
+    while let Some(arm) = owner {
+        let region = plan.region(plan.arm(arm).region);
+        if region.kind == RegionKind::Each {
+            break;
+        }
+        scope = scope.with(None, None, false);
+        owner = region.arm;
+    }
     crate::expr::lower(plan, code, &scope)
 }

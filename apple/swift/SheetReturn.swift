@@ -100,28 +100,12 @@ import UIKit
   }
 
   private func visible(_ element: NSObject, in host: SessionView) -> Bool {
-    var view: UIView
-    var rect: CGRect
-    if let heading = element as? UIView {
-      view = heading
-      rect = heading.bounds
-    } else if let heading = element as? UIAccessibilityElement,
-      let parent = heading.accessibilityContainer as? UIView
-    {
-      view = parent
-      rect = heading.accessibilityFrameInContainerSpace
-    } else {
-      return false
-    }
-    guard let window = host.window, view.window === window else { return false }
-    while !view.isHidden && view.alpha > 0 && !view.accessibilityElementsHidden {
-      if view.clipsToBounds || view === window { rect = rect.intersection(view.bounds) }
-      if rect.isEmpty { return false }
-      if view === window { return true }
-      guard let parent = view.superview else { return false }
-      rect = view.convert(rect, to: parent)
-      view = parent
-    }
-    return false
+    let item = element as? UIAccessibilityElement
+    guard let window = host.window,
+      let view = element as? UIView ?? item?.accessibilityContainer as? UIView,
+      !sequence(first: view, next: \.superview).contains(where: \.accessibilityElementsHidden)
+    else { return false }
+    let box = item?.accessibilityFrameInContainerSpace ?? view.bounds
+    return DialogHost.visibleRect(box, of: view, in: window, scrolls: false) != nil
   }
 }

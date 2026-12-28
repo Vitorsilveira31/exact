@@ -57,7 +57,7 @@ struct MeasurementFont: Hashable {
       let custom = resolveCustomMeasureFontHook(
         StyledTextMeasurer.shared, family, points, self.weight, slant)
     {
-      return applyMeasurementTypography(typographyFont(custom, 0, numeric), self, points)
+      return applyMeasurementTypography(custom, self, points, 0)
     }
     let base: UIFont
     switch family {
@@ -69,7 +69,7 @@ struct MeasurementFont: Hashable {
         .map { UIFont(descriptor: $0, size: points) } ?? sys
     default: base = UIFont.systemFont(ofSize: points, weight: weight)
     }
-    return applyMeasurementTypography(typographyFont(base, slant, numeric), self, points)
+    return applyMeasurementTypography(base, self, points, slant)
   }
 }
 
@@ -78,16 +78,16 @@ private func measurementSlice(
 ) -> String {
   let (start, len) = (Int(offset), Int(count))
   guard len > 0, start >= 0, start + len <= bytes.count else { return "" }
-  let raw = String(
-    decoding: UnsafeBufferPointer(rebasing: bytes[start..<(start + len)]), as: UTF8.self)
+  let raw = String(decoding: bytes[start..<(start + len)], as: UTF8.self)
   return raw == "normal" ? "" : raw
 }
 
 private func applyMeasurementTypography(
-  _ base: UIFont, _ key: MeasurementFont, _ points: CGFloat
+  _ base: UIFont, _ key: MeasurementFont, _ points: CGFloat, _ slant: UInt32
 ) -> UIFont {
-  guard !key.usesPlainSystemFont else { return base }
-  var font = base
+  let combined = key.ligatures != 0 || !key.features.isEmpty
+  var font = typographyFont(base, slant, combined ? 0 : key.numeric)
+  guard !key.usesPlainSystemFont else { return font }
   let (stretch, ownOptical) = (CGFloat(Float(bitPattern: key.stretch)), key.optical != 0)
   let hasStretch = stretch > 0 && stretch != 100
   let parsedVars = parseFontTagEntries(key.variations).compactMap { tag, rest -> (UInt32, Float)? in
@@ -132,14 +132,16 @@ private func applyMeasurementTypography(
     otFeatures.removeAll { $0.0 == tag }
     otFeatures.append((tag, val))
   }
+  if combined && otFeatures.isEmpty { return typographyFont(font, 0, key.numeric) }
   if !otFeatures.isEmpty {
-    if key.numeric == 1 && !otFeatures.contains(where: { $0.0 == "tnum" }) {
-      otFeatures.insert(("tnum", 1), at: 0)
+    var settings: [[CFString: Any]] = []
+    if key.numeric & 7 != 0 {
+      settings = fontFeatures(key.numeric)
     }
-    let settings =
-      otFeatures.map {
-        [kCTFontOpenTypeFeatureTag: $0.0, kCTFontOpenTypeFeatureValue: $0.1]
-      } as CFArray
+    // Explicit OpenType settings come last so they can override the face defaults.
+    settings += otFeatures.map {
+      [kCTFontOpenTypeFeatureTag: $0.0, kCTFontOpenTypeFeatureValue: $0.1]
+    }
     let desc = CTFontDescriptorCreateWithAttributes(
       [kCTFontFeatureSettingsAttribute: settings] as CFDictionary)
     font = CTFontCreateCopyWithAttributes(font as CTFont, points, nil, desc) as UIFont
@@ -161,9 +163,13 @@ private func parseFontTagEntries(_ css: String) -> [(String, String)] {
 
 func measurementText(_ run: ExactSceneMeasureRun, _ bytes: UnsafeBufferPointer<UInt8>) -> String {
   String(
-    decoding: UnsafeBufferPointer(
-      rebasing: bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)]),
+    decoding: bytes[Int(run.text_offset)..<Int(run.text_offset + wordCount(run, bytes))],
     as: UTF8.self)
+}
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func wordCount<T>(_ run: ExactSceneMeasureRun, _: T) -> UInt32 {
+  run.text_count
 }
 
 final class StyledTextMeasurer {
@@ -335,7 +341,7 @@ final class StyledTextMeasurer {
     let alignment = textAlignment(paragraph.alignment)
     guard alignment == .left || alignment == .natural || alignment == .center else { return false }
     let run = runs[0]
-    let text = bytes[Int(run.text_offset)..<Int(run.text_offset + run.text_count)]
+    let text = bytes[Int(run.text_offset)..<Int(run.text_offset + wordCount(run, bytes))]
     return text.first.map { $0 > 32 } == true && text.last.map { $0 > 32 } == true
       && text.allSatisfy { (32...126).contains($0) }
   }
@@ -348,7 +354,9 @@ final class StyledTextMeasurer {
     #if FIELD && NATIVE_HINTS
       // The sample's width is stable. UIKit supplies the space around the line in the
       // editor, and the box adds padding.
-      if paragraph.field == 1, Thread.isMainThread, let run = runs.first {
+      if paragraph.field == 1, Thread.isMainThread, let run = runs.first,
+        !takesNormalLine(paragraph, font(run.style, bytes))
+      {
         let editor = UITextField()
         editor.font = font(run.style, bytes)
         editor.text = measurementText(run, bytes)
@@ -362,6 +370,9 @@ final class StyledTextMeasurer {
   }
 }
 
+@inline(__always) private func takesNormalLine<P>(_: P, _: @autoclosure () -> UIFont) -> Bool {
+  false
+}
 @inline(__always) private func trimMetrics<P>(
   _: P, _ metrics: ExactSceneMetrics, _: @autoclosure () -> UIFont
 ) -> ExactSceneMetrics { metrics }

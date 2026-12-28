@@ -109,7 +109,15 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     let source = root().join("modules/packages/maps/tests/places");
-    for file in ["app.contract", "app.json"] {
+    fs::create_dir(app.join("assets")).unwrap();
+    for file in [
+        "app.contract",
+        "app.json",
+        "assets/cafe.png",
+        "assets/cafe-on.png",
+        "assets/places.geojson",
+        "points.contract",
+    ] {
         fs::copy(source.join(file), app.join(file)).unwrap();
     }
     let map = contract::compile_path(&app.join("app.contract")).unwrap();
@@ -119,6 +127,14 @@ fn signed_map_update_requires_the_linked_mapkit_view() {
     assert_eq!(view.package_id, local::MAPS);
     assert_eq!(view.symbol_name, "Map");
     assert!(candidate.implementations.contains_key(local::MAPS));
+    let points = contract::compile_path(&app.join("points.contract")).unwrap();
+    let full = check_signed_update(app, &map, &points);
+    let key = format!("{}/points", local::MAPS);
+    assert!(!candidate.implementations.contains_key(&key));
+    assert!(full.implementations.contains_key(&key));
+    assert!(candidate
+        .delivery_capabilities()
+        .is_subset(&full.delivery_capabilities()));
 }
 
 #[test]
@@ -162,6 +178,115 @@ component App:
     assert!(subset
         .delivery_capabilities()
         .is_subset(&candidate.delivery_capabilities()));
+}
+
+/// What a build fixes in the app beside its modules. An update may keep or drop it.
+#[test]
+fn seeded_an_update_cannot_change_what_the_build_fixed() {
+    use super::signed::{Fixture, SCHEMA};
+    use exact_module_schema::{local::Release, Target};
+    use native_views::local;
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let config = bootstrap(&signed_root()).to_string();
+    fs::write(app.join("delivery.json"), config).unwrap();
+    for host in ["ios", "macos"] {
+        let module = app.join("modules/pace").join(host);
+        fs::create_dir_all(&module).unwrap();
+        fs::write(module.join("Pace.swift"), "").unwrap();
+    }
+    let schema = "module:\n  async steps() -> string\n";
+    fs::write(app.join("modules/pace/module.contract"), schema).unwrap();
+    let entry = app.join("app.contract");
+    let routes = "routes nav:\n  home \"/\"\n  first \"/p\" ?source: string = \"\"\n  second \"/q\" ?source: string = \"\"\n";
+    let media = "video src=\"https://example.com/a.mp4\" controls=true audiovisualBackgroundPlaybackPolicy=\"continuesIfPossible\"";
+    let plain = format!("{routes}component App:\n  view:\n    {media}\n");
+    let linked = format!(
+        "use steps from \"local/pace\"\n{routes}component App:\n  mutation count as shape string\n  \
+         action read:\n    send count = steps()\n  view:\n    column:\n      {media}\n      \
+         button \"Count\" press=read\n"
+    );
+    let route = |to| json!({"protocol_handlers":[{"protocol":"sample","url":to}]});
+    for (host, target, select) in [
+        ("ios", Target::Ios, local::ios as fn(&_, &_) -> _),
+        ("macos", Target::Macos, local::macos),
+    ] {
+        let set = |name: &str, value: serde_json::Value| json!({"host":{(host):{(name):value}}});
+        let mut settings = vec![
+            [
+                set("infoPlist", json!({"SdkAppId":"a1"})),
+                set("infoPlist", json!({"SdkAppId":"a2"})),
+            ],
+            [route("/p?source=%s"), route("/q?source=%s")],
+        ];
+        if target == Target::Ios {
+            let audio = set("backgroundModes", json!(["audio"]));
+            settings.push([audio.clone(), audio]);
+        }
+        for (source, module) in [(&plain, false), (&linked, true)] {
+            fs::write(&entry, source).unwrap();
+            let plan = contract::compile_path(&entry).unwrap();
+            // The module entries of the bundled delivery.json. A publisher takes the list
+            // of an update from there or from `exact module inspect`.
+            let built = |setting: &serde_json::Value| {
+                let mut doc = json!({
+                    "app":{"id":"test.keys","name":"Keys"},"packages":["local/pace"]
+                });
+                doc.as_object_mut()
+                    .unwrap()
+                    .extend(setting.as_object().unwrap().clone());
+                fs::write(app.join("app.json"), doc.to_string()).unwrap();
+                let packages = select(&plan, app).unwrap();
+                let bytes = prepare(app, &mut String::new(), &mut vec![], &packages);
+                let cfg: exact_delivery::DeliveryBootstrap =
+                    serde_json::from_slice(&bytes.unwrap().unwrap()).unwrap();
+                let mut list = cfg.linked_capabilities;
+                list.retain(|name| name.starts_with(Release::CAPABILITY_PREFIX));
+                let inspected = local::inspect(app, &plan, target).unwrap();
+                assert_eq!(list, inspected.delivery_capabilities(), "{host} {setting}");
+                if !module {
+                    // This only writes the file that `exact push --check` reads.
+                    let out = tempfile::tempdir().unwrap();
+                    let ctx = local::Build {
+                        out: out.path(),
+                        cache: out.path(),
+                        resources: out.path(),
+                        sdk: "",
+                        sdk_name: "",
+                        triple: "",
+                        has_exact_modules: false,
+                    };
+                    packages.attach(&ctx, &mut vec![]).unwrap();
+                    let record = fs::read(out.path().join("ExactModules.json")).ok();
+                    assert_eq!(record, packages.receipt);
+                    assert_eq!(record.is_none(), list.is_empty());
+                }
+                list
+            };
+            let none = json!({});
+            for [first, second] in &settings {
+                for installed in [&none, first] {
+                    let mut fixture = Fixture::new();
+                    fixture.envelope.plan_format = exact_plan::FORMAT_VERSION;
+                    fixture.envelope.linked_capabilities = built(installed);
+                    for (sequence, update) in (1..).zip([&none, first, second]) {
+                        let mut manifest = fixture.manifest(&[("hello.plan", &plan.encode())]);
+                        manifest.linked_capabilities = built(update);
+                        let signed = fixture.signed(sequence, &manifest);
+                        let staged = fixture.open().stage_update(signed.input(), SCHEMA);
+                        let accepted = update == &none || update == installed;
+                        assert_eq!(
+                            staged.is_ok(),
+                            accepted,
+                            "{host}, module {module}: {installed} to {update}: {staged:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
 
 fn check_signed_update(
@@ -249,9 +374,18 @@ fn bootstrap(root_text: &str) -> serde_json::Value {
 #[test]
 fn mac_builds_record_their_host_features_and_authors_cannot() {
     use exact_delivery::{DeliveryBootstrap, MAC_HOST, MAC_PLAN};
+    let bundle = tempfile::tempdir().unwrap();
+    let source = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
     let mut config = bootstrap(&signed_root());
     config["linked_capabilities"] = serde_json::json!(["host.macos.v1.tooltips"]);
-    let err = record_mac_host(config.to_string().as_bytes(), [], b"plan").unwrap_err();
+    let err = record_mac_host(
+        config.to_string().as_bytes(),
+        [],
+        bundle.path(),
+        (&source, b"plan"),
+        b"",
+    )
+    .unwrap_err();
     assert!(
         err.to_string().contains("cannot declare host.macos"),
         "{err}"
@@ -261,24 +395,35 @@ fn mac_builds_record_their_host_features_and_authors_cannot() {
     let bytes = record_mac_host(
         config.to_string().as_bytes(),
         ["field", "tooltips"],
-        b"plan",
+        bundle.path(),
+        (&source, b"plan"),
+        b"shapes",
     )
     .unwrap();
     let (cfg, _) = DeliveryBootstrap::parse_and_validate(&bytes).unwrap();
     let plan = format!("{MAC_PLAN}{}", hex(&Sha256::digest(b"plan")));
+    let vectors = format!("{MAC_PLAN}vectors.bin#{}", hex(&Sha256::digest(b"shapes")));
     let expected = [
         "scanner",
         MAC_HOST,
         "host.macos.v1.field",
         "host.macos.v1.tooltips",
         &plan,
+        &vectors,
     ];
     assert_eq!(cfg.linked_capabilities, expected.map(String::from).into());
 
     // The bootstrap limit applies to the generated file.
     let many: Vec<_> = (0..2_000).map(|i| format!("feature_{i:04}")).collect();
     let names = many.iter().map(String::as_str);
-    let err = record_mac_host(config.to_string().as_bytes(), names, b"plan").unwrap_err();
+    let err = record_mac_host(
+        config.to_string().as_bytes(),
+        names,
+        bundle.path(),
+        (&source, b"plan"),
+        b"",
+    )
+    .unwrap_err();
     assert!(err.to_string().contains("exceeds"), "{err}");
 }
 
@@ -322,7 +467,7 @@ fn staging_refuses_an_optional_asset_it_cannot_remove() {
     for name in ["app.ibc", "launch.exls"] {
         let bundle = tempfile::tempdir().unwrap();
         let path = bundle.path().join(name);
-        let stage = || stage_bundle_assets(bundle.path(), None, None, b"plan", None);
+        let stage = || stage_bundle_assets(bundle.path(), None, None, b"plan", None, true);
         fs::write(&path, b"stale").unwrap();
         stage().unwrap();
         assert!(!path.exists());
@@ -341,7 +486,18 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
     let assets: BTreeMap<String, exact_delivery::Blob> =
         serde_json::from_slice(&fs::read(tmp.path().join("delivery-assets.json")).unwrap())
             .unwrap();
-    assert_eq!(assets.keys().collect::<Vec<_>>(), ["hello.plan"]);
+    assert_eq!(
+        assets.keys().collect::<Vec<_>>(),
+        ["hello.plan", "vectors.bin"]
+    );
+    // A binary with drawings asks every update for the file, also one that draws nothing. A
+    // build into the bundle of an app that drew something leaves no old file.
+    let vectors = tmp.path().join("vectors.bin");
+    assert_eq!(fs::read(&vectors).unwrap(), NO_VECTORS);
+    publication::stage_vectors(tmp.path(), Some(b"shapes")).unwrap();
+    assert_eq!(fs::read(&vectors).unwrap(), b"shapes");
+    publication::stage_vectors(tmp.path(), None).unwrap();
+    assert!(!vectors.exists());
     let plan = assets["hello.plan"];
     assert_eq!(plan.bytes, 4);
     assert_eq!(plan.sha256, <[u8; 32]>::from(Sha256::digest(b"plan")));
@@ -363,7 +519,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
             .unwrap();
     assert_eq!(
         assets.keys().collect::<Vec<_>>(),
-        ["app.ibc", "hello.plan", "launch.exls"]
+        ["app.ibc", "hello.plan", "launch.exls", "vectors.bin"]
     );
     assert_eq!(assets["app.ibc"].bytes, 12);
     assert_eq!(assets["launch.exls"].bytes, 10);
@@ -374,6 +530,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
 
     // An origin product launches from its envelope, so that is the asset recorded.
     let origin = tempfile::tempdir().unwrap();
+    fs::write(origin.path().join("vectors.bin"), b"shapes").unwrap();
     record(
         origin.path(),
         Some(b"{}"),
@@ -386,8 +543,12 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
     let assets: BTreeMap<String, exact_delivery::Blob> =
         serde_json::from_slice(&fs::read(origin.path().join("delivery-assets.json")).unwrap())
             .unwrap();
-    assert_eq!(assets.keys().collect::<Vec<_>>(), ["origin.plan"]);
+    assert_eq!(
+        assets.keys().collect::<Vec<_>>(),
+        ["origin.plan", "vectors.bin"]
+    );
     assert_eq!(assets["origin.plan"].bytes, 8);
+    assert_eq!(assets["vectors.bin"], blob(b"shapes"));
 
     let mut args = vec!["libexact_apple_session.a".to_string()];
     link(&mut args, false, true).unwrap();
@@ -515,7 +676,7 @@ fn expression_records_match_the_apple_builder_fixtures() {
             let Ok(links) = exact_core_link::emit_uikit(&plan, true, true, true, true) else {
                 continue;
             };
-            let keys = LinkedValues::collect(&plan, true).unwrap();
+            let keys = LinkedValues::collect(&plan, true, false).unwrap();
             launch_link_tests::check_expression_record(&links, &keys.bodies);
             check_style_record(&links, &keys);
             checked += 1;
@@ -589,7 +750,7 @@ component App:
     let build = |source: &str| {
         let plan = contract::compile(source).unwrap();
         let links = exact_core_link::emit_uikit(&plan, false, true, true, false).unwrap();
-        let keys = LinkedValues::collect(&plan, false).unwrap();
+        let keys = LinkedValues::collect(&plan, false, false).unwrap();
         check_style_record(&links, &keys);
         (links, keys.styles)
     };
@@ -622,4 +783,651 @@ component App:
     ] {
         assert_ne!(keys, build(&source.replace(from, to)).1, "{from}");
     }
+}
+
+fn drawing(source: &str) -> (exact_plan::Plan, exact_delivery::BundleManifest) {
+    let plan = contract::compile(source).unwrap();
+    let vectors = exact_apple_stamp::vectors::bake(&plan).unwrap();
+    let mut manifest = signed::Fixture::new().manifest(&[]);
+    manifest.linked_capabilities = ios_needs(&plan);
+    manifest.assets = [("vectors.bin".to_owned(), blob(&vectors))].into();
+    (plan, manifest)
+}
+
+#[test]
+fn an_ios_update_needs_each_placed_widget_kind_it_reads() {
+    let source = r#"type Placed = { readAt: number? }
+component App:
+  resource first = placedWidgets(kind="forecast") as shape Placed
+  view:
+    text "Weather"
+"#;
+    let (before, installed) = drawing(source);
+    let (after, update) = drawing(&source.replace(
+        "  view:",
+        "  resource second = placedWidgets(kind=\"rain\") as shape Placed\n  view:",
+    ));
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.linked_capabilities = installed.linked_capabilities.clone();
+    let mut manifest = fixture.manifest(&[("hello.plan", &after.encode())]);
+    manifest.linked_capabilities = update.linked_capabilities.clone();
+    let candidate = fixture.signed(1, &manifest);
+    let staged = fixture
+        .open()
+        .stage_update(candidate.input(), signed::SCHEMA);
+    assert!(
+        matches!(staged, Err(exact_delivery::Error::Envelope(ref reason))
+        if reason == "capability host.ios.v1.placed:rain"),
+        "{staged:?}"
+    );
+
+    let error = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+    assert!(error.contains("host.ios.v1.placed:rain"), "{error}");
+    check_ios_update(Some(&before), &after, &update).unwrap();
+    check_ios_update(Some(&after), &before, &installed).unwrap();
+}
+
+#[test]
+fn an_ios_update_brings_the_drawings_of_its_own_plan() {
+    let source = "component App:\n  view:\n    column:\n      svg width=24 height=24 viewBox=\"0 0 24 24\":\n        path d=\"M5 12h14\"\n      svg width=24 height=24 viewBox=\"0 0 24 24\":\n        path d=\"M12 5v14\"\n";
+    let (old, installed) = drawing(source);
+    // The new text gives each drawing another number, so the installed file has the wrong rows.
+    let source = source.replace("    column:\n", "    column:\n      text \"New\"\n");
+    let (plan, update) = drawing(&source);
+    assert_eq!(
+        update.linked_capabilities,
+        [exact_delivery::IOS_VECTORS.to_owned()].into()
+    );
+    check_ios_update(None, &plan, &update).unwrap();
+    let mut unlisted = update.clone();
+    unlisted.linked_capabilities.clear();
+    // With the numbers of the installed drawings, an app that keeps its own file draws the same.
+    check_ios_update(Some(&plan), &plan, &unlisted).unwrap();
+    unlisted.assets.clear();
+    check_ios_update(Some(&plan), &plan, &unlisted).unwrap();
+    unlisted.assets.clone_from(&update.assets);
+    for prior in [None, Some(&old)] {
+        let error = check_ios_update(prior, &plan, &unlisted).unwrap_err();
+        assert!(error.contains("lists no host.ios.v1.vectors"), "{error}");
+    }
+    for assets in [BTreeMap::new(), installed.assets] {
+        let stale = exact_delivery::BundleManifest {
+            assets,
+            ..update.clone()
+        };
+        let error = check_ios_update(Some(&old), &plan, &stale).unwrap_err();
+        assert!(error.contains("no vectors.bin of its own plan"), "{error}");
+    }
+}
+
+#[test]
+fn an_ios_update_names_the_parts_of_the_drawing_code_that_it_needs() {
+    let source = |shape: &str| {
+        format!("component App:\n  state r = 4\n  action go:\n    r = 9\n  view:\n    column:\n      button \"Go\" press=go\n      svg width=24 height=24:\n        {shape}\n")
+    };
+    let (still, installed) = drawing(&source("circle cx=12 cy=12 r=r"));
+    for (shape, parts) in [
+        (
+            "circle cx=12 cy=12 r=r transition=\"r 200ms\"",
+            &["moving"][..],
+        ),
+        (
+            "circle cx=12 cy=12 r=r stroke=\"red\" stroke-dasharray=4",
+            &["moving"],
+        ),
+        (
+            "circle r=4 stroke=\"red\" stroke-dasharray=`${r} 9`",
+            &["moving"],
+        ),
+        (
+            "circle r=4 clip-path=\"url(#c)\"\n        clipPath id=\"c\":\n          circle r=2",
+            &["clips"],
+        ),
+        (
+            "circle r=4 fill=\"url(#g)\"\n        linearGradient id=\"g\":\n          stop stop-color=\"red\"\n          stop offset=1 stop-color=\"blue\"",
+            &["gradients"],
+        ),
+        (
+            "for x in [4, 9] key=x:\n          circle cx=x r=4",
+            &["loops"],
+        ),
+        (
+            "circle r=4 fill=\"-exact-system-red\"",
+            &["color:system-red"],
+        ),
+        (
+            "circle r=4 stroke=\"red\" stroke-dasharray=4 pathLength=9",
+            &[],
+        ),
+    ] {
+        let (plan, mut update) = drawing(&source(shape));
+        let new: Vec<_> = update
+            .linked_capabilities
+            .difference(&installed.linked_capabilities)
+            .map(|name| name.strip_prefix("host.ios.v1.vectors-").unwrap())
+            .collect();
+        assert_eq!(new, parts, "{shape}");
+        check_ios_update(None, &plan, &update).unwrap();
+        update.linked_capabilities = installed.linked_capabilities.clone();
+        check_ios_update(Some(&plan), &plan, &update).unwrap();
+        let refused = check_ios_update(Some(&still), &plan, &update);
+        assert_eq!(refused.is_err(), !parts.is_empty());
+        if let Some(part) = parts.first() {
+            let error = refused.unwrap_err();
+            assert!(error.contains(&format!("vectors-{part}, ")), "{error}");
+        }
+    }
+}
+
+#[test]
+fn an_ios_update_keeps_the_font_table_of_the_installed_app() {
+    let plan = |families: &str| {
+        let source = format!("component App:\n  view:\n    column:\n{families}");
+        contract::compile(&source).unwrap()
+    };
+    let one = "      text \"A\" font-family=\"Georgia, serif\"\n";
+    let other = "      text \"B\" font-family=\"Courier, monospace\"\n";
+    let plain = plan("      text \"A\"\n");
+    assert!(ios_needs(&plain).is_empty(), "{:?}", ios_needs(&plain));
+    let before = plan(one);
+    let installed = ios_needs(&before);
+    assert_eq!(installed.len(), 1);
+    assert_eq!(
+        installed,
+        ios_needs(&plan(&(one.to_owned() + "      row\n")))
+    );
+    // Its first stack takes the number of the installed one.
+    let moved = plan(&(other.to_owned() + one));
+    assert_ne!(installed, ios_needs(&moved));
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities = installed;
+    check_ios_update(None, &before, &update).unwrap();
+    let error = check_ios_update(Some(&before), &moved, &update).unwrap_err();
+    assert!(error.contains("file:font-stacks.json#"), "{error}");
+    update.linked_capabilities.clear();
+    check_ios_update(Some(&before), &before, &update).unwrap();
+}
+
+/// Routes with settings of each kind that `Links.swift` holds by number.
+const ROUTES: &str = r#"routes nav:
+  home "/" split Home width=240 minWidth=600:
+    item "/item"
+    draft "/draft" modal detents="medium,large" sizing="form" width=420 undimmed="medium"
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Item:
+  view:
+    text "Item"
+component Draft:
+  view:
+    text "Draft"
+"#;
+
+type Names = std::collections::BTreeSet<String>;
+
+/// What an app with the list `installed` says to an update with the plan `after`.
+fn stage(installed: &Names, after: &exact_plan::Plan, listed: Names) -> String {
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.linked_capabilities = installed.clone();
+    let mut update = fixture.manifest(&[("hello.plan", &after.encode())]);
+    update.linked_capabilities = listed;
+    let signed = fixture.signed(1, &update);
+    let staged = fixture.open().stage_update(signed.input(), signed::SCHEMA);
+    staged.map_or_else(|error| error.to_string(), |_| "staged".into())
+}
+
+#[test]
+fn an_ios_update_keeps_the_route_settings_of_the_installed_app() {
+    let before = contract::compile(ROUTES).unwrap();
+    let installed = ios_needs(&before);
+    let mut update = signed::Fixture::new().manifest(&[]);
+    let new_page = "component Info:\n  view:\n    text \"Info\"\n";
+    let text = ROUTES.replace("text \"Home\"", "text \"New\"\n    text \"Home\"");
+    let below = ROUTES.replace("component App:", "  info \"/info\"\ncomponent App:") + new_page;
+    for source in [text, below] {
+        let after = contract::compile(&source).unwrap();
+        assert_eq!(
+            stage(&installed, &after, ios_needs(&after)),
+            "staged",
+            "{source}"
+        );
+        update.linked_capabilities = installed.clone();
+        check_ios_update(Some(&before), &after, &update).unwrap();
+        // An app from before the name keeps settings that fit the plan.
+        update.linked_capabilities.clear();
+        check_ios_update(Some(&before), &after, &update).unwrap();
+    }
+    let above = ROUTES.replace("  home", "  info \"/info\"\n  home") + new_page;
+    let plain = ROUTES
+        .replace(" split Home width=240 minWidth=600", "")
+        .replace(
+            " detents=\"medium,large\" sizing=\"form\" width=420 undimmed=\"medium\"",
+            "",
+        );
+    for source in [
+        above,
+        plain,
+        ROUTES.replace("width=240", "width=250"),
+        ROUTES.replace("\"medium,large\"", "\"medium,50%\""),
+        ROUTES.replace("width=420", "width=430"),
+        ROUTES.replace("sizing=\"form\" width=420", "sizing=\"page\""),
+        ROUTES.replace("undimmed=\"medium\"", "undimmed=\"large\""),
+    ] {
+        assert_ne!(source, ROUTES);
+        let after = contract::compile(&source).unwrap();
+        let refused = stage(&installed, &after, ios_needs(&after));
+        let reason = "route settings, which only a new binary can change";
+        assert!(refused.contains(reason), "{refused}: {source}");
+        // A copied list would pass on the device.
+        update.linked_capabilities = installed.clone();
+        let error = check_ios_update(Some(&before), &after, &update).unwrap_err();
+        assert!(error.contains("settings of another plan"), "{error}");
+        update.linked_capabilities.clear();
+        let error = check_ios_update(Some(&before), &after, &update).unwrap_err();
+        assert!(error.contains("Ship a new binary"), "{error}");
+    }
+}
+
+/// `Links.swift` holds the stops of a page by the place of its element in the plan.
+#[test]
+fn an_ios_update_keeps_the_page_detents_of_the_installed_app() {
+    let source = r#"component App:
+  view:
+    column:
+      column navigationKey="details" navigationPresentation="modal" navigationDetent="medium large":
+        text "Details"
+      text "Below"
+"#;
+    let needs = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let names = ios_needs(&plan);
+        (plan, names)
+    };
+    let (_, installed) = needs(source);
+    let above = source.replacen("column:\n", "column:\n      row\n", 1);
+    let stops = source.replace("medium large", "large");
+    let plain = source.replace(" navigationDetent=\"medium large\"", "");
+    for changed in [above, stops, plain] {
+        assert_ne!(changed, source);
+        let (after, listed) = needs(&changed);
+        let refused = stage(&installed, &after, listed);
+        let reason = "route settings, which only a new binary can change";
+        assert!(refused.contains(reason), "{refused}: {changed}");
+    }
+    let (after, listed) = needs(&source.replace("\"Below\"", "\"Under\"\n      row"));
+    assert_eq!(stage(&installed, &after, listed), "staged");
+}
+
+#[test]
+fn an_ios_update_keeps_the_canvas_worlds_of_the_installed_app() {
+    let source = r#"component App:
+  view:
+    column:
+      canvas surface=garden()
+      canvas surface=arena()
+      text "Below"
+"#;
+    let bundle = tempfile::tempdir().unwrap();
+    let names = |plan: &exact_plan::Plan, worlds: &str| {
+        let mut manifest = contract::Manifest::default();
+        manifest.json = serde_json::json!({});
+        for name in worlds.split_whitespace() {
+            manifest.json["worlds"][name] = name.into();
+        }
+        let data = bootstrap(&signed_root()).to_string().into_bytes();
+        let path = bundle.path();
+        let bytes = record_ios_needs(path, Some(data), plan, path, &manifest);
+        let recorded: exact_delivery::DeliveryBootstrap =
+            serde_json::from_slice(&bytes.unwrap().unwrap()).unwrap();
+        let mut names = recorded.linked_capabilities;
+        names.retain(|name| name.starts_with("host.ios."));
+        names
+    };
+    let compile = |source: &str| contract::compile(source).unwrap();
+    let before = compile(source);
+    let installed = names(&before, "arena garden");
+    assert_eq!(installed.len(), 1);
+    assert!(names(&before, "").is_empty());
+
+    let mut update = signed::Fixture::new().manifest(&[]);
+    update.linked_capabilities = installed.clone();
+    let text = compile(&source.replace("Below", "Under"));
+    let listed = names(&text, "arena garden");
+    assert_eq!(stage(&installed, &text, listed), "staged");
+    check_ios_update(Some(&before), &text, &update).unwrap();
+
+    let reason = "canvas worlds, which only a new binary can change";
+    // One row gives the first canvas the number that the second had.
+    let above = source.replace("column:\n", "column:\n      row\n");
+    let swapped = source.replace("garden()", "arena()");
+    let plain = "component App:\n  view:\n    text \"Hello\"\n";
+    for source in [&above, &swapped, plain] {
+        let after = compile(source);
+        let refused = stage(&installed, &after, names(&after, "arena garden"));
+        assert!(refused.contains(reason), "{refused}: {source}");
+        let error = check_ios_update(Some(&before), &after, &update).unwrap_err();
+        assert!(error.contains("canvas worlds of another plan"), "{error}");
+    }
+    // A canvas that names no world shows the first one.
+    let unnamed = compile(&source.replace(" surface=garden()", ""));
+    let refused = stage(
+        &names(&unnamed, "arena"),
+        &unnamed,
+        names(&unnamed, "alps arena"),
+    );
+    assert!(refused.contains(reason), "{refused}");
+}
+
+/// Names that a host reads from the app's bundle, and why an update cannot make one wrong. Add
+/// a file here only if no number of a plan picks a row in it. Otherwise a release has to bring
+/// it (`record`) or the list has to name its digest (`record_ios_needs`).
+const BUNDLED: [(&str, &str); 8] = [
+    ("delivery.json", "describes the installed app"),
+    ("delivery-assets.json", "describes the installed app"),
+    ("hello.sites", "a development build only"),
+    ("fixtures.json", "a development build only"),
+    ("share.ibc", "Info.plist names its one function"),
+    ("ExactImages/\\(name)\\(suffix)", "an asset, by name"),
+    ("name", "an asset, by name"),
+    (
+        "String(document).html",
+        "a build with an iframe takes no update",
+    ),
+];
+
+/// The files that the list of an iOS build names with a digest. An update that comes with
+/// another one is refused. The kinds are the variables of the extension that hold them.
+fn listed() -> std::collections::BTreeSet<String> {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"type Props = { title: string }
+type Entry = { date: number, props: Props }
+type Facts = { linked: bool }
+component App
+  resource activities = exactActivities() as shape Facts
+  state card = [Entry(date=0, props=Props(title="Tea"))]
+  view
+    link href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/a"], names=["A"])
+      text `Tea ${activities.linked}` font-family="Georgia, serif"
+component Card
+  props
+    title: string
+  view
+    text title
+component Status
+  props
+    title: string
+  view
+    view slot="lockScreen"
+      text title
+    view slot="compactLeading"
+      text title
+    view slot="compactTrailing"
+      text title
+    view slot="minimal"
+      text title
+    view slot="expanded"
+      view slot="leading"
+        text title
+      view slot="trailing"
+        text title
+      view slot="center"
+        text title
+      view slot="bottom"
+        text title
+"#;
+    let manifest = serde_json::json!({
+        "app": {"id": "example.card", "name": "Card"},
+        "live_activities": [{"kind": "activity", "component": "Status", "state": "Props",
+            "preview": {"title": "Tea"}}],
+        "widgets": [{"kind": "kind", "families": ["systemSmall"], "component": "Card",
+            "props": "Props", "refresh": "card", "preview": {"title": "Tea"}}]
+    });
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    let manifest = contract::Manifest::read(app.path()).unwrap();
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    for table in ["ExactDragReads.json", "ExactShareReads.json"] {
+        fs::write(app.path().join(table), r#"["app:/data"]"#).unwrap();
+    }
+    let bootstrap = bootstrap(&signed_root()).to_string().into_bytes();
+    let bytes =
+        record_ios_needs(app.path(), Some(bootstrap), &plan, app.path(), &manifest).unwrap();
+    let list: exact_delivery::DeliveryBootstrap = serde_json::from_slice(&bytes.unwrap()).unwrap();
+    let names = list.linked_capabilities.iter().filter_map(|name| {
+        let (name, _digest) = name.split_once('#')?;
+        let kinds = [exact_delivery::IOS_WIDGET, exact_delivery::IOS_ACTIVITY];
+        match kinds.iter().find_map(|prefix| name.strip_prefix(prefix)) {
+            Some(kind) => Some(format!("{kind}.plan")),
+            None => name.strip_prefix("host.ios.v1.file:").map(str::to_owned),
+        }
+    });
+    names.collect()
+}
+
+/// Every file that Swift asks the main bundle for by name.
+fn bundle_reads(dir: &Path, found: &mut BTreeMap<String, PathBuf>) {
+    for entry in fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if path.is_dir() {
+            if !matches!(name, "tests" | "target" | ".build" | "fixtures") {
+                bundle_reads(&path, found);
+            }
+            continue;
+        }
+        if path.extension().is_none_or(|ext| ext != "swift") {
+            continue;
+        }
+        let text = fs::read_to_string(&path).unwrap();
+        for read in ["resources?", "resources"] {
+            for call in text
+                .split(&format!(r#"{read}.appendingPathComponent(""#))
+                .skip(1)
+            {
+                let file = call.split('"').next().unwrap();
+                found.entry(file.to_owned()).or_insert_with(|| path.clone());
+            }
+        }
+        for call in text.split("forResource:").skip(1) {
+            let word = |text: &str| {
+                let text = text.trim_start();
+                let end = match text.strip_prefix('"') {
+                    Some(quoted) => return quoted.split('"').next().unwrap().to_owned(),
+                    None => text.find([',', '\n']).unwrap(),
+                };
+                let end = if text[..end].ends_with(')') && !text[..end].contains('(') {
+                    end - 1
+                } else {
+                    end
+                };
+                text[..end].to_owned()
+            };
+            let mut name = word(call);
+            let kind = ["withExtension:", "ofType:"].iter().find_map(|label| {
+                let (before, after) = call.split_once(label)?;
+                (before.len() < 80).then(|| word(after))
+            });
+            if let Some(kind) = kind.filter(|kind| !kind.starts_with("nil")) {
+                name = format!("{name}.{kind}");
+            }
+            found.entry(name).or_insert_with(|| path.clone());
+        }
+    }
+}
+
+#[test]
+fn a_release_brings_every_file_that_a_plan_points_into() {
+    let mut read = BTreeMap::new();
+    for dir in ["apple", "host/macos/swift", "modules/packages"] {
+        bundle_reads(&root().join(dir), &mut read);
+    }
+    let bundle = tempfile::tempdir().unwrap();
+    let mut delivered = std::collections::BTreeSet::new();
+    for plan in ["hello.plan", "origin.plan", "plan.bin"] {
+        let (ibc, exls) = (Some(&b"code"[..]), Some(&b"requests"[..]));
+        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls).unwrap();
+        let assets = fs::read(bundle.path().join("delivery-assets.json")).unwrap();
+        let assets: BTreeMap<String, exact_delivery::Blob> =
+            serde_json::from_slice(&assets).unwrap();
+        delivered.extend(assets.into_keys());
+    }
+    assert!(read.contains_key("ExactDragReads.json"));
+    delivered.extend(listed());
+    let kept = |name: &str| BUNDLED.iter().any(|(bundled, _)| *bundled == name);
+    for (name, path) in &read {
+        assert!(
+            delivered.contains(name) ^ kept(name),
+            "{} reads {name} from the app's bundle. An update with a new plan must bring it, the list must name its digest, or BUNDLED must say why neither is needed",
+            path.display()
+        );
+    }
+    for name in delivered
+        .iter()
+        .map(String::as_str)
+        .chain(BUNDLED.map(|(name, _)| name))
+    {
+        assert!(read.contains_key(name), "no host reads {name}");
+    }
+}
+
+#[test]
+fn an_ios_picture_update_needs_no_installed_drag_grants() {
+    let plan = |path: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  view:
+    link href="/" draggable=true dataTransfer=DataTransfer(files=["{path}"], names=["A"]):
+      text "Drag"
+"#
+        ))
+        .unwrap()
+    };
+    let prior = plan("assets/a.jpg");
+    let fixture = signed::Fixture::new();
+    let bundle = tempfile::tempdir().unwrap();
+    for path in ["assets/b.png", "app:/tmp/a", "app:/data/a"] {
+        let next = plan(path);
+        let update = fixture.manifest(&[("hello.plan", &next.encode())]);
+        let result = check_ios_update(Some(&prior), &next, &update);
+        if path.starts_with("app:/data/") {
+            assert!(result.unwrap_err().contains("ExactDragReads.json"));
+        } else {
+            result.unwrap();
+            let data = bootstrap(&signed_root()).to_string().into_bytes();
+            record_ios_needs(
+                bundle.path(),
+                Some(data),
+                &next,
+                bundle.path(),
+                &contract::Manifest::default(),
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn an_ios_update_keeps_the_installed_drag_read_folders() {
+    check_read_update(false, false);
+}
+
+#[test]
+fn a_mac_update_keeps_the_installed_drag_read_folders() {
+    check_read_update(true, false);
+}
+
+#[test]
+fn an_update_keeps_the_share_read_folders_on_both_apple_hosts() {
+    for mac in [false, true] {
+        check_read_update(mac, true);
+    }
+}
+
+fn check_read_update(mac: bool, share: bool) {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let entry = root.join("app.contract");
+    fs::write(
+        &entry,
+        r#"component App:
+  action send:
+    share(files=["app:/data/mail/a"])
+  view:
+    link press=send href="/" draggable=true dataTransfer=DataTransfer(files=["app:/data/mail/a"], names=["A"]):
+      text "Drag"
+"#,
+    )
+    .unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    let build = |folder| {
+        let (drag, send) = if share {
+            ("mail", folder)
+        } else {
+            (folder, "mail")
+        };
+        let manifest = serde_json::json!({
+            "app": {"name":"Words", "id":"org.example.words"},
+            "grants": [format!("fs.read app:/data/{send}")]
+        });
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let (_, map) = contract::compile_path_mapped(&entry).unwrap();
+        fs::write(
+            root.join("app.ts"),
+            format!(r#"export const grants = "fs.read app:/data/{drag}";"#),
+        )
+        .unwrap();
+        let host = if mac { "macos" } else { "ios" };
+        crate::build::stage_file_reads(root, &plan, &map, Some(host)).unwrap();
+        let data = bootstrap(&signed_root()).to_string().into_bytes();
+        let bytes = if mac {
+            record_mac_host(
+                &data,
+                ["drag_files"],
+                root,
+                (&plan, &plan.encode()),
+                &NO_VECTORS,
+            )
+            .unwrap()
+        } else {
+            record_ios_needs(
+                root,
+                Some(data),
+                &plan,
+                root,
+                &contract::Manifest::default(),
+            )
+            .unwrap()
+            .unwrap()
+        };
+        serde_json::from_slice::<exact_delivery::DeliveryBootstrap>(&bytes)
+            .unwrap()
+            .linked_capabilities
+    };
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.plan_format = exact_plan::FORMAT_VERSION;
+    fixture.envelope.linked_capabilities = build("mail");
+    let asset = if mac { "plan.bin" } else { "hello.plan" };
+    let mut update = fixture.manifest(&[(asset, &plan.encode())]);
+    update.linked_capabilities = build("mail/a");
+    let result = fixture
+        .open()
+        .stage_update(fixture.signed(1, &update).input(), signed::SCHEMA);
+    assert!(result.unwrap_err().to_string().contains(if share {
+        "ExactShareReads.json"
+    } else {
+        "ExactDragReads.json"
+    }));
+    update.linked_capabilities = build("mail");
+    if !mac {
+        check_ios_update(None, &plan, &update).unwrap();
+    }
+    fixture
+        .open()
+        .stage_update(fixture.signed(2, &update).input(), signed::SCHEMA)
+        .unwrap();
 }

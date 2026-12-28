@@ -4,6 +4,7 @@
 mod constant_conditions;
 mod keyed;
 mod mutations;
+mod request_inputs;
 
 use crate::exact_runner::Kernel;
 use crate::exact_runner::{
@@ -868,8 +869,9 @@ component Late(beat: action()):
   resource late = wait() as shape P[]
   view:
     column:
-      Fold(start=late.length > 0):
-        Tick(beat=beat)
+      if late.length > 0:
+        Fold(start=late.length > 0):
+          Tick(beat=beat)
 component Send:
   mutation sent as shape P
   action go:
@@ -1444,7 +1446,7 @@ fn a_childs_task_cannot_run_outside_its_owner() {
     for site in [
         "component App\n  view\n    for row in [1, 2] key=row\n      Clock()",
         "component App\n  view\n    match some(1)\n      case some(n)\n        Clock()\n      case none\n        text \"none\"",
-        "component App\n  view\n    main navigationKey=\"tabs\"\n      column role=\"tabpanel\"\n        Clock()",
+        "component App\n  view\n    main navigationKey=\"tabs\"\n      column role=\"tabpanel\"\n        if true\n          Clock()",
         "routes nav\n  home \"/\" Clock\ncomponent App\n  view\n    main\n      outlet",
     ] {
         let src = format!("{site}\ncomponent Clock\n  state n = 0\n  action tick\n    n = n + 1\n  task refresh mount\n    every(1000, tick)\n  view\n    text n.toString()\n");

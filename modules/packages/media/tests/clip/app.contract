@@ -1,0 +1,17 @@
+use startVideoRecording, stopVideoRecording, RecordingOutput from "@exact/media"
+
+component App:
+  mutation clip as shape RecordingOutput
+  action begin:
+    startVideoRecording(facingMode="environment", width=1280, height=720, frameRate=60, maxDuration=5000)
+  action finish:
+    send clip = stopVideoRecording()
+  view:
+    column:
+      button "Record" press=begin
+      button "Stop" press=finish
+      match clip:
+        case some(take):
+          text `${take.width ?? 0} × ${take.height ?? 0}, ${take.frameRate ?? 0} fps, ${take.size ?? 0} B`
+        case none:
+          text "No clip yet"

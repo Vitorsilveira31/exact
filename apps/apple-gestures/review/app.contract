@@ -1,0 +1,13 @@
+component Review:
+  state haptics = true
+  state result = ""
+  action toggle:
+    haptics = !haptics
+  action grade(value: string):
+    result = value
+  view:
+    column:
+      box testId="review-card" width="100%" height=180 gesture=(haptics ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)") swipeleft=grade("Retry") swiperight=grade("Done"):
+        text "Drag either way"
+      button `Haptics: ${haptics ? "on" : "off"}` press=toggle
+      text result

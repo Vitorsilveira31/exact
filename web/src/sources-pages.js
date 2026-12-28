@@ -71,14 +71,17 @@ function pageRequest(source,args){
     row.current=row.pending=row.failed=row.pendingMore=row.failedMore=row.capped=row.hasMore=false;
   }
   const head=reset||refresh||retry&&row.failed;
+  // The page asked for before or during a refresh follows the new first page.
+  const waits=!reset&&enabled&&row.hasMore&&(head?row.pendingMore:row.pending&&more&&!row.pendingMore);
   if(head)row.generation++;
   if(!enabled)return reset;
+  if(!head&&waits)return row.pendingMore=true;
   if(!head&&(row.active||row.failed||!row.hasMore||!(row.failedMore?retry:more)))return false;
   const cursor=head?null:row.cursor;
   row.failed=row.failedMore=false;
   row.failure=row.failureMore=null;
   row.pending=head;
-  row.pendingMore=!head;
+  row.pendingMore=!head||waits;
   const request=row.request(cursor);
   row.active={resource:index,request,forced:retry||refresh||reopen,
     generation:head?row.generation:row.committed,page:head?0:row.count,cursor};
@@ -96,6 +99,7 @@ function pageAnswer(row,entry,answer){
   if(!pageFinite(next))throw Error('non-finite pagination cursor');
   if(tail&&!failure&&equal(next,entry.cursor))failure=['pagination','non-advancing pagination cursor',''];
   row.active=null;
+  row.demandMore=!tail&&!failure&&row.pendingMore;
   row.pending=row.pendingMore=false;
   if(!failure){
     if(tail){
@@ -173,7 +177,7 @@ function releasePageApp(entry){
     const row=resources[entry.resource];
     let decoded;
     try{decoded=row.decode(value);}
-    catch(error){return settle({failure:['shape',source+': '+$appMessage(error),'']});}
+    catch(error){return settle({failure:['shape',source+': /*misfit*/'+$appMessage(error),'']});}
     settle({value:decoded});
   },error=>settle({failure:[$appCode(error),source+': '+$appMessage(error),'']}));
 }

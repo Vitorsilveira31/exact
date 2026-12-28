@@ -46,7 +46,7 @@ extension AccountOriginEntries {
     record: String, support: String, appId: String, viewport: (Float, Float, Float),
     measure: @escaping ExactMeasure
   ) -> AccountOriginEntries {
-    AccountOriginEntries(
+    var entries = AccountOriginEntries(
       begin: { host, plan in
         exact_account_origin_begin(
           plan, record, support, appId, viewport.0, viewport.1, viewport.2, measure, host)!
@@ -73,5 +73,9 @@ extension AccountOriginEntries {
         }
       },
       bodyCeiling: exact_account_origin_body_ceiling())
+    linkAccountPictures(&entries)
+    return entries
   }
 }
+
+private func linkAccountPictures<T>(_ entries: inout T) {}

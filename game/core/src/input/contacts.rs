@@ -4,13 +4,103 @@ use super::{ContactAnchor, Data, DecodeError, Player, Reader, Writer};
 #[cfg(exact_game_two_contacts)]
 use super::{Pointer, PointerPhase};
 
-/// A player's first or second concurrent contact in one view.
+#[cfg(all(exact_game_multi_touch, not(exact_game_two_contacts)))]
+compile_error!("pass --cfg=exact_game_two_contacts with --cfg=exact_game_multi_touch");
+
+/// One of a player's concurrent contacts in one view. A contact keeps its slot from
+/// its `Down` to its `Up` or `Cancel`, and a later contact can then take the slot.
+///
+/// A world has two slots, or sixteen where the app or page opted it in to multi-touch:
+/// Android delivers no more pointers in one event (`MAX_POINTERS`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Data)]
 pub enum ContactSlot {
     #[data(tag = 0)]
     First,
     #[data(tag = 1)]
     Second,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 2)]
+    Third,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 3)]
+    Fourth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 4)]
+    Fifth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 5)]
+    Sixth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 6)]
+    Seventh,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 7)]
+    Eighth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 8)]
+    Ninth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 9)]
+    Tenth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 10)]
+    Eleventh,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 11)]
+    Twelfth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 12)]
+    Thirteenth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 13)]
+    Fourteenth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 14)]
+    Fifteenth,
+    #[cfg(exact_game_multi_touch)]
+    #[data(tag = 15)]
+    Sixteenth,
+}
+
+impl ContactSlot {
+    /// Every slot of this build, in order.
+    pub const ALL: &'static [Self] = &[
+        Self::First,
+        Self::Second,
+        #[cfg(exact_game_multi_touch)]
+        Self::Third,
+        #[cfg(exact_game_multi_touch)]
+        Self::Fourth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Fifth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Sixth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Seventh,
+        #[cfg(exact_game_multi_touch)]
+        Self::Eighth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Ninth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Tenth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Eleventh,
+        #[cfg(exact_game_multi_touch)]
+        Self::Twelfth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Thirteenth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Fourteenth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Fifteenth,
+        #[cfg(exact_game_multi_touch)]
+        Self::Sixteenth,
+    ];
+
+    /// The slot's place in [`Self::ALL`], for a game that keeps a row for each contact.
+    pub fn index(self) -> usize {
+        self as usize
+    }
 }
 
 /// Legacy anchors retain their original encoding. Slotted contacts follow them

@@ -3,6 +3,7 @@ use exact_static_web::{build, Build};
 use std::{fs, path::Path};
 
 const ALIKE: &str = include_str!("fixtures/buttons-dim-alike.contract");
+const CAPTIONS: &str = include_str!("fixtures/button-captions.contract");
 
 fn publish(source: &str, development: bool) -> String {
     let temp = tempfile::tempdir().unwrap();
@@ -25,6 +26,7 @@ fn disabled_button_publications() {
     for (name, source) in [
         ("each", include_str!("fixtures/disabled-buttons.contract")),
         ("alike", ALIKE),
+        ("captions", CAPTIONS),
     ] {
         for (mode, development) in [("release", false), ("development", true)] {
             let html = publish(source, development);
@@ -68,5 +70,53 @@ fn buttons_that_dim_alike_share_one_rule() {
     ] {
         let source = format!("{style}{ALIKE}{button}{look}\n");
         assert_eq!(rules(&source), (0, dimmed), "{look}");
+    }
+}
+
+/// Only a button with room around its caption says where the caption stands.
+#[test]
+fn a_button_without_room_keeps_its_box() {
+    let html = publish(CAPTIONS, true);
+    let boxed = |label: &str| {
+        let button = html
+            .split("<button")
+            .find(|button| button.contains(&format!(">{label}<")))
+            .unwrap();
+        let tag = button.split('>').next().unwrap();
+        let style = tag.split("style=\"").nth(1).unwrap_or_default();
+        let shows: Vec<_> = style
+            .split(['"', ';'])
+            .filter(|css| {
+                ["display:", "justify-content:", "align-items:"]
+                    .iter()
+                    .any(|p| css.starts_with(p))
+            })
+            .map(str::to_owned)
+            .collect();
+        shows.join(";")
+    };
+    for label in ["Hug", "Send", "Beside", "Postpone"] {
+        assert_eq!(boxed(label), "display:flex", "{label}");
+    }
+    for label in [
+        "Width",
+        "Stretched",
+        "Grows",
+        "Tall row",
+        "Square",
+        "Cell",
+        "End",
+    ] {
+        assert_eq!(boxed(label), "", "{label}");
+    }
+    let alone = "component App:\n  view:\n    button \"Alone\" width=300\n";
+    assert!(publish(alone, true).contains("width:300px;display:block;"));
+    for (label, css) in [
+        ("Symbol", "justify-content:center;align-items:center"),
+        ("Folds", "justify-content:center;align-items:center"),
+        ("Symbol end", "align-items:center;justify-content:end"),
+        ("Above end", "justify-content:center;align-items:end"),
+    ] {
+        assert_eq!(boxed(label), format!("display:flex;{css}"), "{label}");
     }
 }

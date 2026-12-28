@@ -74,6 +74,32 @@ fn seeded_linux_view_command_requires_a_single_delivery_and_typed_fields() {
 }
 
 #[test]
+fn seeded_linux_view_command_answers_with_fields_that_linux_carries() {
+    let app = App::new();
+    app.file("app.json", r#"{"packages":["local/item-entry"]}"#);
+    app.file("modules/item-entry/linux/lib.rs", "");
+    let generate = |command: &str, field: &str| {
+        app.file("modules/item-entry/module.contract", &format!(
+            "type Detail = {{ note: {field} }}\ntype Entry = {{ value: string, detail: Detail }}\nmodule:\n  view item-entry:\n    prop prompt: string\n    command {command}() -> Entry once\n"
+        ));
+        crate::codegen::generate_linux(&load(&app.0, "local/item-entry", Target::Linux)?)
+    };
+    let binding = generate("take", "string").unwrap();
+    assert!(binding.contains("fn take(&mut self, args: TakeArgs) -> Result<super::Entry, String>;"));
+    assert!(!binding.contains("enum Command"));
+    let refusal = generate("take", "bytes").unwrap_err();
+    assert!(refusal.contains("Detail.note for take"), "{refusal}");
+    let refusal = generate("update", "string").unwrap_err();
+    assert!(
+        refusal.contains("a Linux view has a method named `update`"),
+        "{refusal}"
+    );
+    // Another host has no such method.
+    app.file("modules/item-entry/web/index.js", "");
+    load(&app.0, "local/item-entry", Target::Web).unwrap();
+}
+
+#[test]
 fn seeded_linux_provider_camera_needs_a_press_and_its_own_grant() {
     let app = App::new();
     let id = "local/lens";
@@ -190,5 +216,39 @@ fn seeded_linux_provider_is_one_rooted_source_bound_to_the_release() {
     {
         std::os::unix::fs::symlink("../module.contract", dir.join("lib.rs")).unwrap();
         assert!(linux().is_err());
+    }
+}
+
+#[test]
+fn a_program_joins_the_grant_only_with_a_new_release() {
+    let app = App::new();
+    let declare = |operation: &str| {
+        let text = format!("module:\n  requires process.run\n  async {operation} -> string\n");
+        app.file("modules/scanner/module.contract", &text);
+    };
+    app.file("modules/scanner/linux/lib.rs", "");
+    let record = |grants: &[&str]| {
+        let doc = serde_json::json!({"packages":["local/scanner"],"grants":grants});
+        app.file("app.json", &doc.to_string());
+        release_for(&app.0, Target::Linux, "shop", &["local/scanner"])
+    };
+    declare("scan(command: string)");
+    let linked = record(&["process.run git node"]).unwrap();
+    let programs: Vec<_> = linked.programs.iter().collect();
+    assert_eq!(programs, ["git", "node"]);
+    assert!(linked
+        .check(&record(&["process.run node"]).unwrap())
+        .is_ok());
+    let more = record(&["process.run git node", "process.run sh"]).unwrap();
+    assert!(linked.check(&more).unwrap_err().contains("adding sh"));
+    let capabilities = more.delivery_capabilities();
+    assert!(!capabilities.is_subset(&linked.delivery_capabilities()));
+    assert!(record(&["process.run"]).is_err());
+
+    let access = || linux_access(&load(&app.0, "local/scanner", Target::Linux).unwrap());
+    assert_eq!(access(), Ok(LinuxAccess::Plain));
+    for operation in ["scan()", "scan(command: string?)", "scan(program: string)"] {
+        declare(operation);
+        assert!(access().unwrap_err().contains("`command: string`"));
     }
 }

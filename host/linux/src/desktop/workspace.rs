@@ -30,7 +30,7 @@ impl Binding {
     fn read(control: &Control) -> Result<Self, String> {
         let Some(FormState::Range {
             value, min, max, ..
-        }) = control.form.as_deref()
+        }) = control.form.as_deref().map(|form| &form.state)
         else {
             return Err("Missing Linux divider range".into());
         };

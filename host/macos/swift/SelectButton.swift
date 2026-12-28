@@ -4,14 +4,15 @@ final class MacSelectButton: NSPopUpButton {
   private func present() -> Bool { (superview as? SceneSelectView)?.present() ?? false }
 
   override func mouseDown(with event: NSEvent) {
-    if !present() { super.mouseDown(with: event) }
+    if !refusesFirstResponder && !present() { super.mouseDown(with: event) }
   }
 
   override func performClick(_ sender: Any?) {
-    if !present() { super.performClick(sender) }
+    if !refusesFirstResponder && !present() { super.performClick(sender) }
   }
 
   override func keyDown(with event: NSEvent) {
+    guard !refusesFirstResponder else { return }
     if [36, 49, 76, 125, 126].contains(event.keyCode),
       event.modifierFlags.intersection([.command, .control]).isEmpty, present()
     {
@@ -21,6 +22,6 @@ final class MacSelectButton: NSPopUpButton {
   }
 
   override func accessibilityPerformPress() -> Bool {
-    present() || super.accessibilityPerformPress()
+    !refusesFirstResponder && (present() || super.accessibilityPerformPress())
   }
 }

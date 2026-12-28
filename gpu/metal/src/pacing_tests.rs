@@ -281,6 +281,15 @@ fn stop_releases_everything(seed: PacingSeed) -> usize {
 }
 
 #[test]
+fn the_pacing_thread_runs_at_user_interactive_priority() {
+    let Some(d) = paced(PacingSeed::None) else {
+        return;
+    };
+    let probe = d.pacing_probe(SURFACE).unwrap();
+    assert_eq!(probe.qos(), Some(ffi::USER_INTERACTIVE));
+}
+
+#[test]
 fn stopping_joins_the_pacing_thread() {
     for _ in 0..20 {
         assert_eq!(stop_releases_everything(PacingSeed::None), 0);

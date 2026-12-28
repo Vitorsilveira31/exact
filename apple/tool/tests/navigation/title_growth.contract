@@ -1,0 +1,32 @@
+routes nav:
+  list "/" List:
+    row "/row/:id" Row
+  notfound render=build
+
+component App:
+  action navigate(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="leave" navigate=navigate width="100%" height="100%" position="relative" background-color="-exact-background" color="-exact-label" font="-exact-body":
+      outlet
+
+component List:
+  view:
+    column navigationScroll="rows" position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background":
+      header:
+        h1 "Rows"
+      scroll id="rows" flex=1 min-height=0:
+        column gap=10 padding=16:
+          for i in range(40) key=i:
+            link `Row ${i}` href=path("row", `${i}`) padding=16
+
+component Row(id: string):
+  action leave:
+    nav = back(nav)
+  view:
+    column position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background":
+      header:
+        button "Back" id="leave" press=leave
+        h2 "Detail"
+      scroll flex=1 min-height=0:
+        text `This is row ${id}` padding=16

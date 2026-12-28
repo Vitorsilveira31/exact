@@ -4,6 +4,6 @@
   "watch": {
     "source": "watch.contract",
     "component": "Workout",
-    "sync": { "state": ["routine"] }
+    "sync": { "state": ["routine"], "watchState": ["finished"] }
   }
 }

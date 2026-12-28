@@ -12,14 +12,19 @@ pub(super) fn event_args(
     // Component arguments are bound first. Reorder always supplies item and
     // neighbour, and a pan its velocity.
     let count = match kind {
-        Pointerdown | Pointermove | Pointerup | Contextmenu | Wheel | Historyswipe
+        Pointerdown | Pointermove | Pointerup | Pointercancel | Contextmenu | Wheel
+        | Historyswipe
             if remaining == 0 =>
         {
             0
         }
         #[cfg(exact_geometry_observers)]
-        Resize | Intersect => remaining,
-        Input | Change | Selectionchange | Compositionend | Dblclick => remaining,
+        Resize | Intersect | Truncationchange => remaining,
+        #[cfg(all(feature = "intersections", not(exact_geometry_observers)))]
+        Intersect => remaining,
+        Input | Change | Selectionchange | Compositionstart | Compositionend | Dblclick | Hover => {
+            remaining
+        }
         Reorderdrop | Panrelease => remaining.max(2),
         _ => args.len(),
     };
@@ -35,13 +40,15 @@ fn session_tables(p: &Plan) -> bool {
         || !p.actions.is_empty()
         || !p.derives.is_empty()
         || !p.timers.is_empty()
+        // A drawer needs its mounted declaration even when every argument is constant.
+        || !p.surfaces.is_empty()
 }
 
 /// Admission and the link generator use the same proof. The only box
 /// must be a text leaf with no authored style or changing content.
 pub fn plain_text_root(p: &Plan) -> bool {
     use crate::vocab::{NodeType, PropId};
-    if p.nodes.len() != 1 || session_tables(p) || p.router.is_some() {
+    if p.nodes.len() != 1 || p.bindings.len() != 1 || session_tables(p) || p.router.is_some() {
         return false;
     }
     let root = p.node(exact_plan::NodesId(0));

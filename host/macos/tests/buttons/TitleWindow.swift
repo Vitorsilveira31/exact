@@ -14,7 +14,8 @@ extension ExactMacAppDelegate {
     func point(_ name: String, x: CGFloat? = nil) -> NSPoint {
       let view = host.views[node(name)]!
       let p = view.convert(NSPoint(x: x ?? view.bounds.midX, y: view.bounds.midY), to: nil)
-      precondition((p.y > window.contentLayoutRect.maxY) == (name != "below"), name)
+      precondition(
+        (p.y > window.contentLayoutRect.maxY) == (!["below", "good", "play"].contains(name)), name)
       return p
     }
     func click(_ name: String, at p: NSPoint, expecting log: String) {
@@ -31,12 +32,25 @@ extension ExactMacAppDelegate {
       }
       guard host.snapshot?.text(node("log")) == log else { fatalError("missed press \(log)") }
     }
-    // The click that activates an inactive window also presses the control under it. AppKit asks
-    // the view that takes the hit, and drops the click if it declines.
+    // AppKit asks the hit view before delivering the click that activates the window.
     func acceptsFirstClick(_ name: String) -> Bool {
       let hit = host.contentHit(at: point(name))
       return hit?.acceptsFirstMouse(for: nil) == true
     }
+    precondition(acceptsFirstClick("play"))
+    precondition(!acceptsFirstClick("good"))
+    guard !window.isKeyWindow else { fatalError("already key") }
+    click("good", at: point("good"), expecting: "-")
+    let grades = host.snapshot?.text(node("grades"))
+    guard grades == "Grades: 0" else { fatalError("activation gave \(String(describing: grades))") }
+    // Direct sendEvent checks first-mouse acceptance but lacks the window server's activation.
+    if !window.isKeyWindow { window.becomeKey() }
+    click("good", at: point("good"), expecting: "-")
+    precondition(host.snapshot?.text(node("grades")) == "Grades: 1")
+    window.resignKey()
+    precondition(!window.isKeyWindow)
+    click("play", at: point("play"), expecting: "-L")
+    if !host.testIds.values.contains("box") { return }
     for name in ["below", "box", "caption", "swatch", "painted"] {
       precondition(acceptsFirstClick(name), name)
     }
@@ -50,14 +64,12 @@ extension ExactMacAppDelegate {
       let hit = host.contentHit(at: point("switch", x: x))
       precondition(hit === taker && hit!.acceptsFirstMouse(for: nil), "switch at \(x)")
     }
-    let preview = host.views[node("preview")] as! SceneScrollView
+    let preview = host.views[node("preview")] as! NSScrollView
     // The clip view takes the hit beside a document that is smaller than its port.
-    for part in [preview.flippedDoc, preview.contentView] {
+    for part in [preview.documentView!, preview.contentView] {
       precondition(part.acceptsFirstMouse(for: nil), "\(part)")
     }
-    precondition(host.contentHit(at: point("preview")) === preview.flippedDoc)
-    click("below", at: point("below"), expecting: "-L")
-    if !window.isKeyWindow { window.becomeKey() }
+    precondition(host.contentHit(at: point("preview")) === preview.documentView!)
     click("box", at: point("box", x: 8), expecting: "-LB")
     click("box", at: point("caption"), expecting: "-LBB")
     click("painted", at: point("painted"), expecting: "-LBBP")

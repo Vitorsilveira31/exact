@@ -1,0 +1,84 @@
+[
+  {
+    "name": "an address alone",
+    "url": "https://exact.example/a?b=1&c=2",
+    "html": null
+  },
+  {
+    "name": "an empty title is none",
+    "url": "https://exact.example/a?b=1&c=2",
+    "title": "",
+    "html": null
+  },
+  {
+    "name": "a title makes a link",
+    "url": "https://exact.example/a?b=1&c=2",
+    "title": "Tea & <b>cake</b>",
+    "html": "<a href=\"https://exact.example/a?b=1&amp;c=2\">Tea &amp; &lt;b&gt;cake&lt;/b&gt;</a>"
+  },
+  {
+    "name": "an entity in the address stays as written",
+    "url": "https://exact.example/?a=&#106;",
+    "title": "x",
+    "html": "<a href=\"https://exact.example/?a=&amp;#106;\">x</a>"
+  },
+  {
+    "name": "a quote cannot leave the attribute",
+    "url": "https://exact.example/\"onclick=\"x()",
+    "title": "x",
+    "html": "<a href=\"https://exact.example/&quot;onclick=&quot;x()\">x</a>"
+  },
+  {
+    "name": "letters outside ASCII",
+    "url": "https://exact.example/Käse",
+    "title": "Käse",
+    "html": "<a href=\"https://exact.example/Käse\">Käse</a>"
+  },
+  {
+    "name": "an app's own scheme has no formatted link",
+    "url": "exact-app+1:open",
+    "title": "Open",
+    "html": null
+  },
+  {
+    "name": "a script has no formatted link",
+    "url": "javascript:alert(1)",
+    "title": "x",
+    "html": null
+  },
+  {
+    "name": "no scheme",
+    "url": "exact.example/a",
+    "error": "INVALID_URL"
+  },
+  {
+    "name": "a relative path with a colon",
+    "url": "/a:b",
+    "error": "INVALID_URL"
+  },
+  {
+    "name": "a scheme alone",
+    "url": "https:",
+    "error": "INVALID_URL"
+  },
+  {
+    "name": "empty",
+    "url": "",
+    "error": "INVALID_URL"
+  },
+  {
+    "name": "a second line",
+    "url": "https://exact.example/\r\nhttps://other.example/",
+    "error": "INVALID_URL"
+  },
+  {
+    "name": "a space",
+    "url": "https://exact.example/a b",
+    "error": "INVALID_URL"
+  },
+  {
+    "name": "a delete character",
+    "url": "https://exact.example/",
+    "error": "INVALID_URL"
+  }
+]

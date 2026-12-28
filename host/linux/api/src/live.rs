@@ -18,6 +18,9 @@ pub fn receipt(app: &App) -> Option<&Receipt> {
 pub struct Receipt {
     pub package: String,
     digest: Option<[u8; 32]>,
+    /// The SHA-256 of the app's `Cargo.lock`. Absent when the SDK pins every crate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_lock: Option<String>,
     #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) native: Option<Box<delivery::linked::Native>>,
@@ -34,6 +37,16 @@ pub struct Receipt {
     pub(super) page: Option<Box<page::Files>>,
 }
 
+/// Name the lock before the worker is sealed.
+pub fn pin(app: &mut App, lock: Option<String>) {
+    match &mut app.payload {
+        Some(Payload::Queries(r)) => r.app_lock = lock,
+        #[cfg(feature = "activity-queries")]
+        Some(Payload::ActivityQueries(_, r)) => r.app_lock = lock,
+        _ => {}
+    }
+}
+
 #[cfg(feature = "page-activities")]
 pub fn drawing(app: &App) -> Option<(&activity::Drawing, bool)> {
     let r = receipt(app)?;
@@ -48,30 +61,43 @@ pub(super) fn provider(_plan: &Plan) -> Provider {
     Provider::Queries
 }
 
+/// What draws the canvases of an app with a query worker.
+pub(super) enum Drawers<'a> {
+    /// The presenter links each by its name and the number of its arguments.
+    Linked(&'a [(String, usize)]),
+    /// The library of the app's own types, whose names [`surfaces::admit`] checks.
+    Library,
+}
+impl Drawers<'_> {
+    fn of(surfaces: Option<&surfaces::Surfaces>) -> Self {
+        surfaces.map_or(Self::Linked(&[]), |_| Self::Library)
+    }
+}
+
 /// Each surface has one locally linked provider. Installed query products have none.
 pub fn drawing_services(p: &Plan, providers: &[(String, usize)]) -> Result<(), String> {
-    services(p, providers, false, false, None)
+    services(p, Drawers::Linked(providers), false, false, None)
 }
 
 /// A drawing presenter with a page also checks the files before opening the query worker.
 pub fn drawing_bundle(p: &Plan, providers: &[(String, usize)]) -> Result<(), String> {
     exact_core_link::reader::bundled_entry(p)?;
-    services(p, providers, true, false, None)
+    services(p, Drawers::Linked(providers), true, false, None)
 }
 
 pub(super) fn services(
     p: &Plan,
-    providers: &[(String, usize)],
+    drawers: Drawers,
     bundled_page: bool,
     activities: bool,
     identity: Option<&delivery::Identity>,
 ) -> Result<(), String> {
-    check_services(p, providers, bundled_page, activities, identity, false)
+    check_services(p, drawers, bundled_page, activities, identity, false)
 }
 
 pub(super) fn check_services(
     p: &Plan,
-    providers: &[(String, usize)],
+    drawers: Drawers,
     bundled_page: bool,
     activities: bool,
     identity: Option<&delivery::Identity>,
@@ -91,22 +117,25 @@ pub(super) fn check_services(
         }
         if exact_plan::host_owned_source(name)
             && name != "exactViewport"
+            && !(name == "exactSurface" && matches!(drawers, Drawers::Library))
             && !delivery::status(name, clock)
         {
             missing.insert(name);
         }
     }
-    let mut arities = BTreeMap::new();
-    for (name, arity) in providers {
-        if arities.insert(name.as_str(), *arity).is_some() {
-            return Err(format!("duplicate provider for canvas surface {name}"));
+    if let Drawers::Linked(providers) = drawers {
+        let mut arities = BTreeMap::new();
+        for (name, arity) in providers {
+            if arities.insert(name.as_str(), *arity).is_some() {
+                return Err(format!("duplicate provider for canvas surface {name}"));
+            }
         }
-    }
-    if p.surfaces
-        .iter()
-        .any(|row| arities.get(p.str(row.name)) != Some(&(row.args.len as usize)))
-    {
-        missing.insert("drawing surfaces");
+        if p.surfaces
+            .iter()
+            .any(|row| arities.get(p.str(row.name)) != Some(&(row.args.len as usize)))
+        {
+            missing.insert("drawing surfaces");
+        }
     }
     if !bundled_page && exact_core_link::reader::selected(p) {
         missing.insert("embedded document");
@@ -145,7 +174,8 @@ pub(super) fn validate(app: &App, p: &Plan, r: &Receipt) -> Result<(), String> {
     {
         return Err("Linux live Rust requires one declared module".into());
     }
-    services(p, &[], false, false, r.installed.as_ref())
+    let drawers = Drawers::of(app.surfaces.as_ref());
+    services(p, drawers, false, false, r.installed.as_ref())
 }
 
 pub fn describe(root: &Path, p: &Plan, dev: bool, package: &str) -> Result<App, String> {
@@ -160,7 +190,9 @@ pub fn product(
     release: Option<delivery::Release<'_>>,
 ) -> Result<App, String> {
     let installed = delivery::read(root, p, release)?;
-    services(p, &[], false, false, installed.as_ref())?;
+    let surfaces = surfaces::Surfaces::declared(&manifest(root)?, p);
+    let drawers = Drawers::of(surfaces.as_ref());
+    services(p, drawers, false, false, installed.as_ref())?;
     let payload = Payload::Queries(Receipt::new(package, installed));
     super::describe_inner(root, p, dev, Some(payload))
 }
@@ -175,6 +207,10 @@ fn fingerprint(
     let mut hash = Sha256::new();
     hash.update(provider.protocol());
     hash.update(Sha256::digest(receipt.package.as_bytes()));
+    if let Some(lock) = &receipt.app_lock {
+        hash.update(b"app-lock-v1");
+        hash.update(Sha256::digest(lock));
+    }
     if let Some(identity) = &receipt.installed {
         hash.update(Sha256::digest(
             serde_json::to_vec(identity).map_err(|e| e.to_string())?,
@@ -206,6 +242,7 @@ impl Receipt {
         Self {
             package: package.to_owned(),
             digest: None,
+            app_lock: None,
             #[cfg(all(feature = "signed-updates", feature = "drawing-activities"))]
             native: None,
             #[cfg(all(feature = "signed-live", feature = "drawing-activities"))]
@@ -312,11 +349,12 @@ pub(super) fn encode(out: &mut Vec<u8>, r: &Receipt, p: &Plan) -> Result<(), Str
 
 pub fn decode(bytes: &[u8], file: &Path, presenter: Provider) -> Result<(App, Plan), String> {
     let (mut header, body) = unpack(bytes)?;
-    if header.protocol != presenter.protocol() {
+    // `validate_header` compares what `package_protocol` adds with the plan.
+    if !header.protocol.starts_with(&presenter.protocol()) {
         return Err("expected Linux query presenter".into());
     }
     let (r, body) = Receipt::read(body, file, presenter)?;
-    let p = Plan::decode_runtime(body).map_err(|e| format!("{e:?}"))?;
+    let p = Plan::decode(body).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(Payload::Queries(r));
     Ok((validate_header::<false, true>(header, &p)?, p))
 }

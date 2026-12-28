@@ -1,0 +1,22 @@
+use availability, LanguageModelAvailability, promptStreaming, LanguageModelResponse from "@exact/language-model"
+
+component App:
+  state asking = false
+  resource status = availability() as shape LanguageModelAvailability
+  resource answer = promptStreaming(instructions="Answer briefly.", prompt="What is an eclipse?") when asking as shape LanguageModelResponse else empty()
+  action ask:
+    asking = true
+  action cancel:
+    asking = false
+  view:
+    column:
+      text status.availability testId="status"
+      match status.reason:
+        some(reason):
+          text reason testId="reason"
+        none:
+          button "Ask" press=ask
+      if asking:
+        text answer.text
+        text answer.state
+        button "Stop" press=cancel

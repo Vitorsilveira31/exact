@@ -135,6 +135,12 @@ extension ExactMacAppDelegate {
         fatalError(
           "Discard destructive=\(destructive), alert style \(review.alertStyle), roles \(roles)")
       }
+      // The same alert with a critical severity differs in its style alone.
+      let lost = snapshotDialogSpec(scene, find("lost"))!.makeAlert()
+      guard lost.alertStyle == .critical, lost.buttons.map(\.hasDestructiveAction) == roles,
+        lost.buttons.map(\.title) == review.buttons.map(\.title),
+        lost.buttons.map(\.keyEquivalent) == review.buttons.map(\.keyEquivalent)
+      else { fatalError("a critical alert has style \(lost.alertStyle) or other buttons") }
       press("warn")
     }
     press("review")

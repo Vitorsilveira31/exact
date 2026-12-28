@@ -3,7 +3,7 @@
 //! golden's diff names what moved.
 
 use crate::check::DialValue;
-use crate::Folding;
+use crate::{Folding, Value};
 
 /// The IR's format number; a reader refuses another.
 pub const FORMAT: u32 = 1;
@@ -104,7 +104,13 @@ fn body(f: &Folding) -> String {
             body.push_str(": ");
             string(v, &mut body);
         }
-        body.push_str("}}");
+        body.push('}');
+        for (word, written) in [("runtime", dial.runtime), ("persist", dial.persist)] {
+            if written {
+                body.push_str(&format!(", \"{word}\": true"));
+            }
+        }
+        body.push('}');
     }
     body.push_str(if d.dials.is_empty() {
         "],\n  \"tokens\": ["
@@ -129,19 +135,33 @@ fn body(f: &Folding) -> String {
             body.push_str(", \"scheme\": \"fixed\"");
         }
         // D5's mode key: distinct values, and per full tuple an index into
-        // them when the token varies.
+        // them when the token varies. Of a token that follows a run-time
+        // dial, `values` are the colours at the dial's default and
+        // `formulas`, beside them, the canonical texts.
+        let follows = |v: &Value| v.color().is_some_and(|c| c.follows().next().is_some());
+        let follows = t.values.iter().any(follows);
+        let name = |dial: usize| d.dials[dial].name.value.clone();
         let mut values: Vec<String> = Vec::new();
+        let mut formulas: Vec<String> = Vec::new();
         let mut entries = Vec::new();
         for v in &t.values {
-            let text = v.css();
-            let at = values.iter().position(|x| *x == text).unwrap_or_else(|| {
-                values.push(text);
-                values.len() - 1
+            let text = match v.color() {
+                Some(c) if follows => c.formula(&name),
+                _ => v.css(),
+            };
+            let at = formulas.iter().position(|x| *x == text).unwrap_or_else(|| {
+                values.push(if follows { v.css() } else { text.clone() });
+                formulas.push(text);
+                formulas.len() - 1
             });
             entries.push(at.to_string());
         }
         body.push_str(", \"values\": ");
         strings(values.iter().map(String::as_str), &mut body);
+        if follows {
+            body.push_str(", \"formulas\": ");
+            strings(formulas.iter().map(String::as_str), &mut body);
+        }
         body.push_str(", \"entries\": ");
         if values.len() > 1 {
             body.push_str(&format!("[{}]", entries.join(", ")));
@@ -180,6 +200,7 @@ fn body(f: &Folding) -> String {
                 ("sf", &icon.sf),
                 ("material", &icon.material),
                 ("svg", &icon.svg),
+                ("role", &icon.role),
             ] {
                 body.push_str(&format!(", \"{key}\": "));
                 match source {

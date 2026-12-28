@@ -1,0 +1,215 @@
+{
+  "enums": {
+    "ModelReason": [
+      "device-not-eligible",
+      "not-enabled",
+      "model-not-ready",
+      "os",
+      "not-supported"
+    ],
+    "ModelStatus": [
+      "available",
+      "downloadable",
+      "downloading",
+      "unavailable"
+    ],
+    "ResponseState": [
+      "generating",
+      "complete",
+      "aborted",
+      "unavailable",
+      "failed"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/language-model",
+  "operations": [
+    {
+      "answers": "LanguageModelAvailability",
+      "grants": [],
+      "name": "availability",
+      "options": {},
+      "readOnly": true,
+      "result": {
+        "kind": "named",
+        "name": "LanguageModelAvailability"
+      },
+      "slice": "status"
+    },
+    {
+      "activation": true,
+      "answers": "bool",
+      "grants": [],
+      "name": "downloadModel",
+      "options": {},
+      "result": {
+        "kind": "bool"
+      },
+      "slice": "download"
+    }
+  ],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "LanguageModelAvailability": {
+      "availability": {
+        "optional": false,
+        "type": "enum<available|downloadable|downloading|unavailable>",
+        "wire": {
+          "kind": "named",
+          "name": "ModelStatus"
+        }
+      },
+      "leavesDevice": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "reason": {
+        "optional": false,
+        "type": "option<enum<device-not-eligible|not-enabled|model-not-ready|os|not-supported>>",
+        "wire": {
+          "inner": {
+            "kind": "named",
+            "name": "ModelReason"
+          },
+          "kind": "option"
+        }
+      }
+    },
+    "LanguageModelResponse": {
+      "state": {
+        "optional": false,
+        "type": "enum<generating|complete|aborted|unavailable|failed>",
+        "wire": {
+          "kind": "named",
+          "name": "ResponseState"
+        }
+      },
+      "text": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    }
+  },
+  "slices": {
+    "download": {
+      "adapterSources": {
+        "android": [
+          "android/Model.kt",
+          "android/Download.kt"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_language_model_download",
+      "targetRefusals": {
+        "ios": "Use downloadModel only on Android. On Apple devices the system manages installation. Check availability instead.",
+        "macos": "Use downloadModel only on Android. On Apple devices the system manages installation. Check availability instead."
+      }
+    },
+    "prompt": {
+      "adapterSources": {
+        "android": [
+          "android/Model.kt",
+          "android/Prompt.kt"
+        ],
+        "ios": [
+          "swift/Model.swift",
+          "swift/Prompt.swift"
+        ],
+        "macos": [
+          "swift/Model.swift",
+          "swift/Prompt.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_language_model_prompt"
+    },
+    "status": {
+      "adapterSources": {
+        "android": [
+          "android/Model.kt",
+          "android/Availability.kt"
+        ],
+        "ios": [
+          "swift/Model.swift",
+          "swift/Availability.swift"
+        ],
+        "macos": [
+          "swift/Model.swift",
+          "swift/Availability.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_language_model_status"
+    }
+  },
+  "streams": {
+    "promptStreaming": {
+      "args": [
+        {
+          "doc": "",
+          "name": "instructions",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "prompt",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      ],
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "LanguageModelResponse"
+      },
+      "name": "promptStreaming",
+      "options": {
+        "instructions": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        "prompt": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        }
+      },
+      "slice": "prompt"
+    }
+  },
+  "targetRefusals": {
+    "linux": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
+    "tvos": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
+    "web": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation.",
+    "windows": "Use @exact/language-model on iOS, macOS or Android. On this host, omit local generation."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

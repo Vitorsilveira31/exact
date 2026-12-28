@@ -814,8 +814,8 @@ fn unrelated_enum_errors_survive_an_unknown_type() {
 }
 
 #[test]
-fn provider_error_survives_the_held_action_limit() {
-    for count in [1, crate::MAX_REFUSALS] {
+fn provider_error_leads_the_held_actions() {
+    for count in [1, 20] {
         let bindings: String = (0..count)
             .map(|i| format!("  derive x{i} = bump\n"))
             .collect();
@@ -824,7 +824,7 @@ fn provider_error_survives_the_held_action_limit() {
         let errors = crate::check_all(&file, false, |_| false, None)
             .err()
             .unwrap();
-        assert_eq!(errors.len(), (count + 1).min(crate::MAX_REFUSALS));
+        assert_eq!(errors.len(), count + 1);
         assert_eq!(errors[0].id, "type-action-provide-shape");
         assert!(errors[1..].iter().all(|e| e.id == "type-action-held"));
     }
@@ -915,6 +915,14 @@ const SPLIT_FNS: &str = r#"fn single(r: Router) -> bool = splitCollapsed(r, "hom
 fn narrow(r: Router) -> bool = single(r)"#;
 
 fn split_scope(functions: &str, bindings: &str, guard: &str, expected: &[&str]) {
+    for read in ["splitCollapsed", "paneHidden"] {
+        let [functions, bindings, guard] =
+            [functions, bindings, guard].map(|code| code.replace("splitCollapsed", read));
+        split_read_scope(read, &functions, &bindings, &guard, expected);
+    }
+}
+
+fn split_read_scope(read: &str, functions: &str, bindings: &str, guard: &str, expected: &[&str]) {
     let source = format!(
         r#"{functions}
 routes nav:
@@ -940,8 +948,8 @@ component Page:
     for error in errors {
         let line = source.lines().nth(error.span.line as usize - 1).unwrap();
         let token = &line[error.span.col as usize - 1..error.span.end_col as usize - 1];
-        assert_eq!(token, "splitCollapsed", "{error}");
-        for hint in ["splitCollapsed", "view", "derive", "no route guard"] {
+        assert_eq!(token, read, "{error}");
+        for hint in [read, "view", "derive", "no route guard"] {
             assert!(error.message.contains(hint), "{error}");
         }
     }
@@ -976,6 +984,114 @@ fn split_read_respects_function_shadowing() {
     let shadow = "fn splitCollapsed(r: Router, name: string) -> bool = true";
     let call = r#"splitCollapsed(nav, "home")"#;
     split_scope(shadow, &format!("state initial = {call}"), call, &[]);
+}
+
+/// The choice to hide a pane names a split that the app declares, so a refusal lists them.
+#[test]
+fn a_pane_is_the_literal_name_of_a_declared_split() {
+    let app = |split: &str, action: &str, view: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/"{split} Page:
+    item "/item" Page
+component App:
+  state which = "home"
+  action pick:
+    {action}
+  view:
+    column:
+      button "Pick" press=pick
+      text `${{{view}}}`
+      outlet
+component Page:
+  view:
+    text "Page"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        let errors = errors.unwrap_or_default();
+        errors
+            .into_iter()
+            .map(|e| (e.id, e.span.line, e.message))
+            .collect::<Vec<_>>()
+    };
+    let (hide, read) = (r#"hidePane("home")"#, r#"paneHidden(nav, "home")"#);
+    assert_eq!(app(" split", hide, read), []);
+    assert_eq!(app(" split", r#"showPane("home")"#, "which"), []);
+    let some = "The app declares `home`.";
+    let none = "Declare one with `split` on a route's line.";
+    for (split, action, view, line, call, declared) in [
+        (" split", r#"hidePane("item")"#, read, 7, "hidePane", some),
+        (" split", "showPane(which)", read, 7, "showPane", some),
+        (
+            " split",
+            hide,
+            r#"paneHidden(nav, "item")"#,
+            11,
+            "paneHidden",
+            some,
+        ),
+        (
+            " split",
+            hide,
+            "paneHidden(nav, which)",
+            11,
+            "paneHidden",
+            some,
+        ),
+        ("", hide, "which", 7, "hidePane", none),
+    ] {
+        let message = format!("{call} takes the literal name of a declared split. {declared}");
+        assert_eq!(app(split, action, view), [("type-argument", line, message)]);
+    }
+    for (action, view) in [
+        ("hidePane()", read),
+        (hide, "paneHidden(nav)"),
+        (hide, "paneHidden(which, \"home\")"),
+    ] {
+        let found = app(" split", action, view);
+        assert!(
+            matches!(&found[..], [("type-argument", ..)]),
+            "{action} {view}: {found:?}"
+        );
+    }
+}
+
+/// The component in `empty=` reads the router, and leaves writing it to a route's own component.
+#[test]
+fn a_placeholder_reads_the_router_and_does_not_assign_it() {
+    let app = |router: &str, action: &str| {
+        let source = format!(
+            r#"routes nav:
+  home "/" split Page empty=Nothing:
+    item "/item" Page
+component App:
+  view:
+    outlet
+component Page:
+  view:
+    text "Page"
+component Nothing:
+  action open:
+    {action}
+  view:
+    button (splitCollapsed({router}, "home") ? "One" : "Two") press=open
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let errors = crate::check_all(&file, false, |_| false, None).err();
+        errors
+            .unwrap_or_default()
+            .into_iter()
+            .map(|e| (e.id, e.span.line))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(app("nav", r#"showPane("home")"#), []);
+    let other = app("other", r#"showPane("home")"#);
+    assert_eq!(other, [("type-unknown-name", 14)]);
+    let written = app("nav", r#"nav = push(nav, "/item")"#);
+    assert_eq!(written, [("type-assign-not-state", 12)]);
 }
 
 #[test]

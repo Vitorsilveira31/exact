@@ -6,11 +6,15 @@
 //! 1. Installs and drives the unseeded APK on an attached Android emulator, capturing live
 //!    framebuffer pixels (`adb exec-out screencap`) and outside-process accessibility trees
 //!    across `home` -> push `detail` -> Back `home` -> switch `other` tab.
-//! 2. Repackages a real out-of-band seeded APK whose temporary `ExactCanvasView.kt` copy skips
+//! 2. Builds a second APK from the same sources, except that its copy of `ExactCanvasView.kt` skips
 //!    the `node.isCovered` paint gate (making covered routes visible), installs and pushes
 //!    `detail` on the live emulator, and verifies that pixel comparison of the active route
 //!    catches and refuses the painted-through inactive route.
 
+mod device;
+#[path = "device/seeded.rs"]
+mod seeded;
+use device::{adb, pick_available_device, InstalledApk, TempStage};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,106 +64,6 @@ component App:
                     button press=pickTab("home") width=220 height=48 background-color="#ffffff" testId="switch-home":
                       text "Switch Home" color="#0f172a"
 "##;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn adb(serial: &str, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new("adb")
-        .arg("-s")
-        .arg(serial)
-        .args(args)
-        .output()
-        .expect("invoke adb");
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn pick_available_device() -> String {
-    if let Ok(serial) = std::env::var("EXACT_ANDROID_SERIAL") {
-        let trimmed = serial.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    let out = Command::new("adb")
-        .arg("devices")
-        .output()
-        .expect("run adb devices");
-    assert!(
-        out.status.success(),
-        "adb devices failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut online: Vec<String> = Vec::new();
-    for line in stdout.lines().skip(1) {
-        let mut parts = line.split_whitespace();
-        if let (Some(serial), Some("device")) = (parts.next(), parts.next()) {
-            online.push(serial.to_owned());
-        }
-    }
-    if online.is_empty() {
-        eprintln!(
-            "Android emulator unavailable (exit 77): no online device in `adb devices`:\n{stdout}"
-        );
-        std::process::exit(77);
-    }
-    for serial in &online {
-        let (ok, dump, _) = adb(serial, &["shell", "dumpsys", "accessibility"]);
-        if ok && !dump.contains("Ui Automation[") {
-            return serial.clone();
-        }
-    }
-    eprintln!(
-        "Android emulator unavailable (exit 77): every online device ({online:?}) holds a foreign UiAutomation connection"
-    );
-    std::process::exit(77);
-}
-
-struct TempStage(PathBuf);
-
-impl TempStage {
-    fn new(prefix: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create temp stage dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempStage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct InstalledApk {
-    serial: String,
-    pkg: String,
-}
-
-impl Drop for InstalledApk {
-    fn drop(&mut self) {
-        let _ = adb(&self.serial, &["shell", "am", "force-stop", &self.pkg]);
-        let _ = adb(&self.serial, &["shell", "rm", "-f", DUMP_PATH]);
-        let _ = adb(&self.serial, &["uninstall", &self.pkg]);
-    }
-}
 
 #[derive(Clone, Debug)]
 struct AxNode {
@@ -452,7 +356,7 @@ fn verify_home_beacon_visible(label: &str, sample: RegionSample) {
     );
 }
 
-fn build_probe_apk(root: &Path, stage: &Path) -> PathBuf {
+fn write_probe_app(stage: &Path) -> PathBuf {
     let app_dir = stage.join("paint-probe-app");
     fs::create_dir_all(&app_dir).unwrap();
     fs::write(app_dir.join("app.contract"), PAINT_PROBE_APP).unwrap();
@@ -461,17 +365,7 @@ fn build_probe_apk(root: &Path, stage: &Path) -> PathBuf {
         format!(r#"{{"name":"PaintProbe","app":{{"name":"PaintProbe","id":"{PKG}"}}}}"#),
     )
     .unwrap();
-    let apk_path = stage.join("paint-probe.apk");
-    let status = Command::new(root.join("android/hybrid/build.sh"))
-        .arg(&app_dir)
-        .args(["--out"])
-        .arg(&apk_path)
-        .args(["--pkg", PKG, "--name", "PaintProbe", "--profile", "release"])
-        .current_dir(root)
-        .status()
-        .expect("run android/hybrid/build.sh");
-    assert!(status.success(), "android/hybrid/build.sh failed: {status}");
-    apk_path
+    app_dir
 }
 
 fn install_and_launch(serial: &str, apk_path: &Path) {
@@ -502,14 +396,23 @@ fn tap(serial: &str, node: &AxNode, label: &str) {
 #[ignore = "builds and drives unseeded and seeded Android hybrid APKs on an attached Android emulator to verify inactive routes never paint through active routes"]
 fn android_inactive_route_never_paints_through_and_refuses_seeded_visibility() {
     let serial = pick_available_device();
-    let root = repo_root();
     let stage = TempStage::new("exact-paint-probe");
-    let unseeded_apk = build_probe_apk(&root, stage.path());
-    let seeded_apk = build_seeded_paint_through_apk(&root, stage.path(), &unseeded_apk);
+    let [unseeded_apk, seeded_apk] = seeded::build_apks(
+        &write_probe_app(stage.path()),
+        "ExactCanvasView.kt",
+        &[(
+            "if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot)",
+            "if (false || (node.isDialogRoot && !allowDialogRoot)",
+        )],
+        &[],
+    )
+    .try_into()
+    .unwrap();
 
     let _cleanup = InstalledApk {
-        serial: serial.clone(),
-        pkg: PKG.to_owned(),
+        serial: &serial,
+        pkg: PKG,
+        dump: Some(DUMP_PATH),
     };
 
     // 1. Live unseeded APK journey: home -> push detail -> Back home -> switch other tab.
@@ -654,138 +557,4 @@ fn android_inactive_route_never_paints_through_and_refuses_seeded_visibility() {
     );
     eprintln!();
     eprintln!("seed refused: android-inactive-route-paint-through :: {diagnostic}");
-}
-
-/// Repackages the already-built APK with a single out-of-band Kotlin mutation in a temporary
-/// copy of `ExactCanvasView.kt` that ignores `node.isCovered`, reusing the verified native `.so`.
-fn build_seeded_paint_through_apk(root: &Path, stage: &Path, unseeded_apk: &Path) -> PathBuf {
-    let canvas_src_path =
-        root.join("android/hybrid/app/src/main/java/exact/android/ExactCanvasView.kt");
-    let canvas_src = fs::read_to_string(&canvas_src_path).expect("read ExactCanvasView.kt");
-    let anchor = "if ((node.isCovered && !allowCovered) || (node.isDialogRoot && !allowDialogRoot)";
-    assert_eq!(
-        canvas_src.matches(anchor).count(),
-        1,
-        "ExactCanvasView.kt paint gate anchor must match once"
-    );
-    let seeded_canvas = canvas_src.replacen(
-        anchor,
-        "if (false || (node.isDialogRoot && !allowDialogRoot)",
-        1,
-    );
-
-    let seed_dir = stage.join("seeded-apk");
-    let seed_kt = seed_dir.join("ExactCanvasView.kt");
-    let classes_dir = seed_dir.join("classes");
-    let dex_dir = seed_dir.join("dex");
-    fs::create_dir_all(&classes_dir).unwrap();
-    fs::create_dir_all(&dex_dir).unwrap();
-    fs::write(&seed_kt, seeded_canvas).unwrap();
-
-    let unsigned = seed_dir.join("unsigned.apk");
-    let aligned = seed_dir.join("aligned.apk");
-    let signed = seed_dir.join("paint-probe-seeded.apk");
-    fs::copy(unseeded_apk, &unsigned).unwrap();
-
-    let script = r#"
-set -euo pipefail
-root="$1"
-seed_kt="$2"
-classes_dir="$3"
-dex_dir="$4"
-unsigned_apk="$5"
-aligned_apk="$6"
-signed_apk="$7"
-
-case "$(uname -s)" in
-    Linux) default_sdk="$HOME/Android/Sdk" ;;
-    Darwin) default_sdk="$HOME/Library/Android/sdk" ;;
-    *) echo "unsupported OS" >&2; exit 2 ;;
-esac
-sdk="${ANDROID_HOME:-$default_sdk}"
-build_tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
-platform=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
-android_jar="$platform/android.jar"
-
-kotlinc="${KOTLINC:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc}"
-if [ ! -x "$kotlinc" ] && [ -x "$HOME/.local/kotlinc/bin/kotlinc" ]; then
-    kotlinc="$HOME/.local/kotlinc/bin/kotlinc"
-fi
-if [ ! -x "$kotlinc" ] && command -v kotlinc >/dev/null 2>&1; then
-    kotlinc=$(command -v kotlinc)
-fi
-kotlin_compiler_jar=""
-if [ ! -x "$kotlinc" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable" ]; then
-    kotlin_compiler_jar=$(ls -1 "$HOME"/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-compiler-embeddable/*/*/kotlin-compiler-embeddable-*.jar 2>/dev/null | sort -V | tail -1)
-fi
-kotlin_stdlib="${KOTLIN_STDLIB:-/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar}"
-if [ ! -f "$kotlin_stdlib" ] && [ -x "$kotlinc" ]; then
-    kdir=$(CDPATH= cd -- "$(dirname -- "$kotlinc")/.." && pwd)
-    [ -f "$kdir/lib/kotlin-stdlib.jar" ] && kotlin_stdlib="$kdir/lib/kotlin-stdlib.jar"
-fi
-if [ ! -f "$kotlin_stdlib" ] && [ -d "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib" ]; then
-    kotlin_stdlib=$(ls -1 "$HOME"/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/*/*/kotlin-stdlib-*.jar 2>/dev/null | grep -v -- "-sources\|-javadoc" | sort -V | tail -1)
-fi
-
-kt_sources="$seed_kt"
-for f in "$root"/android/hybrid/app/src/main/java/exact/android/*.kt; do
-    base=$(basename "$f")
-    if [ "$base" = "ExactCanvasView.kt" ] || [ "$base" = "Tier2Shaper.kt" ]; then
-        continue
-    fi
-    kt_sources="$kt_sources $f"
-done
-
-compile_cp="$android_jar:$kotlin_stdlib:$classes_dir"
-if [ -n "$kotlin_compiler_jar" ]; then
-    gradle_cache="$HOME/.gradle/caches/modules-2/files-2.1"
-    kotlin_compiler_cp="$kotlin_compiler_jar:$kotlin_stdlib"
-    for extra in \
-        "$gradle_cache"/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/*/*/kotlinx-coroutines-core-jvm-*.jar \
-        "$gradle_cache"/org.jetbrains.kotlin/kotlin-script-runtime/*/*/kotlin-script-runtime-*.jar \
-        "$gradle_cache"/org.jetbrains.kotlin/kotlin-reflect/*/*/kotlin-reflect-*.jar \
-        "$gradle_cache"/org.jetbrains/annotations/*/*/annotations-*.jar; do
-        [ -f "$extra" ] || continue
-        case "$extra" in *-sources.jar|*-javadoc.jar) continue ;; esac
-        kotlin_compiler_cp="$kotlin_compiler_cp:$extra"
-    done
-    # shellcheck disable=SC2086
-    java -cp "$kotlin_compiler_cp" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-        -jvm-target 17 -no-stdlib -no-reflect -classpath "$compile_cp" -d "$classes_dir" $kt_sources
-else
-    # shellcheck disable=SC2086
-    "$kotlinc" -jvm-target 17 -no-reflect -classpath "$compile_cp" -d "$classes_dir" $kt_sources
-fi
-
-(cd "$classes_dir" && zip -q -r "$dex_dir/app-classes.jar" .)
-"$build_tools/d8" --release --min-api 29 --lib "$android_jar" \
-    --output "$dex_dir" "$dex_dir/app-classes.jar" "$kotlin_stdlib"
-
-zip -q -d "$unsigned_apk" 'META-INF/*' 'classes*.dex' >/dev/null 2>&1 || true
-(cd "$dex_dir" && zip -q -0 -u "$unsigned_apk" classes*.dex)
-"$build_tools/zipalign" -f -P 16 4 "$unsigned_apk" "$aligned_apk"
-"$build_tools/apksigner" sign --v1-signing-enabled false \
-    --ks "$root/target/android/debug.keystore" \
-    --ks-pass pass:android --ks-key-alias exact --key-pass pass:android \
-    --out "$signed_apk" "$aligned_apk"
-"#;
-
-    let out = Command::new("bash")
-        .args(["-c", script, "seed-repack"])
-        .arg(root)
-        .arg(&seed_kt)
-        .arg(&classes_dir)
-        .arg(&dex_dir)
-        .arg(&unsigned)
-        .arg(&aligned)
-        .arg(&signed)
-        .output()
-        .expect("repackage seeded APK");
-    assert!(
-        out.status.success(),
-        "seeded APK repackage failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    signed
 }

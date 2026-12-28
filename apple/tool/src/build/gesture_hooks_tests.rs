@@ -17,12 +17,12 @@ fn a_text_seed_links_the_gesture_readers_each_host_can_use_later() {
     for (action, resident, pan, bridge) in [
         (BuildAction::LinkOwn(Own::DynamicCore), None, true, true),
         (BuildAction::Compile, Some(&pack), true, true),
-        (BuildAction::Compile, Some(&core), true, false),
-        (BuildAction::Compile, Some(&calls), true, false),
+        (BuildAction::Compile, Some(&core), true, true),
+        (BuildAction::Compile, Some(&calls), true, true),
         (BuildAction::Compile, Some(&canvas), false, false),
         (BuildAction::Compile, Some(&canvas_calls), false, false),
         (
-            BuildAction::ModuleHost(std::path::Path::new("kit")),
+            BuildAction::ModuleHost(std::path::Path::new("kit"), false),
             None,
             true,
             true,
@@ -156,6 +156,8 @@ fn gesture_samples_and_motion_channels_link_only_together() {
             gestures && motion
         );
         assert_eq!(links.contains(".gestureVisual("), gestures && motion);
+        let stub = "func followDragTimeline(_: SessionView?";
+        assert_eq!(links.contains(stub), gestures);
     }
 }
 
@@ -228,13 +230,23 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             true,
             true,
         ),
+        (
+            r#"list id="cards" virtualized=true height=200 bind=chosen reorderdrop=grouped:
+      for card in cards key=card:
+        text card"#,
+            true,
+            true,
+        ),
     ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state cards = ["a", "b"]
+  state chosen: string[] = []
   state last = ""
   action moved(item: string, before: string?):
     last = item
+  action grouped(keys: string[], before: string?):
+    last = keys.join(" ")
   view:
     {view}
 "#
@@ -261,6 +273,8 @@ fn only_reorder_and_reloadable_gestures_link_the_grip_host() {
             assert_eq!(linked("AppleReorder.swift"), grips);
             assert_eq!(linked("ReorderGesture.swift"), grips);
             assert_eq!(linked("NoReorder.swift"), gesture && !grips);
+            let group = grips && (reloadable || view.contains("bind="));
+            assert_eq!(linked("ReorderSelection.swift"), group);
         }
     }
 }
@@ -324,9 +338,71 @@ fn grouped_paint_changes_only_the_selected_reorder_and_sheet_hooks() {
         );
         assert!(
             links.contains(&format!(
-                "applyFitSheetGround(content, frame, host.{paint} ?? host.views[id]?.layer"
+                "let paint = host.{paint} ?? host.views[id]?.layer ?? comingPaint(host, id)"
             )),
             "{opacity}"
+        );
+    }
+}
+
+#[test]
+fn every_page_continues_its_colour_and_only_a_bar_follows_it() {
+    for (modal_sheets, page_grounds, appearance, chrome_badges, grouped_rows) in [
+        (true, true, true, true, true),
+        (true, false, true, true, false),
+        (true, false, true, false, false),
+        (true, true, false, false, false),
+        (false, true, true, true, false),
+        (false, false, true, true, false),
+    ] {
+        let hooks = SwiftHooks {
+            window_host: true,
+            modal_sheets,
+            page_grounds,
+            appearance,
+            chrome_badges,
+            grouped_rows,
+            route_detents: vec![(2, vec!["medium".into(), "large".into()])],
+            ..Default::default()
+        };
+        let mut output = String::new();
+        hooks.emit(&mut output);
+        let sheets = modal_sheets && appearance;
+        let pages = page_grounds && appearance;
+        let painted = sheets || pages;
+        assert_eq!(output.contains("func applyFitSheetGround"), painted);
+        assert_eq!(output.contains("func routeGround(_ host"), painted);
+        assert_eq!(output.contains("func stackGround(_ host"), pages);
+        assert_eq!(output.contains("func syncClock(_ screen"), pages);
+        assert_eq!(output.contains("class ClockScreen: LaunchScreen"), pages);
+        assert_eq!(
+            output.contains("func barInk("),
+            pages || (sheets && chrome_badges)
+        );
+        assert_eq!(output.contains("if entry.modal_group == 0"), pages);
+        assert_eq!(
+            output.contains("{ paintFitSheet(view, id) }"),
+            pages,
+            "a page asks again when its bars take their place"
+        );
+        // An empty split pane takes the colour of its component.
+        assert_eq!(output.contains("    id = page\n"), pages);
+        assert_eq!(
+            output.contains("root.presentation != ScenePresentation.inspector.rawValue\n  else"),
+            sheets
+        );
+        assert_eq!(
+            output.contains("var area = host.entryContent(entry)"),
+            painted
+        );
+        assert_eq!(output.contains("func barGround("), painted && chrome_badges);
+        assert_eq!(
+            output.contains("host.refreshBarGround(page, id)"),
+            painted && chrome_badges
+        );
+        assert_eq!(
+            output.contains("(entry.modal_group == 0 ? nil : groupedSheetGround(host, id))"),
+            painted && grouped_rows
         );
     }
 }
@@ -456,6 +532,12 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
         ("e: MouseEvent", "1", false),
         ("e: MouseEvent", "e.clientX", true),
         ("e: MouseEvent", "e.offsetY", true),
+        ("e: MouseEvent", r#"e.pointerType == "touch" ? 1 : 0"#, true),
+        (
+            "e: MouseEvent",
+            r#"e.getModifierState("CapsLock") ? 1 : 0"#,
+            true,
+        ),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  state y = 0\n  action pick({params}):\n    y = {value}\n  view:\n    button \"Chart\" press=pick\n"
@@ -464,12 +546,20 @@ fn only_a_press_that_reads_the_record_links_the_touch_sample() {
             button: true,
             ..Default::default()
         };
-        hooks.press_detail = plan.reads_mouse_record();
+        hooks.select_event_fields(&plan, false);
         let mut links = String::new();
         hooks.emit(&mut links);
         assert_eq!(links.contains("touch.location(in: control)"), reads);
         assert_eq!(links.contains("event.allTouches"), reads);
         assert_eq!(links.contains("override func accessibilityActivate"), reads);
+        assert_eq!(
+            links.contains("let sendsPressPointer = true"),
+            value.contains("pointerType")
+        );
+        assert_eq!(
+            links.contains("let sendsPressCaps = true"),
+            value.contains("CapsLock")
+        );
         if !reads {
             assert_eq!(&links, plain.get_or_insert_with(|| links.clone()));
         }
@@ -540,5 +630,138 @@ fn only_alpha_shadows_link_filter_layers() {
                 "{style} {file}"
             );
         }
+    }
+}
+
+#[test]
+fn gestures_select_measurement_and_feedback_independently() {
+    use crate::build::{
+        core_product::{Own, Selected},
+        BuildAction,
+    };
+    for (gesture, measures, plays, changes) in [
+        (r#""swipe(left, knee=25%, commit=200)""#, true, true, false),
+        (
+            r#""swipe(left, knee=64)" swipeleft=act"#,
+            false,
+            true,
+            false,
+        ),
+        (r#""swipe(left, haptic=none)""#, false, false, false),
+        (r#""swipe(left, haptic=both)""#, false, true, false),
+        (
+            r#""tap(taps=2)" data-help="haptic=both""#,
+            false,
+            false,
+            false,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left)" : "swipe(right)") data-help="haptic=both""#,
+            false,
+            true,
+            false,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(left, haptic=none)")"#,
+            false,
+            true,
+            true,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both)" : "swipe(right, haptic=both)")"#,
+            false,
+            true,
+            false,
+        ),
+        (
+            r#"`swipe(left, haptic=${n == 1 ? "both" : "none"})`"#,
+            false,
+            true,
+            true,
+        ),
+        (
+            r#"(n == 1 ? "swipe(left, haptic=both), swipe(right, haptic=both)" : "swipe(left, haptic=both), swipe(right, haptic=none)")"#,
+            false,
+            true,
+            true,
+        ),
+        (r#""tap(taps=2)" dblclick=act"#, false, false, false),
+        (r#""long-press""#, false, true, false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action act:\n    n = 1\n  view:\n    box gesture={gesture}\n"
+        ))
+        .unwrap();
+        let mut hooks = SwiftHooks::default();
+        hooks.select_gestures(&plan, &Selected::of(&BuildAction::LinkOwn(Own::Core)), None);
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert!(links.contains("func measureKnee("));
+        assert_eq!(
+            links.contains("HapticFeedback.forSession"),
+            plays,
+            "{gesture}"
+        );
+        assert_eq!(
+            links.contains("let changesSwipeCues = true"),
+            changes,
+            "{gesture}"
+        );
+        assert_eq!(
+            links.contains("exact_gesture_measure("),
+            measures,
+            "{gesture}"
+        );
+    }
+}
+
+#[test]
+fn only_a_shared_background_links_descendant_tracking() {
+    use crate::build::{core_product::Selected, swift_link::select_opt_in_hosts, BuildAction};
+    for (state, reloadable, expected) in [
+        ("active", false, false),
+        ("has(:active)", false, true),
+        ("active", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    row:\n      :{state}:\n        background-color=\"red\"\n      button \"Go\"\n"
+        )).unwrap();
+        let mut sources = Vec::new();
+        select_opt_in_hosts(
+            &plan,
+            &crate::root().join("apps/hello"),
+            false,
+            false,
+            reloadable,
+            &mut sources,
+            &Selected::of(&BuildAction::Link),
+        )
+        .unwrap();
+        let links = |file: &str| sources.iter().any(|path| path.ends_with(file));
+        assert!(links("MotionHost.swift"));
+        assert_eq!(links("SharedPress.swift"), expected);
+    }
+}
+
+#[test]
+fn inset_clip_shares_one_activation_per_control_with_press_detail() {
+    for (press_detail, press_activation) in [(false, false), (true, true), (false, true)] {
+        let hooks = SwiftHooks {
+            appearance: true,
+            button: true,
+            text_controls: true,
+            inset_clip: true,
+            press_detail,
+            press_activation,
+            ..Default::default()
+        };
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        for class in ["SceneControl", "SceneButton", "TextControl"] {
+            let method = format!("extension {class} {{\n  override func accessibilityActivate()");
+            assert_eq!(links.matches(&method).count(), 1, "{class}");
+        }
+        assert_eq!(links.contains("guard hasLeafClip(self)"), !press_activation);
+        assert!(links.contains("leafClipContains(self, point)"));
     }
 }

@@ -1,5 +1,5 @@
 /*control.sources{*/
-const renew=list=>{for(const {target} of list)target._load={};};
+const renew=list=>{for(const {target} of list){target._load={};/*control.listed{*/if(target.parentNode?.play)target.parentNode._load={};/*}else{*//*}control.listed*/}};
 const sources=r._sources=new MutationObserver(renew);
 sources.observe(r,{subtree:true,attributeFilter:['src']});
 /*}else{*//*}control.sources*/

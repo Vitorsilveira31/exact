@@ -3,6 +3,7 @@ use super::*;
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use exact_engine_api::*;
+use exact_sort::SmallSort;
 
 /// The slice drives the same loader and fault transport as a host.
 pub struct Loaded<E: Engine, C = ()> {
@@ -227,7 +228,7 @@ impl<E: Engine, C: CountTurns<E>> Engine for Loaded<E, C> {
         if has_refused {
             turns.reserve(self.refused.len() - local_start);
             turns.extend(self.refused[local_start..].iter().map(|(_, t)| t.clone()));
-            turns.sort_by_key(|t| t.index);
+            turns.small_sort_by_key(|t| t.index);
         }
         turns
     }

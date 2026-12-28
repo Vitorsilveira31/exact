@@ -107,7 +107,7 @@ impl Activation {
     }
 }
 
-fn word(text: &str, word: &str) -> bool {
+pub(crate) fn word(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(at, _)| {
         let ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
         !text[..at].chars().next_back().is_some_and(ident)

@@ -283,3 +283,61 @@ component App:
         assert!(contract::compile(&invalid).is_err(), "{invalid}");
     }
 }
+
+#[test]
+fn a_private_item_declares_a_literal_type_and_no_public_field() {
+    let compile = |fields: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state id = "a"
+  state locked = false
+  view:
+    link href="/a" draggable=true dataTransfer=DataTransfer({fields}):
+      text "A"
+"#
+        ))
+        .map_err(|e| e.message)
+    };
+    let item = r#"type="x-exact/card", data=id"#;
+    for effect in [
+        "",
+        r#", effectAllowed="copy""#,
+        r#", effectAllowed="move""#,
+        r#", effectAllowed=(locked ? "copy" : "move")"#,
+    ] {
+        compile(&format!("{item}{effect}")).unwrap();
+    }
+    // An export copies already, so saying so changes nothing in the plan.
+    let export = format!(r#"text="A", {item}"#);
+    assert_eq!(
+        compile(&format!(r#"{export}, effectAllowed="copy""#))
+            .unwrap()
+            .encode(),
+        compile(&export).unwrap().encode()
+    );
+    for (fields, said) in [
+        (
+            format!(r#"{export}, effectAllowed="move""#),
+            "only inside the app",
+        ),
+        (
+            r#"files=["assets/a.png"], names=["A"], effectAllowed="move""#.into(),
+            "only inside the app",
+        ),
+        (
+            format!(r#"{item}, effectAllowed="link""#),
+            "`effectAllowed` takes",
+        ),
+        (
+            format!(r#"{item}, effectAllowed=(locked ? "all" : "move")"#),
+            "`effectAllowed` takes",
+        ),
+        (r#"type=id, data=id"#.into(), "as a literal"),
+        (r#"type="card", data=id"#.into(), "as a literal"),
+        (r#"type="x-exact/card""#.into(), "use DataTransfer("),
+        (r#"effectAllowed="move""#.into(), "only inside the app"),
+    ] {
+        let message = compile(&fields).unwrap_err();
+        assert!(message.contains(said), "{fields}: {message}");
+    }
+}

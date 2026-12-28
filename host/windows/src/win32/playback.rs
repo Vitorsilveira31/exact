@@ -6,7 +6,7 @@ mod audio;
 mod video;
 
 use crate::{AudioEvent, AudioTrack, MediaFiles};
-pub(super) use audio::{button, media_key};
+pub(super) use audio::{button, media_key, Target};
 pub(crate) use audio::{Admission, Status};
 use audio::{Sample, State};
 use std::{
@@ -33,6 +33,7 @@ pub(super) struct Playback {
 impl Playback {
     pub(super) fn start<'scope>(
         scope: &'scope thread::Scope<'scope, '_>,
+        handle: usize,
         files: MediaFiles,
         timed: bool,
         seekable: bool,
@@ -99,18 +100,27 @@ impl Playback {
                     None => runtime.clone().and_then(|_| {
                         let source = files
                             .source(&track.source, video, || shared.lock().unwrap().reader(load))?;
-                        let mut active = Player::open(load, source, finish.clone(), |player| {
+                        let mut reader = None;
+                        let (mailbox, signal) = (shared.clone(), opened.clone());
+                        let stop = Arc::new(move |event| {
+                            if mailbox.lock().unwrap().stop(load, event) {
+                                if let Some(tx) = signal.upgrade() {
+                                    let _ = tx.try_send(());
+                                }
+                            }
+                        });
+                        let mut active = Player::open(load, source, stop, |player| {
                             if timed {
                                 listen(player, load, &shared, &wake, seekable)?;
                             }
                             if video {
-                                video::attach(
+                                reader = Some(video::attach(
                                     player,
                                     load,
                                     shared.clone(),
-                                    wake.clone(),
-                                    finish.clone(),
-                                )?;
+                                    opened.clone(),
+                                    handle,
+                                )?);
                             }
                             if video || shared.lock().unwrap().pending_rate(load).is_some() {
                                 let signal = opened.clone();
@@ -136,6 +146,7 @@ impl Playback {
                             }
                             Ok(())
                         })?;
+                        active.reader = reader;
                         active.update(&shared, wake.as_ref())?;
                         current = Some(active);
                         Ok(())
@@ -170,27 +181,52 @@ impl Playback {
         move |track, seconds| state.lock().unwrap().seek(track, seconds)
     }
 
+    /// DirectComposition reports a lost device through WM_PAINT. A paused
+    /// video has no next frame to wake the worker for a device check.
+    pub(super) fn expose(&self) {
+        let state = self.state.lock().unwrap();
+        if let Some(audio::FrameRequest {
+            target: Target::Visual(..),
+            paused: Some(_),
+            ..
+        }) = state.frame_request(state.load)
+        {
+            let _ = self.signal.try_send(());
+        }
+    }
+
     pub(super) fn update(
         &self,
         next: Option<&AudioTrack>,
         volume: Option<f64>,
         rate: Option<f64>,
-        video: bool,
+        // The size of the box of a video, in pixels.
+        video: Option<((u32, u32), Target)>,
         minimized: bool,
         admission: Option<&Admission>,
         idle: impl FnOnce() -> bool,
-    ) -> Option<AudioEvent> {
+    ) -> (Option<AudioEvent>, bool) {
         let mut state = self.state.lock().unwrap();
-        state.video = video;
+        state.video = video.is_some();
+        let (room, target) = video.unwrap_or_default();
+        state.room = room;
+        let moved = state.place(target);
+        let restored = state.minimized && !minimized;
         state.minimized = minimized;
-        let changed = state.request_rate(rate);
-        if state.update_playback(next, volume) || changed || state.ready() {
+        let changed = state.request_rate(rate) | state.update_playback(next, volume);
+        if moved
+            || restored
+            || changed
+            || state.ready()
+            || (target != Target::Hidden && state.wants_still(state.load))
+        {
             let _ = self.signal.try_send(());
         }
-        match admission {
+        let event = match admission {
             Some(gate) => gate.next(&mut state, idle),
             None => state.take_event(idle()),
-        }
+        };
+        (event, std::mem::take(&mut state.clear_picture))
     }
 }
 
@@ -296,10 +332,15 @@ struct Player {
     paused: bool,
     volume: Option<f64>,
     released: bool,
+    reader: Option<video::Reader>,
 }
 
 impl Player {
     fn update(&mut self, shared: &Mutex<State>, wake: &dyn Fn()) -> Result<()> {
+        if shared.lock().unwrap().over(self.load) {
+            self.end(shared, wake);
+            return Ok(());
+        }
         let desired = || shared.lock().unwrap().playback(self.load);
         let Some(settings @ (paused, volume, validated)) = desired() else {
             return Ok(());
@@ -347,8 +388,19 @@ impl Player {
                 return Err(Error::empty());
             }
             session.SetPosition(TimeSpan { Duration: ticks })?;
+        } else if let Some(reader) = &mut self.reader {
+            reader.show(&self.player, self.load, shared, wake)?;
         }
         Ok(())
+    }
+
+    /// The surface goes with the reader, once the window has the last frame.
+    fn end(&mut self, shared: &Mutex<State>, wake: &dyn Fn()) {
+        let mut reader = self.reader.take();
+        let last = reader.as_mut().and_then(|r| r.last(&self.player, shared));
+        if shared.lock().unwrap().end(self.load, last) {
+            wake();
+        }
     }
 
     fn open(
@@ -364,6 +416,7 @@ impl Player {
             paused: true,
             volume: None,
             released: false,
+            reader: None,
         };
         let player = &active.player;
         player.SetAutoPlay(false)?;
@@ -389,3 +442,7 @@ impl Drop for Player {
         let _ = self.source.Close();
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/player/still.rs"]
+mod still;

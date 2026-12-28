@@ -17,6 +17,8 @@ impl Drop for Dir {
     }
 }
 
+#[path = "test_driver_tests/activities_tests.rs"]
+mod activities_tests;
 #[path = "test_driver_tests/burst_tests.rs"]
 mod burst_tests;
 #[path = "test_driver_tests/clock_budget_tests.rs"]
@@ -34,6 +36,10 @@ mod defer_fetch_tests;
 mod date_input_tests;
 #[path = "test_driver_tests/defer_send_tests.rs"]
 mod defer_send_tests;
+#[path = "test_driver_tests/dialog_close_tests.rs"]
+mod dialog_close_tests;
+#[path = "test_driver_tests/element_action_tests.rs"]
+mod element_action_tests;
 #[path = "test_driver_tests/emit_tests.rs"]
 mod emit_tests;
 #[path = "test_driver_tests/expect_no_failures_tests.rs"]
@@ -42,6 +48,10 @@ mod expect_no_failures_tests;
 mod focus_tests;
 #[path = "test_driver_tests/host_styles_tests.rs"]
 mod host_styles_tests;
+#[path = "test_driver_tests/hostless_tests.rs"]
+mod hostless_tests;
+#[path = "test_driver_tests/inert_dialog_tests.rs"]
+mod inert_dialog_tests;
 #[path = "test_driver_tests/live_read_tests.rs"]
 mod live_read_tests;
 #[path = "test_driver_tests/menu_tests.rs"]
@@ -50,33 +60,55 @@ mod menu_tests;
 mod mutation_guide_tests;
 #[path = "test_driver_tests/off_screen_tests.rs"]
 mod off_screen_tests;
+#[path = "test_driver_tests/opened_http_tests.rs"]
+mod opened_http_tests;
+#[path = "test_driver_tests/script_actor_tests.rs"]
+mod script_actor_tests;
 #[path = "test_driver_tests/script_http_tests.rs"]
 mod script_http_tests;
+#[path = "test_driver_tests/script_secrets_tests.rs"]
+mod script_secrets_tests;
+#[path = "test_driver_tests/shared_stream_tests.rs"]
+mod shared_stream_tests;
 #[path = "test_driver_tests/source_error_code_tests.rs"]
 mod source_error_code_tests;
 #[path = "test_driver_tests/state_literal_tests.rs"]
 mod state_literal_tests;
+#[path = "test_driver_tests/step_limit_tests.rs"]
+mod step_limit_tests;
 #[path = "test_driver_tests/stream_tests.rs"]
 mod stream_tests;
 #[path = "test_driver_tests/tap_name_tests.rs"]
 mod tap_name_tests;
+#[path = "test_driver_tests/unusable_reply_tests.rs"]
+mod unusable_reply_tests;
 
 #[path = "test_driver_tests/back_guard_tests.rs"]
 mod back_guard_tests;
 #[path = "test_driver_tests/reload_tests.rs"]
 mod reload_tests;
+#[path = "test_driver_tests/remember_layout_tests.rs"]
+mod remember_layout_tests;
 
 #[path = "test_driver_tests/scrollend_tests.rs"]
 mod scrollend_tests;
 
 #[path = "test_driver_tests/authored_scroll_tests.rs"]
 mod authored_scroll_tests;
+#[path = "test_driver_tests/file_input_tests.rs"]
+mod file_input_tests;
+#[path = "test_driver_tests/long_reply_tests.rs"]
+mod long_reply_tests;
+#[path = "test_driver_tests/picture_tests.rs"]
+mod picture_tests;
 #[path = "test_driver_tests/refusal_tests.rs"]
 mod refusal_tests;
 #[path = "test_driver_tests/select_text_tests.rs"]
 mod select_text_tests;
 #[path = "test_driver_tests/setting_address_tests.rs"]
 mod setting_address_tests;
+#[path = "test_driver_tests/target_tests.rs"]
+mod target_tests;
 #[path = "test_driver_tests/timeout_tests.rs"]
 mod timeout_tests;
 #[path = "test_driver_tests/toggle_tap_tests.rs"]
@@ -162,7 +194,7 @@ fn verification_replay_opens_the_origin_notes_collection() {
         call(&client, Op::DragOffer("add".into())).unwrap(),
         Answer::DragOffer(Err(_))
     ));
-    let sources = crate::authored::Sources::read(&app).unwrap();
+    let sources = crate::authored::Sources::read(&app, None).unwrap();
     let source_revision = sources.publication_contract_revision().unwrap();
     let refusal = client
         .call(Op::MountedAtRevision {
@@ -424,19 +456,21 @@ fn a_foreign_capability_leaves_the_session_and_the_armed_failure_unchanged() {
             let faults = Faults::default();
             let mut table = faults.lock();
             assert!(table.arm(&Failure::Fetch(FailureKind::Timeout).step(work.url.clone())));
-            assert!(table.deliver(Release::Fetch(&work), |reply, _| {
-                let mut foreign = work.capability.clone();
-                foreign.session += 1;
-                let verdict = call(
-                    client,
-                    Op::Answer {
-                        capability: foreign,
-                        reply,
-                    },
-                )?;
-                assert!(matches!(verdict, Answer::Verdict(Verdict::WrongSession)));
-                Err("wrong session".into())
-            }));
+            assert!(
+                table.deliver(Release::Fetch(&work), work.capability.ticket, |reply, _| {
+                    let mut foreign = work.capability.clone();
+                    foreign.session += 1;
+                    let verdict = call(
+                        client,
+                        Op::Answer {
+                            capability: foreign,
+                            reply,
+                        },
+                    )?;
+                    assert!(matches!(verdict, Answer::Verdict(Verdict::WrongSession)));
+                    Err("wrong session".into())
+                })
+            );
             assert_eq!(client.checkpoint(), before);
             assert_eq!(table.unmet().len(), 1);
             assert!(table.hits.is_empty());
@@ -577,6 +611,10 @@ fn the_failure_test_session_omits_callers_in_verification_mode() {
     };
     check(CompileMode::Development, 2);
     check(mode, 0);
+    let authored = CompileMode::Authored;
+    let site = |client: &mut Client, _| call(client, Op::PublishedSite("a".into()));
+    let (site, _) = run(&dir.0, crate::built_carrier(), &tests[0], authored, site).unwrap();
+    assert!(matches!(site, Answer::PublishedSite(Ok(_))), "{site:?}");
 }
 
 /// A component file run standalone (LLP 1191 S4b): `Card` owns a resource
@@ -631,8 +669,9 @@ fn request(cwd: &Path, file: &str) -> exact_op::Request {
         verb: "test",
         host: None,
         target: Some(file.into()),
+        more: vec![],
         flags: Default::default(),
-        args: Default::default(),
+        args: [("target", None)].into(),
         argv: vec![],
         cwd: cwd.into(),
     }
@@ -1222,6 +1261,7 @@ test "second"
     let build = crate::cli::AppBuilder {
         typescript: |input| build(input.app, input.declarations, input.sources),
         rust: |_, _| Ok(None),
+        web: |_| false,
     };
     let mode = CompileMode::Authored;
     let plan = crate::startup::suite_source(&dir.0, mode).unwrap();

@@ -1,0 +1,27 @@
+component App:
+  state city = ""
+  state unit = "Celsius"
+  state said = "Nothing yet"
+  action type(value: string):
+    city = value
+  action choose(value: string):
+    unit = value
+  action say(value: string):
+    said = value
+  view:
+    scroll display="flex" flex-direction="column" width="100%" height="100%" box-sizing="border-box" padding=24 gap=16:
+      column role="search" aria-label="Find a city":
+        input role="searchbox" aria-label="City" value=city input=type
+        text `City ${city}`
+      column role="listbox" aria-label="Units":
+        for item in ["Celsius", "Kelvin"] key=item:
+          button item role="option" aria-selected=(unit == item) press=choose(item)
+      column role="log" aria-label="Chat":
+        text "Ann: See you at six"
+        button "Reply to Ann" press=say("Replied")
+      column role="grid" aria-label="Seats":
+        button "Seat 1A" press=say("Seat 1A")
+      column role="dialog" aria-label="New version":
+        text "Version 2 is ready"
+        button "Update" press=say("Updated")
+      text said

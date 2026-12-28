@@ -41,6 +41,10 @@ impl ShadowList {
             read: |list, out| out.text_shadow = list.layers.first(),
         }
     }
+    #[cfg(exact_dials)]
+    pub(crate) fn layers_mut(&mut self) -> &mut [ShadowLayer] {
+        &mut self.layers
+    }
     pub fn layers(&self) -> &[ShadowLayer] {
         &self.layers
     }

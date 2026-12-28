@@ -18,9 +18,22 @@ impl Parser<'_> {
                 span,
             });
         }
+        if word == "fail" && self.at_ident("secret") {
+            self.next();
+            let name = self.launch_str("fail secret", "the declared secret's name")?;
+            self.expect_word("as")?;
+            if !self.at_ident("unavailable") {
+                return self.err(
+                    "syntax-expected-step",
+                    "`fail secret` takes `as unavailable`",
+                );
+            }
+            self.next();
+            return Ok(Step::FailSecret { name, span });
+        }
         if !self.at_ident("fetch") {
             let families = if word == "fail" {
-                "`fetch` or `call`"
+                "`fetch`, `call` or `secret`"
             } else {
                 "`fetch`"
             };

@@ -2,7 +2,7 @@
 package exact.android
 
 internal const val EXACT_REDUCED_MOTION = false
-typealias MotionActivity = PageActivity
+typealias MotionActivity = FrameCountActivity
 
 internal inline fun MotionActivity.bindMotion(
     owner: OwnerGate,

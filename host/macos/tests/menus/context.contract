@@ -25,6 +25,11 @@ component App:
           button "Flag" press=save popovertarget="actions" testId="flag"
         else:
           text "Loading folders"
+      button "Item" contextmenu=open contextPopover="item" testId="item"
+      column id="item" popover="auto" role="menu":
+        button "Delete" commandfor="confirm" command="show-modal" testId="delete"
+      dialog id="confirm" aria-label="Delete this item?" testId="confirm":
+        button "Keep" commandfor="confirm" command="close"
       button "Load" press=load testId="load"
       button "Clear" press=clear testId="clear"
       button "Lock" press=lock testId="lock"

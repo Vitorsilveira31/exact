@@ -213,9 +213,11 @@ pub(crate) fn of(
     // even when a single button changes the mode without a live template.
     let window = crate::plan::style_literal(plan, background.expr)
         .filter(|_| !state(&background) && !pinned && !edited);
+    // The colour at the default does not tell that a token follows a dial.
+    let dials = crate::dial::enabled(plan);
     let mut follow = String::new();
     let paint = match window {
-        _ if !changes && !edited => styles::declaration(style, BackgroundColor, plan)?,
+        _ if !changes && !edited && !dials => styles::declaration(style, BackgroundColor, plan)?,
         Some(value) => {
             mode::leaf(plan, &background, &value, &tuples, census)?
                 .0
@@ -272,10 +274,15 @@ pub(crate) fn of(
     }
     let css = format!("body{{{scheme}{fill}{}}}", paint.trim_end_matches(';'));
     let mode = pick(pinned, ",'data-exact-mode'");
+    // A pin's variable is read as text, which holds the dial's value already.
+    let dial = pick(
+        pinned && dials,
+        "new MutationObserver(f).observe(document.documentElement,{attributeFilter:['style']});",
+    );
     // Only scripts stand beside the root, which stays for the life of the page. This one leaves,
     // so that the activation finds what it expects there.
     let script = optional(!follow.is_empty(), || {
-        let body = crate::sanitize::escape_inline_script(&format!("{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});document.currentScript.remove();}}"));
+        let body = crate::sanitize::escape_inline_script(&format!("{{const r=document.body,e=r.querySelector(':scope>:not(script)'),f=()=>{{{follow}}};f();new MutationObserver(f).observe(e,{{attributeFilter:['style'{mode}]}});{dial}document.currentScript.remove();}}"));
         format!("<script>{body}</script>")
     });
     Ok(Ground { css, script })

@@ -299,10 +299,11 @@ pub(crate) fn admitted(
         ("links", plan.nodes.iter().enumerate().all(links)),
         ("regions", plan.regions.iter().all(region)),
         ("effects", plan.resources.is_empty() && plan.mutations.is_empty() && plan.fetches.is_empty()
+            && !crate::webmcp::enabled(plan)
             && plan.module_events.is_empty() && plan.timers.is_empty() && plan.sequences.is_empty()
             && plan.surface_args.is_empty() && plan.activity_slots.is_empty() && plan.axes.is_empty()
             && plan.list_maxima.is_empty() && plan.locales.is_empty() && plan.format.is_none()
-            && !crate::grouped::selected(plan) && !crate::window_mode::enabled(plan)
+            && !crate::grouped::selected(plan) && !crate::window_mode::repaints(plan)
             && super::stack_views(plan).is_empty()),
     ];
     if !rows.iter().all(|(_, allowed)| *allowed) || !crate::routes::input(plan) {
@@ -319,7 +320,7 @@ pub(crate) fn admitted(
             return false;
         };
         let mut selected = Plan::new(plan);
-        selected.facts.route_arms = Some(selection(plan, &runner));
+        selected.facts.route_arms = Some(selection(plan, &runner)).into();
         let ops = active::walk(&selected, codes_for(&selected, false, &BTreeSet::new()));
         reached_derives.extend(
             ops.iter()

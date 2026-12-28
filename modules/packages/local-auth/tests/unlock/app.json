@@ -1,0 +1,7 @@
+{
+  "app": {"id": "dev.exact.unlock", "name": "Unlock"},
+  "packages": ["@exact/local-auth"],
+  "grants": ["local-auth"],
+  "apple": {"launchLink": false, "permissions": {"NSFaceIDUsageDescription": "Shows your recovery phrase."}},
+  "permissions": {"android.permission.USE_BIOMETRIC": "Shows your recovery phrase."}
+}

@@ -66,10 +66,10 @@ impl Writes {
         self.request.map_or(0, |_| self.ticket)
     }
 
-    pub fn finish(&mut self, ticket: u64, success: bool) {
+    pub fn finish(&mut self, ticket: u64, result: Result<(), &str>) {
         if ticket == self.ticket {
             if let (Some(writer), Some(request)) = (&mut self.writer, self.request.take()) {
-                writer.finish(request, success);
+                writer.finish_with(request, result);
             }
         }
     }
@@ -94,7 +94,7 @@ mod tests {
         let (first, text) = writes.next().unwrap();
         assert_eq!(text, "a");
         assert!(writes.next().is_none());
-        writes.finish(first, true);
+        writes.finish(first, Err("TooLarge"));
         let (second, text) = writes.next().unwrap();
         assert_eq!(text, "b");
         writes.push("old");
@@ -111,11 +111,11 @@ mod tests {
         writes.push("new");
         let (third, text) = writes.next().unwrap();
         assert_eq!(text, "new");
-        writes.finish(second, true);
+        writes.finish(second, Ok(()));
         assert_eq!(writes.active_ticket(), third);
         writes.push("last");
         assert!(writes.next().is_none());
-        writes.finish(third, false);
+        writes.finish(third, Err("PASTEBOARD_WRITE_FAILED"));
         assert_eq!(writes.next().unwrap().1, "last");
     }
 }

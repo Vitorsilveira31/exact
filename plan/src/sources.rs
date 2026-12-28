@@ -1,6 +1,12 @@
 //! Which resource sources the runner, the host and the account subsystem answer.
 use crate::TypeKind;
 
+/// The choices of the widgets of one `kind` on the Home Screen, `placedWidgets(kind="…")`.
+pub const PLACED_WIDGETS: &str = "placedWidgets";
+
+/// How many updates of the window the screen has shown, and how many were late, `exactFrames()`.
+pub const FRAMES: &str = "exactFrames";
+
 /// Sources answered by the runner, with a result shape selected by each reader.
 pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "exactDelivery",
@@ -17,7 +23,41 @@ pub const RUNNER_OWNED_SOURCES: &[&str] = &[
     "startActivity",
     "updateActivity",
     "endActivity",
+    PLACED_WIDGETS,
+    FRAMES,
+    crate::COMMIT_TEXT_RANGE,
+    crate::SHARE_SEND,
 ];
+
+/// The `document` of a source that answers an `Image`, which has no GraphQL operation: the reply is
+/// a picture's bytes and not JSON.
+pub const PICTURE: &str = "image/*";
+
+impl crate::Plan {
+    /// Whether the reply to `fetch` is a picture. Its host keeps the bytes and answers the resource
+    /// with the JSON of an `Image`: `src`, `width` and `height`.
+    pub fn answers_picture(&self, fetch: &crate::FetchesRow) -> bool {
+        self.str(fetch.document) == PICTURE && self.str(fetch.body) != "graphql"
+    }
+
+    /// Whether any source answers an `Image`.
+    pub fn has_pictures(&self) -> bool {
+        self.fetches.iter().any(|f| self.answers_picture(f))
+    }
+
+    /// Whether this is the built-in `TextRange`. An app's own type of that name has no such field.
+    pub fn is_text_range(&self, id: crate::TypesId) -> bool {
+        let ty = self.type_(id);
+        self.str(ty.name) == crate::TEXT_RANGE
+            && (ty.fields.iter().last())
+                .is_some_and(|f| self.str(self.field(f).name) == crate::TEXT_RANGE_TEXT)
+    }
+
+    /// Whether an action of this app can receive a range of a field's text.
+    pub fn uses_text_ranges(&self) -> bool {
+        (0..self.types.len()).any(|i| self.is_text_range(crate::TypesId(i as u32)))
+    }
+}
 
 /// Whether the source is supplied by the host's account subsystem.
 pub fn is_account_source(name: &str) -> bool {

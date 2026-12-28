@@ -1,0 +1,29 @@
+routes nav:
+  home "/" render=build
+  detail "/detail" render=build
+  notfound render=build
+
+component App:
+  state count = 0
+  action leave:
+    count = count + 1
+    nav = push(nav, "/detail")
+  action enter:
+    nav = back(nav)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      head title=`${top(nav).name} ${count}`
+      button "Leave" press=leave testId="leave"
+      button "Enter" press=enter testId="enter"
+      if top(nav).name == "home":
+        column testId="pane":
+          select aria-label="Choice" testId="choice":
+            option "One" value="one"
+            option "Two" value="two"
+      if top(nav).name == "detail":
+        select aria-label="Second" testId="second":
+          option "One" value="one"
+          option "Two" value="two"
+      text `${count}` testId="count"

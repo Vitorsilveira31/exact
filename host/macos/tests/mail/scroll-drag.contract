@@ -1,0 +1,57 @@
+component App:
+  state selected: number? = none
+  state held = false
+  state hidden = false
+  state starts = 0
+  state ends = 0
+  state coasts = 0
+  state inner = 0
+  state trace = ""
+  state stop = ""
+  state toolbar = true
+  action grab:
+    held = true
+    starts = starts + 1
+  action release(e: ScrollDragEvent):
+    held = false
+    ends = ends + 1
+    if e.settling:
+      coasts = coasts + 1
+  action moved(x: number, y: number):
+    if held && y > 10:
+      hidden = true
+  action nested:
+    inner = inner + 1
+    toolbar = false
+    trace = "S"
+  action step(x: number, y: number):
+    if trace == "S":
+      trace = trace + "M"
+  action lifted(e: ScrollDragEvent):
+    trace = trace + "E"
+    stop = `${e.targetLeft ?? -1}/${e.targetTop ?? -1}/${e.settling ? "moving" : "still"}`
+  action more:
+    scrollIntoView("more")
+  view:
+    column:
+      text `${starts}/${ends}/${coasts}/${inner}/${hidden ? "hidden" : "visible"}` testId="status"
+      text `${trace}|${stop}` testId="trace"
+      if toolbar:
+        text "Toolbar" testId="toolbar"
+      button "More" press=more testId="button"
+      scroll height=240 testId="outer" scrolldragstart=grab scrolldragend=release scroll=moved:
+        list bind=selected estimated-item-height=80 height=80 testId="inner" listStyle="none" virtualized=true scrolldragstart=nested scroll=step scrolldragend=lifted:
+          for note in [1, 2, 3, 4, 5] key=note:
+            button `Note ${note}` height=80
+        text "Review" height=400
+        text "More" id="more" height=120
+      scroll height=80 testId="snap" scroll-snap-type="y mandatory" scrolldragend=lifted:
+        column height=240 flex-shrink=0:
+          column height=80 scroll-snap-align="start"
+          column height=80 scroll-snap-align="start"
+          column height=80 scroll-snap-align="start"
+      list height=80 estimated-item-height=80 virtualized=true testId="pages" listStyle="none" scroll-snap-type="y mandatory" scrolldragend=lifted:
+        for page in [1, 2, 3, 4] key=page:
+          text `Page ${page}` height=80 scroll-snap-align="start"
+      scroll height=40 testId="plain":
+        text "Plain" height=300

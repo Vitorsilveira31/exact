@@ -1,8 +1,8 @@
 mod support;
 
 use exact_core_engine::{CoreEngine, HostInputs};
-use exact_engine_api::*;
 use exact_core_route::canonical_url;
+use exact_engine_api::*;
 use exact_location::*;
 use exact_plan::{builder::PlanBuilder, Plan, SourcesId};
 use std::path::Path;
@@ -354,6 +354,14 @@ fn location_definition_cases() -> Vec<(Plan, String, String)> {
             format!("/?{encoded}=text"),
             format!("/?{canonical}=text"),
         ));
+    }
+    let plan = contract::compile("routes nav\n  home \"/\"\n  escaped \"/a b/:id\"\n  literal \"/%2B/Sign_In.html\"\n  redirect \"/old%20page/:id\" -> escaped\ncomponent App\n  view\n    text top(nav).name\n").unwrap();
+    for (raw, expected) in [
+        ("/%61%20b/%31", "/a%20b/1"),
+        ("/+/Sign_In.html", "/%2B/Sign_In.html"),
+        ("/old%20page/x%20y", "/a%20b/x%20y"),
+    ] {
+        cases.push((plan.clone(), raw.into(), expected.into()));
     }
     let plan = contract::compile("routes nav\n  home \"/\"\n  item \"/item/:id\"\n  notfound\ncomponent App\n  derive q = searchParam(top(nav), \"q\")\n  view\n    text top(nav).name testId=\"route\"\n").unwrap();
     for (raw, expected) in [

@@ -1,18 +1,11 @@
 import UIKit
 
-// The longest start of `text` that fits in `room` UTF-16 units without splitting a character.
-func fitting(_ text: String, _ room: Int) -> String {
-  let units = text as NSString
-  guard units.length > room else { return text }
-  var end = max(0, room)
-  if end > 0, (0xDC00...0xDFFF).contains(units.character(at: end)) { end -= 1 }
-  return units.substring(to: end)
-}
-
 // UIKit adds an Undo step for a whole paste even when the field refuses it or shortens it. That
 // step reaches past the end of the text, and Undo then ends the app. A field that can do either
 // inserts the pasted text itself, so the step names what was inserted.
 extension SessionView: UITextPasteDelegate {
+  @inline(__always) func lengthLimit<T>(_ input: T) -> FieldLimit? { nil }
+
   // UIKit ends the app when a field refuses an Undo or a Redo, even if the field has turned
   // read-only since the edit. The app's own text then comes back.
   func restoresText(_ input: TextInputView) -> Bool {
@@ -38,7 +31,7 @@ extension SessionView: UITextPasteDelegate {
     let replaced = input.offset(from: range.start, to: range.end)
     let kept =
       lengthLimit(input).map {
-        fitting(text.string, $0 - input.textInputText.utf16.count + replaced)
+        $0.fitting(text.string, $0.units - input.textInputText.utf16.count + replaced)
       } ?? text.string
     guard !kept.isEmpty || replaced > 0 else { return range }
     forgetFieldLength(input)

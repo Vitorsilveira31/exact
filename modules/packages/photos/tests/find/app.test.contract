@@ -1,0 +1,18 @@
+test "The person opens the photo taken with a reading":
+  answer call "queryLibrary" with {"status":"limited","photos":[{"id":"42","takenAt":1766750402000}]}
+  answer call "openPhoto" with {"id":"app:/tmp/picked-1.jpg","kind":"image","path":null}
+  tap "find"
+  clock data
+  expect text "access" == "limited"
+  expect text "count" == "1 found"
+  expect text "open" == "Taken 2 s after"
+  tap "open"
+  clock data
+  expect text "photo" == "Photo open"
+
+test "A refusal differs from an empty library":
+  answer call "queryLibrary" with {"status":"denied","photos":[]}
+  tap "find"
+  clock data
+  expect text "access" == "denied"
+  expect text "count" == "0 found"

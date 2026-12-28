@@ -669,3 +669,51 @@ fn a_glass_group_reads_every_overflow_row_and_arm() {
         assert_eq!(e.id, "lower-glass-group", "{overflow}: {e}");
     }
 }
+
+/// A unit and a keyword are ASCII case-insensitive (CSS Values 4 §6): each shorthand
+/// lowers an upper-case width as its lower-case spelling, as Chrome reads both.
+#[test]
+fn shorthand_widths_and_column_keywords_ignore_case() {
+    let pairs = [
+        ("border=\"1PX SOLID red\"", "border=\"1px solid red\""),
+        ("border=\"2PT solid red\"", "border=\"2pt solid red\""),
+        ("border=\"0PX\"", "border=\"0px\""),
+        (
+            "border=\"-EXACT-HAIRLINE solid red\"",
+            "border=\"-exact-hairline solid red\"",
+        ),
+        (
+            "border-top=\"1Px solid red\"",
+            "border-top=\"1px solid red\"",
+        ),
+        ("outline=\"2PX solid red\"", "outline=\"2px solid red\""),
+        (
+            "column-rule=\"1PX solid red\" columns=\"2\"",
+            "column-rule=\"1px solid red\" columns=\"2\"",
+        ),
+        (
+            "column-rule-width=\"2PX\" columns=\"2\"",
+            "column-rule-width=\"2px\" columns=\"2\"",
+        ),
+        (
+            "column-rule-width=\"THIN\" columns=\"2\"",
+            "column-rule-width=\"thin\" columns=\"2\"",
+        ),
+        ("column-count=\"AUTO\"", "column-count=\"auto\""),
+        ("columns=\"AUTO 2\"", "columns=\"auto 2\""),
+        ("columns=\"AUTO AUTO\"", "columns=\"auto auto\""),
+        ("columns=\"100PX AUTO\"", "columns=\"100px auto\""),
+    ];
+    let mut src = String::from("component A:\n  view:\n    column:\n");
+    for (i, (upper, lower)) in pairs.iter().enumerate() {
+        src += &format!("      box testId=\"u{i}\" {upper}\n      box testId=\"l{i}\" {lower}\n");
+    }
+    let r = boot(&src);
+    for (i, pair) in pairs.iter().enumerate() {
+        assert_eq!(
+            style_of(&r, &format!("u{i}")),
+            style_of(&r, &format!("l{i}")),
+            "{pair:?}"
+        );
+    }
+}

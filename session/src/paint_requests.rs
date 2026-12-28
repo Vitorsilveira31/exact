@@ -164,6 +164,7 @@ pub(crate) struct Ingress {
 }
 
 impl Ingress {
+    #[cfg(unix)]
     pub fn new(app: Option<&Path>) -> Self {
         Self {
             app: app.map(Path::to_path_buf),
@@ -200,6 +201,7 @@ impl Ingress {
         actor.send(call)
     }
 
+    #[cfg(unix)]
     pub fn barrier(&self) {
         self.queue.lock().expect("paint request ingress").barrier();
     }

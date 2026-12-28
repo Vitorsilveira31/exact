@@ -1,7 +1,7 @@
 //! End-to-end Web publication, P9 zero-cost, cross-tab auth-fence, foldable CSS,
 //! `openWindow`, `<a target rel>`, and embedded history-mode checks for `LLP 1212.000`.
 
-use exact_static_web::route_embed::{embed_adapter, shadow_css, HistoryMode};
+use exact_static_web::route_embed::{embed_adapter, light_scope_css, shadow_css, HistoryMode};
 use std::path::PathBuf;
 
 fn build_site(name: &str, src: &str) -> (tempfile::TempDir, String) {
@@ -400,9 +400,7 @@ component NotFound
     assert!(out_res.contains("[data-route-split-rail]{display:none!important}"));
 }
 
-#[test]
-fn cross_tab_auth_fence_emits_structured_storage_broadcast_and_clear_site_data_fail_closed() {
-    let guarded = r#"
+const GUARDED: &str = r#"
 routes nav
   home "/" Home
     secret "/secret" Secret
@@ -442,7 +440,10 @@ component NotFound
   view
     text url
 "#;
-    let (_d, out) = build_site("guarded-auth-fence", guarded);
+
+#[test]
+fn cross_tab_auth_fence_emits_structured_storage_broadcast_and_clear_site_data_fail_closed() {
+    let (_d, out) = build_site("guarded-auth-fence", GUARDED);
     assert!(out.contains("routeAfKey='exact:af:"));
     assert!(!out.contains("routeAfKey='exact:af:'+scopeKey"));
     assert!(out.contains("routeFenceBump"));
@@ -452,7 +453,7 @@ component NotFound
     assert!(out.contains("routeFencePoll()"));
     assert!(out.contains("typeof curRec.authGen!=='string'||curRec.authGen!==routeAuthGen"));
 
-    // W1 (LLP 1212.001 D4): reset(...) without route guards emits zero auth-fence bytes.
+    // W1 (LLP 1212.001 D4): reset(...) without route guards marks the reset, but tells no other tab.
     let unguarded_reset = r#"
 routes nav
   home "/" Home
@@ -502,9 +503,28 @@ component NotFound
     text url
 "#;
     let (_d2, out2) = build_site("unguarded-reset", unguarded_reset);
-    assert!(!out2.contains("routeAfKey"));
-    assert!(!out2.contains("routeFenceBump"));
-    assert!(!out2.contains("routeAuthGen"));
+    for part in [
+        "BroadcastChannel",
+        "visibilitychange",
+        "routeTabNonce",
+        "routeFenceBusy",
+        "routeAfBc",
+    ] {
+        assert!(!out2.contains(part), "{part}");
+    }
+    assert!(out2.contains("routeFenceBump"));
+    // A turn that is refused takes its mark back.
+    assert!(out2.contains("fence:routeFenceNext"));
+    // Every document compares its mark, also one whose route never calls `reset`.
+    let documents = out2.matches("<!doctype html>").count();
+    assert!(documents > 1);
+    assert_eq!(out2.matches("<plaintext hidden>").count(), documents);
+    let (_d3, out3) = build_site(
+        "unguarded-go",
+        &unguarded_reset.replace("reset(nav,", "go(nav,"),
+    );
+    assert!(!out3.contains("routeAfKey") && !out3.contains("routeFence"));
+    assert!(!out3.contains("<plaintext"));
 }
 
 #[test]
@@ -534,6 +554,11 @@ fn embedded_memory_and_hash_history_adapters_and_shadow_css_isolate_host_page() 
     assert!(css.contains(":host{margin:0}"));
     assert!(css.contains("@container (min-width:600px)"));
     assert!(!css.contains(":root"));
+
+    let fixed = "html{color-scheme:dark}";
+    assert!(shadow_css(fixed).contains(":host{color-scheme:dark;color:CanvasText}"));
+    assert!(light_scope_css("app", fixed).contains(":scope{color-scheme:dark;color:CanvasText}"));
+    assert!(!shadow_css("html{color-scheme:light dark}").contains(":host{color-scheme"));
 }
 
 #[test]
@@ -580,7 +605,7 @@ component NotFound
   view
     text url
 "#;
-    let build_embed_site = |embed: exact_static_web::EmbedBuild| {
+    let build_embed_site = |source: &str, embed: exact_static_web::EmbedBuild| {
         let dir = tempfile::tempdir().expect("tempdir");
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
         std::fs::copy(
@@ -588,7 +613,7 @@ component NotFound
             dir.path().join("app.json"),
         )
         .expect("copy app.json");
-        std::fs::write(dir.path().join("app.contract"), split_app).expect("write contract");
+        std::fs::write(dir.path().join("app.contract"), source).expect("write contract");
         let out = dir.path().join("dist");
         let env = exact_static_web::build_embed(
             &exact_static_web::Build {
@@ -621,10 +646,13 @@ component NotFound
         module
     };
 
-    let mem_js = build_embed_site(exact_static_web::EmbedBuild {
-        history: HistoryMode::Memory,
-        custom_element: Some("x-notes-embed".into()),
-    });
+    let mem_js = build_embed_site(
+        split_app,
+        exact_static_web::EmbedBuild {
+            history: HistoryMode::Memory,
+            custom_element: Some("x-notes-embed".into()),
+        },
+    );
     assert!(mem_js.contains("export function mount(host,opts={})"));
     assert!(mem_js.contains("customElements.define(\"x-notes-embed\""));
     assert!(mem_js.contains("@container exact-split (min-width:600px)"));
@@ -666,10 +694,23 @@ component NotFound
         "memory mode leaked history.pushState"
     );
 
-    let hash_js = build_embed_site(exact_static_web::EmbedBuild {
-        history: HistoryMode::Hash,
-        custom_element: None,
-    });
+    // An embed has no head script that reads the tab's mark.
+    let guarded_js = build_embed_site(
+        GUARDED,
+        exact_static_web::EmbedBuild {
+            history: HistoryMode::Hash,
+            custom_element: None,
+        },
+    );
+    assert!(guarded_js.contains("routeFenceBump") && !guarded_js.contains("exact:tab:"));
+
+    let hash_js = build_embed_site(
+        split_app,
+        exact_static_web::EmbedBuild {
+            history: HistoryMode::Hash,
+            custom_element: None,
+        },
+    );
     assert!(hash_js.contains("Symbol.for('exact.hash')"));
     assert!(hash_js.contains("routeLastStampedHash"));
     assert!(!hash_js.contains("history.replaceState"));
@@ -804,6 +845,11 @@ component NotFound
               this.children.push(child);
               return child;
             }},
+            insertBefore(child, next) {{
+              this.appendChild(child);
+              if (next) this.children.splice(this.children.indexOf(next), 0, this.children.pop());
+              return child;
+            }},
             remove() {{
               if (!this.parentElement) return;
               const idx = this.parentElement.children.indexOf(this);
@@ -859,7 +905,8 @@ component NotFound
         if (px(host, '--exact-detail-offset') !== detailOffset) throw Error('host detail offset mismatch');
         const max0 = Number(sepFor('folders').getAttribute('aria-valuemax'));
         const max1 = Number(sepFor('notes').getAttribute('aria-valuemax'));
-        if (max0 !== Math.min(600, 1000 - w1 - 240)) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{Math.min(600, 1000 - w1 - 240)}}`);
+        // The second list gives way to the first, down to its minimum.
+        if (max0 !== 1000 - 200 - 240) throw Error(`sep0 aria-valuemax=${{max0}}, expected ${{1000 - 200 - 240}}`);
         if (max1 !== Math.min(600, 1000 - w0 - 240)) throw Error(`sep1 aria-valuemax=${{max1}}, expected ${{Math.min(600, 1000 - w0 - 240)}}`);
 
         // 2. The last measurement excludes 40 px of padding from the host width.

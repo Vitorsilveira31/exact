@@ -1,0 +1,3 @@
+module:
+  view live-text:
+    prop src: string

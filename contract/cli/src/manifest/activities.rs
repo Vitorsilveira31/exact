@@ -23,9 +23,36 @@ pub struct Activity {
     pub push: bool,
     /// Request ActivityKit's frequent-update budget.
     pub frequent: bool,
+    /// The parts of its notification on Android.
+    pub android: Option<LiveUpdate>,
+}
+
+/// The fields of the state that fill the parts of an Android notification.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LiveUpdate {
+    /// A row of `host.android.notificationChannels`.
+    pub channel: Option<String>,
+    /// A string.
+    pub title: Option<String>,
+    /// A string.
+    pub text: Option<String>,
+    /// A number from 0 to 1.
+    pub progress: Option<String>,
+    /// The short text in the status bar of Android 16.
+    pub chip: Option<String>,
+    /// Unix milliseconds.
+    pub when: Option<String>,
+    /// Whether a locked phone shows all the parts.
+    pub public: bool,
 }
 
 impl Manifest {
+    /// Whether the app's server can update a Live Activity.
+    pub fn takes_activity_pushes(&self) -> bool {
+        let activities = self.live_activities();
+        activities.is_ok_and(|all| all.iter().any(|activity| activity.push))
+    }
+
     /// Read activities with the same identifier and literal-label rules as widgets.
     pub fn live_activities(&self) -> Result<Vec<Activity>, String> {
         let Some(value) = self.json.get("live_activities") else {
@@ -41,7 +68,7 @@ impl Manifest {
             let at = format!("live_activities[{i}]");
             let object = row.as_object().ok_or_else(|| format!("{at} must be an object"))?;
             for key in object.keys() {
-                if !["kind", "component", "state", "preview", "title", "description", "push", "frequent"].contains(&key.as_str()) {
+                if !["kind", "component", "state", "preview", "title", "description", "push", "frequent", "android"].contains(&key.as_str()) {
                     return Err(format!("{at}.{key} is unknown; remove it"));
                 }
             }
@@ -63,7 +90,55 @@ impl Manifest {
                 preview: object.get("preview").filter(|v| v.is_object())
                     .ok_or_else(|| format!("{at}.preview must be an object of state fields"))?.clone(),
                 push: flag("push")?, frequent: flag("frequent")?,
+                android: object.get("android").map(|value| self.live_update(&at, value)).transpose()?,
             })
         }).collect()
+    }
+
+    fn live_update(&self, at: &str, value: &Value) -> Result<LiveUpdate, String> {
+        let at = format!("{at}.android");
+        let parts = value
+            .as_object()
+            .ok_or_else(|| format!("{at} must be an object"))?;
+        let mut update = LiveUpdate::default();
+        for (key, value) in parts {
+            let name = value
+                .as_str()
+                .ok_or_else(|| format!("{at}.{key} must be a string"))?;
+            let part = match key.as_str() {
+                "channel" => &mut update.channel,
+                "title" => &mut update.title,
+                "text" => &mut update.text,
+                "progress" => &mut update.progress,
+                "chip" => &mut update.chip,
+                "when" => &mut update.when,
+                "visibility" => {
+                    if !matches!(name, "public" | "private") {
+                        return Err(format!("{at}.visibility must be `public` or `private`"));
+                    }
+                    update.public = name == "public";
+                    continue;
+                }
+                _ => return Err(format!("{at}.{key} is unknown; remove it")),
+            };
+            *part = Some(name.to_owned());
+        }
+        if let Some(channel) = &update.channel {
+            match self.channel_importance(channel) {
+                None => {
+                    return Err(format!(
+                        "{at}.channel: declare {channel:?} in host.android.notificationChannels"
+                    ))
+                }
+                // Android promotes no notification of such a channel.
+                Some("min") => {
+                    return Err(format!(
+                        "{at}.channel: give {channel:?} the importance `low` or more"
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(update)
     }
 }

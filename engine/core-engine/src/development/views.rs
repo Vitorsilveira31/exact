@@ -181,7 +181,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let wire = serde_json::json!({"exact:event": event, "args": args});
         let payload = Value::str(&wire.to_string());
         let kind = EventKind::Message;
-        let sample = self.prepare_input();
+        let sample = self.prepare_input(Some(id));
         let session = self.session.as_mut().expect("mounted view");
         let result = session.dispatch_at(id, kind, Some(payload), sample);
         self.finish_input(id, kind, Some(action), result, writes)

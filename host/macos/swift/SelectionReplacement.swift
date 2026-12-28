@@ -26,6 +26,7 @@ extension TextReplacement {
   }
 
   @MainActor private func publish(_ host: SessionView, _ draft: MacTextDraft, _ result: NSRange) {
+    macTextChanged(draft)
     draft.selectionWatch.selected(result, direction: "none")
     guard !draft.changeOnly, let scene = host.snapshot, let row = scene.node(node) else { return }
     var offsets = result

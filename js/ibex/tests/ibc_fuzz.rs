@@ -605,18 +605,18 @@ fn the_compiled_module_ends_the_artifact() {
     assert_eq!(call(&mut engine, valid), Ok(ANSWER));
 }
 
-/// P11: `contract/cli/src/build/ts.rs` validates the IBC header without depending on
+/// P11: `contract/cli/src/build_command/ts.rs` validates the IBC header without depending on
 /// `ibex-bc`; this check prevents its magic and format version from drifting.
 #[test]
 fn cli_ts_driver_ibc_constants_match_ibex_bc() {
-    let ts_src = include_str!("../../../contract/cli/src/build/ts.rs");
+    let ts_src = include_str!("../../../contract/cli/src/build_command/ts.rs");
     let magic = std::str::from_utf8(&IBC_MAGIC).expect("ASCII IBC magic");
     assert!(
         ts_src.contains(&format!("const IBC_MAGIC: [u8; 4] = *b\"{magic}\";")),
-        "contract/cli/src/build/ts.rs IBC_MAGIC drifted from ibex_bc::format::IBC_MAGIC"
+        "contract/cli/src/build_command/ts.rs IBC_MAGIC drifted from ibex_bc::format::IBC_MAGIC"
     );
     assert!(
         ts_src.contains(&format!("const IBC_VERSION: u16 = {IBC_VERSION};")),
-        "contract/cli/src/build/ts.rs IBC_VERSION drifted from ibex_bc::format::IBC_VERSION"
+        "contract/cli/src/build_command/ts.rs IBC_VERSION drifted from ibex_bc::format::IBC_VERSION"
     );
 }

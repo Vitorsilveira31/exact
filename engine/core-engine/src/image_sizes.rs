@@ -16,9 +16,18 @@ pub struct ImageNodeRow {
     pub tint: Option<[u32; 2]>,
     pub tint_role: Option<u8>,
     pub symbol_rendering: u32,
+    pub symbol_value: u32,
     pub palette: Option<exact_core_plan::paint::Palette>,
     pub lazy: bool,
     pub observes_result: bool,
+}
+
+/// How a native button that its host draws places its symbol and its title.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CaptionAxis {
+    pub column: bool,
+    /// The distance between them, in points.
+    pub gap: f32,
 }
 
 /// Snapshot row for a mounted `Svg` / `SvgPart` node (`VectorPaint`).
@@ -30,12 +39,20 @@ pub struct VectorNodeRow {
     pub fill: (u32, u32, u32),
     pub stroke: (u32, u32, u32),
     #[cfg(exact_vectors)]
-    pub metrics: [u32; 3],
+    pub metrics: [u32; 4],
+    #[cfg(feature = "shape-values")]
+    pub shape: exact_vector::shapes::ShapeValues,
 }
 
 type ImageRows = (Vec<ImageNodeRow>, Vec<VectorNodeRow>);
 #[cfg(not(target_os = "android"))]
 type CompanionFrame<'a> = (&'a exact_scene::Tables, ImageRows, Vec<u32>);
+
+/// An `ImageLoadEvent`. As in a browser, both sides are whole CSS pixels.
+fn load_record((width, height): (f32, f32)) -> exact_plan::Value {
+    let side = |n: f32| exact_plan::Value::Number(n.round().into());
+    exact_plan::Value::record(vec![side(width), side(height)])
+}
 
 fn image_site((k, s): &(exact_scene::Kind, exact_core_plan::Site)) -> bool {
     s.node_type == NodeType::Image as u8
@@ -186,6 +203,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(())
     }
 
+    /// Report what a web page in the current `iframe` did, as `frames::navigation` takes it.
+    #[cfg(feature = "document-reader")]
+    pub fn webview_told(
+        &mut self,
+        (session, target, resource, source): (u64, Target, u32, &str),
+        event: exact_plan::EventKind,
+        state: [bool; 3],
+        texts: [&str; 5],
+    ) -> Result<(), String> {
+        if self.webview_current(session, target, resource, source) {
+            let record = crate::input::frames::navigation(state, texts);
+            self.companion_event(target.node, event, Some(record))?;
+        }
+        Ok(())
+    }
+
     /// Report that the current document has ended its messages.
     #[cfg(feature = "document-reader")]
     pub fn webview_closed(
@@ -223,6 +256,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Accept an isolated height observation at the width of this frame (LLP 1253.002 D3).
+    /// The natural width stays that of an `iframe`, 300 px.
     pub fn webview_size(
         &mut self,
         session: u64,
@@ -252,7 +286,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         };
         if session
-            .set_intrinsic_size(slot, Some((width, height)))
+            .set_intrinsic_size(slot, Some((300., height)))
             .is_err()
         {
             return false;
@@ -397,13 +431,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let size = row.layout.map_or([0.; 2], |l| {
                 [l.rect.width as f32 / 64., l.rect.height as f32 / 64.]
             });
-            let paint = styles.paint(site.declaration, &row, size);
+            #[cfg_attr(not(exact_accent_roles), allow(unused_mut))]
+            let mut paint = styles.paint(site.declaration, &row, size);
+            #[cfg(exact_accent_roles)]
+            let accented = sites.accent(styles, &row, paint.as_mut());
+            #[cfg(exact_accent_roles)]
+            let row = accented.map_or(row, |accented| accented.row);
             let paint = paint.as_ref();
             if site.node_type != NodeType::Image as u8 {
-                let data =
-                    crate::border::resolve_vector_paint(kind, site, &row, paint, styles, |p| {
-                        sites.site(styles, p).map(|(_, s)| s)
-                    })?;
+                let data = crate::border::resolve_vector_paint(
+                    kind,
+                    site,
+                    &row,
+                    paint,
+                    styles,
+                    |p| sites.site(styles, p).map(|(_, s)| s),
+                    |colour| {
+                        #[cfg(exact_accent_roles)]
+                        let colour = sites.drawn_accent(styles, row.id, colour);
+                        colour
+                    },
+                )?;
                 vectors.push(VectorNodeRow {
                     node,
                     site: data.site,
@@ -412,6 +460,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     stroke: data.stroke,
                     #[cfg(exact_vectors)]
                     metrics: data.metrics.map(f32::to_bits),
+                    #[cfg(feature = "shape-values")]
+                    shape: crate::border::shape_values(&self.plan, kind, site, &row, paint, styles),
                 });
                 continue;
             }
@@ -432,7 +482,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 None => (None, None),
             };
-            let (symbol_rendering, colors) = paint.map(|p| p.symbol(kind)).unwrap_or_default();
+            let (symbol_rendering, symbol_value, colors) =
+                paint.map(|p| p.symbol(kind)).unwrap_or_default();
             let observes_result = site.declaration != exact_core_plan::lists::VIEW && {
                 let image = self.plan.node(exact_plan::NodesId(site.declaration));
                 image
@@ -449,6 +500,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 tint,
                 tint_role,
                 symbol_rendering,
+                symbol_value,
                 palette: paint
                     .filter(|_| !colors.is_empty())
                     .and_then(|p| p.symbol_palette.clone()),
@@ -739,12 +791,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Verdict::Accepted
     }
 
-    /// A receipt can outlive a mount or a change of source at the same node.
+    /// The record of an image's `load`, from the `width,height` that the host read in the file.
+    /// The Android canvas sends no size for a symbol, whose natural size is one em square.
+    #[cfg(exact_load_sizes)]
+    pub(crate) fn load_size(&self, node: u32, value: &str) -> Option<exact_plan::Value> {
+        let size = match value.split_once(',') {
+            Some((width, height)) => (width.parse().ok()?, height.parse().ok()?),
+            None => {
+                let (session, slot) = self.mounted_node(node)?;
+                let (kind, ..) = self.image_source(&session.reader().get(slot)?).ok()??;
+                let em = (kind == 2).then(|| self.font_size(node)).flatten()?;
+                (em, em)
+            }
+        };
+        Some(load_record(size))
+    }
+
+    /// A receipt can outlive a mount or a change of source at the same node. A load carries the
+    /// natural size of the source, and a failure the reason that the image's `error` action gets.
     pub fn terminal_image_result(
         &mut self,
         image: &ImageNodeRow,
         generation: u32,
-        loaded: bool,
+        result: Result<(f32, f32), &str>,
     ) -> Result<(), String> {
         let Some(row) = self.shown_row(image.node, generation) else {
             return Ok(());
@@ -756,14 +825,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             return Ok(());
         }
-        if loaded {
-            self.companion_event(image.node, EventKind::Load, None)
-        } else {
-            self.companion_event(
+        match result {
+            Ok(size) => self.companion_event(image.node, EventKind::Load, Some(load_record(size))),
+            Err(reason) => self.companion_event(
                 image.node,
                 EventKind::Error,
-                Some(exact_plan::Value::str("error")),
-            )
+                Some(exact_plan::Value::str(reason)),
+            ),
         }
     }
 
@@ -772,6 +840,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (session, slot) = self.mounted_node(node)?;
         let layout = session.reader().get(slot)?.layout?;
         Some(layout.text.size(layout.font_size))
+    }
+
+    /// How the button `node` places its symbol and its title, as layout measured them.
+    pub fn caption_axis(&self, node: u32) -> Option<CaptionAxis> {
+        let (session, slot) = self.mounted_node(node)?;
+        let reader = session.style_reader();
+        let style = reader.computed_style(slot)?;
+        let (column, gap) = style.caption_axis();
+        Some(CaptionAxis {
+            column,
+            gap: crate::carried::spacing(gap).unwrap_or(0.),
+        })
     }
 
     /// Live generation of host node `node` in the current mounted session, if mounted.

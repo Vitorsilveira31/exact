@@ -10,36 +10,6 @@ use refusals::{refuse_missing_injects, refuse_missing_props, refuse_recursion};
 pub(super) use shared_reads::Reader;
 use shared_reads::{computed, share_instance_props, shared_props};
 
-/// Only substitution can trigger another expansion. A constant written in
-/// the view keeps both arms, and an empty excluded arm saves no work.
-pub(super) fn decided_arm(
-    written: &Expr,
-    cond: &Expr,
-    then: &[Node],
-    otherwise: &[Node],
-) -> Option<bool> {
-    let selected = constant(cond)?;
-    let excluded = if selected { otherwise } else { then };
-    (!excluded.is_empty() && constant(written).is_none()).then_some(selected)
-}
-
-fn constant(cond: &Expr) -> Option<bool> {
-    use crate::ast::BinOp::{Eq, Ne};
-    match cond {
-        Expr::Bool(b, _) => Some(*b),
-        Expr::Typed(e, _, _) => constant(e),
-        Expr::Binary(op @ (Eq | Ne), l, r, _) => {
-            let same = match (l.as_ref(), r.as_ref()) {
-                (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
-                (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
-                _ => return None,
-            };
-            Some(same == (*op == Eq))
-        }
-        _ => None,
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct Provided {
     name: String,
@@ -180,8 +150,8 @@ fn with_lets(mut expr: Expr, lets: &[(String, Expr)]) -> Expr {
     expr
 }
 
-/// Protect file data only where the destination would capture its name.
-fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
+/// Protect file data and the page's router only where the destination would capture the name.
+fn outer_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<String, Expr> {
     let file = ctx.file;
     let hidden = ctx.hidden_data.get_or_init(|| {
         file.data_decls()
@@ -190,10 +160,15 @@ fn data_reads(c: &Component, span: crate::Span, ctx: &Ctx<'_>) -> BTreeMap<Strin
             .filter(|name| file.shadows_data(&file.components[0], name))
             .collect()
     });
-    hidden
+    let data = hidden
         .iter()
         .filter(|name| !file.shadows_data(c, name))
-        .map(|name| (name.to_string(), Expr::Ident(format!("{name}@"), span)))
+        .map(|name| (name, format!("{name}@")));
+    let router = ctx.hidden_router.as_ref().filter(|name| !c.declares(name));
+    // File data with the router's name keeps that name for its own reads.
+    let router = router.map(|name| (name, page_router(name)));
+    (router.into_iter().chain(data))
+        .map(|(name, outer)| (name.to_string(), Expr::Ident(outer, span)))
         .collect()
 }
 
@@ -212,15 +187,27 @@ struct Prepared<'a> {
 }
 
 /// Inline a component use. The stack holds this frame once for each use
-/// being expanded, under every view site below it, so all the work done
-/// before the callee's view is inlined is in [`prepare_use`], whose frame
-/// (13 KiB in a debug build) is gone by then.
+/// being expanded, under every view site below it, so the work done before
+/// the callee's view is inlined is in [`prepare_use`], whose frame is gone by
+/// then, and the work after it in [`finish_use`].
 #[inline(never)]
 pub(super) fn inline_use(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
 ) -> Result<Vec<Node>, SyntaxError> {
+    let (node, group) = match node {
+        Node::Use { name, children, .. } if name == routes::ROUTE_GROUP => {
+            let mut parent = &children[0];
+            let mut conditions = Vec::new();
+            while let Node::When { cond, then, .. } = parent {
+                conditions.push((ctx.tag(), subst_expr(cond, subst)));
+                parent = &then[0];
+            }
+            (parent, Some((conditions, &children[1..])))
+        }
+        _ => (node, None),
+    };
     let Node::Use { name, .. } = node else {
         unreachable!("inline_use only receives uses")
     };
@@ -244,20 +231,40 @@ pub(super) fn inline_use(
     ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
-    ctx.provides.truncate(outer_provides);
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
-    let mut body = body?;
-    if let Some(resource) = prepared
-        .resources
-        .row_operation
-        .as_ref()
-        .and_then(|op| op.get())
-    {
+    let mut body = finish_use(name, node.span(), &prepared.resources, body?, ctx);
+    // A detached child owns fresh bindings in this arm. Only an actual
+    // parent visit draws the provider's view and starts its visit requests.
+    if let Some((conditions, destinations)) = group {
+        for (tag, cond) in conditions.into_iter().rev() {
+            body = vec![Node::When {
+                tag,
+                cond,
+                then: body,
+                otherwise: Vec::new(),
+                span: node.span(),
+            }];
+        }
+        body.extend(inline_nodes(destinations, subst, ctx)?);
+    }
+    ctx.provides.truncate(outer_provides);
+    Ok(body)
+}
+
+#[inline(never)]
+fn finish_use(
+    name: &str,
+    span: crate::Span,
+    resources: &subst::Resources,
+    mut body: Vec<Node>,
+    ctx: &mut Ctx<'_>,
+) -> Vec<Node> {
+    if let Some(resource) = resources.row_operation.as_ref().and_then(|op| op.get()) {
         ctx.refuse(
             "syntax-child-request-place",
             format!("Status and refresh for `{resource}` would cover every row. Read its value in `{name}`, or declare a list resource in the root for shared status and refresh."),
-            node.span(),
+            span,
         );
     }
     if let Some(visit) = ctx
@@ -293,7 +300,7 @@ pub(super) fn inline_use(
             }
         }
     }
-    Ok(body)
+    body
 }
 
 /// The empty action of a use that omits `p`, whose default is `noop`. The caller declares it, so
@@ -435,7 +442,7 @@ fn prepare_use<'a>(
         );
         return None;
     };
-    let mut child_subst = data_reads(c, *span, ctx);
+    let mut child_subst = outer_reads(c, *span, ctx);
     let mut value_names = value_names(c);
     value_names.extend(child_subst.keys().cloned());
     let action_data = (!c.actions.is_empty()).then(|| child_subst.clone());
@@ -552,7 +559,9 @@ fn prepare_use<'a>(
             .is_some_and(|ty| super::is_callback(ty, &ctx.file.shapes));
         let used = is_action
             && !crate::HOST_COMMANDS.contains(&prop.name.as_str())
-            && c.actions.iter().any(|a| commands(&a.body, &prop.name));
+            && c.actions
+                .iter()
+                .any(|a| super::names_action(&a.body, &prop.name));
         let Some(value) = child_subst.get(&prop.name).filter(|_| used) else {
             continue;
         };
@@ -881,6 +890,8 @@ fn prepare_use<'a>(
             .with_resources(&lifted_resources)
             .into_calls(&scope);
         let mut held = BTreeMap::new();
+        // An action that names a sibling for later supplies its captures too.
+        let continues = c.actions.iter().any(|a| super::continues(&a.body));
         for a in &c.actions {
             // A parameter hides a component name only in the caller.
             let body = if a.params.iter().any(|p| scope.contains_key(&p.name)) {
@@ -902,6 +913,9 @@ fn prepare_use<'a>(
             let mut reads = BTreeSet::new();
             if !captures.is_empty() {
                 derives::stmt_reads(&body, &mut reads);
+                if continues {
+                    reads.extend(captures.iter().map(|(p, ..)| p.name.as_str()));
+                }
             }
             let mut params = Vec::new();
             let mut args = Vec::new();
@@ -950,18 +964,27 @@ fn prepare_use<'a>(
         child_subst.insert(derive.name.clone(), expr);
     }
     // A keyed mount runs its tasks in the frame that owns this state.
-    // Only lifted timers need slots that the root can reach.
     let row_task = !c.tasks.is_empty()
         && ctx.gates.iter().any(|g| matches!(g, Gate::Row))
-        && !ctx.gates.iter().any(|g| matches!(g, Gate::Local))
+        && !ctx
+            .gates
+            .iter()
+            .any(|g| matches!(g, Gate::Local | Gate::Panel))
         && c.supports_frame_tasks(true);
     if row_task || (!c.tasks.is_empty() && !c.mutations.is_empty() && owned::keyed_mount(ctx)) {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !row_task && !owned::keyed_mount(ctx);
-    let state_owner = if lift_tasks { Owner::Instance } else { owner };
+    let panel_work = ctx.fixed_panel() && (lift_tasks || !data_resources.is_empty());
+    let state_owner = if lift_tasks || panel_work {
+        Owner::Instance
+    } else {
+        owner
+    };
+    let mutations = ctx.extra_mutations.len();
+    let mut callbacks = Vec::new();
     if !owned.is_empty() {
-        let thens = super::owned::lift(
+        callbacks = super::owned::lift(
             c,
             n,
             &owned,
@@ -972,18 +995,23 @@ fn prepare_use<'a>(
             state_owner,
             ctx,
         )?;
-        ctx.requests
-            .extend(owned.values().map(|r| (r.clone(), (owner, instance))));
-        ctx.extra_actions
-            .extend(thens.into_iter().map(|a| (a, instance)));
+        let request_owner = if panel_work { Owner::Instance } else { owner };
+        ctx.requests.extend(
+            owned
+                .values()
+                .map(|r| (r.clone(), (request_owner, instance))),
+        );
     }
     let mut child = Subst::new(&child_subst, records)
         .with_value_only(&value_names)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let wrappers = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx)?;
-        ctx.extra_actions
-            .extend(wrappers.into_iter().map(|a| (a, instance)));
+        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx) else {
+            // The actions that these mutations call are not lifted either.
+            ctx.extra_mutations.truncate(mutations);
+            return None;
+        };
+        callbacks.extend(wrappers);
     } else {
         for t in &c.tasks {
             if t.gate.is_some() || t.key.is_some() {
@@ -998,6 +1026,8 @@ fn prepare_use<'a>(
             }
         }
     }
+    ctx.extra_actions
+        .extend(callbacks.into_iter().map(|a| (a, instance)));
     for st in &c.states {
         let expr = with_lets(subst_expr(&st.expr, &mut child), &ctx.lets);
         if state_owner != owner {
@@ -1079,6 +1109,17 @@ fn prepare_use<'a>(
 }
 
 impl Component {
+    /// Whether the component gives `name` a meaning of its own.
+    pub fn declares(&self, name: &str) -> bool {
+        let inputs = self.props.iter().chain(&self.injects).map(|p| &p.name);
+        let bindings = self.states.iter().chain(&self.derives).map(|b| &b.name);
+        (inputs.chain(bindings))
+            .chain(self.resources.iter().map(|r| &r.name))
+            .chain(self.mutations.iter().map(|m| &m.name))
+            .chain(self.actions.iter().map(|a| &a.name))
+            .any(|declared| declared == name)
+    }
+
     pub(crate) fn binding_pair(
         &self,
         value: &str,

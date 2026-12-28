@@ -94,6 +94,57 @@ fn eager_lists_and_actual_parent_stretch_remain_valid() {
     contract::bake(contract::compile(&stretched).unwrap(), Rows).unwrap();
 }
 
+/// Only a browser window scrolls a list with the page.
+#[test]
+fn a_list_that_scrolls_with_the_page_is_refused_by_name_off_the_web() {
+    let app = std::env::temp_dir().join(format!("exact-page-list-{}", std::process::id()));
+    std::fs::create_dir_all(&app).unwrap();
+    let path = app.join("app.contract");
+    let build = |target: &str, attrs: &str| {
+        let source = format!("style Tall\n  max-height=200\n{}", source(attrs));
+        std::fs::write(&path, source).unwrap();
+        let run = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args([
+                "build",
+                path.to_str().unwrap(),
+                "--target",
+                target,
+                "--json",
+            ])
+            .output()
+            .unwrap();
+        let said = String::from_utf8([run.stdout, run.stderr].concat()).unwrap();
+        (run.status.success(), said)
+    };
+    let page = "virtualized=true max-height=\"none\"";
+    let over_class = "virtualized=true class=Tall max-height=\"none\"";
+    for attrs in [page, over_class] {
+        let (built, said) = build("web", attrs);
+        assert!(built, "{attrs}: {said}");
+        for (target, name) in [
+            ("ios", "iOS"),
+            ("macos", "macOS"),
+            ("tvos", "tvOS"),
+            ("android", "Android"),
+            ("linux", "Linux"),
+            ("windows", "Windows"),
+        ] {
+            let (built, said) = build(target, attrs);
+            assert!(!built, "{target}: {attrs}");
+            assert!(said.contains("lower-collection-unbounded"), "{said}");
+            assert!(said.contains(&format!("On {name}, the list")), "{said}");
+        }
+    }
+    for attrs in [
+        "virtualized=true max-height=\"none\" flex=1",
+        "virtualized=true class=Tall",
+    ] {
+        let (built, said) = build("ios", attrs);
+        assert!(built, "{attrs}: {said}");
+    }
+    std::fs::remove_dir_all(&app).unwrap();
+}
+
 fn nested_source(row: &str) -> String {
     source("virtualized=true height=200").replace("          text `${x}` height=20", row)
 }

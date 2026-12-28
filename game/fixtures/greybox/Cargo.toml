@@ -69,6 +69,7 @@ exact-apple-world.workspace = true
 
 [target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
 exact-game-bake.workspace = true
+exact-gpu-manifest.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 exact-game-id-pass.workspace = true
@@ -99,4 +100,8 @@ test = true
 [[example]]
 name = "held_drive"
 required-features = ["native-window"]
+test = true
+
+[[example]]
+name = "platform_loop"
 test = true

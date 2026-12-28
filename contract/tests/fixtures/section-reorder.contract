@@ -19,7 +19,7 @@ component App:
           for name, i in rows key=name:
             row height=60:
               box reorderFor="items" width=44 height=44 touch-action="none" aria-label=`Reorder ${name}` testId=`grip-${i}`:
-                image "symbol:reorder" width=18 height=18
+                image "symbol:reorder" alt="" width=18 height=18
               text name
         section:
           row:

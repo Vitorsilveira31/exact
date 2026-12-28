@@ -84,6 +84,7 @@ fn methods(source: &str, namespace: &str) -> BTreeSet<String> {
         ("Engine::turns", "synchronous development record query"),
         ("Engine::next_turn_index", "absolute journal cursor"),
         ("Engine::forget_turns", "turn retention boundary"),
+        ("Engine::next_limit", "synchronous development log query"),
         ("Engine::retire_step", "bounded layout retirement step"),
         (
             "Draws::take_draw_retirements",
@@ -168,6 +169,7 @@ fn wheel_and_history_follow_the_existing_native_events() {
     {
         assert_eq!(NativeEvent::Resize as u32, 42);
         assert_eq!(NativeEvent::Intersect as u32, 43);
+        assert_eq!(NativeEvent::Truncation as u32, 76);
     }
     assert_eq!(NativeEvent::SelectionChange as u32, 44);
     assert_eq!(NativeEvent::RangeReplacement as u32, 45);

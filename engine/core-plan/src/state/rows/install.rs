@@ -3,6 +3,7 @@
 //! is made for the order it leaves. Installing it moves what was staged, so the commit
 //! allocates nothing and a refused turn leaves every record as it was.
 use super::*;
+use exact_core::SmallSort;
 
 /// What a patch leaves, built before the commit.
 #[derive(Default)]
@@ -57,9 +58,15 @@ impl Patch {
         self.staged.live.as_ref()
     }
 
-    /// The instances after this patch and its nested patches, staged from `previous`.
-    fn staged_live(&mut self, previous: &Instances<Value>) -> Instances<Value> {
-        if self.all_replaced && self.nested.is_empty() {
+    /// The staged instances, for an owner that installs them itself.
+    pub(super) fn take_instances(&mut self) -> Option<Instances<Value>> {
+        self.staged.live.take()
+    }
+
+    /// The instances after this patch and its nested patches, staged from `previous`, which
+    /// holds the rows' own where they are `alone` and those of other content otherwise.
+    fn staged_live(&mut self, previous: &Instances<Value>, alone: bool) -> Instances<Value> {
+        if alone && self.all_replaced && self.nested.is_empty() {
             return core::mem::take(&mut self.live);
         }
         fn apply(patch: &mut Patch, live: &mut Instances<Value>) {
@@ -80,7 +87,12 @@ impl Patch {
 
 impl Rows {
     /// Stage everything `patch` changes, before the commit.
-    pub(crate) fn prepare_install(&self, patch: &mut Patch, previous: &Instances<Value>) {
+    pub(crate) fn prepare_install(
+        &self,
+        patch: &mut Patch,
+        previous: &Instances<Value>,
+        alone: bool,
+    ) {
         if patch.kept.is_empty()
             && patch.nested.is_empty()
             && patch.order.is_none()
@@ -96,7 +108,7 @@ impl Rows {
         #[cfg(test)]
         let stage_live = stage_live || self.copy_live;
         if stage_live {
-            let live = patch.staged_live(previous);
+            let live = patch.staged_live(previous, alone);
             #[cfg(test)]
             let live = if self.copy_live { live.copied() } else { live };
             patch.staged.live = Some(live);
@@ -163,7 +175,7 @@ impl Rows {
                     .enumerate()
                     .filter_map(|(j, (id, k))| k.as_ref().map(|_| (&**id, j))),
             );
-            entries.sort_unstable_by_key(|&(id, _)| id);
+            entries.small_sort_by_key(|&(id, _)| id);
         }
         let find = |id: &str| {
             entries

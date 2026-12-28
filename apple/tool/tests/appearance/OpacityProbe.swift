@@ -1,5 +1,8 @@
 func syncBoxShadowTransformHook(_: SessionView, _: UInt32, _: CATransform3D) {}
 func reapplyMotionTransformsHook(_: SessionView, _: SceneRevision) {}
+@MainActor func cornerCurveHook(_ host: SessionView, _ id: UInt32) -> CALayerCornerCurve {
+  host.cornerCurve(id)
+}
 @MainActor func makePolicyPan(_: UInt32, in: SessionView, node: UInt32) -> ScrollPolicyPan {
   ScrollPolicyPan(target: nil, action: nil)
 }
@@ -16,6 +19,12 @@ extension SessionView {
 }
 func nativeSearchField(_ view: UIView?) -> Bool { false }
 func applyTextAreaGate(_: SessionView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
+
+private final class Photo: UIView {}
+
+@MainActor func applyGestureTransform(_ row: ExactSceneTransform, in host: SessionView) -> Bool {
+  host.views[row.node] is Photo
+}
 
 @main @MainActor
 struct OpacityProbe {
@@ -66,7 +75,7 @@ struct OpacityProbe {
     check(fill.superlayer === host.layer, "unfaded row lost its independent background")
     // Offscreen rendering samples model values. Apply the held additive offsets at that instant.
     let preview = ReorderPreview()
-    preview.updateRows(host, nil, [1: 44])
+    preview.updateRows(host, [], [1: 44])
     for layer in preview.displaced {
       let hold = layer.animation(forKey: "exact.reorder") as! CABasicAnimation
       layer.position.y += hold.toValue as! CGFloat
@@ -75,7 +84,7 @@ struct OpacityProbe {
     for layer in preview.displaced {
       layer.position.y -= 44
     }
-    preview.updateRows(host, nil, [:])
+    preview.updateRows(host, [], [:])
     box.dimsLink = true
     box.isHighlighted = true
     let hold = box.layer.animation(forKey: "exact.link") as! CABasicAnimation
@@ -83,9 +92,9 @@ struct OpacityProbe {
     let held = red(10, 20)
     check(held == 0 && red(80, 20) < 255, "default link hold faded the fill to \(held)")
     update(0.5)
-    preview.updateRows(host, 1, [:])
+    preview.updateRows(host, [1], [:])
     update(1)
-    preview.updateRows(host, nil, [:])
+    preview.updateRows(host, [], [:])
     box.cancelTracking(with: nil)
     box.dimsLink = false
     check(
@@ -122,6 +131,7 @@ struct OpacityProbe {
       var row = ExactSceneTransform()
       row.node = 1
       row.scale = 1
+      row.scale_y = 1
       row.transitions = 66
       row.opacity_timing.duration = 4
       row.opacity_timing.curve = curve
@@ -193,6 +203,87 @@ struct OpacityProbe {
     }
   }
 
+  private struct Corner: SceneRevision {
+    let array: SceneArray
+    let row: UnsafeRawPointer
+    func rows(_ array: SceneArray, _ count: inout Int) -> UnsafeRawPointer? {
+      guard array == self.array else { return nil }
+      count = 1
+      return row
+    }
+  }
+
+  /// A box that clips with two round corners has two such layers: its fill, and the view that
+  /// cuts its children.
+  static func checkCorners(_ check: (Bool, String) -> Void) {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 160, height: 100))
+    let scene = host.snapshot!
+    let box = SceneBox(frame: CGRect(x: 0, y: 0, width: 120, height: 80))
+    host.views[1] = box
+    host.addSubview(box)
+    var node = ExactSceneNode()
+    (node.node, node.width, node.height) = (1, 120, 80)
+    node.kind = SceneKind.box.rawValue
+    node.flags = SceneFlag.focusable
+    scene.nodes[1] = node
+    var clip = ExactSceneClipRect()
+    (clip.width, clip.height) = (120, 80)
+    scene.clips[1] = clip
+    var paint = ExactScenePaint()
+    (paint.node, paint.background_light, paint.background_dark) = (1, 0x0000_ffff, 0x0000_ffff)
+    (paint.top_left_x, paint.top_left_y) = (16, 16)
+    (paint.bottom_right_x, paint.bottom_right_y) = (16, 16)
+    var row = ExactSceneTransform()
+    (row.node, row.scale, row.scale_y) = (1, 1, 1)
+    var layers = 1
+    func expect(_ curve: CALayerCornerCurve, _ step: String) {
+      let rounded = [box.layer, host.layers[1]].compactMap { $0 }.filter { $0.cornerRadius > 0 }
+      check(rounded.count == layers, "\(rounded.count) rounded layers \(step)")
+      check(rounded.allSatisfy { $0.cornerCurve == curve }, "wrong corner curve \(step)")
+    }
+    let mask = UInt64(1) << UInt64(SceneTable.transform.rawValue)
+    func send(_ next: ExactSceneTransform?) {
+      scene.transform = next
+      var gone = ExactSceneRemoval()
+      (gone.table, gone.key) = (SceneTable.transform.rawValue, 1)
+      let sent =
+        next.map { row in
+          withUnsafePointer(to: row) {
+            host.tryApplyTransformOnly(
+              Corner(array: .transforms, row: UnsafeRawPointer($0)), tables: mask, whole: false)
+          }
+        }
+        ?? withUnsafePointer(to: &gone) {
+          host.tryApplyTransformOnly(
+            Corner(array: .removals, row: UnsafeRawPointer($0)), tables: mask, whole: false)
+        }
+      check(sent, "a transform row took the long path")
+    }
+    for other: Float in [16, 0] {
+      let name = other == 0 ? "of a box with two round corners" : "of a round box"
+      (paint.top_right_x, paint.top_right_y) = (other, other)
+      (paint.bottom_left_x, paint.bottom_left_y) = (other, other)
+      scene.paints[1] = paint
+      layers = other == 0 ? 2 : 1
+      row.continuous = 1
+      scene.transform = row
+      host.style(1)
+      expect(.continuous, name)
+      row.continuous = 0
+      send(row)
+      expect(.circular, "\(name) after its row changed")
+      row.continuous = 1
+      send(row)
+      expect(.continuous, "\(name) after its row changed back")
+      send(nil)
+      expect(.circular, "\(name) without a row")
+      box.layer.cornerCurve = .continuous
+      host.style(1)
+      expect(.circular, "\(name) on a reused view")
+    }
+    host.detachTransformHost()
+  }
+
   static func checkPositions(_ check: (Bool, String) -> Void) {
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 240, height: 100))
     let frame = CGRect(x: 10, y: 10, width: 20, height: 20)
@@ -211,6 +302,7 @@ struct OpacityProbe {
       row.node = id
       row.tx = dx
       row.scale = 1
+      row.scale_y = 1
       host.snapshot!.transform = dx == 0 ? nil : row
       var p = ExactScenePosition()
       p.node = id
@@ -278,9 +370,35 @@ struct OpacityProbe {
     check(box.frame == frame, "detach missed a sparse node")
   }
 
+  static func checkMovingPhoto(_ check: (Bool, String) -> Void) {
+    let host = SessionView()
+    let photo = Photo()
+    host.views[1] = photo
+    let presenter = TransformHost.ensure(on: host)
+    var row = ExactSceneTransform()
+    row.node = 1
+    row.transitions = 2 | 4
+    row.opacity_timing.duration = 1
+    row.translate_timing.duration = 1
+    row.scale = 1
+    row.scale_y = 1
+    for x: Float in [0, 100] {
+      row.tx = x
+      host.snapshot!.transform = row
+      photo.layer.opacity = x == 0 ? 1 : 0.5
+      photo.layer.transform = CATransform3DMakeTranslation(CGFloat(x / 4), 0, 0)
+      presenter.sync(1, on: host)
+      presenter.finish(in: host)
+    }
+    check(photo.layer.transform.m41 == 25, "a second presenter moved the photo")
+    check(photo.layer.animation(forKey: "exact.opacity") != nil, "the moving photo lost its fade")
+  }
+
   static func main() {
     var failures: [String] = []
+    checkMovingPhoto { if !$0 { failures.append($1) } }
     checkPositions { if !$0 { failures.append($1) } }
+    checkCorners { if !$0 { failures.append($1) } }
     checkBacking { if !$0 { failures.append($1) } }
     precondition(failures.isEmpty, failures.joined(separator: ", "))
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 96, height: 24))

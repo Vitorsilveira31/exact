@@ -3,18 +3,9 @@
 //! commits it by a move, which allocates nothing. Lookup, insertion and removal compare
 //! O(log n) keys; a range from a key visits O(log n + k) nodes. The tree is an AVL tree,
 //! so its height stays under 1.45 log2(n + 2).
-use alloc::{collections::BTreeMap, rc::Rc, vec::Vec};
+use crate::SmallSort;
+use alloc::{rc::Rc, vec::Vec};
 use core::{borrow::Borrow, cmp::Ordering, ops::ControlFlow};
-
-/// Collect a short list by insertion. `collect` sorts the entries first, and that sort is
-/// compiled again for every entry type, about 4 KB each.
-pub fn small_map<K: Ord, V>(entries: impl IntoIterator<Item = (K, V)>) -> BTreeMap<K, V> {
-    let mut map = BTreeMap::new();
-    for (key, value) in entries {
-        map.insert(key, value);
-    }
-    map
-}
 
 type Link<K, V> = Option<Rc<Node<K, V>>>;
 
@@ -180,7 +171,7 @@ impl<K, V> Ordered<K, V> {
         let (mut old, mut new) = (Vec::new(), Vec::new());
         nodes(&before.root, &mut old);
         nodes(&self.root, &mut new);
-        old.sort_unstable();
+        old.small_sort();
         new.iter().filter(|n| old.binary_search(n).is_err()).count()
     }
 

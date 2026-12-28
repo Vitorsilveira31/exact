@@ -109,7 +109,7 @@ pub(super) fn appended(
         }
     }
     // A new head or a remounted subject establishes its own complete key charge.
-    let fresh = exact_core_regions::template::Fresh;
+    let fresh = exact_core_regions::template::Fresh(0);
     let found = (program.links.occurrences)(program.program, p, region, scope, &fresh)?;
     let total = found.keyed.iter().map(|(_, key)| key.bytes).sum();
     landing.keys.record(region, total);

@@ -46,11 +46,36 @@ extension MacImageLoader {
     try check(3, 80, 80, 40)
   }
 
+  /// The glyph's width in a line of its font.
+  static func symbolSize(
+    _ name: String, _ points: CGFloat, _ weight: NSFont.Weight = .regular
+  ) -> CGSize {
+    let glyph = NSImage(systemSymbolName: name, accessibilityDescription: nil)!
+      .withSymbolConfiguration(.init(pointSize: points, weight: weight))!.size
+    let font = NSFont.systemFont(ofSize: points, weight: weight)
+    let line = (font.ascender - font.descender).rounded()
+    return CGSize(width: glyph.width, height: max(glyph.height, line))
+  }
+
+  /// Labels below a row of symbols line up.
+  @MainActor static func checkSymbolLine() {
+    let loader = MacImageLoader()
+    var sizes: [CGSize] = []
+    for name in ["minus", "list.bullet"] {
+      let view = SceneImageView(nodeId: 4, frame: .zero)
+      view.configure(
+        source: "sf/\(name)", kind: 2, fit: 1, tint: .red, label: name, symbolPointSize: 17,
+        scale: 2, loader: loader, onNatural: { if let size = $0 { sizes.append(size) } })
+      view.layout()
+    }
+    precondition(sizes == [symbolSize("minus", 17), symbolSize("list.bullet", 17)])
+    precondition(sizes[0].height == sizes[1].height, "two symbols of one font differ in height")
+  }
+
   @MainActor static func checkSymbolFit() {
     let loader = MacImageLoader()
     let view = SceneImageView(nodeId: 3, frame: .zero)
-    let intrinsic = NSImage(systemSymbolName: "paperclip", accessibilityDescription: nil)!
-      .withSymbolConfiguration(.init(pointSize: 10.5, weight: .regular))!.size
+    let intrinsic = symbolSize("paperclip", 10.5)
     var reports: [CGSize] = []
     for scale: CGFloat in [1, 2] {
       func render(_ x: CGFloat, _ y: CGFloat, _ fit: UInt32) -> Data {
@@ -112,10 +137,7 @@ extension MacImageLoader {
     render()
     precondition(reports.count == 1, "resizing the drawing changed the intrinsic size")
     precondition(view.currentImage?.width == 160 && view.currentImage?.height == 120)
-    func intrinsic(_ points: CGFloat) -> CGSize {
-      NSImage(systemSymbolName: "hexagon.fill", accessibilityDescription: nil)!
-        .withSymbolConfiguration(.init(pointSize: points, weight: .regular))!.size
-    }
+    func intrinsic(_ points: CGFloat) -> CGSize { symbolSize("hexagon.fill", points) }
     precondition(first == intrinsic(48))
     render(24)
     precondition(reports == [first, intrinsic(24)], "a new point size needs a fresh measurement")
@@ -152,8 +174,7 @@ extension MacImageLoader {
     parent.addSubview(view)
     render(24)
     let regular = view.currentImage!
-    let heavy = NSImage(systemSymbolName: "hexagon.fill", accessibilityDescription: nil)!
-      .withSymbolConfiguration(.init(pointSize: 24, weight: .black))!.size
+    let heavy = symbolSize("hexagon.fill", 24, .black)
     render(24, weight: .black)
     let bold = view.currentImage!
     precondition(
@@ -878,6 +899,7 @@ MainActor.assumeIsolated {
   MacImageLoader.checkRasterChanges()
   MacImageLoader.checkSymbols()
   MacImageLoader.checkIntrinsicSymbol()
+  MacImageLoader.checkSymbolLine()
   MacImageLoader.checkSymbolFit()
   guard #available(macOS 26, *) else { return }
   NSApplication.shared.setActivationPolicy(.accessory)

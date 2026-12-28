@@ -1,0 +1,42 @@
+source save(id: string) -> string:
+  url "https://save.example/{id}"
+  method "POST"
+routes nav:
+  tab home "/"
+    edit "/edit/:id"
+  tab draft "/draft"
+component App:
+  action open(id: string):
+    nav = push(nav, path("edit", id))
+  action close:
+    nav = back(nav)
+  action show(tab: string):
+    nav = select(nav, tab)
+  view:
+    main navigationKey=top(nav).id:
+      button "First" press=open("one")
+      button "Second" press=open("two")
+      button "Close" press=close
+      row role="tablist":
+        button "Home tab" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=show("home") testId="tab-home"
+        button "Draft tab" role="tab" aria-controls="panel-draft" aria-selected=(nav.tab == "draft") press=show("draft") testId="tab-draft"
+      for t in nav.tabs key=t.name:
+        column id=`panel-${t.name}` role="tabpanel" display=(t.name == nav.tab ? "flex" : "none"):
+          if t.name == "draft":
+            Editor(id="draft")
+          for e in t.stack key=e.id:
+            if e.name == "edit":
+              Editor(id=e.params.id)
+component Editor(id: string):
+  state note = ""
+  mutation saved as shape string then done
+    on failed(e):
+      note = "retry"
+  action done:
+    note = id
+  action commit:
+    send saved = save(id)
+  view:
+    column:
+      button "Save" press=commit testId=id
+      text `${pending(saved)}|${failed(saved)}|${match saved { case some(v) => v, case none => "" }}|${note}` testId=`status-${id}`

@@ -1,0 +1,27 @@
+component App:
+  state chosen = false
+  action pick(value: number):
+    setDial("hue", value)
+  action dim:
+    setMode("dark-style", "dim")
+  action choose:
+    chosen = !chosen
+  view:
+    column color="primary.fill" background-color="surface.page":
+      input type="range" min=0 max=360 step=1 value=dial("hue") input=pick aria-label="Hue"
+      text "Inherited"
+      text "Own" color="surface.page"
+      column background-color="light-dark(oklch(0.985 0.005 295), oklch(0.17 0.015 295))" height=10
+      column background-color="brand.fill" height=10
+      column background-color=(chosen ? "primary.fill" : "surface.page") height=10
+      column border="1px solid primary.fill" box-shadow="0 1px 2px surface.page" height=10
+      column border="1px solid primary.fill" height=10:
+        :hover:
+          background-color="primary.fill"
+          border-color="brand.fill"
+          color="surface.page"
+        text "Under a pointer"
+      button "120" press=pick(120) testId="120"
+      button "7" press=pick(7) testId="7"
+      button "Dim" press=dim testId="dim"
+      button "Choose" press=choose testId="choose"

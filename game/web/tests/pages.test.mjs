@@ -70,6 +70,13 @@ describe('the build reads every game from its description', () => {
     }
   });
 
+  test('the page reader uses only counted local modules', async () => {
+    const imports = new Bun.Transpiler({ loader: 'js' }).scanImports(await readSource('game/web/pages.mjs'));
+    for (const { path } of imports) {
+      if (path.startsWith('./')) assert(countsTowardRuntimeBudget(path), path);
+    }
+  });
+
   test('standalone examples own their source and shared runtime additions count by default', () => {
     for (const paths of [posix, win32]) {
       for (const dir of ['examples', 'tests', 'target', 'dist', 'dist-kept']) {
@@ -103,13 +110,32 @@ describe('a description is refused before anything compiles', () => {
   };
   const refused = async (root, text, manifest) => refusal(text, await mkdtemp(join(root, 'seed-')), manifest);
 
+  test('a store check cannot override a page with app-managed saves', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'game-resume-'));
+    try {
+      const page = good.replace('  keys:', "  resume: true, check: { instrument: true, store: 'kept' }, keys:");
+      assert.equal(await refusal(page, dir), null);
+      await assert.rejects(selectGame(['--game', dir, '--check', '--store']), /--store.*resume/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test('the seeds: a field missing, a tier unknown, a package outside the workspace, a start or keys of another form', async () => {
     const root = await mkdtemp(join(tmpdir(), 'exact-game-page-'));
     try {
       const seeds = [
         ['good', good, null],
+        ['loader path', good.replace('  keys:', "  presentation: './web/load.mjs', keys:"), null],
+        ['missing loader name', good.replace('  keys:', '  presentation: true, keys:'), /invalid presentation.*fix:/],
+        ['outside loader', good.replace('  keys:', "  presentation: '../load.mjs', keys:"), /invalid presentation.*fix:/],
         ['frame rate', good.replace('  keys:', '  frameRate: true, keys:'), null],
         ['rate disabled', good.replace('  keys:', '  frameRate: false, keys:'), null],
+        ['app-managed save', good.replace('  keys:', '  resume: true, keys:'), null],
+        ['invalid resume', good.replace('  keys:', "  resume: 'yes', keys:"), /resume.*fix:.*resume: true/],
+        ['two startup saves', good.replace('  keys:', "  resume: true, store: { save: 'a', settings: 'b', persist: false }, keys:"), /resume.*store/],
+        ['multi-touch', good.replace('  keys:', '  multiTouch: true, keys:'), null],
+        ['a count of fingers', good.replace('  keys:', '  multiTouch: 5, keys:'), /multiTouch is invalid; fix: write multiTouch: true/],
         ['rate as text', good.replace('  keys:', "  frameRate: 'false', keys:"), /frameRate.*boolean/],
         ['devices with a whole-game embed', good.replace("'simple'", "'whole'").replace("keys: { Space: 'gust' }", "devices: true, embed: { html: 'hud.html', command: 'control' }"), null],
         ['read-only embed', good.replace('  keys:', "  embed: { html: 'web/embed.html' },\n  keys:"), null],

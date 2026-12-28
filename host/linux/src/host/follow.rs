@@ -78,3 +78,38 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.scroll_to(node, wanted, most);
     }
 }
+
+#[cfg(feature = "follow-end")]
+#[test]
+fn a_pinned_list_follows_appends_past_the_last_report() {
+    let plan = contract::compile(r#"component App:
+  state count = 3
+  action append:
+    count = count + 1
+  view:
+    column:
+      button "Append" press=append testId="append"
+      list listStyle="none" virtualized=true scrollFollowEnd=true estimated-item-height=24 height=72:
+        for i in range(count) key=i:
+          view height=24
+"#).unwrap();
+    let mut host = Host::boot(plan, "/", (), (), (256, 144)).unwrap();
+    host.frame().unwrap();
+    let node = host.presented().unwrap().scrollers[0].node;
+    let generation = host.snapshot.item(node).unwrap().node.generation;
+    // Desktop registers pins for plain scroll views. Supply a pin here to exercise
+    // its precedence when the same node also has a measured list offset.
+    host.follow.pins.insert(
+        node,
+        Pin {
+            generation,
+            pinned: true,
+        },
+    );
+    host.set_focus(host.find("append"));
+    for end in [24., 48.] {
+        host.key(Key::Ok).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.presented().unwrap().scrollers[0].offset, end);
+    }
+}

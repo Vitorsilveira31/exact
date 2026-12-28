@@ -1,0 +1,28 @@
+component Buttons:
+  state pressed: number = 0
+  action press:
+    pressed = pressed + 1
+
+  view:
+    column(width=280, height=204, padding=12, box-sizing="border-box", gap=8, align-items="flex-start", background-color="#ffffff"):
+      row(gap=8):
+        button(press=press):
+          text("Save")
+        button(press=press, buttonStyle="filled"):
+          text("Save a copy")
+        button(press=press, buttonStyle="tinted"):
+          text("Open")
+      row(gap=8):
+        button(press=press, buttonStyle="plain"):
+          text("Cancel")
+        button(press=press, buttonStyle="filled", disabled=true):
+          text("Not now")
+      row(gap=8, align-items="center"):
+        button(press=press, -exact-control-size="mini"):
+          text("Mini")
+        button(press=press, -exact-control-size="small", -exact-corner-style="capsule"):
+          text("Small")
+        button(press=press, -exact-control-size="large"):
+          text("Large")
+      button(press=press, width="100%", disabled=true):
+        text("Nor later")

@@ -77,6 +77,7 @@ fn cases() -> Vec<Value> {
         "symbol_ink",
         "symbol_rendering",
         "palette_count",
+        "symbol_value",
         "palette_1_light",
         "palette_1_dark",
         "palette_1_role",
@@ -89,8 +90,15 @@ fn cases() -> Vec<Value> {
     ] {
         for action in ["set", "change", "remove"] {
             let mut t = tables();
-            let style =
-                ImageStyle::for_image(1, 2, 0, Some([0xff0000ff, 0x00ff00ff]), 0, 0, &[]).unwrap();
+            let style = ImageStyle::for_image(
+                1,
+                2,
+                0,
+                Some([0xff0000ff, 0x00ff00ff]),
+                0,
+                Default::default(),
+            )
+            .unwrap();
             t.sides.imagery.insert(1, (style, String::new()));
             let change = action == "change";
             let remove = action == "remove";
@@ -131,7 +139,10 @@ fn cases() -> Vec<Value> {
                     let row = &mut t.sides.imagery.get_mut(&1).unwrap().0;
                     match field {
                         "symbol_ink" => row.symbol_ink = if change { 2 } else { 1 },
-                        "symbol_rendering" => row.symbol_rendering = if change { 2 } else { 1 },
+                        "symbol_rendering" => row.symbol_rendering = if change { 6 } else { 2 },
+                        "symbol_value" => {
+                            row.palette_count = if change { (1f32.to_bits() + 1) << 2 } else { 4 }
+                        }
                         "palette_count" => row.palette_count = if change { 2 } else { 1 },
                         "palette_1_light" => row.palette_1_light = if change { 2 } else { 1 },
                         "palette_1_dark" => row.palette_1_dark = if change { 2 } else { 1 },
@@ -211,4 +222,33 @@ fn image_schema_cases_accept_their_generated_rows_through_the_c_consumer() {
         }
         exact_apple_images::snapshot::exact_snapshot_free(held);
     }
+}
+
+#[test]
+fn symbol_replacement_shares_the_rendering_word_only_on_symbols() {
+    fn style(symbol: (u32, u32, &[[u32; 3]])) -> Option<ImageStyle> {
+        ImageStyle::for_image(1, 0, 0, None, 0, symbol)
+    }
+    let mut paint = exact_core_plan::paint::PaintInputs::default();
+    assert!(style(paint.symbol(2)).is_none());
+    paint.symbol_value = 1;
+    assert!(style(paint.symbol(1)).is_none());
+    assert_eq!(style(paint.symbol(2)).unwrap().palette_count, 4);
+    paint.symbol_value = 0;
+    paint.symbol_replace = true;
+    assert!(style(paint.symbol(1)).is_none());
+    assert_eq!(style(paint.symbol(2)).unwrap().symbol_rendering, 4);
+    paint.symbol_rendering = 2;
+    paint.symbol_palette = Some([[1, 2, 0], [3, 4, 0]].into());
+    paint.symbol_value = 1f32.to_bits() + 1;
+    let row = style(paint.symbol(2)).unwrap();
+    assert_eq!(row.palette_count >> 2, paint.symbol_value);
+    assert_eq!(
+        (
+            row.symbol_rendering,
+            row.palette_count & 3,
+            row.palette_2_light
+        ),
+        (6, 2, 3)
+    );
 }

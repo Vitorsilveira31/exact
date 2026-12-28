@@ -1,0 +1,17 @@
+// CSS pixels from the top left of the primary display. The last four describe the
+// part of the window's display that the menu bar and the Dock leave free.
+type WindowBounds = {
+  screenX: number,
+  screenY: number,
+  outerWidth: number,
+  outerHeight: number,
+  availLeft: number,
+  availTop: number,
+  availWidth: number,
+  availHeight: number,
+}
+
+module:
+  async getWindowBounds() -> WindowBounds
+  async setBounds(x: number, y: number, width: number, height: number, animate: boolean) -> boolean
+  async setAspectRatio(ratio: number) -> boolean

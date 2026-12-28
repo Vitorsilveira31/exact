@@ -1,0 +1,178 @@
+use super::*;
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
+    let saved = saved_by_controls(
+        r#"  state trace = ""
+  state locked = false
+  action mark(tag: string, inside: bool):
+    trace = trace + tag + (inside ? "+" : "-")
+  action lock(inside: bool):
+    locked = true
+    trace = trace + (inside ? "L" : "!")
+  action keep(inside: bool):
+    write notes.add(Note(title=trace + (inside ? "in" : "out"), updatedAt=1))"#,
+        r#"column testId="group" hover=mark("G"):
+          button "Lock" hover=lock disabled=locked
+        column pointer-events="none":
+          button "Blocked" hover=mark("B")
+          button "Keep" pointer-events="auto" hover=keep"#,
+        |list, input| {
+            let group = list
+                .controls
+                .iter()
+                .find(|c| c.meta.test_id.as_deref() == Some("group"))
+                .unwrap();
+            assert!(group.group && !group.meta.has_press);
+            let lock = target(list, "Lock").unwrap();
+            let keep = target(list, "Keep").unwrap();
+            let stale = Target {
+                generation: keep.generation + 1,
+                ..keep
+            };
+            for (t, inside) in [
+                (stale, true),
+                (group.target, true),
+                (lock, true),
+                (lock, false),
+                (group.target, false),
+                (target(list, "Blocked").unwrap(), true),
+                (keep, true),
+                (keep, false),
+            ] {
+                input
+                    .send(Action::Hover(t, inside.then_some([0.; 4])))
+                    .unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["G+LG-in", "G+LG-out"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_range_saves_each_normalized_commit_before_close() {
+    use exact_core_engine::forms::ControlEdit::{Adjust, Commit};
+    let saved = saved_by_controls(
+        r#"  state level = 0
+  state inputs = 0
+  action preview(v: number):
+    level = v
+    inputs = inputs + 1
+  action commit(v: number):
+    write notes.add(Note(title=`${level}/${v}/${inputs}`, updatedAt=1))"#,
+        r#"input type="range" value=level min=0 max=10 step=2 input=preview change=commit aria-label="Level""#,
+        |list, input| {
+            let t = target(list, "Level").unwrap();
+            let slide = |value, commit| Adjust { value, commit };
+            for edit in [
+                slide(3.8, false),
+                slide(7.8, false),
+                Commit(7.8),
+                slide(2.1, true),
+            ] {
+                input.send(Action::Control(t, edit)).unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["2/2/3", "8/8/2"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_range_ends_a_press_that_disables_it() {
+    use exact_engine_api::{Contact, ContactEdge, MouseRelease, PointerType};
+    let saved = saved_by_controls(
+        r#"  state held = false
+  action begin:
+    held = true
+    write notes.add(Note(title="Begin", updatedAt=1))
+  action finish(e: PointerEvent):
+    write notes.add(Note(title=`End ${e.pointerType} ${e.buttons}`, updatedAt=1))"#,
+        r#"input type="range" value=4 disabled=held pointerdown=begin pointerup=finish aria-label="Level""#,
+        |list, input| {
+            let level = target(list, "Level").unwrap();
+            let replaced = Target {
+                generation: level.generation + 1,
+                ..level
+            };
+            let left = Target {
+                visit: level.visit - 1,
+                ..level
+            };
+            // The slider hears one press: it is disabled when the second starts.
+            for (t, edge) in [
+                (level, ContactEdge::Down),
+                (level, ContactEdge::Down),
+                (replaced, ContactEdge::Cancel),
+                (left, ContactEdge::Cancel),
+                (level, ContactEdge::Cancel),
+            ] {
+                let at = MouseRelease {
+                    client: [8., 8.],
+                    border: Some([4., 4.]),
+                    modifiers: 0,
+                    detail: 1,
+                };
+                let contact = Contact {
+                    edge,
+                    at,
+                    pointer: PointerType::Touch,
+                    pressure: 0.,
+                    moved: [0.; 2],
+                };
+                input.send(Action::Contact(t, Box::new(contact))).unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["Begin", "End touch 0"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
+fn seeded_collection_elements_hear_the_pointer() {
+    use exact_engine_api::{Contact, ContactEdge, MouseRelease, PointerType};
+    let saved = saved_by_controls(
+        r#"  state way = 0
+  action begin:
+    write notes.add(Note(title="Talk", updatedAt=1))
+  action slide(e: PointerEvent):
+    way = way + e.movementX
+  action finish(e: PointerEvent):
+    write notes.add(Note(title=`Way ${way}`, updatedAt=1))"#,
+        r#"button "Talk" pointerdown=begin
+        box testId="grip" pointermove=slide pointerup=finish:
+          text "Grip""#,
+        |list, input| {
+            let talk = target(list, "Talk").unwrap();
+            let mut controls = list.controls.iter();
+            let grip = controls.find(|c| c.meta.test_id.as_deref() == Some("grip"));
+            let grip = grip.unwrap().target;
+            for (t, edge, way) in [
+                (talk, ContactEdge::Down, 0.),
+                (talk, ContactEdge::Up, 0.),
+                (grip, ContactEdge::Down, 0.),
+                (grip, ContactEdge::Move, 3.),
+                (grip, ContactEdge::Move, 4.),
+                (grip, ContactEdge::Up, 0.),
+            ] {
+                let at = MouseRelease {
+                    client: [8., 8.],
+                    border: Some([4., 4.]),
+                    modifiers: 0,
+                    detail: 1,
+                };
+                let contact = Contact {
+                    edge,
+                    at,
+                    pointer: PointerType::Mouse,
+                    pressure: 0.5,
+                    moved: [way, 0.],
+                };
+                input.send(Action::Contact(t, Box::new(contact))).unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["Talk", "Way 7"]);
+}

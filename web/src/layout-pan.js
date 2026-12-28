@@ -1,4 +1,6 @@
 const layoutPans = new WeakMap();
+/*switch{*/// Whether `pan=(off ? none : action)` has its action now.
+const pans = node => node.dataset.exactPan !== 'none';/*}else{*//*}switch*/
 
 function attachLayoutPan(node, type, run) {
   const installed = layoutPans.get(node);
@@ -17,8 +19,11 @@ function attachLayoutPan(node, type, run) {
     }
   }, true);
   node.addEventListener('pointerdown', start => {
-    if (!start.isTrusted || !start.isPrimary || start.button !== 0 || contact ||
-        start.composedPath().find(el => layoutPans.has(el)) !== node) return;
+    if (!start.isTrusted || !start.isPrimary) return;
+    // A mouse keeps its pointer ID, so a contact that this pan ignores also ends the wait for a click.
+    suppressClick = undefined;
+    if (start.button !== 0 || contact ||
+        start.composedPath().find(el => layoutPans.has(el)/*switch{*/ && pans(el)/*}else{*//*}switch*//*start{*/ && startsPan(el, start)/*}else{*//*}start*/) !== node) return;
     const key = node.dataset.k;
     const eligible = () => r.isConnected && r.contains(node) && node.dataset.k === key &&
       !node._retired && !node.closest(':is([disabled],:disabled):not(fieldset),[inert],[hidden]') && !node.matches(':disabled');
@@ -29,7 +34,6 @@ function attachLayoutPan(node, type, run) {
     const xs = [], ys = [];
     let x = start.clientX, y = start.clientY, began = false;
     contact = listeners;
-    suppressClick = undefined;
     dragSample(xs, start.timeStamp, x);
     dragSample(ys, start.timeStamp, y);
 
@@ -67,6 +71,7 @@ function attachLayoutPan(node, type, run) {
         y = event.clientY;
         handlers.pan?.({detail:[dx, dy], stopPropagation() {}});
       }
+      /*switch{*/if (ending && !pans(node)) return cancel();/*}else{*//*}switch*/
       if (ending && close()) {
         release(dragVelocity(xs, event.timeStamp), dragVelocity(ys, event.timeStamp));
       }
@@ -74,8 +79,13 @@ function attachLayoutPan(node, type, run) {
     for (const type of ['pointermove', 'pointerup', 'pointercancel', 'lostpointercapture']) {
       window.addEventListener(type, sample, options);
     }
+    // The browser's own drag, of selected text or a link, would cancel the pointer.
+    window.addEventListener('dragstart', event => event.preventDefault(), options);
     window.addEventListener('blur', cancel, {signal:listeners.signal});
     window.addEventListener('pagehide', cancel, {signal:listeners.signal});
     r.addEventListener('exact-retire', close, {signal:listeners.signal});
+    /*switch{*/const observer = new MutationObserver(() => pans(node) || cancel());
+    observer.observe(node, {attributes:true, attributeFilter:['data-exact-pan']});
+    listeners.signal.addEventListener('abort', () => observer.disconnect());/*}else{*//*}switch*/
   });
 }

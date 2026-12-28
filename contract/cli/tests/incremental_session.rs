@@ -631,7 +631,7 @@ fn warm_session_rechecks_asset_links_even_when_bytes_match() {
 fn web_plan_hits_keep_current_sources_and_observe_capture_mode() {
     let tmp = TempDir::new("publication");
     let path = tmp.path().join("app.contract");
-    let source = "component App\n  view\n    image \"assets/picture.svg\"\n";
+    let source = "component App\n  view\n    image \"assets/picture.svg\" alt=\"\"\n";
     fs::create_dir(tmp.path().join("assets")).unwrap();
     fs::write(
         tmp.path().join("assets/picture.svg"),
@@ -734,6 +734,13 @@ fn a_platform_import_links_only_the_selected_file() {
     assert!(links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap());
     let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("web")).unwrap_err();
     assert_eq!(error[0].id, "contract-use-unreadable", "{error:?}");
+    // A session made for a target also checks that target's files.
+    let app = tmp.path().join("app.contract");
+    let text = fs::read_to_string(&app).unwrap();
+    for (target, ok) in [("ios", true), ("web", false)] {
+        let report = CompileSession::for_target(Some(target)).check_path_source(&app, &text);
+        assert_eq!(report.ok, ok, "{target}: {:?}", report.diagnostics);
+    }
 
     fs::remove_file(&shared).unwrap();
     let error = links_entry(&mut CompileSession::new(), tmp.path(), Some("ios")).unwrap_err();
@@ -799,6 +806,150 @@ fn a_platform_import_answers_to_the_file_it_replaces() {
     assert!(errors[0].message.contains("no default"), "{errors:?}");
 }
 
+const LOOK: &str = r#"enum Tone = "soft" | "strong"
+type Shade = { name: string, alpha: number where 0..1 = 1 }
+enum Gap = Fixed(size: number) | Free
+data steps: number[] = [4, 8]
+fn accent(strong: bool, size: number where 1..9) -> string where !isEmpty:
+  strong ? "red" : "blue"
+style Surface:
+  background-color="white"
+style Chip(tone: string, on: bool):
+  color=(on ? tone : "gray")
+keyframes Pulse:
+  from opacity=1
+  to opacity=0.5
+"#;
+const LOOK_APP: &str = r#"use { Surface, Chip, accent, Tone, Shade, Gap, steps, Pulse } from "./look.contract" by platform
+component App:
+  state tone: Tone = "soft"
+  state shade = Shade(name="a")
+  state gap = Gap.Fixed(2)
+  view:
+    column class=Surface gap=(match gap { case Fixed(size) => size, case Free => 0 }):
+      text accent(tone == "strong", 4) style=[Chip(shade.name, true)]
+      for step in steps key=step:
+        text `${step}` animation="Pulse 1s"
+"#;
+
+#[test]
+fn a_platform_import_chooses_styles_functions_and_types() {
+    let tmp = TempDir::new("platform-look");
+    let root = tmp.path().canonicalize().unwrap();
+    let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+    let plan = |target: &str| {
+        let app = root.join("app.contract");
+        match CompileSession::new().compile_path_ported_for_target(&app, target) {
+            Ok(contract::PortCompiled::Ordinary(plan, _)) => Ok(plan.encode()),
+            Ok(_) => panic!("expected an ordinary plan"),
+            Err(errors) => Err(errors),
+        }
+    };
+    write("app.contract", LOOK_APP);
+    write("look.contract", LOOK);
+    let shared = plan("ios").unwrap();
+    // The rows of a style and the body of a function are the platform's own.
+    let ios = LOOK
+        .replace("\"white\"", "\"black\"")
+        .replace("\"gray\"", "\"silver\"")
+        .replace("\"red\"", "\"pink\"")
+        .replace("[4, 8]", "[6]")
+        .replace("opacity=0.5", "opacity=0.25");
+    write("look.contract", &ios);
+    let native = plan("ios").unwrap();
+    write("look.contract", LOOK);
+    write("look.ios.contract", &ios);
+    assert_ne!(shared, native);
+    assert_eq!(plan("ios").unwrap(), native);
+    assert_eq!(plan("macos").unwrap(), shared);
+
+    // What the iOS file changes, the column in the `use` line, and the refusal.
+    for (from, to, col, want) in [
+        (
+            "style Surface:",
+            "style Surfaces:",
+            7,
+            "declares no style `Surface`",
+        ),
+        (
+            "style Surface:",
+            "style Surface(on: bool):",
+            7,
+            "declares `style Surface(on: bool)`",
+        ),
+        (
+            "tone: string, on",
+            "tone: number, on",
+            16,
+            "declares `style Chip(tone: number, on: bool)`",
+        ),
+        (
+            "strong: bool",
+            "strong: number",
+            22,
+            "declares `fn accent(strong: number, size: number where 1..9) -> string where !isEmpty`",
+        ),
+        (
+            "where 1..9",
+            "where 1..5",
+            22,
+            "size: number where 1..5) -> string where !isEmpty`",
+        ),
+        (
+            " where !isEmpty",
+            "",
+            22,
+            "size: number where 1..9) -> string`",
+        ),
+        (
+            "| \"strong\"",
+            "| \"loud\"",
+            30,
+            "declares `enum Tone = \"soft\" | \"loud\"`",
+        ),
+        ("enum Tone", "enum Tones", 30, "declares no enum `Tone`"),
+        ("data steps", "data stairs", 48, "declares no data `steps`"),
+        (
+            "alpha: number",
+            "beta: number",
+            36,
+            "declares `type Shade = { name: string, beta: number where 0..1 = … }`",
+        ),
+        (
+            "0..1 = 1",
+            "0..1",
+            36,
+            "declares `type Shade = { name: string, alpha: number where 0..1 }`",
+        ),
+        (
+            "| Free",
+            "| Open",
+            43,
+            "declares `enum Gap = Fixed(size: number) | Open`",
+        ),
+        (
+            "steps: number[]",
+            "steps: string[]",
+            48,
+            "declares `data steps: string[]`",
+        ),
+        (
+            "keyframes Pulse",
+            "keyframes Beat",
+            55,
+            "declares no keyframes `Pulse`",
+        ),
+    ] {
+        assert!(ios.contains(from), "{from}");
+        write("look.ios.contract", &ios.replace(from, to));
+        let error = &plan("ios").unwrap_err()[0];
+        assert_eq!(error.id, "contract-use-interface", "{want}: {error}");
+        assert!(error.message.contains(want), "{want}: {error}");
+        assert_eq!((error.span.line, error.span.col), (1, col), "{want}");
+        assert_eq!(plan("macos").unwrap(), shared, "{want}");
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn only_an_absent_platform_file_falls_back() {
@@ -849,7 +1000,7 @@ fn only_an_absent_platform_file_falls_back() {
 }
 
 #[test]
-fn a_platform_import_names_components_of_a_relative_file() {
+fn a_platform_import_names_declarations_of_a_relative_file() {
     let tmp = shop("platform-names");
     let entry = tmp.path().join("app.contract");
     let app = "component App\n  view\n    text \"A\"\n";
@@ -872,12 +1023,10 @@ fn a_platform_import_names_components_of_a_relative_file() {
         ),
         (
             "use title from \"./sections.contract\" by platform",
-            "contract-use-interface",
+            "contract-use-unknown",
         ),
     ] {
         fs::write(&entry, format!("{line}\n{app}")).unwrap();
-        let shared = format!("{SHARED}style title\n  color=\"red\"\n");
-        fs::write(tmp.path().join("sections.contract"), shared).unwrap();
         assert_eq!(
             contract::compile_path(&entry).unwrap_err().id,
             want,
@@ -1069,6 +1218,62 @@ fn a_platform_import_answers_to_the_named_slots() {
 }
 
 #[test]
+fn a_platform_import_accepts_every_value_that_the_named_file_does() {
+    let tmp = shop("platform-bounds");
+    let root = tmp.path().canonicalize().unwrap();
+    let app = "use Meter from \"./meter.contract\" by platform\ncomponent App\n  view\n    Meter(name=\"Tea\", level=8)\n";
+    fs::write(root.join("app.contract"), app).unwrap();
+    let write = |file: &str, (name, level): (&str, &str)| {
+        let meter = format!("component Meter(name: string{name}, level: number{level})\n  view\n    text `${{name}} ${{level}}`\n");
+        fs::write(root.join(file), meter).unwrap();
+    };
+    let filled = " where !isEmpty";
+    let ten = " where 0..10";
+    for (shared, ios, refused) in [
+        ((filled, ten), (filled, " where 0..10.0"), None),
+        ((filled, ten), ("", " where 0..20"), None),
+        ((filled, ten), ("", ""), None),
+        (
+            ("", ten),
+            ("", " where 0..5"),
+            Some((23, "`level` as `number where 0..5`")),
+        ),
+        (
+            ("", ten),
+            ("", " where 1..10"),
+            Some((23, "`level` as `number where 1..10`")),
+        ),
+        (
+            ("", ""),
+            ("", ten),
+            Some((23, "`level` as `number where 0..10`")),
+        ),
+        (
+            ("", ""),
+            (filled, ""),
+            Some((11, "`name` as `string where !isEmpty`")),
+        ),
+    ] {
+        write("meter.contract", shared);
+        write("meter.ios.contract", ios);
+        links_entry(&mut CompileSession::new(), &root, Some("web")).unwrap();
+        let checked = links_entry(&mut CompileSession::new(), &root, Some("ios"));
+        let Some((col, want)) = refused else {
+            checked.unwrap();
+            continue;
+        };
+        let errors = checked.unwrap_err();
+        assert_eq!(errors[0].id, "contract-use-interface", "{errors:?}");
+        assert!(errors[0].message.contains(want), "{errors:?}");
+        assert_eq!(
+            (errors[0].span.line, errors[0].span.col),
+            (4, col),
+            "{want}"
+        );
+    }
+}
+
+#[test]
 fn a_related_file_is_shown_within_the_workspace_read_limit() {
     let tmp = shop("platform-related-limit");
     let root = tmp.path().canonicalize().unwrap();
@@ -1112,4 +1317,45 @@ fn an_editor_fix_keeps_a_platform_import() {
     };
     assert_eq!(edit.text, "use label from \"./sections.contract\"\n");
     assert_eq!(edit.start, edit.end);
+}
+
+#[test]
+fn quiet_push_checks_follow_the_selected_host() {
+    let dir = TempDir::new("quiet-push");
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{
+            "app": {"id": "org.example.inbox", "name": "Inbox"},
+            "packages": ["@exact/notifications"],
+            "grants": ["notifications.push"],
+            "quiet_push_when_shown": true
+        }"#,
+    )
+    .unwrap();
+    let path = dir.path().join("app.contract");
+    let source = r#"use PushSubscription, subscribePush from "@exact/notifications"
+routes nav:
+  home "/"
+component App:
+  mutation phone as shape PushSubscription
+  action enable:
+    send phone = subscribePush()
+  view:
+    button "Enable" press=enable
+"#;
+    let mut session = CompileSession::new();
+    let mut check = |host| session.check_path_source_for_target(&path, source, host);
+    for host in [Some("ios"), Some("android"), None] {
+        let report = check(host);
+        assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
+    }
+    let web = check(Some("web"));
+    let reason = "Only iOS and Android support quiet_push_when_shown";
+    assert!(
+        !web.ok
+            && web
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(reason))
+    );
 }

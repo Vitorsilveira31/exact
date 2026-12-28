@@ -1,9 +1,11 @@
 #[test]
-fn a_computed_cursor_needs_no_other_paint_or_pointer_handler() {
+fn only_appkit_links_a_cursor_or_font_smoothing() {
     for view in [
         "box cursor=shape",
         r#"box cursor=(shape == "grab" ? "pointer" : "auto")"#,
         "for word in words key=word:\n        box cursor=word",
+        r#"box -webkit-font-smoothing="antialiased""#,
+        r#"box -webkit-font-smoothing=(shape == "grab" ? "antialiased" : "auto")"#,
     ] {
         let source = format!(
             r#"component App:
@@ -17,7 +19,7 @@ fn a_computed_cursor_needs_no_other_paint_or_pointer_handler() {
         let plan = contract::compile(&source).unwrap();
         let appkit = exact_core_link::emit_appkit(&plan, false, false, true, false).unwrap();
         assert!(appkit.contains("paint: Some("), "{view}: {appkit}");
-        // The other hosts keep their own pointer. They take the app and link nothing for it.
+        // The other hosts keep their pointer and their strokes. They take the app and link nothing.
         let uikit = |p| exact_core_link::emit_uikit(p, false, false, true, false).unwrap();
         for emit in [
             uikit,

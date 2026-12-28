@@ -7,7 +7,7 @@ export const PACKAGE_ID = "@exact/local-auth";
 export const TARGET = "web";
 export const WEB_DECLARED_REFUSAL_REASON = "Use @exact/passkeys for browser user verification.";
 export const WEB_DECLARED_REFUSAL_REMEDY =
-  "Use @exact/passkeys (WebAuthn userVerification: 'required') on web, or run on iOS/macOS/Android/Windows.";
+  "Use @exact/passkeys (WebAuthn userVerification: 'required') on web, or run on iOS/macOS/Android.";
 
 export class DeclaredRefusalError extends Error {
   constructor(operation) {

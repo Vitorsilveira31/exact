@@ -61,5 +61,16 @@ pub fn install(device: &str, bundle: &Path) -> Result<()> {
         device,
         bundle.to_str().ok_or("bundle path is not UTF-8")?,
     ])?;
+    // A new device shows a tip about undo gestures, which holds the first undo back.
+    simctl(&[
+        "spawn",
+        device,
+        "defaults",
+        "write",
+        "com.apple.keyboard.preferences",
+        "KeyboardDidShowProductivityTutorial",
+        "-bool",
+        "YES",
+    ])?;
     Ok(())
 }

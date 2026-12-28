@@ -60,6 +60,7 @@ fn editor(value: &str) -> Editor {
         session: 1,
         sent: 0,
         value: value.into(),
+        limit: None,
         anchor: value.len(),
         cursor: value.len(),
         scroll: Default::default(),
@@ -141,4 +142,35 @@ fn seeded_history_bounds_retention_and_separates_paste() {
     assert!(e.replay(false));
     assert_eq!(e.value, "pq");
     assert!(!e.replay(false));
+}
+
+#[test]
+fn seeded_maxlength_cuts_a_commit_and_keeps_the_app_s_longer_text() {
+    let mut e = editor("ab");
+    e.limit = Some(5);
+    assert!(e.replace((0, 0), Some("cd🙂"), None));
+    assert_eq!((&*e.value, e.cursor), ("abcd", 4), "no half of an emoji");
+    assert!(e.replace((0, 0), Some("é界"), Some((4, 4))));
+    assert!(!e.replace((0, 0), Some("x"), Some((6, 6))), "a full field");
+    assert_eq!((&*e.value, e.cursor), ("abcdé", 6));
+    e.select(1, 3);
+    assert!(e.replace((0, 0), Some("界xyz"), None));
+    assert_eq!(
+        (&*e.value, e.cursor),
+        ("a界xdé", 5),
+        "a selection makes room"
+    );
+    assert!(e.replay(false));
+    assert_eq!(e.value, "abcdé");
+
+    let mut e = editor("🙂long");
+    e.limit = Some(4);
+    assert!(e.replace((0, 0), Some(""), Some((7, 8))));
+    assert!(!e.replace((0, 0), Some("z"), None));
+    assert_eq!(e.value, "🙂lon");
+    assert!(e.replay(false), "Undo restores what the app had set");
+    assert_eq!(e.value, "🙂long");
+    e.select(4, 8);
+    assert!(e.replace((0, 0), Some("abc"), None));
+    assert_eq!(e.value, "🙂ab");
 }

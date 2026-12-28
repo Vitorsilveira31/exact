@@ -66,14 +66,11 @@ impl Link {
         let button = button.downgrade();
         glib::spawn_future_local(async move {
             let Ok(grant) = reply.await else { return };
-            let Some(button) = button
+            if button
                 .upgrade()
-                .filter(|b| b.is_mapped() && b.is_sensitive())
-            else {
-                return;
-            };
-            if let Some(window) = button.root().and_downcast::<Window>() {
-                grant.submit(|url| entry::launch(url, Some(&window)));
+                .is_some_and(|b| b.is_mapped() && b.is_sensitive())
+            {
+                grant.submit(entry::launch);
             }
         });
     }

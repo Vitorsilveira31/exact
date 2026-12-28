@@ -47,6 +47,7 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("foldables"),
     recipe!("functions"),
     recipe!("gpu-module"),
+    recipe!("gpu-shader"),
     recipe!("grouped-form"),
     recipe!("ios-driving"),
     recipe!("keyboard-and-focus"),
@@ -93,6 +94,66 @@ pub const RECIPES: &[(&str, &str)] = &[
     recipe!("web-look"),
     recipe!("website"),
 ];
+
+/// The guide that has replaced a recipe's own page on the docs site, as
+/// `docs/site/constants/redirects.ts` sends its readers there. A test compares the two.
+const GUIDES: &[(&str, &str)] = &[
+    ("app-json", "contract/reference/APP-JSON.md"),
+    ("background-work", "modules/PACKAGES.md#exactbackground"),
+    ("device", "modules/PACKAGES.md#exactdevice"),
+    (
+        "error-alert",
+        "docs/site/pages/interactions.md#dialogs-menus-and-sheets",
+    ),
+    ("foldables", "docs/site/pages/styles.md#foldables"),
+    ("forma", "docs/site/pages/forma.md"),
+    ("functions", "contract/reference/docs/contract-grammar.md"),
+    ("gpu-module", "game/GUIDE.md"),
+    ("ios-driving", "cli/REFERENCE.md#drive-a-session"),
+    (
+        "keyboard-and-focus",
+        "docs/site/pages/interactions.md#focus-and-selection",
+    ),
+    (
+        "long-lists",
+        "docs/site/pages/interactions.md#long-and-grouped-lists",
+    ),
+    ("mobile-build", "toolchain/guides/store.md"),
+    ("motion", "docs/site/pages/motion.md"),
+    ("native-module", "modules/AUTHORING.md"),
+    ("native-views", "modules/AUTHORING.md"),
+    ("oauth", "docs/site/pages/sign-in.md"),
+    (
+        "persisted-setting",
+        "docs/site/pages/data.md#save-a-small-value",
+    ),
+    ("phone-manifest", "contract/reference/APP-JSON.md"),
+    ("porting-and-release", "toolchain/guides/store.md"),
+    ("ports-and-browsers", "cli/REFERENCE.md#set-up-and-develop"),
+    ("properties", "docs/site/pages/testing.md#state-properties"),
+    ("rest-backend", "web/DATA.md"),
+    (
+        "sign-in",
+        "docs/site/pages/sign-in.md#standard-sign-in-packages",
+    ),
+    ("symbols", "docs/site/pages/styles.md#icons-and-symbols"),
+    ("tests", "docs/site/pages/testing.md"),
+    ("theme", "docs/site/pages/forma.md"),
+    ("timers", "docs/site/pages/contract.md#timers"),
+    (
+        "tools",
+        "docs/site/pages/agents.md#declare-tools-in-your-app",
+    ),
+    ("website", "web/AUTHORING.md"),
+];
+
+/// Where to read more about a recipe: its guide, or its own file.
+pub fn page(recipe: &str) -> String {
+    GUIDES.iter().find(|(name, _)| *name == recipe).map_or_else(
+        || format!("contract/reference/docs/recipes/{recipe}.md"),
+        |(_, guide)| (*guide).to_owned(),
+    )
+}
 
 pub const PATTERNS: &[(&str, &str)] = &[
     pattern!("chat"),

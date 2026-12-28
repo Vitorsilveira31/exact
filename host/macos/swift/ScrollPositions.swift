@@ -41,7 +41,8 @@ extension ScrollPositionWrites {
     scroll.acceptScrollRequest(row.axes)
     let clip = scroll.contentView
     let range = clip.scrollRange
-    var next = row.target(from: clip.bounds.origin, in: range)
+    var next = row.target(
+      from: clip.bounds.origin, in: range, leftward: scrollsLeft(host, row.node))
     if row.axes & 2 != 0 {
       let scale =
         scroll.window.map { macRasterScale(scroll, $0.backingScaleFactor) } ?? host.textScale

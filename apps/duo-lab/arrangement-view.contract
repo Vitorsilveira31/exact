@@ -57,6 +57,14 @@ component ArrangementView:
           Choice(
             menu=`${key}-layout`,
             group=`${prefix}-layout`,
+            label="Split with Notes",
+            value="automatic 25% 33% 45% / 20% 40% 50%",
+            chosen=settings.layout,
+            choose=layout
+          )
+          Choice(
+            menu=`${key}-layout`,
+            group=`${prefix}-layout`,
             label="Split Horizontal",
             value="horizontal",
             chosen=settings.layout,
@@ -208,7 +216,7 @@ component ArrangementView:
           suffix=`${routeKey}-primary`,
           name=`${prefix}-primary`,
           label="Primary",
-          ground="pane.primary",
+          ground=(settings.layout == "overlay" ? "Canvas" : "pane.primary"),
           stripe="pane.primary.stripe",
           band="pane.primary.band"
         )

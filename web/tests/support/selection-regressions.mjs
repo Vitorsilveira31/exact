@@ -9,6 +9,35 @@ async function fullscreenChange(p, action) {
 }
 
 export function registerSelectionRegressions({mode, app, column, editorSource, page, publish, key, activeTestId, read, readLog, press, patch}) {
+  for (const tag of ['textarea', 'input']) {
+    test(`${mode} ${tag} keeps rewritten text when the reader types again`, async () => {
+      const replacement = 'red 👍🏽 kite';
+      await page(mode, editorSource(tag, true, {replacement}), async p => {
+        for (const [text, selected, range, typed] of [
+          ['redkite', [0, 3], [0, 3], '! 👍🏽 kite'],
+          ['redkite', [3, 7], [9, 13], 'red 👍🏽 !'],
+          ['big 👍🏽 kite', [0, 3], [3, 3], 'red! 👍🏽 kite'],
+          ['red 👍 kite', [4, 6], [8, 8], 'red 👍🏽! kite'],
+          ['red 👍 kite', [6, 6], [8, 8], 'red 👍🏽! kite'],
+          ['red 👍 kite', [0, 11], [13, 13], 'red 👍🏽 kite!'],
+        ]) {
+          await press(p, '#entry');
+          await p.evaluate('document.getElementById("entry").select()');
+          await p.send('Input.insertText', {text});
+          expect((await read(p)).draft).toBe(text);
+          await p.evaluate(`document.getElementById('entry').setSelectionRange(${selected}, 'backward')`);
+          await press(p, '[data-testid=rewrite]');
+          const after = await read(p);
+          await key(p, '!', 'Digit1', 49, 8);
+          expect(await read(p)).toMatchObject({value:typed, draft:typed});
+          expect(after).toMatchObject({active:'entry', value:replacement});
+          expect(after.selection.slice(0, 2)).toEqual(range);
+          if (range[0] < range[1]) expect(after.selection[2]).toBe('backward');
+        }
+      });
+    });
+  }
+
   test(`${mode} focus within follows each listener across unnamed buttons`, async () => {
     const source = `component App
   state events = ""
@@ -306,6 +335,39 @@ component Popup(left: action(FocusEvent), named: action(FocusEvent))
     }, media);
   });
 
+  test(`${mode} the page enters and leaves full screen`, async () => {
+    const product = await publish(mode, `type Window = { fullscreen: bool }
+component App:
+  resource view = exactViewport() as shape Window
+  action toggle:
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+  view:
+    button (view.fullscreen ? "Leave" : "Full screen") id="toggle" aria-keyshortcuts="F" press=toggle
+`, undefined, {shortcuts: {}});
+    expect(product.html).not.toMatch(/requestFullscreenById|focusById/);
+    await page(mode, product, async p => {
+      const state = () => p.evaluate(`new Promise(done => requestAnimationFrame(() => setTimeout(() => done(
+        [document.fullscreenElement === document.documentElement, document.getElementById("toggle").textContent]))))`);
+      const toggle = () => press(p, '#toggle');
+      // A scripted click has no user activation.
+      await p.evaluate(`new Promise(done => {
+        document.addEventListener('fullscreenerror', () => done(), {once:true});
+        document.getElementById('toggle').click();
+      })`);
+      expect(await state()).toEqual([false, 'Full screen']);
+      const f = () => key(p, 'f', 'KeyF', 70);
+      for (const [enter, leave] of [[toggle, f], [f, () => p.evaluate('document.exitFullscreen()')]]) {
+        await fullscreenChange(p, enter);
+        expect(await state()).toEqual([true, 'Leave']);
+        await fullscreenChange(p, leave);
+        expect(await state()).toEqual([false, 'Full screen']);
+      }
+    });
+  });
+
   test(`${mode} full screen changes reach a container without media or commands`, async () => {
     const product = await publish(mode, `component App:
   state full = false
@@ -578,8 +640,9 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       ${body}
     })()`));
+    const exactRow = 'width:24ch;height:100px;font:16px/20px monospace;padding:0;border:0;scrollbar-width:none;overflow-wrap:anywhere';
     test(`${mode} a textarea measures through the active line and skips later paragraphs`, async () => {
-      const measured = await resizeProbe(`
+      const {copies, gap, away} = await resizeProbe(`
         const copies = [];
         new MutationObserver(records => {
           for (const record of records) for (const node of record.addedNodes) {
@@ -592,17 +655,79 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
         entry.focus();
         entry.style.width = '16ch';
         await frame();
-        // The active end is now offscreen on the final line. Only the old width needs measuring.
+        // Offscreen at the end. Only the old width needs measuring.
         entry.setSelectionRange(${caret}, entry.value.length, 'forward');
         entry.scrollTop = 0;
         await frame();
-        entry.style.width = '32ch';
+        // A row fits exactly in 24ch. Rounding that width down can wrap every row in a copy.
+        entry.style.cssText = '${exactRow}';
         await frame();
-        return copies;
+        const away = entry.scrollTop;
+        entry.scrollTop = entry.scrollHeight;
+        await frame();
+        entry.style.width = '16ch';
+        await frame();
+        return {copies, gap:entry.scrollHeight - entry.scrollTop - entry.clientHeight, away};
       `);
-      // Each copy ends with a line break and the zero-width marker.
+      // At the end only the marker is needed, even when the field must scroll.
       const throughLine = 9 * row.length + 1;
-      expect(measured).toEqual([throughLine, throughLine, text.length + 2]);
+      expect({away, visible:gap <= 4, copies}).toEqual({away:0, visible:true, copies:[throughLine, throughLine, 1, 1, 1]});
+    });
+    test(`${mode} a resize checks whether an edit moved the end offscreen without a scroll`, async () => {
+      const {gap, moved} = await resizeProbe(`
+        entry.style.cssText = '${exactRow}';
+        entry.focus();
+        entry.scrollTop = entry.scrollHeight;
+        await frame();
+        // Another letter still fits. The copy must use the old field's fractional width.
+        entry.value += '!';
+        entry.style.width = '16ch';
+        await frame();
+        const gap = entry.scrollHeight - entry.scrollTop - entry.clientHeight;
+        const top = entry.scrollTop;
+        // Same length, many more rows. The old scroll height belongs to the previous text.
+        entry.value = entry.value.replaceAll('xx', 'x\\n');
+        entry.setSelectionRange(entry.value.length, entry.value.length);
+        entry.style.width = '12ch';
+        await frame();
+        return {gap, moved:entry.scrollTop - top};
+      `);
+      expect(gap).toBeLessThanOrEqual(4);
+      expect(moved).toBe(0);
+    });
+    // The zoom turns 0.4px into a border of a third of a pixel. The outer and client widths then round to the same number.
+    const keepsEdges = seed => page(mode, source, p => p.evaluate(`(async () => {
+      const frame = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const sheet = document.createElement('style');
+      sheet.textContent = '#entry.bar::-webkit-scrollbar{width:15px}';
+      document.head.append(sheet);
+      document.body.style.zoom = '3';
+      const kept = {};
+      for (const [name, edge] of [['hairline', 'border:0.4px solid;scrollbar-width:none'], ['scrollbar', 'border:0']]) {
+        entry.className = name === 'scrollbar' ? 'bar' : '';
+        // A row fits exactly without the edge and wraps with it.
+        entry.style.cssText = 'box-sizing:border-box;width:24ch;height:100px;font:16px/20px monospace;padding:0;overflow-wrap:anywhere;' + edge;
+        entry.focus();
+        entry.setSelectionRange(${text.length - 1}, ${text.length - 1});
+        entry.scrollTop = entry.scrollHeight;
+        await frame();
+        const taken = entry.offsetWidth - entry.clientWidth;
+        entry.style.width = '12ch';
+        await frame();
+        kept[name] = [taken, entry.scrollHeight - entry.scrollTop - entry.clientHeight <= 4];
+        entry.blur();
+      }
+      return kept;
+    })()`), seed && {seed});
+    test(`${mode} a resized textarea keeps the caret beside a border or a scrollbar`, async () => {
+      expect(await keepsEdges()).toEqual({hairline:[0, true], scrollbar:[15, true]});
+    });
+    for (const [name, part, lost] of [
+      ['border', "&&style.borderInlineWidth==='0px'", 'hairline'],
+      ['scrollbar', 'width===n.offsetWidth&&', 'scrollbar'],
+    ]) test(`${mode} seed: a copy that ignores the ${name}`, async () => {
+      const kept = await keepsEdges(patch(part, ''));
+      expect(Object.keys(kept).filter(key => !kept[key][1])).toEqual([lost]);
     });
     test(`${mode} a zoomed textarea keeps a visible caret deep in the draft`, async () => {
       const lines = 2048;
@@ -680,7 +805,8 @@ ${column}      head title=(shown ? "Edit  draft" : "Saved") description=(shown ?
       ['that takes a move of the text for a scroll', 'if(seen&&seen.width===n.clientWidth&&seen.height===n.clientHeight)',
         'if(seen)', ['moved']],
       ['that compares only the size', 'seen.mirror.style.cssText!==view.mirror.style.cssText', 'seen.width!==view.width', ['padded']],
-      ['that scrolls smoothly', "behavior:'instant'", "behavior:'auto'", ['smooth']],
+      ['that scrolls smoothly', "line[0]+line[1]-view.height)),behavior:'instant'",
+        "line[0]+line[1]-view.height)),behavior:'auto'", ['smooth']],
       ['in a read-only field', '&&!n.readOnly', '', ['readonly']],
       ['that follows the wrong end', "n.selectionDirection==='backward'?n.selectionStart:", '', ['selection']],
       ['that starts at the first resize', 'const start=()=>{n._caret=caretView(n);', 'const start=()=>{', ['focused']],

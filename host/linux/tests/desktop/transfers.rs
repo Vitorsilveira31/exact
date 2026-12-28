@@ -38,8 +38,14 @@ fn seeded_transfer_refuses_unsupported_offers_even_with_a_fresh_package_digest()
     let cards = contract::compile(CARDS).unwrap();
     let app = describe(root.path(), &cards, false).unwrap();
     for (before, after) in [
-        (r#"type="x-exact/card""#, r#"type="text/plain""#),
-        (r#"type="x-exact/card""#, "type=item"),
+        (
+            r#"text="Peak", type="x-exact/card""#,
+            r#"text="Peak", type="text/plain""#,
+        ),
+        (
+            r#"text="Peak", type="x-exact/card""#,
+            r#"text="Peak", type=item"#,
+        ),
     ] {
         let bad = contract::compile(&CARDS.replace(before, after)).unwrap();
         assert!(describe(root.path(), &bad, false).is_err(), "{after}");

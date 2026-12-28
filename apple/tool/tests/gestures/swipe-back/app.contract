@@ -18,6 +18,6 @@ component App:
           if e.name == "home":
             button "Review" press=start
           if e.name == "review":
-            box width="100%" height=180 gesture="swipe(both, knee=64)" swiperight=grade swipeleft=grade:
+            box width="100%" height=180 gesture="swipe(both, knee=25%)" swiperight=grade swipeleft=grade:
               text `Card ${count}`
             text "Outside card"

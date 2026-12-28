@@ -82,32 +82,47 @@ impl super::Manifest {
     ) -> Result<u32, String> {
         let requested = config.pointer(Self::ANDROID_MINIMUM);
         let rule = resolve("/properties/host/properties/android/properties/minSdkVersion").unwrap();
-        let default = rule["minimum"].as_u64().unwrap() as u32;
         let target = rule["maximum"].as_u64().unwrap() as u32;
         let maximum = ndk_max.unwrap_or(target).min(target);
-        let minimum = if world {
-            resolve("/then/properties/host/properties/android/properties/minSdkVersion/const")
-                .and_then(Value::as_u64)
-                .unwrap() as u32
+        let range = if world {
+            resolve("/then/properties/host/properties/android/properties/minSdkVersion").unwrap()
+        } else {
+            rule
+        };
+        let minimum = range["minimum"].as_u64().unwrap() as u32;
+        let default = range["default"].as_u64().map_or(minimum, |n| n as u32);
+        let needed = if requested.is_some() {
+            minimum
         } else {
             default
         };
-        if maximum < minimum {
-            return Err(format!("The installed NDK supports up to API {maximum}. Install an NDK supporting API {minimum} through {target}."));
+        if maximum < needed {
+            return Err(format!("The installed NDK supports up to API {maximum}. Install an NDK supporting API {needed} through {target}."));
         }
         let Some(value) = requested else {
-            return Ok(minimum);
+            return Ok(default);
         };
         let selected = value.as_u64().and_then(|n| u32::try_from(n).ok());
-        if world && selected != Some(minimum) {
-            return Err(format!(
-                "Set host.android.minSdkVersion to the integer {minimum} for an embedded world."
-            ));
-        }
         selected.filter(|n| (minimum..=maximum).contains(n)).ok_or_else(|| {
             let reason = if maximum < target { " with the installed NDK" } else { "" };
             format!("Set host.android.minSdkVersion to an integer from {minimum} to {maximum}{reason}. Omit the decimal point.")
         })
+    }
+
+    fn declared_android_minimum(config: &Value) -> Result<u32, String> {
+        let surfaces = config["surfaces"].as_object();
+        let world = config.pointer("/worlds/world").is_some()
+            || surfaces.is_some_and(|rows| !rows.is_empty());
+        Self::android_minimum(config, world, None)
+    }
+
+    /// The manifest check and the generated permission dialog must agree on
+    /// which permissions the package can ask for on a supported phone.
+    pub fn requires_android_permission(config: &Value, package: &str, permission: &str) -> bool {
+        use exact_module_schema::local::bluetooth;
+        package != bluetooth::PACKAGE_ID
+            || !bluetooth::LEGACY.contains(&permission)
+            || !Self::declared_android_minimum(config).is_ok_and(|sdk| sdk >= 31)
     }
 
     /// Locate the authored JSON token even if the same text occurs elsewhere in the manifest.
@@ -145,9 +160,50 @@ pub(super) fn check(value: &Value, issues: &mut Issues<'_>) {
             }
         }
     }
+    for (i, name) in value["multiTouchWorlds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        if let Some(name) = name
+            .as_str()
+            .filter(|name| value["worlds"].get(name).is_none())
+        {
+            issues.add(
+                "manifest-value",
+                format!("/multiTouchWorlds/{i}"),
+                format!("Declare `{name}` in `worlds` or remove it from `multiTouchWorlds`."),
+            );
+        }
+    }
+    let name = value.pointer("/app/name").and_then(Value::as_str);
+    if name.is_some_and(|name| name.contains('\u{FEFF}')) {
+        issues.add(
+            "manifest-value",
+            "/app/name",
+            "Remove U+FEFF. This byte order mark is invisible, and iOS refuses the signature of an app whose name starts with it.",
+        );
+    }
+    let domains = "/host/ios/associatedDomains";
+    let entries = value.pointer(domains).and_then(Value::as_array);
+    for (i, entry) in entries.into_iter().flatten().enumerate() {
+        // XML 1.0 (section 2.2) also excludes the last two characters from a property list.
+        let refused = |c: &char| c.is_control() || matches!(c, '\u{FFFE}' | '\u{FFFF}');
+        let text = entry.as_str().unwrap_or_default();
+        if let Some(c) = text.chars().find(refused) {
+            issues.add(
+                "manifest-value",
+                format!("{domains}/{i}"),
+                format!(
+                    "Remove U+{:04X}. An associated domain cannot contain this character.",
+                    u32::from(c)
+                ),
+            );
+        }
+    }
     if value.pointer(super::Manifest::ANDROID_MINIMUM).is_some() {
-        let world = value.pointer("/worlds/world").is_some();
-        if let Err(why) = super::Manifest::android_minimum(value, world, None) {
+        if let Err(why) = super::Manifest::declared_android_minimum(value) {
             issues.add("manifest-value", super::Manifest::ANDROID_MINIMUM, why);
         }
     }
@@ -236,11 +292,9 @@ fn validate(value: &Value, node: &Value, at: &str, issues: &mut Issues<'_>) {
             .as_array()
             .is_some_and(|choices| choices.contains(value))
         {
-            issues.add(
-                "manifest-value",
-                at,
-                format!("Choose one of {allowed} instead of {value}."),
-            );
+            let hint = node["x-hint"].as_str().unwrap_or("");
+            let message = format!("Choose one of {allowed} instead of {value}. {hint}");
+            issues.add("manifest-value", at, message.trim_end());
         }
     }
     if let Some(required) = node.get("const") {
@@ -648,6 +702,47 @@ fn native_identifiers_reject_misspellings_and_invalid_labels_at_their_keys() {
 
 #[cfg(test)]
 #[test]
+fn seeded_only_macos_grants_a_local_mcp_listener() {
+    let errors = |host: &str, value: Value| {
+        let mut errors = Vec::new();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "host": { (host): { "mcpHttp": value } }
+        });
+        let path = std::path::Path::new("app.json");
+        check(&manifest, &mut Issues::new(path, &mut errors));
+        errors
+    };
+    let url = |port: &str| Value::from(format!("http://localhost:{port}/mcp"));
+    for port in ["1024", "7391", "65535"] {
+        assert!(errors("macos", url(port)).is_empty(), "{port}");
+    }
+    let refused = ["80", "1023", "07391", "65536"].map(url);
+    let other = ["http://0.0.0.0:7391/mcp", "http://localhost:7391"].map(Value::from);
+    for value in refused.into_iter().chain(other).chain([true.into()]) {
+        let errors = errors("macos", value.clone());
+        assert_eq!(errors.len(), 1, "{value}: {errors:?}");
+        assert_eq!(errors[0].pointer, "/host/macos/mcpHttp");
+    }
+    for (host, works) in [
+        ("web", "with intents"),
+        ("ios", "no local MCP server"),
+        ("android", "no local MCP server"),
+        ("tvos", "no local MCP server"),
+        ("watchos", "no local MCP server"),
+        ("linux", "over stdio"),
+        ("windows", "over stdio"),
+    ] {
+        let errors = errors(host, url("7391"));
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert_eq!(errors[0].pointer, format!("/host/{host}/mcpHttp"));
+        assert!(errors[0].remedy.contains("host.macos.mcpHttp"));
+        assert!(errors[0].remedy.contains(works), "{host}: {errors:?}");
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn one_of_narrows_by_kind_for_field_level_auth_diagnostics() {
     let manifest = serde_json::json!({
         "name": "Account",
@@ -815,4 +910,42 @@ fn toolchain_receipts_written_by_the_updater_pass_and_malformed_ones_are_refused
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_permission_in_the_wrong_shape_names_the_other_key() {
+    let name = "android.permission.CAMERA";
+    let texts = serde_json::json!({ (name): "Scan a code." });
+    let named = serde_json::json!([name]);
+    let errors = |manifest: Value| {
+        let mut errors = Vec::new();
+        let path = std::path::Path::new("app.json");
+        check(&manifest, &mut Issues::new(path, &mut errors));
+        let found = errors.into_iter().map(|e| (e.pointer, e.remedy));
+        found.collect::<Vec<_>>()
+    };
+    let manifest = |permissions: &Value, android: &Value| {
+        serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "permissions": permissions,
+            "android": {"permissions": android}
+        })
+    };
+    assert_eq!(errors(manifest(&texts, &named)), []);
+    let [(android, says_top), (top, says_android)] = &errors(manifest(&named, &texts))[..] else {
+        panic!("each key has the other's shape");
+    };
+    assert_eq!(
+        (&**top, &**android),
+        ("/permissions", "/android/permissions")
+    );
+    assert!(
+        says_android.contains("`android.permissions`"),
+        "{says_android}"
+    );
+    assert!(says_top.contains("top-level `permissions`"), "{says_top}");
+    // The usage text is still required.
+    let blank = serde_json::json!({ (name): " " });
+    assert_eq!(errors(manifest(&blank, &named)).len(), 1);
 }

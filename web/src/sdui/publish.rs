@@ -297,7 +297,7 @@ pub(crate) fn attach(
     files.insert("sdui/exact-stream.mjs".into(), stream.into_bytes());
 
     let mut policies = serde_json::Map::new();
-    let owned_worker = local_workers || files.contains_key(crate::modules::PUSH_WORKER);
+    let owned_worker = local_workers || crate::offline::links_worker(files);
     for doc_file in document_files {
         let Some(raw) = files.get_mut(doc_file) else {
             continue;

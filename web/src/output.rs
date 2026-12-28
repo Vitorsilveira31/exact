@@ -3,6 +3,7 @@ use crate::diagnostic::{invalid, refusal, IO};
 use crate::output_measure::{brotli_bytes, measure_brotli_parallel, Measure};
 use crate::plan::Plan;
 use crate::projection::{escape, Page};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use exact_diag::Diagnostic;
 use exact_op::{Artifact, Outcome};
 use serde_json::json;
@@ -243,15 +244,17 @@ pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
     format!("{covered}{{inset-inline:0;position:fixed!important}}{size}")
 }
 
+/// A page that another one hides. A modal leaves its immediate presenter inert but visible. A retained
+/// modal in another tab is itself inert and must reveal nothing.
+pub(crate) const COVERED_UNDER_MODALS: &str = r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#;
+
 // Normal declarations in the first layer yield to authored table collapse.
 // Important declarations there keep later layers from delaying the clip.
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
-        // A modal leaves its immediate presenter inert but visible. A retained
-        // modal in another tab is itself inert and must reveal nothing.
         let overlay = has_overlay(plan);
         let covered = if overlay {
-            r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#
+            COVERED_UNDER_MODALS
         } else {
             r#"[data-route-pane=""][inert]"#
         };
@@ -304,9 +307,10 @@ pub(crate) fn session_asset(activation: &str) -> Option<(String, String, &[u8])>
     if script.contains("</script>") {
         return None;
     }
-    let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
-    let file = format!("assets/session.{}.js", &digest[..12]);
-    let tag = format!(r#"<script src="/{file}"></script>"#);
+    let digest = Sha256::digest(script.as_bytes());
+    let file = format!("assets/session.{}.js", &format!("{digest:x}")[..12]);
+    let integrity = STANDARD.encode(digest);
+    let tag = format!(r#"<script src="/{file}" integrity="sha256-{integrity}"></script>"#);
     Some((file, tag, script.as_bytes()))
 }
 
@@ -327,6 +331,17 @@ pub(crate) fn cache_session(
         html.splice(range.clone(), tag.bytes());
         files.insert(file, bytes);
     }
+}
+
+/// The links that ask for the visible images of high priority before the markup arrives.
+pub(crate) fn image_preloads(page: &Page) -> String {
+    let link = |href| {
+        format!(
+            r#"<link rel="preload" as="image" href="{}" fetchpriority="high">"#,
+            escape(href)
+        )
+    };
+    page.hero_preloads.iter().map(|href| link(href)).collect()
 }
 
 pub(crate) fn open_document(
@@ -352,16 +367,7 @@ pub(crate) fn open_document(
     };
     let css = crate::sanitize::escape_inline_style(css);
     let preconnect = &page.request_head.preconnect;
-    let preloads: String = page
-        .hero_preloads
-        .iter()
-        .map(|href| {
-            format!(
-                r#"<link rel="preload" as="image" href="{}" fetchpriority="high">"#,
-                escape(href)
-            )
-        })
-        .collect();
+    let preloads = image_preloads(page);
     // Preserve comparison operators in the media prelude. Only raw-text
     // terminators need escaping in the generated size sheet.
     let sizes = if sizes.is_empty() || !page.media_styles {
@@ -383,7 +389,7 @@ pub(crate) fn open_document(
         r#"<link rel="icon" href="data:,">"#
     };
     let dir = pick(rtl, r#" dir="rtl""#);
-    let mut html = format!("<!doctype html><html lang=\"{}\"{dir}><head><meta charset=\"utf-8\"><title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), escape(title), page.host_head);
+    let mut html = format!("<!doctype html><html lang=\"{}\"{dir}><head><meta charset=\"utf-8\">{}<title>{}</title><meta name=\"viewport\" content=\"width=device-width,initial-scale=1{viewport}\">{icon}{preconnect}{preloads}{order}<style{editable}>{css}{DOCUMENT_BASE_CSS}</style>{sizes}{metadata}{}{app_head}</head><body{mode}{root}>", escape(lang), page.past_page, escape(title), page.host_head);
     // Leave room for the closing tags before retaining the document for assembly.
     html.reserve_exact(page.html.len() + launch.len() + DOCUMENT_END.len());
     html.push_str(markup);
@@ -491,6 +497,7 @@ fn check_path(kind: &str, url: &str) -> Result<(), Box<Diagnostic>> {
         "404.html"
             | "delivery.js"
             | "delivery.json"
+            | "exact-offline.js"
             | "exact-modules.mjs"
             | "exact-motion.mjs"
             | "exact-preview.mjs"
@@ -590,7 +597,9 @@ pub(crate) fn publish_recorded(
         }
     }
     let check_replaceable = || match &receipt {
-        _ if !out.exists() => Ok(None),
+        _ if !out.exists() || out.read_dir().is_ok_and(|mut files| files.next().is_none()) => {
+            Ok(None)
+        }
         Some(receipt) => receipt.check_replaceable(out).map(Some),
         None => Err("This build keeps no record".into()),
     };
@@ -708,7 +717,7 @@ pub(crate) fn publish_recorded(
             "Choose a new output destination in a writable parent and retry",
         )
     };
-    if let Some(sidecar) = replaced {
+    if let Some(record) = replaced {
         let mut old = tempfile::Builder::new()
             .prefix(".exact-site-")
             .tempdir_in(parent)
@@ -720,8 +729,10 @@ pub(crate) fn publish_recorded(
             old.disable_cleanup(std::fs::rename(&kept, out).is_err());
             return Err(publish_error()(error).into());
         }
-        let _ = std::fs::remove_file(sidecar);
+        let _ = std::fs::remove_file(record);
     } else {
+        // A rename does not replace a folder on every system. This removes only an empty one.
+        let _ = std::fs::remove_dir(out);
         std::fs::rename(stage.path(), out).map_err(publish_error())?;
     }
     stage.disable_cleanup(true);

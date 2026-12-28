@@ -1,0 +1,3 @@
+module:
+  view text-paste:
+    event pasted(value: string)

@@ -917,19 +917,16 @@ fn native_scroll_range_distinguishes_a_jump_to_the_end_from_a_reading_row() {
         let shown = writes[0].value.parse::<f64>().unwrap();
         if cfg!(exact_host_appkit) && offset == 3000. {
             assert_eq!(shown, offset);
-            #[cfg(debug_assertions)]
-            {
-                // Without a listener the window can settle beyond the reported clip.
-                let (engine, list) = jump(&source);
-                let window = engine.probe_window_position(list.node).unwrap();
-                assert!(window.maximum > offset);
-                let goal = if phase == Changed {
-                    offset
-                } else {
-                    window.maximum
-                };
-                assert_eq!(window.offset, goal);
-            }
+            // Without a listener the window can settle beyond the reported clip.
+            let (engine, list) = jump(&source);
+            let window = engine.probe_window_position(list.node).unwrap();
+            assert!(window.maximum > offset);
+            let goal = if phase == Changed {
+                offset
+            } else {
+                window.maximum
+            };
+            assert_eq!(window.offset, goal);
         } else {
             assert!(shown > offset, "lost the row above {offset}");
         }
@@ -991,11 +988,8 @@ fn native_scroll_range_keeps_list_window_bounded_while_reporting_the_real_end() 
             .collect();
         assert_eq!(mounted.last().unwrap().0, 79);
         assert_eq!(landing.get_or_insert_with(|| mounted.clone()), &mounted);
-        #[cfg(debug_assertions)]
-        {
-            let window = engine.probe_window_position(list.node).unwrap();
-            assert_eq!((window.offset, window.maximum), (3084., 3000.));
-        }
+        let window = engine.probe_window_position(list.node).unwrap();
+        assert_eq!((window.offset, window.maximum), (3084., 3000.));
     }
 }
 
@@ -1387,6 +1381,49 @@ fn pull_to_zoom_observes_native_overscroll_and_release_without_moving_the_docume
     let writes = engine.turns(0).pop().unwrap().writes;
     assert!(
         writes.iter().any(|w| w.value.contains("0:12")),
+        "{writes:?}"
+    );
+}
+
+#[test]
+fn trailing_overscroll_reaches_the_listener_without_moving_the_document() {
+    let source = VERTICAL_SCROLL
+        .replace("y: number)", "y: number, e: ScrollEvent)")
+        .replace("${x}:${y}", "${x}:${y}:${e.scrollTop}:${e.scrollHeight}");
+    let (mut engine, list) = boot_report(&source);
+    for (offset, expected) in [
+        ("300/300", Some("0:300:300:400")),
+        ("351/300", Some("0:351:351:400")),
+        ("351/300", None),
+        ("322/300", Some("0:322:322:400")),
+        ("300/300", Some("0:300:300:400")),
+        // UIKit can rest on the pixel after a fractional end.
+        ("300.25/300", None),
+        // A report without a range uses the travel of the layout.
+        ("351", None),
+        // Content that fits can still bounce.
+        ("50/0", Some("0:50:50:100")),
+        ("0/0", Some("0:0:0:100")),
+        ("351/300", Some("0:351:351:400")),
+    ] {
+        assert_eq!(
+            report(&mut engine, list, offset, exact_scene::Phase::Changed),
+            Verdict::Accepted
+        );
+        let writes = engine.turns(0).pop().unwrap().writes;
+        match expected {
+            Some(value) => assert!(
+                writes.iter().any(|w| w.value.contains(value)),
+                "{offset} {writes:?}"
+            ),
+            None => assert!(writes.is_empty(), "{offset} {writes:?}"),
+        }
+    }
+    // A relative command starts from the end of the document.
+    scroll_and_take(&mut engine, list.node, ScrollMotion::By(-12.));
+    let writes = engine.turns(0).pop().unwrap().writes;
+    assert!(
+        writes.iter().any(|w| w.value.contains("0:288:288:400")),
         "{writes:?}"
     );
 }

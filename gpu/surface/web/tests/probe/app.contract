@@ -1,0 +1,43 @@
+type Seen = {
+  count: number,
+}
+
+font "Term":
+  400 = "assets/Term.ttf"
+
+component ProbeApp:
+  state heard = ""
+  state failure = ""
+  state failures = 0
+  state broken = false
+  resource seen = exactSurface("probe") as shape Seen
+
+  action hear(message: string):
+    heard = `${heard}${message};`
+  action fail(reason: string):
+    failure = reason
+    failures = failures + 1
+  action break():
+    broken = true
+  action say(text: string):
+    postMessage(text, "probe")
+
+  view:
+    column width="100%":
+      if broken:
+        canvas surface=broken() error=fail width=200 height=100 aria-label="Broken"
+      else:
+        canvas surface=probe(tint=0.5, name="é", focused=true) message=hear error=fail width=200 height=100 aria-label="Probe" testId="probe"
+      row:
+        button "Glyphs" press=say("glyphs") testId="glyphs"
+        button "Timer" press=say("timer") testId="timer"
+        button "Tell" press=say("tell") testId="tell"
+        button "Busy" press=say("busy") testId="busy"
+        button "Still" press=say("still") testId="still"
+        button "Broken" press=break testId="broken"
+        button "Fail" press=say("fail") testId="fail"
+        button "Panic" press=say("panic") testId="panic"
+      text heard testId="heard"
+      text `${seen.count}` testId="count"
+      text failure testId="failure"
+      text `${failures}` testId="failures"

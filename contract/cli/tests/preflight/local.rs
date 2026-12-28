@@ -626,6 +626,194 @@ component App:
 }
 
 #[test]
+fn a_view_command_with_an_answer_is_sent_by_a_mutation_of_its_type() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "type UndoResult = { changed: boolean, remaining: number }\nmodule:\n  view ink-canvas:\n    command undo(strokes: number) -> UndoResult once\n    command clear() once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.ink","name":"Ink"},"packages":["local/one"]}));
+    let source = r#"use UndoResult, ink-canvas as ink-sheet from "local/one"
+component App:
+  view:
+    column:
+      Page() key=1
+      Page() key=2
+component Page:
+  mutation undone as shape UndoResult
+  action undo:
+    send undone = ink-sheet.undo(target="a", strokes=1)
+  action clear:
+    ink-sheet.clear(target="a")
+  view:
+    column:
+      ink-sheet id="a" height=90
+      button "Undo" press=undo
+      button "Clear" press=clear
+      match failure(undone):
+        some(lost):
+          text lost.code
+        none:
+          text "Sent"
+      match undone:
+        some(done):
+          text `${done.remaining}`
+        none:
+          text "No answer"
+"#;
+    app.write("app.contract", source);
+    app.run(BUILD, 0);
+    let plan = exact_plan::Plan::decode(&std::fs::read(app.0.join("app.plan")).unwrap()).unwrap();
+    let undo = plan
+        .modules
+        .iter()
+        .find(|m| plan.str(m.declared) == "ink-canvas.undo")
+        .unwrap();
+    let answer = plan.type_(plan.sources[undo.source.0 as usize].ty);
+    assert_eq!(answer.fields.len, 2);
+    let sub: Value = serde_json::from_str(plan.str(undo.substitute)).unwrap();
+    assert_eq!(
+        sub["viewCommand"],
+        json!({"tag":"local-s3-one-ink-canvas","command":"undo","replay":"once"})
+    );
+    let send = r#"send undone = ink-sheet.undo(target="a", strokes=1)"#;
+    for (wrong, message) in [
+        (
+            r#"ink-sheet.undo(target="a", strokes=1)"#,
+            "a mutation sends it",
+        ),
+        (
+            r#"send undone = ink-sheet.undo(target="b", strokes=1)"#,
+            "No `local-s3-one-ink-canvas` has id `b`",
+        ),
+        (
+            r#"send undone = ink-sheet.clear(target="a")"#,
+            "answers nothing",
+        ),
+    ] {
+        app.write("app.contract", &source.replace(send, wrong));
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e["message"].as_str().is_some_and(|m| m.contains(message))),
+            "{wrong}: {errors:?}"
+        );
+    }
+    let other = "mutation undone as shape string";
+    app.write(
+        "app.contract",
+        &source.replace("mutation undone as shape UndoResult", other),
+    );
+    app.run(BUILD, 1);
+}
+
+#[test]
+fn a_component_commands_the_view_of_its_own_instance() {
+    let app = meters();
+    app.write(
+        "modules/one/module.contract",
+        "module:\n  view camera-view:\n    command focus(scale: number) once\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.camera","name":"Camera"},"packages":["local/one"]}));
+    let camera = r#"camera-view id="camera" height=90"#;
+    let routed = format!(
+        r#"use camera-view from "local/one"
+routes nav:
+  home "/" Home:
+    global "/scan" Scan
+    deck "/deck/:id" Scan
+  notfound NotFound
+component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      outlet
+component Home:
+  view:
+    link "Scan" href=path("global")
+component Scan:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+component NotFound:
+  view:
+    text "Not found"
+"#
+    );
+    let own_loop = routed.replace(
+        camera,
+        "for i in [1, 2] key=i:\n        camera-view id=\"camera\" height=90",
+    );
+    let twice = routed.replace(camera, &format!("{camera}\n      {camera}"));
+    let arms = routed.replace(
+        camera,
+        &format!("if true:\n        {camera}\n      else:\n        {camera}"),
+    );
+    let one_route = routed.replace("    deck \"/deck/:id\" Scan\n", "");
+    let rows = format!(
+        r#"use camera-view from "local/one"
+component App:
+  view:
+    column:
+      for i in [1, 2] key=i:
+        Card()
+component Card:
+  action aim:
+    camera-view.focus(target="camera", scale=2)
+  view:
+    column:
+      {camera}
+      button "Aim" press=aim
+"#
+    );
+    // The app's command and the card's name the one placed card.
+    let shared = rows
+        .replace(
+            "for i in [1, 2] key=i:\n        Card()",
+            "Card()\n      button \"Aim\" press=start",
+        )
+        .replace(
+            "component App:\n",
+            "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n",
+        );
+    let outside = one_route.replace(
+        "component App:\n  view:\n    main ",
+        "component App:\n  action start:\n    camera-view.focus(target=\"camera\", scale=1)\n  view:\n    main click=start ",
+    );
+    for source in [&one_route, &routed, &rows, &shared] {
+        app.write("app.contract", source);
+        app.run(BUILD, 0);
+    }
+    // An element of another kind has the same id.
+    let other_tag = routed.replace(
+        camera,
+        &format!("{camera}\n      text \"Lens\" id=\"camera\""),
+    );
+    for source in [&own_loop, &twice, &arms, &outside, &other_tag] {
+        app.write("app.contract", source);
+        let errors = app.run(BUILD, 1);
+        assert!(
+            errors.iter().any(|e| e["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("must identify exactly one"))),
+            "{source}\n{errors:?}"
+        );
+    }
+    let empty = routed.replace("\"camera\"", "\"\"");
+    app.write("app.contract", &empty);
+    let errors = app.run(BUILD, 1);
+    assert!(
+        errors.iter().any(|e| e["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("a literal target id"))),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn local_unreached_packages_do_not_need_providers_and_names_still_validate() {
     let app = meters();
     app.write(

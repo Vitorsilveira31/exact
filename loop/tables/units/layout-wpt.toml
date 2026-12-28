@@ -7,6 +7,7 @@ requires = [
     'test -n "${EXACT_WPT_DIR:-}" && test -d "$EXACT_WPT_DIR"',
     'test -f "${EXACT_WPT_BROWSER:-}" && test -x "${EXACT_WPT_BROWSER:-}"',
     "command -v bun",
+    'find "${EXACT_WPT_FONTS:-/usr/share/fonts}" -name LiberationSerif-Regular.ttf | grep -q .',
 ]
 
 gate = false

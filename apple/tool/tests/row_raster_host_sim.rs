@@ -13,7 +13,10 @@
 //!    mutates (`1238.000/presentation-epoch-and-stale-restore`).
 //! 4. Clean teardown via `SessionView.dispose()`.
 
-use exact_apple_tool::{build::emit_row_raster_list_links, root, Result};
+use exact_apple_tool::{
+    build::{emit_row_raster_list_links, link_moments},
+    root, Result,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -983,6 +986,19 @@ struct RowRasterHostSimTests {
       rowId: 5, rowNode: scene.node(5)!, view: view, snapshot: scene, scale: 1)
     check(captured == nil, "cache-only row reused a smaller bitmap after a resize")
 
+    setNode(7, kind: .box, frame: rect, parent: 2)
+    test_scene_set_paint(7, SceneTable.paint.rawValue, 0x0102_03ff, 0)
+    for raised in [true, false] {
+      let red = CGFloat(contrastPair(view, raised: raised).0 >> 24)
+      let tile = host.captureRowIfEligible(
+        rowId: 7, rowNode: scene.node(7)!, view: view, snapshot: scene, scale: 1)
+      guard case .styledBox(_, let fill, _, _, _, _, _)? = tile?.snapshot.items.first else {
+        check(false, "a row with a background has no box")
+        return
+      }
+      check(fill?.r == red / 255, "a tile missed the contrast")
+    }
+
     // 5. Dispose tears down RowRasterHost cleanly.
     view.dispose()
     check(RowRasterHost.attached(to: view) == nil, "SessionView.dispose must detach RowRasterHost")
@@ -1060,13 +1076,14 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         return Err(format!("clang failed:\n{}", String::from_utf8_lossy(&cc.stderr)).into());
     }
 
-    let sources = [
+    let mut sources = vec![
         scene_swift,
         links_swift,
         app_swift_copy,
         root().join("apple/swift/Applier.swift"),
         root().join("apple/swift/ApplierTake.swift"),
         root().join("apple/swift/ApplierApply.swift"),
+        root().join("apple/swift/ApplierMount.swift"),
         root().join("apple/swift/Snapshot.swift"),
         root().join("apple/scene/SceneReads.swift"),
         root().join("apple/swift/Reports.swift"),
@@ -1075,8 +1092,11 @@ fn build_simulator_binary(dir: &Path) -> Result<PathBuf> {
         root().join("apple/row-raster/RowRasterPainter.swift"),
         root().join("apple/row-raster/RasterRowHostView.swift"),
         root().join("apple/row-raster/RowRasterHost.swift"),
+        root().join("apple/accent/SystemBackground.swift"),
+        root().join("apple/tool/tests/RaisedContrast.swift"),
         harness_swift,
     ];
+    link_moments(dir, &mut sources).map_err(|e| e.to_string())?;
 
     let swiftc = Command::new("xcrun")
         .args([

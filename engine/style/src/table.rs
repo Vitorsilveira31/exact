@@ -130,7 +130,7 @@ impl SelectionTable {
                         | FailedMoreResource | FailureMoreResource | FailureResource => {
                             plan.resources.get(n).map(|r| plan.str(r.name))
                         }
-                        PendingMutation | FailedMutation | FailureMutation => {
+                        op if op.reads_mutation() => {
                             plan.mutations.get(n).map(|m| plan.str(m.name))
                         }
                         _ => Option::None,

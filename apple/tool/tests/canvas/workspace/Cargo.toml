@@ -1,0 +1,12 @@
+[workspace]
+members = ["data", "tiles"]
+resolver = "2"
+
+[workspace.package]
+version = "0.3.0"
+edition = "2021"
+
+[workspace.dependencies]
+exact-data-seam = { path = "../../../../../data/seam" }
+tides = { version = "1", registry = "harbor" }
+tiles = { path = "tiles" }

@@ -734,6 +734,57 @@ struct ExactBackgroundStoreOwnerAdapter: ExactBackgroundTaskHandler {
   }
 }
 
+/// Implicit invocation authority checked at every owner admission boundary.
+public final class ExactBackgroundWakeAuthority: Sendable {
+  public let taskId: String
+  public let accountId: String
+  public let accountPartitionEpoch: UInt64
+  public let registrationToken: String
+  private let store: ExactBackgroundRegistrationStore?
+  private let live: @Sendable () -> Bool
+
+  /// A run that the app's own module asks for (LLP 1266.003 D2). It has no registration, account
+  /// or slot, so only its context's expiration revokes it.
+  init(moduleTask: String) {
+    (taskId, accountId, accountPartitionEpoch, registrationToken) = (moduleTask, "", 0, "")
+    (store, live) = (nil, { true })
+  }
+
+  init(
+    registration: ExactBackgroundRegistration,
+    store: ExactBackgroundRegistrationStore,
+    live: @escaping @Sendable () -> Bool
+  ) {
+    self.taskId = registration.request.taskId
+    self.accountId = registration.request.accountId
+    self.accountPartitionEpoch = registration.accountPartitionEpoch
+    self.registrationToken = registration.token
+    self.store = store
+    self.live = live
+  }
+
+  /// Executes `claim` atomically inside `store.exclusive` only if this wake is still authorized.
+  public func claim<T>(_ claim: () throws -> T) rethrows -> T? {
+    guard let store else { return try claim() }
+    return try store.exclusive {
+      guard live(),
+        (try? store.loadAccountEpoch(accountId: accountId)) == accountPartitionEpoch,
+        let persisted = try? store.load(taskId: taskId),
+        persisted.token == registrationToken,
+        persisted.request.accountId == accountId,
+        persisted.accountPartitionEpoch == accountPartitionEpoch
+      else {
+        return nil
+      }
+      return try claim()
+    }
+  }
+
+  public func isCurrent() -> Bool {
+    claim { () } != nil
+  }
+}
+
 /// Cancellable wake context passed to background handlers (`LLP 1266.003`).
 /// `onExpire` hooks always execute outside internal locks so async HTTP/IO cancellation never deadlocks.
 public final class ExactBackgroundWakeContext: @unchecked Sendable {
@@ -754,6 +805,13 @@ public final class ExactBackgroundWakeContext: @unchecked Sendable {
     self.registrationToken = authority.registrationToken
     self.authority = authority
   }
+
+  public convenience init(moduleTask: String) {
+    self.init(authority: ExactBackgroundWakeAuthority(moduleTask: moduleTask))
+  }
+
+  /// End the authority of a run whose time is over.
+  public func expire() { triggerCancel(.osExpiration) }
 
   public var isExpired: Bool {
     lock.withLock { cancelReason != nil }

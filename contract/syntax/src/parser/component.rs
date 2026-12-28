@@ -383,12 +383,15 @@ impl Parser<'_> {
                 // resource's `else` under it).
                 TokenKind::Indent
                     if matches!(self.peek2(), TokenKind::Ident(w)
-                        if matches!(w.as_str(), "else" | "then" | "refreshes" | "as")) =>
+                        if matches!(w.as_str(), "else" | "then" | "refreshes" | "as" | "on")) =>
                 {
                     let TokenKind::Ident(w) = self.peek2() else {
                         unreachable!()
                     };
                     let w = w.clone();
+                    if w == "on" {
+                        return self.err("syntax-expected-section", names::ON_FAILED_ELSEWHERE);
+                    }
                     let example = if w == "else" {
                         " (like `resource tasks = loadTasks() as shape Task[] else empty()`)"
                     } else {
@@ -444,10 +447,12 @@ impl Parser<'_> {
                 let expr = self.expr()?;
                 let none = matches!(expr, Expr::None(_));
                 self.type_annotation(w, &name, if none { "as none" } else { "as" })?;
+                let restore = self.at_ident("restore");
                 let persist = self.persist_word(w, &name)?;
                 self.item_end()?;
                 if let Some(span) = persist {
                     c.persist.push(Persist {
+                        restore,
                         name: name.clone(),
                         span,
                     });

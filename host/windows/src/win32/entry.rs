@@ -32,10 +32,10 @@ pub(super) struct Children {
 }
 
 impl Children {
-    pub fn new<C: crate::Sources>() -> Self {
+    pub fn new<C: crate::Sources>(_calls: &C) -> Self {
         Self {
             #[cfg(feature = "forms")]
-            forms: C::FORMS.then(Default::default),
+            forms: C::FORMS.then(|| super::forms::Editor::new(_calls.fonts().cloned())),
             ..Default::default()
         }
     }

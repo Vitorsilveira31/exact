@@ -1,0 +1,14 @@
+component Text:
+  view:
+    column width=184 padding=8 gap=6 background-color="#ffffff":
+      text "Weekend sale" font-size=24 font-weight=700
+      text font-size=15:
+        text "AVATAR Type "
+        text "bold" font-weight=700 font-style="italic"
+        text " and "
+        text "blue" color="#0a62d6" font-style="italic"
+        text ", wrapped over lines — naïve Łódź."
+      box padding=8 border-radius=10 background-color="#1c3d5a":
+        text "$1,234.56" font-size=13 color="#ffffffb3"
+      scroll height=18 width=120:
+        text "Cut through its letters" font-size=17 font-weight=500 flex-shrink=0

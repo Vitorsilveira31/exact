@@ -40,4 +40,5 @@ pub(super) const SWIFT_IMAGES: &[&str] = &["-Xcc", "-DIMAGES"];
 pub(super) const SWIFT_VECTORS: &[&str] = &["-Xcc", "-DVECTORS"];
 pub(super) const SWIFT_NATIVE_HINTS: &[&str] = &["-Xcc", "-DNATIVE_HINTS"];
 pub(super) const SWIFT_SCENE_ADMISSION: &[&str] = &["-Xcc", "-DSCENE_ADMISSION"];
+pub(super) const SWIFT_APPLE_BACKDROP: &[&str] = &["-Xcc", "-DEXACT_APPLE_BACKDROP"];
 pub(super) const SWIFT_OBSERVATION: &[&str] = &["-D", "OBSERVATION"];

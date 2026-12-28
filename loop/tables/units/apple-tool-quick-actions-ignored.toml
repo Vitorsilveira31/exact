@@ -1,0 +1,17 @@
+check = "cargo test -p exact-apple-tool --test quick_actions -- --ignored --nocapture"
+
+exclusive = ["simulator"]
+
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple", "scene"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "The menu of the app's icon on a simulated Home Screen runs the actions and opens the links of its rows, from a running and from a stopped app."

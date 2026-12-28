@@ -1,0 +1,16 @@
+use repeat-button from "local/repeat-button"
+
+component App:
+  state strokes = 4
+  derive canUndo = strokes > 0
+  action undo:
+    if canUndo:
+      strokes = strokes - 1
+  action draw:
+    strokes = 4
+  view:
+    column:
+      text `Strokes ${strokes}` testId="count"
+      if canUndo:
+        repeat-button(title="Undo", enabled=canUndo, fired=undo, width=88, height=44)
+      button "Draw" press=draw

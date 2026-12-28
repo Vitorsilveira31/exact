@@ -339,6 +339,7 @@ fn metal_drift_and_greybox_bake_mount_and_present_real_frames() {
                     RenderedWorld::from_hosted(hosted, sides, kept, at)
                 }
             },
+            saves: true,
         };
         let session =
             WorldSession::start_row_with(&row, AppleWindow::Standalone, facts(), sides, None)

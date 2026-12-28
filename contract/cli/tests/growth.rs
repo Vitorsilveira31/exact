@@ -476,3 +476,46 @@ fn unexpanded_closed_interface_checking_defeats_exponential_slot_blowup_curve_d(
         .expect("Defs tier must safely re-expand unexpanded closed components it disqualifies");
     assert!(routed_defs.component_defs.is_empty());
 }
+
+/// Admission asks each of these elements what it holds. Reading the whole plan for each answer
+/// fails here.
+#[test]
+fn admission_grows_with_the_elements_that_ask_what_they_hold() {
+    let mut slow = Vec::new();
+    for (asks, element) in [
+        (
+            "a selection group",
+            "      column user-select=\"text\":\n        text \"a\"\n",
+        ),
+        (
+            "a hidden box",
+            "      column visibility=\"hidden\":\n        text \"a\"\n",
+        ),
+        (
+            "a line that shrinks",
+            "      text \"a\" white-space=\"nowrap\" text-fit=\"shrink 90%\"\n",
+        ),
+    ] {
+        let plan = |count: usize| {
+            let rows = element.repeat(count);
+            contract::compile(&format!("component App:\n  view:\n    column:\n{rows}")).unwrap()
+        };
+        let (small_plan, large_plan) = (plan(500), plan(2_000));
+        let (mut small, mut large) = (Duration::MAX, Duration::MAX);
+        for _ in 0..3 {
+            for (plan, best) in [(&small_plan, &mut small), (&large_plan, &mut large)] {
+                let start = cpu();
+                let host = exact_core_plan::AdmissionHost::UIKit;
+                let admitted = exact_core_link::DYNAMIC.admit_on(host, plan, |_, _| {});
+                *best = (*best).min(cpu() - start);
+                assert_eq!(admitted.unwrap().missing, Default::default(), "{asks}");
+            }
+        }
+        let ratio = large.as_secs_f64() / small.as_secs_f64();
+        eprintln!("{asks}: 500 {small:?}, 2000 {large:?}: {ratio:.1}x");
+        if ratio > 6.0 {
+            slow.push(asks);
+        }
+    }
+    assert!(slow.is_empty(), "too slow at 4x the elements: {slow:?}");
+}

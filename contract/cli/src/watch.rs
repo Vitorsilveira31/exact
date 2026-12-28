@@ -11,7 +11,7 @@ use exact_plan::Plan;
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
 mod drawn;
-pub use drawn::compile_drawn;
+pub use drawn::{compile_drawn, compile_with_providers, compile_with_queries};
 
 /// The elements the driver draws: the snapshot driver's, and what a live
 /// session adds (a scroller, a button, a text field).
@@ -98,7 +98,7 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
         // fold into ordinary rows, checked as they are; a host state (`:active`,
         // `:hover`, `:focus-visible`) is paint the driver does not draw.
         if let Some((state, row)) = contract_syntax::state::state_of(&a.name) {
-            if matches!(state, "disabled" | "checked") {
+            if contract_syntax::state::folded(state) {
                 let plain = Attr {
                     name: row.to_owned(),
                     ..a.clone()
@@ -314,7 +314,9 @@ fn load(app: &Path, entry: &WatchEntry) -> Result<(File, Sources), Vec<CompileEr
     let src = crate::read_source(&path).map_err(|e| vec![e])?;
     // The app directory's manifest and packages, wherever the source sits.
     let root = crate::app_root(&app.join("app.json"))?;
-    crate::sources::load(&path, &src, &root)
+    let mut cx = crate::cx::CompileCx::empty();
+    cx.page_target = Some("watchos".into());
+    crate::sources::load_in(&mut cx, &path, &src, &root)
 }
 
 pub(crate) fn compile_loaded_watch(
@@ -325,7 +327,7 @@ pub(crate) fn compile_loaded_watch(
     mut sources: Sources,
 ) -> Result<(Plan, Option<crate::SourceMap>), Vec<CompileError>> {
     let path = app.join(&entry.source);
-    check(&file).map_err(|all| {
+    check(sources.selected.as_deref().unwrap_or(&file)).map_err(|all| {
         all.into_iter()
             .map(|e| sources.resolve(e))
             .collect::<Vec<_>>()
@@ -357,9 +359,9 @@ pub(crate) fn compile_loaded_watch(
         contract_lower::Profile::Web,
         None,
     )?;
-    if !entry.sync.is_empty() {
+    if entry.syncs() {
         let phone = crate::compile_path(&app.join("app.contract")).map_err(|e| vec![e])?;
-        check_sync(&entry.sync, &phone, &compiled.0).map_err(|messages| {
+        check_sync(app, entry, &phone, &compiled.0).map_err(|messages| {
             let file = app.join("app.json").into_boxed_path();
             messages
                 .into_iter()
@@ -377,16 +379,40 @@ pub(crate) fn compile_loaded_watch(
     Ok(compiled)
 }
 
-/// Each state in `names` is the phone's to write and the watch's to read, so both
-/// plans keep it at the root with one type.
-fn check_sync(names: &[String], phone: &Plan, watch: &Plan) -> Result<(), Vec<String>> {
+fn declaration(app: &Path, file: &str, name: &str) -> Option<String> {
+    let path = app.join(file);
+    let source = crate::read_source(&path).ok()?;
+    let root = crate::app_root(&app.join("app.json")).ok()?;
+    let (parsed, sources) = crate::sources::load(&path, &source, &root).ok()?;
+    let binding = parsed
+        .components
+        .first()?
+        .states
+        .iter()
+        .find(|state| state.name == name)?;
+    let file = sources.path(binding.span).canonicalize().ok()?;
+    let relative = file.strip_prefix(app.canonicalize().ok()?).ok()?;
+    Some(format!("{}:{}", relative.display(), binding.span.line))
+}
+
+fn check_sync(
+    app: &Path,
+    entry: &WatchEntry,
+    phone: &Plan,
+    watch: &Plan,
+) -> Result<(), Vec<String>> {
     let kept = |plan: &Plan, name: &str| {
         plan.slots
             .iter()
             .position(|slot| slot.persist && slot.owner.is_none() && plan.str(slot.name) == name)
     };
     let mut errors = Vec::new();
-    for name in names {
+    for (name, owner, reader) in entry
+        .sync
+        .iter()
+        .map(|n| (n, "phone", "watch"))
+        .chain(entry.watch_state.iter().map(|n| (n, "watch", "phone")))
+    {
         let slots = (kept(phone, name), kept(watch, name));
         let (Some(sent), Some(received)) = slots else {
             for (slot, entry) in [(slots.0, "phone"), (slots.1, "watch")] {
@@ -396,19 +422,30 @@ fn check_sync(names: &[String], phone: &Plan, watch: &Plan) -> Result<(), Vec<St
             }
             continue;
         };
+        let (receiver, index) = if owner == "phone" {
+            (watch, received)
+        } else {
+            (phone, sent)
+        };
         let (sent, holds) = (phone.slots[sent].ty, watch.slots[received].ty);
         if !exact_core_plan::types_compatible(phone, sent, watch, holds)
             || phone.list_maximum(sent) != watch.list_maximum(holds)
         {
-            errors.push(format!("watch.sync names `{name}`, whose type differs between the phone and watch entries; declare it with one type"));
+            let phone = declaration(app, "app.contract", name);
+            let watch = declaration(app, &entry.source, name);
+            let entries = match (phone, watch) {
+                (Some(phone), Some(watch)) => format!("{phone} and {watch}"),
+                _ => "the phone and watch entries".into(),
+            };
+            errors.push(format!("watch.sync names `{name}`, whose type differs between {entries}. Declare it with one type"));
         }
-        for action in &watch.actions {
+        for action in &receiver.actions {
             if action
                 .writes
                 .iter()
-                .any(|write| watch.write(write).slot.0 as usize == received)
+                .any(|write| receiver.write(write).slot.0 as usize == index)
             {
-                errors.push(format!("the watch's action `{}` writes `{name}`, which the phone sends; copy it to a state of the watch's own", watch.str(action.name)));
+                errors.push(format!("the {reader}'s action `{}` writes `{name}`, which the {owner} owns. Copy it to a local state instead", receiver.str(action.name)));
             }
         }
     }
@@ -420,7 +457,7 @@ fn check_sync(names: &[String], phone: &Plan, watch: &Plan) -> Result<(), Vec<St
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn ids(src: &str) -> Vec<String> {
@@ -480,9 +517,9 @@ mod tests {
     }
 
     /// An app directory holding `files`, removed on drop.
-    pub(super) struct App(pub(super) std::path::PathBuf);
+    pub(crate) struct App(pub(crate) std::path::PathBuf);
     impl App {
-        pub(super) fn new(files: &[(&str, &str)]) -> Self {
+        pub(crate) fn new(files: &[(&str, &str)]) -> Self {
             static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let dir = std::env::temp_dir().join(format!("exact-watch-{}-{n}", std::process::id()));
@@ -510,6 +547,8 @@ mod tests {
                 source: source.into(),
                 component: component.into(),
                 sync: Vec::new(),
+                independent: true,
+                watch_state: Vec::new(),
             };
             crate::compile_watch(&self.0, &entry)
         }
@@ -517,6 +556,118 @@ mod tests {
     impl Drop for App {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_watch_call_needs_no_provider_on_another_host_but_an_app_call_does() {
+        let app = App::new(&[
+            (
+                "app.json",
+                r#"{"app":{"id":"dev.exact.w","name":"W"},"packages":["local/pulse"],"watch":{"source":"watch.contract","component":"Workout"}}"#,
+            ),
+            (
+                "app.contract",
+                "component App:\n  view:\n    text \"Phone\"\n",
+            ),
+            (
+                "watch.contract",
+                "use pulse from \"local/pulse\"\ncomponent Workout:\n  resource bpm = pulse() as shape number\n  view:\n    text `${bpm}`\n",
+            ),
+        ]);
+        let module = app.0.join("modules/pulse");
+        std::fs::create_dir_all(module.join("watchos")).unwrap();
+        std::fs::write(module.join("watchos/Pulse.swift"), "").unwrap();
+        std::fs::write(
+            module.join("module.contract"),
+            "module:\n  read pulse() -> number\n",
+        )
+        .unwrap();
+        let hosts = ["ios", "macos", "android", "web", "linux", "windows"];
+        let check =
+            |host: &str| crate::sources::load_snapshot_entries(&app.0, None, Some(host), None);
+        for host in hosts {
+            let loaded = check(host).unwrap_or_else(|errors| panic!("{host}: {errors:?}"));
+            loaded.1.unwrap();
+        }
+
+        std::fs::copy(app.0.join("watch.contract"), app.0.join("app.contract")).unwrap();
+        for host in hosts {
+            let errors = check(host).err().expect(host);
+            assert!(
+                errors
+                    .iter()
+                    .any(|e| e.code == "contract-module-target-unsupported"),
+                "{host}: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn watch_admission_selects_calls_in_either_entry_order() {
+        let app = App::new(&[
+            ("app.json", r#"{"app":{"id":"dev.exact.w","name":"W"},"packages":["local/pulse","local/camera"],"watch":{"source":"watch.contract","component":"Workout"}}"#),
+            ("app.contract", "component App:\n  view:\n    text \"Camera\"\n"),
+            ("watch.contract", "use Shared from \"./shared.contract\"\ncomponent Workout:\n  view:\n    Shared()\n"),
+            ("shared.contract", r#"use pulse from "local/pulse"
+use camera from "local/camera"
+type Page = { platform: string }
+component Shared:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "watchos":
+        WatchValue()
+      else:
+        PhoneValue()
+component WatchValue:
+  resource bpm = pulse() as shape number
+  view:
+    text `${bpm}`
+component PhoneValue:
+  resource count = camera() as shape number
+  view:
+    text `${count}`
+"#),
+        ]);
+        for (name, target, grant) in [
+            ("pulse", "watchos", ""),
+            ("camera", "ios", "  requires device.camera\n"),
+        ] {
+            let module = app.0.join("modules").join(name);
+            std::fs::create_dir_all(module.join(target)).unwrap();
+            std::fs::write(module.join(target).join("Provider.swift"), "").unwrap();
+            std::fs::write(
+                module.join("module.contract"),
+                format!("module:\n{grant}  read {name}() -> number\n"),
+            )
+            .unwrap();
+        }
+        for kind in [Some(crate::manifest::WATCH_KIND), None] {
+            let (manifest, loaded) =
+                crate::sources::load_snapshot_entries(&app.0, kind, Some("ios"), None).unwrap();
+            let (file, mut sources) = loaded.unwrap();
+            let (file, sources) = if kind.is_none() {
+                sources.admitted_watch.take().unwrap().unwrap()
+            } else {
+                (file, sources)
+            };
+            let watch = manifest.watch().unwrap().unwrap();
+            let (plan, _) = compile_loaded_watch(
+                &app.0,
+                &watch,
+                contract_lower::CaptureSites::None,
+                file,
+                sources,
+            )
+            .unwrap();
+            assert_eq!(
+                plan.modules
+                    .iter()
+                    .map(|m| plan.str(m.package))
+                    .collect::<Vec<_>>(),
+                ["local/pulse"]
+            );
         }
     }
 
@@ -580,12 +731,26 @@ mod tests {
         };
         let kept = "state day-plan = [8, 12] persist";
         let copies = "shown = day-plan.length";
-        let sync = |phone: &str, watch: &str| {
-            let app = App::new(&[("app.contract", phone), ("watch.contract", watch)]);
+        let check = |phone: &str, watch: &str, back: bool| {
+            let app = App::new(&[
+                ("app.contract", phone),
+                ("watch.contract", watch),
+                ("sets.contract", "members A\n  state day-plan = 8 persist\n"),
+            ]);
             let entry = crate::manifest::WatchEntry {
                 source: "watch.contract".into(),
                 component: "A".into(),
-                sync: vec!["day-plan".into()],
+                sync: if back {
+                    vec![]
+                } else {
+                    vec!["day-plan".into()]
+                },
+                independent: true,
+                watch_state: if back {
+                    vec!["day-plan".into()]
+                } else {
+                    vec![]
+                },
             };
             let errors = crate::compile_watch(&app.0, &entry)
                 .err()
@@ -600,9 +765,23 @@ mod tests {
         };
         let phone = source(kept, "day-plan = [1]");
         let watch = source(kept, copies);
+        let sync = |p: &str, w: &str| check(p, w, false);
+        assert!(check(&watch, &phone, true).is_empty());
+        assert!(check(&phone, &watch, true)[0].contains("watch owns"));
         assert_eq!(sync(&phone, &watch), Vec::<String>::new());
         let forgets = source("state day-plan = [8, 12]", copies);
         let counts = source("state day-plan = 8 persist", "shown = day-plan");
+        let mismatch = check(&counts, &watch, true);
+        assert!(
+            mismatch[0].contains("app.contract:2 and watch.contract:2"),
+            "{mismatch:?}"
+        );
+        let external = source(r#"members "./sets.contract""#, "shown = day-plan");
+        let mismatch = check(&external, &watch, true);
+        assert!(
+            mismatch[0].contains("sets.contract:2 and watch.contract:2"),
+            "{mismatch:?}"
+        );
         let writes = source(kept, "day-plan = [1]");
         let bounded = |size: u8| {
             source(

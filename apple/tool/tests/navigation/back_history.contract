@@ -3,6 +3,8 @@ routes nav:
     deck "/deck/:id"
     card "/card"
 component App:
+  action leave:
+    nav = back(nav)
   action openDeck:
     nav = push(nav, "/deck/42")
   action other:
@@ -29,5 +31,7 @@ component App:
             button "Open card" press=openCard min-height=72
           elif e.name == "card":
             header:
+              button id="back" press=leave testId="detail-back":
+                image "symbol:back" alt="Back"
               h2 "Card"
             text `Card depth ${stack(nav).length}`

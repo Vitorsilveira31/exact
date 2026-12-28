@@ -7,7 +7,7 @@
 #![allow(unsafe_code)]
 
 use super::*;
-use exact_gpu_device::Size;
+use exact_gpu_device::{Size, Span};
 use std::collections::BTreeMap;
 
 /// Pre-compiled, `spirv-val`-verified vertex shader (`vs_main`): selects one of four
@@ -166,22 +166,14 @@ impl Context {
                 base_array_layer: 0,
                 layer_count: 1,
             });
-        // SAFETY: The image is live and the subresource range covers mip 0 layer 0.
-        let view = unsafe { self.raw.create_image_view(&info, None) }?;
-        Ok(Owned::new(view, self))
+        self.view(&info)
     }
 }
 
 impl PresentDrawer {
     pub(crate) fn new(cx: &Rc<Context>) -> Result<Self> {
-        let make_shader = |code: &[u32]| -> Result<Owned<vk::ShaderModule>> {
-            let info = vk::ShaderModuleCreateInfo::default().code(code);
-            // SAFETY: Pre-validated Vulkan 1.1 SPIR-V words.
-            let module = unsafe { cx.raw.create_shader_module(&info, None) }?;
-            Ok(Owned::new(module, cx))
-        };
-        let vs = make_shader(PRESENT_VS_SPV)?;
-        let fs = make_shader(PRESENT_FS_SPV)?;
+        let vs = cx.shader(&vk::ShaderModuleCreateInfo::default().code(PRESENT_VS_SPV))?;
+        let fs = cx.shader(&vk::ShaderModuleCreateInfo::default().code(PRESENT_FS_SPV))?;
 
         let sampler_info = vk::SamplerCreateInfo::default()
             .mag_filter(vk::Filter::LINEAR)
@@ -191,8 +183,7 @@ impl PresentDrawer {
             .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
             .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
             .max_lod(0.0);
-        // SAFETY: Valid linear clamp-to-edge sampler.
-        let sampler = Owned::new(unsafe { cx.raw.create_sampler(&sampler_info, None) }?, cx);
+        let sampler = cx.sampler(&sampler_info)?;
 
         let bindings = [
             vk::DescriptorSetLayoutBinding::default()
@@ -207,19 +198,11 @@ impl PresentDrawer {
                 .stage_flags(vk::ShaderStageFlags::FRAGMENT),
         ];
         let set_layout_info = vk::DescriptorSetLayoutCreateInfo::default().bindings(&bindings);
-        // SAFETY: Bindings match PRESENT_FS_SPV group 0.
-        let set_layout = Owned::new(
-            unsafe { cx.raw.create_descriptor_set_layout(&set_layout_info, None) }?,
-            cx,
-        );
+        let set_layout = cx.set_layout(&set_layout_info)?;
 
         let layouts = [set_layout.raw];
         let pl_info = vk::PipelineLayoutCreateInfo::default().set_layouts(&layouts);
-        // SAFETY: Single live descriptor set layout.
-        let pipeline_layout = Owned::new(
-            unsafe { cx.raw.create_pipeline_layout(&pl_info, None) }?,
-            cx,
-        );
+        let pipeline_layout = cx.pipeline_layout(&pl_info)?;
 
         let mut drawer = Self {
             vs,
@@ -249,11 +232,7 @@ impl PresentDrawer {
         let pool_info = vk::DescriptorPoolCreateInfo::default()
             .max_sets(PRESENT_POOL_CHUNK)
             .pool_sizes(&pool_sizes);
-        // SAFETY: Pool sizes cover PRESENT_POOL_CHUNK sets.
-        let pool = Owned::new(
-            unsafe { cx.raw.create_descriptor_pool(&pool_info, None) }?,
-            cx,
-        );
+        let pool = cx.descriptor_pool(&pool_info)?;
         let alloc_layouts = [self.set_layout.raw; PRESENT_POOL_CHUNK as usize];
         let alloc_info = vk::DescriptorSetAllocateInfo::default()
             .descriptor_pool(pool.raw)
@@ -435,17 +414,12 @@ impl PresentDrawer {
                 .width(dst_extent.width)
                 .height(dst_extent.height)
                 .layers(1);
-            // SAFETY: Render pass and dst_view match `dst_format` and `dst_extent`.
-            let fb = Owned::new(unsafe { cx.raw.create_framebuffer(&fb_info, None) }?, cx);
+            let fb = cx.framebuffer(&fb_info)?;
             let begin = vk::RenderPassBeginInfo::default()
                 .render_pass(rp)
                 .framebuffer(fb.raw)
                 .render_area(area);
-            // SAFETY: Single-subpass render pass matches framebuffer.
-            unsafe {
-                cx.raw
-                    .cmd_begin_render_pass(encoder.cmd, &begin, vk::SubpassContents::INLINE);
-            }
+            encoder.start_legacy_pass(&begin);
             Some(fb)
         } else {
             let color = [vk::RenderingAttachmentInfo::default()
@@ -457,41 +431,21 @@ impl PresentDrawer {
                 .render_area(area)
                 .layer_count(1)
                 .color_attachments(&color);
-            // SAFETY: Dynamic rendering is enabled on non-legacy profiles.
-            unsafe {
-                if let Some(ext) = &cx.extensions.rendering {
-                    ext.cmd_begin_rendering(encoder.cmd, &info);
-                } else {
-                    cx.raw.cmd_begin_rendering(encoder.cmd, &info);
-                }
-            }
+            encoder.start_pass(&info);
             None
         };
 
-        // SAFETY: Pipeline, descriptor set, viewport, and scissor are valid for the active pass.
-        unsafe {
-            cx.raw
-                .cmd_bind_pipeline(encoder.cmd, vk::PipelineBindPoint::GRAPHICS, pipeline);
-            cx.raw.cmd_set_viewport(encoder.cmd, 0, &[viewport]);
-            cx.raw.cmd_set_scissor(encoder.cmd, 0, &[area]);
-            cx.raw.cmd_bind_descriptor_sets(
-                encoder.cmd,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.pipeline_layout.raw,
-                0,
-                &[set],
-                &[],
-            );
-            cx.raw
-                .cmd_draw(encoder.cmd, 3, 1, rotation.first_vertex(), 0);
-            if legacy_rp.is_some() {
-                cx.raw.cmd_end_render_pass(encoder.cmd);
-            } else if let Some(ext) = &cx.extensions.rendering {
-                ext.cmd_end_rendering(encoder.cmd);
-            } else {
-                cx.raw.cmd_end_rendering(encoder.cmd);
-            }
-        }
+        encoder.bind_pipeline(pipeline);
+        encoder.viewport(viewport);
+        encoder.scissor(area);
+        encoder.bind_set(self.pipeline_layout.raw, 0, set);
+        let first = rotation.first_vertex();
+        let vertices = Span {
+            start: first,
+            end: first + 3,
+        };
+        encoder.draw(&vertices, &Span { start: 0, end: 1 });
+        encoder.end_pass();
 
         Ok(PresentTransient {
             _src_view: src_view,

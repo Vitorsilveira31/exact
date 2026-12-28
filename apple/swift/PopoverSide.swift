@@ -1,7 +1,7 @@
 import UIKit
 
 @MainActor func dialogController(_ dialog: ExactSceneDialog) -> DialogHost.ContentController {
-  dialog.kind == 3 ? AnchoredPanel() : DialogHost.ContentController()
+  dialog.kind == 3 ? anchoredPanel(dialog) : DialogHost.ContentController()
 }
 
 @MainActor func updatePopover(
@@ -14,6 +14,7 @@ import UIKit
     if panel.preferredContentSize != size { panel.preferredContentSize = size }
   }
   panel.side = row.side
+  followNamedBox(panel)
 }
 
 @MainActor func stopFollowingAnchor(_ controller: UIViewController) {
@@ -27,7 +28,7 @@ import UIKit
   (popover.presentedViewController as? AnchoredPanel)?.follow(popover, anchor, container)
 }
 
-private final class AnchoredPanel: DialogHost.ContentController {
+class AnchoredPanel: DialogHost.ContentController {
   var side: UInt32 = 0 {
     didSet {
       if side != oldValue { place?(preferredContentSize) }
@@ -108,3 +109,8 @@ private final class AnchoredPanel: DialogHost.ContentController {
     return side == 1 || side == 3 ? first : last
   }
 }
+
+@MainActor @inline(__always) private func anchoredPanel(_: some Any) -> AnchoredPanel {
+  AnchoredPanel()
+}
+@MainActor @inline(__always) private func followNamedBox(_: some AnchoredPanel) {}

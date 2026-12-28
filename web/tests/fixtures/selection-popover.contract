@@ -12,7 +12,7 @@ component App:
   view:
     column:
       text count
-      textarea aria-label="Text" select=selected selectionchange=selected compositionend=finish
+      textarea aria-label="Text" select=selected selectionchange=selected compositionstart=finish compositionend=finish
       scroll height=100 scrollend=record:
         view height=300
       column popover="auto" toggle=toggled:

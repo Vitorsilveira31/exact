@@ -6,6 +6,11 @@ license.workspace = true
 publish = false
 description = "Optional signed app update staging and rollback"
 
+[features]
+android-collection = []
+# Keeps why the last update was refused, for a host that tells the app (LLP 1172.014 E8).
+refusals = []
+
 [dependencies]
 exact-trust = { path = "../trust" }
 serde = { version = "1", features = ["derive"] }
@@ -28,6 +33,10 @@ ring = "0.17"
 
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }
+
+[[test]]
+name = "refusal"
+required-features = ["refusals"]
 
 [[example]]
 name = "signer"

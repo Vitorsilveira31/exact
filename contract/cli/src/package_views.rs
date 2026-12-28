@@ -11,7 +11,7 @@
 //! nearest enclosing `package.json` (`dependencies`).
 
 pub(crate) use crate::resolve::export;
-use contract_syntax::{Attr, Expr, Span};
+use contract_syntax::{Attr, Expr, FieldDefaults, Span};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -31,6 +31,25 @@ pub struct PackageView {
     pub agent: String,
     /// The prop and event types checked at each use (LLP 1133.021 §9).
     pub declared: contract_lower::DeclaredView,
+}
+
+impl crate::sources::Sources {
+    pub(crate) fn map_view(&self) -> Option<&PackageView> {
+        let mut views = self.views.values();
+        views.find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
+    }
+
+    /// Link the layers of the map that `file` draws, once [`map_children`] made its lists.
+    pub(crate) fn select_map_layers(&mut self, file: &contract_syntax::File) {
+        let mut views = self.views.values_mut();
+        let Some(map) = views.find(|v| v.package == exact_module_schema::local::MAPS_PROVIDER)
+        else {
+            return;
+        };
+        let level = map_layers(file, &map.tag);
+        let digest = map.extension.rsplit(':').next().unwrap_or_default();
+        map.extension = format!("{}{digest}", level.prefix());
+    }
 }
 
 /// Tags in the lowered program, including deferred branches but excluding
@@ -58,6 +77,55 @@ pub(crate) fn placed(plan: &exact_plan::Plan) -> BTreeSet<String> {
             }
         })
         .collect()
+}
+
+/// Refuse the second of two linked packages that share a short name, the name after the scope.
+/// A host finds a package by this name, so one would replace the other.
+pub(crate) fn check_names(
+    plan: &exact_plan::Plan,
+    file: &contract_syntax::File,
+    sources: &crate::sources::Sources,
+) -> Result<(), contract_lower::LowerError> {
+    use exact_module_schema::local::provider_interface;
+    let rows = (plan.modules.iter().map(|m| m.package))
+        .chain(plan.module_events.iter().map(|e| e.package))
+        .chain(plan.views.iter().map(|v| v.package));
+    let linked: BTreeSet<&str> = rows.map(|id| provider_interface(plan.str(id))).collect();
+    let mut named: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    for package in linked {
+        // An app's own module keeps its `local/` id.
+        let name = match package.starts_with("local/") {
+            true => package.to_owned(),
+            false => extension_of(package),
+        };
+        named.entry(name).or_default().push(package);
+    }
+    let Some((name, packages)) = named.into_iter().find(|(_, all)| all.len() > 1) else {
+        return Ok(());
+    };
+    let tags = contract_lower::module_tags(file);
+    // Only a `use` or a view has a place in Contract. A package of `app.ts` alone has none.
+    let place = |package: &str| {
+        let imported = |id: &str| provider_interface(id) == package;
+        let mut calls = file.modules.iter().filter(|m| imported(&m.package));
+        let mut views = plan.views.iter().filter(|v| imported(plan.str(v.package)));
+        calls
+            .find_map(|m| Some(sources.imports.iter().find(|i| i.name == m.name)?.span))
+            .or_else(|| {
+                views.find_map(|v| Some(tags.iter().find(|(tag, _)| tag == plan.str(v.tag))?.1))
+            })
+            .unwrap_or_default()
+    };
+    let mut uses: Vec<_> = packages.into_iter().map(|p| (place(p), p)).collect();
+    uses.sort_by_key(|(span, _)| (span.source_id, span.line, span.col));
+    let (first, (span, second)) = (uses[0].1, uses[1]);
+    Err(contract_lower::LowerError {
+        id: "bake-package-twice",
+        message: format!(
+            "`{first}` and `{second}` share the short name `{name}`: a host finds a package by this name, so the app uses one of them"
+        ),
+        span,
+    })
 }
 
 pub struct DeclarationError {
@@ -194,6 +262,7 @@ fn views(
                 .unwrap_or_default(),
             declared: contract_lower::DeclaredView {
                 extension: extension.to_owned(),
+                package: package.to_owned(),
                 ..decl
                     .map(|d| declared_view(d, tag, package))
                     .transpose()?
@@ -239,8 +308,13 @@ fn declared_view(
             span: Span::default(),
             written: true,
         };
-        // On a map the authored zoom controls the camera. Style rules still scale the box.
-        let camera = package == exact_module_schema::local::MAPS_PROVIDER && name == "zoom";
+        // On these views the authored zoom controls the camera. Style rules still scale the box.
+        let camera = name == "zoom"
+            && matches!(
+                package,
+                exact_module_schema::local::MAPS_PROVIDER
+                    | exact_module_schema::local::MEDIA_PROVIDER
+            );
         if !camera
             && contract_lower::tags::rows(&attr)
                 .iter()
@@ -378,13 +452,23 @@ pub(crate) fn local(
 ) -> Result<Vec<(String, PackageView)>, String> {
     use contract_syntax::scope::Kind;
     use exact_module_schema::TypeRef;
+    let enums: BTreeMap<String, Vec<String>> = match &declaration["enums"] {
+        Value::Null => BTreeMap::new(),
+        rows => serde_json::from_value(rows.clone()).map_err(|e| e.to_string())?,
+    };
+    let enums = enums
+        .iter()
+        .map(|(name, members)| (name.as_str(), members.as_slice()))
+        .collect();
     let ty = |mut ty: TypeRef| -> Result<String, String> {
         let mut inner = &mut ty;
         while let TypeRef::Option { inner: t } | TypeRef::List { item: t, .. } = inner {
             inner = t;
         }
         let shape = match inner {
-            TypeRef::Named { name } => Some(name),
+            TypeRef::Named { name } if !declaration["enums"][name.as_str()].is_array() => {
+                Some(name)
+            }
             TypeRef::Id { entity } if declaration["shapes"].get(entity.as_str()).is_some() => {
                 Some(entity)
             }
@@ -395,7 +479,7 @@ pub(crate) fn local(
                 name.clone_from(unique);
             }
         }
-        exact_module_schema::export::type_string(&ty, &Default::default())
+        exact_module_schema::export::type_string(&ty, &enums)
     };
     let mut exported = Vec::new();
     for (name, value) in declaration["views"].as_object().into_iter().flatten() {
@@ -411,7 +495,8 @@ pub(crate) fn local(
             if field.name == "id" {
                 return Err(format!("`{name}` reserves `id` for its mount"));
             }
-            if !field.optional && !matches!(field.ty, TypeRef::Option { .. }) {
+            let default = &value["defaults"][&field.name];
+            if !field.optional && default.is_null() && !matches!(field.ty, TypeRef::Option { .. }) {
                 required.push(field.name.clone());
             }
             props.insert(field.name, ty(field.ty)?);
@@ -435,10 +520,33 @@ pub(crate) fn local(
     Ok(exported)
 }
 
+/// Check for a reachable item without removing untaken branches before type checking.
+fn drawn(list: &Expr) -> bool {
+    match list {
+        Expr::List(items, _) => items.iter().any(drawn),
+        Expr::Ternary(test, then, other, _) => match **test {
+            Expr::Bool(true, _) => drawn(then),
+            Expr::Bool(false, _) => drawn(other),
+            _ => drawn(then) || drawn(other),
+        },
+        Expr::Match { some, none, .. } => drawn(some) || drawn(none),
+        Expr::Call(name, args, _) if name == contract_types::BUILTIN_FLAT => {
+            args.first().is_some_and(drawn)
+        }
+        Expr::Call(name, args, _) if name == contract_types::BUILTIN_MAP => match args.get(1) {
+            Some(Expr::Arrow { body, .. }) => drawn(body),
+            _ => true,
+        },
+        _ => true,
+    }
+}
+
 /// Check every component, but link layers only for placements reachable
 /// from the entry or a route. Both arms of a live condition can appear.
-pub(crate) fn map_layers(file: &contract_syntax::File, tag: &str) -> bool {
+fn map_layers(file: &contract_syntax::File, tag: &str) -> exact_module_schema::local::maps::Level {
     use contract_syntax::Node;
+    use exact_module_schema::local::maps::Level;
+    let (mut layers, mut points, mut user) = (false, false, false);
     let mut views: BTreeMap<_, _> = file
         .components
         .iter()
@@ -468,34 +576,45 @@ pub(crate) fn map_layers(file: &contract_syntax::File, tag: &str) -> bool {
                 continue;
             }
             Node::Element {
-                tag: name,
-                attrs,
-                children,
-                ..
+                tag: name, attrs, ..
             } if name == tag => {
-                let live = |n: &Node| match n {
-                    Node::When { cond, .. } => !matches!(cond, Expr::Bool(false, _)),
-                    _ => true,
-                };
-                if children.iter().any(live)
-                    || attrs
-                        .iter()
-                        .any(|a| matches!(a.name.as_str(), "markers" | "polygons" | "polylines"))
-                {
-                    return true;
+                for attr in attrs {
+                    match attr.name.as_str() {
+                        "users" => user |= drawn(&attr.value),
+                        "points" => points |= drawn(&attr.value),
+                        "markers" | "polylines" | "polygons" => layers |= drawn(&attr.value),
+                        _ => {}
+                    }
                 }
             }
             _ => {}
         }
         nodes.extend(node.children());
     }
-    false
+    match (points, user) {
+        (true, true) => Level::PointsAndUser,
+        (true, false) => Level::Points,
+        (false, true) => Level::User,
+        _ if layers => Level::Layers,
+        _ => Level::Camera,
+    }
 }
 
 /// A map is one native leaf. Bind its children to the provider's scoped record
 /// names before type checking, so no child owns a layout box or a native view.
 pub(crate) fn map_children(
     view: &PackageView,
+    file: &mut contract_syntax::File,
+) -> Result<(), crate::CompileError> {
+    let defaults = file.vnext().map(|v| v.field_defaults.clone());
+    let defaults = defaults.unwrap_or_default();
+    let mut components = file.components.iter_mut();
+    components.try_for_each(|c| map_nodes(view, &defaults, &mut c.view))
+}
+
+fn map_nodes(
+    view: &PackageView,
+    defaults: &FieldDefaults,
     nodes: &mut [contract_syntax::Node],
 ) -> Result<(), crate::CompileError> {
     use contract_syntax::Node;
@@ -509,7 +628,7 @@ pub(crate) fn map_children(
             } if *tag == view.tag => (attrs, children),
             _ => {
                 for branch in node.child_lists_mut() {
-                    map_children(view, branch)?;
+                    map_nodes(view, defaults, branch)?;
                 }
                 continue;
             }
@@ -517,69 +636,9 @@ pub(crate) fn map_children(
         if children.is_empty() {
             continue;
         }
-        let mut lists = BTreeMap::<&str, Vec<Expr>>::new();
-        for child in std::mem::take(children) {
-            let span = child.span();
-            let invalid = || {
-                crate::sources::name_error("contract-view-prop",
-                "Use map-marker, map-polyline or map-polygon directly under map. Put a single child under each optional if.".into(), span)
-            };
-            let (child, guard) = match child {
-                Node::When {
-                    cond,
-                    mut then,
-                    otherwise,
-                    ..
-                } if then.len() == 1 && otherwise.is_empty() => (then.pop().unwrap(), Some(cond)),
-                n => (n, None),
-            };
-            let Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                span,
-                ..
-            } = child
-            else {
-                return Err(invalid());
-            };
-            if !positional.is_empty() || !children.is_empty() {
-                return Err(invalid());
-            }
-            let prop = match tag.as_str() {
-                "map-polyline" => "polylines",
-                "map-polygon" => "polygons",
-                "map-marker" => "markers",
-                _ => return Err(invalid()),
-            };
-            let record = view
-                .declared
-                .props
-                .get(prop)
-                .and_then(|s| s.strip_prefix("option<")?.strip_suffix("[]>"))
-                .ok_or_else(invalid)?;
-            let fields = attrs
-                .into_iter()
-                .map(|a| Expr::NamedArg(a.name, Box::new(a.value), a.span))
-                .collect();
-            let item = Expr::Call(record.into(), fields, span);
-            let chunks = lists.entry(prop).or_default();
-            if let Some(cond) = guard {
-                chunks.push(Expr::Ternary(
-                    Box::new(cond),
-                    Box::new(Expr::List(vec![item], span)),
-                    Box::new(Expr::List(vec![], span)),
-                    span,
-                ));
-            } else if let Some(Expr::List(items, _)) = chunks.last_mut() {
-                items.push(item);
-            } else {
-                chunks.push(Expr::List(vec![item], span));
-            }
-        }
-        for (name, mut chunks) in lists {
-            let span = chunks[0].span();
+        let lists = map_lists((view, defaults), std::mem::take(children), None)?;
+        for (name, value) in lists {
+            let span = value.span();
             if parent.iter().any(|a| a.name == name) {
                 return Err(crate::sources::name_error(
                     "contract-view-prop",
@@ -587,15 +646,6 @@ pub(crate) fn map_children(
                     span,
                 ));
             }
-            let value = if chunks.len() == 1 {
-                chunks.pop().unwrap()
-            } else {
-                Expr::Call(
-                    contract_types::BUILTIN_FLAT.into(),
-                    vec![Expr::List(chunks, span)],
-                    span,
-                )
-            };
             parent.push(Attr {
                 name: name.into(),
                 span,
@@ -605,4 +655,178 @@ pub(crate) fn map_children(
         }
     }
     Ok(())
+}
+
+/// The lists of two arms by name. An arm without children of a kind has an empty list for it.
+fn map_arms(
+    view: (&PackageView, &FieldDefaults),
+    (then, other): (Vec<contract_syntax::Node>, Vec<contract_syntax::Node>),
+    key: Option<&Expr>,
+    span: Span,
+) -> Result<Vec<(&'static str, Expr, Expr)>, crate::CompileError> {
+    let (mut then, mut other) = (map_lists(view, then, key)?, map_lists(view, other, key)?);
+    let names: BTreeSet<_> = then.keys().chain(other.keys()).copied().collect();
+    let mut take = |name| {
+        let list = |of: &mut BTreeMap<_, _>| {
+            let empty = || Expr::List(vec![], span);
+            of.remove(name).unwrap_or_else(empty)
+        };
+        (name, list(&mut then), list(&mut other))
+    };
+    Ok(names.into_iter().map(&mut take).collect())
+}
+
+/// The records that a map's children stand for, one list per prop of the view. A loop maps its
+/// list and a condition chooses between lists, so a record comes and goes with its child.
+fn map_lists(
+    view: (&PackageView, &FieldDefaults),
+    nodes: Vec<contract_syntax::Node>,
+    key: Option<&Expr>,
+) -> Result<BTreeMap<&'static str, Expr>, crate::CompileError> {
+    use contract_syntax::Node;
+    let mut chunks = BTreeMap::<&'static str, Vec<Expr>>::new();
+    for node in nodes {
+        match node {
+            Node::When {
+                cond,
+                then,
+                otherwise,
+                span,
+                ..
+            } => {
+                let pairs = map_arms(view, (then, otherwise), key, span)?;
+                for (name, then, other) in pairs {
+                    let (cond, then, other) = (Box::new(cond.clone()), then.into(), other.into());
+                    let list = Expr::Ternary(cond, then, other, span);
+                    chunks.entry(name).or_default().push(list);
+                }
+            }
+            Node::Match {
+                subject,
+                some: (local, some),
+                none,
+                span,
+                ..
+            } => {
+                for (name, some, none) in map_arms(view, (some, none), key, span)? {
+                    let list = Expr::Match {
+                        subject: Box::new(subject.clone()),
+                        var: local.clone(),
+                        some: Box::new(some),
+                        none: Box::new(none),
+                        span,
+                    };
+                    chunks.entry(name).or_default().push(list);
+                }
+            }
+            Node::Each {
+                var,
+                index,
+                list,
+                key,
+                body,
+                span,
+                ..
+            } => {
+                for (name, items) in map_lists(view, body, Some(&key))? {
+                    let (body, nested) = match items {
+                        Expr::List(mut items, _) if items.len() == 1 => (items.remove(0), false),
+                        items => (items, true),
+                    };
+                    let row = Expr::Arrow {
+                        params: std::iter::once(var.clone()).chain(index.clone()).collect(),
+                        body: Box::new(body),
+                        span,
+                    };
+                    let rows = Expr::Call(
+                        contract_types::BUILTIN_MAP.into(),
+                        vec![list.clone(), row],
+                        span,
+                    );
+                    chunks.entry(name).or_default().push(if nested {
+                        Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![rows], span)
+                    } else {
+                        rows
+                    });
+                }
+            }
+            node => {
+                let (name, item) = map_record(view, node, key)?;
+                let chunks = chunks.entry(name).or_default();
+                if let Some(Expr::List(items, _)) = chunks.last_mut() {
+                    items.push(item);
+                } else {
+                    let span = item.span();
+                    chunks.push(Expr::List(vec![item], span));
+                }
+            }
+        }
+    }
+    let join = |mut chunks: Vec<Expr>| {
+        if chunks.len() == 1 {
+            return chunks.remove(0);
+        }
+        let span = chunks[0].span();
+        let lists = Expr::List(chunks, span);
+        Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![lists], span)
+    };
+    Ok(chunks.into_iter().map(|(k, v)| (k, join(v))).collect())
+}
+
+/// A loop key supplies a missing ID for markers, lines and polygons.
+fn map_record(
+    (view, defaults): (&PackageView, &FieldDefaults),
+    node: contract_syntax::Node,
+    key: Option<&Expr>,
+) -> Result<(&'static str, Expr), crate::CompileError> {
+    let span = node.span();
+    let invalid = || {
+        crate::sources::name_error("contract-view-prop",
+        "Use map-marker, map-polyline, map-polygon, map-points or map-user under map. An if, a for or a match on an optional value can hold them, and nothing can be inside them.".into(), span)
+    };
+    let contract_syntax::Node::Element {
+        tag,
+        positional,
+        attrs,
+        children,
+        ..
+    } = node
+    else {
+        return Err(invalid());
+    };
+    if !positional.is_empty() || !children.is_empty() {
+        return Err(invalid());
+    }
+    let prop = match tag.as_str() {
+        "map-polyline" => "polylines",
+        "map-polygon" => "polygons",
+        "map-marker" => "markers",
+        "map-user" => "users",
+        "map-points" => "points",
+        _ => return Err(invalid()),
+    };
+    let record = view
+        .declared
+        .props
+        .get(prop)
+        .and_then(|s| s.strip_prefix("option<")?.strip_suffix("[]>"))
+        .ok_or_else(invalid)?;
+    let id =
+        key.filter(|_| !matches!(prop, "users" | "points") && attrs.iter().all(|a| a.name != "id"));
+    let fields = attrs
+        .into_iter()
+        .map(|a| {
+            let optional = defaults
+                .get(&(record.to_owned(), a.name.clone()))
+                .is_some_and(|d| d.optional);
+            let value = if optional {
+                Expr::Call(contract_types::BUILTIN_SOME.into(), vec![a.value], a.span)
+            } else {
+                a.value
+            };
+            Expr::NamedArg(a.name, Box::new(value), a.span)
+        })
+        .chain(id.map(|key| Expr::NamedArg("id".into(), Box::new(key.clone()), key.span())))
+        .collect();
+    Ok((prop, Expr::Call(record.into(), fields, span)))
 }

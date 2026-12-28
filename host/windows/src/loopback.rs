@@ -91,7 +91,7 @@ impl LocalGet {
         let manifest: serde_json::Value =
             serde_json::from_str(&self.manifest).map_err(|e| format!("app.json: {e}"))?;
         if manifest.get("event_streams").is_some() {
-            return Err("event_streams requires the web publisher".into());
+            return Err("This window reads no event_streams".into());
         }
         if manifest.get("ndjson_posts").is_some() && !cfg!(feature = "local-stream") {
             return Err("enable local-stream for ndjson_posts".into());

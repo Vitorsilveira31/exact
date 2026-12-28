@@ -41,6 +41,8 @@ mod presented;
     not(feature = "warp")
 ))]
 mod process;
+#[cfg(not(feature = "warp"))]
+mod surface;
 
 #[cfg(feature = "shortcut-menu")]
 #[path = "../../src/win32/menu.rs"]

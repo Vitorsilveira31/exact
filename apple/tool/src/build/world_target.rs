@@ -14,6 +14,7 @@ use std::{
 /// manifest resolution identically to iOS (`P11`).
 pub fn build_target_world_archive_with_options(
     app_dir: &Path,
+    given: &super::surface::Given,
     target: &str,
     out: &Path,
     debug_info: bool,
@@ -23,22 +24,19 @@ pub fn build_target_world_archive_with_options(
     return_if!(!manifest_path.is_file() => Ok(None));
     let text = fs::read_to_string(&manifest_path)?;
     let val: serde_json::Value = serde_json::from_str(&text)?;
-    let_or_return!(Some(obj) = val.get("worlds").and_then(|w| w.as_object()) => Ok(None));
-    let mut worlds = BTreeMap::new();
-    for (k, v) in obj {
-        if let Some(crate_name) = v.as_str() {
-            worlds.insert(k.clone(), crate_name.to_owned());
-        }
-    }
+    let worlds = super::publication::worlds(&val)?;
     return_if!(worlds.is_empty() => Ok(None));
     let archive = super::world::build_archive_with_options(
         &root(),
         app_dir,
-        &worlds,
+        (&worlds, given),
         target,
         out,
-        debug_info,
-        snapshot_capture,
+        super::world::ArchiveOptions {
+            debug_info,
+            snapshot_capture,
+            ..Default::default()
+        },
     )?;
     Ok(Some((archive, worlds)))
 }

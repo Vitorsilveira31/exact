@@ -6,12 +6,12 @@
 use crate::resource::quote;
 use crate::{census::Census, plan::Plan};
 use exact_kernel_style::PropId;
-use exact_plan::{TypeKind, TypesId};
+use exact_plan::{bytecode::Instruction, Opcode, StrId, TypeKind, TypesId};
 
 #[path = "web_settings.rs"]
 mod settings;
 pub use settings::TestSettings;
-pub(crate) use settings::{runtime, Settings};
+pub(crate) use settings::{key, runtime, Settings};
 
 /// Root persisted slot `(reached_index, plan_slot_id)` pairs eligible for Web Storage.
 pub(crate) fn eligible_slots(plan: &Plan, census: &Census, reached: &[u32]) -> Vec<(usize, u32)> {
@@ -27,6 +27,11 @@ pub(crate) fn eligible_slots(plan: &Plan, census: &Census, reached: &[u32]) -> V
 
 fn standalone(plan: &Plan, census: &Census) -> bool {
     census.embed.is_none() && census.fragment.is_none() && plan.facts.cold_region.is_none()
+}
+
+/// Whether the page that `census` describes keeps the slot `id`.
+pub(crate) fn persisted(plan: &Plan, census: &Census, id: u32) -> bool {
+    standalone(plan, census) && persisted_root(plan, id)
 }
 
 fn persisted_root(plan: &Plan, id: u32) -> bool {
@@ -103,6 +108,21 @@ pub(crate) fn wrap_init(persisted: &[(usize, u32)], reached_i: usize, init: Stri
     } else {
         init
     }
+}
+
+/// The value that a `forget` stores, which also takes the slot's key away. `after` are the
+/// instructions behind the store.
+pub(crate) fn forget(plan: &Plan, after: &[Instruction], slot: usize, value: String) -> String {
+    match after {
+        [name, command, ..] if name.op == Opcode::Str && forgets(plan, command) => {
+            format!("persistForget({slot},{value})")
+        }
+        _ => value,
+    }
+}
+
+pub(crate) fn forgets(plan: &Plan, op: &Instruction) -> bool {
+    op.op == Opcode::Command && plan.str(StrId(op.args[0] as u32)) == exact_plan::FORGET
 }
 
 /// Save persisted slots at the outer commit marker. A nested blur can still roll back

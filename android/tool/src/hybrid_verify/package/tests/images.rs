@@ -54,7 +54,7 @@ fn images_select_natural_size_reporting_only_when_layout_needs_it() {
         (r#"width=" min-content " height=36"#, true),
         (r#"height=36 aspect-ratio="Auto 2 / 1""#, true),
     ] {
-        let body = format!("column:\n      image \"assets/logo.png\" {dimensions}");
+        let body = format!("column:\n      image \"assets/logo.png\" alt=\"\" {dimensions}");
         let plan = hello_plan(dir.path(), &body);
         let features = Features::for_plan(&plan);
         let root = crate::workspace().unwrap().join(android::KOTLIN);
@@ -194,5 +194,30 @@ fn image_sizing_can_become_automatic() {
                 .contains(&"--cfg=exact_android_image_sizes"),
             "{style}"
         );
+    }
+}
+
+#[test]
+fn only_a_load_action_that_takes_the_size_selects_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = crate::workspace().unwrap().join(android::KOTLIN);
+    let image = r#"image "assets/logo.png" alt="" width=9 height=9"#;
+    let frame = r#"iframe "https://example.com/" title="" width=9 height=9"#;
+    for (event, body, selected) in [
+        ("", format!("{image} load=heard"), false),
+        ("", format!("{frame} load=heard"), false),
+        ("(e: ImageLoadEvent)", format!("{image} load=heard"), true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component Hello:\n  state loads = 0\n  action heard{event}:\n    loads = loads + 1\n  view:\n    column:\n      {body}\n"
+        ))
+        .unwrap();
+        assert_eq!(exact_core_plan::load_sizes(&plan), selected, "{body}");
+        let sources = Features::for_plan(&plan)
+            .kotlin_sources(&root, dir.path())
+            .unwrap();
+        // The size of the file comes from the same decoder as the one that layout reads.
+        let sizes = sources.iter().any(|p| p.ends_with("ImageSizes.kt"));
+        assert_eq!(sizes, selected, "{body}");
     }
 }

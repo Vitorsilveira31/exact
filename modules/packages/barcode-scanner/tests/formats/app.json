@@ -1,0 +1,4 @@
+{
+  "app": { "id": "com.example.formats", "name": "Formats" },
+  "packages": ["@exact/barcode-scanner"]
+}

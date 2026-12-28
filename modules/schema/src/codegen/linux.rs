@@ -3,63 +3,99 @@ use super::*;
 use crate::local::{linux_access, LinuxAccess};
 use crate::{ViewDecl, ViewReplayPolicy};
 
-const HOST: &str = "Linux";
+pub(super) const HOST: service::Host = service::Host {
+    name: "Linux",
+    bytes: false,
+    nested: true,
+};
+/// A view's command takes scalars.
+const COMMAND: service::Host = service::Host {
+    nested: false,
+    ..HOST
+};
 
 #[derive(Default)]
 struct Commands {
-    variants: String,
-    handler: &'static str,
+    /// The variants of `Command`, and an arguments record for each command that answers.
+    types: String,
+    methods: String,
     dispatch: String,
 }
 
+/// The type of an answer, named from inside the module of its view.
+fn answer_type(ty: &TypeRef) -> String {
+    match ty {
+        TypeRef::Option { inner } => format!("Option<{}>", answer_type(inner)),
+        TypeRef::List { item, .. } => format!("Vec<{}>", answer_type(item)),
+        TypeRef::Named { .. } | TypeRef::Id { .. } => format!("super::{}", rust_type(ty, false)),
+        _ => rust_type(ty, false),
+    }
+}
+
+/// A command that answers has a method of its own. The others share `command`.
 fn commands(view: &ViewDecl) -> Result<Commands, String> {
     if view.commands.is_empty() {
         return Ok(Commands::default());
     }
+    let mut out = Commands::default();
     let mut variants = String::new();
     let mut cases = String::new();
     for cmd in &view.commands {
+        let name = &cmd.name;
         if cmd.replay != ViewReplayPolicy::Once {
-            return Err(format!("Linux view command {} requires once", cmd.name));
+            return Err(format!("Linux view command {name} requires once"));
         }
-        let variant = rust_command(&cmd.name);
-        write!(variants, "{variant} {{").unwrap();
+        let mut fields = String::new();
         for field in &cmd.args {
             if field.name == "target" {
                 return Err("view commands reserve target for the view id".into());
             }
-            write!(
-                variants,
-                "{}: {},",
-                snake_ident(&field.name),
-                rust_type(&field.ty, false)
+            let visible = if cmd.answers() { "pub " } else { "" };
+            let ty = rust_type(&field.ty, false);
+            writeln!(fields, "{visible}{}: {ty},", snake_ident(&field.name)).unwrap();
+        }
+        let count = cmd.args.len();
+        write!(cases, "{name:?} if fields.len() == {count} => ").unwrap();
+        if cmd.answers() {
+            service::check(HOST, name, &cmd.result)?;
+            let method = snake_ident(name);
+            let args = rust_args(name);
+            let answer = answer_type(&cmd.result);
+            writeln!(out.types, "pub struct {args} {{ {fields} }}").unwrap();
+            writeln!(
+                out.methods,
+                "fn {method}(&mut self, args: {args}) -> Result<{answer}, String>;"
             )
             .unwrap();
+            writeln!(
+                cases,
+                "super::Json::from(Implementation::{method}(self, {args} {{"
+            )
+            .unwrap();
+            service::fields(COMMAND, &[], &mut cases, name, &cmd.args)?;
+            cases.push_str("})?),\n");
+        } else {
+            let variant = rust_command(name);
+            writeln!(variants, "{variant} {{ {fields} }},").unwrap();
+            writeln!(cases, "{{ self.command(Command::{variant} {{").unwrap();
+            service::fields(COMMAND, &[], &mut cases, name, &cmd.args)?;
+            cases.push_str("}); super::Json::Null },\n");
         }
-        variants.push_str("},\n");
-        writeln!(
-            cases,
-            "{:?} if fields.len() == {} => Command::{variant} {{",
-            cmd.name,
-            cmd.args.len()
-        )
-        .unwrap();
-        service::fields(HOST, &mut cases, &cmd.name, &cmd.args)?;
-        cases.push_str("},\n");
     }
-    Ok(Commands {
-        variants: format!("pub enum Command {{ {variants} }}"),
-        handler: "fn command(&mut self, command: Command);",
-        dispatch: format!(
-            r#"fn dispatch(&mut self, name: &str, fields: &super::Fields) -> Result<(), String> {{
-            self.command(match name {{
+    if !variants.is_empty() {
+        writeln!(out.types, "pub enum Command {{ {variants} }}").unwrap();
+        out.methods
+            .push_str("fn command(&mut self, command: Command);\n");
+    }
+    out.dispatch = format!(
+        r#"fn dispatch(&mut self, name: &str, fields: &super::Fields) -> Result<super::Json, String> {{
+            Ok(match name {{
                 {cases}
                 _ => return Err("invalid Linux view command".into()),
-            }});
-            Ok(())
+            }})
         }}"#
-        ),
-    })
+    );
+    Ok(out)
 }
 
 pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
@@ -69,8 +105,8 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             return Err(format!("Linux view {} cannot use grants", view.name));
         }
         let Commands {
-            variants,
-            handler,
+            types,
+            methods: handlers,
             dispatch,
         } = commands(view)?;
         let tag = crate::local::view_tag(&schema.package_id, &view.name);
@@ -81,9 +117,10 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         let mut values = String::new();
         for field in &view.props {
             let ty = match field.ty {
-                TypeRef::Id { .. } | TypeRef::String { .. } => "String",
-                TypeRef::Bool => "bool",
-                TypeRef::Float { .. } => "f64",
+                TypeRef::Id { .. }
+                | TypeRef::String { .. }
+                | TypeRef::Bool
+                | TypeRef::Float { .. } => rust_type(&field.ty, false),
                 _ => return Err(format!("unsupported Linux view property {}", field.name)),
             };
             if field.optional {
@@ -95,7 +132,15 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             let key = snake_case(&field.name);
             let (name, label) = rust_field(&field.name, &key);
             writeln!(fields, "pub {name}: {ty},").unwrap();
-            writeln!(values, r#"{name}: props.get({0:?}).ok_or("missing {label}")?.parse().map_err(|_| "invalid {label}")?,"#,field.name).unwrap();
+            let value = format!(
+                r#"props.get({:?}).ok_or("missing {label}")?.parse().map_err(|_| "invalid {label}")?"#,
+                field.name
+            );
+            match field.ty {
+                TypeRef::Id { .. } => writeln!(values, "{name}: {ty}({value}),"),
+                _ => writeln!(values, "{name}: {value},"),
+            }
+            .unwrap();
         }
         let mut methods = String::new();
         if linux_access(schema)? == LinuxAccess::Camera {
@@ -110,12 +155,14 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         }
         for event in &view.events {
             let (arg, payload) = match event.payload {
-                TypeRef::Unit => ("", "None"),
-                TypeRef::Id { .. } | TypeRef::String { .. } => {
-                    (", value: String", "Some(value.into())")
+                TypeRef::Unit => (String::new(), "None"),
+                TypeRef::Id { .. }
+                | TypeRef::String { .. }
+                | TypeRef::Bool
+                | TypeRef::Float { .. } => {
+                    let ty = rust_type(&event.payload, false);
+                    (format!(", value: {ty}"), "Some(value.into())")
                 }
-                TypeRef::Bool => (", value: bool", "Some(value.into())"),
-                TypeRef::Float { .. } => (", value: f64", "Some(value.into())"),
                 _ => return Err(format!("unsupported Linux view event {}", event.name)),
             };
             writeln!(
@@ -126,9 +173,23 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
             )
             .unwrap();
         }
+        let ids: BTreeSet<_> = view_types(view)
+            .filter_map(|ty| match ty {
+                TypeRef::Id { entity } => Some(entity),
+                _ => None,
+            })
+            .collect();
+        let ids: String = (ids.into_iter())
+            .map(|entity| {
+                format!(
+                    "\n    #[allow(unused_imports)]\n    use super::{};",
+                    id_type(entity)
+                )
+            })
+            .collect();
         writeln!(
             out,
-            r#"pub mod {module} {{
+            r#"pub mod {module} {{{ids}
     use exact_linux::desktop::views::{{self, gtk}};
     use super::super::implementation::{class};
     pub struct Props {{
@@ -140,12 +201,12 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
         pub fn session(&self) -> &str {{ self.0.session() }}
         {methods}
     }}
-    {variants}
+    {types}
     pub trait Implementation {{
         fn new(events: Events) -> Self;
         fn widget(&self) -> gtk::Widget;
         fn update(&mut self, props: Props);
-        {handler}
+        {handlers}
     }}
     impl views::View for {class} {{
         {dispatch}
@@ -170,7 +231,11 @@ pub(super) fn emit(schema: &ModuleSchema, out: &mut String) -> Result<(), String
     Ok(())
 }
 
-pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), String> {
+pub(super) fn operations(
+    schema: &ModuleSchema,
+    streams: &[StreamDecl],
+    out: &mut String,
+) -> Result<(), String> {
     let access = linux_access(schema)?;
     let effect = match access {
         LinuxAccess::Plain => "Editor",
@@ -181,7 +246,7 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
         .operations
         .iter()
         .partition(|op| op.affinity == ExecutionAffinity::Pool);
-    service::operations(HOST, &pool, &[], out)?;
+    service::operations(HOST, &schema.enums, &pool, streams, out)?;
     let presenter = if main.is_empty() {
         "None"
     } else {
@@ -192,7 +257,7 @@ pub(super) fn operations(schema: &ModuleSchema, out: &mut String) -> Result<(), 
         }
         out.push_str("}\nfn present(session:&str,method:&str,fields:&Fields) -> Result<exact_linux::desktop::editor::Action,String> {\nmatch method {\n");
         for op in main {
-            service::arguments(HOST, out, op)?;
+            service::arguments(HOST, &schema.enums, out, op)?;
             writeln!(
                 out,
                 "}}; args.validate()?; Presenter::{}(session,args).map({effect}::encode) }}",

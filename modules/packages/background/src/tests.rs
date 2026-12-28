@@ -659,7 +659,11 @@ fn seeded_default_cold_wake_and_cross_session_cancel_are_refused() {
         include_str!("../swift/ExactBackground.swift")
     );
     let swift = swift_combined.as_str();
-    let kotlin = include_str!("../android/ExactBackground.kt");
+    let kotlin = concat!(
+        include_str!("../android/ExactBackgroundCoordinator.kt"),
+        include_str!("../android/ExactBackground.kt"),
+        include_str!("../android/ExactBackgroundSchedules.kt")
+    );
     assert_eq!(ios_registration_is_durable_and_fenced(swift), Ok(()));
     assert_eq!(android_destroy_cancels_only_owned_work(kotlin), Ok(()));
 
@@ -1104,6 +1108,14 @@ fn e7_hostless_digests_codegen_conformance_and_declared_only_honesty_for_backgro
             (
                 "android/ExactBackground.kt".into(),
                 kotlin_src.as_bytes().to_vec(),
+            ),
+            (
+                "android/ExactBackgroundCoordinator.kt".into(),
+                include_bytes!("../android/ExactBackgroundCoordinator.kt").to_vec(),
+            ),
+            (
+                "android/ExactBackgroundSchedules.kt".into(),
+                include_bytes!("../android/ExactBackgroundSchedules.kt").to_vec(),
             ),
             (
                 "android/ExactBackgroundWorker.kt".into(),

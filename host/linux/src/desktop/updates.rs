@@ -25,9 +25,11 @@ mod health;
 pub(in crate::desktop) mod live;
 #[cfg(feature = "signed-network")]
 mod online;
+mod refused;
 #[cfg(feature = "signed-live")]
 pub use api::delivery::package::EVOLUTION;
 pub(super) use health::Witness;
+use refused::{Failure, RefusedReason::*};
 
 const ASSET: &str = "app.exact";
 
@@ -167,6 +169,7 @@ impl Installation {
     /// sessions keep their generation. Call this off the GTK thread.
     pub fn install(&self, metadata: &[u8], package: &[u8]) -> Result<ReleaseId, String> {
         self.install_at(metadata, package, timestamp)
+            .map_err(|failure| failure.detail)
     }
 
     fn install_at(
@@ -174,16 +177,36 @@ impl Installation {
         metadata: &[u8],
         package: &[u8],
         now: impl Fn() -> Option<u64>,
-    ) -> Result<ReleaseId, String> {
-        if package.len() > BUNDLE_JSON_LIMIT {
-            return Err("Linux update exceeds the package limit.".into());
-        }
+    ) -> Result<ReleaseId, Failure> {
         let mut store = self.store()?;
-        let (id, blob) = self.stage(&mut store, metadata, now())?;
-        exact_delivery::verify_blob(package, blob).map_err(detail)?;
-        self.validate(package)?;
-        store.stage_blob(id, blob.sha256, package).map_err(detail)?;
-        store.activate_at(id, SCHEMA.writes, now).map_err(detail)?;
+        let before = store.selection().map_err(Failure::of(0))?.release;
+        let installed = self.install_in(&mut store, metadata, package, now);
+        match &installed {
+            Ok(id) if before == ActiveRelease::Staged(*id) => {}
+            Ok(_) => refused::keep(&store, None),
+            Err(failure) => failure.record(&store),
+        }
+        installed
+    }
+
+    fn install_in(
+        &self,
+        store: &mut Delivery,
+        metadata: &[u8],
+        package: &[u8],
+        now: impl Fn() -> Option<u64>,
+    ) -> Result<ReleaseId, Failure> {
+        let (id, blob) = self.stage(store, metadata, now())?;
+        let refused = Failure::of(id.sequence);
+        exact_delivery::verify_blob(package, blob).map_err(&refused)?;
+        self.validate(package)
+            .map_err(|e| Failure::new(Incompatible, id.sequence, e))?;
+        store
+            .stage_blob(id, blob.sha256, package)
+            .map_err(&refused)?;
+        store
+            .activate_at(id, SCHEMA.writes, now)
+            .map_err(&refused)?;
         Ok(id)
     }
 
@@ -208,11 +231,13 @@ impl Installation {
         store: &mut Delivery,
         metadata: &[u8],
         now: Option<u64>,
-    ) -> Result<(ReleaseId, Blob), String> {
+    ) -> Result<(ReleaseId, Blob), Failure> {
         if metadata.len() > METADATA_JSON_LIMIT {
-            return Err("Linux update exceeds the signed metadata limit.".into());
+            let detail = "Linux update exceeds the signed metadata limit.";
+            return Err(Failure::new(Signature, 0, detail));
         }
-        let meta: SignedUpdateMetadata = serde_json::from_slice(metadata).map_err(detail)?;
+        let meta: SignedUpdateMetadata =
+            serde_json::from_slice(metadata).map_err(|e| Failure::new(Signature, 0, e))?;
         let roots: Vec<_> = meta.root_chain.iter().map(String::as_bytes).collect();
         let update = SignedUpdate {
             now,
@@ -224,22 +249,29 @@ impl Installation {
         let cfg = &self.config;
         let id = store
             .stage_published_update(update, SCHEMA.writes)
-            .map_err(detail)?;
-        let manifest: BundleManifest = serde_json::from_str(&meta.manifest).map_err(detail)?;
+            .map_err(|error| Failure {
+                refusal: Some(store.refusal(&error, metadata)),
+                detail: error.to_string(),
+            })?;
+        let unfit = |detail: &str| Failure::new(Incompatible, id.sequence, detail);
+        let manifest: BundleManifest =
+            serde_json::from_str(&meta.manifest).map_err(|e| unfit(&e.to_string()))?;
         if !(1..(1u64 << 53)).contains(&id.sequence) {
-            return Err(
-                "Use a positive, exactly representable Linux update sequence below 2^53.".into(),
-            );
+            return Err(unfit(
+                "Use a positive, exactly representable Linux update sequence below 2^53.",
+            ));
         }
         if manifest.schema != SCHEMA || manifest.assets.len() != cfg.embedded_assets.len() {
-            return Err("Use the installed schema and asset set for the Linux update.".into());
+            return Err(unfit(
+                "Use the installed schema and asset set for the Linux update.",
+            ));
         }
         let blob = *manifest
             .assets
             .get(ASSET)
-            .ok_or("Include app.exact in the signed release.")?;
+            .ok_or_else(|| unfit("Include app.exact in the signed release."))?;
         if blob.bytes > BUNDLE_JSON_LIMIT as u64 {
-            return Err("Linux update exceeds the package limit.".into());
+            return Err(unfit("Linux update exceeds the package limit."));
         }
         #[cfg(feature = "signed-live")]
         if package::live_target(&self.config.envelope.target) {
@@ -295,10 +327,12 @@ impl Installation {
         if package::live_target(&self.config.envelope.target) {
             live::verify(session)?;
         }
-        self.mounted(
+        let mut content = self.mounted(
             &session.open_asset(ASSET).map_err(detail)?,
             session.active_release(),
-        )
+        )?;
+        content.facts.refused = refused::facts(session);
+        Ok(content)
     }
 
     fn mounted(&self, bytes: &[u8], release: ActiveRelease) -> Result<Content, String> {

@@ -5,8 +5,16 @@ use alloc::vec::Vec;
 pub struct TextFace {
     pub family: u16,
     pub slant: u8,
+    /// Bit 0 is `tabular-nums` and the two bits above hold `font-variant-caps`. Bit 3 asks for
+    /// the filled form of an image's symbol, and the two bits above it
+    /// hold `-exact-allows-tightening`.
     pub numeric: u8,
 }
+
+/// The family of a heading or a button's label in an app that Exact draws (LLP 1172.023.007 D4).
+/// It holds only where no other family does, and no stack of a plan has its number.
+pub const TITLE_FAMILY: u16 = u16::MAX;
+
 impl TextFace {
     fn mask(self, ink: u8) -> u8 {
         u8::from(self.family != 0)

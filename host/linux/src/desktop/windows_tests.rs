@@ -103,8 +103,11 @@ fn seeded_focus_and_window_intents_never_cross_sessions_or_replay() {
 #[cfg(feature = "facts")]
 #[test]
 fn a_window_shows_the_version_of_the_installed_app() {
+    use super::super::backend::Backend;
     let source = include_str!("../../tests/desktop/windows.contract");
     let root = tempfile::tempdir().unwrap();
+    let named = r#"{"app":{"id":"org.example.notes","name":"Notes"}}"#;
+    std::fs::write(root.path().join("app.json"), named).unwrap();
     let plain = contract::compile(source).unwrap();
     let mut app = api::describe(root.path(), &plain, false).unwrap();
     let installed = serde_json::json!({ "version": "2.1.0", "buildNumber": "42" });
@@ -116,7 +119,16 @@ fn a_window_shows_the_version_of_the_installed_app() {
     let source = source
         .replace("component App:", release)
         .replace("text \"Reuse\"", shown);
-    let plan = contract::compile(&source).unwrap();
+    let entry = root.path().join("app.contract");
+    std::fs::write(&entry, &source).unwrap();
+    let plan = contract::compile_path(&entry).unwrap();
+    // The plan has no clock and still opens the window that reports its focus.
+    #[cfg(feature = "wall-clock")]
+    let (app, plan) = {
+        assert!(!api::services::needs_clock(&plan));
+        let bytes = api::encode(&app, &plan).unwrap();
+        api::delivery::decode_for(&bytes, api::Provider::TimedCommands).unwrap()
+    };
     let updates = unbounded().0;
     let port = Port::new(&app, &plan, (2, "/note".into()), Ticket::default(), updates);
     let mut host: crate::Host = crate::Host::start_measured(
@@ -132,6 +144,11 @@ fn a_window_shows_the_version_of_the_installed_app() {
     host.settle().unwrap();
     host.frame().unwrap();
     assert_eq!(host.text("release").as_deref(), Some("2.1.0 (42)"));
+    for (active, shown) in [(true, "Active"), (false, "Inactive")] {
+        host.input(Action::Active(active)).unwrap();
+        host.frame().unwrap();
+        assert_eq!(host.text("focus").as_deref(), Some(shown));
+    }
 }
 
 #[test]
@@ -380,7 +397,7 @@ fn press_and_close(space: &str, count: &str, windows: bool) {
     });
     match windows {
         true => run::<false, _>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
-        false => show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
+        false => start::show::<false, ()>(app, plan, LaunchUrl::default(), false, |_| Ok(())),
     }
     .unwrap();
 }

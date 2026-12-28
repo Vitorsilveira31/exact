@@ -173,6 +173,15 @@ const checks = {
     } else {
       skip("clipboard", "HTML pastes as plain text", "the engine asks the user before a read");
     }
+    const linked = await gesture(() => host.writeUrl({ url: "https://example.org/?a=1&b=2", title: "Käse & Tee" }));
+    check("clipboard", "an address written inside a click reaches the clipboard", linked === null, JSON.stringify(linked));
+    if (engine === "chromium") {
+      const items = await gesture(() => navigator.clipboard.read());
+      const [text, link] = await Promise.all(["text/plain", "text/html"].map(async (kind) => (await items[0].getType(kind)).text()));
+      check("clipboard", "an address pastes as text and as a named link", text === "https://example.org/?a=1&b=2" && link.includes('<a href="https://example.org/?a=1&amp;b=2">Käse &amp; Tee</a>'), JSON.stringify({ text, link }));
+    } else {
+      skip("clipboard", "an address pastes as text and as a named link", "the engine asks the user before a read");
+    }
     host.destroy();
     bare.destroy();
     check("clipboard", "a destroyed session refuses", (await host.writeText({ text: "x" }))?.error === "SESSION_DESTROYED");
@@ -252,6 +261,43 @@ const checks = {
     }
   },
 
+  // Desktop engines have no contact picker, so a stand-in answers.
+  async contacts() {
+    const pkg = "contacts";
+    const { implementation } = await load(pkg, "contacts.mjs");
+    const api = (navigator) => implementation({ root: { ownerDocument: { defaultView: { navigator } } } });
+    let asked, answer;
+    const people = api({ contacts: { select: (...args) => ((asked = args), new Promise((done) => (answer = done))) } });
+    const picked = people.selectContacts({ properties: ["name", "tel"], multiple: null });
+    check(pkg, "the browser gets the properties and one contact by default", JSON.stringify(asked) === '[["name","tel"],{"multiple":false}]', JSON.stringify(asked));
+    answer([{ name: ["Ada"], tel: ["555-0100"] }]);
+    const found = JSON.stringify(await picked);
+    check(pkg, "a property that was not requested is an empty list", found === '[{"name":["Ada"],"email":[],"tel":["555-0100"],"address":[]}]', found);
+    const homes = people.selectContacts({ properties: ["address"] });
+    answer([{ name: ["Ada"], address: [
+      { country: "FR", addressLine: ["1 rue A", "Bat. B"], city: "Paris", postalCode: "75001", region: "", dependentLocality: "", sortingCode: "CEDEX", recipient: "Ada", phone: "555-0100", organization: "Works" },
+      { country: "US", addressLine: ["2 Main St"], city: "Springfield", region: "IL", postalCode: "62701" },
+    ] }]);
+    const sent = JSON.stringify(await homes);
+    check(pkg, "addresses keep their order and carry only the declared parts", sent === '[{"name":[],"email":[],"tel":[],"address":['
+      + '{"addressLine":["1 rue A","Bat. B"],"dependentLocality":"","city":"Paris","region":"","postalCode":"75001","country":"FR"},'
+      + '{"addressLine":["2 Main St"],"dependentLocality":"","city":"Springfield","region":"IL","postalCode":"62701","country":"US"}]}]', sent);
+    const without = api({ contacts: { select: async () => { throw new TypeError("not supported"); }, getProperties: async () => ["email", "name", "tel"] } });
+    const lacks = await messageOf(() => without.selectContacts({ properties: ["address", "name", "address"] }));
+    check(pkg, "a picker without addresses is named", lacks === "This browser's contact picker does not offer address. Let the person type it instead.", lacks);
+    const refused = await messageOf(() => without.selectContacts({ properties: ["name"] }));
+    check(pkg, "another refusal keeps its own words", refused === "not supported", refused);
+    const several = people.selectContacts({ properties: ["email"], multiple: true });
+    answer([]);
+    check(pkg, "closing the picker chooses nobody", asked[1].multiple === true && (await several).length === 0);
+    const controller = new AbortController();
+    const held = messageOf(() => people.selectContacts({ properties: ["tel"] }, controller.signal));
+    controller.abort();
+    check(pkg, "an abort ends a waiting call", await Promise.race([held, sleep(1_000)]) === "Cancelled");
+    const cause = await messageOf(() => api({}).selectContacts({ properties: ["tel"] }));
+    check(pkg, "a browser without a picker says so", cause?.startsWith("This browser has no contact picker.") === true, cause);
+  },
+
   // Each engine asks for permission in its own way, so a stand-in answers these requests.
   async location() {
     const pkg = "location";
@@ -286,6 +332,103 @@ const checks = {
     const bare = api({});
     check(pkg, "a browser without geolocation answers unavailable", (await bare.getCurrentPosition()).status === "unavailable");
     check(pkg, "a browser that cannot say answers prompt", (await bare.geolocationPermission()).state === "prompt");
+  },
+
+  async passkeys() {
+    const pkg = "passkeys";
+    const { implementation } = await load(pkg, "passkeys.mjs");
+    const secret = new Uint8Array(32).fill(0xfb).buffer;
+    const text = "-_v7".repeat(10) + "-_s";
+    const made = (prf) => ({
+      getClientExtensionResults: () => ({ prf }),
+      toJSON: () => ({ id: "AQ", clientExtensionResults: { credProps: { rk: true }, ...(prf ? { prf: { ...prf } } : {}) } }),
+    });
+    let asked, reply;
+    const credentials = Object.fromEntries(["create", "get"].map((name) => [name, (options) => {
+      asked = options;
+      return new Promise((resolve, reject) => {
+        options.signal.onabort = () => reject(options.signal.reason);
+        reply?.(resolve, reject);
+      });
+    }]));
+    const press = { isActive: true };
+    const view = { PublicKeyCredential, navigator: { credentials, userActivation: press } };
+    const api = (win) => implementation({ root: { ownerDocument: { hidden: false, defaultView: win } } });
+    const account = api(view);
+    const options = (extensions) => JSON.stringify({
+      challenge: "-_8", rp: { name: "Notes" }, user: { id: "AQ", name: "a", displayName: "A" },
+      pubKeyCredParams: [{ type: "public-key", alg: -7 }], extensions,
+    });
+    const eval_ = { first: "AQ", second: "Ag" };
+    const answers = (credential) => (reply = (resolve) => resolve(credential));
+
+    answers(made({ enabled: true, results: { first: secret, second: secret } }));
+    const kept = await account.create({ options: options({ prf: { eval: eval_ } }) });
+    check(pkg, "the browser gets the server's bytes", String(new Uint8Array(asked.publicKey.challenge)) === "251,255");
+    check(pkg, "derived values stand beside the credential", JSON.stringify(kept.prf) === JSON.stringify({ enabled: true, first: text, second: text }), JSON.stringify(kept.prf));
+    const sent = JSON.parse(kept.credential).clientExtensionResults;
+    check(pkg, "the JSON for the server has no derived value", JSON.stringify(sent) === '{"credProps":{"rk":true},"prf":{"enabled":true}}', JSON.stringify(sent));
+    answers(made({ results: { first: secret } }));
+    const signed = await account.get({ options: options({ prf: { evalByCredential: { AQ: eval_ } } }) });
+    check(pkg, "a sign-in that derives a value answers enabled", signed.prf.enabled === true && signed.prf.first === text && signed.prf.second === null, JSON.stringify(signed.prf));
+    answers(made());
+    const old = await account.create({ options: options({ prf: {} }) });
+    check(pkg, "a browser without prf answers enabled false", JSON.stringify(old.prf) === '{"enabled":false,"first":null,"second":null}', JSON.stringify(old.prf));
+    check(pkg, "options without prf answer none", (await account.create({ options: options() })).prf === null);
+
+    for (const [name, status] of [["NotAllowedError", "cancelled"], ["InvalidStateError", "exists"], ["NotSupportedError", "unsupported"], ["ConstraintError", "unsupported"], ["SecurityError", "refused"]]) {
+      reply = (_, reject) => reject(new DOMException("The browser's words", name));
+      const ended = await account.create({ options: options() });
+      check(pkg, `${name} answers ${status}`, ended.status === status && ended.credential === null && ended.message === null && ended.failure?.code === name, JSON.stringify(ended));
+    }
+    reply = (_, reject) => reject(new DOMException("", "UnknownError"));
+    const unknown = await account.get({ options: options() });
+    check(pkg, "UnknownError keeps its name", unknown.status === "unknown" && unknown.failure?.code === "UnknownError");
+
+    // Some password managers answer with an object of their own.
+    answers({ getClientExtensionResults: () => ({}) });
+    const foreign = await codeOf(() => account.get({ options: options() }));
+    check(pkg, "a credential without JSON does not blame the options", foreign !== "resolved" && foreign !== "invalidArgument", foreign);
+
+    asked = null;
+    for (const wrong of ["", "null", "{}", options({ prf: { evalByCredential: { AQ: eval_ } } })]) {
+      check(pkg, `create refuses ${wrong.slice(0, 20) || "no text"}`, (await codeOf(() => account.create({ options: wrong }))) === "invalidArgument");
+    }
+    press.isActive = false;
+    check(pkg, "a request without a press opens nothing", (await codeOf(() => account.get({ options: options() }))) !== "resolved" && asked === null);
+    press.isActive = true;
+
+    reply = null;
+    const controller = new AbortController();
+    const held = messageOf(() => account.get({ options: options() }, controller.signal));
+    const second = codeOf(() => account.get({ options: options() }));
+    check(pkg, "a second request answers busy", await Promise.race([second, sleep(1_000)]) === "busy");
+    controller.abort();
+    check(pkg, "an abort ends a waiting request", await Promise.race([held, sleep(1_000)]) === "Cancelled");
+    const last = messageOf(() => account.create({ options: options() }));
+    account.destroy();
+    check(pkg, "destroy ends a waiting request", await Promise.race([last, sleep(1_000)]) === "Cancelled");
+
+    let ready;
+    const client = {
+      parseCreationOptionsFromJSON: () => ({}), parseRequestOptionsFromJSON: () => ({}),
+      getClientCapabilities: () => new Promise((resolve) => { ready = resolve; }),
+    };
+    const nearby = api({ ...view, PublicKeyCredential: client });
+    const now = { options: "{}", preferImmediatelyAvailableCredentials: true };
+    asked = null;
+    const early = await Promise.race([nearby.get(now), sleep(1_000)]);
+    check(pkg, "a press before the browser reports immediateGet does not wait", early?.status === "unsupported" && asked === null, JSON.stringify(early));
+    ready({ immediateGet: true });
+    await sleep(0);
+    answers(made());
+    const same = nearby.get(now);
+    check(pkg, "an immediate request leaves in the task of the press", asked?.uiMode === "immediate");
+    await same;
+
+    const bare = api({ navigator: view.navigator });
+    check(pkg, "isSupported follows the browser", (await account.isSupported()) === true && (await bare.isSupported()) === false);
+    check(pkg, "a browser without passkeys answers unsupported", (await bare.create({ options: options() })).status === "unsupported");
   },
 
   async "auth-session"() {

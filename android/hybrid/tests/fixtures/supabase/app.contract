@@ -1,17 +1,63 @@
-use openSession, signOut from "local/supabase"
+use openSession, renewSession, signOut, listNotes, updateNote, saveNotes, removeNote, Note from "local/supabase"
+use choosePhoto, uploadPhoto, listPhotos, photoUrl, removePhoto from "local/supabase"
+use summarizeNotes, describePhoto from "local/supabase"
+
+type Page = { visibilityState: string }
 
 component App:
+  resource page = exactPage() as shape Page
   state login: string? = none
   state status = "Opening"
+  state editing = ""
+  state draft = ""
+  state deleting: Note? = none
+  state removed: Note? = none
+  state photo = ""
+  state renewed: string[100] = []
+  derive user = login ?? ""
+  resource notes = listNotes(login=user) when user != "" as shape Note[] else empty()
+  resource photos = listPhotos(login=user) when user != "" as shape string[] else empty()
+  resource addresses = photoUrl(login=user, photo=name) for name in photos as shape string
   mutation opened as shape string then ready
     on failed(e):
       status = "Could not open the session"
-  mutation sent as shape bool then saved
+  mutation sent as shape bool refreshes notes then saved
     on failed(e):
       status = "Write unconfirmed. Check the table before retrying."
+  mutation updated as shape bool refreshes notes then edited
+    on failed(e):
+      status = "Could not save the note. Try again."
+  mutation deleted as shape bool refreshes notes then dropped
+    on failed(e):
+      status = "Could not delete the note. Try again."
+  mutation restored as shape bool refreshes notes then putBack
+    on failed(e):
+      status = "Could not put the note back. Try again."
+  mutation chosen as shape string then picked
+    on failed(e):
+      status = "Choose a JPEG, PNG, WebP or HEIC photo of at most 10 MB."
+  mutation uploaded as shape bool refreshes photos then stored
+    on failed(e):
+      status = "Could not upload the photo. Try again."
+  mutation erased as shape bool refreshes photos then photoRemoved
+    on failed(e):
+      status = "Could not remove the photo. Try again."
+  mutation answer as shape string then answered
+    on failed(e):
+      status = "The function did not answer. Try again."
+  mutation checked as shape bool
   mutation ended as shape bool then cleared
     on failed(e):
       status = "Could not confirm sign-out"
+  derive busy = pending(sent) || pending(updated) || pending(deleted) || pending(restored) || pending(chosen) || pending(uploaded) || pending(erased) || pending(answer)
+  derive active = user != "" && page.visibilityState == "visible"
+  task foreground when page.visibilityState == "visible":
+    after(1, renew)
+  task periodic when active key=user:
+    every(30000, renew)
+  action renew:
+    if active && !pending(checked) && !pending(ended):
+      send checked = renewSession(login=user)
   task start mount:
     after(1, restore)
   action restore:
@@ -23,22 +69,121 @@ component App:
     status = opened == some("") ? "Signed out" : "Ready"
   action push:
     status = "Sending"
-    send sent = sendBatch(login ?? "")
+    send sent = sendBatch(user)
   action saved:
     status = "Sent two notes"
+  action edit(note: Note):
+    editing = note.id
+    draft = note.body
+  action type(value: string):
+    draft = value
+  action save(id: string):
+    send updated = updateNote(login=user, note=Note(id=id, body=draft))
+  action edited:
+    editing = ""
+    status = (updated ?? false) ? "Saved" : "That note is gone"
+  action drop(note: Note):
+    deleting = some(note)
+    send deleted = removeNote(login=user, id=note.id)
+  action dropped:
+    removed = (deleted ?? false) ? deleting : removed
+    status = (deleted ?? false) ? "Deleted" : "That note is gone"
+  action undo:
+    match removed:
+      some(note):
+        send restored = saveNotes(login=user, notes=[note])
+      none:
+        status = "Nothing to put back"
+  action putBack:
+    removed = none
+    status = "Put the note back"
+  action choose:
+    send chosen = choosePhoto()
+  action picked:
+    let name = chosen ?? ""
+    photo = name == "" ? photo : name
+    status = name == "" ? "No photo chosen" : "Photo ready to upload"
+  action upload:
+    status = "Uploading"
+    send uploaded = uploadPhoto(login=user, photo=photo)
+  action stored:
+    photo = ""
+    status = "Uploaded"
+  action erase(name: string):
+    send erased = removePhoto(login=user, photo=name)
+  action photoRemoved:
+    status = (erased ?? false) ? "Removed the photo" : "That photo is gone"
+  // An address ends after an hour. Ask for others, once until the photo has loaded again.
+  action expired(name: string, message: string):
+    if !renewed.includes(name):
+      renewed = renewed.concat([name]).slice(-100)
+      refresh addresses
+  action loaded(name: string):
+    renewed = renewed.filter(n => n != name)
+  action summarize:
+    status = "Asking"
+    send answer = summarizeNotes(login=user)
+  action describe(name: string):
+    status = "Asking"
+    send answer = describePhoto(login=user, photo=name)
+  action answered:
+    status = answer ?? ""
   action leave:
-    send ended = signOut(login=login ?? "")
+    send ended = signOut(login=user)
   action cleared:
     login = some("")
+    renewed = []
+    editing = ""
+    removed = none
+    photo = ""
     status = (ended ?? false) ? "Signed out" : "Signed out locally"
   view:
-    column padding=24 gap=12:
-      text status testId="status"
-      if !pending(opened) && !pending(sent) && !pending(ended):
+    column height="100%" box-sizing="border-box" padding=24 gap=12:
+      text status role="status" testId="status"
+      if active && failed(checked):
+        text "Could not renew the session. Retrying." testId="renewal-failed"
+      if !pending(opened) && !pending(ended):
         if login == some(""):
           button "Start a new guest session" press=startAgain testId="start"
         elif login != none:
-          button "Send two notes" press=push testId="send"
-          button "Sign out" press=leave testId="leave"
+          row gap=12 flex-wrap="wrap":
+            button "Send two notes" press=push disabled=busy testId="send"
+            button "Summarize" press=summarize disabled=busy testId="summarize"
+            if removed != none:
+              button "Undo delete" press=undo disabled=busy testId="undo"
+            button "Choose a photo" press=choose disabled=busy testId="choose"
+            if photo != "":
+              button "Upload the photo" press=upload disabled=busy testId="upload"
+            button "Sign out" press=leave disabled=busy testId="leave"
+          scroll flex=1 min-height=0 testId="list":
+            column gap=12:
+              if failed(notes):
+                text "Could not load the notes" testId="notes-failed"
+              for note in notes key=note.id:
+                row gap=12 align-items="center":
+                  if editing == note.id:
+                    input value=draft
+                      input=type
+                      maxlength=2048
+                      aria-label="Note"
+                      flex=1
+                      testId="draft"
+                    button "Save" press=save(note.id) disabled=(busy || draft == "") testId="save"
+                  else:
+                    text note.body flex=1 testId=`note-${note.id}`
+                    button "Edit" press=edit(note) disabled=busy testId=`edit-${note.id}`
+                    button "Delete" press=drop(note) disabled=busy testId=`delete-${note.id}`
+              if failed(photos):
+                text "Could not load the photos" testId="photos-failed"
+              for name, i in photos key=name:
+                row gap=12 align-items="center":
+                  match addresses.at(i):
+                    some(address):
+                      image address width=64 height=64 object-fit="cover" alt="Photo" load=loaded(name) error=expired(name) testId=`image-${name}`
+                    none:
+                      box width=64 height=64
+                  text `Photo ${name.slice(0, 8)}` flex=1 testId=`photo-${name}`
+                  button "Describe" press=describe(name) disabled=busy testId=`describe-${name}`
+                  button "Remove" press=erase(name) disabled=busy testId=`remove-${name}`
         elif failed(opened):
           button "Reopen" press=restore testId="reopen"

@@ -1,0 +1,67 @@
+type Item = { id: string, name: string }
+
+routes nav:
+  home "/":
+    info "/info" modal detents="large"
+component App:
+  state items = [Item(id="1", name="Alpha")]
+  state word = "First"
+  action change:
+    word = word == "First" ? "Second" : "Third"
+  action route:
+    nav = push(nav, path("info"))
+  state log = ""
+  state contact = 0
+  state moved = false
+  action start(e: PointerEvent):
+    log = log + (e.isPrimary && e.pointerType == "touch" && e.buttons == 1 && e.pointerId != contact && e.clientY >= e.offsetY && e.offsetX > 0 ? "D" : "?")
+    contact = e.pointerId
+    moved = false
+  action move(e: PointerEvent):
+    moved = e.pointerId == contact && e.pressure > 0
+  action end(tag: string, e: PointerEvent):
+    log = log + (e.buttons == 0 && e.pressure == 0 && e.pointerId == contact ? tag : "?")
+  action tap:
+    log = log + "P"
+  action onDown:
+    log = log + "D"
+  action onMove:
+    moved = true
+  action onUp:
+    log = log + "U"
+  action onCancel:
+    log = log + "C"
+  action pickFile:
+    log = log + "P"
+  action dismiss:
+    close("detail")
+  action interrupt:
+    showModal("detail")
+  view:
+    main width="100%" height="100%" navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "info":
+          column navigationKey=`${e.id}` navigationPresentation="modal" position="absolute" inset=0:
+            text ("Route " + log)
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 padding-top=80:
+            text ("Events " + log)
+            text (moved ? "Moved" : "Still")
+            scroll flex=1 min-height=0:
+              button "Talk" pointerdown=start pointerup=end("U") pointercancel=end("C") press=tap height=100 width="100%"
+              button "Draw" touch-action="none" pointerdown=start pointermove=move pointerup=end("U") pointercancel=end("C") height=180 width="100%"
+              button "Interrupt" touch-action="none" pointerdown=interrupt pointercancel=endSheet press=tap height=48
+              text word opacity=0.8 pointerdown=change height=44
+              box height=50 width="100%" pointerdown=start pointerup=end("U"):
+                text "Fallback"
+              button "Route" pointerdown=route pointercancel=endSheet press=tap height=48
+              for item in items key=item.id:
+                row height=30 align-items="center":
+                  button press=pickFile height="100%" flex=1 pointerdown=onDown pointermove=onMove pointerup=onUp pointercancel=onCancel:
+                    text item.name
+              box height=1600
+            dialog id="detail" aria-label="Detail" height=300:
+              text ("Sheet " + log)
+              button "Dismiss" press=dismiss
+  action endSheet:
+    log = log + "S"

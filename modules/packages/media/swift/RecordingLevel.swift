@@ -2,7 +2,7 @@ import AVFoundation
 import ExactModules
 
 @MainActor
-final class MeteredExactMediaModule: ExactMediaModule {
+class MeteredExactMediaModule: ExactMediaModule {
   private var readers: [UUID: AsyncStream<Double>.Continuation] = [:]
   private var sampling: Task<Void, Never>?
   private var generation = 0

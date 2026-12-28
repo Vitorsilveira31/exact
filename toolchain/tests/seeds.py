@@ -34,7 +34,7 @@ def main():
     source = scratch / "src"
     source.mkdir(parents=True, exist_ok=True)
     # By content and without the source's times: a file that differs is new to the build.
-    copied = run("rsync", "-rlpc", "--delete", "--exclude", "/target", "--exclude", "/.git", "--exclude", "/node_modules", f"{ROOT}/", f"{source}/")
+    copied = run("rsync", "-rlpc", "--delete", "--exclude", "target/", "--exclude", "/.git", "--exclude", "/node_modules", f"{ROOT}/", f"{source}/")
     assert copied.returncode == 0, copied.stderr
     def profile(patch):
         selected = header(patch, "profile") or "debug"

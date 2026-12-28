@@ -1,20 +1,24 @@
 #![forbid(unsafe_code)]
 
-//! Native authorization code sign-in with S256 PKCE and typed credential storage.
+//! Native sign-in, with an authorization code and S256 PKCE or with a password grant, and
+//! typed credential storage.
 
 mod config;
 mod error;
 mod session;
 mod transport;
 
-pub use config::{callback_scheme, parse_endpoint, AuthConfig};
+pub use config::{callback_scheme, parse_endpoint, AuthConfig, BodyFormat, Grant, TokenRequest};
 pub use error::{AuthError, AuthOutcome};
 pub use session::committed_revision;
 pub use session::{
-    AccountSnapshot, AccountState, AuthSessionController, LoginStep, PendingAuthRequest,
+    AccountSnapshot, AccountState, AuthSessionController, Credentials, LoginStep,
+    PendingAuthRequest,
 };
 pub use session::{Commit, Prepared, Refresh, RefreshCompletion, RefreshRequest, Refreshed};
-pub use transport::{HttpsTokenTransport, LoopbackHttpTransport, TokenResponse, TokenTransport};
+pub use transport::{
+    HttpsTokenTransport, LoopbackHttpTransport, ServiceTransport, TokenResponse, TokenTransport,
+};
 
 use sha2::{Digest, Sha256};
 

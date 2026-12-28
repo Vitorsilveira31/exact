@@ -97,6 +97,40 @@ fn catalogue_refuses_resolution_overrides_in_cargo_files() {
     assert_eq!(inherited(None), None);
 }
 
+#[cfg(unix)]
+#[test]
+fn crates_of_a_linked_registry_need_no_key_of_their_own() {
+    use std::os::unix::fs::symlink;
+    let directory = fixture_directory("catalogue-linked-registry");
+    let _cleanup = prebuilt::Building(directory.clone());
+    let (disk, home) = (directory.join("disk"), directory.join("home"));
+    fs::create_dir_all(disk.join("src/crate")).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    fs::write(disk.join("src/crate/lib.rs"), "").unwrap();
+    fs::write(directory.join("own.rs"), "").unwrap();
+    symlink(&disk, home.join("registry")).unwrap();
+    symlink(directory.join("own.rs"), disk.join("src/crate/out.rs")).unwrap();
+    symlink(disk.join("src/crate/lib.rs"), directory.join("in.rs")).unwrap();
+    let registry = Exempt::new(home.join("registry/src")).unwrap();
+    assert!(registry.holds(&home.join("registry/src/crate/lib.rs")));
+    assert!(registry.holds(&disk.canonicalize().unwrap().join("src/crate/lib.rs")));
+    // A link can change its target, so the key has to name a file that is reached through one.
+    assert!(!registry.holds(&home.join("registry/src/crate/out.rs")));
+    assert!(!registry.holds(&directory.join("in.rs")));
+
+    fs::create_dir_all(disk.join("src/crate/inner")).unwrap();
+    symlink(&home, disk.join("src/crate/away")).unwrap();
+    let check = |path: &str| {
+        let path = home.join("registry/src/crate").join(path);
+        audit::check_path(&path, &directory.join("build"), &|path| {
+            registry.holds(path)
+        })
+    };
+    check("inner/../lib.rs").unwrap();
+    let refused = check("away/../lib.rs").unwrap_err().to_string();
+    assert!(refused.contains("unresolved input"), "{refused}");
+}
+
 #[test]
 fn root_manifest_input_excludes_only_workspace_member_lists() {
     let text = fs::read_to_string(root().join("Cargo.toml")).unwrap();

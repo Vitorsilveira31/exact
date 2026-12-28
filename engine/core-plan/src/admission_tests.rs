@@ -1,7 +1,10 @@
 use super::*;
+
+#[path = "admission_tests/scan.rs"]
+mod scan;
 use exact_plan::asm::Asm;
 use exact_plan::builder::PlanBuilder;
-use exact_plan::{BindingKind, BindingsId, BindingsRow, NodesId, TypeKind};
+use exact_plan::{BindingKind, BindingsId, BindingsRow, EventKind, NodesId, TypeKind};
 use exact_schema::{NodeType, PropId, StyleId};
 
 #[test]
@@ -12,448 +15,6 @@ fn the_uikit_viewport_follows_the_presenter_even_with_shared_web_metrics() {
     assert!(AdmissionHost::Portable.uikit_viewport(ios));
     assert!(!AdmissionHost::Portable.uikit_viewport(web));
     assert!(!AdmissionHost::AppKit.uikit_viewport(ios));
-}
-
-#[test]
-fn tier2_and_progress_scan_only_the_binding_body() {
-    let mut plan = contract::compile(
-        r#"component App:
-  state expanded = true
-  derive alignment = expanded ? "justify" : "left"
-  derive amount = (expanded ? some("0.5") : none) ?? "0"
-  view:
-    column:
-      text "Status" text-align=alignment
-      progress value=amount
-"#,
-    )
-    .unwrap();
-    let classify = |p: &Plan| {
-        let missing = DYNAMIC.admit(p).unwrap().missing;
-        (
-            needs_tier2_text(p),
-            missing.contains_key("layout.control-metrics"),
-        )
-    };
-    let mut direct = plan.clone();
-    for b in direct.bindings.to_mut() {
-        if let Some(id) = crate::direct(&plan.code_at(b.expr), Opcode::LoadDerive) {
-            b.expr = plan.derives[id as usize].body;
-        }
-    }
-    assert_eq!(classify(&direct), (true, true));
-    for unsettled in [false, true] {
-        for row in &mut plan.derives {
-            row.unsettled = unsettled;
-        }
-        assert_eq!(classify(&plan), (false, false), "unsettled {unsettled}");
-    }
-}
-
-#[test]
-fn indexed_repeated_bindings_keep_exact_counts_sites_and_fail_closed_verdicts() {
-    let seed = hello();
-    let style = |id: StyleId, expr: Code, written: bool| BindingsRow {
-        kind: BindingKind::Style,
-        id: id as u16,
-        written,
-        expr,
-    };
-    let prop = |id: PropId, expr: Code| BindingsRow {
-        kind: BindingKind::Prop,
-        id: id as u16,
-        written: true,
-        expr,
-    };
-
-    // Build >4096 bindings so Plan::decode indexes p.bindings (Storage::Indexed).
-    let build_indexed = |extra_invalid: Option<&str>| -> (Plan, Plan) {
-        let mut b = PlanBuilder::new(seed.kernel_schema_digest, seed.compiler_identity);
-        let pad_code = b.constant(&Value::str("8px"));
-        let bg_code = b.constant(&Value::str("#112233"));
-        let bad_safe = b.constant(&Value::str("not-an-edge"));
-        let bad_bg_img = b.constant(&Value::str("linear-gradient(#000, #fff)"));
-        let bad_rev = b.constant(&Value::str("row-reverse"));
-        let text_code = b.constant(&Value::str("hello"));
-
-        let root = b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
-        let pair = [
-            style(StyleId::PaddingLeft, pad_code, true),
-            style(StyleId::BackgroundColor, bg_code, false),
-        ];
-        for i in 0..2200 {
-            b.node(
-                NodeType::View as u8,
-                Some(root),
-                None,
-                i as u32,
-                &pair,
-                &[],
-                None,
-            );
-        }
-        match extra_invalid {
-            Some("safe_area") => {
-                let row = [style(StyleId::SafeArea, bad_safe, true)];
-                for i in 0..3 {
-                    b.node(
-                        NodeType::View as u8,
-                        Some(root),
-                        None,
-                        2200 + i,
-                        &row,
-                        &[],
-                        None,
-                    );
-                }
-            }
-            Some("bg_image_on_text") => {
-                let rows = [
-                    prop(PropId::Text, text_code),
-                    style(StyleId::BackgroundImage, bad_bg_img, true),
-                ];
-                for i in 0..2 {
-                    b.node(
-                        NodeType::Text as u8,
-                        Some(root),
-                        None,
-                        2200 + i,
-                        &rows,
-                        &[],
-                        None,
-                    );
-                }
-            }
-            Some("reverse_scroll") => {
-                let row = [style(StyleId::FlexDirection, bad_rev, true)];
-                for i in 0..2 {
-                    b.node(
-                        NodeType::ScrollView as u8,
-                        Some(root),
-                        None,
-                        2200 + i,
-                        &row,
-                        &[],
-                        None,
-                    );
-                }
-            }
-            Some("bad_overflow_x") => {
-                let t_num = b.primitive(TypeKind::Number);
-                let init = b.constant(&Value::Number(0.0));
-                let s = b.slot("x", t_num, init);
-                let mut asm = Asm::new();
-                asm.load_slot(s);
-                let expr = b.code(asm);
-                let row = [style(StyleId::OverflowX, expr, true)];
-                for i in 0..2 {
-                    b.node(
-                        NodeType::View as u8,
-                        Some(root),
-                        None,
-                        2200 + i,
-                        &row,
-                        &[],
-                        None,
-                    );
-                }
-            }
-            _ => {}
-        }
-        let owned = b.finish().unwrap();
-        let bytes = owned.encode();
-        let indexed = Plan::decode(&bytes).unwrap();
-        assert!(indexed.bindings.fact_slots().0 < indexed.bindings.len());
-        (owned, indexed)
-    };
-
-    // 1. Positive parity between Storage::Owned and Storage::Indexed.
-    let (owned, indexed) = build_indexed(None);
-    let a_owned = DYNAMIC.admit(&owned).unwrap();
-    let a_indexed = DYNAMIC.admit(&indexed).unwrap();
-    assert!(a_indexed.missing.is_empty(), "{:?}", a_indexed.missing);
-    assert_eq!(a_owned.used, a_indexed.used);
-    assert_eq!(a_owned.missing, a_indexed.missing);
-    assert_eq!(a_indexed.used["style.padding_left"], 2200);
-    assert_eq!(a_indexed.used["style-binding.implied"], 2200);
-
-    // 2. Repeated invalid SafeArea value reports every wire BindingsId and exact count.
-    let (owned, indexed) = build_indexed(Some("safe_area"));
-    let mut owned_sites = Vec::new();
-    let mut indexed_sites = Vec::new();
-    let a_owned = DYNAMIC
-        .admit_with_sites(&owned, |s, k| {
-            if k == "value.style.safe_area" {
-                owned_sites.push(s);
-            }
-        })
-        .unwrap();
-    let a_indexed = DYNAMIC
-        .admit_with_sites(&indexed, |s, k| {
-            if k == "value.style.safe_area" {
-                indexed_sites.push(s);
-            }
-        })
-        .unwrap();
-    assert_eq!(a_indexed.missing.get("value.style.safe_area"), Some(&6));
-    assert_eq!(a_owned.missing, a_indexed.missing);
-    assert_eq!(owned_sites.len(), 6);
-    assert_eq!(owned_sites, indexed_sites);
-    let distinct_ids: BTreeSet<_> = indexed_sites
-        .iter()
-        .filter_map(|s| match *s {
-            AdmissionSite::Binding(BindingsId(id)) => Some(id),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(distinct_ids.len(), 3);
-
-    // 3. Repeated node-specific refusals (BackgroundImage on Text, row-reverse on ScrollView).
-    let (owned, indexed) = build_indexed(Some("bg_image_on_text"));
-    let mut sites = Vec::new();
-    let a_owned = DYNAMIC
-        .admit_on(AdmissionHost::AppKit, &owned, |_, _| {})
-        .unwrap();
-    let a_indexed = DYNAMIC
-        .admit_on(AdmissionHost::AppKit, &indexed, |s, k| {
-            if k == "value.style.background_image" {
-                sites.push(s);
-            }
-        })
-        .unwrap();
-    assert_eq!(
-        a_indexed.missing.get("value.style.background_image"),
-        Some(&2)
-    );
-    assert_eq!(a_owned.missing, a_indexed.missing);
-    assert_eq!(sites.len(), 2);
-    assert!(sites
-        .iter()
-        .all(|s| matches!(s, AdmissionSite::NodeBinding(NodesId(_), BindingsId(_)))));
-
-    let (owned, indexed) = build_indexed(Some("reverse_scroll"));
-    let a_owned = DYNAMIC.admit(&owned).unwrap();
-    let a_indexed = DYNAMIC.admit(&indexed).unwrap();
-    assert_eq!(a_indexed.missing.get("layout.reverse-scroll"), Some(&2));
-    assert_eq!(a_owned.missing, a_indexed.missing);
-
-    // 4. Repeated invalid computed OverflowX reports refused_axes per wire BindingsId.
-    let (owned, indexed) = build_indexed(Some("bad_overflow_x"));
-    let a_owned = DYNAMIC.admit(&owned).unwrap();
-    let a_indexed = DYNAMIC.admit(&indexed).unwrap();
-    assert_eq!(a_indexed.missing.get("style-binding.computed"), Some(&2));
-    assert_eq!(a_owned.missing, a_indexed.missing);
-
-    // 5. Repeated unlinked product body charges every reference in evaluator.body-unlinked.
-    let mut b = PlanBuilder::new(seed.kernel_schema_digest, seed.compiler_identity);
-    let t_str = b.primitive(TypeKind::String);
-    let init = b.constant(&Value::str("hi"));
-    let s = b.slot("label", t_str, init);
-    let mut asm = Asm::new();
-    asm.load_slot(s);
-    let load_label = b.code(asm);
-    let root = b.node(NodeType::View as u8, None, None, 0, &[], &[], None);
-    let row = [prop(PropId::Text, load_label)];
-    for i in 0..10 {
-        b.node(NodeType::Text as u8, Some(root), None, i, &row, &[], None);
-    }
-    let stateful = b.finish().unwrap();
-    let a = without_load_slot().admit(&stateful).unwrap();
-    assert_eq!(a.missing.get("evaluator.body-unlinked"), Some(&10));
-}
-
-fn without_load_slot() -> Links {
-    const PROD: Product = Product {
-        flex: true,
-        grid: true,
-        buttons: true,
-        bound_edges: &[],
-    };
-    fn admit_without_load_slot(code: &[u8]) -> bool {
-        code.first() != Some(&(Opcode::LoadSlot as u8))
-    }
-    fn reject_load_slot(code: &[u8]) -> Result<Vec<exact_core_eval::Step>, String> {
-        if admit_without_load_slot(code) {
-            exact_core_eval::lower(code)
-        } else {
-            Err("unlinked".into())
-        }
-    }
-    Links {
-        product: Some(&PROD),
-        body: Bodies {
-            admits: Some(admit_without_load_slot),
-            lower: reject_load_slot,
-        },
-        ..DYNAMIC
-    }
-}
-
-#[test]
-fn dormant_tab_checks_shared_styles_once_and_keeps_each_refusal() {
-    use std::cell::Cell;
-    thread_local! {
-        static BINDS: Cell<usize> = const { Cell::new(0) };
-    }
-    let mut plan = contract::compile(
-        r#"routes nav:
-  tab home "/"
-  tab archive "/archive"
-  notfound
-component App:
-  state wide = false
-  view:
-    column:
-      text "Ready"
-      if nav.tab == "archive":
-        text "Archived" width=(wide ? 100 : 20)
-"#,
-    )
-    .unwrap();
-    let mut node = plan.nodes.iter().last().unwrap();
-    assert!(node.arm.is_some());
-    let row = node
-        .bindings
-        .iter()
-        .map(|id| plan.binding(id))
-        .find(|b| b.is_style(StyleId::Width))
-        .unwrap();
-    const STYLES: StyleUnit = StyleUnit {
-        bind: Some(|p, b, parse, at| {
-            BINDS.set(BINDS.get() + 1);
-            bind_painted_style(p, b, parse, at)
-        }),
-        ..*DYNAMIC.styles.unwrap()
-    };
-    let links = Links {
-        styles: Some(&STYLES),
-        ..DYNAMIC
-    };
-    for _ in 0..128 {
-        node.order += 1;
-        node.bindings.start = plan.bindings.len() as u32;
-        node.bindings.len = 1;
-        plan.bindings.to_mut().push(row);
-        plan.nodes.to_mut().push(node);
-    }
-    BINDS.set(0);
-    let report = links.admit(&plan).unwrap();
-    assert!(report.missing.is_empty(), "{:?}", report.missing);
-    assert_eq!(report.used["style.width"], 129);
-    assert_eq!(BINDS.get(), 1);
-
-    let unlinked = without_load_slot().admit(&plan).unwrap();
-    // The guard and all 129 widths read a slot.
-    assert_eq!(
-        unlinked.missing,
-        Counts::from([("evaluator.body-unlinked".into(), 130)])
-    );
-
-    let id = plan.bindings.len() - 1;
-    plan.bindings.to_mut()[id].id = StyleId::Display as u16;
-    let report = links.admit(&plan).unwrap();
-    assert_eq!(
-        report.missing,
-        Counts::from([
-            ("regions.style-binding.computed".into(), 1),
-            ("style-binding.computed".into(), 1),
-        ])
-    );
-
-    plan.bindings.to_mut()[id] = row;
-    let mut body = plan.code_at(row.expr).to_vec();
-    body[1..5].copy_from_slice(&u32::MAX.to_le_bytes());
-    plan.bindings.to_mut()[id].expr.offset = plan.code_len() as u32;
-    plan.code_mut().extend(body);
-    let operand = plan.validate().unwrap_err();
-    assert_eq!(
-        links.admit(&plan).unwrap_err(),
-        format!("invalid format-7 plan: {operand}")
-    );
-}
-
-#[test]
-fn a_product_checks_each_nonempty_range_once_and_counts_every_reference() {
-    use exact_plan::ArgsRow;
-    thread_local! {
-        static CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    }
-    let mut plan = contract::compile(include_str!(
-        "../../core-link/tests/fixtures/state.contract"
-    ))
-    .unwrap();
-    let offset = plan.code.len() as u32;
-    plan.code.to_mut().extend([Opcode::Return as u8; 2]);
-    let short = Code { offset, len: 1 };
-    let long = Code { offset, len: 2 };
-    let other = Code {
-        offset: offset + 1,
-        len: 1,
-    };
-    plan.args = [short, long, other, short, long]
-        .map(|expr| ArgsRow { expr })
-        .to_vec();
-    let mut ranges = BTreeSet::new();
-    plan.each_code(&mut |c| {
-        if c.len != 0 {
-            ranges.insert((c.offset, c.len));
-        }
-    });
-    let product = Links {
-        body: Bodies {
-            admits: Some(|wire| {
-                assert!(!wire.is_empty());
-                CHECKS.set(CHECKS.get() + 1);
-                wire != [Opcode::Return as u8; 2]
-            }),
-            lower: |_| panic!("inspection must not lower steps"),
-        },
-        product: Some(&Product {
-            flex: false,
-            grid: false,
-            buttons: false,
-            bound_edges: &[],
-        }),
-        ..DYNAMIC
-    };
-    let dynamic = DYNAMIC.admit(&plan).unwrap();
-    CHECKS.set(0);
-    let report = product.admit(&plan).unwrap();
-    assert_eq!(CHECKS.get(), ranges.len());
-    assert_eq!(report.used["opcode.Return"], dynamic.used["opcode.Return"]);
-    assert_eq!(
-        report.missing,
-        Counts::from([("evaluator.body-unlinked".into(), 2)])
-    );
-}
-
-#[test]
-fn property_words_are_required_for_each_binding_that_reads_them() {
-    let missing = |node: &str| {
-        let plan = contract::compile(&format!("component App:\n  view:\n    {node}\n")).unwrap();
-        DYNAMIC
-            .admit_linked::<true, { DYNAMIC.selection() & !PROPERTY_WORDS }>(&plan)
-            .unwrap()
-            .missing
-            .get("property-words.unlinked")
-            .copied()
-            .unwrap_or(0)
-    };
-    let button = r#"button "OK""#;
-    let dialog = r#"dialog id="sheet""#;
-    for (node, attribute, required) in [
-        (button, r#"-exact-control-size="small""#, true),
-        ("view", r#"-exact-press-haptic="none""#, true),
-        (dialog, r#"navigationDetent="medium""#, !cfg!(exact_native)),
-        (dialog, r#"navigationGrabber="hidden""#, !cfg!(exact_native)),
-        ("view", "width=44", false),
-    ] {
-        assert_eq!(
-            missing(&format!("{node} {attribute}")),
-            missing(node) + usize::from(required),
-            "{attribute}"
-        );
-    }
 }
 
 #[test]
@@ -511,6 +72,11 @@ fn adaptive_panel_reserves_detents_for_the_uikit_sheet() {
     };
     use AdmissionHost::*;
     for mode in ["manual", "auto"] {
+        let automatic = plan(mode, r#"navigationDetent="auto""#, "");
+        assert!(supports(&automatic, UIKit));
+        for host in [AppKit, Gtk, AndroidCanvas] {
+            assert!(!supports(&automatic, host));
+        }
         let p = plan(mode, r#"navigationDetent="medium large""#, "");
         assert!(supports(&p, UIKit));
         assert_eq!(supports(&p, Portable), !cfg!(exact_native));
@@ -677,6 +243,61 @@ fn an_action_that_nothing_calls_links_no_haptics() {
     }
 }
 
+/// LLP 1263.004 D13: Android has no swipe groups, and reveals Delete for a row and a card.
+#[test]
+fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
+    let scroll = "scroll height=60 swipeContent=\"row\" swipeTrailing=SwipeActions(ids=[\"go\"], allowsFullSwipe=true) overflow-x=\"scroll\" overflow-y=\"hidden\" scroll-snap-type=\"x mandatory\":\n        row id=\"row\" width=\"100%\" scroll-snap-align=\"start\":\n          text \"Row\"\n        button \"Go\" id=\"go\" press=go width=80";
+    for (view, refused) in [
+        ("column delete=go:\n        text \"Card\"", None),
+        (
+            "list:\n        row delete=go:\n          text \"Row\"",
+            None,
+        ),
+        (scroll, Some(1)),
+    ] {
+        let source = format!(
+            "component App:\n  state count = 0\n  action go:\n    count = count + 1\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let missing = |host| {
+            let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+            report.missing.get("value.SwipeActions").copied()
+        };
+        assert_eq!(missing(AdmissionHost::AndroidCanvas), refused, "{view}");
+        assert_eq!(missing(AdmissionHost::UIKit), None, "{view}");
+    }
+}
+
+/// LLP 1263.004 D14: Android, iOS and macOS report a row's swipe. Android reports nothing else as `toggle`.
+#[test]
+fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
+    use AdmissionHost::*;
+    let row = "column delete=go toggle=changed:\n        text \"Card\"";
+    let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
+    for (view, host, refused) in [
+        (row, AndroidCanvas, None),
+        (row, UIKit, None),
+        (row, AppKit, None),
+        (row, Gtk, Some("handlers.event.toggle")),
+        (popover, AndroidCanvas, Some("handlers.toggle-target")),
+        (popover, UIKit, Some("handlers.toggle-target")),
+        (popover, Gtk, Some("handlers.event.toggle")),
+    ] {
+        let source = format!(
+            "component App:\n  state shown = false\n  action go:\n    shown = false\n  action changed(e: ToggleEvent):\n    shown = e.newState == \"open\"\n  view:\n    column width=390 height=600:\n      {view}\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(presentation::has_swipe_toggles(&plan), view == row);
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        let named = report.missing.keys().filter(|k| k.contains("toggle"));
+        assert_eq!(
+            named.map(String::as_str).collect::<Vec<_>>(),
+            refused.into_iter().collect::<Vec<_>>(),
+            "{view}"
+        );
+    }
+}
+
 #[test]
 fn android_open_url_and_share_need_the_command_drain() {
     let compile = |command: &str| {
@@ -713,10 +334,10 @@ fn android_open_url_and_share_need_the_command_drain() {
 }
 
 #[test]
-fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
+fn hosts_that_scroll_a_box_and_read_scrollers_and_ranges() {
     let missing = |host, line: &str| {
         let plan = contract::compile(&format!(
-            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n"
+            "component App:\n  state read = false\n  action go:\n    {line}\n  view:\n    scroll id=\"feed\" height=200:\n      button \"Go\" press=go\n      input id=\"docs\" type=\"file\" display=\"none\" aria-label=\"Documents\"\n"
         ))
         .unwrap();
         let mut links = DYNAMIC;
@@ -730,16 +351,26 @@ fn native_hosts_refuse_to_scroll_the_page_and_to_read_a_scroller() {
         AdmissionHost::Gtk,
         AdmissionHost::Portable,
     ] {
-        let page = missing(host, "scrollBy(0, 200)");
-        assert!(page.contains_key("command.scrollBy.page"), "{page:?}");
-        let read = missing(host, "read = scrollMetrics(\"feed\") == none");
-        assert!(
-            read.keys().any(|key| key.contains("scrollMetrics")),
-            "{read:?}"
-        );
-        let boxed = missing(host, "scrollBy(\"feed\", 0, 200)");
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        assert_eq!(boxed.contains_key("command.scrollBy"), !apple, "{boxed:?}");
+        let page = matches!(host, AdmissionHost::Gtk | AdmissionHost::AndroidCanvas);
+        for (key, call) in [
+            ("command.scrollBy", "scrollBy(\"feed\", 0, 200)"),
+            ("command.scrollBy.page", "scrollBy(0, 200)"),
+            ("stdlib.scrollMetrics", "let m = scrollMetrics(\"feed\")"),
+            ("stdlib.rangeFrame", "let r = rangeFrame(\"feed\", 0, 1)"),
+            ("command.showPicker", "showPicker(\"docs\")"),
+        ] {
+            let missing = missing(host, call);
+            let reads = match key {
+                "stdlib.rangeFrame" => apple || host == AdmissionHost::Gtk,
+                "command.scrollBy.page" => page,
+                "command.showPicker" => {
+                    matches!(host, AdmissionHost::UIKit | AdmissionHost::Gtk)
+                }
+                _ => apple || page,
+            };
+            assert_eq!(missing.contains_key(key), !reads, "{missing:?}");
+        }
     }
 }
 
@@ -764,7 +395,7 @@ fn orientationlock_requires_its_own_consumer_and_a_wired_host() {
             let admission = links.admit_on(host, &plan, |_, _| {}).unwrap();
             let allowed = linked
                 && support::ORIENTATION_ROWS
-                && matches!(host, AdmissionHost::UIKit | AdmissionHost::Portable);
+                && !matches!(host, AdmissionHost::AppKit | AdmissionHost::Gtk);
             assert_eq!(
                 admission.missing.contains_key("prop.orientationlock"),
                 !allowed,
@@ -957,6 +588,66 @@ fn android_pan_needs_one_drag_owner() {
     }
 }
 
+#[test]
+fn every_host_admits_a_swipe_that_cancels_a_press_at_its_knee() {
+    use AdmissionHost::*;
+    let source = r#"component App:
+  state n = 0
+  action more:
+    n = n + 1
+  view:
+    column gesture="swipe(both, cancel-press=knee)" swiperight=more:
+      button "More" press=more
+"#;
+    let plan = contract::compile(source).unwrap();
+    for host in [Gtk, AndroidCanvas, AndroidHybrid, UIKit, AppKit, Portable] {
+        let gaps = DYNAMIC.admit_on(host, &plan, |_, _| ()).unwrap();
+        let gesture = |key: &&String| key.starts_with("prop.gesture");
+        assert_eq!(gaps.missing.keys().find(gesture), None, "{}", host as u8);
+    }
+}
+
+#[test]
+fn only_a_host_that_plays_a_swipe_cue_takes_the_choice() {
+    use AdmissionHost::*;
+    let both = r#""swipe(both, haptic=both)""#;
+    let none = r#""swipe(both, haptic = none , knee=64)""#;
+    let bound = r#"(n > 1 ? "swipe(both, haptic=both)" : "swipe(both, haptic=none)")"#;
+    let quiet = r#"(n > 1 ? "swipe(both, haptic=none)" : "swipe(both)")"#;
+    let cut = "`swipe(both, haptic=none${n > 1 ? \", knee=30\" : \"\"})`";
+    let built = "`swipe(both, haptic=${n > 1 ? \"both\" : \"none\"})`";
+    for (gesture, refused) in [
+        (r#""swipe(both)""#, &[][..]),
+        (both, &[Gtk]),
+        (none, &[]),
+        (bound, &[Gtk]),
+        (quiet, &[]),
+        (cut, &[]),
+        (built, &[Gtk]),
+        (r#""swipe(both, haptic=outward)""#, &[Gtk]),
+    ] {
+        let source =
+            format!("component App:\n  state n = 0\n  view:\n    column gesture={gesture}\n");
+        let plan = contract::compile(&source).unwrap();
+        for host in [Portable, Gtk, UIKit, AppKit, AndroidCanvas, AndroidHybrid] {
+            let mut sites = 0;
+            let gaps = DYNAMIC.admit_on(host, &plan, |at, key| {
+                let named = matches!(at, AdmissionSite::NodeBinding(..));
+                sites += usize::from(named && key == presentation::SWIPE_HAPTIC);
+            });
+            let missing = gaps.unwrap().missing;
+            let count = missing.get(presentation::SWIPE_HAPTIC).copied();
+            let expected = usize::from(refused.contains(&host));
+            let host = host as u8;
+            assert_eq!(
+                (count.unwrap_or(0) as usize, sites),
+                (expected, expected),
+                "{host} {gesture}"
+            );
+        }
+    }
+}
+
 #[cfg(exact_native)]
 #[test]
 fn viewport_fit_can_follow_the_top_route_only_with_valid_results() {
@@ -983,6 +674,90 @@ component App
     }
     for (yes, no) in [("unknown", "auto"), ("cover", "unknown")] {
         assert_eq!(missing(yes, no).get("value.prop.viewportFit"), Some(&1));
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn apple_hosts_take_file_filters_on_native_drop_targets() {
+    for (accepted, gap) in [
+        ("x-exact/card", None),
+        ("x-exact/card, x-exact/note", Some(&1)),
+        ("x-exact/card ", Some(&1)),
+        ("X-Exact/card", Some(&1)),
+        ("text/plain", Some(&1)),
+        ("text/uri-list", Some(&1)),
+        ("x-exact/card,.csv", Some(&1)),
+        ("files", Some(&1)),
+        ("text/csv", Some(&1)),
+        ("text/csv,.csv", Some(&1)),
+        ("image/*, .csv", Some(&1)),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state got = false
+  action take:
+    got = true
+  view:
+    column dropAccept="{accepted}" drop=take:
+      text `${{got}}`
+"#
+        ))
+        .unwrap();
+        for host in [
+            AdmissionHost::UIKit,
+            AdmissionHost::AppKit,
+            AdmissionHost::AndroidCanvas,
+        ] {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            let filter = matches!(
+                accepted,
+                "files" | "text/csv" | "text/csv,.csv" | "image/*, .csv"
+            );
+            let expected = if host != AdmissionHost::AndroidCanvas && filter {
+                None
+            } else {
+                gap
+            };
+            assert_eq!(missing.get("value.prop.dropAccept"), expected, "{accepted}");
+        }
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_canvas_asks_for_a_text_keyboard_or_none_and_a_view_for_no_keyboard() {
+    let missing = |tag, mode| {
+        let plan = contract::compile(&format!(
+            r#"component App
+  state on = false
+  action hear(key: string)
+    on = !on
+  view
+    column
+      {tag} tabindex=0 inputmode={mode} keydown=hear
+"#
+        ))
+        .unwrap();
+        DYNAMIC
+            .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
+            .unwrap()
+            .missing
+    };
+    for mode in [r#""text""#, r#"(on ? "text" : "none")"#] {
+        assert!(missing("canvas", mode).is_empty(), "{mode}");
+    }
+    for (tag, mode) in [
+        ("canvas", r#""email""#),
+        ("canvas", r#"(on ? "numeric" : "none")"#),
+        ("view", r#""text""#),
+        ("view", r#""none""#),
+    ] {
+        assert_eq!(
+            missing(tag, mode).get("value.prop.inputMode"),
+            Some(&1),
+            "{tag} {mode}"
+        );
     }
 }
 
@@ -1176,44 +951,25 @@ fn android_controls_cannot_present_motion_on_an_overlay() {
     }
 }
 
-#[cfg(any(not(exact_core_product), exact_vectors))]
+/// An Android host flies a shared element that has no layout transition of its own (LLP 1013.000).
 #[test]
-fn vector_hosts_admit_literal_transforms_only_on_svg_groups_and_shapes() {
-    let plan = contract::compile(
-        r#"component App:
-  state matrix = "scale(2)"
-  view:
-    svg width=24 height=24 transform="scale(2)":
-      g transform="scale(2) rotate(45 12 12)":
-        path transform="skewX(20) matrix(1 0 0 -1 0 24)" d="M0 0L4 4"
-        rect width=2 height=2 transform=matrix
-"#,
-    )
-    .unwrap();
-    for host in [
-        AdmissionHost::UIKit,
-        AdmissionHost::AppKit,
-        AdmissionHost::AndroidCanvas,
-    ] {
-        for controls in [0, CONTROLS] {
-            let mut sites = Vec::new();
-            let mut links = DYNAMIC;
-            links.property_mask |= controls;
-            let report = links
-                .admit_on(host, &plan, |site, key| {
-                    if let (AdmissionSite::NodeBinding(node, _), "value.style.transform") =
-                        (site, key)
-                    {
-                        sites.push(node.0);
-                    }
-                })
-                .unwrap();
-            assert_eq!(report.used["style.transform"], 4);
-            assert!(!report.missing.contains_key("style.transform"));
-            assert_eq!(report.missing["value.style.transform"], 2);
-            assert_eq!(sites, [0, 3]);
-        }
+fn a_shared_element_tells_android_that_it_turns_its_motion_off() {
+    let bits = |attributes: &str, host| {
+        let source = format!("component App:\n  view:\n    text \"Find\" {attributes}\n");
+        let plan = contract::compile(&source).unwrap();
+        let rows = presentation::resolve_for(&plan, None, host);
+        rows.iter()
+            .map(|(_, row)| row.transitions)
+            .collect::<Vec<_>>()
+    };
+    let none = r#"-exact-layout-transition="none""#;
+    let shared = format!("sharedElement=\"label\" {none}");
+    for host in [AdmissionHost::AndroidCanvas, AdmissionHost::AndroidHybrid] {
+        assert_eq!(bits(&shared, host), [16]);
+        assert!(bits(none, host).is_empty());
+        assert!(bits("sharedElement=\"label\"", host).is_empty());
     }
+    assert!(bits(&shared, AdmissionHost::UIKit).is_empty());
 }
 
 #[test]
@@ -1284,98 +1040,246 @@ component App:
     );
 }
 
-/// The keys that only UIKit admits: local clips and masks, then gradients.
-pub(super) fn local_drawing_rows() -> [&'static str; 10] {
-    let keys = [
-        "node.SvgClipPath",
-        "style.clip_path",
-        "style.svg_mask",
-        "node.SvgMask",
-        "node.SvgLinearGradient",
-        "node.SvgRadialGradient",
-        "node.SvgStop",
-        "style.stop_color",
-        "style.stop_opacity",
-        "node.SvgDefs",
-    ];
-    let plan = contract::compile(
-        r##"component App:
-  view:
-    svg width=12 height=12:
-      defs:
-        clipPath id="c":
-          circle r=2
-      g clip-path="url(#c)"
-      mask id="m":
-        rect width=4 height=4 fill="#fff"
-      circle r=2 mask="url(#m)"
-      linearGradient id="l"
-      radialGradient id="r":
-        stop stop-color="red" stop-opacity=0.5
-"##,
-    )
-    .unwrap();
-    let report = DYNAMIC
-        .admit_on(AdmissionHost::UIKit, &plan, |_, _| {})
-        .unwrap();
-    let absent = [
-        cfg!(all(exact_core_product, not(exact_vector_clips))),
-        cfg!(all(exact_core_product, not(exact_vector_gradients))),
-    ];
-    for (i, key) in keys.into_iter().enumerate() {
-        let absent = match i {
-            0..4 => absent[0],
-            4..9 => absent[1],
-            _ => absent[0] && absent[1],
-        };
-        assert_eq!(report.used[key], 1);
-        assert_eq!(report.missing.contains_key(key), absent, "{key}");
-    }
-    keys
-}
-
-#[cfg(any(not(exact_core_product), exact_vector_gradients))]
 #[test]
-fn a_gradient_is_literal_and_paints_only_a_uikit_drawing() {
-    let source = r##"component App:
-  state hot = false
-  view:
-    column:
-      svg width=12 height=12 fill="url(#g)":
-        circle r=2 stroke="url(#g)"
-        radialGradient id="g" cx="50%" cy="50%" r="50%":
-          stop stop-color="red" stop-opacity=0.5
-"##;
-    let missing = |source: &str, host| {
-        let mut keys = DYNAMIC
-            .admit_on(host, &contract::compile(source).unwrap(), |_, _| {})
-            .unwrap()
-            .missing;
-        keys.retain(|key, _| key.starts_with("value."));
-        keys.into_keys().collect::<Vec<_>>()
-    };
-    assert!(missing(source, AdmissionHost::UIKit).is_empty());
-    for host in [AdmissionHost::AppKit, AdmissionHost::AndroidCanvas] {
+fn an_android_host_links_the_key_route_for_a_tab_stop_that_hears_keys() {
+    // The key route, and the canvas that opens the software keyboard.
+    for (body, links) in [
+        ("canvas tabindex=0 keydown=hear", (true, false)),
+        (
+            "canvas tabindex=0 keydown=hear inputmode=\"text\"",
+            (true, true),
+        ),
+        ("view tabindex=0 keydown=hear", (true, false)),
+        ("view keydown=hear", (false, false)),
+        ("canvas tabindex=0", (false, false)),
+        (
+            "input keydown=hear tabindex=0 inputmode=\"text\" aria-label=\"A\"",
+            (true, false),
+        ),
+        ("input aria-label=\"A\"", (false, false)),
+        ("canvas tabindex=0 keyup=hear", (true, false)),
+        (
+            "column keydown=hear:\n        input aria-label=\"A\"",
+            (false, false),
+        ),
+        (
+            "column keycapture=hear:\n        input aria-label=\"A\"",
+            (true, false),
+        ),
+        (
+            "column keycapture=hear:\n        text last\n      input aria-label=\"A\"",
+            (false, false),
+        ),
+        (
+            "input type=\"checkbox\" keydown=hear aria-label=\"A\"",
+            (false, false),
+        ),
+    ] {
+        let plan = |stop: &str| {
+            contract::compile(&format!(
+            "component App:\n  state last = \"\"\n  action hear(k: string):\n    last = k{stop}\n  view:\n    column:\n      {body}\n"
+        ))
+        .unwrap()
+        };
+        let quiet = plan("");
         assert_eq!(
-            missing(source, host),
-            ["value.style.fill", "value.style.stroke"]
+            (
+                routes_keys(&quiet),
+                canvas_keyboard(&quiet, &[EventKind::Key])
+            ),
+            links,
+            "{body}"
+        );
+        // The route carries `stopPropagation()` for any key.
+        let stops = plan("\n    stopPropagation()");
+        assert_eq!(
+            (
+                routes_keys(&stops),
+                canvas_keyboard(&stops, &[EventKind::Key])
+            ),
+            (true, links.1),
+            "{body}"
         );
     }
-    for (from, to, key) in [
-        ("circle r=2", "circle r=\"50%\"", "value.style.r"),
-        ("circle r=2", "circle r=2 cx=\"50%\"", "value.style.cx"),
-        ("circle r=2", "circle r=2 cy=\"50%\"", "value.style.cy"),
-        (
-            "\"red\"",
-            "(hot ? \"red\" : \"blue\")",
-            "value.style.stop_color",
-        ),
-        ("=0.5", "=(hot ? 1 : 0)", "value.style.stop_opacity"),
+}
+
+/// An app with native views on Linux compiles this crate with `exact_native`.
+#[test]
+fn seeded_desktop_hosts_stop_a_key_and_no_press() {
+    for host in [AdmissionHost::Portable, AdmissionHost::Gtk] {
+        for (handler, param, refused) in [("keydown", "(k: string)", false), ("press", "", true)] {
+            let plan = contract::compile(&format!(
+                "component App:\n  state last = \"\"\n  action stop{param}:\n    last = \"x\"\n    stopPropagation()\n  view:\n    column:\n      button \"Go\" {handler}=stop\n      text last\n"
+            ))
+            .unwrap();
+            let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+            assert_eq!(
+                report.missing.contains_key("command.stopPropagation"),
+                refused,
+                "{handler}: {:?}",
+                report.missing
+            );
+        }
+    }
+}
+
+#[test]
+fn routes_render_cached_is_admitted_on_native_hosts() {
+    let plan = contract::compile(
+        r#"routes nav
+  home "/" render=cached Home
+component App
+  view
+    main navigationKey=`${top(nav).id}`
+      outlet
+component Home
+  view
+    text "Home"
+"#,
+    )
+    .unwrap();
+    for host in [
+        AdmissionHost::Portable,
+        AdmissionHost::UIKit,
+        AdmissionHost::AppKit,
+        AdmissionHost::AndroidCanvas,
     ] {
+        let report = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
+        assert!(
+            !report.missing.contains_key("routes.render.cached"),
+            "unexpected refusal on host: {:?}",
+            report.missing
+        );
+        assert_eq!(report.used.get("routes.render.cached"), Some(&1));
+    }
+}
+
+#[test]
+fn only_linux_keeps_a_dragged_item_in_the_app() {
+    use AdmissionHost::*;
+    let plan = |offer: &str, action: &str| {
+        contract::compile(&format!(
+            r#"component App:
+  state done = ""
+  action finish{action}
+  view:
+    link href="/a" draggable=true dataTransfer=DataTransfer({offer}) dragend=finish:
+      text done
+"#
+        ))
+        .unwrap()
+    };
+    let private = r#"type="x-exact/card", data="a", effectAllowed="move""#;
+    let public = r#"text="A", type="x-exact/card", data="a""#;
+    let reads = "(e: DragEvent):\n    done = e.dropEffect";
+    let plain = ":\n    done = \"yes\"";
+    let (item, record) = ("value.prop.dataTransfer", "handlers.dragend-event");
+    for (offer, action, keys) in [
+        (private, reads, vec![record, item]),
+        (private, plain, vec![item]),
+        (public, reads, vec![record]),
+        (public, plain, vec![]),
+    ] {
+        let plan = plan(offer, action);
+        for host in [UIKit, AppKit, AndroidCanvas, AndroidHybrid, Gtk, Portable] {
+            let mut sites = Vec::new();
+            let admitted = DYNAMIC.admit_on(host, &plan, |_, key| sites.push(key.to_owned()));
+            let missing = admitted.unwrap().missing;
+            let expected = if matches!(host, Gtk | Portable) {
+                vec![]
+            } else {
+                keys.clone()
+            };
+            let ours: Vec<_> = missing
+                .keys()
+                .map(String::as_str)
+                .filter(|key| [item, record].contains(key))
+                .collect();
+            assert_eq!(ours, expected, "{} {offer} {action}", host as u8);
+            assert!(expected.iter().all(|key| sites.iter().any(|s| s == key)));
+        }
+    }
+}
+
+/// A list that names only values of a drawing leaves the box to its gesture, as an omitted one does.
+#[test]
+fn only_none_turns_off_the_spring_of_a_gesture() {
+    let off = |node: &str, parse| {
+        let source = format!(
+            "component App:\n  view:\n    column:\n      {node} gesture=\"pan\" transition="
+        );
+        ["none", " NONE ", "", "stroke-dashoffset 1s", "translate 1s"].map(|text| {
+            let plan = contract::compile(&format!("{source}\"{text}\"\n")).unwrap();
+            let rows = presentation::resolve_for(&plan, parse, AdmissionHost::AndroidCanvas);
+            rows.iter()
+                .any(|(_, row)| row.timing[2].curve == u32::MAX && row.transitions == 1 | 4 | 128)
+        })
+    };
+    for parse in [
+        None,
+        Some(presentation::css_declaration as crate::StyleLink),
+    ] {
+        let svg = "svg width=10 height=10 viewBox=\"0 0 10 10\"";
+        assert_eq!(off("view", parse), [true, true, false, false, false]);
+        assert_eq!(off(svg, parse), [true, true, false, false, false]);
+    }
+}
+
+/// The canvas refuses the bit on every other element.
+#[test]
+fn only_a_scroll_that_zooms_keeps_manipulation() {
+    let touches = |zoom: &str| {
+        let source = format!(
+            r#"component App:
+  view:
+    scroll height=200 {zoom} touch-action="manipulation":
+      button "Next" touch-action="manipulation"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let rows = presentation::resolve(&plan);
+        rows.iter().map(|(_, row)| row.touch).sum::<u32>()
+    };
+    assert_eq!([touches("-exact-max-zoom=4"), touches("")], [32, 0]);
+}
+
+#[test]
+fn gtk_admits_hover_boxes_and_only_sized_symbols_in_a_paragraph() {
+    for (image, accepted) in [
+        (r#"image "symbol:star" width=12 height=10"#, true),
+        (r#"image "symbol:star" width=12"#, false),
+        (r#"image "photo.png" width=12 height=10"#, false),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component Status:
+  state left = 0
+  action point(inside: bool, e: HoverEvent):
+    left = e.x
+  view:
+    text hover=point user-select="text":
+      text hover=point:
+        {image}
+        text " ready"
+"#
+        ))
+        .unwrap();
+        let missing = DYNAMIC
+            .admit_on(AdmissionHost::Gtk, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert!(
+            !missing.contains_key("value.style.user_select"),
+            "{missing:?}"
+        );
+        assert!(!missing.contains_key("handlers.hover-event"), "{missing:?}");
+        assert!(
+            !missing.contains_key("nodes.parent.non-container"),
+            "{missing:?}"
+        );
         assert_eq!(
-            missing(&source.replace(from, to), AdmissionHost::UIKit),
-            [key],
-            "{to}"
+            missing.contains_key("nodes.image-in-text"),
+            !accepted,
+            "{image}: {missing:?}"
         );
     }
 }

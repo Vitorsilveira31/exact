@@ -4,7 +4,7 @@
 
 use exact_game_bake::{
     bake_spec, capture_shaders, verify_bundle, verify_bundle_with_captured, BakeSpec,
-    ComputeShaderDecl, ProbeStep, RenderShaderDecl, RendererKind, TargetKind,
+    CapturedShaders, ComputeShaderDecl, ProbeStep, RenderShaderDecl, RendererKind, TargetKind,
 };
 use exact_game_host::ViewFacts;
 use exact_game_plant_life::contract_hud::{contract_producers, hosted_with_bundle_for};
@@ -127,6 +127,10 @@ fn plant_life_vulkan_bundle_bakes_verifies_and_refuses_seeded_mutations() {
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "hourly Metal bake of the textured world"
+)]
 fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() {
     use exact_game_asset::model_picture::Encoding;
     use exact_game_asset_bake::model_picture::bake_dual_family;
@@ -231,13 +235,26 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
     #[cfg(target_os = "linux")]
     let target = TargetKind::Vulkan;
 
-    let untextured = bake_spec(&spec(), target).expect("untextured bake");
+    // `indirect_ambient` bakes and verifies the world without textures; its capture is enough here.
     let untextured_expected = capture_shaders(&spec(), target).expect("capture untextured");
+    let textured_expected =
+        capture_shaders_with_assets(&textured_spec, target).expect("capture textured");
+    let textured = bake_asset_spec(&textured_spec, target).expect("textured bake");
     #[cfg(target_os = "linux")]
     let validator = Some(exact_game_bake::open_pinned_spirv_validator().expect("pinned spirv-val"));
     #[cfg(target_os = "macos")]
     let validator = None;
-    let (mut keys, manifest) = ShaderKeys::decode(&untextured.bundle).expect("decode keys");
+    let verified = verify_bundle_with_captured(
+        "plant-life",
+        &textured.bundle,
+        &textured_expected,
+        target,
+        validator.as_ref(),
+    )
+    .expect("textured plant-life bundle verifies");
+    assert_eq!(verified.bundle_sha256, textured.bundle_sha256);
+
+    let (mut keys, manifest) = ShaderKeys::decode(&textured.bundle).expect("decode keys");
     let selections: Vec<_> = keys.0.keys().cloned().collect();
     let (r0, r1) = (keys.0[&selections[0]], keys.0[&selections[1]]);
     assert_ne!(r0, r1);
@@ -248,7 +265,7 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
     let err = verify_bundle_with_captured(
         "plant-life",
         &swapped,
-        &untextured_expected,
+        &textured_expected,
         target,
         validator.as_ref(),
     )
@@ -261,46 +278,32 @@ fn plant_life_textured_dual_family_assets_and_model_shaders_verify_end_to_end() 
     {
         let err = verify_bundle_with_captured(
             "plant-life",
-            &untextured.bundle,
-            &untextured_expected,
+            &textured.bundle,
+            &textured_expected,
             TargetKind::MetalIos,
             None,
         )
         .expect_err("macOS Metal bundle must be refused when MetalIos is requested");
         assert!(err.contains("Metal library target mismatch"), "{err}");
     }
-    let textured = bake_asset_spec(&textured_spec, target).expect("textured bake");
-    assert_ne!(
-        textured.bundle_sha256, untextured.bundle_sha256,
-        "textured art::add_to bake must emit ModelAssets shaders distinct from untextured bake"
-    );
+
+    let layouts = |captured: &CapturedShaders| captured.expected_pairs().len();
     assert!(
-        textured.layout_count > untextured.layout_count || textured.key_rows > untextured.key_rows,
-        "textured art::add_to bake must capture additional ModelAssets vertex layouts: textured=({}, {}) untextured=({}, {})",
-        textured.key_rows,
-        textured.layout_count,
-        untextured.key_rows,
-        untextured.layout_count
+        layouts(&textured_expected) > layouts(&untextured_expected)
+            || textured_expected.table.0.len() > untextured_expected.table.0.len(),
+        "textured art::add_to must capture additional ModelAssets vertex layouts"
     );
-    let textured_expected =
-        capture_shaders_with_assets(&textured_spec, target).expect("capture textured");
-    let verified = verify_bundle_with_captured(
+    // Seeded mismatch: neither world's shaders stand for the other's.
+    let err = verify_bundle_with_captured(
         "plant-life",
         &textured.bundle,
-        &textured_expected,
+        &untextured_expected,
         target,
         validator.as_ref(),
     )
-    .expect("textured plant-life bundle verifies");
-    assert_eq!(verified.bundle_sha256, textured.bundle_sha256);
-
-    // Seeded mismatch: untextured bundle must fail verification against textured AssetBakeSpec.
-    assert!(verify_bundle_with_captured(
-        "plant-life",
-        &untextured.bundle,
-        &textured_expected,
-        target,
-        validator.as_ref()
-    )
-    .is_err());
+    .expect_err("the textured bundle must be refused for the world without textures");
+    assert!(
+        err.contains("disagrees with source-derived expected table"),
+        "{err}"
+    );
 }

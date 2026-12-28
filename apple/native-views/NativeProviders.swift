@@ -34,6 +34,8 @@ final class AppModuleHost {
     /// Whether a mounted view can animate its update during the current apply. Inside another UIKit
     /// animation, such as the keyboard's, every change of the update would join that animation.
     var animatesUpdates = false
+    /// One entry for each size that was sent since the last take.
+    var sentSizes: [() -> Void] = []
   #endif
 
   func applied(_ accepted: Bool) {
@@ -84,6 +86,14 @@ final class AppModuleHost {
 
   static func attached(to owner: AnyObject) -> AppModuleHost? {
     objc_getAssociatedObject(owner, key) as? AppModuleHost
+  }
+
+  /// Give the modules of one owner to another that has none yet.
+  static func move(from owner: AnyObject, to next: AnyObject) {
+    guard let host = attached(to: owner), attached(to: next) == nil else { return }
+    host.owner = next
+    objc_setAssociatedObject(next, key, host, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    objc_setAssociatedObject(owner, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
   static func detach(from owner: AnyObject) {

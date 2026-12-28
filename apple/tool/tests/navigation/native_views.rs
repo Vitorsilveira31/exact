@@ -182,3 +182,36 @@ fn duo_native_list_and_guest_read_their_own_guides() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "scroll a hosted page under a large title and return from an inline detail"]
+fn hosted_page_drives_the_bar_after_back() -> Result<()> {
+    let steps = [
+        json!({"wait-for-page":"nav-page"}),
+        json!({"scroll":"640"}),
+        json!({"press-bar":"Next"}),
+        json!({"back":"yes"}),
+        json!({"page-top":"yes"}),
+    ];
+    let states = duo_presentations("HostedPage", "/safe-areas/nav-page", &steps)?;
+    assert_eq!(states.len(), steps.len() + 1);
+    let bar = |i: usize| frame(&states[i]["stack"], "bar")[3];
+    let offset = |i: usize| states[i]["contentScroll"]["offset"].as_f64().unwrap();
+    for i in [1, 2, 4, 5] {
+        assert_eq!(
+            states[i]["followsPage"], true,
+            "step {i}: lost the page scroller"
+        );
+        assert_eq!(states[i]["pageScroll"], states[1]["pageScroll"]);
+    }
+    assert_eq!(states[3]["url"], "/safe-areas/nav-page/inline");
+    assert_eq!(states[4]["url"], "/safe-areas/nav-page");
+    assert!(offset(2) >= 640.);
+    assert!(bar(1) > bar(2));
+    assert!(near(bar(2), bar(3)));
+    assert!(near(offset(2), offset(4)));
+    assert!(near(bar(2), bar(4)));
+    assert!(near(bar(1), bar(5)));
+    assert!(near(offset(1), offset(5)));
+    Ok(())
+}

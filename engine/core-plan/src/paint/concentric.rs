@@ -2,6 +2,7 @@
 //! corner of the box around it.
 use super::{PaintInputs, Reader};
 use alloc::vec::Vec;
+use exact_core::SmallSort;
 use exact_core::{scene_delta::TextNode, SlotId};
 
 /// The horizontal and vertical radius of each corner, from the top left, clockwise.
@@ -15,18 +16,18 @@ const SQUARE: Corners = [[0.; 2]; 4];
 /// it, so an app without the value links none of it.
 pub struct Following {
     resolve: fn(&Reader<'_>, Declared<'_>, &TextNode, &PaintInputs<'_>) -> Corners,
-    /// Keep the boxes that still follow, and add those whose corners differ from the last ones
-    /// shown to the rows that change. `shown` answers nothing for a box that was never shown.
+    /// Keep the boxes that still follow, and add those whose corners `differ` from the last ones
+    /// shown to the rows that change. A box that was never shown does not differ.
     pub refresh: fn(
         &Reader<'_>,
         Declared<'_>,
-        shown: &dyn Fn(SlotId) -> Option<Corners>,
+        differ: &dyn Fn(SlotId, &Corners) -> bool,
         boxes: &mut Vec<SlotId>,
         changed: Option<&mut Vec<TextNode>>,
     ),
 }
 
-static FOLLOWING: Following = Following { resolve, refresh };
+const FOLLOWING: Following = Following { resolve, refresh };
 
 /// The corners of a box that follow the box around.
 #[derive(Clone, Copy, Default)]
@@ -36,9 +37,14 @@ pub struct Concentric {
 }
 
 impl Concentric {
+    /// Compare the box's corners at each publication, as for a corner that follows a box.
+    pub(super) fn watch(&mut self) {
+        self.code = Some(&FOLLOWING);
+    }
+
     pub(super) fn follow(&mut self, corner: u8) {
         self.corners |= 1 << corner;
-        self.code = Some(&FOLLOWING);
+        self.watch();
     }
 }
 
@@ -59,12 +65,12 @@ impl PaintInputs<'_> {
 fn refresh(
     core: &Reader<'_>,
     declared: Declared<'_>,
-    shown: &dyn Fn(SlotId) -> Option<Corners>,
+    differ: &dyn Fn(SlotId, &Corners) -> bool,
     boxes: &mut Vec<SlotId>,
     changed: Option<&mut Vec<TextNode>>,
 ) {
     let reader = core.reader();
-    boxes.sort_unstable();
+    boxes.small_sort();
     boxes.dedup();
     let Some(changed) = changed else {
         boxes.retain(|&id| reader.get(id).is_some());
@@ -80,13 +86,12 @@ fn refresh(
             return false;
         };
         let follows = paint.round(core, declared, &row).is_some();
-        let differs = shown(id).is_some_and(|last| last != paint.corners);
-        if follows && differs && changed.iter().all(|row| row.id != id) {
+        if follows && differ(id, &paint.corners) && changed.iter().all(|row| row.id != id) {
             changed.push(row);
         }
         follows
     });
-    changed.sort_unstable_by_key(|row| row.id);
+    changed.small_sort_by_key(|row| row.id);
 }
 
 /// The nearest box around with a round corner decides every corner. Until then
@@ -97,6 +102,9 @@ fn resolve(
     row: &TextNode,
     input: &PaintInputs<'_>,
 ) -> Corners {
+    if input.concentric.corners == 0 {
+        return input.corners;
+    }
     let [mut left, mut top, width, height] = core.host_frame(row);
     let mut out = input.corners;
     let around = |row: &TextNode| core.reader().get(row.layout?.parent?);

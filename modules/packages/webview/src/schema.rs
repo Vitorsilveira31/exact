@@ -206,12 +206,14 @@ pub fn schema() -> ModuleSchema {
                 ViewCommandDecl {
                     name: "navigate".into(),
                     args: vec![field("url", 4096, "Destination URL.")],
+                    result: TypeRef::Unit,
                     replay: ViewReplayPolicy::CoalesceLatest,
                     doc: "Navigate WebView to a URL.".into(),
                 },
                 ViewCommandDecl {
                     name: "postMessage".into(),
                     args: vec![field("channel", 128, "Isolated-world message channel.")],
+                    result: TypeRef::Unit,
                     replay: ViewReplayPolicy::Once,
                     doc: "Send an isolated-world message to the guest frame.".into(),
                 },
@@ -259,24 +261,12 @@ fn browser_schema(targets: &[Target]) -> ModuleSchema {
 }
 
 pub const BROWSER: &str = "browser";
-pub const BROWSER_SCHEMA: &str = "schema:browser:";
 pub const VIEW: &str = "Browser";
 
 pub(super) fn provider(plan: &exact_plan::Plan, target: Target) -> Result<ModuleSchema, String> {
-    use super::{view_tag, BROWSER_PROVIDER};
-    use sha2::{Digest, Sha256};
-    let bytes = include_bytes!("../../../registry/declarations/webview.json");
-    let expected = format!("{BROWSER_SCHEMA}{:x}", Sha256::digest(bytes));
-    let linked = |id| plan.str(id) == BROWSER_PROVIDER;
-    let mut views = plan.views.iter().filter(|v| linked(v.package));
-    let mut calls = plan.modules.iter().filter(|m| linked(m.package));
-    if target != Target::Macos
-        || views.next().is_none_or(|v| {
-            plan.str(v.extension) != expected || plan.str(v.tag) != view_tag(BROWSER_PROVIDER, VIEW)
-        })
-        || views.next().is_some()
-        || calls.any(|m| plan.str(m.request) != expected || !m.send || m.live)
-    {
+    let declaration = include_bytes!("../../../registry/declarations/webview.json");
+    let placed = super::standard_view(PACKAGE_ID).is_some_and(|v| v.placed(plan, declaration));
+    if target != Target::Macos || !placed {
         return Err("Recompile for macOS with the installed @exact/webview schema.".into());
     }
     Ok(browser_schema(&[target]))

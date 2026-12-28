@@ -7,7 +7,8 @@ use contract_syntax::RouteParamKindAst;
 mod reserved;
 use reserved::Pattern;
 pub use reserved::{
-    check_mounts, check_reserved_paths, conflict, overlapping_captures, reservations, Reservation,
+    capture_admits, check_reserved_paths, conflict, listed_table, reservations, shared_urls,
+    shares_pages, Reservation,
 };
 #[path = "routes_guards.rs"]
 mod guards;
@@ -126,7 +127,7 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
         };
         let row = routes.rows.get(e.route);
         let pair = (id == "route-shadowed")
-            .then(|| conflict(file, table, Some(&table.routes[e.route].name), false))
+            .then(|| conflict(file, table, &table.routes[e.route].name))
             .flatten();
         let message = pair.unwrap_or_else(|| match row.and_then(|r| r.mount) {
             Some(at) => format!("{}. Check the fragment mounted at {at}", e.message),
@@ -151,6 +152,12 @@ pub fn check_table(file: &File, table: &exact_route::Table) -> Result<(), TypeEr
         }
     }
     Ok(())
+}
+
+/// `web_entry_query` drops an undeclared parameter, and a declared one cannot take such a name
+/// (LLP 1172.007 E10).
+fn reserved_query(name: &str) -> String {
+    format!("A query parameter cannot be named `{name}`. Names that begin with `_` belong to the router, as `_context` does. Rename it.")
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError> {
@@ -294,7 +301,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                 return err(
                     "route-split-modal",
                     format!(
-                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, or `notfound`",
+                        "`split` on route `{}` cannot be combined with `modal`, `fullscreen`, `modal-on-compact`, `inspector`, or `notfound`",
                         row.name
                     ),
                     row.span,
@@ -378,6 +385,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                             &format!("split route `{}`", row.name),
                             field,
                         )?;
+                        if let contract_syntax::Expr::Ident(name, _) = &field.value {
+                            shapes.route_empties.insert(name.clone());
+                        }
                     }
                     _ => {}
                 }
@@ -523,6 +533,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
         }
         for qp in &row.query_params {
             check_enum(&qp.kind, qp.span)?;
+            if qp.name.starts_with('_') {
+                return err("route-pattern", reserved_query(&qp.name), qp.span);
+            }
             shapes
                 .route_query_kinds
                 .insert((row.name.clone(), qp.name.clone()), qp.kind.clone());
@@ -575,7 +588,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
     }
     // Propagate parent guards onto nested descendants, verify acyclicity (DAG),
     // and refuse `render=build` / `render=cached` on guarded routes (`LLP 1212.001` D1).
-    let mut expanded_edges: Vec<Vec<(usize, Span)>> = vec![Vec::new(); routes.rows.len()];
+    let mut expanded_edges: Vec<Vec<guards::Edge<'_>>> = vec![Vec::new(); routes.rows.len()];
     for (row_idx, row) in routes.rows.iter().enumerate() {
         let mut chain = Vec::new();
         let mut cur = Some(row_idx);
@@ -591,12 +604,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                     .iter()
                     .position(|r| !r.notfound && r.name == g.redirect_to)
                 {
-                    if !expanded_edges[row_idx]
-                        .iter()
-                        .any(|(t, _)| *t == target_idx)
-                    {
-                        expanded_edges[row_idx].push((target_idx, g.span));
-                    }
+                    expanded_edges[row_idx].push((target_idx, g));
                 }
             }
         }
@@ -617,36 +625,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             }
         }
     }
-    let mut color = vec![0u8; routes.rows.len()];
-    fn guard_dfs(
-        u: usize,
-        edges: &[Vec<(usize, Span)>],
-        rows: &[contract_syntax::RouteDecl],
-        color: &mut [u8],
-    ) -> Result<(), TypeError> {
-        color[u] = 1;
-        for &(v, span) in &edges[u] {
-            if color[v] == 1 {
-                return err(
-                    "route-guard-cycle",
-                    format!(
-                        "route guard redirect cycle involving `{}` -> `{}`",
-                        rows[u].name, rows[v].name
-                    ),
-                    span,
-                );
-            }
-            if color[v] == 0 {
-                guard_dfs(v, edges, rows, color)?;
-            }
-        }
-        color[u] = 2;
-        Ok(())
-    }
-    for i in 0..routes.rows.len() {
-        if color[i] == 0 && !expanded_edges[i].is_empty() {
-            guard_dfs(i, &expanded_edges, &routes.rows, &mut color)?;
-        }
+    if let Some((from, to, span)) = guards::cycle(file, &routes.slot, &expanded_edges) {
+        let [from, to] = [from, to].map(|i| &routes.rows[i].name);
+        return err(
+            "route-guard-cycle",
+            format!("route guard redirect cycle involving `{from}` -> `{to}`: all its guards can refuse at once. Redirect to a page without a guard, or with the opposite one, as `!signedIn` is of `signedIn`. Opposites do not count if they read `{}`", routes.slot),
+            span,
+        );
     }
     // Validate static acyclic single-hop redirect rows (`LLP 1209` D1/D2).
     for (i, rd) in routes.redirects.iter().enumerate() {
@@ -918,6 +903,14 @@ pub(super) fn location(
             args[1].span(),
         );
     }
+    match args.get(1) {
+        Some(Expr::Str(name, span))
+            if f == Stdlib::SearchParam && shapes.routes.is_some() && name.starts_with('_') =>
+        {
+            return err("route-pattern", reserved_query(name), *span);
+        }
+        _ => {}
+    }
     if !matches!(
         f,
         Stdlib::Open | Stdlib::Push | Stdlib::Replace | Stdlib::Go | Stdlib::Reset
@@ -1019,6 +1012,46 @@ fn accepts_route_value(kind: &RouteParamKindAst, ty: &Ty) -> bool {
     }
 }
 
+/// Text that reads the same written back in a string or a template: no
+/// escape, quote, backtick or `$` (the generic hint covers the rest).
+fn plain(s: &str) -> bool {
+    !s.chars()
+        .any(|c| matches!(c, '\\' | '`' | '"' | '$') || c.is_control())
+}
+
+/// The source of a short expression.
+fn written(e: &Expr) -> Option<String> {
+    Some(match e {
+        Expr::Ident(n, _) => n.clone(),
+        Expr::Member(base, field, _) => format!("{}.{field}", written(base)?),
+        Expr::Str(s, _) if plain(s) => format!("\"{s}\""),
+        Expr::Number(n, _) => n.to_string(),
+        Expr::Call(f, args, _) => {
+            let args = args.iter().map(written).collect::<Option<Vec<_>>>()?;
+            // A method, and `length`, as the author writes them.
+            match (f.as_str(), args.split_first()) {
+                ("length", Some((recv, []))) => format!("{recv}.length"),
+                (m, Some((recv, rest))) if contract_syntax::idioms::is_method(m) => {
+                    format!("{recv}.{m}({})", rest.join(", "))
+                }
+                _ => format!("{f}({})", args.join(", ")),
+            }
+        }
+        _ => return None,
+    })
+}
+
+/// How to read `name` as a query parameter, for a `params.name` that no path captures.
+pub(super) fn query_param_hint(params: &Expr, name: &str) -> Option<String> {
+    let Expr::Member(entry, _, _) = params else {
+        return None;
+    };
+    Some(format!(
+        " (for a query parameter, write `searchParam({}, \"{name}\")`)",
+        written(entry)?
+    ))
+}
+
 /// The `path()` a template location spells, when each interpolation is a
 /// whole segment of one route's pattern and simple enough to write back:
 /// `` `/day/${d.key}` `` is `path("day", d.key)`. A query after it is
@@ -1029,32 +1062,6 @@ fn path_call(
     scope: &Scope,
     shapes: &Shapes,
 ) -> Option<String> {
-    // Text that reads the same written back in a string or a template: no
-    // escape, quote, backtick or `$` (the generic hint covers the rest).
-    fn plain(s: &str) -> bool {
-        !s.chars()
-            .any(|c| matches!(c, '\\' | '`' | '"' | '$') || c.is_control())
-    }
-    fn written(e: &Expr) -> Option<String> {
-        Some(match e {
-            Expr::Ident(n, _) => n.clone(),
-            Expr::Member(base, field, _) => format!("{}.{field}", written(base)?),
-            Expr::Str(s, _) if plain(s) => format!("\"{s}\""),
-            Expr::Number(n, _) => n.to_string(),
-            Expr::Call(f, args, _) => {
-                let args = args.iter().map(written).collect::<Option<Vec<_>>>()?;
-                // A method, and `length`, as the author writes them.
-                match (f.as_str(), args.split_first()) {
-                    ("length", Some((recv, []))) => format!("{recv}.length"),
-                    (m, Some((recv, rest))) if contract_syntax::idioms::is_method(m) => {
-                        format!("{recv}.{m}({})", rest.join(", "))
-                    }
-                    _ => format!("{f}({})", args.join(", ")),
-                }
-            }
-            _ => return None,
-        })
-    }
     if parts
         .iter()
         .any(|p| matches!(p, TemplatePart::Text(t) if !plain(t)))
@@ -1181,13 +1188,15 @@ fn path_parts<'a>(
         .iter()
         .find(|r| r.name == name)
         .expect("Table::path checked the name");
+    // A route can hold raw text, such as a space. The link is an address.
+    let pattern = exact_route::canonical(&route.pattern);
     // Keep a static path as one literal so the runner never joins its segments.
     if args.len() == 1 {
-        return Ok(vec![PathPart::Text(route.pattern.clone())]);
+        return Ok(vec![PathPart::Text(pattern)]);
     }
     let mut values = positional.into_iter();
     let mut parts = Vec::new();
-    for (i, segment) in route.pattern.split('/').enumerate() {
+    for (i, segment) in pattern.split('/').enumerate() {
         if i > 0 {
             parts.push(PathPart::Text("/".into()));
         }

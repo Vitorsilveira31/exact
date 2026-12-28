@@ -3,12 +3,12 @@ import Foundation
 // One `exact:http` hop, after the carrier checked it against the app's grants. URLSession
 // applies App Transport Security and the system TLS stack. The carrier follows redirects
 // itself. The relay accepts one connection per hop, including on loopback.
-private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendable {
   typealias Event =
     @convention(c) (UnsafeRawPointer?, UInt8, UInt16, UnsafePointer<UInt8>?, Int)
     -> Bool
-  private let out: UnsafeRawPointer?
-  private let event: Event
+  let out: UnsafeRawPointer?
+  let event: Event
 
   init(out: UnsafeRawPointer?, event: @escaping Event) {
     self.out = out
@@ -22,15 +22,34 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
   }
 
   func start(head: [String], body: Data) -> URLSessionDataTask? {
+    let config = URLSessionConfiguration.ephemeral
+    if ibexReadsBody(head) {
+      config.timeoutIntervalForRequest = 60
+      return start(head: Array(head.dropFirst()), body: body, config)
+    }
+    config.timeoutIntervalForRequest = 30
+    config.timeoutIntervalForResource = 35
+    return start(head: head, body: body, config)
+  }
+
+  func start(head: [String], body: Data, _ config: URLSessionConfiguration) -> URLSessionDataTask? {
+    prepare(head, config, queue: nil) { session, request in
+      var request = request
+      if !body.isEmpty { request.httpBody = body }
+      return session.dataTask(with: request)
+    }
+  }
+
+  func prepare(
+    _ head: [String], _ config: URLSessionConfiguration, queue: OperationQueue?,
+    _ body: (URLSession, URLRequest) -> URLSessionDataTask
+  ) -> URLSessionDataTask? {
     guard head.count >= 3, head.count % 2 == 1, let url = URL(string: head[0]),
       let port = Int(head[2])
     else {
       _ = send(3, 0, Data("malformed request".utf8))
       return nil
     }
-    let config = URLSessionConfiguration.ephemeral
-    config.timeoutIntervalForRequest = 30
-    config.timeoutIntervalForResource = 35
     config.httpCookieStorage = nil
     config.urlCache = nil
     config.urlCredentialStorage = nil
@@ -44,9 +63,8 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
     for i in stride(from: 3, to: head.count, by: 2) {
       request.addValue(head[i + 1], forHTTPHeaderField: head[i])
     }
-    if !body.isEmpty { request.httpBody = body }
-    let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-    let task = session.dataTask(with: request)
+    let session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+    let task = body(session, request)
     // The session keeps this delegate until the task completes.
     session.finishTasksAndInvalidate()
     return task
@@ -96,6 +114,8 @@ private final class HttpHop: NSObject, URLSessionDataDelegate, @unchecked Sendab
 
 // Both hosts transfer a newly started worker and retain it only on success.
 func installIbexHTTP(_ worker: UnsafeMutableRawPointer) -> UnsafeMutableRawPointer? {
+  installIbexUpload(worker)
+  installIbexDownload(worker)
   let installed = exact_http_sender_install(
     worker,
     { head, headLen, body, bodyLen, out, event in

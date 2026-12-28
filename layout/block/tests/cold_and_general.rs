@@ -3,22 +3,44 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "cold_and_general/asked_again.rs"]
+mod asked_again;
+#[path = "cold_and_general/baseline_rows.rs"]
+mod baseline_rows;
+#[path = "cold_and_general/block_items.rs"]
+mod block_items;
 #[path = "cold_and_general/calculations.rs"]
 mod calculations;
 #[path = "cold_and_general/captions.rs"]
 mod captions;
 #[path = "cold_and_general/column_items.rs"]
 mod column_items;
+#[path = "cold_and_general/content_columns.rs"]
+mod content_columns;
+#[path = "cold_and_general/empty_containers.rs"]
+mod empty_containers;
+#[path = "cold_and_general/fitted_boxes.rs"]
+mod fitted_boxes;
 #[path = "cold_and_general/flex_bases.rs"]
 mod flex_bases;
+#[path = "cold_and_general/flex_order.rs"]
+mod flex_order;
 #[path = "cold_and_general/floats.rs"]
 mod floats;
 #[path = "cold_and_general/grid_heights.rs"]
 mod grid_heights;
 #[path = "cold_and_general/grid_placement.rs"]
 mod grid_placement;
+#[path = "cold_and_general/grids_in_rows.rs"]
+mod grids_in_rows;
+#[path = "cold_and_general/image_widths.rs"]
+mod image_widths;
 #[path = "cold_and_general/implicit_column.rs"]
 mod implicit_column;
+#[path = "cold_and_general/kept_heights.rs"]
+mod kept_heights;
+#[path = "cold_and_general/key_rows.rs"]
+mod key_rows;
 #[path = "cold_and_general/keyword_heights.rs"]
 mod keyword_heights;
 #[path = "cold_and_general/keyword_widths.rs"]
@@ -29,16 +51,22 @@ mod lane_items;
 mod lanes;
 #[path = "cold_and_general/nests.rs"]
 mod nests;
+#[path = "cold_and_general/photo_grids.rs"]
+mod photo_grids;
 #[path = "cold_and_general/positioned.rs"]
 mod positioned;
 #[path = "cold_and_general/ratios.rs"]
 mod ratios;
 #[path = "cold_and_general/scroll.rs"]
 mod scroll;
+#[path = "cold_and_general/sheets.rs"]
+mod sheets;
 #[path = "cold_and_general/tracks.rs"]
 mod tracks;
 #[path = "cold_and_general/unread_ratios.rs"]
 mod unread_ratios;
+#[path = "cold_and_general/vertical_text.rs"]
+mod vertical_text;
 #[path = "cold_and_general/widths_from_heights.rs"]
 mod widths_from_heights;
 
@@ -80,6 +108,9 @@ impl MeasureLeaf for Words {
     fn text_can_overflow(&self) -> bool {
         true
     }
+    fn baseline_stays_in_box(&self) -> bool {
+        false
+    }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
         let width = known[0].unwrap_or(units(200));
         let fit = (width.raw() / 64 / 40).max(1);
@@ -91,6 +122,21 @@ impl MeasureLeaf for Words {
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);
         }
+        Ok(metrics)
+    }
+}
+
+/// A line of 200 by 16 whose text shrinks to a narrower box, and is then lower.
+struct ShrinkingLine;
+impl MeasureLeaf for ShrinkingLine {
+    fn natural_block_is_final(&self) -> bool {
+        true
+    }
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        let width = known[0].unwrap_or(units(200));
+        let natural = LayoutUnit::from_raw(width.min(units(200)).raw() * 16 / 200);
+        let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(natural)]);
+        metrics.contributions[1] = MinMaxSizes::fixed(natural);
         Ok(metrics)
     }
 }
@@ -112,6 +158,11 @@ fn text(mut s: BoxStyle) -> Node {
     Node(s, true, vec![])
 }
 
+fn shrinking_line(mut s: BoxStyle) -> Node {
+    s.leaf_sizing = LeafSizing::Intrinsic;
+    Node(s, true, vec![])
+}
+
 fn node(s: BoxStyle, children: Vec<Node>) -> Node {
     Node(s, false, children)
 }
@@ -120,15 +171,16 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node) -> NodeKe
     let key = tree.insert(parent, node.0.clone());
     if node.1 {
         let epoch = tree.epoch(key);
-        let source: Rc<dyn MeasureLeaf> =
-            if let LeafSizing::Replaced { ratio_from_host } = node.0.leaf_sizing {
+        let source: Rc<dyn MeasureLeaf> = match node.0.leaf_sizing {
+            LeafSizing::Replaced { ratio_from_host } => {
                 let mut image = LeafMetrics::fixed([40, 20].map(units));
                 image.has_natural_size = true;
                 image.ratio = ratio_from_host.then_some(2.);
                 Rc::new(image)
-            } else {
-                Rc::new(Words)
-            };
+            }
+            LeafSizing::Intrinsic => Rc::new(ShrinkingLine),
+            _ => Rc::new(Words),
+        };
         tree.set_measured_leaf(key, epoch, Some(source)).unwrap();
     }
     for child in &node.2 {

@@ -1,0 +1,23 @@
+component Move:
+  state decks = ["A", "B", "C"]
+  state destination: string? = none
+  state opened = "-"
+  action open(id: string):
+    opened = id
+  action insert:
+    decks = ["new"].concat(decks)
+  action drop:
+    decks = decks.filter(id => id != "B")
+  action clear:
+    destination = none
+  view:
+    column padding=24 gap=8:
+      text `To [${destination ?? "-"}]`
+      text `Opened [${opened}]`
+      row gap=12:
+        button "Insert" press=insert
+        button "Drop" press=drop
+        button "Clear" press=clear
+      list virtualized=true bind=destination height=240 estimated-item-height=48 testId="decks":
+        for id in decks key=id:
+          button id press=open(id) height=48 testId=id

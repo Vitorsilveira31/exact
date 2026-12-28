@@ -211,6 +211,8 @@ impl Prepared {
                 parts.push(flow.text.len());
             }
         }
+        // Whether every character so far has the base of the first: `bases` has one for each.
+        let mut one_base = true;
         let (mut merged, mut bases) = if all_non_bn_ascii {
             (bidi::Paragraph::empty(0), Vec::new())
         } else if parts.len() == 1 && open0.is_empty() {
@@ -252,6 +254,7 @@ impl Prepared {
                 let skip = usize::from(!open0.is_empty());
                 let r = skip..p.levels.len() - skip;
                 let whole = bases.len() + r.len();
+                one_base &= r.is_empty() || bases.first().is_none_or(|&first| first == p.base);
                 crate::work::grow(work, &mut bases, p.base, whole).await;
                 crate::work::extend(work, &mut merged.levels, &p.levels[r.clone()]).await;
                 crate::work::extend(work, &mut merged.original, &p.original[r.clone()]).await;
@@ -266,7 +269,7 @@ impl Prepared {
         };
         merged.base = bases.first().copied().unwrap_or(merged.base);
         let resolved_default_base = merged.base;
-        if !bases.is_empty() && bases.iter().all(|&b| b == resolved_default_base) {
+        if one_base {
             bases = Vec::new();
         }
         let cluster_starts =
@@ -397,7 +400,8 @@ impl Prepared {
         };
         let mut run_payload_bytes: usize = 0;
         let mut prefix = crate::work::filled(work, 0., cells + 1).await;
-        let strut = shaper.metrics(styles[0].font.font);
+        let primary = shaper.primary(&styles[0].font);
+        let strut = shaper.metrics(primary);
         let mut metrics = Vec::new();
         let mut tabs = vec![];
         let mut spaced_hyphens = Vec::new();
@@ -537,7 +541,10 @@ impl Prepared {
         }
         let style_fonts = crate::work::collect(
             work,
-            later.iter().map(|style| shaper.metrics(style.font.font)),
+            later.iter().map(|style| {
+                let primary = shaper.primary(&style.font);
+                shaper.metrics(primary)
+            }),
         )
         .await;
         let has_edges = !itemization.edges.is_empty();

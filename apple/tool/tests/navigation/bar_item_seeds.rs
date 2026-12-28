@@ -1,14 +1,119 @@
 //! Single changes that the bar item walk must detect.
 pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         (
-            "updateLeadingTitleFont(item)",
+            "updateLeadingTitleStyle(item)",
             "",
             "leading title missed a change in text size",
+        ),
+        (
+            "mode == 3 || mode == 2 && index >= 2",
+            "mode >= 2 && index >= 2",
+            "a clear bar must keep no background",
+        ),
+        (
+            "dimTop(scroll, false)",
+            "",
+            "a clear bar must not dim the page",
+        ),
+        (
+            "dimTop(edge, true)",
+            "",
+            "another bar must dim the page again",
+        ),
+        (
+            "appearance.configureWithOpaqueBackground()",
+            "",
+            "an opaque bar must cover the page at every position",
+        ),
+        (
+            "let ink = barInk(ground, barTraits(host, node, bar))",
+            "let ink: UIColor? = nil",
+            "a dark sheet must have a light title",
+        ),
+        (
+            "let own = style == .unspecified ?",
+            "let own = true ?",
+            "a dark page corrected the title of its dark bar",
+        ),
+        (
+            "case .inherit: next = scene.parent(id)",
+            "case .inherit: return .unspecified",
+            "a bar missed a scheme around its page",
+        ),
+        (
+            "for view in [stack, content] {",
+            "for view in [stack] {",
+            "the page behind a bar must have the scheme of the bar",
+        ),
+        (
+            "nav.topViewController === page\n  else { return false }",
+            "true\n  else { return false }",
+            "a page below the top changed the bar",
+        ),
+        (
+            "if held { old.overrideUserInterfaceStyle = outerStyle(nav.view, host) }",
+            "",
+            "the departing page changed colours",
+        ),
+        (
+            "if change.isCancelled, let host, let nav, let from",
+            "if false, let host, let nav, let from",
+            "a cancelled swipe kept the next scheme",
+        ),
+        (
+            "let inherited = super.preferredStatusBarStyle",
+            "let inherited = UIStatusBarStyle.default",
+            "the bar overrode the window clock",
+        ),
+        (
+            "style == .dark ? under > 0.3 : under < 0.1",
+            "style == .dark ? under > 0.3 : under < 0.5",
+            "a title readable on grey hid the background of the app",
+        ),
+        (
+            "index >= 2, weight == 0, saved[index] ?? base == nil",
+            "false",
+            "a light title must keep the bar clear at the top",
+        ),
+        (
+            "let fills = opaque && entry.modal_group != 0",
+            "let fills = opaque",
+            "a page outside a sheet coloured its bar",
+        ),
+        (
+            "if let color = ground?.color { appearance.backgroundColor = color }",
+            "",
+            "an opaque bar must take the sheet's colour",
+        ),
+        (
+            "if opaque, ground?.color == nil { onPage = false }",
+            "",
+            "an opaque bar outside a sheet has the system's title",
+        ),
+        (
+            "large, index == 2 { opaque = false }",
+            "large, index == 2 {}",
+            "an opaque bar must not cover a large title",
+        ),
+        (
+            "projectWordmark(self, controller, chrome)",
+            "",
+            "missing inline wordmark",
         ),
         (
             "prepareLeadingTitle(c, arranged ? nil : row)",
             "",
             "missing leading heading",
+        ),
+        (
+            "if row.flags & chromeSegmentFlag != 0 { segments.append(id) }",
+            "",
+            "missing title segments",
+        ),
+        (
+            "(2048 | chromeSegmentFlag)",
+            "2048",
+            "a tab became a bar button",
         ),
         (
             "arranged ? nil : row",
@@ -46,8 +151,8 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "a toolbar must hide when only spacers are left",
         ),
         (
-            "nav.setNavigationBarHidden(hidden, animated: animated)",
-            "nav.setNavigationBarHidden(hidden, animated: false)",
+            "setBarHidden(nav, hidden, animated: animated)",
+            "setBarHidden(nav, hidden)",
             "pop left the Back button over the root",
         ),
         (
@@ -69,6 +174,16 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "if !applyBarConfirmation(self, scene, id)",
             "if true",
             "missing confirmation prominence",
+        ),
+        (
+            "applyBarAxis(barButton, item.flags)",
+            "",
+            "stale bar axis",
+        ),
+        (
+            "a.flags, a.search)\n      == (b.group, b.id, b.generation, b.flags, b.search)",
+            "a.flags & ~(3 << 18), a.search)\n      == (b.group, b.id, b.generation, b.flags & ~(3 << 18), b.search)",
+            "stale bar axis",
         ),
         (
             "applyBarProminence(self, scene, id)",
@@ -206,14 +321,19 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "subtitle update lost nonbreaking space",
         ),
         (
-            "let clear = index >= 2 && transparent",
-            "let clear = false",
+            "let clear = mode == 3 || mode == 2 && index >= 2",
+            "let clear = mode == 3",
             "styled edge stopped being transparent",
         ),
         (
             "item.image = face.render()",
             "item.image = nil",
             "a loading badge became a text button",
+        ),
+        (
+            "parts.isEmpty && radius > 0",
+            "false",
+            "an empty badge must keep its fill and spoken name",
         ),
         (
             "scene.node(id)?.generation == generation",
@@ -229,6 +349,21 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
             "cornerRadius: radius).addClip()",
             "cornerRadius: 0).addClip()",
             "photo lost its circle or cover crop",
+        ),
+        (
+            "let traits = badgeTraits(host, box)",
+            "let traits = host.traitCollection",
+            "a badge kept the colours of the app",
+        ),
+        (
+            "if repaint || !changed.isEmpty",
+            "if !changed.isEmpty",
+            "a badge kept the colours of its page",
+        ),
+        (
+            "if repaint || !changed.isEmpty { refreshChromeBadges(host, nil, nil) }",
+            "",
+            "a badge kept the colours of the app",
         ),
         (
             "case .scaleAspectFill: factor = max",

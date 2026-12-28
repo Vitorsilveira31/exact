@@ -1,9 +1,9 @@
 //! The five facts of a page's structure that select parts of its control writer
 //! (LLP 1172.011.000 §7), and what each selects. The admitted writer, its recorder and the
 //! reference writer read the one rule here.
-use super::{pick, textarea, ColdControls, Hooks, RowHooks};
-use crate::plan::Plan;
-use exact_kernel_style::NodeType;
+use super::{pick, textarea, ColdControls, Hooks, Inert, Picks, RowHooks};
+use crate::{plan::Plan, projection::props};
+use exact_kernel_style::{NodeType, PropId};
 use exact_plan::EventKind::{Change, Input};
 
 /// Whether a node is mounted once and for the page's life: no region arm (`if`, `match`, `for`,
@@ -24,6 +24,38 @@ pub(super) fn listened(lowered: &Plan, node: &exact_plan::NodesRow) -> bool {
     })
 }
 
+impl Inert {
+    pub(crate) fn for_plan(plan: &Plan) -> Self {
+        let hosted = plan.facts.route_options.hosted;
+        let can_block = hosted || crate::plan::has_prop(plan.bindings.iter(), PropId::Inert);
+        let inert = |id| props::has_prop(plan, id, PropId::Inert);
+        if can_block && holds_dialog(plan, hosted, inert) {
+            Self::Modal(crate::focus::pages(plan).map(|pages| pages.covered))
+        } else {
+            Self::Ancestors
+        }
+    }
+}
+
+/// The host surrounds even a dialog at the root of the plan.
+pub(crate) fn holds_dialog(plan: &Plan, host: bool, within: impl Fn(usize) -> bool) -> bool {
+    plan.nodes.iter().any(|node| {
+        crate::projection::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog")
+            && (host
+                || crate::mode::ancestry(plan, crate::mode::parent(plan, &node))
+                    .any(|id| within(id.0 as usize))
+                || moves(plan, node.arm))
+    })
+}
+
+/// Whether a component chooses the place of what `arm` holds: the arm is in the component's shared
+/// body or in the children that a use gives it.
+fn moves(plan: &Plan, arm: Option<exact_plan::ArmsId>) -> bool {
+    plan.arm_path(arm).last().is_some_and(|(root, _)| {
+        plan.fill_call(root).is_some() || plan.component_defs.iter().any(|def| def.arm == root)
+    })
+}
+
 /// `if(a||b)then` over the tests a page's facts keep, or nothing where they keep none.
 pub(super) fn tested(tests: &[(bool, &str)], joiner: &str, then: &str) -> String {
     let kept: Vec<_> = tests.iter().filter(|t| t.0).map(|t| t.1).collect();
@@ -34,18 +66,29 @@ pub(super) fn tested(tests: &[(bool, &str)], joiner: &str, then: &str) -> String
 }
 
 impl ColdControls {
-    /// Keeps what a document outside admission needs. Only a large one keeps a log, of its presses.
-    pub(crate) fn leave(&mut self, large: bool) {
+    /// Keeps what a document outside admission needs. With `keeps`, it records early presses and
+    /// choices.
+    pub(crate) fn leave(&mut self, keeps: bool) {
         *self = Self {
             pressed: self.pressed,
-            queued: large && self.pressed,
-            press_point: large && self.press_point,
+            queued: keeps && self.pressed,
+            labelled: keeps && self.labelled,
+            focuses: keeps && self.focuses,
+            picked: self.picked,
+            // A press reads the text that a field had, so the page keeps that text too.
+            picks: self
+                .picked
+                .or((self.pressed && self.mounted_reader).then_some(Picks { still: true }))
+                .filter(|_| keeps),
+            press_point: keeps && self.press_point,
             routed: self.routed,
             discrete: self.discrete,
             login: self.login,
             mounted_reader: self.mounted_reader,
             mounted: self.mounted,
+            inert: self.inert,
             persisted_text: self.persisted_text,
+            starts: self.starts,
             ..Default::default()
         };
     }
@@ -99,13 +142,12 @@ impl Hooks {
         self.selected && self.removable
     }
 
-    /// The selector of a control that cannot act, by what the page's structure can do to one:
+    /// The expression that is true where control `n` cannot act, by what the page can do to one:
     /// disable it, make an ancestor inert, both or neither.
-    pub(super) fn closed(&self) -> Option<&'static str> {
+    pub(super) fn closed(&self) -> Option<String> {
         match (self.disabled, self.inert) {
-            (true, true) => Some(":disabled,[inert],[inert] *"),
-            (true, false) => Some(":disabled"),
-            (false, true) => Some("[inert],[inert] *"),
+            (disabled, true) => Some(self.blocking.closes(disabled)),
+            (true, false) => Some("n.matches(':disabled')".into()),
             (false, false) => None,
         }
     }
@@ -113,7 +155,7 @@ impl Hooks {
     /// A closed control's event is dropped and the control repaired, where one can be closed.
     pub(super) fn blocked(&self) -> String {
         self.closed().map_or_else(String::new, |closed| {
-            format!("if(n.matches('{closed}'))return controlRepair(n),'Dropped';")
+            format!("if({closed})return controlRepair(n),'Dropped';")
         })
     }
 
@@ -122,7 +164,7 @@ impl Hooks {
     /// one can close. Any other writer's door also carries every other node's press, and is whole.
     pub(super) fn door(&self, text_only: bool) -> String {
         if !text_only {
-            return "if(n._retired)return 'Dropped';if(!n._control)return run(e);if(!r.isConnected||!r.contains(n))return 'Dropped';if(n.matches(':disabled')||n.closest('[inert]'))return controlEnd(n),'Dropped';".into();
+            return format!("if(n._retired)return 'Dropped';if(!n._control)return run(e);if(!r.isConnected||!r.contains(n))return 'Dropped';if(n.matches(':disabled')||{})return controlEnd(n),'Dropped';", self.blocking.blocks("n"));
         }
         let gone = pick(
             self.removable,
@@ -152,7 +194,7 @@ impl Hooks {
         if self.many {
             [
                 "const active=document.activeElement,pending=[];let last;",
-                "{const item=[n,p];if(n===active)last=item;else pending.push(item);}",
+                "{if(n===active)last=[n,p];else pending.push([n,p]);}",
                 "if(last)pending.push(last);",
             ]
         } else {

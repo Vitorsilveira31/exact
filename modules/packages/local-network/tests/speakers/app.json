@@ -1,0 +1,7 @@
+{
+  "app": {"id": "dev.exact.speakers", "name": "Speakers"},
+  "packages": ["@exact/local-network"],
+  "grants": ["net.dns-sd _speaker._tcp", "net.dns-sd _light._udp"],
+  "apple": {"launchLink": false, "permissions": {"NSLocalNetworkUsageDescription": "Finds the speakers in your home."}},
+  "permissions": {"android.permission.CHANGE_WIFI_MULTICAST_STATE": "Finds the speakers in your home."}
+}

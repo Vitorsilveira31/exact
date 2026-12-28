@@ -107,7 +107,8 @@ fn worker_preserves_field_height_and_intrinsic_width_requests() {
         exclusions: &[],
     };
     assert_eq!(worker.measure(&request).height, 0.);
-    assert_eq!(worker.measure_field(&request).height, 0.);
+    assert_eq!(worker.measure_field(&request).height, 2.);
+    assert_eq!(worker.measure_bare_field(&request).height, 3.);
     assert_eq!(worker.measure_single_line_field(&request).height, 1.);
     assert_eq!(worker.measure(&request).width.to_bits(), (-0_f32).to_bits());
     request.paragraph.white_space = WhiteSpace::Nowrap;

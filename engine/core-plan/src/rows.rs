@@ -23,15 +23,14 @@ impl crate::Links {
             },
             "prop" => name != "native-tables-unlinked",
             "value" => match name {
-                "style.outline_style" => {
+                // Tests read these from a style snapshot, where no host draws them.
+                "style.outline_style" | "style.transform" => {
                     self.native.is_some_and(|n| n.style_snapshot)
                         && self.product.is_none()
                         && host == crate::AdmissionHost::Portable
                         && !crate::native_tables::uikit_scene(host, self.style_column)
                 }
-                #[cfg(any(not(exact_core_product), exact_vectors))]
-                "style.transform" => false,
-                #[cfg(any(not(exact_core_product), exact_vector_clips))]
+                #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
                 "style.clip_path" | "style.svg_mask" => false,
                 #[cfg(any(not(exact_core_product), exact_vector_gradients))]
                 "style.stop_color" | "style.stop_opacity" => false,
@@ -98,7 +97,12 @@ impl crate::Links {
             ("resource" | "completion", "exactSurface") => facts || data.terminal_surface.is_some(),
             (
                 "resource" | "completion",
-                "exactTime" | "exactDelivery" | "exactActivities" | "exactPage",
+                "exactTime"
+                | "exactDelivery"
+                | "exactActivities"
+                | "exactPage"
+                | exact_plan::PLACED_WIDGETS
+                | exact_plan::FRAMES,
             ) => facts,
             ("send" | "completion", "startActivity" | "updateActivity" | "endActivity") => facts,
             ("resource" | "completion", "exactAccount")

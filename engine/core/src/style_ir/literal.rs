@@ -77,6 +77,13 @@ pub fn pixel_line_height(px: f32) -> Option<V> {
     crate::layout_seam::point_units(px).ok().map(V::Length)
 }
 
+/// `px` of room between lines that keep their height. It is a length less than zero, the
+/// complement of its 1/64 px, so that no room also leaves the lines alone.
+pub fn line_gap(px: f32) -> Option<V> {
+    let room = crate::layout_seam::point_units(px).ok()?;
+    (room <= super::named::MAX_ROOM).then_some(V::Length(!room))
+}
+
 fn text_number(number: &str) -> Option<f32> {
     // Rust accepts a trailing decimal point, including before an exponent. CSS requires a digit.
     if number.split(['e', 'E']).next()?.ends_with('.') {
@@ -195,7 +202,7 @@ pub fn value_in(
             Literal::Str("-exact-hairline") => return Some(V::Hairline),
             Literal::Str(s) if s.ends_with("rem") => {
                 let n: f32 = s.strip_suffix("rem")?.parse().ok()?;
-                return n.is_finite().then_some(V::Rem(n.to_bits()));
+                return (n >= 0. && n.is_finite()).then_some(V::Rem(n.to_bits()));
             }
             Literal::Str(s) => s.strip_suffix("px")?.parse().ok()?,
             _ => return None,
@@ -371,6 +378,33 @@ pub fn value_in(
         }
         #[cfg(exact_text_fit)]
         (P::TEXT_FIT, Literal::Str(s)) => text_fit(s),
+        #[cfg(exact_face_options)]
+        (P::FONT_VARIANT_CAPS, Literal::Str(s)) => {
+            keyword(s, &["normal", "small-caps", "all-small-caps"])
+        }
+        #[cfg(exact_face_options)]
+        (P::SYMBOL_VARIANT, Literal::Str(s)) => keyword(s, &["none", "fill"]),
+        #[cfg(exact_face_options)]
+        (P::ALLOWS_TIGHTENING, Literal::Str(s)) => keyword(s, &["auto", "false", "true"]),
+        #[cfg(exact_text_limit)]
+        (P::MAX_TEXT_SIZE, Literal::Str(s)) => keyword(
+            s,
+            &[
+                "none",
+                "x-small",
+                "small",
+                "medium",
+                "large",
+                "x-large",
+                "xx-large",
+                "xxx-large",
+                "accessibility-1",
+                "accessibility-2",
+                "accessibility-3",
+                "accessibility-4",
+                "accessibility-5",
+            ],
+        ),
         (P::TEXT_OVERFLOW, Literal::Str(s)) => keyword(s, &["clip", "ellipsis", "-exact-middle"]),
         (P::TEXT_DECORATION_LINE, Literal::Str(s)) => match s {
             "none" => Some(V::Keyword(0)),
@@ -392,10 +426,11 @@ pub fn value_in(
             // Named state and derives keep their authored strings.
             "medium" | "regular" => 3,
             "large" => 4,
+            "extra-large" => 5,
             _ => return None,
         })),
         (P::CONTROL_CORNER_STYLE, Literal::Str(s)) => {
-            ["dynamic", "small", "medium", "large", "capsule"]
+            ["dynamic", "small", "medium", "large", "capsule", "circle"]
                 .iter()
                 .position(|&word| word == s)
                 .map(|i| V::Keyword(i as u16 + 1))
@@ -427,10 +462,14 @@ pub fn value_in(
                 "ex-alphabetic",
             ],
         ),
-        (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance"]),
+        (P::TEXT_WRAP_STYLE, Literal::Str(s)) => keyword(s, &["auto", "balance", "pretty"]),
         (P::WRITING_MODE, Literal::Str(s)) => keyword(s, &["horizontal-tb", "vertical-rl"]),
         (P::TEXT_TRANSFORM, Literal::Str(s)) => {
             keyword(s, &["none", "uppercase", "lowercase", "capitalize"])
+        }
+        // Lowering alone writes it.
+        (P::FONT_FAMILY, Literal::Str("-exact-title")) => {
+            Some(super::StyleValue::Keyword(super::TITLE_FAMILY))
         }
         (P::FONT_FAMILY, Literal::Str(s)) => keyword(
             s.trim(),

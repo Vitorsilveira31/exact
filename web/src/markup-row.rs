@@ -83,7 +83,8 @@ impl Readers {
             let Ok(Some(text)) = text_binding(plan, NodesId(site as u32)) else {
                 continue;
             };
-            if super::fixed_text(plan, text.expr).is_ok_and(|text| text.is_some()) {
+            let fixed_faces = super::fixed_faces(plan, site).is_ok_and(|faces| faces.is_some());
+            if fixed_faces && super::fixed_text(plan, text.expr).is_ok_and(|text| text.is_some()) {
                 continue;
             }
             match inspect(plan, site, text.expr, node.arm, &mut authored) {
@@ -91,21 +92,35 @@ impl Readers {
                     readers.insert(site, reader);
                 }
                 Err(reason) => {
-                    let slots = crate::active::access(plan, text.expr, Opcode::LoadSlot);
+                    let atoms = replies.atom_texts.contains(&site);
+                    let faces = crate::projection::props::binding(
+                        plan,
+                        site,
+                        exact_kernel_style::PropId::AtomFaces,
+                    );
+                    let reads = |op| {
+                        let mut ids = crate::active::access(plan, text.expr, op);
+                        if let Some(faces) = &faces {
+                            ids.extend(crate::active::access(plan, faces.expr, op));
+                        }
+                        ids
+                    };
+                    let slots = reads(Opcode::LoadSlot);
                     let mutable = !slots.is_disjoint(crate::active::writable(plan));
                     let independent = !plan.repeated(node.arm)
                         || [Opcode::LoadItem, Opcode::LoadIndex, Opcode::LoadBound]
                             .into_iter()
-                            .all(|op| crate::active::access(plan, text.expr, op).is_empty());
-                    if authored.live && (independent || replies.editor) {
+                            .all(|op| reads(op).is_empty());
+                    if authored.live && (independent || replies.editor || atoms) {
                         replies.select_reader(site, text.expr);
                         continue;
                     }
                     let diag = if independent
                         && reason == "text is not a row field path"
-                        && slots
-                            .iter()
-                            .any(|&slot| !crate::bindings::fixed_slot(plan, slot))
+                        && (!fixed_faces
+                            || slots
+                                .iter()
+                                .any(|&slot| !crate::bindings::fixed_slot(plan, slot)))
                     {
                         *mutable_markdown_refusal(site, map, app)
                     } else {
@@ -420,11 +435,19 @@ fn inspect(
     };
     let mut live_only = authored.check(site, region, base.op == Opcode::LoadResource)?;
     let node = plan.node(NodesId(site as u32));
+    if crate::live_replies::presses_atoms(plan, site) && !authored.live {
+        return Err(
+            "row has `atompress`, which needs `\"web_live_markdown\": true` in app.json".into(),
+        );
+    }
     if !node.handlers.is_empty() {
         return Err("row has a handler; attach the handler outside the Markdown loop".into());
     }
     for binding in crate::plan::bindings(plan, &node) {
+        let faces = binding.kind == exact_plan::BindingKind::Prop
+            && binding.id == exact_kernel_style::PropId::AtomFaces as u16;
         if source_binding(true, &binding)
+            || faces && super::fixed_faces(plan, site)?.is_some()
             || crate::expr::constant(plan, binding.expr, &Scope::default()).is_some()
         {
             continue;
@@ -545,7 +568,8 @@ impl Bake {
                     .as_str()
                     .ok_or("Row Markdown needs a text field")?;
                 if !contents.contains_key(source) {
-                    contents.insert(source.into(), parse(plan, site, source)?);
+                    let faces = super::fixed_faces(plan, site)?.unwrap_or_default();
+                    contents.insert(source.into(), parse(plan, site, source, &faces)?);
                 }
                 let mut key = String::new();
                 exact_data_seam::encoding::value_json(field(item, &reader.key)?, &mut key);

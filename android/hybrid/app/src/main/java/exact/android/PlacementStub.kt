@@ -13,7 +13,8 @@ internal object PlacementStub {
     fun read(scene: SceneState, buf: ByteBuffer, renewed: IntArray) {}
     fun resetOnDecodeFailure() {}
     fun owns(node: SceneNode) = false
-    fun remember(node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {}
+    fun remember(scene: SceneState, node: SceneNode, y: Float, height: Float, retiring: Boolean = false) {}
+    fun shownScrollY(scene: SceneState, node: SceneNode, offset: Float) = offset
     fun gestureMinY(node: SceneNode) = 0f
     fun gestureMaxY(node: SceneNode) = node.maxScrollY
     fun commit(scene: SceneState) {}
@@ -24,7 +25,8 @@ internal object PlacementStub {
     val live get() = false
     val resting get() = false
     val sequence: Int? get() = null
-    fun delivered(scene: SceneState, report: PlacementStub) {}
+    fun quiet(h: Long, outcome: DrainOutcome): FloatArray? = null
+    fun delivered(scene: SceneState, report: PlacementStub, quiet: FloatArray? = null) {}
     fun attach(deliver: (PlacementStub) -> Unit, invalidate: (SceneNode) -> Unit) {}
 }
 internal object PlacementNative {

@@ -261,6 +261,27 @@ export function registerScrollCommands({modes, page, publisher, temp}) {
       }, {seed});
   });
 
+  test('a selection in a detail that its action opens beside the list is answered', async () => {
+    const app = splitSource.replaceAll('id="search" value=""', 'id="search" value="abc"')
+      .replace('component App\n', `component App
+  state answer = ""
+  action selected(outcome: string, start: number, end: number)
+    answer = \`\${outcome} \${start} \${end}\`
+`)
+      .replace('    focus("search")\n', '    setSelectionRange("search", 1, 2, then=selected)\n')
+      .replace('      outlet\n', '      text answer testId="answer"\n      outlet\n');
+    const again = html => once(html, 'held:readSelection(field);const kept',
+      'held:readSelection((field=null,focusById(call[1],key,node=>{field=node;}),field));const kept');
+    for (const [answer, seed] of [['selected 1 2'], ['unavailable -1 -1', again]])
+      await page('release', app, async p => {
+        await p.send('Emulation.setDeviceMetricsOverride', {width:1200, height:600, deviceScaleFactor:1, mobile:false});
+        await p.evaluate('new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))');
+        await p.evaluate(press('search'));
+        await fixtureReady(p, 'the action hears its answer', `${shown('answer')}.textContent`);
+        expect(await p.evaluate(`${shown('answer')}.textContent`)).toBe(answer);
+      }, {seed});
+  });
+
   test('a lookup that keeps the covered page loses the command', async () => {
     for (const app of [source, returning])
       await page('release', app, async p => {

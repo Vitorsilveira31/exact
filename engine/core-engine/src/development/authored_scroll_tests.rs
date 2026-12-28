@@ -475,6 +475,29 @@ fn orientation_resolves_after_resize_handlers_settle() {
 }
 
 #[test]
+fn truncation_settles_before_the_next_press_in_an_authored_test() {
+    let source = r#"component App:
+  state long = false
+  state reports = ""
+  action record(truncated: bool):
+    reports = `${reports}${truncated},`
+  action toggle:
+    long = !long
+  view:
+    column:
+      p (long ? "one two three four five six seven eight nine ten" : "one") width=80 height=40 flex-shrink=0 overflow="hidden" font-size=16 line-clamp=2 truncationchange=record
+      button "Toggle" press=toggle testId="toggle"
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let reports = ["reports".into()];
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,""#]);
+    press(&mut engine, "toggle");
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,true,""#]);
+    press(&mut engine, "toggle");
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,true,false,""#]);
+}
+
+#[test]
 fn a_resize_reports_the_content_box_once_per_size_and_mount() {
     let source = r#"component App:
   state shown = true
@@ -650,4 +673,420 @@ fn a_resize_skips_retired_listeners_and_detects_cycles() {
     let node = node(&mut engine, "cycle");
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::AppRefused);
+}
+
+fn press_all(engine: &mut CoreEngine, buttons: &[&str], slot: &str) -> String {
+    for button in buttons {
+        press(engine, button);
+    }
+    let shown = engine.state(&[slot.into()]).unwrap().remove(0);
+    shown.trim_matches('"').into()
+}
+
+#[test]
+fn each_reveal_answers_the_action_it_names_once() {
+    let source = r#"component App:
+  state log = ""
+  state ends = 0
+  state last = true
+  action finished(ticket: number, outcome: string):
+    log = `${log}${ticket} ${outcome}, `
+  action stop:
+    ends = ends + 1
+  action reach:
+    scrollIntoView("end", block="end", behavior="smooth", then=finished(ends))
+  action both:
+    scrollIntoView("start", behavior="smooth", then=finished(10))
+    scrollIntoView("end", then=finished(11))
+    scrollIntoView("end", behavior="smooth", then=finished(12))
+    scrollIntoView("aside", then=finished(13))
+  action gone:
+    last = false
+    scrollIntoView("end", then=finished(20))
+  action plain:
+    scrollIntoView("start")
+  view:
+    column:
+      button "Reach" press=reach testId="reach"
+      button "Both" press=both testId="both"
+      button "Gone" press=gone testId="gone"
+      button "Plain" press=plain testId="plain"
+      text "Aside" id="aside"
+      scroll height=100 scrollend=stop:
+        column id="start" height=300 flex-shrink=0
+        if last:
+          column id="end" height=50 flex-shrink=0
+"#;
+    let (_dir, mut engine) = open(source, true);
+    // The held value is the one of the call, although the move itself changes `ends`.
+    let log = press_all(&mut engine, &["reach", "reach"], "log");
+    assert_eq!(log, "0 arrived, 1 unchanged, ");
+    let log = press_all(&mut engine, &["plain", "reach", "both"], "log");
+    assert_eq!(
+        log.trim_start_matches("0 arrived, 1 unchanged, "),
+        "2 arrived, 10 superseded, 11 arrived, 12 unchanged, 13 unchanged, "
+    );
+    let log = press_all(&mut engine, &["gone"], "log");
+    assert!(log.ends_with("13 unchanged, 20 removed, "), "{log}");
+}
+
+#[test]
+fn a_keyed_reveal_answers_for_its_row() {
+    let source = r#"component App:
+  state log = ""
+  action finished(key: number, outcome: string):
+    log = `${log}${key} ${outcome}, `
+  action reach(key: number):
+    scrollIntoView("feed", key, then=finished(key))
+  view:
+    column:
+      for key in [40, 400] key=key:
+        button "Reach" press=reach(key) testId=`reach-${key}`
+      list id="feed" virtualized=true height=100 width=100:
+        for n in range(100) key=n:
+          text `${n}` height=20
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let log = press_all(&mut engine, &["reach-40", "reach-40", "reach-400"], "log");
+    assert_eq!(log, "40 arrived, 40 unchanged, 400 removed, ");
+}
+
+#[test]
+fn each_reveal_of_a_turn_is_judged_by_its_own_movement() {
+    let source = r#"component App:
+  state log = ""
+  action finished(ticket: number, outcome: string):
+    log = `${log}${ticket} ${outcome}, `
+  action back:
+    scrollIntoView("feed", 40, behavior="smooth", then=finished(1))
+    scrollIntoView("feed", 0, then=finished(2))
+  action silent:
+    scrollIntoView("feed", 40, behavior="smooth", then=finished(3))
+    scrollIntoView("feed", 0)
+  action at_once:
+    scrollIntoView("feed", 40, then=finished(4))
+    scrollIntoView("feed", 0, behavior="smooth", then=finished(5))
+  action mixed:
+    scrollIntoView("feed", 40, behavior="smooth", then=finished(6))
+    scrollIntoView("row-42", then=finished(7))
+  action into:
+    scrollIntoView("feed", 40, offset=5, behavior="smooth", then=finished(8))
+    scrollIntoView("feed", 0)
+  action nowhere:
+    scrollIntoView("feed", 40, offset=0 / 0, then=finished(9))
+    scrollIntoView("feed", 40, offset=1 / 0, then=finished(10))
+    scrollIntoView("feed", 0, then=finished(11))
+  view:
+    column:
+      button "Back" press=back testId="back"
+      button "Silent" press=silent testId="silent"
+      button "At once" press=at_once testId="at-once"
+      button "Mixed" press=mixed testId="mixed"
+      button "Into" press=into testId="into"
+      button "Nowhere" press=nowhere testId="nowhere"
+      list id="feed" virtualized=true height=100 width=100:
+        for n in range(100) key=n:
+          text `${n}` id=`row-${n}` height=20
+"#;
+    let (_dir, mut engine) = open(source, true);
+    for (button, expected) in [
+        ("back", "1 superseded, 2 arrived, "),
+        ("silent", "3 superseded, "),
+        ("at-once", "4 arrived, 5 arrived, "),
+        ("mixed", "6 superseded, 7 arrived, "),
+        ("into", "8 arrived, "),
+        ("nowhere", "9 removed, 10 removed, 11 unchanged, "),
+    ] {
+        let before = press_all(&mut engine, &[], "log");
+        let log = press_all(&mut engine, &[button], "log");
+        assert_eq!(log.strip_prefix(&before), Some(expected), "{button}");
+    }
+}
+
+#[test]
+fn a_reveal_from_a_resize_listener_takes_over_the_one_before_it() {
+    let source = r#"component App:
+  state log = ""
+  state tall = false
+  action finished(outcome: string):
+    log = `${log}${outcome}, `
+  action sized(width: number, height: number):
+    if tall:
+      scrollIntoView("feed", 0)
+  action reach:
+    tall = true
+    scrollIntoView("feed", 40, behavior="smooth", then=finished)
+  view:
+    column:
+      button "Reach" press=reach testId="reach"
+      column resize=sized width=100 height=(tall ? 20 : 10)
+      list id="feed" virtualized=true height=100 width=100:
+        for n in range(100) key=n:
+          text `${n}` height=20
+"#;
+    let (_dir, mut engine) = open(source, true);
+    assert_eq!(press_all(&mut engine, &["reach"], "log"), "superseded, ");
+}
+
+#[test]
+fn a_component_in_a_row_hears_from_its_own_reveal() {
+    let source = r#"component App:
+  state log = ""
+  action heard(name: string, outcome: string):
+    log = `${log}${name} ${outcome}, `
+  view:
+    column:
+      PORT:
+        for name in ["a", "b"] key=name:
+          CHILD(name=name, tell=heard)
+      // A second use makes the component's body a shared one.
+      CHILD(name="c", tell=heard)
+
+component Shelf(name: string, tell: action(string, string)):
+  state opened = 0
+  view:
+    column flex-shrink=0:
+      Card(name=name, tell=tell)
+
+component Card(name: string, tell: action(string, string)):
+  state times = 0
+  action seen(outcome: string):
+    let next = times + 1
+    times = next
+    tell(`${name}${next}`, outcome)
+  action look:
+    scrollIntoView(name, then=seen)
+  view:
+    button name press=look id=name height=20 flex-shrink=0 testId=`look-${name}`
+
+component Curry(name: string, tell: action(string, string)):
+  view:
+    column flex-shrink=0:
+      Plain(name=name, tell=tell(name))
+
+component Plain(name: string, tell: action(string)):
+  action look:
+    scrollIntoView(name, then=tell)
+  view:
+    button name press=look id=name height=20 flex-shrink=0 testId=`look-${name}`
+
+component Direct(name: string, tell: action(string, string)):
+  action look:
+    if name != "":
+      scrollIntoView(name, then=tell(name))
+  view:
+    button name press=look id=name height=20 flex-shrink=0 testId=`look-${name}`
+"#;
+    let counted = "b1 arrived, b2 unchanged, a1 arrived, ";
+    let named = "b arrived, b unchanged, a arrived, ";
+    for port in [
+        "scroll height=30",
+        "list virtualized=true height=30 width=100",
+    ] {
+        for (child, expected) in [
+            ("Card", counted),
+            ("Shelf", counted),
+            ("Direct", named),
+            ("Curry", named),
+        ] {
+            let source = source.replace("PORT", port).replace("CHILD", child);
+            let (_dir, mut engine) = open(&source, true);
+            let log = press_all(&mut engine, &["look-b", "look-b", "look-a"], "log");
+            assert_eq!(log, expected, "{child} in {port}");
+        }
+    }
+}
+
+/// A row 200 wide whose swipe has a button of 100 and hears `events`.
+fn swipe(events: &str) -> (tempfile::TempDir, CoreEngine) {
+    let source = format!(
+        r#"component App:
+  state muted = false
+  state n = 1
+  state left = 999
+  state log = ""
+  action moved(x: number, y: number):
+    left = x
+    n = 0.5
+  action mute:
+    muted = true
+  action turned(e: ToggleEvent):
+    log = `${{log}}${{range(n).join("")}}${{e.newState}} `
+  view:
+    column:
+      column inert=muted:
+        scroll swipeContent="content" swipeTrailing=SwipeActions(ids=["flag"]) width=200 height=60 {events} testId="row":
+          row id="content" width=200 height=50 flex-shrink=0:
+            text "Row"
+          button "Flag" id="flag" width=100 height=50 flex-shrink=0 press=mute
+      text `${{left}}:${{log}}` testId="log"
+"#
+    );
+    open(&source, true)
+}
+
+fn log(engine: &mut CoreEngine) -> String {
+    let node = node(engine, "log");
+    let Ok(Answered::Texts(parts)) = engine.sync(Question::Text { node }) else {
+        panic!("expected text");
+    };
+    parts.concat()
+}
+
+#[test]
+fn an_authored_scroll_opens_and_closes_a_swipe_that_takes_input() {
+    let (_dir, mut engine) = swipe("toggle=turned");
+    scroll(&mut engine, "row", ScrollMotion::End);
+    assert_eq!(log(&mut engine), "999:0open ");
+    scroll(&mut engine, "row", ScrollMotion::Start);
+    assert_eq!(log(&mut engine), "999:0open 0closed ");
+
+    let (_dir, mut engine) = swipe("scrollend=mute toggle=turned");
+    scroll(&mut engine, "row", ScrollMotion::End);
+    assert_eq!(log(&mut engine), "999:", "`scrollend` made the row inert");
+}
+
+#[test]
+fn a_refused_swipe_toggle_keeps_what_the_authored_scroll_committed() {
+    let (_dir, mut engine) = swipe("scroll=moved toggle=turned");
+    scroll(&mut engine, "row", ScrollMotion::End);
+    assert!(!engine.turns(0).last().unwrap().writes.is_empty());
+    assert_eq!(log(&mut engine), "100:");
+}
+
+#[test]
+fn hidden_text_reports_false_on_mount_and_when_hidden_again() {
+    let source = r#"component App:
+  state visible = false
+  state reports = ""
+  action record(cut: bool):
+    reports = `${reports}${cut},`
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      column display=(visible ? "flex" : "none"):
+        text "one two three four" width=60 height=80 font-size=16 line-clamp=2 truncationchange=record
+      button "Toggle" press=toggle testId="toggle"
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let reports = ["reports".into()];
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,""#]);
+    press(&mut engine, "toggle");
+    press(&mut engine, "toggle");
+    assert_eq!(engine.state(&reports).unwrap(), [r#""false,true,false,""#]);
+}
+
+#[test]
+fn authored_text_reports_line_and_width_limits() {
+    for (width, style, expected) in [
+        (60, "line-clamp=2", true),
+        (110, "line-clamp=2", false),
+        (110, r#"line-clamp=2 white-space="nowrap""#, false),
+        (
+            110,
+            r#"line-clamp=2 white-space="pre" text-overflow="ellipsis" overflow="visible""#,
+            false,
+        ),
+        (
+            110,
+            r#"line-clamp=2 white-space="nowrap" overflow="hidden" text-overflow="clip""#,
+            false,
+        ),
+        (
+            110,
+            r#"line-clamp=2 white-space="pre" overflow="hidden" text-overflow="ellipsis""#,
+            true,
+        ),
+        (
+            0,
+            r#"white-space="nowrap" overflow="hidden" text-overflow="ellipsis""#,
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"component App:
+  state reports = ""
+  action record(cut: bool):
+    reports = `${{reports}}${{cut}},`
+  view:
+    text "one two three four" width={width} height=80 font-size=16 {style} truncationchange=record
+"#
+        );
+        let (_dir, engine) = open(&source, true);
+        assert_eq!(
+            engine.state(&["reports".into()]).unwrap(),
+            [format!(r#""{expected},""#)],
+            "{style}"
+        );
+    }
+}
+
+/// A windowed strip of 2,000 squares and an application that hears it.
+const STRIP: &str = r#"component App:
+  state count = 2000
+  state left = 0 - 1
+  state top = 0 - 1
+  state first = ""
+  state wide = 0
+  state pages = 0
+  action moved(x: number, y: number, e: ScrollEvent):
+    left = x
+    top = y
+    first = e.firstVisibleKey ?? ""
+    wide = e.scrollWidth
+  action more:
+    pages = pages + 1
+  action jump:
+    scrollIntoView("strip", 1500, inline="start")
+  action near:
+    scrollIntoView("strip", 1502)
+  view:
+    column width="100%":
+      list id="strip" testId="strip" listStyle="none" virtualized=true display="flex" width="100%" height=96 gap=8 estimated-item-width=96 scroll=moved reachend=more:
+        for i in range(count) key=i:
+          view width=96 height=96 testId=`item-${i}`
+      button "Jump" press=jump testId="jump"
+      button "Near" press=near testId="near"
+"#;
+
+#[test]
+fn a_horizontal_list_scrolls_reveals_and_reports_along_its_row() {
+    let (_dir, mut engine) = open(STRIP, true);
+    let port = node(&mut engine, "strip");
+    assert_eq!(engine.test_scroll_horizontal(port), Some(true));
+    let built = |engine: &mut CoreEngine| {
+        let mut shown = Vec::new();
+        for i in 0..2000 {
+            let test_id = format!("item-{i}");
+            if let Ok(Answered::Node(Some(_))) = engine.sync(Question::Find { test_id }) {
+                shown.push(i);
+            }
+        }
+        shown
+    };
+    let heard = |engine: &CoreEngine| {
+        let names = ["left", "top", "first", "wide", "pages"].map(String::from);
+        engine.state(&names).unwrap().join(" ")
+    };
+    let width = f64::from(DEFAULT_VIEWPORT.width);
+    let content = 2000. * 104. - 8.;
+    assert!(built(&mut engine).len() < 20);
+
+    scroll(&mut engine, "strip", ScrollMotion::Offset(1050.));
+    assert_eq!(travelled(&mut engine, "strip"), [1050., 0.]);
+    assert_eq!(heard(&engine), format!("1050 0 \"10\" {content} 0"));
+
+    press(&mut engine, "jump");
+    assert_eq!(travelled(&mut engine, "strip"), [156_000., 0.]);
+    let shown = built(&mut engine);
+    assert!(shown.contains(&1500) && shown.len() < 20, "{shown:?}");
+    // An item in view stays where it is, as `inline` is `nearest` unless a call names it.
+    press(&mut engine, "near");
+    assert_eq!(travelled(&mut engine, "strip"), [156_000., 0.]);
+
+    scroll(&mut engine, "strip", ScrollMotion::End);
+    assert_eq!(travelled(&mut engine, "strip"), [content - width, 0.]);
+    assert!(built(&mut engine).len() < 20);
+    assert!(heard(&engine).ends_with(" 1"));
 }

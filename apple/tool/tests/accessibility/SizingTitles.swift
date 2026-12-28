@@ -12,7 +12,9 @@ final class Observe: XCTestCase {
       defer { app.terminate() }
       let toggle = app.buttons["plain"]
       func places(_ title: String) -> [CGFloat] {
-        ["plain", "computed", "measured"].flatMap { id in
+        [
+          "plain", "computed", "measured", "symbol", "symbol-computed", "symbol-measured",
+        ].flatMap { id in
           let button = app.buttons[id]
           XCTAssertTrue(button.wait(for: \.label, toEqual: title, timeout: 5), "\(id) \(size)")
           return [button.frame.width, app.buttons["after-\(id)"].frame.minX]
@@ -23,13 +25,19 @@ final class Observe: XCTestCase {
       let hide = places("Hide")
       print("SizingTitles \(size) \(reveal) \(hide)")
       XCTAssertLessThan(hide[0], reveal[0] - 20)
-      XCTAssertEqual(hide[2...], reveal[2...])
+      XCTAssertEqual(hide[2...5], reveal[2...5])
       XCTAssertEqual(reveal[2], reveal[0], accuracy: 0.5)
+      XCTAssertGreaterThan(reveal[6], reveal[0] + 10)
+      XCTAssertLessThan(hide[6], reveal[6] - 20)
+      XCTAssertEqual(hide[8...], reveal[8...])
+      XCTAssertEqual(reveal[8], reveal[6], accuracy: 0.5)
       app.buttons["translate"].tap()
       let masquer = places("Masquer")
       toggle.tap()
       let afficher = places("Afficher le caractère")
       XCTAssertEqual(masquer[2...3], afficher[2...3])
+      XCTAssertEqual(masquer[8...9], afficher[8...9])
+      XCTAssertEqual(afficher[8], afficher[6], accuracy: 0.5)
       XCTAssertGreaterThan(afficher[2], reveal[2])
       widths.append(reveal[4])
     }

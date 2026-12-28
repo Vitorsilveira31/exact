@@ -1,0 +1,29 @@
+test "Search stays above Archived and words keep their own keys":
+  clock settle
+  expect state sections.0.key == ""
+  expect state sections.1.key == "a1"
+  expect state sections.2.label == "か"
+  expect tree missing "s1"
+  emit "index" jump with "s1"
+  expect layout "s1" top == layout "port" top
+  emit "index" jump with ""
+  expect layout "search" top == layout "port" top
+  emit "index" jump with "a1"
+  expect layout "a1" top == layout "port" top
+  tap "archive"
+  emit "index" jump with ""
+  expect layout "search" top == layout "port" top
+  expect tree missing "archived"
+  emit "index" jump with "a1"
+  expect layout "a1" top == layout "port" top
+  tap "filter"
+  expect state sections.2.label == "さ"
+  expect state sections.2.key == "s2"
+  emit "index" jump with "s2"
+  expect layout "s2" top == layout "port" top
+  expect tree missing "s1"
+  tap "filter"
+  expect state sections.2.key == "k1"
+  expect state sections.3.key == "s1"
+  emit "index" jump with "k1"
+  expect layout "k1" top == layout "port" top

@@ -6,11 +6,21 @@
 //! colour arithmetic, so host libm rounding cannot change Forma's IR or digests.
 //! Cubes use explicit multiplication rather than `powi`'s unspecified precision.
 
+#![cfg_attr(exact_core_no_std, no_std)]
+extern crate alloc;
+
 pub mod calc;
 mod derived;
+pub mod dial;
 mod legacy;
 mod mix;
+pub mod ramp;
 mod srgb_lut;
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 use calc::Kind;
 pub use derived::parse_canvas_derived;
 use exact_num::css_f64 as number;
@@ -435,7 +445,7 @@ fn wide_space(space: Space, body: &str, polar_hue: fn(&str) -> Option<Arg>) -> O
     }
     if polar {
         v[1] = v[1].max(0.0);
-        v[2] = v[2].rem_euclid(360.0);
+        v[2] = wrap(v[2], 360.0);
     }
     let (alpha, alpha_missing) = alpha_arg(a)?;
     let missing = [
@@ -578,8 +588,18 @@ impl Wide {
     }
 }
 
+/// `v` brought into `0..by`, as `f64::rem_euclid`, which `core` lacks.
+fn wrap(v: f64, by: f64) -> f64 {
+    let r = v % by;
+    if r < 0.0 {
+        r + by
+    } else {
+        r
+    }
+}
+
 fn quantized(alpha: f64) -> f64 {
-    (alpha * 255.0).round() / 255.0
+    round(alpha * 255.0) / 255.0
 }
 
 /// Bit-exact 8-bit sRGB encoding via monotone IEEE 754 transition thresholds.

@@ -42,3 +42,132 @@ fn footnotes_in_table_cells_keep_document_order() {
     assert_eq!(refs[0].references.len(), 2);
     assert_eq!(refs[1].label, "x");
 }
+
+/// The table cell `cell` as each reader shows it: in a whole document, as a
+/// single styled row, and apart from its table.
+fn shown(cell: &str) -> String {
+    let source = format!("| h |\n| - |\n| {cell} |");
+    let hide = |source: &str, hidden: &[Range]| {
+        let mut units: Vec<u16> = source.encode_utf16().collect();
+        for r in hidden.iter().rev() {
+            units.drain(r.start as usize..r.end as usize);
+        }
+        String::from_utf16(&units).unwrap()
+    };
+    let whole = plain(&source);
+    let text = whole.strip_prefix("| h |\n| - |\n| ").unwrap();
+    let text = text.strip_suffix(" |").unwrap().to_owned();
+    assert_eq!(spoken(&pieces(&source)), whole);
+    assert_eq!(hide(&source, &style(&source, None).hidden), whole);
+    let segments = segments(&source, 0);
+    let [Segment::Table { rows }] = segments.as_slice() else {
+        panic!("{segments:?}");
+    };
+    assert_eq!(rows[1], [cell]);
+    assert_eq!(plain_cell(rows[1][0]), text);
+    assert_eq!(spoken(&pieces_cell(rows[1][0], &Atoms::default())), text);
+    let styled = style_cell(rows[1][0], &Atoms::default());
+    assert_eq!(hide(rows[1][0], &styled.hidden), text);
+    assert!(styled.replaced.is_empty());
+    let kinds: Vec<_> = styled.paragraphs.iter().map(|p| &p.kind).collect();
+    assert_eq!(kinds, [&ParagraphKind::Body]);
+    text
+}
+
+#[test]
+fn a_cell_holds_no_block_syntax() {
+    for (cell, text) in [
+        ("# h", "# h"),
+        ("- x", "- x"),
+        ("> q", "> q"),
+        ("1. x", "1. x"),
+        ("- [ ] x", "- [ ] x"),
+        ("---", "---"),
+        ("~~~", "~~~"),
+        ("# **h** `c`", "# h c"),
+        ("- *x* [y](z)", "- x y"),
+        (r"> \* a\|b", "> * a|b"),
+        ("", ""),
+    ] {
+        assert_eq!(shown(cell), text, "{cell}");
+    }
+    let runs = pieces_cell("# **h**", &Atoms::default());
+    let looks: Vec<_> = runs.iter().map(|p| (&*p.text, p.weight, p.scale)).collect();
+    assert_eq!(looks, [("# ", 0, 1.0), ("h", 700, 1.0)]);
+}
+
+// Each expected text is what GitHub's renderer shows (GFM §4.10, example 200).
+#[test]
+fn an_escaped_pipe_is_a_pipe_everywhere_in_a_cell() {
+    for (cell, text) in [
+        (r"`a \|\| b`", "a || b"),
+        (r"`\|`", "|"),
+        (r"` \| `", "|"),
+        (r"`` `\|` ``", "`|`"),
+        (r"**`a\|b`**", "a|b"),
+        (r"🌲 `a\|b`", "🌲 a|b"),
+        // Only the backslash next to the pipe goes.
+        (r"`a\\|b`", r"a\|b"),
+        (r"`a\\\|b`", r"a\\|b"),
+        (r"x\\|y", "x|y"),
+        (r"x\\\|y", r"x\|y"),
+        (r"`a\nb\`", r"a\nb\"),
+        (r"<https://e.org/a\b>", r"https://e.org/a\b"),
+        (r"<https://e.org/a\|b>", "https://e.org/a|b"),
+        (r"<a\|b@example.org>", "a|b@example.org"),
+        (r"https://e.org/a\|b", "https://e.org/a|b"),
+        (r"https://e.org/a\|", "https://e.org/a|"),
+        // Apart from its table, a cell that is one figure still reads as the cell.
+        (r"https://youtu.be/a?b=c\|d", "https://youtu.be/a?b=c|d"),
+        (r"<https://youtu.be/a?b=c\|d>", "https://youtu.be/a?b=c|d"),
+        (r"![a\|b](c.png)", "a|b"),
+        (r"![a\\|b](c.png)", "a|b"),
+    ] {
+        assert_eq!(shown(cell), text, "{cell}");
+    }
+}
+
+#[test]
+fn an_escaped_pipe_in_code_keeps_its_backslash_outside_a_table() {
+    for source in [r"`a \| b`", r"<https://e.org/a\|b>", r"https://e.org/a\|b"] {
+        let text = source.trim_matches(['`', '<', '>']);
+        assert_eq!(plain(source), text);
+        assert_eq!(spoken(&pieces(source)), text);
+    }
+}
+
+#[test]
+fn an_escaped_pipe_in_a_cell_keeps_source_ranges_and_leaves_link_targets() {
+    let source = "| 🌲 `a \\| b` | <https://e.org/a\\|b> | <a\\|b@example.org> |\n| - | - | - |";
+    let runs = pieces(source);
+    let code: Vec<_> = runs.iter().filter(|p| p.text == "| b").collect();
+    assert_eq!(code.len(), 1);
+    assert_eq!(utf16(source, code[0].source.unwrap()), "| b");
+    let mut targets: Vec<_> = runs.iter().map(|p| p.href.as_str()).collect();
+    targets.retain(|h| !h.is_empty());
+    targets.dedup();
+    assert_eq!(targets, ["https://e.org/a|b", "mailto:a|b@example.org"]);
+    // An editor shows the whole source of the table that the selection touches.
+    assert!(style(source, Some(Range::caret(6))).hidden.is_empty());
+    let row = source.lines().next().unwrap();
+    assert!(style_table_row(row).hidden.is_empty());
+}
+
+#[test]
+fn a_link_target_in_a_cell_loses_the_backslashes_of_its_pipes() {
+    for (cell, target) in [
+        (r"[a](/b\|c)", "/b|c"),
+        (r"[a](/b\\|c)", "/b|c"),
+        (r"[a](</b\\|c>)", "/b|c"),
+        (r"[a](/b\\\|c)", r"/b\|c"),
+        (r"https://youtu.be/a?b=c\|d", "https://youtu.be/a?b=c|d"),
+    ] {
+        let source = format!("| h |\n| - |\n| {cell} |");
+        for pieces in [pieces(&source), pieces_cell(cell, &Atoms::default())] {
+            let mut targets: Vec<_> = pieces.iter().map(|p| p.href.as_str()).collect();
+            targets.retain(|h| !h.is_empty());
+            targets.dedup();
+            assert_eq!(targets, [target], "{cell}");
+        }
+    }
+}

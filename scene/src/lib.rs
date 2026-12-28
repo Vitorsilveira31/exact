@@ -43,7 +43,15 @@ pub mod shadow {
     include!(concat!(env!("OUT_DIR"), "/shadow.rs"));
 }
 
-#[cfg(any(not(exact_core_no_std), exact_native, feature = "native_headers", test))]
+// The second line is the condition of the `HoverFeedback` table, whose flags are here.
+#[cfg(any(
+    not(exact_core_no_std),
+    exact_native,
+    feature = "native_headers",
+    test,
+    exact_hover_look,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
+))]
 pub mod motion {
     include!(concat!(env!("OUT_DIR"), "/motion.rs"));
 }
@@ -68,6 +76,8 @@ pub const SHADOW_KOTLIN: &str = include_str!(concat!(env!("OUT_DIR"), "/ShadowWi
 mod apply_work;
 #[cfg(all(not(exact_core_no_std), any(not(target_os = "ios"), exact_native)))]
 mod entry_index;
+#[cfg(not(exact_core_no_std))]
+pub mod fixed;
 #[cfg(not(exact_core_no_std))]
 mod placement;
 #[cfg(not(exact_core_no_std))]
@@ -129,6 +139,8 @@ impl DialogCommand {
 pub use producer::Producer;
 pub use snapshot::{pixel_grid::PixelGrid, Snapshot};
 
+#[cfg(any(test, exact_later_rows))]
+mod later;
 #[path = "walk_stub.rs"]
 pub(crate) mod walk;
 pub use walk::Facts;
@@ -158,6 +170,7 @@ scene_headers!(NATIVE_IMAGES_C_HEADER, NATIVE_IMAGES_SWIFT, "-images-native");
 
 #[cfg(feature = "native_headers")]
 pub enum OptionalHeaders {
+    Collections(bool, bool, bool, bool, bool, bool),
     Native(bool, bool, bool, bool, bool, bool, bool),
     Standalone(bool, bool, bool, bool, bool, bool),
 }

@@ -1,7 +1,7 @@
 //! The selected clock bridge supplies the sample in the call that opens this window.
 use super::{
     read_jstring, JBoolean, JByteArray, JClass, JDouble, JFloat, JLong, JNIEnv, JObject, JString,
-    JWindowFont,
+    JWindowFont, JWindowPreferences,
 };
 use crate::{Session, WallClockSample};
 
@@ -24,7 +24,7 @@ launch_jni!(Java_exact_android_WallClockNative_create(
     right: JFloat,
     bottom: JFloat,
     left: JFloat,
-    dark: JBoolean,
+    preferences: JWindowPreferences,
     measurer: JObject,
     waker: JObject,
     epoch_ms: JDouble,
@@ -52,7 +52,7 @@ launch_jni!(Java_exact_android_WallClockNative_create(
         height,
         font,
         insets: super::safe_area(top, right, bottom, left),
-        dark,
+        preferences,
         measurer,
         #[cfg(exact_rust_sources)]
         sources,

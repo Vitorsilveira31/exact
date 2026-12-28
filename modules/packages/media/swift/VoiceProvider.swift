@@ -12,7 +12,7 @@ class VoiceProvider: RecordingProvider {
     sessionId = call.sessionId
     let start = Task { [context, session] in
       guard try await context.request(.microphone, for: call) else {
-        throw ModuleCallError.grantDenied(capability: "media.microphone")
+        throw ModuleCallError.permissionDenied(detail: "Allow microphone access to record.")
       }
       try context.register(session, for: call)
       try await session.startAudioRecording(context: call, args: args)

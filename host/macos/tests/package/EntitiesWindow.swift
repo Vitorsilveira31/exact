@@ -8,7 +8,8 @@ extension ExactMacAppDelegate {
       let deadline = Date().addingTimeInterval(15)
       while !done() {
         if Date() > deadline {
-          fatalError("Expected \(what), got \(text("selected")) and \(text("answer"))")
+          fatalError(
+            "Expected \(what), got \(text("selected")), \(text("answer")) and \(text("seen"))")
         }
         RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
       }
@@ -33,6 +34,20 @@ extension ExactMacAppDelegate {
         if type == .leftMouseDown { hit.mouseDown(with: event) } else { hit.mouseUp(with: event) }
       }
     }
+    /// Where a row is in the window now.
+    func place(_ row: String) -> [Int] {
+      let view = host.views[find(row)!]!
+      var root = view
+      while let parent = root.superview { root = parent }
+      let frame = view.convert(view.bounds, to: root)
+      return [frame.minX, frame.minY, frame.width, frame.height].map { Int($0.rounded()) }
+    }
+    /// The one row under the probe.
+    func expectVisible(_ row: String, selected: Bool = false) {
+      click("request")
+      let seen = "\(row)\(selected ? " selected" : "") \(place(row))"
+      waitUntil(seen) { text("seen") == seen }
+    }
     func expect(_ keys: String, at offset: Int) {
       waitUntil(keys) { text("selected") == "Selected [\(keys)]" }
       click("request")
@@ -40,11 +55,27 @@ extension ExactMacAppDelegate {
     }
     expect("", at: 0)
     click("A")
+    expect("A", at: 0)
+    // B is on the screen too, but the rectangle lies in C.
+    guard find("B") != nil else { fatalError("B is not on the screen") }
+    expectVisible("C")
+    let wide = place("C")
+    click("resize")
+    // B wraps, so C also moves.
+    waitUntil("a narrow list") { place("C")[2] < wide[2] && place("C")[1] != wide[1] }
+    expect("A", at: 0)
+    expectVisible("C")
+    click("resize")
+    waitUntil("a wide list") { place("C") == wide }
+    click("C", .command)
+    expectVisible("C", selected: true)
+    click("C", .command)
     click("B", .command)
     expect("A,B", at: 0)
     click("away")
     waitUntil("A to unmount") { find("A") == nil }
     expect("A,B", at: 3200)
+    expectVisible("Article 69")
     click("top")
     waitUntil("A to mount") { find("A") != nil }
     click("A", .command)

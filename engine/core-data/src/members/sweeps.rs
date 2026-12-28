@@ -1,6 +1,7 @@
 //! A sweep visits root derives, declared resources, then the member rows that
 //! existed at its start. Each read is of a value settled in this turn.
 use super::*;
+use exact_core::SmallSort;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Row {
@@ -133,5 +134,5 @@ pub(super) fn order<
         };
         settled.insert(binding, sweep);
     }
-    edits.sort_unstable_by_key(|(index, _)| (joins.get(index).copied().unwrap_or(0), *index));
+    edits.small_sort_by_key(|(index, _)| (joins.get(index).copied().unwrap_or(0), *index));
 }

@@ -98,12 +98,15 @@ pub fn wait(request: &Request) -> Outcome {
                 return run(request, |_, client| wait_handle(client, handle, within_ms));
             }
             (None, None, None, Some(expression), false) => {
-                match crate::condition::compile(&request.cwd, expression) {
-                    Ok(until) => until,
-                    Err(message) => {
-                        return Outcome::refused(vec![explained(ids::SESSION_REFUSED, message)])
-                    }
-                }
+                return run(request, |r, client| {
+                    let session = match r.host {
+                        Some(_) => contract::CompileSession::new(),
+                        None => selection::compiler(r, client)?,
+                    };
+                    let until = crate::condition::compile(session, &r.cwd, expression)
+                        .map_err(|message| explained(ids::SESSION_REFUSED, message))?;
+                    hold(r, client, until, within_ms)
+                });
             }
             (revision, None, None, None, true) => {
                 let revision = match revision.map(|v| v.parse::<u64>()).transpose() {
@@ -120,15 +123,17 @@ pub fn wait(request: &Request) -> Outcome {
                 "give `--state`, `--presented`, a test id with `--shows`, `--settled`, or a handle",
             ),
         };
-    run(request, |r, client| {
-        let host = r.host.map(String::from);
-        let op = Op::Wait {
-            until,
-            within_ms,
-            host,
-        };
-        let held = asked(client, r.host, op, pick!(Answer::Held, h => h))?;
-        let result = json!({ "checkpoint": client.checkpoint(), "held": held });
-        Ok(Outcome::new(result, format!("{held}\n")))
-    })
+    run(request, |r, client| hold(r, client, until, within_ms))
+}
+
+fn hold(r: &Request, client: &Client, until: Until, within_ms: u64) -> Done {
+    let host = r.host.map(String::from);
+    let op = Op::Wait {
+        until,
+        within_ms,
+        host,
+    };
+    let held = asked(client, r.host, op, pick!(Answer::Held, h => h))?;
+    let result = json!({ "checkpoint": client.checkpoint(), "held": held });
+    Ok(Outcome::new(result, format!("{held}\n")))
 }

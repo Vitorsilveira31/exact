@@ -1,5 +1,5 @@
 //! The design's `AccentColor` on the web: the accent of controls, links and fills.
-use crate::{mode, plan::Plan, projection::styles};
+use crate::{census::Census, dial, mode, plan::Plan, projection::styles};
 use exact_kernel_style::StyleId;
 use exact_plan::{BindingKind, BindingsRow, Code, StrId, Value};
 
@@ -14,7 +14,7 @@ pub(crate) const AGAIN: &str = "accent-color:var(--exact-accent,auto);";
 #[derive(Default)]
 pub(crate) struct Accent {
     pub css: String,
-    pub paired: bool,
+    pub sides: styles::Sides,
 }
 
 fn value(plan: &Plan) -> Option<StrId> {
@@ -29,7 +29,7 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
 
 /// The document's rules, empty for a design without an accent. A link keeps the design's accent
 /// where an `accent-color` replaces it for the controls.
-pub(crate) fn sheet(plan: &Plan, fragment: bool) -> Result<Accent, String> {
+pub(crate) fn sheet(plan: &Plan, census: &Census) -> Result<Accent, String> {
     let Some(accent) = value(plan) else {
         return Ok(Accent::default());
     };
@@ -39,16 +39,24 @@ pub(crate) fn sheet(plan: &Plan, fragment: bool) -> Result<Accent, String> {
         expr: Code { offset: 0, len: 0 },
         written: true,
     };
-    let (style, _) = mode::read(plan, &binding, &Value::str(plan.str(accent)), 0)?;
-    let accent = styles::value(&style, StyleId::AccentColor, styles::Printer::Color, plan)?;
-    let (root, page) = if fragment {
-        (":scope", ":scope")
-    } else {
-        (":root", "html,body")
+    let text = plan.str(accent);
+    let default = |name: &str| plan.dial_default(name);
+    let open = exact_color::dial::resolved(text, default);
+    let fixed = Value::str(open.as_deref().unwrap_or(text));
+    let (style, _) = mode::read(plan, &binding, &fixed, 0)?;
+    let accent = match &open {
+        Some(_) => text.to_owned(),
+        None => styles::value(&style, StyleId::AccentColor, styles::Printer::Color, plan)?,
+    };
+    let (root, page) = match (&census.fragment, &census.embed) {
+        (Some(_), _) => (":scope", ":scope"),
+        // The element that has the dial.
+        (None, Some(_)) if open.is_some() => (dial::root(census), dial::root(census)),
+        _ => (":root", "html,body"),
     };
     Ok(Accent {
         css: format!("{root}{{--exact-accent:{accent};--exact-linktext:var(--exact-accent);{INK}}}{page}{{accent-color:var(--exact-accent)}}"),
-        paired: styles::paired_value(style.get(StyleId::AccentColor)),
+        sides: styles::sides(style.get(StyleId::AccentColor)),
     })
 }
 

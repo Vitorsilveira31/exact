@@ -1,6 +1,6 @@
 use super::*;
 
-fn run(app: &Path, script: &str, expected: &str) {
+pub(super) fn run(app: &Path, script: &str, expected: &str) {
     std::fs::write(app.join("app.test.contract"), script).unwrap();
     let out = exact_test(app, "app.test.contract");
     assert_eq!(out.text, expected, "{:?}", out.findings);
@@ -168,27 +168,236 @@ test "An explicit refresh retries a failed subscription":
 }
 
 #[test]
-fn a_local_module_stream_uses_the_same_schedule_and_its_own_type() {
+fn a_stream_follows_its_arguments_and_shows_no_event_of_the_earlier_ones() {
     let dir = Dir::fresh().unwrap();
     let app = &dir.0;
-    std::fs::create_dir_all(app.join("modules/meter/apple")).unwrap();
     std::fs::write(
         app.join("app.json"),
-        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("modules/meter/apple/Meter.swift"),
-        "struct Meter {}",
-    )
-    .unwrap();
-    std::fs::write(
-        app.join("modules/meter/module.contract"),
-        "module:\n  stream samples(sensor: string): number latest-value\n",
+        r#"{"app":{"id":"dev.exact.rooms","name":"Rooms"},
+        "event_streams":{"event":{"on_open":"opened","on_event":"record","on_end":"closed"}}}"#,
     )
     .unwrap();
     std::fs::write(
         app.join("app.contract"),
+        r#"type Event = { text: string }
+source room(id: string, token: string) -> Event:
+  url "https://chat.example/rooms/{id}"
+  header "X-Token" "{token}"
+  pointer "/data"
+component Rooms:
+  state id = "a"
+  state token = "one"
+  state open = true
+  state log = ""
+  state opens = 0
+  state ends = 0
+  resource event = room(id) with token when open as shape Event?
+  action opened:
+    opens = opens + 1
+  action record:
+    log = log + (match event { case some(e) => e.text, case none => "none" })
+  action closed:
+    ends = ends + 1
+  action choose(next: string):
+    id = next
+  action renew:
+    token = "two"
+  action toggle:
+    open = !open
+  view:
+    column:
+      text (match event { case some(e) => e.text, case none => "none" }) testId="event"
+      text (failed(event) ? "failed" : pending(event) ? "waiting" : "ready") testId="status"
+      text (current(event) ? "current" : "old") testId="current"
+      button "A" press=choose("a") testId="a"
+      button "B" press=choose("b") testId="b"
+      button "Renew" press=renew testId="renew"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    )
+    .unwrap();
+    run(
+        app,
+        r#"answer events "event" with [at 1 {"data":{"text":"1"}}, at 5 {"data":{"text":"2"}}] close at 9
+test "Another room":
+  clock +1
+  expect text "event" == "1"
+  tap "b"
+  expect text "event" == "none"
+  expect text "status" == "waiting"
+  expect text "current" == "old"
+  expect fetch "https://chat.example/rooms/b" times == 1
+  clock +4
+  expect state log == "11"
+  expect state opens == 2
+  expect state ends == 0
+  clock +1
+  expect state log == "112"
+test "There and back before the other room answers":
+  clock +1
+  expect text "current" == "current"
+  tap "b"
+  tap "a"
+  expect text "event" == "none"
+  expect text "status" == "waiting"
+  expect text "current" == "old"
+  clock +1
+  expect text "event" == "1"
+  expect text "current" == "current"
+test "Another token for the same room":
+  clock +1
+  tap "renew"
+  expect text "event" == "1"
+  expect text "status" == "waiting"
+  expect text "current" == "current"
+  expect fetch "https://chat.example/rooms/a" times == 2
+  clock +1
+  expect state log == "11"
+test "Another room behind a closed gate":
+  clock +1
+  tap "toggle"
+  tap "b"
+  expect text "event" == "none"
+  tap "toggle"
+  expect text "event" == "none"
+  clock +1
+  expect state log == "11"
+"#,
+        "4 tests, 0 failed",
+    );
+}
+
+#[test]
+fn a_dropped_connection_opens_again_after_a_growing_delay() {
+    let dir = refusing_app();
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.chat","name":"Chat"},
+        "event_streams":{"message":{"on_open":"opened","on_event":"received","on_end":"ended","reconnect":true}}}"#,
+    )
+    .unwrap();
+    let source = REFUSING
+        .replace("  state seen", "  state opens = 0\n  state seen")
+        .replace(
+            "  action received",
+            "  action opened:\n    opens = opens + 1\n  action received",
+        );
+    std::fs::write(app.join("app.contract"), &source).unwrap();
+    run(
+        app,
+        r#"test "Two drops and an event":
+  answer events "message" with [at 1 {"text":"a"}] error at 5
+  clock +5
+  expect text "status" == "waiting"
+  expect text "current" == "current"
+  expect state seen == "a"
+  answer events "message" with [] close at 5
+  clock +999
+  expect fetch "https://chat.example/messages" times == 1
+  expect state opens == 1
+  clock +1
+  expect fetch "https://chat.example/messages" times == 2
+  expect state opens == 2
+  clock +5
+  answer events "message" with [at 1 {"text":"b"}] close at 2
+  clock +1999
+  expect fetch "https://chat.example/messages" times == 2
+  clock +2
+  expect text "status" == "ready"
+  expect state seen == "ab"
+  clock +1
+  expect text "status" == "waiting"
+  clock +1000
+  expect fetch "https://chat.example/messages" times == 4
+  expect state opens == 4
+  expect state atEnd == "none"
+  expect no failures
+test "A connection that stayed open starts the delay again":
+  answer events "message" with [] close at 30000
+  clock +31000
+  expect fetch "https://chat.example/messages" times == 2
+  clock +31000
+  expect fetch "https://chat.example/messages" times == 3
+test "A refresh does not wait":
+  answer events "message" with [] error at 5
+  clock +5
+  tap "reconnect"
+  expect fetch "https://chat.example/messages" times == 2
+  clock +1004
+  expect fetch "https://chat.example/messages" times == 2
+  clock +1
+  expect fetch "https://chat.example/messages" times == 3
+test "The delay doubles up to half a minute":
+  answer events "message" with [] error at 1
+  clock +7003
+  expect fetch "https://chat.example/messages" times == 4
+  clock +8000
+  expect fetch "https://chat.example/messages" times == 4
+  clock +1
+  expect fetch "https://chat.example/messages" times == 5
+  clock +16000
+  expect fetch "https://chat.example/messages" times == 5
+  clock +1
+  expect fetch "https://chat.example/messages" times == 6
+  clock +30000
+  expect fetch "https://chat.example/messages" times == 6
+  clock +1
+  expect fetch "https://chat.example/messages" times == 7
+  clock +30001
+  expect fetch "https://chat.example/messages" times == 8
+test "A bad value ends the stream":
+  answer events "message" with [at 1 {"text":1}]
+  clock +60000
+  expect text "status" == "failed"
+  expect state atEnd == "placeholder"
+  expect fetch "https://chat.example/messages" times == 1
+"#,
+        "5 tests, 0 failed",
+    );
+    let refuses_wait = "10 / (pending(message) && current(message) ? 0 : ratio)";
+    std::fs::write(
+        app.join("app.contract"),
+        source.replace("10 / ratio", refuses_wait),
+    )
+    .unwrap();
+    run(
+        app,
+        r#"test "An app that refuses to wait ends the stream":
+  answer events "message" with [at 1 {"text":"a"}] close at 2
+  clock +60000
+  expect text "status" == "failed"
+  expect state atEnd == "current"
+  expect fetch "https://chat.example/messages" times == 1
+"#,
+        "1 tests, 0 failed",
+    );
+}
+
+/// An app with `contract` and a local module that has the stream `samples`.
+pub(super) fn meter(contract: &str) -> Dir {
+    let dir = Dir::fresh().unwrap();
+    std::fs::create_dir_all(dir.0.join("modules/meter/apple")).unwrap();
+    for (name, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        ("modules/meter/apple/Meter.swift", "struct Meter {}"),
+        (
+            "modules/meter/module.contract",
+            "module:\n  stream samples(sensor: string): number latest-value\n",
+        ),
+        ("app.contract", contract),
+    ] {
+        std::fs::write(dir.0.join(name), text).unwrap();
+    }
+    dir
+}
+
+#[test]
+fn a_local_module_stream_uses_the_same_schedule_and_its_own_type() {
+    let dir = meter(
         r#"use samples from "local/meter"
 component Meter:
   state sensor = "left"
@@ -204,8 +413,8 @@ component Meter:
       button "Retry" testId="retry" press=retry
       button "Change" testId="change" press=change
 "#,
-    )
-    .unwrap();
+    );
+    let app = &dir.0;
     run(
         app,
         r#"test "A disconnected meter keeps its last reading":
@@ -216,6 +425,7 @@ component Meter:
   expect text "value" == "42"
   expect text "status" == "failed"
   expect sent samples times == 1
+  expect sent samples.0.sensor == "left"
   answer events "reading" with [at 1 43, at 2 false]
   tap "retry"
   expect sent samples times == 2
@@ -229,6 +439,7 @@ test "Changing sensors retires pending samples and errors":
   clock +99
   tap "change"
   expect sent samples times == 2
+  expect sent samples.0.sensor == "right"
   clock +98
   expect text "status" == "waiting"
   clock +1
@@ -240,20 +451,169 @@ test "Changing sensors retires pending samples and errors":
 "#,
         "2 tests, 0 failed",
     );
+}
+
+#[test]
+fn a_stream_that_another_ones_event_opens_plays_its_own_schedule() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+component Meter:
+  resource reading = samples(sensor="left") as shape number else empty()
+  resource detail = samples(sensor="right") when reading > 1 as shape number else empty()
+  view:
+    column:
+      text `${detail} ${failed(detail) ? "failed" : current(detail) ? "current" : "waiting"}` testId="detail"
+"#,
+    );
+    let app = &dir.0;
+    run(
+        app,
+        r#"test "At once":
+  answer events "reading" with [at 0 2]
+  answer events "detail" with [at 0 7]
+  expect text "detail" == "7 current"
+test "Later":
+  answer events "reading" with [at 10 2, at 40 1, at 50 3]
+  answer events "detail" with [at 5 7, at 30 8]
+  clock +10
+  expect text "detail" == "0 waiting"
+  clock +5
+  expect text "detail" == "7 current"
+  clock +25
+  expect text "detail" == "0 waiting"
+  clock +15
+  expect text "detail" == "7 current"
+  expect sent samples times == 3
+"#,
+        "2 tests, 0 failed",
+    );
+}
+
+#[test]
+fn a_stream_that_a_released_reply_opens_plays_its_schedule() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+component Meter:
+  state open = false
+  mutation gate as shape string then opened
+  resource detail = samples(sensor="right") when open as shape number else empty()
+  action ask:
+    send gate = load()
+  action opened:
+    open = true
+  view:
+    column:
+      text `${detail} ${failed(detail) ? "failed" : current(detail) ? "current" : "waiting"}` testId="detail"
+      button "Ask" press=ask testId="ask"
+"#,
+    );
+    run(
+        &dir.0,
+        r#"test "The gate opens":
+  answer source "load" with "yes"
+  defer call "load"
+  answer events "detail" with [at 0 7, at 10 8]
+  tap "ask"
+  expect text "detail" == "0 waiting"
+  release call "load"
+  expect text "detail" == "7 current"
+  clock +10
+  expect text "detail" == "8 current"
+"#,
+        "1 tests, 0 failed",
+    );
+}
+
+#[test]
+fn streams_that_open_each_other_without_end_fail_the_test() {
+    let dir = meter(
+        r#"use samples from "local/meter"
+type Message = { text: string }
+source chat() -> Message:
+  url "https://chat.example/messages"
+component Meter:
+  state sensor = "left"
+  resource reading = samples(sensor=sensor) as shape number else empty()
+  resource message = chat() when current(reading) as shape Message else empty()
+  action received:
+    sensor = sensor == "left" ? "right" : "left"
+  view:
+    column:
+      text sensor
+      text `${reading} ${message.text}`
+"#,
+    );
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"],
+        "event_streams":{"message":{"on_event":"received"}}}"#,
+    )
+    .unwrap();
     std::fs::write(
         app.join("app.test.contract"),
-        r#"test "Read a subscription's argument":
-  answer events "reading" with []
-  expect sent samples.0 == "left"
+        r#"test "Each opens the other":
+  answer events "reading" with [at 0 1]
+  answer events "message" with [at 0 {"text":"a"}]
+  clock +1
+test "A test after it":
+  answer events "reading" with [at 0 1]
+  expect state sensor == "left"
 "#,
     )
     .unwrap();
     let out = exact_test(app, "app.test.contract");
+    let failed = failures(&out);
     assert!(
-        failures(&out)[0].1[0].contains("`expect sent samples times == N`"),
-        "{:?}",
-        out.findings
+        failed[0]
+            .1
+            .iter()
+            .any(|why| why.contains("Streams started more than 1000 times")),
+        "{failed:?}"
     );
+    assert!(failed[1].1.is_empty(), "{failed:?}");
+}
+
+#[test]
+fn streams_whose_open_actions_open_each_other_fail_the_test() {
+    let dir = meter(
+        r#"type Message = { text: string }
+source left() -> Message:
+  url "https://chat.example/left"
+source right() -> Message:
+  url "https://chat.example/right"
+component Meter:
+  state other = false
+  resource one = left() when !other as shape Message else empty()
+  resource two = right() when other as shape Message else empty()
+  action opened:
+    other = !other
+  action received:
+    other = other
+  view:
+    text `${one.text} ${two.text}`
+"#,
+    );
+    let app = &dir.0;
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.meter","name":"Meter"},"packages":["local/meter"],
+        "event_streams":{"one":{"on_open":"opened","on_event":"received"},
+        "two":{"on_open":"opened","on_event":"received"}}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        r#"test "Each opens the other":
+  answer events "one" with []
+  answer events "two" with []
+  clock +1
+"#,
+    )
+    .unwrap();
+    let failed = failures(&exact_test(app, "app.test.contract"));
+    let limit = "Streams started more than 1000 times";
+    assert!(failed[0].1[0].contains(limit), "{failed:?}");
 }
 
 /// `share` cannot be computed once `ratio` is zero, so a callback that writes zero refuses.
@@ -483,4 +843,90 @@ fn a_real_clock_step_keeps_its_slices_beside_a_stream() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn lossless_tasks_observe_each_packet_before_the_error() {
+    let dir = meter(
+        r#"use samples, Packet from "local/meter"
+component App:
+  resource packet = samples() as shape Packet
+  state log = ""
+  task collect when current(packet) key=packet.seq:
+    change(record)
+  action record:
+    log = log + packet.hex
+  action reconnect:
+    refresh packet
+  view:
+    column:
+      text log testId="log"
+      text (failed(packet) ? "Disconnected" : "Receiving") testId="status"
+      button "Reconnect" testId="again" press=reconnect
+"#,
+    );
+    std::fs::write(
+        dir.0.join("modules/meter/module.contract"),
+        r#"type Packet = { seq: int, hex: string }
+module:
+  stream samples: Packet lossless(32)
+"#,
+    )
+    .unwrap();
+    let script = r#"test "Burst then disconnect":
+  answer events "packet" with [at 1 {"seq":1,"hex":"0048"}, at 1 {"seq":2,"hex":"0048"}, at 1 {"seq":3,"hex":"0049"}] error at 1
+  clock +1
+  clock settle
+  expect text "log" == "004800480049"
+  expect text "status" == "Disconnected"
+  answer events "packet" with [at 1 {"seq":1,"hex":"004A"}]
+  tap "again"
+  clock +1
+  clock settle
+  expect text "log" == "004800480049004A"
+  expect sent samples times == 2
+"#;
+    let path = dir.0.join("app.test.contract");
+    std::fs::write(&path, script).unwrap();
+    let mut request = request(&dir.0, "app.test.contract");
+    let targets = ["ios", "android", "web"].map(String::from).to_vec();
+    request.args = [("target", Some(exact_op::Arg::Strings(targets)))].into();
+    let out = crate::cli::authored_test(&request);
+    assert_eq!(
+        out.text, "ios: 1 tests, 0 failed\nandroid: 1 tests, 0 failed\nweb: 1 tests, 0 failed",
+        "{:?}",
+        out.findings
+    );
+
+    let mode = CompileMode::Authored;
+    let tests = parse(&dir.0, script, mode).unwrap();
+    super::run(
+        &dir.0,
+        crate::built_carrier(),
+        &tests[0],
+        mode,
+        |client, result| {
+            assert!(result.failures.is_empty(), "{result:?}");
+            let after = client.checkpoint();
+            assert!(matches!(
+                call(client, Op::Reopen(after.clone()))?,
+                Answer::Url(_)
+            ));
+            assert_eq!(client.checkpoint(), after);
+            Ok(())
+        },
+    )
+    .unwrap();
+
+    let last_only = script.replace(
+        r#"at 1 {"seq":1,"hex":"0048"}, at 1 {"seq":2,"hex":"0048"}, "#,
+        "",
+    );
+    std::fs::write(path, last_only).unwrap();
+    let seeded = exact_test(&dir.0, "app.test.contract");
+    let failure = &failures(&seeded)[0].1[0];
+    assert!(
+        failure.contains("004800480049") && failure.contains(r#""0049""#),
+        "{failure}"
+    );
 }

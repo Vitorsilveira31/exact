@@ -267,6 +267,21 @@ fn check_toggle(name: &str, role: Role) {
 }
 
 #[test]
+fn a_tab_list_of_its_own_drawing_says_so() {
+    let source = include_str!("../tool/tests/accessibility/radio.contract")
+        .replace("\"radiogroup\"", "\"tablist\"")
+        .replace("\"radio\"", "\"tab\"")
+        .replace("aria-checked", "aria-selected");
+    let plan = contract::compile(&source).unwrap();
+    let mut session =
+        Session::boot::<true>(&plan.encode(), 1, 390., 800., 17., Box::new(Measured)).unwrap();
+    let mut scene = Snapshot::default();
+    presented(&mut session, &mut scene);
+    let state = |name| row(&scene, named(&scene, name)).0.state;
+    assert_eq!((state("Mode"), state("Custom")), (0, state::CUSTOMSEGMENTS));
+}
+
+#[test]
 fn radio_groups_keep_their_own_appearance_and_checked_buttons() {
     let plan =
         contract::compile(include_str!("../tool/tests/accessibility/radio.contract")).unwrap();
@@ -277,7 +292,7 @@ fn radio_groups_keep_their_own_appearance_and_checked_buttons() {
     let mode = named(&scene, "Mode");
     let custom = named(&scene, "Custom");
     assert_eq!(row(&scene, mode).0.state, 0);
-    assert_eq!(row(&scene, custom).0.state, state::CUSTOMRADIOGROUP);
+    assert_eq!(row(&scene, custom).0.state, state::CUSTOMSEGMENTS);
     let a = named(&scene, "A");
     let b = named(&scene, "B");
     assert_eq!(scene.item(mode).unwrap().children, [a, b]);

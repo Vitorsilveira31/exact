@@ -153,7 +153,11 @@ fn push(rows: &mut Vec<Attr>, row: &Attr, unwritten: &[(StyleId, Expr)], optiona
     let parts = split
         .then(|| crate::class::longhands(row, optional))
         .flatten();
+    let coloured = (rows.iter().chain([row])).any(crate::shorthands::colours_lines);
     for mut part in parts.unwrap_or_else(|| vec![row.clone()]) {
+        if !coloured && rows_of(&part) == [StyleId::TextDecorationColor] {
+            continue;
+        }
         if let Some(under) = under(rows, &part, unwritten) {
             if optional {
                 part.value = crate::states::over(part.value, &under);

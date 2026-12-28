@@ -210,8 +210,9 @@ pub(crate) fn request(plan: &Plan, f: &exact_plan::FetchesRow) -> Checked<String
         url = format!("((path)=>{{const origin=globalThis.origin;if(!origin?.startsWith('https://')&&!origin?.startsWith('http://'))throw Error({message}{cause});return new URL(origin+path).href}})({url})");
     }
     Ok(format!(
-        "args=>({{{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
+        "args=>({{{}{}method:{},url:{url},body:{body},headers:$headers([{headers}])}})",
         limit(plan, f),
+        pick(plan.answers_picture(f), "picture:true,"),
         quote(plan.str(f.method)),
     ))
 }

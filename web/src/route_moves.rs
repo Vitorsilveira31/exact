@@ -31,7 +31,7 @@ pub(crate) struct Operations {
 
 // A running session supports the declared navigation verbs. Its activation
 // and the fixed document's stack bindings depend on active::reached.
-fn declared<'a>(plan: &'a Plan) -> &'a Operations {
+pub(crate) fn declared<'a>(plan: &'a Plan) -> &'a Operations {
     plan.facts.route_ops.get_or_init(|| {
         let mut ops = Operations::default();
         let router = plan.router.map(|id| u64::from(id.0));

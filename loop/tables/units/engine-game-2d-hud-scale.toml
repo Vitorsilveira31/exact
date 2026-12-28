@@ -1,0 +1,7 @@
+check = "cargo test --release --manifest-path game/Cargo.toml -p exact-game-2d --test hud_scale -- --ignored --nocapture"
+
+gate = false
+daily = true
+paths = ["game/2d", "game/post"]
+
+reason = "Measure how the cost of changing HUD rectangles scales when their count grows eightfold."

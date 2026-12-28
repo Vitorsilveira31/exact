@@ -2,6 +2,8 @@
 
 use exact_markdown::*;
 
+mod cases;
+
 #[test]
 fn inline_formats_leave_block_prefixes_outside_the_markers() {
     assert!(selection("**one**\ntwo", Range::new(2, 11)).mixed);
@@ -125,6 +127,7 @@ fn a_literal_tilde_beside_a_strike_stays_apart_from_its_marker() {
         ("\\~|a|", "\\~~~|a|~~"),
         ("|`~a`|", "~~|`~a`|~~"),
         ("`x |~a| y`", "`x ~~|~a|~~ y`"),
+        ("**`x |~a| y`**", "**`x ~~|~a|~~ y`**"),
     ] {
         assert_eq!(run(before, Command::Strike), after, "{before:?}");
     }
@@ -382,6 +385,38 @@ fn return_preserves_an_autolinks_destination() {
             .collect();
         assert!(links.len() >= 2);
         assert!(links.iter().all(|s| s.href == href));
+    }
+}
+
+#[test]
+fn a_named_command_formats_the_selection() {
+    for [before, name, value, after] in cases::CASES {
+        let source = before.replace('|', "");
+        let mut ends = before
+            .split('|')
+            .map(|part| part.encode_utf16().count() as u32);
+        let start = ends.next().unwrap();
+        let middle = ends.next().unwrap();
+        let end = start + ends.next().map_or(0, |_| middle);
+        let edited = wire::replacements(&source, &[Range::new(start, end)], name, value);
+        let refused = before == after;
+        assert_eq!(edited.is_err(), refused, "{name}: {before:?}");
+        let Ok((replacements, selections)) = edited else {
+            continue;
+        };
+        let selection = selections[0];
+        let text = Edit {
+            replacements,
+            selection,
+        }
+        .apply(&source);
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        if selection.start < selection.end {
+            units.insert(selection.end as usize, u16::from(b'|'));
+        }
+        units.insert(selection.start as usize, u16::from(b'|'));
+        let shown = String::from_utf16(&units).unwrap();
+        assert_eq!(shown, *after, "{name}: {before:?}");
     }
 }
 

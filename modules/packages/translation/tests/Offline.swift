@@ -9,7 +9,7 @@ struct LanguageAvailability {
   func status(from: Locale.Language, to: Locale.Language) async -> Status {
     precondition(from == .init(identifier: "ja"))
     if to == .init(identifier: "en") { return .installed }
-    if to == .init(identifier: "fr") { return .supported }
+    if to == .init(identifier: "fr") || to == .init(identifier: "es") { return .supported }
     return .unsupported
   }
 }
@@ -27,7 +27,12 @@ struct TranslationSession {
 
   struct MissingDownload: Error {}
 
-  func prepareTranslation() async throws { fatalError("Unexpected download") }
+  func prepareTranslation() async throws {
+    if target == .init(identifier: "es") { return }
+    // The first reader waits for the prompt until its view goes away.
+    for await _ in AsyncStream<Void>(Void.self, { _ in }) {}
+    try Task.checkCancellation()
+  }
 }
 
 extension View {
@@ -39,8 +44,66 @@ extension View {
   }
 }
 
+// Background test runners cannot take focus from another app.
+final class ForegroundApp: NSApplication {
+  override var isActive: Bool { true }
+}
+
 @main struct Offline {
-  @MainActor static func main() async throws {
+  @MainActor static func windows() async throws {
+    func reader(_ id: UInt64) -> (NSWindow, ExactSDKHost, Task<String, Error>) {
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 480, height: 320),
+        styleMask: [.titled], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.makeKeyAndOrderFront(nil)
+      let host = ExactSDKHost(anchor: window.contentView!)
+      let module = ExactTranslationModule(context: ExactModuleContext())
+      let call = CallContext(
+        sessionId: id, generation: 1, owner: 1, requestId: 1,
+        origin: .userGesture, userActivation: true, foreground: true)
+      host.begin(call) { true }
+      host.bind(module.context, call, grants: [])
+      let task = Task {
+        try await module.prepareTranslation(
+          context: call, args: .init(source: "ja", target: id == 1 ? "fr" : "es"))
+      }
+      return (window, host, task)
+    }
+    let deadline = ContinuousClock.now + .seconds(10)
+    let (a, first, pending) = reader(1)
+    while a.attachedSheet == nil && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    precondition(a.attachedSheet != nil)
+    let (b, second, fresh) = reader(2)
+    precondition(b.attachedSheet == nil)
+    first.close()
+    while a.attachedSheet != nil && ContinuousClock.now < deadline {
+      try await Task.sleep(for: .milliseconds(50))
+    }
+    precondition(a.attachedSheet == nil)
+    a.close()
+    do {
+      _ = try await pending.value
+      fatalError("Closed reader got a result")
+    } catch ModuleCallError.cancelled {}
+    let result = try await fresh.value
+    precondition(result == "supported")
+    second.close()
+    b.close()
+  }
+
+  @MainActor static func main() {
+    let app = ForegroundApp.shared
+    Task {
+      do { try await check() } catch { fatalError(String(describing: error)) }
+      exit(0)
+    }
+    app.run()
+  }
+
+  @MainActor static func check() async throws {
     let module = ExactTranslationModule(context: ExactModuleContext())
     let call = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 1, origin: .app,
@@ -58,6 +121,7 @@ extension View {
       } catch ModuleCallError.declaredRefusal {}
       return
     }
+    try await windows()
     let host = ExactSDKHost()
     defer { host.close() }
     for (active, foreground) in [(false, true), (true, false)] {

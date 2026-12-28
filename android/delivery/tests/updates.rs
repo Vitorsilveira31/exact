@@ -5,10 +5,14 @@
 #[path = "../../../delivery/tests/common/mod.rs"]
 mod common;
 
+#[cfg(feature = "refusals")]
+#[path = "updates/refusals.rs"]
+mod refusals;
+
 use common::{blob, Fixture, Signed};
 use exact_android_delivery::Updates;
 use exact_delivery::host::{prior_crash, prior_from_boot_id};
-use exact_delivery::{encode_hex, Error, PriorTermination};
+use exact_delivery::{encode_hex, BundleManifest, Error, PriorTermination, ANDROID_HOST};
 use ring::signature::Ed25519KeyPair;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -62,10 +66,14 @@ impl App {
     }
 
     fn signed(&self, sequence: u64, files: Files) -> Signed {
+        self.sign(sequence, &self.fixture.manifest(files))
+    }
+
+    fn sign(&self, sequence: u64, manifest: &BundleManifest) -> Signed {
         let now = self.now;
         self.fixture.signed_with(
             sequence,
-            &self.fixture.manifest(files),
+            manifest,
             |targets| {
                 targets.issued_at = now - 2;
                 targets.expires_at = now + 600;
@@ -126,21 +134,30 @@ const TWO: Files = &[("app.plan", b"plan two"), ("app.ibc", b"code two")];
 
 #[test]
 fn an_update_runs_from_the_next_launch_with_both_its_files() {
+    let sequence = |updates: &Updates| {
+        let status: serde_json::Value = serde_json::from_str(&updates.status()).unwrap();
+        status["sequence"].as_u64()
+    };
     let app = App::new();
     let updates = app.launch();
     assert_eq!(running(&updates), None);
     app.update(&updates, 1, ONE);
     assert_eq!(running(&updates), None, "an update never enters a launch");
+    assert_eq!(sequence(&updates), None);
     drop(updates);
 
     let updates = app.launch();
     assert_eq!(running(&updates), pair(b"plan one", b"code one"));
+    assert_eq!(sequence(&updates), Some(1));
     app.update(&updates, 2, TWO);
     assert_eq!(
         running(&updates),
         pair(b"plan one", b"code one"),
         "both files stay those of the release that launched"
     );
+    assert_eq!(sequence(&updates), Some(1));
+    drop(updates);
+    assert_eq!(sequence(&app.launch()), Some(2));
 }
 
 #[test]
@@ -234,6 +251,26 @@ fn a_changed_file_and_a_missing_file_select_nothing() {
     assert!(matches!(refusal, Err(Error::MissingBlobs)), "{refusal:?}");
     drop(updates);
     assert_eq!(running(&app.launch()), None);
+}
+
+#[test]
+fn an_update_with_a_feature_the_apk_lacks_is_refused_by_name() {
+    let mut app = App::new();
+    let host = ANDROID_HOST.to_owned();
+    let shadows = format!("{host}.box-shadows");
+    app.fixture
+        .envelope
+        .linked_capabilities
+        .insert(host.clone());
+    let mut manifest = app.fixture.manifest(ONE);
+    manifest.linked_capabilities.extend([host, shadows.clone()]);
+    let signed = app.sign(1, &manifest);
+    let refusal = app.launch().stage(&metadata(&signed)).unwrap_err();
+    assert!(refusal.to_string().contains(&shadows), "{refusal}");
+    assert_eq!(running(&app.launch()), None);
+
+    app.fixture.envelope.linked_capabilities.insert(shadows);
+    app.launch().stage(&metadata(&signed)).unwrap();
 }
 
 #[test]

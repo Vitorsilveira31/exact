@@ -1,0 +1,23 @@
+use PushSubscription, subscribePush from "@exact/notifications"
+
+routes nav:
+  home "/" Home:
+    batch "/imports/:id" Batch
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Home:
+  mutation phone as shape PushSubscription
+  action enable:
+    send phone = subscribePush()
+  view:
+    column padding=80:
+      button "Enable" press=enable height=48
+
+component Batch(id: string):
+  view:
+    column padding=80:
+      text `Import ${id}`

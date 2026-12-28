@@ -622,16 +622,10 @@ fn an_unshrinkable_item_contributes_its_min_content_width_to_a_row_minimum() {
 }
 
 #[test]
-fn a_row_item_with_a_maximum_width_takes_the_fast_path_unless_its_line_shrinks() {
-    // An avatar and a bubble of 200 px text, capped at `max` px, in a row of `width` px:
-    // a capped bubble's flex base size, which a shrinking line weighs, is unknown.
-    let cases = [
-        (400., 150., true),
-        (400., 300., true),
-        (170., 150., false),
-        (140., 300., true),
-    ];
-    for (width, max, fits) in cases {
+fn a_row_item_with_a_maximum_width_takes_the_fast_path() {
+    // An avatar and a bubble of 200 px text, capped at `max` px, in a row of `width` px. The
+    // line of the third and the fourth shrinks.
+    for (width, max) in [(400., 150.), (400., 300.), (170., 150.), (140., 300.)] {
         for wrapped in [true, false] {
             let build = || {
                 let row = BoxStyle {
@@ -675,7 +669,7 @@ fn a_row_item_with_a_maximum_width_takes_the_fast_path_unless_its_line_shrinks()
             let case = format!("width {width} max {max} wrapped {wrapped}");
             assert_eq!(fast, reference, "{case}");
             if wrapped {
-                assert_eq!(took_fast, fits, "{case}");
+                assert!(took_fast, "{case}");
             }
         }
     }

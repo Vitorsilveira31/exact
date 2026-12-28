@@ -58,6 +58,18 @@ const args = ['--manifest-path', 'game/Cargo.toml', '--release', '--target', 'wa
 const dims = ['2d', '3d'].map(d => 'exact-game-physics-' + d);
 const budgets = new Map([[dims[0], 130224], [dims[1], 155992]]);
 
+// The record is the reading of one revision. Fixes in the game core move these modules by
+// up to a few hundred compressed bytes, so a reading may differ from its record by less
+// than 1 KiB. The record does not move with the readings, so small steps cannot add up.
+const recordTolerance = 1024;
+function assertRecorded(recorded, observed, name) {
+  assert(Math.abs(observed - recorded) < recordTolerance,
+    `${name}: ${observed} B, recorded ${recorded} B`);
+}
+for (const step of [-1, 1]) {
+  assertRecorded(5000, 5000 + step * (recordTolerance - 1), 'control');
+  assert.throws(() => assertRecorded(5000, 5000 + step * recordTolerance, 'control'), /recorded 5000 B/);
+}
 // The signed removal costs include their compression interactions. The
 // joint removal distinguishes common sweep code from overlapping savings.
 function checkSweepCosts(design, observed) {
@@ -77,7 +89,7 @@ function checkSweepCosts(design, observed) {
     const bytes = row => Number(row[i + 2]);
     assert.equal(parts.reduce((sum, row) => sum + bytes(row), 0), bytes(growth), name + ' signed costs');
     assert.equal(bytes(reference) + bytes(growth), bytes(measured), name + ' measured growth');
-    assert.equal(bytes(measured), observed.get(name), name + ' actual delta over core');
+    assertRecorded(bytes(measured), observed.get(name), name + ' actual delta over core');
   }
 }
 function checkSourceCosts(design, observed) {
@@ -93,7 +105,7 @@ function checkSourceCosts(design, observed) {
         assert.equal(i, 0);
         assert(!observed.has(module));
       } else {
-        assert.equal(Number(text.replaceAll(',', '')), observed.get(module), module + ' source registration bytes');
+        assertRecorded(Number(text.replaceAll(',', '')), observed.get(module), module + ' source registration bytes');
       }
     }
   }
@@ -306,11 +318,11 @@ if (explain) {
 const observed = new Map(checked.map(({ value }) => [value.name, value.brotli - baseline]));
 const text = readFileSync(design, 'utf8');
 checkSweepCosts(text, observed);
-const offByOne = new Map(observed);
-offByOne.set(dims[0], observed.get(dims[0]) + 1);
-assert.throws(() => checkSweepCosts(text, offByOne), /actual delta over core/);
+const grownTier = new Map(observed);
+grownTier.set(dims[0], observed.get(dims[0]) + 2 * recordTolerance);
+assert.throws(() => checkSweepCosts(text, grownTier), /actual delta over core/);
 
 checkSourceCosts(text, observed);
-const extraTileByte = new Map(observed);
-extraTileByte.set(dims[0] + '+tiles', observed.get(dims[0] + '+tiles') + 1);
-assert.throws(() => checkSourceCosts(text, extraTileByte), /source registration bytes/);
+const grownTiles = new Map(observed);
+grownTiles.set(dims[0] + '+tiles', observed.get(dims[0] + '+tiles') + 2 * recordTolerance);
+assert.throws(() => checkSourceCosts(text, grownTiles), /source registration bytes/);

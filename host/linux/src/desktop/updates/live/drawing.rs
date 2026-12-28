@@ -44,12 +44,17 @@ impl Drawing {
         self.offer = None;
         self.check_pending = false;
         self.facts = self.install.release_facts(self.session.active_release());
+        self.facts.refused = refused::facts(&self.session);
         host.restart_observation();
         self.update(host)
     }
 }
 
 impl<B: Surface> Handoff<B> for Drawing {
+    fn tell(&self, host: &mut B) -> Result<(), String> {
+        self.update(host)
+    }
+
     fn request(host: &mut B) -> Option<Request> {
         host.request()
     }
@@ -153,7 +158,8 @@ impl Active {
     pub(in crate::desktop::updates) fn new(install: Installation) -> Result<Self, String> {
         let session = install.launch()?;
         verify(&session)?;
-        let facts = install.release_facts(session.active_release());
+        let mut facts = install.release_facts(session.active_release());
+        facts.refused = refused::facts(&session);
         let owner = Drawing::new(install, session, (), facts);
         Ok(Self(Arc::new(Mutex::new(owner))))
     }

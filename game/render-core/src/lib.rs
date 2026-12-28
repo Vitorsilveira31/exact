@@ -84,6 +84,10 @@ mod counted;
 mod depth_fit;
 mod faults;
 mod frame;
+#[cfg(not(target_arch = "wasm32"))]
+mod profiling;
+#[cfg(not(target_arch = "wasm32"))]
+pub use profiling::ProducerRange;
 mod gpu;
 mod keyed;
 mod keys;

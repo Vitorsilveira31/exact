@@ -3,6 +3,8 @@ use exact_session_host::{Completion, Through};
 use serde_json::{json, Value};
 use std::net::{TcpListener, TcpStream};
 
+#[path = "clock.rs"]
+mod clock;
 #[path = "replies.rs"]
 mod replies;
 
@@ -100,9 +102,9 @@ impl Running {
   }}
 {anchor}"#));
                 if seed.ends_with("unchecked") {
-                    let guard = "if(self.exactSessionDocument!==${JSON.stringify(documentId)}||!host)return false;";
+                    let guard = "if(self.exactSessionDocument!==${JSON.stringify(documentId)})return false;";
                     assert_eq!(source.matches(guard).count(), 1);
-                    source = source.replace(guard, "if(!host)return false;");
+                    source = source.replace(guard, "");
                 }
             }
             "delayed-body" | "delayed-body-unsafe" => source = source.replace(
@@ -127,6 +129,27 @@ impl Running {
                     source = source.replacen(guard, "", 1);
                 }
             }
+            "clock-back" | "clock-order" | "clock-date" | "clock-reload" | "clock-return"
+            | "clock-held" | "clock-any-timer" | "clock-call-limit" => {
+                let mut replace = |rule: &str, broken: &str| {
+                    assert_eq!(source.matches(rule).count(), 1, "{seed}: {rule}");
+                    source = source.replacen(rule, broken, 1);
+                };
+                if matches!(seed, "clock-back" | "clock-return") {
+                    // Only the full build keeps a document that the page leaves.
+                    replace("=chromium();", "=chromium({needs:['bfcache']});");
+                }
+                match seed {
+                    "clock-order" => replace("while(host.calling().some(call=>!calls.has(call))", "while(false"),
+                    "clock-date" => replace("self.Date=movableDate(()=>held?", "movableDate(()=>held?"),
+                    "clock-reload" => replace("await carryClock(start+by);", "moved=start+by;"),
+                    "clock-return" => replace("evaluate(`exactSessionClock.follow(${moved})`)", "{}"),
+                    "clock-held" => replace("let held;", "let held={at:0,from:0,date:0};"),
+                    "clock-call-limit" => replace("real()+5000", "real()+50"),
+                    "clock-any-timer" => replace("first(task=>task.deadline)", "first()"),
+                    _ => {}
+                }
+            }
             "missing-surface" | "accept-elsewhere" | "first-row-only" | "stale-texts" | "table-style" | "" => {}
             _ => panic!("unknown seed"),
         }
@@ -136,7 +159,7 @@ impl Running {
         if seed == "delayed-body-unsafe" {
             let anchor = "&&!!document.body?.sessionHost";
             assert_eq!(source.matches(anchor).count(), 1);
-            source = source.replace(anchor, "&&!!${surface}");
+            source = source.replace(anchor, "&&!!document.body.sessionHost");
         }
         let helper = scratch.path().join("helper.mjs");
         std::fs::write(&helper, source).unwrap();
@@ -450,7 +473,7 @@ mod inspection;
 mod tokens;
 
 #[test]
-fn scroll_moves_a_real_dom_port_and_clock_is_refused_by_name() {
+fn scroll_moves_a_real_dom_port() {
     use exact_session_host::ScrollMotion;
     let mut run = Running::launch("");
     inspection::loaded(&mut run.host);
@@ -481,13 +504,6 @@ fn scroll_moves_a_real_dom_port_and_clock_is_refused_by_name() {
             _ => assert_eq!(position.offset, 880.0),
         }
     }
-    let refusal = run
-        .host
-        .send(Record::Clock { by_ms: Some(1.0) })
-        .result
-        .unwrap_err();
-    assert_eq!(refusal.id, "cli.host-unsupported");
-    assert!(refusal.message.contains("clock"));
     run.host.send(Record::Close).result.unwrap();
 }
 
@@ -508,6 +524,67 @@ fn delayed_body_refuses_the_unsafe_poll_seed() {
         .unwrap_err()
         .message
         .contains("Cannot read properties of null"));
+}
+
+/// A link can leave the app. Back returns to it.
+#[test]
+fn a_document_without_the_app_refuses_by_name() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"component App:
+  view:
+    column:
+      text "Here" testId="here"
+"#;
+    let manifest = r#"{"name":"Away","app":{"id":"org.example.away","name":"Away"}}"#;
+    std::fs::write(app.path().join("app.contract"), source).unwrap();
+    std::fs::write(app.path().join("app.json"), manifest).unwrap();
+    let mut run = Running::app("", app.path());
+    let open = || Record::Open("/".into());
+    run.host.send(open()).result.unwrap();
+    run.probe("(location.href='about:blank',true)");
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while run.raw(json!({"probe":"1"}))["noApp"] != true && std::time::Instant::now() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    for record in [
+        open(),
+        Record::Press("here".into()),
+        Record::Texts("here".into()),
+        Record::Url,
+        Record::Clock { by_ms: Some(10.) },
+        Record::SelectNode(SelectionCandidate::Target(
+            exact_session_host::selection::Target::TestId("here".into()),
+        )),
+        Record::SetStyle {
+            test_id: "here".into(),
+            property: "opacity".into(),
+            value: "0.5".to_owned().into(),
+        },
+    ] {
+        let refusal = run.host.send(record.clone()).result.unwrap_err();
+        assert_eq!(refusal.id, "session.refused", "{record:?}: {refusal:?}");
+        assert!(
+            refusal.message.contains("a document without the app"),
+            "{record:?}: {refusal:?}"
+        );
+    }
+    run.host.send(Record::Back).result.unwrap();
+    let shown = run.host.send(Record::Texts("here".into())).result.unwrap();
+    assert!(matches!(shown, Answered::Texts(texts) if texts == ["Here"]));
+
+    // Without an entry of the app before this one, back has nowhere to go.
+    run.probe("(location.replace('about:blank'),true)");
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while run.raw(json!({"probe":"1"}))["noApp"] != true && std::time::Instant::now() < limit {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let refusal = run.host.send(Record::Back).result.unwrap_err();
+    assert_eq!(refusal.id, "session.refused", "{refusal:?}");
+    assert!(
+        refusal.message.contains("exact close web") && !refusal.message.contains("exact back web"),
+        "{refusal:?}"
+    );
+    run.host.send(Record::Close).result.unwrap();
 }
 
 #[path = "unrouted.rs"]

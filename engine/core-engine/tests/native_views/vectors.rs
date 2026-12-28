@@ -24,6 +24,7 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
         rect width=9 height=r testId="height"
         rect x=(r - 8) y=3 rx=r width=(r + 4) height=6 fill="red" testId="box"
         circle cx=20 cy=20 r=r stroke="gray" stroke-width=(r + 2) stroke-opacity=(r == 4 ? 0.4 : 1) testId="point"
+        circle r=40 stroke="gray" stroke-dasharray=252 stroke-dashoffset=(r - 9) testId="ring"
       button "Change" press=update testId="bump"
 "#,
     )
@@ -123,6 +124,13 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
                 .collect::<Vec<_>>();
             assert_eq!(coordinates, values, "{name} at step {i}");
         }
+        let Ok(Answered::Node(Some(ring))) = engine.sync(Question::Find {
+            test_id: "ring".into(),
+        }) else {
+            panic!("no ring")
+        };
+        let (ring, _) = snapshot.row::<exact_scene::VectorPaint>(ring).unwrap();
+        assert_eq!((ring.dash_offset, circle.dash_offset), (i as f32 - 5., 0.));
         assert_eq!(circle.radius, 4. + i as f32);
         assert_eq!(circle.stroke_width, 6. + i as f32);
         assert_eq!(circle.stroke_opacity, if i == 0 { 0.4 } else { 1. });
@@ -134,5 +142,85 @@ fn bound_svg_path_changes_on_a_retained_node_and_clears_bad_data() {
             exact_vector::lower::path_wire(d).unwrap_or_default(),
             "{i}"
         );
+    }
+}
+
+/// The text after the `;` is the dash list. Without one the stroke is solid.
+#[test]
+fn a_bound_dash_list_follows_the_outline_in_the_text_of_its_row() {
+    use base64::Engine as _;
+    let source = r#"component App:
+  state step = 0
+  state rings: string[5] = ["25 100", "0 100", "100 100", "-1 100", "NaN 100"]
+  state boxes: string[5] = ["9 5", "9PX, 5px,2", "none", "0 0", "4 2,"]
+  action update():
+    step = step + 1
+  view:
+    column:
+      svg width=40 height=40 viewBox="0 0 100 100" fill="none" stroke="red":
+        circle r=40 pathLength=100 stroke-dasharray=(rings.at(step) ?? "") testId="ring"
+        rect width=(step + 9) height=9 stroke-dasharray=(boxes.at(step) ?? "") testId="box"
+        line x2=9 stroke-dasharray=(step - 2) testId="number"
+        line x2=9 stroke-dasharray=(step == 0 ? "4" : "none") testId="choice"
+        line x2=9 stroke-dasharray="4 2" testId="literal"
+        line x2=9 stroke-dasharray=4 testId="literal-number"
+      button "Change" press=update testId="bump"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Web,
+    };
+    let mut engine = CoreEngine::new(plan, 1, host).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+    for (step, expected) in [
+        ["25 100", "9 5", "", "4 4"],
+        ["0 100", "9 5 2 9 5 2", "", ""],
+        ["100 100", "", "", ""],
+        ["", "", "1 1", ""],
+        ["", "", "2 2", ""],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut node = |name: &str| match engine.sync(Question::Find {
+            test_id: name.into(),
+        }) {
+            Ok(Answered::Node(Some(node))) => node,
+            _ => panic!("{name}"),
+        };
+        for (name, dashes) in [
+            "ring",
+            "box",
+            "number",
+            "choice",
+            "literal",
+            "literal-number",
+        ]
+        .into_iter()
+        .zip(expected.into_iter().chain(["", ""]))
+        {
+            let (_, text) = snapshot
+                .row::<exact_scene::VectorPaint>(node(name))
+                .unwrap();
+            let (outline, list) = text.split_once(';').unwrap_or((text, ""));
+            assert_eq!(list, dashes, "{name} at step {step}");
+            let outline = base64::engine::general_purpose::STANDARD
+                .decode(outline)
+                .unwrap();
+            // Only the rect has an outline of its own beside the catalogue's.
+            assert_eq!(outline.is_empty(), name != "box", "{name}");
+        }
+        let button = node("bump");
+        assert_eq!(engine.post(Event::Press { node: button }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut snapshot);
     }
 }

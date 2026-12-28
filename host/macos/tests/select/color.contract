@@ -1,0 +1,42 @@
+component Tint:
+  state tint = "#336699"
+  state highlight = "#ffff004d"
+  state solid = "#ffff00"
+  state strict = "#102030"
+  state locked = false
+  state removed = false
+  state log = ""
+  action preview(next: string):
+    tint = next
+    log = `${log}input ${next};`
+  action fade(next: string):
+    highlight = next
+    log = `${log}input ${next};`
+  action tone(next: string):
+    solid = next
+    log = `${log}input ${next};`
+  action save(next: string):
+    log = `${log}change ${next};`
+  action reset:
+    highlight = "#ffff0000"
+    tint = tint == "#336699" ? tint : "#ff0000"
+  action spell:
+    solid = solid == "#00ff00" ? "#00ff0" : "#00ff00"
+  action refuse(next: string):
+    log = `${log}refused ${next};`
+  action lock:
+    locked = !locked
+  action remove:
+    removed = true
+  view:
+    column align-items="flex-start":
+      input type="color" value=tint input=preview change=save disabled=locked aria-label="Highlight color"
+      input type="color" alpha=true value=highlight input=fade change=save aria-label="Opacity"
+      input type="color" alpha=true value=solid input=tone change=save aria-label="Solid"
+      if !removed:
+        input type="color" value=strict change=refuse aria-label="Fixed color"
+      button "Reset" press=reset aria-label="Reset"
+      button "Spell" press=spell aria-label="Spell"
+      button "Lock" press=lock aria-label="Lock"
+      button "Remove" press=remove aria-label="Remove"
+      text `Log ${log}`

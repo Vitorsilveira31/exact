@@ -8,6 +8,8 @@
 //! out-of-band seeded `ExactFieldHost.kt` APK that leaks mid-batch commits and clobbers BiDi
 //! selection.
 
+mod device;
+use device::{adb, pick_available_device, repo_root, InstalledApk, TempStage};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -141,10 +143,10 @@ class BidiProbeInstrumentation : Instrumentation() {
                 }
             }
             expectComposition("\u0645\u0631\u062d\u0628 Exact", 10, true, "atomic BiDi batch corrupted live/selection/composing")
-            val stateAfterBatch = state()
-            if (stateAfterBatch != empty) {
-                errors.add("unexpected state while composing: $stateAfterBatch")
-            }
+            val firstText = "\u0645\u0631\u062d\u0628 Exact"
+            val composed = "State | v=$firstText | n=1 | first=$firstText"
+            val stateAfterBatch = await(::state) { it.startsWith("State | v=$firstText | n=") }
+            if (stateAfterBatch != composed) errors.add("a marked batch is one input: $stateAfterBatch")
 
             // Journey 2: Commit mixed Arabic + Latin + digits + Hebrew in one atomic batch.
             val expectedMixed = "\u0645\u0631\u062d\u0628\u0627 Exact 42 \u05e9\u05dc\u05d5\u05dd"
@@ -162,10 +164,10 @@ class BidiProbeInstrumentation : Instrumentation() {
             fun expectEdit(value: String, count: Int, reason: String): String {
                 val prefix = "State | v=$value | n="
                 val result = await(::state) { it.startsWith(prefix) }
-                if (result != "$prefix$count | first=$expectedMixed") errors.add("$reason: $result")
+                if (result != "$prefix$count | first=$firstText") errors.add("$reason: $result")
                 return result
             }
-            expectEdit(expectedMixed, 1, "mixed-direction delivery mismatch")
+            expectEdit(expectedMixed, 2, "mixed-direction delivery mismatch")
             expectComposition(expectedMixed, expectedMixed.length, false, "mixed-direction commit wrong")
 
             fun expectSelection(start: Int, end: Int, reason: String) = onUi {
@@ -200,7 +202,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 updatedLive == expectedUpdated && it.startsWith("State | v=$expectedUpdated | n=")
             }
             // A late edit can change the count or first value even after the server update.
-            val expectedState = "State | v=$expectedUpdated | n=1 | first=$expectedMixed"
+            val expectedState = "State | v=$expectedUpdated | n=2 | first=$firstText"
             if (updatedLive != expectedUpdated || updated != expectedState) {
                 errors.add("authoritative BiDi update did not sync: field=$updatedLive state=$updated")
             }
@@ -219,7 +221,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 conn.setComposingText("App", 1)
                 conn.finishComposingText()
             }
-            expectEdit(expectedReplaced, 2, "mid-string BiDi replacement delivery wrong")
+            expectEdit(expectedReplaced, 3, "mid-string BiDi replacement delivery wrong")
             expectEnd(2, expectedReplaced, "App")
             expectComposition(expectedReplaced, 9, false, "mid-string BiDi replacement wrong")
 
@@ -232,7 +234,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 first.closeConnection()
                 check(!edit.inImeBatchEdit)
             }
-            expectEdit("$expectedReplaced!", 3, "lost edit on close")
+            expectEdit("$expectedReplaced!", 4, "lost edit on close")
 
             // Replacement alone releases committed text before the old connection closes.
             lateinit var old: InputConnection
@@ -243,7 +245,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 keyboard()
                 check(!edit.inImeBatchEdit)
             }
-            expectEdit("$expectedReplaced!?", 4, "lost edit on replacement")
+            expectEdit("$expectedReplaced!?", 5, "lost edit on replacement")
 
             // Neither a late end nor a late close can release the new batch.
             onUi {
@@ -258,7 +260,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 next.endBatchEdit()
             }
             val afterSwap = "$expectedReplaced!? 日"
-            expectEdit(afterSwap, 5, "lost edit on swap")
+            expectEdit(afterSwap, 6, "lost edit on swap")
 
             // The three batches without composing spans produced no completion.
             expectEnd(2, expectedReplaced, "App")
@@ -273,13 +275,13 @@ class BidiProbeInstrumentation : Instrumentation() {
                 end(composing)
             }
             composeAcrossSwap("本") { it.closeConnection() }
-            expectEdit("${afterSwap}本", 6, "lost composition on late close")
+            expectEdit("${afterSwap}本", 7, "lost composition on late close")
             composeAcrossSwap("語") {
                 it.finishComposingText()
                 it.endBatchEdit()
             }
             val finalText = "${afterSwap}本語"
-            expectEdit(finalText, 7, "lost composition on late finish")
+            expectEdit(finalText, 8, "lost composition on late finish")
             expectComposition(finalText, finalText.length, false, "wrong final text or selection")
             expectEnd(4, finalText, "語")
             val kana = finalText + "かな"
@@ -289,7 +291,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 check(conn.finishComposingText())
                 conn.finishComposingText()
             }
-            expectEdit(kana, 8, "unchanged confirmation")
+            expectEdit(kana, 9, "unchanged confirmation")
             expectEnd(5, kana, "かな")
             onUi {
                 val conn = keyboard()
@@ -306,7 +308,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 conn.endBatchEdit()
             }
             val converted = kana + "仮名!"
-            expectEdit(converted, 9, "nested conversion")
+            expectEdit(converted, 10, "nested conversion")
             expectEnd(6, converted, "仮名")
             onUi {
                 val conn = keyboard()
@@ -320,7 +322,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 check(conn.finishComposingText())
             }
             expectEnd(8, converted, "かな")
-            val finalState = expectEdit(converted, 9, "cancellation or unchanged region repeated input")
+            val finalState = expectEdit(converted, 12, "a cancelled mark is two inputs and an unchanged region none")
             onUi {
                 check(keyboard().setComposingText("終", 1))
                 edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
@@ -329,25 +331,22 @@ class BidiProbeInstrumentation : Instrumentation() {
             val sequence = await(::order) { it?.endsWith("submit") == true }
             if (sequence != "input end submit") errors.add("submit order: $sequence")
             expectEnd(9, converted + "終", "終")
-            expectEdit(converted + "終", 10, "submission must flush once")
+            expectEdit(converted + "終", 13, "submission must flush once")
 
-            val connection = onUi {
+            // A press ends the composition, so its write applies at once.
+            onUi {
                 check(word.requestFocus())
                 val conn = checkNotNull(word.onCreateInputConnection(EditorInfo()))
                 check(conn.setComposingRegion(0, 2))
                 val button = checkNotNull(node(canvas, "hold")).first
                 check(canvas.accessibilityNodeProvider.performAction(button, AccessibilityNodeInfo.ACTION_CLICK, null))
-                conn
-            }
-            check(await({ onUi { word.binding?.pendingEngineText } }) { it == "server" } == "server")
-            onUi {
-                check(connection.finishComposingText())
-                if (word.text.toString() != "かな") errors.add("early held write: ${word.text}")
+                check(BaseInputConnection.getComposingSpanStart(checkNotNull(word.text)) < 0)
             }
             expectEnd(10, "かな", "かな")
             check(await({ onUi { word.text.toString() } }) { it == "server" } == "server")
             onUi {
-                check(connection.setComposingRegion(0, 3))
+                val conn = checkNotNull(word.onCreateInputConnection(EditorInfo()))
+                check(conn.setComposingRegion(0, 3))
                 check(edit.requestFocus())
             }
             expectEnd(11, "server", "ser")
@@ -363,7 +362,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 check(conn.commitText("!", 1))
                 conn.endBatchEdit()
             }
-            expectEdit(converted + "終終!", 11, "batched submission must flush once")
+            expectEdit(converted + "終終!", 14, "batched submission must flush once")
             expectEnd(12, converted + "終終!", "終")
             val batchOrder = await(::order) { it?.endsWith("submit") == true }
             if (batchOrder != "input end submit") errors.add("batched submit order: $batchOrder")
@@ -377,7 +376,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 conn.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
             }
             expectEnd(13, submitted, "")
-            expectEdit(submitted, 11, "deleting the candidate repeated input")
+            expectEdit(submitted, 16, "a deleted candidate is two inputs")
             if (android.os.Build.VERSION.SDK_INT >= 34) {
                 onUi {
                     val conn = keyboard()
@@ -385,15 +384,15 @@ class BidiProbeInstrumentation : Instrumentation() {
                     check(conn.replaceText(submitted.length, edit.length(), "字", 1, null))
                 }
                 expectEnd(14, submitted + "字", "字")
-                expectEdit(submitted + "字", 12, "replacement must flush once")
+                expectEdit(submitted + "字", 18, "a replaced candidate is two inputs")
             }
             if (errors.isNotEmpty()) return reportErrors()
             onUi {
                 val button = checkNotNull(node(canvas, "btn-limit")).first
                 check(canvas.accessibilityNodeProvider.performAction(button, AccessibilityNodeInfo.ACTION_CLICK, null))
             }
-            val previousEdits = if (android.os.Build.VERSION.SDK_INT >= 34) 12 else 11
-            val previousEnds = previousEdits + 2
+            val previousEdits = if (android.os.Build.VERSION.SDK_INT >= 34) 18 else 16
+            val previousEnds = if (android.os.Build.VERSION.SDK_INT >= 34) 14 else 13
             await(::state) { it.startsWith("State | v= | n=$previousEdits") && onUi { edit.text.isNullOrEmpty() } }
             onUi {
                 val conn = keyboard()
@@ -404,7 +403,7 @@ class BidiProbeInstrumentation : Instrumentation() {
                 }
                 check(conn.commitText("你好啊", 1))
             }
-            expectEdit("你好", previousEdits + 1, "wrong limited commit")
+            expectEdit("你好", previousEdits + 4, "wrong limited commit")
             expectEnd(previousEnds + 1, "你好", "你好")
             expectComposition("你好", 2, false, "wrong limited text or selection")
             onUi {
@@ -414,28 +413,28 @@ class BidiProbeInstrumentation : Instrumentation() {
                 check(edit.text.toString() == "hello")
                 check(conn.finishComposingText())
             }
-            expectEdit("he", previousEdits + 2, "wrong swipe commit")
+            expectEdit("he", previousEdits + 6, "wrong swipe commit")
             expectEnd(previousEnds + 2, "he", "he")
             expectComposition("he", 2, false, "wrong swipe text or selection")
             onUi {
                 val conn = keyboard()
                 check(conn.setSelection(0, 2) && conn.commitText("a", 1))
             }
-            expectEdit("a", previousEdits + 3, "wrong replacement")
+            expectEdit("a", previousEdits + 7, "wrong replacement")
             onUi {
                 val conn = keyboard()
                 check(conn.setComposingText("world", 1) && conn.deleteSurroundingText(1, 0))
                 check(edit.text.toString() == "world")
                 check(conn.finishComposingText())
             }
-            expectEdit("wo", previousEdits + 4, "lost the limit after an edit beside the composition")
+            expectEdit("wo", previousEdits + 10, "lost the limit after an edit beside the composition")
             expectEnd(previousEnds + 3, "wo", "wo")
             onUi {
                 val conn = keyboard()
                 check(conn.setSelection(0, 2) && conn.setComposingText("later", 1))
                 edit.clearFocus()
             }
-            expectEdit("la", previousEdits + 5, "delivered an unlimited composition on blur")
+            expectEdit("la", previousEdits + 12, "delivered an unlimited composition on blur")
             expectEnd(previousEnds + 4, "la", "la")
             onUi {
                 edit.requestFocus()
@@ -443,13 +442,13 @@ class BidiProbeInstrumentation : Instrumentation() {
                 text.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "paste")
                 check(edit.performAccessibilityAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
             }
-            expectEdit("pa", previousEdits + 6, "lost the limit on text set through accessibility")
+            expectEdit("pa", previousEdits + 13, "lost the limit on text set through accessibility")
             onUi {
                 val conn = keyboard()
                 check(conn.setSelection(1, 2) && conn.setComposingText("bcd", 1))
                 check(conn.setComposingRegion(0, 1) && conn.finishComposingText())
             }
-            expectEdit("pb", previousEdits + 7, "deleted text from before the composition")
+            expectEdit("pb", previousEdits + 15, "deleted text from before the composition")
             expectEnd(previousEnds + 5, "pb", "p")
             if (errors.isNotEmpty()) return reportErrors()
             results.putString("final_state", finalState)
@@ -500,105 +499,6 @@ class BidiProbeInstrumentation : Instrumentation() {
     }
 }
 "##;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn adb(serial: &str, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new("adb")
-        .arg("-s")
-        .arg(serial)
-        .args(args)
-        .output()
-        .expect("invoke adb");
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn pick_available_device() -> String {
-    if let Ok(serial) = std::env::var("EXACT_ANDROID_SERIAL") {
-        let trimmed = serial.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    let out = Command::new("adb")
-        .arg("devices")
-        .output()
-        .expect("run adb devices");
-    assert!(
-        out.status.success(),
-        "adb devices failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut online: Vec<String> = Vec::new();
-    for line in stdout.lines().skip(1) {
-        let mut parts = line.split_whitespace();
-        if let (Some(serial), Some("device")) = (parts.next(), parts.next()) {
-            online.push(serial.to_owned());
-        }
-    }
-    if online.is_empty() {
-        eprintln!(
-            "Android emulator unavailable (exit 77): no online device in `adb devices`:\n{stdout}"
-        );
-        std::process::exit(77);
-    }
-    for serial in &online {
-        let (ok, dump, _) = adb(serial, &["shell", "dumpsys", "accessibility"]);
-        if ok && !dump.contains("Ui Automation[") {
-            return serial.clone();
-        }
-    }
-    eprintln!(
-        "Android emulator unavailable (exit 77): every online device ({online:?}) holds a foreign UiAutomation connection"
-    );
-    std::process::exit(77);
-}
-
-struct TempStage(PathBuf);
-
-impl TempStage {
-    fn new(prefix: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create temp stage dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempStage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct InstalledApk {
-    serial: String,
-    pkg: String,
-}
-
-impl Drop for InstalledApk {
-    fn drop(&mut self) {
-        let _ = adb(&self.serial, &["shell", "am", "force-stop", &self.pkg]);
-        let _ = adb(&self.serial, &["uninstall", &self.pkg]);
-    }
-}
 
 fn resolve_android_sdk() -> PathBuf {
     if let Some(sdk) =
@@ -1115,7 +1015,7 @@ fn the_seed_requires_both_the_partial_edit_and_the_collapsed_selection() {
     assert!(!caught_bidi_seed(&both.replace("19,19", "6,11")));
     let complete = both.replace(
         &format!("first={FIRST_PREFIX}"),
-        &format!("first={MIXED_COMMIT}"),
+        &format!("first={FIRST_PREFIX} Exact"),
     );
     assert!(!caught_bidi_seed(&complete));
 }
@@ -1128,8 +1028,9 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
     let sdk = resolve_android_sdk();
     let stage = TempStage::new("exact-android-bidi-defect");
     let _cleanup = InstalledApk {
-        serial: serial.clone(),
-        pkg: PKG.to_owned(),
+        serial: &serial,
+        pkg: PKG,
+        dump: None,
     };
 
     // 1. Build real shipping ARM64 release APK via android/hybrid/build.sh (passing verify-hybrid)
@@ -1150,7 +1051,7 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
     let replaced =
         "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627} App 99 \u{05e9}\u{05dc}\u{05d5}\u{05dd}";
     let expected_final = format!(
-        "INSTRUMENTATION_RESULT: final_state=State | v={replaced}!? 日本語かな仮名! | n=9 | first={MIXED_COMMIT}"
+        "INSTRUMENTATION_RESULT: final_state=State | v={replaced}!? 日本語かな仮名! | n=12 | first={FIRST_PREFIX} Exact"
     );
     assert!(
         output.lines().any(|line| line == expected_final),
@@ -1167,7 +1068,7 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
         Some(&|src: &str| {
             let a = "if (edit is ExactEditText && edit.inImeBatchEdit) return true";
             let b = "if (!inImeBatchEdit) onCompositionChanged?.invoke()";
-            let c = "edit.inImeBatchEdit || (s != null";
+            let c = "if (edit.inImeBatchEdit) return\n";
             let d = "edit.setSelection(selection.first, selection.second)";
             let observer = "if (FIELD_COMPOSITION) binding?.sampleComposition()";
             assert!(src.contains(observer), "missing span observer");
@@ -1178,7 +1079,7 @@ fn android_rtl_bidi_composition_and_selection_witnesses() {
             src.replacen(observer, "", 1)
                 .replacen(a, "", 1)
                 .replace(b, "onCompositionChanged?.invoke()")
-                .replacen(c, "(s != null", 1)
+                .replacen(c, "\n", 1)
                 .replacen(d, "edit.setSelection(value.length)", 1)
         }),
     );

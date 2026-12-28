@@ -96,7 +96,7 @@ private func checkDrawing() {
     contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
   let host = SessionView(frame: frame)
   window.contentView = host
-  let store = MacVectorStore()
+  let store = MacVectorStore(data: Data())
   store.installIcon()
   let a = SceneVectorView(frame: frame)
   let b = SceneVectorView(frame: frame)

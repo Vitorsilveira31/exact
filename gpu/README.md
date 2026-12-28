@@ -2,8 +2,9 @@
 
 This pure leaf workspace contains the session's GPU interface, build-time shader
 baker, 2D GPU painter, and executors (LLP 1221.000 D1). It has zero dependencies
-on the root or `game/` workspaces (`root` reaches `gpu/` via `canvas-painter`,
-and `game/` depends on `gpu/`).
+on the root or `game/` workspaces. The root reaches `gpu/` via `canvas-painter`
+and, for shader canvases (LLP 1181), through `toolchain/shader`,
+which uses `gpu/bake`, and `web/`, which uses `gpu/ring`. `game/` depends on `gpu/` too.
 The design is LLP 1183 D0 to D2 and D14. The lifecycle follows the slice contract;
 LLP 1172.018 has no public lifecycle definition in this checkout. For the
 canonical shipping vs. dev/reference vs. deferred GPU pillar map (`gpu/device`,

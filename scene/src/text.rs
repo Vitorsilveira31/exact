@@ -50,6 +50,12 @@ pub const fn line_offer(units: i32) -> i32 {
 pub trait StyledPlatform {
     fn measure(&self, request: &Measurement<'_>) -> crate::Metrics;
 
+    /// AppKit samples the space around a title, fitted height and control font before layout.
+    #[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+    fn control_metrics(&self, _kind: exact_schema::text::ControlSample, _size: u32) -> [f32; 3] {
+        [0.; 3]
+    }
+
     /// Single-line editors may use a different control from a text area.
     fn measure_single_line_field(&self, request: &Measurement<'_>) -> crate::Metrics {
         self.measure_field(request)
@@ -59,4 +65,25 @@ pub trait StyledPlatform {
     fn measure_field(&self, request: &Measurement<'_>) -> crate::Metrics {
         self.measure(request)
     }
+
+    /// An editor on AppKit without the border of the system.
+    fn measure_bare_field(&self, request: &Measurement<'_>) -> crate::Metrics {
+        self.measure_field(request)
+    }
+
+    /// Whether the platform measures the room that the text of a run can start with, between two
+    /// U+FDD0. The core writes it for every host on Linux.
+    #[cfg(target_os = "linux")]
+    fn measures_room(&self) -> bool {
+        false
+    }
+
+    /// The height of the platform's slider, or 0 for the height that layout gives one.
+    #[cfg(not(exact_core_product))]
+    fn slider_height(&self) -> f32 {
+        0.
+    }
 }
+
+#[cfg(all(exact_host_appkit, not(exact_core_no_std)))]
+pub use exact_schema::text::ControlSample;

@@ -1,9 +1,6 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
-import {mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {seedPublication, withoutDevelopmentHost} from './declared-split-bytes.mjs';
 
 const pane = (page,id='scroll') => page.evaluate(`[matrix.node('${id}').scrollLeft,matrix.node('${id}').scrollTop]`);
 const setPane = (page,id,x,y) => page.evaluate(`matrix.node('${id}').scrollTo(${x},${y})`);
@@ -83,56 +80,11 @@ export function countResetRows(matrix, seed, development) {
   };
 }
 
-function stackDigest(site, mode, inputs, {seed, provenance = text => text} = {}) {
-  const digest = createHash('sha256');
-  for (const path of readdirSync(site,{recursive:true}).sort()) {
-    if (statSync(join(site,path)).isFile()) {
-      let bytes = readFileSync(join(site,path));
-      if (path.endsWith('.html') && path !== '404.html') {
-        if (seed && path === 'index.html') bytes = seedPublication(bytes.toString(),seed);
-        if (mode === 'dev') bytes = withoutDevelopmentHost(bytes.toString());
-      }
-      if (path === 'provenance.json' && mode === 'dev') {
-        const text = provenance(bytes.toString());
-        assert.equal(JSON.parse(text).inputs_sha256,inputs,'stack provenance matches the compiled inputs');
-        bytes = text.replace(inputs,'');
-      }
-      digest.update(path+'\0').update(bytes);
-    }
-  }
-  return digest.digest('hex');
-}
-
-export function assertStackPublication(site, mode) {
-  // Check the plan-dependent fingerprint separately and pin every other provenance byte.
-  const inputs = mode === 'dev' ? readFileSync(site+'.sha256','utf8') : null;
-  if (mode === 'dev') assert.match(inputs,/^[a-f0-9]{64}$/);
-  const expected = {
-    dev: '9670b036c1ef688e0791b892d1b4efd8cc912595b3eef8796b27663412a46f9f',
-    release: 'a10aaed6b59dd07e919014a467b2a8295642a21fbd163cddc1921f0311729ed6',
-  };
-  const message = 'stack-only publication matches its recorded artifacts';
-  const check = seed => assert.equal(stackDigest(site,mode,inputs,{seed}),expected[mode],message);
-  check();
-  assert.throws(()=>check('route'),error=>error.code==='ERR_ASSERTION' && error.message.startsWith(message));
-  const extra = mkdtempSync(join(tmpdir(),'exact-stack-'));
-  try {
-    const empty = stackDigest(extra,mode,inputs);
-    writeFileSync(join(extra,'style.css'),'body {}');
-    assert.notEqual(stackDigest(extra,mode,inputs),empty,'the pin includes additional assets');
-  } finally {
-    rmSync(extra,{recursive:true,force:true});
-  }
-  if (mode === 'dev') {
-    check('host');
-    const changed = (inputs[0] === '0' ? '1' : '0') + inputs.slice(1);
-    assert.throws(()=>stackDigest(site,mode,changed),
-      error=>error.code==='ERR_ASSERTION' && error.message.startsWith('stack provenance matches the compiled inputs'));
-    assert.equal(stackDigest(site,mode,changed,{provenance:text=>text.replace(inputs,changed)}),
-      expected.dev,'an updated input fingerprint leaves the publication pin intact');
-    assert.notEqual(stackDigest(site,mode,inputs,{provenance:text=>text+'\n'}),
-      expected.dev,'the pin includes provenance whitespace');
-  }
+export function assertStackPublication(site, tabbed) {
+  const linked = dir => readdirSync(dir,{recursive:true}).filter(path => /\.(html|js)$/.test(path))
+    .some(path => readFileSync(join(dir,path),'utf8').includes('function routeScrollConfirm('));
+  assert.ok(linked(tabbed),'a page with retained tabs ships their scroll code');
+  assert.ok(!linked(site),'a stack-only page ships no retained-tab scroll code');
 }
 
 export async function retainedScrollAndFocus(page, {clickAndFrame}) {

@@ -1,0 +1,5 @@
+{
+  "app": {"id": "dev.exact.picture", "name": "Picture"},
+  "packages": ["@exact/clipboard"],
+  "grants": ["clipboard.write"]
+}

@@ -643,7 +643,7 @@ pub(super) fn retention_key(texts: &[&str]) -> String {
             key.push('\n');
         }
         let axes: Vec<_> = d.axes.iter().map(|a| (&a.name.value, &a.values)).collect();
-        let dials: Vec<_> = d.dials.iter().map(|x| &x.name.value).collect();
+        let dials: Vec<_> = d.dials.iter().map(|x| (&x.name.value, x.runtime)).collect();
         let exports: Option<Vec<_>> = d
             .exports
             .as_ref()

@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.exact.panes", "name": "Panes" },
+  "host": { "ios": { "deviceFamily": ["iphone", "ipad"] } }
+}

@@ -1,7 +1,7 @@
 use super::{finding, finding_sites, run, Files};
 
-/// One named style serves every target. The web draws the hover and focus looks, and the
-/// other hosts show the resting style.
+/// One named style serves every target. A host shows the resting style for the rows that it does
+/// not draw.
 const SHARED: &[u8] = br##"style Tool:
   padding=8  background-color="light-dark(#f1f3f5, #1c1f24)"
   :hover:
@@ -37,9 +37,9 @@ fn hover_and_focus_looks_pass_the_check_of_every_host() {
     }
 }
 
-/// The guide's example. Linux refuses its press look.
+/// The guide's example.
 #[test]
-fn a_press_look_passes_the_check_of_the_web_and_the_apple_and_android_hosts() {
+fn a_press_look_passes_the_check_of_every_host() {
     let app = br##"style Tool:
   padding=8  border-radius=8  background-color="light-dark(#f1f3f5, #1c1f24)"
   :hover:
@@ -58,7 +58,7 @@ component App:
       text "Cut"
 "##;
     let files: Files = &[("app.contract", app), ("app.json", MANIFEST)];
-    for host in ["ios", "macos", "android", "web"] {
+    for host in ["ios", "macos", "android", "linux", "web"] {
         let (out, _) = run(&format!("exact check {host} --strict"), files);
         assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
     }
@@ -122,29 +122,38 @@ component App:
 }
 
 #[test]
-fn linux_names_the_request_that_a_translated_app_cannot_make() {
-    let app = br#"{"app":{"id":"org.example.words","name":"Words"},"strings":{"base":"en"}}"#;
-    let source = br#"app App uses [http("https://words.example")]
+fn linux_names_the_request_that_an_app_with_its_version_cannot_make() {
+    let app = br#"{"app":{"id":"org.example.words","name":"Words","version":"1.0.0"},"strings":{"base":"en"}}"#;
+    let check = |version: &str| {
+        let source = format!(
+            r#"type Facts = {{ seq: number, version: string }}
+app App uses [http("https://words.example")]
 source headline() -> string:
   url "https://words.example/today"
 
 component App:
   resource news = headline() as shape string
+{version}
   view:
     column:
       text t("hello")
       text news
-"#;
-    let files: Files = &[
-        ("app.contract", source),
-        ("app.json", app),
-        ("strings/en.json", br#"{"hello":"Hello"}"#),
-        ("strings/de.json", br#"{"hello":"Hallo"}"#),
-    ];
-    let (check, _) = run("exact check linux", files);
-    assert_eq!(check.exit_code, 1);
+"#
+        );
+        let files: Files = &[
+            ("app.contract", source.as_bytes()),
+            ("app.json", app),
+            ("strings/en.json", br#"{"hello":"Hello"}"#),
+            ("strings/de.json", br#"{"hello":"Hallo"}"#),
+        ];
+        run("exact check linux", files).0
+    };
+    let translated = check("");
+    assert_eq!(translated.exit_code, 0, "{:?}", translated.findings);
+    let versioned = check("  resource release = exactDelivery() as shape Facts");
+    assert_eq!(versioned.exit_code, 1);
     assert_eq!(
-        check.findings[0].message,
-        "Linux does not combine `headline` with translations, `exactTime()` or a countdown. Leave one of them out on Linux."
+        versioned.findings[0].message,
+        "Linux does not combine `headline` with `exactDelivery()` or `exactActivities()`. Leave one of them out on Linux."
     );
 }

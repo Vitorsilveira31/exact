@@ -157,6 +157,9 @@ impl Workspace {
                 .filter(|h| h.event == EventKind::Input)
                 .flat_map(|h| p.action(h.action).writes.iter())
                 .map(|i| p.write(i).slot.0);
+            if crate::presenter::hears_pointer(p, &range) {
+                return Err(format!("Remove the pointer events of {divider:?}. The Linux workspace draws its own divider, which sends only `input` and `change`."));
+            }
             if width != value || !width.is_some_and(|slot| widths.insert(slot) && writes.eq([slot]))
             {
                 return Err(format!("Bind {divider:?} to the width of {pane:?} using a separate state variable for each pane"));

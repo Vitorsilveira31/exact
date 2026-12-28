@@ -55,6 +55,8 @@ pub(crate) struct Block {
     pub markers: Vec<(B, MarkerKind)>,
     /// Inline content, one range per line.
     pub content: Vec<B>,
+    /// The text of one table cell, read apart from its table.
+    pub cell: bool,
 }
 
 impl Block {
@@ -68,6 +70,7 @@ impl Block {
             lang: String::new(),
             markers: Vec::new(),
             content: Vec::new(),
+            cell: false,
         }
     }
 

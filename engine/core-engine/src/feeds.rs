@@ -8,6 +8,7 @@ pub(super) struct Reading {
     target: WorkTarget,
     /// The bytes of a 2xx answer.
     body: Option<Box<[u8]>>,
+    tag: Option<Box<str>>,
     quiet: bool,
     /// The next ask can meet a different outcome.
     passing: bool,
@@ -37,34 +38,50 @@ impl Reading {
         let Some(reply) = reply else {
             return Ok(None);
         };
-        let body = match reply {
+        let answer = match reply {
             Reply::Response {
                 status: 200..=299,
+                headers,
                 body,
-                ..
-            } => Some(&body[..]),
+            } => {
+                let tag = headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("etag"));
+                Some((&body[..], tag.map(|t| t.1.trim_start_matches("W/"))))
+            }
             _ => None,
         };
-        let Some(hearing) = session.hearing(target, body) else {
+        // RFC 9110 13.1.2: what a met `If-None-Match` gives a GET, and any other method.
+        let same = matches!(
+            reply,
+            Reply::Response {
+                status: 304 | 412,
+                ..
+            }
+        );
+        let Some(hearing) = session.hearing(target, answer, same) else {
             return Ok(None);
         };
         let unseen = match hearing {
             Hearing::Unchanged | Hearing::Superseded => true,
             // A failure that may pass is news, whatever was written since.
-            Hearing::Stale => body.is_some() || !passing(reply),
+            Hearing::Stale => answer.is_some() || !passing(reply),
             _ => false,
         };
         if unseen {
             pass_over(session, cap, now())?;
             if hearing != Hearing::Superseded {
-                let answer = body.map(|_| Heard::Answer(None, false));
-                session.heard(target, answer.unwrap_or(Heard::Stop));
+                let heard = if answer.is_some() || hearing == Hearing::Unchanged {
+                    Heard::Answer(false, answer)
+                } else {
+                    Heard::Stop
+                };
+                session.heard(target, heard);
             }
             return Err(Verdict::Accepted);
         }
         Ok(Some(Self {
             target,
-            body: body.map(Into::into),
+            body: answer.map(|(body, _)| body.into()),
+            tag: answer.and_then(|(_, tag)| Some(tag?.into())),
             quiet: hearing != Hearing::Open,
             passing: passing(reply),
             changed: false,
@@ -100,7 +117,10 @@ impl Reading {
         answered: bool,
     ) {
         let heard = match (answered, self.passing) {
-            (true, _) => Heard::Answer(self.body.as_deref(), self.changed),
+            (true, _) => {
+                let answer = self.body.as_deref().map(|body| (body, self.tag.as_deref()));
+                Heard::Answer(self.changed, answer)
+            }
             (false, true) => Heard::Retry,
             (false, false) => Heard::Stop,
         };

@@ -177,6 +177,7 @@ fn loader_product(
         "apple/image-pipeline/ImageDecodeScheduler.swift",
         "apple/image-pipeline/ImageDiskCache.swift",
         "apple/image-pipeline/ImagePixels.swift",
+        "apple/image-pipeline/SymbolVariantStub.swift",
     ] {
         args.push(root().join(file).display().to_string());
     }

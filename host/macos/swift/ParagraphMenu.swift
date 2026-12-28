@@ -12,20 +12,19 @@ import AppKit
   }
 
   private var scene: Snapshot? {
-    guard let host, host.views[node] === superview, let scene = host.snapshot,
-      let owner = scene.node(node), appContextTarget(scene, owner)
-    else { return nil }
-    return scene
+    guard let host, host.views[node] === superview else { return nil }
+    return host.snapshot
   }
 
   private func request(_ event: NSEvent) -> Bool {
-    guard let host, let scene else { return false }
+    guard let host, let scene, let owner = scene.node(node) else { return false }
     let text: ExactSceneText? = scene.row(node, .text)
+    let local = owner.flags & SceneFlag.nativeContextMenu != 0
     host.flushPendingFocusOut()
     let sent = host.triggerContextMenu(
       for: node, at: host.convert(event.locationInWindow, from: nil), event)
     let menus = host.menuHostStorage as? MacMenuHost
-    return text?.selectable == 2 || (sent && menus?.hasMenuRequest == true)
+    return text?.selectable == 2 || (sent && (!local || menus?.hasMenuRequest == true))
   }
 
   override func rightMouseDown(with event: NSEvent) {
@@ -47,7 +46,9 @@ import AppKit
     let selected = selectedRange()
     let fromMenu = selected.length == 0 || selected == menuWord
     var place = event
-    if !fromMenu, scene != nil, let window {
+    if !fromMenu, let scene, let owner = scene.node(node), appContextTarget(scene, owner),
+      let window
+    {
       let rect = firstRect(forCharacterRange: selected, actualRange: nil)
       place =
         NSEvent.mouseEvent(

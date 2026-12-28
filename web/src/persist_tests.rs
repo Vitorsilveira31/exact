@@ -40,7 +40,8 @@ fn on_page(source: &str, settings: &str, kept: &str, check: &str) -> String {
     let helpers = &html[start..start + html[start..].find("let s0=").unwrap()];
     let script = format!(
         "const store=new Map({kept});globalThis.addEventListener=()=>{{}};\
-         globalThis.localStorage={{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)}};\
+         globalThis.localStorage={{getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)}};\
+         let browserCommands=[];\
          let slots=[];const read=()=>slots;{helpers}\n{check}"
     );
     String::from_utf8(crate::tests::run_js(&script))
@@ -124,4 +125,109 @@ fn a_page_says_once_that_a_value_was_not_saved_and_keeps_the_last_one() {
             r#"[["\"a\"","\"a\"","\"a\"","\"b\""],["{key} Keep its JSON within 64 KiB.","{key} Error: full"]]"#
         )
     );
+}
+
+#[test]
+fn a_page_says_why_it_did_not_read_a_kept_value_and_shows_nothing_of_it() {
+    let read = "const said=[];console.warn=m=>said.push(m);\
+                console.log(JSON.stringify([persistHydrate(0,[]),persistHydrate(1,null),said]))";
+    let key = "exact:persist:v1:dev.exact.test:last";
+    let kept = |text: &str| format!("[[{key:?},{text:?}]]");
+    let why = format!("{key} was not read, so the state starts from its declared value.");
+    let other = r#"["?{letter:s,by:?s,seen:n,}",["Private",null,1]]"#;
+    for text in [other, "Private"] {
+        assert_eq!(
+            on_page(GAMES, "", &kept(text), read),
+            format!(
+                r#"[[],null,["{why} What was saved is too long or does not fit the state's type."]]"#
+            )
+        );
+    }
+    assert_eq!(on_page(GAMES, "", "[]", read), "[[],null,[]]");
+    let blocked = format!("localStorage.getItem=()=>{{throw Error('blocked')}};{read}");
+    let said = on_page(GAMES, "", "[]", &blocked);
+    assert!(said.contains(&format!("{why} Error: blocked")), "{said}");
+}
+
+/// A page that runs `reset`, whose `units` keeps `"F"` from an earlier visit.
+const RESET: &str = r#"component App:
+  state units = "C" persist
+  action choose:
+    units = "F"
+  action reset:
+    forget units
+  view:
+    column:
+      button units press=choose
+      button "Reset" press=reset
+"#;
+
+/// What the page does with the command of a turn that forgot slot 0 and left `value` in it.
+fn forgets(value: &str) -> String {
+    format!(
+        "persistHydrate(0,'C');slots=[persistForget(0,'C')];slots=[{value}];persistSave();\
+         const during=[...store];const [[run,...args]]=browserCommands;browserCommands=null;\
+         run(...args);persistSave();"
+    )
+}
+
+#[test]
+fn a_forgotten_value_leaves_the_store_once_its_turn_stands() {
+    let key = "exact:persist:v1:dev.exact.test:units";
+    let kept = format!(r#"[["{key}","\"F\""]]"#);
+    let said = "console.log(JSON.stringify([during,[...store]]))";
+    let run = |value: &str| on_page(RESET, "", &kept, &(forgets(value) + said));
+    // Until then the store keeps the earlier choice, which a refused turn leaves there.
+    assert_eq!(run("'C'"), format!("[{kept},[]]"));
+    // A later assignment in the turn is a choice.
+    let chosen = kept.replace("F", "K");
+    assert_eq!(run("'K'"), format!("[{kept},{chosen}]"));
+}
+
+#[test]
+fn a_value_the_browser_does_not_remove_gives_way_to_the_shown_one_on_the_next_turn() {
+    let key = "exact:persist:v1:dev.exact.test:units";
+    let kept = format!(r#"[["{key}","\"F\""]]"#);
+    let refuse = "const remove=localStorage.removeItem;console.warn=()=>{};\
+                  localStorage.removeItem=()=>{localStorage.removeItem=remove;throw Error('blocked')};";
+    // `forgets` ends with a turn that changes nothing.
+    let said = on_page(
+        RESET,
+        "",
+        &kept,
+        &format!(
+            "{refuse}{}console.log(JSON.stringify([...store]))",
+            forgets("'C'")
+        ),
+    );
+    assert_eq!(said, kept.replace('F', "C"));
+}
+
+#[test]
+fn a_forgotten_setting_does_not_import_its_older_key_again() {
+    let settings =
+        r#","web_settings":{"version":1,"slots":{"units":{"from":[{"key":"old-units"}]}}}"#;
+    let after = "store.set('old-units','\"F\"');\
+                 console.log(JSON.stringify([persistHydrate(0,'C'),store.has(PERSIST_SLOTS[0][1])]))";
+    let imported = format!("console.log(persistHydrate(0,'C'));{after}");
+    let old = r#"[["old-units","\"F\""]]"#;
+    assert_eq!(on_page(RESET, settings, old, &imported), "F\n[\"F\",false]");
+    assert_eq!(
+        on_page(RESET, settings, old, &(forgets("'C'") + after)),
+        r#"["C",false]"#
+    );
+}
+
+#[test]
+fn a_page_without_forget_carries_none_of_it() {
+    let page = |source: &str| {
+        let (_temp, request) = fixture(source);
+        let site = crate::prepare(&request).unwrap();
+        String::from_utf8(site.files["index.html"].clone()).unwrap()
+    };
+    let assigned = RESET.replace("forget units", "units = \"C\"");
+    assert!(page(RESET).contains("persistForget"));
+    for name in ["persistForget", "persistRemove"] {
+        assert!(!page(&assigned).contains(name), "{name}");
+    }
 }

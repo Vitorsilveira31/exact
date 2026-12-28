@@ -2,9 +2,10 @@
 use super::*;
 use crate::cli::{AppBuilder, TypeScriptInput};
 
-const HTTP: AppBuilder = AppBuilder {
+pub(super) const HTTP: AppBuilder = AppBuilder {
     typescript: compile,
     rust: |_, _| Ok(None),
+    web: |_| false,
 };
 
 /// Bind the import as the TypeScript build does. `grants.txt` stands for the app's grants.
@@ -26,7 +27,7 @@ fn compile(input: TypeScriptInput) -> Result<Vec<u8>, String> {
     Ok(module.with_fetch_grants(&lines).bytes)
 }
 
-const APP: &str = r#"component App:
+pub(super) const APP: &str = r#"component App:
   state landed = 0
   state open = false
   mutation reply as shape string then land
@@ -62,7 +63,7 @@ component Panel(done: action):
     button("Save", press=save, testId="save")
 "#;
 
-const SCRIPT: &str = r#"import { fetch } from "exact:http";
+pub(super) const SCRIPT: &str = r#"import { fetch } from "exact:http";
 const url = "https://api.example.test/item";
 async function load(kind) {
   if (kind === "text") return await fetch(url);
@@ -92,20 +93,38 @@ fn reported(
     grants: &str,
     tests: &str,
 ) -> Vec<(String, usize, Vec<String>)> {
-    let dir = Dir::fresh().unwrap();
-    for (name, text) in [
+    reported_of(&[
         ("app.contract", app),
         ("app.ts", script),
         ("grants.txt", grants),
         ("app.test.contract", tests),
-    ] {
-        std::fs::write(dir.0.join(name), text).unwrap();
+    ])
+}
+
+/// As [`reported`], for an app with these files.
+pub(super) fn reported_of(files: &[(&str, &str)]) -> Vec<(String, usize, Vec<String>)> {
+    reported_with(HTTP, files)
+}
+
+/// As [`reported_of`], with this build of `app.ts`.
+pub(super) fn reported_with(
+    build: AppBuilder,
+    files: &[(&str, &str)],
+) -> Vec<(String, usize, Vec<String>)> {
+    let dir = Dir::fresh().unwrap();
+    for (name, text) in files {
+        let path = dir.0.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
-    let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), HTTP);
+    let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), build);
     let rows = failures(&outcome);
-    assert!(!rows.is_empty(), "{:?}", outcome.findings);
+    let reports = outcome.result["tests"].as_array().unwrap();
+    // A test that did not run has no failures either.
+    let ran = reports.iter().all(|row| row.get("unknown").is_none());
+    assert!(ran && !rows.is_empty(), "{:?}", outcome.findings);
     rows.into_iter()
-        .zip(outcome.result["tests"].as_array().unwrap())
+        .zip(reports)
         .map(|((name, failed), row)| (name, row["injected"].as_array().unwrap().len(), failed))
         .collect()
 }
@@ -273,6 +292,175 @@ test "reload":
     }
 }
 
+/// The panel's send and the app's send call one function. Native hosts run one at a time.
+#[test]
+fn a_deferral_holds_the_reply_to_a_request_from_a_script() {
+    let rows = run(r#"test "the reply its request matched":
+  answer fetch "https://api.example.test/" with 200 "first"
+  defer fetch "https://api.example.test/item" method GET
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "later"
+  clock data
+  clock +60000
+  expect state reply == none
+  expect request GET "https://api.example.test/item"
+  release fetch "https://api.example.test/item" method GET
+  expect state reply == "first"
+  expect state landed == 1
+  expect no requests
+  expect fetch "https://api.example.test/" times == 1
+  expect no failures
+test "each request of one function":
+  answer fetch "https://api.example.test/item/1" with 200 "a"
+  answer fetch "https://api.example.test/item/2" with 200 "b"
+  defer fetch "https://api.example.test/item"
+  tap "two"
+  expect fetch "https://api.example.test/item" times == 1
+  release fetch "https://api.example.test/item" times 1
+  expect fetch "https://api.example.test/item" times == 2
+  expect state reply == none
+  release fetch "https://api.example.test/item"
+  expect state reply == "ab"
+test "a call waits for the function before it":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "two"
+  tap "panel"
+  tap "save"
+  expect fetch "https://api.example.test/" times == 1
+  release fetch "https://api.example.test/" times 1
+  expect state reply == "one"
+  expect state landed == 1
+  expect fetch "https://api.example.test/" times == 2
+  release fetch "https://api.example.test/"
+  expect state landed == 2
+test "a newer send cancels the request":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  answer fetch "https://api.example.test/" with 200 "two"
+  tap "text"
+  expect fetch "https://api.example.test/" times == 2
+  release fetch "https://api.example.test/" times 1
+  expect state reply == "two"
+  expect state landed == 1
+test "a held failure":
+  fail fetch "https://api.example.test/" times 1
+  defer fetch "https://api.example.test/"
+  tap "text"
+  expect tree missing "failed"
+  release fetch "https://api.example.test/"
+  expect tree has "failed"
+  expect no failures
+test "both deferrals":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer send reply
+  defer fetch "https://api.example.test/"
+  tap "text"
+  release fetch "https://api.example.test/"
+  expect state reply == none
+  release send reply
+  expect state reply == "one"
+test "a reload":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  reload
+  tap "text"
+  expect state reply == "one"
+test "held at the end":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+test "held nothing":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/" method POST
+  tap "text"
+test "held only a cancelled request":
+  answer fetch "https://api.example.test/item" with 200 "one"
+  defer fetch "https://api.example.test/item/1"
+  burst:
+    tap "two"
+    tap "text"
+  expect state reply == "one"
+test "too few":
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/"
+  tap "text"
+  tap "text"
+  release fetch "https://api.example.test/" times 2
+"#);
+    assert_eq!(rows.len(), 11, "{rows:?}");
+    let refusals = [
+        ("held nothing", "held no reply"),
+        ("held only a cancelled request", "held no reply"),
+        ("too few", "found 1 pending"),
+    ];
+    for (name, _, failed) in &rows {
+        match refusals.iter().find(|(refused, _)| refused == name) {
+            None => assert!(failed.is_empty(), "{name}: {failed:?}"),
+            Some((_, why)) => {
+                assert!(
+                    failed.len() == 1 && failed[0].contains(why),
+                    "{name}: {failed:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_deferral_takes_a_reply_that_before_data_held() {
+    let rows = run(r#"test "a response":
+  before data
+  answer fetch "https://api.example.test/item/1" with 200 "a"
+  answer fetch "https://api.example.test/item/2" with 200 "b"
+  expect state reply == none
+  defer fetch "https://api.example.test/item/1"
+  tap "two"
+  expect fetch "https://api.example.test/" times == 1
+  expect state reply == none
+  release fetch "https://api.example.test/item/1"
+  expect state reply == "ab"
+test "a failure":
+  before data
+  fail fetch "https://api.example.test/item/1" times 1
+  expect tree missing "failed"
+  defer fetch "https://api.example.test/item/1"
+  tap "two"
+  expect tree missing "failed"
+  release fetch "https://api.example.test/item/1"
+  expect tree has "failed"
+  expect no failures
+"#);
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    for row in &rows {
+        assert!(row.2.is_empty(), "{row:?}");
+    }
+}
+
+/// `before data` holds the first reply until the last step waits. The second send leaves
+/// during that wait.
+#[test]
+fn a_deferral_counts_the_reply_that_the_last_step_holds() {
+    let app = APP
+        .replacen(
+            "  action land:",
+            "  mutation next as shape string\n  action land:",
+            1,
+        )
+        .replacen("landed + 1", "landed + 1\n    send next = load(\"two\")", 1);
+    let tests = r#"test "last":
+  before data
+  answer fetch "https://api.example.test/" with 200 "one"
+  defer fetch "https://api.example.test/item/1"
+  tap "text"
+"#;
+    let rows = reported(&app, SCRIPT, "net.fetch https://api.example.test", tests);
+    assert!(rows.len() == 1 && rows[0].2.is_empty(), "{rows:?}");
+}
+
 #[test]
 fn a_request_without_a_reply_or_a_grant_fails_the_test() {
     let rows = run(r#"test "caught":
@@ -307,7 +495,7 @@ fn no_request_reaches_a_granted_listener() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let port = listener.local_addr().unwrap().port();
-    for host in ["127.0.0.1", "localhost"] {
+    for host in ["127.0.0.1", "localhost", "speaker.local"] {
         let url = format!("http://{host}:{port}/");
         let grants = format!(
             "net.fetch http://{host}:{port}\nnet.fetch local-network development\n\
@@ -329,6 +517,27 @@ fn no_request_reaches_a_granted_listener() {
     }
     let reached = listener.accept().map(drop).map_err(|e| e.kind());
     assert_eq!(reached, Err(std::io::ErrorKind::WouldBlock));
+}
+
+#[test]
+fn a_file_upload_says_where_it_can_be_tested() {
+    let upload =
+        r#"return "" + fetch(url, { method: "PUT", exactBodyFrom: "app:/tmp/a" }).status;"#;
+    let script = SCRIPT.replace("return await fetch(url);", upload);
+    let grants = "net.fetch https://api.example.test\nfs.read app:/tmp";
+    let test = r#"test "upload":
+  answer fetch "https://api.example.test/" with 200 "ok"
+  tap "text"
+  expect no requests
+  expect no failures
+"#;
+    let rows = reported(APP, &script, grants, test);
+    let failed = rows[0].2.join("\n");
+    assert!(
+        failed.contains("only a file that a `pick` step chose"),
+        "{failed}"
+    );
+    assert!(!failed.contains("expect no requests"), "{failed}");
 }
 
 #[test]

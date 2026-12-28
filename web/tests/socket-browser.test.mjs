@@ -17,17 +17,18 @@ async function until(predicate,description){
 
 const protocol='graphql-transport-ws';
 const protocolHeader=`  header "Sec-WebSocket-Protocol" "${protocol}"\n`;
+const barrier=`source barrier() -> bool:
+  origin serving
+  url "/barrier"
+  method "POST"
+`;
 const socketApp = (origin, header='') => `type Book = { price: number }
 source book() -> Book:
   url "${origin}/ws"
 ${header}source subscribe(method: string, params: string[]) -> bool:
   socket book
   body json
-source barrier() -> bool:
-  origin serving
-  url "/barrier"
-  method "POST"
-component App:
+${barrier}component App:
   state rejected = ""
   mutation joined as shape bool queue
     on failed(e):
@@ -106,9 +107,16 @@ test('WebSocket admission checks the origin, request headers and owner',()=>{
       expect(bad.exitCode).toBe(1);
       expect(bad.stdout.toString()).toContain(why);
     }
-    for(const host of ['windows','ios','macos','android','linux']){
-      expect(check(socketApp(origin),undefined,host).stdout.toString()).toContain('WebSocket');
+    // The browser uses its own server to hold a send behind a pending request.
+    const native=socketApp(origin).replace(barrier,'')
+      .replace('    send joined = barrier()\n','');
+    for(const host of ['windows','linux']){
+      const desktop=check(native,undefined,host);
+      expect(desktop.exitCode,desktop.stdout.toString()).toBe(0);
     }
+    const android=check(native,undefined,'android');
+    expect(android.exitCode).toBe(1);
+    expect(android.stdout.toString()).toContain('WebSocket');
   }finally{rmSync(root,{recursive:true,force:true});}
 },30000);
 

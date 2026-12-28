@@ -803,3 +803,59 @@ fn refused_start(session: &Path, started: Result<Started, String>) -> String {
         Ok(Started::Attached) => panic!("a fresh directory attached to a session"),
     }
 }
+
+/// A host's own module answers every call of the app, those of a package too.
+#[test]
+fn a_host_module_answers_a_package_call_from_contract() {
+    let scratch = Scratch::new("module-package-call");
+    let source = r#"use ask from "local/desk"
+component Notes:
+  resource title = heading() as shape string else empty()
+  mutation label as shape string
+  action find:
+    send label = ask()
+  view:
+    column:
+      text title testId="title"
+      button "Ask" press=find testId="ask"
+      text (match label { case some(l) => l, case none => "" }) testId="asked"
+"#;
+    let app = fixture(&scratch.0, source);
+    fs::create_dir_all(app.join("modules/desk")).unwrap();
+    let module = "module:\n  async ask() -> string\n";
+    fs::write(app.join("modules/desk/module.contract"), module).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.origin.module","name":"Origin Module"},"packages":["local/desk"]}"#,
+    )
+    .unwrap();
+    let session = scratch.0.join("session");
+    let Started::New(handle) =
+        CarrierChannel::start_app_with(&session, &app, Hosts::default(), |_, _, hear| {
+            Ok(move |asked: Asked| {
+                let text = format!("the answer to {}", asked.source);
+                hear(Heard::Answered(Carried {
+                    key: asked.key,
+                    reply: Reply::Called(Ok(Value::str(&text).to_bytes())),
+                }));
+            })
+        })
+        .unwrap()
+    else {
+        panic!("a new session");
+    };
+    let mut client = Client::connect(&session).unwrap();
+    client.open("/").unwrap();
+    shows(&client, "title", "the answer to heading");
+    let find = Question::Find {
+        test_id: "ask".into(),
+    };
+    let answer = client.call(Op::Sync(find)).unwrap();
+    let Answer::Answered(Answered::Node(Some(node))) = answer else {
+        panic!("ask button: {answer:?}");
+    };
+    client.call(Op::Input(Event::Press { node })).unwrap();
+    shows(&client, "asked", "the answer to ask");
+    exact_session::close(&session).unwrap();
+    handle.join();
+}

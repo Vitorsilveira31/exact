@@ -20,9 +20,17 @@ class Looper {
 
 /** The test's thread is the main thread, so only delayed work waits. */
 class Handler(looper: Looper) {
-    companion object { val timers = mutableListOf<Pair<Handler, Runnable>>() }
+    companion object {
+        val timers = mutableListOf<Pair<Handler, Runnable>>()
+        /** What the main thread finishes before it takes posted work. */
+        var turn = {}
+    }
 
-    fun post(task: Runnable): Boolean { task.run(); return true }
+    fun post(task: Runnable): Boolean {
+        turn().also { turn = {} }
+        task.run()
+        return true
+    }
     fun postDelayed(task: Runnable, delay: Long): Boolean {
         check(delay in 1..30_000)
         return timers.add(this to task)

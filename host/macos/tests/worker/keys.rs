@@ -30,7 +30,12 @@ fn keyboard_navigation_is_opt_in_for_a_page_with_one_listener() {
 #[test]
 fn stopping_a_key_is_local_to_apple_keyboard_dispatch() {
     let config = MacosAppConfig::defaults_for("Keys");
-    for (event, allowed) in [("keydown", true), ("keycapture", true), ("press", false)] {
+    for (event, allowed) in [
+        ("keydown", true),
+        ("keyup", true),
+        ("keycapture", true),
+        ("press", false),
+    ] {
         let arg = if allowed { "(k: string)" } else { "" };
         let plan = contract::compile(&format!(
             "component App:\n  action stop{arg}:\n    stopPropagation()\n  view:\n    button \"Run\" {event}=stop\n"
@@ -72,6 +77,26 @@ fn mac_capture_links_for_a_panel_without_field_keydown() {
 }
 
 #[test]
+fn key_releases_link_only_for_a_keyup_action() {
+    let config = MacosAppConfig::defaults_for("Peek");
+    for (listener, expected) in [("keydown", false), ("keyup", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state log = \"\"\n  action hear(k: string):\n    log = k\n  view:\n    column {listener}=hear:\n      text log\n"
+        )).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        assert!(selected.field_keys && selected.captured.is_some_and(|c| c.shown));
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("final class MacHeldKeys"), expected);
+        assert_eq!(swift.contains(".rightMouseDown, .keyUp"), expected);
+        assert!(
+            swift.contains(", .flagsChanged]"),
+            "{listener} hears a modifier key"
+        );
+        exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
+    }
+}
+
+#[test]
 fn focus_observers_receive_captured_input_without_keyboard_handlers() {
     let config = MacosAppConfig::defaults_for("Form");
     for listener in ["focusin", "focusout"] {
@@ -89,6 +114,8 @@ fn focus_observers_receive_captured_input_without_keyboard_handlers() {
         let selected = select_for_plan(&plan, &config, true);
         assert!(selected.field_keys && selected.captured.is_some_and(|c| c.shown));
         assert!(!selected.editor_keys && !selected.key_capture);
+        let (_, swift) = emit_links(&selected);
+        assert!(!swift.contains(".flagsChanged"), "{listener} hears no key");
         exact_core_link::emit_appkit(&plan, false, false, true, selected.scene_admission).unwrap();
     }
 }
@@ -164,7 +191,6 @@ fn caret_paint_links_only_for_mac_fields_with_a_scope() {
         );
         if expected {
             assert!(selected.scene_admission);
-            assert!(exact_core_link::admit_ios(&plan, false).is_err());
         }
     }
 }

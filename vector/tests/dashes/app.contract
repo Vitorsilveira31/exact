@@ -1,0 +1,45 @@
+// Nine strokes draw themselves. The last column has a ring with a bound width, a circle with a
+// bound radius, a filled box and two lines whose dashes march in user units.
+component App:
+  state progress = 0
+  state line = "M0 0H10"
+  state curve = "M0 0H10"
+  state parts = "M0 0H10"
+  state radius = 3
+  state weight = 10
+  action draw:
+    line = "M12 12L48 48"
+    curve = "M12 14C12 60 48 60 48 14"
+    parts = "M12 14H50M12 44H32"
+    radius = 18
+    progress = 0.5
+  action more:
+    progress = progress + 0.25
+  action clear:
+    progress = 0
+  view:
+    column:
+      svg width=240 height=180 viewBox="0 0 240 180" fill="none" stroke="#000000" stroke-width=10 testId="drawing":
+        g stroke-linecap="butt":
+          path d=line pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+          path d=curve transform="translate(0 60)" pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+          path d=parts transform="translate(0 120)" pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+        g stroke-linecap="round" transform="translate(60 0)":
+          path d=line pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+          path d=curve transform="translate(0 60)" pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+          path d=parts transform="translate(0 120)" pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+        g stroke-linecap="square" transform="translate(120 0)":
+          path d=line pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+          path d=curve transform="translate(0 60)" pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+          path d=parts transform="translate(0 120)" pathLength=1 stroke-dasharray="1" stroke-dashoffset=(1 - progress)
+        g transform="translate(180 0)":
+          circle cx=30 cy=30 r=18 stroke-width=weight pathLength=100 stroke-dasharray=100 stroke-dashoffset=(100 - 100 * progress)
+          circle cx=30 cy=90 r=radius pathLength=1 stroke-dasharray="0.35 0.15" stroke-dashoffset=-0.1
+          rect x=8 y=119 width=44 height=14 fill="#000000" stroke-width=2 stroke-dasharray=4
+          path d=`M8 ${radius + 126}H52M8 164H52` stroke-dasharray="9 5" stroke-dashoffset=(-12 * progress)
+      button testId="draw" press=draw:
+        text "Draw"
+      button testId="more" press=more:
+        text "More"
+      button testId="clear" press=clear:
+        text "Clear"

@@ -1,0 +1,6 @@
+{"type":"FeatureCollection","features":[
+{"type": "Feature", "id": "ferry", "geometry": {"type": "Point", "coordinates": [-122.394, 37.795]}, "properties": {"kind": "cafe", "name": "Ferry Café"}},
+{"type": "Feature", "id": "pier", "geometry": {"type": "Point", "coordinates": [-122.3941, 37.7951]}, "properties": {"kind": "bar", "name": "Pier Bar"}},
+{"type": "Feature", "id": "park", "geometry": {"type": "Point", "coordinates": [-122.45, 37.77]}, "properties": {"kind": "cafe", "name": "Park Café"}},
+{"type": "Feature", "id": 7, "geometry": {"type": "Point", "coordinates": [-122.42, 37.78]}, "properties": {"kind": "bar", "name": "Seven"}}
+]}

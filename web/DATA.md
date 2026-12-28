@@ -8,6 +8,7 @@ Author app logic on the `Contract -> .ts -> Rust` ladder:
 
 - **Declared HTTP reads and mutations:** write `source` blocks (`url`, `method`, `body json`, `header`) in Contract and call them from `resource` and `mutation` (`send`).
 - **Reads that stay up to date:** add `live` to a `source` to [show other people's changes](../docs/site/pages/contract.md#keep-a-resource-up-to-date). A page asks from the browser, so a source on another origin needs CORS as any read does. A hidden tab stops asking and asks at once when it returns.
+- **Pictures that need a header:** declare a source that [answers an `Image`](../docs/site/pages/contract.md#show-a-picture-that-needs-a-header). The page fetches it and gives `image` a `blob:` address, which it revokes when the resource lets go. If `host.web.csp` names `img-src`, the build adds `blob:` to it for such an app only.
 - **Requests that never end:** a browser sets no limit on a request. Add [`timeout`](../docs/site/pages/contract.md#limit-how-long-a-request-may-take) to a `source` or an `api`.
 - **Durable local rows** on hosts with an origin collection port use Contract `collection` and `write`. For static publication, see [Offline data on the web](#offline-data-on-the-web).
 - **TypeScript (`app.ts`)** exports one named function per Contract source. Declare [clock and UUID grants](../docs/site/pages/typescript.md#what-a-function-can-use) in the entry module to use those operations in a function. Share helpers with named relative imports such as `import { label } from "./effects/label"`, which the web resolves to `effects/label.ts` or else `effects/label/index.ts`. Static web checks every imported `.ts` file inside the app, up to 256 KiB per file, and publishes the group as browser ES modules. A relative file reached only through type imports, such as `import type { Name } from "./types"` or `import("./types").Name`, joins the signature check and is not published. Use declared Contract sources for HTTP mutations and authenticated requests. A keyed resource can call the same export for each item. For example, `resource answers = read(id) for id in ids as shape string` calls `read(id)` and returns answers in the order of `ids`.
@@ -35,7 +36,7 @@ Until the session check commits, Exact holds declared HTTP and app source reads 
 
 An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools). Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
 
-The web publisher refuses app-owned views, game surfaces and package providers alongside account operations. Their instances can outlive a login. This includes local package imports in `app.ts`, standard package operations and the clipboard adapter for `copyText`. Use built-in elements and declared HTTP or app sources on these pages.
+An account page can import `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard) in Contract or in a default `app.ts` source. The web publisher refuses other package operations, local package imports in `app.ts`, app-owned views and game surfaces because their state and callbacks can outlive a login. Use built-in elements and declared HTTP or app sources on these pages.
 
 On every standalone account page, persisted root state belongs to the signed-in subject for the app and issuer. This applies with or without TypeScript, including window settings. While signed out, changes stay in memory.
 
@@ -61,15 +62,15 @@ Use `on failed(e)` to act once per accepted failure. The handler gets that send'
 
 When a resource's or mutation's TypeScript export throws or rejects, the `code` of its `Failure` is the error's `code` data property, such as `"E_CONFLICT"`, if that is a string of 1 to 64 printable ASCII characters without spaces. Otherwise the code is `"error"`. Read it with `match failure(saved) { case some(x) => x.code, case none => "" }`.
 
-On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the field named by `refusal` on the source or its `api`. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
+On an HTTP status outside 200–299, Exact checks the JSON object's own top-level `reason` first, then the member that `refusal` names on the source or its `api`, or the nested one at its JSON Pointer. The first nonempty string supplies both `Failure.code` and `Failure.reason`. For example, with `refusal "error"`, a 409 with `{"error":"duplicate_post"}` gives `"duplicate_post"` for both. If neither field qualifies, `code` is `"error"` and `reason` is `""`. Only successful replies use `pointer`.
 
 Move each authenticated write from the old `answer` dispatcher to a declared HTTP source. The source owns the method, URL, headers and body. The action sends the mutation and its `refreshes` clause names the reads to reload. Express an optimistic local change on the web as a Contract state write and handle the mutation's pending and failure states in the UI.
 
 A keyed read can use a declared HTTP source or a pure TypeScript export. Members retain their identity across reordering. Removing a key releases that member, and a late answer cannot replace a value after the key returns. File access and native operations need their own host capabilities.
 
-On a page without account operations, a web action can keep `copyText(value)` when `app.json` declares the `clipboard.write` grant.
+To copy plain text from a button press, call `copyText(value)` and declare the `clipboard.write` grant in `app.json`. On account pages the same grant also allows `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard). In Contract, `writeText` has no reply. Send `writeHtml` to a string mutation to check whether the browser allowed the copy. When the login changes, Exact drops queued writes and ignores late answers. It cannot undo a write already handed to the browser.
 
-Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs, file shares, and completion handlers for `openURL`.
+Use `openURL(url)` to open a new tab or `share(title=, text=, url=)` to ask the browser to share a link. Both need an active user gesture. URLs must use HTTP or HTTPS, or start with a single `/`. The web host rejects credentials in URLs and completion handlers for `openURL`.
 
 ### Trusted browser sources
 
@@ -99,11 +100,17 @@ Use one filename directly under `fs.directories.data` or `fs.directories.cache`.
 
 `writeFile` and `atomicWriteFile` replace one file. `appendFile` creates it if absent and serializes concurrent appends. Each accepts an `ArrayBuffer` or `Uint8Array` and resolves after its transaction commits. Keep queues bounded because appending copies the current file. Handle quota and permission failures before reporting success. Browser storage can be cleared or evicted. Keep credentials out of them.
 
-To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles` and `saveFile` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
+To supply a separate web implementation, export `implementation()` from `modules/web/index.mjs` and return an object with a method for each app source. The presence of `modules/web` disables the `app.ts` bundle. An `index.js` page module alone cannot provide app sources. Return any `pickFiles`, `saveFile` and `shareFiles` handlers on the same object as the source methods. To use the TypeScript bundle instead, move `modules/web` outside the app and export the handlers and sources by name from `app.ts`.
 
-To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
+To receive each choice, bind `change=receive` to an `input type="file"` and declare `action receive(files: Picked[])`. The browser passes the chosen files to `pickFiles` as an array of `File` objects. Return one picked record per file in order, or a promise of them. The picker clears after each choice so a person can choose the same file twice. The browser then says that no file is chosen. Show the file name in the app.
 
-For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The browser passes the dropped files to `pickFiles` as an array of `File` objects. Return one picked record per file in order. The action receives each record’s `path` in `e.files`. If the action takes no event, it needs no picker. Text drops keep their browser behavior.
+For a folder, add `webkitdirectory=true` to the input. `pickFiles` receives every file that `accept` takes, in the order of their paths. Return `relativePath: file.webkitRelativePath` in each record. The property is empty for a file that was not chosen with a folder. When more than 10,000 files match, `pickFiles` is not called and the input's `error` action receives `"too-many-files"`.
+
+For a file drop, bind `drop=receive` to the target and declare `action receive(e: DragEvent)`. The dropped files go to `pickFiles` as chosen files do. The action receives the returned records in `e.files`. If the action takes no event, or `dropAccept` names only `text/plain` or `text/uri-list`, it needs no picker.
+
+For pasted files and pictures, bind `paste=pasted` to a `textarea`, a text `input` or an element with `tabindex`, and declare `action pasted(e: ClipboardEvent)`. The files go to `pickFiles` as dropped files do, and their `Picked` records arrive in `e.files`. Use `e.files.map(f => f.path)` for just the paths. An action that reads only `e.text` or `e.html` needs no picker.
+
+While the promise from `pickFiles` is pending, the action has not run. It never runs if its element leaves the page or the login changes first.
 
 To preview a picked file, return `URL.createObjectURL(file)` as its `path` and bind that value to an `image`, `video` or `audio` source. For streaming playback, the module can return `URL.createObjectURL(mediaSource)` for a `video` or `audio` element. Call `URL.revokeObjectURL(url)` when the app no longer needs the URL. Links and literal sources in Contract refuse `blob:` URLs.
 
@@ -113,7 +120,89 @@ Methods take positional arguments and may return promises. Contract checks the r
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
 
+### Read how a share ended
+
+Send `share` to a mutation of a string when the app has something to do afterwards. It takes the same arguments as the command, by name.
+
+```contract
+type Page = { canShare: bool }
+component App:
+  state link = "https://example.com/word"
+  resource page = exactPage() as shape Page
+  mutation outcome as shape string
+  action send:
+    send outcome = share(title="Word of the day", url=link)
+  view:
+    column:
+      if page.canShare:
+        button "Share" press=send disabled=pending(outcome)
+      if failed(outcome):
+        text "The link was not shared."
+      elif (outcome ?? "") == "cancelled":
+        text "You closed the share sheet."
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `"handoff"` | The browser gave the data to an app that the person picked. It does not say whether that app sent it. |
+| `"cancelled"` | The browser said that the person closed the sheet. |
+| `failed(outcome)` | The browser has no share sheet, refused the address or the data, or did not say why the share ended. A share sent outside a press fails too. |
+
+A browser reports a closed sheet and some of its own failures as the same [`AbortError`](https://www.w3.org/TR/web-share/#share-method). Exact answers `"cancelled"` only when the error's message says that the share was cancelled, so a browser that words it otherwise gives a failure. Firefox can translate that message, and a closed sheet then counts as a failure. The web never answers `"completed"`, which is for a host that knows the share was finished.
+
+Keep `disabled=pending(outcome)` on the button: a second share fails while a sheet is open, and the mutation then follows the second. In a test, `answer call "share" with "cancelled"` stands for the person, and `fail call "share" as unavailable` for a browser that refuses. On iOS and macOS the activity or service can report `"completed"` or `"cancelled"`. Android, Linux and Windows refuse a share sent to a mutation.
+
+### Share a file
+
+Export `shareFiles(paths)` from `app.ts` to answer `share(files=[path])`. Return a `File` for each path, in order. The receiver sees the `name` of the `File`. The other fields of `share` go with the files.
+
+```contract
+type Page = { canShareFiles: bool }
+component App:
+  resource page = exactPage() as shape Page
+  resource report = openReport("7") as shape string
+  action send:
+    if page.canShareFiles:
+      share(title="Report", files=[report])
+    else:
+      saveFile("report", report, "Report.pdf")
+  view:
+    column:
+      if current(report):
+        button (page.canShareFiles ? "Share" : "Download") press=send
+```
+
+```ts
+const held = new Map<string, File>()
+
+export async function openReport(id: string) {
+  const reply = await fetch(`/reports/${id}.pdf`)
+  if (!reply.ok) throw Error(`Report ${id}: ${reply.status}`)
+  const path = `app:/data/${id}`
+  held.set(path, new File([await reply.blob()], "Report.pdf", { type: "application/pdf" }))
+  return path
+}
+
+export function shareFiles(paths: string[]) {
+  return paths.map(path => held.get(path))
+}
+
+export function saveFile(path: string, name: string) {
+  const link = document.createElement("a")
+  link.href = URL.createObjectURL(held.get(path)!)
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
+}
+```
+
+A browser opens its share sheet only [shortly after a press](https://developer.mozilla.org/en-US/docs/Web/API/Navigator/share). Read the bytes first, as `openReport` does, and show the button once they are ready. `shareFiles` can also return a promise. If it takes too long, the browser refuses the share.
+
+`canShareFiles` is true where the browser shares a text file. It can still refuse another type or a large file. When it does, nothing opens and the console says why.
+
 ### Offline data on the web
+
+This section covers the app's data. The site itself opens without a connection with [`"host": {"web": {"offline": true}}`](REFERENCE.md#open-without-a-connection) in `app.json`.
 
 Run `exact check web app.contract --json` in the app directory before porting a collection. The unqualified check accepts both Notes declarations. Host admission depends on where the rows live.
 
@@ -122,8 +211,9 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 | Static web | Refused | Refused |
 | Android | Refused | Refused |
 | iOS | Qualification build only | Admitted by the account build |
-| macOS | Admitted by the native host | Refused |
+| macOS | Admitted by the native host | Admitted by the account build (unverified for distribution) |
 | Linux | Admitted by the native host | Admitted by the account build |
+| Windows | Refused | Refused |
 
 A static web build cannot open a collection. Both `exact check web` and `exact --static-web build` report `web.input-invalid` at the collection's declaration, and the build publishes no site.
 
@@ -131,7 +221,7 @@ For a small preference or draft, declare a root slot such as `state draft = "" p
 
 List a state in `web_settings.slots` to import a value from an older key, share it with another app on the origin or start it again with a new `version`. To keep a choice in the current tab across reloads, use `"draft": {"scope": "window"}`. This reads and writes sessionStorage. Listing a state gives it a new key, so its earlier value stays behind. Each listed value must fit in 16 KiB of UTF-8 JSON. Both forms support scalars, optional scalars and scalar lists.
 
-Open tabs that share a localStorage key pick up each other's changes without reloading. Removing the key or clearing localStorage restores the declared default in the other tabs. Invalid values leave the current setting alone. A page saves only values that differ from what it loaded, last saved or received from another tab. When a value is over its limit or the browser refuses it, the last saved value stays and a console warning names the key. The page retries a failed save on its next accepted turn.
+Open tabs that share a localStorage key pick up each other's changes without reloading. Removing the key or clearing localStorage restores the default each other tab evaluated when it opened. `forget draft` in an action removes the key and evaluates the default again in this tab. If the slot has `from` entries, the page then also keeps an empty value under its key with `:import` added, so that the next start does not import the older value again. Invalid values leave the current setting alone. A page saves only values that differ from what it loaded, last saved or received from another tab. When a value is over its limit or the browser refuses it, the last saved value stays and a console warning names the key. The page retries a failed save on its next accepted turn. If the browser refuses to remove a key during `forget`, the page tries to save the declared default over the old value on the next accepted turn.
 
 ```json
 {
@@ -149,7 +239,7 @@ Open tabs that share a localStorage key pick up each other's changes without rel
 
 For an offline web editor without account operations, store rows in IndexedDB from an app-owned view. Declare the view tag (for example, `"modules": ["diary-editor"]`) in `app.json` and mount `diary-editor` in Contract. Implement the view in `modules/web/index.js` and keep shared calculations in pure TypeScript. The module exports `abi = 1` and the functions `create`, `setProps` and `destroy`.
 
-Open a database with a stable app-specific name and create an object store with `keyPath: "id"` during its version upgrade. Read an entry with `get(id)`. Save an insert or edit with `put(record)` in a `readwrite` transaction, keeping the same ID on edits. Report success when the transaction completes, surface open or transaction failures to the editor, and close the database when the view is destroyed. The same browser profile and serving origin can reopen those rows after publication. The view owns schema upgrades. If it syncs edits, store each pending edit with its retry ID and reuse that ID on retry. Local writes work offline once the page has loaded. An offline launch also needs a cached page and assets.
+Open a database with a stable app-specific name and create an object store with `keyPath: "id"` during its version upgrade. Read an entry with `get(id)`. Save an insert or edit with `put(record)` in a `readwrite` transaction, keeping the same ID on edits. Report success when the transaction completes, surface open or transaction failures to the editor, and close the database when the view is destroyed. The same browser profile and serving origin can reopen those rows after publication. The view owns schema upgrades. If it syncs edits, store each pending edit with its retry ID and reuse that ID on retry. Local writes work offline once the page has loaded. For a launch without a connection, also [store the site](REFERENCE.md#open-without-a-connection).
 
 ### Reads and saves in a routed form
 
@@ -176,7 +266,9 @@ For an editor buffer, `exact check --strict --stdin` checks preview admission ag
 
 For a feed that needs a subscription on open, [declare a WebSocket source](../contract/reference/docs/recipes/socket-ticket.md) and send a JSON message from the opening action.
 
-The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. This standalone web beta needs an unkeyed resource without arguments, a pointer, an Accept override or `keep`. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
+The web, iOS, macOS, Android, Linux and Windows read server-sent events, [NDJSON](#read-a-json-value-from-each-line) and WebSocket streams. An app with a stream needs its own [Linux presenters](../docs/site/pages/platforms/linux.md#install-the-tools) or [Windows program](../docs/site/pages/platforms/windows.md#install-the-tools).
+
+The [reply viewer](tests/fixtures/live-replies/app.contract) follows a same-origin GET. In an iOS or macOS app, use a full URL and a standalone build. In an Android app, use a full URL and build on macOS or Linux. In a Linux or Windows app, use a full `https:` URL, or `http://127.0.0.1` with a port for a server on the same computer. `exact check` refuses a stream with `origin serving` for all of these apps. If only the web page of an iOS, macOS or Android app follows the stream, keep the path and gate the resource with `when page.platform == "web"`. In [app.json](tests/fixtures/live-replies/app.json), `event_streams.event.on_event` names the root action that runs once per decoded event. Set `idle_ms` to the longest expected gap between bytes. Send a comment heartbeat to keep an otherwise quiet connection open. Read the stream in a root resource of a standalone page without routes. The source is a GET without a body. It sets an `Accept` header only to read NDJSON. Optional `on_open` and `on_end` callbacks take no arguments. Callbacks cannot refresh resources. To fetch paginated history alongside a stream, declare a separate resource with `pages`.
 
 For the example, send HTTP 200 with Content-Type `text/event-stream`. End each record with a blank line.
 
@@ -187,7 +279,143 @@ data: {"snapshot":false,"text":"**Tests passed**"}
 
 ```
 
-A malformed event stops this reader. Earlier commits remain visible. Refresh explicitly to reconnect. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee. Other targets refuse the stream declaration. Use the static web build to check this entry.
+To follow what a person has open, pass it to the source. Here `event_streams.event.on_event` names `record`.
+
+```contract
+type Event = { text: string }
+source room(id: string, token: string) -> Event:
+  origin serving
+  url "/rooms/{id}/events"
+  header "X-Token" "{token}"
+component Chat:
+  state id = "general"
+  state token = "example"
+  state open = true
+  state log: string[] = []
+  resource event = room(id) with token when open as shape Event?
+  action record:
+    log = log.slice(max(0, log.length - 49)).concat([match event { case some(e) => e.text, case none => "" }])
+  action choose(next: string):
+    id = next
+    log = []
+  view:
+    column:
+      button "Random" press=choose("random")
+      text (pending(event) ? "Waiting" : log.join(", "))
+```
+
+When `id` changes, Exact closes the first connection and opens the next one. The first room delivers no more events and does not run `on_end`. `event` returns to `none`, and `pending(event)` is true until the first event of the new room. A resource that reads `Event` instead of `Event?` returns to its `else` value. An ordinary resource cannot share the source of a stream that reads `Event?`, so declare a second source for it. A change to a value after `with`, such as a new token, also opens a new connection but keeps the last event on screen. State such as `log` belongs to your app, so clear it when the room changes.
+
+If each event wraps the value, name its place with `pointer "/data/message"` in the source. An event without that place stops the reader.
+
+A stream takes no `keep`, because an old event would look live. It takes no `pages`, because a page has one reply. It takes no `for`, because a browser allows six connections to a host over HTTP/1.1 and each row would hold one. Ask your server for one stream that carries every row.
+
+To open a dropped connection again, set `reconnect` in `app.json`:
+
+```json
+{"event_streams": {"event": {"on_event": "record", "on_open": "opened", "reconnect": true}}}
+```
+
+Exact waits 1, 2, 4, 8, 16 and then 30 seconds between attempts. An event, or a connection that lasted 30 seconds, starts the delay at 1 second again. While Exact waits and connects, `event` keeps its last value and `pending(event)` is true, so a page can show “Reconnecting”. Each new connection runs `on_open`. `refresh event` connects at once.
+
+A connection counts as dropped when the network fails, `idle_ms` passes in silence, the server closes it for any reason, or the server answers with status 429 or 5xx. To stop a stream that has finished, close its gate from `on_event`. A malformed event, another status or a wrong content type ends the stream, because a new connection would not repair it. Only then does `on_end` run.
+
+Without `reconnect`, a stream that ends stays closed. For another schedule, set a state in `on_end` and wait in a [task](../docs/site/pages/contract.md):
+
+```contract
+  action record:
+    tries = 0
+  action closed:
+    down = true
+  action again:
+    tries = tries + 1
+    down = false
+    refresh event
+  task retry when down key=tries:
+    after(min(30000, 1000 * pow(2, tries)), again)
+```
+
+An `on_end` action that changes an argument opens the next connection at once, so do not count tries in an argument.
+
+A malformed event stops this reader. Earlier commits remain visible. Refresh the resource to open the stream again. Use a new snapshot or a separate history request to recover a gap. The example preserves order within one connection. It offers no replay guarantee.
+
+On iOS and Android, the system can suspend an app in the background and close its connections. If the app returns after `idle_ms`, the stream has ended with `failure(event).code` equal to `timeout`, or `reconnect` opens the next connection.
+
+On Android, when the app returns to the foreground or the default network becomes available, Exact starts a pending retry immediately. The time to connect still depends on the network and server. If the attempt fails, the next delay follows the same growing schedule.
+
+On iOS and macOS, an app with [an account partition](../docs/site/pages/sign-in.md#keep-records-per-account) can use the same source headers for server-sent events, NDJSON and a WebSocket handshake as for a fetch. For example, if `auth.secret` is `auth.access_token`, declare the header on the source and gate the resource on the account.
+
+```contract
+source updates() -> string:
+  url "https://api.example.org/updates"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+```
+
+Inside the component, use `resource event = updates() when account.state == "signed-in" as shape string else empty()`. Name `event` in `event_streams`. Each connection waits for a confirmed login. If a fetch refreshes the token during a reconnect delay, the next connection uses the new token. A stream cannot refresh an expired token itself. Signing out closes the connection and discards any queued messages from that login.
+
+For a credential scoped to an HTTP origin, `wss` uses the grant for `https` and `ws` uses the grant for `http` at the same host and port. The socket still needs its own `net.websocket` grant.
+
+On Linux and Windows, a stream follows no redirect and sends no cookies. Its source can set literal headers and headers from arguments, but no `{secret:NAME}` except in a Linux app with an account. A Linux app with a stream cannot also have sample rows, a collection without an account, Rust packages or queries, live activities, build facts, signed updates, server regions or a game. A Windows app with a stream cannot have sample rows.
+
+In a Linux app whose collection has an [account partition](../docs/site/pages/sign-in.md#keep-records-per-account), use server-sent events or NDJSON over HTTP. Linux account apps cannot open WebSocket streams. An HTTP stream can send the sign-in credential that `auth.secret` names, as in `header "Authorization" "Bearer {secret:auth.access_token}"`. The URL of such a stream must be at `auth.issuer`. Open it with `when account.state == "signed-in"`. When the person signs out or another account signs in, the connection closes, and the next account opens its own. A stream does not refresh an expired credential by itself. It opens again with the new one after another request has refreshed it, if `reconnect` is on.
+
+### Read a JSON value from each line
+
+Some servers answer with one JSON value on each line, as [NDJSON](https://github.com/ndjson/ndjson-spec), in place of server-sent events. Name that format in the source, and declare the resource in `event_streams` as before:
+
+```contract
+type Part = { type: string, text: string? }
+type Line = { n: number?, ev: Part?, end: string? }
+source events(run: string, from: number, token: string) -> Line:
+  url "https://api.example.com/runs/{run}/events?from={from}"
+  header "Authorization" "Bearer {token}"
+  header "Accept" "application/x-ndjson"
+component App:
+  state run = "a"
+  state token = "example"
+  state from = 1
+  state next = 1
+  state open = true
+  state down = false
+  state tries = 0
+  state reply = ""
+  resource line = events(run) with from, token when open && !down as shape Line?
+  action record:
+    tries = 0
+    match line:
+      case some(l):
+        reply = reply + (match l.ev { case some(e) => e.text ?? "", case none => "" })
+        next = match l.n { case some(n) => n + 1, case none => next }
+        open = l.end == none
+      case none:
+        reply = ""
+  action closed:
+    down = true
+  action again:
+    tries = tries + 1
+    from = next
+    down = false
+  task retry when down key=tries:
+    after(min(30000, 1000 * pow(2, tries)), again)
+  action stop:
+    open = false
+  view:
+    column:
+      text reply
+      button "Stop" press=stop
+```
+
+```json
+{"event_streams": {"line": {"on_event": "record", "on_end": "closed"}}}
+```
+
+`record` runs once for each line, in order, also when one read brings several. The server must send HTTP 200 with `Content-Type: application/x-ndjson`, because iOS and macOS can hold back an answer of another type until the connection closes. End each line with LF or CRLF, and keep it within 64 KiB. Send an empty line to keep a quiet connection open.
+
+In this example, each line has a number and the server can start from any of them. When a connection drops, `closed` closes the gate, and `again` opens the next connection after the last line that arrived. A line that the connection cut in half fails the stream, so the next connection asks for it again. `reconnect` repeats the same request instead, with the old `from`, so with it the app would have to skip the lines that it has.
+
+`stop`, a change to `run` and leaving the page close the connection.
+
+The example takes a token argument. Keep real tokens out of published source. In an iOS or macOS account app, use the secret header shown above.
 
 ## Preview a selected Markdown document
 
@@ -203,7 +431,7 @@ for entry in reply.entries key=entry.id:
       text entry.text
 ```
 
-Use a stable row field as the key. The reader formats only the selected text, so a user message like `**hello**` stays literal. Moving a reply preserves its formatting without parsing it again.
+Use a stable row field as the key. The reader formats only the selected text, so a user message like `**hello**` stays literal. Moving a reply preserves its formatting without parsing it again. Headings, lists and quotations are the same elements as in [fixed Markdown](ELEMENTS-AND-STYLES.md), so list items hang and nest while a reply arrives.
 
 A row can use a `column` or `row` with numeric `gap` and `padding`. Keep a single Markdown binding across all branches. Beside it or in either arm of a row condition, you can show plain text from a literal or row field, offer a button or list files. For example, a change card can use these children in the `else` arm when the app tracks a selected ID and each entry carries a list of files.
 
@@ -215,9 +443,9 @@ for file in entry.files key=file.name:
 
 A button takes one row field as its action argument. Its label, `aria-expanded` and `disabled` can read state. Read a nested list directly from the row and key it by a field of its own items. Each item can show plain text from literals or its own fields. Keep handlers off the Markdown text and leave the outer list unfiltered and unwindowed. A precomputed row still requires a single unconditional Markdown text with constant properties.
 
-A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. Keep event streams in a standalone entry. Snapshots, fragments and static page enumeration still exclude the live reader.
+A client-routed page can read a transcript from a serving source, even with no buttons or editor. Use a resource gate to wait for startup. An event stream needs an app without routes, or one whose pages are [documents of their own](AUTHORING.md#when-a-page-ships-script). There, each page that shows what the stream changes opens its own connection. Snapshots and fragments exclude both the live reader and event streams.
 
-The publisher includes the shared Rust reader only for a changing binding. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. Links, images and values above 16 KiB or 512 pieces also stay literal. Use typed runs for feeds.
+The publisher includes the shared Rust reader only for a changing binding. In a release of an app with routes and without `client_shell`, the pages load it from one file, `/assets/reader.<hash>.wasm`, so the browser fetches it once if the host lets it keep `/assets/`. A policy with `connect-src` or `default-src` must allow `'self'`. The bundled server uses the recorded script digests and `'wasm-unsafe-eval'` on this page. On an external host use its recorded `reader_policies` header. If the reader is unavailable the original text stays visible. The reader formats up to 16 KiB of UTF-8. In a longer text, the lines after the last one that fits show their source. A link or an image in the part that fits keeps the whole text literal. To format a text with links, set [`data-markdown-links="true"`](#edit-a-markdown-document) on it. Use typed runs for feeds.
 
 ### Quote across a Markdown preview
 
@@ -247,6 +475,30 @@ Use direct children in source order. Write Markdown paragraphs directly in the c
 
 Clearing a selection, changing the source, replacing literal text with formatted paragraphs or supplying mismatched pieces clears a previous quote once. A new selection made during the update stays active. With no previous quote, a click or a selection that cannot be mapped sends no action.
 
+## Open something from a label in a message
+
+A `text` with `markup="markdown"` draws a link of a declared kind as a label, and `atompress` receives its press. Use it for a person or a page that a message names and the app shows itself.
+
+```contract
+atom person link="ref:"
+
+component App:
+  state said = "Ask [Ann](ref:1) about [the plan](ref:2)."
+  state open = ""
+  action show(e: AtomEvent):
+    open = e.href
+  view:
+    column gap=8:
+      text said markup="markdown" atoms="person" atomFaces=[] atompress=show user-select="text"
+      text `Open: ${open}`
+```
+
+`e.kind` is the name of the declaration, `e.source` the Markdown of the label, and `e.start` and `e.end` its UTF-16 offsets in the text. Tab moves between the labels and Enter presses one. Space also presses a label whose role is `"button"`, the default. A press on a label does not reach a `press` around the text. A label with `role="none"` cannot be pressed. It is words of the text, so a press on it goes to what is around it.
+
+Without `atompress` the labels are words of the text. Pass `atomFaces` to change a label, its tooltip, its colors or the name that a screen reader reads. Give `color` and `backgroundColor` a color, a `light-dark()` pair or the name of a fixed theme color. `var()` and `currentColor` are left out. A label with `role="none"` reads as its text and does not use `ariaLabel`. The web does not draw a face's `icon`. The rest of the text stays Markdown, and one selection can run through labels and across messages. Copying writes what the label shows.
+
+If the text or its faces change in the page, set `"web_live_markdown": true` as for [any Markdown that changes](#preview-a-selected-markdown-document). Until the reader loads, the page shows the Markdown source. A text in a [preview column](#quote-across-a-markdown-preview) cannot have `atoms`.
+
 ## Edit plain text with mentions
 
 Declare a prefix and supply a face keyed by the full source token. A prefix token becomes a pill when it starts a word, ends in whitespace and has a matching face. The field keeps the original text, including any Markdown punctuation.
@@ -268,13 +520,15 @@ component Recipients:
 
 Here the first edit draws `@ada` as “Ada”. With `role="none"` the label reads inline. Pressing the pill selects its source. Copying that selection writes `@ada` as plain text. The field's `select` handler receives a `MarkdownSelection` with that source in `atom` and all formatting commands unavailable.
 
-For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. The web field draws text labels only.
+For a Markdown field, add `markup="markdown"`. This also allows link atoms. Both kinds of field use the styled editor automatically on the web. Keep the source, declarations and face keys within 128 KiB combined. If the editor cannot load, the field shows the source. Use `color` and `backgroundColor` on each face to style the label and pill. Both take the name of a fixed theme color, as in [read text](#open-something-from-a-label-in-a-message). The web field draws text labels only.
+
+To run an action when a person presses a pill, add `atompress=pressed` to the field, with `action pressed(e: AtomEvent)`. The press leaves the focus and the selection as they are. A pill with `role="none"` still selects its source. [Press a pill](../docs/site/pages/contract-grammar.md#press-a-pill) lists the fields of the event.
 
 ## Edit a Markdown document
 
 Use `textarea markup="markdown"` for source edits. The field's `selectionchange` handler receives an `InputEvent` with UTF-16 offsets. Its `select` handler receives a `MarkdownSelection`. To apply a toolbar command, use `format("draft", "bold")` with the field's ID. The editor needs WebAssembly and accepts up to 128 KiB of source and command text per edit. Without WebAssembly, the field still accepts plain text. An editor can share a publication with routed pages and static page enumeration; snapshots and fragments exclude it.
 
-To give the web field a block menu, add `-exact-block-handles=true`. The field uses the styled editor automatically. With a mouse or trackpad, hover over a block to see its handle beside the first line. With a keyboard, place the caret in the block and press Tab to reach the handle. Press Enter to select the whole block and open the menu. Use the arrow keys to choose **Move block up** or **Move block down**, then press Enter. Escape closes the menu. The field announces the new position. Touch screens keep the usual text selection gestures and show no handle.
+To give the web field a block menu, add `-exact-block-handles=true`. The field uses the styled editor automatically. With a mouse or trackpad, hover over a block to see its handle beside the first line. With a keyboard, place the caret in the block and press Tab to reach the handle. Press Enter to select the whole block and open the menu. Use the arrow keys to choose **Move block up** or **Move block down**, then press Enter. Escape closes the menu. The field announces the new position. Touch screens keep the usual text selection gestures and show no handle. A field in a modal dialog shows none either.
 
 You can also drag the handle to a line between blocks. Hold the pointer near the top or bottom of the field to scroll. Drop inside the same field to move the block. Each changed join has one blank line. Press Escape or release outside the field to cancel.
 
@@ -297,19 +551,32 @@ component App:
 
 Each shortcut or menu action swaps the block containing the caret or selection with one neighbor. Lists, quotes and fenced code move whole. The selection follows the block, and one Undo restores the previous text. Nothing moves during composition, across multiple selected blocks, on a blank separator or past either end of the document.
 
-On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On iOS a result longer than `maxlength` leaves the field unchanged. With `-exact-block-handles=true`, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
+On iOS and macOS every `format` command edits the native text area, and VoiceOver hears which block a move passed or why nothing moved. On both, a result longer than `maxlength` leaves the field unchanged. If a block move does not fit, only iOS announces that the limit stopped it.
 
-Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
+With `-exact-block-handles=true` on iOS and macOS, VoiceOver offers both moves as actions, and the menu of the text has a Move Block submenu. macOS also shows the handle at the left of the text, with the same menu and drag as on the web. It keeps 28 points free for it. If the field has `field-sizing="content"`, set that padding yourself. iOS shows no handle.
+
+Set `"web_styled_markdown": true` to hide Markdown syntax in fields mounted on the client. Each field uses the reader's styles, keeps Markdown in its value and reports source offsets. The field formats up to 64 KiB of UTF-8. The lines after the last one that fits show their source and stay editable. Undo and redo stay with that field and reset when a new value replaces the draft. Server-rendered fields and browsers without plaintext editing support retain a native textarea.
+
+A press on the box of a task, or beside it before the words of its first line, ticks or clears it. The field sends one `input` and keeps the focus, the caret and any word being composed. The press is one step of Undo. If the field does not have the focus and the action keeps the edit, a `change` follows at once. A `readonly` or `disabled` field ignores the press. While the field has the focus, a swipe that starts on the box does not scroll. From the keyboard or a screen reader, edit the character between the brackets.
+
+List items hang and nest in this field. It dims each paragraph of a quotation beside a bar for each level, strikes through a done task, shades fenced code and draws a divider as a line. Each paragraph is an element with these attributes, which a style sheet on the page can select:
+
+- `data-exact-line` names the kind: `body`, `h1` to `h6`, `bullet`, `ordered`, `task`, `done`, `rule`, `fence`, `code`, `footnote`, `table`, `embed`, `image` or `video`. A blank line has none.
+- `data-exact-level` is the level of a list item, from 1.
+- `data-exact-quote` is the number of quotations around the paragraph.
+- `data-exact-marker` is on the bullet, box or number inside a list item.
+
+The default rules are in a cascade layer, so any rule outside a layer overrides them. For example, `[data-exact-line=code]{background:none}` removes the shading.
 
 A styled field with `maxlength` refuses an edit, `format` or `setRangeText` command that leaves the source above the limit, counted in UTF-16 code units, unless the result is shorter. A draft saved above the limit therefore accepts only edits or commands that shorten it, while undo and redo can still restore a saved state above the limit. In a native Markdown textarea, a `format` or `setRangeText` command whose result exceeds `maxlength` leaves the field unchanged, even when the result is shorter than the current draft. A refused `format` or `setRangeText` command does not move focus in either field.
 
 Declare `markdown-paragraphs` in the manifest's `data` list and set `data-markdown-paragraphs="true"` on the field to start a new paragraph with Enter. Shift+Enter inserts a line break. In a list or quote, both keys continue the block.
 
-With `web_live_markdown` enabled and no static page enumeration, an editor page can also preview changing text in keyed rows and routes. The reader accepts up to 64 KiB and 512 pieces when one of the options below is active. Its `selectionchange` handler receives UTF-16 source offsets, even inside a table cell.
+With `web_live_markdown` enabled and no static page enumeration, an editor page can also preview changing text in keyed rows and routes. The reader formats up to 64 KiB of UTF-8 when the links, tables or plain preview below are active, and 16 KiB otherwise. Its `selectionchange` handler receives UTF-16 source offsets, even inside a table cell.
 
 Declare any of the following data keys in the app manifest and set the attribute to `"true"` on the Markdown text.
 
-- `data-markdown-links` enables HTTP, HTTPS and root-relative links. They open in a new tab without an opener or referrer.
+- `data-markdown-links` enables HTTP, HTTPS and root-relative links. They open in a new tab without an opener or referrer. Without it, a text that holds a link shows its source, `##` and `**` included.
 - `data-markdown-tables` draws pipe tables with column headers.
 - `data-markdown-source-selection` reports a caret on click or tap and a range after a mouse drag. Use it to open the editor at the selected text. Links keep their own actions.
 - `data-markdown-preview` shows only the first line as plain text. It overrides links and reduces a table to its headings.

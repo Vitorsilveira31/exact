@@ -1,11 +1,23 @@
 //! Revalidate the dirty boundaries against their accepted questions.
-use super::observe::ObservedQuestions;
+use super::observe::{Asked, ObservedQuestions};
 use super::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 
 impl LayoutJob {
+    async fn depth_of(&self, mut node: NodeKey, slices: &LayoutCheckpoints) -> usize {
+        let mut depth = 0usize;
+        while let Some(p) = self.tree.parent(node) {
+            depth += 1;
+            node = p;
+            if depth % LEVELS == 0 {
+                slices.charge().await;
+            }
+        }
+        depth
+    }
+
     /// Incrementally revalidate all dirty nodes against `roots`.
     /// Stops at the lowest relayout boundary whose parent-observable outputs did not change,
     /// and only walks the changed subtrees to build diff receipts.
@@ -46,25 +58,97 @@ impl LayoutJob {
         }
     }
 
+    /// Whether `node`, or a box around it, no longer stands at its content height, where the parent
+    /// kept that layout at the same height, once definite, and now asks again; or no longer keeps
+    /// its content width at the height that the parent gave it.
+    fn was_kept_at_its_height(&self, mut node: NodeKey) -> bool {
+        // A turn of new texts alone leaves what stands. Without the hint nothing in a box follows
+        // its height.
+        while self.state.txn.other_dirty && self.tree.hints(node).intrinsic_depends_on_block != 0 {
+            let Some(parent) = self.tree.parent(node) else {
+                return false;
+            };
+            let (style, above) = (self.tree.style(node), self.tree.style(parent));
+            // A parent that cannot give a box a height has kept no layout at one: a block, and a
+            // row that does not stretch the box.
+            let gives = match above.display.child_solver() {
+                Solver::Block => false,
+                Solver::Flex
+                    if !above.flex_direction.is_column() && !above.writing.mode.is_vertical() =>
+                {
+                    style.cross_alignment(above, 1).1 || style.size[1].is_percentage()
+                }
+                _ => true,
+            };
+            // The record can hold questions of earlier runs. The one that gave the accepted layout
+            // tells the height that it was made for.
+            let asked = |obs: &ObservedNode| {
+                obs.questions.iter().any(|q| {
+                    matches!(q, ObservedEntry::Box(.., id) if obs.accepted() == Some(*id))
+                        && q.space(&self.state.arena)
+                            .is_some_and(|s| s.fixed[1].is_some_and(|f| f.1 .0))
+                })
+            };
+            let obs = self.state.caches.observation(&node);
+            if gives
+                && obs.is_some_and(|obs| !asked(obs))
+                && !stands_at_content_height(&self.tree, &self.state.arena, node, false)
+            {
+                return true;
+            }
+            // Asked its width without the height it was given, it would be asked again at that one.
+            if above.display.child_solver() != Solver::Block
+                && obs.is_some_and(|obs| asked(obs) && obs.questions.widths_without_height())
+                && !keeps_content_width(&self.tree, &self.state.arena, node)
+            {
+                return true;
+            }
+            // From above, no search looks into a box that is out of the flow.
+            if !in_flow(style) {
+                return false;
+            }
+            node = parent;
+        }
+        false
+    }
+
     /// Whether `above` changes its height whenever `node` in it does: it adds up its children,
     /// and nothing limits the sum. An edit may miss such a box, or take another for one: both
-    /// only cost it a layout.
+    /// only cost it a layout. A longer column of texts is not one: alone it keeps the texts
+    /// that did not change, and from above it asks all of them.
     fn height_follows(&self, node: NodeKey, above: NodeKey) -> bool {
         use LengthValue::{Auto, Px};
         let style = self.tree.style(above);
-        let only = self.tree.children(above).len() == 1;
+        let children = self.tree.children(above).len();
+        let short = children < 8 || !self.tree.has_measured_leaf(node);
         (style.display == Display::Block
-            || style.display == Display::Flex && (only || style.flex_direction.is_column()))
+            || style.display == Display::Flex
+                && (children == 1 || style.flex_direction.is_column() && short))
             && in_flow(self.tree.style(node))
             && style.size[1] == Auto
             && matches!(style.min_size[1], Auto | Px(0.))
             && style.max_size[1] == Auto
             && self.state.caches.observation(&above).is_some_and(|obs| {
                 !obs.questions.iter().any(|q| {
-                    matches!(q, ObservedEntry::Box(_, _, space, _)
-                        if self.state.arena.space(*space).fixed[1].is_some())
+                    q.space(&self.state.arena)
+                        .is_some_and(|s| s.fixed[1].is_some())
                 })
             })
+    }
+
+    /// Marks what reads the height of the page of `root`, if that changed.
+    #[cold]
+    #[inline(never)]
+    fn set_page(&mut self, root: NodeKey, height: Option<LayoutUnit>) {
+        let old = self.tree.set_page(root, Some(height));
+        // A root loses its height when a turn that took it away is undone.
+        if old == Some(height) {
+            return;
+        }
+        if self.state.txn.active {
+            self.state.txn.undo.push(TxnUndo::Page(root, old));
+        }
+        self.mark_page_readers(root);
     }
 
     async fn validate(
@@ -88,6 +172,9 @@ impl LayoutJob {
             slices.charge().await;
             if !self.tree.contains(r) {
                 continue;
+            }
+            if self.tree.has_pages(r) {
+                self.set_page(r, space.page());
             }
             let changed = match self.state.accepted_roots.get(&r) {
                 None => true,
@@ -118,6 +205,14 @@ impl LayoutJob {
         let posts =
             !self.state.txn.other_dirty && self.state.txn.dirty.len() == self.state.txn.undo.len();
         self.state.txn.walked = None;
+        self.state.txn.as_wide = AsWide::No;
+        if !self.state.txn.other_dirty && self.state.txn.dirty.len() == 1 {
+            let leaf = *self.state.txn.dirty.last_mut().expect("one");
+            self.keep_widths_beside(leaf);
+            if slices.unbounded() {
+                self.state.txn.as_wide = AsWide::Ask;
+            }
+        }
         let mut single_root = None;
         let mut resized = false;
         if self.state.txn.dirty.len() == 1 && !posts {
@@ -129,6 +224,8 @@ impl LayoutJob {
                         && self.state.accepted_roots.contains_key(&node)
                         && !self.state.deferred.roots.contains(&node);
                 } else if self.state.txn.scratch_queued.insert(node) {
+                    #[cfg(debug_assertions)]
+                    self.state.edited.push(node);
                     let depth = self.depth_of(node, slices).await;
                     heap.push((depth, node));
                 }
@@ -175,16 +272,27 @@ impl LayoutJob {
                 // Every push marks the node for the whole flush, even after it
                 // leaves the heap. Rollback or retirement clears abandoned marks.
                 if self.state.txn.scratch_queued.insert(node) {
+                    #[cfg(debug_assertions)]
+                    self.state.edited.push(node);
                     let depth = self.depth_of(node, slices).await;
                     heap.push((depth, node));
                 }
             }
         }
         self.state.txn.dirty_set.reclaim(&self.state.arena);
+        self.state.deferred.edits.count(resized);
         let result: Result<(), LayoutRefusal> = async {
-            while let Some((depth, node)) = single_root.take().map(|n| (0, n)).or_else(|| heap.pop()) {
+            while let Some((depth, node)) =
+                single_root.take().map(|n| (0, n)).or_else(|| heap.pop())
+            {
                 slices.charge().await;
-                let walked = self.state.txn.walked.take().filter(|w| w.0 == node).map(|w| w.1);
+                let walked = self
+                    .state
+                    .txn
+                    .walked
+                    .take()
+                    .filter(|w| w.0 == node)
+                    .map(|w| w.1);
                 if !self.tree.contains(node) {
                     continue;
                 }
@@ -276,15 +384,10 @@ impl LayoutJob {
                             && obs.accepted().is_some_and(|id| {
                                 self.state.arena.with(id, |f| f.children.is_empty())
                             })
-                        // The parent kept its layout at a height that it then gave it, and
-                        // now asks again. A block gives it none.
-                        || !stands_at_content_height(&self.tree, &self.state.arena, node)
-                            && self.tree.style(parent).display.child_solver() != Solver::Block
-                            && !obs.questions.iter().any(|q| {
-                                matches!(q, ObservedEntry::Box(_, _, space, _)
-                                    if self.state.arena.space(*space).fixed[1].is_some_and(|f| f.1.0))
-                            });
-                    debug_assert!(walked.is_none() || self.asked_by_accepted_layout(node, obs, true));
+                        || self.was_kept_at_its_height(node);
+                    debug_assert!(
+                        walked.is_none() || self.asked_by_accepted_layout(node, obs, true)
+                    );
                     (!refused).then_some(parent)
                 });
                 let parent = match isolated {
@@ -325,13 +428,14 @@ impl LayoutJob {
                 for ans in updated.answers.iter_mut() {
                     let solver = ans.solver();
                     let qkind = match *ans {
-                        ObservedEntry::Box(CacheKind::Layout, _, space, _) => {
-                            QuestionKind::Layout(self.state.arena.space(space))
+                        ObservedEntry::Box(CacheKind::Layout, ..) => {
+                            QuestionKind::Layout(ans.space(&self.state.arena).unwrap())
                         }
-                        ObservedEntry::Box(_, _, space, _) => {
-                            QuestionKind::Measure(self.state.arena.space(space))
+                        ObservedEntry::Box(..) => {
+                            QuestionKind::Measure(ans.space(&self.state.arena).unwrap())
                         }
-                        ObservedEntry::Intrinsic(_, ref old) => {
+                        ObservedEntry::Intrinsic(_, ref old)
+                        | ObservedEntry::Allows(_, ref old) => {
                             let mut input = old.input();
                             input.epoch = node_epoch;
                             QuestionKind::Intrinsic(input)
@@ -343,7 +447,7 @@ impl LayoutJob {
                     let style = self.tree.style(node);
                     *ans = match (&*ans, new_ans) {
                         (
-                            ObservedEntry::Box(ck, _, space, old_frag),
+                            ObservedEntry::Box(ck, _, asked, old_frag),
                             FrameAnswer::Layout(new_frag),
                         ) => {
                             let layout = *ck == CacheKind::Layout;
@@ -369,14 +473,17 @@ impl LayoutJob {
                                 self.state.arena.release(new_frag);
                                 break;
                             }
-                            self.state.arena.retain_space(*space);
+                            let space = asked.space(&self.state.arena, *old_frag);
+                            let asked = Asked::new(&self.state.arena, space, new_frag);
                             if placed {
                                 layout_diff = Some((*old_frag, new_frag));
                             }
-                            ObservedEntry::Box(*ck, solver, *space, new_frag)
+                            ObservedEntry::Box(*ck, solver, asked, new_frag)
                         }
                         (ObservedEntry::Intrinsic(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
-                            if !old.agrees(new_sizes) {
+                            if !old.agrees(new_sizes)
+                                && !self.reads_only_for_its_widths(node, parent)
+                            {
                                 break;
                             }
                             let mut input = old.input();
@@ -385,6 +492,15 @@ impl LayoutJob {
                                 solver,
                                 alloc::rc::Rc::new(IntrinsicAnswer::new(solver, input, new_sizes)),
                             )
+                        }
+                        (ObservedEntry::Allows(_, old), FrameAnswer::Intrinsic(new_sizes)) => {
+                            if !old.allows(new_sizes) {
+                                break;
+                            }
+                            let mut input = old.input();
+                            input.epoch = node_epoch;
+                            let limits = IntrinsicAnswer::new(solver, input, old.sizes);
+                            ObservedEntry::Allows(solver, alloc::rc::Rc::new(limits))
                         }
                         (_, FrameAnswer::Layout(id)) => {
                             self.state.arena.release(id);
@@ -496,6 +612,7 @@ impl LayoutJob {
         self.state.txn.scratch_answers = answers;
         self.state.txn.flushed_since_turn = true;
         self.retire_isolated();
+        out.spent += core::mem::take(&mut self.state.txn.spent_alone);
         result?;
         Ok(out)
     }

@@ -2,6 +2,7 @@
 //! Compare the worker with fresh Core Text measurements across width changes.
 //! Count misses at the Mac label hook and exercise the default worker when it declines.
 //! Hold both Mac measurers and that default to one table of narrowest widths.
+//! Hold both Mac measurers to the lines that CSS gives fonts with a line gap.
 //! An app with inline atoms measures each as one item off the main thread too.
 
 use std::{fs, path::PathBuf, process::Command};
@@ -45,7 +46,11 @@ fn worker_single_line_cache_matches_uncached_coretext_bit_for_bit() {
     fs::write(dir.join("TextMeasure.swift"), &txt[..cut3]).expect("write TextMeasure.swift");
     for file in [
         "swift/FittingWidth.swift",
+        "fonts/FaceOptionsStub.swift",
         "tests/swift/NarrowestWidths.swift",
+        "tests/swift/MixedLines.swift",
+        "fonts/NormalBox.swift",
+        "worker/NormalLine.swift",
     ] {
         let source = root.join("apple").join(file);
         fs::copy(&source, dir.join(source.file_name().unwrap())).unwrap();
@@ -82,8 +87,11 @@ class MacTextBase: NSView {
   !macWhitespaceIsNowrap(raw) && raw != SceneKernelWhiteSpace.pre.rawValue
 }
 @inline(__always) func resolveMacCustomFont(
-  _: SessionView?, _: UInt32, _: CGFloat, _: UInt32, _: UInt32, _: UInt32
-) -> NSFont? { nil }
+  _: SessionView?, _ family: UInt32, _ size: CGFloat, _: UInt32, _: UInt32, _: UInt32
+) -> NSFont? { family == 8 ? NSFont(name: "ArialMT", size: size) : nil }
+func resolveWorkerCustomFontHook(
+  _: WorkerCoreTextMeasurer, _ family: UInt32, _ size: CGFloat, _: UInt32, _: UInt32
+) -> CTFont? { family == 8 ? NSFont(name: "ArialMT", size: size)! as CTFont : nil }
 
 let genericPreview = String(repeating: "a", count: 257)
 let genericTitle = "日本語の見出し"
@@ -186,7 +194,7 @@ func narrowestFaults() -> [String] {
   defer { macHooks = true }
   return main + mac + narrowestWidthFaults("default worker", WorkerCoreTextMeasurer().measure)
 }
-let faults = narrowestFaults() + pillFaults()
+let faults = narrowestFaults() + pillFaults() + mixedLineFaults()
 if !faults.isEmpty {
   fputs(faults.joined(separator: "\n") + "\n", stderr)
   exit(1)
@@ -438,10 +446,14 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
             .args(
                 [
                     "CoreTextMeasure",
+                    "FaceOptionsStub",
                     "TextMeasure",
                     "TextBox",
                     "FittingWidth",
                     "NarrowestWidths",
+                    "MixedLines",
+                    "NormalBox",
+                    "NormalLine",
                     "Scene",
                     "main",
                 ]
@@ -479,7 +491,7 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
     );
     seed(
         "CoreTextMeasure.swift",
-        "!holdsAtom(runs, bytes) && runs.count == 1",
+        "!holdsAtom(runs, bytes) && !holdsRoom(runs, bytes) && runs.count == 1",
         "runs.count == 1",
     );
     seed(
@@ -487,6 +499,12 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
         "let part = atomRun(",
         "let part = (",
     );
+    seed(
+        "TextMeasure.swift",
+        "if lineHeight == nil, let box = normalBox(line)",
+        "if false, let box = normalBox(line)",
+    );
+    seed("NormalLine.swift", "text = strutted(content, strut)", "");
     let refused = run();
     let _ = fs::remove_dir_all(&dir);
     assert!(
@@ -505,6 +523,12 @@ print("Verified \(checked) CoreText width-toggle parity cases + cache hit invari
     for case in ["a pill", "text and a pill", "the longest piece"] {
         let fault = format!("off-main: {case} measured");
         assert!(faults.contains(&fault), "missed {fault}:\n{faults}");
+    }
+    for fault in [
+        "main thread: lines of a larger word",
+        "off-main: lines of a larger word",
+    ] {
+        assert!(faults.contains(fault), "missed {fault}:\n{faults}");
     }
     print!("{}", String::from_utf8_lossy(&passed.stdout));
 }

@@ -118,7 +118,7 @@ impl<E: LocalAuthEdge> LocalAuthNativeHost<E> {
         };
         let value = json!({
             "biometry": biometry,
-            "canProtectSecrets": caps.can_protect_secrets,
+            "available": caps.device_passcode_set,
         });
         door.deliver_reply(coords, ctx.request_id, &Ok(value.clone()))?;
         Ok(value)
@@ -167,31 +167,26 @@ impl<E: LocalAuthEdge> LocalAuthNativeHost<E> {
                 reason: "localized authentication reason must not be empty".into(),
             });
         }
-        match self.edge.evaluate_prompt(reason, false, &ctx) {
+        let status = match self.edge.evaluate_prompt(reason, false, &ctx) {
             Ok(()) => {
                 self.authenticated_count += 1;
-                let value = json!(true);
-                door.deliver_reply(coords, ctx.request_id, &Ok(value.clone()))?;
-                Ok(value)
+                Ok("authenticated")
             }
-            Err(err) => {
-                let code = match err {
-                    LocalAuthError::UserCancelled => "UserCancelled",
-                    LocalAuthError::BiometryLockedOut => "BiometryLockedOut",
-                    LocalAuthError::WeakBiometryRefused => "WeakBiometryRefused",
-                    LocalAuthError::ForegroundRequired => "ForegroundRequired",
-                    LocalAuthError::UserActivationRequired => "UserActivationRequired",
-                    LocalAuthError::SecretUnavailable(_) => "SecretUnavailable",
-                    LocalAuthError::Unavailable(_) => "Unavailable",
-                    LocalAuthError::NotFound => "NotFound",
-                };
-                door.deliver_reply(coords, ctx.request_id, &Err(code.into()))?;
-                Err(DoorError::Custom {
-                    code: code.into(),
-                    message: format!("local-auth failed: {code}"),
-                })
-            }
-        }
+            Err(LocalAuthError::UserCancelled) => Ok("cancelled"),
+            Err(LocalAuthError::BiometryLockedOut) => Ok("locked-out"),
+            Err(LocalAuthError::Unavailable(_)) => Ok("unavailable"),
+            Err(LocalAuthError::WeakBiometryRefused) => Err("WeakBiometryRefused"),
+            Err(LocalAuthError::ForegroundRequired) => Err("ForegroundRequired"),
+            Err(LocalAuthError::UserActivationRequired) => Err("UserActivationRequired"),
+            Err(LocalAuthError::SecretUnavailable(_)) => Err("SecretUnavailable"),
+            Err(LocalAuthError::NotFound) => Err("NotFound"),
+        };
+        let reply = status.map(|status| json!({ "status": status }));
+        door.deliver_reply(coords, ctx.request_id, &reply.clone().map_err(String::from))?;
+        reply.map_err(|code| DoorError::Custom {
+            code: code.into(),
+            message: format!("local-auth failed: {code}"),
+        })
     }
 
     /// Invalidates the OS authentication context, clears counters, and destroys the door.

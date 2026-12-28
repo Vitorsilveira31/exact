@@ -203,6 +203,8 @@ fn hostless_select_accepts_only_an_enabled_option() {
         option "Inert" value="inert" inert=true
         option "  New \n Delhi "
         option "A\u{a0}B"
+        optgroup label="Away" disabled=true:
+          option "Paris" value="paris"
       select value=city disabled=true change=choose aria-label="Locked" testId="locked":
         option "sf"
         option "ny"
@@ -233,6 +235,7 @@ test "refuses a value no enabled option has":
   type "city" "A B" expect refusal
   type "city" "closed" expect refusal
   type "city" "inert" expect refusal
+  type "city" "paris" expect refusal
   type "locked" "ny" expect refusal
   expect state city == "sf"
   expect state log == ""
@@ -477,5 +480,136 @@ fn a_typed_control_records_that_a_refused_value_ran_no_action() {
             let refused = format!("  edit refused: {reason}; no action ran\n");
             assert!(turn.contains(&refused), "{turn}");
         });
+    }
+}
+
+#[test]
+fn hostless_type_adds_and_removes_an_option_of_a_multiple_select() {
+    check(
+        r#"component App:
+  state deck = true
+  state verbs = false
+  state got = ""
+  action choose(ids: string[]):
+    got = `${got}[${ids.join(",")}]`
+    verbs = ids.includes("verbs")
+  view:
+    select multiple change=choose aria-label="Filters" testId="filters":
+      option "Study" value="deck" selected=deck
+      option "Study" value="verbs" selected=verbs
+      option "Old  words" selected=false
+      option "Closed" value="closed" disabled=true selected=false
+      optgroup label="More":
+        option "Nouns" value="nouns" selected=false
+"#,
+        r#"test "reports every chosen value in the options' order":
+  type "filters" "verbs"
+  expect state got == "[deck,verbs]"
+  type "filters" "deck"
+  expect state got == "[deck,verbs][verbs]"
+  type "filters" "Old words"
+  expect state got == "[deck,verbs][verbs][deck,verbs,Old words]"
+  type "filters" "verbs"
+  expect state verbs == false
+  type "filters" "nouns"
+  expect state got == "[deck,verbs][verbs][deck,verbs,Old words][deck][deck,nouns]"
+  type "filters" "closed" expect refusal
+"#,
+        1,
+    );
+}
+
+#[test]
+fn a_date_or_time_that_shows_the_value_already_runs_no_action() {
+    check(
+        r#"component App:
+  state day = "2026-12-06"
+  state hour = "09:30"
+  state both = "2026-12-06T09:30"
+  state empty = ""
+  state log = ""
+  action first(value: string):
+    log = log + "I:" + value + " "
+  action second(value: string):
+    log = log + "C:" + value + " "
+  view:
+    column:
+      input type="date" value=day input=first change=second aria-label="Day" testId="day"
+      input type="time" value=hour input=first change=second aria-label="Hour" testId="hour"
+      input type="datetime-local" value=both input=first change=second aria-label="Both" testId="both"
+      input type="date" value=empty input=first change=second aria-label="Empty" testId="empty"
+      input type="date" input=first change=second aria-label="Unbound" testId="unbound"
+"#,
+        r#"test "the value shown":
+  type "day" "2026-12-06"
+  type "hour" "09:30"
+  type "both" "2026-12-06T09:30"
+  type "empty" ""
+  expect state log == ""
+test "a new value":
+  type "day" "2026-12-07"
+  type "hour" "09:31"
+  type "both" "2026-12-06T09:31"
+  type "empty" "2026-12-06"
+  expect state log == "I:2026-12-07 C:2026-12-07 I:09:31 C:09:31 I:2026-12-06T09:31 C:2026-12-06T09:31 I:2026-12-06 C:2026-12-06 "
+test "an unbound control reports every edit":
+  type "unbound" ""
+  type "unbound" "2026-12-06"
+  type "unbound" "2026-12-06"
+  expect state log == "I: C: I:2026-12-06 C:2026-12-06 I:2026-12-06 C:2026-12-06 "
+"#,
+        3,
+    );
+}
+
+/// `exact record` and `expect no failures` read the same turn.
+#[test]
+fn a_refused_edit_reads_the_same_in_the_record_and_the_failures() {
+    let app = r#"component App:
+  state level = 5
+  action save(value: number):
+    level = value
+  action choose(value: string):
+    level = 6
+  view:
+    column:
+      input type="range" value=level aria-label="Unwired" testId="unwired"
+      input type="range" value=level change=save aria-label="Volume" testId="volume"
+      input type="date" min="2026-01-01" change=choose aria-label="Day" testId="day"
+      input type="date" min="2026-01-01" aria-label="Unwired day" testId="unwired-day"
+"#;
+    let range = "a range takes a finite number";
+    let day = "a date takes `YYYY-MM-DD` within its `min` and `max`, or nothing";
+    for (id, text, reason) in [
+        ("unwired", "loud", range),
+        ("volume", "loud", range),
+        ("day", "2025-12-31", day),
+        ("unwired-day", "2025-12-31", day),
+    ] {
+        let dir = Dir::fresh().unwrap();
+        std::fs::write(dir.0.join("app.contract"), app).unwrap();
+        let test = format!(
+            "test \"edit\":\n  type \"{id}\" \"{text}\" expect refusal\n  expect no failures\n"
+        );
+        let mode = CompileMode::Authored;
+        let tests = parse(&dir.0, &test, mode).unwrap();
+        run(
+            &dir.0,
+            crate::built_carrier(),
+            &tests[0],
+            mode,
+            |client, result| {
+                let turn = last_turn(&mut |op| call(client, op).unwrap());
+                let refused = format!("edit refused: {reason}; no action ran");
+                assert!(turn.contains("  handler absent\n"), "{turn}");
+                assert!(turn.contains(&format!("  {refused}\n")), "{turn}");
+                let [(_, failure)] = result.assertions.as_slice() else {
+                    panic!("{result:?}");
+                };
+                assert!(failure.ends_with(&refused), "{failure}");
+                Ok(())
+            },
+        )
+        .unwrap();
     }
 }

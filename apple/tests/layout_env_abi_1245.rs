@@ -275,10 +275,10 @@ component NotFound:
         assert_eq!((*exact_snapshot_node(snap, detail)).width, 455.5);
         assert_eq!(read_text(snap, facts), "folded:2x1:2:18:291");
 
-        // The physical hinge takes precedence over a drag.
+        // The physical hinge takes precedence over a drag that began before the fold.
         assert_eq!(
             exact_apple_session::exact_session_set_split_width(session, 1, 300),
-            -1
+            0
         );
         let mut cols = [ColumnRectC::default(); 4];
         let count = exact_session_column_rects(session, cols.as_mut_ptr(), cols.len());

@@ -31,13 +31,36 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
         },
     };
     let inputs = |r: &BuildRequest, env: &PublicEnv, actor| {
-        key(&tools, r, &snapshot::copy(r).unwrap(), env, actor).unwrap()
+        key(&tools, r, &snapshot::copy(r).unwrap(), env, actor, None).unwrap()
     };
     let empty = PublicEnv::default();
     let fingerprint = |r: &BuildRequest| inputs(r, &empty, Publication::Shared);
     let original = fingerprint(&req);
     assert_ne!(inputs(&req, &empty, Publication::Actor), original);
     assert_ne!(inputs(&req, &empty, Publication::Stateless), original);
+    let kept = |auth: Option<&str>, header: Option<&str>| {
+        let reserved = exact_js_admit::secrets::Reservations {
+            auth: auth.map(Into::into),
+            headers: header.into_iter().map(Into::into).collect(),
+        };
+        let staged = snapshot::copy(&req).unwrap();
+        key(
+            &tools,
+            &req,
+            &staged,
+            &empty,
+            Publication::Shared,
+            Some(&reserved),
+        )
+        .unwrap()
+    };
+    let keys = [
+        original,
+        kept(None, None),
+        kept(Some("a"), None),
+        kept(None, Some("a")),
+    ];
+    assert_eq!(std::collections::BTreeSet::from(keys).len(), keys.len());
     let setting = |value: &str| {
         PublicEnv::for_app(
             std::collections::BTreeMap::from([("URL".into(), Some(value.into()))]),
@@ -81,4 +104,43 @@ fn staged_content_and_compiler_inputs_control_reuse_across_roots() {
     change(&tools.checker, "c");
     change(&dir.path().join("lib.dom.d.ts"), "declarations");
     assert_ne!(fingerprint(&req), original);
+}
+
+/// Both builds of one `app.ts` share the machine's cache of development products.
+#[test]
+fn a_build_that_keeps_secrets_never_answers_for_another() {
+    if let Err(why) = Tools::resolve() {
+        eprintln!("SKIP secret_cache: native TS tools absent ({why})");
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.ts"),
+        r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function load(): Promise<number> {
+  return ((await read("totp.entries")) ?? "").length;
+}"#,
+    )
+    .unwrap();
+    let declarations = "export interface TypeScriptSources { load(): Promise<number> }";
+    let (sources, env) = (["load".to_owned()], PublicEnv::default());
+    let keep = |auth: Option<&str>, headers: &[&str]| {
+        let headers = headers.iter().map(|name| (*name).to_owned()).collect();
+        let auth = auth.map(str::to_owned);
+        let kept = calls::Reservations { auth, headers };
+        calls::compile_hostless(app.path(), declarations, &sources, &env, Some(&kept), &[])
+    };
+    keep(None, &[]).unwrap();
+    let portable = calls::compile(app.path(), declarations, &sources, false, &env);
+    let opened = calls::compile_hostless(app.path(), declarations, &sources, &env, None, &[]);
+    for refused in [portable, opened] {
+        let why = refused.unwrap_err();
+        assert!(why.contains("cannot load `exact:secrets`"), "{why}");
+    }
+    let auth = keep(Some("totp.entries"), &[]).unwrap_err();
+    assert!(auth.contains("secret-name-auth"), "{auth}");
+    let header = keep(None, &["totp.entries"]).unwrap_err();
+    assert!(header.contains("secret-name-header"), "{header}");
+    keep(Some("signin"), &["session"]).unwrap();
 }

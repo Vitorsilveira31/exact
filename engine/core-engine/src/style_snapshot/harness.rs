@@ -209,7 +209,7 @@ impl<const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// An app source can decide which HTTP request to send only after the call is released.
     pub fn take_source_calls(&mut self) -> Vec<(Call<Capability>, bool, Option<WorkTarget>)> {
-        self.map_calls(|engine, call, forced| {
+        self.map_calls(|engine, call, forced, _| {
             let target = engine
                 .session
                 .as_ref()

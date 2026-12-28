@@ -1,0 +1,16 @@
+{
+  "app": {
+    "id": "org.exact3.surface-meter",
+    "name": "Meter"
+  },
+  "host": {
+    "android": { "minSdkVersion": 30 },
+    "ios": {},
+    "linux": {},
+    "macos": {},
+    "web": {}
+  },
+  "surfaces": {
+    "meter": "meter_view::Meter"
+  }
+}

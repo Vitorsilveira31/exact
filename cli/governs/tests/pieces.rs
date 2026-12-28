@@ -65,6 +65,7 @@ mod pieces {
                 "vendor",
                 "gpu",
                 "game",
+                "uniform/checks",
                 "canvas-painter/checks",
                 "js/test262",
             ];

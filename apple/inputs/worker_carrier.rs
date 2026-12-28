@@ -1,7 +1,7 @@
 //! Worker transport and clock C FFI entries (`LLP 1250.001`).
 use super::*;
 
-type Request = Work<WorkerCapability>;
+pub(super) type Request = exact_apple_session::CarrierRequest<Work<WorkerCapability>>;
 pub(super) type FixturesRx = Arc<(AtomicBool, Mutex<Option<Vec<u8>>>)>;
 
 pub(super) fn take_faults(rx: &FixturesRx) -> Option<Faults> {
@@ -99,9 +99,14 @@ pub unsafe extern "C" fn exact_worker_carrier_poll(
     trim_deque(&mut s.cancelled_queue);
     while let Some(request) = s.work_queue.pop_front() {
         let limit = request.capability.limit;
-        start(context, Box::into_raw(Box::new(request)).cast(), limit);
+        start(context, into_request(request), limit);
     }
     trim_deque(&mut s.work_queue);
+}
+
+pub(super) fn into_request(mut work: Work<WorkerCapability>) -> *mut c_void {
+    let request = exact_apple_session::CarrierRequest(work.capability.picture.take(), work);
+    Box::into_raw(Box::new(request)).cast()
 }
 
 #[no_mangle]
@@ -113,7 +118,7 @@ pub unsafe extern "C" fn exact_worker_carrier_release(raw: *mut c_void) {
 
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_carrier_ticket(raw: *const c_void) -> u64 {
-    (*raw.cast::<Request>()).capability.ticket
+    (&*raw.cast::<Request>()).capability.ticket
 }
 
 request_bytes!(Request, exact_worker_carrier_url, url);
@@ -122,7 +127,7 @@ request_bytes!(Request, exact_worker_carrier_request_body, body);
 
 #[no_mangle]
 pub unsafe extern "C" fn exact_worker_carrier_header_count(raw: *const c_void) -> usize {
-    (*raw.cast::<Request>()).headers.len()
+    (&*raw.cast::<Request>()).headers.len()
 }
 
 request_header!(Request, exact_worker_carrier_header_name, 0);
@@ -241,6 +246,19 @@ pub unsafe extern "C" fn exact_worker_live_clock(
 
 worker_ffi! {
     /// # Safety
+    /// `read` accepts `host` on any thread until `release` has run.
+    #[cfg(any(exact_range_frames, not(exact_core_product)))]
+    unsafe fn exact_worker_read_ranges(
+        &session,
+        host: *mut c_void,
+        read: exact_apple_session::ReadRange,
+        release: unsafe extern "C" fn(*mut c_void),
+    ) {
+        let reader = exact_apple_session::ranges(host, read, release);
+        *session.ranges.lock().unwrap() = Some(Box::new(reader));
+    }
+
+    /// # Safety
     /// The caller exclusively owns this worker handle during the post.
     #[cfg(exact_wall_clock)]
     unsafe fn exact_worker_refresh_wall_clock(&mut session) -> bool {
@@ -251,6 +269,25 @@ worker_ffi! {
                 false
             }
         }
+    }
+
+    /// The worker publishes what changes, so main has nothing to take yet.
+    ///
+    /// # Safety
+    /// The caller exclusively owns this worker handle during the post.
+    #[cfg(any(exact_page, test))]
+    unsafe fn exact_worker_window_visibility(&mut session, focused: bool, hidden: bool) -> i32 {
+        match session.queue_signal(WorkerSignal::Page { focused, hidden }) {
+            Ok(_) => 0,
+            Err(error) => {
+                session.error = format!("window visibility refused ({error:?})");
+                -1
+            }
+        }
+    }
+
+    unsafe fn exact_worker_present_frames(&s, interval_ms: f64) -> bool {
+        s.queue_signal(WorkerSignal::Frames(interval_ms)).is_ok()
     }
 
     unsafe fn exact_worker_deadline(

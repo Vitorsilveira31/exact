@@ -12,6 +12,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
@@ -32,13 +33,17 @@ import java.nio.ByteOrder
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val ROLE_DESCRIPTION = "AccessibilityNodeInfo.roleDescription"
 
-private fun SceneState.paint(id: Int, radius: Float = 0f, glass: Boolean = false) {
+internal fun SceneState.paint(id: Int, radius: Float = 0f, glass: Boolean = false) {
     val delta = ByteBuffer.allocate(128 + roots.size * 4).order(ByteOrder.LITTLE_ENDIAN)
     delta.putLong(revision + 1).putInt(generation).put(0)
     delta.putInt(roots.size)
@@ -156,7 +161,7 @@ class ProbeActivity : Activity() {
 }
 
 class CanvasProbe : Instrumentation() {
-    private var toggleGlass = false
+    internal var toggleGlass = false
 
     override fun onCreate(arguments: Bundle?) {
         toggleGlass = arguments?.getString("toggleGlass") == "true"
@@ -166,6 +171,7 @@ class CanvasProbe : Instrumentation() {
     override fun onStart() {
         val run = runCatching {
             onMain {
+                if (Build.VERSION.SDK_INT < 31) checkFallbackText()
                 checkBoxClips(targetContext)
                 checkSheetBars(targetContext)
                 checkDefaultSheetDrag(targetContext)
@@ -178,6 +184,8 @@ class CanvasProbe : Instrumentation() {
                 checkFieldScrolling(targetContext)
                 checkFieldScrolling(targetContext, sheet = true)
             }
+            checkThinLines()
+        checkImageBlur()
             checkWheel()
             checkFieldWheel()
             if (Build.VERSION.SDK_INT >= 30) checkStatusBars()
@@ -258,6 +266,7 @@ class CanvasProbe : Instrumentation() {
         for (dark in listOf(false, true)) {
             controller.setSystemBarsAppearance(if (dark) both else 0, both)
             window.applySystemBarAppearance(dark)
+            if (attached) window.keepBarIcons { window.setAttributes(window.attributes) }
             val expected = if (attached) {
                 if (dark) status else navigation
             } else if (dark) 0 else both
@@ -369,9 +378,124 @@ class CanvasProbe : Instrumentation() {
                 }
             }
             checkGlassPixels(activity)
+            onMain { checkGlyphShadow(activity) }
             checkInk(activity)
+            checkNativeHoles(activity)
         } finally {
             onMain { activity.finish() }
+        }
+    }
+
+    /** A module paints half its box. Removing the green behind it must uncover the page on the next frame. */
+    private fun checkNativeHoles(activity: Activity) {
+        val scene = SceneState()
+        fun box(id: Int, vararg children: Int) = SceneNode(id).apply {
+            parentId = id - 1
+            this.children = children
+            width = 120f
+            height = 120f
+            scene.nodes[id] = this
+        }
+        scene.roots = intArrayOf(1)
+        val page = box(1, 2)
+        val clip = box(2, 3).apply {
+            clipEnabled = true
+            clipW = width
+            clipH = height
+            radiusTL = 40f
+            radiusBR = 24f
+        }
+        box(3).kind = KIND_NATIVE_VIEW
+        scene.nativeViewIds = hashSetOf(3)
+        lateinit var canvas: ExactCanvasView
+        lateinit var host: ExactNativeViewHost
+        var background: Drawable? = null
+        val density = activity.resources.displayMetrics.density
+        fun px(dp: Int) = (dp * density).roundToInt()
+        val image = Bitmap.createBitmap(px(140), px(120), Bitmap.Config.ARGB_8888)
+        val ready = CountDownLatch(1)
+        onMain {
+            background = activity.window.decorView.background
+            val root = FieldScrollLayout(activity)
+            canvas = probeCanvas(activity, scene)
+            root.addView(canvas)
+            activity.setContentView(root)
+            host = ExactNativeViewHost(
+                activity, activity.packageName, root, scene, canvas, onNativeEvent = { _, _, _, _, _ -> },
+                moduleFactory = { context ->
+                    object : ExactModule(context) {
+                        override val views = mapOf("tile" to ExactNativeFactory { _, _, events ->
+                            object : ExactNativeInstance(events) {
+                                override val view = object : View(activity) {
+                                    override fun onDraw(canvas: Canvas) {
+                                        canvas.clipRect(0, 0, width / 2, height)
+                                        canvas.drawColor(Color.RED)
+                                    }
+                                }
+                                override fun setProps(props: Map<String, String>) {}
+                            }
+                        })
+                    }
+                },
+            )
+            host.shared.specs[3] = NativeViewSpec("tile", "{}")
+            root.viewTreeObserver.registerFrameCommitCallback { ready.countDown() }
+        }
+        try {
+            check(ready.await(10, TimeUnit.SECONDS))
+            fun frame(label: String, change: () -> Unit) {
+                val copied = CountDownLatch(1)
+                var status = -1
+                onMain {
+                    change()
+                    scene.nativeViewLayoutSeq++
+                    host.sync(failClosed = true)
+                    canvas.viewTreeObserver.registerFrameCommitCallback {
+                        val origin = IntArray(2).also(canvas::getLocationInWindow)
+                        val crop = Rect(0, 0, image.width, image.height).apply { offset(origin[0], origin[1]) }
+                        PixelCopy.request(activity.window, crop, image, {
+                            status = it
+                            copied.countDown()
+                        }, canvas.handler)
+                    }
+                    canvas.invalidate()
+                }
+                check(copied.await(10, TimeUnit.SECONDS) && status == PixelCopy.SUCCESS) { "Copy of $label failed ($status)" }
+            }
+            fun pixel(x: Int, y: Int) = image.getPixel(px(x), px(y))
+            frame("green") { page.bgColor = Color.GREEN }
+            check(pixel(90, 60) == Color.GREEN && pixel(30, 60) == Color.RED)
+            val errors = mutableListOf<String>()
+            for (step in 0..4) {
+                frame("fade $step") {
+                    if (step == 0) {
+                        activity.window.setBackgroundDrawable(null)
+                        canvas.becomeGround()
+                        page.bgColor = 0
+                    }
+                    if (step == 3) {
+                        clip.flags = FLAG_SCROLLS
+                        clip.contentHeight = 240f
+                        canvas.isDarkMode = true
+                    }
+                    clip.opacity = if (step == 1) 0.4f else 1f
+                    page.opacity = if (step == 3) 0.4f else 1f
+                }
+                val ground = pixel(130, 60)
+                val red = pixel(30, 60)
+                if (red == ground) errors += "missing view at $step"
+                if (step == 1 || step == 3) {
+                    if (red == Color.RED) errors += "unfaded view at $step"
+                } else if (red != Color.RED) errors += "faded view at $step"
+                if (pixel(3, 3) != ground) errors += "square corner at $step"
+                if (pixel(90, 60) != ground) errors += "old background at $step"
+            }
+            check(errors.isEmpty()) { errors.joinToString() }
+        } finally {
+            onMain {
+                activity.window.setBackgroundDrawable(background)
+                host.onDestroy()
+            }
         }
     }
 
@@ -443,166 +567,6 @@ class CanvasProbe : Instrumentation() {
         }
     }
 
-    private fun checkGlassPixels(activity: Activity) {
-        val ready = CountDownLatch(1)
-        val density = activity.resources.displayMetrics.density
-        fun px(dp: Int) = (dp * density).roundToInt()
-        val image = Bitmap.createBitmap(px(100), px(100), Bitmap.Config.ARGB_8888)
-        var blur = false
-        val scene = SceneState()
-        lateinit var view: ExactCanvasView
-        lateinit var fields: ExactFieldHost
-        lateinit var content: FrameLayout
-        val coverage = mutableListOf<Pair<Boolean, Boolean>>()
-        onMain {
-            content = object : FrameLayout(activity) {
-                override fun requestSendAccessibilityEvent(child: View, event: AccessibilityEvent): Boolean {
-                    if (child === view && event.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
-                        fun solid(id: Int) = scene.hasOpaqueBackground(scene.nodes.getValue(id), 255)
-                        coverage.add(solid(2) to solid(9))
-                    }
-                    return super.requestSendAccessibilityEvent(child, event)
-                }
-            }
-            scene.roots = intArrayOf(1, 4, 5, 2, 6, 7, 9)
-            fun box(id: Int, x: Float, y: Float, width: Float, height: Float) = SceneNode(id).also {
-                it.x = x
-                it.y = y
-                it.width = width
-                it.height = height
-                scene.nodes[id] = it
-            }
-            box(1, 0f, 0f, 80f, 160f).bgColor = Color.BLACK
-            box(2, 20f, 40f, 120f, 100f).children = intArrayOf(3)
-            box(3, 56f, 12f, 8f, 8f).apply {
-                parentId = 2
-                bgColor = Color.GREEN
-            }
-            box(4, 40f, 80f, 32f, 20f).flags = FLAG_PRESSABLE
-            box(5, 88f, 102f, 40f, 32f).apply {
-                kind = KIND_FIELD
-                fieldHints = FieldHints(0, 0)
-            }
-            scene.editableIds.add(5)
-            box(6, 0f, 0f, 100f, 16f).opacity = 0.8f
-            box(7, 0f, 16f, 100f, 16f).apply {
-                opacity = 0.8f
-                children = intArrayOf(8)
-            }
-            box(8, 0f, 0f, 100f, 16f).parentId = 7
-            box(9, 160f, 0f, 32f, 32f)
-            scene.paint(2, 24f, glass = true)
-            for (id in intArrayOf(6, 8, 9)) scene.paint(id, glass = true)
-            view = ExactCanvasView(
-                activity, scene, TextMeasurer(density),
-                ImageStore(activity, activity.assets, HttpTransport({ error("no requests") }, false), { it }, {}),
-                ExactVectorRenderer(activity.assets), ExactThemeState(),
-                onPress = { _, _, _ -> }, onScrollReport = { _, _ -> },
-                onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = { fields.sync(false) },
-            )
-            view.setBackgroundColor(Color.WHITE)
-            content.addView(view)
-            fields = ExactFieldHost(
-                activity, activity.packageName, content, scene, view,
-                onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
-                onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
-                onDispatchFocus = { _, _, _, _ -> },
-            )
-            fields.sync(false)
-            activity.setContentView(content)
-            if (Build.VERSION.SDK_INT >= 37 && Build.VERSION.SDK_INT_FULL >= 3_700_002) {
-                blur = activity.windowManager.isCrossWindowBlurEnabled &&
-                    checkNotNull(activity.getSystemService(UiModeManager::class.java)).contrast <= 0f &&
-                    !checkNotNull(activity.getSystemService(AccessibilityManager::class.java)).isHighContrastTextEnabled
-            }
-            view.viewTreeObserver.registerFrameCommitCallback {
-                val origin = IntArray(2)
-                view.getLocationInWindow(origin)
-                val crop = Rect(0, 0, image.width, image.height).apply { offset(origin[0], origin[1]) }
-                PixelCopy.request(activity.window, crop, image, { status ->
-                    check(status == PixelCopy.SUCCESS) { "Glass capture failed with $status" }
-                    ready.countDown()
-                }, view.handler)
-            }
-        }
-        check(ready.await(5, TimeUnit.SECONDS)) { "Missing glass frame" }
-        fun at(x: Int, y: Int) = image.getPixel(px(x), px(y))
-        check(at(22, 42) == Color.BLACK && at(80, 56) == Color.GREEN) {
-            "Glass corner ${at(22, 42).toUInt().toString(16)}, child ${at(80, 56).toUInt().toString(16)}"
-        }
-        val left = Color.green(at(76, 96))
-        val right = Color.green(at(84, 96))
-        check(if (blur) left in 10..110 && right in 10..110 else left == 0 && right == 0) {
-            "Glass over a black and white edge with blur=$blur gave green channels $left and $right"
-        }
-        val faded = Color.green(at(92, 8))
-        val grouped = Color.green(at(92, 24))
-        check(faded in 50..52 && grouped in 50..52) {
-            "Expected 20% white behind faded glass, got green=$faded on the panel and $grouped in the group"
-        }
-        fun checkExposure(visible: Boolean) = onMain {
-            check((5 in fields.bindings) == visible) { "Expected the field under glass to be mounted=$visible" }
-            check((4 in view.exposedAccessibilityIds()) == visible) {
-                "Expected the button under the glass to be exposed=$visible"
-            }
-        }
-        checkExposure(blur)
-        if (blur) onMain {
-            val edit = fields.bindings.getValue(5).view
-            check(edit.requestFocus())
-            scene.paint(2, 24f, glass = true)
-            fields.sync(false)
-            view.onSceneUpdated()
-            check(fields.bindings[5]?.view === edit && edit.isFocused) { "Glass paint lost the focused editor" }
-            check(4 in view.exposedAccessibilityIds())
-            check(scene.nodes.getValue(2).sheetCardColor(Color.WHITE) == Color.TRANSPARENT) {
-                "Tinted sheet has an opaque card before drawing"
-            }
-        }
-        if (!toggleGlass) return
-        check(blur) { "Start the settings probe with blur enabled and default contrast" }
-        val panel = scene.nodes.getValue(2)
-        onMain {
-            panel.renderDirty = false
-            activity.setContentView(View(activity))
-            check(panel.renderDirty) { "Detaching the canvas must retire its blur" }
-            activity.setContentView(content)
-        }
-        fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(
-            uiAutomation.executeShellCommand(command),
-        ).bufferedReader().use { it.readText().trim() }
-        fun awaitPaint(key: String, enabled: Boolean) {
-            val limit = SystemClock.uptimeMillis() + 5000
-            while (true) {
-                var painted = false
-                onMain {
-                    painted = coverage.lastOrNull() == (!enabled to !enabled) && (5 in fields.bindings) == enabled
-                }
-                if (painted) break
-                check(SystemClock.uptimeMillis() < limit) { "No repaint for $key with blur enabled=$enabled" }
-                SystemClock.sleep(50)
-            }
-            checkExposure(enabled)
-        }
-        val settings = listOf(
-            "global disable_window_blurs" to "1",
-            "secure high_text_contrast_enabled" to "1",
-        )
-        for ((key, value) in settings) {
-            check(shell("settings get $key") == "null") { "Use a fresh emulator with $key unset" }
-            try {
-                shell("settings put $key $value")
-                awaitPaint(key, false)
-            } finally {
-                shell("settings delete $key")
-            }
-            awaitPaint(key, true)
-        }
-        onMain {
-            check(coverage.all { (a, b) -> a == b }) { "Accessibility saw inconsistent coverage $coverage" }
-        }
-    }
-
     private fun quantity() = uiAutomation.rootInActiveWindow
         ?.findAccessibilityNodeInfosByText("Quantity")?.singleOrNull { it.className == "android.widget.EditText" }
 
@@ -638,11 +602,180 @@ internal fun probeCanvas(context: Context, scene: SceneState) = ExactCanvasView(
     onGestureCommit = { _, _, _, _, _ -> }, onLocalScroll = {},
 )
 
+/** [box] is 64 dp wide and high at the origin and has no other paint. */
+private fun checkBorderPatterns(context: Context, scene: SceneState, box: SceneNode, density: Float, draw: () -> Bitmap) {
+    val dotted = 4
+    val dashed = 5
+    var pixels = draw()
+    fun ink(x: Float, y: Float) = pixels.getPixel((x * density).toInt(), (y * density).toInt())
+    fun drawSides(top: Int, right: Int, bottom: Int, left: Int, width: Float = 8f, topWidth: Float = width) {
+        val row = ByteBuffer.allocate(6).order(ByteOrder.BIG_ENDIAN).put(0x21)
+            .putInt(top or (right shl 8) or (bottom shl 16) or (left shl 24))
+        row.rewind()
+        val before = scene.borderPattern(box)
+        box.renderDirty = false
+        with(scene) { readBorderPattern(box, row) }
+        check(box.renderDirty == (scene.borderPattern(box) != before)) { "A new pattern has to repaint the row" }
+        box.borderTop = topWidth
+        box.borderRight = width
+        box.borderBottom = width
+        box.borderLeft = width
+        pixels = draw()
+    }
+    /** Whether each point along the top side has ink, and that the other sides look the same. */
+    fun expectSides(depth: Float, vararg points: Pair<Float, Boolean>) {
+        for ((at, inked) in points) {
+            val sides = listOf(ink(at, depth), ink(64 - depth, at), ink(at, 64 - depth), ink(depth, at))
+            check(sides.all { it == if (inked) Color.RED else Color.TRANSPARENT }) { "At $at: $sides, expected ink: $inked" }
+        }
+    }
+    fun tint(color: Int) {
+        box.borderColorTop = color
+        box.borderColorRight = color
+        box.borderColorBottom = color
+        box.borderColorLeft = color
+    }
+    tint(Color.RED)
+
+    drawSides(dashed, dashed, dashed, dashed)
+    // Three dashes of 16 with gaps of 8 start and end at the corners.
+    expectSides(4f, 12f to true, 20f to false, 32f to true, 44f to false, 52f to true)
+    drawSides(dotted, dotted, dotted, dotted)
+    // Five round dots, 14 apart.
+    expectSides(4f, 4f to true, 11f to false, 18f to true, 25f to false, 32f to true, 60f to true)
+    expectSides(0.6f, 0.6f to false, 18f to true, 23f to false)
+    drawSides(dotted, dotted, dotted, dotted, width = 1f)
+    // Dots this small are squares and start at the far end.
+    expectSides(0.5f, 63.5f to true, 62.5f to false, 61.5f to true)
+
+    // The container of a native view draws its own border.
+    val container = ExactNativeContainer(context)
+    val size = (64 * density).toInt()
+    container.layout(0, 0, size, size)
+    val width = 8 * density
+    container.setBorder(width, width, width, width, Color.RED, Color.RED, Color.RED, Color.RED)
+    val patterns = dashed or (dashed shl 8) or (dashed shl 16) or (dashed shl 24)
+    container.setBorderPatterns(patterns)
+    pixels = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { container.draw(Canvas(it)) }
+    expectSides(4f, 12f to true, 20f to false, 32f to true)
+
+    // Each side keeps its own pattern and ink up to the diagonal of the corner.
+    box.borderColorLeft = Color.BLUE
+    drawSides(dashed, 0, 0, 0)
+    check(ink(6f, 2f) == Color.RED && ink(2f, 6f) == Color.BLUE) { "The corner of two inks" }
+    check(ink(20f, 4f) == Color.TRANSPARENT && ink(4f, 20f) == Color.BLUE) { "A solid side beside dashes" }
+    box.borderColorLeft = Color.RED
+    // Solid sides in one ink meet without a line, and translucent dashes do not add up.
+    drawSides(dotted, dotted, 0, 0)
+    check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between two solid sides" }
+    // Dots and dashes in one ink meet at the diagonal of the corner.
+    drawSides(dotted, dashed, dashed, dashed)
+    check(ink(7.4f, 0.5f) == Color.TRANSPARENT && ink(0.5f, 7.4f) == Color.RED) { "The corner of dots and dashes" }
+    check(listOf(2f, 3f, 5f).all { ink(it, it) == Color.RED }) { "A line across a dot" }
+    // Dots wider than the dashes beside them would show in a gap.
+    drawSides(dotted, dashed, dashed, dashed, width = 4f, topWidth = 16f)
+    check(ink(1f, 10f) == Color.TRANSPARENT && ink(8f, 10f) == Color.RED) { "Wide dots over a gap" }
+    tint(0x80FF0000.toInt())
+    drawSides(dashed, dashed, dashed, dashed)
+    check(listOf(2f, 4f, 6f).all { ink(it, it) == ink(12f, 4f) }) { "Translucent dashes add up at a corner" }
+    tint(Color.RED)
+
+    // A corner narrower than the border has no inner curve, so straight dashes fill it.
+    box.radiusTL = 4f
+    drawSides(dashed, dashed, dashed, dashed)
+    check(ink(1.6f, 1.6f) == Color.RED && ink(0.4f, 0.4f) == Color.TRANSPARENT) { "A corner narrower than the border" }
+    check(ink(20f, 4f) == Color.TRANSPARENT && ink(32f, 4f) == Color.RED) { "Dashes beside a narrow corner" }
+
+    // A straight side ends in a whole dash beside sides that follow a curve.
+    box.radiusTL = 24f
+    box.radiusTR = 24f
+    drawSides(dashed, dashed, dashed, dashed)
+    check(listOf(2f, 4f, 6f).all { ink(it, 64 - it) == Color.RED }) { "A line between a curved and a straight side" }
+    // Straight dots add nothing to the gaps of a curved side.
+    fun corner() = (1..3).flatMap { x ->
+        (x + 1..7).flatMap { listOf(ink(x.toFloat(), 64f - it), ink(64f - x, 64f - it)) }
+    }.map { it == Color.RED }
+    for (radius in 9..24 step 3) {
+        box.radiusTL = radius.toFloat()
+        box.borderColorBottom = Color.BLUE
+        drawSides(dashed, dashed, dotted, dashed)
+        val cut = corner()
+        box.borderColorBottom = Color.RED
+        drawSides(dashed, dashed, dotted, dashed)
+        check(corner() == cut) { "Dots over a curved side: ${corner()}, expected: $cut" }
+    }
+
+    // The dashes follow a rounded outline without ink outside its ring.
+    box.radiusTL = 24f
+    box.radiusTR = 24f
+    box.radiusBR = 24f
+    box.radiusBL = 24f
+    for ((bottom, topWidth) in listOf(dashed to 8f, 0 to 8f, dashed to 20f)) {
+        drawSides(dashed, dashed, bottom, dashed, topWidth = topWidth)
+        for (x in 0..23) for (y in 0..23) {
+            val outside = hypot(23.5f - x, 23.5f - y) > 24.5f
+            check(!outside || ink(x + 0.5f, y + 0.5f) == Color.TRANSPARENT) { "Ink at ($x, $y), outside the corner" }
+        }
+        check(ink(32f, 32f) == Color.TRANSPARENT) { "Ink inside the border" }
+        val top = (24..40).map { ink(it.toFloat(), 4f) }
+        check(topWidth > 8f || Color.RED in top && Color.TRANSPARENT in top) { "A rounded side without dashes: $top" }
+        if (bottom == 0) check((24..40).all { ink(it.toFloat(), 60f) == Color.RED }) { "A solid side has gaps" }
+        // Below a wider top the other sides are alike, so a dash runs through a corner between them unbroken.
+        if (topWidth > 8f) for (side in listOf(-1, 1)) {
+            val curve = (0..90).map {
+                val angle = it * PI.toFloat() / 180
+                ink(32 + side * (8 + 20 * sin(angle)), 40 + 20 * cos(angle)) == Color.RED
+            }
+            check((3..87).none { !curve[it] && curve[it - 3] && curve[it + 3] }) { "A line across a dash: $curve" }
+        }
+    }
+
+    // Only the neighbours of a wide side have wider dashes at the corner.
+    drawSides(dashed, dashed, dashed, dashed, topWidth = 40f)
+    val bottom = (16..48).map { ink(it.toFloat(), 60f) }
+    check(Color.TRANSPARENT in bottom && Color.RED in bottom) { "Ink of the other sides at the bottom: $bottom" }
+
+    scene.removeBorderPattern(box)
+    box.borderTop = 0f
+    box.borderRight = 0f
+    box.borderBottom = 0f
+    box.borderLeft = 0f
+    box.radiusTL = 0f
+    box.radiusTR = 0f
+    box.radiusBR = 0f
+    box.radiusBL = 0f
+}
+
+private fun checkFallbackText() {
+    val density = 1.5f
+    val label = SceneNode(1).apply {
+        text = "Delete"
+        fontSize = 16f
+    }
+    val paint = TextMeasurer(density).drawPaintFor(label, Color.WHITE)
+    fun width(at: Float) = ByteBuffer.wrap(
+        Tier2Shaper(density = at).shapeRun(
+            label.text, 0, label.text.length, "sans-serif", label.fontSize, 400, false, "en-US", false,
+        ),
+    ).order(ByteOrder.LITTLE_ENDIAN).float
+    val measured = width(density) * density
+    val drawn = paint.measureText(label.text)
+    check(kotlin.math.abs(measured - drawn) < 0.5f) { "Delete measured $measured px but draws at $drawn px" }
+    for (invalid in listOf(0f, -1f, Float.NaN)) {
+        check(width(invalid) == width(1f)) { "Density $invalid gives width ${width(invalid)}" }
+    }
+    val (ascent, descent) = Tier2Shaper(density = density).fontMetrics("sans-serif", label.fontSize, 400)
+    val font = paint.fontMetrics
+    check(kotlin.math.abs(ascent * density + font.ascent) < 0.01f && kotlin.math.abs(descent * density - font.descent) < 0.01f) {
+        "The metrics are $ascent and $descent, drawn at ${font.ascent} and ${font.descent} px"
+    }
+}
+
 private fun checkBoxClips(context: Context) {
     val density = context.resources.displayMetrics.density
     fun px(dp: Int) = (dp * density).roundToInt()
     val scene = SceneState()
-    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14)
+    scene.roots = intArrayOf(1, 3, 5, 10, 12, 14, 16, 19)
     fun box(boxId: Int, left: Float) = SceneNode(boxId).apply {
         x = left
         width = 64f
@@ -712,10 +845,33 @@ private fun checkBoxClips(context: Context) {
         borderColorRight = Color.RED
         clipW = width - borderRight
     }
-    for (id in listOf(2, 4, 6, 11, 13, 15)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
+    val uneven = box(16, 384f).apply {
+        radiusTL = 60f
+        radiusTR = 4f
+        radiusBR = 4f
+        radiusBL = 4f
+        borderLeft = 4f
+        borderTop = 4f
+        borderRight = 40f
+        borderColorLeft = Color.RED
+        borderColorTop = Color.RED
+        borderColorRight = Color.RED
+        clipX = 4f
+        clipY = 4f
+        clipW = 20f
+        clipH = 60f
+    }
+    box(19, 448f).apply {
+        radiusTL = 30f
+        radiusTR = 10f
+        radiusBR = 0f
+        radiusBL = 0f
+        radiiY = floatArrayOf(10f, 30f, 0f, 0f)
+    }
+    for (id in listOf(2, 4, 6, 11, 13, 15, 17, 20)) scene.nodes.getValue(id).flags = FLAG_PRESSABLE
     fun canvas(scene: SceneState) = probeCanvas(context, scene)
     val view = canvas(scene)
-    val pixels = Bitmap.createBitmap(px(384), px(64), Bitmap.Config.ARGB_8888)
+    val pixels = Bitmap.createBitmap(px(512), px(64), Bitmap.Config.ARGB_8888)
     view.layout(0, 0, pixels.width, pixels.height)
     view.draw(Canvas(pixels))
     val ax = view.accessibilityNodeProvider as CanvasAccessibility
@@ -742,6 +898,21 @@ private fun checkBoxClips(context: Context) {
         expect(x, y, Color.TRANSPARENT)
         expect(64 + x, y, Color.BLUE)
     }
+    // The inner corner is 56 by 56, though the box inside the border is only 20 wide. The child and an inset
+    // shadow keep to its curve.
+    expect(384 + 22, 15, Color.RED)
+    expect(384 + 22, 22, Color.BLUE)
+    scene.nodes.getValue(17).bgColor = 0
+    val shade = ByteBuffer.allocate(22).put(0x81.toByte()).putFloat(0f).putFloat(0f).putFloat(0f).putFloat(64f).putInt(Color.GREEN)
+    with(scene) { readShadow(uneven, shade.apply { rewind() }) }
+    view.draw(Canvas(pixels))
+    expectPixel(384 + 22, 15, Color.RED)
+    expectPixel(384 + 22, 22, Color.GREEN)
+    // The corners are 30 by 10 and 10 by 30.
+    expect(448 + 3, 3, Color.TRANSPARENT)
+    expect(448 + 9, 5, Color.BLUE)
+    expect(448 + 61, 3, Color.TRANSPARENT)
+    expect(448 + 59, 9, Color.BLUE)
     // Both left corners fit at 32 dp. The top-left inner arc has radii (16, 24).
     expect(128 + 18, 10, Color.TRANSPARENT)
     expect(128 + 22, 16, Color.BLUE)
@@ -831,10 +1002,13 @@ private fun checkBoxClips(context: Context) {
     root.flags = 0
     root.children = SceneNode.EMPTY_INTS
     root.opacity = 0.5f
-    fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) {
-        val stamp = ByteBuffer.allocate(21).put(0x80.toByte()).putFloat(x).putFloat(y)
-            .putFloat(blur).putFloat(spread).putInt(Color.RED)
-        stamp.flip()
+    fun layer(ink: Int, x: Float = 0f, blur: Float = 0f, spread: Float = 0f, y: Float = 0f, inset: Boolean = false) =
+        ByteBuffer.allocate(21).put(if (inset) 0x81.toByte() else 0x80.toByte())
+            .putFloat(x).putFloat(y).putFloat(blur).putFloat(spread).putInt(ink).array()
+    fun drawShadows(box: SceneNode, vararg layers: ByteArray) {
+        val stamp = ByteBuffer.allocate(21 * layers.size + 1)
+        for (layer in layers) stamp.put(layer)
+        stamp.rewind()
         with(scene) {
             readShadow(box, stamp)
             indexShadows(false)
@@ -842,6 +1016,8 @@ private fun checkBoxClips(context: Context) {
         pixels.eraseColor(Color.TRANSPARENT)
         view.draw(Canvas(pixels))
     }
+    fun drawShadow(blur: Float, spread: Float = 0f, x: Float = 16f, y: Float = 0f, box: SceneNode = root) =
+        drawShadows(box, layer(Color.RED, x, blur, spread, y))
     drawShadow(0f)
     expectPixel(32, 32, Color.TRANSPARENT)
     expectPixel(72, 2, Color.TRANSPARENT)
@@ -861,9 +1037,68 @@ private fun checkBoxClips(context: Context) {
     expectPixel(214, 10, Color.RED)
     expectPixel(220, 4, Color.TRANSPARENT)
 
-    scene.removeShadow(root)
     root.radiusTL = 0f
     root.radiusTR = 0f
+    // A positive spread must leave a soft edge on both sides of the face.
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, blur = 8f, spread = 16f, inset = inset))
+        val edge = if (inset) 48 else 80
+        val alpha = Color.alpha(pixels.getPixel(px(edge), px(32)))
+        check(alpha in 100..150) { "Spread edge alpha was $alpha, inset=$inset" }
+        expectPixel(32, 32, Color.TRANSPARENT)
+        expectPixel(if (inset) 72 else 56, 32, Color.TRANSPARENT)
+    }
+    // On the side that the shadow leaves, the caster must not show along the rounded edge.
+    // The rows leave out the ink that an inset blur has at the top and bottom edges.
+    root.radiusTL = 16f
+    root.radiusTR = 16f
+    root.radiusBL = 16f
+    root.radiusBR = 16f
+    for (inset in listOf(false, true)) {
+        drawShadows(root, layer(Color.RED, x = 24f, blur = 6f, inset = inset))
+        val far = if (inset) px(44) until px(64) else 0 until px(12)
+        val stain = far.maxOf { x -> (px(11)..px(53)).maxOf { y -> Color.alpha(pixels.getPixel(x, y)) } }
+        check(stain == 0) { "The caster left alpha $stain on the far side, inset=$inset" }
+        val ink = Color.alpha(pixels.getPixel(px(if (inset) 12 else 72), px(32)))
+        check(ink == 255) { "The offset shadow has alpha $ink, inset=$inset" }
+    }
+    root.radiusTL = 0f
+    root.radiusTR = 0f
+    root.radiusBL = 0f
+    root.radiusBR = 0f
+    // The first layer covers the second, and an opaque ink stays opaque inside its blur.
+    drawShadows(root, layer(Color.RED, x = 16f, blur = 2f), layer(Color.BLUE, x = 16f, spread = 8f))
+    expectPixel(32, 32, Color.TRANSPARENT)
+    expectPixel(72, 32, Color.RED)
+    expectPixel(86, 32, Color.BLUE)
+
+    // Inset layers cover the background from the padding edge inwards, never the border's room.
+    root.bgColor = Color.GREEN
+    root.borderLeft = 8f
+    drawShadows(root, layer(Color.RED, x = 8f, inset = true), layer(Color.BLUE, x = 16f, inset = true))
+    check(!scene.shadowBranch(root)) { "An inset shadow stays in its box" }
+    for ((x, ink) in listOf(4 to Color.GREEN, 12 to Color.RED, 20 to Color.BLUE, 40 to Color.GREEN)) expectPixel(x, 32, ink)
+    expectPixel(72, 32, Color.TRANSPARENT)
+    // Spread narrows the opening to nothing. Rounded corners keep the ink inside.
+    root.radiusTL = 32f
+    drawShadows(root, layer(Color.RED, spread = 40f, inset = true))
+    expectPixel(2, 2, Color.TRANSPARENT)
+    expectPixel(36, 32, Color.RED)
+    root.bgColor = 0
+    root.borderLeft = 0f
+    root.radiusTL = 0f
+    drawShadows(root, layer(Color.RED, blur = 16f, inset = true))
+    val fall = listOf(0, 4, 12, 32).map { Color.alpha(pixels.getPixel((it * density).toInt(), (32 * density).toInt())) }
+    check(fall[0] in 100..140 && fall[1] in 20 until fall[0] && fall[2] < fall[1] && fall[3] == 0) {
+        "An inset blur falls from half its ink at the edge to none: $fall"
+    }
+
+    scene.removeShadow(root)
+    checkBorderPatterns(context, scene, root, density) {
+        pixels.eraseColor(Color.TRANSPARENT)
+        view.draw(Canvas(pixels))
+        pixels
+    }
     root.children = intArrayOf(badge.id)
     root.clipEnabled = false
     root.opacity = 0.5f
@@ -892,13 +1127,11 @@ private fun checkBoxClips(context: Context) {
         nodes[2] = SceneNode(2).apply {
             parentId = 1
             kind = KIND_TEXT
-            // The paragraph paints the inline button before clipping its children.
             width = 100f
             height = 100f
             clipEnabled = true
             clipW = width
             clipH = height
-            radiusTL = 50f
             fontSize = 9f
             children = intArrayOf(3)
         }
@@ -922,10 +1155,10 @@ private fun checkBoxClips(context: Context) {
         check(changingAx.performAction(3, AccessibilityNodeInfo.ACTION_CLICK, null) == visible)
     }
     expectInline(true)
-    // A paint delta can reveal or hide a button without changing either box.
-    for (radius in listOf(50f, 0f)) {
+    // A paint delta can reveal or hide a button without changing a box. Its paragraph cuts it, as the outer box does.
+    for (id in 1..2) for (radius in listOf(50f, 0f)) {
         changing.enableAccessibilityTracking()
-        changing.paint(1, radius)
+        changing.paint(id, radius)
         check(changing.axTopologyChanged)
         changingView.onSceneUpdated()
         expectInline(radius == 0f)
@@ -955,13 +1188,13 @@ private fun checkBoxClips(context: Context) {
     check(CanvasAccessibility.hitVirtualAt(scene, 32f, 32f, 64f, 64f) == 9)
 
     // The window can reuse its pixels after the page shrinks above the keyboard.
-    val page = SceneNode(16).apply {
-        width = 384f
+    val page = SceneNode(21).apply {
+        width = pixels.width / density
         height = 32f
         bgColor = Color.WHITE
-        children = intArrayOf(17)
+        children = intArrayOf(22)
     }
-    val composer = SceneNode(17).apply {
+    val composer = SceneNode(22).apply {
         parentId = page.id
         width = 64f
         height = 16f
@@ -1003,6 +1236,7 @@ private fun checkBoxClips(context: Context) {
 private fun checkSheetBars(context: Context) {
     val window = checkNotNull(android.app.Dialog(context).window)
     window.applyEdgeToEdge(Color.TRANSPARENT)
+    check(!window.isNavigationBarContrastEnforced)
     val backdrop = FrameLayout(context)
     val modern = Build.VERSION.SDK_INT >= 30
     val status = if (modern) WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS else View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR

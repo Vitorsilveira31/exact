@@ -12,6 +12,7 @@
 //! only for the same reader epoch and router state.
 use super::*;
 use exact_core::scene_delta::{PendingItem, StringProperty as Sp};
+use exact_core::SmallSort;
 use exact_scene::{flag, Kind};
 
 /// What the pending delta changes of the rows that coverage is read from: nothing, or the
@@ -67,7 +68,7 @@ impl Covered {
         held.extend(moved);
         let start = held.len();
         held.extend(nodes.iter().copied().map(number));
-        held[start..].sort_unstable();
+        held[start..].small_sort();
         self.held.set(held);
     }
 
@@ -197,8 +198,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return false;
         }
         let inert = PropId::Inert as u16;
-        #[cfg(not(exact_core_product))]
-        let top = self.session.as_ref().and_then(|s| s.open_modals()?.last());
         let mut cur = Some(slot);
         while let Some(id) = cur {
             let Some(row) = reader.get(id) else {
@@ -221,12 +220,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return false;
             }
             #[cfg(not(exact_core_product))]
-            if top.is_some()
-                && matches!(
-                    crate::screen::dialog(&row, top.map(String::as_str)),
-                    Some((_, true))
-                )
-            {
+            if self.owns_input(&row) {
                 return false;
             }
             cur = row.layout.and_then(|l| l.parent);
@@ -234,9 +228,35 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         false
     }
 
+    /// Whether this row is the open dialog that owns input.
+    #[cfg(not(exact_core_product))]
+    fn owns_input(&self, row: &TextNode) -> bool {
+        let top = self.session.as_ref().and_then(|s| s.open_modals()?.last());
+        top.is_some_and(|top| matches!(crate::screen::dialog(row, Some(top)), Some((_, true))))
+    }
+
+    /// Whether a cover or authored inertness keeps `node` from input. A scene without native
+    /// dialogs does not say which one is open, so the session does. Linux and Windows present
+    /// dialogs themselves, so theirs is such a scene even in a build with native views.
+    pub(super) fn scene_inert(&self, scene: &exact_scene::Snapshot, node: u32) -> bool {
+        #[cfg(all(exact_native, not(exact_core_product)))]
+        if self.view.sites.dialogs {
+            return scene.inert(node);
+        }
+        #[cfg(not(exact_core_product))]
+        if scene.inert(node) && !scene.navigation_covered(node) {
+            let reader = self.session.as_ref().map(|s| s.reader());
+            return scene.authored_inert_with(node, |at| {
+                let row = reader.as_ref().and_then(|r| r.get(r.resolve(at)?));
+                row.is_some_and(|row| self.owns_input(&row))
+            });
+        }
+        scene.inert(node)
+    }
+
     fn judged(&self, id: SlotId, node: u32) -> bool {
         if !self.navigates() {
-            return self.view.scene.snapshot().inert(node);
+            return self.scene_inert(&self.view.scene.snapshot(), node);
         }
         if self.view.last.is_some()
             && self
@@ -253,7 +273,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_native)]
         if self.view.status.dirty() && (self.view.sites.dialogs || self.view.sites.navigation) {
             return self
-                .with_input_scene(|scene| scene.inert(self.published_node(scene, id, node)))
+                .with_input_scene(|scene| {
+                    self.scene_inert(scene, self.published_node(scene, id, node))
+                })
                 .unwrap_or(true);
         }
         // Authored inertness follows the live state. A clean scene already has it.
@@ -321,7 +343,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let scene = &self.view.scene.snapshot();
         let target = self.published_node(scene, id, node);
         match authored {
-            true => scene.inert(target),
+            true => self.scene_inert(scene, target),
             false => scene.navigation_covered(target),
         }
     }
@@ -416,7 +438,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let mut repeated = last.keyed.by_key.values().any(|nodes| nodes.len() > 1)
                 || made.iter().any(|key| last.keyed.by_key.contains_key(key));
             if !repeated && made.len() > 1 {
-                made.sort_unstable();
+                made.small_sort();
                 repeated = made.windows(2).any(|w| w[0] == w[1]);
             }
             if repeated {
@@ -509,7 +531,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             PendingItem::Removed(id) => {
                 let node = self.independent(id)?;
                 #[cfg(exact_native)]
-                if let Some(nav) = &self.last.nav {
+                if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                     let name = nav.nodes.get(&node)?.props.name.as_deref();
                     if name.is_some_and(|s| nav.watched_names.contains(s))
                         || self
@@ -564,7 +586,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
         if created {
             // The parent splice checks where the new subtree attaches.
             #[cfg(exact_native)]
-            if let Some(nav) = &self.last.nav {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                 if p.string(Sp::NavigationBar).is_some()
                     || p.string(Sp::NavigationScroll).is_some()
                     || p.string(Sp::SemanticTag).is_some_and(|s| s == "header")
@@ -616,7 +638,7 @@ impl<'a, const SELECT: u32> PendingInput<'a, SELECT> {
             if !same_href || interactive != effect.is_none_or(|(r, _)| r.interactive != 0) {
                 return None;
             }
-            if let Some(nav) = &self.last.nav {
+            if let Some(nav) = crate::native::with_bar::<SELECT, _>(self.last.nav.as_ref()) {
                 let update =
                     crate::native::Navigation::extract(node, row, site, &sites.plan, None).ok()?;
                 if update.route.is_some() || nav.nodes.get(&node)?.props != update.props {

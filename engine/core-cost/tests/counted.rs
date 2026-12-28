@@ -53,9 +53,9 @@ fn counted_notes(n: usize, step: Option<NotesStep>) -> Vec<(String, i64)> {
     delta(&readings[0], &readings[1])
 }
 
-#[test]
-#[ignore = "development counters over Notes' turns at 10 and 10,000 notes"]
-fn notes_counted_work() {
+/// The flat law on the real plan (LLP 1190 C4): a Notes turn asks the driver for the same
+/// layout work, and reads as many scene rows, whatever the list holds.
+fn notes_work_is_flat(long: usize) {
     development();
     for (op, step) in [
         ("notes-press", Some(NotesStep::Press)),
@@ -63,17 +63,29 @@ fn notes_counted_work() {
         ("notes-back", Some(NotesStep::Back)),
         ("notes-reply-one", None),
     ] {
-        let layout = |n| {
+        let work = |n| {
             let work = counted_notes(n, step);
             println!(
                 "COUNTED {}",
                 serde_json::json!({"n": n, "op": op, "work": work})
             );
-            let of_layout = |(name, _): &(String, i64)| name.starts_with("layout.");
-            work.into_iter().filter(of_layout).collect::<Vec<_>>()
+            let held = |(name, _): &(String, i64)| {
+                name.starts_with("layout.") || name == "scene.reader_row_reads"
+            };
+            work.into_iter().filter(held).collect::<Vec<_>>()
         };
-        // The flat law on the real plan (LLP 1190 C4): a Notes turn asks the driver
-        // for the same layout work whatever the list holds.
-        assert_eq!(layout(10), layout(10_000), "{op}: layout work grew");
+        assert_eq!(work(10), work(long), "{op}: the work grew");
     }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn notes_turns_do_no_more_work_for_a_longer_list() {
+    notes_work_is_flat(100);
+}
+
+#[test]
+#[ignore = "development counters over Notes' turns at 10 and 10,000 notes"]
+fn notes_counted_work() {
+    notes_work_is_flat(10_000);
 }

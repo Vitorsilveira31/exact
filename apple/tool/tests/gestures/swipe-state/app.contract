@@ -1,0 +1,73 @@
+component App:
+  state items = ["Eggs", "Oats", "Plums"]
+  state log = "log"
+  state waiting = false
+  state place = 0
+  state wide = false
+  action remove(item: string):
+    items = items.filter(i => i != item)
+  action changed(item: string, event: ToggleEvent):
+    log = `${log} ${item}:${event.newState}`
+    if item == "Moved" || item == "Resized":
+      waiting = event.newState == "open"
+  action pick(word: string):
+    log = `${log} ${word}!`
+  action confirm(event: ListActionEvent):
+    log = `${log} Rye!`
+  action shut:
+    waiting = false
+    place = place == 0 ? 0.4 : 0
+    wide = !wide
+  task later when waiting:
+    after(700, shut)
+  view:
+    column width="100%" height="100%":
+      text "Away" testId="away" height=48
+      text log testId="log" height=80
+      scroll flex=1 min-height=0 testId="page":
+        column gap=8 height=900:
+          list virtualized=true estimated-item-height=52 height=52 width="100%":
+            for item in ["Rye"] key=item:
+              row delete=confirm toggle=changed(item) height=52 width="100%" testId=item:
+                text item
+          for item in items key=item:
+            row delete=remove(item) toggle=changed(item) height=52 width="100%" testId=item:
+              text item
+          scroll swipeContent="word-ltr" swipeLeading=SwipeActions(ids=["pin-ltr"]) swipeTrailing=SwipeActions(ids=["reset-ltr", "discard-ltr"]) direction="ltr" toggle=changed("ltr") testId="swipe-ltr":
+            row id="word-ltr" width="100%" height=52 flex-shrink=0 scroll-snap-align="start" testId="ltr":
+              text "Word ltr"
+            button id="pin-ltr" testId="pin-ltr" press=pick("ltr") width="4rem" flex-shrink=0:
+              text "Pin" text-align="center"
+            button id="reset-ltr" press=pick("ltr") width="5rem" flex-shrink=0:
+              text "Reset" text-align="center"
+            button id="discard-ltr" press=pick("ltr") width="5rem" flex-shrink=0:
+              text "Delete" text-align="center"
+          scroll swipeContent="word-rtl" swipeLeading=SwipeActions(ids=["pin-rtl"]) swipeTrailing=SwipeActions(ids=["reset-rtl", "discard-rtl"]) direction="rtl" toggle=changed("rtl") testId="swipe-rtl":
+            row id="word-rtl" width="100%" height=52 flex-shrink=0 scroll-snap-align="start" testId="rtl":
+              text "Word rtl"
+            button id="pin-rtl" testId="pin-rtl" press=pick("rtl") width="4rem" flex-shrink=0:
+              text "Pin" text-align="center"
+            button id="reset-rtl" press=pick("rtl") width="5rem" flex-shrink=0:
+              text "Reset" text-align="center"
+            button id="discard-rtl" press=pick("rtl") width="5rem" flex-shrink=0:
+              text "Delete" text-align="center"
+          column direction="rtl" width="100%":
+            row delete=pick("Dal") toggle=changed("Dal") height=52 width="100%" testId="Dal":
+              text "Dal"
+          scroll swipeContent="moved" swipeTrailing=SwipeActions(ids=["hide"]) scrollLeft=place toggle=changed("Moved"):
+            row id="moved" width="100%" height=52 flex-shrink=0 scroll-snap-align="start" testId="Moved":
+              text "Closed by its offset"
+            button id="hide" press=pick("Moved") width="5rem" flex-shrink=0:
+              text "Hide" text-align="center"
+          scroll swipeContent="resized" swipeLeading=SwipeActions(ids=["mark"]) swipeTrailing=SwipeActions(ids=["clear"]) toggle=changed("Resized"):
+            row id="resized" width="100%" height=52 flex-shrink=0 scroll-snap-align="start" testId="Resized":
+              text "Closed by its actions"
+            button id="mark" press=pick("Resized") width=(wide ? 120 : 80) flex-shrink=0:
+              text "Mark" text-align="center"
+            button id="clear" press=pick("Resized") width="5rem" flex-shrink=0:
+              text "Clear" text-align="center"
+          list listStyle="inset-grouped" width="100%" height=190:
+            section:
+              for item in ["Map", "Trail"] key=item:
+                row delete=pick(item) toggle=changed(item) height=52 testId=item:
+                  text item

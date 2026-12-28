@@ -145,10 +145,11 @@ impl Build<'_, '_, '_> {
         {
             return Ok(());
         }
-        if group_body(self.doc, self.styles, index).is_none() {
+        let Some(body) = group_body(self.doc, self.styles, index) else {
             return Err("font".into());
-        }
-        if self.group_sizes_only {
+        };
+        // Conversion admits a flex body only when no check reads its lines.
+        if self.group_sizes_only || self.styles[body].display == Display::Flex {
             return Ok(());
         }
         let font = style.font;

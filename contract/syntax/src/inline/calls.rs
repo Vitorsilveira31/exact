@@ -25,7 +25,7 @@
 //! Cycles are refused (D4), and so is a body that grows past [`LIMIT`]
 //! statements or generated argument bindings, before expansion copies any body.
 
-use super::subst::{subst_expr, subst_outcome_subject, subst_stmts, Subst};
+use super::subst::{subst_command_arg, subst_expr, subst_outcome_subject, subst_stmts, Subst};
 use crate::ast::{Action, BinOp, Component, Expr, File, ShapeDecl, Stmt, NOOP};
 use crate::parser::SyntaxError;
 use crate::{Span, HOST_COMMANDS};
@@ -343,9 +343,20 @@ pub fn joins_record_edits(action: &Action) -> bool {
     walk(&action.body, None, &mut BTreeMap::new())
 }
 
-/// The file with every same-component call expanded, each component's in
-/// its own scope, and what could not be. Running it again changes nothing.
+/// The file with every `forget` and same-component call expanded, each component's
+/// in its own scope, and what could not be. Running it again changes nothing.
 pub fn expand_file(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
+    match super::forget::expand(file) {
+        Err(refused) => (Cow::Borrowed(file), refused),
+        Ok(None) => expand_calls(file),
+        Ok(Some(written)) => {
+            let (out, errors) = expand_calls(&written);
+            (Cow::Owned(out.into_owned()), errors)
+        }
+    }
+}
+
+fn expand_calls(file: &File) -> (Cow<'_, File>, Vec<SyntaxError>) {
     let mut checked = Vec::new();
     let records = std::cell::LazyCell::new(|| super::record_constructors(file));
     for (ci, c) in file.components.iter().enumerate() {
@@ -508,7 +519,11 @@ fn apart(
                 bind(name, tag, fresh, &mut env);
             }
             Stmt::Assign { expr, .. } => apply(expr),
-            Stmt::Command { args, .. } => args.iter_mut().for_each(apply),
+            Stmt::Command { args, .. } => {
+                for arg in args.iter_mut().filter(|_| !env.is_empty()) {
+                    *arg = subst_command_arg(arg, &mut subst, &BTreeMap::new());
+                }
+            }
             Stmt::Send { args, key, .. } => args.iter_mut().chain(key).for_each(apply),
             Stmt::Refresh { target, .. }
             | Stmt::More { target, .. }
@@ -1076,8 +1091,11 @@ impl<'a> Cx<'a> {
 }
 
 /// A name as its author wrote it, without its component, view or data suffix. The action behind
-/// a prop's `noop` shows as the prop.
+/// a prop's `noop` shows as the prop, and the one behind a dialog button's `value` as `value`.
 pub fn shown(name: &str) -> &str {
+    if name.contains(crate::BOUND_DIALOG_VALUE) {
+        return "value";
+    }
     let name = crate::data_name(name.split('#').next().unwrap_or(name));
     let noop = name.strip_prefix(NOOP).and_then(|n| n.split(':').next());
     noop.unwrap_or(name)

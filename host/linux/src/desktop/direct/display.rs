@@ -205,7 +205,7 @@ pub(super) fn run(
         if let Some(tool) = host.tool.take() {
             state.use_tool(tool);
         }
-        if state.closed {
+        if state.closed || host.closed {
             return Ok(());
         }
         host.expire_bar();
@@ -279,6 +279,7 @@ pub(super) fn run(
             match event {
                 Input::Resize(serial, (w, h)) => {
                     host.resize(w, h, host.scale)?;
+                    host.fill(state.output.chrome.mode.full)?;
                     state.output.asks.push((serial, host.wanted));
                 }
                 Input::Mode(mode) => state.output.chrome.mode = mode,

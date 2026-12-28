@@ -159,7 +159,11 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
         failures.append("ink: node \(id) differs from TextColour")
       }
     }
-    let enabled = !expected.inert(id) && node.flags & SceneFlag.disabled == 0
+    let enabled =
+      node.flags & SceneFlag.disabled == 0 && (!(view is UITextField) || !expected.inert(id))
+    if view is UIControl && expected.inert(id) && view.isUserInteractionEnabled {
+      failures.append("interaction: covered control \(id) accepts input")
+    }
     if let control = view as? UIControl, control.isEnabled != enabled {
       failures.append("enabled: node \(id) differs from scene")
     }
@@ -195,7 +199,7 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
       var actual: UInt32?
       while let view = hit {
         if let control = view as? UIControl, host.views[UInt32(clamping: control.tag)] === control,
-          control.isEnabled
+          control.isEnabled, control.isUserInteractionEnabled
         {
           actual = UInt32(control.tag)
           break

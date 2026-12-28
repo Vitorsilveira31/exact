@@ -201,12 +201,13 @@ extension ExactMacAppDelegate {
       else { fatalError("expected one preferences window for session \(id)") }
       return win
     }
-    func dockPin() -> NSMenuItem {
+    func dockItems() -> [NSMenuItem] {
       guard let dock = NSApp.delegate?.applicationDockMenu?(NSApp),
-        dock.items.count == 1, dock.items[0].title == "Pin"
-      else { fatalError("missing the main window's Dock command") }
-      return dock.items[0]
+        dock.items.map(\.title) == ["Guide", "Pin"]
+      else { fatalError("missing the main window's Dock commands") }
+      return dock.items
     }
+    func dockPin() -> NSMenuItem { dockItems()[1] }
     func choose(_ item: NSMenuItem, pinned: Bool) {
       guard let target = item.target, let action = item.action else {
         fatalError("missing Dock target")
@@ -257,6 +258,15 @@ extension ExactMacAppDelegate {
     checkStandardItems()
     choose(initialPin, pinned: false)
     choose(dockPin(), pinned: true)
+    let openLink = host.externalLinks.open
+    var guides = [String]()
+    host.externalLinks.open = {
+      guides.append($0.absoluteString)
+      return true
+    }
+    choose(dockItems()[0], pinned: true)
+    guard guides == ["https://example.org/guide"] else { fatalError("the Dock opened \(guides)") }
+    host.externalLinks.open = openLink
     let key = NSEvent.keyEvent(
       with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0,
       windowNumber: window.windowNumber, context: nil, characters: ",",

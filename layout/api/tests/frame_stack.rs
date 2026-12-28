@@ -40,7 +40,7 @@ impl SolverFrame for Child {
                         .tree
                         .text(c.node)
                         .is_empty()
-                        .then_some(EstimateRevision(7)),
+                        .then_some(EstimateRevision::new(7)),
                     ..Default::default()
                 }),
             )
@@ -122,7 +122,10 @@ fn nested_questions_propagate_estimates_and_replay_the_final_child_proof() {
     let space = ConstraintSpace::default();
     j.start(root, space.clone(), Solver::Block).unwrap();
     let first = finish(&mut j);
-    assert_eq!(j.arena().get(first).provisional, Some(EstimateRevision(7)));
+    assert_eq!(
+        j.arena().get(first).provisional,
+        Some(EstimateRevision::new(7))
+    );
     j.start(root, space.clone(), Solver::Block).unwrap();
     assert_ne!(first, finish(&mut j));
     assert_eq!(

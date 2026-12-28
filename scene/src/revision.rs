@@ -30,6 +30,9 @@ pub trait Side: Copy + PartialEq + core::fmt::Debug + Default {
     /// Keyed by node: removing the node removes its row.
     const BY_NODE: bool;
     const HAS_TEXT: bool;
+    /// One of the tables that few scenes fill. The first [`Side::of_mut`] allocates them all, so
+    /// a visitor asks [`Side::unused`] first.
+    const SPARSE: bool;
     fn key(&self) -> u64;
     /// Validate the constraints declared on this record.
     fn validate(&self) -> Refusal;
@@ -42,6 +45,9 @@ pub trait Side: Copy + PartialEq + core::fmt::Debug + Default {
     fn rows_mut(r: &mut Revision) -> &mut Vec<Self>;
     fn of(s: &Sides) -> &Rows<Self>;
     fn of_mut(s: &mut Sides) -> &mut Rows<Self>;
+    fn unused(s: &Sides) -> bool {
+        Self::SPARSE && Self::of(s).is_empty()
+    }
 }
 
 /// An operation over every side table ([`each_side`]).

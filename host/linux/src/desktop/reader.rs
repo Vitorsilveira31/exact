@@ -1,34 +1,42 @@
-//! The local document reader qualification trial (LLP 1231.000 D20).
-use super::{backend::Surface, Action};
+//! The pages of each `iframe`, in web views of WebKitGTK (LLP 1231.000 D20).
+use super::{api, backend::Surface, entry, Action};
+use crate::host::asks::{Ask, Told};
 use exact_core_engine::CoreEngine;
-use exact_plan::EventKind;
+use exact_core_plan::{handles, node_bindings, vocab::PropId, BindingKey, FRAME_EVENTS};
+use exact_plan::NodesId;
 use futures_channel::oneshot;
 use gtk4::{glib, prelude::*, Label, Overlay, Widget};
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
+    collections::{BTreeMap, HashMap, VecDeque},
+    path::PathBuf,
     rc::{Rc, Weak},
     sync::{
         atomic::{AtomicBool, Ordering},
         mpsc::Sender,
-        Arc,
+        Arc, Mutex,
     },
 };
-use webkit6::{self as web, prelude::*};
+use webkit::WebKit;
 #[cfg(feature = "guest-trial")]
 mod bundle;
-#[cfg(feature = "guest-trial")]
-pub(super) use bundle::Message;
+mod moves;
+mod webkit;
 
 #[derive(Clone)]
 enum Page {
-    Passive(Arc<str>),
+    /// HTML of the app. Its scripts run with `allow-scripts`.
+    Document { html: Arc<str>, scripts: bool },
+    /// An address on the web with its `sandbox`. It keeps cookies with `allow-same-origin`. The
+    /// app can listen to where the page goes.
+    Web { sandbox: Arc<str>, listens: bool },
     #[cfg(feature = "guest-trial")]
     Bundle(Arc<bundle::Bundle>),
 }
 
-/// Only admission can add bundled documents. A computed source has no file key.
-#[cfg_attr(test, derive(Default))]
-pub struct Documents(Vec<(usize, Page)>);
+/// The documents that the package holds, by the number of their declaration.
+#[derive(Default)]
+pub struct Documents(HashMap<u32, Page>);
 
 impl crate::Http for Documents {
     fn documents(&self) -> Option<&Documents> {
@@ -37,44 +45,18 @@ impl crate::Http for Documents {
 }
 
 impl Documents {
-    pub fn read(plan: &exact_plan::Plan, root: &std::path::Path) -> Result<Self, String> {
-        let files =
-            exact_core_link::reader::documents(plan, root, false, "Linux", &[EventKind::Load])?;
-        Self::checked(
-            files
-                .into_iter()
-                .map(|(key, body)| (key, Page::Passive(body.into())))
-                .collect(),
-        )
-    }
-
-    fn checked(files: Vec<(usize, Page)>) -> Result<Self, String> {
-        // WebKit aborts during process creation when the OS denies
-        // bubblewrap a user namespace. Check before opening the window.
-        if std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_some()
-            || !std::process::Command::new("/usr/bin/bwrap")
-                .args([
-                    "--unshare-user",
-                    "--ro-bind",
-                    "/usr",
-                    "/usr",
-                    "--symlink",
-                    "usr/lib",
-                    "lib",
-                    "--symlink",
-                    "usr/lib64",
-                    "lib64",
-                    "--",
-                    "/usr/bin/true",
-                ])
-                .status()
-                .is_ok_and(|status| status.success())
-        {
-            return Err(
-                "The Linux reader requires a working WebKit process sandbox on this system.".into(),
-            );
-        }
-        Ok(Self(files))
+    /// Nothing for an app without an `iframe`.
+    pub(super) fn installed(
+        plan: &exact_plan::Plan,
+        documents: BTreeMap<u32, String>,
+    ) -> Option<Self> {
+        exact_core_link::reader::selected(plan).then(|| {
+            let page = |(site, html): (u32, String)| {
+                let (html, scripts) = (html.into(), scripts(sandbox(plan, site)));
+                (site, Page::Document { html, scripts })
+            };
+            Self(documents.into_iter().map(page).collect())
+        })
     }
 
     pub(super) fn packet(
@@ -90,17 +72,24 @@ impl Documents {
             return None;
         }
         let (target, resource, source) = host.engine.webview_grant(node)?;
-        let body = self
-            .0
-            .iter()
-            .find(|(key, _)| *key == resource as usize)
-            .map(|(_, body)| body.clone())
-            .or_else(|| inline(&source).map(|text| Page::Passive(text.into())))
-            .filter(|page| match page {
-                Page::Passive(body) => !body.contains('\0'),
-                #[cfg(feature = "guest-trial")]
-                Page::Bundle(bundle) => bundle.0.entry == *source,
-            });
+        let page = self.0.get(&resource).cloned().or_else(|| {
+            let plan = host.engine.plan();
+            let sandbox = sandbox(plan, resource);
+            let site = plan.node(NodesId(resource - 1));
+            if exact_core_link::reader::web_page(plan, &site) {
+                let listens = FRAME_EVENTS[1..].iter().any(|&e| handles(plan, &site, e));
+                let sandbox = sandbox.into();
+                return Some(Page::Web { sandbox, listens });
+            }
+            let (html, scripts) = (inline(&source)?.into(), scripts(sandbox));
+            Some(Page::Document { html, scripts })
+        });
+        let page = page.filter(|page| match page {
+            Page::Document { html, .. } => !html.contains('\0'),
+            Page::Web { .. } => true,
+            #[cfg(feature = "guest-trial")]
+            Page::Bundle(bundle) => bundle.0.entry == *source,
+        });
         let grant = Grant {
             visit,
             session: scene.header.session,
@@ -111,9 +100,27 @@ impl Documents {
         Some(Box::new(Packet {
             grant,
             size: Size { width, pixels },
-            body,
+            page,
         }))
     }
+}
+
+/// The literal that the check asks for.
+fn sandbox(plan: &exact_plan::Plan, site: u32) -> &str {
+    let node = plan.node(NodesId(site - 1));
+    let mut bindings = node_bindings(plan, &node);
+    let sandbox = bindings.find(|b| b.is_prop(PropId::Sandbox));
+    sandbox
+        .and_then(|b| b.direct_text(plan))
+        .unwrap_or_default()
+}
+
+fn has(sandbox: &str, token: &str) -> bool {
+    sandbox.split_ascii_whitespace().any(|t| t == token)
+}
+
+fn scripts(sandbox: &str) -> bool {
+    has(sandbox, "allow-scripts")
 }
 
 fn inline(url: &str) -> Option<String> {
@@ -143,7 +150,7 @@ fn inline(url: &str) -> Option<String> {
 
 pub(super) struct Packet {
     grant: Grant,
-    body: Option<Page>,
+    page: Option<Page>,
     size: Size,
 }
 
@@ -184,40 +191,107 @@ impl Grant {
     }
 }
 
+/// A page has loaded, or a document of the app has a height at the width of its box.
 pub(crate) struct Measurement {
     pub(super) grant: Grant,
     delivered: std::sync::Weak<AtomicBool>,
-    width: f32,
-    height: f32,
+    size: Option<(f32, f32)>,
 }
+
 impl Measurement {
     pub(crate) fn apply(self, engine: &mut CoreEngine) -> Result<bool, String> {
         let Some(delivered) = self.delivered.upgrade() else {
             return Ok(false);
         };
         let g = self.grant;
-        let accepted = engine.webview_size_for_source(
-            g.session,
-            g.target,
-            g.resource,
-            &g.source,
-            self.width,
-            self.height,
-        );
-        if accepted && !delivered.swap(true, Ordering::Relaxed) {
+        let first = match self.size {
+            None => true,
+            Some((width, height)) => {
+                let (node, resource) = (g.target, g.resource);
+                if !engine
+                    .webview_size_for_source(g.session, node, resource, &g.source, width, height)
+                {
+                    return Ok(false);
+                }
+                !delivered.swap(true, Ordering::Relaxed)
+            }
+        };
+        if first {
             engine.webview_loaded(g.session, g.target, g.resource, &g.source)?;
         }
-        Ok(accepted)
+        Ok(true)
+    }
+}
+
+/// What a page has for the app.
+enum Said {
+    /// A text of a document, or none once the document has ended its messages.
+    Text(Option<String>),
+    /// What a page of the web did. A later report can take the place of one that waits.
+    Moved(Arc<Mutex<Option<Told>>>),
+}
+
+pub(super) struct Message {
+    grant: Grant,
+    active: std::sync::Weak<AtomicBool>,
+    said: Said,
+    _slot: Arc<()>,
+}
+
+impl Message {
+    pub(super) fn current(&self, surface: &Surface<'_>, visit: u64) -> bool {
+        self.grant.current(surface, visit)
+    }
+
+    pub(super) fn apply(self, engine: &mut CoreEngine) -> Result<(), String> {
+        let Some(_mount) = self.active.upgrade() else {
+            return Ok(());
+        };
+        let g = self.grant;
+        let (session, target, resource, source) = (g.session, g.target, g.resource, &*g.source);
+        match self.said {
+            Said::Text(Some(text)) => {
+                engine.webview_message(session, target, resource, source, &text)
+            }
+            Said::Text(None) => engine.webview_closed(session, target, resource, source),
+            Said::Moved(told) => match told.lock().unwrap().take() {
+                Some(told) => told.report(engine, (session, target, resource, source)),
+                None => Ok(()),
+            },
+        }
     }
 }
 
 // Traverse adjacent document and scroll controls in the displayed
 // container. Keep GTK's usual key handling elsewhere.
-pub(super) fn traversal(window: &gtk4::Window) {
+fn traversal(window: &gtk4::Window) {
+    use gtk4::gdk::{Event, Key, ModifierType};
+    let inside = |focus: &Widget| {
+        let parent = focus.parent();
+        parent.is_some_and(|parent| parent.has_css_class("exact-reader"))
+    };
+    // The last Tab of a page. When the page has nothing more to focus, WebKit moves the focus to
+    // the next widget, without a key. Another page there needs the key to reach its first field.
+    let passed = Rc::new(RefCell::new(None::<Event>));
+    let next = passed.clone();
+    window.connect_focus_widget_notify(move |window| {
+        let Some(focus) = gtk4::prelude::GtkWindowExt::focus(window) else {
+            return;
+        };
+        if let Some(event) = next.take().filter(|_| inside(&focus)) {
+            #[allow(deprecated)] // GTK has no other call for this.
+            WidgetExt::display(window).put_event(&event);
+        }
+    });
+    let pointer = gtk4::GestureClick::builder().button(0).build();
+    pointer.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    let pressed = passed.clone();
+    pointer.connect_pressed(move |_, _, _, _| drop(pressed.take()));
+    window.add_controller(pointer);
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
-    keys.connect_key_pressed(|controller, key, _, modifiers| {
-        use gtk4::gdk::{Key, ModifierType};
+    keys.connect_key_pressed(move |controller, key, _, modifiers| {
+        passed.take();
         if !matches!(key, Key::Tab | Key::ISO_Left_Tab)
             || modifiers.intersects(
                 ModifierType::ALT_MASK | ModifierType::CONTROL_MASK | ModifierType::SUPER_MASK,
@@ -233,6 +307,9 @@ pub(super) fn traversal(window: &gtk4::Window) {
         else {
             return glib::Propagation::Proceed;
         };
+        if inside(&focus) {
+            passed.replace(controller.current_event());
+        }
         let Some(parent) = focus.parent().and_downcast::<gtk4::Fixed>() else {
             return glib::Propagation::Proceed;
         };
@@ -242,7 +319,9 @@ pub(super) fn traversal(window: &gtk4::Window) {
             sibling = child.next_sibling();
             if child.is_visible()
                 && child.is_sensitive()
-                && (child.is_focusable() || child.is::<gtk4::ScrolledWindow>())
+                && (child.is_focusable()
+                    || child.is::<gtk4::ScrolledWindow>()
+                    || child.has_css_class("exact-reader"))
             {
                 stops.push(child);
             }
@@ -251,20 +330,38 @@ pub(super) fn traversal(window: &gtk4::Window) {
             let (x, y) = parent.child_position(w);
             (y.round() as i32, x.round() as i32)
         });
-        if let Some(i) = stops.iter().position(|w| w == &focus) {
-            let next = if backwards {
-                i + stops.len() - 1
-            } else {
-                i + 1
+        let at = stops.iter().position(|w| w == &focus);
+        let Some(at) = at.filter(|_| stops.iter().any(|w| w.has_css_class("exact-reader"))) else {
+            return glib::Propagation::Proceed;
+        };
+        let count = stops.len();
+        for step in 1..count {
+            let step = if backwards { count - step } else { step };
+            let dest = &stops[(at + step) % count];
+            if dest.is::<gtk4::ScrolledWindow>() {
+                dest.set_focusable(true);
+            }
+            // The view of a page that takes input is inside its box.
+            let page = dest.first_child().filter(|view| {
+                dest.has_css_class("exact-reader") && !dest.is_focusable() && view.can_focus()
+            });
+            let taken = match &page {
+                // The same key then moves the focus to the first or last field of the page.
+                Some(view) => {
+                    let taken = view.grab_focus();
+                    controller.forward(view);
+                    taken
+                }
+                // GTK passes over a text without links.
+                None if dest.is::<gtk4::Label>() => dest.child_focus(if backwards {
+                    gtk4::DirectionType::TabBackward
+                } else {
+                    gtk4::DirectionType::TabForward
+                }),
+                None => dest.grab_focus(),
             };
-            let dest = &stops[next % stops.len()];
-            if stops.iter().any(|w| w.has_css_class("exact-reader")) {
-                if dest.is::<gtk4::ScrolledWindow>() {
-                    dest.set_focusable(true);
-                }
-                if dest.grab_focus() {
-                    return glib::Propagation::Stop;
-                }
+            if taken {
+                return glib::Propagation::Stop;
             }
         }
         glib::Propagation::Proceed
@@ -272,21 +369,123 @@ pub(super) fn traversal(window: &gtk4::Window) {
     window.add_controller(keys);
 }
 
+const MISSING: &str = "To show this page, install libwebkitgtk-6.0-4 (webkitgtk6.0 on Fedora).";
+const UNSAFE: &str = "This page needs bubblewrap, and a system that lets it start a sandbox.";
+const FAILED: &str = "This page did not load.";
+const REFUSED: &str = "This document is unavailable. Use a bundled HTML file or an HTML data URL.";
+
+/// What all windows of an app share for their pages. WebKit starts with the first page.
+pub(super) struct App {
+    /// Where pages with `allow-same-origin` keep their cookies and storage.
+    folder: Option<PathBuf>,
+    library: &'static str,
+    webkit: OnceCell<Result<Rc<WebKit>, &'static str>>,
+    private: OnceCell<glib::Object>,
+    kept: OnceCell<glib::Object>,
+    browse: Box<dyn Fn(&str)>,
+}
+
+impl App {
+    pub fn new(folder: Option<PathBuf>) -> Self {
+        Self {
+            folder,
+            library: "libwebkitgtk-6.0.so.4",
+            webkit: OnceCell::new(),
+            private: OnceCell::new(),
+            kept: OnceCell::new(),
+            browse: Box::new(entry::launch),
+        }
+    }
+
+    pub fn shared(app: &api::App) -> Rc<Self> {
+        Rc::new(Self::new(
+            super::data_dir(app).ok().map(|dir| dir.join("web")),
+        ))
+    }
+
+    fn webkit(&self) -> Result<Rc<WebKit>, &'static str> {
+        let open = || {
+            let webkit = WebKit::open(self.library).map_err(|error| {
+                eprintln!("{MISSING} {error}");
+                MISSING
+            })?;
+            // WebKit ends the process when it cannot start its sandbox.
+            if !sandboxed() {
+                eprintln!("{UNSAFE}");
+                return Err(UNSAFE);
+            }
+            // GTK takes a session without a font resolution to have 96 dots per inch. WebKit
+            // would give its pages no width.
+            let settings = gtk4::Settings::default().filter(|s| s.gtk_xft_dpi() <= 0);
+            settings.inspect(|settings| settings.set_gtk_xft_dpi(96 * 1024));
+            webkit.keep_context();
+            Ok(Rc::new(webkit))
+        };
+        self.webkit.get_or_init(open).clone()
+    }
+
+    fn network(&self, webkit: &WebKit, keep: bool) -> Option<&glib::Object> {
+        if !keep {
+            return Some(self.private.get_or_init(|| webkit.network(None)));
+        }
+        let folder = self.folder.as_ref()?;
+        // The database of the cookies needs its folder.
+        std::fs::create_dir_all(folder).ok()?;
+        let folder = folder.to_str()?;
+        Some(self.kept.get_or_init(|| webkit.network(Some(folder))))
+    }
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new(None)
+    }
+}
+
+fn sandboxed() -> bool {
+    if cfg!(test) {
+        return true;
+    }
+    let usr = ["--unshare-user", "--ro-bind", "/usr", "/usr"];
+    let links = [
+        "--symlink",
+        "usr/lib",
+        "lib",
+        "--symlink",
+        "usr/lib64",
+        "lib64",
+    ];
+    std::env::var_os("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS").is_none()
+        && std::process::Command::new("/usr/bin/bwrap")
+            .args(usr.iter().chain(&links).chain(&["--", "/usr/bin/true"]))
+            .status()
+            .is_ok_and(|status| status.success())
+}
+
 pub(super) struct Mount {
     root: Overlay,
     tx: Sender<Action>,
+    app: Rc<App>,
     load: Option<Rc<Load>>,
 }
 
 impl Mount {
-    pub(super) fn new(tx: Sender<Action>) -> Self {
+    pub(super) fn new(tx: Sender<Action>, app: Rc<App>) -> Self {
         let root = Overlay::new();
         root.set_overflow(gtk4::Overflow::Hidden);
-        root.set_focusable(true);
         root.add_css_class("exact-reader");
+        root.connect_realize(|root| {
+            const KEYS: &str = "exact-readers";
+            let window = root.root().and_downcast::<gtk4::Window>();
+            if let Some(window) = window.filter(|window| !window.has_css_class(KEYS)) {
+                window.add_css_class(KEYS);
+                traversal(&window);
+            }
+        });
         Self {
             root,
             tx,
+            app,
             load: None,
         }
     }
@@ -302,33 +501,90 @@ impl Mount {
             }
         }
         self.load = None;
-        if let Some(child) = self.root.first_child() {
-            self.root.remove_overlay(&child);
+        clear(&self.root);
+        if let Some(Packet { grant, page, size }) = packet {
+            self.open(grant.clone(), page.clone(), *size);
         }
-        let Some(packet) = packet else {
-            return;
-        };
+    }
+
+    fn open(&mut self, grant: Grant, page: Option<Page>, size: Size) {
+        let address = grant.source.to_string();
+        self.open_at(grant, page, size, address);
+    }
+
+    /// Open the page again, at an address that the app asked for since it named the source.
+    fn again(&mut self, load: &Load, address: String) {
+        self.load = None;
+        clear(&self.root);
+        self.open_at(
+            load.grant.clone(),
+            load.page.clone(),
+            load.size.get(),
+            address,
+        );
+    }
+
+    fn open_at(&mut self, grant: Grant, page: Option<Page>, size: Size, address: String) {
+        // A read-only document is one tab stop until `stops` finds a link in it. The view of any
+        // other page takes the focus itself.
+        self.root
+            .set_focusable(matches!(page, Some(Page::Document { scripts: false, .. })));
         let load = Rc::new(Load {
             root: self.root.clone(),
             tx: self.tx.clone(),
-            grant: packet.grant.clone(),
-            size: Cell::new(packet.size),
+            app: self.app.clone(),
+            grant,
+            page,
+            size: Cell::new(size),
             serial: Cell::new(0),
             ready: Cell::new(false),
+            site: moves::Site::new(address),
+            moves: moves::Moves::default(),
+            content: OnceCell::new(),
             delivered: RefCell::default(),
             failed: Cell::new(false),
+            closed: Cell::new(false),
+            posts: RefCell::default(),
         });
-        if let Some(body) = packet.body.clone() {
-            let weak = Rc::downgrade(&load);
-            glib::spawn_future_local(async move {
-                if start(&weak, body).await.is_none() {
-                    refuse(&weak);
-                }
-            });
-        } else {
-            load.refuse();
+        match (load.page.clone(), self.app.webkit()) {
+            (None, _) => load.refuse(REFUSED),
+            (_, Err(reason)) => load.refuse(reason),
+            (Some(page), Ok(webkit)) => {
+                let weak = Rc::downgrade(&load);
+                glib::spawn_future_local(async move {
+                    if start(webkit, &weak, page).await.is_none() {
+                        refuse(&weak);
+                    }
+                });
+            }
         }
         self.load = Some(load);
+    }
+
+    /// Do what an action asks of the page.
+    pub(super) fn ask(&mut self, ask: Ask) {
+        let Some(load) = self.load.clone() else {
+            return;
+        };
+        match (ask, &load.page) {
+            (Ask::Post(text), Some(Page::Document { scripts: true, .. })) => load.post(text),
+            (Ask::Reload { whole }, Some(Page::Web { .. })) if !load.failed.get() => {
+                if let (Some(view), Ok(webkit)) = (load.view(), self.app.webkit()) {
+                    load.restore(&webkit);
+                    webkit.reload(&view, whole);
+                }
+            }
+            // A document has no cache. To load it again is to open another one.
+            (Ask::Reload { .. }, _) => self.again(&load, load.site.asked()),
+            (ask, Some(Page::Web { .. })) => self.travel(&load, ask),
+            _ => {}
+        }
+    }
+}
+
+fn clear(root: &Overlay) {
+    if let Some(child) = root.first_child() {
+        root.remove_overlay(&child);
     }
 }
 
@@ -337,16 +593,30 @@ impl Mount {
 struct Load {
     root: Overlay,
     tx: Sender<Action>,
+    app: Rc<App>,
     grant: Grant,
+    page: Option<Page>,
     size: Cell<Size>,
     serial: Cell<u64>,
     ready: Cell<bool>,
+    site: moves::Site,
+    moves: moves::Moves,
+    /// What the view of a web page may load.
+    content: OnceCell<glib::Object>,
     // Only the mount owns this receipt. A queued report cannot outlive the
     // document, even if its replacement has the same source and generation.
     delivered: RefCell<Arc<AtomicBool>>,
     failed: Cell<bool>,
+    /// The document has closed itself, or its process has ended.
+    closed: Cell<bool>,
+    /// Texts of the app until the document asks for them, and its request until there is one.
+    posts: RefCell<(VecDeque<String>, Option<webkit::Reply>)>,
 }
 impl Load {
+    fn web(&self) -> bool {
+        matches!(self.page, Some(Page::Web { .. }))
+    }
+
     fn resize(self: &Rc<Self>, size: Size) {
         if self.size.replace(size) == size {
             return;
@@ -354,78 +624,142 @@ impl Load {
         if let Some(child) = self.root.first_child() {
             if let Some(label) = child.downcast_ref::<Label>() {
                 self.measure_label(label);
-            } else if self.ready.get() {
-                if let Some(view) = child.downcast_ref::<web::WebView>() {
-                    measure(view, self);
-                }
+            } else if self.ready.get() && !self.web() {
+                measure(&child, self);
             }
         }
     }
 
-    fn report(&self, height: i32) {
+    fn report(&self, height: Option<i32>) {
         let _ = self.tx.send(Action::Measured(Box::new(Measurement {
             grant: self.grant.clone(),
             delivered: Arc::downgrade(&self.delivered.borrow()),
-            width: self.size.get().width,
-            height: height.max(1) as f32,
+            size: height.map(|h| (self.size.get().width, h.max(1) as f32)),
         })));
     }
 
-    fn refuse(&self) {
+    fn post(&self, text: String) {
+        let mut posts = self.posts.borrow_mut();
+        if self.failed.get() || self.closed.get() || posts.0.len() == 64 {
+            return;
+        }
+        posts.0.push_back(text);
+        self.answer(&mut posts);
+    }
+
+    fn tell(&self, said: Said, slot: Arc<()>) {
+        let _ = self.tx.send(Action::Message(Box::new(Message {
+            grant: self.grant.clone(),
+            active: Arc::downgrade(&self.delivered.borrow()),
+            said,
+            _slot: slot,
+        })));
+    }
+
+    /// End the messages of a document with scripts. It stays in its box if it closed itself.
+    fn close(&self) {
+        let scripts = matches!(self.page, Some(Page::Document { scripts: true, .. }));
+        if scripts && !self.closed.replace(true) {
+            self.posts.take();
+            self.tell(Said::Text(None), Arc::default());
+        }
+    }
+
+    fn answer(&self, (texts, asked): &mut (VecDeque<String>, Option<webkit::Reply>)) {
+        if texts.is_empty() {
+            return;
+        }
+        if let Some(reply) = asked.take() {
+            reply.give(&texts.pop_front().unwrap());
+        }
+    }
+
+    fn refuse(&self, reason: &str) {
         if self.failed.replace(true) {
             return;
         }
         // Cancel pending body measurements. A refusal label only reports size.
         self.delivered.replace(Arc::new(AtomicBool::new(true)));
-        if let Some(child) = self.root.first_child() {
-            self.root.remove_overlay(&child);
-        }
-        let label = Label::new(Some(
-            "This document is unavailable. Use a bundled HTML file or an HTML data URL.",
-        ));
+        clear(&self.root);
+        let label = Label::new(Some(reason));
         label.set_wrap(true);
         label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
         label.set_xalign(0.);
+        // The overlay gives a wrapped label the height that it needs at its least width.
+        label.set_yalign(0.);
         self.root.add_overlay(&label);
         self.measure_label(&label);
     }
 
     fn measure_label(&self, label: &Label) {
-        self.report(
-            label
-                .measure(gtk4::Orientation::Vertical, self.size.get().pixels)
-                .1,
-        );
+        // The app gives the box of a web page its size.
+        if !self.web() {
+            let pixels = self.size.get().pixels;
+            let vertical = gtk4::Orientation::Vertical;
+            self.report(Some(label.measure(vertical, pixels).1));
+        }
     }
 }
 
 fn refuse(owner: &Weak<Load>) {
     if let Some(load) = owner.upgrade() {
-        load.refuse();
+        load.refuse(if load.web() { FAILED } else { REFUSED });
     }
 }
 
-const RULE: &[u8] = br#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}}]"#;
-const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; script-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'; connect-src 'none'";
+const RULE: &[u8] = br#"[{"trigger":{"url-filter":".*"},"action":{"type":"block"}},{"trigger":{"url-filter":"^data:"},"action":{"type":"ignore-previous-rules"}}]"#;
+const POLICY: &str = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'; script-src";
 
-async fn start(owner: &Weak<Load>, page: Page) -> Option<()> {
+async fn start(webkit: Rc<WebKit>, owner: &Weak<Load>, page: Page) -> Option<()> {
+    let app = owner.upgrade()?.app.clone();
     match page {
-        Page::Passive(body) => {
-            let view = prepare(owner, glib::Bytes::from_static(RULE), POLICY, None).await?;
-            navigation(&view, owner.clone(), "about:blank".into());
-            // The read-only document is one tab stop. WebKit's hidden text input
-            // otherwise traps Tab even on a page with no interactive elements.
-            view.set_can_focus(false);
-            // Standards mode keeps body metrics independent of the old viewport.
-            let html = format!(
-                r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="{POLICY}">{body}"#
+        Page::Document { html, scripts } => {
+            let policy = format!(
+                "{POLICY} {}",
+                if scripts { "'unsafe-inline'" } else { "'none'" }
             );
-            view.load_html(&html, None);
-            Some(())
+            let content = webkit.content();
+            let rule = glib::Bytes::from_static(RULE);
+            webkit.restrict(&content, rule).await?;
+            if scripts {
+                listen(&webkit, &content, owner, "null", false)?;
+            }
+            let network = app.network(&webkit, false)?;
+            let guest = Guest {
+                scripts,
+                ..Guest::new(network, &content, &policy)
+            };
+            let view = prepare(&webkit, owner, guest)?;
+            navigation(&webkit, &view, owner, "about:blank".into());
+            view.set_can_focus(scripts);
+            // Standards mode keeps body metrics independent of the old viewport.
+            webkit.load_html(
+                &view,
+                &format!(
+                    r#"<!doctype html><meta http-equiv="Content-Security-Policy" content="{policy}">{html}"#
+                ),
+            );
+        }
+        Page::Web { sandbox, .. } => {
+            let network = app.network(&webkit, has(&sandbox, "allow-same-origin"))?;
+            let content = webkit.content();
+            // The page gets the flags that the attribute gives a frame.
+            let policy = format!("sandbox {sandbox}");
+            let guest = Guest {
+                scripts: scripts(&sandbox),
+                web: true,
+                ..Guest::new(network, &content, &policy)
+            };
+            let view = prepare(&webkit, owner, guest)?;
+            let load = owner.upgrade()?;
+            load.watch(&webkit, &view, content);
+            navigation(&webkit, &view, owner, String::new());
+            webkit.load(&view, &load.site.asked());
         }
         #[cfg(feature = "guest-trial")]
-        Page::Bundle(bundle) => bundle.open(owner).await,
+        Page::Bundle(bundle) => bundle.open(webkit, owner).await?,
     }
+    Some(())
 }
 
 /// Start a blank guest before launching a worker or displaying the page edition.
@@ -433,14 +767,16 @@ async fn start(owner: &Weak<Load>, page: Page) -> Option<()> {
 #[cfg(feature = "page-activities")]
 pub(super) fn check_process() -> Result<(), String> {
     gtk4::init().map_err(|e| e.to_string())?;
+    let webkit = App::default().webkit()?;
     let probe = async {
-        let context = web::WebContext::new();
-        let view = filtered_view(glib::Bytes::from_static(RULE), POLICY, Some(&context)).await?;
-        let answer = view
-            .evaluate_javascript_future("1", None, None)
-            .await
-            .ok()?;
-        (answer.to_int32() == 1).then_some(())
+        let content = webkit.content();
+        let rule = glib::Bytes::from_static(RULE);
+        webkit.restrict(&content, rule).await?;
+        let network = webkit.network(None);
+        let policy = format!("{POLICY} 'none'");
+        let view = webkit.view(&Guest::new(&network, &content, &policy).properties(&webkit))?;
+        let answer = webkit.evaluate(&view, "1", None).await?;
+        (answer == 1.).then_some(())
     };
     glib::MainContext::default()
         .block_on(glib::future_with_timeout(
@@ -454,154 +790,318 @@ pub(super) fn check_process() -> Result<(), String> {
         })
 }
 
-async fn filtered_view(
-    rules: glib::Bytes,
-    policy: &str,
-    context: Option<&web::WebContext>,
-) -> Option<web::WebView> {
-    let dir = tempfile::tempdir().ok()?;
-    let store = web::UserContentFilterStore::new(dir.path().to_str()?);
-    let rule = store.save_future("offline", &rules).await.ok()?;
-    let manager = web::UserContentManager::new();
-    manager.add_filter(&rule);
-    let session = web::NetworkSession::new_ephemeral();
-    if !session.is_ephemeral() {
-        return None;
-    }
-    let settings = web::Settings::builder()
-        .enable_javascript_markup(context.is_some())
-        .enable_webrtc(false)
-        .enable_media_stream(false)
-        .allow_file_access_from_file_urls(false)
-        .allow_universal_access_from_file_urls(false)
-        .allow_modal_dialogs(false)
-        .enable_media(false)
-        .enable_page_cache(false)
-        .enable_html5_local_storage(false)
-        .enable_webgl(false)
-        .javascript_can_open_windows_automatically(false)
-        .build();
-    session.connect_download_started(|_, download| download.cancel());
-    let mut builder = web::WebView::builder();
-    if let Some(context) = context {
-        builder = builder.web_context(context);
-    }
-    let view = builder
-        .network_session(&session)
-        .user_content_manager(&manager)
-        .default_content_security_policy(policy)
-        .settings(&settings)
-        .build();
-    view.connect_permission_request(|_, r| {
-        r.deny();
-        true
-    });
-    view.connect_context_menu(|_, _, _| true);
-    view.connect_run_file_chooser(|_, r| {
-        r.cancel();
-        true
-    });
-    view.connect_authenticate(|_, r| {
-        r.cancel();
-        true
-    });
-    Some(view)
+/// What a web view may do. Everything that a page could ask of the person is off.
+struct Guest<'a> {
+    network: &'a glib::Object,
+    content: &'a glib::Object,
+    policy: &'a str,
+    scripts: bool,
+    web: bool,
+    context: Option<&'a glib::Object>,
 }
 
-async fn prepare(
-    owner: &Weak<Load>,
-    rules: glib::Bytes,
-    policy: &str,
-    context: Option<&web::WebContext>,
-) -> Option<web::WebView> {
-    let view = filtered_view(rules, policy, context).await?;
+impl<'a> Guest<'a> {
+    fn new(network: &'a glib::Object, content: &'a glib::Object, policy: &'a str) -> Self {
+        Self {
+            network,
+            content,
+            policy,
+            scripts: false,
+            web: false,
+            context: None,
+        }
+    }
+
+    fn properties(&self, webkit: &WebKit) -> Vec<(&'static str, glib::Value)> {
+        let settings = webkit.settings();
+        for (name, on) in [
+            ("enable-javascript-markup", self.scripts),
+            ("enable-media", self.web),
+            ("enable-page-cache", self.web),
+            ("enable-html5-local-storage", self.web),
+            ("enable-webgl", self.web),
+            ("enable-webrtc", false),
+            ("enable-media-stream", false),
+            ("allow-file-access-from-file-urls", false),
+            ("allow-universal-access-from-file-urls", false),
+            ("allow-modal-dialogs", false),
+            ("javascript-can-open-windows-automatically", false),
+        ] {
+            settings.set_property(name, on);
+        }
+        let mut properties = vec![
+            ("settings", settings.to_value()),
+            ("network-session", self.network.to_value()),
+            ("user-content-manager", self.content.to_value()),
+            ("default-content-security-policy", self.policy.to_value()),
+        ];
+        properties.extend(
+            self.context
+                .map(|context| ("web-context", context.to_value())),
+        );
+        properties
+    }
+}
+
+fn prepare(webkit: &Rc<WebKit>, owner: &Weak<Load>, guest: Guest<'_>) -> Option<Widget> {
+    let view = webkit.view(&guest.properties(webkit))?;
     let load = owner.upgrade()?;
+    // WebKit refuses what a handler takes and leaves unanswered.
+    for signal in [
+        "permission-request",
+        "context-menu",
+        "run-file-chooser",
+        "authenticate",
+        "script-dialog",
+        "enter-fullscreen",
+    ] {
+        view.connect_local(signal, false, |_| Some(true.to_value()));
+    }
     let process = owner.clone();
-    view.connect_web_process_terminated(move |_, _| refuse(&process));
-    let failed = owner.clone();
-    view.connect_load_failed(move |_, _, _, _| {
-        refuse(&failed);
-        true
+    view.connect_local("web-process-terminated", false, move |_| {
+        refuse(&process);
+        // The refusal has cancelled every report before this one.
+        process.upgrade().inspect(|load| {
+            load.close();
+            load.crashes();
+        });
+        None
     });
-    view.connect_script_dialog(|_, _| true);
-    view.connect_enter_fullscreen(|_| true);
-    let ready = owner.clone();
-    view.connect_load_changed(move |view, event| {
-        if event == web::LoadEvent::Finished {
-            if let Some(load) = ready
-                .upgrade()
-                .filter(|load| !load.failed.get() && !load.ready.replace(true))
-            {
-                measure(view, &load);
+    let done = owner.clone();
+    view.connect_local("close", false, move |_| {
+        done.upgrade().inspect(|load| load.close());
+        None
+    });
+    let (failed, lost) = (owner.clone(), webkit.clone());
+    view.connect_local("load-failed", false, move |values| {
+        match failed.upgrade().filter(|load| load.web()) {
+            Some(load) => load.breaks(&lost, &values[3].get::<glib::Error>().unwrap()),
+            None => refuse(&failed),
+        }
+        Some(true.to_value())
+    });
+    let (ready, committed) = (owner.clone(), webkit.clone());
+    view.connect_local("load-changed", false, move |values| {
+        let load = ready.upgrade().filter(|load| !load.failed.get())?;
+        let event = webkit::number(&values[1]);
+        if load.web() {
+            load.passes(&committed, &values[0].get::<Widget>().unwrap(), event);
+        } else if event == webkit::FINISHED && !load.ready.replace(true) {
+            let view = values[0].get::<Widget>().unwrap();
+            measure(&view, &load);
+            if load.root.is_focusable() {
+                glib::spawn_future_local(stops(committed.clone(), ready.clone(), view));
             }
         }
+        None
     });
     load.root.add_overlay(&view);
     Some(view)
 }
 
-fn navigation(view: &web::WebView, owner: Weak<Load>, expected: String) {
+/// Let Tab into a read-only document that has something to focus, such as a link.
+async fn stops(webkit: Rc<WebKit>, owner: Weak<Load>, view: Widget) {
+    const FIND: &str = "Number([...document.querySelectorAll('*')].some(e => e.tabIndex >= 0))";
+    let found = webkit.evaluate(&view, FIND, Some("exact.measure")).await;
+    let load = owner.upgrade().filter(|load| !load.failed.get());
+    if let Some(load) = load.filter(|_| found == Some(1.)) {
+        let focused = load.root.has_focus();
+        view.set_can_focus(true);
+        load.root.set_focusable(false);
+        if focused {
+            view.grab_focus();
+        }
+    }
+}
+
+/// The `scheme://host` or `scheme://host:port` of an address on the web.
+fn origin(address: &str) -> Option<String> {
+    let url = glib::Uri::parse(address, glib::UriFlags::SCHEME_NORMALIZE).ok()?;
+    let (scheme, host) = (url.scheme(), url.host()?);
+    let web = matches!(scheme.as_str(), "http" | "https") && !host.is_empty();
+    let host = match host.contains(':') {
+        true => format!("[{host}]"),
+        false => host.into(),
+    };
+    let port = match url.port() {
+        -1 => String::new(),
+        port => format!(":{port}"),
+    };
+    web.then(|| format!("{scheme}://{host}{port}").to_ascii_lowercase())
+}
+
+fn secure(address: &str) -> bool {
+    origin(address).is_some_and(|origin| origin.starts_with("https:"))
+}
+
+/// The page stays at its own address. A link that the person presses opens in their browser when
+/// it leads elsewhere.
+fn navigation(webkit: &Rc<WebKit>, view: &Widget, owner: &Weak<Load>, expected: String) {
     let first = Cell::new(true);
-    view.connect_decide_policy(move |_, decision, kind| {
-        #[cfg(feature = "guest-trial")]
-        if kind == web::PolicyDecisionType::Response && expected != "about:blank" {
-            let allowed = decision
-                .downcast_ref::<web::ResponsePolicyDecision>()
-                .is_some_and(|d| {
-                    d.is_main_frame_main_resource()
-                        && d.is_mime_type_supported()
-                        && d.request().and_then(|r| r.uri()).as_deref() == Some(expected.as_str())
-                });
-            if allowed {
-                decision.use_();
-            } else {
-                decision.ignore();
+    let (webkit, owner) = (webkit.clone(), owner.clone());
+    let (opens, window) = (webkit.clone(), owner.clone());
+    view.connect_local("create", false, move |values| {
+        if let Some(load) = window.upgrade().filter(|load| !load.failed.get()) {
+            open(&load, &opens.action(&values[1]));
+        }
+        Some(None::<Widget>.to_value())
+    });
+    view.connect_local("decide-policy", false, move |values| {
+        let decision = values[1].get::<glib::Object>().unwrap();
+        let kind = webkit::number(&values[2]);
+        let allow = |allow| {
+            webkit.decide(&decision, allow);
+            Some(true.to_value())
+        };
+        let Some(load) = owner.upgrade().filter(|load| !load.failed.get()) else {
+            return allow(false);
+        };
+        let home = |address: &str| load.site.admits(address);
+        if kind == webkit::RESPONSE {
+            let response = webkit.response(&decision);
+            let address = response.address.unwrap_or_default();
+            if response.main {
+                load.moves.status.set(response.status);
             }
-            return true;
+            return allow(match load.web() {
+                true => !response.main || (response.supported && home(&address)),
+                false => response.main && response.supported && address == expected,
+            });
         }
-        let nav = decision
-            .downcast_ref::<web::NavigationPolicyDecision>()
-            .and_then(|d| d.navigation_action())
-            .filter(|a| {
-                let mut a = a.clone();
-                !a.is_redirect() && !a.is_user_gesture()
-            })
-            .and_then(|mut a| a.request())
-            .and_then(|r| r.uri());
-        if kind != web::PolicyDecisionType::NavigationAction
-            || nav.as_deref() != Some(expected.as_str())
-            || !first.replace(false)
-        {
-            decision.ignore();
-            return true;
-        }
-        let (answer, result) = oneshot::channel();
-        let sent = owner.upgrade().is_some_and(|load| {
-            load.tx
-                .send(Action::Approve(Box::new(load.grant.clone()), answer))
-                .is_ok()
-        });
-        if !sent {
-            decision.ignore();
-            return true;
-        }
-        let current = owner.clone();
-        let permission = decision.clone();
-        glib::spawn_future_local(async move {
-            if result.await.unwrap_or(false)
-                && current.upgrade().is_some_and(|load| !load.failed.get())
-            {
-                permission.use_();
-            } else {
-                permission.ignore();
-                refuse(&current);
+        let step = webkit.step(&decision);
+        if kind == webkit::NAVIGATION && first.replace(false) {
+            let asked = load.web() || step.address == expected;
+            if !asked || step.redirect || step.gesture {
+                return allow(false);
             }
-        });
-        true
+            let (answer, result) = oneshot::channel();
+            let grant = Box::new(load.grant.clone());
+            let _ = load.tx.send(Action::Approve(grant, answer));
+            let (webkit, current) = (webkit.clone(), owner.clone());
+            glib::spawn_future_local(async move {
+                let approved = result.await.unwrap_or(false)
+                    && current.upgrade().is_some_and(|load| !load.failed.get());
+                webkit.decide(&decision, approved);
+                if !approved {
+                    refuse(&current);
+                }
+            });
+            return Some(true.to_value());
+        }
+        if kind == webkit::NEW_WINDOW && load.web() {
+            open(&load, &step);
+            return allow(false);
+        }
+        let web = origin(&step.address).is_some();
+        if step.gesture && step.link && web && !(load.web() && home(&step.address)) {
+            (load.app.browse)(&step.address);
+            return allow(false);
+        }
+        let inside = web || step.address.starts_with("about:");
+        if !(load.web() && kind == webkit::NAVIGATION && inside) {
+            return allow(false);
+        }
+        // The page can go back to a site where the app has taken it before.
+        if step.history && !home(&step.address) && load.recalls(&webkit, &step.address) {
+            load.leaves(&webkit, &step.address, true);
+        }
+        if load.site.opens() {
+            return allow(load.site.asks_for(&step) && home(&step.address));
+        }
+        let link = (step.gesture && step.link).then_some(step.address);
+        load.moves.link.replace(link);
+        if load.site.waits(&decision) {
+            return Some(true.to_value());
+        }
+        allow(true)
     });
 }
 
-fn measure(view: &web::WebView, load: &Rc<Load>) {
+/// Show the new window of a page with `allow-popups` in the browser of the person, once they have
+/// pressed something. A form that posts what they wrote opens nothing, since an address leaves it out.
+fn open(load: &Load, step: &webkit::Step) {
+    let allowed =
+        matches!(&load.page, Some(Page::Web { sandbox, .. }) if has(sandbox, "allow-popups"));
+    if allowed && step.gesture && step.get && origin(&step.address).is_some() {
+        (load.app.browse)(&step.address);
+    }
+}
+
+const LISTENER: &str = r#"
+(() => {
+    if (location.origin !== 'ORIGIN' || (SECURE && !isSecureContext)) return;
+    const { page: channel, posts } = window.webkit.messageHandlers;
+    if (posts) addEventListener('DOMContentLoaded', async () => {
+        try {
+            for (;;) {
+                const data = await posts.postMessage('');
+                dispatchEvent(new MessageEvent('message', { data }));
+            }
+        } catch {}
+    });
+    const encoder = new TextEncoder();
+    let start = performance.now(), count = 0;
+    addEventListener('message', event => {
+        if (!event.isTrusted || event.source !== window || event.origin !== 'ORIGIN'
+            || typeof event.data !== 'string' || event.data.length > 4096
+            || encoder.encode(event.data).length > 4096) return;
+        const now = performance.now();
+        if (now - start >= 1000) { start = now; count = 0; }
+        if (++count <= 64) channel.postMessage(event.data);
+    });
+})();
+"#;
+
+fn listen(
+    webkit: &WebKit,
+    content: &glib::Object,
+    owner: &Weak<Load>,
+    origin: &str,
+    secure: bool,
+) -> Option<()> {
+    const WORLD: &str = "exact.page";
+    let current = |owner: &Weak<Load>| {
+        let load = owner.upgrade()?;
+        (!load.failed.get() && !load.closed.get()).then_some(load)
+    };
+    // Only GTK allocates slots. Dropping a queued action on any worker path
+    // returns its slot, including discarded actions from a previous visit.
+    let slots = Arc::new(());
+    let page = owner.clone();
+    webkit.hear(content, "page", WORLD, move |bytes| {
+        let Some(load) = current(&page) else {
+            return;
+        };
+        if bytes.len() > 4096 || Arc::strong_count(&slots) > 64 {
+            return;
+        }
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            load.tell(Said::Text(Some(text.into())), slots.clone());
+        }
+    })?;
+    if !secure {
+        let page = owner.clone();
+        webkit.answer(content, "posts", WORLD, move |reply| {
+            if let Some(load) = current(&page) {
+                let mut posts = load.posts.borrow_mut();
+                posts.1 = Some(reply);
+                load.answer(&mut posts);
+            }
+        })?;
+    }
+    let script = LISTENER.replace("ORIGIN", origin);
+    webkit.add_script(
+        content,
+        &script.replace("SECURE", &secure.to_string()),
+        WORLD,
+    );
+    Some(())
+}
+
+fn measure(view: &Widget, load: &Rc<Load>) {
+    let Ok(webkit) = load.app.webkit() else {
+        return;
+    };
     let serial = load.serial.get() + 1;
     load.serial.set(serial);
     let owner = Rc::downgrade(load);
@@ -614,7 +1114,8 @@ fn measure(view: &web::WebView, load: &Rc<Load>) {
             return glib::ControlFlow::Continue;
         }
         let current = owner.clone();
-        let script = view.evaluate_javascript_future(
+        let ratio = webkit.evaluate(
+            view,
             r#"(() => {
                 if (!innerWidth || !Number.isFinite(devicePixelRatio)) return NaN;
                 const body = document.body;
@@ -625,18 +1126,13 @@ fn measure(view: &web::WebView, load: &Rc<Load>) {
                 return Math.max(1, Math.ceil(height)) / innerWidth;
             })()"#,
             Some("exact.measure"),
-            None,
         );
         glib::spawn_future_local(async move {
-            let value = script.await;
+            let ratio = ratio.await;
             if let Some(load) = current.upgrade().filter(active) {
-                let observed = value
-                    .ok()
-                    .filter(|x| x.is_number())
-                    .and_then(|x| height(x.to_double(), load.size.get().pixels));
-                match observed {
-                    Some(h) => load.report(h),
-                    None => load.refuse(),
+                match ratio.and_then(|ratio| height(ratio, load.size.get().pixels)) {
+                    Some(h) => load.report(Some(h)),
+                    None => load.refuse(REFUSED),
                 }
             }
         });

@@ -68,12 +68,16 @@ fn android_selects_the_presenters_its_actions_use() {
             reveals || fields
         );
     }
-    let relative = NESTED.replace(
-        r#"scrollIntoView("item", block="nearest")"#,
-        r#"scrollBy("outer", 0, 16)"#,
+    let answered = SEARCH.replace(
+        r#"setSelectionRange("query", 2, 5)"#,
+        r#"setSelectionRange("query", 2, 5, then=moved)"#,
     );
-    let error = exact_core_link::emit(&contract::compile(&relative).unwrap()).unwrap_err();
-    assert!(error.contains("command.scrollBy"), "{error}");
+    let answered = answered.replace(
+        "  action select:",
+        "  action moved(outcome: string, start: number, end: number):\n    query = outcome\n  action select:",
+    );
+    let error = exact_core_link::emit(&contract::compile(&answered).unwrap()).unwrap_err();
+    assert!(error.contains("setSelectionRange.then"), "{error}");
 }
 
 fn boot_app(source: &str) -> Result<Session, String> {
@@ -119,6 +123,134 @@ fn a_press_reveals_an_offscreen_element_in_a_plain_scroll() {
         ]
     );
     assert!(session.take_delta().is_none());
+}
+
+#[cfg(all(exact_android_canvas, exact_list_reveals))]
+#[test]
+fn a_press_moves_a_named_scroller_and_the_page_in_front() {
+    let app = |document: &str| {
+        format!(
+            r#"component App:
+  action named:
+    scrollBy("inner", 16, -200.5)
+  action page:
+    scrollBy(0, 200)
+  view:
+    column width=320 height=300:
+      button "Named" press=named testId="named"
+      button "Page" press=page testId="page"
+      scroll {document} id="outer" testId="outer" height=100:
+        scroll id="inner" testId="inner" height=50 flex-shrink=0:
+          column height=400
+        column height=900 flex-shrink=0
+"#
+        )
+    };
+    let (mut session, mut scene) = mount(&app("document"));
+    let [outer, inner] = ["outer", "inner"].map(|id| scene.by_test_id(id).unwrap());
+    let mut act = |name: &str| {
+        press(&mut session, &scene, name);
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        std::mem::take(&mut scene.reveals)
+    };
+    let bits = f32::to_bits;
+    assert_eq!(act("named"), [[inner, 17, bits(16.), bits(-200.5), 0, 0]]);
+    assert_eq!(act("page"), [[outer, 17, 0, bits(200.), 0, 0]]);
+
+    // In a loop, `document` can depend on the row.
+    let looped = r#"component App:
+  action page:
+    scrollBy(0, 200)
+  view:
+    column width=320 height=300:
+      button "Page" press=page testId="page"
+      for n in [1, 2] key=n:
+        scroll document=(n == 1) testId=`outer-${n}` height=100:
+          column height=900
+"#;
+    let (mut session, mut scene) = mount(looped);
+    let first = scene.by_test_id("outer-1").unwrap();
+    press(&mut session, &scene, "page");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.reveals, [[first, 17, 0, bits(200.), 0, 0]]);
+
+    // A page without a document scroller moves nothing.
+    let (mut session, scene) = mount(&app(""));
+    press(&mut session, &scene, "page");
+    assert!(session.take_delta().is_none());
+}
+
+/// The host writes its development log to stderr off device, so the press runs in a process of
+/// its own.
+#[cfg(all(exact_android_canvas, exact_list_reveals, exact_android_diagnostics))]
+#[test]
+fn a_page_without_a_document_scroller_is_named_in_the_log() {
+    let test = "a_press_moves_a_named_scroller_and_the_page_in_front";
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test, "--nocapture"])
+        .output()
+        .unwrap();
+    let log = String::from_utf8(output.stderr).unwrap();
+    assert!(output.status.success(), "{log}");
+    let named = log.matches(exact_core_engine::NO_DOCUMENT_SCROLLER);
+    assert_eq!(named.count(), 1, "{log}");
+}
+
+#[cfg(all(exact_android_canvas, exact_list_reveals, exact_scroll_metrics))]
+#[test]
+fn scroll_metrics_equal_the_record_of_the_last_scroll_event() {
+    let numbers = |m: &str| {
+        format!("${{{m}.scrollLeft}},${{{m}.scrollTop}} ${{{m}.scrollWidth}}x${{{m}.scrollHeight}} ${{{m}.clientWidth}}x${{{m}.clientHeight}}")
+    };
+    let source = format!(
+        r#"component App:
+  state rows = 1
+  state heard = ""
+  state seen = ""
+  action moved(x: number, y: number, e: ScrollEvent):
+    heard = `{}`
+  action grow:
+    rows = 2
+  action look:
+    seen = (match scrollMetrics("feed") {{ case some(m) => `{}`, case none => "none" }})
+  view:
+    column width=320 height=300:
+      button "Grow" press=grow testId="grow"
+      button "Look" press=look testId="look"
+      text heard testId="heard"
+      text seen testId="seen"
+      scroll id="feed" scroll=moved testId="feed" height=100:
+        for i in range(rows) key=i:
+          column height=500 flex-shrink=0
+"#,
+        numbers("e"),
+        numbers("m"),
+    );
+    let (mut session, mut scene) = mount(&source);
+    let feed = scene.by_test_id("feed").unwrap();
+    let settle = |session: &mut Session, scene: &mut wire::Mirror| {
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+    };
+    let text = |scene: &wire::Mirror, id: &str| {
+        let node = scene.by_test_id(id).unwrap();
+        scene.nodes[&node].text.clone()
+    };
+    press(&mut session, &scene, "look");
+    settle(&mut session, &mut scene);
+    assert_eq!(text(&scene, "seen"), "0,0 320x500 320x100");
+    press(&mut session, &scene, "grow");
+    settle(&mut session, &mut scene);
+    press(&mut session, &scene, "look");
+    settle(&mut session, &mut scene);
+    assert_eq!(text(&scene, "seen"), "0,0 320x1000 320x100");
+    assert!(session.scroll(feed, 120., 2));
+    settle(&mut session, &mut scene);
+    assert_eq!(text(&scene, "heard"), "0,120 320x1000 320x100");
+    press(&mut session, &scene, "look");
+    settle(&mut session, &mut scene);
+    assert_eq!(text(&scene, "seen"), text(&scene, "heard"));
 }
 
 #[cfg(not(exact_list_reveals))]
@@ -301,8 +433,16 @@ const SEARCH: &str = r#"component App:
     blur("missing")
     blur("query")
     focus("query")
+  action select:
+    focus("query")
+    setSelectionRange("query", 2, 5)
+    setSelectionRange("query", 9, 4)
+    setSelectionRange("query", 1, 3, "backward")
+    setSelectionRange("query", -1, 99999999999)
+    setSelectionRange("missing", 0, 1)
   view:
     column:
+      button "Select" press=select testId="select"
       button "Search" press=search testId="search"
       button "Reset" press=reset testId="reset"
       input id="query" testId="field" value=query input=edit aria-label="Search" height=48
@@ -361,6 +501,52 @@ fn field_commands_deliver_only_live_editors_in_order() {
     refuse_delivery(&mut session);
     let frame = scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert!(frame.whole && scene.reveals.is_empty());
+
+    press(&mut session, &scene, "select");
+    scene.apply(session.take_delta().unwrap());
+    let range = |anchor, edge| [editor, 5, anchor, edge, 0, 0];
+    assert_eq!(
+        scene.reveals,
+        [
+            focus,
+            range(2, 5),
+            range(4, 4),
+            range(3, 1),
+            range(0, i32::MAX as u32)
+        ]
+    );
+}
+
+#[cfg(exact_field_commands)]
+#[test]
+fn selecting_text_names_the_editor_that_a_press_mounts_or_finds() {
+    let plan = contract::compile(
+        r#"component App:
+  state editing = false
+  action rename:
+    editing = true
+    selectText("name")
+  view:
+    column:
+      button "Rename" press=rename testId="rename"
+      if editing:
+        input id="name" value="Draft" aria-label="Name" testId="field"
+"#,
+    )
+    .unwrap();
+    #[cfg(all(exact_native, exact_android_canvas))]
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    press(&mut session, &scene, "rename");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let editor = scene.by_test_id("field").unwrap();
+    assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
+    // The second press changes no state, so the command comes without a change of the scene.
+    press(&mut session, &scene, "rename");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(scene.reveals, [[editor, 6, 0, i32::MAX as u32, 0, 0]]);
 }
 
 #[cfg(all(exact_list_reveals, exact_field_commands))]
@@ -567,4 +753,111 @@ fn closing_focus_precedes_the_next_revision_from_the_close_handler() {
     assert!(session.acknowledge_in_flight());
     assert_eq!(focus_surfaces(&mut session, &mut scene), [(other, None)]);
     assert!(scene.revision > revision);
+}
+
+#[cfg(all(exact_native, exact_android_canvas, exact_list_reveals))]
+#[test]
+fn the_canvas_answers_each_ticket_once() {
+    const REVEAL_END: u32 = exact_scene::NativeEvent::RevealEnd as u32;
+    let source = CHAPTERS
+        .replace(
+            "  action jump:",
+            r#"  state log = ""
+  action ended(chapter: string, outcome: string):
+    log = `${log}${chapter} ${outcome}, `
+  action jump:"#,
+        )
+        .replace(
+            r#"behavior="smooth")"#,
+            r#"behavior="smooth", then=ended("five"))"#,
+        )
+        .replace(
+            r#"scrollIntoView("chapters", "absent")"#,
+            r#"scrollIntoView("chapters", "absent", then=ended("absent"))"#,
+        )
+        .replace(
+            "      text selected",
+            "      text log testId=\"log\"\n      text selected",
+        );
+    let plan = contract::compile(&source).unwrap();
+    exact_core_link::emit(&plan).unwrap();
+    let mut session = boot_plan(&plan).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let root = scene.by_test_id("jump").unwrap();
+    let answer = |session: &mut Session, scene: &mut wire::Mirror, value: &str| {
+        // An older revision than the one now shown.
+        let generation = scene.nodes[&root].generation;
+        let ran = session.native_event(1, root, generation, REVEAL_END, value.into(), 2);
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        let log = scene.by_test_id("log").unwrap();
+        (ran, scene.nodes[&log].text.clone())
+    };
+
+    press(&mut session, &scene, "jump");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let &[[ticket, 16, 0, 0, 0, 0], [row, 1, 0, 3, 1, 0]] = scene.reveals.as_slice() else {
+        panic!("expected a ticket before its reveal: {:?}", scene.reveals);
+    };
+    assert!(scene.texts_under(row).iter().any(|text| text == "five"));
+    press(&mut session, &scene, "missing");
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let &[[absent, 16, 1, 0, 0, 0]] = scene.reveals.as_slice() else {
+        panic!("expected a ticket alone: {:?}", scene.reveals);
+    };
+    assert_ne!(ticket, absent);
+
+    for malformed in ["", "arrived", &format!("{ticket} done")] {
+        assert_eq!(
+            answer(&mut session, &mut scene, malformed),
+            (false, String::new()),
+            "{malformed}"
+        );
+    }
+    let (ran, log) = answer(&mut session, &mut scene, &format!("{absent} removed"));
+    assert!(ran);
+    assert_eq!(log, "absent removed, ");
+    let arrived = format!("{ticket} arrived");
+    let (ran, log) = answer(&mut session, &mut scene, &arrived);
+    assert!(ran);
+    assert_eq!(log, "absent removed, five arrived, ");
+    assert_eq!(answer(&mut session, &mut scene, &arrived), (false, log));
+}
+
+#[cfg(all(exact_android_canvas, exact_list_reveals, exact_dialogs))]
+#[test]
+fn scroll_by_after_show_modal_waits_for_the_dialog_and_never_runs_twice() {
+    let source = r#"component App:
+  action open:
+    showModal("sheet")
+    scrollBy("rows", 0, 40)
+  view:
+    column:
+      button "Open" press=open testId="open"
+      dialog id="sheet" testId="sheet":
+        scroll id="rows" testId="rows" height=100:
+          column height=500
+"#;
+    for refused in [false, true] {
+        let (mut session, mut scene) = mount(source);
+        press(&mut session, &scene, "open");
+        scene.apply(session.take_delta().unwrap());
+        assert!(scene.reveals.is_empty(), "the dialog has no window yet");
+        if refused {
+            refuse_delivery(&mut session);
+        } else {
+            assert!(session.acknowledge_in_flight());
+        }
+        let mut moved = Vec::new();
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+            let open = scene.dialogs.as_ref().unwrap().open_stack.len();
+            moved.extend(scene.reveals.iter().map(|r| (r[0], r[1], open)));
+        }
+        let rows = scene.any_by_test_id("rows")[0];
+        let once = [(rows, 17, 1)];
+        assert_eq!(moved, if refused { &[][..] } else { &once[..] });
+    }
 }

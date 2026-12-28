@@ -135,3 +135,32 @@ component Detail(id: string):
     press(&mut r, "pick");
     assert_eq!(text_of(&r, "picked"), "Kettle");
 }
+
+/// `routed-input-mutation-browser.test.mjs` checks the same replies on a page.
+#[test]
+fn a_unit_mutation_settles_as_ok_for_null_and_refuses_any_other_reply() {
+    let (_plan, mut r) = boot(
+        r#"
+source touch(id: string) -> unit:
+  url "https://app.test/notes/{id}"
+  method "PATCH"
+component App:
+  mutation saved as shape unit
+  action save:
+    send saved = touch("a")
+  view:
+    column:
+      button("Save", press=save, testId="save")
+      text(match saved { case Pending => "wait", case Failed(e) => e.code, case Ok(_) => "ok", case Idle => "idle" }, testId="match")
+      text(saved == none ? "none" : "some", testId="value")
+"#,
+        EmptySource,
+    );
+    assert_eq!(text_of(&r, "match"), "idle");
+    for (body, matched, value) in [(r#"{"id":1}"#, "shape", "none"), ("null", "ok", "some")] {
+        press(&mut r, "save");
+        answer(&mut r, body);
+        assert_eq!(text_of(&r, "match"), matched);
+        assert_eq!(text_of(&r, "value"), value);
+    }
+}

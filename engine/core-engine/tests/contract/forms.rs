@@ -66,6 +66,125 @@ fn seeded_select_matches_a_live_option_with_a_distinct_value() {
 }
 
 #[test]
+fn a_choice_keeps_its_value_beside_an_accessible_name() {
+    let plan = contract::compile(
+        r#"component App:
+  state deck = "deck-42"
+  state short = "Arc."
+  view:
+    column:
+      select bind=deck aria-label="Deck":
+        option "Current" aria-label="Current deck"
+        option short value="deck-42" aria-label="Archived"
+        option (short == "" ? "All" : "") value="" aria-label="Every deck"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let ack = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    let select = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    let choices = Choices::read(&scene, select).unwrap();
+    let rows = choices.options.iter().map(|c| (&*c.title, &*c.value));
+    assert_eq!(
+        Vec::from_iter(rows),
+        [("Current", "Current"), ("Arc.", "deck-42"), ("", "")]
+    );
+    assert_eq!(choices.selected, Some(1));
+    for i in [0, 2] {
+        assert!(engine.choose(select, &choices.options[i]).unwrap());
+        let ack = received(&mut engine, &mut scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+        assert_eq!(Choices::read(&scene, select).unwrap().selected, Some(i));
+    }
+}
+
+#[test]
+fn an_option_in_a_group_is_chosen_by_its_value() {
+    use exact_core_engine::forms::MenuRow::{GroupEnd, Heading, Option};
+    let plan = contract::compile(
+        r#"component App:
+  state kind = "basic"
+  state offline = false
+  state heading = "Suggested"
+  action leave:
+    offline = true
+    heading = "Offline"
+  view:
+    column:
+      select bind=kind aria-label="Type":
+        optgroup label="Installed":
+          option "Basic" value="basic"
+          option "Cloze" value="cloze"
+        optgroup label="Empty":
+          if offline:
+            option "Never" value="never"
+        optgroup label=heading disabled=offline:
+          option value="listening":
+            text "Listening"
+            text "Audio on front"
+          option value="reading":
+            text "Listening"
+            text "Transcript on front"
+        option "None" value=""
+      button "Leave" press=leave
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let update = |engine: &mut exact_core_engine::CoreEngine, scene: &mut Snapshot| {
+        let ack = received(engine, scene);
+        assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+    };
+    update(&mut engine, &mut scene);
+    let column = scene.item(scene.tables().roots[0]).unwrap();
+    let (select, leave) = (column.children[0], column.children[1]);
+    let first = Choices::read(&scene, select).unwrap();
+    let all = &first.options;
+    let rows: Vec<_> = first.rows().collect();
+    assert_eq!(
+        rows,
+        [
+            Heading("Installed"),
+            Option(0, &all[0]),
+            Option(1, &all[1]),
+            Heading("Suggested"),
+            Option(2, &all[2]),
+            Option(3, &all[3]),
+            GroupEnd,
+            Option(4, &all[4]),
+        ]
+    );
+    assert_eq!(all[2].lines(), ("Listening", Some("Audio on front")));
+    assert_eq!(all[1].lines(), ("Cloze", None));
+    for (i, value) in [(2, "listening"), (3, "reading"), (4, ""), (0, "basic")] {
+        assert_eq!(all[i].value, value);
+        assert!(engine.choose(select, &all[i]).unwrap(), "{value}");
+        update(&mut engine, &mut scene);
+        assert_eq!(Choices::read(&scene, select).unwrap().selected, Some(i));
+    }
+
+    assert_eq!(engine.post(Event::Press { node: leave }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    // The menu that is still open offers an option that its group has disabled since.
+    assert!(!engine.choose(select, &all[2]).unwrap());
+    update(&mut engine, &mut scene);
+    let now = Choices::read(&scene, select).unwrap();
+    assert_eq!(
+        now.groups.iter().map(|g| &*g.label).collect::<Vec<_>>(),
+        ["Installed", "Empty", "Offline"]
+    );
+    assert_eq!(
+        now.options.iter().map(|c| c.enabled).collect::<Vec<_>>(),
+        [true, true, true, false, false, true]
+    );
+}
+
+#[test]
 fn control_edits_supply_the_input_event() {
     use exact_core_engine::forms::ControlEdit;
     let plan = contract::compile(
@@ -97,6 +216,8 @@ fn control_edits_supply_the_input_event() {
       select value=size change=fit aria-label="Size":
         option "Small" value="s"
         option "Large" value="l"
+      input type="radio" name="size" value="s" checked=(size == "s") input=fit aria-label="Small"
+      input type="radio" name="size" checked=(size == "on") change=fit aria-label="Default"
       text log
 "#,
     )
@@ -106,7 +227,7 @@ fn control_edits_supply_the_input_event() {
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
     let ids = &scene.item(scene.tables().roots[0]).unwrap().children;
-    let &[done, news, level, size, log] = ids.as_slice() else {
+    let &[done, news, level, size, small, default, log] = ids.as_slice() else {
         panic!("unexpected controls projection")
     };
     let slide = ControlEdit::Adjust {
@@ -127,6 +248,12 @@ fn control_edits_supply_the_input_event() {
     assert!(engine.choose(size, &large).unwrap());
     present(&mut engine, &mut scene);
     assert_eq!(scene.row::<Text>(log).unwrap().1, "l off none");
+    for (node, expected) in [(small, "s on none"), (default, "on on none")] {
+        assert!(engine.edit_control(node, ControlEdit::Toggle).unwrap());
+        present(&mut engine, &mut scene);
+        assert_eq!(scene.row::<Text>(log).unwrap().1, expected);
+        assert!(!engine.edit_control(node, ControlEdit::Toggle).unwrap());
+    }
 }
 
 #[test]
@@ -198,6 +325,17 @@ fn seeded_forms_keep_boolean_state_and_commit_a_stepped_range_once() {
         assert_eq!(scene.row::<Text>(summary).unwrap().1, expected);
     }
     assert_eq!(scene.row::<Text>(steps).unwrap().1, "Adjustments 2 / 1");
+    // A drag that ends sends only `change`.
+    for (value, delivered) in [(f64::NAN, false), (16., true)] {
+        let edit = ControlEdit::Commit(value);
+        assert_eq!(engine.edit_control(amount, edit).unwrap(), delivered);
+    }
+    update(&mut engine, &mut scene);
+    assert_eq!(
+        scene.row::<Text>(summary).unwrap().1,
+        "Status flagged unread 15"
+    );
+    assert_eq!(scene.row::<Text>(steps).unwrap().1, "Adjustments 2 / 2");
     assert_eq!(engine.post(Event::Press { node: lock }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     update(&mut engine, &mut scene);
@@ -258,4 +396,54 @@ fn a_range_delivers_and_shows_a_maximum_on_a_step() {
             step: Some(0.05)
         })
     );
+}
+
+#[test]
+fn a_range_marks_only_the_suggestions_that_it_can_hold() {
+    use exact_core_engine::forms::{options, FormState};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      input type="range" list="stops" aria-label="Level"
+      datalist id="stops" testId="stops":
+        option "Loud" value="0.3"
+        option "0.1"
+        option "0.10"
+        option "0.25"
+        option "Off" value="0" disabled=true
+        option "-0.2"
+        option "1.1"
+        option "inf"
+        option "none"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    received(&mut engine, &mut scene);
+    let find = |wanted: &dyn Fn(u32) -> bool| {
+        let mut all = scene.all_reading_order().into_iter();
+        all.find(|&id| wanted(id)).unwrap()
+    };
+    let slider = find(&|id| scene.name(id).as_deref() == Some("Level"));
+    assert_eq!(engine.suggestion_list(slider).as_deref(), Some("stops"));
+    let first = find(&|id| scene.name(id).as_deref() == Some("0.10"));
+    let options = options(&scene, scene.parent(first).unwrap()).unwrap();
+    assert_eq!(options.len(), 9);
+    let marks = |min, max, step| {
+        FormState::Range {
+            value: 0.,
+            min,
+            max,
+            step,
+        }
+        .marks(&options)
+    };
+    assert_eq!(marks(0., 1., Some(0.1)), [0.1, 0.3]);
+    assert_eq!(marks(-1., 2., Some(0.05)), [-0.2, 0.1, 0.25, 0.3, 1.1]);
+    assert_eq!(marks(0., 1., None), [0.1, 0.25, 0.3]);
+    // The steps start at `min`.
+    assert_eq!(marks(0.05, 1., Some(0.1)), [0.25]);
 }

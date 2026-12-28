@@ -1,6 +1,124 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testPointerPad() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let pad = app.descendants(matching: .any)["pad"]
+    XCTAssertTrue(pad.waitForExistence(timeout: 10))
+    let inner = pad.frame.insetBy(dx: 6, dy: 6)
+    var previous = 0
+    for n in 1...2 {
+      let start = CGPoint(x: inner.minX + CGFloat(n * 70), y: inner.minY + 60)
+      let corner = CGPoint(x: start.x, y: start.y + 120)
+      let end = CGPoint(x: start.x + 80, y: corner.y)
+      try touches([[(start, 0), (corner, 0.08), (end, 0.16)]])
+      XCTAssertTrue(app.staticTexts["\(n) saved, 0 pending"].waitForExistence(timeout: 5))
+      let contact = try XCTUnwrap(Int(app.staticTexts["last-contact"].label))
+      XCTAssertGreaterThan(contact, previous)
+      previous = contact
+      let points = app.staticTexts["points"].label.split(separator: "/").map {
+        $0.split(separator: ",").compactMap { Double($0) }
+      }
+      XCTAssertGreaterThan(points.count, 2)
+      guard let first = points.first, let last = points.last, points.allSatisfy({ $0.count == 3 })
+      else { return XCTFail("Missing point or timestamp") }
+      XCTAssertEqual(first[0], Double(n * 70), accuracy: 2)
+      XCTAssertEqual(first[1], 60, accuracy: 2)
+      XCTAssertTrue(points.contains { abs($0[0] - first[0]) < 10 && abs($0[1] - 180) < 10 })
+      XCTAssertEqual(last[0], Double(n * 70 + 80), accuracy: 2)
+      XCTAssertEqual(last[1], 180, accuracy: 2)
+      XCTAssertLessThan(first[2], last[2])
+      for (a, b) in zip(points, points.dropFirst()) {
+        XCTAssertLessThanOrEqual(a[2], b[2])
+        XCTAssertTrue(a[0] != b[0] || a[1] != b[1], "Repeated position at \(a)")
+      }
+    }
+  }
+
+  @MainActor func testEventFacts() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func expect(_ text: String) {
+      XCTAssertTrue(app.staticTexts[text].waitForExistence(timeout: 5), app.debugDescription)
+    }
+    expect("Ready")
+    app.buttons["Save"].tap()
+    expect("icon[touch] false false false")
+    app.textFields["Search"].tap()
+    app.typeKey("a", modifierFlags: [])
+    expect("a query true false false")
+    app.typeKey("b", modifierFlags: [])
+    expect("b query false false false")
+    app.typeKey("s", modifierFlags: [.command, .shift])
+    expect("save[] false false false")
+  }
+
+  func testPointer() throws {
+    let subject = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    subject.launch()
+    defer { subject.terminate() }
+    func expect(_ label: String) {
+      XCTAssertTrue(
+        subject.staticTexts[label].waitForExistence(timeout: 4), subject.debugDescription)
+    }
+    let talk = subject.buttons["Talk"]
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    talk.press(forDuration: 0.4)
+    expect("Events DUP")
+    let draw = subject.buttons["Draw"]
+    let origin = draw.frame
+    let middle = CGVector(dx: 0.5, dy: 0.5)
+    let start = draw.coordinate(withNormalizedOffset: middle)
+    start.press(forDuration: 0.2, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -65)))
+    expect("Moved")
+    expect("Events DUPDU")
+    XCTAssertEqual(draw.frame, origin)
+    subject.buttons["Interrupt"].press(forDuration: 1)
+    expect("Sheet DUPDUS")
+    subject.buttons["Dismiss"].tap()
+    expect("Events DUPDUS")
+    let box = subject.staticTexts["Fallback"]
+    XCTAssertTrue(box.waitForExistence(timeout: 5))
+    let drag = box.coordinate(withNormalizedOffset: middle)
+    drag.press(forDuration: 0.1, thenDragTo: drag.withOffset(CGVector(dx: 0, dy: -120)))
+    expect("Events DUPDUSDU")
+    XCTAssertLessThan(draw.frame.minY, origin.minY)
+    subject.launch()
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    subject.staticTexts["First"].tap()
+    expect("Second")
+    subject.staticTexts["Second"].tap()
+    expect("Third")
+    subject.buttons["Route"].press(forDuration: 1)
+    expect("Route S")
+    subject.launch()
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    let row = subject.buttons["Alpha"]
+    row.tap()
+    expect("Events DUP")
+    let point = row.coordinate(withNormalizedOffset: middle)
+    point.press(forDuration: 0.2, thenDragTo: point.withOffset(CGVector(dx: 70, dy: 0)))
+    expect("Moved")
+    point.press(forDuration: 0.1, thenDragTo: point.withOffset(CGVector(dx: 0, dy: -130)))
+    expect("Events DUPDUDC")
+    subject.launch()
+    XCTAssertTrue(talk.waitForExistence(timeout: 5))
+    let center = CGPoint(x: talk.frame.midX, y: talk.frame.midY)
+    let second = CGPoint(x: center.x + 50, y: center.y)
+    try touches([
+      [(center, 0), (center, 0.3)],
+      [(second, 0.1), (CGPoint(x: second.x + 10, y: second.y), 0.4), (second, 0.5)],
+    ])
+    expect("Events DU")
+    let down = talk.coordinate(withNormalizedOffset: middle)
+    down.press(forDuration: 0.1, thenDragTo: down.withOffset(CGVector(dx: 0, dy: -135)))
+    expect("Events DUDC")
+    XCTAssertLessThan(draw.frame.minY, origin.minY)
+  }
+
   func testChoiceActivates() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -23,16 +141,42 @@ final class Observe: XCTestCase {
     hears("refused")
   }
 
+  func testReviewCues() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = ["--review-suite"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["Done"].waitForExistence(timeout: 5))
+    app.terminate()
+    app.launchArguments = []
+    app.launch()
+    defer { app.terminate() }
+    let card = app.descendants(matching: .any).matching(identifier: "review-card").firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    func grade(_ distance: CGFloat, _ result: String) {
+      let center = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      center.press(forDuration: 0.05, thenDragTo: center.withOffset(CGVector(dx: distance, dy: 0)))
+      XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 5))
+    }
+    grade(130, "Done")
+    app.buttons["Haptics: on"].tap()
+    XCTAssertTrue(app.buttons["Haptics: off"].waitForExistence(timeout: 5))
+    grade(-130, "Retry")
+  }
+
   func testSwipeBack() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
     defer { app.terminate() }
     let review = app.buttons["Review"]
     let below = app.staticTexts["Outside card"]
+    // The build links the bar because a page has a header. No page has a bar property.
+    let title = app.navigationBars["Study"].staticTexts["Study"]
     func open() {
       XCTAssertTrue(review.waitForExistence(timeout: 8))
+      XCTAssertTrue(title.waitForExistence(timeout: 5), "the first page has no title")
       review.tap()
       XCTAssertTrue(below.waitForExistence(timeout: 8))
+      XCTAssertTrue(title.waitForExistence(timeout: 5), "the pushed page has no title")
     }
     func drag(_ y: CGFloat, _ x: CGFloat, to end: CGFloat, _ speed: XCUIGestureVelocity = 1000) {
       let origin = app.coordinate(withNormalizedOffset: .zero)
@@ -43,6 +187,8 @@ final class Observe: XCTestCase {
     }
     open()
     let right = app.frame.maxX - 10
+    // Two ninths of the width stay short of a knee at a quarter of it.
+    drag(-90, 100, to: 100 + app.frame.width * 2 / 9, 200)
     // At 8,000 points a second, one move passes the thresholds of both recognizers.
     let swipes: [(CGFloat, CGFloat, XCUIGestureVelocity)] = [
       (100, right, 200), (100, right, 8000), (right, 100, 1000),
@@ -58,6 +204,142 @@ final class Observe: XCTestCase {
       open()
       XCTAssertTrue(app.staticTexts["Card 3"].exists, "Back from \(x), \(y) also graded")
     }
+  }
+
+  func testCardDelete() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let story = app.staticTexts["A short story"]
+    let essay = app.staticTexts["An essay"]
+    XCTAssertTrue(story.waitForExistence(timeout: 8))
+    let start = story.frame
+    func drag(_ card: XCUIElement, _ x: CGFloat, _ y: CGFloat = 0) {
+      let from = app.coordinate(withNormalizedOffset: .zero)
+        .withOffset(CGVector(dx: app.frame.width - 60, dy: card.frame.midY))
+      from.press(
+        forDuration: 0, thenDragTo: from.withOffset(CGVector(dx: x, dy: y)), withVelocity: 400,
+        thenHoldForDuration: 0.1)
+    }
+    func settle(_ message: String, _ done: @escaping () -> Bool) {
+      let ready = NSPredicate { _, _ in done() }
+      let wait = XCTNSPredicateExpectation(predicate: ready, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [wait], timeout: 5), .completed, message)
+    }
+    let storyDelete = app.buttons["A short story-delete"]
+    let essayDelete = app.buttons["An essay-delete"]
+    // A closed card's Delete waits past the card, where the swipe clips it.
+    let edge = storyDelete.frame.minX
+    func shows(_ delete: XCUIElement) -> Bool { abs(delete.frame.maxX - edge) < 1 }
+    func waits(_ delete: XCUIElement) -> Bool { abs(delete.frame.minX - edge) < 1 }
+    drag(story, -110)
+    settle("a short swipe reveals Delete") { shows(storyDelete) && waits(essayDelete) }
+    drag(essay, -110)
+    settle("the second card closes the first") { shows(essayDelete) && waits(storyDelete) }
+    app.staticTexts["Reading queue"].tap()
+    settle("a tap elsewhere closes the card") { waits(essayDelete) }
+    drag(story, 0, -120)
+    settle("a vertical drag on a card scrolls the queue") {
+      story.frame.minY < start.minY - 60 && waits(storyDelete)
+    }
+    XCTAssertTrue(app.staticTexts["6 left"].exists)
+    drag(essay, -280)
+    settle("a full swipe deletes") { app.staticTexts["5 left"].exists && !essay.exists }
+    let poem = app.staticTexts["A poem"]
+    let poemDelete = app.buttons["A poem-delete"]
+    drag(poem, -110)
+    settle("Delete is offered again") { shows(poemDelete) }
+    poemDelete.tap()
+    settle("a tap on Delete deletes") { app.staticTexts["4 left"].exists && !poem.exists }
+  }
+
+  func testSwipeState() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let log = app.staticTexts["log"]
+    XCTAssertTrue(log.waitForExistence(timeout: 8))
+    var expected: [String: [String]] = [:]
+    func heard() -> [String: [String]] {
+      let words = log.label.split(separator: " ").dropFirst()
+      return words.reduce(into: [:]) { all, word in
+        let parts = word.split(separator: ":").map(String.init)
+        all[parts[0], default: []].append(parts.count > 1 ? parts[1] : "")
+      }
+    }
+    // Two rows can change in one gesture. Each has an order of its own.
+    func settle(_ message: String, _ steps: [(String, String)], line: UInt = #line) {
+      for (row, state) in steps { expected[row, default: []].append(state) }
+      let ready = NSPredicate { _, _ in heard() == expected }
+      let wait = XCTNSPredicateExpectation(predicate: ready, object: nil)
+      XCTAssertEqual(
+        XCTWaiter.wait(for: [wait], timeout: 6), .completed, "\(message): \(log.label)", line: line)
+    }
+    func drag(_ row: String, _ x: CGFloat, _ y: CGFloat = 0) {
+      let frame = app.descendants(matching: .any)[row].firstMatch.frame
+      let middle = min(max(frame.midX, 130), app.frame.width - 130)
+      let from = app.coordinate(withNormalizedOffset: .zero)
+        .withOffset(CGVector(dx: middle - x / 2, dy: frame.midY))
+      from.press(
+        forDuration: 0, thenDragTo: from.withOffset(CGVector(dx: x, dy: y)), withVelocity: 400,
+        thenHoldForDuration: 0.1)
+    }
+
+    drag("Eggs", -20)
+    drag("Eggs", -110)
+    settle("only a swipe that opens the row is heard", [("Eggs", "open")])
+    drag("Oats", -110)
+    settle("another row closes the first", [("Eggs", "closed"), ("Oats", "open")])
+    app.staticTexts["Away"].tap()
+    settle("a tap elsewhere closes the row", [("Oats", "closed")])
+    drag("Oats", -110)
+    settle("the row opens again", [("Oats", "open")])
+    drag("Oats", 110)
+    settle("a drag back closes the row", [("Oats", "closed")])
+    drag("Eggs", -110)
+    settle("the first row opens again", [("Eggs", "open")])
+    app.buttons["Eggs-delete"].tap()
+    settle("a deleted row says that it closed", [("Eggs", "closed")])
+    drag("Plums", -300)
+    let gone = NSPredicate(format: "exists == false")
+    let plums = app.staticTexts["Plums"]
+    let left = XCTNSPredicateExpectation(predicate: gone, object: plums)
+    XCTAssertEqual(XCTWaiter.wait(for: [left], timeout: 6), .completed)
+
+    for row in ["ltr", "rtl"] {
+      for x: CGFloat in [150, -150] {
+        drag(row, x)
+        settle("\(row) opens at each edge", [(row, "open")])
+        app.staticTexts["Away"].tap()
+        settle("\(row) closes", [(row, "closed")])
+      }
+    }
+    drag("ltr", 150)
+    settle("the leading action shows", [("ltr", "open")])
+    app.buttons["pin-ltr"].tap()
+    settle("a choice closes the row", [("ltr!", ""), ("ltr", "closed")])
+
+    drag("Dal", 110)
+    settle("a right-to-left row shows Delete at its left", [("Dal", "open")])
+    app.staticTexts["Away"].tap()
+    settle("its start is at the right", [("Dal", "closed")])
+    drag("Moved", -110)
+    settle("the app closes a row by its offset", [("Moved", "open"), ("Moved", "closed")])
+    drag("Resized", -110)
+    settle("a row closes as its actions change", [("Resized", "open"), ("Resized", "closed")])
+    drag("Rye", -110)
+    settle("a row of a plain list opens", [("Rye", "open")])
+    app.buttons["Rye-delete"].tap()
+    settle("its finished action closes it", [("Rye!", ""), ("Rye", "closed")])
+
+    drag("Map", -110)
+    settle("a grouped row opens", [("Map", "open")])
+    drag("Trail", -110)
+    settle("the next drag closes it", [("Map", "closed")])
+    RunLoop.current.run(until: Date().addingTimeInterval(1))
+    XCTAssertEqual(heard(), expected, "a row said something twice")
   }
 
   func testListKeepsItsDrag() throws { try drive([]) }
@@ -114,6 +396,250 @@ final class Observe: XCTestCase {
     let flick = CGPoint(x: start.x - 320, y: start.y)
     let stop = CGPoint(x: start.x + drag.dx, y: start.y + drag.dy)
     try touches([[(start, 0), (flick, 0.1)], [(start, 0.15), (stop, 0.25)]])
+  }
+
+  func testFlicksTurn() throws { try flicks([]) }
+  func testSeededFlicksReturn() throws { try flicks(["--applier-seed", "snap-ignores-flick"]) }
+
+  /// Drags rails whose stops are not as wide as the view, and one that UIKit itself pages. A drag is
+  /// a list of places along the rail, in points from its start, and the seconds at which the finger
+  /// is there. One recorded event holds all drags of a case, so a busy machine cannot spread them.
+  /// XCTest leaves out the time between them: each touch comes in the frame of the last release.
+  private func flicks(_ arguments: [String]) throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = arguments
+    app.launch()
+    defer { app.terminate() }
+    typealias Drag = [(Double, Double)]
+    func flick(_ way: Double, _ number: Int = 0) -> Drag {
+      [(0, 0.2 * Double(number)), (70 * way, 0.2 * Double(number) + 0.1)]
+    }
+    let five = (0..<5).map { flick(1, $0) }
+    let turned: Drag = [(0, 0), (120, 0.2), (60, 0.3)]
+    let cases: [(rail: String, what: String, drags: [Drag], travel: ClosedRange<Double>)] = [
+      ("paged", "five flicks", five, 1800...1800),
+      ("paged", "turned back", [turned], 0...0),
+      ("narrow", "five flicks", five, 1500...1500),
+      ("narrow", "turned back", [turned], 0...0),
+      ("narrow", "turned past its start", [[(0, 0), (60, 0.2), (-20, 0.3)]], -300 ... -300),
+      ("narrow", "a flick back", [flick(-1)], -300 ... -300),
+      ("narrow", "a flick back during a turn", [flick(1), flick(-1, 1)], 0...0),
+      ("narrow", "a slow drag", [[(0, 0), (70, 0.4)]], 0...0),
+      ("padded", "five flicks", five, 1500...1500),
+      ("mirrored", "five flicks", five, 1500...1500),
+      ("mirrored", "a flick back", [flick(-1)], -300 ... -300),
+      ("upright", "five flicks", five, 1400...1400),
+      ("upright", "a flick back", [flick(-1)], -280 ... -280),
+      ("free", "a short flick", [[(0, 0), (30, 0.1)]], 120...120),
+      ("free", "a strong flick", [[(0, 0), (200, 0.06)]], 480...1920),
+    ]
+    func status(_ rail: String) -> [Double] {
+      let named = NSPredicate(format: "label BEGINSWITH %@", "\(rail):")
+      return numbers(app.staticTexts.matching(named).firstMatch.label)
+    }
+    XCTAssertTrue(app.scrollViews["paged"].waitForExistence(timeout: 10))
+    for (rail, what, drags, travel) in cases {
+      let port = app.scrollViews[rail].frame
+      let before = status(rail)
+      try touches(
+        drags.map { drag in
+          drag.map { place, time in
+            // The finger moves on a slight arc, like a thumb.
+            let (along, across) = (0.7 * port.width - place, 0.3 * place)
+            return rail == "upright"
+              ? (CGPoint(x: port.midX + across, y: port.maxY - 60 - place), time)
+              : (CGPoint(x: port.minX + along, y: port.midY - 0.1 * across), time)
+          }
+        })
+      let settled = NSPredicate { _, _ in
+        let now = status(rail)
+        return now[1] > before[1] && travel.contains(now[0] - before[0])
+      }
+      let arrival = XCTNSPredicateExpectation(predicate: settled, object: nil)
+      let outcome = XCTWaiter.wait(for: [arrival], timeout: 6)
+      XCTAssertEqual(
+        outcome, .completed, "\(rail) after \(what): \(before[0]) to \(status(rail)[0])")
+    }
+  }
+
+  func testRightToLeftReachesItsEnd() { rightToLeft([]) }
+
+  /// Content that reads from right to left starts at the right edge and continues to the left.
+  private func rightToLeft(_ arguments: [String]) {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = arguments
+    app.launch()
+    defer { app.terminate() }
+    XCTAssertTrue(app.scrollViews["plain"].waitForExistence(timeout: 10))
+    /// The distance of a card from the edge of its scroller where reading starts, or ends.
+    func gap(_ rail: String, _ card: Int, atEnd: Bool = false) -> CGFloat {
+      let (port, card) = (app.scrollViews[rail].frame, app.staticTexts["\(rail) \(card)"].frame)
+      return atEnd ? card.minX - port.minX : port.maxX - card.maxX
+    }
+    func offset(_ rail: String) -> Double {
+      let named = NSPredicate(format: "label BEGINSWITH %@", "\(rail):")
+      return numbers(app.staticTexts.matching(named).firstMatch.label).last ?? .nan
+    }
+    func rests(_ what: String, _ rail: String, _ card: Int, atEnd: Bool = false) {
+      let there = NSPredicate { _, _ in abs(gap(rail, card, atEnd: atEnd)) < 1 }
+      let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
+      XCTAssertEqual(
+        XCTWaiter.wait(for: [arrival], timeout: 4), .completed,
+        "\(rail) \(what): card \(card) is \(gap(rail, card, atEnd: atEnd)) from its place")
+    }
+    func swipe(_ rail: String, until card: Int) {
+      for _ in 0..<12 where abs(gap(rail, card, atEnd: true)) >= 1 {
+        app.scrollViews[rail].swipeRight(velocity: .fast)
+      }
+      rests("at its end", rail, card, atEnd: true)
+    }
+    for (rail, travel) in [("plain", 840.0), ("snapped", 2640), ("pager", 3240)] {
+      rests("at its start", rail, 0)
+      XCTAssertEqual(offset(rail), 0, "\(rail) at its start")
+      swipe(rail, until: 9)
+      XCTAssertEqual(offset(rail), -travel, accuracy: 1, "\(rail) at its end")
+    }
+    rests("with scrollLeft", "placed", 2)
+    rests("with scroll-start", "ended", 9, atEnd: true)
+    // More cards leave the reader where they are.
+    app.buttons["More"].tap()
+    XCTAssertTrue(app.staticTexts["plain 14"].waitForExistence(timeout: 5))
+    rests("after more cards", "plain", 9, atEnd: true)
+    swipe("plain", until: 14)
+    // Two cards fit, so nothing scrolls. More cards then continue to the left again.
+    for button in ["Fewer", "More"] {
+      app.buttons[button].tap()
+      rests("after \(button)", "plain", 0)
+    }
+  }
+
+  func testPagerRests() throws { pager([]) }
+  func testSeededPagerRestsBetweenPages() throws { pager(["--applier-seed", "pager-takes-sides"]) }
+
+  /// On its side the phone has a safe area at both ends. Only full-width pages reach into it.
+  private func pager(_ arguments: [String]) {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = arguments
+    app.launch()
+    defer {
+      XCUIDevice.shared.orientation = .portrait
+      app.terminate()
+    }
+    let pager = app.scrollViews["pager"].firstMatch
+    XCTAssertTrue(pager.waitForExistence(timeout: 10))
+    XCUIDevice.shared.orientation = .landscapeLeft
+    func place(_ label: String) -> CGFloat { app.staticTexts[label].frame.minX }
+    let turned = NSPredicate { _, _ in place("cards 0") > 20 }
+    let arrival = XCTNSPredicateExpectation(predicate: turned, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 10), .completed, "no safe area")
+    for name in ["authored", "tall"] {
+      XCTAssertEqual(place("\(name) 0"), place("cards 0"), accuracy: 1, "\(name) lost its inset")
+    }
+    // A layout can make a pager of a strip, and the other way round.
+    for start in [0, place("cards 0")] {
+      app.buttons["Turn"].tap()
+      let moved = NSPredicate { _, _ in abs(place("turning 0") - start) < 1 }
+      let arrival = XCTNSPredicateExpectation(predicate: moved, object: nil)
+      let outcome = XCTWaiter.wait(for: [arrival], timeout: 5)
+      XCTAssertEqual(outcome, .completed, "turned to \(place("turning 0")), not \(start)")
+    }
+    for page in 1...3 {
+      let (at, rest) = (app.staticTexts["at"], Double(page) * app.frame.width)
+      pager.swipeLeft()
+      let rests = NSPredicate { _, _ in self.numbers(at.label) == [rest] }
+      let arrival = XCTNSPredicateExpectation(predicate: rests, object: nil)
+      let outcome = XCTWaiter.wait(for: [arrival], timeout: 5)
+      XCTAssertEqual(outcome, .completed, "the pager rests between two pages: \(at.label)")
+      XCTAssertEqual(place("pager \(page)"), 0, accuracy: 1)
+    }
+  }
+
+  func testPagerKeepsItsPage() { turnedPager([]) }
+  func testSeededPagerLosesItsPage() { turnedPager(["--applier-seed", "snap-forgets-stop"]) }
+
+  /// A turn of the phone resizes the pages. The page on screen stays there.
+  private func turnedPager(_ arguments: [String]) {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launchArguments = arguments
+    app.launch()
+    defer {
+      XCUIDevice.shared.orientation = .portrait
+      app.terminate()
+    }
+    XCTAssertTrue(app.scrollViews["pager"].waitForExistence(timeout: 10))
+    func rests(_ what: String) {
+      // The middle of the page, and of the card, is the middle of the screen.
+      for (rail, card) in [("pager", 2), ("cards", 2), ("mirrored", 2)] {
+        let (port, label) = (app.scrollViews[rail], app.staticTexts["\(rail) \(card)"])
+        func start() -> CGFloat {
+          let width = rail == "cards" ? 0.6 * port.frame.width : port.frame.width
+          let left = port.frame.midX - width / 2
+          return rail == "mirrored" ? label.frame.maxX - left - width : label.frame.minX - left
+        }
+        let there = NSPredicate { _, _ in label.exists && abs(start()) < 1 }
+        let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
+        XCTAssertEqual(
+          XCTWaiter.wait(for: [arrival], timeout: 5), .completed,
+          "\(rail) \(what): its page is \(start()) from its place")
+      }
+    }
+    for _ in 0..<2 {
+      app.scrollViews["pager"].swipeLeft()
+      app.scrollViews["cards"].swipeLeft()
+      app.scrollViews["mirrored"].swipeRight()
+    }
+    rests("after two swipes")
+    for (what, orientation) in [
+      ("on its side", UIDeviceOrientation.landscapeLeft), ("upright again", .portrait),
+    ] {
+      let width = app.frame.width
+      XCUIDevice.shared.orientation = orientation
+      let turned = NSPredicate { _, _ in app.frame.width != width }
+      _ = XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: turned, object: nil)], timeout: 10)
+      rests(what)
+      // On its side the strip ends beside the camera, and a page is as wide as the strip.
+      let page = app.scrollViews["pager"].frame.width
+      XCTAssertEqual(numbers(app.staticTexts["at"].label), [2 * page], what)
+    }
+    // A page that arrives in front of it does not take its place.
+    let page = app.scrollViews["pager"].frame.width
+    app.buttons["Before"].tap()
+    rests("after a page before it")
+    // A small change can round to the old offset. The next one must still follow the page.
+    app.buttons["Grow"].tap()
+    XCTAssertTrue(app.staticTexts["gap 0.5"].waitForExistence(timeout: 5))
+    app.buttons["Grow"].tap()
+    rests("after the gap grows")
+    XCTAssertEqual(numbers(app.staticTexts["at"].label), [3 * page + 40])
+    app.buttons["Remove"].tap()
+    rests("after the gap and the preceding page leave")
+    XCTAssertEqual(numbers(app.staticTexts["at"].label), [2 * page])
+    // A page that arrives during a turn ends it at the page it turned to. The finger lifts before
+    // the middle of the page, where that page arrives.
+    app.buttons["Join"].tap()
+    let pager = app.scrollViews["pager"]
+    let start = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5))
+    let end = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5))
+    start.press(forDuration: 0.01, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0)
+    let ended = NSPredicate { _, _ in app.staticTexts["ends"].label == "ends 1, joins at 0" }
+    let turn = XCTNSPredicateExpectation(predicate: ended, object: nil)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [turn], timeout: 5), .completed,
+      "a page during a turn: \(app.staticTexts["ends"].label)")
+    func showsPage(_ number: Int, _ what: String) {
+      let label = app.staticTexts["pager \(number)"]
+      let there = NSPredicate { _, _ in
+        label.exists && abs(label.frame.minX - pager.frame.minX) < 1
+      }
+      let arrival = XCTNSPredicateExpectation(predicate: there, object: nil)
+      XCTAssertEqual(XCTWaiter.wait(for: [arrival], timeout: 5), .completed, what)
+    }
+    showsPage(3, "a page during a turn moved the pager")
+    // A scrollLeft write wins over following the page when the gap changes with it.
+    app.buttons["Jump"].tap()
+    showsPage(-1, "the pager ignored scrollLeft")
+    XCTAssertEqual(numbers(app.staticTexts["at"].label), [40])
   }
 
   func testPhotoContacts() throws {
@@ -323,6 +849,50 @@ final class Observe: XCTestCase {
     expect("last tap", [6: 1])
   }
 
+  func testFlashcard() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let (show, plain) = (app.buttons["Show answer"], app.buttons["Plain"])
+    XCTAssertTrue(show.waitForExistence(timeout: 10))
+    let (card, totals) = (show.frame, app.staticTexts["totals"])
+    var before = [0.0, 0, 0]
+    /// The changes of the answers shown and the two grades.
+    func expect(_ name: String, _ changes: [Double]) {
+      let after = zip(before, changes).map(+)
+      let arrived = NSPredicate { _, _ in
+        self.numbers(totals.label) == after && abs(show.frame.minX - card.minX) < 0.5
+      }
+      let outcome = XCTWaiter.wait(
+        for: [XCTNSPredicateExpectation(predicate: arrived, object: nil)], timeout: 4)
+      XCTAssertEqual(outcome, .completed, "\(name): \(totals.label), expected \(after)")
+      before = after
+    }
+    func drag(_ button: XCUIElement, _ offsets: [CGFloat]) throws {
+      let start = CGPoint(x: button.frame.midX, y: button.frame.midY)
+      let path = offsets.enumerated().map { index, dx in
+        (CGPoint(x: start.x + dx, y: start.y), 0.3 * Double(index + 1))
+      }
+      try touches([[(start, 0)] + path])
+    }
+    show.tap()
+    expect("tap", [1, 0, 0])
+    try drag(show, [40])
+    expect("short of the knee", [1, 0, 0])
+    try drag(show, [40, 0])
+    expect("short of the knee and back", [1, 0, 0])
+    for side: CGFloat in [1, -1] {
+      try drag(show, [90 * side, 20 * side])
+      expect("past the knee and back to 20 on side \(side)", [0, 0, 0])
+      try drag(show, [90 * side])
+      expect("released past the knee on side \(side)", side > 0 ? [0, 1, 0] : [0, 0, 1])
+    }
+    show.tap()
+    expect("tap after the drags", [1, 0, 0])
+    try drag(plain, [90, 20])
+    expect("back to 20 without the option", [1, 0, 0])
+  }
+
   func testTextAreaDismissal() throws {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -330,9 +900,11 @@ final class Observe: XCTestCase {
     let editor = app.textViews.firstMatch
     let keyboard = app.keyboards.firstMatch
     XCTAssertTrue(editor.waitForExistence(timeout: 10))
+    let done = app.toolbars.buttons["Done"]
     for (lines, marker) in [(0, "7"), (48, "8")] {
       editor.tap()
       XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+      XCTAssertTrue(done.waitForExistence(timeout: 5))
       app.typeText(String(repeating: "1\n", count: lines) + marker)
       let value = try XCTUnwrap(editor.value as? String)
       XCTAssertEqual(value.filter { $0 == "\n" }.count, lines)
@@ -343,6 +915,7 @@ final class Observe: XCTestCase {
       let partial = CGPoint(x: start.x, y: frame.minY + frame.height * 0.42)
       try touches([[(start, 0), (partial, 0.45), (start, 0.9)]])
       XCTAssertTrue(keyboard.exists)
+      XCTAssertTrue(done.isHittable)
       app.typeText("2")
       XCTAssertEqual(
         editor.value as? String, value.replacingOccurrences(of: marker, with: marker + "2"))
@@ -350,8 +923,146 @@ final class Observe: XCTestCase {
       let end = CGPoint(x: start.x, y: frame.maxY - 14)
       try touches([[(start, 0), (end, 0.45)]])
       XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+      XCTAssertFalse(done.exists)
       print("UIKIT FIELD dismissal lines=\(lines + 1)")
     }
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    app.textFields.firstMatch.tap()
+    XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(keyboard.exists)
+    editor.tap()
+    XCTAssertTrue(done.waitForExistence(timeout: 5))
+    let value = editor.value as? String
+    done.tap()
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(editor.value as? String, value)
+  }
+
+  func testOneKey() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    func expect(_ value: String) {
+      XCTAssertTrue(app.staticTexts[value].waitForExistence(timeout: 4), value)
+    }
+    let (a, b, c) = (app.buttons["A"], app.buttons["B"], app.buttons["C"])
+    expect("To [-]")
+    let edge = a.frame.minX
+    a.tap()
+    expect("To [A]")
+    b.tap()
+    expect("To [B]")
+    XCTAssertTrue(b.isSelected && !a.isSelected && !c.isSelected)
+    XCTAssertEqual(a.frame.minX, edge, accuracy: 0.5, "a single selection has no circles")
+    b.tap()
+    app.buttons["Insert"].tap()
+    XCTAssertTrue(app.buttons["new"].waitForExistence(timeout: 4))
+    expect("To [B]")
+    XCTAssertTrue(b.isSelected && !app.buttons["new"].isSelected)
+    app.buttons["Drop"].tap()
+    expect("To [-]")
+    c.tap()
+    expect("To [C]")
+    app.buttons["Clear"].tap()
+    expect("To [-]")
+    XCTAssertFalse(c.isSelected)
+    expect("Opened [-]")
+  }
+
+  // The row under the list is red, down to its lower edge.
+  func testDockedField() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let field = app.textViews["Message"]
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 10))
+    field.tap()
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 10))
+    let keys = keyboard.frame
+    let start = CGPoint(x: keys.midX, y: keys.minY - 220)
+    for (part, end) in [(0.3, start.y), (0.5, start.y), (0.7, keys.maxY - 14)] {
+      let held = CGPoint(x: start.x, y: keys.minY + keys.height * part)
+      // `touches` returns when the finger lifts, so take the picture beside it.
+      var picture: XCUIScreenshot?
+      let taken = DispatchSemaphore(value: 0)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        picture = XCUIScreen.main.screenshot()
+        taken.signal()
+      }
+      try touches([
+        [(start, 0), (held, 0.5), (held, 3), (CGPoint(x: start.x, y: end), 3.4)]
+      ])
+      XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
+      // UIKit holds the top of the keyboard at the finger.
+      let color = try pixel(CGPoint(x: held.x, y: held.y - 5), of: XCTUnwrap(picture))
+      XCTAssertTrue(
+        color[0] > 200 && color[1] < 60 && color[2] < 60,
+        "the field left the keyboard at \(held.y): \(color)")
+    }
+    XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+  }
+
+  // The card is blue on white. Its own mark is white and shows a swipe right. The mark below it is
+  // black and shows a swipe left.
+  func testDragTimeline() throws {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let card = app.descendants(matching: .any)["Card"].firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 10))
+    let rest = card.frame
+    let start = CGPoint(x: rest.midX, y: rest.minY + 20)
+    for finger in [0.0, 24, 44, 60, -40] {
+      var picture: XCUIScreenshot?
+      let taken = DispatchSemaphore(value: 0)
+      DispatchQueue.global().asyncAfter(deadline: .now() + 1.5) {
+        picture = XCUIScreen.main.screenshot()
+        taken.signal()
+      }
+      let held = CGPoint(x: start.x + finger, y: start.y)
+      // Lifting where the drag began grades nothing.
+      try touches([[(start, 0), (held, 0.5), (held, 3), (start, 3.5), (start, 3.8)]])
+      XCTAssertEqual(taken.wait(timeout: .now() + 5), .success)
+      let shot = try XCTUnwrap(picture)
+      func red(_ x: Double, _ y: Double) throws -> Double {
+        Double(try pixel(CGPoint(x: x, y: y), of: shot)[0]) / 255
+      }
+      // The gesture keeps the first points of a drag for itself, so read where the card is.
+      let edge = try stride(from: rest.minX - 80, to: rest.maxX, by: 1.0 / 3).first {
+        try red($0, start.y) < 0.5
+      }
+      let moved = try XCTUnwrap(edge) - rest.minX
+      XCTAssertTrue(abs(moved) <= abs(finger) + 1, "the card is at \(moved)")
+      XCTAssertEqual(finger != 0, abs(moved) > 8, "the card is at \(moved)")
+      let good = try red(rest.minX + 100 + moved, rest.minY + 80)
+      let again = 1 - (try red(rest.minX - 90, rest.minY + 210))
+      XCTAssertEqual(good, min(max(moved / 64, 0), 1), accuracy: 0.03, "right at \(moved)")
+      XCTAssertEqual(again, min(max(-moved / 64, 0), 1), accuracy: 0.03, "left at \(moved)")
+      print("UIKIT FIELD drag timeline moved=\(moved) right=\(good) left=\(again)")
+      XCTAssertTrue(app.staticTexts["Graded none"].exists, "a drag that came back graded the card")
+    }
+    let shot = XCUIScreen.main.screenshot()
+    let mark = try pixel(CGPoint(x: rest.minX + 100, y: rest.minY + 80), of: shot)
+    XCTAssertLessThan(mark[0], 8, "the mark stayed after the drag")
+    let end = CGPoint(x: start.x + 110, y: start.y)
+    try touches([[(start, 0), (end, 0.4), (end, 0.6)]])
+    XCTAssertTrue(app.staticTexts["Graded Good"].waitForExistence(timeout: 5))
+  }
+
+  private func pixel(_ point: CGPoint, of picture: XCUIScreenshot) throws -> [UInt8] {
+    let scale = picture.image.scale
+    let place = CGRect(x: point.x * scale, y: point.y * scale, width: 1, height: 1)
+    let dot = try XCTUnwrap(picture.image.cgImage?.cropping(to: place))
+    let context = try XCTUnwrap(
+      CGContext(
+        data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.draw(dot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+    let bytes = try XCTUnwrap(context.data)
+    return (0..<3).map { bytes.load(fromByteOffset: $0, as: UInt8.self) }
   }
 
   func testListSelection() throws {
@@ -403,11 +1114,12 @@ final class Observe: XCTestCase {
 
     let first = app.buttons["new"].frame
     let last = b.frame
-    func sweep(_ from: CGFloat, _ to: CGFloat) throws {
+    func sweep(_ from: CGFloat, _ to: CGFloat, hold: Double = 0) throws {
       try touches(
         [-24.0, 24.0].map { offset in
           let x = first.midX + offset
-          return [(CGPoint(x: x, y: from), 0), (CGPoint(x: x, y: to), 0.4)]
+          let end = CGPoint(x: x, y: to)
+          return [(CGPoint(x: x, y: from), 0), (end, 0.4), (end, 0.4 + hold)]
         })
     }
     try sweep(first.midY, last.midY)
@@ -416,6 +1128,18 @@ final class Observe: XCTestCase {
     try sweep(last.midY, first.midY)
     expect("Selected []")
     expect("Opened [B]")
+    // Fingers that rest near the bottom edge select more rows than the list can show.
+    let list = app.descendants(matching: .any)["cards"].frame
+    try sweep(first.midY, list.maxY - 6, hold: 3)
+    let label = NSPredicate(format: "label BEGINSWITH 'Selected [new,A,B,'")
+    let held = app.staticTexts.matching(label)
+    XCTAssertTrue(held.firstMatch.waitForExistence(timeout: 4))
+    let keys = held.firstMatch.label.split(separator: ",")
+    XCTAssertGreaterThan(keys.count, 20)
+    XCTAssertEqual(keys.dropFirst(3).first, "Card 3")
+    XCTAssertEqual(keys.last, Substring("Card \(keys.count - 1)]"))
+    app.buttons["Select"].tap()
+    expect("Selected []")
     app.buttons["Edit"].tap()
     app.buttons["Fill"].tap()
     let second = app.buttons["Second"]

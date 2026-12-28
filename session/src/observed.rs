@@ -43,9 +43,7 @@ pub fn paths(bytes: &[u8], names: &[String]) -> Result<Vec<String>, String> {
                 | Opcode::PendingMoreResource
                 | Opcode::FailedMoreResource
                 | Opcode::FailureMoreResource => Some(("resource", plan.resources[at].name)),
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                    Some(("mutation", plan.mutations[at].name))
-                }
+                op if op.reads_mutation() => Some(("mutation", plan.mutations[at].name)),
                 _ => None,
             };
             if let Some((kind, name)) = refused {

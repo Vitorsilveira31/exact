@@ -17,6 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "fuzz_tests/actions.rs"]
 mod actions;
+#[path = "fuzz_tests/beside.rs"]
+mod beside;
 #[path = "fuzz_tests/calls.rs"]
 mod calls;
 mod image;
@@ -30,6 +32,9 @@ use checks::minus;
 mod defects;
 use defects::seed;
 pub(crate) use defects::DEFECTS;
+#[path = "fuzz_tests/edits.rs"]
+mod edits;
+use edits::edit;
 #[path = "fuzz_tests/notes.rs"]
 mod notes;
 #[path = "fuzz_tests/routes.rs"]
@@ -137,6 +142,12 @@ pub(crate) enum Variant {
     /// The rows in groups by `id % 4`, each group's rows a keyed region nested in the
     /// group's occurrence.
     Nested,
+    /// The rows in a condition inside the one occurrence of an outer region, between two
+    /// texts. A relabel shows and hides the texts, and at times the rows.
+    Beside,
+    /// The same rows and texts as content of the root, with lists that are mostly long
+    /// enough for the root to keep.
+    Root,
     /// The rows in a column its insets size, beside an item of declared height: a list
     /// that overflows the column is refused at layout, after the turn's writes.
     Shrink,
@@ -149,7 +160,7 @@ pub(crate) enum Variant {
     /// the rows' titles.
     Carried,
 }
-pub(crate) const VARIANTS: [Variant; 12] = [
+pub(crate) const VARIANTS: [Variant; 14] = [
     Variant::Rows,
     Variant::Keyed,
     Variant::Parent,
@@ -158,6 +169,8 @@ pub(crate) const VARIANTS: [Variant; 12] = [
     Variant::Trap,
     Variant::Wide,
     Variant::Nested,
+    Variant::Beside,
+    Variant::Root,
     Variant::Shrink,
     Variant::Calls,
     Variant::Routed,
@@ -242,6 +255,7 @@ pub(crate) fn source(v: Variant) -> String {
             ],
         ),
         Variant::Carried => carried::source(rows),
+        Variant::Beside | Variant::Root => beside::source(v),
         Variant::Nested => replaced(
             rows,
             &[
@@ -325,8 +339,10 @@ pub(crate) fn response(body: Vec<u8>) -> Reply {
 /// What the host and the session hold: the committed state a fresh session is brought to.
 #[derive(Clone, Debug, Default)]
 struct Model {
-    /// The list the region shows, `None` before the first reply.
+    /// The last accepted list, `None` before the first reply.
     list: Option<Vec<Row>>,
+    /// Whether the region that shows the list is out of the scene.
+    hidden: bool,
     /// Each shown row's presses, by id.
     counts: BTreeMap<i64, u32>,
     labels: u32,
@@ -339,7 +355,9 @@ struct Model {
 
 impl Model {
     fn shown(&self) -> &[Row] {
-        self.list.as_deref().unwrap_or(&[])
+        (self.list.as_deref())
+            .filter(|_| !self.hidden)
+            .unwrap_or(&[])
     }
     fn replace(&mut self, rows: Vec<Row>) {
         let ids: BTreeSet<i64> = rows.iter().map(|r| r.0).collect();
@@ -632,7 +650,7 @@ impl<'p> Live<'p> {
             Step::Relabel => {
                 let v = self.press("relabel".into());
                 if v == Some(Verdict::Accepted) {
-                    self.model.labels += 1;
+                    self.model.relabel(self.variant);
                 }
                 v
             }
@@ -905,6 +923,17 @@ impl<'p> Live<'p> {
         // PerRow { 2, 16 }); a rendered row, inserted or changed, reads its own four times
         // (a key that reads the title is read again when the title changes).
         let (rendered, reconciled, keys) = match (step, reply) {
+            // The condition around the rows reads the label and renders them again, beside the
+            // one occurrence that holds them or the two texts of the root.
+            (Step::Relabel, _) if matches!(self.variant, Variant::Beside | Variant::Root) => {
+                let n = self.model.rows() as u64;
+                (n + 2, n + 2, 6 * n + 16)
+            }
+            // The rows of a list that is not kept are a part of their condition's content.
+            _ if self.variant == Variant::Root && !beside::kept(shown, reply) => {
+                let n = (shown.len() + self.model.rows()) as u64;
+                (n, n, 6 * n + 16)
+            }
             (Step::Press(_), _) => (1, 1, 4),
             // A navigation renders and reconciles no row.
             (Step::Open(_) | Step::Back | Step::Follow(_), _) => (0, 0, 4),
@@ -970,7 +999,12 @@ impl<'p> Live<'p> {
         let style_edge = (self.variant == Variant::Styled)
             .then(|| checks::style_difference(&self.host.engine, &cold.engine))
             .flatten();
-        let scene = first_difference(&seen(&mut self.host), &seen(&mut cold));
+        let (mut live, mut fresh) = (seen(&mut self.host), seen(&mut cold));
+        if self.variant == Variant::Root && !beside::kept(self.model.shown(), None) {
+            beside::without_retained(&self.host, &mut live);
+            beside::without_retained(&cold, &mut fresh);
+        }
+        let scene = first_difference(&live, &fresh);
         if let Some(edge) = style_edge {
             self.fail("state", format!("cold build differs at {edge}"));
         }
@@ -1032,8 +1066,8 @@ fn kept_projection(e: &CoreEngine) -> Option<String> {
 }
 
 /// A fresh session brought to the model's state from nothing: opened, the shown list
-/// delivered as its first reply, each row pressed as often as the model says, the label
-/// changed as often, and only then settled, so that its one publication is a whole
+/// delivered as its first reply, the label changed and each row pressed as often as the
+/// model says, and only then settled, so that its one publication is a whole
 /// projection and shares no step with the structural builder. A seeded defect is seeded in
 /// it too, as a defect in the engine is in every session.
 fn cold(
@@ -1061,20 +1095,6 @@ fn cold(
             return Err(format!("the list reply: {v:?}"));
         }
     }
-    for (id, n) in &model.counts {
-        for _ in 0..*n {
-            let found = h.engine.sync(Question::Find {
-                test_id: format!("row-{id}"),
-            });
-            let Ok(Answered::Node(Some(node))) = found else {
-                return Err(format!("row-{id} is not shown"));
-            };
-            h.engine.post(Event::Press { node });
-            if h.engine.run() != Verdict::Accepted {
-                return Err(format!("pressing row-{id}"));
-            }
-        }
-    }
     for _ in 0..if variant == Variant::Styled {
         0
     } else {
@@ -1089,150 +1109,25 @@ fn cold(
         h.engine.post(Event::Press { node });
         h.engine.run();
     }
+    for (id, n) in &model.counts {
+        for _ in 0..*n {
+            let found = h.engine.sync(Question::Find {
+                test_id: format!("row-{id}"),
+            });
+            let Ok(Answered::Node(Some(node))) = found else {
+                return Err(format!("row-{id} is not shown"));
+            };
+            h.engine.post(Event::Press { node });
+            if h.engine.run() != Verdict::Accepted {
+                return Err(format!("pressing row-{id}"));
+            }
+        }
+    }
     if h.engine.view.scene.based() {
         return Err("it was presented before its first publication".into());
     }
     settle(&mut h)?;
     Ok(h)
-}
-
-/// Generation: a list edit by a named rule, applied to `basis`.
-fn edit(rng: &mut Rng, basis: &[Row], ids: &mut i64, trap: bool) -> (Vec<Row>, &'static str) {
-    const WORDS: [&str; 8] = ["a", "bb", "note", "row", "long title", "x y z", "q", "kept"];
-    let title = |rng: &mut Rng| {
-        let w = WORDS[rng.below(WORDS.len())];
-        let n = rng.below(1000);
-        match rng.chance(5) {
-            true => format!(
-                "{w} {} {n}",
-                "wraps across the row ".repeat(1 + rng.below(3))
-            ),
-            false => format!("{w} {n}"),
-        }
-    };
-    let mut fresh = |rng: &mut Rng| {
-        *ids += 1;
-        (*ids, title(rng))
-    };
-    let mut rows = basis.to_vec();
-    let n = rows.len();
-    let pick = match trap && rng.chance(25) {
-        true => 18,
-        false => rng.below(19),
-    };
-    let rule = match pick {
-        0 | 1 => {
-            let at = rng.below(n + 1);
-            rows.insert(at, fresh(rng));
-            "insert-one"
-        }
-        2 => {
-            for _ in 0..2 + rng.below(6) {
-                let at = rng.below(rows.len() + 1);
-                rows.insert(at, fresh(rng));
-            }
-            "insert-many"
-        }
-        3 | 4 if n > 0 => {
-            rows.remove(rng.below(n));
-            "remove-one"
-        }
-        5 if n > 0 => {
-            for _ in 0..1 + rng.below(n) {
-                if !rows.is_empty() {
-                    rows.remove(rng.below(rows.len()));
-                }
-            }
-            "remove-many"
-        }
-        6 => {
-            rows.clear();
-            "remove-all"
-        }
-        7 | 8 if n > 1 => {
-            let r = rows.remove(rng.below(n));
-            rows.insert(rng.below(n), r);
-            "move-one"
-        }
-        9 if n > 2 => {
-            for _ in 0..2 + rng.below(4) {
-                let r = rows.remove(rng.below(n));
-                rows.insert(rng.below(n), r);
-            }
-            "move-many"
-        }
-        10 if n > 1 => {
-            rows.reverse();
-            "reverse"
-        }
-        11 if n > 1 => {
-            for i in (1..n).rev() {
-                rows.swap(i, rng.below(i + 1));
-            }
-            "shuffle"
-        }
-        12 | 13 if n > 0 => {
-            let i = rng.below(n);
-            rows[i].1 = title(rng);
-            "change-one"
-        }
-        14 if n > 0 => {
-            for _ in 0..1 + rng.below(n) {
-                let i = rng.below(n);
-                rows[i].1 = title(rng);
-            }
-            "change-many"
-        }
-        15 => {
-            for r in rows.iter_mut() {
-                r.1 = title(rng);
-            }
-            "change-all"
-        }
-        16 => "none",
-        17 => {
-            // Insert, remove, move and change in one reply.
-            if n > 0 {
-                rows.remove(rng.below(n));
-            }
-            let at = rng.below(rows.len() + 1);
-            rows.insert(at, fresh(rng));
-            if rows.len() > 1 {
-                let r = rows.remove(0);
-                let at = rng.below(rows.len() + 1);
-                rows.insert(at, r);
-            }
-            let i = rng.below(rows.len());
-            rows[i].1 = title(rng);
-            "mixed"
-        }
-        18 if trap => {
-            // A real edit, then a row whose key traps: the turn is refused part-way.
-            for i in 0..n {
-                if rng.chance(30) {
-                    rows[i].1 = title(rng);
-                }
-            }
-            if n > 1 {
-                rows.swap(0, n - 1);
-            }
-            let at = rng.below(n + 1);
-            rows.insert(at, (fresh(rng).0, "trap".into()));
-            "trap-key"
-        }
-        _ => {
-            // `EXACT_FUZZ_BIG` makes a fresh list one of 200 to 2,000 rows.
-            let big = std::env::var("EXACT_FUZZ_BIG").is_ok();
-            let k = match (big, rng.chance(30)) {
-                (true, _) => 200 + rng.below(1800),
-                (false, true) => 20 + rng.below(60),
-                (false, false) => rng.below(12),
-            };
-            rows = (0..k).map(|_| fresh(rng)).collect();
-            "fresh"
-        }
-    };
-    (rows, rule)
 }
 
 /// The next step, chosen against what the live engine holds.
@@ -1247,7 +1142,11 @@ fn propose(rng: &mut Rng, live: &Live<'_>, basis: &mut Vec<Row>, ids: &mut i64) 
             27..=28
                 if matches!(
                     live.variant,
-                    Variant::Parent | Variant::Styled | Variant::Carried
+                    Variant::Parent
+                        | Variant::Beside
+                        | Variant::Root
+                        | Variant::Styled
+                        | Variant::Carried
                 ) =>
             {
                 Step::Relabel
@@ -1263,7 +1162,10 @@ fn propose(rng: &mut Rng, live: &Live<'_>, basis: &mut Vec<Row>, ids: &mut i64) 
                     true => shown.to_vec(),
                     false => basis.clone(),
                 };
-                let (rows, rule) = edit(rng, &from, ids, live.variant == Variant::Trap);
+                let (mut rows, rule) = edit(rng, &from, ids, live.variant == Variant::Trap);
+                if live.variant == Variant::Root && rng.chance(80) {
+                    beside::lengthen(&mut rows, ids);
+                }
                 *basis = rows.clone();
                 Step::List(rng.below(4), rows, rule)
             }

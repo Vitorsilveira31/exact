@@ -283,10 +283,6 @@ fn hostile() -> Vec<PaintList> {
 /// Half-pixel stripes across a 2,048 by 2,560 canvas: a fractional byte a
 /// pixel, 5 MiB of coverage, more than the 4 MiB atlas holds, so the replay
 /// takes several submissions through each half of it.
-/// the atlas, so the replay takes several submissions.
-fn stripes() -> PaintList {
-    stripes_deep(1024)
-}
 fn stripes_deep(rows: u32) -> PaintList {
     let mut path = Path::new();
     for y in 0..rows {
@@ -312,6 +308,25 @@ fn stripes_deep(rows: u32) -> PaintList {
         op: CompositeOp::SourceOver,
     });
     list
+}
+
+/// 2,048 bars one pixel high, an instance each: more instance bytes than the
+/// 64 KiB that the reference uploads in a small chunk, so it takes a run of 2 MiB.
+fn bars() -> PainterCommand {
+    let mut bars = Path::new();
+    for i in 0..2048u16 {
+        let (x, y) = (f32::from(i % 128) * 16., f32::from(i / 128) * 2.);
+        bars.move_to(x, y)
+            .line_to(x + 8., y)
+            .line_to(x + 8., y + 1.)
+            .line_to(x, y + 1.)
+            .close();
+    }
+    let mut command = fill(CompositeOp::SourceOver, 0.);
+    if let PainterCommand::Fill { path, .. } = &mut command {
+        *path = bars;
+    }
+    command
 }
 
 fn row(name: &str, case: &Case) {
@@ -346,6 +361,17 @@ fn row(name: &str, case: &Case) {
 struct Withheld<D> {
     inner: D,
     hold: bool,
+    kept: Vec<Reply>,
+}
+impl<D: Device> Withheld<D> {
+    /// Whether the device has finished a submission of the painter, each of
+    /// which ends in a readback. Keeps the replies for the painter.
+    fn finished(&mut self) -> bool {
+        self.kept.extend(self.inner.poll());
+        self.kept
+            .iter()
+            .any(|r| matches!(r.body, ReplyBody::Readback { .. }))
+    }
 }
 impl<D: Device> Device for Withheld<D> {
     fn compiles_source(&self) -> bool {
@@ -361,7 +387,12 @@ impl<D: Device> Device for Withheld<D> {
         self.inner.submit(id, f)
     }
     fn poll(&mut self) -> Vec<Reply> {
-        if self.hold { vec![] } else { self.inner.poll() }
+        if self.hold {
+            return vec![];
+        }
+        let mut replies = std::mem::take(&mut self.kept);
+        replies.extend(self.inner.poll());
+        replies
     }
 }
 
@@ -374,16 +405,72 @@ fn process_device() -> i64 {
         .currentAllocatedSize() as i64
 }
 
-/// The painter's device bytes, beyond two settled canvases, at the step
-/// that finds both of its submissions (one a canvas) still in flight, with
-/// the charge read at that step: `(device, charge, submissions)`.
-fn two_in_flight<D: Device>(d: D, settle: impl Fn(&mut Withheld<D>)) -> (i64, u64, u32) {
+/// Two textures of 64 MiB for [`copies`].
+fn copied() -> Frame {
+    let texture = |i| {
+        let size = Size {
+            width: 4096,
+            height: 4096,
+        };
+        let desc = TextureDesc {
+            size,
+            layers: 0,
+            format: Format::Bgra8Unorm,
+            usage: TextureUsage::COPY_SRC | TextureUsage::COPY_DST,
+            samples: SampleCount::One,
+        };
+        Command::CreateTexture(Handle::new(i, 1), desc)
+    };
+    Frame {
+        bytes: vec![],
+        commands: vec![texture(3), texture(4)],
+    }
+}
+/// `count` copies between those textures, each of what the one before it
+/// wrote, and then one from each canvas: drawing into a canvas waits for all.
+fn copies(count: u32) -> Frame {
+    let copy = |source, target, width, height| Command::CopyTexture {
+        source: Handle::new(source, 1),
+        region: Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        },
+        target: Handle::new(target, 1),
+        x: 0,
+        y: 0,
+    };
+    let chain = (0..count).map(|i| copy(3 + i % 2, 4 - i % 2, 4096, 4096));
+    let canvases = [1, 2].map(|i| copy(i, 3 + count % 2, 2048, 1024));
+    Frame {
+        bytes: vec![],
+        commands: chain.chain(canvases).collect(),
+    }
+}
+
+struct InFlight {
+    /// The painter's device bytes, beyond two settled canvases.
+    device: i64,
+    /// The painter's charge at the same step.
+    charge: u64,
+    submissions: u32,
+    /// Whether the device finished one of them before the reading ended.
+    finished: bool,
+}
+
+/// Reads at the step that finds both of the painter's submissions, one a
+/// canvas, in flight behind `ahead` copies.
+fn two_in_flight<D: Device>(d: D, ahead: u32, settle: impl Fn(&mut Withheld<D>)) -> InFlight {
     let mut d = Withheld {
         inner: d,
         hold: false,
+        kept: vec![],
     };
     run(&mut d, SubmissionId(1), &canvas(1, 2048, 1024));
     run(&mut d, SubmissionId(2), &canvas(2, 2048, 1024));
+    run(&mut d, SubmissionId(3), &copied());
+    run(&mut d, SubmissionId(4), &copies(2));
     settle(&mut d);
     let base = process_device();
     let mut painter = Painter::new(shader().key, 100, SubmissionId(100))
@@ -394,12 +481,17 @@ fn two_in_flight<D: Device>(d: D, settle: impl Fn(&mut Withheld<D>)) -> (i64, u6
     while painter.step(&mut d, &mut warm).unwrap() != Progress::Complete {
         std::thread::yield_now();
     }
-    let list = stripes();
+    // Each submission uploads instances and coverage.
+    let mut list = stripes_deep(1024);
+    list.0.insert(0, bars());
     let mut replays =
         [1, 2].map(|i| Replay::new(Handle::new(i, 1), Handle::new(i, 1), 2048, 1024, &list));
     d.hold = true;
+    if ahead > 0 {
+        d.submit(SubmissionId(5), &copies(ahead));
+    }
     let mut submissions = 0;
-    let held = 'held: loop {
+    let (device, charge) = 'held: loop {
         for replay in &mut replays {
             match painter.step(&mut d, replay).unwrap() {
                 Progress::Submitted => submissions += 1,
@@ -410,6 +502,7 @@ fn two_in_flight<D: Device>(d: D, settle: impl Fn(&mut Withheld<D>)) -> (i64, u6
             }
         }
     };
+    let finished = d.finished();
     d.hold = false;
     for replay in &mut replays {
         while painter.step(&mut d, replay).unwrap() != Progress::Complete {
@@ -417,7 +510,12 @@ fn two_in_flight<D: Device>(d: D, settle: impl Fn(&mut Withheld<D>)) -> (i64, u6
         }
     }
     painter.trim(&mut d).unwrap();
-    (held.0, held.1, submissions)
+    InFlight {
+        device,
+        charge,
+        submissions,
+        finished,
+    }
 }
 
 /// Two submissions held in flight (two canvases, completions withheld and
@@ -425,39 +523,51 @@ fn two_in_flight<D: Device>(d: D, settle: impl Fn(&mut Withheld<D>)) -> (i64, u6
 /// the device: within the charge read at that step.
 #[test]
 fn two_submissions_in_flight_stay_within_the_charge() {
-    // What the reference holds depends on when wgpu reclaims a completed
-    // submission's staging (a later submit can), so it is read three times.
-    let mut readings = vec![(
-        "metal",
-        two_in_flight(native(), |d| {
-            settled(&mut d.inner);
-        }),
-    )];
-    for _ in 0..3 {
-        let reading = two_in_flight(oracle(), |d| {
+    let metal = two_in_flight(native(), 0, |d| {
+        settled(&mut d.inner);
+    });
+    // The reference frees a submission's staging when the device has finished
+    // it, at the next submit at the latest. So both wait behind copies, more
+    // of them until the device is still busy after the reading.
+    let mut ahead = 64;
+    let reference = loop {
+        let reading = two_in_flight(oracle(), ahead, |d| {
             for _ in 0..50 {
                 let _ = d.inner.poll();
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
         });
-        readings.push(("reference", reading));
-    }
-    let mut failures = vec![];
-    for (name, (device, charge, submissions)) in &readings {
-        eprintln!(
-            "two in flight, {name}: {submissions} submissions held, device {device}, charge {charge}"
+        if !reading.finished {
+            break reading;
+        }
+        assert!(
+            ahead < 4096,
+            "the device finished a submission behind {ahead} copies"
         );
-        assert_eq!(*submissions, 2, "{name}");
-        if *device > *charge as i64 {
+        ahead *= 4;
+    };
+    let mut failures = vec![];
+    for (name, reading) in [("metal", &metal), ("reference", &reference)] {
+        let (device, charge) = (reading.device, reading.charge);
+        eprintln!(
+            "two in flight, {name}: {} submissions held, device {device}, charge {charge}",
+            reading.submissions
+        );
+        assert_eq!(reading.submissions, 2, "{name}");
+        if device > charge as i64 {
             failures.push(format!("{name}: device {device} over charge {charge}"));
         }
     }
+    eprintln!("the reference's submissions waited behind {ahead} copies");
     assert!(failures.is_empty(), "{failures:#?}");
-    // The seed: the former charge, two staging chunks of 1 MiB, is under the
-    // most the reference held with two submissions in flight.
-    let (most, charge, _) = readings[1..].iter().map(|r| r.1).max().unwrap();
-    let former = charge - 2 * (SUBMISSION_STAGING_BYTES - MIB);
-    assert!(most > former as i64, "{readings:?}");
+    // The seed: the former charge, two staging chunks of 1 MiB, is under what
+    // the reference holds with two submissions in flight.
+    let former = reference.charge - 2 * (SUBMISSION_STAGING_BYTES - MIB);
+    assert!(
+        reference.device > former as i64,
+        "device {} within the former charge {former}",
+        reference.device
+    );
 }
 
 #[test]
@@ -473,20 +583,27 @@ fn the_painters_charge_against_the_device() {
     // KiB on an M5 Pro, held after every resource is released, not made
     // again): the first gallery is read and reported, and not judged.
     row("first gallery in the process", &measure(64, 64, &gallery));
-    let cases = [
-        ("empty canvas", measure(64, 64, &[PaintList::default()])),
-        ("gallery", measure(64, 64, &gallery)),
-        ("every pipeline", measure(64, 64, &[every_pipeline()])),
-        ("64 MiB of images", measure(256, 256, &[images()])),
-        ("hostile lists", measure(64, 64, &hostile)),
-        (
-            "atlas overflow",
-            measure(2048, OVERFLOW_ROWS, &[stripes_deep(OVERFLOW_ROWS)]),
-        ),
+    let overflow = || measure(2048, OVERFLOW_ROWS, &[stripes_deep(OVERFLOW_ROWS)]);
+    let measures: [(&str, &dyn Fn() -> Case); 6] = [
+        ("empty canvas", &|| measure(64, 64, &[PaintList::default()])),
+        ("gallery", &|| measure(64, 64, &gallery)),
+        ("every pipeline", &|| measure(64, 64, &[every_pipeline()])),
+        ("64 MiB of images", &|| measure(256, 256, &[images()])),
+        ("hostile lists", &|| measure(64, 64, &hostile)),
+        ("atlas overflow", &overflow),
     ];
-    for (name, case) in &cases {
-        row(name, case);
-    }
+    // macOS 27 makes one more such allocation, 1 MiB, in a later case that
+    // differs by GPU. So a case over its law is read again: what the painter
+    // keeps is there again, and what Metal made once is not.
+    let cases = measures.map(|(name, read)| {
+        let mut case = read();
+        row(name, &case);
+        if !law(name, &case, 0).is_empty() {
+            case = read();
+            row(&format!("{name}, read again"), &case);
+        }
+        (name, case)
+    });
     eprintln!("decoded images are charged to the adapter's {IMAGE_BYTES} B, on the CPU");
     let failures: Vec<_> = cases
         .iter()

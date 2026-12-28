@@ -379,6 +379,51 @@ component Far:
     }
 }
 
+/// A button that enters the flow of its page while another page covers it is as wide after Back
+/// as one that did so before.
+#[test]
+fn a_button_that_enters_the_flow_below_another_page_fits_its_content() {
+    let source = r#"routes nav:
+  home "/" Home
+  far "/far" Far
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  view:
+    column position="relative" height=600:
+      outlet
+      button "Go" press=go testId="go"
+      button "Leave" press=leave testId="leave"
+component Home:
+  state floats = true
+  action land:
+    floats = false
+  view:
+    column display="block":
+      button "Land" press=land testId="land"
+      button press=land display="block" position=(floats ? "absolute" : "static") testId="done":
+        text "A"
+        text "B"
+component Far:
+  view:
+    text "Far"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let after = |steps: [&'static str; 3]| {
+        let mut h = shown(&plan, "/");
+        for step in steps {
+            press(&mut h, step);
+        }
+        frames(&mut h, ["done"])
+    };
+    assert_eq!(
+        after(["go", "land", "leave"]),
+        after(["land", "go", "leave"])
+    );
+}
+
 /// A list that opens in an empty page while another covers it reaches to the end of the shell, as
 /// it does after Back.
 #[test]
@@ -624,4 +669,69 @@ fn late_page(source: &str) {
     check(&mut h, "go", 100., Some(100.), 120.);
     check(&mut h, "widen", 100., Some(200.), 120.);
     check(&mut h, "leave", 200., None, 180.);
+}
+
+/// A page can have several roots. They leave together under a page or another tab, and come
+/// back together. A sheet leaves the page below it in view.
+#[cfg(exact_native)]
+#[test]
+fn every_root_of_a_page_leaves_with_it() {
+    let source = r#"routes nav:
+  tab home "/" Home
+    far "/far" $far Far
+  tab other "/other" Other
+component App:
+  action go:
+    nav = push(nav, "/far")
+  action leave:
+    nav = back(nav)
+  action turn(tab: string):
+    nav = select(nav, tab)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      button "Go" press=go testId="go"
+      button "Leave" press=leave testId="leave"
+      button "Other" press=turn("other") testId="turn"
+      button "Home" press=turn("home") testId="return"
+      outlet
+component Home:
+  view:
+    text "Home" testId="home"
+    button "Add" testId="home-rest"
+component Far:
+  view:
+    text "Far" testId="far"
+    button "Add" testId="far-rest"
+component Other:
+  view:
+    text "Other" testId="other"
+    button "Add" testId="other-rest"
+"#;
+    let sheet = "modal detents=\"medium\"";
+    for (far, over, back, top, hidden) in [
+        ("", "go", "leave", "far-rest", true),
+        ("fullscreen", "go", "leave", "far-rest", true),
+        (sheet, "go", "leave", "far-rest", false),
+        ("", "turn", "return", "other-rest", true),
+    ] {
+        let mut h = shown(
+            &contract::compile(&source.replace("$far", far)).unwrap(),
+            "/",
+        );
+        let covered = |h: &mut Host, name| {
+            let node = h.node(name);
+            let row = h.scene.row::<exact_scene::Covered>(node).is_some();
+            assert!(!row || h.scene.inert(node), "{name}");
+            row
+        };
+        for _ in 0..2 {
+            assert!(!covered(&mut h, "home-rest"), "{far} {over}");
+            press(&mut h, over);
+            assert_eq!(covered(&mut h, "home-rest"), hidden, "{far} {over}");
+            assert!(!covered(&mut h, top), "{far} {over}");
+            assert!(!covered(&mut h, "go"), "{far} {over}");
+            press(&mut h, back);
+        }
+        assert!(!covered(&mut h, "home-rest"), "{far} {over}");
+    }
 }

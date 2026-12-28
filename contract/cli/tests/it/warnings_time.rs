@@ -28,6 +28,7 @@ fn a_launch_relative_time_sent_to_a_source_is_named_with_its_repair() {
         "start - 1000",
         "performanceNow() - 2 * 1000",
         "start - max(500, 1000)",
+        "([start, 0].at(other) ?? 0)",
         // A reading less a span, the origin, or a never-set 0 is still a time.
         "performanceNow() - (performanceNow() - start)",
         "performanceNow() - time.epochAtZero",
@@ -67,11 +68,15 @@ fn the_wall_clock_time_and_a_duration_are_not_named() {
         "time.epochAtZero + performanceNow()",
         "performanceNow() + time.epochAtZero",
         "time.epochAtZero + start",
+        "round(time.epochAtZero + start)",
         "performanceNow() - start",
         "(performanceNow() - start) / 1000",
         "other",
         "`${start}`.length",
         "(start > 5).toString()",
+        // The time only chooses what is sent.
+        "([10, 20].at(floor(start / 1000)) ?? 0)",
+        "\"ABC\".slice(floor(start / 1000), 3)",
         // A musical position from an anchor a source holds (sample's beat):
         // the time since the anchor, scaled and offset.
         "time.anchorBeat + (performanceNow() - time.anchorAt) * 120 / 60000",
@@ -79,6 +84,11 @@ fn the_wall_clock_time_and_a_duration_are_not_named() {
     ] {
         assert_eq!(warned(&stopwatch("", send)), [], "{send}");
     }
+    let local = stopwatch("", "round(time.epochAtZero + t)").replace(
+        "    send wrote",
+        "    let t = performanceNow()\n    send wrote",
+    );
+    assert_eq!(warned(&local), []);
     // A derive of the origin, added as `epochAtZero` is.
     let origin = stopwatch("  derive origin = time.epochAtZero\n", "origin + start");
     assert_eq!(warned(&origin), []);

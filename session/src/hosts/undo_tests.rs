@@ -457,6 +457,68 @@ fn linked_app_records_the_selected_design_inverse() {
     assert!(app.source().contains("padding=16"));
 }
 
+/// The page holds the web's own file, so its edits compile that file and not the shared one, which
+/// has another tree (LLP 1091).
+#[test]
+#[ignore = "uses the resident Chromium carrier"]
+fn edits_and_undo_change_the_file_the_web_selects() {
+    let app = App::new();
+    let write = |name: &str, text: &str| fs::write(app.path().join(name), text).unwrap();
+    let web = SOURCE.replace("App", "Panel");
+    let shared = "component Panel\n  view\n    text \"Shared\" testId=\"pane\" padding=2\n";
+    write("app.contract", "use Panel from \"./panel.contract\" by platform\ncomponent App\n  view\n    column\n      text \"Title\"\n      Panel()\n");
+    write("panel.contract", shared);
+    write("panel.web.contract", &web);
+    let read = |name: &str| fs::read_to_string(app.path().join(name)).unwrap();
+    let mut running = app.running();
+    let shown = |running: &mut Running, property: &str| {
+        let record = Record::Style {
+            test_id: "pane".into(),
+            property: property.into(),
+        };
+        let Said::Host(answer) = running
+            .record("web", serde_json::to_value(record).unwrap())
+            .unwrap()
+        else {
+            panic!("a style read answers from the host")
+        };
+        let answer: Answer = serde_json::from_value(answer).unwrap();
+        let Ok(Answered::Style(value)) = answer.result else {
+            panic!("{:?}", answer.result)
+        };
+        value.unwrap()
+    };
+
+    let first = style(&mut running, "16");
+    assert_eq!(shown(&mut running, "padding_top"), "16px");
+    let target = exact_session_host::selection::Target::TestId("pane".into());
+    let selected = running.selection("web", Query::Select(target)).unwrap();
+    assert!(matches!(
+        selected,
+        Said::Selection(Ok(Selection::Mounted(_)))
+    ));
+    let edited = running
+        .edit_style("web", None, "padding".into(), "20".into(), None, None)
+        .unwrap();
+    assert!(matches!(edited, Said::Edited { .. }), "{edited:?}");
+    assert_eq!(shown(&mut running, "padding_top"), "20px");
+    assert_eq!(read("panel.web.contract"), web.replace("=12", "=20"));
+
+    token(&mut running);
+    assert_eq!(shown(&mut running, "row_gap"), "24px");
+    for (property, value) in [("row_gap", "8px"), ("padding_top", "16px")] {
+        assert!(matches!(undo(&mut running, None), Said::Edited { .. }));
+        assert_eq!(shown(&mut running, property), value);
+    }
+    let last = undo(&mut running, Some(&first));
+    assert!(matches!(last, Said::Edited { .. }), "{last:?}");
+    assert_eq!(shown(&mut running, "padding_top"), "12px");
+    assert_eq!(
+        (read("panel.web.contract"), read("panel.contract")),
+        (web, shared.into())
+    );
+}
+
 #[test]
 #[ignore = "uses the resident Chromium carrier"]
 fn an_outside_design_edit_blocks_earlier_inverses() {
@@ -579,6 +641,7 @@ fn undo_without_a_resident_leaves_the_app_directory_untouched() {
         verb: "undo",
         host: Some("web"),
         target: None,
+        more: vec![],
         flags: Default::default(),
         args: Default::default(),
         argv: vec!["exact".into(), "undo".into(), "web".into()],

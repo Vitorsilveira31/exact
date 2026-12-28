@@ -4,22 +4,62 @@
 use exact_layout::*;
 use std::rc::Rc;
 
+#[path = "edited_and_fresh/after_resizes.rs"]
+mod after_resizes;
+#[path = "edited_and_fresh/another_display.rs"]
+mod another_display;
+#[path = "edited_and_fresh/asked_widths.rs"]
+mod asked_widths;
+#[path = "edited_and_fresh/baseline_rows.rs"]
+mod baseline_rows;
 #[path = "edited_and_fresh/contained_edits.rs"]
 mod contained_edits;
+#[path = "edited_and_fresh/content_heights.rs"]
+mod content_heights;
+#[path = "edited_and_fresh/declined.rs"]
+mod declined;
 #[path = "edited_and_fresh/edges.rs"]
 mod edges;
+#[path = "edited_and_fresh/empty_containers.rs"]
+mod empty_containers;
+#[path = "edited_and_fresh/fitted_boxes.rs"]
+mod fitted_boxes;
 #[path = "edited_and_fresh/grid_tracks.rs"]
 mod grid_tracks;
+#[path = "edited_and_fresh/grids_in_rows.rs"]
+mod grids_in_rows;
+#[path = "edited_and_fresh/growing_columns.rs"]
+mod growing_columns;
+#[path = "edited_and_fresh/heights_in_rows.rs"]
+mod heights_in_rows;
+#[path = "edited_and_fresh/held_items.rs"]
+mod held_items;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
+#[path = "edited_and_fresh/least_sizes.rs"]
+mod least_sizes;
 #[path = "edited_and_fresh/long_lists.rs"]
 mod long_lists;
+#[path = "edited_and_fresh/order.rs"]
+mod order;
+#[path = "edited_and_fresh/percent_of_vertical_text.rs"]
+mod percent_of_vertical_text;
+#[path = "edited_and_fresh/random.rs"]
+mod random;
 #[path = "edited_and_fresh/records.rs"]
 mod records;
+#[path = "edited_and_fresh/repeated_edits.rs"]
+mod repeated_edits;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
+#[path = "edited_and_fresh/shown_again.rs"]
+mod shown_again;
+#[path = "edited_and_fresh/shown_items.rs"]
+mod shown_items;
 #[path = "edited_and_fresh/two_roots.rs"]
 mod two_roots;
+#[path = "edited_and_fresh/wrappers.rs"]
+mod wrappers;
 #[path = "edited_and_fresh/wrapping_columns.rs"]
 mod wrapping_columns;
 
@@ -68,10 +108,14 @@ impl MeasureLeaf for Words {
     fn text_can_overflow(&self) -> bool {
         true
     }
+    fn baseline_stays_in_box(&self) -> bool {
+        false
+    }
     fn unwrapped_text(&self) -> Result<Option<[LayoutUnit; 3]>, LeafFailure> {
         Ok((self.0 < 0).then(|| [units(-40 * self.0), units(16), units(12)]))
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        MEASURED.set(MEASURED.get() + 1);
         let words = self.0.abs();
         let width = known[0].unwrap_or(units(40 * words));
         let fit = (width.raw() / 64 / 40).max(1);
@@ -113,6 +157,7 @@ fn insert(tree: &mut SimpleTree, parent: Option<NodeKey>, node: &Node, all: &mut
 }
 
 /// A change to the box at an index in tree order.
+#[derive(Clone)]
 enum Edit {
     Style(usize, BoxStyle),
     Text(usize, i32),
@@ -162,6 +207,16 @@ enum Lay {
 
 /// The boxes after each turn, and what it was charged.
 fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec<Boxes>, Vec<u32>) {
+    let (_, _, out, work) = job_after(space, root, edits, how);
+    (out, work)
+}
+
+fn job_after(
+    space: &ConstraintSpace,
+    root: &Node,
+    edits: &[Edit],
+    how: Lay,
+) -> (LayoutSession, Vec<NodeKey>, Vec<Boxes>, Vec<u32>) {
     let fresh = matches!(how, Lay::Fresh | Lay::FreshInSteps);
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     let in_steps = matches!(how, Lay::EditedInSteps | Lay::FreshInSteps);
@@ -238,6 +293,8 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 [(all[0], space.clone(), solver)],
                 LayoutCheckpoints::default(),
             );
+            #[cfg(debug_assertions)]
+            let asked = job.widths_asked_alone();
             let mut task = job.txn_revalidate_roots(&roots, &slices);
             let result = if in_steps {
                 loop {
@@ -250,13 +307,26 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
                 }
             } else {
                 let mut budget = Budget::new(u32::MAX);
+                #[cfg(debug_assertions)]
+                let measured = MEASURED.get();
                 let result = slices
                     .run_to_completion(task.as_mut(), &mut budget)
                     .unwrap();
                 charges += u32::MAX - budget.remaining;
+                #[cfg(debug_assertions)]
+                if !fresh {
+                    let items = budget.layout_work.content_width_items;
+                    WIDTH_ITEMS.with_borrow_mut(|all| all.push([items, MEASURED.get() - measured]));
+                }
                 result
             };
             drop(task);
+            #[cfg(debug_assertions)]
+            if !fresh && !in_steps {
+                let asked = job.widths_asked_alone() - asked;
+                QUESTIONS.with_borrow_mut(|all| all.push(result.child_questions + asked));
+            }
+            SPENT.with_borrow_mut(|all| all.push(result.spent));
             scene.receive(&result);
         }
         work.push(charges);
@@ -276,25 +346,65 @@ fn turns(space: &ConstraintSpace, root: &Node, edits: &[Edit], how: Lay) -> (Vec
             &mut now,
             &mut placed,
         );
+        let proof = |&(_, id): &(NodeKey, FragmentId)| job.arena().with(id, |f| f.proof);
+        PROOFS.with_borrow_mut(|all| all.push(placed.iter().map(proof).collect()));
         // The deepest boxes first, so that those above are looked for.
         for (node, id) in placed.into_iter().rev() {
             assert_eq!(job.accepted_fragment(node), Some(id), "{node:?}");
         }
         out.push(now);
     }
-    (out, work)
+    (job, all, out, work)
+}
+
+std::thread_local! {
+    /// How often texts were measured.
+    static MEASURED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// What each layout knows of the height of each box.
+    static PROOFS: std::cell::RefCell<Vec<Vec<HeightProof>>> =
+        const { std::cell::RefCell::new(vec![]) };
+    /// What the boxes of each layout were charged, with those asked only for their widths.
+    static SPENT: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(vec![]) };
+}
+#[cfg(debug_assertions)]
+std::thread_local! {
+    /// Of each layout of an edited tree in one go, the items whose content widths were read, and
+    /// how often a text was measured.
+    static WIDTH_ITEMS: std::cell::RefCell<Vec<[u32; 2]>> =
+        const { std::cell::RefCell::new(vec![]) };
+    /// Of each layout of an edited tree in one go, how many questions about boxes it asked.
+    static QUESTIONS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// After each edit, the record of each box holds what a fresh layout answers. The edits add and
+/// take out no box.
+#[track_caller]
+fn assert_kept(root: &Node, edits: &[Edit]) {
+    let space = in_width(320);
+    for n in 1..=edits.len() {
+        let [(job, all, ..), (mut fresh, same, ..)] =
+            [Lay::Edited, Lay::Fresh].map(|how| job_after(&space, root, &edits[..n], how));
+        for (node, same) in all.into_iter().zip(same) {
+            if let Err(kept) = job.compare_observations(node, &mut fresh, same) {
+                panic!("edit {n}: {node:?} {kept}");
+            }
+        }
+    }
 }
 
 /// Returns what the first layout and each edit were charged, in whole turns and in steps.
 #[track_caller]
 fn assert_fresh(root: Node, edits: &[Edit]) -> [Vec<u32>; 2] {
-    let space = ConstraintSpace {
-        available: [Available::Definite(units(320)), Available::MaxContent],
-        percent_basis: [Some(units(320)), None],
+    assert_fresh_in(in_width(320), root, edits)
+}
+
+fn in_width(width: i32) -> ConstraintSpace {
+    ConstraintSpace {
+        available: [Available::Definite(units(width)), Available::MaxContent],
+        percent_basis: [Some(units(width)), None],
         new_formatting_context: true,
         ..Default::default()
-    };
-    assert_fresh_in(space, root, edits)
+    }
 }
 
 #[track_caller]

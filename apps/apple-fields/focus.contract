@@ -47,7 +47,7 @@ component App:
       dialog id="confirm" role="alertdialog" aria-label="Continue?":
         text "Review the entry."
         button "Continue" commandfor="confirm" command="close"
-      list virtualized=true height=44 width=200 estimated-item-height=44:
+      list virtualized=true height=44 width=200:
         for row in range(10) key=row:
           text row.toString() height=44
       dialog id="pick" aria-label="Pick":

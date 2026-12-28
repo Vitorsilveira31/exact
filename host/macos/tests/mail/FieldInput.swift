@@ -11,12 +11,18 @@ func macMenuTitle(_ name: String) -> String { name }
 
 final class SessionView {
   var changes: [String] = []
+  var candidates: [String] = []
+  func deliverMarked(_ field: any MacTextDraft, _ generation: UInt32, _ text: String) -> Bool {
+    candidates.append(text)
+    return true
+  }
   var ends: [String] = []
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { 1 }
   func mounts(_ field: any MacTextDraft) -> Bool { true }
   func flushPendingFocusOut() {}
   @MainActor func deliverComposition(
-    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
+    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String,
+    heard: Bool
   ) {
     precondition(field.draftText == text, "the deferred write preceded completion")
     ends.append(text + "|" + data)
@@ -241,12 +247,13 @@ let current = NSRange(location: NSNotFound, length: 0)
   }
 }
 mark(1)
+precondition(host.candidates == ["前か後", "前かな後"], "provisional input \(host.candidates)")
 precondition(host.changes.isEmpty && host.ends.isEmpty)
 editor.unmarkText()
-precondition(host.changes == ["前かな後"] && host.ends == ["前かな後|かな"])
+precondition(host.changes.isEmpty && host.ends == ["前かな後|かな"])
 mark(3)
 editor.insertText("仮名", replacementRange: current)
-precondition(host.changes == ["前かな後", "前かな仮名後"])
+precondition(host.changes == ["前かな仮名後"])
 mark(5)
 editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
 @MainActor func waitForEnds(_ count: Int) {
@@ -257,7 +264,7 @@ editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
 }
 waitForEnds(3)
 precondition(host.ends == ["前かな後|かな", "前かな仮名後|仮名", "前かな仮名後|"])
-precondition(host.changes.count == 2 && window.firstResponder === editor)
+precondition(host.changes == ["前かな仮名後", "前かな仮名後"] && window.firstResponder === editor)
 
 editor.setSelectedRange(NSRange(location: 1, length: 2))
 let caret = NSRange(location: 2, length: 0)
@@ -265,6 +272,45 @@ editor.setMarkedText("かな", selectedRange: caret, replacementRange: current)
 editor.unmarkText()
 precondition(host.ends.count == 4 && host.ends.last == "前かな仮名後|かな")
 precondition(host.changes.count == 2, "repeat input")
+
+for converted in [true, false] {
+  host.changes.removeAll()
+  editor.selectAll(nil)
+  editor.setMarkedText(
+    "x", selectedRange: NSRange(location: 1, length: 0), replacementRange: current)
+  plain.applyControlledValue("X")
+  editor.setMarkedText("xy", selectedRange: caret, replacementRange: current)
+  precondition(host.candidates.suffix(2) == ["x", "xy"] && editor.string == "xy")
+  if converted {
+    plain.applyControlledValue("XY")
+    editor.insertText("日本", replacementRange: current)
+    precondition(host.changes == ["日本"] && editor.string == "日本")
+  } else {
+    // The input method can finish before the app answers the second candidate.
+    editor.unmarkText()
+    precondition(host.changes.isEmpty && editor.string == "xy", "stale rewrite: \(editor.string)")
+    plain.applyControlledValue("XY")
+    precondition(editor.string == "XY")
+  }
+}
+
+host.changes.removeAll()
+for commit in [true, false] {
+  host.ends.removeAll()
+  editor.selectAll(nil)
+  editor.setMarkedText(
+    "にほん", selectedRange: NSRange(location: 3, length: 0), replacementRange: current)
+  precondition(editor.hasMarkedText() && host.candidates.last == "にほん")
+  plain.applyControlledValue("")
+  precondition(plain.pendingValue == "")
+  if commit {
+    editor.insertText("日本", replacementRange: current)
+  } else {
+    editor.setMarkedText("", selectedRange: NSRange(), replacementRange: current)
+  }
+  waitForEnds(1)
+  precondition(host.ends.count == 1 && editor.string.isEmpty && host.changes.isEmpty)
+}
 
 host.reads = false
 plain.changeOnly = true
@@ -286,7 +332,7 @@ for method in ["unmark", "cancel", "blur"] {
   }
   precondition(host.ends == [method == "cancel" ? "|" : "かな|かな"])
   precondition(plain.draftText == saved && plain.pendingValue == nil, "held write on \(method)")
-  precondition(host.changes.count == 2)
+  precondition(host.changes.isEmpty)
 }
 
 // Bare text starts at the authored inset and stays there when an edit begins.

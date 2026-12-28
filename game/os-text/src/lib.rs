@@ -14,11 +14,15 @@
 
 #[cfg(target_vendor = "apple")]
 mod apple_ffi;
+#[cfg(all(target_vendor = "apple", feature = "surface"))]
+mod apple_glyphs;
 pub mod decode;
 pub mod fallback;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub mod wasm_ffi;
 
+#[cfg(all(target_vendor = "apple", feature = "surface"))]
+pub use apple_glyphs::SystemGlyphs;
 use decode::{decode_rasterized_glyph, decode_shaped_line, GLYPH_FLAG_COLOR};
 use exact_game_host::OsTextBridge;
 use exact_gpu_painter::{
@@ -30,6 +34,17 @@ use std::sync::Arc;
 /// Maximum number of memoized glyph bitmaps kept per [`OsGlyphEngine`] instance so warm
 /// frames perform zero CoreGraphics / zero JNI rasterization calls without unbounded growth.
 pub const MAX_MEMO_GLYPHS: usize = 512;
+
+/// A font file that an app declares with `font` in its Contract.
+pub struct Face {
+    /// The name that the declaration gives it.
+    pub family: &'static str,
+    /// Its path in the app's bundle.
+    pub source: &'static str,
+    /// The lightest and the heaviest weight that it draws.
+    pub weights: [u16; 2],
+    pub italic: bool,
+}
 
 enum Backend {
     #[cfg(target_vendor = "apple")]

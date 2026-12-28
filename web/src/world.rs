@@ -1,9 +1,10 @@
 //! Embedded game world surfaces (`"worlds"`, `exactSurface`, `postMessage`) on `web/` (LLP 1241 D2).
-//! Emits zero bytes on pages whose manifest declares no `"worlds"` surfaces.
+//! Standalone app providers share the record decoder and need no canvas runtime.
 use crate::control_emission::{optional, pick};
 use crate::diagnostic::input_error;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
+use crate::projection::styles::Sides;
 use crate::routes::select_template;
 use crate::{plan::Plan, resource::quote};
 use exact_kernel_style::NodeType;
@@ -18,7 +19,13 @@ use std::{
 mod bundle;
 #[path = "world_message.rs"]
 mod message;
+#[path = "world_shader.rs"]
+mod shader;
+#[path = "world_surface.rs"]
+mod surface;
 pub(crate) use message::send;
+pub(crate) use surface::Compiler;
+pub use surface::{Compile, Module};
 
 /// Inline style for the world backing canvas inside its positioned wrapper.
 pub(crate) const CANVAS_STYLE: &str =
@@ -27,10 +34,20 @@ pub(crate) const CANVAS_STYLE: &str =
 #[derive(Clone, Default)]
 pub(crate) struct Worlds {
     names: BTreeSet<String>,
+    host_records: bool,
     input_outcomes: BTreeSet<String>,
     bundles: BTreeMap<String, bundle::Delivery>,
     options: BTreeMap<usize, String>,
     scales: BTreeMap<String, exact_plan::Code>,
+    /// The arguments that a mounted canvas is sent, by its surface row.
+    live: BTreeMap<u32, Vec<(String, exact_plan::Code)>>,
+    /// The nodes whose own `touch-action` their canvas takes.
+    touch: BTreeSet<usize>,
+    /// The declarations of the colours that a canvas passes its surface, by its node, and what the
+    /// colours say about the scheme of a page that has the canvas.
+    colours: BTreeMap<usize, (String, Sides)>,
+    /// Whether a canvas is drawn from a worker of the page's origin.
+    workers: bool,
 }
 
 impl Worlds {
@@ -63,7 +80,7 @@ impl Worlds {
     pub(crate) fn init(
         manifest: &Value,
         plan: &mut Plan,
-        census: &mut crate::census::Census,
+        map: &contract::SourceMap,
         app: &Path,
         inputs: &mut BTreeMap<String, Vec<u8>>,
         assets: &mut BTreeMap<String, Vec<u8>>,
@@ -72,7 +89,23 @@ impl Worlds {
         plan.facts.worlds = Self::read(manifest.get("worlds"), plan).map_err(input_error(
             "Declare app.json \"worlds\" as an object mapping surface names to world crate names",
         ))?;
-        if let Some(rows) = manifest.get("web_worlds").and_then(Value::as_object) {
+        let delivered = manifest.get("web_worlds").and_then(Value::as_object);
+        // A game of `web_worlds` starts with its canvas's arguments.
+        let passed = plan.nodes.iter().enumerate().find_map(|(site, node)| {
+            let name = plan.facts.worlds.surface_name(plan, &node)?;
+            let own = delivered.is_none_or(|rows| !rows.contains_key(name));
+            (own && plan.surface(node.surface?).args.len != 0).then_some((site, name))
+        });
+        if let Some((site, name)) = passed {
+            let mut error = crate::diagnostic::refusal(
+                crate::diagnostic::INPUT,
+                contract::surfaces::game_arguments(name),
+                "Remove the arguments from the canvas",
+            );
+            error.range = crate::provenance::range(map, site, app).ok();
+            return Err(error.into());
+        }
+        if let Some(rows) = delivered {
             for (name, row) in rows {
                 let selection = bundle::select(plan, name, row, app, inputs, assets, static_only)
                     .map_err(|why| {
@@ -108,14 +141,19 @@ impl Worlds {
                     plan.facts.worlds.scales.insert(name.clone(), expr);
                 }
                 plan.facts.worlds.names.insert(name.clone());
+                plan.facts.worlds.workers |= bundle.delivery.worker;
                 plan.facts
                     .worlds
                     .bundles
                     .insert(name.clone(), bundle.delivery);
             }
         }
-        census.worlds = plan.facts.worlds.clone();
+        shader::init(plan, map, app, inputs, assets, static_only)?;
         Ok(())
+    }
+
+    pub(crate) fn reads_records(&self) -> bool {
+        self.host_records || self.enabled()
     }
 
     pub(crate) fn enabled(&self) -> bool {
@@ -133,6 +171,20 @@ impl Worlds {
     pub(crate) fn scale(&self, plan: &Plan, node: &NodesRow) -> Option<exact_plan::Code> {
         let name = plan.str(plan.surface(node.surface?).name);
         self.scales.get(name).copied()
+    }
+
+    pub(crate) fn has_workers(&self) -> bool {
+        self.workers
+    }
+
+    pub(crate) fn has_live_values(&self) -> bool {
+        !self.live.is_empty()
+    }
+
+    /// The arguments that a mounted canvas is sent, in the order its options list them.
+    pub(crate) fn live(&self, node: &NodesRow) -> impl Iterator<Item = exact_plan::Code> + '_ {
+        let live = node.surface.and_then(|id| self.live.get(&id.0));
+        live.into_iter().flatten().map(|(_, code)| *code)
     }
 
     pub(crate) fn contains(&self, name: &str) -> bool {
@@ -153,13 +205,44 @@ impl Worlds {
         options: impl FnOnce(&str) -> String,
     ) -> String {
         optional(self.bundles.contains_key(name), || {
-            let mut attrs = tabindex.to_owned();
+            let mut attrs = optional(!shader::is(name), || tabindex.to_owned());
             if let Some(value) = self.options.get(&site) {
                 attrs.push_str(&options(value));
             }
             attrs
         })
     }
+}
+
+fn canvas_style(plan: &Plan, name: &str, site: usize) -> String {
+    let colours = plan.facts.worlds.colours.get(&site);
+    let mut style = canvas_box(plan, name, site);
+    style.push_str(colours.map_or("", |(css, _)| css));
+    style
+}
+
+fn canvas_box(plan: &Plan, name: &str, site: usize) -> String {
+    if shader::is(name) {
+        shader::STYLE.into()
+    } else if plan.facts.worlds.touch.contains(&site) {
+        CANVAS_STYLE.replace("touch-action:none", "touch-action:inherit")
+    } else {
+        CANVAS_STYLE.into()
+    }
+}
+
+/// Link a host only after the publisher has found its provider. In a canvas
+/// app, an unmatched name still means a missing world.
+pub(crate) fn link_host_records(plan: &mut Plan, live_document: bool) {
+    plan.facts.worlds.host_records = live_document
+        && plan.facts.modules.app_sources
+        && plan.surfaces.is_empty()
+        && !plan.facts.worlds.enabled()
+        && !crate::admission::auth::declared(plan)
+        && plan
+            .resources
+            .iter()
+            .any(|r| plan.str(r.source) == exact_plan_analysis::surface_record::SOURCE);
 }
 
 /// Emit a combined runtime check for skipping quiet cold-action opening when worlds, modules, motion, or app.ts ESM are active.
@@ -171,14 +254,16 @@ pub(crate) fn active_surface_runtime(plan: &Plan) -> bool {
         || plan.facts.app_module.enabled()
 }
 pub(crate) fn resource(plan: &Plan, row: &ResourcesRow) -> bool {
-    if !plan.facts.worlds.enabled() {
+    if !plan.facts.worlds.reads_records() {
         return false;
     }
     let Some(name) = exact_plan_analysis::surface_record::surface_name(plan, row) else {
         return false;
     };
     match plan.str(row.source) {
-        exact_plan_analysis::surface_record::SOURCE => plan.facts.worlds.contains(name),
+        exact_plan_analysis::surface_record::SOURCE => {
+            plan.facts.worlds.contains(name) || (plan.facts.worlds.host_records && !name.is_empty())
+        }
         exact_plan_analysis::canvas_performance::SOURCE => {
             plan.facts.worlds.bundles.contains_key(name)
         }
@@ -202,8 +287,9 @@ pub(crate) fn cold_canvas_html(plan: &Plan, node: &NodesRow, site: usize, live: 
     });
     let cursor = pick(press_cursor(plan, node), " data-world-cursor");
     format!(
-        "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{CANVAS_STYLE}\"></canvas>",
-        crate::projection::escape(name)
+        "<canvas{key}{attrs}{cursor} data-exact-world=\"{}\" style=\"{}\"></canvas>",
+        crate::projection::escape(name),
+        canvas_style(plan, name, site)
     )
 }
 
@@ -220,6 +306,9 @@ pub(crate) fn children(
     let Some(name) = worlds.surface_name(plan, node) else {
         return children;
     };
+    if let Some((_, sides)) = worlds.colours.get(&site) {
+        census.sides |= *sides;
+    }
     let attrs = worlds.canvas_attrs(name, site, ",tabindex:'0'", |s| {
         format!(",'data-world-options':{}", quote(s))
     });
@@ -232,10 +321,17 @@ pub(crate) fn children(
             format!(",worldScale:{value}")
         })
         .unwrap_or_default();
+    let live: Vec<_> = worlds
+        .live(node)
+        .map(|code| census.expression(plan, code, scope, &format!("node:{site}")))
+        .collect();
+    let live = optional(!live.is_empty(), || {
+        format!(",worldValues:JSON.stringify([{}])", live.join(","))
+    });
     format!(
-        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}{cursor}}},children:[],world:{}{scale}}},...{children}]",
+        "[{{tag:'canvas',key:'w{site}'+k,attrs:{{'data-exact-world':{},style:{}{attrs}{cursor}}},children:[],world:{}{scale}{live}}},...{children}]",
         quote(name),
-        quote(CANVAS_STYLE),
+        quote(&canvas_style(plan, name, site)),
         quote(name),
     )
 }
@@ -314,13 +410,13 @@ fn surface_decode(
     })
 }
 
-/// Emit a game record or canvas measurement reader for a mounted surface.
+/// Emit a typed record for a host, game, or canvas measurement.
 pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, String> {
     let name = exact_plan_analysis::surface_record::surface_name(plan, row)
         .ok_or("exactSurface takes one string-literal surface name")?;
-    if !plan.facts.worlds.contains(name) {
+    if !resource(plan, row) {
         return Err(format!(
-            "exactSurface({name:?}) is not declared in app.json \"worlds\""
+            "exactSurface({name:?}) needs a linked host or a matching world"
         ));
     }
     if plan.type_(row.ty).kind != TypeKind::Record {
@@ -341,7 +437,7 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
 
 /// Runtime JS bridge exposing `globalThis.exact.{views,surfaceRecord,gpu,pendingSurfaces,pendingPosts}`.
 pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
-    if !plan.facts.worlds.enabled() {
+    if !plan.facts.worlds.reads_records() {
         return String::new();
     }
     let bundles = &plan.facts.worlds.bundles;
@@ -361,6 +457,12 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
         });
         let mount = select_template(include_str!("world-mount.js"), "metrics", metrics);
         let mount = select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
+        let mount = select_template(&mount, "values", plan.facts.worlds.has_live_values());
+        let mount = select_template(
+            &mount,
+            "shader",
+            bundles.keys().any(|name| shader::is(name)),
+        );
         let mount = select_template(&mount, "shortcuts", plan.facts.shortcuts.is_some());
         let mount = select_template(
             &mount,
@@ -376,7 +478,12 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
     let cursor = plan
         .view_nodes()
         .any(|(_, node)| plan.facts.worlds.admits(plan, &node) && press_cursor(plan, &node));
-    js.push_str(&select_template(&world, "cursor", cursor));
+    let world = select_template(&world, "cursor", cursor);
+    js.push_str(&select_template(
+        &world,
+        "canvas",
+        plan.facts.worlds.enabled(),
+    ));
     js.lines().map(str::trim).collect()
 }
 
@@ -393,46 +500,5 @@ pub(crate) fn wire(plan: &Plan, runtime: String) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeded_world_runtime_hooks_require_exact_anchors() {
-        let compiled = contract::compile(
-            "type Hud = {\n  coins: number,\n}\ncomponent App:\n  resource hud = exactSurface(\"world\") as shape Hud\n  view:\n    canvas surface=world():\n      text `${hud.coins}`\n",
-        )
-        .unwrap();
-        let manifest = serde_json::json!({ "worlds": { "world": "exact-game-plant-life" } });
-        let mut plan = Plan::new(&compiled);
-        plan.facts.worlds = Worlds::read(manifest.get("worlds"), &compiled).unwrap();
-        assert!(plan.facts.worlds.enabled());
-        assert!(!runtime(&plan, false).contains("data-world-cursor"));
-        assert!(resource(&plan, &plan.resources[0]));
-        let full = crate::mutation::full_transaction();
-        assert!(wire(&plan, full.clone()).is_ok());
-        let anchor = "addEventListener('pagehide',event=>{if(event.persisted)return;hidden=true;";
-        for broken in [String::new(), anchor.repeat(2)] {
-            assert!(
-                wire(&plan, full.replace(anchor, &broken)).is_err(),
-                "{anchor}"
-            );
-        }
-    }
-
-    #[test]
-    fn plant_life_builds_on_static_web_with_world_surface() {
-        let html = crate::tests::app_index("plant-life");
-        assert!(html.contains("data-exact-world=\"world\""), "{html}");
-        assert!(
-            html.contains("worldExact.surfaceRecord=worldApplyRecord"),
-            "{html}"
-        );
-        assert!(html.contains("worldPost("), "{html}");
-        assert!(html.contains("worldMount("), "{html}");
-        assert!(html.contains("worldStart();"), "{html}");
-        assert!(
-            html.contains("<script type=\"module\">") || html.contains("<script>"),
-            "{html}"
-        );
-    }
-}
+#[path = "world_tests.rs"]
+mod tests;

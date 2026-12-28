@@ -100,6 +100,7 @@ leaves!(
     BinOp,
     IdCarrier,
     StateComparison,
+    LayoutBox,
     LayoutOperand,
     UnOp,
     TaskKind,
@@ -246,9 +247,9 @@ structs! {
     PropertyDecl { span, kind, name, lines }
     PropertyLine { span, form }
     FnDecl { name, params, ret, body, span }
-    SourceDecl { name, params, profile, shape, lines, span }
+    SourceDecl { name, params, profile, shape, lines, streamed, span }
     SourceLine { key, words, span }
-    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, request, sync, data_only, imported, view_only, substitute, span }
+    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, request, sync, data_only, imported, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
     UseDecl { names, path, by_platform, span }
     UseName { name, alias, span }
@@ -278,7 +279,7 @@ structs! {
     ComponentParam { name, kind, default, default_span, attrs, span }
     ParamAttr { name, value, span }
     Sequence { name, gate, key, tracks, options, ended, span }
-    Persist { name, span }
+    Persist { name, restore, span }
     Binding { name, expr, span }
     ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, tests_idle, span }
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
@@ -332,11 +333,12 @@ record_variants! {
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
         DeferFetch { prefix, method, span }, ReleaseFetch { prefix, method, times, span },
         DeferCall { source, span }, ReleaseCall { source, times, span },
-        AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
-        Pick { target, paths, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
+        AnswerFetch { prefix, method, status, headers, body, span }, FailFetch { prefix, kind, times, span }, FailCall { source, kind, times, span }, FailSecret { name, span }, PassFetch { prefix, span }, Request { method, path, body, persona, status, span }, Type { target, text, append, span }, TypeRefusal { target, text, append, span }, Key { target, key, phase, duration, span },
+        Pick { target, paths, failed, span }, Authorize { cancel, span }, Clipboard { target, edit, text, span },
         Clock { arg, span }, Reload { span }, Close { span }, Back { span }, Resize { width, height, span }, Screenshot { path, span }, ExpectRefusal { target, span }, ExpectTree { target, present, span }, ExpectDisabled { target, disabled, span }, ExpectFocused { target, span },
         Fold { degrees, span }, Rotate { orientation, span }, KeyboardHeight { points, span }, AwaitKeyboard { overlap, span },
         ScreenshotRegion { target, rect, name, within, span },
+        RememberLayout { target, name, span },
         ExpectLayout { target, dimension, comparison, value, tolerance, span },
         ExpectDrag { target, kind, present, value, name, span },
         DismissBrowser { span }, Scroll { target, span }, ExpectSent { path, value, span },
@@ -347,9 +349,13 @@ record_variants! {
         Midi { step, span }, ExpectWakelock { held, span },
         Burst { steps, span },
         Perf { steps, span }, ExpectPerf { subject, target, at_most, value, span }, ExpectFetch { assertion, span },
-        ExpectRequest { method, url, body, span }, ExpectNoRequests { span }, ExpectNoFailures { span },
+        ExpectRequest { method, url, body, file, span }, ExpectNoRequests { span }, ExpectNoFailures { span },
     }
 }
+impl VisitSpans for crate::SentFile {
+    fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
+}
+
 impl VisitSpans for crate::FetchFailure {
     fn visit_spans(&mut self, _: &mut impl FnMut(&mut Span)) {}
 }
@@ -635,6 +641,7 @@ impl Step {
             | Step::FailFetch { span, .. }
             | Step::AnswerCall { span, .. }
             | Step::FailCall { span, .. }
+            | Step::FailSecret { span, .. }
             | Step::DeferSend { span, .. }
             | Step::ReleaseSend { span, .. }
             | Step::Emit { span, .. }
@@ -659,6 +666,7 @@ impl Step {
             | Step::Fold { span, .. }
             | Step::KeyboardHeight { span, .. }
             | Step::AwaitKeyboard { span, .. }
+            | Step::RememberLayout { span, .. }
             | Step::ExpectLayout { span, .. }
             | Step::Resize { span, .. }
             | Step::Screenshot { span, .. }

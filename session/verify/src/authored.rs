@@ -7,7 +7,11 @@ use exact_session::test_driver::{self, messages, CompileMode, TestApp};
 use std::path::Path;
 use std::time::Instant;
 
-pub fn read(app: &Path) -> Result<Vec<TestDecl>, crate::Refusal> {
+pub fn read(
+    app: &Path,
+    platform: Option<&'static str>,
+    plan: &exact_plan::Plan,
+) -> Result<Vec<TestDecl>, crate::Refusal> {
     use crate::Refusal;
     let file = Path::new("app.test.contract");
     let refused = |why: String| Refusal::NoApp(format!("app.test.contract: {why}"));
@@ -23,7 +27,8 @@ pub fn read(app: &Path) -> Result<Vec<TestDecl>, crate::Refusal> {
             refused(error.to_string())
         }
     })?;
-    test_driver::check_calls(&tests, app, CompileMode::Verification, None).map_err(refused)?;
+    let mode = CompileMode::verification(platform);
+    test_driver::check_calls(&tests, app, mode, Some(plan)).map_err(refused)?;
     Ok(tests)
 }
 
@@ -42,21 +47,26 @@ fn require_handler(input: &Input, handler: &Handler) -> Result<(), String> {
     Ok(())
 }
 
+/// The claim for one test, and each URL that it reached if it passed.
 pub fn check(
     test: &TestDecl,
     app: TestApp<'_>,
     supplied_answers: bool,
     journal: &Journal,
-) -> Claim<String> {
-    let checked = || -> Result<(Outcome, String), String> {
+) -> (Claim<String>, Vec<String>) {
+    let mut reached = Vec::new();
+    let mut checked = || -> Result<(Outcome, String), String> {
         if supplied_answers {
             return Err("the walk's supplied app answers cannot start a fresh test session".into());
         }
         let requests = test_driver::checks_requests(&test.steps);
         let run = || {
             let (result, _) = app.authored(test).map_err(|(_, why)| why)?;
-            if let Some((_, reason)) = result.unknown {
-                return Err(reason);
+            let incomplete = result.unknown.map(|(_, reason)| reason);
+            if let Some(reason) = &incomplete {
+                if result.assertions.is_empty() {
+                    return Err(reason.clone());
+                }
             }
             let checkpoint = result.checkpoint.ok_or("the test has no checkpoint")?;
             let turns = result.turns;
@@ -73,13 +83,14 @@ pub fn check(
                 return Err("the test did not record its launch".into());
             };
             let root = url.clone();
+            let urls: Vec<_> = turns.iter().map(|turn| turn.url.clone()).collect();
             let inputs: Vec<_> = turns.into_iter().map(|turn| turn.input.to_string()).collect();
-            let observed = (messages(result.assertions), result.request_mismatches);
-            Ok((root, inputs, observed, checkpoint))
+            let observed = (messages(result.assertions), result.request_mismatches, incomplete);
+            Ok((root, inputs, observed, checkpoint, urls))
         };
 
         let start = Instant::now();
-        let (root, inputs, observation, _) = run()?;
+        let (root, inputs, observation, _, urls) = run()?;
         let depth = (inputs.len() - 1) as u32;
         let states = u64::from(depth) + 1;
         let evidence = Evidence::Tested(Walked {
@@ -97,12 +108,17 @@ pub fn check(
             elapsed_ms: start.elapsed().as_millis() as u64,
         });
         if observation.0.is_empty() {
+            reached = urls;
             return Ok((Outcome::Held { evidence }, "the authored test passed".into()));
         }
-        let (_, again, repeated, checkpoint) = run()?;
+        let (_, again, repeated, checkpoint, _) = run()?;
         let counterexample =
             Replayed::observed((&inputs, &observation), (again, repeated), checkpoint)?;
-        Ok((Outcome::False { evidence, counterexample }, observation.0.join("; ")))
+        let mut detail = observation.0.join("; ");
+        if let Some(reason) = observation.2 {
+            detail.push_str(&format!("; test incomplete: {reason}"));
+        }
+        Ok((Outcome::False { evidence, counterexample }, detail))
     };
     let fork = format!("app.test.contract line {}", test.span.line);
     let checked = match journal.panicked(&fork) {
@@ -117,7 +133,7 @@ pub fn check(
     let (outcome, detail) = checked.unwrap_or_else(|obligation| {
         (Outcome::Unknown { obligation }, "authored test unconfirmed".into())
     });
-    Claim::authored(test.name.clone(), outcome, detail)
+    (Claim::authored(test.name.clone(), outcome, detail), reached)
 }
 
 #[cfg(test)]

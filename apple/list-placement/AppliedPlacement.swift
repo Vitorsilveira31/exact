@@ -28,6 +28,10 @@
     row.kind == 0 && (row.run == 0 || row.input_epoch >= epoch)
   }
 
+  func asksRows(_ row: ListPlacementRow) -> Bool {
+    !placesEnd(row) && (row.kind != 2 || gesture)
+  }
+
   func remainder(_ row: ListPlacementRow) -> Double {
     Double(row.total) - (run == row.run ? total : 0)
   }
@@ -68,17 +72,29 @@ struct ShownRows {
 
   mutating func clear() { rows.removeAll(keepingCapacity: true) }
 
-  /// Tops count from `origin`. A spacer has no children.
+  private var depth = 0
+
+  /// Grouped lists add three levels above the row wrappers (slot, section, card).
+  /// Only visible wrappers with children vote. Spacers are empty and nested content moves with its row.
   mutating func capture(
-    _ snapshot: Snapshot, _ list: UInt32, from start: Float, to end: Float, origin: Float = 0
+    _ snapshot: Snapshot, _ list: UInt32, from start: Float, to end: Float, origin: Float = 0,
+    inside: Bool = false
   ) {
     clear()
-    for child in snapshot.children(list) {
-      guard let node = snapshot.node(child), node.height > 0, node.y < end,
-        node.y + node.height > start, !snapshot.children(child).isEmpty
-      else { continue }
-      rows.append((child, node.generation, node.y - origin))
+    depth = inside ? 3 : 0
+    func visit(_ parent: UInt32, _ y: Float, _ levels: Int) {
+      for child in snapshot.children(parent) {
+        guard let node = snapshot.node(child), node.height > 0, y + node.y < end,
+          y + node.y + node.height > start, !snapshot.children(child).isEmpty
+        else { continue }
+        if levels > 0 {
+          visit(child, y + node.y, levels - 1)
+        } else {
+          rows.append((child, node.generation, y + node.y - origin))
+        }
+      }
     }
+    visit(list, 0, depth)
   }
 
   /// How far the majority of the surviving rows moved, or the first without one.
@@ -87,9 +103,16 @@ struct ShownRows {
     var votes = [Float: Int]()
     var first: Float?
     var count = 0
-    for old in rows {
+    vote: for old in rows {
       guard let node = snapshot.node(old.id), node.generation == old.generation else { continue }
-      let shift = ((node.y - origin - old.top) * 64).rounded() / 64
+      var (top, id) = (node.y, old.id)
+      for _ in 0..<depth {
+        guard let parent = UInt32(exactly: snapshot.parent(id)), let box = snapshot.node(parent)
+        else { continue vote }
+        top += box.y
+        id = parent
+      }
+      let shift = ((top - origin - old.top) * 64).rounded() / 64
       first = first ?? shift
       votes[shift, default: 0] += 1
       count += 1

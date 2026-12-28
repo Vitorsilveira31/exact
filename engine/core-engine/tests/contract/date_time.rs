@@ -387,3 +387,57 @@ fn date_input_keeps_accepted_verdict_when_change_is_refused_or_skipped() {
         Some(&Value::str("readonly 2026-12-10"))
     );
 }
+
+#[cfg(feature = "form-controls")]
+#[test]
+fn seeded_picker_rechecks_steps_after_input() {
+    use super::super::find;
+    use exact_engine_api::Event;
+    use exact_plan::Value;
+
+    let plan = contract::compile(
+        r#"component App:
+  state every = "2"
+  state start = "09:05"
+  state log = ""
+  action edit(v: string):
+    log = "input " + v
+    every = "7"
+    start = "09:10"
+  action commit(v: string):
+    log = log + " change " + v
+  view:
+    column:
+      input type="date" min="2026-12-07" step=every input=edit change=commit aria-label="Day" testId="day"
+      input type="time" min=start step="900" input=edit change=commit aria-label="Time" testId="time"
+"#,
+    )
+    .unwrap();
+    for (id, first, off, on) in [
+        ("day", "2026-12-09", "2026-12-11", "2026-12-14"),
+        ("time", "09:20", "09:15", "09:25"),
+    ] {
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let node = find(&mut engine, id).unwrap();
+        for (text, verdict, log) in [
+            (first, Verdict::Accepted, format!("input {first}")),
+            (off, Verdict::CommitRefused, format!("input {first}")),
+            (on, Verdict::Accepted, format!("input {on} change {on}")),
+        ] {
+            assert_eq!(
+                engine.post(Event::Text {
+                    node,
+                    text: text.into()
+                }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), verdict, "{text}");
+            assert_eq!(
+                engine.slot_by_name("log"),
+                Some(&Value::str(&log)),
+                "{text}"
+            );
+        }
+    }
+}

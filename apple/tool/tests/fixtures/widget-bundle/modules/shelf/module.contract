@@ -1,0 +1,2 @@
+module:
+  async open(id: string, title: string) -> bool

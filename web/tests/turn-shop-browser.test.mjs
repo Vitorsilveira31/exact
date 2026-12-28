@@ -3,8 +3,7 @@ import {beforeAll,afterAll,describe,test,expect} from 'bun:test';
 import {readFileSync,writeFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady} from './support/browser.mjs';
+import {turnBrowser,fixtureReady} from './support/browser.mjs';
 import {shopSizes,shopActions,shopFailures} from './turn-shop-laws.mjs';
 const once=(s,a,b)=>{if(s.split(a).length!==2)throw Error('shop probe requires one hook: '+a);return s.replace(a,b)};
 // The rows of the cards, each made by the callback over the first reply.
@@ -26,7 +25,7 @@ describe('routed source turn costs',()=>{
    if(path==='/cart'){requests++;return Response.json({id:0,price:'0.50'})}
    return new Response(served.replaceAll('https://turn.example',server.url.origin),{headers:{'content-type':'text/html'}});
   }});
-  browser=await cdpBrowser();
+  browser=await turnBrowser();
  },120000);
  afterAll(async()=>{await browser?.close();server?.stop(true);if(temp)rmSync(temp,{recursive:true,force:true})});
  function instrument(s){

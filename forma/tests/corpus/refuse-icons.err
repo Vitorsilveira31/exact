@@ -6,7 +6,7 @@
 17:3: forma-icon-axis: `icon.varies`: an icon has one source per platform, so no `when` (vary the row's symbol instead)
 19:19: forma-kind: an icon has an `sf` or an `svg` source: a `material` name is an annotation, which no host draws
 20:17: forma-kind: `../star.svg`: an SVG is a `.svg` file under the app's `assets/`, by its path there (`icons/reply.svg`)
-21:14: forma-kind: `png`: an icon's sources are `sf`, `material` and `svg`
+21:14: forma-kind: `png`: an icon's sources are `sf`, `material`, `role` and `svg`
 22:15: forma-kind: an icon is `icon(sf "…", material "…", svg "…")`
 23:3: forma-icon-name: `star`: an icon's name is dotted (`icon.star`), so no dial, role or CSS word is spelled as one
 24:16: forma-kind: an icon has an `sf` or an `svg` source: `icon(sf "bubble.left")`

@@ -11,10 +11,15 @@ use alloc::{borrow::ToOwned, boxed::Box, format, string::String, vec::Vec};
 mod bounds;
 pub use bounds::Size as ValueSize;
 mod callback;
+#[cfg(exact_send_keys)]
+mod keys;
+mod pixels;
 mod row_number;
+pub use pixels::{Pixels, MOST_BYTES as PIXELS_BYTES};
 pub use row_number::{row_number, RowNumber};
 pub mod calls;
 mod expressions;
+pub mod native;
 pub mod native_props;
 /// Write records positionally, integers below 10^15 in magnitude as integers
 /// and other finite numbers as their shortest decimal. Escape only quotes,
@@ -27,10 +32,14 @@ pub use format::formatting;
 pub mod lists;
 pub use exact_core_route as routes;
 mod shared;
+mod steps;
 pub mod strings;
 #[cfg(exact_shared_derives)]
 pub use shared::Shareable;
 pub use shared::{shares, Shared};
+pub use steps::{
+    instruction, linked_name, lower, lower_linked, resolve_symbols, write_linked_body,
+};
 
 /// Format a number as JavaScript's `String(n)` (ECMA-262 §6.1.6.1.20).
 pub fn format_number(n: f64) -> String {
@@ -247,7 +256,7 @@ impl Trap {
                 format!("the row key contains a non-finite number at byte {pc}")
             }
             Self::PathParameter { pc } => {
-                format!("the path parameter is empty or a dot segment at byte {pc}")
+                format!("the path parameter is empty, a dot segment or reserved at byte {pc}")
             }
             Self::SlotValue { slot, typed } => {
                 let name = plan.str(plan.slots[*slot].name);
@@ -502,6 +511,11 @@ pub trait Scope {
     ) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
+    /// The local key of the send that follows.
+    #[cfg(exact_send_keys)]
+    fn send_key(&mut self, _key: Value, pc: usize) -> Result<(), Trap> {
+        Err(Trap::Malformed { pc })
+    }
     fn command(&mut self, _name: StrId, _args: Vec<Value>, pc: usize) -> Result<(), Trap> {
         Err(Trap::Malformed { pc })
     }
@@ -541,6 +555,8 @@ pub enum Demand {
     Retry,
     MoreOrRetry,
     Refresh,
+    /// Close the resource and show its first value, whatever its gate says.
+    Close,
 }
 
 impl Demand {
@@ -869,6 +885,8 @@ fn execute_with(
 }
 
 pub mod op {
+    #[cfg(exact_send_keys)]
+    pub use super::keys::{pending_key, send_key};
     use super::*;
     pub use crate::callback::{bind, drop_local, filter, local, map, membership_count};
     pub use crate::expressions::equal;
@@ -1087,7 +1105,13 @@ pub mod op {
     }
     fn mutation(f: &mut Frame<'_>, s: &Step, failed: bool) -> Result<(), Trap> {
         let index = f.index(s, f.plan.mutations.len())? as usize;
-        f.stack.push(f.scope.mutation(index, failed, s.pc)?);
+        let value = f.scope.mutation(index, failed, s.pc)?;
+        #[cfg(exact_send_keys)]
+        let value = match value {
+            Value::List(keys) => Value::Bool(!keys.is_empty()),
+            flag => flag,
+        };
+        f.stack.push(value);
         Ok(())
     }
     pub fn send(f: &mut Frame<'_>, s: &Step) -> Result<(), Trap> {
@@ -1154,6 +1178,12 @@ pub mod op {
 type Handler = fn(&mut Frame<'_>, &Step) -> Result<(), Trap>;
 /// The compiler's selection table. The runtime receives only the selected steps.
 macro_rules! handlers {
+    (local $local:tt reads $reads:tt other { $($other:tt)* } #[cfg($reader:ident)] { $($ops:tt)* }) => {
+        #[cfg($reader)]
+        handlers!(local $local reads $reads other { $($other)* $($ops)* });
+        #[cfg(not($reader))]
+        handlers!(local $local reads $reads other { $($other)* });
+    };
     (local { $($locals:tt)* } #[cfg($reader:ident)] $arity:expr => { $($ops:tt)* } $($rest:tt)*) => {
         #[cfg($reader)]
         handlers!(local { $($locals)* $arity => { $($ops)* } } $($rest)*);
@@ -1178,8 +1208,6 @@ macro_rules! handlers {
             match op {
                 $($(Opcode::$local)|+ => $arity,)+
                 $(Opcode::$read)|+ => Some(0),
-                #[cfg(exact_send_keys)]
-                Opcode::SendKey | Opcode::PendingKey => None,
                 Opcode::Call | $(Opcode::$other)|+ => None,
             }
         }
@@ -1243,154 +1271,9 @@ handlers! {
         Jump => jump, JumpIfFalse => conditional, JumpIfNone => if_none,
         Map => map, Filter => filter, NativeProps => native_props,
     }
-}
-
-/// Decode one validated wire instruction using the format's operand table.
-pub fn instruction(r: &mut Reader<'_>) -> Result<(Opcode, [u64; 3]), Trap> {
-    let pc = r.position();
-    let malformed = |_| Trap::Malformed { pc };
-    let op = Opcode::from_wire(r.u8().map_err(malformed)?).ok_or_else(|| Trap::Malformed { pc })?;
-    let mut args = [0; 3];
-    for (arg, operand) in args.iter_mut().zip(op.operands()) {
-        *arg = match operand {
-            Operand::U8 | Operand::Enum(_) => u64::from(r.u8().map_err(malformed)?),
-            Operand::U16 => u64::from(r.u16().map_err(malformed)?),
-            Operand::U32 | Operand::Idx(_) | Operand::Str => u64::from(r.u32().map_err(malformed)?),
-            Operand::F64 => r.f64().map_err(malformed)?.to_bits(),
-        };
+    #[cfg(exact_send_keys)] {
+        SendKey => send_key, PendingKey => pending_key,
     }
-    Ok((op, args))
-}
-
-fn resolve(
-    bytes: &[u8],
-    counts: bool,
-    mut handler: impl FnMut(Opcode, Option<Stdlib>) -> Result<Handler, String>,
-) -> Result<Vec<Step>, String> {
-    let mut r = Reader::new(bytes);
-    let mut steps = Vec::with_capacity(exact_plan::bytecode::instructions(bytes).count());
-    let mut jumps = Vec::new();
-    while !r.is_empty() {
-        let pc = r.position();
-        let (op, args) = instruction(&mut r).map_err(|e| format!("{e:?}"))?;
-        let call = if op == Opcode::Call {
-            Some(Stdlib::from_wire(args[0] as u8).ok_or("invalid roster operand")?)
-        } else {
-            None
-        };
-        // The pair is a distinct link key in products that share a handler
-        // table. Leave the callback and length steps available to other paths.
-        let run = if counts
-            && op == Opcode::Filter
-            && exact_plan::bytecode::membership_count(r.clone(), args[0] as usize).is_some()
-        {
-            handler(op, Some(Stdlib::Includes))?
-        } else {
-            handler(op, call)?
-        };
-        if matches!(
-            op,
-            Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone | Opcode::Map | Opcode::Filter
-        ) {
-            jumps.push(steps.len());
-        }
-        let operand = match op {
-            Opcode::Ne => 1,
-            Opcode::Send if args[0] < 1 << 24 && args[1] < 1 << 24 => {
-                (args[0] << 40) | (args[1] << 16) | args[2]
-            }
-            Opcode::Send => return Err("send.operand-range".into()),
-            Opcode::Command | Opcode::CallActionProp => (args[0] << 16) | (args[1] & 0xffff),
-            _ => call.map_or(args[0], |f| f.arity() as u64),
-        };
-        steps.push(Step { run, pc, operand });
-    }
-    for index in jumps {
-        let target = steps[index].operand as usize;
-        if target <= steps[index].pc {
-            return Err(format!("backward jump at {}", steps[index].pc));
-        }
-        let next = if target == bytes.len() {
-            steps.len()
-        } else {
-            steps
-                .binary_search_by_key(&target, |s| s.pc)
-                .map_err(|_| format!("invalid jump target {target}"))?
-        };
-        steps[index].operand = next as u64;
-    }
-    Ok(steps)
-}
-
-/// Resolve with the compiler's full tables, reporting the symbol for each step.
-pub fn resolve_symbols(
-    bytes: &[u8],
-    plan: Option<&Plan>,
-    mut symbol: impl FnMut(Opcode, Option<Stdlib>, &'static str),
-) -> Result<Vec<Step>, String> {
-    let counts = plan.is_none_or(|p| exact_plan::bytecode::stack::uses_membership_count(p, bytes));
-    resolve(bytes, counts, |op, call| {
-        let (run, name): (Handler, _) = match (op, call) {
-            (Opcode::Filter, Some(Stdlib::Includes)) => {
-                (op::membership_count, "op::membership_count")
-            }
-            (_, Some(f)) => calls::resolve_call(f).ok_or_else(|| format!("stdlib.{}", f.name()))?,
-            (_, None) => select(op).ok_or_else(|| format!("opcode.{op:?}"))?,
-        };
-        symbol(op, call, name);
-        Ok(run)
-    })
-}
-
-/// The step that a product links for `op`. The dynamic step is `name`, which shares.
-pub fn linked_name(op: Opcode, name: &'static str, shares: bool) -> &'static str {
-    if op == Opcode::LoadDerive && !shares {
-        "op::load_derive"
-    } else {
-        name
-    }
-}
-
-/// Dynamic loading for the hostless plan adapter.
-pub fn lower(bytes: &[u8]) -> Result<Vec<Step>, String> {
-    resolve_symbols(bytes, None, |_, _, _| {})
-}
-
-/// Lower a matched product body with only its plan's opcode and standard call handlers.
-pub fn lower_linked(
-    bytes: &[u8],
-    lookup: impl Fn(Opcode, Option<Stdlib>) -> Option<Handler>,
-) -> Result<Vec<Step>, String> {
-    let counts = lookup(Opcode::Filter, Some(Stdlib::Includes)).is_some();
-    resolve(bytes, counts, |op, call| {
-        lookup(op, call)
-            .ok_or_else(|| "unlinked instruction; regenerate the evaluator links".into())
-    })
-}
-
-/// Append the selected steps to the product source without linking the resolver.
-pub fn write_linked_body(
-    bytes: &[u8],
-    plan: Option<&Plan>,
-    shares: bool,
-    source: &mut String,
-) -> Result<(), String> {
-    use core::fmt::Write;
-    let mut names = Vec::new();
-    let steps = resolve_symbols(bytes, plan, |op, _, name| {
-        names.push(linked_name(op, name, shares))
-    })?;
-    source.push_str("&[\n");
-    for (step, name) in steps.iter().zip(names) {
-        writeln!(
-            source,
-            "    exact_core_eval::Step {{ run: exact_core_eval::{name}, pc: {}, operand: {} }},",
-            step.pc, step.operand
-        )
-        .unwrap();
-    }
-    source.push(']');
-    Ok(())
 }
 
 /// Canonical `Opcode::Eq` value equality (`LLP 1223.002` D1): IEEE-754 numbers

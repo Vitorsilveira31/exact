@@ -210,6 +210,11 @@ pub enum Shown {
 
 /// Where the world presents: a window, an offscreen target, or a test's double.
 pub trait Display {
+    /// Picture format to select before registering a live world's producers.
+    fn target_format(&self) -> exact_gpu_device::Format {
+        exact_gpu_device::Format::Rgba8Unorm
+    }
+
     fn show(&mut self, frame: Frame, read: bool) -> Result<Shown, String>;
     /// The submitting session can identify a producer if compilation fails.
     fn show_for(
@@ -261,6 +266,10 @@ pub trait Display {
     /// on each call without waiting for outstanding queries.
     fn pass_times(&mut self) -> Option<held::PassTimes<'_>> {
         None
+    }
+    /// Time spent polling a full timestamp pool before a held draw.
+    fn wait_for_gpu_slot(&mut self) -> Result<Duration, String> {
+        Ok(Duration::ZERO)
     }
     /// The adapter and the surface, for a report.
     fn describe(&self) -> String;

@@ -27,8 +27,9 @@ extension ExactSDKHost {
     deinit { remove(directory) }
   }
 
-  fileprivate final class Selections {
-    var files: [String: Selection] = [:]
+  @MainActor fileprivate final class Selections {
+    var arguments: [UInt64: Data] = [:]
+    var files: [String: (selection: Selection, name: String)] = [:]
   }
 
   fileprivate var selections: Selections {
@@ -39,40 +40,56 @@ extension ExactSDKHost {
     return selections
   }
 
+  // Keep the original arguments only while the call runs. Inspect them only on release.
+  @_spi(Picker) public func pickedFileArguments(_ bytes: Data?, for call: CallContext) {
+    selections.arguments[call.requestId] = bytes
+  }
+
   @_spi(Picker) public func registerPickedFiles(
-    _ directory: URL, count: Int,
+    _ directory: URL, paths: [(path: String, suffix: String)],
     remove: @escaping (URL) -> Void = { try? FileManager.default.removeItem(at: $0) }
   ) {
-    guard count > 0 else { return }
+    guard !paths.isEmpty else { return }
     let selection = Selection(directory, remove)
     let selections = self.selections
-    for index in 0..<count {
-      selections.files["app:/tmp/picked/\(directory.lastPathComponent)/\(index)"] = selection
+    for (path, suffix) in paths {
+      let safe =
+        (1...32).contains(suffix.utf8.count)
+        && suffix.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+      selections.files[path] = (selection, safe ? "file.\(suffix)" : "file")
     }
   }
 
   @_spi(Picker) public func forgetPickedFiles(_ directory: URL) {
     let selections = self.selections
-    selections.files = selections.files.filter { $0.value.directory != directory }
+    selections.files = selections.files.filter { $0.value.selection.directory != directory }
   }
 }
 
 @MainActor func closePickedFiles(_ host: ExactSDKHost) {
+  host.selections.arguments.removeAll()
   host.selections.files.removeAll()
 }
 
 extension ExactModuleContext {
-  private func picked(_ path: String, _ call: CallContext, _ grant: String) throws -> ExactAppFiles
-  {
-    let host = try sdk(call, grant: grant)
+  @_spi(Picker) public func registerPickedFiles(
+    _ directory: URL, paths: [(path: String, suffix: String)], for call: CallContext
+  ) throws {
+    try sdk(call).registerPickedFiles(directory, paths: paths)
+  }
+
+  private func picked(_ path: String, _ call: CallContext) throws -> (
+    app: ExactAppFiles, name: String
+  ) {
+    let host = try sdk(call, grant: "fs.read")
     guard let files = host.selections.files[path] else { throw CocoaError(.fileReadNoSuchFile) }
-    return files.app
+    return (files.selection.app, files.name)
   }
 
   nonisolated public func readFile(_ path: String, for call: CallContext) async throws -> Data {
     let bytes: Data
     if path.hasPrefix("app:/tmp/picked/") {
-      let app = try await picked(path, call, "fs.read")
+      let app = try await picked(path, call).app
       do {
         bytes = try app.open(path).file.readToEnd() ?? Data()
       } catch {
@@ -89,26 +106,50 @@ extension ExactModuleContext {
     guard path.hasPrefix("app:/tmp/picked/") else {
       return try await files(call, "fs.write").removeFile(path)
     }
-    let app = try await picked(path, call, "fs.write")
+    try await discard(path, call, "fs.write")
+  }
+
+  /// Discard a selection copy passed to this call. Existing private reads can finish.
+  nonisolated public func releasePickedFile(_ path: String, for call: CallContext) async throws {
+    func received(_ value: Any) -> Bool {
+      if let string = value as? String { return string == path }
+      if let list = value as? [Any] { return list.contains(where: received) }
+      if let record = value as? [String: Any] { return record.values.contains(where: received) }
+      return false
+    }
+    let arguments = try await sdk(call, grant: "fs.read").selections.arguments[call.requestId]
+    guard path.hasPrefix("app:/tmp/picked/"), let bytes = arguments,
+      let args = try? JSONSerialization.jsonObject(with: bytes), received(args)
+    else { throw CocoaError(.fileReadNoSuchFile) }
+    try await discard(path, call, "fs.read")
+  }
+
+  private func discard(_ path: String, _ call: CallContext, _ grant: String) async throws {
+    let selections = try sdk(call, grant: grant).selections
+    guard let app = selections.files[path]?.selection.app else {
+      throw CocoaError(.fileReadNoSuchFile)
+    }
+    try await removePick(app, path)
+    // Unlink succeeded even if the call retired during removal.
+    selections.files[path] = nil
+    _ = try sdk(call, grant: grant)
+  }
+
+  nonisolated private func removePick(_ app: ExactAppFiles, _ path: String) async throws {
     guard let opened = try? app.open(path), unlink(opened.path) == 0 else {
       throw CocoaError(.fileReadNoSuchFile)
     }
-    try await forget(path, call)
-  }
-
-  private func forget(_ path: String, _ call: CallContext) throws {
-    try sdk(call, grant: "fs.write").selections.files[path] = nil
   }
 
   /// The URL remains valid until the operation finishes, including cancellation cleanup.
   nonisolated public func withFile<Value: Sendable>(
     _ path: String, for call: CallContext, _ operation: @Sendable (URL) async throws -> Value
   ) async throws -> Value {
-    let app = try await picked(path, call, "fs.read")
+    let (app, name) = try await picked(path, call)
     guard let source = try? app.open(path).file else { throw CocoaError(.fileReadNoSuchFile) }
     let manager = FileManager.default
     let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let url = folder.appendingPathComponent("file")
+    let url = folder.appendingPathComponent(name)
     do {
       try manager.createDirectory(
         at: folder, withIntermediateDirectories: false,

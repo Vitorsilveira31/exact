@@ -1,0 +1,21 @@
+component App:
+  state playing = false
+  state track = 1
+  derive label = playing ? "Pause" : "Play"
+  derive glyph = playing ? "pause.fill" : "play.fill"
+  action toggle:
+    playing = !playing
+  action previous:
+    track = track - 1
+  action next:
+    track = track + 1
+  view:
+    column:
+      text `Track ${track}`
+      row hatch="playback":
+        button press=previous hatch="playback" aria-label="Previous" data-glyph="backward.fill" width=48 height=48:
+          image "symbol:sf/backward.fill" width=22 height=22
+        button press=toggle hatch="playback" aria-label=label data-glyph=glyph width=48 height=48:
+          image `symbol:sf/${glyph}` width=22 height=22
+        button press=next hatch="playback" aria-label="Next" data-glyph="forward.fill" width=48 height=48:
+          image "symbol:sf/forward.fill" width=22 height=22

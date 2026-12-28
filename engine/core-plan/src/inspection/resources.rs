@@ -11,6 +11,9 @@ pub(super) fn inspect<const SELECT: u32>(
         record("fetches.unlinked", 1);
     }
     for fetch in &p.fetches {
+        if !exact_core_data::REQUEST_BODIES && !p.str(fetch.body).is_empty() {
+            record("fetches.body-unlinked", 1);
+        }
         let source = p.sources.get(fetch.source.0 as usize);
         if source.map(|s| s.params.len) != Some(fetch.params.len) {
             record("fetches.signature", 1);
@@ -47,6 +50,20 @@ pub(super) fn inspect<const SELECT: u32>(
         }
         let src = p.str(r.source);
         let page = SELECT & PAGINATED != 0 && p.pagination(res_id).is_some();
+        // The data unit holds one sample of a stream or a polled source, not one for each member.
+        // A product opens the plan that its build has checked.
+        #[cfg(not(exact_core_product))]
+        if (r.each.len != 0 || page)
+            && p.modules.iter().any(|m| {
+                m.live
+                    && !m.send
+                    && p.sources[m.source.0 as usize].name == r.source
+                    && (p.str(m.package).starts_with("local/")
+                        || p.str(m.substitute).contains("\"poll\""))
+            })
+        {
+            missing_resource("resources.repeated-stream");
+        }
         if page && p.fetch_named(src).is_some() && links.fetches.is_some_and(|f| f.page.is_none()) {
             missing_resource("fetches.page-unlinked");
         }
@@ -67,6 +84,16 @@ pub(super) fn inspect<const SELECT: u32>(
             if r.args.len != 0 || r.each.len != 0 || read(p, r.ty, &Default::default()).is_none() {
                 missing_resource("resources.viewport-fields");
             }
+            #[cfg(not(exact_core_product))]
+            {
+                use AdmissionHost::{AppKit, Gtk, UIKit};
+                // A test turns its own device. A preview's device reports nothing.
+                let preview = links.preview(host) && links.native.is_some_and(|t| !t.unpainted);
+                let silent = preview || matches!(host, AppKit | Gtk | UIKit);
+                if (silent || terminal_surface.is_some()) && crate::reads_orientation(p, &r) {
+                    missing_resource("resources.viewport-orientation");
+                }
+            }
         }
         if sampled_surface && !terminal::surface_fields_ok(p, r, terminal_surface) {
             missing_resource("resources.terminal-surface-fields");
@@ -77,10 +104,18 @@ pub(super) fn inspect<const SELECT: u32>(
             if project(p, r, &facts).is_none() {
                 missing_resource("resources.host-fact-fields");
             }
+            // An installed host refuses the unknown fields themselves.
+            #[cfg(not(any(exact_core_product, exact_android_delivery)))]
+            if matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+                && host_facts::reads_refusal(p, r)
+            {
+                missing_resource("resources.delivery-refusal");
+            }
         }
         if signature.is_some_and(|s| {
-            (!sampled && !answer.is_some_and(|a| exact_core_data::same_type(p, s.ty, a)))
-                || s.params.len != r.args.len
+            (!sampled && !answer.is_some_and(|a| exact_core_data::answers(p, s.ty, a)))
+                // A host reader takes the arguments that its own check above admits.
+                || !geometry && s.params.len != r.args.len
         }) {
             missing_resource("resources.signature");
         }
@@ -164,6 +199,18 @@ pub(super) fn completions(
                 site(AdmissionSite::Resource(res_id), &key);
             }
             record(&key, 1);
+        }
+        if state::geometry::wants(p, r, "scroll", "phase") {
+            site(AdmissionSite::Resource(res_id), support::SCROLL_PHASE);
+            record(support::SCROLL_PHASE, 1);
+        }
+        if state::geometry::geometry_size_classes(p, r) {
+            site(AdmissionSite::Resource(res_id), support::SIZE_CLASSES);
+            record(support::SIZE_CLASSES, 1);
+        }
+        if state::geometry::reads_visible_keys(p, r) {
+            site(AdmissionSite::Resource(res_id), support::VISIBLE_KEYS);
+            record(support::VISIBLE_KEYS, 1);
         }
         if p.str(p.type_(r.ty).name) == "Entry" && !controls {
             record("resources.entry", 1);

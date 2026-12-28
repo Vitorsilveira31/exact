@@ -32,6 +32,7 @@ final class VoiceModule: ExactModule {
       _ = try await context.readFile(path, for: call)
       return "Still readable"
     } catch CocoaError.fileReadNoSuchFile {
+      try bytes.write(to: files.temporaryDirectory.appendingPathComponent("previous.m4a"))
       return "Recognized"
     }
   }

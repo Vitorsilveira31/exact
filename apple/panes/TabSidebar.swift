@@ -11,7 +11,7 @@ func sampleTabSidebar(_ host: SessionView, _ controller: UIViewController) -> UI
 }
 
 @available(iOS 27.0, *)
-extension SessionView: UITabBarController.Sidebar.Delegate {
+extension SessionView {
   func tabBarController(
     _ tabs: UITabBarController, sidebarAvailabilityDidChange sidebar: UITabBarController.Sidebar
   ) {

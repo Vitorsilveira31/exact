@@ -6,6 +6,7 @@
 //! text is built here too.
 
 use alloc::{string::String, vec::Vec};
+use exact_core::SmallSort;
 use exact_plan::Value;
 
 /// Why `join` refused.
@@ -156,7 +157,7 @@ fn sort_pairs<'a, T: Copy>(
             for (i, k) in keys.iter().enumerate() {
                 pairs.push((get(k)?, i));
             }
-            pairs.sort_by(|&(a, _), &(b, _)| order(a, b));
+            pairs.small_sort_by(|&(a, _), &(b, _)| order(a, b));
             return Some(pairs.into_iter().map(|(_, i)| xs[i].clone()).collect());
         }
         prev = cur;

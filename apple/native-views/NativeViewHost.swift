@@ -8,6 +8,9 @@ import QuartzCore
 #endif
 
 #if canImport(UIKit)
+  // A provider can register its own scene accessory. Keep the system configuration for it.
+  func ownsScene(_ session: UISceneSession) -> Bool { session.role == .windowApplication }
+
   func isNativeViewContainer(_ view: UIView) -> Bool { view is SceneNativeViewContainer }
 
   @MainActor
@@ -26,8 +29,10 @@ final class SceneNativeViewContainer: ExactNativeView {
     func setAccessoryAdopted(_ adopted: Bool) { mount.setAccessoryAdopted(adopted, on: self) }
   #endif
   private var measurementNonce: UInt64 = 0
-  private var pendingSize: CGSize?
-  private var lastIntrinsicSize = CGSize.zero
+  private typealias Measurement = (width: Float, height: Float, firstBaseline: Float?)
+  private var pendingMeasurement: Measurement?
+  /// The last report that the engine has applied.
+  private var lastMeasurement: Measurement = (0, 0, nil)
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -45,6 +50,28 @@ final class SceneNativeViewContainer: ExactNativeView {
   }
 
   #if canImport(UIKit)
+    fileprivate var contentScrollView: UIScrollView? {
+      guard let scroll = instance?.contentScrollView, scroll.isDescendant(of: self) else {
+        return nil
+      }
+      return scroll
+    }
+
+    #if NAV_CHROME
+      fileprivate var pendingPage: PendingPage? {
+        get { objc_getAssociatedObject(self, PendingPage.key) as? PendingPage }
+        set {
+          objc_setAssociatedObject(
+            self, PendingPage.key, newValue, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+      }
+
+      override func willRemoveSubview(_ subview: UIView) {
+        pendingPage = nil
+        super.willRemoveSubview(subview)
+      }
+    #endif
+
     // Only the mounted view can claim a touch. Leave the rest to siblings below.
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
       let hit = super.hitTest(point, with: event)
@@ -107,9 +134,9 @@ final class SceneNativeViewContainer: ExactNativeView {
     try mount.configure(
       owner: sessionView, parent: self, node: nodeId, generation: generation, payload: payload,
       accepted: accepted, deferMount: deferMount,
-      measure: { [weak self, weak sessionView] size in
+      measure: { [weak self, weak sessionView] size, firstBaseline in
         guard let self, let sessionView else { return }
-        self.measure(size, nodeId, sessionView)
+        self.measure(size, firstBaseline, nodeId, sessionView)
       },
       deliver: { [weak self, weak sessionView] kind, value in
         guard let self, let sessionView, sessionView.views[nodeId] === self,
@@ -120,37 +147,66 @@ final class SceneNativeViewContainer: ExactNativeView {
   }
 
   // Factories and setProps can measure while a revision is being applied.
-  // Publish only the last size after its mount has been acknowledged.
-  private func measure(_ size: CGSize, _ id: UInt32, _ owner: SessionView) {
-    let w = Float(size.width)
-    let h = Float(size.height)
-    guard size == .zero || (w.isFinite && h.isFinite && w > 0 && h > 0),
-      let generation = owner.snapshot?.node(id)?.generation
+  // Publish only the last measurement after its mount has been acknowledged.
+  private func measure(
+    _ size: CGSize, _ firstBaseline: CGFloat?, _ id: UInt32, _ owner: SessionView
+  ) {
+    let (w, h) = (Float(size.width), Float(size.height))
+    guard size == .zero || (w.isFinite && h.isFinite && w > 0 && h > 0) else { return }
+    let baseline = firstBaseline.map { Float($0) }
+    if let baseline, !(0...h ~= baseline) {
+      NSLog(
+        "Exact ignored a native view's size: its first baseline %g must lie between 0 and its height %g",
+        baseline, h)
+      return
+    }
+    guard let generation = owner.snapshot?.node(id)?.generation
     else { return }
     if measurementNonce != nonce {
       measurementNonce = nonce
-      lastIntrinsicSize = .zero
-      pendingSize = nil
+      lastMeasurement = (0, 0, nil)
+      pendingMeasurement = nil
     }
-    let scheduled = pendingSize != nil
-    pendingSize = size
-    guard !scheduled else { return }
+    let scheduled = pendingMeasurement != nil
+    // Two zeroes clear the size and have no baseline.
+    pendingMeasurement = (w, h, h > 0 ? baseline : nil)
+    if !scheduled { sendMeasurement(id, generation, owner) }
+  }
+
+  private func sendMeasurement(_ id: UInt32, _ generation: UInt32, _ owner: SessionView) {
     let mine = nonce
     queueNativeViewTurn(AppModuleHost.attached(to: owner)) { [weak self, weak owner] in
-      guard let self, self.nonce == mine, let latest = self.pendingSize else { return }
-      self.pendingSize = nil
-      guard latest != self.lastIntrinsicSize, let owner, owner.views[id] === self else { return }
-      let value = "\(Float(latest.width)),\(Float(latest.height))"
-      #if canImport(UIKit)
-        guard let target = owner.snapshot?.nativeTarget(id), target.target.generation == generation
-        else { return }
-        let accepted = owner.nativeInput(target, .intrinsicsize, value: value, reportError: false)
-      #else
-        let accepted = owner.postNativeViewInput(id, generation, .intrinsicsize, value)
-      #endif
-      if accepted, self.nonce == mine {
-        self.lastIntrinsicSize = latest
+      guard let self, self.nonce == mine, let latest = self.pendingMeasurement else { return }
+      self.pendingMeasurement = nil
+      guard latest != self.lastMeasurement, let owner, owner.views[id] === self,
+        owner.snapshot?.node(id)?.generation == generation
+      else { return }
+      var value = "\(latest.width),\(latest.height)"
+      if let baseline = latest.firstBaseline { value += ",\(baseline)" }
+      let revision = owner.snapshot?.header.revision
+      let settle = { [weak self, weak owner] (applied: Bool) in
+        guard let self, let owner, self.nonce == mine else { return }
+        if applied {
+          self.lastMeasurement = latest
+          return
+        }
+        // The engine dropped this report for its revision. A newer report takes its place.
+        guard self.pendingMeasurement == nil else { return }
+        self.pendingMeasurement = latest
+        if owner.snapshot?.header.revision != revision {
+          self.sendMeasurement(id, generation, owner)
+        } else {
+          AppModuleHost.attached(to: owner)?.awaitingViews.append { [weak self, weak owner] _ in
+            guard let self, let owner, self.nonce == mine else { return }
+            self.sendMeasurement(id, generation, owner)
+          }
+        }
       }
+      #if canImport(UIKit)
+        owner.postNativeSize(id, value, settle)
+      #else
+        settle(owner.postNativeViewInput(id, generation, .intrinsicsize, value))
+      #endif
     }
   }
 
@@ -180,8 +236,8 @@ final class SceneNativeViewContainer: ExactNativeView {
 
   func teardown() {
     mount.teardown()
-    lastIntrinsicSize = .zero
-    pendingSize = nil
+    lastMeasurement = (0, 0, nil)
+    pendingMeasurement = nil
   }
 
   #if canImport(UIKit)
@@ -228,6 +284,36 @@ extension SessionView {
   #endif
 
   #if canImport(UIKit)
+    /// The engine drops a size for an older revision. Run each one at once and take afterwards, so
+    /// that the sizes of several views count for the same revision. An earlier input can run in
+    /// place of the size. Its own run is already on the main queue and then runs the size, so the
+    /// size was applied if the revision is still the same when the take starts.
+    fileprivate func postNativeSize(
+      _ id: UInt32, _ value: String, _ settle: @escaping (_ applied: Bool) -> Void
+    ) {
+      guard let session, let host = AppModuleHost.attached(to: self), let snapshot,
+        let target = snapshot.nativeTarget(id),
+        postNativeInput(target, .intrinsicsize, value: value, reportError: false)
+      else { return settle(false) }
+      #if CAPTURED_SHOWN || CANVAS_FIELD_EVENTS
+        var ran = false
+        _ = exact_session_run_shown(session, &ran)
+      #else
+        _ = exact_session_run(session)
+      #endif
+      let revision = snapshot.header.revision
+      host.sentSizes.append { [weak self] in
+        settle(self?.snapshot?.header.revision == revision)
+      }
+      guard host.sentSizes.count == 1 else { return }
+      DispatchQueue.main.async { [weak self, weak host] in
+        let sent = host?.sentSizes ?? []
+        host?.sentSizes = []
+        for settle in sent { settle() }
+        self?.take()
+      }
+    }
+
     func deliverNativeViewEvent(nodeId: UInt32, kind: SceneNativeEvent, value: String) {
       guard let snapshot, let target = snapshot.nativeTarget(nodeId) else { return }
       nativeInput(target, kind, value: value)
@@ -260,22 +346,79 @@ extension SessionView {
     view is SceneNativeViewContainer || (view is UIScrollView && !(view is UITextView))
   }
 
-  // A lone native list directly under a route with no competing scroll view is
-  // the screen's scroll view. Leave mixed or ambiguous layouts to UIKit or navigationScroll.
+  #if NAV_CHROME
+    // WebKit publishes a fitting document before the real page. Selecting it then can
+    // collapse the title at the top. Wait on the mounted widget, which can move
+    // between route roots, then let the live route choose its scroller again.
+    @MainActor private final class PendingPage {
+      static let key = unsafeBitCast(PendingPage.self, to: UnsafeRawPointer.self)
+      weak var view: UIScrollView?
+      weak var session: SessionView?
+      private weak var container: SceneNativeViewContainer?
+      private var observations: [NSKeyValueObservation] = []
+
+      static func scrolls(_ view: UIScrollView) -> Bool {
+        let inset = view.adjustedContentInset
+        let height = view.bounds.height - inset.top - inset.bottom
+        return view.bounds.height > 0 && height > 0 && view.contentSize.height > height
+      }
+
+      init(_ view: UIScrollView, _ container: SceneNativeViewContainer, _ session: SessionView) {
+        self.view = view
+        self.container = container
+        self.session = session
+        observations = [
+          view.observe(\.contentSize) { [weak self] _, _ in self?.changed() },
+          view.observe(\.contentInset) { [weak self] _, _ in self?.changed() },
+          view.observe(\.safeAreaInsets, options: [.old, .new]) { [weak self] _, change in
+            if change.oldValue != change.newValue { self?.changed() }
+          },
+          view.observe(\.contentInsetAdjustmentBehavior) { [weak self] _, _ in self?.changed() },
+          view.observe(\.bounds, options: .old) { [weak self] scroll, change in
+            if change.oldValue?.height != scroll.bounds.height { self?.changed() }
+          },
+        ]
+      }
+
+      nonisolated func changed() {
+        DispatchQueue.main.async { [weak self] in
+          guard let self, let container, let view, Self.scrolls(view) else { return }
+          container.pendingPage = nil
+          guard container.contentScrollView === view else { return }
+          session?.applyNavigationChrome(changed: true, coverage: [])
+        }
+      }
+    }
+  #endif
+
+  // Select the lone page scroller. Leave mixed layouts to UIKit or navigationScroll.
   @MainActor func nativeRootScrollView(_ session: SessionView, _ root: UIView?) -> UIScrollView? {
-    if let container = root as? SceneNativeViewContainer {
-      return container.instance?.view as? UIScrollView
+    guard let root, !(root is UIScrollView) else { return nil }
+    var owner = root as? SceneNativeViewContainer
+    var candidate = owner?.contentScrollView
+    if owner == nil {
+      for view in root.subviews where affectsNativeRootScroll(session, view) {
+        if view is UIScrollView { return nil }
+        guard let container = view as? SceneNativeViewContainer,
+          let scroll = container.contentScrollView
+        else { continue }
+        if candidate != nil { return nil }
+        owner = container
+        candidate = scroll
+      }
     }
-    if root is UIScrollView { return nil }
-    var candidate: UIScrollView?
-    for view in root?.subviews ?? [] where affectsNativeRootScroll(session, view) {
-      if view is UIScrollView { return nil }
-      guard let container = view as? SceneNativeViewContainer,
-        let scroll = container.instance?.view as? UIScrollView
-      else { continue }
-      if candidate != nil { return nil }
-      candidate = scroll
-    }
+    #if NAV_CHROME
+      if let owner, let candidate, candidate !== owner.instance?.view {
+        if !PendingPage.scrolls(candidate) {
+          let pending = owner.pendingPage
+          if pending?.view !== candidate || pending?.session !== session {
+            owner.pendingPage = PendingPage(candidate, owner, session)
+          }
+          return nil
+        }
+        owner.pendingPage = nil
+      }
+    #endif
     return candidate
   }
 #endif

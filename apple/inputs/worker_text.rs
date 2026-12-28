@@ -33,13 +33,25 @@ impl Drop for ContextStyledMeasure {
 }
 
 impl StyledPlatform for ContextStyledMeasure {
+    #[cfg(exact_host_appkit)]
+    fn control_metrics(&self, kind: exact_scene::text::ControlSample, size: u32) -> [f32; 3] {
+        exact_apple_session::mac_control_metrics(kind, size)
+    }
+
     fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
         self.request(r, 0)
     }
 
-    #[cfg(exact_native)]
     fn measure_single_line_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
         self.request(r, 1)
+    }
+
+    fn measure_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        self.request(r, 2)
+    }
+
+    fn measure_bare_field(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        self.request(r, 3)
     }
 }
 

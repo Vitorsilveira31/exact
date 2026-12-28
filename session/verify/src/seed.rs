@@ -69,7 +69,7 @@ impl exact_session::Carries for Panics {
     fn test_stream(
         &mut self,
         cap: &Self::Capability,
-        event: &exact_core_engine::TestStream,
+        event: &exact_core_engine::StreamTurn,
     ) -> Verdict {
         self.0.test_stream(cap, event)
     }

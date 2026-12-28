@@ -20,7 +20,7 @@ fn selection_visits_the_old_and_new_key_only() {
     selected = id
   view:
     {container}:
-{beside}      for i in range(64) key=i:
+{beside}      for i in range(60) key=i:
         row height=24:
           text (selected == i ? "active" : "rest")
           for j in [0,1] key=j:

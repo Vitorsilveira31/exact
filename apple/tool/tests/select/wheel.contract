@@ -1,0 +1,20 @@
+component App:
+  state delay = "5"
+  state delays = ["2", "5", "10"]
+  state locked = false
+  action toggle:
+    locked = !locked
+  action add:
+    delays = ["1", "2", "5", "10"]
+  view:
+    column role="group" aria-label="Playback" padding=40 gap=12:
+      select bind=delay disabled=locked appearance="-exact-wheel" aria-label="Delay in seconds":
+        for id in delays key=id:
+          option id value=id
+      button "Add one second option" press=add
+      text `Delay ${delay} of ${delays.length} choices`
+      button "Toggle delay" press=toggle
+      select bind=delay aria-label="Menu" testId="menu":
+        option "Two" value="2"
+        option "Five" value="5"
+        option "Ten" value="10"

@@ -6,17 +6,20 @@ use crate::no_std_prelude::*;
 use crate::*;
 mod ask;
 mod cold;
+mod declined;
 mod registry;
+mod runs;
 mod shaping;
+mod widths;
 use crate::no_std_collections::HashMap;
 use alloc::{
     collections::{BTreeMap, LinkedList, VecDeque},
     rc::Rc,
 };
 pub(crate) use ask::Asking;
-pub(crate) use cold::Shared;
-pub use cold::{ColdContext, ColdObs};
+pub use cold::{gives_height, ColdContext, ColdObs};
 use core::cell::RefCell;
+pub(crate) use runs::{MeasuredBy, Shared};
 pub(crate) use shaping::ShapeStore;
 
 /// The current allowance of a suspended layout operation. Only its caller refills it.
@@ -212,6 +215,15 @@ pub struct SolverRegistry {
     configured_active: Option<Box<dyn Fn() -> bool>>,
     leaf: Option<&'static LeafFactory>,
 }
+impl LayoutRefusal {
+    /// The solver's own account of an arrangement it cannot lay out, or nothing.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::UnsupportedFragmentation(why) => why,
+            _ => "",
+        }
+    }
+}
 impl From<UnitDiagnostic> for LayoutRefusal {
     fn from(error: UnitDiagnostic) -> Self {
         Self::InvalidLength(error)
@@ -356,11 +368,16 @@ pub(crate) struct Work {
     pub(crate) root: Option<FragmentId>,
     pub(crate) preserve_layout_root: bool,
     pub(crate) record_observations: bool,
-    /// Nodes whose cold-inline path declined dynamically during this layout run.
+    /// Nodes whose cold-inline path declined dynamically during this layout run, where they are
+    /// laid out, or where they are measured while it `measures`. The other marks are in `declined`.
     pub(crate) cold_declined: NodeMarks,
-    pub(crate) intrinsic_memos: cold::WidthMemos,
+    declined: NodeMarks,
+    measures: bool,
+    pub(crate) intrinsic_memos: widths::WidthMemos,
     /// The turn and the environment `intrinsic_memos` were read in.
     pub(crate) memos_of: (Epoch, EnvRevision),
+    /// Whether the next widths become a memo though they are asked in no layout.
+    pub(crate) keeps_widths: bool,
     pub(crate) cold_obs: cold::ColdObsSink,
     /// What the box of the frame on top saved, while it is read: that frame waits. Only
     /// a solver that resumes knows its type.
@@ -412,6 +429,16 @@ impl Work {
             self.intrinsic_memos.forget(arena);
         }
         self.memos_of = of;
+    }
+
+    /// Takes the marks of the boxes declined where they are measured, or those of the boxes
+    /// laid out: one that is not measured here may still be laid out. Returns what it was.
+    #[inline]
+    pub(crate) fn set_measures(&mut self, measures: bool) -> bool {
+        if self.measures != measures {
+            core::mem::swap(&mut self.cold_declined, &mut self.declined);
+        }
+        core::mem::replace(&mut self.measures, measures)
     }
 
     #[inline]
@@ -513,6 +540,9 @@ pub(crate) struct JobState {
     pub(crate) arena: FragmentArena,
     pub(crate) caches: crate::pages::Pages<NodeCache>,
     pub(crate) leaf_memos: crate::pages::Pages<LeafMemo>,
+    /// The first turn since memos were last dropped other than for an edit of their leaves, or
+    /// the largest one until it begins. An older leaf's memo may not hold all that was read.
+    pub(crate) memos_from: Epoch,
     pub(crate) accepted_roots: Pages<(SpaceId, Solver, FragmentId)>,
     pub(crate) patched_live: crate::receipt::PatchedLive,
     /// What [`LayoutJob::accepted_fragment`] found, which each operation that can change the
@@ -521,16 +551,40 @@ pub(crate) struct JobState {
     /// For each node above a patched boundary, how many lie below it.
     pub(crate) patched_above: Pages<u32>,
     pub(crate) any_patched_descendant: bool,
+    pub(crate) refused: Option<(NodeKey, LayoutRefusal)>,
+    #[cfg(debug_assertions)]
+    pub(crate) widths_asked_alone: u32,
     /// Whether a record may hold what a measuring frame asked.
     pub(crate) any_standing: bool,
-    pub(crate) declined: crate::pages::Pages<cold::Declined>,
+    /// Whether one was recorded since a resize last looked for them (`forget_standing`).
+    pub(crate) stands_anew: bool,
+    /// Each box whose questions were forgotten, the first layout made since then, and how many
+    /// boxes had been `edited`.
+    #[cfg(debug_assertions)]
+    pub(crate) forgotten: Vec<(NodeKey, FragmentId, usize)>,
+    /// The boxes an edit walked up from. A text whose new source keeps its one size ends its edit.
+    #[cfg(debug_assertions)]
+    pub(crate) edited: Vec<NodeKey>,
+    /// Whether the general solver has answered a question.
+    pub(crate) any_general: bool,
+    /// Whether it did for a fast run that records.
+    pub(crate) any_handed_over: bool,
+    pub(crate) declined: crate::pages::Pages<declined::Declined>,
+    /// The generation of the styles that a box was last noted under in `declined`.
+    pub(crate) declined_under: Option<u64>,
+    /// The root, and the tree's generation (`LayoutTree::natural_gen`), of the last resize that
+    /// found no box that may change at its content height.
+    pub(crate) unchanging: core::cell::Cell<Option<(NodeKey, u64)>>,
     pub(crate) txn: crate::incremental::TxnState,
     pub(crate) bookmarks: crate::incremental::Bookmarks,
     pub(crate) pass_serial: u64,
+    /// The last run that a box handed over was given.
+    #[cfg(debug_assertions)]
+    pub(crate) handed_over_until: u64,
     pub(crate) last_root_run_serial: u64,
     pub(crate) current: Option<Box<Work>>,
     pub(crate) spare_work: Option<Box<Work>>,
-    pub(crate) cold_dispatch: [Option<Rc<dyn SolverFrame>>; 3],
+    pub(crate) cold_dispatch: [Option<Rc<Box<dyn SolverFrame>>>; 3],
     pub(crate) builtin_solvers: [u8; 3],
     pub(crate) retired: RetiredWork,
     pub(crate) reclaim_next: bool,
@@ -600,6 +654,9 @@ impl<T: LayoutTree> LayoutJob<T> {
         }
         let mut left = self.writes.len();
         let applied = self.apply_writes(&mut left);
+        if let Some(tree) = self.tree.mutations() {
+            tree.turn_page(node, space.page(), self.state.accepted.is_some());
+        }
         self.state.serial = self
             .state
             .serial
@@ -1051,6 +1108,7 @@ impl JobState {
             }
         }
         work.cold_declined.reclaim(&self.arena);
+        work.declined.reclaim(&self.arena);
         work.cold_obs.recycle();
         work.next_run = 0;
         work.requested = 0;

@@ -43,7 +43,7 @@ impl Plan {
                 || owner.is_none()
                 || self.slot(p).owner != owner
                 || failure.owner != owner
-                || self.type_(self.slot(p).ty).kind != TypeKind::Bool
+                || !self.valid_pending_slot(index, self.type_(self.slot(p).ty))
                 || self.type_(failure.ty).kind != TypeKind::Option
                 || !self
                     .type_(failure.ty)
@@ -65,6 +65,14 @@ impl Plan {
             owner = region.arm;
         }
         owner.is_none()
+    }
+
+    /// A keyed mutation keeps the keys of its outstanding sends, any other a flag.
+    fn valid_pending_slot(&self, index: usize, ty: &TypesRow) -> bool {
+        match self.send_key_type(MutationsId(index as u32)) {
+            Some(key) => ty.kind == TypeKind::List && ty.elem == Some(key),
+            None => ty.kind == TypeKind::Bool,
+        }
     }
 
     /// Text fields in the value published by resource and mutation failures.
@@ -92,6 +100,14 @@ impl Plan {
                 })
     }
 
+    /// Whether a parallel mutation follows its sends by a local key.
+    pub fn has_send_keys(&self) -> bool {
+        #[cfg(exact_send_keys)]
+        return !self.send_keys.is_empty();
+        #[cfg(not(exact_send_keys))]
+        false
+    }
+
     /// The scalar type shared by sends, pending reads and the optional failure parameter.
     pub fn send_key_type(&self, mutation: MutationsId) -> Option<TypesId> {
         #[cfg(exact_send_keys)]
@@ -108,7 +124,10 @@ impl Plan {
     }
 
     #[cfg(exact_send_keys)]
-    pub(crate) fn validate_send_keys(&self) -> Result<(), PlanError> {
+    pub(crate) fn validate_send_keys_in(
+        &self,
+        code: &mut code_pool::CodeReader<'_>,
+    ) -> Result<(), PlanError> {
         let mut previous = None;
         for (i, row) in self.send_keys.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
@@ -117,10 +136,7 @@ impl Plan {
                 field,
             };
             let mutation = self.mutation(row.mutation);
-            if previous >= Some(row.mutation)
-                || mutation.mode != MutationMode::Parallel
-                || mutation.then.is_some()
-            {
+            if previous >= Some(row.mutation) || mutation.mode != MutationMode::Parallel {
                 return Err(bad("mutation"));
             }
             let ty = self.type_(row.ty);
@@ -134,42 +150,160 @@ impl Plan {
             }
             previous = Some(row.mutation);
         }
+        if self.send_keys.is_empty() {
+            return Ok(());
+        }
+        let mut checked = Ok(());
+        self.each_step_body(&mut |body| {
+            if checked.is_ok() {
+                checked = self.check_keys(code, body, None);
+            }
+        });
+        checked?;
+        // Only an action body knows the types of its parameters.
+        for action in self.actions.iter() {
+            self.check_keys(code, action.body, Some(action.params))?;
+        }
+        Ok(())
+    }
+
+    /// Refuse a key that its last instruction shows to be of another type. The
+    /// engine checks the value of a key that comes from a row, a field or a call.
+    #[cfg(exact_send_keys)]
+    fn check_keys(
+        &self,
+        code: &mut code_pool::CodeReader<'_>,
+        body: Code,
+        params: Option<ParamsRange>,
+    ) -> Result<(), PlanError> {
+        use Opcode as Op;
+        use TypeKind::*;
+        let bad = |row: usize, field| PlanError::BadReference {
+            table: "send_keys",
+            row: row as u32,
+            field,
+        };
+        let bytes = code.get(body).ok_or(bad(0, "mutation"))?;
+        let mut key = None;
+        for step in bytecode::instructions(bytes.as_slice()).flatten() {
+            let id = step.args[0] as usize;
+            if let (Op::SendKey | Op::PendingKey, Some(found)) = (step.op, key) {
+                let mutation = MutationsId(id as u32);
+                let row = self
+                    .send_keys
+                    .partition_point(|row| row.mutation < mutation);
+                let ty = self.send_key_type(mutation).ok_or(bad(row, "mutation"))?;
+                if self.type_(ty).kind != found {
+                    return Err(bad(row, "key"));
+                }
+            }
+            let declared = |ty| Some(self.type_(ty).kind);
+            key = match step.op {
+                Op::Str | Op::Concat => Some(String),
+                Op::Number | Op::LoadIndex | Op::Neg => Some(Number),
+                Op::Add | Op::Sub | Op::Mul | Op::Div | Op::Rem => Some(Number),
+                Op::Bool | Op::Not | Op::Eq | Op::Ne => Some(Bool),
+                Op::Lt | Op::Le | Op::Gt | Op::Ge => Some(Bool),
+                Op::PendingKey | Op::PendingMutation | Op::FailedMutation => Some(Bool),
+                Op::Unit => Some(Unit),
+                Op::None | Op::Some => Some(Option),
+                Op::List => Some(List),
+                Op::Record => Some(Record),
+                Op::LoadSlot => declared(self.slots[id].ty),
+                Op::LoadDerive => declared(self.derives[id].ty),
+                Op::LoadResource => declared(self.resources[id].ty),
+                Op::LoadParam => params
+                    .and_then(|p| p.iter().nth(id))
+                    .and_then(|p| declared(self.param(p).ty)),
+                _ => None,
+            };
+        }
         Ok(())
     }
 
     /// The private action for an accepted failure (LLP 1172.013 E11).
     pub fn failure_action(&self, index: usize) -> Option<ActionsId> {
-        self.mutation_failures
-            .binary_search_by_key(&index, |row| row.mutation.0 as usize)
-            .ok()
-            .map(|i| self.mutation_failures[i].action)
+        let start = self
+            .mutation_failures
+            .partition_point(|row| (row.mutation.0 as usize) < index);
+        let row = self.mutation_failures.get(start)?;
+        let failed = row.mutation.0 as usize == index && !self.is_reply_row(row);
+        failed.then_some(row.action)
     }
 
-    pub(crate) fn validate_mutation_failures<const ADMITTED: u128>(&self) -> Result<(), PlanError> {
+    /// Whether an action receives a failure. A plan can name only actions that take replies.
+    pub fn handles_failures(&self) -> bool {
+        self.mutation_failures
+            .iter()
+            .any(|row| !self.is_reply_row(row))
+    }
+
+    fn is_reply_row(&self, row: &MutationFailuresRow) -> bool {
+        self.receives_replies(row.mutation.0 as usize)
+            && self.mutation(row.mutation).then == Some(row.action)
+    }
+
+    /// Whether each reply runs `then` with that reply. It must for a `parallel` mutation,
+    /// whose slot can skip one.
+    pub fn receives_replies(&self, index: usize) -> bool {
+        let row = &self.mutations[index];
+        row.then
+            .is_some_and(|id| row.mode == MutationMode::Parallel || self.action(id).params.len != 0)
+    }
+
+    pub(crate) fn validate_mutation_failures(&self) -> Result<(), PlanError> {
         let mut previous = None;
+        let mut answers = 0;
         for (i, row) in self.mutation_failures.iter().enumerate() {
             let bad = |field| PlanError::BadReference {
                 table: "mutation_failures",
                 row: i as u32,
                 field,
             };
-            if previous.is_some_and(|id| id >= row.mutation.0) {
+            let index = row.mutation.0;
+            let last = self
+                .mutation_failures
+                .get(i + 1)
+                .is_none_or(|next| next.mutation.0 != index);
+            let receives = self.receives_replies(index as usize);
+            if previous.is_some_and(|id| id > index || id == index && !(last && receives)) {
                 return Err(bad("mutation"));
             }
-            previous = Some(row.mutation.0);
+            let answer = self.is_reply_row(row);
+            // Two rows, also without a failure action: an engine that delivers no replies
+            // refuses the second, where it could take a lone one for a failure's.
+            if receives && last {
+                if !answer || previous != Some(index) {
+                    return Err(bad("action"));
+                }
+                answers += 1;
+            }
+            previous = Some(index);
             let params = self.action(row.action).params;
             if params.len != 1
-                && !(ADMITTED & table_id::SEND_KEY_MASK != 0
-                    && params.len == 2
+                && !(params.len == 2
                     && self.send_key_type(row.mutation)
                         == Some(self.param(ParamsId(params.start + 1)).ty))
             {
                 return Err(bad("action"));
             }
-            let ty = self.type_(self.param(ParamsId(params.start)).ty);
-            if !self.failure_shape(ty, false) {
+            let ty = self.param(ParamsId(params.start)).ty;
+            let accepts = if answer {
+                ty == self.mutation(row.mutation).ty
+            } else {
+                self.failure_shape(self.type_(ty), false)
+            };
+            if !accepts {
                 return Err(bad("action"));
             }
+        }
+        let receivers = (0..self.mutations.len()).filter(|&i| self.receives_replies(i));
+        if receivers.count() != answers {
+            return Err(PlanError::BadReference {
+                table: "mutations",
+                row: 0,
+                field: "then",
+            });
         }
         Ok(())
     }

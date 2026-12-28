@@ -1,0 +1,30 @@
+component App:
+  view:
+    Region(size=1)
+
+component Region(size: number):
+  state held = false
+  state left = 0
+  state top = 0
+  state x = 0
+  state y = 0
+  action start(e: PointerEvent):
+    held = true
+    left = e.offsetX
+    top = e.offsetY
+    x = e.offsetX
+    y = e.offsetY
+  action pull(e: PointerEvent):
+    if held:
+      x = e.offsetX
+      y = e.offsetY
+  action finish(e: PointerEvent):
+    held = false
+    x = e.offsetX
+    y = e.offsetY
+  view:
+    let wide = max(left, x) - min(left, x)
+    let tall = max(top, y) - min(top, y)
+    box position="absolute" inset=0 pointerdown=start pointermove=pull pointerup=finish:
+      box position="absolute" left=min(left, x) top=min(top, y) width=wide height=tall background-color="#3366ff55"
+      text `${floor(wide * size)} by ${floor(tall * size)} pixels`

@@ -1,0 +1,202 @@
+/// A target refusal is actionable even on a machine with a working toolchain.
+#[derive(Debug)]
+pub enum BuildError {
+    Admission(String),
+    Source(Vec<Diagnostic>),
+    ExternalSigning,
+    GroupIdentity(String),
+    GroupProfile(String),
+    EntitlementsConflict(PathBuf, SigningConflict),
+    Presentation(Box<PresentationFailure>),
+    Tool(String),
+}
+
+#[derive(Debug)]
+pub enum SigningConflict {
+    Plist(&'static str),
+    BlockedDigest,
+}
+
+/// The same compiled source that produced the refused bindings and handlers.
+pub struct PresentationFailure {
+    pub plan: Plan,
+    pub map: contract::SourceMap,
+    pub refusals: Vec<crate::MacosAdmissionRefusal>,
+}
+
+fn presentation(
+    plan: Plan,
+    map: contract::SourceMap,
+    refusals: Vec<crate::MacosAdmissionRefusal>,
+) -> BuildError {
+    BuildError::Presentation(Box::new(PresentationFailure {
+        plan,
+        map,
+        refusals,
+    }))
+}
+
+impl std::fmt::Debug for PresentationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PresentationFailure")
+            .field("refusals", &self.refusals)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Display for BuildError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ExternalSigning => write!(
+                f,
+                "Sign in with Apple, CloudKit, iCloud Documents and passkeys need a provisioning profile that the Mac builder cannot embed. Run `exact build macos --unsigned` and sign externally. {EXTERNAL_PROFILE}"
+            ),
+            Self::EntitlementsConflict(path, SigningConflict::Plist(reason)) => write!(
+                f,
+                "Exact preserved `{}` because {reason}. Move the plist aside and rebuild to regenerate it, or choose another `--out` directory.",
+                path.display()
+            ),
+            Self::EntitlementsConflict(path, SigningConflict::BlockedDigest) => write!(
+                f,
+                "Exact cannot write the digest because `{}` is not a regular file. Move that entry aside along with `{}` if present. Rebuild to regenerate both files, or choose a fresh `--out` directory.",
+                publish::digest_path(path).display(),
+                path.display()
+            ),
+            Self::GroupIdentity(message) | Self::GroupProfile(message) | Self::Admission(message) | Self::Tool(message) => f.write_str(message),
+            Self::Source(errors) => f.write_str(&errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>().join("\n")),
+            Self::Presentation(failure) => {
+                for (idx, refusal) in failure.refusals.iter().enumerate() {
+                    if idx > 0 {
+                        f.write_str("\n")?;
+                    }
+                    f.write_str(&refusal.message)?;
+                    if let Some(hint) = &refusal.guidance {
+                        if !refusal.message.ends_with(hint) {
+                            write!(f, "; fix: {hint}")?;
+                        }
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+pub const EXTERNAL_PROFILE: &str = r#"The external signer must embed a provisioning profile that authorizes every entitlement in the plist. For CloudKit or iCloud Documents, enable iCloud for the App ID and include the container in the profile. com.apple.developer.applesignin = ["Default"] needs a Mac development or Mac App Store profile. A Developer ID profile cannot authorize Sign in with Apple."#;
+
+struct PresentedApp {
+    plan: Plan,
+    map: contract::SourceMap,
+    plan_bytes: Vec<u8>,
+    plan_digest: String,
+    origin_envelope: Option<Vec<u8>>,
+    account: Option<Account>,
+    packages: local::Packages,
+    resources: crate::resources::Resources,
+}
+
+impl PresentedApp {
+    fn select_modules(&self, config: &MacosAppConfig, release: bool) -> SelectedPlan {
+        let views = self.packages.local_views();
+        let mut selected = select::select_with_modules(
+            &self.plan,
+            config,
+            release,
+            views,
+            self.packages.calls,
+            self.account.is_some(),
+        );
+        selected.picked_files = self.packages.calls && self.packages.picked_files;
+        selected.protocol_handlers =
+            self.packages.has_protocol_handlers() || self.packages.reminder_paths;
+        selected
+    }
+
+    fn select(&self, config: &mut MacosAppConfig, release: bool) -> SelectedPlan {
+        config.url_schemes = self.packages.url_schemes();
+        if let Some(account) = &self.account {
+            config.worker_engine = false;
+            config.url_schemes.push(account.callback_scheme().into());
+        }
+        let mut selected = self.select_modules(config, release);
+        if self.origin_envelope.is_some() {
+            selected.origin = true;
+            selected.archive_plan.ibex_carrier = false;
+            selected.no_std = false;
+            selected.styled_measure = true;
+            selected.captured = None;
+            selected.archive_plan.piece = if let Some(account) = &self.account {
+                // The account door owns the carrier and supplies exactTime.
+                let mut account = account.clone();
+                account.windows = selected.multi_window;
+                selected.archive_plan.account_windows = account.windows;
+                selected.account = Some(account);
+                selected.transport = false;
+                selected.archive_plan.wall_clock = false;
+                selected.archive_plan.localized = self.plan.locale.is_some();
+                "account-origin".into()
+            } else {
+                "origin".into()
+            };
+            // `exact-apple-origin` supports the full capability-selected scene catalogue
+            // (vectors, images, native hints, dialogs, typography, scene admission) on macOS,
+            // while keeping `tier2` and `custom_fonts` off until wired into Origin.
+            selected.archive_plan.tier2 = false;
+            selected.tier2 = false;
+            selected.custom_fonts = false;
+        }
+
+        selected
+    }
+
+    fn framed(&self) -> bool {
+        self.plan_bytes.starts_with(crate::bundle_plan::MAGIC)
+    }
+
+    // Both builders write into a private bundle before signing and publication.
+    fn stage(&self, app: &Path, contents: &Path, config: &MacosAppConfig) -> Result<(), String> {
+        let dir = contents.join("Resources");
+        let write = |name: &str, bytes: &[u8]| {
+            fs::write(dir.join(name), bytes).map_err(|e| format!("write {name}: {e}"))
+        };
+        match &self.origin_envelope {
+            Some(envelope) => write("origin.plan", envelope)?,
+            None => write("plan.bin", &self.plan_bytes)?,
+        }
+        if exact_apple_stamp::vectors::needed(&self.plan) {
+            let bytes = exact_apple_stamp::vectors::bake_appkit(&self.plan)
+                .map_err(|e| format!("bake vectors.bin: {e}"))?;
+            write("vectors.bin", &bytes)?;
+        }
+        let fonts =
+            self.origin_envelope.is_none() && exact_core_link::plan_uses_custom_fonts(&self.plan);
+        if fonts {
+            if let Some(json) = exact_core_link::serialize_custom_font_stacks(&self.plan) {
+                write("font-stacks.json", &json)?;
+            }
+        }
+        let manifest = contract::Manifest::read(app)?;
+        copy_dir_recursive(&app.join("assets"), &dir.join("assets"))?;
+        manifest.omit_assets(app, "macos", &dir, &self.plan)?;
+        exact_apple_stamp::stamp::bake_svg_images(&dir, &self.map).map_err(|e| e.to_string())?;
+        self.resources.stage(contents)?;
+        exact_apple_tool::build::stage_file_reads(&dir, &self.plan, &self.map, None)?;
+        let icon = manifest.png_icon(app, "any")?;
+        if let Some(png) = &icon {
+            let icns = exact_apple_stamp::icons::icns(png)?;
+            write(crate::plist::ICON, &icns)?;
+        }
+        let mut config = config.clone();
+        let languages = exact_apple_stamp::plist::languages(app, &manifest, &mut config.info_keys)?;
+        let plist = render_plan_plist(
+            &config,
+            fonts && dir.join("assets/fonts").is_dir(),
+            &self.plan,
+            &self.packages,
+            self.framed().then_some(&self.plan_digest),
+            icon.is_some(),
+            &languages,
+        )?;
+        fs::write(contents.join("Info.plist"), plist).map_err(|e| e.to_string())
+    }
+}

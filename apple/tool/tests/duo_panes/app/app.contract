@@ -1,0 +1,186 @@
+use uikit-facts from "local/uikit"
+
+type Size = { width: number, height: number }
+type Insets = { top: number, right: number, bottom: number, left: number }
+type Place = { inFront: bool, axis: string? }
+type Pane = { arrangement: Place?, size: Size? }
+type Guides = { barGuide: Insets? }
+type Chrome = { verticalBarEdge: string? }
+type Page = { observations: Guides?, chrome: Chrome? }
+
+routes nav:
+  home "/"
+
+fn say(pane: Pane) -> string = match pane.arrangement { case some(a) => (a.inFront ? "in front" : `beside ${a.axis ?? "none"}`), case none => "not arranged" }
+
+style PageMargins:
+  padding-inline="var(--exact-container-margins-inset-start, 16px) var(--exact-container-margins-inset-end, 16px)"
+
+component App:
+  state screen = "panes"
+  state layout = "overlay horizontal"
+  state rows = 3
+  state glass = false
+  state look = "Canvas"
+  state turns = 0
+  state ink = 0
+  action draw(dx: number, dy: number):
+    ink = ink + dy
+  resource words = exactGeometry("words") as shape Pane
+  resource notes = exactGeometry("notes") as shape Pane
+  resource lines = exactGeometry("lines") as shape Pane
+  resource page = exactGeometry("page") as shape Page
+  derive over = match words.arrangement { case some(a) => a.inFront, case none => false }
+  derive guide = match page.observations { case some(o) => o.barGuide, case none => none }
+  derive edge = match page.chrome { case some(c) => c.verticalBarEdge ?? "", case none => "" }
+  derive side = edge == "leading" || edge == "trailing" ? edge : "none"
+  derive wordRows = range(40)
+  derive noteRows = range(rows)
+  action more:
+    rows = rows + 3
+  action turned:
+    turns = turns + 1
+  action see:
+    glass = !glass
+  action wear(next: string):
+    look = next
+  action show(next: string):
+    screen = next
+  action arrange(next: string):
+    layout = next
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` id="page" position="absolute" inset=0:
+          column align-items="center" padding-top=70 padding-inline=90 gap=2:
+            row gap=8:
+              button "Panes" press=show("panes")
+              button "Strip" press=show("strip")
+              button "Margins" press=show("margins")
+              button "Glass" press=see
+              button "Keys" press=show("keys")
+              button "Pad" press=show("pad")
+            Facts()
+          if screen == "keys":
+            Grades()
+          if screen == "panes":
+            column align-items="center" gap=2:
+              row gap=8:
+                button "Overlay" press=arrange("overlay")
+                button "Side" press=arrange("overlay horizontal")
+                button "Stack" press=arrange("overlay vertical")
+                button "Split" press=arrange("split")
+                button "Fit" press=arrange("split fit")
+                button "More" press=more
+              text `Words ${say(words)}` font-size=11
+              text `Notes ${say(notes)}` font-size=11
+              row gap=8:
+                button "Edges" press=arrange("overlay bottom trailing")
+                button "System" press=wear("system")
+                button "Faded" press=wear("faded")
+                button "Round" press=wear("round")
+                text `Lines ${say(lines)}` font-size=11
+            column hatch="arranged-panes" data-pane-layout=layout flex=1 min-height=0:
+              scroll id="words" aria-label="Words" flex=1 min-height=0 min-width=0 background-color=(glass ? "transparent" : look == "system" ? "-exact-background" : "Canvas") opacity=(look == "faded" ? 0.5 : 1) border-radius=(look == "round" ? 40 : 0) pointer-events=(glass ? "none" : "auto"):
+                if glass:
+                  button (over ? "Strip over the player" : "Whole transcript") press=more pointer-events="auto" width="100%" height=40 background-color="Canvas"
+                else:
+                  column:
+                    column id="lines":
+                      for n in wordRows key=n:
+                        text `Word ${n}` height=40
+              scroll id="notes" aria-label="Notes" flex=1 min-height=0 min-width=0:
+                if glass:
+                  Player()
+                else:
+                  for n in noteRows key=n:
+                    text `Note ${n}` height=40
+          if screen == "pad":
+            column hatch="arranged-panes" flex=1 min-height=0:
+              column flex=1 min-width=0 min-height=0:
+                view flex=1 pan=draw touch-action="none" background-color="Canvas":
+                  text `Ink ${ink}` pointer-events="none"
+              scroll flex=1 min-width=0 min-height=0:
+                for n in wordRows key=n:
+                  text `Example ${n}` height=40
+          if screen == "strip":
+            match guide:
+              some(g):
+                column position="absolute" inset=0 -exact-safe-area-ignore="container" pointer-events="none":
+                  view pointer-events="auto" role="img" aria-label=`Strip ${side}` position="absolute" top=g.top right=g.right bottom=g.bottom left=g.left background-color="-exact-fill"
+              none:
+                text "No guide"
+          if screen == "margins":
+            text `Turns ${turns}` height=14 font-size=10
+            column class=PageMargins:
+              view role="img" aria-label="Whole" height=20 background-color="-exact-fill"
+            column padding=10:
+              column class=PageMargins:
+                view role="img" aria-label="Inset" height=20 background-color="-exact-fill"
+            scroll height=60:
+              column padding=10:
+                column class=PageMargins:
+                  view role="img" aria-label="Scrolled" height=20 background-color="-exact-fill"
+            scroll display="flex" flex-direction="row" height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollend=turned:
+              column width="100%" flex-shrink=0 scroll-snap-align="start":
+                column class=PageMargins:
+                  view role="img" aria-label="First page" height=20 background-color="-exact-fill"
+              column width="100%" flex-shrink=0 scroll-snap-align="start":
+                column class=PageMargins:
+                  view role="img" aria-label="Paged" height=20 background-color="-exact-fill"
+            scroll display="flex" flex-direction="row" height=40 overflow-x="auto" overflow-y="hidden" class=PageMargins:
+              view role="img" aria-label="Strip start" height=20 width=300 flex-shrink=0 background-color="-exact-fill"
+              view role="img" aria-label="Strip end" height=20 width=600 flex-shrink=0 background-color="-exact-fill"
+            scroll display="flex" flex-direction="row" height=40 overflow-x="auto" overflow-y="hidden" padding-left=(side == "leading" ? 0 : 20):
+              view role="img" aria-label="Plain start" height=20 width=300 flex-shrink=0 background-color="-exact-fill"
+              view role="img" aria-label="Plain end" height=20 width=600 flex-shrink=0 background-color="-exact-fill"
+
+component Grades:
+  state grades = 0
+  state checks = 0
+  state kept = 0
+  action grade:
+    grades = grades + 1
+  action confirm:
+    checks = checks + 1
+  action keep:
+    kept = kept + 1
+  view:
+    column hatch="arranged-panes" flex=1 min-height=0:
+      scroll flex=1 min-height=0 min-width=0:
+        text `Grades ${grades}`
+        text `Kept ${kept}`
+        button `Checks ${checks}` aria-keyshortcuts="Mod+J GamepadB" press=confirm
+      scroll flex=1 min-height=0 min-width=0:
+        button "Grade" aria-keyshortcuts="Mod+G GamepadA" press=grade
+        button "Help" command="show-modal" commandfor="help"
+        dialog id="help" aria-label="Help" height=200:
+          button "Keep" aria-keyshortcuts="Mod+K" press=keep
+          button "Done" aria-keyshortcuts="Mod+D" command="close" commandfor="help"
+
+component Player:
+  state plays = 0
+  action play:
+    plays = plays + 1
+  view:
+    column padding-top=60 align-items="center":
+      button `Played ${plays}` press=play
+
+component Facts:
+  state facts = ""
+  action ask:
+    uikit-facts.ask(target="facts")
+  action pad:
+    uikit-facts.pad(target="facts")
+  action mirror:
+    uikit-facts.mirror(target="facts")
+  action told(next: string):
+    facts = next
+  view:
+    column align-items="center":
+      uikit-facts id="facts" told=told width=1 height=1
+      row gap=8:
+        button "Ask" press=ask
+        button "Gamepad" press=pad
+        button "Mirror" press=mirror
+      text `UIKit ${facts}` font-size=7 height=30

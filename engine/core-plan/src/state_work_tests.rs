@@ -499,7 +499,7 @@ fn the_window_payload_keeps_the_region_and_prepared_sizes() {
     let actual = (size_of::<MountedRegion>(), size_of::<Prepared>());
     assert_eq!(
         actual,
-        (208, if cfg!(debug_assertions) { 272 } else { 264 })
+        (208, if cfg!(debug_assertions) { 288 } else { 280 })
     );
 }
 

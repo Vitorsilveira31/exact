@@ -87,6 +87,10 @@ impl Device for Watched {
 }
 
 impl Screen for Watched {
+    fn target_format(&self) -> exact_gpu_device::Format {
+        self.metal.target_format()
+    }
+
     type Surface = WindowLayer;
     fn presented(&self) -> Option<(SubmissionId, Presented)> {
         let presented = self.metal.presented();

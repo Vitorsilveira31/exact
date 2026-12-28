@@ -174,6 +174,13 @@ pub struct HostTemplate {
     pub system_bars: bool,
     #[serde(default)]
     pub clipboard_writer: bool,
+    /// Both the template and its module SDK can capture a mounted element.
+    #[serde(default)]
+    pub clipboard_pictures: bool,
+    #[serde(default)]
+    pub show_picker: bool,
+    #[serde(default)]
+    pub scroll_phase_and_flash: bool,
     #[serde(default)]
     pub gesture_bridge: bool,
     #[serde(default)]
@@ -185,9 +192,15 @@ pub struct HostTemplate {
     /// The module SDK includes the development readers and HTTP transport (LLP 1242 D4).
     #[serde(default)]
     pub module_readers: bool,
+    /// The module SDK runs `app.ts` (LLP 1242 D4).
+    #[serde(default)]
+    pub module_app_code: bool,
     /// The device template links the readers that the module SDK has (LLP 1242 D4).
     #[serde(default)]
     pub plan_readers: bool,
+    /// The device template and the module SDK link UITabBarController (LLP 1242 D4).
+    #[serde(default)]
+    pub native_tabs: bool,
     pub surface_set: ArtifactSurfaceSet,
     #[serde(default)]
     pub required_privacy_apis: Vec<RequiredPrivacyApi>,
@@ -489,7 +502,7 @@ impl HostPackManifest {
                 id: id.into(),
                 flavor: "development".into(),
                 engine: engine.into(),
-                style_column: "web".into(),
+                style_column: "ios".into(),
                 bundle_dir: format!("apple/{id}/Hello.app"),
                 executable_name: "Hello".into(),
                 executable_sha256: "0".repeat(64),
@@ -499,13 +512,18 @@ impl HostPackManifest {
                 scroll_policy: true,
                 view_margins: true,
                 system_bars: true,
-                clipboard_writer: false,
+                clipboard_writer: true,
+                clipboard_pictures: true,
+                show_picker: true,
+                scroll_phase_and_flash: true,
                 gesture_bridge: true,
                 svg_vectors: true,
                 images: true,
                 custom_fonts: true,
                 module_readers: true,
+                module_app_code: true,
                 plan_readers: true,
+                native_tabs: true,
                 surface_set: empty_surface_set(id),
                 required_privacy_apis: Vec::new(),
                 ledger_path: None,

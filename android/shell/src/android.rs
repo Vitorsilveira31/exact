@@ -3,6 +3,7 @@ use crate::boundary::{
     boundary,
     handlers::{extent_entry, fingerprint, Surface},
 };
+use crate::java_events::NdkEvents;
 use crate::post::{HapticInbox, OsTextCallbacks, PostInbox, RecordSink};
 use crate::status::report_to;
 use crate::thermal::{start_frame, Thermal};
@@ -24,6 +25,14 @@ pub use jni::sys::JavaVM as RawJavaVm;
 
 pub use ndk::native_window::NativeWindow;
 
+/// A platform function newer than the least API a package supports. A direct call would
+/// stop the library from loading on a system without it.
+#[allow(unsafe_code)]
+pub(crate) fn symbol(name: &CStr) -> Option<NonNull<c_void>> {
+    // SAFETY: The name is terminated, and this library links the libraries it searches.
+    NonNull::new(unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) })
+}
+
 pub struct Boot {
     pub game: Option<String>,
     assets: AssetManager,
@@ -43,6 +52,9 @@ pub struct Boot {
     /// Optional session-scoped OS text shaping & glyph rasterization callbacks
     /// backed by `ExactWorldSurface` (`TextRunShaper` + `Canvas.drawGlyphs`).
     pub os_text: Option<OsTextCallbacks>,
+    /// What an app's `Surface` shares with its view.
+    #[cfg(feature = "surfaces")]
+    pub drawn: Option<crate::Drawn>,
 }
 
 impl Boot {
@@ -65,6 +77,9 @@ struct Activity {
     thermal: Option<Thermal>,
     posts: PostInbox,
     haptics: HapticInbox,
+    ndk_events: Option<NdkEvents>,
+    #[cfg(feature = "surfaces")]
+    drawn: Option<crate::Drawn>,
 }
 
 // Only this Activity's private, main-thread callbacks hold the issued handle.
@@ -85,6 +100,9 @@ macro_rules! entry {
     };
 }
 
+#[cfg(feature = "surfaces")]
+#[allow(unsafe_code)]
+mod app_surface;
 #[allow(unsafe_code)]
 mod world_surface;
 
@@ -135,6 +153,8 @@ macro_rules! adapt {
                     record: None,
                     haptics: None,
                     os_text: None,
+                    #[cfg(feature = "surfaces")]
+                    drawn: None,
                 };
                 let (start, _) = start_frame(frame, move |frame| P::run(boot, frame), report)?;
                 Ok(start)
@@ -146,6 +166,9 @@ macro_rules! adapt {
                     thermal: Some(thermal),
                     posts: PostInbox::new(),
                     haptics: HapticInbox::new(),
+                    ndk_events: NdkEvents::find(symbol),
+                    #[cfg(feature = "surfaces")]
+                    drawn: None,
                 })) as jlong
             }))
         });
@@ -193,12 +216,12 @@ macro_rules! adapt {
     };
     ($name:ident, event($handler:ident, key)) => {
         entry!($name<P>(env, activity, event: JObject<'local>) -> jboolean {
-            events::key(env, &event, P::claims_key, |input| activity.surface.main.$handler(input))
+            events::key(activity.ndk_events, env, &event, P::claims_key, |input| activity.surface.main.$handler(input))
         });
     };
     ($name:ident, event($handler:ident, $decode:ident)) => {
         entry!($name(env, activity, event: JObject<'local>) -> jboolean {
-            events::$decode(env, &event, |motion| activity.surface.main.$handler(motion))
+            events::$decode(activity.ndk_events, env, &event, |motion| activity.surface.main.$handler(motion))
         });
     };
 }
@@ -243,6 +266,8 @@ pub unsafe fn register<P: Product>(raw: *mut RawJavaVm) -> jint {
         })
         .is_ok();
     let world_ok = unsafe { world_surface::register_world_surface::<P>(&vm, &shared) };
+    #[cfg(feature = "surfaces")]
+    let world_ok = world_ok && unsafe { app_surface::register(&vm) };
     if activity_ok || world_ok {
         ::jni::sys::JNI_VERSION_1_6
     } else {

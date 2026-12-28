@@ -23,6 +23,10 @@ pub enum AnimEasing {
     CubicBezier([u32; 4]),
     /// Piecewise-linear `linear(...)` stops `[input_bits, output_bits]`.
     PiecewiseLinear(Box<[[u32; 2]]>),
+    Steps {
+        count: u16,
+        position: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +117,8 @@ impl Rotation {
 pub enum Timeline {
     Source(u32),
     Horizontal(bool),
+    /// The translation a gesture gives this node, and whether it reads the horizontal one.
+    Drag(u32, bool),
     Scope(Box<[u32]>),
     Consumer(u32),
     Range([u32; 2], u8),
@@ -122,27 +128,20 @@ pub enum Timeline {
 pub struct TimelineInputs<'a> {
     pub source: u32,
     pub horizontal: bool,
+    pub drag: bool,
     pub scope: &'a [u32],
     pub consumer: u32,
     pub range: Option<([f32; 2], u8)>,
 }
 
 impl Timeline {
-    pub(crate) fn field(&self) -> super::PaintField {
-        use super::PaintField as F;
-        match self {
-            Self::Source(_) => F::ScrollTimelineName,
-            Self::Horizontal(_) => F::ScrollTimelineAxis,
-            Self::Scope(_) => F::TimelineScope,
-            Self::Consumer(_) => F::AnimationTimeline,
-            Self::Range(..) => F::AnimationRange,
-        }
-    }
-
     pub(super) fn apply<'a>(&'a self, out: &mut TimelineInputs<'a>) {
         match self {
             Self::Source(id) => out.source = *id,
             Self::Horizontal(x) => out.horizontal = *x,
+            // `none` leaves the element to its scroll timeline.
+            Self::Drag(0, _) => {}
+            Self::Drag(id, x) => (out.source, out.horizontal, out.drag) = (*id, *x, true),
             Self::Scope(ids) => out.scope = ids,
             Self::Consumer(id) => out.consumer = *id,
             Self::Range(edges, mask) => out.range = Some((edges.map(f32::from_bits), *mask)),
@@ -180,7 +179,105 @@ fn convert_easing(e: &exact_motion::Easing) -> Option<AnimEasing> {
             }
             Some(AnimEasing::PiecewiseLinear(out.into_boxed_slice()))
         }
-        Easing::Steps { .. } => None,
+        Easing::Steps { count, position } => {
+            (*count <= exact_scene::motion::MAX_STEPS).then_some(AnimEasing::Steps {
+                count: *count,
+                position: *position as u8,
+            })
+        }
+    }
+}
+
+/// The number an author wrote, without the digits that widening an `f32` adds.
+#[cfg(not(exact_core_no_std))]
+fn decimal(bits: u32) -> f64 {
+    let written = f32::from_bits(bits).to_string();
+    written.parse().expect("a printed number")
+}
+
+/// The inverse of [`convert_easing`].
+#[cfg(not(exact_core_no_std))]
+fn easing(e: &AnimEasing) -> exact_motion::Easing {
+    use exact_motion::{Easing, LinearStop};
+    match e {
+        AnimEasing::Steps { count, position } => Easing::Steps {
+            count: *count,
+            position: exact_motion::StepPosition::from_wire(*position)
+                .expect("validated step position"),
+        },
+        AnimEasing::Linear => Easing::Linear,
+        AnimEasing::Ease => Easing::Ease,
+        AnimEasing::EaseIn => Easing::EaseIn,
+        AnimEasing::EaseOut => Easing::EaseOut,
+        AnimEasing::EaseInOut => Easing::EaseInOut,
+        AnimEasing::CubicBezier([x1, y1, x2, y2]) => Easing::CubicBezier {
+            x1: decimal(*x1),
+            y1: decimal(*y1),
+            x2: decimal(*x2),
+            y2: decimal(*y2),
+        },
+        AnimEasing::PiecewiseLinear(stops) => {
+            let stop = |[input, output]: &[u32; 2]| LinearStop {
+                input: decimal(*input),
+                output: decimal(*output),
+            };
+            Easing::PiecewiseLinear(stops.iter().map(stop).collect())
+        }
+    }
+}
+
+#[cfg(not(exact_core_no_std))]
+impl AnimEntry {
+    /// The animation again, for a host that samples it itself.
+    pub fn animation(&self) -> exact_motion::Animation {
+        use exact_motion::{animation::Keyframe, Animation, Direction, FillMode, Property, Value};
+        let color = |rgba: u32| {
+            let [r, g, b, a] = rgba.to_be_bytes();
+            Value::rgba8(r, g, b, a)
+        };
+        let keyframe = |stop: &AnimStop| {
+            let four = |v: [u32; 4]| {
+                let [x, y, z, w] = v.map(decimal);
+                Value::four(x, y, z, w)
+            };
+            let values = [
+                (Property::Opacity, stop.opacity.map(|v| four([v, 0, 0, 0]))),
+                (Property::Translate, stop.translate.map(four)),
+                (Property::Scale, stop.scale.map(|[x, y]| four([x, y, 0, 0]))),
+                (Property::Rotate, stop.rotate.map(|v| four([v, 0, 0, 0]))),
+                (
+                    Property::BackgroundColor,
+                    stop.background.map(|[light, _]| color(light)),
+                ),
+            ];
+            let dark = stop.background.filter(|[light, dark]| light != dark);
+            Keyframe {
+                offset: decimal(stop.offset),
+                easing: stop.easing.as_ref().map(easing),
+                // An entry with a `transform` list is refused when it is read.
+                transform: None,
+                values: (values.into_iter())
+                    .filter_map(|(property, value)| Some((property, value?)))
+                    .collect(),
+                dark: (dark.into_iter())
+                    .map(|[_, dark]| (Property::BackgroundColor, color(dark)))
+                    .collect(),
+            }
+        };
+        Animation {
+            name: self.name.to_string(),
+            duration: decimal(self.duration_ms) / 1000.,
+            delay: decimal(self.delay_ms) / 1000.,
+            easing: easing(&self.easing),
+            iterations: match self.infinite {
+                true => f64::INFINITY,
+                false => decimal(self.iterations),
+            },
+            direction: Direction::from_wire(self.direction).unwrap_or(Direction::Normal),
+            fill: FillMode::from_wire(self.fill_mode).unwrap_or(FillMode::None),
+            paused: self.paused,
+            keyframes: exact_motion::Keyframes(self.stops.iter().map(keyframe).collect()),
+        }
     }
 }
 
@@ -190,6 +287,24 @@ fn finite(value: f64) -> Option<f32> {
     value.is_finite().then_some(value)
 }
 
+/// The animations `text` names, each with the last `keyframes` rule of its name.
+#[cfg(not(exact_core_no_std))]
+pub fn named_animations(plan: &exact_plan::Plan, text: &str) -> Option<exact_motion::Animations> {
+    let mut animations = exact_motion::Animations::parse(text).ok()?;
+    if animations.0.len() > exact_motion::MAX_ANIMATIONS {
+        return None;
+    }
+    for animation in &mut animations.0 {
+        let row = plan
+            .keyframes
+            .iter()
+            .rev()
+            .find(|row| plan.str(row.name) == animation.name)?;
+        animation.keyframes = exact_motion::Keyframes::parse(plan.str(row.css)).ok()?;
+    }
+    Some(animations)
+}
+
 #[cfg(not(exact_core_no_std))]
 pub fn parse_keyframe_animation(
     plan: &exact_plan::Plan,
@@ -197,7 +312,7 @@ pub fn parse_keyframe_animation(
     value: &exact_plan::Value,
 ) -> Option<crate::Declaration> {
     use crate::Declaration;
-    use exact_motion::{Animations, Keyframes, Property};
+    use exact_motion::Property;
     use exact_plan::Value;
 
     if matches!(value, Value::Option(None)) {
@@ -210,28 +325,18 @@ pub fn parse_keyframe_animation(
     {
         return Some(Declaration::EmptyAnim(is_exit));
     }
-    let parsed = Animations::parse(text).ok()?;
+    let parsed = named_animations(plan, text)?;
     if parsed.0.is_empty() {
         return Some(Declaration::EmptyAnim(is_exit));
     }
-    if parsed.0.len() > exact_motion::MAX_ANIMATIONS {
-        return None;
-    }
     let mut entries = Vec::with_capacity(parsed.0.len());
-    for mut anim in parsed.0 {
+    for anim in parsed.0 {
         if anim.name.len() > u16::MAX as usize {
             return None;
         }
-        let row = plan
-            .keyframes
-            .iter()
-            .rev()
-            .find(|row| plan.str(row.name) == anim.name)?;
-        let kf = Keyframes::parse(plan.str(row.css)).ok()?;
-        if kf.0.len() > exact_motion::MAX_KEYFRAMES {
+        if anim.keyframes.0.len() > exact_motion::MAX_KEYFRAMES {
             return None;
         }
-        anim.keyframes = kf;
         if is_exit && (anim.paused || !anim.end_time().is_finite()) {
             return None;
         }
@@ -257,7 +362,7 @@ pub fn parse_keyframe_animation(
         let mut prev_offset = 0.0f32;
         for frame in anim.keyframes.0.iter() {
             let offset = frame.offset as f32;
-            if !(prev_offset..=1.0).contains(&offset) {
+            if !(prev_offset..=1.0).contains(&offset) || frame.transform.is_some() {
                 return None;
             }
             prev_offset = offset;
@@ -323,4 +428,58 @@ pub fn parse_keyframe_animation(
         entries.into_boxed_slice(),
         is_exit,
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exact_motion::{Animations, Keyframes};
+
+    #[test]
+    fn stepped_turns_keep_the_css_timing_and_infinite_iteration() {
+        let mut builder = exact_plan::builder::PlanBuilder::new(1, 1);
+        builder.keyframes("spinStep", "from { rotate: 0deg } to { rotate: 360deg }");
+        let plan = builder.finish().unwrap();
+        for timing in [
+            "steps(9)",
+            "steps(9, end)",
+            "steps(9, jump-end)",
+            "steps(9, start)",
+            "steps(9, jump-start)",
+            "steps(9, jump-none)",
+            "steps(9, jump-both)",
+            "step-end",
+            "step-start",
+        ] {
+            let text = format!("spinStep 900ms {timing} infinite");
+            let value = exact_plan::Value::str(&text);
+            let Some(crate::Declaration::KeyframeAnims(list)) =
+                parse_keyframe_animation(&plan, false, &value)
+            else {
+                panic!("refused {text}");
+            };
+            let actual = list.entries()[0].animation();
+            assert_eq!(actual, named_animations(&plan, &text).unwrap().0[0]);
+        }
+    }
+
+    #[test]
+    fn seeded_animation_entry_reads_back_as_the_author_wrote_it() {
+        let css = "0% { opacity: 0.1; background-color: light-dark(#102030, #405060cc); \
+                   animation-timing-function: ease-in } \
+                   30% { translate: 10% 4.7px } to { opacity: 1; scale: 1.1 2 }";
+        let text = "move 1.2s linear(0, 0.3 20%, 1) 0.3s 2.5 alternate both paused";
+        let mut builder = exact_plan::builder::PlanBuilder::new(1, 1);
+        builder.keyframes("move", css);
+        let plan = builder.finish().unwrap();
+        let value = exact_plan::Value::str(text);
+        let Some(crate::Declaration::KeyframeAnims(list)) =
+            parse_keyframe_animation(&plan, false, &value)
+        else {
+            panic!("the animation parses");
+        };
+        let mut wanted = Animations::parse(text).unwrap().0.remove(0);
+        wanted.keyframes = Keyframes::parse(css).unwrap();
+        assert_eq!(list.entries()[0].animation(), wanted);
+    }
 }

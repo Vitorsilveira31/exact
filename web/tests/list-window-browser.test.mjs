@@ -20,6 +20,9 @@ import { registerRoots, rootSelections, rootSource } from './support/list-window
 import { registerListImages } from './support/list-window-images.mjs';
 import { registerGlides } from './support/list-window-glides.mjs';
 import { registerSplitLists } from './support/list-window-split.mjs';
+import { registerVisibleKeys } from './support/list-window-visible-keys.mjs';
+import { registerVisibleReports } from './support/list-window-reports.mjs';
+import { registerChangingHeights, rowNoteSource } from './support/list-window-changing-heights.mjs';
 import { brotliCompressSync, constants } from 'node:zlib';
 const root = resolve(import.meta.dir, '../..');
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
@@ -54,7 +57,7 @@ function published(key) {
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'list-window-'));
   const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
-  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys(), ...rootSelections]) for (const port of ['document', 'element']) {
+  for (const selection of ['', '-platform', '-network', '-baked', '-tabs', '-estimate', '-variable', '-variable-baked', '-row-note', '-row-note-drawn', '-row-note-words', '-row-note-words-drawn', '-row-note-shared-words', '-row-note-caption', '-row-note-derives', '-row-note-static', '-plain-rows', '-row-input', '-unsupported', '-anchor', '-constrained', '-zero', '-tall', '-tall-baked', '-shape-baked', '-new-shape-baked', '-fragment-baked', '-fragment-stable-baked', '-sibling-baked', '-sibling-measured-baked', '-fragment-cold-baked', '-no-ids', '-visibility-events', ...measuredSelections, ...keptHeightSelections, ...capturePorts.keys(), ...journeys.keys(), ...routeReadings.keys(), ...rootSelections]) for (const port of ['document', 'element']) {
     if (captureOnly && !journeys.has(selection) && !routeReadings.has(selection) && selection !== '-kept-write-sequence') continue;
     if (routeReadings.has(selection) && routeReadings.get(selection) !== port) continue;
     const tabs = selection === '-tabs' || selection === '-kept-tab';
@@ -119,6 +122,7 @@ beforeAll(async () => {
         'row height=(position == 0 && metrics.width < 400 ? 96 : (growRow && position == 6 ? 108 : (position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)))) gap=8');
       authored = once(authored, 'height=96 flex=1', 'height="100%" flex=1');
     }
+    if (selection.startsWith('-row-note')) authored = rowNoteSource(authored, selection);
     if (selection === '-variable-baked' || selection === '-sibling-measured-baked') {
       authored = once(authored,'row height=96 gap=8',
         'row height=(position % 3 == 0 ? 72 : (position % 3 == 1 ? 96 : 120)) gap=8');
@@ -367,6 +371,7 @@ registerMeasuredCases({ withPage, seed, frames, changeDocument, engine, replyUrl
 registerMountedControls({ cli, engine });
 registerListImages({ cli, engine });
 registerGlides({ cli, engine });
+registerVisibleKeys({ cli, engine });
 registerSplitLists({ cli, root, frames, browser: () => browser });
 async function layoutsDuringCrossing(page, port) {
   const cdp = await page.context().newCDPSession(page);
@@ -594,155 +599,8 @@ test('an estimate used as edge geometry fails the measured paging acceptance', a
     .toMatch('a displaced tail has no laid-out edge');
 });
 
-async function variableAnchor(page, port, mode, sizesToCheck = sizes, heldX = 120) {
-  const rows = i => page.locator('[data-testid=row-' + i + ']');
-  const total = () => page.locator('[data-testid=list]').evaluate(list => list.firstElementChild.offsetHeight);
-  const position = () => snapshot(page, port, 7);
-  const work = () => page.locator('[data-testid=list]').evaluate(list => list.windowRowWork ?? null);
-  const samples = [];
-  for (const size of sizesToCheck) {
-    await fill(page, size);
-    await scroll(page, port, 0);
-    await frames(page);
-    expect(await Promise.all([0,1,2].map(i => rows(i).evaluate(row => row.offsetHeight)))).toEqual([72,96,120]);
-    await scroll(page, port, pitch * 7 + 12);
-    await rows(7).waitFor();
-    await frames(page);
-    const before = await position();
-    const baseline = await work();
-    const started = performance.now();
-    const positions = page.evaluate(port => new Promise(resolve => {
-      const samples = [];
-      const sample = () => {
-        const node = document.querySelector('[data-testid=row-7]');
-        const list = document.querySelector('[data-testid=list]');
-        const origin = port === 'document' ? 0 : list.getBoundingClientRect().top;
-        if (node) samples.push(node.getBoundingClientRect().top - origin);
-        if (samples.length >= 8) resolve(samples);
-        else requestAnimationFrame(sample);
-      };
-      requestAnimationFrame(sample);
-    }), port);
-    await click(page, 'change-height');
-    const observed = await positions;
-    expect(observed.filter(top => Math.abs(top - observed.at(-1)) > 1).length,
-      'at most the first anchor frame differs from the settled one').toBeLessThanOrEqual(1);
-    expect(Math.abs((await position()).top - before.top), 'the settled correction keeps its anchor').toBeLessThanOrEqual(1);
-    expect((await mounted(page)).length).toBeLessThanOrEqual(Math.ceil(height / 72) + 4);
-    const done = await work();
-    if (mode === 'development') {
-      expect(done.patches - baseline.patches, 'one accepted view and one measurement each patch at most a band').toBeLessThanOrEqual(2 * (Math.ceil(height / 72) + 4));
-      const steps = 1 + Math.ceil(Math.log2(size + 1));
-      const allowance = steps * (12 * (done.frames - baseline.frames)
-        + done.positions - baseline.positions + done.measurements - baseline.measurements);
-      expect(done.prefix - baseline.prefix, 'prefix work follows observed rows and band visits').toBeLessThanOrEqual(allowance);
-      expect(done.reindexed - baseline.reindexed, 'one height edit leaves row identity positions alone').toBe(0);
-    } else expect(done).toBeNull();
-    samples.push({size, elapsedMs:performance.now() - started, frames:observed.length,
-      position:before.top, patches:done && done.patches - baseline.patches,
-      prefix:done && done.prefix - baseline.prefix, measured:done && done.measurements - baseline.measurements});
-
-    const expanded = await total();
-    await page.mouse.move(heldX, 200);
-    await page.mouse.down();
-    await click(page, 'change-height');
-    await frames(page);
-    expect(await total(), 'the rail keeps its height while pressed').toBeGreaterThanOrEqual(expanded);
-    await page.mouse.move(1, 1);
-    await page.mouse.up();
-    try {
-      await page.waitForFunction(extent => document.querySelector('[data-testid=list]')?.firstElementChild.offsetHeight === extent - 36, expanded, {timeout:2000});
-    } catch (error) {
-      if(error.name!=='TimeoutError')throw error;
-      expect(await total(), 'the rail settles after pointer release').toBe(expanded - 36);
-    }
-  }
-  console.log(JSON.stringify({port, mode, measured:samples}));
-}
-
-for (const port of ['document', 'element']) for (const mode of ['release', 'development']) {
-  test(port + ' ' + mode + ' settles variable heights and defers extent shrink while pressed', () =>
-    withPage(port, mode, page => variableAnchor(page, port, mode), '-variable'));
-}
-
-test('discarding prefix correction fails the visible-anchor acceptance', async () => {
-  measuredSeed('element', 'release', 'moving-anchor', 'offset=windowOffset(state,key,offset-top)??offset;', '');
-  expect(await rejectionMessage(withPage('element', 'release', page => variableAnchor(page, 'element', 'release', [24]),
-    '-moving-anchor'))).toMatch(/anchor frame|settled correction/);
-});
-
-test('shrinking during a pointer gesture fails the same scrollbar acceptance', async () => {
-  measuredSeed('element', 'release', 'shrinking-rail', 'if(!force&&total<before&&(state.scrolling||state.pressed))return;', '');
-  expect(await rejectionMessage(withPage('element', 'release', page => variableAnchor(page, 'element', 'release', [24]),
-    '-shrinking-rail'))).toMatch('the rail keeps its height while pressed');
-});
-
-if(engine==='webkit')test('a native link drag releases the same held extent',async()=>{
-  measuredSeed('element','release','lost-drag-end',"'pointercancel','dragend'","'pointercancel'");
-  const drag = page => variableAnchor(page,'element','release',[24],380);
-  await withPage('element','release',drag,'-variable');
-  expect(await rejectionMessage(withPage('element','release',drag,'-lost-drag-end')))
-    .toMatch('the rail settles after pointer release');
-});
-test('walking retained measurements fails the separately counted prefix bound', async () => {
-  const anchor = 'state.rowAt=y=>{';
-  measuredSeed('element','development','prefix-walk',anchor,
-    anchor + 'for(const row of rows)node.windowRowWork.prefix++;');
-  expect(await rejectionMessage(withPage('element','development',
-    page => variableAnchor(page,'element','development',[840]),'-prefix-walk'))).toMatch(
-      'prefix work follows observed rows and band visits');
-});
-
-async function invalidateMeasuredRows(page, port, kind, size) {
-  await fill(page,size);
-  await scroll(page,port,0);
-  await frames(page);
-  const list = page.getByTestId('list');
-  const railHeight = () => list.evaluate(node => node.firstElementChild.offsetHeight);
-  const beforeResize = await railHeight();
-  const first = page.getByTestId('row-0');
-  await first.evaluate(node => { node.style.height = '312px'; });
-  await page.waitForFunction(extent =>
-    document.querySelector('[data-testid=list]').firstElementChild.offsetHeight > extent + 180,
-  beforeResize, { timeout:2000 });
-  await scroll(page,port,pitch * 12 + 240 + 12);
-  await page.getByTestId('row-12').waitFor();
-  await frames(page);
-  expect(await first.count(), 'the old measurement is now offscreen').toBe(0);
-  const before = await snapshot(page,port,12);
-  const estimatedTotal = await railHeight();
-  if (kind === 'width') {
-    await page.setViewportSize({width:390,height});
-  } else {
-    await page.evaluate(async () => {
-      const face = new FontFace('Window fixture','url(/window-fixture-font.ttf)');
-      document.fonts.add(face);
-      const loaded = await document.fonts.load('16px "Window fixture"');
-      if (!loaded.includes(face)) throw Error('The fixture font did not load');
-    });
-  }
-  await frames(page);
-  expect(await railHeight(), 'invalidating layout drops stale offscreen extents').toBeLessThan(estimatedTotal - 150);
-  expect(Math.abs((await snapshot(page,port,12)).top - before.top),
-    'layout invalidation preserves the visible anchor').toBeLessThanOrEqual(1);
-}
-
-for (const kind of ['width','font']) for (const port of ['document','element']) for (const mode of ['release','development']) {
-  test(port + ' ' + mode + ' invalidates offscreen extents after ' + kind, async () => {
-    for (const size of sizes) {
-      await withPage(port,mode,page => invalidateMeasuredRows(page,port,kind,size),'-variable');
-    }
-  });
-}
-
-for (const [kind,anchor] of [
-  ['width', /if\((?:\(heights\.width\?\?next\)!==next|width!==undefined&&width!==next)\)reset\(\);/],
-  ['font',"fonts.addEventListener('loading',settle,{signal});"],
-]) test('retaining stale ' + kind + ' extents fails the invalidation acceptance',async () => {
-  measuredSeed('element','release','stale-'+kind,anchor,'');
-  expect(await rejectionMessage(withPage('element','release',
-    page => invalidateMeasuredRows(page,'element',kind,24),'-stale-'+kind))).toMatch(
-      'invalidating layout drops stale offscreen extents');
+registerChangingHeights({
+  withPage, changeDocument, seed, measuredSeed, fill, frames, mounted, scroll, click, snapshot, sizes, pitch, height, engine,
 });
 
 test('using the whole spacer for the edge fails the same paging acceptance', async () => {
@@ -1207,7 +1065,10 @@ async function appendCost(page, size) {
   await click(page,'append');
   await frames(page);
   const after = await read();
-  expect(after.reads - scrolled.reads,'an append discovers the next array once').toBeLessThanOrEqual(size + 12 + 96);
+  // Each measured row is read once more, to compare its inputs.
+  expect(after.reads - scrolled.reads,'an append discovers the next array once')
+    .toBeLessThanOrEqual(size + 12 + 96 + scrolled.signatures);
+  expect(after.signatures,'an append draws no measured row again').toBe(scrolled.signatures);
   const steps = 1 + Math.ceil(Math.log2(size + 13));
   expect(after.prefix - scrolled.prefix,'append prefix work does not revisit retained measurements').toBeLessThanOrEqual(steps * 28);
   expect(after.discovered-scrolled.discovered,'the append performs one key discovery').toBe(size+12);
@@ -1372,9 +1233,26 @@ async function laidOutVisibility(page, port = 'element') {
   else await scroll(page,port,0);
   await frames(page);
   expect(await page.getByTestId('starts').textContent(),'the same leading edge does not report a second time').toBe('1');
+  const top=()=>page.getByTestId('row-0').evaluateAll(([row])=>row?.getBoundingClientRect().top??NaN);
+  const stood=await top();
   await click(page,'prepend');
   await frames(page);
+  // The page port shows part of the row before too, and its height was 36 px short.
+  expect(Math.abs(await top()-stood),'a page at the start leaves the reader on their row').toBeLessThan(port==='document'?37:1);
+  expect(await page.getByTestId('starts').textContent(),'the page moved the start away').toBe('1');
+  if(port==='document')await page.evaluate(()=>window.scrollTo(0,0));
+  else await scroll(page,port,0);
+  await frames(page);
+  expect(await page.getByTestId('row--12').count()).toBe(1);
   expect(await page.getByTestId('starts').textContent(),'a prepend re-arms the leading edge').toBe('2');
+  if(port==='element')return;
+  // The reader is at the content above a list that begins further down the page.
+  await page.addStyleTag({content:'[data-testid=list]{margin-top:2000px !important}'});
+  await page.evaluate(()=>window.scrollTo(0,0));
+  await frames(page);
+  await click(page,'prepend');
+  await frames(page);
+  expect(await page.evaluate(()=>scrollY),'a page below the reader leaves the document in place').toBe(0);
 }
 
 for(const port of ['document','element'])for(const mode of ['release','development'])
@@ -1391,8 +1269,9 @@ test.serial('seed leaves an unchanged window tail spent after exit',async()=>{
 
 for(const [name,anchor,replacement,failure] of [
   ['start-uses-tail','w.slots.get(start?0:len-1)','w.slots.get(len-1)','the leading laid-out edge reports once'],
+  ['page-at-start','if(now>i&&','if(false&&','leaves the reader on their row'],
   ['indexed-first','||rect.bottom<=top','','the first visible key comes from its rect'],
-  ['unseen-is-visible','isIntersecting:entry.isIntersecting','isIntersecting:true','an off-port tail does not intersect'],
+  ['unseen-is-visible','target.run({isIntersecting,','target.run({isIntersecting:true,','an off-port tail does not intersect'],
 ])test('seed refuses '+name,async()=>{
   changeDocument('element-release-visibility-events','-'+name,html=>once(html,anchor,replacement));
   expect(await rejectionMessage(withPage('element','release',laidOutVisibility,'-visibility-events-'+name))).toMatch(failure);
@@ -1412,9 +1291,11 @@ test('omits the fragment door without item-dependent ids',()=>{
     const source = key => inlineDevelopment(join(work, key), published(key)[0]);
     const html = source('element-'+mode+'-no-ids');
     expect(html).not.toContain('function windowQueueFragment');
-    expect(html).not.toContain('scrollIntoView');
+    const reveal = "target.scrollIntoView({block:'start'})";
+    expect(html).not.toContain(mode==='release'?'scrollIntoView':reveal);
     expect(html).toContain('function windowBand');
     const noRoutes = source('element-'+mode+'-fragment-cold-baked');
+    expect(noRoutes).toContain(reveal);
     expect(noRoutes).not.toContain('function windowAnchor');
     expect(noRoutes).not.toContain('function windowOffset');
   }
@@ -1454,45 +1335,4 @@ test('seed replays retained measurements after an append',async()=>{
     .toMatch('append prefix work does not revisit retained measurements');
 });
 
-function countPresentedGeometry(){
-  window.presentedGeometry={rects:0,observed:0,entries:0};
-  const nativeRect=Element.prototype.getBoundingClientRect;
-  Element.prototype.getBoundingClientRect=function(){
-    if(this.dataset?.testid?.startsWith('row-'))window.presentedGeometry.rects++;
-    return nativeRect.call(this);
-  };
-  const NativeObserver=IntersectionObserver;
-  window.IntersectionObserver=class extends NativeObserver{
-    constructor(callback,options){
-      super((entries,observer)=>{window.presentedGeometry.entries+=entries.length;callback(entries,observer);},options);
-    }
-    observe(target){window.presentedGeometry.observed++;return super.observe(target);}
-  };
-}
-async function visibilityCost(page,port,size){
-  await fill(page,size);
-  await frames(page);
-  await page.evaluate(()=>{window.presentedGeometry={rects:0,observed:0,entries:0};});
-  const started=performance.now();
-  await scroll(page,port,792);
-  await frames(page);
-  const work=await page.evaluate(()=>window.presentedGeometry);
-  expect(work.rects,'visible reports read the realized band').toBeGreaterThan(0);
-  expect(work.rects,'visible reports read at most four bands').toBeLessThanOrEqual(36);
-  expect(work.observed,'observers attach only to the entering band').toBeLessThanOrEqual(12);
-  expect(work.entries,'observer callbacks stay within two bands').toBeLessThanOrEqual(24);
-  console.log(JSON.stringify({operation:'visible reports',port,size,...work,elapsedMs:performance.now()-started}));
-}
-test('visible reports and observation scale with the presented band',async()=>{
-  for(const port of ['document','element']){
-    for(const size of [84,840])await withPage(port,'development',page=>visibilityCost(page,port,size),
-      '-visibility-events',countPresentedGeometry);
-  }
-});
-test('seed repeats layout reads on every realized row',async()=>{
-  changeDocument('element-development-visibility-events','-reads',html=>once(html,
-    'for(const [i,slot]of slots){\n    if(i>=index)continue;',
-    'for(const [i,slot]of slots){for(let k=0;k<12;k++)slot.firstElementChild.getBoundingClientRect();\n    if(i>=index)continue;'));
-  expect(await rejectionMessage(withPage('element','development',page=>visibilityCost(page,'element',840),
-    '-visibility-events-reads',countPresentedGeometry))).toMatch('visible reports read at most four bands');
-});
+registerVisibleReports({ changeDocument, withPage, fill, frames, scroll });

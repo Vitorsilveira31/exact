@@ -2,21 +2,14 @@ use contract_syntax::ExternalPaths;
 use contract_types::routes::{external_conflict, under_prefix};
 use serde_json::Value;
 
-/// Keep the route restrictions identical for checking and publication.
-pub fn reserved_literals_refusal(plan: &exact_plan::Plan) -> Option<&'static str> {
-    if !plan.route_params.is_empty() || !plan.redirects.is_empty() {
-        return Some(
-            "web_routes.reserved_literals requires routes without typed parameters or redirects",
-        );
-    }
+/// Why a table in which routes share a URL is refused, the same for checking and publication.
+pub fn shared_urls_refusal(plan: &exact_plan::Plan) -> Option<&'static str> {
     let rows = plan.routes.iter().filter(|r| !r.notfound);
     let static_pages = rows
         .clone()
         .any(|r| plan.str(r.pages) == exact_plan::STATIC_PAGES);
     (static_pages && exact_route::loc::overlapping_captures(rows.map(|r| plan.str(r.pattern))))
-        .then_some(
-            "With static pages, web_routes.reserved_literals requires disjoint capture patterns",
-        )
+        .then_some("Beside static pages, only a route without parameters can own a shared URL")
 }
 
 /// The routes `web_routes.separate` names, which the web build must load separately

@@ -348,3 +348,32 @@ test "a named editor takes priority and its handler can move focus"
     );
     assert_eq!(outcome.text, "2 tests, 0 failed", "{:?}", outcome.findings);
 }
+
+#[test]
+fn selecting_the_text_of_a_field_moves_the_focus_and_the_test_goes_on() {
+    let out = run_fixture(
+        r#"component App:
+  state name = "Draft"
+  state editing = false
+  state seen = 0
+  action rename:
+    editing = true
+    selectText("name")
+    seen = seen + 1
+  view:
+    column:
+      button "Rename" press=rename testId="rename"
+      if editing:
+        input bind=name id="name" aria-label="Name" testId="name"
+      text `${seen}` testId="seen"
+"#,
+        r#"test "rename":
+  tap "rename"
+  expect focused "name"
+  expect text "seen" == "1"
+  type "name" "Final"
+  expect state name == "Final"
+"#,
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+}

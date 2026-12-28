@@ -1,0 +1,42 @@
+component App:
+  state tag = "ja"
+  state step = 0
+  action next:
+    let was = step
+    step = was + 1
+    tag = was == 0 ? "zh-Hans" : (was == 1 ? "" : "ja")
+  view:
+    column height="100%" padding=16 gap=8 align-items="flex-start":
+      button "Next" press=next testId="next"
+      text "骨Reads直。「はい」" lang=tag font-size=24 testId="one"
+      text "東京キャッチコピーがあります。っとッとー、「はい」と言った。" lang=tag width=103 font-size=20 testId="wrapped"
+      text lang="en" font-size=17 testId="sentence":
+        text "Read "
+        text "東京" lang=tag
+        text " aloud."
+      text lang="en" font-size=17 user-select="text" testId="selectable":
+        text "Read "
+        text "東京" lang=tag
+        text " aloud."
+      text "東京 aloud" lang=tag font-size=17 user-select="text" testId="leaf"
+      text "骨 **東京** aloud" markup="markdown" lang=tag font-size=17 testId="rich"
+      button "骨直" lang=tag press=next testId="caption"
+      button press=next lang=tag buttonStyle="bordered" flex-direction="column" testId="lines":
+        text "東京"
+        text "骨直"
+      text "東京" role="heading" lang=tag testId="heading"
+      column role="link" aria-label="東京 map" lang=tag width=80 height=12 background-color="#dbe7ff" testId="map"
+      column role="group" a11y-merge=true lang="en" background-color="#dbe7ff" testId="card":
+        text "Tokyo"
+        text "東京" lang=tag
+      text "Plain 骨" testId="plain"
+      text (step == 1 ? "北京" : "東京") lang=tag testId="city"
+      list virtualized=true width=180 height=32 estimated-item-height=32:
+        for row in [step] key=row:
+          row height=32:
+            if row == 0:
+              text "東京" lang="ja" testId="row"
+            elif row == 1:
+              text "Tokyo" testId="row"
+            else:
+              text "京都" lang="ja" testId="row"

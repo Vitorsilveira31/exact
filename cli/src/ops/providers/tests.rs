@@ -51,3 +51,53 @@ fn seeded_a_provider_that_reads_another_file_is_refused() {
     }
     assert!(read("src/main.rs").unwrap_err().contains("omitted"));
 }
+
+#[test]
+fn desktop_errors_name_the_source_of_the_staged_provider() {
+    for target in [Target::Linux, Target::Windows] {
+        let temp = tempfile::tempdir().unwrap();
+        let app = temp.path();
+        fs::write(app.join("app.json"), r#"{"packages":["local/reader"]}"#).unwrap();
+        let dir = app.join("modules/reader");
+        let host = target.as_str();
+        let file = format!("modules/reader/{host}/lib.rs");
+        fs::create_dir_all(dir.join(host)).unwrap();
+        fs::write(
+            dir.join("module.contract"),
+            "module:\n  async read() -> string\n",
+        )
+        .unwrap();
+        fs::write(
+            app.join(&file),
+            "pub fn call() {\n    \"name\".missing_method();\n}\n",
+        )
+        .unwrap();
+        let schema = local::load(app, "local/reader", target).unwrap();
+        let mut stage = Stage::default();
+        stage.packages.push("provider0".into());
+        stage
+            .add(app, &schema, target, ("", String::new()))
+            .unwrap();
+        let copied = if target == Target::Windows {
+            r"src\provider1\implementation.rs"
+        } else {
+            "src/provider1/implementation.rs"
+        };
+        let stdout = serde_json::json!({"reason":"compiler-message", "message":{
+            "level":"error", "message":"no method named `missing_method` found",
+            "spans":[{"is_primary":true, "file_name":copied, "line_start":2, "column_start":12}]
+        }});
+        let stderr =
+            format!("error[E0599]: no method named `missing_method` found\n --> {copied}:2:12");
+        let error = stage.failure(&stdout.to_string(), &stderr);
+        let log = format!("out: {host} module compilation failed: {error}");
+        let d = crate::module_error(app, &log, ["exact", "build", host]).unwrap();
+        assert_eq!(d.id, "build.module-error");
+        assert_eq!(
+            exact_op::Verdict::of(std::slice::from_ref(&d), false).exit_code(),
+            1
+        );
+        let at = d.range.unwrap();
+        assert_eq!((at.file, at.line, at.column), (file, 2, 12));
+    }
+}

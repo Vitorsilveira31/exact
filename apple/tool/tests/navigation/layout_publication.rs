@@ -23,7 +23,7 @@ const SEEDS: [(&str, &str, &str, &str, &str, Option<&str>); 19] = [
     (
         "late_bar",
         "App.swift",
-        "super.safeAreaInsetsDidChange()\n        setNeedsLayout()",
+        "super.safeAreaInsetsDidChange()\n        followBar()",
         "super.safeAreaInsetsDidChange()",
         "stale overlap after dismissal",
         None,

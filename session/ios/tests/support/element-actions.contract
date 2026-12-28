@@ -1,0 +1,37 @@
+component App:
+  state count = 3
+  state far = 0
+  state log = ""
+  state draft = ""
+  state editing = false
+  action adjust(key: string):
+    count = count + 1
+  action reset:
+    count = 1
+    log = `${log}R`
+  action fail:
+    far = 1e308 * (count * 10)
+  action remove:
+    log = `${log}D`
+  action drop(item: string, before: string?, e: ReorderEvent):
+    log = `${log}${item}`
+  action edit:
+    editing = true
+  action leave:
+    editing = false
+  view:
+    column gap=8 padding=16:
+      input testId="field" aria-label="Draft" bind=draft focus=edit blur=leave
+      text `${count}:${log}:${editing ? "editing" : "idle"}` testId="status"
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Quantity" aria-valuenow=count aria-actions="reset broken" testId="qty":
+        text `${count}`
+      button "Zero" id="reset" aria-label="Reset quantity" press=reset disabled=(count == 1) opacity=0 width=1 height=1
+      button "Break" id="broken" press=fail
+      column role="link" aria-label="Order" testId="order" aria-actions="reset" height=16
+      text "Hidden" aria-hidden=true testId="hidden" aria-actions="reset"
+      row delete=remove height=40:
+        text "Card" testId="title" aria-actions="reset"
+      list id="moves" virtualized=true reorderdrop=drop estimated-item-height=32 width=180 height=64:
+        for item in ["a", "b"] key=item:
+          row height=32:
+            view reorderFor="moves" role="button" aria-label=`Move ${item}` testId=item touch-action="none" width=32 height=24

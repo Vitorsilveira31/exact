@@ -347,3 +347,75 @@ fn text_root_rolls_back_the_measurement_and_the_published_frame() {
         run(driver_block_without_inline)
     );
 }
+
+/// A flex container sizes a text by the text's width, whatever the text's own display is. Each
+/// step below edits the texts and resizes the container, whose first layouts and later ones take
+/// different paths in the solver.
+#[test]
+fn the_own_display_of_a_text_does_not_change_its_size_in_a_flex_container() {
+    use StylePropId as P;
+    use StyleValue as V;
+    const MAX_CONTENT: V = V::Keyword(1);
+    const FIT_CONTENT: V = V::Keyword(2);
+    let texts = ["Row", "A title long enough to wrap over three lines"];
+    let run = |display, direction, width, shrink: f32| {
+        let mut s = CoreSession::new(1);
+        s.set_layout_factory(Some(driver_flex_without_inline));
+        let container = |width: i32| {
+            site(&[
+                rule(P::DISPLAY, V::Display(Display::Flex)),
+                rule(P::FLEX_DIRECTION, V::FlexDirection(direction)),
+                rule(P::WIDTH, V::Length(width * 64)),
+            ])
+        };
+        let ids = s
+            .turn(|t| {
+                let bounds = Constraints::new(400 * 64, 640 * 64);
+                let root =
+                    t.layout_node("", None, LayoutKind::Container, bounds, container(200))?;
+                let mut text = |text| {
+                    let style = site(&[
+                        rule(P::DISPLAY, V::Display(display)),
+                        rule(P::WIDTH, width),
+                        rule(P::SHRINK, V::Factor(shrink.to_bits())),
+                    ]);
+                    t.layout_node(
+                        text,
+                        Some(root),
+                        LayoutKind::Text,
+                        Constraints::default(),
+                        style,
+                    )
+                };
+                Ok([root, text(texts[0])?, text(texts[1])?])
+            })
+            .unwrap();
+        let mut seen = Vec::new();
+        for (first, width) in [(0, 200), (1, 200), (1, 100), (0, 100), (1, 900), (1, 200)] {
+            s.turn(|t| {
+                t.set_text(ids[1], texts[first])?;
+                t.set_layout_style(ids[0], container(width))
+            })
+            .unwrap();
+            let size = |id| s.layout_output(id).unwrap().rect;
+            seen.push(ids.map(|id| [size(id).width, size(id).height].map(|v| v / 64)));
+        }
+        seen
+    };
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for width in [MAX_CONTENT, FIT_CONTENT] {
+            for shrink in [0., 1.] {
+                let block = run(Display::Block, direction, width, shrink);
+                let [_, _, long] = block[0];
+                let line =
+                    width == MAX_CONTENT && (direction == FlexDirection::Column || shrink == 0.);
+                assert_eq!(long == [352, 16], line, "{block:?}");
+                assert_eq!(
+                    run(Display::Flex, direction, width, shrink),
+                    block,
+                    "{direction:?} {width:?} {shrink}"
+                );
+            }
+        }
+    }
+}

@@ -42,8 +42,9 @@
 - **`host.ios.appClip`** `{}`: an App Clip too (`id` `<app id>.Clip` by default; each
   `applinks:` domain is its `appclips:` one).
 - **Apple metadata:** packages add the usage text you write in `apple.permissions`.
-  `exact build ios` refuses the `infoPlist` and `entitlements` dictionaries under
-  `host.ios`, and `host.macos.infoPlist` has no effect. See
+  `host.ios.infoPlist` and `host.macos.infoPlist` add
+  [other keys that a native SDK asks for](../../../../docs/site/pages/platforms/ios.md#set-a-key-that-an-sdk-asks-for).
+  `exact build ios` refuses a `host.ios.entitlements` dictionary. See
   [privacy manifest and permission text](../../../../docs/site/pages/platforms/ios.md#privacy-manifest-and-permission-text).
 - **Binary inputs** (`app.json`, assets, native slices, grants, `appId`, canvas surfaces,
   fonts, strings) require rebuilding the target (`exact build ios`, `exact build macos`,

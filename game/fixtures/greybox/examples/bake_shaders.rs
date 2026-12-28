@@ -1,19 +1,16 @@
 //! Shader bake and verification entry point for the Grey Box world table.
 #![forbid(unsafe_code)]
 
+/// Everything a bake captures from Grey Box, for any target.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
-fn main() -> Result<(), String> {
-    use exact_game_bake::{
-        bake_spec, verify_bundle, write_bundle, write_meta, BakeSpec, RendererKind, TargetKind,
-    };
+pub fn spec() -> exact_game_bake::BakeSpec {
     use exact_game_greybox::{host, hosted_with_bundle_for, Args};
-    use exact_game_hosted::exact_game_host::ViewFacts;
-    let spec = BakeSpec {
+    exact_game_bake::BakeSpec {
         name: "greybox",
-        renderer: RendererKind::ForPost,
+        renderer: exact_game_bake::RendererKind::ForPost,
         producers: host::producers,
         make_world: |caps, eager| hosted_with_bundle_for(Args::default(), None, caps, eager),
-        view: ViewFacts {
+        view: exact_game_hosted::exact_game_host::ViewFacts {
             points: [272.0; 2],
             scale: 1.0,
             safe: [0.0; 4],
@@ -23,7 +20,13 @@ fn main() -> Result<(), String> {
         probes: &[],
         compute_shaders: None,
         render_shaders: None,
-    };
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn main() -> Result<(), String> {
+    use exact_game_bake::{bake_spec, verify_bundle, write_bundle, write_meta, TargetKind};
+    let spec = spec();
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [mode, target, file] if mode == "--verify" => {

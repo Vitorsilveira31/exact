@@ -1,6 +1,8 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.text.Layout
+import android.text.Spannable
 import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -11,6 +13,25 @@ import java.nio.ByteOrder
 import java.util.TreeMap
 
 internal const val INLINE_PARAGRAPHS = true
+
+internal inline fun CharSequence.visitInlinePaints(start: Int, end: Int, visit: (TextPaint, Int, Int) -> Unit): Boolean {
+    if (this !is Spanned) return false
+    val runs = getSpans(start, end, InlineStyle::class.java)
+    for (run in runs) visit(run.style, maxOf(start, getSpanStart(run)), minOf(end, getSpanEnd(run)))
+    return runs.isNotEmpty()
+}
+
+internal fun CharSequence.hasInlineGap(): Boolean =
+    this is Spanned && getSpans(0, length, InlineStyle::class.java).any { it.style.hasLineGap }
+
+internal fun CharSequence.inlinePaintAt(at: Int): TextPaint? =
+    (this as? Spanned)?.getSpans(at, at + 1, InlineStyle::class.java)?.firstOrNull()?.style
+
+internal fun CharSequence.nextInlineChange(at: Int): Int =
+    (this as? Spanned)?.nextSpanTransition(at, length, InlineStyle::class.java) ?: length
+
+/** The room of a run's language tag, which zeros fill (`exact_schema::Language`). */
+private const val LANGUAGE_BYTES = 11
 
 internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shaper: Any?) :
     TextMeasurer(density, fonts, shaper) {
@@ -32,24 +53,20 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             measure(text, fontSize, fontWeight, fontFamily, italic, lineHeight, spacingDp, tabularNums, maxWidth, maxLines, out)
             return
         }
+        if (TEXT_LANGUAGE && runs.size == LANGUAGE_BYTES) {
+            inLanguage(ByteBuffer.wrap(runs).language()).measure(
+                text, fontSize, fontWeight, fontFamily, italic, lineHeight, spacingDp, tabularNums, maxWidth, maxLines, out,
+            )
+            return
+        }
         val paint = paintFor(fontSize, fontWeight, fontFamily, italic, tabularNums, spacingDp)
-        val styled = styledText(text, runs)
+        val styled = styledText(text, runs, if (isMinContent(maxWidth)) Float.POSITIVE_INFINITY else maxWidth)
         val width = offerPx(maxWidth, styled, paint)
-        val linePaint = if (FONT_LINES && lineHeight == 0f) linePaint(styled, paint) else null
-        val pitch = linePaint?.normalLine(density) ?: lineHeight
-        measureLines(styled, paint, width, pitch, maxLines, out, linePaint ?: paint, isMinContent(maxWidth))
+        measureLines(styled, paint, width, lineOf(lineHeight), maxLines, out, isMinContent(maxWidth), lineRoom(lineHeight))
     }
 
-    // Runs that agree on a normal line share it.
-    override fun linePaint(text: CharSequence, paint: LabelPaint): LabelPaint? {
-        if (text !is Spanned) return paint
-        val runs = text.getSpans(0, text.length, InlineStyle::class.java)
-        val first = runs.firstOrNull()?.style ?: return paint
-        return first.takeIf { runs.all { it.style.normalLine(density) == first.normalLine(density) } }
-    }
-
-    private fun styledText(text: String, runs: ByteArray): SpannableString {
-        val result = SpannableString(text)
+    private fun styledText(text: String, runs: ByteArray, maxWidth: Float): Spannable {
+        val result = if (INLINE_ATOMS) SpannableStringBuilder() else SpannableString(text)
         val buf = ByteBuffer.wrap(runs).order(ByteOrder.LITTLE_ENDIAN)
         var start = 0
         while (buf.hasRemaining()) {
@@ -59,26 +76,60 @@ internal class PlanTextMeasurer(density: Float, fonts: ExactFontRegistry?, shape
             val family = buf.short.toInt() and 0xFFFF
             val italic = buf.get().toInt() != 0
             val tabular = buf.get().toInt() != 0
-            val paint = paintFor(size, weight, family, italic, tabular, buf.float)
-            if (end > start) result.setSpan(InlineStyle(paint), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val spacing = buf.float
+            val measurer = if (TEXT_LANGUAGE) inLanguage(buf.language()) else this
+            val paint = measurer.paintFor(size, weight, family, italic, tabular, spacing)
+            if (INLINE_ATOMS) {
+                (result as SpannableStringBuilder).appendMeasured(text.substring(start, end), paint, offerPx(maxWidth, "", paint), density)
+            } else if (end > start) result.setSpan(InlineStyle(paint), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             start = end
         }
         return result
     }
+
+    private fun ByteBuffer.language(): String {
+        val bytes = ByteArray(LANGUAGE_BYTES).also { get(it) }
+        return String(bytes, Charsets.US_ASCII).trimEnd('\u0000')
+    }
 }
 
 internal class InlineStyle(val style: LabelPaint, private val background: Int = 0) : MetricAffectingSpan() {
+    private var showsLetters = true
+    private var showsBackground = true
+
+    companion object {
+        /** Draw the backgrounds of the runs, then what [between] draws, then their letters. */
+        fun drawApart(layout: Layout, canvas: Canvas, letters: (() -> Unit)? = null, between: () -> Unit) {
+            val text = layout.text as Spanned
+            val runs = text.getSpans(0, text.length, InlineStyle::class.java)
+            fun show(backgrounds: Boolean, letters: Boolean) {
+                for (run in runs) {
+                    run.showsBackground = backgrounds
+                    run.showsLetters = letters
+                }
+                if (INLINE_ATOMS) text.showPills(backgrounds, letters)
+            }
+            show(backgrounds = true, letters = false)
+            layout.draw(canvas)
+            between()
+            show(backgrounds = false, letters = true)
+            if (letters == null) layout.draw(canvas) else letters()
+            show(backgrounds = true, letters = true)
+        }
+    }
+
     override fun updateMeasureState(paint: TextPaint) {
         paint.textSize = style.textSize
         paint.letterSpacing = style.letterSpacing
         paint.typeface = style.typeface
         paint.fontFeatureSettings = style.fontFeatureSettings
+        if (TEXT_LANGUAGE) paint.textLocales = style.textLocales
     }
 
     override fun updateDrawState(paint: TextPaint) {
         updateMeasureState(paint)
-        paint.color = style.color
-        paint.bgColor = background
+        paint.color = if (showsLetters) style.color else 0
+        paint.bgColor = if (showsBackground) background else 0
         if (TEXT_DECORATION) {
             paint.isUnderlineText = style.isUnderlineText
             paint.isStrikeThruText = style.isStrikeThruText
@@ -104,43 +155,71 @@ internal fun SceneState.textRuns(
     }
 }
 
-internal fun SceneState.paragraphText(node: SceneNode): String =
+internal fun SceneState.paragraphText(node: SceneNode, accessible: Boolean): String =
     if (node.children.isEmpty()) node.text
-    else buildString { textRuns(node, accessible = true) { run, _ -> append(run.text) } }
+    else buildString { textRuns(node, accessible) { run, _ -> append(run.text) } }
 
 internal fun SceneNode.paragraphInk(inherited: Int): Int = if (hasTextColor) textColor else inherited
 
 private fun SceneState.paintsRuns(node: SceneNode): Boolean {
     for (id in node.children) {
         val run = nodes[id] ?: continue
-        if (run.bgColor ushr 24 != 0 || paintsRuns(run)) return true
+        if (run.bgColor ushr 24 != 0 || INLINE_ATOMS && run.hasPills || paintsRuns(run)) return true
     }
     return false
 }
 
-/**
- * Each run's background under the UTF-8 offset where the run ends in the glyphs' source, or null
- * when none is painted.
- */
-internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>? {
-    if (!paintsRuns(paragraph)) return null
+/** One colour of each run, under the UTF-8 offset where the run ends in the glyphs' source. */
+private fun SceneState.runColors(paragraph: SceneNode, color: (SceneNode, Int) -> Int): TreeMap<Int, Int> {
     val ends = TreeMap<Int, Int>()
     var end = 0
     textRuns(paragraph, accessible = false) { run, background ->
         end += run.text.encodeToByteArray().size
-        ends[end] = background
+        ends[end] = color(run, background)
     }
     return ends
 }
 
-internal fun CanvasPrimitives.drawParagraph(canvas: Canvas?, scene: SceneState, node: SceneNode, width: Float, ink: Int) {
+/** The backgrounds of the runs, or null when none is painted. */
+internal fun SceneState.runBackgrounds(paragraph: SceneNode): TreeMap<Int, Int>? =
+    if (paintsRuns(paragraph)) runColors(paragraph) { _, background -> background } else null
+
+/** The text colours of the runs, or null when all have the paragraph's [ink]. */
+internal fun SceneState.runInks(paragraph: SceneNode, ink: Int): TreeMap<Int, Int>? {
+    if (paragraph.children.isEmpty()) return null
+    var differs = false
+    textRuns(paragraph, accessible = false) { run, _ -> if (run.paragraphInk(ink) != ink) differs = true }
+    return if (differs) runColors(paragraph) { run, _ -> run.paragraphInk(ink) } else null
+}
+
+/** Draw a paragraph with the selection of [view], or only lay it out without a [canvas]. */
+internal fun CanvasPrimitives.drawParagraph(
+    canvas: Canvas?, scene: SceneState, node: SceneNode, width: Float, ink: Int, view: ExactCanvasView? = null,
+) {
     val color = node.paragraphInk(ink)
-    obtainLayout(node, width, color) {
+    val layout = obtainLayout(node, width, color) {
         val text = SpannableStringBuilder()
         scene.textRuns(node, accessible = false) { run, background ->
-            val paint = measurer.drawPaintFor(run, run.paragraphInk(color))
-            text.append(node.layoutText(run.text), InlineStyle(paint, background), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            val letters = run.paragraphInk(color)
+            val start = text.length
+            if (!INLINE_ATOMS || !appendAtoms(text, node, run, letters, background, width)) {
+                val paint = measurer.drawPaintFor(run, letters)
+                text.append(node.layoutText(run.text), InlineStyle(paint, background), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            if (LINE_INKS) text.inkLines(run, start, background)
         }
         text
-    }.draw(canvas ?: return)
+    }
+    if (canvas == null) return
+    if (INLINE_ATOMS) view?.readyPills(layout)
+    if (TEXT_SELECTION && view != null) {
+        // The platform draws the background of a run together with its letters, above any highlight.
+        if (scene.highlights(view, node) && scene.paintsRuns(node)) {
+            return InlineStyle.drawApart(layout, canvas, letters = { layout.drawInked(canvas) }) {
+                scene.drawHighlight(view, canvas, node, shaped = false)
+            }
+        }
+        scene.drawHighlight(view, canvas, node, shaped = false)
+    }
+    layout.drawInked(canvas)
 }

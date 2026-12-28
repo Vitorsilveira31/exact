@@ -3,8 +3,10 @@ use crate::carried::owned_text;
 use exact_core_plan::ColumnLink;
 use exact_scene::{FieldDecorations, FieldSpan};
 use exact_schema::decorations::{Decorations, Range, Span};
+use std::collections::BTreeMap;
 
 pub(crate) fn publish(
+    plan: &exact_plan::Plan,
     sides: &mut Sides,
     node: u32,
     props: &Properties,
@@ -32,9 +34,11 @@ pub(crate) fn publish(
         None => record.resolve(""),
     };
     let mut wire = Vec::new();
+    let mut paints = BTreeMap::new();
     for span in resolved.spans {
-        let Some([flags, light, dark, background, night]) =
-            (columns.decoration)(&table, &span.name)
+        let Some([flags, light, dark, background, night]) = *paints
+            .entry(span.name)
+            .or_insert_with_key(|name| (columns.decoration)(plan, &table, name))
         else {
             continue;
         };

@@ -1,0 +1,14 @@
+component App:
+  state heading = "Suggested"
+  state offline = true
+  action rename:
+    heading = "For you"
+    offline = false
+  view:
+    column:
+      select aria-label="Note type":
+        optgroup label=heading disabled=offline:
+          option "Listening" value="listening"
+        optgroup label="Installed":
+          option "Basic" value="basic"
+      button "Rename" press=rename testId="rename"

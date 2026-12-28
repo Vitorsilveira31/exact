@@ -16,6 +16,7 @@ fn session(verb: &'static str, hosts: &'static [&'static str]) -> OpSpec {
     let target = TargetSpec {
         name: "test-id",
         required: true,
+        many: false,
         help: "h",
     };
     OpSpec {
@@ -257,6 +258,13 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
                         scroll,
                     })
                 }
+                Record::Action { test_id, name } if self.live => {
+                    assert_eq!((test_id.as_str(), name.as_str()), ("qty", "Reset"));
+                    Answered::Input {
+                        verdict: Verdict::Accepted,
+                        through: Through::Platform,
+                    }
+                }
                 Record::Press(_) if self.live => Answered::Input {
                     verdict: Verdict::Accepted,
                     through: Through::Platform,
@@ -385,6 +393,8 @@ fn live_ios_open_keeps_input_and_reads_out_of_replay() {
     assert_eq!(dragged.result["through"], "platform", "{dragged:?}");
     assert_eq!(dragged.result["position"]["offset"], 123.);
     assert_eq!(dragged.result["checkpoint"], "live");
+    let action = run("press ios qty --action Reset");
+    assert_eq!(action.result["through"], "platform", "{action:?}");
     let press = run("press ios start");
     assert_eq!(press.result["through"], "platform", "{press:?}");
     assert_eq!(press.result["checkpoint"], "live");

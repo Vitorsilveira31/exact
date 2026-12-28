@@ -12,6 +12,7 @@
 
 use crate::tags::{self, Tag};
 use crate::{err, LowerError, Lowerer};
+use contract_syntax::scope::{is_view_address, VIEW_ADDRESS};
 use contract_syntax::{Attr, File, Node, Span};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::{NodeType, PropId, StyleId};
@@ -102,22 +103,26 @@ pub(crate) fn split_declared(
     let cx = &lower.cx;
     let view = cx.declared_views.get(tag)?;
     // A literal id in the expanded view can still be a prop in a retained body.
+    let addressed = |a: &Attr| a.name == VIEW_ADDRESS;
+    let own = attrs.iter().any(addressed);
     let mount = attrs.iter().find(|a| {
-        a.name == "id"
+        !own && a.name == "id"
             && view.extension.starts_with("local/")
             && (lower.components.active_def.is_some()
                 || matches!(a.value, contract_syntax::Expr::Str(..)))
     });
-    if mount.is_none() && !attrs.iter().any(|a| declared(cx, tag, a)) {
+    if mount.is_none() && !own && !attrs.iter().any(|a| declared(cx, tag, a)) {
         return None;
     }
-    let (mut props, rest): (Vec<_>, Vec<_>) =
-        attrs.iter().cloned().partition(|a| declared(cx, tag, a));
+    let (mut props, rest): (Vec<_>, Vec<_>) = attrs
+        .iter()
+        .cloned()
+        .partition(|a| addressed(a) || declared(cx, tag, a));
     // Keep the box id and send the same value through the native prop
     // channel so hosts can resolve committed view commands.
     if let Some(id) = mount {
         props.push(Attr {
-            name: "@exact:id".into(),
+            name: VIEW_ADDRESS.into(),
             ..id.clone()
         });
     }
@@ -143,7 +148,13 @@ pub(crate) fn refused(cx: &crate::cx::LowerCx, tag: &str, a: &Attr) -> Option<Lo
     let what = match tags::attr(&a.name)? {
         tags::AttrTarget::Styles(rows) => {
             let text = |r: &StyleId| {
-                r.affects_text() || matches!(r, StyleId::TextColor | StyleId::TextDecorationLine)
+                r.affects_text()
+                    || matches!(
+                        r,
+                        StyleId::TextColor
+                            | StyleId::TextDecorationLine
+                            | StyleId::TextDecorationColor
+                    )
             };
             let control = |r: &StyleId| {
                 matches!(
@@ -214,7 +225,7 @@ const MODULE_EVENTS: [&str; 9] = [
 /// The form-control props (LLP 1069.001, LLP 1069.002) a module's box has
 /// no use for. `checked` is refused on every tag but `input` before this
 /// runs (`controls::control`); it is listed so the set reads whole.
-const CONTROL_PROPS: [&str; 23] = [
+const CONTROL_PROPS: [&str; 33] = [
     "value",
     "placeholder",
     "autofocus",
@@ -222,18 +233,28 @@ const CONTROL_PROPS: [&str; 23] = [
     "min",
     "max",
     "step",
+    "-exact-neutral-value",
+    "-exact-enabled-min",
+    "-exact-enabled-max",
+    "list",
+    "-exact-list-only",
     "accept",
     "multiple",
+    "webkitdirectory",
     "readonly",
     "inputmode",
+    "-exact-keyboard-accessory",
     "enterkeyhint",
     "autocomplete",
     "autocapitalize",
     "autocorrect",
     "spellcheck",
+    "writingsuggestions",
     "-exact-smart-quotes",
     "-exact-smart-dashes",
     "-exact-text-replacement",
+    "-exact-smart-insert-delete",
+    "-exact-text-axis",
     "markup",
     "emojiPicker",
     "checked",
@@ -312,17 +333,18 @@ impl Lowerer<'_> {
             match view.events.get(&a.name) {
                 Some(args) => handlers.push(self.view_event(tag, args, local, a, scope, locals)?),
                 None if is_package_view
-                    && a.name != "@exact:id"
+                    && a.name != VIEW_ADDRESS
                     && !view.props.contains_key(&a.name) =>
                 {
-                    return err(
-                        "lower-native-attr",
-                        format!(
-                            "`{}` on `{tag}` is not declared by its package as a prop or event",
-                            a.name
-                        ),
-                        a.span,
+                    let mut message = format!(
+                        "`{}` on `{tag}` is not declared by its package as a prop or event",
+                        a.name
                     );
+                    let mut matches = view.props.keys().filter(|name| name.starts_with(&a.name));
+                    if let (Some(prop), None) = (matches.next(), matches.next()) {
+                        message.push_str(&format!(". Did you mean `{prop}`?"));
+                    }
+                    return err("lower-native-attr", message, a.span);
                 }
                 None => {
                     keyed.insert(a.name.as_str(), a);
@@ -457,8 +479,17 @@ pub fn names_tokens_outside_views(file: &File, root: &contract_types::ComponentT
         || !module_tags(file).is_empty()
 }
 
+/// Whether a send goes to a mounted view. A module operation has no dot in its name.
+pub(crate) fn is_command(plan: &exact_plan::Plan, name: &str) -> bool {
+    name.starts_with("@local/")
+        && plan
+            .module_named(name)
+            .is_some_and(|m| plan.str(m.declared).contains('.'))
+}
+
 /// A view command names a single placement by literal id. The host
-/// captures its current incarnation when the action commits.
+/// captures its current incarnation when the action commits. A command whose
+/// own component places the view already has an address for each instance.
 pub(crate) fn check_command(
     plan: &exact_plan::Plan,
     view: &[Node],
@@ -484,14 +515,17 @@ pub(crate) fn check_command(
             let Expr::NamedArg(key, value, _) = arg else {
                 return None;
             };
-            match value.as_ref() {
-                Expr::Str(id, _) if key == "target" && !id.is_empty() => Some(id.as_str()),
-                _ => None,
-            }
+            (key == "target").then_some(value.as_ref())
         }),
         _ => None,
     };
-    let Some(id) = target else {
+    if target.is_some_and(is_view_address) {
+        return Ok(());
+    }
+    let Some(id) = target.and_then(|t| match t {
+        Expr::Str(id, _) if !id.is_empty() => Some(id),
+        _ => None,
+    }) else {
         return err(
             "contract-view-command",
             "Give the view command a literal target id",
@@ -509,11 +543,12 @@ pub(crate) fn check_command(
                 if attrs
                     .iter()
                     .any(|a| a.name == "id" && matches!(&a.value, Expr::Str(s, _) if s == id))
+                    && !attrs.iter().any(|a| a.name == VIEW_ADDRESS)
                 {
                     if found || placed != tag || repeated {
                         return err(
                             "contract-view-command",
-                            format!("`{id}` must identify exactly one `{tag}`"),
+                            format!("`{id}` must identify exactly one `{tag}`. Declare the action in the component that has the view, and place the view there once, outside any `for`"),
                             span,
                         );
                     }
@@ -539,146 +574,5 @@ pub(crate) fn check_command(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::is_module_tag;
-
-    /// SVG elements' own props (LLP 1055.000's filter primitives among them)
-    /// stay a module's props; rows still bind first.
-    #[test]
-    fn svg_element_props_stay_a_modules_on_its_tag() {
-        let attr = |name: &str| contract_syntax::Attr {
-            name: name.into(),
-            value: contract_syntax::Expr::Ident("v".into(), Default::default()),
-            span: Default::default(),
-            written: true,
-        };
-        for name in [
-            "mode", "seed", "values", "in", "viewBox", "offset", "orient",
-        ] {
-            assert!(super::leftover("exact-fixture", &attr(name)), "{name}");
-        }
-        for name in ["width", "fill", "x", "filter"] {
-            assert!(!super::leftover("exact-fixture", &attr(name)), "{name}");
-        }
-    }
-
-    /// A row the leaf box never uses is refused on a module tag, by name;
-    /// the box's own rows, the events and the module's props are not.
-    #[test]
-    fn a_text_or_control_row_on_a_module_tag_is_refused_by_name() {
-        let cx = crate::cx::LowerCx::default();
-        let attr = |name: &str| contract_syntax::Attr {
-            name: name.into(),
-            value: contract_syntax::Expr::Ident("v".into(), Default::default()),
-            span: Default::default(),
-            written: true,
-        };
-        for name in [
-            "appearance",
-            "accent-color",
-            "caret-color",
-            "font-size",
-            "font-family",
-            "color",
-            "line-height",
-            "text-align",
-            "white-space",
-            "text-decoration-line",
-            "value",
-            "placeholder",
-            "autofocus",
-            "type",
-            "readonly",
-            "inputmode",
-            "spellcheck",
-            "markup",
-            "command",
-            "commandfor",
-            "href",
-            "src",
-            "popover",
-            "virtualized",
-            "playing",
-            "ended",
-            "timeupdate",
-            "scroll",
-        ] {
-            let e = super::refused(&cx, "ghostty-terminal", &attr(name))
-                .unwrap_or_else(|| panic!("{name} was not refused"));
-            assert_eq!(e.id, "lower-native-attr");
-            assert!(
-                e.message
-                    .starts_with(&format!("`{name}` on `ghostty-terminal` is ")),
-                "{}",
-                e.message
-            );
-        }
-        for name in [
-            "width",
-            "height",
-            "flex",
-            "min-height",
-            "padding",
-            "margin-top",
-            "background-color",
-            "opacity",
-            "border-radius",
-            "display",
-            "position",
-            "z-index",
-            "transition",
-            "testId",
-            "id",
-            "aria-label",
-            "role",
-            "inert",
-            "disabled",
-            "tabindex",
-            "aria-hidden",
-            "load",
-            "press",
-            "change",
-            "message",
-            "scheme",
-            "mode",
-            "seed",
-            "photo",
-            "class",
-            "fontSize",
-        ] {
-            assert!(
-                super::refused(&cx, "ghostty-terminal", &attr(name)).is_none(),
-                "{name}"
-            );
-        }
-        assert!(super::refused(&cx, "text", &attr("appearance")).is_none());
-        assert!(super::refused(&cx, "input", &attr("value")).is_none());
-    }
-
-    #[test]
-    fn the_admission_is_lowercase_pcen_without_the_reserved_names() {
-        for ok in [
-            "ghostty-terminal",
-            "photo-editor",
-            "exact-fixture",
-            "a-b-c",
-            "x1-y_2",
-        ] {
-            assert!(is_module_tag(ok), "{ok}");
-        }
-        for no in [
-            "text",
-            "Ghostty-Terminal",
-            "photo-Editor",
-            "-lead",
-            "trail-",
-            "a--b",
-            "1a-b",
-            "font-face",
-            "annotation-xml",
-            "a-b.c",
-        ] {
-            assert!(!is_module_tag(no), "{no}");
-        }
-    }
-}
+#[path = "native_tests.rs"]
+mod tests;

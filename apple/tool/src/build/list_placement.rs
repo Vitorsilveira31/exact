@@ -2,6 +2,8 @@
 //! linked only into a product with a windowed list (P9).
 use super::*;
 
+pub(super) const WINDOWED: &str = "@MainActor func placesListRows(_ view: SessionView, _ id: UInt32) -> Bool { view.session.map { exact_session_windowed_list($0, id) } ?? false }\n";
+
 /// Concrete overloads that outrank the no-op stubs in the applier and the reports.
 pub(super) const HOOKS: &str = "\
 @MainActor @inline(__always) func enableListPlacement(_ session: UnsafeMutableRawPointer) { let scale = UITraitCollection.current.displayScale; exact_session_place_lists(session, scale > 0 ? 1 / Double(scale) : 0) }
@@ -51,11 +53,12 @@ pub(super) fn emit(
     let prefix = inputs.prefix();
     let publisher = CapturedInputs::publisher(companion);
     *header += &format!(
-        "bool {publisher}placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);\nvoid {prefix}place_lists(void *, double);\nbool {prefix}list_coast(void *, uint32_t, double *, double *);\n"
+        "bool {publisher}placed(void *, uint64_t, uint32_t, const ExactSceneTarget *, uint32_t, uint32_t, uint32_t, double, double, bool);\nvoid {prefix}place_lists(void *, double);\nbool {prefix}windowed_list(void *, uint32_t);\nbool {prefix}list_coast(void *, uint32_t, double *, double *);\n"
     );
     *swift += &format!(
-        "let exact_session_placed = {publisher}placed\nlet exact_session_place_lists = {prefix}place_lists\nlet exact_session_list_coast = {prefix}list_coast\n"
+        "let exact_session_placed = {publisher}placed\nlet exact_session_place_lists = {prefix}place_lists\nlet exact_session_windowed_list = {prefix}windowed_list\nlet exact_session_list_coast = {prefix}list_coast\n"
     );
+    *swift += WINDOWED;
     *swift += HOOKS;
 }
 

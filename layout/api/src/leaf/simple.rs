@@ -11,8 +11,17 @@ pub fn is_simple_leaf(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
     }
 }
 
-/// Measure a horizontal leaf that [`is_simple_leaf`] accepts. One with a ratio needs a width of
-/// its own, and no limits to an automatic height.
+/// Whether the natural size and the ratio of an absolute image decide nothing, whatever its limits
+/// are. Percentages resolve against its containing block, whose size is known, and
+/// [`BoxStyle::is_simple_absolute_but_for_alignment`] leaves out other keywords and ratios.
+pub fn is_absolute_image_of_given_size(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    style.leaf_sizing.is_replaced()
+        && !style.size.iter().any(|v| v.is_auto_or_intrinsic())
+        && !source.text_can_overflow()
+}
+
+/// Measure a horizontal leaf that [`is_simple_leaf`] accepts, or an image of given width. A leaf
+/// with a ratio in its style needs a width of its own, and no limits to an automatic height.
 /// The returned size includes the edges. The baseline is relative to the content.
 pub fn measure_simple_leaf(
     tree: &dyn LayoutTree,
@@ -29,7 +38,11 @@ pub fn measure_simple_leaf(
     let LeafConstraints { min, max, known } =
         LeafConstraints::new(style, space, edges, tree.calc_table(), false, None).ok()?;
     let mut measure = |sizes| measure_leaf_cached(tree, node, src, space.env, sizes, memos);
-    let (_, natural_width, mut natural_height, mut baseline) = measure(known)?;
+    // Only the first question leaves a size of an image open.
+    let (_, natural_width, mut natural_height, mut baseline) = match measure(known) {
+        Some(answer) => answer,
+        None => measure_open_image(style, src, known)?,
+    };
     let width = natural_width.min(max[0]).max(min[0]);
     if width != natural_width {
         (_, _, natural_height, baseline) = measure([Some(width), known[1]])?;

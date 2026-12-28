@@ -1,0 +1,7 @@
+{
+  "app": { "id": "org.example.duo-panes", "name": "Duo Panes" },
+  "packages": ["local/uikit"],
+  "hatches": { "arranged-panes": ["ios"] },
+  "data": ["pane-layout"],
+  "host": { "ios": {} }
+}

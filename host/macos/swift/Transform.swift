@@ -9,8 +9,9 @@ extension ExactSceneTransform {
     CGFloat(axis_z < 0 ? -angle : angle).remainder(dividingBy: 360)
   }
 
-  func rotatedHalf(_ size: CGSize) -> CGPoint {
-    let half = CGPoint(x: size.width / 2, y: size.height / 2)
+  /// The way from the frame's origin to the centre of a box drawn at `factors`.
+  func centre(_ size: CGSize, at factors: CGPoint) -> CGPoint {
+    let half = CGPoint(x: size.width / 2 * factors.x, y: size.height / 2 * factors.y)
     guard angle != 0 else { return half }
     return half.applying(CGAffineTransform(rotationAngle: planarAngle * .pi / 180))
   }
@@ -18,34 +19,36 @@ extension ExactSceneTransform {
   // AppKit rotates about the frame origin. Keep the transformed centre on
   // the translated layout centre for placement, split columns and animation.
   func offset(_ size: CGSize) -> CGPoint {
-    let half = rotatedHalf(size)
+    let centre = centre(size, at: factors)
     return CGPoint(
-      x: CGFloat(tx) + size.width * (CGFloat(tx_pct) * 0.01 + 0.5) - CGFloat(scale) * half.x,
-      y: CGFloat(ty) + size.height * (CGFloat(ty_pct) * 0.01 + 0.5) - CGFloat(scale) * half.y)
+      x: CGFloat(tx) + size.width * (CGFloat(tx_pct) * 0.01 + 0.5) - centre.x,
+      y: CGFloat(ty) + size.height * (CGFloat(ty_pct) * 0.01 + 0.5) - centre.y)
   }
 }
 
 func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   let row: ExactSceneTransform? = snapshot.row(id, .transform)
-  return row?.scale == 0
+  return row.map { $0.scale == 0 || $0.scale_y == 0 } ?? false
 }
 
 @MainActor func placeMacView(
   _ view: NSView, _ layout: CGRect, _ id: UInt32, _ snapshot: Snapshot
 ) -> Bool {
+  let layout = runFrame(view, layout)
   var frame = layout
   var angle: CGFloat = 0
   if let row: ExactSceneTransform = snapshot.row(id, .transform) {
-    let scale = CGFloat(row.scale)
+    let scale = row.factors
     // Core folds the authored pivot into the centre-relative translation.
     // Visibility is settled before placement. A singular transform leaves stale input coordinates.
-    guard scale != 0 else { return false }
-    angle = row.planarAngle + (scale < 0 ? 180 : 0)
+    guard scale.x != 0, scale.y != 0 else { return false }
+    // Two negative factors are a half turn.
+    angle = row.planarAngle + (scale.x < 0 ? 180 : 0)
     let offset = row.offset(layout.size)
     frame.origin.x += offset.x
     frame.origin.y += offset.y
-    frame.size.width *= abs(scale)
-    frame.size.height *= abs(scale)
+    frame.size.width *= abs(scale.x)
+    frame.size.height *= abs(scale.y)
   }
   // AppKit converts drawing, input and accessibility through the same bounds.
   // Restore the logical size when a transform disappears or a row is recycled.
@@ -65,3 +68,6 @@ func macScaleCollapsed(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
   if resized { MacTransitions.recentreTurn(view) }
   return true
 }
+
+// A paragraph with a symbol inside it links the concrete overload.
+@inline(__always) private func runFrame<T: NSView>(_: T, _ box: CGRect) -> CGRect { box }

@@ -1,18 +1,7 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
-
-// The undeclared fixtures on main, by relative path and file contents.
-const original = {
-  'small-release': 'c98e52f9e2519647882a271d0d3abe4b6f19ea0d899f2a4a51359a968cb15464',
-  'small-dev': '3a5abaf5b2f3143ea851fbfb0571e3d4c89fe19c166cca0de5d80b470e3f3176',
-  'tx-release': 'd94f9347d3de91156c3f7b860370fdff36633e88cd802f24a17bf828a3175e2c',
-  'tx-dev': '0e46f101a81421f594db2bbb24e8e32034810e891f3feb33f11abda50053f413',
-  'routed-release': '677f8e8fe821ccd2e4e19df61a8e8e4d1ea74eab32e1f62061c237d4dd35b461',
-  'routed-dev': '0880b8f02d2d30f766e9771d1d750c9052b553ba704c9cbf541250e25a8226c8',
-};
 
 function files(out) {
   const paths = readdirSync(out, {recursive: true}).filter(p => statSync(join(out, p)).isFile());
@@ -23,15 +12,25 @@ function literal(field) {
   return '"' + field.split('').map(c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '"';
 }
 
+// A deferred script's filename is the hash of its contents, so its place in the list changes with the field.
+function byRole(site) {
+  const texts = new Map();
+  for (const [path, text] of site) {
+    const role = path.replace(/^regions\/[^/]+\.js$/, 'regions/script.js');
+    texts.set(role, (texts.get(role) ?? '') + text);
+  }
+  return [...texts];
+}
+
 function checkFields(site, baseline, field) {
   const count = (s, needle) => s.split(needle).length - 1;
-  const role = name => name.replace(/^regions\/[^/]+\.js$/, 'regions/script.js');
   assert.equal(site.length, baseline.length);
+  site = byRole(site);
+  baseline = byRole(baseline);
   let tables = 0;
   for (const [i, [path, text]] of site.entries()) {
     const [name, plain] = baseline[i];
-    // A deferred script's filename includes the hash of its contents.
-    assert.equal(role(path), role(name));
+    assert.equal(path, name);
     // HTML already contains closing script tags. Runtime hooks can also occur in their own right.
     const expected = count(text, 'const refusalFields=');
     const check = sample => {
@@ -47,6 +46,11 @@ function checkFields(site, baseline, field) {
   assert(tables > 0);
 }
 
+function refusal(field) {
+  if (!field.startsWith('/')) return {[field || 'reason']: 'x'};
+  return field.slice(1).split('/').reduceRight((value, key) => ({[key]: value}), 'x');
+}
+
 const {browser} = await suiteBrowser();
 async function observe(out, field) {
   const page = await browser.newPage();
@@ -58,7 +62,7 @@ async function observe(out, field) {
   });
   await page.route('https://delivery.example/**', route => {
     requests.push([route.request().method(), route.request().url()]);
-    return route.fulfill({status: 404, headers: {'Access-Control-Allow-Origin': '*'}, json: {[field || 'reason']: 'x'}});
+    return route.fulfill({status: 404, headers: {'Access-Control-Allow-Origin': '*'}, json: refusal(field)});
   });
   await page.goto('https://app.example/');
   await page.waitForFunction(() => document.querySelector('[data-testid=why]')?.innerText === 'x|x');
@@ -73,9 +77,8 @@ try {
     const site = files(out);
     if (!field) {
       baseline = site;
-      const hash = createHash('sha256');
-      for (const [name, text] of site) hash.update(name + '\0').update(text);
-      assert.equal(hash.digest('hex'), original[build], build);
+      // A page whose sources declare no field carries no code for one.
+      for (const [name, text] of site) assert(!text.includes('refusalFields'), `${build} ${name}`);
     } else {
       checkFields(site, baseline, field);
     }

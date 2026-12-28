@@ -48,7 +48,7 @@ pub(super) fn round_button_label(checked: &Checked<'_>) -> Vec<LowerError> {
                         out.push(LowerError {
                             id: "lower-round-button-label",
                             message: format!(
-                                "`RoundButton` is the Clock's circle for a word (Start, Stop, Lap): \"{}\" is {chars} characters and the 80-point circle holds about {HOLDS}, so it is cut short. A screen's main action of more words is a `button` with `buttonStyle=\"filled\"` (docs/recipes/content-design.md)",
+                                "`RoundButton` is the Clock's circle for a word (Start, Stop, Lap): \"{}\" is {chars} characters and the 80-point circle holds about {HOLDS}, so it is cut short. A screen's main action of more words is a `button` with `buttonStyle=\"filled\"` (`contract vocab content-design`)",
                                 label.trim()
                             ),
                             span: *span,

@@ -422,6 +422,9 @@ fn checked_subject_enforces_model_laws_on_schedules_with_sync_press() {
         fn live_clock(&mut self, now: Box<dyn FnMut() -> f64>) -> Verdict {
             self.0.live_clock(now)
         }
+        fn present_frames(&mut self, interval_ms: f64) -> Verdict {
+            self.0.present_frames(interval_ms)
+        }
         fn deadline(&self) -> Option<Deadline> {
             self.0.deadline()
         }

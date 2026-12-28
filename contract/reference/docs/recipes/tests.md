@@ -23,13 +23,14 @@ test "a repeat is refused and keeps its text; the list survives a relaunch":
 | --- | --- |
 | `expect refusal "saved"` | Checks that a send to the mutation `saved` failed since launch or the last check for that name. A successful retry leaves the failure available to this check. |
 | `tap "id"` (`… contextmenu`) | Presses (long-presses) it; `tap "Milk"`: by text or label. A refused or disabled tap fails unless `expect refusal` follows. |
+| `tap "id" action "name"` | Runs an action that the element offers to a screen reader (`aria-actions`) and keeps the focus. |
 | `type "id" "text"` | Sets a field or control. Use an enabled option's value for a `select` or a radio's own value. A checkbox or switch accepts `"true"`, `"on"` or `"1"` for on and `"false"`, `"off"` or `"0"` for off. A range clamps the number to its bounds and snaps to its step. For a date, use a value such as `"2026-10-10"`. Add `expect refusal` to require a refused or dropped edit. |
 | `type "id" key "Enter"` | Submits a single-line field. |
 | `expect text "id" == "…"` | The displayed text and field values under the target, in order. Only spaces written in the app appear between runs. |
 | `expect name "id" == "…"` | Checks the control's full accessible name in the hostless scene. Supply its test ID and a nonblank name. |
 | `expect tree has "id"` (`missing`) · `expect disabled "id"` (`enabled`) · `expect focused "id"` · `expect state draft == ""` | In the tree or not · its `disabled` · focused · a state, derive or resource. |
 | `clock data` · `clock settle` · `clock +5000` · `reload` | Lands replies · ends transitions · moves virtual time · reloads on the same storage and date: web at its URL, native at a path or scheme `--url`, else its cold launch location. |
-| `expect layout "row" top == layout "header" bottom + 8 within 0.5` | Compares two boxes from the same hostless scene in viewport points. Each measurement can name an edge, size, center or reported text baseline. A numeric right side also works. |
+| `expect layout "row" top == layout "header" bottom + 8 within 0.5` | Compares two boxes from the same hostless scene in viewport points. Each measurement can name an edge, size, center or reported text baseline. A numeric right side also works. The step is `unknown` when the test ignores a style that can move the box. |
 | `size 320x480`, `resize 500x600` | Set the opening viewport or change its size during the test. |
 | `back` | The platform's Back: cancels a dialog, else dismisses a sheet, else pops the route. |
 | `fail fetch "<prefix>"`, `pass fetch …` | A lost connection there, then none. |

@@ -1,0 +1,42 @@
+use { edit, Crop } from "local/cropper"
+routes nav:
+  home "/":
+    page "/page"
+    sheet "/sheet" modal
+component App:
+  mutation asked as shape Crop
+  derive answer = failed(asked) ? "Refused" : pending(asked) ? "Asking" : (asked?.token ?? "") == "" ? "Nothing" : "Answered"
+  action ask:
+    send asked = edit()
+  action both:
+    showModal("panel")
+    send asked = edit()
+  action pushed:
+    nav = push(nav, "/page")
+    send asked = edit()
+  action openSheet:
+    nav = push(nav, "/sheet")
+  action goBack:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="goBack" height="100%" background-color="white":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 padding=80 gap=20 background-color="white":
+          if e.name == "home":
+            button "Panel" press=both
+            button "Push" press=pushed
+            button "Sheet" press=openSheet
+            button "Menu" popovertarget="menu"
+          if e.name != "page":
+            button `Alert on ${e.name}` commandfor="retry" command="show-modal"
+          text answer
+      dialog id="panel" aria-label="Panel" width=300 height=300:
+        column padding=60 gap=20:
+          text answer
+          button "Close" commandfor="panel" command="close"
+      dialog id="retry" role="alertdialog" aria-label="Nothing was heard":
+        button "Again" press=ask commandfor="retry" command="close"
+        button "Cancel" commandfor="retry" command="close"
+      column id="menu" popover="auto" role="menu":
+        button "Camera" press=ask popovertarget="menu" popovertargetaction="hide"
+        button "Library" press=ask popovertarget="menu" popovertargetaction="hide"

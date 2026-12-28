@@ -152,6 +152,14 @@ pub fn denied(row: &str, value: &str) -> Option<String> {
                 false => unread(),
             }
         }
+        "scale" if v.contains(char::is_whitespace) => {
+            match exact_kernel_style::style::space::scale(v) {
+                Some([x, y]) => {
+                    (x <= 0.0 || y <= 0.0).then(|| format!("`{row}: {v}` makes it vanish"))
+                }
+                None => unread(),
+            }
+        }
         "opacity" | "scale" => match number(v) {
             Some(n) if n <= 0.0 => Some(format!("`{row}: {v}` makes it vanish")),
             Some(_) => None,

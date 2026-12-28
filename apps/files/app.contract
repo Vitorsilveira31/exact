@@ -445,6 +445,8 @@ component Files:
     else:
       openOrClear()
   action navigate(rowIndex: number, key: string, event: KeyboardEvent):
+    if rowIndex >= 0:
+      stopPropagation()
     if key == "f" && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey:
       focus("filter")
       preventDefault()
@@ -548,7 +550,7 @@ component Files:
           text (directoryNames.length == 0 ? "No names remain. Refresh the folder." : "No matching names. Try a shorter filter.") font-size=16 color="light-dark(#34515d, #c1d2dd)" style=[FolderColumn]
         else:
           for term in [nameFilter] key=term:
-            list id="names" virtualized=true flex=1 min-height=0 estimated-item-height=40 background-color="light-dark(#ffffff, #202b34)" testId="names" style=[FolderColumn]:
+            list id="names" virtualized=true flex=1 min-height=0 background-color="light-dark(#ffffff, #202b34)" testId="names" style=[FolderColumn]:
               for name, i in names key=i:
                 button appearance="none" text-align="start" press=locate(name) height=40 width="100%" aria-label=`Show ${name} on its page` testId=`pick-${i}` padding=0:
                   row width="100%" height=40 align-items="center" gap=12 box-sizing="border-box" padding-right=18 background-color=(i == nameCursor ? "light-dark(#d6f0ea, #18443f)" : "light-dark(#ffffff, #202b34)"):
@@ -627,7 +629,7 @@ component Files:
             text (inText ? listing.total == 0 ? "No .md or .txt names in this folder." : hits > 0 ? "No results match the name filter." : listing.more ? "No hits on this page. Try Next." : "No hits on this page." : listing.total == 0 ? (listing.term == "" ? "This folder is empty." : "No names match this search. Change the filter or end the search.") : "No matches on this page. Change the filter or search the folder.") font-size=16 color="light-dark(#526374, #c1d2dd)" flex=1 testId="empty-filter" style=[FolderColumn]
           if !showing && !readingText && entries.length > 0:
             for term in [needle] key=`${pageOrder}-${term}`:
-              list id="entries" virtualized=true flex=1 min-height=0 estimated-item-height=42 background-color="light-dark(#ffffff, #202b34)" testId="entries" style=[FolderColumn]:
+              list id="entries" virtualized=true flex=1 min-height=0 background-color="light-dark(#ffffff, #202b34)" testId="entries" style=[FolderColumn]:
                 for item, i in entries key=item.id:
                   button id=item.id appearance="none" text-align="start" keydown=navigate(i) press=choose(item, i) contextmenu=select(item) contextPopover="file-actions" padding=0 height=42 width="100%" aria-pressed=(marked.includes(item.id) ? "true" : "false") aria-label=(inText ? `${item.name}, line ${item.line}, ${item.excerpt}` : newest && item.file ? `${entryLabel(item)}, modified ${modifiedAt(item.modified)}` : entryLabel(item)) testId=`open-${item.index}`:
                     row width="100%" height=42 align-items="center" gap=12 box-sizing="border-box" padding-left=16 padding-right=18 background-color=(picked == item.id ? "light-dark(#daeee9, #194b45)" : multiple && marked.includes(item.id) ? "light-dark(#e6f4f1, #223f40)" : "light-dark(#ffffff, #202b34)"):
@@ -703,7 +705,7 @@ component Files:
                           button "Previous" press=showMatch(matchIndex == 0 ? matches.length - 1 : matchIndex - 1) testId="previous-line" aria-keyshortcuts="Shift+F3" aria-label="Previous matching line, Shift+F3" width=86 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                           button "Next  F3" press=showMatch(matchIndex + 1 < matches.length ? matchIndex + 1 : 0) testId="next-line" aria-keyshortcuts="F3" aria-label="Next matching line, F3" width=86 height=28 appearance="none" display="flex" justify-content="center" align-items="center" border-radius=5 font-size=14 font-weight=600 color="light-dark(#1a594f, #97e4d9)" background-color="light-dark(#e0eeec, #194b45)"
                     if inText && matches.length > 0:
-                      list id="reader" testId="reader" tabindex=(readingText ? 0 : -1) aria-label=`${selected.name}, matching line ${positionText}` virtualized=true listStyle="none" estimated-item-height=26 flex=1 min-height=0 width="100%":
+                      list id="reader" testId="reader" tabindex=(readingText ? 0 : -1) aria-label=`${selected.name}, matching line ${positionText}` virtualized=true listStyle="none" flex=1 min-height=0 width="100%":
                         for line, n in lines key=n:
                           row width="100%" min-height=26 padding-top=2 padding-left=10 padding-right=10 gap=10 box-sizing="border-box" align-items="start" background-color=(target == n ? "light-dark(#d6eee9, #234f48)" : "light-dark(#ffffff, #202b34)"):
                             text `${n + 1}` width=46 font-size=14 color="light-dark(#47635f, #b9d5cf)"

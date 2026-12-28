@@ -20,6 +20,7 @@ final class AppRouteSheets {
   func changedChrome() { chromeChanged = true }
 
   var transitioning: Bool { applying || ending != nil || pending != nil }
+  func hearsKeys(_ window: NSWindow) -> Bool { window === front && !transitioning }
 
   // AppKit can finish presentation before the page receives its first local allocation.
   @MainActor var probePending: Bool {
@@ -124,7 +125,7 @@ final class AppRouteSheets {
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: style, backing: .buffered, defer: true)
           let previous = host.pointerRoot
-          host.shortcutInput.cancel()
+          host.cancelQueuedKeys()
           windows.append(sheet)
           sheet.sizing = height
           sheet.widthRequest = width
@@ -142,15 +143,64 @@ final class AppRouteSheets {
     }
   }
 
+  // AppKit keeps the closing sheet in the input path until its completion runs.
+  @MainActor func holdFocus(_ host: SessionView, _ id: UInt32, selectAll: Bool) -> Bool {
+    guard let ending, let presenter = ending.presenter, host.views[id]?.window === presenter,
+      let node = host.snapshot?.node(id)
+    else { return false }
+    if selectAll {
+      // selectText supersedes earlier ranges in the same dismissal.
+      for apply in ending.selections { apply(host, nil) }
+      ending.selections.removeAll()
+    }
+    ending.request = (id, node.generation, selectAll)
+    ending.responder = presenter.firstResponder
+    return true
+  }
+
+  @MainActor func holdSelection(
+    _ host: SessionView, _ id: UInt32, _ apply: @escaping (SessionView, Bool) -> Void
+  ) -> Bool {
+    // The matching focus command can follow the range.
+    guard let ending, let presenter = ending.presenter, host.views[id]?.window === presenter
+    else { return false }
+    ending.selections.append { host, focused in apply(host, focused == id) }
+    return true
+  }
+
   @MainActor func ended(_ sheet: MacRouteSheet, _ host: SessionView) {
     guard ending === sheet, windows.last === sheet, !host.retired else { return }
     let previous = host.pointerRoot
     windows.removeLast()
     host.movePointerTracking(from: previous)
     ending = nil
+    var focused: UInt32?
+    defer { for apply in sheet.selections { apply(host, focused) } }
+    let presenter = sheet.presenter
+    let current = presenter?.firstResponder
+    let moved =
+      sheet.request != nil
+      ? current !== sheet.responder
+      : current !== sheet.previous && current !== presenter && current !== host
     settle(host)
-    if !transitioning, let presenter = sheet.presenter, macInputWindow(host) === presenter,
-      let previous = sheet.previous, previous.window === presenter,
+    guard !transitioning, let presenter, macInputWindow(host) === presenter, !moved else { return }
+    if let request = sheet.request,
+      host.snapshot?.node(request.id)?.generation == request.generation,
+      host.views[request.id]?.window === presenter
+    {
+      let accepted: Bool
+      if request.selectAll {
+        selectMacFieldText(host, request.id)
+        accepted = host.activeFocusedMacNodeId() == request.id
+      } else {
+        accepted = host.focusMacNodeById(request.id, notifyEngine: true)
+      }
+      if accepted {
+        focused = request.id
+        return
+      }
+    }
+    if let previous = sheet.previous, previous.window === presenter,
       !previous.isHiddenOrHasHiddenAncestor, presenter.firstResponder !== previous
     {
       presenter.makeFirstResponder(previous)
@@ -161,6 +211,7 @@ final class AppRouteSheets {
     pending = nil
     inspector.retire()
     let closing = ending
+    closing?.selections.removeAll()
     ending = nil
     while let sheet = windows.popLast() {
       if sheet !== closing { sheet.end(live: false) }
@@ -181,6 +232,9 @@ final class MacRouteSheet: NSWindow {
   fileprivate var measuring = false
   private(set) weak var presenter: NSWindow?
   fileprivate(set) weak var previous: NSView?
+  fileprivate weak var responder: NSResponder?
+  fileprivate var request: (id: UInt32, generation: UInt32, selectAll: Bool)?
+  fileprivate var selections: [(SessionView, UInt32?) -> Void] = []
   var route: UInt32? { pages.last?.node }
   private(set) var pushed = false
 
@@ -266,7 +320,7 @@ final class MacRouteSheet: NSWindow {
   }
 
   func end(live: Bool) {
-    host?.shortcutInput.cancel()
+    host?.cancelQueuedKeys()
     if let host, host.pointerRoot === pane { host.pointerInput.cancel() }
     sizing = MacRouteHeight()
     widthRequest = MacFormWidth()
@@ -291,7 +345,7 @@ final class MacRouteSheet: NSWindow {
   }
 
   override func resignKey() {
-    if let host, host.routeSheets.front === self { host.shortcutInput.cancel() }
+    if let host, host.routeSheets.front === self { host.cancelQueuedKeys() }
     super.resignKey()
     guard let host = inputHost else { return }
     host.pointerInput.end(host)
@@ -310,7 +364,8 @@ final class MacRouteSheet: NSWindow {
 
   // The document's SessionView is outside the sheet's responder chain.
   override func keyDown(with event: NSEvent) {
-    guard let host = inputHost, event.window == nil || event.window === self else { return }
+    guard let host, macHearsKeys(host, self), event.window == nil || event.window === self
+    else { return }
     if event.keyCode == 53 && appOpenDialogsCount(host) == 0 {
       if !host.interest.dismiss(host) { cancelOperation(nil) }
       return

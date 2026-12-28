@@ -111,6 +111,10 @@ impl Loader<'_, '_> {
                             // under another name must not take it back.
                             && (name == "action"
                                 || STATUS_CALLS.contains(&name)
+                                // A call left `dial` after scoping reads the
+                                // design (LLP 1172.020 E3).
+                                || (name == "dial"
+                                    && unit.file.fns.iter().any(|f| f.name == name))
                                 // A shape spelled `path`: its constructor is
                                 // the router's `path()` under any alias.
                                 || (name == "path"

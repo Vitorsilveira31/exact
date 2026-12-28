@@ -261,6 +261,11 @@ impl Context {
         crate::monotonic_ns()
     }
 
+    /// The index of the queue's family.
+    pub fn family(&self) -> u32 {
+        self.family
+    }
+
     pub fn platform(&self) -> Option<SurfacePlatform> {
         self.instance.platform
     }
@@ -453,12 +458,30 @@ impl<M: crate::Mode> crate::GraphicsQueue<M> {
         window: W,
         create: impl FnOnce(&Entry, &ash::Instance, &W) -> Result<vk::SurfaceKHR>,
     ) -> std::result::Result<(), String> {
+        let attachment = crate::present::Attachment::ExactFormat;
+        // SAFETY: The caller keeps this function's contract, which the next one repeats.
+        unsafe { self.attach_native_window(id, size, format, window, create, attachment) }
+    }
+
+    /// # Safety
+    ///
+    /// As for [`Self::attach_native_surface`].
+    pub(super) unsafe fn attach_native_window<W: 'static>(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        format: Format,
+        window: W,
+        create: impl FnOnce(&Entry, &ash::Instance, &W) -> Result<vk::SurfaceKHR>,
+        attachment: crate::present::Attachment,
+    ) -> std::result::Result<(), String> {
         self.check_attach(id, size, format)?;
         let cx = self.cx.clone();
         let raw = create(&cx.instance._entry, &cx.instance.raw, &window)
             .map_err(|e| self.surface_error(crate::present::Call::Attach, e.into()))?;
         let native = self.owned_window(raw, window);
-        self.attach(id, size, format, native)
+        self.attach_created(id, size, format, Ok(native), attachment)
+            .map(drop)
     }
 
     fn owned_window<W: 'static>(&self, raw: vk::SurfaceKHR, window: W) -> Rc<NativeSurface> {

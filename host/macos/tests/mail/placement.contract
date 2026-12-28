@@ -34,6 +34,9 @@ component App
               text "The morning train leaves the harbour and crosses the river. The afternoon train returns by the same bridge. We can see both from the station garden. There are benches beside the gate and a clock above the ticket office." width="100%" font-size=16 line-height="20px" testId="passage"
             else
               text `Message ${i}`
+      list virtualized=false listStyle="none" width=(narrow ? 180 : 320) height=80 flex-shrink=0 testId="plain"
+        for i in range(24) key=i
+          text "The last train leaves the station." width="100%" font-size=16 line-height="20px" flex-shrink=0 testId=`plain-${i}`
       button "Fill" press=add(14) testId="fill"
       button "Add" press=add(3) testId="add"
       button "Say" press=say testId="say"

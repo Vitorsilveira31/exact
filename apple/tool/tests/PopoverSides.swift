@@ -75,6 +75,33 @@
       guard await require("updated press", { pop.arrowDirection == .right }) else { return }
     }
     measure(name, adaptive || press || edge ? 3 : side)
+    if adaptive, #available(iOS 17, *) {
+      let sheet = pop.adaptiveSheetPresentationController
+      check((panel as? DialogHost.ContentController)?.configuredSheet === sheet, "default sheet")
+      check(sheet.detents.map(\.identifier) == [.large], "unexpected sheet heights")
+      window.traitOverrides.horizontalSizeClass = .compact
+      guard
+        await require(
+          "compact sheet",
+          {
+            pop.containerView == nil && sheet.containerView?.window === window
+              && panel.view.bounds.width == window.bounds.width
+              && panel.transitionCoordinator == nil
+          })
+      else { return }
+      window.traitOverrides.horizontalSizeClass = .unspecified
+      guard
+        await require(
+          "restored popover",
+          {
+            sheet.containerView == nil && pop.arrowDirection == .right
+              && panel.view.bounds.width == 320
+              && panel.transitionCoordinator == nil
+          })
+      else { return }
+      check(dialogs.controllers[2] === panel && pop.sourceItem === anchor, "lost panel or anchor")
+      measure("restored", 3)
+    }
     if clipped {
       check(pop.sourceItem == nil, "a clipped word used its whole frame")
       anchor.center.x = bounds.maxX - 40
@@ -121,7 +148,9 @@
       measure("automatic", 0)
     }
     dialogs.close(2)
-    guard await require("dismissal", { panel.presentingViewController == nil && !dialogs.moving })
+    guard
+      await require(
+        "dismissal \(name) \(side)", { panel.presentingViewController == nil && !dialogs.moving })
     else { return }
   }
 }

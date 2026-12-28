@@ -55,6 +55,24 @@ mod trace {
     }
 }
 
+#[test]
+fn win32_requires_its_own_surface_extension() {
+    let platform = SurfacePlatform::Win32;
+    assert_eq!(
+        platform.extensions(),
+        [c"VK_KHR_surface", c"VK_KHR_win32_surface"]
+    );
+    let reason = platform
+        .listed(|name| name != c"VK_KHR_win32_surface")
+        .unwrap_err();
+    assert!(
+        reason.contains("VK_KHR_win32_surface")
+            && reason.contains("SurfacePlatform::Win32")
+            && reason.contains("fix: "),
+        "{reason}"
+    );
+}
+
 #[derive(Default)]
 struct Belt {
     spare: Option<(ReadbackId, Vec<u8>)>,
@@ -473,6 +491,39 @@ fn another_images_memory_error_keeps_the_previous_fence() {
     assert_eq!(actual, 1 << 0);
     // A chain-wide obligation cleared by the second image would lose the first wait.
     assert_ne!(actual, 0);
+}
+
+#[test]
+fn android_replaces_a_chain_while_the_window_still_reports_its_buffers() {
+    let id = SurfaceId(0);
+    let mut d = VulkanDevice::new();
+    d.attach_headless_surface(id, SIZE, Format::Bgra8Unorm)
+        .unwrap();
+    d.show(0).unwrap();
+    let window = d.surfaces[&0].native.clone();
+    window.extent.set(Some(SIZE));
+    let before = d.serial;
+    d.resize_window(id, RESIZED).unwrap();
+    d.show(0).unwrap();
+    assert_eq!(d.serial, before, "desktop must wait for its window");
+
+    d.cx.platform.set(SurfacePlatform::Android);
+    assert!(d.resize_surface(id, RESIZED).is_err());
+    window.extent.set(Some(Size {
+        width: 5,
+        height: 7,
+    }));
+    d.resize_window(id, RESIZED).unwrap();
+    d.show(0).unwrap();
+    assert_eq!(d.serial, before, "unrelated extent must wait");
+    window.rotation.set(ffi::PresentRotation::Deg90);
+    for (old, new) in [(SIZE, RESIZED), (RESIZED, SIZE)] {
+        window.extent.set(Some(old));
+        d.resize_window(id, new).unwrap();
+        let before = d.serial;
+        d.show(0).unwrap();
+        assert_eq!(d.serial, before + 1, "no frame after resizing to {new:?}");
+    }
 }
 
 #[test]

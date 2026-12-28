@@ -372,12 +372,10 @@ pub fn colour(main: &mut Main, bundle: &[u8]) -> Check {
     Ok(())
 }
 
-/// The screen's work a frame (W10), for `frames` steady frames drawn and not
-/// read, at a size: each is shown at a refresh, by one present and one command
-/// buffer, with no allocation and the same encoders a frame at 8 and at 64
-/// frames (the picture's pass, the snapshot's copy, the conversion and the
-/// game's own), at most one a measurement missed at the display's period, and the
-/// doubled counted. Times beside it.
+/// Compare 8 and 64 steady frames without readback (W10). Each frame uses one
+/// present and one command buffer, allocates nothing and opens the same number
+/// of encoders for the game's passes and the direct copy to the drawable.
+/// Count missed refreshes and doubled presents in each run.
 #[cfg(debug_assertions)]
 pub fn law(main: &mut Main, bundle: &[u8], double: Option<super::window::Double>) -> Check {
     let mut per_frame = vec![];

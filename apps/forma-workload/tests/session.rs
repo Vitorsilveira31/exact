@@ -5,7 +5,18 @@ use support::*;
 #[test]
 fn every_session_target_is_in_the_selected_compiled_route() {
     let session = manifest("forma-workload", "session.toml");
-    let lab = contract::compile_path_mapped(&apps().join("duo-lab/app.contract")).unwrap();
+    let path = apps().join("duo-lab/app.contract");
+    let lab = contract::compile_path_mapped(&path).unwrap();
+    // This engine has no pointer events. Without them the button keeps its place in the plan.
+    let mut source = read("duo-lab", "app.contract");
+    for event in [
+        " pointerdown=reportHold(\"Holding\")",
+        " pointerup=reportHold(\"Released\")",
+        " pointercancel=reportHold(\"Cancelled\")",
+    ] {
+        source = source.replacen(event, "", 1);
+    }
+    let shown = contract::compile_path_source(&path, &source).unwrap();
     let map: serde_json::Value = serde_json::from_str(&lab.1.json(&lab.0.encode())).unwrap();
     // Rows only read, so rows on one route share one boot.
     let mut booted = std::collections::HashMap::new();
@@ -23,7 +34,7 @@ fn every_session_target_is_in_the_selected_compiled_route() {
         let route = if app == "duo-lab" { url } else { "/" };
         let r = booted.entry((app, route)).or_insert_with(|| {
             let plan = if app == "duo-lab" {
-                lab.0.clone()
+                shown.clone()
             } else {
                 starter_plan()
             };

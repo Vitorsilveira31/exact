@@ -1,1 +1,1 @@
-exact_linux::desktop_main!(exact_linux::desktop::run_script::<true>());
+exact_linux::desktop_main!(exact_linux::desktop::run_script::<true, false, ()>());

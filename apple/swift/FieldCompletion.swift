@@ -142,12 +142,8 @@ extension SessionView {
     _ field: any TextInputView, _ id: UInt32, submitAt: UInt32?, ended: Bool
   ) {
     guard changeDrafts[id]?.owner != nil || submitAt != nil else { return }
-    let existing = fieldCompletions
-    let state = existing ?? FieldCompletions()
-    if existing == nil {
-      objc_setAssociatedObject(
-        self, FieldCompletions.key, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
+    let state = fieldCompletions ?? FieldCompletions()
+    objc_setAssociatedObject(self, FieldCompletions.key, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     let queue = state.pending[id] ?? FieldCompletionQueue()
     state.pending[id] = queue
     let pending: PendingFieldCompletion

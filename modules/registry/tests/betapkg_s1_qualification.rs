@@ -63,10 +63,16 @@ const SPECS: &[BetaPackageSpec] = &[
         ],
         swift: &[
             "swift/ExactClipboard.swift",
+            "swift/Sanitizer.swift",
             "swift/include/exact_clipboard.h",
             "swift/include/module.modulemap",
         ],
-        kotlin: &["android/ExactClipboard.kt", "android/ClipboardText.kt"],
+        kotlin: &[
+            "android/ExactClipboard.kt",
+            "android/ClipboardText.kt",
+            "android/Sanitizer.kt",
+            "android/WriteOptions.kt",
+        ],
         web: &["web/clipboard.mjs"],
         targets: &[Target::Ios, Target::Android, Target::Web],
         schema: exact_pkg_clipboard::schema,
@@ -301,18 +307,18 @@ fn roster_disagreements(cells: &[(&str, &[Target])], table: &HostSupportTable) -
                 "{package_id}: cells {targets:?}, roster {expected:?}"
             ));
         }
-        for support in table.rows.iter().filter(|r| r.package_id == package_id) {
+        let rows = || table.rows.iter().filter(|r| r.package_id == package_id);
+        for support in rows() {
             if support.receipt_class != row.receipt_class {
                 out.push(format!("{package_id}:{:?} receipt class", support.target));
             }
-            let refused = matches!(
-                support.status,
-                DeclaredSupportStatus::DeclaredRefusal { .. }
-            );
-            let web_refusal = row.web_policy == WebPolicy::SchemaDeclaredRefusal;
-            if support.target == Target::Web && refused != web_refusal {
-                out.push(format!("{package_id}: Web row {:?}", support.status));
-            }
+        }
+        // The Web can refuse one slice of a package and serve the others.
+        let refused = rows()
+            .filter(|r| r.target == Target::Web)
+            .all(|r| matches!(r.status, DeclaredSupportStatus::DeclaredRefusal { .. }));
+        if refused != (row.web_policy == WebPolicy::SchemaDeclaredRefusal) {
+            out.push(format!("{package_id}: refused on the Web: {refused}"));
         }
     }
     out

@@ -66,7 +66,8 @@ pub enum DragFormat {
     File(String, String),
 }
 
-/// A square test viewport has no long axis. Turn its split with the safe edges.
+/// How a test turns the device, counted in counterclockwise quarter turns.
+/// A square viewport has no long axis, so its split turns with the safe edges.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TestOrientation {
@@ -130,7 +131,11 @@ pub enum Op {
         times: Option<u32>,
     },
     TestDismissBrowser,
-    TestPointerMount(u32),
+    /// What a finger does that lands on this node and moves this far.
+    TestPointerMount {
+        node: u32,
+        by: [f64; 2],
+    },
     /// The generation of a mounted view that listens for this event.
     TestViewMount {
         node: u32,
@@ -159,6 +164,8 @@ pub enum Op {
     /// The controls with this accessible name that a person could press in the settled
     /// hostless scene, in reading order.
     Named(String),
+    /// The actions that assistive technology offers on this node in the settled hostless scene.
+    ElementActions(u32),
     TestName(String),
     TestFocus(String),
     DragOffer(String),
@@ -204,6 +211,10 @@ pub enum Op {
         within_ms: u64,
     },
     Handles,
+    /// Whether the session runs the program at `path`, and so walks as its caller would.
+    VerifierExecutable {
+        path: std::path::PathBuf,
+    },
     /// Walk the session's app from launch with no host (LLP 1172.025 A8), to `depth` inputs
     /// after each open and `states` states (the walk's own bound where none), on a worker of
     /// its own: a handle at once, whose verdict is the receipt.
@@ -212,6 +223,9 @@ pub enum Op {
     Turns(u64),
     /// Read the engine position without transferring turn records.
     Progress,
+    /// [`Op::Progress`] of an engine that starts as this platform if none has started. The
+    /// answer names the platform of an engine that already runs.
+    RunAs(String),
     /// Report the effects of turns from this index. The delivery report already
     /// accounts for a refused commit on the named reply.
     Effects {
@@ -355,6 +369,9 @@ pub struct Progress {
     pub now_ms: f64,
     /// The clamped position if the last turn scrolled.
     pub position: Option<exact_engine_api::ScrollPosition>,
+    /// The platform whose files the engine runs. An older session does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -365,10 +382,21 @@ pub struct Effects {
     pub cancelled: Vec<Ticket>,
 }
 
+/// Why an authored test has no measurement.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unmeasured {
+    /// The app gives the box no such measurement now.
+    Absent(String),
+    /// The test ignores a construct that can change it, so only a host can answer.
+    Unknown(String),
+}
+
 /// One answer per op; a sync's refusal and a posted verdict are both `Verdict`.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
+    VerifierExecutable(bool),
     Selection(Result<selection::Selection, String>),
     Studio(Result<exact_studio_api::Said, exact_studio_api::Refused>),
     StyleTrace(Result<exact_style_api::StyleTrace, String>),
@@ -383,11 +411,22 @@ pub enum Answer {
     TestFailures(Result<Vec<TestFailure>, String>),
     Screen(Result<Vec<String>, String>),
     ImageNodes(Vec<u32>),
-    Layout(Result<Vec<f64>, String>),
+    Layout(Result<Vec<f64>, Unmeasured>),
     Named(Result<Vec<u32>, String>),
+    /// Each action's name, the button that it presses and whether that button is disabled.
+    ElementActions(Result<Vec<(String, u32, bool)>, String>),
     TestName(Result<String, String>),
     TestFocus(Result<bool, String>),
     TestPointerMount(Option<u32>),
+    TestScrollBlocked {
+        node: u32,
+        role: String,
+    },
+    /// The finger scrolls the node this far, along the axes that the node scrolls.
+    TestScrollPort {
+        horizontal: bool,
+        by: [f64; 2],
+    },
     TestViewMount(Result<u32, String>),
     DragOffer(Result<Vec<DragFormat>, String>),
     Shown(Result<Option<(Vec<String>, selection::Selection)>, String>),

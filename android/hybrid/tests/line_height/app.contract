@@ -5,6 +5,9 @@ component App:
   state draft = "going going going going going going going going going going going going going going going going going going going going"
   action edit(v: string):
     draft = v
+  state name = "One"
+  action editName(v: string):
+    name = v
   view:
     column font-family="Poppins" font-size=13 width=46:
       textarea aria-label="Natural draft" field-sizing="content" value=pair input=editPair font-size=14 padding=0 border-width=0
@@ -26,3 +29,5 @@ component App:
       text "One" width=110 font-size=32 line-height="48px"
       text "One" width=110 font-size=32
       text pair font-size=14
+      input aria-label="Name" value=name input=editName font-size=32 padding=0 border-width=0
+      textarea aria-label="Fixed draft" value=pair input=editPair font-size=32 width=110 height=96 padding=0 border-width=0

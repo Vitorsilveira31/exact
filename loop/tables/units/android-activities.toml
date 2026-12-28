@@ -1,0 +1,12 @@
+check = "env RUSTFLAGS='--cfg exact_activities' cargo test -p exact-android --test activities"
+
+builds = "Links the Android session with the sends of live activities, which other apps leave out."
+exclusive = ["build-directory"]
+
+gate = false
+
+package = "exact-android"
+
+paths = ["android/hybrid/src/activities.rs", "android/hybrid/tests/activities.rs", "engine/core-engine/src/activity_sends.rs", "js/value"]
+
+reason = "Checks that the host takes each send of a live activity once with the fields of the state by name, that its answer reaches the mutation, and that `exactActivities()` follows what the host shows (LLP 1126.001 WP12)."

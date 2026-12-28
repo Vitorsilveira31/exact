@@ -1,17 +1,30 @@
 //! What a library's shrinker rules become, and what R8 makes of them.
 use super::super::{KOTLIN, STAGE};
 use crate::hybrid_fixture::zip;
-use crate::native_views::sdk_tests::{class_file, run};
+use crate::native_views::sdk_tests::{class_file, finish, run};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 /// A library of the locked project: its file name, its JAR and the libraries that it uses.
 type Library<'a> = (&'a str, Vec<u8>, &'a [&'a str]);
 
+const SCRIPT: &str = include_str!("../../../../../hybrid/consumer_rules.py");
+
 /// Stage a product and its libraries as Gradle resolved them, then write consumer.pro.
 /// Returns the staged libraries, the rules and what the build prints.
 fn resolve(
+    dir: &Path,
+    product: &[u8],
+    libraries: &[Library],
+    provider: &[u8],
+) -> (serde_json::Value, String, String) {
+    resolve_with(SCRIPT, dir, product, libraries, provider)
+}
+
+fn resolve_with(
+    script: &str,
     dir: &Path,
     product: &[u8],
     libraries: &[Library],
@@ -54,20 +67,11 @@ fn resolve(
     fs::write(work.join("graph.json"), graph.to_string()).unwrap();
     let work = work.to_str().unwrap();
     // The host's own runtime would only add its classes to the rules.
-    let staged = run(
-        &out,
-        "env",
-        &[
-            "-u",
-            "KOTLIN_STDLIB",
-            "python3",
-            "-I",
-            "-c",
-            STAGE,
-            work,
-            KOTLIN,
-            "",
-        ],
+    let staged = finish(
+        Command::new("python3")
+            .args(["-I", "-c", STAGE, work, KOTLIN, "", "false"])
+            .current_dir(&out)
+            .env_remove("KOTLIN_STDLIB"),
     );
     let staged: serde_json::Value = serde_json::from_slice(&staged).unwrap();
     assert_eq!(staged["refusals"], serde_json::json!([]));
@@ -80,7 +84,6 @@ fn resolve(
         zip(&[("empty", b"", 0)], false, None),
     )
     .unwrap();
-    let script = include_str!("../../../../../hybrid/consumer_rules.py");
     let said = run(
         dir,
         "python3",
@@ -281,7 +284,10 @@ fn seeded_a_staged_archive_holds_only_the_entries_that_were_read() {
 
 #[test]
 fn seeded_a_rule_is_refused_by_its_library_and_line() {
-    let names: Vec<_> = (0..1001).map(|n| format!("big/C{n}")).collect();
+    // A thousandth of the limit, so that forty classes pass it.
+    let script = SCRIPT.replace("\nLIMIT = 1_000_000\n", "\nLIMIT = 1_000\n");
+    assert_ne!(script, SCRIPT);
+    let names: Vec<_> = (0..40).map(|n| format!("big/C{n}")).collect();
     let types: String = names.iter().map(|n| format!("L{n};")).collect();
     let mut classes: Vec<_> = names.iter().map(|n| (n.as_str(), "")).collect();
     classes[0].1 = &types;
@@ -300,11 +306,11 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
         ),
         (
             "-if class ** -keep class !<1>,**",
-            "it pairs more than 1000000",
+            "it pairs more than 1000 classes",
         ),
         (
             "-if class ** { ** *(**,**); } -keep class <2>x<4>x<5>",
-            "it pairs more than 1000000",
+            "it pairs more than 1000 classes",
         ),
         (
             "-keepattributes *",
@@ -314,11 +320,24 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
             "-keepattributes S*",
             "unsupported consumer rule -keepattributes",
         ),
+        (
+            "-keepattributes Exceptions,LocalVariableTable,L*",
+            "unsupported consumer rule -keepattributes LocalVariableTable,L*",
+        ),
+        (
+            "-keeppackagenamesinfile sdk",
+            "unsupported consumer rule -keeppackagenamesinfile",
+        ),
+        (
+            "-keeppackagenames sdk.** @more.pro",
+            "unsupported consumer rule -keeppackagenames",
+        ),
     ] {
         let tmp = tempfile::tempdir().unwrap();
         let big = [("big", library(&classes, rule), &[][..])];
         let refused = std::panic::catch_unwind(|| {
-            resolve(tmp.path(), &library(&[], ""), &big, &library(&[], ""))
+            let none = library(&[], "");
+            resolve_with(&script, tmp.path(), &none, &big, &none)
         });
         let refusal = refused.unwrap_err().downcast::<String>().unwrap();
         let expected = format!("big.jar!/META-INF/proguard/rules.pro:1: {problem}");
@@ -326,7 +345,53 @@ fn seeded_a_rule_is_refused_by_its_library_and_line() {
     }
 }
 
-/// The rules of kotlin-reflect 2.4.10 for R8, then those of dagger 2.59.
+/// The attributes of a class file, from section 4.7 of the Java Virtual Machine Specification.
+const ATTRIBUTES: &str = "ConstantValue Code StackMapTable Exceptions InnerClasses EnclosingMethod
+    Synthetic Signature SourceFile SourceDebugExtension LineNumberTable LocalVariableTable
+    LocalVariableTypeTable Deprecated RuntimeVisibleAnnotations RuntimeInvisibleAnnotations
+    RuntimeVisibleParameterAnnotations RuntimeInvisibleParameterAnnotations
+    RuntimeVisibleTypeAnnotations RuntimeInvisibleTypeAnnotations AnnotationDefault
+    BootstrapMethods MethodParameters Module ModulePackages ModuleMainClass NestHost NestMembers
+    Record PermittedSubclasses";
+
+#[test]
+fn seeded_no_attribute_of_a_class_file_is_left_out_unless_its_effect_is_there_anyway() {
+    let debugging = [
+        "StackMapTable",
+        "SourceDebugExtension",
+        "LocalVariableTable",
+        "LocalVariableTypeTable",
+    ];
+    let tmp = tempfile::tempdir().unwrap();
+    let resolved = |rules: &str| {
+        let product = library(&[("sdk/A", "")], rules);
+        resolve(tmp.path(), &product, &[], &library(&[], "")).1
+    };
+    let passed = ATTRIBUTES
+        .split_whitespace()
+        .filter(|name| !debugging.contains(name));
+    let rule = |name: &str| format!("-keepattributes {name}");
+    let rules = resolved(&passed.clone().map(rule).collect::<Vec<_>>().join("\n"));
+    for name in passed {
+        // `EnclosingMethod` brings `InnerClasses` with it.
+        let rule = rule(name);
+        let kept = rules
+            .lines()
+            .any(|line| line.split(',').next() == Some(&rule));
+        let implied = matches!(name, "LineNumberTable" | "SourceFile");
+        assert_eq!(kept, !implied, "{name}: {rules}");
+    }
+    let refused = rule(&debugging.join(","));
+    let refusal = std::panic::catch_unwind(|| resolved(&refused)).unwrap_err();
+    let refusal = refusal.downcast::<String>().unwrap();
+    assert!(
+        refusal.contains(&format!("consumer rule {refused}")),
+        "{refusal}"
+    );
+}
+
+/// The rules of kotlin-reflect 2.4.10 for R8, then those of dagger 2.59, sentry-android-core
+/// 8.65.0 and superwall-android 2.11.0.
 const PUBLISHED: &str = "-keep class kotlin.Metadata { *; }
 -keepattributes InnerClasses,Signature,RuntimeVisible*Annotations,EnclosingMethod
 -dontnote kotlin.internal.PlatformImplementationsKt
@@ -338,6 +403,10 @@ const PUBLISHED: &str = "-keep class kotlin.Metadata { *; }
 -identifiernamestring @dagger.internal.IdentifierNameString class ** {
     static java.lang.String *;
 }
+-keeppackagenames io.sentry.**
+-keepattributes LineNumberTable,SourceFile
+-keepattributes JavascriptInterface
+-keepattributes Exceptions, SourceFile
 ";
 
 #[test]
@@ -351,13 +420,21 @@ fn seeded_rules_of_published_libraries_are_accepted() {
 -dontnote kotlin.internal.PlatformImplementationsKt
 -dontwarn kotlin.reflect.jvm.internal.**
 -dontwarn java.lang.ClassValue
+-keepattributes Exceptions
 "
     );
     assert_eq!(said.lines().count(), 1, "{said}");
-    let omitted = staged["runtime"]["rules"][0]["omitted"].to_string();
-    assert!(
-        omitted.contains(":6 -assumenosideeffects") && omitted.contains(":9 -identifiernamestring"),
-        "{omitted}"
+    let source = "product.jar!/META-INF/proguard/rules.pro";
+    assert_eq!(
+        staged["runtime"]["rules"][0]["omitted"],
+        serde_json::json!([
+            format!("{source}:6 -assumenosideeffects"),
+            format!("{source}:9 -identifiernamestring"),
+            format!("{source}:12 -keeppackagenames"),
+            format!("{source}:13 -keepattributes LineNumberTable,SourceFile"),
+            format!("{source}:14 -keepattributes JavascriptInterface"),
+            format!("{source}:15 -keepattributes SourceFile"),
+        ])
     );
 }
 
@@ -625,4 +702,109 @@ fn seeded_r8_keeps_what_the_users_of_a_library_need() {
     );
     let companion = code.members("exact.local.one.User$Companion");
     assert!(companion.contains(" serializer()"), "{companion}");
+}
+
+#[test]
+#[ignore = "requires javac, java, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_writes_the_same_lines_without_a_rule_that_keeps_them() {
+    let code = Sources::new(&[MAIN]);
+    let dir = code.dir.path();
+    fs::write(dir.join("host.jar"), code.jar(&["exact/android/"], "")).unwrap();
+    let variable = |name| std::env::var(name).unwrap();
+    let (r8, android) = (variable("R8_JAR"), variable("EXACT_ANDROID_JAR"));
+    let dex = |rule: &str, map: &[&str]| {
+        let keep = "-dontobfuscate\n-keep class exact.android.Main { public *; }\n";
+        fs::write(dir.join("host.pro"), format!("{keep}{rule}")).unwrap();
+        let mut args = vec!["-cp", &r8, "com.android.tools.r8.R8", "--release"];
+        args.extend([
+            "--min-api",
+            "29",
+            "--lib",
+            &android,
+            "--pg-conf",
+            "host.pro",
+        ]);
+        args.extend(["--output", "dex.jar", "host.jar"]);
+        args.extend(map);
+        run(dir, "java", &args);
+        fs::read(dir.join("dex.jar")).unwrap()
+    };
+    // A Play build also writes a map.
+    for map in [&[][..], &["--pg-map-output", "map.txt"]] {
+        let rule = "-keepattributes LineNumberTable,SourceFile,JavascriptInterface";
+        let plain = dex("", map);
+        assert!(plain == dex(rule, map), "{map:?}");
+        assert!(plain != dex("-dontoptimize", map), "{map:?}");
+    }
+}
+
+#[test]
+#[ignore = "requires javac, java, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_accepts_a_library_without_an_optional_androidx_class() {
+    let code = Sources::new(&[
+        MAIN,
+        ("androidx/compose/Node.java", "public class Node {}"),
+        ("other/Node.java", "public class Node {}"),
+        (
+            "sdk/Replay.java",
+            "public class Replay { public Object of(Object o) { return o instanceof androidx.compose.Node; } }",
+        ),
+        (
+            "sdk/Broken.java",
+            "public class Broken { public Object of(Object o) { return o instanceof other.Node; } }",
+        ),
+    ]);
+    let host = code.jar(&["exact/android/"], "");
+    let shrink = |class: &str| {
+        let sdk = code.jar(&["sdk/"], &format!("-keep class sdk.{class} {{ *; }}"));
+        let (_, consumer, _) = resolve(code.dir.path(), &sdk, &[], &library(&[], ""));
+        let rules = include_str!("../../../../../hybrid/app/proguard-rules.pro");
+        code.shrink(&host, &format!("{rules}{consumer}"))
+    };
+    assert!(shrink("Replay").contains(&"sdk.Replay".into()));
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| shrink("Broken")));
+    let refusal = refused.unwrap_err().downcast::<String>().unwrap();
+    assert!(refusal.contains("Missing class other.Node"), "{refusal}");
+}
+
+#[test]
+#[ignore = "requires javac, java, R8_JAR and EXACT_ANDROID_JAR"]
+fn seeded_r8_keeps_only_the_sanitizers_that_an_app_calls() {
+    let class = "exact.modules.exact_clipboard.ExactClipboardSanitizer";
+    let all = ["sanitizeHtml", "plainText", "sanitizePng"];
+    for called in [&all[2..], &all[..2], &all[..]] {
+        let calls: String = called
+            .iter()
+            .map(|name| format!("{class}.{name}(new byte[0]);"))
+            .collect();
+        let main =
+            format!("public class Main {{ public static void main(String[] args) {{ {calls} }} }}");
+        let natives = all.map(|name| format!("public static native byte[] {name}(byte[] bytes);"));
+        let sanitizer = format!(
+            "public class ExactClipboardSanitizer {{ {} }}",
+            natives.concat()
+        );
+        let code = Sources::new(&[
+            ("exact/android/Main.java", &main),
+            (
+                "exact/modules/exact_clipboard/ExactClipboardSanitizer.java",
+                &sanitizer,
+            ),
+        ]);
+        let dir = code.dir.path();
+        fs::create_dir(dir.join("out")).unwrap();
+        fs::write(
+            dir.join("provider.jar"),
+            code.jar(&["exact/modules/exact_clipboard/"], ""),
+        )
+        .unwrap();
+        let rules = include_str!("../../../../../hybrid/app/proguard-rules.pro");
+        let kept = code.shrink(&code.jar(&["exact/android/"], ""), rules);
+        assert!(kept.contains(&class.into()), "{called:?}: {kept:?}");
+        let members = code.members(class);
+        for name in all {
+            let has = members.contains(&format!(" {name}(byte[])"));
+            assert_eq!(has, called.contains(&name), "{name}, {called:?}: {members}");
+        }
+    }
 }

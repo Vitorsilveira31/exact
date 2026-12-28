@@ -1,0 +1,6 @@
+use getSupportedFormats, BarcodeFormat from "@exact/barcode-scanner"
+
+component App:
+  resource formats = getSupportedFormats() as shape BarcodeFormat[]
+  view:
+    text `Reads ${formats.length} formats`

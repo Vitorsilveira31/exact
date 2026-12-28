@@ -51,6 +51,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
             plan.encode(),
             fs::read(out.join("ExactModules.json")).unwrap(),
             dex,
+            fs::read(out.join("ExactKeep.json")).unwrap_or_default(),
         )
     };
 
@@ -58,6 +59,7 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
         manifest: None,
         package: "example.meter".into(),
         world: None,
+        surfaces: false,
         min_sdk: 29,
         allow_cleartext: false,
     };
@@ -81,22 +83,27 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
         let apk = crate::tests::zip(&entries, true, None);
         verify_hybrid_with(&apk, &HybridVerifyOptions::default(), &expected, &tools)
     };
-    let (old_plan, old, before) = stage("string");
-    let (new_plan, new, after) = stage("number");
-    let notices = &[("assets/ExactNotices.txt", &b"meter.aar\nTerms\n"[..], 8)];
+    let (old_plan, old, before, rules) = stage("string");
+    let (new_plan, new, after, same) = stage("number");
+    assert_eq!(rules, same);
+    // This library has no classes. The default rules stand there only where KOTLIN_STDLIB is set.
+    let rules = (!rules.is_empty()).then_some(("assets/ExactKeep.json", &rules[..], 0));
+    let with_notices = |text: &'static [u8]| {
+        let notices = ("assets/ExactNotices.txt", text, 8);
+        std::iter::once(notices).chain(rules).collect::<Vec<_>>()
+    };
+    let notices = &with_notices(b"meter.aar\nTerms\n");
     verify(&old_plan, &old, &before, notices).unwrap();
     verify(&new_plan, &new, &after, notices).unwrap();
     for result in [
         verify(&new_plan, &new, &before, notices),
         verify(&old_plan, &old, &after, notices),
-        verify(&new_plan, &new, &after, &[]),
-        verify(
-            &new_plan,
-            &new,
-            &after,
-            &[("assets/ExactNotices.txt", b"Other terms", 8)],
-        ),
-    ] {
+        verify(&new_plan, &new, &after, &notices[1..]),
+        verify(&new_plan, &new, &after, &with_notices(b"Other terms")),
+    ]
+    .into_iter()
+    .chain(rules.map(|_| verify(&new_plan, &new, &after, &notices[..1])))
+    {
         let err = result.unwrap_err();
         assert!(err.contains("provider DEX disagrees"), "{err}");
     }
@@ -126,6 +133,31 @@ fn seeded_module_abi_notices_services_and_consumer_rules_must_match_the_provider
     );
     let valid = [keep, descriptor];
     verify(&new_plan, &new, &dex, &valid).unwrap();
+    // Both classes start the modules, and only for a record with `app.launch`.
+    let mut starting: serde_json::Value = serde_json::from_slice(&new).unwrap();
+    let launch = serde_json::json!({"kind": "capability", "name": "app.launch"});
+    starting["grants"].as_array_mut().unwrap().push(launch);
+    let starting = serde_json::to_vec(&starting).unwrap();
+    let marker = release_class(&starting, None, None, None, &services, Some(receipt));
+    let marker = format!("Lexact/android/app/{marker};");
+    let mut granted = classes;
+    granted[0] = &marker;
+    let starts = [
+        "Lexact/android/app/GeneratedLaunch;",
+        "Lexact/android/LaunchingApplication;",
+    ];
+    for (record, classes, whole) in [(&new, classes, 0), (&starting, granted, 2)] {
+        for starts in [&[][..], &starts[..1], &starts[1..], &starts] {
+            let dex = multi_class_dex(&[&classes[..], starts].concat());
+            let result = verify(&new_plan, record, &dex, &valid);
+            if starts.len() == whole {
+                result.unwrap();
+            } else {
+                let error = result.unwrap_err();
+                assert!(error.contains("modules that start with the app"), "{error}");
+            }
+        }
+    }
     for extra in [
         vec![keep],
         vec![descriptor],

@@ -1,4 +1,4 @@
-check = "cargo test -p exact-apple-tool --test navigation_phase -- --ignored --nocapture --test-threads=1 --exact painted_repairs::painted_back_transition::back_starts_with_an_opaque_entering_controller painted_repairs::painted_backing::only_an_opaque_fill_clears_the_current_screen_backing painted_repairs::painted_focus::installing_entries_preserves_the_focused_stack painted_repairs::painted_margins::the_navigation_view_shows_the_root_fill_in_its_margins painted_repairs::painted_root_keeps_the_outlet_in_its_scroll_view painted_repairs::a_new_scroll_link_opens_on_the_first_press_after_go two_sibling_reorders_preserve_a_stationary_navigation_view"
+check = "cargo test -p exact-apple-tool --test navigation_phase -- --ignored --nocapture --test-threads=1 --exact painted_repairs::painted_back_transition::back_starts_with_an_opaque_entering_controller painted_repairs::painted_back_transition::title_segments_keep_their_selection_through_a_push painted_repairs::painted_back_transition::a_layer_written_in_a_header_takes_the_taps_on_its_buttons painted_repairs::painted_backing::only_an_opaque_fill_clears_the_current_screen_backing painted_repairs::painted_focus::installing_entries_preserves_the_focused_stack painted_repairs::painted_margins::the_navigation_view_shows_the_root_fill_in_its_margins painted_repairs::painted_margins::a_tab_continues_its_colour_from_the_first_frame painted_repairs::painted_root_keeps_the_outlet_in_its_scroll_view painted_repairs::a_new_scroll_link_opens_on_the_first_press_after_go two_sibling_reorders_preserve_a_stationary_navigation_view"
 
 exclusive = ["simulator"]
 
@@ -14,4 +14,4 @@ paths = ["apple", "scene", "engine", "apps/apple-navigation", "apps/apple-tabs"]
 
 requires = ["xcrun --find simctl"]
 
-reason = "Independent UIKit navigation comparisons and painted outlet checks cover scroll clips, appearance, paint-only turns, focused stacks, sheets, Back and system margins."
+reason = "Independent UIKit navigation comparisons and painted outlet checks cover scroll clips, appearance, paint-only turns, focused stacks, sheets, Back, title segments, layers in a header and system margins."

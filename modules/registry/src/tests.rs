@@ -40,14 +40,14 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1A)
             .count(),
-        15
+        20
     );
     assert_eq!(
         roster
             .iter()
             .filter(|p| p.tier == RosterTier::Tier1B)
             .count(),
-        2
+        8
     );
     assert_eq!(
         roster
@@ -61,7 +61,7 @@ fn standard_package_roster_validates_generates_and_builds_pure_host_support_tabl
             .iter()
             .filter(|p| p.wave == RolloutWave::Wave2)
             .count(),
-        4
+        15
     );
 
     // Unique IDs, clean validation, all-7-target coverage, and multi-target codegen.
@@ -221,6 +221,11 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
                 package_id: schema.package_id.clone(),
                 name: view.name.clone(),
             }
+        } else if let Some(stream) = schema.streams.first() {
+            SymbolRef::Stream {
+                package_id: schema.package_id.clone(),
+                name: stream.name.clone(),
+            }
         } else {
             continue;
         };
@@ -250,7 +255,8 @@ fn e14_multi_capability_app_per_artifact_containment_and_toolchain_manifest() {
         main_symbols.push(sym);
         chosen_packages.push(schema.package_id.clone());
     }
-    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT);
+    // `@exact/shader` and `@exact/app-icon` have no iOS provider.
+    assert_eq!(chosen_packages.len(), ROSTER_PACKAGE_COUNT - 2);
 
     let plan = AppModulePlan {
         app_id: "com.example.fortycap".into(),
@@ -701,13 +707,31 @@ fn swift6_composes_two_local_modules_against_both_interface_aliases() {
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
 
-        for alias in ["ExactModules", "ExactModules_abi2026"] {
+        for (alias, ios) in ["ExactModules", "ExactModules_abi2026"]
+            .into_iter()
+            .flat_map(|alias| [(alias, false), (alias, true)])
+        {
+            let swift = || {
+                let mut cmd = Command::new("xcrun");
+                if ios {
+                    cmd.args([
+                        "--sdk",
+                        "iphonesimulator",
+                        "swiftc",
+                        "-target",
+                        "arm64-apple-ios17.0-simulator",
+                    ]);
+                } else {
+                    cmd.arg("swiftc");
+                }
+                cmd
+            };
             let dir = tmp.join(alias);
             std::fs::create_dir_all(&dir).unwrap();
             let iface = dir.join(format!("{alias}.swiftinterface"));
             let binary_mod = dir.join(format!("{alias}.swiftmodule"));
 
-            let out = Command::new("swiftc")
+            let out = swift()
                 .args([
                     "-swift-version",
                     "6",
@@ -720,8 +744,9 @@ fn swift6_composes_two_local_modules_against_both_interface_aliases() {
                     iface.to_str().unwrap(),
                     "-module-name",
                     alias,
-                    runtime_swift.to_str().unwrap(),
                 ])
+                .arg(&runtime_swift)
+                .arg(runtime_swift.with_file_name("ExactAudioHold.swift"))
                 .output()
                 .unwrap();
             assert!(
@@ -743,6 +768,9 @@ fn swift6_composes_two_local_modules_against_both_interface_aliases() {
                 &dev_check,
                 format!(
                     "import {alias}\n\
+                     #if os(iOS)\n\
+                     public typealias Prompt = ExactAudioHold\n\
+                     #endif\n\
                      #if EXACT_DEVELOPMENT\n\
                      public let exactDevModeEnabled: Bool = true\n\
                      #else\n\
@@ -752,7 +780,7 @@ fn swift6_composes_two_local_modules_against_both_interface_aliases() {
             )
             .unwrap();
 
-            let tc = Command::new("swiftc")
+            let tc = swift()
                 .args([
                     "-swift-version",
                     "6",

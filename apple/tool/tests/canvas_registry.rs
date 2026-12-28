@@ -21,6 +21,13 @@ fn standalone_canvas_registry_links_list_window_and_seek_by_use() -> Result<()> 
     fs::copy(fixture.join("app.json"), staged.join("app.json"))
         .map_err(|error| error.to_string())?;
 
+    // The row leaves in the change that selects a Canvas product's engine by its plan.
+    let awaited: toml::Value =
+        toml::from_str(include_str!("../../awaited.toml")).map_err(|error| error.to_string())?;
+    let every_link = awaited
+        .get("canvas_links")
+        .is_some_and(|rows| rows.get("list_window_and_seek").is_some());
+
     let mut failures = Vec::new();
     // The last plan keeps every row, its alert can become inert, but it has no list, so it
     // links no list row and no row-pair publisher.
@@ -84,12 +91,17 @@ fn standalone_canvas_registry_links_list_window_and_seek_by_use() -> Result<()> 
         fs::remove_dir_all(map.parent().unwrap()).map_err(|error| error.to_string())?;
         let bytes = canvas_list_text(&String::from_utf8_lossy(&map_bytes));
         eprintln!("{app}: {bytes:?} live text bytes in {}", map.display());
+        let expected = [
+            links_list || every_link,
+            links_list || every_link,
+            links_list,
+        ];
         failures.extend(
-            canvas_list_mismatches(bytes, links_list).map(|message| format!("{app}: {message}")),
+            canvas_list_mismatches(bytes, expected).map(|message| format!("{app}: {message}")),
         );
         // The reader must see both roots where they are live, or a zero proves nothing.
         if links_list && bytes.iter().all(|&size| size != 0) {
-            assert_eq!(canvas_list_mismatches(bytes, false).count(), 3);
+            assert_eq!(canvas_list_mismatches(bytes, [false; 3]).count(), 3);
         }
     }
     fs::remove_dir_all(&out).map_err(|error| error.to_string())?;
@@ -97,15 +109,16 @@ fn standalone_canvas_registry_links_list_window_and_seek_by_use() -> Result<()> 
     Ok(())
 }
 
-const CANVAS_LIST_SYMBOLS: [&str; 3] = ["realize_window", "drive_seek", "ROW_PAIRS"];
+const CANVAS_LIST_SYMBOLS: [&str; 3] = ["exact_list_index", "seek_row", "row_pairs13collect_inner"];
 
-fn canvas_list_mismatches(bytes: [u64; 3], links_list: bool) -> impl Iterator<Item = String> {
+fn canvas_list_mismatches(bytes: [u64; 3], live: [bool; 3]) -> impl Iterator<Item = String> {
     CANVAS_LIST_SYMBOLS
         .into_iter()
         .zip(bytes)
-        .filter(move |&(_, size)| (size != 0) != links_list)
-        .map(move |(symbol, size)| {
-            format!("{symbol}: {size} live text bytes (expected nonzero: {links_list})")
+        .zip(live)
+        .filter(|&((_, size), live)| (size != 0) != live)
+        .map(|((symbol, size), live)| {
+            format!("{symbol}: {size} live text bytes (expected nonzero: {live})")
         })
 }
 

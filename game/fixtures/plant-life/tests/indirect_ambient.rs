@@ -11,9 +11,11 @@
 #![cfg(not(target_arch = "wasm32"))]
 #![forbid(unsafe_code)]
 
+#[cfg(target_os = "macos")]
+use exact_game_bake::{bake_asset_spec, verify_asset_bundle};
 use exact_game_bake::{
-    bake_asset_spec, capture_shaders_with_assets, verify_asset_bundle, AssetBakeSpec,
-    ComputeShaderDecl, ProbeStep, RenderShaderDecl, RendererKind, TargetKind,
+    capture_shaders_with_assets, AssetBakeSpec, ComputeShaderDecl, ProbeStep, RenderShaderDecl,
+    RendererKind, TargetKind,
 };
 use exact_game_host::{Frame, FrameClock, HostTime, Made, ViewFacts, WallTime};
 use exact_game_plant_life::contract_hud::{contract_producers_with_assets, hosted_with_assets_for};
@@ -22,6 +24,7 @@ use exact_game_plant_life::indirect_ambient::{
     CULL_AMBIENT_WGSL,
 };
 use exact_game_plant_life::Args;
+#[cfg(target_os = "macos")]
 use exact_game_render_core::ShaderKeys;
 use exact_gpu_device::{
     Capabilities, Command, Device, Format, Handle, ReplyBody, SubmissionId, Texture, TextureUsage,
@@ -84,13 +87,13 @@ fn submit_and_drain<D: Device>(
     (replies, target_bytes)
 }
 
-#[test]
-fn plant_life_ambient_motes_run_compute_indirect_and_fallback_cleanly() {
+/// Runs `check` with the bake of the world without textures.
+fn with_spec<T>(check: impl FnOnce(&AssetBakeSpec<'_>) -> T) -> T {
     let producers = |r: &mut exact_game_render_core::Renderer, caps| {
         contract_producers_with_assets(None, caps, r)
     };
     let make_world = |caps, eager| hosted_with_assets_for(Args::default(), None, None, caps, eager);
-    let spec = AssetBakeSpec {
+    check(&AssetBakeSpec {
         name: "plant-life",
         renderer: RendererKind::ForPost,
         producers: &producers,
@@ -105,11 +108,14 @@ fn plant_life_ambient_motes_run_compute_indirect_and_fallback_cleanly() {
         probes: PROBES,
         compute_shaders: Some(ambient_compute_decls),
         render_shaders: Some(ambient_render_decls),
-    };
+    })
+}
 
+#[test]
+fn plant_life_ambient_motes_run_compute_indirect_and_fallback_cleanly() {
     // 1. Capture through AssetBakeSpec::compute_shaders + render_shaders and confirm EXGSKEY1 keys.
-    let captured =
-        capture_shaders_with_assets(&spec, TargetKind::MetalMacOs).expect("capture asset spec");
+    let captured = with_spec(|spec| capture_shaders_with_assets(spec, TargetKind::MetalMacOs))
+        .expect("capture asset spec");
     assert!(
         captured.table.0.contains_key(&ambient_cull_selection()),
         "missing ambient cull selection"
@@ -275,95 +281,98 @@ fn plant_life_ambient_motes_run_compute_indirect_and_fallback_cleanly() {
             .any(|c| matches!(c, Command::DrawIndexed(..))),
         "expected honest DrawIndexed fallback"
     );
+}
 
-    // 4. Native macOS Metal bake + verify + live DrawIndexedIndirect execution.
-    #[cfg(target_os = "macos")]
-    {
+/// The bake runs the Metal compiler for every entry of every shader.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "hourly Metal bake of the world without textures"]
+fn plant_life_ambient_motes_run_on_metal() {
+    let caps_indirect = Capabilities::BASE_INSTANCE | Capabilities::INDIRECT_FIRST_INSTANCE;
+    let report = with_spec(|spec| {
         let report =
-            bake_asset_spec(&spec, TargetKind::MetalMacOs).expect("Metal AssetBakeSpec bake");
-        let verified = verify_asset_bundle(&spec, &report.bundle, TargetKind::MetalMacOs)
+            bake_asset_spec(spec, TargetKind::MetalMacOs).expect("Metal AssetBakeSpec bake");
+        let verified = verify_asset_bundle(spec, &report.bundle, TargetKind::MetalMacOs)
             .expect("Metal AssetBakeSpec verify");
         assert_eq!(verified.bundle_sha256, report.bundle_sha256);
-        let (keys, _) = ShaderKeys::decode(&report.bundle).expect("decode EXGSKEY1");
-        assert!(keys.0.contains_key(&ambient_cull_selection()));
-        assert!(keys.0.contains_key(&ambient_mote_selection()));
+        report
+    });
+    let (keys, _) = ShaderKeys::decode(&report.bundle).expect("decode EXGSKEY1");
+    assert!(keys.0.contains_key(&ambient_cull_selection()));
+    assert!(keys.0.contains_key(&ambient_mote_selection()));
 
-        let mut metal_dev = exact_gpu_metal::MetalDevice::new(caps_indirect).expect("MetalDevice");
-        let mworld = hosted_with_assets_for(
-            Args::default(),
-            Some(&report.bundle),
-            None,
-            caps_indirect,
-            false,
-        )
-        .expect("Metal plant-life");
-        let Made::Ready { mut world, .. } = mworld.into_made(None, WallTime(0)).expect("made")
-        else {
-            panic!("ready");
-        };
-        world
-            .shaders(Format::Bgra8Unorm, 1, &mut |manifest| {
-                let variants = exact_gpu_manifest::decode_metal_manifest(manifest)?;
-                metal_dev.register_shaders(variants)
-            })
-            .expect("register Metal shaders");
-        world
-            .view(ViewFacts {
-                points: [256.0, 256.0],
-                scale: 1.0,
-                safe: [0.0; 4],
-            })
-            .expect("Metal view");
-        let mut metal_saw_indirect = false;
-        let mut metal_pic = None;
-        for i in 0..4u64 {
-            let mut frame = Frame {
-                commands: Vec::new(),
-                bytes: Vec::new(),
-            };
-            let ans = world
-                .frame(
-                    FrameClock {
-                        began: HostTime(i * 33_333_334),
-                        target: HostTime((i + 1) * 33_333_334),
-                        period: 33_333_334,
-                    },
-                    &mut frame,
-                )
-                .expect("Metal frame");
-            if let Some(pic) = ans.picture {
-                metal_pic = Some(pic);
-            }
-            metal_saw_indirect |= frame
-                .commands
-                .iter()
-                .any(|c| matches!(c, Command::DrawIndexedIndirect(..)));
-            if !frame.commands.is_empty() {
-                let (replies, _) =
-                    submit_and_drain(&mut metal_dev, SubmissionId(i + 1), &frame, None);
-                world.replies(&replies);
-            }
-        }
-        assert!(
-            metal_saw_indirect,
-            "Metal Plant Life must execute DrawIndexedIndirect"
-        );
-        let pic = metal_pic.expect("Metal picture");
-        let read_frame = Frame {
+    let mut metal_dev = exact_gpu_metal::MetalDevice::new(caps_indirect).expect("MetalDevice");
+    let mworld = hosted_with_assets_for(
+        Args::default(),
+        Some(&report.bundle),
+        None,
+        caps_indirect,
+        false,
+    )
+    .expect("Metal plant-life");
+    let Made::Ready { mut world, .. } = mworld.into_made(None, WallTime(0)).expect("made") else {
+        panic!("ready");
+    };
+    world
+        .shaders(Format::Bgra8Unorm, 1, &mut |manifest| {
+            let variants = exact_gpu_manifest::decode_metal_manifest(manifest)?;
+            metal_dev.register_shaders(variants)
+        })
+        .expect("register Metal shaders");
+    world
+        .view(ViewFacts {
+            points: [256.0, 256.0],
+            scale: 1.0,
+            safe: [0.0; 4],
+        })
+        .expect("Metal view");
+    let mut metal_saw_indirect = false;
+    let mut metal_pic = None;
+    for i in 0..4u64 {
+        let mut frame = Frame {
+            commands: Vec::new(),
             bytes: Vec::new(),
-            commands: vec![Command::ReadTexture {
-                texture: pic,
-                into: 8888,
-            }],
         };
-        let (_, bgra) =
-            submit_and_drain(&mut metal_dev, SubmissionId(200), &read_frame, Some(8888));
-        let bgra = bgra.expect("Metal readback");
-        assert_eq!(bgra.len(), 256 * 256 * 4);
-        assert!(bgra
-            .as_chunks::<4>()
-            .0
+        let ans = world
+            .frame(
+                FrameClock {
+                    began: HostTime(i * 33_333_334),
+                    target: HostTime((i + 1) * 33_333_334),
+                    period: 33_333_334,
+                },
+                &mut frame,
+            )
+            .expect("Metal frame");
+        if let Some(pic) = ans.picture {
+            metal_pic = Some(pic);
+        }
+        metal_saw_indirect |= frame
+            .commands
             .iter()
-            .any(|px| px[0] > 0 || px[1] > 0 || px[2] > 0));
+            .any(|c| matches!(c, Command::DrawIndexedIndirect(..)));
+        if !frame.commands.is_empty() {
+            let (replies, _) = submit_and_drain(&mut metal_dev, SubmissionId(i + 1), &frame, None);
+            world.replies(&replies);
+        }
     }
+    assert!(
+        metal_saw_indirect,
+        "Metal Plant Life must execute DrawIndexedIndirect"
+    );
+    let pic = metal_pic.expect("Metal picture");
+    let read_frame = Frame {
+        bytes: Vec::new(),
+        commands: vec![Command::ReadTexture {
+            texture: pic,
+            into: 8888,
+        }],
+    };
+    let (_, bgra) = submit_and_drain(&mut metal_dev, SubmissionId(200), &read_frame, Some(8888));
+    let bgra = bgra.expect("Metal readback");
+    assert_eq!(bgra.len(), 256 * 256 * 4);
+    assert!(bgra
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|px| px[0] > 0 || px[1] > 0 || px[2] > 0));
 }

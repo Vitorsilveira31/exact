@@ -221,6 +221,25 @@ fn a_task_fires_each_frame_with_every_frame() {
 }
 
 #[test]
+fn a_child_s_wrong_task_body_names_the_places_without_tasks_first() {
+    let task = "  task t mount\n    scrollIntoView(\"boats\")\n  view\n    text \"a\"\n";
+    let refusal = |src: String| {
+        let error = parse(&src).unwrap_err();
+        assert_eq!(error.id, "contract-task-body", "{}", error.message);
+        error.message
+    };
+    let body = "a task body is `every(ms, action)`";
+    let root = refusal(format!("component App\n{task}"));
+    assert!(root.starts_with(body), "{root}");
+    let child = refusal(format!(
+        "component App\n  view\n    Boats()\ncomponent Boats\n{task}"
+    ));
+    let place =
+        "a component that a tab or a route shows cannot own a task: declare it in the root.";
+    assert!(child.starts_with(place) && child.contains(body), "{child}");
+}
+
+#[test]
 fn font_declarations_parse_in_shorthand_and_block_forms() {
     let file = parse(
         "font \"Body\" = \"assets/Body.ttf\"\nfont \"Display\"\n  400 = \"assets/Display.ttf\"\n  700 = \"assets/Display-Bold.otf\"\n  400 italic = \"assets/Display-Italic.ttf\"\n  100 900 = \"assets/Display-Variable.ttf\"\ncomponent App\n  view\n    text \"hello\"\n",

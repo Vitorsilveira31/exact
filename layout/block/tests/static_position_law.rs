@@ -248,7 +248,7 @@ impl SolverFrame for ReadsItsContainingBlock {
             entry.static_writing.direction = style.writing.direction;
             entry.static_position.x = entry.static_position.x + px(left as i32);
         }
-        fragment.out_of_flow = entries.into_boxed_slice();
+        fragment.out_of_flow = entries.into();
         for child in fragment.children.iter() {
             ctx.arena.retain(child.fragment);
         }

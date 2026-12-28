@@ -459,6 +459,11 @@ impl<'a> Recording<'a> {
                 false,
             );
         }
+        self.access
+            .show(encoder.cx.family(), |id| match r.get(Kind::Texture, id) {
+                Some(resources::Object::Texture(texture)) => Some(&**texture),
+                _ => None,
+            });
         self.access.host_reads(self.transfers.read_chunks());
         self.access.flush(encoder, count);
         Ok(())

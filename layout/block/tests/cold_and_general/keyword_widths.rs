@@ -52,6 +52,11 @@ fn items() -> Vec<BoxStyle> {
             second(&mut s);
             out.push(s);
         }
+        out.extend([Display::Block, Display::Grid].map(|display| {
+            let mut s = style(display);
+            first(&mut s);
+            s
+        }));
     }
     out
 }
@@ -62,7 +67,8 @@ fn percentage() -> Node {
     node(half, vec![text(BoxStyle::default())])
 }
 
-/// Each container around the item and a text, and that pair in a row that fits its content.
+/// Each container around the item and a text, and that pair in a row that fits its content. The
+/// item of the last two is itself a text.
 fn trees(container: &BoxStyle, item: &BoxStyle) -> Vec<Node> {
     let contents: [fn() -> Vec<Node>; 4] = [
         Vec::new,
@@ -75,16 +81,31 @@ fn trees(container: &BoxStyle, item: &BoxStyle) -> Vec<Node> {
         },
         || vec![percentage(), text(BoxStyle::default())],
     ];
+    let mut words = item.clone();
+    words.display = Display::Block;
     let mut out = vec![];
-    for content in contents {
+    for i in 0..=contents.len() {
         let tree = || {
-            let item = node(item.clone(), content());
+            let item = match contents.get(i) {
+                Some(content) => node(item.clone(), content()),
+                None => text(words.clone()),
+            };
             node(container.clone(), vec![item, text(BoxStyle::default())])
         };
         out.push(tree());
         out.push(node(flex(FlexDirection::Row), vec![tree()]));
     }
     out
+}
+
+/// Gives the item of one of the [`trees`] another style. A text stays one.
+fn restyle(tree: Node, to: &BoxStyle) {
+    let mut to = to.clone();
+    let Node(item, is_text, _) = &tree.2[0];
+    if *is_text {
+        (to.display, to.leaf_sizing) = (item.display, item.leaf_sizing);
+    }
+    assert_edit(tree, &[0], to);
 }
 
 /// Checks every path against the general solvers, and the item against `equal` in the trees
@@ -185,11 +206,56 @@ fn an_edit_turns_such_a_width_into_an_automatic_one_and_back() {
                     let mut item = automatic.clone();
                     item.size[0] = keyword(width);
                     for tree in trees(&container, &item).into_iter().step_by(2) {
-                        assert_edit(tree, &[0], automatic.clone());
+                        restyle(tree, &automatic);
                     }
                     for tree in trees(&container, &automatic).into_iter().step_by(2) {
-                        assert_edit(tree, &[0], item.clone());
+                        restyle(tree, &item);
                     }
+                }
+            }
+        }
+    }
+}
+
+/// Limits that are keywords refer to the content, before the other limit bounds it.
+#[test]
+fn limits_that_are_keywords_follow_from_the_content() {
+    use SizeKeyword::{FitContent, MaxContent, MinContent};
+    let limits = [None, Some(MinContent), Some(MaxContent), Some(FitContent)];
+    let changes: [fn(&mut BoxStyle); 11] = [
+        |_| {},
+        |s| s.size[0] = px(30.),
+        |s| s.size[0] = px(500.),
+        |s| s.size[0] = LengthValue::Percent(1.),
+        |s| s.size[0] = keyword(FitContent),
+        |s| s.flex_basis = px(30.),
+        |s| (s.size[0], s.flex_basis) = (px(500.), px(30.)),
+        |s| (s.flex_grow, s.flex_basis) = (1., px(0.)),
+        |s| s.min_size[0] = px(90.),
+        |s| s.max_size[0] = px(90.),
+        |s| s.flex_wrap = FlexWrap::Wrap,
+    ];
+    let mut blocks = vec![style(Display::Block); 3];
+    blocks[1].size[0] = px(60.);
+    blocks[2].size[0] = px(250.);
+    let [rows, columns] = [FlexDirection::Row, FlexDirection::Column].map(containers);
+    let mut at = 0;
+    for containers in [rows, columns, blocks] {
+        for (min, max) in limits.iter().flat_map(|min| limits.map(|max| (*min, max))) {
+            for display in [Display::Flex, Display::Block] {
+                for change in changes {
+                    let mut item = style(display);
+                    item.padding = [px(3.); 4];
+                    item.min_size[0] = min.map_or(LengthValue::Auto, keyword);
+                    item.max_size[0] = max.map_or(LengthValue::Auto, keyword);
+                    let unlimited = item.clone();
+                    change(&mut item);
+                    at += 1;
+                    let container = &containers[at % containers.len()];
+                    compare(&containers[0], &item, &item, |_| false);
+                    compare(container, &item, &item, |_| false);
+                    let tree = trees(container, &item).swap_remove(at % 5 * 2);
+                    restyle(tree, &unlimited);
                 }
             }
         }
@@ -203,7 +269,7 @@ fn brief(container: &BoxStyle, item: &BoxStyle) -> String {
     let flex = [item.flex_grow, item.flex_shrink];
     let edges = (item.margin, item.padding[0], item.overflow[0]);
     format!(
-        "{c:?}, item {:?} {limits:?} {flex:?} {edges:?}",
-        item.size[0]
+        "{c:?}, item {:?} {:?} {limits:?} {flex:?} {edges:?}",
+        item.display, item.size[0]
     )
 }

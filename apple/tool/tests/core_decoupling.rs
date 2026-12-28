@@ -59,7 +59,7 @@ fn std_core_product_target_graph_has_zero_kernel_or_taffy() {
             String::from_utf8_lossy(&out.stderr)
         );
         let graph = String::from_utf8_lossy(&out.stdout);
-        for forbidden in ["exact-kernel ", "taffy ", "exact-runner "] {
+        for forbidden in ["exact-kernel ", "taffy ", "exact-runner ", "exact-plan-observe "] {
             assert!(
                 !graph.contains(forbidden),
                 "{label} target graph unexpectedly depends on `{}`:\n{graph}",
@@ -120,6 +120,7 @@ fn schema_text_and_helpers_match_exact_kernel_style_and_invariants() {
         z: Some(5),
         policy: false,
         outside: false,
+        order: 0,
     };
     let own_b = exact_schema::paint_order::Own {
         positioned: false,
@@ -127,10 +128,12 @@ fn schema_text_and_helpers_match_exact_kernel_style_and_invariants() {
         z: None,
         policy: false,
         outside: false,
+        order: 0,
     };
     let pot_b = exact_schema::paint_order::Potentials {
         z: false,
         level0: true,
+        ordered: false,
     };
     let decided = exact_schema::paint_order::decide(&[(own_a, Default::default()), (own_b, pot_b)]);
     assert_eq!(decided.len(), 2);

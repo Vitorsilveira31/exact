@@ -282,6 +282,31 @@ fn a_shorthand_read_from_a_name_is_left_to_lowering() {
     assert!(e.message.contains("subtraction"), "{e}");
 }
 
+/// The names that component libraries give a list's axis and estimates.
+#[test]
+fn a_list_written_with_a_library_name_is_refused_with_what_to_write() {
+    let row = "`display=\"flex\" flex-direction=\"row\"`";
+    for (attribute, needles) in [
+        ("estimatedItemHeight=48", ["`estimated-item-height`", ""]),
+        ("estimatedItemWidth=48", ["`estimated-item-width`", row]),
+        ("initialItemCount=4", ["`initial-item-count`", ""]),
+        ("orientation=\"horizontal\"", [row, ""]),
+        ("horizontal=true", [row, ""]),
+        ("horizontal=wide", [row, ""]),
+        ("orientation=\"vertical\"", ["leave it out", ""]),
+        ("horizontal=false", ["leave it out", ""]),
+    ] {
+        let src = format!(
+            "component A\n  state wide = true\n  view\n    list virtualized=true height=100 {attribute}\n      for n in range(9) key=n\n        text `${{n}}`\n"
+        );
+        let e = contract::compile(&src).unwrap_err();
+        assert_eq!(e.id, "lower-unknown-attr", "{attribute}: {e}");
+        for needle in needles {
+            assert!(e.message.contains(needle), "{attribute}: {e}");
+        }
+    }
+}
+
 /// What a port writes first is refused with what to write.
 #[test]
 fn a_react_native_habit_is_refused_with_what_to_write() {
@@ -709,195 +734,8 @@ fn number_only_style_choices_accept_valid_css_wide_keywords() {
     }
 }
 
-/// The `style=` hint's suggestion is read back as a node's attributes and compiled: what it
-/// suggests must compile.
-#[test]
-fn the_style_hint_suggests_only_what_compiles() {
-    let hint = |style: &str| {
-        let src = format!("component A\n  view\n    text \"a\" style={style:?}\n");
-        let e = contract::compile(&src).expect_err("`style=` is refused");
-        let message = e.to_string();
-        assert!(message.contains("has no attribute `style`"), "{message}");
-        message
-    };
-    let compiles = |node: &str| {
-        let src = format!("style Title\n  font-weight=600\n\ncomponent A\n  view\n    {node}\n");
-        contract::compile(&src).unwrap_or_else(|e| panic!("{node}: {e}"));
-    };
-    let suggested = |message: &str, lead: &str| -> String {
-        let at = message
-            .find(lead)
-            .unwrap_or_else(|| panic!("{lead:?} in {message}"))
-            + lead.len();
-        message[at..].split('`').next().unwrap().to_string()
-    };
-    for (style, attrs) in [
-        // Split at `;` outside quotes and parentheses (a string attribute
-        // keeps CSS's quotes, as a quoted family name does).
-        (
-            "font-family: \"Helvetica Neue\", Arial; color: red",
-            "font-family=\"\\\"Helvetica Neue\\\", Arial\" color=\"red\"",
-        ),
-        (
-            "aria-label: \"Save; later\"; color: red",
-            "aria-label=\"\\\"Save; later\\\"\" color=\"red\"",
-        ),
-        (
-            "aria-label: f(a; b); width: calc(100% - 16px)",
-            "aria-label=\"f(a; b)\" width=\"calc(100% - 16px)\"",
-        ),
-        // `!important` is dropped from a property written once.
-        (
-            "color: red !important; padding: 8px ! important",
-            "color=\"red\" padding=\"8px\"",
-        ),
-        (
-            "font-size: 14px; font-weight: 600; line-height: 1.4",
-            "font-size=\"14px\" font-weight=600 line-height=1.4",
-        ),
-        // String shorthands keep quotes even when their CSS value is a number.
-        ("border: 0", "border=\"0\""),
-        ("border-top: 0", "border-top=\"0\""),
-        ("border-right: 0", "border-right=\"0\""),
-        ("border-bottom: 0", "border-bottom=\"0\""),
-        ("border-left: 0", "border-left=\"0\""),
-        ("columns: 2", "columns=\"2\""),
-        ("columns: 1", "columns=\"1\""),
-        ("columns: 65535", "columns=\"65535\""),
-        ("columns: 02", "columns=\"02\""),
-        ("columns: 12px", "columns=\"12px\""),
-        ("column-rule: 0", "column-rule=\"0\""),
-        (
-            "column-count: 2; column-rule-width: 0; padding: 8",
-            "column-count=2 column-rule-width=0 padding=8",
-        ),
-        // A custom property is not an attribute; the others are.
-        ("--gap: 8px; padding: 8px", "padding=\"8px\""),
-        // A plain number is unquoted, as the lexer wants it.
-        (
-            "-exact-press-opacity: 0.97; opacity: 0.5; flex: 1; color: red",
-            "-exact-press-opacity=0.97 opacity=0.5 flex=1 color=\"red\"",
-        ),
-    ] {
-        let message = hint(style);
-        assert_eq!(
-            suggested(&message, "write the declarations as attributes, `"),
-            attrs,
-            "{style}: {message}"
-        );
-        compiles(&format!("text \"a\" {attrs}"));
-    }
-    let message = hint("Title");
-    assert_eq!(suggested(&message, "write `"), "class=Title");
-    compiles("text \"a\" class=Title");
-    // No rewrite for properties that may overlap, which CSS resolves by
-    // importance and order and attributes do not: one written twice, a
-    // shorthand beside a longhand of its own, by prefix or by family.
-    for style in [
-        "padding: 8px !important; padding: 0",
-        "padding: 8px; padding: 0",
-        "padding-left: 16px !important; padding: 0",
-        "flex-direction: column; flex: 1 !important",
-        "border-top: 1px solid red; border-top-left-radius: 8px",
-        "border-radius: 8px; border-top-left-radius: 0",
-        "font: 14px Inter; line-height: 1.4",
-        "top: 4px; inset: 0",
-        "row-gap: 4px; gap: 8px",
-    ] {
-        let message = hint(style);
-        assert!(!message.contains("write "), "{style}: {message}");
-        assert!(
-            message.contains("a look nodes share is a `style Name` block"),
-            "{style}: {message}"
-        );
-    }
-    // Nothing to suggest: a custom property alone, a name with a quote or
-    // brace, a reserved word.
-    for style in [
-        "--gap: 8px",
-        "a\"b: 1",
-        "a{b}: 1",
-        "none",
-        "if",
-        "true",
-        "8px",
-    ] {
-        let message = hint(style);
-        assert!(!message.contains("write "), "{style}: {message}");
-        assert!(
-            message.contains("a look nodes share is a `style Name` block"),
-            "{style}: {message}"
-        );
-    }
-}
-
-#[test]
-fn the_style_hint_keeps_importance_for_properties_with_shared_rows() {
-    for (a, b) in [
-        ("padding-inline: 8px", "padding-left: 4px"),
-        ("padding-inline-start: 8px", "padding-left: 4px"),
-        ("margin-inline-end: 4px", "margin-right: 8px"),
-        ("border-color: red", "border-bottom-color: blue"),
-        ("border-width: 2px", "border-top: 1px solid red"),
-        ("border-top: 1px solid red", "border-color: blue"),
-        ("animation: pulse 1s", "animation-duration: 2s"),
-        ("animation-duration: 1s", "animation-duration: 2s"),
-    ] {
-        for (first, last) in [(a, b), (b, a)] {
-            let style = format!("{first} !important; {last}");
-            let src = format!("component A\n  view\n    text \"a\" style={style:?}\n");
-            let e = contract::compile(&src).unwrap_err();
-            assert_eq!(e.id, "lower-unknown-attr");
-            assert!(!e.message.contains("write "), "{style}: {e}");
-            assert!(e
-                .message
-                .contains("a look nodes share is a `style Name` block"));
-        }
-    }
-    // Distinct animation longhands compose into parts of one row without competing.
-    let app = |attrs: &str| {
-        format!("keyframes pulse\n  to opacity=0\ncomponent A\n  view\n    text \"a\" {attrs}\n")
-    };
-    let longhands: Vec<_> = exact_motion::animation::LONGHANDS
-        .into_iter()
-        .zip([
-            "pulse", "1s", "linear", "0s", "infinite", "reverse", "both", "paused",
-        ])
-        .collect();
-    for (i, a) in longhands.iter().enumerate() {
-        for b in &longhands[i + 1..] {
-            for ((first, x), (last, y)) in [(a, b), (b, a)] {
-                for importance in ["", " !important"] {
-                    let style = format!("{first}: {x}{importance}; {last}: {y}");
-                    let e = contract::compile(&app(&format!("style={style:?}"))).unwrap_err();
-                    let attrs = format!("{first}=\"{x}\" {last}=\"{y}\"");
-                    assert!(
-                        e.message
-                            .contains(&format!("write the declarations as attributes, `{attrs}`")),
-                        "{style}: {e}"
-                    );
-                    contract::compile(&app(&attrs)).unwrap_or_else(|e| panic!("{attrs}: {e}"));
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn the_style_hint_does_not_turn_invalid_column_counts_into_widths() {
-    let app = |attrs: &str| format!("component A\n  view\n    text \"a\" {attrs}\n");
-    for value in ["2.0", "2.5", "2.", "0.5", "0", "65536"] {
-        let style = format!("columns: {value}");
-        let e = contract::compile(&app(&format!("style={style:?}"))).unwrap_err();
-        let attrs = format!("columns={value}");
-        assert!(
-            e.message
-                .contains(&format!("write the declarations as attributes, `{attrs}`")),
-            "{style}: {e}"
-        );
-        contract::compile(&app(&attrs)).expect_err("invalid counts must remain refused");
-    }
-}
+#[path = "style_hints.rs"]
+mod style_hints;
 
 #[test]
 fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
@@ -930,7 +768,7 @@ fn refusals_name_what_the_author_wrote_and_suggest_one_repair() {
         (app("", "text \"a\" color=`-exact-platform-color(ios ${draft}Color, #000)`"), "lower-platform-color-literal", "`color`: write `-exact-platform-color(…)` whole, as a string literal (a branch of `?:` or `match` may be one); it is never built from a template, a concatenation or data, so the platform colours a plan names are fixed when it compiles"),
         // `14px` on a pixel row is CSS's (LLP 1102 §3.10); a negative font size is not.
         (app("", "text \"a\" font-size=\"-2px\""), "lower-attr-value", "`font-size=\"-2px\"` is not a valid `font-size`: expected a nonnegative length"),
-        (app("", "image \"symbol:add\" font-size=\"min(auto, 24px)\""), "lower-attr-value", "`font-size=\"min(auto, 24px)\"` needs a length calculation. Use px, rem, viewport lengths or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."),
+        (app("", "image \"symbol:add\" font-size=\"min(auto, 24px)\""), "lower-attr-value", "`font-size=\"min(auto, 24px)\"` needs a length calculation. Use px, rem, viewport or container lengths, or percentages inside calc(), min(), max() and clamp(), or cap a named text style with `min(-exact-title3, 24px)`."),
         (app("", "text \"a\" width=10foo"), "syntax-unquoted-length", "`width=10foo` needs quotes: a value with a unit is a string, `width=\"10foo\"` (a bare number is pixels)"),
         (app("", "image \"a.png\" alt=\"a\" style-width=\"100%\""), "lower-unknown-attr", "`image` has no attribute `style-width`; use `width` directly (for example `width=\"100%\"` or `width=200`): `image` has no `style-` prefixed size attributes"),
         (app("", "image \"a.png\" alt=\"a\" style-height=\"100%\""), "lower-unknown-attr", "`image` has no attribute `style-height`; use `height` directly (for example `height=\"100%\"` or `height=200`): `image` has no `style-` prefixed size attributes"),
@@ -1305,14 +1143,64 @@ fn one_run_reports_every_independent_mistake_call_sites_first() {
         ],
         "{found:#?}"
     );
-    // At most twenty.
-    let many = format!(
-        "component App\n  view\n    column\n{}",
-        (0..30)
-            .map(|i| format!("      text missing{i}\n"))
-            .collect::<String>()
+}
+
+/// Twenty errors are listed. A last line counts the others by id, whichever pass finds them.
+#[test]
+fn the_errors_past_the_limit_are_counted_by_id() {
+    let app = |rows: &dyn Fn(usize) -> String, count| {
+        let rows: String = (0..count).map(rows).collect();
+        format!("component App:\n  view:\n    column:\n{rows}")
+    };
+    let types = app(&|i| format!("      text missing{i}\n"), 30);
+    let lint = app(
+        &|i| match i % 3 {
+            0 => format!("      txet{i} \"a\"\n"),
+            _ => format!("      text \"a\" colr{i}=\"red\"\n"),
+        },
+        30,
     );
-    assert_eq!(compile_all("cap", &many).len(), contract::MAX_DIAGNOSTICS);
+    let lines = app(&|_| "      text \"open\n".into(), 30);
+    let members: String = (0..30).map(|i| format!("  state s{i} = = 1\n")).collect();
+    let members = format!("component App:\n{members}  view:\n    text \"a\"\n");
+    let one = app(&|i| format!("      text missing{i}\n"), 21);
+    for (source, left, line) in [
+        (
+            types,
+            "10 more errors are not listed (10 `type-unknown-name`)",
+            24,
+        ),
+        (
+            lint,
+            "10 more errors are not listed (7 `lower-unknown-attr`, 3 `lower-unknown-tag`)",
+            24,
+        ),
+        (
+            lines,
+            "10 more errors are not listed (10 `syntax-unterminated-string`)",
+            24,
+        ),
+        (
+            members,
+            "10 more errors are not listed (10 `syntax-expected-expression`)",
+            22,
+        ),
+        (
+            one,
+            "1 more error is not listed (1 `type-unknown-name`)",
+            24,
+        ),
+    ] {
+        let found = compile_all("cap", &source);
+        assert_eq!(found.len(), contract::MAX_DIAGNOSTICS + 1, "{found:#?}");
+        let (id, at, message) = found.last().unwrap();
+        assert_eq!(
+            (id.as_str(), *at),
+            ("contract-more-errors", line),
+            "{found:#?}"
+        );
+        assert!(message.starts_with(left), "{message}");
+    }
 }
 
 /// A refused member is skipped and the passes after the syntax check the

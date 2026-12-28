@@ -4,7 +4,8 @@
 
 use crate::legacy::{self, Arg};
 use crate::mix::{convert, interpolate, Interpolation, MixSpace};
-use crate::{canvas_hue, parse_canvas, wide_space, Parsed, Rgba8, Space, Wide};
+use crate::{canvas_hue, parse_canvas, wide_space, wrap, Parsed, Rgba8, Space, Wide};
+use alloc::{string::String, vec::Vec};
 
 /// How deep colours nest.
 const MAX_DEPTH: u32 = 32;
@@ -252,7 +253,7 @@ fn unclamped(space: MixSpace, args: &str) -> Option<Wide> {
             (Arg::Num(n), MixSpace::Srgb) => channel(n) / 255.0,
             (Arg::Pct(p), MixSpace::Srgb) => channel(p * 255.0 / 100.0) / 255.0,
             (Arg::Angle(_), MixSpace::Srgb) => return None,
-            (Arg::Num(n) | Arg::Angle(n), _) if i == 0 => channel(n).rem_euclid(360.0),
+            (Arg::Num(n) | Arg::Angle(n), _) if i == 0 => wrap(channel(n), 360.0),
             (Arg::Num(n) | Arg::Pct(n), _) if i > 0 => channel(n),
             _ => return None,
         };

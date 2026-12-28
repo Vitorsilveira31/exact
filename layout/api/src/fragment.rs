@@ -7,6 +7,7 @@ use crate::{child_list::*, space::*, style::NodeInfo, types::*, LineRecord};
 use alloc::{collections::VecDeque, rc::Rc};
 use core::cell::RefCell;
 use exact_layout_unit::*;
+use exact_sort::SmallSort;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Fragment {
@@ -29,10 +30,35 @@ pub struct Fragment {
     pub end_margin_strut: MarginStrut,
     pub exclusions_out: Option<ExclusionSpaceId>,
     pub break_token: Option<BreakTokenId>,
-    pub out_of_flow: Box<[OutOfFlow]>,
+    pub out_of_flow: OutOfFlows,
     pub proof: HeightProof,
     pub provisional: Option<EstimateRevision>,
 }
+
+/// The out-of-flow boxes that a layout leaves to a container around it. Most leave none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[allow(clippy::box_collection)]
+pub struct OutOfFlows(Option<Box<Vec<OutOfFlow>>>);
+impl core::ops::Deref for OutOfFlows {
+    type Target = [OutOfFlow];
+    #[inline(always)]
+    fn deref(&self) -> &[OutOfFlow] {
+        self.0.as_deref().map_or(&[], |list| list)
+    }
+}
+impl From<Vec<OutOfFlow>> for OutOfFlows {
+    #[inline(always)]
+    fn from(list: Vec<OutOfFlow>) -> Self {
+        Self((!list.is_empty()).then(|| Box::new(list)))
+    }
+}
+impl From<Box<[OutOfFlow]>> for OutOfFlows {
+    fn from(list: Box<[OutOfFlow]>) -> Self {
+        list.into_vec().into()
+    }
+}
+/// A fragment and its count fill four cache lines.
+const _: () = assert!(core::mem::size_of::<(Fragment, u32)>() <= 256);
 
 impl Fragment {
     fn clamp_baselines(&mut self, writing: Writing) {
@@ -286,7 +312,8 @@ pub(crate) struct Storage {
     next: u32,
     pub(crate) fragments: crate::pages::Pages<(Fragment, u32)>,
     pending: Pending,
-    spaces: SpaceInterner,
+    /// The spaces that a [`SpaceId`] cannot pack, and those that a record names.
+    spaces: Interner<ConstraintSpace>,
     exclusions: ExclusionSpaceInterner,
     lines: Option<Box<dyn crate::lines::LineTable>>,
     breaks: Interner<Vec<u8>>,
@@ -382,15 +409,54 @@ impl ColumnRecord {
     }
 }
 impl Storage {
+    fn named(&self, name: SpaceName) -> &ConstraintSpace {
+        self.spaces.get(name.0).expect("unknown space")
+    }
     #[inline(always)]
-    fn space(&self, id: SpaceId) -> &ConstraintSpace {
-        self.spaces.get(id).expect("unknown space")
+    fn space(&self, id: &SpaceId) -> ConstraintSpace {
+        match id.name() {
+            None => id.unpack(),
+            Some(name) => {
+                core::hint::cold_path();
+                *self.named(name)
+            }
+        }
+    }
+    /// [`ConstraintSpace::answers`] for the space of the layout `id`.
+    #[inline(always)]
+    pub(crate) fn space_answers(
+        &self,
+        id: FragmentId,
+        asked: &ConstraintSpace,
+        info: &NodeInfo<'_>,
+    ) -> bool {
+        let layout = &self.fragments.get(&id).expect("unknown fragment").0;
+        layout.key.0.answers(asked, info, &self.spaces)
     }
     fn retain(&mut self, id: FragmentId) {
+        match self.fragments.near_mut(&id) {
+            Some((_, refs)) => *refs += 1,
+            None => self.search_and_retain(id),
+        }
+    }
+    #[inline(never)]
+    fn search_and_retain(&mut self, id: FragmentId) {
         self.fragments.get_mut(&id).expect("unknown fragment").1 += 1
     }
     #[inline]
     fn release(&mut self, id: FragmentId) {
+        match self.fragments.near_mut(&id) {
+            Some((_, refs)) if *refs > 1 => *refs -= 1,
+            Some(_) => self.release_last(id),
+            None => self.search_and_release(id),
+        }
+    }
+    #[inline(never)]
+    fn release_last(&mut self, id: FragmentId) {
+        self.pending.push_back(Release::Fragment(id))
+    }
+    #[inline(never)]
+    fn search_and_release(&mut self, id: FragmentId) {
         let refs = &mut self.fragments.get_mut(&id).expect("unknown fragment").1;
         if *refs > 1 {
             *refs -= 1
@@ -398,8 +464,17 @@ impl Storage {
             self.pending.push_back(Release::Fragment(id))
         }
     }
-    fn release_space(&mut self, id: SpaceId) {
-        let (exclusions, token) = self.spaces.release_edges(id);
+    #[inline(always)]
+    fn release_space(&mut self, id: &SpaceId) {
+        if let Some(name) = id.name() {
+            core::hint::cold_path();
+            self.release_name(name);
+        }
+    }
+    fn release_name(&mut self, name: SpaceName) {
+        let space = self.named(name);
+        let (exclusions, token) = (space.exclusions, space.incoming_break);
+        self.spaces.release(name.0);
         if let Some(e) = exclusions {
             self.pending.push_back(Release::Exclusions(e));
         }
@@ -407,28 +482,49 @@ impl Storage {
             self.pending.push_back(Release::Break(t));
         }
     }
-    fn retain_space_inner(&mut self, id: SpaceId) {
-        let space = self.spaces.retain(id);
+    #[inline(always)]
+    fn retain_space(&mut self, id: &SpaceId) {
+        if let Some(name) = id.name() {
+            core::hint::cold_path();
+            self.retain_name(name);
+        }
+    }
+    fn retain_name(&mut self, name: SpaceName) {
+        let space = self.spaces.retain(name.0);
         let (exclusions, token) = (space.exclusions, space.incoming_break);
         self.retain_edges(exclusions, token);
     }
+    fn name_space(&mut self, space: ConstraintSpace) -> SpaceName {
+        let (exclusions, token) = (space.exclusions, space.incoming_break);
+        self.retain_edges(exclusions, token);
+        SpaceName(self.spaces.intern(space))
+    }
     #[inline(always)]
-    fn intern_space(
+    fn pack_space(
         &mut self,
         space: &ConstraintSpace,
         deps: &SubtreeDeps,
         hints: SubtreeHints,
     ) -> SpaceId {
-        let id = self.spaces.intern_for(space, deps, hints);
-        if space.exclusions.is_some() || space.incoming_break.is_some() {
-            self.retain_space_edges(id);
-        }
-        id
+        SpaceId::of_normal_form(space, deps, hints)
+            .unwrap_or_else(|| self.normalize_and_pack(space, deps, hints))
     }
-    fn retain_space_edges(&mut self, id: SpaceId) {
-        let space = self.spaces.get(id).expect("unknown space");
-        let (exclusions, token) = (space.exclusions, space.incoming_break);
-        self.retain_edges(exclusions, token);
+    /// Out of line, as the copy of the space would be in the frame of every solver.
+    #[inline(never)]
+    fn normalize_and_pack(
+        &mut self,
+        space: &ConstraintSpace,
+        deps: &SubtreeDeps,
+        hints: SubtreeHints,
+    ) -> SpaceId {
+        self.pack_normalized(&space.normalize_for(deps, hints))
+    }
+    #[inline(always)]
+    fn pack_normalized(&mut self, space: &ConstraintSpace) -> SpaceId {
+        SpaceId::of(space).unwrap_or_else(|| {
+            core::hint::cold_path();
+            SpaceId::named(self.name_space(*space))
+        })
     }
     #[inline(always)]
     fn retain_edges(&mut self, exclusions: Option<ExclusionSpaceId>, token: Option<BreakTokenId>) {
@@ -436,7 +532,7 @@ impl Storage {
             self.exclusions.retain(e);
         }
         if let Some(t) = token {
-            self.breaks.retain(t.0);
+            self.breaks.retain(t.get());
         }
     }
     /// The name of the next fragment, `f`, with what it names besides its space retained.
@@ -452,7 +548,7 @@ impl Storage {
         }
         if let Some(t) = f.break_token {
             core::hint::cold_path();
-            self.breaks.retain(t.0);
+            self.breaks.retain(t.get());
         }
         let id = FragmentId(self.next);
         self.next = self.next.checked_add(1).expect("fragment arena exhausted");
@@ -502,7 +598,7 @@ impl Storage {
             Some(held)
         });
         let (space, named, released) = last?;
-        self.release_space(space);
+        self.release_space(&space);
         if let Some((exclusions, token, lines)) = named {
             if let Some(e) = exclusions {
                 self.pending.push_back(Release::Exclusions(e));
@@ -532,7 +628,7 @@ impl Storage {
                 self.exclusions.release(e);
             }
             Release::Break(t) => {
-                self.breaks.release(t.0);
+                self.breaks.release(t.get());
             }
             Release::Lines(l) => self.release_lines(l),
             Release::Directory(mut directory) => {
@@ -573,14 +669,10 @@ pub struct FragmentArena {
 }
 impl Default for FragmentArena {
     fn default() -> Self {
-        let mut store = Storage {
+        let store = Storage {
             fragments: crate::pages::Pages::dense(),
             ..Storage::default()
         };
-        // Space zero is the session's permanent unconstrained space.
-        store
-            .spaces
-            .intern(&ConstraintSpace::default(), &SubtreeDeps::default());
         Self {
             store: Rc::new(RefCell::new(store)),
         }
@@ -591,12 +683,17 @@ impl FragmentArena {
         f.children.take_into(self);
         let mut s = self.store.borrow_mut();
         if f.scroll.is_some() {
-            f.clamp_baselines(s.spaces.get(f.key.0).expect("unknown space").writing);
+            let writing = s.space(&f.key.0).writing;
+            f.clamp_baselines(writing);
         }
-        s.retain_space_inner(f.key.0);
+        s.retain_space(&f.key.0);
         let id = s.name_next(&f);
         s.fragments.insert_fresh_with(id, || (f, 1));
         id
+    }
+    /// What the next fragment will be called.
+    pub(crate) fn next_id(&self) -> FragmentId {
+        FragmentId(self.store.borrow().next)
     }
     /// Interns `space` (normalized against `deps` and `hints`), stamps `f.key = (space_id, epoch)`,
     /// and inserts `f` in a single arena borrow without a separate retain/release pair.
@@ -614,7 +711,7 @@ impl FragmentArena {
             f.clamp_baselines(space.writing);
         }
         let mut s = self.store.borrow_mut();
-        let space_id = s.intern_space(space, deps, hints);
+        let space_id = s.pack_space(space, deps, hints);
         f.key = (space_id, epoch);
         let id = s.name_next(&f);
         s.fragments.insert_fresh_with(id, || (f, 1));
@@ -644,7 +741,7 @@ impl FragmentArena {
             baselines = baselines.clamped(logical_size(space.writing, size)[1]);
         }
         let mut s = self.store.borrow_mut();
-        let space_id = s.intern_space(space, deps, hints);
+        let space_id = s.pack_space(space, deps, hints);
         let id = FragmentId(s.next);
         s.next = s.next.checked_add(1).expect("fragment arena exhausted");
         let overflow = LayoutRect {
@@ -673,6 +770,13 @@ impl FragmentArena {
         });
         id
     }
+    /// Inserts a copy of `id` with `children` in place of its own.
+    #[inline(never)]
+    pub(crate) fn insert_with_children(&self, id: FragmentId, children: ChildList) -> FragmentId {
+        let mut copy = self.with(id, Fragment::clone);
+        copy.children = children;
+        self.insert(copy)
+    }
     pub fn get(&self, id: FragmentId) -> Rc<Fragment> {
         Rc::new(self.borrow(id).clone())
     }
@@ -700,7 +804,26 @@ impl FragmentArena {
     ) -> R {
         let store = self.store.borrow();
         let fragment = &store.fragments.get(&id).expect("unknown fragment").0;
-        f(fragment, store.space(fragment.key.0))
+        f(fragment, &store.space(&fragment.key.0))
+    }
+    /// Reads the fragment placed for each of `kids` in `parent`, with the epoch of `parent`.
+    #[inline]
+    pub(crate) fn with_children(
+        &self,
+        parent: FragmentId,
+        kids: &[NodeKey],
+        mut read: impl FnMut(usize, FragmentId, &Fragment, Epoch) -> Option<()>,
+    ) -> Option<()> {
+        let s = self.store.borrow();
+        let parent = &s.fragments.get(&parent)?.0;
+        if parent.children.len() < kids.len() {
+            return None;
+        }
+        for (i, placed) in parent.children.iter().take(kids.len()).enumerate() {
+            let child = &s.fragments.get(&placed.fragment)?.0;
+            read(i, placed.fragment, child, parent.key.1)?;
+        }
+        Some(())
     }
     /// If `parent` has a non-provisional child fragment at `index` for `node`,
     /// returns `(child_id, epoch)`. A patch of `parent` gives up without one: a place that
@@ -736,8 +859,7 @@ impl FragmentArena {
         if child.node != node || child.provisional.is_some() {
             return Err(None);
         }
-        let kept = s.spaces.get(child.key.0).expect("unknown space");
-        if child.key.1 != info.epoch || !kept.answers(space, info) {
+        if child.key.1 != info.epoch || !child.key.0.answers(space, info, &s.spaces) {
             return Err(Some(id));
         }
         *refs += 1;
@@ -765,7 +887,7 @@ impl FragmentArena {
             .iter()
             .map(|(slot, (_, n))| (FragmentId(slot as u32), *n as usize))
             .collect();
-        counts.sort();
+        counts.small_sort();
         let mut lists = crate::no_std_collections::HashSet::new();
         let mut held = Vec::new();
         for (_, (fragment, _)) in s.fragments.iter() {
@@ -863,36 +985,45 @@ impl FragmentArena {
         deps: &SubtreeDeps,
         hints: SubtreeHints,
     ) -> SpaceId {
-        self.store.borrow_mut().intern_space(v, deps, hints)
-    }
-    #[inline]
-    pub(crate) fn lookup_normalized_space(&self, norm: &ConstraintSpace) -> Option<SpaceId> {
-        self.store.borrow().spaces.lookup_normalized(norm)
+        self.store.borrow_mut().pack_space(v, deps, hints)
     }
     #[inline]
     pub(crate) fn intern_normalized_space(&self, norm: &ConstraintSpace) -> SpaceId {
-        let mut s = self.store.borrow_mut();
-        let id = s.spaces.intern_normalized(norm);
-        if norm.exclusions.is_some() || norm.incoming_break.is_some() {
-            s.retain_space_edges(id);
-        }
-        id
+        self.store.borrow_mut().pack_normalized(norm)
     }
+    #[inline]
     pub fn space(&self, id: SpaceId) -> ConstraintSpace {
-        *self.store.borrow().space(id)
+        self.store.borrow().space(&id)
     }
     /// Public for tests.
+    #[inline]
     pub fn release_space(&self, id: SpaceId) {
-        self.store.borrow_mut().release_space(id)
+        self.store.borrow_mut().release_space(&id)
     }
+    #[inline]
     pub(crate) fn retain_space(&self, id: SpaceId) {
-        self.store.borrow_mut().retain_space_inner(id);
+        self.store.borrow_mut().retain_space(&id);
+    }
+    /// A name for the space `id`, which its holder releases.
+    pub(crate) fn name_space(&self, id: SpaceId) -> SpaceName {
+        let mut s = self.store.borrow_mut();
+        let space = s.space(&id);
+        s.name_space(space)
+    }
+    pub(crate) fn retain_name(&self, name: SpaceName) {
+        self.store.borrow_mut().retain_name(name)
+    }
+    pub(crate) fn release_name(&self, name: SpaceName) {
+        self.store.borrow_mut().release_name(name)
+    }
+    pub(crate) fn named_space(&self, name: SpaceName) -> SpaceId {
+        SpaceId::of(self.store.borrow().named(name)).unwrap_or(SpaceId::named(name))
     }
     #[inline]
     pub(crate) fn retain_fragment_space(&self, frag: FragmentId) -> SpaceId {
         let mut s = self.store.borrow_mut();
         let id = s.fragments.get(&frag).expect("unknown fragment").0.key.0;
-        s.retain_space_inner(id);
+        s.retain_space(&id);
         id
     }
     #[inline]
@@ -1001,13 +1132,13 @@ impl FragmentArena {
     }
     /// Public for tests.
     pub fn intern_break(&self, bytes: Vec<u8>) -> BreakTokenId {
-        BreakTokenId(self.store.borrow_mut().breaks.intern(bytes))
+        BreakTokenId::new(self.store.borrow_mut().breaks.intern(bytes))
     }
     pub(crate) fn break_token(&self, id: BreakTokenId) -> Vec<u8> {
         self.store
             .borrow()
             .breaks
-            .get(id.0)
+            .get(id.get())
             .expect("unknown break")
             .clone()
     }

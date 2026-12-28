@@ -694,3 +694,11 @@ impl HostSession {
         .to_string()
     }
 }
+
+#[cfg(feature = "refusals")]
+impl HostSession {
+    /// Reads what the store keeps. The session alone changes its selection.
+    pub fn store(&self) -> &Delivery {
+        &self.store
+    }
+}

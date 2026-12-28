@@ -1,0 +1,33 @@
+component App:
+  state kept = 0
+  state changed = false
+  action keep:
+    kept = kept + 1
+  action change:
+    changed = !changed
+  view:
+    column width="100%" height="100%":
+      button "Replace" commandfor="replace" command="show-modal" testId="ask-replace"
+      button "Erase" commandfor="erase" command="show-modal" testId="ask-erase"
+      button "Rename" commandfor="rename" command="show-modal" testId="ask-rename"
+      button "Change" press=change testId="change"
+      button "Keep" press=keep testId="keep"
+      text `${kept}` testId="kept"
+      dialog id="replace" role="alertdialog" aria-label="Replace the dictionary?" testId="replace":
+        image (changed ? "assets/back.png" : "assets/cover.png") alt="Second edition" width=48 height=72 object-fit="contain"
+        text "The old edition is deleted."
+        button "Replace" press=keep commandfor="replace" command="close"
+        button "Cancel" commandfor="replace" command="close"
+      dialog id="erase" role="alertdialog" aria-label="Erase the deck?" testId="erase":
+        if !changed:
+          image "symbol:delete" alt="" color="-exact-system-red"
+        text "This cannot be undone."
+        button "Erase" press=keep destructive=true commandfor="erase" command="close"
+        button "Cancel" commandfor="erase" command="close"
+      dialog id="rename" role="alertdialog" aria-label="Rename the deck?" testId="rename":
+        text "Its cards stay."
+        button "Rename" press=keep commandfor="rename" command="close"
+        button "Cancel" commandfor="rename" command="close"
+      list virtualized=true width=320 height=40:
+        for word in ["one", "two"] key=word:
+          text word

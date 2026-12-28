@@ -72,9 +72,9 @@ func inlineParagraph(
   let ownerIsLink = isLink(id)
   var stack = children.reversed().map { ($0, true, ownerIsLink, UInt32?.none, NSObject?.none) }
   while let (child, include, parentIsLink, parentControl, parentPill) = stack.popLast() {
-    guard let node = snapshot.node(child), node.kind == SceneKind.text.rawValue,
-      !snapshot.displayNone(child)
-    else { continue }
+    guard let node = snapshot.node(child), !snapshot.displayNone(child) else { continue }
+    let symbol = isRunSymbol(node)
+    guard symbol || node.kind == SceneKind.text.rawValue else { continue }
     let linked = parentIsLink || isLink(child)
     let control = node.flags & SceneFlag.pressable != 0 ? child : parentControl
     let pill = label == nil ? nil : inlinePill(host, snapshot, child, in: parentPill)
@@ -84,7 +84,8 @@ func inlineParagraph(
       #if ACCESSIBILITY
         hidden = hidden || host.accessState(child) & SceneState.hidden != 0
       #endif
-      if hidden || exact_snapshot_row(snapshot.raw, SceneTable.label.rawValue, UInt64(child)) != nil
+      if hidden || symbol
+        || exact_snapshot_row(snapshot.raw, SceneTable.label.rawValue, UInt64(child)) != nil
       {
         // Copy the prefix only when the accessible text diverges from the visible runs.
         if spoken == nil { spoken = content.string }
@@ -97,29 +98,36 @@ func inlineParagraph(
       for run in nested.reversed() { stack.append((run, speak, linked, control, pill)) }
       continue
     }
-    let text = snapshot.text(child)
+    let text = symbol ? symbolText(child) : snapshot.text(child)
     if speak { spoken?.append(text) }
     if text.isEmpty { continue }
     guard let label else {
       content.mutableString.append(text)
       continue
     }
-    let run = host.textStyle(child)
+    // An image has no text style. Its sign takes that of the text around it, but no underline.
+    let styled = symbol ? UInt32(exactly: snapshot.parent(child)) ?? child : child
+    let run = host.textStyle(styled)
     let spacing = CGFloat(run?.spacing ?? 0)
     var attributes = lineAttributes(
-      host.platformFont(child), height, label.textAlignment, label.lineBreakMode,
-      spacing, direction, hyphenate: hyphenate)
-    attributes.merge(textDecoration(run?.decoration ?? 0)) { _, new in new }
+      host.platformFont(styled), height, label.textAlignment, label.lineBreakMode,
+      spacing, direction, hyphenate: hyphenate,
+      tightening: label.allowsDefaultTighteningForTruncation)
+    attributes.merge(textDecoration(symbol ? 0 : run?.decoration ?? 0)) { _, new in new }
     attributes[.foregroundColor] = ink(child, linked)
     if let pill { attributes[inlinePillKey] = pill }
     // Keep ownership through whitespace collapse, styled descendants and repeated words.
     if let control { attributes[inlineTarget] = NSNumber(value: control) }
+    markLanguage(&attributes, snapshot, child)
+    markRoom(&attributes, snapshot, child)
+    markHover(&attributes, snapshot, child, in: id)
+    markSymbol(&attributes, symbol ? child : nil)
     content.append(
       markdownText(
         host, child, text, label, height, direction, hyphenate, spacing, attributes)
         ?? NSAttributedString(string: text, attributes: attributes))
   }
-  directAtoms(content, label)
+  directAtoms(content)
   let final = paragraphText(content, white)
   if let owner = host.views[id], snapshot.role(id) != .none,
     exact_snapshot_row(snapshot.raw, SceneTable.label.rawValue, UInt64(id)) == nil
@@ -128,10 +136,27 @@ func inlineParagraph(
     let speech = spoken.map { NSAttributedString(string: $0) }
     owner.accessibilityLabel = speech.map { paragraphText($0, white).string } ?? final.string
   }
-  return final
+  hearHover(host, final, label)
+  return placeRooms(final)
 }
 
 let inlineTarget = NSAttributedString.Key("ExactInlineTarget")
 
 // A text with inline atoms links the concrete overload.
-@inline(__always) private func directAtoms<T>(_: T, _: UIView?) {}
+@inline(__always) private func directAtoms<T>(_: T) {}
+
+// A paragraph with an element that hears the pointer links the concrete overloads.
+@inline(__always) private func markHover<T>(_: inout T, _: Snapshot, _: UInt32, in _: UInt32) {}
+@inline(__always) private func hearHover<T>(_: SessionView, _: T, _: UIView?) {}
+
+// A paragraph with a symbol inside it links the concrete overloads.
+@inline(__always) private func isRunSymbol<T>(_: T) -> Bool { false }
+@inline(__always) private func markSymbol<T>(_: inout T, _: UInt32?) {}
+@inline(__always) private func symbolText<T>(_: T) -> String { "" }
+
+// An app with `lang` links the concrete overload.
+@inline(__always) private func markLanguage<T>(_: inout T, _: Snapshot, _: UInt32) {}
+
+// A paragraph with padding inside it links the concrete overloads.
+@inline(__always) private func markRoom<T>(_: inout T, _: Snapshot, _: UInt32) {}
+@inline(__always) private func placeRooms<T>(_ text: T) -> T { text }

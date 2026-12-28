@@ -53,7 +53,7 @@ fn a_width_memo_counts_only_in_its_run_and_many_give_back_their_room() {
         index,
         generation: 0,
     };
-    let mut memos = cold::WidthMemos::default();
+    let mut memos = widths::WidthMemos::default();
     let sizes = MinMaxSizes::default();
     memos.insert(key(3), true, sizes);
     assert_eq!(memos.get(&key(3)), Some((true, sizes)));

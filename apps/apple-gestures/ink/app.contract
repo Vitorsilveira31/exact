@@ -1,0 +1,24 @@
+use ink-pad from "local/ink"
+
+component App:
+  state promptID = "A"
+  state distance = 0
+  action trace(dx: number, dy: number):
+    distance = distance + max(dx, -dx) + max(dy, -dy)
+  action undo:
+    ink-pad.undo(target="pad")
+  action clear:
+    ink-pad.clear(target="pad")
+  action advance:
+    promptID = promptID == "A" ? "B" : "A"
+    distance = 0
+  view:
+    column gap=16:
+      text `Trace ${promptID}`
+      view pan=trace:
+        ink-pad prompt=promptID width="100%" height=180 id="pad"
+      row gap=16:
+        button "Undo" press=undo
+        button "Clear" press=clear
+        button "Next prompt" press=advance
+      text `Practice distance: ${distance}`

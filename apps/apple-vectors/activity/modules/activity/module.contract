@@ -1,0 +1,8 @@
+type Week = { label: string, days: number }
+
+module:
+  view study-chart:
+    prop heading: string
+    prop xTitle: string
+    prop yTitle: string
+    prop weeks: Week[]

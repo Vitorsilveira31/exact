@@ -94,6 +94,7 @@ pub(crate) fn document(
     runner: &DevStyleSnapshot,
     set: &LaunchSet,
     keep_headers: bool,
+    answers: bool,
 ) -> Result<Launch, String> {
     // The paired lab check publishes the same fixture through the ordinary request path.
     #[cfg(debug_assertions)]
@@ -166,6 +167,10 @@ pub(crate) fn document(
         let source = sources::fetch_index(plan, &row.source)
             .ok_or("A launch row names a declared source")?;
         let fetch = &plan.fetches[source];
+        // A page that never takes the reply would keep its picture.
+        if plan.answers_picture(fetch) {
+            continue;
+        }
         let params = &plan.sources[fetch.source.0 as usize].params;
         let kinds = || {
             params
@@ -238,8 +243,14 @@ pub(crate) fn document(
         plan.facts.development,
         compares,
         eager,
+        answers && plan.routes[route].render == RenderPolicy::Request,
     )?
     .replace("/*decode*/", shared_decoder(plan));
+    let boot = if boot.contains("/*plan*/") {
+        boot.replace("/*plan*/", &quote(&crate::web_keep::plan_digest12(plan)))
+    } else {
+        boot
+    };
     let (dev_cold, caught) = pick(
         plan.facts.development,
         ("||globalThis.exactSessionCold", "work.caught++"),
@@ -251,9 +262,15 @@ pub(crate) fn document(
         super::ROUTE_ENCODER.trim_end(),
     );
     let definitions = super::url_prelude(plan) + encoder;
-    let options = request_options(",referrer", plan.has_timeouts(), false);
+    let options = request_options(
+        ",referrer",
+        plan.has_timeouts(),
+        false,
+        plan.facts.development,
+    );
     let send = if eager {
-        let response = response_body(RESPONSE, true, keep_headers)?;
+        let response = response_body(RESPONSE, true, keep_headers, plan.has_pictures())?;
+        let response = crate::live_reads::tagged(plan, response);
         format!("return fetch(request.url,options){response};")
     } else {
         // Observe a rejection until adoption. Unclaimed requests never read the body.
@@ -430,6 +447,7 @@ fn launch_template(
     development: bool,
     compares: bool,
     startup: bool,
+    answers: bool,
 ) -> Result<String, String> {
     for (marker, count) in [
         ("/*work{*/", 8),
@@ -438,13 +456,19 @@ fn launch_template(
         ("/*}args*/", 2),
         ("/*settle{*/", 1),
         ("/*}settle*/", 1),
-        ("/*}else{*/", 11),
+        ("/*sent{*/", 2),
+        ("/*}sent*/", 2),
+        ("/*rest{*/", 1),
+        ("/*}rest*/", 1),
+        ("/*}else{*/", 14),
     ] {
         if template.matches(marker).count() != count {
             return Err(format!("Restore the launch alternatives: {marker}"));
         }
     }
     let template = super::select_template(template, "work", development);
+    let template = super::select_template(&template, "sent", answers);
+    let template = super::select_template(&template, "rest", answers);
     let template = super::select_template(&template, "settle", startup);
     Ok(super::select_template(&template, "args", compares)
         .lines()
@@ -471,7 +495,7 @@ pub(crate) fn scalar_reads(plan: &Plan) -> bool {
         && !sources::keyed(plan)
         && !crate::app_data::esm::enabled(plan)
         && !sources::platforms(plan)
-        && !plan.facts.worlds.enabled()
+        && !plan.facts.worlds.reads_records()
         && !plan.resources.is_empty()
         && !plan.fetches.is_empty()
         && plan.modules.is_empty()
@@ -495,7 +519,7 @@ pub(crate) fn omit_refresh(mut runtime: String) -> Result<String, String> {
 }
 
 #[derive(Clone, Copy, Default)]
-pub(crate) struct Transport {
+pub(crate) struct Transport<'a> {
     pub startup: bool,
     pub eager: bool,
     pub development: bool,
@@ -506,16 +530,117 @@ pub(crate) struct Transport {
     pub bare: bool,
     pub direct: bool,
     pub app_mutations: bool,
+    pub misfit: &'static str,
     pub account: bool,
     pub modules: bool,
+    /// Whether a mutation takes the outcome of a `share`.
+    pub shares: bool,
+    /// Whether a mutation checks or replaces a range of a field.
+    pub ranges: bool,
     pub timeouts: bool,
+    /// Whether a source answers an `Image`.
+    pub pictures: bool,
+    /// The resources whose reads leave while their view's script loads (`split_reads`).
+    pub split_reads: &'a [usize],
+}
+
+/// The call that sends a read early, by which the splitter knows a document that has one.
+pub(crate) const EARLY_READ: &str = "(e.request,e.controller,e.forced,e.early)";
+
+/// The resources whose reads can leave before their turn commits (LLP 1172.007.001 D4), or none if
+/// the page cannot hold them. A method that can write needs a commit first.
+pub(crate) fn split_reads(plan: &Plan) -> Vec<usize> {
+    // A page with field or guard waits can hold two turns at once (`blur-retry.js`). A `reset`
+    // decides which answers may be kept by when they were asked (`web_keep`).
+    if plan.facts.route_blur.get()
+        || !plan.route_guards.is_empty()
+        || plan.facts.route_options.fresh.is_some()
+        || crate::admission::auth::declared(plan)
+        || plan.facts.replies.enabled()
+        || crate::live_reads::enabled(plan)
+    {
+        return vec![];
+    }
+    let reads = |row: &exact_plan::ResourcesRow| {
+        let fetch = plan.fetch_named(plan.str(row.source))?;
+        // A reply that no turn takes would keep its picture.
+        if plan.answers_picture(fetch) {
+            return None;
+        }
+        let query = match (plan.str(fetch.method), plan.str(fetch.body)) {
+            ("GET", "") => return Some(true),
+            ("POST", "graphql") => plan.str(fetch.document).to_owned(),
+            ("POST", "json") => {
+                let mut names = plan.fetch_parts(fetch.params).map(|(name, _)| name);
+                let arg = row
+                    .args
+                    .iter()
+                    .nth(names.position(|name| name == "query")?)?;
+                let value = crate::bindings::constant_value(plan, plan.arg(arg).expr)?;
+                value.as_str()?.to_owned()
+            }
+            _ => return None,
+        };
+        Some(exact_plan::launch_set::is_readonly_graphql_document(&query))
+    };
+    let rows = plan.resources.iter().enumerate();
+    rows.filter_map(|(id, row)| reads(row)?.then_some(id))
+        .collect()
+}
+
+/// What sends the reads of a turn that waits for a view's script with it, by its hook
+/// (LLP 1172.007.001). No read leaves while a write is outstanding. One that a later write could
+/// have changed is read again past the browser's cache.
+pub(crate) fn split_read_parts(launch: bool, transport: Transport) -> [(&'static str, String); 5] {
+    let ids = transport.split_reads;
+    if ids.is_empty() {
+        return ["find", "send", "early", "take", "forced"].map(|hook| (hook, String::new()));
+    }
+    let busy = pick(
+        transport.mutations,
+        "!mutations.some(m=>m.active.length||m.waiting?.length)&&",
+    );
+    let find = format!(
+        "const key=e=>{{const r=resources[e.resource];return JSON.stringify([r?.family??e.resource,r?.key,r?.identity??r?.signature,e.request,!!e.forced]);}},\
+         reads=error.regionPending&&resources.map(r=>r.active).filter(e=>{busy}e&&!e.capability&&{ids:?}.includes(resources[e.resource].family??e.resource)).map(e=>[key(e),e]);"
+    );
+    let hold = include_str!("split-reads.js");
+    let hold = super::select_template(hold, "writes", transport.mutations);
+    // Documents share the turn and its split views only while its text is the same in each, so what
+    // a document can send goes in its own `carry`: without a launch script, nothing leaves early.
+    let (entry, read) = if transport.startup {
+        ("entry", "entry")
+    } else {
+        ("e", "capability")
+    };
+    let send = optional(launch, || format!(" fetchRequest{EARLY_READ}"));
+    [
+        ("find", find),
+        ("send", hold.lines().map(str::trim).collect()),
+        (
+            "early",
+            format!("{{const e={read};if(e.early)return{send};}}"),
+        ),
+        ("take", format!("??turn.reads?.take({entry})")),
+        ("forced", "e.forced||".into()),
+    ]
+}
+
+/// Places those parts. The splitter drops them where they cannot help (`data_split::split`).
+fn wire_split_reads(source: &mut String, launch: bool, transport: Transport) {
+    for (hook, part) in split_read_parts(launch, transport) {
+        let part = optional(!part.is_empty(), || {
+            format!("/*split-reads{{*/{part}/*}}split-reads*/")
+        });
+        *source = source.replace(&format!("/*split-reads.{hook}*/"), &part);
+    }
 }
 
 const READ_REQUEST: &str = "const {request}=entry,forced=entry.forced||false;";
 const TRACE_REQUEST: &str = "work.push({ticket,forced,method:request.method,url:request.url,body:request.body,headers:request.headers});";
 // Claim before yielding so the launch script's retirement preserves the reply.
-const LAUNCH_TAKE: &str = "const {request,forced=false}=entry,held=launch?.take(entry.resource,request,forced,routeTop()[2]);if(held)entry.controller=held.controller;";
-const LAUNCH_TAKE_KEYED: &str = "const {request,forced=false}=entry,held=launch?.take(resources[entry.resource]?.family??entry.resource,request,forced,routeTop()[2]);if(held)entry.controller=held.controller;";
+const LAUNCH_TAKE: &str = "const {request,forced=false}=entry,held=launch?.take(entry.resource,request,forced,routeTop()[2])/*split-reads.take*/;if(held)entry.controller=held.controller;";
+const LAUNCH_TAKE_KEYED: &str = "const {request,forced=false}=entry,held=launch?.take(resources[entry.resource]?.family??entry.resource,request,forced,routeTop()[2])/*split-reads.take*/;if(held)entry.controller=held.controller;";
 
 // A visible document can outlive a navigation whose signal never aborts.
 const STARTUP_BOUNDARY: &str = concat!(
@@ -552,15 +677,49 @@ const STARTUP_ACCEPTS_RELEASE: &str = concat!(
     "book.delete(entry.capability);entry.controller?.abort();return false;}",
 );
 
+/// What a data runtime prints around its first turn. The runtime is a module, so a person can go
+/// Back before it runs. No listener heard that, and the first turn then does what the listener does.
+/// It ends before early edits and presses run, which have turns of their own. A person who has
+/// focused a control since then keeps it.
+pub(crate) const EARLY_TRAVERSAL: (&str, &str) = (
+    "const traveled=traversing=!!current().scope&&!!navigation.activation&&navigation.activation.entry?.key!==historyEntry().key;",
+    "traversing=false;if(traveled&&verdict==='Accepted'&&document.activeElement===document.body)routeRestore();",
+);
+
+/// An address of a pattern that no page has.
+pub(crate) fn sample(pattern: &str) -> String {
+    let part = |s| match str::starts_with(s, ':') {
+        true => "__exact_param",
+        false => s,
+    };
+    let parts: Vec<_> = pattern.split('/').map(part).collect();
+    parts.join("/")
+}
+
+/// An address of each route.
+pub(crate) fn samples<'a>(plan: &'a crate::plan::Plan) -> impl Iterator<Item = String> + 'a {
+    let rows = plan.routes.iter().filter(|row| !row.notfound);
+    rows.map(|row| sample(plan.str(row.pattern)))
+}
+
 /// Only the root URL has matching cold markup in a shared client shell.
 /// Other visits go through the keyed patch directly. Positional adoption
-/// would give a new pane attributes from unrelated elements of the same tag.
-pub(crate) fn adopt(plan: &crate::plan::Plan) -> &'static str {
-    if plan.facts.route_options.client_shell {
-        "if(location.pathname==='/'&&!location.search&&!location.hash&&nav.stack.length===1)adopt(r,view());"
-    } else {
-        "adopt(r,view());"
+/// would give a new pane attributes from unrelated elements of the same tag. A page that a server
+/// rendered for a request has the markup of its own address (`answered`).
+pub(crate) fn adopt(plan: &crate::plan::Plan, answers: bool) -> String {
+    if !plan.facts.route_options.client_shell {
+        return "adopt(r,view());".into();
     }
+    let own = pick(answers, "answered||");
+    let slots = crate::resource::slots(plan);
+    // The script holds the router only for a view or an action that reads it.
+    let alone = pick(
+        plan.router.is_some_and(|nav| slots.contains(&nav.0)),
+        "&&nav.stack.length===1",
+    );
+    format!(
+        "if({own}location.pathname==='/'&&!location.search&&!location.hash{alone})adopt(r,view());"
+    )
 }
 
 /// The fragment of an embedded app's own address, with its `#`. The document around the app has
@@ -589,14 +748,73 @@ pub(crate) fn guard_opening(foreign: bool, waits: bool, part: bool) -> String {
         "||routeHolding&&routeGuards.get(top[1])?.some(g=>g[3].length)",
     );
     let keep = pick(part, "if(routeHolding&&!part)routePart=[top,hash];");
-    format!("{{const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+    let ask = ask_guards(hash);
+    format!("{{{ask}{keep}const left=routeTop()!==top;{leave}if(r._refused=left{held})for(const n of Array.from(r.children))if(n.dataset.k!==undefined)n.remove();{show}}}")
+}
+
+/// Asks the guards about the page at the address, whose fragment is `hash`.
+fn ask_guards(hash: &str) -> String {
+    format!("const top=routeTop(),part=top[5],hash={hash}.slice(1);if(!part)top[5]=hash;routeGuardEnforce();top[5]=part;")
+}
+
+/// The start of a split client shell with guards takes a third argument when it is only asked for
+/// the views to load (`data_split::GUARDED_START`).
+pub(crate) const OPENING: &str = "if(arguments[2])";
+
+/// Answers with the routes that the page will draw, from what the guards say now. A page whose own
+/// guard waits for an answer draws none. The start that is asked is dropped, so its router can keep
+/// what the guards did to it. The answers of the document can allow the page.
+pub(crate) fn opening_views(plan: &crate::plan::Plan, startup: bool, answers: bool) -> String {
+    let ask = ask_guards("location.hash");
+    let visits = if crate::regions::every_tab(plan) {
+        "nav.tabs.flatMap(t=>t[1])"
+    } else if crate::regions::draws_stack(plan) {
+        "nav.stack"
+    } else {
+        "[routeTop()]"
+    };
+    let (waits, allowed) = if crate::resource::sources::guards_wait(plan) {
+        (
+            "const waits=e=>routeHolding&&routeGuards.get(e[1])?.some(g=>g[3].length);if(waits(top))return[];",
+            ".filter(e=>!waits(e))",
+        )
+    } else {
+        ("", "")
+    };
+    let open = pick(startup, "if(routeOpen())return[];");
+    let read = pick(answers, "readAnswers(true);");
+    format!("{OPENING}{{{open}{read}{ask}{waits}return {visits}{allowed}.map(e=>e[1]);}}routeAfBc=routeAfOpenBc();turn.listen();")
+}
+
+macro_rules! hides {
+    ($end:literal) => {
+        concat!("{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}", $end, "</script>")
+    };
 }
 
 /// Keeps a guarded page out of sight until its guard is asked. It keeps its layout, for the scroll
 /// position and `autofocus`. After a failed start the page shows when nothing of it is left to run:
 /// after the window's `load` event, the modules of a split document (`exactStart`) and the timer of
 /// `startupBoundary`.
-pub(crate) const GUARDED_HEAD: &str = "<script>{const s=document.documentElement.style;s.opacity=0;addEventListener('load',async()=>{await document.body.exactStart;setTimeout(()=>s.opacity='')})}</script>";
+pub(crate) const GUARDED_HEAD: &str = concat!("<script>", hides!(""));
+
+/// `GUARDED_HEAD` of a page that a server renders for a request. The server has asked the guard for
+/// the address that it writes into `data-exact-at`, so the page shows there at once. Only the
+/// attribute differs from the published page, whose policy then allows the script.
+pub(crate) const GUARDED_REQUEST_HEAD: &str = concat!(
+    "<script>if(document.currentScript.dataset.exactAt!==location.pathname+location.search)",
+    hides!("")
+);
+/// The scripts that can keep a document out of sight.
+pub(crate) const GUARDED_HEADS: [&str; 3] =
+    [GUARDED_HEAD, GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD];
+
+/// `GUARDED_REQUEST_HEAD` of a client shell whose root page has no guard. The published document
+/// has no address and shows at once.
+pub(crate) const GUARDED_SHELL_HEAD: &str = concat!(
+    "<script>{const at=document.currentScript.dataset.exactAt;if(at!=null&&at!==location.pathname+location.search)",
+    hides!("}")
+);
 
 /// The adoption of a published view, which a refused page has lost (`guard_opening`).
 pub(crate) fn unless_refused(adoption: &str, development: bool) -> String {
@@ -617,11 +835,14 @@ pub(crate) fn startup_activation(
     scroll: bool,
     restore_controls: bool,
     cold_press: bool,
+    forget: &str,
     shared_media: bool,
     guards: &str,
     first: Option<&First>,
     replay_locals: bool,
     controls: &crate::control::Hooks,
+    (before, after): (&str, &str),
+    tools: &str,
 ) -> usize {
     let cold_patch = first.is_some();
     let (entry, show, wake, wait) = if restore_controls && !controls.ordinary {
@@ -676,7 +897,7 @@ pub(crate) fn startup_activation(
         js.push_str(adoption);
         js.push_str("adoption=undefined;");
     }
-    let early = controls.activates_early() || cold_press;
+    let early = controls.activates_early() || controls.picks || cold_press;
     if early && development {
         js.push_str("if(globalThis.exactSessionCold){");
         controls.finish_adoption(js, cold_press, "true");
@@ -685,32 +906,46 @@ pub(crate) fn startup_activation(
         js.push_str("if(globalThis.exactSessionCold)return;");
     }
     js.push_str("cold=startupBoundary();");
+    js.push_str(before);
     if let Some(first) = first {
         if !first.begin(js, "routeAddress()!==shown||") {
-            let (kept, cold) = crate::tx_opt::cold_values(first.guards);
-            if first.kept {
-                let _ = write!(js, "const keptBoot={kept};if(keptBoot){{coldPatch=true;try{{patch(r,view());}}finally{{coldPatch=false;}}}}else coldPatch={cold};try{{");
+            let (_, cold) = crate::tx_opt::cold_values(first.guards);
+            if let Some(adopt) = first.apart(js) {
+                let _ = write!(js, "{adopt}}}else coldPatch={cold};try{{");
             } else {
                 let _ = write!(js, "coldPatch={cold};try{{");
             }
         }
     }
     let replay = pick(replay_locals, "replaying=!!publishedLocals;");
+    // The cold patch takes the markup as it is. What a kept press changes must be written.
+    let written = pick(cold_patch && early, "coldPatch=false;");
     if controls.ordinary || !early {
-        js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
+        if after.is_empty() {
+            js.push_str("if(turn(()=>{})==='CommitRefused')throw turn.error;");
+        } else {
+            js.push_str("const refused=turn(()=>{})==='CommitRefused';");
+            js.push_str(after);
+            js.push_str("if(refused)throw turn.error;");
+        }
         js.push_if(cold_patch, "adoption=undefined;");
         js.push_str(replay);
-        js.push_if(early, "controlActivate();");
+        js.push_str(written);
+        if early {
+            controls.finish_adoption(js, cold_press, "verdict!=='Accepted'");
+        }
         js.push_if(restore_controls, "if(controlRestored)controlSnapshot();");
     } else {
         crate::control::admission::writer();
         js.push_str("const refused=turn(()=>{})==='CommitRefused';");
+        js.push_str(after);
         js.push_if(cold_patch, "if(!refused)adoption=undefined;");
         js.push_if(
             restore_controls,
             "if(!refused&&controlRestored)controlSnapshot();",
         );
         js.push_str(replay);
+        js.push_str(written);
         controls.finish_adoption(js, cold_press, "refused");
         js.push_str("if(refused)throw turn.error;");
     }
@@ -719,11 +954,17 @@ pub(crate) fn startup_activation(
     js.push_if(replay_locals, "replaying=false;publishedLocals=null;");
     js.push_if(scroll, "startupScroll=undefined;");
     js.push_if(restore_controls, "controlRestored=undefined;");
+    // A start that failed delivers nothing.
+    js.push_str(forget);
     js.push_if(launch, RETIRE_LAUNCH);
-    js.push_str("}}if(");
+    js.push('}');
+    js.push_str(tools);
+    js.push_str("}if(");
     js.push_if(development, "globalThis.exactSessionCold||");
     let call = js.len();
     js.push_str("!startupBoundary(activate))activate();");
+    // The recorder goes on until then.
+    js.push_if(!forget.is_empty(), "else r._late=1;");
     if scroll {
         js.push_str(concat!(
             "if(adoption){const x=scrollX,y=scrollY,nodes=Array.from(routeScrollers(),n=>[n,n.scrollLeft,n.scrollTop]);",
@@ -747,7 +988,7 @@ fn startup_carrier(sender: &str, launch: bool, transport: Transport) -> String {
         STARTUP_ACCEPTS_RELEASE
     };
     format!(
-        "{accepts}{sender}function carry(entry){{{claim}\
+        "{accepts}{sender}function carry(entry){{/*split-reads.early*/{claim}\
          if(!cold{mutation})return sendRequest(entry,undefined{held});\
          const referrer=location.href;cold.then(()=>{{if(!startupAccepts(entry))return;\
          try{{sendRequest(entry,referrer{held});}}catch(error){{complete(entry.capability,{{kind:'Network',message:error.message}});}}}});}}"
@@ -775,6 +1016,26 @@ pub(crate) fn wire_transport(
     } else {
         factory
     };
+    let share_factory;
+    let factory = if transport.shares {
+        let request = if transport.account {
+            "accountSend({share:args,gen:accountGen})"
+        } else {
+            "{share:args}"
+        };
+        share_factory = format!("source==='{}'?{request}:{factory}", exact_plan::SHARE_SEND);
+        &share_factory
+    } else {
+        factory
+    };
+    let range_factory;
+    let factory = if transport.ranges {
+        let source = exact_plan::COMMIT_TEXT_RANGE;
+        range_factory = format!("source==='{source}'?{{range:args}}:{factory}");
+        &range_factory
+    } else {
+        factory
+    };
     let prepare = if launch {
         format!("const requestFor=(source,args)=>{{const request={factory};if(launch)request[requestArgs]=args;return request;}};")
     } else if transport.direct {
@@ -782,21 +1043,32 @@ pub(crate) fn wire_transport(
     } else {
         format!("const requestFor=(source,args)=>{factory};")
     };
+    let normalized = launch || normalized || transport.pictures;
     // Only a deferred boot needs to wake on settlement before adoption.
     let mut response = if transport.eager {
         String::new()
     } else {
-        response_body(RESPONSE, launch || normalized, keep_headers)?
+        response_body(RESPONSE, normalized, keep_headers, transport.pictures)?
+    };
+    let settle = if transport.pictures {
+        "settlePicture"
+    } else {
+        "complete"
     };
     response.push_if(
-        launch || normalized,
-        ".then(reply=>complete(capability,reply))",
+        normalized,
+        &format!(".then(reply=>{settle}(capability,reply))"),
     );
     let carrier = if transport.startup {
         let sender = if launch {
             format!("function sendRequest(entry,referrer,held){{const {{capability,request,forced=false}}=entry;(held?.reply??fetchRequest(request,entry.controller=new AbortController(),forced,referrer)){response};}}")
         } else {
-            let options = request_options(",referrer", transport.timeouts, transport.bare);
+            let options = request_options(
+                ",referrer",
+                transport.timeouts,
+                transport.bare,
+                transport.development,
+            );
             format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}fetch(request.url,options){response};}}")
         };
         startup_carrier(&sender, launch, transport)
@@ -807,12 +1079,17 @@ pub(crate) fn wire_transport(
             } else {
                 "e.resource"
             };
-            format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2]);if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,forced))")
+            format!("const e=book.get(capability),held=launch?.take({target},request,forced,routeTop()[2])/*split-reads.take*/;if(held)e.controller=held.controller;(held?held.reply:fetchRequest(request,controller,/*split-reads.forced*/forced))")
         } else {
-            let options = request_options("", transport.timeouts, transport.bare);
+            let options = request_options(
+                "",
+                transport.timeouts,
+                transport.bare,
+                transport.development,
+            );
             format!("{options}fetch(request.url,options)")
         };
-        format!("function carry(capability,request,controller,forced){{{send}{response};}}")
+        format!("function carry(capability,request,controller,forced){{/*split-reads.early*/{send}{response};}}")
     };
     let grant = if transport.startup {
         ";book.set(capability,Object.assign(entry,{capability,status:'Pending'}));"
@@ -851,10 +1128,28 @@ pub(crate) fn wire_transport(
     } else {
         send
     };
+    let decode = if transport.modules {
+        format!("if(entry.request.module&&reply.code)return {{failure:[reply.code,reply.message,'']}};{decode}")
+    } else {
+        decode
+    };
+    let (send, decode) = if transport.shares {
+        (format!("if(entry.request.share){{shareStart(entry);continue;}}{send}"),
+         format!("if(entry.request.share)return reply.kind?{{failure:['refused','share: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
+    let (send, decode) = if transport.ranges {
+        (format!("if(entry.request.range){{rangeStart(entry);continue;}}{send}"),
+         format!("if(entry.request.range)return reply.kind?{{failure:['refused','commitTextRange: '+reply.message,'']}}:{{value:reply.value}};{decode}"))
+    } else {
+        (send, decode)
+    };
     let mut carrier = carrier + "\n";
     if transport.app_mutations {
         let mut app = include_str!("app-mutation.js").to_owned();
         // Rollback can restore an active entry after its login has ended.
+        app.patch("/*misfit*/", transport.misfit)?;
         app.patch(
             "/*login.current*/",
             pick(transport.account, "entry.request.gen === accountGen && "),
@@ -884,6 +1179,7 @@ pub(crate) fn wire_transport(
     if source.matches(RETIRE).count() != 2 {
         return Err("Restore both request retirement hooks".into());
     }
+    wire_split_reads(&mut source, launch, transport);
     Ok(source.replace(RETIRE, retirement))
 }
 
@@ -900,8 +1196,12 @@ const TIME_LIMIT: &str = concat!(
 /// WebKit's `fetch` rejects with an `AbortError`, whatever the reason of the abort.
 const OWN_LIMIT: &str = "const why=entry.controller?.signal.reason;if(reply.kind==='Refused'&&why?.name==='TimeoutError')Object.assign(reply,{kind:'Timeout',message:why.message});";
 
-fn request_options(referrer: &str, timeouts: bool, bare: bool) -> String {
-    let limit = pick(timeouts, TIME_LIMIT);
+fn request_options(referrer: &str, timeouts: bool, bare: bool, development: bool) -> String {
+    let limit = pick(timeouts, TIME_LIMIT).replacen(
+        "setTimeout",
+        crate::admission::clock::deadline(development),
+        1,
+    );
     let cache = pick(
         !bare,
         "if(request.method==='GET')options.cache=forced?'reload':'default';",
@@ -909,13 +1209,20 @@ fn request_options(referrer: &str, timeouts: bool, bare: bool) -> String {
     format!("{limit}const options={{method:request.method,headers:request.headers,body:request.body||undefined,signal:controller.signal,redirect:'error',credentials:'omit'{referrer}}};{cache}")
 }
 
-fn response_body(template: &str, normalized: bool, keep_headers: bool) -> Result<String, String> {
+fn response_body(
+    template: &str,
+    normalized: bool,
+    keep_headers: bool,
+    pictures: bool,
+) -> Result<String, String> {
     for (marker, count) in [
         ("/*reply{*/", 4),
         ("/*}reply*/", 4),
         ("/*keep-headers{*/", 1),
         ("/*}keep-headers*/", 1),
-        ("/*}else{*/", 5),
+        ("/*picture{*/", 1),
+        ("/*}picture*/", 1),
+        ("/*}else{*/", 6),
     ] {
         if template.matches(marker).count() != count {
             return Err(format!(
@@ -924,6 +1231,7 @@ fn response_body(template: &str, normalized: bool, keep_headers: bool) -> Result
         }
     }
     let body = super::select_template(template.trim_end(), "keep-headers", keep_headers);
+    let body = super::select_template(&body, "picture", pictures);
     Ok(super::select_template(&body, "reply", !normalized))
 }
 

@@ -11,16 +11,24 @@ publish = false
 crate-type = ["rlib"]
 
 [features]
+default = ["rendered"]
+# `RenderedWorld`, for a world that runs a game session.
+rendered = ["dep:exact-game-hosted", "dep:exact-game-session"]
+# Rows whose drawer is an app's `Surface` (LLP 1009).
+surface = ["dep:exact-game-os-text", "dep:exact-game-surface", "dep:exact-gpu-surface"]
 # The headless host and the counter world, for tests: a shipping Apple archive has neither.
 fixture = []
 
 [dependencies]
 exact-game-core = { path = "../../game/core" }
 exact-game-host = { path = "../../game/host" }
-exact-game-hosted = { path = "../../game/hosted" }
+exact-game-hosted = { path = "../../game/hosted", optional = true }
 exact-game-mount = { path = "../../game/mount" }
-exact-game-session = { path = "../../game/session" }
+exact-game-os-text = { path = "../../game/os-text", features = ["surface"], optional = true }
+exact-game-session = { path = "../../game/session", optional = true }
+exact-game-surface = { path = "../../game/surface", optional = true }
 exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-surface = { path = "../../gpu/surface", optional = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 exact-gpu-metal = { path = "../../gpu/metal" }
@@ -29,7 +37,7 @@ dispatch2 = "0.3.1"
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
 
 [dev-dependencies]
-exact-apple-world = { path = ".", features = ["fixture"] }
+exact-apple-world = { path = ".", features = ["fixture", "surface"] }
 exact-game-2d = { path = "../../game/2d" }
 exact-game-audio = { path = "../../game/audio" }
 exact-game-audio-player = { path = "../../game/player" }
@@ -44,6 +52,7 @@ exact-game-plant-life = { path = "../../game/fixtures/plant-life" }
 exact-game-render-core = { path = "../../game/render-core" }
 exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-manifest = { path = "../../gpu/manifest" }
+meter-view = { path = "../../apps/surface-meter" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)', 'cfg(exact_world_snapshot)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_game_two_contacts)', 'cfg(exact_game_multi_touch)', 'cfg(exact_world_snapshot)'] }

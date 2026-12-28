@@ -1,0 +1,33 @@
+component App:
+  state pane = 1032
+  state picked = "none"
+  state deleted = false
+  action resize:
+    pane = pane == 1032 ? 375 : 1032
+    deleted = false
+  action pick(name: string):
+    picked = name
+  action drop:
+    picked = "Deleted"
+    deleted = true
+  view:
+    main viewport-fit="cover" width="100%" height="100%" padding-top=40:
+      row gap=40:
+        button "Resize" press=resize
+        text `Picked ${picked}`
+      column width=pane flex=1 min-height=0:
+        list listStyle="plain readable" flex=1 min-height=0:
+          section:
+            header:
+              text "Heading"
+            row:
+              text "Plain"
+              text "Value"
+            if !deleted:
+              button press=pick("Swiped") delete=drop:
+                text "Swiped"
+            button press=pick("Symbol"):
+              image "symbol:sf/star" alt=""
+              text "Symbol"
+            footer:
+              text "Footer"

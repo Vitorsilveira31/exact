@@ -121,6 +121,49 @@ fn seeded_a_relaunch_opens_with_the_saved_state() {
 }
 
 #[test]
+fn a_forgotten_setting_opens_with_the_initial_value_of_the_app_that_opens() {
+    let source = |initial: &str| {
+        format!(
+            r#"component App:
+  state units = "{initial}" persist
+  action choose:
+    units = "F"
+  action reset:
+    forget units
+  view:
+    column:
+      text units testId="shown"
+      button "F" press=choose testId="choose"
+      button "Reset" press=reset testId="reset"
+"#
+        )
+    };
+    let [plan, next] = ["C", "K"].map(|initial| contract::compile(&source(initial)).unwrap());
+    let data = tempfile::tempdir().unwrap();
+    let file = data.path().join("settings/units.json");
+    press(&mut launch(&plan, data.path()), "choose");
+    let mut hosts = windows(&plan, Ok(data.path().into()));
+    assert_eq!(hosts.each_mut().map(shown), ["F", "F"]);
+    press(&mut hosts[0], "reset");
+    hosts[1].settle().unwrap();
+    assert_eq!(hosts.each_mut().map(shown), ["C", "C"]);
+    assert!(!file.exists());
+    drop(hosts);
+    assert_eq!(shown(&mut launch(&plan, data.path())), "C");
+    assert_eq!(shown(&mut launch(&next, data.path())), "K");
+    assert!(!file.exists());
+
+    // Without a folder, the windows still share the initial value.
+    let mut hosts = windows(&plan, Err("no home".into()));
+    press(&mut hosts[0], "choose");
+    hosts[1].settle().unwrap();
+    assert_eq!(shown(&mut hosts[1]), "F");
+    press(&mut hosts[1], "reset");
+    hosts[0].settle().unwrap();
+    assert_eq!(hosts.each_mut().map(shown), ["C", "C"]);
+}
+
+#[test]
 fn seeded_only_the_first_copy_of_an_app_saves() {
     let plan = contract::compile(APP).unwrap();
     let data = tempfile::tempdir().unwrap();

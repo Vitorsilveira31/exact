@@ -3,6 +3,8 @@ import { readdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { sizes } from '../build.mjs';
+/** The most gzip bytes the ring's files may take, with every optional part. README.md gives the reason. */
+export const byteBound=43500;
 export async function compression(directory=join(homedir(),'.bun','bin')) {
   const names=await readdir(directory).catch(error=>{if(error.code==='ENOENT')return [];throw error;});
   const binaries=[...new Set([process.execPath,...names.filter(name=>/^bun(?:-\d[\d.]*)?$/.test(name)).map(name=>join(directory,name))])];
@@ -14,8 +16,8 @@ export async function compression(directory=join(homedir(),'.bun','bin')) {
   }
   const readings=[...versions.values()],totals=readings.map(r=>r.ring);
   const maximum=Math.max(...totals),minimum=Math.min(...totals);
-  assert(maximum<=40000,'gzip threshold across installed Bun versions');
-  return {compressor:'Bun node:zlib gzipSync defaults',readings,maximum,minimum,spread:maximum-minimum,bound:40000,margin:40000-maximum};
+  assert(maximum<=byteBound,'gzip threshold across installed Bun versions');
+  return {compressor:'Bun node:zlib gzipSync defaults',readings,maximum,minimum,spread:maximum-minimum,bound:byteBound,margin:byteBound-maximum};
 }
 if(import.meta.main){
   if(process.argv.includes('--one')){

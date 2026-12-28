@@ -23,8 +23,11 @@
 pub mod actor;
 mod artifact;
 use artifact::{check_profile, verified_module, VerifiedModule};
+pub use artifact::{fetch_grants, grants_plain_http, secret_grants, verify_ibc_bytes};
 pub mod capsec;
 pub mod capsec_carriers;
+mod capsec_disclosure;
+pub mod capsec_secrets;
 pub mod carrier;
 pub use actor::{ActorState, IbexActorRuntime, ScheduledTimer};
 pub use capsec::{
@@ -33,10 +36,12 @@ pub use capsec::{
 };
 pub use carrier::{IbexAppCarrier, IbexCarrierWorker, LocalCall, LocalRequest};
 mod clock;
+pub mod download;
 mod faults;
 mod host;
 mod runtime;
 mod turn_host;
+pub mod upload;
 pub use runtime::{signatures_from_plan, IbexRuntime};
 pub use turn_host::{TurnCall, TurnHost, PUMP_FUEL, TURN_HOST_GLOBAL};
 #[cfg(feature = "intl")]
@@ -138,31 +143,41 @@ struct CachedEntry {
     module: CachedModule,
 }
 
-/// Check the IBC header and every section's bounds before creating a VM.
-/// Only the optional Exact grant section may follow the Ibex sections.
-pub fn verify_ibc_bytes(bytes: &[u8]) -> Result<(), RuntimeFault> {
-    verified_module(bytes).map(drop)
-}
-
-/// The `net.fetch` grant lines a verified module carries for its HTTP capability.
-pub fn fetch_grants(bytes: &[u8]) -> Result<Vec<String>, RuntimeFault> {
-    verified_module(bytes).map(|module| module.fetch)
-}
-
-/// The `(mutation, source)` calls allowed to send `exact:http` requests, and the flag the
-/// carrier reads.
-pub(crate) struct HttpOperations {
-    pub(crate) sends: Vec<(String, String)>,
+/// What a call may do through its capabilities: the `(mutation, source)` calls allowed to
+/// send `exact:http` requests and change kept secrets, the flag both carriers read, and the
+/// engine's own view of the secrets, which it has when a store backs the module's
+/// `secret.keep` lines.
+#[derive(Clone)]
+pub(crate) struct CallGate {
+    pub(crate) sends: Arc<[(String, String)]>,
     pub(crate) armed: Arc<std::sync::atomic::AtomicBool>,
+    pub(crate) secrets: Option<Arc<dyn capsec_secrets::Watch>>,
 }
 
-/// Shuts the HTTP gate again when the operation returns or unwinds.
-pub(crate) struct HttpArmed(Option<Arc<std::sync::atomic::AtomicBool>>);
+/// A host without a secret store cannot load a module that keeps secrets.
+pub(crate) fn refuse_unkept_secrets(
+    module: &VerifiedModule<'_>,
+    keeps_secrets: bool,
+) -> Result<(), RuntimeFault> {
+    if module.secrets.is_empty() || keeps_secrets {
+        return Ok(());
+    }
+    Err(RuntimeFault::InvalidBytecode {
+        detail: "This host cannot load `exact:secrets`. Rebuild for a host that keeps secrets."
+            .into(),
+    })
+}
 
-impl Drop for HttpArmed {
+/// Shuts the gate again when the operation returns or unwinds.
+pub(crate) struct GateOpen(Option<CallGate>);
+
+impl Drop for GateOpen {
     fn drop(&mut self) {
-        if let Some(armed) = &self.0 {
-            armed.store(false, Ordering::Release);
+        if let Some(gate) = &self.0 {
+            gate.armed.store(false, Ordering::Release);
+            if let Some(secrets) = &gate.secrets {
+                secrets.set_open(false);
+            }
         }
     }
 }
@@ -185,7 +200,7 @@ pub struct IbexEngine {
     fixed_now_ms: Option<i64>,
     runtime_profile: RuntimeProfile,
     install_policy: Option<Box<dyn Fn(&mut Vm) + Send>>,
-    http_operations: Option<Arc<HttpOperations>>,
+    call_gate: Option<CallGate>,
     turn_host: Option<turn_host::HostBinding>,
     web_events: bool,
     last_pumps: u64,
@@ -221,7 +236,7 @@ impl IbexEngine {
             fixed_now_ms: None,
             runtime_profile: RuntimeProfile::CORE,
             install_policy: None,
-            http_operations: None,
+            call_gate: None,
             turn_host: None,
             web_events: true,
             last_pumps: 0,
@@ -259,32 +274,53 @@ impl IbexEngine {
         }
     }
 
-    /// Send `exact:http` requests only while one of `operations` runs: module evaluation,
-    /// every other export and a call issued for any other target find the gate shut.
-    pub(crate) fn set_http_operations(&mut self, operations: Arc<HttpOperations>) {
-        self.http_operations = Some(operations);
+    /// Send `exact:http` requests and change kept secrets only while one of the gate's sends
+    /// runs, and read kept secrets only while an export runs: module evaluation, every other
+    /// export and a call issued for any other target find the send gate shut.
+    pub(crate) fn set_call_gate(&mut self, gate: CallGate) {
+        self.call_gate = Some(gate);
     }
 
-    /// Open the gate for `export` when the engine issued it for `target`, a mutation an
-    /// action sends through it.
-    pub(crate) fn http_gate(&self, target: Option<&str>, export: &str) -> HttpArmed {
-        HttpArmed(
-            self.http_operations
-                .as_ref()
-                .filter(|ops| {
-                    target.is_some_and(|target| {
-                        ops.sends
-                            .binary_search_by(|(m, s)| {
-                                (m.as_str(), s.as_str()).cmp(&(target, export))
-                            })
-                            .is_ok()
-                    })
-                })
-                .map(|ops| {
-                    ops.armed.store(true, Ordering::Release);
-                    ops.armed.clone()
-                }),
-        )
+    /// Open the gate for `export`, and its send gate when the engine issued it for `target`, a
+    /// mutation an action sends through it. A `resumed` call keeps what it read before.
+    pub(crate) fn open_gate(&self, target: Option<&str>, export: &str, resumed: bool) -> GateOpen {
+        let Some(gate) = &self.call_gate else {
+            return GateOpen(None);
+        };
+        let sent = target.is_some_and(|target| {
+            gate.sends
+                .binary_search_by(|(m, s)| (m.as_str(), s.as_str()).cmp(&(target, export)))
+                .is_ok()
+        });
+        gate.armed.store(sent, Ordering::Release);
+        if let Some(secrets) = &gate.secrets {
+            if !resumed {
+                secrets.begin();
+            }
+            secrets.set_open(true);
+        }
+        GateOpen(Some(gate.clone()))
+    }
+
+    /// Why an outcome that holds a secret its call read or wrote must not be delivered.
+    pub(crate) fn refusal(
+        &self,
+        outcome: Result<(&[u8], &[String]), &RuntimeFault>,
+    ) -> Option<RuntimeFault> {
+        self.call_gate.as_ref()?.secrets.as_ref()?.refuse(outcome)
+    }
+
+    /// `result`, or why it must not be delivered: `shown` gives the plan bytes and console
+    /// lines that leave the call, which must hold no secret it read or wrote.
+    pub(crate) fn screened<T>(
+        &self,
+        result: Result<T, RuntimeFault>,
+        shown: impl Fn(&T) -> (&[u8], &[String]),
+    ) -> Result<T, RuntimeFault> {
+        match self.refusal(result.as_ref().map(shown)) {
+            Some(fault) => Err(fault),
+            None => result,
+        }
     }
 
     /// Install the session policy before evaluating any more app bytecode. A policy-bearing
@@ -686,6 +722,11 @@ impl IbexEngine {
             (grants, None)
         } else {
             let mut verified = verified_module(&artifact.bytes)?;
+            let keeps = self
+                .call_gate
+                .as_ref()
+                .is_some_and(|gate| gate.secrets.is_some());
+            refuse_unkept_secrets(&verified, keeps)?;
             verified.grants = self.apply_grant_limit(verified.grants);
             if self.install_policy.is_none() {
                 self.ensure_module_cache(module, &verified)?;
@@ -981,11 +1022,12 @@ impl IbexEngine {
             }
         };
         let exports = self.prepare_turn_vm(module, host_state.clone(), custom_seed.is_some())?;
-        let gate = self.http_gate(target, export);
+        let gate = self.open_gate(target, export, false);
         let reply = self.invoke(exports, export, args_source, signature, refuse_shape, turn);
         drop(gate);
         self.finish_turn();
-        Ok(self.outcome(reply?, &host_state))
+        let outcome = reply.map(|reply| self.outcome(reply, &host_state));
+        self.screened(outcome, |o| (&o.value_bytes, &o.console_lines))
     }
 
     fn outcome(&self, value_bytes: Vec<u8>, host_state: &RefCell<CallHostState>) -> CallOutcome {

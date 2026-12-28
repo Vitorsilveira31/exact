@@ -249,16 +249,20 @@ scroll position, a loaded frame. `CLAIM_ROWS` and the placements in
 ordered ranges, large pages, pages with one request) must keep it.
 `web/tests/row-moves-browser.test.mjs` counts the moves in each.
 
-If an element that can leave holds a text field, a scroller, a popover, a dialog,
-a video or a native or web view, the walk leaves it in the document and steps
-over it. The outermost patch removes all of them once it has written every row
-(`leaving.rs`). If a write throws, none has been removed, so they keep the
-draft, focus, selection and scroll position they had. What runs after the walk
-(the head, media and pane steps) finds them removed. An option leaves its select
-at once, because the select chooses among all its options when its value is
-written. The slots of a windowed list are patched on their own and remove their
-elements at the end of that patch, so a refused turn can still lose a draft in
-one. A page without such an element ships none of this. The page and the route
+If an element that can leave holds a text field, a select, a scroller, a popover,
+a dialog, a video or a native or web view, the walk leaves it in the document and
+steps over it. The outermost patch removes all of them once it has written every
+row and the head, media and pane steps have run (`leaving.rs`). These
+steps pass over what leaves (`isLeaving`). If a write or a step throws, none has
+been removed, so they keep the draft, focus, selection and scroll position they
+had. A page with routes holds them until the browser has taken the new address.
+On a page with exits the hold ends with the patch, because the copies that play
+an exit take their places after the walk. An option leaves its select at once,
+because the select chooses among all its options when its value is written.
+
+A windowed list patches its slots inside that patch and adds the slots that leave
+to the same hold. After a refusal it draws the rows it had again in the next
+frame. A page without such an element ships none of this. The page and the route
 files of a split share a session, so there one route with such an element
 selects it for all. `web/tests/commit-windows/leaving.mjs` refuses a patch in
 each form of the walk.
@@ -303,7 +307,7 @@ draft retain byte-identical outputs across all fourteen files.
 The saves product has 39,250 schedules. It retains the engine's mode, send,
 assignment, reply-order and landing axes and the input, refresh and lifetime
 cross. A continuation-presence axis admits real parallel source with no `then`;
-parallel with `then` is outside the public language. The reverse-order coordinate applies to independent mutations and parallel
+the product does not generate a parallel `then`, whose action must take the reply. The reverse-order coordinate applies to independent mutations and parallel
 sends; one serialized queue has no second request to reverse. Deferred queue histories
 retain waiting sends instead of forcing a landing. Executed histories witness
 that distinction and automatic scheduling, rather than counting scenario names.
@@ -480,10 +484,9 @@ retain their bytes. Notes drops unused finite-value machinery. The only raised
 route ceiling buys synchronous continuation verdicts: 33 Brotli bytes on the
 empty route, with raw bytes unchanged.
 
-The scalar shape-message difference remains named in `DIFFERENCES`. Adding its
-articles costs 34 Brotli bytes on saves; five alternative expressions also fail
-the under-10-byte limit across the measured documents. The three required
-refusals are strict tests. Retained seeds omit derive validation, change text
+On a page that reads a failure's message, the validator uses the engine's
+words. Any other page keeps shorter words, which it cannot show. The three
+required refusals are strict tests. Retained seeds omit derive validation, change text
 after a refusal, report a refused continuation accepted, reuse a consumed reply
 and release a refused turn's request. The automatic-progress seed disables the
 landing boundary, which covers both direct delivery and scheduled progress.

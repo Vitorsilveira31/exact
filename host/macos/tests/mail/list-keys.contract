@@ -1,0 +1,33 @@
+component App:
+  state selected: string[5]? = some([])
+  state cards = ["A", "B", "C", "D", "E"]
+  state destination: number? = none
+  state query = "cards"
+  state heard = ""
+  action toggle:
+    selected = (selected == none ? some([]) : none)
+  action empty:
+    cards = (cards.length == 0 ? ["A"] : [])
+  action open(id: string):
+    heard = `open ${id}`
+  action pressed(key: string):
+    heard = `page ${key}`
+  action inDecks(key: string, event: KeyboardEvent):
+    heard = `decks ${key}`
+    if key == "ArrowUp" && event.altKey:
+      preventDefault()
+    stopPropagation()
+  view:
+    column width="100%" height="100%" keydown=pressed:
+      input type="search" bind=query aria-label="Search" testId="search"
+      text (match selected { case some(ids) => ids.join(","), case none => "off" }) testId="selected"
+      text heard testId="heard"
+      text (match destination { case some(id) => `${id}`, case none => "-" }) testId="destination"
+      list virtualized=true bind=selected height=96 estimated-item-height=48 testId="cards":
+        for id in cards key=id:
+          button id press=open(id) disabled=(id == "B") height=48 testId=id
+      list virtualized=true bind=destination keydown=inDecks height=144 estimated-item-height=48 testId="decks":
+        for i in range(40) key=i:
+          button `Deck ${i}` height=48 testId=`deck-${i}`
+      button "Select" press=toggle testId="toggle"
+      button "Empty" press=empty testId="empty"

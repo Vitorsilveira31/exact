@@ -1,6 +1,6 @@
 /*path-params{*/const /*reserved{*/formatPath/*}else{*/routePathname/*}reserved*/=(row,params)=>'/'+/*spelling{*/(row.spell||row.parts)/*}else{*/row.parts/*}spelling*/.map(p=>params&&p.startsWith(':')?urlEncode(params[p.slice(1)]):p).join('/');
 /*reserved{*/function routePathname(row,params){
-  const path=formatPath(row,params),owner=routeURL(path).row;
+  const path=formatPath(row,params),owner=routeURL(path,null).row;
   if(owner!==row)urlRefuse('UnknownRoute',row.name,path+' belongs to '+owner.name+'. Choose a different path value.');
   return path;
 }/*}else{*//*}reserved*/
@@ -35,15 +35,15 @@ function routeURL(raw,external=false){
   for(const pair of q?q.split('&'):[]){
     const [k,v]=pair.split(/=(.*)/s);
     let key;
-    try{key=urlDecode(k)}catch(e){if(external)continue;if(v!=null)throw e}
-    if(external&&(!key||!key.startsWith('_')/*queries{*/&&!queryNames.includes(key)/*numbered{*/&&!numberedQuery(key)/*}else{*//*}numbered*//*}else{*//*}queries*/))continue;
+    try{key=urlDecode(k)}catch(e){if(!external&&v!=null)throw e}
+    if(external&&!(key=='_context'||key?.startsWith('_outlet.'))/*queries{*/&&!queryNames.includes(key)/*numbered{*/&&!numberedQuery(key)/*}else{*//*}numbered*//*}else{*//*}queries*/)continue;
     if(v==null)urlRefuse('Syntax',pair,'write each query parameter as name=value');
     const value=urlDecode(v);
     if(values.has(key))urlRefuse('Duplicate',key,'supply each parameter exactly once');
     values.set(key,value);
   }
   const context=values.get('_context'),outlets=[...values].filter(([k])=>k.startsWith('_outlet.'));
-  for(const [k]of outlets)if(!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k.slice(8)))urlRefuse('Syntax',k,'use a declared outlet name');
+  for(const [k]of outlets)if(!/^(?!\d)[\w$]+$/.test(k.slice(8)))urlRefuse('Syntax',k,'use a declared outlet name');
   if(!/^\/(?!\/)[^?#\\]*$/.test(path))urlRefuse('Syntax','path','use an origin-relative path without a fragment or backslash');
   let segments=path==='/'?[]:path.slice(1).split('/').map(urlDecode);
   /*redirects{*/let redirected=false,status;
@@ -58,7 +58,7 @@ function routeURL(raw,external=false){
     }
     if(ok){
       const target=routeRows.find(r=>!r.notfound&&r.name===toRoute);
-      segments=target.parts.map(tp=>tp.startsWith(':')?bound[pMap.find(([d])=>d===tp.slice(1))[1]]:tp);
+      segments=target.parts.map(/*escaped{*/(tp,i)/*}else{*/tp/*}escaped*/=>tp.startsWith(':')?bound[pMap.find(([d])=>d===tp.slice(1))[1]]:/*escaped{*/(target.literals||target.parts)[i]/*}else{*/tp/*}escaped*/);
       redirected=true;status=rStatus;break;
     }
   }/*}else{*//*}redirects*/
@@ -84,7 +84,7 @@ function routeURL(raw,external=false){
     if(/*queries{*/!queryNames.includes(name)/*}else{*/true/*}queries*//*path-params{*/&&!row.parts.includes(':'+name)/*}else{*//*}path-params*//*numbered{*/&&!numberedQuery(name)/*}else{*//*}numbered*/)urlRefuse('UnknownParameter',name,'use a parameter declared on this destination');/*}scoped*/
   /*path-params{*/for(const [name,value]of ordered)if(row.parts.includes(':'+name)&&(!value||value==='.'||value==='..'||/[\/\\\0]/.test(value)))urlRefuse('Type',name,'exclude ., .., separators and NUL from path segments');/*}else{*//*}path-params*//*}names-only*/
   /*typed{*/for(const [name,value]of /*query.list*/)routeCheckType(row,name,value);/*}else{*//*}typed*/
-  /*scoped{*/if(row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');/*}else{*//*}scoped*/
+  /*scoped{*/if(/*reserved{*/external!==null&&/*}else{*//*}reserved*/row.req)for(const req of row.req)if(!kept.some(([n])=>n===req))urlRefuse('Missing',req,'supply the required query parameter');/*}else{*//*}scoped*/
   /*contexts{*/let ctxUrl,ctxParsed;
   if(context!==undefined){
     const child=routeURL(context);

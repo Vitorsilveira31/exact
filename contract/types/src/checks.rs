@@ -6,7 +6,7 @@ use contract_syntax::{
 };
 use std::collections::BTreeMap;
 
-mod commands;
+pub(crate) mod commands;
 use commands::{into_view_args, picker_args, root_font_size_args, save_file_args, share_args};
 mod midi;
 mod observe;
@@ -31,10 +31,35 @@ pub(super) fn roster_accepts(f: exact_plan::Stdlib, spec: &str, t: &Ty) -> bool 
     }
 }
 
-/// A roster parameter as a refusal spells it.
-pub(super) fn roster_spelling(f: exact_plan::Stdlib, spec: &str) -> &str {
+/// The parameter of `f` that takes minutes east of UTC, or the name of an IANA zone.
+pub fn offset_param(f: exact_plan::Stdlib) -> Option<usize> {
+    use exact_plan::Stdlib;
+    match f {
+        Stdlib::FormatTime | Stdlib::FormatDate => Some(1),
+        Stdlib::FormatDay => Some(2),
+        _ => None,
+    }
+}
+
+/// Whether text is a language tag such as `en-US`, `ja` or `zh-Hans`, the web's
+/// first argument for a format. Zone names match in any case, and no zone but
+/// `gb`, `nz` and their longer forms starts as a tag does. Three letters alone
+/// may be a zone, such as `utc`.
+pub(super) fn names_a_language(arg: &Expr) -> bool {
+    let Expr::Str(text, _) = arg else {
+        return false;
+    };
+    let language = text.split('-').next().unwrap_or_default();
+    language.bytes().all(|b| b.is_ascii_lowercase())
+        && (language.len() == 2 || language.len() == 3 && language.len() < text.len())
+        && !["gb", "nz"].contains(&language)
+}
+
+/// Parameter `i` of `f`, which the roster spells `spec`, as a refusal spells it.
+pub(super) fn roster_spelling(f: exact_plan::Stdlib, i: usize, spec: &str) -> &str {
     use exact_plan::Stdlib;
     match (f, spec) {
+        _ if offset_param(f) == Some(i) => "number | string",
         (Stdlib::Length | Stdlib::IsEmpty, "any") => "string | list",
         (Stdlib::ToString, "any") => "number | string | bool",
         (Stdlib::First | Stdlib::At, "any") => "list",
@@ -226,6 +251,8 @@ impl Shapes {
         let hint = if crate::selection::is_character(shape, field) {
             "its type is the built-in `CharacterRange`: rename the app's type of that name"
                 .to_owned()
+        } else if shape == "PointerEvent" && field == "samples" {
+            "rename the app's type `PointerSample` to use the built-in sample type".to_owned()
         } else if fields.is_empty() {
             "this shape declares no fields".to_owned()
         } else {
@@ -549,6 +576,10 @@ pub(super) fn check_command(
     component: &str,
     span: Span,
 ) -> Result<(), TypeError> {
+    // Expansion made this command from a `forget` it accepted.
+    if name == contract_syntax::inline::forget::FORGET {
+        return Ok(());
+    }
     if !HOST_COMMANDS.contains(&name) {
         // A name some component declares as an action is told where it is
         // (LLP 1089 D10): this component's own and its action props and
@@ -557,11 +588,14 @@ pub(super) fn check_command(
             Some(owner) if owner != component => format!(
                 "`{name}` is an action of `{owner}`, not in `{component}`'s scope; pass it as an `action` prop or `provide` it"
             ),
-            None if matches!(name, "showNotification" | "closeNotification" | "setAppBadge" | "clearAppBadge") => format!(
+            None if matches!(name, "setAppBadge" | "clearAppBadge") => format!(
+                "`{name}` is an operation of a package; add `use {name} from \"@exact/notifications\"`"
+            ),
+            None if matches!(name, "showNotification" | "closeNotification") => format!(
                 "`{name}` is not a built-in host command; Exact's `@exact/notifications` package provides `scheduleLocal`, `subscribePush`, and `unsubscribePush` (`modules/registry/declarations/notifications.json`)"
             ),
             _ => format!(
-                "`{name}` is not a host command; the hosts answer {}",
+                "`{name}` is not a host command; the hosts answer {}; add a module's operation to its `use` line",
                 HOST_COMMANDS.join(", ")
             ),
         };
@@ -570,8 +604,38 @@ pub(super) fn check_command(
     if super::frame_commands::is(name) {
         return super::frame_commands::command_args(name, args, scope, shapes, span);
     }
+    if name == "copyImage"
+        && !matches!(args, [Expr::Str(id, _)] if id.starts_with('#') && id.len() > 1)
+    {
+        return err(
+            "type-argument",
+            r##"Use one literal element reference such as `copyImage("#chart")` for a view with `id="chart"`"##,
+            span,
+        );
+    }
     if name == "copyText" && args.len() != 1 {
         return err("type-arity", "`copyText(value)` takes one argument", span);
+    }
+    if name == "motion" {
+        let fits = match args {
+            [Expr::NamedArg(option, value, _)] => {
+                option == "transition" && matches!(&**value, Expr::Str(s, _) if s == "none")
+            }
+            [Expr::NamedArg(..), _] => false,
+            [id, Expr::NamedArg(option, action, at)] if option == "then" => {
+                commands::then_option("type-motion", action, *at, scope, shapes)?;
+                infer(id, scope, shapes)?.is_string()
+            }
+            _ => false,
+        };
+        if fits {
+            return Ok(());
+        }
+        return err(
+            "type-motion",
+            "`motion` has two forms: `motion(transition=\"none\")` shows the changes of this action at once, and `motion(\"card\", then=advance)` runs `action advance` when the element with that `id` has finished the motion that this action starts",
+            span,
+        );
     }
     if name == "relaunch" && !args.is_empty() {
         return err("type-relaunch", "`relaunch()` takes no arguments", span);
@@ -589,7 +653,7 @@ pub(super) fn check_command(
     if name == "exitFullscreen" && !args.is_empty() {
         return err(
             "type-exit-fullscreen",
-            "`exitFullscreen()` takes no arguments: the document (on the Mac, the window) leaves full screen",
+            "`exitFullscreen()` takes no arguments: the page or window leaves full screen",
             span,
         );
     }
@@ -613,6 +677,18 @@ pub(super) fn check_command(
     if name == "openWindow" {
         return super::routes::check_open_window(args, scope, shapes, span);
     }
+    if matches!(name, "showPane" | "hidePane") {
+        let [route] = args else {
+            return err(
+                "type-argument",
+                format!(
+                    "{name} takes the literal name of a declared split, as in {name}(\"home\")"
+                ),
+                span,
+            );
+        };
+        return super::calls::split_name(route, name, shapes);
+    }
     if name == "hideWindow" && !args.is_empty() {
         return err(
             "type-hide-window",
@@ -623,7 +699,7 @@ pub(super) fn check_command(
     if name == "close" && args.len() > 1 {
         return err(
             "type-close",
-            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`; nothing else",
+            "`close()` closes the window this session shows, without asking its `beforeunload` again; `close(id)` closes the dialog with that `id`, or on iOS the search of a header whose field has it; nothing else",
             span,
         );
     }
@@ -648,6 +724,18 @@ pub(super) fn check_command(
     }
     if name.starts_with("show") && name.ends_with("Picker") && name != "showPicker" {
         return picker_args(name, args, scope, shapes, span);
+    }
+    if name == "flashScrollIndicators" {
+        if let [id] = args {
+            if infer(id, scope, shapes)?.is_string() {
+                return Ok(());
+            }
+        }
+        return err(
+            "type-argument",
+            r#"`flashScrollIndicators("details")` takes one scroll view id as a string"#,
+            span,
+        );
     }
     if name == "scrollIntoView" {
         return into_view_args(args, scope, shapes, span);
@@ -801,8 +889,11 @@ fn check_view_element(
             sink.keep(infer(p, scope, shapes));
         }
     }
+    let dates = contract_syntax::payload_control(tag, attrs) == Some("date multiple");
     for a in attrs {
-        if a.name == "surface" {
+        if dates && a.name == "value" {
+            sink.keep_unit(check_days(&a.value, scope, shapes));
+        } else if a.name == "surface" {
             match check_surface(a, scope, shapes) {
                 Ok(checked) => sink.surface_arguments(instance, a.span, checked),
                 Err(error) => sink.push(error),
@@ -811,6 +902,23 @@ fn check_view_element(
             sink.keep_unit(check_attr(a, scope, shapes));
         }
     }
+}
+
+/// Normalization joins the days of a date input with `multiple`. The author wrote the list.
+fn check_days(value: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    let days = match value {
+        Expr::Call(_, args, _) => &args[0],
+        other => other,
+    };
+    let given = infer(days, scope, shapes)?;
+    if accepts_expr(&Ty::List(Box::new(Ty::String)), days, &given, scope, shapes) {
+        return Ok(());
+    }
+    err(
+        "type-argument",
+        format!("`value` of a date input with `multiple` is a `string[]` of days, given `{given}`"),
+        days.span(),
+    )
 }
 
 #[inline(never)]
@@ -972,10 +1080,34 @@ fn check_surface(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<Vec<Ty>, Ty
                 }
                 _ => arg,
             };
-            checked.push(infer(value, scope, shapes)?);
+            checked.push(match surface_color(value, shapes) {
+                Some(text) => text.map(|_| Ty::String)?,
+                None => infer(value, scope, shapes)?,
+            });
         }
     }
     Ok(checked)
+}
+
+/// The text of `color("…")` as an argument of a surface (LLP 1009 D3). An app's own `fn color`
+/// keeps its meaning.
+pub fn surface_color<'a>(
+    value: &'a Expr,
+    shapes: &Shapes,
+) -> Option<Result<(&'a str, Span), TypeError>> {
+    match value {
+        Expr::Call(name, args, span) if name == "color" && !shapes.fns.contains_key(name) => {
+            Some(match args.as_slice() {
+                [Expr::Str(text, span)] => Ok((text, *span)),
+                _ => err(
+                    "type-surface-argument",
+                    "`color(…)` takes one literal, as in `color(\"board.dot\")`. To choose while the app runs, pass each colour and a value that says which one to draw",
+                    *span,
+                ),
+            })
+        }
+        _ => None,
+    }
 }
 
 /// One element attribute's value.
@@ -1006,15 +1138,7 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         let mut conds = Vec::new();
         class::for_each_cond(&a.value, &mut |cond| conds.push(cond));
         for cond in conds {
-            let tc = infer(cond, scope, shapes)?;
-            if tc != Ty::Bool {
-                return crate::err_for_type(
-                    &tc,
-                    "type-condition",
-                    format!("a condition must be a bool, given `{tc}`"),
-                    cond.span(),
-                );
-            }
+            condition(cond, scope, shapes)?;
         }
         return Ok(());
     }
@@ -1027,11 +1151,42 @@ pub(super) fn check_attr(a: &Attr, scope: &Scope, shapes: &Shapes) -> Result<(),
         return glass_group_value(&a.value, scope, shapes).map(|_| ());
     }
     if super::component::handler_attr(&a.name) {
-        if let Some(checked) = handler_action(&a.name, &a.value, scope, shapes) {
-            return checked;
+        let (action, switch) = contract_syntax::switched_handler(&a.name, &a.value);
+        if let Some(switch) = switch {
+            condition(switch.condition, scope, shapes)?;
         }
+        let checked = handler_action(&a.name, action, scope, shapes)
+            .unwrap_or_else(|| infer(action, scope, shapes).map(|_| ()));
+        return checked.map_err(|error| only_a_pan_takes_none(a, error));
     }
     infer(&a.value, scope, shapes).map(|_| ())
+}
+
+/// `press=(off ? none : tap)`, which only `pan=` can have (LLP 1215.003 D1).
+fn only_a_pan_takes_none(a: &Attr, mut error: TypeError) -> TypeError {
+    if let (true, Expr::Ternary(_, yes, no, _)) = (a.name != "pan", &a.value) {
+        let none = |e: &Expr| matches!(e, Expr::None(_));
+        if error.id == "type-branches" && error.span == a.value.span() && none(yes) != none(no) {
+            error.message = format!(
+                "Only `pan=` takes `none`. Write one action that checks the condition, and name it in `{}=`",
+                a.name
+            );
+        }
+    }
+    error
+}
+
+fn condition(cond: &Expr, scope: &Scope, shapes: &Shapes) -> Result<(), TypeError> {
+    let tc = infer(cond, scope, shapes)?;
+    if tc != Ty::Bool {
+        return crate::err_for_type(
+            &tc,
+            "type-condition",
+            format!("a condition must be a bool, given `{tc}`"),
+            cond.span(),
+        );
+    }
+    Ok(())
 }
 
 /// A handler's value where `infer` would read it as something else. A

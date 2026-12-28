@@ -143,6 +143,46 @@ fn easel_baked(scratch: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+#[test]
+fn baked_pictures_use_the_display_format_for_both_registrations() {
+    use exact_gpu_device::{Format, Frame};
+    struct Bgra;
+    impl exact_game_native::Display for Bgra {
+        fn target_format(&self) -> Format {
+            Format::Bgra8Unorm
+        }
+        fn show(&mut self, _: Frame, _: bool) -> Result<exact_game_native::Shown, String> {
+            unreachable!()
+        }
+        fn resize(&mut self, _: [u32; 2]) -> Result<(), String> {
+            unreachable!()
+        }
+        fn paced(&self) -> bool {
+            false
+        }
+        fn describe(&self) -> String {
+            "BGRA".into()
+        }
+        fn compiles_source(&self) -> bool {
+            true
+        }
+    }
+
+    let scratch = Scratch::new("format");
+    let baked = easel_baked(&scratch.0).unwrap();
+    let (send, first) = std::sync::mpsc::channel();
+    let start = exact_game_easel::window(baked.clone())
+        .start
+        .producers(move |renderer| send.send(renderer.target_format()).unwrap())
+        .pictures(baked, |renderer, shelf| {
+            assert_eq!(renderer.target_format(), Format::Bgra8Unorm);
+            exact_game_easel::pictures(renderer, shelf);
+        });
+    let session = start.session_for(None, &Bgra).unwrap();
+    assert_eq!(first.try_recv().unwrap(), Format::Bgra8Unorm);
+    assert!(session.shelved());
+}
+
 /// Every game's window on both executors, each difference kept to the end,
 /// with every file of the invocation in its own directory.
 fn every_window(invocation: &str, seed: impl Fn(&mut [u8]) + Copy) -> Result<usize, String> {

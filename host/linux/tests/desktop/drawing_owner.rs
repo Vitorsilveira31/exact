@@ -27,28 +27,44 @@ fn release(label: &str, logo: &[u8], endpoint: Option<&str>) -> Result<(String, 
         manifest["host"]["linux"]["activityUpdates"] = serde_json::json!({"departure":url});
     }
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+    let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+    fs::write(root.join("assets/square.ttf"), font).unwrap();
     fs::write(
         root.join("activities.contract"),
         include_str!("../../trials/gtk/departure/activities.contract"),
     )
     .unwrap();
+    let design = "forma modes
+
+axes
+  tone = plain | warm
+
+theme
+  ink = light-dark(#111111, #eeeeee)
+    when tone=warm: light-dark(#442200, #ffddaa)
+";
+    fs::write(root.join("app.forma"), design).unwrap();
     let source = include_str!("../../trials/gtk/departure/app.contract")
         .replace(
             "component App:",
-            r#"type Release = { staged: bool }
+            r#"font "Square" = "assets/square.ttf"
+type Release = { staged: bool }
 component App:
   resource info = exactDelivery() as shape Release
   resource train = twice(55) as shape number
   action dark:
     setScheme("dark")
+  action warm:
+    setMode("tone", "warm")
   action apply:
     deliveryActivate()"#,
         )
         .replace(
             "      text \"Train 101 to San Francisco\"",
             r#"      image "assets/logo.png" width=96 aria-label="Train"
-      text "Period" id="label"
+      text "Period" id="label" font-family="Square, monospace" color="ink"
       button "Dark" press=dark
+      button "Warm" id="warm" press=warm
       canvas surface=chart(train) width=160 height=90
       if info.staged:
         button "Update" press=apply"#,
@@ -95,6 +111,27 @@ fn seeded_activity_bulletin_requires_a_new_native_release_to_change_publishers()
 }
 
 #[test]
+fn seeded_a_signed_drawing_loads_the_fonts_that_it_declares() {
+    use crate::desktop::{fonts::width, updates::drawing::Launch};
+    let (target, bytes) = drawing("Morning", LOGO);
+    let folder = tempfile::tempdir().unwrap();
+    let mut launch = Launch {
+        facts: Default::default(),
+        active: None,
+        bytes,
+        domain: "test.app".into(),
+        profile: target,
+        folder: folder.path().into(),
+    };
+    let content = launch.open().unwrap();
+    // The font file is not installed, so the list of the label draws in its next family.
+    let list = content.session.plan.stacks.len() - 1;
+    let list = crate::shaped::stack(list as u16).unwrap();
+    assert_eq!(width(&list), width("monospace"));
+    assert_ne!(width(&list), width("no such family"));
+}
+
+#[test]
 fn seeded_live_drawing_binds_the_packaged_image_to_its_target() {
     let (target, bytes) = drawing("Morning", LOGO);
     let other = include_bytes!("../../../../apps/apple-images/assets/sample.png");
@@ -123,6 +160,7 @@ fn installed() -> (Fixture, Installation) {
     let install = Installation {
         config: Installation::configuration(&boot, receipt, directory, presenter).unwrap(),
         entry: LaunchUrl::default(),
+        hint_delays: Default::default(),
         installed: Default::default(),
         name: "Board".into(),
         online: false,
@@ -132,6 +170,74 @@ fn installed() -> (Fixture, Installation) {
     .bind(f.dir.path())
     .unwrap();
     (f, install)
+}
+
+fn opened(plan: exact_plan::Plan, facts: DeliveryFacts) -> CoreDrawing {
+    let inputs = HostInputs {
+        viewport: crate::host::viewport((400, 500)),
+        platform: Box::new(crate::font::Measurer),
+        column: exact_core_plan::StyleColumn::Neutral,
+    };
+    let mut core: CoreEngine =
+        CoreEngine::product(plan, 1, inputs, api::delivery::live_links()).unwrap();
+    core.set_delivery(facts);
+    let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &["chart"], 1.).unwrap();
+    engine.open("/").unwrap();
+    engine
+}
+
+#[test]
+fn seeded_live_drawing_keeps_its_mode_and_leaves_other_axes_to_the_next_start() {
+    let plan = |label| {
+        let (target, bytes) = drawing(label, LOGO);
+        linked::open(&bytes, "test.app", &target)
+            .unwrap()
+            .session
+            .plan
+    };
+    let mut engine = opened(plan("Morning"), Default::default());
+    let mut display = Default::default();
+    let mut scene = exact_scene::Snapshot::default();
+    let mut shown = |engine: &mut CoreDrawing| {
+        while engine.run() != Verdict::Idle {}
+        let frame = engine.take_canvas_with_display(&mut display).unwrap();
+        let frame = frame.unwrap();
+        scene.apply(&frame.scene).unwrap();
+        let shown = engine.acknowledge_canvas(&frame.acknowledgement);
+        assert_eq!(shown, Verdict::Accepted);
+        let [label, warm] = ["label", "warm"].map(|id| {
+            let mut nodes = display.nodes.iter();
+            let found = nodes.find(|(_, meta)| meta.id.as_deref() == Some(id));
+            *found.unwrap().0
+        });
+        let (ink, _) = scene.row::<exact_scene::TextColour>(label).unwrap();
+        let text = crate::paint::label(&scene, label).to_owned();
+        (text, [ink.light, ink.dark], warm)
+    };
+    let (text, ink, button) = shown(&mut engine);
+    assert_eq!((&*text, ink), ("Morning", [0x111111ff, 0xeeeeeeff]));
+    let press = exact_engine_api::Event::Press { node: button };
+    assert_eq!(engine.post(press), Verdict::Queued);
+    let warm = [0x442200ff, 0xffddaaff];
+    assert_eq!(shown(&mut engine).1, warm);
+
+    let next = plan("Evening");
+    let mut other = next.clone();
+    other.axes.clear();
+    assert!(engine.prepare_presentation(other).is_err());
+    let next = engine.prepare_presentation(next).unwrap();
+    engine.apply_presentation(next).unwrap();
+    // The page waits for the canvas that the new release draws again.
+    engine.draw_queue_room(1);
+    let draw = engine.take_draws().unwrap().pop().unwrap();
+    let drawn = exact_engine_api::DrawList {
+        lists: Vec::new(),
+        wants_frame: false,
+    };
+    let drawn = engine.deliver(&draw.capability, exact_engine_api::Reply::Drawn(Ok(drawn)));
+    assert_eq!(drawn, Verdict::Accepted);
+    let (text, ink, _) = shown(&mut engine);
+    assert_eq!((&*text, ink), ("Evening", warm));
 }
 
 struct Board {
@@ -180,16 +286,12 @@ fn seeded_live_gtk_drawing_claims_the_visible_offer_and_recovers_its_pin() {
     let active = Active::new(install).unwrap();
     let (facts, content) = active.open().unwrap();
     let original = content.session.plan;
-    let inputs = HostInputs {
-        viewport: crate::host::viewport((400, 500)),
-        platform: Box::new(crate::font::Measurer),
-        column: exact_core_plan::StyleColumn::Neutral,
-    };
-    let mut core: CoreEngine =
-        CoreEngine::product(original.clone(), 1, inputs, api::delivery::live_links()).unwrap();
-    core.set_delivery(facts);
-    let mut engine = CoreDrawing::new(core, DrawSession::new(1).advance(), &["chart"], 1.).unwrap();
-    engine.open("/").unwrap();
+    let mut engine = opened(original.clone(), facts);
+    // Other fonts wait for the next start, so the running drawing keeps the ones it has.
+    let mut lettered = original.clone();
+    lettered.stack_members.last_mut().unwrap().kind = exact_plan::StackMemberKind::Serif;
+    assert!(engine.prepare_presentation(original.clone()).is_ok());
+    assert!(engine.prepare_presentation(lettered).is_err());
     let mut host = Board {
         engine,
         observed: false,

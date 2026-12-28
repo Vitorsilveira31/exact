@@ -16,5 +16,6 @@ internal class ExactFrameHost(
     fun pause(paused: Boolean) {}
     fun hasFrameIn(id: Int) = false
     fun visible(id: Int) = false
+    fun place(id: Int): MediaPlace? = null
     fun sync() {}
 }

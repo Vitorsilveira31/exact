@@ -81,19 +81,12 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
         error: &bioError
       )
       var passcodeError: NSError?
-      let hasPasscode = ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &passcodeError)
-      let strength: BiometricStrength
-      if hasBiometry && ctx.biometryType != .none {
-        strength = .strongClass3
-      } else {
-        strength = .none
-      }
       return LocalAuthCapabilities(
-        biometry: strength,
-        canProtectSecrets: strength == .strongClass3 || hasPasscode
+        available: ctx.canEvaluatePolicy(.deviceOwnerAuthentication, error: &passcodeError),
+        biometry: hasBiometry && ctx.biometryType != .none ? .strongClass3 : .none
       )
     #else
-      return LocalAuthCapabilities(biometry: .none, canProtectSecrets: false)
+      return LocalAuthCapabilities(available: false, biometry: .none)
     #endif
   }
 
@@ -101,7 +94,7 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
   public func authenticate(
     context: CallContext,
     args: ExactLocalAuth_AuthenticateArgs
-  ) async throws -> Bool {
+  ) async throws -> LocalAuthResult {
     try ensureAlive()
     try args.validate()
     guard context.foreground else {
@@ -169,7 +162,7 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
         if Task.isCancelled {
           throw ModuleCallError.custom(code: "UserCancelled", message: "authentication cancelled")
         }
-        return passed
+        return LocalAuthResult(status: passed ? .authenticated : .failed)
       } catch let error as LAError {
         // Check session liveness first so `destroy()` reports SESSION_DESTROYED rather than
         // misreporting an invalidated context as UserCancelled or LocalAuthFailed.
@@ -178,20 +171,7 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
         if Task.isCancelled {
           throw ModuleCallError.custom(code: "UserCancelled", message: "authentication cancelled")
         }
-        switch error.code {
-        case .userCancel, .appCancel, .systemCancel:
-          throw ModuleCallError.custom(code: "UserCancelled", message: "authentication cancelled")
-        case .biometryLockout:
-          throw ModuleCallError.custom(
-            code: "BiometryLockedOut",
-            message: "biometry is locked out; passcode required"
-          )
-        default:
-          throw ModuleCallError.custom(
-            code: "LocalAuthFailed",
-            message: error.localizedDescription
-          )
-        }
+        return LocalAuthResult(status: Self.status(error.code))
       }
     #else
       throw ModuleCallError.declaredRefusal(
@@ -199,6 +179,21 @@ public final class ExactLocalAuthSession: ExactLocalAuthCoreSlice, Sendable {
       )
     #endif
   }
+
+  #if canImport(LocalAuthentication) && !os(tvOS)
+    /// The system does not say whether biometry or the passcode succeeded, so no result has a method.
+    static func status(_ code: LAError.Code) -> LocalAuthStatus {
+      switch code {
+      case .userCancel, .appCancel, .systemCancel: .cancelled
+      case .biometryLockout: .lockedOut
+      case .passcodeNotSet, .biometryNotAvailable, .biometryNotEnrolled, .notInteractive:
+        .unavailable
+      default: .failed
+      }
+    }
+  #endif
+
+  func close() { invalidateAllInternal() }
 
   public func destroy(sessionId: UInt64) async {
     if let ownId = self.sessionId, ownId != sessionId {

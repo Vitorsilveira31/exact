@@ -641,10 +641,9 @@ fn a_manual_route_stack_is_not_a_data_row() {
             "        Bell()",
             "        column navigationKey=`${e.id}`:\n          Bell()",
         );
-        assert_eq!(
-            contract::compile(&source).unwrap_err().id,
-            "syntax-child-request-place"
-        );
+        let refused = contract::compile(&source).unwrap_err();
+        assert_eq!(refused.id, "syntax-child-request-place");
+        assert!(refused.message.contains("with `inject`"), "{refused}");
     }
 }
 
@@ -683,4 +682,31 @@ component Label:
         .component_defs
         .iter()
         .all(|d| plan.str(d.name) != "Label"));
+}
+
+#[test]
+fn a_timed_row_without_a_state_is_told_to_declare_one() {
+    let stateful = r#"component App:
+  state said = ""
+  action note(id: string):
+    said = `${said}${id}`
+  view:
+    column:
+      text said
+      for id in ["a", "b"] key=id:
+        Alert(id=id, note=note)
+component Alert(id: string, note: action(string)):
+  state seen = 0
+  task follow key=id:
+    change(sync)
+  action sync:
+    note(id)
+  view:
+    text id
+"#;
+    contract::compile(stateful).unwrap();
+    let refused = contract::compile(&stateful.replace("  state seen = 0\n", "")).unwrap_err();
+    assert_eq!(refused.id, "syntax-child-request-place");
+    let remedy = "declare a `state` in `Alert`";
+    assert!(refused.message.contains(remedy), "{refused}");
 }

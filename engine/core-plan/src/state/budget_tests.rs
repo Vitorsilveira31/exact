@@ -437,6 +437,93 @@ fn a_changed_group_order_refuses_at_the_first_window_in_the_new_order() {
     unchanged(&mut s, epoch);
 }
 
+/// A window and a kept keyed loop in one node, both broken by one turn: the refusal is the
+/// first in document order, on either side of the loop.
+#[test]
+fn a_window_beside_kept_rows_refuses_in_document_order() {
+    let port = format!(
+        r#"          {PORT} testId="port"
+            for i in range(32) key=(i / (broken ? 0 : 1))
+              view height=24
+"#
+    );
+    let rows = r#"          for j in [1] key=(j / (broken ? 0 : 1))
+            view height=24
+"#;
+    for (window_first, body) in [
+        (true, port.clone() + rows),
+        (false, rows.to_owned() + &port),
+    ] {
+        let (p, mut s) = boot(
+            &format!(
+                r#"component App
+  state broken = false
+  action break
+    broken = true
+  view
+    column position="relative"
+      for group in [1] key=group
+        column position="relative"
+{body}"#
+            ),
+            crate::DYNAMIC,
+        );
+        let mut loops = keyed(&p).into_iter().skip(1);
+        let first = loops.find(|(_, window)| *window == window_first).unwrap().0;
+        let epoch = s.reader().epoch();
+        let refused = s.action(ActionsId(0), &[]).unwrap_err();
+        let (site, cause) = refused_at(&refused).expect("a site");
+        assert_eq!(site, ReadSite::Region(first), "{refused:?}");
+        assert!(matches!(cause, Trap::NonFiniteKey { .. }), "{refused:?}");
+        unchanged(&mut s, epoch);
+    }
+}
+
+/// A 24 MiB text and two kept rows of 24 MiB each cross the limit only together, at the second
+/// row's test id. The refusal names that binding, before the key in the same row that is not
+/// finite, whether or not the rows share their node with the text.
+#[test]
+fn kept_rows_share_the_limit_with_the_content_before_them() {
+    let rows = |indent: &str| {
+        [
+            "for i in range(2) key=i",
+            "  column testId=name",
+            "    for j in [1] key=(j / (name != \"\" && i == 1 ? 0 : 1))",
+            "      view height=1",
+        ]
+        .map(|line| format!("{indent}{line}\n"))
+        .concat()
+    };
+    for rows in [
+        rows("          "),
+        "          column\n".to_owned() + &rows("            "),
+    ] {
+        let (_, mut s) = boot(
+            &format!(
+                r#"component App
+  state name = ""
+  action fill(id: string)
+    name = id
+  view
+    column
+      for group in [1] key=group
+        column
+          text name
+{rows}"#
+            ),
+            crate::DYNAMIC,
+        );
+        let epoch = s.reader().epoch();
+        let refused = s
+            .action(ActionsId(0), &[Value::str(&"n".repeat(24 << 20))])
+            .unwrap_err();
+        let (site, cause) = refused_at(&refused).expect("a site");
+        assert!(matches!(site, ReadSite::Binding(_)), "{refused:?}");
+        assert!(matches!(cause, Trap::ValueTooLarge { .. }), "{refused:?}");
+        unchanged(&mut s, epoch);
+    }
+}
+
 /// Three window rows hold 48 MiB; the fourth's test id crosses the limit and its child
 /// loop's key is not finite. The crossing refuses first, at the window, both while the
 /// window is kept and when it opens.

@@ -14,7 +14,7 @@ use crate::ast::{
     Action, Attr, Binding, Component, Expr, File, MutationDecl, Node, Param, ResourceDecl, Stmt,
     StmtMatchArm, TypeExpr,
 };
-use crate::notfound::{implicit_notfound, implicit_notfound_view};
+use crate::notfound::{implicit_notfound, implicit_notfound_view, undrawn_notfound};
 use crate::parser::SyntaxError;
 use crate::scope::local_ids;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -24,22 +24,27 @@ use use_node::Provided;
 mod arms;
 pub mod calls;
 mod derives;
+pub mod forget;
 mod owned;
 mod rename;
 pub mod routes;
+#[cfg(test)]
+mod routes_tests;
 mod subst;
 #[cfg(test)]
 mod tests;
 mod use_node;
 mod vnext;
 
+pub use arms::settled;
 use arms::{inline_when, Expansion};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{inlines_shared_calls, or_shared};
 pub use rename::attribute_values;
+pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
-use rename::{map_attr_value, map_positional, rename_nodes};
+use rename::{map_attr_value, map_positional};
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
 pub use vnext::is_popover;
@@ -70,8 +75,13 @@ pub const DEVICE_FACTS: &[&str] = &["exactViewport", "exactPage"];
 pub fn device_fact(r: &ResourceDecl) -> bool {
     // A literal element id names the same mounted box in every use.
     let shared = (DEVICE_FACTS.contains(&r.source.as_str()) && r.args.is_empty())
-        || (matches!(r.source.as_str(), "exactGeometry" | "exactNativeChain")
-            && matches!(r.args.as_slice(), [Expr::Str(..)]));
+        || match r.args.as_slice() {
+            [Expr::Str(..)] => matches!(r.source.as_str(), "exactGeometry" | "exactNativeChain"),
+            [Expr::Str(..), Expr::NamedArg(_, value, _)] => {
+                r.source == "exactGeometry" && matches!(**value, Expr::Number(..))
+            }
+            _ => false,
+        };
     shared && r.placeholder.is_none() && r.each.is_none() && r.pages.is_none()
 }
 
@@ -322,24 +332,18 @@ pub fn expand_typed(file: &File) -> (Expanded, Vec<SyntaxError>) {
 }
 
 /// Expand for publication without the arms that constant conditions exclude, and keep the calls
-/// that the `checked` expansion left unexpanded. In a file with such calls, only the arms that
-/// [`Expanded::folded_arms`] stands for are left out.
+/// that the `checked` expansion left unexpanded.
 pub fn expand_pruned(
     file: &File,
     capture_callers: bool,
     checked: &Expanded,
 ) -> (Expanded, Vec<SyntaxError>) {
     let kept = &checked.unexpanded;
-    let (mode, compiled) = match kept.is_empty() {
-        true => (Expansion::Pruned { owning: false }, None),
-        false => (Expansion::Folded, Some(kept)),
-    };
-    let (mut expanded, errors) = expand_with_sites(file, (capture_callers, mode), compiled);
+    let compiled = (!kept.is_empty()).then_some(kept);
+    let flags = (capture_callers, Expansion::Pruned { owning: false });
+    let (mut expanded, errors) = expand_with_sites(file, flags, compiled);
     hygiene(&mut expanded, file);
-    if !kept.is_empty() {
-        expanded.unexpanded = kept.clone();
-        expanded.decided_arms |= checked.decided_arms;
-    }
+    expanded.unexpanded = kept.clone();
     (expanded, errors)
 }
 
@@ -365,13 +369,12 @@ pub fn expand_selective_sites(
     }
     let mode = match (checked.decided_arms, checked.owning_arms) {
         (true, true) => Expansion::Full,
-        (true, false) => Expansion::Folded,
-        (false, owning) => Expansion::Pruned { owning },
+        (_, owning) => Expansion::Pruned { owning },
     };
     let flags = (capture_callers, mode);
     // Inlining a prepared body would substitute caller actions into nested defaults.
     let (mut expanded, root_errors) =
-        owned::expand_prepared(&called, flags, Some(compiled), sites, true);
+        owned::expand_prepared(&called, flags, Some(compiled), sites, Root::App);
     let (body_instances, body_errors) =
         vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
     let records = record_constructors(&called);
@@ -382,9 +385,17 @@ pub fn expand_selective_sites(
         .filter(|c| compiled.contains(&c.name))
         .map(|c| (c.name.as_str(), c))
         .collect();
+    let discarded = use_node::discarded_slots(file);
+    let keyed = called.vnext().is_some_and(|v| v.keep_keyed_calls);
     for c in called.components.iter_mut().skip(1) {
         if compiled.contains(&c.name) {
+            // A style can cross the frame of a keyed call. Rename the view's names apart, as in
+            // the expanded root, so that it cannot read another value of the same name.
+            if keyed && !body_instances.contains_key(&c.name) {
+                c.view = rename_nodes(&c.view, &BTreeMap::new(), 0, &discarded);
+            }
             calls::hygiene(&mut c.actions, &records);
+            drop_undrawn_fills(&mut c.view, &discarded);
             ascribe_use_args(&mut c.view, file, &declarations);
         }
     }
@@ -394,6 +405,18 @@ pub fn expand_selective_sites(
     errors.extend(body_errors);
     errors.extend(root_errors);
     (expanded, called.components, errors)
+}
+
+/// A kept body can stay as written. A call in it to a component that draws no `children` needs no
+/// fill, as in the expanded root: no host would mount the fill's nodes or its handlers.
+fn drop_undrawn_fills(nodes: &mut [Node], discarded: &BTreeSet<String>) {
+    let mut stack: Vec<&mut Node> = nodes.iter_mut().collect();
+    while let Some(node) = stack.pop() {
+        match node {
+            Node::Use { name, children, .. } if discarded.contains(name) => children.clear(),
+            _ => stack.extend(node.child_lists_mut().flatten()),
+        }
+    }
 }
 
 fn ascribe_use_args(nodes: &mut [Node], file: &File, declarations: &BTreeMap<&str, &Component>) {
@@ -485,21 +508,35 @@ fn expand_with_sites(
     // Same-component calls first, each in its own component's scope (LLP
     // 1089 D7): lifting then substitutes caller and callee alike.
     let (called, mut called_errors) = calls::expand_file(file);
-    let (expanded, mut errors) = owned::expand_prepared(&called, flags, compiled, None, true);
+    let (expanded, mut errors) = owned::expand_prepared(&called, flags, compiled, None, Root::App);
     called_errors.append(&mut errors);
     (expanded, called_errors)
+}
+
+/// What an expansion starts from.
+#[derive(Clone, Copy)]
+enum Root<'a> {
+    App,
+    /// The body of a shared component, in a page with this router.
+    Body(Option<&'a str>),
+}
+
+/// The name of the page's router in a shared body that gives `router` another meaning. No
+/// component can declare it, and file data moved into another scope is named `{router}@`.
+pub fn page_router(router: &str) -> String {
+    format!("{router}@page")
 }
 
 /// One expansion, which also inlines the retained calls at `unshared`. Returns the calls
 /// it retained that should be inlined ([`Ctx::check_fill`]), or `None` when it stopped at
 /// [`owned::MAX_SITES`].
-fn expand_once(
-    file: &File,
+fn expand_once<'a>(
+    file: &'a File,
     (capture_callers, mode): (bool, Expansion),
-    compiled: Option<&BTreeSet<String>>,
-    compiled_sites: Option<&KeepSite<'_>>,
-    app_root: bool,
-    unshared: &BTreeSet<crate::Span>,
+    compiled: Option<&'a BTreeSet<String>>,
+    compiled_sites: Option<&'a KeepSite<'a>>,
+    root_kind: Root<'a>,
+    unshared: &'a BTreeSet<crate::Span>,
 ) -> (Expanded, Vec<SyntaxError>, Option<BTreeSet<crate::Span>>) {
     let Some(source) = file.components.first() else {
         return (
@@ -539,6 +576,7 @@ fn expand_once(
         members: Default::default(),
         span: source.span,
     };
+    let app_root = matches!(root_kind, Root::App);
     // Only the app owns the device facts shared by all instances.
     if app_root {
         for c in file.components.iter().skip(1) {
@@ -584,6 +622,10 @@ fn expand_once(
         string_inputs: BTreeMap::new(),
         clock_readers: std::cell::OnceCell::new(),
         hidden_data: std::cell::OnceCell::new(),
+        hidden_router: match root_kind {
+            Root::Body(router) => router.filter(|name| source.declares(name)),
+            Root::App => None,
+        },
         component_index,
         resolved_derives_cache: HashMap::new(),
         records: &records,
@@ -656,7 +698,7 @@ fn expand_once(
     // The implicit not-found screen wraps the expanded outlet (LLP 1116.009 D2).
     let outlet_view = routes::expand_outlets(file, &source.view);
     let view_after_outlet = outlet_view.as_deref().unwrap_or(&source.view);
-    let screen = implicit_notfound(file)
+    let screen = (implicit_notfound(file) || undrawn_notfound(file, view_after_outlet))
         .then(|| {
             let routes = file.routes.as_ref()?;
             implicit_notfound_view(routes, view_after_outlet)
@@ -730,6 +772,8 @@ struct Ctx<'a> {
     string_inputs: BTreeMap<crate::Span, &'a TypeExpr>,
     clock_readers: std::cell::OnceCell<BTreeSet<use_node::Reader<'a>>>,
     hidden_data: std::cell::OnceCell<Vec<&'a str>>,
+    /// The router's name, when the shared body being expanded declares it.
+    hidden_router: Option<&'a str>,
     file: &'a File,
     /// First-declared component index by name for O(1) lookups during inlining.
     component_index: HashMap<&'a str, usize>,
@@ -1068,6 +1112,15 @@ pub fn commands(body: &[Stmt], name: &str) -> bool {
     any_command(body, &|n, _| n == name)
 }
 
+/// Whether `body` calls the action `name`, or names it for later with `then=`.
+fn names_action(body: &[Stmt], name: &str) -> bool {
+    let later = |a: &Expr| {
+        matches!(a, Expr::NamedArg(option, value, _) if option == "then"
+            && matches!(&**value, Expr::Ident(n, _) | Expr::Call(n, ..) if n == name))
+    };
+    any_command(body, &|n, args| n == name || args.iter().any(later))
+}
+
 /// Test each host command, including those in called actions.
 pub fn any_command(body: &[Stmt], test: &impl Fn(&str, &[Expr]) -> bool) -> bool {
     let nested = |body: &[Stmt]| any_command(body, test);
@@ -1083,9 +1136,16 @@ pub fn any_command(body: &[Stmt], test: &impl Fn(&str, &[Expr]) -> bool) -> bool
     })
 }
 
+/// Whether a command in `body` names an action for later with `then=`.
+fn continues(body: &[Stmt]) -> bool {
+    let then = |a: &Expr| matches!(a, Expr::NamedArg(name, ..) if name == "then");
+    any_command(body, &|_, args| args.iter().any(then))
+}
+
 /// Pass each lifted callee's captures before its authored arguments and
 /// bind them in the same order in its expanded body (LLP 1089 D9).
 fn bind_captures(body: &mut [Stmt], captures: &BTreeMap<&str, Vec<&Param>>) {
+    let ident = |p: &&Param| Expr::Ident(p.name.clone(), p.span);
     for stmt in body {
         match stmt {
             Stmt::If {
@@ -1103,6 +1163,18 @@ fn bind_captures(body: &mut [Stmt], captures: &BTreeMap<&str, Vec<&Param>>) {
                     bind_captures(&mut arm.body, captures);
                 }
             }
+            Stmt::Command { args, .. } => {
+                for arg in args {
+                    let Expr::NamedArg(_, callee, _) = arg else {
+                        continue;
+                    };
+                    if let Expr::Call(action, held, _) = callee.as_mut() {
+                        if let Some(own) = captures.get(action.as_str()) {
+                            held.splice(..0, own.iter().map(ident));
+                        }
+                    }
+                }
+            }
             Stmt::Call {
                 action,
                 args,
@@ -1112,7 +1184,6 @@ fn bind_captures(body: &mut [Stmt], captures: &BTreeMap<&str, Vec<&Param>>) {
             } => {
                 bind_captures(body, captures);
                 if let Some(own) = captures.get(action.as_str()) {
-                    let ident = |p: &&Param| Expr::Ident(p.name.clone(), p.span);
                     args.splice(..0, own.iter().map(ident));
                     body.splice(
                         ..0,
@@ -1127,6 +1198,27 @@ fn bind_captures(body: &mut [Stmt], captures: &BTreeMap<&str, Vec<&Param>>) {
             _ => {}
         }
     }
+}
+
+/// An action prop or injected action that a command names with `then=`, as a call of the action
+/// it stands for, its curried arguments first.
+fn named_later(arg: Expr, called: &BTreeMap<String, (String, Vec<Expr>, crate::Span)>) -> Expr {
+    let Expr::NamedArg(option, value, at) = arg else {
+        return arg;
+    };
+    let (name, authored) = match &*value {
+        Expr::Ident(name, _) => (name, [].as_slice()),
+        Expr::Call(name, authored, _) => (name, authored.as_slice()),
+        _ => return Expr::NamedArg(option, value, at),
+    };
+    let value = match called.get(name).filter(|_| option == "then") {
+        Some((target, held, _)) => {
+            let held = held.iter().chain(authored).cloned().collect();
+            Expr::Call(target.clone(), held, value.span()).into()
+        }
+        None => value,
+    };
+    Expr::NamedArg(option, value, at)
 }
 
 /// A lifted body whose calls of an action prop or injected action, at
@@ -1156,7 +1248,11 @@ fn call_marked(
                         span,
                     }
                 }
-                None => Stmt::Command { name, args, span },
+                None => Stmt::Command {
+                    name,
+                    args: args.into_iter().map(|a| named_later(a, called)).collect(),
+                    span,
+                },
             },
             Stmt::If {
                 cond,

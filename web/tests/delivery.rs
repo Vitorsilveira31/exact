@@ -235,13 +235,12 @@ fn live_web_refuses_an_installed_sequence_at_its_declaration() {
 #[test]
 fn a_missing_provider_names_its_own_resource_after_viewport() {
     check_resource_after_viewport("exactActivities", |findings| {
-        let finding = findings
-            .iter()
-            .find(|f| f.message.contains("needs a resource answer or refresh"))
-            .unwrap_or_else(|| panic!("{findings:?}"));
-        assert!(
-            finding.message.contains("Declaration installed"),
-            "{finding:?}"
+        let [finding] = findings else {
+            panic!("{findings:?}");
+        };
+        assert_eq!(
+            finding.message,
+            "`installed` reads `exactActivities`, which the web does not provide"
         );
         assert_eq!(finding.range.as_ref().unwrap().line, 5);
     });
@@ -471,12 +470,16 @@ fn delivery_vectors(dir: &Path) -> (std::path::PathBuf, Arc<AtomicBool>, thread:
     (vectors_path, stop, server)
 }
 
+/// The limit only stops a suite that hangs. Its longest test signs and checks more than a hundred
+/// root chains, which takes several seconds on a busy machine.
+const DELIVERY_SUITE: [&str; 4] = ["test", "--timeout", "60000", "web/tests/delivery.test.mjs"];
+
 #[test]
 fn opt_in_web_delivery_integrates_into_prepare_and_passes_webcrypto_rollback_suite() {
     let tmp = tempfile::tempdir().unwrap();
     let (vectors, stop, server) = delivery_vectors(tmp.path());
     let result = Command::new("bun")
-        .args(["test", "web/tests/delivery.test.mjs"])
+        .args(DELIVERY_SUITE)
         .current_dir(root_dir())
         .env("EXACT_WEB_DELIVERY_VECTORS", &vectors)
         .output();
@@ -758,7 +761,7 @@ const SEEDS: &[(&str, &[(&str, &str)], &str)] = &[
 
 fn run_suite(module: &Path, filter: Option<&str>) -> (bool, String) {
     let mut cmd = Command::new("bun");
-    cmd.args(["test", "web/tests/delivery.test.mjs"]);
+    cmd.args(DELIVERY_SUITE);
     if let Some(filter) = filter {
         cmd.args(["-t", filter]);
     }

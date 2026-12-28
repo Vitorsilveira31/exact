@@ -18,10 +18,11 @@ pub fn inline_digest(bytes: &[u8]) -> String {
     STANDARD.encode(Sha256::digest(bytes))
 }
 
-/// The bodies of a finished document's inline scripts the browser runs or reads as its import
-/// map, in order. Comments and the text of raw-text elements are passed whole and attribute
-/// values are read quoted, so no markup inside them is taken for a tag.
-pub(super) fn inline_scripts(html: &str) -> Result<Vec<&str>, String> {
+/// The bodies of a finished document's scripts that the browser runs or reads as its import
+/// map, in order, and `None` for a script that it loads from a file. Comments and the text of
+/// raw-text elements are passed whole and attribute values are read quoted, so no markup inside
+/// them is taken for a tag.
+pub(super) fn page_scripts(html: &str) -> Result<Vec<Option<&str>>, String> {
     const RAW: [&str; 8] = [
         "script", "style", "textarea", "title", "noscript", "iframe", "xmp", "noembed",
     ];
@@ -48,16 +49,13 @@ pub(super) fn inline_scripts(html: &str) -> Result<Vec<&str>, String> {
                 .find(&format!("</{name}"))
                 .ok_or("An element is not closed")?;
         let mut attrs = attributes.trim_start();
-        let mut data = false;
+        let (mut data, mut linked) = (false, false);
         while name == "script" && !attrs.is_empty() {
             let end = attrs
                 .find(|c: char| c == '=' || c.is_ascii_whitespace())
                 .unwrap_or(attrs.len());
             let (key, rest) = attrs.split_at(end);
-            if key == "src" {
-                data = true;
-                break;
-            }
+            linked |= key == "src";
             attrs = rest.trim_start();
             if let Some(value) = attrs.strip_prefix('=') {
                 let quote = value.chars().next().ok_or("Missing attribute value")?;
@@ -70,7 +68,7 @@ pub(super) fn inline_scripts(html: &str) -> Result<Vec<&str>, String> {
             }
         }
         if name == "script" && !data {
-            scripts.push(&html[at..close]);
+            scripts.push((!linked).then_some(&html[at..close]));
         }
         at = close;
     }
@@ -110,6 +108,13 @@ impl HeadSources {
             values.push(origin.into());
         }
         Ok(())
+    }
+
+    /// Pictures of sources have `blob:` addresses. A policy without `img-src` already takes them.
+    pub fn pictures(&mut self) {
+        if let Some(values) = self.0.get_mut("img-src") {
+            values.push("blob:".into());
+        }
     }
 
     pub fn active(&self) -> bool {
@@ -181,13 +186,13 @@ pub(crate) fn policies(
     for file in documents {
         let html = &files[file];
         let mut digests = Vec::new();
-        let read = |digests: &mut Vec<String>, bytes: &[u8]| -> Result<(), String> {
+        let mut linked = false;
+        let mut read = |digests: &mut Vec<String>, bytes: &[u8]| -> Result<(), String> {
             let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
-            digests.extend(
-                inline_scripts(text)?
-                    .into_iter()
-                    .map(|script| inline_digest(script.as_bytes())),
-            );
+            let scripts = page_scripts(text)?;
+            linked |= scripts.contains(&None);
+            let inline = scripts.into_iter().flatten();
+            digests.extend(inline.map(|script| inline_digest(script.as_bytes())));
             Ok(())
         };
         if let Some((range, digest)) = map.get(file) {
@@ -198,7 +203,7 @@ pub(crate) fn policies(
             read(&mut digests, html)?;
         }
         // A routed reader can have a scriptless not-found document.
-        if links_wasm && digests.is_empty() && !head.active() {
+        if links_wasm && digests.is_empty() && !linked && !head.active() {
             continue;
         }
         let digests: Vec<_> = digests.iter().map(String::as_str).collect();
@@ -209,7 +214,7 @@ pub(crate) fn policies(
                 ..Default::default()
             },
             verified_template_modules,
-            owned_worker || files.contains_key(crate::modules::PUSH_WORKER),
+            owned_worker || crate::offline::links_worker(files),
             head.0.get("script-src").map_or(&[], Vec::as_slice),
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;

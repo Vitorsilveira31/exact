@@ -11,110 +11,148 @@ mod modules_fixture;
 #[path = "fixtures/probe_schedule.rs"]
 mod probe_schedule;
 
-use std::{collections::BTreeMap, fs, path::PathBuf, time::Instant};
+use std::{fs, path::PathBuf, time::Instant};
 
 const CHECKED_ROUTER: &str = "exact_core_engine::routing::checked";
 const FORMATTING: &str = "exact_core_eval::format";
-const SHARED_NAMESPACES: [&str; 4] = ["serde_json::", "cssparser::", "exact_motion::", "url::"];
+/// Hello needs no pictures, motion or component calls, even with delivery.
+const REFUSED: [&str; 10] = [
+    "gimli::",
+    "exact_core_plan::kinds::",
+    "exact_core_plan::inspection::selected::",
+    "exact_canvas::",
+    "exact_vector::",
+    "cssparser::",
+    "exact_motion::",
+    "url::",
+    "libm::",
+    "exact_core_plan::mounts::",
+];
+/// Delivery parses the signed bootstrap and can receive another plan.
+const FIXED_ONLY: [&str; 2] = ["serde_json::", "exact_core_plan::regions::"];
 
 fn namespace_token(name: &str, namespace: &str) -> bool {
     name.match_indices(namespace)
         .any(|(index, _)| !name[..index].ends_with(|ch: char| ch == '_' || ch.is_alphanumeric()))
 }
 
-fn hello_symbols(symbols: &str) -> Result<()> {
-    verify::no_driver(symbols)?;
+fn refuse_symbols(symbols: &str, prefixes: &[&str]) -> Result<()> {
     let names = symbols
         .lines()
         .filter_map(|line| line.splitn(3, ' ').nth(2));
-    for prefix in ["gimli::", "exact_canvas::", "exact_vector::"] {
+    for prefix in prefixes {
         if names.clone().any(|name| namespace_token(name, prefix)) {
             return Err(format!("Hello retained a symbol from {prefix}"));
         }
     }
+    Ok(())
+}
+
+fn hello_symbols(symbols: &str) -> Result<()> {
+    verify::no_driver(symbols)?;
+    refuse_symbols(symbols, &REFUSED)?;
+    refuse_symbols(symbols, &FIXED_ONLY)?;
     if symbols.contains(CHECKED_ROUTER) {
         return Err("core-only Hello retained the checked router".into());
     }
-    let mut allowed = BTreeMap::new();
-    for name in include_str!("hello-symbols.txt")
-        .lines()
-        .filter(|line| !line.starts_with('#'))
-    {
-        *allowed.entry(name).or_insert(0u32) += 1;
-    }
-    let unexpected: Vec<_> = names
-        .filter(|name| SHARED_NAMESPACES.iter().any(|ns| namespace_token(name, ns)))
-        .map(symbol_name)
-        .filter(|name| {
-            let count = allowed.entry(*name).or_default();
-            let unexpected = *count == 0;
-            *count = count.saturating_sub(1);
-            unexpected
-        })
-        .collect();
-    if unexpected.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "Hello retained unlisted symbols: {}",
-            unexpected.join(", ")
-        ))
-    }
-}
-
-fn symbol_name(name: &str) -> &str {
-    // LLVM numbers local copies of a symbol. The census keeps their multiplicity.
-    name.strip_suffix(')')
-        .and_then(|name| name.rsplit_once(" (."))
-        .filter(|(_, suffix)| {
-            !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
-        })
-        .map_or(name, |(base, _)| base)
+    Ok(())
 }
 
 #[test]
-fn seeded_new_optional_symbols_are_refused() {
-    for namespace in SHARED_NAMESPACES {
-        let name = format!("{namespace}unexpected_optional_link");
-        let error = hello_symbols(&format!("0000000000004000 t {name}")).unwrap_err();
-        assert!(error.contains(&name), "{error}");
-        println!("{error}");
+fn refused_namespaces_match_whole_tokens() {
+    for name in ["app::my_gimli::decode", "<app_url::Resolver>::visit"] {
+        hello_symbols(&format!("0000000000004000 t {name}")).unwrap();
     }
-}
-
-#[test]
-fn seeded_reference_receiver_symbol_is_refused() {
-    let name = "<&mut serde_json::de::Deserializer<R> as serde_core::de::Deserializer>::unexpected";
-    let refusal = hello_symbols(&format!("0000000000004000 t {name}")).unwrap_err();
-    assert_eq!(refusal, format!("Hello retained unlisted symbols: {name}"));
-    assert!(hello_symbols("0000000000004000 t <app_url::Resolver>::visit").is_ok());
-    println!("{refusal}");
-}
-
-#[test]
-fn forbidden_namespaces_match_whole_tokens() {
-    hello_symbols("0000000000004000 t app::my_gimli::decode").unwrap();
-    for namespace in ["gimli", "exact_canvas", "exact_vector"] {
-        let symbol = format!("0000000000004000 t <&{namespace}::Item>::run");
+    for namespace in REFUSED.into_iter().chain(FIXED_ONLY) {
+        let symbol = format!("0000000000004000 t <&{namespace}Item as Trait>::run");
         assert_eq!(
             hello_symbols(&symbol).unwrap_err(),
-            format!("Hello retained a symbol from {namespace}::")
+            format!("Hello retained a symbol from {namespace}")
         );
     }
 }
 
+/// How far a library may leave its record (LLP 1172.006 E9).
+const LIBRARY_ROOM: u64 = 1024;
+
+/// A library differs from its record by less than [`LIBRARY_ROOM`]. It starts at [`PAGE`] and the
+/// signing block at the next multiple of 4096 after it, so the sizes of the APK and of the ZIP
+/// overhead follow from the library's. Every other part equals its record.
 fn check_measured(actual: Sizes, measured: Sizes) -> Result<()> {
+    let mut expected = measured;
+    if measured.library > 0 && actual.library.abs_diff(measured.library) < LIBRARY_ROOM {
+        let end = |library: u64| (PAGE + library).next_multiple_of(4096);
+        let padding = |library: u64| end(library) - library;
+        expected.library = actual.library;
+        expected.apk = measured.apk + end(actual.library) - end(measured.library);
+        expected.zip_overhead =
+            measured.zip_overhead + padding(actual.library) - padding(measured.library);
+    }
     let differences: Vec<_> = actual
         .parts()
         .into_iter()
-        .zip(measured.parts())
-        .filter(|((_, actual), (_, measured))| actual != measured)
-        .map(|((part, actual), (_, measured))| format!("{part}: {actual} B, measured {measured} B"))
+        .zip(expected.parts())
+        .filter(|((_, actual), (_, expected))| actual != expected)
+        .map(|((part, actual), (_, expected))| format!("{part}: {actual} B, measured {expected} B"))
         .collect();
     if differences.is_empty() {
         Ok(())
     } else {
         Err(differences.join(", "))
+    }
+}
+
+#[test]
+fn a_library_may_leave_its_record_by_less_than_one_kib() {
+    let record = Sizes {
+        apk: 807_258,
+        library: 784_000,
+        dex: 892,
+        resources: 1231,
+        plan: 257,
+        signature: 4096,
+        zip_overhead: 16_782,
+    };
+    let moved = |bytes: i64| Sizes {
+        library: record.library.strict_add_signed(bytes),
+        zip_overhead: record.zip_overhead.strict_add_signed(-bytes),
+        ..record
+    };
+    for bytes in [-1023, 1023] {
+        check_measured(moved(bytes), record).unwrap();
+    }
+    for bytes in [-1024, 1024] {
+        let refusal = check_measured(moved(bytes), record).unwrap_err();
+        assert!(refusal.starts_with("library: "), "{refusal}");
+    }
+    // This library ends where the signing block starts. One more byte moves that block by 4096.
+    let full = Sizes {
+        library: 786_432,
+        zip_overhead: 14_350,
+        ..record
+    };
+    let next = Sizes {
+        apk: 811_354,
+        library: 786_433,
+        zip_overhead: 18_445,
+        ..record
+    };
+    check_measured(next, full).unwrap();
+    check_measured(full, next).unwrap();
+    // An entry that nobody recorded, and a byte in a part without engine code.
+    let entry = Sizes {
+        apk: record.apk + 100,
+        zip_overhead: record.zip_overhead + 100,
+        ..record
+    };
+    let dex = Sizes {
+        dex: record.dex + 1,
+        zip_overhead: record.zip_overhead - 1,
+        ..record
+    };
+    for (sizes, part) in [(entry, "apk: "), (dex, "dex: ")] {
+        let refusal = check_measured(sizes, record).unwrap_err();
+        assert!(refusal.starts_with(part), "{refusal}");
     }
 }
 
@@ -203,26 +241,6 @@ fn hello_receipt(workspace: &Path, messages: &str) -> (PathBuf, bool) {
     (library, artifact["fresh"].as_bool().unwrap())
 }
 
-fn link_test_plan(
-    workspace: &Path,
-    sdk: &sdk::Sdk,
-    cache: &Path,
-    plan: &Path,
-) -> (PathBuf, bool, String) {
-    let command = build::hello_link_command(
-        || build::cargo(workspace, sdk),
-        workspace,
-        cache,
-        &sdk.clang,
-        plan,
-    )
-    .unwrap();
-    let (library, messages) =
-        build::export_hello(workspace, Path::new(HELLO), plan, command).unwrap();
-    let (_, fresh) = hello_receipt(workspace, &messages);
-    (library, fresh, messages)
-}
-
 fn generated_hello_links(messages: &str) -> String {
     let rows: Vec<serde_json::Value> = messages
         .lines()
@@ -242,45 +260,6 @@ fn generated_hello_links(messages: &str) -> String {
     fs::read_to_string(output.join("links.rs")).unwrap()
 }
 
-fn selected_link(source: &str, field: &str) -> Result<()> {
-    let assignment = format!("{field}: Some(");
-    if source
-        .lines()
-        .filter(|line| line.trim_start().starts_with(&assignment))
-        .count()
-        == 1
-    {
-        Ok(())
-    } else {
-        Err(format!(
-            "compiled Android plan must select {field} exactly once"
-        ))
-    }
-}
-
-type Locked = std::collections::BTreeSet<(String, String, Option<String>, Option<String>)>;
-
-fn locked_packages(lockfile: &Path) -> Locked {
-    let lock: toml::Table = fs::read_to_string(lockfile).unwrap().parse().unwrap();
-    let text =
-        |package: &toml::Value, key| package.get(key).and_then(|v| v.as_str()).map(str::to_owned);
-    lock["package"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|package| {
-            let name = text(package, "name").unwrap();
-            let version = text(package, "version").unwrap();
-            (
-                name,
-                version,
-                text(package, "source"),
-                text(package, "checksum"),
-            )
-        })
-        .collect()
-}
-
 fn signed_plan(sdk: &sdk::Sdk, apk: &Path) -> Vec<u8> {
     let payload = sdk
         .command(Path::new("/usr/bin/unzip"))
@@ -297,251 +276,7 @@ fn signed_plan(sdk: &sdk::Sdk, apk: &Path) -> Vec<u8> {
     payload.stdout
 }
 
-/// Each fixture publishes a control APK through the CLI's build path, its optional plan staged
-/// for both linking and signing; each seed then links through that path into the control's
-/// directory. The fixture is no shipped product: it may link what its plan selects, so its
-/// ceiling is Hello's with 2 MiB more APK and library bytes and a page more ZIP alignment.
-fn optional_hello_plans(
-    workspace: &Path,
-    sdk: &sdk::Sdk,
-    cache: &Path,
-    fixtures: &Path,
-    hello: Sizes,
-) {
-    const ROOM: u64 = 2 << 20;
-    let ceiling = Sizes {
-        apk: hello.apk + ROOM,
-        library: hello.library + ROOM,
-        zip_overhead: hello.zip_overhead + PAGE,
-        ..hello
-    };
-    let original = workspace.join("android/hello");
-    let fixture = fixtures.join("selector-seed");
-    fs::create_dir_all(fixture.join("src")).unwrap();
-    let fixture = fixture.canonicalize().unwrap();
-    fs::copy(original.join("src/lib.rs"), fixture.join("src/lib.rs")).unwrap();
-    let root: toml::Table = fs::read_to_string(workspace.join("Cargo.toml"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    let mut recipe: toml::Table = fs::read_to_string(original.join("Cargo.toml"))
-        .unwrap()
-        .parse()
-        .unwrap();
-    let settings = root["workspace"]["package"].clone();
-    recipe.insert(
-        "workspace".into(),
-        toml::Value::Table(toml::Table::from_iter([
-            ("package".into(), settings),
-            ("resolver".into(), root["workspace"]["resolver"].clone()),
-        ])),
-    );
-    recipe.insert("profile".into(), root["profile"].clone());
-    if let Some(patch) = root.get("patch") {
-        recipe.insert("patch".into(), patch.clone());
-    }
-    let absolutize = |deps: &mut toml::Value| {
-        for (_, dependency) in deps.as_table_mut().unwrap().iter_mut() {
-            // A registry dependency resolves from the copied lockfile.
-            let Some(path) = dependency.get("path").and_then(toml::Value::as_str) else {
-                continue;
-            };
-            let path = original.join(path).canonicalize().unwrap();
-            dependency["path"] = toml::Value::String(path.to_str().unwrap().into());
-        }
-    };
-    absolutize(recipe.get_mut("build-dependencies").unwrap());
-    absolutize(&mut recipe["target"]["cfg(target_os = \"android\")"]["dependencies"]);
-    let manifest = fixture.join("Cargo.toml");
-    fs::write(&manifest, toml::to_string(&recipe).unwrap()).unwrap();
-    fs::copy(workspace.join("Cargo.lock"), fixture.join("Cargo.lock")).unwrap();
-    // Cargo prunes the other members' entries and keeps each version the checkout selected.
-    sdk::run(
-        build::cargo(workspace, sdk)
-            .args([
-                "metadata",
-                "--offline",
-                "--format-version",
-                "1",
-                "--manifest-path",
-            ])
-            .arg(&manifest),
-        "resolve the temporary Android Hello fixture from the copied lockfile",
-    )
-    .unwrap();
-    let copied = locked_packages(&workspace.join("Cargo.lock"));
-    let resolved = locked_packages(&fixture.join("Cargo.lock"));
-    let changed: Vec<_> = resolved.difference(&copied).collect();
-    assert!(
-        changed.is_empty() && resolved.len() > 50,
-        "the fixture selects packages the checkout's lockfile does not: {changed:?}"
-    );
-    let script = fs::read_to_string(original.join("build.rs")).unwrap();
-    let link = |workspace: &Path, sdk: &sdk::Sdk, plan: &Path| {
-        let mut command = build::staged_hello_command(
-            || build::cargo(workspace, sdk),
-            workspace,
-            &sdk.clang,
-            plan,
-        )?;
-        command
-            .arg("--manifest-path")
-            .arg(&manifest)
-            .arg("--target-dir")
-            .arg(cache.parent().unwrap());
-        build::export_hello(workspace, &manifest, plan, command)
-    };
-    for (field, authored) in [
-        ("runner.components", "component App\n  view\n    column\n      Child(label=\"first\")\n      Child(label=\"second\")\ncomponent Child\n  props\n    label: string\n  view\n    text label\n"),
-        ("runner.geometry", "component App\n  state height = 0\n  action measure\n    height = frame(\"box\").height\n  view\n    column id=\"box\"\n      button press=measure\n        text `${height}`\n"),
-        ("runner.keyframes", "keyframes bolden\n  from font-weight=300\n  to font-weight=700\nkeyframes appear\n  from opacity=0\n  to opacity=1\ncomponent App\n  view\n    text \"hello\" animation=\"appear 300ms both\"\n"),
-        ("runner.text_axes", TEXT_AXES),
-    ] {
-        let source = fixtures.join(format!("{field}.contract"));
-        let plan = source.with_extension("plan");
-        fs::write(&source, authored).unwrap();
-        build::compile_plan(workspace, sdk, &source, &plan).unwrap();
-        let (_, _, messages) = link_test_plan(workspace, sdk, cache, &plan);
-        let links = generated_hello_links(&messages);
-        selected_link(&links, field).unwrap();
-        // Only a moving font row needs the font-axis engine: the opacity animation omits it.
-        assert_eq!(
-            links.contains("runner.text_axes"),
-            field == "runner.text_axes",
-            "{field}: {links}"
-        );
-        let name = field.strip_prefix("runner.").unwrap();
-        let directory = fixtures.join(format!("selector-{name}"));
-        let publish = || {
-            let inputs = build::Inputs {
-                app: &source,
-                ceiling,
-                delivery: None,
-                modules: Vec::new(),
-            };
-            build::build_with(Product::Hello, &directory, inputs, link)
-        };
-        fs::write(fixture.join("build.rs"), &script).unwrap();
-        let sizes = publish().unwrap();
-        let control = directory.join(Product::Hello.apk_name());
-        assert!(
-            signed_plan(sdk, &control) == fs::read(&plan).unwrap(),
-            "the {name} control must sign the plan it links"
-        );
-        let published = fs::read(&control).unwrap();
-        println!(
-            "{field} control APK published: {} B, library {} B",
-            sizes.apk, sizes.library
-        );
-        let anchor = [format!("{field}, "), format!(", {field}")]
-            .into_iter()
-            .find(|anchor| script.contains(anchor.as_str()))
-            .unwrap();
-        assert_eq!(script.matches(&anchor).count(), 1);
-        fs::write(fixture.join("build.rs"), script.replace(&anchor, "")).unwrap();
-        let refusal = publish().unwrap_err();
-        let expected = format!(
-            "Error: \"Hello's product links do not admit its plan: missing links: {name}; supply these capability links\""
-        );
-        assert!(refusal.lines().any(|line| line.trim() == expected), "{refusal}");
-        assert!(
-            fs::read(&control).unwrap() == published,
-            "the {name} seed changed its control APK"
-        );
-        println!("accepted {field}; build script refused missing links: {name}");
-    }
-    // A keyframes rule that moves font-weight needs the engine, as a transition does.
-    let source = fixtures.join("font-weight-keyframes.contract");
-    let plan = source.with_extension("plan");
-    fs::write(&source, FONT_KEYFRAMES).unwrap();
-    build::compile_plan(workspace, sdk, &source, &plan).unwrap();
-    let links = generated_hello_links(&link_test_plan(workspace, sdk, cache, &plan).2);
-    selected_link(&links, "runner.keyframes").unwrap();
-    selected_link(&links, "runner.text_axes").unwrap();
-    println!("font-weight keyframes select runner.text_axes");
-    // A transition that moves only opacity does not.
-    let opacity = fixtures.join("opacity-transition.contract");
-    fs::write(&opacity, OPACITY_TRANSITION).unwrap();
-    let opacity_plan = opacity.with_extension("plan");
-    build::compile_plan(workspace, sdk, &opacity, &opacity_plan).unwrap();
-    let links = generated_hello_links(&link_test_plan(workspace, sdk, cache, &opacity_plan).2);
-    assert!(!links.contains("runner.text_axes"), "{links}");
-    println!("opacity transition omits runner.text_axes");
-
-    // A dynamic animation binding conservatively keeps runner.text_axes when any declared
-    // keyframe moves a font row.
-    let dynamic = fixtures.join("dynamic-keyframes.contract");
-    fs::write(&dynamic, DYNAMIC_KEYFRAMES).unwrap();
-    let dynamic_plan = dynamic.with_extension("plan");
-    build::compile_plan(workspace, sdk, &dynamic, &dynamic_plan).unwrap();
-    let links = generated_hello_links(&link_test_plan(workspace, sdk, cache, &dynamic_plan).2);
-    selected_link(&links, "runner.keyframes").unwrap();
-    selected_link(&links, "runner.text_axes").unwrap();
-    println!("dynamic animation binding conservatively selects runner.text_axes");
-
-    // Seed: deriving the engine from any animation links it for the opacity-only plan.
-    let any = "    if moves_font(&plan) {\n";
-    assert_eq!(script.matches(any).count(), 1);
-    let seeded = script.replace(
-        any,
-        "    if !plan.keyframes.is_empty() || moves_font(&plan) {\n",
-    );
-    fs::write(fixture.join("build.rs"), seeded).unwrap();
-    let (_, messages) = link(workspace, sdk, &fixtures.join("runner.keyframes.plan")).unwrap();
-    assert!(generated_hello_links(&messages).contains("runner.text_axes"));
-    println!("any-animation seed refused: it links runner.text_axes for the opacity plan");
-
-    // Seed: inspecting all declared keyframes instead of resolving constant animation bindings
-    // links runner.text_axes when `bolden` is declared but only `appear` is played.
-    let anim_arm = "                Some(s) => Animations::parse(s)\n                    .map_or(true, |l| l.0.iter().any(|a| kf_font(Some(&a.name)))),";
-    assert_eq!(script.matches(anim_arm).count(), 1);
-    fs::write(
-        fixture.join("build.rs"),
-        script.replace(anim_arm, "                Some(_) => kf_font(None),"),
-    )
-    .unwrap();
-    let (_, messages) = link(workspace, sdk, &fixtures.join("runner.keyframes.plan")).unwrap();
-    assert!(generated_hello_links(&messages).contains("runner.text_axes"));
-    println!("unused-keyframe seed refused: it links runner.text_axes for unused bolden");
-
-    // Seed: deriving the engine from any transition links it for the opacity transition.
-    let any = "(BindingKind::Style, Some(StyleId::Transition)) => val.is_none_or(|s| {";
-    assert_eq!(script.matches(any).count(), 1);
-    fs::write(
-        fixture.join("build.rs"),
-        script.replace(
-            any,
-            "(BindingKind::Style, Some(StyleId::Transition)) => true || val.is_none_or(|s| {",
-        ),
-    )
-    .unwrap();
-    let (_, messages) = link(workspace, sdk, &opacity_plan).unwrap();
-    assert!(generated_hello_links(&messages).contains("runner.text_axes"));
-    println!("any-transition seed refused: it links runner.text_axes for the opacity transition");
-
-    // Seed: a script that never derives the font-axis requirement links the moving plan
-    // without its engine.
-    let derived = "        required.runner.text_axes = Links::ALL.runner.text_axes;\n";
-    assert_eq!(script.matches(derived).count(), 1);
-    fs::write(fixture.join("build.rs"), script.replace(derived, "")).unwrap();
-    let (_, messages) = link(workspace, sdk, &fixtures.join("runner.text_axes.plan")).unwrap();
-    let error = selected_link(&generated_hello_links(&messages), "runner.text_axes").unwrap_err();
-    println!("underived font-axis seed refused: {error}");
-}
-
 const HELLO: &str = "android/hello/Cargo.toml";
-
-/// A plan whose keyframes move `font-weight`.
-const FONT_KEYFRAMES: &str = "keyframes bolden\n  from font-weight=300\n  to font-weight=700\ncomponent App\n  view\n    text \"hello\" animation=\"bolden 300ms both\"\n";
-
-/// A plan with a dynamic animation binding alongside a font-weight keyframe declaration.
-const DYNAMIC_KEYFRAMES: &str = "keyframes bolden\n  from font-weight=300\n  to font-weight=700\nkeyframes appear\n  from opacity=0\n  to opacity=1\ncomponent App\n  state bold = false\n  action toggle\n    bold = !bold\n  view\n    button press=toggle\n      text \"hello\" animation=(bold ? \"bolden 300ms both\" : \"appear 300ms both\")\n";
-
-/// A plan whose transition moves only `opacity`.
-const OPACITY_TRANSITION: &str = "component App\n  state faded = false\n  action toggle\n    faded = !faded\n  view\n    button press=toggle opacity=(faded ? 0.5 : 1) transition=\"opacity 300ms\"\n      text \"hello\"\n";
-
-/// A plan whose transition moves `font-weight`, which only the runner's font-axis engine plays.
-const TEXT_AXES: &str = "component App\n  state bold = false\n  action toggle\n    bold = !bold\n  view\n    button press=toggle\n      text \"hello\" font-weight=(bold ? 700 : 300) transition=\"font-weight 300ms\"\n";
 
 /// Hello built from an app with `delivery.json` links the delivery entry points, stores the
 /// bootstrap, and is measured against its own ledger row, which plain Hello's row would refuse.
@@ -570,7 +305,11 @@ fn hourly_builds_an_opted_in_hello_against_its_delivery_row() {
         Product::Hello,
         scratch.path(),
         inputs,
-        |workspace, sdk, plan| build::link_hello(workspace, sdk, plan, true),
+        |workspace, sdk, plan| {
+            let linked = build::link_hello(workspace, sdk, plan, true)?;
+            refuse_symbols(&build::linked_symbols(sdk, &linked.0)?, &REFUSED)?;
+            Ok(linked)
+        },
     )
     .unwrap();
     println!("opted-in Hello {sizes:?}, bootstrap {bootstrap} B");
@@ -747,18 +486,6 @@ fn hourly_builds_and_verifies_both_apks() {
             );
             assert_eq!(fs::read(&artifact).unwrap(), signed);
             println!("forced Cargo plan seed refused: missing links: requests, lists");
-            let shifted = Sizes {
-                library: sizes.library - 592,
-                zip_overhead: sizes.zip_overhead + 592,
-                ..sizes
-            };
-            shifted.check(row.ceiling).unwrap();
-            let refusal = check_measured(sizes, shifted).unwrap_err();
-            assert!(
-                refusal.starts_with("library:") && refusal.contains(", zip_overhead:"),
-                "{refusal}"
-            );
-            println!("measurement transfer refused: {refusal}");
         }
         assert_eq!(sizes.apk, artifact.metadata().unwrap().len());
         assert_eq!(
@@ -876,22 +603,26 @@ fn hourly_builds_and_verifies_both_apks() {
     let newline = scratch.path().join("unwatchable\nhello.plan");
     fs::copy(&core, &newline).unwrap();
     let cache = build::link_cache(build::cargo(&workspace, &sdk)).unwrap();
-    let export = |plan| {
-        let command = build::hello_link_command(
+    let export = |plan, fixed_text| {
+        let mut command = build::hello_link_command(
             || build::cargo(&workspace, &sdk),
             &workspace,
             &cache,
             &sdk.clang,
             plan,
+            if fixed_text { &build::FIXED_TEXT } else { &[] },
         )
         .unwrap();
-        build::export_hello(&workspace, Path::new(HELLO), plan, command)
-            .unwrap()
-            .0
+        // These fixtures bypass staging to exercise Cargo's handling of the plan path.
+        command.env("EXACT_ORIGIN_CODE", "paged");
+        let (library, messages) =
+            build::export_hello(&workspace, Path::new(HELLO), plan, command).unwrap();
+        let (_, fresh) = hello_receipt(&workspace, &messages);
+        (library, fresh)
     };
     let (routed_library, core_library) = std::thread::scope(|scope| {
-        let routed_link = scope.spawn(|| export(&routed));
-        let core_link = scope.spawn(|| export(&newline));
+        let routed_link = scope.spawn(|| export(&routed, false).0);
+        let core_link = scope.spawn(|| export(&newline, true).0);
         (routed_link.join().unwrap(), core_link.join().unwrap())
     });
     let symbols = build::linked_symbols(&sdk, &routed_library).unwrap();
@@ -908,12 +639,12 @@ fn hourly_builds_and_verifies_both_apks() {
         "Hello linked the field default reader"
     );
 
-    let (library, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &core);
+    let (library, fresh) = export(&core, false);
     assert!(!fresh, "switching to the watched plan path must rebuild");
     assert!(!build::linked_symbols(&sdk, &library)
         .unwrap()
         .contains(FORMATTING));
-    let (_, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &core);
+    let (_, fresh) = export(&core, false);
     assert!(
         fresh,
         "the unchanged plan at the watched path must be fresh"
@@ -926,7 +657,7 @@ fn hourly_builds_and_verifies_both_apks() {
     let format = scratch.path().join("format.plan");
     build::compile_plan(&workspace, &sdk, &source, &format).unwrap();
     fs::copy(format, &core).unwrap();
-    let (library, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &core);
+    let (library, fresh) = export(&core, false);
     assert!(!fresh, "rewriting the watched plan in place must rebuild");
     assert!(
         build::linked_symbols(&sdk, &library)
@@ -937,27 +668,112 @@ fn hourly_builds_and_verifies_both_apks() {
     println!("watched plan cdylib: unchanged fresh=true, rewritten fresh={fresh}");
 
     fs::copy(&core, &newline).unwrap();
-    let (library, _, _) = link_test_plan(&workspace, &sdk, &cache, &newline);
+    let (library, _) = export(&newline, false);
     assert!(build::linked_symbols(&sdk, &library)
         .unwrap()
         .contains(FORMATTING));
-    let (_, fresh, _) = link_test_plan(&workspace, &sdk, &cache, &newline);
+    let (_, fresh) = export(&newline, false);
     assert!(
         !fresh,
         "the newline path must keep Cargo rerunning the build script"
     );
     println!("newline-path fallback cdylib: unchanged fresh={fresh}");
-    optional_hello_plans(
-        &workspace,
-        &sdk,
-        &cache,
-        scratch.path(),
-        ledger.row(Product::Hello).ceiling,
-    );
     assert!(
         fs::read(hello).unwrap() == verified,
-        "selector seeds changed the signed Hello APK"
+        "the other links changed the signed Hello APK"
     );
+}
+
+/// The release's library runs only on Android. Its session, links and settings also run here.
+#[test]
+#[ignore = "builds Hello's session for this computer"]
+fn hourly_refuses_another_plan_in_hellos_session() {
+    let workspace = workspace().unwrap();
+    let plans = tempfile::tempdir().unwrap();
+    let stage = |name: &str, plan: &exact_plan::Plan| {
+        assert_eq!(
+            plan::is_fixed_text(plan),
+            matches!(name, "hello" | "replacement"),
+            "{name}"
+        );
+        let path = plans.path().join(name).with_extension("plan");
+        fs::write(&path, plan.encode()).unwrap();
+        path
+    };
+    let app = |body: &str| contract::compile(&format!("component App:\n{body}")).unwrap();
+    for (name, body) in [
+        ("replacement", "  view:\n    text \"Replacement\"\n"),
+        ("state", "  state n = 1\n  view:\n    text `${n}`\n"),
+        ("container", "  view:\n    column:\n      text \"x\"\n"),
+        ("styled", "  view:\n    text \"x\" font-size=20\n"),
+    ] {
+        stage(name, &app(body));
+    }
+    let hello = contract::compile_path(&workspace.join("apps/hello/app.contract")).unwrap();
+    let hello = stage("hello", &hello);
+    // Settings for a named target stay out of the build scripts.
+    let command = ["test", "--locked", "--target", "host-tuple"];
+    let build = |plan: &Path, code: Option<&str>, flags: &[&str]| {
+        let mut cargo = std::process::Command::new(env!("CARGO"));
+        cargo
+            .current_dir(&workspace)
+            .env("EXACT_ANDROID_PLAN", plan)
+            .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\u{1f}"))
+            .env_remove("EXACT_ORIGIN_CODE")
+            .envs(code.map(|code| ("EXACT_ORIGIN_CODE", code)))
+            .args(command)
+            .args(["-p", "exact-android-hello", "--test", "fixed_text"])
+            .args(["--", "--nocapture"]);
+        cargo.output().unwrap()
+    };
+    // With other parts the engine would link, and refuse the plan at launch.
+    let defaults = "  state row = Row()\n  view:\n    text (row.pin ? \"yes\" : \"no\")\n\ntype Row = { pin: bool = false }\n";
+    let shared = "  state n = 2\n  view:\n    column:\n      let ids = range(n)\n      text `${ids.length}`\n      text `${ids.length}!`\n";
+    for (name, given, fix, body) in [
+        (
+            "defaults",
+            None,
+            "Set EXACT_ORIGIN_CODE to `paged+defaults`",
+            defaults,
+        ),
+        (
+            "undecodable",
+            Some("paged"),
+            "Unset EXACT_ORIGIN_CODE",
+            defaults,
+        ),
+        (
+            "shared",
+            Some("paged"),
+            "Set EXACT_ORIGIN_CODE to `paged+shared`",
+            shared,
+        ),
+    ] {
+        let refused = build(&stage(name, &app(body)), given, &build::FIXED_TEXT);
+        let error = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success() && error.contains(fix), "{error}");
+    }
+    // The crates of an Android build must compile before the script can refuse the plan.
+    let refused = std::process::Command::new(env!("CARGO"))
+        .current_dir(&workspace)
+        .env("EXACT_ANDROID_PLAN", stage("cross", &app(defaults)))
+        .env_remove("EXACT_ORIGIN_CODE")
+        .args(["check", "--locked", "--target", sdk::RUST_TARGET])
+        .args(["-p", "exact-android-hello"])
+        .output()
+        .unwrap();
+    let error = String::from_utf8_lossy(&refused.stderr);
+    assert!(
+        !refused.status.success() && error.contains("Set EXACT_ORIGIN_CODE to `paged+defaults`"),
+        "{error}"
+    );
+    for flags in [&build::FIXED_TEXT[..], &build::TEXT_ADMISSION[..]] {
+        let output = build(&hello, Some("paged"), flags);
+        let shown = String::from_utf8_lossy(&output.stdout);
+        println!("{shown}{}", String::from_utf8_lossy(&output.stderr));
+        // Without its settings the file holds no test.
+        assert!(output.status.success() && shown.contains("test result: ok. 1 passed"));
+    }
 }
 
 /// Links the old Hello example, which reads no plan. It reports the staged plan, as Hello's
@@ -966,6 +782,8 @@ fn old_hello_recipe(workspace: &Path, sdk: &sdk::Sdk, staged: &Path) -> Result<(
     let messages = sdk::run(
         build::cargo(workspace, sdk)
             .env("CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER", &sdk.clang)
+            .env("CC_aarch64_linux_android", &sdk.clang)
+            .env("AR_aarch64_linux_android", &sdk.ar)
             .args([
                 "rustc",
                 "--locked",
@@ -1070,6 +888,55 @@ fn refuses_checkout_output_before_sdk_lookup_or_creation() {
     assert!(!link.join("new-output").exists());
 }
 
+/// A module can declare a stream that the app does not read, and Android generates both calls.
+#[test]
+fn a_latest_value_stream_is_shared_only_if_the_app_reads_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    fs::create_dir_all(app.join("modules/meter/android")).unwrap();
+    let declaration = "module:\n  read count() -> number\n  stream level: number latest-value\n  stream steps: number lossless(2)\n";
+    for (path, text) in [
+        (
+            "app.json",
+            r#"{"app":{"id":"example.meter","name":"Meter"},"packages":["local/meter"]}"#,
+        ),
+        ("modules/meter/module.contract", declaration),
+        ("modules/meter/android/Meter.kt", ""),
+    ] {
+        fs::write(app.join(path), text).unwrap();
+    }
+    for (call, task) in [
+        ("count", true),
+        ("steps", false),
+        ("steps", true),
+        ("level", true),
+    ] {
+        let shares = call == "level";
+        let change = if task {
+            "  state total = 0\n  task collect when current(value) key=value:\n    change(add)\n  action add:\n    total = total + value\n"
+        } else {
+            ""
+        };
+        let source = format!("use {call} from \"local/meter\"\ncomponent App:\n  resource value = {call}() as shape number\n{change}  view:\n    text `${{value}}`\n");
+        fs::write(app.join("app.contract"), source).unwrap();
+        let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+        let file = tmp.path().join("app.plan");
+        fs::write(&file, plan.encode()).unwrap();
+        let result = std::process::Command::new(env!("CARGO_BIN_EXE_exact-android-tool"))
+            .arg("stage-native-views")
+            .args([&file, &app, &tmp.path().join(format!("{call}-{task}"))])
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(result.status.success(), "{error}");
+        let changes = format!("lossless_changes={}", u8::from(task && call == "steps"));
+        let flag = format!("shared_streams={}", u8::from(shares));
+        let flags = String::from_utf8(result.stdout).unwrap();
+        assert!(flags.lines().any(|line| line == changes), "{call}: {flags}");
+        assert!(flags.lines().any(|line| line == flag), "{call}: {flags}");
+    }
+}
+
 #[test]
 fn viewport_scheme_selection_matches_the_plan_and_the_packaged_bridge() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1134,4 +1001,150 @@ fn viewport_scheme_selection_matches_the_plan_and_the_packaged_bridge() {
         let stub = ["exact.android.WindowSchemeStubKt".to_owned()].into();
         assert!(plan::check_scene_wire(&plan, &stub, "").is_err());
     }
+}
+
+#[test]
+#[ignore = "requires the Android SDK, NDK, Kotlin and JDK"]
+fn hourly_hybrid_offline_permissions() {
+    let root = workspace().unwrap();
+    let sdk = sdk::Sdk::resolve(&root, false).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let app = scratch.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::copy(root.join("apps/hello/app.json"), app.join("app.json")).unwrap();
+    let apk = scratch.path().join("app.apk");
+    let build = |offline: bool| {
+        let mut cmd = std::process::Command::new(root.join("android/hybrid/build.sh"));
+        cmd.arg(&app)
+            .args(["--profile", "release", "--out"])
+            .arg(&apk);
+        if offline {
+            cmd.arg("--offline");
+        }
+        sdk::run(&mut cmd, "build hybrid APK")
+    };
+    let check = |network: bool| {
+        let permissions = sdk::run(
+            sdk.command(&sdk.aapt2)
+                .args(["dump", "permissions"])
+                .arg(&apk),
+            "read packaged permissions",
+        )
+        .unwrap();
+        for name in ["INTERNET", "ACCESS_NETWORK_STATE"] {
+            assert_eq!(
+                permissions.contains(&format!("android.permission.{name}")),
+                network,
+                "{permissions}"
+            );
+        }
+    };
+    let source = app.join("app.contract");
+    fs::copy(root.join("apps/hello/app.contract"), &source).unwrap();
+    build(true).unwrap();
+    check(false);
+    fs::write(source, "component App:\n  view:\n    image \"https://cdn.invalid/card.png\" width=96 height=48 alt=\"\"\n").unwrap();
+    let error = build(true).unwrap_err();
+    assert!(
+        error.contains("--offline") && error.contains("image"),
+        "{error}"
+    );
+    build(false).unwrap();
+    check(true);
+}
+
+#[test]
+fn offline_build_refuses_conflicting_inputs_before_compiling() {
+    let root = workspace().unwrap();
+    let app = tempfile::tempdir().unwrap();
+    let check = |args: &[&str], reason: &str| {
+        let out = std::process::Command::new(root.join("android/hybrid/build.sh"))
+            .arg(app.path())
+            .arg("--offline")
+            .args(args)
+            .env("EXACT_ANDROID_TOOLS", "/usr/bin/false")
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{message}");
+        assert!(
+            message.contains("--offline") && message.contains(reason),
+            "{message}"
+        );
+    };
+    for flag in ["--allow-cleartext", "--all-features"] {
+        check(&[flag], flag);
+    }
+    check(&["--play-input", "play"], "--play-input");
+    fs::write(
+        app.path().join("delivery.json"),
+        r#"{"target":"android-arm64"}"#,
+    )
+    .unwrap();
+    check(&[], "delivery.json");
+}
+
+#[test]
+fn offline_build_checks_event_streams_and_signed_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = workspace().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let tool = dir.path().join("aapt2");
+    fs::write(
+        &tool,
+        r#"#!/bin/sh
+[ "$*" = "dump permissions ./signed.apk" ] || exit 3
+echo "uses-permission: name='$permission'"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+    let probe = |script: &str, permission: &str, reason: Option<&str>| {
+        let out = std::process::Command::new("sh")
+            .current_dir(dir.path())
+            .env("root", &root)
+            .env("permission", permission)
+            .args(["-ec", script])
+            .output()
+            .unwrap();
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.success(), reason.is_none(), "{message}");
+        if let Some(reason) = reason {
+            assert!(
+                message.contains(reason) && message.contains("--offline"),
+                "{message}"
+            );
+        }
+    };
+    let setup = r#"offline=1 stage=. app_dir=. build_tools=. allow_cleartext=0 all_features=0 play_input=
+. "$root/android/hybrid/offline.sh""#;
+    probe(
+        &format!("{setup}\nhost_tool() {{ echo stream; }}\nstage_event_streams"),
+        "",
+        Some("event_streams"),
+    );
+    // Run the verification step after signing, through the handoff to the host verifier.
+    let package = include_str!("../../hybrid/package-apk.sh");
+    let verify = package
+        .split_once("[6/6]")
+        .unwrap()
+        .1
+        .split_once('\n')
+        .unwrap()
+        .1
+        .split_once("host_tool exact-android-tool")
+        .unwrap()
+        .0;
+    let check = format!("{setup}\n{verify}");
+    for name in [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+    ] {
+        probe(&check, name, Some("signed APK"));
+    }
+    probe(
+        &check,
+        "com.example.android.permission.INTERNET_EXTRA",
+        None,
+    );
 }

@@ -37,13 +37,17 @@ pub(super) fn recover_extent(
     axis: usize,
     column: Option<LayoutUnit>,
 ) -> Option<LayoutUnit> {
+    // The axes of such a space are those of the vertical text in it.
+    if space.orthogonal_flow {
+        return None;
+    }
     if let Some(size) = space.percent_basis[axis] {
         return Some(size);
     }
     let style = tree.style(node);
     let margin = |side: usize| {
         let length = style.margin[side];
-        if length == LengthValue::Auto || column.is_none() && length.reads_basis(calc) {
+        if length.is_auto() || column.is_none() && length.reads_basis(calc) {
             return None;
         }
         Some(
@@ -64,9 +68,9 @@ pub(super) fn recover_extent(
     let stretched = (align == AlignSelf::Stretch
         || (align == AlignSelf::Normal && style.aspect_ratio.is_none()))
         && !style.leaf_sizing.is_replaced()
-        && style.size[axis] == LengthValue::Auto
-        && (style.min_size[axis] == LengthValue::Auto || style.min_size[axis].is_zero_px())
-        && style.max_size[axis] == LengthValue::Auto
+        && style.size[axis].is_auto()
+        && (style.min_size[axis].is_auto() || style.min_size[axis].is_zero_px())
+        && style.max_size[axis].is_auto()
         && (column.is_some() || !style.padding.iter().any(|p| p.reads_basis(calc)));
     if !stretched || fixed <= box_edges(style, column, calc).ok()?[axis] {
         return None;
@@ -236,6 +240,10 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
             let (id, run, in_slot) = if let Some((id, _, run)) = probe {
                 (id, run, false)
             } else {
+                if let Some((measured, _, run)) = prebuilt.filter(|_| cold.recording_obs()) {
+                    cold.keep_layout(ch, cs.display.child_solver(), measured);
+                    cold.note_measured(measured, run);
+                }
                 let prev = Some(old_frag);
                 cold.layout_child(self.ctx, (ch, cinfo), fgeo.space, slot, prev, budget)?
             };
@@ -304,10 +312,10 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         if let Some(pser) = self.prev_serial.filter(|_| !item.in_slot) {
             let cell = self.cells[idx];
             record_grid_child_obs(
-                arena,
+                self.ctx,
                 cold,
                 (self.ctx.node, pser),
-                (self.kids[idx], self.ctx.tree.style(self.kids[idx]).display),
+                self.kids[idx],
                 self.cols,
                 (
                     usize::from(cell.col_start),
@@ -316,6 +324,7 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
                 ),
                 (item.id, item.run),
                 (item.fitted, false),
+                None,
             );
         }
         list.replace(
@@ -340,6 +349,12 @@ impl<'a, 'b> PatchEnv<'a, 'b> {
         cold: &mut ColdContext<'_>,
         budget: &mut Budget,
     ) -> FragmentId {
+        debug_assert!(
+            !height_changed
+                || self.relaxed_block_fixed
+                || self.geom.limits[1][1] == LayoutUnit::MAX,
+            "rows that filled a maximum height, which proves them, keep their heights"
+        );
         let proof = match (
             self.relaxed_block_fixed,
             self.required_fixed_h,

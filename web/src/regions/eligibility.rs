@@ -1,6 +1,6 @@
 //! Which routed apps split, and which cold documents keep their whole activation.
 use super::*;
-use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, WINDOW_MODE};
+use crate::route_loading::{holding, HEIGHT_DRAG, ROUTE_TESTS, RUN_TIME_DIAL, TOOLS, WINDOW_MODE};
 
 pub(crate) fn can_defer(plan: &Plan) -> bool {
     // A local route move or stack expression can use earlier entries.
@@ -28,7 +28,7 @@ pub(crate) fn own_selection(
     }
     let arms = selection(plan, runner);
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(arms.clone());
+    selected.facts.route_arms = Some(arms.clone()).into();
     let views = stack_views(&selected);
     let timers: Vec<_> = plan.timers.indices().collect();
     (views.is_empty() && !needs_router(&selected, &timers, &views)).then_some(arms)
@@ -63,8 +63,11 @@ pub(crate) fn share_url(shells: usize, documents: usize, routes: usize) -> bool 
 
 // The continuation uses the existing route session unchanged. Owned visits,
 // stored values and asynchronous sources retain their existing lowering.
+// A listed route can send an app with guards to the data split instead.
 pub(crate) fn eligible(plan: &Plan) -> bool {
-    supports_deferred_regions(plan) && request_render(plan)
+    supports_deferred_regions(plan)
+        && request_render(plan)
+        && !(guards_need_data_split(plan) && data_eligible(plan))
 }
 
 fn request_render(plan: &Plan) -> bool {
@@ -77,8 +80,11 @@ fn request_render(plan: &Plan) -> bool {
 /// large local apps can also share activation across documents (LLP 1191 D2.3).
 /// A read whose request uses only local state gives the split no route work.
 /// Request-rendered reads keep inline activation (LLP 1177.022 §4.4).
+/// A listed route in an app with guards can waive both rules (`guards_need_data_split`).
 /// A replayed press cannot recover synchronous browser activation, window mode
-/// changes or the original height drag.
+/// changes or the original height drag. A client shell shows only the root page's markup
+/// before its script, so it splits all the same and refuses a held press that comes too
+/// late for its command (`data_split::runtime`).
 pub(crate) fn data_eligible(plan: &Plan) -> bool {
     #[cfg(test)]
     if plan.facts.publication_work.exclude_data_regions {
@@ -98,27 +104,35 @@ pub(crate) fn data_blockers(plan: &Plan) -> Vec<&'static str> {
     // 2-3 route local-state apps keep their existing inline HTML/JS layout (`route_tests`,
     // `sensitive_fields`).
     let authored_routes = plan.routes.iter().filter(|r| !r.notfound).count();
-    let local_state_share = plan.resources.is_empty()
+    // A client shell has one document, so its reads share nothing. It splits to leave the other
+    // views out of the first load.
+    let shell = plan.facts.route_options.client_shell;
+    let local_state_share = (shell || plan.resources.is_empty())
         && !has_request_render
         && (authored_routes >= 8 || crate::static_pages::has_static_pages(plan));
     let worthwhile = !plan.mutations.is_empty()
+        || guards_need_data_split(plan)
         || route_addressed(plan, has_request_render)
         || local_state_share;
     let unshared = if has_request_render {
         "A route has render=request"
     } else if plan.resources.is_empty() {
         "The app has only local state and fewer than eight routes"
+    } else if shell {
+        "No resource's request reads the route, and the app has fewer than eight routes"
     } else {
         "No resource's request reads the route"
     };
     holding([
         (!worthwhile, unshared),
         (
-            crate::commands::requires_sync_activation(plan),
+            !shell && crate::commands::requires_sync_activation(plan),
             "A press runs a command the browser allows only during the press",
         ),
-        (crate::window_mode::enabled(plan), WINDOW_MODE),
+        (!shell && crate::window_mode::enabled(plan), WINDOW_MODE),
+        (!shell && crate::dial::enabled(plan), RUN_TIME_DIAL),
         (crate::height_drag::releases(plan), HEIGHT_DRAG),
+        (crate::webmcp::enabled(plan), TOOLS),
     ])
 }
 
@@ -146,9 +160,10 @@ pub(super) fn supports_deferred_regions(plan: &Plan) -> bool {
         && plan.resources.is_empty()
         && plan.mutations.is_empty()
         && !crate::commands::browser(plan)
+        && !crate::webmcp::enabled(plan)
         // The scalar handoff cannot carry a language choice or a pending table.
         && !crate::commands::selected(plan).locale
-        && !crate::window_mode::enabled(plan)
+        && !crate::window_mode::repaints(plan)
         && plan.slots.iter().all(|s| s.owner.is_none() && !s.persist)
         && plan.slots.iter().enumerate().all(|(i, s)| {
             plan.router == Some(exact_plan::SlotsId(i as u32))
@@ -177,11 +192,15 @@ pub(crate) fn admit_stack_entry(plan: &mut Plan) -> Result<(), Box<exact_diag::D
     if !crate::routes::session_state(plan) {
         admit_baked_stack(plan)?;
     }
-    if crate::routes::stateful(plan) {
+    // In development every page has a session.
+    if plan.facts.development || crate::routes::stateful(plan) {
         let mut inputs = codes(plan);
         inputs.extend(plan.all_timer_codes());
         inputs.extend(plan.route_guards.iter().map(|guard| guard.predicate));
-        plan.facts.route_options.stack_hash = reads_entry_fragment(plan, inputs);
+        // A guard reads the fragment through the refused address or the reset comparison.
+        plan.facts.route_options.stack_hash = crate::routes::refusable_tabs(plan)
+            || crate::routes::codec::guards_take_next(plan)
+            || reads_entry_fragment(plan, inputs);
     }
     Ok(())
 }
@@ -260,6 +279,24 @@ pub(super) fn refusable(plan: &Plan, name: &str) -> bool {
     !plan.route_guards.is_empty()
         && (rows.position(|row| plan.str(row.name) == name))
             .is_some_and(|page| opening_guards(plan, page).next().is_some())
+}
+
+/// Whether guards leave the data split as the only one that can keep the routes that
+/// `web_routes.separate` names out of other pages (LLP 1177.022.000 D4). The transactional split
+/// takes no guards. The continuation needs a request-rendered route and links alone to move
+/// between the routes, and it keeps a page whole when a guard can refuse it.
+pub(crate) fn guards_need_data_split(plan: &Plan) -> bool {
+    let listed = &plan.facts.route_options.separate;
+    if listed.is_empty() || plan.route_guards.is_empty() {
+        return false;
+    }
+    let carries = |(page, row): (usize, &exact_plan::RoutesRow)| {
+        let opens = super::data_split::chain(plan, page);
+        refusable(plan, plan.str(row.name))
+            && listed.iter().any(|name| !opens.contains(&name.as_str()))
+    };
+    !(supports_deferred_regions(plan) && request_render(plan) && can_defer(plan))
+        || plan.routes.iter().enumerate().any(carries)
 }
 
 /// The guards that `routeGuardEnforce` asks when a page opens: its own, those of the pages below

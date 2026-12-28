@@ -10,7 +10,7 @@ use exact_core::{
     scene_delta::Field,
     style_ir::{literal::Literal, StylePropId},
 };
-use exact_plan::{BindingsRow, Plan, StackMemberKind, ThemeRow, Value};
+use exact_plan::{BindingsRow, Plan, StackMemberKind, SurfaceArgsId, ThemeRow, Value};
 
 pub(crate) fn entry<'p>(p: &'p Plan, name: &str) -> Option<&'p ThemeRow> {
     p.theme.iter().find(|r| row_name(p, r) == name)
@@ -38,13 +38,21 @@ const SEARCHED: usize = 16;
 pub struct SessionTheme {
     resolve: fn(&Plan, &[u32], Field, &Value) -> Option<Value>,
     order: Vec<u32>,
+    #[cfg(exact_accent_roles)]
+    accent: Option<u32>,
 }
 
 impl SessionTheme {
     /// A plan without a theme has nothing to read, whatever its product links.
-    pub(crate) fn of(link: Option<ThemeLink>, p: &Plan) -> Option<Self> {
-        link.filter(|_| !p.theme.is_empty())
-            .map(|link| (link.open)(p))
+    pub(crate) fn of(links: &Links, p: &Plan) -> Option<Self> {
+        let link = links.theme.filter(|_| !p.theme.is_empty())?;
+        #[allow(unused_mut)]
+        let mut theme = (link.open)(p);
+        #[cfg(exact_accent_roles)]
+        {
+            theme.accent = accent_row(links, p);
+        }
+        Some(theme)
     }
 
     /// Rows of one name keep their order, so the first still answers for it.
@@ -61,6 +69,8 @@ impl SessionTheme {
         Self {
             resolve: resolve::<FULL>,
             order,
+            #[cfg(exact_accent_roles)]
+            accent: None,
         }
     }
 
@@ -69,7 +79,39 @@ impl SessionTheme {
     }
 
     pub(crate) fn resolve(&self, p: &Plan, field: Field, v: &Value) -> Option<Value> {
+        #[cfg(exact_accent_roles)]
+        if self
+            .accent
+            .is_some_and(|i| v.as_str() == Some(p.str(p.theme[i as usize].name)))
+        {
+            return None;
+        }
         (self.resolve)(p, &self.order, field, v)
+    }
+}
+
+/// The row that gives `AccentColor` the design's colour, where the links leave that role to the
+/// engine: it takes the nearest `accent-color`, and the design's colour outside every one.
+#[cfg(exact_accent_roles)]
+fn accent_row(links: &Links, p: &Plan) -> Option<u32> {
+    links.accent_pairs()?;
+    let accent = |r: &ThemeRow| p.str(r.role).eq_ignore_ascii_case("AccentColor");
+    p.theme.iter().position(accent).map(|i| i as u32)
+}
+
+#[cfg(exact_accent_roles)]
+pub(crate) fn accent_name(links: &Links, p: &Plan) -> Option<exact_plan::StrId> {
+    accent_row(links, p).map(|i| p.theme[i as usize].name)
+}
+
+/// Whether `name` stays a colour role that the engine resolves, though the design has a colour for it.
+pub(crate) fn follows_accent(links: &Links, p: &Plan, name: &str) -> bool {
+    #[cfg(exact_accent_roles)]
+    return accent_row(links, p).is_some_and(|i| p.str(p.theme[i as usize].name) == name);
+    #[cfg(not(exact_accent_roles))]
+    {
+        let _ = (links, p, name);
+        false
     }
 }
 
@@ -107,6 +149,66 @@ pub fn colour<'p>(p: &'p Plan, name: &str) -> Option<&'p str> {
     colour_with(p, name, |_| false)
 }
 
+/// The colour that `color(…)` gives a surface, or None for any other argument. A role that the
+/// design gives a colour outside sRGB has that colour in sRGB after it, as in `AccentColor=#0055ccff`.
+pub fn surface_colour(p: &Plan, arg: SurfaceArgsId) -> Option<&str> {
+    if !p.is_surface_color(arg) {
+        return None;
+    }
+    match Scan::scalar(&p.code_at(p.surface_arg(arg).expr))? {
+        crate::code::Value::Str(text) => Some(p.str(text)),
+        _ => None,
+    }
+}
+
+/// What a [`surface_colour`] stands for.
+pub struct SurfaceColour<'p> {
+    /// A token's value, or the colour or role itself.
+    pub value: &'p str,
+    /// The design's colour for the role that `value` names.
+    pub own: Option<&'p str>,
+}
+
+/// None for a token or a role that follows a mode or a dial.
+pub fn surface_colour_value<'p>(p: &'p Plan, text: &'p str) -> Option<SurfaceColour<'p>> {
+    let fixed = |row: &ThemeRow| {
+        let value = p.str(row.value);
+        (row.slices.len == 0 && !value.contains("var(")).then_some(value)
+    };
+    if let Some((value, own)) = text.split_once('=') {
+        let own = Some(own);
+        return Some(SurfaceColour { value, own });
+    }
+    let value = match entry_of(p, text, |k| k == 0) {
+        // The design's colour for a role is a row with the role's name.
+        Some(row) if !p.str(row.role).is_empty() => p.str(row.role),
+        Some(row) => fixed(row)?,
+        None => text,
+    };
+    let bare = |name: &'p str| name.strip_prefix("-exact-").unwrap_or(name);
+    let named = |r: &&ThemeRow| bare(p.str(r.role)).eq_ignore_ascii_case(bare(value));
+    let own = match p.theme.iter().find(named) {
+        Some(row) => Some(fixed(row)?),
+        None => None,
+    };
+    Some(SurfaceColour { value, own })
+}
+
+/// The RGBA of a hex colour, or of the side of a `light-dark(#hex, #hex)` pair.
+pub fn scheme_colour(value: &str, dark: bool) -> Option<u32> {
+    let pair = value
+        .strip_prefix("light-dark(")
+        .and_then(|s| s.strip_suffix(')'));
+    let side = match pair.and_then(|s| s.split_once(',')) {
+        Some((_, night)) if dark => night,
+        Some((day, _)) => day,
+        None => value,
+    };
+    let hex = Some(side.trim()).filter(|s| is_hex(s))?.strip_prefix('#')?;
+    let rgb = u32::from_str_radix(hex, 16).ok()?;
+    Some(if hex.len() == 6 { rgb << 8 | 0xff } else { rgb })
+}
+
 /// A product can also recognise fixed CSS literals checked by its generator.
 pub fn colour_with<'p>(
     p: &'p Plan,
@@ -120,6 +222,10 @@ pub fn colour_with<'p>(
     let row = entry_of(p, name, |k| k == 0)?;
     fixed_colour(p, row).or_else(|| {
         let css = p.str(row.value);
+        #[cfg(exact_dials)]
+        if crate::modes::follows(p, row) {
+            return None;
+        }
         (row.slices.len == 0 && p.str(row.role).is_empty() && accepts(css)).then_some(css)
     })
 }
@@ -141,6 +247,10 @@ pub fn linked_colour<'p>(p: &'p Plan, name: &str, colours: &[(&str, &str)]) -> O
 }
 
 fn fixed_colour<'p>(p: &'p Plan, row: &ThemeRow) -> Option<&'p str> {
+    #[cfg(exact_theme_modes)]
+    if crate::modes::follows(p, row) {
+        return None;
+    }
     let value = p.str(row.value);
     let literal = is_hex(value)
         || value
@@ -198,6 +308,11 @@ pub(crate) fn token<'p>(p: &'p Plan, name: &str, contextual: bool) -> Option<(u8
 }
 
 fn read_token<'p>(p: &'p Plan, row: &ThemeRow, contextual: bool) -> Option<(u8, &'p str)> {
+    // A colour with a value for each mode reaches its reader by name.
+    #[cfg(exact_theme_modes)]
+    if crate::modes::follows(p, row) {
+        return None;
+    }
     let text = if contextual {
         p.str(row.value)
     } else if row.kind == 0 {
@@ -512,5 +627,6 @@ pub(crate) fn skips_table(links: Links, key: &str) -> bool {
                 | "table.sequences"
                 | "table.surfaces"
                 | "table.surface_args"
+                | "table.surface_colors"
         )
 }

@@ -1,0 +1,19 @@
+style Padded:
+  padding-top=50
+style Plain:
+  background-color="white"
+component App:
+  state padded = false
+  action toggle:
+    padded = !padded
+  view:
+    column:
+      button "Toggle" testId="toggle" height=44 press=toggle
+      list listStyle="inset-grouped compact" height=120:
+        for name in ["written"] key=name:
+          section:
+            row testId=name height=52
+      list listStyle="inset-grouped compact" height=120 class=(padded ? Padded : Plain):
+        for name in ["chosen"] key=name:
+          section:
+            row testId=name height=52

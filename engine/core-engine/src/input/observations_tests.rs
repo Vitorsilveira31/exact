@@ -253,3 +253,56 @@ fn window_resize_updates_only_the_session_with_new_layout() {
         assert_eq!(label(h), expected);
     }
 }
+
+#[test]
+fn a_text_tells_when_words_are_cut_and_when_all_show_again() {
+    let mut h = mounted(
+        r#"component App:
+  state meaning = "one two three four"
+  state wide = false
+  state answer = ""
+  state other = 0
+  action cut(truncated: bool):
+    answer = `${answer}${truncated},`
+  action lengthen:
+    meaning = "one two three four five six"
+  action widen:
+    wide = !wide
+  action touch:
+    other = other + 1
+  view:
+    column width=(wide ? 400 : 100):
+      text meaning testId="meaning" font-size=16 line-clamp=2 truncationchange=cut
+      text answer testId="result"
+      button `Lengthen ${other}` press=lengthen testId="lengthen"
+      button "Widen" press=widen testId="widen"
+      button "Touch" press=touch testId="touch"
+"#,
+    );
+    let report = |h: &mut Host| {
+        let meaning = target(h, "meaning");
+        let verdict = post(h, meaning, NativeEvent::Truncation, "");
+        assert_eq!(verdict, Verdict::Accepted);
+        let again = post(h, meaning, NativeEvent::Truncation, "");
+        assert_eq!(again, Verdict::Dropped, "one report a revision");
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        let site = h.scene.row::<Site>(meaning.node).unwrap().0;
+        assert_eq!(site.content_height, 0., "only `resize` measures the box");
+        site.truncation
+    };
+    let height = |h: &mut Host| {
+        let id = h.node("meaning");
+        h.scene.item(id).unwrap().node.height
+    };
+    // Two lines fill the box, and a third is cut from a box of the same height.
+    assert_eq!(report(&mut h), 1);
+    let full = height(&mut h);
+    h.apply(&Op::Press("lengthen"));
+    h.apply(&Op::Present);
+    assert_eq!(height(&mut h), full);
+    assert_eq!(report(&mut h), 2);
+    h.apply(&Op::Press("widen"));
+    h.apply(&Op::Present);
+    assert_eq!(report(&mut h), 1);
+    assert_eq!(label(&mut h), "false,true,false,");
+}

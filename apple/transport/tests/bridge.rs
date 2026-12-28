@@ -16,7 +16,7 @@ pub unsafe extern "C" fn exact_carrier_request_debug(
         body,
         forced,
         cacheable: _,
-    } = w;
+    } = &w.1;
     let value=serde_json::json!({"capability":capability.info(),"target":target,"method":method,"url":url,"headers":headers,"body":body,"forced":forced}).to_string();
     let bytes = value.into_bytes().into_boxed_slice();
     *len = bytes.len();

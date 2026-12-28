@@ -130,7 +130,18 @@ fn every_app_and_corpus_compiles_and_the_button_migration_is_complete() {
     let imported = imported_sources(&paths, contract::source_graph);
     let mut failures = Vec::new();
     let mut compiled = 0;
-    for path in paths.iter().filter(|path| !imported.contains(*path)) {
+    // The import of `deck.contract` in a `by platform` line also reads `deck.ios.contract`.
+    let of_a_platform = |path: &Path| {
+        let name = path.file_name().unwrap().to_string_lossy();
+        let mut parts = name.split('.');
+        let (Some(stem), Some(target)) = (parts.next(), parts.next()) else {
+            return false;
+        };
+        contract::MODULE_TARGETS.contains(&target)
+            && imported.contains(&path.with_file_name(format!("{stem}.contract")))
+    };
+    let roots = |path: &&PathBuf| !imported.contains(*path) && !of_a_platform(path);
+    for path in paths.iter().filter(roots) {
         match ahead.check(path, None) {
             Ok(true) => continue,
             Ok(false) => {}

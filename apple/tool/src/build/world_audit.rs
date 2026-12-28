@@ -140,7 +140,7 @@ pub(super) fn verify_asset_bundle_magic(bytes: &[u8], package: &str, path: &Path
 
 /// Merges parent `CARGO_ENCODED_RUSTFLAGS` or plain `RUSTFLAGS` with `extra` flags
 /// using Cargo's required `'\u{1f}'` unit separator (LLP 1225.002 D1).
-pub(super) fn merged_encoded_rustflags(
+pub(in crate::build) fn merged_encoded_rustflags(
     encoded_env: Option<&str>,
     rustflags_env: Option<&str>,
     extra: &[&str],

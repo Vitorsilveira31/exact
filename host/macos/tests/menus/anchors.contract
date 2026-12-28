@@ -1,0 +1,49 @@
+component App:
+  state right = true
+  state shown = true
+  state tall = false
+  state away = false
+  action flip:
+    right = !right
+  action grow:
+    tall = !tall
+  action drop:
+    shown = false
+  action leave:
+    shown = false
+    hidePopover("leaving")
+  action both:
+    shown = false
+    away = true
+  action restore:
+    shown = true
+    away = false
+  action reveal:
+    showPopover("leaving")
+  view:
+    column direction=(right ? "ltr" : "rtl") width="100%" height="100%" align-items="center" justify-content="center" gap=12:
+      row anchor-name="--field" testId="field" width=360 justify-content="space-between":
+        text "Date"
+        button "Choose" direction="ltr" testId="choose" popovertarget="calendar" height=(tall ? 60 : 30)
+      column id="calendar" testId="calendar" popover="auto" position-anchor="--field" position-area="bottom" width=220 height=90:
+        button "Grow" direction="ltr" testId="grow" press=grow
+      for id in ["A", "B"] key=id:
+        column:
+          row anchor-name="--field" testId=`row-${id}` width=300 height=30 background-color="#ddeeff" justify-content="flex-end":
+            button "Open" direction="ltr" testId=`open-${id}` popovertarget=`panel-${id}`
+          column id=`panel-${id}` testId=`panel-${id}` popover="auto" position-anchor="--field" position-area="inline-end" width=120 height=90:
+            text id
+      row gap=200:
+        if shown:
+          row anchor-name="--late" testId="late" width=80 height=30 background-color="#ddeeff":
+            text "Late"
+        button "Open late" direction="ltr" testId="open-late" popovertarget="leaving" display=(away ? "none" : "flex")
+      column id="leaving" testId="leaving" popover="manual" position-anchor="--late" position-area="top" width=120 height=90:
+        button "Drop" direction="ltr" testId="drop" press=drop
+        button "Close" direction="ltr" testId="close" press=leave
+        button "Both" direction="ltr" testId="both" press=both
+      button "Flip" direction="ltr" testId="flip" press=flip
+      button "Restore" direction="ltr" testId="restore" press=restore
+      button "Reveal" direction="ltr" testId="reveal" press=reveal
+      text (right ? "right" : "left") testId="side"
+      text (shown ? "shown" : "dropped") testId="state"

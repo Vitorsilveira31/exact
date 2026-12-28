@@ -92,6 +92,11 @@ pub(super) fn unknown(u: &UseDecl, n: &UseName, from: &Scope) -> CompileError {
     )
 }
 
+pub(super) fn source_outside_root(name: &str, span: Span) -> CompileError {
+    let why = format!("`source {name}` is declared outside the app's root file. Move it to `app.contract`. Every file can call it by name, without `use`");
+    name_error("contract-source-root", why, span)
+}
+
 /// Keep the unreadable file's public name alongside the declaration that refers to it.
 pub(crate) fn unreadable_target(mut error: CompileError, target: Option<String>) -> CompileError {
     if let Some(target) = target {

@@ -24,9 +24,9 @@ fn ios_reports_repeated_filter_elements_alongside_other_host_limits() {
   view:
     column:
       button "Count" press=count backgroundMaterial="glass"
-      dialog:
+      dialog aria-label="Count":
         ::backdrop:
-          background-color="red"
+          background-color="oklch(0.6 0.2 30)"
         svg:
           filter id="shadow":
             feOffset dy=clicks
@@ -198,7 +198,7 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
         .replace(
             "column:",
             r#"column id="status" wheel=turned:
-      input id="query" value=query input=typeTitle aria-label="Colors" caret-color="AccentColor""#,
+      input id="query" value=query input=typeTitle aria-label="Colors""#,
         )
         .replace(
             "  action signIn:",
@@ -228,12 +228,11 @@ fn ios_locates_unsupported_overloads_styles_and_events_beside_an_account_filter(
         panic!("{error:?}");
     };
     for findings in [&checked.findings, &archive] {
-        assert_eq!(findings.len(), 5, "{findings:?}");
+        assert_eq!(findings.len(), 4, "{findings:?}");
         for (key, name) in [
             ("command.openURL.reply", "openURL"),
             ("command.setSelectionRange.direction", "setSelectionRange"),
             ("style-binding.computed", "filter"),
-            ("style.caret_color", "caret-color"),
             ("handlers.event.wheel", "wheel"),
         ] {
             let found = findings
@@ -453,17 +452,17 @@ fn check_filter_and_other_repair(source: &str, other: &str, example: &str) {
 #[test]
 fn ios_does_not_suggest_literal_values_for_an_unsupported_style() {
     let source = r##"component App:
-  state tint = "#112233"
+  state mode = "antialiased"
   state query = "none"
   view:
     column:
-      input type="text" placeholder="Filter" aria-label="Filter" caret-color=(tint.trim())
+      text "Action" -webkit-font-smoothing=(mode.trim())
       text "Lake" filter=(query.trim())
 "##;
     let out = run("exact check ios", &[("app.contract", source.as_bytes())]).0;
     assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
     assert_eq!(
-        finding_sites(&out, "style.caret_color"),
+        finding_sites(&out, "host.ios.node.1.style.font_smoothing"),
         [("app.contract", 6)]
     );
     assert_eq!(
@@ -588,21 +587,22 @@ component Panel(query: string):
 fn a_filter_and_a_missing_module_keep_their_own_declarations() {
     use exact_apple_tool::{build, Failure};
 
-    let source = r#"use PhotoAsset, pickMedia as attach from "@exact/photos"
+    let source = r#"use PartitionSummary, listPartitions as browse from "@exact/webview"
 component App:
   state query = "none"
-  mutation saved as shape PhotoAsset[]
+  mutation saved as shape PartitionSummary[]
   action record:
-    send saved = attach()
+    send saved = browse()
   action repeatRecord:
-    send saved = attach()
+    send saved = browse()
   view:
     column:
       text "Lake" filter=(query.trim())
       button "Record" press=record
       button "Again" press=repeatRecord
 "#;
-    let manifest = br#"{"app":{"id":"org.exact.test","name":"Test"},"packages":["@exact/photos"]}"#;
+    let manifest = br#"{"app":{"id":"org.exact.test","name":"Test"},
+        "packages":["@exact/webview"],"grants":["webview.partition.admin","webview.partition.attach"]}"#;
     let app = super::Scratch::new(&[("app.contract", source.as_bytes()), ("app.json", manifest)]);
     let options = build::Options {
         simulator: true,
@@ -616,9 +616,9 @@ component App:
     };
     for (key, name) in [
         ("style-binding.computed", "filter"),
-        ("modules.send", "attach"),
-        ("send.modules", "attach"),
-        ("completion.modules", "attach"),
+        ("modules.send", "browse"),
+        ("send.modules", "browse"),
+        ("completion.modules", "browse"),
     ] {
         let mut matching = findings.iter().filter(|f| f.actual.as_deref() == Some(key));
         let first = matching

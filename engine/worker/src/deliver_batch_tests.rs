@@ -252,7 +252,7 @@ fn burst_of_26_queued_deliveries_hands_over_once_after_reply_26_and_matches_seri
     )
     .unwrap();
 
-    wake_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    wake_rx.recv_timeout(HANG).unwrap();
     let boot = worker.drain();
     let init_rev = boot.revision.unwrap().unwrap();
     let mut worker_snap = Snapshot::default();
@@ -286,7 +286,7 @@ fn burst_of_26_queued_deliveries_hands_over_once_after_reply_26_and_matches_seri
             value: val,
         })
         .unwrap();
-    enter_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    enter_rx.recv_timeout(HANG).unwrap();
     let _ = worker.drain();
     while wake_rx.try_recv().is_ok() {}
     projections.lock().unwrap().clear();
@@ -403,7 +403,7 @@ fn fifo_barrier_preserves_order_when_press_sits_between_deliveries() {
     )
     .unwrap();
 
-    wake_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    wake_rx.recv_timeout(HANG).unwrap();
     let boot = worker.drain();
     let init_rev = boot.revision.unwrap().unwrap();
     let initial_work = boot.work;
@@ -418,7 +418,7 @@ fn fifo_barrier_preserves_order_when_press_sits_between_deliveries() {
     worker.turns(0).unwrap();
 
     worker.post(Event::Back).unwrap();
-    enter_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    enter_rx.recv_timeout(HANG).unwrap();
     handovers.lock().unwrap().clear();
     after_turns.store(false, Ordering::SeqCst);
 
@@ -489,7 +489,7 @@ impl Engine for DeliveryProbe {
         if let Some(entered) = self.back_entered.take() {
             entered.send(()).unwrap();
             if let Some(release) = self.back_release.take() {
-                release.recv_timeout(Duration::from_secs(2)).unwrap();
+                release.recv_timeout(HANG).unwrap();
             }
         }
         Verdict::Accepted
@@ -505,7 +505,7 @@ impl Engine for DeliveryProbe {
         if self.pause_on.as_ref().is_some_and(|(id, _, _)| id == cap) {
             let (_, entered, release) = self.pause_on.take().unwrap();
             entered.send(()).unwrap();
-            release.recv_timeout(Duration::from_secs(2)).unwrap();
+            release.recv_timeout(HANG).unwrap();
         }
         Verdict::Accepted
     }
@@ -585,12 +585,12 @@ fn a_reply_batch_observes_the_wheel_listener_generation() {
         };
         worker.post_pointer_coalesced(tick(1)).unwrap();
         worker.deliver(1, reply()).unwrap();
-        first.recv_timeout(Duration::from_secs(5)).unwrap();
+        first.recv_timeout(HANG).unwrap();
         let last_reply = worker.deliver(2, reply()).unwrap();
         let (last_tick, _) = worker.post_pointer_coalesced(tick(generation)).unwrap();
         release.send(()).unwrap();
 
-        wakes.recv_timeout(Duration::from_secs(5)).unwrap();
+        wakes.recv_timeout(HANG).unwrap();
         let frame = worker.drain();
         let through = if generation == 1 {
             last_reply
@@ -607,13 +607,13 @@ fn a_reply_batch_observes_the_wheel_listener_generation() {
 fn scrolling_can_publish_at_the_delivery_limit_with_more_replies_waiting() {
     let (worker, first, release, wakes) = scrolling_worker(2);
     worker.deliver(1, reply()).unwrap();
-    first.recv_timeout(Duration::from_secs(5)).unwrap();
+    first.recv_timeout(HANG).unwrap();
     let second = worker.deliver(2, reply()).unwrap();
     let third = worker.deliver(3, reply()).unwrap();
     release.send(()).unwrap();
 
     for (sequence, count) in [(second, 2), (third, 3)] {
-        wakes.recv_timeout(Duration::from_secs(5)).unwrap();
+        wakes.recv_timeout(HANG).unwrap();
         let frame = worker.drain();
         assert_eq!(frame.revision_through, sequence);
         assert_eq!(frame.revision.unwrap().unwrap().utf8, [count]);
@@ -622,7 +622,7 @@ fn scrolling_can_publish_at_the_delivery_limit_with_more_replies_waiting() {
 
 fn collect_until_stopped(mailbox: &Mailbox<u64>, wakes: &Receiver<()>) -> Vec<Notification> {
     let mut notes = Vec::new();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + HANG;
     loop {
         notes.extend(mailbox.drain().notifications);
         if notes
@@ -699,14 +699,14 @@ fn drop_during_first_batched_delivery_does_not_run_queued_replies() {
 
     // Queue all three deliveries together before the batch begins so eager draining would have taken 2 and 3.
     worker.post(Event::Back).unwrap();
-    back_entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    back_entered.recv_timeout(HANG).unwrap();
     let s1 = worker.deliver(1, reply()).unwrap();
     let s2 = worker.deliver(2, reply()).unwrap();
     let s3 = worker.deliver(3, reply()).unwrap();
     let mailbox = worker.mailbox();
 
     back_release_tx.send(()).unwrap();
-    d1_entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    d1_entered.recv_timeout(HANG).unwrap();
 
     // Drop the worker while reply 1 is still executing.
     drop(worker);
@@ -772,7 +772,7 @@ fn panic_in_second_batched_delivery_preserves_first_accepted_verdict() {
 
     // Queue all three deliveries together so they run as one batch; reply 2 panics.
     worker.post(Event::Back).unwrap();
-    back_entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    back_entered.recv_timeout(HANG).unwrap();
     let s1 = worker.deliver(1, reply()).unwrap();
     let s2 = worker.deliver(2, reply()).unwrap();
     let s3 = worker.deliver(3, reply()).unwrap();
@@ -839,7 +839,7 @@ fn interleaved_hover_and_scroll_two_step_sequence_keeps_order() {
 
     let h = harness(16, true, Seed::None);
     h.worker.post(Event::Back).unwrap();
-    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.entered.recv_timeout(HANG).unwrap();
 
     let events = [
         hover(10, HoverLeave),

@@ -8,7 +8,15 @@ mod walk;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+/// The command line of this checkout, which the first test to ask for it builds.
 fn binary() -> PathBuf {
+    static BUILD: std::sync::Once = std::sync::Once::new();
+    BUILD.call_once(|| {
+        let build = Command::new(env!("CARGO"))
+            .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
+            .status();
+        assert!(build.unwrap().success());
+    });
     let exe = std::env::current_exe().unwrap();
     let dir = exe.parent().unwrap();
     let profile =
@@ -118,12 +126,38 @@ fn hosted_answer_reports_the_spent_reply_cause() {
 }
 
 #[test]
+fn an_old_bun_is_named_before_the_app_is_published() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let bun = scratch.path().join("bun");
+    std::fs::write(&bun, "#!/bin/sh\necho 1.1.42\n").unwrap();
+    std::fs::set_permissions(&bun, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let app = scratch.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.contract"), "broken").unwrap();
+    std::fs::write(
+        app.join("app.test.contract"),
+        "test \"opens\":\n  expect tree has \"id\"\n",
+    )
+    .unwrap();
+    let path = std::env::join_paths(
+        [scratch.path().to_owned()]
+            .into_iter()
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    );
+    let output = Command::new(binary())
+        .args(["test", "web", "--json"])
+        .current_dir(&app)
+        .env("PATH", path.unwrap())
+        .output()
+        .unwrap();
+    let report = String::from_utf8_lossy(&output.stdout);
+    let why = "The `bun` on your PATH is version 1.1.42, and a web session needs 1.2 or later";
+    assert!(report.contains(why), "{report}");
+}
+
+#[test]
 fn notes_cli_web() {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("exwc-")
         .tempdir_in("/tmp")
@@ -282,11 +316,6 @@ fn notes_four_rows_web() {
 }
 
 fn four_rows(name: &str) {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("ex-four-")
         .tempdir_in("/tmp")
@@ -309,13 +338,64 @@ fn four_rows(name: &str) {
     walk::close_only(&app, &dir, &["web"]).unwrap();
 }
 
+/// A link leads to a server that does not answer, so the browser shows its own error page.
+#[test]
+fn back_returns_from_a_page_without_the_app() {
+    let gone = std::net::TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    let scratch = tempfile::tempdir_in("/tmp").unwrap();
+    let app = scratch.path();
+    let source = format!(
+        r#"component App:
+  view:
+    column:
+      text "Here" testId="here"
+      link "Leave" href="http://{gone}/" testId="leave"
+"#
+    );
+    let manifest = r#"{"name":"Away","app":{"id":"org.example.away","name":"Away"}}"#;
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
+    assert_eq!(
+        exact(app, &["open", "web", "/"]).unwrap()["verdict"],
+        "pass"
+    );
+    exact(app, &["press", "web", "leave"]).unwrap();
+    let limit = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while exact(app, &["show", "web"]).unwrap()["verdict"] == "pass" {
+        assert!(std::time::Instant::now() < limit, "the page stayed");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let style = [
+        "set-style",
+        "web",
+        "here",
+        "--property",
+        "opacity",
+        "--value",
+        "0.5",
+    ];
+    for words in [&["requests", "web"][..], &["select", "web", "here"], &style] {
+        let refusal = exact(app, words).unwrap();
+        let finding = &refusal["findings"][0];
+        assert_eq!(finding["id"], "session.refused", "{refusal}");
+        assert!(
+            finding["message"]
+                .as_str()
+                .unwrap()
+                .contains("exact back web"),
+            "{refusal}"
+        );
+    }
+    assert_eq!(exact(app, &["back", "web"]).unwrap()["verdict"], "pass");
+    let shown = exact(app, &["select", "web", "here"]).unwrap();
+    assert_eq!(shown["verdict"], "pass", "{shown}");
+}
+
 #[test]
 fn hello_screen_and_presented_rows() {
-    assert!(Command::new(env!("CARGO"))
-        .args(["build", "--quiet", "-p", "exact-cli", "--bins"])
-        .status()
-        .unwrap()
-        .success());
     let scratch = tempfile::Builder::new()
         .prefix("ex-hello-")
         .tempdir_in("/tmp")
@@ -773,7 +853,7 @@ fn inspect_text_lines_uses_the_presented_subtree_without_moving_the_checkpoint()
 }
 
 #[test]
-fn inspect_web_keeps_the_header_in_the_page_and_reports_the_row_layout() {
+fn inspect_web_keeps_the_header_in_the_page_and_reports_each_layout() {
     let scratch = tempfile::tempdir().unwrap();
     let app = scratch.path();
     std::fs::write(
@@ -791,7 +871,7 @@ component App:
       column navigationKey="0" navigationBar="auto":
         header testId="title":
           h1 "Home"
-        list listStyle="inset-grouped":
+        list testId="list" listStyle="inset-grouped compact":
           section:
             row testId="meaning":
               text "Meaning"
@@ -802,7 +882,11 @@ component App:
     let _cleanup = Cleanup(vec![exact_session::default_dir(app).unwrap()]);
     let opened = exact(app, &["open", "web", "/"]).unwrap();
     assert_eq!(opened["verdict"], "pass", "{opened}");
-    for (id, layout) in [("meaning", "value-row"), ("title", "custom")] {
+    for (id, layout) in [
+        ("meaning", "value-row"),
+        ("title", "custom"),
+        ("list", "inset-grouped compact"),
+    ] {
         let reply = exact(app, &["inspect", "web", id]).unwrap();
         let p = &reply["result"]["presentation"];
         assert_eq!(p["layout"], layout, "{reply}");

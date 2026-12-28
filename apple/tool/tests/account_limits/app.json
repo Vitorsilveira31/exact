@@ -1,0 +1,20 @@
+{
+  "name": "Limits",
+  "id": "com.exact.limits",
+  "app": {
+    "id": "com.exact.limits",
+    "name": "Limits"
+  },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "http://127.0.0.1:8787",
+    "authorizationEndpoint": "http://127.0.0.1:8787/oauth/authorize",
+    "tokenEndpoint": "http://127.0.0.1:8787/oauth/token",
+    "clientId": "limits",
+    "scopes": [
+      "openid"
+    ],
+    "callback": "com.exact.limits:/oauth",
+    "secret": "auth.access_token"
+  }
+}

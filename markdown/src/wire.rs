@@ -251,6 +251,19 @@ fn edited(
     name: &str,
     argument: &str,
 ) -> Result<(String, Vec<Range>), &'static str> {
+    let (replacements, after) = replacements(source, selections, name, argument)?;
+    Ok((open(&replacements), after))
+}
+
+/// The replacements and selections of [`edit_ranges`], for a host that needs no JSON.
+/// The error is the JSON that says why the command does not apply.
+#[allow(clippy::type_complexity)]
+pub fn replacements(
+    source: &str,
+    selections: &[Range],
+    name: &str,
+    argument: &str,
+) -> Result<(Vec<(Range, String)>, Vec<Range>), &'static str> {
     let Some(command) = command(name, argument) else {
         return Err(r#"{"error":"unknown command or invalid argument"}"#);
     };
@@ -272,7 +285,7 @@ fn edited(
     {
         return Err(r#"{"error":"command unavailable in a code block"}"#);
     }
-    Ok((open(&replacements), after))
+    Ok((replacements, after))
 }
 
 fn open(replacements: &[(Range, String)]) -> String {

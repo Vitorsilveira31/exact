@@ -8,6 +8,7 @@ macro_rules! paint_fields {
             Border(u8),
             Corner(u8),
             VectorMetric(u8),
+            StrokeDasharray,
         }
 
         impl PaintField {
@@ -16,6 +17,7 @@ macro_rules! paint_fields {
                 match self {
                     $(Self::$field => paint_fields!(@open $mode),)*
                     Self::Border(_) | Self::Corner(_) | Self::VectorMetric(_) => true,
+                    Self::StrokeDasharray => true,
                 }
             }
         }
@@ -33,6 +35,8 @@ macro_rules! paint_fields {
                 "y" if VECTOR_METRICS => VectorMetric(6),
                 "rx" if VECTOR_METRICS => VectorMetric(7),
                 "ry" if VECTOR_METRICS => VectorMetric(8),
+                "stroke_dashoffset" if VECTOR_METRICS => VectorMetric(9),
+                "stroke_dasharray" if VECTOR_METRICS => StrokeDasharray,
                 "border_color_top" => Border(0),
                 "border_color_right" => Border(1),
                 "border_color_bottom" => Border(2),
@@ -52,6 +56,8 @@ macro_rules! paint_fields {
 paint_fields! {
     "background_color" => Background(open),
     "object_fit" => ObjectFit(closed),
+    "symbol_value" => SymbolValue(open),
+    "symbol_effect" => SymbolEffect(closed),
     "symbol_rendering" => SymbolRendering(closed),
     "symbol_palette" => SymbolPalette(closed),
     "tint_color" => Tint(open),
@@ -70,10 +76,12 @@ paint_fields! {
     "scale" => Scale(open),
     "rotate" => Rotate(open),
     "transition" | "layout_transition" => Transition(closed),
+    "transform" => TransformList(closed),
     "transform_origin" => TransformOrigin(closed),
     "color_scheme" => ColorScheme(closed),
     "accent_color" => AccentColor(open),
     "caret_color" => CaretColor(closed),
+    "font_smoothing" => FontSmoothing(closed),
     "glass_tint" => GlassTint(open),
     "scroll_edge_effect" => ScrollEdgeEffect(open),
     "press_opacity" => PressOpacity(open),
@@ -87,6 +95,7 @@ paint_fields! {
     "timeline_scope" => TimelineScope(closed),
     "scroll_timeline_name" => ScrollTimelineName(closed),
     "scroll_timeline_axis" => ScrollTimelineAxis(closed),
+    "drag_timeline" => DragTimeline(closed),
     "scroll_edge_effect_hidden" => ScrollEdgeHidden(open),
     "cursor" => Cursor(open),
 }
@@ -99,6 +108,7 @@ impl PaintField {
                 | Self::AnimationRange
                 | Self::ScrollTimelineName
                 | Self::ScrollTimelineAxis
+                | Self::DragTimeline
                 | Self::TimelineScope
         )
     }

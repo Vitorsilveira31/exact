@@ -16,6 +16,8 @@ pub(super) fn encode(request: ShareRequest<u32>, parts: &mut Vec<(u32, u32)>) ->
         parts.extend(url.chars().map(|c| (13, u32::from(c))));
     }
     parts.extend(request.pictures.into_iter().map(|node| (14, node)));
+    #[cfg(any(not(exact_core_product), exact_share_preview))]
+    parts.extend(request.preview.map(|node| (105, node)));
     parts.push((15, 1));
     start
 }

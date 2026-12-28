@@ -91,13 +91,12 @@ final class FoldHost {
     self.view = view
     observeViewportPreferences(view, active: true)
     stopBarObservation = watchDocumentEdge(view)
-    if let interaction = Self.hingeInteraction({ [weak self] bent in
-      self?.hinge.bent = bent
-      self?.view?.scheduleViewportUpdate()
-    }) {
-      view.addInteraction(interaction)
-      installedInteraction = interaction
+    installedInteraction = Self.hingeInteraction { [weak self] bent in
+      guard let self, self.hinge.bent != bent else { return }
+      self.hinge.bent = bent
+      self.view?.scheduleViewportUpdate()
     }
+    if let installedInteraction { view.addInteraction(installedInteraction) }
   }
 
   private func teardown() {

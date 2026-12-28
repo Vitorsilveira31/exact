@@ -64,6 +64,8 @@ impl<T> SmallLines<T> {
         self.buffer.clear();
     }
 
+    /// Out of line: most containers have a single line.
+    #[inline(never)]
     pub(crate) fn push(&mut self, line: T) {
         if let Some(first) = self.single.take() {
             self.buffer.reserve_exact(INITIAL_LINE_CAPACITY);
@@ -256,7 +258,7 @@ impl Layout {
                     || (cs.display != Display::Contents
                         && in_flow(cs)
                         && cs.writing.mode == WritingMode::HorizontalTb
-                        && cs.flex_basis == LengthValue::Auto
+                        && cs.flex_basis.is_auto()
                         && !cs.has_item_keywords()
                         && cs.aspect_ratio.is_none())
             })
@@ -273,7 +275,7 @@ impl Layout {
         children: BoxChildren,
         scratch: FlexScratch,
     ) -> Result<Self, UnitDiagnostic> {
-        let c = Container::new(s, &space, ctx.tree.calc_table())?;
+        let c = Container::new(s, &space, ctx.tree.calc_table())?.on_page(ctx.tree, node);
         let admission = Admission::new(node, s, &c, &space, ctx.tree.calc_table());
         let intrinsic_ratio = s.aspect_ratio.is_some()
             && c.inner[1].is_none()
@@ -455,8 +457,8 @@ impl Layout {
                 && (style.flex_grow == 0. || self.c.inner[0].is_none())
                 && !item.has_keywords(style, 0)
                 && style.aspect_ratio.is_none()
-                && (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
-                && style.max_size[0] == LengthValue::Auto
+                && (style.min_size[0].is_auto() || style.min_size[0].is_zero_px())
+                && style.max_size[0].is_auto()
                 && (!item.stretch
                     || self.knows_row_height(parent)
                     || natural_height_item(ctx.tree, ctx.arena, item.node, style))
@@ -1070,6 +1072,14 @@ impl Layout {
                             Ok(item) => item,
                             Err(error) => finish_return!(error.into()),
                         };
+                    self.proved &= a != 0
+                        || !item.stretch
+                        || !item.metrics.has_ratio() && !s.leaf_sizing.is_replaced()
+                        || keeps_width_at_a_height(
+                            s,
+                            item.metrics.size[0].is_some(),
+                            item.basis_definite,
+                        );
                     // Sole flexible item theorem (CSS Flexbox §9.7): on a single-line
                     // container with definite main size, if one item is the sole item
                     // with grow > 0 or shrink > 0, has grow >= 1 and shrink >= 1, and
@@ -1240,8 +1250,9 @@ impl Layout {
                     }
                     let item = &self.items[self.i];
                     let style = ctx.tree.style(item.node);
-                    let skip_cross =
-                        skip_cross && !item.refits_inline_size(style, &self.c, ctx.tree);
+                    let skip_cross = skip_cross
+                        && !item.refits_inline_size(style, &self.c, ctx.tree)
+                        && (grows || !item.keeps_ratio_lines(style, &self.c, ctx.tree));
                     if skip_cross {
                         l.main_used += i64::from(self.targets[self.i].size.raw());
                     }
@@ -1351,20 +1362,22 @@ impl Layout {
         let growing_cross = self.cross_grows();
         let c = &self.c;
         let b = 1 - c.main;
-        let item = &mut self.items[self.i];
-        let style = ctx.tree.style(item.node);
-        let known = if parent.flex_wrap == FlexWrap::Nowrap {
+        let style = ctx.tree.style(self.items[self.i].node);
+        let keeps_lines =
+            !growing_cross && self.items[self.i].keeps_ratio_lines(style, &self.c, ctx.tree);
+        let known = if parent.flex_wrap == FlexWrap::Nowrap && !keeps_lines {
             c.inner[b]
         } else {
             None
         };
+        let item = &mut self.items[self.i];
         let definite = c.stretches_definitely(b);
         let stretch = known.filter(|_| item.stretch).map(|v| (v, definite));
         item.quirks_bound = self.links.mode == FlexMode::Quirks
             && b == 1
             && item.axis == 0
             && c.writing.mode == WritingMode::HorizontalTb
-            && (parent.flex_wrap != FlexWrap::Nowrap || c.item_basis()[1].is_none())
+            && (parent.flex_wrap != FlexWrap::Nowrap || c.item_basis(false)[1].is_none())
             && style.leaf_sizing.is_replaced()
             && (style.min_size[1].is_percentage() || style.max_size[1].is_percentage());
         let mut measure = item.quirks_bound
@@ -1379,7 +1392,7 @@ impl Layout {
             && stretch.is_none()
             && self.space.fragmentainer.is_none()
             && item.cross.is_none()
-            && natural_height_item(ctx.tree, ctx.arena, item.node, style);
+            && (keeps_lines || natural_height_item(ctx.tree, ctx.arena, item.node, style));
         if natural_cross {
             measure = false;
             item.natural_cross = true;

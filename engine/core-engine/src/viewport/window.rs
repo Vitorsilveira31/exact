@@ -30,6 +30,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(on) = window.screen_reader {
             next.preferences = (next.preferences & !(3 << 17)) | (1 << 17) | (u32::from(on) << 18);
         }
+        if let Some(on) = window.fullscreen {
+            // The display-mode bits: `fullscreen` is 2, and 0 is the host's usual mode.
+            next.preferences = (next.preferences & !(7 << 11)) | (u32::from(on) << 12);
+        }
+        if let Some(bits) = window.display {
+            let mask = exact_engine_api::WindowInsets::DISPLAY;
+            next.preferences = (next.preferences & !mask) | (bits & mask);
+        }
         let gap = self.window.layout_env().keyboard_gap;
         // Keep the host values for hierarchy readers. Only layout uses page points.
         let frames = window.frames.take();
@@ -80,6 +88,57 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::AppRefused;
         };
         self.resize_viewport::<true>(viewport, Some(values))
+    }
+}
+
+impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
+    CoreEngine<DATA, EDITS, ROUTES, SELECT>
+{
+    /// Give `env(-exact-display-corner-radius)` its value, in points. `None` leaves the name
+    /// undefined, so that a fallback applies. Only the boxes that read it are published again.
+    pub fn set_display_corner(&mut self, radius: Option<f32>) -> Verdict {
+        let mut env = self.window.layout_env();
+        if env.display_corner == radius {
+            return Verdict::Idle;
+        }
+        env.display_corner = radius;
+        if env.validate().is_err() {
+            return Verdict::AppRefused;
+        }
+        self.drain();
+        let styles = self.admitted.links().styles;
+        let linked = styles.is_some_and(|style| style.insets.is_some());
+        if let Some(session) = self.session.as_mut().filter(|_| linked) {
+            let resized = session.resize_env_sample(
+                &self.view.sites.roots,
+                self.window.viewport,
+                self.window.body,
+                Sample {
+                    preferences: self.window.preferences(),
+                    ..Sample::from_env(&env)
+                },
+                Some(env),
+                None,
+            );
+            if let Err(error) = resized {
+                return self.resize_error(error);
+            }
+            // A painted corner leaves no edit in the core, so require a publication without one.
+            self.view.status.changed(true);
+        }
+        let font = self.window.font_points();
+        let held = self.window.env.get_or_insert_with(|| {
+            Box::new(state::BoxedEnv {
+                chain: None,
+                keyboard_reported: false,
+                announced_keyboard: 0.,
+                preferences: 0,
+                env,
+                font,
+            })
+        });
+        held.env = env;
+        Verdict::Accepted
     }
 }
 

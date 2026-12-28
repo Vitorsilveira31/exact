@@ -60,10 +60,27 @@ const focusObserver=new MutationObserver(refreshFocusRecords);
 focusObserver.observe(r,{childList:true,subtree:true,attributes:true,attributeFilter:['id']});
 refreshFocusTree(r);
 
-function focusRowTargets(rows,key){
+function focusRowTargets(rows,key,nodes){
   if(!key)return;
   const row=rows.get(key);
-  if(row||key[0]!=='[')return row;
+  if(key[0]!=='[')return row;
+  /*keyed{*/if(nodes){
+    const blocked=node=>ROW_BLOCKED;
+    if(row?.size===1&&!blocked(row.values().next().value))return row;
+    const path=JSON.parse(key).map(part=>JSON.stringify(part));
+    let best=-1,match;
+    for(const node of nodes){
+      if(blocked(node))continue;
+      const other=focusRows.get(node)?.[1];
+      const parts=other?.[0]==='['?JSON.parse(other):[];
+      let depth=0;
+      while(depth<path.length&&path[depth]===JSON.stringify(parts[depth]))depth++;
+      if(depth>best){match=node;best=depth;}
+      if(best===path.length)break;
+    }
+    if(match)return new Set([match]);
+  }
+  /*}else{*//*}keyed*/if(row)return row;
   const path=JSON.parse(key);
   while(path.length>1){
     path.pop();
@@ -78,7 +95,7 @@ function liveTargets(nodes){
 }
 let commandVisit=null;
 function commandTargets({nodes,rows},key){
-  const row=focusRowTargets(rows,key);
+  const row=focusRowTargets(rows,key,nodes);
   const only=keep=>new Set([...nodes].filter(keep));
   if(commandVisit!==null&&commandVisit!==routeTop()[0]){
     const under=node=>node.closest('UNDER');
@@ -103,9 +120,9 @@ function commandTargets({nodes,rows},key){
   if(nodes.size!==1){/*control.focus-ambiguous*/}
   const node=nodes.values().next().value;
   for(let parent=node;;parent=parent.parentElement){
-    if(parent.hasAttribute('inert')){/*control.focus-inert*/}
+    if(/*control.check-inert*/parent.hasAttribute('inert')){/*control.focus-inert*/}
     if(/*control.check-aria*/parent.getAttribute('aria-hidden')==='true'){/*control.focus-hidden*/}
     if(parent===r)break;
   }
-  /*control.target-action*/node.focus?.();
+  /*control.target-action*//*focus-claim{*/r._claim=true;/*}else{*//*}focus-claim*/node.focus?.();
 }

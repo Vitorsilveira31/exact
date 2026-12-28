@@ -42,6 +42,38 @@ ${actions.map(([id]) => `        button "${id}" press=${name(id)} testId="${id}"
             text \`\${n - before}\`
 `;
 
+// A list with a fixed row height, a box and the page. No jump goes to an end, which would hide a miss.
+const jumps = {
+  list: ['scrollIntoView("rows", 180, block="start", behavior="smooth")', 'scrollIntoView("rows", 40, block="start")'],
+  box: ['scrollIntoView("cell-180", block="nearest", behavior="smooth")', 'scrollIntoView("cell-100", block="nearest")'],
+  'box by': ['scrollIntoView("cell-180", block="nearest", behavior="smooth")', 'scrollBy("box", 0, 900)'],
+  'box offset': ['scrollIntoView("cell-180", block="nearest", behavior="smooth")', 'offset = 7000'],
+  page: ['scrollIntoView("block-180", block="start", behavior="smooth")', 'scrollIntoView("block-20", block="start")'],
+  'page by': ['scrollIntoView("block-180", block="start", behavior="smooth")', 'scrollBy(0, 900)'],
+  'page focus': ['scrollIntoView("block-180", block="start", behavior="smooth")', 'focus("after")'],
+  'page twice': ['scrollIntoView("block-180", block="start", behavior="smooth")',
+    'scrollIntoView("block-20", block="start")\n    scrollIntoView("block-120", block="start", behavior="smooth")'],
+};
+const jumpSource = `component App
+  state offset = 0
+${Object.values(jumps).map((pair, i) => pair.map((body, j) => `  action ${'gj'[j]}${i}\n    ${body}\n`).join('')).join('')}  view
+    column
+      row position="fixed" top=0 left=0 flex-wrap="wrap"
+${Object.keys(jumps).map((_, i) => ['g', 'j'].map(j => `        button "${j}${i}" press=${j}${i} testId="${j}${i}"\n`).join('')).join('')}      list id="rows" testId="rows" listStyle="none" virtualized=true estimated-item-height=40 height=200 overflow-y="auto"
+        for n in range(200) key=n
+          row height=40 testId=\`row-\${n}\`
+            text \`\${n}\`
+      scroll id="box" testId="box" height=200 scrollTop=offset
+        for n in range(200) key=n
+          row id=\`cell-\${n}\` height=40 flex-shrink=0
+            text \`\${n}\`
+      for n in range(200) key=n
+        row id=\`block-\${n}\` testId=\`block-\${n}\` height=40
+          text \`\${n}\`
+      button "after" id="after"
+      column height=2000
+`;
+
 const press = (page, id) => page.getByTestId(id).evaluate(button => button.click());
 
 /** Resolves at the first of 30 frames that leave the scroller where it is. */
@@ -73,10 +105,10 @@ const miss = (page, row, block) => page.evaluate(([row, block]) => {
 }, [row, block]);
 
 export function registerGlides({ cli, engine }) {
-  async function visit(port, mode, run, { change = html => html, rows, ...options } = {}) {
+  async function visit(port, mode, run, { change = html => html, rows, app = source(port, rows), ...options } = {}) {
     const work = mkdtempSync(join(tmpdir(), 'list-window-glides-'));
     writeFileSync(join(work, 'app.json'), '{"name":"Glides","app":{"id":"dev.exact.glides","name":"Glides"}}');
-    writeFileSync(join(work, 'app.contract'), source(port, rows));
+    writeFileSync(join(work, 'app.contract'), app);
     const out = join(work, 'out');
     const args = [cli, '--static-web', 'build', work, '--out', out, '--json'];
     if (mode === 'development') args.push('--dev');
@@ -126,6 +158,67 @@ export function registerGlides({ cli, engine }) {
 
   for (const [port, mode] of [['element', 'release'], ['padded', 'release'], ['document', 'development']])
     test(`${port} ${mode} a smooth reveal rests on its row across unmeasured rows`, () => lands(port, mode));
+  for (const port of ['element', 'document'])
+    test(`${port} a late first scroll frame still reaches the measured row`, () =>
+      visit(port, 'release', open => open(async page => {
+        await page.getByTestId('rows').evaluate(list => {
+          const port = list.scrollHeight > list.clientHeight + 1 ? list : document.scrollingElement;
+          const scroll = port.scrollTo.bind(port);
+          // A newer request supersedes the one still waiting for its first frame.
+          let pending;
+          port.scrollTo = options => {
+            if (pending || options.behavior !== 'smooth') {
+              cancelAnimationFrame(pending);
+              port.scrollTo = scroll;
+              return scroll(options);
+            }
+            let frames = 12;
+            const start = () => {
+              if (--frames) pending = requestAnimationFrame(start);
+              else {
+                port.scrollTo = scroll;
+                scroll(options);
+              }
+            };
+            pending = requestAnimationFrame(start);
+          };
+        });
+        await press(page, 'down-start');
+        await rest(page);
+        expect(await miss(page, 50, 'start')).toBeWithin(-1, 2);
+      })));
+
+  for (const fraction of [0, 0.5])
+    test(`a shorter rail clamps the reveal within ${fraction}px of its end`, () =>
+      visit('element', 'release', open => open(async page => {
+        await page.getByTestId('rows').evaluate((port, fraction) => {
+          const scroll = port.scrollTo.bind(port);
+          const {get} = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+          Object.defineProperty(port, 'scrollTop', {get() {
+            const y = get.call(this);
+            return y === this.scrollHeight - this.clientHeight ? y - fraction : y;
+          }});
+          // Reach the estimate before the new rows measure. Lose the correction
+          // as the rail shrinks, then let the browser honor the retry.
+          port.scrollTo = options => {
+            if (options.behavior !== 'smooth') return scroll(options);
+            let pending;
+            port.scrollTo = correction => {
+              if (correction.behavior !== 'smooth') return scroll(correction);
+              if (pending === correction.top) {
+                port.scrollTo = scroll;
+                scroll(correction);
+              }
+              pending = correction.top;
+            };
+            scroll({...options, behavior:'instant'});
+          };
+        }, fraction);
+        await press(page, 'last-157-end');
+        await rest(page);
+        expect(await miss(page, 157, 'end')).toBeWithin(-1, 2);
+      }), { rows: { heights: [40, 40, 40], estimate: 120 } }));
+
   test('a smooth reveal rests on its row with reduced motion', () =>
     lands('element', 'release', { reducedMotion: 'reduce' }));
 
@@ -150,6 +243,59 @@ export function registerGlides({ cli, engine }) {
     await rest(page);
     expect(await miss(page, 110, 'start')).toBeWithin(-1, 2);
   })));
+
+  /** Resolves with where the three scrollers are right after the jump and at rest. */
+  const interrupt = async (name, change) => {
+    let places;
+    await visit('element', 'release', open => open(async page => {
+      places = await page.evaluate(async i => {
+        const button = id => document.querySelector(`[data-testid=${id}]`);
+        const nodes = [button('rows'), button('box'), document.scrollingElement];
+        const read = () => nodes.map(node => Math.round(node.scrollTop));
+        const frame = () => new Promise(requestAnimationFrame);
+        button('g' + i).click();
+        while (Math.max(...read()) < 300) await frame();
+        // A person's press arrives between two frames.
+        await new Promise(done => setTimeout(done, 5));
+        const before = read();
+        button('j' + i).click();
+        const landed = read();
+        let rests = landed;
+        for (let still = 0; still < 30;) {
+          await frame();
+          const now = read();
+          still = now.join() === rests.join() ? still + 1 : 0;
+          rests = now;
+        }
+        const block = Math.round(document.querySelector('[data-testid=block-120]').getBoundingClientRect().top);
+        return { before, landed, rests, block };
+      }, Object.keys(jumps).indexOf(name));
+    }), { app: jumpSource, change });
+    return places;
+  };
+  const exact = async (name, change) => {
+    const { before, landed, rests } = await interrupt(name, change);
+    expect(landed, 'the jump moves at once').not.toEqual(before);
+    expect(rests, 'the jump rests where it landed').toEqual(landed);
+  };
+  const singles = Object.keys(jumps).filter(name => name !== 'page twice');
+  // WebKit scrolls to a focused control after the turn. Firefox adds `scrollBy` to the place where the
+  // smooth scroll was going, on a plain page too.
+  const others = { webkit: ['page focus'], firefox: ['box by', 'page by'] }[engine] ?? [];
+  for (const name of singles.filter(name => !others.includes(name)))
+    test(`a jump that interrupts a smooth scroll is exact: ${name}`, () => exact(name));
+  test('a smooth scroll after a jump in the same turn runs on', async () =>
+    expect((await interrupt('page twice')).block).toBeWithin(-1, 2));
+  if (engine === 'chromium') {
+    test('seed leaves the frame that Chromium adds to a jump', async () => {
+      const change = html => once(html, "requestAnimationFrame(()=>node.scrollTo({left,top,behavior:'instant'}))", '0');
+      expect(await rejectionMessage(exact('page', change))).toMatch('the jump rests where it landed');
+    });
+    test('seed ends a smooth scroll that follows a jump', async () => {
+      const change = html => once(html, "!commands.some(([,args])=>args?.includes?.('smooth'))", 'true');
+      expect((await interrupt('page twice', change)).block).not.toBeWithin(-1, 2);
+    });
+  }
 
   for (const port of Object.keys(ports))
     test(`${port} an instant reveal rests on its row`, () => visit(port, 'release', async open => {
@@ -183,6 +329,36 @@ export function registerGlides({ cli, engine }) {
   test('seed keeps a smooth reveal on its way to the first estimate', async () => {
     const change = html => once(once(html, 'ahead<=-1', 'false'), 'Math.min(left,ahead)', 'left');
     expect(await rejectionMessage(shorter(change))).toMatch('the scroll flies past the end');
+  });
+
+  const landings = blocks.map(block => [block, block === 'nearest' ? 'end' : block]);
+  // A row's own button takes the focus once the row rests.
+  const landing = port => `component App
+${landings.map(([block]) => `  action ${block}\n    ${reveal(157, block, 'instant')}\n`).join('')}  action enter
+    ${reveal(157, 'end', 'instant')}
+    focus("field-157")
+  view
+    column
+      row position="fixed" top=0 left=0 z-index=1
+${[...blocks, 'enter'].map(id => `        button "${id}" press=${id} testId="${id}"\n`).join('')}      list id="rows" testId="rows" listStyle="none" virtualized=true estimated-item-height=120 ${ports[port]}
+        for n in range(200) key=n
+          row height=(n < 0 ? 41 : 40) flex-shrink=0 testId=\`row-\${n}\`
+            button \`\${n}\` id=\`field-\${n}\` height=20
+`;
+  const settles = (port, change) => visit(port, 'release', async open => {
+    for (const [id, edge] of [...landings, ['enter', 'end']]) await open(async page => {
+      await press(page, id);
+      expect(await miss(page, 157, edge), `${id} in the same turn`).toBeWithin(-1, 2);
+      await rest(page);
+      expect(await miss(page, 157, edge), `${id} after layout`).toBeWithin(-1, 2);
+      if (id === 'enter') expect(await page.evaluate(() => document.activeElement.id)).toBe('field-157');
+    });
+  }, { change, app: landing(port) });
+  for (const port of Object.keys(ports))
+    test(`${port} an instant reveal rests on its row when rows are shorter than the estimate`, () => settles(port));
+  test('seed measures only the first rows that an instant reveal mounts', async () => {
+    expect(await rejectionMessage(settles('element', html => once(html, 'passes=50', 'passes=1'))))
+      .toMatch(/in the same turn|after layout/);
   });
 
   test('a smooth reveal leaves the end that a list keeps, and a list keeps the end it reveals', () =>
@@ -249,7 +425,8 @@ export function registerGlides({ cli, engine }) {
 
   for (const [port, input, focus] of [
     // Each engine scrolls at some modified arrows, and then the reader wins. These scroll nowhere.
-    ['element', engine === 'firefox' ? 'Alt+ArrowUp' : 'Control+ArrowUp'],
+    // WebKit on macOS scrolls a page at both Control and Option.
+    ...(engine === 'webkit' ? [] : [['element', engine === 'firefox' ? 'Alt+ArrowUp' : 'Control+ArrowUp']]),
     ['element', 'ArrowLeft'],
     ['document', 'ArrowUp', 'field'],
     ['document', 'Space', 'grow'],

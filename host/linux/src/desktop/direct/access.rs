@@ -41,6 +41,8 @@ fn pressable(role: exact_scene::Role, name: &str) -> Node {
         Authored::Menuitemcheckbox => Role::MenuItemCheckBox,
         Authored::Menuitemradio => Role::MenuItemRadio,
         Authored::Treeitem => Role::TreeItem,
+        Authored::Row => Role::Row,
+        Authored::Gridcell => Role::GridCell,
         _ => Role::Button,
     };
     named(role, name)
@@ -108,6 +110,24 @@ fn describe(model: &Model, c: &Control) -> Option<Node> {
     if has(state::INVALID) {
         node.set_invalid(accesskit::Invalid::True);
     }
+    if let Some(facts) = c.meta.widget.as_deref() {
+        // AccessKit counts from 0 and AT-SPI from 1.
+        if let Some(index) = usize::try_from(facts.position)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+        {
+            node.set_position_in_set(index);
+        }
+        if facts.multiselectable == Some(true) {
+            node.set_multiselectable();
+        }
+        if facts.read_only == Some(true) {
+            node.set_read_only();
+        }
+        if let Some(name) = &facts.role_description {
+            node.set_role_description(name.as_str());
+        }
+    }
     Some(node)
 }
 
@@ -161,7 +181,7 @@ impl accesskit::DeactivationHandler for Notify {
 
 // A field keeps its accessible identity across edits. A selection refers
 // to the particular text and editor that were exposed to the reader.
-struct Field {
+pub(super) struct Field {
     run: NodeId,
     // The byte start of each run, followed by the end of the value.
     starts: Vec<usize>,
@@ -250,9 +270,7 @@ pub(super) struct Bridge {
     adapter: Adapter,
     updates: ScrollUpdates,
     requests: mpsc::Receiver<Option<ActionRequest>>,
-    seen: HashMap<Hit, NodeId>,
-    fields: HashMap<Target, Field>,
-    last_id: u64,
+    shown: Shown,
 }
 impl Bridge {
     pub fn new(waker: Waker, active: bool) -> Self {
@@ -264,151 +282,197 @@ impl Bridge {
             adapter,
             updates: ScrollUpdates::default(),
             requests,
-            seen: HashMap::new(),
-            fields: HashMap::new(),
-            last_id: PANE.0,
+            shown: Shown::default(),
         }
     }
     pub fn window_focus(&mut self, active: bool) {
         self.adapter.update_window_focus_state(active);
     }
     pub fn changed(&mut self, owner: Target, focus: Option<Hit>, next: Option<Hit>) {
-        let retained = focus.and_then(|hit| self.seen.get(&hit).copied());
-        self.seen
+        let retained = focus.and_then(|hit| self.shown.seen.get(&hit).copied());
+        self.shown
+            .seen
             .retain(|h, _| !matches!(h,Hit::Row(t,_) if *t==owner));
         if let (Some(id), Some(to)) = (retained, next) {
-            self.seen.insert(to, id);
+            self.shown.seen.insert(to, id);
         }
     }
     pub fn publish(&mut self, model: &Model, passive: bool) {
-        let throttle = passive && !self.seen.is_empty();
+        let throttle = passive && !self.shown.seen.is_empty();
         if !self.updates.publish(throttle, Instant::now()) {
             return;
         }
         // Only an active adapter repopulates the current identities.
-        let previous = std::mem::take(&mut self.seen);
-        let mut fields = std::mem::take(&mut self.fields);
-        self.adapter.update_if_active(|| {
-            let mut root = model.accessible_window();
-            let w = model.viewport.0;
-            let mut nodes = Vec::new();
-            let mut focus = ROOT;
-            let mut allocate = |count: usize| {
-                let first = NodeId(self.last_id + 1);
-                self.last_id += count as u64;
-                first
+        let previous = std::mem::take(&mut self.shown.seen);
+        let fields = std::mem::take(&mut self.shown.fields);
+        self.adapter
+            .update_if_active(|| self.shown.tree(model, &previous, fields));
+    }
+}
+
+/// The identities in the tree that an assistive client last read.
+pub(super) struct Shown {
+    seen: HashMap<Hit, NodeId>,
+    fields: HashMap<Target, Field>,
+    last_id: u64,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Self {
+            seen: HashMap::new(),
+            fields: HashMap::new(),
+            last_id: PANE.0,
+        }
+    }
+}
+
+impl Shown {
+    pub(super) fn tree(
+        &mut self,
+        model: &Model,
+        previous: &HashMap<Hit, NodeId>,
+        mut fields: HashMap<Target, Field>,
+    ) -> TreeUpdate {
+        let mut root = model.accessible_window();
+        let w = model.viewport.0;
+        let mut nodes = Vec::new();
+        let mut focus = ROOT;
+        let mut allocate = |count: usize| {
+            let first = NodeId(self.last_id + 1);
+            self.last_id += count as u64;
+            first
+        };
+        // The node that contains each placed control, by its position in `nodes`.
+        let mut owners: Vec<Option<usize>> = Vec::with_capacity(model.placed.len());
+        let mut add = |hit: Hit, mut node: Node, r: Rect, owner: Option<usize>| {
+            let id = previous.get(&hit).copied().unwrap_or_else(|| allocate(1));
+            let origin = (f64::from(r.x), f64::from(r.y));
+            let size = (f64::from(r.w), f64::from(r.h));
+            node.set_bounds(accesskit::Rect::from_origin_size(origin, size));
+            if Some(hit) == model.focused {
+                focus = id;
+            }
+            let role = node.role();
+            let field = matches!(role, Role::TextInput | Role::SearchInput);
+            if let (Hit::Control(target), true) = (hit, field) {
+                let editor = model.editor.as_ref().filter(|e| e.target == target);
+                let value = node.value().unwrap_or_default();
+                let session = editor.map(|e| e.session);
+                let placed = model.fields.borrow();
+                let painted = placed
+                    .get(&target)
+                    .filter(|_| editor.is_none_or(|e| e.mark.is_none()));
+                let runs = painted
+                    .and_then(|f| f.locate(value))
+                    .unwrap_or_else(|| unplaced(value));
+                let mut starts = Vec::with_capacity(runs.len() + 1);
+                starts.extend(runs.iter().map(|r| r.0));
+                starts.push(value.len());
+                let field = fields
+                    .remove(&target)
+                    .filter(|f| f.session == session && f.value == value && f.starts == starts)
+                    .unwrap_or_else(|| Field {
+                        run: allocate(runs.len()),
+                        starts,
+                        value: value.to_owned(),
+                        session,
+                    });
+                field.expose(&mut node, editor, runs, &mut nodes);
+                self.fields.insert(target, field);
+            }
+            match owner {
+                Some(at) => nodes[at].1.push_child(id),
+                None => root.push_child(id),
+            }
+            self.seen.insert(hit, id);
+            nodes.push((id, node));
+            nodes.len() - 1
+        };
+        let back = model.back_button();
+        for (tool, r) in model.desk.buttons.place(w as i32, back.is_some()) {
+            // Each is named for what it does.
+            let name = format!("{tool:?}");
+            let (hit, node) = match (tool, back) {
+                (display::Tool::Back, Some(hit)) => (hit, named(Role::Button, &name)),
+                _ => {
+                    let mut node = Node::new(Role::Button);
+                    node.set_label(name);
+                    node.add_action(Request::Click);
+                    (Hit::Tool(tool), node)
+                }
             };
-            // The node that contains each placed control, by its position in `nodes`.
-            let mut owners: Vec<Option<usize>> = Vec::with_capacity(model.placed.len());
-            let mut add = |hit: Hit, mut node: Node, r: Rect, owner: Option<usize>| {
-                let id = previous.get(&hit).copied().unwrap_or_else(|| allocate(1));
-                let origin = (f64::from(r.x), f64::from(r.y));
-                let size = (f64::from(r.w), f64::from(r.h));
-                node.set_bounds(accesskit::Rect::from_origin_size(origin, size));
-                if Some(hit) == model.focused {
-                    focus = id;
+            add(hit, node, r, None);
+        }
+        // A new node with live text is read aloud once.
+        for (i, (_, urgent, message)) in model.frame.live.iter().enumerate() {
+            let mut node = named(Role::Label, message);
+            node.set_live(if *urgent {
+                Live::Assertive
+            } else {
+                Live::Polite
+            });
+            let hit = Hit::Said(model.frame.receipt.id, i);
+            add(hit, node, Rect::new(0, 0, 0, 0), None);
+        }
+        // The size of the sets in each element, or none where they differ. AT-SPI gives an
+        // element's size to everything inside it, so the window never has one.
+        let mut sizes: HashMap<usize, Option<usize>> = HashMap::new();
+        // A button is read by its own name, without the labels inside it.
+        let mut inside_button = vec![false; model.placed.len()];
+        for (at, p) in model.placed.iter().enumerate() {
+            let c = &model.frame.controls[p.index];
+            let owner = p.under.and_then(|i| owners[i]);
+            owners.push(owner);
+            if let Some(under) = p.under {
+                let above = &model.frame.controls[model.placed[under].index];
+                inside_button[at] =
+                    inside_button[under] || matches!(above.kind, Kind::Button | Kind::Pressable);
+            }
+            if p.clip.is_empty() || c.hidden || (inside_button[at] && !c.interactive()) {
+                continue;
+            }
+            if let Some(data) = c.port.as_ref().and_then(|p| p.program.as_ref()) {
+                let node = describe(model, c).unwrap_or_else(|| Node::new(Role::List));
+                let list = add(Hit::Control(c.target), node, p.clip, owner);
+                sizes.insert(list, Some(data.rows.len()));
+                let h = data.height;
+                let top = model.top(c.target);
+                for i in data.visible(top, p.rect.h) {
+                    let mut node = named(Role::Button, data.rows.at(i).name());
+                    node.set_position_in_set(i);
+                    let r = Rect::new(p.rect.x, p.rect.y + i as i32 * h - top, p.rect.w, h);
+                    let hit = Hit::Row(c.target, i);
+                    add(hit, node, r.intersect(p.clip), Some(list));
                 }
-                let role = node.role();
-                let field = matches!(role, Role::TextInput | Role::SearchInput);
-                if let (Hit::Control(target), true) = (hit, field) {
-                    let editor = model.editor.as_ref().filter(|e| e.target == target);
-                    let value = node.value().unwrap_or_default();
-                    let session = editor.map(|e| e.session);
-                    let placed = model.fields.borrow();
-                    let painted = placed
-                        .get(&target)
-                        .filter(|_| editor.is_none_or(|e| e.mark.is_none()));
-                    let runs = painted
-                        .and_then(|f| f.locate(value))
-                        .unwrap_or_else(|| unplaced(value));
-                    let mut starts = Vec::with_capacity(runs.len() + 1);
-                    starts.extend(runs.iter().map(|r| r.0));
-                    starts.push(value.len());
-                    let field = fields
-                        .remove(&target)
-                        .filter(|f| f.session == session && f.value == value && f.starts == starts)
-                        .unwrap_or_else(|| Field {
-                            run: allocate(runs.len()),
-                            starts,
-                            value: value.to_owned(),
-                            session,
-                        });
-                    field.expose(&mut node, editor, runs, &mut nodes);
-                    self.fields.insert(target, field);
-                }
-                match owner {
-                    Some(at) => nodes[at].1.push_child(id),
-                    None => root.push_child(id),
-                }
-                self.seen.insert(hit, id);
-                nodes.push((id, node));
-                nodes.len() - 1
-            };
-            let back = model.back_button();
-            for (tool, r) in model.desk.buttons.place(w as i32, back.is_some()) {
-                // Each is named for what it does.
-                let name = format!("{tool:?}");
-                let (hit, node) = match (tool, back) {
-                    (display::Tool::Back, Some(hit)) => (hit, named(Role::Button, &name)),
-                    _ => {
-                        let mut node = Node::new(Role::Button);
-                        node.set_label(name);
-                        node.add_action(Request::Click);
-                        (Hit::Tool(tool), node)
+                continue;
+            }
+            if let Some(node) = describe(model, c) {
+                owners[at] = Some(add(Hit::Control(c.target), node, p.clip, owner));
+                let written = c.meta.widget.as_ref().and_then(|facts| facts.size);
+                if let Some((owner, size)) = owner.zip(written) {
+                    // An item with an unknown total leaves the whole set without one.
+                    let size = usize::try_from(size).ok();
+                    let set = sizes.entry(owner).or_insert(size);
+                    if *set != size {
+                        *set = None;
                     }
-                };
-                add(hit, node, r, None);
-            }
-            // A new node with live text is read aloud once.
-            for (i, (_, urgent, message)) in model.frame.live.iter().enumerate() {
-                let mut node = named(Role::Label, message);
-                node.set_live(if *urgent {
-                    Live::Assertive
-                } else {
-                    Live::Polite
-                });
-                let hit = Hit::Said(model.frame.receipt.id, i);
-                add(hit, node, Rect::new(0, 0, 0, 0), None);
-            }
-            // A button is read by its own name, without the labels inside it.
-            let mut inside_button = vec![false; model.placed.len()];
-            for (at, p) in model.placed.iter().enumerate() {
-                let c = &model.frame.controls[p.index];
-                let owner = p.under.and_then(|i| owners[i]);
-                owners.push(owner);
-                if let Some(under) = p.under {
-                    let above = &model.frame.controls[model.placed[under].index];
-                    inside_button[at] = inside_button[under]
-                        || matches!(above.kind, Kind::Button | Kind::Pressable);
-                }
-                if p.clip.is_empty() || c.hidden || (inside_button[at] && !c.interactive()) {
-                    continue;
-                }
-                if let Some(data) = c.port.as_ref().and_then(|p| p.program.as_ref()) {
-                    let h = data.height;
-                    let top = model.top(c.target);
-                    for i in data.visible(top, p.rect.h) {
-                        let mut node = named(Role::Button, data.rows.at(i).name());
-                        node.set_position_in_set(i + 1);
-                        node.set_size_of_set(data.rows.len());
-                        let r = Rect::new(p.rect.x, p.rect.y + i as i32 * h - top, p.rect.w, h);
-                        add(Hit::Row(c.target, i), node, r.intersect(p.clip), owner);
-                    }
-                    continue;
-                }
-                if let Some(node) = describe(model, c) {
-                    owners[at] = Some(add(Hit::Control(c.target), node, p.clip, owner));
                 }
             }
-            group_fields(&mut root, &mut nodes, !self.fields.is_empty());
-            nodes.insert(0, (ROOT, root));
-            TreeUpdate {
-                nodes,
-                tree: Some(TreeInfo::new(ROOT)),
-                tree_id: TreeId::ROOT,
-                focus,
+        }
+        for (at, size) in sizes {
+            if let Some(size) = size {
+                nodes[at].1.set_size_of_set(size);
             }
-        });
+        }
+        group_fields(&mut root, &mut nodes, !self.fields.is_empty());
+        nodes.insert(0, (ROOT, root));
+        TreeUpdate {
+            nodes,
+            tree: Some(TreeInfo::new(ROOT)),
+            tree_id: TreeId::ROOT,
+            focus,
+        }
     }
 }
 impl Model {
@@ -446,7 +510,11 @@ impl Model {
                 continue;
             }
             let Some(bridge) = &self.bridge else { return };
-            let target = bridge.seen.iter().find(|(_, id)| **id == r.target_node);
+            let target = bridge
+                .shown
+                .seen
+                .iter()
+                .find(|(_, id)| **id == r.target_node);
             let Some((&hit, _)) = target else { continue };
             if let Hit::Control(t) = hit {
                 let controls = &self.frame.controls;
@@ -461,7 +529,11 @@ impl Model {
                     Hit::Control(t),
                     Some(ActionData::SetTextSelection(s)),
                 ) => {
-                    let range = bridge.fields.get(&t).and_then(|f| f.selected_bytes(s));
+                    let range = bridge
+                        .shown
+                        .fields
+                        .get(&t)
+                        .and_then(|f| f.selected_bytes(s));
                     let Some((anchor, cursor)) = range else {
                         continue;
                     };

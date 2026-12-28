@@ -17,9 +17,8 @@ fn seeded_caption_follows_the_scaled_page_unless_windows_supplies_the_colour() {
     caption.reserve(2, 1);
     let page = 0xff10_1820;
     let mut frame = display::Frame {
-        width: 4,
-        height: 1,
         pixels: vec![page, page, page, 0xff00_ff00],
+        ..display::Frame::new(4, 1, 0)
     };
     assert_eq!(caption.tint(&frame, 8), page);
     frame.pixels[2] = 0x8008_0c10;

@@ -154,6 +154,19 @@ impl Reservations {
     }
 }
 
+/// Why `host`, whose store applies no presence policy yet, refuses the `kept` lines
+/// (LLP 1172.009.000 D5).
+pub fn unapplied_policy(host: &str, kept: &[String]) -> Option<String> {
+    let (name, policy) = kept.iter().find_map(|line| {
+        let mut words = line.split_whitespace().skip(1);
+        Some((words.next()?, words.next()?))
+    })?;
+    Some(format!(
+        "{host} cannot apply the `{policy}` policy of `{name}` yet. Remove the policy from its \
+         `secret.keep` grant."
+    ))
+}
+
 /// The symbols of one file that reach `exact:secrets`. Following symbols, not names,
 /// keeps a shadowing parameter from triggering a refusal.
 struct Values<'s, 'a> {

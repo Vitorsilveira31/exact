@@ -101,6 +101,10 @@ impl Model {
             });
     }
 
+    pub fn stop_fling(&mut self, port: Target) {
+        self.fling.take_if(|fling| fling.port == port);
+    }
+
     /// Move a coasting page to where it belongs in the next frame.
     pub fn coast(&mut self) {
         let Some(mut fling) = self.fling.take() else {

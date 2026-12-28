@@ -92,6 +92,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             window_content: None,
             screen: None,
             titlebar_area: None,
+            display_corner: None,
         },
         // 2x1 folded duo with fractional segments and explicit regions.
         LayoutEnv {
@@ -104,6 +105,7 @@ fn generated_math_table_matches_dynamic_resolve_for_regions_segments_and_arms_in
             window_content: None,
             screen: None,
             titlebar_area: None,
+            display_corner: None,
         },
     ];
 

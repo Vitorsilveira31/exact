@@ -1,0 +1,16 @@
+component App:
+  state picked = "Banana"
+  action choose(item: string):
+    picked = item
+  view:
+    column:
+      column role="listbox" aria-label="Fruits" aria-multiselectable=false aria-readonly=false:
+        for fruit in ["Apple", "Banana", "Cherry"] key=fruit:
+          row role="option" aria-selected=(picked == fruit) aria-disabled=(fruit == "Apple") press=choose(fruit) height=44:
+            text fruit
+      column role="tree" aria-label="Folders":
+        text "Projects" role="treeitem" aria-selected=true press=choose("Projects")
+      column role="treegrid" aria-label="Seats":
+        row:
+          row role="gridcell" aria-selected=true press=choose("A1"):
+            text "A1"

@@ -48,8 +48,7 @@ impl crate::Session {
         closed || page_covered(&self.snapshot, node)
     }
 
-    /// Append the list when it differs from the one Android has. A whole frame always carries it.
-    pub(crate) fn encode_audio_tail(&mut self, buf: &mut Vec<u8>, whole: bool) {
+    fn audio_list(&self) -> Vec<u8> {
         let mut list = Vec::new();
         for (audio, _) in self.snapshot.rows::<AudioPlayback>().values() {
             let node = audio.node;
@@ -67,12 +66,35 @@ impl crate::Session {
                 media.flags | covered | heard,
                 audio.volume.to_bits(),
                 audio.rate.to_bits(),
+                #[cfg(exact_media_seek)]
+                media.position.to_bits(),
                 src.len() as u32,
             ] {
                 list.extend(word.to_le_bytes());
             }
             list.extend(src.as_bytes());
+            // A reader of the level names the sound by its `id`.
+            #[cfg(exact_audio_level)]
+            match self.engine.element_id(node, item.node.generation) {
+                Some(id) => id.with_str(|id| {
+                    list.extend((id.len() as u32).to_le_bytes());
+                    list.extend(id.as_bytes());
+                }),
+                None => list.extend([0; 4]),
+            }
         }
+        list
+    }
+
+    /// Whether an `id` changed that no scene revision shows.
+    #[cfg(exact_audio_level)]
+    pub(crate) fn sound_renamed(&self) -> bool {
+        self.audio_list() != self.sent_audio
+    }
+
+    /// Append the list when it differs from the one Android has. A whole frame always carries it.
+    pub(crate) fn encode_audio_tail(&mut self, buf: &mut Vec<u8>, whole: bool) {
+        let list = self.audio_list();
         if whole || list != self.sent_audio {
             buf.extend(AUDIO_TAIL_MAGIC.to_le_bytes());
             buf.extend((list.len() as u32).to_le_bytes());

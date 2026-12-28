@@ -5,8 +5,14 @@ type Note = {
   parent: string?,
   tags: string[],
 }
+type Page = { strips: bytes[], number: number }
+type Scan = { pixels: bytes, pages: Page[], mask: bytes? }
+type Copy = { photo: bytes, mask: bytes?, title: string }
 module:
   async keep(title: string, size: number, pinned: boolean) -> Note
   read count() -> number
   async wait() -> unit
   async fail(how: string) -> number
+  async scan(photo: bytes, masked: boolean) -> Scan
+  async copy(photo: bytes, title: string) -> Copy
+  read blank(photo: bytes) -> bytes

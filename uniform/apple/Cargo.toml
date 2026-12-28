@@ -1,0 +1,36 @@
+# The uniform renderer in a view of an Apple app (LLP 1172.023.007 D9): a scene drawn as tiles in
+# Core Animation's layers, behind a C interface. Its own link unit, and in the checks' workspace,
+# because the root one links no GPU executor.
+[package]
+workspace = "../checks"
+name = "exact-uniform-apple"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+exact-uniform = { path = ".." }
+exact-gpu-device = { path = "../../gpu/device" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+exact-gpu-metal = { path = "../../gpu/metal" }
+exact-painted = { path = "../../painted" }
+exact-scene = { path = "../../scene" }
+exact-vector = { path = "../../vector" }
+objc2 = "0.6.5"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGBitmapContext", "CGColor", "CGColorSpace", "CGContext", "CGImage", "CGPath"] }
+objc2-core-text = { version = "0.3.2", default-features = false, features = ["CTFont", "CTFontDescriptor", "CTFontTraits", "objc2-core-graphics"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CATransaction", "CATransform3D", "objc2-core-foundation", "objc2-core-graphics"] }
+
+# Only a Mac has Apple's shader compiler. Elsewhere this is type-checked without a shader.
+[target.'cfg(target_os = "macos")'.build-dependencies]
+exact-uniform = { path = ".." }
+exact-gpu-bake = { path = "../../gpu/bake" }
+exact-gpu-manifest = { path = "../../gpu/manifest" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_canvas_images)", "cfg(exact_native)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }

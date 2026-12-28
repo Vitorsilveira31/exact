@@ -14,6 +14,7 @@ pub struct Selection {
     pub functions: bool,
     pub live: bool,
     pub rereads: bool,
+    pub shared_answers: bool,
     pub shared_derives: bool,
     pub zones: bool,
     pub timeouts: bool,
@@ -21,6 +22,10 @@ pub struct Selection {
     pub dates: bool,
     pub route_results: bool,
     pub send_keys: bool,
+    pub dials: bool,
+    /// No archive has it: a prebuilt session serves Apple, which refuses these colours.
+    pub surface_colors: bool,
+    pub restoration_state: bool,
 }
 
 impl Selection {
@@ -36,6 +41,7 @@ impl Selection {
             functions: links.contains(code_links::FUNCTIONS),
             live: links.contains(code_links::LIVE_READS),
             rereads: links.contains(code_links::REREADS),
+            shared_answers: links.contains(code_links::SHARED_ANSWERS),
             shared_derives: code_links::shares_derives(links),
             scalars: links.contains("op::count_scalars")
                 || links.contains("lower: exact_core_eval::lower"),
@@ -46,6 +52,9 @@ impl Selection {
             dates: links.contains(code_links::DATE_STYLES),
             route_results: links.contains(code_links::ROUTE_RESULTS),
             send_keys: links.contains(code_links::SEND_KEYS),
+            dials: links.contains(code_links::DIALS),
+            surface_colors: links.contains(code_links::SURFACE_COLORS),
+            restoration_state: links.contains(code_links::RESTORATION_STATE),
         }
     }
 }
@@ -68,6 +77,10 @@ pub fn selected(plan: &str) -> Selection {
     println!("cargo:rustc-check-cfg=cfg(exact_rereads)");
     if selection.rereads {
         println!("cargo:rustc-cfg=exact_rereads");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_shared_answers)");
+    if selection.shared_answers {
+        println!("cargo:rustc-cfg=exact_shared_answers");
     }
     println!("cargo:rustc-check-cfg=cfg(exact_shared_derives)");
     if selection.shared_derives {
@@ -93,6 +106,18 @@ pub fn selected(plan: &str) -> Selection {
     if selection.send_keys {
         println!("cargo:rustc-cfg=exact_send_keys");
     }
+    println!("cargo:rustc-check-cfg=cfg(exact_dials)");
+    if selection.dials {
+        println!("cargo:rustc-cfg=exact_dials");
+    }
+    println!("cargo:rustc-check-cfg=cfg(exact_surface_colors)");
+    println!("cargo:rustc-check-cfg=cfg(exact_restoration_state)");
+    if selection.restoration_state {
+        println!("cargo:rustc-cfg=exact_restoration_state");
+    }
+    if selection.surface_colors {
+        println!("cargo:rustc-cfg=exact_surface_colors");
+    }
     selection
 }
 
@@ -108,13 +133,17 @@ fn readers(plan: &str) -> Selection {
         functions: code.functions,
         live: code.live,
         rereads: code.rereads,
+        shared_answers: code.shared_answers,
         shared_derives: code.shared_derives,
         zones,
         timeouts: code.timeouts,
         scalars: code.scalars,
         dates: code.dates,
         route_results: code.route_results,
-        send_keys: false,
+        send_keys: code.send_keys,
+        dials: code.dials,
+        surface_colors: false,
+        restoration_state: false,
     };
     println!("cargo:rerun-if-env-changed=EXACT_ORIGIN_CODE");
     println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
@@ -126,29 +155,18 @@ fn readers(plan: &str) -> Selection {
         return whole(code, true);
     }
     let Some(path) = std::env::var_os("EXACT_CORE_LINKS") else {
-        // Hello emits its links in the final crate, after its plan dependencies build.
-        if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
-            println!("cargo:rerun-if-env-changed=EXACT_ANDROID_PLAN");
-            if std::env::var_os("EXACT_ANDROID_PLAN").is_some() {
-                return whole(
-                    Archive {
-                        paged: true,
-                        ..Default::default()
-                    },
-                    false,
-                );
-            }
-        }
         let defaults = std::env::var_os("CARGO_CFG_EXACT_NO_FIELD_DEFAULTS").is_none();
         let functions = std::env::var_os("CARGO_CFG_EXACT_NO_FUNCTIONS").is_none();
         let live = std::env::var_os("CARGO_CFG_EXACT_NO_LIVE_READS").is_none();
         let rereads = std::env::var_os("CARGO_CFG_EXACT_NO_REREADS").is_none();
+        let shared_answers = std::env::var_os("CARGO_CFG_EXACT_NO_SHARED_ANSWERS").is_none();
         let timeouts = std::env::var_os("CARGO_CFG_EXACT_NO_TIMEOUTS").is_none();
         let scalars = std::env::var_os("CARGO_CFG_EXACT_NO_COUNT_SCALARS").is_none();
         let dates = std::env::var_os("CARGO_CFG_EXACT_NO_DATE_STYLES").is_none();
         let general = std::env::var_os("CARGO_CFG_EXACT_TEXT_ROOT").is_none();
         let route_results =
             general && std::env::var_os("CARGO_CFG_EXACT_NO_ROUTE_RESULTS").is_none();
+        let send_keys = general && std::env::var_os("CARGO_CFG_EXACT_NO_SEND_KEYS").is_none();
         let code = Archive {
             paged: true,
             defaults,
@@ -159,13 +177,27 @@ fn readers(plan: &str) -> Selection {
             scalars,
             dates,
             full_dates: dates,
+            file_sizes: true,
             first_day: true,
             locale_choice: true,
             route_results,
+            shared_answers,
+            send_keys,
             shared_derives: true,
+            run_room: true,
+            text_language: true,
+            text_size_limit: true,
+            decoration_ink: true,
+            accent_roles: true,
+            theme_modes: true,
+            dials: general,
         };
         return Selection {
-            send_keys: general,
+            surface_colors: general,
+            restoration_state: general
+                && (std::env::var_os("CARGO_CFG_EXACT_CORE_PRODUCT").is_none()
+                    || std::env::var_os("CARGO_CFG_EXACT_CORE_DYNAMIC").is_some()
+                    || std::env::var_os("CARGO_CFG_EXACT_RESTORATION_STATE").is_some()),
             ..whole(code, general)
         };
     };
@@ -204,13 +236,25 @@ pub fn marked(flag: &str, marker: &str) -> bool {
     enabled
 }
 
+/// A plan with `position="fixed"` needs the standard library.
+#[allow(dead_code)]
+pub fn fixed_boxes() {
+    println!("cargo:rustc-check-cfg=cfg(exact_fixed_boxes)");
+    if std::env::var_os("CARGO_CFG_EXACT_CORE_NO_STD").is_none() {
+        marked("exact_fixed_boxes", code_links::FIXED_BOXES);
+    }
+}
+
 /// The cascade and the admission table must select the same properties.
 #[allow(dead_code)]
-pub fn style_readers() -> [bool; 4] {
+pub fn style_readers() -> [bool; 7] {
     [
         marked("exact_inline_sides", code_links::INLINE_SIDES),
         marked("exact_grid_rows", code_links::GRID_ROWS),
         marked("exact_item_order", code_links::ITEM_ORDER),
         marked("exact_text_fit", code_links::TEXT_FIT),
+        marked("exact_face_options", code_links::FACE_OPTIONS),
+        marked("exact_text_limit", code_links::TEXT_SIZE_LIMIT),
+        marked("exact_decoration_ink", code_links::DECORATION_INK),
     ]
 }

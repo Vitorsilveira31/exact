@@ -8,7 +8,7 @@ pub(crate) fn runs(
     style: &ComputedStyle,
 ) -> Vec<OwnedTextRun> {
     #[cfg(not(exact_inline_atoms))]
-    let mut runs = styled(exact_markdown::pieces(text), style);
+    let mut runs = styled(super::markdown_pieces(text, style.text_transform()), style);
     #[cfg(exact_inline_atoms)]
     let mut runs = styled(pieces, style);
     // Clearing the runs restores the source. A lone opening fence displays nothing.
@@ -56,6 +56,8 @@ fn styled(pieces: Vec<exact_markdown::Piece>, style: &ComputedStyle) -> Vec<Owne
                 overflow_wrap: typography.overflow_wrap,
                 decorations: decorations | if piece.strike { 2 } else { 0 },
                 color_rgba: 0,
+                language: typography.language,
+                ..Default::default()
             }
         })
         .collect()

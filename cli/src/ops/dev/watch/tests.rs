@@ -18,6 +18,15 @@ fn seeded_macos_dev_watch_tracks_only_reachable_package_inputs() {
     fs::write(&entry, "export { answer } from './value';").unwrap();
     let value = package.join("value.ts");
     fs::write(&value, "export const answer = 1;").unwrap();
+    for (host, watches) in [(None, false), (Some("macos"), true), (Some("ios"), true)] {
+        fs::write(&value, "export const answer = 1;").unwrap();
+        let mut inputs = InputWatch::new(&app);
+        inputs.opens(host);
+        fs::write(&value, "export const answer = 10;").unwrap();
+        let mut built = false;
+        inputs.rebuild(false, |_| built = true);
+        assert_eq!(built, watches, "{host:?}");
+    }
     let mut inputs = InputWatch::new(&app);
     inputs.watch_typescript();
     fs::write(package.join("unused.ts"), "unreachable").unwrap();
@@ -328,4 +337,105 @@ fn a_new_input_that_changed_during_the_build_needs_another() {
         watch.rebuild(false, |_| builds += 1);
         assert_eq!(builds, expected + 1, "{name}, then a new file");
     }
+}
+
+/// An app beside a data crate whose files the watch follows.
+#[cfg(unix)]
+fn beside_a_crate() -> (tempfile::TempDir, PathBuf, InputWatch) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let source = root.join("crate");
+    fs::create_dir_all(root.join("app")).unwrap();
+    fs::create_dir(&source).unwrap();
+    fs::write(source.join("lib.rs"), "mod tides;").unwrap();
+    fs::write(source.join("tides.rs"), "").unwrap();
+    std::os::unix::fs::symlink("missing.rs", source.join("a.rs")).unwrap();
+    let mut watch = InputWatch::new(&root.join("app"));
+    watch.watch_data(|app| Ok([app.with_file_name("crate")].into()));
+    (temp, source, watch)
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_of_a_crate_deleted_during_the_build_needs_another() {
+    let (_temp, source, mut watch) = beside_a_crate();
+    let recorded = source.with_file_name("depth.txt");
+    fs::write(&recorded, "10").unwrap();
+    let mut builds = 0;
+    watch.rebuild(true, |watch| {
+        builds += 1;
+        if builds == 1 {
+            fs::remove_file(source.join("tides.rs")).unwrap();
+        }
+        // As if every input was old when the build began.
+        watch.captured = SystemTime::now() + 2 * TIME_STEP;
+        watch.built([recorded.clone()].into());
+    });
+    assert_eq!(builds, 2);
+
+    // A build that no longer reads a file outside the crate retires it.
+    watch.rebuild(true, |watch| {
+        builds += 1;
+        fs::remove_file(&recorded).unwrap();
+        watch.built(BTreeSet::new());
+    });
+    assert_eq!(builds, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_broken_link_in_a_crate_hides_no_file() {
+    let (_temp, source, mut watch) = beside_a_crate();
+    watch.rebuild(false, |_| panic!("nothing changed"));
+    let mut builds = 0;
+    for file in ["lib.rs", "missing.rs"] {
+        fs::write(source.join(file), "// saved").unwrap();
+        watch.rebuild(false, |_| builds += 1);
+    }
+    fs::remove_file(source.join("missing.rs")).unwrap();
+    watch.rebuild(false, |_| builds += 1);
+    fs::remove_file(source.join("a.rs")).unwrap();
+    watch.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 4);
+}
+
+#[test]
+fn a_log_in_the_apps_folder_starts_no_build() {
+    let app = tempfile::tempdir().unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    fs::write(app.path().join("server.log"), "GET /").unwrap();
+    inputs.rebuild(false, |_| panic!("a log started a build"));
+    fs::write(app.path().join("words.json"), "[]").unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
+}
+
+#[test]
+fn contents_are_compared_only_until_the_clock_has_moved_on() {
+    let app = tempfile::tempdir().unwrap();
+    let words = app.path().join("words.json");
+    fs::write(&words, "[]").unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    inputs.rebuild(false, |_| panic!("nothing changed"));
+    assert_eq!(inputs.fresh.files.len(), 1);
+    inputs.fresh.since -= 2 * TIME_STEP;
+    inputs.rebuild(false, |_| panic!("nothing changed"));
+    assert!(inputs.fresh.files.is_empty());
+}
+
+#[test]
+fn a_large_file_is_known_by_its_stamp_alone() {
+    let app = tempfile::tempdir().unwrap();
+    let words = app.path().canonicalize().unwrap().join("words.json");
+    fs::write(&words, "[]").unwrap();
+    let film = fs::File::create(app.path().join("film.mp4")).unwrap();
+    film.set_len(FRESH_SIZE + 1).unwrap();
+    let mut inputs = InputWatch::new(app.path());
+    let compared: Vec<_> = inputs.fresh.files.iter().map(|(path, _)| path).collect();
+    assert_eq!(compared, [&words]);
+    film.set_len(FRESH_SIZE + 2).unwrap();
+    let mut builds = 0;
+    inputs.rebuild(false, |_| builds += 1);
+    assert_eq!(builds, 1);
 }

@@ -351,7 +351,7 @@ fn recovered_paint_refusals_match_the_uikit_emitter() {
         false,
         exact_core_plan::AdmissionHost::UIKit,
         Some(true),
-        false,
+        exact_core_link::Reach::Plan,
         &mut emitted,
     )
     .unwrap_err();

@@ -26,7 +26,7 @@ Failing input:
 
 Its record:
   error[cli.missing-verb] usage: No verb was given
-    no verb was given
+    [cli.missing-verb] no verb was given
     at        command:1:6 (bytes 5..5)
     expected  `exact <verb> [host] [target]`
     actual    `exact`
@@ -52,7 +52,7 @@ Failing input:
 
 Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
-    `verison` is not a verb
+    [cli.unknown-verb] `verison` is not a verb
     at        command:1:7 (bytes 6..13)
     expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, build, keys, sign, push, symbolicate, migrate, feedback, module
     actual    `verison`
@@ -81,7 +81,7 @@ Failing input:
 
 Its record:
   error[cli.host-unsupported] usage: The verb does not run on that host
-    `version` takes no host, and `ios` is one
+    [cli.host-unsupported] `version` takes no host, and `ios` is one
     at        command:1:15 (bytes 14..17)
     expected  no host
     actual    `ios`
@@ -108,7 +108,7 @@ Failing input:
 
 Its record:
   error[cli.unexpected-argument] usage: The command has more arguments than the verb takes
-    `version` takes no target, but was given `now`
+    [cli.unexpected-argument] `version` takes no target, but was given `now`
     at        command:1:15 (bytes 14..17)
     expected  exact version
     actual    `now`
@@ -134,7 +134,7 @@ Failing input:
 
 Its record:
   error[cli.missing-argument] usage: The verb needs a host or target that was not given
-    `fix` needs <records>
+    [cli.missing-argument] `fix` needs <records>
     at        command:1:10 (bytes 9..9)
     expected  exact fix <records> [--dry-run]
     actual    `exact fix`
@@ -160,7 +160,7 @@ Failing input:
 
 Its record:
   error[cli.unknown-flag] usage: The flag is not one the verb takes
-    `--jsn` is not a flag of `ops`
+    [cli.unknown-flag] `--jsn` is not a flag of `ops`
     at        command:1:11 (bytes 10..15)
     expected  one of: --json, --strict, --help
     actual    `--jsn`
@@ -190,7 +190,7 @@ Failing input:
 
 Its record:
   error[cli.internal] internal: exact failed inside itself
-    exact panicked: index out of bounds: the len is 0 but the index is 0
+    [cli.internal] exact panicked: index out of bounds: the len is 0 but the index is 0
     actual    a panic at cli/src/parse.rs:10:5
     lost      The command did not finish.
     fix       Report this defect with the command and this output: exact version --json [a step to complete]
@@ -218,7 +218,7 @@ Failing input:
 
 Its record:
   error[cli.argument-encoding] usage: An argument is not UTF-8
-    argument 2 is not UTF-8
+    [cli.argument-encoding] argument 2 is not UTF-8
     at        command:1:15 (bytes 14..23)
     expected  UTF-8 text
     actual    `cli.�id`, each byte that is not UTF-8 shown as U+FFFD
@@ -247,7 +247,7 @@ Failing input:
 
 Its record:
   error[cli.output-failed] environment: The result could not be printed
-    exact could not print its result on stdout
+    [cli.output-failed] exact could not print its result on stdout
     expected  stdout to accept the result
     actual    No space left on device (os error 28)
     lost      The result was not printed whole; the command itself ran.
@@ -274,7 +274,7 @@ Failing input:
 
 Its record:
   error[cli.argument-malformed] usage: A named argument's value is not of its type
-    `--within` takes an integer from 0 to 86400000, not `soon`
+    [cli.argument-malformed] `--within` takes an integer from 0 to 86400000, not `soon`
     at        command:1:31 (bytes 30..43)
     expected  an integer from 0 to 86400000
     actual    `--within soon`
@@ -302,7 +302,7 @@ Failing input:
 
 Its record:
   error[explain.unknown-id] usage: No diagnostic has that id
-    no diagnostic has the id `cli.unknown-verbb`
+    [explain.unknown-id] no diagnostic has the id `cli.unknown-verbb`
     at        command:1:15 (bytes 14..31)
     expected  a diagnostic id
     actual    `cli.unknown-verbb`
@@ -341,7 +341,7 @@ Failing input:
 
 Its record:
   error[governs.ungoverned] finding: No LLP governs the path
-    no LLP governs `tools`
+    [governs.ungoverned] no LLP governs `tools`
     expected  a document whose `**Governs:**` line covers `tools`
     actual    no `**Governs:**` line covers it or anything in it
     lost      A change here meets no stated property and no check.
@@ -378,7 +378,7 @@ Failing input:
 
 Its record:
   error[governs.unknown-llp] finding: A citation names an LLP with no document
-    LLP 1001 is cited once, but the record has no document 1001
+    [governs.unknown-llp] LLP 1001 is cited once, but the record has no document 1001
     at        src/layout.rs:1:47 (bytes 46..50)
     expected  a document `llp/1001-<slug>.<type>.md`, in full or as a stub
     actual    no document with that number
@@ -420,7 +420,7 @@ Failing input:
 
 Its record:
   error[governs.malformed] finding: A file governs reads does not hold to its form
-    `src` is not one backticked item
+    [governs.malformed] `src` is not one backticked item
     at        llp/1005-the-plan.spec.md:5:1 (bytes 55..71)
     lost      What this header declares is not read.
     fix       Write the header in the form llp/AGENTS.md states: exact explain governs.malformed [a step to complete]
@@ -448,7 +448,7 @@ Failing input:
 
 Its record:
   error[governs.no-record] environment: No design record answers here
-    `llp/` holds no design documents
+    [governs.no-record] `llp/` holds no design documents
     expected  a directory at or above the current one whose `llp/` holds the design record
     actual    no file `llp/NNNN-slug.type.md`
     lost      Nothing ran.
@@ -480,7 +480,7 @@ Failing input:
 
 Its record:
   error[feedback.audit-incomplete] finding: Feedback session has unexplained blocking receipts
-    1 blocking feedback receipt(s) still unexplained
+    [feedback.audit-incomplete] 1 blocking feedback receipt(s) still unexplained
     fix       Record a workaround note or acknowledge each receipt: exact feedback audit [a step to complete]
     doc       diag/REFERENCE.md#feedback.audit-incomplete
 
@@ -521,7 +521,7 @@ Failing input:
 
 Its record:
   error[analyze-read-after-assign] finding: An action reads a state after it assigns that state
-    `count` is read here after action `go` assigns it at line 5. Every read sees the value from before the action. For the new value, write `let next = …` and `count = next` in `go`, and read `next` here. For the old value, write `let was = count` at the start of `go` and read `was` here.
+    [analyze-read-after-assign] `count` is read here after action `go` assigns it at line 5. Every read sees the value from before the action. For the new value, write `let next = …` and `count = next` in `go`, and read `next` here. For the old value, write `let was = count` at the start of `go` and read `was` here.
     at        app.contract:6:18 (bytes 102..107)
     expected  An explicit binding for the intended old or new value.
     actual    The action reads count after assigning it.
@@ -566,7 +566,7 @@ Failing input:
 
 Its record:
   error[lower-control-unnamed] finding: A control has no accessible name
-    this text field has no name: nothing labels it, so VoiceOver reads just "text field" and a person on a screen reader cannot tell what it sets. Give it `aria-label="…"` saying what it sets (`aria-label="Email"`), or `aria-labelledby` with the `id` of the `text` that labels it
+    [lower-control-unnamed] this text field has no name: nothing labels it, so VoiceOver reads just "text field" and a person on a screen reader cannot tell what it sets. Give it `aria-label="…"` saying what it sets (`aria-label="Email"`), or `aria-labelledby` with the `id` of the `text` that labels it
     at        app.contract:6:7 (bytes 79..84)
     fix       Explain `lower-control-unnamed`: exact explain lower-control-unnamed [a step to complete]
     doc       diag/REFERENCE.md#lower-control-unnamed
@@ -599,7 +599,7 @@ Failing input:
 
 Its record:
   error[lower-control-image-unnamed] finding: A control shows only an image with no name
-    this button shows only an image with no name: the web reads it as just "button", and VoiceOver by the symbol's own name, not what it does. Name it: `aria-label="Add"` on it, beside its `image`
+    [lower-control-image-unnamed] this button shows only an image with no name: the web reads it as just "button", and VoiceOver by the symbol's own name, not what it does. Name it: `aria-label="Add"` on it, beside its `image`
     at        app.contract:8:7 (bytes 110..116)
     expected  A non-empty `aria-label` on the control, or `alt` on its image.
     actual    The control shows an image with no `alt` and has no other name.
@@ -640,7 +640,7 @@ Failing input:
 
 Its record:
   error[lower-press-not-control] finding: `press` on an element that is no control
-    `press` on a `column`, which is no control: a screen reader is not told it can be pressed. Make it a `button` holding this content, with text inside it or an `aria-label` for its name
+    [lower-press-not-control] `press` on a `column`, which is no control: a screen reader is not told it can be pressed. Make it a `button` holding this content, with text inside it or an `aria-label` for its name
     at        app.contract:6:5 (bytes 78..84)
     expected  `press` on a control: a `button`, or an element with a widget role such as `role="button"`.
     actual    The element writes `press` and is no control.
@@ -678,7 +678,7 @@ Failing input:
 
 Its record:
   warning[lower-field-invisible] finding: A text field shows nothing on iOS
-    on iOS, nothing shows where the `input` "Name" is until it has focus or text: UIKit draws no border, background or label for a plain text field. Add `placeholder="Name"`, or draw its box with a background, border or shadow
+    [lower-field-invisible] on iOS, nothing shows where the `input` "Name" is until it has focus or text: UIKit draws no border, background or label for a plain text field. Add `placeholder="Name"`, or draw its box with a background, border or shadow
     at        app.contract:8:7 (bytes 177..182)
     fix       Explain `lower-field-invisible`: exact explain lower-field-invisible [a step to complete]
     doc       diag/REFERENCE.md#lower-field-invisible
@@ -699,11 +699,12 @@ usually only gets slow. A development page on the web stops at the same limit.
 A check gives one warning for each input whose size has no established bound,
 with the places it reaches and, where the plan shows it, about how many rows
 it takes. Where every list has a maximum, one warning gives the worst place
-and how many times over the limit it is, then the other places. It names a
-derive that is charged again for each item of a list: pass its value as an
-argument of a `fn`, so that it is charged once. Other warnings name the
-analysis limit that prevented a bound. Apply the named caps together when an
-evaluation combines several kinds of work. The plan is still emitted.
+and its list steps, then the other places. It names a derive that is charged
+again for each item of a list, or again at each reading in one expression:
+pass its value as an argument of a `fn`, so that it is charged once. Other
+warnings name the analysis limit that prevented a bound. Apply the named caps
+together when an evaluation combines several kinds of work. The plan is still
+emitted.
 
 Failing input:
   --- app.contract
@@ -727,7 +728,7 @@ Failing input:
 
 Its record:
   warning[lower-termination-bound] finding: An evaluation may exceed the list-step limit
-    On iOS, macOS, Android, Linux and Windows an action can stop and undo its changes at about 180 rows of `size`; a published web page only gets slow. The reply to `size`: nothing limits the resulting rows or list steps at app.contract:11:3 action `compute`. Cap a range count with `range(min(count, 1))`. Cap each list before iterating, for example `items.slice(0, 100)`.
+    [lower-termination-bound] On iOS, macOS, Android, Linux and Windows an action can stop and undo its changes at about 180 rows of `size`; a published web page only gets slow. The reply to `size`: nothing limits the resulting rows or list steps at app.contract:11:3 action `compute`. Cap a range count with `range(min(count, 1))`. Cap each list before iterating, for example `items.slice(0, 100)`.
     at        app.contract:11:3 (bytes 194..200)
     expected  At most 65,536 list steps in one evaluation.
     actual    The number of steps depends on the length of the reply to size.
@@ -758,7 +759,7 @@ Failing input:
 
 Its record:
   error[forma.inherit-computed] finding: An inherited dial supplies no value to compute with
-    `accent` inherits the platform's value, which cannot be computed from: author the dial, or use it directly
+    [forma.inherit-computed] `accent` inherits the platform's value, which cannot be computed from: author the dial, or use it directly
     at        app.forma:7:11 (bytes 66..99)
     expected  An authored literal dial value or a direct token read.
     actual    An expression computes from an inherited dial.
@@ -793,8 +794,8 @@ Failing input:
     view:
       button("Go", onClick=tap)
   $ exact check app.contract
-exact build ios --release --plan
-exact release ios
+  $ exact build ios --release --plan
+  $ exact release ios
 
 Its record:
   error[check.finding] finding: Contract compiler check reported an error
@@ -815,8 +816,8 @@ Repaired, by its machine-applicable fix:
     view:
       button("Go", press=tap)
   $ exact check app.contract
-exact build ios --release --plan
-exact release ios
+  $ exact build ios --release --plan
+  $ exact release ios
 ```
 
 <a id="check.warning"></a>
@@ -836,7 +837,7 @@ Failing input:
     view:
       text("Title", aria-level=2)
   $ exact check --strict app.contract
-exact build ios --release --plan --strict
+  $ exact build ios --release --plan --strict
 
 Its record:
   warning[check.warning] finding: Contract compiler check reported a warning
@@ -869,7 +870,7 @@ Failing input:
 
 Its record:
   error[fmt.unformatted] finding: Contract source file is not formatted
-    `app.contract` is not formatted; run `exact fmt app.contract`
+    [fmt.unformatted] `app.contract` is not formatted; run `exact fmt app.contract`
     at        app.contract:1:1 (bytes 0..44)
     fix       Format `app.contract` [machine-applicable]
                 edit app.contract at sha256:338fa59a5ca76a7c670a6661951ee8fbfd0f037905050bcef72c8405bbdbb3ef
@@ -945,7 +946,7 @@ Failing input:
 
 Its record:
   error[fix.io-failed] finding: A file is not replaceable whole, or replacing it failed
-    cannot replace `notes.txt`
+    [fix.io-failed] cannot replace `notes.txt`
     expected  a regular file with one link, in a directory the process may write
     actual    there is no file at this path
     lost      `notes.txt` was not changed.
@@ -974,7 +975,7 @@ Failing input:
 
 Its record:
   error[fix.records-malformed] usage: The records file cannot be read as records
-    `records.json` is not JSON: EOF while parsing an object
+    [fix.records-malformed] `records.json` is not JSON: EOF while parsing an object
     at        records.json:3:1 (bytes 48..48)
     expected  a result envelope from `exact <verb> --json`, or a JSON array of diagnostic records
     lost      No file was changed.
@@ -1037,7 +1038,7 @@ Failing input:
 
 Its record:
   error[fix.stale-revision] finding: A file changed after its fix was computed
-    `notes.txt` changed after its fix was computed
+    [fix.stale-revision] `notes.txt` changed after its fix was computed
     expected  sha256:a1ae346f2f93cb0ef7e2634d7b6e15c7733b8d5afd7c82223159e18be8b709bf
     actual    sha256:68ecc8d2e9e01116d614b906ab97e88ef3c817e6ca4c936a1b233a1b95994251
     lost      `notes.txt` was not changed.
@@ -1098,7 +1099,7 @@ Failing input:
 
 Its record:
   error[fix.edit-invalid] finding: An edit does not fit its file
-    the edits to `notes.txt` do not fit it
+    [fix.edit-invalid] the edits to `notes.txt` do not fit it
     expected  replacements inside the file, on character boundaries, that do not overlap
     actual    9..40 is outside 0..14 or splits a character
     lost      `notes.txt` was not changed.
@@ -1158,7 +1159,7 @@ Failing input:
 
 Its record:
   error[fix.not-machine-applicable] finding: An edit needs a reader
-    1 edit to `notes.txt` needs a reader
+    [fix.not-machine-applicable] 1 edit to `notes.txt` needs a reader
     expected  a machine-applicable edit
     actual    possibly wrong: read it first
     lost      It was not applied.
@@ -1214,7 +1215,7 @@ Failing input:
 
 Its record:
   error[fix.unrepaired] finding: An error record has no edit to apply
-    `example.no-help` has no edit to apply, and remains
+    [fix.unrepaired] `example.no-help` has no edit to apply, and remains
     expected  a machine-applicable edit
     actual    the help was not read
     lost      The problem it reports remains.
@@ -1224,7 +1225,7 @@ Its record:
 
 Repaired, by its machine-applicable fix:
   $ exact help
-exact version
+  $ exact version
   --- records.json
   [
     {
@@ -1291,7 +1292,7 @@ Failing input:
 
 Its record:
   error[verify.false] finding: A fact the app does not hold
-    controls does not hold: node 2 (button) at / has the name ""
+    [verify.false] controls does not hold: node 2 (button) at / has the name ""
     actual    open /; press clear -> checkpoint 2.4af5ed32ee4634b9
     lost      The app is not verified, hostless.
     fix       Read the rule for verify.false: exact explain verify.false [a step to complete]
@@ -1310,7 +1311,8 @@ Verification coverage is incomplete. finding, error; emitted by verify.
 in-scope facts or authored properties remain `unknown`.
 Each open claim names the obligation that would decide it — such as raising
 walk depth/state bounds or narrowing unbounded state iterations. Satisfy the
-named obligations and rerun `exact verify`.
+named obligations and rerun `exact verify`. A claim that is `not proven` is
+a limit of the analysis that no edit removes, and is not counted here.
 
 Failing input:
   --- app.contract
@@ -1331,8 +1333,8 @@ Failing input:
 
 Its record:
   error[verify.incomplete] finding: Verification coverage is incomplete
-    verification coverage is incomplete (1 unknown)
-    actual    termination: main entry `app`: On iOS, macOS, Android, Linux and Windows the page can stop updating once a list is long enough; a published web page only gets slow. Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 100)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
+    [verify.incomplete] verification coverage is incomplete (1 unknown)
+    actual    termination: main entry `app`: On iOS, macOS, Android, Linux and Windows the page can stop updating at about 65,000 rows of `items`; a published web page only gets slow. Carried state `items`: nothing limits the resulting rows or list steps at app.contract:10:3 timer `poll`. Cap each list before iterating, for example `items.slice(0, 100)`. Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.
     lost      The app is not verified until all open obligations are decided.
     fix       Read the rule for verify.incomplete: exact explain verify.incomplete [a step to complete]
     doc       diag/REFERENCE.md#verify.incomplete
@@ -1357,7 +1359,7 @@ Failing input:
 
 Its record:
   error[session.no-app] usage: No app the session can run
-    no app.contract in the current directory
+    [session.no-app] no app.contract in the current directory
     expected  an app directory
     lost      Nothing ran.
     fix       Read the rule for session.no-app: exact explain session.no-app [a step to complete]
@@ -1403,7 +1405,7 @@ Failing input:
 
 Its record:
   error[session.not-running] usage: No session runs for this app
-    no session runs for this app
+    [session.not-running] no session runs for this app
     lost      Nothing ran.
     fix       Open the app's first URL: exact open / [possibly wrong: read it first]
     doc       diag/REFERENCE.md#session.not-running
@@ -1444,11 +1446,11 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact press nowhere
+  $ exact press nowhere
 
 Its record:
   error[session.no-target] finding: No node carries the test id
-    no node has test id `nowhere`
+    [session.no-target] no node has test id `nowhere`
     lost      Nothing ran.
     fix       Read the rule for session.no-target: exact explain session.no-target [a step to complete]
     doc       diag/REFERENCE.md#session.no-target
@@ -1472,11 +1474,11 @@ Failing input:
       column padding=12 testId="pad":
         text "Pane"
   $ exact open /
-exact set-style --property padding --value 16
+  $ exact set-style --property padding --value 16
 
 Its record:
   error[session.no-selection] finding: No selected node is mounted
-    No node is selected. Run exact select <host> <test id | node n | --point x,y> and retry.
+    [session.no-selection] No node is selected. Run exact select <host> <test id | node n | --point x,y> and retry.
     lost      Nothing ran.
     fix       Select a mounted node: exact select '<host>' '<test id | node n | --point x,y>' [a step to complete]
     doc       diag/REFERENCE.md#session.no-selection
@@ -1501,11 +1503,11 @@ Failing input:
       column padding=12 testId="pad":
         text "Pane"
   $ exact open /
-exact set-style pad --property padding --value 16 --expect 11
+  $ exact set-style pad --property padding --value 16 --expect 11
 
 Its record:
   error[session.expectation] finding: The edit differs from the expectation
-    The present spelling is "12" at app.contract:42..44. Check the source and retry with its present spelling.
+    [session.expectation] The present spelling is "12" at app.contract:42..44. Check the source and retry with its present spelling.
     at        app.contract:3:20 (bytes 42..44)
     lost      Nothing ran.
     fix       Read the rule for session.expectation: exact explain session.expectation [a step to complete]
@@ -1530,11 +1532,11 @@ Failing input:
       column padding=12 testId="pad":
         text "Pane"
   $ exact open /
-exact undo web
+  $ exact undo web
 
 Its record:
   error[session.nothing-to-undo] finding: The host has no accepted source edit to undo
-    This session has no accepted source edit to undo on `web`.
+    [session.nothing-to-undo] This session has no accepted source edit to undo on `web`.
     lost      Nothing ran.
     doc       diag/REFERENCE.md#session.nothing-to-undo
 
@@ -1562,9 +1564,9 @@ Failing input:
     "app": { "id": "dev.exact.spacing", "name": "Spacing" }
   }
   $ exact open web /
-exact set-style web pad --property padding --value 16
-cp moved.contract app.contract
-exact undo web
+  $ exact set-style web pad --property padding --value 16
+  $ cp moved.contract app.contract
+  $ exact undo web
   --- moved.contract
   component App:
     view:
@@ -1573,7 +1575,7 @@ exact undo web
 
 Its record:
   error[session.source-moved] finding: The source file changed since the edit
-    app.contract changed after host-1; re-read or revert it before undoing.
+    [session.source-moved] app.contract changed after host-1; re-read or revert it before undoing.
     lost      Nothing ran.
     fix       Re-read the source or revert the intervening change: exact explain session.source-moved [a step to complete]
     doc       diag/REFERENCE.md#session.source-moved
@@ -1625,7 +1627,7 @@ Failing input:
 
 Its record:
   error[session.refused] finding: The app's engine refused the operation
-    the engine refused the URL: UnknownRoute: /nowhere
+    [session.refused] the engine refused the URL: UnknownRoute: /nowhere
     actual    open a URL the app declares
     lost      Nothing ran.
     fix       Read the rule for session.refused: exact explain session.refused [a step to complete]
@@ -1661,13 +1663,13 @@ Failing input:
     view:
       text item.title testId="item"
   $ exact open /
-# After answer selects the capability, the fixture restores the checkpoint
-# before open, then opens / again to reissue ticket 1 before delivery.
-exact answer 1 --failed delayed
+  $ # After answer selects the capability, the fixture restores the checkpoint
+  $ # before open, then opens / again to reissue ticket 1 before delivery.
+  $ exact answer 1 --failed delayed
 
 Its record:
   error[session.stale-generation] finding: The restore abandoned this request's release
-    answering 1: the session abandoned this release by restoring a checkpoint
+    [session.stale-generation] answering 1: the session abandoned this release by restoring a checkpoint
     lost      Nothing ran.
     fix       Discard the old reply. Find a current request and answer it with its own reply.: exact requests [machine-applicable]
     doc       diag/REFERENCE.md#session.stale-generation
@@ -1726,7 +1728,7 @@ Failing input:
 
 Its record:
   error[session.conflicting-arguments] usage: The arguments do not make one request
-    give `--body` (with `--status` if not 200) or `--failed`
+    [session.conflicting-arguments] give `--body` (with `--status` if not 200) or `--failed`
     lost      Nothing ran.
     fix       Read the rule for session.conflicting-arguments: exact explain session.conflicting-arguments [a step to complete]
     doc       diag/REFERENCE.md#session.conflicting-arguments
@@ -1771,11 +1773,11 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact wait list --shows Apples --within 10
+  $ exact wait list --shows Apples --within 10
 
 Its record:
   error[session.wait-missed] finding: The wait's condition did not hold within its bound
-    not within the bound; last seen: ["hi"]
+    [session.wait-missed] not within the bound; last seen: ["hi"]
     lost      Nothing ran.
     fix       Read the rule for session.wait-missed: exact explain session.wait-missed [a step to complete]
     doc       diag/REFERENCE.md#session.wait-missed
@@ -1817,11 +1819,11 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact reopen 7.0000000000000000
+  $ exact reopen 7.0000000000000000
 
 Its record:
   error[session.unknown-checkpoint] usage: The checkpoint is not on this session's journal
-    no checkpoint 7.0000000000000000 on this session's journal
+    [session.unknown-checkpoint] no checkpoint 7.0000000000000000 on this session's journal
     lost      Nothing ran.
     fix       Read the rule for session.unknown-checkpoint: exact explain session.unknown-checkpoint [a step to complete]
     doc       diag/REFERENCE.md#session.unknown-checkpoint
@@ -1886,12 +1888,12 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-cp app-later.contract app.contract
-exact reopen 1.28d22cfba3fbec81
+  $ cp app-later.contract app.contract
+  $ exact reopen 1.28d22cfba3fbec81
 
 Its record:
   error[session.not-reproduced] finding: Replaying the checkpoint gave other turn records
-    turn 0 replays as Some(Turn { index: 0, cause: Open("/"), reads: [], writes: [Write { slot: "nav", value: "[\"home\",[[\"home\",[[0,\"home\",\"/\",\"home\",[],\"\"]]]],1]", source: None }, Write { slot: "greeting", value: "\"hello\"", source: None }], verdict: Accepted, released: [1], cancelled: [], url: "/", arrival: None }), not Some(Turn { index: 0, cause: Open("/"), reads: [], writes: [Write { slot: "nav", value: "[\"home\",[[\"home\",[[0,\"home\",\"/\",\"home\",[],\"\"]]]],1]", source: None }, Write { slot: "greeting", value: "\"hi\"", source: None }], verdict: Accepted, released: [1], cancelled: [], url: "/", arrival: None }); the app or the engine changed since
+    [session.not-reproduced] turn 0 replays as Some(Turn { index: 0, cause: Open("/"), reads: [], writes: [Write { slot: "nav", value: "[\"home\",[[\"home\",[[0,\"home\",\"/\",\"home\",[],\"\"]]]],1]", source: None }, Write { slot: "greeting", value: "\"hello\"", source: None }], verdict: Accepted, released: [1], cancelled: [], url: "/", arrival: None }), not Some(Turn { index: 0, cause: Open("/"), reads: [], writes: [Write { slot: "nav", value: "[\"home\",[[\"home\",[[0,\"home\",\"/\",\"home\",[],\"\"]]]],1]", source: None }, Write { slot: "greeting", value: "\"hi\"", source: None }], verdict: Accepted, released: [1], cancelled: [], url: "/", arrival: None }); the app or the engine changed since
     lost      Nothing ran.
     fix       Read the rule for session.not-reproduced: exact explain session.not-reproduced [a step to complete]
     doc       diag/REFERENCE.md#session.not-reproduced
@@ -1935,11 +1937,11 @@ Failing input:
         for i in list key=i.id:
           text i.name testId=`item-${i.id}`
   $ exact open /
-exact why nothing-declares-this
+  $ exact why nothing-declares-this
 
 Its record:
   error[session.why-unanswered] finding: The record does not answer for the subject
-    `nothing-declares-this` is no request, state path or test id of this session; `why` answers a request ticket (`<n>`, or `<session>/<n>`), a state path, or a node by test id or `node <n>`
+    [session.why-unanswered] `nothing-declares-this` is no request, state path or test id of this session; `why` answers a request ticket (`<n>`, or `<session>/<n>`), a state path, or a node by test id or `node <n>`
     lost      Nothing ran.
     fix       Read the rule for session.why-unanswered: exact explain session.why-unanswered [a step to complete]
     doc       diag/REFERENCE.md#session.why-unanswered
@@ -1964,7 +1966,7 @@ Failing input:
 
 Its record:
   error[studio.unknown] finding: Board unknown refusal
-    no scenario `absent`
+    [studio.unknown] no scenario `absent`
     lost      Nothing ran.
     fix       Declare it, or read the board for the names it holds: exact help 'studio select' [a step to complete]
     doc       diag/REFERENCE.md#studio.unknown
@@ -1987,7 +1989,7 @@ Failing input:
 
 Its record:
   error[studio.declared] finding: Board declared refusal
-    `list` is declared twice
+    [studio.declared] `list` is declared twice
     lost      Nothing ran.
     fix       Give each a unique name: exact help 'studio declare' [a step to complete]
     doc       diag/REFERENCE.md#studio.declared
@@ -2010,7 +2012,7 @@ Failing input:
 
 Its record:
   error[studio.no-host] finding: Board no-host refusal
-    `unavailable` runs on `absent`, which no launcher carries
+    [studio.no-host] `unavailable` runs on `absent`, which no launcher carries
     lost      Nothing ran.
     fix       Name a host the board's launcher carries: exact help 'studio declare' [a step to complete]
     doc       diag/REFERENCE.md#studio.no-host
@@ -2033,7 +2035,7 @@ Failing input:
 
 Its record:
   error[studio.live-bound] finding: Board live-bound refusal
-    2 copies are live, the bound
+    [studio.live-bound] 2 copies are live, the bound
     lost      Nothing ran.
     fix       Deselect one of `list`, `detail`, then select `third`: exact help 'studio select' [a step to complete]
     doc       diag/REFERENCE.md#studio.live-bound
@@ -2056,7 +2058,7 @@ Failing input:
 
 Its record:
   error[studio.not-reproduced] finding: Board not-reproduced refusal
-    `broken` did not reproduce: Press("absent"): no node has test id `absent`
+    [studio.not-reproduced] `broken` did not reproduce: Press("absent"): no node has test id `absent`
     lost      Nothing ran.
     fix       Open its URL and replay its prefix by hand to see where it differs: exact help 'studio select' [a step to complete]
     doc       diag/REFERENCE.md#studio.not-reproduced
@@ -2079,7 +2081,7 @@ Failing input:
 
 Its record:
   error[studio.edit] finding: Board edit refusal
-    Design([Diagnostic { id: "forma-edit", message: "no token or dial `absent`; use its declared name", line: 1, col: 1 }])
+    [studio.edit] Design([Diagnostic { id: "forma-edit", message: "no token or dial `absent`; use its declared name", line: 1, col: 1 }])
     lost      Nothing ran.
     fix       Name a token the design declares, with a value of its kind: exact help 'studio edit' [a step to complete]
     doc       diag/REFERENCE.md#studio.edit
@@ -2103,7 +2105,7 @@ Failing input:
 
 Its record:
   error[dev.no-app] usage: No app.contract in the current directory
-    no `app.contract` in the current directory
+    [dev.no-app] no `app.contract` in the current directory
     expected  a directory containing `app.contract`
     lost      The development launcher did not start.
     fix       See `exact dev` usage: exact help dev [a step to complete]
@@ -2130,7 +2132,7 @@ Failing input:
 
 Its record:
   error[dev.refused] environment: `exact dev` could not build or launch the app
-    `--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)
+    [dev.refused] `--pick` requires an interactive terminal (cannot be used with `--once`, `--json`, `--no-interactive`, or non-TTY stdio)
     expected  --sim <udid|name>
     lost      The development launcher did not complete.
     fix       See `exact dev` options: exact help dev [a step to complete]
@@ -2161,7 +2163,7 @@ Failing input:
 
 Its record:
   error[build.release-requires-catalogue-link] finding: Release iOS builds require per-app catalogue linking
-    Building an iOS release from source for this profile requires a per-app catalogue link on macOS with Xcode.
+    [build.release-requires-catalogue-link] Building an iOS release from source for this profile requires a per-app catalogue link on macOS with Xcode.
     lost      No package or symbol archive was produced.
     fix       Inspect the build plan: exact build ios --plan --json --release --profile direct [a step to complete]
     doc       diag/REFERENCE.md#build.release-requires-catalogue-link
@@ -2185,7 +2187,7 @@ Failing input:
 
 Its record:
   error[build.host-unavailable] environment: The developer host is missing a build prerequisite
-    Install Android SDK Platform 36 or later and set ANDROID_HOME to the SDK directory
+    [build.host-unavailable] Install Android SDK Platform 36 or later and set ANDROID_HOME to the SDK directory
     actual    setup.missing-android-sdk
     fix       Check build prerequisites on this host: exact setup --check --json [possibly wrong: read it first]
     doc       diag/REFERENCE.md#build.host-unavailable
@@ -2211,7 +2213,7 @@ Failing input:
 
 Its record:
   error[build.signing-unavailable] environment: Code signing is unavailable on this host
-    Apple codesign is unavailable on `x86_64-unknown-linux-gnu`; pass `--unsigned` to emit an unsigned .app bundle and entitlements.plist
+    [build.signing-unavailable] Apple codesign is unavailable on `x86_64-unknown-linux-gnu`; pass `--unsigned` to emit an unsigned .app bundle and entitlements.plist
     lost      No iOS app bundle was produced.
     fix       Stamp an unsigned development .app bundle: exact build ios --unsigned [possibly wrong: read it first]
     doc       diag/REFERENCE.md#build.signing-unavailable
@@ -2240,10 +2242,64 @@ Failing input:
 
 Its record:
   error[build.stamp-refused] finding: The app cannot be stamped onto the prebuilt iOS development host
-    app is not stampable onto prebuilt iOS development host: world_unlinked: build a standalone app on macOS to link the Rust game crates in `worlds`
+    [build.stamp-refused] The prebuilt iOS host cannot run this app: build a standalone app on macOS to link the Rust crates in `worlds`
     lost      No iOS development bundle was stamped.
-    fix       Inspect structured blockers with --plan --json: exact build ios --plan --json [a step to complete]
+    fix       If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout: python3 -B toolchain/mobile_worker.py ios-payload /app --version 1.0.0 --build-number 1 --out /app-ipa [a step to complete]
     doc       diag/REFERENCE.md#build.stamp-refused
+
+It has no machine-applicable fix: its fixes are steps to complete.
+```
+
+<a id="build.module-error"></a>
+### `build.module-error`
+
+An app module failed to compile. finding, error; emitted by cli.
+
+```text
+The platform compiler found an error in the app's Swift, Kotlin or Rust
+source or a local Rust dependency. Correct the code at the reported line
+and run the command again. For a missing method, check the receiver's type
+and the method name and arguments.
+
+Failing input:
+  --- app.contract
+  use normalize from "local/reader"
+  component Reader:
+    mutation code as shape string
+    action scan:
+      send code = normalize(value="text")
+    view:
+      button "Read" press=scan
+  --- app.json
+  {
+    "app": { "name": "Reader", "id": "dev.exact.reader" },
+    "packages": ["local/reader"]
+  }
+  $ exact build ios --sdk simulator
+  $ exact dev ios --once
+  --- compiler-output
+  modules/reader/ios/Reader.swift:7:16: error: value of type 'String' has no member 'missingMethod'
+  --- modules/reader/ios/Reader.swift
+  import ExactAppModules
+  
+  import struct ExactModules.CallContext
+  
+  final class ReaderModule: ExactModule {
+    func normalize(context: CallContext, args: LocalReader_NormalizeArgs) async throws -> String {
+      args.value.missingMethod()
+    }
+  }
+  --- modules/reader/module.contract
+  module:
+    async normalize(value: string) -> string
+
+Its record:
+  error[build.module-error] finding: An app module failed to compile
+    [build.module-error] value of type 'String' has no member 'missingMethod'
+    at        modules/reader/ios/Reader.swift:7:16 (bytes 216..216)
+    lost      The module did not compile.
+    fix       Correct the code at modules/reader/ios/Reader.swift:7 and try again: exact build ios --sdk simulator [a step to complete]
+    doc       diag/REFERENCE.md#build.module-error
 
 It has no machine-applicable fix: its fixes are steps to complete.
 ```
@@ -2265,7 +2321,7 @@ Failing input:
 
 Its record:
   error[build.android-refused] finding: The Android builder could not package the app
-    local/scan -> reader.aar!/proguard.txt: unsupported Android library contribution. Use a library without consumer shrinker rules.
+    [build.android-refused] local/scan -> reader.aar!/proguard.txt: unsupported Android library contribution. Use a library without consumer shrinker rules.
   local/scan -> reader.aar!/AndroidManifest.xml: missing approval for android.permission.CAMERA. Approve it in app.json android.permissions or use a library without it.
     lost      No new Android APK was published.
     fix       Retry after resolving the build errors: exact build android --json [a step to complete]
@@ -2317,7 +2373,7 @@ Failing input:
 
 Its record:
   error[build.entitlements-conflict] finding: The Mac build cannot safely publish the entitlements plist
-    Exact preserved `out/Probe.entitlements.plist` because its digest record is missing. Move the plist aside and rebuild to regenerate it, or choose another `--out` directory.
+    [build.entitlements-conflict] Exact preserved `out/Probe.entitlements.plist` because its digest record is missing. Move the plist aside and rebuild to regenerate it, or choose another `--out` directory.
     fix       Rebuild after moving the conflicting entries: exact build macos --unsigned --out out [a step to complete]
     doc       diag/REFERENCE.md#build.entitlements-conflict
 
@@ -2340,11 +2396,11 @@ Failing input:
   --- app.json
   {"name":"Hello","app":{"id":"com.exact.hello","name":"Hello"}}
   $ exact build android --release --profile play
-exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000
+  $ exact release ios --store-input absent --expect 0000000000000000000000000000000000000000000000000000000000000000
 
 Its record:
   error[build.producer-unavailable] finding: No package producer is installed
-    Supply a Play module with --store-input and --expect.
+    [build.producer-unavailable] Supply a Play module with --store-input and --expect.
     lost      No package or symbol archive was produced.
     fix       Inspect the build plan: exact build android --plan --json --release --profile play [a step to complete]
     doc       diag/REFERENCE.md#build.producer-unavailable
@@ -2362,13 +2418,13 @@ Use a new private directory for key generation. Sign the approved manifest with 
 
 Failing input:
   $ exact keys config.json --out private
-exact sign config.json --keys private --bootstrap config.json --sha256 bad --sequence 1 --commit test
+  $ exact sign config.json --keys private --bootstrap config.json --sha256 bad --sequence 1 --commit test
   --- config.json
   {"root_version":1}
 
 Its record:
   error[sign.refused] finding: Offline update signing could not complete
-    supply a fresh bootstrap without root_text or root_version
+    [sign.refused] supply a fresh bootstrap without root_text or root_version
     lost      Nothing was published. Check the output directory before retrying.
     fix       Review the signing inputs: exact help keys [a step to complete]
     doc       diag/REFERENCE.md#sign.refused
@@ -2391,7 +2447,7 @@ Failing input:
 
 Its record:
   error[push.unavailable] environment: This CLI cannot publish an OTA update
-    This CLI cannot publish over-the-air updates. No update was uploaded.
+    [push.unavailable] This CLI cannot publish over-the-air updates. No update was uploaded.
     fix       Check the distribution profile locally without publishing: exact push --check --profile app-store [possibly wrong: read it first]
     doc       diag/REFERENCE.md#push.unavailable
 
@@ -2416,7 +2472,7 @@ Failing input:
 
 Its record:
   error[push.evolution-refused] finding: The candidate fails OTA persisted-state compatibility
-    The candidate failed the compatibility check: RequiresStagedRecovery { surface: "byte_store", recovery_max_reader: 1, candidate_written: 2 }
+    [push.evolution-refused] The candidate failed the compatibility check: RequiresStagedRecovery { surface: "byte_store", recovery_max_reader: 1, candidate_written: 2 }
     fix       Show OTA check options: exact help push [a step to complete]
     doc       diag/REFERENCE.md#push.evolution-refused
 
@@ -2436,7 +2492,7 @@ Failing input:
 
 Its record:
   error[push.update-refused] finding: The update comparison could not complete
-    Supply --bootstrap, --recovery and --candidate for --check or --stage.
+    [push.update-refused] Supply --bootstrap, --recovery and --candidate for --check or --stage.
     lost      No update was staged or published.
     fix       Inspect the check and stage inputs: exact help push [a step to complete]
     doc       diag/REFERENCE.md#push.update-refused

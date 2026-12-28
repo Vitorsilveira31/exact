@@ -419,7 +419,6 @@ refused	positioned contents across a column boundary	4
 refused	positioned contents of parallel column flows	875
 refused	positioned inline overflow in a later scrolling column	4
 refused	positioned subtree in fragmented flow	1110
-refused	relative compound control supplying a flex item baseline	2
 refused	relative positioning across columns	1587
 refused	side-by-side flex or grid items across a column boundary	864
 refused	stale block continuation	6

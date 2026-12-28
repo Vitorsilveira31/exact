@@ -630,33 +630,40 @@ fn a_minimum_that_is_not_exact_does_not_widen_a_wrapping_row() {
 
 /// The grid asks again for the width of an item whose content reads a height, once the rows
 /// are sized. The two answers differ only in a minimum that nobody asked for, so the column
-/// did not change, and the rows keep their sizes at the grid's maximum height.
+/// did not change, and the rows keep their sizes at the grid's maximum height, as in Firefox.
+/// Where the item itself is the column that wraps, the rows shrink, as in Chromium.
 #[test]
 fn a_minimum_that_was_not_asked_for_does_not_size_the_rows_again() {
-    let mut grid = columns(
-        vec![GridTrackSize::MinMax(Box::new((
-            length(48.),
-            GridTrackSize::Auto,
-        )))],
-        Some(120),
-        &[],
-    );
-    let Node::Box(style, items) = &mut grid else {
-        unreachable!()
-    };
-    style.max_size[1] = LengthValue::Px(60.);
-    let mut short = text();
-    short.min_size[1] = LengthValue::Px(15.);
-    let mut narrow = text();
-    narrow.min_size[0] = LengthValue::Px(10.);
-    let mut column = row(None);
-    column.flex_direction = FlexDirection::Column;
-    column.flex_wrap = FlexWrap::Wrap;
-    items.push(Node::Text(short, 150));
-    items.push(Node::Box(column, vec![Node::Text(narrow, 150)]));
-    minimums_asked(&grid, 120);
-    let (boxes, _) = lay_out_tree(FAST, &grid, 120, true);
-    assert_eq!(boxes[0], [px(0), px(0), px(120), px(32)]);
+    for (deeper, height) in [(true, 32), (false, 28)] {
+        let mut grid = columns(
+            vec![GridTrackSize::MinMax(Box::new((
+                length(48.),
+                GridTrackSize::Auto,
+            )))],
+            Some(120),
+            &[],
+        );
+        let Node::Box(style, items) = &mut grid else {
+            unreachable!()
+        };
+        style.max_size[1] = LengthValue::Px(60.);
+        let mut short = text();
+        short.min_size[1] = LengthValue::Px(15.);
+        let mut narrow = text();
+        narrow.min_size[0] = LengthValue::Px(10.);
+        let mut column = row(None);
+        column.flex_direction = FlexDirection::Column;
+        column.flex_wrap = FlexWrap::Wrap;
+        items.push(Node::Text(short, 150));
+        let mut item = Node::Box(column, vec![Node::Text(narrow, 150)]);
+        if deeper {
+            item = Node::Box(row(None), vec![item]);
+        }
+        items.push(item);
+        minimums_asked(&grid, 120);
+        let (boxes, _) = lay_out_tree(FAST, &grid, 120, true);
+        assert_eq!(boxes[0], [px(0), px(0), px(120), px(height)]);
+    }
 }
 
 /// An item of `max-content` width is no narrower for a row, and as wide in the row's own

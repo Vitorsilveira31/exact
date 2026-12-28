@@ -11,6 +11,8 @@ import QuartzCore
   let layer = CAGradientLayer()
   private var source = ExactSceneLinearGradient()
   private var paintedDark: Bool?
+  /// The ends of each layer at the last commit, from which a resize turns them.
+  var ends: [(CAGradientLayerType, start: CGPoint, end: CGPoint)] = []
 
   private init() {
     // Paint ranks double signed 32-bit z-indices. A scroller can also subtract its highest rank.

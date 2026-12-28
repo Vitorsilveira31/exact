@@ -160,7 +160,7 @@ fn seeded_platform_projections_enforce_doors_and_destroys_policy() {
             "doors": ["apple", "android", "web"],
             "parameters": { "id": { "entity": "Note" } }
         },
-        // Even if a face lists android/web on a destroys tool, projections fail closed.
+        // Without `confirm`, the projections drop a destroys tool even if its face lists the door.
         "purgeNote": { "title": "Purge Note", "doors": ["apple", "android", "web"] }
     });
     let plan = compile_with_faces(APP_SOURCE, faces);
@@ -213,6 +213,68 @@ fn seeded_platform_projections_enforce_doors_and_destroys_policy() {
         "internal-only shape must not leak into public web manifest"
     );
     assert_ne!(public.manifest_digest, manifest.manifest_digest);
+}
+
+#[test]
+fn a_destroys_tool_reaches_the_web_only_with_a_question() {
+    let web = |confirm: serde_json::Value| {
+        let mut face = json!({ "title": "Purge Note", "doors": ["android", "web"] });
+        face["confirm"] = confirm;
+        let plan = compile_with_faces(APP_SOURCE, json!({ "purgeNote": face }));
+        let manifest = agent_manifest(&plan).expect("manifest");
+        assert!(project_android_appfunctions(&manifest).is_empty());
+        assert_eq!(
+            public_web_manifest(&manifest).tools.len(),
+            project_webmcp(&manifest).len()
+        );
+        project_webmcp(&manifest)
+    };
+    let confirm = json!({ "message": "Delete the note?" });
+    let offered = web(confirm.clone());
+    assert_eq!(offered[0]["tool"]["annotations"]["destructiveHint"], true);
+    assert_eq!(offered[0]["confirm"], confirm);
+    assert!(offered[0]["tool"].get("confirm").is_none());
+    for silent in [json!(null), json!({}), json!({ "message": " " })] {
+        assert!(web(silent).is_empty());
+    }
+}
+
+#[test]
+fn a_face_that_cannot_ask_is_refused_with_the_remedy() {
+    let app = crate::diagnostics::App::new("tool-confirmation");
+    let main = app.write("app.contract", APP_SOURCE);
+    let compile = |tool: &str, face: &str| {
+        app.write("app.json", &format!(r#"{{"app":{{"id":"com.example.notes","name":"Notes"}},"intents":{{"tools":{{"{tool}":{{"title":"T",{face}}}}}}}}}"#));
+        contract::compile_path(&main).map_err(|e| (e.id, e.message))
+    };
+    let ask = r#""confirm":{"message":"Delete the note?"}"#;
+    assert!(compile("purgeNote", &format!(r#""doors":["apple","web"],{ask}"#)).is_ok());
+    for (tool, face, id, remedy) in [
+        (
+            "purgeNote",
+            r#""doors":["web"]"#.to_owned(),
+            "intents-destroys-door",
+            "\"confirm\"",
+        ),
+        (
+            "purgeNote",
+            format!(r#""doors":["web","android"],{ask}"#),
+            "intents-destroys-door",
+            "android",
+        ),
+        ("purgeNote", ask.to_owned(), "intents-confirm", "name web"),
+        ("renameNote", ask.to_owned(), "intents-confirm", "remove it"),
+        (
+            "purgeNote",
+            r#""doors":["web"],"confirm":{"message":" "}"#.to_owned(),
+            "intents-confirm",
+            "blank",
+        ),
+    ] {
+        let (found, message) = compile(tool, &face).unwrap_err();
+        assert_eq!(found, id, "{face}");
+        assert!(message.contains(remedy), "{message}");
+    }
 }
 
 #[test]

@@ -294,6 +294,27 @@ fn llp1259_control_bind_and_fail_closed() {
           text id
 "#;
     contract::compile(list).unwrap();
+    // One optional key selects one row.
+    contract::compile(&list.replace("string[]?", "string?")).unwrap();
+    // An ID names a row, but not a row of another entity.
+    let ids = format!("type Deck = {{ id: Id<Deck> }}\ntype Card = {{ id: Id<Card> }}\n{list}")
+        .replace("  view:", "  state decks: Deck[] = []\n  view:")
+        .replace("id in [\"A\", \"B\"] key=id", "d in decks key=d.id")
+        .replace("text id", "text \"Deck\"");
+    for ty in ["Id<Deck>?", "Id<Deck>[]?"] {
+        contract::compile(&ids.replace("string[]?", ty)).expect(ty);
+    }
+    assert!(contract::compile(&ids.replace("string[]?", "Id<Card>?")).is_err());
+    for (ty, words) in [
+        ("string[][]?", "key type"),
+        ("number?", "key type"),
+        ("string", "an optional row key"),
+    ] {
+        let first = if ty.ends_with('?') { "none" } else { "\"A\"" };
+        let bad = list.replace("string[]? = none", &format!("{ty} = {first}"));
+        let error = contract::compile(&bad).err().expect(ty).message;
+        assert!(error.contains(words), "{ty}: {error}");
+    }
     for bad in [
         list.replace("string[]?", "number[]?"),
         list.replace("virtualized=true ", ""),
@@ -630,6 +651,14 @@ fn llp1259_builtin_host_shapes() {
 "#;
     contract::compile(src).expect("compile exactTime() and exactAccount() without as shape");
 
+    // A plan carries the direction only for an app that reads it.
+    for (view, present) in [("clock.timeZone", false), ("clock.direction", true)] {
+        let plan = contract::compile(&src.replace("clock.timeZone", view)).unwrap();
+        let clock = &plan.resources[0];
+        assert_eq!(plan.field_index(clock.ty, "direction").is_some(), present);
+        assert!(plan.field_index(clock.ty, "firstDayOfWeek").is_none());
+    }
+
     // User-shadowed ExactTime still compiles cleanly.
     let shadowed = r#"type ExactTime = { epochAtZero: number }
 component App:
@@ -709,13 +738,31 @@ component Leaf:
 }
 
 #[test]
-fn list_selection_needs_root_state() {
+fn a_list_selects_into_a_state_of_its_own_component() {
     let child = BOUND_LIST.replace("component App", "component Child");
-    let source = format!("component App:\n  state visible = true\n  view:\n    column:\n      if visible:\n        Child()\n{child}");
-    let errors = contract::compile(&source)
-        .err()
-        .expect("accepted child state");
-    assert!(errors.message.contains("root state"), "{errors:?}");
+    let parent = "component App:\n  state visible = true\n  view:\n    column:\n";
+    for uses in [
+        "      if visible:\n        Child()\n",
+        "      Child()\n      Child()\n",
+    ] {
+        contract::compile(&format!("{parent}{uses}{child}")).unwrap();
+    }
+    let list = BOUND_LIST.split_once("    column:\n").unwrap().1;
+    for (source, refusal) in [
+        (
+            format!("{BOUND_LIST}{list}"),
+            "Give each list its own state for `bind`.",
+        ),
+        (
+            format!("{parent}      Child(visible)\n{child}")
+                .replace("Child:", "Child(selected: bool):")
+                .replace("  state selected: number[] = []\n", ""),
+            "List `bind` needs a state of this component. A field of that state cannot hold the selection",
+        ),
+    ] {
+        let error = contract::compile(&source).err().expect(refusal);
+        assert_eq!(error.message, refusal);
+    }
 }
 
 #[test]
@@ -739,6 +786,11 @@ fn list_selection_requires_the_key_vocabulary() {
         assert!(errors.message.contains("key type"), "{errors:?}");
     }
 }
+
+/// The hosts that present a dialog with `bind`.
+const SUPPORTED: [&str; 7] = [
+    "web", "ios", "macos", "android", "linux", "windows", "terminal",
+];
 
 const BOUND_DIALOG: &str = r#"component App:
   state pending: string? = none
@@ -790,19 +842,120 @@ fn dialog_binding_host_support() {
     let (plan, map) = contract::compile_path_source_mapped(path, BOUND_DIALOG).unwrap();
     let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
     for (plan, map) in [(&plan, Some(&map)), (&saved, None)] {
-        contract::check_plan_target(plan, "web", map, path).unwrap();
-        for target in ["ios", "macos", "tvos", "android", "linux", "windows"] {
-            let Err(errors) = contract::check_plan_target(plan, target, map, path) else {
-                panic!("{target}, mapped = {}", map.is_some())
-            };
-            let error = errors
-                .iter()
-                .find(|e| e.message.contains("dialog `bind`"))
-                .unwrap_or_else(|| panic!("{target}: {errors:?}"));
-            if map.is_some() {
-                assert_eq!(error.span.line, 8);
+        for target in SUPPORTED {
+            if let Err(errors) = contract::check_plan_target(plan, target, map, path) {
+                panic!("{target}, mapped = {}: {errors:?}", map.is_some());
             }
         }
+        let Err(errors) = contract::check_plan_target(plan, "tvos", map, path) else {
+            panic!("mapped = {}", map.is_some())
+        };
+        let error = errors
+            .iter()
+            .find(|e| e.message.contains("dialog `bind`"))
+            .unwrap_or_else(|| panic!("{errors:?}"));
+        if map.is_some() {
+            assert_eq!(error.span.line, 8);
+        }
+    }
+}
+
+#[test]
+fn a_dialog_button_gives_its_value_to_the_close_action() {
+    let source = r#"enum Choice = *"once" | "always"
+component App:
+  state pending: string? = none
+  state done = ""
+  action ask:
+    pending = some("A")
+  action finish(choice: Choice?):
+    done = choice ?? "none"
+  view:
+    column:
+      button "Ask" press=ask
+      dialog id="archive" role="alertdialog" bind=pending close=finish aria-label="Archive?":
+        text done
+        button "Archive" value="once" commandfor="archive" command="close"
+        button "Always" value="always" commandfor="archive" command="close"
+        button "Cancel" commandfor="archive" command="close"
+"#;
+    let mut session = contract::CompileSession::new();
+    let path = std::path::Path::new("app.contract");
+    // Only the button without a value is the alert's Cancel.
+    for host in SUPPORTED {
+        let report = session.check_path_source_for_target(path, source, Some(host));
+        assert!(report.ok, "{host}: {:?}", report.diagnostics);
+    }
+    for (from, to, words) in [
+        ("value=\"once\"", "value=\"never\"", "`value` expects"),
+        ("value=\"once\"", "value=1", "`value` expects"),
+        (
+            "Choice?):",
+            "Choice):",
+            "optional, such as `choice: string?`",
+        ),
+        ("Choice?):", "option<action>):", "cannot hold an action"),
+        (
+            "Choice?):",
+            "Choice?, extra: number):",
+            "one parameter at most",
+        ),
+        (" close=finish", "", "`action finish(choice: string?)`"),
+        ("\"close\"", "\"request-close\"", "Only `command=\"close\"`"),
+        (
+            "value=\"once\"",
+            "value=\"once\" press=ask",
+            "Remove `press`",
+        ),
+        (" bind=pending", "", "use dialog `bind`"),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        let error = contract::compile(&bad).err().expect(to).message;
+        assert!(error.contains(words) && !error.contains("@__"), "{error}");
+    }
+    let unvalued = source
+        .replace(" value=\"once\"", "")
+        .replace(" value=\"always\"", "");
+    let error = contract::compile(&unvalued).err().unwrap().message;
+    assert!(error.contains("Remove the parameter"), "{error}");
+}
+
+#[test]
+fn a_dialog_gives_the_value_of_a_button_to_an_action_prop() {
+    let source = r#"enum Choice = *"once" | "always"
+component App:
+  state done = ""
+  action finish(choice: Choice?):
+    done = choice ?? "none"
+  view:
+    column:
+      text done
+      Confirm(onClose=finish)
+component Confirm(onClose: action(Choice?)):
+  state pending: string? = none
+  action ask:
+    pending = some("A")
+  view:
+    column:
+      button "Ask" press=ask
+      dialog id="archive" bind=pending close=onClose aria-label="Archive?":
+        button "Archive" value="once" commandfor="archive" command="close"
+        button "Always" value="always" commandfor="archive" command="close"
+        button "Cancel" commandfor="archive" command="close"
+"#;
+    contract::compile(source).unwrap();
+    for (from, to, words) in [
+        ("value=\"once\"", "value=\"never\"", "`value` expects"),
+        (
+            "action(Choice?)",
+            "action(Choice)",
+            "`action(string?)` in a prop",
+        ),
+        ("action(Choice?)", "action()", "`onClose: action(string?)`"),
+    ] {
+        let bad = source.replacen(from, to, 1);
+        let error = contract::compile(&bad).err().expect(to).message;
+        assert!(error.contains(words) && !error.contains("@__"), "{error}");
     }
 }
 
@@ -811,13 +964,18 @@ fn llp1259_dialog_bind_needs_one_stable_owner() {
     let source = BOUND_DIALOG;
     contract::compile(source).unwrap();
     let mut session = contract::CompileSession::new();
-    for host in ["web", "linux", "windows", "tvos"] {
+    for host in SUPPORTED.into_iter().chain(["tvos"]) {
         let report = session.check_path_source_for_target(
             std::path::Path::new("app.contract"),
             source,
             Some(host),
         );
-        assert_eq!(report.ok, host == "web", "{host}: {:?}", report.diagnostics);
+        assert_eq!(
+            report.ok,
+            host != "tvos",
+            "{host}: {:?}",
+            report.diagnostics
+        );
         if !report.ok {
             assert!(
                 report.diagnostics.iter().any(|d| {
@@ -853,5 +1011,17 @@ fn llp1259_dialog_bind_needs_one_stable_owner() {
             .expect("invalid binding")
             .message;
         assert!(errors.contains("bind"), "{bad}\n{errors}");
+    }
+}
+
+#[test]
+fn a_bound_dialog_lasts_for_one_opening() {
+    for marker in ["restore", "persist"] {
+        let source = BOUND_DIALOG.replace("= none", &format!("= none {marker}"));
+        let error = contract::compile(&source).err().unwrap();
+        assert!(
+            error.message.contains(&format!("Remove `{marker}`")),
+            "{error}"
+        );
     }
 }

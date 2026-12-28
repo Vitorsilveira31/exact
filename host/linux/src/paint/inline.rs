@@ -1,4 +1,4 @@
-//! Passive text descendants use the paragraph's box. Byte ranges refer to
+//! Inline text descendants use the paragraph's box. Byte ranges refer to
 //! the displayed string, after whitespace shared by adjacent runs collapses.
 use super::*;
 use exact_scene::text::WhiteSpace;
@@ -9,8 +9,41 @@ pub struct Run {
     pub bytes: std::ops::Range<usize>,
     /// The lines of the run and of the texts around it, as in `text_decoration_line`.
     pub decoration: u8,
+    /// The colours that the underline and the line through the run have of their own.
+    #[cfg(feature = "frames")]
+    pub line_inks: Option<Box<[Option<u32>; 2]>>,
     pub ink: u32,
     pub backgrounds: Vec<u32>,
+    #[cfg(feature = "text-links")]
+    hits: Option<Box<Hits>>,
+}
+
+/// An action can enclose several runs with different faces.
+#[cfg(feature = "text-links")]
+struct Hits {
+    owners: Box<[u32]>,
+    rects: std::cell::RefCell<Vec<Rect>>,
+}
+
+impl Run {
+    pub fn tracks_hits(&self) -> bool {
+        #[cfg(feature = "text-links")]
+        return self.hits.is_some();
+        #[cfg(not(feature = "text-links"))]
+        false
+    }
+
+    /// One untrimmed fragment in layout coordinates, before clipping.
+    pub fn record_hit(&self, area: Rect) {
+        #[cfg(feature = "text-links")]
+        if let Some(hits) = &self.hits {
+            if !area.is_empty() {
+                hits.rects.borrow_mut().push(area);
+            }
+        }
+        #[cfg(not(feature = "text-links"))]
+        let _ = area;
+    }
 }
 
 #[derive(Default)]
@@ -23,6 +56,8 @@ pub(super) struct Paragraph {
     pub visited: usize,
     /// The painter shapes a run of any kind.
     shapes: bool,
+    #[cfg(feature = "text-links")]
+    owners: Vec<u32>,
     decoration: u8,
     backgrounds: Vec<u32>,
 }
@@ -33,6 +68,17 @@ pub(super) fn own_text<'a>(view: &View<'a>, id: u32, children: &[u32]) -> Option
     let time = meta.is_some_and(|m| m.semantic_tag.as_deref() == Some("time"));
     let (_, text) = view.snapshot.row::<Text>(id)?;
     (time || children.is_empty()).then_some(text)
+}
+
+#[cfg(feature = "text-links")]
+pub(super) fn has_action(view: &View<'_>, children: &[u32]) -> bool {
+    children.iter().any(|&id| {
+        view.snapshot.item(id).is_some_and(|item| {
+            Kind::of(item.node.kind) == Some(Kind::Text)
+                && (text_action(Kind::Text, view.companion.node(id))
+                    || has_action(view, &item.children))
+        })
+    })
 }
 
 /// Join the texts under `id`. Without `shapes`, stop at a part that has its own box or takes
@@ -55,6 +101,24 @@ pub(super) fn paragraph<'a>(
     if !space.preserves() {
         paragraph.trim();
     }
+    Some(paragraph)
+}
+
+/// The text of `id` as one run, when one of its lines has a colour of its own.
+#[cfg(feature = "frames")]
+pub(super) fn inked(
+    view: &View<'_>,
+    id: u32,
+    text: &str,
+    palette: Palette,
+    ink: u32,
+) -> Option<Paragraph> {
+    (view.snapshot).row::<exact_scene::TextLineInk>(id)?;
+    let mut paragraph = Paragraph {
+        decoration: (view.companion.node(id)).map_or(0, |m| m.text_decoration_line),
+        ..Default::default()
+    };
+    paragraph.append(view, id, text, WhiteSpace::PreWrap, ink, palette);
     Some(paragraph)
 }
 
@@ -84,11 +148,19 @@ impl Paragraph {
             let palette = from.palette.enter(view.companion, id);
             let ink = palette.text_ink(view.snapshot, id).or(from.ink);
             let meta = view.companion.node(id);
+            #[cfg(feature = "text-links")]
+            let owners = self.owners.len();
+            #[cfg(feature = "text-links")]
+            if meta.is_some_and(|m| m.has_press || m.href.is_some() || m.has_hover) {
+                self.owners.push(id);
+            }
             let alpha = palette.opacity(from.alpha, &node, meta);
             let depth = self.backgrounds.len();
             let decoration = self.decoration;
             self.decoration |= meta.map_or(0, |m| m.text_decoration_line);
             let (change, paint) = sample(id);
+            #[cfg(feature = "frames")]
+            let alpha = change.alpha(alpha, from.alpha, &node, meta);
             if let Some(p) = paint {
                 let color = change
                     .background
@@ -112,15 +184,32 @@ impl Paragraph {
             }
             if let Some(raw) = text {
                 let ink = faded(ink.unwrap_or_else(|| palette.canvas_text()), alpha);
-                self.append(id, raw, space, ink);
+                self.append(view, id, raw, space, ink, palette);
             }
+            #[cfg(feature = "text-links")]
+            self.owners.truncate(owners);
             self.backgrounds.truncate(depth);
             self.decoration = decoration;
         }
         Some(())
     }
 
-    fn append(&mut self, node: u32, raw: &str, space: WhiteSpace, ink: u32) {
+    fn append(
+        &mut self,
+        view: &View<'_>,
+        node: u32,
+        raw: &str,
+        space: WhiteSpace,
+        ink: u32,
+        palette: Palette,
+    ) {
+        #[cfg(feature = "frames")]
+        let (decoration, inks) = palette.text_lines(view.snapshot, node, self.decoration);
+        #[cfg(not(feature = "frames"))]
+        let decoration = {
+            let _ = (view, palette);
+            self.decoration
+        };
         for (i, part) in raw
             .split(|c| space == WhiteSpace::PreLine && c == '\n')
             .enumerate()
@@ -140,10 +229,19 @@ impl Paragraph {
             if self.text.len() > start {
                 self.runs.push(Run {
                     node,
-                    decoration: self.decoration,
+                    decoration,
+                    #[cfg(feature = "frames")]
+                    line_inks: inks.map(Box::new),
                     bytes: start..self.text.len(),
                     ink,
                     backgrounds: self.backgrounds.clone(),
+                    #[cfg(feature = "text-links")]
+                    hits: (!self.owners.is_empty()).then(|| {
+                        Box::new(Hits {
+                            owners: self.owners.as_slice().into(),
+                            rects: Default::default(),
+                        })
+                    }),
                 });
             }
         }
@@ -158,6 +256,52 @@ impl Paragraph {
             last.bytes.end -= 1;
             if last.bytes.is_empty() {
                 self.runs.pop();
+            }
+        }
+    }
+}
+
+#[cfg(feature = "text-links")]
+pub(super) fn fragments(
+    view: &View<'_>,
+    label: Label<'_>,
+    navigation: &Navigation,
+    out: &mut Painted,
+) {
+    let start = out.controls.len();
+    for run in label.runs {
+        let Some(hits) = &run.hits else { continue };
+        for &node in &hits.owners {
+            let meta = view.companion.node(node).unwrap();
+            let inert = navigation.inert(view.snapshot, view.companion, node);
+            for &rect in hits.rects.borrow().iter() {
+                let part = Control::new(node, rect, label.clip.rect, meta.pointer_ignored);
+                if meta.has_hover && !inert {
+                    out.hovers.push(part);
+                }
+                if meta.has_press || meta.href.is_some() {
+                    if !inert && out.rows.is_none() {
+                        // Adjacent styles on one line share a single focus ring.
+                        let previous = out.controls[start..]
+                            .iter_mut()
+                            .rev()
+                            .find(|c| c.node == node)
+                            .filter(|c| {
+                                c.rect.y == rect.y
+                                    && c.rect.h == rect.h
+                                    && (c.rect.x + c.rect.w == rect.x
+                                        || rect.x + rect.w == c.rect.x)
+                            });
+                        if let Some(c) = previous {
+                            c.rect = c.rect.span(rect);
+                        } else {
+                            out.controls.push(part);
+                        }
+                    }
+                    if view.places {
+                        out.places.push(part);
+                    }
+                }
             }
         }
     }

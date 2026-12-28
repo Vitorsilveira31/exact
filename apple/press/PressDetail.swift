@@ -11,9 +11,17 @@ extension SessionView {
     let p = touch.location(in: control.window)
     let local = touch.location(in: control)
     let flags = event.modifierFlags
-    let mask =
+    var mask =
       (flags.contains(.shift) ? 1 : 0) | (flags.contains(.control) ? 2 : 0)
       | (flags.contains(.alternate) ? 4 : 0) | (flags.contains(.command) ? 8 : 0)
+    if sendsPressCaps && flags.contains(.alphaShift) { mask |= 64 }
+    if sendsPressPointer {
+      switch touch.type {
+      case .pencil: mask |= 32
+      case .indirectPointer: break
+      default: mask |= 16
+      }
+    }
     let x = local.x - control.bounds.minX
     let y = local.y - control.bounds.minY
     // UIKit can report zero taps after a hold that ends inside the control.

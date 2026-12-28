@@ -8,4 +8,5 @@ typealias StatusHost = PlacementOwner
 
 internal fun SceneState.removeStatus(node: SceneNode) {}
 internal fun SceneState.readStatus(node: SceneNode, buf: ByteBuffer) {}
+internal inline fun SceneState.suitStatus(sheet: ExactCanvasView, light: Boolean?) {}
 internal fun SceneState.applyStatus(view: ExactCanvasView, paint: CanvasPrimitives) {}

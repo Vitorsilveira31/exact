@@ -1,15 +1,12 @@
 check = "cargo test -p exact-governs --test pieces every_fresh_piece_is_under_its_ceiling"
-measured_ms = 493
-budget_ms = 1000
-readings_ms = [425, 399, 396, 493, 427]
+hourly_seconds = 1.9
 
-gate = true
-
+gate = false
+daily = true
 platform = "linux"
-linux_budget_ms = 3800
 
 package = "exact-governs"
 
 paths = [".", "pieces.toml"]
 
-reason = "Source ceilings block source changes throughout the repository."
+reason = "Report the pieces over their source ceilings once a day. A blocking check would make each landing invalidate the others, because every change shares the counts."

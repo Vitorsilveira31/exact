@@ -20,9 +20,6 @@ fn seeded_static_fills_batch_partial_backgrounds_and_skip_unchanged_frames() {
 "##,
     )
     .unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host: Host<(), _> = Host::boot(plan, "/", (), provider, (400, 300)).unwrap();
     let bump = target(&host, "bump");
@@ -68,9 +65,6 @@ fn seeded_static_fills_batch_partial_backgrounds_and_skip_unchanged_frames() {
 "##,
     )
     .unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host: Host<(), _> = Host::boot(plain, "/", (), provider, (400, 300)).unwrap();
     let inc = target(&host, "inc");
@@ -98,9 +92,6 @@ fn seeded_static_fills_batch_partial_backgrounds_and_skip_unchanged_frames() {
 "##,
     )
     .unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host: Host<(), _> = Host::boot(tall, "/", (), provider, (400, 300)).unwrap();
     let mut fills = Vec::new();
@@ -262,8 +253,10 @@ fn seeded_failed_live_presentation_resends_recovered_background() {
                 scale: 1,
                 whole: false,
                 drain_on_close: false,
+                #[cfg(feature = "event-streams")]
+                streams: String::new(),
                 settings: None,
-                system: Default::default(),
+                seen: Default::default(),
                 entry: LaunchUrl::default(),
                 #[cfg(feature = "commands")]
                 commands: false,

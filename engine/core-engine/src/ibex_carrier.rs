@@ -5,7 +5,9 @@
 use crate::CoreEngine;
 use exact_engine_api::Verdict;
 use exact_js_api::EngineConfig;
-pub use exact_js_ibex::{IbexAppCarrier, LocalCall, LocalRequest};
+pub use exact_js_ibex::{
+    capsec_carriers, capsec_secrets, download, upload, IbexAppCarrier, LocalCall, LocalRequest,
+};
 
 const MAX_CALL_ROUNDS: usize = 64;
 

@@ -278,6 +278,41 @@ fn seeded_ranking_before_the_grant_is_refused() {
     assert_eq!(chosen, Ok(1));
 }
 
+fn check_driver_identity(names_driver: impl Fn(u32, u32, bool) -> bool) {
+    let (old, new) = (vk::API_VERSION_1_1, vk::API_VERSION_1_3);
+    for (loader, device, listed, expected) in [
+        (old, new, false, false),
+        (new, old, false, false),
+        (old, new, true, true),
+        (new, new, false, true),
+    ] {
+        assert_eq!(
+            names_driver(loader, device, listed),
+            expected,
+            "loader {loader:#x}, device {device:#x}, extension listed: {listed}"
+        );
+    }
+}
+
+#[test]
+fn an_older_loader_is_not_asked_for_the_identity_of_a_newer_driver() {
+    check_driver_identity(|loader, device, listed| {
+        crate::ffi::adapter::names_driver(loader.min(device), listed)
+    });
+    // On a device, the limit read in the same query is the least that Vulkan 1.1 allows or more.
+    let opened = crate::VulkanAdapter::select(Capabilities::BASE_INSTANCE, None);
+    match opened.and_then(|adapter| adapter.open()) {
+        Ok(device) => assert!(device.cx.max_buffer_size >= 1 << 30),
+        Err(why) => eprintln!("NOT RUN: buffer limit of a device: {why}"),
+    }
+}
+
+#[test]
+#[should_panic(expected = "loader 0x401000, device 0x403000, extension listed: false")]
+fn seeded_the_device_alone_decides_on_its_identity() {
+    check_driver_identity(|_, device, listed| crate::ffi::adapter::names_driver(device, listed));
+}
+
 #[test]
 fn the_profile_enables_only_listed_display_timing_with_swapchain_support() {
     use crate::SurfacePlatform;

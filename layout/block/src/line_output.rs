@@ -263,7 +263,8 @@ impl Shifts {
 
 /// The font's content area relative to the placed baseline (CSS Inline 3 §5).
 fn font_extents(style: &TextStyle, shaper: &mut impl Shaper) -> Result<[U; 2], UnitDiagnostic> {
-    let metrics = shaper.metrics(style.font.font);
+    let primary = shaper.primary(&style.font);
+    let metrics = shaper.metrics(primary);
     Ok([
         U::saturating_from_f64(-f64::from(metrics.ascent), Rounding::Floor)?,
         U::saturating_from_f64(f64::from(metrics.descent), Rounding::Ceil)?,

@@ -1,0 +1,48 @@
+routes nav:
+  tab home "/" Home:
+    detail "/detail" Detail
+
+component App:
+  action open:
+    nav = push(nav, path("detail"))
+  action goBack:
+    nav = back(nav)
+  provide:
+    open
+    goBack
+  view:
+    column width="100%" height="100%" background-color="#ffffff":
+      main navigationBack="back" flex=1 min-height=0 width="100%":
+        outlet
+      row position="absolute" left=0 right=0 bottom=0 height=60 background-color="#800080" testId="bar":
+        text "Purple"
+
+component Home(visitId: string):
+  inject:
+    open: action()
+  view:
+    column navigationKey=visitId navigationBar="none" position="absolute" inset=0 background-color="#ffffff":
+      column height=200 flex-shrink=0 overflow-y="auto" testId="list":
+        row height=120 flex-shrink=0 background-color="#ff0000":
+          text "Red"
+        row height=120 flex-shrink=0 background-color="#00ff00":
+          text "Green"
+        row height=120 flex-shrink=0 background-color="#0000ff":
+          text "Blue"
+      row position="absolute" top=40 left=160 width=160 height=40 background-color="#ffff00":
+        text "Yellow"
+      button "Open" press=open testId="open"
+      button "Ask" command="show-modal" commandfor="ask" testId="ask-button"
+      dialog id="ask" aria-label="Ask" width="20rem" height="20rem":
+        row width="100%" height="100%" gap=40 background-color="#00ffff":
+          text "Cyan"
+          button "Done" command="close" commandfor="ask" testId="done"
+
+component Detail(visitId: string):
+  inject:
+    goBack: action()
+  view:
+    column navigationKey=visitId navigationBar="none" position="absolute" inset=0 overflow-y="auto" background-color="#ffffff":
+      row background-color="#808080" transform="translateX(40px)":
+        text "Grey"
+      button "Back" id="back" press=goBack testId="back"

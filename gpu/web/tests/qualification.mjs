@@ -8,7 +8,7 @@ export function qualify(adapters, safari, allowSoftware = false) {
   assert(adapters.length && adapters.every(a => typeof a?.isFallbackAdapter === 'boolean'), 'creating adapter fallback flag missing');
   const classification = adapters.some(a => a.isFallbackAdapter) ? 'software' : 'hardware';
   assert(classification !== 'software' || allowSoftware, 'software adapter; fix: use hardware or pass --allow-software');
-  assert(safari?.status !== 'fail', 'Safari executed and failed; fix: repair its reported failure');
+  assert(safari?.status !== 'fail', `Safari executed and failed: ${safari?.reason ?? safari?.result?.error}; fix: repair its reported failure`);
   return classification;
 }
 if (import.meta.main) {
@@ -16,7 +16,7 @@ if (import.meta.main) {
   assert.equal(qualify(hardware, { status: 'not run' }), 'hardware');
   assert.equal(qualify(software, { status: 'not run' }, true), 'software');
   assert.throws(() => qualify(software, { status: 'not run' }), /software/);
-  assert.throws(() => qualify(hardware, { status: 'fail' }), /Safari executed/);
+  assert.throws(() => qualify(hardware, { status: 'fail', reason: 'hidden' }), /Safari executed and failed: hidden/);
   assert.throws(() => qualify([{}]), /fallback flag/);
   console.log('qualification: 2 positive cases; software, missing flag and executed Safari failure refused');
 }

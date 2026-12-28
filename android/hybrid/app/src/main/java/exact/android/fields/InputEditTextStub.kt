@@ -3,6 +3,6 @@
 package exact.android
 
 internal const val SINGLE_LINE_INPUTS = false
-internal typealias InputEditText = android.widget.EditText
+internal typealias InputEditText = KeyEditText
 
 internal fun InputEditText.syncOutline(binding: ExactFieldHost.FieldBinding) {}

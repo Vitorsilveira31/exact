@@ -818,3 +818,19 @@ export function countLetters(value: string) {{ return stamp() + value.length }}
     let result = publish(&app, &temp.path().join("accepted"), false);
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
 }
+
+#[test]
+fn a_read_of_the_environment_names_the_module_that_it_needs() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    for source in [
+        "const env = import.meta.env;\nexport function countLetters(value: string) { return value.length }\n",
+        "export function countLetters(value: string) { return (import.meta.env.TEST_COUNT_LETTER ?? value).length }\n",
+    ] {
+        fs::write(app.join("app.ts"), source).unwrap();
+        let result = publish(&app, &temp.path().join("out"), false);
+        let message = &result.findings[0].message;
+        assert!(message.contains("`import.meta`") && message.contains("app-sources"), "{message}");
+    }
+}

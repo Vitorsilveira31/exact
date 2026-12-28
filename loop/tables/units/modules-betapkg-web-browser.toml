@@ -1,6 +1,6 @@
-check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs"
+check = "bun test modules/registry/tests/betapkg_web_browser.test.mjs modules/packages/media/web/playback.test.mjs modules/packages/media/web/viewfinder.test.mjs modules/packages/passkeys/web/passkeys.test.mjs"
 tool_build = "cargo build -p exact-cli --bin exact"
-builds = "The clipboard publication test builds its Contract app with the prepared CLI."
+builds = "The clipboard publication, playback level and viewfinder tests build their Contract apps with the prepared CLI."
 hourly_seconds = 60.0
 
 gate = false
@@ -13,6 +13,8 @@ paths = [
   "modules/packages/auth-session/web",
   "modules/packages/background/web",
   "modules/packages/clipboard/web",
+  "modules/packages/contacts/web",
+  "modules/packages/contacts/tests/invite",
   "modules/packages/device/web",
   "modules/packages/device/tests/reconnect",
   "modules/packages/in-app-browser/web",
@@ -23,7 +25,9 @@ paths = [
   "modules/packages/media/web",
   "modules/packages/notifications/web",
   "modules/packages/notifications/tests/alerts",
+  "modules/packages/notifications/tests/badge",
   "modules/packages/oauth/web",
+  "modules/packages/passkeys/web",
   "modules/packages/photos/web",
   "modules/packages/sign-in/web",
   "modules/packages/webview/web",
@@ -34,14 +38,24 @@ paths = [
   "web/tests/route-loading/publication-host.mjs",
   "web/serve",
   "web/src/chunk_policy.rs",
+  "web/src/media.rs",
+  "web/src/modules.js",
   "web/src/modules.rs",
+  "web/src/modules_tests.rs",
   "web/src/mutation.rs",
+  "web/src/mutation_boot.rs",
+  "web/src/mutation_rows.rs",
   "web/src/mutation_stages.rs",
-  "web/src/commands.rs",
+  "web/src/mutation_turn.rs",
+  "web/src/commands.rs", "web/src/commands/lower.rs",
+  "web/src/commands_tests.rs",
   "web/src/expr.rs",
+  "web/src/expr_ops.rs",
   "web/src/expr_lower.rs",
   "web/src/expr_scope.rs",
   "web/src/app_data_esm.rs",
+  "web/src/sources.rs",
+  "web/tests/support/browser.mjs",
 ]
 
-reason = "Run the Beta Web adapters in real Chromium and Firefox pages under a no-eval policy, with their W1 seeds, in the daily tier."
+reason = "Run the Beta Web adapters in real Chromium and Firefox pages under a no-eval policy, with their W1 seeds, and the level of a playing sound and the viewfinder in WebKit too, in the daily tier."

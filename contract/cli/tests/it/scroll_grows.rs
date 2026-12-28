@@ -72,6 +72,7 @@ fn a_wrapper_that_grows_with_its_scroller_is_named_and_one_that_scrolls_is_not()
         ("column flex=1 height=\"max-content\"\n  scroll id=\"s\" flex=1", vec![1]),
         ("column flex=1\n  scroll id=\"s\" flex=1 height=\"fit-content\"", vec![1]),
         ("column\n  scroll id=\"s\" flex=1", vec![1]),
+        ("column\n  scroll id=\"s\" flex=\"1 1 AUTO\"", vec![1]),
         (
             "view display=\"flex\" flex-direction=\"column\" flex=1\n  view id=\"s\" overflow=\"auto\" flex=1",
             vec![1],
@@ -96,6 +97,91 @@ fn a_wrapper_that_grows_with_its_scroller_is_named_and_one_that_scrolls_is_not()
         let grows = height > 400.0;
         assert_eq!(grows, !lines.is_empty(), "{body}: the scroller is {height} tall");
     }
+}
+
+/// The last row of a property is the one laid out, in a class or on the element.
+#[test]
+fn a_bound_that_a_later_row_replaces_is_no_bound() {
+    const STYLES: &str = "style Tall\n  height=200\nstyle Capped\n  max-height=200\nstyle Ratio\n  aspect-ratio=2\nstyle Clipped\n  overflow=\"hidden\"\nstyle ClipX\n  overflow-x=\"hidden\"\nstyle Placed\n  position=\"absolute\"\nstyle Least\n  min-height=\"min-content\"\nstyle Loose\n  height=\"auto\"\n";
+    let named = |body: &str| -> Vec<u32> {
+        let src = STYLES.to_owned() + &app(body);
+        let lines = warned(&src).into_iter().filter(|(id, _)| id == ID);
+        let above = STYLES.lines().count() as u32 + 3;
+        lines.map(|(_, line)| line - above).collect()
+    };
+    for (body, lines) in [
+        (
+            "column flex=1 class=Tall height=\"auto\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Tall height=\"max-content\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Capped max-height=\"none\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Ratio aspect-ratio=\"auto\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Clipped overflow=\"visible\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=ClipX overflow=\"visible\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1 class=Placed position=\"static\"\n  scroll id=\"s\" flex=1",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Tall height=\"auto\"",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Capped max-height=\"fit-content\"",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Placed position=\"relative\"",
+            vec![1],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Least min-height=0",
+            vec![1],
+        ),
+        // The last row is a bound.
+        ("column flex=1 class=Tall\n  scroll id=\"s\" flex=1", vec![]),
+        (
+            "column flex=1 class=Loose height=200\n  scroll id=\"s\" flex=1",
+            vec![],
+        ),
+        (
+            "column flex=1\n  scroll id=\"s\" flex=1 class=Loose max-height=200",
+            vec![],
+        ),
+        (
+            "column flex=1 class=Tall height=\"auto\" min-height=0\n  scroll id=\"s\" flex=1",
+            vec![],
+        ),
+    ] {
+        assert_eq!(named(body), lines, "{body}");
+        let height = scroller_height(&(STYLES.to_owned() + &app(body)));
+        assert_eq!(
+            height > 400.0,
+            !lines.is_empty(),
+            "{body}: the scroller is {height} tall"
+        );
+    }
+    // A bounded wrapper cannot excuse a scroller that nothing bounds.
+    let loose = STYLES.to_owned()
+        + "component App\n  view\n    column\n      scroll class=Tall height=\"auto\"\n        text \"a\"\n";
+    let error = contract::compile(&loose).unwrap_err();
+    assert_eq!(error.id, "lower-scroll-unbounded");
 }
 
 #[test]
@@ -270,4 +356,48 @@ fn a_component_root_is_named_where_it_is_declared() {
         .map(|(_, line)| line)
         .collect();
     assert_eq!(lines, [9]);
+}
+
+/// Whether `body`, the root of the view, is warned of a module's view with no height, and how
+/// high that view comes out.
+fn native_view(body: &str) -> (bool, f32) {
+    let src = format!("component App:\n  view:\n    {body}\n");
+    let named = warned(&src).iter().any(|w| w.0 == "lower-view-no-height");
+    (named, scroller_height(&src))
+}
+
+#[test]
+fn a_module_view_that_grows_where_nothing_has_a_height_is_named() {
+    let rows = "result-rows id=\"s\" width=\"100%\"";
+    for body in [
+        format!("column flex=1:\n      text \"Results\"\n      {rows} flex=1"),
+        format!("column min-height=0:\n      column flex=1:\n        {rows} flex=1 height=520"),
+        format!("{rows} flex=1"),
+    ] {
+        assert_eq!(native_view(&body), (true, 0.0), "{body}");
+    }
+    for (body, height) in [
+        (
+            format!("column height=\"100%\":\n      {rows} flex=1"),
+            800.0,
+        ),
+        (
+            format!("column min-height=300:\n      {rows} flex=1"),
+            300.0,
+        ),
+        (format!("column flex=1:\n      {rows} height=520"), 520.0),
+        (
+            format!("column flex=1:\n      {rows} flex=1 min-height=90"),
+            90.0,
+        ),
+        (
+            format!("row height=70:\n      column:\n        {rows} flex=1"),
+            70.0,
+        ),
+    ] {
+        assert_eq!(native_view(&body), (false, height), "{body}");
+    }
+    // A view of its own size asks for none, and one in a row grows sideways.
+    assert!(!native_view(&format!("column flex=1:\n      {rows}")).0);
+    assert!(!native_view(&format!("row flex=1:\n      {rows} flex=1")).0);
 }

@@ -2,8 +2,7 @@
 
 Caltrain shows train departures, a station picker with search, nearby stations
 and a line map. It has no JavaScript: Contract draws the app, and a Rust crate
-supplies its data. Around the app are a widget, a watch screen and two Live
-Activities that use the same schedule.
+supplies its data. Its `app.json` also declares a widget and two Live Activities.
 
 The schedule is invented and built in, so the app needs no server.
 
@@ -13,7 +12,7 @@ The schedule is invented and built in, so the app needs no server.
 | --- | --- |
 | `/` | The next trains in each direction, with countdowns, and the line map |
 | `/stations` | Every station, with search and the distance to each |
-| `/web-deck` | An HTML page from `deck/` in an `iframe` |
+| `/web-deck` | An HTML page from `deck/` in an `iframe`, or the same card drawn in Contract on iOS, macOS and Android |
 
 ## Run the example
 
@@ -44,7 +43,7 @@ The last screen is for Palo Alto.
 
 `app.test.contract` holds the app's own tests, which use the same steps:
 
-```contract
+```contract-test
 test "changing the station goes through the stations screen":
   tap "change-station"
   clock settle
@@ -79,25 +78,30 @@ See [testing](testing.md) for more steps and expectations.
 | `logic/` | A small crate that exports the data crate as the app's module |
 | `widget.contract` | The Next Trains widget, for the Home Screen and the Lock Screen |
 | `activities.contract` | The departure and service alert Live Activities |
-| `watch.contract` | The Apple Watch screen |
+| `watch.contract` | An Apple Watch station picker and departure board that query the bundled schedule offline |
 | `deck/` | The HTML page that `/web-deck` opens in an `iframe` |
+| `deck.contract` | That `iframe`. `deck.ios.contract`, `deck.macos.contract` and `deck.android.contract` draw the same card in Contract |
 | `projector/` | The Linux GTK adapter that draws the map and train cards |
 | `app.json` | The manifest that names all of them |
 
 In Contract, a `resource` calls a function of the data crate by name and states
 the type of the answer:
 
-```contract
+```text
 resource station = station(selectedId, location) as shape Station
 resource northBoard = board(selectedId, "north", nowMs) as shape Departure[]
 ```
 
 When `selectedId` or `nowMs` changes, the resource asks again. In `data/`, one
-`query` function receives the name and the arguments. The widget and the watch
-ask the same crate, so all of them agree on the next train.
+`query` function receives the name and the arguments.
+
+The crate also answers `nextTrains`, the `refresh` that `app.json` names for the
+widget. A widget of an iPhone or an Android device does not call a crate. It shows
+[a value of the app's root component](../../@main/contract/reference/APP-JSON.md#iphone-widgets),
+and Caltrain has none with that name.
 
 The [app.json reference](../../@main/contract/reference/APP-JSON.md#system-integration)
-describes the `widgets`, `live_activities` and `watch` entries.
+describes the `widgets` and `live_activities` entries.
 
 ## Build for Linux
 
@@ -136,15 +140,26 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 
 ## Check a platform
 
-`exact check android` accepts the app. The other platforms each refuse a part of
-it. To check the Rust resources on the web, you also need `exact-web-bake`.
+On a Mac, `exact dev ios` opens the app in the Simulator and
+`exact build android` writes an APK. In both, the crate
+[answers the resources](rust-data.md#live-queries) while the app runs. On iOS it
+also draws the track and the trains of the line map. Android shows
+[only the stations](rust-data.md#draw-a-canvas-with-the-same-crate) there.
+The sky and the panel with the next stop are drawn by shaders, so on these
+platforms you see their text without the effects.
+
+The Apple Watch app reads the schedule directly from the data crate. To run it on
+a paired simulator, [build it from a checkout](https://github.com/expo/exact/blob/main/apps/caltrain/README.md#run-the-watch-app).
+Tap **Change station** to choose a stop. The watch remembers it when you
+reopen the app. The times come from the example schedule.
+
+To check the Rust resources on the web, you also need `exact-web-bake`.
 If you installed only the CLI, run `cargo build --locked -p exact-web-bake` at
 the root of the checkout, then `export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"`
 before returning to `apps/caltrain`.
 
 | Command | What it refuses |
 | --- | --- |
-| `exact check ios` | The `iframe`, and the `region` role on three elements |
-| `exact check macos` | The `iframe`, because macOS refuses `allow-same-origin` (it accepts `sandbox=""`, or `sandbox="allow-scripts"` with a `message` handler). After changing that, it also refuses `caltrain-logic` until you configure `host.macos.store` with `store.rs` or supply `app.ts` |
+| `exact check macos` | `caltrain-logic`, because a Mac window [cannot show the canvas](rust-data.md#draw-a-canvas-with-the-same-crate) that it draws |
 | `exact check linux` | The service alert, until `app.json` names its public HTTPS address in `host.linux.activityUpdates` inside a signed drawing release (`delivery.json` and `host.linux.updates`) |
 | `exact check web` | The station data, because a static site needs [Rust resources](../../@main/web/REFERENCE.md#refusals) with arguments that are known when it is built |

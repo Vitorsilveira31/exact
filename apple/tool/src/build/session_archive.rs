@@ -6,33 +6,55 @@ use crate::{root, Result};
 use exact_core_plan::host_facts::PRODUCTION;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct SessionArchive {
     pub field_defaults: bool,
     pub functions: bool,
     pub live_reads: bool,
     pub system_spacing: bool,
     pub rereads: bool,
+    pub shared_answers: bool,
     pub timeouts: bool,
     pub scalars: bool,
     pub date_styles: bool,
     pub route_results: bool,
+    pub send_keys: bool,
+    pub file_drops: bool,
     pub gestures: bool,
+    pub layout_pan: bool,
     pub ibex_carrier: bool,
     pub app_http: bool,
+    pub app_upload: bool,
+    pub app_download: bool,
+    pub app_secrets: bool,
     pub select_control: bool,
     pub live_options: bool,
+    pub suggestions: bool,
+    pub inset_clip: bool,
+    pub text_size_limit: bool,
     pub switch_control: bool,
     pub grouped_rows: bool,
     pub key_routes: bool,
+    pub pointer_events: bool,
+    pub pointer_samples: bool,
     pub context_events: bool,
     pub shortcuts: bool,
     pub button_hints: bool,
+    pub access_options: bool,
+    pub accessibility_actions: bool,
+    pub access_focus: bool,
+    pub access_disabled: bool,
     pub press_detail: bool,
+    pub apple_backdrop: bool,
+    pub modal_panels: bool,
     pub popover_side: bool,
+    pub popover_anchor: bool,
     pub background_layers: bool,
+    pub box_edges: bool,
     pub localized: bool,
     pub wall_clock: bool,
+    pub page: bool,
+    pub activities: bool,
     pub markdown_runs: bool,
     pub bundle_version: bool,
     pub development: bool,
@@ -66,39 +88,61 @@ impl SessionArchive {
                         && plan.field_index(row.ty, PRODUCTION).is_some()
                 }) || app.join("delivery.json").is_file()
             }),
+            layout_pan: development_app.is_some()
+                || exact_core_plan::presentation::conditional_pan(plan),
             field_defaults: !plan.declared_defaults().is_empty(),
             functions: !plan.functions.is_empty(),
             live_reads: plan.has_live_sources(),
             system_spacing: exact_core_plan::needs_system_spacing(plan),
             rereads: plan.has_http_context(),
+            shared_answers: plan.shares_answers(),
             timeouts: plan.has_timeouts(),
             scalars: !plan.scalar_counts.is_empty(),
             date_styles: !plan.date_styles.is_empty(),
             route_results: plan.has_route_results(),
+            send_keys: plan.has_send_keys(),
+            file_drops: crate::selection::file_drops(plan),
             gestures: swift_hooks::needs_gesture_bridge(plan),
             ibex_carrier,
             app_http: false,
+            app_upload: false,
+            app_download: false,
+            app_secrets: false,
             select_control: crate::selection::select_control(plan, false, false),
             live_options: exact_core_plan::select_mounts(plan).next().is_some(),
+            suggestions: crate::selection::suggestions(plan),
+            inset_clip: exact_core_plan::inset::inset_clip(plan),
+            text_size_limit: exact_core_plan::text_size_limit(plan),
             switch_control: crate::selection::switch_control(plan, false, false),
             grouped_rows: exact_core_plan::presentation::has_grouped_rows(plan),
             key_routes: crate::selection::window_keys(plan),
+            pointer_events: exact_core_plan::pointer_events(plan),
+            pointer_samples: plan.names_samples(),
             context_events: crate::selection::context_events(plan),
             shortcuts: crate::selection::shortcuts(plan),
             button_hints: crate::selection::control_hints(plan),
+            access_options: exact_core_plan::access_options(plan),
+            accessibility_actions: exact_core_plan::accessibility_actions(plan),
+            access_focus: crate::selection::accessibility_focus(plan),
+            access_disabled: crate::selection::access_disabled(plan),
             press_detail: plan.reads_mouse_record(),
+            apple_backdrop: super::scene_headers::holds_backdrops(plan, false),
+            modal_panels: crate::selection::modal_panels(plan),
             popover_side: crate::selection::popover_side(plan),
+            popover_anchor: crate::selection::popover_anchor(plan),
             background_layers: crate::selection::background_layers(plan),
+            box_edges: crate::selection::box_edges(plan),
             markdown_runs: crate::selection::markdown_labels(plan),
             bundle_version: exact_core_plan::host_facts::reads_bundle_version(plan),
             localized: exact_origin_state::time::reads_region(plan),
-            // A `live` read that waits after a failure asks when the app returns.
-            wall_clock: exact_origin_state::time::reads_wall_clock(plan) || plan.has_live_sources(),
+            wall_clock: crate::selection::reads_wall_clock(plan),
+            page: exact_core_plan::host_facts::reads_window_visibility(plan),
+            activities: exact_core_plan::uses_activities(plan),
         };
         (archive != Self::default()).then_some(archive)
     }
 
-    fn recipe(
+    pub(super) fn recipe(
         self,
         base: &str,
         target: &str,
@@ -135,12 +179,17 @@ impl SessionArchive {
             self.scalars,
             self.date_styles,
             self.route_results,
+            self.shared_answers,
+            self.send_keys,
         ]);
         if self.date_styles {
             dir.push_str("-dates");
         }
         if self.route_results {
             dir.push_str("-results");
+        }
+        if self.send_keys {
+            dir.push_str("-send-keys");
         }
         if self.functions {
             dir.push_str("-functions");
@@ -157,6 +206,9 @@ impl SessionArchive {
         if self.rereads {
             dir.push_str("-rereads");
         }
+        if self.shared_answers {
+            dir.push_str("-answers");
+        }
         if self.live_reads {
             dir.push_str("-live");
         }
@@ -169,10 +221,39 @@ impl SessionArchive {
         catalogue_flags(&mut flags, catalogue, false);
         let shortcuts = self.shortcuts && !flags.contains(&"exact_native");
         for (needed, suffix, flag) in [
+            (self.file_drops, "-file-drops", "exact_mac_file_drops"),
+            (
+                self.layout_pan || self.development,
+                "-layout-pan",
+                "exact_layout_pan",
+            ),
             (shortcuts, "-shortcuts", "exact_shortcuts"),
             (self.button_hints, "-advisory", "exact_advisory"),
+            (self.access_options, "-access", "exact_access_options"),
+            (
+                self.accessibility_actions,
+                "-access-actions",
+                "exact_accessibility_actions",
+            ),
+            (self.access_focus, "-access-focus", "exact_access_focus"),
+            (
+                self.access_disabled,
+                "-access-disabled",
+                "exact_access_disabled",
+            ),
             (self.press_detail, "-press-detail", "exact_press_detail"),
+            (
+                self.apple_backdrop,
+                "-apple-backdrop",
+                "exact_apple_backdrop",
+            ),
+            (self.modal_panels, "-modal-panels", "exact_popovers"),
             (self.popover_side, "-popover-side", "exact_popover_side"),
+            (
+                self.popover_anchor,
+                "-popover-anchor",
+                "exact_popover_anchor",
+            ),
             (
                 self.background_layers,
                 "-background-layers",
@@ -180,12 +261,21 @@ impl SessionArchive {
             ),
             (catalogue.ends_with("-images"), "", "exact_vector_images"),
             (self.app_http, "-http", "exact_app_http"),
+            (self.app_upload, "-upload", "exact_app_upload"),
+            (self.app_download, "-download", "exact_app_download"),
+            (self.app_secrets, "-secrets", "exact_app_secrets"),
             (self.markdown_runs, "-markdown", "exact_apple_markdown"),
             (self.development, "-development", super::IOS_DEVELOPMENT),
             (self.key_routes, "-keys", "exact_key_routes"),
+            (self.pointer_events, "-pointer", "exact_pointer_events"),
+            (self.pointer_samples, "-samples", "exact_pointer_samples"),
             (self.context_events, "-context", "exact_context_events"),
             (self.select_control, "-select", "exact_select_control"),
             (self.live_options, "-live-options", "exact_live_options"),
+            (self.suggestions, "-suggestions", "exact_suggestions"),
+            (self.box_edges, "-box-edges", "exact_box_edges"),
+            (self.inset_clip, "-inset-clip", "exact_inset_clip"),
+            (self.text_size_limit, "-text-size", "exact_text_size_limit"),
             (self.switch_control, "-switch", "exact_switch_control"),
             (self.grouped_rows, "-grouped", "exact_grouped_rows"),
             (
@@ -195,6 +285,8 @@ impl SessionArchive {
             ),
             (self.localized, "-localized", "exact_localized"),
             (self.wall_clock, "-wall-clock", "exact_wall_clock"),
+            (self.page, "-page", "exact_page"),
+            (self.activities, "-activities", "exact_activities"),
         ] {
             if needed {
                 dir.push_str(suffix);

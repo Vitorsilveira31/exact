@@ -1,0 +1,63 @@
+component App:
+  state selected = false
+  state edits = 0
+  state seen = ""
+  state shown = true
+  state locked = false
+  state keep = false
+  state rows = range(20)
+  action selectCard:
+    selected = true
+    seen = seen + "p"
+  action edit:
+    edits = edits + 1
+    seen = seen + "e"
+  action mark(name: string):
+    seen = seen + name
+  action setKeep(value: bool):
+    keep = value
+    seen = seen + (value ? "+" : "-")
+  action lock:
+    locked = true
+    seen = seen + "k"
+  action leave:
+    shown = false
+    seen = seen + "l"
+  view:
+    column width="100%" height="100%":
+      button "Travel" press=selectCard dblclick=edit aria-pressed=selected testId="card"
+      text `Edits: ${edits}` testId="edits"
+      button "Open" dblclick=mark("o") testId="only"
+      view role="button" width=120 height=50 press=mark("c") dblclick=mark("C") testId="tile":
+        text "Tile" testId="tileText"
+      view width=120 height=120 dblclick=mark("b") testId="box":
+        text "Inside" testId="inside"
+        button "Inner" press=mark("i") testId="inner"
+      text "Word" width=100 dblclick=mark("w") testId="word"
+      text "Link" role="button" width=100 press=mark("t") dblclick=mark("T") testId="linked"
+      svg testId="drawing" viewBox="0 0 100 100" width=100 height=40 dblclick=mark("s"):
+        rect x=10 y=10 width=80 height=80 fill="#2266cc"
+      image "symbol:star" testId="picture" width=40 height=40 alt="Star" dblclick=mark("m")
+      view width=100 height=20 pointerup=mark("u") dblclick=mark("U") testId="heard"
+      view width=100 height=20 dblclick=mark("n") testId="under"
+      label width=200 height=24 dblclick=mark("y") testId="label":
+        text "Keep" testId="keepTitle"
+        input type="checkbox" checked=keep change=setKeep
+      button "Off" press=mark("x") dblclick=mark("X") disabled=true testId="off"
+      button aria-label="Disabled" disabled=true press=mark("x") width=120 height=24:
+        box width=100 height=18 pointerdown=mark("h") dblclick=mark("H") testId="child"
+      button "Lock" press=lock dblclick=mark("K") disabled=locked testId="lock"
+      view width=200 height=20 dblclick=mark("a") testId="around":
+        text "Read that" width=200 height=20 user-select="text" testId="within"
+      view width=200 height=20 gesture="swipe(both); tap(taps=2)" swipeleft=mark("x") dblclick=mark("z") testId="swiped"
+      text "Balanced words here" width=200 text-wrap="balance" dblclick=mark("g") testId="glyphs"
+      button "Details" commandfor="details" command="show-modal" testId="details"
+      dialog id="details" aria-label="Details" width=300 height=200:
+        view width=200 height=80 dblclick=mark("d") testId="note"
+      if shown:
+        button "Once" press=leave dblclick=mark("L") testId="once"
+      text seen testId="seen"
+      // A worker engine needs a virtual list.
+      list virtualized=true width=320 height=80:
+        for i in rows key=i:
+          text `Row ${i}`

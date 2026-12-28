@@ -17,5 +17,6 @@ mod limits_sweep;
 mod limits_walks;
 mod pair;
 mod parity;
+mod runtime_dial;
 mod scale;
 mod scale_css;

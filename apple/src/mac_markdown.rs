@@ -37,7 +37,20 @@ pub unsafe extern "C" fn exact_mac_markdown(
         .map(|n| unsafe { Range::new(*ranges.add(2 * n), *ranges.add(2 * n + 1)) })
         .collect();
     let json = if command.is_empty() {
-        wire::style(source, selections.first().copied())
+        let selection = selections.first().copied();
+        use std::fmt::Write;
+        let style = exact_markdown::style(source, selection);
+        let mut json = wire::styled(&style);
+        json.pop();
+        json.push_str(",\"content\":[");
+        for (i, p) in style.paragraphs.iter().enumerate() {
+            if i != 0 {
+                json.push(',');
+            }
+            write!(json, "{}", p.content).unwrap();
+        }
+        json.push_str("]}");
+        json
     } else if command == "selection" {
         wire::selection_ranges(source, &selections)
     } else {

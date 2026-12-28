@@ -15,7 +15,9 @@ use exact_plan::{ActionsId, Opcode};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-const EFFECTS: &str = "@local/effects";
+/// The mutation that receives each operation of a local module called as a statement. No
+/// source can name it.
+pub const EFFECTS: &str = "@local/effects";
 
 /// The mutation that receives `name`, a local module's operation called as a statement.
 pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::MutationsId> {
@@ -262,6 +264,16 @@ impl Lowerer<'_> {
         Ok(())
     }
 
+    fn record_share_files(&mut self, action: ActionsId, asm: &Asm, files: Option<&Expr>) {
+        if let (Some(files), Some(sites)) = (files, &mut self.sites) {
+            if let Some(paths) = share_paths(files) {
+                sites
+                    .share_files
+                    .insert((action, asm.position() as usize), paths);
+            }
+        }
+    }
+
     fn record_host_call(&mut self, action: ActionsId, asm: &Asm, span: Span) {
         if let Some(commands) = self
             .sites
@@ -278,6 +290,65 @@ impl Lowerer<'_> {
             plan.str(m.package).starts_with("local/")
                 && contract_syntax::inline::commands(body, plan.str(plan.source(m.source).name))
         })
+    }
+
+    /// The slot that holds the person's choice to hide this split's pane.
+    pub(super) fn pane_slot(
+        &mut self,
+        call: &str,
+        split: &Expr,
+        span: Span,
+    ) -> Result<exact_plan::SlotsId, LowerError> {
+        let index = match split {
+            Expr::Str(route, _) => self.types.shapes.route_splits.get(route).copied(),
+            _ => None,
+        };
+        let Some(index) = index else {
+            let message = format!("{call} needs the literal name of a declared split");
+            return crate::error::err("type-argument", message, span);
+        };
+        if let Some(sites) = &mut self.sites {
+            sites.pane_choice.get_or_insert_with(|| (call.into(), span));
+        }
+        // The system's own controls hide any list, so one call gives every split its choice.
+        if self.b.plan().pane_slots().next().is_none() {
+            let boolean = self.ty_id(&Ty::Bool)?;
+            let shown = self.b.constant(&exact_plan::Value::Bool(false));
+            for row in 0..self.types.shapes.route_splits.len() {
+                let name = format!("{}{row}", exact_plan::Plan::PANE_HIDDEN);
+                self.b.slot(&name, boolean, shown);
+                if let Some(sites) = &mut self.sites {
+                    sites.slots.push(crate::Declared {
+                        name,
+                        span,
+                        instance: 0,
+                        component: None,
+                    });
+                }
+            }
+        }
+        let mut slots = self.b.plan().pane_slots();
+        let slot = slots.find(|(row, _)| *row == index).unwrap().1;
+        Ok(slot)
+    }
+
+    /// The panes that an action shows or hides are among its writes.
+    pub(super) fn pane_writes(
+        &mut self,
+        body: &[Stmt],
+        writes: &mut Vec<exact_plan::SlotsId>,
+    ) -> Result<(), LowerError> {
+        let calls = std::cell::RefCell::new(Vec::new());
+        contract_syntax::inline::any_command(body, &|name, args| {
+            if let ("showPane" | "hidePane", [split]) = (name, args) {
+                calls.borrow_mut().push((name.to_owned(), split.clone()));
+            }
+            false
+        });
+        for (name, split) in calls.into_inner() {
+            writes.push(self.pane_slot(&name, &split, split.span())?);
+        }
+        Ok(())
     }
 
     /// Unit effects share a private receiver. Parallel mode preserves
@@ -326,6 +397,17 @@ impl Lowerer<'_> {
     ) -> Result<(), LowerError> {
         let argc = arguments(argc, span)?;
         self.record_host_call(action, asm, span);
+        if let Some(sites) = self
+            .sites
+            .as_mut()
+            .filter(|_| matches!(name, "showModal" | "close"))
+        {
+            let declared = sites.actions.get(action.0 as usize).map(|a| a.instance);
+            if let Some(instance) = sites.callee.or(declared) {
+                let at = (action, asm.position() as usize);
+                sites.dialog_commands.insert(at, instance);
+            }
+        }
         if let Some(mutation) = local_effect(self.b.plan(), name) {
             asm.send(mutation, self.b.str(name), argc);
             return Ok(());
@@ -333,6 +415,64 @@ impl Lowerer<'_> {
         self.sets_locale |= name == "setLocale";
         asm.command(self.b.str(name), argc);
         Ok(())
+    }
+
+    /// The command that names the action which the result of `command` runs, with the held values.
+    fn command_then(
+        &mut self,
+        command: &str,
+        action: ActionsId,
+        asm: &mut Asm,
+        (name, held, span): (&str, &[Expr], Span),
+        scope: &Scope,
+        locals: &mut u16,
+    ) -> Result<(), LowerError> {
+        let selects = command == "setSelectionRange";
+        let moves = command == "motion";
+        let refuse = |name: &str| {
+            let (id, message) = if moves {
+                ("type-motion", format!("`then=` runs an action with the values it is given: declare `action {name}()`, or one parameter for each value"))
+            } else if selects {
+                ("type-set-selection-range", format!("`then=` runs an action with the values it is given, then the outcome and the range that the field has selected: declare `action {name}(…, outcome: string, start: number, end: number)` with one parameter for each value"))
+            } else {
+                ("type-scroll-into-view", format!("`then=` runs an action with the values it is given and then how the scroll ended: declare `action {name}(…, outcome: string)` with one parameter for each value"))
+            };
+            crate::error::err(id, message, span)
+        };
+        let (prefix, result): (_, &[Ty]) = if moves {
+            (exact_plan::MOTION_THEN, &[])
+        } else if selects {
+            (
+                exact_plan::SELECTION_THEN,
+                &[Ty::String, Ty::Number, Ty::Number],
+            )
+        } else {
+            (exact_plan::REVEAL_THEN, &[Ty::String])
+        };
+        let shown = contract_syntax::inline::calls::shown(name);
+        let types = &self.types.components[self.components.active_component];
+        let at = self.action_names.get(name).copied();
+        let Some((at, params)) = at.and_then(|at| Some((at, types.actions.get(at)?.clone())))
+        else {
+            return refuse(shown);
+        };
+        let Some(wants) = params.strip_suffix(result) else {
+            return refuse(shown);
+        };
+        if wants.len() != held.len() {
+            return refuse(shown);
+        }
+        for (arg, want) in held.iter().zip(wants) {
+            let given = expr::compile(self, asm, arg, scope, locals)?;
+            if contract_types::fits(want, &given, arg, scope, &self.types.shapes).is_none() {
+                return refuse(shown);
+            }
+            crate::tagged_enums::coerce_id(asm, &given, want);
+        }
+        let plan = self.b.plan();
+        let target = plan.str(plan.action(self.actions[at]).name);
+        let command = format!("{prefix}{target}");
+        self.emit_command(asm, action, &command, held.len() + usize::from(moves), span)
     }
 
     fn stmt(
@@ -369,18 +509,53 @@ impl Lowerer<'_> {
                 span,
                 ..
             } => {
+                if crate::native::is_command(self.b.plan(), source) {
+                    crate::native::check_command(
+                        self.b.plan(),
+                        self.reveal_view,
+                        source,
+                        args,
+                        *span,
+                    )?;
+                }
                 let activity = matches!(
                     source.as_str(),
                     "startActivity" | "updateActivity" | "endActivity"
                 );
                 let declared_params = self.source_params.get(source.as_str()).cloned();
+                let shares = source == exact_plan::SHARE_SEND;
+                let args = if shares {
+                    expr::command_args(source, args)
+                } else {
+                    args.iter().map(Some).collect()
+                };
+                if let (true, Some(Some(Expr::List(files, _)))) = (shares, args.get(3)) {
+                    check_pictures(&root.view, files, "files")?;
+                }
+                let activity_state = match (source.as_str(), args.first()) {
+                    ("startActivity", Some(Some(Expr::Str(kind, _)))) => {
+                        self.cx.activity_states.get(kind).cloned()
+                    }
+                    _ => None,
+                };
                 let mut types = Vec::new();
                 for (i, arg) in args.iter().enumerate() {
-                    let ty = expr::compile(self, asm, arg, scope, locals)?;
+                    let ty = expr::compile_or_none(self, asm, *arg, scope, locals)?;
+                    if shares && arg.is_some() {
+                        asm.simple(Opcode::Some);
+                    }
                     if let Some(want) = declared_params.as_ref().and_then(|ps| ps.get(i)) {
                         crate::tagged_enums::coerce_id(asm, &ty, want);
                     }
                     if activity {
+                        if let (1, Some(want), Ty::Record(got), Some(state)) =
+                            (i, &activity_state, &ty, arg)
+                        {
+                            if want != got {
+                                return crate::error::err("type-activity-send",
+                                    format!("startActivity received {got}. Pass the {want} record declared for this activity in app.json."), state.span());
+                            }
+                        }
                         let ty = contract_types::activity_option_type(source, i).unwrap_or(ty);
                         types.push(self.ty_id(&ty)?.0.to_string());
                     }
@@ -397,6 +572,9 @@ impl Lowerer<'_> {
                     asm.op(Opcode::SendKey, &[exact_plan::asm::Arg::Idx(m.0)]);
                 }
                 self.record_host_call(action, asm, *span);
+                if shares {
+                    self.record_share_files(action, asm, args[3]);
+                }
                 asm.send(m, source, arguments(count, *span)?);
             }
             Stmt::Refresh { target, .. }
@@ -427,8 +605,22 @@ impl Lowerer<'_> {
             }
             // A statically bound call expands to a block whose locals drop
             // before the next statement (LLP 1089 D8).
-            Stmt::Call { args, body, .. } => {
-                self.block(action, asm, body, scope, locals, Some(args.len()))?
+            Stmt::Call {
+                action: callee,
+                args,
+                body,
+                ..
+            } => {
+                let index = self.action_names.get(callee.as_str()).copied();
+                let outer = self.sites.as_mut().map(|sites| {
+                    let own = index.and_then(|i| sites.actions.get(i)).map(|a| a.instance);
+                    std::mem::replace(&mut sites.callee, own)
+                });
+                let result = self.block(action, asm, body, scope, locals, Some(args.len()));
+                if let Some(sites) = &mut self.sites {
+                    sites.callee = outer.flatten();
+                }
+                result?
             }
             // Hosts receive records positionally, so the field names are sent
             // as arguments: `observe(name, Shape(a=x), sev)` becomes
@@ -465,6 +657,20 @@ impl Lowerer<'_> {
                     expr::compile_or_none(self, asm, Some(arg), scope, locals)?;
                 }
                 self.emit_command(asm, action, name, flat.len(), *span)?;
+            }
+            // The assignment before it stores the initial value.
+            Stmt::Command { name, args, span }
+                if name == contract_syntax::inline::forget::FORGET =>
+            {
+                expr::compile(self, asm, &args[0], scope, locals)?;
+                self.record_host_call(action, asm, *span);
+                asm.command(self.b.str(exact_plan::FORGET), 1);
+            }
+            Stmt::Command { name, args, span }
+                if matches!(name.as_str(), "showPane" | "hidePane") =>
+            {
+                let slot = self.pane_slot(name, &args[0], *span)?;
+                asm.bool(name == "hidePane").store_slot(slot);
             }
             Stmt::Command { name, args, span } if name == "sendGameMessage" => {
                 let [surface, topic, payload, rest @ ..] = args.as_slice() else {
@@ -509,13 +715,27 @@ impl Lowerer<'_> {
                 }
                 let iframe = name == "postMessage"
                     && !matches!(args.get(1), Some(Expr::Str(target, _)) if self.canvas_targets.contains(target));
+                if name == "copyImage" {
+                    check_pictures(&self.root.view, args, "copyImage")?;
+                    if let Some(sites) = &mut self.sites {
+                        sites.copy_image.get_or_insert(*span);
+                    }
+                }
+                let then = expr::command_then(args);
                 let args = expr::command_args(name, args);
                 let files = match (name.as_str(), args.as_slice()) {
                     ("share", [_, _, _, files, ..]) => *files,
                     _ => None,
                 };
                 if let Some(Expr::List(files, _)) = files {
-                    share_files(&self.root.view, files, self.sites.as_mut())?;
+                    check_pictures(&self.root.view, files, "files")?;
+                }
+                let preview = match (name.as_str(), args.as_slice()) {
+                    ("share", [.., _, _, Some(preview)]) if args.len() == 6 => Some(*preview),
+                    _ => None,
+                };
+                if let Some(preview) = preview {
+                    check_pictures(&self.root.view, std::slice::from_ref(preview), "preview")?;
                 }
                 if name == "scrollIntoView" {
                     crate::collection::check_reveal(self.reveal_view, &args)?;
@@ -533,11 +753,19 @@ impl Lowerer<'_> {
                         locals,
                     )?;
                 }
-                if let (Some(files), Some(sites)) = (files, &mut self.sites) {
+                self.record_share_files(action, asm, files);
+                if let (Some(preview), Some(sites)) = (preview, &mut self.sites) {
                     let call = (action, asm.position() as usize);
-                    sites.share_files.insert(call, files.span());
+                    sites.share_previews.insert(call, preview.span());
                 }
-                self.emit_command(asm, action, name, args.len() + usize::from(iframe), *span)?;
+                // A motion and its action are one command, with the element's `id` first.
+                if name != "motion" || then.is_none() {
+                    let argc = args.len() + usize::from(iframe);
+                    self.emit_command(asm, action, name, argc, *span)?;
+                }
+                if let Some(then) = then {
+                    self.command_then(name, action, asm, then, scope, locals)?;
+                }
             }
             Stmt::If {
                 cond,
@@ -671,34 +899,39 @@ impl Lowerer<'_> {
     }
 }
 
-/// Check literal picture ids only when the expanded view has a closed set
-/// of ids. Even then, only the host can tell which pictures are mounted.
-fn share_files(
-    view: &[Node],
-    files: &[Expr],
-    mut sites: Option<&mut crate::Sites>,
-) -> Result<(), LowerError> {
-    let mut wanted = Vec::new();
+/// Only a list made entirely of picture references rules out an app file.
+fn share_paths(files: &Expr) -> Option<Vec<(Span, String)>> {
+    let Expr::List(files, _) = files else {
+        return Some(Vec::new());
+    };
+    let mut paths = Vec::new();
+    let mut computed = false;
     for file in files {
-        let value = match file {
-            Expr::Str(s, span) => {
-                if let Some(id) = s.strip_prefix('#') {
-                    wanted.push((id, *span));
-                }
-                s
-            }
+        let literal = match file {
+            Expr::Str(s, _) => Some(s),
             Expr::Template(parts, _) => match parts.as_slice() {
-                [TemplatePart::Text(s)] => s,
-                _ => continue,
+                [TemplatePart::Text(s)] => Some(s),
+                _ => None,
             },
-            _ => continue,
+            _ => None,
         };
-        if value.starts_with("app:/") {
-            if let Some(sites) = &mut sites {
-                sites.share_paths.insert(file.span());
-            }
+        match literal {
+            Some(s) if s.starts_with('#') => {}
+            Some(s) => paths.push((file.span(), s.clone())),
+            None => computed = true,
         }
     }
+    (computed || !paths.is_empty()).then_some(paths)
+}
+
+/// Check literal picture ids only when the expanded view has a closed set
+/// of ids. Even then, only the host can tell which pictures are mounted.
+fn check_pictures(view: &[Node], files: &[Expr], argument: &str) -> Result<(), LowerError> {
+    let pictures = files.iter().filter_map(|file| match file {
+        Expr::Str(s, span) => Some((s.strip_prefix('#')?, *span)),
+        _ => None,
+    });
+    let wanted: Vec<_> = pictures.collect();
     if wanted.is_empty() {
         return Ok(());
     }
@@ -747,6 +980,16 @@ fn share_files(
         }
     }
     match wanted.into_iter().find(|(id, _)| !ids.contains(id)) {
+        Some((id, at)) if argument == "copyImage" => crate::err(
+            "lower-share-picture",
+            format!(r##"`copyImage("#{id}")` names no element. Give the element to copy `id="{id}"`"##),
+            at,
+        ),
+        Some((id, at)) if argument == "preview" => crate::err(
+            "lower-share-picture",
+            format!(r##"`preview="#{id}"` names no element. Give the element to show in the share sheet `id="{id}"`"##),
+            at,
+        ),
         Some((id, at)) => crate::err(
             "lower-share-picture",
             format!("`files=[\"#{id}\"]` names no element: nothing in the view has `id=\"{id}\"`, so there is no element to draw. Give the element to share `id=\"{id}\"`"),

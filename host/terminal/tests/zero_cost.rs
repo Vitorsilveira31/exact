@@ -117,6 +117,7 @@ component App
 fn unsplit_terminal_keeps_its_storage() {
     let plan = contract::compile_terminal("component App:\n  view:\n    text \"hello\"\n").unwrap();
     let host = Host::boot(plan, "/", (), (), Mode::Fullscreen, 40, 10).unwrap();
-    assert!(std::mem::size_of_val(host.companion()) <= 104);
-    assert!(std::mem::size_of_val(&host) <= 7368);
+    // 24 bytes hold the map of Markdown texts, which the engine reads once.
+    assert!(std::mem::size_of_val(host.companion()) <= 128);
+    assert!(std::mem::size_of_val(&host) <= 7392);
 }

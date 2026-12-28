@@ -1,5 +1,8 @@
 //! App-local files declared in `host.macos.resources`.
-use exact_apple_tool::reject_if;
+use exact_apple_tool::{
+    build::{mac_store::Package, CoreArchivePlan},
+    reject_if,
+};
 use serde::Deserialize;
 use std::{
     borrow::Cow,
@@ -9,6 +12,13 @@ use std::{
 };
 
 const FIELD: &str = "host.macos.resources";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Binary {
+    bin: String,
+    to: String,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,70 +37,116 @@ impl Mapping {
 pub(crate) struct Resources {
     app: PathBuf,
     rows: Vec<(Mapping, Tree)>,
+    binary: Option<(Binary, Package)>,
 }
 
-fn mappings(app_dir: &Path, allow_helper: bool) -> Result<Vec<Mapping>, String> {
+#[derive(Default)]
+struct Mappings {
+    files: Vec<(usize, Mapping)>,
+    binary: Option<Binary>,
+}
+
+fn mappings(app_dir: &Path, allow_prebuilt: bool) -> Result<Mappings, String> {
     let path = app_dir.join("app.json");
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Mappings::default()),
         Err(e) => return Err(format!("read {}: {e}", path.display())),
     };
     let manifest: serde_json::Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))?;
     let Some(value) = manifest.pointer("/host/macos/resources") else {
-        return Ok(Vec::new());
+        return Ok(Mappings::default());
     };
     let rows = value
         .as_array()
-        .ok_or_else(|| format!("{FIELD} must be an array of from/to objects"))?;
-    let mut mappings = Vec::with_capacity(rows.len());
+        .ok_or_else(|| format!("{FIELD} must be an array of resource mappings"))?;
+    let mut mappings = Mappings::default();
     let mut destinations = BTreeMap::new();
     let mut helper = false;
     for (index, row) in rows.iter().enumerate() {
         let field = format!("{FIELD}[{index}]");
-        reject_if!(!row.is_object() => "{field} must be an object with from and to paths");
-        let mapping = Mapping::deserialize(row).map_err(|e| format!("{field}: {e}"))?;
-        let from = &mapping.from;
-        for name in from.split('/') {
-            source_name(name).map_err(|e| format!("{field}.from {from:?}: {e}"))?;
-        }
-        if let Some(name) = mapping.helper() {
-            reject_if!(!allow_helper => crate::build::HELPER_SIGNING.into());
+        reject_if!(!row.is_object() => "{field} must be an object with to and either from or bin");
+        let to = row["to"]
+            .as_str()
+            .ok_or_else(|| format!("{field}.to must be a path"))?;
+        if let Some(name) = to.strip_prefix("Helpers/") {
+            reject_if!(!allow_prebuilt && row.get("bin").is_none() => crate::build::HELPER_SIGNING.into());
             reject_if!(helper || name.starts_with('.') || name.contains('/') || component(name).is_err() =>
-                "{field}.to {:?}: use one flat Helpers/<name> destination", mapping.to);
+                "{field}.to {:?}: use one flat Helpers/<name> destination", to);
             reject_if!(Path::new(crate::package::MCP_RELAY).ends_with(folded(name).as_ref()) =>
-                "{field}.to {:?}: choose another name, host.macos.mcpRelay uses this one", mapping.to);
+                "{field}.to {:?}: choose another name, host.macos.mcpRelay uses this one", to);
             helper = true;
         } else {
-            reserve(&mapping.to, &mut destinations)
-                .map_err(|e| format!("{field}.to {:?}: {e}", mapping.to))?;
+            reject_if!(row.get("bin").is_some() => "{field}.bin requires a Helpers/<name> destination");
+            reserve(to, &mut destinations).map_err(|e| format!("{field}.to {to:?}: {e}"))?;
         }
-        mappings.push(mapping);
+        if row.get("bin").is_some() {
+            mappings.binary = Some(Binary::deserialize(row).map_err(|e| format!("{field}: {e}"))?);
+        } else {
+            let mapping = Mapping::deserialize(row).map_err(|e| format!("{field}: {e}"))?;
+            for name in mapping.from.split('/') {
+                source_name(name).map_err(|e| format!("{field}.from {:?}: {e}", mapping.from))?;
+            }
+            mappings.files.push((index, mapping));
+        }
     }
     Ok(mappings)
 }
 
-pub(crate) fn declares_helper(app_dir: &Path) -> Result<bool, String> {
-    Ok(mappings(app_dir, true)?
-        .iter()
-        .any(|m| m.helper().is_some()))
+fn package_name(app: &Path) -> Result<String, String> {
+    crate::MacosAppConfig::load(app)?
+        .rust_package
+        .ok_or_else(|| {
+            format!("Set rust.module.package to the package that supplies {FIELD}[].bin.")
+        })
 }
 
-pub(crate) fn plan(app_dir: &Path, allow_helper: bool) -> Result<Resources, String> {
-    let rows = mappings(app_dir, allow_helper)?;
-    if rows.is_empty() {
+fn package(app: &Path, binary: &Binary) -> Result<Package, String> {
+    let name = package_name(app)?;
+    Ok(Package::resolve_targets(app, &name, Some(&binary.bin))?)
+}
+
+pub(crate) fn helper_blocker(
+    app: &Path,
+    signed_direct: bool,
+    release: bool,
+    use_pack: bool,
+) -> Result<Option<&'static str>, String> {
+    let rows = mappings(app, true)?;
+    if rows.binary.is_some() {
+        reject_if!(use_pack => "host.macos.resources[].bin needs a source build. Omit --host-pack and --export-host-pack.");
+        if !signed_direct {
+            return Ok(Some("host.macos.resources[].bin requires a signed build. Omit --unsigned and use the direct profile."));
+        }
+        package_name(app)?;
+    }
+    let prebuilt = rows.files.iter().any(|(_, m)| m.helper().is_some());
+    Ok((prebuilt && !(signed_direct && release)).then_some(crate::build::HELPER_SIGNING))
+}
+
+pub(crate) fn plan(app_dir: &Path, allow_prebuilt: bool) -> Result<Resources, String> {
+    let rows = mappings(app_dir, allow_prebuilt)?;
+    if rows.files.is_empty() && rows.binary.is_none() {
         return Ok(Resources::default());
     }
     let app = crate::build::resolve(app_dir)?;
-    let mut planned = Vec::with_capacity(rows.len());
-    for (index, mapping) in rows.into_iter().enumerate() {
+    let binary = rows
+        .binary
+        .map(|b| package(&app, &b).map(|pkg| (b, pkg)))
+        .transpose()?;
+    let mut planned = Vec::with_capacity(rows.files.len());
+    for (index, mapping) in rows.files {
         let from = &mapping.from;
-        let tree = inspect(&app, from, mapping.helper().is_some())
+        let tree = inspect(&app, &app, from, mapping.helper().is_some())
             .map_err(|e| format!("{FIELD}[{index}].from {from:?}: {e}"))?;
         planned.push((mapping, tree));
     }
-    Ok(Resources { app, rows: planned })
+    Ok(Resources {
+        app,
+        rows: planned,
+        binary,
+    })
 }
 
 // Compare names the same way as static route outputs, including on case-sensitive volumes.
@@ -136,7 +192,7 @@ fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(),
     let root = folded(tail.split('/').next().unwrap());
     const RESERVED: &str = "choose a name outside the host's reserved bundle resources";
     reject_if!(root.ends_with(".lproj") || matches!(root.as_ref(),
-        "plan.bin" | "origin.plan" | "app.ibc" | "exactappicon.icns" | "vectors.bin" | "font-stacks.json"
+        "plan.bin" | "origin.plan" | "app.ibc" | "exactappicon.icns" | "vectors.bin" | "font-stacks.json" | "exactdragreads.json" | "exactsharereads.json"
         | "assets" | "exactimages" | "webviews" | "delivery.json" | "delivery-assets.json"
         | "info.plist" | "infoplist.strings" | "coderesources" | "_codesignature") => RESERVED);
     tail.split('/').try_for_each(component)?;
@@ -156,13 +212,46 @@ fn reserve(to: &str, names: &mut BTreeMap<String, (String, bool)>) -> Result<(),
 
 impl Resources {
     pub(crate) fn helper(&self) -> Option<&Path> {
+        if let Some((bin, _)) = &self.binary {
+            return Some(Path::new(&bin.to));
+        }
         self.rows
             .iter()
             .find_map(|(row, _)| row.helper().map(|_| Path::new(&row.to)))
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.rows.is_empty()
+        self.rows.is_empty() && self.binary.is_none()
+    }
+
+    pub(crate) fn stage_binary(
+        &self,
+        work: &Path,
+        plan: &CoreArchivePlan,
+        contents: &Path,
+    ) -> Result<Option<PathBuf>, String> {
+        let Some((bin, package)) = &self.binary else {
+            return Ok(None);
+        };
+        let package = plan.mac_store_package.as_ref().unwrap_or(package);
+        let artifact = package.build_binary(work, plan, &bin.bin)?;
+        // Cargo can hard-link an executable into deps. Inspect and sign a private copy.
+        let copy = tempfile::tempdir_in(work).map_err(|e| e.to_string())?;
+        let from = "helper";
+        fs::copy(artifact, copy.path().join(from)).map_err(|e| e.to_string())?;
+        let tree = inspect(&self.app, copy.path(), from, true)
+            .map_err(|e| format!("{FIELD} binary {:?}: {e}", bin.bin))?;
+        let row = Mapping {
+            from: from.into(),
+            to: bin.to.clone(),
+        };
+        Resources {
+            app: copy.path().into(),
+            rows: vec![(row, tree)],
+            binary: None,
+        }
+        .stage(contents)?;
+        Ok(Some(contents.join(&bin.to)))
     }
 
     #[cfg(not(unix))]
@@ -186,7 +275,7 @@ impl Resources {
 type Tree = std::convert::Infallible;
 
 #[cfg(not(unix))]
-fn inspect(_: &Path, _: &str, _: bool) -> io::Result<Tree> {
+fn inspect(_: &Path, _: &Path, _: &str, _: bool) -> io::Result<Tree> {
     Err(io::Error::other("check bundle resources on a Unix host"))
 }
 
@@ -263,10 +352,10 @@ mod files {
         pub(super) header: Option<Box<[u8]>>,
     }
 
-    pub(super) fn inspect(app: &Path, from: &str, helper: bool) -> io::Result<Tree> {
+    pub(super) fn inspect(app: &Path, root: &Path, from: &str, helper: bool) -> io::Result<Tree> {
         use exact_toolchain_api::macho::{verify_slice, MachoPolicy, CPU_TYPE_ARM64};
         use io::Error;
-        let file = resolve(app, from)?;
+        let file = resolve(root, from)?;
         let mut tree = Tree::inspect(&file, helper)?;
         if helper {
             let config = crate::MacosAppConfig::load(app).map_err(Error::other)?;

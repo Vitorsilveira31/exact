@@ -1,7 +1,7 @@
 check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-post --tests -- --test-threads=4"
-measured_ms = 2635
-budget_ms = 5300
-readings_ms = [2635, 2483, 2498, 2441, 2466]
+measured_ms = 4373
+budget_ms = 8800
+readings_ms = [3591, 4023, 3780, 4265, 4373]
 
 gate = true
 

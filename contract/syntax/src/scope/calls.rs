@@ -90,6 +90,9 @@ impl Rewriter<'_> {
         span: Span,
         command: Option<Span>,
     ) -> R {
+        if self.reads_private_target(name, args)? {
+            return Ok(());
+        }
         if let Some(defaults) = self.defaults {
             self.exprs(args)?;
             if let Some(fields) = defaults.fields.get(name) {
@@ -98,6 +101,13 @@ impl Rewriter<'_> {
                     fill(args, span, fields, key);
                 }
             }
+            return Ok(());
+        }
+        if self.dials.is_some() {
+            self.exprs(args)?;
+        }
+        if let Some(words) = self.dials.as_deref_mut() {
+            words.arguments(name, args, span);
             return Ok(());
         }
         if name == crate::ARRAY_FROM_LENGTH && self.scope.get(Kind::Call, "Array").is_some() {
@@ -131,7 +141,7 @@ impl Rewriter<'_> {
         let intrinsic = routing
             || name == "formatId"
             || STATUS_CALLS.contains(&name.as_str())
-            || (name == "t" && !declared && !self.callable_t());
+            || (name == "t" && !declared && !self.callable("t"));
         if !intrinsic && (declared || !(self.local(name) || roster)) {
             self.scope.rename(Kind::Call, name, span)?;
         }

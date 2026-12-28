@@ -288,7 +288,8 @@ impl Selector {
         let words = words.iter().map(String::as_str).collect::<Vec<_>>();
         let args = match words.as_slice() {
             ["cargo" | "cargo.exe", "test", args @ ..]
-            | ["xvfb-run", "-a", "cargo", "test", args @ ..] => args,
+            | ["xvfb-run", "-a", "cargo", "test", args @ ..]
+            | ["dbus-run-session", "--", "xvfb-run", "-a", "cargo", "test", args @ ..] => args,
             _ => return None,
         };
         let mut test = Self { manifest: join(&cwd, "Cargo.toml")?, ..Self::default() };

@@ -8,6 +8,7 @@ use crate::no_std_collections::{DefaultHasher, HashMap};
 use crate::no_std_prelude::*;
 use crate::*;
 use core::hash::{Hash, Hasher};
+use exact_sort::SmallSort;
 use hashbrown::HashTable;
 
 /// The bookkeeping of a job that shares calculations. Turns reach it only through
@@ -207,13 +208,13 @@ impl Sharing for Owners {
     fn state_text(&self, out: &mut String) {
         use core::fmt::Write;
         let mut records: Vec<_> = self.records.iter().collect();
-        records.sort_unstable_by_key(|(id, _)| id.0);
+        records.small_sort_by_key(|(id, _)| id.0);
         let mut spare: Vec<_> = self
             .spare
             .iter()
             .filter(|(_, ids)| !ids.is_empty())
             .collect();
-        spare.sort_unstable_by_key(|(len, _)| **len);
+        spare.small_sort_by_key(|(len, _)| **len);
         if !records.is_empty() || !spare.is_empty() {
             let _ = writeln!(out, "calculation users {records:?} spare {spare:?}");
         }

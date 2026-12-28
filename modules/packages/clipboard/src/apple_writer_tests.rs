@@ -18,6 +18,14 @@ fn a_serial_writer_needs_a_grant_a_foreground_session_and_a_matching_reply() {
             true,
             &mut request
         ));
+        let png = [0x89, 0x50, 0x4e, 0x47];
+        assert!(!exact_clipboard_writer_begin_png(
+            denied,
+            png.as_ptr(),
+            png.len(),
+            true,
+            &mut request
+        ));
         exact_clipboard_writer_close(denied);
         let writer = exact_clipboard_writer_open(1, 2, true);
         assert!(!writer.is_null());
@@ -67,6 +75,35 @@ fn a_serial_writer_needs_a_grant_a_foreground_session_and_a_matching_reply() {
             &mut request
         ));
         assert!(exact_clipboard_writer_finish(writer, request, false));
+        assert!(!exact_clipboard_writer_begin_png(
+            writer,
+            png.as_ptr(),
+            png.len(),
+            false,
+            &mut request
+        ));
+        assert!(!exact_clipboard_writer_begin_png(
+            writer,
+            std::ptr::null(),
+            MAX_CLIPBOARD_BYTES + 1,
+            true,
+            &mut request
+        ));
+        assert!(exact_clipboard_writer_begin_png(
+            writer,
+            png.as_ptr(),
+            png.len(),
+            true,
+            &mut request
+        ));
+        assert!(!exact_clipboard_writer_begin(
+            writer,
+            text.as_ptr(),
+            text.len(),
+            true,
+            &mut request
+        ));
+        assert!(exact_clipboard_writer_finish(writer, request, true));
         exact_clipboard_writer_close(writer);
     }
 }

@@ -810,6 +810,7 @@ fn refresh_checks_distinguish_pending_sources_and_result_mismatches() {
         "next-trains".into(),
         Entry {
             admission: None,
+            public: [false; 8],
             declaration: Declaration::Widget(widget()),
             plan,
         },
@@ -873,6 +874,21 @@ fn snapshot_v1_refusals_have_the_driver_edit() {
             r#"text title visibility="hidden""#,
             "snapshot-row",
             "use display: none or a condition",
+        ),
+        (
+            r#"text title font-variant-caps="small-caps""#,
+            "snapshot-row",
+            "font-variant-caps",
+        ),
+        (
+            r#"text title -exact-allows-tightening=true"#,
+            "snapshot-row",
+            "-exact-allows-tightening",
+        ),
+        (
+            r#"view -exact-symbol-variant="fill""#,
+            "snapshot-row",
+            "-exact-symbol-variant",
         ),
         (r#"text title z-index=2"#, "snapshot-row", "document order"),
         (
@@ -972,6 +988,11 @@ fn snapshot_v1_refusals_have_the_driver_edit() {
         ),
         (
             r#"view color="color(display-p3 1 0 0)""#,
+            "snapshot-color",
+            "sRGB colour",
+        ),
+        (
+            r#"image "assets/train.png" width=40 height=30 -exact-tint-color="color(display-p3 1 0 0)""#,
             "snapshot-color",
             "sRGB colour",
         ),
@@ -1174,6 +1195,11 @@ fn round3_border_none_literals_slash_radii_and_template_images() {
     }
     for (view, id, edit) in [
         (
+            r#"image "assets/train.png" width=40 height=30 -exact-tint-color=title"#,
+            "snapshot-literal",
+            "write a literal",
+        ),
+        (
             "text title color=title",
             "snapshot-literal",
             "write a literal",
@@ -1284,5 +1310,77 @@ fn a_widget_icon_uses_the_admitted_manifest() {
     std::fs::remove_dir_all(app).unwrap();
     if let Err(error) = result {
         std::panic::resume_unwind(error);
+    }
+}
+
+#[test]
+fn snapshots_refuse_only_a_dial_colour_their_plan_keeps() {
+    let temp = TempDir::new();
+    let dir = &temp.0;
+    std::fs::write(
+        dir.join("app.forma"),
+        "forma sample
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+theme
+  ink.card = oklch(0.5 0.1 hue)  scheme=fixed
+  ink.brand = color(--brand 0.1 0.2 0.3 0.4)
+  AccentColor = light-dark(oklch(0.565 0.15 hue), oklch(0.8 0.15 hue))
+",
+    )
+    .unwrap();
+    for activity in [true, false] {
+        let mut manifest = json!({"app":{"id":"test.snapshot","name":"Test"}});
+        if activity {
+            manifest["live_activities"] = json!([{"kind":"train","component":"Activity",
+                "state":"State","preview":{"title":"Next"}}]);
+        } else {
+            manifest["widgets"] = json!([{"kind":"card","families":["systemSmall"],"component":"Card",
+                "props":"Props","refresh":"refreshCard","preview":{"title":"Next"}}]);
+        }
+        std::fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+        let manifest = Manifest::read(dir).unwrap();
+        let compile = |leaf: &str| {
+            let app = if activity {
+                activity_tests::source(leaf)
+            } else {
+                source(&format!("    {leaf}"), "", "")
+            };
+            let app = format!(
+                r#"color-profile --brand src="assets/brand.icc"
+
+{app}"#
+            );
+            std::fs::write(dir.join("app.contract"), app).unwrap();
+            compile_entries(dir, &manifest)
+        };
+        compile("text title").unwrap();
+        for entry in compile(r#"text title color="AccentColor""#)
+            .unwrap()
+            .values()
+        {
+            let plan = &entry.plan;
+            let accent = plan.theme.iter().map(|row| plan.str(row.value));
+            assert_eq!(
+                accent.collect::<Vec<_>>(),
+                ["light-dark(oklch(0.565 0.15 295), oklch(0.8 0.15 295))"]
+            );
+            let scope = |b: exact_plan::BindingsRow| {
+                b.kind == exact_plan::BindingKind::Style
+                    && b.id == exact_kernel_style::StyleId::AccentColor as u16
+            };
+            assert!(!plan.bindings.iter().any(scope), "no host moves it");
+        }
+        let errors = compile(r#"text title color="ink.card""#)
+            .err()
+            .expect("a snapshot keeps one colour");
+        assert!(
+            errors.iter().any(|e| e.id == "snapshot-color"
+                && e.message.contains("`ink.card`")
+                && e.message.contains("follows a dial")),
+            "{errors:?}"
+        );
     }
 }

@@ -36,7 +36,7 @@ struct ExactSceneControllerMargins {
   var additional_bottom: Float = 0, additional_right: Float = 0
 }
 func decodeChromeItemSpec(_ raw: String) -> (String, String, String) {
-  ("All decks", "", "Search all decks")
+  ("All decks", raw, "Search all decks")
 }
 enum Table { case chrome, chromeitem, controllermargins }
 final class Snapshot {
@@ -48,12 +48,16 @@ final class Snapshot {
   var presenterLive = true
   var generation: UInt32 = 1
   var fieldGeneration: UInt32 = 1
+  var scopeGeneration: UInt32 = 1
   var scope: UInt32?
   var toolbar: UInt32?
   var wrapped = false
   var allowed = true
   var first = "Current Collection"
   var selected = "current"
+  var (unavailable, closed): (UInt32?, UInt32?)
+  // The native bar covers the header and all that it holds.
+  func inert(_ id: UInt32) -> Bool { true }
   func parent(_ id: UInt32) -> Int64 {
     if id == 14 || id == 15 { return 13 }
     return wrapped ? 16 : 11
@@ -68,8 +72,10 @@ final class Snapshot {
   }
   func node(_ id: UInt32) -> ExactContentOwnerId? {
     ExactContentOwnerId(
-      node: id, generation: id == 12 ? fieldGeneration : generation,
-      flags: SceneFlag.editable | (searchFlags & 2 == 0 ? 0 : SceneFlag.disabled))
+      node: id, generation: id == 12 ? fieldGeneration : id == 13 ? scopeGeneration : generation,
+      flags: SceneFlag.editable
+        | (searchFlags & 2 == 0 && id != unavailable ? 0 : SceneFlag.disabled)
+        | (id == closed ? SceneFlag.authoredInert : 0))
   }
   func row<T>(_ id: UInt32, _ table: Table) -> T? {
     if table == .controllermargins { return minimums[id] as? T }
@@ -111,10 +117,13 @@ final class SceneContent: UIView {}
 
 final class SessionView: UIView {
   func scheduleOwnerReport(_ view: SceneContent) { preconditionFailure("unexpected route") }
+  var unbound = false
   var editable = true
   var fieldValues = [UInt32: String]()
   var edits = [String]()
-  func chromeSideText(_ table: Table, _ id: UInt32) -> String { "" }
+  var symbol = ""
+  func chromeSideText(_ table: Table, _ id: UInt32) -> String { symbol }
+  func symbolImage(_ key: String) -> UIImage? { UIImage(systemName: key) }
   var choices = [String]()
   var decline = false
   func deliverSelectValue(_ id: UInt32, _ value: String) {
@@ -128,6 +137,8 @@ final class SessionView: UIView {
   }
   weak var selectionSource: UITextField?
   var cancellations = 0
+  var toggles = [String]()
+  var decision: ExactSceneNativeDecision?
   var snapshot: Snapshot?
   var session: UnsafeMutableRawPointer?
   let owner = UIViewController()
@@ -182,7 +193,7 @@ final class Search: UISearchController {
 
 typealias ExactSceneNode = ExactContentOwnerId
 enum SceneKind: UInt32 { case field = 5 }
-enum SceneFlag { static let disabled: UInt32 = 1, editable: UInt32 = 2 }
+enum SceneFlag { static let disabled: UInt32 = 1, editable: UInt32 = 2, authoredInert: UInt32 = 4 }
 enum SceneTable: UInt32 { case node, chrome, chromeitem, controllermargins }
 extension ExactContentOwnerId {
   var kind: UInt32 { SceneKind.field.rawValue }
@@ -193,6 +204,7 @@ func exact_snapshot_native_chrome_control_exposed(_ scene: Snapshot, _ id: UInt3
 }
 extension Snapshot {
   var raw: Snapshot { self }
+  func option(_ id: UInt32) -> (value: String, name: String?) { (name(id), nil) }
   func name(_ id: UInt32) -> String {
     [13: "Search in", 14: "current", 15: "all"][id] ?? "Search"
   }
@@ -217,10 +229,31 @@ struct ExactSceneNativeDecision {
   var generation: UInt32 = 0
   var allowed: UInt32 = 0
 }
-enum Input { case requestclose }
+enum Input { case requestclose, toggle }
 func exact_session_native_decision(
   _ ptr: UnsafeMutableRawPointer, _ answer: inout ExactSceneNativeDecision
-) -> Bool { false }
+) -> Bool {
+  let host = Unmanaged<SessionView>.fromOpaque(ptr).takeUnretainedValue()
+  guard let decision = host.decision else { return false }
+  answer = decision
+  return true
+}
+
+/// Stands for a presentation, which needs an app. Returns whether the search is still open.
+@MainActor func open(_ controller: UISearchController) -> () -> Bool {
+  var active = true
+  let get: @convention(block) (AnyObject) -> Bool = { _ in active }
+  let set: @convention(block) (AnyObject, Bool) -> Void = { _, next in active = next }
+  let type: AnyClass = objc_allocateClassPair(
+    object_getClass(controller), "OpenSearch\(ObjectIdentifier(controller).hashValue)", 0)!
+  class_addMethod(
+    type, #selector(getter: UISearchController.isActive), imp_implementationWithBlock(get), "B@:")
+  class_addMethod(
+    type, #selector(setter: UISearchController.isActive), imp_implementationWithBlock(set), "v@:B")
+  objc_registerClassPair(type)
+  object_setClass(controller, type)
+  return { active }
+}
 
 @MainActor func selectionObserver(_ field: UITextField) -> SessionView? { searchFieldOwner(field) }
 
@@ -239,12 +272,71 @@ extension SessionView: UITextFieldDelegate {
   func observe(_ field: UITextField) { selectionSource = field }
   func edit(_ field: UITextField) {
     edits.append(field.text ?? "")
-    fieldValues[UInt32(field.tag)] = field.text
+    if !unbound { fieldValues[UInt32(field.tag)] = field.text }
   }
-  func nativeInput(_ id: UInt32, _ input: Input, request: UInt64) -> Bool {
-    cancellations += 1
+  @discardableResult
+  func nativeInput(_ id: UInt32, _ input: Input, request: UInt64 = 0, value: String = "") -> Bool {
+    if input == .toggle {
+      toggles.append("\(value) \((views[id] as? UITextField)?.text ?? "")")
+    } else {
+      cancellations += 1
+      decision?.request = request
+    }
     return true
   }
+}
+
+@available(iOS 26.0, *)
+@MainActor
+func checkSearchPlacement() {
+  let host = SessionView()
+  let scene = Snapshot()
+  host.snapshot = scene
+  let source = UIViewController()
+  host.controllers[1] = source
+  host.navigation[1] = UINavigationController(rootViewController: source)
+  let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+  window.rootViewController = host.navigation[1]
+  window.isHidden = false
+  let item = source.navigationItem
+  func request(stacked: Bool) {
+    scene.searchFlags = 4 | (stacked ? 1 << 16 : 0)
+    var touched = Set<UInt32>()
+    var gates = Set<UInt32>()
+    var geometry = [UInt32]()
+    prepareHeaderSearch(host, scene, Revision(), true, &touched, &gates, &geometry)
+  }
+  func settle(stacked: Bool, _ failure: String) {
+    let bar = item.searchController!.searchBar
+    let limit = Date(timeIntervalSinceNow: 5)
+    let placed = {
+      bar.searchTextField.window != nil && (item.searchBarPlacement == .stacked) == stacked
+    }
+    // No app lays the window out in this process.
+    while !placed(), Date() < limit {
+      window.layoutIfNeeded()
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+    precondition(placed(), failure)
+    RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+    let editor = bar.searchTextField
+    precondition(host.views[12] === editor, "the search lost its editor on the way")
+    precondition(editor.accessibilityLabel == scene.name(12) && editor.text == "query")
+  }
+  request(stacked: false)
+  let search = item.searchController!
+  search.searchBar.searchTextField.text = "query"
+  for stacked in [false, true, false] {
+    request(stacked: stacked)
+    settle(stacked: stacked, "the search kept its old place")
+  }
+  _ = open(search)
+  request(stacked: true)
+  precondition(item.preferredSearchBarPlacement == .automatic, "an open search moved")
+  search.isActive = false
+  search.delegate?.didDismissSearchController?(search)
+  settle(stacked: true, "a closed search kept its old place")
+  precondition(item.searchController === search)
 }
 
 @MainActor
@@ -302,12 +394,21 @@ func checkSearchClear() {
   // UIKit asks for the class bundle while building an accessibility snapshot.
   precondition(Bundle(for: type(of: scope)) == .main)
   precondition(scope.accessibilityLabel == "Search all decks" && !scope.isSelected)
+  for symbol in ["folder", "no.such.symbol", "folder"] {
+    host.symbol = symbol
+    refresh()
+    let drawn = symbol == "folder"
+    precondition((scope.image(for: .normal) != nil) == drawn, "symbol in the search field")
+    precondition(scope.title(for: .normal) == (drawn ? nil : "All decks"), "text in the field")
+    precondition(scope.accessibilityLabel == "Search all decks", "spoken name of the symbol")
+  }
   scene.allowed = false
   delta(11)
-  precondition(!scope.isEnabled, "inert action")
+  precondition(scope.isEnabled && !scope.isUserInteractionEnabled, "inert action")
+  precondition(!scope.accessibilityActivate(), "VoiceOver activated a covered action")
   scene.allowed = true
   delta(11)
-  precondition(scope.isEnabled, "re-enabled action")
+  precondition(scope.isEnabled && scope.isUserInteractionEnabled, "uncovered action")
   for all in [true, false] {
     field.text = ""
     field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
@@ -335,6 +436,28 @@ func checkSearchClear() {
   refresh()
   if #available(iOS 16.0, *) {
     precondition(controller.scopeBarActivation == .onSearchActivation, "late activation")
+    for (flags, activation) in [
+      (1 << 15, UISearchController.ScopeBarActivation.manual), (0, .onSearchActivation),
+    ] {
+      bar.selectedScopeButtonIndex = 1
+      events.searchBar?(bar, selectedScopeButtonIndexDidChange: 1)
+      precondition(host.choices == ["all"])
+      host.choices.removeAll()
+      scene.selected = "current"
+      bar.showsScopeBar = true
+      scene.scopeGeneration += 1
+      scene.scope = 2048 | 1024 | UInt32(flags)
+      refresh()
+      precondition(bar.selectedScopeButtonIndex == 0 && host.choices.isEmpty)
+      precondition(controller.scopeBarActivation == activation, "requested activation")
+      if activation == .manual { precondition(!bar.showsScopeBar) }
+      controller.delegate?.willPresentSearchController?(controller)
+      let opened: UISearchController.ScopeBarActivation =
+        flags == 0 ? .onSearchActivation : .onTextEntry
+      precondition(controller.scopeBarActivation == opened, "an open search ignored its text")
+      controller.delegate?.didDismissSearchController?(controller)
+      precondition(controller.scopeBarActivation == activation, "a closed search showed its scopes")
+    }
   }
   scene.first = "Local"
   delta(14)
@@ -388,6 +511,19 @@ func checkSearchClear() {
     inline.selectedSegmentIndex == 1 && inline.titleForSegment(at: 0) == "Current Collection")
   field.text = ""
   field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+  for (unavailable, closed) in [(14, nil), (nil, 14)] as [(UInt32?, UInt32?)] {
+    (scene.unavailable, scene.closed) = (unavailable, closed)
+    inline.apply(host, 13)
+    precondition(!inline.isEnabledForSegment(at: 0) && inline.isEnabledForSegment(at: 1))
+    inline.selectedSegmentIndex = 0
+    inline.sendActions(for: .valueChanged)
+    precondition(
+      inline.selectedSegmentIndex == 1 && host.choices == ["all"], "chose an unavailable option")
+  }
+  scene.closed = nil
+  inline.apply(host, 13)
+  precondition(inline.isEnabledForSegment(at: 0) && inline.selectedSegmentIndex == 1)
+  precondition(field.markedTextRange.flatMap { field.text(in: $0) } == "かな")
   host.decline = true
   inline.selectedSegmentIndex = 0
   inline.sendActions(for: .valueChanged)
@@ -464,16 +600,49 @@ func checkSearchClear() {
   precondition(
     host.edits == ["e", ""] && host.cancellations == 0 && field.text == "",
     "the sidebar clear button became a cancellable close")
-  enter("a")
+  host.unbound = true
+  host.fieldValues.removeAll()
+  enter("とう")
+  field.text = "東京"
+  precondition(completeSearchSuggestion(field))
   dismiss()
   precondition(
-    host.cancellations == 1 && field.text == "a" && host.edits.last == "a",
+    host.cancellations == 1 && field.text == "東京" && host.edits.suffix(2) == ["とう", "東京"],
     "a separate Cancel lost the retained query")
+  host.unbound = false
   precondition(field.delegate?.textFieldShouldClear?(field) != false)
   enter("")
   enter("next")
   dismiss()
   precondition(host.cancellations == 2 && field.text == "next", "an old clear swallowed Cancel")
+  precondition(host.toggles.isEmpty, "a dismissal closed a search that never opened")
+  // Clear and the keyboard's dismissal leave the search open. A command ends it as Cancel does.
+  controller.delegate?.didPresentSearchController?(controller)
+  controller.delegate?.didPresentSearchController?(controller)
+  events.searchBarTextDidEndEditing?(bar)
+  precondition(field.delegate?.textFieldShouldClear?(field) != false)
+  enter("")
+  enter("kept")
+  precondition(host.toggles == ["closed,open next"], "search did not report that it opened once")
+  host.toggles = []
+  func turn() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05)) }
+  let isOpen = open(controller)
+  host.session = Unmanaged.passUnretained(host).toOpaque()
+  for (allowed, query) in [(UInt32(0), "kept"), (1, "")] {
+    host.decision = ExactSceneNativeDecision(node: 12, generation: 1, allowed: allowed)
+    controller.isActive = true
+    controller.delegate?.didPresentSearchController?(controller)
+    host.toggles = []
+    precondition(closeHeaderSearch(host, 12) && !isOpen(), "the command left the search open")
+    controller.delegate?.didDismissSearchController?(controller)
+    turn()
+    precondition(
+      host.toggles == ["open,closed \(query)"] && field.text == query,
+      "the search closed before its query was kept or cleared: \(host.toggles)")
+  }
+  precondition(host.cancellations == 4, "the command skipped the cancel decision")
+  precondition(closeHeaderSearch(host, 12) && host.cancellations == 4, "a closed search closed")
+  host.session = nil
   scene.searchFlags = 6
   applySearchGate(field, scene, scene.node(12)!)
   let forwarder = field.delegate!
@@ -483,16 +652,29 @@ func checkSearchClear() {
   precondition(forwarder.textFieldShouldClear?(field) == false, "retired field accepted Clear")
   field.isEnabled = true
   precondition(field.isEnabled, "retired editor still enforced its disabled state")
+  func present() {
+    let search = source.navigationItem.searchController!
+    search.delegate?.didPresentSearchController?(search)
+    host.toggles = []
+  }
+  present()
   scene.fields = []
   host.applySearchRemoval(scene)
   precondition(
     source.navigationItem.searchController == nil && host.views[12] == nil,
     "a removed field retained its search controller")
+  turn()
+  precondition(host.toggles == ["open,closed "], "a header closed its search without a report")
   scene.fields = [12]
   scene.toolbar = 40
   refresh()
   precondition(
     source.navigationItem.searchController != nil, "search missed the bottom toolbar")
+  present()
+  source.navigationItem.searchController = nil
+  refresh()
+  turn()
+  precondition(host.toggles == ["open,closed "], "a replaced search never reported its close")
 }
 
 // A detached search bar can retain its last presentation until the sidebar returns.
@@ -763,6 +945,7 @@ enum Probe {
   @MainActor static func main() {
     checkSidebarPublication()
     checkSearchClear()
+    if #available(iOS 26.0, *) { checkSearchPlacement() }
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
     let scene = Snapshot()
     host.snapshot = scene

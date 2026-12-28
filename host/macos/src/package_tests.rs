@@ -32,6 +32,10 @@ fn seeded_mac_relay_and_declared_helper_are_signed_before_their_app() {
     let helpers = dir.path().join("Contents/Helpers");
     fs::create_dir_all(&helpers).unwrap();
     fs::write(helpers.join("exact-mcp"), "").unwrap();
+    let frameworks = dir.path().join("Contents/Frameworks");
+    fs::create_dir(&frameworks).unwrap();
+    let library = frameworks.join("libswiftCompatibilitySpan.dylib");
+    fs::write(&library, "").unwrap();
     let mut signed = Vec::new();
     let speech = helpers.join("speech");
     sign_bundle(dir.path(), "test", Some(&speech), None, None, |cmd, _| {
@@ -44,7 +48,12 @@ fn seeded_mac_relay_and_declared_helper_are_signed_before_their_app() {
     .unwrap();
     assert_eq!(
         signed,
-        [helpers.join("exact-mcp"), speech, dir.path().into()]
+        [
+            library,
+            helpers.join("exact-mcp"),
+            speech,
+            dir.path().into()
+        ]
     );
 }
 
@@ -112,4 +121,28 @@ fn seeded_macos_helper_signing_checks_both_signatures_before_publication() {
         assert_eq!(result, Err("refused".into()));
         assert_eq!(count, fail);
     }
+}
+
+#[test]
+fn a_build_reports_the_directory_it_compiled_in() {
+    let product = MacosProduct {
+        bundle: "export/Hi.app".into(),
+        executable: "export/Hi.app/Contents/MacOS/Hi".into(),
+        identifier: "dev.example.hi".into(),
+        catalogue: String::new(),
+        piece: String::new(),
+        no_std: false,
+        signed: false,
+        hardened_runtime: false,
+        entitlements_path: None,
+        dsym_archive: None,
+        compiler_work: "app/.exact/build/macos/work".into(),
+        executable_bytes: 0,
+        bundle_bytes: 0,
+        plan_digest: String::new(),
+    };
+    let mut result = serde_json::json!({});
+    ReleaseOptions::default().record(&mut result, &product, None, "release");
+    assert_eq!(result["bundle"], "export/Hi.app");
+    assert_eq!(result["compiler_work"], "app/.exact/build/macos/work");
 }

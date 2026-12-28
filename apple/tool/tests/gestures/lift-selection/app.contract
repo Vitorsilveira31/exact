@@ -1,0 +1,24 @@
+component App:
+  state rows = "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z".split(" ")
+  state selected = ["B", "D", "T"]
+  state drops = 0
+  state last = "Ready"
+  action move(keys: string[], before: string?, e: ReorderEvent):
+    let rest = rows.filter(row => !keys.includes(row))
+    let at = match before { case some(row) => rest.indexOf(row), case none => rest.length }
+    let next = match before { case some(row) => row, case none => "end" }
+    rows = rest.slice(0, at).concat(keys).concat(rest.slice(at, rest.length))
+    drops = drops + 1
+    last = `${keys.join(" ")} to ${next} in ${e.to}`
+  action sort:
+    rows = "A B C D E F G H I J K L M N O P Q R S T U V W X Y Z".split(" ")
+  view:
+    column width="100%":
+      text `${drops}: ${last}` testId="drop"
+      text rows.join(" ") testId="order"
+      button "Sort" press=sort testId="sort" height=44
+      list id="rows" testId="rows" virtualized=true bind=selected reorderdrop=move height=300 estimated-item-height=44:
+        for row in rows key=row:
+          row height=(row == "D" ? 64 : 44) align-items="center" gap=12 background-color=(row == "D" ? "#ffd60a" : "#ffffff") testId=`row-${row}`:
+            box reorderFor="rows" touch-action="none" width=44 height=44 background-color="#2972d3" aria-label=`Move ${row}` testId=`grip-${row}`
+            text `Row ${row}` color="#000000"

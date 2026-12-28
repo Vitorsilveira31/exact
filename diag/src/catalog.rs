@@ -50,7 +50,9 @@ pub fn show_files(files: &[FixtureFile]) -> String {
     for f in files {
         let text = String::from_utf8_lossy(f.bytes);
         if f.path == "command" {
-            out.push_str(&format!("  $ {}\n", text.trim_end()));
+            for line in text.lines() {
+                out.push_str(&format!("  $ {line}\n"));
+            }
         } else {
             out.push_str(&format!("  --- {}\n", f.path));
             for line in text.lines() {

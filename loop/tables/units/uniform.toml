@@ -1,0 +1,10 @@
+check = "cargo test -p exact-uniform --lib"
+
+gate = false
+platform = "linux"
+
+package = "exact-uniform"
+
+paths = ["uniform/src", "uniform/text/src", "painted/src", "scene/src", "gpu/device/src"]
+
+reason = "The uniform renderer's quads and glyphs are in device pixels, a page with a part it does not draw is refused by name, a page shown again makes nothing and draws once, a page with no new glyph uploads none, a scroll writes one group's offset and draws from a buffer's first instance, and only pictures near the screen are held."

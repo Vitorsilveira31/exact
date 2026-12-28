@@ -1,7 +1,7 @@
 //! The launcher owns the active signed generation across drawing reloads.
 use super::*;
 use api::delivery::linked::{self, Content};
-use std::io::Seek;
+use std::{io::Seek, path::PathBuf};
 
 impl Installation {
     pub(super) fn drawing(&self, bytes: &[u8]) -> Result<Content, String> {
@@ -17,13 +17,28 @@ pub(in crate::desktop) struct Launch {
     pub facts: DeliveryFacts,
     #[cfg(all(feature = "signed-live", exact_canvas_draw))]
     pub active: Option<live::drawing::Active>,
-    bytes: Vec<u8>,
-    domain: String,
-    profile: String,
+    pub(super) bytes: Vec<u8>,
+    pub(super) domain: String,
+    pub(super) profile: String,
+    /// The installed files.
+    pub(super) folder: PathBuf,
 }
 
 impl Launch {
+    /// Reads the current release and registers its fonts. Call it on GTK's thread.
     pub(in crate::desktop) fn open(&mut self) -> Result<Content, String> {
+        let content = self.read()?;
+        self.fonts(&content)?;
+        Ok(content)
+    }
+
+    /// A live update that changes the declared fonts waits for the next start, as the engine
+    /// keeps the tables of its plan.
+    fn fonts(&self, content: &Content) -> Result<(), String> {
+        fonts::register(&content.session.plan, &self.folder)
+    }
+
+    fn read(&mut self) -> Result<Content, String> {
         #[cfg(all(feature = "signed-live", exact_canvas_draw))]
         if let Some(active) = &self.active {
             let (facts, content) = active.open()?;
@@ -87,37 +102,47 @@ pub(in crate::desktop) fn installed(
             .unwrap_or_default(),
         #[cfg(feature = "signed-live")]
         name: embedded.session.name,
+        #[cfg(feature = "signed-live")]
+        hint_delays: embedded.session.hint_delays,
         config,
     };
     let app = app.private()?;
     #[cfg(all(feature = "signed-live", exact_canvas_draw))]
     if package::live_target(&app.config.envelope.target) {
+        let folder = app.config.embedded_dir.clone();
         let active = live::drawing::Active::new(app)?;
-        let result = active.open().and_then(|(facts, content)| {
-            let launch = Launch {
-                facts,
-                active: Some(active.clone()),
-                bytes: Vec::new(),
-                domain: boot.domain,
-                profile: boot.target,
-            };
-            show(launch, content, None)
-        });
+        let mut launch = Launch {
+            facts: Default::default(),
+            active: Some(active.clone()),
+            bytes: Vec::new(),
+            domain: boot.domain,
+            profile: boot.target,
+            folder,
+        };
+        let result = launch
+            .open()
+            .and_then(|content| show(launch, content, None));
         return active.finish(result);
     }
     app.observed(
         |app, session| {
+            let mut facts = app.release_facts(session.active_release());
+            facts.refused = refused::facts(session);
             let mut launch = Launch {
                 #[cfg(all(feature = "signed-live", exact_canvas_draw))]
                 active: None,
-                facts: app.release_facts(session.active_release()),
+                facts,
                 bytes: session.open_asset(ASSET).map_err(detail)?,
                 domain: app.config.bootstrap.domain.clone(),
                 profile: app.config.envelope.target.clone(),
+                folder: app.config.embedded_dir.clone(),
             };
-            let content = launch.open()?;
+            let content = launch.read()?;
             Ok((launch, content))
         },
-        |(launch, content), witness| show(launch, content, witness),
+        |(launch, content), witness| {
+            launch.fonts(&content)?;
+            show(launch, content, witness)
+        },
     )
 }

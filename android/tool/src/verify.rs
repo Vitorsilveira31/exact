@@ -56,33 +56,37 @@ pub(crate) fn attribute<'a>(tree: &'a str, element: &str, name: &str) -> Option<
 fn badging(output: &str, product: Product) -> Result<()> {
     let package = product.package();
     let activity = format!("{package}.MainActivity");
-    launchable(output, package, MIN_SDK, TARGET_SDK, &activity)
+    launchable(output, package, MIN_SDK, TARGET_SDK, Some(&activity))
 }
 
 /// Checks the badging names `package`, its least API, the API it targets and the one
-/// launchable `activity`, and is not debuggable.
+/// launchable `activity`, and is not debuggable. The badging names no launcher alias, so an APK
+/// that has only aliases has no such `activity`.
 pub(crate) fn launchable(
     output: &str,
     package: &str,
     min: u32,
     target: u32,
-    activity: &str,
+    activity: Option<&str>,
 ) -> Result<()> {
     for (prefix, value, name) in [
-        ("package: name=", package.to_owned(), "package"),
-        ("minSdkVersion:", min.to_string(), "minSdk"),
-        ("targetSdkVersion:", target.to_string(), "targetSdk"),
+        ("package: name=", Some(package.to_owned()), "package"),
+        ("minSdkVersion:", Some(min.to_string()), "minSdk"),
+        ("targetSdkVersion:", Some(target.to_string()), "targetSdk"),
         (
             "launchable-activity: name=",
-            activity.into(),
+            activity.map(Into::into),
             "launchable Activity",
         ),
     ] {
         let mut actual = output.lines().filter_map(|line| line.strip_prefix(prefix));
-        let first = actual
-            .next()
-            .and_then(|line| line.strip_prefix('\'')?.split_once('\''));
-        if first.map(|(v, _)| v) != Some(value.as_str()) || actual.next().is_some() {
+        let line = actual.next();
+        let first = line.and_then(|line| line.strip_prefix('\'')?.split_once('\''));
+        if first.map(|(v, _)| v) != value.as_deref()
+            || line.is_some() != value.is_some()
+            || actual.next().is_some()
+        {
+            let value = value.as_deref().unwrap_or("absent");
             bail!("{name} must be {value}; rebuild the manifest");
         }
     }
@@ -193,11 +197,7 @@ impl<'a> Entry<'a> {
 // at most six entries: manifest, resources, dex, library, plan and a delivery bootstrap; the
 // game package six: manifest, resources, dex, library and two shader bundles.
 pub(crate) fn directory(bytes: &[u8]) -> Option<Directory> {
-    directory_in_range(bytes, 3, 6)
-}
-
-pub(crate) fn directory_in_range(bytes: &[u8], min: usize, max: usize) -> Option<Directory> {
-    zip_directory(Cursor::new(bytes)).filter(|dir| (min..=max).contains(&dir.count))
+    zip_directory(Cursor::new(bytes)).filter(|dir| (3..=6).contains(&dir.count))
 }
 
 pub(crate) fn zip_directory(mut apk: impl Read + Seek) -> Option<Directory> {
@@ -338,40 +338,73 @@ pub(crate) fn library_entries(bytes: &[u8]) -> Result<std::collections::HashMap<
 
 /// Return the checked program header table for callers that also need ELF notes.
 pub(crate) fn elf(bytes: &[u8]) -> Result<&[u8]> {
-    let invalid = "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang";
-    if bytes.len() < 64
-        || !bytes.starts_with(b"\x7fELF\x02\x01\x01")
+    arm_elf(bytes, false)
+}
+
+pub(crate) fn arm_elf(bytes: &[u8], arm32: bool) -> Result<&[u8]> {
+    let (class, machine, header, stride, page, invalid) = if arm32 {
+        (
+            1,
+            40,
+            52,
+            32,
+            4096,
+            "armeabi-v7a requires an ELF32 ARM shared object",
+        )
+    } else {
+        (
+            2,
+            183,
+            64,
+            56,
+            PAGE,
+            "native library must be an ELF64 AArch64 shared object; rebuild with NDK clang",
+        )
+    };
+    if bytes.len() < header
+        || !bytes.starts_with(b"\x7fELF")
+        || bytes[4..7] != [class, 1, 1]
         || half(bytes, 16) != 3
-        || half(bytes, 18) != 183
-        || half(bytes, 54) != 56
+        || half(bytes, 18) != machine
+        || half(bytes, header - 10) as usize != stride
     {
         return Err(invalid.into());
     }
-    let count = half(bytes, 56) as usize;
-    let offset = usize::try_from(wide(bytes, 32)).map_err(|_| invalid)?;
-    let end = offset.checked_add(count * 56).ok_or(invalid)?;
+    let count = half(bytes, header - 8) as usize;
+    let offset = if arm32 {
+        word(bytes, 28) as usize
+    } else {
+        usize::try_from(wide(bytes, 32)).map_err(|_| invalid)?
+    };
+    let end = offset.checked_add(count * stride).ok_or(invalid)?;
     let headers = bytes.get(offset..end).ok_or(invalid)?;
     let mut loads = 0;
-    for (index, header) in headers.chunks_exact(56).enumerate() {
+    for (index, header) in headers.chunks_exact(stride).enumerate() {
         if word(header, 0) != 1 {
             continue;
         }
         loads += 1;
-        let (offset, address, file, memory, alignment) = (
-            wide(header, 8),
-            wide(header, 16),
-            wide(header, 32),
-            wide(header, 40),
-            wide(header, 48),
-        );
-        if alignment < PAGE
+        let (offset, address, file, memory, alignment) = if arm32 {
+            let field = |at| u64::from(word(header, at));
+            (field(4), field(8), field(16), field(20), field(28))
+        } else {
+            (
+                wide(header, 8),
+                wide(header, 16),
+                wide(header, 32),
+                wide(header, 40),
+                wide(header, 48),
+            )
+        };
+        if alignment < page
             || !alignment.is_power_of_two()
             || offset % alignment != address % alignment
             || file > memory
             || offset.saturating_add(file) > bytes.len() as u64
         {
             bail!(
-                "PT_LOAD #{index} has invalid bounds or 16 KiB alignment; relink with -Wl,-z,max-page-size={PAGE}"
+                "PT_LOAD #{index} has invalid bounds or {} KiB alignment; relink with -Wl,-z,max-page-size={page}",
+                page / 1024
             );
         }
     }

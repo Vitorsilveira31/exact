@@ -140,6 +140,104 @@ fn a_page_that_reads_its_fragment_leaves_a_required_route_out() {
     assert!(home.contains("location.hash.slice(1)"));
 }
 
+/// A guard or an action can open any route during a turn, so a small app with a guard takes the
+/// data split to keep a listed route out of the other pages.
+#[test]
+fn a_required_route_leaves_the_pages_of_an_app_with_guards() {
+    // A guarded route cannot render at build.
+    let source = |render: &str, guarded: &str| {
+        format!(
+            "routes nav:\n  home \"/\" render={render}\n  admin \"/admin\" render={render}\n\
+             \x20 private \"/private\"{guarded}\n    when signed else redirect home\n\
+             component App:\n  state signed = false\n  action sign:\n    signed = !signed\n\
+             \x20 action open:\n    nav = push(nav, path(\"admin\"))\n\
+             \x20 action follow(url: string):\n    nav = go(nav, url)\n\
+             \x20 view:\n    column navigationKey=\"main\" navigate=follow:\n\
+             \x20     link \"Private\" href=\"/private\"\n      button \"Sign\" press=sign\n\
+             \x20     button \"Open\" press=open\n\
+             \x20     if top(nav).name == \"home\":\n        text \"HOME-VIEW\"\n\
+             \x20     if top(nav).name == \"admin\":\n        text \"ADMIN-VIEW\"\n\
+             \x20     if top(nav).name == \"private\":\n        text \"PRIVATE-VIEW\"\n"
+        )
+    };
+    for (render, guarded) in [("request", " render=request"), ("build", "")] {
+        let source = source(render, guarded);
+        let (listed, temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        assert_eq!(listed.exit_code, 0, "{render}: {:?}", listed.findings);
+        assert_eq!(
+            listed.result["route_loading"]["separate"],
+            json!(["admin"]),
+            "{render}"
+        );
+        for page in ["index.html", "private/index.html"] {
+            assert!(!first_load(&temp, page).contains("ADMIN-VIEW"), "{page}");
+        }
+        assert!(first_load(&temp, "admin/index.html").contains("ADMIN-VIEW"));
+
+        let (plain, temp) = publish(&source, None, Default::default());
+        assert_ne!(plain.result["regions"]["data"], json!(true), "{render}");
+        assert!(first_load(&temp, "private/index.html").contains("ADMIN-VIEW"));
+    }
+    // The continuation keeps a listed page out of the others when only links move between them.
+    let moves = source("request", " render=request");
+    let links = moves.replace("nav = push(nav, path(\"admin\"))", "signed = false");
+    for (source, data) in [(moves, json!(true)), (links, Value::Null)] {
+        let (result, temp) = publish(&source, Some(json!(["private"])), Default::default());
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        assert_eq!(result.result["regions"]["data"], data);
+        assert!(!first_load(&temp, "index.html").contains("PRIVATE-VIEW"));
+    }
+}
+
+/// An app with guards keeps them, so its refusal names the rules of the data split alone.
+#[test]
+fn a_refused_app_with_guards_names_what_blocks_the_data_split() {
+    const COMMAND: &str = "A press runs a command the browser allows only during the press";
+    let source = |render: &str, guarded: &str, extra: &str| {
+        format!(
+            "routes nav:\n  home \"/\" render={render}\n  admin \"/admin\" render={render}\n\
+             \x20 private \"/private\"{guarded}\n    when signed else redirect home\n\
+             component App:\n  state signed = false\n  state mail = \"\"\n  state high = 40\n\
+             \x20 action sign:\n    signed = !signed\n  action edit(v: string):\n    mail = v\n\
+             \x20 action jump:\n    focus(\"mail\")\n  action snap(height: number, velocity: number):\n    high = height + velocity\n\
+             \x20 action follow(url: string):\n    nav = go(nav, url)\n\
+             \x20 view:\n    column navigationKey=\"main\" navigate=follow:\n\
+             \x20     button \"Sign\" press=sign\n{extra}\
+             \x20     if top(nav).name == \"home\":\n        text \"HOME-VIEW\"\n\
+             \x20     if top(nav).name == \"admin\":\n        text \"ADMIN-VIEW\"\n\
+             \x20     if top(nav).name == \"private\":\n        text \"PRIVATE-VIEW\"\n"
+        )
+    };
+    let focus =
+        "      input id=\"mail\" aria-label=\"Mail\" value=mail input=edit\n      button \"Focus\" press=jump\n";
+    let drag = "      column id=\"sheet\" height=high:\n\
+                \x20       column heightDragFor=\"sheet\" heightrelease=snap height=40\n";
+    for (render, guarded) in [("request", " render=request"), ("build", "")] {
+        for (extra, rules) in [
+            (focus.to_owned(), vec![COMMAND]),
+            (format!("{focus}{drag}"), vec![COMMAND, super::HEIGHT_DRAG]),
+        ] {
+            let source = source(render, guarded, &extra);
+            let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+            let why = format!("carries its view. {}.", rules.join(". "));
+            assert!(
+                refusal(&result).ends_with(&why),
+                "{render}: {}",
+                refusal(&result)
+            );
+        }
+        // Server-driven views add an import map of their own, and a page can have only one.
+        let slot = "      remote-surface testId=\"slot\":\n        text \"Slot\"\n";
+        let source = source(render, guarded, slot);
+        let (result, _temp) = publish(&source, Some(json!(["admin"])), Default::default());
+        let why = refusal(&result);
+        assert!(
+            why.ends_with("carries its view. The app has server-driven views."),
+            "{render}: {why}"
+        );
+    }
+}
+
 /// Waiving the weight must not also move a large page's own script behind a fetch.
 #[test]
 fn a_waived_weight_keeps_a_large_page_inline() {

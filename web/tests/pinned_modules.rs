@@ -33,10 +33,11 @@ fn a_pinned_declaration_is_read_without_becoming_a_publication_file() {
 }
 
 #[test]
-fn static_publication_refuses_unsupported_packages_at_the_manifest_entry() {
+fn static_publication_refuses_unsupported_packages_where_they_are_used() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     write_fixture(app, "local-auth.contract", "local-auth");
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
     for development in [false, true] {
         let out = app.join("out");
         let result = exact_static_web::build(&exact_static_web::Build {
@@ -48,8 +49,8 @@ fn static_publication_refuses_unsupported_packages_at_the_manifest_entry() {
         let error = result.findings.first().unwrap();
         assert_eq!(error.id, "contract-module-target-unsupported");
         let range = error.range.as_ref().unwrap();
-        assert_eq!(range.file, "app.json");
-        assert!(error.message.starts_with("/packages/0:"));
+        assert_eq!(range.file, "app.contract");
+        assert_eq!(&source[range.start..range.end], "authenticate");
         assert_eq!(result.exit_code, 1);
         assert!(!out.exists());
     }

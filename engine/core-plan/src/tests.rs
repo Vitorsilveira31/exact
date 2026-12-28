@@ -2,6 +2,8 @@ use super::*;
 use exact_plan::{Code, Opcode, Stdlib, Value};
 use std::{collections::BTreeSet, path::Path};
 
+#[path = "admission_drawing_tests.rs"]
+mod admission_drawing_tests;
 #[path = "admission_tests.rs"]
 mod admission_tests;
 #[path = "code_pool_tests.rs"]
@@ -34,7 +36,6 @@ pub(crate) const DYNAMIC: Links = Links {
         | DISPLAY_TOGGLE
         | OPTIONAL_DISPLAY
         | NATIVE_BAR
-        | CENTERED_CAPTION
         | TABS
         | WINDOWS
         | SCROLL_ACTIONS
@@ -73,7 +74,7 @@ pub(crate) const DYNAMIC: Links = Links {
     }),
     routes: Some(ROUTES),
     regions: Some(KEYED_REGIONS.with_descriptions()),
-    clips: Some(bound_clips::<true>()),
+    clips: Some(chosen_clips::<true>()),
     data: Some(
         &SOURCES
             .with_members()
@@ -142,7 +143,7 @@ fn inspect(
     inspect_selected::<true, { u32::MAX }, false>(
         p.into(),
         lookup,
-        links.admission_host(),
+        Links::admission_host,
         scan,
         links,
         |_, _| {},
@@ -408,6 +409,7 @@ routes nav:
     item "/i/:id: uint" ?flag: bool = false & offset: int = 0 & sort: Sort = Top & q: string = "" Item window=reuse
       when ok else redirect home
     page "/p/:slug" render=build pages=["intro"] Page
+    cached "/cached/:slug" render=cached pages=["intro"] Page
   redirect "/old/:id: uint" -> item status=301
 component App
   state ok = true
@@ -459,7 +461,7 @@ type Reading = {
 }
 component App:
   state count = 0
-  resource reading = readClock() with count as shape Reading else empty()
+  resource reading = readClock() with count as shape Reading else empty() transient
   action tick:
     count = count + 1
   task changed key=1:
@@ -497,8 +499,9 @@ component App:
     let poll_plan = Plan::decode(&poll_builder.finish().unwrap().encode()).unwrap();
     let clock = &poll_plan.resources[0];
     assert_eq!((clock.args.len, clock.context), (1, 1));
+    const LITERAL_TIMERS: Decoder = Decoder::new(TIMERS, false);
     let literals = Links {
-        decoder: Decoder::new(TIMERS, false),
+        decoder: LITERAL_TIMERS,
         ..DYNAMIC
     };
     assert_eq!(
@@ -509,6 +512,7 @@ component App:
     let poll_adm = DYNAMIC.admit(&poll_plan).unwrap();
     assert_eq!(poll_adm.used.get("table.timer_delays"), Some(&1));
     assert_eq!(poll_adm.used.get("resources.context"), Some(&1));
+    assert_eq!(poll_adm.used.get("resources.transient"), Some(&1));
     assert!(poll_adm.missing.is_empty(), "{:?}", poll_adm.missing);
     keys.extend(
         poll_adm
@@ -522,6 +526,7 @@ component App:
   state busy = false
   action reload:
     busy = true
+    haptic("success")
   view:
     scroll refresh=reload refreshing=busy height=200:
       text "Feed"
@@ -549,8 +554,11 @@ component App:
     count = w + h
   action observe(e: IntersectionObserverEntry):
     count = e.intersectionRatio
+  action cut(truncated: bool):
+    count = 0
   view:
     column resize=measure intersect=observe:
+      text "Meaning" line-clamp=2 truncationchange=cut
       button id="anchor" press=show:
         text "Open"
       column id="options" popover="auto" toggle=changed:
@@ -563,19 +571,33 @@ component App:
         .admit_on(AdmissionHost::AppKit, &popover, |_, _| {})
         .unwrap();
     assert!(popover.missing.is_empty(), "{:?}", popover.missing);
+    let toggles = |view: &str| {
+        let action = "component App:\n  state seen = \"\"\n  action changed(e: ToggleEvent):\n    seen = e.newState\n";
+        let plan = contract::compile(&format!("{action}  view:\n    column:\n{view}")).unwrap();
+        let admitted = DYNAMIC.admit_on(AdmissionHost::UIKit, &plan, |_, _| {});
+        admitted.unwrap().missing
+    };
+    let search = r#"      header:
+        input type="search" aria-label="Find" toggle=changed
+"#;
+    assert!(toggles(search).is_empty(), "{:?}", toggles(search));
+    let list = "      column popover=\"auto\" toggle=changed:\n        text \"Open\"\n";
+    assert!(toggles(list).contains_key("handlers.toggle-target"));
     let apple_keys = [
         "command.showPopover",
         "command.hidePopover",
         "handlers.event.toggle",
         "handlers.event.resize",
         "handlers.event.intersect",
+        "handlers.event.truncationchange",
     ];
     for key in apple_keys {
         assert_eq!(popover.used.get(key), Some(&1), "{key}");
         keys.insert(key.into());
     }
-    let local_keys = admission_tests::local_drawing_rows();
+    let local_keys = admission_drawing_tests::local_drawing_rows();
     keys.extend(local_keys.map(String::from));
+    keys.insert("command.setMode".into());
     let mut positive = BTreeSet::new();
     let stale: Vec<_> = support::keys().filter(|key| !keys.contains(*key)).collect();
     assert!(stale.is_empty(), "stale support declarations {stale:?}");
@@ -597,6 +619,7 @@ component App:
     positive.insert("table.functions".into());
     positive.insert("table.time_zones".into());
     positive.insert("table.scalar_counts".into());
+    positive.insert("table.send_keys".into());
     positive.extend(
         Stdlib::ALL
             .into_iter()
@@ -623,7 +646,12 @@ component App:
             };
             classified.count(k.clone(), 1, supported);
         }
-        for key in ["style.r", "style.stroke_width", "style.stroke_opacity"] {
+        for key in [
+            "style.r",
+            "style.stroke_width",
+            "style.stroke_opacity",
+            "style.stroke_dashoffset",
+        ] {
             if cfg!(any(not(exact_core_product), exact_vectors)) {
                 assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
             } else {
@@ -647,10 +675,12 @@ component App:
             expected.insert("prop.audiovisualBackgroundPlaybackPolicy".into());
         }
         let apple = matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit);
-        if (apple || host == AdmissionHost::AndroidCanvas)
-            && cfg!(any(not(exact_core_product), exact_vectors))
-        {
-            assert!(matches!(lookup("style.transform"), Some(Lower::Metadata)));
+        if cfg!(any(not(exact_core_product), exact_vectors)) {
+            let drawn = matches!(lookup("style.transform"), Some(Lower::Paint(_)));
+            assert_eq!(
+                drawn,
+                host == AdmissionHost::Gtk && cfg!(not(exact_core_product))
+            );
         } else {
             expected.remove("style.transform");
             assert!(lookup("style.transform").is_none());
@@ -668,11 +698,15 @@ component App:
                 "style.background_image",
                 "style.field_sizing",
                 "style.layout_transition",
-                "style.rotate",
-                "style.rotate_axis",
             ] {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
+            }
+            // A GTK window turns a box, and the portable preview does not.
+            for key in ["style.rotate", "style.rotate_axis"] {
+                let turns = host == AdmissionHost::Gtk;
+                assert_eq!(lookup(key).is_some(), turns, "{key}");
+                assert!(turns || expected.remove(key), "{key}");
             }
         } else {
             assert!(matches!(
@@ -692,32 +726,51 @@ component App:
             lookup("style.control_size"),
             Some(Lower::Style(StylePropId::CONTROL_SIZE))
         ));
+        for key in ["style.cursor", "style.font_smoothing"] {
+            // The table of an AppKit build draws both, whichever host asks.
+            if host == AdmissionHost::AppKit || cfg!(exact_host_appkit) {
+                assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
+            } else {
+                assert_eq!(lookup(key), Some(Lower::Metadata), "{key}");
+            }
+        }
         if host == AdmissionHost::AppKit {
-            assert!(matches!(lookup("style.cursor"), Some(Lower::Paint(_))));
-        } else {
-            assert_eq!(lookup("style.cursor"), Some(Lower::Metadata));
+            assert!(matches!(
+                lookup("style.press_haptic"),
+                Some(Lower::Paint(_))
+            ));
+        } else if host != AdmissionHost::UIKit {
+            assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
         }
         if host != AdmissionHost::UIKit {
-            assert_eq!(lookup("style.press_haptic"), Some(Lower::Metadata));
             for key in ["style.filter", "style.text_shadow", "style.scroll_behavior"] {
+                // The Android canvas blurs images and shades the text of a label.
+                if host == AdmissionHost::AndroidCanvas && key != "style.scroll_behavior" {
+                    assert!(matches!(lookup(key), Some(Lower::Paint(_))), "{key}");
+                    continue;
+                }
                 assert!(expected.remove(key), "{key}");
                 assert_eq!(lookup(key), None, "{key}");
             }
             if cfg!(any(not(exact_core_product), exact_native)) {
-                for key in [
+                let scrolls = ["style.scroll_timeline_name", "style.scroll_timeline_axis"];
+                let follows = [
                     "style.animation_timeline",
                     "style.animation_range",
                     "style.timeline_scope",
-                    "style.scroll_timeline_name",
-                    "style.scroll_timeline_axis",
-                ] {
+                    "style.drag_timeline",
+                ];
+                // The Android canvas and the GTK window follow a drag but no scroller.
+                let drags = !matches!(host, AdmissionHost::AndroidCanvas | AdmissionHost::Gtk);
+                for key in (scrolls.iter()).chain(follows.iter().filter(|_| drags)) {
+                    let key = *key;
                     assert!(expected.remove(key), "{key}");
                     assert_eq!(lookup(key), None, "{key}");
                 }
             }
         }
         let stop = "style.scroll_snap_stop";
-        if matches!(host, AdmissionHost::UIKit | AdmissionHost::AndroidCanvas) {
+        if apple || host == AdmissionHost::AndroidCanvas {
             assert_eq!(
                 lookup(stop),
                 Some(Lower::Style(StylePropId::SCROLL_SNAP_STOP))
@@ -728,33 +781,78 @@ component App:
         }
         if !matches!(
             host,
-            AdmissionHost::AppKit | AdmissionHost::Gtk | AdmissionHost::AndroidCanvas
+            AdmissionHost::AppKit
+                | AdmissionHost::UIKit
+                | AdmissionHost::Gtk
+                | AdmissionHost::AndroidCanvas
         ) {
             assert!(expected.remove("style.caret_color"));
         }
-        if host == AdmissionHost::UIKit {
-            assert!(expected.insert("prop.decorations".into()));
+        if host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.textAxis".into()));
+            assert!(expected.insert("prop.screencapture".into()));
+            assert!(expected.insert("prop.screenbrightness".into()));
         }
-        if apple {
+        if apple || host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("prop.decorations".into()));
             assert!(expected.insert("prop.atomFaces".into()));
             assert!(expected.insert("table.sounds".into()));
         }
+        assert_eq!(lookup("style.text_decoration_color").is_some(), !apple);
+        assert!(!apple || expected.remove("style.text_decoration_color"));
+        assert_eq!(lookup("style.max_text_size").is_some(), apple);
+        assert!(apple || expected.remove("style.max_text_size"));
+        for key in [
+            "style.font_variant_caps",
+            "style.symbol_variant",
+            "style.symbol_effect",
+            "style.symbol_value",
+            "style.allows_tightening",
+        ] {
+            assert_eq!(lookup(key).is_some(), apple, "{key}");
+            assert!(apple || expected.remove(key), "{key}");
+        }
+        if host == AdmissionHost::UIKit && crate::support::KEYBOARD_ACCESSORY {
+            assert!(expected.insert("prop.keyboardAccessory".into()));
+        }
+        if apple && crate::support::WRITING_SUGGESTIONS {
+            assert!(expected.insert("prop.writingSuggestions".into()));
+        }
+        for key in ["stdlib.rangeFrame", "stdlib.scrollMetrics"] {
+            expected.remove(key);
+            let reads = apple
+                || host == AdmissionHost::Gtk
+                || host == AdmissionHost::AndroidCanvas && key == "stdlib.scrollMetrics";
+            assert_eq!(lookup(key).is_some(), reads, "{key}");
+            if reads {
+                expected.insert(key.into());
+            }
+        }
         if host != AdmissionHost::AppKit {
-            assert!(expected.remove("stdlib.rangeFrame"));
-            assert!(lookup("stdlib.rangeFrame").is_none());
             let reads = |key: &str| match host {
-                AdmissionHost::UIKit => key != "handlers.event.toggle",
-                AdmissionHost::AndroidCanvas => key == "handlers.event.resize",
+                AdmissionHost::UIKit => true,
+                AdmissionHost::AndroidCanvas => {
+                    matches!(
+                        key,
+                        "handlers.event.resize"
+                            | "handlers.event.toggle"
+                            | "handlers.event.truncationchange"
+                    )
+                }
                 _ => false,
             };
             for key in apple_keys.into_iter().filter(|key| !reads(key)) {
                 assert!(expected.remove(key), "{key}");
                 assert!(lookup(key).is_none(), "{key}");
             }
-            for key in ["style.resize", "style.overscroll_behavior_y"] {
-                assert!(expected.remove(key));
-                assert!(lookup(key).is_none());
+            if host != AdmissionHost::UIKit {
+                assert!(expected.remove("style.resize"));
+                assert!(lookup("style.resize").is_none());
+            } else {
+                assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
             }
+            assert!(expected.remove("style.overscroll_behavior_y"));
+            assert!(lookup("style.overscroll_behavior_y").is_none());
         } else {
             if cfg!(any(not(exact_core_product), exact_native)) {
                 expected.extend(APPKIT_WHEEL_KEYS.split_whitespace().map(String::from));
@@ -764,10 +862,22 @@ component App:
             }
             assert!(matches!(lookup("style.resize"), Some(Lower::Metadata)));
         }
+        if apple || host == AdmissionHost::Portable {
+            assert!(expected.insert("table.restoration_state".into()));
+        }
+        assert!(expected.insert("table.dials".into()));
+        if host == AdmissionHost::AndroidCanvas {
+            assert!(expected.insert("table.surface_colors".into()));
+        }
         if host == AdmissionHost::Portable {
             for edge in ["top", "right", "bottom", "left"] {
                 assert!(expected.remove(&format!("style.scroll_margin_{edge}")));
                 assert!(expected.remove(&format!("style.scroll_padding_{edge}")));
+            }
+        }
+        for prop in catalog::PROPS {
+            if lookup(&format!("prop.{}", prop.1)) == Some(Lower::Metadata) {
+                a_note_needs_no_link(host, prop.0);
             }
         }
         assert_eq!(classified.used.len(), keys.len());
@@ -780,6 +890,36 @@ component App:
             host == AdmissionHost::Gtk
         );
     }
+}
+
+/// A product links no part for a property that the host only notes, so the smallest one admits it,
+/// also in a branch.
+fn a_note_needs_no_link(host: AdmissionHost, prop: u16) {
+    let mut plan = contract::compile(
+        r#"component App:
+  state open = true
+  view:
+    column:
+      input aria-label="First" testId="first"
+      if open:
+        input aria-label="Second" testId="second"
+"#,
+    )
+    .unwrap();
+    let mut links = DYNAMIC;
+    links.property_mask = 0;
+    links.columns = None;
+    let missing = |plan: &Plan| {
+        let admitted = links.admit_linked_on::<false, { STATEFUL | STYLED }>(host, plan, |_, _| {});
+        admitted.unwrap().missing
+    };
+    let before = missing(&plan);
+    for b in plan.bindings.to_mut() {
+        if b.is_prop(exact_schema::PropId::TestId) {
+            b.id = prop;
+        }
+    }
+    assert_eq!(missing(&plan), before, "property {prop}");
 }
 
 #[test]
@@ -799,6 +939,13 @@ fn image_errors_require_a_provider_and_an_image_target() {
     let mut driver = images;
     driver.property_mask |= IMAGE_ERRORS;
     let iframe = contract::compile(&source.replace("image \"", "iframe src=\"")).unwrap();
+    let file = source.replace(
+        "image \"https://example.com/photo.png\"",
+        "input type=\"file\" aria-label=\"Import\"",
+    );
+    let file = contract::compile(&file).unwrap();
+    let canvas = source.replace("image \"", "canvas surface=meter() aria-label=\"");
+    let canvas = contract::compile(&canvas).unwrap();
     for (host, links) in [
         (AdmissionHost::UIKit, DYNAMIC),
         (AdmissionHost::AppKit, DYNAMIC),
@@ -815,6 +962,22 @@ fn image_errors_require_a_provider_and_an_image_target() {
         assert_eq!(
             inspect(&iframe).missing.get("handlers.error-target"),
             Some(&1)
+        );
+        let refused = inspect(&file).missing;
+        assert_eq!(
+            refused.contains_key("handlers.file-error"),
+            !matches!(
+                host,
+                AdmissionHost::Gtk | AdmissionHost::AppKit | AdmissionHost::UIKit
+            )
+        );
+        assert!(!refused.contains_key("handlers.error-target"));
+        let draws = host != AdmissionHost::Portable;
+        assert_eq!(
+            inspect(&canvas)
+                .missing
+                .contains_key("handlers.error-target"),
+            !draws
         );
     }
     for (host, links) in [
@@ -1023,6 +1186,27 @@ fn wakelock_is_admitted_only_beside_a_linked_consumer() {
         }
     }
     check_screen_column(crate::vocab::PropId::Wakelock, support::WAKE_ROWS);
+}
+
+#[test]
+fn only_android_answers_what_an_element_asks_of_the_window() {
+    for (request, key) in [
+        ("screencapture=\"none\"", "prop.screencapture"),
+        ("screenbrightness=1", "prop.screenbrightness"),
+    ] {
+        let source = format!("component App\n  view\n    column {request}\n      text \"a\"\n");
+        let plan = contract::compile(&source).unwrap();
+        assert!(window_requests_required(&plan));
+        for (name, host) in SCREEN_HOSTS {
+            let missing = DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap().missing;
+            let admitted = support::WINDOW_REQUESTS && host == AdmissionHost::AndroidCanvas;
+            assert_eq!(!missing.contains_key(key), admitted, "{name} {key}");
+        }
+    }
+    check_screen_column(
+        crate::vocab::PropId::Screencapture,
+        support::WINDOW_REQUESTS,
+    );
 }
 
 const SCREEN_HOSTS: [(&str, AdmissionHost); 5] = [
@@ -1266,4 +1450,44 @@ fn component_frame_arity_uses_the_first_definition_frame() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_percent_knee_is_found_without_a_handler_and_in_text_that_the_app_puts_together() {
+    for (gesture, found) in [
+        (r#""swipe(both, knee=25%, commit=200)""#, true),
+        (
+            r#""tap(taps=2); swipe(left, resistance=0.4, knee = 25%)""#,
+            true,
+        ),
+        (r#"(n > 1 ? "swipe(both, knee=25%)" : "swipe(both)")"#, true),
+        ("`swipe(both, knee=${n}%)`", true),
+        (r#""swipe(both, knee=64)""#, false),
+        (r#""pan""#, false),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 0\n  action more:\n    n = n + 1\n  view:\n    column width=\"50%\" gesture={gesture}:\n      button \"25% off, knee\" press=more\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let found_there = crate::presentation::percent_knees(&plan);
+        assert_eq!(found_there, found, "{gesture}");
+    }
+}
+
+#[test]
+fn a_swipe_is_found_among_the_clauses_of_a_gesture() {
+    use crate::presentation::drag_clauses;
+    for (spec, swipe, pan) in [
+        ("swipe(both, knee=64)", true, false),
+        ("tap(taps=2); swipe(left); exclusive(0, 1)", true, false),
+        ("tap(taps=2);swipe(left)", true, false),
+        ("tap(taps=2), swipe(left)", true, false),
+        ("tap(taps=2), pan(x)", false, true),
+        ("swipe(right); pan(y)", true, true),
+        ("pan", false, true),
+        ("detents(translate, 0, 300)", false, false),
+        ("", false, false),
+    ] {
+        assert_eq!(drag_clauses(spec), (swipe, pan), "{spec}");
+    }
 }

@@ -1,88 +1,5 @@
 import UIKit
 
-enum SceneFlag {
-  static let scrolls: UInt32 = 1, scrollCompletion: UInt32 = 2, scrollChanges: UInt32 = 4
-}
-struct ExactSceneTarget {
-  var revision: UInt64, node: UInt32, generation: UInt32
-}
-func exact_session_scroll_interactive(_ session: UnsafeMutableRawPointer, _ active: Bool) {}
-func exact_session_scroll_quiet(
-  _ session: UnsafeMutableRawPointer, _ id: UInt32, _ lo: inout Double, _ hi: inout Double
-) -> Bool { false }
-func exact_session_take_renewed(
-  _ session: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer,
-  _ emit: (UnsafeMutableRawPointer?, UInt32) -> Void
-) {}
-@MainActor func exact_session_scrolled(
-  _ session: UnsafeMutableRawPointer, _ identity: UInt64, _ publication: UInt32,
-  _ target: inout ExactSceneTarget, _ offset: Double, _ maximum: Double, _ completed: Bool
-) -> Bool {
-  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
-  if completed { host.ends.append(offset) }
-  return true
-}
-
-final class Snapshot {
-  struct Node {
-    let generation: UInt32 = 1
-    var flags: UInt32
-    var frame: CGRect
-    var x: CGFloat { frame.minX }
-    var y: CGFloat { frame.minY }
-  }
-  let header = (session: UInt64(1), generation: UInt32(1), revision: UInt64(1))
-  func place(_ id: UInt32) -> Int { Int(id) }
-  var height: CGFloat = 0
-  func node(_ id: UInt32) -> Node? {
-    switch id {
-    case 1:
-      Node(
-        flags: SceneFlag.scrolls | SceneFlag.scrollCompletion,
-        frame: CGRect(x: 0, y: 300, width: 200, height: 300))
-    case 2: Node(flags: 0, frame: CGRect(x: 0, y: height, width: 1, height: 0))
-    default: Node(flags: SceneFlag.scrolls, frame: CGRect(x: 0, y: 0, width: 200, height: 600))
-    }
-  }
-  func inert(_ id: UInt32) -> Bool { false }
-  var paged = false
-  func parent(_ id: UInt32) -> Int { id == 2 ? 1 : id == 1 && paged ? 3 : -1 }
-}
-
-func reorderCredit(_ host: SessionView, _ id: UInt32) -> UIEdgeInsets { .zero }
-
-@MainActor final class SessionView: UIView {
-  let snapshot: Snapshot? = Snapshot()
-  var views: [UInt32: UIView] = [:]
-  let reports = ScrollReports()
-  var ends: [Double] = []
-  var savedY: [CGFloat] = []
-  func acceptScrollPosition(
-    _ scroll: UIScrollView, id: UInt32, axes: UInt32, destination: CGPoint? = nil
-  ) {
-    precondition(views[id] === scroll && axes == 2)
-    savedY.append((destination ?? scroll.contentOffset).y)
-  }
-  var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
-  func take() {}
-  func refuse(_ message: String) { fatalError(message) }
-  func sessionError() -> String { "scroll report refused" }
-}
-
-private final class Transcript: CompletionScroll {
-  var animatedTarget: CGPoint?
-  override func setContentOffset(_ offset: CGPoint, animated: Bool) {
-    if animated { animatedTarget = offset }
-    super.setContentOffset(offset, animated: animated)
-  }
-  var holding = false
-  var panning = false
-  var coasting = false
-  override var isTracking: Bool { holding }
-  override var isDragging: Bool { panning }
-  override var isDecelerating: Bool { coasting }
-}
-
 private final class Page: UIScrollView {
   var animatedTarget: CGPoint?
   override func setContentOffset(_ offset: CGPoint, animated: Bool) {
@@ -92,6 +9,7 @@ private final class Page: UIScrollView {
 
 @main struct GrowingEnd {
   @MainActor static func main() {
+    UserDefaults.standard.removeObject(forKey: "still")
     let host = SessionView()
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
     let scroll = Transcript(frame: window.bounds)
@@ -114,12 +32,7 @@ private final class Page: UIScrollView {
       precondition((0...8.001).contains(step), "jumped by \(step)")
     }
     grow(280)
-    if UIAccessibility.isReduceMotionEnabled {
-      grow(315)
-      precondition(scroll.contentOffset.y == 25 && !endRevealActive(scroll))
-      print("growing end passed")
-      return
-    }
+    checkResize()
     for line in 1...100 {
       grow(280 + CGFloat(line) * 20)
       for _ in 0..<3 { frame() }
@@ -247,5 +160,143 @@ private final class Page: UIScrollView {
     scroll.isHidden = true
     precondition(!endRevealActive(scroll), "hidden scroll kept the display link")
     print("growing end passed")
+  }
+
+  @MainActor private static func checkResize() {
+    let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 200, height: 300))
+    let host = SessionView()
+    let scroll = Transcript(frame: window.bounds)
+    window.addSubview(scroll)
+    scroll.contentInsetAdjustmentBehavior = .never
+    scroll.contentSize = CGSize(width: 200, height: 900)
+    scroll.contentOffset.y = 600
+    scroll.tag = 1
+    host.views[1] = scroll
+    host.snapshot?.height = 900
+    let clock = FoldClock(window.layer)
+    defer { clock.resume() }
+
+    func resize(_ height: CGFloat, width: CGFloat = 200, top: CGFloat = 0) {
+      scroll.frame = CGRect(x: 0, y: top, width: width, height: height)
+      host.revealElement([(18, 2)])
+      precondition(scroll.contentOffset.y == 900 - height, "the model must reach the end at once")
+    }
+
+    func travel(from start: CGFloat, to end: CGFloat) {
+      var previous = start
+      for _ in 0..<18 {
+        clock.step()
+        let shown = scroll.layer.presentation()!.bounds.origin.y
+        precondition(abs(shown - previous) < 12, "jumped from \(previous) to \(shown)")
+        precondition((shown - previous) * (end - start) >= 0, "reversed direction")
+        previous = shown
+      }
+      precondition(abs(previous - end) < 0.5, "missed the new end")
+    }
+
+    resize(222)
+    travel(from: 600, to: 678)
+    resize(300)
+    travel(from: 678, to: 600)
+
+    // Delete a line and type it again before the first resize finishes.
+    discardRevealTravel(scroll)
+    for height: CGFloat in [320, 300] {
+      UIViewPropertyAnimator(duration: 0.25, curve: .easeOut) {
+        scroll.frame.size.height = height
+      }.startAnimation()
+      CATransaction.flush()
+      host.revealElement([(18, 2)])
+      for _ in 0..<4 {
+        clock.step()
+        let end = scroll.layer.presentation()!.bounds.maxY
+        precondition(
+          abs(end - 900) < 1, "resize separated the last row from the edge by \(end - 900)")
+      }
+    }
+    for _ in 0..<18 { clock.step() }
+
+    // Two changes can reach UIKit before either animation has a start time.
+    for height: CGFloat in [320, 290] {
+      UIViewPropertyAnimator(duration: 0.25, curve: .easeOut) {
+        scroll.frame.size.height = height
+      }.startAnimation()
+    }
+    host.revealElement([(18, 2)])
+    let pending = scroll.layer.animation(forKey: revealTravel) as? CABasicAnimation
+    precondition((pending?.fromValue as? CGPoint)?.y == -30, "missed the newer pending resize")
+    for _ in 0..<18 { clock.step() }
+    resize(300)
+    travel(from: 610, to: 600)
+
+    func checkStill(_ reason: String) {
+      clock.step()
+      precondition(
+        scroll.layer.presentation()!.bounds.origin.y == scroll.contentOffset.y, reason)
+    }
+
+    resize(222, width: 210)
+    checkStill("eased a width change")
+    resize(300)
+    checkStill("eased a width change")
+    resize(222, top: 78)
+    checkStill("eased a moving top edge")
+    resize(300)
+    checkStill("eased the return of the top edge")
+    scroll.holding = true
+    resize(222)
+    checkStill("eased under a finger")
+    scroll.holding = false
+    UserDefaults.standard.set(true, forKey: "still")
+    resize(300)
+    checkStill("ignored Reduce Motion")
+    UserDefaults.standard.removeObject(forKey: "still")
+
+    for recycle in [true, false] {
+      func reset() {
+        if recycle { host.resetRecycledScroll(1, scroll) } else { discardRevealTravel(scroll) }
+      }
+      scroll.frame.size.height = 222
+      reset()
+      scroll.contentOffset.y = 600
+      host.revealElement([(18, 2)])
+      checkStill("kept a pending resize")
+      resize(300)
+      reset()
+      checkStill("kept a running resize")
+      scroll.contentOffset.y = 600
+    }
+
+    resize(222)
+    clock.step()
+    let touched = scroll.layer.presentation()!.bounds.origin.y
+    host.scrollViewWillBeginDragging(scroll)
+    precondition(abs(scroll.contentOffset.y - touched) < 0.5, "drag lost the displayed offset")
+    scroll.contentOffset.y = 600
+    scroll.frame.size.height = 300
+    scroll.coasting = true
+    resize(222)
+    checkStill("eased during a fling")
+    scroll.coasting = false
+
+    // Send empties the field before the new row arrives.
+    resize(300)
+    clock.step()
+    let drawn = scroll.layer.presentation()!.bounds.origin.y
+    precondition(drawn > 666, "dropped the thread on send")
+    scroll.contentSize.height += 100
+    host.snapshot?.height = 1000
+    host.revealElement([(46, 2)])
+    precondition(endRevealActive(scroll) && scroll.animatedTarget == nil, "UIKit took over Send")
+    precondition(abs(scroll.contentOffset.y - drawn) < 0.5, "lost the displayed offset")
+    scroll.advanceEndReveal(by: 1.0 / 60)
+    precondition(scroll.contentOffset.y > drawn + 1, "the new row did not move up")
+    scroll.cancelEndReveal()
+    UserDefaults.standard.set(true, forKey: "still")
+    scroll.contentSize.height += 20
+    host.snapshot?.height = 1020
+    host.revealElement([(46, 2)])
+    precondition(scroll.contentOffset.y == 720 && !endRevealActive(scroll))
+    UserDefaults.standard.removeObject(forKey: "still")
   }
 }

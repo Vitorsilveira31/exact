@@ -67,6 +67,13 @@ component App:
           text (show ? "Confirm" : "Publish")
         button commandfor="review" command="close" destructive=warning:
           text "Discard"
+      button commandfor="lost" command="show-modal" testId="lose":
+        text "Quit"
+      dialog id="lost" role="alertdialog" aria-label="Confirm change?" -exact-severity="critical" testId="lost":
+        button commandfor="lost" command="close" press=confirm disabled=locked:
+          text (show ? "Confirm" : "Publish")
+        button commandfor="lost" command="close" destructive=warning:
+          text "Discard"
       text `${confirms}/${closes}` testId="counts"
       button commandfor="share" command="show-modal" testId="choose":
         text "Share"

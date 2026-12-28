@@ -161,6 +161,149 @@ fn a_box_as_wide_as_its_longest_word_does_not_hold_its_column() {
     }
 }
 
+/// In a grid of 300 the box of 124 widens the second column to 84, which is what the least width
+/// of the text, 40, leaves of it. The text gets its one line of 200. The boxes are Chromium's and
+/// Firefox's.
+#[test]
+fn a_box_over_an_automatic_and_a_flexible_column_counts_the_least_width_of_a_text() {
+    let grid = |width| BoxStyle {
+        grid: GridStyle {
+            columns: vec![
+                GridTrackSize::Auto,
+                GridTrackSize::Fr(2.),
+                GridTrackSize::Fr(1.),
+            ],
+            ..Default::default()
+        },
+        display: Display::Grid,
+        ..sized(px(width), LengthValue::Auto)
+    };
+    let mut below = style(Display::Block);
+    below.grid_item.placement[1][0] = GridLine::Line(2);
+    let mut over = sized(px(124.), px(10.));
+    over.grid_item.placement = [[1, 3], [1, 2]].map(|lines| lines.map(GridLine::Line));
+    over.grid_item.justify_self = GridAlignment::Standard(AlignSelf::Center);
+    // An app's text can give its one line without its least width, also in a first layout.
+    for words in [5, -5] {
+        let items = vec![text(below.clone(), words), node(over.clone(), vec![])];
+        let tree = node(grid(300.), items);
+        let edits = [400., 300., 250., 300.].map(|width| Edit::Style(0, grid(width)));
+        assert_fresh(tree.clone(), &edits);
+        let boxes = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        for boxes in [0, 2, 4].map(|n| &boxes[n]) {
+            let at = [boxes[1].2.width, boxes[2].1.x];
+            assert_eq!(at, [units(200), units(80)]);
+        }
+    }
+}
+
+/// The box of 172 leaves the automatic column 148 of 320, then 128 of 300, less than the one line
+/// of its text. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_box_over_a_fixed_and_a_flexible_column_narrows_an_automatic_one() {
+    let mut root = style(Display::Grid);
+    root.grid.columns = vec![
+        GridTrackSize::Auto,
+        GridTrackSize::Length(px(6.)),
+        GridTrackSize::Fr(2.),
+    ];
+    let mut over = sized(px(172.), px(10.));
+    over.grid_item.placement[0] = [GridLine::Line(2), GridLine::Span(2)];
+    for words in [5, -5] {
+        let items = vec![
+            text(style(Display::Block), words),
+            node(over.clone(), vec![]),
+        ];
+        let tree = node(root.clone(), items);
+        let edits = [300., 320.].map(|width| {
+            let size = [px(width), LengthValue::Auto];
+            Edit::Style(
+                0,
+                BoxStyle {
+                    size,
+                    ..root.clone()
+                },
+            )
+        });
+        assert_fresh(tree.clone(), &edits);
+        let space = ConstraintSpace {
+            available: [Available::Definite(units(320)), Available::MaxContent],
+            ..Default::default()
+        };
+        let boxes = turns(&space, &tree, &edits, Lay::Edited).0;
+        for (n, width) in [148, 128, 148].into_iter().enumerate() {
+            let at = [boxes[n][1].2.width, boxes[n][2].1.x];
+            assert_eq!(at, [units(width); 2]);
+        }
+    }
+}
+
+/// The first column takes all that the box of 100 lacks, as the factor of the other flexible one
+/// is 0. The boxes are Chromium's and Firefox's.
+#[test]
+fn a_box_over_a_flexible_column_and_one_of_factor_0_widens_the_first() {
+    let mut root = sized(px(80.), LengthValue::Auto);
+    root.display = Display::Grid;
+    let [two, none, one] = [2., 0., 1.].map(GridTrackSize::Fr);
+    root.grid.columns = vec![two, none, GridTrackSize::Length(px(20.)), one];
+    let mut over = sized(LengthValue::Auto, px(10.));
+    over.min_size[0] = px(100.);
+    over.grid_item.placement[0] = [1, 4].map(GridLine::Line);
+    over.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+    let tree = node(root, vec![node(over, vec![])]);
+    let boxes = turns(&ConstraintSpace::default(), &tree, &[], Lay::Edited).0;
+    assert_eq!([boxes[0][1].1.x, boxes[0][1].2.width], [0, 100].map(units));
+}
+
+/// A column of 80 reaches into the padding of a grid of 60, as the box in its first item cannot be
+/// narrower. Once it can, the column is 60 wide, as in Chromium. The second item needs no more,
+/// though its text is 120 wide in one line.
+#[test]
+fn a_column_as_wide_as_a_box_that_shrank_fits_the_grid_again() {
+    let mut s = BoxStyle {
+        size: [px(60.), LengthValue::Auto],
+        padding: [px(20.); 4],
+        ..style(Display::Grid)
+    };
+    s.grid.columns = vec![GridTrackSize::Auto];
+    s.grid.rows = vec![GridTrackSize::Length(px(48.)); 4];
+    let least = BoxStyle {
+        min_size: [px(80.), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let given = |width| sized(px(width), LengthValue::Auto);
+    // One line of the first box is still 80 wide after the first edit, and 40 after the second.
+    for (before, after) in [(least, style(Display::Block)), (given(80.), given(40.))] {
+        let first = node(style(Display::Block), vec![text(before, 2)]);
+        let mut items = vec![first];
+        items.extend([3, 1, 1].map(|words| text(style(Display::Block), words)));
+        let (tree, edits) = (node(s.clone(), items), [Edit::Style(2, after)]);
+        assert_fresh(tree.clone(), &edits);
+        let boxes = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        assert_eq!([0, 1].map(|n| boxes[n][3].2.width), [units(80), units(60)]);
+    }
+}
+
+/// The column is wide enough for the text of 120px, but the text's padding or margin of 13px is
+/// not in the width that sizes it. The text wraps, until it is one word that sticks out.
+#[test]
+fn a_text_beside_its_percentage_edge_shows_its_least_width() {
+    let [unbroken, broken] = wrapping_columns::UNBROKEN;
+    let mut s = style(Display::Grid);
+    s.size[0] = px(130.);
+    s.grid.columns = vec![GridTrackSize::Auto];
+    let tenth = LengthValue::Percent(0.1);
+    for (padding, margin) in [(tenth, px(0.)), (px(0.), tenth)] {
+        let mut item = style(Display::Block);
+        item.size[1] = px(60.);
+        item.padding[1] = padding;
+        item.margin[1] = margin;
+        item.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+        let edits = [6, broken, unbroken].map(|words| Edit::Text(1, words));
+        assert_fresh(node(s.clone(), vec![text(item, broken)]), &edits);
+    }
+}
+
 /// `align-content` puts space before the first row and between the rows, so an edited row
 /// alone in its row starts where the browsers have it, not at the edge or a gap from the next.
 #[test]
@@ -210,6 +353,39 @@ fn the_widths_of_a_box_the_fast_path_declines_size_its_column_after_an_edit() {
         let tree = node(s, vec![around, line, reverse(2)]);
         let edits = [(3, 3), (3, 1), (6, 4), (6, 1), (3, 2)];
         assert_fresh(tree, &edits.map(|(at, words)| Edit::Text(at, words)));
+    }
+}
+
+/// An edit of a text places the items again, and so does the width of a grid as wide as its
+/// content. An item that names its row can leave cells before it free, which takes a search.
+#[test]
+fn an_edit_in_a_grid_finds_the_free_cells_again() {
+    let named = |row| {
+        let mut s = style(Display::Block);
+        s.grid_item.placement[1][0] = GridLine::Line(row);
+        s
+    };
+    let item = |s, words| node(s, vec![text(style(Display::Block), words)]);
+    let mut as_content = grid(Display::Grid, 2);
+    as_content.grid.columns = vec![GridTrackSize::Auto; 2];
+    for (columns, outside) in [
+        (grid(Display::Grid, 1), Display::Block),
+        (grid(Display::Grid, 2), Display::Block),
+        (as_content, Display::Flex),
+    ] {
+        for row in 1..4 {
+            // A grid of fewer than four items is laid out again as a whole.
+            let items = vec![
+                item(style(Display::Block), 1),
+                item(named(row), 2),
+                item(style(Display::Block), 3),
+                item(style(Display::Block), 2),
+                item(style(Display::Block), 4),
+            ];
+            let root = node(style(outside), vec![node(columns.clone(), items)]);
+            let edits = [(3, 40), (5, 4), (7, 40), (3, 1), (7, 1)];
+            assert_fresh(root, &edits.map(|(at, words)| Edit::Text(at, words)));
+        }
     }
 }
 
@@ -290,6 +466,51 @@ fn an_edit_moves_or_grows_an_item_in_a_named_row() {
         let in_order = root([(1, 1), (1, 2), (2, 1), (2, 2), (3, 1)]);
         assert_fresh(in_order, &edits.map(|s| Edit::Style(index, s)));
     }
+}
+
+/// A row is as high as the vertical text in it, not as that is wide.
+#[test]
+fn an_edit_keeps_the_height_of_a_row_with_vertical_text() {
+    let mut vertical = style(Display::Block);
+    vertical.writing.mode = WritingMode::VerticalRl;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(40.))];
+    for turned in 0..4 {
+        let item = |n| {
+            let mut s = style(Display::Block);
+            if n == turned {
+                s = vertical.clone();
+            }
+            text(s, [3, 1, 2, 1][n])
+        };
+        let root = block(vec![node(grid.clone(), (0..4).map(item).collect())]);
+        for edited in 2..6 {
+            assert_fresh(
+                root.clone(),
+                &[Edit::Text(edited, 4), Edit::Text(edited, 1)],
+            );
+        }
+    }
+}
+
+/// Vertical text turns horizontal, and is then as high as its column is wide. It stays in the middle
+/// of a row that the text beside it holds open.
+#[test]
+fn text_that_turns_horizontal_stays_in_the_middle_of_its_row() {
+    let mut horizontal = style(Display::Block);
+    horizontal.align_self = AlignSelf::Center;
+    let mut vertical = horizontal.clone();
+    vertical.writing.mode = WritingMode::VerticalRl;
+    horizontal.leaf_sizing = LeafSizing::BlockText;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Length(px(48.)); 2];
+    grid.grid_container.auto_flow.packing = GridPacking::Dense;
+    let mut items: Vec<_> = [2, 4, 3, 4, 2]
+        .map(|n| text(style(Display::Block), n))
+        .into();
+    items[2] = text(vertical, 3);
+    let root = block(vec![node(grid, items)]);
+    assert_fresh(root, &[Edit::Style(4, horizontal)]);
 }
 
 /// A column with a grid of twelve texts.
@@ -433,5 +654,435 @@ fn a_row_asks_a_grid_of_ratios_for_its_width_at_its_height() {
                 }
             }
         }
+    }
+}
+
+/// A box whose height gives it a width widens the grid item around it, and the column, once the
+/// row is sized. The item has a ratio itself, so that its own summary says nothing new when the
+/// box gets a ratio or comes in.
+#[test]
+fn a_ratio_inside_an_item_with_a_ratio_widens_its_column() {
+    let mut stretching = style(Display::Grid);
+    stretching.align_items = AlignItems::Stretch;
+    let item = |display| {
+        let mut item = style(display);
+        item.size[0] = LengthValue::Percent(1.);
+        item.aspect_ratio = Some(AspectRatio::new(0.5, 1.));
+        item
+    };
+    let with_ratio = |plain: &BoxStyle| BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(3., 1.)),
+        ..plain.clone()
+    };
+    let grid = |item, plain: &BoxStyle| {
+        let inside = vec![node(plain.clone(), vec![])];
+        block(vec![node(stretching.clone(), vec![node(item, inside)])])
+    };
+    let mut half = sized(LengthValue::Percent(0.5), LengthValue::Auto);
+    half.min_size[1] = LengthValue::Percent(1.);
+    let edit = Edit::Style(3, with_ratio(&half));
+    assert_fresh(grid(item(Display::Block), &half), &[edit]);
+    let least = least(px(0.), LengthValue::Auto);
+    let edit = Edit::Style(3, with_ratio(&least));
+    assert_fresh(grid(item(Display::Flex), &least), &[edit]);
+    let edit = Edit::Add(2, with_ratio(&least));
+    assert_fresh(grid(item(Display::Flex), &least), &[edit]);
+}
+
+/// The first pass gives an image of 300 by 150 px a column of its natural width. At half its
+/// row's height the image is narrower, so the texts beside it wrap less, and the rows share the
+/// height that is left. An edit of one item shares it again, and so does another height of the
+/// grid. The heights of the grid, the edited text and the image are Chromium's.
+#[test]
+fn rows_keep_their_share_of_a_height_that_an_image_left() {
+    let mut picture = sized(LengthValue::Auto, LengthValue::Percent(0.5));
+    picture.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: true,
+    };
+    let words = |n| text(style(Display::Block), n);
+    let around = |height| {
+        let mut s = grid(Display::Grid, 1);
+        s.grid.columns.push(GridTrackSize::Auto);
+        s.size = [px(320.), height];
+        s
+    };
+    let shrinks_less = BoxStyle {
+        flex_shrink: 0.,
+        leaf_sizing: LeafSizing::BlockText,
+        ..style(Display::Block)
+    };
+    let edits = [
+        Edit::Style(2, shrinks_less),
+        Edit::Text(1, 9),
+        Edit::Text(1, 5),
+        Edit::Style(0, around(px(300.))),
+        Edit::Text(1, 9),
+        Edit::Style(0, around(LengthValue::Auto)),
+    ];
+    let image = Node(picture, images::loaded(30, 15), vec![]);
+    let root = node(
+        around(LengthValue::Auto),
+        vec![words(5), words(5), words(2), image],
+    );
+    assert_fresh(root.clone(), &edits);
+    let space = ConstraintSpace::root(
+        [Available::Definite(units(320)), Available::MaxContent],
+        EnvRevision(0),
+    );
+    let heights: Vec<_> = (turns(&space, &root, &edits, Lay::Edited).0.iter())
+        .map(|boxes| [0, 1, 4].map(|k| boxes[k].2.height.raw() as f32 / 64.))
+        .collect();
+    let [five, nine] = [[230., 56., 87.], [294., 96., 99.]];
+    let given = [[300., 91., 104.5], [300., 99., 100.5]];
+    let expected = [five, five, nine, five, given[0], given[1], nine];
+    assert_eq!(heights, expected);
+}
+
+/// The rows are 32 together, each as tall as its content. A quarter of that is then the row with
+/// the percentage, and the other row gets the rest, as in Chromium.
+#[test]
+fn a_row_shares_the_height_with_a_percentage_row_after_an_edit() {
+    let quarter = GridTrackSize::Length(LengthValue::Percent(0.25));
+    let mut s = style(Display::Grid);
+    s.grid.columns = vec![GridTrackSize::Length(px(80.)); 2];
+    let mut explicit = s.clone();
+    explicit.grid.rows = vec![quarter.clone(), GridTrackSize::Auto];
+    s.grid_container.auto_tracks[1] = vec![quarter, GridTrackSize::Auto];
+    for s in [explicit, s] {
+        let items = [1; 4].map(|words| text(style(Display::Block), words));
+        // The new width leaves the height, and the text of three words needs a second line.
+        let narrow = text(sized(px(40.), LengthValue::Auto), 1).0;
+        let edits = [Edit::Style(3, narrow), Edit::Text(4, 3), Edit::Text(4, 1)];
+        assert_fresh(node(s, items.into()), &edits);
+    }
+}
+
+/// The first row takes a part of the height that all rows need together, and the other rows share
+/// the space that is left. The heights are those of Chromium.
+#[test]
+fn rows_share_what_a_small_flex_factor_leaves_after_an_edit() {
+    let half = GridTrackSize::Fr(0.5);
+    let least = GridTrackSize::Length(px(0.));
+    let limited = GridTrackSize::MinMax(Box::new((least, half.clone())));
+    for (rows, heights) in [
+        (vec![half, GridTrackSize::Fr(0.7)], [86, 102, 86]),
+        (vec![limited], [64, 80, 64]),
+    ] {
+        let mut s = style(Display::Grid);
+        s.grid.columns = vec![GridTrackSize::Length(px(80.))];
+        s.grid.rows = rows;
+        let items = [4, 1, 1, 1].map(|words| text(style(Display::Block), words));
+        let tree = node(s, items.into());
+        let edits = [Edit::Text(4, 3), Edit::Text(4, 1)];
+        assert_fresh(tree.clone(), &edits);
+        let boxes = turns(&ConstraintSpace::default(), &tree, &edits, Lay::Edited).0;
+        let grids = boxes.iter().map(|b| b[0].2.height.raw() / 64);
+        assert!(grids.eq(heights));
+    }
+}
+
+/// An item wider than its lane widens it only where the lane's minimum is automatic.
+#[test]
+fn a_lane_gets_or_loses_its_automatic_minimum() {
+    let lanes = |automatic: [bool; 2]| {
+        let mut lanes = grid(Display::GridLanes, 2);
+        lanes.size[0] = px(25.);
+        lanes.gap = [px(5.); 2];
+        for (column, automatic) in lanes.grid.columns.iter_mut().zip(automatic) {
+            if automatic {
+                *column = GridTrackSize::Fr(1.);
+            }
+        }
+        lanes
+    };
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..style(Display::Block)
+    };
+    let all = [[false; 2], [true, false], [false, true], [true; 2]];
+    for second in [ratio, sized(LengthValue::Auto, px(5.))] {
+        for (first, then) in all.iter().flat_map(|a| all.iter().map(move |b| (*a, *b))) {
+            let items = vec![
+                node(sized(px(15.), LengthValue::Auto), vec![]),
+                node(second.clone(), vec![]),
+            ];
+            let page = node(style(Display::Block), vec![node(lanes(first), items)]);
+            assert_fresh(page, &[then, first].map(|to| Edit::Style(1, lanes(to))));
+        }
+    }
+}
+
+/// Rows as high as their content follow an edit in each of them, and take or lose a height to share.
+#[test]
+fn rows_as_high_as_their_content_follow_edits() {
+    use GridTrackSize::{Fr, MaxContent, MinContent};
+    for rows in [
+        [MinContent, Fr(1.), MinContent],
+        [MaxContent, MinContent, Fr(3.)],
+    ] {
+        for columns in [1, 2] {
+            let mut s = style(Display::Grid);
+            s.grid.columns = vec![GridTrackSize::Length(px(80.)); columns];
+            s.grid.rows = rows.to_vec();
+            let mut tall = s.clone();
+            tall.min_size[1] = px(300.);
+            let mut two = s.clone();
+            two.grid.rows[0] = Fr(1.);
+            // 0 grid > 1 to 6 texts
+            let items = (0..3 * columns).map(|_| text(style(Display::Block), 3));
+            let last = 3 * columns;
+            let edits = [
+                Edit::Text(1, 9),
+                Edit::Text(1, 1),
+                Edit::Text(1 + columns, 7),
+                Edit::Text(1 + columns, 1),
+                Edit::Text(last, 8),
+                Edit::Text(last, 3),
+                Edit::Style(0, tall),
+                Edit::Text(1 + columns, 5),
+                Edit::Style(0, s.clone()),
+                Edit::Text(1, 6),
+                Edit::Style(0, two),
+                Edit::Text(1, 2),
+                Edit::Style(0, s.clone()),
+                Edit::Text(last, 9),
+            ];
+            assert_fresh(node(s, items.collect()), &edits);
+        }
+    }
+}
+
+/// A grid at the start of a column is as wide as a square in its minimum height makes it, so its
+/// width follows a change of that height, of the room and of what is beside it.
+#[test]
+fn a_grid_follows_its_minimum_height_with_its_width() {
+    let mut page = column();
+    page.align_items = AlignItems::FlexStart;
+    let low = |height| {
+        let mut s = style(Display::Grid);
+        s.min_size[1] = height;
+        s
+    };
+    let mut square = style(Display::Block);
+    square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    let around = |width| {
+        let mut s = page.clone();
+        s.size[0] = px(width);
+        s
+    };
+    let root = node(
+        page.clone(),
+        vec![
+            node(low(px(250.)), vec![node(square, vec![])]),
+            text(style(Display::Block), 5),
+        ],
+    );
+    let edits = [
+        Edit::Style(1, low(px(100.))),
+        Edit::Style(0, around(80.)),
+        Edit::Text(3, 9),
+        Edit::Style(1, low(LengthValue::Auto)),
+        Edit::Style(1, low(px(60.))),
+        Edit::Style(0, around(300.)),
+    ];
+    assert_fresh(root, &edits);
+}
+
+/// An item without a place follows the edits of the items that name their row, and a flexible row
+/// those of a minimum height and of what is in the rows.
+#[test]
+fn free_cells_and_a_filled_minimum_height_follow_edits() {
+    use GridTrackSize::{Auto, Fr};
+    let named = |row| {
+        let mut s = style(Display::Block);
+        s.grid_item.placement[1][0] = GridLine::Line(row);
+        s
+    };
+    let filled = |least, columns| {
+        let mut s = style(Display::Grid);
+        s.grid.columns = vec![Fr(1.); columns];
+        s.grid.rows = vec![Auto, Fr(1.), Auto];
+        s.min_size[1] = px(least);
+        s
+    };
+    let holder = |s| node(s, vec![text(style(Display::Block), 3)]);
+    // 0 grid > 1 in row 3 > 2, 3 without a place > 4, 5 in row 1 > 6, 7 without a place > 8
+    let items = [
+        named(3),
+        style(Display::Block),
+        named(1),
+        style(Display::Block),
+    ];
+    let page = node(filled(150., 2), items.map(holder).into());
+    let edits = [
+        Edit::Text(4, 60),
+        Edit::Text(2, 40),
+        Edit::Text(6, 200),
+        Edit::Text(6, 3),
+        Edit::Style(1, named(2)),
+        Edit::Text(4, 5),
+        Edit::Style(0, filled(20., 2)),
+        Edit::Text(2, 9),
+        Edit::Style(0, filled(400., 1)),
+        Edit::Text(8, 70),
+        Edit::Style(3, named(1)),
+        Edit::Style(5, style(Display::Block)),
+        Edit::Style(0, filled(0., 2)),
+        Edit::Text(4, 80),
+        Edit::Style(0, filled(300., 2)),
+        Edit::Text(2, 2),
+    ];
+    assert_fresh(page, &edits);
+}
+
+/// Items over all rows and columns of a grid with a height, around a flexible one of each, follow
+/// edits in the other items and of what they add themselves.
+#[test]
+fn a_flexible_row_under_items_that_span_it_follows_edits() {
+    use GridTrackSize::{Auto, Fr};
+    let at = |lines: [[i32; 2]; 2]| {
+        let mut s = style(Display::Block);
+        s.grid_item.placement = lines.map(|axis| axis.map(GridLine::Line));
+        s
+    };
+    let over = || at([[1, -1], [1, -1]]);
+    let mut grid = style(Display::Grid);
+    grid.size = [px(240.), px(200.)];
+    grid.grid.columns = vec![Auto, Fr(1.), Auto];
+    grid.grid.rows = vec![Auto, Fr(1.), Auto];
+    let scrolls = BoxStyle {
+        overflow: [Overflow::Auto; 2],
+        ..over()
+    };
+    let holder = |s| node(s, vec![text(style(Display::Block), 3)]);
+    // 0 grid > 1 head > 2, 3 body > 4, 5 panel > 6, 7 middle > 8, 9 end > 10
+    let page = node(
+        grid.clone(),
+        vec![
+            holder(at([[1, -1], [1, 2]])),
+            holder(scrolls),
+            holder(over()),
+            holder(at([[2, 3], [2, 3]])),
+            holder(at([[3, 4], [3, 4]])),
+        ],
+    );
+    let sized = |s: &BoxStyle, height| BoxStyle {
+        size: [s.size[0], height],
+        ..s.clone()
+    };
+    let mut high = over();
+    high.min_size[1] = px(260.);
+    let mut low = at([[2, 3], [2, 3]]);
+    low.overflow = [Overflow::Hidden; 2];
+    let no_height = Edit::Style(0, sized(&grid, LengthValue::Auto));
+    let edits = [
+        Edit::Text(2, 90),
+        Edit::Text(4, 400),
+        Edit::Text(6, 300),
+        Edit::Text(8, 400),
+        Edit::Style(7, low),
+        Edit::Text(8, 500),
+        Edit::Text(10, 40),
+        Edit::Style(0, sized(&grid, px(120.))),
+        Edit::Style(5, high),
+        Edit::Text(2, 2),
+        Edit::Style(7, at([[2, 3], [2, 3]])),
+        Edit::Text(8, 2),
+        Edit::Style(0, sized(&grid, LengthValue::Auto)),
+        Edit::Text(6, 100),
+        Edit::Style(5, over()),
+        Edit::Style(0, grid),
+        Edit::Text(10, 3),
+    ];
+    assert_fresh(page.clone(), &edits);
+    let edits: Vec<_> = std::iter::once(no_height).chain(edits).collect();
+    assert_fresh(page, &edits);
+}
+
+/// The one flexible row of a grid that a column makes higher follows edits, also where the content
+/// outgrows the least height of the column, or a greatest height cuts it.
+#[test]
+fn a_row_that_fills_a_height_from_a_column_follows_edits() {
+    use GridTrackSize::{Auto, Fr};
+    let column = |least: f32, most: LengthValue| {
+        let mut s = style(Display::Flex);
+        s.flex_direction = FlexDirection::Column;
+        (s.min_size[1], s.max_size[1]) = (px(least), most);
+        s
+    };
+    let mut grid = style(Display::Grid);
+    grid.grid.rows = vec![Auto, Fr(1.), Auto];
+    (grid.flex_grow, grid.flex_shrink) = (1., 1.);
+    grid.min_size[1] = px(0.);
+    let half = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        ..style(Display::Block)
+    };
+    let holder = |s| node(s, vec![text(style(Display::Block), 3)]);
+    // 0 column > 1 text, 2 grid > 3 head > 4, 5 middle > 6, 7 end > 8
+    let page = node(
+        column(300., LengthValue::Auto),
+        vec![
+            text(style(Display::Block), 5),
+            node(
+                grid,
+                vec![
+                    holder(style(Display::Block)),
+                    holder(style(Display::Block)),
+                    holder(style(Display::Block)),
+                ],
+            ),
+        ],
+    );
+    let edits = [
+        Edit::Text(6, 60),
+        Edit::Text(1, 200),
+        Edit::Text(6, 900),
+        Edit::Text(4, 90),
+        Edit::Style(0, column(300., px(320.))),
+        Edit::Text(8, 80),
+        Edit::Text(6, 4),
+        Edit::Style(5, half),
+        Edit::Text(1, 2),
+        Edit::Style(0, column(420., LengthValue::Auto)),
+        Edit::Text(4, 2),
+        Edit::Style(5, style(Display::Block)),
+        Edit::Style(0, column(0., LengthValue::Auto)),
+        Edit::Text(8, 3),
+    ];
+    assert_fresh(page, &edits);
+}
+
+/// The rows are higher than the grid may be. They shrink once the box in the second row is as wide
+/// as that row is high, although its width stays 0. An edit of a box deeper in the row does the same.
+#[test]
+fn rows_above_a_maximum_height_follow_what_reads_them() {
+    let square = |width| BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        ..sized(width, LengthValue::Auto)
+    };
+    let mut s = style(Display::Grid);
+    s.max_size[1] = px(100.);
+    s.grid.rows = vec![GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Length(px(20.)),
+        GridTrackSize::Length(px(60.)),
+    )))];
+    let line = |height| node(sized(LengthValue::Auto, px(height)), vec![]);
+    for deep in [false, true] {
+        let mut row = node(square(px(0.)), vec![]);
+        if deep {
+            row = node(style(Display::Flex), vec![row]);
+        }
+        let row = node(style(Display::Flex), vec![row]);
+        let grid = node(s.clone(), vec![line(10.), row, line(70.)]);
+        let root = node(style(Display::Block), vec![grid]);
+        let k = 4 + usize::from(deep);
+        assert_fresh(
+            root,
+            &[
+                Edit::Style(k, square(LengthValue::Auto)),
+                Edit::Style(k, square(px(0.))),
+            ],
+        );
     }
 }

@@ -140,6 +140,10 @@ What to know:
 - **A changed record type.** A record is kept with its field names and types. After an
   update that adds, removes, renames, moves or retypes a field, the state starts from its
   declared value. Keep data that people cannot lose in a source.
+- **Reset.** On the web and Linux, `forget units` in an action removes the kept value and
+  gives the state its declared one, also in the app's other tabs and windows. A later
+  version that declares another value then starts from that one. Elsewhere, assign the
+  declared value.
 - **A derive is never persisted.** Persist what it reads (`syntax-persist-derive`).
 - **A choice of one value** is a `radiogroup` of radios, each `aria-checked` when it is
   the value: the platform's segmented control, the arrows moving it on the web. A

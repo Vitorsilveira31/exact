@@ -89,9 +89,7 @@ pub fn row_dependencies(plan: &Plan, region: RegionsId) -> RowDependencies {
                     Opcode::LoadResource | Opcode::CurrentResource => Input::Resource(idx),
                     Opcode::PendingResource => Input::PendingResource(idx),
                     Opcode::FailedResource | Opcode::FailureResource => Input::FailedResource(idx),
-                    Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                        Input::PendingMutation(idx)
-                    }
+                    op if op.reads_mutation() => Input::PendingMutation(idx),
                     // A tail can change without changing the head or the page list.
                     Opcode::HasMoreResource
                     | Opcode::CappedResource

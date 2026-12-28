@@ -10,28 +10,15 @@ use crate::{
     availability_for_target, BackgroundAvailability, BackgroundError, BackgroundTaskDeclaration,
     OneShotSyncRequest, SyncRegistration, TaskConstraints, MIN_SYNC_INTERVAL_MS, PACKAGE_ID,
 };
-use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId, WaiterId};
+use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor};
 use exact_module_schema::Target;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-/// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DoorCallOutcome {
-    /// The call ran. The second field holds the calls its release woke that other hosts
-    /// queued on the same door; each goes to its own host's `drain_woken`.
-    Settled(Json, Woken),
-    Queued {
-        request_id: u64,
-        waiter: WaiterId,
-    },
-}
-
-/// Calls the door granted a lease to, by request ID, in wake order.
-pub type Woken = Vec<(u64, LeaseId)>;
+pub use exact_module_door::{DoorCallOutcome, Woken};
 
 /// Schema-declared Web refusal reason matching `LLP 1209.003` D1 table row 7.
 pub const WEB_DECLARED_REFUSAL: &str =
@@ -352,7 +339,7 @@ impl NativeBackgroundHost {
             }
         }
         let outcome = self.run_operation(account_id, operation, &args);
-        let woken = door.deliver_reply(coords, ctx.request_id, &settled_reply(&outcome))?;
+        let (outcome, woken) = door.settle_operation(coords, ctx.request_id, outcome);
         let elsewhere = self.drain_woken(door, coords, woken);
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
@@ -424,31 +411,22 @@ impl NativeBackgroundHost {
         coords: &mut HostCoordinatorRegistry,
         woken: Woken,
     ) -> Woken {
-        let mut elsewhere = Vec::new();
-        let mut pending: VecDeque<(u64, LeaseId)> = woken.into();
-        while let Some((request_id, lease)) = pending.pop_front() {
-            let Some((account_id, operation, args)) = self.queued.remove(&request_id) else {
-                if door.holds_grant(request_id, lease) {
-                    elsewhere.push((request_id, lease));
-                }
-                continue;
-            };
-            let outcome = if self.destroyed {
-                Err(DoorError::SessionDestroyed {
-                    session_id: self.session_id,
+        door.drain_woken(
+            coords,
+            woken,
+            self,
+            |host, id| {
+                let (account_id, operation, args) = host.queued.remove(&id)?;
+                Some(if host.destroyed {
+                    Err(DoorError::SessionDestroyed {
+                        session_id: host.session_id,
+                    })
+                } else {
+                    host.run_operation(&account_id, &operation, &args)
                 })
-            } else {
-                self.run_operation(&account_id, &operation, &args)
-            };
-            match door.deliver_reply(coords, request_id, &settled_reply(&outcome)) {
-                Ok(more) => {
-                    pending.extend(more);
-                    self.resumed.push((request_id, outcome));
-                }
-                Err(err) => self.resumed.push((request_id, Err(err))),
-            }
-        }
-        elsewhere
+            },
+            |host| &mut host.resumed,
+        )
     }
 
     pub fn take_resumed(&mut self) -> Vec<(u64, Result<Json, DoorError>)> {
@@ -485,12 +463,5 @@ impl NativeBackgroundHost {
     pub fn destroy(&mut self) {
         self.destroyed = true;
         self.wake_history.clear();
-    }
-}
-
-fn settled_reply(outcome: &Result<Json, DoorError>) -> Result<Json, String> {
-    match outcome {
-        Ok(v) => Ok(v.clone()),
-        Err(e) => Err(format!("{e:?}")),
     }
 }

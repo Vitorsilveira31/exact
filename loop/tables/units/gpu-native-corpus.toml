@@ -7,7 +7,7 @@ gate = false
 
 platform = "macos"
 
-paths = ["gpu/bake", "gpu/manifest", "gpu/metal", "gpu/painter", "gpu/device", "gpu/wgpu", "gpu/measurements"]
+paths = ["gpu/bake", "gpu/cells", "gpu/manifest", "gpu/metal", "gpu/painter", "gpu/device", "gpu/wgpu", "gpu/measurements"]
 
 requires = ["xcrun -sdk macosx -f metal"]
 

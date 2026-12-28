@@ -27,7 +27,7 @@ component App:
     {
         use exact_scene::FieldDecorations;
         links.columns = Some(&exact_core_plan::ColumnLink {
-            decoration: |_, name| (name == "mention").then_some([1, 2, 3, 0, 0]),
+            decoration: |_, _, name| (name == "mention").then_some([1, 2, 3, 0, 0]),
             ..exact_core_plan::COLUMNS
         });
         let published = |start: &str| {

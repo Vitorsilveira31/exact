@@ -1,19 +1,9 @@
 import AppKit
 
-// AppKit manages segment identifiers only when the control owns its child
-// lookup. Stop traversal at the hidden cell before AppKit flattens its children.
-private final class MacTabCell: NSSegmentedCell {
-  override func accessibilityChildren() -> [Any]? {
-    isAccessibilityElement() ? super.accessibilityChildren() : []
-  }
-}
-
 /// A plain, single-selection tab or radio row owns one focus stop. Its scene buttons
 /// remain the action targets and take over again if the row changes shape.
-final class MacTabStrip: NSSegmentedControl {
+final class MacTabStrip: MacSegments {
   private var buttons: [SceneControlView] = []
-  private var selection = -1
-  private var segments: [(tab: Bool, id: String)] = []
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
 
@@ -48,17 +38,14 @@ final class MacTabStrip: NSSegmentedControl {
       }
       let strip = existing ?? MacTabStrip(frame: .zero)
       if existing == nil {
-        strip.cell = MacTabCell()
-        strip.trackingMode = .selectOne
+        strip.prepare()
         strip.segmentStyle = .rounded
-        strip.target = strip
-        strip.action = #selector(choose)
         group.addSubview(strip)
       }
       group.axHidden = true
-      let enabled = strip.isEnabled
-      strip.configure(group, row.buttons, row.selection, hidden, radio: row.radio)
-      if existing == nil || enabled != strip.isEnabled { host.keyViewLoopDirty = true }
+      let enabled = strip.acceptsFirstResponder
+      strip.configure(snapshot, group, row.buttons, row.selection, hidden, radio: row.radio)
+      if existing == nil || enabled != strip.acceptsFirstResponder { host.keyViewLoopDirty = true }
     }
   }
 
@@ -79,8 +66,9 @@ final class MacTabStrip: NSSegmentedControl {
     -> (buttons: [SceneControlView], selection: Int, radio: Bool)?
   {
     let role = snapshot.role(group.nodeId)
-    guard macTabContainer(role), !group.hasAuthoredPaint, !group.isPressable,
-      !group.pointerEventsNone
+    let own: ExactSceneAuthored? = snapshot.row(group.nodeId, .authored)
+    guard macTabContainer(role), (own?.state ?? 0) & macCustomSegmentsMask == 0,
+      !group.hasAuthoredPaint, !group.isPressable, !group.pointerEventsNone
     else { return nil }
     let radio = role == .radiogroup
     let itemRole: SceneRole = radio ? .radio : .tab
@@ -120,8 +108,13 @@ final class MacTabStrip: NSSegmentedControl {
   }
 
   private func configure(
-    _ group: SceneBoxView, _ tabs: [SceneControlView], _ selected: Int, _ hidden: Bool, radio: Bool
+    _ snapshot: Snapshot, _ group: SceneBoxView, _ tabs: [SceneControlView], _ selected: Int,
+    _ hidden: Bool, radio: Bool
   ) {
+    func enabled(_ box: SceneBoxView) -> Bool {
+      if !box.isInert { return !box.isDisabled }
+      return (snapshot.node(box.nodeId)?.flags ?? 0) & SceneFlag.disabled == 0
+    }
     selection = selected
     if !buttons.elementsEqual(tabs, by: ===) {
       for old in buttons where old.superview === group { old.isHidden = false }
@@ -149,10 +142,11 @@ final class MacTabStrip: NSSegmentedControl {
       if toolTip(forSegment: i) != button.toolTip {
         setToolTip(button.toolTip, forSegment: i)
       }
-      setEnabled(!button.isDisabled, forSegment: i)
+      setEnabled(enabled(button), forSegment: i)
       setWidth(button.frame.width * scale, forSegment: i)
     }
-    isEnabled = !group.isDisabled && tabs.contains { !$0.isDisabled }
+    isEnabled = enabled(group) && tabs.contains(where: enabled)
+    setMacInert(group.isInert)
     if selectedSegment != selection { selectedSegment = selection }
     let height = min(row.height, intrinsicContentSize.height)
     var box = NSRect(x: row.minX, y: floor(row.midY - height / 2), width: width, height: height)
@@ -186,9 +180,9 @@ final class MacTabStrip: NSSegmentedControl {
       }
     #endif
     frame = box
-    syncSegments(tabs: cell?.accessibilityRole() == .tabGroup)
+    identify(buttons.map(\.axIdentifier), tabs: cell?.accessibilityRole() == .tabGroup)
     // AppKit clears the responder when its view is hidden or removed.
-    if isEnabled, let window, let focused = window.firstResponder as? SceneControlView,
+    if acceptsFirstResponder, let window, let focused = window.firstResponder as? SceneControlView,
       tabs.contains(where: { $0 === focused })
     {
       window.makeFirstResponder(self)
@@ -205,54 +199,14 @@ final class MacTabStrip: NSSegmentedControl {
     }
   }
 
-  // AppKit keeps a segment's identifier by index even when the item changes.
-  private func syncSegments(tabs: Bool) {
-    let unchanged = segments.elementsEqual(buttons) {
-      $0.tab == tabs && $0.id.utf8.elementsEqual($1.axIdentifier.utf8)
-    }
-    guard !unchanged,
-      let items = cell?.accessibilityChildren() as? [NSAccessibilityProtocol],
-      items.count == buttons.count
+  override var acceptsFirstResponder: Bool { isEnabled && !refusesFirstResponder }
+
+  override func press(_ index: Int) {
+    guard !refusesFirstResponder, let group = superview as? SceneBoxView,
+      let host = group.enclosingSessionView(),
+      buttons.indices.contains(index), buttons[index].superview === group
     else { return }
-    for (item, button) in zip(items, buttons) {
-      item.setAccessibilitySubrole(tabs ? .tabButtonSubrole : nil)
-      item.setAccessibilityIdentifier(button.axIdentifier)
-    }
-    segments = buttons.map { (tabs, $0.axIdentifier) }
-  }
-
-  override var acceptsFirstResponder: Bool { isEnabled }
-
-  override func keyDown(with event: NSEvent) {
-    guard isEnabled, buttons.indices.contains(selection),
-      event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-      event.keyCode == 123 || event.keyCode == 124
-    else {
-      super.keyDown(with: event)
-      return
-    }
-    let step = event.keyCode == 123 ? -1 : 1
-    var next = selection
-    for _ in 1..<segmentCount {
-      next = (next + step + segmentCount) % segmentCount
-      if isEnabled(forSegment: next) {
-        selectedSegment = next
-        choose()
-        return
-      }
-    }
-  }
-
-  @objc private func choose() {
-    let index = selectedSegment
-    if let group = superview as? SceneBoxView, let host = group.enclosingSessionView(),
-      isEnabled, buttons.indices.contains(index), isEnabled(forSegment: index),
-      buttons[index].superview === group
-    {
-      _ = host.performAccessiblePress(buttons[index].nodeId)
-    }
-    // The app can decline or defer a change. Only a published selection sticks.
-    if selectedSegment != selection { selectedSegment = selection }
+    _ = host.performAccessiblePress(buttons[index].nodeId)
   }
 }
 

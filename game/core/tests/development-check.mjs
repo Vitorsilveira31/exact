@@ -3,7 +3,7 @@ import '../../web/bun-pin.mjs';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 const env = { ...process.env, CARGO_BUILD_JOBS: '4', CARGO_PROFILE_DEV_DEBUG: '0', CARGO_INCREMENTAL: '0' };
 const delivery = { ...env, RUSTFLAGS: '', CARGO_ENCODED_RUSTFLAGS: '' };
 const optimized = { ...delivery, CARGO_ENCODED_RUSTFLAGS: '--cfg=exact_game_development' };
@@ -50,10 +50,10 @@ try {
 } finally { await writeFile(policy, original); }
 const seeds = [
   ['restored input log', 'game/core/src/checkpoints.rs', 'if trace.active && checkpoint.state.recording != trace.generation {', 'if false {', 'development', env],
-  ['send refusal', 'game/core/src/sim.rs', 'self.input(InputEvent { at, player, kind })', 'self.input(InputEvent { at, player, kind }).expect("message"); Ok(())', 'development', env],
-  ['input refusal', 'game/core/src/sim.rs', 'if crate::development::DELIVERY {', 'if false {', 'development_delivery', delivery],
+  ['send refusal', 'game/core/src/sim/inputs.rs', 'self.input(InputEvent { at, player, kind })', 'self.input(InputEvent { at, player, kind }).expect("message"); Ok(())', 'development', env],
+  ['input refusal', 'game/core/src/sim/inputs.rs', 'if crate::development::DELIVERY {', 'if false {', 'development_delivery', delivery],
   ['save refusal', 'game/core/src/input.rs', 'if crate::development::DELIVERY && self.development_pending() {', 'if false {', 'development_delivery', delivery],
-  ['recording refusal', 'game/core/src/sim.rs', 'if trace.active && trace.capsule {', 'if false {', 'development', env],
+  ['recording refusal', 'game/core/src/sim/inputs.rs', 'if trace.active && trace.capsule {', 'if false {', 'development', env],
   ['tick reader', 'game/core/src/development.rs', 'm.topic.strip_prefix(PREFIX) == Some(T::NAME)', 'false', 'development', env],
   ['recording start', 'game/core/src/input_recording.rs', 'if self.input.pending.development_pending() {', 'if false {', 'development', env],
 ];
@@ -74,9 +74,11 @@ try {
   for (const [name, environment, allowed] of [['development', env, true], ['delivery', delivery, false]]) {
     const built = await run(['cargo', 'build', '--manifest-path', 'game/Cargo.toml', '-p', 'exact-game-core', ...(allowed ? [] : ['--release']), '--message-format=json'], environment);
     assert.equal(built.code, 0, built.err);
-    const artifact = built.out.trim().split('\n').map(s => JSON.parse(s)).find(a => a.reason === 'compiler-artifact' && a.target.name === 'exact_game_core');
-    const lib = artifact.filenames.find(p => p.endsWith('.rlib'));
-    const answer = await run(['rustc', '--edition=2021', '--crate-type=lib', probe, '--extern', `exact_game_core=${lib}`, '-L', `dependency=${join(lib, '..', 'deps')}`, '-o', join(dir, `${name}.rlib`)], environment);
+    const artifacts = built.out.trim().split('\n').map(s => JSON.parse(s)).filter(a => a.reason === 'compiler-artifact');
+    const lib = artifacts.find(a => a.target.name === 'exact_game_core').filenames.find(p => p.endsWith('.rlib'));
+    // Cargo can give each package its own folder, so take the folders from its messages.
+    const folders = [...new Set(artifacts.flatMap(a => a.filenames.map(f => dirname(f))))];
+    const answer = await run(['rustc', '--edition=2021', '--crate-type=lib', probe, '--extern', `exact_game_core=${lib}`, ...folders.flatMap(f => ['-L', `dependency=${f}`]), '-o', join(dir, `${name}.rlib`)], environment);
     if (allowed) assert.equal(answer.code, 0, answer.err);
     else assert(answer.code !== 0 && answer.err.includes('no method named `development`'), answer.err);
     console.log(`${name} reader: ${allowed ? 'compiled' : 'refused'}`);

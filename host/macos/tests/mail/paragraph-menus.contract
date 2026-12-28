@@ -24,6 +24,10 @@ component App:
       column id="actions" popover="auto" role="menu":
         button "Save sentence" press=save popovertarget="actions" popovertargetaction="hide"
       text "Plain example" user-select="text" testId="plain"
+      row contextmenu=aim("row"):
+        text "Book example" user-select="text" testId="action"
+      row contextPopover="actions":
+        text "Book example" user-select="text" testId="popover"
       Reader(name="system", onMenu=aim("system"))
       Reader(name="blocked", onMenu=block("blocked"))
       text "Missing menu" user-select="text" contextmenu=block("missing") contextPopover="missing" testId="missing"
@@ -31,6 +35,8 @@ component App:
         text "Book example" user-select="text" contextmenu=aim("child") testId="nested"
       column contextPopover="actions":
         text "Book example" user-select="text" contextmenu=aim("local") testId="local"
+      column contextmenu=aim("outside"):
+        text "Book example" user-select="text" contextPopover="actions" testId="outside"
       row gap=10:
         text "Book example" user-select="text" contextmenu=inspect testId="inner"
         column width=90 height=30 contextmenu=inspect testId="area"

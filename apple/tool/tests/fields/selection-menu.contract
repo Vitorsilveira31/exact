@@ -1,0 +1,77 @@
+type Prompt = { start: number, end: number, edits: number, readings: number }
+component App:
+  state word = "生と生"
+  state edits = 0
+  state reading = "なま"
+  state readings = 0
+  state start = 0
+  state end = 0
+  state prompt: Prompt? = none
+  state asked = 0
+  state saved = "none"
+  state note = "one two"
+  state quoted = 0
+  state quoteStart = 0
+  state quoteEnd = 0
+  state defined = 0
+  state locked = false
+  state closed = false
+  state other = "生と生"
+  action edit(value: string):
+    word = value
+    edits = edits + 1
+  action select(e: InputEvent):
+    start = e.selectionStart
+    end = e.selectionEnd
+  action ask:
+    prompt = some(Prompt(start=start, end=end, edits=edits, readings=readings))
+    asked = asked + 1
+  action change:
+    reading = "き"
+    readings = readings + 1
+  action save:
+    match prompt:
+      some(p):
+        if p.edits == edits && p.readings == readings:
+          reading = "せい"
+          readings = readings + 1
+          saved = `${p.start}:${p.end}`
+        else:
+          saved = "stale"
+        prompt = none
+      none:
+        saved = "none"
+  action selectNote(e: InputEvent):
+    quoteStart = e.selectionStart
+    quoteEnd = e.selectionEnd
+  action quote:
+    quoted = quoted + 1
+  action define:
+    defined = defined + 1
+  action lock:
+    locked = !locked
+  action close:
+    closed = !closed
+  action commit(value: string):
+    other = value
+    setSelectionRange("other", 0, 1)
+  view:
+    column padding=80 gap=8 width="100%":
+      input id="word" value=word input=edit selectionchange=select aria-label="Word" testId="word" padding=6 width=240 height=40
+      button "Edit Reading" aria-controls="word" -exact-menu="selection" disabled=locked press=ask testId="ask"
+      textarea id="note" bind=note markup="markdown" selectionchange=selectNote aria-label="Note" testId="note" disabled=closed width=240 height=60
+      button "Quote" aria-controls="note" -exact-menu="selection only" aria-keyshortcuts="Meta+Shift+Y" press=quote testId="quote"
+      button "Define" aria-controls="note" -exact-menu="selection only" aria-keyshortcuts="Meta+Shift+D" display=(quoteEnd <= 3 ? "flex" : "none") press=define testId="define"
+      button "Hidden" aria-controls="note" -exact-menu="selection" display="none" press=quote testId="hidden"
+      input id="other" value=other change=commit aria-label="Other" testId="other" width=240 height=40
+      button "Look Up" aria-controls="other" -exact-menu="selection only" press=quote testId="lookup"
+      input type="checkbox" switch checked=locked display="none" aria-label="Locked"
+      button "Elsewhere" aria-controls="word" press=ask testId="elsewhere"
+      button "Save" press=save testId="save"
+      button "Change" press=change testId="change"
+      button "Lock" press=lock testId="lock"
+      button "Close" press=close testId="close"
+      text `asked ${asked} ${start}:${end}` testId="asked"
+      text `reading ${reading} ${saved}` testId="reading"
+      text `quoted ${quoted} ${quoteStart}:${quoteEnd}` testId="quoted"
+      text `defined ${defined}` testId="defined"

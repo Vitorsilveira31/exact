@@ -46,7 +46,7 @@ The web draws the browser's own elements, with the styles you write.
 | `row role="radiogroup"` of `button role="radio"`; `row role="tablist"` | a row of the browser's buttons |
 | a route's `header` | a `<header>` with your contents; add your own Back link |
 | a sheet's `header` of a heading and buttons | a dialog with the same header row at its top |
-| `dialog role="alertdialog"` | an alert dialog; its `aria-label` is read aloud and not shown |
+| `dialog role="alertdialog"` | an alert dialog that shows its `aria-label` above the texts, unless it has a heading |
 | a checkbox, a range, `input`, `select`, a date or time | the browser's control |
 | a row's `forward-chevron` | a chevron |
 

@@ -14,6 +14,9 @@ pub struct ViewRegions {
     pub measured_edges: u16,
     pub generation: u32,
     pub measured: Option<alloc::rc::Rc<[[i32; 4]; 4]>>,
+    /// Whether rows keep to the readable content guide of this view, and the insets of the guide.
+    pub reads_guide: bool,
+    pub guide: Option<[i32; 4]>,
 }
 
 /// A mounted measurement can wait for publication while the style changes.
@@ -22,6 +25,7 @@ pub struct ViewReport {
     pub generation: u32,
     pub edges: u16,
     pub bands: Option<[[i32; 4]; 4]>,
+    pub guide: Option<[i32; 4]>,
 }
 
 impl ViewRegions {
@@ -445,6 +449,9 @@ pub type LayoutRetirement = Box<dyn FnMut() -> bool>;
 /// top, right, bottom, left and keyboard clearance in layout units.
 pub type InsetChange = (SlotId, usize, i32, i32);
 
+/// The box whose solver refused last, its refusal, and the solver's words if it has any.
+pub type RefusedBox = (SlotId, CoreFault, &'static str);
+
 // The session, driver and host share the core's diagnostic selection.
 #[cfg(exact_layout_diagnostics)]
 #[derive(Default)]
@@ -472,6 +479,9 @@ pub trait LayoutDriver: core::any::Any {
     #[cfg(exact_layout_diagnostics)]
     fn inset_changes(&self) -> &[InsetChange] {
         &[]
+    }
+    fn refused(&self) -> Option<RefusedBox> {
+        None
     }
     fn retire(self: Box<Self>) -> LayoutRetirement;
     /// Install the session's text measurer before its first turn.
@@ -521,6 +531,16 @@ pub trait LayoutDriver: core::any::Any {
         self.set_style(id, style)?;
         Ok(None)
     }
+    /// Share `to`, which differs from `from` only in its insets, and move the box. `from` is the
+    /// value the session holds. `false` changes nothing: the box needs `set_and_retain_style`.
+    fn move_box(
+        &mut self,
+        _id: SlotId,
+        _from: &ComputedStyle,
+        _to: &alloc::rc::Rc<ComputedStyle>,
+    ) -> Result<bool, CoreFault> {
+        Ok(false)
+    }
     /// One part of the text edit. While it answers `false`, repeat with the same arguments.
     fn set_text(&mut self, id: SlotId, text: &str) -> Result<bool, CoreFault>;
     /// Whether the host measures a text leaf as rendered Markdown.
@@ -556,6 +576,16 @@ pub trait LayoutDriver: core::any::Any {
         &mut self,
         _id: SlotId,
         _size: Option<(f32, f32)>,
+    ) -> Result<(), CoreFault> {
+        Ok(())
+    }
+    /// Update or clear the first baseline that a native view reported with its size, in points
+    /// from its top.
+    #[cfg(any(not(exact_core_product), exact_native))]
+    fn set_native_baseline(
+        &mut self,
+        _id: SlotId,
+        _baseline: Option<f32>,
     ) -> Result<(), CoreFault> {
         Ok(())
     }
@@ -596,6 +626,10 @@ pub trait LayoutDriver: core::any::Any {
     /// Defaults to forwarding quantized safe-area insets to [`Self::set_insets`].
     fn set_env(&mut self, env: &super::LayoutEnv) -> Result<(), CoreFault> {
         env.safe_area_units().map_or(Ok(()), |u| self.set_insets(u))
+    }
+    /// Fixed content axes of this pane in layout units, before descendant layout.
+    fn pane_size(&self, _id: SlotId) -> Option<(i32, Option<i32>)> {
+        None
     }
     /// The physical allocation supplies insets. The pane's fixed content axes
     /// after clearance supply container lengths, including before a host report.
@@ -663,6 +697,12 @@ pub trait LayoutDriver: core::any::Any {
         _default_decorations: u8,
     ) -> Option<alloc::string::String> {
         self.glyph_lines(id)
+    }
+
+    /// Whether a line limit or an ellipsis leaves out part of this text in its settled box.
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn cuts_text(&self, _id: SlotId) -> bool {
+        false
     }
 
     /// Update the host font/typography environment revision so cached Tier-2

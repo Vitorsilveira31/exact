@@ -1,5 +1,6 @@
 package exact.android
 
+import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.time.DateTimeException
@@ -13,13 +14,15 @@ internal abstract class OffsetWake {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var wake: Runnable? = null
 
-    fun watchOffset(owner: OwnerGate, handleProvider: () -> Long, elapsedMs: () -> Long, onChanged: () -> Unit) {
+    fun watchOffset(
+        context: Context, owner: OwnerGate, handleProvider: () -> Long, elapsedMs: () -> Long, onChanged: () -> Unit,
+    ) {
         wake = Runnable {
             armOffset(TimeZone.getDefault())
             owner.post {
                 val h = handleProvider()
                 if (wake == null || owner.isClosed() || h == 0L) return@post
-                if (offsetSample().refresh(h, elapsedMs())) onChanged()
+                if (offsetSample(context).refresh(h, elapsedMs())) onChanged()
             }
         }
         armOffset(TimeZone.getDefault())
@@ -45,6 +48,6 @@ internal abstract class OffsetWake {
 
     internal companion object {
         /** NaN keeps the launch time: only the offset has changed. */
-        fun offsetSample() = ExactWallClock.sample().copy(epochMs = Double.NaN)
+        fun offsetSample(context: Context) = ExactWallClock.sample(context).copy(epochMs = Double.NaN)
     }
 }

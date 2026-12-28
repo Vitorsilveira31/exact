@@ -2,7 +2,7 @@
 use crate::{expr::Scope, plan::Plan};
 use contract_syntax::{Expr, Span, Stmt, UnOp};
 use exact_plan::bytecode::{instructions, js_number};
-use exact_plan::{Code, Opcode, SlotsId, TypeKind, Value};
+use exact_plan::{ActionsId, Code, Opcode, SlotsId, TypeKind, Value};
 use serde::Deserialize;
 use std::{
     cell::OnceCell,
@@ -78,7 +78,8 @@ impl Stops {
                 let op = op.expect("the compiler validated this action");
                 if op.op == Opcode::StoreSlot {
                     if let Some(writers) = stores.get_mut(&SlotsId(op.args[0] as u32)) {
-                        writers.push(((index as u64) << 32) | op.pc as u64);
+                        let place = plan.authored_place(ActionsId(index as u32), op.pc);
+                        writers.push(((index as u64) << 32) | place as u64);
                     }
                 }
             }
@@ -346,13 +347,14 @@ impl<'a> Sources<'a> {
         };
         // The compiler resolves authored calls before inlining them. Read that
         // edge so imported aliases and argument calls cannot be mistaken for the writer.
+        // A `by platform` import names the function of the web's own file.
         let callees = self.callees.get_or_init(|| {
             let text: Vec<(std::path::PathBuf, String)> = self
                 .text
                 .iter()
                 .map(|(&p, &s)| (p.to_path_buf(), s.to_owned()))
                 .collect();
-            let mut session = contract::CompileSession::new();
+            let mut session = contract::CompileSession::for_target(Some("web"));
             session.set_contract_overlays(text);
             let symbols = session.symbols_json(self.entry, None).ok()?;
             let Symbols {

@@ -1,0 +1,11 @@
+use study-chart, Week from "local/activity"
+
+component App:
+  state last = 5
+  derive weeks = [Week(label="Jan 5", days=2), Week(label="Jan 12", days=0), Week(label="Jan 19", days=last)]
+  action correct:
+    last = 4
+  view:
+    column gap=12:
+      study-chart heading="Study" xTitle="Week" yTitle="Days" weeks=weeks width="100%" height=180
+      button "Correct last week" press=correct

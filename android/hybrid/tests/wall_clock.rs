@@ -3,7 +3,7 @@
 
 mod wire;
 
-use exact_android::{BootInputs, FixedMeasure, Session, WallClockSample};
+use exact_android::{BootInputs, FixedMeasure, Session, WakeOutcome, WallClockSample};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use wire::Mirror;
 
@@ -137,6 +137,43 @@ fn launch_seed_populates_exact_time_only_for_this_boot() {
     assert_eq!(read_text(&unseeded_mirror, "offset"), "0");
     assert_eq!(read_text(&unseeded_mirror, "zone"), "UTC");
     assert_eq!(read_text(&unseeded_mirror, "locale"), "en-US");
+}
+
+/// Two launches roll the same with a chance of one in 2^32.
+#[test]
+fn each_launch_has_a_seed_of_its_own_and_keeps_it() {
+    let plan = compile_plan(
+        r#"
+type Time = { seed: number, timeZone: string }
+component App:
+  resource time = exactTime() as shape Time
+  view:
+    column width="100%" height="100%"
+      text `${time.seed}` testId="seed"
+      text time.timeZone testId="zone"
+"#,
+    );
+    let seeds = [1, 2].map(|id| {
+        let clock = |zone| sample(1_765_883_820_000.0, 0.0, zone, "en-SG", "en-SG");
+        let mut session = Session::boot_with_inputs(
+            &plan,
+            id,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            launch(clock("Asia/Singapore")),
+        )
+        .unwrap();
+        let mut mirror = Mirror::default();
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        let seed = read_text(&mirror, "seed");
+        assert!(session.refresh_wall_clock(clock("Asia/Tokyo"), 0));
+        mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(read_text(&mirror, "zone"), "Asia/Tokyo");
+        assert_eq!(read_text(&mirror, "seed"), seed);
+        seed.parse::<u32>().unwrap()
+    });
+    assert_ne!(seeds[0], seeds[1]);
 }
 
 #[test]
@@ -410,6 +447,106 @@ fn runtime_refresh_updates_exact_time_subtracts_elapsed_and_suppresses_jitter() 
 }
 
 #[test]
+fn a_page_with_only_time_elements_follows_the_device_clock_and_zone() {
+    // 11:17 UTC, two minutes after the launch below.
+    let plan = compile_plan(
+        r#"
+component App:
+  view:
+    column width="100%" height="100%"
+      time datetime=1765883820000 format="time-short" testId="time"
+      time datetime=1765883820000 format="countdown" testId="left"
+"#,
+    );
+    let at = |offset, zone| sample(1_765_883_700_000.0, offset, zone, "en-US", "en-US");
+    let mut session = Session::boot_with_inputs(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        launch(at(480.0, "Asia/Singapore")),
+    )
+    .unwrap();
+    session.set_test_clock_ms(0.0);
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "time"), "7:17 PM");
+    assert_eq!(read_text(&mirror, "left"), "02:00");
+
+    assert!(session.refresh_wall_clock(at(-210.0, "America/St_Johns"), 0));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "time"), "7:47 AM");
+    assert_eq!(read_text(&mirror, "left"), "02:00");
+}
+
+/// Runs on the real clock, as the host does while the Activity is away and no callback is armed.
+#[test]
+fn a_pause_keeps_the_launch_time_and_the_wall_time_and_fires_a_due_timer_once() {
+    let plan = compile_plan(
+        r#"
+component App:
+  resource wall = exactTime()
+  state now = 0
+  state fired = 0
+  state beats = 0
+  action due:
+    now = performanceNow()
+    fired = fired + 1
+  action beat:
+    beats = beats + 1
+  task once mount:
+    after(100, due)
+  task ticker mount:
+    every(100, beat)
+  view:
+    column width="100%" height="100%"
+      text `${wall.epochAtZero}` testId="epoch"
+      text `${wall.epochAtZero + now}` testId="wall"
+      text `${fired} ${beats}` testId="fired"
+"#,
+    );
+    const LAUNCH: f64 = 1_765_883_820_000.0;
+    let at = |ms: f64| sample(LAUNCH + ms, 0.0, "UTC", "en-US", "en-US");
+    let mut session = Session::boot_with_inputs(
+        &plan,
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        launch(at(0.0)),
+    )
+    .unwrap();
+    let opened = std::time::Instant::now();
+    let elapsed = || opened.elapsed().as_secs_f64() * 1000.0;
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert!(session.next_deadline().is_some());
+    std::thread::sleep(std::time::Duration::from_millis(550));
+
+    // The host arms the deadline first and then samples the wall clock.
+    let arm = session.next_deadline().unwrap();
+    assert_eq!(arm.delay_ms, 0.0, "both timers came due while away");
+    assert!(!session.refresh_wall_clock(at(elapsed()), elapsed() as u64));
+    let wall = LAUNCH + elapsed();
+    assert_eq!(session.wake_deadline(arm.token, 0), WakeOutcome::Ran);
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let number = |mirror: &Mirror, id| read_text(mirror, id).parse::<f64>().unwrap();
+    assert_eq!(number(&mirror, "epoch"), LAUNCH);
+    let shown = number(&mirror, "wall");
+    assert!((shown - wall).abs() < 100.0, "{shown} at {wall}");
+    assert_eq!(read_text(&mirror, "fired"), "1 1");
+    let next = session.next_deadline().expect("the next beat");
+    assert!(next.delay_ms > 0.0, "no missed beat runs late: {next:?}");
+
+    let elapsed = elapsed();
+    assert!(session.refresh_wall_clock(at(elapsed + 3_600_000.0), elapsed as u64));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let epoch = number(&mirror, "epoch");
+    assert!((epoch - LAUNCH - 3_600_000.0).abs() < 100.0, "{epoch}");
+}
+
+#[test]
 fn refresh_uses_non_pausing_loader_clock_while_epoch_uses_session_elapsed_clock() {
     let plan = compile_plan(WALL_CLOCK_FETCH_APP);
     let mut session = Session::boot_with_inputs(
@@ -473,8 +610,8 @@ fn refresh_uses_non_pausing_loader_clock_while_epoch_uses_session_elapsed_clock(
     mirror.apply(&session.take_and_acknowledge_delta().expect("stj delta"));
     assert_eq!(read_text(&mirror, "label"), "stj");
 
-    // Simulate 80s spent backgrounded: paused session elapsed clock is only 10_000 ms, while
-    // non-pausing monotonic loader_now_ms is 90_000 ms (past the 60s max-age).
+    // The manual session clock and the loader have independent origins.
+    // Only the loader has passed the 60s max-age.
     session.set_test_clock_ms(10_000.0);
     assert!(session.refresh_wall_clock(
         sample(
@@ -519,9 +656,14 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/ExactWallClockStub.kt"))
             .unwrap();
     let jni_rs = std::fs::read_to_string(root.join("src/jni/wall_clock.rs")).unwrap();
-    let build_sh = ["build.sh", "plan-features.sh"]
-        .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
-        .concat();
+    let build_sh = [
+        "build.sh",
+        "host-sources.sh",
+        "plan-features.sh",
+        "compile/compile-only.txt",
+    ]
+    .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
+    .concat();
     let proguard = std::fs::read_to_string(root.join("app/proguard-rules.pro")).unwrap();
 
     assert!(
@@ -573,21 +715,64 @@ fn android_wall_clock_kotlin_and_build_script_contracts_hold() {
             "ExactWallClockStub.kt must not reference `{forbidden}`"
         );
     }
+    // A default test build always has deadlines. A product can read the wall clock without timers.
+    let host = include_str!("../src/lib.rs");
+    for item in ["pub mod deadlines;", "let deadline = {"] {
+        let (before, _) = host.split_once(item).unwrap();
+        let guard = before.trim_end().lines().next_back().unwrap();
+        assert!(
+            guard.contains("exact_wall_clock"),
+            "{item} excluded from wall-clock products by {guard}"
+        );
+    }
     assert!(build_sh.contains("--has-wall-clock"));
     assert!(build_sh.contains("--cfg exact_wall_clock"));
     assert!(build_sh.contains("ExactWallClockStub.kt"));
     assert!(build_sh.contains("clock/ExactWallClock.kt"));
     assert!(build_sh.contains("clock/OffsetWake.kt"));
     assert!(build_sh.contains("clock/OffsetWakeStub.kt"));
+    assert!(build_sh.contains("clock/ChosenHours.kt"));
+    assert!(build_sh.contains("clock/ChosenHoursStub.kt"));
     assert!(build_sh.contains("--has-bundle-version"));
     assert!(build_sh.contains("clock/InstalledVersion.kt"));
     assert!(build_sh.contains("clock/InstalledVersionStub.kt"));
     assert!(build_sh.contains("Java_exact_android_WallClockNative_*;"));
     assert!(build_sh.contains("ExactWallClockStubKt.class"));
     assert!(build_sh.contains("OffsetWakeStubKt.class"));
+    assert!(build_sh.contains("ChosenHoursStubKt.class"));
     assert!(proguard.contains("exact.android.WallClockNative"));
     assert!(jni_rs.contains("Java_exact_android_WallClockNative_create"));
     assert!(jni_rs.contains("Java_exact_android_WallClockNative_refresh"));
+}
+
+#[test]
+fn chosen_hours_reach_the_format_locale_at_launch_and_on_return() {
+    let clock = |format| sample(1_000., 0., "UTC", "de-DE", format);
+    // With tables, `formatTime` follows the tag.
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../semantics/corpus/localized-formats/formats.contract");
+    let source =
+        format!("{WALL_CLOCK_APP}      text formatTime(46800000, 0, \"short\") testId=\"time\"\n");
+    let plan = contract::compile_path_source(&app, &source).unwrap();
+    let mut session = Session::boot_with_inputs(
+        &plan.encode(),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        launch(clock("de-DE-u-hc-h12")),
+    )
+    .unwrap();
+    session.set_test_clock_ms(0.);
+    let mut mirror = Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "format"), "de-DE-u-hc-h12");
+    assert_eq!(read_text(&mirror, "time"), "01:00 PM");
+    assert!(session.refresh_wall_clock(clock("de-DE"), 0));
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert_eq!(read_text(&mirror, "format"), "de-DE");
+    assert_eq!(read_text(&mirror, "time"), "13:00");
+    assert_eq!(read_text(&mirror, "locale"), "de-DE");
 }
 
 #[test]

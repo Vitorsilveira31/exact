@@ -52,6 +52,26 @@ extension TextAreaProbeMain {
     area.undoManager?.redo()
     check(area.text == "abni", "Redo must return the composition to a textarea: \(area.text!)")
 
+    scene.hints[2]!.editor_events = 32
+    for (paste, kept) in [
+      ("Aか\u{3099}", "A"), ("👍🏽", ""), ("🇯🇵", ""), ("👩‍🔬", ""), ("か\u{3099}X", "か\u{3099}"),
+    ] {
+      start()
+      area.selectedRange = NSRange(0..<2)
+      scene.hints[2]!.max_length_plus_one = 3
+      area.paste(itemProviders: [NSItemProvider(object: paste as NSString)])
+      wait { area.text != "ab" }
+      check(area.text == kept, "paste \(paste) kept \(area.text!)")
+      area.undoManager?.undo()
+      check(area.text == "ab", "Undo must restore the selection after a cut paste")
+    }
+    start()
+    scene.hints[2]!.max_length_plus_one = 5
+    area.setMarkedText("Aか\u{3099}", selectedRange: NSRange(3..<3))
+    check(area.text == "abAか\u{3099}", "the marked syllable must stay whole")
+    area.unmarkText()
+    check(area.text == "abA", "the commit must omit the whole syllable")
+
     scene.hints[2] = hints
     host.forgetFieldLength(area)
     scene.texts[2] = "Settled"

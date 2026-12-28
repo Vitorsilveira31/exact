@@ -393,6 +393,6 @@ fn a_mistyped_call_reply_keeps_its_cause_in_inspection() {
     assert_eq!(record.ticket, call.capability.ticket);
     assert_eq!(
         record.settled.as_deref(),
-        Some("greet answered a value that is not its declared type: 1")
+        Some("greet: the answer does not fit its type: string: a String was declared, and 1 answered")
     );
 }

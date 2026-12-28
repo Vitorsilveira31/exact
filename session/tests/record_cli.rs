@@ -161,8 +161,8 @@ fn checks(app: &Path, w: &Walked) -> Result<String, Wrong> {
     let holds = [
         "turn 9 ",
         "input type save \"x\"",
-        "commit refused: ",
-        "nothing changed",
+        "edit refused: ",
+        "no action ran",
     ];
     reads(app, name, &refused_turn, &last, &holds)?;
     let walked = whole(app, w)?;

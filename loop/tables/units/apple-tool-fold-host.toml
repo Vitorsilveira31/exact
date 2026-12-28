@@ -1,0 +1,19 @@
+check = "cargo test -p exact-apple-tool --test s1_fold_host -- --nocapture --test-threads=1"
+hourly_seconds = 3300.0
+
+exclusive = ["simulator"]
+simulator_slots = 1
+
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple", "scene", "modules/apple-runtime"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "A page keeps its boxes, buttons and hatched faces while a fold opens, closes and turns back: the probes compile the UIKit applier with the fold, button and glass code, and each seeded fault fails."

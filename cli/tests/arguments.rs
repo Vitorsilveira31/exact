@@ -184,37 +184,99 @@ fn exact_holds_the_session_mode() {
     );
 }
 
+/// The first line of a session opened for the app with this `app.json` and `app.contract`.
+#[cfg(unix)]
+fn started(manifest: &str, source: &str, host: Option<&str>) -> String {
+    started_with(&[], manifest, source, host)
+}
+
+/// `started` for an app that also has `files`.
+#[cfg(unix)]
+fn started_with(
+    files: &[(&str, &str)],
+    manifest: &str,
+    source: &str,
+    host: Option<&str>,
+) -> String {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    std::fs::write(app.join("app.contract"), source).unwrap();
+    for (name, text) in files {
+        let path = app.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let dir = tmp.path().join("s");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .arg("--session")
+        .args([&app, &dir])
+        .args(host)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+    std::io::BufRead::read_line(&mut out, &mut line).unwrap();
+    if line.trim() == "ready" {
+        exact_session::close(&dir).unwrap();
+    }
+    child.wait().unwrap();
+    line.trim().to_owned()
+}
+
+#[test]
+#[cfg(unix)]
+fn a_refused_package_call_names_its_function_and_line() {
+    let package = r#"{"name":"meter","exports":"./exact.json"}"#;
+    let interface = r#"{"kind":"interface","name":"meter","shapes":{"Reading":{"label":"string"}},"names":[{"send":"inspect","answers":"Reading"}]}"#;
+    let refusal = started_with(
+        &[
+            (
+                "package.json",
+                r#"{"name":"reading","dependencies":{"meter":"1.0.0"}}"#,
+            ),
+            ("node_modules/meter/package.json", package),
+            ("node_modules/meter/exact.json", interface),
+        ],
+        r#"{"app":{"id":"example.reading","name":"Reading"},"packages":["meter"]}"#,
+        r#"use Reading, inspect from "meter"
+
+component App:
+  mutation result as shape Reading
+  action read:
+    send result = inspect()
+  view:
+    button "Read" press=read
+"#,
+        None,
+    );
+    for said in [
+        "the call to `inspect` from `meter` (app.contract:6)",
+        "in a browser with `exact open web /`",
+    ] {
+        assert!(refusal.contains(said), "{refusal}");
+    }
+    // `exact test` answers the calls of Exact packages alone.
+    assert!(!refusal.contains("answer call"), "{refusal}");
+    for key in ["modules.send", "send.modules", "completion.modules"] {
+        assert!(!refusal.contains(key), "{refusal}");
+    }
+}
+
 /// The preview draws less than iOS and the web do, so their sessions start without it.
 #[test]
 #[cfg(unix)]
 fn a_session_opened_for_ios_takes_a_style_that_only_ios_draws() {
-    let tmp = tempfile::tempdir().unwrap();
-    let app = tmp.path().join("app");
-    std::fs::create_dir(&app).unwrap();
     let manifest = r#"{"name":"Pager","app":{"id":"example.pager","name":"Pager"}}"#;
-    std::fs::write(app.join("app.json"), manifest).unwrap();
-    let started = |source: &str, host: Option<&str>| {
-        std::fs::write(app.join("app.contract"), source).unwrap();
-        let dir = tmp.path().join("s");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_exact"))
-            .arg("--session")
-            .args([&app, &dir])
-            .args(host)
-            .stdout(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut line = String::new();
-        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
-        std::io::BufRead::read_line(&mut out, &mut line).unwrap();
-        if line.trim() == "ready" {
-            exact_session::close(&dir).unwrap();
-        }
-        child.wait().unwrap();
-        line.trim().to_owned()
-    };
+    let started = |source: &str, host| started(manifest, source, host);
     let pager = "component App:\n  view:\n    scroll height=100 scroll-snap-type=\"y mandatory\":\n      view height=100 scroll-snap-align=\"start\" scroll-snap-stop=\"always\"\n";
     let preview = started(pager, None);
-    assert!(preview.contains("scroll_snap_stop"), "{preview}");
+    assert!(
+        preview.contains("`scroll-snap-stop` (app.contract:4)"),
+        "{preview}"
+    );
     assert_eq!(started(pager, Some("ios")), "ready");
     assert_eq!(started(pager, Some("web")), "ready");
     let typo = started("component App:\n  view:\n    text missing\n", Some("ios"));
@@ -368,7 +430,7 @@ fn installed_web_tests_check_steps_before_requiring_browser_parts() {
         &file,
         r#"test "refused"
   tap "go"
-  type "search" key "Escape"
+  expect stored secret "token" none
 test "needs browser"
   tap "go"
 "#,
@@ -377,7 +439,10 @@ test "needs browser"
     let (code, out) = installed(&["test", "web", file.to_str().unwrap()]);
     assert_eq!(code, 1, "{out}");
     let tests = &out["result"]["tests"];
-    assert!(tests[0]["unknown"].as_str().unwrap().contains("Escape"));
+    assert!(tests[0]["unknown"]
+        .as_str()
+        .unwrap()
+        .contains("expect stored secret"));
     assert!(tests[1]["unknown"].as_str().unwrap().contains("CHROME"));
     for row in tests.as_array().unwrap() {
         assert_eq!(row["inputs"], serde_json::json!([]));
@@ -415,22 +480,27 @@ fn renamed_executable_starts_and_verifies_sessions_without_an_alias() {
     .unwrap();
     let binary = tmp.path().join("combined-tool");
     std::fs::copy(env!("CARGO_BIN_EXE_exact"), &binary).unwrap();
-    let verified = Command::new(&binary)
-        .args(["verify", "--json"])
-        .current_dir(&app)
-        .env_remove("EXACT_TOOLCHAIN_ROOT")
-        .output()
-        .unwrap();
+    // The second walk asks the first one's session through an identical file.
+    let verified = [binary.as_path(), env!("CARGO_BIN_EXE_exact").as_ref()].map(|exe| {
+        Command::new(exe)
+            .args(["verify", "--json"])
+            .current_dir(&app)
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .output()
+            .unwrap()
+    });
     let closed = Command::new(&binary)
         .arg("close")
         .current_dir(&app)
         .output()
         .unwrap();
-    assert!(
-        verified.status.success(),
-        "{}",
-        String::from_utf8_lossy(&verified.stdout)
-    );
+    for verified in verified {
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stdout)
+        );
+    }
     assert!(closed.status.success());
     assert!(!tmp.path().join("exact-session").exists());
     let dir = exact_session::default_dir(&app).unwrap();
@@ -526,4 +596,12 @@ fn exact_reads_the_checkout_it_was_built_in_from_inside_another() {
             && !said.contains("cannot read `@exact/clipboard`"),
         "{said}"
     );
+}
+
+#[test]
+fn an_output_folder_with_the_name_of_an_app_file_is_refused() {
+    for (host, file) in [("ios", "x/app.ipa"), ("android", "x/app.apk")] {
+        let (_, message) = refused(&["build", host, "--out", file, "--json"]);
+        assert!(message.contains("Write `--out x/app`"), "{message}");
+    }
 }

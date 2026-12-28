@@ -54,6 +54,25 @@ fn seeded_replacement_tracks_the_original_match_and_requires_the_same_selection(
 }
 
 #[test]
+fn paste_keeps_one_prefix_and_one_undo() -> Result<()> {
+    let s = store("abcd");
+    s.enable_history();
+    s.set_limit(5);
+    s.select_command([1, 3], true)?;
+    assert_eq!(s.caret_offset(), 1);
+    s.insert("x😀🦊!")?;
+    assert_eq!(splice(&s).inserted, "x😀");
+    assert_eq!(s.value()?, "ax😀d");
+    assert_eq!(s.selection(), 4..4);
+    assert!(s.undo()?);
+    assert_eq!(s.value()?, "abcd");
+    assert_eq!(s.selected_text()?, "bc");
+    assert_eq!(s.caret_offset(), 1);
+    assert!(!s.undo()?);
+    Ok(())
+}
+
+#[test]
 fn seeded_range_text_is_one_undo_and_refuses_a_stale_draft() -> Result<()> {
     use exact_windows_editor::tsf::AfterReplacement::*;
     let entry = store("a🦊b");

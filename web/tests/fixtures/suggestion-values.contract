@@ -1,0 +1,26 @@
+component App:
+  state code = ""
+  state bergen = true
+  action typed(value: string):
+    code = value
+    bergen = value != "Be"
+  view:
+    column:
+      input list="cities" value=code input=typed aria-label="City" testId="city"
+      datalist id="cities":
+        option "Berlin" value="10" disabled=true
+        if bergen:
+          option "Bergen" value="20"
+        option "Bern" value="30"
+      text code testId="code"
+      Drink(kind="Tea")
+      Drink(kind="Milk")
+
+component Drink(kind: string):
+  state choice = ""
+  view:
+    column:
+      input list="kinds" bind=choice aria-label=kind
+      datalist id="kinds":
+        option `Best ${kind}` value=`${kind}-1`
+      text choice

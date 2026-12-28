@@ -5,7 +5,6 @@
 /node_modules/
 /app.contract.d.ts
 /.exact/
-/.exact-build-*.json
 /.env.local
 /content/
 /assets/content/

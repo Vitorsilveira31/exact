@@ -493,8 +493,11 @@ async function productsSteps(page, origin = site) {
   for (const step of slice.step) {
     if (step.open) await page.navigate(`${origin}${step.open}`);
     for (const event of step.events ?? []) {
-      if (event.back) await page.evaluate('history.back()');
-      else {
+      if (event.back) {
+        // The browser's own Back answers when the page that would run `history.back()` is gone.
+        const {currentIndex,entries} = await page.call('Page.getNavigationHistory');
+        await page.call('Page.navigateToHistoryEntry', {entryId:entries[currentIndex-1].id});
+      } else {
         const box = await page.evaluate(`(()=>{const e=document.querySelector('[data-testid="${event.press}"]');if(e.tagName!=='A')throw Error('filter must be an anchor');const b=e.getBoundingClientRect();return {x:b.x+b.width/2,y:b.y+b.height/2}})()`);
         await page.call('Input.dispatchMouseEvent', {type:'mousePressed',button:'left',clickCount:1,...box});
         await page.call('Input.dispatchMouseEvent', {type:'mouseReleased',button:'left',clickCount:1,...box});

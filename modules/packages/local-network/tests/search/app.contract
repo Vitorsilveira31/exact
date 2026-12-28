@@ -1,0 +1,22 @@
+use nearbyServices, NearbyServices from "@exact/local-network"
+
+component App:
+  state shown = true
+  action leave:
+    shown = false
+  view:
+    column:
+      button "Leave" press=leave testId="leave"
+      if shown:
+        Speakers()
+
+component Speakers:
+  resource nearby = nearbyServices(type="_speaker._tcp") as shape NearbyServices
+  view:
+    column:
+      text nearby.status testId="status"
+      for speaker in nearby.services key=speaker.name:
+        column:
+          text `${speaker.host}:${speaker.port}` testId=speaker.name
+          for value in speaker.txt key=value.key:
+            text `=${value.value}` testId=value.key

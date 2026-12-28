@@ -9,6 +9,7 @@ use crate::vocab;
 use contract_syntax::grammar_table::{KEYWORDS as SYNTAX_KEYWORDS, KNOWN_UNITS, OPERATORS};
 use contract_syntax::HOST_COMMANDS;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 /// Authoritative Contract structural and expression keywords (single source from `contract_syntax`).
 pub const KEYWORDS: &[&str] = SYNTAX_KEYWORDS;
@@ -40,6 +41,11 @@ fn alternation(words: &[&str]) -> String {
         .join("|")
 }
 
+/// Matches a whole word: not a part of `font-size`, nor the field in `item.state`.
+fn word(words: &[&str]) -> String {
+    format!("(?<![\\w.-])({})(?![\\w-])", alternation(words))
+}
+
 /// Generates the canonical TextMate grammar (`source.contract`) directly from the live
 /// compiler tables (`P11`/`P15`, `LLP 1223.000` D1).
 pub fn generate_textmate_grammar() -> Value {
@@ -66,12 +72,13 @@ pub fn generate_textmate_grammar() -> Value {
             { "include": "#string" },
             { "include": "#directive" },
             { "include": "#pseudo" },
+            { "include": "#color" },
             { "include": "#number" },
             { "include": "#operator" },
+            { "include": "#attribute" },
             { "include": "#keyword" },
             { "include": "#command" },
-            { "include": "#tag" },
-            { "include": "#attribute" }
+            { "include": "#tag" }
         ],
         "repository": {
             "comment": {
@@ -104,7 +111,8 @@ pub fn generate_textmate_grammar() -> Value {
                                     { "include": "#string" },
                                     { "include": "#number" },
                                     { "include": "#operator" },
-                                    { "include": "#keyword" }
+                                    { "include": "#keyword" },
+                                    { "name": "variable.other.contract", "match": "[A-Za-z_][\\w-]*" }
                                 ]
                             }
                         ]
@@ -119,6 +127,10 @@ pub fn generate_textmate_grammar() -> Value {
                 "name": "entity.other.attribute-name.pseudo.contract",
                 "match": "(?:&?:|::)[a-z][a-z-]*"
             },
+            "color": {
+                "name": "constant.other.color.contract",
+                "match": "(?<![\\w-])#(?:[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{3,4})(?![\\w-])"
+            },
             "number": {
                 "name": "constant.numeric.contract",
                 "match": format!("\\b[0-9]+(\\.[0-9]+)?(?:(?:{units})\\b|%|\\b)")
@@ -129,15 +141,16 @@ pub fn generate_textmate_grammar() -> Value {
             },
             "keyword": {
                 "name": "keyword.control.contract",
-                "match": format!("\\b({})\\b", alternation(KEYWORDS))
+                "match": word(KEYWORDS)
             },
             "command": {
                 "name": "support.function.command.contract",
-                "match": format!("\\b({})\\b", alternation(&commands))
+                "match": word(&commands)
             },
+            // A colon that ends its line opens a block. The one in `label: string` does not.
             "tag": {
                 "name": "entity.name.tag.contract",
-                "match": format!("(?<=^|\\s)({})(?=\\s|\\(|\\{{|$)", alternation(&tags))
+                "match": format!("(?<=^|\\s)({})(?=\\s|\\(|\\{{|:\\s*(?://.*)?$|$)", alternation(&tags))
             },
             "attribute": {
                 "name": "entity.other.attribute-name.contract",
@@ -147,57 +160,83 @@ pub fn generate_textmate_grammar() -> Value {
     })
 }
 
-/// Generates a Tree-sitter `grammar.js` module directly from the live compiler tables
-/// (`P11`/`P15`, `LLP 1223.000` D1).
+/// Generates the Tree-sitter `grammar.js`, which tells words, attributes and
+/// literals apart. The words themselves are in [`generate_treesitter_highlights`]:
+/// a parser that knows each word is 26 times as long, and Tree-sitter refuses
+/// a word that two rules name.
 pub fn generate_treesitter_grammar() -> String {
-    let tags: Vec<&str> = vocab::tags().into_iter().map(|(n, _)| n).collect();
-    let attrs: Vec<&str> = vocab::attrs().into_iter().map(|(n, _)| n).collect();
-    let commands: Vec<&str> = HOST_COMMANDS.to_vec();
-    let choice_list = |items: &[&str]| -> String {
-        let mut sorted = items.to_vec();
-        sorted.sort_unstable();
-        sorted.dedup();
-        sorted
-            .into_iter()
-            .map(|w| serde_json::to_string(w).expect("string json"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    let units = alternation(KNOWN_UNITS);
-    let ops = choice_list(
-        &OPERATORS
-            .iter()
-            .copied()
-            .filter(|op| *op != "/-")
-            .collect::<Vec<_>>(),
-    );
+    let mut ops: Vec<&str> = OPERATORS
+        .iter()
+        .copied()
+        .filter(|op| *op != "/-" && !"(){}[]".contains(op))
+        .collect();
+    ops.sort_unstable();
     format!(
-        "// Generated from Exact 3 compiler tables (LLP 1209.009 D3, LLP 1223.000 D1, P11/P15).\n\
-module.exports = grammar({{\n\
-  name: 'contract',\n\
-  extras: $ => [/\\s/, $.comment],\n\
-  rules: {{\n\
-    source_file: $ => repeat(choice($.slashdash, $.directive, $.pseudo, $.keyword, $.command, $.tag, $.attribute, $.template_string, $.string, $.number, $.operator, $.identifier)),\n\
-    comment: _ => token(seq('//', /.*/)),\n\
-    slashdash: _ => '/-',\n\
-    directive: _ => /@[A-Za-z_][A-Za-z0-9_-]*/,\n\
-    pseudo: _ => /(?:&?:|::)[a-z][a-z-]*/,\n\
-    string: _ => token(seq('\"', repeat(choice(/[^\"\\\\]/, /\\\\./)), '\"')),\n\
-    template_string: $ => seq('`', repeat(choice(/[^`\\\\$]+/, /\\\\./, $.interpolation)), '`'),\n\
-    interpolation: $ => seq('${{', repeat(choice($.keyword, $.string, $.number, $.operator, $.identifier)), '}}'),\n\
-    number: _ => /[0-9]+(\\.[0-9]+)?({units}|%)?/,\n\
-    operator: _ => choice({ops}),\n\
-    keyword: _ => choice({keywords}),\n\
-    command: _ => choice({commands}),\n\
-    tag: _ => choice({tags}),\n\
-    attribute: _ => choice({attrs}),\n\
-    identifier: _ => /[A-Za-z_][A-Za-z0-9_-]*/,\n\
-  }},\n\
-}});\n",
-        keywords = choice_list(KEYWORDS),
-        commands = choice_list(&commands),
-        tags = choice_list(&tags),
-        attrs = choice_list(&attrs),
+        r#"// Generated by `exact check --grammar-treesitter`. Do not edit.
+module.exports = grammar({{
+  name: 'contract',
+  extras: $ => [/\s/, $.comment],
+  rules: {{
+    source_file: $ => repeat($._item),
+    _item: $ => choice($.group, $.slashdash, $.directive, $.pseudo, $.attribute, $.block, $.label, $.member, $.template_string, $.string, $.number, $.color, $.operator, $.identifier),
+    group: $ => choice(seq('(', repeat($._item), ')'), seq('[', repeat($._item), ']'), seq('{{', repeat($._item), '}}')),
+    comment: _ => token(seq('//', /.*/)),
+    slashdash: _ => '/-',
+    directive: _ => /@[A-Za-z_][A-Za-z0-9_-]*/,
+    pseudo: _ => /(?:&?:|::)[a-z][a-z-]*/,
+    attribute: $ => seq(alias($.identifier, $.attribute_name), token.immediate('=')),
+    block: $ => seq($.identifier, token.immediate(':'), '\n'),
+    label: $ => seq($.identifier, token.immediate(':')),
+    member: _ => /\??\.[A-Za-z_][A-Za-z0-9_-]*/,
+    string: _ => /"([^"\\\n]|\\.)*"/,
+    template_string: $ => seq('`', repeat(choice($._template_text, $.escape, $.interpolation)), token.immediate('`')),
+    _template_text: _ => token.immediate(prec(1, /[^`\\$\n]+|\$/)),
+    escape: _ => token.immediate(/\\./),
+    interpolation: $ => seq(token.immediate(prec(2, '${{')), repeat($._item), '}}'),
+    number: _ => /[0-9]+(\.[0-9]+)?({units}|%)?/,
+    color: _ => /#[A-Za-z0-9_-]+/,
+    operator: _ => token(choice({ops})),
+    identifier: _ => /-{{0,2}}[A-Za-z_][A-Za-z0-9_-]*/,
+  }},
+}});
+"#,
+        units = alternation(KNOWN_UNITS),
+        ops = quoted(&ops, ", "),
+    )
+}
+
+fn quoted(words: &[&str], separator: &str) -> String {
+    let quoted: Vec<_> = words.iter().map(|word| format!("\"{word}\"")).collect();
+    quoted.join(separator)
+}
+
+/// Generates the Tree-sitter `highlights.scm` that colours the words of
+/// [`generate_treesitter_grammar`] from the compiler tables. Each word has one
+/// colour, so the order in which an editor applies the patterns does not matter.
+pub fn generate_treesitter_highlights() -> String {
+    let mut seen: BTreeSet<&str> = KEYWORDS.iter().copied().collect();
+    let keywords = quoted(&seen.iter().copied().collect::<Vec<_>>(), " ");
+    let mut rest = |words: Vec<&'static str>| {
+        let words: BTreeSet<_> = words.into_iter().filter(|word| seen.insert(word)).collect();
+        quoted(&words.into_iter().collect::<Vec<_>>(), " ")
+    };
+    let commands = rest(HOST_COMMANDS.to_vec());
+    let tags = rest(vocab::tags().into_iter().map(|(name, _)| name).collect());
+    format!(
+        r#"; Generated by `exact check --grammar-treesitter --json`. Do not edit.
+[(comment) (slashdash)] @comment
+[(string) (template_string)] @string
+(escape) @string.escape
+(interpolation) @embedded
+[(number) (color)] @number
+(operator) @operator
+[(directive) (pseudo) (attribute_name)] @attribute
+(member) @property
+["(" ")" "[" "]" "{{" "}}"] @punctuation.bracket
+((identifier) @keyword (#any-of? @keyword {keywords}))
+((identifier) @function (#any-of? @function {commands}))
+(source_file [(identifier) @tag (block (identifier) @tag)] (#any-of? @tag {tags}))
+"#
     )
 }
 
@@ -221,90 +260,5 @@ pub fn check_source(src: &str, asset_root: Option<&std::path::Path>) -> Result<(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn generated_grammars_cover_every_live_compiler_tag_and_command() {
-        let tm = generate_textmate_grammar();
-        assert_eq!(tm["scopeName"], "source.contract");
-        let tag_rx = tm["repository"]["tag"]["match"].as_str().unwrap();
-        let cmd_rx = tm["repository"]["command"]["match"].as_str().unwrap();
-        let ts = generate_treesitter_grammar();
-
-        for (tag, _) in vocab::tags() {
-            assert!(
-                tag_rx.contains(&regex_escape(tag)),
-                "TextMate missing tag {tag}"
-            );
-            assert!(
-                ts.contains(&format!("\"{tag}\"")),
-                "Tree-sitter missing tag {tag}"
-            );
-        }
-        for &cmd in HOST_COMMANDS {
-            assert!(
-                cmd_rx.contains(&regex_escape(cmd)),
-                "TextMate missing command {cmd}"
-            );
-            assert!(
-                ts.contains(&format!("\"{cmd}\"")),
-                "Tree-sitter missing command {cmd}"
-            );
-        }
-        assert_eq!(tm, generate_textmate_grammar());
-        assert_eq!(ts, generate_treesitter_grammar());
-    }
-
-    #[test]
-    fn llp1223_single_table_editor_grammar() {
-        assert!(!KEYWORDS.contains(&"null"));
-        assert!(!KEYWORDS.contains(&"out"));
-        assert!(!KEYWORDS.contains(&"shape"));
-        assert!(!KEYWORDS.contains(&"and"));
-        assert!(!KEYWORDS.contains(&"or"));
-        assert!(!KEYWORDS.contains(&"not"));
-        for kw in [
-            "api", "app", "assert", "chrome", "do", "elif", "empty", "event", "expect", "fn",
-            "fragment", "from", "inject", "is", "let", "none", "preview", "provide", "query",
-            "slot", "some", "type", "use", "uses", "where", "with",
-        ] {
-            assert!(KEYWORDS.contains(&kw), "missing Slate v1 keyword `{kw}`");
-        }
-        let tm = generate_textmate_grammar();
-        let tag_rx = tm["repository"]["tag"]["match"].as_str().unwrap();
-        let attr_rx = tm["repository"]["attribute"]["match"].as_str().unwrap();
-        let num_rx = tm["repository"]["number"]["match"].as_str().unwrap();
-        let op_rx = tm["repository"]["operator"]["match"].as_str().unwrap();
-        assert!(tag_rx.contains("\\(|\\{"));
-        assert!(attr_rx.contains("[\\s(,]") && attr_rx.contains("(?==(?!=))"));
-        assert!(num_rx.contains("|%|") && num_rx.contains("dvh") && num_rx.contains("vh"));
-        for op in ["===", "\\?\\?", "\\?\\.", "::"] {
-            assert!(op_rx.contains(op), "operator pattern missing `{op}`");
-        }
-        assert_eq!(tm["repository"]["slashdash"]["match"], "/-");
-        let ts = generate_treesitter_grammar();
-        for needle in [
-            "slashdash",
-            "directive",
-            "pseudo",
-            "interpolation",
-            "\"???\"".replace("???", "??").as_str(),
-            "\"?.\"",
-            "\"===\"",
-            "\"api\"",
-            "\"preview\"",
-        ] {
-            assert!(ts.contains(needle), "Tree-sitter missing `{needle}`");
-        }
-        assert!(!ts.contains("\"null\""));
-        assert!(!ts.contains("\"out\""));
-    }
-
-    #[test]
-    fn seeded_missing_compiler_tag_is_detected() {
-        let tm = generate_textmate_grammar();
-        let tag_rx = tm["repository"]["tag"]["match"].as_str().unwrap();
-        assert!(!tag_rx.contains("nonexistent-seeded-tag"));
-    }
-}
+#[path = "editor_grammar_tests.rs"]
+mod tests;

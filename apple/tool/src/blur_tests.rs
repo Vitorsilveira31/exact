@@ -93,10 +93,10 @@ fn a_standalone_build_keeps_each_calculation_and_its_repair() {
     let findings = refused_release(&app.path().join("app.contract"));
     assert_eq!(findings.len(), 3, "{findings:?}");
     assert!(findings.iter().any(|d| d.message.contains("filter")));
-    for (finding, (name, function, hint)) in findings
-        .iter()
-        .zip([("width", "min()", "0px"), ("left", "calc()", "one numeric")])
-    {
+    for (finding, (name, function, hint)) in findings.iter().zip([
+        ("width", "min()", "0px"),
+        ("left", "calc()", "one live number"),
+    ]) {
         let range = finding.range.as_ref().unwrap();
         assert_eq!(&source[range.start..range.end], name);
         assert!(finding.message.contains(function), "{finding:?}");

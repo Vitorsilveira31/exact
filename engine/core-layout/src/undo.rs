@@ -37,6 +37,7 @@ pub(super) enum DriverUndo {
     RunChildren(SlotId, Option<Vec<NodeKey>>),
     Intrinsic(SlotId, Option<(f32, f32)>),
     Reservation(SlotId, Option<Rc<str>>),
+    FaceRoom(SlotId, Option<(f32, i32)>),
     TextRuns(SlotId, Option<Rc<[OwnedTextRun]>>),
     Covered(SlotId, bool),
     /// What a box of a column had taken as distance.

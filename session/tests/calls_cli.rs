@@ -286,7 +286,7 @@ fn caltrain_home_and_its_carrier_through_exact() {
             &Value::String(again),
         )?;
         let wrong = typed(&app, "wrong")?;
-        let cause = "search answered a value that is not its declared type";
+        let cause = "search: the answer does not fit its type";
         let message = wrong["findings"][0]["message"].as_str().unwrap_or_default();
         holds(
             "a wrong type is refused naming its source",

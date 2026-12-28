@@ -1,0 +1,23 @@
+type BarcodePoint = { x: number, y: number }
+
+type BarcodeBox = { x: number, y: number, width: number, height: number }
+
+type DetectedBarcode = {
+  rawValue: string,
+  format: BarcodeFormat,
+  boundingBox: BarcodeBox,
+  cornerPoints: BarcodePoint[],
+}
+
+type ScannerRefusal = { reason: ScannerReason, message: string }
+
+module:
+  requires media.camera
+  read getSupportedFormats() -> BarcodeFormat[]
+  view barcode-scanner:
+    prop active: boolean?
+    prop facing: FacingMode?
+    prop formats: BarcodeFormat[]?
+    prop torch: boolean?
+    event detect(barcode: DetectedBarcode)
+    event unavailable(refusal: ScannerRefusal)

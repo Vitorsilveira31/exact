@@ -31,6 +31,17 @@ struct Case {
 
 impl Case {
     fn new(start: f64, port: u32, height: u32, follow: bool) -> Self {
+        Self::open(
+            start,
+            port,
+            height,
+            &format!("scrollFollowEnd={follow}"),
+            false,
+        )
+    }
+
+    /// The first row of a `led` list keeps its key, as a "Loading…" row does.
+    fn open(start: f64, port: u32, height: u32, options: &str, led: bool) -> Self {
         let count = if height == 80 { 60 } else { 200 };
         let plan = contract::compile(&format!(r#"component App:
   state first = 0
@@ -47,6 +58,12 @@ impl Case {
   state mixed = false
   action page:
     first = first - {page}
+  action turn:
+    first = -50
+    extra = -50
+  state asked = 0
+  action ask:
+    asked = asked + 1
   action append:
     extra = 1
   action resize:
@@ -61,6 +78,10 @@ impl Case {
   action slip:
     extra = 1
     at = 15
+    added = 1
+  action tuck:
+    extra = 1
+    at = 2
     added = 1
   action fork:
     first = -20
@@ -81,7 +102,10 @@ impl Case {
   view:
     column width="100%" height="100%":
       button "page" press=page testId="page"
-      button "append" press=append testId="append"
+      row
+        button "append" press=append testId="append"
+        button "turn" press=turn testId="turn"
+        button "tuck" press=tuck testId="tuck"
       button "resize" press=resize testId="resize"
       button "trim" press=trim testId="trim"
       button "crop" press=crop testId="crop"
@@ -94,8 +118,8 @@ impl Case {
       button "burst" press=burst testId="burst"
       button "swell" press=swell testId="swell"
       button "seek" press=seek testId="seek"
-      list id="inbox" virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) scrollFollowEnd={follow}:
-        for i in range({count} + extra - first) key=(edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= at ? (i + first < at + added ? 1000 + i : i + first - added) : i + first):
+      list id="inbox" virtualized=true testId="list" width="100%" listStyle="none" estimated-item-height={height} height=(mixed ? 200 : {port}) {options}:
+        for i in range({count} + extra - first) key=({led} && i == 0 ? 9999 : edit == 1 && i + first <= 11 ? i + first - 1 : edit == 2 && i >= 18 && i <= 22 ? 200 + i : added > 0 && i + first >= at ? (i + first < at + added ? 1000 + i : i + first - added) : i + first):
           row width="100%" height=(mixed && i + first == 20 ? 60 : swollen && i + first == 20 ? 640 : puffed && (i + first == 20 || i + first == 24) ? 58 : {height}) testId=`row-${{i + first}}`
 "#, page = if height == 80 {20} else {2})).unwrap();
         let mut engine = CoreEngine::new(
@@ -343,7 +367,7 @@ impl Case {
         for word in steps.split_whitespace() {
             match word {
                 "append" | "page" | "resize" | "trim" | "splice" | "replace" | "grow" | "fork"
-                | "wedge" | "crop" | "slip" | "swell" => {
+                | "wedge" | "crop" | "slip" | "swell" | "turn" | "tuck" => {
                     let node = self.find(word);
                     self.event(Event::Press { node });
                     self.take();
@@ -709,6 +733,27 @@ pub fn exercise(command: &mut Command) {
     ] {
         errors.extend(Case::new(start, port, height, follow).run(&mut host, steps, finish));
     }
+    // A page of 50 rows arrives in front and 50 leave at the end.
+    let ask = "reachstart=ask";
+    for (start, options, steps, finish) in [
+        (400., "", "turn =2000 lift queue", 2400.),
+        (400., "", "-40 turn =2000 -60 lift queue", 2300.),
+        (400., "", "turn =2000 queue drain begin lift queue", 2400.),
+        // A reader at the start stays there, unless `reachstart` asked for the rows.
+        (0., "", "turn =0 lift queue", 0.),
+        (0., ask, "turn =2000 lift queue", 2000.),
+        (0., ask, "page =80 -30 lift queue", 50.),
+        (0., ask, "page =80 queue drain begin lift queue", 80.),
+        (0., ask, "append =0 lift queue", 0.),
+        // A row between the visible ones is no page.
+        (0., ask, "tuck =0 lift queue", 0.),
+    ] {
+        errors.extend(Case::open(start, 200, 40, options, false).run(&mut host, steps, finish));
+    }
+    for (options, finish) in [("", 0.), (ask, 80.)] {
+        let steps = format!("page ={finish} lift queue");
+        errors.extend(Case::open(0., 200, 40, options, true).run(&mut host, &steps, finish));
+    }
     if cfg!(exact_android_canvas) {
         // A drag can enter the added rows before it ends. UIKit resists
         // travel beyond its own start, which the fixture does not model.
@@ -770,6 +815,22 @@ fn shown_rows_on_appkit() {
     let mut parts = appkit::sources();
     parts.push(include_str!("../../../../host/macos/swift/Scroll.swift"));
     parts.push(include_str!("../../../../host/macos/tests/ShownRows.swift"));
+    // The views draw this page themselves.
+    parts.push(
+        "let macosIsUniform = false\n\
+         @MainActor func scrollMacUniform(_: SessionView, _: UInt32, _: NSView) {}",
+    );
+    // No reveal here names an action with `then=`.
+    parts.push(
+        "func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: UInt32?, \
+         _: (((UInt32, CGPoint) -> Void)?) -> Void) -> Bool { false }",
+    );
+    // The link step's stubs for an app that does not ask how a reveal ended.
+    parts.push(
+        r#"func measuresReveal(_: SessionView) -> Bool { false }
+func measureReveal(_: SessionView, _: UInt32, _: CGPoint) -> Bool { false }
+func followMacReveal(_: SessionView, _: UInt32, _: UInt32, _: (id: UInt32, row: Bool)?, _: () -> Void) -> Bool { false }"#,
+    );
     std::fs::write(&script, parts.join("\n")).unwrap();
     let program = dir.path().join("replay");
     let mut compile = Command::new("xcrun");

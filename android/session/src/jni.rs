@@ -615,7 +615,7 @@ macro_rules! __android_gesture_jni_entries {
             }) else {
                 return Ok(false);
             };
-            Ok(session.observe_when_idle(
+            Ok(session.observe_authored(
                 node_id as u64,
                 prop,
                 exact_motion::Value::new(x, y),

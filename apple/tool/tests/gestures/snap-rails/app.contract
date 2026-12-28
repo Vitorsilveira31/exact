@@ -1,0 +1,45 @@
+component App:
+  view:
+    column padding-top=60 gap=8:
+      Rail(name="paged", card=360, stop="always", start=0, across="ltr")
+      Rail(name="narrow", card=300, stop="always", start=0, across="ltr")
+      Rail(name="free", card=120, stop="normal", start=0, across="ltr")
+      Rail(name="padded", card=300, stop="always", start=30, across="ltr")
+      Rail(name="mirrored", card=300, stop="always", start=0, across="rtl")
+      Upright()
+
+component Rail(name: string, card: number, stop: string, start: number, across: string):
+  state x = 0
+  state landed = 0
+  state ends = 0
+  action moved(left: number, top: number, e: ScrollEvent):
+    x = left
+  action ended:
+    landed = x
+    ends = ends + 1
+  view:
+    column:
+      text `${name}: ${landed}, ends ${ends}` height=20
+      scroll overflow-x="auto" overflow-y="hidden" width=360 height=50 scroll-snap-type="x mandatory" scroll-padding-left=start testId=name scroll=moved scrollend=ended:
+        row direction=(across == "rtl" ? "rtl" : "ltr") height=50 width=(card * 20 + start * 2) padding-left=start:
+          for page in range(20) key=page:
+            column width=card height=50 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop=(stop == "always" ? "always" : "normal") background-color=(page % 2 == 0 ? "#dde8ff" : "#ffe6d5"):
+              text `${name} ${page}`
+
+component Upright():
+  state y = 0
+  state landed = 0
+  state ends = 0
+  action moved(left: number, top: number, e: ScrollEvent):
+    y = top
+  action ended:
+    landed = y
+    ends = ends + 1
+  view:
+    column:
+      text `upright: ${landed}, ends ${ends}` height=20
+      scroll overflow-y="auto" width=360 height=300 scroll-snap-type="y mandatory" testId="upright" scroll=moved scrollend=ended:
+        column:
+          for page in range(20) key=page:
+            column width=360 height=280 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always" background-color=(page % 2 == 0 ? "#dde8ff" : "#ffe6d5"):
+              text `upright ${page}`

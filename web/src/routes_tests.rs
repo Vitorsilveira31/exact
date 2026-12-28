@@ -169,6 +169,8 @@ fn routed_helpers_hold_their_raw_and_brotli_ceilings() {
                 String::new(),
                 crate::press_keys::selected(&navigate),
                 false,
+                false,
+                Default::default(),
             ),
         ),
         ("routed_href", include_str!("route-href.js").into()),

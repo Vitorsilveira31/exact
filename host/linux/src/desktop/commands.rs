@@ -2,6 +2,7 @@
 //! the worker's displayed command owners (LLP 1231.000 D15).
 use super::*;
 use exact_core_engine::DesktopCommand;
+use exact_core_plan::BindingKey;
 use gtk4::{gio, PopoverMenuBar};
 
 type Item = DesktopCommand<Chord>;
@@ -37,6 +38,14 @@ impl Chord {
     }
 
     pub(super) fn authored(text: &str) -> Option<Self> {
+        if exact_stdlib::shortcut::names_gamepad(text) {
+            return Some(Self {
+                control: false,
+                shift: false,
+                alt: false,
+                key: text.into(),
+            });
+        }
         let (key, held) = crate::keys::parse_chord(text)?;
         Some(Self {
             control: held.control || held.meta,
@@ -44,6 +53,11 @@ impl Chord {
             alt: held.alt,
             key: key.to_lowercase(),
         })
+    }
+
+    /// A button of a game controller. The other chords have their key in lower case.
+    fn pad(&self) -> bool {
+        exact_stdlib::shortcut::names_gamepad(&self.key)
     }
 
     fn event(key: gdk::Key, mods: gdk::ModifierType) -> Option<Self> {
@@ -161,12 +175,22 @@ impl Policy {
                         }
                     }
                 }
-                Some(PropId::MenuPlacement | PropId::MenuRemove) => menu = true,
+                // A status item is not in the window.
+                Some(PropId::MenuPlacement | PropId::MenuRemove) => {
+                    let words = b.direct_text(plan).unwrap_or_default();
+                    let outside = |word: &str| matches!(word, "status" | "status-quit");
+                    menu |= !words.split_whitespace().all(outside);
+                }
                 _ => {}
             }
         }
         Self { close, menu }
     }
+}
+
+/// The chords to show for a command. A controller button has no key label.
+fn hints(item: &Item) -> impl Iterator<Item = &Chord> {
+    item.keys.iter().filter(|key| !key.pad())
 }
 
 #[derive(Default, Clone, PartialEq)]
@@ -186,8 +210,9 @@ impl Bindings {
             Chord::authored,
         );
         for item in &mut items {
-            if let Some(key) = item.keys.first().filter(|_| item.help.ends_with(')')) {
-                item.help = key.help(&item.help);
+            let key = hints(item).next().filter(|_| item.help.ends_with(')'));
+            if let Some(help) = key.map(|key| key.help(&item.help)) {
+                item.help = help;
             }
         }
         Self { visit, items }
@@ -228,7 +253,7 @@ fn placement(spec: &str) -> Option<(String, bool)> {
         match part {
             "dock" => dock = true,
             "separator" => separate = true,
-            "none" => {}
+            "none" | "search" => {}
             "app" | "about" => title = Some("Application".into()),
             name => {
                 let mut chars = name.chars();
@@ -294,7 +319,7 @@ impl Slot {
     }
 
     fn update(&self, item: &Item) {
-        self.label(&item.title, item.keys.first());
+        self.label(&item.title, hints(item).next());
         self.button.set_sensitive(item.enabled);
         self.mark.set_text(if item.checked { "✓" } else { "" });
         self.button
@@ -316,6 +341,31 @@ pub(super) struct Menus {
     policy: Policy,
     workspace: Option<workspace::Actions>,
     slots: HashMap<u32, Slot>,
+    editors: Rc<native::Editors>,
+    /// From the first shortcut that names a controller button.
+    pads: Option<pads::Pads>,
+}
+
+fn editor(focus: &Widget) -> bool {
+    focus.is::<gtk4::Text>() || focus.is::<Entry>() || focus.is::<gtk4::TextView>()
+}
+
+/// Press the command of a controller button. An editor or a web page with the focus keeps it, as
+/// it keeps a key that types a character.
+fn press(
+    window: &Window,
+    editors: &native::Editors,
+    shown: &Bindings,
+    name: &str,
+) -> Option<Action> {
+    let focus = gtk4::prelude::GtkWindowExt::focus(window);
+    let kept = |focus: &Widget| editor(focus) || focus.type_().name() == "WebKitWebView";
+    if !window.is_active() || focus.as_ref().is_some_and(kept) || editors.composing(window) {
+        return None;
+    }
+    let chord = Chord::authored(name)?;
+    let item = shown.items.iter().find(|i| i.keys.contains(&chord))?;
+    Some(Action::Command(shown.target(item), Some(chord)))
 }
 
 impl Menus {
@@ -331,7 +381,14 @@ impl Menus {
         let bar = PopoverMenuBar::from_model(Some(&gio::Menu::new()));
         bar.set_visible(false);
         root.set_vexpand(true);
-        column.append(&bar);
+        // GTK hides the title bar in full screen. The menu bar leaves with it, and its keys stay.
+        let strip = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+        strip.append(&bar);
+        window
+            .bind_property("fullscreened", &strip, "visible")
+            .invert_boolean()
+            .build();
+        column.append(&strip);
         column.append(root);
         window.set_child(Some(&column));
         let shown = Rc::new(RefCell::new(Bindings::default()));
@@ -342,6 +399,7 @@ impl Menus {
         let current = shown.clone();
         let close = policy.close.clone();
         let actions = workspace.clone();
+        let keys_editors = editors.clone();
         let focus = Chord::authored("Control+3").filter(|key| close.as_ref() != Some(key));
         controller.connect_key_pressed(move |controller, key, code, mods| {
             use glib::Propagation::{Proceed, Stop};
@@ -364,10 +422,8 @@ impl Menus {
             let Some(chord) = Chord::event(key, mods) else {
                 return Proceed;
             };
-            let editing = gtk4::prelude::GtkWindowExt::focus(&window).is_some_and(|w| {
-                w.is::<gtk4::Text>() || w.is::<Entry>() || w.is::<gtk4::TextView>()
-            });
-            if editing && (editors.composing(&window) || chord.editing()) {
+            let editing = gtk4::prelude::GtkWindowExt::focus(&window).is_some_and(|w| editor(&w));
+            if editing && (keys_editors.composing(&window) || chord.editing()) {
                 return Proceed;
             }
             let list = current.borrow();
@@ -399,6 +455,8 @@ impl Menus {
             policy,
             workspace,
             slots: HashMap::new(),
+            editors,
+            pads: None,
         }
     }
 
@@ -498,16 +556,23 @@ impl Menus {
         let next = if modal { Bindings::default() } else { next };
         for item in &next.items {
             if let Some(n) = widgets.get(&next.target(item)) {
-                let hints = item
-                    .keys
-                    .iter()
-                    .map(Chord::label)
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                let hints = hints(item).map(Chord::label).collect::<Vec<_>>().join(" ");
                 n.widget.update_property(&[Property::KeyShortcuts(&hints)]);
                 n.widget
                     .set_tooltip_text((!item.help.is_empty()).then_some(item.help.as_str()));
             }
+        }
+        let mut keys = next.items.iter().flat_map(|item| &item.keys);
+        if self.pads.is_none() && keys.any(Chord::pad) {
+            let (window, editors) = (self.window.downgrade(), self.editors.clone());
+            let (shown, tx) = (self.shown.clone(), self.input.clone());
+            self.pads = Some(pads::Pads::watch(move |name| {
+                let window = window.upgrade();
+                let action = window.and_then(|w| press(&w, &editors, &shown.borrow(), name));
+                if let Some(action) = action {
+                    let _ = tx.send(action);
+                }
+            }));
         }
         if let Some(actions) = &self.workspace {
             if let Some(slot) = self.slots.get(&RESET_PANES) {

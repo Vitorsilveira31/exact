@@ -1,5 +1,5 @@
 //! HEIC and AVIF stills. A host decodes them with what is installed on the computer.
-use super::images::own_dimensions;
+use super::images::{extension, own_dimensions};
 
 /// The longer side of a packaged photo once it is decoded.
 pub const PACKAGED_EDGE: u16 = 2048;
@@ -34,9 +34,15 @@ fn boxed(bytes: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
 }
 
 pub(super) fn named(source: &str) -> bool {
-    [".heic", ".heif", ".avif"]
-        .iter()
-        .any(|end| source.ends_with(end))
+    matches!(&*extension(source), "heic" | "heif" | "avif")
+}
+
+/// Refuse a photo above 8 MiB before a codec gets it.
+pub fn heif_fits(bytes: &[u8]) -> Result<(), String> {
+    match bytes.len() > 8 << 20 {
+        true => Err("the HEIC or AVIF file is larger than 8 MiB".into()),
+        false => Ok(()),
+    }
 }
 
 /// The largest size that the `meta` box declares, without decoding the file. Every

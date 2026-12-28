@@ -208,12 +208,11 @@ fn all_event_payload_arities_share_the_lowering_rule() {
         contract_analyze::handler_arity("reorderdrop", 0),
         Some(2..=3)
     );
-    // `input` and `change` carry their value, then optionally the `InputEvent`.
-    for event in ["input", "change"] {
+    // `input`, `change` and `hover` carry their value, then optionally their event record.
+    for event in ["input", "change", "hover"] {
         assert_eq!(contract_analyze::handler_arity(event, 0), Some(1..=2));
     }
     for (event, count) in [
-        ("hover", 1),
         ("timeupdate", 1),
         ("durationchange", 1),
         ("pan", 2),
@@ -239,6 +238,11 @@ fn all_event_payload_arities_share_the_lowering_rule() {
             refusal(&root("text \"hello\"", &wrong));
         }
     }
+    // An action can leave the speed that `ratechange` hands it.
+    assert_eq!(
+        contract_analyze::handler_arity("ratechange", 1),
+        Some(1..=2)
+    );
     // `scroll`'s two offsets and `panrelease`'s two velocities, then an optional record.
     for event in ["scroll", "panrelease"] {
         assert_eq!(contract_analyze::handler_arity(event, 0), Some(2..=3));
@@ -561,5 +565,36 @@ fn the_name_of_a_noop_does_not_reach_tools() {
             "{name}: {said}"
         );
         assert!(!said.contains("noop:") && !said.contains("_p0"), "{said}");
+    }
+}
+
+/// A parameter hides an action where its value is read, but not where `then=` names the action.
+#[test]
+fn a_reveal_refers_to_its_action_past_a_parameter_of_the_same_name() {
+    let files = App::new("reveal-action");
+    for (params, then) in [
+        ("outcome: string", "finished"),
+        ("ticket: number, outcome: string", "finished(last)"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state last = 0
+  action finished({params}):
+    last = last + 1
+  action go(finished: string):
+    scrollIntoView(finished, then={then})
+  view:
+    button "Go" press=go("end") id="end"
+"#
+        );
+        let app = files.write("app.contract", &source);
+        let graph = contract::symbols_json(&app, None).unwrap();
+        let graph: serde_json::Value = serde_json::from_str(&graph).unwrap();
+        let references = graph["references"].as_array().unwrap().iter();
+        let kinds: Vec<_> = references
+            .filter(|r| r["name"] == "finished" && r["line"] == 6)
+            .map(|r| &graph["definitions"][r["to"].as_u64().unwrap() as usize]["kind"])
+            .collect();
+        assert_eq!(kinds, ["parameter", "action"], "{then}");
     }
 }

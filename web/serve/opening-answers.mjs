@@ -15,7 +15,7 @@ export function openingRequests(script, address) {
   const page = {
     globalThis: { origin: address.origin, navigation: { currentEntry: { key: '', getState: ignore } } },
     location: address,
-    document: { currentScript: {}, body: {} },
+    document: { currentScript: {}, body: {}, querySelector: ignore },
     fetch: (url, options = {}) => (requests.push({ url, options }), pending),
     addEventListener: ignore,
     removeEventListener: ignore,
@@ -89,9 +89,9 @@ const scriptHash = text => `'sha256-${createHash('sha256').update(text).digest('
 export function openingAnswers(origin) {
   let running = 0;
   return async ({ url, headers, rawHeaders }, { body, policy }) => {
-    // A browser may open a page it fetched ahead long after its answers changed. A proxy may add a `Via` line of
-    // its own, and `headers` keeps the last one.
-    if (headers['sec-purpose'] || rawHeaders?.some(value => value.includes(VIA)) || running >= LIMITS.pages) return null;
+    // A browser may open a page it fetched ahead, or one that a worker stored, long after its answers changed.
+    // A proxy may add a `Via` line of its own, and `headers` keeps the last one.
+    if (headers['sec-purpose'] || (headers['sec-fetch-mode'] ?? 'navigate') !== 'navigate' || rawHeaders?.some(value => value.includes(VIA)) || running >= LIMITS.pages) return null;
     const html = body.toString('utf8'), at = html.indexOf(OPENING), from = at + OPENING.length;
     const to = html.indexOf(CLOSE, from), end = html.lastIndexOf('</html>');
     if (at < 0 || to < 0 || end < to) return null;

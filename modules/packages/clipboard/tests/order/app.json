@@ -1,0 +1,5 @@
+{
+  "app": {"id": "dev.exact.order", "name": "Order"},
+  "packages": ["@exact/clipboard"],
+  "grants": ["clipboard.read", "clipboard.write"]
+}

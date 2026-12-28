@@ -528,3 +528,87 @@ component App:
         assert_eq!(revision_texts(&wait_revision(raw, &wake)), ["7 and 7"]);
     }
 }
+
+#[cfg(exact_mac_modules)]
+#[test]
+fn a_call_that_arrives_between_the_calls_and_the_frame_wakes_main_again() {
+    use exact_plan::{builder::PlanBuilder, SourcesId};
+    use modules::{exact_worker_app_modules_publish, exact_worker_app_modules_take};
+
+    #[allow(clippy::too_many_arguments)]
+    extern "C" fn receive(
+        started: *mut c_void,
+        id: u64,
+        _: u64,
+        _: u64,
+        _: u64,
+        _: bool,
+        _: u32,
+        _: u32,
+        _: *const u8,
+        _: usize,
+        _: *const u8,
+        _: usize,
+    ) {
+        unsafe { (*started.cast::<Vec<u64>>()).push(id) };
+    }
+    extern "C" fn cancel(_: *mut c_void, _: u64) {}
+
+    let source = r#"
+component App:
+  resource reading = weight() as shape number else empty()
+  resource second = height() when reading > 6 as shape number else empty()
+  view:
+    text `${second}`
+"#;
+    let mut plan = PlanBuilder::from_plan(contract::compile(source).unwrap());
+    for (index, name) in ["weight", "height"].into_iter().enumerate() {
+        let package = ("scale", "local/scale");
+        plan.module(
+            SourcesId(index as u32),
+            package,
+            name,
+            false,
+            true,
+            "",
+            "",
+            "",
+        );
+    }
+    let bytes = plan.finish().unwrap().encode();
+    unsafe {
+        let guard = WorkerGuard(grid_worker(&bytes, 215, 16.));
+        let raw = guard.0;
+        let session = raw.cast::<WorkerSession>();
+        let settle = || {
+            (*session).worker.as_ref().unwrap().turns(0).unwrap();
+        };
+        let calls = || {
+            let mut started = Vec::<u64>::new();
+            let owner = ptr::from_mut(&mut started).cast();
+            exact_worker_app_modules_take(raw, owner, false, receive, cancel);
+            started
+        };
+        let wake = attach_wake(raw);
+        let wakes = || *wake.count.lock().unwrap();
+        settle();
+        // Main has taken the first call and not yet the frame when the next call arrives.
+        assert_eq!(calls(), [1]);
+        let body = b"7";
+        let mut take = false;
+        assert!(exact_worker_app_modules_publish(
+            raw,
+            1,
+            body.as_ptr(),
+            body.len(),
+            &mut take
+        ));
+        settle();
+        let before = wakes();
+        (*session).drain_mailbox();
+        assert_eq!(wakes(), before + 1, "nothing brings main back for the call");
+        assert_eq!(calls(), [2]);
+        (*session).drain_mailbox();
+        assert_eq!(wakes(), before + 1, "main has every call");
+    }
+}

@@ -403,7 +403,11 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
                                 | "top"
                                 | "calls"
                         );
-                    style_const || route_launch_js || bound(name)
+                    // `quote` escaped its storage key; its other parts are generated numbers.
+                    let kept_dials = in_script && file_name == "dial.rs" && name == "script";
+                    // Constant text, and the start of a route cut from the page's own script.
+                    let early_door = in_script && file_name == "tx_lazy.rs" && name == "door";
+                    style_const || route_launch_js || kept_dials || early_door || bound(name)
                 }
             };
             if !guarded {

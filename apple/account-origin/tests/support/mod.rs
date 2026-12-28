@@ -9,7 +9,7 @@
 pub mod keychain;
 
 use exact_apple_account_origin::{write_record, Answer, Carrier, Launch, Prepared, Request};
-use exact_apple_account_origin::{AccountOrigin, SendDone, SheetDone, Startup};
+use exact_apple_account_origin::{AccountOrigin, SendDone, SheetDone, Shows, Startup};
 use exact_apple_auth::{KeychainBackend, SheetEnd};
 use exact_auth_door::{AccountEngine, Phase};
 use exact_auth_oauth::{AuthConfig, AuthError, AuthSessionController, LoopbackHttpTransport};
@@ -17,6 +17,7 @@ use exact_auth_test_idp::{IdpConfig, TestIdp};
 use exact_engine_api::{Acknowledgement, Answered, Engine as _, Event, FailureKind, Metrics};
 use exact_engine_api::{Question, Revision, Verdict, Viewport};
 use exact_plan::Value;
+use exact_store_file_host::NativeDirectory;
 use keychain::Double;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,11 @@ const BOUND: Duration = Duration::from_secs(60);
 
 pub type Backend = KeychainBackend<Double>;
 pub type Origin = AccountOrigin<Backend>;
+type Begun<W> = (
+    AccountOrigin<Backend, NativeDirectory, W>,
+    Arc<Loopback>,
+    Arc<Signal>,
+);
 
 /// Compile the release editor itself. The local control turns off the profile fetch.
 pub fn source(port: u16, local: bool) -> String {
@@ -51,12 +57,16 @@ pub fn root() -> PathBuf {
 
 /// The fixture compiled as a device build bakes it, with its provider at `port`.
 fn compiled_app(port: u16, local: bool) -> contract::CompiledCollection {
+    compiled_source(port, source(port, local))
+}
+
+fn compiled_source(port: u16, source: String) -> contract::CompiledCollection {
     let dir = tempfile::tempdir().unwrap();
     let manifest = root().join("apps/notes/release/app.json");
     let manifest = std::fs::read_to_string(manifest).unwrap();
     let manifest = manifest.replace("127.0.0.1:8787", &format!("127.0.0.1:{port}"));
     std::fs::write(dir.path().join("app.json"), manifest).unwrap();
-    std::fs::write(dir.path().join("app.contract"), source(port, local)).unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
     contract::compile_path_collection_mapped(&dir.path().join("app.contract")).unwrap()
 }
 
@@ -94,9 +104,53 @@ impl World {
         Self::compiled(true, None)
     }
 
+    #[cfg(all(target_vendor = "apple", exact_root_settings))]
+    pub fn with_theme() -> Self {
+        Self::local().with(
+            true,
+            &[
+                ("  state draftText", "  state theme = \"auto\" persist\n"),
+                (
+                    "  action home:",
+                    "  action choose:\n    theme = draftText\n",
+                ),
+                (
+                    "        button \"Sign out\"",
+                    "        button \"Choose\" press=choose testId=\"choose\"\n",
+                ),
+            ],
+        )
+    }
+
     /// A device whose provider's access tokens last a second.
     pub fn expiring() -> Self {
         Self::compiled(false, Some(Duration::from_secs(1)))
+    }
+
+    /// A device whose app never asks for its profile and has a button `another`, which asks for a
+    /// window at `/notes/other`.
+    pub fn with_another_window() -> Self {
+        let action = "  action another:\n    openWindow(\"/notes/other\")\n";
+        let controls = r#"        button "Another" press=another testId="another"
+        link href="/notes/42" target="_blank" testId="note-link":
+          text "Open note"
+"#;
+        let added = [
+            ("  action home:\n", action),
+            ("        button \"Sign out\"", controls),
+        ];
+        Self::local().with(true, &added)
+    }
+
+    /// The device with each `(at, added)` written into its app, `added` before `at`.
+    pub fn with(mut self, local: bool, added: &[(&str, &str)]) -> Self {
+        let mut text = source(self.port, local);
+        for (at, added) in added {
+            assert_eq!(text.matches(at).count(), 1, "{at}");
+            text = text.replacen(at, &format!("{added}{at}"), 1);
+        }
+        self.app = compiled_source(self.port, text);
+        self
     }
 
     fn compiled(local: bool, access_ttl: Option<Duration>) -> Self {
@@ -123,6 +177,7 @@ impl World {
     pub fn auth(&self) -> AuthConfig {
         let issuer = format!("http://127.0.0.1:{}", self.port);
         AuthConfig {
+            grant: Default::default(),
             authorization_endpoint: format!("{issuer}/oauth/authorize"),
             token_endpoint: format!("{issuer}/oauth/token"),
             issuer,
@@ -130,6 +185,7 @@ impl World {
             scopes: vec!["openid".into(), "profile".into()],
             callback_uri: "com.exact.notebookauth:/oauth".into(),
             access_secret: SECRET.into(),
+            token_request: None,
         }
     }
 
@@ -155,7 +211,13 @@ impl World {
         self.begin_with_script(None)
     }
 
-    pub fn begin_with_script(&self, _script: Option<Vec<u8>>) -> Host {
+    pub fn begin_with_script(&self, script: Option<Vec<u8>>) -> Host {
+        let (origin, carrier, signal) = self.begins(script);
+        Host::new(origin, carrier, signal)
+    }
+
+    /// The origin of an app with one window or several, begun as [`Self::begin`] begins it.
+    pub fn begins<W: Shows>(&self, _script: Option<Vec<u8>>) -> Begun<W> {
         let signal = Arc::new(Signal::default());
         let carrier = Arc::new(Loopback::default());
         let wake = signal.clone();
@@ -174,23 +236,21 @@ impl World {
             })
         };
         let launch = move |envelope| launch(envelope, &auth, support);
-        let origin = Origin::begin(carrier.clone(), wake, prepare, Box::new(launch));
-        Host::new(origin, carrier, signal)
+        let origin = AccountOrigin::begin(carrier.clone(), wake, prepare, Box::new(launch));
+        (origin, carrier, signal)
     }
 
     /// The app launched as the system launches it, `startup` saying whether it prewarms.
     pub fn launch(&self, startup: Startup) -> Host {
+        self.launch_with(startup, self.launching())
+    }
+
+    pub fn launch_with(&self, startup: Startup, launch: Launch) -> Host {
         let signal = Arc::new(Signal::default());
         let carrier = Arc::new(Loopback::default());
         let wake = signal.clone();
         let wake = Arc::new(move || wake.ring());
-        let origin = Origin::new(
-            self.backend(),
-            self.launching(),
-            carrier.clone(),
-            wake,
-            startup,
-        );
+        let origin = Origin::new(self.backend(), launch, carrier.clone(), wake, startup);
         let mut host = Host::new(origin, carrier, signal);
         if startup == Startup::Active {
             host.settle();
@@ -651,18 +711,11 @@ impl Host {
 
     /// The `Account` record's state and subject.
     pub fn account(&mut self) -> (String, String) {
-        let Some(Value::Record(fields)) = self.engine().resource("account") else {
-            panic!("the account is answered");
-        };
-        let text = |i: usize| fields[i].as_str().unwrap().to_owned();
-        (text(0), text(1))
+        account(self.engine())
     }
 
     pub fn profile(&mut self) -> Option<String> {
-        match self.engine().resource("profile") {
-            Some(Value::Record(fields)) => fields[0].as_str().map(str::to_owned),
-            _ => None,
-        }
+        profile(self.engine())
     }
 
     /// The draft the shown engine holds.
@@ -694,8 +747,24 @@ pub fn shown(revision: &Revision) -> Vec<String> {
     shown
 }
 
+/// The state and subject of `engine`'s `Account` record.
+pub fn account(engine: &AccountEngine) -> (String, String) {
+    let Some(Value::Record(fields)) = engine.resource("account") else {
+        panic!("the account is answered");
+    };
+    let text = |i: usize| fields[i].as_str().unwrap().to_owned();
+    (text(0), text(1))
+}
+
+pub fn profile(engine: &AccountEngine) -> Option<String> {
+    match engine.resource("profile") {
+        Some(Value::Record(fields)) => fields[0].as_str().map(str::to_owned),
+        _ => None,
+    }
+}
+
 /// The titles `engine`'s open window shows, sorted.
-fn titles(engine: &mut AccountEngine) -> Vec<String> {
+pub fn titles(engine: &mut AccountEngine) -> Vec<String> {
     let Some(Value::List(rows)) = engine.slot("notes") else {
         return Vec::new();
     };
@@ -735,4 +804,24 @@ pub fn post(engine: &mut AccountEngine, id: &str, text: Option<&str>) {
     assert_eq!(engine.post(event), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
     acknowledge(engine);
+}
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+pub struct ClearTheme(pub String);
+
+#[cfg(all(target_vendor = "apple", exact_root_settings))]
+impl Drop for ClearTheme {
+    fn drop(&mut self) {
+        use core_foundation::{base::TCFType, string::CFString};
+        use core_foundation_sys::preferences::*;
+        let key = CFString::new(&format!("exact.account.{}.state.theme", self.0));
+        // SAFETY: Only remove this fixture's preference, keyed by its loopback issuer.
+        unsafe {
+            CFPreferencesSetAppValue(
+                key.as_concrete_TypeRef(),
+                std::ptr::null(),
+                kCFPreferencesCurrentApplication,
+            );
+        }
+    }
 }

@@ -2,6 +2,11 @@ import UIKit
 
 @inline(__always) func supportsWindowRestoration(_: ScreenController) -> Bool { true }
 
+/// The `start_url` of app.json, unless it is the root (LLP 1212.003 D2).
+func freshWindowLocation(_: ScreenController) -> String {
+  Bundle.main.object(forInfoDictionaryKey: "ExactStartLocation") as? String ?? "exact3:///"
+}
+
 /// Instance-owned Apple multi-window host (`LLP 1212.000` D1, D3, D4, `LLP 1212.003` D2; `P12`).
 @MainActor
 final class WindowHost {
@@ -64,6 +69,9 @@ final class WindowHost {
 
   func drainIntents(_ view: SessionView) {
     guard let session = view.session else { return }
+    let scene = view.window?.windowScene?.session
+    // UIKit adds a new scene to openSessions after this turn.
+    var opened = false
     while true {
       var uPtr: UnsafePointer<UInt8>?
       var tPtr: UnsafePointer<UInt8>?
@@ -99,6 +107,7 @@ final class WindowHost {
           } else if !flag {
             activity.targetContentIdentifier = "\(Self.newTargetPrefix)\(UUID().uuidString)"
           }
+          opened = opened || existingSession != scene
           UIApplication.shared.requestSceneSessionActivation(
             existingSession, userActivity: activity, options: nil, errorHandler: nil)
         } else {
@@ -109,11 +118,13 @@ final class WindowHost {
             view.take()
           }
         }
-      } else if kind == 2, UIApplication.shared.supportsMultipleScenes,
-        let sceneSession = view.window?.windowScene?.session
+      } else if kind == 2, UIApplication.shared.supportsMultipleScenes, let scene,
+        // A sign-out sets the flag. An action leaves the only window, as on an iPhone.
+        flag || opened
+          || UIApplication.shared.openSessions.count(where: { $0.role == .windowApplication }) > 1
       {
         UIApplication.shared.requestSceneSessionDestruction(
-          sceneSession, options: nil, errorHandler: nil)
+          scene, options: nil, errorHandler: nil)
       }
     }
   }

@@ -1,0 +1,5 @@
+type SceneState = { supportsMultipleWindows: bool, failedURL: string }
+
+module:
+  stream sceneState: SceneState latest-value
+  async requestScene(url: string) -> bool

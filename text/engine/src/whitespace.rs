@@ -77,7 +77,7 @@ pub(crate) async fn collapsed(
         }
     }
     let mut raw: Vec<RawCell> = Vec::with_capacity(items.text().len());
-    let mut edges = vec![];
+    let mut edges = crate::work::Parts::default();
     // The preceding text cell crosses box edges and out-of-flow places.
     // If all the text of a leaf box collapses here, leave its empty paint
     // position at that boundary, as for an authored empty inline.
@@ -146,7 +146,8 @@ pub(crate) async fn collapsed(
         }
     }
     let mut flow = Flow::with_capacity(items.text().len(), raw.len());
-    let mut edges = edges.into_iter().peekable();
+    flow.edges.reserve_exact(edges.len());
+    let mut edges = edges.into_values().peekable();
     let mut adjacent_space: Option<usize> = None;
     let mut last_prev: Option<char> = None;
     let wraps_at = |i: usize| wraps(wrapping_mode(&styles[i]));

@@ -159,6 +159,7 @@ fn maxima_apply_to_host_observations_and_published_baked_answers() {
         description: None,
         push: true,
         frequent: false,
+        android: None,
     };
 
     struct Bake;
@@ -221,6 +222,19 @@ fn row_cardinality_is_a_separate_verification_finding() {
     std::fs::write(&path, &text).unwrap();
     let (plan, ordinary) = contract::compile_warned(&text);
     let checked = contract::check_termination(&plan.unwrap(), &path).unwrap();
+    // The verifier walks the plan of a session without a host, which names its platform.
+    let page = "type Page = { platform: string }\n";
+    let reads = text.replacen(
+        "  state items",
+        "  resource page = exactPage() as shape Page\n  state items",
+        1,
+    );
+    std::fs::write(&path, format!("{page}{reads}")).unwrap();
+    let mut session = contract::CompileSession::for_target(None);
+    let (walked, _) = session.compile_path_for_verification(&path).unwrap();
+    assert_eq!(walked.page_platform(), Some("web"));
+    let read = contract::check_termination(&walked, &path).unwrap();
+    assert_eq!(read.warnings.len(), 1);
     std::fs::remove_dir_all(dir).unwrap();
     assert!(
         !ordinary.iter().any(|w| w.id == "lower-termination-bound"),
@@ -655,8 +669,9 @@ component Home:
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(checked.warnings.len() > 10, "{}", checked.warnings.len());
     let causes = checked.causes("app.contract", &dir);
-    let [reply, state, counted, visits] = causes.as_slice() else {
-        panic!("{causes:#?}")
+    let limits = checked.limits("app.contract", &dir);
+    let ([reply, state, counted], [visits]) = (causes.as_slice(), limits.as_slice()) else {
+        panic!("{causes:#?} {limits:#?}")
     };
     let stops = "On iOS, macOS, Android, Linux and Windows the page can stop updating";
     // The outlet makes a list of these replies, one for each visit.
@@ -679,4 +694,154 @@ component Home:
         visits.contains(" more. An `outlet` keeps every visit"),
         "{visits}"
     );
+}
+
+#[test]
+fn a_value_bound_to_an_action_that_a_component_receives_is_visited() {
+    let source = |bound: &str| {
+        format!(
+            r#"component App:
+  state notes: string[] = []
+  state said = ""
+  action tell(what: string):
+    said = what
+  action add:
+    notes = notes.concat(["x"])
+  view:
+    column:
+      text said
+      button "Add" press=add
+      Tools(fill=tell("cover"), name="One")
+      Tools(fill=tell({bound}), name="Two")
+component Tools(fill: action, name: string):
+  view:
+    button name press=fill
+"#
+        )
+    };
+    let check = |bound: &str| {
+        let plan = contract::compile(&source(bound)).unwrap();
+        let check = contract_lower::termination::Check::new(&plan);
+        let missed: Vec<_> = (check.coverage().rows())
+            .filter(|(_, visited, expected)| visited != expected)
+            .collect();
+        let expected = plan.component_use_actions.iter().map(|a| a.curried.len);
+        assert_eq!(expected.sum::<u32>(), 2, "the plan binds both values");
+        assert_eq!(missed, [], "{bound}");
+        let found = warnings(&plan).into_iter();
+        found
+            .filter(|w| w.message.contains("action `tell`"))
+            .count()
+    };
+    assert_eq!(check("\"all\""), 0);
+    assert_eq!(check("notes.map(n => n).join(\" \")"), 1);
+}
+
+/// What `exact verify` gets for `source`: the causes the author can settle, and the limits of
+/// the analysis.
+fn causes_and_limits(label: &str, source: &str) -> (Vec<String>, Vec<String>) {
+    let dir = std::env::temp_dir().join(format!("exact-{label}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap_or_else(|e| panic!("{label}: {e}"));
+    let checked = contract::check_termination(&plan, &path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let of = |list: fn(&contract::Termination, &str, &std::path::Path) -> Vec<String>| {
+        list(&checked, "app.contract", &dir)
+    };
+    (
+        of(contract::Termination::causes),
+        of(contract::Termination::limits),
+    )
+}
+
+fn routed_app(rows: &str, own: &str) -> String {
+    format!(
+        r#"routes nav:
+{rows}  item "/item/:id" Item
+source words(id: string) as shape string[8]
+  url "https://words.example/{{id}}"
+component App:
+{own}      outlet
+component Home:
+  view:
+    column:
+      h1 "Home"
+component Saved:
+  view:
+    h1 "Saved"
+component Item(id: string):
+  resource list = words(id) as shape string[8] else empty()
+  state said = ""
+  action count:
+    said = `${{list.length}}`
+  view:
+    column:
+      h1 `Item ${{id}}`
+      for word, i in list key=i:
+        text word
+      button "Count" press=count
+      text said
+"#
+    )
+}
+
+const PLAIN: &str = "  home \"/\" Home\n  saved \"/saved\" Saved\n";
+const TABS: &str = "  tab home \"/\" Home\n  tab saved \"/saved\" Saved\n";
+const VIEW: &str = "  view:\n    column:\n";
+
+#[test]
+fn the_visits_of_an_outlet_alone_are_a_limit_of_the_analysis() {
+    let length = "  derive depth = stack(nav).length\n  derive last = stack(nav).slice(-3).map(v => v.name).join(\" \")\n  view:\n    column:\n      text `${depth} ${last}`\n";
+    for (label, rows, own) in [
+        ("plain", PLAIN, VIEW),
+        ("tabs", TABS, VIEW),
+        ("read", PLAIN, length),
+    ] {
+        let (causes, limits) = causes_and_limits(label, &routed_app(rows, own));
+        assert_eq!(causes, [""; 0], "{label}");
+        let [visits] = limits.as_slice() else {
+            panic!("{label}: {limits:#?}")
+        };
+        assert!(
+            visits.contains("The number of retained navigation visits: nothing limits"),
+            "{visits}"
+        );
+        assert!(visits.ends_with(" An `outlet` keeps every visit and takes no limit. No edit of the app bounds their number."), "{visits}");
+    }
+}
+
+#[test]
+fn visits_that_the_app_walks_itself_stay_for_the_author_to_limit() {
+    let walks = "  view:\n    column:\n      for v in stack(nav) key=v.id:\n        text v.name\n";
+    let tabs = "  view:\n    column:\n      for t in nav.tabs key=t.name:\n        for v in t.stack key=v.id:\n          text v.name\n";
+    let derived = "  derive trail = stack(nav).map(v => v.name).join(\" \")\n  view:\n    column:\n      text trail\n";
+    for (label, rows, own) in [
+        ("walks", PLAIN, walks),
+        ("walked-tabs", TABS, tabs),
+        ("derived", PLAIN, derived),
+    ] {
+        let (causes, limits) = causes_and_limits(label, &routed_app(rows, own));
+        assert_eq!(limits, [""; 0], "{label}");
+        let [visits] = causes.as_slice() else {
+            panic!("{label}: {causes:#?}")
+        };
+        assert!(
+            visits.contains("cap it, for example `stack(nav).slice(-20)`"),
+            "{visits}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_bound_beside_an_outlet_stays_for_the_author() {
+    let url = "      for part, i in top(nav).url.split(\"/\") key=i:\n        text part\n";
+    let own = format!("{VIEW}{url}");
+    let (causes, limits) = causes_and_limits("url", &routed_app(TABS, &own));
+    assert!(
+        matches!(&causes[..], [url] if url.contains("URL")),
+        "{causes:#?}"
+    );
+    assert_eq!(limits.len(), 1, "{limits:#?}");
 }

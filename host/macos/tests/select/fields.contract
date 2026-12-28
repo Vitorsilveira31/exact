@@ -1,0 +1,38 @@
+component Fields:
+  state word = "Agj 09"
+  state count = "42"
+  action enter(v: string):
+    count = v
+  state two = "Agj\nAgj"
+  state five = "Agj\nAgj\nAgj\nAgj\nAgj"
+  view:
+    column gap=8 padding=16 width=400 align-items="start":
+      input bind=word aria-label="Text" testId="text"
+      input type="password" bind=word aria-label="Password" testId="password"
+      input type="search" bind=word aria-label="Search" testId="search"
+      input type="number" value=count input=enter aria-label="Number" testId="number"
+      input type="email" bind=word aria-label="Email" testId="email"
+      input bind=word font-size=11 aria-label="Small" testId="small"
+      input bind=word font-size=15 aria-label="Medium" testId="medium"
+      input bind=word font-size=28 font-weight=700 aria-label="Large" testId="large"
+      input bind=word font-family="ui-monospace" aria-label="Code" testId="code"
+      input bind=word line-height="18px" aria-label="Short line" testId="short-line"
+      input bind=word line-height="40px" aria-label="Tall line" testId="tall-line"
+      input bind=word height=20 aria-label="Fixed" testId="fixed"
+      input bind=word appearance="none" aria-label="Bare" testId="bare"
+      input bind=word border="1px solid #888888" aria-label="Bordered" testId="bordered"
+      input bind=word padding=8 aria-label="Padded" testId="padded"
+      input bind=word padding-left=8 aria-label="Left" testId="left"
+      input bind=word padding-top=2 aria-label="Top" testId="top"
+      input bind=word padding-bottom=12 aria-label="Bottom" testId="bottom"
+      row align-items="baseline" gap=8:
+        text "Beside" testId="beside-text"
+        input bind=word aria-label="Beside" testId="beside"
+      textarea bind=two aria-label="Two rows" testId="area"
+      textarea bind=five rows=5 aria-label="Five rows" testId="rows"
+      textarea bind=two font-size=20 aria-label="Large rows" testId="large-area"
+      textarea bind=two padding=8 aria-label="Padded area" testId="padded-area"
+      textarea bind=two padding-left=8 aria-label="Left area" testId="left-area"
+      textarea bind=two padding=0.5 aria-label="Thin area" testId="thin-area"
+      textarea bind=two padding-top=4 aria-label="Top area" testId="top-area"
+      textarea bind=two appearance="none" aria-label="Bare area" testId="bare-area"

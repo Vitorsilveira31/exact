@@ -1,0 +1,14 @@
+[package]
+name = "exact-gpu-surface"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[features]
+edits = []
+
+[dependencies]
+exact-gpu-device = { path = "../device" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_baked_shaders)'] }

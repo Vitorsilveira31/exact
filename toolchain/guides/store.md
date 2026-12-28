@@ -219,6 +219,17 @@ compiler emits it. Check the compiled plan against the known source revision.
 The importer records your approval of the archive. It cannot infer the
 source of an arbitrary binary.
 
+Build the application as the stock `ios` worker does, with
+`exact-apple-tool build device --app "$app/app.contract" core`. Without
+`core` the application links every part of the engine: Notes is then
+6.7 MB instead of 4.5 MB.
+
+The command names its output folder after the folder that holds
+`app.contract`, not after `app.json`. A copy of the app in another folder
+therefore goes to another place. Two apps in folders of the same name share
+one place. Take the path of the app from `result.bundle` in the JSON that
+the command prints.
+
 ```sh
 python3 -B toolchain/mobile_worker.py ios-archive "$app" \
   --archive "$archive" --compiler "$revision" --plan-sha256 "$plan_sha" \
@@ -231,12 +242,23 @@ distribution credentials off the worker that builds unsigned archives.
 
 ### Change a Live Activity label without relinking
 
-Use `ios-repack` on a trusted Mac if your release builder already produces
-an **unsigned** device archive with one WidgetKit extension for one Live
-Activity. The stock `ios` worker cannot build this extension. Both bundles
-must read the activity plan as a resource. Keep the same release settings
-and keep all app-owned inputs under the app directory.
+On a trusted Mac, declare one `live_activities` entry and set
+`host.ios.widgetBundle` to the folder containing your Swift `WidgetBundle`.
+Supply an `ActivityConfiguration` that reads `plans/<kind>.plan` from the
+extension bundle. A label hardcoded in Swift stays fixed when you repack.
+Keep all app-owned inputs under the app directory.
 
+```sh
+python3 -B toolchain/mobile_worker.py ios-repack "$app" \
+  --build-archive --icon "$icon" --privacy "$privacy" \
+  --version 1.0.1 --build-number 1 --out "$out/base"
+```
+
+The worker builds an unsigned device archive with the activity plan in
+both bundles and a matching dSYM for each executable. Continue with base
+approval below.
+
+If you already build your own archive, use `--archive` instead.
 In the full release job, compile the entry by its `live_activities` kind.
 The main app can use `app.ts`. The activity reads supplied state.
 
@@ -294,6 +316,31 @@ order. The profile must allow each group explicitly or through the team's
 wildcard. The publisher checks the signed list in the archive and the
 exported app, including an imported `ios-archive` with declared groups.
 
+If `host.ios.appGroups` is a nonempty list, the profile must name each
+group in `com.apple.security.application-groups`. An app prepared with
+`ios` is signed with exactly that list. An imported `ios-archive` must
+carry every listed group and may carry others.
+
+If `host.ios.mailClient` is `true`, the profile must set
+`com.apple.developer.mail-client` to `true`. Apple grants this entitlement
+on request. Register `mailto` in every build. The publisher checks both
+the scheme and the entitlement in the archive and the exported app.
+
+Two settings under `host.ios` request memory entitlements. For each one
+that is `true`, enable its capability for the App ID and regenerate the
+profile, which must set the matching entitlement to `true`:
+
+- `extendedVirtualAddressing` requests a larger virtual address space.
+  Enable Extended Virtual Addressing. The entitlement is
+  `com.apple.developer.kernel.extended-virtual-addressing`.
+- `increasedMemoryLimit` requests a higher memory limit. Enable Increased
+  Memory Limit. The entitlement is
+  `com.apple.developer.kernel.increased-memory-limit`.
+
+An app prepared with `ios` is signed with each requested entitlement. An
+imported `ios-archive` must already carry them. The publisher checks them
+in the signed archive and the exported app.
+
 If you prepare the input with `ios` and the app's `grants` include
 `notifications.push`, the profile must set `aps-environment` to
 `production`. If an `ios` input links an app-owned provider that
@@ -305,7 +352,22 @@ If an `ios` input links an app-owned provider that requires
 `com.apple.developer.healthkit` to `true`. In `app.json`, list each required
 name as a bare string in `grants`. Put its purpose text under the
 [corresponding key](../../modules/AUTHORING.md#ask-for-access) in
-`apple.permissions`.
+`apple.permissions`. For `device.health-background`, the profile must also set
+`com.apple.developer.healthkit.background-delivery` to `true`.
+
+If an `ios` input links an app-owned provider that requires
+`device.private-cloud-compute`, `app.json` must grant it. The profile must
+set `com.apple.developer.private-cloud-compute` to `true`.
+
+If an `ios` input links an app-owned provider that requires
+`device.cloudkit`, `app.json` must grant it. The profile must allow
+`CloudKit` in `com.apple.developer.icloud-services`, the app's container in
+`com.apple.developer.icloud-container-identifiers` and `Production` in
+`com.apple.developer.icloud-container-environment`. A grant without a
+container stands for `iCloud.` and the iOS bundle ID, which is `app.id`
+unless `host.ios.bundleId` names another. `device.icloud-documents` needs the
+same, with `CloudDocuments` as the service, and the profile must also allow its
+container in `com.apple.developer.ubiquity-container-identifiers`.
 
 With `ios-archive`, the imported app already carries its signed
 entitlements.
@@ -314,6 +376,8 @@ For either input, if `host.ios.associatedDomains` is a nonempty list,
 the profile must allow each entry or allow all entries with `*`. The
 publisher checks that the signed archive and the exported app carry
 exactly the requested list. `true`, `false` and `[]` request no domains.
+An app that uses `@exact/passkeys` also requests
+`webcredentials:` and its `passkeys.rpId`.
 
 Set `out` to the absolute path of the directory containing the approved
 `device-input`. Set `EXACT_APPLE_TEAM`,

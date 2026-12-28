@@ -516,6 +516,9 @@ impl Shaper for CallsEveryBoundarySafe {
     fn metrics(&mut self, font: FontId) -> FontMetrics {
         self.0.metrics(font)
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.0.primary(style)
+    }
     fn fallback(
         &mut self,
         text: &str,

@@ -258,3 +258,71 @@ fn a_keyframes_token_folds_as_a_rebuild() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two formulas over a run-time dial can have one colour at its default. An edit from one to
+/// the other is a new value, and one that sets the modes apart is a new shape.
+#[test]
+fn an_edit_to_a_formula_alone_reaches_the_design_that_runs() {
+    let dir = std::env::temp_dir().join(format!("exact3-scrub-formula-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("app.contract"),
+        "component App\n  view\n    column background-color=\"page\"\n      text \"a\" color=\"light-dark(ink, #ffffff)\"\n",
+    )
+    .unwrap();
+    let design = "forma f\n\naxes\n  tone = calm | loud\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  page = oklch(0.6 0.1 hue)\n    when tone=loud: oklch(0.6 0.1 hue)\n  ink = oklch(0.3 0.1 hue)\n";
+    std::fs::write(dir.join("app.forma"), design).unwrap();
+    let base = rows(&dir, design);
+    let mut serve = Serve::start(&dir);
+    let files = serve.ask(json!({"method": "hello"}))["ok"]["files"].clone();
+    let mut ask = |token: &str, value: &str| {
+        let op = json!({"op": "set-token", "name": token, "value": value});
+        let fold = serve.ask(json!({"method": "scrub-fold", "ops": [op], "files": files}));
+        let proposed = serve.ask(json!({"method": "propose", "ops": [op], "files": files}));
+        assert_eq!(fold["ok"]["class"], proposed["ok"]["class"], "{proposed}");
+        assert_eq!(fold["ok"]["changed"], proposed["ok"]["changed"]);
+        assert_eq!(fold["ok"]["synthetic"], proposed["ok"]["synthetic"]);
+        fold["ok"].clone()
+    };
+    // The lobe is 0 at the default hue.
+    let lobe =
+        |l: &str| format!("oklch({l} calc(0.1 + 0.05 * max(0, cos((hue - 100) * 1deg))) hue)");
+
+    let fold = ask("ink", &lobe("0.3"));
+    assert_eq!(fold["class"], "live", "{fold}");
+    let mut patched = base.clone();
+    for v in fold["values"].as_array().unwrap() {
+        let css: Vec<String> = serde_json::from_value(v["css"].clone()).unwrap();
+        if let Some(row) = patched.iter_mut().find(|r| r.0 == v["name"]) {
+            row.1.clone_from(&css[0]);
+        }
+    }
+    let written = design.replace("oklch(0.3 0.1 hue)", &lobe("0.3"));
+    assert_ne!(patched, base);
+    assert_eq!(patched, rows(&dir, &written));
+    let expression = &fold["synthetic"][0];
+    assert_eq!(expression["expr"], "light-dark(ink, #ffffff)");
+    let shown = expression["values"][0].as_str().unwrap();
+    assert!(
+        shown.contains("cos((var(--exact-dial-hue) - 100)"),
+        "{shown}"
+    );
+
+    let fold = ask("page", &lobe("0.6"));
+    assert_eq!(fold["class"], "rebuild", "{fold}");
+
+    // The same formula, as it is and in another spelling.
+    for same in [
+        "oklch(0.3 0.1 hue)",
+        "oklch(30% calc(0.1 + 0 * max(0, cos((hue - 100) * 1deg))) calc(hue + 0))",
+    ] {
+        let fold = ask("ink", same);
+        assert_eq!(
+            (&fold["class"], &fold["changed"], &fold["values"]),
+            (&json!("live"), &json!([]), &json!([])),
+            "{same}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

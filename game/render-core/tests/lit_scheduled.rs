@@ -390,7 +390,16 @@ fn reported_and_submitted_ranges_use_each_depth_camera() {
         depth.named("unfitted").screen(),
     ];
     let report = renderer.report_scheduled(&sim, &view, 1.0, &passes);
+    renderer
+        .profile_producers(&["shadowed".into()], true)
+        .unwrap();
     let frame = renderer.frame_scheduled(&sim, &view, 1.0, target(0, 1), &passes);
+    let ranges = renderer.take_producer_ranges();
+    // The second tile draws nothing. Only the first has an unsupported range.
+    assert_eq!(ranges.iter().map(|r| r.pass).collect::<Vec<_>>(), [0, 2, 3]);
+    assert_eq!(ranges[0].unsupported, Some("tiled_pass"));
+    assert_eq!(ranges[0].sample, None);
+    assert_eq!(ranges[1].sample, Some(2));
     let mut draws = Vec::new();
     for command in frame.commands {
         match command {

@@ -108,6 +108,15 @@ fn transform_list_parse_css_and_case_folding_parity() {
         TransformList::parse("scale(1, 2)").unwrap().0,
         [TransformFn::Scale(1., 2.)]
     );
+    // CSS interpolates `skewY()` with `skewY()` only, so zero keeps its name.
+    for kept in [
+        "skewX(0deg)",
+        "skewY(0deg)",
+        "skew(0deg, 0deg)",
+        "scale(0.8, 1.06)",
+    ] {
+        assert_eq!(TransformList::parse(kept).unwrap().css(), kept);
+    }
     assert!(TransformList::parse("translate(2πx)").is_none());
     assert_eq!(TransformList::parse("NONE").unwrap().css(), "none");
     assert!(TransformList::parse("matrix(1, 2, 3, 4, 5, 6, 7)").is_none());

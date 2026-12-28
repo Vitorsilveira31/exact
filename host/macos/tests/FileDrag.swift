@@ -4,7 +4,7 @@ import AppKit
 @MainActor final class FileDrag: NSObject, @preconcurrency NSDraggingInfo {
   var draggingDestinationWindow: NSWindow?
   var draggingSequenceNumber = 0
-  var draggingSource: Any? { nil }
+  var draggingSource: Any?
   var draggingSourceOperationMask = NSDragOperation.copy
   var draggingLocation = NSPoint(x: 10, y: 20)
   private let board = NSPasteboard.withUniqueName()
@@ -32,5 +32,17 @@ import AppKit
     draggingSequenceNumber += 1
     board.clearContents()
     precondition(board.writeObjects(urls as [NSURL]))
+  }
+
+  /// Items with these file URLs as they stand. An item with none carries text.
+  func offer(strings: [String?]) {
+    draggingSequenceNumber += 1
+    board.clearContents()
+    let items = strings.map { string in
+      let item = NSPasteboardItem()
+      item.setString(string ?? "text", forType: string == nil ? .string : .fileURL)
+      return item
+    }
+    precondition(board.writeObjects(items))
   }
 }

@@ -54,7 +54,13 @@ function sourceLines(text,runs,visible){
       const raw=lines[i];
       const line=visible.slice(pos,pos+width);
       const body=i&&line!==raw?raw.trimStart():raw;
-      if(!line.endsWith(body))return;
+      if(!line.endsWith(body)){
+        // A character reference is a run of its own.
+        if(!/^&[^;]+;$/.test(raw))return;
+        ranges.push([width,at,b]);
+        pos+=width;
+        continue;
+      }
       if(width>body.length)ranges.push([width-body.length]);
       const end=at+raw.length;
       const lf=!fixed&&i+1<widths.length?1:0;

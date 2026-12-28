@@ -2,7 +2,8 @@ import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {exerciseSource} from './support/exercise-source.mjs';
 
-const visits = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/visit-editor.contract', import.meta.url), 'utf8');
+const editor = name => readFileSync(new URL(`../../contract/cli/tests/it/child_state_lifetime/${name}-editor.contract`, import.meta.url), 'utf8');
+const visits = editor('visit'), tabs = editor('tab');
 
 async function save(page, id, previous = '|') {
   const sent = Promise.withResolvers();
@@ -12,29 +13,50 @@ async function save(page, id, previous = '|') {
   return sent.promise;
 }
 
-test('a visit receives only its own save', async () => {
-  await exerciseSource(visits, [[], ['--dev']], async (page, {click, show}) => {
+const shows = (page, id, text) => page.locator(`[data-testid="status-${id}"]:text-is("${text}")`)
+  .waitFor({state:'attached'});
+
+for (const [place, source] of Object.entries({
+  'an outlet': visits,
+  'a stack loop': editor('stack'),
+  'a tab panel': tabs,
+})) test(`a visit in ${place} receives only its own save`, async () => {
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
     await page.goto('https://app.test/');
     await click('First');
     const first = await save(page, 'one');
     await click('Second');
-    await show('false|false||');
+    await shows(page, 'two', 'false|false||');
     const old = await save(page, 'two');
     await click('Close');
     await click('Second');
-    await show('false|false||');
+    await shows(page, 'two', 'false|false||');
     await old.fulfill({json:'old'});
     await first.fulfill({json:'first'});
-    expect(await page.getByTestId('status-two').textContent()).toBe('false|false||');
+    await shows(page, 'two', 'false|false||');
     const current = await save(page, 'two');
     await current.fulfill({status:500});
-    await show('false|true||retry');
+    await shows(page, 'two', 'false|true||retry');
     await click('Close');
-    await show('false|false|first|one');
+    await shows(page, 'one', 'false|false|first|one');
   });
 }, 30000);
 
-const rows = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/row-editor.contract', import.meta.url), 'utf8');
+test('a hidden tab panel receives its own save', async () => {
+  await exerciseSource(tabs, [[], ['--dev']], async (page, {click}) => {
+    await page.goto('https://app.test/');
+    await page.getByTestId('tab-draft').click();
+    const draft = await save(page, 'draft');
+    await page.getByTestId('tab-home').click();
+    await click('First');
+    await draft.fulfill({json:'kept'});
+    await shows(page, 'draft', 'false|false|kept|draft');
+    expect(await page.getByTestId('status-draft').isVisible()).toBe(false);
+    await shows(page, 'one', 'false|false||');
+  });
+}, 30000);
+
+const rows = editor('row');
 
 test('concurrent row saves follow their keys', async () => {
   await exerciseSource(rows, [[], ['--dev']], async (page, {click, show}) => {

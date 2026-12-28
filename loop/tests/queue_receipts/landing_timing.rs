@@ -51,7 +51,9 @@ fn landing_reports_the_largest_wall_costs_and_the_whole() {
         assert!(output.status.success(), "{stderr}\n{landed}");
         assert_eq!(git(fixture.root(), &["rev-parse", "main"]), landed["landed"]);
         eprint!("{stderr}");
-        (stderr, landed)
+        // On a busy machine, lines about units over their declared time come first.
+        let report = stderr.find("landed: ").expect("a landing report");
+        (stderr[report..].to_owned(), landed)
     };
     let (cold, landed) = land(2);
     assert_eq!(landed["cost"]["units_run"], 4);

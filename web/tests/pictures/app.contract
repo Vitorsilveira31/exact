@@ -1,0 +1,32 @@
+source thumb(id: number, token: string) -> Image
+  url "http://photos.example/api/{id}/thumb"
+  header "Authorization" "Bearer {token}"
+
+component App
+  state top = 0
+  state token = "one"
+  state cover = true
+  derive shown = range(token == "" ? 0 : 12).map(i => top + i)
+  resource pictures = thumb(m, token) for m in shown
+  resource large = thumb(1000, token) when token != "" && cover
+  action next()
+    top = top + 4
+  action renew()
+    token = "two"
+  action leave()
+    token = ""
+  action close()
+    cover = false
+  view
+    column
+      button "Next" press=next testId="next"
+      button "Renew" press=renew testId="renew"
+      button "Leave" press=leave testId="leave"
+      button "Close" press=close testId="close"
+      text (match failure(large) { case some(x) => `${x.code}: ${x.message}`, case none => "" }) testId="failure"
+      if large.src != ""
+        image large.src alt="Large" width=60 height=60 testId="large"
+      for m, i in shown key=m
+        row
+          text `${m}: ${pictures.at(i)?.width ?? 0}` testId=`size-${i}`
+          image (pictures.at(i)?.src ?? "") alt=`Picture ${m}` width=20 height=20 testId=`picture-${i}`

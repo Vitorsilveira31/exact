@@ -19,6 +19,8 @@ struct AccountOriginEntries {
   var answered: (UnsafeMutableRawPointer?, Int32, Data, Data) -> Void
   /// The most bytes of a response body a request buffers before it is cancelled.
   var bodyCeiling: Int
+  var picture: ((UnsafeMutableRawPointer) -> ((Data) -> Data?)?)?
+  var showPictures: ((AnyObject) -> Void)?
 }
 
 /// Header pairs as they cross to the origin and back: each name and each value as its length,
@@ -63,6 +65,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     /// The request's `done`, by address: the origin owns what it points to.
     var done: UInt
     var id: UInt64
+    var picture: ((Data) -> Data?)?
     var response: HTTPURLResponse?
     var body = Data()
     var refusal: String?
@@ -86,12 +89,14 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
   /// Makes the task with `make` and keeps it in flight, unless the session is closed: then
   /// nothing is made and nil comes back.
   func admit(
-    _ id: UInt64, _ done: UnsafeMutableRawPointer?, make: () -> URLSessionDataTask
+    _ id: UInt64, _ done: UnsafeMutableRawPointer?, picture: ((Data) -> Data?)? = nil,
+    make: () -> URLSessionDataTask
   ) -> URLSessionDataTask? {
     flight.withLock { flight in
       guard !flight.gone else { return nil }
       let task = make()
-      flight.pending[task.taskIdentifier] = Pending(done: UInt(bitPattern: done), id: id)
+      flight.pending[task.taskIdentifier] = Pending(
+        done: UInt(bitPattern: done), id: id, picture: picture)
       flight.tasks[id] = task
       return task
     }
@@ -136,6 +141,7 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
         return false
       }
       let count = task.body.count + data.count
+      let ceiling = task.picture == nil ? self.ceiling : 16 * 1024 * 1024
       if count > ceiling {
         task.refusal = "the answer's body passed \(ceiling) bytes; answer less"
         task.body = Data()
@@ -161,8 +167,16 @@ final class AccountOriginTasks: NSObject, URLSessionDataDelegate, @unchecked Sen
     }
     if let response = ended.response, error == nil {
       let headers = response.allHeaderFields.map { ("\($0.key)", "\($0.value)") }
-      return answered(
-        done, Int32(response.statusCode), AccountOriginHeaders.encode(headers), ended.body)
+      let body: Data
+      if (200..<300).contains(response.statusCode), let picture = ended.picture {
+        guard let record = picture(ended.body) else {
+          return answered(done, -4, Data(), Data("the reply is no picture".utf8))
+        }
+        body = record
+      } else {
+        body = ended.picture == nil ? ended.body : Data()
+      }
+      return answered(done, Int32(response.statusCode), AccountOriginHeaders.encode(headers), body)
     }
     let code = (error as? URLError)?.code
     let status: Int32 = code == .timedOut ? -2 : code == .cancelled ? -3 : -1
@@ -249,7 +263,10 @@ final class AccountOriginCarrier: @unchecked Sendable {
     request.cachePolicy = .reloadIgnoringLocalCacheData
     for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
     if !body.isEmpty { request.httpBody = body }
-    guard let task = tasks.admit(id, done, make: { session.dataTask(with: request) }) else {
+    let picture = done.flatMap { entries.picture?($0) }
+    guard
+      let task = tasks.admit(id, done, picture: picture, make: { session.dataTask(with: request) })
+    else {
       return entries.answered(done, -3, Data(), Data("the session closed; send again".utf8))
     }
     task.priority =
@@ -290,7 +307,7 @@ final class AccountOriginHost {
 
   let carrier: AccountOriginCarrier
   let prewarming: Bool
-  private let entries: AccountOriginEntries
+  let entries: AccountOriginEntries
   /// The path of the plan the origin begins with, asked for once, as it begins.
   private let planPath: () -> String
   private let notifications: NotificationCenter

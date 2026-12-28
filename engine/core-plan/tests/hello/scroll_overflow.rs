@@ -125,6 +125,8 @@ fn bound_scroll_overflow_requires_a_clipped_horizontal_port() {
             links.contains(&format!("bound_clips::<{lists}>()")),
             "{port}"
         );
+        // An axis that only scrolls needs no reader for a chosen clip.
+        assert!(exact_core_plan::bound_clips::<false>().choice.is_none());
         let mut stripped = exact_core_link::DYNAMIC;
         stripped.clips = Some(exact_core_plan::CLIPS);
         let missing = stripped.admit(&plan).unwrap().missing;
@@ -885,7 +887,7 @@ fn bound_scroll_overflow_keeps_invalid_literals_out_of_the_computed_path() {
 }
 
 #[test]
-fn uikit_and_android_present_authored_snap_stops() {
+fn apple_and_android_present_authored_snap_stops() {
     use exact_core_plan::AdmissionHost::*;
     let plan = compile(
         r#"component App:
@@ -898,7 +900,8 @@ fn uikit_and_android_present_authored_snap_stops() {
         let report = exact_core_link::DYNAMIC
             .admit_on(host, &plan, |_, _| {})
             .unwrap();
-        let expected = (!matches!(host, UIKit | AndroidCanvas | AndroidHybrid)).then_some(&1);
+        let expected =
+            (!matches!(host, UIKit | AppKit | AndroidCanvas | AndroidHybrid)).then_some(&1);
         assert_eq!(
             report.missing.get("style.scroll_snap_stop"),
             expected,

@@ -1,6 +1,12 @@
 //! The platform owns live offsets. Only a listener or a list window needs a report.
 use super::*;
 pub(super) use crate::snap::{stops, Stops};
+#[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/action_tests.rs"]
+mod action_tests;
+#[cfg(all(test, feature = "context-menus"))]
+#[path = "scroll/fixed_tests.rs"]
+mod fixed_tests;
 pub(super) mod surface;
 use exact_engine_api::ScrollPosition;
 use gtk4::{Adjustment, Overlay, ScrolledWindow, Viewport};
@@ -48,6 +54,30 @@ pub(super) fn watch_size(
         axis.connect_changed(sync.clone());
     }
     report
+}
+
+/// Tell the worker where the window has scrolled its page, now and after each step.
+pub(super) fn follow_page(port: &ScrolledWindow, tx: &Sender<Action>) {
+    let axes = [port.hadjustment(), port.vadjustment()];
+    // The adjustments own these callbacks, so the callbacks hold them weakly.
+    let weak = [&axes[0], &axes[1]].map(|a| a.downgrade());
+    let tx = tx.clone();
+    let report = Rc::new(move || {
+        if let [Some(x), Some(y)] = [&weak[0], &weak[1]].map(|a| a.upgrade()) {
+            let _ = tx.send(Action::Page([x.value() as f32, y.value() as f32]));
+        }
+    });
+    report();
+    for axis in axes {
+        let report = report.clone();
+        axis.connect_value_changed(move |_| report());
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MountedRows {
+    pub bounds: (i32, i32),
+    pub shift: f64,
 }
 
 // Each unmounted prefix or suffix is one spacer. At the real document
@@ -107,7 +137,7 @@ impl NewRow {
 
 #[derive(Default)]
 struct Rows {
-    bounds: Cell<Option<(i32, i32)>>,
+    bounds: Cell<Option<MountedRows>>,
     local: Cell<bool>,
     joins_press: Cell<bool>,
     history: RefCell<Option<History>>,
@@ -166,7 +196,8 @@ impl Rows {
             .bounds
             .get()
             .filter(|_| !self.local.get())
-            .map_or(0, |(top, bottom)| {
+            .map_or(0, |rows| {
+                let (top, bottom) = rows.bounds;
                 let y = axis.value() as i32;
                 let last = (bottom - axis.page_size() as i32).max(top);
                 y - y.clamp(top, last)
@@ -188,6 +219,7 @@ pub(super) struct Scroll {
     document: Overlay,
     snap: Rc<RefCell<[Stops; 2]>>,
     quiet: Rc<Cell<Option<(f64, f64)>>>,
+    across: Rc<Cell<bool>>,
 }
 
 fn report(axis: &Adjustment, target: Target, tx: &Sender<Action>) {
@@ -241,6 +273,7 @@ impl Scroll {
         window.vadjustment().connect_value_changed(place.clone());
         window.vadjustment().connect_page_size_notify(place);
         let quiet = Rc::new(Cell::new(None));
+        let across = Rc::new(Cell::new(false));
         let snap = Rc::new(RefCell::new([Stops::default(), Stops::default()]));
         for (i, axis) in [window.hadjustment(), window.vadjustment()]
             .into_iter()
@@ -250,6 +283,7 @@ impl Scroll {
             let timer = Rc::new(RefCell::new(None::<glib::SourceId>));
             let tx = tx.clone();
             let quiet = quiet.clone();
+            let across = across.clone();
             let port = window.downgrade();
             let wheels = wheels.clone();
             let live = rows.clone();
@@ -306,7 +340,9 @@ impl Scroll {
                     );
                     timer.replace(Some(settle));
                 }
+                // The engine holds one offset, along the axis that it names.
                 if live.local.get()
+                    || across.get() != (i == 0)
                     || quiet
                         .get()
                         .is_some_and(|(lo, hi)| lo <= offset && offset < hi)
@@ -325,6 +361,7 @@ impl Scroll {
             document,
             rows,
             quiet,
+            across,
             snap,
         }
     }
@@ -347,16 +384,108 @@ impl Scroll {
             gtk4::PolicyType::Automatic
         };
         self.window.set_policy(policy, policy);
+        // GtkViewport keeps the distance from the right end in a right-to-left direction.
+        if let Some(view) = self.window.child().and_downcast::<Viewport>() {
+            let direction = if port.leftward {
+                gtk4::TextDirection::Rtl
+            } else {
+                gtk4::TextDirection::Ltr
+            };
+            if view.direction() != direction {
+                // The other end becomes the start. Stay as far from it.
+                let x = self.window.hadjustment();
+                x.set_value(x.upper() - x.page_size() - x.value());
+                view.set_direction(direction);
+            }
+        }
         let axis = self.window.vadjustment();
         self.rows.local.set(false);
         self.rows.joins_press.set(port.joins_press);
-        self.rows.bounds.set(port.rows);
+        let next = port.rows.as_deref().copied();
+        let old = self.rows.bounds.replace(next);
+        if let Some(top) = crate::host::scroll::corrected_top(
+            old.map(|rows| rows.shift),
+            next.map(|rows| rows.shift),
+            axis.value(),
+        ) {
+            let upper = f64::from(port.extent.1).max(axis.page_size());
+            axis.configure(
+                top,
+                axis.lower(),
+                upper,
+                axis.step_increment(),
+                axis.page_increment(),
+                axis.page_size(),
+            );
+        }
         self.rows.place(&axis, &self.document);
+        self.across.set(port.across);
         let y = axis.value();
         self.quiet
             .set(port.quiet.filter(|&(lo, hi)| lo <= y && y < hi));
         self.snap.replace(port.snap.clone());
         self.document.set_size_request(port.extent.0, port.extent.1);
+    }
+}
+
+/// The `position="fixed"` boxes of a window. They stay in place while its page scrolls.
+#[derive(Default)]
+pub(super) struct Pins {
+    widgets: std::cell::RefCell<Vec<glib::WeakRef<Widget>>>,
+    /// How far the page has scrolled, in the whole pixels that its viewport moves it by.
+    at: Cell<(i32, i32)>,
+}
+
+impl Pins {
+    pub fn watch(body: &ScrolledWindow) -> Rc<Self> {
+        let pins = Rc::<Self>::default();
+        let axes = [body.hadjustment(), body.vadjustment()];
+        for axis in &axes {
+            let (pins, axes) = (pins.clone(), axes.clone());
+            axis.connect_value_changed(move |_| {
+                let [x, y] = axes.each_ref().map(|axis| axis.value() as i32);
+                pins.follow((x, y));
+            });
+        }
+        pins
+    }
+
+    fn follow(&self, at: (i32, i32)) {
+        let was = self.at.replace(at);
+        let by = graphene::Point::new((at.0 - was.0) as f32, (at.1 - was.1) as f32);
+        for widget in self.widgets.borrow().iter().filter_map(|w| w.upgrade()) {
+            if let Some(parent) = widget.parent().and_downcast::<Fixed>() {
+                let own = parent.child_transform(&widget).unwrap_or_default();
+                let moved = gsk::Transform::new().translate(&by).transform(Some(&own));
+                parent.set_child_transform(&widget, Some(&moved));
+            }
+        }
+    }
+
+    pub fn clear(&self) {
+        self.widgets.borrow_mut().clear();
+    }
+
+    pub fn shift(&self, rect: &mut crate::Rect) {
+        rect.x += self.at.get().0;
+        rect.y += self.at.get().1;
+    }
+
+    pub fn add(&self, widget: &Widget) {
+        self.widgets.borrow_mut().push(widget.downgrade());
+    }
+}
+
+pub(super) fn place(container: &Fixed, widget: &Widget, rect: crate::Rect) {
+    // A gesture or sticky header can have moved the child since its last layout.
+    let at = (rect.x as f32, rect.y as f32);
+    use gsk::TransformCategory::{_2dTranslate, Identity};
+    let transform = container.child_transform(widget);
+    let placed = transform.map_or(at == (0., 0.), |t| {
+        matches!(t.category(), _2dTranslate | Identity) && t.to_translate() == at
+    });
+    if !placed {
+        container.move_(widget, f64::from(rect.x), f64::from(rect.y));
     }
 }
 
@@ -760,6 +889,16 @@ fn stop_kinetic(port: &Viewport) {
         // Cancel overshoot. Its next tick would restore the old end of the document.
         window.set_kinetic_scrolling(false);
         window.set_kinetic_scrolling(true);
+    }
+}
+
+/// Move a port by signed distances. The adjustments stop at both ends.
+pub(super) fn scroll_by(port: &ScrolledWindow, delta: [f32; 2]) {
+    if let Some(view) = port.child().and_downcast::<Viewport>() {
+        stop_kinetic(&view);
+    }
+    for (axis, by) in [port.hadjustment(), port.vadjustment()].iter().zip(delta) {
+        axis.set_value(axis.value() + f64::from(by));
     }
 }
 

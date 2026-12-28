@@ -238,7 +238,7 @@ extension ExactMacAppDelegate {
     precondition(table.clickedRow == -1 && table.selectedRow == 0)
     precondition(table.sendAction(table.doubleAction, to: table.target))
     let rookID = id("word-rook")
-    host.activateWorkspaceRow(rookID, generation: host.snapshot!.node(rookID)!.generation &+ 1)
+    host.postDoubleClick(rookID, generation: host.snapshot!.node(rookID)!.generation &+ 1)
     settle()
     edits("1/rook/new/true/1")
     func key(_ text: String, _ code: UInt16, _ flags: NSEvent.ModifierFlags = []) {
@@ -337,5 +337,12 @@ extension ExactMacAppDelegate {
     try! JSONEncoder().encode(report).write(to: URL(fileURLWithPath: "report.json"))
     precondition(
       abs(sized.width - 205) < 0.5 && opened.filter(\.isHidden).map(\.title) == ["Level"])
+
+    // An earlier version of the app saved a window below today's minimum.
+    UserDefaults.standard.set("{{40, 60}, {100, 100}}", forKey: "Exact Main Workspace")
+    let restored = window.restoreFrame("Exact Main Workspace")
+    guard window.minSize.width >= 320, restored?.size == window.minSize else {
+      fatalError("restored \(restored ?? .zero), minimum \(window.minSize)")
+    }
   }
 }

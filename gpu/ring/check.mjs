@@ -7,13 +7,14 @@ import { resolve } from 'node:path';
 const { chromium: chooseChromium, listenOn } = await import('../../tools/browser/launch.mjs');
 import { qualify, adaptersIn } from '../web/tests/qualification.mjs';
 import { measureInBrowsers, treeStatus, unchangedTree } from './tests/blocks-run.mjs';
+import { byteBound } from './tests/compression.mjs';
 const record=process.argv.includes('--record'), initialStatus=await treeStatus();
 const seed=process.argv.includes('--seed')?process.argv[process.argv.indexOf('--seed')+1]:'';
 const seeds=['wrong-clear','worker-clear','out-of-order','replay','reply-truncated','stale-handle','lost-write','no-webgpu','whole-buffer','early-drop','idle-poll','recovery-consumed','live-recovery','detach-ignored','resize-ignored','lost-attachments','codec-field','leak-refused','indexed-strip','resolve','depth-only','early-upload','copy-upload','copy-texture','excess-calls','reader-field','reader-allocation','malformed-partial','encoded-rescan','encoded-foreign','encoded-leak','encoded-fault','encoded-retirement','session-pipeline'];
 assert(!seed||seeds.includes(seed),'unknown seed');
 const first=JSON.parse(await readFile('gpu/ring/size-ledger.json','utf8'));
 const second=JSON.parse(await readFile('gpu/ring/measurement-pass2.json','utf8'));
-const report={seed,secondThresholds:second.thresholds,firstThresholds:first.thresholds,thresholds:{bytes:{bound:40000},steady:{bound:'ring median <= web median'},draws2000:{bound:'ring median <= web median'},bindings:{bound:0}},checks:[]};
+const report={seed,secondThresholds:second.thresholds,firstThresholds:first.thresholds,thresholds:{bytes:{bound:byteBound},steady:{bound:'ring median <= web median'},draws2000:{bound:'ring median <= web median'},bindings:{bound:0}},checks:[]};
 async function run(args,env={}) { const p=Bun.spawn(args,{stdout:'inherit',stderr:'inherit',env:{...process.env,CARGO_BUILD_JOBS:'4',...env}}); assert.equal(await p.exited,0,args.join(' ')); }
 if(process.argv.includes('--seeds')) {
   const results=[];

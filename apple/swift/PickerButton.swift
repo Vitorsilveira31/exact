@@ -4,6 +4,21 @@ import UIKit
 class ScenePickerButton: UIButton {
   weak var host: SessionView?
 
+  func pickerLocale(_ snapshot: Snapshot, _ id: UInt32) -> Locale? {
+    let rtl = (snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0
+    semanticContentAttribute = rtl ? .forceRightToLeft : .forceLeftToRight
+    return languageTag(snapshot, id).map { Locale(identifier: $0) }
+  }
+
+  func alignPicker(_ picker: UIView) {
+    picker.semanticContentAttribute = semanticContentAttribute
+    // UIKit orders the days of the week by the layout trait.
+    if #available(iOS 17, *) {
+      picker.traitOverrides.layoutDirection =
+        semanticContentAttribute == .forceRightToLeft ? .rightToLeft : .leftToRight
+    }
+  }
+
   func stillOwns(_ input: NativeTarget, in view: SessionView, at id: UInt32) -> Bool {
     guard host === view, input.target.node == id, let snapshot = view.snapshot else { return false }
     return !snapshot.inert(id) && snapshot.acceptsTarget(id, generation: input.target.generation)
@@ -26,14 +41,19 @@ class ScenePickerButton: UIButton {
     owner.present(panel, animated: true)
   }
 
+  func recipient(_ target: NativeTarget) -> SessionView? {
+    let id = target.target.node
+    guard let host, host.views[id] === self, isEnabled, window != nil,
+      stillOwns(target, in: host, at: id)
+    else { return nil }
+    return host
+  }
+
   @discardableResult func deliver(
     _ target: NativeTarget, _ payload: String,
     events: [SceneNativeEvent] = [.controlinput, .controlchange]
   ) -> Bool {
-    let id = target.target.node
-    guard let host, host.views[id] === self, isEnabled, window != nil,
-      stillOwns(target, in: host, at: id)
-    else { return false }
+    guard let host = recipient(target) else { return false }
     // Queue the entire selection before either action can redraw.
     let runs = events.count { host.postNativeInput(target, $0, value: payload) }
     let chosen = events.contains(.controlchange)
@@ -41,3 +61,5 @@ class ScenePickerButton: UIButton {
     return runs > 0
   }
 }
+
+@inline(__always) private func languageTag<T>(_: T, _: UInt32) -> String? { nil }

@@ -473,6 +473,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
     let round3_checks = round3::swift_checks();
     let shadow_checks = include_str!("KeyframeShadows.swift");
     let exit_checks = include_str!("ExitSnapshots.swift");
+    let mock_scene = include_str!("MockScene.swift");
     let axis_scale = include_str!("AxisScale.swift");
     let axis_scale_checks = axis_scale::checks();
 
@@ -481,186 +482,7 @@ pub(crate) fn run_ios_simulator_motion_host_probe() {
 import QuartzCore
 import UIKit
 
-enum SceneTable: UInt32 {{
-  case paint = 1
-  case effect = 2
-  case transform = 3
-  case pressfeedback = 4
-  case keyframeanim = 5
-  case gesture = 6
-}}
-
-struct ExactSceneNode {{
-  var node: UInt32
-  var generation: UInt32
-  var width: Float
-  var height: Float
-}}
-
-struct ExactScenePaint {{
-  var node: UInt32
-  var background_light: UInt32
-  var background_dark: UInt32
-}}
-
-struct ExactSceneEffect {{
-  var node: UInt32
-  var opacity: Float
-}}
-
-struct ExactSceneTransform {{
-  var node: UInt32
-  var tx: Float
-  var ty: Float
-  var tx_pct: Float
-  var ty_pct: Float
-  var tz: Float
-  var scale: Float = 1
-  var angle: Float = 0
-  var axis_x: Float = 0
-  var axis_y: Float = 0
-  var axis_z: Float = 1
-}}
-
-struct ExactSceneGesture {{
-  var target_depth: UInt32 = 0
-  var tx: Float = 0
-  var ty: Float = 0
-  var scale: Float = 1
-  var rotate: Float = 0
-}}
-
-struct ExactScenePressFeedback {{
-  var node: UInt32
-  var opacity: Float
-  var scale: Float
-  var bg_light: UInt32
-  var bg_dark: UInt32
-  var flags: UInt32
-}}
-
-struct ExactSceneKeyframeAnim {{
-  var node: UInt32
-  var flags: UInt32
-}}
-
-struct ExactSceneRemoval {{
-  var key: UInt64
-  var table: UInt32
-}}
-
-protocol SceneRevision {{
-  var transforms: [ExactSceneTransform] {{ get }}
-  var removals: [ExactSceneRemoval] {{ get }}
-}}
-
-struct MockRevision: SceneRevision {{
-  var transforms: [ExactSceneTransform] = []
-  var removals: [ExactSceneRemoval] = []
-}}
-
-func suppressLayerActions(_ layer: CALayer) {{
-  layer.actions = [
-    "position": NSNull(),
-    "bounds": NSNull(),
-    "transform": NSNull(),
-    "backgroundColor": NSNull(),
-    "opacity": NSNull(),
-  ]
-}}
-
-func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String {{
-  var count = 0
-  guard let ptr = read(&count), count > 0 else {{ return "" }}
-  return String(decoding: UnsafeBufferPointer(start: ptr, count: count), as: UTF8.self)
-}}
-
-@MainActor
-final class Snapshot {{
-  var nodes: [UInt32: ExactSceneNode] = [:]
-  var parents: [UInt32: Int64] = [:]
-  var paints: [UInt32: ExactScenePaint] = [:]
-  var effects: [UInt32: ExactSceneEffect] = [:]
-  var transforms: [UInt32: ExactSceneTransform] = [:]
-  var gestures: [UInt32: ExactSceneGesture] = [:]
-  var pressFeedback: [UInt32: ExactScenePressFeedback] = [:]
-  var keyframeAnims: [UInt32: ExactSceneKeyframeAnim] = [:]
-  var keyframeWires: [UInt32: [UInt8]] = [:]
-
-  var raw: UnsafeRawPointer {{
-    UnsafeRawPointer(Unmanaged.passUnretained(self).toOpaque())
-  }}
-
-  func node(_ id: UInt32) -> ExactSceneNode? {{ nodes[id] }}
-  func parent(_ id: UInt32) -> Int64 {{ parents[id] ?? -1 }}
-
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {{
-    switch table {{
-    case .paint: return paints[id] as? T
-    case .effect: return effects[id] as? T
-    case .transform: return transforms[id] as? T
-    case .gesture: return gestures[id] as? T
-    case .pressfeedback: return pressFeedback[id] as? T
-    case .keyframeanim: return keyframeAnims[id] as? T
-    }}
-  }}
-}}
-
-@MainActor
-func exact_snapshot_side_text(
-  _ raw: UnsafeRawPointer?, _ table: UInt32, _ node: UInt64, _ count: UnsafeMutablePointer<Int>?
-) -> UnsafePointer<UInt8>? {{
-  guard let raw, table == SceneTable.keyframeanim.rawValue else {{
-    count?.pointee = 0
-    return nil
-  }}
-  let snap = Unmanaged<Snapshot>.fromOpaque(raw).takeUnretainedValue()
-  guard let bytes = snap.keyframeWires[UInt32(node)], !bytes.isEmpty else {{
-    count?.pointee = 0
-    return nil
-  }}
-  count?.pointee = bytes.count
-  return bytes.withUnsafeBufferPointer {{ $0.baseAddress }}
-}}
-
-// A detached page can queue property animations outside the layer's live
-// animation dictionary. Only the last submission for each key will replay.
-final class DeferredLayer: CALayer {{
-  var queued: [String: CAPropertyAnimation] = [:]
-  override func add(_ animation: CAAnimation, forKey key: String?) {{
-    if let key, key.hasPrefix("exact.keyframe."), let track = animation as? CAPropertyAnimation {{
-      queued[key] = track
-      if track is CABasicAnimation {{ super.add(animation, forKey: key) }}
-    }} else {{
-      super.add(animation, forKey: key)
-    }}
-  }}
-}}
-
-final class DeferredView: UIView {{
-  override class var layerClass: AnyClass {{ DeferredLayer.self }}
-}}
-
-@MainActor
-final class SessionView: UIView, UIScrollViewDelegate {{
-  func scrollViewDidScroll(_ scroll: UIScrollView) {{
-    scrollTimelineMotionHook(self, UInt32(clamping: scroll.tag), scroll)
-  }}
-  var snapshot: Snapshot?
-  var views: [UInt32: UIView] = [:]
-  var layers: [UInt32: CALayer] = [:]
-  var paintCache: [ObjectIdentifier: (ExactScenePaint, CGSize, Int)] = [:]
-  var departingLayers: Set<CALayer> = []
-  var shadowTransforms: [UInt32: CATransform3D] = [:]
-  var outerShadows: [UInt32: [CALayer]] = [:]
-  fileprivate var gesture: GestureProbe?
-  var activateCount = 0
-
-  @objc func onActivate(_ sender: UIControl) {{
-    activateCount += 1
-  }}
-}}
-
+{mock_scene}
 {gesture_input}
 typealias ExactGestureBridge = GestureProbe
 enum GestureSessionHost {{
@@ -880,7 +702,7 @@ func runProbe() {{
   check(session.activateCount == 1, "existing touchUpInside activate target must remain intact")
   check(abs(control.alpha - 0.8) < 0.01, "release alpha expected 0.8")
 
-  let turned = ExactSceneTransform(node: btnId, tx: 3, ty: 4, tx_pct: 0, ty_pct: 0, tz: 0, scale: 2, angle: 90)
+  let turned = ExactSceneTransform(node: btnId, tx: 3, ty: 4, tx_pct: 0, ty_pct: 0, tz: 0, scale: 2, scale_y: 2, angle: 90)
   snap.transforms[btnId] = turned
   triggerEvent(control, .touchDown)
   let pressed = control.layer.transform
@@ -1012,7 +834,7 @@ func runProbe() {{
   let tyVals = (revTy?.values as? [CGFloat]) ?? []
   check(tyVals.count == 2 && abs(tyVals[0] - 0.0) < 0.01 && abs(tyVals[1] - 20.0) < 0.01,
     "explicit translate keyframes must replace restingTranslate")
-  snap.transforms[heroId] = ExactSceneTransform(node: heroId, tx: 0, ty: 0, tx_pct: 0, ty_pct: 0, tz: 0, scale: 2, angle: 90)
+  snap.transforms[heroId] = ExactSceneTransform(node: heroId, tx: 0, ty: 0, tx_pct: 0, ty_pct: 0, tz: 0, scale: 2, scale_y: 2, angle: 90)
 
   snap.keyframeWires[heroId] = Array(pausedWire.utf8)
   session.syncMotionApply([heroId])
@@ -1368,6 +1190,9 @@ func runProbe() {{
 {round3_checks}
   checkExitSnapshots(session, snap, exitWire, exitBgWire)
   {axis_scale_checks}
+  checkContrastBackground(session, snap, r4ElapsedOpBgWire)
+  checkNamedChild(session, snap)
+  checkSharedBackground(session, snap)
 
 {timeline_checks}
   // Clean detach releases host and removes all active ghosts.
@@ -1419,6 +1244,19 @@ MainActor.assumeIsolated {{ runProbe() }}
             main_swift.to_str().unwrap(),
             wire_swift.to_str().unwrap(),
             repo_root()
+                .join("apple/accent/SystemBackground.swift")
+                .to_str()
+                .unwrap(),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/RaisedContrast.swift"),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/motion_ios/ContrastBackground.swift"
+            ),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/motion_ios/NamedChild.swift"
+            ),
+            repo_root()
                 .join("apple/motion/KeyframeTracks.swift")
                 .to_str()
                 .unwrap(),
@@ -1426,10 +1264,19 @@ MainActor.assumeIsolated {{ runProbe() }}
                 .join("apple/motion/ScrollTimelines.swift")
                 .to_str()
                 .unwrap(),
+            repo_root()
+                .join("apple/motion/ViewTimeline.swift")
+                .to_str()
+                .unwrap(),
+            repo_root()
+                .join("apple/motion/DragTimeline.swift")
+                .to_str()
+                .unwrap(),
             motion_host.to_str().unwrap(),
             shadow_exit.to_str().unwrap(),
             shadows.to_str().unwrap(),
             motion_keyframes.to_str().unwrap(),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../motion/SharedPress.swift"),
             repo_root()
                 .join("apple/motion/GroupedMotion.swift")
                 .to_str()

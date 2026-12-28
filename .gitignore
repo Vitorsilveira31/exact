@@ -5,3 +5,6 @@ LANE-REPORT.md
 *.log
 .lake/
 .cargo/config.toml
+# What Zed builds beside a development extension.
+editors/zed/extension.wasm
+editors/zed/grammars/

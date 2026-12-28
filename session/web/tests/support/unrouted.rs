@@ -21,11 +21,9 @@ fn unrouted_surface_matches_the_engine_and_refuses_each_seed() {
         let mut run = Running::app(seed, &app);
         let opened = run.host.send(Record::Open("/".into()));
         if seed == "missing-surface" {
-            assert!(opened
-                .result
-                .unwrap_err()
-                .message
-                .contains("no development session surface"));
+            let refusal = opened.result.unwrap_err();
+            assert_eq!(refusal.id, "cli.internal", "{refusal:?}");
+            assert!(refusal.message.contains("no development session surface"));
             continue;
         }
         assert!(matches!(opened.result, Ok(Answered::Opened(Ok(ref url))) if url == "/"));

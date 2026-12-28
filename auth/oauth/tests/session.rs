@@ -35,6 +35,7 @@ fn fixture(faults: FaultConfig) -> TestIdp {
 
 fn config(idp: &TestIdp) -> AuthConfig {
     AuthConfig {
+        grant: Default::default(),
         issuer: idp.issuer().to_owned(),
         authorization_endpoint: format!("{}/oauth/authorize?fixture=1", idp.issuer()),
         token_endpoint: format!("{}/oauth/token", idp.issuer()),
@@ -42,6 +43,7 @@ fn config(idp: &TestIdp) -> AuthConfig {
         scopes: vec!["profile".into(), "offline_access".into()],
         callback_uri: "notes://login/callback?from=fixture".into(),
         access_secret: ACCESS.into(),
+        token_request: None,
     }
 }
 

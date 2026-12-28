@@ -1,6 +1,5 @@
 //! What an expansion makes of a condition whose value is constant.
 
-use super::use_node::decided_arm;
 use super::*;
 
 /// Which arms of a constant condition to expand.
@@ -15,13 +14,11 @@ pub(super) enum Expansion {
     Pruned {
         owning: bool,
     },
-    /// Every arm but those of a condition that its taken arm replaces.
-    Folded,
 }
 
 impl Expansion {
     pub(super) fn owning(self) -> bool {
-        !matches!(self, Self::Pruned { owning: false } | Self::Folded)
+        !matches!(self, Self::Pruned { owning: false })
     }
 
     pub(super) fn prunes(self) -> bool {
@@ -29,9 +26,8 @@ impl Expansion {
     }
 }
 
-/// Whether `cond` always holds or never does. Unlike [`decided_arm`], this sees through a negation
-/// and through the parameter type that an operand was given.
-pub(super) fn settled(cond: &Expr) -> Option<bool> {
+/// Whether `cond` always holds or never does, including through a negation or a parameter type.
+pub fn settled(cond: &Expr) -> Option<bool> {
     use crate::ast::BinOp::{Eq, Ne};
     match untyped(cond) {
         Expr::Bool(b, _) => Some(*b),
@@ -115,6 +111,18 @@ impl Ctx<'_> {
     }
 }
 
+/// An `if` that is ready to inline.
+struct Opened<'a> {
+    tag: u32,
+    cond: Expr,
+    then: &'a [Node],
+    otherwise: &'a [Node],
+    /// The route visit around an arm that has one of its own.
+    prev_route: Option<Option<RouteVisit>>,
+}
+
+/// Inline an `if`. The stack holds this frame under every view site in its
+/// arms, so the work before and after the arms is in functions of its own.
 #[inline(never)]
 pub(super) fn inline_when(
     cond: &Expr,
@@ -125,16 +133,44 @@ pub(super) fn inline_when(
     ctx: &mut Ctx<'_>,
     out: &mut Vec<Node>,
 ) -> Result<(), SyntaxError> {
-    let written = cond;
-    let cond = subst_expr(cond, subst);
+    let opened = match open_when(cond, then, otherwise, subst, ctx) {
+        Ok(opened) => opened,
+        Err(arm) => {
+            out.extend(inline_nodes(arm, subst, ctx)?);
+            return Ok(());
+        }
+    };
+    let tag = opened.tag;
+    let gate = shown(&opened.cond, None);
+    let then = ctx.in_arm(tag, 0, gate, |ctx| inline_nodes(opened.then, subst, ctx));
+    if let Some(prev) = opened.prev_route {
+        ctx.route_entry = prev;
+    }
+    let gate = shown(&opened.cond, Some(span));
+    let otherwise = ctx.in_arm(tag, 1, gate, |ctx| {
+        inline_nodes(opened.otherwise, subst, ctx)
+    });
+    push_when(tag, opened.cond, then?, otherwise?, span, out);
+    Ok(())
+}
+
+/// Decides what an `if` expands to: both arms, or one arm (`Err`) in its place.
+#[inline(never)]
+fn open_when<'a>(
+    written: &Expr,
+    then: &'a [Node],
+    otherwise: &'a [Node],
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+) -> Result<Opened<'a>, &'a [Node]> {
+    let cond = subst_expr(written, subst);
     // Later tags stay those of the full expansion, which names their call sites.
     let tag = ctx.tag();
     let prunes = ctx.mode.prunes();
-    if let Some(selected) = settled(&cond).filter(|_| ctx.folds([then, otherwise])) {
+    let selected = settled(&cond);
+    if let Some(selected) = selected.filter(|_| ctx.folds([then, otherwise])) {
         if !ctx.mode.owning() {
-            let arm = if selected { then } else { otherwise };
-            out.extend(inline_nodes(arm, subst, ctx)?);
-            return Ok(());
+            return Err(if selected { then } else { otherwise });
         }
         ctx.folded_arms |= !prunes;
     }
@@ -146,27 +182,51 @@ pub(super) fn inline_when(
             depth: ctx.gates.len() + 1 + usize::from(routes::asks_guards(then)),
         })
     });
-    let negated = Expr::Unary(crate::ast::UnOp::Not, Box::new(cond.clone()), span);
-    let decided = decided_arm(written, &cond, then, otherwise);
+    // Only substitution can trigger another expansion. A constant written in
+    // the view keeps both arms, and an empty excluded arm saves no work.
+    let decided = selected.filter(|&taken| {
+        let excluded = if taken { otherwise } else { then };
+        !excluded.is_empty() && settled(written).is_none()
+    });
     ctx.decided_arms |= !prunes && decided.is_some();
     let (then, otherwise): (&[Node], &[Node]) = match decided.filter(|_| prunes) {
         Some(true) => (then, &[]),
         Some(false) => (&[], otherwise),
         None => (then, otherwise),
     };
-    let shown = Gate::Shown(cond.clone());
-    let then = ctx.in_arm(tag, 0, shown, |ctx| inline_nodes(then, subst, ctx));
-    if let Some(prev) = prev_route {
-        ctx.route_entry = prev;
-    }
-    let hidden = Gate::Shown(negated);
-    let otherwise = ctx.in_arm(tag, 1, hidden, |ctx| inline_nodes(otherwise, subst, ctx));
+    Ok(Opened {
+        tag,
+        cond,
+        then,
+        otherwise,
+        prev_route,
+    })
+}
+
+/// The gate of the arm that `cond` shows, or with a span, of the arm that it hides.
+#[inline(never)]
+fn shown(cond: &Expr, hidden: Option<crate::Span>) -> Gate {
+    let cond = cond.clone();
+    Gate::Shown(match hidden {
+        Some(span) => Expr::Unary(crate::ast::UnOp::Not, Box::new(cond), span),
+        None => cond,
+    })
+}
+
+#[inline(never)]
+fn push_when(
+    tag: u32,
+    cond: Expr,
+    then: Vec<Node>,
+    otherwise: Vec<Node>,
+    span: crate::Span,
+    out: &mut Vec<Node>,
+) {
     out.push(Node::When {
         tag,
         cond,
-        then: then?,
-        otherwise: otherwise?,
+        then,
+        otherwise,
         span,
     });
-    Ok(())
 }

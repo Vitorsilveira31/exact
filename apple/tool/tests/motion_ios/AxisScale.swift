@@ -14,7 +14,9 @@ private func same(_ a: CATransform3D, _ b: CATransform3D) -> Bool {
 
 @MainActor
 func checkAxisScale(
-  _ session: SessionView, _ snap: Snapshot, shrink: String, turning: String, flip: String,
+  _ session: SessionView, _ snap: Snapshot, turns: [String], reverse: [String], alternate: String,
+  onward: [String], holds: [String], shrink: String, turning: String,
+  flip: String,
   over: String, paused: String, even: String, shrinkExit: String, evenExit: String
 ) {
   let id: UInt32 = 601
@@ -42,11 +44,10 @@ func checkAxisScale(
     return check(false, "no Metal device to sample animations with")
   }
   let renderer = CARenderer(mtlTexture: texture)
-  /// The layer 100 ms into its 200 ms tracks.
-  func halfway(_ layer: CALayer) -> CALayer {
+  func presented(_ layer: CALayer, at seconds: Double = 0.1) -> CALayer {
     let root = CALayer()
     root.speed = 0
-    root.timeOffset = 1.1
+    root.timeOffset = 1 + seconds
     let sample = CALayer()
     sample.bounds = layer.bounds
     sample.transform = layer.transform
@@ -65,7 +66,62 @@ func checkAxisScale(
     return shown
   }
 
-  let plain = halfway(mount(shrink).layer).frame
+  let angles: [[CGFloat]] = [
+    [0, 0, 40, 40, 160, 320, 0], [40, 40, 80, 80, 200, 360, 40],
+    [0, 0, 45, 45, 180, 360, 0], [36, 36, 72, 72, 180, 324, 36],
+  ]
+  for (wire, expected) in zip(turns, angles) {
+    let layer = mount(wire).layer
+    for (time, angle) in zip([0.05, 0.099, 0.100, 0.101, 0.45, 0.855, 0.95], expected) {
+      let shown = presented(layer, at: time).transform
+      check(same(shown, css(1, 1, angle)), "at \(time)s expected \(angle) degrees, got \(shown)")
+    }
+    unmount()
+  }
+
+  // At a reverse jump the later interval still owns the boundary.
+  for (wire, pair) in zip(reverse, [[60, 0], [120, 60], [120, 0], [80, 40]] as [[CGFloat]]) {
+    let layer = mount(wire).layer
+    for (time, angle) in zip([-0.05, 0, 0.001, 0.5, 0.501], [120, 120, pair[0], pair[0], pair[1]]) {
+      let shown = presented(layer, at: time).transform
+      check(same(shown, css(1, 1, angle)), "reverse at \(time)s expected \(angle), got \(shown)")
+    }
+    unmount()
+  }
+  let back = mount(alternate).layer
+  for (time, angle) in zip(
+    [0.5, 0.501, 1.0, 1.499, 1.5, 1.501], [60, 0, 0, 0, 60, 60] as [CGFloat])
+  {
+    check(
+      same(presented(back, at: time).transform, css(1, 1, angle)), "alternate-reverse at \(time)")
+  }
+  unmount()
+  // The second pass of `alternate` runs the same intervals backwards. The end callback
+  // settles the fill before the first jump.
+  let passes: [[CGFloat]] = [
+    [0, 0, 0, 60, 60, 60, 60, 60, 0], [0, 60, 60, 120, 120, 120, 120, 120, 60],
+    [0, 0, 0, 120, 120, 120, 120, 120, 0], [0, 40, 40, 80, 80, 80, 80, 80, 40],
+  ]
+  for (wire, expected) in zip(onward, passes) {
+    let layer = mount(wire).layer
+    let times = [-0.05, 0.001, 0.499, 0.5, 0.999, 1.001, 1.499, 1.5, 1.501]
+    for (time, angle) in zip(times, expected) {
+      let shown = presented(layer, at: time).transform
+      check(same(shown, css(1, 1, angle)), "alternate at \(time)s expected \(angle), got \(shown)")
+    }
+    for key in layer.animationKeys() ?? [] {
+      layer.animation(forKey: key)?.delegate?.animationDidStop?(CAAnimation(), finished: true)
+    }
+    check(same(layer.transform, css(1, 1, 0)), "alternate must settle at 0, got \(layer.transform)")
+    unmount()
+  }
+  for (wire, angle) in zip(holds, [120, 60, 0, 0] as [CGFloat]) {
+    let shown = mount(wire).layer.transform
+    check(same(shown, css(1, 1, angle)), "paused step expected \(angle), got \(shown)")
+    unmount()
+  }
+
+  let plain = presented(mount(shrink).layer).frame
   check(
     abs(plain.width - 210) < 0.01 && abs(plain.height - 62) < 0.01,
     "a 300 x 80 box shrinking to 0.4 0.55 must measure 210 x 62 halfway, got \(plain.size)")
@@ -73,7 +129,7 @@ func checkAxisScale(
 
   let turned = mount(turning)
   check(
-    same(halfway(turned.layer).transform, css(0.7, 0.775, 15)),
+    same(presented(turned.layer).transform, css(0.7, 0.775, 15)),
     "a turn in the same stops must follow the scale")
   turned.layer.animation(forKey: prefix + "transform.scale.x")?.delegate?.animationDidStop?(
     CAAnimation(), finished: true)
@@ -82,7 +138,7 @@ func checkAxisScale(
   unmount()
 
   for (wire, x, y) in [(flip, -0.3, 0.775), (over, -0.7, -0.4)] as [(String, CGFloat, CGFloat)] {
-    let shown = halfway(mount(wire).layer).transform
+    let shown = presented(mount(wire).layer).transform
     check(same(shown, css(x, y, 15)), "a box mirrored by \(x) \(y) shows \(shown)")
     unmount()
   }
@@ -126,7 +182,7 @@ func checkAxisScale(
         shown.count == 2 && abs(shown[0] - from) < 0.001 && abs(shown[1] - to) < 0.001,
         "the exit from \(x) \(y) at \(angle) degrees plays \(axis) through \(shown)")
     }
-    let middle = halfway(ghost).transform
+    let middle = presented(ghost).transform
     let expected = css((x + end.0) / 2, (y + end.1) / 2, angle)
     check(
       same(middle, expected),

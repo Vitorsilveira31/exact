@@ -32,6 +32,7 @@ fn vectors_bin_verified_against_compiled_svg_and_non_svg_plans() {
         package: "com.exact.vectors".into(),
         min_sdk: 29,
         world: None,
+        surfaces: false,
         allow_cleartext: false,
     };
     let check = |apk: &[u8]| {

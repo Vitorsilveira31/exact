@@ -1,0 +1,47 @@
+# This is a Gradle generated file for dependency locking.
+# Manual edits can break the build and are not advised.
+# This file is expected to be part of source control.
+androidx.activity:activity:1.5.1=runtimeClasspath
+androidx.annotation:annotation-experimental:1.4.1=runtimeClasspath
+androidx.annotation:annotation-jvm:1.8.1=runtimeClasspath
+androidx.annotation:annotation:1.8.1=runtimeClasspath
+androidx.arch.core:core-common:2.2.0=runtimeClasspath
+androidx.arch.core:core-runtime:2.2.0=runtimeClasspath
+androidx.collection:collection-jvm:1.4.2=runtimeClasspath
+androidx.collection:collection:1.4.2=runtimeClasspath
+androidx.concurrent:concurrent-futures:1.1.0=runtimeClasspath
+androidx.core:core-ktx:1.15.0=runtimeClasspath
+androidx.core:core:1.15.0=runtimeClasspath
+androidx.credentials:credentials-play-services-auth:1.6.0=runtimeClasspath
+androidx.credentials:credentials:1.6.0=runtimeClasspath
+androidx.customview:customview:1.0.0=runtimeClasspath
+androidx.fragment:fragment:1.5.7=runtimeClasspath
+androidx.interpolator:interpolator:1.0.0=runtimeClasspath
+androidx.lifecycle:lifecycle-common:2.6.2=runtimeClasspath
+androidx.lifecycle:lifecycle-livedata-core:2.6.2=runtimeClasspath
+androidx.lifecycle:lifecycle-runtime:2.6.2=runtimeClasspath
+androidx.lifecycle:lifecycle-viewmodel-savedstate:2.6.2=runtimeClasspath
+androidx.lifecycle:lifecycle-viewmodel:2.6.2=runtimeClasspath
+androidx.loader:loader:1.1.0=runtimeClasspath
+androidx.savedstate:savedstate:1.2.1=runtimeClasspath
+androidx.tracing:tracing:1.2.0=runtimeClasspath
+androidx.versionedparcelable:versionedparcelable:1.1.1=runtimeClasspath
+androidx.viewpager:viewpager:1.0.0=runtimeClasspath
+com.google.android.gms:play-services-auth-api-phone:18.0.2=runtimeClasspath
+com.google.android.gms:play-services-auth-base:18.0.10=runtimeClasspath
+com.google.android.gms:play-services-auth-blockstore:16.4.0=runtimeClasspath
+com.google.android.gms:play-services-auth:21.1.1=runtimeClasspath
+com.google.android.gms:play-services-base:18.9.0=runtimeClasspath
+com.google.android.gms:play-services-basement:18.9.0=runtimeClasspath
+com.google.android.gms:play-services-fido:21.0.0=runtimeClasspath
+com.google.android.gms:play-services-identity-credentials:16.0.0-alpha08=runtimeClasspath
+com.google.android.gms:play-services-tasks:18.4.0=runtimeClasspath
+com.google.android.libraries.identity.googleid:googleid:1.1.0=runtimeClasspath
+com.google.guava:listenablefuture:1.0=runtimeClasspath
+org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2=runtimeClasspath
+org.jetbrains.kotlinx:kotlinx-coroutines-bom:1.10.2=runtimeClasspath
+org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.10.2=runtimeClasspath
+org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2=runtimeClasspath
+org.jetbrains:annotations:23.0.0=runtimeClasspath
+org.jspecify:jspecify:1.0.0=runtimeClasspath
+empty=

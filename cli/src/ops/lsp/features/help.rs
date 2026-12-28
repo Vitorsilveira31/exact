@@ -1,13 +1,12 @@
 use super::*;
 use contract_lower::{
     tags::{self, AttrTarget, PropTy},
-    var_tokens::{whole_var, Tokens},
     vocab,
 };
 use contract_syntax::Param;
 use lex_raw::{scan_raw, RawKind};
 
-fn hover(text: String) -> Value {
+pub(super) fn hover(text: String) -> Value {
     json!({"contents":{"kind":"plaintext","value":text}})
 }
 
@@ -117,14 +116,59 @@ struct Call<'a> {
 fn call(prefix: &str) -> Option<Call<'_>> {
     let tokens = scan_raw(prefix);
     let template = tokens.last().filter(|t| t.kind == RawKind::Template);
-    let interpolation = template.and_then(|t| t.text(prefix).rsplit_once("${"));
-    if let Some((_, expr)) = interpolation.filter(|(before, _)| !before.ends_with('\\')) {
-        if let Some(mut inner) = open_call(expr, scan_raw(expr)) {
-            inner.start += prefix.len() - expr.len();
+    if let Some(start) = template.and_then(|t| interpolation(prefix, t.start as usize + 1)) {
+        if let Some(mut inner) = call(&prefix[start..]) {
+            inner.start += start;
             return Some(inner);
         }
     }
     open_call(prefix, tokens)
+}
+
+/// Where the expression of the interpolation that `prefix` leaves open starts.
+/// `at` is after the backtick of the template that holds it.
+fn interpolation(prefix: &str, mut at: usize) -> Option<usize> {
+    loop {
+        let rest = prefix.get(at..)?;
+        let next = rest.find(['\\', '$', '`'])?;
+        at += next;
+        match &rest.as_bytes()[next..] {
+            [b'`', ..] => return None,
+            [b'\\', ..] => at += 1 + prefix[at + 1..].chars().next()?.len_utf8(),
+            [b'$', b'{', ..] => {
+                let start = at + 2;
+                let mut depth = 0;
+                let close = scan_raw(&prefix[start..]).into_iter().find(|t| {
+                    match t.text(&prefix[start..]) {
+                        "{" => depth += 1,
+                        "}" => depth -= 1,
+                        _ => {}
+                    }
+                    depth < 0
+                });
+                let Some(close) = close else {
+                    return Some(start);
+                };
+                at = start + close.end as usize;
+            }
+            _ => at += 1,
+        }
+    }
+}
+
+/// The token name at `col`, as a row writes it alone or in `var()`.
+fn token_at(row: &str, col: usize) -> &str {
+    let part = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-');
+    let start = row[..col].trim_end_matches(part).len();
+    let end = col + row[col..].find(|c| !part(c)).unwrap_or(row.len() - col);
+    let name = &row[start..end];
+    let before = row[..start].trim_end();
+    let var = before.len().checked_sub(4).and_then(|at| before.get(at..));
+    if var.is_some_and(|s| s.eq_ignore_ascii_case("var(")) {
+        name.strip_prefix("--").unwrap_or(name)
+    } else {
+        name
+    }
 }
 
 fn open_call(prefix: &str, tokens: Vec<lex_raw::RawToken>) -> Option<Call<'_>> {
@@ -220,9 +264,17 @@ impl Server {
             let params = labels(&params);
             (format!("{name}({})", params.join(", ")), params)
         } else {
-            let parts = contract::functions::signature_parts(exact_plan::Stdlib::from_name(name)?);
+            let parts = match exact_plan::Stdlib::from_name(name) {
+                Some(f) => contract::functions::signature_parts(f),
+                None if text[..call.start].trim_end().ends_with('.') => return None,
+                None => contract::functions::intrinsic_parts(name)?,
+            };
             if !parts.0.contains('(') {
                 return None;
+            }
+            // The last argument of `path("route", args…)` stands for all that follow.
+            if parts.1.last().is_some_and(|p| p.ends_with('…')) {
+                active = Some(call.active.min(parts.1.len() - 1));
             }
             parts
         };
@@ -249,7 +301,8 @@ impl Server {
         let word = token.text(row);
         let left = row[..token.start as usize].trim_end();
         let right = row[token.end as usize..].trim_start();
-        if context == "view" && (token.kind == RawKind::Str || right.starts_with('=')) {
+        let string = matches!(token.kind, RawKind::Str | RawKind::Template);
+        if context == "view" && (string || right.starts_with('=')) {
             let parent = completion::parents(&text[..offset], indent)
                 .next()
                 .filter(|s| completion::open(s));
@@ -260,31 +313,16 @@ impl Server {
                 return None;
             }
         }
-        if token.kind == RawKind::Str {
+        let template = token.kind == RawKind::Template
+            && interpolation(&row[..col], token.start as usize + 1).is_none();
+        if token.kind == RawKind::Str || template {
             let property = left.strip_suffix('=')?.trim_end();
             let attr = scan_raw(property).pop()?.text(property);
             if !tags::style(attr) {
                 return None;
             }
-            let name = word.strip_prefix('"')?.trim_end_matches('"');
-            let var = whole_var(name);
-            let name = var.as_ref().map_or(name, |(key, _)| key.as_str());
-            let path = contract::design_path(&self.root(file))?;
-            let design = self.text(&path)?;
-            let parsed = self.compiler.parse_design(&design).ok()?;
-            let token = parsed.tokens.iter().find(|t| t.name.value == name)?;
-            if show {
-                let tokens = Tokens::from_parsed(true, Some(&parsed), true, &[], None, None);
-                let kind = tokens.kind(name)?.name();
-                return Some(hover(format!(
-                    "token {name}: {kind} = {}",
-                    token.value.value
-                )));
-            }
-            let start = &token.name;
-            let span = Span::at(start.line, start.col, start.col + name.len() as u32, 0);
-            let (a, b) = contract::edits::span_byte_range(&design, span)?;
-            return Some(json!({"uri":self.uri(&path)?,"range":self.range(&design,a,b)}));
+            let name = token_at(row, col).to_owned();
+            return self.token(file, &name, show);
         }
         if !show || token.kind != RawKind::Ident {
             return None;
@@ -320,7 +358,7 @@ impl Server {
                         .map(|r| r.name())
                         .collect::<Vec<_>>()
                         .join(", "),
-                    AttrTarget::RequiredLayout => "string".into(),
+                    AttrTarget::RequiredLayout | AttrTarget::FallbackTitle => "string".into(),
                     AttrTarget::Surface => "surface binding".into(),
                     AttrTarget::DataTransfer | AttrTarget::MediaMetadata => "record".into(),
                     AttrTarget::Styles([]) => return None,

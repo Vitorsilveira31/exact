@@ -11,6 +11,15 @@ export function localName(root, file, paths = path) {
   return paths.isAbsolute(name) || name === '..' || name.startsWith('..' + paths.sep) ? null : name;
 }
 
+export function declaredAsset(root, name, paths = path) {
+  const file = typeof name === 'string' && localName(root, paths.join(root, name), paths);
+  return file && file.replaceAll(paths.sep, '/') === name ? file : null;
+}
+export function servedFile(root, pathname, paths = path) {
+  const file = paths.resolve(root, '.' + (pathname === '/' ? '/index.html' : pathname));
+  return localName(root, file, paths) ? file : null;
+}
+
 // The name of a declared page file in both the preview and the delivery. HTML resolves ./ the same way.
 export const assetName = name => typeof name === 'string' ? name.replace(/^(\.\/)+/, '') : name;
 

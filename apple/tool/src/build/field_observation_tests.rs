@@ -70,6 +70,19 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
     assert!(add_composition_sources(&mut sources, &marked, false));
     assert!(sources.iter().any(|p| p.ends_with("MarkedInput.swift")));
     assert!(sources.iter().any(|p| p.ends_with("CompositionEnd.swift")));
+    for (from, start) in [("compositionend=", false), ("compositionstart=", true)] {
+        let source = include_str!("../../tests/fields/composition.contract");
+        let plan = contract::compile(&source.replace("compositionend=", from)).unwrap();
+        let mut sources = Vec::new();
+        assert!(add_composition_sources(&mut sources, &plan, false));
+        for (name, links) in [
+            ("CompositionEnd.swift", true),
+            ("CompositionStart.swift", start),
+        ] {
+            let linked = sources.iter().any(|path| path.ends_with(name));
+            assert_eq!(linked, links, "{name} for {from}");
+        }
+    }
     let mut count = 0;
     for (handlers, focus) in [
         ("input=edit", false),
@@ -93,7 +106,7 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
             let companion = crate::selection::native(&plan, "Image");
             assert!(field);
             assert!(!crate::selection::marked_input(&plan));
-            assert!(!crate::selection::composition_end(&plan));
+            assert!(!crate::selection::composition(&plan));
             assert_eq!(companion, image);
             assert_eq!(crate::selection::field_handles(&plan, Focus), focus);
             assert_eq!(crate::selection::field_handles(&plan, Blur), focus);
@@ -130,7 +143,7 @@ fn uikit_field_listeners_use_the_shared_native_input_entry() {
                 );
                 if companion {
                     let (image_header, image_swift) =
-                        super::super::images::image_api(false).unwrap();
+                        super::super::images::image_api(false, false).unwrap();
                     header += &image_header;
                     swift += &image_swift;
                 }

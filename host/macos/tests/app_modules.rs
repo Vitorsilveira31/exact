@@ -4,7 +4,7 @@ use std::{fs, path::Path};
 fn panel(app: &Path) -> exact_plan::Plan {
     fs::write(
         app.join("app.json"),
-        r#"{"name":"Panel","app":{"id":"test.native.panel","name":"Panel"},"modules":["sample-panel","later-panel"]}"#,
+        r#"{"name":"Panel","app":{"id":"test.native.panel","name":"Panel"},"modules":["sample-panel","route-panel"]}"#,
     )
     .unwrap();
     fs::write(
@@ -63,6 +63,13 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
         [source.canonicalize().unwrap()]
     );
     admit_plan(&plan, app, false).unwrap();
+    let origin = admit_plan(&plan, app, true).unwrap_err();
+    let panel = origin
+        .iter()
+        .find(|r| r.key.as_deref() == Some("host.macos.route-panel"))
+        .unwrap();
+    assert_eq!(panel.sites.len(), 1);
+    assert!(panel.guidance.as_deref().unwrap().contains("route-panel"));
     // Registration is generated separately from the host's scene hooks.
     let out = tempfile::tempdir().unwrap();
     let build = exact_apple_tool::build::native_views::local::Build {
@@ -83,13 +90,21 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
     assert!(fs::read_to_string(out.path().join("AppModules.swift"))
         .unwrap()
         .contains("exactModule"));
+    let contract_source = include_str!("package/Panel.contract")
+        .replace("        route-panel width=24 height=24", "");
+    fs::write(app.join("app.contract"), contract_source).unwrap();
+    let unrelated = exact_macos::build::compile_app_plan(app).unwrap().0;
     let cfg = MacosAppConfig::load(app).unwrap();
     for release in [false, true] {
         let selected = select_for_plan(&plan, &cfg, release);
         assert!(selected.native_hints && selected.captured.is_some_and(|c| c.shown));
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains("SceneNativeViewContainer"));
+        assert!(selected.multi_window && swift.contains("extension SessionView: ExactRouteHost"));
+        let (_, unrelated_swift) = emit_links(&select_for_plan(&unrelated, &cfg, release));
+        assert!(!unrelated_swift.contains("extension SessionView: ExactRouteHost"));
         let (_, plain_swift) = emit_links(&select_for_plan(&plain, &cfg, release));
+        assert!(!plain_swift.contains("ExactRouteHost"));
         assert!(!plain_swift.contains("exactModule") && !plain_swift.contains("NativeViewHost"));
     }
 }
@@ -109,13 +124,12 @@ fn seeded_launch_requires_declared_local_sources_and_preserves_order() {
         r#"[""]"#,
         r#"["A"]"#,
         r#"["2a"]"#,
-        r#"["x-y"]"#,
         "null",
     ] {
         assert!(check(names).is_err(), "{names}");
     }
-    let both = r#"["timer","cache2"]"#;
-    let timer = app.join("modules/timer/apple/launch");
+    let both = r#"["ti-mer","cache2"]"#;
+    let timer = app.join("modules/ti-mer/apple/launch");
     let cache = app.join("modules/cache2/apple/launch");
     fs::create_dir_all(&timer).unwrap();
     fs::write(timer.join("Timer.swift"), "").unwrap();
@@ -142,7 +156,12 @@ fn seeded_launch_requires_declared_local_sources_and_preserves_order() {
         emit_links(&select_for_plan(&plan, &config, true)).1
     };
     let active = links();
-    assert!(active.find("TimerLaunch.self").unwrap() < active.find("Cache2Launch.self").unwrap());
+    assert!(active.find("TiMerLaunch.self").unwrap() < active.find("Cache2Launch.self").unwrap());
+    let split = r#"{"launch":["cache2"],"host":{"macos":{"launch":["ti-mer"]}}}"#;
+    fs::write(app.join("app.json"), split).unwrap();
+    admit_plan(&plan, app, false).unwrap();
+    let own = links();
+    assert!(own.find("Cache2Launch.self").unwrap() < own.find("TiMerLaunch.self").unwrap());
     check("[]").unwrap();
     let plain = links();
     assert!(!plain.contains("ExactLaunchPart"));
@@ -258,4 +277,52 @@ collection notes: Note key id origin:
             && refused[0].message.contains("without collections"),
         "{refused:?}"
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "builds local Swift providers and opens an AppKit window"]
+fn form_controls() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/forms"),
+        &["ImportBar", "DeckPopup"],
+        &[
+            "modules/import-bar/macos/ImportBar.swift",
+            "modules/deck-popup/macos/DeckPopup.swift",
+            "Probe.swift",
+        ],
+    )
+}
+
+#[cfg(target_os = "macos")]
+mod forms;
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs named Undo in two AppKit windows"]
+fn review_undo() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apple/tool/tests/native_views/review"),
+        &["Review"],
+        &[
+            "modules/review/apple/Registration.swift",
+            "modules/review/macos/Review.swift",
+            "Check.swift",
+        ],
+    )
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "runs TipKit in an AppKit window"]
+fn inline_tip() -> exact_apple_tool::Result<()> {
+    forms::probe(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-alerts/inline-tip"),
+        &["InlineTip"],
+        &[
+            "modules/inline-tip/apple/Lesson.swift",
+            "modules/inline-tip/macos/Tip.swift",
+            "Check.swift",
+        ],
+    )
 }

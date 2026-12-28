@@ -41,7 +41,8 @@
 # 65: Offline release key generation and signing (LLP 1172.014 E5).
 # 66: A Mac signing input needs a separate recovery step when its digest cannot be verified.
 # 67: A plain text field that UIKit leaves blank gets a warning naming its fix.
-ids = 67
+# 68: The native compiler can locate a mistake in an app module.
+ids = 68
 
 # The reference page's sections, in order. A section lists the ids that start
 # with each of its prefixes, in prefix order then table order. Every id matches
@@ -568,7 +569,8 @@ rule = """
 in-scope facts or authored properties remain `unknown`.
 Each open claim names the obligation that would decide it — such as raising
 walk depth/state bounds or narrowing unbounded state iterations. Satisfy the
-named obligations and rerun `exact verify`.
+named obligations and rerun `exact verify`. A claim that is `not proven` is
+a limit of the analysis that no edit removes, and is not counted here.
 """
 
 [[diagnostic]]
@@ -732,11 +734,12 @@ usually only gets slow. A development page on the web stops at the same limit.
 A check gives one warning for each input whose size has no established bound,
 with the places it reaches and, where the plan shows it, about how many rows
 it takes. Where every list has a maximum, one warning gives the worst place
-and how many times over the limit it is, then the other places. It names a
-derive that is charged again for each item of a list: pass its value as an
-argument of a `fn`, so that it is charged once. Other warnings name the
-analysis limit that prevented a bound. Apply the named caps together when an
-evaluation combines several kinds of work. The plan is still emitted.
+and its list steps, then the other places. It names a derive that is charged
+again for each item of a list, or again at each reading in one expression:
+pass its value as an argument of a `fn`, so that it is charged once. Other
+warnings name the analysis limit that prevented a bound. Apply the named caps
+together when an evaluation combines several kinds of work. The plan is still
+emitted.
 """
 
 [[diagnostic]]
@@ -885,6 +888,19 @@ title = "The candidate fails OTA persisted-state compatibility"
 rule = """
 The recovery generation must be able to read the candidate's state.
 The finding identifies the incompatible surface.
+"""
+
+[[diagnostic]]
+id = "build.module-error"
+layer = "cli"
+class = "finding"
+severity = "error"
+title = "An app module failed to compile"
+rule = """
+The platform compiler found an error in the app's Swift, Kotlin or Rust
+source or a local Rust dependency. Correct the code at the reported line
+and run the command again. For a missing method, check the receiver's type
+and the method name and arguments.
 """
 
 [[diagnostic]]

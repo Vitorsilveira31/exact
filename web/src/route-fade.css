@@ -1,0 +1,2 @@
+:root:active-view-transition-type(exact-fade)::view-transition{pointer-events:none}
+:root:active-view-transition-type(exact-fade)::view-transition-old(root){animation:-ua-view-transition-fade-out 200ms ease both}

@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-sort = { path = "../kernel/sort" }
 exact-engine-api = { path = "../engine/api" }
 exact-model = { path = "../model" }
 exact-location = { path = "../location" }
@@ -14,7 +15,7 @@ exact-plan = { path = "../plan" }
 exact-route = { path = "../route" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_event_streams)', 'cfg(exact_packaged_streams)', 'cfg(exact_core_no_std)'] }
 
 [dev-dependencies]
 toml = "1"

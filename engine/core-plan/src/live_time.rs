@@ -1,8 +1,10 @@
 //! Live time and interval progress share a session's presentation clock (LLP 1190 C4).
 use crate::vocab::{float, PropId};
+use crate::AdmissionHost;
 use alloc::borrow::{Cow, ToOwned};
 use alloc::{collections::BTreeMap, format, rc::Rc, string::String, vec::Vec};
 use exact_core::scene_delta::StringProperty;
+use exact_core::SmallSort;
 use exact_core::{CoreFault, Ordered, SlotId, TimeWrite, Turn};
 use exact_num::date::{civil, MONTHS, WEEKDAYS};
 use exact_schema::bars::TIME_FORMATS;
@@ -84,17 +86,25 @@ fn relative_delay(datetime: f64, now: f64) -> f64 {
     60_000.0 - f64_rem_euclid(now - datetime, 60_000.0) + f64::from(lo - 1) * 60_000.0
 }
 
+fn duration(r: &TimeRequest<'_>, host: AdmissionHost) -> String {
+    let s = seconds(r);
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else if r.format == "countdown"
+        && matches!(host, AdmissionHost::UIKit | AdmissionHost::AppKit)
+    {
+        format!("{}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{:02}:{:02}", s / 60, s % 60)
+    }
+}
+
 fn english(r: &TimeRequest<'_>) -> Option<String> {
     if !instant(r.datetime) || !TIME_FORMATS.contains(&r.format) {
         return None;
     }
     if matches!(r.format, "timer" | "countdown") {
-        let s = seconds(r);
-        return Some(if s >= 3600 {
-            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-        } else {
-            format!("{:02}:{:02}", s / 60, s % 60)
-        });
+        return Some(duration(r, AdmissionHost::CURRENT));
     }
     if r.format == "relative" {
         let (n, unit) = relative(r.datetime - r.now);
@@ -243,6 +253,7 @@ fn format_index(format: &str) -> u8 {
 
 #[derive(Clone, Default)]
 struct Interval {
+    countdown: bool,
     start: Option<f64>,
     end: Option<f64>,
     value: Option<f64>,
@@ -263,12 +274,21 @@ impl Interval {
             .start
             .zip(self.end)
             .filter(|&(a, b)| instant(a) && instant(b) && b > a);
-        let value = range.map(|(a, b)| ((now - a) / (b - a)).clamp(0., 1.));
+        let value = range.map(|(start, end)| {
+            let part = if self.countdown {
+                end - now
+            } else {
+                now - start
+            };
+            (part / (end - start)).clamp(0., 1.)
+        });
         self.due = range.and_then(|(start, end)| {
             if now < start {
                 Some(start - epoch)
             } else if now < end {
-                Some((now_ms + 1000. - f64_rem_euclid(now - start, 1000.)).min(end - epoch))
+                // A countdown shares the label's second boundaries even for a partial second.
+                let anchor = if self.countdown { end } else { start };
+                Some((now_ms + 1000. - f64_rem_euclid(now - anchor, 1000.)).min(end - epoch))
             } else {
                 None
             }
@@ -348,6 +368,15 @@ impl LiveTimes {
         self.nodes.get(&id).is_some_and(|v| v.text.is_some())
     }
 
+    /// The instant and the format of a `time`.
+    pub(crate) fn shown(&self, id: SlotId) -> Option<(f64, &'static str)> {
+        let node = self.nodes.get(&id).filter(|node| node.is_time)?;
+        let format = node
+            .format
+            .map_or(Some(&"date-medium"), |i| TIME_FORMATS.get(i as usize));
+        Some((node.datetime?, format?))
+    }
+
     pub(crate) fn stage(
         &self,
         turn: &mut Turn<'_>,
@@ -355,6 +384,9 @@ impl LiveTimes {
         now_ms: f64,
         context: &TimeContext,
     ) -> Result<(Self, bool), CoreFault> {
+        if !cfg!(exact_live_time) {
+            return Err(CoreFault::InvalidPlan);
+        }
         let mut next = self.clone();
         let replace_context = *self.context != *context;
         let reset = self.context_changed || replace_context;
@@ -373,6 +405,11 @@ impl LiveTimes {
                     if next.intervals.contains_key(&id) {
                         Rc::make_mut(&mut next.intervals).remove(&id);
                     }
+                }
+                TimeWrite::Format(format) if turn.is_progress(id) => {
+                    let interval = Rc::make_mut(&mut next.intervals).entry(id).or_default();
+                    interval.countdown = format == Some("countdown");
+                    interval.due = Some(now_ms);
                 }
                 TimeWrite::Start(value) | TimeWrite::End(value) => {
                     let interval = Rc::make_mut(&mut next.intervals).entry(id).or_default();
@@ -428,7 +465,7 @@ impl LiveTimes {
                 }
             }
         }
-        dirty.sort_unstable();
+        dirty.small_sort();
         dirty.dedup();
         let now = context.epoch_at_zero + now_ms;
         for id in dirty {

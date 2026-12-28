@@ -73,6 +73,7 @@ func takeDialogCommands(
   _ s: UnsafeMutableRawPointer, _ ack: UnsafeMutablePointer<ExactSceneAcknowledgement>,
   _ ctx: UnsafeMutableRawPointer?, _ cb: @convention(c) (UnsafeMutableRawPointer?, UInt32, UInt32, UInt32, UInt32, UInt32) -> Void
 ) -> Bool { true }
+@MainActor func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool { false }
 func publishDialogStack(_ s: UnsafeMutableRawPointer, _ p: UnsafePointer<UInt32>?, _ n: Int) {}
 
 final class Snapshot {
@@ -480,6 +481,10 @@ fn compile_direct_alert_app(
             .join("apple/swift/Dialogs.swift")
             .display()
             .to_string(),
+        root()
+            .join("apple/swift/DialogPresentation.swift")
+            .display()
+            .to_string(),
         update_swift.display().to_string(),
         harness_swift.display().to_string(),
         "-o".into(),
@@ -558,6 +563,12 @@ fn alert_action_deduplication_contract_seed_and_swift6_matrix() -> Result<()> {
                 args.push((*flag).into());
             }
             args.push(dialogs_path.display().to_string());
+            args.push(
+                dialogs_path
+                    .with_file_name("DialogPresentation.swift")
+                    .display()
+                    .to_string(),
+            );
             args.push(update_path.display().to_string());
             args.push(harness.display().to_string());
             run_swift(&args, dir.path())?;

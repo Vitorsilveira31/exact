@@ -25,9 +25,15 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         }
     }
     let template = include_str!("request-transport.js");
-    for anchor in ["/*reply{*/", "/*keep-headers{*/", "/*}else{*/"] {
+    for anchor in [
+        "/*reply{*/",
+        "/*keep-headers{*/",
+        "/*picture{*/",
+        "/*}else{*/",
+    ] {
         for seed in ["".to_owned(), anchor.repeat(2)] {
-            assert!(response_body(&template.replacen(anchor, &seed, 1), true, false).is_err());
+            let seeded = template.replacen(anchor, &seed, 1);
+            assert!(response_body(&seeded, true, false, false).is_err());
         }
     }
     let template = include_str!("route-request-launch.js");
@@ -36,8 +42,11 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
         ("/*work{*/", "/*work{*//*work{*/"),
         ("/*args{*/", ""),
         ("/*settle{*/", ""),
+        ("/*sent{*/", ""),
     ] {
-        assert!(launch_template(&template.replacen(marker, seed, 1), true, true, true).is_err());
+        assert!(
+            launch_template(&template.replacen(marker, seed, 1), true, true, true, true).is_err()
+        );
     }
 }
 
@@ -427,7 +436,7 @@ component App:
 fn assert_launch(plan: &Plan, path: &str, args: &str) {
     let runner = crate::projection::boot(exact_plan::Plan::clone(plan), path).unwrap();
     let set = LaunchSet::<String>::derive(plan);
-    let html = document(plan, &runner, &set, false).unwrap().html;
+    let html = document(plan, &runner, &set, false, false).unwrap().html;
     assert!(
         html.contains("<script data-exact-route-requests>"),
         "{path}: {html}"
@@ -518,7 +527,7 @@ fn seeded_route_requests_refuses_non_scalar_source_param_while_admitting_scalar_
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/items/7").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
     assert!(
-        !document(&Plan::new(&compiled), &runner, &set, false)
+        !document(&Plan::new(&compiled), &runner, &set, false, false)
             .unwrap()
             .html
             .is_empty(),
@@ -538,7 +547,7 @@ fn seeded_route_requests_refuses_non_scalar_source_param_while_admitting_scalar_
     let param_idx = mutated.sources[0].params.start as usize;
     mutated.source_params[param_idx].ty = exact_plan::TypesId(list_ty_idx);
     let plan_mutated = Plan::new(&mutated);
-    let launched = document(&plan_mutated, &runner, &set, false).unwrap();
+    let launched = document(&plan_mutated, &runner, &set, false, false).unwrap();
     assert!(
         launched.html.is_empty(),
         "seeded non-scalar source parameter must still bail out: {}",
@@ -552,7 +561,7 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (compiled, _) = contract::compile_path_mapped(std::path::Path::new(shop)).unwrap();
     let runner = crate::projection::boot(exact_plan::Plan::clone(&compiled), "/").unwrap();
     let set = LaunchSet::<String>::derive(&compiled);
-    let launched = document(&Plan::new(&compiled), &runner, &set, false).unwrap();
+    let launched = document(&Plan::new(&compiled), &runner, &set, false, false).unwrap();
     assert!(
         launched.html.contains("data-exact-route-requests")
             && launched.html.contains("https://shop.example/api")
@@ -571,7 +580,14 @@ fn apps_shop_emits_web_launch_script_and_preconnect_while_hello_emits_zero() {
     let (hello_plan, _) = contract::compile_path_mapped(std::path::Path::new(hello)).unwrap();
     let hello_runner = crate::projection::boot(exact_plan::Plan::clone(&hello_plan), "/").unwrap();
     let hello_set = LaunchSet::<String>::derive(&hello_plan);
-    let hello_launch = document(&Plan::new(&hello_plan), &hello_runner, &hello_set, false).unwrap();
+    let hello_launch = document(
+        &Plan::new(&hello_plan),
+        &hello_runner,
+        &hello_set,
+        false,
+        false,
+    )
+    .unwrap();
     assert!(hello_launch.html.is_empty());
     assert!(hello_launch.preconnect.is_empty());
 }
@@ -595,9 +611,62 @@ fn a_large_built_page_starts_its_reads_before_whole_scripts() {
     let site = crate::prepare(&build).unwrap();
     let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
     let launch = html.find("<script data-exact-route-requests>").unwrap();
-    let feedback = crate::press_haptic::install("document.currentScript.parentElement", false);
+    let feedback = crate::press_haptic::install(
+        "document.currentScript.parentElement",
+        false,
+        Default::default(),
+    );
     assert!(launch < html.find(&format!("<script>{feedback}</script>")).unwrap());
     // A saved copy of a built page has no server for a second file.
     assert!(html.contains("function startupBoundary("));
     assert!(!html.contains("<script defer src="));
+}
+
+/// LLP 1172.007.001 D4: a request that can write waits for its commit.
+#[test]
+fn only_reads_that_cannot_write_leave_with_a_views_script() {
+    let compiled = contract::compile(
+        r#"type Reply = { value: string }
+fn read() -> string = "query A { a }"
+fn write() -> string = "mutation A { a }"
+source got() -> Reply:
+  url "https://requests.example/got"
+source posted(query: string) -> Reply:
+  url "https://requests.example/posted"
+  method "POST"
+  body json
+source bare(id: string) -> Reply:
+  url "https://requests.example/bare/{id}"
+  method "POST"
+source patched(id: string) -> Reply:
+  url "https://requests.example/patched/{id}"
+  method "PATCH"
+component App:
+  state typed = "query A { a }"
+  resource plain = got() as shape Reply else empty()
+  resource query = posted(read()) as shape Reply else empty()
+  resource mutates = posted(write()) as shape Reply else empty()
+  resource unknown = posted(typed) as shape Reply else empty()
+  resource post = bare("1") as shape Reply else empty()
+  resource patch = patched("1") as shape Reply else empty()
+  action type(value: string):
+    typed = value
+  view:
+    column:
+      input value=typed input=type aria-label="Query"
+      text plain.value
+      text query.value
+      text mutates.value
+      text unknown.value
+      text post.value
+      text patch.value
+"#,
+    )
+    .unwrap();
+    let plan = Plan::new(&compiled);
+    let admitted: Vec<_> = split_reads(&plan)
+        .into_iter()
+        .map(|id| plan.str(plan.resources[id].name))
+        .collect();
+    assert_eq!(admitted, ["plain", "query"]);
 }

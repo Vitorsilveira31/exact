@@ -65,23 +65,22 @@ fn conditional_description_margins_need_a_fixed_tag_and_known_direction() {
         .find(|b| b.kind == exact_plan::BindingKind::Prop && b.id == PropId::TestId as u16)
         .unwrap();
     tag.id = PropId::SemanticTag as u16;
-    for refused in [
-        missing(&source.replace("if shown:", "for item in range(2) key=item:")),
-        missing(&source.replace(
-            r#"view direction="rtl""#,
-            r#"list listStyle="none" height=100"#,
-        )),
-        admit(&Plan::decode(&changing.encode()).unwrap())
-            .unwrap()
-            .missing,
-    ] {
-        for tag in ["dl", "dd"] {
-            assert_eq!(
-                refused.get(&format!("value.prop.semanticTag.{tag}")),
-                Some(&1),
-                "{refused:?}"
-            );
-        }
+    let rows = source.replace("if shown:", "for item in range(2) key=item:");
+    assert_eq!(missing(&rows), Default::default());
+    let list = rows.replace(
+        r#"view direction="rtl""#,
+        r#"list listStyle="none" height=100"#,
+    );
+    assert_eq!(missing(&list), Default::default());
+    let refused = admit(&Plan::decode(&changing.encode()).unwrap())
+        .unwrap()
+        .missing;
+    for tag in ["dl", "dd"] {
+        assert_eq!(
+            refused.get(&format!("value.prop.semanticTag.{tag}")),
+            Some(&1),
+            "{refused:?}"
+        );
     }
 }
 

@@ -1,0 +1,47 @@
+// A small player. Its empty space moves the window, and what a person can press, drag or select
+// in it keeps its own drag.
+component App:
+  state seen = ""
+  state still = false
+  state volume = 40
+  state note = ""
+  state loop = false
+  state rows = range(20)
+  action mark(name: string):
+    seen = seen + name
+  action hold:
+    still = !still
+  view:
+    main width="100%" height="100%" pointermove=mark("") pointerdown=mark("m"):
+      row height=24 testId="library":
+        text "Library"
+      column gesture="swipe(left)" swipeleft=mark("S"):
+        column app-region=(still ? "no-drag" : "drag") pointerdown=mark("r") dblclick=mark("R") tabindex=0 testId="player" padding=8 gap=4:
+          row height=24 testId="gap"
+          text "Episode one" testId="title"
+          row gap=8 testId="controls":
+            button "Play" press=mark("p") testId="play"
+            button "Next" press=mark("n") disabled=true testId="next"
+            button "Hold" press=hold testId="hold"
+          input type="range" min=0 max=100 bind=volume width=200 aria-label="Volume" testId="volume"
+          input type="range" min=0 max=100 value=5 disabled=true width=200 aria-label="Gain" testId="gain"
+          input bind=note width=200 aria-label="Note" testId="note"
+          text "Read these words" width=200 user-select="text" testId="words"
+          text "Balanced words here" width=200 text-wrap="balance" testId="balanced"
+          row width=200 height=16 pointerdown=mark("k") testId="knob"
+          row width=200 height=16 tabindex=0 testId="focusable"
+          row width=200 height=16 dblclick=mark("d") testId="twice"
+          row width=200 height=16 gesture="swipe(left)" swipeleft=mark("s") testId="card"
+          label width=200 testId="label":
+            input type="checkbox" bind=loop
+            text "Repeat" width=60
+          row width=200 height=24 app-region="no-drag" testId="waveform":
+            row width=100 height=24 testId="wave"
+            row width=40 height=24 app-region="drag" testId="handle"
+          scroll width=200 height=40 testId="lines":
+            column height=200
+      text seen testId="seen"
+      // A worker engine needs a virtual list.
+      list virtualized=true width=320 height=40:
+        for i in rows key=i:
+          text `Row ${i}`

@@ -83,8 +83,9 @@ pub(super) fn unsupported(
                     .find(|route| has(route, PropId::NavigationKey))
                     .is_some_and(|route| {
                         !has(&route, PropId::NavigationBar)
-                            || can_be(&route, PropId::NavigationBar, "auto")
-                            || can_be(&route, PropId::NavigationBar, "transparent")
+                            || ["auto", "transparent", "clear", "opaque"]
+                                .iter()
+                                .any(|word| can_be(&route, PropId::NavigationBar, word))
                     })
             {
                 "navigation item"

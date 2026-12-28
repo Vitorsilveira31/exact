@@ -2,7 +2,51 @@
 
 use super::*;
 
+/// Whether a `scale` can give each axis its own factor. A computed text can.
+fn factors_differ(value: &Expr, text: bool) -> bool {
+    match crate::values::style_input(value) {
+        Expr::Number(..) | Expr::None(_) => false,
+        Expr::Str(text, _) => {
+            exact_kernel_style::style::space::scale(text).is_some_and(|[x, y]| x != y)
+        }
+        Expr::Ternary(_, a, b, _)
+        | Expr::Match {
+            some: a, none: b, ..
+        } => factors_differ(a, text) || factors_differ(b, text),
+        Expr::Let { body, .. } => factors_differ(body, text),
+        _ => text,
+    }
+}
+
 impl Lowerer<'_> {
+    /// A gesture's spring moves `scale` as one factor on every host.
+    pub(super) fn check_factors(
+        &self,
+        scale: &Attr,
+        ty: &Ty,
+        siblings: &[Attr],
+        scope: &Scope,
+    ) -> Result<(), LowerError> {
+        if !siblings.iter().any(|a| a.name == "gesture") {
+            return Ok(());
+        }
+        let text = match &scale.value {
+            // An optional value is matched against `none`, which leaves its type open.
+            Expr::Match { subject, .. } if *ty == Ty::Unknown => scope
+                .probe(subject, &self.types.shapes)
+                .is_ok_and(|t| matches!(t, Ty::Option(inner) if inner.is_string())),
+            _ => ty.is_string(),
+        };
+        if factors_differ(&scale.value, text) {
+            return err(
+                "lower-attr-value",
+                "a `gesture` moves `scale` with one factor for both axes: write a number, or put the two factors on a box inside or around this one",
+                scale.span,
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn check_gesture_handlers(
         &mut self,
         expanded: &[Attr],
@@ -31,6 +75,22 @@ impl Lowerer<'_> {
                 )
             })
         });
+        let at = |name: &str| expanded.iter().find(|a| a.name == name).map(|a| a.span);
+        if at("gesture").is_none() {
+            // No host recognizes a pinch of its own accord.
+            for name in ["pinch", "pinchrelease"] {
+                self.errors.extend(at(name).and_then(|span| {
+                    err::<()>(
+                        "lower-gesture-handler",
+                        format!(
+                            "`{name}` needs `gesture=\"pinch(min-delta=0.05)\"` on this element"
+                        ),
+                        span,
+                    )
+                    .err()
+                }));
+            }
+        }
         let has = |k: EventKind| handlers.iter().any(|(kind, ..)| *kind == k);
         let (geometry, release) = (
             has(EventKind::Transformgeometry),
@@ -63,7 +123,7 @@ impl Lowerer<'_> {
             use exact_motion::Property;
             let (mut sw_r, mut sw_l, mut det_t, mut det_h, mut xform) =
                 (false, false, false, false, false);
-            let (mut dbl, mut lp, mut pan_rec) = (false, false, false);
+            let (mut dbl, mut lp, mut pan_rec, mut pinches) = (false, false, false, false);
             for c in &dsl.clauses {
                 match c {
                     GestureClause::Program(GestureProgram::Single(p)) => {
@@ -105,6 +165,7 @@ impl Lowerer<'_> {
                         GestureSpec::Tap { required_taps, .. } if *required_taps >= 2 => dbl = true,
                         GestureSpec::LongPress { .. } => lp = true,
                         GestureSpec::Pan { .. } => pan_rec = true,
+                        GestureSpec::Pinch { .. } => pinches = true,
                         _ => {}
                     },
                 }
@@ -185,6 +246,12 @@ impl Lowerer<'_> {
                 "pan(...)",
                 &mut self.errors,
             );
+            for (event, attr) in [
+                (EventKind::Pinch, "pinch"),
+                (EventKind::Pinchrelease, "pinchrelease"),
+            ] {
+                check_pair(has(event), pinches, attr, "pinch(...)", &mut self.errors);
+            }
             if has(EventKind::Pan) && det_t {
                 let s = expanded
                     .iter()

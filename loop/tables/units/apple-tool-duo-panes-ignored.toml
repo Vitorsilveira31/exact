@@ -1,0 +1,17 @@
+check = "cargo test -p exact-apple-tool --test duo_panes -- --ignored --nocapture"
+
+exclusive = ["simulator"]
+
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["modules/packages/sensors/tests/page", "apple", "engine/core-layout"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "On a folding phone, the panes of the system's arrangement tell where they lie, a strip stands on the guide of the bar, and rows stand at the page's margins in each posture and rotation."

@@ -27,7 +27,7 @@ internal fun ByteBuffer.readLimitedField(): FieldHints {
 
 internal fun ExactFieldHost.FieldBinding.syncLength(hints: FieldHints?) {
     val limit = hints?.maxLength ?: -1
-    val current = view.filters.singleOrNull() as? FieldLimit
+    val current = view.filters.lastOrNull() as? FieldLimit
     if ((current?.max ?: -1) == limit) return
     view.filters = if (limit < 0) emptyArray() else arrayOf(FieldLimit(this, limit))
 }
@@ -38,7 +38,7 @@ internal fun EditText.commitComposition() {
 }
 
 internal fun EditText.finishLength() {
-    (filters.singleOrNull() as? FieldLimit)?.finish(text ?: return)
+    (filters.lastOrNull() as? FieldLimit)?.finish(text ?: return)
 }
 
 private class FieldLimit(

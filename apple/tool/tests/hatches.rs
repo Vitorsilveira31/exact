@@ -183,20 +183,17 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
     let generated_frame_view = exact_apple_tool::build::TRANSFORM_FRAME_VIEW_HOOK;
     let header_search_src =
         fs::read_to_string(repo_root().join("apple/search/HeaderSearch.swift")).unwrap();
-    let gate_anchor = "@MainActor\nfunc applySearchGate(";
-    let gate_start = header_search_src
-        .find(gate_anchor)
-        .expect("applySearchGate in HeaderSearch.swift");
-    let gate_end = header_search_src[gate_start..]
-        .find("\n}\n")
-        .expect("end of applySearchGate in HeaderSearch.swift")
-        + gate_start
-        + 3;
-    let gate_fn = &header_search_src[gate_start..gate_end];
-    let restore_anchor = "@MainActor\nfunc restoreSearchEditorAfterHatchEnd(";
-    let restore_fn = &header_search_src[header_search_src
-        .find(restore_anchor)
-        .expect("restoreSearchEditorAfterHatchEnd in HeaderSearch.swift")..];
+    let search_fn = |name: &str| {
+        let start = header_search_src
+            .find(&format!("@MainActor\nfunc {name}("))
+            .unwrap_or_else(|| panic!("{name} in HeaderSearch.swift"));
+        let end = header_search_src[start..]
+            .find("\n}\n")
+            .unwrap_or_else(|| panic!("end of {name} in HeaderSearch.swift"));
+        &header_search_src[start..start + end + 3]
+    };
+    let gate_fn = search_fn("applySearchGate");
+    let restore_fn = search_fn("restoreSearchEditorAfterHatchEnd");
     let applier_src = fs::read_to_string(repo_root().join("apple/swift/Applier.swift")).unwrap();
     let sched_anchor = "    func scheduleAppearanceRefresh() {\n";
     let sched_start = applier_src
@@ -213,7 +210,7 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         .find(prompt_anchor)
         .expect("prompt field restore hooks in Applier.swift");
     let prompt_end = applier_src[prompt_start..]
-        .find("\n#endif\nprivate func closeMaterialHost")
+        .find("\n#endif\n@inline(__always) func syncBoxShadowTransformHook")
         .expect("end of prompt field restore hooks in Applier.swift")
         + prompt_start
         + 8;
@@ -326,8 +323,11 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             .arg(applier_take_swift)
             .arg(&row_recycle)
             .arg(repo_root().join("apple/tabs/TabBarHost.swift"))
+            .arg(repo_root().join("apple/tabs/TabBarLayout.swift"))
+            .arg(repo_root().join("apple/tabs/TabAccessory.swift"))
             .arg(links_swift)
             .arg(&harness)
+            .arg(repo_root().join("apple/tool/tests/hatches/playback/modules/apple/Playback.swift"))
             .arg(&tab_trait_harness)
             .arg(&edge_harness)
             .arg(&shim_o)
@@ -502,8 +502,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_own_refusal",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n",
-            "        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n",
+            "      #else\n        autofocus = try withHatchApply(self) { try apply(revision) }\n        clearFailure()\n",
             "an applied frame must end the earlier refusal and keep its own",
         ),
         (
@@ -532,8 +532,8 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
         ),
         (
             "take_rev_id_guard",
-            "    syncTestIdentifiers(session)\n    guard hatchSessionAlive(self, session) else { return }\n",
-            "    syncTestIdentifiers(session)\n",
+            "    guard hatchSessionAlive(self, session) else { return }\n",
+            "",
             "revision take must not synchronously register acknowledgement observer",
         ),
         (
@@ -543,12 +543,18 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             "a part of the frame was shown before the rest",
         ),
     ] {
-        assert!(
-            take_src.contains(needle),
-            "missing seeded anchor `{tag}` in ApplierTake.swift"
-        );
+        // The check that ends an accepted revision comes after a list of calls that grows.
+        let from = match tag {
+            "take_rev_id_guard" => "    observeLaunchCommit(self, revision.header.revision)\n",
+            _ => "",
+        };
+        let seeded = take_src
+            .split_once(from)
+            .filter(|(_, rest)| rest.contains(needle))
+            .map(|(head, rest)| format!("{head}{from}{}", rest.replacen(needle, replacement, 1)))
+            .unwrap_or_else(|| panic!("missing seeded anchor `{tag}` in ApplierTake.swift"));
         let seeded_take = temp.path().join(format!("SeededApplierTake_{tag}.swift"));
-        fs::write(&seeded_take, take_src.replacen(needle, replacement, 1)).unwrap();
+        fs::write(&seeded_take, seeded).unwrap();
         let seeded_bin = temp.path().join(format!("hatch_probe_seeded_{tag}"));
         let stb = compile_probe(
             &real_providers,
@@ -795,4 +801,11 @@ void exact_identifier_cursor_free(struct ExactIdentifierCursor *cursor) {
             String::from_utf8_lossy(&sr.stderr)
         );
     }
+}
+
+#[test]
+fn playback_bar_admits_on_standalone_ios() {
+    let app = repo_root().join("apple/tool/tests/hatches/playback");
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    exact_apple_tool::admit_ios_plan(&plan, &app, false).unwrap();
 }

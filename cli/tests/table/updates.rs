@@ -82,9 +82,21 @@ component App:
         .findings
         .iter()
         .any(|e| e.message.contains("notifications.deliver")));
+    let badge = br#"use setAppBadge from "@exact/notifications"
+component App:
+  action count:
+    setAppBadge(count=2)
+  view:
+    button "Count" press=count
+"#;
     for (out, runner, portal) in [
         (
             build(app, Some("notifications.deliver")),
+            "exact-linux-provider",
+            true,
+        ),
+        (
+            build(badge, Some("notifications.deliver")),
             "exact-linux-provider",
             true,
         ),
@@ -591,39 +603,6 @@ component App:
 }
 
 #[test]
-fn seeded_reminder_destination_needs_a_host_that_delivers_it() {
-    let source = br#"use scheduleLocal as post from "@exact/notifications"
-component Notes:
-  action remind:
-    post(id="one", title="Review", tapUrl="/")
-  view:
-    button "Remind" press=remind
-"#;
-    let manifest = json!({
-        "app":{"id":"org.example.notes","name":"Notes"},
-        "packages":["@exact/notifications"], "grants":["notifications.deliver"],
-        "permissions":{"android.permission.POST_NOTIFICATIONS":"Show reminders"}
-    })
-    .to_string();
-    for host in ["android", "ios", "macos", "web"] {
-        let (out, _) = run(
-            &format!("exact check {host}"),
-            &[("app.contract", source), ("app.json", manifest.as_bytes())],
-        );
-        if host == "android" {
-            assert_eq!(out.exit_code, 0, "{:?}", out.findings);
-            continue;
-        }
-        assert_ne!(out.exit_code, 0, "{host}");
-        assert!(
-            out.findings.iter().any(|e| e.message.contains("tapUrl")),
-            "{host} {:?}",
-            out.findings
-        );
-    }
-}
-
-#[test]
 fn linux_names_the_served_collection_before_decoding_its_pages() {
     let source = include_bytes!("../../../engine/origin/tests/fixtures/paged_served.contract");
     let (out, _) = run("exact check linux", &[("app.contract", source)]);
@@ -636,4 +615,36 @@ fn linux_names_the_served_collection_before_decoding_its_pages() {
     );
     let range = issue.range.as_ref().unwrap();
     assert!(source[range.start..].starts_with(b"collection items"));
+}
+
+#[test]
+fn the_reason_of_a_refused_update_is_admitted_only_where_the_host_gives_it() {
+    let source = br#"type Release = { refusedReason: string, refusedSeq: number }
+component App:
+  resource release = exactDelivery() as shape Release
+  view:
+    text `${release.refusedSeq} ${release.refusedReason}`
+"#;
+    let manifest = json!({"app":{"id":"test.app","name":"Example"}}).to_string();
+    let files: &[(&str, &[u8])] = &[("app.contract", source), ("app.json", manifest.as_bytes())];
+    for host in ["android", "linux"] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_eq!(out.exit_code, 0, "{host} {:?}", out.findings);
+    }
+    for (host, instead) in [("ios", "checkStatus"), ("macos", "buildNumber")] {
+        let (out, _) = run(&format!("exact check {host}"), files);
+        assert_ne!(out.exit_code, 0, "{host}");
+        let named = |message: &str| {
+            ["refusedReason", "refusedSeq", instead]
+                .iter()
+                .all(|name| message.contains(name))
+        };
+        assert!(
+            out.findings.iter().any(|finding| named(&finding.message)),
+            "{host} {:?}",
+            out.findings
+        );
+    }
+    let (out, _) = run("exact check web", files);
+    assert_ne!(out.exit_code, 0);
 }

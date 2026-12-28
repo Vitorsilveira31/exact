@@ -67,6 +67,11 @@ pub fn why(request: &Request) -> Outcome {
             text,
         );
     }
+    if request.host.is_none() && request.string("property").is_none() {
+        if let Some(host) = crate::ops::platform_arms::subject(subject) {
+            return crate::ops::platform_arms::why(request, host);
+        }
+    }
     let path = Path::new(subject);
     if request.host.is_some()
         || request.string("property").is_some()

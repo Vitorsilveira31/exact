@@ -1,0 +1,9 @@
+check = "cargo test -p exact-origin-home"
+measured_ms = 2518
+budget_ms = 5100
+readings_ms = [2470, 2492, 2403, 2518, 2354]
+
+gate = true
+package = "exact-origin-home"
+paths = ["session/tests/fixtures/origin-notes"]
+reason = "Several windows over one writer: the order of their edits, what stands for an edit, one read a commit for each other window, a window that closes, and a writer that needs recovery, each with its seed; one start and end over the native store."

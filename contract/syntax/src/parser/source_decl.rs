@@ -68,6 +68,7 @@ impl Parser<'_> {
             profile,
             shape,
             lines,
+            streamed: false,
             span,
         })
     }

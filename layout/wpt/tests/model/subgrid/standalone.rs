@@ -353,7 +353,7 @@ impl Projection<'_> {
         let rows = area.lines[1];
         let tracks = [parent.grid.columns.len(), (rows[1] - rows[0]) as usize];
         let placement = if width == LengthValue::Auto {
-            self.placed(tree, grid, tracks, true)?
+            self.place_unnamed(tree, grid, tracks)?
         } else {
             self.word_grid(tree, grid, root)?;
             self.place(tree, grid, tracks)?

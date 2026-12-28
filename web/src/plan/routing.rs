@@ -1,6 +1,33 @@
 //! The routing tables of a plan: built once, shared by the threads that project its documents.
 use super::*;
 
+/// The arm that a route selects in each region, if a route is selected.
+#[derive(Default)]
+pub(crate) struct RouteArms {
+    arms: Option<BTreeMap<u32, usize>>,
+    /// The arms that `regions::included` accepts. A new selection starts without them.
+    pub(crate) included: OnceCell<Vec<bool>>,
+    /// What the calls in those arms pass to each component prop, by the prop's derive.
+    pub(crate) arguments: OnceCell<BTreeMap<u32, Vec<exact_plan::Code>>>,
+}
+
+impl From<Option<BTreeMap<u32, usize>>> for RouteArms {
+    fn from(arms: Option<BTreeMap<u32, usize>>) -> Self {
+        Self {
+            arms,
+            included: OnceCell::new(),
+            arguments: OnceCell::new(),
+        }
+    }
+}
+
+impl std::ops::Deref for RouteArms {
+    type Target = Option<BTreeMap<u32, usize>>;
+    fn deref(&self) -> &Self::Target {
+        &self.arms
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RouterCache {
     key: Option<[u8; 32]>,
@@ -43,6 +70,90 @@ impl SharedRouting {
 }
 
 impl Plan<'_> {
+    /// The outlet draws the editor and a one-entry slice of the same stack
+    /// beside it. Its first branch names the editor even when the outer
+    /// condition also admits a field opened without that editor (LLP 1212 D2).
+    pub(crate) fn visit_group(&self, arm: ArmsId) -> Option<(StrId, RegionsId)> {
+        use Opcode::{
+            Add, Call, Eq, Field, Jump, JumpIfFalse, LoadIndex, LoadItem, LoadSlot, Number, Return,
+            Str,
+        };
+        let group = self.region(self.arm(arm).region);
+        if group.kind != RegionKind::When || group.arms.iter().next() != Some(arm) {
+            return None;
+        }
+        let ([], &[parent, child]) = self.sole_children(None, Some(arm))? else {
+            return None;
+        };
+        let parent = &self.regions[parent];
+        let field = &self.regions[child];
+        if parent.kind != RegionKind::When
+            || field.kind != RegionKind::Each
+            || !crate::route_scroll::item_key(self, field.key)
+        {
+            return None;
+        }
+        let (1, name, true) = visit_comparison(self, parent.subject)? else {
+            return None;
+        };
+        let outer = self.arm(group.arm?).region;
+        let tabs = crate::route_scroll::entry_tabs(self, outer)?;
+        let code = decode(self, field.subject).ok()?;
+        let [source, stack, bounds @ .., slice, ret] = code.as_slice() else {
+            return None;
+        };
+        // Only the generated range [i + (parent ? 1 : 0), i + (parent ? 2 : 1))
+        // gives the field one owner. An arbitrary slice may repeat a visit.
+        let bound = |ops: &[Instruction], offset: f64| {
+            let [index, item, field, route, eq, branch, yes, end, no, add] = ops else {
+                return false;
+            };
+            index.op == LoadIndex
+                && index.args[0] == 1
+                && item.op == LoadItem
+                && item.args[0] == 1
+                && field.op == Field
+                && field.args[0] == 1
+                && route.op == Str
+                && route.args[0] == name
+                && eq.op == Eq
+                && branch.op == JumpIfFalse
+                && end.op == Jump
+                && yes.op == Number
+                && yes.number == offset + 1.
+                && no.op == Number
+                && no.number == offset
+                && add.op == Add
+        };
+        if slice.op != Call
+            || slice.args[0] != exact_plan::Stdlib::Slice as u64
+            || ret.op != Return
+            || bounds.len() != 20
+            || !bound(&bounds[..10], 0.)
+            || !bound(&bounds[10..], 1.)
+        {
+            return None;
+        }
+        let pair = |op: &Instruction| (op.op, op.args[0]);
+        let same = match (pair(source), pair(stack), tabs) {
+            ((LoadSlot, id), (Call, op), None) => {
+                op == exact_plan::Stdlib::Stack as u64 && id == u64::from(self.router?.0)
+            }
+            ((LoadItem, depth), (Field, 1), Some(tab)) => {
+                self.lexical_arm(field.arm, depth as usize)?.1 == tab
+            }
+            _ => false,
+        };
+        same.then_some((StrId(name as u32), RegionsId(child as u32)))
+    }
+
+    pub(crate) fn presenting_stack(&self, child: RegionsId) -> Option<RegionsId> {
+        let arm = self.region(child).arm?;
+        let (_, field) = self.visit_group(arm)?;
+        let group = self.region(self.arm(arm).region);
+        (field == child).then_some(self.arm(group.arm?).region)
+    }
+
     pub(super) fn cached_routes(&self, cache: &RouterCache) -> Result<Option<Rc<Routes>>, String> {
         cache
             .routes
@@ -96,6 +207,7 @@ impl Plan<'_> {
     pub(crate) fn route_table(&self) -> &exact_route::Table {
         self.facts
             .view
+            .places
             .route_table
             .get_or_init(|| exact_core_route::route_table(self.plan))
     }
@@ -108,7 +220,7 @@ impl Plan<'_> {
     }
 
     pub(crate) fn route_index(&self) -> &exact_route::PatternIndex {
-        self.facts.view.route_index.get_or_init(|| {
+        self.facts.view.places.route_index.get_or_init(|| {
             let mut table = std::borrow::Cow::Borrowed(self.route_table());
             for (i, row) in self.route_table().routes.iter().enumerate() {
                 if row.notfound {

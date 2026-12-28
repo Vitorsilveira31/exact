@@ -115,8 +115,14 @@ impl<C: crate::Sources> Display<C> {
             }
         });
         let (x, y) = position(&self.host, Some(&self.view), x, y);
+        #[cfg(feature = "surfaces")]
+        if self.view.surfaces.takes_wheel(&self.host, x, y) {
+            return Ok(event);
+        }
         self.host.wheel_series(x, y, dy, more.take(63))?;
         self.view.sampled = self.host.stale();
+        #[cfg(feature = "hints")]
+        self.view.hints.heed(event.input);
         event.input = Input::Tick;
         Ok(event)
     }

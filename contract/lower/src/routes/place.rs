@@ -24,6 +24,7 @@ pub(crate) enum NavPlace {
     InRoute {
         scroll: Option<std::rc::Rc<str>>,
         bar_child: bool,
+        in_toolbar: bool,
         cover_sides: bool,
     },
 }
@@ -172,6 +173,37 @@ impl NavPlace {
             && !has("navigationBack")
     }
 
+    /// Refuse `navigationFullSizeContent` where no page can open as a sheet. A computed
+    /// presentation, or one that the route line declares, can.
+    pub(crate) fn sheet_edge(
+        &self,
+        plan: &exact_plan::Plan,
+        attrs: &[Attr],
+    ) -> Result<(), LowerError> {
+        use exact_plan::RoutePresentation::{ModalOnCompact, Sheet};
+        let last = |name: &str| attrs.iter().rev().find(|a| a.name == name);
+        let Some(edge) = last("navigationFullSizeContent") else {
+            return Ok(());
+        };
+        let sheet = match last("navigationPresentation").map(|a| &a.value) {
+            Some(Expr::Str(word, _)) if !word.is_empty() => word == "modal",
+            None | Some(Expr::Str(..)) => {
+                let modal =
+                    |r: &exact_plan::RoutesRow| matches!(r.presentation, Sheet | ModalOnCompact);
+                plan.routes.iter().any(modal)
+            }
+            Some(_) => true,
+        };
+        if self.is_route(attrs) && sheet {
+            return Ok(());
+        }
+        err(
+            "lower-attr-value",
+            "`navigationFullSizeContent` belongs on the page of a sheet: an element with a `navigationKey` in the navigation root, whose route is `modal` or which has `navigationPresentation=\"modal\"`. Move it there or remove it",
+            edge.span,
+        )
+    }
+
     /// The place of `tag`'s children, or the refusal of a route `tag` that
     /// no host would find here.
     pub(crate) fn enter(
@@ -188,7 +220,7 @@ impl NavPlace {
         if has("navigationKey") && has("navigationBack") && !root {
             return err(
                 "lower-route-place",
-                "`navigationKey` with `navigationBack` marks a navigation root, which must be the app view's first element, outside any wrapper, branch or existing navigation root. Move the pair onto that first element and put the keyed screens directly inside it or its linked tabpanels (docs/recipes/navigation-stack.md)",
+                "`navigationKey` with `navigationBack` marks a navigation root, which must be the app view's first element, outside any wrapper, branch or existing navigation root. Move the pair onto that first element and put the keyed screens directly inside it or its linked tabpanels (`contract vocab navigation-stack`)",
                 attrs.iter().find(|a| a.name == "navigationBack").unwrap().span,
             );
         }
@@ -203,28 +235,29 @@ impl NavPlace {
             };
             return err(
                 "lower-route-bar",
-                format!("`navigationBar` is on {on}, where no host reads it: it belongs to a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role=\"tabpanel\"` in it) and says whether that one screen shows the platform's navigation bar. Move it onto each route that draws its own chrome (docs/recipes/navigation-stack.md)"),
+                format!("`navigationBar` is on {on}, where no host reads it: it belongs to a route (an element with a `navigationKey`, a child of the navigation root or of a linked `role=\"tabpanel\"` in it) and says whether that one screen shows the platform's navigation bar. Move it onto each route that draws its own chrome (`contract vocab navigation-stack`)"),
                 attrs
                     .iter()
                     .find(|a| a.name == "navigationBar")
                     .map_or(span, |a| a.span),
             );
         }
-        // Only a route is presented. gradebook wrote `navigationPresentation="modal"` on the
-        // root of a form component its stack drew with no `navigationKey`: every host drew
-        // the form in place, and on iOS its header sat under the status bar, where Save and
-        // Cancel got no touches.
+        // Only a route is presented, or the list of a `select` (`controls::pushed_select`). A
+        // form drawn in place with no `navigationKey` would put its header under the status
+        // bar, where its buttons get no touches.
         if let Some(a) = attrs
             .iter()
             .rev()
             .find(|a| a.name == "navigationPresentation")
             .filter(|a| {
-                !has("navigationKey") && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
+                tag != "select"
+                    && !has("navigationKey")
+                    && !matches!(&a.value, Expr::Str(s, _) if s.is_empty())
             })
         {
             return err(
                 "lower-route-place",
-                format!("`navigationPresentation` is on a `{tag}` with no `navigationKey`, which is no route, so no host presents it: it is drawn in place, and on iOS what it draws at the screen's top sits under the status bar, where its buttons get no touches. A sheet is a route: write `navigationKey` (the entry's id, `${{e.id}}`) and `navigationPresentation` on the stack's child that draws this; or pass the id into this component and write `navigationKey` here beside it (docs/recipes/edit-sheet.md)"),
+                format!("`navigationPresentation` is on a `{tag}` with no `navigationKey`, which is no route, so no host presents it: it is drawn in place, and on iOS what it draws at the screen's top sits under the status bar, where its buttons get no touches. A sheet is a route: write `navigationKey` (the entry's id, `${{e.id}}`) and `navigationPresentation` on the stack's child that draws this; or pass the id into this component and write `navigationKey` here beside it (`contract vocab edit-sheet`)"),
                 a.span,
             );
         }
@@ -298,7 +331,7 @@ impl NavPlace {
         if let Some(a) = split_placeholder(attrs).filter(|_| has("navigationKey")) {
             return err(
                 "lower-attr-value",
-                "`navigationSplit=\"placeholder\"` marks a box inside the stack's root route, which a wide window shows in the detail pane while nothing is selected; on a route it would hide the route. Put it on a box in the route (docs/recipes/navigation-stack.md)",
+                "`navigationSplit=\"placeholder\"` marks a box inside the stack's root route, which a wide window shows in the detail pane while nothing is selected; on a route it would hide the route. Put it on a box in the route (`contract vocab navigation-stack`)",
                 a.span,
             );
         }
@@ -313,7 +346,19 @@ impl NavPlace {
         }
         if has("navigationKey") {
             let shown = match self {
-                NavPlace::InRoot(p, _) => p.join(" > "),
+                NavPlace::InRoot(p, _) => {
+                    // The author wrote the `outlet`, not the key it gives each screen.
+                    let given = |a: &&Attr| a.name == "navigationKey" && a.written == crate::IMPLIED;
+                    if let Some(key) = attrs.iter().find(given) {
+                        let (root, inside) = (&p[0], p.join(" > "));
+                        return err(
+                            "lower-route-place",
+                            format!("the `outlet` that draws this `{tag}` is inside `{inside}`, where no host finds its screens. Put the `outlet` directly in `{root}`. Only an app with tabs has a box around it, beside a `role=\"tablist\"` whose tabs name their panels in `aria-controls`"),
+                            key.span,
+                        );
+                    }
+                    p.join(" > ")
+                }
                 // @ref LLP 1116.020 D2 — 's contacts took its add sheet out of the
                 // tab's stack and drew it beside the tabs: no host presented it, and its
                 // header sat under the status bar with Save and Cancel dead.
@@ -326,7 +371,7 @@ impl NavPlace {
                     };
                     return err(
                         "lower-route-place",
-                        format!("this `{tag}` has a `navigationKey` beside the root's tabpanels; with tabs every host finds routes only among a tabpanel's children, so this one is never a route{sheet}. Render it in the tab's stack, in the panel's `for e in t.stack` with the other routes and not filtered out of it: a modal route there is presented as a sheet over the tabs (docs/contract-for-agents.md, \"Tabs and stacks\")"),
+                        format!("this `{tag}` has a `navigationKey` beside the root's tabpanels; with tabs every host finds routes only among a tabpanel's children, so this one is never a route{sheet}. Render it in the tab's stack, in the panel's `for e in t.stack` with the other routes and not filtered out of it: a modal route there is presented as a sheet over the tabs (docs/site/pages/navigation.md)"),
                         modal.map_or(span, |a| a.span),
                     );
                 }
@@ -341,6 +386,7 @@ impl NavPlace {
                 _ => {
                     return Ok(NavPlace::InRoute {
                         scroll: check_scroll(tag, attrs, children)?,
+                        in_toolbar: false,
                         bar_child: attrs.iter().rev().find(|a| a.name == "navigationBar")
                             .is_none_or(|a| shorthands::literals(&a.value)
                                 .is_some_and(|modes| modes.iter().all(|(mode, _)| *mode != "none"))),
@@ -350,7 +396,7 @@ impl NavPlace {
             };
             return err(
                 "lower-route-place",
-                format!("this `{tag}` has a `navigationKey` but sits at `{shown} > {tag}`; the hosts find a route only as a child of the navigation root (the app view's first element, carrying `navigationKey`) or of a linked `role=\"tabpanel\"` in it, so this one is never shown. Put the route directly in the root or a linked panel; move any wrapper's layout onto the route or inside it (docs/contract-for-agents.md, \"Tabs and stacks\")"),
+                format!("this `{tag}` has a `navigationKey` but sits at `{shown} > {tag}`; the hosts find a route only as a child of the navigation root (the app view's first element, carrying `navigationKey`) or of a linked `role=\"tabpanel\"` in it, so this one is never shown. Put the route directly in the root or a linked panel; move any wrapper's layout onto the route or inside it (docs/site/pages/navigation.md)"),
                 span,
             );
         }
@@ -378,9 +424,17 @@ impl NavPlace {
             NavPlace::InRoute {
                 scroll,
                 cover_sides,
-                ..
+                bar_child,
+                in_toolbar,
             } => NavPlace::InRoute {
                 bar_child: false,
+                in_toolbar: *in_toolbar
+                    || (*bar_child
+                        && tag == "header"
+                        && !attrs
+                            .iter()
+                            .rfind(|a| a.name == "appearance")
+                            .is_some_and(|a| matches!(&a.value, Expr::Str(s, _) if s == "none"))),
                 scroll: scroll.clone(),
                 cover_sides: *cover_sides || attrs.iter().any(covers_sides),
             },
@@ -594,12 +648,12 @@ fn check_scroll<'a>(
     match still {
         None => err(
             "lower-route-scroll",
-            format!("this route's `navigationScroll=\"{name}\"` names no element: nothing in the route has `id=\"{name}\"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id=\"{name}\"`, or remove `navigationScroll` (docs/contract-for-agents.md, \"Routes and web documents\")"),
+            format!("this route's `navigationScroll=\"{name}\"` names no element: nothing in the route has `id=\"{name}\"`, so no host finds its content scroller (on iOS the large title stays still and nothing scrolls under the bar). Give the route's scroller, a `scroll` or `list` right after its `header`, `id=\"{name}\"`, or remove `navigationScroll` (docs/site/pages/navigation.md)"),
             named.span,
         ),
         Some((tag, span)) => err(
             "lower-route-scroll",
-            format!("this route's `navigationScroll=\"{name}\"` names a `{tag}` that never scrolls on y: its overflow-y is visible or hidden, so it grows with or clips its content and the host has no scroller to follow (on iOS the large title stays still). Make `id=\"{name}\"` a `scroll` or `list` with `flex=1 min-height=0`, or give it `overflow-y=\"auto\"` and a bounded height (docs/contract-for-agents.md, \"Routes and web documents\")"),
+            format!("this route's `navigationScroll=\"{name}\"` names a `{tag}` that never scrolls on y: its overflow-y is visible or hidden, so it grows with or clips its content and the host has no scroller to follow (on iOS the large title stays still). Make `id=\"{name}\"` a `scroll` or `list` with `flex=1 min-height=0`, or give it `overflow-y=\"auto\"` and a bounded height (docs/site/pages/navigation.md)"),
             span,
         ),
     }

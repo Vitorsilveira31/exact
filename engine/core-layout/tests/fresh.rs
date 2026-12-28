@@ -6,6 +6,13 @@
 //! it (rectangle, baseline, first line, participation and scroll bounds). A turn a
 //! solver refuses is refused alike, under the same name, by a fresh session built in
 //! the state the turn would have left; a turn the kept job lays out is laid out fresh.
+//! A page set aside keeps the box of an earlier layout, so while there is one the fresh
+//! session is built in the state before it and takes the turns since (`generated::pages`).
+//! A reversed scroller may also be refused for a state that the turn only passes through:
+//! its style is checked when it is written, and no turn of an app passes through one.
+//! No table is drawn straight in a table, a row group or a row, as the compiler lets a table
+//! hold another only in its caption or its cells. A popover around two such tables keeps the
+//! baseline of the layout before when its position changes, and no app can hold them.
 //! A turn refused part-way (before any layout) or wholly (after its layout was read)
 //! is rolled back, and the driver's tables and its kept job, written out whole, are
 //! then what they were before it.
@@ -18,32 +25,83 @@
 //! a box whose frame stands, one leaves an edit behind a rollback.
 #![forbid(unsafe_code)]
 mod generated;
-use generated::{sequence, Coverage, Seed};
+use generated::{sequence, Coverage, Draw, Seed};
 
 const SEQUENCES: u64 = 96;
+/// Sequences of a day that found a fault or a gap in the law.
+const FOUND: [(u64, Draw); 8] = [
+    (0x5467_672e_922a_2097, Draw::Boxes),
+    (0xadbd_2f69_ad2d_1c60, Draw::Boxes),
+    (0xee79_83b4_0024_f6c1, Draw::Boxes),
+    (0x2c34_7618_ee6c_8c22, Draw::Pages),
+    (0xe5bd_5cec_4bd2_329b, Draw::Pages),
+    (0x476f_33ec_7c30_9e76, Draw::Boxes),
+    (0x2219_f630_36bf_1bc4, Draw::Boxes),
+    (0x315e_1125_2eb0_2265, Draw::Boxes),
+];
 const TURNS: usize = 48;
 
-#[test]
-fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
+/// The first sequences are the fixed ones, and each day has as many of its own: each number
+/// is drawn without the edits of a host's pages and with them, and of every four one also from
+/// a long list and one as boxes that move.
+fn seeds(day: u64) -> impl Iterator<Item = (u64, Draw)> {
+    (day * SEQUENCES + 1..=(day + 1) * SEQUENCES).flat_map(|i| {
+        let bits = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let fourth = [Draw::Lists, Draw::Moves].get(i as usize % 4);
+        [(bits, Draw::Boxes), (bits, Draw::Pages)]
+            .into_iter()
+            .chain(fourth.map(|&draw| (bits, draw)))
+    })
+}
+
+/// What the sequences compare and draw, and those that fail.
+fn drawn(seeds: impl Iterator<Item = (u64, Draw)>) -> ([usize; 6], Coverage, Vec<String>) {
     let mut total = [0; 6];
     let mut coverage = Coverage::default();
     let mut failures = Vec::new();
-    for sequence_index in 1..=SEQUENCES {
-        let bits = sequence_index.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        match sequence(bits, Seed::None, TURNS, false, &mut coverage) {
+    for (bits, draw) in seeds {
+        match sequence(bits, Seed::None, TURNS, false, draw, &mut coverage) {
             Ok(counts) => (0..6).for_each(|i| total[i] += counts[i]),
-            Err(failure) => failures.push(failure),
+            Err(failure) => failures.push(format!("{draw:?} {failure}")),
         }
     }
-    println!(
-        "LAW fresh, forest: {SEQUENCES} sequences of {TURNS} turns; {} boxes compared whole; {} turns kept, {} refused part-way, {} refused wholly, {} refused by a solver and alike fresh; {} sequences fail",
-        total[0], total[1], total[2], total[3], total[4], failures.len()
-    );
-    println!("COVERAGE {}", coverage.summary());
     for failure in &failures {
         let first: String = failure.lines().take(4).collect::<Vec<_>>().join("\n  ");
         println!("FAILS {first}");
     }
+    (total, coverage, failures)
+}
+
+/// The sequences of today (UTC). Two hourly units name this test; a result that changes with
+/// the date has no place in a unit whose pass stands for a tree. Each platform admits other
+/// values, so the same day draws other sequences on macOS than on Linux. A sequence that fails
+/// joins `FOUND` with its repair, and the fault can be older than the commit that it is found on.
+#[test]
+#[ignore = "changes with the date"]
+fn everything_published_is_a_fresh_layout_for_the_sequences_of_the_day() {
+    let today = || std::time::UNIX_EPOCH.elapsed().unwrap().as_secs() / 86_400;
+    let day = std::env::var("EXACT_FRESH_DAY").map_or_else(|_| today(), |n| n.parse().unwrap());
+    let failures = drawn(seeds(day)).2;
+    let failed: Vec<_> = failures
+        .iter()
+        .filter_map(|f| f.split(": ").next())
+        .collect();
+    assert!(
+        failed.is_empty(),
+        "day {day} on {}, {failed:?}; draw it again there with EXACT_FRESH_DAY={day} cargo test --release -p exact-core-layout --test fresh of_the_day -- --ignored --nocapture",
+        std::env::consts::OS
+    );
+}
+
+#[test]
+fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
+    let (total, coverage, failures) = drawn(seeds(0).chain(FOUND));
+    let sequences = seeds(0).chain(FOUND).count();
+    println!(
+        "LAW fresh, forest: {sequences} sequences of {TURNS} turns; {} boxes compared whole; {} turns kept, {} refused part-way, {} refused wholly, {} refused by a solver and alike fresh; {} sequences fail",
+        total[0], total[1], total[2], total[3], total[4], failures.len()
+    );
+    println!("COVERAGE {}", coverage.summary());
     assert!(
         coverage.unsent_promotions_in_flight > 0,
         "no promotion of a previously updated child during flight"
@@ -56,7 +114,7 @@ fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
     assert!(missing.is_empty(), "never generated: {missing:?}");
     assert!(
         failures.is_empty(),
-        "{} of {SEQUENCES} sequences fail",
+        "{} of {sequences} sequences fail",
         failures.len()
     );
     assert!(total[2] > 0 && total[3] > 0, "both refusals are generated");
@@ -69,13 +127,16 @@ fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
             "a refusal a fresh session does not make",
         ),
     ] {
-        let refused = (1..=SEQUENCES)
-            .find_map(|s| sequence(s, seed, TURNS, false, &mut Coverage::default()).err())
-            .unwrap_or_else(|| panic!("the seed is found: {name}"));
-        println!(
-            "SEED {name}: {}",
-            refused.lines().next().unwrap_or_default()
-        );
+        for draw in [Draw::Boxes, Draw::Pages, Draw::Lists, Draw::Moves] {
+            let drawn = |s| sequence(s, seed, TURNS, false, draw, &mut Coverage::default());
+            let refused = (1..=SEQUENCES)
+                .find_map(|s| drawn(s).err())
+                .unwrap_or_else(|| panic!("the seed is found: {name}, {draw:?}"));
+            println!(
+                "SEED {name}, {draw:?}: {}",
+                refused.lines().next().unwrap_or_default()
+            );
+        }
     }
 }
 
@@ -89,6 +150,7 @@ fn the_coverage_check_names_what_was_never_generated() {
         Seed::None,
         TURNS,
         false,
+        Draw::Boxes,
         &mut coverage,
     )
     .ok();
@@ -118,6 +180,7 @@ fn a_caption_moved_among_its_buttons_captions_keeps_its_place() {
         Seed::None,
         40,
         false,
+        Draw::Boxes,
         &mut Coverage::default(),
     );
     assert!(found.is_ok(), "{}", found.unwrap_err());
@@ -325,6 +388,126 @@ fn with_dialog(s: &mut exact_core::CoreSession) -> [exact_core::SlotId; 4] {
     .unwrap()
 }
 
+/// The slots of removed boxes are taken again, so a row group can have a lower one than the
+/// table it is in. When it becomes a flex box, its rows leave the table's grid all the same.
+#[test]
+fn rows_leave_a_table_whose_row_group_has_the_lower_slot() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{Display::Flex, StylePropId as P, StyleValue as V};
+    let bounds = Constraints::new(320 * 64, 480 * 64);
+    let flex = || generated::site(&[(P::DISPLAY, V::Display(Flex))]);
+    let row = || generated::site(&[(P::HEIGHT, V::Length(640))]);
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let plain = Default::default;
+    let removed = s
+        .turn(|t| t.layout_node("", None, Container, bounds, plain()))
+        .unwrap();
+    let table = s
+        .turn(|t| t.layout_node("", None, Table, bounds, plain()))
+        .unwrap();
+    s.turn(|t| t.remove(removed)).unwrap();
+    let group = s
+        .turn(|t| {
+            let group = t.layout_node("", Some(table), TableBody, bounds, plain())?;
+            t.layout_node("", Some(group), TableRow, bounds, row())?;
+            Ok(group)
+        })
+        .unwrap();
+    assert!(group.slot < table.slot);
+    s.turn(|t| t.set_layout_style(group, flex())).unwrap();
+    // The row's 10 px and 2 px of spacing above and below its only row.
+    assert_eq!(s.layout_output(table).unwrap().rect.height, 14 * 64);
+}
+
+/// A button fits its content in a block and fills the width of a flex box or grid. It asks
+/// again when the box around it changes without a style of its own: a row given to a row
+/// group, and a page that is shown again.
+#[test]
+fn a_button_follows_the_display_of_the_box_around_it() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*, MONOSPACE};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    let bounds = Constraints::new(320 * 64, 480 * 64);
+    let pad = || generated::site(&[(P::PADDING, V::Length(64))]);
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let (group, button) = s
+        .turn(|t| {
+            let table = t.layout_node("", None, Table, bounds, Default::default())?;
+            let group = t.layout_node("", Some(table), TableBody, bounds, Default::default())?;
+            t.layout_node("", Some(group), ProgressBar, bounds, Default::default())?;
+            Ok((
+                group,
+                t.layout_node("Row", Some(group), ButtonBox, bounds, pad())?,
+            ))
+        })
+        .unwrap();
+    s.turn(|t| t.layout_node("", Some(group), TableRow, bounds, Default::default()))
+        .unwrap();
+    assert_eq!(s.layout_output(button).unwrap().rect.width, 2 * 64);
+
+    let mut s = exact_core::CoreSession::with_text_measurer(1, Box::new(MONOSPACE));
+    s.set_layout_driver(Some(Box::new(exact_core_layout::inspectable_driver())));
+    let page = s
+        .turn(|t| t.layout_node("", None, Container, bounds, Default::default()))
+        .unwrap();
+    s.turn(|t| t.set_covered(page, true)).unwrap();
+    let button = s
+        .turn(|t| t.layout_node("Row", Some(page), ButtonBox, bounds, pad()))
+        .unwrap();
+    s.turn(|t| t.set_covered(page, false)).unwrap();
+    assert_eq!(s.layout_output(button).unwrap().rect.width, 2 * 64);
+}
+
+/// A positioned button in a page set aside is held too. It is in the flow when the page is put
+/// back, and fits its content there.
+#[test]
+fn a_button_that_enters_the_flow_of_a_page_aside_fits_its_content() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    let bounds = Constraints::new(320 * 64, 480 * 64);
+    let plain = Default::default;
+    let absolute = generated::site(&[(P::POSITION, V::Keyword(2))]);
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let (page, button) = s
+        .turn(|t| {
+            let root = t.layout_node("", None, Container, bounds, plain())?;
+            let page = t.layout_node("", Some(root), Container, bounds, plain())?;
+            let button = t.layout_node("", Some(page), ButtonBox, bounds, absolute)?;
+            t.layout_node("Go", Some(button), Text, bounds, plain())?;
+            Ok((page, button))
+        })
+        .unwrap();
+    s.turn(|t| t.set_aside(page, true)).unwrap();
+    s.turn(|t| t.set_layout_style(button, plain())).unwrap();
+    s.turn(|t| t.set_aside(page, false)).unwrap();
+    assert_eq!(s.layout_output(button).unwrap().rect.width, 2 * 8 * 64);
+}
+
+/// A dialog has a viewport of its own, which goes when it becomes a box. A page set aside in
+/// that turn was still laid out in it.
+#[test]
+fn a_page_is_set_aside_in_the_turn_that_removes_its_viewport() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    let bounds = Constraints::new(320 * 64, 480 * 64);
+    let plain = Default::default;
+    let (mut s, _) = generated::session(Seed::None, 0);
+    let (dialog, page) = s
+        .turn(|t| {
+            let root = t.layout_node("", None, Container, bounds, plain())?;
+            let dialog = t.layout_node("", Some(root), Dialog, bounds, plain())?;
+            let page = t.layout_node("", Some(dialog), Container, bounds, plain())?;
+            t.layout_node("Row", Some(page), Text, bounds, plain())?;
+            Ok((dialog, page))
+        })
+        .unwrap();
+    let held = s.layout_output(page).unwrap().rect;
+    s.turn(|t| {
+        t.dialog_block(dialog, false)?;
+        t.set_aside(page, true)
+    })
+    .unwrap();
+    assert_eq!(s.layout_output(page).unwrap().rect, held);
+}
+
 #[test]
 fn a_dialog_whose_parent_is_hidden_is_placed_from_the_origin() {
     use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
@@ -341,6 +524,28 @@ fn a_dialog_whose_parent_is_hidden_is_placed_from_the_origin() {
         .unwrap();
     s.turn(|t| t.dialog_block(around, false)).unwrap();
     assert_eq!(x(&s), -640);
+}
+
+/// No box is laid out anew: only the box that the dialog's place is told from is gone.
+#[test]
+fn a_dialog_is_placed_from_the_origin_when_the_only_box_around_it_goes() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    for kind in [Dialog, Popover] {
+        let (mut s, _) = generated::session(Seed::None, 0);
+        let bounds = Constraints::new(320 * 64, 480 * 64);
+        let (root, dialog) = s
+            .turn(|t| {
+                let inset = generated::site(&[(P::MARGIN_LEFT, V::Length(640))]);
+                let root = t.layout_node("", None, Container, bounds, inset)?;
+                let dialog = t.layout_node("", Some(root), kind, bounds, Default::default())?;
+                Ok((root, dialog))
+            })
+            .unwrap();
+        assert_eq!(s.layout_output(dialog).unwrap().rect.x, -640);
+        s.turn(|t| t.remove(root)).unwrap();
+        assert_eq!(s.layout_output(dialog).unwrap().rect.x, 0, "{kind:?}");
+    }
 }
 
 #[test]
@@ -518,4 +723,113 @@ fn a_box_with_a_new_root_follows_an_edit_after_a_read() {
         }
     }
     assert!(missed.is_empty(), "{missed:?}");
+}
+
+/// The popup is as wide as the content of a label in its flow.
+#[test]
+fn a_popup_follows_a_label_that_was_fixed() {
+    label_that_was_fixed(0, 120);
+}
+
+/// An absolute label gives its popup no width.
+#[test]
+fn a_label_that_was_fixed_and_is_absolute_follows_its_content() {
+    label_that_was_fixed(2, 0);
+}
+
+/// A label in a popup turns from `position: fixed` to the position `to`, and its content gets
+/// narrower in the next turn, or in the same one after a read.
+fn label_that_was_fixed(to: u16, popup_width: i32) {
+    use exact_core::layout_seam::{Constraints, LayoutKind::Container};
+    use exact_core::style_ir::{Display, StylePropId as P, StyleValue as V};
+    let position = |keyword| (P::POSITION, V::Keyword(keyword));
+    let wide = |width: i32| {
+        [
+            (P::WIDTH, V::Length(width * 64)),
+            (P::HEIGHT, V::Length(1024)),
+        ]
+    };
+    for read in [false, true] {
+        let mut s = exact_core::CoreSession::new(1);
+        s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+        let [popup, label, content] = s
+            .turn(|t| {
+                let bounds = Constraints::new(19200, 30720);
+                let mut node = |parent, style: &[_]| {
+                    t.layout_node("", parent, Container, bounds, generated::site(style))
+                };
+                let page = node(None, &[position(1)])?;
+                // The fast path leaves this box's margin, and so the page, to the general solver.
+                let centered = node(Some(page), &[position(2), (P::MARGIN_RIGHT, V::Auto)])?;
+                node(Some(centered), &wide(60))?;
+                let row = node(Some(page), &[(P::DISPLAY, V::Display(Display::Flex))])?;
+                let above = (P::MARGIN_TOP, V::Length(-192));
+                let item = node(Some(row), &[position(1), above])?;
+                let popup = node(Some(item), &[position(2)])?;
+                let label = node(Some(popup), &[position(4)])?;
+                Ok([popup, label, node(Some(label), &wide(200))?])
+            })
+            .unwrap();
+        s.turn(|t| {
+            t.set_layout_style(label, generated::site(&[position(to)]))?;
+            if read {
+                t.layout_rect(popup)?;
+                t.set_layout_style(content, generated::site(&wide(120)))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        s.turn(|t| t.set_layout_style(content, generated::site(&wide(120))))
+            .unwrap();
+        let widths = [popup, label].map(|id| s.layout_output(id).unwrap().rect.width / 64);
+        assert_eq!(widths, [popup_width, 120], "after a read: {read}");
+    }
+}
+
+/// Metadata has no box, and what it holds has none, under any parent and as a root. It keeps
+/// none when the box around it goes, which leaves its children without a parent, nor when a
+/// caption around it leaves its button and becomes a box itself.
+#[test]
+fn metadata_gets_no_box_when_the_box_around_it_goes() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{StylePropId as P, StyleValue as V};
+    for around in [
+        &[Container][..],
+        &[Button, Container],
+        &[Container, Container],
+    ] {
+        for late in [false, true] {
+            let (mut s, _) = generated::session(Seed::None, 0);
+            let sized = || generated::site(&[(P::WIDTH, V::Length(1920))]);
+            let bounds = Constraints::new(20480, 20480);
+            let (boxes, metadata) = s
+                .turn(|t| {
+                    let mut boxes = Vec::new();
+                    for &kind in around {
+                        let parent = boxes.last().copied();
+                        boxes.push(t.layout_node("", parent, kind, bounds, sized())?);
+                    }
+                    let parent = boxes.last().copied();
+                    let metadata = t.layout_node("", parent, Metadata, bounds, sized())?;
+                    Ok((boxes, metadata))
+                })
+                .unwrap();
+            let dialog = |s: &mut exact_core::CoreSession| {
+                s.turn(|t| t.layout_node("a", Some(metadata), Dialog, bounds, sized()))
+                    .unwrap()
+            };
+            let early = (!late).then(|| dialog(&mut s));
+            for id in boxes {
+                s.turn(|t| t.remove(id)).unwrap();
+            }
+            let dialog = early.unwrap_or_else(|| dialog(&mut s));
+            let layout = s.reader().get(dialog).unwrap().layout.unwrap();
+            assert_eq!(layout.rect, Default::default(), "{around:?}, late: {late}");
+            // The box is gone from the tables: a style and a removal find nothing of it.
+            s.turn(|t| t.set_layout_style(dialog, Default::default()))
+                .unwrap();
+            s.turn(|t| t.remove(metadata)).unwrap();
+            s.turn(|t| t.remove(dialog)).unwrap();
+        }
+    }
 }

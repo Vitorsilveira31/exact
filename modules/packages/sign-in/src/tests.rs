@@ -33,6 +33,8 @@ impl SignInEdge for TestSignInEdge {
             provider: SignInProvider::Apple,
             identity_token: "test-apple-oidc-jwt".into(),
             authorization_code: Some("test-apple-code".into()),
+            email: Some("address@example.org".into()),
+            full_name: Some("Test".into()),
             user_id: self.apple_user_id.clone(),
             hashed_nonce: hashed_nonce.to_string(),
         })
@@ -55,6 +57,8 @@ impl SignInEdge for TestSignInEdge {
             provider: SignInProvider::Google,
             identity_token: "test-google-oidc-jwt".into(),
             authorization_code: None,
+            email: None,
+            full_name: None,
             user_id: self.google_user_id.clone(),
             hashed_nonce: hashed_nonce.to_string(),
         })
@@ -78,6 +82,12 @@ impl SignInEdge for TestSignInEdge {
 fn apple_and_google_slices_are_closure_scoped_and_verify_nonces() {
     let s = schema();
     s.validate().unwrap();
+    let state = s
+        .operations
+        .iter()
+        .find(|op| op.name == "getAppleCredentialState")
+        .unwrap();
+    assert!(state.errors.iter().any(|name| name == "MissingEntitlement"));
 
     // App using only Apple slice links zero Google units and requires zero Google grants.
     let mut cfg = BTreeMap::new();
@@ -128,6 +138,8 @@ fn apple_and_google_slices_are_closure_scoped_and_verify_nonces() {
         provider: SignInProvider::Apple,
         identity_token: "jwt".into(),
         authorization_code: Some("code".into()),
+        email: None,
+        full_name: None,
         user_id: "u-1".into(),
         hashed_nonce: hashed,
     };
@@ -165,6 +177,8 @@ fn seeded_refuses_ungranted_client_id_wrong_target_and_tampered_nonce() {
         provider: SignInProvider::Google,
         identity_token: "jwt".into(),
         authorization_code: None,
+        email: None,
+        full_name: None,
         user_id: "g-1".into(),
         hashed_nonce: "0".repeat(64),
     };
@@ -263,6 +277,10 @@ fn native_sign_in_host_matches_l1_parity_fences_revocation_and_isolates_sessions
         .run_canonical_scenario(&mut door_r, &mut coords_r)
         .unwrap();
     assert_eq!(apple["provider"], "apple");
+    assert_eq!(apple["email"], "address@example.org");
+    assert_eq!(apple["fullName"], "Test");
+    assert_eq!(apple["authorizationCode"], "test-apple-code");
+    assert!(google.get("authorizationCode").is_none());
     assert_eq!(state, "authorized");
     assert_eq!(google["provider"], "google");
     assert!(native.is_destroyed());
@@ -443,8 +461,8 @@ fn google_ios_client_id_is_optional_beside_required_server_client_id() {
 #[cfg(target_os = "macos")]
 #[test]
 #[ignore = "hourly: compiles ExactSignIn.swift with swiftc"]
-fn swift_google_bridge_uses_ios_client_and_retains_presentation_context() {
-    use exact_module_schema::codegen::generate_swift6;
+fn swift_sign_in_checks_apple_credentials_and_google_presentation() {
+    use exact_module_schema::codegen::generate_swift6_package;
     use std::path::Path;
     use std::process::Command;
 
@@ -453,6 +471,13 @@ import AppKit
 import AuthenticationServices
 import ExactModules
 import Foundation
+
+final class Sheet: ASAuthorizationController {
+  var started: (() -> Void)?
+  var stopped: (() -> Void)?
+  override func performRequests() { started?() }
+  override func cancel() { stopped?() }
+}
 
 @main
 struct GoogleBridgeDriver {
@@ -490,6 +515,77 @@ struct GoogleBridgeDriver {
   @MainActor
   static func main() async {
     var failures: [String] = []
+    for destroy in [false, true] {
+      let sheet = Sheet(authorizationRequests: [ASAuthorizationAppleIDProvider().createRequest()])
+      let session = ExactSignInSession(appleClientId: "dev.example")
+      session.makeController = { requests in
+        let request = requests.first as? ASAuthorizationAppleIDRequest
+        if request?.requestedScopes != [.fullName, .email] { failures.append("first consent scopes") }
+        return sheet
+      }
+      let call = CallContext(
+        sessionId: 1, generation: 1, owner: 1, requestId: 7, origin: .userGesture,
+        userActivation: true, foreground: true)
+      let args = ExactSignIn_SignInWithAppleArgs(nonce: "0123456789abcdef")
+      let (events, signal) = AsyncStream.makeStream(of: Bool.self)
+      var returned = false
+      let task = Task {
+        defer { returned = true; signal.yield(false) }
+        _ = try await session.signInWithApple(context: call, args: args)
+      }
+      await withCheckedContinuation { ready in sheet.started = { ready.resume() } }
+      do {
+        _ = try await session.signInWithApple(context: call, args: args)
+        failures.append("second Apple sheet")
+      } catch ModuleCallError.busy {} catch { failures.append("expected busy") }
+      sheet.stopped = { signal.yield(true) }
+      if destroy { await session.destroy(sessionId: 1) } else { task.cancel() }
+      var iterator = events.makeAsyncIterator()
+      let ended = await iterator.next() == true
+      if !ended || returned { failures.append("controller cancellation order, destroy=\(destroy)") }
+      sheet.delegate?.authorizationController?(controller: sheet, didCompleteWithError: ASAuthorizationError(.canceled))
+      _ = await task.result
+    }
+    do {
+      let nonce = try ExactSignInSession.hashNonceSha256Hex("0123456789abcdef")
+      let payload = Data("{\"nonce\":\"\(nonce)\"}".utf8).base64EncodedString()
+      let jwt = "a.\(payload).b"
+      let credential = try ExactSignInSession.credential(
+        user: "user", token: Data(jwt.utf8), code: Data("code".utf8))
+      if credential.email != nil || credential.fullName != nil { failures.append("repeat consent") }
+      var name = PersonNameComponents()
+      name.givenName = "Test"
+      let first = try ExactSignInSession.credential(
+        user: "user", token: Data(jwt.utf8), code: Data("code".utf8),
+        email: "address@example.org", fullName: name)
+      if first.email != "address@example.org" || first.fullName != "Test" {
+        failures.append("first consent")
+      }
+      try ExactSignInSession.verifyJwtNonce(identityToken: credential.identityToken, expectedHashedNonce: nonce)
+      if credential.authorizationCode != "code" || credential.userId != "user" ||
+        credential.identityToken != jwt || credential.provider != .apple {
+        failures.append("Apple credential changed")
+      }
+      if (try? ExactSignInSession.credential(user: "user", token: Data(jwt.utf8), code: nil)) != nil {
+        failures.append("missing Apple authorization code")
+      }
+      if (try? ExactSignInSession.verifyJwtNonce(identityToken: jwt, expectedHashedNonce: "wrong")) != nil {
+        failures.append("wrong Apple nonce")
+      }
+      let failure = ExactSignInSession.failure
+      if failure(ASAuthorizationError(.canceled), 7) != .cancelled(requestId: 7) {
+        failures.append("cancellation lost its request")
+      }
+      for (error, expected) in [
+        (ASAuthorizationError(.notHandled) as Error, "AccountUnavailable"),
+        (NSError(domain: NSOSStatusErrorDomain, code: Int(errSecMissingEntitlement)), "MissingEntitlement")
+      ] {
+        guard case .custom(let code, _) = failure(error, 7), code == expected else {
+          failures.append("expected \(expected)")
+          continue
+        }
+      }
+    } catch { failures.append("Apple credential: \(error)") }
     let window = NSWindow(
       contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
     do {
@@ -576,8 +672,12 @@ struct GoogleBridgeDriver {
         std::env::temp_dir().join(format!("exact-sign-in-google-swift-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let generated = generate_swift6(&schema(), "google", "ExactModules").unwrap();
-    std::fs::write(tmp.join("Generated.swift"), &generated.content).unwrap();
+    let generated = generate_swift6_package(&schema(), &["apple", "google"], "ExactModules")
+        .unwrap()
+        .into_iter()
+        .map(|file| file.content)
+        .collect::<String>();
+    std::fs::write(tmp.join("Generated.swift"), &generated).unwrap();
     std::fs::write(tmp.join("Driver.swift"), DRIVER).unwrap();
 
     let run = |args: &[&std::ffi::OsStr]| {
@@ -620,13 +720,14 @@ struct GoogleBridgeDriver {
         "driver".as_ref(),
         "Generated.swift".as_ref(),
         adapter.as_os_str(),
+        crate_dir.join("swift/ExactSignIn.swift").as_os_str(),
         "Driver.swift".as_ref(),
     ]);
     let out = Command::new(tmp.join("driver")).output().unwrap();
     let _ = std::fs::remove_dir_all(&tmp);
     assert!(
         out.status.success(),
-        "Swift Google bridge checks failed:\n{}{}",
+        "Swift sign-in checks failed:\n{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );

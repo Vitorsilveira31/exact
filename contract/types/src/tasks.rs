@@ -3,9 +3,10 @@
 //! `for` key is.
 
 use super::{infer, Scope, Shapes, Sink, Ty, TypeError};
-use contract_syntax::{Component, Expanded, Expr};
+use contract_syntax::{Component, Expanded, Expr, Owner};
 use std::collections::BTreeSet;
 
+mod kept;
 pub(crate) mod sequences;
 
 /// A child's state initializer that reads, through a prop, a resource or a
@@ -14,41 +15,66 @@ pub(crate) mod sequences;
 /// together, before that instance's requests are asked (LLP 1035.005.004
 /// D2). A use in a region of its own is another instance, which starts once
 /// the region shows it, and may read them.
-pub(crate) fn starts_from_request(ex: &Expanded) -> Vec<TypeError> {
+pub(crate) fn starts_from_request(components: &[Component], ex: &Expanded) -> Vec<TypeError> {
+    if ex.requests.is_empty() {
+        return Vec::new();
+    }
     let root = &ex.root;
     let name = |n: u32| ex.instances[n as usize].component.as_str();
     let read = |n: &str| {
         (root.derives.iter().find(|d| d.name == n).map(|d| &d.expr))
             .or_else(|| ex.thunks.iter().find(|t| t.name == n).map(|t| &t.expr))
     };
-    let shown = |n: &str| n.split('#').next().unwrap_or_default().to_string();
-    (root.states.iter())
+    let refusal = |request: &str, state: &str, child: &str, span| {
+        let shown = |n: &str| n.split('#').next().unwrap_or_default().to_string();
+        let (kind, seen, told) = match root.mutations.iter().any(|m| m.name == request) {
+            true => ("mutation", "`none`", ""),
+            false => (
+                "resource",
+                "its placeholder",
+                ", set the state from an action that runs once the answer is there",
+            ),
+        };
+        TypeError::new("type-state-reads-request", format!(
+            "`state {}` in `{child}` starts from a prop that reads the {kind} `{}` of `{}`: with no `if`, `match` or `for` between the two, they start together, and a state's initializer runs once, before its instance's requests are asked, so it would see only {seen}. Read the prop in a `derive` or in the view{told}, or use `{child}` inside an `if` that waits for the answer",
+            shown(state),
+            shown(request),
+            name(ex.requests[request].1),
+        ), span)
+    };
+    let mut refused: Vec<TypeError> = (root.states.iter())
         .zip(ex.owners.iter().zip(&ex.state_instances))
         .filter_map(|(state, (owner, &at))| {
-            let (request, (_, of)) = ex.requests.iter().find(|(request, (o, of))| {
+            let (request, _) = ex.requests.iter().find(|(request, (o, of))| {
                 o == owner
                     && *of != at
                     && reads_through(&state.expr, request, &read, &mut BTreeSet::new())
             })?;
-            let (kind, seen, told) = match root.mutations.iter().any(|m| &m.name == request) {
-                true => ("mutation", "`none`", ""),
-                false => (
-                    "resource",
-                    "its placeholder",
-                    ", set the state from an action that runs once the answer is there",
-                ),
-            };
             let span = ex.instances[at as usize].span.unwrap_or(state.span);
-            Some(TypeError::new("type-state-reads-request", format!(
-                    "`state {}` in `{}` starts from a prop that reads the {kind} `{}` of `{}`: with no `if`, `match` or `for` between the two, they start together, and a state's initializer runs once, before its instance's requests are asked, so it would see only {seen}. Read the prop in a `derive` or in the view{told}, or use `{}` inside an `if` that waits for the answer",
-                    shown(&state.name),
-                    name(at),
-                    shown(request),
-                    name(*of),
-                    name(at)
-                ), span))
+            Some(refusal(request, &state.name, name(at), span))
         })
-        .collect()
+        .collect();
+    // A call that stays unexpanded lifts no state, so its arguments are checked here.
+    let source = |n: &str| ex.requests.contains_key(n);
+    kept::Kept::new(components, &ex.unexpanded).walk(
+        &root.view,
+        Some(Owner::Instance),
+        &mut Vec::new(),
+        &source,
+        &read,
+        &mut |call, lets, kept| {
+            for (prop, start) in kept.starts(call.name) {
+                let arg = call.args.iter().find(|a| a.name == prop);
+                let reads = arg.map(|a| kept::reads(&a.value, lets, &source, &read));
+                let together = |n: &&str| Some(ex.requests[*n].0) == call.owner;
+                if let Some(request) = reads.iter().flatten().copied().find(together) {
+                    let span = start.call.unwrap_or(call.span);
+                    refused.push(refusal(request, start.state, start.component, span));
+                }
+            }
+        },
+    );
+    refused
 }
 
 /// Whether `e` reads `name`, itself or through the derives and instance

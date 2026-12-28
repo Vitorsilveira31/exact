@@ -101,6 +101,12 @@ unsafe fn target(
     }
 }
 
+/// A service can begin, edit and commit before the window drains the queue.
+pub enum Update {
+    Start,
+    Edit(crate::Edit),
+}
+
 pub enum CompositionEvent {
     Changed(String),
     Finalized(String),
@@ -176,11 +182,15 @@ impl Store {
             return Ok(None);
         }
         let doc = self.document.borrow();
-        let Some(mark) = doc.composition() else {
+        let Some(mut mark) = doc.composition() else {
             return Ok(None);
         };
-        if doc.rejects_commit() {
-            return Ok(Some(String::new()));
+        match doc.correction() {
+            Some(crate::Correction::Restore) => return Ok(Some(String::new())),
+            Some(crate::Correction::Trim(range)) => {
+                mark.end = mark.end.min(range.start).max(mark.start);
+            }
+            None => (),
         }
         Ok(Some(
             doc.text

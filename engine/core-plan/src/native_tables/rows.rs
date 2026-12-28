@@ -1,7 +1,7 @@
 use super::{BindingKind, Plan};
 use crate::sites::{node_bindings, BindingKey};
 use exact_core::scene_delta::{columns::Value, Properties};
-use exact_core::{style_ir::literal, CoreSession, SlotId};
+use exact_core::{style_ir::literal, SlotId};
 use exact_core_eval::native_props::string_property;
 use exact_scene::{
     field_capitalization as capitalization, field_keyboard as keyboard,
@@ -53,6 +53,16 @@ pub(super) fn check<const MASK: u8, const POPOVERS: bool>(
                 }
                 Some(PropId::AlertPart) if MASK & super::DIALOG_PART != 0 => {
                     |s| part_value(s).is_ok()
+                }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::Canvas as u8 =>
+                {
+                    |s| matches!(&*s.to_ascii_lowercase(), "text" | "none")
+                }
+                Some(PropId::InputMode)
+                    if MASK & super::FIELD != 0 && node.node_type == NodeType::View as u8 =>
+                {
+                    |_| false
                 }
                 _ if MASK & super::FIELD == 0 || node.node_type != NodeType::TextInput as u8 => {
                     continue;
@@ -134,8 +144,15 @@ pub type Effect = fn(u32, Option<f32>, Option<bool>, bool, &mut Sides);
 
 pub type Dialog = fn(&Properties) -> Result<(u32, String, u32), String>;
 pub type Part = fn(&Properties) -> Result<(Option<u32>, bool), String>;
-pub type Snap =
-    fn(&CoreSession, SlotId, u32, u8, [f32; 4], Option<(u32, u8, [f32; 2])>, &mut Sides);
+pub type Snap = fn(
+    &crate::paint::Reader<'_>,
+    SlotId,
+    u32,
+    u8,
+    [f32; 4],
+    Option<(u32, u8, bool, [f32; 2])>,
+    &mut Sides,
+);
 
 pub(super) fn dialog(props: &Properties) -> Result<(u32, String, u32), String> {
     let closes = closedby_value(
@@ -176,6 +193,7 @@ fn part_value(value: &str) -> Result<u32, String> {
         "title" => Ok(1),
         "message" => Ok(2),
         "actions" => Ok(3),
+        "cancel" => Ok(4),
         other => Err(format!(
             "alertPart `{other}` is unknown; use the compiler's alert parts"
         )),
@@ -203,6 +221,13 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     {
         if let Some(limit) = exact_schema::control::text_maxlength(ty, *n) {
             row.max_length_plus_one = limit.min(i32::MAX as usize) as u32 + 1;
+            #[cfg(any(not(exact_core_product), exact_field_graphemes))]
+            if let Some(data) = read(PropId::Dataset)? {
+                if string_property(&data, "exact-maxlength-boundary").as_deref() == Some("grapheme")
+                {
+                    row.editor_events |= 32;
+                }
+            }
         }
     }
     row.markdown = if read(PropId::Markup)?.as_deref() == Some("markdown") {
@@ -234,7 +259,18 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
     let off = |prop: PropId, on| u32::from(!props.flag(prop as u16).unwrap_or(on));
     row.substitutions_off = off(PropId::SmartQuotes, typed)
         | off(PropId::SmartDashes, typed) << 1
-        | off(PropId::TextReplacement, true) << 2;
+        | off(PropId::TextReplacement, true) << 2
+        | off(PropId::SmartInsertDelete, true) << 4;
+    if crate::support::KEYBOARD_ACCESSORY
+        && read(PropId::KeyboardAccessory)?.as_deref() == Some("done")
+    {
+        row.editor_events |= 16;
+    }
+    if crate::support::WRITING_SUGGESTIONS
+        && read(PropId::WritingSuggestions)?.as_deref() == Some("false")
+    {
+        row.substitutions_off |= 8;
+    }
     Ok(())
 }
 
@@ -385,9 +421,14 @@ pub(super) fn viewport(
             Some(Value::Bool(true)) => 2,
             _ => 0,
         };
-        if style != 0 || visibility != 0 {
+        let deferred_edges = match set.get(PropId::DeferredGestureEdges as u16) {
+            Some(Value::Int(mask)) if (0..=15).contains(mask) => *mask as u32 + 1,
+            Some(_) => return Err("invalid system gesture edge mask".into()),
+            None => 0,
+        };
+        if style != 0 || visibility != 0 || deferred_edges != 0 {
             let fade = code(PropId::StatusBarAnimation, &["fade"]);
-            let row = SystemBars::new(node, style, visibility, fade);
+            let row = SystemBars::new(node, style, visibility, fade, deferred_edges);
             SystemBars::of_mut(sides).insert(row.key(), (row, String::new()));
         }
     }
@@ -432,12 +473,12 @@ pub(super) fn effect(
 }
 
 pub(super) fn snap(
-    core: &CoreSession,
+    core: &crate::paint::Reader<'_>,
     slot: SlotId,
     node: u32,
     snap: u8,
     frame: [f32; 4],
-    port: Option<(u32, u8, [f32; 2])>,
+    port: Option<(u32, u8, bool, [f32; 2])>,
     sides: &mut Sides,
 ) {
     let (x, y, mandatory) = literal::scroll_snap_type_axes(snap);
@@ -453,13 +494,18 @@ pub(super) fn snap(
             bottom,
             left,
         );
-        SnapPort::of_mut(sides).insert(row.key(), (row, String::new()));
+        let rows = core
+            .windows
+            .filter(|_| y)
+            .and_then(|windows| windows.snap_rows(core, slot))
+            .unwrap_or_default();
+        SnapPort::of_mut(sides).insert(row.key(), (row, rows));
     }
     let align = snap >> 4;
     if align == 0 {
         return;
     }
-    let Some((owner, owner_type, [dx, dy])) = port else {
+    let Some((owner, owner_type, rtl, [dx, dy])) = port else {
         return;
     };
     let (px, py, _) = literal::scroll_snap_type_axes(owner_type);
@@ -470,7 +516,12 @@ pub(super) fn snap(
             0
         }
     };
-    let (x_align, y_align) = (axis(px, false), axis(py, true));
+    // The scroller's direction says which side is the start (CSS Scroll Snap 1 §6.1).
+    let x_align = match axis(px, false) {
+        side @ (1 | 2) if rtl => 3 - side,
+        align => align,
+    };
+    let y_align = axis(py, true);
     if x_align != 0 || y_align != 0 {
         let [top, right, bottom, left] =
             super::scroll_edges(core, slot, true).map(|v| v as f32 / 64.);

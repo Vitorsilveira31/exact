@@ -19,6 +19,13 @@ func coveredArrangementRoots(_ host: SessionView) -> Set<UInt32>? {
   return nil
 }
 
+/// What the arrangement makes of the pane that holds `node` (`exact_session_update_view_geometry`).
+@MainActor
+func arrangementState(_ host: SessionView, _ node: UInt32) -> UInt8 {
+  guard #available(iOS 27.1, *), let state = Arrangements.installed(host) else { return 0 }
+  return state.placement(host, node)
+}
+
 @MainActor
 func closeArrangements(_ host: SessionView) {
   if #available(iOS 27.1, *) { Arrangements.installed(host)?.close(host) }
@@ -47,6 +54,60 @@ func reportArrangedOwners(_ host: SessionView, in tabs: UITabBarController? = ni
   }
 }
 
+/// For an app that links no paint: its panes have none.
+@MainActor private func needsFullscreenBackdrop(_: some UIView, _: UInt32) -> Bool { true }
+
+/// Where it is clear, leaves to the pane behind it the touches that nothing in it takes.
+@available(iOS 27.1, *)
+private final class PrimaryPaneView: UIView {
+  private var observation: NSKeyValueObservation?
+  private var orient: ((UIInterfaceOrientation) -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    watchOrientation()
+  }
+
+  private func watchOrientation() {
+    observation = nil
+    guard let orient else { return }
+    observation = window?.windowScene?.observe(\.effectiveGeometry, options: [.initial]) {
+      scene, _ in
+      MainActor.assumeIsolated { orient(scene.effectiveGeometry.interfaceOrientation) }
+    }
+  }
+
+  // The scene can rotate without a new dataset or a change to the pane bounds.
+  func followEdges(
+    _ edges: (portrait: NSDirectionalRectEdge, landscape: NSDirectionalRectEdge)?,
+    on controller: UIArrangementViewController, animated: Bool
+  ) {
+    orient = nil
+    if let edges {
+      var applied: NSDirectionalRectEdge?
+      orient = { [weak controller] orientation in
+        let edge = orientation.isLandscape ? edges.landscape : edges.portrait
+        guard applied != edge else { return }
+        let animate = applied == nil && animated
+        applied = edge
+        var overlay = UIOverlayArrangement()
+        var properties = overlay.defaultViewProperties
+        properties.edge = edge
+        overlay.setViewProperties(properties, for: .primary)
+        controller?.updateArrangement(overlay, animated: animate)
+      }
+      orient?(
+        controller.view.window?.windowScene?.effectiveGeometry.interfaceOrientation ?? .unknown)
+    }
+    watchOrientation()
+  }
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    let hit = super.hitTest(point, with: event)
+    return hit === self && !isOpaque ? nil : hit
+  }
+}
+
 private final class SecondaryPaneView: UIView {
   var contentHeight: CGFloat? {
     didSet {
@@ -64,6 +125,46 @@ private final class SecondaryPaneView: UIView {
   override func safeAreaInsetsDidChange() {
     super.safeAreaInsetsDidChange()
     if contentHeight != nil { invalidateIntrinsicContentSize() }
+  }
+}
+
+@available(iOS 27.1, *)
+extension ArrangementSettings {
+  var overlayEdges: (portrait: NSDirectionalRectEdge, landscape: NSDirectionalRectEdge)? {
+    guard let layout, layout.hasPrefix("overlay ") else { return nil }
+    func edge(_ word: Substring) -> NSDirectionalRectEdge? {
+      switch word {
+      case "top": .top
+      case "bottom": .bottom
+      case "leading": .leading
+      case "trailing": .trailing
+      default: nil
+      }
+    }
+    let words = layout.split(whereSeparator: \.isWhitespace)
+    guard words.count == 3, let portrait = edge(words[1]), let landscape = edge(words[2])
+    else { return nil }
+    return (portrait, landscape)
+  }
+
+  // The engine admits two ordered triples. Keep the axis choice with UIKit.
+  var secondaryRanges:
+    (width: UISplitArrangement.DimensionRange, height: UISplitArrangement.DimensionRange)?
+  {
+    guard let layout, layout.hasPrefix("automatic ") else { return nil }
+    func range(_ text: Substring) -> UISplitArrangement.DimensionRange? {
+      let values = text.split(whereSeparator: \.isWhitespace).compactMap { Double($0.dropLast()) }
+      guard values.count == 3 else { return nil }
+      var range = UISplitArrangement.DimensionRange()
+      range.minimum = .fractional(values[0] / 100)
+      range.preferred = .fractional(values[1] / 100)
+      range.maximum = .fractional(values[2] / 100)
+      return range
+    }
+    let parts = layout.dropFirst("automatic ".count).split(separator: "/")
+    guard parts.count == 2, let width = range(parts[0]), let height = range(parts[1])
+    else { return nil }
+    return (width, height)
   }
 }
 
@@ -112,6 +213,28 @@ private final class Arrangements {
     objc_setAssociatedObject(host, Self.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
 
+  func placement(_ host: SessionView, _ node: UInt32) -> UInt8 {
+    var at = Int64(node)
+    while at >= 0, roots[UInt32(at)] == nil { at = host.snapshot?.parent(at) ?? -1 }
+    guard at >= 0, let pane = roots[UInt32(at)], pane.viewIfLoaded?.window != nil,
+      let pair = pairs.values.first(where: { $0.panes.contains { $0 === pane } })
+    else { return 0 }
+    let first = pane === pair.panes[0]
+    guard let own = pair.controller.state(for: first ? .primary : .secondary),
+      let other = pair.controller.state(for: first ? .secondary : .primary)
+    else { return 1 }
+    // A pane that the system shows alone lies in front of nothing and beside nothing. During an
+    // animated change UIKit can mark both hidden.
+    guard own.isHidden == other.isHidden else { return 1 }
+    let axis: UInt8 =
+      switch own.splitAxis {
+      case .horizontal: 1
+      case .vertical: 2
+      default: 0
+      }
+    return 1 | (own.zIndex > other.zIndex ? 2 : 0) | axis << 2
+  }
+
   // UIKit can mark both placements hidden across an animated change.
   // Only suppress a pane when a mounted, opaque sibling covers it.
   func covered() -> Set<UInt32> {
@@ -149,6 +272,22 @@ private final class Arrangements {
     return hidden
   }
 
+  // A plain box can have no UIView. Its layer and its first mounted descendants
+  // then move together when the pane gains or releases its controller.
+  private func mount(_ host: SessionView, _ panes: [ContentPane]) {
+    guard let scene = host.snapshot else { return }
+    var views: [ObjectIdentifier: UIView] = [:]
+    var layers: [ObjectIdentifier: CALayer] = [:]
+    func visit(_ id: UInt32) {
+      host.mount(
+        id, ordering: true, tail: false, framing: true, lastView: &views, lastLayer: &layers)
+      if host.views[id] == nil {
+        for child in host.paintChildren(id, in: scene) { visit(child) }
+      }
+    }
+    for pane in panes { visit(pane.root) }
+  }
+
   static func sync(_ host: SessionView, _ scene: Snapshot, _ revision: Revision) {
     let current = installed(host)
     guard current != nil || !revision.native_views.isEmpty else { return }
@@ -162,9 +301,13 @@ private final class Arrangements {
       let binding: ExactSceneNativeViewData? = scene.row(id, .nativeviewdata)
       let settings = changed.contains(id) ? readSettings(scene, id) : pair?.bar.settings
       let children = scene.children(id)
+      let fitted = settings?.layout == "vertical-fit" || settings?.layout == "split fit"
       guard binding != nil, let settings, children.count == 2,
-        let primary = host.views[children[0]] as? UIScrollView,
-        let secondary = host.views[children[1]] as? UIScrollView,
+        let first = scene.node(children[0]), let second = scene.node(children[1]),
+        first.kind == SceneKind.box.rawValue
+          || (first.kind == SceneKind.scroll.rawValue && host.views[children[0]] is UIScrollView),
+        (!fitted && second.kind == SceneKind.box.rawValue)
+          || (second.kind == SceneKind.scroll.rawValue && host.views[children[1]] is UIScrollView),
         let (owner, ownerNode) = owner(host, scene, id),
         let (target, frame) = host.views[id].map({ ($0, $0.bounds) }) ?? host.placement(id)
       else {
@@ -179,11 +322,10 @@ private final class Arrangements {
         state.remove(host, id, pair)
       }
       if state.pairs[id] == nil {
-        guard let first = scene.node(children[0]), let second = scene.node(children[1]) else {
-          continue
-        }
         let pair = Pair([
-          ContentPane(host, children[0], first.generation, mounted: arrangedParent),
+          ContentPane(
+            host, children[0], first.generation,
+            makePaneView: { PrimaryPaneView() }, mounted: arrangedParent),
           ContentPane(
             host, children[1], second.generation,
             makePaneView: { SecondaryPaneView() }, mounted: arrangedParent),
@@ -204,34 +346,57 @@ private final class Arrangements {
       } else if controller.view.frame != frame {
         joinLayout(host) { controller.view.frame = frame }
       }
-      let fitted = settings.layout == "vertical-fit"
+      // An overlay shows the second pane wherever the author of the first one painted nothing.
+      let primary = host.views[children[0]]
+      let secondary = host.views[children[1]] as? UIScrollView
+      let front = pair.panes[0].view!
+      let effect: ExactSceneEffect? = primary == nil ? scene.row(children[0], .effect) : nil
+      let clear =
+        settings.resolvedLayout.hasPrefix("overlay")
+        && ((primary?.alpha ?? CGFloat(effect?.opacity ?? 1)) < 1
+          || needsFullscreenBackdrop(host, children[0]))
+      if front.isOpaque == clear {
+        (front.isOpaque, front.backgroundColor) = (!clear, clear ? .clear : .systemBackground)
+      }
       (pair.panes[1].view as? SecondaryPaneView)?.contentHeight =
-        fitted ? secondary.contentSize.height : nil
+        fitted ? secondary?.contentSize.height : nil
       if settings.resolvedLayout != pair.bar.settings?.resolvedLayout {
         let animated =
           !initial && controller.view.window != nil && !UIAccessibility.isReduceMotionEnabled
+        let edges = settings.overlayEdges
+        (front as? PrimaryPaneView)?.followEdges(edges, on: controller, animated: animated)
         switch settings.resolvedLayout {
+        case _ where edges != nil: break
         case "horizontal":
           controller.updateArrangement(.split.axes(.horizontal), animated: animated)
-        case "vertical", "vertical-fit":
-          var split = UISplitArrangement().axes(.vertical)
+        case "vertical": controller.updateArrangement(.split.axes(.vertical), animated: animated)
+        case "overlay": controller.updateArrangement(.overlay, animated: animated)
+        case "overlay horizontal":
+          controller.updateArrangement(.overlay.axes(.horizontal), animated: animated)
+        case "overlay vertical":
+          controller.updateArrangement(.overlay.axes(.vertical), animated: animated)
+        default:
+          var split = UISplitArrangement()
+          if settings.layout == "vertical-fit" { split = split.axes(.vertical) }
+          var properties = split.defaultViewProperties
           if fitted {
-            var properties = split.defaultViewProperties
             properties.height.minimum = .absolute(44)
             properties.height.preferred = .intrinsic
             properties.height.maximum = .fractional(1)
             split.setViewProperties(properties, for: .secondary)
+          } else if let ranges = settings.secondaryRanges {
+            properties.width = ranges.width
+            properties.height = ranges.height
+            split.setViewProperties(properties, for: .secondary)
           }
           controller.updateArrangement(split, animated: animated)
-        case "overlay": controller.updateArrangement(.overlay, animated: animated)
-        default: controller.updateArrangement(.split, animated: animated)
         }
       }
       if initial {
         controller.didMove(toParent: owner)
-        for child in children { host.mount(child, ordering: false) }
+        state.mount(host, pair.panes)
       }
-      pair.bar.apply(settings, to: owner, primary: primary, secondary: secondary)
+      pair.bar.apply(settings, to: owner, primary: primary as? UIScrollView, secondary: secondary)
       pair.ownerNode = ownerNode
       syncArrangementTitle(host, owner, ownerNode)
     }
@@ -273,9 +438,9 @@ private final class Arrangements {
     pair.controller.willMove(toParent: nil)
     for pane in pair.panes where roots[pane.root] === pane {
       roots[pane.root] = nil
-      host.mount(pane.root)
-      pane.releaseOwner()
     }
+    mount(host, pair.panes)
+    for pane in pair.panes { pane.releaseOwner() }
     pair.controller.view.removeFromSuperview()
     pair.controller.removeFromParent()
   }

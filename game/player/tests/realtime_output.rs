@@ -6,7 +6,7 @@
 //! - Atomic pause/interrupt fade-out to silence and resume fade-in.
 //! - W1 seeded refusals for invalid banks, invalid sample rates, and rate mismatches.
 
-use exact_game_audio::{Audio, Envelope, Gain, Oscillator, SoundId, Source, Wave};
+use exact_game_audio::{Audio, Envelope, Gain, Oscillator, Samples, SoundId, Source, Wave};
 use exact_game_audio_player::{AudioRenderNode, Count, MAX_REALTIME_CHUNK};
 use exact_game_core::{
     data, Data, Game, Identity, Inbound, Input as SimInput, Present, Read, Registration, Settings,
@@ -22,6 +22,7 @@ use exact_game_sound::Sound;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 struct CountingAlloc;
 
@@ -331,6 +332,20 @@ fn dynamic_sample_rate_reconfigure_and_pause_interrupt_fade_work_cleanly() {
     assert_eq!(node.pause_bits(), PAUSE_HIDDEN);
     node.set_pause_bit(PAUSE_HIDDEN, false);
     assert_eq!(node.pause_bits(), 0);
+}
+
+#[test]
+fn rate_changes_reuse_the_registered_samples() {
+    let clip = Samples::mono(48_000, vec![100; 64]);
+    let samples = clip.data.clone();
+    let audio = bank().sound("clip", Source::Samples(clip));
+    let sound = Sound::new(&audio, Session::new(0, 0).reader());
+    let node = AudioRenderNode::from_bank(sound.bank(), HZ, 0, true).unwrap();
+    let holders = Arc::strong_count(&samples);
+    for rate in [48_000, 44_100, 44_100] {
+        node.configure(rate).unwrap();
+        assert_eq!(Arc::strong_count(&samples), holders + 1);
+    }
 }
 
 #[test]

@@ -354,9 +354,15 @@ export function inspect(html, readRegion) {
     check(() => parseAst(text), module ? scope(root, true) : root);
     asset = undefined;
   }
-  for (const url of [...modules.keys()].sort()) {
-    if (!readRegion) break;
+  const urls = readRegion ? [...modules.keys()].sort() : [];
+  for (const url of urls) {
     const source = readRegion(url);
+    // A module that starts a page names the other modules that the page may load.
+    for (const [name] of source?.matchAll(/\/regions\/[\w-]{43}\.js(?=")/g) ?? []) {
+      if (modules.has(name)) continue;
+      modules.set(name, undefined);
+      urls.push(name);
+    }
     asset = url;
     if (source === undefined) diagnostic('missing region file');
     else check(() => {

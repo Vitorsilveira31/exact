@@ -35,6 +35,7 @@ test "a held reply is late once the limit has passed":
   clock +1
   expect text "state" == "ready"
   expect text "note" == "could not confirm: timeout"
+  expect refusal "added"
   release send added
   expect text "note" == "could not confirm: timeout"
   tap "add"

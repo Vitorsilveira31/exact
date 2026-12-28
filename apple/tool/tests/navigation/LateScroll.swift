@@ -241,12 +241,11 @@ extension NavigationChecks {
 extension SessionView {
   func listAndHeading(_ text: String, in page: UIView) -> (UIScrollView, UILabel)? {
     guard
-      let list = views.values.compactMap({ $0 as? UIScrollView }).first(where: {
-        $0.isDescendant(of: page)
-      }),
       let heading = views.values.compactMap({ $0 as? UILabel }).first(where: {
-        $0.text == text && $0.isDescendant(of: list)
-      })
+        $0.text == text && $0.isDescendant(of: page)
+      }),
+      let list = sequence(first: heading as UIView, next: { $0.superview })
+        .first(where: { $0 is UIScrollView }) as? UIScrollView
     else { return nil }
     return (list, heading)
   }

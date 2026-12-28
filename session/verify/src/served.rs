@@ -48,6 +48,13 @@ fn serve(
             ))));
         }
     };
+    let platform =
+        match request.platform.as_deref().map(|name| (name, exact_session::platform(name))) {
+            Some((name, None)) => {
+                return receipt(Err(Refusal::Failed(format!("unknown platform `{name}`"))))
+            }
+            known => known.and_then(|(_, platform)| platform),
+        };
     let strict_lowering = std::env::var("EXACT_VERIFY_STRICT_LOWERING")
         .is_ok_and(|v| matches!(v.as_str(), "1" | "true"));
     let options = Options {
@@ -55,6 +62,7 @@ fn serve(
         budget: request.states.unwrap_or(BUDGET),
         offline_images: request.offline_images,
         merge,
+        platform,
         strict_lowering,
         build,
         cancelled,

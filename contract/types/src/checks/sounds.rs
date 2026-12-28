@@ -1,4 +1,4 @@
-//! `playSound(src, at=, gain=, group=, playbackRate=, pan=)`,
+//! `playSound(src, at=, gain=, group=, playbackRate=, pan=, loop=)`,
 //! `playSounds(hits)`, `stopSounds(group=)` (LLP 1096 D2; the rate and pan,
 //! LLP 1125 D10) and `setSounds(group=, gain=, playbackRate=, pan=, ramp=)`
 //! (LLP 1096 D14). Each is checked here, before the
@@ -9,7 +9,7 @@ use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, Span, UnOp};
 use std::collections::BTreeSet;
 
-const PLAY: &str = "`playSound(\"assets/kit/hat.wav\", at=performanceNow() + 100, gain=0.8, group=\"hat\", playbackRate=1.5, pan=-0.5)`: a declared sound, then `at=` (runner milliseconds, now if left out), `gain=` (0–1, 1 if left out), `group=`, `playbackRate=` (0.25–4, 1 if left out) and `pan=` (−1 left to 1 right, 0 if left out) by name";
+const PLAY: &str = "`playSound(\"assets/kit/hat.wav\", at=performanceNow() + 100, gain=0.8, group=\"hat\", playbackRate=1.5, pan=-0.5)`: a declared sound, then `at=` (runner milliseconds, now if left out), `gain=` (0–1, 1 if left out), `group=`, `playbackRate=` (0.25–4, 1 if left out), `pan=` (−1 left to 1 right, 0 if left out) and `loop=` (`true` repeats it until `stopSounds` or its page is left) by name";
 const STOP: &str = "`stopSounds()` ends every voice still sounding or waiting; `stopSounds(group=\"hat\")` ends that group's";
 const SET: &str = "`setSounds(group=\"drag\", gain=0.5, playbackRate=1.2, pan=-0.3, ramp=20)` moves what sounds and waits (in the group, when given) to the values given, by name: `gain=` (0–1), `playbackRate=` (0.25–4), `pan=` (−1–1), at least one of the three, each reached linearly over `ramp=` ms (20 if left out)";
 
@@ -129,6 +129,7 @@ fn play(args: &[Expr], scope: &Scope, shapes: &Shapes, span: Span) -> Result<(),
         let want = match option.as_str() {
             "at" | "gain" | "playbackRate" | "pan" => Ty::Number,
             "group" => Ty::String,
+            "loop" => Ty::Bool,
             other => {
                 return err(
                     "type-play-sound",

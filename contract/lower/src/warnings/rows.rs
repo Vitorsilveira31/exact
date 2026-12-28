@@ -11,10 +11,13 @@
 //! grouping by a short key, and a list of strings is most often a short set
 //! of choices or ids: neither is named. A `derive` of the join is no repair:
 //! it is one evaluation, and passes the bound at 1,000 × 1,000.
+//!
+//! Lists that all have a maximum in their type (`Row[54]`) bound the walk. One of at most
+//! [`FEW`] steps is quiet, and a longer one is named with its maximum.
 
-use crate::LowerError;
+use crate::{overflow::Overflow, LowerError};
 use contract_syntax::inline::calls::shown;
-use contract_syntax::{Expr, Node, Span};
+use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use contract_types::{infer, Checked, Ref, Scope, Shapes, Ty};
 use std::collections::BTreeSet;
 
@@ -25,6 +28,9 @@ mod own_list;
 const WALKS: &[&str] = &[
     "filter", "map", "includes", "indexOf", "join", "concat", "slice", "sortBy",
 ];
+
+/// The steps of an update that take about 7 ms, half a frame, on the Mac of the measurement.
+const FEW: u64 = 65_536;
 
 /// `data.users`, `favorites`: the receiver as written, when it is a name or
 /// a field of one, with the name it starts from.
@@ -50,10 +56,13 @@ fn data(root: &str, scope: &Scope) -> bool {
     )
 }
 
-/// Whether `e` is a list of records: a table, where a list of strings is
-/// most often a short set of choices or ids.
-fn table(e: &Expr, scope: &Scope, shapes: &Shapes) -> bool {
-    matches!(infer(e, scope, shapes), Ok(Ty::List(t) | Ty::BoundedList(t, _)) if matches!(*t, Ty::Record(_)))
+/// The item type of the list `e`, and its maximum length.
+fn list(e: &Expr, scope: &Scope, shapes: &Shapes) -> Option<(Ty, Option<u64>)> {
+    match infer(e, scope, shapes) {
+        Ok(Ty::List(t)) => Some((*t, None)),
+        Ok(Ty::BoundedList(t, most)) => Some((*t, Some(u64::from(most)))),
+        _ => None,
+    }
 }
 
 struct Rows<'a> {
@@ -61,22 +70,30 @@ struct Rows<'a> {
     /// The file's own shapes: a router's tabs and stack are records too, but
     /// each of their rows is a screen.
     declared: BTreeSet<&'a str>,
+    /// How often the current node is drawn at most, while every `for` around it has a maximum.
+    drawn: Option<u64>,
     seen: BTreeSet<(u32, u32, u32, u32)>,
     out: Vec<LowerError>,
 }
 
 impl Rows<'_> {
-    fn warn(&mut self, outer: &str, inner: &str, how: &str, span: Span) {
+    /// `most` is the maximum length of `inner`.
+    fn warn(&mut self, outer: &str, inner: &str, how: &str, most: Option<u64>, span: Span) {
+        let steps = self.drawn.zip(most).map(|(a, b)| a.saturating_mul(b));
+        if steps.is_some_and(|steps| steps <= FEW) {
+            return;
+        }
         if !self
             .seen
             .insert((span.source_id, span.line, span.col, span.end_col))
         {
             return;
         }
+        let here = steps.map_or(String::new(), |steps| format!("up to {steps} steps here, "));
         self.out.push(LowerError {
             id: "lower-row-lookup",
             message: format!(
-                "each row of `{outer}` searches `{inner}` ({how}), so an update walks every row times every item (1,000 × 1,000 is about 100 ms on a Mac): join it in the data module, giving each row the field it reads"
+                "each row of `{outer}` searches `{inner}` ({how}), so an update walks every row times every item ({here}1,000 × 1,000 is about 100 ms on a Mac): join it in the data module, giving each row the field it reads"
             ),
             span,
         });
@@ -88,13 +105,15 @@ impl Rows<'_> {
             if let (true, Some((inner, root))) =
                 (WALKS.contains(&name.as_str()), args.first().and_then(path))
             {
-                if data(root, scope) && inner != outer && table(&args[0], scope, self.shapes) {
+                let table = list(&args[0], scope, self.shapes)
+                    .filter(|(item, _)| matches!(item, Ty::Record(_)));
+                if let (Some((_, most)), true) = (table, data(root, scope) && inner != outer) {
                     let how = if contract_syntax::idioms::is_method(name) {
                         format!("`.{name}`")
                     } else {
                         format!("`{name}(…)`")
                     };
-                    self.warn(outer, &inner, &how, *span);
+                    self.warn(outer, &inner, &how, most, *span);
                 }
             }
         }
@@ -135,27 +154,28 @@ impl Rows<'_> {
                 Node::Each {
                     var,
                     index,
-                    list,
+                    list: rows,
                     body,
                     span,
                     ..
                 } => {
-                    let item = match infer(list, scope, self.shapes) {
-                        Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
-                        _ => Ty::Unknown,
-                    };
+                    let (item, most) =
+                        list(rows, scope, self.shapes).unwrap_or((Ty::Unknown, None));
                     let records =
                         matches!(&item, Ty::Record(n) if self.declared.contains(n.as_str()));
-                    let listed = path(list).filter(|(_, root)| data(root, scope));
+                    let listed = path(rows).filter(|(_, root)| data(root, scope));
                     if let (Some(outer), Some((inner, _)), true) = (outer, &listed, records) {
                         if inner != outer {
-                            self.warn(outer, inner, "a nested `for`", *span);
+                            self.warn(outer, inner, "a nested `for`", most, *span);
                         }
                     }
                     let mut inner = scope.clone();
                     inner.push_each(var, index.as_deref(), item);
                     let rows = listed.filter(|_| records).map(|(p, _)| p);
+                    let around = self.drawn;
+                    self.drawn = around.zip(most).map(|(a, b)| a.saturating_mul(b));
                     self.nodes(body, &inner, rows.as_deref().or(outer));
+                    self.drawn = around;
                 }
                 Node::Match {
                     subject,
@@ -270,6 +290,7 @@ pub(super) fn row_lookup(checked: &Checked<'_>) -> Vec<LowerError> {
             .iter()
             .map(|s| s.name.as_str())
             .collect(),
+        drawn: Some(1),
         seen: BTreeSet::new(),
         out: Vec::new(),
     };
@@ -314,6 +335,7 @@ struct Held<'c> {
     owning: BTreeSet<u32>,
     /// The `style` declarations whose rows hold.
     styles: BTreeSet<&'c str>,
+    declared: &'c [StyleDecl],
 }
 
 /// Elements that keep nothing of their own: layout, text, images, vector
@@ -376,8 +398,8 @@ const PLAIN: &[&str] = &[
 
 /// An attribute that gives its element something to keep: a handler, a
 /// Tab stop, editing, motion (CSS's, and Exact's `-exact-` motion rows such
-/// as `-exact-layout-transition` and `-exact-symbol-effect`), a scroll
-/// offset.
+/// as `-exact-layout-transition` and `-exact-symbol-effect`), scroll
+/// snapping. [`Held::scrolls`] reads the `overflow` rows together.
 fn holding_attr(name: &str) -> bool {
     let name = contract_syntax::state::state_of(name).map_or(name, |(_, row)| row);
     let name = name.strip_prefix("-exact-").unwrap_or(name);
@@ -393,7 +415,6 @@ fn holding_attr(name: &str) -> bool {
         || name.contains("transition")
         || name.contains("animation")
         || name.ends_with("effect")
-        || name.starts_with("overflow")
         || name.starts_with("scroll-snap")
 }
 
@@ -409,7 +430,23 @@ impl<'c> Held<'c> {
             .filter(|s| s.attrs.iter().any(|a| holding_attr(&a.name)))
             .map(|s| s.name.as_str())
             .collect();
-        Held { owning, styles }
+        Held {
+            owning,
+            styles,
+            declared: &checked.file.styles,
+        }
+    }
+
+    /// Whether the last `overflow` rows of an element let it scroll, under some class it can have.
+    /// A computed value may scroll. A box that only hides or clips what overflows keeps no
+    /// scroll offset.
+    fn scrolls(&self, attrs: &[Attr]) -> bool {
+        let classes = attrs.iter().filter(|a| a.name == "class");
+        crate::control_roles::Rows::classes(classes.map(|a| &a.value), self.declared)
+            .into_iter()
+            .any(|class| {
+                Overflow::of(class.into_iter().chain(attrs), "visible").may_scroll_or_is_computed()
+            })
     }
 
     /// Whether any of `nodes` holds something.
@@ -425,6 +462,7 @@ impl<'c> Held<'c> {
                     || attrs.iter().any(|a| {
                         holding_attr(&a.name) || a.name == "class" && self.class_holds(&a.value)
                     })
+                    || self.scrolls(attrs)
                     || self.holds(children)
             }
             Node::When { tag, .. }

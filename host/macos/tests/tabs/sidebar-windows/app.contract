@@ -1,0 +1,42 @@
+// Two named windows with a sidebar and a toolbar each. One page hides the tabs.
+routes nav:
+  tab library "/":
+    card "/card"
+    focus "/focus"
+  tab review "/review"
+
+component Sidebars:
+  state added = 0
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  action leave:
+    nav = back(nav)
+  action add:
+    added = added + 1
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column testId="content" flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` testId=`page-${e.name}` position="absolute" inset=0:
+                header display="flex" padding="8px 16px":
+                  text e.name role="heading"
+                  button "Add" press=add
+                column height="var(--exact-window-content-safe-area-inset-top, 1px)" testId=`title-${e.name}`
+                text `Added ${added}` testId=`added-${e.name}`
+                link href="/card" testId=`card-${e.name}`:
+                  text "Open card"
+                link href="/focus" testId=`focus-${e.name}`:
+                  text "Focus"
+                link href="/" target="notes" testId=`notes-${e.name}`:
+                  text "Open notes"
+      row role="tablist" aria-label="Sections" toolbarPlacement="sidebar-adaptable" display=(top(nav).name == "focus" ? "none" : "flex"):
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") flex=1:
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") flex=1:
+          image "symbol:star"
+          text "Review"

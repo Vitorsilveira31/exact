@@ -54,12 +54,13 @@ pub struct Planned {
     /// A diff per edited file, the lines removed (`-`) and added (`+`).
     pub diff: String,
     /// The app's synthetic tokens whose values change, each its expression
-    /// and its new value per full app tuple.
-    pub synthetic: Vec<(String, Vec<crate::Folded>)>,
+    /// and its new text per full app tuple, as in [`Planned::values`].
+    pub synthetic: Vec<(String, Vec<String>)>,
     /// Each token of the design file whose folded value changes, named as
     /// the plan's theme row names it (the declared spelling; a synthetic
-    /// token by its expression), with its CSS text per full app tuple: a
-    /// scrub's frame patches the running design's rows from these.
+    /// token by its expression), with its text there per full app tuple, a
+    /// formula where it follows a run-time dial: a scrub's frame patches the
+    /// running design's rows from these.
     pub values: Vec<(String, Vec<String>)>,
 }
 
@@ -299,7 +300,8 @@ pub fn plan(
                         Some(i) => exprs[i].0.clone(),
                         None => declared.name.value.clone(),
                     };
-                    values.push((name, c.values.iter().map(|v| v.css()).collect()));
+                    let texts = c.values.iter().map(|v| carried(v, &f.design));
+                    values.push((name, texts.collect()));
                 }
             }
         }
@@ -313,10 +315,12 @@ pub fn plan(
         for t in tokens {
             match t.strip_prefix('~').and_then(|i| i.parse::<usize>().ok()) {
                 Some(i) => {
-                    let values = folded_map
-                        .get(t.as_str())
-                        .map(|c| c.values.iter().filter_map(|v| v.color().cloned()).collect())
-                        .unwrap_or_default();
+                    let values = after.iter().zip(folded_map.get(t.as_str()));
+                    let values = values.flat_map(|(f, c)| {
+                        let colours = c.values.iter().filter(|v| v.color().is_some());
+                        colours.map(|v| carried(v, &f.design))
+                    });
+                    let values = values.collect();
                     moved.push((exprs[i].0.clone(), values));
                 }
                 None => changed.push((path.clone(), t)),
@@ -475,6 +479,14 @@ fn changed_tokens(before: Option<&Folding>, after: Option<&Folding>) -> Vec<Stri
     out
 }
 
+/// A value's text in the plan.
+fn carried(value: &crate::Value, design: &crate::Design) -> String {
+    match value.color() {
+        Some(colour) => colour.formula(&|dial| design.dials[dial].name.value.clone()),
+        None => value.css(),
+    }
+}
+
 fn eq_bare_role(a: &str, b: &str) -> bool {
     crate::exact_role(a)
         .unwrap_or(a)
@@ -498,13 +510,18 @@ fn shape(f: &Folding, retention: Option<&Retention>, vocab: &Vocab) -> String {
     let mut s = String::with_capacity(f.tokens.len() * 64 + 128);
     // An icon's sources are the plan's table and the asset set (D10).
     for i in &f.icons {
-        let _ = writeln!(s, "icon {} {:?} {:?} {:?}", i.name, i.sf, i.material, i.svg);
+        let _ = writeln!(
+            s,
+            "icon {} {:?} {:?} {:?} {:?}",
+            i.name, i.sf, i.material, i.svg, i.role
+        );
     }
     for a in &f.design.axes {
         let _ = writeln!(s, "axis {} {:?} {}", a.name.value, a.values, a.under_dark);
     }
     for d in &f.design.dials {
-        let _ = writeln!(s, "dial {} {}", d.name.value, d.kind.name());
+        let runtime = if d.runtime { " runtime" } else { "" };
+        let _ = writeln!(s, "dial {} {}{runtime}", d.name.value, d.kind.name());
     }
     let mut accent = Vec::new();
     let mut whole = Vec::new();
@@ -523,7 +540,7 @@ fn shape(f: &Folding, retention: Option<&Retention>, vocab: &Vocab) -> String {
         let varies = t
             .values
             .windows(2)
-            .any(|w| w[0] != w[1] && w[0].css() != w[1].css());
+            .any(|w| w[0] != w[1] && carried(&w[0], &f.design) != carried(&w[1], &f.design));
         // Each tuple's: whether its value is a role the web draws in the
         // accent (the JS target writes those tuples apart, `--exact-accent`),
         // and a value the plan's structure carries whole (one naming a custom

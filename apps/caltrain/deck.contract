@@ -1,0 +1,14 @@
+// The bundled page of `deck/`, for the hosts that show one. The others have a file of their
+// own beside this one, which shows the same deck in Contract.
+component Deck:
+  props:
+    loaded: action
+    message: action(string)
+  view:
+    // The hosted-deck sandbox pair (LLP 1020 §8 Q1's survey): same-origin scripts, so the
+    // agent's guest outline is live on the web arm too.
+    iframe src="/deck/index.html"
+      sandbox="allow-scripts allow-same-origin"
+      testId="deck-frame"
+      load=loaded
+      message=message

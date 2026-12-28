@@ -1,0 +1,13 @@
+check = "cargo test -p exact-cli --test module -- --ignored --exact compiler::android"
+
+builds = "Compile the Android provider with the SDK, NDK and Kotlin compiler."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-cli"
+paths = ["android", "modules", "diag/fixtures/build.module-error"]
+requires = ["command -v java", 'test -d "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/ndk"']
+
+reason = "Check that a rejected Android module call names the authored source and related errors."

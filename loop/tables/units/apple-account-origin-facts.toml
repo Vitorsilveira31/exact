@@ -1,0 +1,10 @@
+check = "env RUSTFLAGS='--cfg exact_root_settings --cfg exact_wall_clock --cfg exact_localized --cfg exact_bundle_version --cfg exact_page' cargo test -p exact-apple-account-origin --features account-files --lib --test lifecycle --test host_facts -- both_windows_restore a_preference_follows the_clock_and_bundle a_hidden_account"
+
+gate = false
+platform = "macos"
+
+package = "exact-apple-account-origin"
+
+paths = ["apple/auth", "apple/src", "auth/door", "auth/oauth", "auth/test-idp", "apps/notes/release", "engine/origin", "secrets"]
+
+reason = "Run the account host with native storage and scene support. Check settings after relaunch in one and two windows, the clock and bundle across logins, and live reads while hidden."

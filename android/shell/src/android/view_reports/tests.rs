@@ -202,12 +202,12 @@ fn jni_view_report_refusals_use_the_exception_caught_by_the_activity() {
     surface.insets([[0; 4]; 4], 2.0, 2).unwrap();
     surface.created(1, Some(()), (2, 2));
     let classes = jdk::Scratch::new("native-status");
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/jvm/dev/exact/shell/NativeStatusTarget.java");
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jvm/dev/exact/shell");
     let output = Command::new(jdk::jdk_home().join("bin/javac"))
         .arg("-d")
         .arg(&classes.0)
-        .arg(source)
+        .arg(sources.join("NativeStatusTarget.java"))
+        .arg(sources.join("InputGetters.java"))
         .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/jvm/android/graphics/Insets.java"))
         .output()
         .unwrap();
@@ -218,6 +218,8 @@ fn jni_view_report_refusals_use_the_exception_caught_by_the_activity() {
     );
     let vm = vm(Some(&classes.0));
     vm.attach_current_thread_for_scope(|env| -> Result<()> {
+        // A process holds one JVM, so its other JNI check runs here.
+        crate::java_events::tests::check_getters(env)?;
         for _ in 0..2 {
             let result = changed(env, &mut surface, 1, 8193, 200, 2.0, 500);
             check_refusal(

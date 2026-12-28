@@ -27,7 +27,10 @@ export class Steps {
     }
   }
   build(args, directory) {
-    return this.step(args.join(' '), 'command to exit successfully', limits.build,
+    return this.command(args, directory, 600000);
+  }
+  command(args, directory, milliseconds = 120000) {
+    return this.step(args.join(' '), 'command to exit successfully', milliseconds,
       () => runCommand(this.owner, args, { GAME_WEB_DIST: directory }));
   }
   group(name, run) {

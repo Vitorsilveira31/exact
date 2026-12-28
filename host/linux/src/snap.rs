@@ -118,11 +118,15 @@ pub fn stops(
                 .into_iter()
                 .enumerate()
                 {
-                    if on && snap.align[index] != 0 {
+                    let align = match snap.align[index] {
+                        0 => continue,
+                        // The container names the sides, and these distances count from the left.
+                        end @ 1..=2 if port.rtl && index == 0 => 3 - end,
+                        align => align,
+                    };
+                    if on {
                         axes[index].mandatory = mandatory;
-                        axes[index]
-                            .areas
-                            .push((start.into(), len.into(), snap.align[index]));
+                        axes[index].areas.push((start.into(), len.into(), align));
                     }
                 }
             }

@@ -80,13 +80,13 @@ component App:
               button "Clear guard" press=clear
               button "Arm guard" press=arm
               if entry.params.number == "7":
-                image "http://127.0.0.1:43189/__forms/pop-photo.png" position="absolute"
+                image "http://127.0.0.1:43189/__forms/pop-photo.png" position="absolute" alt=""
                   left=0
                   top="65%"
                   width="25%"
                   height="26%"
               else:
-                image "symbol:sf/star.fill" width=8 height=8
+                image "symbol:sf/star.fill" width=8 height=8 alt=""
       dialog id="confirmation" role="alertdialog" closedby="any" aria-label="Stay on this visit?":
         button commandfor="confirmation" command="close":
           text "Stay"

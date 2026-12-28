@@ -80,10 +80,10 @@ fn seeded_repeated_compile_exceeds_the_game_closure() {
                 .collect(),
         );
         let plan = select(&ledger, "selected").unwrap();
-        assert_eq!(bounded(plan.vulkan(), n), Ok(n));
+        assert_eq!(bounded(plan.by_module(), n), Ok(n));
         assert_eq!(bounded(plan.metal(), 2 * n), Ok(2 * n));
         assert_eq!(
-            bounded(plan.vulkan().chain(plan.vulkan().take(1)), n),
+            bounded(plan.by_module().chain(plan.by_module().take(1)), n),
             Err(n + 1)
         );
         assert_eq!(

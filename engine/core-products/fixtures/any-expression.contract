@@ -1,0 +1,52 @@
+type Item = {
+  name: string,
+  cents: number,
+}
+
+fn price(cents: number) -> string:
+  let dollars = floor(cents / 100)
+  let rest = cents % 100
+  `$${dollars}.${rest < 10 ? "0" : ""}${rest}`
+
+fn fahrenheit(celsius: number) -> number = celsius * 9 / 5 + 32
+
+component App:
+  state count = 1
+  state word = " Grüße, 日本 "
+  state day = "2026-09-03"
+  state at = 1788450000000
+  derive items = [Item(name="Milk", cents=349 * count), Item(name="Bread", cents=1200)]
+  derive names = items.map(i => i.name)
+  derive cheap = items.filter(i => i.cents < 500)
+  derive words = word.trim().slice(0, 64).split(", ")
+  action more:
+    let next = count >= 3 ? 1 : count + 1
+    count = max(1, next)
+    word = `${word.trim()}, ${next}`.slice(0, 64)
+  view:
+    column:
+      button "More" aria-label="More" press=more
+      text (count > 0 && count < 3 ? "Today" : "Away")
+      text (count <= 1 || !(count != 2) ? "Few" : "Many")
+      text `${-count} ${count - 3} ${count / 4} ${count * 7 % 4}`
+      text `${price(items.at(0)?.cents ?? 0)} ${names.join(" + ")} ${cheap.length}`
+      text `${names.includes("Milk")} ${names.indexOf("Bread")} ${names.concat(["Tea"]).slice(1).length}`
+      text `${sum(items.map(i => i.cents))} ${range(min(count + 2, 8)).length} ${[names, names].flat().length}`
+      text `${sortBy(items, i => i.name).map(i => i.name).join(" ")} ${cheap.isEmpty()}`
+      text `${word.trim().toUpperCase()} ${word.toLowerCase().trim()} ${firstGraphemes(word.trim(), 3)}`
+      text `${word.trim().slice(0, 2)} ${word.includes("ß")} ${word.startsWith(" ")} ${word.endsWith("x")}`
+      text `${word.trim().replaceAll("ß", "ss")} ${words.length} ${word.indexOf(",")} ${word.length}`
+      text `${floor(count + 0.5)} ${ceil(count + 0.5)} ${round(count + 0.5)} ${min(count, 3)} ${max(count, 3)}`
+      text `${sqrt(count + 8)} ${cbrt(count + 7)} ${pow(count + 1, 3)} ${exp(count - 1)} ${log(count)}`
+      text `${sin(count).toFixed(3)} ${cos(count).toFixed(3)} ${atan2(count, 1).toFixed(3)}`
+      text `${fahrenheit(count)} ${fahrenheit(count * 10)} ${fahrenheit(-count)}`
+      text `${parseNumber("12.5") ?? count} ${formatDecimal(count * 1234, 2)}`
+      text `${formatNumber(count * 1249, "compact")} ${formatNumber(count * 1249.5, "decimal", 1)}`
+      text `${formatNumber(count / 8, "percent")} ${formatNumber(count * 3, "currency", "USD")}`
+      text `${formatNumber(count * 4200000, "file")} ${formatDuration(count * 3660000, "short")}`
+      text `${relativeTime(count * 300000)} ${relativeTime(-count * 5400000, "minutes")}`
+      text `${formatDate(at, 0, "medium")} ${formatDate(at, 0, "full")} ${formatTime(at, 0, "short")}`
+      text `${formatDate(day, 0, "month-year")} ${formatDateRange(day, "2026-09-09", "medium")}`
+      text `${formatDay(at, at + count * 86400000, 0, "day")} ${calendarAdd(day, count, "days") ?? ""}`
+      text `${calendarDiff(day, "2026-12-25", "days") ?? 0} ${utcOffsetAt(at, "Europe/Berlin") ?? 0}`
+      text `${timestampAt(day, "09:30", "Europe/Berlin") ?? 0} ${encodeURIComponent(word.trim())}`

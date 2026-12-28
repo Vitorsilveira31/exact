@@ -5,9 +5,12 @@
 use super::*;
 #[cfg(feature = "toggles")]
 use display::host::choosing::Choice;
-use display::{frame::Grid, paint::Control, Rect};
+use display::{bars::Axis, frame::Grid, paint::Control, Rect};
 use exact_scene::{flag, state, Authored, Kind as SceneKind, Role, Snapshot, Text};
-use std::sync::{Mutex, Weak};
+use std::{
+    collections::HashSet,
+    sync::{Mutex, Weak},
+};
 
 /// The same element in every frame until the page removes it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -69,15 +72,20 @@ pub struct Element {
     pub name: String,
     /// A field's text or a select's option. A password has none.
     pub value: Option<String>,
+    /// The text that `aria-describedby` names.
+    pub description: String,
     /// The keys that press it, as `aria-keyshortcuts` spells them.
     pub keys: Option<String>,
-    /// A slider's value, least, most, small step and large step.
+    /// Value, minimum, maximum and two steps. Progress has no steps.
     pub range: Option<[f64; 5]>,
+    /// Horizontal and vertical scroll percentages and visible shares.
+    pub scroll: Option<[Scroll; 2]>,
     /// The visible part in client pixels. It is empty when scrolled away.
     pub bounds: Rect,
     /// The bits of `exact_scene::state` that the page set.
     pub state: u32,
     pub enabled: bool,
+    pub multiline: bool,
     /// A field that shows its text but takes none.
     pub read_only: bool,
     pub focusable: bool,
@@ -92,12 +100,13 @@ pub struct Element {
 pub struct Tree {
     pub items: Vec<Element>,
     index: HashMap<u32, u32>,
+    /// Only elements with more than one painted rectangle need a finer hit test.
+    fragments: HashMap<u32, Vec<Rect>>,
 }
 
 impl Tree {
     pub fn at(&self, id: Id) -> Option<&Element> {
-        let item = &self.items[self.place(id)? as usize];
-        Some(item)
+        self.items.get(self.place(id)? as usize)
     }
 
     pub fn place(&self, id: Id) -> Option<u32> {
@@ -112,8 +121,42 @@ impl Tree {
 
     /// The deepest element at a point of the window.
     pub fn hit(&self, x: i32, y: i32) -> Option<&Element> {
-        self.items.iter().rev().find(|e| e.bounds.contains(x, y))
+        self.items.iter().rev().find(|e| {
+            e.bounds.contains(x, y)
+                && self
+                    .fragments
+                    .get(&e.id.node)
+                    .is_none_or(|parts| parts.iter().any(|r| r.contains(x, y)))
+        })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scroll {
+    pub position: Option<f64>,
+    pub view: f64,
+}
+
+impl Scroll {
+    fn read((at, limit, size): (f32, f32, f32)) -> Self {
+        let limit = f64::from(limit);
+        let size = f64::from(size);
+        Self {
+            position: (limit > 0.).then(|| 100. * f64::from(at) / limit),
+            view: if limit > 0. {
+                100. * size / (size + limit)
+            } else {
+                100.
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Movement {
+    Percent(f64),
+    Line(f32),
+    Page(f32),
 }
 
 /// What a client asks of one element.
@@ -124,6 +167,7 @@ pub enum Action {
     Show,
     Write(String),
     Slide(f64),
+    Scroll([Option<Movement>; 2]),
     #[cfg(feature = "toggles")]
     Choose(Choice),
 }
@@ -191,14 +235,13 @@ impl Viewport {
             return;
         }
         let grid = Grid::new(host.size(), self.shown);
-        let places = places.iter().map(|c| (c.node, (c.rect, c.clip)));
         let written = |node| {
             #[cfg(feature = "forms")]
             return self.forms.text(node).map(str::to_owned);
             #[cfg(not(feature = "forms"))]
             None::<String>.filter(|_: &String| node == 0)
         };
-        let tree = build(host, &written, grid, places.collect());
+        let tree = build(host, &written, grid, places);
         let mut shown = slot.lock().unwrap();
         if *shown.tree == tree {
             return;
@@ -227,6 +270,23 @@ impl Viewport {
             Action::Show => host.show_node(node),
             _ if !host.usable(node) => (),
             Action::Press => host.press(node)?,
+            Action::Scroll(moves) => {
+                // Resolve relative moves here so successive calls before a paint add up.
+                for axis in [Axis::Across, Axis::Down] {
+                    let asked = moves[axis as usize].zip(host.extent(node, axis));
+                    let Some((motion, (_, limit, size))) = asked else {
+                        continue;
+                    };
+                    let line = display::font::LINE as f32;
+                    match motion {
+                        Movement::Percent(p) => {
+                            host.seek(node, axis, (p * f64::from(limit) / 100.) as f32)
+                        }
+                        Movement::Line(by) => host.travel(node, axis, by * line),
+                        Movement::Page(by) => host.travel(node, axis, by * (size - line).max(line)),
+                    }
+                }
+            }
             Action::Focus => {
                 host.set_focus(Some(node));
                 host.show_node(node);
@@ -236,7 +296,7 @@ impl Viewport {
             #[cfg(feature = "toggles")]
             Action::Write(title) if host.choices(node).is_some() => {
                 let all = host.choices(node).unwrap().options;
-                if let Some(choice) = all.iter().find(|c| c.title == title) {
+                if let Some(choice) = all.iter().find(|c| c.lines().0 == title) {
                     host.choose(node, choice)?;
                 }
             }
@@ -256,7 +316,7 @@ impl Viewport {
 }
 
 /// The text shown inside a node. Runs of one paragraph join, and paragraphs do not.
-fn words(scene: &Snapshot, node: u32, out: &mut String) {
+pub(super) fn words(scene: &Snapshot, node: u32, out: &mut String) {
     let kind = |id: u32| scene.item(id).and_then(|i| SceneKind::of(i.node.kind));
     let text = |id: Option<u32>| id.and_then(kind) == Some(SceneKind::Text);
     if text(Some(node)) && !text(scene.parent(node)) && !out.is_empty() && !out.ends_with(' ') {
@@ -277,15 +337,56 @@ fn build<C: Sources>(
     host: &Host<C>,
     written: &impl Fn(u32) -> Option<String>,
     grid: Grid,
-    places: HashMap<u32, (Rect, Rect)>,
+    painted: &[Control],
 ) -> Tree {
     let mut tree = Tree::default();
+    let mut places = HashMap::with_capacity(painted.len());
+    for c in painted {
+        let rect = grid.rect(c.rect.intersect(c.clip));
+        places
+            .entry(c.node)
+            .and_modify(|bounds: &mut Rect| {
+                tree.fragments
+                    .entry(c.node)
+                    .or_insert_with(|| vec![*bounds])
+                    .push(rect);
+                if !rect.is_empty() {
+                    *bounds = if bounds.is_empty() {
+                        rect
+                    } else {
+                        bounds.span(rect)
+                    };
+                }
+            })
+            .or_insert(rect);
+    }
     let scene = host.snapshot();
+    let companion = host.companion();
+    let index = std::cell::OnceCell::new();
+    let explain = |node: u32, ids: &str| {
+        let named = index.get_or_init(|| {
+            let ids = companion.nodes.values();
+            let ids = ids.filter_map(|m| m.described_by.as_deref());
+            let wanted: HashSet<_> = ids.flat_map(str::split_ascii_whitespace).collect();
+            companion.nearest(scene, |id| wanted.contains(id))
+        });
+        let mut all = String::new();
+        for id in ids.split_ascii_whitespace() {
+            if let Some(text) = named.find(scene, node, id) {
+                words(scene, text, &mut all);
+            }
+        }
+        all
+    };
     // A dialog's place in the page is where its author wrote it. What the
     // dialog covers was not painted into `places`.
-    let mut stack: Vec<(u32, Option<u32>)> =
-        scene.roots().iter().rev().map(|&n| (n, None)).collect();
-    while let Some((node, parent)) = stack.pop() {
+    let mut stack: Vec<_> = scene
+        .roots()
+        .iter()
+        .rev()
+        .map(|&n| (n, None, false))
+        .collect();
+    while let Some((node, parent, mut part)) = stack.pop() {
         let Some(item) = scene.item(node) else {
             continue;
         };
@@ -295,16 +396,31 @@ fn build<C: Sources>(
             continue;
         }
         let mut inside = parent;
-        let place = places.get(&node);
+        // A heading or control speaks for its contents. A part with its own
+        // tabindex still needs an element for the reader to follow.
+        let place = places
+            .get(&node)
+            .filter(|_| !part || companion.node(node).is_some_and(|m| m.tab_index.is_some()));
         if let Some((kind, name)) = place.and_then(|_| describe(host, node)) {
-            let (rect, clip) = place.unwrap();
+            let bounds = *place.unwrap();
             let id = Id::of(host, node).unwrap();
             let value = match kind {
                 Kind::Field { secure: false } => Some(written(node).unwrap_or_default()),
                 #[cfg(feature = "toggles")]
                 Kind::Choice => host
                     .choices(node)
-                    .and_then(|c| Some(c.options.get(c.selected?)?.title.clone())),
+                    .and_then(|c| Some(c.options.get(c.selected?)?.lines().0.to_owned())),
+                _ => None,
+            };
+            let range = match (kind, authored) {
+                #[cfg(feature = "slider")]
+                (Kind::Slider, _) => host
+                    .slider_value(node)
+                    .map(|s| [s.value, s.min, s.max, s.small_change, s.large_change]),
+                // The frame carries the filled fraction in millionths.
+                (Kind::Progress, Some(row)) if states & state::VALUED != 0 => {
+                    Some([f64::from(row.value) / 10_000., 0., 100., 0., 0.])
+                }
                 _ => None,
             };
             let at = tree.items.len() as u32;
@@ -313,7 +429,7 @@ fn build<C: Sources>(
                 tree.items[parent as usize].children.push(at);
             }
             let flags = item.node.flags;
-            let usable = !host.companion().authored_inert(scene, node);
+            let usable = host.usable(node);
             let reach = flag::PRESSABLE | flag::EDITABLE | flag::FOCUSABLE;
             let facts = host.companion().nodes.get(&node);
             tree.items.push(Element {
@@ -321,21 +437,30 @@ fn build<C: Sources>(
                 kind,
                 name,
                 value,
-                range: slider(host, node),
-                bounds: grid.rect(rect.intersect(*clip)),
+                range,
+                scroll: (flags & flag::SCROLLS != 0).then(|| {
+                    // An empty pane has no clip row, but still owns both axes.
+                    [Axis::Across, Axis::Down]
+                        .map(|axis| Scroll::read(host.extent(node, axis).unwrap_or_default()))
+                }),
+                bounds,
                 state: states,
-                enabled: flags & flag::DISABLED == 0 && usable,
+                enabled: usable,
+                description: facts
+                    .and_then(|m| m.described_by.as_ref())
+                    .map_or_else(String::new, |ids| explain(node, ids)),
                 keys: facts.and_then(|m| m.aria_keyshortcuts.clone()),
+                multiline: flags & flag::FIELDMULTILINE != 0,
                 read_only: facts
                     .and_then(|m| m.preferences.as_ref())
                     .is_some_and(|p| p.read_only),
-                focusable: flags & reach != 0 && flags & flag::DISABLED == 0 && usable,
+                focusable: (flags & reach != 0 || host.text_action(node)) && usable,
                 focused: host.focus() == Some(node),
                 parent,
                 children: Vec::new(),
             });
             inside = Some(at);
-            // The name of these is their whole content.
+            // A paragraph keeps its full name. Only its interactive runs have places.
             let whole = kind.presses()
                 || matches!(
                     kind,
@@ -347,24 +472,16 @@ fn build<C: Sources>(
                         | Kind::Slider
                         | Kind::Choice
                 );
-            if whole {
-                continue;
-            }
+            part |= whole && SceneKind::of(item.node.kind) != Some(SceneKind::Text);
         }
-        stack.extend(item.children.iter().rev().map(|&child| (child, inside)));
+        stack.extend(
+            item.children
+                .iter()
+                .rev()
+                .map(|&child| (child, inside, part)),
+        );
     }
     tree
-}
-
-#[cfg(feature = "slider")]
-fn slider<C: Sources>(host: &Host<C>, node: u32) -> Option<[f64; 5]> {
-    let s = host.slider_value(node)?;
-    Some([s.value, s.min, s.max, s.small_change, s.large_change])
-}
-
-#[cfg(not(feature = "slider"))]
-fn slider<C: Sources>(_: &Host<C>, _: u32) -> Option<[f64; 5]> {
-    None
 }
 
 /// What an element is, and its name. None passes its children to its parent.
@@ -398,8 +515,13 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
     if SceneKind::of(item.kind) == Some(SceneKind::WebView) {
         return Some((Kind::Page, label()));
     }
-    let role = scene.role(node)?;
-    let kind = match role {
+    let nested_text = || {
+        let parent = scene.parent(node).and_then(|id| scene.item(id));
+        SceneKind::of(item.kind) == Some(SceneKind::Text)
+            && parent.is_some_and(|p| SceneKind::of(p.node.kind) == Some(SceneKind::Text))
+    };
+    let kind = match scene.role(node)? {
+        _ if meta.is_some_and(|m| m.href.is_some() || m.has_press && nested_text()) => Kind::Link,
         Role::Heading => {
             let level = scene
                 .row::<exact_scene::Heading>(node)
@@ -419,10 +541,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Role::Listitem => Kind::Row,
         Role::Dialog | Role::Alertdialog => Kind::Dialog,
         _ if tag == Some("dialog") => Kind::Dialog,
-        _ if meta.is_some_and(|m| m.has_press) => match meta.is_some_and(|m| m.href.is_some()) {
-            true => Kind::Link,
-            false => Kind::Button,
-        },
+        _ if meta.is_some_and(|m| m.has_press) => Kind::Button,
         _ if SceneKind::of(item.kind) == Some(SceneKind::Text) => Kind::Text,
         _ if item.flags & flag::SCROLLS != 0 => Kind::Scroller,
         _ => Kind::Group,
@@ -441,5 +560,7 @@ fn describe<C: Sources>(host: &Host<C>, node: u32) -> Option<(Kind, String)> {
         Kind::Group => live || !name.trim().is_empty(),
         _ => true,
     };
-    speaks.then_some((kind, name))
+    // A reader follows the focus, so what can take it is there without a name too.
+    let stops = meta.is_some_and(|m| m.tab_index.is_some());
+    (speaks || stops).then_some((kind, name))
 }

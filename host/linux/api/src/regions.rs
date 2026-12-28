@@ -116,12 +116,14 @@ impl Profile {
     }
 
     pub fn validate(self, app: &App, p: &Plan) -> Result<Vec<Site>, String> {
+        let used = interactions(p, false);
+        motion::owned(app, p, Provider::Regions, used.drags)?;
         if app.payload.is_some()
             || app.world.is_some()
             || app.binding.is_some()
             || !app.images.empty()
             || !app.vectors.is_empty()
-            || interactions(p, false) != Default::default()
+            || used != Default::default()
         {
             return Err(
                 "private regions require a dedicated presenter without additional providers".into(),
@@ -254,7 +256,7 @@ pub fn decode(bytes: &[u8]) -> Result<(App, Plan), String> {
         .ok_or("unknown Linux region binding")?;
     header.schema = None;
     header.app.regions = Some(profile);
-    let p = Plan::decode_runtime(payload).map_err(|e| format!("{e:?}"))?;
+    let p = Plan::decode(payload).map_err(|e| format!("{e:?}"))?;
     let app = validate_header::<false, true>(header, &p)?;
     profile.validate(&app, &p)?;
     Ok((app, p))

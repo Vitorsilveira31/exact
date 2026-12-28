@@ -1,9 +1,11 @@
 package exact.android
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.ImageDecoder
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.session.MediaSession
 import android.os.Handler
 import com.sun.net.httpserver.HttpServer
 import exact.android.VideoPlaybackTest.Clip
@@ -21,15 +23,22 @@ internal object AudioPlaybackTest {
     private const val PAUSED = 1
     private const val MUTED = 1 shl 2
     private const val COVERED = 1 shl 6
-    private const val TICKS = 1 shl 8
+    private const val TICKS = 1 shl 11
     private const val SONG = "https://example.org/song.mp3"
 
-    private class Row(val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG)
+    class Row(
+        val node: Int, val flags: Int = 0, val volume: Float = 1f, val payload: String = SONG,
+        val id: String = "", val rate: Float = 1f, val position: Float = -1f,
+    )
 
-    private class Room(clip: Clip? = null, reports: PlayerReports? = null) : AudioActivity() {
+    class Room(clip: Clip? = null, reports: PlayerReports? = null) : PlaybackLevelActivity() {
         val manager = clip?.manager ?: AudioManager()
         val service = PlaybackService()
         var refuses = false
+        var server: (String) -> String = { it }
+        private val app = Context()
+
+        override fun getApplicationContext() = app
 
         override fun startForegroundService(intent: Intent) {
             check(!refuses) { "the app is in the background" }
@@ -38,20 +47,31 @@ internal object AudioPlaybackTest {
 
         init {
             services[AudioManager::class.java] = manager
-            bindAudio(clip?.host?.stories ?: StoryHost().also { it.reports = reports }) { it }
+            bindAudio(clip?.host?.stories ?: StoryHost().also { it.reports = reports }) { server(it) }
             onStart()
         }
 
         fun send(vararg rows: Row) {
             val buf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
-            buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.payload.length })
+            buf.putInt(0x45584155).putInt(0)
             for (row in rows) {
-                buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(1f)
+                buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
+                if (MEDIA_SEEK) buf.putFloat(row.position)
                 buf.putInt(row.payload.length).put(row.payload.toByteArray())
+                if (PLAYBACK_LEVEL) buf.putInt(row.id.length).put(row.id.toByteArray())
             }
+            buf.putInt(4, buf.position() - 8)
             buf.flip()
             applyAudio(buf)
             Handler.settle()
+        }
+
+        /** Runs `fastSeek` for the sound 1, in a scene that changes nothing else. */
+        fun seek(ms: Int) {
+            val tail = ByteBuffer.allocate(20).order(ByteOrder.LITTLE_ENDIAN)
+            tail.putInt(0x4558534B).putInt(1).putInt(1).putInt(ms).putInt(7).flip()
+            tail.readSeeks { node, ms -> seekAudio(node, ms) }
+            check(tail.remaining() == 4) { "the reader takes its own words" }
         }
 
         /** Sends the rows and prepares the player of the last one. */
@@ -85,6 +105,9 @@ internal object AudioPlaybackTest {
         withoutFocus()
         withoutService()
         events()
+        fastSeeks()
+        boundTime()
+        replayAtEnd()
         picture()
         remotePicture()
         println("AudioPlaybackTest passed")
@@ -151,7 +174,8 @@ internal object AudioPlaybackTest {
         heard.expect("play, timeupdate 60.0, ended", "the end")
         room.send(Row(1, PAUSED or TICKS))
         room.send(Row(1, TICKS))
-        heard.expect("play", "Play after the end")
+        song.finishSeek(0)
+        heard.expect("timeupdate 0.0, play", "Play after the end")
         song.fail()
         heard.expect("error", "a failure")
         room.send(Row(1, PAUSED or TICKS))
@@ -163,6 +187,119 @@ internal object AudioPlaybackTest {
         room.manager.granted = false
         room.open(Row(1, TICKS))
         heard.expect("durationchange 60.0, pause", "a refused focus")
+        room.onDestroy()
+    }
+
+    private fun fastSeeks() {
+        val heard = Heard { "1 $SONG" }
+        val room = Room(reports = heard.reports)
+        room.send(Row(1, PAUSED or TICKS))
+        room.seek(1_000)
+        room.seek(3_000)
+        val song = MediaPlayer.latest
+        song.told("", "a player that is not ready")
+        song.prepare()
+        check("seek 3000 closest" in song.calls && "seek 1000 closest" !in song.calls) { "ready: ${song.calls}" }
+        song.finishSeek(3_000)
+        heard.expect("durationchange 60.0, timeupdate 3.0", "ready")
+        song.take()
+        for (run in 1..2) {
+            room.seek(2_000)
+            check(song.take() == "seek 2000 closest") { "run $run while paused" }
+            song.finishSeek(2_000)
+            heard.expect("timeupdate 2.0", "run $run")
+        }
+        room.send(Row(1, TICKS))
+        song.told("start", "Play after a move")
+        room.connect()
+        room.seek(9_000)
+        song.finishSeek(9_000)
+        val session = room.serviceIntent.getParcelableExtra<MediaSession.Token>("session")!!.session
+        check(session.state?.position == 9_000L) { "the system controls are at ${session.state?.position}" }
+        heard.expect("play, timeupdate 9.0", "a move while it plays")
+        song.runs(1f)
+        heard.expect("playing 9.0", "the sound at its new place")
+        room.seek(8_000)
+        song.runs(1f)
+        song.runs(0f)
+        heard.expect("", "a move on its way")
+        song.finishSeek(8_000)
+        song.runs(1f)
+        heard.expect("timeupdate 8.0, playing 8.0", "a move that arrived")
+
+        song.complete()
+        song.take()
+        room.seek(4_000)
+        song.finishSeek(4_000)
+        song.told("", "a finished sound waits")
+        room.send(Row(1, PAUSED or TICKS))
+        room.send(Row(1, TICKS))
+        song.told("start", "Play after it")
+        room.connect()
+        room.press("Pause")
+        song.take()
+        room.seek(60_000)
+        room.press("Play")
+        check("seek 0 closest" in song.calls)
+        song.finishSeek(60_000)
+        song.told("", "the first move came to the end")
+        song.finishSeek(0)
+        song.told("start", "system Play after the player returned")
+        room.onDestroy()
+    }
+
+    private fun replayAtEnd() {
+        for (how in listOf("paused", "first bind", "before preparation")) {
+            val heard = Heard { "1 $SONG" }
+            val room = Room(reports = heard.reports)
+            when (how) {
+                "paused" -> {
+                    val song = room.open(Row(1, PAUSED or TICKS, position = 60f))
+                    song.finishSeek(60_000)
+                    heard.expect("durationchange 60.0, timeupdate 60.0", "paused at the end")
+                    room.send(Row(1, position = 60f))
+                    check(MediaPlayer.latest !== song) { "the decoder kept its first seek at EOF" }
+                    MediaPlayer.latest.prepare()
+                }
+                "first bind" -> room.open(Row(1, position = 60f))
+                else -> {
+                    room.send(Row(1))
+                    room.seek(60_000)
+                    MediaPlayer.latest.prepare()
+                }
+            }
+            val song = MediaPlayer.latest
+            check("seek 0 closest" in song.calls && "start" !in song.calls) { "$how: ${song.calls}" }
+            song.finishSeek(0)
+            song.told("start", how)
+            room.onDestroy()
+        }
+    }
+
+    /** `currentTime` moves the sound when its value changes, and neither starts nor stops it. */
+    private fun boundTime() {
+        val heard = Heard { "1 $SONG" }
+        val room = Room(reports = heard.reports)
+        val song = room.open(Row(1, PAUSED or TICKS, position = 3f))
+        song.finishSeek(3_000)
+        heard.expect("durationchange 60.0, timeupdate 3.0", "the first time")
+        check("seek 3000 closest" in song.calls && song.position == 3_000) { "ready: ${song.calls}" }
+        song.told("", "a paused sound that moves")
+        room.send(Row(1, TICKS, position = 3f))
+        val played = song.take()
+        check(played.endsWith("start") && "seek" !in played) { "Play with the same time: $played" }
+        room.send(Row(1, TICKS, position = 12.5f))
+        val moved = song.take().split(' ').filter { it in setOf("seek", "12500", "start", "pause") }
+        check(moved == listOf("seek", "12500")) { "a time while it plays: $moved" }
+        song.finishSeek(12_500)
+        heard.expect("play, timeupdate 12.5", "a time while it plays")
+        room.send(Row(1, TICKS, volume = 0.5f, position = 12.5f))
+        room.send(Row(1, TICKS))
+        check("seek" !in song.take()) { "the same time, or none, moved the sound" }
+        song.fail()
+        room.send(Row(1, PAUSED or TICKS, position = 7f))
+        val again = room.open(Row(1, TICKS, position = 7f))
+        check("seek 7000 closest" in again.calls && again.calls.last() == "start") { "Play after a failure: ${again.calls}" }
         room.onDestroy()
     }
 

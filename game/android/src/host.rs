@@ -54,6 +54,34 @@ pub trait AndroidSurfaceOps<D: Device> {
     fn close_lost(&mut self, d: &mut D);
 }
 
+/// Where the frame thread's save envelopes go.
+pub trait Envelopes {
+    fn write_envelope(
+        &mut self,
+        seq: SaveSeq,
+        bytes: &[u8],
+        aside: Option<&Refusal>,
+    ) -> Result<(), Refusal>;
+}
+
+impl Envelopes for AtomicSaveWriter {
+    fn write_envelope(
+        &mut self,
+        seq: SaveSeq,
+        bytes: &[u8],
+        aside: Option<&Refusal>,
+    ) -> Result<(), Refusal> {
+        AtomicSaveWriter::write_envelope(self, seq, bytes, aside)
+    }
+}
+
+/// An app's `Surface` has no save file (LLP 1009 D5).
+impl Envelopes for () {
+    fn write_envelope(&mut self, _: SaveSeq, _: &[u8], _: Option<&Refusal>) -> Result<(), Refusal> {
+        Ok(())
+    }
+}
+
 /// Frame-thread host adapter bridging `exact-game-mount` to Android's Vulkan
 /// surface, dual clock domains, and atomic monotonic save writer.
 pub struct AndroidFrameHost<
@@ -61,12 +89,13 @@ pub struct AndroidFrameHost<
     E: FrameExecutor<D>,
     S: AndroidSurfaceOps<D>,
     C: AndroidClocks,
+    V = AtomicSaveWriter,
 > {
     executor: E,
     surface: S,
     clocks: C,
     launch: LaunchClock,
-    saves: AtomicSaveWriter,
+    saves: V,
     mount_id: u64,
     next_seq: u64,
     outputs: VecDeque<Output>,
@@ -93,6 +122,35 @@ impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks>
         mount_id: u64,
     ) -> Self {
         let next_seq = saves.last_written().seq.saturating_add(1);
+        Self::with(executor, surface, clocks, launch, saves, mount_id, next_seq)
+    }
+
+    pub fn saves(&self) -> &AtomicSaveWriter {
+        &self.saves
+    }
+}
+
+impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks>
+    AndroidFrameHost<D, E, S, C, ()>
+{
+    /// A host for a mount that keeps nothing.
+    pub fn unsaved(executor: E, surface: S, clocks: C, launch: LaunchClock) -> Self {
+        Self::with(executor, surface, clocks, launch, (), 0, 0)
+    }
+}
+
+impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks, V>
+    AndroidFrameHost<D, E, S, C, V>
+{
+    fn with(
+        executor: E,
+        surface: S,
+        clocks: C,
+        launch: LaunchClock,
+        saves: V,
+        mount_id: u64,
+        next_seq: u64,
+    ) -> Self {
         Self {
             executor,
             surface,
@@ -122,14 +180,10 @@ impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks>
     pub fn dropped_outputs(&self) -> u64 {
         self.dropped
     }
-
-    pub fn saves(&self) -> &AtomicSaveWriter {
-        &self.saves
-    }
 }
 
-impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks> FrameHost<D>
-    for AndroidFrameHost<D, E, S, C>
+impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks, V: Envelopes>
+    FrameHost<D> for AndroidFrameHost<D, E, S, C, V>
 {
     type Executor = E;
     type Window = S::Window;
@@ -196,8 +250,8 @@ impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks> 
     }
 }
 
-impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks> Pictures
-    for AndroidFrameHost<D, E, S, C>
+impl<D: Device, E: FrameExecutor<D>, S: AndroidSurfaceOps<D>, C: AndroidClocks, V> Pictures
+    for AndroidFrameHost<D, E, S, C, V>
 {
     /// Latched as each reading is output, so a reader that comes late, or
     /// after the kept outputs dropped it, still reads the first.

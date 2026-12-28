@@ -19,7 +19,7 @@ fn app(tag: &str, design: &str) -> std::path::PathBuf {
     dir
 }
 
-fn contract(args: &[&str]) -> (bool, String, String) {
+pub(crate) fn contract(args: &[&str]) -> (bool, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_contract"))
         .args(args)
         .output()

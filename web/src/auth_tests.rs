@@ -16,7 +16,6 @@ fn account_hooks_leave_button_captions_intact() {
         let html = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
         assert!(html.contains(&format!(">{caption}<")));
         assert!(html.contains(&format!(r#"text:"{caption}""#)));
-        assert!(html.contains("const session=accountId()"));
         assert!(html.contains(r#"text:"credentials:'omit'""#));
         assert!(html.contains(r#"text:"/*account.runtime*/""#));
     }
@@ -92,10 +91,13 @@ fn page_fence_drops_the_previous_login_even_when_the_query_stays_the_same() {
         "esm",
         "settings",
         "source-host",
+        "module-login",
         "partition",
         "observers",
         "instances",
         "handlers",
+        "answers",
+        "views",
     ]
     .into_iter()
     .fold(super::account_script(true).unwrap(), |script, feature| {
@@ -157,7 +159,7 @@ fn account_hooks_require_one_template_location() {
     assert_eq!(account.matches("raw:parsed").count(), 1);
     let web = contract::web_auth(&manifest).unwrap().unwrap();
     let runtime = crate::mutation::full_transaction();
-    let wire = |source| super::runtime(&plan, Some(&web), source);
+    let wire = |source| super::runtime(&plan, Some(&web), false, source);
     assert!(wire(runtime.clone()).unwrap().contains("const accountApp="));
     for invalid in [String::new(), super::ACCOUNT_RUNTIME.repeat(2)] {
         assert!(wire(runtime.replace(super::ACCOUNT_RUNTIME, &invalid)).is_err());

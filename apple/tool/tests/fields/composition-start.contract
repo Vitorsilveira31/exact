@@ -1,0 +1,45 @@
+component App:
+  state word = ""
+  state notes = ""
+  state log = "Log:"
+  state locked = false
+  state held = false
+  state helped = true
+  action begin(value: string, e: CompositionEvent):
+    log = `${log}start ${value}|${e.data};`
+    locked = value == "Lock"
+    held = value == "Hold"
+  action edit(value: string):
+    word = value
+    log = `${log}input ${value};`
+  action note(value: string):
+    notes = value
+    log = `${log}input ${value};`
+  action finish(value: string, e: CompositionEvent):
+    log = `${log}end ${value}|${e.data};`
+  action assign(value: string):
+    word = value
+    notes = value
+  action help:
+    helped = !helped
+  action unlock:
+    locked = false
+    held = false
+    log = "Log:"
+  view:
+    column:
+      input value=word input=edit compositionstart=begin compositionend=finish disabled=locked readonly=held writingsuggestions=false aria-label="Word" testId="word" width=200 height=30
+      textarea value=notes input=note compositionstart=begin compositionend=finish disabled=locked readonly=held aria-label="Notes" testId="notes" width=200 height=60
+      input writingsuggestions=helped -exact-smart-insert-delete=helped aria-label="Plain" testId="plain" width=200 height=30
+      text log testId="log"
+      button press=assign("Lock") aria-label="Lock" testId="lock":
+        text "Lock"
+      button press=assign("Hold") aria-label="Hold" testId="hold":
+        text "Hold"
+      button press=help aria-label="Help" testId="help":
+        text "Help"
+      button press=unlock aria-label="Unlock" testId="unlock":
+        text "Unlock"
+      list virtualized=true width=180 height=32 estimated-item-height=32:
+        for row in [1] key=row:
+          text "Row" height=32

@@ -52,7 +52,7 @@ import UIKit
         && scene.row(id, .cliprect) as ExactSceneClipRect? == nil
     }
     guard scene.role(id) == .radiogroup, plain(id),
-      host.accessState(id) & (SceneState.customRadioGroup | SceneState.vertical) == 0
+      host.accessState(id) & (SceneState.customSegments | SceneState.vertical) == 0
     else { return [] }
 
     var items: [SceneButton] = []
@@ -106,7 +106,7 @@ import UIKit
   }
 }
 
-final class RadioSegments: UISegmentedControl {
+final class RadioSegments: RepeatTapSegments {
   private let group: UInt32
   private let buttons: [SceneButton]
   private let ids: [Int]
@@ -165,6 +165,7 @@ final class RadioSegments: UISegmentedControl {
 
   func update() {
     guard let first = buttons.first, let last = buttons.last else { return }
+    isUserInteractionEnabled = buttons.contains { $0.isUserInteractionEnabled }
     let row = first.frame.union(last.frame)
     semanticContentAttribute =
       first.frame.minX > last.frame.minX ? .forceRightToLeft : .forceLeftToRight
@@ -178,7 +179,7 @@ final class RadioSegments: UISegmentedControl {
       if widthForSegment(at: i) != button.frame.width {
         setWidth(button.frame.width, forSegmentAt: i)
       }
-      let enabled = button.isEnabled && button.isUserInteractionEnabled
+      let enabled = button.isEnabled
       if isEnabledForSegment(at: i) != enabled { setEnabled(enabled, forSegmentAt: i) }
     }
     restoreSelection()

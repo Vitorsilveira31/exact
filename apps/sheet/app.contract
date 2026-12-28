@@ -617,7 +617,7 @@ component SheetApp:
                 for letter, i in visible key=letter:
                   button press=selectLine("column", activeRow, firstColumn + i) tabindex=-1 aria-label=`Select column ${textAt(labels, i)}` testId=`column-${letter}` flex=1 min-width=0 height=28 padding=0 appearance="none" display="flex" justify-content="center" align-items="center" background-color=(whole == "column" && firstColumn + i == activeColumn ? "light-dark(#abcafa, #315f9a)" : "light-dark(#e4ebf6, #283447)"):
                     text textAt(labels, i) testId=`label-${letter}` width="100%" text-align="center" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#324d75, #c9d7eb)" font-size=14 font-weight=600
-              list id="grid" listStyle="none" flex=1 virtualized=true estimated-item-height=35 min-height=0 testId="grid":
+              list id="grid" listStyle="none" flex=1 virtualized=true min-height=0 testId="grid":
                 for line in tableRows key=line.index:
                   row height=35 gap=1 padding-bottom=1 box-sizing="border-box":
                     button `${line.index + 1}` press=selectLine("row", line.index, activeColumn) tabindex=-1 aria-label=`Select row ${line.index + 1}` testId=`row-${line.index + 1}` width=40 height=34 padding=0 appearance="none" display="flex" justify-content="center" align-items="center" background-color=(whole == "row" && line.index == activeRow ? "light-dark(#abcafa, #315f9a)" : "light-dark(#e4ebf6, #283447)") color="light-dark(#324d75, #c9d7eb)" font-size=13

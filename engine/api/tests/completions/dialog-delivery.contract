@@ -90,7 +90,7 @@ component App:
           column:
             text `${i}`
             if i == 90:
-              dialog id="row-dialog" testId="row-dialog":
+              dialog id="row-dialog" testId="row-dialog" aria-label="Row dialog":
                 text "Row dialog"
       button press=mountInvoker testId="mount-invoker":
         text "Mount invoker"
@@ -113,5 +113,5 @@ component App:
       if mounted:
         button commandfor="confirm" command="show-modal" testId="invoker":
           text "Invoke"
-        dialog id="confirm" testId="confirm":
+        dialog id="confirm" testId="confirm" aria-label="Confirm":
           text "Confirm"

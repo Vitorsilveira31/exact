@@ -13,7 +13,7 @@ pub type Ramps = [Box<[[u32; 2]]>; 2];
 
 /// One linear gradient: baked direction components as binary32 and the resolved stops.
 /// With [`LAYERS`], the bottom layer of a background, which can be radial.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LinearFill {
     pub axis: [u32; 2],
     pub corner: bool,
@@ -79,6 +79,16 @@ impl LinearFill {
         &[]
     }
 
+    /// This layer at zero, then those above it.
+    #[cfg(exact_dials)]
+    pub(crate) fn layer_mut(&mut self, index: usize) -> Option<&mut Self> {
+        #[cfg(gradient_layers)]
+        if let Some(above) = index.checked_sub(1) {
+            return self.above.get_mut(above);
+        }
+        (index == 0).then_some(self)
+    }
+
     /// Whether one linear gradient cannot paint this background.
     pub fn layered(&self) -> bool {
         self.shape().is_some() || !self.above().is_empty()
@@ -90,9 +100,9 @@ impl LinearFill {
 pub fn paints_layers(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
     let mut layered = false;
     let _ = crate::code::binding_values::<{ crate::GUARD_CALLS }>(p, b, None, true, false, |v| {
-        if let Some(Declaration::Gradient(Some(fill))) = parse(p, b, &v) {
-            layered |= fill.layered();
-        }
+        let declared = parse(p, b, &v);
+        layered |= (declared.iter().flat_map(Declaration::in_modes))
+            .any(|d| matches!(d, Declaration::Gradient(Some(fill)) if fill.layered()));
         Some(())
     });
     layered

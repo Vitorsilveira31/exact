@@ -1,0 +1,10 @@
+test "a word with a definition":
+  answer call "hasDefinition" with true
+  answer call "lookUp" with false
+  tap "next"
+  clock data
+  tap "define"
+  clock data
+  expect state sought == 1
+  expect text "result" == "Not shown"
+  expect no failures

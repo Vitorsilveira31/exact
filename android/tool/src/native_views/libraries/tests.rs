@@ -1,6 +1,6 @@
 use super::{manifest, Libraries, Pin, Requests};
 use crate::native_views::{
-    sdk_tests::{class_file, resource_app, run},
+    sdk_tests::{class_file, finish, resource_app, run},
     stage_android_native_views,
 };
 
@@ -87,6 +87,78 @@ fn seeded_only_a_library_can_name_the_api_it_targets() {
 }
 
 #[test]
+fn seeded_an_aar_lint_suppression_does_not_lower_its_minimum() {
+    let check = |source: &str, sdk: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="example.widgets"><uses-sdk tools:ignore="GradleOverrides" {sdk}/></manifest>"#
+        );
+        let mut errors = Vec::new();
+        manifest(
+            (source.into(), xml.into(), None),
+            29,
+            &mut Requests::new(),
+            &mut errors,
+            &mut Default::default(),
+        );
+        errors
+    };
+    let aar = "widgets.aar!/AndroidManifest.xml";
+    let min = r#"android:minSdkVersion="21""#;
+    let accepted = check(aar, min);
+    assert!(accepted.is_empty(), "{accepted:?}");
+    let errors = check(aar, r#"android:minSdkVersion="31""#);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("requires API 31 but the app selects API 29"));
+    for errors in [
+        check("AndroidManifest.xml", min),
+        check(aar, r#"tools:node="remove""#),
+    ] {
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains("unsupported uses-sdk"));
+    }
+}
+
+#[test]
+fn seeded_an_override_does_not_lift_the_minimum_of_the_library_it_names() {
+    let library = |package: &str, sdk: &str| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="{package}"><uses-sdk {sdk}/></manifest>"#
+        );
+        (format!("{package}.aar!/AndroidManifest.xml"), xml)
+    };
+    let check = |inputs: [(String, String); 2]| {
+        let mut errors = Vec::new();
+        for (source, xml) in inputs {
+            let archive = Some(source.clone());
+            manifest(
+                (source, xml.into(), archive),
+                29,
+                &mut Requests::new(),
+                &mut errors,
+                &mut Default::default(),
+            );
+        }
+        errors
+    };
+    let outer = r#"android:minSdkVersion="21" tools:overrideLibrary="sdk.inner, sdk.absent""#;
+    let inner = |min| library("sdk.inner", &format!(r#"android:minSdkVersion="{min}""#));
+    assert!(check([library("sdk.outer", outer), inner(29)]).is_empty());
+    let errors = check([library("sdk.outer", outer), inner(31)]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("sdk.inner.aar!/")
+            && errors[0].contains("requires API 31 but the app selects API 29"),
+        "{errors:?}"
+    );
+    let (_, own) = library("sdk.module", outer);
+    let errors = check([("AndroidManifest.xml".into(), own), inner(29)]);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("unsupported uses-sdk"), "{errors:?}");
+    let other = outer.replace("overrideLibrary", "node");
+    assert_eq!(check([library("sdk.outer", &other), inner(29)]).len(), 1);
+}
+
+#[test]
 fn speech_synthesis_installs_one_read_along_contract_and_only_queries_tts() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");
@@ -101,18 +173,29 @@ fn speech_synthesis_installs_one_read_along_contract_and_only_queries_tts() {
         r#"{"app":{"id":"dev.exact.reader","name":"Reader"},"packages":["local/speech-synthesis"]}"#,
     ).unwrap();
     let entry = app.join("app.contract");
-    std::fs::write(&entry, r#"use speak, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisState from "local/speech-synthesis"
+    std::fs::write(&entry, r#"use speak, speechSynthesisEnd, cancelSpeech, speechSynthesisState, SpeechUtteranceInfo, SpeechSynthesisEnd, SpeechSynthesisState from "local/speech-synthesis"
 
 component Reader:
+  state line = 0
   resource word = speechSynthesisState() as shape SpeechSynthesisState
-  mutation reading as shape SpeechUtteranceInfo
+  mutation reading as shape SpeechUtteranceInfo then started
+  mutation ended as shape SpeechSynthesisEnd parallel then advance
   action tea:
     send reading = speak(text="🍵を飲む", lang="ja-JP")
+  action slowly:
+    send reading = speak(text="🍵を飲む", lang="ja-JP", rate=0.6)
+  action started(info: SpeechUtteranceInfo):
+    send ended = speechSynthesisEnd(utterance=info.id)
+  action advance(end: SpeechSynthesisEnd):
+    if end.error == none:
+      line = line + 1
   action stop:
     cancelSpeech()
   view:
     column:
       button "Tea" press=tea
+      button "Slowly" press=slowly
+      text `Line ${line}`
       button "Stop" press=stop
       text `${word.utterance} ${word.charIndex} ${word.charLength}`
 "#).unwrap();
@@ -222,8 +305,9 @@ with zipfile.ZipFile(one/'map.aar', 'w') as z:
 -dontwarn **
 ''')
     for path in ['jni/arm64-v8a/librender.so', 'prefab/modules/render/include/map.hpp',
-                 'assets/map.json', 'res/../escape.xml', 'libs/empty.jar',
-                 'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb']:
+                 'res/../escape.xml', 'libs/empty.jar',
+                 'res/layout/card', 'res/layout/card.binarypb', 'res/raw/info.other.binarypb',
+                 'res/layout/shader.glsl', 'res/raw/shader.other.glsl']:
         z.writestr(path, 'data')
 # A streaming ZIP writer puts the sizes and CRC after the entry.
 class Stream(io.BytesIO):
@@ -245,7 +329,7 @@ with zipfile.ZipFile(two/'widgets.aar', 'w') as z:
         let report = stage_android_native_views(&plan, &root, &out).unwrap_err();
         assert!(!out.exists());
         let checked = crate::check_manifests(&plan, &root, 29).unwrap_err();
-        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/", "!/assets/"].iter().any(|member| line.contains(member))) {
+        for issue in report.lines().filter(|line| ["!/AndroidManifest.xml", "!/proguard.txt", "!/jni/"].iter().any(|member| line.contains(member))) {
             assert!(checked.lines().any(|line| line == issue), "{issue} missing from {checked}");
         }
         report
@@ -342,14 +426,11 @@ fn seeded_aar_resource_path() {
         "res/layout/card",
         "res/layout/card.binarypb",
         "res/raw/info.other.binarypb",
+        "res/layout/shader.glsl",
+        "res/raw/shader.other.glsl",
     ] {
         unsupported_entry(file, "supported resource paths");
     }
-}
-
-#[test]
-fn seeded_aar_assets() {
-    unsupported_entry("assets/map.json", "without embedded assets");
 }
 
 #[test]
@@ -377,7 +458,7 @@ fn seeded_missing_host_kotlin_names_the_setting_without_a_traceback() {
     let output = std::process::Command::new("python3")
         .args(["-I", "-c", super::STAGE])
         .arg(tmp.path())
-        .args([super::KOTLIN, ""])
+        .args([super::KOTLIN, "", "false"])
         .env("KOTLIN_STDLIB", tmp.path().join("absent.jar"))
         .output()
         .unwrap();
@@ -406,6 +487,8 @@ fn seeded_library_manifest_requires_the_apps_exact_approval() {
           <intent><action android:name="example.BIND"/></intent>
           <intent><action android:name="example.TEST"/></intent>
           <package android:name="example.companion"/>
+          <provider android:authorities="com.my-app.provider"/>
+          <provider android:name="example.Link" android:authorities="example.link"/>
         </queries>
         <application>
           <meta-data android:name="example.version" android:value="9.1.0"/>
@@ -500,7 +583,10 @@ with zipfile.ZipFile("store.aar", "w") as z:
     stage_android_native_views(&plan, &root, &tmp.path().join("unscoped")).unwrap();
 
     fs::write(&app, &approved).unwrap();
-    library(xml);
+    library(&xml.replace(
+        "<intent>",
+        r#"<intent tools:node="merge" tools:ignore="All">"#,
+    ));
     crate::check_manifests(&plan, &root, 29).unwrap();
     stage_android_native_views(&plan, &root, &out).unwrap();
     let merged = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
@@ -508,6 +594,8 @@ with zipfile.ZipFile("store.aar", "w") as z:
         "example.BIND",
         "example.TEST",
         "example.companion",
+        "example.Link",
+        r#"<provider android:authorities="com.my-app.provider"/>"#,
         "example.version",
         "example.ProxyV2",
         "android.hardware.wifi",
@@ -546,23 +634,28 @@ with zipfile.ZipFile("store.aar", "w") as z:
 fn selected(app: &str, inputs: &[(&str, &str)]) -> Result<Libraries, String> {
     let mut libs = Libraries::default();
     for (package, elements) in std::iter::once(("", app)).chain(inputs.iter().copied()) {
-        let xml = format!(
-            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-            xmlns:tools="http://schemas.android.com/tools" package="{package}">
-            <application>{elements}</application></manifest>"#
-        );
-        let archive = (!package.is_empty()).then(|| package.to_owned());
-        let source = archive.as_deref().unwrap_or(super::APP).to_owned();
-        manifest(
-            (source, xml.into(), archive),
-            29,
-            &mut Requests::new(),
-            &mut libs.refusals,
-            &mut libs.approvals,
-        );
+        read(&mut libs, package, elements);
     }
     libs.check("example.app")?;
     Ok(libs)
+}
+
+/// Read the application elements of a library, or of the app if `package` is empty.
+fn read(libs: &mut Libraries, package: &str, elements: &str) {
+    let xml = format!(
+        r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools" package="{package}">
+        <application>{elements}</application></manifest>"#
+    );
+    let archive = (!package.is_empty()).then(|| package.to_owned());
+    let source = archive.as_deref().unwrap_or(super::APP).to_owned();
+    manifest(
+        (source, xml.into(), archive),
+        29,
+        &mut Requests::new(),
+        &mut libs.refusals,
+        &mut libs.approvals,
+    );
 }
 
 fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
@@ -576,6 +669,8 @@ fn approved(app: &str, inputs: &[(&str, &str)]) -> Result<String, String> {
 #[test]
 fn seeded_protected_components_match_the_whole_declaration() {
     let xml = r#"
+        <provider android:name="sdk.Share" android:authorities="${applicationId}.share"
+            android:exported="false" android:grantUriPermissions="true"/>
         <provider android:name="sdk.Sync" android:authorities="${applicationId}.sync"
             android:enabled="false" android:exported="true" android:grantUriPermissions="false">
             <intent-filter><action android:name="sdk.SYNC"/></intent-filter>
@@ -598,10 +693,15 @@ fn seeded_protected_components_match_the_whole_declaration() {
     let dir = tempfile::tempdir().unwrap();
     let routes = [("shop".into(), "/open?url=%s".into())].into();
     let linked =
-        crate::native_views::protocol::stage(dir.path(), merged, &routes, &[], true).unwrap();
+        crate::native_views::protocol::stage(dir.path(), merged, &routes, &[], true, false)
+            .unwrap();
     assert!(linked.contains("ExactDocumentActivity") && linked.contains("sdk.Entry"));
     for (value, changed) in [
         (".sync", ".other"),
+        (
+            r#"grantUriPermissions="true""#,
+            r#"grantUriPermissions="false""#,
+        ),
         (r#"exported="true""#, r#"exported="false""#),
         ("local", "remote"),
         ("sdk.INSTALL", "sdk.RUN"),
@@ -616,6 +716,10 @@ fn seeded_protected_components_match_the_whole_declaration() {
     }
     for unsafe_xml in [
         xml.replace(r#"android:permission="android.permission.DUMP""#, ""),
+        xml.replace(
+            r#"grantUriPermissions="false""#,
+            r#"grantUriPermissions="true""#,
+        ),
         xml.replace("sdk.SYNC", "android.intent.action.MAIN"),
         xml.replace(r#"enabled="false""#, r#"enabled="true""#),
         xml.replace("sdk.Entry", "sdk.Rationale"),
@@ -806,12 +910,17 @@ fn seeded_scoped_rules_and_jar_metadata() {
         .iter()
         .find(|a| a["path"] == "lib.aar")
         .unwrap();
+    // A machine that sets KOTLIN_STDLIB adds the host's Kotlin library to every app library's scope.
+    let host = inventory["artifacts"].as_array().unwrap().iter();
+    let host = host.filter(|a| a["module"] == super::KOTLIN);
+    let mut scope = vec![archive["jars"]["classes.jar"].as_str().unwrap()];
+    scope.extend(host.map(|a| a["digest"].as_str().unwrap()));
+    scope.sort_unstable();
+    let (defaults, groups) = groups.split_last().unwrap();
+    assert_eq!(defaults["source"], "Android's default shrinker rules");
     assert_eq!(groups.len(), 2);
     for group in groups {
-        assert_eq!(
-            group["scope"],
-            serde_json::json!([archive["jars"]["classes.jar"]])
-        );
+        assert_eq!(group["scope"], serde_json::json!(scope));
     }
     let rules = groups
         .iter()
@@ -979,12 +1088,13 @@ fn seeded_r8_limits_wildcards_and_keeps_discoverable_services() {
     fs::write(root.join("empty.jar"), empty).unwrap();
     let empty = root.join("empty.jar");
     let empty = empty.to_str().unwrap();
-    run(&out, "python3", &["-I", "-c", render, ".", empty, empty]);
+    let kotlin = std::env::var("KOTLIN_STDLIB").unwrap_or(empty.into());
+    run(&out, "python3", &["-I", "-c", render, ".", empty, &kotlin]);
     let rules = fs::read_to_string(out.join("consumer.pro")).unwrap();
     for rule in [
         "-dontwarn javax.annotation.**",
         "-dontnote dalvik.system.VMStack",
-        "-keepattributes Signature, EnclosingMethod,InnerClasses",
+        "-keepattributes Signature,EnclosingMethod,InnerClasses",
     ] {
         assert!(rules.lines().any(|line| line == rule), "{rules}");
     }
@@ -1076,15 +1186,130 @@ fn seeded_service_descriptors_require_selected_classes_and_valid_names() {
 
 /// The refusals for one archive when `r8` is the only place where the stager can find an R8.
 fn refusals(library: &std::path::Path, r8: &std::path::Path) -> Vec<String> {
+    let report = finish(
+        std::process::Command::new("python3")
+            .args(["-I", "-c", super::STAGE, "", super::KOTLIN, "", "false"])
+            .arg(library)
+            .env("R8_JAR", r8)
+            .env("ANDROID_HOME", library.parent().unwrap()),
+    );
+    let report: serde_json::Value = serde_json::from_slice(&report).unwrap();
+    serde_json::from_value(report["refusals"].clone()).unwrap()
+}
+
+#[test]
+fn seeded_a_library_with_resources_needs_a_package_that_javac_accepts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lib.aar");
+    for (attribute, found) in [
+        ("", Some("no package")),
+        (r#" package="widgets""#, Some("package 'widgets'")),
+        (r#" package="example.new""#, Some("package 'example.new'")),
+        (r#" package="example.newer""#, None),
+    ] {
+        let manifest = format!("<manifest{attribute}/>");
+        let entries: [(&str, &[u8], u16); 2] = [
+            ("AndroidManifest.xml", manifest.as_bytes(), 0),
+            ("res/values/strings.xml", b"<resources/>", 0),
+        ];
+        let aar = crate::hybrid_fixture::zip(&entries, false, None);
+        std::fs::write(&path, aar).unwrap();
+        let errors = refusals(&path, &tmp.path().join("absent.jar"));
+        let expected = found.map(|found| {
+            format!("lib.aar!/AndroidManifest.xml: expected an Android library package, found {found}. Set a qualified package name without Java keywords.")
+        });
+        assert_eq!(errors, Vec::from_iter(expected), "{attribute}");
+    }
+}
+
+#[test]
+fn seeded_a_text_entry_over_the_limit_is_refused_unread() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lib.aar");
+    let mut manifest = br#"<manifest package="example.widgets"/>"#.to_vec();
+    manifest.resize(1 << 20, b' ');
+    let mut long = manifest.clone();
+    long.push(b' ');
+    let aidl = "aidl/sdk/Item.aidl";
+    let rules = "META-INF/proguard/lib.pro";
+    let service = "META-INF/services/sdk.Bridge";
+    for name in [
+        "",
+        "AndroidManifest.xml",
+        "proguard.txt",
+        aidl,
+        rules,
+        service,
+    ] {
+        let own = if name == "AndroidManifest.xml" {
+            &long
+        } else {
+            &manifest
+        };
+        let mut entries: Vec<(&str, &[u8], u16)> = vec![("AndroidManifest.xml", own, 0)];
+        if !["", "AndroidManifest.xml"].contains(&name) {
+            entries.push((name, &long, 0));
+        }
+        let aar = crate::hybrid_fixture::zip(&entries, false, None);
+        std::fs::write(&path, aar).unwrap();
+        let errors = refusals(&path, &tmp.path().join("absent.jar"));
+        let expected = (!name.is_empty()).then(|| {
+            format!("lib.aar: {name} is 1048577 bytes, more than the limit of 1 MiB. Supply a valid JAR or AAR.")
+        });
+        assert_eq!(errors, Vec::from_iter(expected), "{name}");
+    }
+}
+
+#[test]
+fn seeded_a_false_entry_size_does_not_raise_the_memory() {
+    // The directory of this archive declares one byte for a manifest of 48 MiB.
+    const ARCHIVE: &str = r#"
+import atexit, struct, sys, tracemalloc, zipfile
+with zipfile.ZipFile(sys.argv[-1], 'w', zipfile.ZIP_DEFLATED) as z:
+    z.writestr('AndroidManifest.xml', bytes(48 << 20))
+with open(sys.argv[-1], 'r+b') as f:
+    f.seek(f.read().index(b'PK\1\2') + 24)
+    f.write(struct.pack('<I', 1))
+tracemalloc.start()
+atexit.register(lambda: print(tracemalloc.get_traced_memory()[1], file=sys.stderr))
+"#;
+    let tmp = tempfile::tempdir().unwrap();
     let output = std::process::Command::new("python3")
-        .args(["-I", "-c", super::STAGE, "", super::KOTLIN, ""])
-        .arg(library)
-        .env("R8_JAR", r8)
-        .env("ANDROID_HOME", library.parent().unwrap())
+        .args(["-I", "-c", &[ARCHIVE, super::STAGE].concat()])
+        .args(["", super::KOTLIN, "", "false"])
+        .arg(tmp.path().join("lib.aar"))
         .output()
         .unwrap();
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    serde_json::from_value(report["refusals"].clone()).unwrap()
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.contains("Bad CRC-32"), "{report}{errors}");
+    let peak: usize = errors.trim().parse().unwrap();
+    assert!(peak < 16 << 20, "{peak} bytes");
+}
+
+#[test]
+fn seeded_a_text_entry_that_java_cannot_unpack_is_refused() {
+    const ARCHIVE: &str = r#"
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('AndroidManifest.xml', '<manifest package="example.widgets"/>', int(sys.argv[2]))
+"#;
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lib.aar");
+    // Stored, deflated, bzip2 and LZMA.
+    for (method, refused) in [("0", false), ("8", false), ("12", true), ("14", true)] {
+        finish(
+            std::process::Command::new("python3")
+                .args(["-I", "-c", ARCHIVE])
+                .arg(&path)
+                .arg(method),
+        );
+        let errors = refusals(&path, &tmp.path().join("absent.jar"));
+        let expected = refused.then(|| {
+            format!("lib.aar: AndroidManifest.xml has the compression method {method}, which Java cannot read. Supply a valid JAR or AAR.")
+        });
+        assert_eq!(errors, Vec::from_iter(expected), "{method}");
+    }
 }
 
 #[test]
@@ -1186,13 +1411,24 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     let dir = tmp.path();
     let services = Services::from([("sdk.Probe".into(), vec!["sdk.First".into()])]);
     let keep = br#"["digest",["sdk.Bridge"],[]]"#;
-    let marker = release_class(b"release", None, None, Some([1; 32]), &services, Some(keep));
-    let mut dex = std::collections::HashSet::from([
-        format!("exact.android.app.{marker}"),
-        "sdk.Probe".into(),
-        "sdk.First".into(),
-        "sdk.Bridge".into(),
-    ]);
+    let release = |grants: &str| {
+        let surface = r#"{"artifact_kind":"main-executable","artifact_id":"app","entries":[],"surface_digest":""}"#;
+        format!(
+            r#"{{"target":"android","surface":{surface},"grants":[{grants}],"implementations":{{}}}}"#
+        )
+    };
+    let classes = |release: &str| {
+        let release = release.as_bytes();
+        let marker = release_class(release, None, None, Some([1; 32]), &services, Some(keep));
+        std::collections::HashSet::from([
+            format!("exact.android.app.{marker}"),
+            "sdk.Probe".into(),
+            "sdk.First".into(),
+            "sdk.Bridge".into(),
+        ])
+    };
+    let plain = release("");
+    let mut dex = classes(&plain);
     fs::create_dir(dir.join("assets")).unwrap();
     fs::create_dir_all(dir.join("META-INF/services")).unwrap();
     let descriptor = dir.join("META-INF/services/sdk.Probe");
@@ -1201,9 +1437,36 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     assert!(check_play_providers(dir, &dex)
         .unwrap_err()
         .contains("without Android providers"));
-    fs::write(dir.join("assets/ExactModules.json"), "release").unwrap();
+    let record = dir.join("assets/ExactModules.json");
+    fs::write(&record, &plain).unwrap();
     fs::write(dir.join("component-digest"), [1; 32]).unwrap();
     check_play_providers(dir, &dex).unwrap();
+    let starts = [
+        "exact.android.app.GeneratedLaunch",
+        "exact.android.LaunchingApplication",
+    ];
+    let granted = release(r#"{"kind":"capability","name":"app.launch"}"#);
+    for (text, wanted) in [(&plain, false), (&granted, true)] {
+        fs::write(&record, text).unwrap();
+        for present in [false, true] {
+            let mut dex = classes(text);
+            dex.extend(
+                starts
+                    .iter()
+                    .filter(|_| present)
+                    .map(|name| name.to_string()),
+            );
+            let result = check_play_providers(dir, &dex);
+            if present == wanted {
+                result.unwrap();
+            } else {
+                assert!(result
+                    .unwrap_err()
+                    .contains("modules that start with the app"));
+            }
+        }
+    }
+    fs::write(&record, &plain).unwrap();
     for name in ["sdk.First", "sdk.Probe", "sdk.Bridge"] {
         dex.remove(name);
         assert!(check_play_providers(dir, &dex).unwrap_err().contains(name));
@@ -1213,4 +1476,21 @@ fn seeded_play_requires_the_module_release_and_its_service_and_kept_classes() {
     assert!(check_play_providers(dir, &dex)
         .unwrap_err()
         .contains("provider DEX disagrees"));
+}
+
+#[test]
+fn staging_uses_the_resolved_classes_even_if_the_lock_names_the_car_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let android = tmp.path();
+    std::fs::create_dir(android.join("SDK")).unwrap();
+    std::fs::write(
+        android.join("SDK/gradle.lockfile"),
+        "androidx.car.app:app:1.7.0=releaseRuntimeClasspath\n",
+    )
+    .unwrap();
+    let mut libraries = Libraries::default();
+    libraries
+        .link("local/one", android, &[], Some(android), 29)
+        .unwrap();
+    assert!(!libraries.has_car_library);
 }

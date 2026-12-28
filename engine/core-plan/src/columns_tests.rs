@@ -150,6 +150,29 @@ fn interestfor_tables_and_invoker_selection_follow_the_product() {
 }
 
 #[test]
+#[cfg(exact_invokers)]
+fn element_actions_select_the_invoker_tables() {
+    let plan = contract::compile(
+        r#"component App:
+  state plays = 0
+  action play:
+    plays = plays + 1
+  view:
+    column:
+      text "Sentence" aria-actions="listen"
+      button "Listen" id="listen" press=play
+"#,
+    )
+    .unwrap();
+    let id = exact_schema::PropId::AccessibilityActions as u16;
+    assert!(catalog::name(catalog::PROPS, id).is_some());
+    assert!(support::carried(id).is_some());
+    assert!(crate::native_tables::uses_invokers(&plan));
+    assert!(crate::needs_property_words_for(&plan, true));
+    assert!(crate::access_actions(&plan) && !crate::needs_dialogs(&plan));
+}
+
+#[test]
 fn decoration_json_rejects_a_non_finite_offset_before_encoding() {
     use exact_plan::Value;
     let encode = |start, end| {
@@ -219,4 +242,39 @@ fn a_text_popover_takes_no_room_however_it_mounts() {
             assert!(at("More about this").width > 0, "{source}");
         }
     }
+}
+
+#[test]
+fn a_status_button_takes_no_room_only_where_the_host_shows_it_elsewhere() {
+    let source = r#"component App
+  view
+    column gap=8
+      text "First" height=20
+      button "Item" -exact-menu="status" width=30 height=30
+      text "Next" height=20
+"#;
+    let plan = contract::compile(source).unwrap();
+    let place = |columns| {
+        let links = crate::Links {
+            columns: Some(columns),
+            ..crate::tests::DYNAMIC
+        };
+        let space = exact_core::layout_seam::Constraints::new(400 * 64, 300 * 64);
+        let session = crate::boot_selected(&plan, 1, space, "/", 0., links).unwrap();
+        let scene = session.reader();
+        let nodes = (0..scene.len()).filter_map(|i| scene.node_at(i));
+        let boxes: Vec<_> = nodes
+            .filter_map(|n| Some((n.text, n.layout?.rect)))
+            .collect();
+        let next = boxes.iter().find(|(text, _)| *text == "Next").unwrap().1.y;
+        let kept = boxes
+            .iter()
+            .any(|(_, r)| (r.width, r.height) == (30 * 64, 30 * 64));
+        (next, kept)
+    };
+    assert_eq!(place(&crate::COLUMNS), ((20 + 8 + 30 + 8) * 64, true));
+    assert_eq!(
+        place(&const { crate::COLUMNS.with_status_items() }),
+        ((20 + 8) * 64, true)
+    );
 }

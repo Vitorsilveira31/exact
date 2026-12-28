@@ -1,0 +1,29 @@
+[package]
+name = "exact-origin-home"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+description = "Several windows over one origin collection and its one writer (LLP 1172.009.001)"
+
+[dependencies]
+exact-collection-api = { path = "../../store/collection-api" }
+exact-collection-door = { path = "../api/collections" }
+exact-core-engine = { path = "../core-engine" }
+exact-engine-api = { path = "../api" }
+exact-origin-start = { path = "../origin-start" }
+exact-plan = { path = "../../plan" }
+exact-store-api = { path = "../../store/api" }
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+contract-analyze = { path = "../../contract/analyze" }
+contract-lower = { path = "../../contract/lower" }
+contract-syntax = { path = "../../contract/syntax" }
+contract-types = { path = "../../contract/types" }
+exact-engine-origin = { path = "../origin" }
+exact-origin-state = { path = "../origin-state" }
+exact-partition-writer = { path = "../partition-writer" }
+exact-store-file-host = { path = "../../store/file-host" }
+exact-store-memory = { path = "../../store/memory" }
+tempfile = "3"

@@ -182,7 +182,7 @@ describe('apps/apple-gestures on exact-static-web + exact-web-motion (LLP 1215.0
 });
 
 test('a photo handle without ResizeObserver reports its clip before its photo and detaches on close', async () => {
-  const previous = globalThis.__files;
+  const {__files: previous, getComputedStyle, cancelAnimationFrame} = globalThis;
   const clip = {clientWidth: 300, clientHeight: 200, getAttribute: () => null};
   const photo = Object.assign(makeFakeElement('photo'), {
     getAttribute: () => null, parentElement: clip, offsetWidth: 420, offsetHeight: 280,
@@ -196,13 +196,15 @@ test('a photo handle without ResizeObserver reports its clip before its photo an
   });
   let mounted;
   try {
+    globalThis.getComputedStyle = () => ({getPropertyValue: () => ''});
+    globalThis.cancelAnimationFrame = () => {};
     globalThis.__files = name => name === 'motion.wasm' ? wasmBytes : null;
     mounted = await mountMotion({querySelectorAll: () => [handle]});
     mounted.sync();
     expect(sizes).toEqual([[300, 200, 420, 280]]);
   } finally {
     mounted?.close();
-    globalThis.__files = previous;
+    Object.assign(globalThis, {__files: previous, getComputedStyle, cancelAnimationFrame});
   }
   expect(handle.listeners.size).toBe(0);
 });

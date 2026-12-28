@@ -70,8 +70,10 @@ fn a_source_links_the_data_url_reader_if_it_can_start_with_one() {
         ("(`${folder}/${p.id}.png`)", false),
         ("(`data:image/svg+xml;base64,${p.id}`)", false),
     ] {
-        let plan = compile(&format!("image {source}"));
-        assert_eq!(contract::uses_image_data(&plan), linked, "{source}");
+        for start in ["image ", r#"video "assets/a.mp4" poster="#] {
+            let view = format!("{start}{source}");
+            assert_eq!(contract::uses_image_data(&compile(&view)), linked, "{view}");
+        }
     }
 }
 

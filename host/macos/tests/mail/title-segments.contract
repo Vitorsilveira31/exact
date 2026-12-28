@@ -1,0 +1,84 @@
+routes nav:
+  deck "/"
+  card "/card"
+  study "/study"
+component App:
+  state tab = "deck"
+  state mode = "due"
+  state deck = "Kanji"
+  state queue = "Queue"
+  state frozen = false
+  state stats = false
+  state edits = 0
+  action pick(name: string):
+    tab = frozen ? tab : name
+  action choose(name: string):
+    mode = name
+  action follow(url: string):
+    nav = push(nav, url)
+  action close:
+    nav = back(nav)
+  action switchPage:
+    nav = replace(nav, "/study")
+  action freeze:
+    frozen = !frozen
+  action allow:
+    stats = !stats
+  action rename:
+    deck = deck == "Kanji" ? "Kana" : "Kanji"
+    queue = queue == "Queue" ? "Review" : "Queue"
+  action edit:
+    edits = edits + 1
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "deck":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h2 deck
+              row role="tablist":
+                button "Deck" role="tab" aria-selected=(tab == "deck") press=pick("deck") testId="tab-deck"
+                button "Stats" role="tab" aria-selected=(tab == "stats") press=pick("stats") disabled=!stats testId="tab-stats"
+                button "Cards" role="tab" aria-selected=(tab == "cards") press=pick("cards") testId="tab-cards"
+              if tab == "cards":
+                button "Edit" press=edit testId="edit"
+            text `${tab} ${edits}` testId="panel"
+            link "Open" href="/card" testId="open"
+            button "Freeze" press=freeze testId="freeze"
+            button "Allow" press=allow testId="allow"
+            button "Rename" press=rename testId="rename"
+            button "Tips" popovertarget="tips" testId="tips"
+            column id="tips" popover="manual":
+              text "Tip" testId="tip"
+            button "Ask" command="show-modal" commandfor="ask" testId="ask"
+            dialog id="ask" aria-label="Question":
+              button "Done" command="close" commandfor="ask" testId="done"
+            row role="tablist" aria-label="Inline" width=160 height=44:
+              button role="tab" aria-selected=(mode == "due") press=choose("due") testId="inline-due" width=80 height=44:
+                text "Due"
+              button role="tab" aria-selected=(mode == "new") press=choose("new") testId="inline-new" width=80 height=44:
+                text "New"
+            list virtualized=true listStyle="none" width=240 height=200 estimated-item-height=40:
+              for i in range(80) key=`r${i}`:
+                row height=40:
+                  text `Card ${i}`
+        if e.name == "card":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              button "Back" id="back" press=close
+              h2 "Card"
+              button "More" popovertarget="more" testId="more"
+              column id="more" popover="auto" role="menu":
+                button "Count" press=edit popovertarget="more" popovertargetaction="hide" testId="count"
+            text "Front" testId="front"
+            button "Replace" press=switchPage testId="replace"
+        if e.name == "study":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h2 "Study"
+              row role="tablist" aria-label=queue:
+                button role="tab" appearance="auto" aria-label="List" aria-selected=(mode == "due") press=choose("due"):
+                  image "symbol:sf/list.bullet"
+                button "New" role="tab" aria-label="New cards" aria-selected=(mode == "new") press=choose("new")
+            text mode testId="queue"
+            button "Rename" press=rename testId="rename-queue"

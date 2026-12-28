@@ -6,4 +6,8 @@ public final class Typeface {
     public static Typeface create(Typeface family, int weight, boolean italic) {
         return family;
     }
+
+    public static Typeface create(Typeface family, int style) {
+        return family;
+    }
 }

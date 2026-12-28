@@ -541,12 +541,12 @@ fn seeded_a_restored_open_absence_ended_uncounted_is_refused() {
 
 #[test]
 fn the_kept_origin_leads_the_record() {
-    assert_eq!(with_origin("{}", Origin::Tool), r#"{"_origin":"tool"}"#);
+    assert_eq!(Origin::Tool.mark("{}"), r#"{"_origin":"tool"}"#);
     assert_eq!(
-        with_origin(r#" { "a":1}"#, Origin::Wake),
+        Origin::Wake.mark(r#" { "a":1}"#),
         r#"{"_origin":"wake","a":1}"#
     );
-    assert_eq!(with_origin(r#"{"a":1}"#, Origin::App), r#"{"a":1}"#);
+    assert_eq!(Origin::App.mark(r#"{"a":1}"#), r#"{"a":1}"#);
 }
 
 #[cfg(exact_game_two_contacts)]

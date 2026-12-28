@@ -40,8 +40,12 @@ pub(super) fn resize(
     match *op {
         Op::Resize(size) => engine.resize_recorded(size, at),
         Op::TestViewport(size, edges, folded, hinge, orientation) => {
-            let mut sample = engine.read_engine().viewport_sample();
-            if !folded && edges.is_none() && sample.fold.posture == 0 {
+            let read = engine.read_engine();
+            let mut sample = read.viewport_sample();
+            let plan = read.plan();
+            let turns =
+                (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
+            if !folded && edges.is_none() && sample.fold.posture == 0 && !turns {
                 return engine.resize_recorded(size, at);
             }
             sample.width = size.width;
@@ -54,6 +58,11 @@ pub(super) fn resize(
                     bottom,
                     left,
                 };
+            }
+            if turns {
+                // A test turns a phone, whose display is naturally portrait.
+                sample.preferences = sample.preferences & !exact_plan::orientation::SCREEN
+                    | exact_plan::orientation::screen(orientation as u32, false);
             }
             sample.fold = if folded {
                 duo_fold(size, hinge, orientation)

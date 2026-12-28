@@ -1,0 +1,8 @@
+check = "LIBGL_ALWAYS_SOFTWARE=1 cargo test --manifest-path game/Cargo.toml -p exact-game-3d --test suite -- --ignored --nocapture gles::"
+
+gate = false
+platform = "linux"
+
+paths = ["game/3d", "game/render-core", "game/asset", "game/post", "game/2d", "gpu/bake", "gpu/manifest"]
+
+reason = "Mesa's software renderer compiles and links the scene's and the HUD's OpenGL ES shaders, and poses a model with known bones. A seeded joint index of the wrong type changes the pose."

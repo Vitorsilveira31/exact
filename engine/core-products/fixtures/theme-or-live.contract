@@ -1,0 +1,13 @@
+component App:
+  state n = 10
+  state themed = true
+  action grow:
+    n = 30
+  action toggle:
+    themed = !themed
+  view:
+    column width="100%":
+      button "Grow" testId="grow" press=grow
+      button "Toggle" testId="toggle" press=toggle
+      view testId="sum" width=(themed ? "space.lg" : `calc(${n}px + 1px)`)
+      view testId="number" width=(themed ? "space.lg" : `${n}px`)

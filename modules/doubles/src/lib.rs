@@ -3,8 +3,11 @@
 //! door-alphabet trace parity (LLP 1172.008 E12).
 #![forbid(unsafe_code)]
 
+mod qualify;
 #[cfg(test)]
 mod tests;
+
+pub use qualify::{qualify_double, QualifiedDouble, RecordedCall};
 
 use exact_engine_api::{DurableCompletion, DurableFailure, DurableFailureKind, Recovery};
 use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId};
@@ -794,20 +797,90 @@ pub fn normalize_door_trace(events: &[DoorTraceEvent]) -> Vec<NormalizedDoorActi
         .collect()
 }
 
+// Each binding allocates three independent ID sequences. First appearance identifies
+// the same work across runs even when two commands or operations share a name.
+fn target_order(events: &[DoorTraceEvent]) -> impl Iterator<Item = usize> + '_ {
+    use DoorTraceEvent::*;
+    let mut calls = BTreeMap::new();
+    let mut commands = BTreeMap::new();
+    let mut writes = BTreeMap::new();
+    events.iter().filter_map(move |event| {
+        let (ids, id) = match event {
+            CallAdmitted { request_id, .. }
+            | CallRefused { request_id, .. }
+            | CallCompleted { request_id, .. }
+            | CallCancelled { request_id } => (&mut calls, *request_id),
+            CallbackInvoked { authority, .. } | CallbackDroppedStale { authority, .. } => {
+                (&mut calls, authority.request_id)
+            }
+            ViewCommandRecorded { command_seq, .. }
+            | ViewCommandDelivered { command_seq, .. }
+            | ViewCommandDiscarded { command_seq, .. } => (&mut commands, *command_seq),
+            DurableIssued { operation_id, .. } | DurableSettled { operation_id, .. } => {
+                (&mut writes, *operation_id)
+            }
+            _ => return None,
+        };
+        let next = ids.len();
+        Some(*ids.entry(id).or_insert(next))
+    })
+}
+
 /// Checks door-alphabet trace parity between a `double` run and a recorded `fixture`/`real` run (E12).
 pub fn compare_door_traces(
     double_trace: &[DoorTraceEvent],
     reference_trace: &[DoorTraceEvent],
 ) -> Result<(), String> {
+    // Normalization erases the binding. A double cannot be its own reference.
+    if double_trace.iter().any(|event| {
+        matches!(event, DoorTraceEvent::CallAdmitted { binding, .. } if *binding != Binding::Double)
+    }) {
+        return Err("expected a double for every admitted call in the double trace".into());
+    }
+    let mut bindings = BTreeMap::new();
+    for event in reference_trace {
+        match event {
+            DoorTraceEvent::CallAdmitted {
+                package_id,
+                binding,
+                ..
+            } => {
+                if !matches!(binding, Binding::Fixture | Binding::Real) {
+                    return Err(
+                        "expected a fixture or real binding for every admitted reference call"
+                            .into(),
+                    );
+                }
+                if bindings.entry(package_id).or_insert(*binding) != binding {
+                    return Err(format!(
+                        "reference changed binding for {package_id} within a session"
+                    ));
+                }
+            }
+            DoorTraceEvent::SessionDestroyed { .. } => bindings.clear(),
+            _ => {}
+        }
+    }
     let a = normalize_door_trace(double_trace);
     let b = normalize_door_trace(reference_trace);
-    if a == b {
-        Ok(())
-    } else {
-        Err(format!(
+    if a != b {
+        return Err(format!(
             "door-alphabet trace parity mismatch:\n  double:    {a:?}\n  reference: {b:?}"
-        ))
+        ));
     }
+    // Equal action sequences have the same sequence of target kinds.
+    for (index, (a, b)) in target_order(double_trace)
+        .zip(target_order(reference_trace))
+        .enumerate()
+    {
+        if a != b {
+            return Err(format!(
+                "door-alphabet trace parity mismatch at target event {index}: \
+                 double refers to target {a}, reference to target {b}, numbered by first appearance"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Blocking exploration reorder window bound (`LLP 1196` D4): covers pairwise swaps
@@ -869,23 +942,21 @@ pub struct ProtocolCoverage {
 }
 
 impl ProtocolCoverage {
-    /// Evaluate protocol coverage for `reached_packages` against the qualified E12 double map.
-    /// Any reached package without a qualified double forces `coverage_complete = false`.
+    /// `reached` maps each package in scope to the operations that the app calls. A package
+    /// is modeled when a qualified double covers all of them.
     pub fn evaluate(
-        reached_packages: &BTreeSet<String>,
-        modeled: &BTreeMap<String, (String, Binding)>,
+        reached: &BTreeMap<String, BTreeSet<String>>,
+        modeled: &[QualifiedDouble],
     ) -> Self {
         let mut assumptions = Vec::new();
         let mut unmodeled_packages = Vec::new();
-        for pkg in reached_packages {
-            if let Some((ver, binding)) = modeled.get(pkg) {
-                assumptions.push(ProtocolAssumption {
-                    package_id: pkg.clone(),
-                    version: ver.clone(),
-                    binding: *binding,
-                });
-            } else {
-                unmodeled_packages.push(pkg.clone());
+        for (package, operations) in reached {
+            let double = modeled.iter().find(|double| {
+                double.package_id() == package && operations.iter().all(|op| double.covers(op))
+            });
+            match double {
+                Some(double) => assumptions.push(double.assumption.clone()),
+                None => unmodeled_packages.push(package.clone()),
             }
         }
         let coverage_complete = unmodeled_packages.is_empty();
@@ -900,7 +971,7 @@ impl ProtocolCoverage {
         let mut lines: Vec<String> = self.assumptions.iter().map(|a| a.receipt_line()).collect();
         for missing in &self.unmodeled_packages {
             lines.push(format!(
-                "coverage: incomplete (reached unmodeled package `{missing}` without E12 L0/L1 double)"
+                "not modeled: native module `{missing}`; no claim here covers what it answers"
             ));
         }
         lines

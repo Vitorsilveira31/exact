@@ -11,3 +11,4 @@ component App:
             button "Continue" press=toggle disabled=(email.trim() == "") testId="send"
           section:
             button "Toggle" press=toggle testId="toggle"
+            button "Remove" press=toggle destructive=(email == "filled") testId="remove"

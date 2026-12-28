@@ -9,7 +9,9 @@ import {
   MAX_RECORDING_DURATION_MS,
 } from "./audio.mjs";
 import { createCameraMediaSession } from "./camera.mjs";
-
+/*playback{*/import { createPlaybackSession } from "./playback.mjs";
+/*}else{*//*}playback*//*finder{*/export { roster } from "./viewfinder.mjs";
+/*}else{*//*}finder*/
 export const PACKAGE_ID = "@exact/media";
 export {
   MAX_RECORDING_DURATION_MS,
@@ -28,8 +30,10 @@ export function createMediaSession(context = {}) {
   let destroyed = false;
 
   return {
-    packageId: PACKAGE_ID,
-/*levels{*/    audioLevel: audio.audioLevel,/*}else{*//*}levels*/
+    packageId: PACKAGE_ID,/*finder{*/
+    finders: camera.finders,/*}else{*//*}finder*/
+/*levels{*/    audioLevel: audio.audioLevel,/*}else{*//*}levels*//*playback{*/
+    playbackLevel: createPlaybackSession(context).playbackLevel,/*}else{*//*}playback*/
     async startAudioRecording() {
       return audio.startAudioRecording();
     },
@@ -38,8 +42,8 @@ export function createMediaSession(context = {}) {
       return audio.stopAudioRecording();
     },
 
-    async takePhoto(opts) {
-      return camera.takePhoto(opts);
+    async takePhoto(opts, signal) {
+      return camera.takePhoto(opts, signal);
     },
 
     destroy() {

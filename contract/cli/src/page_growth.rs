@@ -91,6 +91,7 @@ fn grows_with_content(plan: &Plan, node: &NodesRow) -> bool {
             }
             !([MaxHeight, OverflowX, OverflowY].iter()).any(|&style| b.is_style(style))
                 && !b.is_prop(PropId::Popover)
-                && !(b.is_prop(PropId::SemanticTag) && b.direct_text(plan) == Some("dialog"))
+                && !(b.is_prop(PropId::SemanticTag)
+                    && matches!(b.direct_text(plan), Some("dialog" | "datalist")))
         })
 }

@@ -35,14 +35,85 @@
           "name": "notifications.deliver"
         }
       ],
+      "name": "clearAppBadge",
+      "options": {},
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
+    },
+    {
+      "answers": "NotificationSettings",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "notificationSettings",
+      "options": {},
+      "result": {
+        "kind": "named",
+        "name": "NotificationSettings"
+      },
+      "slice": "settings"
+    },
+    {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
       "name": "scheduleLocal",
       "options": {
+        "at": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          }
+        },
         "body": {
           "optional": true,
           "type": "option<string>",
           "wire": {
             "kind": "string",
             "max_bytes": 4096
+          }
+        },
+        "channelId": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "daily": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 16
+          }
+        },
+        "group": {
+          "optional": true,
+          "type": "option<string>",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 128
+          }
+        },
+        "groupSummary": {
+          "optional": true,
+          "type": "option<bool>",
+          "wire": {
+            "kind": "bool"
           }
         },
         "id": {
@@ -83,6 +154,31 @@
       "slice": "local"
     },
     {
+      "answers": null,
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "name": "setAppBadge",
+      "options": {
+        "count": {
+          "optional": false,
+          "type": "number",
+          "wire": {
+            "kind": "int",
+            "max": 2147483647,
+            "min": 0
+          }
+        }
+      },
+      "result": {
+        "kind": "unit"
+      },
+      "slice": "badge"
+    },
+    {
       "answers": "PushSubscription",
       "grants": [
         {
@@ -117,6 +213,32 @@
   "publishedValues": {},
   "schemaVersion": 1,
   "shapes": {
+    "NotificationSettings": {
+      "alertSetting": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "authorizationStatus": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      },
+      "badgeSetting": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": 32
+        }
+      }
+    },
     "PushEvent": {
       "action": {
         "optional": false,
@@ -187,6 +309,17 @@
           "kind": "option"
         }
       },
+      "provider": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "inner": {
+            "kind": "string",
+            "max_bytes": 16
+          },
+          "kind": "option"
+        }
+      },
       "token": {
         "optional": false,
         "type": "string",
@@ -198,6 +331,18 @@
     }
   },
   "slices": {
+    "badge": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_badge",
+      "targetRefusals": {
+        "android": "Android has no call that sets the number on an icon. A launcher counts the notifications."
+      }
+    },
     "dismiss": {
       "grants": [
         {
@@ -207,10 +352,7 @@
       ],
       "linkUnit": "exact_pkg_notifications_dismiss",
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
-        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "web": "Remove cancelLocal(). It requires Linux."
+        "web": "Remove cancelLocal() on the web. iOS, macOS, Android and Linux support it."
       }
     },
     "events": {
@@ -222,10 +364,9 @@
       ],
       "linkUnit": "exact_pkg_notifications_events",
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "ios": "Remove pushEvents() and cancelLocal() on iOS. Use pushEvents() on the web.",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
-        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
+        "ios": "Remove pushEvents() or use Android or the web.",
+        "linux": "Remove pushEvents() or use Android or the web.",
+        "macos": "Remove pushEvents() or use Android or the web."
       }
     },
     "local": {
@@ -244,6 +385,9 @@
       "linkUnit": "exact_pkg_notifications_local"
     },
     "push": {
+      "androidPermissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
       "grants": [
         {
           "kind": "capability",
@@ -255,9 +399,21 @@
         "web.vapidPublicKey"
       ],
       "targetRefusals": {
-        "android": "Remote push delivery has no Android adapter. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal().",
-        "linux": "Linux supports scheduleLocal and cancelLocal. Remove subscribePush(), unsubscribePush() and pushEvents() or use the web.",
-        "macos": "macOS supports scheduleLocal only. Remove subscribePush(), unsubscribePush(), pushEvents() and cancelLocal()."
+        "linux": "Use iOS, Android or the web for push registration.",
+        "macos": "Use iOS, Android or the web for push registration."
+      }
+    },
+    "settings": {
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "notifications.deliver"
+        }
+      ],
+      "linkUnit": "exact_pkg_notifications_settings",
+      "targetRefusals": {
+        "linux": "Remove notificationSettings() or use iOS, macOS or Android.",
+        "web": "Remove notificationSettings() or use iOS, macOS or Android."
       }
     }
   },
@@ -286,7 +442,7 @@
         "capacity": 128,
         "kind": "lossless"
       },
-      "doc": "Visible push receipts and clicks on the web.",
+      "doc": "Pushes that arrive while the page is open, and clicks on the web.",
       "grants": [
         {
           "kind": "capability",
@@ -322,7 +478,7 @@
   },
   "targetRefusals": {
     "tvos": "tvOS does not show interactive notification banners.",
-    "windows": "This host has no provider for local notifications or remote push. Use subscribePush(), unsubscribePush() and pushEvents() on the web."
+    "windows": "This host has no notification provider."
   },
   "version": "0.1.0",
   "views": {}

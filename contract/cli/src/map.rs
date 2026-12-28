@@ -1,10 +1,11 @@
 //! Development-only source locations beside a plan, never inside its bytes.
 //! @ref LLP 1035.005 D3; LLP 1035.002 D6.
 
-use crate::{sources::Sources, BakeError, CompileError, RelatedLocation};
+use crate::{share::skips_share, sources::Sources, BakeError, CompileError, RelatedLocation};
 use contract_lower::{CaptureSites, Declared, Origin, Sites};
 use contract_syntax::Span;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::Path;
 
@@ -26,7 +27,7 @@ mod selection_sites;
 mod style_sites;
 
 pub(crate) use admission_sites::check_saved_host_support;
-pub use admission_sites::{binding_declarations, cache_only_image, unheeded_uses};
+pub use admission_sites::{binding_declarations, by_message, cache_only_image, unheeded_uses};
 pub use component_locations::ComponentLocations;
 pub use development_table::{DevelopmentLocation, DevelopmentTable};
 
@@ -36,6 +37,23 @@ pub use development_table::{DevelopmentLocation, DevelopmentTable};
 pub fn paint_row(a: &contract_syntax::Attr) -> bool {
     let rows = contract_lower::tags::rows(a);
     !rows.is_empty() && !rows.iter().any(|r| r.affects_layout())
+}
+
+/// The name and the type of each argument, for every canvas that names a surface. A type that
+/// the compiler does not know is empty.
+pub type SurfaceCalls = BTreeMap<String, BTreeSet<Vec<(String, String)>>>;
+
+/// The table of the plan that a declaration belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Declaration {
+    /// A state, or the outcome of a mutation.
+    Slot,
+    /// A `derive`.
+    Derive,
+    /// A `resource`.
+    Resource,
+    /// An `action`.
+    Action,
 }
 
 /// Compiler-owned locations for plan nodes and named declarations.
@@ -52,6 +70,8 @@ pub struct SourceMap {
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
     wrote_notfound: bool,
     declared_modals: Vec<String>,
+    /// See [`contract_lower::walks_visits`].
+    pub(crate) walks_visits: bool,
     collection: Option<std::sync::Arc<CollectionSites>>,
 }
 
@@ -196,6 +216,11 @@ impl SourceMap {
         (&self.sites, &self.sources)
     }
 
+    /// The packages that `app.json` lists and only the files of other targets use.
+    pub fn used_elsewhere(&self) -> &std::collections::BTreeSet<String> {
+        &self.sources.used_elsewhere
+    }
+
     /// The full plan and its locations for target checks, when a literal
     /// argument let the compiler omit an arm from the published plan.
     pub fn unpruned(&self) -> Option<&(exact_plan::Plan, SourceMap)> {
@@ -252,12 +277,14 @@ impl SourceMap {
             ),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
+            walks_visits: contract_lower::walks_visits(&file),
             declared_modals: file
                 .routes
                 .iter()
                 .flat_map(|table| &table.rows)
                 .filter(|row| {
-                    row.presentation_written && row.presentation.as_deref() == Some("modal")
+                    row.presentation_written
+                        && matches!(row.presentation.as_deref(), Some("modal" | "inspector"))
                 })
                 .map(|row| row.name.clone())
                 .collect(),
@@ -278,6 +305,26 @@ impl SourceMap {
     /// The app directory the compiler used for the manifest and local resources.
     pub fn compiled_app_root(&self) -> &Path {
         &self.graph_base.app_root
+    }
+
+    /// Whether this program was compiled for a session that has neither a host nor a target. Its
+    /// `exactPage().platform` is `"web"`, but its `by platform` imports read the shared files.
+    pub fn hostless(&self) -> bool {
+        self.sources.hostless
+    }
+
+    /// The platform that this program runs as without its host.
+    pub fn tested(&self) -> Option<&str> {
+        self.sources.tested.as_deref()
+    }
+
+    /// A compiler session that compiles the app for the same session or host.
+    pub fn compiler(&self) -> crate::CompileSession {
+        match self.tested() {
+            Some(target) => crate::CompileSession::for_test(Some(target)),
+            None if self.hostless() => crate::CompileSession::for_target(None),
+            None => crate::CompileSession::new(),
+        }
     }
 
     /// Look up the declaration by the local name, independent of the import alias.
@@ -371,12 +418,23 @@ impl SourceMap {
         self.event_streams.as_deref().map_err(String::as_str)
     }
 
-    /// A hostless runner cannot retain a TypeScript realm between calls.
+    /// Only a test keeps a TypeScript module between calls. The replay of an opened session and
+    /// the verifier's walk cannot restore one.
     pub fn admit_hostless_calls(&self) -> Result<(), String> {
-        if let Some((manifest, _)) = self.admitted_manifest() {
-            manifest.admit_data_actor(false, true)?;
+        match self.admitted_manifest() {
+            Some((manifest, _)) if !manifest.data_actor().is_empty() => Err("app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`, or build the app with `exact build ios --sdk simulator` or `exact build macos`.".into()),
+            _ => Ok(()),
         }
-        Ok(())
+    }
+
+    /// The app files that `plan` can share on `host`, once that host delivers files.
+    /// Drag and upload grants are separate.
+    pub fn share_reads(&self, plan: &exact_plan::Plan, host: &str) -> exact_grants::GrantSet {
+        let mut calls = self.sites.share_files.keys();
+        let manifest = self.sources.manifest.as_ref();
+        manifest
+            .filter(|_| calls.any(|&call| !skips_share(plan, call, host, true)))
+            .map_or_else(Default::default, |m| crate::grants::share(m))
     }
 
     /// The manifest selected for this compilation and its input bytes.
@@ -435,7 +493,7 @@ impl SourceMap {
             .map(|id| self.sources.paths()[id].as_path())
     }
 
-    /// Checked argument types of a surface call in this compilation's plan.
+    /// Checked argument types of a surface call in this compilation's plan, for a host's build.
     pub fn surface_signature(
         &self,
         surface: exact_plan::SurfacesId,
@@ -445,6 +503,26 @@ impl SourceMap {
             .as_ref()?
             .get(&surface.0)
             .map(Vec::as_slice)
+    }
+
+    /// The arguments that each canvas passes to its surface, for a host that builds the app's own
+    /// drawers (LLP 1009).
+    pub fn surface_calls(&self, plan: &exact_plan::Plan) -> SurfaceCalls {
+        const CANVAS: u8 = exact_kernel_style::NodeType::Canvas as u8;
+        let mut calls = SurfaceCalls::new();
+        let canvases = plan.nodes.iter().filter(|n| n.node_type == CANVAS);
+        for id in canvases.filter_map(|n| n.surface) {
+            let surface = plan.surface(id);
+            let types = self.surface_signature(id).unwrap_or_default();
+            let args = surface.args.iter().enumerate().map(|(index, arg)| {
+                let kind = types.get(index).map_or("", |ty| ty.word());
+                (plan.str(plan.surface_arg(arg).name).into(), kind.into())
+            });
+            let call = args.collect();
+            let name = plan.str(surface.name).to_owned();
+            calls.entry(name).or_default().insert(call);
+        }
+        calls
     }
 
     /// A producer compiled a verified copy of the app tree. Restore its original
@@ -529,12 +607,8 @@ impl SourceMap {
     }
 
     fn at(&self, out: &mut Vec<u8>, span: Span) {
-        Self::at_file(out, span, &self.sources.path(span).to_string_lossy());
-    }
-
-    fn at_file(out: &mut Vec<u8>, span: Span, file: &str) {
         out.extend_from_slice(b"\"file\":");
-        quote(out, file);
+        quote(out, &self.sources.path(span).to_string_lossy());
         write!(
             out,
             ",\"line\":{},\"col\":{},\"end_col\":{}",
@@ -603,12 +677,7 @@ impl SourceMap {
         (steps != lexical).then_some(steps)
     }
 
-    fn declarations(
-        &self,
-        out: &mut Vec<u8>,
-        declarations: &[Declared],
-        public: bool,
-    ) -> Result<(), String> {
+    fn declarations(&self, out: &mut Vec<u8>, declarations: &[Declared]) {
         out.push(b'{');
         for (i, declaration) in declarations.iter().enumerate() {
             if i != 0 {
@@ -616,11 +685,7 @@ impl SourceMap {
             }
             quote(out, &declaration.name);
             out.extend_from_slice(b":{");
-            if public {
-                Self::at_file(out, declaration.span, self.public_name(declaration.span)?);
-            } else {
-                self.at(out, declaration.span);
-            }
+            self.at(out, declaration.span);
             out.extend_from_slice(b",\"component\":");
             quote(
                 out,
@@ -632,7 +697,6 @@ impl SourceMap {
             out.push(b'}');
         }
         out.push(b'}');
-        Ok(())
     }
 
     /// The authored command or send source at an offset in this action's bytecode.
@@ -643,6 +707,17 @@ impl SourceMap {
     ) -> Option<(&std::path::Path, Span)> {
         let span = *self.sites.commands.as_ref()?.get(&(action, pc))?;
         Some((self.sources.path(span), span))
+    }
+
+    /// For each `showModal` and `close`, keyed as [`Self::command`]: a node of the component copy
+    /// whose action wrote it. A copy without a node of its own has no entry.
+    pub fn dialog_commands(
+        &self,
+    ) -> std::collections::BTreeMap<(exact_plan::ActionsId, usize), usize> {
+        let node = |instance| (self.sites.nodes.iter()).position(|node| node.instance == instance);
+        (self.sites.dialog_commands.iter())
+            .filter_map(|(&at, &instance)| Some((at, node(instance)?)))
+            .collect()
     }
 
     /// Authored tool names in the admission map, in plan order.
@@ -739,6 +814,10 @@ impl SourceMap {
             ),
             Node(node) => (node, None),
             Resource(id) => return self.resource_source(id),
+            Action(id) => {
+                let span = self.sites.actions.get(id.0 as usize)?.span;
+                return Some((self.sources.path(span), span));
+            }
             Binding(_) | ModuleSource(_) | Send(_) => return None,
         };
         source.or_else(|| {
@@ -1149,8 +1228,7 @@ impl SourceMap {
             }
             out.push(b']');
         }
-        self.write_declarations(&mut out, false)
-            .expect("the full map retains the compiler's paths");
+        self.write_declarations(&mut out);
         if !self.sites.component_uses.is_empty() {
             out.extend_from_slice(b",\"component_uses\":[");
             for (i, &(span, _)) in self.sites.component_uses.iter().enumerate() {
@@ -1173,30 +1251,35 @@ impl SourceMap {
         String::from_utf8(out).expect("JSON serialization is UTF-8")
     }
 
-    /// Only the declarations an engine's journal needs at open.
-    pub fn declarations_json(&self) -> Result<String, String> {
-        let mut out = vec![b'{'];
-        self.write_declarations(&mut out, true)?;
-        out.push(b'}');
-        Ok(String::from_utf8(out).expect("JSON serialization is UTF-8"))
+    /// Every slot, derive, resource and action of the plan: its kind and name, its public file and
+    /// its first token.
+    pub fn declaration_places(&self) -> Result<Vec<(Declaration, &str, &str, Span)>, String> {
+        let sites = &self.sites;
+        [
+            (Declaration::Slot, &sites.slots),
+            (Declaration::Derive, &sites.derives),
+            (Declaration::Resource, &sites.resources),
+            (Declaration::Action, &sites.actions),
+        ]
+        .into_iter()
+        .flat_map(|(kind, declared)| declared.iter().map(move |d| (kind, d)))
+        .map(|(kind, d)| Ok((kind, d.name.as_str(), self.public_name(d.span)?, d.span)))
+        .collect()
     }
 
-    fn write_declarations(&self, out: &mut Vec<u8>, public: bool) -> Result<(), String> {
+    fn write_declarations(&self, out: &mut Vec<u8>) {
         let sections = [
             ("slots", &self.sites.slots),
             ("derives", &self.sites.derives),
             ("resources", &self.sites.resources),
             ("actions", &self.sites.actions),
         ];
-        for (i, (kind, declarations)) in sections.into_iter().enumerate() {
-            if !public || i != 0 {
-                out.push(b',');
-            }
+        for (kind, declarations) in sections {
+            out.push(b',');
             quote(out, kind);
             out.push(b':');
-            self.declarations(out, declarations, public)?;
+            self.declarations(out, declarations);
         }
-        Ok(())
     }
 }
 

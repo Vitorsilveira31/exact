@@ -8,6 +8,7 @@
 //! synthesized ancestors are formatted from their own patterns.
 
 use alloc::collections::BTreeSet;
+use exact_sort::SmallSort;
 
 use crate::location::decode;
 use crate::{canonical, CheckError, Destination, Match, Params, PathError, Route, Table};
@@ -645,7 +646,7 @@ impl LaunchIndex {
             visit();
             names.push((row.name.as_str().into(), i as u32));
         }
-        names.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        names.small_sort_by(|a, b| a.0.cmp(&b.0));
         Self {
             patterns,
             names: names.into_boxed_slice(),

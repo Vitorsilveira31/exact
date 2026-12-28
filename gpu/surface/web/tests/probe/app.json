@@ -1,0 +1,5 @@
+{
+  "app": { "id": "dev.exact.probe", "name": "Probe" },
+  "host": { "web": { "head": [{ "script": { "src": "assets/head.js", "defer": true } }] } },
+  "surfaces": { "broken": "probe_view::Broken", "probe": "probe_view::Probe" }
+}

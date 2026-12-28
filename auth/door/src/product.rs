@@ -3,9 +3,12 @@
 //! the account envelope, refuses any other, selects the collection's links from the admitted
 //! plan, and opens every engine, inside a partition or outside any, as the product's build
 //! selected it. No other product links this crate (P9).
-use crate::{AccountDoor, Directories, DoorConfig, Opener, SharedStore};
+use crate::{
+    AccountDoor, AccountEngine, Directories, DoorConfig, Opener, SharedStore, WindowOpener,
+};
 use exact_engine_api::{Platform, Viewport};
-use exact_engine_origin::{Collecting, Origin};
+use exact_engine_origin::{Collecting, Origin, SelectedCollection};
+use exact_origin_start::Launched;
 use exact_origin_state::Draws;
 use exact_secrets::LeasedBackend;
 use exact_store_api::StoreDirectory;
@@ -27,29 +30,51 @@ pub struct Product {
     /// The display's pixels to a point.
     #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
     pub display_scale: f32,
+    #[cfg(all(target_vendor = "apple", any(exact_wall_clock, exact_page)))]
+    pub prepare: fn(&mut AccountEngine),
+    /// What `exactDelivery()` reads.
+    #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+    pub delivery: exact_engine_origin::DeliveryFacts,
 }
 
 impl Product {
     /// The product's engine: the account sources over the selected collection.
     pub fn opener(self) -> Opener {
-        Rc::new(move |selection, launched| {
-            let draw = self.draw.clone();
-            let origin = Origin {
-                app_id: launched.app_id,
-                epoch: launched.epoch,
-                draws: Draws::Live(Box::new(move || draw())),
-            };
-            let (session, viewport) = (self.session, self.viewport);
-            let platform = (self.platform)();
-            #[allow(unused_mut)]
-            let mut collecting =
-                Collecting::opened_with_accounts(selection, session, platform, viewport, origin)?;
-            #[cfg(not(target_os = "android"))]
-            collecting.set_row_pairs(self.row_pairs);
-            #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
-            collecting.set_display_scale(self.display_scale);
-            Ok(collecting)
-        })
+        let session = self.session;
+        Rc::new(move |selection, launched| self.engine(session, selection, launched))
+    }
+
+    /// The same engine for each window of an app, on the window's session.
+    pub fn window_opener(self) -> WindowOpener {
+        Rc::new(move |session, selection, launched| self.engine(session, selection, launched))
+    }
+
+    fn engine(
+        &self,
+        session: u64,
+        selection: SelectedCollection,
+        launched: Launched,
+    ) -> Result<AccountEngine, String> {
+        let draw = self.draw.clone();
+        let origin = Origin {
+            app_id: launched.app_id,
+            epoch: launched.epoch,
+            draws: Draws::Live(Box::new(move || draw())),
+        };
+        let viewport = self.viewport;
+        let platform = (self.platform)();
+        #[allow(unused_mut)]
+        let mut collecting =
+            Collecting::opened_with_accounts(selection, session, platform, viewport, origin)?;
+        #[cfg(not(target_os = "android"))]
+        collecting.set_row_pairs(self.row_pairs);
+        #[cfg(all(target_os = "ios", not(exact_no_system_spacing)))]
+        collecting.set_display_scale(self.display_scale);
+        #[cfg(all(target_vendor = "apple", exact_bundle_version))]
+        collecting.set_delivery(self.delivery.clone());
+        #[cfg(all(target_vendor = "apple", any(exact_wall_clock, exact_page)))]
+        (self.prepare)(&mut collecting);
+        Ok(collecting)
     }
 }
 

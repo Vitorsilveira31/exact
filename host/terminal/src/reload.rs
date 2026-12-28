@@ -150,6 +150,9 @@ impl<
         let focus_key = self
             .focus
             .and_then(|nid| NodeKey::from_companion(&self.companion, nid));
+        let openers: Vec<Option<NodeKey>> = (self.dialogs.iter().flat_map(|open| &open.0))
+            .map(|(_, before)| NodeKey::from_companion(&self.companion, (*before)?))
+            .collect();
         let prev_caret = self.caret;
         let prev_fields: Vec<(NodeKey, String)> = self
             .field_text
@@ -211,6 +214,10 @@ impl<
             }
         }
 
+        let dialogs = self.dialogs.iter_mut().flat_map(|open| &mut open.0);
+        for ((_, before), key) in dialogs.zip(openers) {
+            *before = key.and_then(|k| k.resolve(&self.snapshot, &self.companion));
+        }
         self.focus = focus_key.and_then(|k| k.resolve(&self.snapshot, &self.companion));
         if let Some(f) = self.focus {
             let text_len = self

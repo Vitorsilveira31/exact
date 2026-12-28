@@ -640,14 +640,17 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             release.android_manifest(xml, updates)
         client = '<application android:name="exact.android.ExactDeliveryApplication" '
         release.android_manifest(xml.replace("<application ", client), updates)
-        game = dict(meta, world="plant-life")
         vulkan = ('<uses-feature android:name="android.hardware.vulkan.version" '
                   'android:required="true" android:version="0x00401000"/>')
         xml = self.android_xml(33).replace("<application ", vulkan + "<application ")
-        release.android_manifest(xml, game)
-        for old, bad in [(vulkan, ""), ("33", "29"), ("0x00401000", "0x00400000"), ("true", "false")]:
-            with self.subTest(old=old), self.assertRaises(ValueError):
-                release.android_manifest(xml.replace(old, bad), game)
+        for drawn in [dict(meta, world="plant-life"), dict(meta, surfaces=True)]:
+            release.android_manifest(xml, drawn)
+            for old, bad in [(vulkan, ""), ("33", "29"), ("0x00401000", "0x00400000"), ("true", "false")]:
+                with self.subTest(old=old), self.assertRaises(ValueError):
+                    release.android_manifest(xml.replace(old, bad), drawn)
+            release.android_manifest(xml.replace("33", "30"), dict(drawn, minSdkVersion=30))
+            with self.assertRaisesRegex(ValueError, "host.android.minSdkVersion"):
+                release.android_manifest(xml.replace("33", "29"), dict(drawn, minSdkVersion=29))
 
     def test_android_minimum_comes_from_approved_app(self):
         root, meta = self.prepared("android")
@@ -800,14 +803,64 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             with self.assertRaisesRegex(ValueError, "world differs"):
                 self.preview(root, {k: v for k, v in meta.items() if k not in ("surface", "world")})
 
+    def test_android_surface_declarations(self):
+        self.prepared("android")
+        path = self.app / "app.json"
+        for config, reason in [
+            ({"surfaces": ["meter"]}, "object"),
+            ({"surfaces": {"meter": "meter_view::Meter"}, "worlds": {"world": "garden"}}, "Keep one"),
+        ]:
+            path.write_text(json.dumps(config))
+            with self.assertRaisesRegex(ValueError, reason):
+                release.android_surfaces(self.app)
+
+    def test_play_carries_the_library_of_an_app_with_surfaces(self):
+        root, meta = self.prepared("android")
+        self.app = worker.ROOT / "apps/surface-meter"
+        meta.update(id="org.exact3.surface_meter", name="Meter", source=release.source_id(self.app),
+                    surfaces=True)
+        raw = self.root / "raw"
+        for name, data in [(release.LIB, b"host"), (release.SURFACE, b"meter"), ("dex/classes.dex", b"dex"),
+                           ("unstripped/libexact_android.so", b"host-debug"),
+                           ("unstripped/libexact_surface.so", b"meter-debug"),
+                           (release.debug_path(release.LIB), b"host-debug-metadata"),
+                           (release.debug_path(release.SURFACE), b"meter-debug-metadata")]:
+            (raw / name).parent.mkdir(parents=True, exist_ok=True)
+            (raw / name).write_bytes(data)
+        proto = self.root / "resources.apk"
+        with ZipFile(proto, "w") as z:
+            for name, data in [("AndroidManifest.xml", b"manifest"), ("resources.pb", b"resources"),
+                               ("assets/app.plan", b"plan")]:
+                z.writestr(name, data)
+
+        def elf(data, _symbols):
+            code = data.removesuffix(b"-debug")
+            return ("b" * 40 if code == b"host" else "c" * 40, release.digest(code))
+
+        with patch.object(release, "elf", elf), patch.object(release, "check_debug_metadata"):
+            worker.write_module(raw, proto, root, meta)
+            self.assertEqual(self.preview(root, meta)["surface"], "c" * 40)
+            with ZipFile(root / "base.zip") as z:
+                complete = {n: z.read(n) for n in z.namelist()}
+            without = {k: v for k, v in complete.items() if k != release.SURFACE}
+            with self.assertRaisesRegex(ValueError, release.SURFACE):
+                self.preview_module(root, meta, without)
+            with self.assertRaisesRegex(ValueError, "unexpected world file"):
+                self.preview_module(root, meta, {**complete, "assets/world.name": b"plant-life"})
+            with self.assertRaisesRegex(ValueError, "surfaces differ"):
+                self.preview(root, {k: v for k, v in meta.items() if k not in ("surface", "surfaces")})
+
     def test_play_carries_the_update_library_of_an_app_with_updates(self):
         own = {"target": "android-arm64", "origin": "https://updates.example/app", "grants": ["b", "a"], "linked_capabilities": ["scanner"]}
         plan, code = ("host.android.v1.plan:" + n for n in (release.digest(b"plan"), "app.ibc#" + release.digest(b"code")))
         linked = ["host.android.v1", plan, code, "scanner"]
         packaged = own | {"grants": ["a", "b"], "linked_capabilities": linked,
                           "embedded_bundle_id": "0" * 64, "targets_seq_floor": 0}
-        embedded = {n: {"sha256": list(hashlib.sha256(d).digest()), "bytes": 4}
-                    for n, d in (("app.plan", b"plan"), ("app.ibc", b"code"))}
+
+        def blob(data):
+            return {"sha256": list(hashlib.sha256(data).digest()), "bytes": len(data)}
+
+        embedded = {"app.plan": blob(b"plan"), "app.ibc": blob(b"code")}
         (self.app / "delivery.json").write_text(json.dumps(own))
         self.source = release.source_id(self.app)
         root, meta = self.prepared("android")
@@ -861,6 +914,28 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
                 changed = {f"assets/{name}.json": json.dumps(whole | {key: value}).encode()}
                 with self.subTest(changed=key, value=value), self.assertRaisesRegex(ValueError, reason):
                     self.preview_module(root, meta, complete | changed)
+            feature = "host.android.v1.collection"
+            declaration = b"books"
+            binding = "host.android.v1.plan:app.collection#" + release.digest(declaration)
+
+            def delivery(*extra):
+                config = packaged | {"linked_capabilities": [*linked, *extra]}
+                return {"assets/delivery.json": release.encode(config)}
+
+            with self.assertRaisesRegex(ValueError, "collection"):
+                self.preview_module(root, meta, complete | delivery(feature))
+            books = complete | {
+                "assets/app.collection": declaration,
+                "assets/delivery-assets.json": release.encode(embedded | {"app.collection": blob(declaration)}),
+            }
+            bundle = books | delivery(feature, binding)
+            self.assertEqual(self.preview_module(root, meta, bundle)["updates"], "c" * 40)
+            with self.assertRaisesRegex(ValueError, "plan files"):
+                self.preview_module(root, meta, bundle | {"assets/app.collection": b"other"})
+            with self.assertRaisesRegex(ValueError, "collection"):
+                self.preview_module(root, meta, books | delivery(binding))
+            with self.assertRaisesRegex(ValueError, "host features"):
+                self.preview_module(root, meta, books | delivery(feature))
             self.preview_module(root, meta, complete)
             with self.assertRaisesRegex(ValueError, "worker metadata"):
                 self.preview(root, {k: v for k, v in meta.items() if k != "updates"})
@@ -1023,6 +1098,29 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             return self.preview(root, meta)
 
         self.assertIn("archive-layout", plan()["checked"])
+        incoming = grants + ["app.launch", "device.calls-push"]
+        self.assertIn("archive-layout", plan(incoming, incoming)["checked"])
+        digest = release.digest((root / "input.json").read_bytes())
+        approved = release.approve(self.app, root, digest, "ios", "", "")
+        self.assertTrue(approved["push"])
+        aps = "aps-environment"
+        profile = dict(TeamIdentifier=["T"], UUID="U", ExpirationDate=release.datetime.datetime(2099, 1, 1),
+                       Entitlements={"application-identifier": "T.dev.exact.shop",
+                                     "com.apple.developer.team-identifier": "T"})
+        with patch.dict(release.os.environ, dict(EXACT_APPLE_TEAM="T", EXACT_APPLE_PROFILE="U"), clear=True):
+            for value in (None, "development"):
+                if value:
+                    profile["Entitlements"][aps] = value
+                with self.assertRaisesRegex(ValueError, aps):
+                    release.profile_grants(profile, approved)
+            profile["Entitlements"][aps] = "production"
+            self.assertEqual(release.profile_grants(profile, approved)[aps], "production")
+        for malformed in (None, "device.calls-push", dict.fromkeys(incoming)):
+            with self.subTest(grants=malformed), self.assertRaisesRegex(ValueError, "grants"):
+                plan(malformed, incoming)
+        for approved, selected in [(grants, incoming), (incoming, grants)]:
+            with self.assertRaisesRegex(ValueError, "device.calls-push"):
+                plan(approved, selected)
         for wrong in ([], ["audio"], modes + ["fetch"], modes + ["voip"]):
             with self.subTest(modes=wrong), self.assertRaisesRegex(ValueError, "UIBackgroundModes"):
                 plan(UIBackgroundModes=wrong)
@@ -1072,18 +1170,80 @@ class Products(ActivityRepack, AppleSigning, ArchiveIcons, AndroidDebugMetadata,
             with self.assertRaisesRegex(ValueError, "signin.apple"):
                 grants()
 
-            health = "com.apple.developer.healthkit"
-            for name in ("device.health-read", "device.health-write"):
+            cloud = "com.apple.developer.private-cloud-compute"
+            config["grants"] = ["signin.apple", "device.private-cloud-compute"]
+            self.assertNotIn(cloud, grants())
+            for name, entitlement, capability in (
+                ("device.private-cloud-compute", cloud, "Private Cloud Compute"),
+                ("device.health-read", release.HEALTH, "HealthKit"),
+                ("device.health-write", release.HEALTH, "HealthKit"),
+                ("device.health-background", release.HEALTH_BACKGROUND, "HealthKit"),
+            ):
                 config["grants"] = [name]
                 record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": name}]}))
                 for allowed in (None, False, 1):
-                    with patch.dict(profile["Entitlements"], {health: allowed}), self.assertRaisesRegex(ValueError, "HealthKit"):
-                        grants()
-                with patch.dict(profile["Entitlements"], {health: True}):
-                    self.assertIs(grants()[health], True)
+                    with patch.dict(profile["Entitlements"], {entitlement: allowed}):
+                        with self.assertRaisesRegex(ValueError, capability):
+                            grants()
+                with patch.dict(profile["Entitlements"], {entitlement: True}):
+                    self.assertIs(grants()[entitlement], True)
                     del config["grants"]
                     with self.assertRaisesRegex(ValueError, name):
                         grants()
+
+            # App Store Connect refuses a CloudKit app that signs no Production environment (90046).
+            services, containers, environment = (f"com.apple.developer.icloud-{name}" for name in (
+                "services", "container-identifiers", "container-environment"))
+            record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": "device.cloudkit"}]}))
+            shared = "device.cloudkit iCloud.org.example.shared"
+            for grant, container in (("device.cloudkit", "iCloud.dev.exact.shop"), (shared, shared.split()[1])):
+                config["grants"] = [grant]
+                allowed = {services: "*", containers: [container], environment: ["Production", "Development"]}
+                with patch.dict(profile["Entitlements"], allowed):
+                    signed = grants()
+                    self.assertEqual({key: signed[key] for key in allowed},
+                                     {services: ["CloudKit"], containers: [container], environment: "Production"})
+                    for key, value in ((services, ["CloudDocuments"]), (containers, ["iCloud.other"]),
+                                       (environment, ["Development"]), (environment, None)):
+                        with patch.dict(profile["Entitlements"], {key: value}), \
+                             self.assertRaisesRegex(ValueError, f"{container}.*{key}"):
+                            grants()
+            config["grants"] = []
+            with self.assertRaisesRegex(ValueError, "Approve device.cloudkit in app.json"):
+                grants()
+            ubiquity = "com.apple.developer.ubiquity-container-identifiers"
+            # `exact check` answers the same cases, in the tests of device.rs.
+            cases = (worker.ROOT / "plan/analysis/src/cloudkit_grants.json").read_text()
+            every = dict.fromkeys((services, containers, environment, ubiquity), "*")
+            for name in ("device.cloudkit", "device.icloud-documents"):
+                record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": name}]}))
+                with patch.dict(profile["Entitlements"], every):
+                    for case in json.loads(cases.replace("device.cloudkit", name)):
+                        config["grants"] = case["grants"]
+                        with self.subTest(case=case):
+                            if "refused" in case:
+                                with self.assertRaises(ValueError) as error:
+                                    grants()
+                                self.assertIn(case["refused"][0], str(error.exception))
+                            else:
+                                container = case["container"] or "iCloud.dev.exact.shop"
+                                self.assertEqual(grants()[containers], [container])
+            # The record still names iCloud Documents alone, then both grants.
+            books, shared = "iCloud.org.example.books", "iCloud.org.example.shared"
+            config["grants"] = [f"device.icloud-documents {books}", f"device.cloudkit {shared}"]
+            for names, signs, has in ((["device.icloud-documents"], ["CloudDocuments"], [books]),
+                                      (["device.icloud-documents", "device.cloudkit"],
+                                       ["CloudDocuments", "CloudKit"], [books, shared])):
+                record.write_bytes(release.encode({"grants": [{"kind": "capability", "name": name}
+                                                              for name in names]}))
+                allowed = {services: "*", containers: has, environment: "Production", ubiquity: [books]}
+                with patch.dict(profile["Entitlements"], allowed):
+                    signed = grants()
+                    self.assertEqual({key: signed[key] for key in allowed}, {**allowed, services: signs})
+                    for key in (containers, ubiquity):
+                        with patch.dict(profile["Entitlements"], {key: [shared]}), \
+                             self.assertRaisesRegex(ValueError, f"{books}.*{key}"):
+                            grants()
 
     def test_store_checks_declared_apple_purposes_without_a_provider(self):
         root, meta, app, info = self.unsigned_archive()

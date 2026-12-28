@@ -1,3 +1,4 @@
+import { rejectionMessage } from './support/differential.mjs';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -568,7 +569,7 @@ component App:
       if (mode === 'development' && !process.env.EXACT_PUSH_CONTROL) {
         const home = once(document.home, /\(items\[0\]\[0\]===routeTop\(\)\[0\]\)/,
           () => '(v1[0]===routeTop()[0])');
-        await expect(adopt({...document, home})).rejects.toThrow(
+        expect(await rejectionMessage(adopt({...document, home}))).toMatch(
           /Visit adoption: (v1 is not defined|Can't find variable: v1)/);
       }
     }
@@ -609,7 +610,7 @@ theme
       if (mode === 'development' && !process.env.EXACT_PUSH_CONTROL) {
         const home = once(document.home, /each\(items\[0\]\[1\],j\d+,j\d+,\[k,items\]\)/,
           match => match.replace('[k,items]', '[k,[],]'));
-        await expect(adopts({...document, home})).rejects.toThrow(/Inherited mode: .*undefined/);
+        expect(await rejectionMessage(adopts({...document, home}))).toMatch(/Inherited mode: .*undefined/);
       }
     }
   }, 60000);
@@ -661,7 +662,7 @@ theme
       const home = once(document.home, inputs, match => match.replace('nav,', ''));
       jobs.push(
         () => navigateCachedPane({...document, home: reread}, viewport, sizes.at(-1)),
-        () => expect(navigateCachedPane({...document, home}, viewport)).rejects.toThrow('The cached Home pane remains interactive'),
+        async () => expect(await rejectionMessage(navigateCachedPane({...document, home}, viewport))).toContain('The cached Home pane remains interactive'),
       );
     }
     const results = await together(jobs);
@@ -792,7 +793,7 @@ theme
       if (mode === 'development' && !process.env.EXACT_PUSH_CONTROL) {
         const home = once(document.home, /each\(items\[0\]\[1\],j\d+,j\d+,\[k,items\]\)/,
           match => match.replace('[k,items]', '[k,[],]'));
-        await expect(chooses({...document, home})).rejects.toThrow('Tab argument displayed None after press');
+        expect(await rejectionMessage(chooses({...document, home}))).toContain('Tab argument displayed None after press');
       }
     }
   }, 60000);

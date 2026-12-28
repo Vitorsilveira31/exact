@@ -6,19 +6,24 @@
 
 use super::{after_metadata, computed, has, header_bar, literal, nested_header, routeless_header};
 use crate::{grouped::REQUIRES, menus::BUTTON_ROLE, routes::NavPlace, LowerError};
-use contract_syntax::inline::routes::{declared_router, ROUTE_ENTRY_VAR};
+use contract_syntax::inline::routes::ROUTE_ENTRY_VAR;
 use contract_syntax::{Attr, File, Node, Span, StyleDecl};
 use std::collections::BTreeSet;
 
 type Route<'a> = (&'a [Attr], &'a [Node]);
 
 pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
-    if !any(view, &|node| asks(node, &file.styles).is_some()) {
+    let axis = any(
+        view,
+        &|node| matches!(node, Node::Element { attrs, .. } if has(attrs, AXIS)),
+    );
+    if !axis && !any(view, &|node| asks(node, &file.styles).is_some()) {
         return Vec::new();
     }
     let mut check = Check {
+        axis,
         styles: &file.styles,
-        routed: declared_router(file).is_some(),
+        routed: file.routes.is_some(),
         out: Vec::new(),
     };
     check.walk(
@@ -26,6 +31,7 @@ pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
         &NavPlace::Outside,
         Spot::Root,
         Err("no route holds it"),
+        Items::None,
     );
     // A component used twice is inlined twice: one refusal for its source.
     let mut seen = BTreeSet::new();
@@ -81,7 +87,7 @@ fn any(nodes: &[Node], test: &dyn Fn(&Node) -> bool) -> bool {
 /// Where a node stands among the screens that `outlet` puts in for declared `routes`. Their
 /// `navigationKey` is not written yet, so `NavPlace` does not see them.
 #[derive(Clone, Copy, PartialEq)]
-enum Spot {
+pub(super) enum Spot {
     /// The app's view.
     Root,
     /// A child of the view's element, or of a tab panel in it, where iOS looks for screens.
@@ -91,14 +97,90 @@ enum Spot {
     Deeper,
 }
 
+impl Spot {
+    pub(super) fn element(self, root: bool, attrs: &[Attr]) -> Self {
+        if root || self == Self::Child && literal(attrs, "role") == Some("tabpanel") {
+            Self::Child
+        } else {
+            Self::Deeper
+        }
+    }
+
+    pub(super) fn block(self, node: &Node, first_root: bool) -> Result<Self, &'static str> {
+        let named = matches!(node, Node::Let { .. } | Node::WithStyle { .. });
+        match (node, self) {
+            (Node::Each { var, .. }, Self::Child | Self::Screen) if outlet(var) => Ok(Self::Screen),
+            (Node::Each { var, .. }, _) if outlet(var) => {
+                Err("a view around the `outlet` keeps iOS from finding its screens")
+            }
+            (_, Self::Root) if !(first_root && named) => Ok(Self::Deeper),
+            _ => Ok(self),
+        }
+    }
+}
+
+const AXIS: &str = "-exact-bar-axis";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Items {
+    None,
+    Header,
+    Bottom,
+}
+
 struct Check<'a> {
+    axis: bool,
     styles: &'a [StyleDecl],
-    /// Whether the app declares `routes`. Without them a release build links no bar.
+    /// Whether the app declares `routes`, in any form. Without them the plan has no router,
+    /// and a release build links no bar.
     routed: bool,
     out: Vec<LowerError>,
 }
 
 impl Check<'_> {
+    fn items(
+        &mut self,
+        node: &Node,
+        route: Result<Route<'_>, &'static str>,
+        parent: Items,
+    ) -> Items {
+        let Node::Element {
+            tag,
+            attrs,
+            children,
+            ..
+        } = node
+        else {
+            return Items::None;
+        };
+        if let Some(axis) = attrs.iter().find(|a| a.name == AXIS) {
+            if parent == Items::None || !header_bar::action(node, self.styles) {
+                self.out.push(LowerError {
+                    id: "lower-route-bar",
+                    message: format!("Use `{AXIS}` on an action in the route's first native header or directly in its last `role=\"toolbar\"` row with `toolbarPlacement=\"bottom\"`. Remove it elsewhere."),
+                    span: axis.span,
+                });
+            }
+        }
+        if self.routed && tag == "header" && bar(node, attrs, children, route, self.styles).is_ok()
+        {
+            return Items::Header;
+        }
+        if self.routed
+            && literal(attrs, "role") == Some("toolbar")
+            && literal(attrs, "toolbarPlacement") == Some("bottom")
+            && route.is_ok_and(|(_, screen)| last(screen).is_some_and(|n| std::ptr::eq(n, node)))
+            && !suppressed(attrs, self.styles)
+            && header_bar::toolbar_items(children, self.styles)
+        {
+            return Items::Bottom;
+        }
+        if parent == Items::Header && header_bar::group(node, self.styles) {
+            return Items::Header;
+        }
+        Items::None
+    }
+
     /// `route` is the route around `nodes`, or why there is none.
     fn walk<'n>(
         &mut self,
@@ -106,6 +188,7 @@ impl Check<'_> {
         place: &NavPlace,
         spot: Spot,
         route: Result<Route<'n>, &'static str>,
+        items: Items,
     ) {
         for (index, node) in nodes.iter().enumerate() {
             let first_root = spot == Spot::Root && index == 0;
@@ -117,25 +200,20 @@ impl Check<'_> {
                 ..
             } = node
             else {
-                let named = matches!(node, Node::Let { .. } | Node::WithStyle { .. });
-                let (spot, route) = match (node, spot) {
-                    (Node::Each { var, .. }, Spot::Child) if outlet(var) => (Spot::Screen, route),
-                    (Node::Each { var, .. }, _) if outlet(var) => (
-                        Spot::Deeper,
-                        Err("a view around the `outlet` keeps iOS from finding its screens"),
-                    ),
-                    (_, Spot::Root) if !(first_root && named) => (Spot::Deeper, route),
-                    _ => (spot, route),
+                let (spot, route) = match spot.block(node, first_root) {
+                    Ok(next) => (next, route),
+                    Err(why) => (Spot::Deeper, Err(why)),
                 };
                 for list in node.child_lists() {
-                    self.walk(list, place, spot, route);
+                    self.walk(list, place, spot, route, items);
                 }
                 continue;
             };
             if let Some(asks) = asks(node, self.styles) {
-                let route = match asks {
-                    Asks::Role if !self.routed => Err("the app declares no `routes`"),
-                    _ => route,
+                let route = if self.routed {
+                    route
+                } else {
+                    Err("the app declares no `routes`")
                 };
                 if let Err((span, why)) = bar(node, attrs, children, route, self.styles) {
                     self.out.push(LowerError {
@@ -161,13 +239,13 @@ impl Check<'_> {
             } else {
                 route
             };
-            let panel = spot == Spot::Child && literal(attrs, "role") == Some("tabpanel");
-            let spot = if first_root || panel {
-                Spot::Child
+            let spot = spot.element(first_root, attrs);
+            let items = if self.axis {
+                self.items(node, route, items)
             } else {
-                Spot::Deeper
+                Items::None
             };
-            self.walk(children, &next, spot, inside);
+            self.walk(children, &next, spot, inside, items);
         }
     }
 }
@@ -209,12 +287,7 @@ fn bar(
             format!("{what} {place}, and only a route's first child becomes the bar"),
         ));
     }
-    let classed = super::width::rows(attrs, styles).is_some_and(|rows| {
-        ["display", "appearance"]
-            .iter()
-            .any(|name| routeless_header::none_or_computed(&rows, name))
-    });
-    if classed || nested_header::no_bar(attrs) || has(attrs, "popover") {
+    if suppressed(attrs, styles) {
         return refuse("it can be hidden, or it draws itself with `appearance`");
     }
     match routeless_header::headings(children, styles) {
@@ -243,5 +316,23 @@ fn opens(nodes: &[Node], header: &Node) -> bool {
         Some(node) if std::ptr::eq(node, header) => true,
         Some(Node::Element { .. } | Node::Each { .. }) => false,
         Some(choice) => choice.child_lists().any(|list| opens(list, header)),
+    }
+}
+
+fn suppressed(attrs: &[Attr], styles: &[StyleDecl]) -> bool {
+    let classed = super::width::rows(attrs, styles).is_some_and(|rows| {
+        ["display", "appearance"]
+            .iter()
+            .any(|name| routeless_header::none_or_computed(&rows, name))
+    });
+    classed || nested_header::no_bar(attrs) || has(attrs, "popover")
+}
+
+fn last(nodes: &[Node]) -> Option<&Node> {
+    match nodes.last()? {
+        Node::Let { body, .. } | Node::WithStyle { body, .. } | Node::Section { body, .. } => {
+            last(body)
+        }
+        node => Some(node),
     }
 }

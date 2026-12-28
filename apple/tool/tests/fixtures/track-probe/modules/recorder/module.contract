@@ -1,6 +1,7 @@
 module:
   requires geolocation
   requires geolocation.background-updates
+  requires app.launch
   present start() -> string
   present stop() -> string
   stream samples: string loss-tolerant(32)

@@ -59,15 +59,8 @@ fn archive_keeps_the_local_key_out_of_the_source_signature() {
         assert!(ops.contains(&op), "{ops:?}");
     }
     for target in ["ios", "macos", "android", "linux", "windows", "web"] {
-        let errors =
-            contract::check_plan_target(&p, target, None, "app.contract".as_ref()).unwrap_err();
-        assert!(
-            errors.iter().any(|e| e.id == "send-key-target"
-                && e.message.contains("archived")
-                && e.message.contains("distinct mutations")
-                && e.message.contains("app-owned write store")),
-            "{errors:?}"
-        );
+        contract::check_plan_target(&p, target, None, "app.contract".as_ref())
+            .unwrap_or_else(|e| panic!("{target}: {e:?}"));
     }
 }
 
@@ -109,28 +102,15 @@ fn every_send_and_pending_read_uses_the_same_scalar_type() {
     }
     let source = single.replace("archive(id) key=id", "archive(id)");
     assert_eq!(refused(&source).id, "type-pending-argument");
-    assert_eq!(
-        refused(&single.replace("parallel", "parallel then done")).id,
-        "type-parallel-then"
-    );
     let plain = source.replace("pending(archived, id)", "pending(archived)");
     let plain = contract::compile(&plain).unwrap();
-    assert!(Plan::decode_runtime(&plain.encode())
-        .unwrap()
-        .send_keys
-        .is_empty());
+    assert!(Plan::decode(&plain.encode()).unwrap().send_keys.is_empty());
 }
 
 #[test]
 fn decoding_checks_key_rows_send_pairing_and_failure_parameters() {
     let plan = contract::compile(ARCHIVE).unwrap();
-    assert!(matches!(
-        Plan::decode_runtime(&plan.encode()),
-        Err(exact_plan::PlanError::UnadmittedTable {
-            table: "send_keys",
-            ..
-        })
-    ));
+    Plan::decode(&plan.encode()).unwrap();
     let mut bad = plan.clone();
     bad.send_keys.push(bad.send_keys[0].clone());
     assert!(Plan::decode(&bad.encode()).is_err());
@@ -151,7 +131,6 @@ fn decoding_checks_key_rows_send_pairing_and_failure_parameters() {
     assert!(Plan::decode(&bad.encode()).is_err());
     let mut bad = plan.clone();
     bad.send_keys.clear();
-    assert!(Plan::decode_runtime(&bad.encode()).is_err());
     assert!(Plan::decode(&bad.encode()).is_err());
     let mut bad = plan;
     let key = instructions(&bad.code_bytes())
@@ -160,6 +139,77 @@ fn decoding_checks_key_rows_send_pairing_and_failure_parameters() {
         .unwrap();
     bad.code_mut()[key.pc] = Opcode::PendingMutation as u8;
     assert!(Plan::decode(&bad.encode()).is_err());
+}
+
+#[test]
+fn decoding_refuses_a_key_of_another_type() {
+    use exact_plan::{
+        asm::{Arg, Asm},
+        builder::PlanBuilder,
+        MutationsId, PlanError,
+    };
+    let plan = contract::compile(ARCHIVE).unwrap();
+    let decoded = |key: bool, read: bool| {
+        let mut b = PlanBuilder::from_plan(plan.clone());
+        let id = b.str("a");
+        let action = b.plan().failure_action(0).unwrap();
+        let mut asm = Asm::new();
+        asm.str(id);
+        if key {
+            asm.str(id);
+        } else {
+            asm.bool(true);
+        }
+        if read {
+            asm.op(Opcode::PendingKey, &[Arg::Idx(0)]);
+            asm.op(Opcode::Pop, &[]).op(Opcode::Pop, &[]);
+        } else {
+            let source = b.str("archive");
+            asm.op(Opcode::SendKey, &[Arg::Idx(0)]);
+            asm.send(MutationsId(0), source, 1);
+        }
+        let body = b.code(asm);
+        let mut plan = b.plan().clone();
+        plan.actions[action.0 as usize].body = body;
+        Plan::decode(&plan.encode())
+    };
+    for read in [false, true] {
+        decoded(true, read).unwrap();
+        assert!(matches!(
+            decoded(false, read),
+            Err(PlanError::BadReference {
+                table: "send_keys",
+                field: "key",
+                ..
+            })
+        ));
+    }
+}
+
+#[test]
+fn a_built_plan_refuses_a_key_for_a_mutation_without_keys() {
+    use exact_plan::{
+        asm::{Arg, Asm},
+        builder::PlanBuilder,
+        PlanError,
+    };
+    let mut b = PlanBuilder::from_plan(contract::compile(ARCHIVE).unwrap());
+    let action = b.plan().failure_action(0).unwrap();
+    let mut asm = Asm::new();
+    asm.str(b.str("a"));
+    asm.op(Opcode::PendingKey, &[Arg::Idx(1)])
+        .op(Opcode::Pop, &[]);
+    let body = b.code(asm);
+    let mut plan = b.plan().clone();
+    plan.actions[action.0 as usize].body = body;
+    assert!(matches!(
+        plan.validate_semantics(),
+        Err(PlanError::BadReference {
+            table: "send_keys",
+            field: "mutation",
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -225,6 +275,167 @@ fn handler_arguments_resources_and_child_state_see_the_inferred_send_key() {
     }
 }
 
+const REVISIONS: &str = r#"component App:
+  state log = ""
+  mutation saved as shape number parallel then landed
+  action save(id: string):
+    send saved = store(id) key=id
+  action landed(revision, id):
+    log = `${log}${id}:${revision.toFixed(0)}`
+  view:
+    button "Save" press=save("a")
+"#;
+
+#[test]
+fn a_parallel_then_receives_the_reply_and_the_key() {
+    let plan = contract::compile(REVISIONS).unwrap();
+    let plan = Plan::decode(&plan.encode()).unwrap();
+    assert!(plan.receives_replies(0));
+    assert_eq!(plan.failure_action(0), None);
+    let params = plan.action(plan.mutations[0].then.unwrap()).params;
+    let kinds: Vec<_> = params
+        .iter()
+        .map(|p| plan.type_(plan.param(p).ty).kind)
+        .collect();
+    assert_eq!(kinds, [TypeKind::Number, TypeKind::String]);
+    for target in ["ios", "macos", "android", "linux", "windows", "web"] {
+        contract::check_plan_target(&plan, target, None, "app.contract".as_ref())
+            .unwrap_or_else(|e| panic!("{target}: {e:?}"));
+    }
+    let failed = REVISIONS.replace("then landed", "then landed on failed(e, id):\n    log = id");
+    let both = Plan::decode(&contract::compile(&failed).unwrap().encode()).unwrap();
+    assert!(both.failure_action(0).is_some());
+    assert!(both.handles_failures() && !plan.handles_failures());
+    assert_ne!(both.failure_action(0), both.mutations[0].then);
+    let annotated = REVISIONS.replace("(revision, id)", "(revision: number, id: string)");
+    contract::compile(&annotated).unwrap();
+    let alone = REVISIONS
+        .replace(" key=id", "")
+        .replace("(revision, id)", "(revision)")
+        .replace("${id}:", "");
+    contract::compile(&alone).unwrap();
+}
+
+#[test]
+fn a_reply_shaped_like_a_failure_never_passes_for_one() {
+    let source = r#"type Note = { code: string, message: string, reason: string }
+component App:
+  state log = ""
+  mutation saved as shape Note parallel then landed
+  action save:
+    send saved = store()
+  action landed(note):
+    log = note.message
+  view:
+    button log press=save
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.failure_action(0), None);
+    // An engine without reply delivery reads a lone row as the failure action. It
+    // refuses a second row for one mutation.
+    assert_eq!(plan.mutation_failures.len(), 2);
+    let mut lone = plan.clone();
+    lone.mutation_failures.pop();
+    assert!(Plan::decode(&lone.encode()).is_err());
+    Plan::decode(&plan.encode()).unwrap();
+}
+
+#[test]
+fn a_parallel_then_receives_an_enum_and_mutations_can_share_the_action() {
+    let source = r#"enum Kind = "saved" | "kept"
+component App:
+  state log = ""
+  mutation saved as shape Kind parallel then landed
+  mutation again as shape Kind parallel then landed
+  action save(id: string):
+    send saved = store(id) key=id
+    send again = store(id) key=id
+  action landed(reply, id):
+    log = reply == "saved" ? id : ""
+  view:
+    button log press=save("a")
+"#;
+    for source in [
+        source.to_owned(),
+        source.replace("(reply, id)", "(reply: Kind, id: string)"),
+        source
+            .replace("shape Kind", "shape Kind[]")
+            .replace("reply == \"saved\"", "reply.length == 1"),
+    ] {
+        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        Plan::decode(&plan.encode()).unwrap();
+    }
+}
+
+#[test]
+fn a_parallel_then_refuses_an_action_that_cannot_take_the_reply() {
+    let without_key = REVISIONS.replace(" key=id", "");
+    for (source, id) in [
+        (
+            REVISIONS.replace(
+                "landed(revision, id):\n    log = `${log}${id}:${revision.toFixed(0)}`",
+                "landed:\n    log = \"\"",
+            ),
+            "type-parallel-then",
+        ),
+        (
+            REVISIONS.replace("(revision, id)", "(revision, id, more: string)"),
+            "type-parallel-then",
+        ),
+        (
+            REVISIONS
+                .replace("(revision, id)", "(revision: bool, id)")
+                .replace("revision.toFixed(0)", "id"),
+            "type-parallel-then",
+        ),
+        (
+            REVISIONS
+                .replace("(revision, id)", "(revision, id: number)")
+                .replace("${id}", ""),
+            "type-send-key",
+        ),
+        (
+            without_key.replace("(revision, id)", "(revision, id: string)"),
+            "type-send-key",
+        ),
+        (
+            REVISIONS
+                .replace(" parallel", " queue")
+                .replace("(revision, id)", "(revision: number, id: string)")
+                .replace(" key=id", ""),
+            "analyze-handler-arity",
+        ),
+    ] {
+        let e = refused(&source);
+        assert_eq!(e.id, id, "{source}: {e}");
+    }
+    let alone = without_key
+        .replace("(revision, id)", "(revision)")
+        .replace("${id}:", "");
+    let e = contract::lean::lean(&alone, "App").unwrap_err();
+    assert!(
+        e.message.contains("`then` action that takes the answer"),
+        "{e}"
+    );
+}
+
+#[test]
+fn decoding_pairs_each_reply_action_with_its_row() {
+    let plan = contract::compile(REVISIONS).unwrap();
+    let changes: [fn(&mut Plan); 5] = [
+        |p| p.mutation_failures.clear(),
+        |p| p.mutation_failures.push(p.mutation_failures[0].clone()),
+        |p| p.mutation_failures[0].action = p.handlers[0].action,
+        |p| p.mutation_failures[1].action = p.handlers[0].action,
+        |p| p.mutations[0].then = None,
+    ];
+    for (i, change) in changes.into_iter().enumerate() {
+        let mut bad = plan.clone();
+        change(&mut bad);
+        assert!(Plan::decode(&bad.encode()).is_err(), "change {i}");
+    }
+}
+
 #[test]
 fn lean_refuses_a_keyed_pending_read_even_when_only_emitting_child_arguments() {
     let e = contract::lean::shared_expressions(INFERRED, None).unwrap_err();
@@ -257,10 +468,6 @@ component Row(title: string):
     let mut unsorted = plan.clone();
     unsorted.send_keys.reverse();
     assert!(Plan::decode(&unsorted.encode()).is_err());
-    let errors =
-        contract::check_plan_target(&plan, "web", None, "app.contract".as_ref()).unwrap_err();
-    let refusal = errors.iter().find(|e| e.id == "send-key-target").unwrap();
-    assert!(refusal.message.contains("`archived`"), "{refusal}");
     for row in &plan.send_keys {
         let action = plan.action(plan.failure_action(row.mutation.0 as usize).unwrap());
         assert_eq!(action.params.len, 2);

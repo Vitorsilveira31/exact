@@ -1,5 +1,7 @@
 check = "cargo test -p exact-apple-tool --test native_bar_identifiers -- --ignored --nocapture --test-threads=1"
-exclusive = ["simulator"]
+builds = "Build the bar and menu apps with their generated core links."
+prebuilt = ["cache:apple-simulator"]
+exclusive = ["cache:apple-session", "simulator"]
 hourly_seconds = 500.0
 
 gate = false

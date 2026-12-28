@@ -29,6 +29,30 @@ pub enum Edge {
         /// The line height that a text style gives its line box, and not its font.
         laid: Option<f32>,
     },
+    /// A row with text of this size in points beside something else. It stands from a box as its
+    /// text does, and from text as a box does.
+    Mixed(f32),
+}
+
+impl Edge {
+    /// The edge of a row that shows this one beside `other`, in either order: its largest text
+    /// decides, and of two texts of one size the one with a text style.
+    pub fn beside(self, other: Self) -> Self {
+        let rank = |edge| match edge {
+            Edge::Box => None,
+            Edge::Text { size, line, .. } => Some((size, line)),
+            Edge::Mixed(size) => Some((size, None)),
+        };
+        let larger = if rank(self) >= rank(other) {
+            self
+        } else {
+            other
+        };
+        match (self, other, rank(larger)) {
+            (Edge::Text { .. }, Edge::Text { .. }, _) | (.., None) => larger,
+            (.., Some((size, _))) => Edge::Mixed(size),
+        }
+    }
 }
 
 /// The system font's extents at a size of one point.
@@ -65,6 +89,11 @@ impl Face {
     /// measured from its ascent and its descent.
     pub fn distance(self, above: Edge, below: Edge, scale: f32) -> f32 {
         let apart = |size| self.descent * size + whole_pixels(0.1 * self.height(size), scale);
+        let text = |size| Edge::Text {
+            size,
+            line: None,
+            laid: None,
+        };
         match (above, below) {
             (Edge::Box, Edge::Box) => BETWEEN_BOXES,
             (Edge::Box, Edge::Text { size, .. }) => apart(size),
@@ -74,6 +103,14 @@ impl Face {
             (Edge::Text { .. }, Edge::Text { size, line, .. }) => {
                 line.map_or(0., |line| whole_pixels(line - self.height(size), scale))
             }
+            (Edge::Mixed(_), Edge::Mixed(_)) => {
+                let up = self.distance(Edge::Box, below, scale);
+                up.max(self.distance(above, Edge::Box, scale))
+            }
+            (Edge::Box, Edge::Mixed(size)) => self.distance(Edge::Box, text(size), scale),
+            (Edge::Mixed(size), Edge::Box) => self.distance(text(size), Edge::Box, scale),
+            (Edge::Mixed(_), Edge::Text { .. }) => self.distance(Edge::Box, below, scale),
+            (Edge::Text { .. }, Edge::Mixed(_)) => self.distance(above, Edge::Box, scale),
         }
     }
 

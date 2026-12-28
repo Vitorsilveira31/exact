@@ -1,6 +1,7 @@
 check = "cargo test -p exact-session-ios --lib -- --ignored --nocapture --test-threads=1 --exact control_session_tests::native_control_sequences control_session_tests::unrelated_turns_skip_pending_fields"
 
-exclusive = ["simulator"]
+builds = "Build the controls app with native keyboard routes for release and development."
+exclusive = ["simulator", "cache:apple-session"]
 simulator_slots = 1
 hourly_seconds = 518.89
 prebuilt = ["cache:apple-simulator"]

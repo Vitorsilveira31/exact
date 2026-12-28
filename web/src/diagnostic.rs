@@ -34,8 +34,13 @@ pub(crate) const REPEATED_SHEET: Id = warning(
     "web.repeated-sheet",
     "The route already declares this sheet",
 );
+pub(crate) const CANVAS_KEYBOARD: Id = warning(
+    "web.canvas-keyboard",
+    "A browser opens its keyboard only for a field",
+);
 pub(crate) const MOTION_IGNORED: Id =
     warning("web.motion-ignored", "Web motion playback is unavailable");
+pub(crate) const KEPT_OFF: Id = warning("web.kept-values-disabled", "Kept values are off");
 pub(crate) const REPEATED: Id = error(
     "web.repeated-active-site",
     "An active plan site needs separate instances",
@@ -202,25 +207,40 @@ pub(crate) fn compiler_refusal(
             error.auth_required_construct().unwrap_or(&error.message),
             None,
         ),
-        "contract-module-target-unsupported" => {
+        "contract-module-target-unsupported"
+        | "manifest-grant-missing"
+        | "manifest-grant-scope-owed" => {
             let mut diagnostic = refusal(INPUT, &error.message, &error.message);
             diagnostic.id = error.id;
             diagnostic
         }
-        _ => refusal(
-            INPUT,
-            error.message,
-            "Repair the Contract source at the compiler's range",
-        ),
+        id => {
+            // These messages end with the sentence that says what to write.
+            let split =
+                contract_lower::undescribed(id).and_then(|_| error.message.rsplit_once(". "));
+            let general = "Repair the Contract source at the compiler's range";
+            let (message, fix) = split.unwrap_or((&error.message, general));
+            refusal(INPUT, message, fix)
+        }
     };
-    let text = session
-        .and_then(|session| session.contract_overlay(file))
-        .map(Cow::Borrowed)
-        .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned));
-    diagnostic.range = text.and_then(|text| {
-        let (start, end) = contract::edits::span_byte_range(&text, error.span)?;
+    let locate = |file: &std::path::Path, span| {
+        let name = file.strip_prefix(app).unwrap_or(file).to_string_lossy();
+        let text = session
+            .and_then(|session| session.contract_overlay(file))
+            .map(Cow::Borrowed)
+            .or_else(|| std::fs::read_to_string(file).ok().map(Cow::Owned))?;
+        let (start, end) = contract::edits::span_byte_range(&text, span)?;
         Some(exact_diag::Range::in_text(name, &text, start, end))
-    });
+    };
+    diagnostic.range = locate(file, error.span);
+    diagnostic.related = (error.related.iter())
+        .filter_map(|related| {
+            Some(exact_diag::Related {
+                range: locate(related.file.as_deref().unwrap_or(file), related.span)?,
+                note: related.note.clone(),
+            })
+        })
+        .collect();
     diagnostic
 }
 

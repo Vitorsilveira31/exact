@@ -3,6 +3,7 @@
 use crate::no_std_prelude::*;
 use alloc::collections::BTreeMap;
 use exact_layout::GridLine;
+use exact_sort::SmallSort;
 
 #[derive(Clone, Debug)]
 enum LineList {
@@ -276,7 +277,7 @@ impl GridLineNames {
             if let Some(existing) = self.lines.get_mut(name.as_str()) {
                 let v = existing.as_vec_mut();
                 v.extend_from_slice(slice);
-                v.sort_unstable();
+                v.small_sort();
                 v.dedup();
             } else {
                 self.lines.insert(name.clone(), other_lines.clone());

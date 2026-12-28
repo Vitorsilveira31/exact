@@ -207,6 +207,42 @@ impl<V> Pages<V> {
         self.index.place(slot)
     }
 
+    /// The page index and slot of `key` if the page last resolved or one in the dense chunks
+    /// holds it. `None` does not say that the table has no such key. A small function that asks
+    /// this first, and leaves the rest to a function of its own, saves no registers for the
+    /// search.
+    #[inline(always)]
+    fn near_place(&self, key: &impl PageKey) -> Option<(usize, usize)> {
+        let (number, at, tag) = split_primary(key.slot())?;
+        let (recent, mut index) = self.recent.get();
+        if u128::from(recent) != number {
+            let i = self.index.dense_position(number)?;
+            let chunk = self.index.dense.get(i / PAGES_PER_CHUNK)?;
+            index = *chunk.slots.get(i % PAGES_PER_CHUNK)?;
+            if index == ABSENT {
+                return None;
+            }
+            self.recent.set((number as u32, index));
+        }
+        let page = self.pages.get(index as usize)?;
+        (page.slots.get(at).is_some_and(Option::is_some) && page.tag_at(at) == tag)
+            .then_some((index as usize, at))
+    }
+
+    /// The value of `key` where `near_place` finds it.
+    #[inline(always)]
+    pub(crate) fn near(&self, key: &impl PageKey) -> Option<&V> {
+        let (i, at) = self.near_place(key)?;
+        self.pages.get(i)?.slots.get(at)?.as_ref()
+    }
+
+    /// `near`, to change it.
+    #[inline(always)]
+    pub(crate) fn near_mut(&mut self, key: &impl PageKey) -> Option<&mut V> {
+        let (i, at) = self.near_place(key)?;
+        self.pages.get_mut(i)?.slots.get_mut(at)?.as_mut()
+    }
+
     #[cold]
     #[inline(never)]
     fn get_overflow(&self, slot: u128) -> Option<&V> {
@@ -348,6 +384,22 @@ impl<V> Pages<V> {
         let value = make();
         self.entry(slot).insert(value)
     }
+    /// `get_or_insert_with` for a table that seldom gets a new key: that one is searched for twice.
+    #[inline(always)]
+    pub(crate) fn near_or_insert_with(
+        &mut self,
+        key: impl PageKey,
+        make: impl FnOnce() -> V,
+    ) -> &mut V {
+        match self.near_place(&key) {
+            Some((i, at)) => self.page_mut(i).slots[at].as_mut().unwrap(),
+            None => self.search_or_insert_with(key.slot(), make),
+        }
+    }
+    #[inline(never)]
+    fn search_or_insert_with(&mut self, slot: u128, make: impl FnOnce() -> V) -> &mut V {
+        self.entry(slot).get_or_insert_with(make)
+    }
     pub fn contains_key(&self, key: &impl PageKey) -> bool {
         self.get(key).is_some()
     }
@@ -374,7 +426,7 @@ impl<V> Pages<V> {
                 .unwrap_or_else(|| self.push_page(pnum));
             let page = &mut *self.pages[i];
             if at == page.slots.len() {
-                page.make_room(at, PAGES_PER_CHUNK);
+                page.make_room(at, 32);
                 page.slots.push(Some(make()));
             } else {
                 page.reach(at);

@@ -150,7 +150,10 @@ impl<V> Candidate<V> {
             let next = if changed { !before } else { before };
             turn.write_cell(cell, DemandValue::Bool(next))?;
         }
-        affected.extend(sources.readers[id].iter());
+        // An earlier evaluation in this turn can start or stop reading this
+        // source before it changes, for example while route guards settle.
+        let readers = self.readers.get(&id).unwrap_or(&sources.readers[id]);
+        affected.extend(readers.iter());
         if changed {
             self.changes.insert(id, value);
         } else {

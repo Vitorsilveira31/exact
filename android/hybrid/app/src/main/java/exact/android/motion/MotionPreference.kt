@@ -10,7 +10,7 @@ internal object MotionNative {
 }
 
 /** Rust reads the setting as the session opens. The activity reports later changes. */
-open class MotionActivity : PageActivity() {
+open class MotionActivity : FrameCountActivity() {
     private lateinit var report: () -> Unit
     private val listener = if (Build.VERSION.SDK_INT >= 33) {
         ValueAnimator.DurationScaleChangeListener { report() }

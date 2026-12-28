@@ -8,8 +8,10 @@
 //! The records build for every host, including WebAssembly.
 //! Each host converts its platform records at that boundary.
 
+use exact_grants::AppFilePart;
 use exact_num::text;
 use exact_plan::Value;
+use std::borrow::Cow;
 
 /// Maximum bytes in one portable host-work request or outcome.
 pub const MAX_HOST_WORK_BYTES: usize = 16 << 20;
@@ -159,12 +161,11 @@ pub struct Request {
     /// `fetch(url, {exactStream, exactIdleTimeout})` and
     /// [`Request::idle_timeout`].
     pub idle_timeout_ms: Option<u32>,
-    /// The body is this app file's bytes (`app:/…`), read by the host when it
-    /// runs the request, under the `fs.read` grant, at most
-    /// [`MAX_BODY_FROM_BYTES`]: the bytes never cross the source. `body` is
-    /// then empty. Set by TypeScript's `fetch(url, {exactBodyFrom})` and
-    /// [`Request::body_from`] (LLP 1108 D6 R2).
-    pub body_from: Option<String>,
+    /// The body is this app file, or a part of it, read by the host while it
+    /// sends it, under the `fs.read` grant: the bytes never cross the source.
+    /// `body` is then empty. Set by [`Request::body_from`] and
+    /// [`Request::body_range`] (LLP 1108 D6 R2, LLP 1185.002 D4).
+    pub body_from: Option<AppFilePart>,
     /// A 2xx reply's body is written to this app file (`app:/…`) by the
     /// host as it arrives, under the `fs.write` grant, and never crosses the
     /// source: the [`Response`] then has an empty body and names the bytes
@@ -268,11 +269,8 @@ pub struct Retrying {
 /// `None` for a ticket that is not waiting.
 pub type RetryReader = std::sync::Arc<dyn Fn(u64) -> Option<Retrying> + Send + Sync>;
 
-/// The largest file [`Request::body_from`] sends: 64 MiB.
-pub const MAX_BODY_FROM_BYTES: u64 = 64 << 20;
-
 /// The longest [`Request::body_from`] or [`Request::body_to`] path, in bytes.
-pub const MAX_BODY_FROM_PATH: usize = 4096;
+pub const MAX_BODY_FROM_PATH: usize = exact_grants::MAX_APP_FILE_PATH;
 
 /// The most bytes [`Request::body_to`] writes, and its bound when the
 /// request names no `max_response_bytes`: 1 GiB. The body goes to disk as it
@@ -673,26 +671,32 @@ impl Request {
             && !self.is_auth()
     }
 
-    /// With its body read from the app file `path` when the host runs it
-    /// (see [`Request::body_from`]): `fetch(url, {exactBodyFrom})`.
+    /// With its body read from the app file `path` while the host sends it
+    /// (see [`Request::body_from`]).
     pub fn body_from(mut self, path: impl Into<String>) -> Self {
-        self.body_from = Some(path.into());
+        self.body_from = Some(AppFilePart::whole(path));
+        self
+    }
+
+    /// Only the bytes from `start` up to `end`, or up to the end of the file,
+    /// of the app file [`Request::body_from`] named before.
+    pub fn body_range(mut self, start: u64, end: impl Into<Option<u64>>) -> Self {
+        if let Some(part) = &mut self.body_from {
+            (part.start, part.end) = (start, end.into());
+        }
         self
     }
 
     /// Why this request's [`Request::body_from`] is refused, if it is: a
-    /// path that is not `app:/`, a body beside it, a `GET` or `HEAD`, or work
-    /// that is not HTTP. The path's grant and the file are the host's to check.
-    pub fn body_from_refusal(&self) -> Option<&'static str> {
-        let path = self.body_from.as_deref()?;
-        let segments = path.get(5..).unwrap_or("").split('/');
-        if !path.starts_with("app:/") {
-            Some("exactBodyFrom must be an app:/ path")
-        } else if path.len() > MAX_BODY_FROM_PATH {
-            Some("exactBodyFrom: a path is at most 4096 bytes")
-        } else if path.contains('\0') || segments.into_iter().any(|s| s == "." || s == "..") {
-            Some("exactBodyFrom: an app:/ path has no . or .. segment")
-        } else if !self.body.is_empty() {
+    /// path that is not `app:/`, a range that ends before it starts, a body
+    /// beside it, a `GET` or `HEAD`, or work that is not HTTP. The path's
+    /// grant, the file and its size are the host's to check.
+    pub fn body_from_refusal(&self) -> Option<Cow<'static, str>> {
+        let part = self.body_from.as_ref()?;
+        if let Some(why) = part.refusal() {
+            return Some(why.into());
+        }
+        if !self.body.is_empty() {
             Some("fetch: a request has one body: body or exactBodyFrom")
         } else if self.stream
             && ["ws:", "wss:"].iter().any(|scheme| {
@@ -717,6 +721,7 @@ impl Request {
         } else {
             None
         }
+        .map(Cow::Borrowed)
     }
 
     /// With a 2xx reply's body written to the app file `path` (see

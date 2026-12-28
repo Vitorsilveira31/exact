@@ -1,19 +1,24 @@
 //! The pictures, symbols and vectors packed with an app (LLP 1271.003).
+use crate::detail::Detail;
 use crate::web_pictures::Web;
-use display::host::artwork::{Art, Artist, Subject};
+use display::host::artwork::{Art, Artist, Part, Subject};
 use display::{Picture, Pictures};
 use exact_core_plan::vocab::{NodeType, PropId};
 use exact_plan::{BindingKind, Plan};
-use exact_vector::record::{decode_runtime, Dynamic, Record};
+use exact_vector::record::{decode_runtime, Dynamic, Record, Row};
+use exact_vector::shapes::{Drawing, Element, ShapeValues};
 use exact_windows_raster::Inks;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// The most pixels one drawing holds. A larger box stretches a drawing of this size.
 const DRAWN: u64 = 16 << 20;
 /// Drawings kept between frames, in pixels.
 const KEPT: usize = 4 << 20;
+/// How long a finished picture waits for a page that moved on.
+const UNTAKEN: Duration = Duration::from_secs(10);
 
 /// What a package holds beside its plan.
 #[derive(Clone, Debug, Default)]
@@ -21,10 +26,10 @@ pub struct Artwork {
     /// Encoded files by the source an image names.
     pub pictures: BTreeMap<String, Vec<u8>>,
     symbols: BTreeMap<String, Record>,
-    vectors: BTreeMap<u32, Record>,
+    vectors: BTreeMap<u32, Drawing>,
     /// Decodes the HEIC and AVIF stills of the network and the app's folder.
     pub codec: crate::Codec,
-    /// Where the app's modules save, which `app:/data/` names.
+    /// Where the app saves files, which `app:/data/` names.
     #[cfg(feature = "own-pictures")]
     pub folder: Option<std::path::PathBuf>,
 }
@@ -36,17 +41,18 @@ impl Artwork {
         symbols: &BTreeMap<String, Vec<u8>>,
         vectors: &BTreeMap<u32, Vec<u8>>,
     ) -> Result<Self, String> {
-        fn records<K: Clone + Ord>(
+        fn read<K: Clone + Ord, V>(
             all: &BTreeMap<K, Vec<u8>>,
-        ) -> Result<BTreeMap<K, Record>, String> {
+            one: impl Fn(&[u8]) -> Result<V, &'static str>,
+        ) -> Result<BTreeMap<K, V>, String> {
             all.iter()
-                .map(|(key, bytes)| Ok((key.clone(), decode_runtime(bytes)?)))
+                .map(|(key, bytes)| Ok((key.clone(), one(bytes)?)))
                 .collect()
         }
         Ok(Self {
             pictures,
-            symbols: records(symbols)?,
-            vectors: records(vectors)?,
+            symbols: read(symbols, decode_runtime)?,
+            vectors: read(vectors, Drawing::read)?,
             codec: Default::default(),
             #[cfg(feature = "own-pictures")]
             folder: None,
@@ -59,23 +65,26 @@ impl Artwork {
         plan.nodes.iter().any(|n| shows.contains(&n.node_type))
     }
 
-    fn owns(&self, _source: &str) -> bool {
+    fn owns(_source: &str) -> bool {
         #[cfg(feature = "own-pictures")]
-        return self.folder.is_some() && crate::own_pictures::owns(_source);
+        return crate::own_pictures::owns(_source);
         #[cfg(not(feature = "own-pictures"))]
         false
     }
 
-    /// Every literal source and drawing of `plan` is here.
+    /// Every picture and drawing required by the plan is here.
     pub(crate) fn covers(&self, plan: &Plan) -> Result<(), String> {
-        for source in sources(plan).into_iter().flatten().flatten() {
+        for source in sources(plan)
+            .into_iter()
+            .flat_map(|domain| exact_linux_api::packaged_sources(plan, domain))
+        {
             let held = match source.strip_prefix("symbol:") {
                 Some(name) => self.symbols.contains_key(name),
                 None => {
                     source.is_empty()
                         || self.pictures.contains_key(&source)
                         || exact_linux_api::read_url(&source)
-                        || self.owns(&source)
+                        || Self::owns(&source)
                 }
             };
             if !held {
@@ -112,41 +121,81 @@ pub(crate) fn remote(plan: &Plan) -> bool {
 }
 
 /// The package's own pictures, each decoded when an image first shows it.
-type Sizes = Arc<Mutex<HashMap<String, Option<(f32, f32)>>>>;
+type Sizes = Arc<Mutex<HashMap<String, Result<(f32, f32), Arc<str>>>>>;
 
 /// Give each image its picture from the package, the app's folder or the network.
 pub(crate) fn pictures(
     artwork: Arc<Artwork>,
     mut web: Option<(Pictures, Web)>,
-    _wake: std::sync::Weak<impl Fn() + Send + Sync + 'static>,
+    detail: Detail,
+    wake: std::sync::Weak<impl Fn() + Send + Sync + 'static>,
 ) -> (Pictures, Box<dyn Artist>) {
     let sizes = Sizes::default();
     #[cfg(feature = "own-pictures")]
-    let mut own = artwork
-        .folder
-        .clone()
-        .map(|folder| crate::own_pictures::Files::new(folder, artwork.codec.clone(), _wake));
+    let mut own = artwork.folder.clone().map(|folder| {
+        crate::own_pictures::Files::new(folder, artwork.codec.clone(), detail.clone(), wake.clone())
+    });
     let painter = Painter {
         artwork: artwork.clone(),
         local: sizes.clone(),
         web: web.as_ref().map(|(_, web)| web.clone()),
         #[cfg(feature = "own-pictures")]
         own: own.as_ref().map(|(_, own)| own.clone()),
+        detail: detail.clone(),
+        wake: Box::new({
+            let wake = wake.clone();
+            move || {
+                if let Some(wake) = wake.upgrade() {
+                    wake();
+                }
+            }
+        }),
         drawings: HashMap::new(),
         kept: 0,
     };
+    let large = crate::picture::Decodes::default();
     let provide = move |source: &str| {
         if source.starts_with("symbol:") {
             return None;
         }
         if let Some(bytes) = artwork.pictures.get(source) {
-            let failed = sizes.lock().unwrap().get(source) == Some(&None);
-            let raster = (!failed)
-                .then(|| exact_linux_api::raster(bytes).ok())
-                .flatten();
-            let size = raster.as_ref().map(|r| (r.width as f32, r.height as f32));
+            if matches!(sizes.lock().unwrap().get(source), Some(Err(_))) {
+                return None;
+            }
+            let shown = match large.take(source) {
+                Some(Some(shown)) => shown,
+                Some(None) => return None,
+                None if !exact_linux_api::large_jpeg(bytes) => {
+                    crate::picture::still(bytes, false, &artwork.codec, detail.cover(source))
+                }
+                None => {
+                    let (artwork, detail) = (artwork.clone(), detail.clone());
+                    let decode = move |source: &str| {
+                        let bytes = &artwork.pictures[source];
+                        let cover = detail.cover(source);
+                        crate::picture::still(bytes, false, &artwork.codec, cover)
+                    };
+                    let wake = wake.clone();
+                    let done = move || {
+                        if let Some(wake) = wake.upgrade() {
+                            wake();
+                        }
+                    };
+                    large.start(source.to_owned(), UNTAKEN, decode, done);
+                    return None;
+                }
+            };
+            let size = match &shown {
+                Ok(shown) => Ok(shown.natural),
+                Err(error) => {
+                    eprintln!("Windows cannot show {source}: {error}");
+                    Err(error.as_str().into())
+                }
+            };
             sizes.lock().unwrap().insert(source.to_owned(), size);
-            return crate::picture::fit(raster?, 1024).ok();
+            let shown = shown.ok()?;
+            detail.holds(source, shown.held);
+            return Some(shown.picture);
         }
         #[cfg(feature = "own-pictures")]
         if crate::own_pictures::owns(source) {
@@ -161,7 +210,13 @@ pub(crate) fn pictures(
 enum Name {
     Symbol(String),
     Vector(u32),
+    /// A drawing with loops, and the place in the scene of each element in it.
+    Loops(u32, Vec<(u32, Option<u32>, u32)>),
 }
+
+/// What makes two pictures of a drawing equal: its name, colours, bound shapes and size. A drawing
+/// with loops has the colours and shapes of all its elements.
+type Key = (Name, Inks, Vec<Option<ShapeValues>>, (u32, u32));
 
 struct Painter {
     artwork: Arc<Artwork>,
@@ -169,46 +224,74 @@ struct Painter {
     web: Option<Web>,
     #[cfg(feature = "own-pictures")]
     own: Option<crate::own_pictures::Own>,
-    drawings: HashMap<(Name, Inks, (u32, u32)), Rc<Picture>>,
+    detail: Detail,
+    wake: Box<dyn Fn()>,
+    drawings: HashMap<Key, Rc<Picture>>,
     kept: usize,
 }
 
 impl Artist for Painter {
     fn draw(&mut self, art: &Art<'_>) -> Option<Rc<Picture>> {
-        let (name, record) = match art.subject {
+        let parts = match art.subject {
+            Subject::Vector { parts, .. } => parts,
+            Subject::Symbol(_) => &[],
+        };
+        let part = |site| parts.iter().find(|part| part.site == site);
+        let (name, rows) = match art.subject {
             Subject::Symbol(name) => (
                 Name::Symbol(name.to_owned()),
-                self.artwork.symbols.get(name)?,
+                &*self.artwork.symbols.get(name)?.rows,
             ),
-            Subject::Vector { site, .. } => (Name::Vector(site), self.artwork.vectors.get(&site)?),
+            Subject::Vector { site, .. } => {
+                let drawing = self.artwork.vectors.get(&site)?;
+                let place = |part: &Part<'_>| (part.node, part.parent, part.site);
+                let name = match drawing.has_loops() {
+                    true => Name::Loops(site, parts.iter().map(place).collect()),
+                    false => Name::Vector(site),
+                };
+                (name, drawing.rows())
+            }
         };
-        let bound = |row: &exact_vector::record::Row| {
-            let Subject::Vector { parts, .. } = art.subject else {
-                return None;
-            };
-            let part = parts.iter().find(|part| part.site == row.site)?;
-            Some(match row.what {
+        // A part inside a branch that is not shown has no colour.
+        let ink = |row: &Row, part: Option<&Part<'_>>| {
+            part.map_or(0, |part| match row.what {
                 Dynamic::Fill => part.fill,
                 Dynamic::Stroke => part.stroke,
                 _ => part.current,
             })
         };
-        let inks = Inks {
+        let inks = |bound| Inks {
             current: art.ink,
-            // A part inside a branch that is not shown has no colour.
-            bound: record
-                .rows
-                .iter()
-                .map(|row| bound(row).unwrap_or(0))
-                .collect(),
+            bound,
             dark: art.dark,
         };
         let size = bounded(art.size);
-        let key = (name, inks, size);
+        let (bound, shapes) = if let Name::Loops(..) = name {
+            let colours = parts.iter().flat_map(|p| [p.current, p.fill, p.stroke]);
+            let shapes = parts.iter().map(|part| Some(part.shape.clone()));
+            (colours.collect(), shapes.collect())
+        } else {
+            let follows = rows.iter().filter(|row| row.what.shape().is_some());
+            let shapes = follows.map(|row| part(row.site).map(|part| part.shape.clone()));
+            let colours = rows.iter().map(|row| ink(row, part(row.site)));
+            (colours.collect(), shapes.collect())
+        };
+        let key = (name, inks(bound), shapes, size);
         if let Some(picture) = self.drawings.get(&key) {
             return Some(picture.clone());
         }
-        let pixels = exact_windows_raster::draw(record, &key.1, size)?;
+        let pixels = match art.subject {
+            Subject::Symbol(name) => {
+                exact_windows_raster::draw(self.artwork.symbols.get(name)?, &key.1, size)?
+            }
+            Subject::Vector { site, .. } => {
+                let elements: Vec<_> = parts.iter().map(element).collect();
+                let now = self.artwork.vectors.get(&site)?.now(&elements);
+                let rows = now.record.rows.iter().zip(&now.from);
+                let bound = rows.map(|(row, from)| ink(row, from.map(|i| &parts[i])));
+                exact_windows_raster::draw(&now.record, &inks(bound.collect()), size)?
+            }
+        };
         if self.kept + pixels.len() > KEPT {
             self.drawings.clear();
             self.kept = 0;
@@ -223,16 +306,34 @@ impl Artist for Painter {
         Some(picture)
     }
 
-    fn outcome(&mut self, source: &str) -> Option<Result<(f32, f32), ()>> {
+    fn drawn(&mut self, source: &str, size: (u32, u32)) {
+        if self.detail.drawn(source, size) {
+            (self.wake)();
+        }
+    }
+
+    fn wants(&self, source: &str) -> bool {
+        self.detail.wants(source)
+    }
+
+    fn outcome(&mut self, source: &str) -> Option<Result<(f32, f32), Arc<str>>> {
         if self.artwork.pictures.contains_key(source) {
-            let size = *self.local.lock().unwrap().get(source)?;
-            return Some(size.ok_or(()));
+            return self.local.lock().unwrap().get(source).cloned();
         }
         #[cfg(feature = "own-pictures")]
         if crate::own_pictures::owns(source) {
             return self.own.as_ref()?.outcome(source);
         }
         self.web.as_ref()?.outcome(source)
+    }
+}
+
+fn element<'a>(part: &Part<'a>) -> Element<'a> {
+    Element {
+        node: part.node,
+        parent: part.parent,
+        site: part.site,
+        shape: part.shape,
     }
 }
 

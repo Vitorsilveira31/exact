@@ -1,6 +1,8 @@
 use Map, MapCenter, MapRegion from "@exact/maps"
 
+type Place = { id: string, name: string, at: MapCenter }
 component App:
+  state places = [Place(id="cafe", name="Café", at=MapCenter(latitude=37.79, longitude=-122.43))]
   state center = MapCenter(latitude=37.78, longitude=-122.42)
   state zoom = 12
   state card = false
@@ -10,6 +12,7 @@ component App:
   derive east = MapCenter(latitude=37.78, longitude=-122.40)
   derive north = MapCenter(latitude=37.80, longitude=-122.42)
   derive station = MapCenter(latitude=37.78, longitude=-122.41)
+  derive platform = MapCenter(latitude=37.78, longitude=-122.4096)
   state status = "Waiting"
   action select(id: string):
     selected = id
@@ -22,6 +25,9 @@ component App:
   action recenter:
     center = MapCenter(latitude=37.78, longitude=-122.42)
     zoom = 12
+  action closer:
+    center = platform
+    zoom = 18
   action cross:
     center = MapCenter(latitude=37.78, longitude=179.99)
     zoom = 8
@@ -50,6 +56,9 @@ component App:
           map-polygon id="zone" coordinates=[west, north, east] color="#164985" fillColor="#64b5f680" width=2 zIndex=0
           if !filtered:
             map-polyline id="metro" coordinates=[west, east] color="#d42e12" width=6 zIndex=1
+          for place in places key=place.id:
+            map-marker coordinate=place.at label=place.name image=(selected == place.id ? "assets/cafe-on.png" : "assets/cafe.png") anchor="bottom"
+          map-marker id="platform" coordinate=platform label="Central Station" collisionPriority=1
           map-marker id="flat" coordinate=station label="$249"
         if card:
           column position="absolute" bottom="env(safe-area-inset-bottom)" width="100%" height=88 box-sizing="border-box" background-color="-exact-secondary-grouped-background" padding=12 gap=6:
@@ -62,4 +71,5 @@ component App:
         button (filtered ? "Filtered" : "Filter") press=filter
         button "Invalid center" press=invalid
         button "Recenter" press=recenter
+        button "Closer" press=closer
         button "Cross" press=cross

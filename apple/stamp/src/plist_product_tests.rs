@@ -290,26 +290,32 @@ fn manifest_background_tasks_derive_physical_slots_and_leave_plain_apps_unchange
             { "id": "index", "kind": "processing", "handler": "rebuildIndex", "constraints": { "network": "any" } },
             { "id": "outbox", "kind": "processing", "handler": "drainOutbox", "constraints": { "network": "connected" } },
             { "id": "vacuum", "kind": "processing", "handler": "vacuumDb", "constraints": { "network": "any", "ios": { "requiresExternalPower": true } } },
-            { "id": "backup", "kind": "processing", "handler": "backupMedia", "constraints": { "network": "unmetered", "ios": { "requiresExternalPower": true } } }
+            { "id": "backup", "kind": "processing", "handler": "backupMedia", "constraints": { "network": "unmetered", "ios": { "requiresExternalPower": true } } },
+            { "id": "nights", "kind": "module", "handler": "keepNights" }
         ]
     });
     let specs = background_tasks_from_manifest("com.example.dash", &manifest).unwrap();
-    assert_eq!(specs.len(), 6);
+    assert_eq!(specs.len(), 7);
+    // The system schedules no task of the app's own module.
+    let own = specs.iter().find(|s| s.id == "nights").unwrap();
+    assert_eq!(own.slot_identifier, None);
     assert_eq!(
         specs
             .iter()
             .find(|s| s.id == "vehicle")
             .unwrap()
-            .slot_identifier,
-        "com.example.dash.refresh"
+            .slot_identifier
+            .as_deref(),
+        Some("com.example.dash.refresh")
     );
     assert_eq!(
         specs
             .iter()
             .find(|s| s.id == "weather")
             .unwrap()
-            .slot_identifier,
-        "com.example.dash.refresh"
+            .slot_identifier
+            .as_deref(),
+        Some("com.example.dash.refresh")
     );
 
     let wired = PlistOptions::minimal("com.example.dash", "Dash")
@@ -345,6 +351,9 @@ fn manifest_background_tasks_derive_physical_slots_and_leave_plain_apps_unchange
         ]}),
         serde_json::json!({ "background_tasks": [
             { "id": "vehicle", "kind": "refresh", "handler": "run", "unknown": 1 }
+        ]}),
+        serde_json::json!({ "background_tasks": [
+            { "id": "nights", "kind": "module", "handler": "run", "constraints": { "network": "any" } }
         ]}),
         serde_json::json!({ "background_tasks": [
             { "id": "vehicle", "kind": "refresh", "handler": "run", "constraints": null }

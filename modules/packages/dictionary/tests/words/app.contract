@@ -1,0 +1,37 @@
+use hasDefinition, lookUp from "@exact/dictionary"
+
+routes nav:
+  tab home "/":
+    card "/card"
+
+component App:
+  state looks = 0
+  state leaving = false
+  mutation known as shape bool
+  mutation shown as shape bool then closed
+  action open:
+    nav = push(nav, "/card")
+    send known = hasDefinition(term="ephemeral")
+  action define:
+    send shown = lookUp(term="ephemeral")
+  action closed:
+    looks = looks + 1
+  action defineAndLeave:
+    leaving = true
+    send shown = lookUp(term="ephemeral")
+  action leave:
+    leaving = false
+    nav = back(nav)
+  task away when leaving:
+    after(8000, leave)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1 min-height=0 width="100%":
+          if e.name == "home":
+            button "Open" press=open testId="open"
+          else:
+            text (looks == 0 ? "Not closed" : `Closed ${looks}`) testId="closed"
+            text (pending(known) ? "Searching" : (known ?? false) ? "Has a definition" : "Has none") testId="known"
+            button "Look up" press=define testId="define"
+            button "Look up, then leave" press=defineAndLeave testId="leave"

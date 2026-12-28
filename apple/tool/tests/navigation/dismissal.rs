@@ -21,7 +21,7 @@ fn retirement_preserves_pending_dismissal() -> Result<()> {
             let mut fixture = include_str!("visit_dialog.contract").to_owned();
             for index in 3..count {
                 fixture.push_str(&format!(
-                    "      dialog id=\"retained-{index}\" width=320 height=280\n        text \"Retained\"\n"
+                    "      dialog id=\"retained-{index}\" aria-label=\"Retained\" width=320 height=280\n        text \"Retained\"\n"
                 ));
             }
             let source = source_with(&fixture, "pending-dismissal", "", false, false);

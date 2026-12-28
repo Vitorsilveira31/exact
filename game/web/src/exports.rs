@@ -29,24 +29,26 @@ macro_rules! export_pipeline_warmup {
 /// `export!(Game, supplied)` exports a game that supplies content (LLP 1183.004
 /// K19): `make` takes the content its history starts from before its arguments,
 /// and `content` adds bytes to the world's source.
+/// Add `presentation = prepare` last to require a page loader. The [`Prepare`](crate::Prepare)
+/// callback runs once under the session guard before [`WebGame::producers`](crate::WebGame::producers).
 #[macro_export]
 macro_rules! export {
-    ($game:ty) => {
-        $crate::export!(@ $game, make, load, adopt_staged, frame_default);
+    ($game:ty $(, presentation = $prepare:path)?) => {
+        $crate::export!(@ $game, of, make, load, frame_default $(, $prepare)?);
     };
-    ($game:ty, supplied) => {
-        $crate::export!(@ $game, make_supplied, load_supplied, adopt_staged_supplied, frame_default);
+    ($game:ty, supplied $(, presentation = $prepare:path)?) => {
+        $crate::export!(@ $game, supplied, make_supplied, load_supplied, frame_default $(, $prepare)?);
         $crate::calls! {
             content(s) -> u32 = s.supply();
         }
     };
-    ($game:ty, custom_hooks) => {
-        $crate::export!(@ $game, make, load, adopt_staged, frame_custom);
+    ($game:ty, custom_hooks $(, presentation = $prepare:path)?) => {
+        $crate::export!(@ $game, of, make, load, frame_custom $(, $prepare)?);
     };
-    (@ $game:ty, $make:ident, $load:ident, $adopt:ident, $hooks:ident) => {
+    (@ $game:ty, $origin:ident, $make:ident, $load:ident, $hooks:ident $(, $prepare:path)?) => {
         use $crate::Session as WebSession;
+        $crate::export!(@start $game, $origin, $make $(, $prepare)?);
         $crate::calls! {
-            make(s) -> u32 = s.$make::<$game>();
             load(s) -> u32 = s.$load();
         }
         $crate::export!(@hooks $hooks);
@@ -75,7 +77,7 @@ macro_rules! export {
         }
         #[cfg(all(target_arch = "wasm32", debug_assertions))]
         $crate::calls! {
-            adopt_staged(s, allow_restart: u32) -> u32 = s.$adopt::<$game>(allow_restart);
+            adopt_staged(s, allow_restart: u32) -> u32 = s.adopt_staged_inner::<$game>(allow_restart, $crate::Origin::$origin::<$game>, $crate::export!(@prepare $($prepare)?));
             probe_fork(s) -> u32 = s.probe_fork();
             forked_save(s) -> u32 = s.forked_save();
             commit_staged(s) -> u32 = s.commit_staged();
@@ -83,7 +85,19 @@ macro_rules! export {
             reconcile_actions(s) -> u32 = s.reconcile_actions();
             holding_actions(s) -> u32 = s.holding_actions();
         }
+        $crate::page_resume!();
         $crate::proof_exports!($game);
+    };
+    (@prepare) => { None };
+    (@prepare $prepare:path) => { Some($prepare) };
+    (@start $game:ty, $origin:ident, $make:ident) => {
+        $crate::calls! { make(s) -> u32 = s.$make::<$game>(); }
+    };
+    (@start $game:ty, $origin:ident, $make:ident, $prepare:path) => {
+        $crate::calls! {
+            presentation(s) -> u32 = s.presentation();
+            make(s) -> u32 = s.make_presented::<$game>($crate::Origin::$origin::<$game>, $prepare);
+        }
     };
     (@hooks frame_default) => {
         $crate::calls! {
@@ -139,4 +153,21 @@ macro_rules! proof_exports {
 #[macro_export]
 macro_rules! proof_exports {
     ($game:ty) => {};
+}
+
+/// Exports the session's input reconciliation for a live start.
+#[macro_export]
+macro_rules! export_resume {
+    () => {
+        $crate::calls! {
+            resume_live(s) -> u32 = $crate::resume_live(s);
+        }
+    };
+}
+
+#[cfg(not(exact_game_resume))]
+#[doc(hidden)]
+#[macro_export]
+macro_rules! page_resume {
+    () => {};
 }

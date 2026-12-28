@@ -1,0 +1,27 @@
+use Map, MapCenter, MapRegion from "@exact/maps"
+
+component App:
+  state center = MapCenter(latitude=37.78, longitude=-122.42)
+  state zoom = 12
+  state heading = 90
+  state warm = false
+  state here = MapCenter(latitude=37.78, longitude=-122.42)
+  action moved(region: MapRegion):
+    center = region.center
+    zoom = region.zoom
+  action recenter:
+    center = here
+  action north:
+    heading = 0
+  action paint:
+    warm = true
+  action east:
+    here = MapCenter(latitude=37.78, longitude=-122.40)
+  view:
+    column padding-top="env(safe-area-inset-top)" accent-color=(warm ? "light-dark(#d42e12, #ff6b57)" : "light-dark(#0a7aff, #4da3ff)"):
+      map center=center zoom=zoom width="100%" height=320 onregionchange=moved:
+        map-user center=here accuracy=400 heading=heading
+      button "Move east" press=east
+      button "Face north" press=north
+      button "Recenter" press=recenter
+      button "Red accent" press=paint

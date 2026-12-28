@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 
 /// Maximum cached styled text measurement entries per session.
 const MEASURE_CACHE_CAP: usize = 4096;
+const LANGUAGE: bool = cfg!(any(exact_text_language, not(exact_native)));
 const LENGTH_SHIFT: u32 = 33 + cfg!(any(exact_text_box, not(exact_native))) as u32;
 const ALPHABETIC_END: u32 = 1 << 31;
 // The requests kept at capacity leave at least three quarters of the table free.
@@ -177,8 +178,12 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 
     fn cached(&self, r: &Measurement<'_>, max_width: f32, max_lines: u32) -> Metrics {
         let mut runs = Vec::new();
+        // A pill's run starts with this character, also when it is the whole text.
+        let styled = r.runs.len() > 1
+            || cfg!(exact_inline_atoms)
+                && r.runs.iter().any(|run| run.text.starts_with('\u{FFFC}'));
         let (mut combined, style) =
-            if cfg!(any(feature = "inline-text", not(exact_native))) && r.runs.len() > 1 {
+            if cfg!(any(feature = "inline-text", not(exact_native))) && styled {
                 let mut combined = String::new();
                 let mut end = 0u32;
                 for run in r.runs {
@@ -194,6 +199,9 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
                     runs.push(style.font_style as u8);
                     runs.push(style.font_variant_numeric & 1);
                     runs.extend_from_slice(&style.letter_spacing.to_le_bytes());
+                    if LANGUAGE {
+                        runs.extend_from_slice(&style.language.bytes());
+                    }
                 }
                 (Cow::Owned(combined), r.paragraph.strut)
             } else if let Some(run) = r.runs.first() {
@@ -201,6 +209,10 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
             } else {
                 (Cow::Borrowed(""), r.paragraph.strut)
             };
+        // A record of a language alone gives it to a text without runs.
+        if LANGUAGE && runs.is_empty() && !style.language.tag().is_empty() {
+            runs.extend_from_slice(&style.language.bytes());
+        }
         // Preserve the UTF-16 offsets already recorded for inline runs.
         if max_lines == 1 && combined.contains(['\n', '\r']) {
             combined = Cow::Owned(combined.replace(['\n', '\r'], " "));
@@ -266,17 +278,6 @@ impl<M: AndroidMeasure> CachedMeasure<M> {
 }
 
 impl<M: AndroidMeasure> StyledPlatform for CachedMeasure<M> {
-    // Android editors draw without the font's line gap. A negative height asks for their line.
-    fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
-        let [run] = r.runs else {
-            return self.measure(r);
-        };
-        let mut style = run.style;
-        style.line_height = style.line_height.or(Some(-1.));
-        let runs = [exact_scene::text::TextRun::new(run.text.as_ref(), style)];
-        self.measure(&Measurement { runs: &runs, ..*r })
-    }
-
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         // A clamp limits the displayed lines but leaves min-content breakable.
         let p = &r.paragraph;

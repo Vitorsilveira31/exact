@@ -208,7 +208,7 @@ fn seeded_tx_single_session_splitting_derive_pruning_tab_keys_and_guards() {
         let compiled_ml = contract::compile(mut_life_src).unwrap();
         let mut plan_ml = crate::plan::Plan::new(&compiled_ml);
         let runner_ml = plan_ml.boot("/").unwrap();
-        plan_ml.facts.route_arms = Some(crate::regions::selection(&plan_ml, &runner_ml));
+        plan_ml.facts.route_arms = Some(crate::regions::selection(&plan_ml, &runner_ml)).into();
         plan_ml.facts.tx_split = true;
         let check_id = plan_ml
             .derives
@@ -561,6 +561,43 @@ fn two_pages(tab: &str, declarations: &str, state: &str, body: &str) -> String {
     )
 }
 
+/// The policy of a split page admits only some of what a provider's code can do.
+#[test]
+fn a_split_needs_a_provider_that_its_policy_admits() {
+    let body = "        button \"Ring\" press=press\n";
+    let state = "  mutation bell as shape Bell\n  action press:\n    send bell = ring()\n";
+    let source = two_pages("", "use ring, Bell from \"local/bell\"\n", state, body);
+    for (code, whole) in [
+        ("'rung'", false),
+        ("new Function('return `rung`')()", true),
+        ("String(new Worker('data:,'))", true),
+    ] {
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = false;
+        let write = |path: &str, text: &str| {
+            let path = request.app.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "app.json",
+            r#"{"app":{"id":"test.bell","name":"Bell"},"packages":["local/bell"]}"#,
+        );
+        write(
+            "modules/bell/module.contract",
+            "type Bell = {\n  sound: string,\n}\n\nmodule:\n  async ring() -> Bell\n",
+        );
+        write(
+            "modules/bell/web/index.mjs",
+            &format!("export async function ring() {{ return {{ sound: {code} }}; }}\n"),
+        );
+        let built = crate::build(&request);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let split = serde_json::json!(if whole { None } else { Some(true) });
+        assert_eq!(built.result["regions"]["single_session"], split, "{code}");
+    }
+}
+
 #[test]
 fn the_opening_document_guards_gestures_in_later_fieldsets() {
     let state = "  state x = 0\n  action move(dx: number, dy: number):\n    x = dx\n";
@@ -604,8 +641,8 @@ fn a_component_that_calls_a_route_change_keeps_the_routes_together() {
 /// `typeof` is safe.
 fn undefined_names(script: &str) -> Vec<String> {
     const BROWSER: &str = "AbortController Array Blob Boolean CSS Date Element Error Event \
-        Infinity JSON Map Math MouseEvent MutationObserver NaN Node Number Object Promise Request \
-        ResizeObserver Set String Symbol TextDecoder URL URLSearchParams WeakMap WeakSet \
+        Infinity Intl JSON Map Math MouseEvent MutationObserver NaN Node Number Object Promise \
+        Request ResizeObserver Set String Symbol TextDecoder URL URLSearchParams WeakMap WeakSet \
         addEventListener cancelAnimationFrame clearTimeout console crypto decodeURIComponent \
         document encodeURIComponent fetch getComputedStyle globalThis history innerHeight \
         innerWidth isFinite location matchMedia navigation navigator parseInt performance \
@@ -900,11 +937,16 @@ source fetchItem(id: string) -> Item:
     let page = std::fs::read_to_string(dir.path().join("out/second/index.html")).unwrap();
     assert!(page.contains("Loading") && !page.contains("Not asked yet"));
 
-    // With no sample for one route, the build cannot rule out the missing sites.
+    // A route with no sample cannot show the view of a route with another name.
     let incomplete = source.replace(
         "component App:",
         "  empty \"/empty/:slug\" render=build pages=[]\ncomponent App:",
     );
+    let (_, built) = crate::tests::build_app(manifest, &incomplete, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+
+    // It might pass another condition, so the build cannot rule out the missing sites.
+    let incomplete = incomplete.replace("if page == \"second\"", "if page != \"home\"");
     let (_, refused) = crate::tests::build_app(manifest, &incomplete, false);
     assert_ne!(refused.exit_code, 0);
     let reason = &refused.findings[0].message;

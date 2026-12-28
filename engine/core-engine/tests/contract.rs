@@ -47,8 +47,22 @@ fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
 #[path = "contract/button_metrics.rs"]
 mod button_metrics;
 
+mod dials;
+#[path = "contract/direction.rs"]
+mod direction;
+#[path = "contract/line_inks.rs"]
+mod line_inks;
+mod modes;
 mod sizing_titles;
 mod text;
+
+#[cfg(exact_native)]
+#[path = "contract/content_sizing.rs"]
+mod content_sizing;
+
+#[cfg(exact_host_appkit)]
+#[path = "contract/field_heights.rs"]
+mod field_heights;
 
 #[cfg(exact_native)]
 #[path = "contract/textarea_selection.rs"]
@@ -108,127 +122,6 @@ fn plain_text_with_selection_and_outline_disabled_keeps_its_scene() {
     let bare = render("");
     for style in ["outline-style=\"none\"", "user-select=\"none\""] {
         assert_eq!(render(style).tables(), bare.tables(), "{style}");
-    }
-}
-
-#[cfg(exact_native)]
-#[test]
-fn content_sized_textarea_publishes_the_editors_height_in_the_edit_revision() {
-    let source = r#"component App:
-  state draft = "A\nB"
-  action edit(v: string):
-    draft = v
-  view:
-    column align-items="flex-start":
-      textarea aria-label="Composer" width="100%" font-size=16 min-height=20 max-height=58 value=draft input=edit placeholder="One\nTwo\nThree" field-sizing="content"
-      text "After" font-size=16
-"#;
-    let plan = contract::compile(source).unwrap();
-    let mut inputs = host(sample(80.));
-    inputs.column = exact_core_plan::StyleColumn::Ios;
-    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    for (height, edit) in [
-        (32., Some("x")),
-        (20., Some("x\n")),
-        (32., Some("")),
-        (48., Some("one\ntwo\nthree\nfour")),
-        (58., Some("abcdefghijklmnop")),
-        (32., None),
-    ] {
-        present(&mut engine, &mut scene);
-        let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
-        let field = kids[0];
-        assert_eq!(scene.item(field).unwrap().node.height, height);
-        assert_eq!(scene.item(kids[1]).unwrap().node.y, height);
-        if let Some(text) = edit {
-            assert_eq!(
-                engine.post(Event::Text {
-                    node: field,
-                    text: text.into()
-                }),
-                Verdict::Queued
-            );
-            assert_eq!(engine.run(), Verdict::Accepted);
-        }
-    }
-    assert_eq!(engine.resize(sample(f32::NAN)), Verdict::AppRefused);
-    assert_eq!(engine.resize(sample(40.)), Verdict::Accepted);
-    present(&mut engine, &mut scene);
-    let kids = &scene.item(scene.tables().roots[0]).unwrap().children;
-    assert_eq!(scene.item(kids[0]).unwrap().node.height, 58.);
-    assert_eq!(scene.item(kids[1]).unwrap().node.y, 58.);
-}
-
-#[cfg(exact_native)]
-#[test]
-fn content_sizing_measures_a_saved_value_when_a_region_opens() {
-    let dir = tempfile::tempdir().unwrap();
-    let entry = dir.path().join("app.contract");
-    std::fs::write(
-        dir.path().join("app.forma"),
-        "forma palette\n\ntheme\n  content = light-dark(#FFFFFF, #222222)\n",
-    )
-    .unwrap();
-    std::fs::write(&entry, r#"component App:
-  state visible = false
-  state draft = "A\nB"
-  action open:
-    visible = true
-  action edit(v: string):
-    draft = v
-  view:
-    column align-items="flex-start" background-color="content":
-      button "Open" press=open
-      if visible:
-        textarea aria-label="Composer" value=draft input=edit field-sizing="content" rows=1 width="100%" padding=0 font-size=16
-"#).unwrap();
-    let plan = contract::compile_path(&entry).unwrap();
-    let mut inputs = host(sample(80.));
-    inputs.column = exact_core_plan::StyleColumn::Ios;
-    let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    present(&mut engine, &mut scene);
-    let root = scene.tables().roots[0];
-    let node = scene.item(root).unwrap().children[0];
-    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::Accepted);
-    received(&mut engine, &mut scene);
-    let field = scene.item(root).unwrap().children[1];
-    assert_eq!(scene.item(field).unwrap().node.height, 32.);
-}
-
-#[cfg(exact_native)]
-#[test]
-fn content_sizing_refuses_fields_without_a_controlled_multiline_edit() {
-    for declaration in [
-        r#"textarea aria-label="Draft" field-sizing="content" value=draft change=edit"#,
-        r#"textarea aria-label="Draft" field-sizing="content" input=edit"#,
-        r#"textarea aria-label="Draft" field-sizing=mode value=draft input=edit"#,
-        r#"input aria-label="Draft" field-sizing="content" value=draft input=edit"#,
-    ] {
-        let source = format!(
-            r#"component App:
-  state draft = ""
-  state mode = "content"
-  action edit(v: string):
-    draft = v
-  view:
-    {declaration}
-"#
-        );
-        let mut inputs = host(VIEWPORT);
-        inputs.column = exact_core_plan::StyleColumn::Ios;
-        let plan = contract::compile(&source).unwrap();
-        let error = exact_core_engine::CoreEngine::new(plan, 1, inputs)
-            .err()
-            .expect(declaration);
-        assert!(
-            error.contains("value.style.field_sizing"),
-            "{declaration}: {error}"
-        );
     }
 }
 
@@ -370,10 +263,10 @@ fn check_display_plan(designs: [&Plan; 2], initial: &[f32], alternate: &[f32]) {
         #[cfg(feature = "development")]
         {
             let bytes = _design.encode();
-            if bytes == designs[0].encode() {
+            // Outside a native host, the first palette edit publishes the button's typography.
+            if cfg!(exact_native) || bytes == designs[0].encode() {
                 replace_layout(&mut engine, &mut scene, &bytes);
             } else {
-                // The first palette edit publishes the button's typography.
                 engine.replace_design_plan(&bytes).unwrap();
                 present(&mut engine, &mut scene);
             }
@@ -605,6 +498,8 @@ fn window_padding_keeps_only_the_rows_around_each_scroll_position() {
 
 #[path = "contract/eager_keyed.rs"]
 mod eager_keyed;
+#[path = "contract/label_parts.rs"]
+mod label_parts;
 
 #[test]
 fn a_receipt_another_construction_issued_is_refused() {
@@ -730,6 +625,47 @@ fn centered_caption_matches_a_centered_button_in_both_directions() {
             assert_eq!(show(&explicit), show(&inherited), "{column:?} {direction}");
         }
     }
+}
+
+/// The host places a caption with `text-align="start"` by the direction of its button.
+#[test]
+fn a_button_tells_its_host_the_direction_it_inherits() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      view direction="rtl":
+        button text-align="start":
+          text "Inherits"
+      with style(direction="rtl"):
+        button text-align="start":
+          text "Styled"
+      button text-align="start":
+        text "Neither"
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    let mirrored = |label: &str| {
+        let tables = scene.tables();
+        let text = tables.items.iter().map(|item| item.node.node);
+        let is_label = |id: &u32| {
+            scene
+                .row::<Text>(*id)
+                .is_some_and(|(_, text)| text == label)
+        };
+        let text = text.filter(is_label).last();
+        let button = scene.item(scene.parent(text.unwrap()).unwrap()).unwrap();
+        assert_eq!(button.node.kind, exact_scene::Kind::Button as u32);
+        button.node.flags & exact_scene::flag::LAYOUTRTL != 0
+    };
+    assert_eq!(
+        ["Inherits", "Styled", "Neither"].map(mirrored),
+        [true, true, false]
+    );
 }
 
 /// The host's body font is the root's size; a change restyles what inherits it. A named
@@ -966,7 +902,9 @@ fn window_start_matches_the_omitted_origin_on_open_and_scroll() {
     let mut eager = CoreEngine::new_origin(&p, 1, host(VIEWPORT), false).unwrap();
     eager.open("/").unwrap();
     assert!(find(&mut eager, "row-0").is_some());
-    assert!(find(&mut eager, "row-79").is_some());
+    // On AppKit the host moves the list to its end, and the rows there mount then.
+    let placed_by_host = cfg!(all(exact_native, exact_host_appkit));
+    assert_eq!(find(&mut eager, "row-79").is_some(), !placed_by_host);
 }
 
 /// A host that forgets the turns it read keeps the newest, the count unchanged, and later
@@ -1193,84 +1131,8 @@ fn grid_column_choices_keep_handler_arguments_and_regions_after_reindexing() {
 #[path = "contract/grid_tracks.rs"]
 mod grid_tracks;
 
-#[test]
-fn grid_column_choices_reflow_each_grid_on_a_press() {
-    let source = include_str!("../../core-plan/tests/fixtures/grid-columns.contract");
-    let plan = contract::compile(source).unwrap();
-    #[cfg(feature = "development")]
-    let replacement = reindexed_grid(&plan).encode();
-    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    let initial = [40., 100., 40.];
-    for (turn, widths) in [initial, [100., 40., 40.], initial].into_iter().enumerate() {
-        if turn > 0 {
-            let root = scene.item(scene.tables().roots[0]).unwrap();
-            let node = root.children[3];
-            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-            assert_eq!(engine.run(), Verdict::Accepted);
-        }
-        present(&mut engine, &mut scene);
-        #[cfg(feature = "development")]
-        replace_layout(&mut engine, &mut scene, &replacement);
-        let root = scene.item(scene.tables().roots[0]).unwrap();
-        for (i, width) in widths.into_iter().enumerate() {
-            let grid = scene.item(root.children[i]).unwrap();
-            let left = &scene.item(grid.children[0]).unwrap().node;
-            let right = &scene.item(grid.children[1]).unwrap().node;
-            assert_eq!(
-                (left.width, right.x, right.width),
-                (width, width, 160. - width)
-            );
-        }
-    }
-}
-
-#[test]
-fn numeric_grid_lines_keep_the_solver_track_limit() {
-    let line = exact_core::layout_seam::GRID_TRACK_LIMIT + 1;
-    for value in [format!(r#""{line}""#), line.to_string()] {
-        let source = format!("component App\n  view\n    view display=\"grid\"\n      view grid-column={value} height=1\n");
-        let plan = contract::compile(&source).unwrap();
-        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
-        let refusal = engine.open("/").unwrap_err();
-        assert_eq!(refusal.detail, "layout.grid-track-limit");
-    }
-}
-
-#[test]
-fn numeric_grid_lines_move_a_tile_across_both_axes() {
-    let source = include_str!("../../core-plan/tests/fixtures/grid-lines.contract");
-    let quoted = source
-        .replace("grid-column=-2", r#"grid-column="-2""#)
-        .replace("grid-row=1", r#"grid-row="1""#)
-        .replace("grid-row=2", r#"grid-row="2""#)
-        .replace("right ? 2 : 1", r#"right ? "2" : "1""#);
-    for input in [quoted.as_str(), source] {
-        let plan = contract::compile(input).unwrap();
-        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
-        engine.open("/").unwrap();
-        let mut scene = Snapshot::default();
-        for (turn, position) in [(0., 0.), (100., 30.), (0., 0.)].into_iter().enumerate() {
-            if turn > 0 {
-                let root = scene.item(scene.tables().roots[0]).unwrap();
-                let node = root.children[1];
-                assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-                assert_eq!(engine.run(), Verdict::Accepted);
-            }
-            present(&mut engine, &mut scene);
-            let root = scene.item(scene.tables().roots[0]).unwrap();
-            let grid = scene.item(root.children[0]).unwrap();
-            for (id, y) in grid.children.iter().zip([0., 30.]) {
-                let anchor = scene.item(*id).unwrap();
-                assert_eq!((anchor.node.x, anchor.node.y), (200., y));
-            }
-            let tile = scene.item(grid.children[2]).unwrap();
-            assert_eq!((tile.node.x, tile.node.y), position);
-            assert_eq!((tile.node.width, tile.node.height), (60., 20.));
-        }
-    }
-}
+#[path = "contract/grid_columns.rs"]
+mod grid_columns;
 
 const MENU_PAD: f32 = if cfg!(exact_host_appkit) { 48. } else { 40. };
 
@@ -1389,6 +1251,9 @@ mod positioned;
 
 #[path = "contract/input_frames.rs"]
 mod input_frames;
+
+#[path = "contract/event_facts.rs"]
+mod event_facts;
 
 #[cfg(feature = "typed-drag")]
 #[path = "contract/drag.rs"]

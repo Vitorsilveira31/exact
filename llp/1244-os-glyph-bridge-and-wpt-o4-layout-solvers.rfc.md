@@ -25,11 +25,15 @@ Following `LLP 1236` and `LLP 1239`, two owner-waived follow-ups close the remai
 ### D1. Session-scoped OS `GlyphRasterizer` bridge (`exact-game-os-text`)
 
 - Add zero-dependency `OsTextBridge` trait to `exact-game-host` (`game/host/src/text.rs`), forwarded through `HostedWorld::set_os_text_bridge` → `FrameOverlay::set_os_text_bridge`, and wired from `android/shell` (`Boot.os_text`) in `game/android/src/product.rs`.
-- Add `game/os-text` (`exact-game-os-text`), depending only on `exact-game-host` and `exact-gpu-painter` (zero root deps, zero external crates).
+- Add `game/os-text` (`exact-game-os-text`), depending only on `exact-game-host` and `exact-gpu-painter`. Its feature `surface` adds the glyphs of an app's own surface on Apple, with `exact-gpu-surface` and `objc2` (LLP 1009 D11).
   - **Apple (`apple_ffi.rs`):** Direct CoreFoundation/CoreText/CoreGraphics C FFI with RAII `OwnedCf` guards, session-local PostScript font interning, `kCTFontTraitColorGlyphs` detection (`AppleColorEmoji` → premultiplied `Rgba8`, outline glyphs → `DeviceGray` `Alpha8`), and `-framework CoreText -framework CoreGraphics -framework CoreFoundation` linked strictly for world builds in `apple/tool/src/build/world.rs`.
   - **Web:** The browser writes each shaped line or bitmap into an exclusive caller-owned buffer. The bridge reuses a session buffer for serial calls and allocates a temporary buffer when calls overlap. Both paths retry at most once, up to 256 KiB per packet.
   - The game unsafe inventory names the individual CoreText, CoreGraphics and WebAssembly bridge functions that cross the host boundary. Vector Swarm's custom WebAssembly session exports are listed individually.
   - **Android (`ExactWorldGlyphs.java`, `world_surface.rs`):** Session-owned instance on `ExactWorldSurface` compiled strictly when `world_game` is set (`P9` verified in `android/tool/src/hybrid_verify.rs`), using `TextRunShaper.shapeTextRun`, `Font.getGlyphBounds` (with scratch-box + transparent-border trim fallback for color emoji), and `Canvas.drawGlyphs` into `ARGB_8888` bitmaps packed as fail-closed `"EXSL"` / `"EXOG"` buffers (`decode.rs`).
+    Android 10 and 11 give an app no glyphs. There each grapheme cluster is one glyph, measured with
+    [`Paint.getTextWidths`](https://developer.android.com/reference/android/graphics/Paint#getTextWidths(java.lang.String,%20float[]))
+    and drawn with `Canvas.drawText`. Clusters do not join, so connected scripts show their separate forms.
+    A cluster counts as color when its picture has colors, because the system picks its font.
   - **Linux game trial.** Enable `system-text` only for the GTK build.
     Shape a line in visual order with Pango at absolute pixel sizes.
     Rasterize each new glyph with the resolved font and Cairo. Use

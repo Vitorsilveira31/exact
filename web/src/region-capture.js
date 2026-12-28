@@ -39,7 +39,7 @@ function regionCapture(event){
   const depart=regionState.depart={key:entry.key,state};
   const {scope,router,visitState,focus,focusVisit,focusFrame,scroll,kept,...host}=state||{};
   const compatible=typeof scope==='string'&&scope.startsWith(scopeKey);
-  const record={...host,scope:compatible?scope:scopeKey+crypto.randomUUID()};
+  const record={...host,scope:compatible?scope:scopeKey+Math.random()};
   const active=compatible&&priorRouter(router)||initial;
   const visit=active.stack.at(-1)[0];
   const path=routePath(document.activeElement),fields=path.length?{focus:path,focusVisit:visit,focusFrame:null}:{};

@@ -124,6 +124,9 @@ component App:
         missing.as_object_mut().unwrap().remove(key);
         refused(&missing, key);
     }
+    other["share_target"] =
+        json!({"action": "/", "params": {"text": "t"}, "claim": "acknowledged"});
+    refused(&other, "share_target.claim");
     other["share_target"] = json!({"action": "/", "params": {"text": "t"}, "handle": "read"});
     refused(&other, "share_target.handle");
     manifest["share_target"]["action"] = "/share/".into();
@@ -417,14 +420,16 @@ component App:
 #[test]
 fn copy_text_says_why_nothing_was_copied() {
     crate::tests::run_js(&format!(
-        "{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
+        "const r={{}};{}const written=[],said=[];console.error=(...words)=>said.push(words.join(' '));
 const turn=()=>new Promise(done=>setTimeout(done));
 const clipboard=value=>Object.defineProperty(globalThis,'navigator',{{value:{{clipboard:value}},configurable:true}});
 clipboard({{writeText:async text=>{{written.push(text);}}}});copyText('tea');await turn();
 if(written.join()!=='tea'||said.length)throw Error('copied: '+written+said);
 clipboard({{writeText:async()=>{{throw Error('no focus');}}}});copyText('tea');await turn();
 clipboard(undefined);copyText('tea');await turn();
-if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());",
+if(said.length!==2||!said.every(words=>words.includes('copyText copied nothing')))throw Error(said.join());
+r._copying={{clipboardData:{{setData:(type,text)=>written.push(type,text)}},preventDefault:()=>written.push('kept')}};
+copyText('cell');if(written.join()!=='tea,text/plain,cell,kept'||said.length!==2)throw Error('copying: '+written+said);",
         include_str!("copy-text.js")
     ));
 }
@@ -672,15 +677,38 @@ component App:
 #[test]
 fn only_computed_delays_publish_the_interval_check() {
     let source = include_str!("../../semantics/corpus/timers/reconnect.contract");
-    for (app, computed) in [
-        (source.to_owned(), true),
-        (source.replace("delayMs / divisor", "250"), false),
+    let every = source.replace("after(delayMs / divisor", "every(delayMs / divisor");
+    let row = r#"component App:
+  view:
+    column:
+      for row in ["a"] key=row:
+        Poller(pace=1000)
+component Poller(pace: number):
+  state seen = 0
+  action tick:
+    seen = seen + 1
+  task poller key=pace:
+    every(pace, tick)
+  view:
+    text seen.toString()
+"#;
+    let both = row.replace(
+        "  view:\n    text",
+        "  task once key=pace:\n    after(pace, tick)\n  view:\n    text",
+    );
+    for (app, delay, interval) in [
+        (row.to_owned(), false, true),
+        (both, true, true),
+        (source.to_owned(), true, false),
+        (every, false, true),
+        (source.replace("delayMs / divisor", "250"), false, false),
     ] {
         let (_temp, request) = fixture(&app);
         let result = build(&request);
         assert_eq!(result.exit_code, 0, "{:?}", result.findings);
         let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
-        assert_eq!(page.contains("TaskInterval"), computed);
+        assert_eq!(page.contains("function clockDelay"), delay);
+        assert_eq!(page.contains("function clockInterval"), interval);
     }
 }
 
@@ -871,6 +899,7 @@ fn authored_notfound_with_unsupported_view_is_refused() {
 fn existing_output_fix_names_only_the_output_problem() {
     let (_temp, request) = fixture("component App\n  view\n    text \"Hello\"\n");
     std::fs::create_dir(&request.out).unwrap();
+    std::fs::write(request.out.join("notes.txt"), "keep").unwrap();
     let result = build(&request);
     assert_eq!(result.verdict, Verdict::Environment);
     let fix = &result.findings[0].fixes[0].title;
@@ -1206,17 +1235,37 @@ component App:
     assert_eq!(result.verdict, Verdict::Pass, "{:?}", result.findings);
     let published = std::fs::read_to_string(req.out.join("index.html")).unwrap();
     assert!(published.contains("No measurement") && published.contains("No controller"));
-    let (_dir, bad) = fixture(&source.replace("top: number", "top: string"));
-    assert_ne!(build(&bad).verdict, Verdict::Pass);
+    let phase = source.replace("adjustedContentInset: Edges", "phase: string");
+    let (_dir, bad) = fixture(&phase);
+    let result = build(&bad);
+    assert_ne!(result.verdict, Verdict::Pass);
+    assert!(format!("{:?}", result.findings).contains("scroll.phase"));
+    // A field that nothing fills is refused, also when no expression reads the resource.
+    let unread = source.replace(
+        "match port.scroll { case some(x)",
+        "match owner.entries { case some(x)",
+    );
+    let mut variants = vec![source.replace("top: number", "top: string")];
+    for source in [source, &unread] {
+        variants.push(source.replace("Edges }\n", "Edges, openSwipe: Edges? }\n"));
+    }
+    for source in variants {
+        let (_dir, bad) = fixture(&source);
+        let result = build(&bad);
+        assert_ne!(result.verdict, Verdict::Pass, "{source}");
+        let findings = format!("{:?}", result.findings);
+        assert!(findings.contains("resources.geometry-fields"), "{findings}");
+    }
 }
 
 #[test]
-fn translate_and_filter_transitions_print_as_css() {
+fn translate_filter_and_transform_transitions_print_as_css() {
     let html = crate::expr_tests::build(
         r#"component App:
   view:
     column translate="10px 0px" transition="translate 200ms ease":
       text "Hi" filter="blur(4px)" transition="filter 200ms ease"
+      box transform="skewX(-3deg) scaleY(1.06)" transition="transform 300ms ease"
 "#,
     )
     .unwrap();
@@ -1225,6 +1274,8 @@ fn translate_and_filter_transitions_print_as_css() {
         "transition:translate 0.2s ease 0s;",
         "filter:blur(4px);",
         "transition:filter 0.2s ease 0s;",
+        "transform:skewX(-3deg) scale(1, 1.06);",
+        "transition:transform 0.3s ease 0s;",
     ] {
         assert!(html.contains(css), "{css} missing from {html}");
     }
@@ -1286,4 +1337,23 @@ fn css_keeps_missing_colour_components() {
         "{html}"
     );
     assert!(html.contains("hsl(none 30% 10%)"), "{html}");
+}
+
+#[test]
+fn a_web_preview_refuses_the_settings_of_a_browser_tab_by_name() {
+    for (settings, name) in [
+        (r#"partition="persist:work""#, "partitioned"),
+        (
+            r#"sandbox="allow-scripts allow-same-origin" messageOrigins="https://pay.example.com" message=heard"#,
+            "`messageOrigins`",
+        ),
+    ] {
+        let (_dir, request) = fixture(&format!(
+            "component App\n  state from = \"\"\n  action heard(e: FrameMessage)\n    from = e.origin\n  view\n    iframe src=\"https://example.com/\" title=\"Tab\" {settings}\n"
+        ));
+        let built = crate::build_unmeasured(&request);
+        assert_eq!(built.exit_code, 1, "{settings}");
+        let said = built.findings.iter().any(|f| f.message.contains(name));
+        assert!(said, "{:?}", built.findings);
+    }
 }

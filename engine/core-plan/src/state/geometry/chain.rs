@@ -215,6 +215,21 @@ pub struct ReservedRegion {
     pub margins: [f32; 4],
 }
 
+impl ReservedRegion {
+    pub fn valid_list(items: &[Self]) -> bool {
+        items.iter().enumerate().all(|(i, r)| {
+            r.id != 0
+                && r.kind <= 1
+                && r.active <= 1
+                && r.frame.iter().all(|n| n.is_finite())
+                && r.frame[2] >= 0.
+                && r.frame[3] >= 0.
+                && r.margins.iter().all(|n| n.is_finite() && *n >= 0.)
+                && !items[..i].iter().any(|prior| prior.id == r.id)
+        })
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct NativeReport<'a> {
     pub bands: &'a [NativeBand],
@@ -275,16 +290,7 @@ impl<'a> NativeReport<'a> {
             })
             && self.reserved.is_none_or(|items| {
                 self.bands.first().is_some_and(|b| b.available == 1)
-                    && items.iter().enumerate().all(|(i, r)| {
-                        r.id != 0
-                            && r.kind <= 1
-                            && r.active <= 1
-                            && r.frame.iter().all(|n| n.is_finite())
-                            && r.frame[2] >= 0.
-                            && r.frame[3] >= 0.
-                            && r.margins.iter().all(|n| n.is_finite() && *n >= 0.)
-                            && !items[..i].iter().any(|prior| prior.id == r.id)
-                    })
+                    && ReservedRegion::valid_list(items)
             })
     }
 }

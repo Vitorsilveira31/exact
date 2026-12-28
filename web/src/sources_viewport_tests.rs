@@ -39,6 +39,26 @@ component App:
     }
 }
 #[test]
+fn only_reachable_code_selects_the_time_fields_once_a_viewport_leaves() {
+    let source = r#"style Wrap:
+  padding=20
+  @media (max-width: 480px):
+    padding=12
+component App:
+  resource time = exactTime()
+  view:
+    column class=Wrap:
+      text `${time.epochAtZero}`
+"#;
+    let mut plan = contract::compile(source).unwrap();
+    crate::viewport_pointer::Sheet::default().lower_media_styles(&mut plan, false);
+    omit_unread_viewport(&mut plan);
+    assert_eq!(plan.resources.len(), 1);
+    let plan = Plan::new(&plan);
+    let fields = crate::wall_time::reads(&plan).iter().collect::<Vec<_>>();
+    assert_eq!(fields, ["epochAtZero"]);
+}
+#[test]
 fn a_guard_keeps_its_source_when_an_unread_viewport_leaves() {
     let source = r#"type Window = { width: number }
 type Session = { signedIn: bool }

@@ -196,9 +196,9 @@ fn image_product_compares_bundled_svg_pixels() -> Result<()> {
         r#"component App:
   view:
     row padding=24 align-items="start" background-color="white":
-      image "assets/marks/path.svg" width=28 height=28
-      image "assets/marks/path.svg"
-      image "assets/marks/gradient.svg" width=28 height=28
+      image "assets/marks/path.svg" alt="" width=28 height=28
+      image "assets/marks/path.svg" alt=""
+      image "assets/marks/gradient.svg" alt="" width=28 height=28
 "#,
     )
     .unwrap();

@@ -70,12 +70,14 @@ struct AtomPaint: Hashable {
 }
 
 /// Whether a pill without a direction of its own reads from the right at this place of a text.
-@MainActor func readsFromRight(_ text: NSAttributedString, _ at: Int, _ view: AtomView?) -> Bool {
+@MainActor func readsFromRight(_ text: NSAttributedString, _ at: Int, _ pill: AtomPill) -> Bool {
   let style = text.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle
   return switch style?.baseWritingDirection ?? .natural {
   case .rightToLeft: true
   case .leftToRight: false
-  default: startsFromRight(text.string as NSString, at) ?? view.map(readsRightToLeft) ?? false
+  default:
+    startsFromRight(text.string as NSString, at) ?? pill.page
+      ?? pill.view.map(readsRightToLeft) ?? false
   }
 }
 
@@ -100,7 +102,7 @@ private func startsFromRight(_ text: NSString, _ at: Int) -> Bool? {
 
 /// One pill of a text: the place of its label in UTF-16 units, its room and its paint.
 struct AtomRow {
-  let range: NSRange, room: AtomRoom, paint: AtomPaint
+  let range: NSRange, room: AtomRoom, paint: AtomPaint, press: PillPress
 }
 
 /// The pills of a text of this length. The answer is nil when a row cannot be read.
@@ -111,12 +113,13 @@ struct AtomRow {
   guard let start = wire.firstIndex(of: "\n") else { return [] }
   let json = try? JSONSerialization.jsonObject(with: Data(wire[start...].utf8))
   let rows = (json as? [[Any]])?.map { row -> AtomRow? in
-    guard row.count == 14, let start = row[0] as? Int, let count = row[1] as? Int,
+    guard row.count >= 14, let start = row[0] as? Int, let count = row[1] as? Int,
       let room = (row[2] as? String).flatMap({ AtomRoom($0) }), start >= 0, count > 0,
       count <= length - start
     else { return nil }
     let range = NSRange(location: start, length: count)
-    return AtomRow(range: range, room: room, paint: AtomPaint(row[3...]))
+    return AtomRow(
+      range: range, room: room, paint: AtomPaint(row[3...]), press: pillPress(row, id))
   }
   return rows.flatMap { $0.contains { $0 == nil } ? nil : $0.compactMap { $0 } }
 }
@@ -129,6 +132,8 @@ func markdownRunText(_ wire: String) -> String {
 /// An icon and a label that take one place in a line of text (LLP 1045.000 D4).
 final class AtomPill: NSTextAttachment {
   let label: String, font: AtomFont, room: AtomRoom, paint: AtomPaint, rtl: Bool
+  /// Whether the page of a paragraph reads from the right. A field has its view's direction.
+  let page: Bool?
   private(set) weak var host: SessionView?
   private(set) weak var view: AtomView?
   private var picture: AtomImage?
@@ -136,10 +141,10 @@ final class AtomPill: NSTextAttachment {
 
   init(
     _ label: String, _ font: AtomFont, _ room: AtomRoom, _ paint: AtomPaint = AtomPaint(),
-    in host: SessionView? = nil, _ view: AtomView? = nil, rtl: Bool = false
+    in host: SessionView? = nil, _ view: AtomView? = nil, page: Bool? = nil, rtl: Bool = false
   ) {
     (self.label, self.font, self.room, self.paint) = (label, font, room, paint)
-    self.rtl = rtl || paint.direction == 2
+    (self.page, self.rtl) = (page, rtl || paint.direction == 2)
     (self.host, self.view) = (host, view)
     super.init(data: nil, ofType: nil)
   }
@@ -157,7 +162,7 @@ final class AtomPill: NSTextAttachment {
   override var hash: Int { label.hashValue }
 
   func turned(_ rtl: Bool) -> AtomPill {
-    AtomPill(label, font, room, paint, in: host, view, rtl: rtl)
+    AtomPill(label, font, room, paint, in: host, view, page: page, rtl: rtl)
   }
 
   private var side: CGFloat { room.icon < 0 ? font.capHeight : room.icon }
@@ -242,7 +247,8 @@ final class AtomPill: NSTextAttachment {
       if let icon = icon(host, ink, scale) {
         let (width, height) = (max(icon.size.width, 1), max(icon.size.height, 1))
         let fit = min(side / width, tall / height)
-        icon.paint(place.insetBy(dx: (side - width * fit) / 2, dy: (tall - height * fit) / 2))
+        icon.paint(
+          place.insetBy(dx: (side - width * fit) / 2, dy: (tall - height * fit) / 2), rtl: rtl)
       }
       if !rtl { line.origin.x += side + room.gap }
       line.size.width -= side + room.gap
@@ -344,7 +350,7 @@ extension NSMutableAttributedString {
       let place = NSRange(location: range.location - removed, length: 1)
       removed += range.length - 1
       var pill = pill
-      if pill.paint.direction == 0, readsFromRight(self, place.location, view) != pill.rtl {
+      if pill.paint.direction == 0, readsFromRight(self, place.location, pill) != pill.rtl {
         pill = pill.turned(!pill.rtl)
       }
       pill = held.first { $0.isEqual(pill) } ?? pill
@@ -386,17 +392,12 @@ func atomAdvances(_ paragraph: NSAttributedString, within line: CGFloat) -> NSAt
   return result
 }
 
-/// The text of a range with each pill's Markdown source, or other words for it, in its place.
-func atomSource(
-  _ text: NSAttributedString, _ range: NSRange,
-  _ words: (AtomPill) -> String = { String(decoding: $0.paint.source, as: UTF8.self) }
-) -> String {
-  let result = NSMutableString(string: (text.string as NSString).substring(with: range))
-  // Two equal pills side by side share one run of attributes, so each character is read alone.
-  for at in (0..<range.length).reversed() {
-    let pill = text.attribute(.attachment, at: range.location + at, effectiveRange: nil)
-    guard let pill = pill as? AtomPill else { continue }
-    result.replaceCharacters(in: NSRange(location: at, length: 1), with: words(pill))
+/// The words for a character that is a pill.
+func pillWords(_ pill: Any?, _ words: PillWords) -> String? {
+  guard let pill = pill as? AtomPill else { return nil }
+  return switch words {
+  case .source: String(decoding: pill.paint.source, as: UTF8.self)
+  case .spoken where !pill.paint.name.isEmpty: pill.paint.name
+  default: pill.label
   }
-  return result as String
 }

@@ -6,6 +6,7 @@ mod replace;
 pub mod schedule;
 pub mod text;
 pub mod tree;
+use crate::SmallSort;
 use crate::{
     codec::{KeyedIndex, TypeDesc, WireKind},
     directory::Directory,
@@ -563,7 +564,7 @@ impl KeyedCollection {
                     deleted.push((*id, at));
                 }
             }
-            deleted.sort_unstable();
+            deleted.small_sort();
         }
         let mut len = self.order.len();
         for (at, edit) in edits.iter().enumerate() {

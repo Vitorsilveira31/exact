@@ -49,18 +49,3 @@ import UIKit
 @MainActor func refreshPresentedDialog(_ child: UIViewController) {
   (child as? DialogHost.ContentController)?.scheduleReport()
 }
-
-@MainActor func dialogPresentationOwner(_ host: SessionView, _ id: UInt32, _ starting: Bool)
-  -> (() -> UIViewController?)?
-{
-  guard host.dialogues.row(id) != nil else { return nil }
-  return {
-    guard let panel = host.dialogues.controllers[id] as? DialogHost.ContentController,
-      !host.dialogues.isRetiring(panel)
-    else { return nil }
-    if let banner = panel.viewIfLoaded as? DialogHost.Banner {
-      return host.dialogues.bannerOwner(banner, starting: starting)
-    }
-    return panel.presentingViewController == nil ? nil : panel
-  }
-}

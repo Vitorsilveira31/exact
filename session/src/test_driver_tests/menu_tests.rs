@@ -442,6 +442,40 @@ component App:
 }
 
 #[test]
+fn a_menu_on_the_openers_page_goes_first_and_one_behind_its_dialog_stays_out() {
+    let app = r#"component App:
+  state last = ""
+  action pick(name: string):
+    last = name
+  view:
+    main navigationKey="top":
+      column navigationKey="home":
+        button "Open" popovertarget="rows" testId="open"
+        column id="rows" popover="auto" role="menu":
+          button "Near" press=pick("near") popovertarget="rows" popovertargetaction="hide" testId="near"
+      button "Ask" commandfor="ask" command="show-modal" testId="ask"
+      dialog id="ask" aria-label="Ask":
+        button "Open" popovertarget="rows" testId="inside"
+      column id="rows" popover="auto" role="menu":
+        button "Far" press=pick("far") popovertarget="rows" popovertargetaction="hide" testId="far"
+"#;
+    for test in [
+        r#"test "the page has its own menu":
+  tap "open"
+  tap "far" expect refusal
+  tap "near"
+  expect state last == "near"
+"#,
+        r#"test "the menu is behind the dialog":
+  tap "ask"
+  tap "inside" expect refusal
+"#,
+    ] {
+        check(app, test);
+    }
+}
+
+#[test]
 fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
     let dir = Dir::fresh().unwrap();
     for (modifier, want) in [
@@ -466,18 +500,4 @@ fn a_context_gesture_needs_a_reachable_invoker_and_an_unambiguous_menu() {
         assert_eq!(engine.post(Event::ContextMenu { node }), Verdict::Queued);
         assert_eq!(engine.run(), want, "{modifier}");
     }
-}
-
-#[test]
-fn shortcut_labels_use_the_test_hosts_keyboard() {
-    let label = match exact_plan::page::HOST_PLATFORM {
-        "macos" => "⌘O",
-        "windows" => "Windows logo key+O",
-        "linux" => "Super+O",
-        _ => return,
-    };
-    check(
-        "component App:\n  view:\n    text formatShortcut(\"Meta+O\") testId=\"key\"\n",
-        &format!("test \"menu\":\n  expect text \"key\" == \"{label}\"\n"),
-    );
 }

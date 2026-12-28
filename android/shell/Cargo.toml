@@ -5,8 +5,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The canvas that an app's own `Surface` draws (LLP 1009).
+[features]
+surface-ime = ["surfaces", "exact-gpu-surface/edits"]
+surfaces = ["dep:exact-gpu-surface"]
+
 [dependencies]
 arc-swap = "1"
+exact-gpu-surface = { path = "../../gpu/surface", optional = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
 libc = "0.2"

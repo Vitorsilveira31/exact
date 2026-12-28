@@ -74,6 +74,29 @@ final class SceneAdmissionObserver {
     }
     guard CommandLine.arguments.contains("--scene-admission") else { return false }
     guard let window = controller.view.window else { return true }
+    if #available(iOS 17, *), CommandLine.arguments.contains("--session-traits"),
+      let session = controller.sessions.first
+    {
+      window.traitOverrides.userInterfaceStyle = .light
+      window.traitOverrides.preferredContentSizeCategory = .large
+      window.traitOverrides.accessibilityContrast = .normal
+      window.traitOverrides.layoutDirection = .leftToRight
+      session.traitOverrides.userInterfaceStyle = .dark
+      session.traitOverrides.preferredContentSizeCategory = .accessibilityMedium
+      session.traitOverrides.accessibilityContrast = .high
+      session.traitOverrides.layoutDirection = .rightToLeft
+      window.updateTraitsIfNeeded()
+      observer.write(name, controller)
+
+      session.traitOverrides.remove(UITraitUserInterfaceStyle.self)
+      session.traitOverrides.remove(UITraitPreferredContentSizeCategory.self)
+      session.traitOverrides.remove(UITraitAccessibilityContrast.self)
+      session.traitOverrides.remove(UITraitLayoutDirection.self)
+      session.updateTraitsIfNeeded()
+      observer.write(name + "-cleared", controller)
+      observer.link?.invalidate()
+      return true
+    }
     #if VIEWPORT
       if CommandLine.arguments.contains("--refused-embed"), !embedded,
         let current = controller.sessions.first

@@ -50,7 +50,7 @@ fn can_hold(plan: &Plan, code: exact_plan::Code, missing: bool) -> bool {
             return true;
         }
         for id in sources.derives {
-            let Some((def, prop)) = plan.component_prop(id).filter(|_| missing) else {
+            let Some((def, prop)) = plan.component_prop(id) else {
                 pending.push((None, plan.derives[id as usize].body));
                 continue;
             };

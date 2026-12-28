@@ -456,6 +456,7 @@ fn readings_sqlite() {
 }
 
 const MAP_EDIT_ALLOCATIONS: usize = 48;
+const SQLITE_EDIT_ALLOCATIONS: usize = 53;
 
 fn allocation_bound(allocations: usize, limit: usize) -> Result<(), usize> {
     if allocations > limit {
@@ -487,7 +488,8 @@ fn allocation_bounds() {
         sqlite(|store| {
             let mut engine = Engine::new(&SCHEMA, store).unwrap();
             let count = point_cost(&mut engine, retained, EDITS, false);
-            assert_eq!(allocation_bound(count, 54 * EDITS + 20), Ok(()));
+            let bound = SQLITE_EDIT_ALLOCATIONS * EDITS + 20;
+            assert_eq!(allocation_bound(count, bound), Ok(()));
         });
         sqlite(|store| {
             let mut engine = Engine::new(&SCHEMA, store).unwrap();
@@ -508,6 +510,12 @@ fn allocation_bounds_refuse_an_extra_allocation_per_edit() {
             allocation_bound(count, MAP_EDIT_ALLOCATIONS * EDITS),
             Err(count)
         );
+        sqlite(|store| {
+            let mut engine = Engine::new(&SCHEMA, store).unwrap();
+            let count = point_cost(&mut engine, retained, EDITS, true);
+            let bound = SQLITE_EDIT_ALLOCATIONS * EDITS + 20;
+            assert_eq!(allocation_bound(count, bound), Err(count));
+        });
     }
 }
 

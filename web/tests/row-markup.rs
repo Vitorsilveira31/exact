@@ -100,9 +100,16 @@ fn row_markdown_refuses_other_row_content() {
             ),
             "row has a handler; attach the handler outside the Markdown loop",
         ),
+        (
+            MARKDOWN.replace(
+                "markup=\"markdown\"",
+                "markup=\"markdown\" atoms=\"person\" atomFaces=[] atompress=open",
+            ),
+            "row has `atompress`, which needs `\"web_live_markdown\": true` in app.json",
+        ),
     ] {
         refuses(
-            &format!("{HEAD}{DOC}  state tapped = false\n  action tap:\n    tapped = true\n  view:\n    main:\n      column:\n        for block in doc.blocks key=block.id:\n{row}"),
+            &format!("atom person link=\"ref:\"\n{HEAD}{DOC}  state tapped = false\n  action tap:\n    tapped = true\n  action open(event: AtomEvent):\n    tapped = event.href == \"\"\n  view:\n    main:\n      column:\n        for block in doc.blocks key=block.id:\n{row}"),
             cause,
         );
     }

@@ -56,6 +56,7 @@ export class RouteNode extends Node {
     if (name === 'data-route-top') this.dataset.routeTop = String(value);
   }
   matches(selector) {
+    if (selector === '[data-route-pane]') return this.getAttribute('data-route-pane') !== null;
     if (selector === '[data-route-top=false]') return this.dataset.routeTop === 'false';
     if (selector === ':disabled') return Boolean(this.disabled || this.getAttribute('disabled') !== null);
     if (selector === '[inert],[inert] *') return Boolean(this.closest('[inert]'));
@@ -129,8 +130,10 @@ function site(path) {
   }
   return sites.get(path);
 }
+// The randomness a browser offers over plain HTTP from another machine.
+const lanCrypto={getRandomValues:values=>crypto.getRandomValues(values)};
 // `skip` names scripts the runner leaves out; only the runner's own seed passes one.
-export async function compareRoute(p,path,skip=()=>false,crypto=globalThis.crypto){
+export async function compareRoute(p,path,skip=()=>false){
   assert.ok(!p.unavailable,'reference unavailable: '+p.unavailable);
   const s=site(path),row=documentFor(s.table,p.scenario.entry),html=s.html(row.document);
   let document,root,context,x,fetches=[];
@@ -158,7 +161,7 @@ export async function compareRoute(p,path,skip=()=>false,crypto=globalThis.crypt
   // Nothing has a size here, so every page is outside the flow and none is measured.
   context=vm.createContext({document,location,history,navigation,Element:RouteNode,CSS:routeCSS,matchMedia:routeMedia,
     MutationObserver:class{observe(){}disconnect(){}takeRecords(){return [];}},
-    scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,
+    scrollX:0,scrollY:0,requestAnimationFrame(){},scrollTo(){},getComputedStyle:()=>({visibility:'visible',position:'fixed'}),console,crypto:lanCrypto,URL,URLSearchParams,AbortController,DOMException,structuredClone,performance,setTimeout,clearTimeout,queueMicrotask,
     addEventListener(name,f){if(!events.has(name))events.set(name,[]);events.get(name).push(f)},
     removeEventListener(name,f){events.set(name,(events.get(name)||[]).filter(g=>g!==f));},
     fetch(url,options){fetches.push({url,options});return new Promise((_,reject)=>options.signal.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError'))));},
@@ -234,9 +237,6 @@ else if(import.meta.main){const input=JSON.parse(readFileSync(process.argv[2])),
   const launched=input.pages.find(p=>!p.unavailable&&!p.entry.refusal&&s.scripts(file(p),s.html(file(p))).some(launchScript));
   assert.ok(launched||input.subject!=='apps/notes','a Notes document carries a launch script');
   if(launched){
-    // Repeat the first launch with only the randomness available over plain LAN HTTP.
-    const lanCrypto = {getRandomValues:crypto.getRandomValues.bind(crypto)};
-    await compareRoute(launched,input.site,undefined,lanCrypto);
     await assert.rejects(()=>compareRoute(launched,input.site,launchScript),/launchScript\.exactLaunch/);
     console.info('hostless runner seed refused: skip-launch ('+launched.name+')');}
   console.info(JSON.stringify({hostless:input.pages.length,frames,ms:performance.now()-start}));

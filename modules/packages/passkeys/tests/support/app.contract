@@ -1,0 +1,8 @@
+use isSupported from "@exact/passkeys"
+
+component App:
+  mutation available as shape bool
+  action inspect:
+    send available = isSupported()
+  view:
+    button "Can this device?" press=inspect

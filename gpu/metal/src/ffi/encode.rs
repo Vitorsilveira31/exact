@@ -7,6 +7,10 @@ pub(crate) fn texture(
     d: &TextureDesc,
     levels: u32,
 ) -> Option<Obj<dyn MTLTexture>> {
+    device.newTextureWithDescriptor(&*describe(d, levels)?)
+}
+
+pub(crate) fn describe(d: &TextureDesc, levels: u32) -> Option<Retained<MTLTextureDescriptor>> {
     let t = texture_descriptor().ok()?;
     t.setPixelFormat(pixel_format(d.format));
     t.setTextureType(if d.layers > 0 {
@@ -40,7 +44,7 @@ pub(crate) fn texture(
     } else {
         MTLStorageMode::Private
     });
-    device.newTextureWithDescriptor(&t)
+    Some(t)
 }
 
 pub(super) fn contents(

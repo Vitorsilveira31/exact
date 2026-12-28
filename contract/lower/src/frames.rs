@@ -1,16 +1,17 @@
 //! A browser shell's `iframe` (@ref LLP 1020.002 D1, D6, §9): the words only
 //! an `iframe` takes, and what a `partition` refuses beside it. A
 //! partitioned frame is a top-level page with its own storage, so nothing
-//! may reach the app from it: no `sandbox` (WebKit cannot sandbox a
-//! top-level page, so the host would have to fail open), no message bridge,
-//! and no bundled or `app:/` source (the `exact-app` scheme a remote page
-//! must never reach).
+//! may reach the app from it unless the app names the origins it trusts: no
+//! `sandbox` (WebKit cannot sandbox a top-level page, so the host would have
+//! to fail open), no `message` without `messageOrigins`, and no bundled or
+//! `app:/` source (the `exact-app` scheme a remote page must never reach).
 use crate::{err, LowerError};
 use contract_syntax::{Attr, Expr};
 
-/// What only an `iframe` takes.
-const FRAME_ONLY: [&str; 12] = [
+/// What only an `iframe` takes. A `canvas` takes `capture` too.
+const FRAME_ONLY: [&str; 13] = [
     "partition",
+    "messageOrigins",
     "zoom",
     "currententrychange",
     "navigatesuccess",
@@ -40,7 +41,10 @@ pub(crate) fn web_page(src: &str) -> bool {
 
 pub(crate) fn check(tag: &str, positional: &[Expr], attrs: &[Attr]) -> Result<(), LowerError> {
     if tag != "iframe" {
-        return match attrs.iter().find(|a| FRAME_ONLY.contains(&a.name.as_str())) {
+        let frame_only = |a: &&Attr| {
+            FRAME_ONLY.contains(&a.name.as_str()) && !(tag == "canvas" && a.name == "capture")
+        };
+        return match attrs.iter().find(frame_only) {
             Some(a) => err(
                 "lower-attr-tag",
                 format!("`{}` belongs to `iframe`, not `{tag}`", a.name),
@@ -73,10 +77,11 @@ pub(crate) fn check(tag: &str, positional: &[Expr], attrs: &[Attr]) -> Result<()
             a.span,
         );
     }
-    if let Some(a) = attrs.iter().find(|a| a.name == "message") {
+    let origins = attrs.iter().any(|a| a.name == "messageOrigins");
+    if let Some(a) = attrs.iter().find(|a| a.name == "message" && !origins) {
         return err(
             "lower-iframe-partition-message",
-            "an `iframe` with a `partition` has no `message`: a partitioned guest has no way to the app that a browser tab lacks",
+            "an `iframe` with a `partition` hears only the origins that the app trusts: name them, as in `messageOrigins=\"https://pay.example.com\"`, or remove `message`",
             a.span,
         );
     }
@@ -97,10 +102,13 @@ pub(crate) fn check(tag: &str, positional: &[Expr], attrs: &[Attr]) -> Result<()
     Ok(())
 }
 
-/// The view's iframes, by literal id: whether each is partitioned. `None`
-/// when one's id is computed, or a node is not expanded: then any id may
-/// name a frame, and the host refuses a missing one into its log.
-fn frame_ids(view: &[contract_syntax::Node]) -> Option<std::collections::BTreeMap<&str, bool>> {
+/// The view's elements with one of these tags, by literal id: whether each is
+/// partitioned. `None` when one's id is computed, or a node is not expanded:
+/// then any id may name one, and the host refuses a missing one into its log.
+fn ids_of<'a>(
+    view: &'a [contract_syntax::Node],
+    tags: &[&str],
+) -> Option<std::collections::BTreeMap<&'a str, bool>> {
     use contract_syntax::Node;
     let mut ids = std::collections::BTreeMap::new();
     let mut stack: Vec<&Node> = view.iter().collect();
@@ -112,7 +120,7 @@ fn frame_ids(view: &[contract_syntax::Node]) -> Option<std::collections::BTreeMa
                 children,
                 ..
             } => {
-                if tag == "iframe" {
+                if tags.contains(&tag.as_str()) {
                     let partitioned = attrs.iter().any(|a| a.name == "partition");
                     match attrs
                         .iter()
@@ -145,7 +153,13 @@ fn frame_ids(view: &[contract_syntax::Node]) -> Option<std::collections::BTreeMa
 pub(crate) fn is_frame_command(name: &str, args: &[Expr]) -> bool {
     matches!(
         name,
-        "navigate" | "traverseHistory" | "stopLoading" | "captureScreenshot" | "openDevTools"
+        "navigate"
+            | "traverseHistory"
+            | "stopLoading"
+            | "clearStorageData"
+            | "captureScreenshot"
+            | "openDevTools"
+            | "openFind"
     ) || name == "reload" && !args.is_empty()
 }
 
@@ -162,8 +176,8 @@ fn app_file(path: &str) -> bool {
         && parts.all(|p| !p.is_empty() && p != "." && p != "..")
 }
 
-/// A literal id a frame command names must be an iframe's, and a
-/// `postMessage` must not name a partitioned one's.
+/// A literal id a frame command names must be an iframe's, or a canvas's for
+/// `captureScreenshot`, and a `postMessage` must not name a partitioned one's.
 pub(crate) fn check_command(
     view: &[contract_syntax::Node],
     name: &str,
@@ -188,7 +202,15 @@ pub(crate) fn check_command(
     let Some(Expr::Str(id, at)) = target else {
         return Ok(());
     };
-    let Some(ids) = frame_ids(view) else {
+    let (tags, bare, tagged) = match name {
+        "captureScreenshot" => (
+            &["iframe", "canvas"][..],
+            "iframe or canvas",
+            "an `iframe` or a `canvas`",
+        ),
+        _ => (&["iframe"][..], "iframe", "an `iframe`"),
+    };
+    let Some(ids) = ids_of(view, tags) else {
         return Ok(());
     };
     match (name, ids.get(id.as_str())) {
@@ -200,7 +222,7 @@ pub(crate) fn check_command(
         ("postMessage", _) => Ok(()),
         (_, None) => err(
             "lower-frame-command",
-            format!("`{name}(\"{id}\", …)` names no iframe: nothing in the view is an `iframe` with `id=\"{id}\"`"),
+            format!("`{name}(\"{id}\", …)` names no {bare}: nothing in the view is {tagged} with `id=\"{id}\"`"),
             *at,
         ),
         _ => Ok(()),

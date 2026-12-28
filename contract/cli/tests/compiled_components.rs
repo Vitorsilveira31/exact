@@ -17,12 +17,24 @@ use exact_runner::{Kernel, ViewId};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+#[path = "compiled_components/bare_actions.rs"]
+mod bare_actions;
+#[path = "compiled_components/button_looks.rs"]
+mod button_looks;
+#[path = "compiled_components/icons.rs"]
+mod icons;
+#[path = "compiled_components/if_roots.rs"]
+mod if_roots;
 #[path = "compiled_components/page_components.rs"]
 mod page_components;
+#[path = "compiled_components/placed_cards.rs"]
+mod placed_cards;
 #[path = "compiled_components/repeated_children.rs"]
 mod repeated_children;
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
+#[path = "compiled_components/scroller_roots.rs"]
+mod scroller_roots;
 #[path = "compiled_components/svg_tint_and_selective.rs"]
 mod svg_tint_and_selective;
 #[path = "compiled_components/uses.rs"]
@@ -176,7 +188,7 @@ component Badge
     s
 }
 
-struct StubData;
+pub(crate) struct StubData;
 impl DataSource for StubData {
     fn query(&mut self, source: &str, _args: &[Value]) -> Result<Value, DataError> {
         match source {
@@ -206,10 +218,12 @@ fn lower_both(
         Ok(plan) => Outcome::Accepted(plan),
         Err(e) => Outcome::Refused(e.id.into()),
     };
-    Ok((
-        outcome(contract_lower::lower(checked, &analysis, asset_root)),
-        outcome(contract_lower::lower_inline(checked, &analysis, asset_root)),
-    ))
+    let shared = contract_lower::lower(checked, &analysis, asset_root);
+    let inline = contract_lower::lower_inline(checked, &analysis, asset_root);
+    if let (Err(a), Err(b)) = (&shared, &inline) {
+        assert_eq!((&a.message, a.span), (&b.message, b.span), "{}", a.id);
+    }
+    Ok((outcome(shared), outcome(inline)))
 }
 
 /// `Err` when the front end refuses: before the paths part, so both refuse alike.
@@ -263,7 +277,7 @@ fn assert_both_refused(outcomes: (Outcome, Outcome), id: &str) {
     assert_eq!(b, id);
 }
 
-fn boot(plan: Plan) -> Result<Runner<StubData>, String> {
+pub(crate) fn boot(plan: Plan) -> Result<Runner<StubData>, String> {
     Runner::boot(
         plan,
         StubData,
@@ -346,7 +360,7 @@ fn pressable_views(runner: &Runner<StubData>) -> Vec<ViewId> {
     out
 }
 
-fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
+pub(crate) fn find_by_test_id(runner: &Runner<StubData>, target: &str) -> Option<ViewId> {
     fn walk(runner: &Runner<StubData>, view: ViewId, target: &str) -> Option<ViewId> {
         let node = runner.kernel().node(view)?;
         if let Some(PropValue::Str(s)) = node.props.get(PropId::TestId) {
@@ -407,6 +421,7 @@ fn passive(step: &contract_syntax::Step) -> bool {
             kind,
             "Screenshot"
                 | "ScreenshotRegion"
+                | "RememberLayout"
                 | "Size"
                 | "Epoch"
                 | "TimeZone"

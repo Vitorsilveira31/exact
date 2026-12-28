@@ -1,0 +1,11 @@
+check = "cargo test --manifest-path uniform/checks/Cargo.toml -p exact-uniform-android --lib"
+
+gate = false
+platform = "linux"
+exclusive = ["build-directory"]
+
+package = "exact-uniform"
+
+paths = ["uniform/android", "uniform/text/fonts"]
+
+reason = "The uniform renderer opens a font of Android's at the axes its shaper names, and refuses one without a file by name (LLP 1172.023.007 D16)."

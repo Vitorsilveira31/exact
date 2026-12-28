@@ -178,7 +178,7 @@ fn refused_first_key_does_not_reserve_for_remaining_rows() {
 
     let before = BYTES.get();
     let err = forest
-        .occurrences(region.0, &p, &mut scope, &template::Fresh)
+        .occurrences(region.0, &p, &mut scope, &template::Fresh(0))
         .err()
         .expect("1 / 0 must refuse with NonFiniteKey");
     let allocated = BYTES.get() - before;

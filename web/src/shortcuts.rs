@@ -151,10 +151,19 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     let source = crate::routes::select_template(include_str!("shortcuts.js"), "links", links);
     let source =
         crate::routes::select_template(&source, "modal-keys", crate::events::modal_keys(plan));
+    let blocked = crate::control::Inert::for_plan(plan).blocks("button");
+    let source = source.replace("button.closest('[inert]')", &blocked);
     // A split route can mount the first widget after this script.
     let widgets = plan
         .view_nodes()
         .any(|(_, node)| crate::press_keys::widget(plan, &node));
     let source = crate::routes::select_template(&source, "press-keys", widgets);
+    let pads = exact_core_plan::names_shortcut(plan, exact_stdlib::shortcut::names_gamepad);
+    let mut source = crate::routes::select_template(&source, "pads", pads)
+        .replace("/*pad-names*/", include_str!("pad-names.js"));
+    if !policy.when_hidden.is_empty() {
+        use crate::projection::props::idref::field;
+        source = field::read_authored(field::authored(plan), &source);
+    }
     page.run_once(&format!("{{const policy={flags};{source}}}"));
 }

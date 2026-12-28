@@ -6,6 +6,8 @@ class PageApplication: NSApplication {
 class PageWindow: NSWindow {
   var covered = true
   var minimized = false
+  var main = false
+  override var isMainWindow: Bool { main }
   override var isVisible: Bool { !minimized }
   override var isMiniaturized: Bool { minimized }
   override var occlusionState: NSWindow.OcclusionState { covered ? [] : [.visible] }
@@ -92,6 +94,19 @@ extension ExactMacAppDelegate {
     // A newly ordered window can report no visible pixels until its first presentation.
     host.isWindowKey = true
     page("visible live 0 key")
+    // An alert takes the keyboard from its window. Only another window or app takes the focus.
+    window.main = true
+    host.isWindowKey = false
+    guard host.windowPage.sample(host).focused else { fatalError("an alert took the focus") }
+    page("visible live 0 key")
+    window.main = false
+    center.post(name: NSWindow.didResignMainNotification, object: window)
+    page("visible live 0 idle")
+    window.main = true
+    center.post(name: NSWindow.didBecomeMainNotification, object: window)
+    page("visible live 0 key")
+    host.isWindowKey = true
+    window.main = false
     window.covered = false
     center.post(name: occlusion, object: window)
     window.covered = true

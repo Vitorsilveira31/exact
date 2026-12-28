@@ -1,19 +1,20 @@
-//! The session's wake result (LLP 1172.008.001 D1, D2).
+//! The session's wake result, and the holders of every request that lasts while an element is
+//! displayed (LLP 1172.008.001 D1, D2, D4, D5).
 //!
-//! A holder is a mounted node whose `wakelock` column says `screen`, keyed by its slot and
-//! mount generation; the session is the engine's own. It contributes while it is displayed
-//! on a visible route: no node of its ancestor chain, itself included, has `display: none`,
-//! is a `dialog` that is not open, or is the content of a route entry that another tab
-//! keeps, that a later full-screen entry covers, or that a later entry pushed onto its own
-//! stack covers. A sheet, and a page pushed inside it, leave the route under the sheet
-//! shown; clipping does not matter, so a row scrolled out of view still holds.
+//! A holder is a mounted node whose column makes the request, as `wakelock="screen"` does,
+//! keyed by its slot and mount generation; the session is the engine's own. It contributes
+//! while it is displayed on a visible route: no node of its ancestor chain, itself included,
+//! has `display: none`, is a `dialog` that is not open, or is the content of a route entry
+//! that another tab keeps, that a later full-screen entry covers, or that a later entry pushed
+//! onto its own stack covers. A sheet, and a page pushed inside it, leave the route under the
+//! sheet shown; clipping does not matter, so a row scrolled out of view still holds.
 //! The result is true while one holder contributes.
 //!
 //! The holders are revised from the rows a revision publishes, after the turns that made
 //! them have committed. A refused turn leaves no row in the delta, so it changes neither the
 //! holders nor the result. A removed row withdraws, a holder is judged again only where a
 //! node of its chain changed whether it is hidden or which parent it has, or where the
-//! router or the open dialogs moved, and a row whose column now says `screen` is admitted
+//! router or the open dialogs moved, and a row whose column now makes the request is admitted
 //! after that. An edit elsewhere judges no holder and copies none. A revision that is
 //! published whole, or the first of a session, reads every row into a fresh set that
 //! replaces the holders only when the read succeeds.
@@ -22,6 +23,7 @@ use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use exact_core::SlotId;
+use exact_core::SmallSort;
 use exact_engine_api::Wakelock;
 
 /// One node of a holder's ancestor chain, the holder first: its slot, whether it was hidden
@@ -48,15 +50,15 @@ struct ChainNode {
     holders: Vec<SlotId>,
 }
 
-/// The holders and the result committed with them. It is never copied: a revision revises
-/// it in place, and one read whole builds a fresh set.
+/// The holders of the request in one column and the result committed with them. It is never
+/// copied: a revision revises it in place, and one read whole builds a fresh set.
 #[derive(Default)]
-pub(crate) struct Holders {
+pub(crate) struct Requests<const COLUMN: u16> {
     holders: BTreeMap<SlotId, Holder>,
     chain: BTreeMap<SlotId, ChainNode>,
     contributing: usize,
     state: Wakelock,
-    /// The plan binds `wakelock`; a plan that binds none reads nothing here.
+    /// The plan binds the column; a plan that binds none reads nothing here.
     bound: bool,
     /// The next revision must read every row: the session has just opened.
     cold: bool,
@@ -70,17 +72,35 @@ pub(crate) struct Holders {
     visits: u64,
 }
 
-impl Holders {
+const WAKELOCK: u16 = exact_core_plan::vocab::PropId::Wakelock as u16;
+pub(crate) type Holders = Requests<WAKELOCK>;
+
+impl<const COLUMN: u16> Requests<COLUMN> {
     /// The holders of a session of `plan`.
     pub fn of(plan: &exact_plan::Plan) -> Self {
         Self {
-            bound: exact_core_plan::wakelock_required(plan),
+            bound: exact_core_plan::binds_column(plan, COLUMN),
             ..Self::default()
         }
     }
 
     pub fn state(&self) -> Wakelock {
         self.state
+    }
+
+    /// The displayed elements that make the request.
+    #[cfg(any(exact_window_requests, feature = "development"))]
+    pub fn displayed(&self) -> impl Iterator<Item = SlotId> + '_ {
+        self.holders
+            .iter()
+            .filter(|(_, holder)| holder.eligible)
+            .map(|(id, _)| *id)
+    }
+
+    /// Whether an element that makes the request is mounted, displayed or not.
+    #[cfg(any(exact_window_requests, feature = "development"))]
+    pub fn mounted(&self) -> bool {
+        !self.holders.is_empty()
     }
 
     pub fn visits(&self) -> u64 {
@@ -123,7 +143,7 @@ impl Holders {
         self.commit();
     }
 
-    /// Every mounted row that says `screen`, read whole, as a fresh set with this one's
+    /// Every mounted row that makes the request, read whole, as a fresh set with this one's
     /// result and count; a fault reading the rows leaves this one as it is.
     pub fn rebuilt<E>(
         &self,
@@ -144,8 +164,8 @@ impl Holders {
         Ok(fresh)
     }
 
-    /// A mounted row that may have changed its column: `requests` is whether it says
-    /// `screen` now. An unchanged holder is not judged again.
+    /// A mounted row that may have changed its column: `requests` is whether it makes
+    /// the request now. An unchanged holder is not judged again.
     pub fn observe(
         &mut self,
         id: SlotId,
@@ -186,7 +206,7 @@ impl Holders {
                 stale.extend_from_slice(&node.holders);
             }
         }
-        stale.sort_unstable();
+        stale.small_sort();
         stale.dedup();
         for id in stale {
             self.rejudge(id, &mut judge);
@@ -300,7 +320,7 @@ impl Holders {
 
 /// What the turns since the last revision changed, read before the revision takes it.
 pub(crate) enum WakeChange {
-    /// The plan binds no `wakelock`.
+    /// The plan does not bind the column.
     Unbound,
     Ended,
     Whole,
@@ -310,37 +330,40 @@ pub(crate) enum WakeChange {
     },
 }
 
-/// Whether a row's wake column says `screen`. Its grammar is checked where the column is
-/// written, so any other word is `none` or unset.
-pub(crate) fn requests(row: &exact_core::scene_delta::TextNode) -> bool {
+/// Whether a row makes the request of `COLUMN`. Its grammar is checked where the column is
+/// written, so `wakelock` says `screen` or `none`, and any other column that is set requests.
+pub(crate) fn requests<const COLUMN: u16>(row: &exact_core::scene_delta::TextNode) -> bool {
     use exact_core::scene_delta::columns::Value;
-    let column = exact_core_plan::vocab::PropId::Wakelock as u16;
-    row.properties
-        .carried()
-        .is_some_and(|set| matches!(set.get(column), Some(Value::Str(word)) if *word == "screen"))
+    let set = row.properties.carried();
+    set.is_some_and(|set| match set.get(COLUMN) {
+        Some(Value::Str(word)) if COLUMN == WAKELOCK => *word == "screen",
+        value => value.is_some(),
+    })
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     crate::CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// The committed wake result, stamped with the session's incarnation and revision.
+    #[cfg(any(exact_wakelock, feature = "development"))]
     pub fn wakelock(&self) -> Wakelock {
         self.wake.state()
     }
 
     /// Holders judged since the engine was made.
+    #[cfg(any(exact_wakelock, feature = "development"))]
     pub fn wake_visits(&self) -> u64 {
         self.wake.visits()
     }
 
-    pub(crate) fn wake_change(&self) -> WakeChange {
-        if !self.wake.bound {
+    pub(crate) fn request_change<const COLUMN: u16>(&self, held: &Requests<COLUMN>) -> WakeChange {
+        if !held.bound {
             return WakeChange::Unbound;
         }
         let Some(session) = &self.session else {
             return WakeChange::Ended;
         };
-        if self.wake.is_cold() || self.view.status.recovering() {
+        if held.is_cold() || self.view.status.recovering() {
             return WakeChange::Whole;
         }
         match session.core().pending_change() {
@@ -354,17 +377,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Revise the holders and commit them with the result. A fault reading the tree keeps
     /// both as they were.
+    #[cfg(any(exact_wakelock, feature = "development"))]
     pub(crate) fn refresh_wake(&mut self, change: WakeChange) {
         if matches!(change, WakeChange::Unbound) {
             return;
         }
         let mut wake = core::mem::take(&mut self.wake);
-        self.revise_wake(&mut wake, change);
+        self.revise_requests(&mut wake, change);
         wake.commit();
         self.wake = wake;
     }
 
-    fn revise_wake(&self, wake: &mut Holders, change: WakeChange) {
+    pub(crate) fn revise_requests<const COLUMN: u16>(
+        &self,
+        wake: &mut Requests<COLUMN>,
+        change: WakeChange,
+    ) {
         let Some(session) = &self.session else {
             wake.close();
             return;
@@ -383,8 +411,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             WakeChange::Ended => wake.close(),
             WakeChange::Whole => {
                 let rows = reader.preorder(&self.view.sites.roots).filter_map(|row| {
-                    row.map(|(row, _)| requests(&row).then_some((row.id, row.mount_generation)))
-                        .transpose()
+                    row.map(|(row, _)| {
+                        requests::<COLUMN>(&row).then_some((row.id, row.mount_generation))
+                    })
+                    .transpose()
                 });
                 if let Ok(fresh) = wake.rebuilt(rows, judge) {
                     *wake = fresh;
@@ -404,7 +434,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
                 for id in rows {
                     if let Some(row) = reader.get(id) {
-                        wake.observe(id, row.mount_generation, requests(&row), judge);
+                        wake.observe(id, row.mount_generation, requests::<COLUMN>(&row), judge);
                     }
                 }
                 wake.seen = changed;

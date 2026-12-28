@@ -25,10 +25,17 @@ where
         }
         let app = app.to_owned();
         Ok(move |begun: Begun, ready| {
-            let live = collection(&begun, &app, prepared, carriers, |writer| Observed {
-                writer,
-                count: Cell::new(Some(count)),
-            });
+            let live = collection(
+                &begun,
+                &app,
+                prepared,
+                carriers,
+                Default::default(),
+                |writer| Observed {
+                    writer,
+                    count: Cell::new(Some(count)),
+                },
+            );
             begun.started(ready, live);
         })
     })

@@ -69,11 +69,11 @@ pub fn canonicalize_fragment_tree(arena: &FragmentArena, root: FragmentId) -> Ca
             })
             .collect();
         let mut space = arena.space(f.key.0);
-        let mut exclusion = |e| ExclusionSpaceId(exclusions.id(arena.exclusions(e)));
-        let mut token = |t| BreakTokenId(breaks.id(arena.break_token(t)));
+        let mut exclusion = |e| ExclusionSpaceId::new(exclusions.id(arena.exclusions(e)));
+        let mut token = |t| BreakTokenId::new(breaks.id(arena.break_token(t)));
         space.exclusions = space.exclusions.map(&mut exclusion);
         space.incoming_break = space.incoming_break.map(&mut token);
-        value.key.0 = SpaceId(spaces.id(space));
+        value.key.0 = SpaceId::named(SpaceName(spaces.id(space)));
         value.exclusions_out = value.exclusions_out.map(exclusion);
         value.break_token = value.break_token.map(token);
         value.lines = value.lines.map(|l| LinesId(lines.id(arena.lines(l))));

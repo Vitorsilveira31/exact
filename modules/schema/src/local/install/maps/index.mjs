@@ -59,6 +59,7 @@ class MapView {
     this.events = events;
     /*layers*/
     this.markers = new Map();
+    this.images = implementation?.images ?? {};
     /*layers*/
     this.host = element.ownerDocument.createElement('div');
     this.host.style.height = '100%';
@@ -99,6 +100,9 @@ class MapView {
         this.styleState = 'failed';
         events.emit('unavailable', 'Check the map style URL and access to its resources');
       });
+      /*layers*/
+      this.map.on('render', this.separate);
+      /*layers*/
       this.map.on('style.load', () => {
         this.styleState = 'ready';
         this.draw?.();
@@ -123,7 +127,10 @@ class MapView {
       next = position(center);
       /*layers*/
       const { polygons = [], polylines = [], markers = [] } = props;
-      pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate) })));
+      pins = keyed(markers.map(item => ({ ...item, point: position(item.coordinate), src: this.picture(item.image) })));
+      if (markers.some(({ collisionPriority: p = 0 }) => !(p >= 0 && p <= 999))) {
+        throw Error('Use a collisionPriority from 0 to 999');
+      }
       const ordered = [...polygons, ...polylines].sort((a, b) => a.zIndex - b.zIndex);
       overlays = keyed(ordered.map(overlay));
       /*layers*/
@@ -257,6 +264,34 @@ class MapView {
   }
 
   /*layers*/
+  // Hide a marker that one with a higher priority covers, as MapKit does.
+  separate = () => {
+    const pins = [...this.markers.values()].sort((a, b) => b.priority - a.priority || 0);
+    const ranked = pins.at(-1)?.priority < Infinity;
+    if (!ranked && !this.ranked) return;
+    this.ranked = ranked;
+    const boxes = pins.map(pin => pin.getElement().getBoundingClientRect());
+    const kept = [];
+    pins.forEach((pin, i) => {
+      const { left, right, top, bottom } = boxes[i];
+      const covered = pin.priority < Infinity
+        && kept.some(b => left < b.right && b.left < right && top < b.bottom && b.top < bottom);
+      if (!covered) kept.push(boxes[i]);
+      const visibility = covered ? 'hidden' : '';
+      const { style } = pin.getElement();
+      if (style.visibility !== visibility) style.visibility = visibility;
+      if (covered) pin.getElement().blur();
+    });
+  };
+
+  picture(image) {
+    if (image == null) return;
+    if (!Object.hasOwn(this.images, image)) {
+      throw Error(`Add ${image} to the app and write its path in the source. On the web a marker image is a file under assets/`);
+    }
+    return this.images[image];
+  }
+
   setMarkers(pins) {
     for (const [id, pin] of this.markers) {
       if (!pins.has(id)) {
@@ -265,7 +300,8 @@ class MapView {
         this.markers.delete(id);
       }
     }
-    for (const [id, { point, label }] of pins) {
+    for (const [id, { point, label, title, image, src, anchor, offsetX, offsetY, collisionPriority }] of pins) {
+      const offset = [offsetX ?? 0, offsetY ?? 0];
       let pin = this.markers.get(id);
       if (!pin) {
         const button = this.host.ownerDocument.createElement('button');
@@ -274,13 +310,32 @@ class MapView {
         pin = new maplibre.Marker({ element: button }).setLngLat(point).addTo(this.map);
         this.markers.set(id, pin);
       } else if (!same(pin.getLngLat().toArray(), point)) pin.setLngLat(point);
+      if (!same(pin.offset, offset)) pin.setOffset(pin.offset = offset);
+      pin.priority = collisionPriority ?? Infinity;
       const button = pin.getElement();
-      const title = label.trim() || id;
-      if (button.textContent !== title) {
-        button.textContent = title;
-        button.setAttribute('aria-label', title);
+      const text = label.trim() || id;
+      const picture = button.querySelector('img');
+      // MapLibre centers the button on the place and cannot change that later.
+      button.style.translate = src && anchor === 'bottom' ? '0 -50%' : '';
+      if (src) {
+        const shown = picture ?? this.host.ownerDocument.createElement('img');
+        const scale = /@([23])x\.\w+$/.exec(image)?.[1] ?? 1;
+        shown.alt = '';
+        shown.onload = this.separate;
+        shown.style.cssText = 'display:block;zoom:' + 1 / scale;
+        if (shown.getAttribute('src') !== src) shown.src = src;
+        if (!picture) {
+          button.replaceChildren(shown);
+          button.style.cssText += ';border:0;padding:0;background:none';
+        }
+      } else if (picture || button.textContent !== text) {
+        button.textContent = text;
+        for (const name of ['border', 'padding', 'background']) button.style[name] = '';
       }
+      const name = title?.trim() || text;
+      if (button.getAttribute('aria-label') !== name) button.setAttribute('aria-label', name);
     }
+    this.separate();
   }
 
   draw() {

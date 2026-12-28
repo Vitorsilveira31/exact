@@ -1,0 +1,6 @@
+{
+  "name": "Prompt",
+  "app": { "id": "dev.sample.prompt", "name": "Prompt" },
+  "host": { "ios": {}, "android": {}, "macos": {} },
+  "packages": ["@exact/language-model"]
+}

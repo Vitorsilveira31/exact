@@ -285,7 +285,7 @@ struct MacTableWork { var pageReads = 0, rowReads = 0, reloads = 0, patches = 0,
 /// The row action is always sent to its current scene identity.
 @MainActor
 private final class MacDataTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-  let container = NSScrollView(), table = NSTableView()
+  let container = NSScrollView(), table = MacWorkspaceTable()
   private weak var host: SessionView?, replaced: NSView?
   private(set) var work = MacTableWork()
   private var childLists: [UInt32: [UInt32]] = [:], indices: [UInt32: Int] = [:]

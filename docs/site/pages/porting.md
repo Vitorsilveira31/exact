@@ -8,7 +8,7 @@ Start with one screen of your iOS or Android app. Describe its views, state and 
 
 - **Hosts.** Run `exact check ios` and `exact check android` on each screen as you write it. A control can pass on one and be refused on the other. See [Which control each host draws](controls.md#which-control-each-host-draws).
 - **Device features.** Look up each camera, notification or sign-in call in [Where packages run](../../@main/modules/PACKAGES.md#where-packages-run). Several standard packages declare operations that no native host runs yet.
-- **Stored records.** Android has no local collections, and iOS keeps them only for a signed-in account. See [Keep data on the device](data.md).
+- **Stored records.** Android and standalone iOS apps keep local collections. An iOS app can also keep separate rows for each account. See [Keep data on the device](data.md).
 
 After the list works, open a detail screen from a row and save one edit. That exercises navigation and writes before you move the rest of the app.
 
@@ -26,7 +26,8 @@ After the list works, open a detail screen from a row and save one edit. That ex
 | A fetch when a screen appears | A [`source` and a `resource`](contract.md#resources-and-mutations) |
 | A save, with a loading state | A [`mutation`](contract.md#send-a-mutation) sent from an action |
 | `setInterval`, `Timer` or a delayed coroutine | A [`task`](contract.md#timers) with `every` or `after` |
-| `Platform.OS` | [`exactPage()`](../../@main/modules/BUILTINS.md) reports `platform`. A build leaves out the branches of `if page.platform == "ios":` that its host never shows. In a longer condition, write the platform first, as in `page.platform == "ios" && busy`. In an attribute such as `padding=(page.platform == "ios" ? 8 : 12)`, each host gets its own value. Shared components can [inject](contract.md#provide-and-inject) what the root provides, as in `ios = page.platform == "ios"`. |
+| `Platform.OS` | [`exactPage()`](../../@main/modules/BUILTINS.md) reports `platform`. A build leaves out the branches of `if page.platform == "ios":` that its host never shows, in a view and in an action. In an attribute such as `padding=(page.platform == "ios" ? 8 : 12)`, each host gets its own value. Shared components can [inject](contract.md#provide-and-inject) what the root provides, as in `ios = page.platform == "ios"`. |
+| A component file for one platform, such as `Card.ios.tsx` | [`use Card from "./card.contract" by platform`](contract.md#use-another-file-on-one-platform), with the iOS version in `card.ios.contract`. Platforms without a file of their own read `card.contract`, which must exist. |
 | `Dimensions` or a size class | `exactViewport()`, which reports `width`, `height` and the safe area |
 
 ### Views and controls
@@ -48,6 +49,7 @@ After the list works, open a detail screen from a row and save one edit. That ex
 | A sheet | A route with `modal` |
 | A pull-down menu | `column popover="auto" role="menu"`, opened by a [button's `popovertarget`](interactions.md#dialogs-menus-and-sheets) |
 | A long-press menu | The same menu, named by [`contextPopover`](interactions.md#dialogs-menus-and-sheets) with a `contextmenu` action (on routed `link` elements on iOS) |
+| A button with an action on a tap and a menu on a hold | A `button` with `press` and [`contextPopover`](interactions.md#dialogs-menus-and-sheets) |
 
 ### Navigation, motion and storage
 
@@ -119,7 +121,7 @@ component Tasks:
         text "Loading" role="status"
       elif failed(tasks):
         button "Try again" press=reload testId="retry"
-      list virtualized=true flex=1 min-height=0 estimated-item-height=44:
+      list virtualized=true flex=1 min-height=0:
         for t in visible key=t.id:
           row min-height=44 align-items="center":
             text t.title testId=`task-${t.id}`

@@ -7,6 +7,6 @@ exclusive = ["build-directory"]
 gate = false
 
 package = "exact-js-ibex"
-paths = ["js/ibex", "js/ibex-compile", "js/api", "js/value", "js/intl", "data/crypto", "plan/build.rs", "plan/build/product.rs", "plan/src/code_links.rs", "store/collection-host/typed-slab.js"]
+paths = ["js/ibex", "js/ibex-compile", "js/ts-build/src/exact-fetch.mjs", "js/ts-build/src/stream-decoder.mjs", "js/api", "js/value", "js/intl", "data/crypto", "plan/build.rs", "plan/build/product.rs", "plan/src/code_links.rs", "store/collection-host/typed-slab.js"]
 
 reason = "Verifies the native ibex3 JsEngine carrier: Pair C RealmTemplate bursts, init-cap fallback, ordinary [[Get]] seam parity, detached buffers, OOM/timeout containment, and the omission of String.prototype.normalize from a fixed build."

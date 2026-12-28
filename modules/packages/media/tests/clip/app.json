@@ -1,0 +1,9 @@
+{
+  "app": {"name": "Coach", "id": "dev.exact.clip"},
+  "packages": ["@exact/media"],
+  "grants": ["media.camera", "media.microphone"],
+  "permissions": {
+    "android.permission.CAMERA": "Records your exercise.",
+    "android.permission.RECORD_AUDIO": "Records the sound of your exercise."
+  }
+}

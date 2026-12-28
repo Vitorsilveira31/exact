@@ -1,17 +1,17 @@
 use super::*;
 
 #[test]
-fn decorations_require_a_controlled_plain_textarea_and_a_linked_reader() {
+fn decorations_require_a_controlled_plain_field_and_a_linked_reader() {
     let source = include_str!("../tests/fields/decorations.contract");
     let (app, plan) = compile_ios_plan(source);
     admit_ios_plan(&plan, app.path(), false).unwrap();
-    for host in [
-        exact_core_plan::AdmissionHost::AppKit,
-        exact_core_plan::AdmissionHost::AndroidCanvas,
-        exact_core_plan::AdmissionHost::Portable,
-    ] {
+    use exact_core_plan::AdmissionHost::{AndroidCanvas, AppKit, Portable};
+    for host in [Portable, AppKit, AndroidCanvas] {
         let result = link::DYNAMIC.admit_on(host, &plan, |_, _| {}).unwrap();
-        assert!(result.missing.contains_key("prop.decorations"));
+        assert_eq!(
+            result.missing.contains_key("prop.decorations"),
+            host == Portable
+        );
     }
     for s in [
         source.replace(" input=typed", ""),
@@ -103,4 +103,20 @@ fn decoration_background_currentcolor_needs_a_foreground() {
                 && e.message.contains("literal")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn both_apple_links_paint_single_line_fields_and_require_an_input_handler() {
+    let source = include_str!("../tests/fields/decorations.contract").replace("textarea", "input");
+    let (_, plan) = compile_ios_plan(&source);
+    let (_, missing) = compile_ios_plan(&source.replace(" input=typed", ""));
+    for emit in [link::emit_uikit, link::emit_appkit] {
+        let output = emit(&plan, false, false, true, false).unwrap();
+        assert!(output.contains("\"mention\") => Some("));
+        let error = emit(&missing, false, false, true, false).unwrap_err();
+        assert!(
+            error.contains("input") && error.contains("decorations"),
+            "{error}"
+        );
+    }
 }

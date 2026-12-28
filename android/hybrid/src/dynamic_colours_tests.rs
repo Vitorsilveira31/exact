@@ -178,7 +178,7 @@ fn flight_take_delta_refuses_emitted_colour_roles_without_exact_dynamic_colours(
         let mut eng = CoreEngine::new(p, 2, h).unwrap();
         eng.set_native_button_sizing(true);
         eng.open("/").unwrap();
-        s.engine = eng;
+        s.engine = eng.into();
         assert!(s.take_delta().is_none(), "must refuse: {src}");
         assert!(
             s.error.contains("--cfg exact_dynamic_colours"),

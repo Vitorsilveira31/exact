@@ -66,9 +66,10 @@ class MinContentTest {
     @Test
     fun aWordOfSeveralRunsStaysWhole() {
         val text = "unbelievable stuff"
-        val runs = ByteBuffer.allocate(3 * 18).order(ByteOrder.LITTLE_ENDIAN)
+        val runs = ByteBuffer.allocate(3 * 29).order(ByteOrder.LITTLE_ENDIAN)
         for ((end, weight) in listOf(2 to 400, 8 to 700, text.length to 400)) {
             runs.putInt(end).putFloat(16f).putShort(weight.toShort()).putShort(0).put(0).put(0).putFloat(0f)
+                .put(ByteArray(11))
         }
         val word = SpannableString("unbelievable").apply {
             setSpan(StyleSpan(Typeface.BOLD), 2, 8, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -76,6 +77,20 @@ class MinContentTest {
         val (width, height) = measure(text, -0f, runs = runs.array())
         assertEquals(width(word), width, 0f)
         assertEquals(40f, height, 0f)
+    }
+
+    /** A box narrower than its drawn line breaks a title that has room. */
+    @Test
+    fun aSpacedLineIsAsWideAsItIsDrawn() {
+        val title = "River Watch"
+        for (size in listOf(13f, 29f)) for (scale in listOf(1f, 1.3f, 2f)) for (weight in listOf(400, 750, 900)) {
+            for (spacing in listOf(-2f, -1f, -0.4f, 0f, 1f, 3f)) {
+                val font = size * scale
+                measurer.measure(title, font, weight, 0, false, 0f, spacing, false, 1000f, 0, out)
+                val drawn = measurer.paintFor(font, weight, 0, false, false, spacing).measureText(title)
+                assertEquals("$font $weight $spacing", ceil(drawn / 2f), out[0], 0f)
+            }
+        }
     }
 
     /** The host offers no width for `white-space: pre`, whose lines end only at a forced break. */

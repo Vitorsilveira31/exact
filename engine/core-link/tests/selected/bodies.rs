@@ -236,6 +236,17 @@ fn only_a_named_zone_lookup_links_time_zone_rules() {
     assert_eq!(reverse.time_zones.len(), 1);
     let links = exact_core_link::emit(&reverse).unwrap();
     assert!(links.contains("calls::timestamp_at") && !links.contains("calls::utc_offset_at"));
+    let zoned = |zone: &str| {
+        let call = format!(r#"formatDay(at, at, {zone}, "day")"#);
+        let old = format!(r#"formatDate(at, {lookup}, "iso")"#);
+        contract::compile(&source.replace(&old, &call)).unwrap()
+    };
+    for (zone, rows) in [(r#""America/New_York""#, 1), ("-300", 0)] {
+        let plan = zoned(zone);
+        assert_eq!(plan.time_zones.len(), rows);
+        let links = exact_core_link::emit_uikit(&plan, false, false, true, false).unwrap();
+        assert_eq!(links.contains("calls::utc_offset_at"), rows == 1);
+    }
     for bad in [
         "utcOffsetAt(at)",
         "utcOffsetAt(at, 0)",

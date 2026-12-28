@@ -86,6 +86,7 @@ struct ExactSceneTextStyle {
   var alignment: UInt32 = 0; var line_height_set: UInt32 = 0; var line_height: Float = 0
   var whitespace: UInt32 = 0; var clamp: UInt32 = 0; var overflow: UInt32 = 0
   var spacing: Float = 0; var direction: UInt32 = 0; var decoration: UInt32 = 0
+  var trim: UInt32 = 0
 }
 
 @main
@@ -226,7 +227,9 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
         .join("\n");
     let tmt_src =
         fs::read_to_string(repo_root().join("apple/swift/TextMeasureTypography.swift")).unwrap();
-    let typo_src = fs::read_to_string(repo_root().join("apple/swift/Typography.swift")).unwrap();
+    let typo_src = ["swift/Typography", "fonts/FaceOptionsStub"]
+        .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+        .join("\n");
     let ts_src = fs::read_to_string(repo_root().join("apple/swift/TextStyle.swift")).unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let tm_path = tmp.path().join("TextMeasurement.swift");
@@ -252,7 +255,7 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
     let seeded_tm = tm_src
         .replacen("switch family {", "switch UInt32(0) {", 1)
         .replacen(
-            "guard !key.usesPlainSystemFont else { return base }",
+            "guard !key.usesPlainSystemFont else { return font }",
             "guard false else { return base }",
             1,
         );
@@ -300,7 +303,15 @@ fn text_measurement_resolves_family_stretch_optical_variations_and_features() {
     let label_harness_path = tmp.path().join("LabelHarness.swift");
     let label_bin = tmp.path().join("text_measure_label_check");
     fs::write(&tml_path, &tml_src).unwrap();
-    fs::write(&label_harness_path, include_str!("LabelWidths.swift")).unwrap();
+    fs::write(
+        &label_harness_path,
+        concat!(
+            include_str!("LabelWidths.swift"),
+            "\n",
+            include_str!("../../../fonts/FaceOptionsStub.swift")
+        ),
+    )
+    .unwrap();
     compile_swift(
         &[&tm_path, &tml_path, &ts_path, &label_harness_path],
         &[],
@@ -334,7 +345,8 @@ fn variable_font_weights_match_in_the_label_and_worker() {
     .unwrap();
     let source = root.join("apple/fonts/FontsHost.swift");
     let probe = root.join("apple/tool/tests/typography/VariableWeight.swift");
-    compile_swift(&[&source, &probe], &[], &bin);
+    let options = root.join("apple/fonts/FaceOptionsStub.swift");
+    compile_swift(&[&source, &options, &probe], &[], &bin);
     let sim = acquire_simulator().expect("an iOS simulator for font resolution");
     let result = run_on_sim(&sim, &bin);
     assert!(result.status.success(), "{result:?}");

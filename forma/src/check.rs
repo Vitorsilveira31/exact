@@ -7,6 +7,7 @@ mod fold_tokens;
 mod influence_tests;
 mod inherit;
 mod pairs;
+pub(crate) mod runtime;
 mod scope;
 
 use crate::bound::Walk;
@@ -113,6 +114,10 @@ struct Checker<'a> {
     /// The vocabulary's base names (`Vocab::bases`).
     bases: &'a [String],
     used: Vec<BTreeSet<usize>>,
+    /// Whether the design has a run-time dial.
+    runtime: bool,
+    /// Per token, the run-time dials its values follow.
+    follows: Vec<BTreeSet<usize>>,
     /// Per token, the tokens its values named as they folded.
     refs: Vec<BTreeSet<usize>>,
     /// Per token, the unset base names its values read, in fold order.
@@ -191,6 +196,8 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
         named_length: &named_length,
         bases: &vocab.bases,
         used: vec![BTreeSet::new(); n_tokens],
+        runtime: design.dials.iter().any(|d| d.runtime),
+        follows: vec![BTreeSet::new(); n_tokens],
         refs: vec![BTreeSet::new(); n_tokens],
         based: vec![Vec::new(); n_tokens],
         reads: vec![BTreeSet::new(); n_tokens],
@@ -261,6 +268,8 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
             Some((r, row)) => (Some(r.to_owned()), row.to_owned()),
             None => (None, t.name.value.clone()),
         };
+        values.iter().for_each(|v| c.follow(i, v));
+        c.followed(i, role.as_deref());
         out.push((
             i,
             Checked {
@@ -278,6 +287,7 @@ pub(crate) fn check(design: &Design, vocab: &Vocab) -> CheckResult {
             },
         ));
     }
+    c.paired(&out);
     // Influence needs every token folded; with refusals there is no
     // completeness to judge, so forma-dial-inert waits for them.
     let judged = c.errors.is_empty();
@@ -554,6 +564,11 @@ impl<'a> Checker<'a> {
                     "forma-name-reserved",
                     format!("`{}` is a CSS word; name the dial otherwise", d.name.value),
                 );
+                continue;
+            }
+            if let Some(refusal) = runtime::refusal(d) {
+                self.refused_names.insert(d.name.value.clone());
+                self.errors.push(refusal);
                 continue;
             }
             let value = if d.value.value.trim() == "inherit" {
@@ -1082,13 +1097,17 @@ impl<'a> Checker<'a> {
 pub(crate) fn scheme_differs(values: &[Value]) -> bool {
     values.iter().filter_map(Value::color).any(|v| match v {
         Folded::One(_) => false,
-        Folded::Pair(light, dark) => !same(*light, *dark),
+        Folded::Pair(light, dark) => !same(light, dark),
         Folded::Host(_) => true,
     })
 }
 
 /// The same colour, whatever its form: `#ffffff` is `color(srgb 1 1 1)`.
-fn same(a: Half, b: Half) -> bool {
+fn same(a: &Half, b: &Half) -> bool {
+    // One that follows a dial is another's equal only as the same formula.
+    if matches!(a, Half::Dial(_)) || matches!(b, Half::Dial(_)) {
+        return a == b;
+    }
     let (a, b) = (a.wide(), b.wide());
     let (x, y) = (a.linear_srgb(), b.linear_srgb());
     (a.alpha - b.alpha).abs() < 1e-9 && x.iter().zip(&y).all(|(p, q)| (p - q).abs() < 1e-9)

@@ -125,23 +125,17 @@ fn notes_memory_by_phase() {
 }
 
 /// The bytes the core holds through its first presented revision of `n` rows, with the
-/// host's applied scene, above what was live before the engine was made.
+/// host's applied scene, by this thread's own count.
 fn first_revision_held(plan: &std::rc::Rc<exact_plan::Plan>, n: usize) -> usize {
-    let floor = LIVE.load(Relaxed);
+    let floor = own();
     let mut held = 0;
     let o = drive::Options {
         frames: false,
         ..Default::default()
     };
     let e = product::rows::core(plan);
-    drive::rows_op_with(
-        e,
-        n,
-        drive::Op::Boot,
-        |_| held = LIVE.load(Relaxed) - floor,
-        &o,
-    );
-    held
+    drive::rows_op_with(e, n, drive::Op::Boot, |_| held = own() - floor, &o);
+    held as usize
 }
 
 /// A column's directory grows to the last page it addresses (LLP 1190 C1).

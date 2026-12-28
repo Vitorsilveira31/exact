@@ -22,6 +22,9 @@ use alloc::{collections::BTreeSet, rc::Rc};
 use exact_plan::{ArmsId, BindingKind, BindingsRow, EventKind, NodesId, Plan, RegionKind, Value};
 mod margin;
 use margin::Margin;
+mod geometry;
+use geometry::{box_shape, row_geometry, single_row_template};
+pub use geometry::{names_share, spells};
 
 // Check even the arms that have not mounted. A component can supply
 // another photo outside the row declarations, so leave those rows alone.
@@ -155,6 +158,17 @@ pub fn has_scroll_from_end(p: &Plan) -> bool {
     })
 }
 
+/// Whether the content of a horizontal scroll can continue to the left of its start: a table or a
+/// style sets the direction, or a column wraps back.
+pub fn scrolls_left(p: &Plan) -> bool {
+    use exact_schema::StyleId::{Direction, FlexWrap};
+    let turns = |b: BindingsRow| {
+        (b.is_style(Direction) && !every_value(p, &b, |v| v.as_str() == Some("ltr")))
+            || (b.is_style(FlexWrap) && !every_value(p, &b, |v| v.as_str() != Some("wrap-reverse")))
+    };
+    p.locales.iter().any(|table| table.rtl) || p.bindings.iter().any(turns)
+}
+
 /// Whether an ordinary horizontal scroll opens at its trailing edge.
 pub fn scroll_opens_at_end(props: &exact_core::scene_delta::Properties) -> bool {
     use exact_core::scene_delta::columns::Value;
@@ -178,6 +192,57 @@ pub fn selection(p: &Plan, node: &exact_plan::NodesRow) -> Option<exact_plan::Ac
         .find(|h| h.event == EventKind::Change)?;
     let action = p.action(h.action);
     (p.str(action.name).starts_with("@__bind_list_") && action.writes.len == 2).then_some(h.action)
+}
+
+/// Whether the state of this list's `selection` holds one optional key and not a list of keys.
+pub fn selects_one(p: &Plan, selection: exact_plan::ActionsId) -> bool {
+    use exact_plan::TypeKind::{List, Option};
+    let slot = p.action(selection).writes.iter().next();
+    let ty = slot.map(|write| p.type_(p.slot(p.write(write).slot).ty));
+    ty.filter(|ty| ty.kind == Option)
+        .and_then(|ty| ty.elem)
+        .is_some_and(|elem| p.type_(elem).kind != List)
+}
+
+/// Whether a grip of a selected row takes the other selected rows along: the list can select
+/// several, and its `reorderdrop` takes a list of keys.
+pub fn lifts_selection(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    drops_several(p, node) && selection(p, node).is_some_and(|bind| !selects_one(p, bind))
+}
+
+pub fn lifts_selections(p: &Plan) -> bool {
+    p.nodes.iter().any(|node| lifts_selection(p, &node))
+}
+
+/// Whether the action of this list's `reorderdrop` takes `string[]`, and not the key of one row.
+/// The place and perhaps a `ReorderEvent` follow the keys.
+pub fn drops_several(p: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::TypeKind::{List, Record};
+    let kinds = |action| {
+        let params = p.action(action).params;
+        let kind = move |id| p.type_(p.param(id).ty).kind;
+        (params.len as usize, move |i| params.iter().nth(i).map(kind))
+    };
+    let keys = |action| {
+        let (len, kind) = kinds(action);
+        let last = len.checked_sub(1).and_then(&kind);
+        let after = 2 + usize::from(last == Some(Record));
+        len.checked_sub(after).and_then(kind) == Some(List)
+    };
+    let mut drops = (node.handlers.iter().map(|id| p.handler(id)))
+        .filter(|h| h.event == EventKind::Reorderdrop);
+    drops.any(|h| p.takes_record(core::iter::once(h), 0, keys))
+}
+
+/// Whether the row element of this loop can be disabled.
+#[cfg(exact_list_selection)]
+pub(crate) fn refuses_rows(p: &Plan, region: u32) -> bool {
+    let list = p.regions[region as usize].parent;
+    let refuses =
+        |(_, b): (_, BindingsRow)| option(&b, PropId::Disabled) || option(&b, PropId::Inert);
+    (0..p.nodes.len() as u32)
+        .map(NodesId)
+        .any(|id| crate::sites::enclosing(p, id) == list && binding_sites(p, id).any(refuses))
 }
 
 pub fn uses_window(p: &Plan) -> bool {
@@ -232,14 +297,62 @@ pub(crate) fn places_end(host: AdmissionHost) -> bool {
     }
 }
 
+/// Whether this build can window a horizontal list.
+pub(crate) const ACROSS: bool = exact_list_index::GAPS;
+
+fn windows_across(links: &crate::Links) -> bool {
+    ACROSS && links.regions.is_some_and(|r| r.hostless_lists())
+}
+
+/// Whether a windowed list is one row of items that starts at the left and keeps the order of
+/// its keys (LLP 1070).
+pub fn runs_across(p: &Plan, id: NodesId) -> bool {
+    let word = |key, word: &str| {
+        style(p, id, key)
+            .map(|b| crate::literal_value(p, &b).is_some_and(|v| v.as_str() == Some(word)))
+    };
+    word(StyleId::Display, "flex") == Some(true)
+        && word(StyleId::FlexDirection, "row") != Some(false)
+        && word(StyleId::FlexWrap, "nowrap") != Some(false)
+        && !scrolls_left(p)
+        && !has_style(p, id)
+        && !(ACROSS && orders_rows(p, id))
+        && !crate::handles(p, &p.node(id), EventKind::Reorderdrop)
+}
+
+/// Whether a flex row places an item apart from its neighbours in the collection.
+fn orders_rows(p: &Plan, id: NodesId) -> bool {
+    single_row_template(p, id).is_ok_and(|(_, row)| style(p, row, StyleId::Order).is_some())
+}
+
+/// What a windowed list declares that its host does not window. A host without horizontal
+/// windows refuses the axis alone, since the rest of such a list depends on it.
+fn window_gap(
+    p: &Plan,
+    id: NodesId,
+    b: &BindingsRow,
+    links: &crate::Links,
+    host: AdmissionHost,
+    end: bool,
+) -> Option<&'static str> {
+    let across = runs_across(p, id);
+    if across && !windows_across(links) {
+        return b.is_style(StyleId::Display).then_some("list.window-axis");
+    }
+    if !across && unsupported_window_inset(p, b, places_vertical_padding(host, links)) {
+        return Some("list.window-insets");
+    }
+    window_policy_gap(p, b, across, end)
+}
+
 #[inline(always)]
-fn window_policy_gap(p: &Plan, b: &BindingsRow, end: bool) -> Option<&'static str> {
+fn window_policy_gap(p: &Plan, b: &BindingsRow, across: bool, end: bool) -> Option<&'static str> {
     let word = || match Scan::default().literal(&p.code_at(b.expr)) {
         Ok(Literal::Str(id)) => Some(p.str(id)),
         _ => None,
     };
     if b.is_style(StyleId::Display) {
-        return (word() != Some("block")).then_some("list.window-axis");
+        return (!across && word() != Some("block")).then_some("list.window-axis");
     }
     if option(b, PropId::ScrollStart) {
         let allowed = matches!(word(), Some(s) if s == "start" || (end && s == "end"));
@@ -247,7 +360,7 @@ fn window_policy_gap(p: &Plan, b: &BindingsRow, end: bool) -> Option<&'static st
     }
     (option(b, PropId::ScrollRestoration)
         || option(b, PropId::KeepMounted)
-        || option(b, PropId::EstimatedItemWidth))
+        || !across && option(b, PropId::EstimatedItemWidth))
     .then_some("list.window-policy")
 }
 
@@ -335,10 +448,7 @@ pub(crate) fn fallback_eager(p: &Plan, id: NodesId, links: &crate::Links) -> boo
     let hostless = links.regions.is_some_and(|r| r.hostless_lists());
     let host = links.admission_host();
     let end = hostless || places_end(host);
-    let vertical = places_vertical_padding(host, links);
-    bindings(p, id).any(|b| {
-        window_policy_gap(p, &b, end).is_some() || unsupported_window_inset(p, &b, vertical)
-    })
+    bindings(p, id).any(|b| window_gap(p, id, &b, links, host, end).is_some())
 }
 
 pub const SECTION_REORDER: bool = cfg!(any(not(exact_core_product), exact_section_reorder));
@@ -350,11 +460,133 @@ pub fn uses_section_reorder(plan: &Plan) -> bool {
         .any(|(id, _)| is_grouped(plan, &plan.node(id)))
 }
 
+/// Whether a build links the lists that drag their mounted tiles.
+pub const TILE_REORDER: bool = cfg!(any(not(exact_core_product), exact_tile_reorder));
+
+/// A list that takes a drop, keeps every row mounted and has no sections is a grid of tiles.
+pub(crate) fn is_tile_grid(plan: &Plan, id: NodesId) -> bool {
+    crate::handles(plan, &plan.node(id), EventKind::Reorderdrop)
+        && !enabled(plan, id)
+        && !is_grouped(plan, &plan.node(id))
+}
+
+pub fn uses_tile_reorder(plan: &Plan) -> bool {
+    (0..plan.nodes.len() as u32).any(|id| is_tile_grid(plan, NodesId(id)))
+}
+
 pub fn is_grouped(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     matches!(
         crate::sites::literal_text(plan, node, PropId::ListStyle),
         Some("grouped" | "inset-grouped")
     )
+}
+
+/// Only a footer that always occupies a box in normal flow can supply the
+/// same bottom margin to every section. Its card always precedes it.
+pub fn section_footer_margin(p: &Plan, node: &exact_plan::NodesRow) -> Option<BindingsRow> {
+    if node.order == 0 || crate::literal_text(p, node, PropId::SemanticTag) != Some("footer") {
+        return None;
+    }
+    let mut bottom = None;
+    for b in crate::sites::node_bindings(p, node) {
+        match b.style_id() {
+            Some(StyleId::MarginBottom) => bottom = Some(b),
+            Some(StyleId::Display)
+                if matches!(b.direct_text(p), None | Some("none" | "contents")) =>
+            {
+                return None
+            }
+            Some(StyleId::PositionType)
+                if matches!(b.direct_text(p), None | Some("absolute" | "fixed")) =>
+            {
+                return None
+            }
+            _ => {}
+        }
+    }
+    bottom
+}
+
+/// Whether the list declares a style, so that its rows can be sections.
+pub(crate) fn has_style(p: &Plan, list: NodesId) -> bool {
+    matches!(
+        crate::sites::literal_text(p, &p.node(list), PropId::ListStyle),
+        Some("plain" | "grouped" | "inset-grouped")
+    )
+}
+
+/// The region of the list and the card around `region`, when it repeats rows of a section,
+/// directly in the card or under conditions there. A component whose view is a loop is expanded
+/// where it is used, so no call stands between the two.
+pub(crate) fn section_rows(p: &Plan, region: u32) -> Option<(u32, u32)> {
+    let mut region = &p.regions[region as usize];
+    if region.kind != RegionKind::Each {
+        return None;
+    }
+    let card = loop {
+        if let Some(card) = region.parent {
+            break card;
+        }
+        region = p.region(p.arm(region.arm?).region);
+        if region.kind == RegionKind::Each {
+            return None;
+        }
+    };
+    let label = crate::literal_text(p, &p.node(card), PropId::SemanticTag);
+    if matches!(label, Some("header" | "footer")) {
+        return None;
+    }
+    let root = p.node(p.node(card).parent?);
+    let arm = root.arm.filter(|_| root.parent.is_none())?;
+    Some((p.arm(arm).region.0, card.0))
+}
+
+/// Whether `region` repeats the rows of a section and its list windows them.
+pub(crate) fn windows_section(p: &Plan, region: u32) -> bool {
+    section_rows(p, region)
+        .and_then(|(list, _)| p.regions[list as usize].parent)
+        .is_some_and(|list| enabled(p, list) && has_style(p, list))
+}
+
+/// Whether a list of the plan windows the rows inside its sections.
+pub fn windows_sections(p: &Plan) -> bool {
+    (0..p.regions.len() as u32).any(|region| windows_section(p, region))
+}
+
+/// Whether each row of a list is one box with a computed style, which a render can refresh in
+/// place while the keys stand.
+pub fn refreshes_rows(p: &Plan) -> bool {
+    let node = |id| p.node(NodesId(id));
+    let lists = p.regions.iter().filter(|r| r.kind == RegionKind::Each);
+    lists.map(|list| list.arms.start).any(|arm| {
+        let mut roots = (0..p.nodes.len() as u32).filter(|&id| {
+            let row = node(id);
+            row.parent.is_none() && row.arm.is_some_and(|a| a.0 == arm)
+        });
+        let (Some(root), None) = (roots.next(), roots.next()) else {
+            return false;
+        };
+        let within = |parent: Option<NodesId>| parent.is_some_and(|id| id.0 == root);
+        node(root).handlers.is_empty()
+            && !(0..p.nodes.len() as u32).any(|id| within(node(id).parent))
+            && !p.regions.iter().any(|r| within(r.parent))
+            && bindings(p, NodesId(root))
+                .any(|b| b.kind == BindingKind::Style && crate::literal_value(p, &b).is_none())
+    })
+}
+
+/// Whether a page of the plan has a scroller that builds every row of a loop.
+#[cfg(not(exact_core_no_std))]
+pub fn opens_long_pages(p: &Plan) -> bool {
+    let whole = |id| {
+        let node = p.node(id);
+        node.node_type == NodeType::List as u8 && !enabled(p, id)
+            || node.node_type == NodeType::ScrollView as u8
+            || crate::sites::authored_scroller(p, &node)
+    };
+    let loops = p.regions.iter().filter(|r| r.kind == RegionKind::Each);
+    let mut parents = loops.filter_map(|r| crate::sites::enclosing_site(p, r.parent, r.arm));
+    !p.routes.is_empty() && parents.any(|id| whole(id) || ancestors(p, id).any(whole))
 }
 
 /// Whether this node is a list that declares `virtualized=true`.
@@ -381,6 +613,9 @@ pub(crate) enum Follow<'a> {
 #[derive(Clone)]
 pub(crate) struct Options {
     pub estimate: f64,
+    horizontal: bool,
+    /// Rows take a percentage of the port, along the list.
+    pub percentage_height: bool,
     pub initial: usize,
     pub margin: Margin,
     pub follow_end: bool,
@@ -402,6 +637,19 @@ fn estimate_expr(p: &Plan, expr: exact_plan::Code) -> Result<exact_plan::Code, &
 }
 
 impl Options {
+    pub fn across(&self) -> bool {
+        ACROSS && self.horizontal
+    }
+
+    /// The place of a row's size along the list in its frame.
+    pub fn size_edge(&self) -> usize {
+        if self.across() {
+            2
+        } else {
+            3
+        }
+    }
+
     pub fn read(
         p: &Plan,
         id: NodesId,
@@ -409,11 +657,24 @@ impl Options {
         follow: Follow<'_>,
     ) -> Result<Self, &'static str> {
         use PropId::{
-            EstimatedItemHeight, InitialItemCount, ReachMargin, ScrollFollowEnd, ScrollStart,
+            EstimatedItemHeight, EstimatedItemWidth, InitialItemCount, ReachMargin,
+            ScrollFollowEnd, ScrollStart,
+        };
+        let horizontal = ACROSS && runs_across(p, id);
+        let (size, estimated) = if horizontal {
+            (StyleId::Width, EstimatedItemWidth)
+        } else {
+            (StyleId::Height, EstimatedItemHeight)
         };
 
         let mut opt = Self {
             estimate: 32.0,
+            horizontal,
+            percentage_height: single_row_template(p, id)
+                .ok()
+                .and_then(|(_, row)| unique_style_binding(p, row, size))
+                .and_then(|b| unthemed_literal(p, &b))
+                .is_some_and(|v| v.as_str().is_some_and(|s| s.ends_with('%'))),
             initial: 0,
             margin: Margin::default(),
             follow_end: false,
@@ -426,20 +687,22 @@ impl Options {
                 continue;
             };
             let expr = match prop {
-                EstimatedItemHeight => estimate_expr(p, b.expr)?,
+                _ if prop == estimated => estimate_expr(p, b.expr)?,
                 InitialItemCount | ReachMargin | ScrollFollowEnd | ScrollStart => b.expr,
                 _ => continue,
             };
             let bytes = p.code_at(expr);
             match (prop, Scan::default().literal(&bytes)) {
-                (EstimatedItemHeight, Ok(Literal::Number(n))) if n.is_finite() && n > 0.0 => {
+                (EstimatedItemHeight | EstimatedItemWidth, Ok(Literal::Number(n)))
+                    if n.is_finite() && n > 0.0 =>
+                {
                     let units = n * 64.;
                     if !crate::vocab::f64_fract_is_zero(units) || units > f64::from(i32::MAX) {
                         return Err("list.estimate-precision");
                     }
                     opt.estimate = n;
                 }
-                (EstimatedItemHeight, _) => return Err("list.estimate"),
+                (EstimatedItemHeight | EstimatedItemWidth, _) => return Err("list.estimate"),
                 (InitialItemCount, Ok(Literal::Number(n)))
                     if crate::vocab::f64_fract_is_zero(n) && (1.0..=64.0).contains(&n) =>
                 {
@@ -509,662 +772,6 @@ fn unique_style_binding(p: &Plan, id: NodesId, key: StyleId) -> Option<BindingsR
     values.next().filter(|_| values.next().is_none())
 }
 
-fn fixed_height(p: &Plan, id: NodesId) -> bool {
-    style(p, id, StyleId::Height).is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some()))
-}
-
-fn matching_height_limit(p: &Plan, id: NodesId, limit: StyleId) -> bool {
-    let units = |key| {
-        let b = unique_style_binding(p, id, key).filter(|b| b.written)?;
-        layout_units(&unthemed_literal(p, &b)?)
-    };
-    units(limit).is_some_and(|n| units(StyleId::Height) == Some(n))
-}
-
-fn placed_by_parent(b: &BindingsRow) -> bool {
-    !(b.kind == BindingKind::Prop
-        && matches!(
-            PropId::from_wire(b.id),
-            Some(
-                PropId::SemanticTag
-                    | PropId::Popover
-                    | PropId::NavigationKey
-                    | PropId::NavigationSplit
-            )
-        ))
-}
-
-fn block_binding<const COMPONENTS: bool>(p: &Plan, id: NodesId, b: &BindingsRow) -> bool {
-    if b.kind == BindingKind::Prop {
-        return placed_by_parent(b);
-    }
-    b.id != StyleId::Display as u16
-        || local_values::<COMPONENTS>(p, id, b, |v| v.as_str() == Some("block"))
-}
-
-fn flow_block<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> bool {
-    matches!(
-        NodeType::from_wire(p.node(id).node_type),
-        Some(NodeType::View | NodeType::List)
-    ) && !enabled(p, id)
-        && bindings(p, id).all(|b| match b.style_id() {
-            Some(StyleId::SafeArea) => false,
-            Some(StyleId::PositionType) => local_values::<COMPONENTS>(p, id, &b, |v| {
-                matches!(v.as_str(), Some("static" | "relative"))
-            }),
-            _ => block_binding::<COMPONENTS>(p, id, &b),
-        })
-}
-
-// A border style alone can consume the default width inside the declared height.
-fn exact_block_heights<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> Option<Vec<i32>> {
-    use StyleId::*;
-    let in_flow = match crate::sites::enclosing(p, id) {
-        Some(outer) => flow_block::<COMPONENTS>(p, outer),
-        // A component body or slot fill can mount in a flex container without a declared parent.
-        None => p.node(id).arm.is_none(),
-    };
-    if !in_flow || !flow_block::<COMPONENTS>(p, id) {
-        return None;
-    }
-    let mut heights = Vec::new();
-    for (key, b) in style_bindings(p, id) {
-        match key {
-            Height
-                if local_values::<COMPONENTS>(p, id, &b, |v| {
-                    layout_units(v).is_some_and(|u| {
-                        heights.push(u);
-                        true
-                    })
-                }) => {}
-            MinHeight | MaxHeight if matching_height_limit(p, id, key) => {}
-            Height | MinHeight | MaxHeight | PaddingTop | PaddingBottom | BorderWidthTop
-            | BorderWidthBottom | BorderStyleTop | BorderStyleBottom => return None,
-            _ => {}
-        }
-    }
-    heights.sort_unstable();
-    heights.dedup();
-    (!heights.is_empty()).then_some(heights)
-}
-
-fn absolute(v: &Value) -> bool {
-    v.as_str().is_none_or(|s| !s.contains('%'))
-}
-
-fn eager_height_value(v: &Value, bases: &[i32]) -> bool {
-    if layout_units(v).is_some() {
-        return true;
-    }
-    let Some(text) = v.as_str().and_then(|s| s.strip_suffix('%')) else {
-        return false;
-    };
-    let (Some(percent), Some(bp)) = (
-        crate::computed::parse_css_number_open(text),
-        exact_core::style_ir::literal::basis_points(text),
-    ) else {
-        return false;
-    };
-    // The baker stores the percentage in f32. Large adjacent hundredths can alias.
-    exact_num::roundtrip_basis_points(percent as f32) == Some(bp)
-        && bases.iter().all(|&basis| {
-            let product = i64::from(basis) * i64::from(bp);
-            let units = product / 10_000;
-            product % 10_000 == 0
-                && units <= i64::from(i32::MAX)
-                && f64::from(units as f32) == units as f64
-        })
-}
-
-// With no other flex items or insets, the whole track is available to the fill.
-fn full_column_height<const COMPONENTS: bool>(
-    p: &Plan,
-    id: NodesId,
-    fixed_children: &impl Fn(usize, usize) -> bool,
-) -> bool {
-    use StyleId::*;
-    let Some(track) = p.node(id).parent else {
-        return false;
-    };
-    let required = [Display, FlexDirection, Height]
-        .into_iter()
-        .all(|k| style(p, track, k).is_some());
-    fixed_children(track.0 as usize, 1)
-        && fixed_children(id.0 as usize, 0)
-        && crate::sites::enclosing(p, track).is_some_and(|n| flow_block::<COMPONENTS>(p, n))
-        && required
-        && [track, id].into_iter().all(|node| {
-            p.node(node).node_type == NodeType::View as u8
-                && bindings(p, node).all(|b| {
-                    if b.kind == BindingKind::Prop {
-                        return block_binding::<COMPONENTS>(p, node, &b);
-                    }
-                    let kw = |w| local_values::<COMPONENTS>(p, node, &b, |v| v.as_str() == Some(w));
-                    match StyleId::from_bit(b.id.into()) {
-                        Some(Display) => kw("flex"),
-                        Some(FlexDirection) => kw("column"),
-                        Some(Height) if node == id => kw("100%"),
-                        Some(Height) => {
-                            local_values::<COMPONENTS>(p, node, &b, |v| layout_units(v).is_some())
-                        }
-                        Some(PositionType) => kw("static") || kw("relative"),
-                        Some(key @ (MinHeight | MaxHeight)) => {
-                            node == track && matching_height_limit(p, track, key)
-                        }
-                        Some(
-                            SafeArea | FlexBasis | MarginTop | MarginBottom | PaddingTop
-                            | PaddingBottom | PaddingLeft | PaddingRight | PaddingInlineStart
-                            | PaddingInlineEnd | BorderWidthTop | BorderWidthBottom
-                            | BorderWidthLeft | BorderWidthRight | BorderStyleTop
-                            | BorderStyleBottom | BorderStyleLeft | BorderStyleRight,
-                        ) => false,
-                        _ => true,
-                    }
-                })
-        })
-}
-
-fn exact_eager_height<const COMPONENTS: bool>(p: &Plan, id: NodesId) -> bool {
-    use StyleId::*;
-    if p.node(id).node_type != NodeType::View as u8 || !flow_block::<COMPONENTS>(p, id) {
-        return false;
-    }
-    let Some(bases) = crate::sites::enclosing(p, id)
-        .and_then(|parent| exact_block_heights::<COMPONENTS>(p, parent))
-    else {
-        return false;
-    };
-    // An implied limit can clamp the height between grid points.
-    style_bindings(p, id).all(|(key, b)| match key {
-        Height => local_values::<COMPONENTS>(p, id, &b, |v| eager_height_value(v, &bases)),
-        MinHeight | MaxHeight => {
-            local_values::<COMPONENTS>(p, id, &b, |v| layout_units(v).is_some())
-        }
-        _ => true,
-    })
-}
-
-fn indefinite_flex_row(p: &Plan, id: NodesId) -> bool {
-    style(p, id, StyleId::Display)
-        .is_some_and(|b| !every_value(p, &b, |v| v.as_str() != Some("flex")))
-        && horizontal_direction(p, id)
-        && !fixed_height(p, id)
-}
-
-fn single_row_template(p: &Plan, port: NodesId) -> Result<(ArmsId, NodesId), &'static str> {
-    let mut content = p.regions.iter().filter(|r| r.parent == Some(port));
-    let arm = content
-        .next()
-        .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1)
-        .and_then(|r| r.arms.iter().next())
-        .ok_or("list.window-content")?;
-    if content.next().is_some() || p.nodes.iter().any(|n| n.parent == Some(port)) {
-        return Err("list.window-content");
-    }
-    let mut roots = p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.arm == Some(arm) && n.parent.is_none());
-    let (index, _) = roots.next().ok_or("list.row-root")?;
-    if roots.next().is_some()
-        || p.regions
-            .iter()
-            .any(|r| r.arm == Some(arm) && r.parent.is_none())
-    {
-        return Err("list.row-root");
-    }
-    Ok((arm, NodesId(index as u32)))
-}
-
-fn layout_units(v: &Value) -> Option<i32> {
-    let n = v
-        .as_number()
-        .or_else(|| crate::computed::parse_css_number_open(v.as_str()?.strip_suffix("px")?))?;
-    let units = n * 64.;
-    (n >= 0. && units == f64::from(units as i32) && n == f64::from(n as f32))
-        .then_some(units as i32)
-}
-
-fn local_values<const COMPONENTS: bool>(
-    p: &Plan,
-    site: NodesId,
-    b: &BindingsRow,
-    mut allows: impl FnMut(&Value) -> bool,
-) -> bool {
-    use crate::display_scope::{guard_payload, guard_slot};
-    use exact_plan::{Opcode as Op, SlotsId};
-    let mut accepted = |v: &Value| {
-        v.as_str()
-            .is_none_or(|s| crate::theme::any_token(p, s).is_none())
-            && allows(v)
-    };
-    if let Some(value) = crate::literal_value(p, b) {
-        return accepted(&value);
-    }
-    let code = p.code_at(b.expr);
-    let direct = crate::direct(&code, Op::LoadSlot).is_some();
-    let arm = p.node(site).arm;
-    let scoped = Scan::instructions(&code).all(|i| match i.op {
-        // A derive can hide a caller's argument or alias a slot supplied by the host.
-        Op::LoadDerive | Op::LoadParam | Op::LoadLocal | Op::BindLocal | Op::DropLocal => false,
-        // List geometry requires an item in the row's own arm chain.
-        Op::LoadBound | Op::LoadItem | Op::LoadIndex => {
-            guard_payload::<COMPONENTS, true>(p, None, arm, i.args[0] as usize, i.op).is_some()
-        }
-        Op::LoadSlot => {
-            let slot = SlotsId(i.args[0] as u32);
-            guard_slot::<COMPONENTS>(p, arm, slot, false).is_some()
-                && (!direct || !crate::code::external_slot(p, slot))
-        }
-        _ => true,
-    });
-    let minimum = b.id == StyleId::MinWidth as u16;
-    scoped
-        && crate::code::binding_values::<0>(p, b, None, minimum, false, |v| {
-            accepted(&v).then_some(())
-        })
-        .is_some()
-}
-
-fn keyed_min_width<const COMPONENTS: bool>(p: &Plan, port: NodesId) -> bool {
-    use StyleId::*;
-    let Ok((arm, row)) = single_row_template(p, port) else {
-        return false;
-    };
-    // Uses and slot outlets contribute children outside the node table.
-    let sibling = |parent: Option<NodesId>, owner| {
-        parent == Some(port) || parent.is_none() && owner == Some(arm)
-    };
-    if p.node(row).node_type != NodeType::View as u8
-        || p.component_uses.iter().any(|u| sibling(u.parent, u.arm))
-        || p.component_slots.iter().any(|s| sibling(s.parent, s.arm))
-    {
-        return false;
-    }
-    let block = |id| bindings(p, id).all(|b| block_binding::<COMPONENTS>(p, id, &b));
-    if !block(port) || !block(row) {
-        return false;
-    }
-    let mut positive = false;
-    for (key, b) in style_bindings(p, row) {
-        match key {
-            MinWidth
-                if b.written
-                    && local_values::<COMPONENTS>(p, row, &b, |v| {
-                        layout_units(v).is_some_and(|n| n > 0)
-                    }) =>
-            {
-                positive = true
-            }
-            PositionType
-                if local_values::<COMPONENTS>(p, row, &b, |v| v.as_str() == Some("static")) => {}
-            MinWidth | PositionType | MarginLeft | MarginRight | MarginInlineStart
-            | MarginInlineEnd | Translate | TranslatePercent | TranslateZ | Scale => return false,
-            _ => {}
-        }
-    }
-    positive
-}
-
-#[derive(PartialEq)]
-enum FlexRole {
-    Row,
-    // Holds the least width of the row, which a full-width port takes whole.
-    Port(i32),
-    Sibling,
-}
-
-// The row supplies a lower bound in layout units. Reserve a fixed sibling's
-// whole width and one unit per equal share, including the scroll port.
-fn flex_units(p: &Plan, id: NodesId, role: FlexRole) -> Option<i32> {
-    use StyleId::*;
-    let row = role == FlexRole::Row;
-    let mut seen = exact_schema::StyleMask::EMPTY;
-    let (mut width, mut minimum) = (None, None);
-    for b in bindings(p, id) {
-        if b.kind == BindingKind::Prop {
-            if !placed_by_parent(&b) {
-                return None;
-            }
-            continue;
-        }
-        let key = StyleId::from_bit(b.id.into())?;
-        if !key.affects_layout()
-            || matches!(
-                key,
-                Height
-                    | MinHeight
-                    | MaxHeight
-                    | PaddingTop
-                    | PaddingBottom
-                    | FlexShrink
-                    | BoxSizing
-                    | OverflowY
-            )
-        {
-            continue;
-        }
-        if seen.has(key) {
-            return None;
-        }
-        seen.set(key);
-        let v = unthemed_literal(p, &b)?;
-        match key {
-            PositionType if matches!(v.as_str(), Some("static" | "relative")) => {}
-            Appearance if v.as_str() == Some("none") => {}
-            Display if row && v.as_str() == Some("flex") => {}
-            FlexDirection if row && matches!(v.as_str(), Some("row" | "row-reverse")) => {}
-            Width if v.as_str() == Some("100%") => match role {
-                FlexRole::Row => {}
-                FlexRole::Port(row) => width = Some(row),
-                FlexRole::Sibling => return None,
-            },
-            Width => width = Some(layout_units(&v)?),
-            MinWidth => minimum = Some(layout_units(&v)?),
-            FlexGrow if row || v.as_number() == Some(1.) => {}
-            FlexBasis if row || layout_units(&v) == Some(0) || v.as_str() == Some("0%") => {}
-            _ => return None,
-        }
-    }
-    if row {
-        // A host viewport always has at least one unit of usable width.
-        return Some(width.unwrap_or(1).max(minimum.unwrap_or(0)));
-    }
-    match (seen.has(FlexGrow), seen.has(FlexBasis), width, minimum) {
-        // The port's automatic minimum can only enlarge it. A sibling's
-        // automatic minimum could consume the port's share.
-        (true, true, None, Some(0)) => Some(1),
-        (true, true, None, None) if role != FlexRole::Sibling => Some(1),
-        (false, false, Some(n), None | Some(0)) if n > 0 || role == FlexRole::Sibling => Some(n),
-        _ => None,
-    }
-}
-
-fn positive_flex_width(p: &Plan, port: NodesId) -> bool {
-    let Some(row) = p.node(port).parent else {
-        return false;
-    };
-    let root = p.node(row);
-    // A region, component call or slot can add items outside the node table.
-    if root.parent.is_some()
-        || root.arm.is_some()
-        || root.node_type != NodeType::View as u8
-        || p.regions.iter().any(|r| r.parent == Some(row))
-        || p.component_uses.iter().any(|u| u.parent == Some(row))
-        || p.component_slots.iter().any(|s| s.parent == Some(row))
-    {
-        return false;
-    }
-    let Some(row_width) = flex_units(p, row, FlexRole::Row) else {
-        return false;
-    };
-    let mut available = row_width;
-    for (i, node) in p
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.parent == Some(row))
-    {
-        let id = NodesId(i as u32);
-        let role = if id == port {
-            FlexRole::Port(row_width)
-        } else {
-            FlexRole::Sibling
-        };
-        if !matches!(
-            NodeType::from_wire(node.node_type),
-            Some(NodeType::View | NodeType::List)
-        ) {
-            return false;
-        }
-        let Some(required) = flex_units(p, id, role) else {
-            return false;
-        };
-        available -= required;
-        if available < 0 {
-            return false;
-        }
-    }
-    true
-}
-
-fn box_shape<const COMPONENTS: bool>(
-    p: &Plan,
-    id: NodesId,
-    window: bool,
-    count: &mut impl FnMut(String, AdmissionSite),
-) {
-    let parent = exact_core_regions::template::layout_parent(p, &p.node(id));
-    let display = parent.and_then(|id| style(p, id, StyleId::Display));
-    let flex = display.is_some_and(|b| !every_value(p, &b, |v| v.as_str() != Some("flex")));
-    let horizontal = flex && parent.is_some_and(|id| horizontal_direction(p, id));
-    let block = !flex
-        && !display.is_some_and(|b| every_value(p, &b, |v| v.as_str() == Some("grid")))
-        && !parent.is_some_and(|id| {
-            matches!(
-                NodeType::from_wire(p.node(id).node_type),
-                Some(NodeType::ScrollView | NodeType::List)
-            )
-        });
-    let positive_width = |id| {
-        [StyleId::Width, StyleId::MinWidth].into_iter().any(|k| {
-            style(p, id, k)
-                .is_some_and(|b| every_value(p, &b, |v| fixed(v).is_some_and(|n| n > 0.)))
-        })
-    };
-    let possibly_zero =
-        style(p, id, StyleId::Width).is_some_and(|b| !every_value(p, &b, |v| fixed(v) != Some(0.)));
-    if !window && (horizontal || possibly_zero) && !positive_width(id) {
-        // A zero-area child cannot supply a scrollable overflow rectangle. Its
-        // height still contributes to the current engine's eager content size.
-        let rows_have_width = if p.regions.iter().any(|r| r.parent == Some(id)) {
-            keyed_min_width::<COMPONENTS>(p, id)
-        } else {
-            p.nodes
-                .iter()
-                .enumerate()
-                .all(|(i, n)| n.parent != Some(id) || positive_width(NodesId(i as u32)))
-        };
-        if !(rows_have_width || horizontal && positive_flex_width(p, id)) {
-            count("list.eager-cross-size".into(), AdmissionSite::Node(id));
-        }
-    }
-    let root_list = parent.is_none();
-    let zero = |v: &Value| fixed(v) == Some(0.) || matches!(v.as_str(), Some("auto" | "0" | "0%"));
-    let corner = |v: &Value| fixed(v).is_some() || v.as_str() == Some("0%");
-    for (site, key, b) in written_styles(p, id) {
-        use StyleId::*;
-        let refusal = match key {
-            Top | Right | Bottom | Left | InsetInlineStart | InsetInlineEnd
-                if root_list && !every_value(p, &b, zero) =>
-            {
-                "list.root-inset"
-            }
-            Direction if root_list && !every_value(p, &b, |v| v.as_str() != Some("rtl")) => {
-                "list.root-direction"
-            }
-            OverflowY
-                if !window
-                    && !every_value(p, &b, |v| {
-                        matches!(v.as_str(), Some("auto" | "scroll" | "hidden"))
-                    }) =>
-            {
-                "list.scroll-overflow"
-            }
-            AlignContent
-                if !every_value(p, &b, |v| {
-                    !matches!(v.as_str(), Some("center" | "end" | "flex-end"))
-                }) =>
-            {
-                "list.content-alignment"
-            }
-            MarginTop | MarginBottom if block && !every_value(p, &b, zero) => {
-                "list.collapsing-margin"
-            }
-            FlexBasis if flex && !every_value(p, &b, |v| absolute(v) || zero(v)) => {
-                "list.percentage-box"
-            }
-            PaddingLeft | PaddingRight | PaddingInlineStart | PaddingInlineEnd
-                if horizontal && !every_value(p, &b, |v| absolute(v) || !window && zero(v)) =>
-            {
-                "list.percentage-box"
-            }
-            BorderRadiusTopLeft
-            | BorderRadiusTopRight
-            | BorderRadiusBottomRight
-            | BorderRadiusBottomLeft
-                if !every_value(p, &b, absolute) && (window || !every_value(p, &b, corner)) =>
-            {
-                "list.percentage-box"
-            }
-            _ => continue,
-        };
-        count(refusal.into(), site);
-    }
-}
-
-// A full cross size copies the strip's resolved height without rounding
-// another fraction per card. Every intervening box must supply a basis.
-fn full_strip_height(
-    p: &Plan,
-    port: NodesId,
-    id: NodesId,
-    styles: Option<&crate::StyleUnit>,
-) -> bool {
-    use exact_core::style_ir::StyleValue;
-    let plain = |s: &str| crate::theme::any_token(p, s).is_none();
-    let keyword = |key, word: &str| {
-        unique_style_binding(p, port, key)
-            .is_some_and(|b| every_value(p, &b, |v| v.as_str() == Some(word) && plain(word)))
-    };
-    if !keyword(StyleId::Display, "flex")
-        || (style(p, port, StyleId::FlexDirection).is_some()
-            && !keyword(StyleId::FlexDirection, "row"))
-        || !plain("100%")
-    {
-        return false;
-    }
-    for box_id in ancestors(p, id) {
-        let Some(b) = unique_style_binding(p, box_id, StyleId::Height) else {
-            return false;
-        };
-        let ok = every_value(p, &b, |v| {
-            if let Some(s) = v.as_str() {
-                if !plain(s) || (s != "100%" && (s.contains('%') || s.contains("var("))) {
-                    return false;
-                }
-                if s == "100%" {
-                    return box_id != port;
-                }
-            }
-            layout_units(v).is_some_and(|n| n > 0)
-                || matches!(
-                    styles.and_then(|s| (s.parse)(p, &b, v)),
-                    Some(crate::Declaration::Set(
-                        StyleValue::Math(_) | StyleValue::Inset(_) | StyleValue::Length(_)
-                    ))
-                )
-        });
-        if !ok {
-            return false;
-        }
-        if box_id == port {
-            return true;
-        }
-    }
-    false
-}
-
-/// Both the flow of eager siblings and the measured index add each row's extent.
-/// Resolve authored nodes through region arms so conditional descendants count too.
-fn row_geometry<const COMPONENTS: bool>(
-    p: &Plan,
-    port: NodesId,
-    window: bool,
-    images: bool,
-    styles: Option<&crate::StyleUnit>,
-    fixed_children: &impl Fn(usize, usize) -> bool,
-    count: &mut impl FnMut(String, AdmissionSite),
-) {
-    for i in 0..p.nodes.len() {
-        let id = NodesId(i as u32);
-        if !ancestors(p, id).any(|n| n == port) {
-            continue;
-        }
-        if !images && p.node(id).node_type == NodeType::Image as u8 {
-            count("list.row-image".into(), AdmissionSite::Node(id));
-        }
-        let root = crate::sites::enclosing(p, id) == Some(port);
-        for (site, key, b) in written_styles(p, id) {
-            // A shorthand can vary horizontally and leave both vertical arms equal.
-            let inset = |text: &str| {
-                if text != "0%" {
-                    return !text.contains('%');
-                }
-                !window
-                    || matches!(key, StyleId::PaddingTop | StyleId::PaddingBottom)
-                        && crate::direct(&p.code_at(b.expr), exact_plan::Opcode::Str).is_some()
-                        && crate::theme::any_token(p, "0%").is_none()
-            };
-            use StyleId::*;
-            let reason = match key {
-                PaddingTop | PaddingBottom | MarginTop | MarginBottom
-                    if !crate::code::word_domain::<false>(p, &b, inset) =>
-                {
-                    "list.row-percentage-inset"
-                }
-                // The percentage resolves against the nearest fixed height; an
-                // automatic flex row before it gives the engines two answers.
-                Height | MinHeight | MaxHeight
-                    if window
-                        && !every_value(p, &b, absolute)
-                        && ancestors(p, id).take_while(|&n| n != port).find_map(|n| {
-                            fixed_height(p, n)
-                                .then_some(false)
-                                .or_else(|| indefinite_flex_row(p, n).then_some(true))
-                        }) == Some(true) =>
-                {
-                    "list.window-flex-percentage-height"
-                }
-                Height | MinHeight | MaxHeight
-                    if !window
-                        && !every_value(p, &b, |v| {
-                            absolute(v)
-                                || key == Height
-                                    && v.as_str() == Some("100%")
-                                    && full_strip_height(p, port, id, styles)
-                        })
-                        && (key != Height
-                            || !exact_eager_height::<COMPONENTS>(p, id)
-                                && !full_column_height::<COMPONENTS>(p, id, fixed_children)) =>
-                {
-                    "list.row-percentage-height"
-                }
-                MarginTop | MarginBottom
-                    if root
-                        && window
-                        && !every_value(p, &b, |v| fixed(v).is_some_and(|n| n >= 0.)) =>
-                {
-                    "list.row-margin"
-                }
-                FlexBasis
-                    if root && window && !every_value(p, &b, |v| v.as_str() == Some("auto")) =>
-                {
-                    "list.row-flex-basis"
-                }
-                PositionType
-                    if root && window && !every_value(p, &b, |v| v.as_str() == Some("static")) =>
-                {
-                    "list.row-position"
-                }
-                _ => continue,
-            };
-            count(reason.into(), site);
-        }
-    }
-}
-
 /// The keyed regions for which mount installs a window renderer.
 pub(crate) fn window_regions<'a>(
     p: &'a Plan,
@@ -1213,6 +820,12 @@ pub(super) fn window_arms(
     windows
 }
 
+fn handles_edge(p: &Plan, list: &exact_plan::NodesRow) -> bool {
+    use EventKind::{Reachend, Reachstart};
+    let mut handlers = list.handlers.iter();
+    handlers.any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
+}
+
 pub(super) fn inspect<const SELECT: u32>(
     p: &Plan,
     id: NodesId,
@@ -1251,15 +864,13 @@ pub(super) fn inspect<const SELECT: u32>(
         let web =
             host == AdmissionHost::Portable && links.style_column == Some(crate::StyleColumn::Web);
         let section = || host.uikit_viewport(links.style_column) && is_grouped(p, &n);
-        if crate::handles(p, &n, EventKind::Reorderdrop) && !(SECTION_REORDER && (web || section()))
+        let tiles = || host.presenter() == AdmissionHost::AndroidCanvas && is_tile_grid(p, id);
+        if crate::handles(p, &n, EventKind::Reorderdrop)
+            && !(SECTION_REORDER && (web || section()) || TILE_REORDER && tiles())
         {
             count("list.section-reorder".into(), AdmissionSite::Node(id));
         }
-        use EventKind::{Reachend, Reachstart};
-        if n.handlers
-            .iter()
-            .any(|h| matches!(p.handler(h).event, Reachstart | Reachend))
-        {
+        if handles_edge(p, &n) {
             count("list.edge-without-window".into(), AdmissionSite::Node(id));
         }
     }
@@ -1291,16 +902,21 @@ pub(super) fn inspect<const SELECT: u32>(
     if let Some(r) = row_err {
         count(r.into(), AdmissionSite::Node(id));
     }
-    if ancestors(p, id).any(|n| enabled(p, n)) {
+    // A hostless test mounts every row of an inner list, so such a list reaches no edge and keeps
+    // no place.
+    let whole = links.regions.is_some_and(|r| r.hostless_lists())
+        && !handles_edge(p, &n)
+        && !bindings(p, id).any(|b| {
+            [PropId::ScrollFollowEnd, PropId::ScrollStart]
+                .iter()
+                .any(|&prop| b.is_prop(prop))
+        });
+    if !whole && ancestors(p, id).any(|n| enabled(p, n)) {
         count("list.nested-window".into(), AdmissionSite::Node(id));
     }
     if !crate::theme::contextual(links) {
-        let vertical = places_vertical_padding(host, &links);
         for (site, b) in binding_sites(p, id) {
-            if unsupported_window_inset(p, &b, vertical) {
-                count("list.window-insets".into(), site);
-            }
-            if let Some(r) = window_policy_gap(p, &b, places_end(host)) {
+            if let Some(r) = window_gap(p, id, &b, &links, host, places_end(host)) {
                 count(r.into(), site);
             }
         }
@@ -1328,16 +944,71 @@ pub fn repair_for(key: &str) -> Option<&'static str> {
     repairs().find_map(|(name, fix)| (name == key).then_some(fix))
 }
 
+#[cfg(not(exact_core_product))]
+const MIDI: &str = "No host runs the built-in MIDI, and no grant enables it. To read notes from a keyboard on the web and in standalone iOS and Android apps, run `exact module install midi`";
+
 fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
     const REPAIRS: &[(&str, &str)] = &[
         ("list.section-reorder", "Use a flat virtualized list, or remove reorderdrop and reorderFor"),
         #[cfg(not(exact_core_product))]
+        (crate::support::SCROLL_PHASE, "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on other hosts"),
+        #[cfg(not(exact_core_product))]
+        (crate::support::SIZE_CLASSES, "Only iOS reports `horizontalSizeClass` and `verticalSizeClass`. Omit these fields here or read `frame.width` and `frame.height` for a size breakpoint"),
+        #[cfg(not(exact_core_product))]
+        ("command.forget", "Assign the state its initial value here, which this host keeps. Only the web and Linux can remove a kept value"),
+        #[cfg(not(exact_core_product))]
+        ("resource.exactMIDI", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("completion.exactMIDI", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("command.requestMIDIAccess", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("command.sendMIDI", MIDI),
+        #[cfg(not(exact_core_product))]
+        ("resources.repeated-stream", "Only the web can open a module stream for each row, or for each visit to a screen in an `outlet`. Declare this resource in the root component, without `pages`. `provide` its value there and `inject` it in the screen, or pass it to the row as a prop"),
+        #[cfg(not(exact_core_product))]
+        ("command.flashScrollIndicators", "Only iOS and macOS flash scroll indicators. Omit `flashScrollIndicators` on this host"),
+        #[cfg(not(exact_core_product))]
+        ("command.scrollBy.page", "Give the page's scroller an `id` and write `scrollBy(id, x, y)`, which works on the web, iOS, macOS, Android and Linux. Only the web, Android and Linux scroll the page without an `id`."),
+        #[cfg(not(exact_core_product))]
+        ("command.scrollBy", "The web, iOS, macOS, Android and Linux run `scrollBy`. Here, use `scrollIntoView(id)` with the element to show"),
+        #[cfg(not(exact_core_product))]
+        ("command.showPicker", "The web, iOS and Linux run `showPicker`. Here, show an input that this host supports. A press on it opens its picker"),
+        #[cfg(not(exact_core_product))]
+        ("stdlib.scrollMetrics", "The web, iOS, macOS, Android and Linux answer `scrollMetrics`. Here, use `reachend` on a virtualized list to act near its end"),
+        #[cfg(not(exact_core_product))]
+        ("resources.viewport-orientation", "Only the web and Android answer `orientationType` and `orientationAngle` so far. Remove both from the type that this entry reads. `width > height` tells landscape from portrait"),
+        #[cfg(not(exact_core_product))]
         ("prop.typeSelect", "Remove `-exact-type-select` and use visible search text outside macOS workspace tables"),
+        #[cfg(not(exact_core_product))]
+        ("prop.writingSuggestions", "Only the web, iOS, macOS and Windows read `writingsuggestions`. Omit it from this entry. `spellcheck` and `autocorrect` work here."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.file-error", "Remove `error` from the `input type=\"file\"`. iOS, Linux and macOS report a failed import to the app."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.drop-error", "Remove `error` from this drop target. Only macOS reports a failed Finder import. Use a file filter such as `dropAccept=\"text/csv,.csv\"` on macOS."),
+        #[cfg(not(exact_core_product))]
+        ("prop.keyboardAccessory", "Only iOS presents `-exact-keyboard-accessory`. Omit it and put a Done button beside the editor."),
+        #[cfg(not(exact_core_product))]
+        ("prop.screencapture", "Only Android keeps a window out of screenshots and recordings so far. Put the element with `screencapture` under `if page.platform == \"android\":`, and on this host show the private value only after a press."),
+        #[cfg(not(exact_core_product))]
+        ("prop.screenbrightness", "Only Android sets the brightness of its window so far. Put the element with `screenbrightness` under `if page.platform == \"android\":`, and on this host show the code large, dark on white."),
+        #[cfg(not(exact_core_product))]
+        ("prop.textAxis", "Only Android wraps the text of an `input` so far. Omit `-exact-text-axis` and `field-sizing` from this entry. To show the whole value, put a `text` with the same value, `width=\"100%\"` and `overflow-wrap=\"break-word\"` below the input."),
+        #[cfg(not(exact_core_product))]
+        ("handlers.event.pointercancel", "The web, iOS, macOS, Android, Linux and Windows report `pointercancel`. To show a preview while a person drags a range on this host, compare the value from its `input` with the value from its last `change`"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.pointer-target", "Linux sends no pointer events from an element inside a button or a link. Put the handlers on the button"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.selectionchange-target", "On iOS, `selectionchange` works on an `input` or `textarea`. On Android it works on a `text` with `user-select=\"text\"` and no link, `tabindex` or `press` of its own"),
+        #[cfg(not(exact_core_product))]
+        ("handlers.pointer-source", "Android, iOS and Linux send no pointer events from a text field, an `iframe`, a native view or a `text` inside another `text`. For a field use `focus`, `input` and `change`. For a word in a paragraph, put the handlers on the outer `text`"),
         #[cfg(not(exact_core_product))]
         (crate::support::LIST_SELECTION, "Remove `bind` and toggle selected IDs in app state, or build a virtualized list for iOS or macOS"),
         ("list.window-unlinked", "Regenerate the product links with the virtual-window entry"),
         ("list.window-content", "Give the virtualized list one keyed loop as its only content"),
         ("list.row-root", "Give each windowed row one flow root and put its conditional content inside it"),
+        #[cfg(not(exact_core_product))]
+        ("list.window-fixed", "A virtualized row moves with its window. Put the fixed box outside the `list`."),
         ("list.nested-window", "Use an eager list inside a windowed row"),
         ("list.intrinsic-row-height", "Give the measured text or its enclosing row a definite row height"),
         ("list.grouped-cells", "Use an ungrouped list or select the grouped-cell host"),
@@ -1346,20 +1017,21 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.content-alignment", "Start the list content at its block start instead of aligning overflowing rows to the center or end"),
         ("list.collapsing-margin", "Put the vertical spacing inside the row or use a flex parent to contain the list margin"),
         ("list.window-flex-percentage-height", "Give the flex row a fixed height or its descendants fixed height bounds"),
-        ("list.row-percentage-height", "Use fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
+        ("list.row-percentage-height", "Use a percentage height directly on the row or fixed heights and limits. A single leaf can fill a fixed-height column in block flow with height 100% and no padding or borders. For a block view, use a fixed block parent without vertical padding or borders and a percentage that lands on the 1/64-point grid in every branch. Omit min-height and max-height on the parent or column, or set each to the same literal length as height. A horizontal flex strip allows 100% through definite boxes"),
+        ("list.row-percentage-width", "Give each item of a horizontal virtualized list a fixed width, `width=\"100%\"`, or no width so that its content sets it"),
         ("list.row-percentage-inset", "Give vertical padding and margins inside the row fixed point lengths"),
         ("list.row-image", "Use a row with supported content until image layout and publication are available"),
-        ("list.row-margin", "Give the outer row nonnegative fixed vertical margins"),
+        ("list.row-margin", "Give the outer row nonnegative fixed margins along the list"),
         ("list.row-flex-basis", "Give the outer row a fixed height and leave its flex basis automatic"),
         ("list.row-position", "Keep the outer row in normal flow and position content inside it"),
         ("list.root-inset", "Place the list inside a positioned container and move that container"),
         ("list.root-direction", "Put the right-to-left list inside a full-width container"),
         ("list.percentage-box", "Give the list fixed lengths for percentage flex basis, horizontal flex padding and rounded corners"),
-        ("list.window-axis", "Use a vertical block list"),
+        ("list.window-axis", "Use a vertical block list, or omit `virtualized=true` so that the strip builds every item. Only the web keeps a horizontal list to the items near the screen. There it is one row, from left to right, without `reorderdrop`"),
         ("list.window-insets", "Put padding and spacing inside each row"),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS or in standalone macOS and Android apps, and omit `scroll-restoration`, `keep-mounted` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive literal height"),
+        ("list.estimate", "Give the row estimate a positive number, or one from a derive without inputs"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),

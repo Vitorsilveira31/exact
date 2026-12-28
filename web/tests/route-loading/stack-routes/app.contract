@@ -34,6 +34,7 @@ component Stack:
         if e.name == "about":
           column navigationKey=`${e.id}` position="absolute" inset=0:
             text "About" testId="heading"
+            text "The about module draws it, as the item module draws an item" testId="about-1"
             button press=back testId="back":
               text "Back"
         if e.name == "item":

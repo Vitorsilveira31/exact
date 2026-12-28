@@ -1,0 +1,8 @@
+use getClientCapabilities, PasskeyCapabilities from "@exact/passkeys"
+
+component App:
+  mutation capabilities as shape PasskeyCapabilities
+  action inspectDevice:
+    send capabilities = getClientCapabilities()
+  view:
+    button "Check device" press=inspectDevice

@@ -25,19 +25,20 @@ component App:
       text moved.toString() testId="moved"
 ```
 
-This app passes `exact check` on the web, iOS, macOS, Android and Linux.
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows.
 
 ## The functions
 
 | Function | Returns | Hosts |
 | --- | --- | --- |
-| `frame(id)` | The element's box as the person sees it, with scrolling and transforms applied | All five |
-| `measure("id")` | The element's height. See [Natural height](#natural-height). The `id` must be a literal. | All five |
-| `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web. macOS answers only for the current selection. |
+| `frame(id)` | The element's box as the person sees it, with scrolling and transforms applied | All six |
+| `measure("id")` | The element's height. See [Natural height](#natural-height). The `id` must be a literal. | All six |
+| `rangeFrame(id, start, end)` | The box around some of a text field's characters | Web, iOS, macOS and Linux |
 | `querySelectorAll(selector)` | The `id`s of the elements that carry a word you declared | Web |
-| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web |
-
-`elementFromPoint` and `elementsFromPoint` are in the language, and every host refuses them. To find the row under a finger, put the handler on the row.
+| `langOf(id)` | The language of the text there. See [the language of a section](contract.md#the-language-of-a-section) | All six |
+| `scrollMetrics(id)` | Where a scroller is and how much it holds. See [Is there more below?](#is-there-more-below) | Web, iOS, Android, macOS and Linux |
+| `elementFromPoint(x, y)` | The `id` of the element in front at a point. See [What is under the pointer?](#what-is-under-the-pointer) | Web |
+| `elementsFromPoint(x, y)` | The `id`s of all elements at a point, front to back | Web |
 
 `frame`, `measure` and `rangeFrame` return a `Geometry`:
 
@@ -52,15 +53,15 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 - **Actions only.** In a view, a `derive` or a `fn`, the compiler reports `type-geometry-outside-action`. To keep a measurement, store it in state.
 - **A read sees the layout from before the action.** If an action makes a box taller and then calls `frame`, it gets the old height. Read first, then write.
-- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`. The compiler warns `lower-geometry-id` when nothing has a literal `id`, but not in an app that computes any of its `id`s.
+- **A missing `id` does not fail.** All four numbers are 0 and `unavailable` is `true`, and `langOf` gives the page's language. The compiler warns `lower-geometry-id` when no element can have the `id`. It cannot tell when an element's whole `id` is computed.
 
 ## Natural height
 
-On the web, `measure` gives the height the element would have if its `height` were `auto`, so you can open a collapsed box to its full size. On iOS, macOS, Android, Linux and in `exact test`, it gives the height the element has now. A box held at 50 pixels around 90 pixels of content measures 90 on the web and 50 elsewhere.
+On the web, `measure` gives the height the element would have if its `height` were `auto`, so you can open a collapsed box to its full size. On the other hosts and in `exact test`, it gives the height the element has now. A box held at 50 pixels around 90 pixels of content measures 90 on the web and 50 elsewhere.
 
 ## Is there more below?
 
-`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` are the numbers of the `scroll` event, so an action can read them before anybody scrolls. Here `resize` runs once when the feed appears, and again when its size changes:
+`scrollMetrics(id)` answers for a `scroll`, a `list`, or a box with `overflow`. Its `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight`, `clientWidth` and `clientHeight` mean what they mean in a `scroll` event, and an action can read them before anybody scrolls. This works on the web, iOS, Android, macOS and Linux. Here `resize` runs once when the feed appears, and again when its size changes:
 
 ```contract
 component App:
@@ -78,7 +79,36 @@ component App:
         text "More below"
 ```
 
-The answer is `none` when nothing on the screen with that `id` scrolls. A virtualized list answers with its whole height, the rows it has measured and its estimate for the rest. To follow the position while it changes, use the `scroll` event.
+- The answer is `none` when nothing on the screen with that `id` scrolls.
+- At the end, `scrollTop + clientHeight` is exactly `scrollHeight`. In a `scroll` event the sum can differ from it by less than 1, because a browser or a device can stop a fraction of a pixel before or after the end. Allow for that when you compare them there.
+- A virtualized list answers with its whole height, the rows it has measured and its estimate for the rest.
+- On iOS and macOS, the part of a scroller behind a bar or the keyboard counts neither as content nor as `clientHeight`. The `scroll` event counts it in both, so do not compare a height from one with a height from the other.
+- Everywhere except on the web, a scroller that moves both down and across answers with one offset, as its `scroll` event does, and 0 for the other. It answers `scrollTop`, unless it sets only `overflow-x` or lays its content out in a row.
+- To follow the position while it changes, use the `scroll` event.
+
+## What is under the pointer?
+
+Put a handler on the element itself when you can: it then runs only for that element, on every host. When a drag crosses many elements, ask for the one under the pointer. This works on the web:
+
+```contract
+component App:
+  state picked = "none"
+  action pick(e: PointerEvent):
+    if e.buttons == 1:
+      picked = (match elementFromPoint(e.clientX, e.clientY) { case some(id) => id, case none => picked })
+  view:
+    column gap=8:
+      row pointerdown=pick pointermove=pick testId="cells":
+        for n in range(5) key=n:
+          view id=`cell-${n}` width=32 height=32 background-color=(picked == `cell-${n}` ? "Highlight" : "ButtonFace")
+      text picked testId="picked"
+```
+
+- `elementFromPoint` returns the `id` of the front element, or of the nearest element around it that has an `id`. A press on the text in a row gives the `id` of the row. It returns `none` when no element there has one.
+- `elementsFromPoint` returns the `id`s of all elements at the point, front to back, with the elements around them. It leaves out elements without an `id`.
+- `x` and `y` are `clientX` and `clientY` of a pointer event: CSS pixels from the top left of the window.
+- Both see what a pointer would hit. They pass over an element with `pointer-events="none"` and the parts that a scroller cuts off. While a modal dialog is open, they see only the dialog.
+- In an app that is embedded in another page, `elementFromPoint` returns `none` where an element of that page is in front.
 
 ## Place a panel beside a button
 
@@ -104,11 +134,11 @@ component App:
           text "Placed under the button"
 ```
 
-It passes on all five hosts. The panel is an ordinary element, so a press outside does not close it, as it closes a [popover](interactions.md#popovers). Measure only for a layout that a popover cannot give you, or for Linux, which has menus but no other popovers.
+This example passes `exact check` on all six hosts. The panel is an ordinary element, so a press outside does not close it, as it closes a [popover](interactions.md#popovers). Measure only for a layout that a popover cannot give you, or for Linux, which has menus but no other popovers.
 
 ## Put a toolbar over selected text
 
-`selectionchange` reports the selection, and `rangeFrame` says where it is. This works on the web and macOS:
+`selectionchange` reports the selection, and `rangeFrame` says where it is. This works on the web, iOS and macOS. Linux has `rangeFrame` but no `selectionchange`, so call it from another action there:
 
 ```contract
 component App:
@@ -137,12 +167,13 @@ component App:
 ```
 
 - The offsets count UTF-16 units, as JavaScript does. Two equal offsets give the position of the caret.
-- On macOS, pass the offsets from the event. Any others are `unavailable`.
-- On the web, a password field is always `unavailable`.
+- Any range of the text works, also one that nobody selected and one in a word that an input method is still composing. A range over several lines gives the box around all of them.
+- A password field is `unavailable`, and so is a range past the end of the text.
+- On Linux, an offset inside an emoji is `unavailable`. So is a range in a read-only field with `markup="markdown"`, which shows the text without its marks. While an input method is composing, a range that reaches past the caret is `unavailable`, and in an `input` so is one with right-to-left letters in or before it, or with no letters up to its end. A Linux window that shows a `collection` refuses `rangeFrame`.
 
 ## Find elements by a word
 
-On the web, `querySelectorAll` lists the elements that carry a `data-*` word. Declare the word in `app.json` with `"data": ["paint"]`, and select it with `[data-paint~="accent"]`, the only form of selector it takes:
+On the web, `querySelectorAll` lists the elements that carry a `data-*` word. Select the word with `[data-paint~="accent"]`, the only form of selector it takes:
 
 ```contract
 component App:
@@ -157,13 +188,22 @@ component App:
       text found.toString() testId="found"
 ```
 
+Declare the word in `app.json`:
+
+```json app.json
+{
+  "app": { "id": "com.example.accents", "name": "Accents" },
+  "data": ["paint"]
+}
+```
+
 It returns the `id`s of the elements on screen, in page order, and skips an element that has no `id`.
 
 ## Test it
 
 Save this test in `app.test.contract` beside the scrolling example. Run `exact test` to lay out the rows and check when the action scrolls.
 
-```contract
+```contract-test
 test "a row below the fold scrolls into view, and a visible one stays put":
   tap "show-9"
   clock settle

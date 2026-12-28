@@ -1,6 +1,6 @@
 --- a/delivery/src/boot.rs
 +++ b/delivery/src/boot.rs
-@@ -636,21 +636,15 @@
+@@ -636,23 +636,17 @@
          schema_version: u32,
      ) -> Result<Option<QuarantinedRelease>> {
          let release = boot.active.ok_or(Error::BootStage)?.id;
@@ -19,6 +19,8 @@
          if fallback.is_none() && !self.embedded.reads(schema_version) {
              return Ok(None);
          }
+         #[cfg(feature = "refusals")]
+         self.begin_refusals(boot.quarantine);
          boot.quarantine = boot.quarantine.checked_add(1).ok_or(Error::LaunchRecord)?;
          boot.healthy = None;
 -        boot.active = fallback.as_ref().map(|(release, _)| *release);

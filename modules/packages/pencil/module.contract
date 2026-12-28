@@ -1,0 +1,6 @@
+type PencilGesture = { phase: PencilPhase, preferredAction: PencilAction }
+
+module:
+  view pencil-interaction:
+    event doubleTap(gesture: PencilGesture)
+    event squeeze(gesture: PencilGesture)

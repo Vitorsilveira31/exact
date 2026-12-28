@@ -1,9 +1,12 @@
 check = """cargo.exe test --locked --release -p exact-windows -p exact-windows-form \
-    --features exact-windows/quads,exact-windows/directwrite,exact-windows-form/gpu-fields \
-    --bin exact-windows-form --test shaders --test mixed -- --ignored --test-threads=1 \
+    --features exact-windows/player,exact-windows/quads,exact-windows/directwrite,exact-windows-form/gpu-fields \
+    --lib --bin exact-windows-form --test window_encoder --test shaders --test mixed -- --ignored --test-threads=1 \
     seeded_labels_match_hardware_readback seeded_native_text_resize_releases_the_composition_buffer \
     seeded_device_field_preserves_selection_geometry_and_ink paired_field_copy_cost \
-    seeded_hardware_repaint_matches_a_fresh_field seeded_display_change_recovers_the_field_device"""
+    seeded_hardware_repaint_matches_a_fresh_field seeded_display_change_recovers_the_field_device \
+    seeded_a_paused_clip_shows_the_frame_it_sought_as_sharp_as_its_box \
+    seeded_video_retains_one_pixel_lines_and_seeks_while_paused \
+    a_stalled_receiver_bounds_input_and_stop_drains_the_queue decode_a_requested_keyframe_during_capture"""
 
 builds = "Run Windows Cargo from the Linux subsystem on a Windows host with hardware graphics."
 exclusive = ["build-directory", "windows-desktop"]
@@ -11,12 +14,13 @@ exclusive = ["build-directory", "windows-desktop"]
 gate = false
 daily = true
 platform = "linux"
-paths = ["host/windows", "host/linux/src"]
+paths = ["host/windows", "modules/schema/src/local/install/window-capture", "host/linux/src"]
 requires = [
     'test "$EXACT_WINDOWS_DESKTOP" = 1',
     'test "$EXACT_WINDOWS_GPU" = 1',
     "command -v cargo.exe",
+    "where.exe ffmpeg",
     "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
 ]
 
-reason = "Check D3D11 readback and resize, Direct2D selection, repaint and display recovery in one signed-in session."
+reason = "Use a desktop with an H.264 decoder, hardware HEVC encoding and ffmpeg to check video seeks, frame detail, keyframes and encoder backpressure. Check D3D11 readback and resize, Direct2D selection, repaint and display recovery in one signed-in session."

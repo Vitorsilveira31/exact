@@ -456,11 +456,11 @@ impl<R: Clone> Blocks for Rows<R> {
 }
 
 impl<R> Rows<R> {
-    pub fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             repr: Repr::Empty,
             #[cfg(test)]
-            work: crate::apply_work::Counter::default(),
+            work: crate::apply_work::Counter::NONE,
         }
     }
 

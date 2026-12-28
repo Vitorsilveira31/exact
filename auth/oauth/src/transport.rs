@@ -1,8 +1,8 @@
-use crate::{config::parse_endpoint, AuthError};
+use crate::{config::parse_endpoint, AuthConfig, AuthError, BodyFormat, TokenRequest};
 use serde::Deserialize;
-use std::{borrow::Cow, time::Duration};
+use std::{borrow::Cow, collections::BTreeMap, time::Duration};
 use ureq::tls::{RootCerts, TlsConfig};
-use url::Url;
+use url::{form_urlencoded, Url};
 
 const BODY_LIMIT: u64 = 32 * 1024;
 
@@ -57,6 +57,26 @@ impl TokenResponse {
         reply.subject = profile.sub;
         reply.issuer = issuer.to_owned();
         Self::checked(reply).map_err(|_| AuthError::InvalidUserInfo)
+    }
+
+    /// An answer that names its account at `path`. Its issuer, when it gives none, is
+    /// `issuer`, whose endpoint answered.
+    fn with_subject_at(body: &[u8], path: &str, issuer: &str) -> Result<Self, AuthError> {
+        use serde_json::Value;
+        let answer: Value = bounded(body)?;
+        let subject = path
+            .split('.')
+            .try_fold(&answer, |value, name| value.get(name));
+        let mut reply = Self::bearer(body)?;
+        reply.subject = match subject {
+            Some(Value::String(subject)) => subject.clone(),
+            Some(Value::Number(id)) if !id.is_f64() => id.to_string(),
+            _ => return Err(AuthError::InvalidTokenResponse),
+        };
+        if reply.issuer.is_empty() {
+            reply.issuer = issuer.to_owned();
+        }
+        Self::checked(reply)
     }
 
     fn bearer(body: &[u8]) -> Result<TokenFields, AuthError> {
@@ -154,16 +174,7 @@ pub struct LoopbackHttpTransport;
 
 impl TokenTransport for LoopbackHttpTransport {
     fn exchange(&self, endpoint: &Url, form: &str) -> Result<TokenResponse, AuthError> {
-        let mut endpoint = parse_endpoint(endpoint.as_str())
-            .filter(|url| url.scheme() == "http")
-            .ok_or(AuthError::InvalidConfig(
-                "Use a loopback HTTP token URL for the fixture.",
-            ))?;
-        let host = endpoint.authority().to_owned();
-        endpoint
-            .set_host(Some("127.0.0.1"))
-            .map_err(|_| AuthError::TokenTransport)?;
-        post(&endpoint, form, Some(&host))
+        post(&with_scheme(endpoint, "http")?, form, None)
     }
 }
 
@@ -173,14 +184,93 @@ pub struct HttpsTokenTransport;
 
 impl TokenTransport for HttpsTokenTransport {
     fn exchange(&self, endpoint: &Url, form: &str) -> Result<TokenResponse, AuthError> {
-        let endpoint = parse_endpoint(endpoint.as_str())
-            .filter(|url| url.scheme() == "https")
-            .ok_or(AuthError::InvalidConfig("Use an HTTPS token URL."))?;
-        post(&endpoint, form, None)
+        post(&with_scheme(endpoint, "https")?, form, None)
     }
 }
 
-fn post(endpoint: &Url, form: &str, host: Option<&str>) -> Result<TokenResponse, AuthError> {
+/// The token endpoint of one configuration, over HTTPS or loopback HTTP as its address says,
+/// asked in the form its [`TokenRequest`] gives.
+#[derive(Clone)]
+pub struct ServiceTransport {
+    issuer: String,
+    request: Option<Box<TokenRequest>>,
+}
+
+impl ServiceTransport {
+    pub fn new(config: &AuthConfig) -> Self {
+        Self {
+            issuer: config.issuer.clone(),
+            request: config.token_request.clone(),
+        }
+    }
+}
+
+impl TokenTransport for ServiceTransport {
+    fn exchange(&self, endpoint: &Url, form: &str) -> Result<TokenResponse, AuthError> {
+        let service = self.request.as_deref().map(|r| (r, self.issuer.as_str()));
+        post(&with_scheme(endpoint, endpoint.scheme())?, form, service)
+    }
+}
+
+fn with_scheme(endpoint: &Url, scheme: &str) -> Result<Url, AuthError> {
+    parse_endpoint(endpoint.as_str())
+        .filter(|url| url.scheme() == scheme)
+        .ok_or(AuthError::InvalidConfig(
+            "Use an HTTPS token URL, or loopback HTTP for the fixture.",
+        ))
+}
+
+/// The session's `form` as `request` has the service take it: its body and content type. The
+/// grant type joins the query of `endpoint` for a JSON body.
+fn encoded(
+    request: &TokenRequest,
+    endpoint: &mut Url,
+    form: &str,
+) -> Result<(String, &'static str), AuthError> {
+    let renamed = |name| match (name, &request.username_field) {
+        (Cow::Borrowed("username"), Some(field)) => Cow::Borrowed(field.as_str()),
+        (name, _) => name,
+    };
+    let fields = form_urlencoded::parse(form.as_bytes()).map(|(k, v)| (renamed(k), v));
+    match request.format {
+        BodyFormat::Form => {
+            let mut body = form_urlencoded::Serializer::new(String::new());
+            Ok((body.extend_pairs(fields).finish(), FORM))
+        }
+        BodyFormat::Json => {
+            let fields: BTreeMap<_, _> = fields.collect();
+            if let Some(grant) = fields.get("grant_type") {
+                endpoint.query_pairs_mut().append_pair("grant_type", grant);
+            }
+            let body = serde_json::to_string(&fields).map_err(|_| AuthError::TokenTransport)?;
+            Ok((body, "application/json"))
+        }
+    }
+}
+
+const FORM: &str = "application/x-www-form-urlencoded";
+
+/// Send `form` to `endpoint`, to a service with its own request format when `service` gives
+/// it and the issuer.
+fn post(
+    endpoint: &Url,
+    form: &str,
+    service: Option<(&TokenRequest, &str)>,
+) -> Result<TokenResponse, AuthError> {
+    let mut endpoint = endpoint.clone();
+    let host = (endpoint.scheme() == "http").then(|| endpoint.authority().to_owned());
+    if host.is_some() {
+        endpoint
+            .set_host(Some("127.0.0.1"))
+            .map_err(|_| AuthError::TokenTransport)?;
+    }
+    let (body, content) = match service {
+        Some((request, _)) => {
+            let (body, content) = encoded(request, &mut endpoint, form)?;
+            (Cow::Owned(body), content)
+        }
+        None => (Cow::Borrowed(form), FORM),
+    };
     let agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
@@ -197,13 +287,16 @@ fn post(endpoint: &Url, form: &str, host: Option<&str>) -> Result<TokenResponse,
         .new_agent();
     let mut request = agent
         .post(endpoint.as_str())
-        .header("Content-Type", "application/x-www-form-urlencoded")
+        .header("Content-Type", content)
         .header("Accept", "application/json");
     if let Some(host) = host {
         request = request.header("Host", host);
     }
+    for (name, value) in service.iter().flat_map(|(request, _)| &request.headers) {
+        request = request.header(name, value);
+    }
     let mut response = request
-        .send(form.as_bytes())
+        .send(body.as_bytes())
         .map_err(|_| AuthError::TokenTransport)?;
     let status = response.status().as_u16();
     let body = response
@@ -212,7 +305,16 @@ fn post(endpoint: &Url, form: &str, host: Option<&str>) -> Result<TokenResponse,
         .limit(BODY_LIMIT)
         .read_to_vec();
     match (response.status().is_success(), body) {
-        (true, Ok(body)) => TokenResponse::from_json(&body),
+        (true, Ok(body)) => match service {
+            Some((
+                TokenRequest {
+                    subject_field: Some(path),
+                    ..
+                },
+                issuer,
+            )) => TokenResponse::with_subject_at(&body, path, issuer),
+            _ => TokenResponse::from_json(&body),
+        },
         (true, Err(_)) => Err(AuthError::InvalidTokenResponse),
         (false, body) => Err(TokenResponse::refusal(status, &body.unwrap_or_default())),
     }

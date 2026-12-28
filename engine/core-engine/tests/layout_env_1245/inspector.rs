@@ -321,177 +321,8 @@ component App:
     assert!(!scene.inert(node_id(&mut engine, "rename")));
 }
 
-#[test]
-fn keyed_info_requires_a_keyed_sheet_and_unique_valid_routes() {
-    for src in [
-        SOURCE.replace("navigationPresentation=\"modal\"", ""),
-        SOURCE.replace("navigationInspector=true", "navigationInspector=false"),
-        SOURCE.replace("for l in", "for e in"),
-        SOURCE.replace(
-            "navigationKey=`${e.id}` navigationPresentation",
-            "navigationKey=\"info\" navigationPresentation",
-        ),
-    ] {
-        assert!(contract::compile(&src).is_err(), "{src}");
-    }
-    let mut plan = compile(SOURCE);
-    plan.route_inspectors.push(plan.route_inspectors[0].clone());
-    assert!(Plan::decode(&plan.encode()).is_err());
-    plan.route_inspectors.pop();
-    for route in [0, 1, 3] {
-        plan.route_inspectors[0].route.0 = route;
-        assert!(Plan::decode(&plan.encode()).is_err());
-    }
-}
-
-#[cfg(exact_native)]
-#[test]
-fn keyed_info_back_guard_survives_sheet_to_inspector_move() {
-    let src = SOURCE
-        .replace("    info \"/info\"", "      second \"/detail/second\":\n        info \"/detail/second/info\"")
-        .replace("            link href=\"/info\"", r#"            link href="/detail/second" height=64:
-              text "Go deeper"
-        if e.name == "second":
-          column navigationKey=`${e.id}` testId="second" position="absolute" inset=0:
-            header:
-              h2 "Second Landmark"
-            link href="/detail/second/info""#)
-        .replace("  action pop:", "  action guarded:\n    if segment == \"Activities\":\n      nav = back(nav)\n    else:\n      segment = \"Activities\"\n  action pop:");
-    for guard_info in [true, false] {
-        let guarded = if guard_info {
-            src.replace(
-                "button \"Close\" press=pop",
-                "button id=\"back\" press=guarded \"Close\"",
-            )
-        } else {
-            src.replace("            link href=\"/detail/second/info\"", "            button id=\"back\" press=guarded \"Leave\"\n            link href=\"/detail/second/info\"")
-        };
-        let plan = compile(&guarded);
-        let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 810.).viewport())).unwrap();
-        engine.attach_app(exact_core_engine::ExactApp::new(plan), true, || {});
-        engine.open("/detail/second/info").unwrap();
-        let mut scene = Snapshot::default();
-        sync_snapshot(&mut engine, &mut scene);
-        let id = node_id(&mut engine, "info");
-        let owner = ContentOwnerId {
-            node: id,
-            generation: scene.item(id).unwrap().node.generation,
-        };
-        let visit = scene
-            .entries()
-            .into_iter()
-            .find(|(e, _)| e.node == id)
-            .unwrap()
-            .0
-            .visit;
-        assert_eq!(
-            engine.resize_with_sample(sample_at(1024., 810.)),
-            Verdict::Accepted
-        );
-        sync_snapshot(&mut engine, &mut scene);
-        assert_eq!(
-            engine.attach_inspector(visit, owner, true),
-            Verdict::Accepted
-        );
-        sync_snapshot(&mut engine, &mut scene);
-        let second = node_id(&mut engine, "second");
-        let selected = |scene: &Snapshot| {
-            let rows = scene.entries();
-            let row = rows.into_iter().find(|(e, _)| e.node == second).unwrap().0;
-            assert_eq!(row.column, 1);
-            assert_ne!(row.back_guarded(), guard_info);
-            assert!(!scene.inert(second));
-            row.visit
-        };
-        let original = selected(&scene);
-        for target in ["/detail/second/info", "/detail/second"] {
-            let entry = scene
-                .entries()
-                .into_iter()
-                .find(|(e, _)| e.visit == visit)
-                .unwrap()
-                .0;
-            assert_eq!(entry.back_guarded(), guard_info);
-            assert_eq!(entry.column, 3);
-            assert_eq!(engine.post(exact_engine_api::Event::Back), Verdict::Queued);
-            assert_eq!(engine.run(), Verdict::Accepted);
-            sync_snapshot(&mut engine, &mut scene);
-            assert_eq!(engine.url(), target);
-            assert_eq!(selected(&scene), original);
-        }
-    }
-}
-
-#[test]
-fn keyed_info_replacement_must_establish_its_own_attachment() {
-    use exact_engine_api::Event;
-    let src = SOURCE
-        .replace("    info \"/info\"", "      info \"/detail/info\"")
-        .replace("href=\"/info", "href=\"/detail/info")
-        .replace("for l in [\"one\"]", "for l in [segment]")
-        .replace(
-            "press=selectActivities",
-            "press=selectActivities testId=\"change\"",
-        );
-    let plan = compile(&src);
-    for attach in [false, true] {
-        let mut engine =
-            CoreEngine::new(&plan, 1, host(sample_at(1024., 810.).viewport())).unwrap();
-        engine.open("/detail/info").unwrap();
-        let mut scene = Snapshot::default();
-        sync_snapshot(&mut engine, &mut scene);
-        let id = node_id(&mut engine, "info");
-        let owner = ContentOwnerId {
-            node: id,
-            generation: scene.item(id).unwrap().node.generation,
-        };
-        let visit = scene
-            .entries()
-            .into_iter()
-            .find(|(e, _)| e.node == id)
-            .unwrap()
-            .0
-            .visit;
-        assert_eq!(
-            engine.attach_inspector(visit, owner, true),
-            Verdict::Accepted
-        );
-        sync_snapshot(&mut engine, &mut scene);
-        let node = node_id(&mut engine, "change");
-        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
-        let id = node_id(&mut engine, "info");
-        let fresh = ContentOwnerId {
-            node: id,
-            generation: scene.item(id).unwrap().node.generation,
-        };
-        assert_ne!(owner, fresh);
-        let row = scene
-            .entries()
-            .into_iter()
-            .find(|(e, _)| e.visit == visit)
-            .unwrap()
-            .0;
-        assert_eq!(row.node, id);
-        assert_ne!(row.modal_group, 0);
-        assert_eq!(engine.attach_inspector(visit, owner, true), Verdict::Idle);
-        assert_eq!(
-            engine.attach_inspector(visit, fresh, attach),
-            if attach {
-                Verdict::Accepted
-            } else {
-                Verdict::Idle
-            }
-        );
-        sync_snapshot(&mut engine, &mut scene);
-        assert_eq!(scene.inert(node_id(&mut engine, "detail")), !attach);
-        assert_eq!(engine.post(Event::Back), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
-        assert_eq!(engine.url(), if attach { "/" } else { "/detail" });
-    }
-}
+#[path = "keyed_info.rs"]
+mod keyed_info;
 
 #[cfg(exact_native)]
 #[test]
@@ -680,7 +511,7 @@ fn mounted_presentation_controls_both_the_scene_and_the_pane_bounds() {
     let source = r#"
 routes nav:
   home "/":
-    checkout "/checkout" ROUTE detents="STOPS"
+    checkout "/checkout" ROUTE
 component App:
   view:
     main navigationBack="back" width="100%" height="100%":
@@ -689,7 +520,7 @@ component App:
           column navigationKey=`${e.id}` testId="storefront":
             text "Store"
         if e.name == "checkout":
-          column navigationKey=`${e.id}` navigationPresentation="REQUEST" position="absolute" inset=0 testId="checkout":
+          column navigationKey=`${e.id}` navigationPresentation=(e.name == "checkout" ? "REQUEST" : "") position="absolute" inset=0 testId="checkout":
             text "Checkout"
 "#;
     for (route, stops, request, width, expected) in [
@@ -697,11 +528,17 @@ component App:
         ("modal-on-compact", "large", "push", 402., Push),
         ("modal-on-compact", "large", "modal", 980., Sheet),
         ("modal", "fit-content,large", "fullscreen", 402., FullScreen),
+        ("fullscreen", "", "push", 402., Push),
+        ("", "", "modal", 402., Sheet),
+        ("", "", "modal", 980., Sheet),
+        ("", "", "fullscreen", 402., FullScreen),
+        ("", "", "push", 402., Push),
     ] {
+        let detents = format!("detents=\"{stops}\"");
+        let detents = if stops.is_empty() { "" } else { &detents };
         let plan = compile(
             &source
-                .replace("ROUTE", route)
-                .replace("STOPS", stops)
+                .replace("ROUTE", &format!("{route} {detents}"))
                 .replace("REQUEST", request),
         );
         let mut engine =
@@ -949,6 +786,21 @@ component App:
             button "Other" press=choose("medium") testId="other"
             button "Bump" press=bump testId="bump"
 "#;
+    let page = source.replace(r#"modal detents="large 300""#, "").replace(
+        "navigationSelectedDetent=stop",
+        r#"navigationPresentation="modal" navigationDetent="300 large" navigationSelectedDetent=stop"#,
+    );
+    let both = page.replace(
+        r#"detail "/detail""#,
+        r#"detail "/detail" modal detents="large 300""#,
+    );
+    for (source, large, small) in [(source, 1, 2), (&both, 1, 2), (&page, 2, 1)] {
+        check_selection(source, large, small);
+    }
+}
+
+#[cfg(exact_native)]
+fn check_selection(source: &str, large: u32, small: u32) {
     let plan = compile(source);
     let mut engine = grouped::uikit(&plan, host(sample_at(390., 810.).viewport()));
     engine.open("/detail").unwrap();
@@ -957,12 +809,12 @@ component App:
     let root = node_id(&mut engine, "detail");
     let mut grabber = 1;
     for (id, expected, request) in [
-        ("", 2, 0),
-        ("grow", 1, 1),
-        ("bump", 1, 1),
-        ("grow", 1, 2),
+        ("", small, 0),
+        ("grow", large, 1),
+        ("bump", large, 1),
+        ("grow", large, 2),
         ("other", 0, 0),
-        ("shrink", 2, 4),
+        ("shrink", small, 4),
         ("clear", 1, 5),
     ] {
         if !id.is_empty() {
@@ -1265,4 +1117,201 @@ fn split_collapsed_distinguishes_nested_rows_and_a_hidden_sidebar() {
         assert_eq!(node_text(&mut engine, &scene, "both"), text);
         assert_eq!(node_frame(&mut engine, &scene, "selected").2, width);
     }
+}
+
+const HIDING: &str = r#"
+routes nav:
+  library "/" split Library width=320 minWidth=700 empty=Empty:
+    article "/article" Article
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Library:
+  action open:
+    nav = push(nav, "/article")
+  view:
+    column position="absolute" inset=0 testId="library":
+      button "Open" press=open testId="open"
+      list virtualized=true height=400 estimated-item-height=50 testId="rows":
+        for n in range(100) key=n:
+          row height=50:
+            text `${n}`
+component Article:
+  action reveal:
+    showPane("library")
+  action focus:
+    hidePane("library")
+  view:
+    column position="absolute" inset=0 testId="article":
+      text `${paneHidden(nav, "library")} ${splitCollapsed(nav, "library")}` testId="answers"
+      button "Show" press=reveal testId="show"
+      button "Hide" press=focus testId="hide"
+      list virtualized=true height=400 estimated-item-height=50 testId="text":
+        for n in range(100) key=n:
+          row height=50:
+            text `${n}`
+component Empty:
+  action offer:
+    showPane("library")
+  view:
+    column position="absolute" inset=0 testId="empty":
+      text `${paneHidden(nav, "library")} ${splitCollapsed(nav, "library")}` testId="library-is"
+      button "Show the library" press=offer testId="offer"
+"#;
+
+/// Whoever hides the library, the article gets its place, and nothing else changes.
+#[test]
+fn a_hidden_pane_leaves_the_route_and_both_scroll_positions() {
+    let plan = compile(HIDING);
+    let wide = sample_at(1200., 800.);
+    let mut engine = split_reader(&plan, wide);
+    engine.open("/article").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (port, y) in [("rows", 700.), ("text", 900.)] {
+        let node = node_id(&mut engine, port);
+        let motion = exact_engine_api::ScrollMotion::Offset(y);
+        engine.post(exact_engine_api::Event::Scroll {
+            node,
+            motion,
+            position: None,
+        });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        sync_snapshot(&mut engine, &mut scene);
+    }
+    let visits = |engine: &CoreEngine| engine.slot_by_name("nav").cloned();
+    let before = visits(&engine);
+    let check = |engine: &mut CoreEngine,
+                 scene: &mut Snapshot,
+                 answers: &str,
+                 library: f32,
+                 article: f32| {
+        sync_snapshot(engine, scene);
+        assert_eq!(node_text(engine, scene, "answers"), answers);
+        assert_eq!(node_frame(engine, scene, "library").2, library);
+        assert_eq!(node_frame(engine, scene, "article").2, article);
+        let hidden = answers.starts_with("true");
+        assert_eq!(engine.column_rects()[0].visible, !hidden || article == 600.);
+        let page = node_id(engine, "library");
+        assert_eq!(scene.inert(page), hidden || article == 600.);
+        for (port, y) in [("rows", 700.), ("text", 900.)] {
+            let node = node_id(engine, port);
+            let position = engine.probe_window_position(node).unwrap();
+            assert_eq!(position.offset, y, "{port} at {answers}");
+        }
+        assert_eq!(visits(engine), before);
+    };
+    check(&mut engine, &mut scene, "false false", 320., 880.);
+    // The app, and then the system's own control for route 1.
+    for app in [true, false] {
+        if app {
+            press(&mut engine, &mut scene, "hide");
+        } else {
+            assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
+        }
+        check(&mut engine, &mut scene, "true false", 320., 1200.);
+        if app {
+            press(&mut engine, &mut scene, "show");
+        } else {
+            assert_eq!(engine.set_split_width(1, u32::MAX), Verdict::Accepted);
+        }
+        check(&mut engine, &mut scene, "false false", 320., 880.);
+    }
+    // The choice waits while the window has one column.
+    press(&mut engine, &mut scene, "hide");
+    check(&mut engine, &mut scene, "true false", 320., 1200.);
+    engine.resize_with_sample(sample_at(600., 800.));
+    check(&mut engine, &mut scene, "true true", 600., 600.);
+    engine.resize_with_sample(wide);
+    check(&mut engine, &mut scene, "true false", 320., 1200.);
+    engine.resize_with_sample(sample_at(600., 800.));
+    press(&mut engine, &mut scene, "show");
+    check(&mut engine, &mut scene, "false true", 600., 600.);
+    engine.resize_with_sample(wide);
+    check(&mut engine, &mut scene, "false false", 320., 880.);
+}
+
+/// With nothing open, the placeholder tells that the library is hidden, and shows it again. It
+/// keeps up with the window while a narrow one covers it.
+#[test]
+fn a_placeholder_reads_the_choice_and_the_room() {
+    let plan = compile(HIDING);
+    let mut engine = split_reader(&plan, sample_at(1200., 800.));
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    let check = |engine: &mut CoreEngine, scene: &mut Snapshot, library: &str, width: f32| {
+        sync_snapshot(engine, scene);
+        assert_eq!(node_text(engine, scene, "library-is"), library);
+        assert_eq!(node_frame(engine, scene, "empty").2, width);
+    };
+    check(&mut engine, &mut scene, "false false", 880.);
+    assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
+    check(&mut engine, &mut scene, "true false", 1200.);
+    engine.resize_with_sample(sample_at(600., 800.));
+    sync_snapshot(&mut engine, &mut scene);
+    assert_eq!(node_text(&mut engine, &scene, "library-is"), "true true");
+    engine.resize_with_sample(sample_at(1200., 800.));
+    check(&mut engine, &mut scene, "true false", 1200.);
+    press(&mut engine, &mut scene, "offer");
+    check(&mut engine, &mut scene, "false false", 880.);
+}
+
+/// The page of a list and the person each hide it, and neither answers for the other. An app that
+/// names one of its lists lets the person hide the others too.
+#[test]
+fn a_pane_is_in_view_while_neither_its_page_nor_the_person_hides_it() {
+    let plan = compile(
+        r#"
+routes nav:
+  tab library "/" split width=320 minWidth=700:
+    article "/article"
+  tab archive "/archive" split width=300 minWidth=700:
+    item "/item"
+component App:
+  state closed = false
+  action turn:
+    closed = !closed
+  action other:
+    nav = select(nav, "archive")
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" width="100%" height="100%":
+      button "Turn" press=turn testId="turn"
+      button "Other" press=other testId="other"
+      text (paneHidden(nav, "library") ? "hidden" : "shown") testId="answer"
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationSplit=(e.name != "library" ? "" : closed ? "collapsed" : "280") position="absolute" inset=0:
+          text e.name
+"#,
+    );
+    let mut engine = split_reader(&plan, sample_at(1200., 800.));
+    engine.open("/article").unwrap();
+    let mut scene = Snapshot::default();
+    let mut check = |engine: &mut CoreEngine, answer: &str, columns: &[(u32, bool)]| {
+        sync_snapshot(engine, &mut scene);
+        let rects = engine.column_rects();
+        let found: Vec<_> = rects.iter().map(|c| (c.width_px, c.visible)).collect();
+        assert_eq!(found, columns);
+        assert_eq!(node_text(engine, &scene, "answer"), answer);
+    };
+    check(&mut engine, "shown", &[(280, true), (920, true)]);
+    assert_eq!(engine.set_split_width(1, 0), Verdict::Accepted);
+    check(&mut engine, "hidden", &[(280, false), (1200, true)]);
+    let press = |engine: &mut CoreEngine, name| {
+        let node = node_id(engine, name);
+        engine.post(exact_engine_api::Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    press(&mut engine, "turn");
+    check(&mut engine, "hidden", &[(1200, true)]);
+    assert_eq!(engine.set_split_width(1, u32::MAX), Verdict::Accepted);
+    check(&mut engine, "shown", &[(1200, true)]);
+    press(&mut engine, "turn");
+    check(&mut engine, "shown", &[(280, true), (920, true)]);
+
+    press(&mut engine, "other");
+    check(&mut engine, "shown", &[(300, true), (900, true)]);
+    let archive = 1 + plan.route_splits[1].route.0;
+    assert_eq!(engine.set_split_width(archive, 0), Verdict::Accepted);
+    check(&mut engine, "shown", &[(300, false), (1200, true)]);
 }

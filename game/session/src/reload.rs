@@ -151,7 +151,8 @@ impl<V: ViewStorage> Session<V> {
         )
     }
 
-    fn adopt_staged_using(
+    /// Save-first adoption with the same fallible renderer setup as [`Self::make_using`].
+    pub fn adopt_staged_using(
         &mut self,
         make: impl FnOnce(u32, u64) -> Result<(Origin, Renderer), Refusal>,
         save: &[u8],
@@ -170,8 +171,8 @@ impl<V: ViewStorage> Session<V> {
             let identity = [origin.identity, Identity::default()][usize::from(dropped)];
             #[cfg(not(target_arch = "wasm32"))]
             if s.record_selections {
-                let new = renderer.record_selections();
-                new.expect("a renderer just made has no producer");
+                let recording = renderer.record_selections();
+                recording.map_err(refusal::registration)?;
             }
             #[cfg(not(target_arch = "wasm32"))]
             match origin.native_producers.take() {

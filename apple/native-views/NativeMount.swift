@@ -170,7 +170,7 @@ final class NativeMount {
   func configure(
     owner: AnyObject, parent: ExactNativeView, node: UInt32, generation: UInt32,
     payload: String, accepted: Bool = false, deferMount: (() -> Void)? = nil,
-    measure: @escaping (CGSize) -> Void = { _ in },
+    measure: @escaping (CGSize, CGFloat?) -> Void = { _, _ in },
     deliver: @escaping (SceneNativeEvent, String) -> Void
   ) throws {
     let sep = payload.utf8.firstIndex(of: 0)
@@ -248,9 +248,9 @@ final class NativeMount {
           self.pendingEvents?.append { deliver(kind.scene, value) }
         }
       },
-      onIntrinsicSize: { [weak self] size in
+      onIntrinsicSize: { [weak self] size, firstBaseline in
         guard let self, self.nonce == mine else { return }
-        measure(size)
+        measure(size, firstBaseline)
       })
     #if DEVELOPMENT
       let result = Result { try factory.create(module: module, props: props, events: events) }

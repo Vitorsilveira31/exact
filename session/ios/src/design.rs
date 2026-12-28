@@ -10,7 +10,7 @@ pub fn prepare(
     name: &str,
     value: &str,
 ) -> Result<(String, Option<Vec<u8>>, Option<BuildInput>), String> {
-    let mut session = contract::CompileSession::new();
+    let mut session = contract::CompileSession::for_target(Some(super::edit::TARGET));
     prepare_in(&mut session, bundle, source, current, name, value)
 }
 

@@ -69,6 +69,36 @@ fn seeded_desktop_roles_keep_unpainted_parents_and_hidden_ancestors() {
     assert_eq!(find("Stop").state & mask, 0);
 }
 
+#[test]
+fn a_description_pair_in_a_grouped_list_is_one_stop() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        dl:
+          dt:
+            text "Meaning"
+          dd:
+            text "Cat"
+"#,
+    )
+    .unwrap();
+    let host = Host::boot(plan, "/", (), (), (360, 380)).unwrap();
+    let controls = replies(host, [Action::End]).remove(0).controls;
+    let shown = controls.iter().filter(|c| !c.hidden && !c.name.is_empty());
+    let read: Vec<_> = shown
+        .map(|c| (native::structure(c.role), c.name.as_str()))
+        .collect();
+    assert_eq!(read, [(Some(Ar::Group), "Meaning, Cat")]);
+    for text in ["Meaning", "Cat"] {
+        assert!(
+            controls.iter().any(|c| c.title == text && c.hidden),
+            "{text}"
+        );
+    }
+}
+
 pub(super) fn mount(c: &Control) -> Native {
     mount_with(&Default::default(), c)
 }
@@ -86,6 +116,19 @@ fn mount_with(cache: &native::Mounts, c: &Control) -> Native {
     .unwrap();
     native.apply(c, 0, &mut Default::default());
     native
+}
+
+/// Waits for a frame with the keyboard focus. Wayland can map a window before it gives it the focus.
+pub(super) fn wait_for_focus(window: &Window) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    composition::wait_for_editor_frame(window);
+    while !window.is_active() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "window did not activate"
+        );
+        composition::wait_for_editor_frame(window);
+    }
 }
 
 #[gtk4::test]
@@ -126,7 +169,7 @@ fn seeded_text_takes_the_size_the_engine_measured() {
     let mut native = mount(home);
     let label = native.widget.clone().downcast::<gtk4::Label>().unwrap();
     for (w, h) in [(wide, tall), (wide / 2, tall + 20), (wide + 30, tall / 2)] {
-        (home.rect.w, home.rect.h) = (w, h);
+        (home.rect.w, home.rect.h, home.span) = (w, h, w as f32);
         native.apply(home, 0, &mut Default::default());
         assert_eq!(label.measure(Horizontal, -1).1, w);
         assert_eq!(label.measure(Vertical, w).1, h);
@@ -204,7 +247,9 @@ fn seeded_scroll_content_follows_the_document_allocation() {
         port.apply(&Port {
             extent: (width, height),
             hide_bars: true,
+            leftward: false,
             joins_press: false,
+            across: false,
             quiet: None,
             rows: None,
             program: None,
@@ -233,7 +278,9 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
     scroll.apply(&Port {
         extent: (320, 640),
         hide_bars: true,
+        leftward: false,
         joins_press: true,
+        across: false,
         quiet: None,
         program: None,
         rows: None,
@@ -268,15 +315,7 @@ fn seeded_keyboard_focus_clears_pinned_controls_without_pulling_pointer_focus() 
         .build();
     let _editors = native::Editors::watch(&window, tx);
     window.present();
-    // Wayland can map the window before granting keyboard focus.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while !window.is_active() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "window did not activate"
-        );
-        composition::wait_for_editor_frame(&window);
-    }
+    wait_for_focus(&window);
     let axis = scroll.window.vadjustment();
     let settle = || {
         while glib::MainContext::default().iteration(false) {}
@@ -390,6 +429,8 @@ fn seeded_worker_waits_to_open_services_and_propagates_refusal() {
     assert_eq!(calls.try_recv(), Err(mpsc::TryRecvError::Empty));
     let font = text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -411,6 +452,8 @@ fn seeded_opening_size_stops_at_the_first_non_resize() {
             start(
                 text::Font {
                     row: 22.,
+                    edges: 0.,
+                    slider: 0.,
                     round: true,
                     theme: Some(pango::FontDescription::from_string("Sans 11")),
                 },
@@ -684,6 +727,7 @@ fn seeded_list_item_joins_with_its_pressable() {
         target: None,
         hide: false,
         area: Default::default(),
+        anchor: None,
     }));
     ordinary(child, &old);
     child.meta.popover = None;
@@ -1062,7 +1106,7 @@ fn seeded_pressable_owns_its_face_and_keyboard_focus() {
     }
 }
 
-fn button_window(input: Sender<Action>) -> WindowState {
+pub(super) fn button_window(input: Sender<Action>) -> WindowState {
     let root = gtk4::Overlay::new();
     let window = Window::builder().child(&root).build();
     let fixed = Fixed::new();
@@ -1076,7 +1120,12 @@ fn button_window(input: Sender<Action>) -> WindowState {
         commands: None,
         #[cfg(feature = "commands")]
         workspace: None,
+        #[cfg(feature = "commands")]
+        unshown: Default::default(),
+        #[cfg(feature = "tray")]
+        tray: None,
         gesture: None,
+        motion: None,
         reorder: None,
         receipt: Rc::default(),
         name: String::new(),
@@ -1085,11 +1134,13 @@ fn button_window(input: Sender<Action>) -> WindowState {
         #[cfg(feature = "world-trial")]
         game_output: None,
         fixed,
+        pins: Default::default(),
         layers: layers::Display::new(&root, &window, input.clone(), Default::default()),
         editors: Rc::default(),
         body: gtk4::ScrolledWindow::new(),
         card: Rc::new(native::DialogSlot::new(&root)),
         card_background: Default::default(),
+        veil: Default::default(),
         mounts: Default::default(),
         return_to: None,
         back: None,
@@ -1097,6 +1148,8 @@ fn button_window(input: Sender<Action>) -> WindowState {
         serial: Rc::default(),
         widgets: HashMap::new(),
         spare: None,
+        parked: Default::default(),
+        details: Default::default(),
         sources: Default::default(),
         #[cfg(feature = "providers")]
         views: Default::default(),
@@ -1229,6 +1282,10 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
         text("Café", color="#006400", font-size=16)
       button(appearance="none", display="flex", press=pick, width=240, height=40):
         text("Cafés", color="#006400", font-size=16)
+      button(appearance="none", display="flex", press=pick, width=240, height=40):
+        text("Sale", text-decoration="underline #00ff00")
+      button(appearance="none", display="flex", press=pick, width=240, height=40):
+        text("Sale", text-decoration="underline #ff0000")
 "##,
     )
     .unwrap();
@@ -1249,20 +1306,28 @@ fn seeded_bare_caption_shares_only_matching_runs_in_one_window() {
         button.apply(c, 0, sources);
         let attrs = button.caption_attributes();
         assert_eq!(attrs, text::attrs(c));
-        attrs
+        (attrs, button)
     };
     let rows: Vec<_> = controls
         .iter()
         .filter(|c| c.kind == Kind::Pressable)
         .collect();
-    let attrs: Vec<_> = rows.iter().map(|c| bind(c, &mut sources)).collect();
-    assert_eq!(attrs.len(), 4);
+    let mut attrs: Vec<_> = rows.iter().map(|c| bind(c, &mut sources).0).collect();
+    assert_eq!(attrs.len(), 6);
+    // Only the colour of its line changes.
+    let [green, red] = [rows[4], rows[5]];
+    assert!(green.title == red.title && green.runs == red.runs);
+    let (_, mut button) = bind(green, &mut sources);
+    button.apply(red, 0, &mut sources);
+    assert_eq!(button.caption_attributes(), attrs[5]);
+    assert_ne!(attrs[4], attrs[5]);
+    attrs.truncate(4);
     assert_eq!(attrs[0].as_ptr(), attrs[1].as_ptr(), "rebuilt the same run");
     assert_ne!(attrs[1], attrs[2]);
     assert_ne!(attrs[2], attrs[3]);
     assert_ne!(
         attrs[3].as_ptr(),
-        bind(rows[3], &mut Default::default()).as_ptr()
+        bind(rows[3], &mut Default::default()).0.as_ptr()
     );
     for (attrs, row) in attrs.iter().zip(rows) {
         assert_eq!(*attrs, text::attrs(row));
@@ -1307,6 +1372,8 @@ fn seeded_close_keeps_presses_queued_behind_a_pending_paint() {
     ];
     let font = text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: None,
     };

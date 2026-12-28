@@ -74,9 +74,10 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
         swift_dir.join("RowRecycle.swift"),
         swift_dir.join("Applier.swift"),
         swift_dir.join("ApplierApply.swift"),
+        swift_dir.join("ApplierMount.swift"),
         swift_dir.join("ApplierTake.swift"),
         swift_dir.join("Reports.swift"),
-        swift_dir.join("Hover.swift"),
+        root().join("apple/hover/Hover.swift"),
         swift_dir.join("ImageView.swift"),
         swift_dir.join("ImageHost.swift"),
     ];
@@ -985,5 +986,104 @@ fn run_xctest(fixtures: &Path, scratch: &Path, simulator_id: &str) -> Result<()>
         "expected all 8 XCTest cases (press + scroll, control + seed, dev + release) to pass; see {}",
         log.display()
     );
+    Ok(())
+}
+
+#[test]
+#[ignore = "counts native objects and compares every page on an iOS simulator"]
+fn pager_reuses_the_departing_day() -> Result<()> {
+    let scratch = tempfile::tempdir_in(root().join("target"))?;
+    let fixtures = root().join("apple/tool/tests/list/row_recycle");
+    let source = stage_fixture(scratch.path(), &fixtures, "pager", "pager.contract")?;
+    let shim = scratch.path().join("xcrun");
+    fs::copy(fixtures.join("xcrun.py"), &shim)?;
+    fs::set_permissions(&shim, fs::Permissions::from_mode(0o755))?;
+    let search = std::env::var_os("PATH").unwrap();
+    let mut path = scratch.path().as_os_str().to_owned();
+    path.push(":");
+    path.push(&search);
+    let output = Command::new(env!("CARGO_BIN_EXE_exact-apple-tool"))
+        .args(["build", "simulator", "--app"])
+        .arg(source)
+        .env("PATH", path)
+        .env("EXACT_ROW_RECYCLE_TOOL_PATH", search)
+        .env("EXACT_ROW_RECYCLE_FIXTURES", fixtures)
+        .env("EXACT_ROW_RECYCLE_MODE", "pager")
+        .env("EXACT_HOURLY_PRODUCTS", scratch.path().join("products"))
+        .output()?;
+    assert!(
+        output.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stderr),
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let row: Value = serde_json::from_slice(&output.stdout)?;
+    let product: Product = serde_json::from_value(row["result"].clone())?;
+    let mut device = Simulator::named(&format!("pager-{}", std::process::id()))?;
+    device.install(&product)?;
+    let mut failures = vec![];
+    for mode in ["--dense", "--late"] {
+        let mut reference = vec![];
+        for kind in ["--original", "--reuse"] {
+            let report = device.documents(&product)?.join("pager.json");
+            if report.exists() {
+                fs::remove_file(report)?;
+            }
+            let pid = device.start(&product, &[mode, kind])?;
+            let reading = device.tree(&product, "pager.json", pid);
+            device.stop(pid)?;
+            let reading = reading?;
+            eprintln!("{mode} {kind} {reading}");
+            assert_eq!(reading["faults"], json!([]));
+            let rows = reading["rows"].as_array().unwrap();
+            let dense = mode == "--dense";
+            assert_eq!(rows.len(), if dense { 95 } else { 188 });
+            let turn = &rows.last().unwrap()["work"];
+            assert!(turn["width"].as_u64().unwrap() > turn["height"].as_u64().unwrap());
+            let pixels = rows
+                .iter()
+                .map(|r| r["pixels"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>();
+            let days = (0..91)
+                .map(|i| &pixels[if dense { i } else { 2 * i + 1 }])
+                .collect::<BTreeSet<_>>();
+            assert_eq!(days.len(), 91);
+            if kind == "--original" {
+                reference = pixels;
+                continue;
+            }
+            assert_eq!(reading["checked"], true, "no outgoing list to test");
+            for (i, (a, b)) in reference.iter().zip(&pixels).enumerate() {
+                if a != b {
+                    failures.push(format!("{mode} different pixels at step {i}"));
+                }
+            }
+            // The first day grows the band to three. The last day shrinks it to two.
+            for day in 2..90 {
+                let refill = &rows[if dense { day } else { 2 * day + 1 }];
+                let work = &refill["work"];
+                let native = &refill["objects"];
+                assert_eq!(refill["page"], day);
+                if work["recycled"].as_u64().unwrap_or(0) < 33
+                    || work["removed"].as_u64().unwrap_or(0) > 73
+                    || work["parented"].as_u64().unwrap_or(0) > 74
+                    || work["newView"].as_u64().unwrap_or(0) != 0
+                    || work["newLayer"].as_u64().unwrap_or(0) != 0
+                    || native["gesture"] != json!([0, 0, 0])
+                    || native["view"][0] != 0
+                    || native["layer"][0].as_u64().unwrap() > 4
+                {
+                    failures.push(format!("{mode} dismantled the day: {refill}"));
+                    break;
+                }
+            }
+            let second = &rows[rows.len() - 2];
+            assert_eq!(second["page"], 87);
+            assert_eq!(second["objects"]["gesture"], json!([0, 0, 0]));
+            assert!(second["work"]["recycled"].as_u64().unwrap() >= if dense { 33 } else { 66 });
+        }
+    }
+    device.delete()?;
+    assert!(failures.is_empty(), "{failures:#?}");
     Ok(())
 }

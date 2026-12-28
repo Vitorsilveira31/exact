@@ -1,6 +1,13 @@
 import UIKit
 
-typealias SwipeScrollBase = UIScrollView
+// An app can link both, and then a swipe row inherits from the scroller that reports drags.
+typealias DragScrollBase = UIScrollView
+typealias SwipeScrollBase = DragScroll
+struct Input { let target = (generation: UInt32(1), id: UInt32(0)) }
+enum InputKind { case scrolldragend }
+@MainActor func mainAxis(_ scroll: UIScrollView, at point: CGPoint? = nil) -> (
+  origins: (position: CGPoint, Void), Void
+) { ((point ?? scroll.contentOffset, ()), ()) }
 struct ExactSceneSite { let grouped_edges: UInt32 }
 struct Node { let frame: CGRect, generation: UInt32 }
 enum Table { case site }
@@ -20,11 +27,13 @@ final class Snapshot {
   func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool { !disabled || id != 1 }
   func name(_ id: UInt32) -> String { ["", "Pin", "", "Delete", "Reset"][Int(id)] }
   func inert(_ id: UInt32) -> Bool { false }
+  func nativeTarget(_ id: UInt32) -> Input? { nil }
 }
 final class SessionView: UIView, UIScrollViewDelegate {
   var views = [UInt32: UIView]()
   var snapshot: Snapshot? = Snapshot()
   func press(_ c: UIControl) {}
+  func nativeInput(_ target: Input, _ kind: InputKind, value: String) {}
 }
 @main struct Observe {
   @MainActor static func main() {
@@ -52,7 +61,7 @@ final class SessionView: UIView, UIScrollViewDelegate {
       scene.disabled = disabled
       scene.header.revision += 1
       _ = scroll.gestureRecognizerShouldBegin(scroll.panGestureRecognizer)
-      precondition(scroll.drag?.row.leading.first?.enabled == !disabled)
+      precondition(scroll.swipeDrag?.row.leading.first?.enabled == !disabled)
       if disabled {
         precondition(labels[0].accessibilityCustomActions?.map(\.name) == ["Reset", "Delete"])
         precondition(!held[0].actionHandler!(held[0]) && held[2].actionHandler!(held[2]))
@@ -63,12 +72,20 @@ final class SessionView: UIView, UIScrollViewDelegate {
     _ = swipeAccessibility(host, 5) { _ in [replacement] }
     precondition(labels.allSatisfy { $0.accessibilityCustomActions == nil })
     scroll.removeFromSuperview()
-    precondition(replacement.accessibilityCustomActions == nil && scroll.drag == nil)
+    precondition(replacement.accessibilityCustomActions == nil && scroll.swipeDrag == nil)
     precondition(!held[2].actionHandler!(held[2]))
     host.addSubview(scroll)
     check(["Pin", "Reset", "Delete"])
+    let listen = ElementAction(name: "Listen") { _ in true }
+    setElementActions(.named, [listen], on: labels[0])
+    precondition(
+      labels[0].accessibilityCustomActions?.map(\.name) == ["Listen", "Pin", "Reset", "Delete"])
+    scene.header.revision += 1
+    scroll.layoutSubviews()
+    precondition(labels[0].accessibilityCustomActions?.first === listen, "the row dropped Listen")
+    setElementActions(.named, [], on: labels[0])
     resetAuthoredSwipe(host, scroll)
-    precondition(scroll.drag == nil && scroll.contentInset.left == 17)
+    precondition(scroll.swipeDrag == nil && scroll.contentInset.left == 17)
     precondition(labels.allSatisfy { $0.accessibilityCustomActions == nil })
     scroll.tag = 6
     scroll.layoutSubviews()

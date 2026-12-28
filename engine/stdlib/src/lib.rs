@@ -5,10 +5,12 @@
 #![cfg_attr(exact_core_no_std, no_std)]
 #![forbid(unsafe_code)]
 extern crate alloc;
+pub mod locale;
 pub mod number;
 pub mod shortcut;
 pub mod text;
 pub mod time;
+pub mod unicode;
 
 #[cfg(test)]
 mod tests;

@@ -138,7 +138,9 @@ pub(crate) fn sign(
     }
     check_host_plan(&app, &manifest)?;
     let lock = fs::File::open(dir.join("targets.pk8"))?;
-    lock.try_lock()?;
+    // Another release can be signing. A process that starts meanwhile can also hold a copy
+    // of a closed lock until it runs its own program.
+    lock.lock()?;
     let sequence = dir.join("sequence");
     if seq <= fs::read_to_string(&sequence)?.parse::<u64>()? {
         return Err("choose a sequence above the last signed release".into());
@@ -312,7 +314,8 @@ mod tests {
         let (name, asset) = (host.name, host.asset);
         let temp = tempfile::tempdir()?;
         let config = temp.path().join("input.json");
-        let linked = format!(r#""{name}","{name}.field""#);
+        let table = format!(r#","{name}.routes#a""#);
+        let linked = format!(r#""{name}","{name}.field"{table}"#);
         fs::write(
             &config,
             format!(
@@ -358,6 +361,10 @@ mod tests {
         let unlisted = bound(&[plan]).replace(&format!(r#""{name}","#), "");
         let error = issue(unlisted).unwrap_err().to_string();
         assert!(error.contains(&format!("with {name}")), "{error}");
+        if name == exact_delivery::MAC_HOST {
+            let error = issue(bound(&[plan]).replace(&table, "")).unwrap_err();
+            assert!(error.to_string().contains("route settings"), "{error}");
+        }
         issue(bound(&[plan]))?;
         fs::remove_file(&update)?;
         // The list also names each file built with the plan, so an older one is refused.

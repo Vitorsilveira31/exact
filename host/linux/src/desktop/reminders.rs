@@ -102,7 +102,7 @@ impl Receiver {
                 Some(Some(url)) => {
                     let destination = LaunchUrl::reminder(&url);
                     if destination.check(plan).is_ok() {
-                        *entry = destination;
+                        entry.turn(destination);
                     } else {
                         eprintln!("The reminder page is unavailable. Opening the start page.");
                     }

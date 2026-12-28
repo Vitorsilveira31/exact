@@ -1,0 +1,12 @@
+  view:
+    row:
+      column testId="source" width=wide:
+SOURCE
+      input type="range" testId="first" aria-label="Source width" value=wide
+      column testId="items" width=wide:
+        scroll testId="rows" height=100:
+          text "Row"
+      input type="range" testId="second" aria-label="Items width" value=wide
+      column testId="detail" flex=1:
+        input type="text" testId="title" aria-label="Title" value="Note"
+        textarea testId="body" aria-label="Body" value=""

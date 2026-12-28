@@ -1,5 +1,5 @@
 const windowPageKeys=new WeakMap();
-function windowPageRows(view,keyFn,emit,site,nodeKey,regionId){
+function windowPageRows(view,keyFn,emit,site,nodeKey,regionId/*row-content{*/,inputs/*}else{*//*}row-content*/){
   const {chain,length,version,previous}=view,parentKey=site[0]||'';
   let regions=windowPageKeys.get(chain);
   if(!regions)windowPageKeys.set(chain,regions=new Map());
@@ -46,6 +46,6 @@ function windowPageRows(view,keyFn,emit,site,nodeKey,regionId){
     const i=Number(k);
     if(!Number.isInteger(i)||i<0||i>=length)return;
     const page=i<start?entries[i]:chunk,j=i-page.start,rk=page.raw[j];
-    return out[i]={key:nodeKey+pre+/*qualified{*/JSON.stringify(rk)+']]'/*}else{*/rk/*}qualified*/,_i:j,_w:{src:page.src,raw:page.raw,emit,site}};
+    return out[i]={key:nodeKey+pre+/*qualified{*/JSON.stringify(rk)+']]'/*}else{*/rk/*}qualified*/,_i:j,_w:{src:page.src,raw:page.raw,emit,site/*row-content{*/,inputs/*}else{*//*}row-content*/}};
   }});
 }

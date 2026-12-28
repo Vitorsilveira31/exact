@@ -10,9 +10,9 @@ component App:
     pending = some(id)
   action confirm:
     confirmed = true
-  action finish:
+  action finish(choice: string?):
     confirmed = false
-    asked = asked.concat([target])
+    asked = asked.concat([`${target}${choice ?? ""}`])
     if target == "A":
       pending = some("B")
     else:
@@ -27,4 +27,5 @@ component App:
       text `${target} ${asked.join("")}` testId="result"
       dialog id="remove" role="alertdialog" bind=pending close=finish aria-label="Remove" testId="remove" -exact-exit-animation="out 40ms linear both":
         button "Cancel" commandfor="remove" command="close" testId="cancel"
+        button "Always" value="+" commandfor="remove" command="close" testId="always"
         button "Delete" press=confirm commandfor="remove" command="close" testId="confirm"

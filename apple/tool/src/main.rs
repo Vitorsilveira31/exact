@@ -91,7 +91,7 @@ fn operation(args: &[String]) -> Result<Outcome> {
                 .to_string()
         };
         let manifest = if verb == "pack-dev-sim" {
-            build::dev_host::pack_dev_sim(std::path::Path::new(out), &commit)?
+            build::dev_host::pack_dev_sim(std::path::Path::new(out), &commit, false)?
         } else {
             build::dev_host::pack_dev_device(std::path::Path::new(out), &commit)?
         };

@@ -148,7 +148,7 @@ fn two_splices_move_before_ack() {
                 expected_bytes.extend(v.to_le_bytes());
             }
             expected_bytes.extend(layout.color.to_le_bytes());
-            expected_bytes.extend([layout.direction as u8, layout.display as u8]);
+            expected_bytes.extend([layout.direction() as u8, layout.display as u8]);
             #[cfg(exact_typography)]
             expected_bytes.extend(layout.first_line().to_le_bytes());
         }

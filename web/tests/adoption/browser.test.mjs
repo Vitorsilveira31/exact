@@ -140,11 +140,12 @@ function editSource(needle, replacement) {
 }
 
 async function run(engine, row, mutate) {
-  // A cache row needs a persisted document. An eviction is a different history input.
+  // A cache row needs a persisted document. An eviction is a different history input. Chromium sometimes
+  // evicts a page whose field has the focus, on any site, and names no reason.
   for (let attempt=0;;attempt++) {
     const failures=await runOnce(engine,row,mutate);
     const evicted=failures.some(({name})=>name==='cached document');
-    if (!evicted || mutate || attempt===2 || failures.some(({name})=>name!=='cached document'&&!name.startsWith('Back '))) return failures;
+    if (!evicted || mutate || attempt===5 || failures.some(({name})=>name!=='cached document'&&!name.startsWith('Back '))) return failures;
   }
 }
 

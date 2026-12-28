@@ -14,6 +14,7 @@ pub(super) fn native<T>(operation: &str, run: impl FnOnce() -> T) -> Result<T, S
 
 mod compute;
 mod encode;
+mod layer_memory;
 mod link;
 mod present;
 mod timestamps;
@@ -23,6 +24,7 @@ pub(super) use encode::{
     TextureCopy, bind, bind_buffer, copy_buffer, copy_image, copy_region, draw, pass_color,
     pass_depth, pipeline_color, read, sizes, texture, write, write_rows, zero,
 };
+pub use layer_memory::LayerMemory;
 pub(super) use link::{LinkConfig, LinkControl, LinkThread, SendDrawable};
 pub(super) use present::*;
 pub(super) use timestamps::*;
@@ -98,6 +100,20 @@ unsafe extern "C" {
     safe fn exact_gpu_metal_display_link_class() -> bool;
     /// The shim's weak import of `CADisplayLink` (`availability.c`).
     safe fn exact_gpu_metal_ca_display_link_class() -> bool;
+    /// `<pthread/qos.h>`.
+    safe fn pthread_set_qos_class_self_np(class: u32, relative_priority: i32) -> i32;
+    /// `<sys/qos.h>`.
+    #[cfg(debug_assertions)]
+    safe fn qos_class_self() -> u32;
+}
+/// `QOS_CLASS_USER_INTERACTIVE` in `<sys/qos.h>`.
+pub(crate) const USER_INTERACTIVE: u32 = 0x21;
+/// Gives the calling thread the user-interactive quality of service, for a thread that makes
+/// frames. A thread that Rust starts has the default one, so on a busy system it waits its turn
+/// behind other work and its frames miss their refresh.
+pub fn raise_frame_thread() {
+    // It fails only for a thread that has opted out of quality of service, which stays as it was.
+    pthread_set_qos_class_self_np(USER_INTERACTIVE, 0);
 }
 /// Whether `CAMetalDisplayLink` exists here: the weak import is bound only
 /// on a system that has the class, with no version lookup.

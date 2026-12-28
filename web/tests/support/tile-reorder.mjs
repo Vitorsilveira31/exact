@@ -216,4 +216,36 @@ export function registerTileReorder(build, visit, cli) {
       }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
     });
   }
+  test('a tile reorder counts no departing tile', async () => {
+    const source = `keyframes leave:
+  to opacity=0
+component App:
+  state tiles = ["a", "b", "c", "d"]
+  state drops = "none"
+  action remove:
+    tiles = tiles.filter(k => k != "d")
+  action move(item: string, before: string?):
+    drops = item + "/" + (match before { case some(b) => b, case none => "end" })
+  view:
+    column:
+      button "Remove" press=remove testId="remove"
+      list id="tiles" width=212 display="flex" flex-direction="row" flex-wrap="wrap" reorderdrop=move:
+        for tile in tiles key=tile:
+          column width=100 height=60 -exact-exit-animation="leave 60s linear both":
+            button "Move" reorderFor="tiles" touch-action="none" aria-label=tile testId=tile
+      text drops testId="drops"
+`;
+    const {result,out} = build('leaving-tile',source,false);
+    expect(result.exitCode,result.stdout.toString()).toBe(0);
+    await visit(readFileSync(join(out,'index.html'),'utf8'), async (page,url) => {
+      await page.goto(url.href);
+      await page.locator('[data-reorderfor][tabindex="0"]').first().waitFor();
+      await page.getByTestId('remove').click();
+      expect(await page.locator('[data-exact-leaving]').count()).toBe(1);
+      await page.getByTestId('a').press('Space');
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Enter');
+      await page.getByText('a/c',{exact:true}).waitFor({timeout:3000});
+    }, path => /^\/(motion|exact-motion)\.[0-9a-f]{12}\.(wasm|mjs)$/.test(path) ? new Response(Bun.file(join(out,path))) : undefined);
+  },60000);
 }

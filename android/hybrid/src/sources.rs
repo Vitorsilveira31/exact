@@ -2,10 +2,10 @@
 use crate::{BootInputs, Session};
 use exact_core_engine::Capability;
 use exact_engine_api::{Call, CallFailure, Engine, Reply, Ticket, Verdict};
-use std::collections::{btree_map::Entry, BTreeMap};
-use std::sync::Arc;
+use std::collections::{btree_map::Entry, BTreeMap, VecDeque};
+use std::sync::{mpsc, Arc};
 
-#[cfg(any(feature = "ibex-carrier", exact_local_calls))]
+#[cfg(feature = "ibex-carrier")]
 compile_error!("only one carrier may drain app sources");
 
 pub type SourceResult = Result<Vec<u8>, CallFailure>;
@@ -90,17 +90,80 @@ pub(crate) fn start_provider(
     (wake, pump)
 }
 
+/// Keep the source on one worker. Only the session owner sees capabilities and
+/// queued calls, so a page change can withdraw work before it reaches the worker.
+pub fn query_worker<F>(wake: SourceWake, open: fn() -> F) -> impl FnMut(&mut dyn SourceSession, u64)
+where
+    F: FnMut(&str, &[u8]) -> Reply + 'static,
+{
+    let (send, jobs) = mpsc::channel::<(String, Vec<u8>)>();
+    let (done, replies) = mpsc::channel();
+    let notify = wake.clone();
+    let unavailable = || {
+        Err(CallFailure::new(
+            exact_engine_api::CallFailureKind::Unavailable,
+            "Rust query worker unavailable",
+        ))
+    };
+    let worker = std::thread::Builder::new().spawn(move || {
+        let mut source = None;
+        for (name, args) in jobs {
+            let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                source.get_or_insert_with(open)(&name, &args)
+            }));
+            let result = match answer {
+                Ok(Reply::Called(result)) => result,
+                _ => unavailable(),
+            };
+            if done.send(result).is_err() {
+                break;
+            }
+            notify();
+        }
+    });
+    let mut active = None;
+    let mut pending = VecDeque::<Call<Capability>>::new();
+    move |session, now| {
+        if let Some(cap) = &active {
+            let answer = match replies.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => Some(unavailable()),
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(answer) = answer {
+                session.complete_source(cap, answer, now);
+                active = None;
+            }
+        }
+        let revoked = session.take_source_cancels();
+        if !revoked.is_empty() {
+            pending.retain(|call| !revoked.contains(&call.capability.ticket()));
+        }
+        pending.extend(session.take_source_calls(now));
+        if active.is_none() {
+            if let Some(call) = pending.pop_front() {
+                active = Some(call.capability);
+                if worker.is_err() || send.send((call.source, call.args)).is_err() {
+                    wake();
+                }
+            }
+        }
+    }
+}
+
 // HTTP drains the engine's mixed cancellation queue. Keep only the calls handed to this provider.
 #[derive(Default)]
 pub(crate) struct SourceCalls {
+    #[cfg(exact_local_calls)]
+    pub(crate) pending: Vec<Call<Capability>>,
     issued: BTreeMap<Ticket, Capability>,
     dispatching: Option<Vec<Capability>>,
 }
 
 impl Session {
-    /// Check the auth fence before accepting any worker reply.
+    /// Take what other windows did before accepting any worker reply.
     pub fn owner_wake(&mut self, now_ms: u64) -> bool {
-        self.sync_auth_fence_at(now_ms) || self.dispatch_sources(now_ms)
+        self.wake_window(now_ms) || self.dispatch_sources(now_ms)
     }
 
     pub(crate) fn dispatch_sources(&mut self, now_ms: u64) -> bool {
@@ -133,6 +196,9 @@ impl SourceSession for Session {
     fn take_source_calls(&mut self, now_ms: u64) -> Vec<Call<Capability>> {
         self.drain_engine();
         self.pump_loader(now_ms);
+        #[cfg(exact_local_calls)]
+        let mut calls = std::mem::take(&mut self.source_calls.pending);
+        #[cfg(not(exact_local_calls))]
         let mut calls = self.engine.released_calls();
         calls.retain(|call| self.engine.check_reply_admitted(&call.capability).is_ok());
         let caps = calls.iter().map(|c| c.capability.clone());

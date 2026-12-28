@@ -39,11 +39,14 @@ impl File {
 }
 
 impl Sources {
-    pub fn read(app: &Path) -> Result<Self, String> {
+    /// The sources a page for `target` reads. Without a target, each `by platform` import
+    /// reads the file it names (LLP 1091).
+    pub fn read(app: &Path, target: Option<&str>) -> Result<Self, String> {
         let root = app.canonicalize().map_err(|e| e.to_string())?;
         let mut sources = Self::read_in(
             &root,
             &[],
+            target,
             |_| true,
             |error, sources| {
                 public_error(error, &root, |path| {
@@ -74,18 +77,22 @@ impl Sources {
     pub(crate) fn read_contracts(
         root: &Path,
         overlays: &[(PathBuf, String)],
+        target: Option<&str>,
         refuse: impl Fn(contract::CompileError) -> String,
     ) -> Result<Self, String> {
-        Self::read_in(root, overlays, is_contract, |error, _| refuse(error))
+        Self::read_in(root, overlays, target, is_contract, |error, _| {
+            refuse(error)
+        })
     }
 
     fn read_in(
         root: &Path,
         overlays: &[(PathBuf, String)],
+        target: Option<&str>,
         includes: impl Fn(&Path) -> bool,
         refuse: impl Fn(contract::CompileError, &[contract::Source]) -> String,
     ) -> Result<Self, String> {
-        let mut session = contract::CompileSession::new();
+        let mut session = contract::CompileSession::for_target(target);
         session.set_contract_overlays(overlays.to_vec());
         let graph = session.source_graph(&root.join("app.contract"));
         if let Some(error) = graph.errors.into_iter().next() {

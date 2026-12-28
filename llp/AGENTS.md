@@ -26,7 +26,7 @@
 
   - The id is `<number>/<slug>`, the slug in lowercase, digits and `-`. The number makes it unique in the record and finds its document; the slug says what it is and never changes. An id is never reused.
   - The statement is the document's own, one sentence naming the property it comes from (E11, §3); add no property the text does not state. No `|` in a cell.
-  - Put the check in one pair of backticks. Join required commands with ` && ` inside that span. Keep measurements and qualifications in the body. A `cargo test` must run at least one `#[test]` function of the targets it builds, read as the harness reads it: a test's name is its module path and function (`trial::comparison`), a filter before or after `--` selects the names that contain it, and under `--exact` only the name it equals. `—` only while the status is `unmeasured`.
+  - Put the check in one pair of backticks. Join required commands with ` && ` inside that span. Keep measurements and qualifications in the body. A `cargo test`, also behind variables or a wrapper such as `xvfb-run`, must run at least one `#[test]` function of the targets it builds, and one for each filter, read as the harness reads it: a test's name is its module path and function (`trial::comparison`), a filter before or after `--` selects the names that contain it, and under `--exact` only the name it equals. `—` only while the status is `unmeasured`.
   - The status is `holds` (the check passes), `fails` (it does not, and the document says so) or `unmeasured`.
   - A stub states no properties.
 

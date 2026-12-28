@@ -61,23 +61,24 @@ export function routeSlides(build, visit, cli) {
     });
   }
 
-  test('route slide requires a single web client stack', () => {
-    for (const [name, source, shell] of [
-      ['documents', pages, false],
-      ['split', pages.replace('column navigationKey=', 'column navigationSplit=280 navigationKey='), true],
-      ['modal', pages.replace('testId="detail"', 'navigationPresentation="modal" testId="detail"'), true],
-      ['tabs', pages.replace('home "/":', 'tab home "/":'), true],
-      ['other', pages.replace('push(nav, url)', 'go(nav, url)').replace('back(nav)', 'go(nav, "/")'), true],
-      ['saved', pages.replace('component App:', 'component App:\n  state prior = nav')
-        .replace('push(nav, url)', 'push(prior, url)').replace('back(nav)', 'back(prior)'), true],
-    ]) {
-      const {result, out} = build(name+'-slide', source, false, manifest(shell, 'slide'));
-      const check = Bun.spawnSync([cli,'check','web',join(out,'../app.contract'),'--json']);
-      for (const run of [check, result]) {
-        expect(run.exitCode).toBe(1);
-        expect(run.stdout.toString()).toContain('web_routes.transition');
-      }
+  for (const [name, source, shell] of [
+    ['documents', pages, false],
+    ['split', pages.replace('column navigationKey=', 'column navigationSplit=280 navigationKey='), true],
+    ['modal', pages.replace('testId="detail"', 'navigationPresentation="modal" testId="detail"'), true],
+    ['tabs', pages.replace('home "/":', 'tab home "/":'), true],
+    ['other', pages.replace('push(nav, url)', 'go(nav, url)').replace('back(nav)', 'go(nav, "/")'), true],
+    ['saved', pages.replace('component App:', 'component App:\n  state prior = nav')
+      .replace('push(nav, url)', 'push(prior, url)').replace('back(nav)', 'back(prior)'), true],
+  ]) test(`route slide requires a single web client stack / ${name}`, () => {
+    const {result, out} = build(name+'-slide', source, false, manifest(shell, 'slide'));
+    const check = Bun.spawnSync([cli,'check','web',join(out,'../app.contract'),'--json']);
+    for (const run of [check, result]) {
+      expect(run.exitCode, run.signalCode ?? run.stderr.toString()).toBe(1);
+      expect(run.stdout.toString()).toContain('web_routes.transition');
     }
+  });
+
+  test('a plain stack ships no route slide', () => {
     const {result, out} = build('plain-stack', pages, false, manifest(true));
     expect(result.exitCode, result.stdout.toString()).toBe(0);
     const html = readFileSync(join(out,'index.html'),'utf8');
@@ -323,9 +324,7 @@ component Move(visit: action()):
     const check = host => Bun.spawnSync([cli,'check',host,join(out,'../app.contract'),'--json']);
     if (!dev) {
       expect(check('web').exitCode).toBe(0);
-      const native = check('android');
-      expect(native.exitCode).toBe(1);
-      expect(native.stdout.toString()).toContain('web_routes.transition');
+      expect(check('android').exitCode).toBe(0);
     }
     await run(out, async (page,url) => {
       const errors = [];

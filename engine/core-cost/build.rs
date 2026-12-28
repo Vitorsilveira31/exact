@@ -2,12 +2,29 @@
 //! `engine/core-engine`'s product example builds Hello's: Hello, Hello with a button that
 //! counts presses, the E18 Rows plan, that plan in a scroll container and with a label on
 //! its rows' parent, its rows as a keyed list mounted whole and windowed, and Notes.
+#[cfg(not(exact_core_product))]
 use std::{env, fs, path::PathBuf};
 
+#[cfg(exact_core_product)]
+// The measuring process already compiled the plan. Its compiler and the link
+// generator cannot run with the reduced set of tables they selected.
+fn main() {
+    println!("cargo:rerun-if-env-changed=EXACT_CORE_LINKS");
+    let path = std::path::PathBuf::from(std::env::var_os("EXACT_CORE_LINKS").unwrap());
+    println!(
+        "cargo:rustc-env=OUT_DIR={}",
+        path.parent().unwrap().display()
+    );
+}
+
+#[cfg(not(exact_core_product))]
 #[path = "src/sources.rs"]
 mod sources;
 
+#[cfg(not(exact_core_product))]
 fn main() {
+    let level = env::var("OPT_LEVEL").expect("Cargo optimization level");
+    println!("cargo:rustc-env=EXACT_COST_OPT_LEVEL={level}");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo output directory"));
     let hello = "../../apps/hello/app.contract";
     let rows = "../cost/src/rows.contract";

@@ -5,7 +5,9 @@ import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Insets
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -122,12 +124,33 @@ internal fun WindowManager.LayoutParams.configureSheet(apiLevel: Int) {
     }
 }
 
-@Suppress("DEPRECATION")
-internal fun WindowInsets.sheetInsets() = if (Build.VERSION.SDK_INT >= 30) {
-    getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-} else {
-    systemWindowInsets
+/** Lay the window out behind a camera cutout, or beside it as Android does by default. */
+internal fun Window.fillCutout(fill: Boolean) = keepBarIcons {
+    attributes = attributes.apply {
+        layoutInDisplayCutoutMode = when {
+            !fill -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            Build.VERSION.SDK_INT >= 30 -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            else -> WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        }
+    }
 }
+
+/** What the page stays clear of. A window that fills the cutout counts it on every edge. */
+@Suppress("DEPRECATION")
+internal fun WindowInsets.sheetInsets(cutout: Boolean = false): Insets {
+    if (Build.VERSION.SDK_INT >= 30) {
+        val bars = WindowInsets.Type.systemBars() or WindowInsets.Type.ime()
+        return getInsets(if (cutout) bars or WindowInsets.Type.displayCutout() else bars)
+    }
+    val camera = displayCutout.takeIf { cutout } ?: return systemWindowInsets
+    return Insets.max(
+        systemWindowInsets,
+        Insets.of(camera.safeInsetLeft, camera.safeInsetTop, camera.safeInsetRight, camera.safeInsetBottom),
+    )
+}
+
+/** The upper corners of a full-size sheet are square at the top of the screen and round [topPx] pixels below it. */
+internal fun fullSizeCornerPx(radiusPx: Float, topPx: Int): Float = topPx.toFloat().coerceIn(0f, radiusPx)
 
 internal class SheetBarInsets(val extension: Int, val bottom: Int, val left: Int = 0, val right: Int = 0)
 
@@ -141,6 +164,8 @@ internal class SheetBars(
     val attached: Boolean,
 )
 
+internal fun needsLightIcons(luminance: Float): Boolean = luminance < 0.18f
+
 internal fun sheetBars(
     insets: SheetBarInsets,
     cardExtension: Int,
@@ -149,17 +174,18 @@ internal fun sheetBars(
     darkMode: Boolean,
     attached: Boolean,
     previous: SheetBars? = null,
+    lightStatus: Boolean = darkMode,
 ): SheetBars {
     // A translucent or lifted card leaves the dimmed page behind the icons.
     val ground = if (cardExtension > 0) surfaceLuminance else null
-    val lightIcons = if (ground == null) darkMode else ground < 0.18f
+    val lightIcons = if (ground == null) darkMode else needsLightIcons(ground)
     val scrim = if (!lightIcons && (narrow || ground == null)) minOf(insets.extension, insets.bottom) else 0
     // The controller may ignore icon colors set before attachment.
     if (previous != null && previous.attached == attached && previous.groundLuminance == ground &&
-        previous.lightStatusIcons == darkMode && previous.scrimHeight == scrim &&
-        previous.left == insets.left && previous.right == insets.right
+        previous.lightStatusIcons == lightStatus && previous.lightNavigationIcons == lightIcons &&
+        previous.scrimHeight == scrim && previous.left == insets.left && previous.right == insets.right
     ) return previous
-    return SheetBars(ground, darkMode, lightIcons, scrim, insets.left, insets.right, attached)
+    return SheetBars(ground, lightStatus, lightIcons, scrim, insets.left, insets.right, attached)
 }
 
 @Suppress("DEPRECATION")
@@ -167,10 +193,7 @@ internal fun FrameLayout.applySheetBars(window: Window, bars: SheetBars) {
     window.applySystemBarAppearance(bars.lightStatusIcons)
     val lightIcons = bars.lightNavigationIcons
     if (Build.VERSION.SDK_INT < 30) {
-        val decor = window.decorView
-        val flags = decor.systemUiVisibility or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-        val navigation = View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        decor.systemUiVisibility = if (lightIcons) flags and navigation.inv() else flags or navigation
+        window.decorView.showDarkIcons(!lightIcons, View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)
     } else if (lightIcons != bars.lightStatusIcons) {
         val navigation = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (lightIcons) 0 else navigation, navigation)
@@ -202,9 +225,10 @@ internal fun WindowInsets.sheetNavigationExtension(bottom: Int): Int {
     )
 }
 
-// A taller system bar can lift the content above navigation. Fill the entire gap to the edge.
+// A taller system bar can lift the content above navigation. Fill the entire gap to the edge, also while a
+// keyboard that leaves is lower than the bar.
 internal fun sheetNavigationExtension(bottom: Int, navigation: Int, ime: Int): Int =
-    if (navigation > 0 && ime == 0) bottom else 0
+    if (ime < navigation) bottom else 0
 
 // Extend only the card background into the backdrop's padding. Detents measure the content.
 internal fun FrameLayout.LayoutParams.setSheetHeight(contentHeight: Int, navigation: Int) {
@@ -446,6 +470,10 @@ internal class SheetDetentState {
     private var reportedWidth = 0
     private var reportedHeight = 0
     private var routed = false
+    // As the route lists them. [detents] then follow their heights.
+    private var declared: List<SheetDetent> = emptyList()
+    private var askedStop = 0
+    private var askedRequest = 0
     var detents: List<SheetDetent> = listOf(SheetDetent.FitContent)
         private set
     var implicitDefault: Boolean = true
@@ -486,17 +514,22 @@ internal class SheetDetentState {
         selectedIndex = detents.indexOf(shown)
     }
 
+    private val reservesHandleSpace get() = implicitDefault && grabberVisible
+
+    // A true result interrupts an active drag or settling animation. An overlay alone leaves both running.
     fun sync(detentsRaw: String, grabber: Int, canDismiss: Boolean = true, routed: Boolean = false): Boolean {
+        val couldDrag = canDrag
+        val hadInset = reservesHandleSpace
         this.routed = routed
-        val mode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
-        var changed = mode != grabberMode || this.canDismiss != canDismiss
-        grabberMode = mode
+        var changed = this.canDismiss != canDismiss
+        grabberMode = grabber.coerceIn(GRABBER_AUTO, GRABBER_HIDDEN)
         this.canDismiss = canDismiss
         if (appliedRaw != detentsRaw) {
             val prevSelected = detents.getOrNull(selectedIndex)
             val parsed = parseSheetDetents(detentsRaw, ordered = !routed)
             implicitDefault = detentsRaw.isBlank()
             detents = parsed
+            declared = parsed
             val preservedIdx = if (appliedRaw != null && prevSelected != null) {
                 parsed.indexOf(prevSelected)
             } else {
@@ -509,25 +542,40 @@ internal class SheetDetentState {
             selectedIndex = 0
             changed = true
         }
-        return changed
+        return changed || canDrag != couldDrag || reservesHandleSpace != hadInset
+    }
+
+    /**
+     * Select the height that a route asks for, counted from one as it lists them. Only a change of [stop] or
+     * [request] asks, so a height that the person dragged to outlives other writes.
+     */
+    fun follow(stop: Int, request: Int): Boolean {
+        if (stop == askedStop && request == askedRequest) return false
+        askedStop = stop
+        askedRequest = request
+        val asked = declared.getOrNull(stop - 1) ?: return false
+        return selectIndex(detents.indexOf(asked))
     }
 
     // Give the default handle its own space without pushing content below the window.
     fun handleInsetPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int {
-        if (!implicitDefault || !grabberVisible || contentHeightDp <= 0f || !contentHeightDp.isFinite()) return 0
+        if (!reservesHandleSpace || contentHeightDp <= 0f || !contentHeightDp.isFinite()) return 0
         val room = availHeightPx - ceil(contentHeightDp * density).toInt()
         return min((GRABBER_HEIGHT_DP * density).roundToInt(), room.coerceAtLeast(0))
     }
 
-    private fun heightPx(index: Int, contentHeightDp: Float, availHeightPx: Int, density: Float): Int =
-        resolveDetentHeightPx(detents[index], contentHeightDp, availHeightPx, density, implicitDefault) +
+    /** A stop that fills [availHeightPx] goes on for [reachPx], behind the status bar. */
+    private fun heightPx(index: Int, contentHeightDp: Float, availHeightPx: Int, density: Float, reachPx: Int = 0): Int {
+        val height = resolveDetentHeightPx(detents[index], contentHeightDp, availHeightPx, density, implicitDefault) +
             handleInsetPx(contentHeightDp, availHeightPx, density)
+        return if (height < availHeightPx) height else height + reachPx
+    }
 
-    fun resolveStopsPx(contentHeightDp: Float, availHeightPx: Int, density: Float): IntArray =
-        IntArray(detents.size) { heightPx(it, contentHeightDp, availHeightPx, density) }
+    fun resolveStopsPx(contentHeightDp: Float, availHeightPx: Int, density: Float, reachPx: Int = 0): IntArray =
+        IntArray(detents.size) { heightPx(it, contentHeightDp, availHeightPx, density, reachPx) }
 
-    fun currentHeightPx(contentHeightDp: Float, availHeightPx: Int, density: Float): Int =
-        heightPx(selectedIndex, contentHeightDp, availHeightPx, density)
+    fun currentHeightPx(contentHeightDp: Float, availHeightPx: Int, density: Float, reachPx: Int = 0): Int =
+        heightPx(selectedIndex, contentHeightDp, availHeightPx, density, reachPx)
 
     fun selectIndex(index: Int): Boolean {
         if (detents.isEmpty()) return false
@@ -623,11 +671,13 @@ internal class SheetCardLayout(
     private val availableHeightPx: () -> Int,
     private val onApplyHeightPx: (Int) -> Unit,
     private val onDragDismiss: () -> Unit,
+    private val gradients: ExactGradients? = null,
 ) : FrameLayout(context) {
     // Intercept a header drag before a field can hand the same move to the canvas.
     val content = FieldScrollLayout(context)
     private var openingCanvas: ExactCanvasView? = null
-    private val density: Float = context.resources.displayMetrics.density
+    private var gradientPage: SceneNode? = null
+    val density: Float = context.resources.displayMetrics.density
     private val touchSlop: Float = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
     private val topDragBandPx: Float = 36f * density
     private val grabberPillDrawable = GradientDrawable().apply {
@@ -656,6 +706,11 @@ internal class SheetCardLayout(
         }
     }
 
+    private var handleInset: Int = 0
+    /** How much of the card is behind the status bar. The page and the handle stay below that. */
+    private var overlap: Int = 0
+    /** The colour of that part where the card has none of its own. */
+    private var overlapArgb: Int = Color.TRANSPARENT
     private var lastGrabberVisible: Boolean = false
     private var lastGrabberArgb: Int = Int.MIN_VALUE
     private var lastGrabberCanCycle: Boolean = false
@@ -686,6 +741,29 @@ internal class SheetCardLayout(
         )
     }
 
+    override fun dispatchDraw(canvas: Canvas) {
+        if (FULL_SIZE_SHEETS && overlap > 0 && overlapArgb != Color.TRANSPARENT) {
+            canvas.save()
+            canvas.clipRect(0, 0, width, overlap)
+            canvas.drawColor(overlapArgb)
+            canvas.restore()
+        }
+        val page = gradientPage
+        if (EXACT_GRADIENTS_ENABLED && page != null) {
+            canvas.save()
+            canvas.translate(content.left.toFloat(), content.top.toFloat())
+            gradients?.drawBeyond(canvas, page, density, content.top, height - content.top)
+            canvas.restore()
+        }
+        super.dispatchDraw(canvas)
+    }
+
+    /** The card shows more than [page]: the handle above it, and the strip behind the navigation bar. */
+    fun syncGradient(page: SceneNode?) {
+        if (page != null || gradientPage != null) invalidate()
+        gradientPage = page
+    }
+
     fun mountCanvas(canvas: ExactCanvasView, restoring: Boolean) {
         content.addView(canvas, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         if (!restoring) openingCanvas = canvas
@@ -699,12 +777,25 @@ internal class SheetCardLayout(
         if (!hasFocus() || canvas.isFocused) canvas.focusSheetStart()
     }
 
+    private fun View.placeBelow(top: Int) {
+        val params = layoutParams as LayoutParams
+        if (params.topMargin == top) return
+        params.topMargin = top
+        layoutParams = params
+    }
+
+    /** Let [px] of the card lie behind the status bar, painted in [argb] where the card is transparent. */
+    fun raise(px: Int, argb: Int) {
+        if (argb != overlapArgb) invalidate()
+        overlapArgb = argb
+        overlap = px
+        content.placeBelow(handleInset + px)
+        grabberContainer.placeBelow(px)
+    }
+
     fun syncGrabber(visible: Boolean, pillArgb: Int, canCycle: Boolean, insetPx: Int = 0) {
-        val params = content.layoutParams as LayoutParams
-        if (params.topMargin != insetPx) {
-            params.topMargin = insetPx
-            content.layoutParams = params
-        }
+        handleInset = insetPx
+        content.placeBelow(insetPx + overlap)
         if (visible) {
             if (pillArgb != lastGrabberArgb) {
                 grabberPillDrawable.setColor(pillArgb)
@@ -861,7 +952,7 @@ internal class SheetCardLayout(
         }
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (ev.y <= topDragBandPx) {
+                if (ev.y <= topDragBandPx + overlap) {
                     activePointerId = ev.getPointerId(0)
                     downX = ev.x
                     downRawY = ev.getRawY(0)

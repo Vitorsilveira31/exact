@@ -1,5 +1,5 @@
 // Cookie sessions and account partitions (LLP 1172.009 E5, E11, E15).
-import {READING, LEAVING, publishFixture, accountRefusals} from './auth-cookie/fixtures.mjs';
+import {READING, LEAVING, clipboardPackage, publishFixture, accountRefusals} from './auth-cookie/fixtures.mjs';
 import {sourceCases} from './auth-cookie/sources.mjs';
 import {typescriptCases} from './auth-cookie/typescript.mjs';
 import {signOutCases} from './auth-cookie/sign-out.mjs';
@@ -1289,7 +1289,10 @@ const cases = {
   ...sourceCases({channel: CHANNEL, backend, install, openTab, pressed, text, until, held,
     site: (mode, name, source, app) => {
       const manifest = {...MANIFEST};
-      if (name === 'standalone') {
+      if (name === 'clipboard' || name === 'clipboard-ts') {
+        manifest.packages = [clipboardPackage];
+        manifest.grants = ['clipboard.write'];
+      } else if (name === 'standalone') {
         manifest.web_settings = {version: 1, slots: {other: {scope: 'window', from: [{key: 'old-draft'}]}}};
       } else if (name !== 'pure') manifest.modules = ['app-sources'];
       return staticPublication(publish(name + mode, source, manifest, mode === 'development', app));

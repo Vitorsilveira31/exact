@@ -1,5 +1,6 @@
 //! Native gesture registration and style observation (LLP 1215.002).
 
+use super::program::{GestureProgramEvent, SwipeHaptic};
 use super::{GestureDsl, GestureError, GestureRuntime, ProgramId};
 use crate::{
     Change, Engine, Property, TimingFunction, Transition, TransitionProperty, Transitions, Value,
@@ -30,6 +31,22 @@ pub fn observe_style(
 }
 
 impl GestureRuntime {
+    /// A change of gesture keeps the live node's pose. Recycling it clears both the
+    /// authored origin and any offset where the last gesture left it.
+    pub fn unregister_host(
+        &mut self,
+        engine: &mut Engine,
+        node: u64,
+        replacing: bool,
+    ) -> Vec<GestureProgramEvent> {
+        if replacing {
+            return self.unregister_node(node, engine);
+        }
+        let events = self.detach_node(node, engine);
+        engine.remove(node);
+        events
+    }
+
     /// Seed the pose and install the platform spring. The host can inspect the declaration
     /// that produced these programs without parsing the gesture a second time.
     pub fn register_host(
@@ -37,6 +54,17 @@ impl GestureRuntime {
         engine: &mut Engine,
         node: u64,
         dsl: &str,
+    ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
+        self.register_host_with_default(engine, node, dsl, SwipeHaptic::Outward)
+    }
+
+    /// A host that plays cues only on request supplies its default for each unnamed choice.
+    pub fn register_host_with_default(
+        &mut self,
+        engine: &mut Engine,
+        node: u64,
+        dsl: &str,
+        default: SwipeHaptic,
     ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
         let now = engine.now();
         for property in [
@@ -59,6 +87,6 @@ impl GestureRuntime {
             );
             let _ = engine.set_transitions(node, Transitions(vec![spring]));
         }
-        self.register_dsl_with_clauses(node, dsl)
+        self.register_dsl_with_clauses(node, dsl, default)
     }
 }

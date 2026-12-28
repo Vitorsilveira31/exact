@@ -1,0 +1,36 @@
+routes nav:
+  home "/"
+  photo "/photo/:id"
+component App:
+  state pressed = 0
+  state top = 0
+  action show(id: number):
+    nav = push(nav, path("photo", `${id}`))
+  action close:
+    nav = back(nav)
+  action press:
+    pressed = pressed + 1
+  action away:
+    top = 600
+  view:
+    main width="100%" height="100%" position="relative" navigationBack="back":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` navigationBar="auto" position="absolute" inset=0 background-color="#ffffff":
+          if e.name == "home":
+            header:
+              h2 "Photos"
+            scroll flex-grow=1 flex-basis=0 scrollTop=top:
+              for n in range(12) key=n:
+                button aria-label=`Photo ${n}` press=show(n) padding=20 width="fit-content":
+                  if n == 0:
+                    image "assets/mark.png" alt="" sharedElement=`photo-${n}` width=100 height=100 border-radius=20 background-color="#9c0000" box-shadow="0 8px 0 #00ff00"
+                  else:
+                    box width=100 height=100 background-color="#c0c0ff"
+          else:
+            header:
+              h2 `Page ${e.params.id}`
+            text `Pressed ${pressed}` padding=20
+            button aria-label="Large" press=press padding=0 width=300 height=200 margin-left=40:
+              image "assets/mark.png" alt="" sharedElement=`photo-${e.params.id}` width=300 height=200 background-color="#9c0000" box-shadow="0 8px 0 #00ff00"
+            button "Scroll away" press=away min-height=60
+            button "Close" press=close min-height=60

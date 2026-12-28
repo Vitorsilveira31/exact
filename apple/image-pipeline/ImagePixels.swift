@@ -22,9 +22,24 @@ enum ImagePixels {
       data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
   }
 
+  /// The box of the uniform renderer, whose threads decode a picture for each size that they show.
+  static let whole = CGSize(width: 1 << 16, height: 1 << 16)
+
+  /// The picture as its file has it, or nil for one that its file turns.
+  static func undecoded(_ source: CGImageSource?) -> (CGImage, CGSize)? {
+    guard let source,
+      let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+      props[kCGImagePropertyOrientation] as? Int ?? 1 == 1,
+      let image = CGImageSourceCreateImageAtIndex(
+        source, 0, [kCGImageSourceShouldCache: false] as CFDictionary)
+    else { return nil }
+    return (image, CGSize(width: image.width, height: image.height))
+  }
+
   static func decode(
     _ source: CGImageSource?, pixels: CGSize, fit: UInt32, allowFullImage: Bool = false
   ) throws -> (CGImage, CGSize) {
+    if pixels == whole, let image = undecoded(source) { return image }
     return try decode(source, allowFullImage: allowFullImage) {
       longestEdge($0, pixels: pixels, fit: fit)
     }
@@ -113,24 +128,5 @@ enum ImagePixels {
     let flags = vImage_Flags(kvImageHighQualityResampling | kvImageDoNotTile)
     let result = withExtendedLifetime(bytes) { vImageScale_ARGB8888(&src, &dst, nil, flags) }
     return result == kvImageNoError ? context.makeImage() : nil
-  }
-}
-
-extension ExactAppFiles {
-  func source(_ name: String) throws -> CGImageSource? {
-    ImagePixels.source(try imageBytes(name))
-  }
-
-  func imageBytes(_ name: String, check: (FileHandle, Int) throws -> Void = { _, _ in }) throws
-    -> Data
-  {
-    let (file, _, size) = try open(name)
-    defer { try? file.close() }
-    try check(file, size)
-    guard size > 0, size <= ImagePixels.encodedLimit,
-      let data = try file.read(upToCount: size), data.count == size
-    else { throw CocoaError(.fileReadCorruptFile) }
-    try check(file, size)
-    return data
   }
 }

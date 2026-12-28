@@ -7,6 +7,8 @@ fn seeded_the_ground_is_one_word_until_a_partial_draw() {
         width: 24,
         height: 16,
         pixels: Vec::new(),
+        #[cfg(feature = "drawn-tiles")]
+        drawn: Default::default(),
     };
     let whole = frame.bounds();
     ground(&mut frame, GROUND);

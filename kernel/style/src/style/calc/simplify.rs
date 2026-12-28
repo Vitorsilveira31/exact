@@ -4,7 +4,7 @@
 //! hold their children in §10.13's order ([`sort`]), so equal values are
 //! equal trees.
 
-use super::{pick, Node, Unit};
+use super::{pick, EnvTerm, Node, Unit};
 
 /// The tree `root` simplified, every NaN the one NaN: CSS writes a NaN as
 /// `NaN`, whatever its sign or payload (§10.13), so the tree holds no other.
@@ -158,6 +158,110 @@ pub(super) fn negate(child: Node) -> Node {
     }
 }
 
+/// The unit of a calculation of a template's input and constants of that unit alone, a number
+/// where they have none. With the input written out it folds to one value, so it takes that
+/// value's place in a sum.
+fn settled(node: &Node) -> Option<Unit> {
+    let found = std::cell::Cell::new(Unit::Number);
+    let foreign = |n: &Node| match n {
+        Node::Value(_, unit) | Node::Env(EnvTerm::Input(unit)) if *unit != Unit::Number => {
+            !matches!(found.replace(*unit), was if was == Unit::Number || was == *unit)
+        }
+        Node::Env(EnvTerm::Input(_)) => false,
+        Node::Env(_) => true,
+        _ => false,
+    };
+    (node.inputs() != 0 && !node.any(&foreign)).then(|| found.get())
+}
+
+/// Gather the values that a sum adds to a settled child into one child, in the order written: the
+/// sum of large terms depends on it.
+fn settle(children: &mut Vec<Node>) {
+    let Some((live, unit)) = children
+        .iter()
+        .enumerate()
+        .find_map(|(i, n)| Some((i, settled(n)?)))
+    else {
+        return;
+    };
+    let first = children[..live]
+        .iter()
+        .position(|n| matches!(n, Node::Value(_, u) if *u == unit))
+        .unwrap_or(live);
+    let (mut group, rest): (Vec<_>, Vec<_>) = std::mem::take(children)
+        .into_iter()
+        .partition(|n| matches!(n, Node::Value(_, u) if *u == unit) || settled(n) == Some(unit));
+    let node = if group.len() == 1 {
+        group.pop().expect("one child")
+    } else {
+        Node::Sum(group)
+    };
+    *children = rest;
+    children.insert(first, node);
+}
+
+/// Let one input stand for the sum of two live terms and the values written in their unit.
+/// Returns that sum in source order, each term as a written value (`false`) or the sign of a
+/// live one (`true`). `None` if no sum adds the two in one unit.
+pub(super) fn join_inputs(node: &mut Node) -> Option<Vec<(f64, bool)>> {
+    let both = |n: &&mut Node| n.inputs() == 2;
+    let inner = match node {
+        Node::Value(..) | Node::Env(..) => None,
+        Node::Sum(c) | Node::Product(c) | Node::Min(c) | Node::Max(c) => c.iter_mut().find(both),
+        Node::Negate(c) | Node::Invert(c) => Some(&mut **c).filter(both),
+        Node::Clamp(c) => c.iter_mut().flatten().find(both),
+    };
+    if let Some(inner) = inner {
+        return join_inputs(inner);
+    }
+    let Node::Sum(children) = node else {
+        return None;
+    };
+    let unit = children.iter().find_map(live_unit)?;
+    let (mut terms, mut rest, mut at) = (Vec::new(), Vec::new(), None);
+    for child in std::mem::take(children) {
+        if sum_term(&child, unit, &mut terms) {
+            at.get_or_insert(rest.len());
+        } else {
+            rest.push(child);
+        }
+    }
+    let live = terms.iter().filter(|(_, live)| *live).count();
+    if live != 2 || !terms.iter().all(|(value, _)| value.is_finite()) {
+        return None;
+    }
+    rest.insert(at?, Node::Env(EnvTerm::Input(unit)));
+    *node = if rest.len() == 1 {
+        rest.pop().expect("one child")
+    } else {
+        Node::Sum(rest)
+    };
+    Some(terms)
+}
+
+fn live_unit(node: &Node) -> Option<Unit> {
+    match node {
+        Node::Env(EnvTerm::Input(unit)) => Some(*unit),
+        Node::Negate(c) => live_unit(c),
+        Node::Sum(c) => c.iter().find_map(live_unit),
+        _ => None,
+    }
+}
+
+/// Add `node` to the terms of `unit` if a sum can add it from left to right. A nested sum is
+/// added before what surrounds it, so it can only come first.
+fn sum_term(node: &Node, unit: Unit, terms: &mut Vec<(f64, bool)>) -> bool {
+    let term = match node {
+        Node::Value(value, u) if *u == unit => (*value, false),
+        Node::Env(EnvTerm::Input(u)) if *u == unit => (1., true),
+        Node::Negate(c) if matches!(**c, Node::Env(EnvTerm::Input(u)) if u == unit) => (-1., true),
+        Node::Sum(c) if terms.is_empty() => return c.iter().all(|c| sum_term(c, unit, terms)),
+        _ => return false,
+    };
+    terms.push(term);
+    true
+}
+
 /// A Sum node: its sums' children taken in, its values of one unit added
 /// into one (a zero kept: it is never simply removed), one child left the
 /// child.
@@ -165,13 +269,15 @@ fn sum(mut children: Vec<Node>) -> Node {
     if children.iter().any(|c| matches!(c, Node::Sum(_))) {
         let mut flat = Vec::with_capacity(children.len());
         for child in children {
+            let whole = settled(&child).is_some();
             match child {
-                Node::Sum(c) => flat.extend(c),
+                Node::Sum(c) if !whole => flat.extend(c),
                 c => flat.push(c),
             }
         }
         children = flat;
     }
+    settle(&mut children);
     let mut write = 0;
     for read in 0..children.len() {
         if let Node::Value(v, unit) = children[read] {
@@ -258,16 +364,17 @@ fn cmp_ascii_ci(a: &str, b: &str) -> std::cmp::Ordering {
 /// §10.13's order: the number, the percentage, the dimensions by unit
 /// (ASCII, case-insensitively), then every other child as it was.
 pub(super) fn sort(mut children: Vec<Node>) -> Vec<Node> {
-    let rank = |n: &Node| match n {
-        Node::Value(_, Unit::Number) => 0,
-        Node::Value(_, Unit::Percent) => 1,
-        Node::Value(..) => 2,
-        _ => 3,
+    let value = |n: &Node| match n {
+        Node::Value(_, u) => Some(*u),
+        n => settled(n),
     };
-    let unit = |n: &Node| match n {
-        Node::Value(_, u) => u.name(),
-        _ => "",
+    let rank = |n: &Node| match value(n) {
+        Some(Unit::Number) => 0,
+        Some(Unit::Percent) => 1,
+        Some(_) => 2,
+        None => 3,
     };
+    let unit = |n: &Node| value(n).map_or("", |u| u.name());
     // A stable sort keeps the others in their order
     children.sort_by(|a, b| {
         rank(a)

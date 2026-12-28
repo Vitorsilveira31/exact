@@ -28,11 +28,7 @@ pub(super) struct Sounds {
 impl WorkerCore {
     pub(super) fn publish_host_commands(&mut self) -> bool {
         #[allow(unused_mut)]
-        let mut wake = false;
-        #[cfg(any(exact_host_appkit, test))]
-        {
-            wake |= std::mem::take(&mut self.deadline_changed);
-        }
+        let mut wake = std::mem::take(&mut self.deadline_changed);
         #[cfg(exact_wakelock)]
         {
             // The held bit can change on a turn that publishes no scene.
@@ -79,7 +75,9 @@ impl WorkerCore {
             let mut writes = Vec::new();
             self.loaded
                 .engine
-                .take_clipboard_writes(|s| writes.push(s.to_owned()));
+                .take_clipboard_items(|text, node, generation| {
+                    writes.push((text.map(str::to_owned), node, generation));
+                });
             if !writes.is_empty() {
                 let mut meta = self.meta.0.lock().unwrap();
                 if !meta.closed {
@@ -103,8 +101,14 @@ pub unsafe extern "C" fn exact_worker_take_clipboard(
 ) {
     if let (Some(s), Some(emit)) = (raw.cast::<WorkerSession>().as_ref(), emit) {
         let writes = std::mem::take(&mut s.meta.0.lock().unwrap().clipboard);
-        for text in writes {
-            emit(context, text.as_ptr(), text.len());
+        for (text, node, generation) in writes {
+            exact_apple_session::emit_clipboard(
+                Some(emit),
+                context,
+                text.as_deref(),
+                node,
+                generation,
+            );
         }
     }
 }

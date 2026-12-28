@@ -163,7 +163,7 @@ fn a_corner_keeps_up_with_the_card() {
 fn a_surface_of_its_own_has_no_box_around_it() {
     for (tag, radius) in [
         ("column", 50.),
-        (r#"column popover="manual""#, 0.),
+        (r#"column id="own" popover="manual""#, 0.),
         (r#"dialog id="own" closedby="any""#, 0.),
     ] {
         let mut shown = Shown::open(&format!(

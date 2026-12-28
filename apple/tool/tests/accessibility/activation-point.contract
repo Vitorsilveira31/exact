@@ -1,0 +1,30 @@
+component App:
+  state progress = 80
+  state width = 240
+  state presses = 0
+  state detail = -1
+  state place = "0 100%"
+  action play(e: MouseEvent):
+    presses = presses + 1
+    detail = e.detail
+  action back:
+    progress = 25
+    place = "nowhere"
+  action narrow:
+    width = 120
+  view:
+    scroll testId="page" height=400:
+      column role="group" aria-label="Recorder" gap=12 padding=40:
+        box height=160
+        column role="button" aria-label="Recording" press=play testId="wave" width=width height=60 background-color="#cccccc" -exact-accessibility-activation-point=`${progress}% 40%`:
+          text "Waveform" aria-hidden=true
+        column role="button" aria-label="Marker" press=back testId="marker" width=100 height=40 background-color="#cccccc" -exact-accessibility-activation-point="right 8px":
+          text "Flag" aria-hidden=true
+        text "Take 3" testId="take" width=100 height=20 -exact-accessibility-activation-point=place
+        text width=90 font-size=17:
+          text "See "
+          text "the whole route" role="button" press=back testId="route" -exact-accessibility-activation-point="0 4px"
+        button "Back" press=back testId="back" width=100 height=44
+        button "Narrow" press=narrow testId="narrow" width=100 height=44
+        text `${presses} presses, detail ${detail}`
+        box height=900

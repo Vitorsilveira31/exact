@@ -8,6 +8,7 @@ fn build(args: &[String], json: bool) -> Result<exact_op::Envelope, String> {
         toolchain: &revision,
         previous: options.previous.as_deref(),
         app_source_maps: options.app_source_maps,
+        surfaces: Some(exact_cli::web_surfaces::compile),
     };
     let recording = Some(&recording);
     let mut envelope = if let Some(embed) = &options.embed {

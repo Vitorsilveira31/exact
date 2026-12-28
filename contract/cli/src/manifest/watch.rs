@@ -15,8 +15,19 @@ pub struct WatchEntry {
     pub source: String,
     /// Root component of the watch plan: the first component of `source`.
     pub component: String,
+    /// Whether a user can install the watch app without its iPhone app.
+    pub independent: bool,
     /// The root `persist` states that the phone sends to the watch.
     pub sync: Vec<String>,
+    /// Root persisted states owned by the watch.
+    pub watch_state: Vec<String>,
+}
+
+impl WatchEntry {
+    /// Whether either entry sends persisted state.
+    pub fn syncs(&self) -> bool {
+        !self.sync.is_empty() || !self.watch_state.is_empty()
+    }
 }
 
 impl Manifest {
@@ -28,10 +39,15 @@ impl Manifest {
         let object = value.as_object().ok_or("watch must be an object")?;
         if let Some(key) = object
             .keys()
-            .find(|k| !["source", "component", "sync"].contains(&k.as_str()))
+            .find(|k| !["source", "component", "independent", "sync"].contains(&k.as_str()))
         {
             return Err(format!("watch.{key} is unknown; remove it"));
         }
+        let independent = match object.get("independent") {
+            Some(Value::Bool(value)) => *value,
+            Some(_) => return Err("watch.independent must be true or false".into()),
+            None => true,
+        };
         let component = object
             .get("component")
             .and_then(Value::as_str)
@@ -48,28 +64,31 @@ impl Manifest {
             })
             .ok_or("watch.source must name a `.contract` file beside app.contract, such as `watch.contract`")?
             .to_owned();
-        let sync = match object.get("sync") {
-            None => Vec::new(),
-            Some(sync) => sync
-                .as_object()
-                .filter(|sync| sync.len() == 1)
-                .and_then(|sync| sync.get("state")?.as_array())
-                .and_then(|names| {
-                    let names: Vec<_> = names
-                        .iter()
-                        .map(|name| {
-                            let name = name.as_str()?;
-                            let word = name.trim_start_matches('_');
-                            exact_plan::entry_identifier(word).then(|| name.to_owned())
-                        })
-                        .collect::<Option<_>>()?;
-                    let distinct: BTreeSet<_> = names.iter().collect();
-                    (!names.is_empty() && distinct.len() == names.len()).then_some(names)
-                })
-                .ok_or(
-                    "watch.sync must list each state once, such as `{\"state\": [\"routine\"]}`",
-                )?,
-        };
+        let mut sync = Vec::new();
+        let mut watch_state = Vec::new();
+        if let Some(value) = object.get("sync") {
+            let error = "watch.sync must list each state once under state or watchState";
+            let lists = value.as_object().filter(|v| !v.is_empty()).ok_or(error)?;
+            let mut seen = BTreeSet::new();
+            for (key, names) in lists {
+                let target = match key.as_str() {
+                    "state" => &mut sync,
+                    "watchState" => &mut watch_state,
+                    _ => return Err(error.into()),
+                };
+                for name in names.as_array().filter(|v| !v.is_empty()).ok_or(error)? {
+                    let name = name.as_str().ok_or(error)?;
+                    if !exact_plan::entry_identifier(name)
+                        && !(name.starts_with('_')
+                            && exact_plan::entry_identifier(&format!("a{name}")))
+                        || !seen.insert(name)
+                    {
+                        return Err(error.into());
+                    }
+                    target.push(name.to_owned());
+                }
+            }
+        }
         let taken = self
             .widgets()?
             .iter()
@@ -82,16 +101,18 @@ impl Manifest {
         Ok(Some(WatchEntry {
             source,
             component,
+            independent,
             sync,
+            watch_state,
         }))
     }
 
     /// `watch.sync` and background tasks each need the iPhone app's delegate. The sender is
     /// linked with the core, which an app with a collection does not have.
     pub fn admit_watch_sync(&self, collection: bool) -> Result<(), String> {
-        let syncs = self.watch()?.is_some_and(|watch| !watch.sync.is_empty());
+        let syncs = self.watch()?.is_some_and(|watch| watch.syncs());
         if syncs && collection {
-            return Err("An app with a collection cannot send state to its watch app; remove watch.sync from app.json".into());
+            return Err("An app with a collection cannot sync state with its watch app; remove watch.sync from app.json".into());
         }
         let tasks = self.json["background_tasks"].as_array();
         if syncs && tasks.is_some_and(|tasks| !tasks.is_empty()) {
@@ -128,12 +149,23 @@ mod tests {
             Ok(Some(WatchEntry {
                 source: "watch.contract".into(),
                 component: "AppWatch".into(),
+                independent: true,
                 sync: Vec::new(),
+                watch_state: Vec::new(),
             }))
         );
-        let synced = json!({"source": "watch.contract", "component": "AppWatch", "sync": {"state": ["routine", "_day-goal"]}});
-        let entry = manifest(json!({ "watch": synced })).watch().unwrap();
+        let outbound = json!({"source": "watch.contract", "component": "AppWatch", "sync": {"state": ["routine", "_day-goal"]}});
+        let entry = manifest(json!({ "watch": outbound })).watch().unwrap();
         assert_eq!(entry.unwrap().sync, ["routine", "_day-goal"]);
+        let watch = synced(json!({"watchState":["_5kPace"]}));
+        assert_eq!(
+            manifest(json!({"watch":watch}))
+                .watch()
+                .unwrap()
+                .unwrap()
+                .watch_state,
+            ["_5kPace"]
+        );
         assert_eq!(manifest(json!({})).watch(), Ok(None));
     }
 
@@ -161,6 +193,14 @@ mod tests {
                 "watch.source must name",
             ),
             (json!(["watch.contract"]), "watch must be an object"),
+            (
+                json!({"source": "watch.contract", "component": "AppWatch", "independent": "false"}),
+                "watch.independent must be true or false",
+            ),
+            (
+                synced(json!({"state":["a"],"watchState":["a"]})),
+                "watch.sync must list",
+            ),
             (synced(json!(["routine"])), "watch.sync must list"),
             (synced(json!({"state": []})), "watch.sync must list"),
             (synced(json!({"state": ["a", "a"]})), "watch.sync must list"),

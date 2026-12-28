@@ -784,3 +784,110 @@ fn a_wrapped_columns_fitted_width_can_raise_its_automatic_minimum() {
         );
     }
 }
+
+/// A row in a 300 px page, and in it a wrapping column whose two items are as large as the boxes
+/// in them, 30 px and 70 px wide and 20 px tall. Returns the tree, the page, and the row, the
+/// column and its items.
+fn two_cards(edit: impl Fn(&mut BoxStyle)) -> (SimpleTree, NodeKey, [NodeKey; 4]) {
+    let page = BoxStyle {
+        size: [LengthValue::Px(300.), LengthValue::Auto],
+        ..container()
+    };
+    let (mut tree, root) = flat(page, &[]);
+    let row = tree.insert(
+        Some(root),
+        BoxStyle {
+            display: Display::Flex,
+            ..Default::default()
+        },
+    );
+    let mut column = wrapping();
+    edit(&mut column);
+    let column = tree.insert(Some(row), column);
+    let cards = [30., 70.].map(|width| {
+        let card = BoxStyle {
+            display: Display::Flex,
+            ..Default::default()
+        };
+        let card = tree.insert(Some(column), card);
+        tree.insert(Some(card), sized(width, 20.));
+        card
+    });
+    (tree, root, [row, column, cards[0], cards[1]])
+}
+
+/// The size of the column of `nodes` in `shapes`, and the place and width of its items.
+fn placed(shapes: &[Shape], nodes: [NodeKey; 4]) -> ([f64; 2], [[f64; 3]; 2]) {
+    let find = |node| shapes.iter().find(|s| s.0 == node).unwrap();
+    let (_, size, offsets) = find(nodes[1]);
+    let item = |i: usize| {
+        let (at, width) = (offsets[i], find(nodes[2 + i]).1.width);
+        [at.x, at.y, width].map(LayoutUnit::to_f64)
+    };
+    (
+        [size.width, size.height].map(LayoutUnit::to_f64),
+        [0, 1].map(item),
+    )
+}
+
+#[test]
+fn a_wrapping_column_as_wide_as_its_content_takes_the_fast_path() {
+    use LengthValue::Px;
+    type Case = (bool, fn(&mut BoxStyle), [f64; 2], [[f64; 3]; 2]);
+    // The sizes and places of Chromium. Firefox gives the column with two lines the width of one.
+    // A minimum width leaves room beside the line, which `align-content` then counts in. Under a
+    // maximum width the line stays as wide as its widest item.
+    let stacked = [[0., 0., 70.], [0., 20., 70.]];
+    let cases: [Case; 10] = [
+        (true, |_| {}, [70., 40.], stacked),
+        (
+            true,
+            |s| s.align_content = AlignContent::Center,
+            [70., 40.],
+            stacked,
+        ),
+        (true, |s| s.size[1] = Px(100.), [70., 100.], stacked),
+        (
+            true,
+            |s| s.align_items = AlignItems::Center,
+            [70., 40.],
+            [[20., 0., 30.], [0., 20., 70.]],
+        ),
+        (
+            true,
+            |s| s.min_size[0] = Px(120.),
+            [120., 40.],
+            [[0., 0., 120.], [0., 20., 120.]],
+        ),
+        (
+            true,
+            |s| (s.min_size[0], s.align_content) = (Px(120.), AlignContent::Center),
+            [120., 40.],
+            [[25., 0., 70.], [25., 20., 70.]],
+        ),
+        (
+            true,
+            |s| (s.min_size[0], s.align_content) = (Px(120.), AlignContent::FlexEnd),
+            [120., 40.],
+            [[50., 0., 70.], [50., 20., 70.]],
+        ),
+        (true, |s| s.max_size[0] = Px(60.), [60., 40.], stacked),
+        (false, |s| s.max_size[1] = Px(100.), [70., 40.], stacked),
+        (
+            true,
+            |s| s.size[1] = Px(30.),
+            [100., 30.],
+            [[0., 0., 30.], [30., 0., 70.]],
+        ),
+    ];
+    for (i, (takes_fast, edit, size, items)) in cases.into_iter().enumerate() {
+        let nodes = two_cards(edit).2;
+        let (fast, reference, took_fast) = solve(|| {
+            let (tree, root, _) = two_cards(edit);
+            (tree, root)
+        });
+        assert_eq!(shapes(&fast), shapes(&reference), "case {i}");
+        assert_eq!(placed(&shapes(&fast), nodes), (size, items), "case {i}");
+        assert_eq!(took_fast, takes_fast, "case {i}");
+    }
+}

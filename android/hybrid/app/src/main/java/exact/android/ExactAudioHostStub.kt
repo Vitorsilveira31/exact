@@ -9,4 +9,5 @@ typealias AudioActivity = HapticActivity
 
 internal inline fun AudioActivity.bindAudio(stories: Any?, address: (String) -> String) {}
 internal inline fun AudioActivity.applyAudio(tail: ByteBuffer) {}
+internal inline fun AudioActivity.seekAudio(node: Int, ms: Int) {}
 internal inline fun AudioActivity.clearAudio() {}

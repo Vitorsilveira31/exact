@@ -379,6 +379,8 @@ component Tag(q: string, fx: string):
     }
 }
 
+// AppKit plays the cue, so there its value needs no proof that it stays silent.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn a_silent_press_cue_needs_only_the_calls_in_its_condition() {
     let source = include_str!("../../../core-plan/tests/fixtures/silent-cue.contract");

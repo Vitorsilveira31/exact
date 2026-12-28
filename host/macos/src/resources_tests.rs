@@ -78,6 +78,8 @@ fn refuses_ambiguous_paths_generated_names_and_overlapping_destinations() {
         "Resources/WebViews/a",
         "Resources/delivery-assets.json",
         "Resources/app.ibc",
+        "Resources/ExactDragReads.json",
+        "Resources/ExactShareReads.json",
         "Resources/en.lproj/plan.bin",
         "Resources/trailing.",
         "Resources/ leading",
@@ -427,4 +429,123 @@ fn seeded_macos_helper_inspection_stops_after_the_commands_and_checks_identity()
     bytes[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
     fs::write(path, bytes).unwrap();
     assert!(plan(app, true).err().unwrap().contains("1 MiB"));
+}
+
+#[test]
+fn seeded_helper_selects_one_binary_of_the_declared_package() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path();
+    fs::create_dir_all(app.join("src/bin")).unwrap();
+    fs::write(app.join("src/lib.rs"), "").unwrap();
+    fs::write(app.join("src/bin/companion.rs"), "fn main() {}").unwrap();
+    fs::write(
+        app.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='data'\nversion='0.1.0'\n",
+    )
+    .unwrap();
+    let check = |rows: Value| {
+        let manifest =
+            json!({"rust":{"module":{"package":"data"}},"host":{"macos":{"resources":rows}}});
+        fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        plan(app, false)
+    };
+    let bin = json!({"bin":"companion","to":"Helpers/mcp"});
+    assert_eq!(
+        check(json!([bin])).unwrap().helper(),
+        Some(Path::new("Helpers/mcp"))
+    );
+    for release in [false, true] {
+        assert!(helper_blocker(app, true, release, false).unwrap().is_none());
+        assert!(helper_blocker(app, false, release, false)
+            .unwrap()
+            .unwrap()
+            .contains("--unsigned"));
+    }
+    for bad in [
+        json!([{"bin":"data","to":"Helpers/mcp"}]),
+        json!([{"bin":"companion","to":"Resources/mcp"}]),
+        json!([{"bin":"companion","from":"other","to":"Helpers/mcp"}]),
+        json!([bin, bin]),
+    ] {
+        assert!(check(bad.clone()).is_err(), "{bad}");
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "compiles and runs the declared arm64 Cargo helper"]
+fn cargo_helper_follows_library_edits_at_the_same_installed_path() {
+    use std::process::Command;
+
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::create_dir_all(app.join("src/bin")).unwrap();
+    fs::write(
+        app.join("Cargo.toml"),
+        "[workspace]\n[package]\nname='data'\nversion='0.1.0'\nedition='2021'\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("src/bin/companion.rs"),
+        "fn main() { print!(\"{}\", data::reply()); }",
+    )
+    .unwrap();
+    fs::write(app.join("app.json"), json!({
+        "rust":{"module":{"package":"data"}},
+        "host":{"macos":{"minimumOS":"14.0","resources":[{"bin":"companion","to":"Helpers/mcp"}]}}
+    }).to_string()).unwrap();
+    let recipe = CoreArchivePlan {
+        target: crate::build::macos_target_triple().into(),
+        deployment_target: Some("14.0".into()),
+        debug_info: true,
+        ..Default::default()
+    };
+    let library = app.join("src/lib.rs");
+    fs::write(&library, "pub fn reply() -> u32 { 0 }").unwrap();
+    let resources = plan(app, true).unwrap();
+    let error = resources.stage_binary(app, &recipe, app).unwrap_err();
+    assert!(error.contains("Cargo.lock"), "{error}");
+    assert!(!app.join("Cargo.lock").exists());
+    assert!(Command::new("cargo")
+        .current_dir(app)
+        .args(["generate-lockfile", "--offline"])
+        .status()
+        .unwrap()
+        .success());
+    for reply in ["ready", "revised"] {
+        fs::write(
+            &library,
+            format!("pub fn reply() -> &'static str {{ {reply:?} }}"),
+        )
+        .unwrap();
+        let contents = app.join(reply).join("Contents");
+        fs::create_dir_all(contents.join("Resources")).unwrap();
+        let staged = resources.stage_binary(app, &recipe, &contents).unwrap();
+        assert_eq!(staged, Some(contents.join("Helpers/mcp")));
+        let output = Command::new(contents.join("Helpers/mcp")).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, reply.as_bytes());
+    }
+
+    // A second copy stands in for the app executable so this test needs no Core build.
+    let helper = app.join("revised/Contents/Helpers/mcp");
+    let executable = app.join("Client");
+    fs::copy(&helper, &executable).unwrap();
+    let zip =
+        crate::build::symbols::archive(app, &executable, "Client", None, Some(&helper)).unwrap();
+    let listing = Command::new("/usr/bin/unzip")
+        .arg("-Z1")
+        .arg(zip)
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    assert!(String::from_utf8_lossy(&listing.stdout).contains("/DWARF/mcp"));
+    let symbols = Command::new("/usr/bin/nm")
+        .arg("-a")
+        .arg(&helper)
+        .output()
+        .unwrap();
+    assert!(symbols.status.success());
+    assert!(!String::from_utf8_lossy(&symbols.stdout).contains(" OSO "));
+    assert_eq!(Command::new(helper).output().unwrap().stdout, b"revised");
 }

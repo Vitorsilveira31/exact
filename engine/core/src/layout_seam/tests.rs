@@ -2,6 +2,8 @@
 use super::*;
 use crate::{CoreFault, CoreSession, CoreVerdict, RefusalCause};
 
+mod moves;
+
 /// Every box is 100 points wide at its declared height; a scroll box's port is inset
 /// by its layout border.
 #[derive(Default)]
@@ -357,6 +359,7 @@ fn a_named_style_in_the_last_slot_is_marked() {
 fn select_control_accepts_option_children_while_other_form_controls_stay_leaves() {
     assert!(LayoutKind::Select.accepts_child(LayoutKind::Container));
     assert!(LayoutKind::Select.accepts_child(LayoutKind::Text));
+    assert!(LayoutKind::Video.accepts_child(LayoutKind::Container));
     assert!(!LayoutKind::Checkbox.accepts_child(LayoutKind::Text));
     assert!(!LayoutKind::Range.accepts_child(LayoutKind::Container));
 }
@@ -648,171 +651,9 @@ fn rendered(s: &CoreSession, p: SlotId) -> Vec<SlotId> {
     (0..order.len()).map(|i| order.get(i).unwrap()).collect()
 }
 
-fn declared_branches() -> (CoreSession, SlotId, SlotId, SlotId) {
-    use crate::keyed::{instances::Instances, text::Row, tree, KeyedEdit, KeyedReceipt};
-    use alloc::{string::String, vec};
-
-    let node = |children: Vec<tree::Node<String>>| tree::Node {
-        row: Row {
-            key: "same".into(),
-            text: None,
-            test_id: None,
-        },
-        declaration: 0,
-        kind: LayoutKind::Container,
-        fields: vec![],
-        children,
-    };
-    let mut s = CoreSession::new(31);
-    s.set_layout_driver(Some(Box::new(MockDriver::default())));
-    let parent = s
-        .turn(|t| {
-            let p = t.layout_node(
-                "",
-                None,
-                LayoutKind::Container,
-                Constraints::new(64000, 64000),
-                StyleSite::default(),
-            )?;
-            tree::attach(t, p)?;
-            let branch = node((0..40).map(|_| node(vec![node(vec![])])).collect());
-            tree::reconcile(
-                t,
-                p,
-                vec![branch, node(vec![])],
-                &Instances::default(),
-                &mut Instances::default(),
-                String::as_str,
-                String::eq,
-                |_, _, _, _| unreachable!(),
-            )?;
-            Ok(p)
-        })
-        .unwrap();
-    let revision = s.take_revision().unwrap();
-    s.acknowledge(revision.epoch).unwrap();
-    let roots = rows(&s, parent);
-    // A pending move and a static sibling change the order to clear before the next take.
-    let first = rows(&s, roots[0])[0];
-    let sibling = s
-        .turn(|t| {
-            let layout = &t.session.layout;
-            let before = layout.output_reads.get();
-            assert_eq!(t.declaration(first), Some(0));
-            assert_eq!(t.document_order(first)?, [0, 0]);
-            assert_eq!(
-                layout.output_reads.get(),
-                before,
-                "read style for row identity"
-            );
-            assert_eq!(layout.output(first).unwrap().parent, Some(roots[0]));
-            assert_eq!(layout.output_reads.get(), before + 1);
-            t.apply_keyed(KeyedReceipt {
-                base: t.collection(roots[0]).unwrap().base(),
-                edits: vec![KeyedEdit::Move {
-                    id: first,
-                    dest_after_removal: 39,
-                }],
-            })?;
-            t.layout_node(
-                "kept",
-                Some(roots[0]),
-                LayoutKind::Text,
-                Constraints::default(),
-                StyleSite::default(),
-            )
-        })
-        .unwrap();
-    (s, parent, first, sibling)
-}
-
-#[test]
-fn retiring_a_declared_branch_visits_its_children_without_matching_their_keys() {
-    use crate::keyed::{KeyedEdit, KeyedReceipt};
-    use alloc::vec;
-    let (mut s, parent, first, sibling) = declared_branches();
-    let roots = rows(&s, parent);
-    let children = rows(&s, roots[0]);
-    assert_eq!(children.last(), Some(&first));
-    let leaves: Vec<_> = children.iter().map(|&id| rows(&s, id)[0]).collect();
-    s.turn(|t| t.set_local_count(parent, roots[1], 23)).unwrap();
-    let delete = KeyedReceipt {
-        base: s.collection(parent).unwrap().base(),
-        edits: vec![KeyedEdit::Delete(roots[0])],
-    };
-    let refused = s.turn(|t| {
-        t.apply_keyed(delete.clone())?;
-        t.apply_keyed(delete.clone())
-    });
-    assert_eq!(
-        refused,
-        Err(CoreVerdict::Refused(RefusalCause::Fault(
-            CoreFault::StaleBase
-        )))
-    );
-    assert_eq!(rendered(&s, parent), roots);
-    let mut mixed = children.clone();
-    mixed.push(sibling);
-    assert_eq!(rendered(&s, roots[0]), mixed);
-    assert_eq!(rows(&s, parent), roots);
-    assert_eq!(rows(&s, roots[0]), children);
-    for (&child, &leaf) in children.iter().zip(&leaves) {
-        assert_eq!(rows(&s, child), [leaf]);
-        assert!(s.reader().get(leaf).is_some());
-    }
-    let before = s.table_work().read().keys_compared;
-    s.turn(|t| {
-        let before = t.session.layout.output_reads.get();
-        t.apply_keyed(delete)?;
-        assert_eq!(t.declaration(first), None);
-        assert_eq!(t.document_order(first), Err(CoreFault::StaleSlot));
-        assert_eq!(
-            t.session.layout.output_reads.get(),
-            before,
-            "read style for row retirement"
-        );
-        let scratch = &t.session.scratch;
-        let retired = scratch.writes.iter().filter_map(|w| match w {
-            crate::journal::Write::Remove(id) => Some(*id),
-            _ => None,
-        });
-        let branch = children
-            .iter()
-            .zip(&leaves)
-            .flat_map(|(&child, &leaf)| [child, leaf]);
-        assert!(retired.eq([roots[0]].into_iter().chain(branch)));
-        let edits: Vec<_> = scratch
-            .splices
-            .iter()
-            .filter(|b| b.parent == roots[0])
-            .flat_map(|b| &b.edits)
-            .collect();
-        assert_eq!(edits.len(), 1, "the retiring parent needs one child splice");
-        assert!(matches!(edits[0], crate::splices::SpliceEdit::Replace {
-            index: 0, remove: 41, insert
-        } if insert.is_empty()));
-        Ok(())
-    })
-    .unwrap();
-    assert_eq!(s.reader().get(sibling).unwrap().text, "kept");
-    assert!(rendered(&s, roots[0]).is_empty());
-    assert_eq!(rendered(&s, parent), [roots[1]]);
-    assert_eq!(rows(&s, parent), [roots[1]]);
-    assert_eq!(
-        s.collection(parent)
-            .unwrap()
-            .row(roots[1])
-            .unwrap()
-            .local_count,
-        23
-    );
-    assert!(s.reader().get(roots[1]).is_some());
-    for id in [roots[0]].into_iter().chain(children).chain(leaves) {
-        assert!(s.reader().get(id).is_none());
-        assert!(s.collection(id).is_none());
-    }
-    assert_eq!(s.table_work().read().keys_compared - before, 0);
-}
+#[path = "branches_tests.rs"]
+mod branches;
+use branches::declared_branches;
 
 #[test]
 fn nested_row_deletions_check_each_slot_and_cut_only_contiguous_runs() {
@@ -875,72 +716,6 @@ fn nested_row_deletions_check_each_slot_and_cut_only_contiguous_runs() {
     .unwrap();
     assert_eq!(rows(&s, p), [before[0], before[35]]);
     assert_eq!(rendered(&s, p), [before[0], before[35], tail]);
-}
-
-#[test]
-fn retained_offsets_match_full_cascades_and_restore_on_refusal() {
-    let mut s = CoreSession::new(17);
-    s.set_layout_driver(Some(Box::new(MockDriver::default())));
-    let id = s
-        .turn(|t| {
-            t.layout_node(
-                "",
-                None,
-                LayoutKind::Container,
-                Constraints::new(6400, 6400),
-                StyleSite::default(),
-            )
-        })
-        .unwrap();
-    let px = |v| Some(StyleOperand::Value(StyleValue::Length(v)));
-    let move_to = |t: &mut crate::Turn<'_>, x, y| {
-        t.with_style_run(id, None, 2, |t| {
-            t.set_style_value(id, StylePropId::LEFT, px(x))?;
-            t.set_style_value(id, StylePropId::TOP, px(y))
-        })
-    };
-    s.turn(|t| move_to(t, 90, 25)).unwrap();
-    let initial = s.layout.style(id).unwrap().clone();
-    let before = s.layout.recomputed;
-    s.turn(|t| move_to(t, -31, 17)).unwrap();
-    let retained = s.layout.style(id).unwrap().clone();
-    assert_ne!(initial, retained);
-    assert_eq!(s.layout.recomputed, before);
-    // Seed the same edit outside the block. Each setter runs the full cascade.
-    s.turn(|t| {
-        t.set_style_value(id, StylePropId::LEFT, px(90))?;
-        t.set_style_value(id, StylePropId::TOP, px(25))
-    })
-    .unwrap();
-    assert_eq!(*s.layout.style(id).unwrap(), initial);
-    assert_eq!(s.layout.recomputed, before + 2);
-    s.turn(|t| {
-        t.set_style_value(id, StylePropId::LEFT, px(-31))?;
-        t.set_style_value(id, StylePropId::TOP, px(17))
-    })
-    .unwrap();
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    assert!(s.turn(|t| move_to(t, 32, i32::MIN)).is_err());
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    let refused = s.turn(|t| {
-        move_to(t, 7, 22)?;
-        Err::<(), _>(CoreFault::BudgetExceeded)
-    });
-    assert!(refused.is_err());
-    assert_eq!(*s.layout.style(id).unwrap(), retained);
-    let before = s.layout.recomputed;
-    s.turn(|t| {
-        t.with_style_run(id, None, 3, |t| {
-            t.set_style_value(id, StylePropId::LEFT, None)?;
-            t.set_style_value(id, StylePropId::TOP, px(50))?;
-            t.set_style_value(id, StylePropId::WIDTH, px(37))
-        })
-    })
-    .unwrap();
-    assert_eq!(s.layout.recomputed, before + 1);
-    let final_style = s.layout.style(id).unwrap();
-    assert_eq!(final_style.insets[3], StyleValue::Auto);
-    assert_eq!(final_style.width, StyleValue::Length(37));
 }
 
 #[test]
@@ -1487,4 +1262,67 @@ fn a_refused_turn_dropped_at_any_poll_is_undone() {
             return;
         }
     }
+}
+
+/// A step asks only the boxes whose paint can read a dial that changed, and a refused turn
+/// leaves each box with the dials it had.
+#[cfg(exact_dials)]
+#[test]
+fn a_step_asks_the_readers_of_its_own_dial() {
+    let mut s = CoreSession::new(4);
+    s.set_layout_driver(Some(Box::new(MockDriver::default())));
+    s.link_dial_paint(Some(Box::new(|slot, _| Some((slot, 0)))));
+    let space = Constraints::new(6400, 6400);
+    let ids: Vec<_> = s
+        .turn(|t| {
+            let mount = |_| t.layout_node("a", None, LayoutKind::Text, space, StyleSite::default());
+            (0..100).map(mount).collect()
+        })
+        .unwrap();
+    let last = *ids.last().unwrap();
+    // The first dial paints the last box, and the second one all the others.
+    s.turn(|t| {
+        let mut boxes = ids.iter();
+        boxes.try_for_each(|&id| t.set_dial_paint(id, if id == last { 1 } else { 2 }))
+    })
+    .unwrap();
+    s.limits().committed_effects = 0;
+    s.turn(|t| {
+        t.propose_effect(99)?;
+        t.set_dial_paint(last, 2)
+    })
+    .unwrap_err();
+    let asked = core::cell::RefCell::new(Vec::new());
+    s.turn(|t| {
+        let paints = |slot, _: &_, _| {
+            asked.borrow_mut().push(slot);
+            true
+        };
+        t.set_dials(Modes::default(), dial_set(0), |_| false, paints)
+    })
+    .unwrap();
+    assert_eq!(asked.into_inner(), [last.slot]);
+}
+
+#[cfg(exact_text_fit)]
+#[test]
+fn shrinking_plain_text_needs_no_extra_layout_record() {
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(Box::new(MockDriver::default())));
+    let id = session
+        .turn(|t| {
+            let id = t.layout_node(
+                "Title",
+                None,
+                LayoutKind::Text,
+                Constraints::default(),
+                StyleSite::default(),
+            )?;
+            let limit = StyleValue::Factor(75_f32.to_bits());
+            t.set_style_value(id, StylePropId::TEXT_FIT, Some(StyleOperand::Value(limit)))?;
+            Ok(id)
+        })
+        .unwrap();
+    assert_eq!(session.layout.style(id).unwrap().text_fit(), Some(75.));
+    assert_eq!(session.reader().extended(id), None);
 }

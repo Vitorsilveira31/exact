@@ -1,0 +1,6 @@
+module:
+  view review-undo:
+    prop actionName: string
+    prop available: boolean
+    prop token: string
+    event requested(token: string)

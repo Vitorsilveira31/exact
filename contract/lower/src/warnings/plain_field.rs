@@ -152,10 +152,13 @@ fn paints(a: &Attr) -> bool {
         return false;
     }
     match &a.value {
-        Expr::Str(value, _) => !value.split_ascii_whitespace().any(|word| {
-            matches!(word, "none" | "hidden" | "transparent")
-                || border && matches!(word, "0" | "0px")
-        }),
+        Expr::Str(value, _) => !value
+            .to_ascii_lowercase()
+            .split_ascii_whitespace()
+            .any(|word| {
+                matches!(word, "none" | "hidden" | "transparent")
+                    || border && matches!(word, "0" | "0px")
+            }),
         _ => true,
     }
 }

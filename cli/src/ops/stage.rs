@@ -1,7 +1,9 @@
 //! What the desktop hosts share: a prebuilt program, copied beside an app's data
 //! and started as a child (LLP 1271.001 D5).
 use super::dev::watch::InputWatch;
+use exact_apple_tool::build as shared;
 use std::{
+    collections::BTreeSet,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Child, Command, ExitStatus, Stdio},
@@ -9,6 +11,42 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+/// The Vulkan library that holds an app's Rust drawers and their shaders (LLP 1009).
+pub(super) struct Surfaces {
+    pub(super) rows: std::collections::BTreeMap<String, String>,
+    given: shared::GivenToSurfaces,
+}
+
+impl Surfaces {
+    pub(super) fn new(map: &contract::SourceMap, plan: &exact_plan::Plan) -> Result<Self, String> {
+        let root = map.compiled_app_root();
+        let manifest = contract::Manifest::read(root)?;
+        let mut rows = shared::worlds(&manifest.json).map_err(|e| e.to_string())?;
+        // A game of `worlds` is another host's.
+        rows.retain(|_, row| row.contains("::"));
+        if let Some(why) = shared::canvas_refusals(plan, &rows).into_iter().next() {
+            return Err(why);
+        }
+        Ok(Self {
+            rows,
+            given: shared::given_to_surfaces(plan, map),
+        })
+    }
+
+    pub(super) fn write(
+        &self,
+        sdk: &Path,
+        root: &Path,
+        out: &Path,
+        file: &Path,
+    ) -> Result<BTreeSet<PathBuf>, String> {
+        let (built, read) = shared::linux_library(sdk, root, &self.rows, &self.given, out)
+            .map_err(|e| e.to_string())?;
+        std::fs::copy(built, file).map_err(|e| e.to_string())?;
+        Ok(read)
+    }
+}
 
 /// The program installed beside `exact`, and what it answers to `--protocol`.
 pub(super) fn installed(program: &str) -> (PathBuf, Option<String>) {
@@ -62,6 +100,10 @@ pub(super) trait Product {
     fn same(&self, _next: &Self) -> bool {
         false
     }
+    /// The files that only this build could tell are its inputs.
+    fn read(&self) -> BTreeSet<PathBuf> {
+        BTreeSet::new()
+    }
     /// Why the open window must stay as it is.
     fn held(&self) -> Option<&'static str> {
         None
@@ -106,6 +148,7 @@ pub(super) fn develop<P: Product>(
     current: P,
     build: impl Fn() -> Result<P, String>,
 ) -> Result<u64, String> {
+    inputs.built(current.read());
     let mut shown = Shown {
         child: current.launch(root)?,
         product: current,
@@ -148,6 +191,9 @@ impl<P: Product> Shown<P> {
             return Ok(None);
         }
         let next = build(&mut self.child);
+        if let Ok(next) = &next {
+            inputs.built(next.read());
+        }
         if let Some(status) = closed(&mut self.child)? {
             return Ok(Some(status));
         }
@@ -240,7 +286,7 @@ mod tests {
             .unwrap()
     }
 
-    struct Page<'a>(String, &'a Cell<u32>);
+    struct Page<'a>(String, &'a Cell<u32>, PathBuf);
 
     impl Product for Page<'_> {
         fn launch(&self, _: &Path) -> Result<Child, String> {
@@ -255,6 +301,9 @@ mod tests {
         fn same(&self, next: &Self) -> bool {
             self.0 == next.0
         }
+        fn read(&self) -> BTreeSet<PathBuf> {
+            BTreeSet::from([self.2.clone()])
+        }
     }
 
     #[test]
@@ -265,10 +314,13 @@ mod tests {
         }
         let app = tempfile::tempdir().unwrap();
         let entry = app.path().join("app.contract");
+        // The watch leaves out hidden files, so only a build can tell of this one.
+        let hidden = app.path().join(".depth");
         fs::write(&entry, "one").unwrap();
         let mut inputs = InputWatch::new(app.path());
+        inputs.watch_data(|_| Ok(BTreeSet::new()));
         let opened = Cell::new(0);
-        let first = Page("one".into(), &opened);
+        let first = Page("one".into(), &opened, hidden.clone());
         let mut shown = Shown {
             child: first.launch(app.path()).unwrap(),
             product: first,
@@ -277,7 +329,8 @@ mod tests {
         };
         let mut said = Vec::new();
         let mut save = |text: &str, leave: &str| {
-            fs::write(&entry, text).unwrap();
+            let file = if text == "hidden" { &hidden } else { &entry };
+            fs::write(file, text).unwrap();
             if shown.child.try_wait().unwrap().is_some() {
                 shown.child = shown.product.launch(app.path()).unwrap();
             }
@@ -290,7 +343,7 @@ mod tests {
                 person("build", child);
                 match text.trim() {
                     "broken" => Err("app.contract:1:1".into()),
-                    text => Ok(Page(text.into(), &opened)),
+                    text => Ok(Page(text.into(), &opened, hidden.clone())),
                 }
             };
             let open = |next: &Page, child: &mut Child| {
@@ -306,8 +359,9 @@ mod tests {
         // An edit that leaves the app as it was leaves the window too.
         assert_eq!(save("one", ""), (false, 2, 1));
         assert_eq!(save("second", ""), (false, 3, 2));
-        assert_eq!(save("three", "build"), (true, 3, 2));
-        assert_eq!(save("fourth", "open"), (true, 3, 4));
+        assert_eq!(save("hidden", ""), (false, 4, 3));
+        assert_eq!(save("three", "build"), (true, 4, 3));
+        assert_eq!(save("fourth", "open"), (true, 4, 5));
         assert_eq!(
             said,
             ["app.contract:1:1", "The Windows window is up to date."]

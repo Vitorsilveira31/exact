@@ -1,0 +1,17 @@
+use geolocationPermission, GeolocationPermission from "@exact/location"
+
+component App:
+  state log = ""
+  mutation choice as shape GeolocationPermission then answered
+  task first mount:
+    after(3600000, read)
+  task second mount:
+    after(3600010, late)
+  action read:
+    send choice = geolocationPermission()
+  action answered:
+    log = log + "a"
+  action late:
+    log = log + "l"
+  view:
+    text log testId="log"

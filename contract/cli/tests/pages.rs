@@ -66,7 +66,7 @@ fn baking_leaves_page_zero_for_launch() {
 }
 
 #[test]
-fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_parameters() {
+fn paginated_query_key_reads_arguments_and_continuation_but_not_gate_or_private_parameters() {
     let plan = contract::compile(FEED).unwrap();
     let plan = Plan::decode(&plan.encode()).unwrap();
     let [page] = plan.resource_pages.as_slice() else {
@@ -79,9 +79,8 @@ fn paginated_query_key_includes_gate_and_continuation_but_excludes_private_param
         ops(&plan, page.query_key_expr),
         [
             (Opcode::LoadSlot, 0),
-            (Opcode::LoadSlot, 1),
             (Opcode::LoadSlot, 2),
-            (Opcode::List, 3),
+            (Opcode::List, 2),
             (Opcode::Return, 0),
         ]
     );
@@ -150,10 +149,11 @@ fn admission_requires_the_exact_page_query_tuple() {
     let mut builder = PlanBuilder::from_plan(plan);
     for (slots, wrap) in [
         (&[][..], false),
-        (&[0, 1], false),
-        (&[0, 2, 1], false),
-        (&[0, 1, 0, 2], false),
-        (&[0, 1, 2], true),
+        (&[0], false),
+        (&[2, 0], false),
+        (&[0, 0, 2], false),
+        (&[0, 1, 2], false),
+        (&[0, 2], true),
     ] {
         let mut key = Asm::new();
         for &slot in slots {

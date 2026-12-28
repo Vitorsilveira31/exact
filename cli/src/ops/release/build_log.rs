@@ -3,7 +3,7 @@
 const LINES: usize = 18;
 
 /// rustc starts a diagnostic with its level. kotlinc, javac and clang put the source position first.
-fn starts(line: &str, level: &str) -> bool {
+pub(super) fn starts(line: &str, level: &str) -> bool {
     let rustc = line
         .strip_prefix(level)
         .is_some_and(|rest| rest.starts_with([':', '[']));

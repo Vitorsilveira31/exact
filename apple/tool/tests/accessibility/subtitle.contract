@@ -1,0 +1,33 @@
+component App:
+  state next = "10 minutes"
+  state off = false
+  action grade:
+    next = next == "2 days" ? "10 minutes" : "2 days"
+  action lock:
+    off = !off
+  view:
+    scroll height="100%":
+      column padding=24 gap=24 align-items="flex-start":
+        button "Lock" press=lock testId="lock"
+        button press=grade testId="plain" flex-direction="column":
+          text "Good"
+          text next
+        button press=grade disabled=off testId="prominent" buttonStyle="bordered-prominent" flex-direction="column":
+          text "Good"
+          text next
+        button press=grade testId="large" buttonStyle="bordered" -exact-control-size="large" flex-direction="column":
+          text "Good"
+          text next
+        button press=grade testId="small" buttonStyle="bordered" -exact-control-size="small" flex-direction="column":
+          text "Good"
+          text next
+        button press=grade testId="own" buttonStyle="bordered" flex-direction="column":
+          text "Good"
+          text next font-size=24 font-weight=700 color="#c00000"
+        button press=grade testId="symbol" buttonStyle="bordered" flex-direction="column":
+          image "symbol:close"
+          text "Good"
+          text next
+        button press=grade testId="row" buttonStyle="bordered":
+          text "Good"
+          text next

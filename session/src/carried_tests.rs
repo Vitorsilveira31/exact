@@ -407,3 +407,132 @@ read -r b"#,
         [(call(1).capability, Reply::Called(Ok(vec![1])))]
     );
 }
+
+/// An app whose sends run one function of `app.ts`, which asks for one address.
+struct Sends {
+    state: crate::state::State<exact_core_engine::CoreEngine>,
+    carried: Option<Hostless>,
+    faults: Faults,
+    key: u64,
+}
+
+impl Sends {
+    fn open(before_data: bool, fixture: &str) -> Self {
+        use crate::api::Op;
+        use exact_js_ibex_compile::{compile_bundle, BundleInput};
+
+        const SCRIPT: &str = r#"import { fetch } from "exact:http";
+function load() { return fetch("https://api.example.test/item"); }
+export { load };"#;
+        let app = r#"component App:
+  mutation first as shape string
+  mutation second as shape string
+  action one:
+    send first = load()
+  action two:
+    send second = load()
+  view:
+    column:
+      button("One", press=one, testId="one")
+      button("Two", press=two, testId="two")
+"#;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.contract"), app).unwrap();
+        let range = SCRIPT.rfind("export {").unwrap()..SCRIPT.len();
+        let binding = [("load".into(), "load".into())];
+        let bundle = BundleInput::admit(SCRIPT, range.clone(), &binding)
+            .unwrap()
+            .with_http();
+        let module = compile_bundle("app.ts", &bundle, Some(range))
+            .unwrap()
+            .with_fetch_grants(&["net.fetch https://api.example.test".into()]);
+
+        let script = script(&contract::compile(app).unwrap(), module.bytes, None, None).unwrap();
+        let run = |hear| Running::Script(crate::scripts::Scripts::new(script, vec![], hear));
+        let engine = crate::calling(dir.path()).unwrap();
+        let make = Box::new(|| unreachable!("the test never reopens"));
+        let mut state = crate::state::State::new(engine, make, None, "s".into());
+        let faults = Faults::default();
+        let case = contract::tests(&format!("test \"a\":\n  {fixture}\n")).unwrap();
+        assert!(faults.lock().arm(&case[0].steps[0]));
+        faults.lock().before_data = before_data;
+        state.enable_test_work(&faults.lock());
+        state.handle(Op::Open("/".into())).unwrap();
+        Self {
+            state,
+            carried: Some(inline_carrier(run, mpsc::channel().0)),
+            faults,
+            key: 0,
+        }
+    }
+
+    fn run(&mut self, op: crate::api::Op) -> crate::api::Answer {
+        let answer = self.state.handle(op).unwrap();
+        self.ask();
+        answer
+    }
+
+    fn ask(&mut self) {
+        let faults = Some(&self.faults);
+        ask(&mut self.state, &mut self.carried, &mut self.key, faults);
+    }
+
+    fn press(&mut self, test_id: &str) {
+        use crate::api::{Answer, Op};
+        use exact_engine_api::{Answered, Event, Question, Verdict};
+        let test_id = test_id.into();
+        let find = Op::Sync(Question::Find { test_id });
+        let Answer::Answered(Answered::Node(Some(node))) = self.run(find) else {
+            panic!("no button");
+        };
+        let pressed = self.run(Op::Input(Event::Press { node }));
+        assert!(matches!(pressed, Answer::Verdict(Verdict::Accepted)));
+    }
+
+    fn answers(&mut self) -> Vec<Reply> {
+        let carried = self.carried.as_mut().unwrap();
+        let answers = carried.receive(Duration::ZERO).into_iter();
+        answers.map(|(_, reply)| reply).collect()
+    }
+}
+
+fn every_fetch() -> crate::api::ReplySelector {
+    crate::api::ReplySelector::Fetch("https://".into(), None)
+}
+
+/// One function waits in `fetch` with a send behind it. A newer send of either cancels the
+/// older call, which never gets an answer.
+#[test]
+fn a_cancelled_script_call_leaves_nothing_behind() {
+    let mut app = Sends::open(false, r#"answer fetch "https://" with 200 "ok""#);
+    app.run(crate::api::Op::TestDefer(every_fetch()));
+    for (test_id, pending) in [("one", 1), ("two", 2), ("two", 2), ("one", 2)] {
+        app.press(test_id);
+        let carried = app.carried.as_ref().unwrap();
+        let slots = carried.inbox.lock().slots.len();
+        assert_eq!((carried.sent.len(), slots), (pending, pending), "{test_id}");
+    }
+    assert_eq!(app.key, 4);
+}
+
+#[test]
+fn a_failed_script_request_waits_for_the_data_and_then_for_its_deferral() {
+    use crate::api::{Op, Until};
+
+    let mut app = Sends::open(true, r#"fail fetch "https://" times 1"#);
+    app.press("one");
+    assert_eq!(app.answers(), []);
+    app.run(Op::TestDefer(every_fetch()));
+    app.state.release_data(&Until::TestData, &app.faults);
+    app.ask();
+    assert_eq!(app.answers(), []);
+    app.run(Op::TestRelease {
+        selector: every_fetch(),
+        times: None,
+    });
+    let answers = app.answers();
+    assert!(
+        matches!(answers.as_slice(), [Reply::Called(Err(_))]),
+        "{answers:?}"
+    );
+}

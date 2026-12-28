@@ -52,6 +52,11 @@ What to know:
   text inside takes the pin's value. `axis:value` is refused. A pin picks the
   app's mode, not the scheme: a preview that is always dark says
   `color-scheme="dark"` too.
+- **A person picks the hue:** `hue: number = 295  in 0..360  step=1  runtime` in
+  `dials`, tokens such as `oklch(0.54 0.1 hue)`, `setDial("hue", value)` in an
+  action, and `dial("hue")` where the app reads the number. Add `persist` after
+  `runtime` to keep the choice. `AccentColor` can follow it too, and the
+  controls then do.
 - **Drive it** with `prefer mode dark-style=dim`, after `clock data`: an app
   that restores a kept mode at launch overrides an earlier one. `layout <id>`
   shows the token beside each row's value.

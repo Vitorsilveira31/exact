@@ -48,7 +48,7 @@ pub(crate) fn browser_branch(plan: &Plan, subject: Code) -> Option<usize> {
 // bindings and diagnostics. The reserved derive carries the decision with the
 // specialized plan through the evaluator and the separate document projections.
 pub(crate) fn mark(b: &mut PlanBuilder, selected: &[bool]) -> Vec<(usize, Code)> {
-    let guards: Vec<_> = b
+    let decided: Vec<_> = b
         .plan()
         .regions
         .iter()
@@ -56,8 +56,13 @@ pub(crate) fn mark(b: &mut PlanBuilder, selected: &[bool]) -> Vec<(usize, Code)>
         .filter(|(_, row)| row.kind == RegionKind::When)
         .filter_map(|(id, row)| answer(b.plan(), row.subject, selected).map(|test| (id, test)))
         .collect();
+    guards(b, decided)
+}
+
+/// The subject that carries each decision.
+pub(crate) fn guards(b: &mut PlanBuilder, decided: Vec<(usize, bool)>) -> Vec<(usize, Code)> {
     let mut codes = [None, None];
-    guards
+    decided
         .into_iter()
         .map(|(id, test)| {
             let index = usize::from(test);

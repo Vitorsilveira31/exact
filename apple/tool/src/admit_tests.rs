@@ -36,261 +36,8 @@ fn uikit_optional_gesture_keeps_the_translation_presenter() {
     check_ios_plan(&plan, app.path(), false, true).unwrap();
 }
 
-#[test]
-fn uikit_rotation_preflight_accounts_for_a_requested_canvas_drawer() {
-    let (app, plan) = compile_ios_plan(
-        r#"component App:
-  state turned = true
-  view:
-    column:
-      canvas surface=rectangle(2) width=12 height=12
-      view rotate=(turned ? "x 40deg" : "none")
-      view -exact-layout-transition="120ms ease"
-"#,
-    );
-    assert!(crate::selection::style_refusals(&plan).is_empty());
-    fs::create_dir(app.path().join("data")).unwrap();
-    fs::write(app.path().join("data/Cargo.toml"), "").unwrap();
-    for links in [false, true] {
-        let errors = check_ios_plan(&plan, app.path(), false, links).unwrap_err();
-        for (field, attr) in [
-            ("host.ios.node.2.style.rotate", "rotate"),
-            (
-                "host.ios.node.3.style.layout_transition",
-                "-exact-layout-transition",
-            ),
-        ] {
-            let failure = errors.iter().find(|r| r.key.as_deref() == Some(field));
-            assert!(
-                failure
-                    .and_then(|r| r.guidance.as_deref())
-                    .is_some_and(|hint| hint.contains(attr) && hint.contains("drawer")),
-                "{errors:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn uikit_rotation_checks_the_box_of_a_vector_root() {
-    for (style, expected) in [
-        (r#"scale=2 transform-origin="left""#, &[][..]),
-        (r#"rotate=(on ? "90deg" : "none")"#, &[]),
-        (r#"rotate=(angle.trim().isEmpty() ? "none" : "90deg")"#, &[]),
-        ("rotate=angle", &[(0, "rotate"), (0, "rotate_axis")]),
-        (
-            r#"rotate=(on ? "90deg" : "none") transform-origin="left""#,
-            &[(0, "transform_origin")],
-        ),
-    ] {
-        let (app, plan) = compile_ios_plan(&format!(
-            r##"component App:
-  state on = true
-  state angle = "45deg"
-  view:
-    svg viewBox="0 0 10 10" width="10" height="10" {style}:
-      path d="M0 0 L10 10" stroke="#000" stroke-width=2
-"##
-        ));
-        assert!(crate::selection::vector_sites(&plan).contains(&0));
-        let valid = expected.is_empty();
-        assert_eq!(crate::selection::style_refusals(&plan), expected);
-        assert_eq!(
-            exact_apple_stamp::classify::uikit_style_refusals(&plan),
-            expected
-        );
-        let admission = exact_core_link::admit_ios(&plan, true);
-        assert_eq!(admission.is_ok(), valid, "{admission:?}");
-        for &(_, name) in expected {
-            assert!(
-                admission.as_ref().unwrap_err().contains(name),
-                "{admission:?}"
-            );
-        }
-        for links in [false, true] {
-            let preflight = check_ios_plan(&plan, app.path(), false, links);
-            assert_eq!(preflight.is_ok(), valid, "{preflight:?}");
-            for &(_, name) in expected {
-                let key = format!("host.ios.node.0.style.{name}");
-                let (_, guidance) = format_refusal_guidance(&format!("value.style.{name}"));
-                if name == "transform_origin" {
-                    let hint = guidance.as_deref().expect("missing scale pivot guidance");
-                    assert!(
-                        hint.contains("transform-origin") && hint.contains("wrapper"),
-                        "{hint}"
-                    );
-                }
-                assert!(
-                    preflight
-                        .as_ref()
-                        .unwrap_err()
-                        .iter()
-                        .any(|r| r.key.as_ref() == Some(&key) && r.guidance == guidance),
-                    "{preflight:?}"
-                );
-            }
-        }
-        if valid && style.starts_with("rotate") {
-            assert_eq!(
-                crate::selection::style_refusals_for_product(&plan, false, true),
-                [(0, "rotate")]
-            );
-        }
-    }
-}
-
-#[test]
-fn uikit_rotation_guides_a_component_prop_to_its_caller() {
-    let source = |wrapper, label| {
-        format!(
-            r#"component App:
-  state turned = true
-  view:
-    column:
-      view {wrapper}:
-        Chevron(open=turned)
-      Chevron(open=false)
-component Chevron(open: bool):
-  view:
-    text (open ? "Up" : "Down") {label}
-"#
-        )
-    };
-    let body = source("", r#"rotate=(open ? "90deg" : "none")"#);
-    let caller = source(r#"rotate=(turned ? "90deg" : "none")"#, "");
-    let (app, _) = compile_ios_plan(&body);
-    let framed = |s: &str| contract::compile_at_tier(s, contract::ComponentTier::Frames).unwrap();
-    let plan = framed(&body);
-    assert!(!plan.component_defs.is_empty());
-    let errors = check_ios_plan(&plan, app.path(), false, false).unwrap_err();
-    assert!(
-        errors.iter().any(|r| {
-            r.key
-                .as_deref()
-                .is_some_and(|k| k.ends_with(".style.rotate"))
-                && r.guidance
-                    .as_deref()
-                    .is_some_and(|s| s.contains("caller") && s.contains("prop"))
-        }),
-        "{errors:?}"
-    );
-    check_ios_plan(&framed(&caller), app.path(), false, true).unwrap();
-}
-
-#[test]
-fn uikit_rotation_refusals_agree_before_product_links_are_checked() {
-    use exact_plan::Opcode;
-    use exact_schema::StyleId::{Rotate, RotateAxis};
-    let (app, base) = compile_ios_plan(
-        r#"component App:
-  state turned = false
-  state raw = "{}"
-  view:
-    view gesture="pan" rotate=(turned ? "90deg" : "none")
-"#,
-    );
-    let mut builder = exact_plan::builder::PlanBuilder::from_plan(base);
-    let opacity = builder.constant(&exact_plan::Value::Number(1.));
-    let other = builder.constant(&exact_plan::Value::str("-30deg"));
-    let mut opaque = exact_plan::asm::Asm::new();
-    opaque.load_slot(exact_plan::SlotsId(1));
-    let dataset = builder.code(opaque);
-    let plan = builder.finish().unwrap();
-    let field = |style| {
-        plan.bindings
-            .iter()
-            .position(|b| b.kind == BindingKind::Style && b.id == style as u16)
-            .unwrap()
-    };
-    let (angle, axis) = (field(Rotate), field(RotateAxis));
-    let check =
-        |plan: &Plan, expected: &[(u32, &str)]| {
-            let wire = Plan::decode(&plan.encode()).unwrap();
-            assert_eq!(crate::selection::style_refusals(&wire), expected);
-            let preflight = check_ios_plan(&wire, app.path(), false, false);
-            assert_eq!(preflight.is_ok(), expected.is_empty(), "{preflight:?}");
-            for &(node, field) in expected {
-                let key = format!("value.style.{field}");
-                let (reported, guidance) = format_refusal_guidance(&key);
-                assert_eq!(reported.as_deref(), Some(key.as_str()));
-                let hint = guidance.unwrap();
-                assert!(hint.contains("literal") && hint.contains("z axis"));
-                let site = format!("host.ios.node.{node}.style.{field}");
-                assert!(preflight.as_ref().unwrap_err().iter().any(|r| {
-                    r.key.as_ref() == Some(&site) && r.guidance.as_ref() == Some(&hint)
-                }));
-            }
-            assert_eq!(
-                exact_apple_stamp::classify::uikit_style_refusals(&wire),
-                expected
-            );
-            assert_eq!(
-                exact_core_link::admit_ios(&wire, false).is_ok(),
-                expected.is_empty()
-            );
-        };
-    check(&plan, &[]);
-    let mut missing = plan.clone();
-    missing.bindings.to_mut()[axis].id = exact_schema::StyleId::Opacity as u16;
-    missing.bindings.to_mut()[axis].expr = opacity;
-    check(&missing, &[(0, "rotate")]);
-    let both = [(0, "rotate"), (0, "rotate_axis")];
-    let mut mismatch = plan.clone();
-    mismatch.bindings.to_mut()[axis].expr = other;
-    check(&mismatch, &both);
-    let mut invalid = plan.clone();
-    let pc = plan
-        .binding(exact_plan::BindingsId(angle as u32))
-        .expr
-        .offset as usize;
-    assert_eq!(plan.code[pc], Opcode::LoadSlot as u8);
-    invalid.code.to_mut()[pc] = Opcode::Str as u8;
-    check(&invalid, &both);
-    let mut unknown = plan;
-    unknown
-        .bindings
-        .to_mut()
-        .iter_mut()
-        .find(|b| b.kind == BindingKind::Prop && b.id == exact_schema::PropId::Dataset as u16)
-        .unwrap()
-        .expr = dataset;
-    check(&unknown, &both);
-    let hints = check_ios_plan(&unknown, app.path(), false, false).unwrap_err();
-    assert!(hints.iter().any(|r| r
-        .guidance
-        .as_ref()
-        .is_some_and(|hint| hint.contains("dataset"))));
-}
-
-#[test]
-fn uikit_rotation_on_a_photo_target_reports_the_affected_node() {
-    let (app, plan) = compile_ios_plan(
-        r#"component App:
-  state width = 0
-  action measure(w: number, h: number, pw: number, ph: number):
-    width = w
-  action release(dx: number, dy: number, scale: number, vx: number, vy: number, vs: number):
-    width = scale
-  view:
-    column overflow="hidden":
-      column id="target" width="100%" height="100%" box-sizing="border-box" rotate=(width > 0 ? "30deg" : "none"):
-        column transformDragFor="target" transformgeometry=measure transformrelease=release
-"#,
-    );
-    let preflight = check_ios_plan(&plan, app.path(), false, false);
-    let expected = vec![(1, "rotate")];
-    assert_eq!(crate::selection::style_refusals(&plan), expected);
-    assert_eq!(
-        exact_apple_stamp::classify::uikit_style_refusals(&plan),
-        expected
-    );
-    assert!(preflight.unwrap_err().iter().any(|r| {
-        r.key.as_deref() == Some("host.ios.node.1.style.rotate")
-            && r.guidance
-                .as_ref()
-                .is_some_and(|hint| hint.contains("transformDragFor"))
-    }));
-}
+#[path = "rotation_tests.rs"]
+mod rotation;
 
 #[test]
 fn select_uses_the_native_control_catalogue_during_admission() {
@@ -569,7 +316,7 @@ fn ios_accepts_dialog_sheet_options_and_refuses_plain_columns() {
     main:
       button commandfor="sheet" command="show-modal":
         text "Open"
-      dialog id="sheet" navigationDetent="medium large" navigationGrabber="visible":
+      dialog id="sheet" aria-label="Sheet" navigationDetent="medium large" navigationGrabber="visible":
         text "Contents"
 "#;
     let (dir, plan) = compile_ios_plan(source);
@@ -663,6 +410,11 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     let (dir, plan) = compile_ios_plan(anchored);
     admit_ios_plan(&plan, dir.path(), false).unwrap();
     assert!(!crate::selection::appearance(&plan));
+    for role in ["status", "alert"] {
+        let panel = anchored.replace("popover=", &format!("role=\"{role}\" popover="));
+        let (dir, plan) = compile_ios_plan(&panel);
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+    }
     for invalid in [
         anchored.replace(
             "Open\" popovertarget=\"details",
@@ -676,7 +428,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     ] {
         let (dir, plan) = compile_ios_plan(&invalid);
         let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
-        assert!(errors.iter().any(|r| r.message.contains("position_area")));
+        assert!(errors.iter().any(|r| r.message.contains("position-area")));
         assert!(errors
             .iter()
             .any(|r| r.key.as_deref() == Some("host.ios.unpresented-popover")));
@@ -684,7 +436,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
 
     // Popover root with mixed-case "AlertDialog" does not match native.rs exact `== "alertdialog"`.
     let (dir_case, case_plan) = compile_ios_plan(
-        "component App:\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"AlertDialog\"):\n        text(\"Warn\")\n",
+        "component App:\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"AlertDialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n",
     );
     let case_refusals = admit_ios_plan(&case_plan, dir_case.path(), false).unwrap_err();
     assert!(
@@ -708,7 +460,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
 
     // `popovertarget` combined with `commandfor` is refused by native.rs (`popover_close_of` returns None).
     let (dir_both, both_plan) = compile_ios_plan(
-        "component App:\n  state closed = false\n  action dismiss:\n    closed = true\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\", commandfor=\"warn\", command=\"close\"):\n          text(\"Dismiss\")\n",
+        "component App:\n  state closed = false\n  action dismiss:\n    closed = true\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\", commandfor=\"warn\", command=\"close\"):\n          text(\"Dismiss\")\n",
     );
     let both_refusals = admit_ios_plan(&both_plan, dir_both.path(), false).unwrap_err();
     assert!(
@@ -720,13 +472,13 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
 
     // `popovertargetaction="hide"` targeting a declared alertdialog popover without commandfor is admitted.
     let (dir_alert_hide, alert_hide_plan) = compile_ios_plan(
-        "component App:\n  state closed = false\n  action dismiss:\n    closed = true\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n          text(\"OK\")\n",
+        "component App:\n  state closed = false\n  action dismiss:\n    closed = true\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n          text(\"OK\")\n",
     );
     admit_ios_plan(&alert_hide_plan, dir_alert_hide.path(), false).unwrap();
 
     // `command="toggle-popover"` (static or dynamic branch) is refused.
     let (dir_cmd, cmd_plan) = compile_ios_plan(
-        "component App:\n  state pop = false\n  view:\n    main:\n      button(commandfor=\"d\", command=(pop ? \"toggle-popover\" : \"show-modal\")):\n        text(\"Toggle\")\n      dialog(id=\"d\"):\n        text(\"Body\")\n",
+        "component App:\n  state pop = false\n  view:\n    main:\n      button(commandfor=\"d\", command=(pop ? \"toggle-popover\" : \"show-modal\")):\n        text(\"Toggle\")\n      dialog(id=\"d\", aria-label=\"Details\"):\n        text(\"Body\")\n",
     );
     let cmd_refusals = admit_ios_plan(&cmd_plan, dir_cmd.path(), false).unwrap_err();
     assert!(
@@ -737,7 +489,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_dlg, dlg_plan) = compile_ios_plan(
-        "component App:\n  view:\n    main:\n      button(commandfor=\"d\", command=\"show-modal\"):\n        text(\"Open\")\n      dialog(id=\"d\"):\n        text(\"Body\")\n",
+        "component App:\n  view:\n    main:\n      button(commandfor=\"d\", command=\"show-modal\"):\n        text(\"Open\")\n      dialog(id=\"d\", aria-label=\"Details\"):\n        text(\"Body\")\n",
     );
     admit_ios_plan(&dlg_plan, dir_dlg.path(), false).unwrap();
 
@@ -754,7 +506,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_null_act, null_act_plan) = compile_ios_plan(
-        "component App:\n  state active = true\n  action dismiss:\n    active = false\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=(active ? \"hide\" : \"\")):\n          text(\"OK\")\n",
+        "component App:\n  state active = true\n  action dismiss:\n    active = false\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=(active ? \"hide\" : \"\")):\n          text(\"OK\")\n",
     );
     assert!(
         admit_ios_plan(&null_act_plan, dir_null_act.path(), false)
@@ -765,7 +517,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_null_tgt, null_tgt_plan) = compile_ios_plan(
-        "component App:\n  state active = true\n  action dismiss:\n    active = false\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=(active ? \"warn\" : \"\"), popovertargetaction=\"hide\"):\n          text(\"OK\")\n",
+        "component App:\n  state active = true\n  action dismiss:\n    active = false\n  view:\n    main:\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=(active ? \"warn\" : \"\"), popovertargetaction=\"hide\"):\n          text(\"OK\")\n",
     );
     assert!(
         admit_ios_plan(&null_tgt_plan, dir_null_tgt.path(), false)
@@ -777,7 +529,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
 
     // Conditional multi-branch alertdialog ID, shadowed ID, and out-of-scope conditional alertdialog must be refused.
     let (dir_branch_id, branch_id_plan) = compile_ios_plan(
-        "component App:\n  state active = false\n  action dismiss:\n    active = true\n  view:\n    main:\n      column(id=(active ? \"warn\" : \"other\"), popover=\"auto\", role=\"alertdialog\"):\n        text(\"Warn\")\n      button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n        text(\"OK\")\n",
+        "component App:\n  state active = false\n  action dismiss:\n    active = true\n  view:\n    main:\n      column(id=(active ? \"warn\" : \"other\"), popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n      button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n        text(\"OK\")\n",
     );
     assert!(
         admit_ios_plan(&branch_id_plan, dir_branch_id.path(), false)
@@ -788,7 +540,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_shadow, shadow_plan) = compile_ios_plan(
-        "component App:\n  state closed = false\n  action dismiss:\n    closed = true\n  view:\n    main:\n      row(id=\"warn\"):\n        text(\"Shadow\")\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n          text(\"OK\")\n",
+        "component App:\n  state closed = false\n  action dismiss:\n    closed = true\n  view:\n    main:\n      row(id=\"warn\"):\n        text(\"Shadow\")\n      column(id=\"warn\", popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n        button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n          text(\"OK\")\n",
     );
     assert!(
         admit_ios_plan(&shadow_plan, dir_shadow.path(), false)
@@ -799,7 +551,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_scope_bad, scope_bad_plan) = compile_ios_plan(
-        "component App:\n  state show = false\n  action dismiss:\n    show = false\n  view:\n    main:\n      if show:\n        column(id=\"warn\", popover=\"auto\", role=\"alertdialog\"):\n          text(\"Warn\")\n          button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n            text(\"Inside\")\n      button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n        text(\"Outside\")\n",
+        "component App:\n  state show = false\n  action dismiss:\n    show = false\n  view:\n    main:\n      if show:\n        column(id=\"warn\", popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n          text(\"Warn\")\n          button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n            text(\"Inside\")\n      button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n        text(\"Outside\")\n",
     );
     assert!(
         admit_ios_plan(&scope_bad_plan, dir_scope_bad.path(), false)
@@ -810,7 +562,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_scope_ok, scope_ok_plan) = compile_ios_plan(
-        "component App:\n  state show = false\n  action dismiss:\n    show = false\n  view:\n    main:\n      if show:\n        column(id=\"warn\", popover=\"auto\", role=\"alertdialog\"):\n          text(\"Warn\")\n          button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n            text(\"OK\")\n",
+        "component App:\n  state show = false\n  action dismiss:\n    show = false\n  view:\n    main:\n      if show:\n        column(id=\"warn\", popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n          text(\"Warn\")\n          button(press=dismiss, popovertarget=\"warn\", popovertargetaction=\"hide\"):\n            text(\"OK\")\n",
     );
     admit_ios_plan(&scope_ok_plan, dir_scope_ok.path(), false).unwrap();
 
@@ -827,7 +579,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_open_cmd, open_cmd_plan) = compile_ios_plan(
-        "component App:\n  state raw = \"show-modal\"\n  action edit(v: string):\n    raw = v\n  view:\n    main:\n      input(aria-label=\"Cmd\", value=raw, input=edit)\n      button(commandfor=\"d\", command=raw):\n        text(\"Open\")\n      dialog(id=\"d\"):\n        text(\"Body\")\n",
+        "component App:\n  state raw = \"show-modal\"\n  action edit(v: string):\n    raw = v\n  view:\n    main:\n      input(aria-label=\"Cmd\", value=raw, input=edit)\n      button(commandfor=\"d\", command=raw):\n        text(\"Open\")\n      dialog(id=\"d\", aria-label=\"Details\"):\n        text(\"Body\")\n",
     );
     assert!(
         admit_ios_plan(&open_cmd_plan, dir_open_cmd.path(), false)
@@ -838,7 +590,7 @@ fn uikit_admits_anchored_panels_and_rejects_unresolved_popover_targets() {
     );
 
     let (dir_dyn_orphan, dyn_orphan_plan) = compile_ios_plan(
-        "component App:\n  state dyn_id = \"warn\"\n  action edit(v: string):\n    dyn_id = v\n  view:\n    main:\n      input(aria-label=\"Id\", value=dyn_id, input=edit)\n      column(id=dyn_id, popover=\"auto\", role=\"alertdialog\"):\n        text(\"Warn\")\n      button(popovertarget=\"orphan\", popovertargetaction=\"hide\"):\n        text(\"Hide\")\n",
+        "component App:\n  state dyn_id = \"warn\"\n  action edit(v: string):\n    dyn_id = v\n  view:\n    main:\n      input(aria-label=\"Id\", value=dyn_id, input=edit)\n      column(id=dyn_id, popover=\"auto\", role=\"alertdialog\", aria-label=\"Warning\"):\n        text(\"Warn\")\n      button(popovertarget=\"orphan\", popovertargetaction=\"hide\"):\n        text(\"Hide\")\n",
     );
     assert!(
         admit_ios_plan(&dyn_orphan_plan, dir_dyn_orphan.path(), false)
@@ -895,6 +647,70 @@ fn context_popover_refusal_locates_the_button_even_without_a_menu() {
 }
 
 #[test]
+fn context_preview_is_a_single_read_only_component() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/words/:word"
+component App:
+  state aimed = ""
+  action aim(word: string):
+    aimed = word
+  action open(word: string):
+    nav = push(nav, path("detail", word))
+  view:
+    main:
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}`:
+          link href="/words/lake" contextmenu=aim("lake") contextPopover="wordMenu":
+            text "Lake"
+          column id="wordMenu" popover="auto" role="menu":
+            button appearance="none" contextPreview=true press=open(aimed):
+              WordPreview(word=aimed)
+            button press=open(aimed) popovertarget="wordMenu" popovertargetaction="hide":
+              text "Open"
+component WordPreview:
+  props:
+    word: string
+  view:
+    column:
+      text `${word} · /leɪk/`
+      text "We swam in the lake."
+"#;
+    let (dir, plan) = compile_ios_plan(source);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    for invalid in [
+        source.replace(
+            "          column id=",
+            "          button \"More\" popovertarget=\"wordMenu\"\n          column id=",
+        ),
+        source.replace(
+            "button press=open",
+            "button appearance=\"none\" contextPreview=true press=open",
+        ),
+        source
+            .replace(
+                "text \"We swam in the lake.\"",
+                "button \"Play\" press=play",
+            )
+            .replace(
+                "    word: string",
+                "    word: string\n  state plays = 0\n  action play:\n    plays = plays + 1",
+            ),
+    ] {
+        let (dir, plan) = compile_ios_plan(&invalid);
+        let errors = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+        assert!(errors
+            .iter()
+            .any(|r| r.message.contains("Only routed links")
+                && r.message.contains("contextPreview")
+                && r.guidance
+                    .as_deref()
+                    .unwrap_or_default()
+                    .contains("ordinary menu rows")));
+    }
+}
+
+#[test]
 fn context_menu_requires_a_link_and_actionable_submenu() {
     let source = r#"routes nav:
   home "/"
@@ -945,13 +761,88 @@ component App:
         ("action=\"hide\"", "action=\"show\""),
         ("press=save ", ""),
         ("button popovertarget=", "button press=save popovertarget="),
-        ("text trip", "text trip\n                    text \"Other\""),
+        (
+            "text trip",
+            "text trip\n                    text \"Other\"\n                    text \"More\"",
+        ),
     ] {
         let (dir, plan) = compile_ios_plan(&source.replace(from, to));
         assert!(
             admit_ios_plan(&plan, dir.path(), false).is_err(),
             "{from} -> {to}"
         );
+    }
+}
+
+#[test]
+fn an_own_spinbutton_needs_the_focus_and_the_arrow_keys() {
+    let spinbutton = r#"role="spinbutton""#;
+    let choice = r#"role=(on ? "spinbutton" : "group")"#;
+    for (role, attributes, admitted) in [
+        (spinbutton, "tabindex=0 keydown=adjust", true),
+        (choice, "tabindex=0 keydown=adjust", true),
+        (spinbutton, "keydown=adjust", false),
+        (choice, "tabindex=0", false),
+        (spinbutton, "tabindex=0 keydown=adjust press=reset", false),
+    ] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            r#"component App:
+  state on = true
+  state quantity = 1
+  action adjust(key: string):
+    quantity = key == "ArrowUp" ? quantity + 1 : quantity - 1
+  action reset:
+    on = !on
+  view:
+    column {role} {attributes} aria-label="Boxes" aria-valuenow=quantity:
+      text `${{quantity}}`
+"#
+        ));
+        let refused = admit_ios_plan(&plan, dir.path(), false)
+            .err()
+            .unwrap_or_default();
+        assert_eq!(
+            refused.is_empty(),
+            admitted,
+            "{role} {attributes}: {refused:?}"
+        );
+        for refusal in refused {
+            let key = refusal.key.as_deref();
+            assert_eq!(key, Some("host.ios.unpresented-role.spinbutton"));
+            assert_eq!(refusal.guidance.as_deref(), Some(SPINBUTTON_REPAIR));
+        }
+    }
+}
+
+#[test]
+fn ios_presents_collection_items_but_keeps_menu_items_in_menus() {
+    for (group, item) in [
+        ("tree", "treeitem"),
+        ("grid", "gridcell"),
+        ("treegrid", "gridcell"),
+        ("listbox", "option"),
+        ("group", "menuitem"),
+    ] {
+        let (dir, plan) = compile_ios_plan(&format!(
+            r#"component App:
+  state picked = false
+  action choose:
+    picked = true
+  view:
+    column role="{group}" aria-label="Days":
+      row role="{item}" press=choose:
+        text "Monday"
+"#
+        ));
+        let result = admit_ios_plan(&plan, dir.path(), false);
+        if item == "menuitem" {
+            assert!(result
+                .unwrap_err()
+                .iter()
+                .any(|r| r.key.as_deref() == Some("host.ios.unpresented-role.menuitem")));
+        } else {
+            result.unwrap();
+        }
     }
 }
 
@@ -1005,6 +896,37 @@ fn range_requires_the_native_slider_and_its_own_role() {
         Some("host.ios.unpresented-role.slider")
     );
     assert_eq!(refused[0].nodes, [NodesId(2)]);
+}
+
+#[test]
+fn a_stepper_needs_no_slider_and_a_slider_brings_no_stepper() {
+    let stepper = r#"input type="range" appearance="-exact-stepper" aria-label="Cards""#;
+    let slider = r#"input type="range" aria-label="Level""#;
+    for (rows, steps, slides) in [
+        ([stepper, "text \"Cards\""], true, false),
+        ([slider, "text \"Level\""], false, true),
+        ([slider, stepper], true, true),
+    ] {
+        let [first, second] = rows;
+        let (dir, plan) = compile_ios_plan(&format!(
+            "component App:\n  view:\n    column:\n      {first}\n      {second}\n"
+        ));
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+        check_ios_plan(&plan, dir.path(), false, false).unwrap();
+        assert_eq!(crate::selection::stepper(&plan, false, false), steps);
+        assert_eq!(crate::selection::slider(&plan, false, false), slides);
+    }
+}
+
+#[test]
+fn a_color_input_needs_the_native_well() {
+    let (dir, plan) =
+        compile_ios_plan("component App:\n  view:\n    input type=\"color\" aria-label=\"Tint\"\n");
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    check_ios_plan(&plan, dir.path(), false, false).unwrap();
+    let canvas = inspect_scene(&plan, true, false).refusals;
+    let keys: Vec<_> = canvas.iter().filter_map(|r| r.key.as_deref()).collect();
+    assert_eq!(keys, ["host.ios.unpresented-control.color"]);
 }
 
 #[test]
@@ -1093,6 +1015,28 @@ component App:
 }
 
 #[test]
+fn a_development_launch_opens_the_start_url_of_an_app_with_routes() {
+    let app = tempfile::tempdir().unwrap();
+    let routes = "routes nav\n  home \"/\"\n  log \"/log\"\n";
+    for (routes, start, url) in [
+        (routes, "/log", "/log"),
+        (routes, "/", "exact3:///"),
+        ("", "/log", "exact3:///"),
+    ] {
+        let source = format!("{routes}component App\n  view\n    text \"Trips\"\n");
+        let plan = contract::compile(&source).unwrap();
+        fs::write(app.path().join("hello.plan"), plan.encode()).unwrap();
+        let manifest =
+            serde_json::json!({"app":{"id":"org.example.log","name":"Log"}, "start_url":start});
+        fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+        assert_eq!(
+            crate::interactive::first_url(app.path(), app.path()).unwrap(),
+            url
+        );
+    }
+}
+
+#[test]
 fn uikit_admits_popover_panels_alongside_disjoint_dynamic_template_ids_and_refuses_collisions() {
     // Disjoint template ids (tab panels, per-visit dialogs) cannot shadow constant popover or source ids
     let disjoint = r#"component App:
@@ -1128,7 +1072,7 @@ fn uikit_admits_popover_panels_alongside_disjoint_dynamic_template_ids_and_refus
       column id="a-foo-c" popover="auto":
         text "Suffix-disjoint"
       button "Open C" popovertarget="a-foo-c"
-      column id="warn" popover="auto" role="alertdialog":
+      column id="warn" popover="auto" role="alertdialog" aria-label="Warning":
         text "Warn"
         button press=dismiss popovertarget="warn" popovertargetaction="hide":
           text "Dismiss"
@@ -1150,12 +1094,12 @@ fn uikit_admits_popover_panels_alongside_disjoint_dynamic_template_ids_and_refus
       row id=`row-${tab}`:
         text "Row"
       if alt:
-        column id="warn" popover="auto" role="alertdialog":
+        column id="warn" popover="auto" role="alertdialog" aria-label="Warning":
           text "Alt"
           button press=dismiss popovertarget="warn" popovertargetaction="hide":
             text "OK"
       else:
-        column id="warn" popover="auto" role="alertdialog":
+        column id="warn" popover="auto" role="alertdialog" aria-label="Warning":
           text "Main"
           button press=dismiss popovertarget="warn" popovertargetaction="hide":
             text "OK"
@@ -1175,11 +1119,11 @@ fn uikit_admits_popover_panels_alongside_disjoint_dynamic_template_ids_and_refus
       input aria-label="Tab" value=tab input=edit
       row id=`row-${tab}`:
         text "Row"
-      column id="warn" popover="auto" role="alertdialog":
+      column id="warn" popover="auto" role="alertdialog" aria-label="Warning":
         text "First"
         button press=dismiss popovertarget="warn" popovertargetaction="hide":
           text "OK"
-      column id="warn" popover="auto" role="alertdialog":
+      column id="warn" popover="auto" role="alertdialog" aria-label="Warning":
         text "Second"
         button press=dismiss popovertarget="warn" popovertargetaction="hide":
           text "OK"
@@ -1229,7 +1173,7 @@ fn uikit_admits_popover_panels_alongside_disjoint_dynamic_template_ids_and_refus
         text "Row"
       for i in [1, 2] key=i:
         Wrapper():
-          column id="warn" popover="auto" role="alertdialog":
+          column id="warn" popover="auto" role="alertdialog" aria-label="Warning":
             text "Warn"
             button press=dismiss popovertarget="warn" popovertargetaction="hide":
               text "OK"
@@ -1289,7 +1233,7 @@ component Wrapper:
       row id=`row-${tab}`:
         text "Row"
       Wrapper():
-        column id="warn" popover="auto" role="alertdialog":
+        column id="warn" popover="auto" role="alertdialog" aria-label="Warning":
           text "Warn"
           button press=dismiss popovertarget="warn" popovertargetaction="hide":
             text "OK"
@@ -1352,9 +1296,97 @@ fn popover_commands_use_the_panel_opener_rules() {
     }
 }
 
+#[test]
+fn a_style_that_uikit_lacks_is_named_with_its_place_and_what_works() {
+    let source = "component App:\n  view:\n    button \"Save the whole list\" overflow-wrap=\"break-word\" corner-shape=\"bevel\"\n";
+    let (dir, plan) = compile_ios_plan(source);
+    let refused = admit_ios_plan(&plan, dir.path(), false).unwrap_err();
+    for (style, fix) in [
+        ("overflow-wrap", "In a button, that is a `text` inside it."),
+        ("corner-shape", "remove `corner-shape` from this node"),
+    ] {
+        let message = format!("UIKit cannot present `{style}` here");
+        let refusal = refused.iter().find(|r| r.message == message);
+        let refusal = refusal.unwrap_or_else(|| panic!("{style}: {refused:?}"));
+        assert!(refusal.binding.is_some(), "{refusal:?}");
+        assert!(refusal.guidance.as_deref().unwrap().ends_with(fix));
+    }
+    let works = "component App:\n  view:\n    button:\n      text \"Save the whole list\" overflow-wrap=\"break-word\"\n";
+    let (dir, plan) = compile_ios_plan(works);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+}
+
 #[path = "atom_tests.rs"]
 mod atom_tests;
 #[path = "decoration_tests.rs"]
 mod decoration_tests;
 #[path = "picker_tests.rs"]
 mod picker_tests;
+#[path = "role_tests.rs"]
+mod role_tests;
+
+#[test]
+fn a_fitted_page_needs_a_height_its_children_can_set() {
+    for (stop, height, accepted) in [
+        ("large", r#"height="100%""#, true),
+        ("fit-content", "inset=0", true),
+        ("fit-content", r#"height="100%""#, false),
+        ("fit-content large", r#"min-height="100%""#, false),
+        ("fit-content", r#"min-height="100vh""#, false),
+        ("fit-content", r#"min-height="100dvh""#, false),
+        ("fit-content", r#"min-height="50vh""#, true),
+        ("fit-content", "min-height=120", true),
+        ("fit-content", r#"class=Tall height="auto""#, true),
+        ("fit-content", "class=Tall", false),
+    ] {
+        let source = format!(
+            r#"style Tall:
+  height="100%"
+component App:
+  view:
+    main:
+      column navigationKey="details" navigationPresentation="modal" navigationDetent="{stop}" position="absolute" {height}:
+        text "Details"
+"#
+        );
+        let (dir, plan) = compile_ios_plan(&source);
+        let result = admit_ios_plan(&plan, dir.path(), false);
+        if accepted {
+            result.unwrap();
+        } else {
+            let refused = result.unwrap_err();
+            assert!(
+                refused
+                    .iter()
+                    .any(|r| r.key.as_deref() == Some("navigationDetent.page-height")),
+                "{refused:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn canvas_refuses_local_size_classes_by_name() {
+    let drawers = crate::root().join("apple/tool/tests/canvas/resident");
+    for field in ["horizontalSizeClass", "verticalSizeClass"] {
+        let plan = contract::compile(&format!(
+            r#"type Box = {{ {field}: string? }}
+component App
+  resource card = exactGeometry("card") as shape Box
+  view
+    column id="card"
+      canvas surface=rectangle(20,"red") width=40 height=32
+      text (card.{field} ?? "unknown")
+"#
+        ))
+        .unwrap();
+        let errors = admit_ios_plan(&plan, &drawers, false).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.message.contains(field)),
+            "{errors:?}"
+        );
+        for resident in [false, true] {
+            assert!(canvas_hosts(&plan, resident).any(|message| message.contains(field)));
+        }
+    }
+}

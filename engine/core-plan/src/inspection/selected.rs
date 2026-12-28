@@ -25,9 +25,10 @@ pub(super) struct CheckedBinding {
     pub(super) block_choice: Option<bool>,
     pub(super) reverse_scroll: bool,
     pub(super) check_press_target: bool,
+    pub(super) refused_transition: bool,
+    /// The list names a value that only a drawing has.
+    pub(super) svg_transition: bool,
     pub(super) percent_block_offset: bool,
-    pub(super) border: u8,
-    pub(super) written: bool,
     pub(super) node_check: bool,
     pub(super) refused_layout: bool,
     pub(super) refused_axis: Option<&'static str>,
@@ -67,12 +68,11 @@ impl BoxCache {
         }
         let kind_bits = u8::from(kind.text)
             | (u8::from(kind.button) << 1)
-            | (u8::from(kind.button_box) << 2)
-            | (u8::from(kind.control) << 3)
-            | (u8::from(kind.field) << 4)
-            | (u8::from(kind.image) << 5)
-            | (u8::from(kind.metadata) << 6)
-            | (u8::from(kind.image && direct_child) << 7);
+            | (u8::from(kind.control) << 2)
+            | (u8::from(kind.field) << 3)
+            | (u8::from(kind.image) << 4)
+            | (u8::from(kind.metadata) << 5)
+            | (u8::from(kind.image && direct_child) << 6);
         let h = sig.iter().fold(u64::from(kind_bits), |h, &id| {
             (h ^ u64::from(id)).wrapping_mul(0xbf58_476d_1ce4_e5b9)
         });
@@ -125,18 +125,20 @@ pub(super) fn needs_node_check<const SELECT: u32>(
     match vocab::StyleId::from_bit(u32::from(b.id)) {
         #[cfg(any(not(exact_core_product), exact_vectors))]
         Some(Transform) => rule.is_some(),
-        #[cfg(any(not(exact_core_product), exact_vector_clips))]
+        #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
         Some(ClipPath | SvgMask) => rule.is_some(),
         #[cfg(any(not(exact_core_product), exact_vector_gradients))]
         Some(Fill | Stroke | Cx | Cy | R | StopColor | StopOpacity) => rule.is_some() && !computed,
         Some(
             ControlSize | ClipRule | ScrollBehavior | FieldSizing | Resize | BackgroundImage
-            | TransformOrigin | SymbolRendering | SymbolPalette | Rotate | RotateAxis
-            | LayoutTransition,
+            | TransformOrigin | SymbolRendering | SymbolPalette | SymbolEffect | SymbolValue
+            | Rotate | RotateAxis | LayoutTransition,
         ) => true,
+        #[cfg(not(exact_core_product))]
+        Some(BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft) => true,
         #[cfg(exact_text_fit)]
         Some(Fit) => true,
-        Some(OverflowX) => SELECT & BOUND_STYLE != 0 && computed,
+        Some(OverflowX | OverflowY) => SELECT & BOUND_STYLE != 0 && computed,
         _ if single_writer(rule.and_then(Lower::style)).is_some() => {
             SELECT & BOUND_STYLE != 0 && computed
         }
@@ -149,12 +151,12 @@ pub(super) fn needs_node_check<const SELECT: u32>(
     }
 }
 
-pub(super) fn style_refusal<const SELECT: u32>(
+pub(super) fn style_refusal<const SELECT: u32, const VECTOR_CLIPS: bool>(
     p: &Plan,
     n: &exact_plan::NodesRow,
     b: &exact_plan::BindingsRow,
     supported: bool,
-    uikit: bool,
+    host: crate::AdmissionHost,
 ) -> Option<&'static str> {
     use crate::sites::BindingKey;
     use vocab::{NodeType, StyleId};
@@ -172,13 +174,24 @@ pub(super) fn style_refusal<const SELECT: u32>(
     if b.is_style(StyleId::Transform) {
         let clip = cfg!(any(not(exact_core_product), exact_vector_clips))
             && n.node_type == NodeType::SvgClipPath as u8;
-        if !(clip || sites::svg_part(n)) || b.direct_text(p).is_none() {
+        let drawn = if clip || sites::svg_part(n) {
+            b.direct_text(p).is_some()
+        } else {
+            // The host moves the box, and checks the lists.
+            host == crate::AdmissionHost::Gtk
+        };
+        if !drawn {
             return Some("value.style.transform");
         }
     }
-    #[cfg(any(not(exact_core_product), exact_vector_clips))]
+    #[cfg(any(not(exact_core_product), exact_vector_clips, exact_inset_clip))]
     if (b.is_style(StyleId::ClipPath) || b.is_style(StyleId::SvgMask))
-        && (!sites::svg_part(n) || b.direct_text(p).is_none())
+        && !(VECTOR_CLIPS && sites::svg_part(n) && b.direct_text(p).is_some())
+        && !(cfg!(any(not(exact_core_product), exact_inset_clip))
+            && host == crate::AdmissionHost::UIKit
+            && b.is_style(StyleId::ClipPath)
+            && crate::inset::leaf(p, n)
+            && b.direct_text(p).is_some_and(crate::inset::supported))
     {
         return Some(if b.is_style(StyleId::ClipPath) {
             "value.style.clip_path"
@@ -187,11 +200,11 @@ pub(super) fn style_refusal<const SELECT: u32>(
         });
     }
     #[cfg(any(not(exact_core_product), exact_vector_gradients))]
-    if let Some(reason) = gradient_refusal(p, n, b, uikit) {
+    if let Some(reason) = gradient_refusal(p, n, b, host == crate::AdmissionHost::UIKit) {
         return Some(reason);
     }
     #[cfg(not(any(not(exact_core_product), exact_vector_gradients)))]
-    let _ = uikit;
+    let _ = host;
     if b.is_style(StyleId::ClipRule) {
         let svg = n.node_type == NodeType::Svg as u8
             || sites::svg_part(n)
@@ -240,4 +253,30 @@ fn gradient_refusal(
         S::StopOpacity if !literal() => Some("value.style.stop_opacity"),
         _ => None,
     }
+}
+
+#[cfg(all(test, any(not(exact_core_product), exact_inset_clip)))]
+#[test]
+fn inset_clip_does_not_link_svg_clipping() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    svg width=24 height=24:
+      g clip-path="url(#c)"
+"#,
+    )
+    .unwrap();
+    let group = plan.nodes.iter().find(sites::svg_part).unwrap();
+    let binding = sites::node_bindings(&plan, &group)
+        .find(|b| b.is_style(vocab::StyleId::ClipPath))
+        .unwrap();
+    let host = crate::AdmissionHost::UIKit;
+    assert_eq!(
+        style_refusal::<0, false>(&plan, &group, &binding, true, host),
+        Some("value.style.clip_path")
+    );
+    assert_eq!(
+        style_refusal::<0, true>(&plan, &group, &binding, true, host),
+        None
+    );
 }

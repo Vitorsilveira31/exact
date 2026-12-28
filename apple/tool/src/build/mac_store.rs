@@ -1,5 +1,5 @@
 //! A Mac store can use one local Cargo library on its existing call thread (LLP 1252 D1).
-use super::{catalogue, push_own_std, root, strings, CoreArchivePlan, Result};
+use super::{catalogue, root, strings, CoreArchivePlan, Result};
 use crate::tool_command;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -22,6 +22,10 @@ pub struct Package {
 impl Package {
     /// Locate a library without running the project's build scripts during admission.
     pub fn resolve(dir: &Path, package: &str) -> Result<Self> {
+        Self::resolve_targets(dir, package, None)
+    }
+
+    pub fn resolve_targets(dir: &Path, package: &str, bin: Option<&str>) -> Result<Self> {
         let dir = dir.canonicalize()?;
         let manifest = dir.join("Cargo.toml");
         reject_if!(!manifest.is_file() =>
@@ -61,6 +65,11 @@ impl Package {
             })
             .and_then(|t| t["name"].as_str())
             .ok_or_else(|| format!("Give {package} a Rust library target (lib or rlib)."))?;
+        if let Some(name) = bin {
+            reject_if!(!local["targets"].as_array().unwrap().iter().any(|target| {
+                target["name"] == name && target["kind"][0] == "bin"
+            }) => "Declare a binary target named {name:?} in {package} or change host.macos.resources[].bin.");
+        }
         Ok(Self {
             local_work: None,
             manifest,
@@ -85,7 +94,7 @@ impl Package {
         release: bool,
         debug_info: bool,
     ) -> Result<Vec<String>> {
-        let lto = if self.local_work.is_some() {
+        let lto = if !release || self.local_work.is_some() {
             "profile.release.lto=\"off\""
         } else {
             "profile.release.lto=\"fat\""
@@ -94,7 +103,6 @@ impl Package {
             "build",
             "--locked",
             "--offline",
-            "--lib",
             "--release",
             "--message-format=json-render-diagnostics",
             "--manifest-path",
@@ -125,7 +133,6 @@ impl Package {
                 "--config",
                 "build.rustflags=['-Cmetadata=exact-mac-store']",
             ]));
-            push_own_std(&mut args, target, false);
             if debug_info {
                 args.extend(strings(&[
                     "--config",
@@ -134,6 +141,53 @@ impl Package {
             }
         }
         Ok(args)
+    }
+
+    fn build(&self, directory: &Path, plan: &CoreArchivePlan, bin: Option<&str>) -> Result<String> {
+        let mut args =
+            self.build_args(directory, &plan.target, !plan.development, plan.debug_info)?;
+        match bin {
+            Some(name) => args.extend(strings(&["--bin", name])),
+            None => args.push("--lib".into()),
+        }
+        let mut command = catalogue::device_cargo(&root(), directory, &mut args)?;
+        if let Some(deployment) = &plan.deployment_target {
+            command.env("MACOSX_DEPLOYMENT_TARGET", deployment);
+        }
+        catalogue::run_recipe_command(&root(), command, "cargo", &args)
+    }
+
+    pub fn build_binary(&self, work: &Path, plan: &CoreArchivePlan, name: &str) -> Result<PathBuf> {
+        let directory = work.canonicalize()?.join("rust-mac-data");
+        let messages = self.build(&directory, plan, Some(name))?;
+        self.binary_artifact(&directory, name, &messages)
+    }
+
+    fn binary_artifact(&self, directory: &Path, name: &str, messages: &str) -> Result<PathBuf> {
+        for line in messages.lines() {
+            let Ok(event) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if event["reason"] == "compiler-artifact"
+                && event["package_id"] == self.id
+                && event["target"]["name"] == name
+                && event["target"]["kind"][0] == "bin"
+            {
+                let path = PathBuf::from(
+                    event["executable"]
+                        .as_str()
+                        .ok_or("Cargo omitted the binary path")?,
+                );
+                reject_if!(!path.symlink_metadata()?.is_file() || !path.canonicalize()?.starts_with(directory) =>
+                    "Use a regular Cargo executable inside the app's target directory.");
+                return Ok(path);
+            }
+        }
+        Err(format!(
+            "Cargo reported no executable for {} --bin {name}",
+            self.package
+        )
+        .into())
     }
 
     pub(super) fn link(
@@ -149,13 +203,7 @@ impl Package {
             .unwrap_or(out)
             .canonicalize()?
             .join("rust-mac-data");
-        let mut args =
-            self.build_args(&directory, &plan.target, !plan.development, plan.debug_info)?;
-        let mut command = catalogue::device_cargo(&root(), &directory, &mut args)?;
-        if let Some(deployment) = &plan.deployment_target {
-            command.env("MACOSX_DEPLOYMENT_TARGET", deployment);
-        }
-        let messages = catalogue::run_recipe_command(&root(), command, "cargo", &args)?;
+        let messages = self.build(&directory, plan, None)?;
         let mut directories = BTreeSet::new();
         let (mut library, revision) = self.artifacts(&messages, &mut directories)?;
         // Cargo fingerprints rustflags for every dependency. The slot lock protects
@@ -169,14 +217,6 @@ impl Package {
                 .iter()
                 .map(|path| import_path(&directory, &imports, path))
                 .collect::<Result<_>>()?;
-            recipe.extend(strings(&[
-                "--config",
-                "profile.release.lto=\"off\"",
-                "--config",
-                "profile.release.package.exact-apple-session.codegen-units=16",
-                "--config",
-                "profile.release.package.exact-apple-inputs.codegen-units=16",
-            ]));
         }
         let mut flags = vec![
             "--extern".to_string(),

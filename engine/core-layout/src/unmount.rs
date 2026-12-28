@@ -157,6 +157,7 @@ impl CoreLayoutDriver {
         self.clear_text_runs(id);
         let intrinsic = self.intrinsic.remove(&id);
         let reservation = self.reservations.remove(&id);
+        self.set_face_room(id, None);
         let covered = self.covered.remove(&id);
         self.forget_aside(id);
         let captions = old.captions.clone();

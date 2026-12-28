@@ -10,6 +10,17 @@ fn dense_tables_grow_page_zero_and_reserve_later_pages() {
 }
 
 #[test]
+fn a_first_page_of_a_few_ids_takes_32_slots_before_a_whole_page() {
+    let mut pages = Pages::dense();
+    for id in 0..32u32 {
+        pages.insert_fresh(id, id);
+        assert!(pages.page(0).slots.capacity() <= 32, "at {id}");
+    }
+    pages.insert_fresh(32, 32);
+    assert_eq!(pages.page(0).slots.capacity(), PAGES_PER_CHUNK);
+}
+
+#[test]
 fn sparse_branches_route_every_bit_after_relocation() {
     assert!(core::mem::size_of::<DirNode>() <= 32);
     let mut tree = SparseIndex::default();
@@ -478,4 +489,61 @@ fn page_index_promotes_sparse_entry_when_dense_grows_past_it() {
     index.remove(25);
     assert_eq!(index.get(25), None);
     assert_eq!(index.get(30), Some(300));
+}
+
+/// Against a map: indices on dense pages, and on pages that only the sparse index holds, with
+/// generations that collide. Each lookup is on another page than the one before.
+#[test]
+fn a_near_lookup_reads_what_a_whole_search_reads() {
+    let mut pages: Pages<u64> = Pages::default();
+    let mut model = std::collections::BTreeMap::new();
+    let (mut seed, mut near, mut far) = (1u64, 0, 0);
+    let mut draw = |below: u64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 33) % below
+    };
+    let starts = [0, 256, 3 * 256, 1 << 20];
+    for step in 0..60_000u64 {
+        let [at, generation] = [draw(3) as u32, draw(3) as u32];
+        let index = starts[draw(4) as usize] + at;
+        let key = NodeKey { index, generation };
+        let slot = key.slot();
+        match draw(5) {
+            0 => assert_eq!(pages.remove(&key), model.remove(&slot)),
+            1 => assert_eq!(pages.insert(key, step), model.insert(slot, step)),
+            2 => {
+                let expected = model.entry(slot).or_insert(step);
+                assert_eq!(pages.get_or_insert_with(key, || step), expected);
+            }
+            _ => {
+                let expected = model.entry(slot).or_insert(step);
+                assert_eq!(pages.near_or_insert_with(key, || step), expected);
+            }
+        }
+        assert_eq!(pages.len(), model.len());
+        let keys = starts.map(|start| NodeKey {
+            index: start + at,
+            generation,
+        });
+        for key in keys {
+            let held = model.get(&key.slot());
+            match pages.near(&key) {
+                Some(value) => {
+                    assert_eq!(Some(value), held);
+                    near += 1;
+                }
+                None => far += usize::from(held.is_some()),
+            }
+        }
+        for key in keys {
+            let held = model.get(&key.slot());
+            assert!(pages
+                .near_mut(&key)
+                .is_none_or(|value| Some(&*value) == held));
+        }
+        assert!(keys
+            .iter()
+            .all(|key| pages.get(key) == model.get(&key.slot())));
+    }
+    assert!(near > 10_000 && far > 1_000, "{near} near, {far} far");
 }

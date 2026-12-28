@@ -11,6 +11,20 @@ use std::fmt::Write as _;
 /// Wire prefix identifying an inline pre-parsed vector symbol payload.
 pub const VECTOR_PREFIX: &str = "exact-vec:";
 
+/// What the canvas draws for `src`: the path of a symbol, or the address `s`. Only a resolved symbol
+/// has the vector prefix. An address with that prefix or a leading colon gets a colon more.
+pub fn source<'a>(src: &exact_scene::ImageSource, s: &'a str) -> std::borrow::Cow<'a, str> {
+    if src.kind == 2 {
+        encode_symbol(s)
+            .unwrap_or_else(|| format!("symbol:{s}"))
+            .into()
+    } else if s.starts_with(VECTOR_PREFIX) || s.starts_with(':') {
+        format!(":{s}").into()
+    } else {
+        s.into()
+    }
+}
+
 /// Resolve a `symbol:` tail (canonical role, alias, `sf/<role-name>`, or `app.forma` `icon|...`)
 /// into a compact `exact-vec:` payload for Android HWUI rendering, or `None` if no path exists.
 pub fn encode_symbol(source: &str) -> Option<String> {

@@ -37,9 +37,15 @@ icu_normalizer = { version = "2.3", default-features = false, features = ["compi
 rustix = { version = "1.1", features = ["fs"] }
 
 [dev-dependencies]
+exact-delivery = { path = "../../delivery" }
+exact-trust = { path = "../../trust" }
+ring = "0.17"
+exact-module-schema = { path = "../../modules/schema" }
+base64 = "0.23"
+sha1 = "0.10"
 libc = "0.2"
 exact-js-ibex = { path = "../../js/ibex" }
 exact-js-api = { path = "../../js/api" }
 exact-engine-api = { path = "../../engine/api" }
-exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-engine = { path = "../../engine/core-engine", features = ["shape-values"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }

@@ -13,6 +13,13 @@ pub(super) fn focus_events(entering: bool) -> (EventKind, EventKind) {
     }
 }
 
+/// The other element of a native focus event, as `node generation`.
+#[cfg(exact_native)]
+pub(super) fn focus_wire(value: &str) -> Option<(u32, u32)> {
+    let (node, generation) = value.split_once(' ').filter(|_| FOCUS_PAIRS)?;
+    Some((node.parse().ok()?, generation.parse().ok()?))
+}
+
 /// Classification of a shown press target against live session state for external `href` dispatch.
 #[cfg(exact_native)]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,11 +32,62 @@ pub enum ExternalHrefOutcome {
     NotExternal,
 }
 
+/// The revision of a frame that the host refused or no longer shows. It is ahead of every scene, so
+/// an input that names it reaches no control. Only the end of a press, a drag, a composition or
+/// another held state takes effect, on the mount that it names (LLP 1172.005 E11).
+/// It is not `u64::MAX`, which an input posted without a frame can name and still reach its control.
+#[cfg(any(exact_native, all(exact_canvas_draw, feature = "canvas-draw")))]
+pub const GONE: u64 = u64::MAX - 1;
+
+/// Whether this event ends something that an earlier event began. If it is lost, a press, a drag, a
+/// hover, a key or a composition stays held.
+#[cfg(exact_native)]
+pub(super) fn ends(kind: NativeEvent, _value: &str) -> bool {
+    use NativeEvent as E;
+    #[cfg(any(exact_host_appkit, exact_key_routes))]
+    if kind == E::Key {
+        return crate::carried::released_key(_value).is_some();
+    }
+    matches!(
+        kind,
+        E::PointerUp
+            | E::PointerCancel
+            | E::PanRelease
+            | E::PanCancel
+            | E::PinchRelease
+            | E::DragEnd
+            | E::LocalLeave
+            | E::HoverLeave
+            | E::ScrollDragEnd
+            | E::CompositionEnd
+    )
+}
+
+/// As `ends`, for an input that a companion posts. A previewed drop ends its preview.
+#[cfg(exact_native)]
+pub fn ends_held_state(input: &Event) -> bool {
+    matches!(input, Event::Native { kind, value, .. }
+        if *kind == NativeEvent::LocalDropPreviewed || ends(*kind, value))
+}
+
 type FocusListener = (exact_core::SlotId, EventKind, Option<Value>);
+
+/// Whether the host names the other element of a focus move. A host that never does links no code for it.
+const FOCUS_PAIRS: bool = cfg!(any(
+    not(exact_core_product),
+    exact_host_appkit,
+    exact_focus_pairs
+));
+
+/// Whether an app can read `within`, which AppKit refuses.
+const FOCUS_WITHIN: bool = cfg!(any(not(exact_core_product), exact_focus_pairs));
 
 pub(super) struct Receiver {
     #[cfg(exact_mac_focus)]
     focus_out: Option<(exact_core::SlotId, Vec<FocusListener>)>,
+    /// The listeners around the element that VoiceOver reads, from the outermost.
+    #[cfg(all(exact_native, exact_access_focus))]
+    pub access_focus: Box<[exact_core::SlotId]>,
     #[cfg(exact_geometry_observers)]
     pub readings: input::observations::Readings,
     pub(super) epoch: reply_authority::ReplyEpoch,
@@ -38,6 +96,9 @@ pub(super) struct Receiver {
     pub dispatched: Verdict,
     #[cfg(all(exact_native, exact_canvas_pans))]
     pub pan: Option<(Target, exact_core::SlotId)>,
+    /// The node and generation of the scroller that a finger drags.
+    #[cfg(all(exact_native, exact_scroll_drags))]
+    pub scroll_drag: Option<(u32, u32)>,
     #[cfg(exact_native)]
     pub refused: Vec<u64>,
     #[cfg(all(test, debug_assertions, exact_native))]
@@ -56,10 +117,14 @@ impl Receiver {
             captured: false,
             #[cfg(exact_mac_focus)]
             focus_out: None,
+            #[cfg(all(exact_native, exact_access_focus))]
+            access_focus: Box::default(),
             #[cfg(exact_dispatch_receipt)]
             dispatched: Verdict::Idle,
             #[cfg(all(exact_native, exact_canvas_pans))]
             pan: None,
+            #[cfg(all(exact_native, exact_scroll_drags))]
+            scroll_drag: None,
             #[cfg(exact_native)]
             refused: Vec::new(),
             #[cfg(all(test, debug_assertions, exact_native))]
@@ -70,6 +135,13 @@ impl Receiver {
             composing: Default::default(),
         }
     }
+    /// Whether the host refused this revision or no longer shows it. A later one can show the same
+    /// mount again, but an input from the refused one names a control that the person never saw.
+    #[cfg(exact_native)]
+    pub fn refuses(&self, revision: u64) -> bool {
+        revision == GONE || self.refused.binary_search(&revision).is_ok()
+    }
+
     #[cfg(exact_native)]
     /// Compare tables while text is held and once more to release the last overlay.
     pub fn needs_text_comparison(&self) -> bool {
@@ -143,9 +215,9 @@ pub(super) fn text_record<const SELECT: u32>(
     text
 }
 
-/// Whether AppKit reads the runs of this paragraph as one selectable text. Its record then tells
-/// the host so, although the paragraph has no text of its own.
-#[cfg(all(exact_native, exact_host_appkit))]
+/// Whether AppKit or Android reads the runs of this paragraph as one selectable text. Its record
+/// then tells the host so, although the paragraph has no text of its own.
+#[cfg(all(exact_native, any(exact_host_appkit, exact_android_canvas)))]
 pub(super) fn selects_runs<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     site: exact_core_plan::Site,
@@ -186,14 +258,52 @@ pub(super) fn focus_flags<const SELECT: u32>(
     flags
 }
 
+/// Android gives keys to a field and to an element with `tabindex`, not to every button and link.
+/// `FIELDKEY` marks each that hears a press or a release itself, and a field inside a `keycapture`.
+/// `FIELDSUBMIT` marks an element that Tab passes by, because its `tabindex` is negative.
+#[cfg(all(exact_native, exact_android_canvas, exact_key_routes))]
+pub(super) fn key_flags<const SELECT: u32>(
+    sites: &publication::Sites<SELECT>,
+    core: &exact_core::CoreSession,
+    row: &exact_core::scene_delta::TextNode,
+    flags: u32,
+    own: u32,
+) -> u32 {
+    const HEARS: u32 = flag::FIELDKEY | flag::KEYCAPTURE;
+    let field = flags & flag::EDITABLE != 0;
+    let mut hears = flags & HEARS != 0;
+    if field && sites.key_capture && !hears {
+        core.reader().ancestor(row.id, |slot| {
+            hears = sites
+                .site(core, slot)
+                .filter(|(_, s)| s.declaration != exact_core_plan::lists::VIEW)
+                .is_some_and(|(_, s)| {
+                    let node = sites.plan.node(NodesId(s.declaration));
+                    exact_core_plan::handles(&sites.plan, &node, EventKind::Keycapture)
+                });
+            hears
+        });
+    }
+    let rest = flags & !HEARS;
+    if !hears || !field && own & flag::FOCUSABLE == 0 {
+        return rest;
+    }
+    use exact_core::scene_delta::columns::Value;
+    let skipped = !field
+        && row.properties.carried().is_some_and(
+            |set| matches!(set.get(PropId::TabIndex as u16), Some(Value::Int(n)) if *n < 0),
+        );
+    rest | flag::FIELDKEY | if skipped { flag::FIELDSUBMIT } else { 0 }
+}
+
 #[cfg(exact_native)]
 pub(super) fn native_flags<const SELECT: u32>(
     sites: &publication::Sites<SELECT>,
     site: exact_core_plan::Site,
     row: &exact_core::scene_delta::TextNode,
     mut flags: u32,
-) -> (u32, [u32; 3]) {
-    let mut preview = [0; 3];
+) -> (u32, [u32; 4]) {
+    let mut drops = [0; 4];
     if sites.field_policy && flags & flag::EDITABLE != 0 {
         flags |= field_flags(&sites.plan, site, &row.properties, sites.submit);
     }
@@ -203,6 +313,8 @@ pub(super) fn native_flags<const SELECT: u32>(
         if exact_core_plan::suppress_focus_ring::<SELECT>(&sites.plan, &node) {
             flags |= flag::SUPPRESSFOCUSRING;
         }
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
+        let mut release = false;
         // Emit `FIELDKEY`, `FIELDFOCUS`, and `FIELDBLUR` for any node declaring those handlers
         // (not only `EDITABLE` fields) so desktop/native hosts can dispatch shortcuts and
         // focus/blur on buttons, controls, and containers (`LLP 1258.001` D3).
@@ -212,21 +324,49 @@ pub(super) fn native_flags<const SELECT: u32>(
                     flags |= flag::PRESSABLE | flag::FOCUSABLE;
                 }
                 EventKind::Hover if sites.hover => flags |= flag::NATIVEHOVER,
-                EventKind::Dragenter => preview[0] = 1,
-                EventKind::Dragover => preview[1] = 1,
-                EventKind::Dragleave => preview[2] = 1,
+                EventKind::Dragenter => drops[0] = 1,
+                EventKind::Dragover => drops[1] = 1,
+                EventKind::Dragleave => drops[2] = 1,
+                EventKind::Drop => drops[3] = 1,
                 #[cfg(any(exact_host_appkit, exact_context_events))]
                 EventKind::Contextmenu => flags |= flag::NATIVECONTEXTMENU,
                 #[cfg(any(exact_host_appkit, exact_key_routes))]
                 EventKind::Keycapture => flags |= flag::FIELDKEY | flag::KEYCAPTURE,
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                EventKind::Keyup => release = true,
                 EventKind::Key => flags |= flag::FIELDKEY,
                 EventKind::Focus => flags |= flag::FIELDFOCUS,
                 EventKind::Blur => flags |= flag::FIELDBLUR,
                 _ => {}
             }
         }
+        // `KEYCAPTURE` alone marks an element that hears a release and no press.
+        #[cfg(any(exact_host_appkit, exact_key_routes))]
+        if release && flags & flag::FIELDKEY == 0 {
+            flags |= flag::KEYCAPTURE;
+        }
+        #[cfg(any(not(exact_core_product), exact_key_routes, exact_android_surface_ime))]
+        if site.node_type == NodeType::Canvas as u8
+            && (cfg!(exact_android_surface_ime) && node.surface.is_some()
+                || [EventKind::Key, EventKind::Keyup]
+                    .into_iter()
+                    .any(|event| exact_core_plan::handles(&sites.plan, &node, event)))
+            && opens_keyboard(&row.properties)
+        {
+            flags |= flag::FIELDEDITABLE;
+        }
     }
-    (flags, preview)
+    (flags, drops)
+}
+
+/// A focused canvas asks for the software keyboard with `inputmode="text"`.
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), exact_key_routes, exact_android_surface_ime)
+))]
+fn opens_keyboard(props: &exact_core::scene_delta::Properties) -> bool {
+    crate::carried::owned_text(props, PropId::InputMode)
+        .is_some_and(|mode| mode.eq_ignore_ascii_case("text"))
 }
 
 #[cfg(exact_native)]
@@ -306,10 +446,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if request != 0 || value.len() > 64 {
             return Verdict::AppRefused;
         }
-        let Some((width, height)) = value
-            .split_once(',')
-            .and_then(|(w, h)| Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?)))
-        else {
+        let mut numbers = value.split(',').map(|part| part.parse::<f32>().ok());
+        let (Some(Some(width)), Some(Some(height)), baseline @ (None | Some(Some(_))), None) = (
+            numbers.next(),
+            numbers.next(),
+            numbers.next(),
+            numbers.next(),
+        ) else {
             return Verdict::AppRefused;
         };
         let size = if width == 0. && height == 0. {
@@ -319,7 +462,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         } else {
             return Verdict::AppRefused;
         };
-        self.apply_native_size(target, size)
+        self.apply_native_size(target, size, baseline.flatten())
     }
 
     #[cfg(exact_native)]
@@ -327,12 +470,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         target: Target,
         size: Option<(f32, f32)>,
+        baseline: Option<f32>,
     ) -> Verdict {
-        let refused = &self.receiver.refused;
         let Some(id) = self.displayed(target, |scene, t| {
             t.revision != 0
                 && t.revision == scene.header.revision
-                && refused.binary_search(&target.revision).is_err()
+                && !self.receiver.refuses(target.revision)
                 && scene.item(t.node).is_some_and(|item| {
                     item.node.generation == t.generation
                         && item.node.kind == Kind::NativeView as u32
@@ -343,10 +486,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if size.is_some_and(|(w, h)| !(w.is_finite() && h.is_finite() && w > 0. && h > 0.)) {
             return Verdict::AppRefused;
         }
+        // A baseline belongs to the size it was reported with.
+        if baseline.is_some_and(|b| !size.is_some_and(|(_, h)| (0. ..=h).contains(&b))) {
+            return Verdict::AppRefused;
+        }
         let Some(session) = self.session.as_mut() else {
             return Verdict::Ended;
         };
-        if session.set_intrinsic_size(id, size).is_err() {
+        if session.set_native_measurement(id, size, baseline).is_err() {
             return Verdict::AppRefused;
         }
         self.view.status.changed(false);
@@ -400,6 +547,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         use NativeEvent::*;
         match kind {
             Activate | Submit | ControlChange | DoubleTap | SwipeLeft | SwipeRight => true,
+            #[cfg(exact_atom_press)]
+            AtomPress => true,
             ControlInput => self.live_native_slot(target, true).is_some_and(|id| {
                 let core = self.session.as_ref().expect("live target").core();
                 !matches!(self.view.sites.site(core, id), Some((Kind::Range, _)))
@@ -449,6 +598,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             verdict = self.deliver_action(slot, kind, payload, writes);
             if verdict != Verdict::Accepted {
+                return verdict;
+            }
+            // `focus` and `blur` do not bubble, so only their bubbling pair can stop here.
+            #[cfg(not(exact_core_product))]
+            if matches!(kind, EventKind::Focusin | EventKind::Focusout)
+                && self.authored_test()
+                && self.session.as_ref().is_some_and(|s| s.stopped_key())
+            {
                 return verdict;
             }
         }
@@ -507,6 +664,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
+    /// The other element of a focus move, or none if it is gone. A loss names no element that
+    /// is now disabled or inert, because its gain would be dropped.
+    pub(super) fn focus_other(&self, other: Option<(u32, u32)>, entering: bool) -> Option<SlotId> {
+        let (node, generation) = other.filter(|_| FOCUS_PAIRS)?;
+        let (session, id) = self.shown_node(node, generation)?;
+        let reader = session.reader();
+        let takes =
+            entering || !(self.view.slot_disabled(&reader, id) || self.slot_inert(&reader, id));
+        takes.then_some(id)
+    }
+
     pub(super) fn focus_listener_live(&self, slot: exact_core::SlotId) -> bool {
         self.session
             .as_ref()
@@ -519,6 +687,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         entering: bool,
         related: Option<exact_core::SlotId>,
     ) -> Result<impl Iterator<Item = FocusListener>, Verdict> {
+        // The action of a loss can remove either element before the gain.
+        let related =
+            related.filter(|&other| FOCUS_PAIRS && other != id && self.focus_listener_live(other));
         let (direct, bubble) = focus_events(entering);
         let session = self.session.as_ref().expect("mounted focus target");
         let listener = |slot, kind| {
@@ -535,7 +706,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 false
             });
         }
-        let mut record = None;
+        let mut names = None;
+        let mut around = Vec::new();
         if first.iter().chain(&route).any(|(_, _, wants)| *wants) {
             let name = |slot| {
                 session
@@ -553,13 +725,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .flatten()
                 .filter(|id| !id.is_empty())
                 .map_or(Value::NONE, |id| Value::some(Value::str(&id)));
-            record = Some(Value::record(vec![target, other, Value::Bool(false)]));
+            names = Some((target, other));
+            if let Some(other) = related.filter(|_| FOCUS_WITHIN) {
+                session.reader().ancestor(other, |slot| {
+                    around.push(slot);
+                    false
+                });
+            }
         }
         Ok(first
             .into_iter()
             .chain(route)
             .map(move |(slot, kind, wants)| {
-                let payload = if wants { record.clone() } else { None };
+                let payload = names.clone().filter(|_| wants).map(|(target, other)| {
+                    Value::record(vec![target, other, Value::Bool(around.contains(&slot))])
+                });
                 (slot, kind, payload)
             }))
     }
@@ -571,25 +751,28 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         target: Target,
         id: exact_core::SlotId,
+        up: bool,
         event: (String, Value),
         writes: &mut Vec<Write>,
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted key target");
         let reader = session.reader();
+        let heard = if up { EventKind::Keyup } else { EventKind::Key };
         let mut capture = Vec::new();
         let mut bubble = Vec::new();
         let mut listen = true;
         reader.ancestor(id, |slot| {
             if self.view.sites.key_capture
+                && !up
                 && session.handler(slot, EventKind::Keycapture).is_some()
                 && !self.view.slot_disabled(&reader, slot)
             {
                 capture.push((slot, EventKind::Keycapture));
             }
             if listen {
-                if let Some(action) = session.handler(slot, EventKind::Key) {
-                    if !self.view.slot_disabled(&reader, slot) {
-                        bubble.push((slot, EventKind::Key));
+                if let Some(action) = session.handler(slot, heard) {
+                    if up || !self.view.slot_disabled(&reader, slot) {
+                        bubble.push((slot, heard));
                         listen = self.view.sites.bubbling_keys.contains(&action);
                         if !listen && !self.view.sites.key_capture {
                             return true;
@@ -608,7 +791,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             self.view.is_active_modal_slot(&reader, slot)
         });
-        if capture.is_empty() && bubble.first().map(|entry| entry.0) != Some(id) {
+        let own = bubble.first().map(|entry| entry.0) == Some(id);
+        // An element that listens only for the release leaves the press to its parents.
+        let passes = up || session.handler(id, EventKind::Keyup).is_some();
+        if capture.is_empty() && !own && (!passes || bubble.is_empty()) {
             return Verdict::Dropped;
         }
         let mut route = capture.into_iter().rev().chain(bubble).peekable();
@@ -621,7 +807,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 return verdict;
             }
             // Closing a palette can retire or disable the original field.
-            if self.live_native_slot(target, true) != Some(id)
+            if self.key_slot(target, up) != Some(id)
                 || self.session.as_ref().is_some_and(|s| s.stopped_key())
             {
                 return Verdict::Accepted;
@@ -691,6 +877,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if kind == NativeEvent::MarkedInput && request > 1 {
             return Some(Verdict::AppRefused);
         }
+        if kind == NativeEvent::AccessibilityFocus
+            && (!cfg!(exact_access_focus) || request != 0 || !matches!(value, "" | "none"))
+        {
+            return Some(Verdict::AppRefused);
+        }
         if kind == NativeEvent::Key && value.len() > MAX_NATIVE_KEY_BYTES {
             return Some(Verdict::AppRefused);
         }
@@ -731,10 +922,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .sites
                 .site(s.core(), id)
                 .is_some_and(|(k, _)| k == Kind::Scroll)
-                && s.handler(id, event).is_some()
+                && (s.handler(id, event).is_some()
+                    || cfg!(exact_scroll_drags)
+                        && event == EventKind::Scrolldragstart
+                        && s.handler(id, EventKind::Scrolldragend).is_some())
         });
         if !accepts {
             return Verdict::Dropped;
+        }
+        // The app can have become busy after the revision that was pulled.
+        if event == EventKind::Refresh
+            && self.session.as_ref().is_some_and(|s| {
+                let row = s.reader().get(id);
+                row.is_some_and(|r| r.properties.flag(PropId::Refreshing as u16) == Some(true))
+            })
+        {
+            return Verdict::Dropped;
+        }
+        #[cfg(exact_scroll_drags)]
+        if event == EventKind::Scrolldragstart {
+            self.receiver.scroll_drag = Some((target.node, target.generation));
+            if self.session.as_ref().unwrap().handler(id, event).is_none() {
+                return Verdict::Accepted;
+            }
         }
         self.deliver_action(id, event, None, writes)
     }
@@ -758,7 +968,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         identity: ShownIdentity,
         target: exact_scene::Target,
         event: Event,
-        accepts: impl FnOnce(&Self, exact_scene::Target) -> bool,
+        accepts: impl Fn(&Self, exact_scene::Target) -> bool,
     ) -> Verdict {
         if let Err(v) = self.check_shown(identity) {
             return v;
@@ -766,7 +976,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !self.queue.is_empty() {
             return Verdict::OutOfOrder;
         }
-        match &event {
+        let posted = self.enqueue(event, false, true);
+        if posted != Verdict::Queued {
+            return posted;
+        }
+        let input = self.park_input().expect("posted above");
+        self.run_published_shown(identity, target, input, accepts)
+    }
+
+    /// As `dispatch_published_shown`, for an input that the companion parked. The due work before
+    /// the input can cover its target, so the target is judged after that work.
+    pub fn run_published_shown(
+        &mut self,
+        identity: ShownIdentity,
+        target: exact_scene::Target,
+        mut input: ParkedInput,
+        accepts: impl Fn(&Self, exact_scene::Target) -> bool,
+    ) -> Verdict {
+        if let Err(v) = self.check_shown(identity) {
+            return v;
+        }
+        match input.event() {
             Event::Shown { .. } => return Verdict::Dropped,
             Event::Press { node } | Event::Text { node, .. } if *node != target.node => {
                 return Verdict::Dropped
@@ -794,20 +1024,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             _ => {}
         }
-        let eligible = match event {
-            Event::Press { .. } | Event::Text { .. } => self
-                .displayed_by(target, accepts, exact_scene::Snapshot::accepts_target)
-                .is_some(),
-            _ => accepts(self, target),
-        };
-        if !eligible {
-            return Verdict::Dropped;
-        }
-        let posted = self.enqueue(event, false, true);
-        if posted != Verdict::Queued {
-            return posted;
-        }
-        self.run()
+        let mounted = matches!(input.event(), Event::Press { .. } | Event::Text { .. });
+        input.item.captured = true;
+        self.run_parked_if(
+            input,
+            Some(&|engine| {
+                if !mounted {
+                    return accepts(engine, target);
+                }
+                let published = |engine: &Self, target| accepts(engine, target);
+                engine
+                    .displayed_by(target, published, exact_scene::Snapshot::accepts_target)
+                    .is_some()
+            }),
+        )
     }
 
     pub(super) fn queue_shown(
@@ -861,6 +1091,136 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         )
     }
 
+    /// Whether the event reports that a person left or closed a control that takes input now.
+    /// The app hears it even if earlier work then disables or covers the control.
+    #[cfg(exact_native)]
+    pub(super) fn finishes_live_control(&self, event: &Event) -> bool {
+        let Event::Shown {
+            revision,
+            generation,
+            input,
+        } = event
+        else {
+            return false;
+        };
+        let Event::Native { target, kind, .. } = **input else {
+            return false;
+        };
+        let field = |scene: &exact_scene::Snapshot| {
+            let item = scene.item(target.node);
+            item.is_some_and(|item| item.node.kind == Kind::Field as u32)
+        };
+        (*revision, *generation) == (target.revision, target.generation)
+            && (matches!(kind, NativeEvent::Blur | NativeEvent::Close)
+                || kind == NativeEvent::RequestClose && field(&self.view.scene.snapshot()))
+            && self
+                .displayed(target, |scene, t| self.reachable(scene, t, kind))
+                .is_some()
+    }
+
+    /// Whether an event that `finishes_live_control` accepted still names a shown control.
+    #[cfg(exact_native)]
+    pub(super) fn finishes_use(&self, input: &Event) -> bool {
+        matches!(*input, Event::Native { target, kind, .. }
+            if self.admitted(target, kind, true).is_some())
+    }
+
+    /// Whether an input goes on although the host refused the frame that it names. The end of
+    /// something that has begun does: it ends the state and does nothing else. It then names `GONE`,
+    /// so that a replay of the turn treats it the same way. The answer to a request of the app names
+    /// the request and not a control, so the request judges it.
+    #[cfg(exact_native)]
+    pub(super) fn outlives_refusal(&mut self, event: &mut Event) -> bool {
+        use NativeEvent as E;
+        let revision = match event {
+            Event::Shown { revision, .. } => *revision,
+            Event::Submit { target } | Event::Native { target, .. } => target.revision,
+            Event::Observed { record, .. } => {
+                let record = *record;
+                return self.release_composition(&record);
+            }
+            _ => return true,
+        };
+        if !self.receiver.refuses(revision) {
+            return true;
+        }
+        let (shown, input) = match event {
+            Event::Shown {
+                revision: shown,
+                input,
+                ..
+            } => (Some(shown), &mut **input),
+            event => (None, event),
+        };
+        let Event::Native {
+            target,
+            kind,
+            value,
+            ..
+        } = input
+        else {
+            return false;
+        };
+        if target.revision != revision {
+            return false;
+        }
+        if matches!(
+            kind,
+            E::RevealEnd | E::RangeCommit | E::ShareEnd | E::Capture
+        ) {
+            return true;
+        }
+        if *kind == E::LocalDropPreviewed {
+            *kind = E::LocalLeave;
+        }
+        target.revision = GONE;
+        if let Some(shown) = shown {
+            *shown = GONE;
+        }
+        ends(*kind, value)
+    }
+
+    /// Whether an observation goes on. The end of a composition releases the field's held text also
+    /// from a refused frame, or while the frame after one is still to come. Its text is not an edit.
+    #[cfg(exact_native)]
+    fn release_composition(&mut self, record: &Observation) -> bool {
+        use exact_scene::{Observed, Phase};
+        let here = record.session == self.view.scene.session()
+            && record.generation == self.view.generation;
+        let refused = self.receiver.refuses(record.revision);
+        if !here || !refused && !self.view.status.recovering() {
+            return true;
+        }
+        let ended = matches!(
+            Phase::of(record.phase),
+            Some(Phase::Completed | Phase::Cancelled)
+        );
+        if ended && Observed::of(record.kind) == Some(Observed::Composition) {
+            let held = self.receiver.composing.get(&record.node);
+            if held
+                .is_some_and(|(g, i, _)| (*g, *i) == (record.node_generation, record.interaction))
+            {
+                self.receiver.composing.remove(&record.node);
+                self.view.status.changed(true);
+            }
+        }
+        !refused
+    }
+
+    /// The mount that an ending event names, if no scene can judge it: the host refused its frame,
+    /// or refused a later one whose replacement is still to come.
+    #[cfg(exact_native)]
+    pub(super) fn unshown_end(&self, target: Target) -> Option<SlotId> {
+        let known = 1..=self.view.scene.snapshot().header.revision;
+        if target.revision != GONE
+            && !(self.view.status.recovering() && known.contains(&target.revision))
+        {
+            return None;
+        }
+        self.shown_node(target.node, target.generation)
+            .map(|(_, id)| id)
+    }
+
     pub(super) fn admit_shown_input(
         &mut self,
         event: Event,
@@ -905,10 +1265,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if !self.view.sites.submit {
                     return Err(Verdict::AppRefused);
                 }
-                if revision != target.revision
-                    || generation != target.generation
-                    || self.receiver.refused.binary_search(&revision).is_ok()
-                {
+                if revision != target.revision || generation != target.generation {
                     return Err(Verdict::Dropped);
                 }
                 self.displayed(target, |scene, t| {
@@ -921,28 +1278,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(all(exact_native, exact_geometry_observers))]
             Event::Native {
                 target,
-                kind: exact_scene::NativeEvent::Resize | exact_scene::NativeEvent::Intersect,
+                kind: NativeEvent::Resize | NativeEvent::Intersect | NativeEvent::Truncation,
                 ..
             } => (revision == target.revision && generation == target.generation)
                 .then_some(*input)
                 .ok_or(Verdict::Dropped),
-            // Account origins post counted activations and list edits with the displayed target.
             #[cfg(exact_native)]
             Event::Native {
                 target,
                 ref mut kind,
-                ref value,
+                value: ref _value,
                 request: _request,
                 ..
-            } if captured
-                || cfg!(exact_list_selection)
-                    && *kind == NativeEvent::ControlChange
-                    && _request == 0
-                    && matches!(value.as_str(), "true" | "false")
-                || cfg!(exact_press_detail)
-                    && *kind == NativeEvent::Activate
-                    && !value.is_empty() =>
-            {
+            } if captured => {
                 if !self.native_receiver(*kind) {
                     return Err(Verdict::AppRefused);
                 }
@@ -950,21 +1298,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     return Err(Verdict::Dropped);
                 }
                 // Only handler events require an interactive target. Intrinsic size
-                // validates the displayed native view at delivery.
-                if *kind == NativeEvent::IntrinsicSize {
+                // validates the displayed native view at delivery. A ticket names
+                // the command that ended. VoiceOver also reads a
+                // disabled control.
+                if matches!(
+                    *kind,
+                    NativeEvent::IntrinsicSize
+                        | NativeEvent::RevealEnd
+                        | NativeEvent::RangeCommit
+                        | NativeEvent::ShareEnd
+                ) || (cfg!(exact_access_focus) && *kind == NativeEvent::AccessibilityFocus)
+                {
                     return Ok(*input);
                 }
-                if let Some(_id) = self.navigable(target, *kind) {
-                    #[cfg(exact_list_selection)]
-                    if !captured
-                        && *kind == NativeEvent::ControlChange
-                        && !self
-                            .view
-                            .sites
-                            .selection_row(self.session.as_ref().unwrap().core(), _id)
-                    {
-                        return Err(Verdict::Dropped);
-                    }
+                #[cfg(any(exact_host_appkit, exact_key_routes))]
+                if *kind == NativeEvent::Key && self.admits_release(target, _value) {
+                    return Ok(*input);
+                }
+                if self.navigable(target, *kind).is_some() {
+                    return Ok(*input);
+                }
+                // A reader reports process loss like a load, even behind a sheet. Links start at one.
+                #[cfg(exact_reader_lost)]
+                if *kind == NativeEvent::Navigate
+                    && _request == 0
+                    && self
+                        .view
+                        .scene
+                        .snapshot()
+                        .row::<exact_scene::WebViewSource>(target.node)
+                        .is_some()
+                    && self.navigable(target, NativeEvent::Load).is_some()
+                {
                     return Ok(*input);
                 }
                 #[cfg(exact_canvas_pans)]
@@ -991,15 +1356,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
     }
     #[cfg(all(exact_native, any(not(exact_core_product), exact_composition)))]
-    pub(super) fn composition_end(
+    pub(super) fn composition(
         &mut self,
         id: SlotId,
+        kind: EventKind,
         request: u64,
         value: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
         // The low bit marks secure text. The rest counts the UTF-8 bytes before the whole value.
-        let Some((data, settled)) = usize::try_from(request >> 1)
+        let Some((data, whole)) = usize::try_from(request >> 1)
             .ok()
             .and_then(|n| value.split_at_checked(n))
         else {
@@ -1007,8 +1373,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         self.deliver_action_args(
             id,
-            EventKind::Compositionend,
-            &[Value::str(settled), Value::record(vec![Value::str(data)])],
+            kind,
+            &[Value::str(whole), Value::record(vec![Value::str(data)])],
             writes,
         )
     }

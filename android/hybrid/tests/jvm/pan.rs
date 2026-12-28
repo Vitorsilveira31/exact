@@ -7,7 +7,7 @@ fn preview_and_product_select_pan_and_viewport_scheme() {
     let script = include_str!("../../build.sh");
     let start = script.find("links=\"\"\n").unwrap();
     let end = script[start..].find("sysroot=\"\"\n").unwrap();
-    let cases = script
+    let cases = include_str!("../../host-sources.sh")
         .split_once("case \"$base\" in")
         .unwrap()
         .1
@@ -25,11 +25,13 @@ esac
 printf '%s\n' "$has_pan" "$f" "$rustflags""#,
         &script[start..start + end]
     );
-    // A release with signed updates takes other plans, so it links what a preview links.
-    for (profile, delivery, product) in [
-        ("host-dev", "0", false),
-        ("release", "0", true),
-        ("release", "1", false),
+    // A release with signed updates takes other plans, and one with a collection adds to its
+    // plan, so each links what a preview links.
+    for (profile, delivery, collection, product) in [
+        ("host-dev", "0", "0", false),
+        ("release", "0", "0", true),
+        ("release", "1", "0", false),
+        ("release", "0", "1", false),
     ] {
         for (pan, scheme) in [(false, false), (false, true), (true, false), (true, true)] {
             let bit = |value: bool| if value { "1" } else { "0" };
@@ -39,6 +41,7 @@ printf '%s\n' "$has_pan" "$f" "$rustflags""#,
                 .env("use_core", "1")
                 .env("profile", profile)
                 .env("has_delivery", delivery)
+                .env("has_collection", collection)
                 .env("has_native_views", "1")
                 .env("has_local_calls", "0")
                 .env("has_ibc", "0")
@@ -46,6 +49,7 @@ printf '%s\n' "$has_pan" "$f" "$rustflags""#,
                 .env("text_root", "0")
                 .env("gestures", "0")
                 .env("field_length", "0")
+                .env("dev_host", "0")
                 .env("installed", "1")
                 .env("export_kit", "")
                 .env("rustflags", "")
@@ -73,10 +77,23 @@ printf '%s\n' "$has_pan" "$f" "$rustflags""#,
 }
 
 #[test]
-fn android_pan_delivery_matches_the_native_event_table() {
+fn android_pan_and_pinch_delivery_match_the_native_event_table() {
     let pan = include_str!("../../app/src/main/java/exact/android/pan/LayoutPan.kt");
-    let names = [(pan, "PAN"), (pan, "PAN_RELEASE"), (pan, "PAN_CANCEL")];
-    for ((source, name), tag) in names.into_iter().zip(native_event_tags()) {
+    let pinch = include_str!("../../app/src/main/java/exact/android/gestures/Pinches.kt");
+    let names = [
+        (pan, "PAN"),
+        (pan, "PAN_RELEASE"),
+        (pan, "PAN_CANCEL"),
+        (pinch, "PINCH"),
+        (pinch, "PINCH_RELEASE"),
+    ];
+    for ((source, name), tag) in names.into_iter().zip(native_event_tags([
+        "pan",
+        "pan-release",
+        "pan-cancel",
+        "pinch",
+        "pinch-release",
+    ])) {
         let constant = format!("const val {name} = {tag}");
         assert!(
             source.lines().any(|line| line.ends_with(&constant)),

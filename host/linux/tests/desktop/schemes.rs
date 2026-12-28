@@ -18,9 +18,6 @@ fn seeded_scheme_command_alone_repaints_the_retained_controls() {
       button "System" testId="auto" press=auto
 "##,
     ).unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host: Host<(), _> = Host::boot(plan, "/", (), provider, (240, 96)).unwrap();
     let target = |name| {
@@ -89,9 +86,6 @@ fn seeded_local_scheme_repaints_a_passive_parent_and_resets_for_siblings() {
       button "Outside" testId="outside" appearance="none" background-color="light-dark(#fefefe, #123456)" press=toggle
 "##,
     ).unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host: Host<(), _> = Host::boot(plan, "/", (), provider, (300, 220)).unwrap();
     let local = host.find("local").unwrap();

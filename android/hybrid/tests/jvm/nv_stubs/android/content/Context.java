@@ -27,6 +27,7 @@ public class Context {
     public boolean edgeSettles;
 
     public Resources getResources() { return resources; }
+    public android.content.res.TypedArray obtainStyledAttributes(int[] attributes) { return new android.content.res.TypedArray(); }
     public android.content.res.AssetManager getAssets() { return new android.content.res.AssetManager(); }
     public Context getApplicationContext() { return this; }
     public java.io.File getFilesDir() { return new java.io.File(storage, "files"); }

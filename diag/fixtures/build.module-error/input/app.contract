@@ -1,0 +1,7 @@
+use normalize from "local/reader"
+component Reader:
+  mutation code as shape string
+  action scan:
+    send code = normalize(value="text")
+  view:
+    button "Read" press=scan

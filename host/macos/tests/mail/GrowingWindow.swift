@@ -8,6 +8,13 @@ private final class PasteArea: SceneTextAreaView {
   }
 }
 
+private final class MarkdownPreview: MacMarkdownArea {
+  var requestedDisplay = false
+  override var needsDisplay: Bool {
+    didSet { if needsDisplay { requestedDisplay = true } }
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -21,7 +28,7 @@ extension ExactMacAppDelegate {
         window.layoutIfNeeded()
         if ready() { return }
         if Date() > deadline { fatalError("waiting for \(label)") }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
       }
     }
     until("mount") { find("fixed") != nil }
@@ -102,6 +109,15 @@ extension ExactMacAppDelegate {
       )
     }
     checkZoomedDraft(in: window)
+    let (natural, roomy) = (find("natural")!, find("roomy")!)
+    until("room between the lines of a draft") {
+      guard let lines = host.snapshot?.node(natural)?.height,
+        let height = host.snapshot?.node(roomy)?.height,
+        let layout = (host.views[roomy] as? SceneTextAreaScroll)?.textArea.textLayoutManager
+      else { return false }
+      layout.ensureLayout(for: layout.documentRange)
+      return height == lines + 8 && layout.usageBoundsForTextContainer.height == CGFloat(height)
+    }
     // Layout measures the letter-spacing, so the editor must draw it to fit its box.
     guard let spacedID = find("spaced"),
       let spaced = (host.views[spacedID] as? SceneTextAreaScroll)?.textArea,
@@ -112,6 +128,7 @@ extension ExactMacAppDelegate {
         spacedLayout.ensureLayout(for: spacedLayout.documentRange)
         return host.snapshot?.node(spacedID)?.height == Float(height)
           && spacedLayout.usageBoundsForTextContainer.height == height
+          && spaced.textContainer?.size.width == 130 && spaced.frame.height == height
       }
     }
     func kern(_ text: NSAttributedString?, at index: Int = 0) -> CGFloat? {
@@ -159,12 +176,15 @@ extension ExactMacAppDelegate {
     precondition(window.makeFirstResponder(spaced))
     spaced.insertText(" text", replacementRange: NSRange(location: 11, length: 0))
     checkSpaced(40)
-    press("width")
-    checkSpaced(20)
-    checkCode(nil)
-    press("width")
-    checkSpaced(40)
-    checkCode(8)
+    for _ in 0..<3 {
+      spaced.enclosingScrollView?.scrollerStyle = .legacy
+      press("width")
+      checkSpaced(20)
+      checkCode(nil)
+      press("width")
+      checkSpaced(40)
+      checkCode(8)
+    }
     let fullSize = richScroll.frame.size
     precondition(rich.frame.height == richScroll.contentSize.height)
     richScroll.setFrameSize(NSSize(width: fullSize.width, height: 44))
@@ -235,6 +255,8 @@ extension ExactMacAppDelegate {
     area.setMarkedText(
       "かな", selectedRange: NSRange(location: 2, length: 0),
       replacementRange: area.selectedRange())
+    edits += 1
+    until("marked draft") { host.snapshot?.text(id) == "One\nTwo\nThree\nFourかな" }
     let mark = area.markedRange()
     let composing = area.selectedRange()
     precondition(area.hasMarkedText() && caretVisible())
@@ -293,6 +315,8 @@ extension ExactMacAppDelegate {
     area.setMarkedText(
       "あ", selectedRange: NSRange(location: 1, length: 0),
       replacementRange: NSRange(location: 0, length: area.string.utf16.count))
+    edits += 1
+    until("marked replacement") { host.snapshot?.text(id) == "あ" }
     precondition(area.hasMarkedText())
     check(30)
     area.insertText("愛", replacementRange: area.markedRange())
@@ -302,6 +326,23 @@ extension ExactMacAppDelegate {
     press("clear")
     until("clear") { area.string.isEmpty }
     check(50)
+
+    for button in ["send", "clear"] {
+      precondition(window.makeFirstResponder(area))
+      let word = button == "send" ? "にほん" : "かな"
+      area.setMarkedText(
+        word, selectedRange: NSRange(location: word.utf16.count, length: 0),
+        replacementRange: NSRange(location: 0, length: area.string.utf16.count))
+      edits += 1
+      until("draft before \(button)") { host.snapshot?.text(id) == word }
+      precondition(area.hasMarkedText())
+      press(button)
+      until(button) {
+        host.snapshot?.text(find("sent")!) == "にほん" && !area.hasMarkedText()
+          && area.string == (button == "send" ? word : "") && macEditsSettled(host)
+      }
+      check(button == "send" ? 30 : 50)
+    }
 
     precondition(window.makeFirstResponder(rich))
     rich.insertText("# Heading", replacementRange: NSRange(location: 0, length: storage.length))
@@ -313,6 +354,66 @@ extension ExactMacAppDelegate {
     layout.ensureLayout(for: layout.documentRange)
     let heading = layout.textLayoutFragment(for: layout.documentRange.location)
     precondition((heading?.layoutFragmentFrame.height ?? 0) > 22.75)
+
+    let preview = MarkdownPreview(nodeId: 0, frame: NSRect(x: 0, y: 0, width: 200, height: 340))
+    host.addSubview(preview)
+    defer { preview.removeFromSuperview() }
+    let face = NSFont.systemFont(ofSize: 15)
+    MacMarkdownEditor.configure(preview, face, .labelColor, enabled: true)
+    guard let book = preview.textLayoutManager, let content = book.textContentManager,
+      let text = preview.textStorage
+    else { fatalError("missing Markdown editor") }
+    for marker in ["", "- ", "10. ", "- [x] ", ""] {
+      let fenced = !marker.isEmpty
+      let body = "let a = 1\n\nlet b = 2\n\n"
+      let block = fenced ? "```\n" + body + "```\n" : body
+      let source = marker + "Ask both teams which list they keep and where.\n\n" + block + "plain"
+      let code = (source as NSString).range(of: "let a").location
+      preview.applyControlledValue(source)
+      until("Markdown list and code styles") {
+        let word = text.attribute(.font, at: marker.utf16.count, effectiveRange: nil) as? NSFont
+        let font = text.attribute(.font, at: code, effectiveRange: nil) as? NSFont
+        return word == face && font?.isFixedPitch == fenced
+      }
+      preview.layoutSubtreeIfNeeded()
+      book.ensureLayout(for: book.documentRange)
+      func fragment(_ offset: Int) -> NSTextLayoutFragment {
+        let start = content.location(book.documentRange.location, offsetBy: offset)!
+        return book.textLayoutFragment(for: start)!
+      }
+      let image = preview.bitmapImageRepForCachingDisplay(in: preview.bounds)!
+      preview.cacheDisplay(in: preview.bounds, to: image)
+      let lines = fragment(0).textLineFragments
+      guard lines.count >= 2 else { fatalError("Markdown did not wrap after \(marker)") }
+      let first =
+        lines[0].typographicBounds.minX + lines[0].locationForCharacter(at: marker.utf16.count).x
+      let next = lines[1].typographicBounds.minX
+      func shaded(_ index: Int) -> Bool {
+        let y = preview.textContainerOrigin.y + fragment(index).layoutFragmentFrame.midY
+        let row = Int(y * CGFloat(image.pixelsHigh) / preview.bounds.height)
+        return image.colorAt(x: image.pixelsWide * 9 / 10, y: row)!.alphaComponent > 0
+      }
+      let panel = [0, code, code + 10, code + 11, code + body.utf16.count - 1, text.length - 1].map(
+        shaded)
+      guard abs(first - next) < 1, panel == [false, fenced, fenced, fenced, fenced, false] else {
+        fatalError("Markdown \(marker) wraps at \(next), first word at \(first), panel \(panel)")
+      }
+    }
+
+    // Change only a fence. A forced bitmap capture would redraw even a stale panel.
+    let fence = "```\n"
+    for insert in [true, false, true] {
+      preview.insertText(
+        insert ? fence : "", replacementRange: NSRange(location: 0, length: insert ? 0 : 4))
+      preview.requestedDisplay = false
+      until("new code range") {
+        (text.attribute(.markdownCode, at: text.length - 1, effectiveRange: nil) != nil) == insert
+      }
+      precondition(preview.requestedDisplay, "the code panel did not request a redraw")
+    }
+    preview.requestedDisplay = false
+    MacMarkdownEditor.configure(preview, face, .labelColor, enabled: false)
+    precondition(preview.requestedDisplay, "switching to plain text left the panel on screen")
 
     let probe = PasteArea(nodeId: id, frame: NSRect(x: 0, y: 0, width: 200, height: 80))
     host.addSubview(probe)

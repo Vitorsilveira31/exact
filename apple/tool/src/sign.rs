@@ -198,20 +198,25 @@ pub(crate) fn resolve(
         })
 }
 
-/// The only code a device build can sign is the app and one binary per
-/// top-level framework. Inspect resource headers even if the mode is 0644.
+/// Require the executable, each Swift runtime library and one binary per framework.
+/// Inspect resource headers even if the mode is 0644.
 fn unsigned_bundle(
     root: &Path,
     executable: &str,
     frameworks: &[PathBuf],
     verify: fn(&Path, bool) -> bool,
 ) -> std::io::Result<()> {
-    let invalid =
-        || std::io::Error::other("bundle: supply only unsigned iOS code and its listed frameworks");
+    let invalid = || {
+        std::io::Error::other("bundle: supply only unsigned iOS code and its listed nested code")
+    };
     let mut pending = vec![root.to_owned()];
     let mut code = std::collections::BTreeSet::from([root.join(executable)]);
     for path in frameworks {
-        code.insert(root.join(path).join(path.file_stem().unwrap()));
+        let mut binary = root.join(path);
+        if path.extension().is_some_and(|ext| ext == "framework") {
+            binary.push(path.file_stem().unwrap());
+        }
+        code.insert(binary);
     }
     while let Some(dir) = pending.pop() {
         for entry in std::fs::read_dir(dir)? {

@@ -274,6 +274,7 @@ extension ExactMacAppDelegate {
       checkInterruptedSlide(host.fades, vanish, moving, texture.device)
       checkPlacedTurn(host.fades, spec.exit[1], moving, texture.device)
       checkAxisScale(host.fades, texture.device)
+      checkStepFill(host.fades, texture.device)
       let entry = face.animation(forKey: opacityKey) as? CAKeyframeAnimation
       guard reduced ? entry == nil : abs((entry?.duration ?? 0) - 0.2) < 0.001
       else { fatalError("missing opacity animation on entry") }
@@ -898,6 +899,29 @@ extension ExactMacAppDelegate {
       let shape = box.bounds.applying(placed(x, y, rest + (turn ?? 0) * Float(i) / 2))
       return abs(ink.width - shape.width) <= 2 && abs(ink.height - shape.height) <= 2
         && abs(ink.midX - 30 - shape.midX) <= 1 && abs(ink.midY - 140 - shape.midY) <= 1
+    }
+  }
+}
+
+@MainActor private func checkStepFill(_ fades: MacFades, _ device: MTLDevice) {
+  let basis = MacFades.Basis(
+    reduced: false, opacity: 1, w: 0.1, h: 0.1, angle: 0, x: 0, y: 0, scale: 1)
+  let stops = [Float(0), 1].map {
+    MotionStopSpec(
+      offset: $0, easing: nil, opacity: nil, translate: ($0 * 30, 0, 0, 0),
+      scale: nil, rotate: nil, background: nil)
+  }
+  for reverse in [false, true] {
+    let box = CALayer()
+    box.anchorPoint = .zero
+    box.bounds = CGRect(x: 0, y: 0, width: 10, height: 10)
+    let slide = MotionAnimSpec(
+      name: "slide", durationMs: 1000, delayMs: 0, iterations: 1, infinite: false, paused: false,
+      direction: reverse ? 1 : 0, fillMode: 3, easing: .steps(2, reverse ? 0 : 1), stops: stops)
+    fades.play([slide], box, basis, 1, clocks: [(1, nil)])
+    let x: [CGFloat] = reverse ? [42, 42, 27, 12, 12] : [12, 27, 27, 42, 42]
+    drawKeyframes(box, 1, [0.25, 0.5, 0.75, 1, 1.01], device) { i, ink in
+      abs(ink.minX - x[i]) <= 0.5
     }
   }
 }

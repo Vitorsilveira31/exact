@@ -15,6 +15,14 @@ pub const fn measured_button_ordinal(style: u32) -> Option<u32> {
     }
 }
 
+/// The size word shared by the receipt key and the platform callback. The low byte is
+/// the control size. A zero limit follows the reader, otherwise it indexes textStyleBodies.
+pub const fn measured_button_size(control: u8, limit: u8) -> u32 {
+    // UIKit shares one capture for large and extra-large.
+    let control = if control == 5 { 4 } else { control };
+    control as u32 | ((limit as u32) << 8)
+}
+
 macro_rules! layout_kinds {
     (
         $( $(#[$doc:meta])* $kind:ident, )*
@@ -33,11 +41,13 @@ macro_rules! layout_kinds {
         pub enum LayoutKind {
             $( $(#[$doc])* $kind, )*
             $( $(#[$control_doc])* $control, )*
+            /// Internal measurement wrapper. Only the authored row establishes a height.
+            VirtualRow,
         }
 
         impl LayoutKind {
             /// Every kind a plan or a wire can mount, in wire order.
-            pub const ALL: [Self; 35] = [$(Self::$kind,)* $(Self::$control,)*];
+            pub const ALL: [Self; 38] = [$(Self::$kind,)* $(Self::$control,)* Self::VirtualRow];
 
             pub fn is_form_control(self) -> bool {
                 matches!(self, $(Self::$control)|*)
@@ -83,14 +93,22 @@ macro_rules! layout_kinds {
                     )
             }
 
+            /// Whether this box holds children that layout ignores like captions: the options
+            /// of a `Select`, or the files of a `Video`.
+            pub fn holds_unlaid(self) -> bool {
+                matches!(self, Self::Select | Self::Video)
+            }
+
             /// Whether `self` can hold `child` in the layout tree: any non-leaf container,
-            /// a `Select` holding `<option>` children (ignored by layout like captions), or
-            /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs.
+            /// one that holds children without a box, or
+            /// a `Text`/`AbsentText` paragraph holding nested inline `Text`/`AbsentText` runs,
+            /// and an image where the paragraph keeps room for one.
             pub fn accepts_child(self, child: Self) -> bool {
                 !self.is_leaf()
-                    || self == Self::Select
+                    || self.holds_unlaid()
                     || (matches!(self, Self::Text | Self::AbsentText)
-                        && matches!(child, Self::Text | Self::AbsentText))
+                        && (matches!(child, Self::Text | Self::AbsentText)
+                            || cfg!(exact_run_room) && child == Self::Image))
             }
 
             pub(crate) fn wire(n: u32) -> Option<Self> {
@@ -151,5 +169,7 @@ layout_kinds! {
         Date => 5,
         Time => 6,
         DateTimeLocal => 7,
+        Stepper => 8,
+        Color => 9,
     }
 }

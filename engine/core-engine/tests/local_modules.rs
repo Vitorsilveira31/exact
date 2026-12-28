@@ -11,6 +11,8 @@ use exact_plan::{Plan, Value};
 use exact_scene::{Acknowledgement, NativeEvent, NativeViewData, Snapshot, Target};
 use std::fs;
 
+mod shared_reads;
+
 struct Fixed;
 impl StyledPlatform for Fixed {
     fn measure(&self, _: &Measurement<'_>) -> Metrics {
@@ -63,7 +65,8 @@ fn boot_with_source(contract: &str) -> (Plan, CoreEngine, Snapshot) {
     .unwrap();
     fs::write(
         module.join("module.contract"),
-        r#"type Sample = {
+        r#"type Packet = { seq: int, hex: string }
+type Sample = {
   code: string,
 }
 module:
@@ -72,11 +75,13 @@ module:
   read searchCards(deckID: string, query: string, offset: number) -> Sample
   stream observeDeck(deckID: string, search: string, sort: option<string>): Sample latest-value
   stream tally(poll: string): number lossless(2)
+  stream packets: Packet lossless(32)
   view meter-view:
     prop paused: boolean = false
     prop status: string
     event changed(sample: Sample)
     event cleared()
+    command flash(times: number) once
 "#,
     )
     .unwrap();
@@ -140,31 +145,79 @@ fn native_measurements_follow_only_the_live_mounted_revision() {
         Target::new(rev + 1, node, generation),
     ] {
         assert_eq!(
-            engine.set_native_intrinsic(stale, (90., 30.)),
+            engine.set_native_intrinsic(stale, (90., 30.), None),
             Verdict::Dropped
         );
     }
     assert_eq!(
-        engine.set_native_intrinsic(live, (0., f32::NAN)),
+        engine.set_native_intrinsic(live, (0., f32::NAN), None),
         Verdict::AppRefused
     );
     assert_eq!(
-        engine.set_native_intrinsic(live, (90., 30.)),
+        engine.set_native_intrinsic(live, (90., 30.), None),
         Verdict::Accepted
     );
     present(&mut engine, &mut scene);
     assert_eq!(scene.item(node).unwrap().node.height, 30.);
     assert_eq!(
-        engine.set_native_intrinsic(live, (90., 60.)),
+        engine.set_native_intrinsic(live, (90., 60.), None),
         Verdict::Dropped
     );
     let next = Target::new(scene.header.revision, node, generation);
     assert_eq!(
-        engine.set_native_intrinsic(next, (90., 60.)),
+        engine.set_native_intrinsic(next, (90., 60.), None),
         Verdict::Accepted
     );
     present(&mut engine, &mut scene);
     assert_eq!(scene.item(node).unwrap().node.height, 60.);
+}
+
+#[test]
+fn a_native_baseline_moves_the_text_beside_it_and_belongs_to_its_size() {
+    let source = r#"use meter-view as app-meter from "local/meter"
+
+component App:
+  view:
+    row align-items="baseline":
+      app-meter testId="meter" status=""
+      text "suffix" testId="suffix"
+"#;
+    let (_, mut engine, mut scene) = boot_with_source(source);
+    let [node, suffix] = ["meter", "suffix"].map(|id| find(&mut engine, id));
+    let target = |scene: &Snapshot| {
+        let generation = scene.item(node).unwrap().node.generation;
+        Target::new(scene.header.revision, node, generation)
+    };
+    let size = (64., 48.);
+    // The text's own baseline is 15 below its top.
+    for (baseline, top) in [(25.5, 10.5), (30.25, 15.25)] {
+        let live = target(&scene);
+        assert_eq!(
+            engine.set_native_intrinsic(live, size, Some(baseline)),
+            Verdict::Accepted
+        );
+        present(&mut engine, &mut scene);
+        assert_eq!(scene.item(suffix).unwrap().node.y, top);
+        assert_eq!(scene.item(node).unwrap().node.height, 48.);
+        assert_eq!(
+            engine.set_native_intrinsic(live, size, Some(20.)),
+            Verdict::Dropped,
+            "a report for the revision before"
+        );
+    }
+    for outside in [-0.5, 48.5, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            engine.set_native_intrinsic(target(&scene), size, Some(outside)),
+            Verdict::AppRefused,
+            "{outside}"
+        );
+    }
+    assert_eq!(
+        engine.set_native_intrinsic(target(&scene), size, None),
+        Verdict::Accepted
+    );
+    present(&mut engine, &mut scene);
+    assert_eq!(scene.item(suffix).unwrap().node.y, 33.);
 }
 
 #[test]
@@ -191,6 +244,51 @@ fn local_call_carries_its_qualified_identity_and_one_options_record() {
     let reply = Reply::Called(Ok(Value::str("accepted").to_bytes()));
     assert_eq!(engine.deliver(&call.capability, reply), Verdict::Accepted);
     assert!(engine.take_calls().is_empty());
+}
+
+#[test]
+fn folder_outline_keeps_the_expanded_child() {
+    let app =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/apple-list/outline");
+    let entry = app.join("app.contract");
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let (mut engine, mut scene) = boot_plan(&plan);
+    let node = scene
+        .tables()
+        .items
+        .iter()
+        .map(|item| item.node.node)
+        .find(|&node| scene.row::<NativeViewData>(node).is_some())
+        .unwrap();
+    for (id, expanded) in [
+        ("a", r#"["a"]"#),
+        ("b", r#"["a","b"]"#),
+        ("a", r#"["b"]"#),
+        ("a", r#"["b","a"]"#),
+    ] {
+        let target = Target::new(
+            scene.header.revision,
+            node,
+            scene.item(node).unwrap().node.generation,
+        );
+        let event = Event::Native {
+            target,
+            kind: NativeEvent::Message,
+            request: 0,
+            value: serde_json::json!({"exact:event":"toggled", "args":[id]}).to_string(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        let (_, data) = scene.row::<NativeViewData>(node).unwrap();
+        let props: serde_json::Value =
+            serde_json::from_str(data.split_once('\0').unwrap().1).unwrap();
+        assert_eq!(props["expanded"], expanded);
+    }
 }
 
 #[test]
@@ -225,14 +323,32 @@ fn local_event_decodes_a_record_and_updates_only_the_mounted_view() {
     );
     let revision = snapshot.header.revision;
     let generation = snapshot.item(node).unwrap().node.generation;
-    for (gen, payload) in [
+    for (gen, payload, expected, why) in [
         (
             generation,
             r#"{"exact:event":"changed","args":[{"code":3}]}"#,
+            Verdict::CommitRefused,
+            Some("event changed does not match its declaration"),
         ),
-        (generation, r#"{"exact:event":"unrecognized","args":[]}"#),
-        (generation, r#"{"exact:event":"changed","args":[]}"#),
-        (generation + 1, r#"{"exact:event":"cleared","args":[]}"#),
+        (
+            generation,
+            r#"{"exact:event":"changed","args":[]}"#,
+            Verdict::CommitRefused,
+            Some("event changed does not match its declaration"),
+        ),
+        // The app need not listen to every event of a view.
+        (
+            generation,
+            r#"{"exact:event":"unheard","args":[]}"#,
+            Verdict::Accepted,
+            None,
+        ),
+        (
+            generation + 1,
+            r#"{"exact:event":"cleared","args":[]}"#,
+            Verdict::Dropped,
+            None,
+        ),
     ] {
         assert_eq!(
             engine.post(Event::Native {
@@ -243,12 +359,8 @@ fn local_event_decodes_a_record_and_updates_only_the_mounted_view() {
             }),
             Verdict::Queued
         );
-        let expected = if gen == generation {
-            Verdict::CommitRefused
-        } else {
-            Verdict::Dropped
-        };
         assert_eq!(engine.run(), expected, "{payload}");
+        assert_eq!(engine.view_event_refusal(), why, "{payload}");
         assert!(engine.take_revision().unwrap().is_none());
         assert!(engine.take_calls().is_empty());
     }
@@ -377,6 +489,83 @@ component App:
             Verdict::Queued
         );
         assert_eq!(engine.run(), verdict);
+    }
+}
+
+#[test]
+fn a_view_command_addresses_the_instance_that_ran_it() {
+    let (_, mut engine, mut scene) = boot_with_source(
+        r#"use meter-view from "local/meter"
+routes nav:
+  home "/" Home:
+    reading "/reading/:id" Reading
+  notfound NotFound
+component App:
+  action read(id: string):
+    nav = push(nav, path("reading", id))
+  view:
+    column:
+      main navigationKey=`${top(nav).id}`:
+        outlet
+      button "First" testId="read-1" press=read("1")
+      button "Second" testId="read-2" press=read("2")
+component Home:
+  view:
+    text "Home"
+component Reading(id: string):
+  action flash:
+    meter-view.flash(target="meter", times=2)
+  view:
+    column:
+      meter-view id="meter" testId=`meter-${id}` status="" width=100 height=50
+      button "Flash" testId=`flash-${id}` press=flash
+      for side in ["left", "right"] key=side:
+        Lamp(name=`${side}-${id}`)
+component Lamp(name: string):
+  action flash:
+    meter-view.flash(target="meter", times=1)
+  view:
+    column:
+      meter-view id="meter" testId=`meter-${name}` status="" width=100 height=50
+      button "Flash" testId=`flash-${name}` press=flash
+component NotFound:
+  view:
+    text "Not found"
+"#,
+    );
+    let address = |engine: &mut CoreEngine, scene: &Snapshot, id: &str| {
+        let node = find(engine, id);
+        let (_, payload) = scene.row::<NativeViewData>(node).unwrap();
+        let props: serde_json::Value =
+            serde_json::from_str(payload.split_once('\0').unwrap().1).unwrap();
+        props["@exact:id"].as_str().unwrap().to_owned()
+    };
+    let press = |engine: &mut CoreEngine, id: &str| {
+        let node = find(engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let flashed = |engine: &mut CoreEngine, id: &str| {
+        press(engine, id);
+        let [call] = engine.take_calls().try_into().ok().expect("one command");
+        let args = format!("{:?}", Value::from_bytes(&call.args).unwrap());
+        let reply = Reply::Called(Ok(Value::Unit.to_bytes()));
+        assert_eq!(engine.deliver(&call.capability, reply), Verdict::Accepted);
+        args
+    };
+    press(&mut engine, "read-1");
+    present(&mut engine, &mut scene);
+    press(&mut engine, "read-2");
+    present(&mut engine, &mut scene);
+    // The first visit stays mounted below the second.
+    let places = ["1", "left-1", "right-1", "2", "left-2", "right-2"];
+    let addresses = places.map(|p| address(&mut engine, &scene, &format!("meter-{p}")));
+    for (place, own) in places.iter().zip(&addresses) {
+        assert_eq!(addresses.iter().filter(|a| *a == own).count(), 1);
+        if place.ends_with('2') {
+            let args = flashed(&mut engine, &format!("flash-{place}"));
+            assert!(args.contains(&format!("{own:?}")), "{args}");
+        }
     }
 }
 
@@ -976,8 +1165,9 @@ fn the_session_confirms_only_a_committed_sample_on_the_current_lease() {
         r#"use observeDeck, Sample from "local/meter"
 component App:
   resource page = observeDeck(deckID="birds", search="red") as shape Sample
+  resource total = observeDeck(deckID="birds", search="red") as shape Sample
   view:
-    text page.code
+    text `${page.code} ${total.code}`
 "#,
     );
     let mut session = exact_core_plan::boot_selected(
@@ -1002,15 +1192,21 @@ component App:
         );
         bytes
     };
-    let cap = session.take_calls().remove(0).capability;
+    let calls = session.take_calls();
+    let readers = [0, 1].map(|i| calls[i].capability);
+    let [cap, other] = readers;
+    let positions =
+        |session: &exact_core_plan::Session| [0, 1].map(|i| session.next_module_sequence(i));
     assert!(session
-        .publish_module_value(cap, Value::Bool(false), None)
+        .publish_shared_value(&readers, Value::Bool(false), None)
         .is_err());
     assert!(!session.is_resource_current(0));
+    assert_eq!(positions(&session), [Some(1), Some(1)]);
     session
-        .publish_module_value(cap, sample("finch"), None)
+        .publish_shared_value(&readers, sample("finch"), None)
         .unwrap();
-    assert!(session.is_resource_current(0));
+    assert!(session.is_resource_current(0) && session.is_resource_current(1));
+    assert_eq!(positions(&session), [Some(2), Some(2)]);
     // The next expected position is state even when the value repeats.
     let first = canonical(&session);
     session
@@ -1020,6 +1216,12 @@ component App:
     session.settle_answer(cap, None).unwrap();
     assert!(!session.is_resource_current(0));
     assert_eq!(session.resource_value(0), Some(&sample("finch")));
+    // A reader whose request has ended refuses the value for both.
+    assert!(session
+        .publish_shared_value(&[other, cap], sample("kite"), None)
+        .is_err());
+    assert_eq!(session.resource_value(1), Some(&sample("finch")));
+    assert_eq!(positions(&session)[1], Some(2));
 }
 
 #[test]
@@ -1129,280 +1331,67 @@ component App:
     expect_text(&mut second, "state", "3 false true");
 }
 
-const TWO_READERS: &str = r#"use observeDeck, Sample from "local/meter"
+#[cfg(feature = "ssr")]
+#[test]
+fn lossless_changes_send_each_packet_before_disconnect() {
+    packet_burst(false);
+}
+
+#[test]
+fn live_lossless_changes_finish_while_the_stream_is_open() {
+    packet_burst(true);
+}
+
+fn packet_burst(live: bool) {
+    let source = r#"use packets, Packet, read from "local/meter"
 component App:
-  state query = "red"
-  state listed = true
-  state counted = true
-  resource page = observeDeck(deckID="birds", search=query) when listed as shape Sample else empty()
-  resource total = observeDeck(deckID="birds", search="red") when counted as shape Sample else empty()
-  action search(value: string):
-    query = value
-  action list(on: bool):
-    listed = on
-  action count(on: bool):
-    counted = on
-  action close:
-    listed = false
-    counted = false
-  action again:
-    refresh page
+  resource packet = packets() as shape Packet
+  mutation result as shape string queue then finished
+  state log = ""
+  action finished:
+    log = log + "!"
+  task collect when current(packet) key=packet.seq:
+    change(record)
+  action record:
+    log = log + packet.hex
+    send result = read(value=packet.hex, count=packet.seq)
   view:
-    column:
-      text `${page.code} ${pending(page)} ${failed(page)} ${current(page)}` testId="page"
-      text `${total.code} ${pending(total)} ${failed(total)} ${current(total)}` testId="total"
-      button "Red" press=search("red") testId="red"
-      button "Blue" press=search("blue") testId="blue"
-      button "Open list" press=list(true) testId="open-list"
-      button "Close list" press=list(false) testId="close-list"
-      button "Open count" press=count(true) testId="open-count"
-      button "Close count" press=count(false) testId="close-count"
-      button "Close" press=close testId="close"
-      button "Refresh" press=again testId="refresh"
+    text `${log} ${failed(packet)}` testId="log"
 "#;
-
-/// What a provider sees: the calls that start and the tickets that end.
-#[derive(Default)]
-struct Provider {
-    running: Vec<(String, Capability)>,
-    starts: Vec<String>,
-    ends: Vec<String>,
-}
-
-impl Provider {
-    fn pump(&mut self, engine: &mut CoreEngine) {
-        for call in engine.released_calls() {
-            let Value::List(args) = Value::from_bytes(&call.args).unwrap() else {
-                panic!("arguments form a list")
-            };
-            let Value::Record(fields) = &args[0] else {
-                panic!("a stream takes one record")
-            };
-            let search = fields[1].as_str().unwrap().to_owned();
-            self.starts.push(search.clone());
-            self.running.push((search, call.capability));
-        }
-        let cancelled = engine.take_cancelled();
-        self.running.retain(|(search, cap)| {
-            let ended = cancelled.contains(&cap.ticket());
-            assert_eq!(ended, !engine.accepts_reply(cap), "{search}");
-            if ended {
-                self.ends.push(search.clone());
-            }
-            !ended
-        });
+    let (_, mut engine, mut snapshot) = boot_with_source(source);
+    if live {
+        assert_eq!(engine.live_clock(Box::new(|| 1.)), Verdict::Accepted);
     }
-
-    fn call(&self, search: &str) -> &Capability {
-        let mut calls = self.running.iter().filter(|(s, _)| s == search);
-        let (_, cap) = calls.next().expect("a running call");
-        assert!(calls.next().is_none(), "one call for each question");
-        cap
-    }
-
-    fn seen(&mut self) -> String {
-        let mut seen: Vec<_> = self.starts.drain(..).map(|s| format!("+{s}")).collect();
-        seen.extend(self.ends.drain(..).map(|s| format!("-{s}")));
-        seen.join(" ")
-    }
-}
-
-fn publish(engine: &mut CoreEngine, cap: &Capability, sequence: u64, code: &str) {
-    assert_eq!(
-        engine.publish_module_value(cap, sequence, sample(code)),
-        Verdict::Accepted,
-        "{code}"
-    );
-}
-
-#[test]
-fn two_readers_of_one_question_share_a_call_that_ends_with_the_last() {
-    // Each path presses its buttons in order and names what the provider sees of each one.
-    for path in [
-        &[("blue", "+blue"), ("close-count", "-red")][..],
-        &[("close-list", ""), ("close-count", "-red")],
-        &[("close-count", ""), ("close-list", "-red")],
-        &[("close", "-red")],
-        &[("blue", "+blue"), ("red", "-blue"), ("close", "-red")],
-        &[("close-count", ""), ("open-count", ""), ("close", "-red")],
-        &[("close-list", ""), ("open-list", ""), ("close", "-red")],
-    ] {
-        let (_, mut engine, _) = boot_with_source(TWO_READERS);
-        let mut provider = Provider::default();
-        provider.pump(&mut engine);
-        assert_eq!(provider.seen(), "+red");
-        let red = provider.call("red").clone();
-        publish(&mut engine, &red, 1, "robin1");
-        expect_text(&mut engine, "page", "robin1 false false true");
-        expect_text(&mut engine, "total", "robin1 false false true");
-
-        let (mut listed, mut counted, mut query) = (true, true, "red");
-        let mut sequence = 1;
-        for (button, seen) in path {
-            press(&mut engine, button);
-            provider.pump(&mut engine);
-            assert_eq!(provider.seen(), *seen, "{path:?} {button}");
-            match *button {
-                "close" => (listed, counted) = (false, false),
-                "close-list" => listed = false,
-                "open-list" => listed = true,
-                "close-count" => counted = false,
-                "open-count" => counted = true,
-                other => query = other,
-            }
-            // A reader that joins shows the latest value before the provider sends another.
-            let expect = |engine: &mut CoreEngine, code: &str| {
-                for (id, reads) in [("page", listed && query == "red"), ("total", counted)] {
-                    if reads {
-                        expect_text(engine, id, &format!("{code} false false true"));
-                    }
-                }
-            };
-            sequence += 1;
-            if counted || listed && query == "red" {
-                expect(&mut engine, &format!("robin{}", sequence - 1));
-                publish(&mut engine, &red, sequence, &format!("robin{sequence}"));
-                expect(&mut engine, &format!("robin{sequence}"));
-            } else {
-                let late = engine.publish_module_value(&red, sequence, sample("late"));
-                assert_eq!(late, Verdict::Cancelled);
-            }
-            if *button == "blue" {
-                publish(&mut engine, provider.call("blue"), 1, "jay");
-                expect_text(&mut engine, "page", "jay false false true");
-            }
-        }
-    }
-}
-
-#[test]
-fn refreshing_one_reader_restarts_the_shared_call_for_both() {
-    for refresher in ["list opened the call", "count opened the call"] {
-        let (_, mut engine, _) = boot_with_source(TWO_READERS);
-        let mut provider = Provider::default();
-        provider.pump(&mut engine);
-        let mut sequence = 1;
-        if refresher.starts_with("count") {
-            // The list leaves and comes back, so that the call is the count's.
-            press(&mut engine, "close");
-            press(&mut engine, "open-count");
-            provider.pump(&mut engine);
-            press(&mut engine, "open-list");
-            provider.pump(&mut engine);
-        }
-        provider.seen();
-        let first = provider.call("red").clone();
-        publish(&mut engine, &first, sequence, "robin");
-        press(&mut engine, "refresh");
-        provider.pump(&mut engine);
-        assert_eq!(provider.seen(), "+red -red", "{refresher}");
-        let second = provider.call("red").clone();
-        assert_ne!(first.ticket(), second.ticket());
-        expect_text(&mut engine, "page", "robin true false false");
-        expect_text(&mut engine, "total", "robin false false true");
-
-        // The replaced call has no effect, also on a reader that keeps its first ticket.
-        sequence += 1;
+    let cap = engine.take_calls().remove(0).capability;
+    for (i, hex) in ["0048", "0048", "0049"].into_iter().enumerate() {
+        let seq = i as u64 + 1;
+        let value = Value::record(vec![Value::str(hex), Value::Number(seq as f64)]);
         assert_eq!(
-            engine.publish_module_value(&first, sequence, sample("late")),
-            Verdict::Cancelled
+            engine.publish_module_value(&cap, seq, value),
+            Verdict::Accepted
         );
-        assert_eq!(engine.deliver(&first, unavailable()), Verdict::Cancelled);
-        expect_text(&mut engine, "total", "robin false false true");
-        publish(&mut engine, &second, 1, "kite");
-        expect_text(&mut engine, "page", "kite false false true");
-        expect_text(&mut engine, "total", "kite false false true");
-
-        press(&mut engine, "close");
-        provider.pump(&mut engine);
-        assert_eq!(provider.seen(), "-red", "{refresher}");
-    }
-}
-
-#[test]
-fn a_shared_call_ends_for_every_reader_and_a_refresh_opens_the_next() {
-    let end = Reply::Called(Ok(sample("robin").to_bytes()));
-    for (reply, state) in [
-        (unavailable(), "robin false true false"),
-        (end, "robin false false true"),
-    ] {
-        let (_, mut engine, _) = boot_with_source(TWO_READERS);
-        let mut provider = Provider::default();
-        provider.pump(&mut engine);
-        let first = provider.call("red").clone();
-        publish(&mut engine, &first, 1, "robin");
-        assert_eq!(engine.deliver(&first, reply), Verdict::Accepted);
-        expect_text(&mut engine, "page", state);
-        expect_text(&mut engine, "total", state);
-        assert_eq!(engine.deliver(&first, unavailable()), Verdict::Consumed);
-        provider.running.clear();
-        provider.pump(&mut engine);
-        assert_eq!(provider.seen(), "+red");
-
-        press(&mut engine, "refresh");
-        provider.pump(&mut engine);
-        assert_eq!(provider.seen(), "+red");
-        publish(&mut engine, provider.call("red"), 1, "kite");
-        expect_text(&mut engine, "page", "kite false false true");
-        expect_text(&mut engine, "total", state);
-    }
-}
-
-#[test]
-fn a_reader_that_cannot_take_a_value_fails_alone() {
-    let (_, mut engine, _) = boot_with_source(
-        r#"use observeDeck, searchCards, Sample from "local/meter"
-component App:
-  state counted = true
-  resource page = observeDeck(deckID="birds", search="red") as shape Sample
-  resource total = observeDeck(deckID="birds", search="red") when counted as shape Sample else empty()
-  resource next = searchCards(deckID="birds", query="red", offset=1 / total.code.length) when current(total) as shape Sample else empty()
-  action count(on: bool):
-    counted = on
-  view:
-    column:
-      text `${page.code} ${failed(page)}` testId="page"
-      text `${total.code} ${failed(total)}` testId="total"
-      button "Open count" press=count(true) testId="open-count"
-      button "Close count" press=count(false) testId="close-count"
-"#,
-    );
-    let red = engine.released_calls().remove(0).capability;
-    publish(&mut engine, &red, 1, "robin");
-    expect_text(&mut engine, "total", "robin false");
-    // A question cannot ask for a number that is not finite.
-    publish(&mut engine, &red, 2, "");
-    expect_text(&mut engine, "page", " false");
-    expect_text(&mut engine, "total", "robin true");
-    publish(&mut engine, &red, 3, "kite");
-    expect_text(&mut engine, "page", "kite false");
-    expect_text(&mut engine, "total", "robin true");
-    // It joins the running call again and takes a value that it accepts or refuses.
-    for (sequence, code, total) in [(4, "", " true"), (5, "wren", "wren false")] {
-        publish(&mut engine, &red, sequence, code);
-        for id in ["close-count", "open-count"] {
-            press(&mut engine, id);
-            let calls = engine.released_calls();
-            assert!(calls.iter().all(|call| call.source.contains("searchCards")));
+        #[cfg(feature = "ssr")]
+        if !live && i == 0 {
+            // Leave the completion due. The terminal reply should append "!" after the burst.
+            let call = engine.take_calls().remove(0);
+            let reply = Reply::Called(Ok(Value::str("saved").to_bytes()));
+            assert_eq!(
+                engine.deliver_reply_unlanded(&call.capability, reply),
+                Verdict::Accepted
+            );
         }
-        expect_text(&mut engine, "page", &format!("{code} false"));
-        expect_text(&mut engine, "total", total);
     }
-}
-
-#[test]
-fn each_reader_of_a_bounded_stream_has_a_call_of_its_own() {
-    let source = r#"use tally from "local/meter"
-component App:
-  resource first = tally(poll="lunch") as shape number else empty()
-  resource second = tally(poll="lunch") as shape number else empty()
-  view:
-    text `${first} ${second}` testId="tally"
-"#;
-    let (_, mut engine, _) = boot_with_source(source);
-    let calls = engine.released_calls();
-    assert_eq!(calls.len(), 2);
-    let opening = engine.publish_module_value(&calls[0].capability, 1, Value::Number(5.));
-    assert_eq!(opening, Verdict::Accepted);
-    expect_text(&mut engine, "tally", "5 0");
+    if !live {
+        assert_eq!(engine.deliver(&cap, unavailable()), Verdict::Accepted);
+    }
+    present(&mut engine, &mut snapshot);
+    expect_text(
+        &mut engine,
+        "log",
+        if !live {
+            "004800480049! true"
+        } else {
+            "004800480049 false"
+        },
+    );
 }

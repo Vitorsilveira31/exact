@@ -95,9 +95,29 @@ fn edit(tag: &str, name: &str, value: &Expr) -> Option<&'static str> {
 
 /// Compile the watch entry, and refuse at its place in the source what the watch app does not draw.
 pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<CompileError>> {
+    compile_with_queries(app, entry, |_| Err::<(), _>(String::new())).map(|(plan, _)| plan)
+}
+
+/// Select a local provider only for a watch that calls app resources.
+pub fn compile_with_queries<T>(
+    app: &Path,
+    entry: &WatchEntry,
+    select: impl FnOnce(&Plan) -> Result<T, String>,
+) -> Result<(Plan, Option<T>), Vec<CompileError>> {
+    compile_with_providers(app, entry, select, |_, _| Err(String::new()))
+}
+
+/// The watch build supplies the module providers that it can link.
+pub fn compile_with_providers<T>(
+    app: &Path,
+    entry: &WatchEntry,
+    select: impl FnOnce(&Plan) -> Result<T, String>,
+    mut module: impl FnMut(&Plan, &str) -> Result<(), String>,
+) -> Result<(Plan, Option<T>), Vec<CompileError>> {
     let (file, sources) = load(app, entry)?;
+    let drawn = sources.selected.as_deref().unwrap_or(&file);
     let mut errors = Vec::new();
-    let nodes = file.components.iter().flat_map(|c| Node::walk(&c.view));
+    let nodes = drawn.components.iter().flat_map(|c| Node::walk(&c.view));
     for node in nodes {
         let Node::Element {
             tag,
@@ -129,7 +149,7 @@ pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<Compile
         let classes = attrs.iter().filter(|a| a.name == "class");
         // The general admission reports a class that it cannot read.
         let names = classes.filter_map(|a| contract_syntax::class::alternatives(&a.value).ok());
-        let styles = names.flat_map(|names| class_rows(&file, attrs, names));
+        let styles = names.flat_map(|names| class_rows(drawn, attrs, names));
         for a in attrs.iter().chain(styles.flat_map(|(_, rows)| rows)) {
             if let Some(edit) = edit(tag, &a.name, &a.value) {
                 errors.push(refusal(
@@ -149,7 +169,7 @@ pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<Compile
     let capture = contract_lower::CaptureSites::Mapped;
     let (plan, map) = compile_loaded_watch(app, entry, capture, file, sources)?;
     // Lowering decides which buttons are the platform's; the driver draws no other.
-    let errors: Vec<_> = map
+    let mut errors: Vec<_> = map
         .iter()
         .flat_map(crate::SourceMap::bare_buttons)
         .map(|(file, span, reason)| CompileError {
@@ -158,11 +178,53 @@ pub fn compile_drawn(app: &Path, entry: &WatchEntry) -> Result<Plan, Vec<Compile
         })
         .filter(|e| seen.insert((e.span, e.message.clone())))
         .collect();
+    let sources = plan.sources.iter().map(|source| plan.str(source.name));
+    let provider = exact_core_plan::has_app_sources(&plan).then(|| select(&plan));
+    for name in sources.filter(|name| !exact_plan::host_owned_source(name)) {
+        let mut reason = String::new();
+        if let Some(row) = plan.module_named(name) {
+            match module(&plan, plan.str(row.package)) {
+                Ok(()) => continue,
+                Err(why) if !why.is_empty() => reason = format!(" {why}"),
+                _ => {}
+            }
+        } else if plan.fetch_named(name).is_none() {
+            match &provider {
+                Some(Ok(_)) => continue,
+                Some(Err(why)) if !why.is_empty() => reason = format!(" {why}"),
+                _ => {}
+            }
+        }
+        let asks = |row: &exact_plan::ResourcesRow| plan.str(row.source) == name;
+        let row = plan.resources.iter().position(asks);
+        let place = row.and_then(|row| {
+            map.as_ref()?
+                .resource_source(exact_plan::ResourcesId(row as u32))
+        });
+        let entry = app.join(&entry.source);
+        let (file, span) = place.unwrap_or((&entry, Span::default()));
+        errors.push(CompileError {
+            file: Some(file.into()),
+            ..refusal(
+                "watch-unanswered",
+                unanswered(name, &reason, plan.module_named(name).is_some()),
+                span,
+            )
+        });
+    }
     if errors.is_empty() {
-        Ok(plan)
+        Ok((plan, provider.and_then(Result::ok)))
     } else {
         Err(errors)
     }
+}
+
+/// Why the watch app cannot ask for `name`.
+fn unanswered(name: &str, reason: &str, module: bool) -> String {
+    if module && !reason.is_empty() {
+        return format!("nothing answers `{name}` on the watch.{reason}");
+    }
+    format!("nothing answers `{name}` on the watch. Keep the value in a `state` and name it in `watch.sync` to send it from the iPhone.{reason}")
 }
 
 /// Why the platform does not draw this button, without lowering's advice to draw a custom one.
@@ -187,6 +249,8 @@ mod tests {
             source: "watch.contract".into(),
             component: "A".into(),
             sync: Vec::new(),
+            independent: true,
+            watch_state: Vec::new(),
         };
         let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
         errors
@@ -206,6 +270,105 @@ mod tests {
         ] {
             assert_eq!(refusals(view), [], "{view}");
         }
+    }
+
+    #[test]
+    fn watch_draws_only_its_platform_arm() {
+        let source = r#"type Page = { platform: string }
+component A:
+  resource page = exactPage() as shape Page
+  state seen = ""
+  action show:
+    seen = page.platform
+  view:
+    column:
+      if page.platform == "watchos":
+        text "Wrist"
+        button `${seen} ${page.platform}` press=show
+      else:
+        image "symbol:heart"
+"#;
+        let app = App::new(&[("watch.contract", source)]);
+        let entry = WatchEntry {
+            source: "watch.contract".into(),
+            component: "A".into(),
+            sync: vec![],
+            independent: true,
+            watch_state: vec![],
+        };
+        let plan = compile_drawn(&app.0, &entry).unwrap();
+        assert_eq!(plan.page_platform(), Some("watchos"));
+        assert!(plan.strings.iter().any(|s| s == "Wrist"));
+        assert!(!plan.strings.iter().any(|s| s == "symbol:heart"));
+    }
+
+    #[test]
+    fn fetches_and_module_calls_do_not_suggest_a_rust_crate() {
+        let entry = WatchEntry {
+            source: "watch.contract".into(),
+            component: "A".into(),
+            sync: Vec::new(),
+            independent: true,
+            watch_state: Vec::new(),
+        };
+        for (name, declaration) in [
+            (
+                "level",
+                r#"source level() -> number:
+  url "https://example.com/level"
+"#,
+            ),
+            (
+                "audioLevel",
+                r#"use audioLevel from "@exact/media"
+"#,
+            ),
+        ] {
+            let source = format!("{declaration}component A:\n  resource value = {name}() as shape number\n  view:\n    text `Level ${{value}}`\n");
+            let app = App::new(&[
+                ("watch.contract", &source),
+                (
+                    "app.json",
+                    r#"{"app":{"id":"dev.exact.w","name":"W"},"packages":["@exact/media"]}"#,
+                ),
+            ]);
+            let errors = compile_with_queries(&app.0, &entry, |_| {
+                Err::<(), _>("rust.module.package".into())
+            })
+            .err()
+            .unwrap();
+            assert!(
+                errors.iter().any(|e| e.id == "watch-unanswered"
+                    && e.message.contains(name)
+                    && !e.message.contains("rust.module.package")),
+                "{errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_value_that_nothing_on_the_watch_answers_is_refused_at_its_line() {
+        let refused = |call: &str| {
+            let source = format!("type Clock = {{ epochAtZero: number }}\ncomponent A\n  resource clock = {call} as shape Clock\n  view\n    text `${{clock.epochAtZero}}`\n");
+            let app = App::new(&[("watch.contract", &source)]);
+            let entry = WatchEntry {
+                source: "watch.contract".into(),
+                component: "A".into(),
+                sync: Vec::new(),
+                independent: true,
+                watch_state: Vec::new(),
+            };
+            let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
+            let errors = errors.into_iter().map(|e| (e.id, e.span.line, e.message));
+            errors.collect::<Vec<_>>()
+        };
+        let found = refused("trains(1)");
+        let [(id, 3, message)] = &found[..] else {
+            panic!("{found:?}");
+        };
+        assert_eq!(id, "watch-unanswered");
+        assert!(message.contains("nothing answers `trains`"), "{message}");
+        assert_eq!(refused("exactTime()"), []);
     }
 
     #[test]

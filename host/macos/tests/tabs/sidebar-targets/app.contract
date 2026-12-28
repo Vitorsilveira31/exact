@@ -1,0 +1,56 @@
+// Tabs that open a menu and take a drop in the sidebar of a Mac window.
+routes nav:
+  tab library "/"
+  tab review "/review":
+    card "/card/:id"
+  tab stats "/stats"
+
+component Targets:
+  state log = ""
+  state gone = false
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  action aim(e: PointerEvent):
+    log = `${log} aim-${e.offsetX > 0 && e.offsetX < 320 && e.offsetY > 0 && e.offsetY < 60}`
+  action settings:
+    log = `${log} settings`
+  action enter:
+    log = `${log} enter`
+  action leave:
+    log = `${log} leave`
+  action receive(e: DragEvent):
+    log = `${log} got-${e.items.slice(0, 10).map((item) => item.data).join(",")}-${e.offsetY > 0 && e.offsetY < 60}`
+  action imported(e: DragEvent):
+    log = `${log} files-${e.files.length}`
+  action failed(reason: string):
+    log = `${log} ${reason}`
+  action remove:
+    gone = !gone
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      text log testId="log"
+      button "Remove" press=remove testId="remove"
+      column flex=1 min-height=0 position="relative" testId="content":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` testId=`page-${e.name}` position="absolute" inset=0:
+                text e.name
+                if e.name == "library":
+                  link href="/card/1" draggable=true dataTransfer=DataTransfer(text="Rain", type="x-exact/card", data="c1") testId="rain":
+                    text "Rain"
+      column id="options" popover="auto" role="menu":
+        button "Settings" press=settings popovertarget="options" popovertargetaction="hide"
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") dropAccept="text/csv,.csv" drop=imported error=failed:
+          image "symbol:book"
+          text "Library"
+        if !gone:
+          button role="tab" aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") contextmenu=aim contextPopover="options" dropAccept="x-exact/card" dragenter=enter dragleave=leave drop=receive:
+            image "symbol:star"
+            text "Review"
+        button role="tab" aria-controls="panel-stats" aria-selected=(nav.tab == "stats") press=pick("stats") dropAccept="x-exact/card" drop=receive:
+          image "symbol:chart"
+          text "Stats"

@@ -13,6 +13,8 @@ component App:
       button "No cancel" commandfor="no-cancel" command="show-modal"
       button "Dismissible" commandfor="dismissible" command="show-modal"
       button "Press" commandfor="press" command="show-modal"
+      button "Styled" commandfor="styled" command="show-modal"
+      button "Bare" commandfor="bare" command="show-modal"
       button "Done" press=finish
       text log
       dialog id="no-cancel" role="alertdialog" aria-label="Delete the note?" close=closed:
@@ -27,3 +29,11 @@ component App:
         text "You cannot get it back."
         button "Delete" press=remove commandfor="press" command="close"
         button "Cancel" press=keep commandfor="press" command="close"
+      dialog id="styled" role="alertdialog" aria-label="Delete the note?" close=closed:
+        text "You cannot get it back."
+        button "Delete" press=remove commandfor="styled" command="close" padding="8px 14px" border-radius=11 background-color="#e3ece8"
+        button "Cancel" commandfor="styled" command="close" padding="8px 14px" border-radius=11 background-color="#e3ece8"
+      dialog id="bare" role="alertdialog" aria-label="Delete the note?" close=closed:
+        text "You cannot get it back."
+        if log == "never":
+          button "Cancel" commandfor="bare" command="close"

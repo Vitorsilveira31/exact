@@ -60,6 +60,21 @@ pub fn first_graphemes(text: &str, count: f64) -> &str {
     text
 }
 
+/// The extended grapheme clusters of `text` in order (LLP 1088).
+pub fn graphemes(text: &str) -> impl Iterator<Item = &str> {
+    let mut rest = text;
+    core::iter::from_fn(move || {
+        let mut state = GraphemeState::default();
+        // The first scalar always starts a cluster.
+        let mut starts = rest.char_indices().filter(|&(_, c)| state.advance(c));
+        starts.next()?;
+        let end = starts.next().map_or(rest.len(), |(at, _)| at);
+        let (segment, after) = rest.split_at(end);
+        rest = after;
+        Some(segment)
+    })
+}
+
 /// JavaScript's `toLowerCase` (Unicode's default mapping with final
 /// sigma, no language tailoring), or `None` when the result would pass
 /// `max_bytes` of UTF-8 (LLP 1088 D2). A preflight counts the result first

@@ -1,10 +1,9 @@
-
-use authenticate from "@exact/local-auth"
+use authenticate, LocalAuthResult from "@exact/local-auth"
 
 component App:
-  mutation authed as shape bool
+  mutation result as shape LocalAuthResult
   action unlock:
-    send authed = authenticate(reason="Unlock")
+    send result = authenticate(reason="Unlock")
   view:
     button press=unlock:
       text "Unlock"

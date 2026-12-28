@@ -129,3 +129,30 @@ fn assert_no_temporary_files(app: &App) {
             .ends_with(".tmp"));
     }
 }
+
+#[test]
+fn the_record_of_a_plan_names_what_each_canvas_passes() {
+    let app = App::new("surface-calls");
+    let build = |canvas: &str| {
+        let source = format!("component App:\n  state level = 1\n  view:\n    {canvas}\n");
+        app.write("app.contract", &source);
+        let result = app.run(&[
+            "app.contract",
+            "--target",
+            "android",
+            "--json",
+            "-o",
+            "app.plan",
+        ]);
+        assert!(diagnostics(&result, 0).is_empty());
+        let calls = contract::saved_surface_calls(&app.0.join("app.plan")).unwrap();
+        let record = fs::read_to_string(app.0.join("app.plan.admission.json")).unwrap();
+        (json!(calls), record.contains("surface_calls"))
+    };
+    let calls = json!({"meter": [[["level", "number"], ["side", "string"]]]});
+    assert_eq!(
+        build(r#"canvas surface=meter(level=level, side="left") width=9 height=9"#),
+        (calls, true)
+    );
+    assert_eq!(build("canvas width=9 height=9"), (json!({}), false));
+}

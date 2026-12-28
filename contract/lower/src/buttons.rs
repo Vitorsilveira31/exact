@@ -2,12 +2,13 @@
 //! Reuse the explicit native check; a default refusal becomes a bare box.
 
 use crate::{err, ButtonSite, LowerError, Lowerer};
-use contract_syntax::{Attr, Expr, Node, Span};
+use contract_syntax::{Attr, Component, Expr, Node, Span};
 use contract_types::{Scope, Ty};
 use exact_kernel_style::StyleId;
 use exact_plan::{asm::Asm, Code, Opcode, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::button_spinner::{spinner_as_image, takes_spinner};
 use crate::controls::literals;
 use crate::tags::rows;
 
@@ -59,10 +60,56 @@ fn tint(id: StyleId) -> bool {
 
 /// Each button that leaves its look to the compiler.
 pub(crate) fn undecided(view: &[Node]) -> impl Iterator<Item = &Node> {
+    Node::walk(view).filter(|n| undecided_button(n))
+}
+
+/// Whether every button inside `node` that leaves its look to the compiler is a box.
+pub(crate) fn boxes_buttons(node: &Node) -> bool {
+    matches!(node, Node::Element { tag, .. } if matches!(tag.as_str(), "canvas" | "button"))
+}
+
+/// The components that draw their `children` where a button is a box.
+fn boxing_children(components: &[Component]) -> BTreeSet<&str> {
+    let mut found = BTreeSet::new();
+    loop {
+        let before = found.len();
+        for c in components {
+            let mut pending: Vec<_> = c.view.iter().map(|n| (n, false)).collect();
+            while let Some((node, boxed)) = pending.pop() {
+                if let Node::When {
+                    cond,
+                    then,
+                    otherwise,
+                    ..
+                } = node
+                {
+                    if let Some(taken) = contract_syntax::inline::settled(cond) {
+                        let arm = if taken { then } else { otherwise };
+                        pending.extend(arm.iter().map(|n| (n, boxed)));
+                        continue;
+                    }
+                }
+                if boxed && matches!(node, Node::Children { .. } | Node::Slot { .. }) {
+                    found.insert(c.name.as_str());
+                    break;
+                }
+                let inner = boxed || boxes_buttons(node) || boxes_fill(node, &found);
+                pending.extend(node.children().map(|n| (n, inner)));
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+fn boxes_fill(node: &Node, boxing: &BTreeSet<&str>) -> bool {
+    matches!(node, Node::Use { name, .. } if boxing.contains(name.as_str()))
+}
+
+fn undecided_button(node: &Node) -> bool {
     let decided = |a: &Attr| a.name == "appearance";
-    Node::walk(view).filter(move |n| {
-        matches!(n, Node::Element { tag, attrs, .. } if tag == "button" && !attrs.iter().any(decided))
-    })
+    matches!(node, Node::Element { tag, attrs, .. } if tag == "button" && !attrs.iter().any(decided))
 }
 
 impl Lowerer<'_> {
@@ -82,45 +129,110 @@ impl Lowerer<'_> {
 
     /// Those that hold a button whose look one of their calls changes. A text
     /// or a label that is blank there, or an arm that it settles, can decide between the
-    /// platform's button and a box, and a shared body draws one of them.
+    /// platform's button and a box, and a shared body draws one of them. Those that change only
+    /// because a call is inside a `canvas` or a `button` come second, whether or not they are in
+    /// `kept`.
     pub(crate) fn drawn_apart(
         &mut self,
         prepared: &crate::components::Prepared,
         full: &contract_syntax::Expanded,
         kept: &BTreeSet<&str>,
-    ) -> BTreeSet<String> {
+    ) -> (BTreeSet<String>, BTreeSet<String>) {
+        let shares = |c: &str| prepared.defs.keys().any(|(name, _)| name == c);
         let mut shared: BTreeMap<Span, Vec<(&str, Option<bool>)>> = BTreeMap::new();
         for c in &prepared.called {
-            if kept.contains(c.name.as_str()) {
+            if shares(&c.name) {
                 for button in undecided(&c.view) {
-                    let (span, look, _) = self.look(button);
+                    let (span, look, _) = self.look(button, false);
                     shared.entry(span).or_default().push((&c.name, look));
                 }
             }
         }
-        let mut apart = BTreeSet::new();
+        let mut apart = self.boxes_a_native_child(prepared, kept);
+        let mut in_box = BTreeSet::new();
         if shared.is_empty() {
-            return apart;
+            return (apart, in_box);
         }
-        for button in undecided(&full.root.view) {
-            let Some(bodies) = shared.get(&button.span()) else {
-                continue;
-            };
-            let (_, look, instance) = self.look(button);
-            for &(name, drawn) in bodies {
+        let mut pending: Vec<_> = full.root.view.iter().map(|n| (n, false)).collect();
+        while let Some((node, boxed)) = pending.pop() {
+            let inner = boxed || boxes_buttons(node);
+            let children = node.child_lists().into_iter().flatten();
+            pending.extend(children.map(|n| (n, inner)));
+            let bodies = shared.get(&node.span()).filter(|_| undecided_button(node));
+            for &(name, drawn) in bodies.into_iter().flatten() {
+                let (_, look, instance) = self.look(node, false);
                 let caller = |&at: &u32| full.instances[at as usize].parent;
                 let mut within = std::iter::successors(Some(instance), caller);
-                if look != drawn && within.any(|at| full.instances[at as usize].component == name) {
+                if !within.any(|at| full.instances[at as usize].component == name) {
+                    continue;
+                }
+                if look != drawn && kept.contains(name) {
                     apart.insert(name.to_owned());
+                } else if boxed && self.look(node, true).1 != drawn {
+                    // A shared caller would hold the call that has to expand.
+                    let callers = std::iter::successors(Some(instance), caller)
+                        .map(|at| &full.instances[at as usize].component)
+                        .filter(|c| shares(c) && !self.cx.in_box.contains(*c));
+                    in_box.extend(callers.cloned());
+                }
+            }
+        }
+        (apart, in_box)
+    }
+
+    /// Those in `kept` with a call that hands them a native button to draw where it is a box. The
+    /// children of a shared call are lowered where the call is written.
+    fn boxes_a_native_child(
+        &mut self,
+        prepared: &crate::components::Prepared,
+        kept: &BTreeSet<&str>,
+    ) -> BTreeSet<String> {
+        let file = self.file;
+        let mut boxing = boxing_children(&file.components);
+        boxing.retain(|name| kept.contains(name));
+        let mut apart = BTreeSet::new();
+        if boxing.is_empty() {
+            return apart;
+        }
+        let mut native = BTreeSet::new();
+        loop {
+            let before = native.len();
+            for c in &file.components {
+                if self.draws_native(&c.view, &native) {
+                    native.insert(c.name.as_str());
+                }
+            }
+            if native.len() == before {
+                break;
+            }
+        }
+        let bodies = prepared
+            .called
+            .iter()
+            .filter(|c| kept.contains(c.name.as_str()));
+        let views = std::iter::once(&prepared.expanded.root).chain(bodies);
+        for node in views.flat_map(|c| Node::walk(&c.view)) {
+            if let Node::Use { name, children, .. } = node {
+                if boxes_fill(node, &boxing) && self.draws_native(children, &native) {
+                    apart.insert(name.clone());
                 }
             }
         }
         apart
     }
 
-    /// Where a button is written, whether it is the platform's (`None` if it is refused), and
-    /// its instance.
-    fn look(&mut self, button: &Node) -> (Span, Option<bool>, u32) {
+    /// Whether `nodes` hold a button that is the platform's on a page, or a call to a component
+    /// in `native`, which holds one.
+    fn draws_native(&mut self, nodes: &[Node], native: &BTreeSet<&str>) -> bool {
+        Node::walk(nodes).any(|node| match node {
+            Node::Use { name, .. } => native.contains(name.as_str()),
+            _ => undecided_button(node) && self.look(node, false).1 == Some(true),
+        })
+    }
+
+    /// Where a button is written, whether it is the platform's there or, if `boxed`, in a node that
+    /// makes it a box (`None` if it is refused), and its instance.
+    fn look(&mut self, button: &Node, boxed: bool) -> (Span, Option<bool>, u32) {
         let Node::Element {
             tag,
             attrs,
@@ -136,7 +248,8 @@ impl Lowerer<'_> {
         let own = omitted.as_deref().unwrap_or(attrs);
         let site = self.class_rows(own).and_then(|class| {
             let class = class.map(|(_, rows)| rows).unwrap_or_default();
-            self.button_appearance(tag, &class, own, children, None, *span)
+            let context = boxed.then_some("a `canvas` or a `button`");
+            self.button_appearance(tag, &class, own, children, context, *span)
         });
         (*span, site.ok().flatten().map(|b| b.native), *instance)
     }
@@ -172,6 +285,47 @@ impl Lowerer<'_> {
         }
         let face = crate::grouped::unsheet(children);
         let children = face.as_deref().unwrap_or(children);
+        let shown = crate::controls::shown(children);
+        let children = shown.as_deref().unwrap_or(children);
+        // UIKit and AppKit draw the buttons of a bar.
+        let in_bar = match self.cx.shortcut_platform {
+            Some("ios") => self.in_header || self.in_bottom_toolbar,
+            Some("macos") => self.in_header,
+            _ => false,
+        };
+        let spinner = if in_bar || takes_spinner(&attrs) {
+            spinner_as_image(children)?
+        } else {
+            None
+        };
+        let children = spinner.as_deref().unwrap_or(children);
+        if let Some(a) = attrs.iter().rev().find(|a| a.name == "-exact-corner-style") {
+            if literals(&a.value).is_some_and(|values| values.contains(&"circle")) {
+                let unsupported = |host: &str| !matches!(host, "ios" | "macos");
+                if self.cx.named_host.map_or_else(
+                    || self.cx.targets.iter().any(|t| unsupported(&t.name)),
+                    unsupported,
+                ) {
+                    return err(
+                        "lower-button-style-attr",
+                        r#"`-exact-corner-style="circle"` needs iOS or macOS. Omit `-exact-corner-style` on this host."#,
+                        a.span,
+                    );
+                }
+                if self.in_header
+                    || self.in_bottom_toolbar
+                    || crate::controls::face_counts(self, children, false)?
+                        .iter()
+                        .any(|&face| face != (0, 1))
+                {
+                    return err(
+                        "lower-button-style-attr",
+                        r#"`-exact-corner-style="circle"` needs a button outside a system bar with one symbol image and no text. Omit `-exact-corner-style` for other buttons."#,
+                        a.span,
+                    );
+                }
+            }
+        }
         let timed = crate::motion::attrs(&attrs, crate::theme::motion_tokens(&self.cx));
         let timed = timed.as_deref().unwrap_or(&attrs);
         let composed = self.compose_animation(timed)?;
@@ -196,31 +350,38 @@ impl Lowerer<'_> {
                 migrate: false,
             }));
         }
+        let titles = attrs.iter().find(|a| a.name == "-exact-sizing-titles");
         let bare = if let Some(context) = context {
             Some((Bare::Place, context.to_owned()))
         } else if let Some((longhand, written)) = disabled {
             Some((Bare::Drops(written), longhand))
         } else {
-            self.check_native_button(checked, children, span)
-                .err()
-                .map(|e| {
+            match self.check_native_button(checked, children, span) {
+                Ok(()) if self.fits_own_face(&attrs, children)? => Some((
+                    Bare::Face,
+                    "a `button` with `text-fit` is the platform's own only with a `buttonStyle` or `appearance=\"auto\"`".to_owned(),
+                )),
+                Ok(()) => None,
+                // Only the list of titles is refused, so the button stays native.
+                Err(e) if titles.is_some_and(|a| a.span == e.span) => return Err(e),
+                Err(e) => {
                     let kind = match e.id {
                         "lower-button-content" | "lower-button-style-attr" => Bare::Face,
                         "lower-button-style" => Bare::Style,
                         _ => Bare::Place,
                     };
-                    (kind, e.message)
-                })
+                    Some((kind, e.message))
+                }
+            }
         };
         if let Some((kind, reason)) = &bare {
             if let Some(style) = attrs.iter().find(|a| a.name == "buttonStyle") {
                 return err(
                     "lower-button-style",
-                    button_style_edit(kind, reason),
+                    button_style_edit(kind, reason, titles.is_some()),
                     style.span,
                 );
             }
-            let titles = attrs.iter().find(|a| a.name == "-exact-sizing-titles");
             if let (Bare::Face, Some(titles)) = (kind, titles) {
                 return err("lower-button-style-attr", reason.clone(), titles.span);
             }
@@ -232,7 +393,7 @@ impl Lowerer<'_> {
             && (attrs
                 .iter()
                 .any(|a| rows(a).iter().any(|id| !preserves_face(*id) && !tint(*id)))
-                || self.styled_button_face(children)?);
+                || self.styled_button_face(children, false)?);
         Ok(Some(ButtonSite {
             native,
             bare_reason,
@@ -240,43 +401,55 @@ impl Lowerer<'_> {
         }))
     }
 
-    fn styled_button_face(&self, nodes: &[Node]) -> Result<bool, LowerError> {
+    /// Whether a button that names no native look shrinks its title. Every host shrinks a text in a
+    /// box, and only some shrink the title of the platform's button.
+    fn fits_own_face(&self, attrs: &[Attr], children: &[Node]) -> Result<bool, LowerError> {
+        let fits = |attrs: &[Attr]| attrs.iter().any(|a| rows(a).contains(&StyleId::Fit));
+        if attrs.iter().any(|a| a.name == "buttonStyle") {
+            return Ok(false);
+        }
+        if fits(attrs) {
+            return Ok(true);
+        }
+        for node in Node::walk(children) {
+            if let Node::Element { attrs, .. } = node {
+                let class = self.class_rows(attrs)?;
+                if fits(attrs) || class.is_some_and(|(_, rows)| fits(&rows)) {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
+    fn styled_button_face(&self, nodes: &[Node], styled_text: bool) -> Result<bool, LowerError> {
         for node in nodes {
-            let styled = match node {
-                // A tab's badge is the author's own box, drawn as written.
-                node if crate::controls::is_badge(node) => false,
-                Node::Element { attrs, .. } => {
-                    let omitted = self.without_inherited(attrs);
-                    let attrs = omitted.as_deref().unwrap_or(attrs);
-                    let class = self
-                        .class_rows(attrs)?
-                        .map(|(_, rows)| rows)
-                        .unwrap_or_default();
-                    class.iter().chain(attrs).any(|a| !rows(a).is_empty())
+            // A tab's badge is the author's own box, drawn as written.
+            if crate::controls::is_badge(node) {
+                continue;
+            }
+            if let Node::Element { tag, attrs, .. } = node {
+                if styled_text && tag == "text" {
+                    return Ok(true);
                 }
-                Node::When {
-                    then, otherwise, ..
-                } => self.styled_button_face(then)? || self.styled_button_face(otherwise)?,
-                Node::Match { some, none, .. } => {
-                    self.styled_button_face(&some.1)? || self.styled_button_face(none)?
+                let omitted = self.without_inherited(attrs);
+                let attrs = omitted.as_deref().unwrap_or(attrs);
+                let class = self
+                    .class_rows(attrs)?
+                    .map(|(_, rows)| rows)
+                    .unwrap_or_default();
+                if class.iter().chain(attrs).any(|a| !rows(a).is_empty()) {
+                    return Ok(true);
                 }
-                Node::MatchArms { arms, .. } => {
-                    let mut hit = false;
-                    for arm in arms {
-                        if self.styled_button_face(&arm.body)? {
-                            hit = true;
-                            break;
-                        }
-                    }
-                    hit
+                continue;
+            }
+            let styled_text = styled_text
+                || matches!(node, Node::WithStyle { attrs, .. }
+                    if attrs.iter().any(|a| !self.inherited_attr(a)));
+            for list in node.child_lists() {
+                if self.styled_button_face(list, styled_text)? {
+                    return Ok(true);
                 }
-                Node::Let { body, .. } | Node::WithStyle { body, .. } => {
-                    self.styled_button_face(body)?
-                }
-                _ => false,
-            };
-            if styled {
-                return Ok(true);
             }
         }
         Ok(false)
@@ -284,6 +457,43 @@ impl Lowerer<'_> {
 }
 
 impl Lowerer<'_> {
+    /// Record a native button that can show a second `text` under the first. A menu's row and an
+    /// alert's action have their own rules for it.
+    pub(crate) fn subtitle_site(
+        &mut self,
+        class: &[Attr],
+        own: &[Attr],
+        children: &[Node],
+    ) -> Result<(), LowerError> {
+        let mut attrs = class.iter().chain(own).rev();
+        let direction = attrs.find(|a| a.name == "flex-direction");
+        let Some(direction) =
+            direction.filter(|a| !matches!(&a.value, Expr::Str(v, _) if v == "row"))
+        else {
+            return Ok(());
+        };
+        let panel = matches!(
+            self.menu_parent,
+            None | Some(crate::menu_rows::Parent::Popover)
+        );
+        if !panel || self.sites.is_none() {
+            return Ok(());
+        }
+        let face = crate::grouped::unsheet(children);
+        let children = face.as_deref().unwrap_or(children);
+        let shown = crate::controls::shown(children);
+        let children = shown.as_deref().unwrap_or(children);
+        let spinner = spinner_as_image(children)?;
+        let children = spinner.as_deref().unwrap_or(children);
+        let tab = own.iter().any(|a| a.name == "aria-controls");
+        let faces = crate::controls::face_counts(self, children, tab)?;
+        if faces.iter().any(|face| face.0 > 1) {
+            let sites = self.sites.as_mut().unwrap();
+            sites.button_subtitles.insert(direction.span);
+        }
+        Ok(())
+    }
+
     /// `-exact-sizing-titles`, the titles the native button around this caption can show. The
     /// caption carries them, one to a line, as the width candidates a live time also has, so each
     /// is measured as it is. A caption in a branch reads them from there. A blank first title says
@@ -450,10 +660,13 @@ enum Bare {
 
 /// A `buttonStyle` on a bare button: the edit that keeps the native button,
 /// when there is one, then the edit that makes the custom face knowingly
-/// custom, then why it is bare.
-fn button_style_edit(kind: &Bare, reason: &str) -> String {
-    let custom =
-        "for a custom face, remove `buttonStyle` (or write `appearance=\"none\"` without it)";
+/// custom, then why it is bare. A custom face takes no `-exact-sizing-titles` either.
+fn button_style_edit(kind: &Bare, reason: &str, titles: bool) -> String {
+    let custom = if titles {
+        "for a custom face, remove `buttonStyle` and `-exact-sizing-titles` (or write `appearance=\"none\"` without them)"
+    } else {
+        "for a custom face, remove `buttonStyle` (or write `appearance=\"none\"` without it)"
+    };
     match kind {
         // The reason leads: for the face it names the edit that keeps what
         // the attribute was for (LLP 1116.018).

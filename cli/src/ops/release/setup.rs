@@ -43,6 +43,12 @@ pub(super) fn plan_host(
         let from_source = stage.is_none() && core.is_none();
         let unavailable = |why| Refusal::new("setup.missing-android-prerequisite", why);
         exact_android_tool::hybrid_preflight(from_source, app).map_err(unavailable)?;
+        // The build reads app.ts only after it has compiled its own tools, which takes minutes.
+        // Windows builds no Android app with an app.ts and says so itself.
+        if !cfg!(windows) && app.is_some_and(|app| app.join("app.ts").is_file()) {
+            contract::ts_driver().map_err(|e| unavailable(e.message))?;
+            exact_js_ts_build::Tools::resolve().map_err(|e| unavailable(e.to_string()))?;
+        }
         if let Some(dir) = stage {
             exact_android_tool::check_stage(dir).map_err(unavailable)?;
         }
@@ -98,7 +104,7 @@ pub fn setup(request: &Request) -> Outcome {
                 if platform == ReleasePlatform::Linux {
                     use exact_linux_api::Provider::*;
                     for kind in [Plain, Local, Reads] {
-                        crate::ops::linux::probe(kind)?;
+                        crate::ops::linux::probe(kind, &[])?;
                     }
                 }
                 let mut note = None;

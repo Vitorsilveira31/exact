@@ -7,6 +7,7 @@ use std::{fs, path::Path};
 
 const INTERFACE: &str = include_str!("../../../../rust-runtime/interface.rs");
 const LIBRARY: &str = include_str!("../../../../rust-runtime/library.rs");
+const OUTPUT: &str = include_str!("../../../../rust-runtime/output.rs");
 
 /// The start of each library's name.
 pub const PREFIX: &str = "exact_module_";
@@ -30,11 +31,20 @@ extern "C" fn exact_module() -> *const interface::Interface {
 }
 "#;
 
+/// What follows the entry of a module with a stream.
+const STREAMS: &str = "
+use module::Json;
+mod output;
+#[allow(dead_code)]
+mod stream;
+";
+
 #[derive(Clone)]
 pub struct Library {
     slug: String,
     api: String,
     target: Target,
+    streams: bool,
     /// Names what the library is built from. The program refuses another.
     pub build: u64,
 }
@@ -51,7 +61,7 @@ impl Library {
             return Ok(None);
         }
         let slug = local::slug(&schema.package_id)?;
-        let api = codegen::generate_rust_provider(schema).map_err(|error| {
+        let api = codegen::generate_rust_provider(schema, target).map_err(|error| {
             let own = match target {
                 Target::Windows => codegen::generate_windows(schema),
                 _ => codegen::generate_linux(schema),
@@ -68,6 +78,7 @@ impl Library {
             slug: slug.into(),
             api,
             target,
+            streams: !schema.streams.is_empty(),
             build: hash[..8]
                 .iter()
                 .fold(0, |n, &byte| n << 8 | u64::from(byte)),
@@ -92,19 +103,30 @@ impl Library {
             // Name a missing system library now and not at the first call.
             arguments.push("-Clink-arg=-Wl,-z,defs".into());
         }
+        let mut entry = ENTRY.replace("ModuleBuild", &self.build.to_string());
+        let mut sources = vec![
+            ("api.rs", &*self.api),
+            ("interface.rs", INTERFACE),
+            ("json.rs", build::JSON),
+            ("library.rs", LIBRARY),
+            ("later.rs", build::LATER),
+            ("module.rs", build::MODULE),
+        ];
+        if self.target == Target::Windows {
+            arguments.extend(["--cfg", "exact_app_window"].map(String::from));
+        }
+        if self.streams {
+            arguments.extend(["--cfg", "exact_streams"].map(String::from));
+            entry += STREAMS;
+            sources.extend([("output.rs", OUTPUT), ("stream.rs", build::STREAM)]);
+        }
         let built = provider.build(&build::Library {
             // Not the slug alone, because Cargo's folder beside this one is `target`.
             stage: &cache.join(format!("{PREFIX}{}", self.slug)),
             target: triple,
             kind: "cdylib",
-            entry: &ENTRY.replace("ModuleBuild", &self.build.to_string()),
-            sources: &[
-                ("api.rs", &self.api),
-                ("interface.rs", INTERFACE),
-                ("json.rs", build::JSON),
-                ("library.rs", LIBRARY),
-                ("module.rs", build::MODULE),
-            ],
+            entry: &entry,
+            sources: &sources,
             variables: &[("CARGO_PROFILE_RELEASE_STRIP", "symbols".as_ref())],
             arguments: &arguments,
         })?;

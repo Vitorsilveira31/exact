@@ -1,4 +1,4 @@
-check = "env RUSTFLAGS='--cfg exact_android_canvas --cfg exact_native --cfg exact_list_reveals --cfg exact_field_commands --cfg exact_native_views --cfg exact_local_calls --cfg exact_scene_admission --cfg exact_caret_color --cfg exact_typography --cfg exact_canvas_images --cfg exact_vectors --cfg exact_vector_images --cfg exact_video --cfg exact_audio --cfg exact_transforms --cfg exact_gradients --cfg exact_backdrop_blur --cfg exact_hrefs --cfg exact_dynamic_colours --cfg exact_dialogs --cfg exact_date_input --cfg exact_select_control --cfg exact_field_sizing --cfg exact_android_open_url --cfg exact_android_share --cfg exact_video_policy --cfg exact_now_playing --cfg exact_android_toggles --cfg exact_android_slider --cfg exact_slider_text --cfg exact_audio_reports' cargo test -p exact-android --features ibex-carrier,inline-text,app-modules,select,toggles"
+check = "env RUSTFLAGS='--cfg exact_android_canvas --cfg exact_native --cfg exact_list_reveals --cfg exact_field_commands --cfg exact_composition --cfg exact_native_views --cfg exact_local_calls --cfg exact_scene_admission --cfg exact_caret_color --cfg exact_typography --cfg exact_canvas_images --cfg exact_vectors --cfg exact_vector_images --cfg exact_video --cfg exact_video_poster --cfg exact_video_part --cfg exact_audio --cfg exact_transforms --cfg exact_gradients --cfg exact_background_layers --cfg exact_inline_atoms --cfg exact_atom_press --cfg exact_field_decorations --cfg exact_markdown_field --cfg exact_markdown_labels --cfg exact_backdrop_blur --cfg exact_hrefs --cfg exact_dynamic_colours --cfg exact_dialogs --cfg exact_popover_anchor --cfg exact_dialog_backdrop --cfg exact_date_input --cfg exact_select_control --cfg exact_field_sizing --cfg exact_android_open_url --cfg exact_android_share --cfg exact_video_policy --cfg exact_now_playing --cfg exact_android_toggles --cfg exact_android_slider --cfg exact_slider_text --cfg exact_own_spinbutton --cfg exact_access_sets --cfg exact_access_options --cfg exact_advisory --cfg exact_audio_reports --cfg exact_media_seek --cfg exact_canvas_capture --cfg exact_video_picture --cfg exact_motion_transaction --cfg exact_audio_level --cfg exact_context_events --cfg exact_key_routes --cfg exact_event_facts --cfg exact_press_detail --cfg exact_android_keyframes --cfg exact_exit_motion' cargo test -p exact-android --features ibex-carrier,inline-text,app-modules,select,toggles"
 gate = false
 package = "exact-android"
 paths = [
@@ -12,9 +12,14 @@ paths = [
     "apps/shop",
     "contract/reference/docs/recipes/long-lists.md",
     "engine/core-engine/src/border.rs",
+    "engine/core-engine/src/carried/atoms.rs",
+    "engine/core-engine/src/carried/markdown.rs",
     "engine/core-engine/src/forms.rs",
     "engine/core-engine/src/input/media.rs",
+    "engine/core-engine/src/native/decorations.rs",
     "engine/core-engine/src/publication.rs",
+    "engine/core-engine/src/publication/project.rs",
+    "engine/core-engine/src/publication/sites.rs",
     "engine/core-engine/src/publication/update.rs",
     "engine/core-engine/src/publication_helpers.rs",
     "engine/core-engine/tests/fixtures/nested-reveal.contract",
@@ -27,4 +32,4 @@ paths = [
     "scene/images/generator",
     "scene/tables/scene.json",
 ]
-reason = "Verifies Shop item lookup through the native input and local service (LLP 1172.008.003 D7), Android hybrid symbol publication, SymbolSet::Material and app.forma icon path resolution, ImageStyle tint forwarding, plant-life HUD round trips, W1 portable_symbols seeds (LLP 1224.000 D2), native <video> EXVD delta projection (LLP 1042), native dialogs (LLP 1084), switches, checkboxes and sliders, the events of a video and an audio, linear backgrounds (LLP 1066), and Material You dynamic colour / Table::ColourRoles resolution (LLP 1095, LLP 1115.001)."
+reason = "Verifies Shop item lookup through the native input and local service (LLP 1172.008.003 D7), Android hybrid symbol publication, SymbolSet::Material and app.forma icon path resolution, ImageStyle tint forwarding, plant-life HUD round trips, W1 portable_symbols seeds (LLP 1224.000 D2), native <video> EXVD delta projection (LLP 1042), native dialogs (LLP 1084), switches, checkboxes and sliders, the events of a video and an audio, linear, radial and layered backgrounds (LLP 1066), the pills of a Markdown text (LLP 1045.000), the painted ranges of a field (LLP 1114.007), the styles and commands of a Markdown field (LLP 1045), and Material You dynamic colour / Table::ColourRoles resolution (LLP 1095, LLP 1115.001)."

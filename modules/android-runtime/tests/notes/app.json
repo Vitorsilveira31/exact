@@ -1,4 +1,4 @@
 {
   "app": { "id": "com.example.notes", "name": "Notes" },
-  "packages": ["local/my-notes", "local/clock"]
+  "packages": ["local/my-notes", "local/clock", "local/feed"]
 }

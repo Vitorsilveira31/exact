@@ -6,6 +6,7 @@
 use std::borrow::Cow;
 
 use crate::block::B;
+use crate::reference::{decode, reference};
 use crate::{BOLD, CODE, IMAGE, ITALIC, LINK, STRIKE};
 
 const NO_CODE: usize = usize::MAX - 1;
@@ -53,6 +54,8 @@ pub(crate) struct Out {
     pub hidden: Vec<(B, B)>,
     /// (range, footnote label, the construct that reveals it)
     pub footnotes: Vec<(B, String)>,
+    /// (character reference, what it reads as), in source order
+    pub references: Vec<(B, char)>,
     pub constructs: Vec<Construct>,
 }
 
@@ -61,6 +64,7 @@ impl Out {
         self.marks.clear();
         self.hidden.clear();
         self.footnotes.clear();
+        self.references.clear();
         self.constructs.clear();
     }
 }
@@ -306,6 +310,8 @@ struct Scanner<'a> {
     url: UrlEnd,
     need_constructs: bool,
     need_construct_href: bool,
+    /// The content is a table cell's, where `\|` is a pipe even in code and URLs.
+    cell: bool,
     out: &'a mut Out,
 }
 
@@ -401,6 +407,7 @@ fn index_code(cs: &[(usize, char)], closes: &mut [usize], next: &mut Vec<usize>)
 }
 
 /// Scans one block's content ranges reusing `scratch` buffers across blocks.
+/// `cell` says that the content is one table cell.
 pub(crate) fn scan_with(
     source: &str,
     content: &[B],
@@ -408,6 +415,7 @@ pub(crate) fn scan_with(
     out: &mut Out,
     need_constructs: bool,
     need_construct_href: bool,
+    cell: bool,
 ) {
     let Some(end) = content.last().map(|r| r.end) else {
         return;
@@ -428,7 +436,7 @@ pub(crate) fn scan_with(
                     has_bracket_or_tick = true;
                     break;
                 }
-                b'\\' | b'<' | b'*' | b'_' | b'~' => {
+                b'\\' | b'<' | b'&' | b'*' | b'_' | b'~' => {
                     has_inline = true;
                 }
                 b':' if !has_inline && bytes[i + 1..].starts_with(b"//") => {
@@ -491,6 +499,7 @@ pub(crate) fn scan_with(
         url: UrlEnd::default(),
         need_constructs,
         need_construct_href,
+        cell,
         out,
     }
     .scan(0, hi, 0);
@@ -589,22 +598,6 @@ fn title_end(cs: &[(usize, char)], end: usize, hi: usize) -> Option<usize> {
     (close < hi && cs[close].1 == ')').then_some(close)
 }
 
-pub(crate) fn decode_destination(target: &str) -> Cow<'_, str> {
-    if !target.contains('\\') {
-        return Cow::Borrowed(target);
-    }
-    let mut decoded = String::with_capacity(target.len());
-    let mut chars = target.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek().is_some_and(|c| c.is_ascii_punctuation()) {
-            decoded.push(chars.next().unwrap());
-        } else {
-            decoded.push(c);
-        }
-    }
-    Cow::Owned(decoded)
-}
-
 impl Scanner<'_> {
     fn pos(&self, i: usize) -> usize {
         self.cs.get(i).map_or(self.end, |c| c.0)
@@ -663,13 +656,13 @@ impl Scanner<'_> {
             let c = self.ch(i);
             let prev = if i == lo { ' ' } else { self.ch(i - 1) };
             let next = match c {
-                '\\' if i + 1 < hi && self.ch(i + 1).is_ascii_punctuation() => {
-                    self.out
-                        .hidden
-                        .push((self.pos(i)..self.pos(i + 1), self.pos(i)..self.pos(i + 2)));
-                    Some(i + 2)
-                }
+                '\\' => self.escape(i, hi),
                 '`' => self.code(i, hi),
+                // Nothing after its `&` is syntax, so the scan can go on there.
+                '&' => {
+                    self.reference(i);
+                    None
+                }
                 '<' => self.autolink(i, hi, &mut autolink_end),
                 '!' if i + 1 < hi && self.ch(i + 1) == '[' => self.bracket(i + 1, hi, true, depth),
                 '[' => self.bracket(i, hi, false, depth),
@@ -724,6 +717,48 @@ impl Scanner<'_> {
         }
     }
 
+    /// Hides the backslash at `i` if it escapes the character after it, and returns the place
+    /// after that character.
+    fn escape(&mut self, i: usize, hi: usize) -> Option<usize> {
+        let is = |k: usize, c: char| k < hi && self.ch(k) == c;
+        let escaped = if self.cell && is(i + 1, '\\') && is(i + 2, '|') {
+            // The cell takes the second backslash, and the first then escapes the pipe.
+            i + 2
+        } else if i + 1 < hi && self.ch(i + 1).is_ascii_punctuation() {
+            i + 1
+        } else {
+            return None;
+        };
+        let start = self.pos(i);
+        self.out
+            .hidden
+            .push((start..self.pos(escaped), start..self.pos(escaped + 1)));
+        Some(escaped + 1)
+    }
+
+    /// Records the character reference that starts at `i`, if one does. A tab
+    /// or line ending reads as the space that a browser draws for it.
+    fn reference(&mut self, i: usize) {
+        let at = self.pos(i);
+        if let Some((c, len)) = reference(&self.source[at..]) {
+            let c = if c.is_ascii_whitespace() { ' ' } else { c };
+            self.out.references.push((at..at + len, c));
+        }
+    }
+
+    /// Hides the backslash of each `\|` in `inner`, text that keeps its other
+    /// backslashes, and returns the text without them. GFM §4.10 (example 200)
+    /// unescapes a cell's pipes before it reads the cell's inline content.
+    fn cell_pipes(&mut self, inner: &B, outer: &B) -> Option<String> {
+        let text = self.source.get(inner.clone()).filter(|_| self.cell)?;
+        let before = self.out.hidden.len();
+        self.out.hidden.extend(
+            text.match_indices("\\|")
+                .map(|(at, _)| (inner.start + at..inner.start + at + 1, outer.clone())),
+        );
+        (self.out.hidden.len() > before).then(|| text.replace("\\|", "|"))
+    }
+
     fn code_close(&mut self, i: usize, len: usize, hi: usize) -> Option<usize> {
         if self.closes[i] == usize::MAX {
             // URLs and link targets can skip an opener seen by the bracket
@@ -754,7 +789,9 @@ impl Scanner<'_> {
                 to -= 1;
             }
             let outer = self.pos(i)..self.pos(j + len);
-            self.construct(CODE, outer, self.pos(from)..self.pos(to), None);
+            let inner = self.pos(from)..self.pos(to);
+            self.cell_pipes(&inner, &outer);
+            self.construct(CODE, outer, inner, None);
             return Some(j + len);
         }
         Some(i + len)
@@ -763,13 +800,23 @@ impl Scanner<'_> {
     fn autolink(&mut self, i: usize, hi: usize, end: &mut AutolinkEnd) -> Option<usize> {
         let (c, scheme) = end.find(self.source, &self.cs[..hi], i)?;
         let (inner, outer) = (self.pos(i + 1)..self.pos(c), self.pos(i)..self.pos(c + 1));
+        let unescaped = self.cell_pipes(&inner, &outer);
+        for k in i + 1..c {
+            self.reference(k);
+        }
+        let t = decode(
+            unescaped.as_deref().unwrap_or(&self.source[inner.clone()]),
+            false,
+        );
         let href = if scheme {
-            Href::Range(inner.clone())
+            match t {
+                Cow::Borrowed(_) if unescaped.is_none() => Href::Range(inner.clone()),
+                t => Href::Owned(t.into_owned()),
+            }
         } else {
-            let t = &self.source[inner.clone()];
             let mut s = String::with_capacity(7 + t.len());
             s.push_str("mailto:");
-            s.push_str(t);
+            s.push_str(&t);
             Href::Owned(s)
         };
         self.construct(LINK, outer, inner, Some(href));
@@ -781,7 +828,7 @@ impl Scanner<'_> {
         let end = (h..hi)
             .find(|&k| self.ch(k).is_whitespace() || matches!(self.ch(k), '<' | '>'))
             .unwrap_or(hi);
-        let j = self.trim(false, h, end, false);
+        let j = self.trim(h, end, false);
         (j > h).then(|| {
             if i >= self.url.code_end
                 && (!self.cm_stack.is_empty() || self.gfm_url_end(i, hi) != Some(j))
@@ -795,8 +842,9 @@ impl Scanner<'_> {
     fn push_link(&mut self, i: usize, j: usize) -> usize {
         debug_assert!(!matches!(self.ch(j - 1), '*' | '_' | '~'));
         let range = self.pos(i)..self.pos(j);
+        let unescaped = self.cell_pipes(&range, &range);
         self.out.marks.push(Mark {
-            href: Some(Href::Range(range.clone())),
+            href: Some(unescaped.map_or_else(|| Href::Range(range.clone()), Href::Owned)),
             range,
             flags: LINK,
         });
@@ -878,16 +926,38 @@ impl Scanner<'_> {
             }
         }
         let (k, target) = self.exact_link_dest(j, hi)?;
-        let href = match decode_destination(&self.source[target.clone()]) {
+        let mut raw = Cow::Borrowed(&self.source[target.clone()]);
+        if self.cell && raw.contains(r"\\|") {
+            // The cell takes one backslash, and the other then escapes the pipe.
+            raw = Cow::Owned(raw.replace(r"\\|", r"\|"));
+        }
+        let href = match decode(&raw, true) {
             Cow::Borrowed(_) => Href::Range(target),
             Cow::Owned(s) => Href::Owned(s),
         };
         let (start, kind) = if img { (i - 1, IMAGE) } else { (i, LINK) };
-        if !img {
+        let (inner, outer) = (
+            self.pos(i + 1)..self.pos(j),
+            self.pos(start)..self.pos(k + 1),
+        );
+        if img {
+            // A caption is plain text: escapes and references are read, and no other syntax.
+            let mut at = i + 1;
+            while at < j {
+                let next = match self.ch(at) {
+                    '\\' => self.escape(at, j),
+                    '&' => {
+                        self.reference(at);
+                        None
+                    }
+                    _ => None,
+                };
+                at = next.unwrap_or(at + 1);
+            }
+        } else {
             self.scan(i + 1, j, depth + 1);
         }
-        let outer = self.pos(start)..self.pos(k + 1);
-        self.construct(kind, outer, self.pos(i + 1)..self.pos(j), Some(href));
+        self.construct(kind, outer, inner, Some(href));
         Some(k + 1)
     }
 
@@ -1061,8 +1131,8 @@ impl Scanner<'_> {
         }
     }
 
-    /// Trims trailing URL punctuation (`gfm` also strips `&[A-Za-z0-9]+;` entities).
-    fn trim(&self, gfm: bool, lo: usize, mut end: usize, all: bool) -> usize {
+    /// Trims the punctuation and named character references at the end of a URL (GFM §6.9).
+    fn trim(&self, lo: usize, mut end: usize, all: bool) -> usize {
         let d = |c: &(usize, char)| isize::from(c.1 == ')') - isize::from(c.1 == '(');
         let mut parens = usize::MAX;
         if !all {
@@ -1070,14 +1140,14 @@ impl Scanner<'_> {
         }
         while end > lo {
             match self.ch(end - 1) {
-                ';' if gfm => {
+                ';' => {
                     let s = end - 1;
                     end = match (lo..s).rev().find(|&k| !self.ch(k).is_ascii_alphanumeric()) {
                         Some(k) if k + 1 < s && self.ch(k) == '&' => k,
                         _ => s,
                     };
                 }
-                '?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '~' | '\'' | '"' => end -= 1,
+                '?' | '!' | '.' | ',' | ':' | '*' | '_' | '~' | '\'' | '"' => end -= 1,
                 ')' if parens > 0 => (parens, end) = (parens - 1, end - 1),
                 _ => break,
             }
@@ -1314,15 +1384,15 @@ impl Scanner<'_> {
                     _ => k += 1,
                 }
             }
-            let fl = self.trim(true, h, k, true);
+            let fl = self.trim(h, k, true);
             let u = &mut self.url;
             (u.end, u.is_fn, u.floor, u.next_ws) = (k, is_fn, fl, ws);
         }
         let (tok_hi, fl) = (self.url.end, self.url.floor);
         debug_assert!(tok_hi >= h && fl >= h);
         let auth_hi = |bound: usize| if self.url.is_fn { tok_hi } else { bound };
-        let j = (fl > h && self.valid_auth(h, auth_hi(fl), fl))
-            .then(|| self.trim(true, h, tok_hi, false))?;
+        let j =
+            (fl > h && self.valid_auth(h, auth_hi(fl), fl)).then(|| self.trim(h, tok_hi, false))?;
         debug_assert!(j >= fl && j <= tok_hi && !matches!(self.ch(j - 1), '*' | '_' | '~'));
         (j == fl || self.valid_auth(h, auth_hi(j), j)).then_some(j)
     }

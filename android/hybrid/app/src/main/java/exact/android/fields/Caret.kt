@@ -12,7 +12,7 @@ internal open class CaretHint {
     var caretColor: Int? = null
 }
 
-internal open class CaretBinding {
+internal open class CaretBinding : MarkdownBinding() {
     private var caretColor: Int? = null
     private var nativeCursorFilter: ColorFilter? = null
 

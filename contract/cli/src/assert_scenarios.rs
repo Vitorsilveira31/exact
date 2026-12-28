@@ -768,7 +768,7 @@ fn check_expr_purity(
             Expr::Call(n, _, _)
                 if matches!(
                     n.as_str(),
-                    "now" | "performanceNow" | "exactTime" | "frame" | "measure"
+                    "now" | "performanceNow" | "exactTime" | "frame" | "measure" | "langOf"
                 ) || NAV_VERBS.contains(&n.as_str()) =>
             {
                 return Err(assert_err(

@@ -1,8 +1,9 @@
-use crate::{Available, ConstraintSpace, LayoutUnit, SpaceInterner, SubtreeDeps};
+use super::Interner;
+use crate::{Available, ConstraintSpace, LayoutUnit};
 
 #[test]
 fn space_interner_shrinks_after_post_burst_release() {
-    let mut interner = SpaceInterner::default();
+    let mut interner = Interner::default();
     let ids: Vec<_> = (0..256)
         .map(|i| {
             let space = ConstraintSpace {
@@ -12,7 +13,7 @@ fn space_interner_shrinks_after_post_burst_release() {
                 ],
                 ..Default::default()
             };
-            interner.intern(&space, &SubtreeDeps::default())
+            interner.intern(space)
         })
         .collect();
     let peak = interner.by_value.capacity();
@@ -33,8 +34,8 @@ fn space_interner_shrinks_after_post_burst_release() {
         ],
         ..Default::default()
     };
-    let reused = interner.intern(&space, &SubtreeDeps::default());
-    assert_eq!(reused.0, 0, "empty interner rewinds space id allocator");
+    let reused = interner.intern(space);
+    assert_eq!(reused, 0, "empty interner rewinds space id allocator");
     assert_eq!(interner.get(reused), Some(&space));
     assert!(interner.release(reused));
     assert_eq!(interner.by_value.capacity(), 0);
@@ -42,7 +43,7 @@ fn space_interner_shrinks_after_post_burst_release() {
 
 #[test]
 fn space_interner_shrinks_after_burst_above_256_persistent_entries() {
-    let mut interner = SpaceInterner::default();
+    let mut interner = Interner::default();
     let make = |i: i32| ConstraintSpace {
         available: [
             Available::Definite(LayoutUnit::from_raw(i * 64)),
@@ -50,12 +51,8 @@ fn space_interner_shrinks_after_burst_above_256_persistent_entries() {
         ],
         ..Default::default()
     };
-    let persistent: Vec<_> = (0..400)
-        .map(|i| interner.intern(&make(i), &SubtreeDeps::default()))
-        .collect();
-    let burst: Vec<_> = (400..4_400)
-        .map(|i| interner.intern(&make(i), &SubtreeDeps::default()))
-        .collect();
+    let persistent: Vec<_> = (0..400).map(|i| interner.intern(make(i))).collect();
+    let burst: Vec<_> = (400..4_400).map(|i| interner.intern(make(i))).collect();
     let peak = interner.by_value.capacity();
     assert!(peak >= 4_400);
     for id in burst {
@@ -74,7 +71,7 @@ fn space_interner_shrinks_after_burst_above_256_persistent_entries() {
 
 #[test]
 fn tail_reuse_waits_for_the_last_reference_and_forgets_the_old_lookup() {
-    let mut spaces = SpaceInterner::default();
+    let mut spaces = Interner::default();
     let base = ConstraintSpace::default();
     let first = spaces.intern_hashed(base, 7);
     let mut changed = base;
@@ -82,19 +79,19 @@ fn tail_reuse_waits_for_the_last_reference_and_forgets_the_old_lookup() {
     let tail = spaces.intern_hashed(changed, 7);
     spaces.retain(tail);
     assert!(!spaces.release(tail));
-    assert_eq!(spaces.lookup_hashed(&changed, 7), Some(tail));
-    spaces.release_edges(tail);
+    assert_eq!(spaces.intern_hashed(changed, 7), tail);
+    assert!(!spaces.release(tail));
+    assert!(spaces.release(tail));
     changed.available[0] = Available::Definite(LayoutUnit::from_raw(64));
     assert_eq!(spaces.intern_hashed(changed, 7), tail);
-    assert_eq!(spaces.lookup_hashed(&base, 7), Some(first));
+    assert_eq!(spaces.intern_hashed(base, 7), first);
     assert_eq!(spaces.get(tail), Some(&changed));
 }
 
 #[test]
-fn compact_space_matches_normalize_and_fast_hash() {
+fn a_packed_space_is_the_normalized_one_and_unpacks_to_it() {
     use super::*;
     let u = LayoutUnit::from_raw(128);
-    let mut spaces = SpaceInterner::default();
     let deps_list = [
         SubtreeDeps::default(),
         SubtreeDeps {
@@ -111,6 +108,10 @@ fn compact_space_matches_normalize_and_fast_hash() {
         },
         SubtreeHints {
             node_flags: SubtreeHints::NODE_NO_OWN_BLOCK_BASIS,
+            ..Default::default()
+        },
+        SubtreeHints {
+            node_flags: SubtreeHints::NODE_NO_OWN_BLOCK_OFFER,
             ..Default::default()
         },
     ];
@@ -133,14 +134,108 @@ fn compact_space_matches_normalize_and_fast_hash() {
             for deps in &deps_list {
                 for &hints in &hints_list {
                     let norm = sp.normalize_for(deps, hints);
-                    let compact = sp.pack_normalized_compact(deps, hints).unwrap();
-                    assert_eq!(Some(compact), norm.pack_compact());
-                    assert_eq!(hash_compact(compact), fast_hash(&norm));
-                    let a = spaces.intern_for(&sp, deps, hints);
-                    let b = spaces.intern_hashed(norm, fast_hash(&norm));
-                    assert_eq!(a, b);
+                    let packed = SpaceId::of_normal_form(&sp, deps, hints).unwrap();
+                    assert_eq!(Some(packed), SpaceId::of(&norm));
+                    assert_eq!(packed.unpack(), norm);
                 }
             }
         }
+    }
+}
+
+#[test]
+fn every_packed_field_unpacks() {
+    use super::*;
+    let unit = LayoutUnit::from_raw;
+    let base = ConstraintSpace::default();
+    assert_eq!(SpaceId::of(&base), Some(SpaceId::default()));
+    let changes: [fn(&mut ConstraintSpace, usize); 6] = [
+        |s, i| s.available[i] = Available::MinContent,
+        |s, i| s.available[i] = Available::Definite(LayoutUnit::MIN),
+        |s, i| s.fixed[i] = Some((LayoutUnit::MAX, Definite(i == 0))),
+        |s, i| s.percent_basis[i] = Some(LayoutUnit::from_raw(-1)),
+        |s, i| s.ignore_own_size[i] = true,
+        |s, i| s.ignore_own_bounds[i] = true,
+    ];
+    let mut spaces = vec![base];
+    for change in changes {
+        for axis in 0..2 {
+            let mut space = base;
+            change(&mut space, axis);
+            spaces.push(space);
+        }
+    }
+    spaces.extend([
+        ConstraintSpace {
+            layout_root: true,
+            ..base
+        },
+        ConstraintSpace {
+            new_formatting_context: true,
+            ..base
+        },
+        ConstraintSpace {
+            env: EnvRevision(u64::from(u32::MAX)),
+            ..base
+        },
+    ]);
+    let packed: Vec<_> = spaces.iter().map(|s| SpaceId::of(s).unwrap()).collect();
+    for (i, (space, one)) in spaces.iter().zip(&packed).enumerate() {
+        assert_eq!(one.unpack(), *space);
+        assert!(packed[..i].iter().all(|other| other != one), "{space:?}");
+    }
+    for named in [
+        ConstraintSpace {
+            env: EnvRevision(1 << 32),
+            ..base
+        },
+        ConstraintSpace {
+            margin_origin: unit(1),
+            ..base
+        },
+    ] {
+        assert_eq!(SpaceId::of(&named), None);
+    }
+}
+
+/// A flex container answers for any height offered to it with one layout, whatever is below it.
+/// The least height and a height to measure against are questions of their own, and so is every
+/// height for a container that reads it or passes it on.
+#[test]
+fn a_flex_container_is_asked_once_for_every_height_offered() {
+    use super::*;
+    let text_below = SubtreeDeps {
+        available_block: 1,
+        ..Default::default()
+    };
+    let flex = SubtreeHints {
+        node_flags: SubtreeHints::NODE_NO_OWN_BLOCK_OFFER,
+        ..Default::default()
+    };
+    let offered = |height, fits| ConstraintSpace {
+        available: [Available::MaxContent, height],
+        ignore_own_size: [false, fits],
+        ..Default::default()
+    };
+    let [low, high] = [64, 128].map(|v| Available::Definite(LayoutUnit::from_raw(v)));
+    let same = |hints, a: ConstraintSpace, b: ConstraintSpace| {
+        a.normalize_for(&text_below, hints) == b.normalize_for(&text_below, hints)
+    };
+    for (one, other, once) in [
+        (offered(low, false), offered(high, false), true),
+        (
+            offered(low, false),
+            offered(Available::MaxContent, false),
+            true,
+        ),
+        (
+            offered(low, false),
+            offered(Available::MinContent, false),
+            false,
+        ),
+        (offered(low, true), offered(high, true), false),
+    ] {
+        assert_eq!(same(flex, one, other), once, "{one:?} {other:?}");
+        assert!(!same(SubtreeHints::default(), one, other));
     }
 }

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 /// `probed`, the sweep runs to the first count the engine refuses;
 /// `data`, its arguments reach buffers or textures only (asserted in the sweep where named);
 /// `asset`, its text follows a game's catalogue, captured from each game;
+/// `product`, its text is WGSL that a product supplies, and no game here supplies any;
 /// a game case names the capture that registers the method's shader;
 /// `query`, it reads state and registers nothing;
 /// `development`, a seed, counter or fault no game build selects.
@@ -116,6 +117,7 @@ pub const TYPES: &[(&str, &str, Methods)] = &[
             ("cull", "data"),
             ("cull_cell", "data"),
             ("material", "data"),
+            ("surface", "product"),
             ("fitted", "query"),
             ("kept", "query"),
             ("visits", "query"),

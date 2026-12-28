@@ -512,6 +512,101 @@ fn a_split_page_waits_for_its_first_link_to_load_the_router() {
     assert!(page.contains("\"fresh=false;node._k=row.key;\""));
 }
 
+/// The markup cannot show the stack of a history entry, so a page that shows its stack compares it.
+/// Every other page ships no code for that.
+#[test]
+fn a_split_page_compares_its_stack_only_if_it_shows_it() {
+    for (reads, shows) in [
+        ("top(nav).name", false),
+        ("page.name", false),
+        ("nav.tab", true),
+        ("depth(nav)", true),
+        ("top(nav).tab", true),
+        ("page.tab", true),
+        ("title(top(nav))", false),
+        ("title(top(nav))}${owner(top(nav))", true),
+        (
+            "unread(top(nav))}${unread(top(nav))}${title(top(nav))",
+            false,
+        ),
+        ("either(top(nav), page.name == \"home\")", true),
+        ("owner(top(nav))", true),
+        ("latest(nav).tab", true),
+    ] {
+        let source = [
+            "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n  about \"/about\"\n",
+            "fn owner(visit: Entry) -> string = visit.tab\n",
+            "fn title(visit: Entry) -> string = visit.name == \"home\" ? \"Start\" : visit.name\n",
+            "fn either(visit: Entry, own: bool) -> string = own ? visit.name : visit.tab\n",
+            "fn unread(visit: Entry) -> string = \"\"\n",
+            "fn latest(router: Router) -> Entry = top(router)\n",
+            "component App:\n",
+            "  derive page = top(nav)\n",
+            "  action follow(url: string):\n",
+            "    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            &format!("      text `${{{reads}}}`\n"),
+            "      if top(nav).name == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            &paragraphs("Home"),
+            "      if top(nav).name == \"about\":\n",
+            &paragraphs("About"),
+        ]
+        .concat();
+        let manifest = r#"{"name":"Tabs","app":{"id":"test.tabs","name":"Tabs"}}"#;
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{reads}: {:?}", built.findings);
+        let out = dir.path().join("out");
+        let page = std::fs::read_to_string(out.join("about/index.html")).unwrap();
+        assert_eq!(
+            page.contains("getState():history.state)?.router)"),
+            shows,
+            "{reads}"
+        );
+        let chunks = std::fs::read_dir(out.join("regions")).unwrap();
+        let compares = chunks
+            .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+            .any(|js| js.contains("shownRouter"));
+        assert_eq!(compares, shows, "{reads}");
+    }
+}
+
+/// A page that has its router but sleeps starts for a reserved name in its address only if its
+/// markup can differ from the stack that the address opens.
+#[test]
+fn a_sleeping_page_starts_for_a_context_only_if_it_shows_its_stack() {
+    for (reads, shows) in [("top(nav).name", false), ("nav.tab", true)] {
+        let buttons: String = (0..40)
+            .map(|i| format!("        button `Add {i} to ${{n}}` press=add\n"))
+            .collect();
+        let source = [
+            "routes nav:\n  tab home \"/\"\n  tab away \"/away\"\n",
+            "  about \"/about\" ?q: string = \"\"\n",
+            "component App:\n",
+            "  state n = 0\n",
+            "  action add():\n    n = n + 1\n",
+            "  action follow(url: string):\n    nav = go(nav, url)\n",
+            "  view:\n",
+            "    column navigationKey=`${top(nav).id}` navigate=follow:\n",
+            &format!("      text `${{{reads}}}`\n"),
+            "      if top(nav).name == \"home\":\n",
+            "        link \"About\" href=\"/about\"\n",
+            &paragraphs("Home"),
+            "      if top(nav).name == \"about\":\n",
+            &buttons,
+        ]
+        .concat();
+        let manifest = r#"{"name":"Tabs","app":{"id":"test.tabs","name":"Tabs"}}"#;
+        let (dir, built) = build_app(manifest, &source, false);
+        assert_eq!(built.exit_code, 0, "{reads}: {:?}", built.findings);
+        let page = std::fs::read_to_string(dir.path().join("out/about/index.html")).unwrap();
+        let (_, starts) = page.split_once("if(!aw&&(").unwrap();
+        let (starts, _) = starts.split_once("wake();").unwrap();
+        assert_eq!(starts.contains("context"), shows, "{reads}: {starts}");
+    }
+}
+
 #[test]
 fn a_split_page_that_keeps_its_panes_keeps_its_router() {
     let source = [
@@ -791,7 +886,7 @@ fn fixed_height_button_can_own_a_static_range_label() {
         ("height=30", "height=(i + 30)", false),
     ] {
         let page = crate::expr_tests::build(&source.replace(from, to)).unwrap();
-        let (html, script) = page.split_once("<script>").unwrap();
+        let (html, script) = page.rsplit_once("<script>").unwrap();
         assert!(html.contains("aria-label=\"Open &amp; read\""));
         assert!(html.contains("data-testid=\"row-47\""));
         assert_eq!(html.contains("<button data-k=\"n4\" "), !plain);

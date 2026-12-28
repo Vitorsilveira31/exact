@@ -1,0 +1,111 @@
+type Card = { id: string, word: string }
+component App:
+  state cards: Card[] = [Card(id="a", word="生と生"), Card(id="b", word="生と生")]
+  state shown = "a"
+  state note = "生と生"
+  state pending: TextRange? = none
+  state said = "none"
+  state asked = 0
+  state answer = "none"
+  state ticks = 0
+  state locked = false
+  state armed = false
+  derive current = cards.find(c => c.id == shown) ?? Card(id="", word="")
+  mutation result as shape RangeResult then landed
+  action keep(range: TextRange):
+    pending = some(range)
+    said = `${range.start}:${range.end}`
+  action landed:
+    match result:
+      some(r):
+        match r.range:
+          some(range):
+            answer = `${asked} ${r.status} ${range.start}:${range.end}`
+          none:
+            answer = `${asked} ${r.status}`
+      none:
+        answer = "failed"
+  action put(text: string):
+    asked = asked + 1
+    match pending:
+      some(range):
+        send result = commitTextRange(range=range, replacement=some(text))
+      none:
+        answer = "nothing"
+  action example:
+    note = "今日と今日"
+  action convert(start: number, reading: string?):
+    asked = asked + 1
+    match pending:
+      some(saved):
+        send result = commitTextRange(range=saved, start=start, end=saved.end, replacement=reading)
+      none:
+        answer = "nothing"
+  action arm:
+    armed = true
+  action late:
+    armed = false
+    put("せ\nい")
+  task wait when armed:
+    after(500, late)
+  action check:
+    asked = asked + 1
+    match pending:
+      some(range):
+        send result = commitTextRange(range=range, replacement=none)
+      none:
+        answer = "nothing"
+  action tick:
+    ticks = ticks + 1
+  action lock:
+    locked = !locked
+  action write(text: string):
+    note = text
+    spell(text)
+  action spell(text: string):
+    cards = cards.map(c => c.id == shown ? Card(id=c.id, word=text) : c)
+  action turn:
+    shown = shown == "a" ? "b" : "a"
+  view:
+    column padding=80 gap=8 width="100%":
+      textarea id="note"
+        bind=note
+        readonly=locked
+        aria-label="Note"
+        testId="note"
+        width=240
+        height=60
+      button "Edit Reading" aria-controls="note" -exact-menu="selection" press=keep testId="edit"
+      button "Convert to kana" aria-controls="note"
+        -exact-menu="selection only"
+        press=keep
+        testId="keep"
+      for card in [current] key=card.id:
+        Word(card=card, keep=keep, spell=spell)
+      button "Put" press=put("せ\nい") testId="put"
+      button "Later" press=arm testId="later"
+      button "Check" press=check testId="check"
+      button "Tick" press=tick testId="tick"
+      button "Lock" press=lock testId="lock"
+      button "Rewrite" press=write("生と生。") testId="rewrite"
+      button "Restore" press=write("生と生") testId="restore"
+      button "Turn" press=turn testId="turn"
+      row:
+        button "Example" press=example testId="example"
+        button "Outside" press=convert(5, some("きょう")) testId="outside"
+        button "Preview" press=convert(3, none) testId="preview"
+        button "Apply" press=convert(3, some("きょう")) testId="apply"
+      text said testId="said"
+      text answer testId="answer"
+      text `tick ${ticks}` testId="ticks"
+component Word(card: Card, keep: action(TextRange), spell: action(string)):
+  view:
+    input id="word"
+      value=card.word
+      input=spell
+      selectionchange=keep
+      aria-label="Word"
+      testId="word"
+      padding=6
+      width=240
+      height=40

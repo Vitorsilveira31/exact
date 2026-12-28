@@ -1,0 +1,27 @@
+type Note = { id: string }
+type Account = { state: string, subject: string, error: string }
+
+collection notes: Note key id origin:
+  order (id)
+  partition account keep-sealed
+
+component App:
+  resource account = exactAccount() as shape Account
+  state draft = ""
+  state long = ""
+  action editDraft(value: string):
+    draft = value
+  action editLong(value: string):
+    long = value
+  action assign:
+    draft = "abcdef"
+  view:
+    column padding=80 gap=12:
+      input value=draft input=editDraft maxlength=4 testId="draft" aria-label="Draft" placeholder="Draft" height=40
+      textarea value=long input=editLong maxlength=4 testId="long" aria-label="Long" placeholder="Long" height=60
+      button "Assign" press=assign testId="assign"
+      text `${draft}|${long}` testId="state"
+      text account.state
+      list virtualized=true height=48 estimated-item-height=48:
+        for note in notes:
+          text note.id

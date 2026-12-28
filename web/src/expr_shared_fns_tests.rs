@@ -383,7 +383,7 @@ fn a_function_called_from_three_derives_is_printed_once() {
 
 component App:
   state text = ""
-  derive one = label(text, 1)
+  derive one = label(text, text.length + 1)
   derive two = label(text, text.length)
   derive three = label("all", text.length * 2)
   view:
@@ -405,6 +405,68 @@ component App:
     let html = build(source).unwrap();
     assert_eq!(count(&html), 1);
     assert_eq!(shared(&html).len(), 1);
+}
+
+/// A known argument that decides nothing in the body stays an argument. One that decides a side
+/// leaves only that side at its call.
+#[test]
+fn known_arguments_that_decide_nothing_leave_a_function_shared() {
+    let page = |test: &str| {
+        build(&format!(
+            r#"fn label(name: string, n: number) -> string =
+  {test} ? `${{name}} has more than ten items in the list` : `${{name}} has ${{n.toFixed(2)}} items in the list`
+component App:
+  state text = ""
+  derive one = label("north", text.length)
+  derive two = label("south", text.length + 1)
+  derive three = label("east", text.length * 2)
+  view:
+    column:
+      input value=text input=edit aria-label="Text"
+      text one
+      text two
+      text three
+  action edit(value: string):
+    text = value
+"#
+        ))
+        .unwrap()
+    };
+    let long = |html: &str| {
+        let script = html.split_once("<script").unwrap().1;
+        script.matches("more than ten items").count()
+    };
+    let undecided = page("n > 10");
+    assert_eq!((shared(&undecided).len(), long(&undecided)), (1, 1));
+    let decided = page("name == \"north\" && n > 10");
+    assert_eq!(long(&decided), 1);
+}
+
+/// A call that begins its caller's body with the caller's own arguments keeps the caller shared.
+#[test]
+fn a_function_that_begins_with_a_call_is_printed_once() {
+    let uses: String = (0..8)
+        .map(|i| format!("      text describe(\"word {i}\", n)\n"))
+        .collect();
+    let html = build(&format!(
+        r#"fn counted(a: string, n: number) -> string = n > 1 ? `${{a}} has ${{n}} of them` : `${{a}} has just one`
+fn describe(a: string, n: number) -> string =
+  counted(a, n) + " and " + a + (n > 3 ? ` are more than three, ${{n}}` : " are few")
+component App:
+  state n = 0
+  state s = "q"
+  action more:
+    n = n + 1
+    s = "r"
+  view:
+    column:
+      button `${{n}}` press=more
+{uses}      text ["a", s].map(x => x + "!").join(",")
+"#
+    ))
+    .unwrap();
+    let script = html.split_once("<script").unwrap().1;
+    assert_eq!(script.matches("are more than three").count(), 1, "{script}");
 }
 
 /// An action that joins lists counts every step of its turn, also those of a function it calls.

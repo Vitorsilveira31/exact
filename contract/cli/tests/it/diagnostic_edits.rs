@@ -116,17 +116,20 @@ const CASES: &[Case] = &[
     Case {
         wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    if on\n      header\n        text \"h\"\n    row\n      text \"x\""),
         id: "lower-grouped-list",
-        leads: "move `header` to the section's first line, outside `if`:",
-        fixed: &[
-            ("", "list listStyle=\"inset-grouped\"\n  section\n    header\n      text (on ? \"h\" : \"g\")\n    row\n      text \"x\""),
-            ("", "list listStyle=\"inset-grouped\"\n  if on\n    section\n      header\n        text \"h\"\n      row\n        text \"x\"\n  else\n    section\n      row\n        text \"x\""),
-        ],
+        leads: "move `header` to the section's first line and put the `if` inside it",
+        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    header\n      if on\n        text \"h\"\n    row\n      text \"x\"")],
+    },
+    Case {
+        wrote: ("  state who: option<string> = none\n", "list listStyle=\"grouped\"\n  section\n    match who\n      case some(n)\n        header\n          text n\n      case none\n    row\n      text \"x\""),
+        id: "lower-grouped-list",
+        leads: "move `header` to the section's first line and put the `match` inside it",
+        fixed: &[("  state who: option<string> = none\n", "list listStyle=\"grouped\"\n  section\n    header\n      match who\n        case some(n)\n          text n\n        case none\n    row\n      text \"x\"")],
     },
     Case {
         wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    if on\n      footer\n        text \"f\""),
         id: "lower-grouped-list",
-        leads: "move `footer` to the section's last line, outside `if`:",
-        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"f\" : \"g\")")],
+        leads: "move `footer` to the section's last line and put the `if` inside it",
+        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"f\"")],
     },
     // `buttonStyle` on a custom face.
     Case {
@@ -164,10 +167,13 @@ const CASES: &[Case] = &[
         fixed: &[("  task goTimer when on\n    every(1000, go)\n", "text \"a\"")],
     },
     Case {
-        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" testId=\"on\"\n      else\n        text \"Off\""),
+        wrote: ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" color=\"red\"\n      else\n        text \"Off\""),
         id: "lower-grouped-list",
-        leads: "write this `footer`'s 2 texts as one `text` whose words the same conditions choose",
-        fixed: &[("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"On\" : \"Off\")")],
+        leads: "`color` is on this `text`, but not on every `text` in the `footer`",
+        fixed: &[
+            ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      if on\n        text \"On\" color=\"red\"\n      else\n        text \"Off\" color=\"red\""),
+            ("", "list listStyle=\"inset-grouped\"\n  section\n    row\n      text \"x\"\n    footer\n      text (on ? \"On\" : \"Off\") color=(on ? \"red\" : \"blue\")"),
+        ],
     },
     Case {
         wrote: ("  state bill = \"\"\n  derive amount = parseFloat(bill)\n", "text `${amount}`"),
@@ -323,31 +329,7 @@ fn a_view_of_two_nodes_is_told_to_wrap_both() {
 }
 
 #[test]
-fn computed_timer_refusals_suggest_forms_that_compile() {
-    for (word, id, suggestion) in [
-        (
-            "every",
-            "lower-timer-literal",
-            "`every` needs a literal interval",
-        ),
-        (
-            "after",
-            "lower-timer-computed",
-            "Give `task retry` a `when` or `key=`",
-        ),
-    ] {
-        let source = app(
-            &format!("  state delay = 250\n  task retry mount\n    {word}(delay, go)\n"),
-            "text \"waiting\"",
-        );
-        let error = contract::compile(&source).unwrap_err();
-        assert_eq!(error.id, id);
-        assert!(error.message.starts_with(suggestion), "{}", error.message);
-        contract::compile(&source.replace("(delay, go)", "(1000, go)")).unwrap();
-        if word == "after" {
-            contract::compile(&source.replace("mount", "when on")).unwrap();
-        }
-    }
+fn a_ladder_of_gated_delays_compiles() {
     contract::compile(&app(
         "  state waiting = true\n  state attempt = 1\n  action again\n    attempt = attempt + 1\n  task retry1 when waiting && attempt == 1\n    after(250, again)\n  task retry2 when waiting && attempt == 2\n    after(500, again)\n  task retry3 when waiting && attempt >= 3\n    after(1000, again)\n",
         "text attempt.toString()",

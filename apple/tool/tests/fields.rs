@@ -452,7 +452,13 @@ fn run_checks(name: &str, suite: &str, source: &str, assets: &[(&str, &[u8])]) -
 #[ignore = "runs the generated field editor on the iOS simulator"]
 fn decorations_follow_live_edits_and_assignments() -> Result<()> {
     let source = include_str!("fields/decorations.contract");
-    let result = run_checks("field-decorations", "decorations", source, &[])?;
+    let source = format!("routes nav:\n  home \"/\"\n{source}").replace(
+        "    column padding=48:",
+        r#"    main padding=48 navigationKey=`${top(nav).id}`:
+      header:
+        input type="search" value=line input=editLine aria-label="Find" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="mention", start=3, end=line.length)])"#,
+    );
+    let result = run_checks("field-decorations", "decorations", &source, &[])?;
     assert_eq!(result["steps"], 19);
     Ok(())
 }
@@ -463,6 +469,102 @@ fn atoms_draw_speak_and_copy_as_one_item() -> Result<()> {
     let source = include_str!("fields/atoms.contract");
     let card = include_bytes!("list/row_recycle/assets/card.png");
     run_checks("inline-atoms", "atoms", source, &[("card.png", card)]).map(drop)
+}
+
+#[test]
+#[ignore = "measures, presses and copies padded runs on the iOS simulator"]
+fn padding_stands_beside_the_text_of_an_inline_element() -> Result<()> {
+    let source = include_str!("fields/runs.contract");
+    run_checks("inline-runs", "runs", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "draws shrunk paragraphs on the iOS simulator"]
+fn a_text_that_wraps_is_drawn_at_the_largest_size_that_fits() -> Result<()> {
+    let source = include_str!("fields/fitting.contract");
+    run_checks("fitting-text", "fitting", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "draws, measures and reads texts whose language changes on the iOS simulator"]
+fn a_text_is_drawn_and_spoken_in_its_language() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let contract = root().join("apple/tool/tests/fields/languages.contract");
+    let app = build::build_app_core_from(options, "languages", &contract)?;
+    let mut device = Simulator::named("languages")?;
+    let result = (|| -> Result<()> {
+        device.install(&app)?;
+        let mut read = |seed: &str| -> Result<Vec<String>> {
+            let path = device.documents(&app)?.join("languages.json");
+            let _ = fs::remove_file(path);
+            let pid = device.start(&app, &["--languages-suite", "--applier-seed", seed])?;
+            let report = device.tree(&app, "languages.json", pid);
+            device.stop(pid)?;
+            Ok(serde_json::from_value(report?["failures"].take()).unwrap())
+        };
+        assert_eq!(read("control")?, [""; 0]);
+        for (seed, faults) in [
+            (
+                "keeps-first-language",
+                [
+                    "one shows ja(骨Reads直。「はい」)",
+                    "wrapped is 167",
+                    "one is 205",
+                ],
+            ),
+            (
+                "keeps-first-spoken",
+                [
+                    "one says zh-Hans(骨Reads",
+                    "rich says zh-Hans(骨 東京",
+                    "wrapped says zh-Hans(東京",
+                ],
+            ),
+        ] {
+            let stale = read(seed)?;
+            for fault in faults {
+                assert!(
+                    stale.iter().any(|told| told.starts_with(fault)),
+                    "{seed}: {stale:?}"
+                );
+            }
+        }
+        Ok(())
+    })();
+    device.delete()?;
+    result
+}
+
+#[test]
+#[ignore = "opens and closes the keyboard on the iOS simulator"]
+fn the_page_follows_the_keyboard_of_a_field_that_leaves() -> Result<()> {
+    let source = include_str!("fields/leaving.contract");
+    run_checks("leaving-field", "leaving", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "touches a selectable paragraph without a command on the iOS simulator"]
+fn a_paragraph_of_elements_takes_the_touches_that_select_it() -> Result<()> {
+    let source = include_str!("fields/selected-runs.contract");
+    run_checks("selected-runs", "selected-runs", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "measures ranges of fields and a scroller on the iOS simulator"]
+fn fields_and_scrollers_answer_where_they_are() -> Result<()> {
+    let source = include_str!("fields/measured.contract");
+    run_checks("measured", "measured", source, &[]).map(drop)
+}
+
+#[test]
+#[ignore = "presses inline atoms on the iOS simulator"]
+fn a_press_on_an_atom_runs_its_action() -> Result<()> {
+    let source = include_str!("fields/press-atoms.contract");
+    run_checks("press-atoms", "press-atoms", source, &[]).map(drop)
 }
 
 #[test]

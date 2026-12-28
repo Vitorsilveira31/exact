@@ -125,7 +125,7 @@ impl<T, const WIDTH: usize> Pages<T, WIDTH> {
         self.pages.get_mut(p)?.as_mut()?.get_mut(i)
     }
     /// Each row of a present page, with its slot.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, exact_theme_modes))]
     pub(crate) fn rows(&self) -> impl Iterator<Item = (u32, &T)> {
         (self.pages.iter().enumerate())
             .filter_map(|(p, page)| Some((p, page.as_ref()?)))
@@ -197,6 +197,14 @@ impl<T> Default for PagedColumn<T> {
     }
 }
 impl<T> PagedColumn<T> {
+    #[cfg(exact_theme_modes)]
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (SlotId, &T)> {
+        self.rows.rows().filter_map(|(slot, row)| {
+            let (generation, row) = row.as_ref()?;
+            let generation = *generation;
+            Some((SlotId { slot, generation }, row))
+        })
+    }
     pub(crate) fn drop_empty_page(&mut self, page: usize) {
         if let Some(rows) = self.rows.pages.get_mut(page) {
             rows.take_if(|r| r.iter().all(Option::is_none));

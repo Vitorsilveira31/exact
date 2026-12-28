@@ -141,18 +141,25 @@ fn display_length_guard_reads_locals_only_while_bound() {
             0,
         ),
     ] {
-        let mut plan = compile(&format!(
+        let source = format!(
             "fn visible(q: string) -> bool = q.length > 0\n{}",
             row.replace("name.length > 0", guard)
-        ));
-        exact_core_link::boot(&plan, 1, Default::default(), StyleColumn::Web).unwrap();
-        exact_core_link::emit(&plan).unwrap();
-        let pc = instruction_offset(&plan, display_expression(&plan), op);
-        plan.code.to_mut()[pc] = Opcode::LoadLocal as u8;
-        plan.code.to_mut()[pc + 1..pc + 3].copy_from_slice(&index.to_le_bytes());
-        let wire = Plan::decode(&plan.encode()).unwrap();
-        reject_display(&wire);
-        assert!(exact_core_link::emit(&wire).is_err());
+        );
+        // A text can also choose block, with the same guards.
+        let text = source
+            .replace("view height=24", "text \"A\" height=24")
+            .replace("\"flex\"", "\"block\"");
+        for source in [source, text] {
+            let mut plan = compile(&source);
+            exact_core_link::boot(&plan, 1, Default::default(), StyleColumn::Web).unwrap();
+            exact_core_link::emit(&plan).unwrap();
+            let pc = instruction_offset(&plan, display_expression(&plan), op);
+            plan.code.to_mut()[pc] = Opcode::LoadLocal as u8;
+            plan.code.to_mut()[pc + 1..pc + 3].copy_from_slice(&index.to_le_bytes());
+            let wire = Plan::decode(&plan.encode()).unwrap();
+            reject_display(&wire);
+            assert!(exact_core_link::emit(&wire).is_err());
+        }
     }
 }
 

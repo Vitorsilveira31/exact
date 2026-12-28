@@ -120,6 +120,23 @@ impl CheckReport {
         self.findings.extend_from_slice(&file.findings);
     }
 
+    /// Line counts are settled on main, so that landings do not wait for each other.
+    fn leave_source_cap_to_main(&mut self) {
+        let (long, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.findings)
+            .into_iter()
+            .partition(|f| f.category == "source-cap");
+        self.findings = kept;
+        self.by_category.remove("source-cap");
+        for finding in long {
+            let directory = finding.file.split('/').next().unwrap_or(&finding.file);
+            if let Some(count) = self.by_directory.get_mut(directory) {
+                *count -= 1;
+            }
+        }
+        self.by_directory.retain(|_, count| *count > 0);
+        self.passed = self.findings.is_empty();
+    }
+
     /// Adds undeclared Rust and build-script inputs found by unit discovery.
     pub(crate) fn declare(
         &mut self,
@@ -166,6 +183,7 @@ pub(crate) fn for_gate(
     cache: &Path,
     units: Option<&Units>,
     integration_commands: Option<bool>,
+    admission: bool,
     deadline: Option<Instant>,
     work: std::rc::Rc<crate::work::Work>,
 ) -> (Option<CheckReport>, Vec<Finding>) {
@@ -191,6 +209,9 @@ pub(crate) fn for_gate(
                 .filter_map(|p| inputs.get(*p)),
             )?;
             let mut report = check_inputs(&options, &inputs, Some(cache), deadline, &work)?;
+            if admission {
+                report.leave_source_cap_to_main();
+            }
             let previous = |file: &str| {
                 let old =
                     work.capture(root, &["git", "ls-tree", change.0, "--", file], &[], deadline)?;
@@ -216,7 +237,7 @@ pub(crate) fn for_gate(
                     deadline,
                 )?;
                 if let Err(fix) = crate::pieces::check_transition_with_changed(
-                    &before, &current, &message, &inputs, changed,
+                    &before, &current, &message, &inputs, changed, !admission,
                 ) {
                     report.finding("pieces.toml", 1, "piece-growth", "scripts/gate");
                     report.findings.last_mut().unwrap().fix = Some(fix);
@@ -681,7 +702,7 @@ impl Patterns {
                 if category == "home-path" {
                     let outside = self.url_tokens.replace_all(line, |caps: &regex::Captures| {
                         let m = &caps[0];
-                        if m.len() >= 7 && m[..7].eq_ignore_ascii_case("file://") {
+                        if m.get(..7).is_some_and(|scheme| scheme.eq_ignore_ascii_case("file://")) {
                             m.to_string()
                         } else {
                             "URL".to_string()

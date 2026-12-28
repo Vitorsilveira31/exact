@@ -523,10 +523,10 @@ fn a_read_only_sibling_keeps_the_initial_value_in_markup() {
 
 #[test]
 fn an_unsupported_local_action_identifies_its_button() {
-    let app = MIXED.replacen("count + 1", "formatDecimal(count, 0).length", 1);
+    let app = MIXED.replacen("count + 1", r#"sharedFiles(top(nav), "a").files.length"#, 1);
     let (_temp, mut request) = fixture(&app);
     request.development = false;
-    let error = crate::regressions_tests::refused(&request, "FormatDecimal");
+    let error = crate::regressions_tests::refused(&request, "SharedFiles");
     let range = error.range.unwrap();
     assert_eq!(&app[range.start..range.end], r#"button "Run" press=run"#);
 }
@@ -620,43 +620,137 @@ assert.deepEqual(walk(root), ['Show', 'Ready', 'Ready']);
 
 #[test]
 fn cold_split_only_sizes_the_last_visit_in_the_first_column() {
+    cold_visits(
+        "  folders \"/\" ?folder: uint = 1 split width=240 minWidth=600:\n    note \"/note\"",
+        &["/?folder=2", "/note"],
+        &[(0, false), (0, true), (1, false)],
+    );
+}
+
+/// The page that opens the split can stand on another page in its column.
+#[test]
+fn cold_split_opens_beside_the_pages_already_in_its_column() {
+    cold_visits(
+        "  home \"/\":\n    folder \"/folder\" split width=240 minWidth=600:\n      note \"/folder/note\"",
+        &["/folder", "/folder/note"],
+        &[(0, false), (0, true), (1, false)],
+    );
+    cold_visits(
+        "  home \"/\" split width=240 minWidth=600:\n    note \"/note\"",
+        &["/note", "/", "/note"],
+        &[(0, true), (1, false), (1, true), (2, false)],
+    );
+}
+
+/// The column of each visit, and whether it is a list there, after pushing `urls` over "/".
+fn cold_visits(rows: &str, urls: &[&str], expected: &[(usize, bool)]) {
     use super::{split::append_cold_split_attrs, Plan};
     use exact_core_engine::project_static_snapshot_at;
 
-    let source = r#"routes nav:
-  folders "/" ?folder: uint = 1 split width=240 minWidth=600:
-    note "/note"
-component App:
-  view:
-    text top(nav).url
-"#;
-    let raw = contract::compile(source).unwrap();
+    let source = format!("routes nav:\n{rows}\ncomponent App:\n  view:\n    text top(nav).url\n");
+    let raw = contract::compile(&source).unwrap();
     let routes = exact_core_route::Routes::new(&raw).unwrap();
     let table = &routes.table;
     let (mut router, _) = table.launch("/", false);
-    for url in ["/?folder=2", "/note"] {
+    for url in urls {
         let (next, refusal) = exact_route::push(table, router, url);
         assert!(refusal.is_none());
         router = next;
     }
     let slots = [("nav", routes.value(&router))];
-    let snapshot = project_static_snapshot_at(&raw, "/note", None, &slots).unwrap();
+    let snapshot = project_static_snapshot_at(&raw, urls.last().unwrap(), None, &slots).unwrap();
     let plan = Plan::new(&raw);
-    for (visit, col, list) in [("0", 0, false), ("1", 0, true), ("2", 1, false)] {
+    for (visit, &(col, list)) in expected.iter().enumerate() {
+        let visit = visit.to_string();
         let mut attrs = String::new();
         append_cold_split_attrs(
             &plan,
             &snapshot,
-            Some(visit),
+            Some(&visit),
             false,
-            col == 0,
+            visit != urls.len().to_string(),
             None,
+            &[],
             &mut attrs,
         );
         let column = format!(r#"data-route-col="{col}""#);
         assert!(attrs.contains(&column), "{attrs}");
         assert_eq!(attrs.contains("data-route-list"), list, "{attrs}");
     }
+}
+
+/// The columns of a document before its scripts run, by visit: the number, and whether it is a
+/// list or a list that a fold hides.
+fn cold_columns(home: &str, list: &str) -> Vec<(usize, bool, bool)> {
+    let source = r#"routes nav:
+  home "/" split width=320 minWidth=600 render=build:
+    list "/list" split width=280 minWidth=600 render=build:
+      detail "/list/detail" render=build
+  notfound render=build
+component App:
+  state closed = true
+  derive folded = "collapsed"
+  derive pane = closed ? "collapsed" : "none"
+  action turn:
+    closed = !closed
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" position="relative" width="100%" height=400:
+      button "Sidebar" press=turn
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=HOME position="absolute" inset=0:
+            text "Home"
+        if visit.name == "list":
+          column navigationKey=`${visit.id}` navigationSplit=LIST position="absolute" inset=0:
+            text "List"
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` position="absolute" inset=0:
+            text "Detail"
+"#
+    .replace("HOME", home)
+    .replace("LIST", list);
+    let (_temp, request) = fixture(&source);
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["list/detail/index.html"]).unwrap();
+    let asks = |file: &Vec<u8>| String::from_utf8_lossy(file).contains(",ask:");
+    assert!(site.files.values().any(asks), "{home} {list}");
+    let pane = |visit: usize| {
+        let (_, tag) = html
+            .split_once(&format!("data-exact-visit=\"{visit}\""))
+            .unwrap();
+        let tag = tag.split_once('>').unwrap().0;
+        let (_, column) = tag.split_once("data-route-col=\"").unwrap();
+        let fold = tag.contains("data-route-split-fold-hide");
+        (
+            column[..1].parse().unwrap(),
+            tag.contains("data-route-list"),
+            fold,
+        )
+    };
+    (0..3).map(pane).collect()
+}
+
+#[test]
+fn a_cold_document_counts_no_column_for_a_collapsed_pane() {
+    let (open, folded, closed) = ((0, true, false), (0, true, true), (0, false, false));
+    let detail = |column| (column, false, false);
+    assert_eq!(cold_columns("pane", "pane")[2], detail(0));
+    for collapsed in ["pane", "folded", r#""collapsed""#] {
+        // Beside an open list, the detail is the second column.
+        assert_eq!(
+            cold_columns(collapsed, r#""none""#),
+            [closed, open, detail(1)]
+        );
+        assert_eq!(
+            cold_columns(r#""none""#, collapsed),
+            [open, detail(1), detail(1)]
+        );
+    }
+    // With nothing collapsed there are three columns, and a fold hides the first.
+    assert_eq!(
+        cold_columns(r#""none""#, r#""280""#),
+        [folded, (1, true, false), detail(2)]
+    );
 }
 
 #[test]

@@ -234,25 +234,18 @@ impl Graph {
             let scope = self.scope(plan.caller_arm(site));
             for (id, prop) in frame.action_args.iter().zip(def.action_props.iter()) {
                 let binding = plan.component_use_action(id);
-                let target = self.actions[binding.target.0 as usize].params;
                 let total = plan.action(binding.target).params.len as usize;
                 for (i, arg) in binding.curried.iter().enumerate().take(total) {
                     let code = plan.arg(arg).expr;
                     let value = self.code(plan, code, 0, scope, None)?;
-                    self.argument(
-                        plan,
-                        (binding.target, i),
-                        Site::Argument(code),
-                        value,
-                        target,
-                    );
+                    self.argument(plan, (binding.target, i), Site::Argument(code), value);
                 }
                 let first = self.actions[prop.0 as usize].params;
                 let passed = binding.curried.len as usize..total;
                 for (value, i) in (first..).zip(passed.take(plan.action(prop).params.len as usize))
                 {
                     let site = Site::Passed(id.0, i);
-                    self.argument(plan, (binding.target, i), site, value, target);
+                    self.argument(plan, (binding.target, i), site, value);
                 }
             }
         }
@@ -261,6 +254,17 @@ impl Graph {
             if self.numbers.is_none() || !finite_writes::derive_checked(plan, &derive) {
                 self.stop(plan, derive.ty, Site::Derive(id as u32), value);
                 self.edge(value, self.derives + id);
+            }
+        }
+        for row in plan.route_results.iter().filter(|row| row.args.len > 0) {
+            let receivers = crate::route_results::receivers(plan, row.action);
+            let action = row.action.0 as usize;
+            for code in row.args.iter().map(|id| plan.arg(id).expr) {
+                let params = self.actions[action].params;
+                let value = self.code(plan, code, params, self.clean, Some(action))?;
+                for &receiver in &receivers {
+                    self.argument(plan, (receiver, 0), Site::Result(receiver.0), value);
+                }
             }
         }
         for (id, resource) in plan.resources.iter().enumerate() {
@@ -280,20 +284,12 @@ impl Graph {
         for (site, node) in plan.nodes.iter().enumerate() {
             let scope = self.scope(node.arm);
             for handler in node.handlers.iter().map(|id| plan.handler(id)) {
-                let action = handler.action.0 as usize;
-                let params = self.actions[action].params;
                 for (i, arg) in handler.args.iter().enumerate() {
                     let code = plan.arg(arg).expr;
                     let value = self.code(plan, code, 0, scope, None)?;
-                    self.argument(
-                        plan,
-                        (handler.action, i),
-                        Site::Argument(code),
-                        value,
-                        params,
-                    );
+                    self.argument(plan, (handler.action, i), Site::Argument(code), value);
                 }
-                for (depth, target) in self.actions[action].captures.clone() {
+                for (depth, target) in self.actions[handler.action.0 as usize].captures.clone() {
                     self.edge(self.frame_at(scope, depth), target);
                 }
             }
@@ -376,19 +372,10 @@ impl Graph {
 
     fn close(&self, seeds: &[usize]) -> Vec<bool> {
         let mut marked = vec![false; self.edges.len()];
-        let mut pending = Vec::new();
-        for &seed in seeds {
-            if !marked[seed] {
-                marked[seed] = true;
-                pending.push(seed);
-            }
-        }
-        while let Some(read) = pending.pop() {
-            for &write in &self.edges[read] {
-                if !marked[write] {
-                    marked[write] = true;
-                    pending.push(write);
-                }
+        let mut pending = seeds.to_vec();
+        while let Some(vertex) = pending.pop() {
+            if !std::mem::replace(&mut marked[vertex], true) {
+                pending.extend(&self.edges[vertex]);
             }
         }
         marked
@@ -402,12 +389,12 @@ impl Graph {
         frame: usize,
         action: Option<usize>,
     ) -> Result<usize, String> {
-        use Opcode::*;
+        use Opcode as O;
         let mut stack = Vec::new();
         let mut locals = Vec::new();
         let mut branches: Vec<Branch> = Vec::new();
         let mut callbacks = Vec::new();
-        let mut literal = std::option::Option::None;
+        let mut literal = None;
         let shape = || "visit writes need a structured expression stack".to_string();
         let pop = |stack: &mut Vec<usize>| stack.pop().ok_or_else(shape);
         for instruction in instructions(plan.code(code)) {
@@ -418,7 +405,7 @@ impl Graph {
                     branch.end == op.pc && branch.callbacks == callbacks.len()
                 }) {
                     let branch = branches.pop().unwrap();
-                    if let std::option::Option::Some(yes) = branch.yes {
+                    if let Some(yes) = branch.yes {
                         let no = pop(&mut stack)?;
                         let result = if branch.short_circuit {
                             self.clean
@@ -431,7 +418,7 @@ impl Graph {
                     let (_, list, kind) = callbacks.pop().unwrap();
                     let body = pop(&mut stack)?;
                     locals.truncate(locals.len().checked_sub(2).ok_or_else(shape)?);
-                    stack.push(if kind == Filter { list } else { body });
+                    stack.push(if kind == O::Filter { list } else { body });
                 } else {
                     break;
                 }
@@ -444,21 +431,21 @@ impl Graph {
             let right = std::mem::take(&mut literal);
             literal = finite_writes::literal(&op, right);
             match op.op {
-                LoadSlot => value = id,
-                LoadDerive => value = self.derives + id,
-                LoadParam => value = params + id,
-                LoadItem | LoadBound => {
+                O::LoadSlot => value = id,
+                O::LoadDerive => value = self.derives + id,
+                O::LoadParam => value = params + id,
+                O::LoadItem | O::LoadBound => {
                     value = match action {
-                        std::option::Option::Some(action) => self.capture(action, id),
+                        Some(action) => self.capture(action, id),
                         _ => self.frame_at(frame, id),
                     };
                 }
-                LoadLocal => value = *locals.get(id).ok_or_else(shape)?,
-                BindLocal => locals.push(args[0]),
-                DropLocal => {
+                O::LoadLocal => value = *locals.get(id).ok_or_else(shape)?,
+                O::BindLocal => locals.push(args[0]),
+                O::DropLocal => {
                     pop(&mut locals)?;
                 }
-                CallActionProp => {
+                O::CallActionProp => {
                     if arity != plan.actions[id].params.len as usize {
                         return Err(shape());
                     }
@@ -466,9 +453,9 @@ impl Graph {
                         self.edge(arg, self.actions[id].params + i);
                     }
                 }
-                Command => {
+                O::Command => {
                     let name = StrId(id as u32);
-                    if let std::option::Option::Some(action) = action {
+                    if let Some(action) = action {
                         let sink = Sink::Command {
                             action,
                             pc: op.pc,
@@ -481,10 +468,10 @@ impl Graph {
                         }
                     }
                 }
-                StoreSlot => {
-                    if let std::option::Option::Some(action) = action.filter(|_| {
-                        plan.router == std::option::Option::Some(exact_plan::SlotsId(id as u32))
-                    }) {
+                O::StoreSlot => {
+                    if let Some(action) =
+                        action.filter(|_| plan.router == Some(exact_plan::SlotsId(id as u32)))
+                    {
                         self.sink(Sink::Route { action, pc: op.pc }, [args[0]]);
                     } else if self.numbers.is_some() {
                         let site = Site::Store(code, op.pc);
@@ -493,11 +480,9 @@ impl Graph {
                         self.edge(args[0], id);
                     }
                 }
-                Send => {
+                O::Send => {
                     let source = StrId(op.args[1] as u32);
-                    if let (std::option::Option::Some(action), std::option::Option::Some(indices)) =
-                        (action, self.url_args.get(&source))
-                    {
+                    if let (Some(action), Some(indices)) = (action, self.url_args.get(&source)) {
                         let values = indices
                             .iter()
                             .map(|i| args.get(*i).copied().ok_or_else(shape))
@@ -512,9 +497,9 @@ impl Graph {
                         );
                     }
                 }
-                JumpIfFalse | JumpIfNone => {
+                O::JumpIfFalse | O::JumpIfNone => {
                     let tested = pop(&mut stack)?;
-                    let otherwise = (op.op == JumpIfNone).then_some(tested);
+                    let otherwise = (op.op == O::JumpIfNone).then_some(tested);
                     branches.push(Branch {
                         end: usize::MAX,
                         base: stack.len(),
@@ -522,27 +507,25 @@ impl Graph {
                         locals: locals.len(),
                         last_local: locals.last().copied(),
                         otherwise,
-                        yes: std::option::Option::None,
+                        yes: None,
                         short_circuit: false,
                     });
                     stack.extend(otherwise);
                     continue;
                 }
-                Jump => {
+                O::Jump => {
                     let branch = branches.last_mut().ok_or_else(shape)?;
                     branch.end = id;
                     match stack.len().checked_sub(branch.base) {
-                        std::option::Option::Some(0) => {}
-                        std::option::Option::Some(1) => {
-                            branch.yes = std::option::Option::Some(pop(&mut stack)?)
-                        }
+                        Some(0) => {}
+                        Some(1) => branch.yes = Some(pop(&mut stack)?),
                         _ => return Err(shape()),
                     }
                     stack.extend(branch.otherwise);
                     // Short circuit drops its saved left operand in each arm.
                     match branch.locals.checked_sub(locals.len()) {
-                        std::option::Option::Some(0) => {}
-                        std::option::Option::Some(1) => {
+                        Some(0) => {}
+                        Some(1) => {
                             locals.extend(branch.last_local);
                             branch.short_circuit = true;
                         }
@@ -550,15 +533,15 @@ impl Graph {
                     }
                     continue;
                 }
-                Map | Filter => {
+                O::Map | O::Filter => {
                     let list = pop(&mut stack)?;
                     callbacks.push((id, list, op.op));
                     locals.extend([list, self.clean]);
                     continue;
                 }
-                Not | Eq | Ne | Lt | Le | Gt | Ge => {}
-                Neg if args[0] == self.clean => {}
-                Call if !self.carries(Stdlib::from_wire(id as u8).ok_or_else(shape)?) => {}
+                O::Not | O::Eq | O::Ne | O::Lt | O::Le | O::Gt | O::Ge => {}
+                O::Neg if args[0] == self.clean => {}
+                O::Call if !self.carries(Stdlib::from_wire(id as u8).ok_or_else(shape)?) => {}
                 _ if produces && arity > 0 => value = self.result(&op, args, right),
                 _ => {}
             }

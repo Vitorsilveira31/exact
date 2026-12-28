@@ -3,8 +3,12 @@ import {mkdtempSync,readFileSync,rmSync,mkdirSync,writeFileSync,copyFileSync} fr
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {cdpBrowser,suiteBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,webPublisher} from './support/browser.mjs';
+import {fixtureReady,publishedPage,webPublisher} from './support/browser.mjs';
 const root=resolve(import.meta.dir,'../..');
+// Compile before the tests, so that their limits time the browser alone.
+const exact=webPublisher(process.env.EXACT_BIN);
+const traces=['cargo','test','-q','-p','exact-static-web','--test','clock'];
+if(Bun.spawnSync([...traces,'--no-run'],{cwd:root,stdout:'inherit',stderr:'inherit'}).exitCode)throw Error('the clock traces did not build');
 
 async function command(args){const p=Bun.spawn(args,{cwd:root,stdout:'pipe',stderr:'inherit'}),out=await new Response(p.stdout).text();expect(await p.exited,out).toBe(0);return out;}
 const injected=`addEventListener('error', e => { self.clockError ??= e.error; });
@@ -15,7 +19,7 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
   try {
     let app='apps/web-fixture/clock';
     if(tabs){app=resolve(dir,'app');mkdirSync(app);writeFileSync(resolve(app,'app.contract'),readFileSync(resolve(root,'web/tests/clock-tabs.contract')));copyFileSync(resolve(root,'apps/web-fixture/clock/app.json'),resolve(app,'app.json'));}
-    await command(['cargo','run','-q','-p','exact-cli','--bin','exact','--','--static-web','build',app,'--out',resolve(dir,'site'),'--json']);
+    await command([exact,'--static-web','build',app,'--out',resolve(dir,'site'),'--json']);
     const original=readFileSync(resolve(dir,'site/index.html'),'utf8');let html=original,requests=[];
     server=Bun.serve({hostname:'127.0.0.1',port:0,fetch(req){const path=new URL(req.url).pathname;if(path.startsWith('/record/')){requests.push({at:null,text:decodeURIComponent(path.slice(8))});return Response.json(tabs?{title:''}:[]);}return new Response(html,{headers:{'content-type':'text/html'}});}});
     browser=await cdpBrowser();
@@ -39,7 +43,7 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
     }
     const actual=await compare();
     await compare(s=>s,'page');await compare(s=>s,'mount');
-    const trace=await command(['cargo','test','-q','-p','exact-static-web','--test','clock',tabs?'clock_tabs_runner_trace':'clock_runner_trace','--','--nocapture']);
+    const trace=await command([...traces,tabs?'clock_tabs_runner_trace':'clock_runner_trace','--','--nocapture']);
     expect(actual).toEqual(JSON.parse(/CLOCK_TRACE=(.*)/.exec(trace)[1]));
     const seeds=[
       ['fires every keystroke',s=>s.replace('n+t.d','n')],
@@ -48,7 +52,7 @@ for(const tabs of [false,true])test(`clock ${tabs?'tabs visit':'single root'} br
       // A refused turn keeps its error to itself, so this seed also reports it.
       ['admits without helper',s=>s.replace(/const T=[\s\S]*?(const session=[\s\S]*?turn\.error=error;)/,
         '$1self.clockError??=error;'), 'route', /ReferenceError/],
-      ['detached owner',s=>s.replace('if(s!==z||hidden||!r.isConnected)', 'if(s!==z||hidden)'), 'mount'],
+      ['detached owner',s=>s.replace('if(hidden||!r.isConnected)return;if(c.now()', 'if(hidden)return;if(c.now()'), 'mount'],
     ];
     for(const [name,mutate,retirement,error] of seeds){
       expect(mutate(original),name+' must mutate emitted code').not.toBe(original);
@@ -74,7 +78,7 @@ test('clock on real time: no turn throws, one request after its delay, a closed 
   try {
     const fixture=resolve(root,'apps/web-fixture/clock'),source=readFileSync(resolve(fixture,'app.contract'),'utf8');
     async function build(name,edit=s=>s){const app=resolve(dir,name);mkdirSync(app);writeFileSync(resolve(app,'app.json'),readFileSync(resolve(fixture,'app.json')));const text=edit(source);expect(text===source,name).toBe(name==='debounce');writeFileSync(resolve(app,'app.contract'),text);
-      await command(['cargo','run','-q','-p','exact-cli','--bin','exact','--','--static-web','build',app,'--out',resolve(app,'site'),'--json']);return readFileSync(resolve(app,'site/index.html'),'utf8');}
+      await command([exact,'--static-web','build',app,'--out',resolve(app,'site'),'--json']);return readFileSync(resolve(app,'site/index.html'),'utf8');}
     const pages={
       debounce:await build('debounce'),
       // The resource reads at mount and the timer's gate stays closed.
@@ -144,7 +148,7 @@ test('clock chunks delays around signed 32-bit timer max (2147483647 ms) on real
     const buildLong=async (name,delayMs)=>{
       const app=resolve(dir,name);mkdirSync(app);writeFileSync(resolve(app,'app.json'),appJson);
       writeFileSync(resolve(app,'app.contract'),`component App\n  state n = 0\n  action inc\n    n = n + 1\n  task later when n == 0\n    after(${delayMs}, inc)\n  view\n    text \`counter-\${n}\` testId="out"\n`);
-      await command(['cargo','run','-q','-p','exact-cli','--bin','exact','--','--static-web','build',app,'--out',resolve(app,'site'),'--json']);
+      await command([exact,'--static-web','build',app,'--out',resolve(app,'site'),'--json']);
       return readFileSync(resolve(app,'site/index.html'),'utf8');
     };
     const pages={
@@ -175,7 +179,7 @@ test('a frame task fires once per visible frame and releases its callback when r
   try {
     copyFileSync(resolve(root, 'apps/web-fixture/clock/app.json'), resolve(dir, 'app.json'));
     copyFileSync(resolve(root, 'web/tests/clock-frame.contract'), resolve(dir, 'app.contract'));
-    await command(['cargo', 'run', '-q', '-p', 'exact-cli', '--bin', 'exact', '--', '--static-web',
+    await command([exact, '--static-web',
       'build', dir, '--out', resolve(dir, 'site'), '--json']);
     const html = readFileSync(resolve(dir, 'site/index.html'), 'utf8');
     server = Bun.serve({ hostname: '127.0.0.1', port: 0,
@@ -231,7 +235,7 @@ async function withClockPage(fixture, options, check) {
     browser = await suiteBrowser();
     for (const development of [false, true]) {
       site = resolve(app, development ? 'development' : 'release');
-      await command([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site,
+      await command([exact, '--static-web', 'build', app, '--out', site,
         ...(development ? ['--dev'] : [])]);
       const context = await browser.newContext(options);
       try {
@@ -407,4 +411,124 @@ test('a computed retry delay is sampled only on arm and refuses invalid commits'
     }
     console.info('Removing the interval check admitted ' + invalid.join(', '));
   });
+}, 60000);
+
+const poller = task => `component App:
+  state pace = 1000
+  state log = ""
+  action poll:
+    log = \`\${log}\${pace},\`
+  action slow(ms: number):
+    pace = ms
+  view:
+    column:
+      text log testId="log"
+      text pace.toString() testId="pace"
+      for ms in [4999.5, 0, 0.5, 4294967295.5] key=ms:
+        button ms.toString() press=slow(ms) testId=\`slow-\${ms}\`
+      button "NaN" press=slow(0 / 0) testId="slow-NaN"
+${task}`;
+const own = gate => poller(`  task poller ${gate}:\n    every(pace, poll)\n`);
+const child = poller(`      for row in ["a"] key=row:
+        Poller(pace=pace, poll=poll)
+component Poller(pace: number, poll: action):
+  state seen = 0
+  action tick:
+    seen = seen + 1
+    poll()
+  task poller key=pace:
+    every(pace, tick)
+  view:
+    text seen.toString() testId="seen"
+`);
+
+for (const [name, source, later, keyed] of [
+  ['a keyed interval', own('key=(pace > 0 ? pace : 0)'), [7000, 12000], true],
+  ['an interval of a mounted row', child, [7000, 12000], true],
+  ['a mount interval', own('mount'), [3000, 4000], false],
+]) test(name + ' is read when the task arms', async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-interval-'));
+  try {
+    writeFileSync(resolve(dir, 'poll.contract'), source);
+    await withClockPage(resolve(dir, 'poll.contract'), {}, async (page, url) => {
+      await page.addInitScript({content: injected + 'globalThis.deadlines=()=>[...queue.values()].map(t=>t.at);'});
+      const press = id => page.getByTestId(id).dispatchEvent('click');
+      const read = id => page.getByTestId(id).textContent();
+      const pending = () => page.evaluate('deadlines()');
+      const next = async at => {
+        expect(await pending()).toEqual([at]);
+        await page.evaluate(at => advance(at), at);
+      };
+      await page.goto(url);
+      await page.waitForFunction(() => !!document.querySelector('[data-testid=slow-0]')?.onclick);
+      await next(1000);
+      await next(2000);
+      expect(await read('log')).toBe('1000,1000,');
+      if (keyed) for (const id of ['slow-0', 'slow-0.5', 'slow-4294967295.5', 'slow-NaN']) {
+        await press(id);
+        expect(await read('pace'), id).toBe('1000');
+        expect(await pending(), id).toEqual([3000]);
+      }
+      await press('slow-4999.5');
+      expect(await read('pace')).toBe('4999.5');
+      for (const at of later) await next(at);
+      expect(await read('log')).toBe('1000,1000,4999.5,4999.5,');
+    });
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+}, 60000);
+
+const STORM = `component App:
+  state turns = 0
+  state answer = 0
+  state shown = 0
+  state seen = 0
+  state late = false
+  task copied key=answer:
+    change(copy)
+  task counted key=turns:
+    change(count)
+  task waited when answer > 0:
+    after(50, wait)
+  action turn:
+    turns = turns + 1
+  action next:
+    answer = answer + 1
+  action copy:
+    shown = answer
+  action count:
+    seen = seen + 1
+  action wait:
+    late = true
+  view:
+    column:
+      button "Turn" press=turn testId="turn"
+      button "Next" press=next testId="next"
+      text \`\${shown} \${seen > 3} \${late}\` testId="ran"
+`;
+
+// Several messages are always waiting, as when the events of a media element answer each other. A
+// timeout that a turn sets then comes due behind the next turn.
+for (const engine of ['chromium', 'webkit', 'firefox']) test('tasks run while turns follow each other without a pause: ' + engine, async () => {
+  const dir = mkdtempSync(resolve(tmpdir(), 'exact-storm-')), browser = await suiteBrowser(engine);
+  try {
+    writeFileSync(resolve(dir, 'app.contract'), STORM);
+    writeFileSync(resolve(dir, 'app.json'), JSON.stringify({app: {id: 'dev.exact.storm', name: 'Storm'}}));
+    const page = await publishedPage(dir, resolve(dir, 'site'), browser);
+    const ran = await page.evaluate(() => new Promise(done => {
+      const at = id => document.querySelector(`[data-testid=${id}]`);
+      const {port1, port2} = new MessageChannel(), end = performance.now() + 3000;
+      at('next').click();
+      port1.onmessage = () => {
+        const text = at('ran').textContent;
+        if (text === '1 true true' || performance.now() > end) return done(text);
+        port2.postMessage(0);
+        at('turn').click();
+      };
+      for (let i = 0; i < 8; i++) port2.postMessage(0);
+    }));
+    expect(ran).toBe('1 true true');
+  } finally {
+    await browser.close();
+    rmSync(dir, {recursive: true, force: true});
+  }
 }, 60000);

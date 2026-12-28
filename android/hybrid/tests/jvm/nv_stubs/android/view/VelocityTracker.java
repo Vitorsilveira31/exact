@@ -26,5 +26,6 @@ public final class VelocityTracker {
     public float getXVelocity(int id) { return 0; }
     public float getYVelocity(int id) { return yForTest.getOrDefault(id, 0f); }
 
+    public void clear() { samples.clear(); }
     public void recycle() { samples.clear(); }
 }

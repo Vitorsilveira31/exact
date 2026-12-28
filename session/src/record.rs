@@ -24,13 +24,14 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             next_turn: self.engine.next_turn_index(),
             now_ms: self.engine.read_engine().now_ms(),
             position,
+            platform: self.mode.platform().map(str::to_owned),
         }
     }
 
-    pub(super) fn effects(&self, from: u64, delivered_reply: Option<u64>) -> Answer {
+    pub(super) fn effects(&mut self, from: u64, delivered_reply: Option<u64>) -> Answer {
         let mut tickets = BTreeSet::new();
         let mut cancelled = vec![];
-        let mut url = String::new();
+        let mut url = self.engine.url();
         for turn in self.engine.turns(from) {
             let delivered = matches!(turn.cause, Cause::Deliver(t) if Some(t) == delivered_reply)
                 && turn.verdict.delivered();
@@ -43,9 +44,10 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             cancelled.extend(turn.cancelled);
             url = turn.url;
         }
-        let released = self
+        let mut released = self
             .books
             .requests(tickets.intersection(&self.books.outstanding));
+        released.extend(self.new_asking());
         Answer::Effects(Ok(Effects {
             progress: self.progress(),
             url,
@@ -256,6 +258,9 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::View(sent)) => Input::Other {
                 kind: format!("emit {} {}", label(sent.node), sent.event),
             },
+            Cause::Event(Event::Pan { node, by }) => Input::Other {
+                kind: format!("drag {} {by:?}", label(*node)),
+            },
             Cause::Event(Event::Reveal { node }) => Input::Reveal {
                 target: label(*node),
             },
@@ -269,6 +274,7 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Pick { node, wire }) => Input::Pick {
                 target: label(*node),
                 cancel: wire.is_none(),
+                failed: wire.as_ref().is_some_and(String::is_empty),
             },
             Cause::Event(Event::Press { node } | Event::MousePress { node, .. }) => Input::Press {
                 target: label(*node),
@@ -305,11 +311,14 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
                         format!("failed {:?} {:?}", f.kind, f.message)
                     }
                     Some(Entry::Stream(_, event)) => {
-                        use exact_core_engine::TestStream::*;
+                        use exact_core_engine::StreamTurn::*;
                         match event {
+                            Subscribe => "stream subscribe",
                             Open(_) => "stream open",
                             Event(..) | Sample(_) => "stream event",
+                            Lost => "stream lost",
                             End(None, _) => "stream close",
+                            Join => "stream latest value",
                             End(Some(_), _) => "stream error",
                         }
                         .into()
@@ -722,11 +731,13 @@ pub(super) fn shown_node<'a>(scene: &'a [Mounted], test_id: &str) -> Option<(u32
 }
 
 fn commit(verdict: Verdict, refusal: Option<String>) -> Commit {
+    let explained = refusal.is_some();
     let cause = || refusal.unwrap_or_else(|| verdict.fix().into());
     match verdict {
         Verdict::Accepted => Commit::Accepted,
         Verdict::ReplyRefused => Commit::ReplyRefused { cause: cause() },
         Verdict::CommitRefused | Verdict::AppRefused => Commit::Refused { cause: cause() },
+        Verdict::Dropped if explained => Commit::Refused { cause: cause() },
         v => Commit::Door {
             verdict: format!("{v:?}"),
         },

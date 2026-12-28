@@ -50,7 +50,8 @@ pub(super) fn sdk_version(sdk: &str) -> Result<(u32, u32)> {
 }
 
 /// Swift files that name declarations of iOS 27, with the first SDK that has them.
-const SDK_SOURCES: [(&str, (u32, u32)); 4] = [
+const SDK_SOURCES: [(&str, (u32, u32)); 5] = [
+    ("fold/BarGuide", (27, 2)),
     ("panes/ReservedRegions", (27, 1)),
     ("panes/TabSidebar", (27, 0)),
     ("swift/ControllerBar", (27, 1)),
@@ -115,13 +116,45 @@ pub fn build_scroll_only_automation_seed(app: &str, source: &Path) -> Result<Pro
 
 pub(super) trait SwiftFiles {
     fn swift(&mut self, enabled: bool, source: &str);
+    fn applier_sources(&mut self, hooks: &swift_hooks::SwiftHooks, notes: bool) {
+        self.swift(!hooks.accessibility, "accessibility/FlatAccessibility");
+        self.swift(hooks.window_host, "accessibility/NavigationAccessibility");
+        self.swift(hooks.appearance, "appearance/SessionAppearance");
+        self.swift(hooks.scroll || notes, "list-placement/ReadingPosition");
+        self.swift(hooks.scroll || notes, "scroll/ScrollExtents");
+    }
     /// Add a file of [`SDK_SOURCES`] when the SDK has what it names. Another file holds the
     /// answer for an older SDK.
     fn sdk_swift(&mut self, enabled: bool, source: &str, sdk: &str) -> Result<()>;
     fn group(&mut self, directory: &str, files: &[&str]);
+    /// Fields, canvases and boxes share the file that admits a focus command.
+    fn focus(&mut self, enabled: bool);
+    /// Add the state of disclosures. With `editors`, one that closes also takes the keyboard
+    /// from the editor in it.
+    fn disclosure(&mut self, enabled: bool, editors: bool);
+    /// Add the one writer of an element's actions when a listed file puts actions on one.
+    fn element_actions(&mut self);
+    fn sidebar_delegate(&mut self, enabled: bool);
 }
 
 impl SwiftFiles for Vec<PathBuf> {
+    fn focus(&mut self, enabled: bool) {
+        let linked = self.iter().any(|file| file.ends_with("TakeFocus.swift"));
+        self.swift(enabled && !linked, "swift/TakeFocus");
+    }
+
+    fn sidebar_delegate(&mut self, enabled: bool) {
+        let linked = self
+            .iter()
+            .any(|file| file.ends_with("SidebarDelegate.swift"));
+        self.swift(enabled && !linked, "tabs/SidebarDelegate");
+    }
+
+    fn disclosure(&mut self, enabled: bool, editors: bool) {
+        self.swift(enabled, "swift/Disclosure");
+        self.swift(enabled && editors, "swift/HiddenEditor");
+    }
+
     fn swift(&mut self, enabled: bool, source: &str) {
         debug_assert!(!SDK_SOURCES.iter().any(|(name, _)| *name == source));
         if enabled {
@@ -141,6 +174,16 @@ impl SwiftFiles for Vec<PathBuf> {
     fn group(&mut self, directory: &str, files: &[&str]) {
         let base = root().join("apple").join(directory);
         self.extend(files.iter().map(|name| base.join(format!("{name}.swift"))));
+    }
+
+    fn element_actions(&mut self) {
+        let writers = [
+            "AccessActions.swift",
+            "ReorderGesture.swift",
+            "SwipeActions.swift",
+        ];
+        let writes = self.iter().any(|f| writers.iter().any(|w| f.ends_with(w)));
+        self.swift(writes, "accessibility/ElementActions");
     }
 }
 

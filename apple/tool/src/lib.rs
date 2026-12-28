@@ -30,10 +30,12 @@ pub mod ratchets;
 pub mod selection;
 pub mod sign;
 pub mod simulator;
+mod stage;
 
 pub use admit::{admit_ios_plan, IosAdmissionRefusal};
 pub use exact_native_cache::swift::swift_module_cache;
 pub use failure::{Failure, Result};
+pub use stage::{first_build, stage};
 
 use exact_diag::ids;
 use exact_op::{Artifact, Envelope, Outcome, Receipt, Request};
@@ -56,11 +58,14 @@ pub fn root() -> PathBuf {
 
 pub fn tool_command(program: impl AsRef<OsStr>) -> Command {
     raise_open_file_limit();
-    Command::new(tool_program(
+    let mut command = Command::new(tool_program(
         program.as_ref(),
         std::env::var_os("EXACT_APPLE_TOOLS").as_deref(),
         &std::env::current_dir().unwrap_or_default(),
-    ))
+    ));
+    // `libtool` dates the members of an archive, and a new date would link the app again.
+    command.env("ZERO_AR_DATE", "1");
+    command
 }
 
 /// The program a build runs for `program`. `tools` (`EXACT_APPLE_TOOLS`) names a directory
@@ -118,19 +123,60 @@ pub fn run_in(directory: &Path, program: &str, args: &[String]) -> Result<String
 }
 
 fn checked_output<T: Borrow<str>>(program: &str, args: &[T], output: Output) -> Result<String> {
+    return_if!(!output.status.success() => Err(refused_step(program, args, &output)));
+    Ok(String::from_utf8_lossy(&output.stdout).trim().into())
+}
+
+/// The failure of a step that ran and exited with an error.
+fn refused_step<T: Borrow<str>>(program: &str, args: &[T], output: &Output) -> Failure {
     let stdout = String::from_utf8_lossy(&output.stdout);
-    return_if!(output.status.success() => Ok(stdout.trim().into()));
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let args = args.join(" ");
-    let status = output.status;
-    Err(Failure::Internal(format!(
-        "{program} {args} refused ({status}):\n{stdout}\n{stderr}"
-    )))
+    let said = errors_of(&format!("{stdout}\n{stderr}"));
+    // rustc's help for E0463 names the target.
+    let missing = said.split_once("`rustup target add ");
+    if let Some((target, _)) = missing.and_then(|(_, rest)| rest.split_once('`')) {
+        return Failure::environment(format!(
+            "The Rust target `{target}` is not installed. From the Exact checkout, run `rustup target add {target}`, then repeat this command."
+        ));
+    }
+    let (args, status) = (args.join(" "), output.status);
+    Failure::Internal(format!("{program} {args} refused ({status}):\n{said}"))
+}
+
+/// What a failed compiler or Cargo printed, without Cargo's JSON records, progress and warnings.
+fn errors_of(output: &str) -> String {
+    let mut said = String::new();
+    let mut warning = false;
+    for line in output.lines() {
+        let record = serde_json::from_str::<serde_json::Value>(line).unwrap_or_default();
+        if record["reason"].is_string() {
+            let message = &record["message"];
+            if message["level"]
+                .as_str()
+                .is_some_and(|l| l.starts_with("error"))
+            {
+                said.push_str(message["rendered"].as_str().unwrap_or_default());
+            }
+            continue;
+        }
+        // The source and the notes below a warning belong to it.
+        let below = line.is_empty()
+            || line.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit() || c == '|')
+            || line.starts_with("note: ")
+            || line.contains(": note: ");
+        warning = line.starts_with("warning") || line.contains(": warning: ") || warning && below;
+        if !warning && !line.starts_with("   Compiling ") {
+            said.push_str(line);
+            said.push('\n');
+        }
+    }
+    return_if!(said.trim().is_empty() => output.into());
+    said
 }
 
 /// Pass one module cache to every Swift compiler invocation in this build row.
 pub fn run_swift(args: &[String], out: &Path) -> Result<String> {
-    run_swift_in(&root(), args, out)
+    stage("compiling Swift code", || run_swift_in(&root(), args, out))
 }
 
 pub fn run_swift_in(directory: &Path, args: &[String], out: &Path) -> Result<String> {

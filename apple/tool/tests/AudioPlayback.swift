@@ -81,8 +81,10 @@ extension AudioPlayer {
     try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter.wav"))
     try silence(seconds: 120, at: bundle.appendingPathComponent("assets/chapter2.wav"))
     try silence(seconds: 1, at: bundle.appendingPathComponent("assets/short.wav"))
+    var buffering = true
     var events: [(SceneNativeEvent, String)] = []
     report = { event, _, source in
+      if !buffering && (event == .waiting || event == .playing) { return }
       if event != .timeupdate && event != .durationchange { events.append((event, source)) }
     }
     var (source, rate) = ("assets/chapter.wav", Float(1))
@@ -102,7 +104,36 @@ extension AudioPlayer {
     }
     resume()
     set(0)
-    expect([.play], "Play")
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    expect([.play, .waiting, .playing], "slow start")
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    statusChanged(.playing)
+    statusChanged(.playing)
+    expect([.waiting, .playing], "one stall")
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    set(1)
+    statusChanged(.playing)
+    expect([.waiting, .pause], "pause while stalled")
+    precondition(player!.rate == 0 && playback == .idle)
+    set(0)
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    player!.pause()
+    expect([.play, .waiting, .pause], "system pause before the first sound")
+    precondition(playback == .idle)
+    player!.automaticallyWaitsToMinimizeStalling = false
+    set(1)
+    set(0)
+    expect([.play, .playing], "start with data")
+    player!.automaticallyWaitsToMinimizeStalling = true
+    statusChanged(.waitingToPlayAtSpecifiedRate)
+    reachedEnd()
+    expect([.waiting, .ended], "end while stalled")
+    precondition(playback == .idle)
+    buffering = false
+    set(1)
+    set(0)
+    expect([.play], "Play after the end")
     for change in ["foreground", "rate"] {
       player!.pause()
       expect([.pause], "a system pause")
@@ -163,7 +194,7 @@ extension AudioPlayer {
     set(0)
     expect([.play], "Play")
     player!.pause()
-    statusChanged()
+    statusChanged(.paused)
     source = "assets/short.wav"
     set(0)
     expect([.pause], "another source while the report is on its way")
@@ -176,7 +207,7 @@ extension AudioPlayer {
     set(0)
     expect([.play], "Play")
     player!.pause()
-    statusChanged()
+    statusChanged(.paused)
     set(1)
     for name in ["short", "chapter"] {
       source = "assets/\(name).wav"
@@ -211,13 +242,29 @@ extension AudioPlayer {
     settle()
     settle()
     expect([], "a loop")
-    source = "assets/none.wav"
-    set(0)
-    expect([.mediaerror], "a missing file")
     try Data("no sound".utf8).write(to: bundle.appendingPathComponent("assets/broken.wav"))
-    source = "assets/broken.wav"
-    set(0)
-    expect([.mediaerror], "a file without sound")
+    for path in ["assets/broken.wav", "assets/none.wav"] {
+      source = path
+      set(0)
+      let failed = player?.currentItem
+      expect(failed == nil ? [.mediaerror] : [.play, .mediaerror], path)
+      let attempt = load
+      try silence(seconds: 120, at: bundle.appendingPathComponent(path))
+      set(0)
+      set(1)
+      precondition(load == attempt, "a redraw or Pause retried the file")
+      set(0)
+      guard let repaired = player?.currentItem, repaired !== failed else {
+        fatalError("Play kept the failed load of \(path)")
+      }
+      set(0)
+      precondition(player?.currentItem === repaired)
+      if let failed {
+        NotificationCenter.default.post(
+          name: AVPlayerItem.failedToPlayToEndTimeNotification, object: failed)
+      }
+      expect([.play], "Play after repairing \(path)")
+    }
     stop()
   }
 }
@@ -229,9 +276,11 @@ extension AudioPlayer {
     )
     var events: [(kind: SceneNativeEvent, seconds: Double)] = []
     var (source, rate, position) = ("assets/chapter.wav", Float(1.25), Float(75))
+    var runs: [Double] = []
     report = {
       precondition($2 == source, "a report of \($2) for \(source)")
-      events.append(($0, $1))
+      if $0 == .playing { runs.append($1) }
+      if $0 != .waiting && $0 != .playing { events.append(($0, $1)) }
     }
     func set(_ flags: UInt32) {
       configure(
@@ -261,9 +310,11 @@ extension AudioPlayer {
     seek(to: .nan)
     expect([], 60, "no number")
     precondition(player!.rate == 0, "a seek started the player")
+    precondition(runs.isEmpty, "a paused sound runs: \(runs)")
 
     set(0)
     let ticks = next(10).filter { $0.kind == .timeupdate }.map(\.seconds)
+    precondition(runs.count == 1 && about(runs[0], 60), "a start reports once: \(runs)")
     precondition(ticks.count >= 9 && ticks == ticks.sorted() && ticks[0] >= 60 && ticks[8] < 65)
     precondition(player!.rate == 1.25)
     rate = 1.5
@@ -272,6 +323,7 @@ extension AudioPlayer {
     position = 80
     set(0)
     precondition(next(4).contains { about($0.seconds, 80) } && player!.rate == 1.5)
+    precondition(runs.count > 1 && runs.dropFirst().allSatisfy { about($0, 80) }, "a move: \(runs)")
 
     player!.pause()
     expect([.timeupdate, .pause], player!.currentTime().seconds, "a system pause")
@@ -334,20 +386,9 @@ extension AudioPlayer {
     player!.pause()
     let kinds = (next(4) + next()).map(\.kind)
     precondition(player!.rate == 0, "a load ended a system pause")
-    precondition(kinds.filter { $0 == .pause }.count == 1 && !kinds.contains(.play), "\(kinds)")
+    precondition(kinds.filter { $0 == .play || $0 == .pause } == [.play, .pause], "\(kinds)")
     stop()
   }
-}
-
-private func silence(seconds: Double, at file: URL) throws {
-  let format = AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1)!
-  let frames = AVAudioFrameCount(8000 * seconds)
-  let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames)!
-  buffer.frameLength = buffer.frameCapacity
-  buffer.floatChannelData![0].initialize(repeating: 0, count: Int(buffer.frameLength))
-  let output = AVAudioFormat(
-    commonFormat: .pcmFormatInt16, sampleRate: 8000, channels: 1, interleaved: true)!
-  try AVAudioFile(forWriting: file, settings: output.settings).write(from: buffer)
 }
 
 @main
@@ -358,11 +399,15 @@ struct AudioPlayback {
     try files.createDirectory(
       at: bundle.appendingPathComponent("assets"), withIntermediateDirectories: true)
     defer { try? files.removeItem(at: bundle) }
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.soloAmbient)
     weak var retired: SceneAudioView?
     try autoreleasepool {
       let view = SceneAudioView()
       retired = view
       try view.audio.checkPlayback(bundle)
+      precondition(
+        session.category == .soloAmbient, "an app without audio_session changed the category")
       try view.audio.checkSystemPause(bundle)
       view.audio.checkPosition(bundle)
     }

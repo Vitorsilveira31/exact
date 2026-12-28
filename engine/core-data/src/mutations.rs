@@ -1,6 +1,7 @@
 use super::*;
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
+use exact_core::SmallSort;
 use exact_plan::{MutationMode, SlotsId};
 
 mod due;
@@ -17,12 +18,18 @@ pub struct Send {
     pub index: usize,
     pub source: exact_plan::StrId,
     pub args: Vec<Value>,
+    /// Names this send to the app. No request carries it.
+    #[cfg(exact_send_keys)]
+    pub key: Option<Value>,
 }
 
 impl Send {
     /// Validation follows execution of the whole body, before any request or write lands.
     pub fn check_arguments(&self) -> Result<(), Trap> {
-        super::arguments(&self.args, Some(self.pc))
+        super::arguments(&self.args, Some(self.pc))?;
+        #[cfg(exact_send_keys)]
+        super::arguments(self.key.as_slice(), Some(self.pc))?;
+        Ok(())
     }
 }
 
@@ -80,20 +87,25 @@ fn reaches_server(target: Option<Target>) -> bool {
 fn host_call(target: &str, source: &str, args: Vec<Value>) -> Work {
     Work::Call(Call {
         forced: false,
+        refresh: false,
         target: target.into(),
         source: source.into(),
         args: encode_list(&args),
     })
 }
 
-// F is zero in a product without failure arms. Such a mutation keeps just
+// F is zero in a product whose handlers receive no outcome. Such a mutation keeps just
 // the original answer bit, including in the staged copy of its row.
 #[derive(Clone)]
 #[cfg_attr(debug_assertions, derive(Debug))]
 struct Completion {
     seq: u64,
     action: exact_plan::ActionsId,
-    error: Option<Value>,
+    failed: bool,
+    /// The failure, or the reply that the action takes.
+    outcome: Option<Value>,
+    #[cfg(exact_send_keys)]
+    key: Option<Value>,
 }
 
 #[derive(Clone)]
@@ -115,6 +127,9 @@ pub(crate) struct Mutation<const F: usize> {
     completions: Completions<F>,
     pub(crate) armed: Option<(u64, Due)>,
     pub(crate) deferred: bool,
+    /// The local key of each observed send that has not ended, in the order of acceptance.
+    #[cfg(exact_send_keys)]
+    keys: Vec<(u64, Value)>,
     concluded: u64,
     failure: Option<Failure>,
 }
@@ -126,6 +141,10 @@ impl<const F: usize> Mutation<F> {
         }
         for pending in &mut self.waiting {
             Rc::make_mut(pending).seq = DETACHED;
+        }
+        #[cfg(exact_send_keys)]
+        {
+            self.keys = Vec::new();
         }
         self.failure = None;
         self.completions = Completions::default();
@@ -179,8 +198,20 @@ impl<const F: usize> Mutation<F> {
         self.completions.0.first()?.front()
     }
 
-    pub(super) fn next_failure(&self) -> Option<&Value> {
-        self.front()?.error.as_ref()
+    pub(super) fn next_outcome(&self) -> Option<&Value> {
+        self.front()?.outcome.as_ref()
+    }
+
+    #[cfg(exact_send_keys)]
+    pub(super) fn next_outcome_key(&self) -> Option<&Value> {
+        self.front()?.key.as_ref()
+    }
+
+    /// End the send numbered `seq` and give back its local key.
+    #[cfg(exact_send_keys)]
+    fn take_key(&mut self, seq: u64) -> Option<Value> {
+        let index = self.keys.iter().position(|(sent, _)| *sent == seq)?;
+        Some(self.keys.remove(index).1)
     }
 
     pub(crate) fn take_sequence(&mut self, cap: Capability) -> Option<u64> {
@@ -188,36 +219,46 @@ impl<const F: usize> Mutation<F> {
         Some(self.active.remove(index).1)
     }
 
-    // Each accepted failure gets its own action. In parallel mode only the
-    // highest send number publishes its result to the shared status cells.
+    // Each accepted failure, and each reply that `then` takes, gets its own action. In
+    // parallel mode only the highest send number publishes its result to the shared status
+    // cells.
     fn conclude<const OWNERS: usize>(
         &mut self,
         plan: &Plan,
         index: usize,
         seq: u64,
-        failure: Option<Failure>,
+        answer: Result<&Value, Failure>,
     ) -> bool {
-        if (OWNERS != 0 && seq == DETACHED) || matches!(failure, Some(Failure(Cause::Retired))) {
+        #[cfg(exact_send_keys)]
+        let key = self.take_key(seq);
+        if (OWNERS != 0 && seq == DETACHED) || matches!(answer, Err(Failure(Cause::Retired, _))) {
             return false;
         }
         let row = &plan.mutations[index];
         if let Some(queue) = self.completions.0.first_mut() {
-            if let Some(failed) = plan.failure_action(index) {
-                if let Some(action) = failure.as_ref().map(|_| failed).or(row.then) {
-                    queue.push_back(Completion {
-                        seq,
-                        action,
-                        error: failure.as_ref().and_then(Failure::report).cloned(),
-                    });
-                    self.follow = true;
-                }
+            let failed = plan.failure_action(index);
+            let receives = plan.receives_replies(index);
+            let (action, outcome) = match &answer {
+                Ok(value) => (row.then, receives.then_some(*value)),
+                Err(failure) => (failed, failure.report()),
+            };
+            if let Some(action) = action.filter(|_| receives || failed.is_some()) {
+                queue.push_back(Completion {
+                    seq,
+                    action,
+                    failed: answer.is_err(),
+                    outcome: outcome.cloned(),
+                    #[cfg(exact_send_keys)]
+                    key,
+                });
+                self.follow = true;
             }
         }
-        self.follow |= failure.is_none() && row.then.is_some();
+        self.follow |= answer.is_ok() && row.then.is_some();
         let newest = row.mode != MutationMode::Parallel || seq >= self.concluded;
         if newest {
             self.concluded = seq;
-            self.failure = failure;
+            self.failure = answer.err();
         }
         newest
     }
@@ -246,12 +287,21 @@ impl<const F: usize> Mutation<F> {
         if let Some(queue) = self.completions.0.first().filter(|q| !q.is_empty()) {
             out.push(2);
             out.extend_from_slice(&(queue.len() as u64).to_le_bytes());
-            for Completion { seq, error, .. } in queue {
+            for completion in queue {
+                let Completion { seq, outcome, .. } = completion;
                 out.push(u8::from(*seq == self.concluded));
-                out.extend_from_slice(&error.as_ref().unwrap_or(&Value::NONE).to_bytes());
+                out.extend_from_slice(&outcome.as_ref().unwrap_or(&Value::NONE).to_bytes());
+                #[cfg(exact_send_keys)]
+                if let Some(key) = &completion.key {
+                    out.extend_from_slice(&key.to_bytes());
+                }
             }
         } else {
             out.push(u8::from(self.follow));
+        }
+        #[cfg(exact_send_keys)]
+        for (_, key) in &self.keys {
+            out.extend_from_slice(&key.to_bytes());
         }
         out.push(u8::from(self.armed.is_some()));
         out.push(u8::from(self.deferred));
@@ -292,6 +342,22 @@ impl<const F: usize> MutationChanges<F> {
                 row.failure.clone(),
             )
         })
+    }
+
+    /// The outstanding keys of each staged mutation that `plan` gives keys.
+    #[cfg(exact_send_keys)]
+    pub fn keys(&self, plan: &Plan, declaration: impl Fn(usize) -> usize) -> Vec<(usize, Value)> {
+        self.rows
+            .iter()
+            .filter(|(&i, _)| {
+                let id = exact_plan::MutationsId(declaration(i) as u32);
+                plan.send_key_type(id).is_some()
+            })
+            .map(|(&i, row)| {
+                let keys = row.keys.iter().map(|(_, key)| key.clone());
+                (i, Value::List(keys.collect()))
+            })
+            .collect()
     }
 
     /// Each unsettled send is a writer of its declared refresh targets. A
@@ -397,6 +463,19 @@ impl<
             .or_insert_with(|| self.mutations[index].clone())
     }
 
+    /// A message names the connection that is open when the action sends it. If that one ends
+    /// while the message waits in a queue, the message must not reach the next one.
+    #[cfg(any(not(exact_core_product), exact_socket_streams))]
+    fn address(&self, mut request: HttpRequest) -> HttpRequest {
+        if request.method == "socket" {
+            let mut owners = self.resources.iter().filter(|r| r.source == request.url);
+            if let Some(SampleKind::Socket(id)) = owners.next().map(|r| &r.sample) {
+                request.url = alloc::string::ToString::to_string(id);
+            }
+        }
+        request
+    }
+
     fn refresh_count(&self, resource: usize) -> usize {
         #[cfg(all(test, debug_assertions))]
         self.refresh_reads.set(self.refresh_reads.get() + 1);
@@ -461,7 +540,7 @@ impl<
             };
             result.adjust_refreshes(self, plan, index, -1, Some(false))?;
             let candidate = self.staged(&mut rows, index);
-            candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, Some(cause.clone()));
+            candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, Err(cause.clone()));
             #[cfg(exact_live_reads)]
             {
                 result.ended |= reaches_server(Some(target));
@@ -474,17 +553,14 @@ impl<
             let row = &plan.mutations[self.declaration(index)];
             let candidate = self.staged(&mut rows, index);
             let seq = candidate.take_sequence(cap).ok_or(CoreFault::InvalidPlan)?;
-            let (answer, cause) = match value {
-                Ok(value) => (Some(value), None),
-                Err(cause) => (None, Some(cause)),
-            };
             #[cfg(exact_live_reads)]
             {
                 result.ended |= reaches_server(self.target(cap));
             }
-            result.adjust_refreshes(self, plan, index, -1, Some(answer.is_some()))?;
-            if candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, cause) {
-                result.value = answer.map(|value| (row.slot, Value::some(value)));
+            result.adjust_refreshes(self, plan, index, -1, Some(value.is_ok()))?;
+            let answer = value.as_ref().map_err(Clone::clone);
+            if candidate.conclude::<OWNERS>(plan, self.declaration(index), seq, answer) {
+                result.value = value.ok().map(|value| (row.slot, Value::some(value)));
             }
         }
         if let Some(index) = head {
@@ -499,6 +575,8 @@ impl<
             index,
             source,
             args,
+            #[cfg(exact_send_keys)]
+            key,
             ..
         } in sends
         {
@@ -514,16 +592,23 @@ impl<
                 let seal = self.account_seal();
                 #[cfg(exact_core_no_std)]
                 let seal = None;
-                (link.request)(plan, decl, &args, seal).map(|request| {
-                    Work::Http(HttpWork {
-                        target: plan.str(row.name).into(),
-                        request,
-                        forced: false,
-                        cacheable: false,
-                        #[cfg(exact_timeouts)]
-                        timeout: plan.request_timeout(decl.source),
+                #[cfg(any(not(exact_core_product), exact_socket_streams))]
+                let address = |request| self.address(request);
+                #[cfg(not(any(not(exact_core_product), exact_socket_streams)))]
+                let address = |request| request;
+                (link.request)(plan, decl, &args, seal)
+                    .map(address)
+                    .map(|request| {
+                        Work::Http(HttpWork {
+                            target: plan.str(row.name).into(),
+                            request,
+                            forced: false,
+                            cacheable: false,
+                            picture: None,
+                            #[cfg(exact_timeouts)]
+                            timeout: plan.request_timeout(decl.source),
+                        })
                     })
-                })
             } else if CALLS {
                 Ok(host_call(plan.str(row.name), plan.str(source), args))
             } else {
@@ -546,16 +631,18 @@ impl<
                     && other + candidate.active.len() + candidate.waiting.len() + staged
                         >= OUTSTANDING
                 {
-                    return Err(CoreFault::BudgetExceeded);
+                    return Err(CoreFault::SendsWaiting);
                 }
             }
             if completed >= OUTSTANDING {
-                return Err(CoreFault::BudgetExceeded);
+                return Err(CoreFault::SendsWaiting);
             }
             result.sent = result
                 .sent
                 .checked_add(1)
                 .ok_or(CoreFault::ResourceExhausted)?;
+            #[cfg(exact_send_keys)]
+            candidate.keys.extend(key.map(|key| (result.sent, key)));
             let pending = Pending {
                 source,
                 fetch,
@@ -571,7 +658,7 @@ impl<
                         || !candidate.waiting.is_empty() =>
                 {
                     if candidate.waiting.len() >= OUTSTANDING {
-                        return Err(CoreFault::BudgetExceeded);
+                        return Err(CoreFault::SendsWaiting);
                     }
                     candidate.waiting.push_back(Rc::new(pending));
                     result.adjust_refreshes(self, plan, index, delta, None)?;
@@ -580,7 +667,7 @@ impl<
                 MutationMode::Parallel
                     if completed + candidate.active.len() + staged >= OUTSTANDING =>
                 {
-                    return Err(CoreFault::BudgetExceeded);
+                    return Err(CoreFault::SendsWaiting);
                 }
                 MutationMode::Newest => {
                     let old = candidate.withdraw::<OWNERS>();
@@ -588,7 +675,7 @@ impl<
                         delta -= 1;
                     }
                     if OWNERS != 0 && candidate.active.len() >= OUTSTANDING {
-                        return Err(CoreFault::BudgetExceeded);
+                        return Err(CoreFault::SendsWaiting);
                     }
                     result.drops.extend(old);
                 }
@@ -605,7 +692,7 @@ impl<
             let row = self.staged(&mut rows, index);
             // The front stays reserved while its handler runs. Clearing it
             // acknowledges only that failure, even through a helper action.
-            if let Some(c) = row.front().filter(|c| !row.follow && c.error.is_some()) {
+            if let Some(c) = row.front().filter(|c| !row.follow && c.failed) {
                 let slot = plan.mutations[self.declaration(index)].slot;
                 let before = writes.len();
                 writes.retain(|(id, value)| !(*id == slot && *value == Value::NONE));
@@ -680,7 +767,7 @@ impl<
             };
             prepared.sends.push((capability, target, work));
         }
-        prepared.cancelled.sort_unstable();
+        prepared.cancelled.small_sort();
         prepared.mutations = changes.rows;
         prepared.refresh_writers = changes.refresh_writers;
         prepared.sent = changes.sent.max(prepared.sent);
@@ -718,7 +805,7 @@ impl<const F: usize> MutationChanges<F> {
             }
             Err(cause) => cause.clone(),
         };
-        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.seq, Some(cause));
+        candidate.conclude::<OWNERS>(plan, data.declaration(index), pending.seq, Err(cause));
         self.adjust_refreshes(data, plan, index, -1, Some(false))
     }
 }

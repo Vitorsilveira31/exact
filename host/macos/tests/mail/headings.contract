@@ -1,0 +1,52 @@
+component App:
+  state title = "Inbox"
+  state level = 2
+  state plain = false
+  state old = true
+  state note = "Sent daily"
+  action change:
+    title = "Archive"
+    level = 3
+    old = false
+    note = "Sent weekly"
+  action flatten:
+    plain = true
+    note = ""
+  view:
+    column padding=24 gap=8:
+      text title role="heading" aria-level=level testId="line"
+      text title role=(plain ? "none" : "heading") aria-level=1 testId="was"
+      text "9 h" role="heading" aria-level=2 aria-label="Nine hours" testId="named"
+      text title role="heading" aria-level=4 user-select="text" testId="selectable"
+      row role="heading" aria-level=level gap=8 testId="box":
+        text title
+        text "hidden" aria-hidden=true
+        row gap=4:
+          text "today"
+          button "More" press=change testId="more"
+      row role="heading" aria-level=2 gap=8 testId="mixed":
+        row gap=4 padding=4 background-color="#eeeeee":
+          text "Read"
+          button "All" press=change
+        text user-select="text":
+          text "the "
+          text "guide" href="https://example.com/"
+        text "later" display=(old ? "none" : "flex")
+        text "Part" role="heading" aria-level=3
+      text title href="https://example.com/" role="heading" aria-level=5 testId="link"
+      text "Plain" testId="plain"
+      if old:
+        text "Old" aria-description="Old text" testId="old"
+      if plain:
+        text "New" testId="new"
+      button "Send" press=flatten title="Send now" aria-describedby="note more" testId="send"
+      button "Keep" press=flatten title="Keep it" aria-label="Keep" testId="keep"
+      input aria-label="To" aria-describedby="note" aria-description="One name" testId="to"
+      input type="checkbox" aria-label="Copy" aria-describedby="note" testId="copy"
+      text note id="note"
+      text "Stop at any time" id="more"
+      button "Change" press=change testId="change"
+      button "Flatten" press=flatten testId="flatten"
+      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for row in ["a", "b"] key=row:
+          text row height=20

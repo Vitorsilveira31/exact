@@ -288,7 +288,7 @@ test "bad route"
     pass(&["close"]);
 
     // Starting the engine after browser input gives the same answers as a fresh session.
-    let counter = "component App:\n  state n = 0\n  action bump:\n    n = n + 1\n  view:\n    column:\n      button \"Bump\" press=bump testId=\"bump\"\n      text n.toString() testId=\"count\"\n";
+    let counter = "component App:\n  state n = 0\n  action bump:\n    n = n + 1\n  view:\n    column:\n      button \"Bump\" id=\"bump\" press=bump testId=\"bump\"\n      text n.toString() testId=\"count\" aria-actions=\"bump\"\n";
     std::fs::write(&source, counter).unwrap();
     let walk = || {
         [
@@ -304,6 +304,13 @@ test "bad route"
     pass(&["press", "web", "bump"]);
     let web = pass(&["show", "web", "count"]);
     assert_eq!(web["result"]["texts"], serde_json::json!(["1"]));
+    let other = run(&["press", "web", "count", "--action", "Add"]);
+    assert_eq!(other["findings"][0]["id"], "session.refused", "{other}");
+    let message = other["findings"][0]["message"].as_str().unwrap();
+    assert!(message.ends_with("It offers \"Bump\""), "{message}");
+    pass(&["press", "web", "count", "--action", "Bump"]);
+    let web = pass(&["show", "web", "count"]);
+    assert_eq!(web["result"]["texts"], serde_json::json!(["2"]));
     // A change between opens distinguishes deferral from an eager, ignored admission.
     std::fs::write(&source, pointer).unwrap();
     refused(&["open", "/"], "pointerdown");

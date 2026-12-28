@@ -1,5 +1,6 @@
 //! LLP 1172.011.001 §3.1: which boxes the page's own scroll admits, and what others publish.
 use crate::regressions_tests::fixture;
+use crate::route_embed::HistoryMode;
 
 fn publish(source: &str, fragment: bool) -> Result<String, String> {
     let (_dir, mut request) = fixture(source);
@@ -26,6 +27,74 @@ fn pages(own: &str) -> String {
         page("top(nav).name == \"a\""),
         page(own)
     )
+}
+
+fn embed(source: &str, history: HistoryMode) -> Result<String, String> {
+    let (_dir, mut request) = fixture(source);
+    request.development = false;
+    let custom_element = None;
+    let options = crate::EmbedBuild {
+        history,
+        custom_element,
+    };
+    let built = crate::build_embed(&request, &options);
+    if built.exit_code != 0 {
+        return Err(format!("{:?}", built.findings));
+    }
+    Ok(std::fs::read_to_string(request.out.join("index.js")).unwrap())
+}
+
+#[test]
+fn page_scroll_gives_an_embedded_app_the_window_with_the_document_history() {
+    let source = page("height=\"100%\"", "", "document", "", "");
+    let by = page(
+        "height=\"100%\"",
+        "",
+        "id=\"feed\"",
+        "        button \"Go\" press=hear\n",
+        "",
+    )
+    .replace("n = n + 1", "scrollBy(0, 200)");
+    for source in [&source, &by] {
+        for history in [HistoryMode::Memory, HistoryMode::Hash] {
+            let error = embed(source, history).unwrap_err();
+            assert!(error.contains("the page that embeds this app"), "{error}");
+            assert!(error.contains("`--history document`"), "{error}");
+        }
+        embed(source, HistoryMode::Document).unwrap_or_else(|e| panic!("{e}"));
+    }
+    let module = embed(&source, HistoryMode::Document).unwrap();
+    for outside in ["html:has", "body:has", "scrollbar-gutter"] {
+        assert!(!module.contains(outside), "{outside}: {module}");
+    }
+}
+
+#[test]
+fn page_scroll_makes_a_block_box_around_the_page_a_column() {
+    let shown = |display: &str| {
+        let root = format!("height=\"100%\" display={display}");
+        publish(&page(&root, "", "document", "", ""), false)
+    };
+    let column = ":not([hidden]){display:flex!important}";
+    for (display, block) in [
+        ("\"block\"", true),
+        ("(n == 0 ? \"block\" : \"flex\")", true),
+        ("(n == 0 ? \"none\" : \"flex\")", false),
+    ] {
+        let html = shown(display).unwrap_or_else(|e| panic!("{display}: {e}"));
+        assert_eq!(html.contains(column), block, "{display}: {html}");
+    }
+    for display in ["\"grid\"", "(n == 0 ? \"block\" : \"none\")"] {
+        let error = shown(display).expect_err(display);
+        assert!(error.contains("leave out `display`"), "{error}");
+    }
+    // The rule reaches only the box that holds the page, so a box further out can say either word.
+    let hides = "(n == 0 ? \"flex\" : \"none\")";
+    for (outer, holder, block) in [("\"block\"", hides, false), (hides, "\"block\"", true)] {
+        let source = format!("component App:\n  state n = 0\n  action hear:\n    n = n + 1\n  view:\n    column height=\"100%\" display={outer}:\n      column flex=1 min-height=0 display={holder}:\n        scroll document flex=1 min-height=0:\n          button `${{n}}` press=hear\n");
+        let html = publish(&source, false).unwrap_or_else(|e| panic!("{outer}: {e}"));
+        assert_eq!(html.contains(column), block, "{outer}: {html}");
+    }
 }
 
 #[test]

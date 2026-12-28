@@ -20,4 +20,6 @@ component App:
   view:
     column:
       textarea value=body input=type aria-label="Text" width="20rem" height="8rem"
+      if failed(opened):
+        text "Refused" testId="refused"
       button "Open" -exact-menu="file" testId="open" press=load

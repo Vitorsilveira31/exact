@@ -133,6 +133,15 @@ extension ExactMacAppDelegate {
         RunLoop.main.run(until: Date().addingTimeInterval(0.35))
       }
       panel.layoutIfNeeded()
+      let shot = FileManager.default.temporaryDirectory.appendingPathComponent(
+        "\(UUID().uuidString).png")
+      defer { try? FileManager.default.removeItem(at: shot) }
+      _ = try! host.captureSnapshotPNG(to: shot)
+      let picture = NSBitmapImageRep(data: try! Data(contentsOf: shot))!
+      let content = panel.contentView!
+      precondition(
+        picture.pixelsWide == Int(content.convertToBacking(content.bounds).integral.width),
+        "the picture shows the page behind the panel")
       if #available(macOS 26.0, *) {
         guard let glass = descendant(NSGlassEffectView.self, dialog),
           glass.style == .regular, glass.cornerRadius == 18, glass.bounds.size == dialog.bounds.size
@@ -393,7 +402,7 @@ extension ExactMacAppDelegate {
     }
     precondition(host.performKeyEquivalent(with: key("s", 1)), "⌘S")
 
-    RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    until { macDraftReady(host) && !window.isDocumentEdited }
     capture("saved")
     precondition(host.views[id] === scroll && window.firstResponder === editor, "lost focus")
     precondition(host.window?.isDocumentEdited == false, "dirty after save")
@@ -961,6 +970,11 @@ extension ExactMacAppDelegate {
     copyEditor.setMarkedText(
       "うみ", selectedRange: NSRange(location: 2, length: 0), replacementRange: end)
     precondition(copyEditor.hasMarkedText() && host.snapshot?.text(copyID) == annotated)
+    let commands = NSApp.mainMenu!.items.flatMap { $0.submenu?.items ?? [] }
+    let export = commands.first { $0.action == #selector(SessionView.copySelectionToDocument(_:)) }!
+    let focus = commands.first { $0.action == #selector(SessionView.focusWorkspaceEditor(_:)) }!
+    precondition(host.validateMenuItem(focus))
+    precondition(!host.validateMenuItem(export) && host.documentSelection() == nil)
     let suffix = "海🌊 Cafe\u{301}"
     copyEditor.insertText(suffix, replacementRange: copyEditor.markedRange())
     let typedCopy = annotated + suffix
@@ -1014,11 +1028,25 @@ extension ExactMacAppDelegate {
     until { find("editor-body") != nil }
     precondition(checkGlass(false) === regular)
     print("Native toolbar glass passed")
+    // Keep the edit in AppKit until the File command commits it, as with change=.
+    let bodyID = find("editor-body")!
+    let draftEditor = (host.views[bodyID] as! SceneTextAreaScroll).textArea
+    precondition(window.makeFirstResponder(draftEditor))
+    until { macDraftReady(host) }
+    draftEditor.changeOnly = true
+    draftEditor.insertText(
+      suffix, replacementRange: NSRange(location: draftEditor.string.utf16.count, length: 0))
+    precondition(host.validateMenuItem(export) && host.snapshot?.text(bodyID) == annotated)
+    precondition(host.documentSelection() == nil, "copied before the edit settled")
+    precondition(!macDraftReady(host) && !host.validateMenuItem(export))
+    precondition(host.validateMenuItem(focus) && host.documentSelection() == nil)
+    until { macDraftReady(host) }
+    guard host.validateMenuItem(export), let selection = host.documentSelection() else {
+      fatalError("the settled draft could not be copied")
+    }
+    precondition(selection.title == "Cove at sunrise" && macSameUTF8(selection.body, typedCopy))
+    draftEditor.changeOnly = false
     // Exercise the destructive acknowledgement with an isolated, real recovery file.
-    until { macDraftReady(host) }
-    host.deliverFieldText(nodeId: find("editor-body")!, value: "A draft to discard")
-    precondition(!macDraftReady(host), "close review while a write is pending")
-    until { macDraftReady(host) }
     let journal = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
       .first!.appendingPathComponent(Bundle.main.bundleIdentifier!)
       .appendingPathComponent("library/drafts/0/draft")

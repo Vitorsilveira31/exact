@@ -37,6 +37,7 @@ fn seeded_field_selection_only_invalidates_changed_endpoints() {
         session: 1,
         sent: 0,
         value: "aé".into(),
+        limit: None,
         anchor: 3,
         cursor: 3,
         scroll: Default::default(),

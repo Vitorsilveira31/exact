@@ -253,7 +253,10 @@ fn walk(dir: &Path) {
     assert_eq!(publication.selection["catalogue"], "rust-vectors-native");
     assert!(publication.selection["sdk"].starts_with("iPhoneSimulator"));
     assert_field_defines(initial);
-    assert_eq!(publication.selection["rust features"], "default");
+    assert_eq!(
+        publication.selection["rust features"],
+        "exact-apple-session/gestures"
+    );
     let cold_archive = cargo_archive_status(&report);
     fs::remove_file(&report).unwrap();
     if control.is_none() {

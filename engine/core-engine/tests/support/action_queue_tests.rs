@@ -155,6 +155,8 @@ fn burst(seed: u64, queue: bool, follow: &str, full: bool) -> Result<(), String>
     if full {
         let before = action_image(&h);
         assert_eq!(press(&mut h, "ask"), CommitRefused);
+        let error = h.engine.turn_error(CommitRefused);
+        assert!(error.contains("64 of its calls or requests"), "{error}");
         assert_eq!(differ(&before, &action_image(&h)), None);
         let s = h.engine.session.as_ref().unwrap();
         assert_eq!(s.queued(0), count - live.len());

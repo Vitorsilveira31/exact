@@ -221,7 +221,7 @@ fn typescript_build_bundles_only_app_exports() {
             .output()
             .unwrap();
         let stderr = String::from_utf8_lossy(&built.stderr);
-        if flags.is_empty() && stderr.contains("TypeScript native driver unavailable") {
+        if flags.is_empty() && stderr.contains("exact-ts-build, which is not installed") {
             eprintln!("not executed: the build's TypeScript driver lookup found none: {stderr}");
             return;
         }

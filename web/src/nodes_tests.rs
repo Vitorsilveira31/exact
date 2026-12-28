@@ -18,7 +18,7 @@ fn literal(kind: N) -> &'static str {
     match kind {
         N::View | N::Text => "<div></div>",
         N::List | N::ScrollView => "<div style=\"overflow-y:auto;\"></div>",
-        N::Image => "<img src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
+        N::Image => "<img alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\">",
         N::TextInput => "<input>",
         N::Control => "<button type=\"button\"></button>",
         N::Pressable => "<button type=\"button\" style=\"background:none;border:0;padding:0;font:inherit;color:inherit;\"></button>",
@@ -44,6 +44,11 @@ fn literal(kind: N) -> &'static str {
 // These belong to a cell, so their literal reference is a whole table.
 fn cell(id: P) -> bool {
     matches!(id, P::Scope | P::ColSpan | P::RowSpan)
+}
+
+/// An attribute whose image is compared with its picture.
+fn beside_source(id: P) -> bool {
+    id.image_hint().is_some() || matches!(id, P::ImagePlaceholder | P::FadeDuration)
 }
 
 fn projection(kind: N, property: Option<(P, &str)>, tag_name: &str) -> (String, String) {
@@ -90,7 +95,7 @@ fn projection(kind: N, property: Option<(P, &str)>, tag_name: &str) -> (String, 
     };
     let extra = if kind == N::SvgFe {
         format!(" lang=\"{tag_name}\"")
-    } else if kind == N::Image && property.is_none_or(|(p, _)| p.image_hint().is_some()) {
+    } else if kind == N::Image && property.is_none_or(|(p, _)| beside_source(p)) {
         " lang=\"/image.svg\"".into()
     } else {
         String::new()
@@ -127,7 +132,7 @@ fn projection(kind: N, property: Option<(P, &str)>, tag_name: &str) -> (String, 
             binding.id = P::Fe as u16;
         }
         if kind == N::Image
-            && property.is_none_or(|(p, _)| p.image_hint().is_some())
+            && property.is_none_or(|(p, _)| beside_source(p))
             && binding.id == P::Lang as u16
         {
             binding.id = P::ImageSource as u16;
@@ -197,6 +202,7 @@ fn prop_literal_values(printer: props::Printer, id: P) -> Vec<(&'static str, &'s
             P::Command => vec![("\"show-popover\"", "show-popover")],
             P::Popovertargetaction => vec![("\"toggle\"", "toggle")],
             P::Closedby => vec![("\"any\"", "any")],
+            P::Orientationlock => vec![("\"portrait\"", "portrait"), ("\"none\"", "none")],
             P::Href => vec![("\"#target\"", "#target")],
             P::X1
             | P::Y1
@@ -277,6 +283,7 @@ fn cases() -> Value {
                 props::Target::Html(tags) => match tags[0] {
                     "video" => (N::Video, "video"),
                     "button" => (N::Control, "button"),
+                    "input" => (N::TextInput, "input"),
                     tag => (N::View, tag),
                 },
                 props::Target::Link => (N::SvgUse, "use"),
@@ -315,16 +322,18 @@ fn cases() -> Value {
                     format!(" {name}=\"{}\"", super::escape(&text))
                 };
                 let fixed = if id == P::ImageSource {
-                    " loading=\"lazy\" decoding=\"async\""
+                    " alt=\"\" loading=\"lazy\" decoding=\"async\""
                 } else if id == P::Loading {
-                    " src=\"/image.svg\" decoding=\"async\""
+                    " alt=\"\" src=\"/image.svg\" decoding=\"async\""
+                } else if matches!(id, P::ImagePlaceholder | P::FadeDuration) {
+                    " alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
                 } else if id == P::Decoding {
-                    " src=\"/image.svg\" loading=\"lazy\""
+                    " alt=\"\" src=\"/image.svg\" loading=\"lazy\""
                 } else if id == P::Fetchpriority {
                     if text == "high" {
-                        " src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"eager\" decoding=\"async\""
                     } else {
-                        " src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
+                        " alt=\"\" src=\"/image.svg\" loading=\"lazy\" decoding=\"async\""
                     }
                 } else if id == P::TimeFormat {
                     " data-exact-epoch=\"0\""
@@ -358,7 +367,7 @@ fn cases() -> Value {
                 props::Disposition::Element => "the element table projects the semantic tag",
                 props::Disposition::Route => "the URL projection owns this row",
                 props::Disposition::List(..) => "the list lowering owns containment, estimates and edge margins; its runner and browser comparisons cover these rows",
-                props::Disposition::GroupedRow(_) => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
+                props::Disposition::GroupedRow => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
                 props::Disposition::Attribute(..) => unreachable!(),
             };
             assert!(!reason.is_empty());
@@ -786,9 +795,7 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
         P::ContextTarget,
         P::ContextMagnify,
         P::BackgroundMaterial,
-        P::SwipeContent,
         P::SwipeLeading,
-        P::SwipeTrailing,
         P::MenuRemove,
         P::MenuKeys,
     ] {

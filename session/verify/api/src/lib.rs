@@ -241,6 +241,7 @@ pub enum Outcome {
     Held { evidence: Evidence },
     False { evidence: Evidence, counterexample: Replayed },
     Unknown { obligation: String },
+    NotProven { reason: String },
 }
 
 /// One fact's claim.
@@ -272,6 +273,11 @@ impl Claim {
 
     pub fn unknown(fact: Fact, obligation: String, detail: String) -> Claim {
         Claim { fact, outcome: Outcome::Unknown { obligation }, detail, assumes: vec![] }
+    }
+
+    /// The analysis cannot decide the fact, and no edit of the app can change that.
+    pub fn not_proven(fact: Fact, reason: String, detail: String) -> Claim {
+        Claim { fact, outcome: Outcome::NotProven { reason }, detail, assumes: vec![] }
     }
 
     pub fn fact(&self) -> Fact {
@@ -309,6 +315,7 @@ impl<F> Claim<F> {
             Outcome::Held { .. } => "held",
             Outcome::False { .. } => "false",
             Outcome::Unknown { .. } => "unknown",
+            Outcome::NotProven { .. } => "not-proven",
         }
     }
 }
@@ -377,7 +384,8 @@ pub enum ExecutionOutcome {
 }
 
 /// Orthogonal coverage outcome over all declared in-scope claims (LLP 1194 D2.1).
-/// Complete means every in-scope obligation has V13 evidence (held or falsified).
+/// Complete means every in-scope obligation has V13 evidence (held or falsified), or is one
+/// that no edit of the app can settle, which the receipt names as not proven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CoverageOutcome {
@@ -388,6 +396,9 @@ pub enum CoverageOutcome {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Receipt {
     app: String,
+    /// The platform whose files the claims are about.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    platform: Option<String>,
     scope: Scope,
     execution: ExecutionOutcome,
     coverage: CoverageOutcome,
@@ -414,6 +425,11 @@ impl Receipt {
         properties: Vec<Claim<String>>,
     ) -> Result<Receipt, String> {
         Self::with_scope(app, Scope::Hostless, world, claims, properties, vec![])
+    }
+
+    /// The receipt of an app that ran as `platform` when it names one.
+    pub fn on(self, platform: Option<&str>) -> Receipt {
+        Receipt { platform: platform.map(str::to_owned), ..self }
     }
 
     /// Builds a fail-closed `LLP 1194` D2 receipt for any declared [`Scope`] (`LLP 1209.007` D1–D3).
@@ -452,10 +468,15 @@ impl Receipt {
             (ExecutionOutcome::Failed, CoverageOutcome::Incomplete) => "not verified, incomplete",
         };
         let scope_name = scope.as_str();
-        let verdict =
+        let mut verdict =
             format!("{word} ({scope_name}): {held} held, {falsified} false, {unknown} unknown");
+        let not_proven = count("not-proven");
+        if not_proven > 0 {
+            verdict += &format!(", {not_proven} not proven");
+        }
         Ok(Receipt {
             app,
+            platform: None,
             scope,
             execution,
             coverage,
@@ -580,7 +601,7 @@ impl Receipt {
         self.coverage
     }
 
-    /// Exit 0 only when zero defects occurred and every in-scope claim held (LLP 1194 D2.1).
+    /// Exit 0 only when zero defects occurred and no in-scope claim is unknown (LLP 1194 D2.1).
     pub fn exit_ok(&self) -> bool {
         self.execution == ExecutionOutcome::ZeroDefects
             && self.coverage == CoverageOutcome::Complete
@@ -673,6 +694,7 @@ impl<F: Display> Display for Claim<F> {
                 c.checkpoint,
             )?,
             Outcome::Unknown { obligation } => write!(f, "{name}: {verdict}; needs {obligation}")?,
+            Outcome::NotProven { reason } => write!(f, "{name}: not proven; {reason}")?,
         }
         write!(f, "; {}", self.detail)?;
         if !self.assumes.is_empty() {
@@ -689,7 +711,11 @@ impl<F: Display> Display for Claim<F> {
 
 impl Display for Receipt {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        writeln!(f, "verify {}: {}", self.app, self.verdict)?;
+        write!(f, "verify {}", self.app)?;
+        if let Some(platform) = &self.platform {
+            write!(f, " as {platform}")?;
+        }
+        writeln!(f, ": {}", self.verdict)?;
         writeln!(f, "world: {}", self.world.join("; "))?;
         for claim in &self.claims {
             writeln!(f, "{claim}")?;

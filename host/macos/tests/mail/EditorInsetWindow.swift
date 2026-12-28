@@ -20,6 +20,18 @@ extension ExactMacAppDelegate {
     guard let boxed = find("boxed"), let box = host.views[boxed] as? SceneTextAreaScroll,
       let layer = box.layer
     else { fatalError("missing boxed editor") }
+    func horizontal(_ name: String) -> (CGFloat, CGFloat) {
+      let area = (host.views[find(name)!] as! SceneTextAreaScroll).textArea
+      let container = area.textContainer!
+      let x = area.textContainerOrigin.x
+      let pad = container.lineFragmentPadding
+      return (x + pad, area.bounds.width - x - container.size.width + pad)
+    }
+    let (left, right) = horizontal("default")
+    guard horizontal("left") == (20, right), horizontal("right") == (left, 20) else {
+      fatalError(
+        "Default \(left), \(right), left \(horizontal("left")), right \(horizontal("right"))")
+    }
     box.updateLayer()
     guard macCGColorMatchesRGBA(layer.backgroundColor, 0x3366_99ff),
       macCGColorMatchesRGBA(layer.borderColor, 0x1122_33ff),

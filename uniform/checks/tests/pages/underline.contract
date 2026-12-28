@@ -1,0 +1,10 @@
+component Underline:
+  view:
+    column width=200 padding=10 gap=6 background-color="#ffffff":
+      text "Shipping, sizing and jeans" font-size=13 color="#0a62d6" text-decoration-line="underline"
+      text "Quiet ripples; jumpy" font-size=20 font-weight=700 text-decoration-line="underline"
+      text "Both ways, gone" font-size=16 color="#8a1c1cb0" text-decoration="underline line-through"
+      text font-size=15:
+        text "Read "
+        text "our privacy page" color="#0a62d6" text-decoration-line="underline"
+        text " twice, slowly and with great care."

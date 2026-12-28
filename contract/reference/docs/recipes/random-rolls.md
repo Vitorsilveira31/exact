@@ -13,8 +13,7 @@ draw of the stream `seed` names. Copy its three `fn`s. They use only integer `*`
 `floor`, every product below 2^47, then one division, so every host rolls the same. The state is a counter, so the
 same seed and count roll the same again.
 
-On the web and Linux the seed is new at each launch. On iOS, Android and macOS it is always 0,
-so each launch starts from the same roll.
+The seed is new at each launch. In a test, the step `seed 7` sets it.
 
 ```contract
 type Time = {

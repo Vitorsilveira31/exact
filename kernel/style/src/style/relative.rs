@@ -58,6 +58,9 @@ pub enum Unit {
     /// (`-exact-concentric`), at least the row's number of pixels. Only a corner is one, and
     /// the engine decides it by the boxes. Without them it is the least radius.
     Concentric,
+    /// The px between two lines that keep their height (`-exact-gap(4px)`). Only a
+    /// `line-height` is one, and it is `normal` where nothing reads the room.
+    LineGap,
     /// A length ramp's length at the root font size, by its index in
     /// [`crate::LENGTH_RAMPS`] (LLP 1137): a platform metric that grows with
     /// the text size as a text style does.
@@ -97,7 +100,7 @@ impl Unit {
             Unit::TextStyle(id) => text_style_size(*id, root),
             Unit::Hairline => device,
             Unit::System => crate::spacing::BETWEEN_BOXES,
-            Unit::Concentric => 1.0,
+            Unit::Concentric | Unit::LineGap => 1.0,
             Unit::Ramp(id) => crate::LENGTH_RAMPS
                 .get(usize::from(*id))
                 .map_or(0.0, |(_, sizes)| ramp(sizes, root)),
@@ -283,6 +286,7 @@ impl Relative {
                 Unit::Hairline => out.push(3),
                 Unit::System => out.push(8),
                 Unit::Concentric => out.push(9),
+                Unit::LineGap => out.push(10),
                 Unit::Ramp(id) => out.extend_from_slice(&[4, *id]),
                 Unit::TextStyleAtMost(id) => out.extend_from_slice(&[5, *id]),
             }
@@ -341,6 +345,9 @@ pub fn parse(text: &str) -> Option<(Unit, f32)> {
     }
     if let Some(least) = concentric(text) {
         return Some((Unit::Concentric, least));
+    }
+    if let Some(px) = line_gap(text) {
+        return Some((Unit::LineGap, px));
     }
     let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
     if let Some(crate::Dimension::Viewport(unit, n)) = super::viewport::parse(t) {
@@ -403,6 +410,15 @@ pub fn concentric(text: &str) -> Option<f32> {
     super::parse_pixel_length(least.trim()).filter(|n| n.is_finite() && *n >= 0.0)
 }
 
+/// The px of `-exact-gap(<px length>)`: the room between two lines of a text.
+pub fn line_gap(text: &str) -> Option<f32> {
+    let t = text.trim_matches(['\t', '\n', '\u{c}', '\r', ' ']);
+    t.get(..11)
+        .filter(|h| h.eq_ignore_ascii_case("-exact-gap("))?;
+    let px = t[11..].strip_suffix(')')?;
+    super::parse_pixel_length(px.trim()).filter(|n| n.is_finite() && *n >= 0.0)
+}
+
 /// The row's relative length when `value` is one, refused when the row
 /// admits no length or no negative one.
 #[doc(hidden)]
@@ -429,6 +445,12 @@ pub fn of(id: StyleId, value: &StyleValue) -> Result<Option<(Unit, f32)>, StyleV
         return Err(StyleValueError::WrongKind {
             style: id,
             expected: "a length: `-exact-concentric` is a `border-radius`",
+        });
+    }
+    if unit == Unit::LineGap && id != StyleId::LineHeight {
+        return Err(StyleValueError::WrongKind {
+            style: id,
+            expected: "a length: `-exact-gap(4px)` is a `line-height`",
         });
     }
     if matches!(unit, Unit::Hairline | Unit::Ramp(_))
@@ -540,6 +562,7 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
             && (text_style(text).is_some() || named_length(text).is_some() || is_system(text)))
             || text_style_at_most(text).is_some()
             || concentric(text).is_some()
+            || line_gap(text).is_some()
         {
             let relative = of(id, value)?;
             let converted = relative.as_ref().map(|r| provisional(id, r));
@@ -603,6 +626,9 @@ pub fn prepare(id: StyleId, value: &StyleValue) -> Result<PreparedLength, StyleV
 /// initial font size and an unset viewport, in the form the row's codec reads as pixels.
 #[doc(hidden)]
 pub fn provisional(id: StyleId, (unit, n): &(Unit, f32)) -> StyleValue<'static> {
+    if *unit == Unit::LineGap {
+        return StyleValue::Text("normal".into());
+    }
     pixels(id, unit.px(*n, MEDIUM, MEDIUM, 1.0, &crate::Env::default()))
 }
 
@@ -1101,8 +1127,42 @@ mod tests {
     }
 
     #[test]
+    fn a_line_gap_keeps_the_line_of_the_font() {
+        let id = StyleId::LineHeight;
+        for (text, px) in [
+            ("-exact-gap(4px)", 4.0),
+            (" -Exact-Gap( 2.5PX ) ", 2.5),
+            ("-exact-gap(0)", 0.0),
+        ] {
+            let mut style = StyleProps::default();
+            style
+                .set_dynamic(id, &StyleValue::Text(text.into()))
+                .unwrap();
+            assert_eq!(style.relative.get(id), Some((Unit::LineGap, px)), "{text}");
+            assert_eq!(style.line_height, crate::LineHeight::Normal);
+            wire::tests::round_trip(style);
+        }
+        for text in [
+            "-exact-gap()",
+            "-exact-gap(4)",
+            "-exact-gap(-4px)",
+            "-exact-gap(1em)",
+            "-exact-gap(4px",
+            "-exact-gap(4px) 1.5",
+        ] {
+            assert_eq!(line_gap(text), None, "{text}");
+            let mut style = StyleProps::default();
+            let value = StyleValue::Text(text.into());
+            assert!(style.set_dynamic(id, &value).is_err(), "{text}");
+        }
+        let gap = StyleValue::Text("-exact-gap(4px)".into());
+        for id in [StyleId::FontSize, StyleId::RowGap, StyleId::PaddingTop] {
+            assert!(of(id, &gap).is_err(), "{id:?}");
+        }
+    }
+
+    #[test]
     fn a_concentric_corner_has_a_least_radius() {
-        use crate::wire::codec::{Reader, Writer};
         let id = StyleId::BorderRadiusTopLeft;
         for (text, least) in [
             ("-exact-concentric", 0.0),
@@ -1123,13 +1183,7 @@ mod tests {
                 style.border_radius_top_left,
                 crate::Dimension::Points(least)
             );
-            let mut bytes = Writer::new();
-            style.encode_patch(&mut bytes);
-            wire::encode(&style.relative, &mut bytes);
-            let mut bytes = Reader::new(bytes.as_slice());
-            let mut read = StyleProps::decode_patch(&mut bytes).unwrap();
-            wire::decode(&mut read, &mut bytes).unwrap();
-            assert_eq!(read, style, "{text}");
+            wire::tests::round_trip(style);
         }
         for text in [
             "max(-exact-concentric)",

@@ -2,6 +2,7 @@
 //! needs the declarations without linking an adapter or a runtime hook.
 
 use crate::{bundle_error, BuildError};
+use exact_module_schema::codegen::{declared_ids, id_type, typescript_id};
 use exact_module_schema::{FieldDecl, ModuleSchema, TypeRef};
 use std::fmt::Write;
 use std::fs;
@@ -36,7 +37,7 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
     if runtime {
         let bridge = stage.join(BRIDGE);
         fs::create_dir_all(bridge.parent().expect("the bridge has a folder"))?;
-        fs::write(bridge, BRIDGE_TS)?;
+        fs::write(bridge, format!("{BRIDGE_TS}{CODEC}"))?;
     }
     fs::write(file, module(&schema, runtime, true))?;
     Ok(())
@@ -47,8 +48,15 @@ pub(super) fn stage(app: &Path, stage: &Path, id: &str, runtime: bool) -> Result
 fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
     let id = &schema.package_id;
     let mut text = String::new();
+    let mut codec = bytes::Conversions::new(schema, encode);
     if runtime {
         text.push_str("import {invoke as $invoke} from '../local/_bridge';\n");
+        if schema.operations.iter().any(|op| codec.carries(op)) {
+            text.push_str("import {exchange as $exchange,encodeBytes as $encodeBytes,decodeBytes as $decodeBytes} from '../local/_bridge';\n");
+        }
+    }
+    for entity in declared_ids(schema) {
+        writeln!(text, "{}", typescript_id(entity)).unwrap();
     }
     for shape in &schema.shapes {
         writeln!(
@@ -69,7 +77,6 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
         writeln!(text, "export type {} = {members};", e.name).unwrap();
     }
     if runtime {
-        let mut codec = bytes::Conversions::new(schema, encode);
         for op in schema.operations.iter().filter(|op| !op.read_only) {
             let (withheld, offered): (Vec<_>, Vec<_>) =
                 (op.args.iter().cloned()).partition(|f| standard::contract_only(id, &f.name));
@@ -88,7 +95,11 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
             let options = withheld.iter().fold(options, |options, f| {
                 format!("{{...{options},{}:null}}", f.name)
             });
-            let call = format!("$invoke('{id}#{name}',{options})");
+            let call = if codec.carries(op) {
+                format!("$exchange('{id}#{name}',()=>({options}))")
+            } else {
+                format!("$invoke('{id}#{name}',{options})")
+            };
             let body = codec.reply(&op.result, call);
             writeln!(
                 text,
@@ -121,7 +132,8 @@ fn ty(t: &TypeRef) -> String {
         TypeRef::Unit => "void".into(),
         TypeRef::Bool => "boolean".into(),
         TypeRef::Int { .. } | TypeRef::Float { .. } | TypeRef::Handle { .. } => "number".into(),
-        TypeRef::Id { .. } | TypeRef::String { .. } => "string".into(),
+        TypeRef::Id { entity } => id_type(entity).to_string(),
+        TypeRef::String { .. } => "string".into(),
         TypeRef::Bytes { .. } => "Uint8Array".into(),
         TypeRef::Option { inner } => format!("{} | null", ty(inner)),
         TypeRef::List { item, .. } => format!("Array<{}>", ty(item)),
@@ -132,7 +144,7 @@ fn ty(t: &TypeRef) -> String {
 // This module lives in the call's realm. The carrier pumps only when the
 // exported promise is pending and parks that realm between completions.
 const BRIDGE_TS: &str = r#"
-declare function __exact_turn_host(op:string, text:string): string;
+declare function __exact_turn_host(op:string, value:any): any;
 const pending = new Map<string, [(v:any)=>void, (error:Error)=>void]>();
 export function invoke(op:string, args:unknown):Promise<any> {
     return new Promise((resolve,reject) => {
@@ -158,7 +170,86 @@ export function __exactLocalPump():boolean {
     } else pair[1](new Error(payload));
     return true;
 }
+// A host that takes arrays keeps each one beside the text, which then holds its place. Encoding
+// a call and decoding its reply end before another call or reply can start.
+let beside=false;
+export function exchange(op:string, args:()=>unknown):Promise<any> {
+    try { __exact_turn_host("@open",""); beside=true; } catch { beside=false; }
+    return new Promise((resolve,reject) => {
+        let text;
+        try {
+            text=JSON.stringify(args());
+            if (text===undefined) throw new TypeError("expected module arguments");
+        } catch (error) {
+            if (beside) __exact_turn_host("@discard","");
+            throw error;
+        }
+        pending.set(__exact_turn_host(op,text),[resolve,reject]);
+    });
+}
 "#;
+
+const CODEC: &str = r#"
+const alphabet="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+export function encodeBytes(bytes:Uint8Array):string {
+    if (!(bytes instanceof Uint8Array)) throw new TypeError("expected Uint8Array");
+    return beside ? __exact_turn_host("@give",bytes) : base64(bytes);
+}
+function base64(bytes:Uint8Array):string {
+    let value=0,bits=0;
+    const chars:string[]=[];
+    for(const b of bytes) {
+        value=(value<<8)|b;
+        bits+=8;
+        while(bits>=6) {
+            bits-=6;
+            chars.push(alphabet.charAt((value>>>bits)&63));
+        }
+    }
+    if(bits) chars.push(alphabet.charAt((value<<(6-bits))&63));
+    while(chars.length%4) chars.push("=");
+    return chars.join("");
+}
+export function decodeBytes(text:string):Uint8Array {
+    if (beside && text.startsWith("@")) return new Uint8Array(__exact_turn_host("@take",text));
+    if (typeof text!=="string" || text.length%4) throw new TypeError("invalid base64");
+    const bytes:number[]=[];
+    let value=0,bits=0;
+    for (const c of text) {
+        if (c==="=") break;
+        const n=alphabet.indexOf(c);
+        if (n<0) throw new TypeError("invalid base64");
+        value=(value<<6)|n;
+        bits+=6;
+        if(bits>=8) {
+            bits-=8;
+            bytes.push((value>>>bits)&255);
+        }
+    }
+    const result=new Uint8Array(bytes);
+    if (base64(result)!==text) throw new TypeError("invalid base64");
+    return result;
+}
+"#;
+
+const WEB_BRIDGE_TS: &str = r##"
+declare function __exact_turn_host(op:string, value:any): any;
+const beside=false;
+export function invoke(op:string,args:unknown) {
+    const i=op.indexOf("#"), id=op.slice(0,i);
+    // The page names a standard package without its scope.
+    const reply=__exactNativeCall(id.replace("@exact/",""),op.slice(i+1),args);
+    if(!id.startsWith("@exact/")) return reply;
+    // A standard adapter can report a refusal as an error record.
+    return reply.then((value:any) => {
+        if(typeof value?.error==="string") throw Object.assign(new Error(value.error),{code:value.error});
+        return value;
+    });
+}
+export function exchange(op:string,args:()=>unknown) {
+    return invoke(op,args());
+}
+"##;
 
 /// Bind a graph of admitted browser modules to a particular app root.
 /// The generated module factory closes over its host when the root loads the
@@ -184,22 +275,7 @@ pub fn bundle_local_esm(
             fs::write(path, js)?;
         }
     }
-    fs::write(
-        stage.join(BRIDGE),
-        r##"
-export function invoke(op:string,args:unknown) {
-    const i=op.indexOf("#"), id=op.slice(0,i);
-    // The page names a standard package without its scope.
-    const reply=__exactNativeCall(id.replace("@exact/",""),op.slice(i+1),args);
-    if(!id.startsWith("@exact/")) return reply;
-    // A standard adapter can report a refusal as an error record.
-    return reply.then((value:any) => {
-        if(typeof value?.error==="string") throw Object.assign(new Error(value.error),{code:value.error});
-        return value;
-    });
-}
-"##,
-    )?;
+    fs::write(stage.join(BRIDGE), format!("{WEB_BRIDGE_TS}{CODEC}"))?;
     // The page decodes a call to an app-owned module. A standard package's
     // adapter runs in this realm and takes the bytes themselves.
     for (id, _) in standard::DECLARATIONS {

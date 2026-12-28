@@ -64,6 +64,8 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
     log = files.map(f => f.name).join(",")
   action cancelled:
     log = "cancelled"
+  action failed(message: string):
+    log = message
   action received(e: DragEvent):
     log = "dropped"
   view:
@@ -78,10 +80,12 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
     let config = MacosAppConfig::defaults_for("Files");
     let picker = r#"input type="file" change=picked aria-label="Attach""#;
     let cancel = format!("{picker} cancel=cancelled");
+    let failure = format!("{picker} error=failed");
     let (mac, copies) = ("class MacFilePicker", "class MacImportedFiles");
     for (view, picks, cancels) in [
         (picker, true, false),
         (cancel.as_str(), true, true),
+        (failure.as_str(), true, false),
         (r#"input type="date" aria-label="Day""#, false, false),
         (r#"input aria-label="Title""#, false, false),
         (r#"button "Attach""#, false, false),
@@ -108,6 +112,7 @@ fn only_an_app_with_a_file_input_links_the_mac_file_picker() {
         let args = args.join(" ");
         assert_eq!(args.contains("exact_file_input"), picks, "{view}");
         assert_eq!(args.contains("exact_file_cancel"), cancels, "{view}");
+        assert_eq!(args.contains("exact_file_error"), view == failure, "{view}");
     }
 
     let dropped = app(&format!(
@@ -191,6 +196,13 @@ fn appkit_date_picker_round_trips_native_actions_after_reuse() {
             "value.valid",
             "true",
             "an empty date shows a day",
+        ),
+        (
+            "steps",
+            time,
+            "rise > 0 && rise <= 60 ? .up : .down",
+            ".down",
+            "change 3 08:00",
         ),
     ] {
         let source = std::fs::read_to_string(file).unwrap();

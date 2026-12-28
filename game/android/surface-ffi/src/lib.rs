@@ -5,6 +5,7 @@
 #![cfg(target_os = "android")]
 
 mod aaudio;
+mod stream;
 
 pub use aaudio::{open_aaudio_stream, AAudioOutputStream};
 pub use exact_android_shell::android::RawJavaVm;
@@ -44,4 +45,15 @@ pub fn api_level() -> u32 {
 pub unsafe fn jni_on_load<L: Library>(vm: *mut RawJavaVm) -> i32 {
     // SAFETY: caller forwards the live `JavaVM` passed by the Android loader.
     unsafe { exact_android_shell::android::register::<HostedProduct<L>>(vm) }
+}
+
+/// [`jni_on_load`] for the library of an app's own surfaces.
+///
+/// # Safety
+/// As [`jni_on_load`].
+#[cfg(feature = "surfaces")]
+#[allow(unsafe_code)]
+pub unsafe fn surfaces_on_load<L: exact_game_android::Surfaces>(vm: *mut RawJavaVm) -> i32 {
+    // SAFETY: caller forwards the live `JavaVM` passed by the Android loader.
+    unsafe { exact_android_shell::android::register::<exact_game_android::DrawnProduct<L>>(vm) }
 }

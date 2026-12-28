@@ -38,7 +38,7 @@ fn open(source: &str) -> Result<CoreEngine, String> {
 }
 
 #[test]
-fn android_does_not_admit_apple_selection_handlers() {
+fn android_admits_the_selection_of_a_text_and_not_of_a_field() {
     use exact_core_plan::{AdmissionHost, StyleColumn};
 
     let plan = contract::compile(EDITOR).unwrap();
@@ -47,7 +47,7 @@ fn android_does_not_admit_apple_selection_handlers() {
             .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
             .unwrap();
         assert_eq!(
-            report.missing.get("handlers.event.selectionchange"),
+            report.missing.get("handlers.selectionchange-target"),
             Some(&2)
         );
     }
@@ -130,7 +130,6 @@ fn shown_editor() -> (CoreEngine, Snapshot, Target) {
 
 #[test]
 fn a_caret_that_a_newer_scene_overtakes_still_reaches_the_app() {
-    use exact_scene::NativeEvent::{RangeReplacement, SelectionChange};
     let (mut engine, mut scene, target) = shown_editor();
     let report = scene.item(scene.tables().roots[0]).unwrap().children[2];
     assert_eq!(select(&mut engine, target, 1, 1, 1), Verdict::Accepted);
@@ -140,20 +139,15 @@ fn a_caret_that_a_newer_scene_overtakes_still_reaches_the_app() {
     assert_eq!(select(&mut engine, target, 2, 3, 3), Verdict::Accepted);
     show(&mut engine, &mut scene);
     assert_eq!(scene.row::<Text>(report).unwrap().1, "B🌊c 3 3 none");
-    for (kind, value) in [
-        (SelectionChange, "3 3 none measure 2 4 1 12\nB🌊c"),
-        (RangeReplacement, "1\nx4 4 none measure\nB🌊xc"),
-    ] {
-        let event = Event::Native {
-            target,
-            kind,
-            request: 3,
-            value: value.into(),
-        };
-        assert_eq!(engine.post(event), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Dropped);
-        assert!(engine.take_revision().unwrap().is_none());
-    }
+    let event = Event::Native {
+        target,
+        kind: exact_scene::NativeEvent::RangeReplacement,
+        request: 3,
+        value: "1\nx4 4 none measure\nB🌊xc".into(),
+    };
+    assert_eq!(engine.post(event), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Dropped);
+    assert!(engine.take_revision().unwrap().is_none());
 }
 
 #[test]
@@ -374,4 +368,66 @@ fn composition_only_reader_gets_the_whole_value() {
         engine.slot_by_name("draft"),
         Some(&exact_plan::Value::str("文字"))
     );
+}
+
+#[test]
+#[cfg(exact_android_canvas)]
+fn android_starts_and_ends_a_composition() {
+    use exact_scene::NativeEvent::{CompositionEnd, CompositionStart};
+    let source = r#"component App:
+  state locked = false
+  state heard = ""
+  action begin(value: string, e: CompositionEvent):
+    locked = true
+    heard = "start " + value + "|" + e.data
+  action finish(value: string, e: CompositionEvent):
+    heard = "end " + value + "|" + e.data
+  view:
+    input disabled=locked compositionstart=begin compositionend=finish aria-label="Word"
+"#;
+    let run = |engine: &mut CoreEngine, scene: &Snapshot, kind, request, value: &str| {
+        engine.post(Event::Native {
+            target: editor(scene),
+            kind,
+            request,
+            value: value.into(),
+        });
+        engine.run()
+    };
+    let open = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        let mut inputs = host(VIEWPORT);
+        inputs.column = exact_core_plan::StyleColumn::Web;
+        let links = exact_core_link::dynamic(inputs.column);
+        let mut engine = CoreEngine::selected(&plan, 1, inputs, links).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        show(&mut engine, &mut scene);
+        (engine, scene)
+    };
+    let heard = |engine: &CoreEngine| engine.slot_by_name("heard").cloned();
+
+    let (mut engine, mut scene) = open(source);
+    assert_eq!(
+        run(&mut engine, &scene, CompositionStart, 6, "字前字"),
+        Verdict::Accepted
+    );
+    assert_eq!(
+        heard(&engine),
+        Some(exact_plan::Value::str("start 前字|字"))
+    );
+    // The start disabled the field, and the app still hears the end.
+    show(&mut engine, &mut scene);
+    assert_eq!(
+        run(&mut engine, &scene, CompositionEnd, 6, "仮前仮"),
+        Verdict::Accepted
+    );
+    assert_eq!(heard(&engine), Some(exact_plan::Value::str("end 前仮|仮")));
+
+    let alone = source
+        .replace("locked = false", "locked = true")
+        .replace(" compositionstart=begin", "");
+    let (mut engine, scene) = open(&alone);
+    run(&mut engine, &scene, CompositionEnd, 0, "前");
+    assert_eq!(heard(&engine), Some(exact_plan::Value::str("")));
 }

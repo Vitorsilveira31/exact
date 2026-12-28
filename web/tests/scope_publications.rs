@@ -108,7 +108,7 @@ const LIVE: &str = r#"routes nav
     about "/about"
 
 component App
-  derive dest = "/about"
+  derive dest = top(nav).name == "home" ? "/about" : "/"
   action follow(url: string)
     nav = go(nav, url)
   view
@@ -157,7 +157,7 @@ fn cold_and_prunes_only_route_invariant_guards() {
     assert!(script.contains("and-live"), "state-based guard omitted");
 }
 #[test]
-fn live_derive_of_literal_selects_its_href_helper() {
+fn live_derive_selects_its_href_helper() {
     let output = tempfile::tempdir().unwrap();
     for development in [false, true] {
         let site = output.path().join(if development {
@@ -182,11 +182,7 @@ fn live_derive_of_literal_selects_its_href_helper() {
 #[test]
 fn dynamic_fragment_href_selects_the_wrapper() {
     let output = tempfile::tempdir().unwrap();
-    let source = LIVE.replacen(
-        "derive dest = \"/about\"",
-        "derive dest = \"/about#purpose\"",
-        1,
-    );
+    let source = LIVE.replacen("? \"/about\"", "? \"/about#purpose\"", 1);
     assert_ne!(source, LIVE);
     let site = output.path().join("site");
     publish_witness(&source, &site, false);
@@ -215,7 +211,7 @@ fn helper_publications() {
     let scalar = scalar_source();
     for (mode, development) in [("release", false), ("development", true)] {
         for (name, source) in [
-            ("literal-href", LIVE),
+            ("live-href", LIVE),
             ("scalar-fixed", scalar.as_str()),
             ("route-guards", SCALAR),
             ("stateless-key", PATTERN),

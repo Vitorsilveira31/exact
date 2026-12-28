@@ -58,7 +58,8 @@ component Profile:
                   flex=1
                   min-width=0
               footer:
-                text nameHint testId="name-hint"
+                if nameHint != "":
+                  text nameHint testId="name-hint"
             section:
               row:
                 text "Quantity"
@@ -93,7 +94,7 @@ test "Save waits for a name, saying why; Enter saves":
   expect text "name-hint" == "Enter your name to save."
   type "name" "One"
   expect enabled "save"
-  expect text "name-hint" == ""
+  expect tree missing "name-hint"
   type "name" key "Enter"
   expect state saved == true
 ```
@@ -107,6 +108,7 @@ test "Save waits for a name, saying why; Enter saves":
   the range, parse the text with `parseNumber` and check for a whole number from
   1 to 99. For plus and minus buttons, see `contract vocab stepper`.
 - A `text` and a control in a row are a title and its accessory; any other is a flex row.
-  Save is disabled until valid, the reason in the section's `footer`; red under a field is a
+  Save is disabled until valid, the reason in the section's `footer`; its `if` takes the
+  footer's space away with the words, and the field above it keeps its focus. Red under a field is a
   refusal the data sent back ([after a write](after-a-write.md)), kept until a Save succeeds.
   `submit=save` makes Enter save (no `form`).

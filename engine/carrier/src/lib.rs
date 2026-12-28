@@ -9,6 +9,8 @@
 #![forbid(unsafe_code)]
 #[cfg(feature = "build")]
 mod build;
+#[cfg(feature = "build")]
+pub mod live;
 mod process;
 pub mod source;
 use exact_data_seam::{DataError, DataSource, Value};
@@ -18,7 +20,11 @@ use std::io::{BufRead, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 #[cfg(feature = "build")]
-pub use build::{built, built_drawing, built_drawing_in, built_queries, drawing_module, patches};
+pub use build::{
+    app_lock, app_patches, built, built_drawing, built_drawing_from, built_drawing_in,
+    built_queries, construct, contents, drawing_module, environment, named_source, others_of,
+    query_inputs, Generated, Inputs, Supply,
+};
 pub use process::{Carrier, Heard};
 
 #[cfg(exact_canvas_draw)]

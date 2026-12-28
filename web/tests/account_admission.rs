@@ -182,7 +182,7 @@ fn web_admits_a_cookie_session_and_carries_the_account_runtime() {
             "options.cache='no-store'",
             "const login=request.login;",
             "new BroadcastChannel('exact-auth:'+accountApp+':'+accountIssuer)",
-            "const session=accountId()",
+            "const session=Math.random()",
             "accountIssuer=\"http://127.0.0.1:8787\"",
             "accountRows=[0,1]",
             "accountScoped=[2,3]",
@@ -192,7 +192,6 @@ fn web_admits_a_cookie_session_and_carries_the_account_runtime() {
         assert!(page.contains("accountValid(raw);"));
         for text in [
             "credentials:'omit'",
-            "session=crypto.randomUUID()",
             "localStorage",
             "sessionStorage",
             "indexedDB",

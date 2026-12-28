@@ -2,6 +2,7 @@
 use exact_core::layout_seam::{SegmentRect, ViewportFold};
 use exact_core_data::{terminal_surface, viewport};
 use exact_plan::builder::PlanBuilder;
+use exact_plan::orientation::screen;
 use exact_plan::{TypeKind, Value};
 
 #[test]
@@ -17,6 +18,17 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
     );
     let segs_ty = b.list(seg_ty);
     let capped_segs_ty = b.list_with_maximum(seg_ty, std::num::NonZeroU32::new(1));
+    let kinds_ty = b.list(str_ty);
+    let seen_ty = b.record(
+        "Seen",
+        &[
+            ("scale", num),
+            ("offsetTop", num),
+            ("offsetLeft", num),
+            ("height", num),
+            ("width", num),
+        ],
+    );
     let full_ty = b.record(
         "Viewport",
         &[
@@ -36,6 +48,7 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             ("colorGamut", str_ty),
             ("dynamicRange", str_ty),
             ("displayMode", str_ty),
+            ("fullscreen", bool_ty),
             ("arrangementAvailable", bool_ty),
             ("devicePosture", str_ty),
             ("horizontalViewportSegments", num),
@@ -46,8 +59,17 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             ("accessibilityTextSize", bool_ty),
             ("gpuTier", str_ty),
             ("segments", segs_ty),
+            ("anyPointer", kinds_ty),
+            ("anyHover", str_ty),
+            ("visualViewport", seen_ty),
+            ("differentiateWithoutColor", bool_ty),
+            ("showBorders", bool_ty),
+            ("orientationType", str_ty),
+            ("orientationAngle", num),
         ],
     );
+    let bad_seen = b.record("BadSeen", &[("pageTop", num)]);
+    let bad_seen_ty = b.record("BadVisual", &[("visualViewport", bad_seen)]);
     let empty_ty = b.record("Empty", &[]);
     let capped_ty = b.record("Capped", &[("segments", capped_segs_ty)]);
     let bad_field_ty = b.record("BadField", &[("unknownField", num)]);
@@ -68,26 +90,55 @@ fn viewport_project_covers_segments_preferences_overflow_fallback_and_refusals()
             points: [800.0, 600.0],
             safe_area: [10.0, 20.0, 30.0, 40.0],
             keyboard_height: 250.0,
-            preferences: 1 | 2 | (1 << 2) | 16 | (3 << 17) | (1 << 31),
+            preferences: 1
+                | 2
+                | (1 << 2)
+                | 16
+                | (3 << 17)
+                | (1 << 19)
+                | screen(3, false)
+                | (1 << 31),
             fold,
             ios_accessibility_text_size: Some(true),
         };
         let Value::Record(fields) = viewport::project(&plan, full_ty, &sample).unwrap() else {
             panic!("expected record");
         };
-        assert_eq!(fields.len(), 26);
+        assert_eq!(fields.len(), 34);
+        assert_eq!(fields[32], Value::str("landscape-secondary"));
+        assert_eq!(fields[33], Value::Number(270.));
+        assert_eq!(fields[30], Value::Bool(true));
+        assert_eq!(fields[31], Value::Bool(false));
+        // The tests run on a host with a mouse. A phone has only a finger.
+        assert_eq!(viewport::any_input(true), ("coarse", "none"));
+        assert_eq!(fields[27], Value::list(vec![Value::str("fine")]));
+        assert_eq!(fields[28], Value::str("hover"));
+        let seen = [1., 0., 0., 600., 800.].map(Value::Number);
+        assert_eq!(fields[29], Value::record(seen.to_vec()));
+        assert!(viewport::project(&plan, bad_seen_ty, &sample).is_none());
         assert_eq!(fields[0], Value::Number(800.0));
         assert_eq!(fields[8], Value::str("on"));
         assert_eq!(fields[9], Value::Bool(true));
         assert_eq!(fields[11], Value::str("more"));
         assert_eq!(fields[12], Value::str("dark"));
-        assert_eq!(fields[16], Value::Bool(true));
+        assert_eq!(fields[15], Value::str("browser"));
+        assert_eq!(fields[16], Value::Bool(false));
+        let full = viewport::Sample {
+            preferences: 2 << 11,
+            ..sample
+        };
+        let Value::Record(full) = viewport::project(&plan, full_ty, &full).unwrap() else {
+            panic!("expected record");
+        };
+        assert_eq!(full[15], Value::str("fullscreen"));
+        assert_eq!(full[16], Value::Bool(true));
+        assert_eq!(fields[17], Value::Bool(true));
         assert_eq!(
-            fields[17],
+            fields[18],
             Value::str(if count > 0 { "folded" } else { "continuous" })
         );
-        assert_eq!(fields[23], Value::Bool(true));
-        let Value::List(segs) = &fields[25] else {
+        assert_eq!(fields[24], Value::Bool(true));
+        let Value::List(segs) = &fields[26] else {
             panic!("expected segments list");
         };
         assert_eq!(segs.len(), usize::from(count));

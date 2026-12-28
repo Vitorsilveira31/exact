@@ -6,6 +6,7 @@
 
 use super::{capture_thunk, entry, known, lower_checked, Checked, Entry, Scope};
 use crate::plan::Plan;
+use exact_kernel_style::style::calc::ContainerUnit;
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 use std::cell::{Cell, OnceCell, RefCell};
@@ -247,9 +248,12 @@ impl Template {
             let before = &self.shape[..at];
             let start = before.strip_suffix(['+', '-']).unwrap_or(before);
             let after = &self.shape[at + 1..];
+            let unit = after.split([' ', ')', ',', '*', '/']).next().unwrap();
             (start.is_empty() || start.ends_with(['(', ',', ' ', ']', '*', '/']))
                 && (after.starts_with("px")
-                    || math && after.starts_with(['%', ' ', ')', ',', '*', '/']))
+                    || math
+                        && (after.starts_with(['%', ' ', ')', ',', '*', '/'])
+                            || ContainerUnit::parse(unit).is_some()))
         })
     }
 
@@ -312,7 +316,8 @@ fn numeric_css(
             .iter()
             .any(|prefix| t.shape.starts_with(prefix))
     });
-    let signed = matches!(id, Translate | TransformOrigin);
+    let factors = id == Scale && value.template.is_some();
+    let signed = factors || matches!(id, Translate | TransformOrigin);
     let grid = matches!(id, GridTemplateColumns | GridTemplateRows);
     if math || signed || grid || id == AspectRatio && value.template.is_some() {
         let error = || format!("{prop} needs numeric slots in a fixed template");
@@ -338,6 +343,10 @@ fn numeric_css(
         let accepted = match id {
             Translate | TransformOrigin => {
                 (1..=2).contains(&parts.len()) && parts.iter().all(|s| px(s))
+            }
+            Scale => {
+                let factor = |part: &&str| valid(part.strip_suffix('%').unwrap_or(part));
+                (1..=2).contains(&parts.len()) && parts.iter().all(factor)
             }
             AspectRatio => match shape.split_once('/') {
                 Some((width, height)) => valid(width.trim_ascii()) && valid(height.trim_ascii()),
@@ -399,6 +408,7 @@ fn numeric_css(
                     // alternative on the document root selects its viewport basis.
                     Some(unit)
                         if ["%", "em", "rem"].contains(&unit)
+                            || id == FontSize && ContainerUnit::parse(unit).is_some()
                             || exact_kernel_style::ViewportUnit::ALL
                                 .iter()
                                 .any(|u| u.name() == unit) =>

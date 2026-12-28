@@ -25,8 +25,8 @@ struct ExactAppFiles {
     }
   }
 
-  /// Opens the regular file `name` means, and answers its path and size.
-  func open(_ name: String) throws -> (file: FileHandle, path: String, size: Int) {
+  /// Opens the regular file `name` means, and answers its path and what `fstat` says of it.
+  func open(_ name: String) throws -> (file: FileHandle, path: String, info: stat) {
     // Split literal bytes so a combining mark cannot hide a separator.
     let parts = name.utf8.split(separator: UInt8(ascii: "/"), omittingEmptySubsequences: false)
       .map { String(decoding: $0, as: UTF8.self) }
@@ -59,7 +59,7 @@ struct ExactAppFiles {
     var info = stat()
     guard fstat(fd, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG)
     else { throw CocoaError(.fileReadCorruptFile) }
-    return (file, path, Int(info.st_size))
+    return (file, path, info)
   }
 
   /// The file for a player, which opens it again by its path. Only the app writes under its
@@ -79,5 +79,46 @@ struct ExactAppFiles {
     guard file.path.hasPrefix(root.path + "/"), FileManager.default.fileExists(atPath: file.path)
     else { return nil }
     return file
+  }
+}
+
+/// The file that a picture's bytes came from, as it was during the read (LLP 1240.003 D1).
+/// A write, or another file under the same name, changes the size, the times or the inode.
+struct AppImageFile {
+  fileprivate let path: String
+  fileprivate let info: stat
+
+  func same(_ now: stat) -> Bool {
+    func equal(_ a: timespec, _ b: timespec) -> Bool {
+      a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec
+    }
+    return info.st_dev == now.st_dev && info.st_ino == now.st_ino && info.st_size == now.st_size
+      && equal(info.st_mtimespec, now.st_mtimespec) && equal(info.st_ctimespec, now.st_ctimespec)
+  }
+
+  func same(_ other: AppImageFile) -> Bool { same(other.info) }
+
+  /// Whether the path still leads to this file, without links. A row asks this on the main
+  /// thread, so it is one call: a checked open costs about fifty times as much. Where a volume
+  /// counts in whole seconds, two quick writes can leave the same times, so the answer is no.
+  var isCurrent: Bool {
+    var now = stat()
+    return info.st_ctimespec.tv_nsec != 0
+      && fstatat(AT_FDCWD, path, &now, AT_SYMLINK_NOFOLLOW_ANY) == 0 && same(now)
+  }
+}
+
+extension ExactAppFiles {
+  /// The file is nil if something wrote to it during the read.
+  func imageBytes(_ name: String, limit: Int) throws -> (data: Data, file: AppImageFile?) {
+    let (file, path, info) = try open(name)
+    defer { try? file.close() }
+    let size = Int(info.st_size)
+    guard size > 0, size <= limit,
+      let data = try file.read(upToCount: size), data.count == size
+    else { throw CocoaError(.fileReadCorruptFile) }
+    let read = AppImageFile(path: path, info: info)
+    var now = stat()
+    return (data, fstat(file.fileDescriptor, &now) == 0 && read.same(now) ? read : nil)
   }
 }

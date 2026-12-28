@@ -1,0 +1,33 @@
+routes nav:
+  home "/":
+    note "/note" modal
+
+component App:
+  state query = ""
+  state recent = "plum"
+  action find(value: string):
+    query = value
+  action clear:
+    recent = ""
+  action keep:
+    recent = "fig"
+  action follow(url: string):
+    nav = push(nav, url)
+  action close:
+    nav = back(nav)
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            header:
+              h2 "Mail"
+              input type="search" value=query input=find aria-label="Find mail"
+              button "Clear" -exact-menu="search" press=clear
+            button recent -exact-menu="search" press=find(recent)
+            link "Note" href="/note" testId="open"
+            text query testId="echo"
+        if e.name == "note":
+          column navigationKey=`${e.id}` testId="note":
+            button "Keep" press=keep testId="keep"
+            button "Close" press=close testId="close"

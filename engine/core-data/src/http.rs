@@ -1,5 +1,111 @@
 //! The requests of HTTP sources, and the functions that build one and read its reply.
 use super::*;
+use alloc::sync::{Arc, Weak};
+use core::marker::Send;
+
+type Lease = Arc<spin::Once<Release>>;
+pub(super) struct Release(Option<Box<dyn FnOnce() + Send + Sync>>);
+
+impl core::fmt::Debug for Release {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("Release")
+    }
+}
+
+impl Drop for Release {
+    fn drop(&mut self) {
+        if let Some(f) = self.0.take() {
+            f();
+        }
+    }
+}
+
+/// A transport can tie a release action to one resource answer. Neither a late reply
+/// nor a copy of the address extends its lifetime (LLP 1162.003 D3).
+#[derive(Clone, Debug)]
+pub struct Picture(Weak<spin::Once<Release>>);
+
+impl Picture {
+    /// A picture has one release owner. Only the transport that accepts its answer
+    /// may register this callback, once across all clones.
+    pub fn on_release(&self, release: impl FnOnce() + Send + Sync + 'static) {
+        let release = Release(Some(Box::new(release)));
+        if let Some(lease) = self.0.upgrade() {
+            let mut installed = false;
+            lease.call_once(|| {
+                installed = true;
+                release
+            });
+            debug_assert!(installed, "picture already has a release owner");
+        }
+    }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+#[should_panic(expected = "picture already has a release owner")]
+fn a_picture_has_only_one_release_owner() {
+    let lease = Lease::default();
+    let picture = Picture(Arc::downgrade(&lease));
+    picture.on_release(|| {});
+    picture.clone().on_release(|| {});
+}
+
+/// A refresh keeps the last picture until its replacement commits.
+#[derive(Clone, Default)]
+pub(super) enum Http {
+    #[default]
+    Idle,
+    Asking(HttpRequest),
+    Picture {
+        asking: Option<Box<(HttpRequest, Lease)>>,
+        shown: Option<Lease>,
+    },
+}
+
+impl Http {
+    pub(super) fn ask(&self, work: &HttpWork) -> Self {
+        let request = work.request.clone();
+        match &work.picture {
+            Some(lease) => Self::Picture {
+                asking: Some(Box::new((request, lease.clone()))),
+                shown: match self {
+                    Self::Picture { shown, .. } => shown.clone(),
+                    _ => None,
+                },
+            },
+            None => Self::Asking(request),
+        }
+    }
+
+    pub(super) fn pending(&self) -> Option<&HttpRequest> {
+        match self {
+            Self::Idle => None,
+            Self::Asking(request) => Some(request),
+            Self::Picture { asking, .. } => Some(&asking.as_ref()?.0),
+        }
+    }
+
+    pub(super) fn finish(&mut self, answered: bool) {
+        if let Self::Picture { asking, shown } = self {
+            if let Some(next) = asking.take().filter(|_| answered) {
+                *shown = Some(next.1);
+            }
+        } else {
+            *self = Self::Idle;
+        }
+    }
+}
+
+impl HttpWork {
+    pub fn picture(&self) -> Option<Picture> {
+        self.picture
+            .as_ref()
+            .map(|lease| Picture(Arc::downgrade(lease)))
+    }
+}
+
+pub const REQUEST_BODIES: bool = cfg!(exact_request_bodies);
 
 pub type FetchRequest =
     fn(&Plan, &FetchesRow, &[Value], Option<&str>) -> Result<HttpRequest, Failure>;
@@ -40,6 +146,7 @@ pub struct HttpWork {
     pub request: HttpRequest,
     pub forced: bool,
     pub cacheable: bool,
+    pub(super) picture: Option<Lease>,
     /// The most milliseconds the whole request may take.
     #[cfg(exact_timeouts)]
     pub timeout: Option<u32>,

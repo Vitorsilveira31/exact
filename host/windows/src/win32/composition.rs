@@ -243,11 +243,56 @@ impl Surface {
                 #[cfg(not(feature = "quads"))]
                 unreachable!("only the hardware presenter accepts quads");
             }
+            #[cfg(feature = "surface-readback")]
+            let copy = std::env::var_os("EXACT_TEST_BACK_BUFFER")
+                .map(|path| readback(&self.context, &back, size).map(|bytes| (path, bytes)))
+                .transpose()?;
             self.chain.Present(0, DXGI_PRESENT(0)).ok()?;
             if changed {
                 self.composition.Commit()?;
             }
+            #[cfg(feature = "surface-readback")]
+            if let Some((path, bytes)) = copy {
+                std::fs::write(path, bytes)?;
+            }
             Ok(())
         }
     }
+}
+
+/// The private desktop test reads the active part of this app's own swap chain.
+/// A composition window has no redirection bitmap for PrintWindow.
+#[cfg(feature = "surface-readback")]
+fn readback(
+    context: &ID3D11DeviceContext,
+    back: &ID3D11Texture2D,
+    (width, height): (u32, u32),
+) -> Result<Vec<u8>> {
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    let mut staging = None;
+    let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+    let stride = width as usize * 4;
+    let mut pixels = Vec::with_capacity(stride * height as usize);
+    // SAFETY: Both textures have the same format and extent. Copy each active
+    // row while mapped, skipping any padding in the staging texture.
+    unsafe {
+        back.GetDesc(&mut desc);
+        assert!(width <= desc.Width && height <= desc.Height);
+        desc.Usage = D3D11_USAGE_STAGING;
+        desc.BindFlags = 0;
+        desc.MiscFlags = 0;
+        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ.0 as u32;
+        context
+            .GetDevice()?
+            .CreateTexture2D(&desc, None, Some(&mut staging))?;
+        let staging = staging.unwrap();
+        context.CopyResource(&staging, back);
+        context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))?;
+        for y in 0..height as usize {
+            let row = mapped.pData.cast::<u8>().add(y * mapped.RowPitch as usize);
+            pixels.extend_from_slice(std::slice::from_raw_parts(row, stride));
+        }
+        context.Unmap(&staging, 0);
+    }
+    Ok(pixels)
 }

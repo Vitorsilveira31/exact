@@ -103,6 +103,73 @@ fn nested_list_pages_to_completion() -> Result<()> {
     }
 }
 
+#[test]
+#[ignore = "launches an app on an owned simulator"]
+fn a_followed_reveal_answers_once_when_every_scroll_view_is_done() -> Result<()> {
+    let out = root().join(format!("target/reveal-ends-{}", std::process::id()));
+    let bundle = out.join("RevealEnds.app");
+    fs::create_dir_all(&bundle).map_err(|error| error.to_string())?;
+    let identifier = "org.exact.reveal-ends";
+    let plist = json!({
+        "CFBundleExecutable": "RevealEnds",
+        "CFBundleIdentifier": identifier,
+        "CFBundleName": "RevealEnds",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": "1.0",
+        "CFBundleVersion": "1",
+        "MinimumOSVersion": "17.0",
+        "UIApplicationSceneManifest": { "UIApplicationSupportsMultipleScenes": false },
+        "UIDeviceFamily": [1, 2],
+        "UILaunchScreen": {},
+    });
+    let info = bundle.join("Info.plist").display().to_string();
+    fs::write(&info, plist.to_string()).map_err(|error| error.to_string())?;
+    run("plutil", &strings(&["-convert", "xml1", &info]))?;
+    let executable = bundle.join("RevealEnds");
+    let sdk = run(
+        "xcrun",
+        &strings(&["--sdk", "iphonesimulator", "--show-sdk-path"]),
+    )?;
+    let target =
+        format!("{}-apple-ios17.0-simulator", std::env::consts::ARCH).replace("aarch64", "arm64");
+    let mut args = strings(&[
+        "swiftc",
+        "-parse-as-library",
+        "-sdk",
+        sdk.trim(),
+        "-target",
+        &target,
+        "-module-name",
+        "RevealEnds",
+        "-o",
+        &executable.display().to_string(),
+    ]);
+    for source in [
+        "apple/scene/RevealResults.swift",
+        "apple/reveal/RevealOffset.swift",
+        "apple/swift/Reveal.swift",
+        "apple/swift/RevealFollowing.swift",
+        "apple/tool/tests/nested_paging/RevealEnds.swift",
+    ] {
+        args.push(root().join(source).display().to_string());
+    }
+    exact_apple_tool::run_swift(&args, &out)?;
+    let product = Product {
+        bundle,
+        executable,
+        identifier: identifier.into(),
+        executable_bytes: 0,
+        bundle_bytes: 0,
+        ledger: Default::default(),
+    };
+    let mut device = Simulator::named(&format!("reveal-ends-{}", std::process::id()))?;
+    device.install(&product)?;
+    let report = device.launch_once(&product, "reveals.json", &[])?;
+    device.delete()?;
+    assert_eq!(report["failures"], json!([]));
+    Ok(())
+}
+
 #[derive(Clone, Copy)]
 struct Walk {
     scenario: &'static str,

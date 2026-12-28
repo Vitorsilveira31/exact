@@ -39,7 +39,7 @@ impl Lowerer<'_> {
         if layout != "value-row" {
             return err(
                 "lower-grouped-list",
-                "`requires` takes `\"value-row\"`, a title and a value as direct `text` children.",
+                "`requires` takes `\"value-row\"`, a title and a value as direct `text` children or as the `dt` and `dd` of one `dl`.",
                 required.span,
             );
         }

@@ -1,19 +1,21 @@
-const refNames=['aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'/*interest{*/,'data-exact-interestfor'/*}else{*//*}interest*/];
+const refNames=['aria-actions','aria-details','aria-controls','aria-describedby','aria-labelledby','aria-activedescendant','popovertarget','commandfor','data-transformdragfor'/*interest{*/,'data-exact-interestfor'/*}else{*//*}interest*/];
 const refAttrs=refNames.map(name=>'data-exact-ref-'+name);
 const refSelector=refAttrs.map(name=>'['+name+']').join(',');
 
-function mountedTarget(id,key,command){
+function mountedTarget(id,key,command/*copies{*/,copy/*}else{*//*}copies*/){
   const group=focusTargets.get(id);
   if(!group||!r.isConnected)return;
-  const targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/focusRowTargets(group.rows,key)??/*covered{*/liveTargets(group.nodes)/*}else{*/group.nodes/*}covered*/;
-  if(targets.size!==1)return;
+  /*copies{*/let/*}else{*/const/*}copies*/ targets=/*covered{*/command?commandTargets(group,key):/*}else{*//*}covered*/focusRowTargets(group.rows,key)??/*covered{*/liveTargets(group.nodes)/*}else{*/group.nodes/*}covered*/;
+  /*copies{*/// Each copy of a component names its own dialog. The number is the dialog's place in the app.
+  if(copy!=null)targets=new Set([...targets].filter(node=>/^n\d+/.exec(node.dataset.k)?.[0]==='n'+copy));
+  /*}else{*//*}copies*/if(targets.size!==1)return;
   const node=targets.values().next().value;
   /*covered{*/if(command&&inCoveredPage(node))return;
   /*}else{*//*}covered*/if(r.getRootNode().getElementById(node.id)===node)return node;
 }
-function mountedDialog([command,id],key){
+function mountedDialog([command,id/*copies{*/,copy/*}else{*//*}copies*/],key){
   refreshFocusRecords(focusObserver.takeRecords());
-  const node=mountedTarget(id,key,true);
+  const node=mountedTarget(id,key,true/*copies{*/,copy/*}else{*//*}copies*/);
   if(!(node instanceof HTMLDialogElement)||node.matches(':popover-open'))return;
   /*exits{*//*bound-dialog{*/if(command==='showModal')endBoundExit(node);
   /*}else{*//*}bound-dialog*/if(command==='showModal')node.dispatchEvent(new Event('exact-open'));
@@ -50,14 +52,14 @@ function mountedReferences(records){
       const raw=node.getAttribute(attr);
       if(raw===null)continue;
       const ids=raw.match(/[^\t\n\f\r ]+/g)??[];
-      const names=[];
+      const names=[]/*copies{*/,copies=refNames[i]==='commandfor'?JSON.parse(node.dataset.exactCopy??'[]'):[]/*}else{*//*}copies*/;
       for(const id of ids){
-        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,''));
-        if(!target)break;
+        const target=mountedTarget(id,node.dataset.k?.replace(/^n[0-9]+/,'')/*copies{*/,false,copies.find(([name])=>name===id)?.[1]/*}else{*//*}copies*/);
+        if(!target){if(i>1)break;continue;}
         names.push(target.id);
       }
       const name=refNames[i];
-      if(!ids.length||names.length!==ids.length||i>=3&&ids.length>1)node.removeAttribute(name);
+      if(!names.length||i>1&&(names.length!==ids.length||i>=5&&ids.length>1))node.removeAttribute(name);
       else if(node.getAttribute(name)!==names.join(' '))node.setAttribute(name,names.join(' '));
     }
   }

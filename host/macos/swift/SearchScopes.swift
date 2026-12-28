@@ -5,6 +5,10 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
   private(set) var nodeId: UInt32 = 0
   private var generation: UInt32 = 0
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
+
   func resetForRecycle(newId: UInt32) {
     nodeId = newId
     host = nil
@@ -17,10 +21,11 @@ final class MacSearchScopes: NSSegmentedControl, MacFormControl {
     self.host = host
     nodeId = id
     generation = scene.node(id)?.generation ?? 0
-    let (titles, selected) = scene.searchOptions(id)
+    let (titles, enabled, selected) = scene.searchOptions(id)
     if segmentCount != titles.count { segmentCount = titles.count }
     for (index, title) in titles.enumerated() {
       setLabel(title, forSegment: index)
+      setEnabled(enabled[index], forSegment: index)
     }
     selectedSegment = selected
     setAccessibilityLabel(label)

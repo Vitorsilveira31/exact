@@ -26,6 +26,8 @@ use std::borrow::Cow;
 #[derive(Default)]
 pub(crate) struct Writer {
     pub commands: Vec<Command>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub starts: Option<Vec<(usize, usize)>>,
     pub bytes: Vec<u8>,
     /// Bytes written to buffers and textures.
     pub written: u64,
@@ -405,6 +407,11 @@ impl Renderer {
         } else if self.gpu.zero_base.has_groups() {
             self.gpu.zero_base.release_groups(&mut w);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(profile) = &mut self.profile {
+            profile.begin_frame(passes.len());
+            w.starts = Some(Vec::new());
+        }
         let mut scene_pixels = facts.pixels;
         // Each texture a pass of this frame drew, and the matrix it drew through.
         let mut drawn: Vec<(&'static str, [f32; 16])> = Vec::new();
@@ -682,6 +689,8 @@ impl Renderer {
                 reads,
                 pass: n as u32,
             };
+            #[cfg(not(target_arch = "wasm32"))]
+            let begin = w.commands.len();
             if let Some([x, y, width, height]) = pass.tile.filter(|_| !FIXED) {
                 w.push(Command::BeginRenderPass(desc));
                 if !self.fault(RenderFault::TileViewportSkipped) {
@@ -775,6 +784,17 @@ impl Renderer {
                         }
                     }
                 }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(profile) = &mut self.profile {
+                profile.finish_pass(
+                    &mut w,
+                    begin,
+                    n as u32,
+                    samples,
+                    pass.tile.is_some(),
+                    integer_grid.is_some(),
+                );
             }
             w.push(Command::EndRenderPass);
             self.counters.passes += 1;

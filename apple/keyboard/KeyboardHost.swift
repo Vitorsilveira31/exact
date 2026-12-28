@@ -4,20 +4,36 @@ import UIKit
 // The controller owns the observer so sessions without keyboard support carry no state.
 @MainActor
 final class KeyboardHost: NSObject {
-  private weak var controller: ScreenController?
+  weak var controller: ScreenController?
   private let onRest: ((SessionView) -> Void)?
   private weak var pendingWindow: UIWindow?
   private var generation: UInt = 0
   private weak var owner: SessionView?
   private weak var editor: UIView?
-  private var observedFrame: CGRect?
+  private(set) var observedFrame: CGRect?
+  // Where a finger holds the docked keyboard, in the root. UIKit reports the next frame when it lifts.
+  var heldFrame: CGRect?
+  // The list under that finger, until the page has the next frame.
+  weak var draggedList: UIScrollView?
+  weak var sheetTransition: UIViewControllerTransitionCoordinator?
   private var undockedFrame: CGRect?
-  private var laidOutMinY: CGFloat?
+  private(set) var laidOutMinY: CGFloat?
+  #if !VIEWPORT
+    fileprivate var fitting = false
+  #endif
   private weak var resize: UIViewPropertyAnimator?
+  #if FIELD && SCROLL
+    private struct Lead {
+      weak var scroll: UIScrollView?
+      weak var field: UIView?
+      let from, to: CGFloat
+    }
+    private var lead: Lead?
+  #endif
 
   private static let key = Unmanaged.passUnretained(KeyboardHost.self as AnyObject).toOpaque()
 
-  private static func attached(to controller: ScreenController) -> KeyboardHost? {
+  static func attached(to controller: ScreenController) -> KeyboardHost? {
     objc_getAssociatedObject(controller, key) as? KeyboardHost
   }
 
@@ -146,16 +162,20 @@ final class KeyboardHost: NSObject {
         tryMove(cursor.minX - max(keys.maxX, exposed.minX), enterY)
         if best.isFinite { choice = (scroll, target) }
       }
-      if let (port, offset) = choice { port.setContentOffset(offset, animated: false) }
+      if let (port, offset) = choice {
+        endRevealTravel(port)
+        port.setContentOffset(offset, animated: false)
+      }
     }
 
     // A phone browser centres the focused field in the space above the keys, which leaves room for
     // the button after it. Scroll that far unless the document ends sooner.
-    private func showWhatFollows(in window: UIWindow) {
+    private func showWhatFollows(in window: UIWindow, grown: Lead? = nil) {
       guard let input = activeEditor(in: window), let root = controller?.viewIfLoaded,
         let keys = openKeyboardMinY(in: root),
         let owner = controller?.sessions.first(where: { Self.owns(input, in: $0) }),
-        let scroll = sequence(first: input, next: { $0.superview }).dropFirst().lazy
+        let scroll = grown?.scroll
+          ?? sequence(first: input, next: { $0.superview }).dropFirst().lazy
           .compactMap({ $0 as? UIScrollView })
           .first(where: {
             $0.contentSize.height > $0.bounds.inset(by: $0.adjustedContentInset).height
@@ -168,8 +188,30 @@ final class KeyboardHost: NSObject {
       let bottom = min(clear.maxY, scroll.convert(CGPoint(x: 0, y: keys), from: root).y)
       let field = input.convert(input.bounds, to: scroll)
       let room = bottom - clear.minY
-      let travel = min(field.midY + room / 2, scroll.contentSize.height) - bottom
-      if field.height < room, travel > 0 { scroll.contentOffset.y += travel }
+      guard field.height < room else { return }
+      // Opening the keyboard and focusing the field both place it. Measure from the same start.
+      let (offset, rest) = (scroll.contentOffset.y, scroll.adjustedContentInset.top)
+      let same = lead?.scroll === scroll && lead?.field === input && lead?.to == offset + rest
+      let from = (grown ?? (same ? lead : nil)).map { $0.from - rest } ?? offset
+      let end = min(field.midY + room / 2, scroll.contentSize.height)
+      let target = max(from, offset + end - bottom)
+      if target > offset || (grown != nil && target < offset) { scroll.contentOffset.y = target }
+      lead = Lead(
+        scroll: scroll, field: input, from: from + rest, to: scroll.contentOffset.y + rest)
+    }
+
+    // UIKit can grow a sheet after its keyboard opens. Place the field again in the larger
+    // space, unless the reader has scrolled since.
+    fileprivate func placeAgain(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
+      guard let lead, lead.to > lead.from, let scroll = lead.scroll, let window = scroll.window,
+        abs(scroll.contentOffset.y + scroll.adjustedContentInset.top - lead.to) < 0.5,
+        !scroll.isDecelerating, let id = UInt32(exactly: scroll.tag), framing.contains(id),
+        owner.views[id] === scroll, lead.field === activeEditor(in: window)
+      else { return nil }
+      let height = scroll.bounds.height
+      return {
+        if scroll.bounds.height > height { self.showWhatFollows(in: window, grown: lead) }
+      }
     }
 
     @objc private func focusMoved(_ note: NSNotification) {
@@ -258,6 +300,8 @@ final class KeyboardHost: NSObject {
 
   private func applyKeyboardFrame(_ rect: CGRect, info: [AnyHashable: Any]? = nil) {
     if onRest != nil { cancelPending() }
+    heldFrame = nil
+    defer { draggedList = nil }
     let moved = observedFrame != rect && undockedFrame != rect
     if rect == .zero || (moved && !rect.isEmpty) { undockedFrame = nil }
     observedFrame = rect
@@ -275,8 +319,7 @@ final class KeyboardHost: NSObject {
     if resized {
       root.setNeedsLayout()
       guard let window = root.window else { return }
-      // A zero-duration dismissal would add the unfinished motion to the restored frame.
-      if let resize, resize.state == .active { resize.stopAnimation(true) }
+      prepareResize(to: minY)
       if let duration = info?[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval,
         duration.isFinite, duration > 0
       {
@@ -288,11 +331,7 @@ final class KeyboardHost: NSObject {
           ? UIViewPropertyAnimator(duration: duration, dampingRatio: 1)
           : UIViewPropertyAnimator(duration: duration, curve: .init(rawValue: raw) ?? .easeInOut)
         animator.addAnimations {
-          root.layoutIfNeeded()
-          #if VIEWPORT
-            // A session that keeps its size can still read the keyboard.
-            for view in controller.sessions { view.publishLayout() }
-          #endif
+          self.fitPage(controller)
           #if FIELD && SCROLL
             if opened { self.showWhatFollows(in: window) }
           #endif
@@ -311,6 +350,42 @@ final class KeyboardHost: NSObject {
       if moved, minY == nil, !rect.isEmpty, let window = root.window {
         revealActive(in: window)
       }
+    #endif
+  }
+
+  func prepareResize(to minY: CGFloat?) {
+    #if FIELD && SCROLL
+      // The space a shorter keyboard leaves must not move the form.
+      if (minY ?? .infinity) > (laidOutMinY ?? .infinity) { lead = nil }
+    #endif
+    // A layout without a duration would add the unfinished motion to its frames.
+    guard let resize, resize.state == .active else { return }
+    resize.stopAnimation(true)
+    #if SCROLL
+      // A reveal that travels with this resize stops where it is too. A finger keeps its list.
+      for session in controller?.sessions ?? [] {
+        for case let port as UIScrollView in session.views.values
+        where !port.isTracking && !port.isDragging { endRevealTravel(port) }
+      }
+    #endif
+  }
+
+  // Finish the new layout in this turn.
+  func fitPage(_ controller: ScreenController) {
+    // UIKit ends an overscroll when the height changes. One at the start of the dragged list
+    // does not depend on the height, and the bounce goes on from it.
+    let list = draggedList.flatMap { $0.contentOffset.y < -$0.adjustedContentInset.top ? $0 : nil }
+    let start = list?.contentOffset.y ?? 0
+    defer { list?.contentOffset.y = start }
+    #if VIEWPORT
+      controller.view.layoutIfNeeded()
+      // A session that keeps its size can still read the keyboard.
+      for view in controller.sessions { view.publishLayout() }
+    #else
+      let previous = fitting
+      fitting = true
+      defer { fitting = previous }
+      controller.view.layoutIfNeeded()
     #endif
   }
 
@@ -455,7 +530,7 @@ final class KeyboardHost: NSObject {
     return (docked ? 2 : 3, rect)
   }
 
-  private static func observer(for host: UIView) -> KeyboardHost? {
+  fileprivate static func observer(for host: UIView) -> KeyboardHost? {
     var at: UIResponder? = host.next
     while let current = at, !(current is ScreenController) { at = current.next }
     guard let screen = at as? ScreenController else { return nil }
@@ -473,8 +548,9 @@ final class KeyboardHost: NSObject {
     return overlap.isEmpty ? .zero : overlap
   }
 
-  private func resolve(_ screenRect: CGRect, in root: UIView) -> (frame: CGRect, docked: Bool) {
+  func resolve(_ screenRect: CGRect, in root: UIView) -> (frame: CGRect, docked: Bool) {
     guard !screenRect.isEmpty else { return (.zero, false) }
+    if let heldFrame { return (heldFrame, true) }
     let local =
       root.window.map { root.convert(screenRect, from: $0.screen.coordinateSpace) }
       ?? root.convert(screenRect, from: nil)
@@ -502,6 +578,20 @@ final class KeyboardHost: NSObject {
     return (CGRect(x: bounds.minX, y: guide.minY, width: bounds.width, height: guide.height), true)
   }
 }
+
+#if !VIEWPORT
+  // An app that reads no viewport publishes a layout only while the keyboard resizes it.
+  @MainActor func publishesLayout(_ host: SessionView) -> Bool {
+    KeyboardHost.observer(for: host)?.fitting == true
+  }
+#endif
+
+#if FIELD && SCROLL
+  @MainActor func placeFieldAgain(in owner: SessionView, framing: Set<UInt32>) -> (() -> Void)? {
+    framing.isEmpty
+      ? nil : KeyboardHost.observer(for: owner)?.placeAgain(in: owner, framing: framing)
+  }
+#endif
 
 #if FIELD && SCROLL && VIEWPORT
   extension KeyboardHost {
@@ -657,6 +747,7 @@ final class KeyboardHost: NSObject {
             var target = scroll.contentOffset
             let end = scroll.contentSize.height + inset.bottom - scroll.bounds.height
             target.y = max(-inset.top, min(end, target.y + field.maxY - opening.maxY))
+            endRevealTravel(scroll)
             scroll.setContentOffset(target, animated: false)
             continue
           }
@@ -668,4 +759,5 @@ final class KeyboardHost: NSObject {
 #endif
 
 @inline(__always) private func followsKeyboardGuide<T: UIViewController>(_: T) -> Bool { false }
-@inline(__always) private func keyboardGuideMoved<T: UIViewController>(_: T) {}
+@inline(__always) func keyboardGuideMoved<T: UIViewController>(_: T) {}
+private func endRevealTravel(_: some UIScrollView) {}

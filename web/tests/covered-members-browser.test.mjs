@@ -2,9 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cdpBrowser } from '../../tools/browser/launch.mjs';
 import { documentFor } from './routes-publication.mjs';
-import { fixtureReady } from './support/browser.mjs';
+import { fixtureReady, turnBrowser } from './support/browser.mjs';
 import { countPayloadReads, countVisibleComparisons, instrument, once, renewed, scopeCovered } from './support/covered-members.mjs';
 import { checkedSource, inlineDevelopment } from './support/route-scripts.mjs';
 
@@ -53,7 +52,7 @@ describe('covered collection membership', () => {
       }
       return new Response(served, { headers: { 'content-type': 'text/html' } });
     } });
-    browser = await cdpBrowser();
+    browser = await turnBrowser();
   }, 120000);
   afterAll(async () => {
     await browser?.close();

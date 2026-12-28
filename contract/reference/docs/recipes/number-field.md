@@ -8,6 +8,7 @@ Read a typed amount or count, check it as the person types and dismiss the numbe
 
 On iOS and macOS, `input type="number"` is an editable field without a stepper.
 To change a count without typing, add buttons beside the field as in `contract vocab stepper`.
+For a number from `min` to `max`, both systems have their own: `contract vocab native-stepper`.
 
 On iPhone, request the decimal pad with `inputmode="decimal"` for Bill and the
 number pad with `inputmode="numeric"` for People. The field holds the text as

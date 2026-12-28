@@ -93,7 +93,7 @@ impl HostSupportTable {
                         .write_provider_tail(provider, &mut tail_buf)
                         .map_err(digest_err)?;
                     for ts in &targets {
-                        let status = match ts.refusal_for_slice(&slice.name) {
+                        let status = match schema.slice_refusal(ts, &slice.name) {
                             None => DeclaredSupportStatus::Supported {
                                 binding: ts.binding.clone().unwrap_or_default(),
                             },

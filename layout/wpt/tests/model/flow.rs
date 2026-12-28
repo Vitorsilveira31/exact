@@ -125,6 +125,82 @@ pub(super) fn labels(
     Ok(independent_text(doc, styles, computed, has_generated_boxes).unwrap_or_default())
 }
 
+// The fixed widths in each column fill the viewport, so text and spaces cannot
+// change the column's fit-content width (CSS Sizing 3 §5.1). Spaces still
+// decide where later boxes wrap, so only the first one has a known offset.
+pub(super) fn flex_body_labels(
+    doc: &Document<'_>,
+    styles: &[Resolved],
+    computed: &[parity::Computed],
+    generated: bool,
+) -> Option<BTreeSet<usize>> {
+    let body = doc.elements.iter().position(|e| e.name == "body")?;
+    if generated || doc.quirks || !doc.stable_when_logging() || !styles[0].normal_flow_path {
+        return None;
+    }
+    let mut labels = BTreeSet::new();
+    let mut first_items = BTreeMap::new();
+    let mut widths = BTreeMap::new();
+    for (i, cascade) in doc.cascades().enumerate().skip(body) {
+        let node = &doc.elements[i];
+        if super::metadata(&node.name) {
+            continue;
+        }
+        let parent = node.parent?;
+        let column = parent == body;
+        let item = !column && doc.elements[parent].parent == Some(body);
+        let style = &computed[i].style;
+        let rules = cascade.ok()?.physical(Writing::default());
+        let allowed = rules.iter().all(|(key, value)| match key.as_str() {
+            "display" if i == body => true,
+            "flex-direction" if i == body => value == "column",
+            "flex-wrap" if i == body => value == "nowrap",
+            "align-self" => column,
+            "display" => item && value == "inline-block",
+            "width" => item,
+            _ => i == body && margin(key),
+        });
+        if !allowed
+            || style.writing != Writing::default()
+            || (i != body && node.name != "div")
+            || (!item
+                && node
+                    .children
+                    .iter()
+                    .any(|c| matches!(c, Child::Text(t) if !css_whitespace(t))))
+        {
+            return None;
+        }
+        if i == body {
+            if !rules.contains_key("flex-direction")
+                || !style
+                    .margin
+                    .into_iter()
+                    .all(LengthValue::is_nonneg_finite_px)
+            {
+                return None;
+            }
+        } else if column {
+            widths.insert(i, 0.);
+            labels.insert(i);
+        } else if item && style.display == Display::InlineBlock {
+            let LengthValue::Px(width) = style.size[0] else {
+                return None;
+            };
+            first_items.entry(parent).or_insert(i);
+            *widths.get_mut(&parent)? += width;
+            labels.insert(i);
+        } else {
+            return None;
+        }
+    }
+    (widths.values().all(|&total| total >= crate::VIEWPORT[0])
+        && crate::compare::only_horizontal_offsets(doc, |i| {
+            widths.contains_key(&i) || first_items.values().any(|&first| first == i)
+        }))
+    .then_some(labels)
+}
+
 fn empty_log(doc: &Document<'_>, styles: &[Resolved], body: usize, i: usize) -> bool {
     let log = &doc.elements[i];
     log.parent == Some(body)

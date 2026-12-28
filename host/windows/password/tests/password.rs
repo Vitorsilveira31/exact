@@ -32,7 +32,7 @@ fn seeded_password_mask_never_uses_input_as_display_text() {
     for n in [8, 64] {
         let input = "a\u{301}👩‍🚀東".repeat(n);
         let mut password = Password::new(FIELD, 9, &input, 1024).unwrap();
-        password.select(2..7).unwrap();
+        assert_eq!(password.select_command([2, 7]).unwrap(), 1..2);
         let mask = password.mask();
         let expected = "•".repeat(3 * n);
         assert_ne!(input, expected);
@@ -86,5 +86,17 @@ fn seeded_joined_bullet_keeps_typing_and_deletion_on_its_visible_edge() {
         assert_eq!(password.delete(true).unwrap().unwrap().replaced, 5..6);
         assert_eq!(password.delete(false).unwrap().unwrap().replaced, 0..5);
         assert!(password.mask().text.is_empty());
+    }
+}
+
+#[test]
+fn an_action_selects_whole_bullets_even_inside_a_grapheme() {
+    for text in ["a\u{301}", "👍🏽"] {
+        let mut password = Password::new(FIELD, 1, text, 8).unwrap();
+        assert_eq!(password.select_command([0, 1]), Ok(0..1));
+        assert_eq!(
+            password.insert("X").unwrap().unwrap().replaced,
+            0..text.encode_utf16().count()
+        );
     }
 }

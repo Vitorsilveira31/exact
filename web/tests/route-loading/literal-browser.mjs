@@ -85,11 +85,11 @@ export function countDoors() {
   };
 }
 
-export function publishLiteral(work, name, source, cli, dev = false, webRoutes) {
+export function publishLiteral(work, name, source, cli, dev = false, webRoutes, grants) {
   const app = join(work, name);
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
-  writeFileSync(join(app, 'app.json'), webRoutes ? JSON.stringify({...JSON.parse(manifest), web_routes: webRoutes}) : manifest);
+  writeFileSync(join(app, 'app.json'), JSON.stringify({...JSON.parse(manifest), web_routes: webRoutes, grants}));
   const out = join(app, 'site');
   const run = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json',
     ...(dev ? ['--dev'] : [])], {cwd: root});

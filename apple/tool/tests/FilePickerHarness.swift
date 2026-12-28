@@ -10,6 +10,11 @@ precondition(PickedFiles.types("audio/*,video/*") == [.audio, .movie])
 precondition(PickedFiles.types(" image/*, .PNG, text/plain ") == [.image, .png, .plainText])
 precondition(PickedFiles.types("") == [.data])
 
+let mp4 = PickedFiles.types(".mp4, .MP4, video/mp4")
+precondition(mp4.contains(.mpeg4Movie) && mp4.contains(.mpeg4Audio))
+precondition(Set(mp4).count == mp4.count)
+precondition(!mp4.contains { UTType.pdf.conforms(to: $0) })
+
 let manager = FileManager.default
 let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 try manager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -27,6 +32,9 @@ for i in 0..<2 {
   let saved = try Data(contentsOf: selection.directory.appendingPathComponent(String(i)))
   precondition(saved == data)
 }
+let limit = 1 << 53
+precondition((try? PickedFiles.Part.checkedSize(limit - 1)) == limit - 1)
+precondition((try? PickedFiles.Part.checkedSize(limit)) == nil)
 let link = root.appendingPathComponent("link")
 try manager.createSymbolicLink(at: link, withDestinationURL: source)
 for urls in [
@@ -40,6 +48,12 @@ for urls in [
 let kept = try manager.contentsOfDirectory(
   atPath: selection.directory.deletingLastPathComponent().path)
 precondition(kept == [selection.directory.lastPathComponent])
+let second = root.appendingPathComponent("missing")
+try data.write(to: second)
+let retry = try PickedFiles.copy([source, second], under: root)
+precondition(retry.paths.count == 2 && retry.directory != selection.directory)
+let previous = try Data(contentsOf: selection.directory.appendingPathComponent("0"))
+precondition(previous == data)
 
 final class UIDocumentPickerViewController {}
 struct NativeTarget {}

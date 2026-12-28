@@ -1,0 +1,19 @@
+component App:
+  state page = 2
+  state cups = 1
+  state spoken = true
+  action turn(n: number):
+    page = n
+  action pour(n: number):
+    cups = n
+  action quiet:
+    spoken = false
+  view:
+    column width=300:
+      input type="range" min=1 max=5 step=1 value=page input=turn aria-label="Page" aria-valuetext=(spoken ? `${page} of 5` : "") testId="page"
+      input type="range" appearance="-exact-stepper" min=0 max=8 step=1 value=cups input=pour aria-label="Cups" aria-valuetext=(cups == 1 ? "1 cup" : `${cups} cups`) testId="cups"
+      input type="range" min=0 max=9 value=cups aria-label="Plain" testId="plain"
+      button "Quiet" press=quiet testId="quiet"
+      list virtualized=true height=20 estimated-item-height=20:
+        for row in ["row"] key=row:
+          text row

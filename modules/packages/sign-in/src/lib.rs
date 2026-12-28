@@ -17,7 +17,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
-pub const PACKAGE_ID: &str = "@exact/sign-in";
+pub use exact_module_schema::local::SIGN_IN as PACKAGE_ID;
 
 /// Required by the `google` slice: the server (web) OAuth client the slice's grant names.
 pub const GOOGLE_SERVER_CLIENT_ID_KEY: &str = "google.serverClientId";
@@ -52,6 +52,8 @@ pub struct SignInAssertion {
     pub provider: SignInProvider,
     pub identity_token: String,
     pub authorization_code: Option<String>,
+    pub email: Option<String>,
+    pub full_name: Option<String>,
     pub user_id: String,
     pub hashed_nonce: String,
 }
@@ -117,6 +119,13 @@ pub fn verify_assertion_nonce(
 }
 
 pub fn schema() -> ModuleSchema {
+    let apple_sources = |target| BundleContribution::AdapterSources {
+        target,
+        paths: vec![
+            "swift/ExactSignIn.swift".into(),
+            "swift/AppleProvider.swift".into(),
+        ],
+    };
     ModuleSchema {
         package_id: PACKAGE_ID.into(),
         kind: ModuleKind::FirstParty,
@@ -151,8 +160,26 @@ pub fn schema() -> ModuleSchema {
                     optional: false,
                     doc: "Stable provider subject identifier.".into(),
                 },
+                FieldDecl {
+                    name: "authorizationCode".into(),
+                    ty: TypeRef::String { max_bytes: Some(4096) },
+                    optional: true,
+                    doc: "Single-use code for the server to exchange with Apple.".into(),
+                },
+                FieldDecl {
+                    name: "email".into(),
+                    ty: TypeRef::String { max_bytes: Some(1024) },
+                    optional: true,
+                    doc: "Address shared at first consent.".into(),
+                },
+                FieldDecl {
+                    name: "fullName".into(),
+                    ty: TypeRef::String { max_bytes: Some(4096) },
+                    optional: true,
+                    doc: "Formatted name shared at first consent.".into(),
+                },
             ],
-            doc: "Verified native sign-in assertion.".into(),
+            doc: "Sign-in assertion for the server to verify.".into(),
         }],
         enums: vec![
             EnumDecl {
@@ -180,11 +207,15 @@ pub fn schema() -> ModuleSchema {
                 grants: vec![GrantSpec::Capability {
                     name: "signin.apple".into(),
                 }],
-                contributions: vec![BundleContribution::Entitlement {
-                    key: "com.apple.developer.applesignin".into(),
-                    value: "Default".into(),
-                    privileged: false,
-                }],
+                contributions: vec![
+                    BundleContribution::Entitlement {
+                        key: "com.apple.developer.applesignin".into(),
+                        value: "Default".into(),
+                        privileged: false,
+                    },
+                    apple_sources(Target::Ios),
+                    apple_sources(Target::Macos),
+                ],
                 required_config_keys: vec!["apple.clientId".into()],
                 doc: "Native Sign in with Apple capability slice.".into(),
             },
@@ -246,7 +277,7 @@ pub fn schema() -> ModuleSchema {
                     supported: true,
                     min_os: None,
                     refusal_reason: Some(
-                        "Sign in with Apple is not offered on Android; Android serves the google slice.".into(),
+                        "Sign in with Apple is not offered natively on Android. Use the web flow with Sign in with Apple JS.".into(),
                     ),
                     binding: Some("GoogleCredentialManager".into()),
                     predicates: vec![SupportPredicate {
@@ -303,7 +334,14 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Named {
                     name: "SignInCredential".into(),
                 },
-                errors: vec!["Cancelled".into(), "NonceMismatch".into()],
+                errors: vec![
+                    "Cancelled".into(),
+                    "NonceMismatch".into(),
+                    "MissingEntitlement".into(),
+                    "AccountUnavailable".into(),
+                    "SignInFailed".into(),
+                    "InvalidCredential".into(),
+                ],
                 resources: vec![ResourceKey::new(PACKAGE_ID, "apple-sheet")],
                 coordinators: vec![],
                 contention: ContentionPolicy::Busy,
@@ -334,7 +372,7 @@ pub fn schema() -> ModuleSchema {
                 result: TypeRef::Named {
                     name: "AppleCredentialState".into(),
                 },
-                errors: vec![],
+                errors: vec!["MissingEntitlement".into()],
                 resources: vec![],
                 coordinators: vec![],
                 contention: ContentionPolicy::Queue,
@@ -418,6 +456,7 @@ impl L1Reducer for SignInReducer {
                     result: Ok(json!({
                         "provider": "apple",
                         "identityToken": "double-apple-jwt",
+                        "authorizationCode": "double-apple-code",
                         "userId": "apple-user-001",
                     })),
                 }],

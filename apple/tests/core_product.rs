@@ -140,7 +140,7 @@ fn hello_plain_and_styled_sessions_agree_and_use_the_supplied_measurement() {
     assert_ne!(on_core(Box::new(Wide))[1], observed[1]);
 }
 
-/// The stampable `dev-device` dynamic-core host (`exact_core_dynamic`, `StyleColumn::Web`)
+/// The stampable `dev-device` dynamic-core host (`exact_core_dynamic`, `StyleColumn::Ios`)
 /// boots `apps/notes` (including queuing its HTTPS `allNotes` fetch through `URLSession`)
 /// and `apps/apple-tabs` / `apps/product-tabs` cleanly without per-app link generation
 /// (`LLP 1242` D2.2, `P11`).

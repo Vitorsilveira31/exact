@@ -433,6 +433,7 @@ impl<'a, 'h> Run<'a, 'h> {
         path: &str,
         rows: usize,
         guard_unchanged: bool,
+        may_stand: bool,
     ) -> bool {
         let (parts, reads) = scope.siblings().unwrap();
         let bytes = parts.begin(
@@ -443,9 +444,11 @@ impl<'a, 'h> Run<'a, 'h> {
             exact_plan::strings::MAX_STRING - self.budget.0,
             guard_unchanged,
             |outer| {
-                self.hook
-                    .as_deref_mut()
-                    .is_none_or(|h| h.retain(path, outer))
+                may_stand
+                    && self
+                        .hook
+                        .as_deref_mut()
+                        .is_none_or(|h| h.retain(path, outer))
             },
         );
         if let Some(bytes) = bytes {
@@ -478,12 +481,13 @@ impl Region {
         &self,
         p: &Plan,
         scope: &mut dyn Scope,
-        (region, path, watch_row): (u32, &str, Option<u32>),
+        (region, path, watch_row, subject): (u32, &str, Option<u32>, Option<Value>),
         run: &mut Run<'_, '_>,
         mut emit: impl FnMut(usize, String, &mut Item<'_>, &mut Run<'_, '_>) -> Result<(), Trap>,
     ) -> Result<(), Trap> {
-        let subject = match (&self.subject, watch_row) {
-            (body, Some(_)) => run.evaluate(body, p, scope, watch_row)?,
+        let subject = match (subject, watch_row) {
+            (Some(subject), _) => subject,
+            (_, Some(_)) => run.evaluate(&self.subject, p, scope, watch_row)?,
             _ => self.subject(p, scope, &mut run.scratch)?,
         };
         let mismatch = Trap::TypeMismatch {
@@ -527,7 +531,7 @@ impl Region {
             }
         }
         let mut addresses = keys
-            .numbered(&template::Fresh, 0)
+            .numbered(&template::Fresh(0), 0)
             .map(|id| template::address(path, &id));
         let mut buffered = Vec::new();
         if let Some((parts, _)) = scope.siblings() {
@@ -588,7 +592,7 @@ impl Region {
         }
         let mut keyed = Vec::new();
         let mut keys = Keys::default();
-        let mut budget = Budget(0);
+        let mut budget = Budget(kept.charged());
         let key_pc = key.return_pc();
         let direct_item_key = key.direct_item0();
         for (index, value) in items.iter().enumerate() {

@@ -22,7 +22,7 @@ makes a parameterized route's pages at build time only from a `pages=` list.
 
 `exact --static-web build . --out dist` (or `exact build web --out dist`) writes the site to
 `dist/`, and `exact dev` serves it locally on loopback with live reload. From a checkout,
-`exact --static-web build . --out dist --json > dist.json` followed by
+either command with `--json > dist.json` followed by
 `bun web/serve/serve.mjs --publication dist` serves the built publication with its recorded
 per-document Content Security Policy (see `web/AUTHORING.md`). Add
 `--page-data https://example.com`, with the origin visitors open, to send the JSON a page asks for

@@ -312,6 +312,7 @@
     {"id": 314, "name": "smartQuotes", "kind": "bool"},
     {"id": 315, "name": "smartDashes", "kind": "bool"},
     {"id": 316, "name": "textReplacement", "kind": "bool"},
+    {"id": 386, "name": "smartInsertDelete", "kind": "bool"},
     {"id": 317, "name": "searchResultsPlacement", "kind": "str"},
     {"id": 318, "name": "springload", "kind": "bool"},
     {"id": 319, "name": "draggable", "kind": "bool"},
@@ -393,7 +394,7 @@
       "id": 8,
       "name": "groupedRowSeparator",
       "kind": "bool",
-      "_comment": "@ref LLP 1084 D7: set by Contract, never written by an author, on each row of a grouped list's card (`contract/lower/src/grouped.rs`). The platform's separator under the row is decoration, not a border: drawn in the platform's colour (`grouped-separator`) from the row's content edge to `grouped-separator-end` before its trailing edge, under its children, taking no layout. `Kernel::grouped_separator` says where, and whether: not under the last row, and not where its author wrote the edge (`Kernel::row_separator`'s rule)."
+      "_comment": "@ref LLP 1084 D7: set by Contract, never written by an author, on each row of a grouped list's card (`contract/lower/src/grouped.rs`). The platform's separator under the row is decoration, not a border: drawn in the platform's colour (`grouped-separator`) from the row's content edge to `grouped-separator-end` before its trailing edge, under its children, taking no layout. `Kernel::grouped_separator` says where, and whether: not under the last row, and not where its author wrote the edge (`Kernel::row_separator`'s rule). `false` is on a title after artwork, where the line under its row starts (`contract/lower/src/grouped/title.rs`)."
     },
     {
       "id": 9,
@@ -1524,7 +1525,7 @@
       "id": 225,
       "name": "listStyle",
       "kind": "str",
-      "_comment": "@ref LLP 1084 D2: a grouped list's style, `inset-grouped`, `grouped` or `plain`; set by Contract on every `list` whose author wrote one of them, on the list or in its class (UICollectionLayoutListConfiguration.Appearance on iOS). `listStyle=\"none\"`, rows of the author's own drawing, sets no prop: it is CSS's `appearance: none` on the list."
+      "_comment": "@ref LLP 1084 D2: a grouped list's style, `inset-grouped`, `grouped` or `plain`; set by Contract on every `list` whose author wrote one of them, on the list or in its class (UICollectionLayoutListConfiguration.Appearance on iOS). The words an author writes after the style (`compact`, `readable`) change the sheet and are not in the prop. `listStyle=\"none\"`, rows of the author's own drawing, sets no prop: it is CSS's `appearance: none` on the list."
     },
     {
       "id": 226,
@@ -1737,7 +1738,7 @@
       "id": 261,
       "name": "menuPlacement",
       "kind": "str",
-      "_comment": "LLP 1021 §5.3: -exact-menu on a button, a literal about|app|file|edit|view|go|window|help|none, `dock` beside one or alone, or `status` alone (LLP 1133.025 D4, D5). AppKit projects the button into that menu, with or without a chord (none: no item, the chord kept), and `dock` into the Dock menu; `status` is the app's status item on macOS and its notification-area icon on Windows. Other hosts retain the ordinary button. No layout effect."
+      "_comment": "LLP 1253.001 D1. A button names a menu (about|app|file|edit|view|go|window|help or `menu(Title)`) with optional `separator` and `dock`, or uses `none`, `dock`, `status`, `selection`, `selection only` or `search`. On macOS `alternate` replaces the preceding command while Option is held and `only` gives the button's place to the menu item."
     },
     {
       "id": 263,
@@ -1848,7 +1849,7 @@
       "id": 279,
       "name": "alertPart",
       "kind": "str",
-      "_comment": "The part of an alert (an alert-shaped `dialog role=\"alertdialog\"`) a child is: `title` (its first text, when it has no `aria-label`), `message` (the box of its texts) or `actions` (the box of its buttons), so a host that draws the alert can scroll a long message while the title and buttons stay in view; a host that presents the platform's alert reads through the boxes. The compiler's, never authored."
+      "_comment": "The part of an alert a child is: `title` (its first text when it has no `aria-label`), `message` (the box of its texts), `actions` (the box of its buttons) or `cancel` (a Cancel button with a press action). A host that draws the alert can scroll the message while the title and buttons stay in view. A native alert reads through the boxes. The compiler's, never authored."
     },
     {
       "id": 280,
@@ -2083,10 +2084,51 @@
     {"id": 357, "name": "accessibilityDefaultFocus", "kind": "bool"},
     {"id": 358, "name": "anchorName", "kind": "str"},
     {"id": 359, "name": "positionAnchor", "kind": "str"},
-    {"id": 360, "name": "buttonRole", "kind": "str", "_comment": "LLP 1172.023.000 R10. `-exact-button-role` on a header button: `close`, `cancel` or `confirm`. iOS and macOS give it their own words, and iOS its own symbol."}
+    {"id": 360, "name": "buttonRole", "kind": "str", "_comment": "LLP 1172.023.000 R10. `-exact-button-role` on a header button: `close`, `cancel` or `confirm`. iOS and macOS give it their own words, and iOS its own symbol."},
+    {"id": 361, "name": "neutralValue", "kind": "str", "_comment": "Where the fill of `input type=range` starts, a number."},
+    {"id": 362, "name": "accessibilityActions", "kind": "str"},
+    {"id": 363, "name": "searchScopeActivation", "kind": "str"},
+    {"id": 364, "name": "searchBarPlacement", "kind": "str"},
+    {"id": 365, "name": "messageOrigins", "kind": "str", "_comment": "LLP 1020.002 D4. On an `iframe` with a web page: the origins whose pages may send a `message`, separated by spaces."},
+    {"id": 366, "name": "writingSuggestions", "kind": "str"},
+    {"id": 367, "name": "accessibilitySpeakAs", "kind": "str", "_comment": "CSS Speech's `speak-as` on a text."},
+    {"id": 368, "name": "accessibilityDetails", "kind": "str"},
+    {"id": 369, "name": "severity", "kind": "str", "_comment": "LLP 1258.001. `-exact-severity` on an alert: `critical`, which macOS shows with its caution symbol."},
+    {"id": 370, "name": "scrollClipMargin", "kind": "float", "_comment": "LLP 1172.002 E7. -exact-scroll-clip-margin: the points past the edges beside the scroll axis where a `scroll` still draws its content."},
+    {"id": 371, "name": "textAxis", "kind": "str", "_comment": "LLP 1245.001 D4. `-exact-text-axis=\"vertical\"` on an `input`: its one value wraps, and `field-sizing` measures the lines."},
+    {"id": 372, "name": "accessibilityInputLabels", "kind": "str"},
+    {"id": 373, "name": "accessibilityActivationPoint", "kind": "str"},
+    {"id": 374, "name": "appRegion", "kind": "str", "_comment": "CSS's `app-region` on a box: whether its empty space moves the window (LLP 1252)."},
+    {"id": 375, "name": "alpha", "kind": "str", "_comment": "LLP 1042. On a `video`: `stacked`, when the lower half of its file is the mask of the upper half."},
+    {"id": 376, "name": "list", "kind": "str", "_comment": "LLP 1258.001 D1. HTML's `list` on an `input`: the id of the `datalist` that holds its suggestions."},
+    {"id": 377, "name": "startTime", "kind": "float", "_comment": "With `endTime`, the part of its file that a `video` plays, in seconds."},
+    {"id": 378, "name": "endTime", "kind": "float"},
+    {"id": 379, "name": "transferEffect", "kind": "str", "_comment": "LLP 1263.003 D1. `move` on a typed offer that stays in the app."},
+    {"id": 380, "name": "accessibilityValue", "kind": "str"},
+    {"id": 381, "name": "maxZoom", "kind": "float"},
+    {"id": 382, "name": "enabledMin", "kind": "str"},
+    {"id": 383, "name": "enabledMax", "kind": "str"},
+    {"id": 384, "name": "sliderThumbless", "kind": "bool", "_comment": "LLP 1258.001 D1. A range with appearance -exact-thumbless."},
+    {"id": 385, "name": "keyboardAccessory", "kind": "str"},
+    {"id": 387, "name": "listOnly", "kind": "bool", "_comment": "LLP 1172.001 E9. UICalendarSelectionSingleDateDelegate.dateSelection(_:canSelectDate:) limits dates to the enabled options of the input's list."},
+    {"id": 388, "name": "selectWheel", "kind": "bool", "_comment": "LLP 1172.001 E9. A select with appearance -exact-wheel."},
+    {"id": 389, "name": "deferredGestureEdges", "kind": "int", "_comment": "LLP 1105. Physical screen edges in UIRectEdge order."},
+    {"id": 390, "name": "barAxis", "kind": "str"},
+    {"id": 391, "name": "acceptsFirstClick", "kind": "bool"},
+    {"id": 392, "name": "webkitdirectory", "kind": "bool", "_comment": "LLP 1069.002 D5. A file input that takes a whole folder."},
+    {"id": 393, "name": "screencapture", "kind": "str", "_comment": "LLP 1172.008.001 D4. `none` keeps the window out of screenshots and recordings while the element is displayed."},
+    {"id": 394, "name": "screenbrightness", "kind": "float", "_comment": "LLP 1172.008.001 D5. The window's own brightness, 0 to 1, while the element is displayed."},
+    {"id": 395, "name": "navigationFullSizeContent", "kind": "str", "_comment": "LLP 1212 D3. `true` on the page of a sheet lets the sheet's tallest stop start at the top of an Android screen."},
+    {"id": 396, "name": "accessibilityAction", "kind": "str", "_comment": "LLP 1172.015 E3. AccessibilityAction selects the button for accessibilityPerformMagicTap, accessibilityPerformEscape or accessibilityPerformCancel."},
+    {"id": 397, "name": "imagePlaceholder", "kind": "str", "_comment": "`placeholder` on an `image`: the picture shown until its own is ready."},
+    {"id": 398, "name": "fadeDuration", "kind": "float", "_comment": "Milliseconds."}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
+    "AccessibilityAction": {
+      "values": ["magic-tap", "escape"],
+      "default": "escape"
+    },
     "Resize": {
       "values": [
         "none",
@@ -2161,7 +2203,8 @@
         "mini",
         "small",
         "medium",
-        "large"
+        "large",
+        "extra-large"
       ],
       "default": "medium"
     },
@@ -2171,7 +2214,8 @@
         "small",
         "medium",
         "large",
-        "capsule"
+        "capsule",
+        "circle"
       ],
       "default": "dynamic"
     },
@@ -2563,12 +2607,58 @@
       "default": "horizontal-tb"
     },
     "TextWrapStyle": {
-      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, auto or balance; balance is bounded to six lines by the native breakers.",
+      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, auto, balance, or pretty; balance is bounded to six lines by the native breakers and pretty falls back to auto on native hosts.",
       "values": [
         "auto",
-        "balance"
+        "balance",
+        "pretty"
       ],
       "default": "auto"
+    },
+    "FontVariantCaps": {
+      "_comment": "CSS Fonts 4 §6.6 `font-variant-caps`, the two values that hosts draw with the font's own `smcp` and `c2sc` features.",
+      "values": [
+        "normal",
+        "small-caps",
+        "all-small-caps"
+      ],
+      "default": "normal"
+    },
+    "SymbolVariant": {
+      "_comment": "The variant of a symbol whose name states none: `fill` adds `.fill` to its name where the system has that symbol.",
+      "values": [
+        "none",
+        "fill"
+      ],
+      "default": "none"
+    },
+    "AllowsTightening": {
+      "_comment": "Whether a line that does not fit may draw its letters closer before it is cut. `auto` keeps the platform's rule: AppKit does so and UIKit does not.",
+      "values": [
+        "auto",
+        "false",
+        "true"
+      ],
+      "default": "auto"
+    },
+    "MaxTextSize": {
+      "_comment": "The largest text size category a subtree follows: `none`, then the categories in the order of `textStyleBodies` after its macOS body, so a value is an index there.",
+      "values": [
+        "none",
+        "x-small",
+        "small",
+        "medium",
+        "large",
+        "x-large",
+        "xx-large",
+        "xxx-large",
+        "accessibility-1",
+        "accessibility-2",
+        "accessibility-3",
+        "accessibility-4",
+        "accessibility-5"
+      ],
+      "default": "none"
     },
     "FontSmoothing": {
       "_comment": "@ref LLP 1019 D12: -webkit-font-smoothing, auto or antialiased. WebKit's none and subpixel-antialiased are refused by name.",
@@ -3661,8 +3751,11 @@
     {
       "bit": 61,
       "field": "scale",
-      "codec": "f32",
-      "default": 1,
+      "codec": "vec2",
+      "default": [
+        1,
+        1
+      ],
       "cold": true
     },
     {
@@ -3883,6 +3976,7 @@
     {
       "bit": 86,
       "field": "tint_color",
+      "snapshot": "admit",
       "codec": "current-color",
       "default": "symbol",
       "_comment": "@ref LLP 1095 stage 2, LLP 1115.000 D3.9: a symbol's (and a tinted raster's) colour, initially the platform's own for a symbol nobody tinted, the `symbol` role, kept dynamic by the platform and not a snapshot: iOS inherits the view hierarchy's `tintColor`, as UIKit draws a template image; the Mac draws `secondaryLabelColor`, as AppKit draws one, and not the accent; the web draws its accent. `AccentColor` names the accent on every host; `currentcolor` paints the node's presented `color`. Without the row a raster paints its own pixels (LLP 1011).",
@@ -4109,7 +4203,7 @@
       "bit": 116,
       "field": "transform",
       "codec": "transform",
-      "_comment": "@ref LLP 1055.000 D5: CSS `transform` on SVG elements; SVG's attribute grammar is its presentation attribute.",
+      "_comment": "@ref LLP 1055.000 D5: CSS `transform`; on an SVG element, SVG's attribute grammar too. A box's list that `translate`, `rotate` and `scale` can express lowers to those rows.",
       "cold": true
     },
     {
@@ -4792,12 +4886,13 @@
       "inherited": true,
       "text": true,
       "layout": true,
-      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style: balance, also the admitted text-wrap shorthand. Every host balances the lines before the first forced break, up to six, as Chromium does: the web's browser, Apple's and Linux's breakers over their own opportunities (exact_textflow::balanced_width)."
+      "_comment": "@ref LLP 1001 §6: CSS text-wrap-style, also written with the text-wrap shorthand. For balance, every host balances the lines before the first forced break, up to six, as Chromium does: the web's browser, Apple's and Linux's breakers over their own opportunities (exact_textflow::balanced_width). For pretty, the browser chooses the breaks and native hosts break as for auto."
     },
     {
       "bit": 205,
       "field": "placeholder_color",
       "rare": true,
+      "terminal": "quantize",
       "codec": "color",
       "default": 0,
       "_comment": "@ref LLP 1104 D3: CSS `::placeholder { color }`, written as Contract's `::placeholder` part block on a text field (`input` of a text type, `textarea`). An unset mask (the default, 0, is never read) is the platform's own placeholder colour: UIKit's placeholderText, AppKit's placeholderTextColor, the browser's UA `::placeholder`. Its own alpha is the only opacity. Not inherited (it is the field's own part)."
@@ -5301,10 +5396,54 @@
       "admitsAuto": true,
       "layout": true,
       "default": 0
+    },
+    {
+      "bit": 261,
+      "field": "font_variant_caps",
+      "codec": "enum:FontVariantCaps",
+      "cold": true,
+      "inherited": true,
+      "text": true,
+      "layout": true,
+      "_comment": "CSS Fonts 4 §6.6. Small capitals from the font's own features. The text itself keeps its case."
+    },
+    {
+      "bit": 262,
+      "field": "symbol_variant",
+      "codec": "enum:SymbolVariant",
+      "cold": true,
+      "inherited": true,
+      "_comment": "@ref LLP 1077 D10: not CSS. The variant of the symbols inside, as SwiftUI's `symbolVariant` sets it. A name that states a variant keeps it."
+    },
+    {
+      "bit": 263,
+      "field": "allows_tightening",
+      "codec": "enum:AllowsTightening",
+      "cold": true,
+      "text": true,
+      "_comment": "@ref LLP 1077 D10: not CSS. UILabel's `allowsDefaultTighteningForTruncation`: a line that does not fit is drawn with closer letters before it is truncated. Its box keeps the size it has without."
+    },
+    {
+      "bit": 264,
+      "field": "max_text_size",
+      "codec": "enum:MaxTextSize",
+      "cold": true,
+      "inherited": true,
+      "text": true,
+      "layout": true,
+      "_comment": "@ref LLP 1172.015: not CSS. UIKit's `maximumContentSizeCategory`: the reader's text size stops growing here. A box inside can only lower the limit."
+    },
+    {
+      "bit": 265,
+      "field": "text_decoration_color",
+      "codec": "current-color",
+      "default": "currentcolor",
+      "cold": true,
+      "_comment": "CSS Text Decoration 3 §2.3. The colour of the lines that this box draws, also across the runs inside it. Not inherited."
     }
   ],
-  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
-  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (as `Property`), then its components as f32: one, four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter` and 31 is CSS `transform`, which only the web plays), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",
+  "_animations": "The `animation` row is CSS `animation` (LLP 1055 D5): count u8 (≤8), then per animation name (str), duration f32 s, delay f32 s, easing (as `_transitions`, never a spring), iteration count f32 (+inf is `infinite`), direction u8 (0 normal, 1 reverse, 2 alternate, 3 alternate-reverse), fill u8 (0 none, 1 forwards, 2 backwards, 3 both), paused u8, then its keyframes: count u8 (≤32), per keyframe offset f32 in [0,1], easing flag u8 (0 the animation's, 1 followed by an easing), count u8, per value property u8 (as `Property`, or 31 for a CSS `transform` list, a str), then its components as f32: one, four for `translate` (x and y lengths in points, then x and y percentages of the box), three for `box-shadow` (offset x, y and blur, in points; its colour is the next value, `box-shadow`'s colour half), three for a `font-variation-settings` axis (its number, then its tag's high and low 16 bits; a keyframe carries one value per axis, LLP 1019 §13 D10), four for a colour (premultiplied sRGB red, green, blue, alpha; LLP 1055.000 D6), a colour then u8 1 and four more for the dark half of a `light-dark()` pair, else u8 0 (LLP 1062 D9). Its Rust type lives in exact-motion; the kernel owns the bytes.",
   "_opcodes": "The closed wire-visible op list for EXWF frame revision 1. There is no op count on the wire; consumers iterate by validated lengths.",
   "opcodes": [
     {
@@ -6141,13 +6280,109 @@
     [
       "share",
       "material",
-      "M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92s-1.31-2.92-2.92-2.92z",
+      "M18 22q-1.25 0-2.125-.875t-.875-2.125q0-.175.025-.3625t.075-.3375L8.05 14.2q-.425.375-.95.5875t-1.1.2125q-1.25 0-2.125-.875t-.875-2.125q0-1.25.875-2.125t2.125-.875q.575 0 1.1.2125t.95.5875l7.05-4.1q-.05-.15-.075-.3375t-.025-.3625q0-1.25.875-2.125t2.125-.875q1.25 0 2.125.875t.875 2.125q0 1.25-.875 2.125t-2.125.875q-.575 0-1.1-.2125T15.95 7.2L8.9 11.3q.05.15.075.3375t.025.3625q0 .175-.025.3625t-.075.3375l7.05 4.1q.425-.375.95-.5875t1.1-.2125q1.25 0 2.125.875t.875 2.125q0 1.25-.875 2.125t-2.125.875Zm0-16q.425 0 .7125-.2875T19 5q0-.425-.2875-.7125T18 4q-.425 0-.7125.2875T17 5q0 .425.2875.7125T18 6ZM6 13q.425 0 .7125-.2875T7 12q0-.425-.2875-.7125T6 11q-.425 0-.7125.2875T5 12q0 .425.2875.7125T6 13Zm12 7q.425 0 .7125-.2875T19 19q0-.425-.2875-.7125T18 18q-.425 0-.7125.2875T17 19q0 .425.2875.7125T18 20Z",
+      true
+    ],
+    [
+      "forward-chevron",
+      "material",
+      "M12.6 12 8 7.4l1.4-1.4 6 6-6 6-1.4-1.4 4.6-4.6Z",
+      true
+    ],
+    [
+      "close",
+      "material",
+      "M6.4 19l-1.4-1.4 5.6-5.6-5.6-5.6 1.4-1.4 5.6 5.6 5.6-5.6 1.4 1.4-5.6 5.6 5.6 5.6-1.4 1.4-5.6-5.6-5.6 5.6Z",
+      true
+    ],
+    [
+      "add",
+      "material",
+      "M11 13H5v-2h6v-6h2v6h6v2H13v6h-2v-6Z",
+      true
+    ],
+    [
+      "search",
+      "material",
+      "M19.6 21 13.3 14.7q-.75.6-1.725.95t-2.075.35q-2.725 0-4.6125-1.8875T3 9.5q0-2.725 1.8875-4.6125T9.5 3q2.725 0 4.6125 1.8875T16 9.5q0 1.1-.35 2.075t-.95 1.725l6.3 6.3-1.4 1.4ZM9.5 14q1.875 0 3.1875-1.3125T14 9.5q0-1.875-1.3125-3.1875T9.5 5q-1.875 0-3.1875 1.3125T5 9.5q0 1.875 1.3125 3.1875T9.5 14Z",
+      true
+    ],
+    [
+      "minus",
+      "material",
+      "M5 13v-2h14v2H5Z",
+      true
+    ],
+    [
+      "play-fill",
+      "material",
+      "M8 19v-14l11 7-11 7Z",
+      true
+    ],
+    [
+      "filter",
+      "material",
+      "M10 18v-2h4v2H10ZM6 13v-2h12v2H6ZM3 8v-2h18v2H3Z",
+      true
+    ],
+    [
+      "settings",
+      "material",
+      "M9.25 22l-.4-3.2q-.325-.125-.6125-.3T7.675 18.125l-2.975 1.25L1.95 14.625l2.575-1.95q-.025-.175-.025-.3375v-.675q0-.1625.025-.3375L1.95 9.375l2.75-4.75 2.975 1.25q.275-.2.575-.375t.6-.3l.4-3.2h5.5l.4 3.2q.325.125.6125.3t.5625.375l2.975-1.25 2.75 4.75-2.575 1.95q.025.175.025.3375v.675q0 .1625-.05.3375l2.575 1.95-2.75 4.75-2.95-1.25q-.275.2-.575.375t-.6.3L14.75 22H9.25Zm1.75-2h1.975l.35-2.65q.775-.2 1.4375-.5875T15.975 15.825l2.475 1.025.975-1.7-2.15-1.625q.125-.35.175-.7375t.05-.7875q0-.4-.05-.7875t-.175-.7375l2.15-1.625-.975-1.7-2.475 1.05q-.55-.575-1.2125-.9625T13.325 6.65l-.325-2.65h-1.975l-.35 2.65q-.775.2-1.4375.5875T8.025 8.175l-2.475-1.025-.975 1.7 2.15 1.6q-.125.375-.175.75t-.05.8q0 .4.05.775t.175.75l-2.15 1.625.975 1.7 2.475-1.05q.55.575 1.2125.9625T10.675 17.35l.325 2.65Zm1.05-4.5q1.45 0 2.475-1.025t1.025-2.475q0-1.45-1.025-2.475t-2.475-1.025q-1.475 0-2.4875 1.025T8.55 12q0 1.45 1.0125 2.475t2.4875 1.025Z",
+      true
+    ],
+    [
+      "person-fill",
+      "material",
+      "M5.85 17.1q1.275-.975 2.85-1.5375T12 15q1.725 0 3.3.5625T18.15 17.1q.875-1.025 1.3625-2.325T20 12q0-3.325-2.3375-5.6625T12 4q-3.325 0-5.6625 2.3375T4 12q0 1.475.4875 2.775t1.3625 2.325Zm6.15-4.1q-1.475 0-2.4875-1.0125T8.5 9.5q0-1.475 1.0125-2.4875T12 6q1.475 0 2.4875 1.0125T15.5 9.5q0 1.475-1.0125 2.4875T12 13Zm0 9q-2.075 0-3.9-.7875T4.925 19.075q-1.35-1.35-2.1375-3.175T2 12q0-2.075.7875-3.9T4.925 4.925q1.35-1.35 3.175-2.1375T12 2q2.075 0 3.9.7875T19.075 4.925q1.35 1.35 2.1375 3.175T22 12q0 2.075-.7875 3.9T19.075 19.075q-1.35 1.35-3.175 2.1375T12 22Z",
+      true
+    ],
+    [
+      "camera",
+      "material",
+      "M12 17.5q1.875 0 3.1875-1.3125T16.5 13q0-1.875-1.3125-3.1875T12 8.5q-1.875 0-3.1875 1.3125T7.5 13q0 1.875 1.3125 3.1875T12 17.5Zm0-2q-1.05 0-1.775-.725t-.725-1.775q0-1.05.725-1.775t1.775-.725q1.05 0 1.775.725t.725 1.775q0 1.05-.725 1.775t-1.775.725ZM4 21q-.825 0-1.4125-.5875T2 19v-12q0-.825.5875-1.4125T4 5h3.15l1.85-2h6l1.85 2h3.15q.825 0 1.4125.5875T22 7v12q0 .825-.5875 1.4125T20 21H4Zm0-2h16v-12H15.95l-1.825-2H9.875l-1.825 2H4v12Z",
+      true
+    ],
+    [
+      "chooser",
+      "material",
+      "M12 21 7.5 16.5l1.45-1.45 3.05 3.05 3.05-3.05 1.45 1.45-4.5 4.5ZM8.95 9.05l-1.45-1.45 4.5-4.5 4.5 4.5-1.45 1.45-3.05-3.05-3.05 3.05Z",
+      true
+    ],
+    [
+      "info-fill",
+      "material",
+      "M11 17h2v-6h-2v6Zm1-8q.425 0 .7125-.2875T13 8q0-.425-.2875-.7125T12 7q-.425 0-.7125.2875T11 8q0 .425.2875.7125T12 9Zm0 13q-2.075 0-3.9-.7875T4.925 19.075q-1.35-1.35-2.1375-3.175T2 12q0-2.075.7875-3.9T4.925 4.925q1.35-1.35 3.175-2.1375T12 2q2.075 0 3.9.7875T19.075 4.925q1.35 1.35 2.1375 3.175T22 12q0 2.075-.7875 3.9T19.075 19.075q-1.35 1.35-3.175 2.1375T12 22Z",
+      true
+    ],
+    [
+      "info",
+      "material",
+      "M11 17h2v-6h-2v6Zm1-8q.425 0 .7125-.2875T13 8q0-.425-.2875-.7125T12 7q-.425 0-.7125.2875T11 8q0 .425.2875.7125T12 9Zm0 13q-2.075 0-3.9-.7875T4.925 19.075q-1.35-1.35-2.1375-3.175T2 12q0-2.075.7875-3.9T4.925 4.925q1.35-1.35 3.175-2.1375T12 2q2.075 0 3.9.7875T19.075 4.925q1.35 1.35 2.1375 3.175T22 12q0 2.075-.7875 3.9T19.075 19.075q-1.35 1.35-3.175 2.1375T12 22Zm0-2q3.35 0 5.675-2.325t2.325-5.675q0-3.35-2.325-5.675t-5.675-2.325q-3.35 0-5.675 2.325t-2.325 5.675q0 3.35 2.325 5.675t5.675 2.325Z",
+      true
+    ],
+    [
+      "person",
+      "material",
+      "M5.85 17.1q1.275-.975 2.85-1.5375T12 15q1.725 0 3.3.5625T18.15 17.1q.875-1.025 1.3625-2.325T20 12q0-3.325-2.3375-5.6625T12 4q-3.325 0-5.6625 2.3375T4 12q0 1.475.4875 2.775t1.3625 2.325Zm6.15-4.1q-1.475 0-2.4875-1.0125T8.5 9.5q0-1.475 1.0125-2.4875T12 6q1.475 0 2.4875 1.0125T15.5 9.5q0 1.475-1.0125 2.4875T12 13Zm0 9q-2.075 0-3.9-.7875T4.925 19.075q-1.35-1.35-2.1375-3.175T2 12q0-2.075.7875-3.9T4.925 4.925q1.35-1.35 3.175-2.1375T12 2q2.075 0 3.9.7875T19.075 4.925q1.35 1.35 2.1375 3.175T22 12q0 2.075-.7875 3.9T19.075 19.075q-1.35 1.35-3.175 2.1375T12 22Zm0-2q1.325 0 2.5-.3875t2.15-1.1125q-.975-.725-2.15-1.1125T12 17q-1.325 0-2.5.3875T7.35 18.5q.975.725 2.15 1.1125T12 20Zm0-9q.65 0 1.075-.425t.425-1.075q0-.65-.425-1.075t-1.075-.425q-.65 0-1.075.425t-.425 1.075q0 .65.425 1.075t1.075.425Z",
+      true
+    ],
+    [
+      "play",
+      "material",
+      "M8 19v-14l11 7-11 7Zm2-3.65 5.25-3.35-5.25-3.35v6.7Z",
+      true
+    ],
+    [
+      "heart",
+      "material",
+      "M12 21l-1.45-1.3q-2.525-2.275-4.175-3.925T3.75 12.8125Q2.775 11.5 2.3875 10.4T2 8.15q0-2.35 1.575-3.925t3.925-1.575q1.3 0 2.475.55t2.025 1.55q.85-1 2.025-1.55t2.475-.55q2.35 0 3.925 1.575t1.575 3.925q0 1.15-.3875 2.25T20.25 12.8125Q19.275 14.125 17.625 15.775T13.45 19.7l-1.45 1.3Zm0-2.7q2.4-2.15 3.95-3.6875t2.45-2.675q.9-1.1375 1.25-2.025t.35-1.7625q0-1.5-1-2.5t-2.5-1q-1.175 0-2.175.6625T12.95 7h-1.9q-.375-1.025-1.375-1.6875T7.5 4.65q-1.5 0-2.5 1t-1 2.5q0 .875.35 1.7625t1.25 2.025q.9 1.1375 2.45 2.675T12 18.3Z",
       true
     ]
   ],
   "_symbols": "[role, Apple system symbol name, browser SVG path in a 24-unit box]. The path keeps to about the box's 20-unit live area, which the web draws an em across, as an SF Symbol's glyph is (the neutral look's `symbol-scale`). The path is stroked; a filled state is its own role, `<role>-fill` for Apple's `<name>.fill`, whose path is a filled silhouette (even-odd, so a cutout is a subpath). Two roles may share an Apple glyph when Material draws their meanings apart (`reorder`, `menu`); the Apple name then answers to the earlier row. Portable roles only; symbol:sf/<name> passes an opaque name directly to Apple (LLP 1035.004.000), without a table entry. The sf namespace is reserved.",
   "_symbolAliases": "[alias, role]. Other spellings a `symbol:` source answers to, beside the role itself and Apple's name for it (dots, dashes and underscores are one: `chevron.right`, `chevron-right`, `chevron_right`): Material's names and the common guesses that mean this role and no other. An alias keeps the distinctions the roles make (filled or outlined, enclosed or bare): a name for a symbol no role draws is no alias and is refused. Never a role, never another spelling's key; `sf/` stays reserved. The lowering rewrites a source to its role, so the plan and every host see the role, and warns (`lower-symbol-alias`) once per use (LLP 1116.007 D3.1).",
-  "_symbolGlyphs": "[role, platform, path, filled]. @ref LLP 1115.001 D14, LLP 1115.004: a role a platform's own symbols draw in another shape, in that shape: in the same 24-unit box, stroked as a role's path is, or filled (even-odd). `fluent` is Windows, whose Back (Segoe Fluent Icons U+E72B) is an arrow and More (U+E712) three bare dots in a row. `material` is Android: `back` and `share` are Material Icons' `arrow_back` (which the top app bar's Up arrow draws too) and `share` paths, and `more` is `more_vert`'s three discs. A role with no row for a platform draws its own path there. A role takes these by any of its spellings (`sf/chevron.backward` is `back`); an icon token is the author's own image and draws as written. The web and the Linux desktop (the neutral look, LLP 1115.000 D17) draw the role's own path.",
+  "_symbolGlyphs": "[role, platform, path, filled]. @ref LLP 1115.001 D14, LLP 1115.004: a role a platform's own symbols draw in another shape, in that shape: in the same 24-unit box, stroked as a role's path is, or filled (even-odd). `fluent` is Windows, whose Back (Segoe Fluent Icons U+E72B) is an arrow and More (U+E712) three bare dots in a row. `material` is Android: `back` is Material Icons' `arrow_back` (which the top app bar's Up arrow draws too), `more` is `more_vert`'s three discs, and the other roles are Material Symbols Outlined (NOTICE-material-symbols). A role with no row for a platform draws its own path there. A role takes these by any of its spellings (`sf/chevron.backward` is `back`); an icon token is the author's own image and draws as written. The web and the Linux desktop (the neutral look, LLP 1115.000 D17) draw the role's own path.",
   "_materials": "[name, iOS UIBlurEffect.Style (or glass / glassClear: UIGlassEffect), macOS NSVisualEffectView.Material (or glass / glassClear: NSGlassEffectView), web and Linux blur px, web saturate %, light tint, dark tint]. @ref LLP 1053.000 D4: `backgroundMaterial`'s whole vocabulary, one row per platform material, kebab-case one-to-one. A `~` marks a platform without that material: it draws the one named instead and logs so once. The web and Linux columns are stated approximations of Apple's look, not parity. Hosts never admit a platform name directly.",
   "_buttonStyles": "[name, iOS 26+ UIButton.Configuration factory, the factory before iOS 26, macOS NSButton look (borderless, push, push-accent: the accent as bezelColor, glass: NSBezelStyleGlass on macOS 26 else push, glass-accent), web and Linux look (ua: the browser's own button, text, soft, fill, glass, glass-fill)]. @ref LLP 1069.011 D2: `buttonStyle`'s whole vocabulary, kebab-case one-to-one with Apple's names. A `~` marks a platform drawing a stand-in, silently; the agent reports the requested and the drawn style. Hosts never admit a platform name directly.",
   "buttonStyles": [
@@ -7019,8 +7254,8 @@
     "hairline"
   ],
   "_lengthRamps": "@ref LLP 1137: the length ramps, written `-exact-<name>` on any length row but a font's size and line height, as a named length is. Each is a length at every `textStyleBodies` body size, read at the root font size as a text style's size is (UIKit's Dynamic Type): `accessory-checkmark-width` and `-height` are the checkmark accessory of UIKit's list cell, measured on the iOS 27 simulator at each content size category (the 13 body, which iOS has no category for, is the 14's scaled), which grows with the text to AX2, steps back at AX3 and grows again. The `list-symbol-` ramps are a list cell's leading symbol, measured the same way on iOS 27.0 under the system's text size (`UIListContentView`'s layout guides and the drawn symbol, a `star` and a `gear`; a window's trait override lays the cell out otherwise): through the standard sizes `-width` and `-height` scale the sheet's 24 by 20 slot as UIKit's drawn symbol grows and `-inset` is where the text starts (UIKit's `textLayoutGuide`); at the accessibility sizes they are UIKit's image box (`imageLayoutGuide`, which steps back at AX3 as the checkmark does) and the text's first line, 16 past it. `-pull` and `-gap` keep the symbol at the cell's 16-point margin and the text at that inset. UIKit wraps the text's later lines back under the symbol to the margin, which a slot beside the text does not. `accessibility-stack-gap` is 8 through the largest standard size and wider than any line at the accessibility sizes (from the 28 body, AX1): as the gap between items of a wrapping row, it stacks them there, as UIKit's value cell and a hand-built cell's stack of labels turn vertical (`prefersSideBySideTextAndSecondaryText` off).",
-  "lengthRamps": [["accessory-checkmark-width", [14.55, 15.67, 17.33, 18.33, 19, 21.67, 24, 26.33, 31.33, 37.33, 36, 42.33, 48]], ["accessory-checkmark-height", [13.62, 14.67, 15.67, 16.67, 17.33, 19.67, 21.33, 24, 28.67, 34.33, 32.67, 38.67, 43.33]], ["accessibility-stack-gap", [8, 8, 8, 8, 8, 8, 8, 8, 2000, 2000, 2000, 2000, 2000]], ["list-symbol-width", [18.83, 20.28, 21.63, 22.64, 24.0, 27.38, 30.08, 32.11, 36.33, 41.67, 41.0, 47.67, 54.33]], ["list-symbol-height", [15.29, 16.47, 17.64, 18.82, 20.0, 22.35, 24.41, 26.76, 33.33, 38.67, 47.67, 56.0, 63.0]], ["list-symbol-lead", [35.67, 36.67, 37.67, 39, 40, 42.33, 44.33, 47.67, 52.33, 57.67, 57, 63.67, 70.33]], ["list-symbol-gap", [8.84, 8.39, 8.04, 8.36, 8.0, 6.95, 6.25, 7.56, 8.0, 8.0, 8.0, 8.0, 8.0]]],
-  "_metrics": "@ref LLP 1115.002 D6, D8.4; LLP 1115.000 D17: the looks Exact draws itself, as data. Each row: a name, its kind, then its value in each column: iOS, the Mac, the web's first look (LLP 1116 D1) and the neutral look (LLP 1115.000 D4 part B). A row of three cells (a name, a kind, a value) is the neutral look's own and has no value in the other columns. A seventh cell is Android's Material look's (LLP 1115.001.001 D2.4): Compose Material 3's value at the pinned version, which exact2’s `host/android/reference/rows.json` traces to its symbol and `tokens.mjs` checks against the pinned source; a row without one reads the web's first look's there. The `field-` and `state-` rows at the end are the Material look's own. A process reads one column (`style::metrics::column`): its platform's where an Apple host said it (`set_column`); the neutral look's where the process shows that look's colours (`style::roles::set_column`, the one switch for the look's colours and its metrics), which the web does and a host that paints its own controls with no platform toolkit under it, the Linux desktop and Windows (D17); Android's Material look's where Android's reader says it; else the web's first look. The kinds say what reads a row. `style`: the CSS value of the style row it is written on: a number of px (or a row's bare number: a weight, a flex factor), a keyword (`auto`, `right`, `mini`, `flex-start`), a percentage, a text style or a colour role by its own name, a `light-dark()` pair, or `unset` for no row at all in that column. `style length`: a `style` row written on a length property (a gap, an inset, a corner, a width or height, a padding, a margin, an offset), whose number is px; the build holds the marker to the row's name both ways, and a base scale cell may name only such a row or a `length` one. A sheet the compiler writes names it as `-exact-<name>` and holds no number of its own; an author never writes one (lowering refuses the name, and the runner refuses it on a row its author wrote). The kernel reads the name as its value in the process's column when the row is set, so every reader and the wire see the value; the web's JS target, which keeps no kernel, reads a bound name in its build's column when it compiles (`host/web-js/src/style.rs`, `metric_map`). `length`: px as a number, or text in `em` (of the control's font size) or `rem` (of the root's). `number`: a ratio, a weight or an opacity. Code reads these two (`style::metrics::length`, `number`, by the row's place in `generated::metric`): the kernel's size for a control no host measured (`ControlKind::default_size`), and the Linux painter's shapes (`host/painted/src/paint/look.rs`). `unset` in any kind is no value in that column. A state is a row of its own, named for it: `-coarse` on a touch device (the web's `any-pointer: coarse`: any coarse input, normally a touch screen), `-hover`, `-pressed`. The `grouped-` rows are the grouped list's (`list appearance=\"auto\"`, `contract/lower/src/grouped.rs`): iOS's and the web's first look's are the sheet's values as they were (UIKit's measured list, LLP 1084 §2; the three surfaces still its literal pairs), the Mac's are SwiftUI's grouped `Form` measured on macOS 27.0.1 (LLP 1115.002 §1 and a section is at most 744 wide there: the form's 704 and the card's 20 either side; a row is `border-box` with its insets as padding, LLP 1084 D7, so its minimum heights count its padding: the Mac's 36-point row is 36 here, and `grouped-button-` rows keep a destructive row the Mac's content-box push button), and the neutral look's are the first look's on the neutral grounds with a surface's corners. `popover-radius` is the corner of the default surface a host that paints a popover draws under one whose author wrote none (the `defaultSurface` prop): iOS's is UIKit's popover, Liquid Glass (`backgroundMaterial`'s `glass`) with 30-point continuous corners, measured against a presented `UIPopoverPresentationController` on the iOS 27 simulator (the edge profile of a `UIGlassEffect` view matched it best at 30 of 16 to 40); `popover-shadow-y`, `-blur` (CSS's blur radius) and `-alpha` (black's) are the faint shadow UIKit's popover casts beyond its glass's own, fitted the same way below and above it on a white page, in the light appearance only (over a red page UIKit's dark popover casts none); the web's first look holds iOS's values as every row does, and the web, the Mac and the neutral look draw their own (the UA's style, the system popover). The rows after them are the neutral look's metrics, which the web's sheet (`host/web/neutral.css`, and the shell's where the look keeps it) writes as CSS and `host/web/tests/neutral-look.test.mjs` holds to this table: a control is `control-height` tall with `control-radius` corners and a `control-line` edge; a surface that floats or groups has `surface-radius` corners; a mark (a checkbox, a radio, a switch's and a range's height) is `mark-size`; elevation is flat, `raised-` or `modal-`. Four of them have a value in every column, because the kernel sizes a control by them in every look: `mark-size`, `switch-width`, `switch-height` and `range-height` are Chrome's bare controls outside the neutral look (the switch WebKit's box), what an Apple host shows before it reports its own and Android's reader paints.",
+  "lengthRamps": [["accessory-checkmark-width", [14.55, 15.67, 17.33, 18.33, 19, 21.67, 24, 26.33, 31.33, 37.33, 36, 42.33, 48]], ["accessory-checkmark-height", [13.62, 14.67, 15.67, 16.67, 17.33, 19.67, 21.33, 24, 28.67, 34.33, 32.67, 38.67, 43.33]], ["accessibility-stack-gap", [8, 8, 8, 8, 8, 8, 8, 8, 2000, 2000, 2000, 2000, 2000]], ["list-symbol-width", [18.83, 20.28, 21.63, 22.64, 24.0, 27.38, 30.08, 32.11, 36.33, 41.67, 41.0, 47.67, 54.33]], ["list-symbol-height", [15.29, 16.47, 17.64, 18.82, 20.0, 22.35, 24.41, 26.76, 33.33, 38.67, 47.67, 56.0, 63.0]], ["list-symbol-lead", [35.67, 36.67, 37.67, 39, 40, 42.33, 44.33, 47.67, 52.33, 57.67, 57, 63.67, 70.33]], ["list-symbol-gap", [8.84, 8.39, 8.04, 8.36, 8.0, 6.95, 6.25, 7.56, 8.0, 8.0, 8.0, 8.0, 8.0]], ["list-cell-height", [48, 49, 50, 51, 52, 54, 56, 59, 63.67, 69.67, 78, 86.33, 93.33]]],
+  "_metrics": "@ref LLP 1115.002 D6, D8.4; LLP 1115.000 D17: the looks Exact draws itself, as data. Each row: a name, its kind, then its value in each column: iOS, the Mac, the web's first look (LLP 1116 D1) and the neutral look (LLP 1115.000 D4 part B). A row of three cells (a name, a kind, a value) is the neutral look's own and has no value in the other columns. A seventh cell is Android's Material look's (LLP 1115.001.001 D2.4): Compose Material 3's value at the pinned version, which exact2’s `host/android/reference/rows.json` traces to its symbol and `tokens.mjs` checks against the pinned source; a row without one reads the web's first look's there. The `field-` and `state-` rows at the end are the Material look's own. A process reads one column (`style::metrics::column`): its platform's where an Apple host said it (`set_column`); the neutral look's where the process shows that look's colours (`style::roles::set_column`, the one switch for the look's colours and its metrics), which the web does and a host that paints its own controls with no platform toolkit under it, the Linux desktop and Windows (D17); Android's Material look's where Android's reader says it; else the web's first look. The kinds say what reads a row. `style`: the CSS value of the style row it is written on: a number of px (or a row's bare number: a weight, a flex factor), a keyword (`auto`, `right`, `mini`, `flex-start`), a percentage, a text style or a colour role by its own name, a `light-dark()` pair, or `unset` for no row at all in that column. `style length`: a `style` row written on a length property (a gap, an inset, a corner, a width or height, a padding, a margin, an offset), whose number is px; the build holds the marker to the row's name both ways, and a base scale cell may name only such a row or a `length` one. A sheet the compiler writes names it as `-exact-<name>` and holds no number of its own; an author never writes one (lowering refuses the name, and the runner refuses it on a row its author wrote). The kernel reads the name as its value in the process's column when the row is set, so every reader and the wire see the value; the web's JS target, which keeps no kernel, reads a bound name in its build's column when it compiles (`host/web-js/src/style.rs`, `metric_map`). `length`: px as a number, or text in `em` (of the control's font size) or `rem` (of the root's). `number`: a ratio, a weight or an opacity. Code reads these two (`style::metrics::length`, `number`, by the row's place in `generated::metric`): the kernel's size for a control no host measured (`ControlKind::default_size`), and the Linux painter's shapes (`host/painted/src/paint/look.rs`). `unset` in any kind is no value in that column. A state is a row of its own, named for it: `-coarse` on a touch device (the web's `any-pointer: coarse`: any coarse input, normally a touch screen), `-hover`, `-pressed`. The `grouped-` rows are the grouped list's (`list appearance=\"auto\"`, `contract/lower/src/grouped.rs`): iOS's and the web's first look's are the sheet's values as they were (UIKit's measured list, LLP 1084 §2; the three surfaces still its literal pairs), the Mac's are SwiftUI's grouped `Form` measured on macOS 27.0.1 (LLP 1115.002 §1 and a section is at most 744 wide there: the form's 704 and the card's 20 either side; a row is `border-box` with its insets as padding, LLP 1084 D7, so its minimum heights count its padding: the Mac's 36-point row is 36 here, and `grouped-button-` rows keep a destructive row the Mac's content-box push button), and the neutral look's are the first look's on the neutral grounds with a surface's corners. The `grouped-compact-` rows are the space of `listStyle`'s `compact`: a section's margin with no label on that side, and the list's own top inset where a loop or a condition makes every section and none has a header, which keeps the first card where ordinary spacing puts it. On iOS each unlabeled side contributes 6 points. The top uses padding so the two sides add to 12 when neither has a label. The Mac keeps its ordinary spacing. The `grouped-heading-` rows give a section header with one `strong` the title style on iOS and the ordinary bold body style of a grouped form on macOS. `popover-radius` is the corner of the default surface a host that paints a popover draws under one whose author wrote none (the `defaultSurface` prop): iOS's is UIKit's popover, Liquid Glass (`backgroundMaterial`'s `glass`) with 30-point continuous corners, measured against a presented `UIPopoverPresentationController` on the iOS 27 simulator (the edge profile of a `UIGlassEffect` view matched it best at 30 of 16 to 40); `popover-shadow-y`, `-blur` (CSS's blur radius) and `-alpha` (black's) are the faint shadow UIKit's popover casts beyond its glass's own, fitted the same way below and above it on a white page, in the light appearance only (over a red page UIKit's dark popover casts none); the web's first look holds iOS's values as every row does, and the web, the Mac and the neutral look draw their own (the UA's style, the system popover). The rows after them are the neutral look's metrics, which the web's sheet (`host/web/neutral.css`, and the shell's where the look keeps it) writes as CSS and `host/web/tests/neutral-look.test.mjs` holds to this table: a control is `control-height` tall with `control-radius` corners and a `control-line` edge; a surface that floats or groups has `surface-radius` corners; a mark (a checkbox, a radio, a switch's and a range's height) is `mark-size`; elevation is flat, `raised-` or `modal-`. Four of them have a value in every column, because the kernel sizes a control by them in every look: `mark-size`, `switch-width`, `switch-height` and `range-height` are Chrome's bare controls outside the neutral look (the switch WebKit's box), what an Apple host shows before it reports its own and Android's reader paints.",
   "metrics": [
     ["heading-title-weight", "style", "unset", "unset", 700, 700, "unset"],
     ["heading-small-title-weight", "style", "unset", "unset", 600, 600, "unset"],
@@ -7043,6 +7278,7 @@
     ["grouped-symbol-tint", "style", "AccentColor", "-exact-label", "AccentColor", "AccentColor"],
     ["grouped-checkmark-tint", "style", "AccentColor", "-exact-label", "AccentColor", "AccentColor"],
     ["grouped-destructive-color", "style", "-exact-system-red", "-exact-label", "-exact-system-red", "-exact-system-red"],
+    ["swipe-delete-color", "style", "white", "white", "light-dark(#ffffff, #601410)", "white", "light-dark(#ffffff, #601410)"],
     ["grouped-action-color", "style", "AccentColor", "-exact-label", "AccentColor", "AccentColor"],
     ["grouped-list-bottom", "style length", 20, 0, 0, 0],
     ["grouped-section-width", "style length", "unset", "100%", "unset", "100%"],
@@ -7054,6 +7290,10 @@
     ["grouped-section-top-header-first", "style length", 0, 20, 0, 0],
     ["grouped-section-bottom", "style length", 17.33, 10, 17.33, 16],
     ["grouped-section-bottom-footer", "style length", 0, 30, 0, 0],
+    ["grouped-compact-section-top", "style length", 0, 10, 12, 12],
+    ["grouped-compact-padding-top", "style length", 6, "unset", "unset", "unset"],
+    ["grouped-compact-section-bottom", "style length", 6, 10, 6, 6],
+    ["grouped-compact-list-top", "style length", 29, 0, 23, 12],
     ["grouped-label-inset", "style length", 32, 30, 32, 16],
     ["grouped-label-inset-edge", "style length", 16, 30, 16, 16],
     ["grouped-label-inset-plain", "style length", 16, 10, 16, 16],
@@ -7062,18 +7302,23 @@
     ["grouped-footer-padding-top", "style length", 8, 10, 8, 8],
     ["grouped-footer-padding-bottom", "style length", 6, 1, 6, 6],
     ["grouped-header-font", "style", "1rem", "-exact-body", "-exact-body", "-exact-body"],
-    ["grouped-footer-font", "style", "-exact-footnote", "-exact-subheadline", "-exact-footnote", "-exact-footnote"],
+    ["grouped-footer-font", "style", "-exact-list-footer", "-exact-subheadline", "-exact-list-footer", "-exact-list-footer"],
     ["grouped-header-weight", "style", 600, 700, 600, 600],
+    ["grouped-heading-weight", "style", 600, 700, 700, 700],
+    ["grouped-heading-font", "style", "-exact-title3", "-exact-body", "-exact-title3", "-exact-title3"],
+    ["grouped-heading-color", "style", "-exact-label", "-exact-label", "-exact-label", "-exact-label"],
     ["grouped-card-inset", "style length", 16, 20, 16, 16],
     ["grouped-card-radius", "style length", 26, 10, 26, 12],
     ["grouped-card-edge-width", "style length", "unset", "unset", "unset", 1],
     ["grouped-card-edge-style", "style", "unset", "unset", "unset", "solid"],
     ["grouped-edge-inset", "style length", "unset", 20, "unset", "unset"],
     ["grouped-edge-radius", "style length", "unset", 10, "unset", "unset"],
-    ["grouped-card-corner-shape", "style", "unset", "-exact-continuous", "unset", "unset"],
+    ["grouped-card-corner-shape", "style", "-exact-continuous", "-exact-continuous", "unset", "unset"],
+    ["grouped-edge-corner-shape", "style", "unset", "-exact-continuous", "unset", "unset"],
     ["grouped-edge-width", "style length", 1, 0, 1, 1],
     ["grouped-separator-gap", "style length", "unset", 1, "unset", "unset"],
     ["grouped-separator-end", "style length", 0, 10, 0, 0],
+    ["grouped-cell-min-height", "style length", "-exact-list-cell-height", 36, 52, 52],
     ["grouped-row-min-height", "style length", 52, 36, 52, 52],
     ["grouped-row-padding-block", "style length", 15, 10, 15, 15],
     ["grouped-row-inset", "style length", 16, 10, 16, 16],
@@ -7277,7 +7522,7 @@
     ["radius.lg", "=grouped-card-radius", "=grouped-card-radius", "=surface-radius", {"px": 12, "guideline": "m3-shape"}, 0],
     ["radius.full", "full", "full", "full", "full", 0]
   ],
-  "_roles": "@ref LLP 1166.000 D1: keys for painted composite roles. Each row: role; memberRoles (a trailing * matches a role prefix) and memberTags (HTML elements); scope (child elements, or descendants belonging to their nearest tablist or menu, as the web's ROVES selector does); axis (both, horizontal, vertical; horizontal arrows mirror the group's computed direction); orientation (aria-orientation=vertical or a host sidebar override makes it vertical); wraps; press (an arrow presses its destination when it moves); ends (Home and End); tabEntry (the checked or selected eligible member, else the first, or null for no stop). Eligibility excludes disabled, aria-disabled=true, inert and unshown members and requires host focusability; the focused member remains the move's origin. Tab entry excludes authored negative tabindex; while a member is focused only it may be the stop, and a focused negative tabindex leaves none.",
+  "_roles": "@ref LLP 1166.000 D1: keys for painted composite roles. Each row: role; memberRoles (a trailing * matches a role prefix) and memberTags (HTML elements); scope (child elements, or descendants belonging to their nearest group, as the web's ROVES selector does); axis (both, horizontal, vertical; horizontal arrows mirror the group's computed direction); orientation (aria-orientation=vertical or a host sidebar override makes it vertical); wraps; press (an arrow presses its destination when it moves); ends (Home and End); tabEntry (the checked or selected eligible member, else the first, or null for no stop). Eligibility excludes disabled, aria-disabled=true, inert and unshown members and requires host focusability; the focused member remains the move's origin. Tab entry excludes authored negative tabindex; while a member is focused only it may be the stop, and a focused negative tabindex leaves none. The members of a grid are the cells of its rows (role row): Left, Right, Home and End stay in the row, Up and Down in the column, and Control with Home or End reaches the first or last cell. A cell that holds controls gives the focus to them. Only the web supplies the keys of toolbar and grid.",
   "roles": [
     {
       "role": "radiogroup",
@@ -7323,6 +7568,42 @@
       "press": false,
       "ends": true,
       "tabEntry": null
+    },
+    {
+      "role": "toolbar",
+      "memberRoles": [
+        "button",
+        "checkbox",
+        "link",
+        "switch"
+      ],
+      "memberTags": [
+        "button",
+        "a[href]"
+      ],
+      "scope": "descendants",
+      "axis": "horizontal",
+      "orientation": true,
+      "wraps": true,
+      "press": false,
+      "ends": true,
+      "tabEntry": null
+    },
+    {
+      "role": "grid",
+      "memberRoles": [
+        "gridcell",
+        "columnheader",
+        "rowheader"
+      ],
+      "memberTags": [],
+      "scope": "descendants",
+      "axis": "both",
+      "orientation": false,
+      "wraps": false,
+      "press": false,
+      "ends": true,
+      "tabEntry": "aria-selected"
     }
   ],
   "_controls": "LLP 1121 D9 (stage 8 C): each native control's parameters a design can set (accent-color, or a colour role it reads) and how each host Exact ships honours one: [control (a `:state` after it: that state's), parameter, ios, macos, web, linux, windows, terminal, android], each host `exact`, `best-effort` (the platform alters it) or `none` (the platform's own stands), `: why` after it saying so. Measured by exact2’s scripts/measure-controls.mjs, recorded with provenance in its docs/control-roles-measured.md, and checked there by scripts/measure-controls.test.mjs (see kernel/ORACLES.md); the compiler's forma-unreachable lint reads it. A new parameter is a role first (LLP 1095 §3).",
@@ -7338,8 +7619,8 @@
     ["progress", "accent-color", "exact", "none: NSProgressIndicator takes no tint", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["spinner", "accent-color", "best-effort: UIKit fades its activity indicator's spokes", "none: NSProgressIndicator takes no tint", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["select", "accent-color", "exact", "none: NSPopUpButton takes no tint", "none: a browser's select takes no accent-color", "none: the neutral look, as the web's, draws a closed select without the accent", "none: the neutral look, as the web's, draws a closed select without the accent", "none: the terminal draws no colour", "none: Material's closed menu field takes no accent (the open menu marks its chosen row in it, which the table does not judge)"],
-    ["button-prominent", "accent-color", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
-    ["button-prominent:disabled", "accent-color", "none: iOS draws a disabled prominent glass button grey; style a pressable instead (LLP 1121 D8)", "best-effort: bezelColor under AppKit's disabled tint", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the terminal draws no colour", "exact"],
+    ["button-prominent", "accent-color", "exact", "exact", "none: a browser draws every button style as its plain button; use a background-color instead of a buttonStyle", "exact", "exact", "none: the terminal draws no colour", "exact"],
+    ["button-prominent:disabled", "accent-color", "none: iOS draws a disabled prominent glass button grey; style a pressable instead (LLP 1121 D8)", "best-effort: bezelColor under AppKit's disabled tint", "none: a browser draws every button style as its plain button; use a background-color instead of a buttonStyle", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the neutral look draws a disabled button grey; style a pressable instead (LLP 1121 D8)", "none: the terminal draws no colour", "exact"],
     ["field", "Field", "exact", "none: AppKit's bezeled NSTextField draws its own ground; an authored background-color paints Exact's box", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["field", "FieldText", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["field", "placeholder", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
@@ -7347,7 +7628,7 @@
     ["textarea", "FieldText", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"],
     ["textarea", "placeholder", "exact", "exact", "exact", "exact", "exact", "none: the terminal draws no colour", "exact"]
   ],
-  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column, a line height over the size or null for `normal` (LLP 1115.000 D12.2). UIKit's column gives the pitch in points at each body size. A second line in a UILabel with UIFont.preferredFont adds that height, including the style's leading. The 13-point slot has no iOS category and uses the Mac's pitch. The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales.",
+  "_textStyles": "@ref LLP 1115 D3: the platform's text styles, written `-exact-<name>` (or the WebKit alias) as a `font-size` and lowered from a heading's level. Each row: the name, WebKit's `-apple-system-*` alias or empty, UIFont's and NSFont's TextStyle, its weight in each column of the metric table (web, iOS, the Mac, neutral: the Mac's `headline` is bold, its `caption2` medium), the size at each body size in `textStyleBodies` (the root font size the host sets), and its leading in each column, a line height over the size or null for `normal` (LLP 1115.000 D12.2). UIKit's column gives the pitch in points at each body size. A second line in a UILabel with UIFont.preferredFont adds that height, including the style's leading. `list-footer` is the footnote of a list section's footer (`UIListContentConfiguration.footer()`): UIKit gives it tight leading, 2 points less at every size. The 13-point slot has no iOS category and uses the Mac's pitch. The ramp is Apple's: 13 is the Mac's (NSFont.preferredFont, macOS 11), 14 to 53 iOS Dynamic Type's categories xSmall to AX5 (17 is Large, the default; the web's 16 reads Small's row). A root between two bodies interpolates; outside, the nearest row scales.",
   "textStyleBodies": [
     13,
     14,
@@ -7723,6 +8004,39 @@
       [
         null,
         [13, 13, 13, 13, 13, 18, 20, 22, 25, 29, 35, 41, 48],
+        1.3,
+        null
+      ]
+    ],
+    [
+      "list-footer",
+      "",
+      "footnote",
+      "footnote",
+      [
+        400,
+        400,
+        400,
+        400
+      ],
+      [
+        10,
+        12,
+        12,
+        12,
+        13,
+        15,
+        17,
+        19,
+        23,
+        27,
+        33,
+        38,
+        44
+      ],
+      [
+        null,
+        [11, 14, 14, 14, 16, 18, 20, 22, 27, 31, 38, 44, 50],
         1.3,
         null
       ]

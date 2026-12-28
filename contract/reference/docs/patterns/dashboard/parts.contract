@@ -1,0 +1,66 @@
+// Labels whose titles line up, and a titled group. Copy this file beside your app.
+
+type IconLabel = {
+  symbol: string,
+  title: string,
+}
+
+type LabelPage = {
+  platform: string,
+}
+
+// Rows of a decorative symbol and its title. Every symbol has a slot as wide as a grouped
+// list's, so the titles start on one edge, and a wrapped title stays on it. `iconWidth` and
+// `gap` replace the platform's slot and gap in all rows; `-1` keeps the platform's. The Mac's
+// slot does not follow the text size as the named lengths do, so its points are written out.
+// Call: IconLabels(items=stats, iconWidth=28, gap=8)
+component IconLabels:
+  props:
+    items: IconLabel[]
+    iconWidth: number = -1
+    gap: number = -1
+  resource page = exactPage() as shape LabelPage
+  view:
+    column gap="space.sm" min-width=0:
+      for item, i in items key=i:
+        IconLabelRow(gap=gap):
+          if iconWidth >= 0:
+            image item.symbol width=max(0, iconWidth)
+              height=(page.platform == "macos" ? 16 : "-exact-list-symbol-height")
+              object-fit="contain"
+              flex-shrink=0
+              aria-hidden=true
+          else:
+            image item.symbol width=(page.platform == "macos" ? 16 : "-exact-list-symbol-width")
+              height=(page.platform == "macos" ? 16 : "-exact-list-symbol-height")
+              object-fit="contain"
+              flex-shrink=0
+              aria-hidden=true
+          text item.title flex=1 min-width=0
+
+// A number and the platform's named length are written on separate elements: the native hosts
+// refuse a style whose value can be either.
+component IconLabelRow:
+  props:
+    gap: number
+  slot
+  resource page = exactPage() as shape LabelPage
+  view:
+    if gap >= 0:
+      row align-items="flex-start" gap=max(0, gap) min-width=0:
+        children
+    else:
+      row align-items="flex-start" gap=(page.platform == "macos" ? 2 : "-exact-list-symbol-gap") min-width=0:
+        children
+
+// A heading over any content, on the platform's fill. The children keep their own roles, so a
+// link in the group takes the focus itself.
+// Call: GroupBox(title="Activity"):
+component GroupBox:
+  props:
+    title: string
+  slot
+  view:
+    column role="group" aria-label=title gap="space.sm" padding="space.md" border-radius="radius.lg" background-color="-exact-tertiary-fill" min-width=0:
+      text title role="heading" aria-level=3 font="-exact-headline"
+      children

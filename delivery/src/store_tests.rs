@@ -755,3 +755,31 @@ fn one_published_root_chain_serves_every_install_that_holds_one_of_its_roots() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+#[cfg(feature = "refusals")]
+#[test]
+fn a_failed_trust_commit_reports_the_verified_sequence() {
+    let fixture = Fixture::new();
+    let mut store = fixture.open();
+    let signed = fixture.signed(7, &fixture.manifest(&[]));
+    let metadata = serde_json::to_vec(&serde_json::json!({
+        "targets": std::str::from_utf8(&signed.targets).unwrap(),
+        "timestamp": std::str::from_utf8(&signed.timestamp).unwrap(),
+        "manifest": std::str::from_utf8(&signed.manifest).unwrap(),
+    }))
+    .unwrap();
+    // The first transaction reads trust. Block the one that would persist the verified targets.
+    let lock = fixture.dir.path().join("lock");
+    store.hooks.during_signature = Some(Box::new(move || {
+        if lock.is_file() {
+            fs::remove_file(&lock).unwrap();
+            fs::create_dir(&lock).unwrap();
+        }
+    }));
+    let error = store.stage_update(signed.input(), SCHEMA).unwrap_err();
+    let refusal = store.refusal(&error, &metadata);
+    assert_eq!(refusal.reason, RefusedReason::Storage);
+    assert_eq!(refusal.sequence, 7);
+    let error = store.stage_update(signed.input(), SCHEMA).unwrap_err();
+    assert_eq!(store.refusal(&error, &metadata).sequence, 0);
+}

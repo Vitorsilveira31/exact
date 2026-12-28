@@ -82,7 +82,7 @@ impl Publication {
             if !themed || css.root_height {
                 return Err("the restored colour changes the declaration policy");
             }
-            paired_color |= css.paired;
+            paired_color |= css.sides.pair;
             let offset = record
                 .parts
                 .iter()

@@ -47,7 +47,8 @@ pub fn app_create(
     app_create_product::<{ exact_plan::table_id::ALL_MASK }, false>(bytes, files_dir, cache_dir)
 }
 
-fn app_create_product<const TABLES: u128, const PAGED: bool>(
+/// [`app_create`] for a product, which decodes only the tables of its plan.
+pub fn app_create_product<const TABLES: u128, const PAGED: bool>(
     bytes: &[u8],
     files_dir: PathBuf,
     cache_dir: PathBuf,

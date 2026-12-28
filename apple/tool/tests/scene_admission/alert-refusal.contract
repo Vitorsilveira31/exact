@@ -2,14 +2,13 @@ component App:
   state changed = false
   state name = "Draft"
   derive title = changed ? "Updated fixture" : "Platform fixture"
-  derive landmark = changed ? "Updated departures" : "Departures"
   derive tint = changed ? "#0022aa" : "#aa2211"
   action change:
     changed = true
   view:
     main accent-color=tint:
       head title=title
-      section role="region" aria-label=landmark:
+      section:
         button press=change:
           text "First departure"
         button press=change:

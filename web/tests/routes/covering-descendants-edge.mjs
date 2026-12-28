@@ -2,8 +2,7 @@ import assert from 'node:assert/strict';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { tool } from '../../../tools/browser/paths.mjs';
-import { fixtureReady } from '../support/browser.mjs';
+import { fixtureReady, webPublisher } from '../support/browser.mjs';
 
 const REPO_ROOT = resolve(import.meta.dir, '../../..');
 
@@ -497,7 +496,7 @@ export function coveringDescendantEdgeTests({
     let server;
     const page = await tab();
     try {
-      const exactBin = tool(REPO_ROOT, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
+      const exactBin = webPublisher(process.env.EXACT_BIN);
       const buildEmbed = (name, source) => {
         const appDir = join(dir, `${name}-app`);
         const outDir = join(dir, `${name}-dist`);
@@ -746,7 +745,7 @@ component App:
     let server;
     const page = await tab();
     try {
-      const exactBin = tool(REPO_ROOT, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
+      const exactBin = webPublisher(process.env.EXACT_BIN);
       const baseAppJson = JSON.parse(readFileSync(join(REPO_ROOT, 'apps/hello/app.json'), 'utf8'));
       const buildStatic = (name, source, extraAppJson = {}) => {
         const appDir = join(dir, `${name}-app`);

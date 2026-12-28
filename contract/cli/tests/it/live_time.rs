@@ -72,6 +72,9 @@ fn live_time_validates_its_author_forms() {
         "time format=\"relative\"",
         "time datetime=0 format=\"unknown\"",
         "text datetime=0",
+        r#"progress format="countdown""#,
+        r#"progress value=0.5 format="countdown""#,
+        r#"progress start=0 end=1 format="timer""#,
         "progress start=0",
         "progress start=2 end=1",
         "progress start=2 end=2",
@@ -426,4 +429,123 @@ fn progress_alone_schedules_the_interval_and_stops_at_its_end() {
         .props
         .get(PropId::Value)
         .is_none());
+}
+
+#[test]
+fn countdown_progress_shows_the_remainder_until_the_app_restarts_it() {
+    let plan = contract::compile(
+        r#"component Break:
+  state start = 0
+  derive finish = start + 120000
+  action restart:
+    start = performanceNow()
+  view:
+    column:
+      time datetime=finish format="countdown" testId="left"
+      progress format="countdown" start=start end=finish testId="remaining"
+      progress start=start end=finish testId="elapsed"
+      text performanceNow().toString() testId="app"
+"#,
+    )
+    .unwrap();
+    assert!(plan.timers.is_empty());
+    let mut r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for (at, label, remaining, elapsed, due) in [
+        (0., "02:00", "1", "0", Some(1000.)),
+        (45_000., "01:15", "0.625", "0.375", Some(46_000.)),
+        (121_000., "00:00", "0", "1", None),
+    ] {
+        r.advance(at).unwrap();
+        assert_eq!(text(&r, "left"), label);
+        assert_eq!(text(&r, "app"), "0");
+        assert_eq!(prop(&r, "remaining", PropId::Value), remaining);
+        assert_eq!(prop(&r, "elapsed", PropId::Value), elapsed);
+        assert_eq!(r.timer_due_ms(), due);
+    }
+    r.act("restart", vec![]).unwrap();
+    assert_eq!(text(&r, "left"), "02:00");
+    assert_eq!(prop(&r, "remaining", PropId::Value), "1");
+    assert_eq!(r.timer_due_ms(), Some(122_000.));
+}
+
+#[test]
+fn interval_progress_names_the_hosts_that_can_run_it() {
+    let entry = std::path::Path::new("app.contract");
+    let app = r#"component App:
+  view:
+    progress start=0 end=1000 format="countdown"
+"#;
+    let (plan, map) = contract::compile_path_source_mapped(entry, app).unwrap();
+    let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+    let mut session = contract::CompileSession::new();
+    session.set_contract_overlay(entry, app);
+    for target in [
+        "ios", "macos", "android", "web", "linux", "windows", "terminal",
+    ] {
+        let checked = if target == "terminal" {
+            contract::compile_terminal(app)
+                .map(|_| ())
+                .map_err(|e| vec![e])
+        } else {
+            session
+                .check_target(entry, Some(target), &mut Default::default())
+                .map(|_| ())
+        };
+        let source = contract::check_plan_target(&plan, target, Some(&map), entry);
+        let decoded = contract::check_plan_target(&saved, target, None, "app.plan".as_ref());
+        if matches!(target, "ios" | "macos" | "android") {
+            checked.unwrap();
+            source.unwrap();
+            decoded.unwrap();
+        } else {
+            let errors = source.unwrap_err();
+            assert_eq!(errors[0].span.line, 3, "{target}: {errors:?}");
+            let message = &errors[0].message;
+            assert!(
+                message.contains("progress") && message.contains("value="),
+                "{message}"
+            );
+            let check = &checked.expect_err(target)[0];
+            assert_eq!((check.span.line, check.span.col), (3, 14));
+            assert_eq!(&check.message, message);
+            assert_eq!(&decoded.unwrap_err()[0].message, message);
+        }
+    }
+}
+
+#[test]
+fn countdown_progress_ticks_from_the_end_of_a_fractional_interval() {
+    let plan = contract::compile(
+        r#"component Break:
+  view:
+    progress start=500 end=3000 format="countdown" testId="left"
+"#,
+    )
+    .unwrap();
+    let mut r = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    for (at, value, due) in [
+        (0., "1", Some(500.)),
+        (500., "1", Some(1000.)),
+        (1000., "0.8", Some(2000.)),
+        (2000., "0.4", Some(3000.)),
+        (3000., "0", None),
+    ] {
+        r.advance(at).unwrap();
+        assert_eq!(prop(&r, "left", PropId::Value), value);
+        assert_eq!(r.timer_due_ms(), due);
+    }
 }

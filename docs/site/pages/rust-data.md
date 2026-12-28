@@ -9,14 +9,16 @@ There are two forms, and an app uses one of them:
 | Rust runs | Once, before you build | Each time the app asks |
 | Arguments | Known when you build | Any value, such as a page number |
 | Web | Yes | No |
-| iOS | Yes, from a clone | No |
+| iOS | Yes, from a clone | Yes, from a clone |
 | Linux | Yes | Yes |
-| macOS and Android | No | No |
+| macOS | No | Yes, from a clone |
+| Android | No | Yes, from a clone on macOS or Linux |
+| Windows | No | No |
 | `exact test` | Yes | Yes |
 
-Android and iOS can pass `exact check` for data that nothing answers there, so build and run the app before you rely on it.
+Windows needs an `app.ts` export or a local module for these calls.
 
-On iOS, macOS and Android, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). On Linux and Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
+On iOS, macOS, Android and Linux, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) (with [limits for `app.ts` on Linux](typescript.md#wait-for-a-promise)). On Windows, a resource or a mutation can do the same. On Linux, an app with such a module cannot also use fixed answers or live queries.
 
 Both forms use the `exact-data-seam` and `exact-logic-abi` crates from a clone of the Exact repository. Put the app beside the clone, called `exact/` here. In the app directory, run `cp ../exact/rust-toolchain.toml .` so rustup selects the same compiler for both. Use a separate app directory for each example.
 
@@ -139,7 +141,17 @@ Commit `rust/answers.json`. Run the tool again after you change the crate, its n
 
 ## Live queries
 
-Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, and on Linux.
+Live queries suit data that depends on what the person does. They run in `exact test`, in a session you open with `exact open`, on Linux and in standalone Android, macOS and iOS apps.
+
+On Linux the app can also have [canvases that its own Rust and shaders draw](../../@main/contract/reference/docs/recipes/gpu-module.md#build-for-linux).
+
+For [context menus](interactions.md#a-menu-on-selectable-text) on Linux, install the two presenters of such an app with the `context-menus` feature, from your Exact checkout:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features query-clock,context-menus --bin exact-linux-queries --bin exact-linux-timed-queries
+```
+
+A row that a query returns opens its menu by a right click, the Menu key or Shift+F10. When a new answer removes the row, the menu closes and its commands no longer run.
 
 ```contract
 type Article = {
@@ -221,7 +233,7 @@ fn past_the_last_page() {
 
 Run `cargo test --manifest-path data/Cargo.toml` from the app directory. Even a very large page number should give an empty list. To check the button and the titles together, save this as `app.test.contract` and run `exact test`.
 
-```contract
+```contract-test
 test "the next page brings new titles":
   clock settle
   expect text "article-1" == "Field notes"
@@ -230,11 +242,29 @@ test "the next page brings new titles":
   expect text "article-3" == "A quieter harbor"
 ```
 
-`exact test` compiles the crate first, so the first run is slow. To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
+`exact test` compiles the crate first, so the first run is slow. On a Mac with Xcode, use the CLI built from the same checkout as your crates. Run `exact build macos` or `exact build ios --sdk simulator`. For an iOS device, build with `exact build ios --sdk device --unsigned` and sign the bundle separately. Rebuild after editing Rust. Each window runs the queries on its own worker and keeps the same data source as the page changes.
+
+For Android, run `exact build android` from a checkout on macOS or Linux. Use that same checkout for the two Exact dependencies. Rebuild the APK after editing Rust. You can declare `surfaces` in `app.json` and call a local module from a resource or mutation in the same app.
+
+Use this path for resource queries in an app without a collection or signed updates. On iOS and macOS, leave out local module calls. Leave out `app.ts`, `app.ibc` and `host.macos.store`. A prebuilt host cannot link the crate, so `exact dev ios` builds a standalone app from the checkout. You can use HTTP resources and mutations alongside live queries. A mutation cannot call the Rust data source.
+
+To build for Linux, point both crates at the same Linux SDK, as [Caltrain](caltrain.md#build-for-linux) does.
+
+### Draw a canvas with the same crate
+
+`data/` can also draw a `canvas`. Name each surface and its number of arguments in `canvas_surfaces`, draw it in `draw_2d`, and add `exact_logic_abi::export_draw!(reader_data::Reader);` to `logic/src/lib.rs`. [Caltrain](caltrain.md) draws its line map this way.
+
+- **iOS and Linux** show the drawing. On iOS, an app that draws a canvas cannot send HTTP requests yet.
+- **Android** shows only the elements inside the `canvas`. Put there what a person must be able to read.
+- **macOS** cannot show a canvas, so `exact check macos` refuses the app.
+
+On iOS, the type in `export_draw!` must match the type in `export!`. Exact links the crate once and makes a separate `DataSource` for each worker. Pass what the drawing needs as arguments of its surface because the drawing worker and the query worker share no fields.
+
+On iOS, a canvas that a shader draws shows only the elements inside it. The app then builds only if `draw_2d` draws another of its canvases.
 
 ### Use other crates
 
-In `exact test` and `exact open`, `data/` is an ordinary Cargo package. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`. An app that you build for Linux cannot do this yet: there, `data/` has one dependency and no build script.
+`data/` is an ordinary Cargo package in `exact test`, in `exact open`, in standalone Android and Apple apps and in an app that you build for Linux. It can depend on any crate, take values and dependencies from your Cargo workspace, use your other crates by `path`, and have a `build.rs`.
 
 A crate that Exact does not use itself needs a lock of your own. After you add one, write the lock and commit it:
 
@@ -246,9 +276,26 @@ Cargo puts `Cargo.lock` beside `data/Cargo.toml`, or at the root of your workspa
 
 Cargo runs in `data/`, so a `.cargo/config.toml` there or in a folder above applies, for example for a private registry or vendored crates. A build script runs again when a file that it names in `cargo:rerun-if-changed` changes, also one outside `data/`. It does not run again when only an environment variable changes.
 
+### Build a Linux package with other crates
+
+`exact build linux` and `exact dev linux` use the same lock, Cargo configuration and toolchain file as `exact test`. The package records the SHA-256 of your `Cargo.lock`, and `exact build linux --json` shows it as `host.app_lock`. A `data/` crate that needs nothing of its own builds from the Linux SDK alone, so its lock is not used. Such a crate has `exact-data-seam` as its only dependency, and no build script, Cargo configuration, patches or values from your workspace. In an app with a canvas, its edition is also 2021.
+
+`exact build linux --release` optimizes the crates. `exact dev linux` builds them unoptimized. It builds again when you save a file in one of your local crates or a file that a build script names in `cargo:rerun-if-changed`, also outside the app directory.
+
+- **Set variables for a build script in `.cargo/config.toml`,** under `[env]`. A Linux build leaves out the variables of your shell, except those that find Cargo and reach the network. In an app with a canvas, a build script also sees `LD_LIBRARY_PATH`, `PKG_CONFIG`, `PKG_CONFIG_PATH`, `PKG_CONFIG_SYSROOT_DIR` and `EXACT_SPIRV_VAL`, which build the canvas.
+- **Use one path to the SDK.** It can lead through a symbolic link, but every crate that depends on `exact-data-seam` must use the same path. Otherwise the error gives the line to write.
+- **The first build needs a network.** Cargo checks each download against the checksum in the lock and keeps it in the folder that `CARGO_HOME` names. Later builds with the same lock need no network.
+- **For a machine without a network,** vendor your crates together with those of the Linux SDK. Give the absolute path of the SDK, and put the configuration that the command prints in `.cargo/config.toml` in the app directory:
+
+```sh
+cargo vendor --manifest-path data/Cargo.toml --sync "$(realpath ../linux-sdk)/Cargo.toml"
+```
+
+In an app with a canvas and signed updates, keep every file that `data/` reads during the build inside `data/` or your other local crates, because each update checks that they are the same. The build refuses a file from anywhere else, such as one that a build script names in `cargo:rerun-if-changed`.
+
 ### Keep state between queries
 
-A `DataSource` with fields starts from its `Default`. Exact makes one when the first query arrives and keeps it for the session, so it can hold a cache, a channel or a connection. Derive `Default`, or implement it to set up the state:
+A `DataSource` with fields starts from its `Default`. Exact makes one when the first query arrives and keeps it for the session, so it can hold a cache, a channel or a connection. On Linux, a query that crashes or takes longer than eight seconds ends that one, and the next query starts from `Default` again. Derive `Default`, or implement it to set up the state:
 
 ```rust
 #[derive(Default)]
@@ -257,11 +304,17 @@ pub struct Reader {
 }
 ```
 
-Exact looks in `data/src/lib.rs` for one line that starts with `impl DataSource for`. When the implementation is in another file, name its type in `data/Cargo.toml`. The type and the modules on its path must be `pub`.
+For `exact test`, Exact looks in `data/src/lib.rs` for one line that starts with `impl DataSource for`. When the implementation is in another file, name its type in `data/Cargo.toml`. The type and the modules on its path must be `pub`.
 
 ```toml
 [package.metadata.exact]
 data-source = "feeds::Reader"
+```
+
+The standalone iOS and Android builds take the type from `logic/src/lib.rs`. If you also name it in `Cargo.toml`, the two paths must agree. For a source with state, use `default()` in the export.
+
+```rust
+exact_logic_abi::export!(reader_data::feeds::Reader, reader_data::feeds::Reader::default());
 ```
 
 ## What a query can do
@@ -272,4 +325,4 @@ data-source = "feeds::Reader"
 
 [Match the cases of a resource](contract.md#resources-and-mutations) shows how a view handles a failure.
 
-macOS answers data in Rust through another interface, a `store.rs` file that `host.macos.store` turns on. Use `app.ts` or [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust) on a Mac unless you need one.
+For a Mac app that needs local writes, `host.macos.store` selects a separate interface in `store.rs`.

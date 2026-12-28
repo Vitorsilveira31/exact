@@ -1,0 +1,55 @@
+component App:
+  state log = ""
+  state boxed = ""
+  state released = ""
+  state opens = false
+  state draft = ""
+  action hear(key: string, e: KeyboardEvent):
+    log = `${log}${key}${e.repeat ? "*" : ""}|`
+  action hearBox(key: string):
+    boxed = `${boxed}${key}|`
+  action hearRelease(key: string):
+    released = `${released}${key}|`
+  action edit(value: string):
+    draft = value
+  action toggle:
+    opens = !opens
+  action clear:
+    log = ""
+    boxed = ""
+  action enter:
+    focus("terminal")
+  action leave:
+    blur()
+  action write:
+    focus("field")
+  action hidden:
+    focus("hidden-box")
+  action covered:
+    focus("covered-box")
+  view:
+    column gap=8 padding=12:
+      canvas id="terminal" testId="terminal" surface=rectangle(40, "#202020") tabindex=0 keydown=hear inputmode=(opens ? "text" : "none") aria-label="Terminal" height=60
+      view testId="box" tabindex=0 keydown=hearBox aria-label="Box" role="group" height=44 background-color="-exact-fill"
+      view testId="stepper" role="spinbutton" tabindex=0 keydown=hearBox aria-label="Count" aria-valuenow=1 height=44 background-color="-exact-fill"
+      row gap=12:
+        view testId="release-box" flex=1 tabindex=0 keyup=hearRelease aria-label="Release box" role="group" height=44 background-color="-exact-fill"
+        canvas testId="release-canvas" flex=1 surface=rectangle(40, "#202020") tabindex=0 keyup=hearRelease aria-label="Release canvas" height=44
+      column display="none":
+        view id="hidden-box" tabindex=0 keydown=hearBox aria-label="Hidden" role="group" height=20
+      column inert=true:
+        view id="covered-box" tabindex=0 keydown=hearBox aria-label="Covered" role="group" height=20
+      input id="field" value=draft input=edit aria-label="Field" height=40
+      row gap=12:
+        button "Keyboard" press=toggle
+        button "Clear" aria-keyshortcuts="Meta+z" press=clear
+        button "Enter" press=enter
+        button "Leave" press=leave
+      row gap=12:
+        button "Write" press=write
+        button "Hidden" press=hidden
+        button "Covered" press=covered
+      text `Log ${log}`
+      text `Box ${boxed}`
+      text `Up ${released}`
+      text `Draft ${draft}`

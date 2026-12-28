@@ -1,0 +1,11 @@
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_markdown_labels --cfg exact_tier2_text --cfg exact_typography' cargo test -p exact-android --features tier2-text,inline-text --test atoms --test tier2_text"
+gate = false
+package = "exact-android"
+paths = [
+    "android/hybrid",
+    "apps/tier2-text",
+    "engine/core-engine/src/carried/markdown.rs",
+    "engine/core-engine/src/publication.rs",
+    "engine/core-engine/src/publication/project.rs",
+]
+reason = "Tier 2 labels take a press, follow their Markdown source and keep each word's bold or italic face, and a text without inline atoms sends its emphasis to the canvas (LLP 1045.000, LLP 1236.000 D4)."

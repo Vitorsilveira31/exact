@@ -1,4 +1,5 @@
 //! Exact release body membership (LLP 1172.008.002 D1).
+use crate::SmallSort;
 use alloc::{collections::BTreeSet, vec::Vec};
 
 fn offset(data: &[u8]) -> Result<u32, &'static str> {
@@ -24,7 +25,7 @@ pub struct Index {
 pub fn encode(bodies: &BTreeSet<impl core::borrow::Borrow<[u8]>>) -> Result<Index, &'static str> {
     // A stable sort keeps the binary-search order within each length.
     let mut sorted: Vec<_> = bodies.iter().map(|body| body.borrow()).collect();
-    sorted.sort_by_key(|w| w.len());
+    sorted.small_sort_by_key(|w| w.len());
     let mut hashed = false;
     let mut directory = Vec::new();
     let mut data = Vec::new();
@@ -88,7 +89,7 @@ fn indexed(group: &mut [&[u8]], data: &mut Vec<u8>, literal: usize) -> Result<bo
     // Leading operands can separate wires with a common tail. Only literal
     // lookup needs the group in wire order, so we can sort it in place here.
     if templates > 1 {
-        group.sort_unstable_by(|a, b| a.iter().rev().cmp(b.iter().rev()));
+        group.small_sort_by(|a, b| a.iter().rev().cmp(b.iter().rev()));
         let end = data.len();
         let forward = data.split_off(start);
         match template_rows(group, data, end) {
@@ -100,7 +101,7 @@ fn indexed(group: &mut [&[u8]], data: &mut Vec<u8>, literal: usize) -> Result<bo
         }
     }
     let mut rows: Vec<_> = rows.into_iter().map(|(wire, at)| (key(wire), at)).collect();
-    rows.sort_unstable();
+    rows.small_sort();
     for (_, at) in &rows {
         data.extend_from_slice(&at.to_le_bytes());
     }

@@ -18,7 +18,7 @@ Verbs:
   cache            Inspect and prune native development products.
   governs          Print the LLPs, properties, decisions and checks that govern a path.
   open             Open a URL. Start a session if needed.
-  press            Press the node with a test id, as one turn.
+  press            Press by test id.
   type             Set a field's text, as one turn.
   back             Go Back, as the platform's Back does.
   show             Read screen or node text.
@@ -66,7 +66,7 @@ Verbs:
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
   migrate          Inspect an Exact 2 project or migrate one Contract file.
   feedback         Capture, audit, stage, and submit Authoring Diaries v2 feedback.
-  module           Manage app-owned native modules.
+  module           Manage modules.
 
 Hosts: web, ios, macos, android, linux, windows, watchos, tvos. Each verb's help names the hosts it runs on.
 
@@ -403,6 +403,9 @@ Its result, when it passes:
                   "help": {
                     "type": "string"
                   },
+                  "many": {
+                    "type": "boolean"
+                  },
                   "name": {
                     "type": "string"
                   },
@@ -413,6 +416,7 @@ Its result, when it passes:
                 "required": [
                   "name",
                   "required",
+                  "many",
                   "help"
                 ],
                 "type": "object"
@@ -1006,7 +1010,7 @@ Arguments:
   --trust-root <path>  optional. Root trust file or enrolled directory for read-only --releases verification.
 Flags:
   --check      Report the qualified pin without changing app.json.
-  --releases   Verify and list qualified releases from the signed release catalog (read-only; requires --check).
+  --releases   With --check, verify and list the releases of the signed catalog.
   --all-pages  Walk hash-chained catalog history pages back to sequence 1 (requires --releases).
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1187,29 +1191,28 @@ Its result, when it passes:
 ```text
 exact dev: Preview the app with live reload and platform shortcuts.
 
-Usage: exact dev [host] [--port <integer>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
+Usage: exact dev [host] [--port <integer>] [--preview <string>] [--sim <string>] [--pick] [--no-interactive] [--once] [--lan]
 
-Watches the app in the current directory and reloads it on edits. The web
-preview uses loopback HTTP by default. In a terminal, press w for web, i
-for iOS Simulator, Shift+I to pick a simulator, m for macOS, r to rebuild,
-l for logs or q to quit. The macOS host starts the web server only when
-you press w. Linux and Windows restart the native window on valid edits
-and keep development data separate.
+Reload on save. Keys open web (w), iOS (i), the Simulator picker (Shift+I)
+or macOS (m). Press r to rebuild, l for logs or q to quit. Web uses loopback.
+On Mac, w starts the server. Linux and Windows restart on valid edits with
+separate development data.
 
 Hosts: web, ios, macos, linux, windows; optional (with none, serves the app interactively).
 Target: none.
 Arguments:
-  --port <integer>  optional. HTTP port. Use 0 for an ephemeral port or omit the flag to scan 8765..=8864.
+  --port <integer>  optional. HTTP port (0 for ephemeral, default scans 8765–8864).
+  --preview <string>  optional. Open a named Contract preview using the Mac window’s settings.
   --sim <string>  optional. iOS Simulator UDID, exact name, or unambiguous iOS substring.
 Flags:
-  --pick            Open an interactive iOS Simulator picker before launching iOS.
+  --pick            Choose an iOS Simulator before launch.
   --no-interactive  Disable TTY single-key controls and interactive pickers.
   --once            Build for the selected host (default web) and exit without launching.
   --lan             Share the web preview on a trusted private IPv4 network.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
-Refusals: dev.no-app, dev.refused, and the parser's.
+Refusals: dev.no-app, dev.refused, build.module-error, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1295,24 +1298,32 @@ Its result, when it passes:
 ### `module`
 
 ```text
-exact module: Manage app-owned native modules.
+exact module: Manage modules.
 
 Usage: exact module <action> <name> [--receipt <string>] [--app <string>]
 
-`exact module new barcode` writes a starter in modules/barcode and adds
-it to app.json.
-`exact module install NAME` adds Apple camera, contacts, reminders, scanner,
-speech or storage, web camera or maps, Android storage, Windows
-global-shortcuts or screen-capture, audio or midi on standalone iOS,
-Android and web, or speech-synthesis on those and macOS.
-`exact module inspect ios` lists members and grants.
---receipt FILE exports a push candidate.
+`new NAME` adds modules/NAME and updates app.json.
+`install NAME` providers
+Apple camera, contacts, live-text, reminders, scanner, speech, window-resize
+iOS scenes
+Android documents
+Web camera, maps
+Windows global-shortcuts, screen-capture
+Linux process
+Mac desktop-accessibility, shortcut-holds, system-audio
+Mac/Windows desktop-window, window-capture
+Apple/Android storage
+Android/web microphone
+iOS/Android/web audio, midi
+Apple/web gamepad, reading-text
+Apple/Android/web speech-synthesis
+`inspect HOST` lists members and grants.
 
 Hosts: none; it takes no host.
 Target: <action>, required. Use new, install or inspect.
 Arguments:
-  <name>  required. Module name, or ios, android, macos or web for inspect.
-  --receipt <string>  optional. Write the candidate to a new file.
+  <name>  required. Name or host (ios, android, macos, web).
+  --receipt <string>  optional. New file for inspect's push candidate.
   --app <string>  optional. The app directory.
 Global flags: --json, --strict, --help.
 Side effects: writes-files.
@@ -1429,10 +1440,10 @@ Target: <path>, optional. Contract file or app folder (default app.contract).
 Arguments:
   --sdk <string>  optional. iOS SDK for dataActor.
   --profile <string>  optional. Distribution profile for dataActor.
-  --host-pack <string>  optional. Host pack for dataActor.
+  --host-pack <string>  optional. Host pack that has to hold the app.
   --stdin-as <string>  optional. Virtual path for relative imports.
 Flags:
-  --release             Check dataActor release eligibility.
+  --release             Check release requirements for data providers, streams and packaging. Compile app.ts in release mode.
   --unsigned            Check an unsigned device build.
   --stdin               Read Contract from stdin.
   --overlays-stdin      Read web editor buffers as JSON from stdin.
@@ -1462,6 +1473,10 @@ Its result, when it passes:
       ]
     },
     "grammar": {},
+    "highlights": {
+      "description": "Tree-sitter highlights.scm.",
+      "type": "string"
+    },
     "holes": {
       "type": "array"
     },
@@ -1748,7 +1763,7 @@ Its result, when it passes:
 ```text
 exact open: Open a URL. Start a session if needed.
 
-Usage: exact open [host] <url> [--handle] [--live]
+Usage: exact open [host] <url> [--target <string>] [--handle] [--live]
 
 Web opens the development publication. The engine starts on demand.
 Later opens keep the clock.
@@ -1756,6 +1771,8 @@ Live checkpoints read "live". Switch clocks with exact close ios.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <url>, required. App URL, e.g. /notes/2.
+Arguments:
+  --target <string>  optional. Without a host, run as ios, macos, tvos, android, web, linux or windows.
 Flags:
   --handle  Read the handle with exact wait.
   --live    Use device time on iOS Simulator. Disables clock, edits and replay.
@@ -1855,15 +1872,16 @@ Its result, when it passes:
 ### `press`
 
 ```text
-exact press: Press the node with a test id, as one turn.
+exact press: Press by test id.
 
-Usage: exact press [host] <test-id>
+Usage: exact press [host] <test-id> [--action <string>]
 
-Presses the first node carrying the test id, and reports what its turn
-released and cancelled.
+Reports released and cancelled work. A named action keeps focus.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <test-id>, required. The node's test id.
+Target: <test-id>, required. The first matching node.
+Arguments:
+  --action <string>  optional. The name a screen reader speaks.
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
@@ -2270,7 +2288,7 @@ exact clock: Advance the session clock.
 
 Usage: exact clock [host] <advance>
 
-Advance virtual time by +<ms> or settle to the next deadline. Unavailable with open ios --live.
+Advance by +<ms> or settle to the next deadline. Web also keeps real time. Not with ios --live.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: <advance>, required. +<ms> or settle.
@@ -2443,11 +2461,16 @@ Its result, when it passes:
           "description": "What would decide an unknown fact.",
           "type": "string"
         },
+        "reason": {
+          "description": "Why the analysis cannot prove the fact, which no edit of the app can change.",
+          "type": "string"
+        },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -2524,17 +2547,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -2560,7 +2587,7 @@ Its result, when it passes:
           "type": "array"
         },
         "coverage": {
-          "description": "Whether every in-scope claim has evidence.",
+          "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`.",
           "enum": [
             "complete",
             "incomplete"
@@ -2572,6 +2599,10 @@ Its result, when it passes:
             "zero-defects",
             "failed"
           ]
+        },
+        "platform": {
+          "description": "The platform that --target names.",
+          "type": "string"
         },
         "properties": {
           "items": {
@@ -2585,7 +2616,7 @@ Its result, when it passes:
           ]
         },
         "verdict": {
-          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts.",
+          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome.",
           "type": "string"
         },
         "world": {
@@ -3438,10 +3469,17 @@ Its result, when it passes:
     },
     "presentation": {
       "additionalProperties": false,
-      "description": "Grouped row or header layout, its presenter and the first incompatible declaration.",
+      "description": "Grouped row, header or list layout, its presenter and the first incompatible declaration.",
       "properties": {
         "accessibility_size": {
           "type": "boolean"
+        },
+        "disclosure": {
+          "enum": [
+            "automatic",
+            "authored",
+            "none"
+          ]
         },
         "incompatible": {
           "additionalProperties": false,
@@ -3474,6 +3512,9 @@ Its result, when it passes:
           "enum": [
             "value-row",
             "navigation-bar",
+            "inset-grouped compact",
+            "grouped compact",
+            "plain readable",
             "custom"
           ]
         },
@@ -3916,8 +3957,8 @@ exact requests: List the work the app released that is not yet answered.
 
 Usage: exact requests [host]
 
-Each request the session holds for an answer, by ticket. Nothing goes to a
-network; `exact answer` gives each its reply. Then each app call, settled or not.
+Each request the session holds, by ticket; one from app.ts has its call's. None
+is sent: `exact answer` replies to each. Then each app call, settled or not.
 
 Hosts: web, ios; or none, for the session's engine.
 Target: none.
@@ -4329,10 +4370,10 @@ exact why: Explain a request, state, node, style or build target from its record
 
 Usage: exact why [host] <subject> [<property>]
 
-Read the causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, source ranges and step reuse. `macos/publication` explains the last dev host build. `./output` or an absolute path reads a standalone receipt. Reads leave publications and checkpoints unchanged.
+Read a causal record or a node’s style origin chain. `<host>/publication` reads a session build's key, ranges and step reuse. `macos/publication` explains the last dev host build. `<host>/platform` lists undecided platform conditions. `./output` or an absolute path reads a receipt. Reads change no publication or checkpoint.
 
 Hosts: web, ios; or none, for the session's engine.
-Target: <subject>, required. A ticket, state path, test id, `node <n>`, `<host>/publication` or `./output`.
+Target: <subject>, required. A ticket, state path, test id, `node <n>`, `<host>/publication`, `<host>/platform` or `./output`.
 Arguments:
   <property>  optional. A style property to explain on this node.
 Global flags: --json, --strict, --help.
@@ -4363,7 +4404,7 @@ Its result, when it passes:
       "type": "string"
     },
     "why": {
-      "description": "`request`, `state`, `node`, `absent`, `style` or `build`, with its causal record.",
+      "description": "`request`, `state`, `node`, `absent`, `style`, `build` or `platform`, with its causal record.",
       "properties": {
         "absent": {
           "properties": {
@@ -4872,12 +4913,14 @@ Its result, when it passes:
 ```text
 exact test: Run Contract tests in fresh sessions.
 
-Usage: exact test [host] [file]
+Usage: exact test [host] [file]... [--target <string>]...
 
 Reports failures, replies and checkpoints.
 
 Hosts: web; optional (with none, runs hostless).
-Target: <file>, optional. Test or component file, or app folder (default app.test.contract).
+Target: <file>, optional. Test or component files or folders (default app.test.contract).
+Arguments:
+  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows. Repeatable.
 Global flags: --json, --strict, --help.
 Side effects: writes-files, spawns.
 Progress: none. Cancellation: instant.
@@ -4910,6 +4953,9 @@ Its result, when it passes:
             },
             "type": "array"
           },
+          "file": {
+            "type": "string"
+          },
           "held_sends": {
             "additionalProperties": {
               "additionalProperties": {
@@ -4935,12 +4981,17 @@ Its result, when it passes:
           "name": {
             "type": "string"
           },
+          "platform": {
+            "description": "The platform that --target names.",
+            "type": "string"
+          },
           "unknown": {
             "description": "Why the test could not run.",
             "type": "string"
           }
         },
         "required": [
+          "file",
           "name",
           "failures",
           "injected",
@@ -4965,7 +5016,7 @@ Its result, when it passes:
 ```text
 exact verify: Check hostless app facts and print a receipt.
 
-Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--handle]
+Usage: exact verify [folder] [--depth <integer>] [--states <integer>] [--merge <string>] [--target <string>] [--handle]
 
 Stops this app's previous walk and waits for a verdict.
 Checks errors, controls, reachability, URLs and reply order.
@@ -4979,6 +5030,7 @@ Arguments:
   --depth <integer>  optional. Max inputs after open (default 6).
   --states <integer>  optional. Max states (default 400).
   --merge <string>  optional. key (default), exact-state or path.
+  --target <string>  optional. Run as ios, macos, tvos, android, web, linux or windows.
 Flags:
   --handle  Return a handle now. Get the verdict with exact wait.
 Global flags: --json, --strict, --help.
@@ -5026,11 +5078,16 @@ Its result, when it passes:
           "description": "What would decide an unknown fact.",
           "type": "string"
         },
+        "reason": {
+          "description": "Why the analysis cannot prove the fact, which no edit of the app can change.",
+          "type": "string"
+        },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -5107,17 +5164,21 @@ Its result, when it passes:
           "$ref": "#/$defs/evidence"
         },
         "fact": {
-          "description": "The authored test name.",
+          "description": "The authored test name, or the name of a check such as `native-calls`.",
           "type": "string"
         },
         "obligation": {
+          "type": "string"
+        },
+        "reason": {
           "type": "string"
         },
         "verdict": {
           "enum": [
             "held",
             "false",
-            "unknown"
+            "unknown",
+            "not-proven"
           ]
         }
       },
@@ -5143,7 +5204,7 @@ Its result, when it passes:
           "type": "array"
         },
         "coverage": {
-          "description": "Whether every in-scope claim has evidence.",
+          "description": "`incomplete` when a claim is unknown. A claim that is not proven leaves it `complete`.",
           "enum": [
             "complete",
             "incomplete"
@@ -5155,6 +5216,10 @@ Its result, when it passes:
             "zero-defects",
             "failed"
           ]
+        },
+        "platform": {
+          "description": "The platform that --target names.",
+          "type": "string"
         },
         "properties": {
           "items": {
@@ -5168,7 +5233,7 @@ Its result, when it passes:
           ]
         },
         "verdict": {
-          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`, with the counts.",
+          "description": "The verdict is `verified (hostless)` only when execution is zero-defects and coverage is complete. Otherwise it is `incomplete` or `not verified`. It ends with the number of claims for each outcome.",
           "type": "string"
         },
         "world": {
@@ -5222,17 +5287,18 @@ Its result, when it passes:
 ```text
 exact build: Build Web, Mac, Linux or Windows, stamp iOS, or export mobile packages.
 
-Usage: exact build [host] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-profile <string>] [--sign-identity <string>] [--provisioning-profile <string>] [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 For play or app-store use --release, --store-input, --expect and a fresh --out.
 --plan checks offline without signing and exits zero even if blocked.
 Linux emits a portable GTK 4 app. --release adds an unsigned x86-64 .deb
 with --version. Windows emits an x64 folder. --release adds a zip of it.
-Xcode links Swift modules. For IPA or APK use --profile app-drop.
+Xcode links Swift modules. Share IPA or APK: --profile app-drop.
 
 Hosts: web, ios, android, macos, windows, linux; optional (with none, builds for the web).
 Target: none.
 Arguments:
+  --abis <string>  optional. Android APK ABIs, comma-separated.
   --store-input <string>  optional. Play module or App Store archive directory.
   --expect <string>  optional. Independently approved input.json SHA-256.
   --profile <string>  optional. app-store, play, enterprise, app-drop or direct.
@@ -5257,7 +5323,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5295,6 +5361,12 @@ Its result, when it passes:
       ]
     },
     "cohort_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "compiler_work": {
       "type": [
         "string",
         "null"

@@ -18,7 +18,7 @@ dynamic-links = ["dep:exact-core-link"]
 # Headless `vt100` terminal emulator harness for verification tests.
 vt = ["dep:vt100"]
 # Markdown inline/block styling via `exact-markdown`.
-markdown = ["dep:exact-markdown"]
+markdown = ["dep:exact-markdown", "exact-core-engine/markdown-pieces"]
 # PNG file decoding and kitty/iTerm2 base64 inline image encoding.
 png-images = ["dep:png", "dep:base64"]
 # Stateless TypeScript/JS module carrier over `ibex3` (`exact_terminal::IbexModule`).
@@ -42,6 +42,8 @@ exact-js-value = { path = "../../js/value", optional = true }
 exact-markdown = { path = "../../markdown", optional = true }
 exact-plan = { path = "../../plan" }
 exact-scene = { path = "../../scene" }
+exact-stdlib = { path = "../../engine/stdlib" }
+exact-text = { path = "../../text/engine" }
 base64 = { version = "0.23", optional = true }
 png = { version = "0.18", optional = true }
 smol_str = "0.3.7"
@@ -61,4 +63,5 @@ ibex-ts.workspace = true
 
 [dev-dependencies]
 contract = { path = "../../contract/cli" }
+tempfile = "3"
 exact-terminal = { path = ".", features = ["dynamic-links", "vt", "markdown", "png-images", "ibex"] }

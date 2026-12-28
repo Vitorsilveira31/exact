@@ -18,8 +18,9 @@ component ArrangementScreen:
     nativeArrangement: bool
   resource viewport = exactViewport() as shape PaneViewport
   state mode = "split"
-  derive active = nativeArrangement ? mode : "css"
-  derive policy = active == "css" ? "Responsive layout" : active == "overlay" ? "UIKit Overlay" : "UIKit Split"
+  derive layoutMode = mode == "overlay" ? "overlay bottom trailing" : mode
+  derive active = nativeArrangement ? layoutMode : "css"
+  derive policy = active == "css" ? "Responsive layout" : mode == "overlay" ? "UIKit Overlay" : "UIKit Split"
   derive across = viewport.horizontalViewportSegments == 2
   derive down = viewport.verticalViewportSegments == 2
   derive direction = paneDirection(viewport)

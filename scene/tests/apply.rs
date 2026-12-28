@@ -230,6 +230,7 @@ fn refresh_is_append_only_preserving_base_table_ids_across_all_catalogues() {
                 Some("vectors") => vectors,
                 Some("tier2_text") => tier2_text,
                 Some("audio" | "hatches" | "field_decorations") => false,
+                Some("access_sets") => cfg!(exact_access_sets),
                 Some(feature) => panic!("unknown table feature {feature}"),
             };
             let name = row["name"].as_str().unwrap();
@@ -258,12 +259,14 @@ fn an_unknown_scroll_report_axis_is_refused() {
 #[test]
 fn a_placement_outside_its_kinds_or_with_an_infinite_total_is_refused() {
     let mut with_valid = row_a();
-    let delta = ScrollPlacement::new(4, 2, 1, 1, 3, -35.);
-    with_valid.sides.scroll_placements.insert(4, (delta, String::new()));
-    let (_, ok) = change(&row_a(), &with_valid, |_| {});
-    assert_eq!(ok, Ok(()));
+    for kind in [1, 2] {
+        let delta = ScrollPlacement::new(4, 2, 1, kind, 3, -35.);
+        with_valid.sides.scroll_placements.insert(4, (delta, String::new()));
+        let (_, ok) = change(&row_a(), &with_valid, |_| {});
+        assert_eq!(ok, Ok(()));
+    }
     for (row, field) in [
-        (ScrollPlacement::new(4, 2, 1, 2, 0, 0.), "ScrollPlacement.kind outside 0..=1"),
+        (ScrollPlacement::new(4, 2, 1, 3, 0, 0.), "ScrollPlacement.kind outside 0..=2"),
         (ScrollPlacement::new(4, 2, 1, 1, 3, f32::NAN), "ScrollPlacement.total must be finite"),
     ] {
         let (consumer, refused) = change(&row_a(), &row_x(), |c| c.scroll_placements.push(row));

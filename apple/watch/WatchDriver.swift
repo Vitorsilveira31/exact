@@ -23,6 +23,9 @@ struct WatchDue: Sendable {
   var haptics: [UInt8] = []
   /// Milliseconds until the next timer. Infinite when none is set.
   var wait = Double.infinity
+  #if WATCH_MODULES
+    var requests: [WatchRequest] = []
+  #endif
 }
 
 /// What the watch plays. It has no impact strengths: each kind but an outcome is a click.
@@ -113,6 +116,13 @@ actor WatchDriver {
 
   func due() -> WatchDue { session?.due() ?? WatchDue() }
 
+  #if WATCH_MODULES
+    func reply(_ reply: WatchReply) throws -> (WatchFrame?, Bool) {
+      guard let session else { return (nil, false) }
+      return try session.reply(reply)
+    }
+  #endif
+
   func send(_ event: WatchEvent) throws -> WatchFrame? {
     if let session { return try session.send(event) }
     guard case .size(let size) = event else {
@@ -129,6 +139,12 @@ actor WatchDriver {
 }
 
 private final class Session {
+  #if WATCH_QUERIES
+    private let queries: UnsafeMutableRawPointer?
+  #endif
+  #if WATCH_MODULES
+    private var requests: [WatchRequest] = []
+  #endif
   private let raw: UnsafeMutableRawPointer
   private let snapshot: UnsafeMutableRawPointer
   private let date: () -> Date
@@ -145,6 +161,9 @@ private final class Session {
           size.width, size.height, size.font, measure, exact_links_create_deferred())
       })
     else { throw WatchRefusal("Cannot open watch session. Check the compiled entry.") }
+    #if WATCH_QUERIES
+      queries = exact_watch_queries_open()
+    #endif
     raw = handle
     snapshot = exact_snapshot_create()
     self.date = date
@@ -157,6 +176,9 @@ private final class Session {
   }
 
   deinit {
+    #if WATCH_QUERIES
+      exact_watch_queries_close(queries)
+    #endif
     exact_snapshot_free(snapshot)
     exact_session_free(raw)
   }
@@ -174,7 +196,12 @@ private final class Session {
         context?.assumingMemoryBound(to: [UInt8].self).pointee.append(kind)
       }
     }
-    return WatchDue(haptics: haptics, wait: exact_watch_wait(raw))
+    #if WATCH_MODULES
+      defer { requests.removeAll() }
+      return WatchDue(haptics: haptics, wait: exact_watch_wait(raw), requests: requests)
+    #else
+      return WatchDue(haptics: haptics, wait: exact_watch_wait(raw))
+    #endif
   }
 
   func send(_ event: WatchEvent) throws -> WatchFrame? {
@@ -208,10 +235,38 @@ private final class Session {
       let error = string { exact_session_error(raw, $0) }
       throw WatchRefusal(error.isEmpty ? "Watch turn refused. Reopen the app." : error)
     }
+    if case .press = event { return try take(activated: true) }
     return try take()
   }
 
-  func take() throws -> WatchFrame? {
+  #if WATCH_MODULES
+    func reply(_ reply: WatchReply) throws -> (WatchFrame?, Bool) {
+      guard setTime() else { throw WatchRefusal(string { exact_session_error(raw, $0) }) }
+      let (accepted, needsTake) = reply.deliver(raw)
+      return (needsTake ? try take() : nil, accepted)
+    }
+  #endif
+
+  func take(activated: Bool = false) throws -> WatchFrame? {
+    #if WATCH_MODULES
+      requests += watchRequests(raw, activated: activated)
+    #endif
+    #if WATCH_QUERIES
+      #if WATCH_MODULES
+        let answered = withUnsafeMutablePointer(to: &requests) { out in
+          exact_watch_queries_run(queries, raw, out) { context, handle in
+            guard let context, let handle else { return }
+            context.assumingMemoryBound(to: [WatchRequest].self).pointee +=
+              watchRequests(handle, activated: false)
+          }
+        }
+      #else
+        let answered = exact_watch_queries_run(queries, raw, nil, nil)
+      #endif
+      guard answered else {
+        throw WatchRefusal(string { exact_session_error(raw, $0) })
+      }
+    #endif
     guard let revision = exact_session_take(raw) else { return nil }
     defer { exact_revision_release(revision) }
     guard exact_snapshot_apply(snapshot, revision) else {
@@ -270,3 +325,51 @@ private final class Session {
     return WatchFrame(items: items, ack: ack)
   }
 }
+
+#if WATCH_MODULES
+  import ExactModules
+
+  extension WatchReply {
+    fileprivate func deliver(_ raw: UnsafeMutableRawPointer) -> (accepted: Bool, needsTake: Bool) {
+      switch self {
+      case .sample(let ticket, let data):
+        var changed = false
+        let accepted = data.withUnsafeBytes {
+          exact_app_modules_publish(
+            raw, ticket, $0.bindMemory(to: UInt8.self).baseAddress, $0.count, &changed)
+        }
+        return (accepted, changed)
+      case .finish(let ticket, let success, let data):
+        let changed = data.withUnsafeBytes {
+          exact_app_modules_reply(
+            raw, ticket, success, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
+        }
+        return (changed, changed)
+      }
+    }
+  }
+
+  // The driver owns the session pointer. Only copies leave the synchronous callbacks.
+  func watchRequests(_ session: UnsafeMutableRawPointer, activated: Bool) -> [WatchRequest] {
+    var requests = [WatchRequest]()
+    withUnsafeMutablePointer(to: &requests) { out in
+      exact_app_modules_take(
+        session, out, activated,
+        {
+          raw, ticket, sessionID, generation, owner, gesture, _, _, name, size, bytes, length in
+          guard let raw, let name, let bytes else { return }
+          let target = String(
+            decoding: UnsafeBufferPointer(start: name, count: size), as: UTF8.self)
+          let context = CallContext(
+            sessionId: sessionID, generation: generation, owner: owner, requestId: ticket,
+            origin: gesture ? .userGesture : .app, userActivation: gesture, foreground: gesture)
+          raw.assumingMemoryBound(to: [WatchRequest].self).pointee.append(
+            .start(context, target, Data(bytes: bytes, count: length)))
+        },
+        { raw, ticket in
+          raw?.assumingMemoryBound(to: [WatchRequest].self).pointee.append(.cancel(ticket))
+        })
+    }
+    return requests
+  }
+#endif

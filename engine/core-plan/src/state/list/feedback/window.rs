@@ -192,6 +192,11 @@ impl List {
         let Ok(mut band) = index.window_band(offset - index.leading(), height, lead) else {
             return false;
         };
+        let at = offset - index.leading();
+        let shows = |[top, bottom]: [f64; 2]| top < at + height + lead[1] && at - lead[0] < bottom;
+        if self.unbuilt(index).any(shows) {
+            return false;
+        }
         let mut rows = self.mounted_row_indices().peekable();
         band.all(|row| {
             while rows.next_if(|&i| i < row).is_some() {}
@@ -199,7 +204,9 @@ impl List {
         })
     }
 
-    pub(super) fn mounted_row_indices(&self) -> impl DoubleEndedIterator<Item = usize> + '_ {
+    pub(in crate::state::list) fn mounted_row_indices(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = usize> + '_ {
         self.mounted.iter().filter_map(|m| match m.child {
             Child::Row(i) => Some(i),
             Child::Space(..) => None,
@@ -384,7 +391,7 @@ impl List {
         handles_end: bool,
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
-        let measured = index.bands_measured(bands);
+        let measured = index.bands_measured(bands) && self.sections_measured();
         // Preparation can rearm a consumed edge even when it cannot fire one.
         let mut edge = None;
         if handles_start || handles_end || !self.start_armed || !self.edge_armed {

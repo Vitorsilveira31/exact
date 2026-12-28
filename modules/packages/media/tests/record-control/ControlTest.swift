@@ -48,6 +48,10 @@ extension AppDelegate {
     do {
       try await expect("App inactive") { UIApplication.shared.applicationState == .active }
       guard granted else {
+        do {
+          try await RecordingControl.current().start { throw CocoaError(.featureUnsupported) }
+          failures.append("Control recorded without microphone access")
+        } catch ModuleCallError.permissionDenied {}
         guard
           let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
           let screen = scene.keyWindow?.rootViewController

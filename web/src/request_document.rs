@@ -1,0 +1,330 @@
+//! The interactive document of a request: the published page of its route, with the markup and
+//! the answers of the settled view (LLP 1153.004 §8).
+use super::*;
+use crate::routes::requests::{GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD};
+use crate::{plan::Facts, projection::Page, request_answers, route_documents};
+use exact_core_engine::DevStyleSnapshot;
+use exact_core_plan::WorkFailure;
+
+/// The client fetches a longer answer itself.
+const ANSWER_BYTES: usize = 512 * 1024;
+
+/// What a projection of the published plan starts from, as on a thread of the publisher.
+pub(super) struct Recipe {
+    facts: Box<dyn Fn() -> Facts + Send + Sync>,
+    census: Box<dyn Fn() -> Census + Send + Sync>,
+    mode_css: BTreeMap<(String, usize), String>,
+    turn_candidate: bool,
+    title: String,
+    /// The resources whose failures the app reads, not only that they failed.
+    failure_reads: BTreeSet<usize>,
+    /// The resources that only the browser can ask for.
+    browser_asks: BTreeSet<String>,
+    digest: String,
+    /// Whether a published script reads answers for this plan, in a document or in a file.
+    reads: bool,
+}
+
+/// The published page of one route around the parts that a request replaces.
+pub(super) struct Shell {
+    /// Up to the title, up to the images to preload, up to the metadata, up to the markup, and
+    /// from the first script after it.
+    pub parts: [String; 5],
+    classes: Vec<crate::css_sheet::Class>,
+    pattern: bool,
+    /// The published script that hides a guarded page.
+    guarded: Option<&'static str>,
+}
+
+/// The script `head` with the address that the server decided for, as the browser spells it:
+/// `location.search` leaves out a lone `?`.
+fn hides_elsewhere(head: &str, url: &str) -> String {
+    let at = match url.split_once('?') {
+        Some((path, "")) => path,
+        _ => url,
+    };
+    let tag = format!("<script data-exact-at=\"{}\">", projection::escape(at));
+    head.replacen("<script>", &tag, 1)
+}
+
+impl Recipe {
+    pub(super) fn new(
+        plan: &Plan,
+        census: &Census,
+        shared: &route_documents::Shared,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> Self {
+        let digest = crate::web_keep::plan_digest12(plan);
+        let check = request_answers::check(&digest);
+        let scripts = files
+            .iter()
+            .filter(|(name, _)| name.ends_with(".html") || name.ends_with(".js"));
+        let mut scripts = scripts.filter_map(|(_, bytes)| std::str::from_utf8(bytes).ok());
+        Self {
+            reads: scripts.any(|text| text.contains(&check)),
+            digest,
+            facts: Box::new(plan.facts.worker()),
+            census: Box::new(census.inputs()),
+            mode_css: shared.control_mode_css.clone(),
+            turn_candidate: shared.turn_candidate,
+            title: shared.title.into(),
+            failure_reads: request_answers::failure_reads(plan),
+            browser_asks: plan
+                .resources
+                .iter()
+                .filter(|row| needs_browser(plan, row))
+                .map(|row| plan.str(row.name).to_owned())
+                .collect(),
+        }
+    }
+
+    /// Projects the markup alone. The published scripts serve every view of the route.
+    fn page(
+        &self,
+        view: &DevStyleSnapshot,
+        documents: &[(String, String)],
+        shell: &Shell,
+        answered: bool,
+    ) -> Result<Page, String> {
+        let source = Plan::with_facts(view.plan(), (self.facts)());
+        let mut census = (self.census)();
+        census.mode_css.clone_from(&self.mode_css);
+        census.pattern_cover = shell.pattern;
+        census.markup_only = true;
+        census.answered = answered;
+        census.css_sheet = crate::css_sheet::Sheet::of(&shell.classes);
+        let page = projection::project_plan(
+            Plan::for_projection(&source, view.plan()),
+            view,
+            None,
+            documents,
+            &mut census,
+            (true, self.turn_candidate),
+        )
+        .map_err(|d| d.message)?;
+        match census.refusals.into_values().next() {
+            Some(d) => Err(d.message),
+            None => Ok(page),
+        }
+    }
+
+    fn title(&self, page: &Page) -> String {
+        projection::escape(page.head.title.as_deref().unwrap_or(&self.title))
+    }
+}
+
+impl Shell {
+    /// Divides the published page. The markup that a request renders must take the place of the
+    /// published one, so the same projection of the published view has to write it again.
+    pub(super) fn new(
+        plan: &Plan,
+        census: &Census,
+        recipe: &Recipe,
+        shared: &route_documents::Shared,
+        (url, file): (&str, &str),
+        html: &str,
+    ) -> Result<Self, String> {
+        let whole = || "The published page has no reader of answers".to_owned();
+        if !recipe.reads {
+            return Err(whole());
+        }
+        let mut heads = [GUARDED_REQUEST_HEAD, GUARDED_SHELL_HEAD].into_iter();
+        let guarded = heads.find(|head| html.contains(head));
+        let html = html.replacen(guarded.unwrap_or_default(), "", 1);
+        let (before, rest) = html.split_once("<title>").ok_or_else(whole)?;
+        let (title, rest) = rest.split_once("</title>").ok_or_else(whole)?;
+        let (head, body) = rest.split_once("</head><body").ok_or_else(whole)?;
+        let mut start = body.find('>').ok_or_else(whole)? + 1;
+        while body[start..].starts_with("<script") {
+            start += body[start..].find("</script>").ok_or_else(whole)? + "</script>".len();
+        }
+        let end = start + body[start..].find("<script").ok_or_else(whole)?;
+        let mut shell = Self {
+            parts: Default::default(),
+            classes: census.css_sheet.classes_in(head),
+            pattern: shared.shells.contains(file)
+                || !plan.query_params.is_empty() && !url.contains('?'),
+            guarded,
+        };
+        let view = plan.boot(url).map_err(|d| d.message)?;
+        let page = recipe.page(&view, shared.routes, &shell, false)?;
+        let (head, rest) = head
+            .split_once(crate::head::METADATA_END)
+            .ok_or_else(whole)?;
+        let tags = crate::head::tags(&page.head);
+        let head = head.strip_suffix(&tags).ok_or_else(whole)?;
+        // The images stand before the first style, also where the published page asks for none.
+        let (head, sheets) = head.split_at(head.find("<style").ok_or_else(whole)?);
+        let preloads = crate::output::image_preloads(&page);
+        let head = head.strip_suffix(&preloads).ok_or_else(whole)?;
+        if page.html != body[start..end] || recipe.title(&page) != title {
+            return Err("A request cannot render the published view of this page".into());
+        }
+        shell.parts = [
+            format!("{before}<title>"),
+            format!("</title>{head}"),
+            sheets.to_owned(),
+            format!("{rest}</head><body{}", &body[..start]),
+            body[end..].to_owned(),
+        ];
+        Ok(shell)
+    }
+
+    pub(super) fn document(
+        &self,
+        recipe: &Recipe,
+        settled: &DevStyleSnapshot,
+        documents: &[(String, String)],
+        (requested, url): (&str, &str),
+        answers: Answers,
+    ) -> Result<Answer, Answer> {
+        let page = recipe
+            .page(settled, documents, self, true)
+            .map_err(Answer::refused)?;
+        let [title, images, metadata, markup, scripts] = &self.parts;
+        let hides = self.guarded.map(|head| hides_elsewhere(head, requested));
+        let html: [&str; 11] = [
+            title,
+            &recipe.title(&page),
+            images,
+            &crate::output::image_preloads(&page),
+            metadata,
+            &crate::head::tags(&page.head),
+            hides.as_deref().unwrap_or_default(),
+            markup,
+            &page.html,
+            &answers.script(&recipe.digest, url),
+            scripts,
+        ];
+        Ok(Answer {
+            left_out: answers.left_out,
+            ..Answer::document(page.head.status.unwrap_or(200), html.concat())
+        })
+    }
+}
+
+/// The replies that settled a page, in the shape that the client's own transport gives them.
+#[derive(Default)]
+pub(super) struct Answers {
+    pub waves: usize,
+    replies: BTreeMap<usize, BTreeMap<String, serde_json::Value>>,
+    pub left_out: BTreeSet<String>,
+    browser_asks: BTreeSet<String>,
+    failure_reads: BTreeSet<usize>,
+}
+
+/// What the document says of `reply` if it gives a value ([`Answers::keep`]). For a `keep`
+/// resource it adds the headers that decide whether the browser may store the answer, and for a
+/// live one the tag that the next ask names.
+pub(super) fn sent(plan: &exact_plan::Plan, request: &Request, reply: &Reply) -> serde_json::Value {
+    match reply {
+        Reply::Response {
+            status: status @ 200..=299,
+            body,
+            headers,
+        } => {
+            let mut sent = json!({"status": status, "body": String::from_utf8_lossy(body)});
+            let named = |header| {
+                let named = headers.iter();
+                let named = named.filter(|(name, _)| name.eq_ignore_ascii_case(header));
+                named.map(|(_, value)| value.as_str()).collect::<Vec<_>>()
+            };
+            let mut rows = plan.resources.iter();
+            let row = rows.find(|row| plan.str(row.name) == request.target);
+            if row.is_some_and(|row| row.keep) {
+                for (key, header) in [("cc", "cache-control"), ("vary", "vary")] {
+                    sent[key] = json!(named(header).join(","));
+                }
+            }
+            if row.is_some_and(|row| crate::live_reads::live(plan, plan.str(row.source))) {
+                if let Some(tag) = named("etag").first() {
+                    sent["etag"] = json!(tag.strip_prefix("W/").unwrap_or(tag));
+                }
+            }
+            sent
+        }
+        Reply::Response { status, .. } => json!({"status": status}),
+        Reply::Failed { kind, .. } => json!({"kind": format!("{kind:?}")}),
+        Reply::Called(_) | Reply::Durable(_) => unreachable!("a request reads over HTTP"),
+    }
+}
+
+impl Answers {
+    pub(super) fn new(recipe: &Recipe) -> Self {
+        Self {
+            browser_asks: recipe.browser_asks.clone(),
+            failure_reads: recipe.failure_reads.clone(),
+            ..Self::default()
+        }
+    }
+
+    /// Whether the browser asks for `target`, whose request depends on its window or clock.
+    pub(super) fn needs_browser(&mut self, target: &str) -> bool {
+        let asks = self.browser_asks.contains(target);
+        if asks {
+            self.left_out.insert(target.to_owned());
+        }
+        asks
+    }
+
+    /// Whether an answer is too long to send twice. The browser asks for it. The document holds no
+    /// body of a failure, so one of any length stays.
+    pub(super) fn leaves_out(
+        &mut self,
+        engine: &mut CoreEngine,
+        request: &Request,
+        reply: &Reply,
+    ) -> bool {
+        let long = matches!(reply, Reply::Response { status: 200..=299, body, .. }
+            if body.len() > ANSWER_BYTES && engine.reads_body(&request.capability, body));
+        if long {
+            self.left_out.insert(request.target.clone());
+        }
+        long
+    }
+
+    /// Keeps what [`sent`] says for the client, after the engine has read the reply. If that gave no
+    /// value, the document holds nothing of the body but the reason, and that only for an app that
+    /// reads it.
+    pub(super) fn keep(
+        &mut self,
+        engine: &CoreEngine,
+        request: &Request,
+        mut sent: serde_json::Value,
+    ) {
+        let plan = engine.plan();
+        let mut rows = plan.resources.iter();
+        let Some(index) = rows.position(|r| plan.str(r.name) == request.target) else {
+            return;
+        };
+        if let Some(failure) = &engine.reply_failure {
+            if sent.get("body").is_some() {
+                sent = json!({"kind": "Decode"});
+            }
+            if self.failure_reads.contains(&index) {
+                if let Value::Option(Some(record)) = WorkFailure::option(Some(failure)) {
+                    if let Value::Record(fields) = &*record {
+                        sent["code"] = json!(fields[0].as_str());
+                        sent["reason"] = json!(fields[2].as_str());
+                    }
+                }
+            }
+        }
+        let replies = self.replies.entry(index).or_default();
+        replies.insert(request.url.clone(), sent);
+    }
+
+    fn script(&self, digest: &str, url: &str) -> String {
+        let indices = crate::resource::comma(self.replies.keys()).replace(',', " ");
+        let data = json!(self.replies).to_string();
+        // The opening script cannot tell what it does not start, so it asks for the whole page.
+        let rest = pick(!self.left_out.is_empty(), r#" data-exact-rest="1""#);
+        format!(
+            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}>{}</script>"#,
+            request_answers::MARK,
+            projection::escape(url),
+            self.waves,
+            crate::sanitize::escape_inline_script(&data)
+        )
+    }
+}

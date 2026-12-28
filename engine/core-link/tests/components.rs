@@ -50,8 +50,12 @@ fn native_core_components_match_inline_and_decouple_decoder_from_execution() {
         "0-def typed route must not link component execution"
     );
 
+    const TYPED_ROUTES: exact_core_plan::Decoder =
+        exact_core_plan::Decoder::new(DECODE_COMPONENTS, false);
+    assert_eq!(mask & exact_core_plan::PAGINATED, 0);
+    assert!(!paged);
     let decoder = exact_core_plan::Links {
-        decoder: exact_core_plan::Decoder::new(mask, paged),
+        decoder: TYPED_ROUTES,
         property_mask: mask,
         data: None,
         ..exact_core_link::DYNAMIC
@@ -650,4 +654,11 @@ component Wrap:
             check(parent, NodeType::Text, Some(link));
         }
     }
+}
+
+#[test]
+fn terminal_driver_keeps_grid_for_a_plain_plan() {
+    let plan = contract::compile("component App:\n  view:\n    text \"hello\"\n").unwrap();
+    let links = exact_core_link::emit_terminal(&plan).unwrap();
+    assert!(links.contains("grid: true"), "{links}");
 }

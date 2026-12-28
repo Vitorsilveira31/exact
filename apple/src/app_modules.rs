@@ -93,6 +93,14 @@ pub(crate) fn wire(
     Ok((body, Shape::from_plan(plan, source.ty)?))
 }
 
+/// The element beside which AppKit shows the result of a standard package's call.
+#[cfg(exact_host_appkit)]
+fn named_element(target: &str, args: &[u8]) -> Option<String> {
+    return_if!(!target.starts_with("local/@exact/") => None);
+    let args: serde_json::Value = serde_json::from_slice(args).ok()?;
+    Some(args.get("element")?.as_str()?.to_owned())
+}
+
 pub(crate) fn decode_value(
     shape: &Shape,
     body: &[u8],
@@ -119,6 +127,13 @@ pub fn provider_reply(success: bool, body: &[u8]) -> Result<&[u8], CallFailure> 
     let (kind, code) = match body {
         b"busy" => (CallFailureKind::Unavailable, Some("busy")),
         b"invalidArgument" => (CallFailureKind::BadArguments, Some("invalidArgument")),
+        b"PermissionDenied"
+        | b"Cancelled"
+        | b"MissingEntitlement"
+        | b"AccountUnavailable"
+        | b"NonceMismatch"
+        | b"InvalidCredential"
+        | b"SignInFailed" => (CallFailureKind::Unavailable, std::str::from_utf8(body).ok()),
         _ => (CallFailureKind::Unavailable, None),
     };
     Err(CallFailure::with_source_code(
@@ -283,6 +298,9 @@ impl Pending<Ticket> {
                     continue;
                 }
             };
+            #[cfg(exact_host_appkit)]
+            let origin =
+                named_element(&target, &args).map_or(origin, |id| Some(engine.named_origin(&id)));
             let stamp = CoreEngine::info(&capability);
             self.next += 1;
             let id = self.next;
@@ -471,6 +489,28 @@ pub unsafe extern "C" fn exact_app_modules_publish(
         accepted || before != engine.next_turn_index()
     });
     accepted
+}
+
+/// Gives every mounted element with this id.
+///
+/// # Safety
+/// The pointer is an exclusively borrowed Core session, and `each` does not reenter it. The id
+/// remains readable until return.
+#[cfg(exact_audio_level)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_app_modules_elements(
+    raw: *mut c_void,
+    id: *const u8,
+    length: usize,
+    context: *mut c_void,
+    each: extern "C" fn(*mut c_void, u32),
+) {
+    let_or_return!(Some(session) = raw.cast::<Session>().as_ref() => ());
+    let_or_return!(Some(loaded) = session.engine.as_ref() => ());
+    return_if!(id.is_null() => ());
+    if let Ok(id) = std::str::from_utf8(std::slice::from_raw_parts(id, length)) {
+        loaded.engine.named_elements(id, |node| each(context, node));
+    }
 }
 
 /// # Safety

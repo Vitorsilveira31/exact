@@ -427,7 +427,7 @@ fn reimport_within(
                 }
                 Folded::Host(h) => Folded::Host(h.clone()).css(),
             };
-            Some((text, side(folded, dark, vocab).map(|(h, _)| rendered(h))))
+            Some((text, side(folded, dark, vocab).map(|(h, _)| rendered(&h))))
         };
         let want = |context: &str| -> Option<(String, Option<Wide>)> {
             if changed(context) {
@@ -799,7 +799,7 @@ fn reimport_within(
                 continue;
             };
             let wrong = [false, true].iter().any(|&dark| {
-                let have = side(folded, dark, vocab).map(|(h, _)| rendered(h));
+                let have = side(folded, dark, vocab).map(|(h, _)| rendered(&h));
                 let target = want(&sides[usize::from(dark)]).and_then(|(_, w)| w);
                 !matches!((have, target), (Some(h), Some(t)) if alike(&h, &t))
             });

@@ -5,13 +5,6 @@ final class ScopedPaintLayer: CALayer {
   var paintedTraits: UITraitCollection?
 }
 
-func resetPooledLayerScope(_ layer: CALayer) {
-  if let scoped = layer as? ScopedPaintLayer {
-    scoped.traitOwner = nil
-    scoped.paintedTraits = nil
-  }
-}
-
 extension SceneBox {
   // A sheet can finish applying its appearance after its controller repaints.
   func refreshScopedPaint(after previous: UITraitCollection?) {
@@ -38,7 +31,8 @@ extension SessionView {
   }
 
   func resetRecycledColourScope(_ id: UInt32, _ view: UIView) {
-    guard installedColourScopes.remove(id) != nil else { return }
+    // An inherited caret sets a local tint without installing a scope on the field.
+    guard installedColourScopes.remove(id) != nil || canInheritCaret(self, view) else { return }
     view.overrideUserInterfaceStyle = .unspecified
     view.tintColor = nil
   }
@@ -70,9 +64,11 @@ extension SessionView {
       removed.formUnion(installedColourScopes.subtracting(authored))
     }
     installedColourScopes.subtract(removed)
-    installedColourScopes.subtract(
-      revision.removals.lazy.filter { $0.table == SceneTable.node.rawValue }
-        .map { UInt32(truncatingIfNeeded: $0.key) })
+    var barChanges = authored.union(removed)
+    for removal in revision.removals where removal.table == SceneTable.node.rawValue {
+      let id = UInt32(truncatingIfNeeded: removal.key)
+      if installedColourScopes.remove(id) != nil { barChanges.insert(id) }
+    }
     installedColourScopes.formUnion(authored)
     var appearanceChanges = mounted
     // A scope-only delta probes each changed scope row once. An affected scheme can
@@ -110,6 +106,7 @@ extension SessionView {
       #endif
       view.tintColor = tint
     }
+    refreshWindowAccent(self, ids)
     // A navigation controller can mount a route outside its logical ancestors.
     // Bridge the nearest accent once at that boundary. UIKit handles descendants.
     if !ids.isEmpty {
@@ -131,6 +128,7 @@ extension SessionView {
         if changed { routeScopeRoot(self, entry.visit)?.tintColor = accent(inherited) }
       }
     }
+    refreshCarets(self, ids, accent)
     // UIKit resolves dynamic colours on views. A CALayer stores resolved CGColors.
     for id in snapshot.subtree(appearanceChanges) {
       worked("scope-visit", id)
@@ -148,6 +146,7 @@ extension SessionView {
       if #available(iOS 17, *) { owner.updateTraitsIfNeeded() }
       refreshScopedPaint(id, layer, for: owner)
     }
+    refreshBarSchemes(self, barChanges)
     refreshScopedHatches(self, ids)
   }
 }
@@ -156,5 +155,11 @@ extension SessionView {
   content.traitCollection
 }
 
+@inline(__always) private func canInheritCaret(_: some UIView, _: UIView) -> Bool { false }
+@inline(__always) private func refreshWindowAccent<T: UIView>(_: T, _: Set<UInt32>) {}
+@inline(__always) private func refreshCarets<T: UIView>(
+  _: T, _: Set<UInt32>, _: (ExactSceneColourScope?) -> UIColor?
+) {}
 @inline(__always) private func refreshScopedShadow<T: UIView>(_: T, _: UInt32) {}
 @inline(__always) private func refreshScopedHatches<T: UIView>(_: T, _: Set<UInt32>) {}
+@inline(__always) private func refreshBarSchemes<T: UIView>(_: T, _: Set<UInt32>) {}

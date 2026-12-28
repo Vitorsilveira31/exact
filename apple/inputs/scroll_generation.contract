@@ -11,5 +11,5 @@ component App:
         for i in range(12) key=i:
           text `Row ${i}` height=48
       button "Show dialog" press=show
-      dialog id="details":
+      dialog id="details" aria-label="Details":
         text "Details"

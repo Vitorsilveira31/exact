@@ -509,6 +509,19 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     throw NSError(domain: "unexpected image at \(name)", code: 1)
   }
 
+  /// The picture of `name` that a new view and a drawn row each show in their first frame.
+  private func firstFrame(_ name: String) throws -> UIImage? {
+    // The first that asks drops the pixels of a changed file.
+    let drawn = loader.cachedAssetLoaded(named: name, pixels: CGSize(width: 20, height: 40))
+    let row = SceneImageView(frame: CGRect(x: 0, y: 0, width: 20 / scale, height: 40 / scale))
+    defer { row.cancelImage() }
+    row.configure(source: name, kind: 1, fit: 2, tint: nil, label: "photo", loader: loader)
+    guard row.image === drawn?.image else {
+      throw NSError(domain: "a view and a drawn row differ", code: 1)
+    }
+    return row.image
+  }
+
   func checkAppImages() async throws {
     for source in ["data:image/svg+xml,%3Csvg/%3E", " DATA:IMAGE/SVG+XML;base64,PHN2Zy8+"] {
       try await refused(source, domain: NSURLErrorDomain, code: NSURLErrorUnsupportedURL)
@@ -562,6 +575,9 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
       guard image.natural == size, image.image.cgImage?.width == 128, !image.decodedOnMain else {
         throw NSError(domain: "app image ignored its decode bucket or queue", code: 1)
       }
+      guard try firstFrame("app:/\(source)") === image.image else {
+        throw NSError(domain: "a new view of an unchanged file was blank", code: 1)
+      }
     }
 
     let base = "app:/data/\(key)"
@@ -570,9 +586,49 @@ final class ReuseScene: UIResponder, UIWindowSceneDelegate {
     let rotated = try Data(
       contentsOf: Bundle.main.url(forResource: "rotated.png", withExtension: nil)!)
     try rotated.write(to: path, options: .atomic)
+    guard try firstFrame(name) == nil else {
+      throw NSError(domain: "a new view showed the file before this one", code: 1)
+    }
     let replaced = try await asset(name)
     guard replaced.natural == CGSize(width: 20, height: 40) else {
       throw NSError(domain: "a replaced app image stayed cached", code: 1)
+    }
+    // Write another picture of the same size into the same file, within the same second.
+    let pair = [png, rotated].map { $0 + Data(count: max(png.count, rotated.count) - $0.count) }
+    var info = [stat(), stat()]
+    repeat {
+      try pair[0].write(to: path)
+      _ = stat(path.path, &info[0])
+      guard try await asset(name).natural == size, try firstFrame(name) != nil else {
+        throw NSError(domain: "a written picture was not kept", code: 1)
+      }
+      let edit = try FileHandle(forWritingTo: path)
+      try edit.write(contentsOf: pair[1])
+      try edit.close()
+      _ = stat(path.path, &info[1])
+      guard info[0].st_ino == info[1].st_ino, info[0].st_size == info[1].st_size,
+        try firstFrame(name) == nil, try await asset(name).natural == CGSize(width: 20, height: 40)
+      else { throw NSError(domain: "a rewritten picture stayed cached", code: 1) }
+    } while info[0].st_mtimespec.tv_sec != info[1].st_mtimespec.tv_sec
+    // An older read can end after a newer one. Replace the file between a read and its delivery,
+    // which waits for this turn. A read that was not done by then has the new picture.
+    var (late, held) = (CGSize.zero, 0)
+    repeat {
+      try png.write(to: path, options: .atomic)
+      guard try firstFrame(name) == nil else {
+        throw NSError(domain: "a new view showed the file before this one", code: 1)
+      }
+      held = loader.decodedBytes
+      late = try await withCheckedThrowingContinuation { reply in
+        loader.loadAsset(name, pixels: CGSize(width: 20, height: 40)) {
+          reply.resume(with: $0.map(\.natural))
+        }
+        usleep(200_000)
+        do { try rotated.write(to: path, options: .atomic) } catch { fatalError("\(error)") }
+      }
+    } while late != size
+    guard loader.decodedBytes == held else {
+      throw NSError(domain: "an older read took the place of a newer one", code: 1)
     }
     let large = try FileHandle(forWritingTo: path)
     try large.truncate(atOffset: 16 * 1024 * 1024 + 1)

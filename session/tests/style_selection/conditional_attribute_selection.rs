@@ -122,7 +122,7 @@ fn assert_painted_copies(
         assert_eq!(arm["winner"][1], 34);
         let actual = winner(&snap, node, &plan, &payload, arm);
         let style = json!(engine.style_trace_from(node, row.name(), &table).unwrap());
-        let expected = usize::from(flag == condition.starts_with("not "));
+        let expected = usize::from(flag == condition.starts_with('!'));
         let painted = if expected == 0 { yes } else { no };
         let painted = painted.replace(' ', "");
         assert_eq!(
@@ -139,7 +139,7 @@ fn assert_painted_copies(
 #[ignore = "mounted attribute selection acceptance runs hourly"]
 fn winners_follow_each_mounted_state_property_and_derive() {
     for kind in ["state", "property", "derive"] {
-        for condition in ["flag", "not flag"] {
+        for condition in ["flag", "!flag"] {
             assert_painted_copies(kind, condition, ("gap", StyleId::RowGap), ["0", "12"]);
         }
     }
@@ -263,32 +263,60 @@ fn corpus_sites_include_each_authored_literal_and_match_mounted_styles() {
     use std::collections::BTreeSet;
 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps");
-    let cases: &[(&str, &[&str], &[(&str, usize, &str, StyleId)])] = &[
+    // Each attribute by its authored text, which stands on one line or more of the file.
+    let cases: &[(&str, &[&str], &[(&str, &str, StyleId)])] = &[
         (
             "apple-appearance",
             &["/"],
-            &[("app.contract", 28, "opacity", StyleId::Opacity)],
+            &[(
+                "app.contract",
+                "opacity=(disabled ? 0.4 : 1)",
+                StyleId::Opacity,
+            )],
         ),
         (
             "caltrain",
             &[],
             &[
-                ("app.contract", 216, "font-size", StyleId::FontSize),
-                ("app.contract", 313, "gap", StyleId::RowGap),
-                ("app.contract", 313, "max-width", StyleId::MaxWidth),
-                ("app.contract", 361, "gap", StyleId::RowGap),
-                ("app.contract", 373, "gap", StyleId::RowGap),
+                (
+                    "app.contract",
+                    "font-size=(tv ? 24 : 16)",
+                    StyleId::FontSize,
+                ),
+                ("app.contract", "gap=(tv ? 0 : 16)", StyleId::RowGap),
+                (
+                    "app.contract",
+                    "max-width=(tv ? 4000 : 640)",
+                    StyleId::MaxWidth,
+                ),
+                ("app.contract", "gap=(tv ? 12 : 6)", StyleId::RowGap),
             ],
         ),
         (
             "duo-lab",
             &[],
-            &[("arrangement.contract", 31, "gap", StyleId::RowGap)],
+            &[
+                (
+                    "arrangement.contract",
+                    "gap=(anchored ? 0 : 12)",
+                    StyleId::RowGap,
+                ),
+                ("bars.contract", "width=(wide ? 36 : 12)", StyleId::Width),
+                (
+                    "reach.contract",
+                    "margin-bottom=(raised ? 16 : 0)",
+                    StyleId::MarginBottom,
+                ),
+            ],
         ),
         (
             "web-fixture/finite-values",
             &["/"],
-            &[("app.contract", 15, "font-weight", StyleId::FontWeight)],
+            &[(
+                "app.contract",
+                "font-weight=(selected ? 700 : 400)",
+                StyleId::FontWeight,
+            )],
         ),
     ];
     for (app, urls, expected) in cases {
@@ -301,7 +329,9 @@ fn corpus_sites_include_each_authored_literal_and_match_mounted_styles() {
             .collect::<std::collections::BTreeMap<_, _>>();
         let authored = |arm: &Json, row: StyleId, selected: usize| {
             let file = arm["file"].as_str().unwrap();
-            let source = &sources[file];
+            let source = sources
+                .get(file)
+                .unwrap_or_else(|| panic!("{app}: {file} is not listed"));
             let name = arm["attribute"].as_str().unwrap();
             let [start, end] =
                 serde_json::from_value::<[usize; 2]>(arm["leaves"][selected]["range"].clone())
@@ -319,7 +349,16 @@ fn corpus_sites_include_each_authored_literal_and_match_mounted_styles() {
         let records = payload["attribute_rows"].as_object().unwrap();
         let expected = expected
             .iter()
-            .map(|&(file, line, name, row)| (file.to_owned(), line, name.to_owned(), row))
+            .flat_map(|&(file, text, row)| {
+                let (name, _) = text.split_once('=').unwrap();
+                let lines: Vec<_> = (1..)
+                    .zip(sources[file].lines())
+                    .filter(|(_, line)| line.contains(&format!(" {text}")))
+                    .map(|(line, _)| (file.to_owned(), line, name.to_owned(), row))
+                    .collect();
+                assert!(!lines.is_empty(), "{app}: {file} has no {text}");
+                lines
+            })
             .collect::<BTreeSet<_>>();
         let compile_sites = records
             .iter()
@@ -340,7 +379,10 @@ fn corpus_sites_include_each_authored_literal_and_match_mounted_styles() {
         if urls.is_empty() {
             continue;
         }
-        let mut engine = exact_core_engine::CoreEngine::from_app(&path, 1).unwrap();
+        // As a test mounts it: a session refuses the scroll styles that only a host runs.
+        let compiled = exact_core_engine::Compiled::new(&path).unwrap();
+        let mut engine =
+            exact_core_engine::CoreEngine::compiled_for_test(&compiled, 1, false).unwrap();
         let mut found = BTreeSet::new();
         for url in *urls {
             engine

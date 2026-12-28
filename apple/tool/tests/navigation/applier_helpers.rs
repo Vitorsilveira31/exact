@@ -12,9 +12,10 @@ pub fn extract_applier_animation_helpers(applier_swift: &str) -> String {
     let end = rest
         .find("\n#endif\nfinal class SessionView:")
         .expect("closing #endif before SessionView in Applier.swift");
-    // Standalone probes omit the hierarchy reader emitted by the window hooks.
+    // Standalone probes omit the hierarchy reader emitted by the window hooks. Their page fills
+    // the session.
     format!(
-        "import UIKit\n\ntypealias RouteStack = UINavigationController\n{}\n",
+        "import UIKit\n\ntypealias RouteStack = UINavigationController\nextension SessionView {{ var contentRect: CGRect {{ bounds }} }}\n{}\n",
         &rest[..end]
     )
 }
@@ -67,4 +68,13 @@ pub fn extract_scene_content(app_swift: &str) -> String {
         "import UIKit\ntypealias SceneContentBase = UIView\nfunc bindLinkDestination(_: SessionView, _: UIView) {{}}\n{}\n",
         &rest[..end]
     )
+}
+
+#[allow(dead_code)]
+pub fn keyboard_dismissal() -> &'static str {
+    let source = include_str!("../../../swift/Applier.swift");
+    let start = source
+        .find("@MainActor func applyKeyboardDismissal(")
+        .unwrap();
+    source[start..].split_once("\n\n").unwrap().0
 }

@@ -127,7 +127,7 @@ fn outline(shape: &Shape) -> Option<Path> {
 fn shaped(target: &mut Pixmap, shape: &Shape, inks: &Inks, transform: Transform) {
     let ink = |paint, opacity: f32| {
         let rgba = match paint {
-            Paint::None => return None,
+            Paint::None | Paint::System(_) => return None,
             Paint::Current => inks.current,
             Paint::Color { light, dark } => [light, dark][usize::from(inks.dark)],
             Paint::Row(id) => *inks.bound.get(usize::from(id))?,

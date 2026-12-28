@@ -460,6 +460,21 @@ func triggerValueChanged(_ control: UIRefreshControl) {
   }
 }
 
+final class HeldScrollView: UIScrollView {
+  var held = false
+  var coasting = false
+  override var isDragging: Bool { held }
+  override var isDecelerating: Bool { coasting }
+}
+
+func waitFor(_ message: String, until ready: () -> Bool) {
+  let deadline = Date().addingTimeInterval(5)
+  while !ready() {
+    guard Date() < deadline else { fail(message) }
+    _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+  }
+}
+
 @main
 struct PullToRefreshProbe {
   @MainActor
@@ -757,6 +772,60 @@ struct PullToRefreshProbe {
     check(scroll.refreshControl == nil, "detachRefreshHost must clear scroll.refreshControl")
     check(!scroll.alwaysBounceVertical, "detachRefreshHost must restore alwaysBounceVertical")
     check(RefreshHost.attached(to: session) == nil, "detachRefreshHost must clear associated object")
+
+    // 15. UIKit can send valueChanged before lift. Keep the inset through the bounce.
+    let held = HeldScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+    held.contentSize = CGSize(width: 390, height: 800)
+    session.addSubview(held)
+    session.views[20] = held
+    snap.nodes[20] = ExactSceneNode(node: 20, generation: 1, flags: 0)
+    snap.refreshes[20] = ExactSceneRefresh(node: 20, flags: 0b10)
+    session.simulateApply([20])
+    guard let heldControl = held.refreshControl else { fail("held list must attach") }
+    session.postedEvents.removeAll()
+    held.held = true
+    heldControl.beginRefreshing()
+    triggerValueChanged(heldControl)
+    triggerValueChanged(heldControl)
+    session.simulateApply([20])
+    session.reconcileRefresh(completedTurn: 0)
+    check(session.postedEvents.isEmpty, "a pull under the finger must not run its handler")
+    check(heldControl.isRefreshing, "a pull under the finger keeps its spinner")
+    held.held = false
+    held.coasting = true
+    drainMainQueue()
+    check(session.postedEvents.isEmpty && heldControl.isRefreshing, "pull must wait through deceleration")
+    held.coasting = false
+    waitFor("pull did not settle") { !heldControl.isRefreshing }
+    check(session.postedEvents.count == 1, "a held pull must run its handler once at rest")
+
+    snap.refreshes[20] = ExactSceneRefresh(node: 20, flags: 0b11)
+    session.simulateApply([20])
+    held.held = true
+    snap.refreshes[20] = ExactSceneRefresh(node: 20, flags: 0b10)
+    session.simulateApply([20])
+    check(heldControl.isRefreshing, "the spinner must not end under the finger")
+    held.held = false
+    waitFor("the spinner must end at rest") { !heldControl.isRefreshing }
+
+    // A replacement at the same node cannot inherit the pull.
+    session.postedEvents.removeAll()
+    held.coasting = true
+    heldControl.beginRefreshing()
+    triggerValueChanged(heldControl)
+    check(session.postedEvents.isEmpty, "a pull during deceleration must wait")
+    snap.nodes[20] = ExactSceneNode(node: 20, generation: 2, flags: 0)
+    held.coasting = false
+    waitFor("stale pull kept the spinner") { !heldControl.isRefreshing }
+    check(session.postedEvents.isEmpty, "a replacement must not inherit a held pull")
+
+    held.held = true
+    heldControl.beginRefreshing()
+    triggerValueChanged(heldControl)
+    session.retireRefresh(20, held, keepingDisplay: false)
+    held.held = false
+    drainMainQueue()
+    check(session.postedEvents.isEmpty, "a retired list must not run a held pull")
 
     print("PULL_TO_REFRESH_RUNTIME_PASSED")
   }

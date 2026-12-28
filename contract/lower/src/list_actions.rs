@@ -35,9 +35,10 @@ impl Invocation {
             .load_param(1);
         if self.mutation.is_none() {
             // Both Apple hosts clamp requests before the start to the closed
-            // position. Alternate -1 and -2 so another synchronous press
-            // moves the row again without an intervening pending frame.
-            asm.number(-3.)
+            // position. Alternate -0.25 and 0 so another synchronous press
+            // moves the row again without an intervening pending frame. In a
+            // right-to-left row -0.25 lies past the start, too little to see.
+            asm.number(-0.25)
                 .load_slot(self.target)
                 .field(2)
                 .simple(Opcode::Sub);
@@ -101,7 +102,7 @@ impl Lowerer<'_> {
         let mut init = Asm::new();
         init.str(self.b.str("")).number(-1.);
         if sync {
-            init.number(-1.);
+            init.number(0.);
         }
         init.record(ty);
         let empty = self.b.code(init);

@@ -2,6 +2,7 @@
 use super::*;
 
 /// Only a plan that can lay out a column needs to resume one.
+#[derive(Clone, Copy)]
 pub enum FlexMode {
     Off,
     Rows,

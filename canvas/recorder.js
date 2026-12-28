@@ -568,6 +568,15 @@ function angles(start, end, anticlockwise) {
   let s = start % TAU;
   if (s < 0) s += TAU;
   let e = end + (s - start);
+  if (!Number.isFinite(e)) {
+    // As `angles` in canvas/src/geom.rs: the difference of two finite angles overflowed.
+    const phase = (t) => {
+      const a = Math.atan2(Math.sin(t), Math.cos(t));
+      return a < 0 ? a + TAU : a;
+    };
+    s = phase(start);
+    if ((end > start) === anticlockwise) e = phase(end);
+  }
   if (!anticlockwise && e - s >= TAU) e = s + TAU;
   else if (anticlockwise && s - e >= TAU) e = s - TAU;
   else if (!anticlockwise && s > e) e = s + (TAU - ((s - e) % TAU));

@@ -6,6 +6,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.LineHeightSpan
 import android.view.View
+import android.widget.TextView
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -13,7 +14,7 @@ internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = true
 internal const val CONTENT_SIZING_BIT: Int = 1 shl 19
 
 internal val SceneNode.growsWithContent: Boolean
-    get() = isFieldMultiline && ((fieldHints?.traits ?: 0) and CONTENT_SIZING_BIT) != 0
+    get() = ((fieldHints?.traits ?: 0) and CONTENT_SIZING_BIT) != 0
 
 /**
  * Scroll-enablement and clamped vertical scroll-offset decision for a content-sized `EditText`
@@ -154,6 +155,7 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
     var allowVerticalScroll: Boolean = false
     var appliedLineHeight: Float = -1f
     var linePitchPx: Float = 0f
+    var lineRoomPx: Int = 0
     var appliedDensity: Float = 0f
     var appliedFontSize: Float = -1f
     var appliedTypeface: Long = -1L
@@ -251,7 +253,7 @@ internal class GrowingEditText(context: Context) : ExactFieldHost.ExactEditText(
             paddingBottomPx = extendedPaddingBottom,
             currentScrollY = scrollY,
             lineCount = textLayout.lineCount,
-            explicitLineHeightPx = if (tightLineHeightPx > 0) linePitchPx else 0f,
+            explicitLineHeightPx = if (tightLineHeightPx > 0 && lineRoomPx == 0) linePitchPx else 0f,
         )
         allowVerticalScroll = decision.allowVerticalScroll
         if (isVerticalScrollBarEnabled != decision.allowVerticalScroll) {
@@ -292,6 +294,7 @@ internal fun syncGrowingField(
             growing.setLineSpacing(0f, 1f)
             growing.isVerticalScrollBarEnabled = node.isFieldMultiline
             growing.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            growing.scrollTo(0, 0)
         }
         return
     }
@@ -312,29 +315,38 @@ internal fun syncGrowingField(
             setElegantTextHeight = { growing.isElegantTextHeight = it },
         )
     }
-    val fSize = if (node.fontSize > 0f) node.fontSize else 14f
+    val own = lineOf(node.lineHeight)
+    val lineHeight = if (FONT_LINES && own == 0f && growing.paint.hasLineGap) {
+        growing.paint.lineBox(density).run { above + below }.toFloat()
+    } else {
+        own
+    }
+    val room = roomPx(lineRoom(node.lineHeight), density)
+    val fSize = node.fieldFontSize
     val face = typefaceKey(node.fontFamily, if (node.fontWeight > 0) node.fontWeight else 400, node.italic)
     if (!wasContentSized ||
         growing.appliedDensity != density ||
-        growing.appliedLineHeight != node.lineHeight ||
+        growing.appliedLineHeight != lineHeight ||
+        LINE_ROOM && growing.lineRoomPx != room ||
         growing.appliedFontSize != fSize ||
         growing.appliedTypeface != face
     ) {
         growing.appliedDensity = density
-        growing.appliedLineHeight = node.lineHeight
+        growing.appliedLineHeight = lineHeight
+        growing.lineRoomPx = room
         growing.appliedFontSize = fSize
         growing.appliedTypeface = face
-        val pitch = node.lineHeight * density
+        val pitch = lineHeight * density
         val natural = if (pitch > 0f) {
             growing.paint.layoutAdvancePx(pitch.roundToInt())
         } else {
             // EditText.lineHeight includes the font gap that Android omits between baselines.
             growing.paint.fontMetricsInt.run { descent - ascent }
         }
-        growing.linePitchPx = if (pitch > 0f) pitch else natural.toFloat()
-        val tightPx = resolveTightLineHeightPx(node.lineHeight, density, natural)
+        growing.linePitchPx = (if (pitch > 0f) pitch else natural.toFloat()) + room
+        val tightPx = resolveTightLineHeightPx(lineHeight, density, natural)
         if (tightPx > 0) {
-            growing.setLineSpacing(0f, 1f)
+            growing.setLineSpacing(room.toFloat(), 1f)
             if (growing.tightLineHeightPx != tightPx || growing.tightLineHeightSpan == null) {
                 growing.clearTightLineHeightSpan()
                 growing.tightLineHeightPx = tightPx
@@ -342,8 +354,8 @@ internal fun syncGrowingField(
             }
         } else {
             growing.clearTightLineHeightSpan()
-            val addPx = computeLineSpacingAddPx(node.lineHeight, density, natural)
-            growing.setLineSpacing(addPx, 1f)
+            val addPx = computeLineSpacingAddPx(lineHeight, density, natural)
+            growing.setLineSpacing(addPx + room, 1f)
         }
     }
     growing.ensureTightLineHeightSpan()
@@ -352,7 +364,7 @@ internal fun syncGrowingField(
 }
 
 internal fun textareaLineLimit(edit: GrowingEditText, innerHeight: Int): Int {
-    val pitch = if (edit.contentSized) edit.linePitchPx else edit.lineHeight.toFloat()
+    val pitch = if (edit.contentSized) edit.linePitchPx else (edit as TextView).linePitchPx.toFloat()
     return growingLineLimit(innerHeight, pitch, edit.contentSized)
 }
 

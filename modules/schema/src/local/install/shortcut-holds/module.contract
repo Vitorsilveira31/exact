@@ -1,0 +1,5 @@
+type ShortcutHold = { phase: string, keys: string, reason: string }
+
+module:
+  requires device.global-shortcuts
+  stream shortcutHolds(keys: string[], cancelOnEscape: bool?): ShortcutHold lossless(16)

@@ -24,6 +24,7 @@ pub(crate) fn stylesheet(plan: &Plan, mut used: BTreeSet<String>) -> String {
     if plan.keyframes.is_empty() {
         return String::new();
     }
+    used.extend(crate::page_motion::keyframes(plan));
     let looks = plan
         .looks
         .iter()
@@ -88,8 +89,7 @@ pub(crate) fn effect(list: &Animations) -> String {
             if stop.offset < 1. {
                 frame["easing"] = json!(stop.easing.as_ref().unwrap_or(&a.easing).css());
             }
-            stop.css_properties(|property, css| {
-                let name = property.css_name();
+            stop.css_properties(|name, css| {
                 let key = animation_key(name);
                 // An implicit start in Web Animations is linear. Give each
                 // missing track its underlying value and CSS interval easing.
@@ -112,63 +112,13 @@ pub(crate) fn effect(list: &Animations) -> String {
     format!("{factory}[{}]", effects.join(","))
 }
 
-// A detached copy cannot reproduce a live surface or its parent's compositing.
-pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<(bool, bool), String> {
+/// Whether a copy of the box can hold scroll offsets, or why the box cannot be copied.
+pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<bool, String> {
     use exact_kernel_style::NodeType;
     use exact_plan::NodesId;
     let root = NodesId(site as u32);
-    let mut scroll = false;
-    let start = (Some(root), plan.node(root).arm);
-    let mut pending = vec![start];
-    let mut seen = BTreeSet::new();
-    while let Some((parent, arm)) = pending.pop() {
-        if !seen.insert((parent, arm)) {
-            continue;
-        }
-        let Some(id) = parent else {
-            let Some(arm) = arm else { continue };
-            let region = plan.region(plan.arm(arm).region);
-            pending.push((region.parent, region.arm));
-            // A shared body has no lexical parent. Its callers supply the
-            // outer boxes, and a slot fill sits under the outlet's boxes.
-            if region.parent.is_none() && region.arm.is_none() {
-                for call in &plan.component_uses {
-                    if plan.component_def(call.def).arm == arm {
-                        pending.push((call.parent, call.arm));
-                    }
-                }
-                if let Some(call) = plan.fill_call(arm) {
-                    for slot in plan.component_slots.iter().filter(|s| s.def == call.def) {
-                        pending.push((slot.parent, slot.arm));
-                    }
-                }
-            }
-            continue;
-        };
-        let n = plan.node(id);
-        pending.push((n.parent, n.arm));
-        scroll |= id != root
-            && NodeType::from_wire(n.node_type).is_some_and(NodeType::scrolls_by_default);
-        if crate::plan::bindings(plan, &n).any(|b| {
-            use StyleId::*;
-            if crate::grouped::is_prop(&b, exact_kernel_style::PropId::BackgroundMaterial) {
-                return id != root && crate::plan::literal_string(plan, b.expr) != Some("none");
-            }
-            b.kind == BindingKind::Style
-                && match StyleId::from_bit(b.id.into()) {
-                    Some(Scale | Rotate | Translate | Transform) => true,
-                    Some(
-                        OverflowX | OverflowY | ClipPath | Opacity | MaskImage | Filter
-                        | BackdropFilter,
-                    ) => id != root,
-                    _ => false,
-                }
-        }) {
-            return Err("needs a box without a transform and parents without transforms, clips, opacity, masks, filters or background materials.".into());
-        }
-    }
-    let mut fields = false;
-    pending.push(start);
+    let mut scrolls = false;
+    let mut pending = vec![(Some(root), plan.node(root).arm)];
     let mut bodies = BTreeSet::new();
     while let Some((parent, arm)) = pending.pop() {
         if let Some(id) = parent {
@@ -185,7 +135,11 @@ pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<(bool, bool), Strin
                     "cannot copy {tag}. Move it outside the departing element."
                 ));
             }
-            fields |= node.node_type == NodeType::TextInput as u8;
+            scrolls |= node.node_type == NodeType::TextInput as u8
+                || NodeType::from_wire(node.node_type).is_some_and(NodeType::scrolls_by_default)
+                || [StyleId::OverflowX, StyleId::OverflowY]
+                    .iter()
+                    .any(|style| crate::mode::style_binding(plan, &node, *style).is_some());
         }
         pending.extend(
             plan.nodes_at(parent, arm)
@@ -220,5 +174,5 @@ pub(crate) fn check_exit(plan: &Plan, site: usize) -> Result<(bool, bool), Strin
             }
         }
     }
-    Ok((fields, scroll))
+    Ok(scrolls)
 }

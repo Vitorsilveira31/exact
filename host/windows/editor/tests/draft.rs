@@ -1,6 +1,6 @@
 //! Typing and app writes meet in one field (LLP 1271.002 D3).
 use exact_windows_editor::draft::{Draft, Ledger, Published, Sent};
-use exact_windows_editor::Field;
+use exact_windows_editor::{Document, Field};
 
 const FIELD: Field = Field {
     session: 1,
@@ -101,13 +101,49 @@ fn seeded_a_repeated_deletion_stays_on_whole_characters() {
 }
 
 #[test]
-fn seeded_an_edit_that_no_longer_fits_removes_nothing() {
-    let mut ledger = Ledger::new(Some("ab"));
-    let mut editor = Editor::open(&ledger);
-    editor.0.edit(1..2, "xyz");
-    ledger.observe(Some("12345"));
-    editor.0.receive(&ledger.publish(), 5).unwrap();
-    assert_eq!(editor.0.text(), "12345");
+fn seeded_a_write_replays_only_the_fitting_part_of_a_paste_or_commit() {
+    for (parts, limit, marked, expected) in [
+        (&["bcdef"][..], 6, false, "1234bc"),
+        (&["bcdefg"], 6, false, "1234bc"),
+        (&["b😀😀gh"], 6, false, "1234b"),
+        (&["bcdefg"], 6, true, "1234bc"),
+        (&["b😀😀gh"], 6, true, "1234b"),
+        (&["bcdef", "g", "h"], 6, true, "1234bc"),
+        (&["😀", "x"], 5, true, "1234"),
+        (&["😀", "x"], 5, false, "1234x"),
+    ] {
+        let mut ledger = Ledger::new(Some("a"));
+        let mut editor = Editor::open(&ledger);
+        let mut doc = Document::new(FIELD, 0, "a").unwrap().with_limit(limit);
+        if marked {
+            doc.mark(Some(1..1)).unwrap();
+        }
+        for part in parts {
+            let at = doc.units();
+            editor.0.record(doc.replace(at..at, part).unwrap().unwrap());
+        }
+        if let Some(trim) = doc.mark(None).unwrap() {
+            editor.0.record(trim);
+        }
+        ledger.observe(Some("1234"));
+        let answer = editor.0.receive(&ledger.publish(), limit).unwrap();
+        assert_eq!(answer.text, expected, "{parts:?}, marked={marked}");
+        assert_eq!(answer.caret, expected.encode_utf16().count());
+        assert!(ledger.take(&answer.sent.unwrap()));
+        assert_eq!(ledger.text(), expected);
+    }
+}
+
+#[test]
+fn seeded_a_replacement_replays_only_if_a_whole_character_fits() {
+    for (inserted, expected) in [("xyz", "1234x"), ("🦊", "12345")] {
+        let mut ledger = Ledger::new(Some("ab"));
+        let mut editor = Editor::open(&ledger);
+        editor.0.edit(1..2, inserted);
+        ledger.observe(Some("12345"));
+        editor.0.receive(&ledger.publish(), 5).unwrap();
+        assert_eq!(editor.0.text(), expected);
+    }
 }
 
 #[test]
@@ -139,4 +175,20 @@ fn seeded_a_rewritten_input_reaches_the_editor() {
     ledger.observe(Some("AB"));
     assert!(editor.receive(&ledger.publish()).is_none());
     assert_eq!(editor.0.text(), "AB");
+}
+
+#[test]
+fn seeded_a_write_of_the_apps_own_answers_no_edit() {
+    let mut ledger = Ledger::new(Some(""));
+    let mut editor = Editor::open(&ledger);
+    let sent = editor.append("a");
+    ledger.take(&sent);
+    ledger.observe(Some("A"));
+    assert!(editor.0.waits());
+    editor.receive(&ledger.publish());
+    assert_eq!(editor.0.text(), "A");
+    ledger.observe(Some("B"));
+    assert!(!editor.0.waits());
+    editor.receive(&ledger.publish());
+    assert_eq!(editor.0.text(), "B");
 }

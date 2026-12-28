@@ -1,0 +1,61 @@
+component App:
+  state long = true
+  state narrow = false
+  action words:
+    long = !long
+  action box:
+    narrow = !narrow
+  view:
+    column height="100%":
+      scroll flex=1 min-height=0:
+        column align-items="start" gap=4 padding=8:
+          row gap=8:
+            button "Words" press=words testId="words"
+            button "Box" press=box testId="box"
+          text (long ? "A long flashcard sentence that wraps across lines and should shrink to fit" : "Short") testId="live" width=(narrow ? 140 : 200) font-size=24 line-clamp=2 text-fit="shrink 25%"
+          column width=200 height=80:
+            text "A long flashcard sentence that wraps across lines and should shrink to fit" testId="column" min-height=0 font-size=32 text-fit="shrink 25%"
+          text testId="runs" width=200 font-size=24 line-clamp=2 text-fit="shrink 25%":
+            text "A long flashcard sentence with a "
+            text "large bold" testId="run" font-size=36 font-weight=700
+            text " part that wraps"
+          text "A long flashcard sentence that wraps across lines and should shrink to fit" testId="t0-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "A long flashcard sentence that wraps across lines and should shrink to fit" testId="h0-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "A long flashcard sentence that wraps across lines and should shrink to fit" testId="t0-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "A long flashcard sentence that wraps across lines and should shrink to fit" testId="h0-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "The quick brown fox jumps over the lazy dog and runs back home again before noon" testId="t1-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "The quick brown fox jumps over the lazy dog and runs back home again before noon" testId="h1-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "The quick brown fox jumps over the lazy dog and runs back home again before noon" testId="t1-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "The quick brown fox jumps over the lazy dog and runs back home again before noon" testId="h1-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Donaudampfschifffahrtsgesellschaft" testId="t2-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Donaudampfschifffahrtsgesellschaft" testId="h2-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Donaudampfschifffahrtsgesellschaft" testId="t2-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Donaudampfschifffahrtsgesellschaft" testId="h2-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Read Donaudampfschifffahrtsgesellschaft aloud" testId="t3-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Read Donaudampfschifffahrtsgesellschaft aloud" testId="h3-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Read Donaudampfschifffahrtsgesellschaft aloud" testId="t3-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Read Donaudampfschifffahrtsgesellschaft aloud" testId="h3-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Short words" testId="t4-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Short words" testId="h4-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Short words" testId="t4-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Short words" testId="h4-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。" testId="t5-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。" testId="h5-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。" testId="t5-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。" testId="h5-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "東京都交通局の時刻表は駅の改札口の横にあります。" testId="t6-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "東京都交通局の時刻表は駅の改札口の横にあります。" testId="h6-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "東京都交通局の時刻表は駅の改札口の横にあります。" testId="t6-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "東京都交通局の時刻表は駅の改札口の横にあります。" testId="h6-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "コンピューターゲームのプレイヤー" testId="t7-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "コンピューターゲームのプレイヤー" testId="h7-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "コンピューターゲームのプレイヤー" testId="t7-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "コンピューターゲームのプレイヤー" testId="h7-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Learn 日本語 every day with 山 and 川 on the same card" testId="t8-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Learn 日本語 every day with 山 and 川 on the same card" testId="h8-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "Learn 日本語 every day with 山 and 川 on the same card" testId="t8-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "Learn 日本語 every day with 山 and 川 on the same card" testId="h8-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "One\nTwo\nThree\nFour" testId="t9-120" width=120 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "One\nTwo\nThree\nFour" testId="h9-120" width=120 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"
+          text "One\nTwo\nThree\nFour" testId="t9-200" width=200 font-size=28 line-clamp=2 white-space="pre-line" text-fit="shrink 25%"
+          text "One\nTwo\nThree\nFour" testId="h9-200" width=200 max-height=60 font-size=28 white-space="pre-line" text-fit="shrink 25%"

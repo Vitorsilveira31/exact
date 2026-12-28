@@ -78,6 +78,17 @@ macro_rules! core_entries {
             exact_session_take_sounds(raw: *mut $crate::Session, context: *mut c_void, emit: $crate::sounds::SoundEmit)
                 => "take_sounds";
             /// # Safety
+            /// As [`exact_apple_session::exact_session_take_streams`].
+            #[cfg(exact_event_streams)]
+            exact_session_take_streams(raw: *mut $crate::Session, context: *mut c_void, emit: $crate::StreamEmit) -> bool
+                => "take_streams";
+            /// # Safety
+            /// As [`exact_apple_session::exact_session_stream_input`].
+            #[cfg(exact_event_streams)]
+            exact_session_stream_input(
+                raw: *mut $crate::Session, id: u64, kind: u32, status: u16, bytes: *const u8, len: usize, now: f64
+            ) -> bool => "stream_input";
+            /// # Safety
             /// The session is live and exclusive and `out` is writable.
             #[cfg(exact_orientationlock)]
             exact_session_orientationlock(

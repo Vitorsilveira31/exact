@@ -241,6 +241,7 @@ fn sample_media_schema() -> ModuleSchema {
             commands: vec![ViewCommandDecl {
                 name: "shutter".into(),
                 args: vec![],
+                result: TypeRef::Unit,
                 replay: ViewReplayPolicy::Once,
                 doc: "Trigger one-shot shutter.".into(),
             }],
@@ -308,6 +309,7 @@ fn sample_maps_schema() -> ModuleSchema {
             commands: vec![ViewCommandDecl {
                 name: "fitBounds".into(),
                 args: vec![],
+                result: TypeRef::Unit,
                 replay: ViewReplayPolicy::ReplaySafe,
                 doc: "Fit viewport to bounds.".into(),
             }],

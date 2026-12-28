@@ -1,6 +1,6 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
-use super::{delivery, elf, game, native_views, HYBRID_LIB, SURFACE_LIB};
+use super::{delivery, elf, game, native_views, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
 use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -41,11 +41,7 @@ pub(super) fn check(
     receipt: Option<&[u8]>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
-    let mut approved = receipt
-        .map(native_views::receipt)
-        .transpose()?
-        .map(|receipt| receipt.3)
-        .unwrap_or_default();
+    let mut approved = native_views::packaged(receipt, false)?;
     for (name, data) in found {
         let digest = approved.remove(*name);
         reject_if!(digest != Some(format!("{:x}", Sha256::digest(data))) =>
@@ -77,7 +73,15 @@ pub(super) fn check_stage(
         let entry = entry.map_err(error)?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let path = format!("{DIR}{name}");
-        let own = [HYBRID_LIB, SURFACE_LIB, delivery::LIB].contains(&path.as_str());
+        let own = [
+            HYBRID_LIB,
+            SURFACE_LIB,
+            delivery::LIB,
+            uniform::LIB,
+            sounds::LIB,
+            widgets::LIB,
+        ]
+        .contains(&path.as_str());
         if !own && !library::is_library(&path) {
             files.insert(name, std::fs::read(entry.path()).map_err(error)?);
         }

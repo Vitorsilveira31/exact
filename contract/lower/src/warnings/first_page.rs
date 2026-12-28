@@ -3,7 +3,8 @@
 //! never reads `next` stops at the end of the first page, and nothing on the screen says so.
 //! One warning names every such resource of the app.
 //!
-//! A page of fewer than [`LONG`] rows is quiet. Its limit is mostly the length that was wanted,
+//! The compiler knows the length of a page only from the maximum in its type. A page of fewer
+//! than [`LONG`] rows is quiet. Its limit is mostly the length that was wanted,
 //! as for the five latest. An answer handed on whole, to a component, a function or a `match`,
 //! is quiet too: what takes it may read `next`. So is a resource that asks with the `next` of
 //! another, because the app loads the pages itself.
@@ -48,7 +49,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     out.push(LowerError {
         id: "lower-first-page-only",
         message: format!(
-            "only the first page is loaded of `{all}`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `{one}.next != none`"
+            "only the first page is loaded of `{all}`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `{one}.next != none`. If an answer can hold only a few rows, give its list a maximum below {LONG}, as in `Row[10]`"
         ),
         span,
     });
@@ -87,12 +88,26 @@ fn read(e: &Expr, name: &str, found: &mut impl FnMut(Option<&str>)) {
     }
 }
 
-/// Every expression of the root.
-pub(super) fn exprs(root: &Component, visit: &mut dyn FnMut(&Expr)) {
+/// Every expression of a component.
+pub(crate) fn exprs(root: &Component, visit: &mut dyn FnMut(&Expr)) {
     root.bindings().for_each(|b| visit(&b.expr));
     for r in &root.resources {
         r.args.iter().chain(&r.gate).for_each(&mut *visit);
-        r.each.iter().for_each(|each| visit(&each.list));
+        if let Some(each) = &r.each {
+            std::iter::once(&each.list)
+                .chain(&each.key)
+                .for_each(&mut *visit);
+        }
+        r.pages.iter().for_each(|pages| visit(&pages.next));
+    }
+    for s in &root.sequences {
+        s.gate.iter().chain(&s.key).for_each(&mut *visit);
+        visit(&s.tracks);
+        s.options.iter().for_each(|(_, e, _)| visit(e));
+    }
+    for t in &root.tools {
+        let answers = t.returns.iter().chain(&t.fails).chain(&t.available);
+        answers.for_each(&mut *visit);
     }
     for t in &root.tasks {
         t.gate.iter().chain(&t.key).for_each(&mut *visit);

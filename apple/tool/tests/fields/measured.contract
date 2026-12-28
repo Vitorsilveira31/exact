@@ -1,0 +1,35 @@
+component App:
+  state line = "日本語"
+  state note = "one\n二つ目 two"
+  state secret = "abc"
+  state box = ""
+  state more = ""
+  action look(id: string, start: number, end: number):
+    let r = rangeFrame(id, start, end)
+    box = (r.unavailable ? "unavailable" : `${r.x} ${r.y} ${r.width} ${r.height}`)
+  action moved(left: number, top: number):
+    look("line", 0, 2)
+  action clear:
+    box = ""
+  action check:
+    more = (match scrollMetrics("s") { case some(m) => `${m.scrollTop} ${m.clientHeight} ${m.scrollHeight} ${m.scrollTop + m.clientHeight < m.scrollHeight}`, case none => "none" })
+  view:
+    column padding=20 padding-top=80 gap=4:
+      input id="line" testId="line" bind=line aria-label="Expression" width=240 height=34
+      textarea id="note" testId="note" bind=note aria-label="Note" width=240 height=80 line-height="24px"
+      input id="secret" testId="secret" type="password" bind=secret aria-label="Password" width=240 height=34
+      scroll id="s" testId="s" width=240 height=100 flex-shrink=0:
+        text "Body" height=300
+      scroll testId="nudge" width=240 height=20 flex-shrink=0 scroll=moved:
+        text "Scrolled while an input method composes" height=60
+      row gap=8:
+        button "Two" press=look("line", 0, 2) testId="two"
+        button "Caret" press=look("line", 3, 3) testId="caret"
+        button "Past" press=look("line", 0, 9) testId="past"
+      row gap=8:
+        button "Lines" press=look("note", 1, 6) testId="lines"
+        button "Secret" press=look("secret", 0, 1) testId="hidden"
+        button "Check" press=check testId="check"
+        button "Clear" press=clear testId="clear"
+      text box testId="box"
+      text more testId="more"

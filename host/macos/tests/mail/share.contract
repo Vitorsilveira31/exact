@@ -1,5 +1,13 @@
 component App:
   state rows = range(80)
+  state answers = 0
+  mutation outcome as shape string then answered
+  action answered:
+    answers = answers + 1
+  action ask(link: string):
+    send outcome = share(title="Review", url=link)
+  action missing(id: string):
+    send outcome = share(files=[id])
   state wide = false
   state quote = "日本"
   state head = "<meta name=a content=charset>"
@@ -8,6 +16,8 @@ component App:
   action resize:
     wide = true
     share(title="Wide", files=["#hero"])
+  action chosen:
+    share(title="Report", files=["#hero"], preview="#chart")
   action excerpt:
     share(title="Article", text=quote, html=`${head}<b>${quote}</b>`)
     quote = "次"
@@ -18,10 +28,11 @@ component App:
     share(text="Partial", url="file:///unavailable.png")
     share(text="Partial", url="relative")
     share(text="Partial", files=[file])
+    share(text="Partial", preview=name)
     share(text="After")
   view:
     column width="100%" height="100%":
-      image "assets/sender.png" id="hero" testId="hero" -exact-safe-area-extend="top start end" width=(wide ? 80 : 40) height=20
+      image "assets/sender.png" id="hero" testId="hero" -exact-safe-area-extend="top start end" width=(wide ? 80 : 40) height=20 alt="Picture"
       scroll width=180 height=120 testId="actions":
         button height=40 flex-shrink=0 press=sendPicture("#hero") testId="send":
           text "Share"
@@ -30,8 +41,15 @@ component App:
         button height=40 flex-shrink=0 press=invalid("#missing", "app:/absent.png") testId="invalid":
           text "Refuse"
         column height=120 flex-shrink=0
+      button height=40 flex-shrink=0 press=chosen testId="chosen":
+        text "Share with a preview"
       button height=40 flex-shrink=0 press=excerpt testId="excerpt":
         text `Quote ${quote}` testId="quote"
+      button "Link" testId="link" press=ask("https://example.org/word")
+      button "Bad" testId="bad" press=ask("relative")
+      button "Missing" testId="missing" press=missing("#absent")
+      text `${answers} ${pending(outcome) ? "waiting" : failed(outcome) ? "failed" : outcome ?? "none"}` testId="result"
+      view id="chart" width=20 height=20 background-color="blue"
       list id="messages" virtualized=true listStyle="none" width=320 height=200 estimated-item-height=40:
         for i in rows key=`r${i}`:
           row height=40:

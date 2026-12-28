@@ -19,10 +19,10 @@ fn seeded_bundled_svg_images_keep_their_paths_and_gradient_pixels() {
   state wide = false
   view:
     row:
-      image "assets/marks/path.svg" width=28 height=28
-      image (wide ? "./assets/marks/wide.svg" : "assets/marks/gradient.SVG") width=28 height=28
-      image "assets/marks/path.png"
-      image "assets/marks/raster.svg"
+      image "assets/marks/path.svg" width=28 height=28 alt=""
+      image (wide ? "./assets/marks/wide.svg" : "assets/marks/gradient.SVG") width=28 height=28 alt=""
+      image "assets/marks/path.png" alt=""
+      image "assets/marks/raster.svg" alt=""
       text "assets/marks/unused.svg"
 "#,
     )
@@ -99,7 +99,7 @@ fn seeded_svg_choices_prepare_only_complete_paths_that_can_be_drawn() {
   state names = ["assets/marks/first.svg", "assets/marks/later.SVG", "assets/marks/bad.svg", "assets/marks/huge.svg"]
   view:
     column:
-      image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" })
+      image (match names.at(0) { case some(name) => name, case none => "assets/marks/fallback.svg" }) alt=""
       for file in ["assets/marks/row.svg"] key=file:
         image file
 "#,

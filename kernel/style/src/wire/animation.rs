@@ -3,8 +3,9 @@
 //! @ref LLP 1055 D5 — each entry travels with its resolved keyframes, so a
 //! decoded row is complete without the plan.
 
-use super::codec::{Reader, Writer};
+use super::codec::{Reader, Writer, TRANSFORM};
 use crate::error::DecodeError;
+use crate::svg::TransformList;
 use exact_motion::animation::Keyframe;
 use exact_motion::easing::MAX_LINEAR_STOPS;
 use exact_motion::{
@@ -47,13 +48,24 @@ impl Reader<'_> {
                     _ => return Err(DecodeError::BadAnimation),
                 };
                 let n = self.u8()? as usize;
-                if n > MAX_VALUES {
+                // A `transform` is not one of the values.
+                if n > MAX_VALUES + 1 {
                     return Err(DecodeError::BadAnimation);
                 }
                 let mut values = Vec::with_capacity(n);
                 let mut dark = Vec::new();
+                let mut transform = None;
                 for _ in 0..n {
-                    let p = Property::from_wire(self.u8()?).ok_or(DecodeError::BadAnimation)?;
+                    let code = self.u8()?;
+                    if code == TRANSFORM {
+                        let list = TransformList::parse(self.string()?);
+                        if list.is_none() || transform.is_some() {
+                            return Err(DecodeError::BadAnimation);
+                        }
+                        transform = list;
+                        continue;
+                    }
+                    let p = Property::from_wire(code).ok_or(DecodeError::BadAnimation)?;
                     // Each value carries its property's components: one,
                     // four for `translate` (lengths, then percentages),
                     // four for a colour.
@@ -83,6 +95,7 @@ impl Reader<'_> {
                     easing,
                     values,
                     dark,
+                    transform,
                 });
             }
             out.push(Animation {
@@ -162,7 +175,7 @@ impl Writer {
                         self.easing(e);
                     }
                 }
-                self.u8(frame.values.len() as u8);
+                self.u8((frame.values.len() + usize::from(frame.transform.is_some())) as u8);
                 for (p, v) in &frame.values {
                     self.u8(*p as u8);
                     for c in [v.x, v.y, v.z, v.w].into_iter().take(p.components()) {
@@ -179,6 +192,10 @@ impl Writer {
                             None => self.u8(0),
                         }
                     }
+                }
+                if let Some(list) = &frame.transform {
+                    self.u8(TRANSFORM);
+                    self.string(&list.css());
                 }
             }
         }

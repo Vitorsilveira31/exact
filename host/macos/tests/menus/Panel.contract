@@ -1,0 +1,38 @@
+use route-panel from "local/desktop-window"
+
+routes nav:
+  home "/"
+  hud "/hud/:phase"
+
+component App:
+  state held = false
+  state phase = "one"
+  state notice = false
+  action finish:
+    close()
+  action hold(key: string):
+    held = true
+  action change:
+    phase = phase == "two" ? "one" : "two"
+  action release(key: string):
+    held = false
+  action dismiss:
+    notice = false
+  action announce:
+    notice = true
+  task timeout when notice:
+    after(500, dismiss)
+  view:
+    main:
+      if top(nav).name == "hud":
+        box width=200 height=48 background-color="#3050ff" border-radius=24:
+          button "Close" width=60 height=24 press=finish testId="finish"
+      else:
+        column keydown=hold keyup=release:
+          button "Change" press=change testId="change"
+          button "Notice" press=announce testId="notice"
+          if held:
+            route-panel panelName="meter" route=path("hud", phase) chrome="clear" level="statusBar"
+          if notice:
+            route-panel panelName="meter" route=path("hud", phase)
+          Accessory()

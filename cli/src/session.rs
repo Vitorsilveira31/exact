@@ -29,11 +29,19 @@ pub fn main() {
         );
     let builder = exact_cli::APP_BUILDER;
     let verifier = exact_session_verify::with_builder(builder);
+    let start = |hosts, verifier, platform| {
+        let carrier =
+            exact_session::AppCarriers::with_builder(exact_session::built_carrier(), builder);
+        exact_session::start_app_for(dir, app, hosts, carrier, Some(verifier), platform)
+    };
     let started = match rest {
-        [] => {
-            let carrier =
-                exact_session::AppCarriers::with_builder(exact_session::built_carrier(), builder);
-            exact_session::start_app_verifying(dir, app, hosts, carrier, Some(verifier))
+        [] => start(hosts, verifier, None),
+        [flag, name] if flag == "--target" => {
+            let platform = name.to_str().and_then(exact_session::platform);
+            match platform {
+                Some(_) => start(hosts, verifier, platform),
+                None => Err(format!("unknown platform `{}`", name.display())),
+            }
         }
         [host] if host == "web" || host == "verify" => {
             exact_session::start_deferred(dir, app, hosts, builder, verifier)

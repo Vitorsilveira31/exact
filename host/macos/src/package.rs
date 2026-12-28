@@ -1,6 +1,6 @@
 //! Mac release publication (LLP 1258.002). All fallible packaging takes place
 //! beside the destination before any previous product is exchanged.
-use crate::{build::APPLE_SIGN_IN_PROFILE, MacosProduct};
+use crate::{build::EXTERNAL_PROFILE, MacosProduct};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -24,6 +24,8 @@ pub struct ReleaseOptions<'a> {
     pub notary_profile: Option<&'a str>,
     pub host_pack: Option<&'a Path>,
     pub export_host_pack: bool,
+    /// Compile in the app's own build folder, also for a product that goes to another one.
+    pub shares_caches: bool,
 }
 
 impl ReleaseOptions<'_> {
@@ -39,6 +41,9 @@ impl ReleaseOptions<'_> {
         let signed = if product.signed { "signed" } else { "unsigned" };
         let bundle = product.bundle.display();
         let mut summary = format!("build macos ({flavor}, {signed}): {bundle}");
+        if flavor != "release" {
+            summary.push_str("\nThis app carries features that it does not use. Measure and share an app built with --release.");
+        }
         result["bundle"] = json!(bundle.to_string());
         result["signed"] = json!(product.signed);
         result["plan_digest"] = json!(product.plan_digest);
@@ -51,6 +56,7 @@ impl ReleaseOptions<'_> {
         };
         let display = |p: &PathBuf| p.display().to_string();
         result["dsym_archive"] = json!(product.dsym_archive.as_ref().map(display));
+        result["compiler_work"] = json!(display(&product.compiler_work));
         result["hardened_runtime"] =
             json!(package.map_or(product.hardened_runtime, |p| p.hardened_runtime));
         if let Some(package) = package {
@@ -61,8 +67,8 @@ impl ReleaseOptions<'_> {
         }
         if let Some(path) = &product.entitlements_path {
             result["entitlements_path"] = json!(display(path));
-            result["steps"] = json!([APPLE_SIGN_IN_PROFILE]);
-            summary.push_str(&format!(" + {}\n{APPLE_SIGN_IN_PROFILE}", path.display()));
+            result["steps"] = json!([EXTERNAL_PROFILE]);
+            summary.push_str(&format!(" + {}\n{EXTERNAL_PROFILE}", path.display()));
         }
         summary
     }
@@ -154,6 +160,12 @@ pub(super) fn sign_bundle(
     let relay = contents.join(MCP_RELAY);
     reject_if!(contents.is_symlink() || contents.join("Helpers").is_symlink() || relay.is_symlink() =>
         "build a fresh app with a regular helper inside Contents/Helpers");
+    for relative in exact_apple_stamp::stamp::nested_code(&contents).map_err(|e| e.message)? {
+        run(
+            signer().arg(contents.join(relative)),
+            "sign nested macOS code",
+        )?;
+    }
     if relay.try_exists().map_err(|e| e.to_string())? {
         run(signer().arg(relay), "sign macOS MCP relay")?;
     }
@@ -267,7 +279,7 @@ pub(super) fn stage_image(
     reject_if!(!cfg!(target_os = "macos") =>
         "packaging a macOS .dmg requires macOS");
     reject_if!(product.entitlements_path.is_some() && identity.is_some() =>
-        crate::build::BuildError::AppleSignIn.to_string());
+        crate::build::BuildError::ExternalSigning.to_string());
     let stem = product
         .bundle
         .file_stem()

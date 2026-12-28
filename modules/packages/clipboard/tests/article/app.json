@@ -1,0 +1,5 @@
+{
+  "app": {"id": "dev.exact.article", "name": "Article"},
+  "packages": ["@exact/clipboard"],
+  "grants": ["clipboard.read"]
+}

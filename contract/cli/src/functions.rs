@@ -65,7 +65,8 @@ pub fn signature(f: Stdlib) -> String {
 /// The same signature and its argument labels, excluding a method's receiver.
 pub fn signature_parts(f: Stdlib) -> (String, Vec<String>) {
     let name = f.name();
-    // The roster holds the lowered call. An author writes a callback and a direction.
+    // The roster holds the lowered call. An author writes a callback and a direction,
+    // and may name a zone for an offset.
     let (mut params, required, returns) = if f == Stdlib::SortBy {
         (
             vec![
@@ -79,7 +80,12 @@ pub fn signature_parts(f: Stdlib) -> (String, Vec<String>) {
     } else {
         let params = f.params();
         (
-            params.iter().map(|p| written(p)).collect::<Vec<_>>(),
+            (params.iter().enumerate())
+                .map(|(i, p)| match contract_types::offset_param(f) == Some(i) {
+                    true => "number | string".into(),
+                    false => written(p),
+                })
+                .collect::<Vec<_>>(),
             params.len() - f.defaults().len(),
             written(f.returns()),
         )
@@ -106,6 +112,31 @@ pub fn signature_parts(f: Stdlib) -> (String, Vec<String>) {
     out.push_str(&returns);
     params.drain(..skip);
     (out, params)
+}
+
+/// A compiler intrinsic's call as the grammar writes it (`some(expr)`), and its
+/// arguments.
+pub fn intrinsic_parts(name: &str) -> Option<(String, Vec<String>)> {
+    let rows = rows();
+    let (_, row) = rows
+        .iter()
+        .find(|(names, _)| names.iter().any(|n| n == name))?;
+    let call = row
+        .call
+        .split('`')
+        .skip(1)
+        .step_by(2)
+        .find(|span| span.split('(').next() == Some(name))?;
+    let inner = call
+        .strip_prefix(name)?
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    let params = inner
+        .split(',')
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .collect();
+    Some((call.to_owned(), params))
 }
 
 /// A roster type as an author writes it: the table's `list<T>` is `T[]`.
@@ -219,6 +250,28 @@ mod tests {
         assert_eq!(signature(trim), "string.trim() -> string");
         let now = Stdlib::from_name("performanceNow").unwrap();
         assert_eq!(signature(now), "performanceNow() -> number");
+        let time = Stdlib::from_name("formatTime").unwrap();
+        assert_eq!(
+            signature(time),
+            r#"formatTime(number, number | string, "short" | "2-digit") -> string"#
+        );
+    }
+
+    #[test]
+    fn every_intrinsic_has_a_call_to_show() {
+        let intrinsics = functions().into_iter().filter(|f| f.signature.is_none());
+        for f in intrinsics {
+            let (call, params) = intrinsic_parts(&f.name).expect(&f.name);
+            assert!(params.iter().all(|p| call.contains(p.as_str())), "{call}");
+        }
+        assert_eq!(
+            intrinsic_parts("path").unwrap(),
+            (
+                "path(\"route\", args…)".into(),
+                vec!["\"route\"".into(), "args…".into()]
+            )
+        );
+        assert_eq!(intrinsic_parts("missing"), None);
     }
 
     #[test]

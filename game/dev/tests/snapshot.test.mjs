@@ -138,7 +138,7 @@ describe('Slice 2 fixed-path frozen snapshots and build cache (LLP 1229 D4)', ()
     const repaired = captureSnapshot(game, snapDir);
     expect(repaired.digest).toBe(first.digest);
     expect(repaired.filesChanged).toBe(1);
-  });
+  }, 60_000);
 
   test('snapshot isolates mid-build edits and mirrors deletions cleanly (Law 7)', () => {
     const work = makeTemp('exact-live-');

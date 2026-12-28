@@ -177,14 +177,20 @@ pub(crate) fn settle(host: &mut Host) -> Result<(), String> {
 /// generation differs by construction, even for two sessions with the same id.
 #[cfg(exact_native)]
 pub(crate) fn present_one(host: &mut Host) -> Vec<u8> {
-    let mut revision = host.engine.take_revision().unwrap().unwrap();
+    present_next(host).unwrap()
+}
+
+/// The next revision, applied and acknowledged, or `None` where the edits change no row.
+#[cfg(exact_native)]
+pub(crate) fn present_next(host: &mut Host) -> Option<Vec<u8>> {
+    let mut revision = host.engine.take_revision().unwrap()?;
     let h = revision.header;
     host.scene.apply(&revision).unwrap();
     let ack = Acknowledgement::new(h.session, h.revision, h.generation);
     assert_eq!(host.engine.acknowledge(ack), Verdict::Accepted);
     assert!(host.engine.take_revision().unwrap().is_none());
     revision.header.generation = 0;
-    serde_json::to_vec(&revision).unwrap()
+    Some(serde_json::to_vec(&revision).unwrap())
 }
 
 pub(crate) fn booted(plan: &Plan) -> Host {
@@ -674,10 +680,10 @@ fn notes_checked(seed: Seed) -> (usize, Vec<String>) {
 
 /// A grid holding a repeated row is admitted; a delivery of 4,097 rows needs 4,097
 /// implicit rows, past the grid solver's 4,096 tracks. The delivery is refused, and its
-/// turn keeps the solver's name for the author.
+/// turn keeps the solver's name for the author. The failure of the resource names the grid.
 #[test]
 fn a_delivery_a_solver_refuses_keeps_the_refusals_name() {
-    let source = "type Row = {\n  id: number,\n}\n\nsource rows() -> Row[]:\n  url \"https://grid.example/rows\"\n\ncomponent Grid:\n  resource list = rows() as shape Row[] else empty()\n  view:\n    view display=\"grid\" width=101:\n      for r in list key=r.id:\n        view height=1\n";
+    let source = "type Row = {\n  id: number,\n}\n\nsource rows() -> Row[]:\n  url \"https://grid.example/rows\"\n\ncomponent Grid:\n  resource list = rows() as shape Row[] else empty()\n  derive why = match failure(list) { case some(f) => f.message, case none => \"\" }\n  view:\n    column:\n      text why\n      view display=\"grid\" width=101 testId=\"grid\":\n        for r in list key=r.id:\n          view height=1\n";
     let plan = contract::compile(source).unwrap();
     let mut host = booted(&plan);
     let work = host.engine.take_work();
@@ -694,6 +700,17 @@ fn a_delivery_a_solver_refuses_keeps_the_refusals_name() {
     );
     let turn = host.engine.next_turn_index() - 1;
     assert_eq!(host.engine.refusal(turn), Some("layout.grid-track-limit"));
+    assert_eq!(
+        host.engine.layout_error().unwrap(),
+        "turn CommitRefused. layout.grid-track-limit on testId \"grid\": limit the grid to \
+         4,096 tracks per axis"
+    );
+    settle(&mut host).unwrap();
+    let shown = seen(&mut host).concat();
+    assert!(
+        shown.contains("layout.grid-track-limit on testId"),
+        "{shown}"
+    );
 }
 
 /// A pressed action that grows the same grid past 4,096 rows is refused, and its turn keeps
@@ -1023,6 +1040,78 @@ component App
                 if scroll.is_empty() { 0 } else { replacement }
             );
         }
+    }
+}
+
+/// A page's own header has no box while the native bar shows it. A button that mounts there
+/// has the size of a button that mounted in a shown header.
+#[cfg(exact_native)]
+#[test]
+fn a_button_mounted_in_a_covered_header_fits_its_content_when_the_header_shows() {
+    let source = r#"routes nav
+  home "/"
+component App
+  state bar = "auto"
+  state editing = false
+  action edit
+    editing = true
+  action hide
+    bar = "none"
+  view
+    main navigationKey=`${top(nav).id}`
+      for entry in stack(nav) key=entry.id
+        column navigationKey=`${entry.id}` navigationBar=bar
+          header testId="header"
+            text "Home" role="heading" aria-level=1
+            if editing
+              button press=hide display="block" testId="done"
+                text "A"
+                text "B"
+          button "Edit" press=edit testId="edit"
+          button "Hide" press=hide testId="hide"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let width = |steps: [&'static str; 2]| {
+        let mut h = booted(&plan);
+        for step in steps {
+            assert_eq!(h.apply(&Op::Press(step)), "(Queued, Accepted)");
+            settle(&mut h).unwrap();
+            let header = h.node("header");
+            let shown = h.scene.item(header).unwrap().node.height > 0.;
+            assert_eq!(shown, step == "hide" || steps[0] == "hide", "{step}");
+        }
+        let button = h.node("done");
+        h.scene.item(button).unwrap().node.width
+    };
+    assert_eq!(width(["edit", "hide"]), width(["hide", "edit"]));
+}
+
+/// A scroller cannot be reversed. An action that would reverse one and also removes it is
+/// accepted, since a box that leaves is not styled.
+#[test]
+fn a_scroller_removed_by_the_action_that_reverses_it_is_not_refused() {
+    let source = r#"component App
+  state way = "column"
+  state rows = [1]
+  action turn(word: string)
+    way = "column-" + word
+  action turnAndClear(word: string)
+    way = "column-" + word
+    rows = rows.filter(r => r > 1)
+  view
+    column
+      button "Turn" press=turn("reverse") testId="turn"
+      button "Clear" press=turnAndClear("reverse") testId="clear"
+      for r in rows key=r
+        scroll flex-direction=way width=100 height=100
+          text "A"
+"#;
+    let plan = contract::compile(source).unwrap();
+    for (press, verdict) in [
+        ("turn", "(Queued, CommitRefused)"),
+        ("clear", "(Queued, Accepted)"),
+    ] {
+        assert_eq!(booted(&plan).apply(&Op::Press(press)), verdict);
     }
 }
 

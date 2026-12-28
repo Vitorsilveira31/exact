@@ -192,6 +192,30 @@ fn xterm_private_cursor_sequences_keep_their_modifiers() {
 }
 
 #[test]
+fn super_hyper_and_meta_are_the_web_meta_and_never_drop() {
+    let chord = |text: &str| TermInput::Key(Key::Chord(text.into()));
+    assert_eq!(
+        Decoder::new().feed(b"\x1b[97;9u\x1b[13;9u\x1b[1;9A\x1b[97;13u\x1b[97;17u\x1b[97;33u"),
+        [
+            chord("Meta+a"),
+            chord("Meta+Enter"),
+            chord("Meta+ArrowUp"),
+            chord("Control+Meta+a"),
+            chord("Meta+a"),
+            chord("Meta+a"),
+        ]
+    );
+    assert_eq!(
+        Decoder::new().feed(b"\x1b[9;10u\x1b[97;5u\x1b[97;73u"),
+        [
+            chord("Shift+Meta+Tab"),
+            TermInput::Key(Key::Ctrl('a')),
+            chord("Meta+a"),
+        ]
+    );
+}
+
+#[test]
 fn xterm_graphics_replies_and_scroll_commands_are_not_f4() {
     assert_eq!(Decoder::new().feed(b"\x1b[?1;0;256S\x1b[2S"), []);
 }

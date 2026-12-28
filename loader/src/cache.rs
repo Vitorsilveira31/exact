@@ -7,6 +7,7 @@ use crate::Time;
 use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use exact_engine_api::Reply;
+use exact_sort::SmallSort;
 
 /// Default in-memory HTTP cache cap (8 MiB).
 pub const DEFAULT_CACHE_BYTES: usize = 8 * 1024 * 1024;
@@ -43,7 +44,7 @@ impl CanonicalKey {
             merged.push((trimmed.to_ascii_lowercase(), val.into()));
         }
         // A stable sort keeps duplicate field values in request order (RFC 9110 §5.3).
-        merged.sort_by(|a, b| a.0.cmp(&b.0));
+        merged.small_sort_by(|a, b| a.0.cmp(&b.0));
         merged.dedup_by(|next, first| {
             if first.0 != next.0 {
                 return false;

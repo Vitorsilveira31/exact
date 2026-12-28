@@ -1,0 +1,25 @@
+0	1 0 -0.055552 1.06 0 0	0%{transform:skewX(-3deg) scale(1, 1.06)}35%{transform:skewX(2deg) scale(1, 1)}65%{transform:skewX(-1deg) scale(1, 1)}100%{transform:skewX(0deg) scale(1, 1)}
+0.25	1 0 0.024721 1.00713 0 0	0%{transform:skewX(-3deg) scale(1, 1.06)}35%{transform:skewX(2deg) scale(1, 1)}65%{transform:skewX(-1deg) scale(1, 1)}100%{transform:skewX(0deg) scale(1, 1)}
+0.5	1 0 -0.000941 1 0 0	0%{transform:skewX(-3deg) scale(1, 1.06)}35%{transform:skewX(2deg) scale(1, 1)}65%{transform:skewX(-1deg) scale(1, 1)}100%{transform:skewX(0deg) scale(1, 1)}
+0.75	1 0 -0.010013 1 0 0	0%{transform:skewX(-3deg) scale(1, 1.06)}35%{transform:skewX(2deg) scale(1, 1)}65%{transform:skewX(-1deg) scale(1, 1)}100%{transform:skewX(0deg) scale(1, 1)}
+1	1 0 0 1 0 0	0%{transform:skewX(-3deg) scale(1, 1.06)}35%{transform:skewX(2deg) scale(1, 1)}65%{transform:skewX(-1deg) scale(1, 1)}100%{transform:skewX(0deg) scale(1, 1)}
+0	-0.184793 1.04801 -0.984808 0.173648 -2.90215 41.1288	0%{transform:rotate(80deg) translate(40px, 10px) skewY(20deg)}100%{transform:rotate(-20deg) translate(0px, 30px) skewY(0deg)}
+0.25	0.592861 0.834959 -0.671542 0.740967 6.63702 29.7177	0%{transform:rotate(80deg) translate(40px, 10px) skewY(20deg)}100%{transform:rotate(-20deg) translate(0px, 30px) skewY(0deg)}
+0.5	0.957697 0.308272 -0.199978 0.9798 7.62141 25.7369	0%{transform:rotate(80deg) translate(40px, 10px) skewY(20deg)}100%{transform:rotate(-20deg) translate(0px, 30px) skewY(0deg)}
+0.75	0.988797 -0.152795 0.18487 0.982763 8.87466 26.9547	0%{transform:rotate(80deg) translate(40px, 10px) skewY(20deg)}100%{transform:rotate(-20deg) translate(0px, 30px) skewY(0deg)}
+1	0.939693 -0.34202 0.34202 0.939693 10.2606 28.1908	0%{transform:rotate(80deg) translate(40px, 10px) skewY(20deg)}100%{transform:rotate(-20deg) translate(0px, 30px) skewY(0deg)}
+0	1 0 0 1 0 0	0%{transform:none}100%{transform:skew(10deg, 30deg) scale(2, 0.5)}
+0.25	1.37814 0.276484 0.053597 0.810931 0 0	0%{transform:none}100%{transform:skew(10deg, 30deg) scale(2, 0.5)}
+0.5	1.68464 0.63118 0.078964 0.657678 0 0	0%{transform:none}100%{transform:skew(10deg, 30deg) scale(2, 0.5)}
+0.75	1.90654 0.97966 0.087233 0.546732 0 0	0%{transform:none}100%{transform:skew(10deg, 30deg) scale(2, 0.5)}
+1	2 1.1547 0.088164 0.5 0 0	0%{transform:none}100%{transform:skew(10deg, 30deg) scale(2, 0.5)}
+0	1 0.5 -0.25 2 10 20	0%{transform:matrix(1, 0.5, -0.25, 2, 10, 20)}100%{transform:matrix(-0.5, 1, 1, 0.75, -30, 5)}
+0.25	0.27018 -0.035414 0.46019 1.60076 -5.12552 14.3279	0%{transform:matrix(1, 0.5, -0.25, 2, 10, 20)}100%{transform:matrix(-0.5, 1, 1, 0.75, -30, 5)}
+0.5	-0.337989 0.237127 0.812284 1.19086 -17.3857 9.73035	0%{transform:matrix(1, 0.5, -0.25, 2, 10, 20)}100%{transform:matrix(-0.5, 1, 1, 0.75, -30, 5)}
+0.75	-0.521104 0.744853 0.961399 0.880567 -26.2614 6.40197	0%{transform:matrix(1, 0.5, -0.25, 2, 10, 20)}100%{transform:matrix(-0.5, 1, 1, 0.75, -30, 5)}
+1	-0.5 1 1 0.75 -30 5	0%{transform:matrix(1, 0.5, -0.25, 2, 10, 20)}100%{transform:matrix(-0.5, 1, 1, 0.75, -30, 5)}
+0	1 0 0 1 0 0	50%{transform:skewX(40deg)}
+0.25	1 0 0.518035 1 0 0	50%{transform:skewX(40deg)}
+0.5	1 0 0.8391 1 0 0	50%{transform:skewX(40deg)}
+0.75	1 0 0.223788 1 0 0	50%{transform:skewX(40deg)}
+1	1 0 0 1 0 0	50%{transform:skewX(40deg)}

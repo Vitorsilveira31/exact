@@ -26,18 +26,27 @@ extension MacDataTable {
 
   private func content(_ id: UInt32, _ generation: UInt32, _ snapshot: Snapshot) -> Row {
     work.rowReads += 1
-    let parts = snapshot.subtree([id]).map { snapshot.text($0) }.filter { !$0.isEmpty }
+    var accessory = Accessory()
+    let parts = snapshot.subtree([id]).compactMap { child -> String? in
+      let text = snapshot.text(child)
+      return text.isEmpty || accessory.take(child, text, snapshot) ? nil : text
+    }
     let name = snapshot.name(id)
     let title = name.isEmpty ? parts.first ?? "" : name
     return Row(
       id: id, generation: generation, title: title,
-      detail: parts.filter { $0 != title }.joined(separator: "  "),
+      detail: accessory.detail(parts, title), accessory: accessory,
       selected: isSelected(id, snapshot))
+  }
+
+  nonisolated static func details(_ parts: [String], _ title: String) -> String {
+    parts.filter { $0 != title }.joined(separator: "  ")
   }
 
   struct Row: Equatable {
     let id, generation: UInt32
     let title, detail: String
+    let accessory: Accessory
     var selected: Bool
     var owner: UInt32? { nil }
 

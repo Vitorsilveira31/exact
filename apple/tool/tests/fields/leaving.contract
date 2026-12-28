@@ -1,0 +1,54 @@
+component App:
+  state shown = "first"
+  state follows = "first"
+  state words = ""
+  action type(v: string):
+    words = v
+  action shortcut(key: string):
+    if key == "a":
+      shown = "first"
+  action clear:
+    shown = ""
+  action first:
+    shown = "first"
+  action second:
+    shown = "second"
+  action third:
+    shown = "third"
+  action area:
+    shown = "area"
+  action form:
+    shown = "form"
+  action follow:
+    follows = shown
+  task bring key=shown:
+    change(follow)
+  view:
+    main keydown=shortcut width="100%" height="100%" interactive-widget="resizes-content":
+      column position="absolute" inset=0 display="flex" flex-direction="column":
+        column flex=1 min-height=0 padding-top=80 gap=8:
+          row gap=8:
+            button "Clear" press=clear testId="clear"
+            button "First" press=first testId="first"
+            button "Second" press=second testId="second"
+            button "Third" press=third testId="third"
+            button "Area" press=area testId="area"
+            button "Form" press=form testId="form"
+          if shown == "first":
+            row testId="around" padding=8 backgroundMaterial="regular":
+              input value=words input=type autofocus=true testId="one" aria-label="First" flex=1
+          if shown == "second":
+            input value=words input=type autofocus=true testId="two" aria-label="Second"
+          if shown == "third" && follows == "third":
+            input value=words input=type autofocus=true testId="three" aria-label="Third"
+          if shown == "form":
+            input autofocus=true testId="person" aria-label="Name"
+            input type="password" autocomplete="off" testId="off" aria-label="Class code"
+            input type="password" autocomplete="one-time-code" testId="code" aria-label="Test code"
+            input type="password" autocomplete="on" testId="on" aria-label="Password"
+            input type="password" autocomplete="new-password" testId="new" aria-label="New password"
+          column backgroundMaterial=(shown == "area" ? "regular" : "none"):
+            if shown == "area":
+              textarea value=words input=type autofocus=true testId="four" aria-label="Fourth" height=60
+        row testId="bar" height=60 background-color="#c02060":
+          text "Stands above the keyboard" color="#ffffff"

@@ -119,6 +119,33 @@ fn a_keyed_row_allows_independent_reads_and_reports_unsafe_uses_once() {
 }
 
 #[test]
+fn a_child_refused_for_its_task_reports_that_beside_its_failed_mutation() {
+    let app = r#"component App:
+  state open: string? = some("a")
+  view:
+    column:
+      match open:
+        some(id):
+          Editor(id=id)
+
+component Editor(id: string):
+  state sent = ""
+  mutation titled as shape string
+    then keep
+  mutation saved as shape string
+    on failed(e):
+      sent = ""
+  task autosave key=sent:
+    after(300, keep)
+  action keep:
+    sent = id
+  view:
+    text sent
+"#;
+    assert_eq!(diagnostics(app), [("syntax-child-request-place", 7, 11)]);
+}
+
+#[test]
 fn keyed_row_enum_keeps_its_type_through_a_local() {
     let app = ROW
         .replace("shape string", r#"shape enum<"a", "b">"#)

@@ -8,9 +8,18 @@ use exact_plan::collection::CollectionPlan;
 pub(super) const C_HEADER: &str =
     include_str!("../../../account-origin/include/exact_apple_account_origin.h");
 const HOOKS: &str = include_str!("../../../account-origin/swift/Hooks.swift");
+/// The C entries for an app with several windows, and the one-window entries in [`HOOKS`] that
+/// they replace.
+const WINDOWS_HEADER: &str =
+    include_str!("../../../account-origin/include/exact_apple_account_windows.h");
+const ONE_WINDOW: &str = "      mount: { exact_account_origin_mount($0) },
+      view: { exact_account_origin_view($0) },
+";
 const EXAMPLE: &str = "\"com.example.app:/record\"";
-/// The unit's Swift host, compiled only into an account product.
+/// The unit's Swift host, compiled only into an account product, and its part for an app with
+/// several windows.
 const SOURCES: [&str; 2] = ["AccountOriginHost", "AccountOriginStartup"];
+const SCENES: [&str; 2] = ["AccountWindows", "AccountScenes"];
 /// The origin's C entry, kept by the link as the unit's root.
 pub(super) const START: &str = "_exact_account_origin_begin";
 /// The origin registry's Swift, which an account product's door replaces.
@@ -20,12 +29,12 @@ const REGISTRY: &str = "@_cdecl(\"exact_apple_origin_product_links\")";
 /// release's envelope as it begins; the scene keeps the delivery host and lends it to each
 /// mounted view for first pixel and the update check, and a view hands it back before it is
 /// disposed at a change of login, so its health mark is never cancelled; it closes with the
-/// scene.
+/// scene. The scenes of an app with several windows keep one between them.
 pub(super) const DELIVERY_HOOKS: &str = "\
-func originDeliveryPlan(_ startup: AccountOriginStartup) -> String? { DeliveryHost.originPlanPath(attachedTo: startup, withScript: Bundle.main.url(forResource: \"app\", withExtension: \"ibc\") != nil) }
-func lendOriginDelivery(_ startup: AccountOriginStartup, to view: SessionView) { DeliveryHost.attach(DeliveryHost.attached(to: startup), to: view) }
-func keepOriginDelivery(_ startup: AccountOriginStartup, from view: SessionView) { DeliveryHost.attach(nil, to: view) }
-func closeOriginDelivery(_ startup: AccountOriginStartup) { DeliveryHost.detach(from: startup) }
+func originDeliveryPlan(_ startup: NSObject) -> String? { DeliveryHost.originPlanPath(attachedTo: startup, withScript: Bundle.main.url(forResource: \"app\", withExtension: \"ibc\") != nil) }
+func lendOriginDelivery(_ startup: NSObject, to view: SessionView) { DeliveryHost.attach(DeliveryHost.attached(to: startup), to: view) }
+func keepOriginDelivery(_ startup: NSObject, from view: SessionView) { DeliveryHost.attach(nil, to: view) }
+func closeOriginDelivery(_ startup: NSObject) { DeliveryHost.detach(from: startup) }
 ";
 
 /// The sign-in record an account product carries: the manifest's validated `auth` block, one
@@ -67,7 +76,7 @@ pub(super) fn record(
 
 /// What of `plan` the account archive does not carry yet: each entry the session view would
 /// call from another archive, by what the author wrote.
-fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
+pub(super) fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
     use crate::selection;
     use exact_plan::EventKind;
     let gestures =
@@ -82,21 +91,18 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
         ),
         (dialogs, "alerts, dialogs or back guards"),
         (
-            selection::geometry_scroll(plan),
-            "scroll geometry from `exactGeometry`",
-        ),
-        (
             ios && selection::marked_input(plan),
             "an input handler with an `InputEvent` parameter",
         ),
         (
-            ios && selection::composition_end(plan),
-            "a field's `compositionend` handler",
+            ios && selection::composition(plan),
+            "a field's `compositionstart` or `compositionend` handler",
         ),
+        (ios && selection::paste(plan), "a field's `paste` handler"),
         (selection::field_submit(plan), "a field's `submit` handler"),
         (
             selection::separator_keys(plan),
-            "a separator's `keydown` handler",
+            "the `keydown` handler of a separator or spinbutton",
         ),
         (selection::window_keys(plan), "a keyboard event handler"),
         (
@@ -118,6 +124,8 @@ fn unsupported(plan: &exact_plan::Plan, ios: bool) -> Vec<&'static str> {
 pub struct Account {
     callback: String,
     pub(super) record: String,
+    /// The app can open a second window, so its windows share one origin (LLP 1172.009.001).
+    pub windows: bool,
 }
 
 pub const ACCOUNT_SIGNING_REMEDY: &str =
@@ -131,6 +139,10 @@ impl Account {
     pub fn appkit_sources(&self, sources: &mut Vec<PathBuf>) {
         let unit = root().join("apple/account-origin/swift");
         sources.push(unit.join("AccountStartup.swift"));
+        if self.windows {
+            sources.push(unit.join("AccountWindows.swift"));
+            sources.push(unit.join("MacAccountWindows.swift"));
+        }
         sources.push(unit.join("AccountOriginHost.swift"));
         sources.push(root().join("apple/auth/swift/AuthHost.swift"));
     }
@@ -139,14 +151,21 @@ impl Account {
         *header += C_HEADER;
         *header += super::auth::C_HEADER;
         *swift += &super::auth::hooks(&self.callback);
-        *swift += &hooks(&self.record);
+        *swift += &hooks(&self.record, self.windows, header);
         *swift += include_str!("../../../auth/swift/AccountSigning.swift");
         *swift += &format!("let macAccountSigningRemedy = {ACCOUNT_SIGNING_REMEDY:?}\n");
         *swift += r#"let exact_session_identifiers = exact_account_view_identifiers
 let queryAppScrollQuiet = exact_account_view_scroll_quiet
 let setAppScrollInteractive = exact_account_view_scroll_interactive
-@MainActor func startAppOriginSession(_ host: SessionView) { MacAccountStartup.begin(in: host) }
 "#;
+        *swift += if self.windows {
+            r#"let exact_session_url = exact_account_view_url
+@MainActor func startAppOriginSession(_ host: SessionView) { MacAccountWindows.begin(in: host) }
+@MainActor func drainAppWindowIntents(_ host: SessionView) { MacAccountWindows.open(askedBy: host) }
+"#
+        } else {
+            "@MainActor func startAppOriginSession(_ host: SessionView) { MacAccountStartup.begin(in: host) }\n"
+        };
     }
 }
 
@@ -169,7 +188,7 @@ pub(super) fn select_for(
     let partition = format!("The collection `{name}` declares `partition account keep-sealed`");
     let manifest = contract::Manifest::read(dir)
         .map_err(|why| format!("{partition}, but app.json does not read: {why}. Fix app.json."))?;
-    let auth = manifest.auth()?.ok_or_else(|| format!(
+    let auth = manifest.auth_on(if ios { "ios" } else { "macos" })?.ok_or_else(|| format!(
         "{partition}, but app.json has no `auth` block. Add an `oauth2-pkce` `auth` block or remove the account partition."
     ))?;
     let unsupported = unsupported(plan.plan(), ios);
@@ -179,6 +198,7 @@ pub(super) fn select_for(
     Ok(Some(Account {
         record: record(&auth, &contract::kept_secret_names(dir))?,
         callback: auth.callback,
+        windows: false,
     }))
 }
 
@@ -193,15 +213,21 @@ pub fn selected(dir: &Path) -> std::result::Result<Option<String>, String> {
         &dir.join("app.contract"),
         origin::Target::Standalone(dir, false),
         compiled,
-        false,
     )
     .map(|(_, origin)| origin.account)
     .map_err(|error| error.to_string())
 }
 
-/// The hooks `Links.swift` carries for an account product with `record`.
-pub(super) fn hooks(record: &str) -> String {
-    HOOKS.replace(EXAMPLE, &format!("{record:?}"))
+/// The hooks `Links.swift` carries for an account product with `record`. An app with several
+/// `windows` declares their entries too, and `AccountWindows` shows each window's mount itself.
+fn hooks(record: &str, windows: bool, header: &mut String) -> String {
+    let hooks = HOOKS.replace(EXAMPLE, &format!("{record:?}"));
+    return_if!(!windows => hooks);
+    *header += WINDOWS_HEADER;
+    hooks.replace(
+        ONE_WINDOW,
+        "      mount: { _ in 0 },\n      view: { _ in nil },\n",
+    )
 }
 
 /// The account product's scene, its view entries and its Swift host, in place of the origin
@@ -212,6 +238,7 @@ pub(super) fn startup(
     swift: &mut String,
     sources: &mut Vec<PathBuf>,
     record: &str,
+    windows: bool,
 ) {
     *header += "#include \"Origin.h\"\n";
     *header += C_HEADER;
@@ -236,18 +263,23 @@ pub(super) fn startup(
             line => line,
         })
         .fold(String::new(), |out, line| out + line + "\n");
-    *swift += r#"@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass {
-  AccountOriginStartup.self
-}
-let exact_session_back = exact_account_view_back
+    let scene = if windows {
+        "AccountScene"
+    } else {
+        "AccountOriginStartup"
+    };
+    *swift += &format!("@inline(__always) func appSceneDelegate(_: SceneDelegate.Type) -> AnyClass {{ {scene}.self }}\n");
+    *swift += r#"let exact_session_back = exact_account_view_back
 let exact_session_dismiss_modal = exact_account_view_dismiss_modal
 let exact_session_set_modal_bounds = exact_account_view_set_modal_bounds
 let exact_session_url = exact_account_view_url
 @inline(__always) func defersAppSession(_: SessionView.Type) -> Bool { true }
 "#;
-    *swift += &hooks(record);
+    *swift += &hooks(record, windows, header);
     let unit = root().join("apple/account-origin/swift");
-    sources.extend(SOURCES.map(|name| unit.join(format!("{name}.swift"))));
+    let scenes = SCENES.into_iter().filter(|_| windows);
+    let names = SOURCES.into_iter().chain(scenes);
+    sources.extend(names.map(|name| unit.join(format!("{name}.swift"))));
 }
 
 /// Appends the sign-in archive of an app that signs in, unless the app is an account
@@ -306,4 +338,4 @@ pub(super) fn transport(transport: bool, origin: Option<&origin::Origin>) -> boo
 
 #[cfg(test)]
 #[path = "account_origin_tests.rs"]
-mod tests;
+pub(super) mod tests;

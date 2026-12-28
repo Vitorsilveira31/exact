@@ -118,22 +118,36 @@ impl Keys {
 
     /// Signed metadata for a release whose one asset is `hello.plan`, and its blob.
     fn release(&self, sequence: u64, issued_at: u64, plan: &[u8]) -> Release {
-        let blob = Blob {
-            sha256: sha256(plan),
-            bytes: plan.len() as u64,
+        self.release_of(sequence, issued_at, plan, &[], None)
+    }
+
+    /// The same for a release that also brings a drawing file or lists a capability.
+    fn release_of(
+        &self,
+        sequence: u64,
+        issued_at: u64,
+        plan: &[u8],
+        capabilities: &[&str],
+        vectors: Option<&[u8]>,
+    ) -> Release {
+        let blob = |bytes: &[u8]| Blob {
+            sha256: sha256(bytes),
+            bytes: bytes.len() as u64,
         };
+        let mut assets = BTreeMap::from([("hello.plan".to_string(), blob(plan))]);
+        assets.extend(vectors.map(|bytes| ("vectors.bin".to_string(), blob(bytes))));
         let manifest = serde_json::to_string(&BundleManifest {
             target: TARGET.into(),
             runtime_abi: 1,
             plan_format: 1,
             grants: BTreeSet::new(),
-            linked_capabilities: BTreeSet::new(),
+            linked_capabilities: capabilities.iter().map(|name| name.to_string()).collect(),
             schema: Schema {
                 min_read: 1,
                 max_read: 1,
                 writes: 1,
             },
-            assets: BTreeMap::from([("hello.plan".to_string(), blob)]),
+            assets,
             plan_requirements: None,
         })
         .unwrap();
@@ -156,7 +170,7 @@ impl Keys {
                 manifest,
             },
             manifest_sha,
-            blob: (encode_hex(blob.sha256), plan.to_vec()),
+            blob: (encode_hex(sha256(plan)), plan.to_vec()),
         }
     }
 }
@@ -469,6 +483,19 @@ impl Journey {
         }
     }
 
+    /// The lines with `text` that the app sent to the system log.
+    fn logged(&self, launch: &Launch, text: &str) -> String {
+        let pid = launch.pid;
+        let lines = format!("processIdentifier == {pid} AND eventMessage CONTAINS '{text}'");
+        let show = ["log", "show", "--style", "compact", "--last", "1m"];
+        let args = [
+            &["spawn", &self.device.id][..],
+            &show,
+            &["--predicate", &lines],
+        ];
+        simctl(&args.concat()).unwrap()
+    }
+
     fn stop(&mut self, launch: &Launch) {
         self.device.stop(launch.pid).unwrap();
         // The next launch must find this process gone, its locks released.
@@ -512,11 +539,14 @@ fn alive(pid: i32) -> bool {
     probe.status().unwrap().success()
 }
 
-/// What of delivery a Simulator product carries: its two resources, the delivery archive its
-/// link map takes, and the delivery symbols the link map holds live. Plain Hello carries none.
+/// The files that `delivery.json` adds to an app that draws nothing.
+const DELIVERY_FILES: [&str; 3] = ["delivery.json", "delivery-assets.json", "vectors.bin"];
+
+/// What of delivery a Simulator product carries: its resources, the delivery archive its link
+/// map takes, and the delivery symbols the link map holds live. Plain Hello carries none.
 fn delivery_carried(bundle: &Path, map: &[u8]) -> Vec<String> {
     let mut carried = Vec::new();
-    for name in ["delivery.json", "delivery-assets.json"] {
+    for name in DELIVERY_FILES {
         if bundle.join(name).exists() {
             carried.push(format!("the resource {name}"));
         }
@@ -668,7 +698,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     }
     let (plain_files, mut delivered_files) =
         (bundle_files(&hello.bundle), bundle_files(&app.bundle));
-    for name in ["delivery.json", "delivery-assets.json"] {
+    for name in DELIVERY_FILES {
         assert!(
             delivered_files.remove(name).is_some(),
             "the delivered app lacks {name}"
@@ -725,7 +755,7 @@ fn simulator_hello_stages_refuses_and_rolls_back_signed_releases() {
     let carried = delivery_carried(&hello.bundle, &plain);
     assert!(carried.is_empty(), "plain Hello carries {carried:?}");
     let carried = delivery_carried(&app.bundle, &delivered);
-    assert_eq!(carried.len(), 5, "the delivered app carries {carried:?}");
+    assert_eq!(carried.len(), 6, "the delivered app carries {carried:?}");
     // The same check refuses plain Hello's bundle beside the delivered app's link map.
     let seeded = delivery_carried(&hello.bundle, &delivered);
     assert_eq!(
@@ -990,22 +1020,7 @@ component App:
     first.press();
     let failed = first.screen("Check failed after 3");
     assert!(failed.iter().any(|t| t == "Ready on next launch"));
-    let errors = simctl(&[
-        "spawn",
-        &journey.device.id,
-        "log",
-        "show",
-        "--style",
-        "compact",
-        "--last",
-        "1m",
-        "--predicate",
-        &format!(
-            "processIdentifier == {} AND eventMessage CONTAINS 'ExactDelivery error'",
-            first.pid
-        ),
-    ])
-    .unwrap();
+    let errors = journey.logged(&first, "ExactDelivery error");
     eprintln!("{errors}");
     assert!(errors.contains("InsufficientSignatures"), "{errors}");
     assert_eq!(origin.requests(), ["/metadata.json"]);
@@ -1088,4 +1103,227 @@ fn fixed_select_refuses_an_update_that_mounts_options() {
     assert_eq!(second.texts(), first.texts(), "{}", second.tree);
     assert_eq!(journey.record()["q"], 1);
     journey.stop(&second);
+}
+
+const RED: [u8; 3] = [255, 0, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
+
+/// The red and blue areas down the middle of the drawings, from the top of the screen.
+fn drawn(device: &Simulator) -> Vec<[u8; 3]> {
+    let path = device.screenshot("delivery-drawings.png").unwrap();
+    let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let step = info.color_type.samples();
+    // The drawings are 100 points wide and start at the leading edge.
+    let middle = 150 * step;
+    let mut areas: Vec<[u8; 3]> = Vec::new();
+    for row in pixels.chunks(info.line_size) {
+        let [r, g, b] = row[middle..middle + 3].try_into().unwrap();
+        let pure = match (r, g, b) {
+            (200.., ..=80, ..=80) => RED,
+            (..=80, ..=80, 200..) => BLUE,
+            _ => continue,
+        };
+        if areas.last() != Some(&pure) {
+            areas.push(pure);
+        }
+    }
+    areas
+}
+
+fn shows(journey: &Journey, expected: &[[u8; 3]]) {
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        let areas = drawn(&journey.device);
+        if areas == expected {
+            return;
+        }
+        assert!(Instant::now() < until, "drew {areas:?}, not {expected:?}");
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+#[test]
+#[ignore = "builds a standalone release and launches it twice on a Simulator"]
+fn an_update_draws_the_shapes_of_its_own_plan() {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    let embedded = r##"component App:
+  view:
+    column:
+      text "Caption"
+      svg width=100 height=100 viewBox="0 0 10 10" testId="first":
+        rect x=0 y=0 width=10 height=10 fill="#ff0000"
+      svg width=100 height=100 viewBox="0 0 10 10" testId="second":
+        rect x=0 y=0 width=10 height=10 fill="#0000ff"
+"##;
+    // Two more captions give the first drawing the number that the second one had. A repeated
+    // caption needs no expression that the installed core lacks.
+    let caption = "      text \"Caption\"\n";
+    let update = embedded.replace(caption, &caption.repeat(3));
+    fs::write(&source, &update).unwrap();
+    let successor = contract::compile_path(&source).unwrap();
+    let vectors = exact_apple_stamp::vectors::bake(&successor).unwrap();
+    let successor = successor.encode();
+    let capability = "host.ios.v1.vectors";
+    let v2 = keys.release_of(2, base + 20, &successor, &[capability], Some(&vectors));
+    let v3 = keys.release_of(3, base + 30, &successor, &[capability], None);
+    let origin = Origin::start(BTreeMap::from([
+        v2.blob.clone(),
+        (encode_hex(sha256(&vectors)), vectors),
+    ]));
+    write_bootstrap(
+        dir.path(),
+        &keys.root(base),
+        &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+        base,
+    );
+    fs::write(&source, embedded).unwrap();
+    let app = build::build_app_core_from(OPTIONS, "delivery-drawings", &source).unwrap();
+    let device = Simulator::fresh_named("delivery-drawings").unwrap();
+    device.install(&app).unwrap();
+    let mut journey = Journey {
+        device,
+        app,
+        evidence: dir.path().to_owned(),
+        launches: 0,
+    };
+
+    origin.serve(v2.json());
+    let first = journey.launch();
+    shows(&journey, &[RED, BLUE]);
+    journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+    journey.stop(&first);
+
+    origin.serve(v3.json());
+    let second = journey.launch();
+    let captions = second
+        .texts()
+        .iter()
+        .filter(|text| *text == "Caption")
+        .count();
+    assert_eq!(captions, 3, "{} {}", journey.record(), second.tree);
+    shows(&journey, &[RED, BLUE]);
+    // The store takes the metadata of sequence 3, and keeps sequence 2 because 3 lacks its file.
+    let record = journey.until("sequence 3 read", 30, |r| r["tv"] == 3);
+    assert_eq!(sequence(&record["a"]), Some(2), "{record}");
+    journey.stop(&second);
+}
+
+#[test]
+#[ignore = "builds two releases and launches each twice on a Simulator"]
+fn a_release_that_links_any_expression_opens_an_update_with_new_ones() {
+    let base = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 120;
+    let keys = Keys::new();
+    let update =
+        exact_apple_tool::root().join("engine/core-products/fixtures/any-expression.contract");
+    let update = fs::read_to_string(update).unwrap();
+    // The core lays out both of these additions, but the app has no code that draws them.
+    let additions = [
+        ("node.TextInput", "input aria-label=\"Name\""),
+        (
+            "layout.run-padding",
+            "text:\n        text \"Pad\"\n        text \"ded\" padding-left=40",
+        ),
+    ];
+    let signed = |sequence: u64, more: &str| {
+        let plan = contract::compile(&format!("{update}{more}")).unwrap();
+        keys.release(sequence, base + 10 * sequence, &plan.encode())
+    };
+    let release = signed(2, "");
+    let refused = [3, 4].map(|sequence| {
+        let (kind, view) = additions[sequence as usize - 3];
+        (sequence, kind, signed(sequence, &format!("      {view}\n")))
+    });
+    let blobs = refused.iter().map(|(_, _, release)| release.blob.clone());
+    let origin = Origin::start(blobs.chain([release.blob.clone()]).collect());
+    for any in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("app.contract");
+        write_bootstrap(
+            dir.path(),
+            &keys.root(base),
+            &format!("http://127.0.0.1:{}/metadata.json", origin.port),
+            base,
+        );
+        fs::write(
+            &source,
+            r#"component App:
+  state count = 1
+  action more:
+    count = 2
+  view:
+    column:
+      button "More" aria-label="More" press=more
+      text (count == 1 ? "Embedded" : "Pressed")
+"#,
+        )
+        .unwrap();
+        if any {
+            let app = json!({
+                "app": {"id": "org.example.any-expression", "name": "Any"},
+                "host": {"ios": {"updates": {"expressions": "any"}}},
+            });
+            fs::write(dir.path().join("app.json"), app.to_string()).unwrap();
+        }
+        let app = build::build_app_core_from(OPTIONS, "any-expression", &source).unwrap();
+        let device = Simulator::fresh_named("any-expression").unwrap();
+        device.install(&app).unwrap();
+        let mut journey = Journey {
+            device,
+            app,
+            evidence: dir.path().to_owned(),
+            launches: 0,
+        };
+        origin.serve(release.json());
+        let first = journey.launch();
+        first.screen("Embedded");
+        journey.until("sequence 2 activated", 30, |r| sequence(&r["a"]) == Some(2));
+        journey.stop(&first);
+        origin.serve(Vec::new());
+        let second = journey.launch();
+        if any {
+            second.screen("$3.49 Milk + Bread 1");
+            second.screen("4.2 MB 1 hr 1 min");
+            journey.until("sequence 2 healthy", 60, |r| {
+                sequence(&r["a"]) == Some(2) && blessed(r)
+            });
+        } else {
+            second.screen("Embedded");
+            assert_eq!(journey.record()["q"], 1);
+        }
+        journey.stop(&second);
+        if !any {
+            continue;
+        }
+        for (next, kind, release) in &refused {
+            origin.serve(release.json());
+            let running = journey.launch();
+            running.screen("4.2 MB 1 hr 1 min");
+            journey.until("the next sequence activated", 30, |r| {
+                sequence(&r["a"]) == Some(*next)
+            });
+            journey.stop(&running);
+            origin.serve(Vec::new());
+            let kept = journey.launch();
+            kept.screen("4.2 MB 1 hr 1 min");
+            let refusal = journey.logged(&kept, "refused the update");
+            eprintln!("{refusal}");
+            assert!(refusal.contains(kind), "{refusal}");
+            assert_eq!(sequence(&journey.record()["a"]), Some(2));
+            journey.stop(&kept);
+        }
+    }
 }

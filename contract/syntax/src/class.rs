@@ -26,7 +26,7 @@ impl ClassError {
     /// The same repair applies during type checking, lowering and host admission.
     pub fn message(self) -> String {
         match self {
-            Self::Invalid(_) => "Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`".into(),
+            Self::Invalid(_) => "Write a style name, `none`, or a choice such as `class=(cond ? A : other ? B : none)`. A style with parameters goes in `style`, as in `style=[Chip(active)]`".into(),
             Self::TooManyLeaves(count, _) => format!(
                 "`class=` has {count} arms. Use at most {MAX_CLASS_LEAVES}, including `none`"
             ),

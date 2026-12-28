@@ -1,0 +1,40 @@
+component Vector:
+  view:
+    column width=200 padding=8 gap=8.25 background-color="#ffffff":
+      row gap=8.5:
+        Icon(colour="#1c3d5a", stroke=2)
+        Icon(colour="#c2410c", stroke=1.25)
+        svg width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="#1f7a3f" stroke-width=1.75 stroke-linecap="round" stroke-linejoin="round":
+          path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"
+        svg width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="#111111" stroke-width=2:
+          path d="M6 7h12l-1 13H7z"
+          path d="M9 7a3 3 0 0 1 6 0"
+        svg width=40 height=24 viewBox="0 0 24 24" background-color="#eef3f7" border-radius=6:
+          path d="M12 2l2.9 6.6 7.1.7-5.4 4.7 1.6 7L12 17.3 5.8 21l1.6-7L2 9.3l7.1-.7z" fill="#ffb000"
+      row gap=8:
+        svg width=56 height=56 viewBox="0 0 56 56":
+          path d="M28 2 44 52 2 21H54L12 52Z" fill="#0a62d6" fill-rule="evenodd"
+        svg width=56 height=56 viewBox="0 0 56 56":
+          path d="M28 2 44 52 2 21H54L12 52Z" fill="#0a62d680" stroke="#0a1d36" stroke-width=1.5
+        svg width=56 height=56 viewBox="0 0 100 100" preserveAspectRatio="xMaxYMin slice":
+          rect x=5 y=5 width=90 height=60 rx=18 fill="#f1d9c4" stroke="#8a4b20" stroke-width=6
+          ellipse cx=50 cy=78 rx=40 ry=14 fill="#8a4b20" fill-opacity=0.5
+      row gap=8:
+        svg width=56 height=40 viewBox="0 0 56 40" fill="none" stroke="#1c3d5a" stroke-width=6:
+          polyline points="6,34 18,8 30,34" stroke-linejoin="miter"
+          polyline points="34,34 42,8 50,34" stroke-linejoin="bevel" stroke-linecap="square"
+        svg width=56 height=40 viewBox="0 0 56 40" fill="none" stroke="#c2410c" stroke-width=3:
+          path d="M4 6C20 6 36 34 52 34" stroke-dasharray="6 4"
+          path d="M4 20H52" stroke-linecap="round" stroke-dasharray="0 6"
+          rect x=4 y=26 width=16 height=10 stroke-width=1 stroke-dasharray="3 2" stroke-dashoffset=1
+        svg width=56 height=40 viewBox="0 0 56 40":
+          g transform="translate(28 20) rotate(30)":
+            rect x=-16 y=-9 width=32 height=18 fill="#1f7a3f"
+            g transform="scale(1.5 0.75)" opacity=0.5:
+              circle cx=0 cy=0 r=9 fill="#ffffff"
+
+component Icon(colour: string, stroke: number):
+  view:
+    svg width=24 height=24 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=stroke stroke-linecap="round" stroke-linejoin="round" color=colour:
+      circle cx=11 cy=11 r=7
+      path d="m20 20-3.5-3.5"

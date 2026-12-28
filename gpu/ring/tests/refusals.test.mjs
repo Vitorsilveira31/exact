@@ -227,6 +227,20 @@ const texture = (width, height, layers = 0, format = 'Rgba8Unorm') => ({
   name: 'CreateTexture', handle,
   desc: { size: { width, height }, format: { name: format }, usage: 1, samples: { name: 'One' }, layers },
 });
+test('a canvas copy error reaches the caller as a refusal with its remedy', async () => {
+  const s = await fixture();
+  try {
+    s.access.surfaces.set(0, { canvas: { width: 2, height: 1 } });
+    const commands = [texture(1, 1), { name: 'Present', target: { name: 'Surface', surface: 0, texture: handle } }];
+    const bytes = encodeFrame({ commands, bytes: new Uint8Array() });
+    const reason = 'cannot copy texture to canvas; fix: present a canvas-sized RGBA8 texture with COPY_SRC';
+    assert.throws(() => s.access.preflight(s.access.scan(bytes)), e => e instanceof Error && e.message === reason);
+    s.submit({ bytes, arenaLength: 0, staging: true });
+    const [reply] = s.replies();
+    assert.deepEqual(reply.body.refusal, { command_index: 1, reason });
+  } finally { s.device.free(); }
+});
+
 const mip = width => [{ ...texture(width, 1), name: 'CreateMipTexture', levels: 2 }];
 const buffer = (size, usage) => [{ name: 'CreateBuffer', handle, desc: { size, usage } }];
 const read = (...size) => [
@@ -234,7 +248,7 @@ const read = (...size) => [
   { name: 'ReadTexture', texture: handle, into: 1n },
   { name: 'Destroy', kind: { name: 'Texture' }, handle },
 ];
-const past = (n, what, most, fix = `use at most ${most} ${what}`) => `Error: ${n} ${what} exceed the device limit of ${most}; fix: ${fix}`;
+const past = (n, what, most, fix = `use at most ${most} ${what}`) => `${n} ${what} exceed the device limit of ${most}; fix: ${fix}`;
 const pastRead = n => past(n, 'readback bytes (256-byte row alignment)', 1024, 'read a smaller texture');
 const limited = [
   ['vertex buffer', buffer(1024n, 10), buffer(1025n, 10), past(1025, 'vertex buffer bytes', 1024)],
@@ -268,13 +282,10 @@ async function limits(api) {
     }
     try {
       const reply = await submit(1n, over);
-      assert.equal(reply?.name, direct ? 'Fault' : 'Refused', label);
-      const reason = direct ? reply.reason : reply.refusal.reason;
-      const effects = '; frame may have run part-way; applied 0 write bytes and 0 command buffers; creations unpublished';
-      assert.equal(reason, direct ? text + effects : text, label);
+      assert.equal(reply?.name, 'Refused', label);
+      assert.equal(reply.refusal.reason, text, label);
       assert.equal(s.counts().allocations, 0, label);
-      // The direct reader can stage a texture before seeing the readback.
-      if (!direct || over.length === 1) assert.equal(textures, 0, label);
+      assert.equal(textures, 0, label);
       assert.equal((await submit(2n, fits))?.name, 'Committed', `${label} at the limit`);
       if (fits.length > 1) {
         assert.equal(s.buffers[0].size, 1024, label);

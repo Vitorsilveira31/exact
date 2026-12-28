@@ -197,8 +197,89 @@ extension SessionView {
     check(
       gradient.locations == [0, 0.25, 1] && (gradient.colors as? [CGColor])?.first == red,
       "the replacement reused stops from the same appearance")
+    checkResize(s, box, gradient, &row, check)
     s.gradient = nil
     style(id)
     check(gradient.superlayer == nil, "none retained the gradient")
+  }
+
+  // The transition host gives the box its tracks. The gradient takes them from there.
+  private func checkResize(
+    _ s: Snapshot, _ box: SceneBox, _ gradient: CAGradientLayer,
+    _ row: inout ExactSceneLinearGradient, _ check: (Bool, String) -> Void
+  ) {
+    let (id, key) = (row.node, "exact.bounds.size.height")
+    func size(_ height: CGFloat) {
+      let frame = CGRect(x: 14, y: 11, width: 120, height: height)
+      s.add(id, parent: -1, kind: .box, flags: 0, frame: frame)
+      s.gradient = height == 0 ? nil : row
+      style(id)
+      box.frame = frame
+    }
+    func track(_ name: String) -> CABasicAnimation? {
+      gradient.animation(forKey: "exact." + name) as? CABasicAnimation
+    }
+    func aim(_ x: Float, _ y: Float) {
+      (row.start_x, row.start_y, row.end_x, row.end_y) = (1 - x, 1 - y, x, y)
+    }
+    aim(0.75, 1)
+    size(100)
+    _ = resizeGradient(self, id, with: box.layer)
+    let first = gradient.endPoint
+    let grow = CABasicAnimation(keyPath: "bounds.size.height")
+    (grow.fromValue, grow.toValue) = (CGFloat(100), CGFloat(300))
+    (grow.beginTime, grow.duration) = (CACurrentMediaTime(), 60)
+    box.layer.add(grow, forKey: key)
+    size(300)
+    let layers = resizeGradient(self, id, with: box.layer)
+    let (height, place, end) = (track("bounds.size.height"), track("position.y"), track("endPoint"))
+    check(
+      layers == [gradient] && height?.toValue as? CGFloat == 300
+        && place?.fromValue as? CGFloat == 50 && place?.toValue as? CGFloat == 150
+        && end?.fromValue as? CGPoint == first && end?.toValue as? CGPoint == gradient.endPoint
+        && [height, place, end].allSatisfy { $0?.beginTime == grow.beginTime },
+      "the gradient left the clock of its box")
+    aim(0, 1)
+    size(300)
+    _ = resizeGradient(self, id, with: box.layer)
+    check(
+      track("endPoint") == nil && track("position.y") != nil,
+      "a new direction waited for the end of the resize")
+    size(0)
+    check(
+      gradient.superlayer === box.layer && gradient.bounds.height == 0,
+      "a closing box lost its gradient")
+    // An uneven corner gives the box a paint layer, which drops its sublayers at each new size.
+    var corner = ExactScenePaint()
+    (corner.node, corner.top_left_x, corner.top_left_y) = (id, 12, 12)
+    s.paint = corner
+    size(300)
+    size(0)
+    check(
+      gradient.superlayer === self.layers[id] && gradient.superlayer != nil
+        && gradient.bounds.height == 0,
+      "a closing box with an uneven corner lost its gradient")
+    s.paint = nil
+    size(100)
+    box.layer.removeAnimation(forKey: key)
+    _ = resizeGradient(self, id, with: box.layer)
+    check(gradient.animationKeys() == nil, "the gradient kept a track that its box had lost")
+    // `height 0s 60s` holds the first size until the delay ends.
+    aim(0.75, 1)
+    size(100)
+    _ = resizeGradient(self, id, with: box.layer)
+    grow.toValue = grow.fromValue
+    box.layer.add(grow, forKey: key)
+    for _ in 0..<2 {
+      size(300)
+      _ = resizeGradient(self, id, with: box.layer)
+      let held = track("endPoint")
+      check(
+        gradient.endPoint != first && held?.fromValue as? CGPoint == first
+          && held?.toValue as? CGPoint == first,
+        "the gradient turned before the delay of its box ended")
+    }
+    box.layer.removeAnimation(forKey: key)
+    _ = resizeGradient(self, id, with: box.layer)
   }
 }

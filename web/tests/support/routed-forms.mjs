@@ -76,6 +76,17 @@ component App:
     }, path => path.startsWith('/exact-') ? new Response(Bun.file(join(out,path))) : undefined);
   });
 
+  test('an inspector route is the same page as a modal one', () => {
+    const page = word => {
+      const {result,out} = build(`sheet-${word}`, sheetSource.replace(' modal ', ` ${word} `), false);
+      expect(result.exitCode, result.stdout.toString()).toBe(0);
+      return readFileSync(join(out,'index.html'),'utf8');
+    };
+    const modal = page('modal');
+    expect(modal).toContain('data-route-sheet');
+    expect(page('inspector')).toBe(modal);
+  });
+
   for (const engine of ['chromium','webkit','firefox']) {
     test(`a route alone presents a sheet in ${engine}`, async () => {
       const {result,out} = build(`sheet-${engine}`, sheetSource, false, shell);

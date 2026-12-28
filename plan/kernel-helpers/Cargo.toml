@@ -7,6 +7,7 @@ publish = false
 description = "Bounded static plan helpers over exact-kernel-style (LLP 1230 D2)"
 
 [dependencies]
+exact-color = { path = "../../color" }
 exact-plan = { path = ".." }
 exact-plan-analysis = { path = "../analysis" }
 exact-core-eval = { path = "../../engine/core-eval" }

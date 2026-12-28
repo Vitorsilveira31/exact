@@ -1,0 +1,76 @@
+component App:
+  state italic = true
+  state wrap = false
+  state locked = false
+  state color = 0
+  state day = "4"
+  state files = ["alpha", "beta", "gamma"]
+  state fruit = "apple"
+  state heard = ""
+  action cut:
+    italic = false
+  action toggle(value: bool):
+    wrap = value
+  action lock:
+    locked = true
+  action paint:
+    color = color + 1
+  action pick(value: string):
+    day = value
+  action remove(name: string):
+    files = files.filter(file => file != name)
+  action choose(value: string):
+    fruit = value
+  action hear(key: string):
+    heard = key
+  view:
+    main:
+      button "Before" testId="before"
+      row role="toolbar" aria-label="Format":
+        button "Bold" disabled=locked press=lock testId="bold"
+        if italic:
+          button "Italic" press=cut testId="italic"
+        button "Skip" disabled=true testId="skip"
+        input type="checkbox" checked=wrap change=toggle aria-label="Wrap" testId="wrap"
+        row role="button" press=paint testId="color":
+          text `Color ${color}`
+        select value=fruit change=choose aria-label="Fruit" testId="fruit":
+          option "Apple" value="apple"
+          option "Pear" value="pear"
+        link "Help" href="#help" testId="help"
+      column role="toolbar" aria-label="Tools" aria-orientation="vertical":
+        for name in ["pen", "brush"] key=name:
+          Tool(name=name)
+      column role="grid" aria-label="Month" testId="month":
+        row role="row":
+          for name in ["Mo", "Tu", "We"] key=name:
+            text name role="columnheader" testId=name
+        row role="row":
+          Day(name="1", col=2, day=day, pick=pick)
+          Day(name="2", col=3, day=day, pick=pick)
+        row role="row":
+          Day(name="3", col=1, day=day, pick=pick)
+          Day(name="4", col=2, day=day, pick=pick)
+          button "5" role="gridcell" aria-colindex=3 disabled=true testId="day-5"
+        row role="row":
+          Day(name="6", col=1, day=day, pick=pick)
+          Day(name="7", col=2, day=day, pick=pick)
+          Day(name="8", col=3, day=day, pick=pick)
+      column keydown=hear:
+        column role="grid" aria-label="Files":
+          for name in files key=name:
+            row role="row":
+              text name role="rowheader" testId=`name-${name}`
+              box role="gridcell":
+                input value=name aria-label=`Rename ${name}` testId=`field-${name}`
+              box role="gridcell":
+                button "Open" testId=`open-${name}`
+                button "Delete" press=remove(name) testId=`delete-${name}`
+      text heard testId="heard"
+      button "After" testId="after"
+component Tool(name: string):
+  view:
+    button name testId=name
+component Day(name: string, col: number, day: string, pick: action(value: string)):
+  view:
+    button name role="gridcell" aria-colindex=col aria-selected=(day == name) press=pick(name) testId=`day-${name}`

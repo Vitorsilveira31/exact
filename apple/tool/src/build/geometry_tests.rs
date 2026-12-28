@@ -1,4 +1,5 @@
 use super::owner_policy;
+use crate::build::swift_hooks::SwiftHooks;
 use crate::selection;
 
 #[test]
@@ -30,6 +31,38 @@ component App:
     assert!(!selection::viewport(&width));
     assert!(!selection::appkit_viewport(&width));
     assert!(selection::fold_env(&compile("keyboardHeight")));
+}
+
+/// An app that makes room for the keyboard itself must not get that room twice.
+#[test]
+fn only_a_read_of_the_keyboard_height_keeps_a_sheet_under_the_keyboard() {
+    for (field, reads) in [("keyboardHeight", true), ("safeAreaBottom", false)] {
+        let plan = contract::compile(&format!(
+            "type V = {{ {field}: number }}\ncomponent App:\n  resource v = exactViewport() as shape V\n  view:\n    text v.{field}.toString()\n"
+        ))
+        .unwrap();
+        let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
+        assert_eq!(loaded.keyboard, reads, "{field}");
+        for reloadable in [false, true] {
+            let mut out = String::new();
+            let mut owner = owner_policy(&plan);
+            owner.reloadable = reloadable;
+            SwiftHooks {
+                owner,
+                window_host: true,
+                ..Default::default()
+            }
+            .emit(&mut out);
+            let reader = out.split("func readsKeyboardHeight(").nth(1);
+            assert_eq!(reader.is_some(), reads || reloadable, "{field}");
+            // A host that loads its plan must ask that plan.
+            assert_eq!(
+                reader.is_some_and(|r| r.lines().next().unwrap().contains("insets.keyboard ")),
+                reloadable
+            );
+            assert!(!out.contains("func keepsViewportHeight("), "{field}");
+        }
+    }
 }
 
 #[test]
@@ -387,6 +420,7 @@ fn view_observations_select_only_requested_native_measurements() {
         ("readableContent", true),
         ("readableContentCorners", true),
         ("readableContentGuide", true),
+        ("barGuide", true),
     ] {
         let plan = contract::compile(
             &r#"
@@ -402,11 +436,13 @@ component App
             .replace("FIELD", field),
         )
         .unwrap();
-        let regions = field == "safeAreaCorners" || selected && field != "readableContentGuide";
+        let guide = field == "readableContentGuide" || field == "barGuide";
+        let regions = field == "safeAreaCorners" || selected && !guide;
         let loaded = exact_apple_session::inset_readers::inset_readers(&plan);
         assert!(loaded.controller, "{field}");
         assert_eq!(loaded.regions, regions, "{field}");
         assert_eq!(owner_policy(&plan).insets.regions, regions, "{field}");
+        assert_eq!(owner_policy(&plan).bar_guide, field == "barGuide");
         let hooks = crate::build::swift_hooks::SwiftHooks {
             owner: owner_policy(&plan),
             viewport: true,
@@ -479,6 +515,7 @@ fn view_region_styles_request_measurements_without_geometry_resources() {
         ),
         ("env(-exact-layout-margins-inset-left)", false),
         ("var(--exact-safe-area-corners-inset-left, 1px)", false),
+        ("var(--exact-container-margins-inset-start, 1px)", false),
         ("8px", false),
     ] {
         let plan = contract::compile(&format!(
@@ -500,6 +537,41 @@ fn view_region_styles_request_measurements_without_geometry_resources() {
             assert!(selection::appearance(&plan));
         }
         assert!(!out.contains("ExactSceneViewMargins"));
+    }
+}
+
+#[test]
+fn a_readable_list_measures_views_on_ios_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    for (style, target, enabled) in [
+        ("plain readable", "ios", true),
+        ("plain", "ios", false),
+        ("plain readable", "macos", false),
+    ] {
+        let source = format!(
+            "component App:\n  view:\n    list listStyle=\"{style}\":\n      section:\n        row:\n          text \"Body\"\n"
+        );
+        std::fs::write(&path, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&path, target).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            unreachable!("the app has no collection")
+        };
+        let mut hooks = crate::build::swift_hooks::SwiftHooks {
+            appearance: true,
+            ..Default::default()
+        };
+        let mut sources = vec![];
+        hooks.select_list_paint(&plan, false, &mut sources);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("ReadableLines.swift")),
+            enabled
+        );
+        assert_eq!(
+            owner_policy(&plan).view_geometry,
+            enabled,
+            "{style} {target}"
+        );
     }
 }
 
@@ -796,6 +868,7 @@ fn routed_grouped_lists_read_controller_margins_without_custom_insets() {
         ("plain", "", false),
         ("grouped", "", true),
         ("grouped", "loop", true),
+        ("grouped compact", "loop", true),
         ("inset-grouped", "", true),
         ("inset-grouped", "margin-top=12", true),
     ] {
@@ -945,5 +1018,33 @@ fn inline_padding_selects_scroll_credit_and_tracks_local_changes() {
         let readers = owner_policy(&plan).insets;
         assert!(readers.scroll_credit, "{row}");
         assert_eq!(readers.dynamic_padding, dynamic, "{row}");
+    }
+}
+
+#[test]
+fn size_class_observers_link_only_for_local_traits() {
+    for field in [
+        "horizontalSizeClass: string?",
+        "verticalSizeClass: string?",
+        "available: bool",
+    ] {
+        let plan = contract::compile(&format!(
+            "type Box = {{ {field} }}\ncomponent App\n  resource box = exactGeometry(\"card\") as shape Box\n  view\n    column id=\"card\"\n      text \"Review\"\n"
+        )).unwrap();
+        let mut out = String::new();
+        let hooks = SwiftHooks {
+            row_recycle: true,
+            text_styles: true,
+            owner: owner_policy(&plan),
+            ..Default::default()
+        };
+        hooks.emit(&mut out);
+        let reads = field.contains("SizeClass");
+        assert_eq!(
+            hooks.worker_engine_enabled(std::path::Path::new("."), true, false, false),
+            !reads
+        );
+        assert_eq!(out.contains("class SizeClassReader"), reads);
+        assert_eq!(out.contains("exact_session_next_view_geometry("), reads);
     }
 }

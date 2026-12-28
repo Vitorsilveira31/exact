@@ -1,0 +1,378 @@
+    #[allow(unused)]
+    fn native_5(f: &mut exact_core_eval::Frame<'_>, s: &exact_core_eval::Step) -> Result<(), exact_core_eval::Trap> {
+        use exact_core_eval::native::*;
+        fn body(o: &Outer<'_>, item: &Value, index: f64) -> Option<Value> {
+            let mut s0a = item;
+            let mut s1a = item;
+            let mut s0n = 0f64;
+            let mut s2a = item;
+            let mut s1n = 0f64;
+
+            s0a = item;
+            s0a = field(s0a, 1)?;
+            s1a = item;
+            s1a = field(s1a, 1)?;
+            s0n = num(s0a)? * num(s1a)?;
+            s1a = item;
+            s1a = field(s1a, 2)?;
+            s2a = item;
+            s2a = field(s2a, 2)?;
+            s1n = num(s1a)? * num(s2a)?;
+            s0n = s0n + s1n;
+            s0n = sqrt(s0n);
+            s0n = round(s0n);
+            s1a = item;
+            s1a = field(s1a, 3)?;
+            s1n = ceil(num(s1a)?);
+            s0n = s0n + s1n;
+            Some(Value::Number(s0n))
+        }
+        map(f, s, &Reads { inputs: &[], records: &[] }, body)
+    }
+    #[allow(unused)]
+    fn native_4(f: &mut exact_core_eval::Frame<'_>, s: &exact_core_eval::Step) -> Result<(), exact_core_eval::Trap> {
+        use exact_core_eval::native::*;
+        fn body(o: &Outer<'_>, item: &Value, index: f64) -> Option<Value> {
+            let mut s0a = item;
+            let mut s1a = item;
+            let mut s2a = item;
+            let mut s2b = false;
+            let mut s0v = Value::Unit;
+
+            s0a = item;
+            s0a = field(s0a, 0)?;
+            s1a = item;
+            s1a = field(s1a, 1)?;
+            s2a = item;
+            s2a = field(s2a, 2)?;
+            s2b = !flag(s2a)?;
+            s0v = record([s0a.clone(), s1a.clone(), Value::Bool(s2b)])?;
+            Some(core::mem::take(&mut s0v))
+        }
+        map(f, s, &Reads { inputs: &[], records: &[(4, 3)] }, body)
+    }
+    #[allow(unused)]
+    fn native_3(f: &mut exact_core_eval::Frame<'_>, s: &exact_core_eval::Step) -> Result<(), exact_core_eval::Trap> {
+        use exact_core_eval::native::*;
+        fn body(o: &Outer<'_>, item: &Value, index: f64) -> Option<Value> {
+            let mut s0a = item;
+            let mut s1n = 0f64;
+            let mut s0o = Some(item);
+            let mut x0a = item;
+            let mut s0n = 0f64;
+            let mut s0b = false;
+            let mut s1a = item;
+            let mut s2a = item;
+            let mut s3a = item;
+            let mut s4a = item;
+            let mut s4n = 0f64;
+            let mut s0v = Value::Unit;
+            'b32: {             'b31: {             'b12: {             'b9: { 
+            s0a = o.input(0)?;
+            s1n = index;
+            s0o = at(s0a, s1n)?;
+            if s0o.is_none() {
+            break 'b9; }
+            s0a = s0o?;
+            x0a = s0a;
+            s0a = x0a;
+            if true {
+            s0n = num(s0a)?;
+            break 'b12; }
+            }
+            s0n = f64::from_bits(4607182418800017408);
+            s0n = -s0n;
+            }
+            s1n = f64::from_bits(0);
+            s0b = s0n >= s1n;
+            if !s0b {
+            break 'b31; }
+            s0a = item;
+            x0a = s0a;
+            s0a = x0a;
+            s0a = field(s0a, 0)?;
+            s1a = x0a;
+            s1a = field(s1a, 1)?;
+            s2a = x0a;
+            s2a = field(s2a, 2)?;
+            s3a = x0a;
+            s3a = field(s3a, 3)?;
+            s4a = item;
+            s4a = field(s4a, 4)?;
+            s4n = -num(s4a)?;
+            s0v = record([s0a.clone(), s1a.clone(), s2a.clone(), s3a.clone(), Value::Number(s4n)])?;
+            if true {
+            break 'b32; }
+            }
+            s0a = item;
+            s0v = s0a.clone();
+            }
+            Some(core::mem::take(&mut s0v))
+        }
+        map(f, s, &Reads { inputs: &[Input::Slot(3), ], records: &[(1, 5)] }, body)
+    }
+    #[allow(unused)]
+    fn native_1(f: &mut exact_core_eval::Frame<'_>, s: &exact_core_eval::Step) -> Result<(), exact_core_eval::Trap> {
+        use exact_core_eval::native::*;
+        fn body(o: &Outer<'_>, item: &Value, index: f64) -> Option<Value> {
+            let mut s0a = item;
+            let mut x0a = item;
+            let mut s1a = item;
+            let mut s0n = 0f64;
+            let mut x1n = 0f64;
+            let mut s1n = 0f64;
+            let mut s0b = false;
+            let mut x2b = false;
+            let mut s0o = Some(item);
+            let mut x2a = item;
+            'b34: {             'b32: {             'b29: {             'b27: {             'b26: {             'b24: { 
+            s0a = o.input(0)?;
+            x0a = s0a;
+            s0a = item;
+            s0a = field(s0a, 1)?;
+            s1a = o.input(1)?;
+            s0n = num(s0a)? / num(s1a)?;
+            s0n = floor(s0n);
+            x1n = s0n;
+            s0n = x1n;
+            s1n = f64::from_bits(0);
+            s0b = s0n >= s1n;
+            x2b = s0b;
+            s0b = x2b;
+            if !s0b {
+            break 'b27; }
+            s0a = x0a;
+            s1n = x1n;
+            s0o = at(s0a, s1n)?;
+            if s0o.is_none() {
+            break 'b24; }
+            s0a = s0o?;
+            x2a = s0a;
+            s0a = x2a;
+            if true {
+            s0b = flag(s0a)?;
+            break 'b26; }
+            }
+            s0b = false;
+            }
+            if true {
+            break 'b29; }
+            }
+            s0b = x2b;
+            }
+            if !s0b {
+            break 'b32; }
+            s0n = x1n;
+            if true {
+            break 'b34; }
+            }
+            s0n = f64::from_bits(4607182418800017408);
+            s0n = -s0n;
+            }
+            Some(Value::Number(s0n))
+        }
+        map(f, s, &Reads { inputs: &[Input::Slot(2), Input::Derive(10), ], records: &[] }, body)
+    }
+    #[allow(unused)]
+    fn native_2(f: &mut exact_core_eval::Frame<'_>, s: &exact_core_eval::Step) -> Result<(), exact_core_eval::Trap> {
+        use exact_core_eval::native::*;
+        fn body(o: &Outer<'_>, item: &Value, index: f64) -> Option<Value> {
+            let mut s0a = item;
+            let mut x0a = item;
+            let mut x1a = item;
+            let mut s1a = item;
+            let mut s0b = false;
+            let mut x2b = false;
+            'b31: {             'b29: {             'b19: {             'b17: { 
+            s0a = o.input(0)?;
+            x0a = s0a;
+            s0a = o.input(1)?;
+            x1a = s0a;
+            s0a = item;
+            s0a = field(s0a, 1)?;
+            s1a = x0a;
+            s0b = num(s0a)? >= num(s1a)?;
+            x2b = s0b;
+            s0b = x2b;
+            if !s0b {
+            break 'b17; }
+            s0a = item;
+            s0a = field(s0a, 2)?;
+            s1a = x1a;
+            s0b = num(s0a)? <= num(s1a)?;
+            if true {
+            break 'b19; }
+            }
+            s0b = x2b;
+            }
+            x2b = s0b;
+            s0b = x2b;
+            if !s0b {
+            break 'b29; }
+            s0a = item;
+            s0a = field(s0a, 3)?;
+            s1a = x1a;
+            s0b = num(s0a)? > num(s1a)?;
+            s0b = !s0b;
+            if true {
+            break 'b31; }
+            }
+            s0b = x2b;
+            }
+            Some(Value::Bool(s0b))
+        }
+        filter(f, s, &Reads { inputs: &[Input::Derive(9), Input::Slot(4), ], records: &[] }, body)
+    }
+    #[allow(unused)]
+    fn native_0(f: &mut exact_core_eval::Frame<'_>, s: &exact_core_eval::Step) -> Result<(), exact_core_eval::Trap> {
+        use exact_core_eval::native::*;
+        fn body(o: &Outer<'_>, item: &Value, index: f64) -> Option<Value> {
+            let mut s0a = item;
+            let mut x0a = item;
+            let mut x1a = item;
+            let mut s1a = item;
+            let mut s2a = item;
+            let mut s1n = 0f64;
+            let mut s0n = 0f64;
+            let mut x2n = 0f64;
+            let mut s0b = false;
+            let mut x3n = 0f64;
+            let mut x4a = item;
+            let mut x5n = 0f64;
+            let mut s2n = 0f64;
+            let mut x4n = 0f64;
+            let mut x5b = false;
+            let mut s3a = item;
+            let mut s3n = 0f64;
+            let mut s4a = item;
+            let mut s4n = 0f64;
+            let mut s5a = item;
+            let mut s0v = Value::Unit;
+            'b109: {             'b98: {             'b80: {             'b78: {             'b69: {             'b67: {             'b38: {             'b36: {             'b23: { 
+            s0a = o.input(0)?;
+            x0a = s0a;
+            s0a = o.input(1)?;
+            x1a = s0a;
+            s0a = item;
+            s0a = field(s0a, 1)?;
+            s1a = item;
+            s1a = field(s1a, 3)?;
+            s2a = x0a;
+            s1n = num(s1a)? * num(s2a)?;
+            s0n = num(s0a)? + s1n;
+            x2n = s0n;
+            s0n = x2n;
+            s1a = o.input(2)?;
+            s0b = s0n < num(s1a)?;
+            if !s0b {
+            break 'b23; }
+            s0a = item;
+            s0a = field(s0a, 3)?;
+            s1a = item;
+            s1a = field(s1a, 3)?;
+            s1n = -num(s1a)?;
+            s0n = max(num(s0a)?, s1n);
+            if true {
+            break 'b38; }
+            }
+            s0n = x2n;
+            s1a = x1a;
+            s2a = o.input(2)?;
+            s1n = num(s1a)? - num(s2a)?;
+            s0b = s0n > s1n;
+            if !s0b {
+            break 'b36; }
+            s0a = item;
+            s0a = field(s0a, 3)?;
+            s1a = item;
+            s1a = field(s1a, 3)?;
+            s1n = -num(s1a)?;
+            s0n = min(num(s0a)?, s1n);
+            if true {
+            break 'b38; }
+            }
+            s0a = item;
+            s0a = field(s0a, 3)?;
+            s0n = num(s0a)?;
+            }
+            x3n = s0n;
+            s0a = o.input(2)?;
+            x4a = s0a;
+            s0a = x1a;
+            s1a = o.input(2)?;
+            s0n = num(s0a)? - num(s1a)?;
+            x5n = s0n;
+            s0a = x4a;
+            s1n = x5n;
+            s2n = x2n;
+            s1n = min(s1n, s2n);
+            s0n = max(num(s0a)?, s1n);
+            x4n = s0n;
+            s0n = x3n;
+            s1n = f64::from_bits(0);
+            s0b = s0n > s1n;
+            x5b = s0b;
+            s0b = x5b;
+            if !s0b {
+            break 'b67; }
+            s0a = item;
+            s0a = field(s0a, 2)?;
+            s1a = x1a;
+            s2n = f64::from_bits(4611686018427387904);
+            s1n = num(s1a)? / s2n;
+            s0b = num(s0a)? >= s1n;
+            if true {
+            break 'b69; }
+            }
+            s0b = x5b;
+            }
+            x5b = s0b;
+            s0b = x5b;
+            if !s0b {
+            break 'b78; }
+            s0a = item;
+            s0a = field(s0a, 2)?;
+            s1a = x1a;
+            s0b = num(s0a)? <= num(s1a)?;
+            if true {
+            break 'b80; }
+            }
+            s0b = x5b;
+            }
+            if !s0b {
+            break 'b98; }
+            s0a = item;
+            s0a = field(s0a, 0)?;
+            s1n = x4n;
+            s2a = item;
+            s2a = field(s2a, 2)?;
+            s3a = item;
+            s3a = field(s3a, 4)?;
+            s3n = cos(num(s3a)?);
+            s4a = o.input(3)?;
+            s3n = s3n * num(s4a)?;
+            s4a = item;
+            s4a = field(s4a, 4)?;
+            s4n = sin(num(s4a)?);
+            s5a = o.input(3)?;
+            s4n = s4n * num(s5a)?;
+            s0v = record([s0a.clone(), Value::Number(s1n), s2a.clone(), Value::Number(s3n), Value::Number(s4n)])?;
+            if true {
+            break 'b109; }
+            }
+            s0a = item;
+            s0a = field(s0a, 0)?;
+            s1n = x4n;
+            s2a = item;
+            s2a = field(s2a, 2)?;
+            s3a = x1a;
+            s2n = rem(num(s2a)?, num(s3a)?);
+            s3n = x3n;
+            s4a = item;
+            s4a = field(s4a, 4)?;
+            s0v = record([s0a.clone(), Value::Number(s1n), Value::Number(s2n), Value::Number(s3n), s4a.clone()])?;
+            }
+            Some(core::mem::take(&mut s0v))
+        }
+        map(f, s, &Reads { inputs: &[Input::Slot(5), Input::Slot(4), Input::Derive(9), Input::Derive(10), ], records: &[(1, 5)] }, body)
+    }

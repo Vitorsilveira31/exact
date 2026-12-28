@@ -50,6 +50,15 @@ component App:
 
 With an `app.json` that sets `app.id` and `app.name`, this app passes `exact check` on the web, iOS, Android, macOS, Linux and Windows. Host tables on this page cover the first five. [Windows](platforms/windows.md#what-windows-shows) takes the same colours, fonts and lengths, and refuses shadows and motion.
 
+To keep an SF Symbol on Apple devices and choose portable artwork for other hosts, add an `icons` block to the design.
+
+```text
+icons
+  icon.gestures = icon(sf "hand.tap", role "pencil")
+```
+
+Use `image "symbol:icon.gestures" aria-label="Gestures"` in the view. Choose a role from `contract vocab symbol`. Forma checks the name at the declaration. To supply your own artwork, replace `role "pencil"` with `svg "icons/gestures.svg"` and put the file under `assets/icons/`. See [Icons and symbols](styles.md#icons-and-symbols) for the SVG requirements and host support.
+
 ## Tokens
 
 A token's line is its name, `=`, and its value. A name is words joined by dots, such as `surface.card`. A token can name another token, a dial or a colour role (`text.muted = -exact-secondary-label`). Forma infers the kind from the value. A shadow has to state it: `shadow.card: box-shadow = 0 1px 2px rgb(0 0 0 / 0.2)`.
@@ -58,7 +67,8 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 | --- | --- | --- |
 | Colour | `#c8102e`, `rgb(200 16 46)`, `light-dark(#ffffff, #000000)` | All |
 | Colour that folds to a fixed value per scheme | `oklch(…)`, `color(display-p3 …)`, a mix of fixed colours | All |
-| Colour that needs the host to resolve a role | `-exact-secondary-label` | Web |
+| System colour | `-exact-secondary-label` | All |
+| Colour that follows the tint | `-exact-link` | Web |
 | Length | `12px`, `1rem` | All |
 | Length that names one base length | `corner.card: length = radius.lg`, `card.inset: length = space.xs` | Web and iOS |
 | Number | `0.6`, or a ratio of two `px` lengths with its kind written out: `scale: number = calc(space.row / 4px)` | All, in `opacity`, `flex-grow`, `font-weight` and `line-height` |
@@ -70,11 +80,13 @@ A token's line is its name, `=`, and its value. A name is words joined by dots, 
 
 "Web" means that `exact check` refuses the token on iOS, Android, macOS and Linux.
 
-iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it names a system colour such as `-exact-secondary-label` or has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).
+In an SVG, only the web and iOS draw a system colour. The other hosts refuse it there, also through a token.
+
+iOS refuses a `text-shadow` token but draws a `text-shadow` that you write on a label. To share the colour between labels, define a token with a fixed colour for each scheme, such as `ink.shadow = light-dark(#00000066, #000000cc)`, and write `text-shadow="0 1px 3px ink.shadow"` on each label. iOS refuses the colour token if it has `when` lines. See [Cast a shadow from text or artwork](styles.md#cast-a-shadow-from-text-or-artwork).
 
 For a native release, the compiler clips each fixed colour to 8-bit sRGB after folding the expression. The web keeps its CSS colour space. Duration and easing tokens go in a `transition` or `animation`, as in `transition="opacity duration.fast easing.out"`: their names must contain a dot (`forma-motion-name`), and they cannot have `when` lines (`forma-motion-axis`).
 
-On iOS and Android, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block.
+On iOS, macOS, Android and Linux, a number token can also set `-exact-press-opacity` or the `opacity` and `scale` of an `:active` block. The `scale` of a child that the block names takes a number only.
 
 On iOS, `border-radius="corner.card"` uses the same scale as `border-radius="radius.lg"` when `corner.card` names `radius.lg`. If the app defines `radius.lg`, both use that definition. Keep the alias free of axes, `when` lines and role overrides. A token such as `card.inset: length = calc(space.xs * 2)` still fails `exact check ios`.
 
@@ -111,7 +123,7 @@ component App:
 
 ## Light and dark
 
-`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme.
+`light-dark(light, dark)` gives a colour for each scheme. The app follows the system's scheme until an action calls `setScheme("light")`, `setScheme("dark")` or `setScheme("system")`. On the web, `setScheme` needs `app.id` in `app.json` to name its scheme cookie. `color-scheme="dark"` on an element draws that subtree in dark, whatever the app's scheme. On iOS, the outer element of a screen also gives its scheme to the native navigation bar and toolbar of that screen, pushed or in a sheet.
 
 ## App modes
 
@@ -129,7 +141,7 @@ theme
   text.primary = light-dark(#0f1419, #e7e9ea)
 ```
 
-`setMode("dark-style", "dim")` sets the window's mode. `-exact-mode="dark-style=black"` pins a subtree to a mode. A pin sets the mode, not the scheme, so a preview that is always dark also needs `color-scheme="dark"`.
+`setMode("dark-style", "dim")` sets the window's mode. `-exact-mode="dark-style=black"` pins a subtree to a mode. The value can also come from state, a row or a component's prop, as in `-exact-mode=theme.pin`. A pin sets the mode, not the scheme, so a preview that is always dark also needs `color-scheme="dark"`.
 
 ```contract
 component App:
@@ -148,7 +160,7 @@ component App:
         text "Always Black"
 ```
 
-Modes run on the web only. `exact check` refuses `axes`, `setMode` and `-exact-mode` on iOS, Android, macOS and Linux. An axis cannot be named `scheme`, `contrast` or `color-scheme`, because the host sets those.
+`axes`, `setMode` and `-exact-mode` work on every host. In a native app, a mode changes only colour tokens. If a `when` line changes a length, a number or a shadow, `exact check` names the token and refuses the app on iOS, Android, macOS, Linux and Windows. It also refuses a token that is `AccentColor`, or another role drawn in the tint, in one of its modes. Give the token a colour of its own there. The app opens in the default modes. An axis cannot be named `scheme`, `contrast` or `color-scheme`, because the host sets those.
 
 ## Dials
 
@@ -168,11 +180,75 @@ theme
   control.radius = roundness
 ```
 
+### Let a person change a dial
+
+A dial with `runtime` can change while the app runs, so a slider can set the hue of the whole design. Only a number dial takes the word. It needs a range, a step above 0 and a default on a step, and the range ends on a step. It can have at most 1,000 values.
+
+```forma
+forma appearance
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime persist
+
+theme
+  bg.page = light-dark(oklch(0.985 0.005 hue), oklch(0.17 0.015 hue))
+  text.primary = light-dark(oklch(0.25 0.03 hue), oklch(0.93 0.015 hue))  pair=bg.page
+  primary.fill = light-dark(oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((hue - 295) * 1deg)), 3)) hue), oklch(0.8 0.15 hue))
+  primary.on-fill = light-dark(#ffffff, oklch(0.2 0.03 hue))  pair=primary.fill
+```
+
+`dial("hue")` is the dial's number in any expression. `setDial("hue", value)` is a statement of an action. Every component can use both.
+
+```contract
+component App:
+  action pick(value: number):
+    setDial("hue", value)
+  view:
+    column background-color="bg.page" color="text.primary" padding=16 gap=12:
+      input type="range" min=0 max=360 step=1 value=dial("hue") input=pick aria-label="Hue" testId="hue"
+      row background-color="primary.fill" color="primary.on-fill" padding=12:
+        text `Hue ${dial("hue")}`
+```
+
+`setDial` keeps the value in the range and rounds it to a step. A value that is not a number changes nothing. An action reads the value from before it ran, so it cannot read `dial("hue")` after it sets it (`analyze-read-after-assign`).
+
+`persist` keeps the choice, by the rules of [`state … persist`](data.md#save-a-small-value): the web keeps it in the browser's `localStorage` under `app.id`, and each page opens in the saved colours from its first frame. Without the word the app opens with the default each time. A kept value stays when a later release has another default. To offer a reset, set the default again with `setDial`.
+
+Only colours can follow the dial, through the hue and the chroma of `oklch()`:
+
+- The hue is `hue`, `calc(hue + 60)` or `calc(hue - 60)`.
+- The chroma is a constant, or `calc(c0 + c1 * pow(max(0, cos((hue - peak) * 1deg)), n))`, which adds up to `c1` near the hue `peak`. `n` is a whole number from 1 to 8.
+- `color-mix()` takes two colours, and each is fixed or one of the forms above: `color-mix(in oklab, oklch(0.62 0.15 hue) 85%, #16a34a)` pulls a fixed green towards the accent. A mix cannot be mixed again.
+
+A token, together with its `pair`, can follow one such dial. `contract forma check` checks the contrast of each `pair` at every value of the dial.
+
+`AccentColor` can follow the dial too, and then the controls take the colour a person picks:
+
+```forma
+forma appearance
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime persist
+
+theme
+  AccentColor = light-dark(oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((hue - 295) * 1deg)), 3)) hue), oklch(0.8 0.15 hue))
+```
+
+Checkboxes, switches, sliders, prominent buttons, links and the iOS text cursor change where they take the design's accent. [Accent colour on controls](controls.md#accent-colour-on-controls) lists those that keep the platform's. Text, fills and borders in `AccentColor` change with them, and `AccentColorText` stays black or white, whichever has more contrast. An element with its own `accent-color` keeps it. No other colour role can follow a dial: `exact check` names the role and asks for a token with a name of its own.
+
+A run-time dial works on the web, iOS, macOS, Linux, Android and Windows. A native app saves a kept value with the app's own data, and its first frame has the saved colours.
+
+On Android, iOS and macOS, use fixed colours for an `atom` and for the `color` and `backgroundColor` of an `AtomFace`. A `decoration` also needs a fixed colour on these three hosts.
+
+Use fixed colours in iOS widgets and Live Activities. If an entry uses a colour token that follows a dial, `exact check ios` names the token. `AccentColor` is the exception: a widget, a Live Activity, a notification and the app icon show it at the dial's default.
+
+On Android, the handles and the highlight of a text selection keep the system's colours.
+
 ## Component parameters
 
 A component can declare design parameters under `params:`, each with a token as its default, and read them as `param.<name>`. This component uses two tokens from the `pulse` design above.
 
-```contract
+```text
 component App:
   view:
     PostButton(label="Post")
@@ -190,7 +266,7 @@ component PostButton:
 
 Append this block to `app.forma` to give `PostButton` a 20 px radius while other elements keep using `radius.card`.
 
-```forma
+```text
 params
   PostButton.radius = 20px
 ```
@@ -209,6 +285,8 @@ If you change the dark value of `text.muted` to `#333333`, the checker prints a 
 ./app.forma:9:3: forma-contrast: `text.muted` on `surface.card` is 1.35:1 in dark: below 4.5:1, WCAG's ratio for text
 ```
 
+`exact check` measures `AccentColor` where the app uses it. It warns below 3:1 under the white label of a prominent button, and below 4.5:1 as the text of a link that has no `color` of its own. If the accent follows a dial, each warning gives the lowest ratio and the value of the dial that has it.
+
 A refusal has the same form and exits with status 1. Run `exact check <host>` as well to catch styles the host refuses.
 
 ## Bring in a CSS theme
@@ -221,11 +299,11 @@ For a stylesheet with `:root` and `.dark`, run `contract forma import shadcn the
 | `--radius`, chart colours | Use tokens where the brand specifies a corner or a chart palette. |
 | `--background`, `--foreground`, `--card`, `--popover`, `--input`, `--ring` | Leave system surfaces, labels, fields and focus rings to the host. |
 | `--secondary`, `--muted` | Keep a custom fill with its matching foreground for branded controls. |
-| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` directly on the elements. Only the web accepts these roles as token values in `app.forma`. |
+| `--muted-foreground`, `--border` | For system text and separators, write `color="-exact-secondary-label"` and `background-color="-exact-separator"` on the elements, or name these roles in tokens. |
 | `--destructive` | Keep the host's destructive action styling. Check a custom warning fill against its own label colour. |
 | `--accent` | Use it for a hover background. Keep the platform tint separate. |
 
-Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the web app selects itself.
+Run `contract forma check .` after merging. The host chooses the light or dark value. Reserve axes for extra modes the app selects itself.
 
 ## Commands
 

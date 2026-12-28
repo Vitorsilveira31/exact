@@ -1,0 +1,30 @@
+use Map, MapCenter from "@exact/maps"
+
+type Fix = { at: MapCenter, accuracy: number?, heading: number? }
+component App:
+  state fix: Fix? = none
+  state said = "Nothing"
+  derive center = MapCenter(latitude=37.78, longitude=-122.42)
+  derive east = MapCenter(latitude=37.78, longitude=-122.40)
+  action say(what: string):
+    said = what
+  action locate:
+    fix = some(Fix(at=center, accuracy=some(400), heading=some(90)))
+  action turn:
+    fix = some(Fix(at=east, accuracy=none, heading=none))
+  action leave:
+    fix = none
+  view:
+    column:
+      map center=center zoom=13 width="100%" height=320 pointpress=say unavailable=say:
+        map-points src="assets/places.geojson" cluster
+        match fix:
+          case some(here):
+            map-user center=here.at accuracy=here.accuracy heading=here.heading
+          case none:
+            map-marker id="ask" coordinate=center label="Find me"
+        map-polyline id="metro" coordinates=[center, east] color="#d42e12" width=6 zIndex=1
+      button "Locate" press=locate
+      button "Turn" press=turn
+      button "Leave" press=leave
+      text said testId="said"

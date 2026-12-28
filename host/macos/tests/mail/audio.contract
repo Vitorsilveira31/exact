@@ -1,0 +1,26 @@
+component App:
+  state chapter = "assets/tone.wav"
+  state paused = true
+  state time = 0
+  state mounted = true
+  action toggle:
+    paused = !paused
+  action next:
+    chapter = "app:/data/next.wav"
+  action move:
+    fastSeek("chapter", 2)
+  action tick(seconds: number):
+    time = seconds
+  action stopped:
+    paused = true
+  action mount:
+    mounted = !mounted
+  view:
+    column:
+      if mounted:
+        audio src=chapter id="chapter" testId="audio" paused=paused playbackRate=1.25 muted=true pause=stopped timeupdate=tick
+      button (paused ? "Play" : "Pause") testId="toggle" press=toggle
+      button "Next" testId="next" press=next
+      button "Seek" testId="seek" press=move
+      button "Mount" testId="mount" press=mount
+      text `${floor(time * 10)}` testId="time"

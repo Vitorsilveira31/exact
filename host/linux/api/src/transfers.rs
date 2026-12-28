@@ -11,6 +11,41 @@ fn local_type(name: &str) -> bool {
     })
 }
 
+/// Why no presenter with transfers fits the app.
+pub(super) fn refusal(p: &Plan) -> &'static str {
+    if interactions(p, false).motion {
+        "A Linux window with gestures, transitions, animations or transforms cannot drag. Remove them from the Linux entry, or remove the drag sources and drop targets."
+    } else {
+        "A Linux window cannot drag in an app with a collection, a document store, native modules, Rust queries, live activities, signed updates, server regions or a game. Remove the drag sources and drop targets from the Linux entry, and move the item with a button."
+    }
+}
+
+/// The packager writes `fs.read` lines, and only for the presenter that opens app files.
+pub(super) fn check_reads(app: &App, p: &Plan) -> Result<(), String> {
+    use exact_grants::{Grant, GrantSet};
+    #[cfg(feature = "script")]
+    let opens = app.provider(p) == Provider::DataTransfer(DataWindow::ScriptHttp);
+    #[cfg(not(feature = "script"))]
+    let opens = false;
+    if !opens
+        || !p
+            .bindings
+            .iter()
+            .any(|b| exact_core_plan::BindingKey::is_prop(&b, PropId::TransferFiles))
+    {
+        return Err(format::DRAG_READS.into());
+    }
+    let grants = GrantSet::parse(&app.drag_reads)
+        .map_err(|e| format!("damaged `fs.read` lines of a Linux drag: {e}"))?;
+    if grants
+        .iter()
+        .any(|grant| !matches!(grant, Grant::FsRead(_)))
+    {
+        return Err("A Linux drag takes only `fs.read` lines".into());
+    }
+    Ok(())
+}
+
 pub(super) fn validate(p: &Plan) -> Result<(), String> {
     use PropId::*;
     let mut offer = false;
@@ -29,7 +64,10 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
                 if !exact_core_plan::literal_value(p, &b)
                     .is_some_and(|v| v.as_str().is_some_and(local_type))
                 {
-                    return Err("Linux transfers require a literal x-exact/ type".into());
+                    return Err(match key {
+                        DropAccept => DROP_REPAIR.into(),
+                        _ => "On Linux, a transfer type is one literal type of your app, such as `x-exact/card`".into(),
+                    });
                 }
             }
         }
@@ -60,7 +98,11 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
         let names = prop(TransferNames).is_some();
         let typed = prop(TransferType).is_some();
         let data = prop(TransferData).is_some();
-        let card = text.is_some() || html.is_some() || pictures || typed || data;
+        let effect = prop(TransferEffect);
+        let card =
+            text.is_some() || html.is_some() || pictures || typed || data || effect.is_some();
+        // A typed item without a public form never leaves the session.
+        let private = typed && data && text.is_none() && html.is_none() && !pictures;
         if draggable || card || files || names || handles(Dragstart) || handles(Dragend) {
             if kind != Some(NodeType::Pressable) || prop(Href).is_none() || !draggable {
                 return Err("Linux drag sources need a draggable link".into());
@@ -70,7 +112,10 @@ pub(super) fn validate(p: &Plan) -> Result<(), String> {
                     return Err("Linux photo collections require only files and names".into());
                 }
             } else {
-                if text.is_none() || (pictures && html.is_none()) || typed != data {
+                if effect.is_some() && !private {
+                    return Err("On Linux only an item without public data can move".into());
+                }
+                if !private && (text.is_none() || (pictures && html.is_none()) || typed != data) {
                     return Err("Linux cards require text, HTML for pictures and paired local type and data".into());
                 }
                 for b in [text, html].into_iter().flatten() {

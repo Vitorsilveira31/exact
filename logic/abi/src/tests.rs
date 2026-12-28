@@ -608,24 +608,71 @@ fn explicit_independent_http_survives_the_module_codec() {
     end(&reader).unwrap();
 }
 
-/// A file body (LLP 1108 D6 R2) has no encoding at the seam: refused,
-/// never sent as an empty body.
-#[test]
-fn a_body_from_a_file_is_refused_at_the_module_seam() {
-    let mut upload = Request::get("https://example.test/").body_from("app:/tmp/a.jpg");
-    upload.method = "POST".into();
-    let mut encoded = Writer::default();
-    encode_result(&mut encoded, Ok(Answer::Later(upload)));
-    let bytes = encoded.into_vec();
-    let mut reader = Reader::new(&bytes);
-    assert!(matches!(
-        read_result(&mut reader).unwrap(),
-        Err(DataError::Unavailable(s)) if s == "exactBodyFrom cannot cross the Rust module seam"
-    ));
+fn upload() -> Request {
+    Request {
+        method: "POST".into(),
+        ..Request::get("https://example.test/part")
+    }
+    .body_from("app:/tmp/picked/x")
 }
 
-/// A body written to a file has no encoding at the seam either: refused,
-/// never read into memory instead.
+#[test]
+fn a_file_body_crosses_as_a_path_and_half_open_range() {
+    let mut part = upload()
+        .body_range(4, 9)
+        .independent_http(4096)
+        .held()
+        .preload("part")
+        .unwrap()
+        .cache(CacheMode::NoStore)
+        .header("Content-Type", "application/octet-stream");
+    part.grants = Some("fs.read app:/tmp/picked\nnet.fetch https://example.test".into());
+    for answer in [
+        Answer::Later(upload()),
+        Answer::Later(part),
+        Answer::Later(upload().body_range(1 << 40, None)),
+        Answer::Later(upload().body_range(0, 0)),
+        Answer::stream(upload().body_range(1 << 40, u64::MAX)),
+    ] {
+        let mut encoded = Writer::default();
+        encode_result(&mut encoded, Ok(answer.clone()));
+        let data = encoded.into_vec();
+        let mut reader = Reader::new(&data);
+        assert_eq!(read_result(&mut reader).unwrap(), Ok(answer));
+        end(&reader).unwrap();
+    }
+}
+
+#[test]
+fn a_module_refuses_invalid_file_bodies_and_upload_progress() {
+    for (request, why) in [
+        (upload().body_range(9, 4), "start 9 is after end 4"),
+        (upload().body_from("app:/../x"), ". or .."),
+        (
+            upload().body_from(format!("app:/{}", "x".repeat(4096))),
+            "4096",
+        ),
+        (
+            Request {
+                storage: Some(vec![]),
+                ..upload()
+            },
+            "only HTTP",
+        ),
+        (upload().upload_progress(), "progress cannot cross"),
+    ] {
+        let mut encoded = Writer::default();
+        encode_result(&mut encoded, Ok(Answer::Later(request)));
+        assert!(
+            matches!(
+                read_result(&mut Reader::new(&encoded.into_vec())),
+                Ok(Err(DataError::Unavailable(message))) if message.contains(why)
+            ),
+            "{why}"
+        );
+    }
+}
+
 #[test]
 fn a_body_to_a_file_is_refused_at_the_module_seam() {
     let download = Request::get("https://example.test/").body_to("app:/cache/a.jpg");
@@ -709,29 +756,71 @@ fn a_held_request_crosses_the_module_seam() {
     }
 }
 
+fn reply_with_write() -> Writer {
+    let mut w = header(2);
+    w.u8(1);
+    w.u32(0); // topics
+    w.u32(0); // draws of randomness
+    w.u32(1);
+    w.string("token");
+    w.u8(1);
+    w.string("private");
+    w.u32(0); // socket operations
+    w.u8(0);
+    w.string("");
+    w
+}
+
+fn refused_before_effects(data: &[u8]) {
+    let mut store = Store::new("secret.keep token", []);
+    assert!(call_reply(data, &mut store).is_err());
+    assert!(store.take_writes().is_empty());
+    assert_eq!(store.reads(), 0);
+}
+
+#[test]
+fn invalid_file_bodies_are_refused_before_effects() {
+    let reply = |path: &str, start, present, inner| {
+        let mut w = reply_with_write();
+        w.u8(18);
+        w.string(path);
+        w.u64(start);
+        w.u8(present);
+        w.u64(9);
+        encode_result(&mut w, Ok(Answer::Later(inner)));
+        w.into_vec()
+    };
+    let post = || Request::post_json("https://example.test/part", "");
+    let path = "app:/tmp/picked/x";
+    let data = reply(path, 4, 1, post());
+    let mut store = Store::new("secret.keep token", []);
+    assert_eq!(
+        call_reply(&data, &mut store),
+        Ok(Answer::Later(post().body_from(path).body_range(4, 9)))
+    );
+    assert_eq!(store.get("token"), Some("private"));
+    for len in 0..data.len() {
+        refused_before_effects(&data[..len]);
+    }
+    refused_before_effects(&reply(path, 4, 2, post()));
+    refused_before_effects(&reply(path, 10, 1, post()));
+    refused_before_effects(&reply("app:/tmp/../x", 4, 1, post()));
+    for inner in [
+        Request::get("https://example.test/part"),
+        Request::post_json("https://example.test/part", "bytes"),
+        Request::native(vec![]),
+        Request::process(vec![], false, 4096),
+        Request::socket("wss://example.test/"),
+        Request::storage(vec![]),
+        upload(),
+    ] {
+        refused_before_effects(&reply(path, 4, 1, inner));
+    }
+}
+
 #[test]
 fn invalid_held_results_are_refused_before_effects() {
-    let prefix = || {
-        let mut w = header(2);
-        w.u8(1);
-        w.u32(0); // topics
-        w.u32(0); // draws of randomness
-        w.u32(1);
-        w.string("token");
-        w.u8(1);
-        w.string("private");
-        w.u32(0); // socket operations
-        w.u8(0);
-        w.string("");
-        w
-    };
-    let check = |data: &[u8]| {
-        let mut store = Store::new("secret.keep token", []);
-        assert!(call_reply(data, &mut store).is_err());
-        assert!(store.take_writes().is_empty());
-        assert_eq!(store.reads(), 0);
-    };
-    let mut w = prefix();
+    let mut w = reply_with_write();
     let offset = w.len();
     encode_result(
         &mut w,
@@ -743,18 +832,18 @@ fn invalid_held_results_are_refused_before_effects() {
     );
     let mut data = w.into_vec();
     for len in 0..data.len() {
-        check(&data[..len]);
+        refused_before_effects(&data[..len]);
     }
     let mut store = Store::new("secret.keep token", []);
     assert!(matches!(call_reply(&data, &mut store), Ok(Answer::Later(r)) if r.is_held()));
     assert_eq!(store.get("token"), Some("private"));
     data[offset] = 255;
-    check(&data);
+    refused_before_effects(&data);
     for tag in [0, 2, 3, 4, 5, 7, 8, 15, 255] {
-        let mut w = prefix();
+        let mut w = reply_with_write();
         w.u8(15);
         w.u8(tag);
-        check(&w.into_vec());
+        refused_before_effects(&w.into_vec());
     }
     for request in [
         Request::get("https://example.test").held().timeout(1000),

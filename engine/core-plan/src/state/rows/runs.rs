@@ -1,5 +1,6 @@
 //! Run-based structural matching and installation for order-changing replies (LLP 1190 C9.2).
 use super::*;
+use exact_core::SmallSort;
 
 /// Compact structural order change carried in [`Patch`]: surviving runs `(old, new, len)`,
 /// the final length, and the newly inserted occurrences by `(new_index, identity)`.
@@ -92,7 +93,7 @@ impl Rows {
                 None => inserted.push((*idx, Rc::from(k.identity.as_str()))),
             }
         }
-        all_runs.sort_unstable_by_key(|&(_, n, _)| n);
+        all_runs.small_sort_by_key(|&(_, n, _)| n);
         all_runs.dedup_by(|next, prev| {
             let adjacent = prev.0 + prev.2 == next.0 && prev.1 + prev.2 == next.1;
             if adjacent {
@@ -104,7 +105,7 @@ impl Rows {
         let ordered = all_runs.windows(2).all(|w| w[0].0 < w[1].0);
         let mut by_old = alloc::borrow::Cow::Borrowed(all_runs.as_slice());
         if !ordered {
-            by_old.to_mut().sort_unstable_by_key(|&(o, _, _)| o);
+            by_old.to_mut().small_sort_by_key(|&(o, _, _)| o);
         }
         let (mut edits, mut placed) = (Vec::new(), Vec::new());
         let mut len = self.kept.len();
@@ -139,9 +140,10 @@ impl Rows {
                     let to = n + k;
                     edits.push(Placed::Move {
                         id,
-                        to: len as u32 - 1,
+                        to: self.before + len as u32 - 1,
                     });
-                    placed.push((to, Placed::Move { id, to: to as u32 }));
+                    let at = self.before + to as u32;
+                    placed.push((to, Placed::Move { id, to: at }));
                 }
             }
         }
@@ -201,9 +203,10 @@ impl Rows {
                     let id = self.kept[*j].slots[0];
                     edits.push(Placed::Move {
                         id,
-                        to: len as u32 - 1,
+                        to: self.before + len as u32 - 1,
                     });
-                    placed.push((i, Placed::Move { id, to: i as u32 }));
+                    let at = self.before + i as u32;
+                    placed.push((i, Placed::Move { id, to: at }));
                 }
             }
         }

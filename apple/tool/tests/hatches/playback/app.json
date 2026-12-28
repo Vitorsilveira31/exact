@@ -1,0 +1,5 @@
+{
+  "app": {"id":"dev.exact.playback","name":"Playback"},
+  "hatches": {"playback":["ios"]},
+  "data": ["glyph"]
+}

@@ -489,7 +489,8 @@ fn a_nested_typescript_import_resolves_from_its_importer() {
     let (plan, map) = compiled.compiled.0.unwrap();
     let path = app.0.join("app.plan");
     let bytes = plan.encode();
-    let sidecar = contract::saved_package_admission(&bytes, map.as_ref().unwrap(), None);
+    let sidecar =
+        contract::saved_package_admission(&bytes, map.as_ref().unwrap(), None, Default::default());
     std::fs::write(&path, &bytes).unwrap();
     std::fs::write(contract::package_admission_path(&path), &sidecar).unwrap();
     let plan = exact_plan::Plan::decode(&bytes).unwrap();
@@ -866,43 +867,240 @@ component App:
 }
 
 #[test]
-fn network_changes_need_no_grant_and_name_supported_hosts() {
+fn the_level_of_a_playing_sound_needs_no_grant_and_names_its_hosts() {
     let app = App::new();
+    app.manifest(&json!({
+        "app": {"id": "example.voice", "name": "Voice"},
+        "packages": ["@exact/media"]
+    }));
     app.write(
         "app.contract",
-        r#"use networkChanges, NetworkState from "@exact/device"
+        r#"use playbackLevel from "@exact/media"
 component App:
-  resource link = networkChanges() as shape NetworkState
+  resource level = playbackLevel(id="note") as shape number
   view:
-    text `${link.connection} ${link.revision}`
+    audio "note.mp3" id="note" autoplay=true
+      text `Level ${level}`
 "#,
     );
-    let mut manifest = json!({
-        "app": {"id": "example.path", "name": "Path"},
-        "packages": ["@exact/device"]
-    });
-    app.manifest(&manifest);
-    for host in ["ios", "macos", "web"] {
+    for host in ["web", "ios", "android"] {
         contract::preflight(&app.0, Some(host)).unwrap();
     }
-    let errors = contract::preflight(&app.0, Some("android")).unwrap_err();
-    assert!(
-        errors
-            .iter()
-            .any(|e| e.remedy.contains("android.permission.ACCESS_NETWORK_STATE")),
-        "{errors:?}"
-    );
-    manifest["permissions"] =
-        json!({"android.permission.ACCESS_NETWORK_STATE": "Send your edit when you reconnect."});
-    app.manifest(&manifest);
-    contract::preflight(&app.0, Some("android")).unwrap();
-    for host in ["linux", "windows", "tvos"] {
+    for host in ["macos", "linux", "windows", "tvos"] {
         let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        let remedy = &errors[0].remedy;
+        assert!(remedy.contains(host), "{remedy}");
         assert!(
-            errors
-                .iter()
-                .any(|e| e.remedy.contains("networkChanges") && e.remedy.contains("web")),
-            "{errors:?}"
+            remedy.contains("Use playbackLevel only in a web, iOS or Android app."),
+            "{remedy}"
+        );
+    }
+}
+
+#[test]
+fn an_app_offers_a_widget_that_it_has_and_only_on_android() {
+    let app = App::new();
+    let source = |call: &str, open: &str| {
+        let text = format!(
+            r#"use requestPinWidget as offer, WidgetChoice from "@exact/device"
+type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  mutation offered as shape bool
+  state id = "oslo"
+  action add:
+    {open}send offered = offer({call})
+  view:
+    button "Add" press=add disabled=(id == "")
+"#
+        );
+        app.write("app.contract", &text);
+    };
+    app.manifest(&json!({
+        "app": {"id": "example.forecast", "name": "Forecast"},
+        "packages": ["@exact/device"],
+        "intents": {"entities": {"city": {"title": "City", "rows": "rows"}}},
+        "widgets": [
+            {"kind": "forecast", "families": ["systemSmall"], "component": "Card", "props": "Props",
+                "refresh": "cards", "preview": {}, "configuration": {"title": "Forecast", "parameters": [
+                    {"name": "city", "type": "entity", "title": "City", "entity": "city"},
+                    {"name": "unit", "type": "enum", "title": "Unit", "values": [
+                        {"value": "c", "title": "C"}, {"value": "f", "title": "F"}]}]}},
+            {"kind": "lock", "families": ["accessoryCircular"], "component": "Card", "props": "Props",
+                "refresh": "cards", "preview": {}},
+            {"kind": "plain", "families": ["systemSmall"], "component": "Card", "props": "Props",
+                "refresh": "cards", "preview": {}}]
+    }));
+    let choose = |name: &str, value: &str| {
+        format!(r#"kind="forecast", configuration=[WidgetChoice(name={name}, value={value})]"#)
+    };
+    for call in [
+        r#"kind="forecast""#.into(),
+        r#"kind="plain""#.into(),
+        choose(r#""city""#, "id"),
+        // The app's rows are known only when it runs.
+        choose(r#""city""#, r#""rome""#),
+        choose(r#""unit""#, r#""f""#),
+        choose("id", r#""f""#),
+    ] {
+        source(&call, "");
+        assert_eq!(typescript::refusal(&app, "android"), None, "{call}");
+    }
+    for (call, id, edit) in [
+        (
+            "kind=id".into(),
+            "contract-module-argument",
+            "Write `kind` as text",
+        ),
+        (
+            r#"kind="trains""#.into(),
+            "contract-module-declared",
+            "Add an entry with the kind `trains`",
+        ),
+        (
+            r#"kind="lock""#.into(),
+            "contract-module-declared",
+            "the family `systemSmall`",
+        ),
+        (
+            choose(r#""town""#, "id"),
+            "contract-module-declared",
+            "has no parameter `town`",
+        ),
+        // Computed choices are refused too, because this widget has none.
+        (
+            r#"kind="plain", configuration=[WidgetChoice(name=id, value=id)]"#.into(),
+            "contract-module-declared",
+            "The widget `plain` has no choices",
+        ),
+        (
+            r#"kind="plain", configuration=[id].map(c => WidgetChoice(name="city", value=c))"#
+                .into(),
+            "contract-module-declared",
+            "The widget `plain` has no choices",
+        ),
+        (
+            choose(r#""unit""#, r#""k""#),
+            "contract-module-declared",
+            "`unit` of the widget `forecast` in app.json has no value `k`",
+        ),
+    ] {
+        source(&call, "");
+        let error = typescript::refusal(&app, "android").expect(&call);
+        assert!(
+            error.contains(id) && error.contains(edit),
+            "{call}: {error}"
+        );
+    }
+    for (host, instead) in [
+        ("ios", "tell the person how to add it themselves"),
+        ("macos", "tell the person how to add it themselves"),
+        ("web", "An app has no widgets here"),
+        ("linux", "An app has no widgets here"),
+        ("windows", "An app has no widgets here"),
+    ] {
+        source(r#"kind="forecast""#, "");
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        let remedy = &errors[0].remedy;
+        for part in [
+            "requestPinWidget works on Android",
+            instead,
+            r#"page.platform == "android""#,
+        ] {
+            assert!(remedy.contains(part), "{host}: {remedy}");
+        }
+        source(
+            r#"kind="forecast""#,
+            "if page.platform == \"android\":\n      ",
+        );
+        contract::preflight(&app.0, Some(host)).expect(host);
+    }
+}
+
+#[test]
+fn a_search_names_a_service_type_that_the_app_grants() {
+    let app = App::new();
+    let page = |ty: &str| {
+        app.write(
+            "app.contract",
+            &format!(
+                r#"use nearbyServices, NearbyServices from "@exact/local-network"
+component App:
+  state kind = "_speaker._tcp"
+  action other:
+    kind = "_light._udp"
+  resource nearby = nearbyServices(type={ty}) as shape NearbyServices
+  view:
+    button nearby.status press=other
+"#
+            ),
+        )
+    };
+    let manifest = json!({
+        "app": {"id": "example.speakers", "name": "Speakers"},
+        "packages": ["@exact/local-network"],
+        "grants": ["net.dns-sd _speaker._tcp"],
+        "apple": {"permissions": {"NSLocalNetworkUsageDescription": "Finds your speakers."}},
+        "permissions": {"android.permission.CHANGE_WIFI_MULTICAST_STATE": "Finds your speakers."}
+    });
+    page(r#""_speaker._tcp""#);
+    app.manifest(&manifest);
+    let refusal = |host, code: &str| {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(errors.iter().all(|e| e.code == code), "{errors:?}");
+        errors
+            .into_iter()
+            .map(|e| e.remedy)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let compile = || {
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").map(drop)
+    };
+    for host in ["ios", "macos", "android", "linux"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
+    for (host, words) in [
+        ("web", "A page cannot search the local network"),
+        ("windows", "the device's address"),
+        ("tvos", "the device's address"),
+    ] {
+        let remedy = refusal(host, "contract-module-target-unsupported");
+        assert!(remedy.contains(words), "{remedy}");
+    }
+
+    let mut silent = manifest.clone();
+    silent["apple"] = json!({});
+    silent["permissions"] = json!({});
+    app.manifest(&silent);
+    refusal("ios", "manifest-usage-description-missing");
+    refusal("android", "manifest-android-permission-missing");
+
+    let mut other = manifest.clone();
+    for grants in [
+        json!([]),
+        json!(["net.dns-sd _light._udp", "net.dns-sd speaker"]),
+    ] {
+        other["grants"] = grants;
+        app.manifest(&other);
+        let error = &compile().unwrap_err()[0];
+        assert_eq!(error.id, "manifest-grant-missing");
+        assert!(
+            error.message.contains("`net.dns-sd _speaker._tcp`"),
+            "{}",
+            error.message
+        );
+    }
+    app.manifest(&manifest);
+    compile().unwrap();
+    for ty in ["kind", r#""speaker""#, r#""_speaker._tcp.""#] {
+        page(ty);
+        assert_eq!(
+            compile().unwrap_err()[0].id,
+            "contract-module-literal",
+            "{ty}"
         );
     }
 }
@@ -913,7 +1111,9 @@ fn web_push_requires_a_public_key_and_grant_only_for_selected_calls() {
     let pkg = "@exact/notifications";
     let mut manifest = json!({
         "app": {"id": "example.alerts", "name": "Alerts"},
-        "packages": [pkg], "grants": ["notifications.push"]
+        "packages": [pkg], "grants": ["notifications.push"],
+        // Android has push too, and a check without a target covers every host.
+        "permissions": {"android.permission.POST_NOTIFICATIONS": "Tells you about an alert."}
     });
     let check = |target| contract::preflight(&app.0, Some(target));
     app.write(
@@ -957,7 +1157,9 @@ component App:
     );
     manifest["config"] = json!({});
     app.manifest(&manifest);
-    check("web").unwrap();
+    for target in ["web", "android"] {
+        check(target).unwrap();
+    }
     assert!(check("ios")
         .unwrap_err()
         .iter()
@@ -968,4 +1170,295 @@ component App:
         .unwrap_err()
         .iter()
         .any(|e| e.remedy.contains("notifications.push")));
+}
+
+#[test]
+fn app_surfaces_pass_preflight_on_each_host() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    canvas surface=meter() width=9 height=9\n",
+    );
+    app.manifest(&json!({
+        "app": {"id": "example.meter", "name": "Meter"},
+        "surfaces": {"meter": "meter_view::Meter"}
+    }));
+    for host in ["ios", "macos", "linux", "web", "android", "windows"] {
+        contract::preflight(&app.0, Some(host)).unwrap();
+    }
+}
+
+#[cfg(unix)]
+struct Beacons(App);
+
+#[cfg(unix)]
+impl Beacons {
+    fn new() -> Self {
+        let app = App::new();
+        let read = |name: &str| json!([{"source":name,"answers":"string"}]);
+        let heard = json!({"event":"rise","on":"root","raised":"emit","args":["string"],"hold":1});
+        let mut dependencies = serde_json::Map::new();
+        for (name, names, views) in [
+            ("@vendor/beacon", read("sun"), json!({})),
+            ("@acme/beacon", read("moon"), json!({})),
+            ("@sound/beacon", json!([heard]), json!({})),
+            ("beacon", json!([]), json!({"beacon-lamp": {}})),
+            ("@vendor/clipboard", read("clip"), json!({})),
+            ("@acme/lamp", read("glow"), json!({})),
+        ] {
+            let interface = json!({"kind":"interface","name":name,"names":names,"views":views,
+                "shapes":{"Phase":{"lit":"bool"}}});
+            install(&app.0, name, "1.0.0", &interface);
+            dependencies.insert(name.into(), "1.0.0".into());
+        }
+        let package = json!({"dependencies": dependencies});
+        app.write("package.json", &package.to_string());
+        Self(app)
+    }
+
+    fn build(&self, target: &str, packages: [&str; 2], source: &str, status: i32) -> Vec<Value> {
+        self.0.write("app.contract", source);
+        let grants: &[&str] = match packages.contains(&"@exact/clipboard") {
+            true => &["clipboard.read"],
+            false => &[],
+        };
+        let app = json!({"id":"example.names","name":"Names"});
+        let manifest = json!({"app":app,"packages":packages,"grants":grants});
+        self.0.manifest(&manifest);
+        let args = [BUILD, &["--target", target]].concat();
+        self.0.run(&args, status)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn seeded_two_packages_of_one_short_name_are_refused_on_every_target() {
+    let app = Beacons::new();
+    let source = |used: &str, body: &str, root: &str| {
+        format!("use sun from \"@vendor/beacon\"\n{used}component App\n  resource a = sun() as shape string\n{body}  view\n    {root}\n      text a\n")
+    };
+    let moon = "use moon from \"@acme/beacon\"\n";
+    let night = "  resource b = moon() as shape string\n";
+    let rise = "use rise from \"@sound/beacon\"\n";
+    let rose = "  state last = \"\"\n  action rose(at: string)\n    last = at\n";
+    let lamp = "column\n      beacon-lamp";
+    let clips = "use clip from \"@vendor/clipboard\"\nuse readText, ClipboardText from \"@exact/clipboard\"\ncomponent App\n  resource a = clip() as shape string\n  mutation b as shape ClipboardText\n  action paste\n    send b = readText()\n  view\n    button \"Paste\" press=paste\n";
+    let all = contract::MODULE_TARGETS;
+    // The app calls, hears or places the second package. Three hosts read the clipboard.
+    for (packages, text, line, targets) in [
+        (
+            ["@vendor/beacon", "@acme/beacon"],
+            source(moon, night, "column"),
+            2,
+            all,
+        ),
+        (
+            ["@vendor/beacon", "@sound/beacon"],
+            source(rise, rose, "column rise=rose"),
+            2,
+            all,
+        ),
+        (["@vendor/beacon", "beacon"], source("", "", lamp), 6, all),
+        (
+            ["@vendor/clipboard", "@exact/clipboard"],
+            clips.into(),
+            2,
+            &["web", "android", "linux"],
+        ),
+    ] {
+        let [first, second] = packages;
+        let name = first.rsplit('/').next().unwrap();
+        let both = format!("`{first}` and `{second}` share the short name `{name}`");
+        for target in targets {
+            let errors = app.build(target, packages, &text, 1);
+            let error = &errors[0];
+            assert_eq!(error["id"], "bake-package-twice", "{target}: {errors:?}");
+            let message = error["message"].as_str().unwrap();
+            assert!(message.starts_with(&both), "{target}: {message}");
+            assert_eq!(error["line"], line, "{target}: {errors:?}");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_app_can_name_two_packages_of_one_short_name_and_link_one() {
+    let app = Beacons::new();
+    let arms = "use sun from \"@vendor/beacon\"\nuse moon from \"@acme/beacon\"\ntype Page = { platform: string }\ncomponent App\n  resource page = exactPage() as shape Page\n  view\n    column\n      if page.platform == \"web\"\n        Day()\n      else\n        Night()\ncomponent Day\n  resource a = sun() as shape string\n  view\n    text a\ncomponent Night\n  resource b = moon() as shape string\n  view\n    text b\n";
+    let linked = |source: &str, target: &str| {
+        app.build(target, ["@vendor/beacon", "@acme/beacon"], source, 0);
+        let plan = std::fs::read(app.0 .0.join("app.plan")).unwrap();
+        let plan = exact_plan::Plan::decode(&plan).unwrap();
+        let modules = plan.modules.iter().map(|m| plan.str(m.package).to_owned());
+        modules.collect::<Vec<_>>()
+    };
+    assert_eq!(linked(arms, "web"), ["@vendor/beacon"]);
+    assert_eq!(linked(arms, "android"), ["@acme/beacon"]);
+    // A shape alone calls nothing.
+    let shape = "use sun from \"@vendor/beacon\"\nuse Phase from \"@acme/beacon\"\ncomponent App\n  state phases: Phase[] = []\n  resource a = sun() as shape string\n  view\n    text phases.length == 0 ? a : \"\"\n";
+    assert_eq!(linked(shape, "web"), ["@vendor/beacon"]);
+    let placed = "use Phase from \"@acme/beacon\"\ncomponent App\n  state phases: Phase[] = []\n  view\n    column\n      beacon-lamp\n      text phases.length == 0 ? \"off\" : \"on\"\n";
+    app.build("web", ["beacon", "@acme/beacon"], placed, 0);
+    let other = "use sun from \"@vendor/beacon\"\nuse glow from \"@acme/lamp\"\ncomponent App\n  resource a = sun() as shape string\n  resource b = glow() as shape string\n  view\n    text `${a}${b}`\n";
+    app.build("web", ["@vendor/beacon", "@acme/lamp"], other, 0);
+}
+
+#[test]
+fn a_saved_plan_with_a_viewfinder_is_admitted_and_needs_the_camera_grant() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "use Viewfinder as camera-view from \"@exact/media\"\ncomponent App:\n  view:\n    camera-view width=320 height=320\n",
+    );
+    let mut manifest = json!({"app":{"id":"example.finder","name":"Finder"},
+        "host":{"web":{}}, "packages":["@exact/media"], "grants":["media.camera"]});
+    app.manifest(&manifest);
+    app.run(BUILD, 0);
+    let path = app.0.join("app.plan");
+    let bytes = std::fs::read(&path).unwrap();
+    let plan = exact_plan::Plan::decode(&bytes).unwrap();
+    let replay = || contract::admit_saved_web_plan(&plan, &bytes, &path, &app.0, None, &[]);
+    replay().unwrap();
+    manifest["grants"] = json!([]);
+    app.manifest(&manifest);
+    let errors = replay().err().unwrap();
+    assert!(
+        refused(&errors, "manifest-grant-missing", "media.camera"),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn language_model_checks_the_request_and_names_hosts_without_a_provider() {
+    let app = App::new();
+    let chat = include_str!("../../../../modules/packages/language-model/tests/chat/app.contract");
+    app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": ["@exact/language-model"]}));
+    app.write("app.contract", chat);
+    for host in ["ios", "macos", "android"] {
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).unwrap();
+    }
+    for host in ["web", "windows", "linux", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            diagnosed(
+                &errors,
+                "contract-module-target-unsupported",
+                "@exact/language-model"
+            ),
+            "{errors:?}"
+        );
+    }
+    app.write("app.contract", &chat.replace("prompt=", "question="));
+    assert!(contract::compile_path_ported_for_target(&app.0.join("app.contract"), "ios").is_err());
+}
+
+#[test]
+fn language_model_reads_link_only_the_requested_adapter() {
+    use exact_module_schema::{local::language_model, Target};
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": [language_model::PACKAGE_ID]}));
+    for (name, source, adapter) in [
+        (
+            "status",
+            r#"use availability, LanguageModelAvailability from "@exact/language-model"
+component App:
+  resource status = availability() as shape LanguageModelAvailability
+  view:
+    text status.availability
+"#,
+            "Availability",
+        ),
+        (
+            "prompt",
+            r#"use promptStreaming, LanguageModelResponse from "@exact/language-model"
+component App:
+  state asking = false
+  resource answer = promptStreaming(instructions="Be brief", prompt="Hello") when asking as shape LanguageModelResponse else empty()
+  action ask:
+    asking = true
+  view:
+    column:
+      button "Ask" press=ask
+      text answer.text
+"#,
+            "Prompt",
+        ),
+    ] {
+        app.write("app.contract", source);
+        for host in [Target::Ios, Target::Macos, Target::Android] {
+            let contract::PortCompiled::Ordinary(plan, _) =
+                contract::compile_path_ported_for_target(
+                    &app.0.join("app.contract"),
+                    host.as_str(),
+                )
+                .unwrap()
+            else {
+                unreachable!()
+            };
+            let schema = language_model::linked(&plan, "local/@exact/language-model").unwrap();
+            assert_eq!(schema.streams.is_empty(), name == "status");
+            let [slice] = schema.slices.as_slice() else {
+                panic!("expected only {name}")
+            };
+            assert_eq!(slice.name, name);
+            let (dir, ext) = if host == Target::Android {
+                ("android", "kt")
+            } else {
+                ("swift", "swift")
+            };
+            let files = slice.adapter_sources(host).unwrap();
+            assert_eq!(
+                files,
+                [
+                    format!("{dir}/Model.{ext}"),
+                    format!("{dir}/{adapter}.{ext}")
+                ]
+            );
+        }
+    }
+}
+
+#[test]
+fn language_model_download_is_android_only() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"dev.sample.prompt","name":"Prompt"},"packages": ["@exact/language-model"]}));
+    app.write(
+        "app.contract",
+        r#"use availability, LanguageModelAvailability, downloadModel from "@exact/language-model"
+
+component App:
+  resource status = availability() as shape LanguageModelAvailability
+  mutation downloaded as shape bool then recheck
+    on failed(e):
+      refresh status
+  action install:
+    send downloaded = downloadModel()
+  action recheck:
+    refresh status
+  view:
+    column:
+      text status.availability
+      if pending(downloaded):
+        text "Downloading"
+      elif status.availability == "downloadable":
+        button "Download model" press=install
+"#,
+    );
+    let contract::PortCompiled::Ordinary(plan, _) =
+        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "android").unwrap()
+    else {
+        unreachable!()
+    };
+    assert!(plan.failure_action(0).is_some());
+    for host in ["ios", "macos", "web", "windows", "linux", "tvos"] {
+        let errors = contract::preflight(&app.0, Some(host)).unwrap_err();
+        assert!(
+            diagnosed(
+                &errors,
+                "contract-module-target-unsupported",
+                "downloadModel"
+            ),
+            "{errors:?}"
+        );
+    }
 }

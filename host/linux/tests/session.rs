@@ -1,6 +1,7 @@
 //! The session's own behaviour on a keypad's display: timers, scrolling, Back and what is
 //! shown.
 mod support;
+use exact_engine_api::ScrollPosition;
 use exact_linux::{After, Direction, Held, Host, Key};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -484,13 +485,22 @@ fn a_modal_dialog_keeps_input_when_its_page_locks() {
       button "Open" press=open testId="open"
       dialog id="draft" width=160:
         button "Attach" press=lock testId="attach"
+        button "Mute" command="show-modal" commandfor="muted" testId="mute"
         button "Done" press=done testId="done"
+      dialog id="muted" inert=true:
+        text "Muted"
 "#;
     let plan = contract::compile(source).unwrap();
     exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
     let mut host = boot(source);
-    for button in ["open", "attach", "done"] {
+    for (button, name) in [
+        ("open", "Open"),
+        ("attach", "Attach"),
+        ("mute", "Mute"),
+        ("done", "Done"),
+    ] {
         let id = host.find(button).unwrap();
+        assert_eq!(host.snapshot().name(id).as_deref(), Some(name));
         assert!(
             host.presented()
                 .unwrap()
@@ -504,4 +514,230 @@ fn a_modal_dialog_keeps_input_when_its_page_locks() {
     }
     assert!(host.companion().open_modals.is_empty());
     assert!(host.presented().unwrap().controls.is_empty());
+}
+
+#[test]
+fn a_show_modal_button_reads_its_own_dialog() {
+    let source = r#"component App:
+  state log = ""
+  action tried:
+    log = "tried"
+  view:
+    column:
+      text "First" inert=true testId="draft"
+      text "Second" testId="muted"
+      text log testId="log"
+      button "Mute" press=tried command="show-modal" commandfor="muted" testId="mute"
+      button "Open" command="show-modal" commandfor="draft" testId="open"
+      dialog id="muted" inert=true:
+        text "Muted"
+      dialog id="draft":
+        text "Draft"
+"#;
+    let mut host = boot(source);
+    host.press(host.find("mute").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "log"), "tried");
+    assert!(host.companion().open_modals.is_empty(), "it is inert");
+    host.press(host.find("open").unwrap()).unwrap();
+    assert_eq!(host.companion().open_modals, ["draft"]);
+}
+
+#[test]
+fn a_scroll_box_in_a_dialog_reports_while_its_page_is_inert() {
+    let source = r#"component App:
+  state offset = 0
+  action open:
+    showModal("draft")
+  action moved(x: number, y: number):
+    offset = y
+  view:
+    column:
+      button "Open" press=open testId="open"
+      column inert=true:
+        scroll height=20 scroll=moved testId="page":
+          view height=60
+        dialog id="draft" width=160:
+          text `${offset}` testId="offset"
+          scroll height=60 scroll=moved testId="box":
+            view height=300
+"#;
+    // An app with routes judges coverage from its entries.
+    let routed = source
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\"\ncomponent App:",
+        )
+        .replace(
+            "    column:\n",
+            "    column navigationKey=`${top(nav).id}`:\n",
+        );
+    for source in [source, &routed] {
+        let mut host = boot(source);
+        let page = host.find("page").unwrap();
+        let position = ScrollPosition {
+            offset: 10.,
+            maximum: 40.,
+        };
+        host.report_scroll(page, position).unwrap();
+        assert_eq!(text(&host, "offset"), "0", "the page is inert");
+        host.press(host.find("open").unwrap()).unwrap();
+        host.frame().unwrap();
+        let id = host.find("box").unwrap();
+        let ports = &host.presented().unwrap().scrollers;
+        let port = ports.iter().find(|s| s.node == id).unwrap().port;
+        let at = ((port.x + 5) as f32, (port.y + 5) as f32);
+        host.wheel(at.0, at.1, 25.).unwrap();
+        host.frame().unwrap();
+        assert_eq!(text(&host, "offset"), "25");
+    }
+}
+
+#[test]
+fn system_back_cancels_a_routed_picker() {
+    let source = include_str!("../../../apple/tool/tests/navigation/visit_picker.contract");
+    let mut host = boot(source);
+    let press = |host: &mut Host, id: &str| {
+        let node = host.find(id);
+        assert!(node.is_some(), "{id}");
+        host.set_focus(node);
+        key(host, Key::Ok);
+    };
+    press(&mut host, "show-0");
+    assert_eq!(host.url(), "/pick");
+    key(&mut host, Key::Back);
+    assert_eq!(host.url(), "/");
+    assert_eq!(text(&host, "draft-0"), "Draft / Inbox");
+    press(&mut host, "show-0");
+    press(&mut host, "select-2");
+    assert_eq!(host.url(), "/");
+    assert_eq!(text(&host, "draft-0"), "Draft / Travel");
+}
+
+const ORDERS: &str = r##"component App
+  state orders: string[8] = ["A12", "B34"]
+  state pending: string? = none
+  state follows = false
+  state closes = ""
+  derive target = match pending { case some(id) => id, case none => "" }
+  action ask
+    pending = some("A12")
+  action other
+    pending = some("B34")
+  action follow
+    follows = true
+  action leave
+    close("remove")
+  action finish
+    closes = `${closes}${target};`
+    orders = orders.filter(id => id != target)
+    if follows
+      follows = false
+      pending = some("B34")
+  view
+    column width="100%" height="100%" gap=4
+      text closes testId="closes"
+      text `${orders.length}` testId="left"
+      button press=ask appearance="none" testId="ask"
+        text "Ask"
+      dialog id="remove" bind=pending close=finish aria-label="Remove"
+        text target testId="target"
+        button press=other appearance="none" testId="other"
+          text "Other"
+        button press=follow appearance="none" testId="follow"
+          text "Follow"
+        button press=leave appearance="none" testId="leave"
+          text "Leave"
+"##;
+
+#[test]
+fn seeded_an_item_opens_its_dialog_and_the_next_one_stays_open() {
+    let mut host = boot(ORDERS);
+    let press = |host: &mut Host, id: &str| {
+        host.set_focus(host.find(id));
+        key(host, Key::Ok);
+    };
+    let told = |host: &Host, open: bool, target: &str, closes: &str, left: &str| {
+        let shown = &host.presented().unwrap().controls;
+        let seen = shown.iter().any(|c| Some(c.node) == host.find("other"));
+        assert_eq!(seen, open, "{closes}");
+        assert_eq!(
+            [
+                text(host, "target"),
+                text(host, "closes"),
+                text(host, "left")
+            ],
+            [target, closes, left]
+        );
+    };
+    press(&mut host, "ask");
+    told(&host, true, "A12", "", "2");
+    press(&mut host, "other");
+    told(&host, true, "B34", "", "2");
+    key(&mut host, Key::Back);
+    told(&host, false, "", "B34;", "1");
+    press(&mut host, "ask");
+    press(&mut host, "follow");
+    key(&mut host, Key::Named("Escape"));
+    told(&host, true, "B34", "B34;A12;", "0");
+    key(&mut host, Key::Back);
+    told(&host, false, "", "B34;A12;B34;", "0");
+    // The app's own `close("remove")` ends the opening too.
+    press(&mut host, "ask");
+    press(&mut host, "leave");
+    told(&host, false, "", "B34;A12;B34;A12;", "0");
+}
+
+#[test]
+fn apple_control_sizes_keep_the_panel_button() {
+    let sized = r#"component App:
+  view:
+    button "Continue" -exact-control-size="extra-large"
+"#;
+    let plain = sized.replace(r#" -exact-control-size="extra-large""#, "");
+    assert!(boot(sized).frame().unwrap().pixels == boot(&plain).frame().unwrap().pixels);
+}
+
+#[test]
+fn reversing_into_an_uneven_section_keeps_the_first_surviving_row() {
+    for estimate in [2400, 3600] {
+        let source = format!(
+            r#"component App
+  view
+    list listStyle="inset-grouped" virtualized=true estimated-item-height={estimate} width="100%" height="100%"
+      for s in range(5) key=s
+        section
+          for i in range(40) key=i
+            row height=(i % 3 == 0 ? 96 : 48) testId=`r-${{s}}-${{i}}`
+              text `Row ${{i}}`
+"#
+        );
+        let mut host = support::boot(&source, (320, 300));
+        host.scroll_root(estimate * 2 + 600).unwrap();
+        host.frame().unwrap();
+        let offset = |h: &Host| h.presented().unwrap().scrollers[0].offset;
+        let top = |h: &Host, key: &str| {
+            h.snapshot()
+                .window_frame(h.find(key)?)
+                .map(|r| (r.1 - offset(h), r.3))
+        };
+        let mut sections = std::collections::BTreeSet::new();
+        for _ in 0..46 {
+            let (section, key, y) = (0..5)
+                .flat_map(|s| (0..40).map(move |i| (s, format!("r-{s}-{i}"))))
+                .find_map(|(s, key)| {
+                    let (y, height) = top(&host, &key)?;
+                    (y + height > 0. && y < 300.).then_some((s, key, y))
+                })
+                .unwrap();
+            sections.insert(section);
+            let from = offset(&host);
+            let wanted = from as u32 - 50;
+            host.scroll_root(wanted).unwrap();
+            host.frame().unwrap();
+            let actual = top(&host, &key).unwrap().0;
+            assert_eq!(actual, y + (from - wanted as f32), "{key} from {from}");
+        }
+        assert!(sections.len() >= 2);
+    }
 }

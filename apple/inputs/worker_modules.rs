@@ -31,6 +31,8 @@ pub(super) struct Projection {
     pub(super) inbox: Inbox,
     notices: Vec<Notice>,
     live: BTreeMap<u64, (CapabilityInfo, bool)>,
+    /// Calls came since main last drained the mailbox.
+    fresh: bool,
 }
 
 impl Projection {
@@ -92,6 +94,7 @@ impl WorkerCore {
         for notice in notices {
             meta.appkit.modules.push(notice);
         }
+        meta.appkit.modules.fresh = true;
         true
     }
 
@@ -135,6 +138,22 @@ worker_ffi! {
 }
 
 impl WorkerSession {
+    /// Main takes the calls first and then drains the mailbox, which rearms its wake. A call that
+    /// came between the two found the wake still set, so nothing else brings main back for it.
+    pub(super) fn wake_for_late_calls(&self) {
+        let mut meta = self.meta.0.lock().unwrap();
+        let app = &mut meta.appkit;
+        let waiting = !app.modules.notices.is_empty();
+        #[cfg(exact_mac_calls)]
+        let waiting = waiting || !app.calls.is_empty();
+        let late = std::mem::take(&mut app.modules.fresh) && waiting;
+        let wake = meta.wake.clone().filter(|_| late);
+        drop(meta);
+        if let Some(wake) = wake {
+            wake.call();
+        }
+    }
+
     fn answer_module(&mut self, answer: Answer, body: Result<&[u8], CallFailure>) -> bool {
         let info = {
             let mut meta = self.meta.0.lock().unwrap();
@@ -149,6 +168,7 @@ impl WorkerSession {
             ticket: info.ticket,
             info,
             limit: 0,
+            picture: None,
             #[cfg(exact_mac_calls)]
             app_call: None,
             module: Some(answer),

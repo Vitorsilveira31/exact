@@ -352,7 +352,7 @@ export function validate(value, node, at, root) {
   // A BigInt is an integer parseExactJson kept exact.
   const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value === 'bigint' ? 'number' : typeof value;
   if (types && !types.includes(actual) && !(types.includes('integer') && (Number.isInteger(value) || typeof value === 'bigint'))) { problems.push(`${where}: expected ${types.join(' or ')}, got ${actual}`); return problems; }
-  if (node.enum && !node.enum.includes(value)) problems.push(`${where}: ${show(value)} is not one of ${node.enum.map(show).join(', ')}`);
+  if (node.enum && !node.enum.includes(value)) problems.push(`${where}: ${show(value)} is not one of ${node.enum.map(show).join(', ')}${node['x-hint'] ? `: ${node['x-hint']}` : ''}`);
   if (typeof value === 'string') {
     if (node.minLength != null && Array.from(value).length < node.minLength) problems.push(`${where}: shorter than ${node.minLength}`);
     if (node.pattern && !new RegExp(node.pattern).test(value)) problems.push(`${where}: ${JSON.stringify(value)} does not match ${node.pattern}${node['x-hint'] ? `: ${node['x-hint']}` : ''}`);

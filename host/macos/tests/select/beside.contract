@@ -1,0 +1,38 @@
+component Beside:
+  state on = true
+  state level = 50
+  state day = "2026-01-02"
+  state time = "12:30"
+  state both = "2026-01-02T12:30"
+  state fruit = "Apple"
+  view:
+    column gap=12 padding=16 direction="ltr":
+      row gap=8 align-items="center":
+        input type="checkbox" switch bind=on aria-label="Switch" testId="switch"
+        text "Cut guides" testId="switch-text"
+      row gap=8 align-items="center" direction="rtl":
+        input type="checkbox" switch bind=on aria-label="Switch, right to left" testId="rtl"
+        text "Cut guides" testId="rtl-text"
+      row gap=8 align-items="center":
+        input type="checkbox" switch bind=on width=44 aria-label="Narrow switch" testId="narrow"
+        text "Cut guides" testId="narrow-text"
+      row gap=8 align-items="center":
+        input type="checkbox" bind=on aria-label="Checkbox" testId="checkbox"
+        text "Cut guides" testId="checkbox-text"
+      row gap=8 align-items="center":
+        input type="range" bind=level aria-label="Slider" testId="slider"
+        text "Cut guides" testId="slider-text"
+      row gap=8 align-items="center":
+        input type="date" bind=day aria-label="Date" testId="date"
+        text "Cut guides" testId="date-text"
+      row gap=8 align-items="center":
+        input type="time" bind=time aria-label="Time" testId="time"
+        text "Cut guides" testId="time-text"
+      row gap=8 align-items="center":
+        input type="datetime-local" bind=both aria-label="Both" testId="both"
+        text "Cut guides" testId="both-text"
+      row gap=8 align-items="center":
+        select bind=fruit aria-label="Menu" testId="menu":
+          option "Apple"
+          option "Banana"
+        text "Cut guides" testId="menu-text"

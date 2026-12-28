@@ -9,11 +9,17 @@ final class MacFilePicker: NSButton {
   private var generation: UInt32 = 0
   private weak var host: SessionView?
   private var types: [UTType] = []
+  /// AppKit keeps the panel's folder and view under this name, also after a relaunch.
+  private var purpose: NSUserInterfaceItemIdentifier?
   private var flags: UInt32 = 0
   /// The open panel, or the last one while its files are copied.
   private(set) var panel: NSOpenPanel?
 
   override var canBecomeKeyView: Bool { isMacTabStop || super.canBecomeKeyView }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
 
   func resetForRecycle(newId: UInt32) {
     close()
@@ -49,7 +55,10 @@ final class MacFilePicker: NSButton {
     cell?.setAccessibilityIdentifier(testId ?? "")
     let row: ExactSceneFormControl? = snapshot.row(id, .formcontrol)
     flags = row?.flags ?? 0
-    types = PickedFiles.types(snapshot.text(id), owner: view)
+    let text = snapshot.text(id).split(
+      separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
+    types = PickedFiles.types(String(text[0]), owner: view)
+    purpose = text.count > 1 ? NSUserInterfaceItemIdentifier(String(text[1])) : nil
   }
 
   private func close() {
@@ -61,6 +70,7 @@ final class MacFilePicker: NSButton {
   @objc private func choose() {
     guard panel == nil, let window, window.attachedSheet == nil, owner != nil else { return }
     let panel = NSOpenPanel()
+    panel.identifier = purpose
     panel.allowedContentTypes = types
     panel.allowsMultipleSelection = flags & 32 != 0
     self.panel = panel
@@ -83,17 +93,21 @@ final class MacFilePicker: NSButton {
     Task { [weak self] in
       do {
         let files = try await imports.copy(urls)
-        // The input can leave during the copy, and turn single while the panel is open.
-        guard let input = self?.take(back: panel), let host = input.owner?.0,
-          input.flags & 32 != 0 || urls.count == 1
+        // The panel limits the choice by the `multiple` it opened with, which can have changed
+        // since. The input can leave during the copy.
+        guard let input = self?.take(back: panel), let host = input.owner?.0
         else { return imports.discard(files) }
-        imports.hand(files, urls.count, to: host) {
+        imports.hand(files, to: host) {
           input.post([.controlinput, .controlchange], files.payload)
         }
       } catch {
         guard let input = self?.take(back: panel), input.owner != nil, let window = input.window
         else { return }
-        await NSAlert(error: error).beginSheetModal(for: window)
+        if input.flags & 256 != 0 {
+          input.post([.fileerror], "")
+        } else {
+          await NSAlert(error: error).beginSheetModal(for: window)
+        }
       }
     }
   }

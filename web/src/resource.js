@@ -1,4 +1,4 @@
-const session=crypto.randomUUID(),book=new WeakMap(),capabilities=[],work=[],cancelled=[],deliveries=[];
+const session=Math.random(),book=new WeakMap(),capabilities=[],work=[],cancelled=[],deliveries=[];
 let ticket=0;
 function add(rows,row){if(rows.push(row)>64)rows.shift();}
 function deliver(capability,reply){if(capability.session!==session)return 'WrongSession';const entry=book.get(capability);if(!entry)return 'UnknownCapability';/*resource.mount*/if(entry.status!=='Pending')return entry.status;const resource=entry.resource;let value,kind=reply.kind;if(!kind){if(reply.status<200||reply.status>=300)kind='Status';else try{const parsed=JSON.parse(reply.body);try{value=resource.decode(parsed)}catch{kind='Shape'}}catch{kind='Decode'}} entry.status='Consumed';resource.pending=false;resource.failed=!!kind;resource.failure=kind?[({Network:'offline',Timeout:'timeout',Refused:'refused',Shape:'shape'})[kind]||'error',reply.message||'', '']:null;if(!kind)resource.value=value;/*reask{*/gates();/*}else{*//*}reask*/render();return 'Accepted';}

@@ -65,7 +65,7 @@ component App:
         for i in range(8) key=i:
           text `Retained ${i}`
       if mounted:
-        dialog id="confirmation" close=didClose closedby="none" width="100%" height=220:
+        dialog id="confirmation" close=didClose closedby="none" width="100%" height=220 aria-label="Confirmation":
           column display="flex" flex-direction="column":
             text "Commanded confirmation"
             input aria-label="Repeat show" input=repeatShow width=180 height=44

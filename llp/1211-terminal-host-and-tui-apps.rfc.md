@@ -62,6 +62,7 @@ Under `rules/DEFERRED.md` and LLP 1207 D8, public beta targets Web, iOS, and And
   - Point padding, margin, and gap quantize to whole cells on their axis.
   - Control/field leaves report whole-cell intrinsic metrics rather than mobile pixel defaults.
   - `CellPlatform: exact_scene::text::StyledPlatform` (UAX #29 grapheme clusters, UAX #14 line breaking, East Asian wide = 2, emoji presentation = 2, ambiguous = 1) floors offered definite widths to whole columns (`floor(w / 8) * 8`) before wrapping so layout line breaks, painting, caret placement, and link hit rects agree exactly.
+  - A line ends where UAX #14 allows, or between two kept spaces. The host skips the search for ASCII words whose only line ends are their spaces. A piece wider than the line breaks between clusters. A collapsible space past the last column hangs (CSS Text 3 §4.1.2), and a kept space takes its column. Collapsible spaces that begin a text stay when the first piece fits after them on the row; otherwise they are dropped, so that they leave no blank row. The min-content width is the widest piece between two such line ends.
 
 ### D3. Revision-stamped terminal companion snapshot (zero `scene.json` bloat)
 
@@ -72,9 +73,10 @@ Instead, `host/terminal` follows `scene/focus`'s separate-crate companion patter
 - Leave `scene/tables/scene.json`'s default catalogue unchanged (`0 B` impact on Web, iOS, and Android).
 - At revision commit, the terminal and shared CPU display hosts use the same `TerminalCompanion` extractor. Its record carries the scene revision and these facts.
   - ordered `open_modals: Vec<String>` (preserving opening order, unlike a `BTreeSet`),
-  - the presence of a submit handler on a single-line field and field preferences for `inputmode`, `maxlength` in UTF-16 units and light and dark `::placeholder` colors (LLP 1197 D2). Publish a revision even when only a limit, hint or color changes.
+  - the presence of a submit handler on a single-line field and field preferences for `inputmode`, `maxlength` in UTF-16 units (absent for an input type to which HTML gives none, such as `number`) and light and dark `::placeholder` colors (LLP 1197 D2). A hint is drawn in its color, reduced to the terminal's depth. Without a color, or in a monochrome terminal, it is faint, so that it differs from a value. Publish a revision even when only a limit, hint or color changes.
   - per-node optional metadata (`id`, `test_id`, `href`, `aria_keyshortcuts`, `placeholder`, `secure`, `value`, `role_log`, `aria_busy`, `markup_markdown`, `image_source`),
   - per-node terminal visual decorations (`border_style`, `opacity`, `text_decoration`, `font_slant`, `white_space`, `text_overflow`, `z_index`),
+  - the source and `text-transform` of each Markdown text, for a host that selects `markdown-pieces`,
   - per-scroller content bounds (`content_width`, `content_height`) for scroll clamping and scrollbar rendering.
 - Log metadata accepts the resolved log role or a complete, case-sensitive `log` token separated by ASCII whitespace. Read the tokens from the published row. The allocation check `display_metadata_reads_role_tokens_without_copying_each_one` permits at most one extra request per three displayed nodes for the companion on its 96-button fixture.
 - The terminal keeps the complete node map. A pixel display can omit an opaque passive box with no other metadata (LLP 1231 D3). Compare a later metadata-only update to the omitted defaults so changing opacity alone can publish a revision.
@@ -97,7 +99,7 @@ After resolving a live companion handler, refresh the frames its action can read
 
 In a monospace terminal grid, bold, italic, underline, strikethrough, and color never change glyph advance width. Therefore layout needs no multi-run inline formatting engine:
 
-- **Wrapped Markdown prose (`apps/llp`, `apps/harness`):** Author with Contract's existing `text markup="markdown"`. Layout measures the plain text (after stripping hidden Markdown markers via `exact3/markdown::plain` / `pieces`) with `CellPlatform`; at paint time, `host/terminal` styles each character cell directly from `exact3/markdown::style(source, None)` / `pieces(source)` (one parser across Exact 3, P11). Inline links carry their cell rectangles into `Painted::runs` for click dispatch.
+- **Wrapped Markdown prose (`apps/llp`, `apps/harness`):** Author with Contract's existing `text markup="markdown"`. Layout measures the plain text (after stripping hidden Markdown markers via `exact3/markdown::plain` / `pieces`) with `CellPlatform`; the companion carries the source of each Markdown text, and `host/terminal` styles each character cell from the same `pieces` of the texts it paints. The scene's `Text` row holds the words shown, so reading it as Markdown again would turn a literal `# h` into a heading (one parser across Exact 3, P11). Inline links carry their cell rectangles into `Painted::runs` for click dispatch.
 - **Unwrapped highlighted lines (`apps/vim` viewport, diffs, syntax-highlighted code, ANSI art):** Render each line as an ordinary `row` of closed-variant `text` leaves using Contract's existing flex layout and closed-alternative styles.
 
 ### D5. Keyboard, focus, commands, and synchronous surface samples
@@ -110,7 +112,11 @@ After any bound arguments, a `keydown` action receives the full chord, such as `
 
 In the [kitty keyboard protocol](https://sw.kovidgoyal.net/kitty/keyboard-protocol/#functional-key-definitions), keypad Enter, arrows, Page Up, Page Down, Home, End and Delete act like their main keyboard equivalents. Keypad digits and signs type their text, because some terminals report them in `CSI u` too. The host recognizes both encodings of F1, F2 and F4 and uses `CSI 13 ~` for F3. It ignores unsupported private-use key codes in `CSI u` and preserves private-use text in xterm `modifyOtherKeys` sequences.
 
+The kitty modifiers super, hyper and meta, and xterm's Meta, all become `Meta` in the chord, as in `Control+Meta+a`, so such a chord does not run a handler for the key alone. Caps Lock and Num Lock add nothing to a chord (`super_hyper_and_meta_are_the_web_meta_and_never_drop`).
+
 Without the kitty protocol, ESC prefixes one key with Alt. This includes DEL (`Alt+Backspace`), C0 keys such as `Control+Alt+a`, space, punctuation and UTF-8 characters split across reads. The next key keeps its own modifiers. ESC before `P`, `X`, `^` or `_` also means Alt because the host requests no DCS, SOS, PM or APC replies. CSI, OSC and SS3 keep their protocol meanings. A late OSC 11 reply ends at BEL or ESC followed by a backslash, without sending a key. Check with `cargo test -p exact-terminal --lib keys::tests`.
+
+A chord in `aria-keyshortcuts` matches a key with the same modifiers in any order and the same key without case (`exact_stdlib::shortcut::same_chord`, which `contract/analyze` shares). Without the kitty protocol, Alt with a capital letter counts as Alt+Shift, and Control+Shift with a letter arrives as Control alone. A focused text field keeps every key except Escape and chords with Control or Meta. Check with `cargo test -p exact-terminal --test regressions shortcuts_match`.
 
 For [SGR mouse reports](https://invisible-island.net/xterm/ctlseqs/ctlseqs.html#h2-Mouse-Tracking), the decoder removes the Shift, Meta and Control bits before reading the button code. Codes 64 and 65 scroll up and down. The terminal ignores horizontal wheel codes 66 and 67 so a sideways swipe cannot press the control under the pointer. Only button 1 presses: the middle and right buttons, and buttons 8 to 11 (code plus 128), are ignored too. Check with `cargo test -p exact-terminal --lib -- a_sideways_wheel only_the_first_mouse_button`.
 

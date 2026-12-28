@@ -325,14 +325,20 @@ fn secret_sites(
         for (_, name) in calls {
             let location = found.remove(&name).or_else(|| decoded.location(line));
             if let Some(mut location) = location {
-                if let Some((path, _)) = mounts.resolve(&location.file) {
-                    location.file = path;
-                }
+                name_mounted(mounts, &mut location);
                 sites.entry(name).or_insert(location);
             }
         }
     }
     sites
+}
+
+/// Give a place in a folder of `typescript.sources` its own file, with the column in bytes.
+fn name_mounted(mounts: &crate::snapshot::SourceMounts, at: &mut crate::Location) {
+    if let Some((path, _)) = mounts.resolve(&at.file) {
+        at.file = path;
+        crate::check::column_in_bytes(at);
+    }
 }
 
 /// The source position of the last mapping at or before each wanted column.
@@ -398,9 +404,15 @@ fn admit(
         Bundle::new(bundle_mjs)
     };
     let (mut i, mut byte_off) = (0, 0);
-    let raw_fail = |origin, f: &exact_js_admit::Finding, base: usize| {
+    let raw_fail = |origin,
+                    f: &exact_js_admit::Finding,
+                    base: usize,
+                    exact: Option<crate::Location>| {
         let l = base + f.line.max(1);
         let mut loc = decoded.location(l.saturating_sub(1));
+        if loc.is_some() {
+            loc = exact.or(loc);
+        }
         let helper = if base == 0 && loc.is_none() {
             let end = lines
                 .iter()
@@ -419,9 +431,7 @@ fn admit(
             }
         }
         if let Some(src) = &mut loc {
-            if let Some((path, _)) = mounts.resolve(&src.file) {
-                src.file = path;
-            }
+            name_mounted(mounts, src);
         }
         let where_str = match &loc {
             Some(src) if helper.is_some() => format!(
@@ -439,7 +449,7 @@ fn admit(
             None => format!("bundle line {l}"),
         };
         let hint = if f.symbol == "[<dynamic>]" && helper.is_none() {
-            ". Use a finite `switch` or `Map.get(k)`. For array reads with a nonnegative integer index, use `.at(i)`. Negative indices count from the end."
+            ". If the key is a number, write `list[+i]`, for a read or a write and also on a typed array. For a text key, use a finite `switch` or `Map.get(k)`."
         } else {
             ""
         };
@@ -456,8 +466,9 @@ fn admit(
         );
         let mut err = BuildError::new("contract-ts-admission", msg);
         err.location = loc;
-        err
+        (format!("{tag} {} {}", f.symbol, f.reason), err)
     };
+    let mut refused = vec![];
     while i < lines.len() {
         let (origin, start_line, start_byte) = (origins[i], i, byte_off);
         while i < lines.len() && origins[i] == origin {
@@ -466,9 +477,15 @@ fn admit(
         }
         counts.admit_segments += 1;
         counts.admit_bytes += byte_off - start_byte;
-        let (admitted, report) = bundle
-            .admit_segment(start_byte..byte_off, origin, grants)
-            .map_err(|rep| raw_fail(origin, &rep.findings[0], start_line))?;
+        let segment = bundle.admit_segment(start_byte..byte_off, origin, grants);
+        let (admitted, report) = match segment {
+            Ok(admitted) => admitted,
+            Err(report) => {
+                let findings = report.findings.into_iter();
+                refused.extend(findings.map(|f| (origin, f, start_line, start_byte)));
+                continue;
+            }
+        };
         for line in report.runtime_keys {
             let (source, _, _) = decoded.locs[start_line + line - 1].ok_or_else(malformed_map)?;
             let package =
@@ -479,17 +496,67 @@ fn admit(
         }
         out.push_str(&admitted);
     }
+    let (used, required) = bundle.intl();
+    let native = required.map(|f| raw_fail(origins[f.line - 1], f, 0, None));
+    if !refused.is_empty() {
+        // Bundling can join statements onto one line, so each takes the mapping at its column.
+        let mut wanted = BTreeMap::<usize, Vec<(i64, String)>>::new();
+        for (_, f, line, byte) in &refused {
+            let at = byte + f.byte_start;
+            let start = bundle_mjs[..at].rfind('\n').map_or(0, |i| i + 1);
+            let column = bundle_mjs[start..at].encode_utf16().count() as i64;
+            let line = line + f.line.max(1) - 1;
+            wanted
+                .entry(line)
+                .or_default()
+                .push((column, at.to_string()));
+        }
+        let mut exact = segment_locations(sourcemap_json, &wanted, &decoded).unwrap_or_default();
+        // One refusal for each global or package, with every place that needs it.
+        let mut refusals = Vec::<(String, BuildError, Vec<String>)>::new();
+        let mut refuse = |(kind, error): (String, BuildError)| {
+            let Some((_, first, also)) = refusals.iter_mut().find(|(known, ..)| *known == kind)
+            else {
+                refusals.push((kind, error, vec![]));
+                return;
+            };
+            if let Some(at) = error
+                .location
+                .filter(|at| first.location.as_ref() != Some(at))
+            {
+                let place = format!("{}:{}:{}", at.file.display(), at.line, at.col);
+                if !also.contains(&place) {
+                    also.push(place);
+                }
+            }
+        };
+        for (origin, f, line, byte) in &refused {
+            let at = exact.remove(&(byte + f.byte_start).to_string());
+            refuse(raw_fail(*origin, f, *line, at));
+        }
+        let reasons = refusals.into_iter().map(|(_, mut error, also)| {
+            const PLACES: usize = 8;
+            if !also.is_empty() {
+                let shown = also[..also.len().min(PLACES)].join(", ");
+                error.message += &format!("\n  Also at {shown}");
+                if also.len() > PLACES {
+                    error.message += &format!(" and {} more", also.len() - PLACES);
+                }
+            }
+            error
+        });
+        let reasons = reasons.chain(native.map(|(_, error)| error));
+        return Err(BuildError::joined(reasons).expect("a refusal"));
+    }
     counts.prelude_bytes = out.len();
     check_forbidden_globals(&out)
         .map_err(|f| BuildError::new("contract-ts-admission", format!("bundle refused: {f}")))?;
     counts.intl_bytes = bundle_mjs.len();
-    let (used, required) = bundle.intl();
-    let native_error = required.map(|f| raw_fail(origins[f.line - 1], f, 0));
     Ok((
         out,
         Analysis {
             used,
-            native_error,
+            native_error: native.map(|(_, error)| error),
             runtime_keys,
             secret_sites: secret_sites(bundle_mjs, sourcemap_json, &decoded, mounts),
         },

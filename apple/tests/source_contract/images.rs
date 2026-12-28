@@ -23,9 +23,9 @@ fn apple_image_pipeline_concurrent_priority_lru_and_exic_invariants_hold_1240_00
     // D2: true LRU touch-on-hit, memory warning purge, RowRasterHost coordination, self-describing .exic disk cache.
     let lookup = part(loader, "func lookupDecoded(", "\n  }");
     assert!(lookup.contains("decodedOrder.remove(at: idx)\n      decodedOrder.append(key)"));
-    assert_eq!(loader.matches("lookupDecoded(cacheKey)").count(), 2);
+    assert_eq!(loader.matches("lookupDecoded(cacheKey)").count(), 1);
     assert!(loader.contains("if let cached = lookupDecoded(cacheKey)"));
-    assert!(loader.contains("if !appFile, let cached = lookupDecoded(cacheKey)"));
+    assert_eq!(loader.matches("lookupAsset(cacheKey)").count(), 1);
     assert!(loader.contains("didReceiveMemoryWarningNotification"));
     assert!(loader.contains("func setDecodedLimit("));
     assert!(loader.contains("func trimDecodedCache("));
@@ -46,6 +46,7 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
     let disk = include_str!("../../image-pipeline/ImageDiskCache.swift");
     let carrier = include_str!("../../transport/Carrier.swift");
     let account = include_str!("../../account-origin/swift/AccountOriginHost.swift");
+    let sender = include_str!("../../native-views/HttpSender.swift");
 
     // D1: zero synchronous disk lookup or directory creation on main thread.
     assert!(!loader.contains("diskCache.lookup("));
@@ -81,6 +82,8 @@ fn apple_off_main_lookup_scroll_priority_backoff_and_transport_invariants_hold_1
     assert!(carrier.contains("timeoutIntervalForResource = 120"));
     assert!(account.contains("timeoutIntervalForRequest = 30"));
     assert!(account.contains("timeoutIntervalForResource = 120"));
+    assert!(sender.contains("timeoutIntervalForRequest = 30"));
+    assert!(sender.contains("timeoutIntervalForResource = 35"));
     assert!(loader.contains("config.timeoutIntervalForRequest = 20"));
     assert!(loader.contains("config.timeoutIntervalForResource = 60"));
     assert!(loader.contains("config.httpMaximumConnectionsPerHost = 12"));

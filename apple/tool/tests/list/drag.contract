@@ -1,0 +1,33 @@
+component App:
+  state trace = ""
+  state held = false
+  state speed = false
+  action grab:
+    held = true
+    trace = trace + "G"
+  task refresh when held:
+    after(3200, arrived)
+  action arrived:
+    trace = trace + "H"
+  action release(e: ScrollDragEvent):
+    held = false
+    speed = e.velocityY > 0 && e.velocityX == 0
+    trace = trace + (e.settling ? "F" : "R")
+  action page(e: ScrollDragEvent):
+    trace = trace + (e.settling && e.velocityX > 0 && e.velocityY == 0 && (e.targetLeft ?? -1) == 300 ? "P" : "X")
+  action settled:
+    trace = trace + "S"
+  action back:
+    scrollIntoView("feed", 0, behavior="instant")
+  view:
+    column width="100%" height="100%" padding-top=80:
+      button "Top" press=back
+      text `Events ${trace}`
+      text (speed ? "Forward" : "Still")
+      list id="feed" virtualized=true listStyle="none" height=360 width="100%" estimated-item-height=60 scrolldragstart=grab scrolldragend=release scrollend=settled:
+        for n in range(200) key=n:
+          text `Row ${n}` height=60
+      scroll width=300 height=120 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrolldragend=page:
+        row width=1200 height=120 flex-shrink=0:
+          for n in range(4) key=n:
+            text `Card ${n}` width=300 height=120 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always"

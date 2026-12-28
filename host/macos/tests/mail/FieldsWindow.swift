@@ -218,12 +218,14 @@ extension ExactMacAppDelegate {
     let original = field.fieldHints
     field.fieldHints = MacFieldHints(
       placeholder: "Subject", coloured: 0, light: 0, dark: 0, secure: 0, multiple: 0,
-      correctionOff: 0, spellingOff: 0, substitutionsOff: 2)
+      correctionOff: 0, spellingOff: 0, substitutionsOff: 18)
     precondition(
-      !editor.isAutomaticDashSubstitutionEnabled && !editor.isAutomaticQuoteSubstitutionEnabled)
+      !editor.isAutomaticDashSubstitutionEnabled && !editor.isAutomaticQuoteSubstitutionEnabled
+        && !editor.smartInsertDeleteEnabled)
     field.fieldHints = original
     precondition(
-      editor.isAutomaticDashSubstitutionEnabled && !editor.isAutomaticQuoteSubstitutionEnabled)
+      editor.isAutomaticDashSubstitutionEnabled && !editor.isAutomaticQuoteSubstitutionEnabled
+        && editor.smartInsertDeleteEnabled)
     guard editor.string == "x", text("saved-subject") == "" else {
       fatalError("refresh replaced or committed the single-line draft: \(editor.string)")
     }
@@ -395,6 +397,35 @@ extension ExactMacAppDelegate {
     guard option.focusRingType == .exterior, inner.focusRingType == .none,
       query.focusRingType == .default
     else { fatalError("outline leaked between controls") }
+    // Copy a word, paste it between two letters and cut it again.
+    for (input, pasted, cut) in [
+      (field, "x word y", "a b"), (query, "xwordy", "a  b"), (field, "x word y", "a b"),
+    ] {
+      guard window.makeFirstResponder(input), let shared = input.activeEditor, shared === editor
+      else { fatalError("the fields do not share an editor") }
+      let board = NSPasteboard.withUniqueName()
+      defer { board.releaseGlobally() }
+      func selectWord() {
+        shared.string = "a word b"
+        shared.setSelectedRange(NSRange(location: 2, length: 4))
+        shared.selectionGranularity = .selectByWord
+      }
+      selectWord()
+      precondition(shared.writeSelection(to: board, types: shared.writablePasteboardTypes))
+      shared.string = "xy"
+      shared.setSelectedRange(NSRange(location: 1, length: 0))
+      guard shared.readSelection(from: board), shared.string == pasted else {
+        fatalError("pasted \(shared.string), expected \(pasted)")
+      }
+      selectWord()
+      shared.delete(nil)
+      guard shared.string == cut else { fatalError("cut to \(shared.string), expected \(cut)") }
+      shared.insertText(
+        input.lastAuthoredValue,
+        replacementRange: NSRange(location: 0, length: shared.string.utf16.count))
+    }
+    precondition(window.makeFirstResponder(host))
+    expect("FBFB")
     syncMacFocusRing(inner, 0)
     precondition(inner.focusRingType == .exterior, "recycled button lost its ring")
     syncMacFocusRing(inner, host.snapshot!.node(inner.nodeId)!.flags)
@@ -627,12 +658,11 @@ extension ExactMacAppDelegate {
     else { fatalError("focus draft") }
     let prior = text("events")!
     mark(draft, "海")
-    guard text("draft-value") == "", text("events") == prior else {
-      fatalError("unconfirmed text reached the app")
-    }
+    until("marked draft") { text("draft-value") == "海" && text("events") == prior + "MM" }
+    precondition(draft.hasMarkedText())
     guard window.makeFirstResponder(host) else { fatalError("blur draft") }
     until("blur draft") { text("events")?.last == "B" }
-    guard text("events") == prior + "IB", text("draft-value") == "海", draft.string == "海",
+    guard text("events") == prior + "MMB", text("draft-value") == "海", draft.string == "海",
       !draft.hasMarkedText()
     else {
       fatalError(
@@ -644,13 +674,14 @@ extension ExactMacAppDelegate {
       fatalError("missing review shortcut")
     }
     until("review draft") { text("reviewed") != "" }
-    guard text("reviewed") == "海風|in", text("events") == prior + "IBI",
+    guard text("reviewed") == "海風|in", text("events") == prior + "MMBMM",
       window.firstResponder === draft, !draft.hasMarkedText()
     else { fatalError("review read stale text \(text("reviewed") ?? "-")") }
     guard window.makeFirstResponder(filter), let input = filter.activeEditor else {
       fatalError("refocus filter")
     }
     mark(input, "語")
+    until("marked filter") { text("filter-value") == "in語" }
     let marked = input.markedRange()
     filter.applyMacAlignment(.right)
     host.refreshAllAppearances()
@@ -660,7 +691,7 @@ extension ExactMacAppDelegate {
     guard
       !filter.control(
         filter, textView: input, doCommandBy: #selector(NSResponder.insertNewline(_:))),
-      input.hasMarkedText(), text("filter-value") == "in"
+      input.hasMarkedText(), text("filter-value") == "in語"
     else { fatalError("Return submitted marked text") }
     guard host.performKeyEquivalent(with: stroke("j", 38, .command)) else {
       fatalError("missing filter review shortcut")
@@ -991,6 +1022,7 @@ extension ExactMacAppDelegate {
       guard search.currentEditor() === composing, composing.markedRange() == marked else {
         fatalError("scope press \(mode) changed \(marked) to \(composing.markedRange())")
       }
+      searches += (all ? "one" : "all") + "かな"
       precondition(text("searches") == searches)
       composing.insertText("仮名", replacementRange: marked)
       searches += (all ? "all" : "one") + "仮名"

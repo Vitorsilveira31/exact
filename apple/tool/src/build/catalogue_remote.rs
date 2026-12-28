@@ -20,3 +20,16 @@ pub fn prepare_host() -> Result<HostInputs> {
 pub(crate) fn device_cargo(_: &Path, _: &Path, _: &mut Vec<String>) -> Result<Command> {
     Err(requires_mac())
 }
+
+pub(super) fn sysroot(_: &Path, _: Command) -> Result<String> {
+    Err(requires_mac())
+}
+
+pub(super) fn device_cargo_in(
+    _: impl FnOnce() -> Result<String>,
+    _: &Path,
+    _: &Path,
+    _: &mut Vec<String>,
+) -> Result<Command> {
+    Err(requires_mac())
+}

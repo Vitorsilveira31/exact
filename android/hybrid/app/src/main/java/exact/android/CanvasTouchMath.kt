@@ -31,16 +31,17 @@ internal fun isCanvasTargetLive(
     generation: Int,
     rootOverride: Int = 0,
     captured: Boolean = false,
+    released: Boolean = false,
 ): Boolean {
     if (nodeId == 0) return false
     var node = scene.nodes[nodeId] ?: return false
-    if (node.generation != generation || (!captured && node.inert)) return false
+    if (node.generation != generation || (!captured && !released && node.inert)) return false
     val maxSteps = scene.nodes.size
     var steps = 0
     while (steps <= maxSteps) {
         val allowDialogRoot = rootOverride != 0 && node.id == rootOverride
         if (node.isDialogRoot && !allowDialogRoot) return false
-        if (!captured && (node.isCovered || node.opacity <= 0f)) return false
+        if (!captured && (node.isCovered || node.unseen)) return false
         if (allowDialogRoot) return true
         val pid = node.parentId
         if (pid == 0) return rootOverride == 0 && node.id in scene.roots
@@ -91,7 +92,8 @@ internal inline fun MotionEvent.dispatchCancel(dispatch: (MotionEvent) -> Unit) 
 
 abstract class CanvasTouchOrigin internal constructor() {
     private var left = 0f
-    private var top = 0f
+    internal var top = 0f
+        private set
 
     // Use the canvas origin at touch-down even when a resizing sheet moves its window.
     internal fun rememberTouchOrigin(event: MotionEvent) {
@@ -201,58 +203,33 @@ internal fun computeCanvasAccessibilityScrollStep(
 }
 
 /**
- * Return whether `(x, y)` inside `[0, width] x [0, height]` falls outside any rounded corner arc
- * `(rTL, rTR, rBR, rBL)` in the same unit (px or dp). Shared by hit-testing, accessibility
- * rounded-box occlusion, and backdrop full-coverage checks.
+ * Whether `(x, y)` inside `[0, width] x [0, height]` lies outside the arc of a corner. [radii] holds x and y of
+ * each corner, clockwise from the top left. Shared by hit testing, accessibility and the checks of what covers a view.
  */
-internal fun pointOutsideClosedRoundedCorners(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-    rTL: Float,
-    rTR: Float,
-    rBR: Float,
-    rBL: Float,
-): Boolean {
-    if (rTL > 0.5f && x < rTL && y < rTL) {
-        val dx = rTL - x
-        val dy = rTL - y
-        if (dx * dx + dy * dy > rTL * rTL + 1e-3f) return true
-    }
-    if (rTR > 0.5f && x > width - rTR && y < rTR) {
-        val dx = x - (width - rTR)
-        val dy = rTR - y
-        if (dx * dx + dy * dy > rTR * rTR + 1e-3f) return true
-    }
-    if (rBR > 0.5f && x > width - rBR && y > height - rBR) {
-        val dx = x - (width - rBR)
-        val dy = y - (height - rBR)
-        if (dx * dx + dy * dy > rBR * rBR + 1e-3f) return true
-    }
-    if (rBL > 0.5f && x < rBL && y > height - rBL) {
-        val dx = rBL - x
-        val dy = y - (height - rBL)
-        if (dx * dx + dy * dy > rBL * rBL + 1e-3f) return true
+internal fun pointOutsideClosedRoundedCorners(x: Float, y: Float, width: Float, height: Float, radii: FloatArray): Boolean {
+    for (i in 0..6 step 2) {
+        val rx = radii[i]
+        val ry = radii[i + 1]
+        if (rx <= 0.5f || ry <= 0.5f) continue
+        val dx = rx - if (i == 0 || i == 6) x else width - x
+        val dy = ry - if (i < 4) y else height - y
+        if (dx <= 0f || dy <= 0f) continue
+        val a = dx / rx
+        val b = dy / ry
+        if (a * a + b * b > 1f + 1e-3f / (rx * ry)) return true
     }
     return false
 }
 
-/**
- * Return whether `(x, y)` lies outside a box `[0, width) x [0, height)` clipped by per-corner
- * circular radii `(rTL, rTR, rBR, rBL)` in the same unit (px or dp).
- */
-internal fun pointOutsideRoundedRect(
-    x: Float,
-    y: Float,
-    width: Float,
-    height: Float,
-    rTL: Float,
-    rTR: Float,
-    rBR: Float,
-    rBL: Float,
-): Boolean = x < 0f || x >= width || y < 0f || y >= height ||
-    pointOutsideClosedRoundedCorners(x, y, width, height, rTL, rTR, rBR, rBL)
+/** Whether `(x, y)` lies outside a box `[0, width) x [0, height)` with these corners. */
+internal fun pointOutsideRoundedRect(x: Float, y: Float, width: Float, height: Float, radii: FloatArray): Boolean =
+    x < 0f || x >= width || y < 0f || y >= height || pointOutsideClosedRoundedCorners(x, y, width, height, radii)
+
+/** The corners of a box with the size [w] by [h], or null where all are square. */
+internal fun SceneNode.fittedRadii(w: Float, h: Float): FloatArray? =
+    if (isRound) radii(FloatArray(8)).also { insetRadii(it, w, h, 0f, 0f, 0f, 0f) } else null
+
+internal fun FloatArray.scaled(x: Float, y: Float) = FloatArray(size) { this[it] * if (it % 2 == 0) x else y }
 
 /** Shared rounded-corner boundary check for `KIND_NATIVE_VIEW` touch and Explore-by-Touch. */
 internal fun pointInsideRoundedNativeNode(
@@ -261,14 +238,9 @@ internal fun pointInsideRoundedNativeNode(
     localY: Float,
     effH: Float,
 ): Boolean {
-    val maxR = minOf(node.shownWidth, effH) * 0.5f
-    val rTL = node.radiusTL.coerceIn(0f, maxR)
-    val rTR = node.radiusTR.coerceIn(0f, maxR)
-    val rBR = node.radiusBR.coerceIn(0f, maxR)
-    val rBL = node.radiusBL.coerceIn(0f, maxR)
-    if (maxOf(rTL, rTR, rBR, rBL) <= 0.5f) return true
+    val radii = node.fittedRadii(node.shownWidth, effH) ?: return true
     return localX >= 0f && localX <= node.shownWidth && localY >= 0f && localY <= effH &&
-        !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, rTL, rTR, rBR, rBL)
+        !pointOutsideClosedRoundedCorners(localX, localY, node.shownWidth, effH, radii)
 }
 
 /** Whether an app can show a view behind the canvas. */
@@ -282,6 +254,15 @@ internal fun SceneState.isWithin(id: Int, ancestor: Int): Boolean {
     return parent != 0 && parent == ancestor
 }
 
+/** Only a canvas with video needs to track which pictures its stretched rows drew. */
+internal class VideoPaint(
+    val inRow: (SceneNode, Canvas, Float, Float) -> Unit,
+    val endFrame: () -> Unit,
+    /** A null canvas asks whether this video has its own mask. */
+    val stacked: ((SceneNode, Canvas?, Float, Float) -> Boolean)?,
+    val place: (Int) -> MediaPlace?,
+)
+
 internal class ScrollEdges(context: Context) {
     val top = EdgeEffect(context)
     val bottom = EdgeEffect(context)
@@ -289,7 +270,7 @@ internal class ScrollEdges(context: Context) {
     val right = EdgeEffect(context)
     val active get() = !top.isFinished || !bottom.isFinished || !left.isFinished || !right.isFinished
 
-    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as a video. */
+    /** Each tells whether a scroller shows a view that must stay behind the canvas, such as an iframe. */
     var behind: List<(Int) -> Boolean> = emptyList()
 
     /**
@@ -323,7 +304,8 @@ internal class ScrollEdges(context: Context) {
     }
 
     inline fun draw(
-        canvas: Canvas, owner: Int, wPx: Float, hPx: Float, content: (Canvas) -> Unit,
+        canvas: Canvas, owner: Int, wPx: Float, hPx: Float, pastX: Float = 0f, pastY: Float = 0f,
+        content: (Canvas) -> Unit,
     ): Boolean {
         if (owner == 0 || !active) {
             content(canvas)
@@ -341,8 +323,12 @@ internal class ScrollEdges(context: Context) {
         // Stretch affects the entire recording and accumulates on a reused
         // RenderNode. Only View can clear it. Isolate this frame's viewport.
         val layer = RenderNode("scroll")
-        layer.setPosition(0, 0, wPx.roundToInt(), hPx.roundToInt())
+        // The recording ends at its bounds, so it holds what the scroller draws past its edges.
+        val x = if (SCROLL_CLIP) pastX.roundToInt() else 0
+        val y = if (SCROLL_CLIP) pastY.roundToInt() else 0
+        layer.setPosition(-x, -y, wPx.roundToInt() + x, hPx.roundToInt() + y)
         val target = layer.beginRecording()
+        if (SCROLL_CLIP) target.translate(x.toFloat(), y.toFloat())
         val more = try {
             if (EXACT_HOLES_ENABLED) recording = true
             content(target)
@@ -406,6 +392,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
         val child = scene.nodeById(cid) ?: continue
         if ((NATIVE_CONTROLS && child.nativeControl) || child.isCovered || child.isDialogRoot || child.opacity < 0.999f || scene.transforms.hasTransform(child.id)) continue
         if (nativeViewsEnabled && child.kind == KIND_NATIVE_VIEW) continue
+        if (SHARED_ELEMENTS && (scene.shared.hides(child) || scene.shared.opacity(child.id) < 1f)) continue
         if (NODE_TRANSFORMS) {
             val cgt = transformFor(child.id)
             if (cgt != null && (cgt.opacity < 0.999f || cgt.hasNonIdentity() || !cgt.heightOverride.isNaN())) continue
@@ -425,27 +412,7 @@ internal inline fun isNodeOccludedByOpaqueChild(
     return false
 }
 
-/**
- * Fit the outer corners to the box, then subtract the adjacent border on each axis in place.
- * [radii] holds x and y in pixels for each corner, clockwise from the top left.
- */
-internal fun insetRadii(radii: FloatArray, wPx: Float, hPx: Float, bt: Float, br: Float, bb: Float, bl: Float) {
-    // Doubles, because two large radii can add up to more than a float holds.
-    fun sum(a: Int, b: Int) = radii[a].toDouble() + radii[b]
-    val scale = minOf(1.0, wPx / maxOf(sum(0, 2), sum(6, 4)), hPx / maxOf(sum(1, 7), sum(3, 5)))
-    for (i in radii.indices) {
-        val border = when (i) {
-            0, 6 -> bl
-            1, 3 -> bt
-            2, 4 -> br
-            else -> bb
-        }
-        radii[i] = (radii[i] * scale - border).toFloat().coerceAtLeast(0f)
-    }
-}
-
-// Android shrinks corners that exceed the padding box. The resulting curve can cross the outer edge.
-internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
+private fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
     for (i in radii.indices step 2) {
         val fits = radii[i] <= width && radii[i + 1] <= height
         if (!fits) return false
@@ -454,13 +421,68 @@ internal fun radiiFit(radii: FloatArray, width: Float, height: Float): Boolean {
 }
 
 internal class BoxPath : Path() {
-    private var inner: Path? = null
+    private class Cuts {
+        val box = Path()
+        val corner = Path()
+        val radii = FloatArray(8)
+    }
 
-    fun subtractRoundRect(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
-        val edge = inner ?: Path().also { inner = it }
-        edge.reset()
-        edge.addRoundRect(left, top, right, bottom, radii, Direction.CW)
-        op(edge, Op.DIFFERENCE)
+    private var cuts: Cuts? = null
+
+    /**
+     * The box inside a border, or one that a spread moved from there. [r] comes from [insetRadii]. Beside a wide
+     * border a curve can reach past the opposite side. [addRoundRect] would shrink every corner then, so each
+     * curve cuts the box on its own.
+     */
+    private fun innerBox(left: Float, top: Float, right: Float, bottom: Float, r: FloatArray): Path {
+        val cuts = cuts ?: Cuts().also { cuts = it }
+        cuts.box.rewind()
+        cuts.box.addRect(left, top, right, bottom, Direction.CW)
+        for (i in 0..6 step 2) {
+            val x = r[i]
+            val y = r[i + 1]
+            if (x <= 0f || y <= 0f) continue
+            cuts.radii.fill(0f)
+            cuts.radii[i] = x
+            cuts.radii[i + 1] = y
+            val atLeft = i == 0 || i == 6
+            val atTop = i < 4
+            cuts.corner.rewind()
+            cuts.corner.addRoundRect(
+                if (atLeft) left else minOf(left, right - x), if (atTop) top else minOf(top, bottom - y),
+                if (atLeft) maxOf(right, left + x) else right, if (atTop) maxOf(bottom, top + y) else bottom,
+                cuts.radii, Direction.CW,
+            )
+            cuts.box.op(cuts.corner, Op.INTERSECT)
+        }
+        return cuts.box
+    }
+
+    /** Becomes the box inside a border, whose corners [insetRadii] gives. */
+    fun setInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        rewind()
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CW)
+        } else {
+            set(innerBox(left, top, right, bottom, radii))
+        }
+    }
+
+    /** Cuts out what [setInnerBox] sets. The box lies within this path. */
+    fun subtractInnerBox(left: Float, top: Float, right: Float, bottom: Float, radii: FloatArray) {
+        if (radiiFit(radii, right - left, bottom - top)) {
+            addRoundRect(left, top, right, bottom, radii, Direction.CCW)
+        } else {
+            op(innerBox(left, top, right, bottom, radii), Op.DIFFERENCE)
+        }
+    }
+
+    /** Becomes the area of a border with the outer corners [radii], which end as the inner ones. */
+    fun setBorderRing(wPx: Float, hPx: Float, bt: Float, br: Float, bb: Float, bl: Float, radii: FloatArray) {
+        reset()
+        addRoundRect(0f, 0f, wPx, hPx, radii, Direction.CW)
+        insetRadii(radii, wPx, hPx, bt, br, bb, bl)
+        if (wPx - bl - br > 0f && hPx - bt - bb > 0f) subtractInnerBox(bl, bt, wPx - br, hPx - bb, radii)
     }
 }
 
@@ -479,10 +501,15 @@ internal fun drawBoxBorders(
     cLeft: Int,
     radii: FloatArray?,
     path: BoxPath,
-    strokePaint: Paint,
+    strokePaint: BorderStroke,
     fillPaint: Paint,
 ) {
     if (bt <= 0f && br <= 0f && bb <= 0f && bl <= 0f) return
+    if (BORDER_PATTERNS && strokePaint.patterns != 0 && drawBorderPatterns(
+            canvas, wPx, hPx, floatArrayOf(bt, br, bb, bl), intArrayOf(cTop, cRight, cBottom, cLeft), radii,
+            path, strokePaint, fillPaint,
+        )
+    ) return
     val uniformWidth = bt == br && br == bb && bb == bl && bt > 0f
     val uniformColor = cTop == cRight && cRight == cBottom && cBottom == cLeft
     val uniformRadius = radii == null || radii.all { it == radii[0] }
@@ -503,18 +530,7 @@ internal fun drawBoxBorders(
     val oneInk = inked(bt, cTop) && inked(br, cRight) && inked(bb, cBottom) && inked(bl, cLeft)
     if (radii != null && oneInk && (ink ushr 24) != 0) {
         // One path, because drawing the edges apart leaves a line along sides without a border.
-        path.reset()
-        path.addRoundRect(0f, 0f, wPx, hPx, radii, Path.Direction.CW)
-        val innerW = wPx - bl - br
-        val innerH = hPx - bt - bb
-        if (innerW > 0f && innerH > 0f) {
-            insetRadii(radii, wPx, hPx, bt, br, bb, bl)
-            if (radiiFit(radii, innerW, innerH)) {
-                path.addRoundRect(bl, bt, wPx - br, hPx - bb, radii, Path.Direction.CCW)
-            } else {
-                path.subtractRoundRect(bl, bt, wPx - br, hPx - bb, radii)
-            }
-        }
+        path.setBorderRing(wPx, hPx, bt, br, bb, bl, radii)
         fillPaint.color = ink
         canvas.drawPath(path, fillPaint)
         return
@@ -547,6 +563,7 @@ internal fun SceneNode.moveScroll(x: Float, y: Float): Boolean {
 
 internal interface VideoTouch {
     val accessibilityView: android.view.View? get() = null
+    fun drawOverPoster(canvas: Canvas?) {}
     fun hitsBar(fromBottomDp: Float): Boolean
     fun tap()
 }
@@ -575,7 +592,7 @@ internal fun shouldFirePressOnUp(
     if (EXACT_VIDEO_CONTROLS_ENABLED && videoTap != null) {
         return live.kind == KIND_VIDEO && scene.videoControls?.invoke(live.id) === videoTap
     }
-    return live.isPressable
+    return live.isPressable || INLINE_ATOMS && live.hearsAtoms
 }
 
 internal fun VelocityTracker?.scrollVelocity(owner: Int, index: Int, across: Boolean, maxFlingVel: Int): Float =
@@ -604,6 +621,8 @@ internal fun OverScroller.releaseScroll(
     if (maximum <= minimum || (!coast && !SCROLL_SNAP)) return false
     val x = (node.scrollX * density).roundToInt()
     val y = (node.scrollY * density).roundToInt()
+    if (!SCROLL_SNAP) node.glideX = 0f
+    var moves = false
     if (coast) {
         val limit = (maximum * density).roundToInt()
         if (across) {
@@ -611,8 +630,10 @@ internal fun OverScroller.releaseScroll(
         } else {
             fling(x, y, 0, velocity.roundToInt(), x, x, (minimum * density).roundToInt(), limit)
         }
+        // A fling against an edge ends where it starts.
+        moves = if (across) finalX != x else finalY != y
     }
-    if (!SCROLL_SNAP) return coast
+    if (!SCROLL_SNAP) return moves
 
     // Choose in document points before rounding the destination to a display pixel.
     val projected = when {
@@ -620,8 +641,9 @@ internal fun OverScroller.releaseScroll(
         across -> finalX / density
         else -> finalY / density
     }
-    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected) }
-    if (target == projected) return coast
+    val target = scene.keyboardMotion.settled { scene.snapTarget(node, across, projected, velocity / density) }
+    node.glideX = 0f
+    if (target == projected) return moves
     val delta = (target * density).roundToInt() - (if (across) x else y)
     if (delta == 0) {
         if (coast) forceFinished(true)
@@ -642,9 +664,10 @@ internal const val SCROLL_ENDED = 255
 
 internal class CanvasScrollReports(
     private val scene: SceneState, private val onEnd: (SceneNode, String) -> Unit = { _, _ -> },
-    private val onScrollReport: (Int, Float) -> Unit,
+    private val snaps: SnapChanges? = null, private val onScrollReport: (Int, Float) -> Unit,
 ) {
     private val moved = ArrayList<ScrollOwner>(1)
+    val owesEnd get() = moved.isNotEmpty() || SNAP_CHANGES && snaps?.owes == true
     private var deferred: ScrollOwner? = null
     private var pendingScrolls = if (LIST_REVEALS) LinkedHashMap<Int, ScrollOwner>() else null
     private var lastReported: ScrollOwner? = null
@@ -653,18 +676,32 @@ internal class CanvasScrollReports(
     private var writesQueuedAt = -1L
 
     /** Whether this movement is the first to owe a `scrollend`. A placed list reports its own. */
-    fun moved(node: SceneNode): Boolean = node.reportsScrollEnd &&
-        !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
-        moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
-
-    /** The movement came to rest: `scrollend` runs once, however many frames it took. */
-    fun end() {
-        val rested = moved.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }
-        moved.clear()
-        for (node in rested) {
-            onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
-        }
+    fun moved(node: SceneNode): Boolean {
+        if (SNAP_CHANGES) snaps?.moved(node)
+        return node.reportsScrollEnd &&
+            !(LIST_PLACEMENT && !node.reportsScrollX && scene.placements.owns(node)) &&
+            moved.none { it.matches(node) } && moved.add(ScrollOwner(node))
     }
+
+    /**
+     * The movement came to rest: `scrollend` runs once, however many frames it took. A scroller that
+     * goes on to its stop by itself ends by its id.
+     */
+    fun end(only: Int = 0) {
+        if (SNAP_CHANGES) snaps?.rested(only)
+        val due = moved.filter { (only == 0 || it.id == only) && !(SCROLL_SNAP && it.id in scene.unrested) }
+        moved.removeAll(due)
+        due.mapNotNull { scene.nodes[it.id]?.takeIf(it::matches) }.forEach(::sendEnd)
+    }
+
+    /** A row that closes by itself owes its end apart from the scroller that the finger moves. */
+    fun slid(node: SceneNode, rested: Boolean) {
+        moved.removeAll { it.matches(node) }
+        if (rested && node.reportsScrollEnd) sendEnd(node)
+    }
+
+    private fun sendEnd(node: SceneNode) =
+        onEnd(node, "${node.reportOffset}/${if (node.reportsScrollX) node.maxScrollX else node.maxScrollY}")
 
     fun discardAuthored(root: Int = 0, captured: Int = 0) {
         fun lost(owner: ScrollOwner) = scene.nodes[owner.id]?.let {
@@ -686,7 +723,7 @@ internal class CanvasScrollReports(
     }
 
     fun queueWrites(root: Int) {
-        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root)
+        pendingScrolls = scene.queueScrollWrites(pendingScrolls, root) { moved(it) }
         deferred = deferred?.takeUnless { pendingScrolls?.containsKey(it.id) == true }
         writesQueuedAt = scene.applyStamp
     }

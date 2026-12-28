@@ -20,6 +20,52 @@ pub struct Held {
     name: String,
     error: String,
 }
+/// # Safety
+/// A nonnull consumer must remain live and unchanged during the borrow.
+#[cfg(exact_native)]
+pub unsafe fn modal_panels<'a>(raw: *const c_void) -> &'a [(u32, u32)] {
+    raw.cast::<Held>()
+        .as_ref()
+        .map_or(&[], |h| h.scene.modal_panels())
+}
+
+/// # Safety
+/// The consumer is live and exclusive. The presenter owns this dialog.
+#[cfg(all(exact_native, exact_popovers))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_set_modal_panel(
+    raw: *mut c_void,
+    node: u32,
+    modal: bool,
+) -> bool {
+    let h = &mut *raw.cast::<Held>();
+    let changed = h.scene.set_modal_panel(node, modal);
+    if changed {
+        h.order_ready.set(false);
+    }
+    changed
+}
+
+/// # Safety
+/// The consumer is live.
+#[cfg(all(exact_native, exact_popovers))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_modal_dialog(raw: *const c_void, node: u32) -> bool {
+    (*raw.cast::<Held>()).scene.modal_dialog(node)
+}
+
+/// # Safety
+/// The consumer is live.
+#[cfg(all(exact_native, exact_popovers))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_dialog_can_open(
+    raw: *const c_void,
+    node: u32,
+    modal: bool,
+) -> bool {
+    (*raw.cast::<Held>()).scene.dialog_can_open(node, modal)
+}
+
 #[repr(C)]
 pub struct ExactPixelRect {
     x: f64,
@@ -649,6 +695,8 @@ pub unsafe extern "C" fn exact_snapshot_side_text(
                 .map(|(_, s)| s.as_str()),
             Table::Href => read::<exact_scene::Href>(scene, node),
             Table::ParagraphLinks => read::<exact_scene::ParagraphLinks>(scene, node),
+            Table::AccessActions => read::<exact_scene::AccessActions>(scene, node),
+            Table::AccessDetails => read::<exact_scene::AccessDetails>(scene, node),
             Table::Gesture => read::<exact_scene::Gesture>(scene, node),
             Table::Reorder => read::<exact_scene::Reorder>(scene, node),
             Table::Chrome => read::<exact_scene::Chrome>(scene, node),

@@ -2,7 +2,7 @@ use super::*;
 use std::fs;
 
 #[test]
-fn seeded_signing_inventory_allows_only_sibling_frameworks() {
+fn seeded_signing_inventory_checks_frameworks_and_swift_libraries() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let framework = root.join("Frameworks/Kit.framework");
@@ -18,6 +18,11 @@ fn seeded_signing_inventory_allows_only_sibling_frameworks() {
     assert!(!check());
     fs::write(framework.join("Kit"), "binary").unwrap();
     fs::write(framework.join("Info.plist"), "metadata").unwrap();
+    assert!(check());
+    let library = root.join("Frameworks/libswiftCompatibilitySpan.dylib");
+    fs::write(&library, "resource").unwrap();
+    assert!(!check());
+    fs::write(&library, "binary").unwrap();
     assert!(check());
     for name in [
         "_CodeSignature",

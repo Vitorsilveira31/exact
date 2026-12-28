@@ -1,0 +1,35 @@
+component App:
+  state choice = "nothing"
+  state heading = "Installed"
+  state installed = ["Basic", "Cloze"]
+  state offline = false
+  state changes = 0
+  action choose(next: string):
+    choice = next
+    changes = changes + 1
+  action add:
+    heading = "Yours"
+    installed = ["Basic", "Cloze", "Image"]
+  action empty:
+    installed = []
+  action turn:
+    offline = !offline
+  view:
+    column align-items="flex-start":
+      text `${choice} ${changes}` testId="log"
+      button "Add" press=add aria-label="Add"
+      button "Empty" press=empty aria-label="Empty"
+      button "Turn" press=turn aria-label="Turn"
+      select value=choice change=choose aria-label="Note type" testId="types":
+        optgroup label=heading:
+          for name in installed key=name:
+            option name value=name
+        option value="any":
+          text "Any"
+        optgroup label="Suggested" disabled=offline:
+          option value="listening":
+            text "Listening"
+            text "Audio on the front and a transcript of all of it on the back"
+          option value="reading":
+            text "Listening"
+            text "A transcript on the front"

@@ -22,8 +22,15 @@ component App:
 "#;
 
 pub(in super::super) fn package(source: &str, slots: &[(&str, &str)]) -> Result<Vec<u8>, String> {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
+    package_in(tempfile::tempdir().unwrap().path(), source, slots)
+}
+
+/// Package an app from a folder that may hold its tables.
+pub(in super::super) fn package_in(
+    root: &std::path::Path,
+    source: &str,
+    slots: &[(&str, &str)],
+) -> Result<Vec<u8>, String> {
     std::fs::write(
         root.join("app.json"),
         r#"{"app":{"id":"test.app","name":"Board"}}"#,
@@ -53,6 +60,13 @@ fn seeded_live_gtk_only_admits_declared_state_and_owned_commands() {
         SLOTS,
     )
     .unwrap();
+    let watched = SOURCE.replace(
+        "  view:\n",
+        "  action seen(e: IntersectionObserverEntry):\n    count = count + 1\n  view:\n",
+    );
+    let watched = watched.replacen("press=", "intersect=seen press=", 1);
+    assert_ne!(watched, SOURCE);
+    package(&watched, SLOTS).unwrap();
     assert!(package(&SOURCE.replace("deliveryCheck()", "setScheme()"), SLOTS).is_err());
     assert!(package(SOURCE, &[]).is_err());
     assert!(package(SOURCE, &[("count", "")]).is_err());

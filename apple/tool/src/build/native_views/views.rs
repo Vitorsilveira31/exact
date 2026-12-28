@@ -9,10 +9,11 @@ use exact_module_schema::{
 };
 use std::fmt::Write;
 
-fn raw_string(ty: &TypeRef) -> bool {
+fn raw_string(schema: &ModuleSchema, ty: &TypeRef) -> bool {
     match ty {
         TypeRef::Id { .. } | TypeRef::String { .. } | TypeRef::Bytes { .. } => true,
-        TypeRef::Option { inner } => raw_string(inner),
+        TypeRef::Named { name } => schema.enums.iter().any(|e| e.name == *name),
+        TypeRef::Option { inner } => raw_string(schema, inner),
         _ => false,
     }
 }
@@ -54,7 +55,7 @@ pub(super) fn emit(schema: &ModuleSchema, module: &str, provider_type: &str, out
         let keys = view
             .props
             .iter()
-            .filter(|f| !raw_string(&f.ty))
+            .filter(|f| !raw_string(schema, &f.ty))
             .map(|f| format!("{:?}", f.name))
             .collect::<Vec<_>>()
             .join(", ");

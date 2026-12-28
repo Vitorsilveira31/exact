@@ -1,7 +1,8 @@
-//! Regression tests for `CoreEngine::deliver_batch`.
+//! Regression tests for how `CoreEngine` delivers replies, alone and in a batch.
 use exact_core_engine::{CoreEngine, HostInputs};
 use exact_engine_api::{
-    Acknowledgement, Engine, FailureKind, Metrics, Reply, StyledPlatform, Verdict, Viewport,
+    Acknowledgement, Answered, Engine, Event, FailureKind, Metrics, Question, Reply,
+    StyledPlatform, Verdict, Viewport,
 };
 use exact_scene::Snapshot;
 
@@ -219,5 +220,86 @@ fn member_turns_keep_each_path_in_order_across_a_window_change() {
             assert_eq!(write.slot, "files");
             assert_eq!(write.value, serde_json::to_string(&expected).unwrap());
         }
+    }
+}
+
+#[test]
+fn a_reply_that_is_an_enum_lands_and_a_value_outside_it_fails() {
+    let plan = contract::compile(
+        r#"enum Kind = "saved" | "kept"
+source store(kind: Kind) -> Kind:
+  url "https://example.test/{kind}"
+  method "POST"
+source all() -> Kind[]:
+  url "https://example.test/all"
+  method "POST"
+component App:
+  state last = "none"
+  mutation one as shape Kind then landed
+  mutation many as shape Kind[] then listed
+  mutation each as shape Kind parallel then received
+  action storeOne:
+    send one = store("kept")
+  action storeMany:
+    send many = all()
+  action storeEach:
+    send each = store("kept")
+  action landed:
+    last = one ?? "none"
+  action listed:
+    last = `${(many ?? []).length}`
+  action received(kind):
+    last = kind == "saved" ? "each saved" : "each kept"
+  view:
+    column:
+      button "One" press=storeOne testId="one"
+      button "Many" press=storeMany testId="many"
+      button "Each" press=storeEach testId="each"
+      text (failed(one) ? "failed" : last) testId="last"
+"#,
+    )
+    .unwrap();
+    let mut engine = make_engine(&plan, 1);
+    engine.open("/").unwrap();
+    let settle = |engine: &mut CoreEngine| {
+        while let Some(revision) = engine.take_revision().unwrap() {
+            assert_eq!(engine.acknowledge(receipt(&revision)), Verdict::Accepted);
+        }
+    };
+    let find = |engine: &mut CoreEngine, id: &str| {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("no node {id}");
+        };
+        node
+    };
+    settle(&mut engine);
+    for (send, body, shown) in [
+        ("one", r#""saved""#, "saved"),
+        ("many", r#"["kept","saved"]"#, "2"),
+        ("each", r#""saved""#, "each saved"),
+        ("one", r#""lost""#, "failed"),
+    ] {
+        let node = find(&mut engine, send);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted, "{send}");
+        let [work] = engine.take_work().try_into().ok().expect("one request");
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![],
+            body: body.as_bytes().to_vec(),
+        };
+        assert_eq!(
+            engine.deliver(&work.capability, reply),
+            Verdict::Accepted,
+            "{send} {body}"
+        );
+        settle(&mut engine);
+        let node = find(&mut engine, "last");
+        assert_eq!(
+            engine.sync(Question::Text { node }).unwrap(),
+            Answered::Texts(vec![shown.into()]),
+            "{send} {body}"
+        );
     }
 }

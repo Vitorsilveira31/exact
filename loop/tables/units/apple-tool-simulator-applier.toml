@@ -1,11 +1,17 @@
-check = """cargo test -p exact-apple-tool --test simulator --test orientationlock -- --ignored --exact --test-threads=1 \
-    fixtures::applier_fixtures orientationlock_matches_hostless_masks_and_rotates_both_ways"""
+check = """cargo test -p exact-apple-tool --test simulator --test navigation_phase --test resident_sources \
+    -- --ignored --exact --test-threads=1 \
+    field_turn::field_lifetime::focus_checks_the_editor_and_its_authored_ancestors \
+    resident_stamps_named_icons_for_the_selected_device_family \
+    audio::a_player_reports_to_its_app_and_takes_a_seek"""
 
-exclusive = ["simulator", "target/skelios/simulator-notes-development"]
+builds = "Build core archives with the generated links for each simulator app."
+exclusive = ["simulator", "cache:apple-session"]
 
-prebuilt = ["cache:apple-simulator"]
+prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
 
 gate = false
+daily = true
+hourly_seconds = 6700.0
 platform = "macos"
 
 package = "exact-apple-tool"
@@ -14,4 +20,4 @@ paths = ["apple", "scene", "engine"]
 
 requires = ["xcrun --find simctl"]
 
-reason = "Compare UIKit updates with a fresh mount and scene frames. Rotate the simulator both ways and compare the supported orientations with the hostless engine."
+reason = "Check editor focus through ancestors, stamped icons, playback and seeking on the simulator."

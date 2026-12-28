@@ -1,13 +1,13 @@
 //! Interruptible transport for private, non-replayable browser tests.
 use super::*;
-use exact_session::cli::web_test::{Browser, PageRequest, Problem, Unset};
-use exact_session::test_driver::signed_out;
+use exact_session::cli::web_test::{Browser, CallStep, PageRequest, Plan, Problem, Unset};
 use exact_session_host::{CapabilityInfo, Completion as Reply, Ticket, Work};
 use rustix::{
     event::{poll, PollFd, PollFlags},
     fs::{fcntl_getfl, fcntl_setfl, OFlags},
     process::{kill_process_group, test_kill_process_group, Pid, Signal},
 };
+use serde_json::{json, Value};
 use std::{
     io::ErrorKind,
     os::fd::AsFd,
@@ -15,6 +15,13 @@ use std::{
 };
 
 impl Browser for Web {
+    fn plan(&self) -> Result<&Plan, String> {
+        let settings = self.settings.as_ref();
+        Ok(&settings.ok_or("the page has no plan")?.plan)
+    }
+    fn streams(&self) -> &[String] {
+        self.settings.as_ref().map_or(&[], |s| &s.streams)
+    }
     fn stored(&self, name: &str, value: &str) -> Result<(String, bool, String), Problem> {
         let at = format!("stored {name}");
         let settings = (self.settings.as_ref())
@@ -31,22 +38,19 @@ impl Browser for Web {
             .map_err(|why| Problem::Failed(format!("{at} {why}")))?;
         Ok((key, window, text))
     }
-    fn configure(&mut self, launch: &serde_json::Value) -> Result<(), Unset> {
+    fn configure(&mut self, launch: &Value) -> Result<(), Unset> {
         if self.pipe_failed || !matches!(self.child.try_wait(), Ok(None)) {
             self.restart_test()?;
         }
         let accounts: Vec<_> = (self.settings.iter())
             .flat_map(|settings| settings.accounts())
-            .filter_map(|(name, method, url)| {
-                let reply = signed_out(name)?;
-                Some(serde_json::json!({"name":name,"method":method,"url":url,"reply":reply}))
-            })
+            .map(|(name, method, url)| json!({"name":name,"method":method,"url":url}))
             .collect();
         let mut launch = launch.clone();
         if !accounts.is_empty() {
             launch["accounts"] = accounts.into();
         }
-        let mut bytes = serde_json::to_vec(&serde_json::json!({"launch":launch})).unwrap();
+        let mut bytes = serde_json::to_vec(&json!({"launch":launch})).unwrap();
         bytes.push(b'\n');
         let reply = self.transact(&bytes)?;
         if reply["configured"] != true {
@@ -61,7 +65,7 @@ impl Browser for Web {
         Ok(())
     }
     fn next_request(&mut self, rest: bool) -> Result<Option<PageRequest>, String> {
-        let mut reply = self.ask(&serde_json::json!({"next_request":{"rest":rest}}))?;
+        let mut reply = self.ask(&json!({"next_request":{"rest":rest}}))?;
         let request = &mut reply["request"];
         if request.is_null() {
             return Ok(None);
@@ -70,26 +74,47 @@ impl Browser for Web {
             serde_json::from_value(request["work"].take()).map_err(|e| e.to_string())?;
         Ok(Some(PageRequest {
             live: request["live"] == true,
-            stream: request["stream"] == true,
+            stream: (request.get("stream")).map(|index| index.as_u64().map(|i| i as usize)),
+            imported: request["imported"] == true,
+            awaited: request["awaited"].as_bool(),
             work,
         }))
     }
     fn answer(&mut self, ticket: Ticket, reply: &Reply) -> Result<bool, String> {
-        let answer = serde_json::json!({"answer_request":{"ticket":ticket,"reply":reply}});
+        let answer = json!({"answer_request":{"ticket":ticket,"reply":reply}});
         Ok(self.ask(&answer)?["answered"] == true)
     }
-}
-
-impl Web {
-    fn ask(&mut self, record: &serde_json::Value) -> Result<serde_json::Value, String> {
+    fn call(&mut self, ticket: Ticket, step: CallStep) -> Result<(), String> {
+        let mut answer = json!({"ticket":ticket});
+        match step {
+            CallStep::Run => answer["run"] = json!(true),
+            CallStep::Own => {}
+            CallStep::Value(value) => answer["value"] = value,
+            CallStep::Failure(failure) => {
+                answer["failure"] = json!({"code":failure.source_code,"message":failure.message})
+            }
+        }
+        self.ask(&json!({"answer_call":answer})).map(drop)
+    }
+    fn live(&mut self) -> Result<Vec<Ticket>, String> {
+        let live = self.ask(&json!({"live_requests":true}))?["live"].take();
+        serde_json::from_value(live).map_err(|e| e.to_string())
+    }
+    fn ask(&mut self, record: &Value) -> Result<Value, String> {
         let reply = self.transact(format!("{record}\n").as_bytes())?;
         match reply["error"].as_str() {
             Some(why) => Err(why.trim_start_matches("Error: ").into()),
             None => Ok(reply),
         }
     }
+}
 
-    pub fn launch_test(app: &Path, dir: &Path, cancel: Arc<AtomicBool>) -> Result<Self, String> {
+impl Web {
+    pub fn launch_test(
+        app: &Path,
+        dir: &Path,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<Self, Unpublished> {
         if cancel.load(Ordering::Relaxed) {
             return Err("Test interrupted".into());
         }
@@ -146,7 +171,7 @@ impl Web {
         Ok(())
     }
 
-    pub(super) fn transact(&mut self, mut bytes: &[u8]) -> Result<serde_json::Value, String> {
+    pub(super) fn transact(&mut self, mut bytes: &[u8]) -> Result<Value, String> {
         let Some(cancel) = &self.test else {
             self.input
                 .write_all(bytes)

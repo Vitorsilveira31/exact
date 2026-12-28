@@ -1,0 +1,11 @@
+component App:
+  state count = 0
+  action save:
+    count = count + 1
+  view:
+    column gap=12:
+      for label in ["Draft", "Report"] key=label:
+        row:
+          button label press=save interestfor="tip" aria-describedby="tip" testId=label
+          text ("Save " + label) id="tip" role="tooltip" popover="hint"
+      text `Saved ${count}` testId="count"

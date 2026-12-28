@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-sort = { path = "../../kernel/sort" }
 exact-layout-unit = { path = "../unit" }
 exact-layout = { path = "../api" }
 exact-layout-block = { path = "../block" }

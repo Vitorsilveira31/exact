@@ -10,20 +10,37 @@ pub(super) struct Opener {
     after: usize,
 }
 
+/// Where a dialog with `bind` is between two items. The host reports a close after the
+/// opening it ends, so the event can arrive when the state already holds the next item.
+#[derive(Clone, Copy, PartialEq)]
+enum Turnover {
+    /// The engine closed the dialog. Its `close` event still belongs to the item.
+    Closing,
+    /// The engine opened the dialog again. The host still presents the last opening.
+    Leaving,
+    /// The host has not presented the dialog since the engine opened it.
+    Opening,
+}
+
 #[derive(Default)]
 pub(super) struct DialogState {
     pub(super) selected: bool,
+    /// Whether the plan has a dialog with `bind`.
+    binds: bool,
     pending: Vec<DialogCommand>,
     #[cfg(exact_invokers)]
     pub(super) openers: Vec<Opener>,
     pub(super) in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
     pub(super) presented: Vec<Node>,
+    turnovers: Vec<(Node, Turnover)>,
+    #[cfg(test)]
+    pub(super) bind_checks: core::cell::Cell<usize>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) pan_interrupted: bool,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
     pub(super) invoker_shows: Vec<(Node, bool)>,
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub(super) live_request: Option<u64>,
+    pub(super) live_request: Option<(u64, bool)>,
 }
 
 impl DialogState {
@@ -42,12 +59,20 @@ impl DialogState {
         self.openers.clear();
         self.in_flight = None;
         self.presented.clear();
+        self.turnovers.clear();
         #[cfg(all(exact_canvas_pans, exact_dialogs))]
         {
             self.pan_interrupted = false;
             self.invoker_shows.clear();
             self.live_request = None;
         }
+    }
+}
+
+fn turn_over(turnovers: &mut Vec<(Node, Turnover)>, node: Node, next: Turnover) {
+    match turnovers.iter_mut().find(|(id, _)| *id == node) {
+        Some((_, now)) => *now = next,
+        None => turnovers.push((node, next)),
     }
 }
 
@@ -60,12 +85,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let required = self.view.sites.modal_back
             || exact_core_plan::direct_dialog_commands_required(&self.plan);
         self.view.dialogs.selected = required;
+        self.view.dialogs.binds = required && exact_core_plan::binds_dialog(&self.plan);
         // An attached window has already selected its guards in attach_app.
         if self.window.app.is_none() {
             self.select_declared_back_guards();
         }
         if let Some(session) = self.session.as_mut().filter(|_| required) {
-            session.select_dialog_commands(&self.links);
+            session.select_dialog_commands(self.admitted.links());
         }
         Ok(required)
     }
@@ -78,7 +104,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub(super) fn sync_dialog_open(&mut self) {
         self.view.dialogs.clear_open();
         if let Some(session) = self.session.as_mut().filter(|_| self.view.dialogs.selected) {
-            session.select_dialog_commands(&self.links);
+            session.select_dialog_commands(self.admitted.links());
         }
     }
 
@@ -223,23 +249,71 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let session = self.session.as_ref().expect("mounted dialog target");
         let live = |(node, g)| session.shown_target(&self.view.numbers, node, g).is_some();
         let scene = self.view.scene.snapshot();
+        // Its host knows whether the search of a header is open (LLP 1263.002 D1).
+        let is_search = |id| {
+            scene
+                .item(id)
+                .is_some_and(|item| item.node.kind == Kind::Field as u32)
+                && scene.row::<exact_scene::ChromeItem>(id).is_some()
+        };
         let is_sheet = |id| {
             cfg!(exact_host_appkit)
                 && matches!(scene.row::<exact_scene::Dialog>(id), Some((r, _)) if r.kind == 1)
         };
+        let mut bound = Vec::new();
+        // An opening that a later one replaces in the same batch is never sent. Its `close`
+        // event could not be told from that of the last opening.
+        let mut shows = Vec::new();
+        if self.view.dialogs.binds {
+            let dialogs = &self.view.dialogs;
+            let targets = dialogs.pending.iter().map(|c| c.target);
+            let targets = targets.chain(dialogs.turnovers.iter().map(|&(node, _)| node));
+            bound.extend(targets.filter(|&node| self.is_bound(node)));
+            let modal = |c: &&DialogCommand| c.action == DialogAction::ShowModal;
+            let openings = dialogs.pending.iter().filter(modal).map(|c| c.target);
+            shows.extend(openings.filter(|node| bound.contains(node)));
+        }
         let dialogs = &mut self.view.dialogs;
+        let turnovers = &mut dialogs.turnovers;
+        turnovers.retain(|(node, _)| bound.contains(node));
         // Only the host can tell whether a named anchor is visible and attached.
         // Keep a distinct fallback until a window show or a confirmed presentation.
         let mut open: Vec<_> = dialogs.presented.iter().map(|&id| (id, None)).collect();
+        // A close also withdraws an opening that the host still holds back.
+        let waiting = turnovers.iter().filter(|(_, t)| *t == Turnover::Opening);
+        open.extend(waiting.map(|&(id, _)| (id, None)));
         dialogs.pending.retain(|command| {
             let id = command.target;
             let dead = |p: PopoverTarget| !live((id, p.generation)) || !p.source.is_none_or(live);
             if command.popover.is_some_and(dead) {
                 return false;
             }
+            if command.action == DialogAction::ShowModal {
+                if let Some(at) = shows.iter().position(|&node| node == id) {
+                    shows.swap_remove(at);
+                    if shows.contains(&id) {
+                        return false;
+                    }
+                }
+            }
             let source = command.popover.and_then(|p| p.source);
             let pos = open.iter().position(|&(node, _)| node == id);
+            let closing = turnovers.contains(&(id, Turnover::Closing));
             match (command.action, pos) {
+                (DialogAction::ShowModal, _)
+                    if (pos.is_none() || closing) && bound.contains(&id) =>
+                {
+                    let leaving = dialogs.presented.contains(&id);
+                    let next = [Turnover::Opening, Turnover::Leaving][usize::from(leaving)];
+                    turn_over(turnovers, id, next);
+                }
+                (Close, Some(_)) if bound.contains(&id) => {
+                    turn_over(turnovers, id, Turnover::Closing);
+                }
+                _ => {}
+            }
+            match (command.action, pos) {
+                (Close, None) if closing || is_search(id) => {}
                 (Close | Hide, None) => return false,
                 (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
                 (Show, Some(i)) => open[i].1 = source,
@@ -251,6 +325,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             true
         });
+    }
+
+    /// Keep input eligibility in step with the presenter's choice of sheet or popover.
+    pub fn report_modal_panels(&mut self, _panels: &[(Node, u32)]) {
+        #[cfg(exact_popovers)]
+        if self.view.scene.report_modal_panels(_panels) {
+            self.view.covered.clear();
+        }
     }
 
     /// Resolve and take any queued native dialog commands for a companion publisher.
@@ -300,9 +382,29 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// A pending invoker uses the policy that will be projected after due work.
+    /// `popover` says that the dialog was opened as one.
     #[cfg(all(exact_canvas_pans, exact_dialogs))]
-    pub fn check_live_request(&mut self, request: u64) {
-        self.view.dialogs.live_request = Some(request);
+    pub fn check_live_request(&mut self, request: u64, popover: bool) {
+        self.view.dialogs.live_request = Some((request, popover));
+    }
+
+    /// Whether the dialog of a live request can still be asked to close.
+    #[cfg(all(exact_canvas_pans, exact_dialogs))]
+    pub(super) fn takes_live_request(&self, node: u32, _popover: bool) -> bool {
+        self.with_input_scene(|scene| {
+            let Some((row, _)) = scene.row::<exact_scene::Dialog>(node) else {
+                return false;
+            };
+            let closedby = row.closedby;
+            #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+            let closedby = if _popover {
+                self.popover_closedby(row)
+            } else {
+                closedby
+            };
+            row.commanded != 0 && closedby != 0
+        })
+        .unwrap_or(false)
     }
 
     /// If an earlier transition wins after due work, leave the request in the host
@@ -405,6 +507,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .any(|&(id, modal)| self.dialog_can_open(id, false, modal))
     }
 
+    /// Whether an item opens the dialog (LLP 1259.003).
+    fn is_bound(&self, node: Node) -> bool {
+        #[cfg(test)]
+        self.view.dialogs.bind_checks.update(|count| count + 1);
+        let close = self
+            .mounted_node(node)
+            .and_then(|(session, id)| session.handler_row(id, EventKind::Close));
+        close.is_some_and(|row| exact_core_plan::closes_bound_dialog(&self.plan, &row))
+    }
+
+    /// Whether a `close` event ends an opening whose item the state no longer holds.
+    pub(super) fn retires_close(&mut self, node: Node) -> bool {
+        if !self.view.dialogs.binds {
+            return false;
+        }
+        self.collect_dialog_commands();
+        let dialogs = &mut self.view.dialogs;
+        let last = dialogs.pending.iter().rfind(|c| c.target == node);
+        if last.is_some_and(|c| c.action == DialogAction::ShowModal) {
+            return self.is_bound(node);
+        }
+        let turnovers = &mut dialogs.turnovers;
+        let Some(at) = turnovers.iter().position(|&(id, _)| id == node) else {
+            return false;
+        };
+        let turnover = turnovers[at].1;
+        if turnover != Turnover::Opening {
+            turnovers.swap_remove(at);
+        }
+        turnover != Turnover::Closing
+    }
+
     /// A queued Back invocation also fences dismissal before its revision is taken.
     pub fn has_pending_dialog_show(&self) -> bool {
         let (d, s) = (&self.view.dialogs, DialogAction::ShowModal);
@@ -414,6 +548,48 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let fl = d.in_flight.as_ref().map_or(&[][..], |(_, c)| c);
         d.pending.iter().chain(fl).any(|c| c.action == s)
+    }
+
+    /// As `set_presented_dialogs`, for a companion that holds the `parked` inputs.
+    pub fn present_dialogs<'a>(
+        &mut self,
+        open: &[Node],
+        parked: impl Iterator<Item = &'a mut ParkedInput>,
+    ) {
+        let dialogs = &mut self.view.dialogs;
+        let shown = |node: &Node| dialogs.presented.contains(node);
+        let mut opened = Vec::new();
+        dialogs.turnovers.retain_mut(|(node, turnover)| {
+            if open.contains(node) {
+                if shown(node) && *turnover != Turnover::Opening {
+                    return true;
+                }
+                opened.push(*node);
+                return false;
+            }
+            if *turnover == Turnover::Leaving {
+                *turnover = Turnover::Opening;
+            }
+            true
+        });
+        dialogs.presented = open.to_vec();
+        if opened.is_empty() {
+            return;
+        }
+        // The new opening can reuse both the node and its generation. Any close that already
+        // waits belongs to an earlier opening. Keep its turn.
+        let queue = self.queue.iter_mut();
+        for queued in queue.chain(parked.map(|input| &mut input.item)) {
+            let input = match &queued.event {
+                Event::Shown { input, .. } => input.as_ref(),
+                event => event,
+            };
+            if matches!(input, Event::Native { target, kind, .. }
+                if opened.contains(&target.node) && *kind == exact_scene::NativeEvent::Close)
+            {
+                queued.delivery = NativeDelivery::RetiredClose;
+            }
+        }
     }
 
     /// True when `Event::Back` on the live stack top will intercept through an active back guard.
@@ -439,7 +615,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn set_presented_dialogs(&mut self, open: &[Node]) {
-        self.view.dialogs.presented = open.to_vec();
+        self.present_dialogs(open, core::iter::empty());
     }
 }
 

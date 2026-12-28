@@ -1,12 +1,19 @@
+use exact_apple_stamp::{
+    classify::Target,
+    stamp::{assemble, StampRequest, StampResult, Tools},
+    SdkTarget,
+};
 use exact_apple_tool::{
-    build::resident::Resident,
+    build::{dev_host, module_pack, resident},
     interactive::{self, HumanSimulator},
-    root,
+    root, sign,
     simulator::{self, Simulator},
 };
+use resident::Resident;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
-use std::sync::mpsc;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
 use std::time::Duration;
 
 const APP: &str = r#"type Word = {
@@ -31,32 +38,33 @@ component App:
   action keep:
     send saved = desk.save(loud)
   view:
-    text loud
+    text loud overflow-wrap="anywhere"
 "#;
 
-/// The write carries the read's answer after `app.ts` changes it, so its body shows that
-/// the host sent a request, delivered the answer and ran the code without a session's client.
-#[test]
-#[ignore = "launches the interactive iOS host on a simulator against a local server"]
-fn prebuilt_interactive_host_sends_requests_and_runs_app_code() {
-    let dir = root().join(format!("target/interactive-http-{}", std::process::id()));
-    let app = dir.join("app");
-    std::fs::create_dir_all(&app).unwrap();
+const SHOUT: &str = "export const shout = (word: string): string => word.toUpperCase();\n";
+
+/// A function that awaits the module, up to the text it answers.
+const METER: &str = "import { read } from \"local/meter\";
+export const shout = async (word: string): Promise<string> => `";
+
+/// The write, sent by `app.ts` in place of the Contract source.
+const POST: &str = r#"import { fetch } from "exact:http";
+export const grants = "net.fetch ORIGIN";
+export function post(word: string): { saved: string } {
+  const reply = fetch("ORIGIN/save", { method: "POST", body: JSON.stringify({ word }) });
+  return { saved: String(reply.status) };
+}
+"#;
+
+/// Write the app and answer its two requests.
+fn serve(app: &Path, code: &str) -> Receiver<(String, String)> {
+    std::fs::create_dir_all(app).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
-    for (name, text) in [
-        ("app.contract", APP.replace("ORIGIN", &origin)),
-        (
-            "app.ts",
-            "export const shout = (word: string): string => word.toUpperCase();\n".into(),
-        ),
-        (
-            "app.json",
-            r#"{"app":{"id":"org.example.interactive","name":"Interactive"}}"#.into(),
-        ),
-    ] {
-        std::fs::write(app.join(name), text).unwrap();
-    }
+    std::fs::write(app.join("app.contract"), APP.replace("ORIGIN", &origin)).unwrap();
+    std::fs::write(app.join("app.ts"), code.replace("ORIGIN", &origin)).unwrap();
+    let manifest = r#"{"app":{"id":"org.example.interactive","name":"Interactive"}}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
     let (sent, received) = mpsc::channel();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -95,9 +103,11 @@ fn prebuilt_interactive_host_sends_requests_and_runs_app_code() {
             }
         }
     });
+    received
+}
 
-    Resident::preflight_interactive("dev-interactive", &app).unwrap();
-    let publication = Resident::launch_live("dev-interactive", &dir.join("out"), &app).unwrap();
+/// Launch the bundle on a simulator of its own. Answer the body of its write.
+fn written(bundle: &Path, identifier: &str, received: &Receiver<(String, String)>) -> String {
     let mut device = Simulator::named(&format!("interactive-http-{}", std::process::id())).unwrap();
     let pin = simulator::pin();
     let sim = HumanSimulator {
@@ -107,18 +117,177 @@ fn prebuilt_interactive_host_sends_requests_and_runs_app_code() {
         state: "Booted".into(),
         device_type: pin.device_type.into(),
     };
-    interactive::launch_interactive(&sim, &publication, "exact3:///")
+    interactive::launch_bundle(&sim, bundle, identifier, "exact3:///")
         .unwrap()
         .expect("interactive launch returned a PID");
     let limit = Duration::from_secs(20);
     let requests = [received.recv_timeout(limit), received.recv_timeout(limit)];
-    simulator::simctl(&["terminate", &sim.udid, &publication.identifier]).unwrap();
+    simulator::simctl(&["terminate", &sim.udid, identifier]).unwrap();
     device.delete().unwrap();
-    drop(publication);
-    std::fs::remove_dir_all(&dir).unwrap();
     let [read, write] = requests.map(|request| request.expect("the app sent no request"));
     assert_eq!(read.0, "GET /word HTTP/1.1");
     assert_eq!(write.0, "POST /save HTTP/1.1");
     let body: serde_json::Value = serde_json::from_str(&write.1).unwrap();
-    assert_eq!(body, serde_json::json!({"word": "TEA"}));
+    body["word"].as_str().unwrap().into()
+}
+
+/// The write carries the read's answer after `app.ts` changes it, so its body shows that
+/// the host sent a request, delivered the answer and ran the code without a session's client.
+#[test]
+#[ignore = "launches the interactive iOS host on a simulator against a local server"]
+fn prebuilt_interactive_host_sends_requests_and_runs_app_code() {
+    let dir = root().join(format!("target/interactive-http-{}", std::process::id()));
+    let app = dir.join("app");
+    let received = serve(&app, SHOUT);
+    Resident::preflight_interactive("dev-interactive", &app).unwrap();
+    let publication = Resident::launch_live("dev-interactive", &dir.join("out"), &app).unwrap();
+    let word = written(&publication.bundle, &publication.identifier, &received);
+    drop(publication);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(word, "TEA");
+}
+
+/// A module's Swift. It answers with a number from C++, a text of a package in the app and one of
+/// a resource bundle.
+const PROVIDER: &str = r#"import ExactAppModules
+import struct ExactModules.CallContext
+import Foundation
+import MeterKit
+
+final class MeterModule: ExactModule {
+    func read(context: CallContext, args: LocalMeter_ReadArgs) async throws -> String {
+        let file = Bundle.main.url(forResource: "Ink.bundle/version", withExtension: "txt")!
+        return try reading() + String(contentsOf: file, encoding: .utf8)
+    }
+}
+"#;
+
+/// The body also carries an answer that `app.ts` awaits from the app's own Swift, and `app.ts`
+/// sends it through `exact:http`. An edit to `app.ts` or a resource changes it without changing
+/// the executable. A second launch finds the module SDK of the first.
+#[test]
+#[ignore = "packs the simulator module SDK and launches an app linked with it"]
+fn prebuilt_module_host_sends_requests_and_runs_app_code_beside_swift() {
+    let dir = root().join(format!("target/module-http-{}", std::process::id()));
+    let app = dir.join("app");
+    let received = serve(&app, &format!("{METER}${{await read()}}`;\n{POST}"));
+    let edit = |file: &str, from: &str, to: &str| {
+        let text = std::fs::read_to_string(app.join(file)).unwrap();
+        assert!(text.contains(from), "{file}: {from}");
+        std::fs::write(app.join(file), text.replace(from, to)).unwrap();
+    };
+    edit("app.contract", "desk.save(loud)", "post(loud)");
+    let manifest =
+        r#"{"app":{"id":"org.example.modules","name":"Modules"},"packages":["local/meter"]}"#;
+    std::fs::write(app.join("app.json"), manifest).unwrap();
+    for (name, text) in exact_module_schema::local::install::starter("meter") {
+        let path = app.join("modules/meter").join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let package = |name: &str, targets: &str| {
+        format!(
+            r#"// swift-tools-version: 6.0
+import PackageDescription
+let package = Package(name: "{name}", products: [.library(name: "{name}", targets: ["{name}"])],
+  {targets})
+"#
+        )
+    };
+    let uses = r#"dependencies: [.package(path: "../../Packages/Lexicon")],
+  targets: [.target(name: "MeterKit", dependencies: ["Lexicon", "CScore"]), .target(name: "CScore")],
+  cxxLanguageStandard: .cxx17"#;
+    let lexicon = "modules/meter/ios/Packages/Lexicon/Sources/Lexicon/Lexicon.swift";
+    let version = "modules/meter/ios/Resources/Ink.bundle/version.txt";
+    for (name, text) in [
+        ("modules/meter/ios/Meter.swift", PROVIDER.into()),
+        (
+            "modules/meter/ios/SDK/MeterKit/Package.swift",
+            package("MeterKit", uses),
+        ),
+        (
+            "modules/meter/ios/SDK/MeterKit/Sources/MeterKit/MeterKit.swift",
+            "import CScore\nimport Lexicon\npublic func reading() -> String { \"\\(score()) \" + answer() }\n"
+                .into(),
+        ),
+        (
+            "modules/meter/ios/SDK/MeterKit/Sources/CScore/include/Score.h",
+            "#define SCALE 7\n#ifdef __cplusplus\nextern \"C\"\n#endif\nint score(void);\n".into(),
+        ),
+        (
+            "modules/meter/ios/SDK/MeterKit/Sources/CScore/Score.cpp",
+            "#include \"Score.h\"\n#include <vector>\nint score(void) { return std::vector<int>(SCALE).size(); }\n"
+                .into(),
+        ),
+        (
+            "modules/meter/ios/Packages/Lexicon/Package.swift",
+            package("Lexicon", r#"targets: [.target(name: "Lexicon")]"#),
+        ),
+        (
+            lexicon,
+            "public func answer() -> String { \"from the first lexicon \" }\n".into(),
+        ),
+        (version, "1".into()),
+    ] {
+        let path = app.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let launch = |prepare: &dyn Fn()| {
+        dev_host::checkout_pack(&app, || {
+            prepare();
+            Ok(())
+        })
+        .unwrap()
+    };
+    let pack = launch(&|| ());
+    assert_eq!(
+        launch(&|| panic!("the second launch built another SDK")),
+        pack
+    );
+    let executable = module_pack::SimulatorLink::default();
+    let build = |out: &str| -> StampResult {
+        assemble(
+            &StampRequest {
+                app_dir: &app,
+                host_pack_dir: &pack,
+                out_dir: &dir.join(out),
+                sdk: SdkTarget::Simulator,
+                host_target: Target::MacArm64,
+                host_env: resident::simulator_environment(),
+                expected_commit: None,
+                allow_unpinned_host_pack: false,
+                bundle_id_override: None,
+                version_override: None,
+                build_number_override: None,
+                part_pin: None,
+            },
+            |_| {},
+            Tools {
+                link: Some(&|input| executable.link(input)),
+                prepare_signer: Some(&|_| sign::simulator(true)),
+                ..Default::default()
+            },
+        )
+        .unwrap()
+    };
+    let first = build("first");
+    edit("app.ts", "${await read()}", "${word} ${await read()}");
+    edit(version, "1", "2");
+    let second = build("second");
+    let product = &second.product;
+    let word = written(&product.bundle, &product.identifier, &received);
+    edit(lexicon, "first", "second");
+    std::fs::remove_dir_all(app.join("modules/meter/ios/Resources")).unwrap();
+    let third = build("third").product.bundle;
+    let names = std::fs::read_dir(&third).unwrap();
+    let mut names = names.map(|entry| entry.unwrap().file_name());
+    assert!(!names.any(|name| name == "Ink.bundle"));
+    let linked = std::fs::read(third.join(product.bundle.file_stem().unwrap())).unwrap();
+    let text = b"from the second lexicon";
+    assert!(linked.windows(text.len()).any(|bytes| bytes == text));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let digest = |built: &StampResult| built.cohort.executable_sha256.clone();
+    assert_eq!(digest(&first), digest(&second));
+    assert_eq!(word, "tea 7 from the first lexicon 2");
 }

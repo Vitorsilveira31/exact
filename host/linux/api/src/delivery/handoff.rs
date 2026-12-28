@@ -23,7 +23,6 @@ impl Handoff {
             || !p.sequences.is_empty()
             || !p.mutations.is_empty()
             || !p.fetches.is_empty()
-            || !p.component_use_actions.is_empty()
             || exact_core_link::reader::selected(p)
             || p.sources.iter().any(|s| !allowed(p.str(s.name)))
             || p.resources.iter().any(|r| !allowed(p.str(r.source)))
@@ -36,12 +35,10 @@ impl Handoff {
             return Err("Use a local release with ordinary controls, exactDelivery and optional viewport reads for live GTK delivery.".into());
         }
         if exact_core_plan::any_command(p, |name, n| {
-            !matches!(
-                (name, n),
-                ("deliveryCheck" | "deliveryActivate", 0) | ("setScheme", 1)
-            )
+            !crate::recolours(name, n)
+                && !matches!((name, n), ("deliveryCheck" | "deliveryActivate", 0))
         }) {
-            return Err("Use only deliveryCheck(), deliveryActivate() and setScheme(mode) in a live GTK release.".into());
+            return Err("Use only deliveryCheck(), deliveryActivate(), setScheme(scheme) and setMode(axis, value) in a live GTK release.".into());
         }
         let names = root_slots(p).map(|(name, _)| name).collect::<Vec<_>>();
         if self.slots.len() != names.len()
@@ -120,7 +117,7 @@ pub fn decode_live(bytes: &[u8]) -> Result<(App, Plan), String> {
         .position(|c| *c == b'\n')
         .ok_or("missing live GTK state contract")?;
     let contract = serde_json::from_slice(&body[..split]).map_err(|e| e.to_string())?;
-    let plan = Plan::decode_runtime(&body[split + 1..]).map_err(|e| format!("{e:?}"))?;
+    let plan = Plan::decode(&body[split + 1..]).map_err(|e| format!("{e:?}"))?;
     header.app.payload = Some(Payload::Live(contract));
     Ok((validate_header::<false, true>(header, &plan)?, plan))
 }

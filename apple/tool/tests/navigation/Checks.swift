@@ -299,60 +299,6 @@ final class NavigationChecks {
     }
     if covered { check(h.contentRect == h.bounds, "cover includes safe area") }
   }
-  private func checkCard(
-    _ host: SessionView, _ list: UIScrollView, _ heading: UILabel, _ page: UIView
-  ) {
-    guard let snapshot = host.snapshot,
-      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
-        $0.text == "Trail" && $0.isDescendant(of: list)
-      }),
-      let text = snapshot.node(label.tag), let row = snapshot.node(snapshot.parent(label.tag))
-    else {
-      check(false, "missing pushed card")
-      return
-    }
-    // Use the same controller and allocation so both lists inherit the same margins.
-    let layout = UICollectionViewCompositionalLayout.list(using: .init(appearance: .insetGrouped))
-    let native = UICollectionView(
-      frame: list.convert(list.bounds, to: page), collectionViewLayout: layout)
-    native.alpha = 0
-    page.addSubview(native)
-    defer { native.removeFromSuperview() }
-    let cell = UICollectionView.CellRegistration<UICollectionViewListCell, String> {
-      cell, _, title in
-      var content = cell.defaultContentConfiguration()
-      content.text = title
-      cell.contentConfiguration = content
-    }
-    let source = UICollectionViewDiffableDataSource<Int, String>(collectionView: native) {
-      view, path, title in
-      view.dequeueConfiguredReusableCell(using: cell, for: path, item: title)
-    }
-    var data = NSDiffableDataSourceSnapshot<Int, String>()
-    data.appendSections([0])
-    data.appendItems(["Trail"])
-    source.applySnapshotUsingReloadData(data)
-    defer { withExtendedLifetime(source) {} }
-    native.layoutIfNeeded()
-    guard let item = native.cellForItem(at: IndexPath(item: 0, section: 0)) else {
-      check(false, "missing native card")
-      return
-    }
-    let margins = item.contentView.layoutMargins
-    let edge = item.convert(item.bounds, to: page).minX + margins.left
-    let title = label.convert(label.bounds, to: page).minX
-    let header = heading.convert(heading.bounds, to: page).minX
-    geometry.append([
-      "listStart": native.frame.minX,
-      "card": row.frame.width, "nativeCard": item.bounds.width,
-      "inset": text.frame.minX, "nativeInset": margins.left, "title": title, "header": header,
-      "nativeTitle": edge,
-    ])
-    check(abs(row.frame.width - item.bounds.width) <= 0.5, "card width")
-    check(abs(text.frame.minX - margins.left) <= 0.5, "inner cell margin")
-    check(abs(title - edge) <= 0.5, "row label edge")
-    check(abs(header - edge) <= 0.5, "section label edge")
-  }
   func next() {
     guard let h = host, !finished else { return }
     if let failure = h.failure {
@@ -398,9 +344,17 @@ final class NavigationChecks {
         "heading": heading.convert(heading.bounds, to: window).minY,
         "bar": bar.convert(bar.bounds, to: window).maxY,
       ])
-      guard argument("--pushed-list") != nil else { return finish() }
-      checkCard(h, list, heading, page)
-      PanelPush(self).start()
+      if argument("--pushed-scroll") != nil {
+        guard list.contentSize.height > window.bounds.height else { return finish() }
+        guard let (preview, _) = h.listAndHeading("Preview", in: page) else {
+          check(false, "missing preview")
+          return finish()
+        }
+        check(preview.contentSize.height > preview.bounds.height, "preview must scroll")
+        check(list.scrollsToTop && !preview.scrollsToTop, "only Peaks accepts a status bar tap")
+        return finish()
+      }
+      checkCard(h, list, heading, page) { PanelPush(self).start() }
       return
     }
     if argument("--automatic-route-insets") != nil {
@@ -459,6 +413,10 @@ final class NavigationChecks {
     }
     if argument("--heading-inset") != nil {
       headingInset(h)
+      return
+    }
+    if argument("--covered-header") != nil {
+      coveredHeader(h)
       return
     }
     if let mode = argument("--nested-sheet") {
@@ -757,44 +715,6 @@ final class NavigationChecks {
       check(pull.contentOffset.y == y, "bottom credit stopped top pull")
     }
   #endif
-  private func headingInset(_ host: SessionView) {
-    guard let window = host.window, let nav = host.navigation.values.first,
-      let scroll = nav.topViewController?.contentScrollView(for: .top),
-      let marker = button("Change padding"),
-      let label = host.views.values.compactMap({ $0 as? UILabel }).first(where: {
-        $0.text == "Peaks"
-      }),
-      let header = label.superview, header.isDescendant(of: scroll)
-    else {
-      check(false, "heading, marker or scroll missing")
-      finish()
-      return
-    }
-    if stage == 0 {
-      insetScroll = scroll
-      scroll.contentOffset.y = 200
-    }
-    let y = header.convert(header.bounds, to: window).minY
-    let edge = nav.navigationBar.convert(nav.navigationBar.bounds, to: window).maxY
-    geometry.append([
-      "width": window.bounds.width, "window": window.safeAreaInsets.top,
-      "rev": host.snapshot?.header.revision ?? 0,
-      "safe": scroll.safeAreaInsets.top,
-      "inset": scroll.adjustedContentInset.top, "offset": scroll.contentOffset.y,
-      "top": y, "bar": edge, "marker": marker.convert(marker.bounds, to: window).minY,
-    ])
-    check(
-      scroll === insetScroll && scroll.contentInsetAdjustmentBehavior == .automatic
-        && scroll.automaticallyAdjustsScrollIndicatorInsets,
-      "scroll identity or policy")
-    check(edge > 0 && abs(y - edge) <= 0.5, "heading at \(y), bar ends at \(edge)")
-    checkHeadingMotion(nav, header, marker, scroll, window, edge) {
-      if self.stage == 9 { return self.finish() }
-      marker.sendActions(for: .touchUpInside)
-      self.stage += 1
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.next() }
-    }
-  }
   private func nestedSheet(_ host: SessionView) {
     let steps: [(parent: CGFloat, child: CGFloat, root: CGFloat)] = [
       (0, 0, 0), (0, 13, 0), (23, 13, 0), (11, 13, 0),

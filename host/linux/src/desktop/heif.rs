@@ -34,12 +34,14 @@ impl Codec {
     }
 }
 
-pub(super) type Read = Box<dyn FnOnce() -> Option<Vec<u8>> + Send>;
+pub(super) type Read = Box<dyn FnOnce() -> Option<Arc<Vec<u8>>> + Send>;
 
 /// One picture on its way to the window's cache.
 pub(super) struct Load {
     pub source: String,
     pub serial: u64,
+    /// The device pixels that a large JPEG has to cover.
+    pub cover: (u32, u32),
     pub codec: Codec,
     pub events: Sender<Action>,
 }
@@ -54,35 +56,52 @@ impl Load {
 
     /// Take the bytes on a network worker. A photo leaves it free for the data reads.
     pub fn fetched(self, bytes: Option<Vec<u8>>) {
-        if !bytes.as_deref().is_some_and(api::heif) {
+        let bytes = bytes.map(Arc::new);
+        if !bytes.as_ref().is_some_and(|b| api::heif(b)) {
             return self.decode(bytes, EDGE);
         }
         let (source, serial, events) = (self.source.clone(), self.serial, self.events.clone());
         if !self.spawn(EDGE, Box::new(move || bytes)) {
-            let _ = events.send(Action::Image(source, serial, Loaded::Failed));
+            let _ = events.send(Action::Image(source, serial, Loaded::failed()));
         }
     }
 
-    fn decode(self, bytes: Option<Vec<u8>>, edge: u16) {
+    fn decode(self, bytes: Option<Arc<Vec<u8>>>, edge: u16) {
+        let read = bytes.is_some();
         let image = match bytes {
-            Some(bytes) if api::heif(&bytes) => {
-                let decode = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
-                match decode(&bytes, edge) {
-                    Ok((raster, natural)) => Loaded::Ready(raster, natural),
-                    Err(error) => {
-                        // What follows the address can be a secret.
-                        let address = self.source.split(['?', '#']).next().unwrap_or_default();
-                        eprintln!("Linux cannot show {address}: {error}");
-                        Loaded::Undecoded
+            Some(bytes) if api::heif(&bytes) => match api::heif_fits(&bytes) {
+                Ok(()) => {
+                    let decode = self.codec.0.lock().unwrap_or_else(PoisonError::into_inner);
+                    match decode(&bytes, edge) {
+                        Ok((raster, natural)) => Loaded::Ready(raster, natural, None),
+                        Err(error) => Loaded::Undecoded(error),
                     }
                 }
+                Err(error) => Loaded::Failed(error),
+            },
+            Some(bytes) => {
+                #[cfg(feature = "providers")]
+                let still = match api::own_file(self.source.trim_start_matches(raster::ICON)) {
+                    true => api::own_still(&bytes, self.cover),
+                    false => api::still(&bytes, self.cover),
+                };
+                #[cfg(not(feature = "providers"))]
+                let still = api::still(&bytes, self.cover);
+                match still {
+                    Ok(still) => {
+                        let again = still.more.then_some(bytes);
+                        Loaded::Ready(still.raster, still.natural, again)
+                    }
+                    Err(error) => Loaded::Failed(error),
+                }
             }
-            Some(bytes) => api::raster(&bytes).map_or(Loaded::Failed, |raster| {
-                let natural = (raster.width, raster.height);
-                Loaded::Ready(raster, natural)
-            }),
-            None => Loaded::Failed,
+            None => Loaded::failed(),
         };
+        if let (true, Loaded::Failed(error) | Loaded::Undecoded(error)) = (read, &image) {
+            // What follows the address can be a secret.
+            let address = self.source.split(['?', '#']).next().unwrap_or_default();
+            eprintln!("Linux cannot show {address}: {error}");
+        }
         let _ = self
             .events
             .send(Action::Image(self.source, self.serial, image));

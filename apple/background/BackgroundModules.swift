@@ -88,6 +88,7 @@ final class ExactBackgroundLocalBridge: @unchecked Sendable {
         switch error {
         case ModuleCallError.busy: code = "busy"
         case ModuleCallError.invalidArgument: code = "invalidArgument"
+        case ModuleCallError.permissionDenied: code = "PermissionDenied"
         default: code = ""
         }
         exact_ibex_local_bridge_complete(raw, id, false, code.utf8Start, code.utf8CodeUnitCount)

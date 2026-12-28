@@ -35,7 +35,8 @@ component App:
 "#;
     let entry = write("app.contract", source);
     let plan = contract::compile_path(&entry).unwrap();
-    let (file, expanded) = contract::load_program_for_verification(&entry).unwrap();
+    let mut session = contract::CompileSession::new();
+    let (file, expanded) = contract::load_program_for_verification(&mut session, &entry).unwrap();
     let report = validate_plan(&file, &expanded, &plan);
     assert_eq!(report.verdicts.len(), 2, "{report:?}");
     report.require_all_validated().unwrap();

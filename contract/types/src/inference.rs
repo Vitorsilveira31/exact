@@ -2,7 +2,7 @@
 
 use super::{
     ascribe, calls, checks, collections, enums, err, held, ids, lists, match_arms, optional_chain,
-    records, tagged_enums, Ref, Scope, Shapes, StatusRef, Ty, TypeError,
+    records, routes, tagged_enums, Ref, Scope, Shapes, StatusRef, Ty, TypeError,
 };
 use contract_syntax::{BinOp, Expr, TemplatePart, UnOp};
 
@@ -57,7 +57,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
         Expr::NamedArg(_, _, span) => {
             return err(
                 "type-named-argument",
-                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`; another call's arguments are positional",
+                "named arguments go to a component use, a shape's call (`Row(title=…)`), `empty(…)`, `t(…)`, a canvas `surface=` binding and `share`, `scrollIntoView`, `setSelectionRange`; another call's arguments are positional",
                 *span,
             )
         }
@@ -138,7 +138,13 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             match &t {
                 Ty::Record(shape) => match shapes.field(shape, field) {
                     Some((_, ft)) => ft.clone(),
-                    None => return Err(shapes.unknown_field(shape, field, *span, scope)),
+                    None => {
+                        let mut e = shapes.unknown_field(shape, field, *span, scope);
+                        if shape == "Params" && shapes.routes.is_some() {
+                            e.message.extend(routes::query_param_hint(obj, field));
+                        }
+                        return Err(e);
+                    }
                 },
                 Ty::Option(inner) => return Err(checks::option_field_error(&t, inner, field, shapes, *span)),
                 other => {
@@ -459,13 +465,20 @@ pub(crate) fn arms(
 
 /// Two arm types where one was needed.
 pub(crate) fn disagree(e: &Expr, ta: &Ty, tb: &Ty) -> TypeError {
-    let what = match e {
-        Expr::Match { .. } => "`match` arms disagree",
-        _ => "branches disagree",
+    let (what, fix) = match e {
+        Expr::Match { var, .. } if var.starts_with(Expr::OPT_BINDER) => (
+            "the two sides of `??` disagree",
+            match tb {
+                Ty::Option(_) => ". End the chain with a value that is not an option, as in `a ?? b ?? c`. For an option, write `match a { case some(x) => some(x), case none => b }`",
+                _ => "",
+            },
+        ),
+        Expr::Match { .. } => ("`match` arms disagree", ""),
+        _ => ("branches disagree", ""),
     };
     TypeError::new(
         "type-branches",
-        format!("{what}: `{ta}` and `{tb}`"),
+        format!("{what}: `{ta}` and `{tb}`{fix}"),
         e.span(),
     )
 }

@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import {readFile, realpath} from 'node:fs/promises';
-import {isAbsolute, normalize, resolve, sep} from 'node:path';
+import {resolve} from 'node:path';
 import {validSiteMap} from '../../tools/browser/web-head.mjs';
 import {sha256, webRequestURL} from '../../tools/browser/origin.mjs';
 import {canonical, decodedPath, enc, escapePath, matchesShape, patternShape} from './route-pattern.js';
@@ -10,11 +10,14 @@ const HTML = /\.html?$/i;
 const hashes = "(?: 'sha256-[A-Za-z0-9+/]{43}=')";
 const origin = ' (?:https?|wss?)://[a-zA-Z0-9.\\[\\]:-]+';
 const policyShape = head => new RegExp(
-  "^script-src 'self'" + hashes + (head ? '*' : '+') + "( blob:)?( 'wasm-unsafe-eval')?"
+  "^script-src 'self'" + hashes + "*( blob:)?( 'wasm-unsafe-eval')?"
   + (head ? '(?:' + origin + ')*' : '')
   + "; worker-src '(?:none|self)'; object-src 'none'; base-uri 'none'; frame-ancestors 'self'"
-  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+)?" : '')
+  + (head ? "(?:; connect-src 'self'(?:" + origin + ")+)?(?:; img-src 'self' data:(?:" + origin + ")+(?: blob:)?)?" : '')
   + "(?![\\s\\S])");
+
+/** Whether scripts can have `blob:` addresses. Those of pictures end `img-src`. */
+const loadsBlobs = policy => policy.split('; img-src')[0].includes(' blob:');
 
 const RAW_TEXT = new Set(['script', 'style', 'textarea', 'title', 'noscript', 'iframe', 'xmp', 'noembed']);
 const segments = path => path.slice(1).split('/');
@@ -41,9 +44,9 @@ function queryKey(query) {
   return JSON.stringify([...values].sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
 }
 
-// Read the script bodies from emitted HTML, skipping comments, quoted
-// attributes and raw-text bodies that may themselves contain markup.
-function* inlineScripts(html) {
+// Read the scripts from emitted HTML, `linked` when a file holds the body, skipping comments,
+// quoted attributes and raw-text bodies that may themselves contain markup.
+function* pageScripts(html) {
   let inHead = false;
   const tags = /<!--[\s\S]*?-->|<(\/?)([a-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
   for (let tag; (tag = tags.exec(html));) {
@@ -61,17 +64,10 @@ function* inlineScripts(html) {
       ([, key, double, single, bare]) => [key.toLowerCase(), double ?? single ?? bare ?? '']));
     const type = attributes.get('type')?.trim().toLowerCase();
     const regionBoot = attributes.has('data-exact-region-boot');
-    if (regionBoot || !attributes.has('src') && type !== 'application/json' && type !== 'application/ld+json') {
-      yield {body, type, regionBoot, inHead};
+    if (regionBoot || type !== 'application/json' && type !== 'application/ld+json') {
+      yield {body, type, regionBoot, inHead, linked: !regionBoot && attributes.has('src')};
     }
   }
-}
-
-function recordedOutput(dist, out) {
-  if (typeof out !== 'string' || !out.length) return false;
-  if (isAbsolute(out)) return resolve(out) === dist;
-  const suffix = normalize(out).split(sep).filter(part => part && part !== '.' && part !== '..');
-  return suffix.length > 0 && dist.endsWith(sep + suffix.join(sep));
 }
 
 function selectRow(shapes, parts) {
@@ -135,7 +131,8 @@ function openedContinuation(source, module) {
   return path;
 }
 
-/** The adjacent build envelope records the served files and the policy of each split document. */
+/** The adjacent build envelope records the served files and the policy of each split document.
+ *  The two can move together: the digests tie them, not the folder that the build wrote. */
 export function staticPublication(dist) {
   const record = dist + '.json';
   let envelope;
@@ -146,23 +143,26 @@ export function staticPublication(dist) {
     throw error;
   }
   const {exit_code: status, artifacts, result, receipt, verb} = envelope ?? {};
-  const out = receipt?.input?.out;
-  if (receipt?.tool !== 'exact-static-web' || verb !== 'build' || !recordedOutput(dist, out)) {
-    throw Error('The build envelope must describe this static web publication');
+  // `exact build web` names the folder in its result, and the files as artifacts alone.
+  const site = receipt?.tool === 'exact' && result?.target === 'web';
+  const out = site ? result.bundle : receipt?.input?.out;
+  if (!site && receipt?.tool !== 'exact-static-web' || verb !== 'build' || typeof out !== 'string' || !out) {
+    throw Error('The build envelope must describe a static web build');
   }
-  if (status !== 0 || !Array.isArray(artifacts) || !Array.isArray(result?.files)) {
+  if (status !== 0 || !Array.isArray(artifacts) || !site && !Array.isArray(result?.files)) {
     throw Error('A successful static web build envelope is required');
   }
   const root = realpathSync(dist);
-  const names = new Set(result.files.map(({file}) => file));
+  const prefix = out.replace(/\/+$/, '') + '/';
+  const listing = site ? artifacts.map(({path}) => String(path).slice(prefix.length)) : result.files.map(({file}) => file);
+  const names = new Set(listing);
   if (!names.size) throw Error('The build envelope has an empty inventory');
-  if (names.size !== result.files.length) throw Error('The build envelope must record every file once');
+  if (names.size !== listing.length) throw Error('The build envelope must record every file once');
   for (const file of names) {
     if (typeof file !== 'string' || /[\\\0]/.test(file) || file.split('/').some(part => !part || part === '.' || part === '..')) {
       throw Error('The build envelope names a file outside the publication');
     }
   }
-  const prefix = out.replace(/\/+$/, '') + '/';
   const files = new Map(artifacts.map(({path, revision}) => {
     const file = typeof path === 'string' && path.startsWith(prefix) && path.slice(prefix.length);
     if (!names.has(file) || !/^[0-9a-f]{64}$/.test(revision)) {
@@ -172,12 +172,23 @@ export function staticPublication(dist) {
   }));
   if (files.size !== names.size || files.size !== artifacts.length) throw Error('The build envelope must record every artifact once');
 
-  const routed = files.has('routes.json');
-  if (routed !== !!lstatSync(resolve(root, 'routes.json'), {throwIfNoEntry: false})) {
+  const listed = files.has('routes.json');
+  if (listed !== !!lstatSync(resolve(root, 'routes.json'), {throwIfNoEntry: false})) {
     throw Error('The publication directory and envelope disagree about routes.json');
   }
+  const checked = file => {
+    const path = resolve(root, file);
+    if (realpathSync(path) !== path) throw Error('Invalid publication file ' + file);
+    const bytes = readFileSync(path);
+    if (sha256(bytes) !== files.get(file)) throw Error('Publication file has changed: ' + file);
+    return bytes;
+  };
+  const table = listed ? JSON.parse(checked('routes.json')) : [];
+  const rows = Array.isArray(table) ? table : Object.entries(table).map(([url, document]) => ({url, document}));
+  // A site with a table of redirects alone has its documents found by file.
+  const routed = listed && !(rows.length && rows.every(row => row.redirect));
 
-  // A publication without a route table records each document's authored status.
+  // A publication whose table lists no documents records each authored status here.
   const statuses = new Map(Object.entries(result.statuses ?? {}));
   for (const [file, status] of statuses) {
     if (routed || !files.has(file) || !HTML.test(file) || !Number.isInteger(status) || status < 100 || status > 999) {
@@ -185,7 +196,10 @@ export function staticPublication(dist) {
     }
   }
   const reader = result.reader_policies;
-  if (reader && (result.regions || !routed && Object.keys(reader).join() !== 'index.html')) {
+  // A split client shell with a reader records the same policy under both names.
+  const split = result.regions, splitReader = !!reader && split?.client_shell === true;
+  if (reader && (split && (!splitReader || JSON.stringify(split.policies) !== JSON.stringify(reader))
+      || !routed && Object.keys(reader).join() !== 'index.html')) {
     throw Error('Live Markdown requires a standalone publication');
   }
   const worker = result.reader_worker;
@@ -196,11 +210,15 @@ export function staticPublication(dist) {
     throw Error('Invalid recorded app worker');
   }
   const localWorkers = result.local_workers ?? false;
-  if (localWorkers !== false && (localWorkers !== true
-      || !['exact-pkg/local/', 'exact-app-modules/'].every(from => [...files.keys()].some(file => file.startsWith(from))))) {
+  const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
+  // A world whose build is not finished has only its marker.
+  const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
+  if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
+      || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/')))) {
     throw Error('Invalid recorded local workers');
   }
   const policies = new Map(Object.entries(result.regions?.policies ?? reader ?? {}));
+  const gestures = [...files.keys()].some(file => /^motion\.[0-9a-f]{12}\.wasm$/.test(file));
   const shape = policyShape(!!result.head_policies);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
@@ -209,19 +227,14 @@ export function staticPublication(dist) {
   }
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
-        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || files.has('exact-pkg/notifications/push-worker.js'))
-        || (worker && policy.includes(" blob:"))
-        || policy.includes(" 'wasm-unsafe-eval'") !== (!!reader && !plain.has(file))) {
+        || policy.includes("; worker-src 'self';") !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
+        || (worker && loadsBlobs(policy))
+        || policy.includes(" 'wasm-unsafe-eval'") !== ((!!reader || split?.client_shell === true && gestures) && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);
     }
   }
-  const checked = file => {
-    const path = resolve(root, file);
-    if (realpathSync(path) !== path) throw Error('Invalid publication file ' + file);
-    const bytes = readFileSync(path);
-    if (sha256(bytes) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return bytes;
-  };
+  // A game's bundle can hold pages of its own. The app does not open them and records no policy for them.
+  const gamePage = file => /^worlds\/[0-9a-f]{64}\//.test(file) && HTML.test(file) && !policies.has(file);
   const inventoried = (file, source) => {
     if (!files.has(file)) throw Error(source + ' is missing from the publication inventory: ' + file);
     return files.get(file);
@@ -257,14 +270,12 @@ export function staticPublication(dist) {
     if (!single) moduleTarget(continuation, 'The region continuation');
     for (const url of templateURLs) moduleTarget(url, 'A region template');
     if (shell) {
-      if (!result.regions.data || sharedURL || press || !policies.has('index.html') || policies.size - plain.size !== 1) {
+      if (!result.regions.data || sharedURL || press || !policies.has('index.html')) {
         throw Error('Invalid shared client shell');
       }
     } else if (!single) checkPaths(checked(continuation.slice(1)).toString('utf8'));
   }
 
-  const table = routed ? JSON.parse(checked('routes.json')) : [];
-  const rows = Array.isArray(table) ? table : Object.entries(table).map(([url, document]) => ({url, document}));
   const exact = new Map(), decoded = new Map(), redirects = new Map(), paths = new Map(), shapes = [];
   const servedBy = new Map();
   let missing = {document: '404.html', status: 404};
@@ -304,18 +315,19 @@ export function staticPublication(dist) {
   }
 
   for (const file of names) {
-    if (!HTML.test(file)) continue;
-    const scripts = [...inlineScripts(checked(file).toString('utf8'))];
+    if (!HTML.test(file) || gamePage(file)) continue;
+    const all = [...pageScripts(checked(file).toString('utf8'))];
+    const scripts = all.filter(({linked}) => !linked);
     const policy = policies.get(file);
     const maps = scripts.filter(({type}) => type === 'importmap');
     const source = 'The import map for ' + file;
     if (maps.length > 1) throw Error(source + ' must appear once');
-    if (maps[0]?.inHead && (plain.has(file) || reader)) {
+    if (maps[0]?.inHead && (plain.has(file) || reader && !splitReader)) {
       if (!validSiteMap(JSON.parse(maps[0].body))) throw Error(source + ' conflicts with reserved route modules');
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && scripts.length || result.head_policies && scripts.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && all.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
@@ -325,11 +337,11 @@ export function staticPublication(dist) {
         throw Error('Invalid recorded policy for ' + file + ': its inline hashes differ');
       }
       if (plain.has(file)) {
-        if (maps.length || sharedBoot || policy.includes(' blob:') || entries?.[file]) throw Error('Invalid page policy for ' + file);
+        if (maps.length || sharedBoot || loadsBlobs(policy) || entries?.[file]) throw Error('Invalid page policy for ' + file);
         continue;
       }
-      if (reader) {
-        if (maps.length || sharedBoot || policy.includes(' blob:')) throw Error('Invalid standalone reader policy');
+      if (reader && !splitReader) {
+        if (maps.length || sharedBoot || loadsBlobs(policy)) throw Error('Invalid standalone reader policy');
         continue;
       }
       if (maps.length !== 1) throw Error(source + ' must appear once');
@@ -341,7 +353,7 @@ export function staticPublication(dist) {
         throw Error(source + ' has unsupported entries');
       }
       if (url !== (sharedURL ?? undefined)
-          || policy.includes(' blob:') !== (single || !!sharedURL) || sharedBoot && !sharedURL) {
+          || loadsBlobs(policy) !== (single || !!sharedURL) || sharedBoot && !sharedURL) {
         throw Error('Invalid recorded policy for ' + file + ': blob: must match the verified shared URL module');
       }
       const entry = entries?.[file];
@@ -377,12 +389,15 @@ export function staticPublication(dist) {
       }
       if (shell) {
         const boots = scripts.filter(({body}) => body.startsWith('{const regionContinuation='));
-        if (servedBy.size !== 1 || patterns[entry.route] !== '/' || boots.length !== 1
-            || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
+        if (boots.length !== 1 || openedContinuation(boots[0].body.slice(1), file) !== continuation) {
           throw Error('Invalid shared client shell for ' + file);
         }
         const {body} = boots[0];
         checkPaths(body.slice(body.indexOf(';') + 1));
+      }
+      // The root document serves every pattern. A page head or an entry has a document of its own.
+      if (shell && file === 'index.html') {
+        if (patterns[entry.route] !== '/') throw Error('Invalid shared client shell for ' + file);
         const expected = new Set(Object.entries(patterns).map(([name, pattern]) => {
           if (!Object.hasOwn(templates, name)) throw Error('Missing client shell template for ' + name);
           return pattern;
@@ -446,7 +461,9 @@ export function staticPublication(dist) {
     if (!row && webRequestURL(target)) {
       const local = decodeURIComponent(pathname).slice(1);
       const file = routed || files.has(local) ? local : (local && local.replace(/\/$/, '') + '/') + 'index.html';
-      if (files.has(file) && (!routed || !HTML.test(file))) row = {document: file, status: statuses.get(file)};
+      // Beside pages with a policy, one without it would run any script on their origin.
+      const refused = policies.size > 0 && gamePage(file);
+      if (files.has(file) && (!routed || !HTML.test(file)) && !refused) row = {document: file, status: statuses.get(file)};
     }
     if (!row && (path === '/' || !path.endsWith('/'))) row = selectRow(shapes, parts);
     row ??= missing;

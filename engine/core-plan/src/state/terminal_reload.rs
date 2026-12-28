@@ -24,6 +24,8 @@ pub struct TerminalCarry {
     pub settled_resources: Vec<(String, Vec<Value>, TypesId, Value)>,
     /// Current synchronous `exactSurface("terminal")` sample.
     pub surface: terminal_surface::Sample,
+    /// The mode of the window, packed as `old_plan` declares its axes.
+    pub mode: u8,
 }
 
 /// Structured outcome of carrying state across a Contract `Plan` reload.
@@ -203,7 +205,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut open_modals = Vec::new();
         let mut settled_resources = Vec::new();
         if let Some(state) = self.state.as_ref() {
-            open_modals = state.open_modals.clone();
+            open_modals = state.modals.open().to_vec();
             for (i, row) in self.plan.slots.iter().enumerate() {
                 let id = SlotsId(i as u32);
                 if !is_carryable_root_slot(&self.plan, id) {
@@ -241,6 +243,10 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             open_modals,
             settled_resources,
             surface,
+            #[cfg(exact_theme_modes)]
+            mode: self.core.modes().window,
+            #[cfg(not(exact_theme_modes))]
+            mode: 0,
         }
     }
 
@@ -267,6 +273,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
         space: Constraints,
         location: &str,
         now_ms: f64,
+        split_geom: exact_core_eval::routes::ViewportGeometry,
         carry: &TerminalCarry,
     ) -> Result<(Session<DATA, SELECT>, Vec<Option<Value>>, CarryReport), String> {
         let mut seed = CarrySeed {
@@ -281,7 +288,7 @@ impl<const DATA: bool, const SELECT: u32> Admitted<DATA, SELECT> {
             location,
             now_ms,
             None,
-            exact_core_eval::routes::ViewportGeometry::default(),
+            split_geom,
             None,
             None,
             Some(&mut seed),

@@ -12,9 +12,9 @@ component App:
     name = "Terminate"
   view:
     column:
-      button press=replace testId="replace" opacity=1:
+      button press=replace id="replace" testId="replace" opacity=1:
         text "Replace"
-      button press=stop testId="stop":
+      button press=stop aria-actions="replace" testId="stop":
         text "Stop carrier"
       if failed(first):
         text "Failed" testId="first"

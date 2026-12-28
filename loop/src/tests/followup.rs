@@ -229,7 +229,7 @@ fn extraction_rows_accept_a_configured_path_and_refuse_path_only_installations()
         }
         count += 1;
     }
-    assert_eq!(count, 3);
+    assert_eq!(count, 2);
 }
 
 #[test]

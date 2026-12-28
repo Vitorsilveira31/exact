@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { expect } from 'bun:test';
-import { tool } from '../../../tools/browser/paths.mjs';
 import { staticPublication } from '../../serve/static-publication.mjs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,7 +8,7 @@ import { join } from 'node:path';
 import { runner } from '../routed-turn-differential/run.mjs';
 import { documentFor } from '../routes-publication.mjs';
 import { once } from '../support/differential.mjs';
-import { fixtureReady } from '../support/browser.mjs';
+import { fixtureReady, webPublisher } from '../support/browser.mjs';
 import { suiteBrowser } from '../../../tools/browser/launch.mjs';
 
 const home = '/', middle = '/items/b', end = '/items/c';
@@ -26,16 +25,15 @@ const read = page => page.evaluate(`(() => {
 })()`);
 
 function workspaceTests(test, afterAll) {
-  let compiler;
   const fixtures = [];
   afterAll(() => Promise.all(fixtures.map(dir => rm(dir, {recursive:true, force:true}))));
   async function publish(source, client_shell, refusal) {
-    compiler ??= tool(join(import.meta.dir, '../../..'), 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
+    const compiler = webPublisher(process.env.EXACT_BIN);
     const dir = await mkdtemp(join(tmpdir(), 'exact-workspace-routes-'));
     fixtures.push(dir);
     const out = join(dir, 'site');
     writeFileSync(join(dir, 'app.json'), JSON.stringify({app:{id:'dev.exact.workspace',name:'Workspace'},
-      web_routes:{reserved_literals:true,client_shell}}));
+      web_routes:{client_shell}}));
     writeFileSync(join(dir, 'app.contract'), source);
     for (const args of [['check','web','app.contract'],['--static-web','build','.','--out',out]]) {
       const run = Bun.spawnSync([compiler,...args,'--json'], {cwd:dir});
@@ -268,6 +266,8 @@ export function publicationScopeTests({ test, tab, afterAll }) {
     }});
   }
   async function at(page, path) {
+    // A second tab can hide this one and suspend its animation frames.
+    if (await page.evaluate('document.hidden')) await page.call('Page.bringToFront');
     await fixtureReady(page, 'route view and URL settle at '+path,
       `location.pathname===${JSON.stringify(path)}&&${button('route')}?.textContent===location.pathname`);
     await frames(page);

@@ -187,3 +187,98 @@ fn seeded_network_gtk_checks_the_signed_package_before_selection() {
     });
     assert!(req.is_empty());
 }
+
+#[test]
+fn seeded_network_gtk_says_why_it_refused_an_update_until_one_is_selected() {
+    let (f, mut app) = plain();
+    let active = ActiveRelease::Embedded;
+    let package = bytes("test.app", "Express", false);
+    let check = |app: &mut Installation, replies, cancelled| {
+        serve(app, replies, |app| {
+            let cancel = AtomicBool::new(cancelled);
+            assert!(online::fetch(app, active, &cancel, || Some(NOW)).is_err());
+        });
+        refused::facts(&app.launch().unwrap())
+    };
+    let missing = || b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let down = || b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\n\r\n".to_vec();
+    let is = |reason: &str, sequence| (reason.to_owned(), sequence);
+    // Nothing is published, or the window closed.
+    assert_eq!(check(&mut app, vec![missing()], false), is("", 0));
+    assert_eq!(check(&mut app, vec![], true), is("", 0));
+
+    assert_eq!(check(&mut app, vec![down()], false), is("network", 0));
+    let meta = signed(&f, 3, &package);
+    let mut forged: SignedUpdateMetadata = serde_json::from_slice(&meta).unwrap();
+    forged.targets.push(' ');
+    let forged = serde_json::to_vec(&forged).unwrap();
+    assert_eq!(
+        check(&mut app, vec![ok(&forged)], false),
+        is("signature", 0)
+    );
+    for (reply, reason) in [
+        (missing(), "network"),
+        (down(), "network"),
+        (ok(&package)[..package.len()].to_vec(), "network"),
+        (ok(&vec![0; package.len()]), "content"),
+        (ok(&vec![0; package.len() + 1]), "content"),
+    ] {
+        let refused = check(&mut app, vec![ok(&meta), reply], false);
+        assert_eq!(refused, is(reason, 3));
+    }
+    let other = bytes("other.app", "Express", false);
+    let unfit = vec![ok(&signed(&f, 4, &other)), ok(&other)];
+    assert_eq!(check(&mut app, unfit, false), is("incompatible", 4));
+    let old = signed(&f, 2, &package);
+    assert_eq!(check(&mut app, vec![ok(&old)], false), is("sequence", 2));
+
+    // A folder is where the store writes a file, and then a file where it needs a folder.
+    let lock = app.config.store_root.join("download.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    assert_eq!(check(&mut app, vec![], false), is("storage", 0));
+    fs::remove_dir(&lock).unwrap();
+    let blobs = app.config.store_root.join("blobs");
+    fs::rename(&blobs, blobs.with_extension("kept")).unwrap();
+    fs::write(&blobs, "").unwrap();
+    let full = vec![ok(&signed(&f, 5, &package)), ok(&package)];
+    assert_eq!(check(&mut app, full, false), is("storage", 5));
+    fs::remove_file(&blobs).unwrap();
+    fs::rename(blobs.with_extension("kept"), &blobs).unwrap();
+    let old = signed(&f, 2, &package);
+    assert_eq!(check(&mut app, vec![ok(&old)], false), is("sequence", 2));
+
+    let next = signed(&f, 6, &package);
+    serve(&mut app, vec![ok(&next), ok(&package)], |app| {
+        let pending = online::fetch(app, active, &AtomicBool::new(false), || Some(NOW));
+        let pending = pending.unwrap().unwrap();
+        assert_eq!(refused::facts(&app.launch().unwrap()), is("sequence", 2));
+        pending.select(|| Some(NOW)).unwrap();
+    });
+    // A launch that ends here would count against the release, so this reads the store.
+    let kept = || {
+        app.store()
+            .unwrap()
+            .refused()
+            .unwrap()
+            .map(|r| (r.reason, r.sequence))
+    };
+    assert_eq!(kept(), None);
+    let install = |sequence| {
+        let meta = signed(&f, sequence, &package);
+        app.install_at(&meta, &package, || Some(NOW)).is_ok()
+    };
+    assert!(!install(2));
+    assert_eq!(kept(), Some((Sequence, 2)));
+    // Release 6 is selected already.
+    assert!(install(6));
+    assert_eq!(kept(), Some((Sequence, 2)));
+    assert!(install(7));
+    assert_eq!(kept(), None);
+    for _ in 0..2 {
+        let session = app.launch().unwrap();
+        assert_eq!(refused::facts(&session), is("", 0));
+        finish(session, false, false, false);
+    }
+    assert_eq!(refused::facts(&app.launch().unwrap()), is("boot", 7));
+}

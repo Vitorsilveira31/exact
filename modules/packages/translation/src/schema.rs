@@ -12,24 +12,13 @@ pub fn schema() -> ModuleSchema {
     let (interface, _) =
         parse::read(include_str!("../module.contract"), PACKAGE_ID).expect("translation interface");
     let mut schema = interface.schema;
-    schema.kind = ModuleKind::FirstParty;
-    schema.version = env!("CARGO_PKG_VERSION").into();
     schema.doc = "Check language pairs, prepare downloads and translate offline.".into();
+    apple_only(
+        &mut schema,
+        ("Translation", Some("26.0")),
+        "Use @exact/translation on iOS or macOS 26 or later. On this host, show the original text.",
+    );
     let apple = [Target::Ios, Target::Macos];
-    let provider = &mut schema.providers[0];
-    provider.default_for_targets = apple.to_vec();
-    provider.targets = Target::ALL.into_iter().map(|target| {
-        let supported = apple.contains(&target);
-        TargetSupport {
-            target,
-            supported,
-            min_os: supported.then(|| "26.0".into()),
-            binding: supported.then(|| "Translation".into()),
-            refusal_reason: (!supported).then(|| "Use @exact/translation on iOS or macOS 26 or later. On this host, show the original text.".into()),
-            predicates: vec![],
-            receipt_class: ReceiptClass::Unattended,
-        }
-    }).collect();
     let core = schema.slices.pop().unwrap();
     for op in &mut schema.operations {
         let &(slice, _) = CALLS

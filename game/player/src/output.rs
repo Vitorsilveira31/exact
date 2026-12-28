@@ -279,7 +279,7 @@ impl OutputVolume {
 
 /// Session-owned, real-time-safe audio render node (`LLP 1227 D1`, `P12`).
 pub struct AudioRenderNode {
-    bank_bytes: Vec<u8>,
+    bank: Arc<Audio>,
     hz: u32,
     delay_ticks: u32,
     held: bool,
@@ -301,15 +301,36 @@ impl AudioRenderNode {
         delay_ticks: u32,
         held: bool,
     ) -> Result<Arc<Self>, Refusal> {
+        Self::build(hz, delay_ticks, held, || {
+            Audio::decode(&bank_bytes)
+                .map(Arc::new)
+                .map_err(|why| Refusal(format!("invalid audio sound bank: {why}")))
+        })
+    }
+
+    /// Keeps the registered bank for each hardware sample rate.
+    pub fn from_bank(
+        bank: Arc<Audio>,
+        hz: u32,
+        delay_ticks: u32,
+        held: bool,
+    ) -> Result<Arc<Self>, Refusal> {
+        Self::build(hz, delay_ticks, held, || Ok(bank))
+    }
+
+    fn build(
+        hz: u32,
+        delay_ticks: u32,
+        held: bool,
+        bank: impl FnOnce() -> Result<Arc<Audio>, Refusal>,
+    ) -> Result<Arc<Self>, Refusal> {
         if hz == 0 {
             return Err(Refusal(
                 "audio render node requires positive tick rate".into(),
             ));
         }
-        Audio::decode(&bank_bytes)
-            .map_err(|why| Refusal(format!("invalid audio sound bank: {why}")))?;
         Ok(Arc::new(Self {
-            bank_bytes,
+            bank: bank()?,
             hz,
             delay_ticks,
             held,
@@ -420,23 +441,9 @@ impl AudioPull for AudioRenderNode {
         }
         // Build and pre-reserve the new Player completely off the real-time lock.
         let mut player = Player::new(sample_rate_hz, self.hz, self.delay_ticks, self.held);
-        player
-            .input
-            .reserve(MAX_BATCH_BYTES.max(self.bank_bytes.len()));
-        player.input.extend_from_slice(&self.bank_bytes);
-        if player.open() != 0 {
-            return Err(Refusal(format!(
-                "failed to open audio player at {sample_rate_hz} Hz: {}",
-                player.sentence()
-            )));
-        }
+        player.open_bank(&self.bank);
+        player.input.reserve(MAX_BATCH_BYTES);
         player.reserve(MAX_REALTIME_COMMANDS, MAX_REALTIME_CHUNK);
-        player.input.clear();
-        if player.input.capacity() < MAX_BATCH_BYTES {
-            player
-                .input
-                .reserve(MAX_BATCH_BYTES - player.input.capacity());
-        }
         player.paused = self.pause_bits.load(Ordering::Acquire);
 
         // Swap under locks; clear stale queued batches and advance generation

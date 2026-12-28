@@ -52,17 +52,12 @@ fn seeded_appkit_admits_video_controls_and_nothing_else_with_them() {
             .unwrap_or_else(|refusals| panic!("{props}: {refusals:?}"));
     }
 
-    // Media events answer as they did before controls were admitted.
-    for event in ["ended", "enterpictureinpicture"] {
-        let with = video(&format!("controls=true {event}=stop"));
-        let without = video(&format!("controls=false {event}=stop"));
-        let keys = missing(AdmissionHost::AppKit, &with);
-        assert!(
-            keys.iter().any(|key| key.starts_with("handlers.event.")),
-            "{event}: {keys:?}"
-        );
-        assert_eq!(keys, missing(AdmissionHost::AppKit, &without), "{event}");
-        assert!(admit_plan(&with, dir.path(), false).is_err(), "{event}");
+    // An app hears its video with and without the controls.
+    for props in ["controls=true ended=stop", "controls=false ended=stop"] {
+        let plan = video(props);
+        assert_eq!(missing(AdmissionHost::AppKit, &plan), [""; 0], "{props}");
+        admit_plan(&plan, dir.path(), false)
+            .unwrap_or_else(|refusals| panic!("{props}: {refusals:?}"));
     }
 
     let audio = app("    audio \"https://media.example/clip.mp3\" controls=true\n");
@@ -182,6 +177,155 @@ fn only_a_standalone_app_with_a_video_moves_it_with_fast_seek() {
         assert_eq!(
             (playback.video_seek, selected.host_commands),
             (moves, moves)
+        );
+    }
+}
+
+#[test]
+fn a_video_floats_for_its_words_and_only_then_links_its_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = |leaf: &str, command: &str| {
+        contract::compile(&format!(
+            "component App:\n  state n = 0\n  action go:\n    {command}\n  view:\n    column:\n      {leaf}\n      button `${{n}}` press=go\n"
+        ))
+        .unwrap()
+    };
+    let video = r#"video "https://media.example/clip.mp4" id="clip" width=320 height=180"#;
+    let request = r#"requestPictureInPicture("clip")"#;
+    for (attributes, command, floats) in [
+        ("", request, true),
+        ("", "exitPictureInPicture()", true),
+        ("leavepictureinpicture=go", "n = 1", true),
+        ("controls=true disablepictureinpicture=false", "n = 1", true),
+        (
+            "controls=true disablepictureinpicture=(n > 1)",
+            "n = 1",
+            true,
+        ),
+        ("controls=true disablepictureinpicture=true", "n = 1", false),
+        ("disablepictureinpicture=false", "n = 1", false),
+        ("controls=true", "n = 1", false),
+    ] {
+        let plan = app(&format!("{video} {attributes}"), command);
+        admit_plan(&plan, dir.path(), false).unwrap_or_else(|r| panic!("{attributes}: {r:?}"));
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Clips"), true);
+        let (header, links) = emit_links(&selected);
+        assert_eq!(selected.video_picture, floats, "{attributes} {command}");
+        assert_eq!(selected.archive_plan.playback.picture, floats);
+        assert_eq!(header.contains("traverse"), floats, "{attributes}");
+        assert_eq!(links.contains("func floatMacVideo"), !floats);
+        assert_eq!(
+            links.contains("{ floatMacVideo(host, kind, word) }"),
+            floats
+        );
+        assert!(!links.contains("AVKit"));
+        let shared = admit_plan(&plan, dir.path(), true).err();
+        let mut keys = shared.iter().flatten().map(|r| r.key.as_deref());
+        let named = floats && !attributes.contains("controls");
+        assert_eq!(
+            keys.any(|key| key == Some("command.requestPictureInPicture")),
+            named,
+            "{attributes}"
+        );
+    }
+    let window = r#"requestPictureInPicture("clip", presentation="window")"#;
+    for (leaf, command, repair) in [
+        (r#"text "Film""#, request, "the id of a video"),
+        (video, window, "Remove the image window options"),
+    ] {
+        let refusals = admit_plan(&app(leaf, command), dir.path(), false).unwrap_err();
+        assert!(
+            refusals.iter().any(|r| r.message.contains(repair)),
+            "{refusals:?}"
+        );
+    }
+}
+
+#[test]
+fn only_a_standalone_app_that_hears_its_video_links_the_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    for (event, ticks) in [
+        ("", false),
+        ("play=stop", false),
+        ("pause=stop", false),
+        ("ended=stop", false),
+        ("seeked=stop", false),
+        ("error=told", false),
+        ("durationchange=sized", false),
+        ("ratechange=sized", false),
+        ("ratechange=stop", false),
+        ("timeupdate=sized", true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state n = 0\n  action stop:\n    n = 1\n  action told(message: string):\n    n = message == \"\" ? 0 : 1\n  action sized(seconds: number):\n    n = seconds\n  view:\n    column:\n      video \"https://media.example/clip.mp4\" {event}\n      text `${{n}}`\n"
+        ))
+        .unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap_or_else(|r| panic!("{event}: {r:?}"));
+        let shared = admit_plan(&plan, dir.path(), true).err();
+        let named =
+            (shared.iter().flatten()).any(|r| r.key.as_deref() == Some("handlers.player-unlinked"));
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Clips"), true);
+        let (_, links) = emit_links(&selected);
+        let hears = !event.is_empty();
+        assert_eq!(
+            [
+                named,
+                selected.video_reports,
+                links.contains("reportMacVideo(vid, host, id)")
+            ],
+            [hears; 3],
+            "{event}"
+        );
+        let playback = selected.archive_plan.playback;
+        assert_eq!(
+            (playback.video_reports, playback.video_ticks),
+            (hears, ticks)
+        );
+        assert_eq!(links.contains("videoSeeked = true"), event == "seeked=stop");
+        assert_eq!(links.contains("videoTicks = true"), ticks, "{event}");
+    }
+    let mixed = app(
+        "    column seeked=stop:\n      video src=\"https://media.example/clip.mp4\" pause=stop\n",
+    );
+    let selected = select_for_plan(&mixed, &MacosAppConfig::defaults_for("Clips"), true);
+    assert!(selected.video_reports && !selected.archive_plan.playback.video_seeked);
+    assert!(admit_plan(&mixed, dir.path(), false).is_err());
+    let stray = app("    column pause=stop:\n      video src=\"https://media.example/clip.mp4\"\n");
+    let refusals = admit_plan(&stray, dir.path(), false).unwrap_err();
+    assert_eq!(refusals[0].key.as_deref(), Some("handlers.player-target"));
+    let repair = refusals[0].guidance.as_deref();
+    assert_eq!(repair, Some("Put this handler on a `video` or an `audio`."));
+}
+
+#[test]
+fn only_an_app_that_plays_a_part_of_a_video_links_it() {
+    let dir = tempfile::tempdir().unwrap();
+    for (attributes, part) in [
+        ("", false),
+        ("currentTime=2", false),
+        ("startTime=2", true),
+        ("endTime=(shown ? 2 : 3)", true),
+    ] {
+        let plan = app(&format!(
+            "    video \"https://media.example/clip.mp4\" {attributes}\n"
+        ));
+        admit_plan(&plan, dir.path(), false).unwrap_or_else(|r| panic!("{attributes}: {r:?}"));
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("Clips"), true);
+        assert_eq!(
+            [selected.video_part, selected.archive_plan.playback.part],
+            [part; 2],
+            "{attributes}"
+        );
+        let shared = admit_plan(&plan, dir.path(), true).err();
+        let refusal = shared
+            .iter()
+            .flatten()
+            .find(|r| r.message.contains("`startTime`"));
+        let expected = part.then(|| format!("prop.{}", attributes.split_once('=').unwrap().0));
+        assert_eq!(
+            refusal.and_then(|r| r.key.as_ref()),
+            expected.as_ref(),
+            "{attributes}: {shared:?}"
         );
     }
 }

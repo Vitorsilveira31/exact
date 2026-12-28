@@ -35,14 +35,14 @@ pub(crate) struct Sheet {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Paint {
-    pub paired: bool,
+    pub sides: styles::Sides,
     pub blocks_ground: bool,
 }
 
 impl Sheet {
     fn mark(&mut self, site: u32, name: &'static str, paint: Paint) -> &'static str {
         let (marker, all) = self.nodes.entry(site).or_insert((name, Paint::default()));
-        all.paired |= paint.paired;
+        all.sides |= paint.sides;
         all.blocks_ground |= paint.blocks_ground;
         marker
     }
@@ -133,6 +133,11 @@ fn declaration(
     (names.is_empty() && !styles::root_value(&patch) && !styles::paired_shadow(&patch))
         .then_some(())?;
     let text = styles::declaration(&patch, style, plan).ok()?;
+    let mut text = crate::native_caption::place(plan, site as usize, style, text);
+    if style == StyleId::Display {
+        // The rule for every viewport places the content, also while the box is hidden.
+        text.truncate(text.find(';')? + 1);
+    }
     let text = if style == StyleId::Display
         && crate::preview::pointer_grid(plan, &plan.node(NodesId(site)))
     {
@@ -146,7 +151,7 @@ fn declaration(
     };
     let text = text.strip_suffix(';')?;
     (!text.contains(';')).then_some(())?;
-    paint.paired |= styles::paired_value(patch.get(style));
+    paint.sides |= styles::sides(patch.get(style));
     paint.blocks_ground |= matches!(style, StyleId::BackgroundColor | StyleId::ColorScheme)
         || crate::ground::covers(style, &patch) == Some(false);
     Some(text.to_owned())
@@ -248,16 +253,24 @@ impl Sheet {
                 self.bindings.insert(id.0);
                 "!important"
             };
-            let accent = if style == StyleId::ColorScheme
-                && crate::tint::enabled(&view)
-                && crate::mode::style(&view, &view.node(NodesId(site)), StyleId::AccentColor)
-                    .is_none()
-            {
-                crate::tint::AGAIN
-            } else {
-                ""
+            let first = match style {
+                StyleId::ColorScheme
+                    if crate::tint::enabled(&view)
+                        && crate::mode::style(
+                            &view,
+                            &view.node(NodesId(site)),
+                            StyleId::AccentColor,
+                        )
+                        .is_none() =>
+                {
+                    crate::tint::AGAIN.into()
+                }
+                StyleId::Display => {
+                    crate::native_caption::place(&view, site as usize, style, String::new())
+                }
+                _ => String::new(),
             };
-            write!(self.css, "{selector}{{{accent}{off}{priority}}}").unwrap();
+            write!(self.css, "{selector}{{{first}{off}{priority}}}").unwrap();
             for (query, on) in rules {
                 write!(self.css, "@media {query}{{{selector}{{{on}{priority}}}}}").unwrap();
             }
@@ -594,7 +607,8 @@ fn passive(
         }
     }
     for (_, region) in plan.regions_at(parent, Some(arm)) {
-        let constant = exact_plan::bytecode::is_literal(plan, plan.code(region.subject));
+        let constant = exact_plan::bytecode::is_literal(plan, plan.code(region.subject))
+            || crate::baked_arms::branch(plan, region.subject).is_some();
         if region.kind != RegionKind::When || !(constant || inputs.read(region.subject).is_some()) {
             return false;
         }

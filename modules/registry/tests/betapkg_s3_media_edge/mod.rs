@@ -1,4 +1,3 @@
-use exact_module_door::streams::LossTolerantRecord;
 use std::path::PathBuf;
 
 pub(crate) struct QualMediaEdge {
@@ -10,9 +9,9 @@ pub(crate) struct QualMediaEdge {
 }
 
 impl QualMediaEdge {
-    pub(crate) fn new(temp_dir: PathBuf, pcm_ring_capacity: u32) -> Self {
+    pub(crate) fn new(temp_dir: PathBuf) -> Self {
         Self {
-            capture: exact_pkg_media::CaptureSession::new(pcm_ring_capacity),
+            capture: exact_pkg_media::CaptureSession::new(),
             temp_dir,
             temp_files: Vec::new(),
             seq: 0,
@@ -42,20 +41,6 @@ impl exact_pkg_media::native::MediaEdge for QualMediaEdge {
         )?;
         self.temp_files.push(path.clone());
         Ok(path)
-    }
-
-    fn push_pcm_chunk(
-        &mut self,
-        chunk: exact_pkg_media::PcmChunk,
-    ) -> Result<(), exact_pkg_media::MediaError> {
-        self.capture.push_pcm_chunk(chunk)
-    }
-
-    fn drain_pcm_tap(
-        &mut self,
-        max_batch: usize,
-    ) -> Vec<LossTolerantRecord<exact_pkg_media::PcmChunk>> {
-        self.capture.drain_pcm_tap(max_batch)
     }
 
     fn stop_recording(

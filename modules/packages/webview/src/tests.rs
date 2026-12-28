@@ -365,15 +365,14 @@ fn native_webview_trace_parity_partition_isolation_sign_out_and_web_admin_refusa
         None
     );
     // Settling the holder runs the first queued call exactly once.
-    let elsewhere = host_real
-        .settle_through_door(
-            &mut door_real,
-            &mut coords_real,
-            &grants,
-            held_ctx.request_id,
-            &Ok(Json::Null),
-        )
-        .unwrap();
+    let (accepted, elsewhere) = host_real.settle_through_door(
+        &mut door_real,
+        &mut coords_real,
+        &grants,
+        held_ctx.request_id,
+        &Ok(Json::Null),
+    );
+    accepted.unwrap();
     assert!(elsewhere.is_empty());
     assert_eq!(host_real.take_resumed(), vec![(queued_id, Ok(Json::Null))]);
     assert!(host_real.take_resumed().is_empty());
@@ -675,12 +674,33 @@ fn a_waiter_cancelled_or_destroyed_after_its_lease_is_granted_frees_the_lease() 
     door.deliver_reply(&mut coords, third, &Ok(Json::Null))
         .unwrap();
 
+    // A refused holder still passes the grant to the other host.
+    use exact_module_schema::{PredicateOp, PredicateTerm, ResponsePredicate};
+    door.register_response_predicates(
+        PACKAGE_ID,
+        vec![ResponsePredicate {
+            name: "partition".into(),
+            operation: "deletePartition".into(),
+            lhs: PredicateTerm::RequestField {
+                field: "partitionId".into(),
+            },
+            op: PredicateOp::Ne,
+            rhs: PredicateTerm::StrLit {
+                value: "holder-4".into(),
+            },
+            admission: true,
+        }],
+    );
     let (holder, _) = admit(&mut door, &mut coords, "holder-4");
-    queue(&mut first, &mut door, &mut coords, "destroyed-4");
+    let waiter = queue(&mut first, &mut door, &mut coords, "destroyed-4");
     let successor = queue(&mut second, &mut door, &mut coords, "successor-4");
-    let woken = door
-        .deliver_reply(&mut coords, holder, &Ok(Json::Null))
-        .unwrap();
+    let (result, woken) =
+        second.settle_through_door(&mut door, &mut coords, &grants, holder, &Ok(Json::Null));
+    assert!(matches!(
+        result,
+        Err(exact_module_door::DoorError::ProtocolViolation { .. })
+    ));
+    assert_eq!(ids(&woken), [waiter]);
     let elsewhere = first.destroy_through_door(&mut door, &mut coords);
     assert_eq!(ids(&elsewhere), vec![successor]);
     assert!(first
@@ -1119,13 +1139,13 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
         Err(ArtifactJailError::ForbiddenSandboxToken(_))
     ));
 
-    // 2. iOS WKWebView jail: nonPersistent + null baseURL + block-all rule list + about:blank only +
+    // 2. iOS WKWebView jail: nonPersistent + block-all rule list + the document's own address only +
     //    isMainFrame + crash quarantine.
     let mut ios = IosWkWebViewJail::hardened();
-    assert!(ios.non_persistent_data_store && ios.base_url_is_nil && !ios.js_can_open_windows);
+    assert!(ios.non_persistent_data_store && !ios.js_can_open_windows);
     assert!(!ios.allows_link_preview && !ios.inline_media_enabled);
     assert!(ios.content_rule_list_json.contains("\".*\""));
-    assert!(ios.decide_policy_for_navigation("about:blank").is_ok());
+    assert!(ios.decide_policy_for_navigation("exact:document").is_ok());
     assert!(ios
         .decide_policy_for_navigation("https://evil.example/steal")
         .is_err());
@@ -1148,12 +1168,12 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     assert!(ios.verify_script_message(true).is_ok());
     ios.on_web_content_process_terminated();
     assert_eq!(
-        ios.decide_policy_for_navigation("about:blank"),
+        ios.decide_policy_for_navigation("exact:document"),
         Err(ArtifactJailError::QuarantinedAfterCrash)
     );
 
     // 3. Android WebView jail: synthetic origin + 403 interceptor + zero @JavascriptInterface +
-    //    disabled file/content/DOM-storage/DB/geo/multi-window + scoped WebMessageListener.
+    //    disabled file/content/DOM-storage/DB/geo/multi-window + WebMessageListener for the main frame.
     let mut android = AndroidWebViewJail::hardened("nonce-9a8b").unwrap();
     assert!(android.validate_settings().is_ok());
     assert_eq!(android.should_intercept_request(&android.document_url), 200);
@@ -1168,16 +1188,10 @@ fn seeded_tier2b_artifact_jails_block_exfil_spoofing_resize_loops_and_in_row_web
     );
     assert!(android.should_override_url_loading("https://evil.example/x"));
     assert_eq!(
-        android.verify_web_message_origin("about:blank"),
-        Err(ArtifactJailError::SpoofedMessageSource)
+        android.verify_web_message(false),
+        Err(ArtifactJailError::NonMainFrameRefused)
     );
-    assert_eq!(
-        android.verify_web_message_origin("https://evil.example"),
-        Err(ArtifactJailError::SpoofedMessageSource)
-    );
-    assert!(android
-        .verify_web_message_origin(&android.synthetic_origin)
-        .is_ok());
+    assert!(android.verify_web_message(true).is_ok());
     android.dom_storage_enabled = true;
     assert_eq!(
         android.validate_settings(),

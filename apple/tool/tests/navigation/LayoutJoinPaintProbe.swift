@@ -11,7 +11,8 @@ func argument(_: String) -> String? { nil }
 
 enum SceneTable: UInt32 {
   case scrollpolicy, chrome, authored
-  case paintorder, cliprect, slop, textcolour, paint, boxshadow, lineargradient
+  case paintorder, cliprect, slop, textcolour, paint, boxshadow, lineargradient, effect
+  case keyframeanim, pressfeedback, gesture, transform
 }
 enum SceneFlag {
   static let pressable: UInt32 = 1 << 0
@@ -50,6 +51,11 @@ struct ExactScenePaint {
   var bottom_left_x: Float = 0, bottom_left_y: Float = 0
 }
 struct ExactSceneBoxShadow { var node: UInt32 = 0 }
+struct ExactSceneEffect { var opacity: Float = 1 }
+struct ExactSceneKeyframeAnim {}
+struct ExactScenePressFeedback { var flags: UInt32 = 0, bg_light: UInt32 = 0, bg_dark: UInt32 = 0 }
+struct ExactSceneGesture { var style_mask: UInt32 = 0 }
+struct ExactSceneTransform { var transitions: UInt32 = 0 }
 struct ExactSceneGradientStop {
   var at: Float = 0
   var rgba: UInt32 = 0
@@ -173,14 +179,14 @@ struct LayoutJoinPaintProbeMain {
     window.addSubview(host)
     let snap = host.snapshot!
 
-    // Node 1: box with separate paint layer (plain background + straight bottom border) + outer shadow.
+    // Node 1: box with separate paint layer (translucent background + straight bottom border) + outer shadow.
     let box = SceneBox(frame: CGRect(x: 20, y: 20, width: 260, height: 60))
     box.host = host
     host.addSubview(box)
     host.views[1] = box
     snap.nodes[1] = ExactSceneNode(node: 1, frame: box.frame)
     var borderPaint = ExactScenePaint()
-    borderPaint.background_light = 0x3366_99ff
+    borderPaint.background_light = 0x3366_9980
     borderPaint.background_dark = 0x3366_99ff
     borderPaint.bottom = 2
     borderPaint.bottom_light = 0x1122_33ff
@@ -275,6 +281,10 @@ struct LayoutJoinPaintProbeMain {
     guard let midOuterPath = midOuter.shadowPath?.boundingBox.width,
       midOuterPath > 262 && midOuterPath < 318
     else { fail("outer shadow path snapped to final width") }
+    guard let cut = (midOuter.mask as? CAShapeLayer)?.path?.boundingBox.width,
+      let finalCut = (outerShadow.mask as? CAShapeLayer)?.path?.boundingBox.width,
+      cut > finalCut - 58, cut < finalCut - 2
+    else { fail("outer shadow cutout snapped to final width") }
     guard let midInset = insetShadow.presentation(),
       midInset.bounds.width > 262 && midInset.bounds.width < 318
     else { fail("inset shadow layer snapped to final width") }
@@ -318,6 +328,21 @@ struct LayoutJoinPaintProbeMain {
     check(
       host.actionQueries == 0 && (transformed.animationKeys() ?? []).isEmpty,
       "unchanged transformed layer attached spurious animation")
+
+    // UIKit can move an edge effect in one layout and remove it in the next.
+    let scroll = SceneScroll(frame: window.bounds)
+    let (effect, pocket) = (UIView(), UIView())
+    effect.addSubview(pocket)
+    scroll.addSubview(effect)
+    window.addSubview(scroll)
+    func animations(_ view: UIView) -> Int { view.layer.animationKeys()?.count ?? 0 }
+    UIView.animate(withDuration: 0.35) {
+      for view in [effect, pocket] { view.frame = CGRect(x: 0, y: 0, width: 100, height: 50) }
+      check(animations(effect) > 0 && animations(pocket) > 0, "the edge effect did not animate")
+      effect.removeFromSuperview()
+    }
+    check(
+      animations(effect) + animations(pocket) == 0, "a removed edge effect kept its animation")
 
     print("LAYOUT_JOIN_PAINT_PASSED")
     exit(0)

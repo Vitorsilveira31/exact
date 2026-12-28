@@ -13,7 +13,10 @@ struct ExactSegmentRect {
   var x, y, width, height: Float
 }
 
+precondition(MemoryLayout<ExactScrollMeasurement>.size == 52)
+
 struct ExactScrollMeasurement {
+  var phase: UInt8 = 0
   var adjusted = ExactSafeAreaInsets(top: 0, right: 0, bottom: 0, left: 0)
   var frame = ExactSegmentRect(x: 0, y: 0, width: 0, height: 0)
   var content = ExactSegmentRect(x: 0, y: 0, width: 0, height: 0)

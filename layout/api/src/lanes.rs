@@ -121,8 +121,8 @@ pub struct LanesRecord {
     pub fragment: FragmentId,
     pub space: SpaceId,
     pub shape: LanesShape,
-    /// The start and size of each track.
-    pub tracks: Vec<(i64, LayoutUnit)>,
+    /// The start and size of each track, and whether its items' automatic minimums can widen it.
+    pub tracks: Vec<(i64, LayoutUnit, bool)>,
     /// Sparse checkpoints every `LANE_CHECKPOINT_STRIDE` items (shared via `Rc` for O(1) clone).
     pub checkpoints: Vec<Rc<LaneCheckpoint>>,
     /// True when every placed item's overflow lies strictly inside the container border-box

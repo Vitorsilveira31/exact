@@ -1,0 +1,70 @@
+routes nav:
+  travel "/"
+  settings "/settings"
+
+component App:
+  state held = false
+  action hold:
+    held = true
+  state loaded = false
+  state on = false
+  state level = 10
+  state note = "a"
+  state day = "2026-01-02"
+  state time = "12:30"
+  state both = "2026-01-02T12:30"
+  state fruit = "Apple"
+  action follow(url: string):
+    nav = push(nav, url)
+  action previous:
+    nav = back(nav)
+  action load:
+    loaded = true
+    on = true
+    level = 50
+    note = "b"
+    day = "2026-02-03"
+    time = "13:45"
+    both = "2026-02-03T13:45"
+    fruit = "Banana"
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "travel":
+          column navigationKey=`${e.id}` position="absolute" inset=0 gap=4 padding-top=110:
+            link href="/settings" testId="settings":
+              text "Settings"
+            button "Hold" press=hold testId="hold"
+            label width=200 testId="label":
+              input type="checkbox" bind=on inert=held testId="check"
+              text "Repeat"
+            select inert=held aria-label="Choice" testId="choice":
+              option "First"
+              option "Second"
+            for group in (loaded ? ["kept", "late"] : ["kept"]) key=group:
+              row gap=4 flex-wrap="wrap":
+                select bind=fruit aria-label="Menu" testId=`${group}-select`:
+                  option "Apple"
+                  option "Banana"
+                  option "Cherry" disabled=true
+                input type="checkbox" switch bind=on aria-label="Switch" testId=`${group}-switch`
+                input type="checkbox" bind=on aria-label="Checkbox" testId=`${group}-checkbox`
+                input type="range" bind=level aria-label="Slider" testId=`${group}-slider`
+                input type="date" bind=day aria-label="Date" testId=`${group}-date`
+                input type="time" bind=time aria-label="Time" testId=`${group}-time`
+                input type="datetime-local" bind=both aria-label="Both" testId=`${group}-both`
+                input bind=note aria-label="Field" testId=`${group}-field`
+                textarea bind=note aria-label="Area" testId=`${group}-area`
+                button (loaded ? "New" : "Old") press=load testId=`${group}-button`
+                button press=load testId=`${group}-box` padding=4 background-color="#ddeeff":
+                  text (loaded ? "New" : "Old")
+                row role="tablist" aria-label="Range" testId=`${group}-tabs`:
+                  button "Day" role="tab" aria-selected=on press=load
+                  button "Week" role="tab" aria-selected=!on press=load
+                button "Off" press=load disabled=true testId=`${group}-off`
+        if e.name == "settings":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button press=load testId="load":
+              text "Load"
+            button press=previous testId="back":
+              text "Return"

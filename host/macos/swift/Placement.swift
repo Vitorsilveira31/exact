@@ -27,7 +27,7 @@ typealias MacPlacement = (parent: NSView, frame: CGRect, origin: CGPoint, grid: 
 
 extension SessionView {
   func containerView(_ v: NSView) -> NSView {
-    macScrollDocumentContainer(v) ?? macGlassContent(v) ?? v
+    macScrollDocumentContainer(v) ?? (v as? SceneBoxView)?.childContainer ?? v
   }
 
   func placement(_ id: UInt32, in snapshot: Snapshot) -> MacPlacement {
@@ -76,13 +76,16 @@ extension SessionView {
 
   func resnapDescendants(_ id: UInt32, in snapshot: Snapshot) {
     let ids = snapshot.subtree(snapshot.children(id))
-    for child in ids {
-      guard let view = views[child], !isExternallyHostedAppDialog(self, child) else { continue }
-      let (target, frame, origin, grid) = placement(child, in: snapshot)
-      _ = placeMacView(view, grid.snapRect(frame, origin: origin, in: target), child, snapshot)
-    }
-    applyMacGroupedLines(self, snapshot, ids)
+    for child in ids { place(child, in: snapshot) }
+    applyMacGroupedLines(self, snapshot, ids, EmptyCollection())
     applyMacSectionHeaders(self, snapshot, ids, changed: nil)
+  }
+
+  func place(_ id: UInt32, in snapshot: Snapshot) {
+    guard let view = views[id], !isExternallyHostedAppDialog(self, id) else { return }
+    let (target, frame, origin, grid) = placement(id, in: snapshot)
+    let snapped = swiped(grid.snapRect(frame, origin: origin, in: target), id, snapshot)
+    _ = placeMacView(view, snapped, id, snapshot)
   }
 
   @discardableResult
@@ -157,7 +160,7 @@ extension SessionView {
     if parent === self {
       for id in revision.children.prefix(Int(revision.header.roots)) { collect(id) }
     } else if let owner = (parent as? SceneBoxView)?.nodeId ?? macScrollDocumentNode(parent)
-      ?? macGlassOwner(parent)
+      ?? (parent as? MacBoxContent)?.owner?.nodeId
     {
       snapshot.withChildren(owner) { $0.forEach(collect) }
     } else {

@@ -1,6 +1,8 @@
 check = "cargo test -p exact-apple-tool --test modal_dialog_animations --test dialog_popover_anchor --test popover_light_dismiss -- --ignored --nocapture"
 
-exclusive = ["simulator"]
+builds = "Build the dialog and popover apps with their generated core links."
+prebuilt = ["cache:apple-simulator"]
+exclusive = ["cache:apple-session", "simulator"]
 
 gate = false
 platform = "macos"

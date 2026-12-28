@@ -3,7 +3,7 @@
 //! write, isolated accounts, and a locked store that is never taken for signed out.
 mod support;
 
-use exact_auth_door::Phase;
+use exact_auth_door::{Phase, Unopened};
 use exact_engine_api::{Reply, Verdict};
 use exact_origin_start::{account_directory, Ended};
 use std::sync::atomic::Ordering;
@@ -290,4 +290,50 @@ fn account_door_persists_and_isolates_kept_secret_answers_1172_009() {
         Some(""),
         "Bob must reject Alice's swapped kept.exkp and fall back to empty placeholder"
     );
+}
+
+/// A stream takes the token of the login that its engine shows, and of no other.
+#[test]
+fn a_stream_opens_only_with_the_live_logins_credential() {
+    let world = World::new();
+    let mut host = cold_signed_out(&world);
+    sign_in(&mut host, "alice");
+    let token = host.last_bearer().unwrap();
+    let url = format!("{}/edits", world.issuer());
+    let sealed = |host: &mut Host<'_>, name: &str| {
+        let handle = host.engine().sealed_handle(name).unwrap();
+        vec![("Authorization".to_owned(), format!("Bearer {handle}"))]
+    };
+    let generation = host.door.generation();
+    let headers = sealed(&mut host, SECRET);
+    let opened = host
+        .door
+        .open_stream(generation, &url, headers.clone(), |headers| headers);
+    assert_eq!(opened.unwrap()[0].1, format!("Bearer {token}"));
+    let other = sealed(&mut host, "other");
+    let refused = host
+        .door
+        .open_stream(generation, &url, other, |_| panic!("sent"));
+    assert!(matches!(refused, Err(Unopened::Refused(why)) if why.contains("not granted")));
+    // Another process holds the store. The host asks again at the deadline.
+    use exact_secrets::LeasedBackend;
+    let held = world.beside.lease().unwrap();
+    let busy = host
+        .door
+        .open_stream(generation, &url, headers.clone(), |_| panic!("sent"));
+    assert_eq!(busy, Err(Unopened::Busy));
+    assert!(host.door.deadline().is_some());
+    drop(held);
+    host.settle();
+    sign_out(&mut host);
+    let retired = host
+        .door
+        .open_stream(generation, &url, headers.clone(), |_| panic!("sent"));
+    assert_eq!(retired, Err(Unopened::Retired));
+    // The handle of the last engine has no meaning in the next one.
+    let generation = host.door.generation();
+    let foreign = host
+        .door
+        .open_stream(generation, &url, headers, |_| panic!("sent"));
+    assert!(matches!(foreign, Err(Unopened::Refused(why)) if why.contains("did not seal")));
 }

@@ -1,0 +1,3 @@
+module:
+  view fit-caption:
+    prop choices: string[]

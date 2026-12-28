@@ -17,15 +17,20 @@
 //! unexpanded slot. A call left unexpanded gives what its component does with the blank
 //! texts and the children of that call. A drawn shape takes its activation from a named control around it.
 
+use super::calls::Calls;
+use super::described::{Body, Described, Finding, Place};
 use super::BOXES;
 use crate::LowerError;
-use contract_syntax::{Attr, Binds, Component, Expanded, Expr, File, Node, Span, TemplatePart};
+use contract_syntax::{
+    Attr, Binding, Binds, Component, Expanded, Expr, File, Node, Span, TemplatePart,
+};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// Why a control has no name, one diagnostic id each, in the order a better name wins: a
 /// control's name is `None` of these.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Unnamed {
+pub(super) enum Unnamed {
     /// It shows only an image with no name: drawn, and read as nothing.
     Image,
     /// Nothing names it.
@@ -34,7 +39,7 @@ enum Unnamed {
 
 /// WAI-ARIA 1.2's widget roles a person acts on (§5.3.2, without `progressbar` and
 /// `tabpanel`, which take no input): a written one makes any element a control.
-const WIDGETS: &[&str] = &[
+pub(super) const WIDGETS: &[&str] = &[
     "button",
     "checkbox",
     "gridcell",
@@ -78,7 +83,10 @@ pub(crate) fn kind(tag: &str, attrs: &[Attr]) -> Option<(&'static str, bool)> {
     classify(tag, attrs).ok()
 }
 
-fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Option<&'a str>> {
+pub(super) fn classify<'a>(
+    tag: &str,
+    attrs: &'a [Attr],
+) -> Result<(&'static str, bool), Option<&'a str>> {
     Ok(match tag {
         "button" => ("button", true),
         "link" => ("link", true),
@@ -96,6 +104,7 @@ fn classify<'a>(tag: &str, attrs: &'a [Attr]) -> Result<(&'static str, bool), Op
             None => ("text field", false),
             Some("checkbox") => ("checkbox or switch", false),
             Some("radio") => ("radio button", false),
+            Some("range") if contract_syntax::stepper(attrs).is_some() => ("stepper", false),
             Some("range") => ("slider", false),
             Some("file") => ("file picker", false),
             Some(_) => ("date or time picker", false),
@@ -156,42 +165,79 @@ fn hidden_mark(tag: &str, attrs: &[Attr]) -> bool {
             })
 }
 
+/// How a text is blank.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Blank {
+    /// The empty string.
+    Empty,
+    /// Only white space.
+    Space,
+}
+
 /// What a call left unexpanded decides about the names in the body of its component.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct Call<'a> {
+pub(super) struct Call<'a> {
     /// The inputs and derives that are blank.
-    blank: BTreeSet<&'a str>,
+    blank: BTreeMap<&'a str, Blank>,
     /// Why the children give no name; `None` also when they are not known.
     fill: Option<Unnamed>,
     /// Whether the call stands in a `label`.
     labelled: bool,
+    in_header: bool,
+    /// Whether the call stands in a hidden element.
+    pub(super) hidden: bool,
+    /// Whether the call stands in a control.
+    pub(super) control: bool,
 }
 
 impl<'a> Call<'a> {
     /// The same call in a list below `node`, where `binds` can hold the name of an input.
     fn below(&self, node: &'a Node, binds: Binds<'_>) -> Self {
         let mut call = self.clone();
-        call.blank.retain(|name| !binds.contains(name));
+        call.blank.retain(|name, _| !binds.contains(name));
         if let Node::Let { name, value, .. } = node {
             call.blank
-                .extend(self.blank(value).then_some(name.as_str()));
+                .extend(self.blank(value).map(|blank| (name.as_str(), blank)));
         }
+        call.in_header |= matches!(node, Node::Element { tag, .. } if tag == "header");
         call.labelled |= matches!(node, Node::Element { tag, .. } if tag == "label");
         call
     }
 
-    /// Whether a value is the empty string, or only white space, as written.
-    fn blank(&self, value: &Expr) -> bool {
+    /// Adds the blank ones of a component's derives. One can read a later one.
+    fn derive(&mut self, derives: &'a [Binding]) {
+        loop {
+            let known = self.blank.len();
+            let blank: Vec<_> = (derives.iter())
+                .filter_map(|d| Some((d.name.as_str(), self.blank(&d.expr)?)))
+                .collect();
+            self.blank.extend(blank);
+            if self.blank.len() == known {
+                return;
+            }
+        }
+    }
+
+    /// How a value is blank, or `None` for one with other text or that the compiler cannot read.
+    pub(super) fn blank(&self, value: &Expr) -> Option<Blank> {
         self.blank_in(value, &mut Vec::new())
     }
 
     /// The same inside `lets`, the names bound around the value and whether each is blank.
-    fn blank_in<'e>(&self, value: &'e Expr, lets: &mut Vec<(&'e str, bool)>) -> bool {
+    fn blank_in<'e>(
+        &self,
+        value: &'e Expr,
+        lets: &mut Vec<(&'e str, Option<Blank>)>,
+    ) -> Option<Blank> {
+        let text = |v: &str| match v {
+            "" => Some(Blank::Empty),
+            v => v.trim().is_empty().then_some(Blank::Space),
+        };
         match value {
-            Expr::Str(v, _) => v.trim().is_empty(),
+            Expr::Str(v, _) => text(v),
             Expr::Ident(name, _) => match lets.iter().rev().find(|(bound, _)| bound == name) {
                 Some((_, blank)) => *blank,
-                None => self.blank.contains(name.as_str()),
+                None => self.blank.get(name.as_str()).copied(),
             },
             // The inliner gives an enum literal its type, and binds a derive that is read twice.
             Expr::Typed(value, ..) => self.blank_in(value, lets),
@@ -204,21 +250,25 @@ impl<'a> Call<'a> {
                 lets.pop();
                 blank
             }
-            Expr::Template(parts, _) => parts.iter().all(|p| match p {
-                TemplatePart::Text(t) => t.trim().is_empty(),
-                TemplatePart::Expr(e) => self.blank_in(e, lets),
+            Expr::Template(parts, _) => parts.iter().try_fold(Blank::Empty, |all, p| {
+                let part = match p {
+                    TemplatePart::Text(t) => text(t),
+                    TemplatePart::Expr(e) => self.blank_in(e, lets),
+                };
+                part.map(|part| all.max(part))
             }),
-            _ => false,
+            _ => None,
         }
     }
 
     /// Whether the last written `name` is there and not blank.
-    fn given(&self, attrs: &[Attr], name: &str) -> bool {
-        (attrs.iter().rev().find(|a| a.name == name)).is_some_and(|a| !self.blank(&a.value))
+    pub(super) fn given(&self, attrs: &[Attr], name: &str) -> bool {
+        (attrs.iter().rev().find(|a| a.name == name))
+            .is_some_and(|a| self.blank(&a.value).is_none())
     }
 
     /// Whether an element names itself.
-    fn own(&self, attrs: &[Attr]) -> bool {
+    pub(super) fn own(&self, attrs: &[Attr]) -> bool {
         self.given(attrs, "aria-labelledby") || self.given(attrs, "aria-label")
     }
 }
@@ -232,18 +282,20 @@ fn hidden(attrs: &[Attr]) -> bool {
     })
 }
 
-struct Names<'a> {
-    expanded: &'a Expanded,
-    components: BTreeMap<&'a str, &'a Component>,
+pub(super) struct Names<'a> {
+    calls: Calls<'a>,
     /// The components that draw their children.
     drawing: BTreeSet<&'a str>,
     /// What a call gives as content.
     contents: BTreeMap<(&'a str, Call<'a>), Option<Unnamed>>,
     /// What the children of a call give as content, by the first of them.
     fills: BTreeMap<(*const Node, Call<'a>), Option<Unnamed>>,
-    walked: BTreeSet<(&'a str, Call<'a>)>,
+    walked: BTreeSet<Body<'a>>,
     seen: BTreeSet<Span>,
     out: Vec<LowerError>,
+    described: Described<'a>,
+    /// The components that draw their children in a hidden element or in a control.
+    covering: BTreeMap<&'a str, (bool, bool)>,
     #[cfg(test)]
     visits: usize,
 }
@@ -252,46 +304,57 @@ struct Names<'a> {
 /// element is written, whichever use of it draws it so: a control with no name
 /// (`lower-control-unnamed`), one that shows only an image with no name
 /// (`lower-control-image-unnamed`), and `press` on an element that is no control
-/// (`lower-press-not-control`). Each names the edit.
-pub(crate) fn refusals(file: &File, expanded: &Expanded) -> Vec<LowerError> {
-    Names::read(file, expanded).out
+/// (`lower-press-not-control`). Each names the edit. With them, the images and dialogs that
+/// nothing describes ([`super::described`]).
+pub(crate) fn refusals(file: &File, expanded: &Expanded) -> (Vec<LowerError>, Vec<Finding>) {
+    let names = Names::read(file, expanded);
+    (names.out, names.described.findings(&expanded.instances))
 }
 
 impl<'a> Names<'a> {
     fn read(file: &'a File, expanded: &'a Expanded) -> Self {
         let mut names = Names {
-            expanded,
-            components: BTreeMap::new(),
+            calls: Calls::new(file, expanded),
             drawing: BTreeSet::new(),
             contents: BTreeMap::new(),
             fills: BTreeMap::new(),
             walked: BTreeSet::new(),
             seen: BTreeSet::new(),
             out: Vec::new(),
+            described: Described::default(),
+            covering: BTreeMap::new(),
             #[cfg(test)]
             visits: 0,
         };
         if !expanded.unexpanded.is_empty() {
             names.drawing = file.child_renderers();
-            // The first component of a name is the one that a call means.
-            let components = file.components.iter().rev();
-            names.components = components.map(|c| (c.name.as_str(), c)).collect();
         }
-        names.walk(&expanded.root.view, &Call::default());
+        let mut page = Call::default();
+        page.derive(&expanded.root.derives);
+        names.walk(&expanded.root.view, &page, &(0, None));
         names
     }
 
-    fn walk(&mut self, nodes: &'a [Node], at: &Call<'a>) {
+    fn walk(&mut self, nodes: &'a [Node], at: &Call<'a>, place: &Place<'a>) {
         for node in nodes {
+            let mut inside = place.clone();
             if let Node::Element {
                 tag,
                 positional,
                 attrs,
                 children,
                 span,
-                ..
+                instance,
             } = node
             {
+                if place.1.is_none() {
+                    inside.0 = *instance;
+                }
+                // Nothing in a `datalist` shows by itself, and an `option` there can be only a value.
+                if tag == "datalist" {
+                    continue;
+                }
+                self.described.element((tag, attrs, *span), at, &inside);
                 let refused = match classify(tag, attrs) {
                     Ok(_) if at.labelled && crate::controls::labelable(tag) => None,
                     Ok(control) => self.unnamed(control, positional, attrs, children, at),
@@ -315,16 +378,29 @@ impl<'a> Names<'a> {
                 }
             }
             if let Some((c, call, fill)) = self.call(node, at) {
-                if self.walked.insert((&c.name, call.clone())) {
-                    self.walk(&c.view, &call);
+                let body = Rc::new((c.name.as_str(), call));
+                self.described.call(&body, node.span(), place);
+                if self.walked.insert(body.clone()) {
+                    self.walk(&c.view, &body.1, &(0, Some(body.clone())));
                 }
                 if self.drawing.contains(c.name.as_str()) {
-                    self.walk(fill, at);
+                    let (hidden, control) = *self.covering.entry(&c.name).or_default();
+                    let mut at = at.clone();
+                    at.hidden |= hidden;
+                    at.control |= control;
+                    self.walk(fill, &at, place);
                 }
                 continue;
             }
+            if let (Node::Children { .. }, Some(body)) = (node, &place.1) {
+                let covering = self.covering.entry(body.0).or_default();
+                covering.0 |= at.hidden;
+                covering.1 |= at.control;
+            }
             for (list, binds) in node.scoped_child_lists() {
-                self.walk(list, &at.below(node, binds));
+                let mut at = at.below(node, binds);
+                self.cover(node, &mut at);
+                self.walk(list, &at, &inside);
             }
         }
     }
@@ -337,42 +413,21 @@ impl<'a> Names<'a> {
         node: &'a Node,
         at: &Call<'a>,
     ) -> Option<(&'a Component, Call<'a>, &'a [Node])> {
-        let Node::Use {
-            name,
-            args,
-            children,
-            ..
-        } = node
-        else {
+        let Node::Use { args, .. } = node else {
             return None;
         };
-        let c = *self.components.get(name.as_str())?;
-        // The children of one call can end in a copy of the body.
-        let fill = match children.split_last() {
-            Some((Node::Element { instance, .. }, fill))
-                if self.expanded.bodies.contains(instance) =>
-            {
-                fill
-            }
-            _ => children,
-        };
-        let blank = args.iter().filter(|a| at.blank(&a.value));
+        let (c, fill) = self.calls.read(node)?;
+        let blank = (args.iter()).filter_map(|a| Some((a.name.as_str(), at.blank(&a.value)?)));
         let mut call = Call {
-            blank: blank.map(|a| a.name.as_str()).collect(),
+            blank: blank.collect(),
             fill: self.fill(fill, at),
             labelled: at.labelled,
+            in_header: at.in_header,
+            hidden: at.hidden,
+            control: at.control,
         };
-        // A derive can read a later one.
-        loop {
-            let known = call.blank.len();
-            let blank: Vec<_> = (c.derives.iter().filter(|d| call.blank(&d.expr)))
-                .map(|d| d.name.as_str())
-                .collect();
-            call.blank.extend(blank);
-            if call.blank.len() == known {
-                return Some((c, call, fill));
-            }
-        }
+        call.derive(&c.derives);
+        Some((c, call, fill))
     }
 
     /// What the children of a call give as content, read once however deep the calls nest.
@@ -392,7 +447,12 @@ impl<'a> Names<'a> {
     /// Why `nodes` give no name as content, or `None` when one of them does. An `if`, `for` or
     /// `match` gives what its best arm does; a slot and an element this walk does not know are
     /// given the benefit of the doubt.
-    fn content(&mut self, nodes: &'a [Node], in_svg: bool, at: &Call<'a>) -> Option<Unnamed> {
+    pub(super) fn content(
+        &mut self,
+        nodes: &'a [Node],
+        in_svg: bool,
+        at: &Call<'a>,
+    ) -> Option<Unnamed> {
         (nodes.iter().map(|node| self.gives(node, in_svg, at)))
             .min()
             .unwrap_or(Some(Unnamed::Nothing))
@@ -413,7 +473,7 @@ impl<'a> Names<'a> {
             } => match tag.as_str() {
                 _ if at.own(attrs) => None,
                 "text" | "p" | "strong" | "em" | "tspan" => match positional.first() {
-                    Some(v) => at.blank(v).then_some(Unnamed::Nothing),
+                    Some(v) => at.blank(v).map(|_| Unnamed::Nothing),
                     None => self.content(children, in_svg, at),
                 },
                 "image" => (!at.given(attrs, "alt")).then_some(Unnamed::Image),
@@ -451,19 +511,25 @@ impl<'a> Names<'a> {
         at: &Call<'a>,
     ) -> Option<(&'static str, String)> {
         let (kind, from_content) = kind;
+        // HTML requires text in an `option`, which every host's menu shows. A name is not shown.
+        let shown = kind == "picker row" && !hidden(attrs);
         // The host names a button that has a system role.
-        if hidden(attrs) || at.own(attrs) || super::has(attrs, crate::menus::BUTTON_ROLE) {
+        if hidden(attrs)
+            || (at.own(attrs) && !shown)
+            || (at.in_header && super::has(attrs, crate::menus::BUTTON_ROLE))
+        {
             return None;
         }
         let why = match positional.first() {
             _ if !from_content => Unnamed::Nothing,
-            Some(v) if !at.blank(v) => return None,
+            Some(v) if at.blank(v).is_none() => return None,
             _ => self.content(children, false, at)?,
         };
         Some(match why {
         Unnamed::Image => ("lower-control-image-unnamed", format!(
             "this {kind} shows only an image with no name: the web reads it as just \"{kind}\", and VoiceOver by the symbol's own name, not what it does. Name it: `aria-label=\"Add\"` on it, beside its `image`"
         )),
+        Unnamed::Nothing if shown => ("lower-control-unnamed", "this picker row shows no text, and the menu draws nothing else of it: an `aria-label` only replaces the text for a screen reader. Give it text (`option \"Archived\" value=\"archived\"`)".into()),
         Unnamed::Nothing if from_content => ("lower-control-unnamed", format!(
             "this {kind} has no name: it holds no text and writes no `aria-label`, so it is blank to a person and just \"{kind}\" to VoiceOver. Give it text (a `text \"Save\"` inside it), or `aria-label=\"Save\"`"
         )),
@@ -476,27 +542,5 @@ impl<'a> Names<'a> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn visits(depth: usize) -> usize {
-        let mut source = String::from("component App\n  view\n    column\n");
-        for level in 0..depth {
-            source += &format!("{}Twice()\n", "  ".repeat(level + 3));
-        }
-        source += &format!("{}text \"x\"\n", "  ".repeat(depth + 3));
-        source += "component Twice()\n  slot\n  view\n    column\n      children\n      children\n";
-        let file = contract_syntax::parse(&source).unwrap();
-        let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
-        assert!(!checked.expanded.unexpanded.is_empty());
-        let names = Names::read(&file, &checked.expanded);
-        assert!(names.out.is_empty());
-        names.visits
-    }
-
-    #[test]
-    fn the_children_of_nested_calls_are_read_once() {
-        let (half, full) = (visits(12), visits(24));
-        assert!(full <= 2 * half, "{half} visits, then {full}");
-    }
-}
+#[path = "names_tests.rs"]
+mod tests;

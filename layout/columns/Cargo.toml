@@ -8,3 +8,6 @@ publish = false
 [dependencies]
 exact-layout = { path = "../api" }
 exact-layout-block = { path = "../block" }
+
+[dev-dependencies]
+exact-layout-flex = { path = "../flex" }

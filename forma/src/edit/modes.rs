@@ -54,7 +54,7 @@ pub(super) fn prove_rename(
             let icons = f
                 .icons
                 .into_iter()
-                .map(|i| (i.sf, i.material, i.svg))
+                .map(|i| (i.sf, i.material, i.svg, i.role))
                 .collect::<Vec<_>>();
             (values, icons)
         })

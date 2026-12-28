@@ -672,13 +672,13 @@ pub fn markdown_to_blocks(md: &str) -> Vec<Block> {
                     .iter()
                     .map(|r| {
                         r.iter()
-                            .map(|c| exact_markdown::plain(c))
+                            .map(|c| exact_markdown::plain_cell(c))
                             .collect::<Vec<_>>()
                             .join(" │ ")
                     })
                     .collect::<Vec<_>>()
                     .join("\n");
-                push("text", "", &formatted);
+                push("table", "", &formatted);
             }
             Segment::Image { caption, src } => {
                 push("text", "", &format!("[image: {caption} ({src})]"));

@@ -8,6 +8,18 @@ fn a_document_scroller_is_packaged_as_a_box() {
 }
 
 #[test]
+fn a_list_of_each_style_is_packaged() {
+    let (dir, _) = app("hello");
+    for style in ["plain", "grouped", "inset-grouped"] {
+        let list = format!(
+            "component App:\n  view:\n    list listStyle=\"{style}\" height=90:\n      section:\n        row:\n          text \"Row\"\n"
+        );
+        let plan = contract::compile(&list).unwrap();
+        describe(&dir, &plan, false).unwrap_or_else(|e| panic!("{style}: {e}"));
+    }
+}
+
+#[test]
 fn seeded_scroll_ports_keep_their_own_extents() {
     let plan = contract::compile(include_str!("../../trials/gtk/scroll.contract")).unwrap();
     let (dir, _) = app("hello");

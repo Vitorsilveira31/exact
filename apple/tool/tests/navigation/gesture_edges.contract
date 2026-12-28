@@ -1,0 +1,26 @@
+routes nav:
+  home "/":
+    canvas "/canvas" fullscreen
+component App:
+  state cancel = false
+  action toggle:
+    cancel = !cancel
+  action present:
+    nav = push(nav, "/canvas")
+  action previous:
+    nav = back(nav)
+  view:
+    main width="100%" height="100%" navigationKey=`${top(nav).id}` viewport-fit="cover":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="none":
+            button press=present position="absolute" top=200 width="80%" height="4rem":
+              text "Draw"
+        else:
+          column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationBar="none" position="absolute" inset=0 background-color="light-dark(#ffffff, #dddddd)" -exact-defer-system-gestures="bottom" status-bar-style="dark-content":
+            button press=toggle position="absolute" top=200 width="80%" height="4rem" system-bars-hidden=cancel:
+              text "Toggle"
+            if cancel:
+              column height=20 -exact-defer-system-gestures="none"
+            button press=previous position="absolute" top=400 width="80%" height="4rem":
+              text "Dismiss"

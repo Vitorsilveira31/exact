@@ -73,7 +73,17 @@ pub struct Anchor {
 #[derive(Debug, Clone)]
 struct Row {
     key: Rc<str>,
+    /// With `HIDDEN` where the row was measured without a box.
     generation: u64,
+}
+
+/// No gap follows a row without a box. A size of zero does not tell it from a row with one.
+const HIDDEN: u64 = 1 << 63;
+
+impl Row {
+    fn hidden(&self) -> bool {
+        GAPS && self.generation & HIDDEN != 0
+    }
 }
 
 /// The middle stays in place across end edits. The prefix grows in reverse order.
@@ -119,6 +129,13 @@ impl Membership {
             &mut self.suffix[i - p - self.rows.len()].generation
         }
     }
+
+    fn set_hidden(&mut self, i: usize, hidden: bool) {
+        if GAPS {
+            let generation = self.generation_mut(i);
+            *generation = *generation & !HIDDEN | u64::from(hidden) << 63;
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +148,10 @@ pub struct Window {
     pub segments: Vec<Range<usize>>,
 }
 
+/// Whether the rows can have a gap between them. Only a horizontal list has one, and a product has no
+/// horizontal windows (LLP 1070).
+pub const GAPS: bool = cfg!(not(exact_core_product));
+
 #[derive(Debug)]
 /// Keyed prefix sums of estimated and measured extents for one collection.
 pub struct SizeIndex {
@@ -141,6 +162,9 @@ pub struct SizeIndex {
     next_generation: u64,
     /// Main-axis padding before and after the rows (LLP 1010 §6.9).
     padding: [f64; 2],
+    /// Space after each row that is not hidden. Every stored size includes it, and the extent
+    /// leaves out the one after the last row.
+    gap: [f64; GAPS as usize],
     /// What the turn that armed it changed ([`SizeIndex::arm`]).
     journal: Option<Box<Journal>>,
 }
@@ -177,6 +201,7 @@ impl SizeIndex {
             epoch: u64::from(RETAINED) + 1,
             next_generation: 0,
             padding: [0.; 2],
+            gap: [0.; GAPS as usize],
             journal: None,
         })
     }
@@ -323,7 +348,7 @@ impl SizeIndex {
 
     fn estimate(&self) -> RowHeight {
         RowHeight {
-            height: self.estimate,
+            height: self.spaced(self.estimate),
             epoch: 0,
         }
     }
@@ -402,15 +427,63 @@ impl SizeIndex {
 
     /// The measured or provisional extent at this position.
     pub fn height(&self, index: usize) -> Option<f64> {
-        (index < self.len()).then(|| self.tree.leaf(index).height)
+        (index < self.len()).then(|| self.unspaced(self.tree.leaf(index).height))
+    }
+
+    fn spaced(&self, size: f64) -> f64 {
+        if GAPS {
+            size + self.gap()
+        } else {
+            size
+        }
+    }
+
+    fn unspaced(&self, size: f64) -> f64 {
+        if GAPS {
+            (size - self.gap()).max(0.)
+        } else {
+            size
+        }
+    }
+
+    pub fn gap(&self) -> f64 {
+        self.gap.first().copied().unwrap_or(0.)
+    }
+
+    /// Put `gap` between the rows, measured or estimated. A hidden row takes none.
+    pub fn set_gap(&mut self, gap: f64) -> Result<(), IndexError> {
+        let gap = valid_height(gap)?;
+        if !GAPS || gap == self.gap() {
+            return Ok(());
+        }
+        let mut tree = self.tree.clone();
+        let first = tree.base + tree.head;
+        tree.zeros = 0;
+        for (i, size) in tree.sums[first..first + tree.len].iter_mut().enumerate() {
+            if !self.members.get(i).unwrap().hidden() {
+                *size = self.unspaced(*size) + gap;
+            }
+            tree.zeros += usize::from(*size == 0.);
+        }
+        tree.rebuild();
+        if !tree.total().is_finite() {
+            return Err(IndexError::ExtentOverflow);
+        }
+        let old = core::mem::replace(&mut self.tree, tree);
+        if let Some(journal) = active_journal(&mut self.journal) {
+            journal.undo.push(Undo::Tree(Box::new(old)));
+        }
+        self.gap.fill(gap);
+        Ok(())
     }
 
     /// Restore a collapsed row so it can enter the window for measurement.
     pub fn restore_estimate(&mut self, key: &str) -> Result<(), IndexError> {
         if let Some(i) = self.position(key) {
             self.note_row(i, self.tree.leaf(i));
-            self.tree.set(i, self.estimate)?;
+            self.tree.set(i, self.spaced(self.estimate))?;
             self.tree.set_epoch(i, 0);
+            self.members.set_hidden(i, false);
         }
         Ok(())
     }
@@ -421,16 +494,18 @@ impl SizeIndex {
             return None;
         }
         let row = self.tree.leaf(index);
-        (row.epoch != 0 && row.epoch != self.tree.pack_epoch(self.epoch)).then_some(row.height)
+        (row.epoch != 0 && row.epoch != self.tree.pack_epoch(self.epoch))
+            .then(|| self.unspaced(row.height))
     }
 
-    /// Height of rows `[0, end)`, including `end == len()`; O(log N).
+    /// Height of rows `[0, end)` with the gap after each, including `end == len()`; O(log N).
     pub fn prefix(&self, end: usize) -> Option<f64> {
         (end <= self.len()).then(|| self.tree.prefix(end))
     }
 
+    /// The height of all rows and of the gaps between them.
     pub fn total_height(&self) -> f64 {
-        self.tree.total()
+        self.unspaced(self.tree.total())
     }
 
     /// The rows and the padding after them: past every offset a port takes.
@@ -460,7 +535,7 @@ impl SizeIndex {
     pub fn measurement_token_at(&self, index: usize) -> Option<MeasurementToken> {
         self.members.get(index).map(|row| MeasurementToken {
             epoch: self.epoch,
-            generation: row.generation,
+            generation: row.generation & !HIDDEN,
         })
     }
 
@@ -496,7 +571,8 @@ impl SizeIndex {
         self.next_generation = generation;
         let row = self.tree.leaf(i);
         self.note_row(i, row);
-        *self.members.generation_mut(i) = generation;
+        let kept = self.members.generation_mut(i);
+        *kept = *kept & HIDDEN | generation;
         self.tree
             .set_epoch_raw(self.tree.head + i, row.epoch.min(RETAINED));
         Ok(MeasurementToken {
@@ -512,13 +588,31 @@ impl SizeIndex {
         token: MeasurementToken,
         height: f64,
     ) -> Result<bool, IndexError> {
-        let height = valid_height(height)?;
+        let height = self.spaced(valid_height(height)?);
+        self.store_at(i, token, height, false)
+    }
+
+    /// Record that a row takes no room, and no gap after it.
+    pub fn set_hidden_at(&mut self, i: usize, token: MeasurementToken) -> Result<bool, IndexError> {
+        self.store_at(i, token, 0., true)
+    }
+
+    fn store_at(
+        &mut self,
+        i: usize,
+        token: MeasurementToken,
+        height: f64,
+        hidden: bool,
+    ) -> Result<bool, IndexError> {
         if self.measurement_token_at(i) != Some(token) {
             return Ok(false);
         }
         let previous = self.tree.leaf(i);
         let same = previous.height.to_bits() == height.to_bits();
-        if same && previous.epoch == self.tree.pack_epoch(self.epoch) {
+        if same
+            && previous.epoch == self.tree.pack_epoch(self.epoch)
+            && self.members.get(i).unwrap().hidden() == (GAPS && hidden)
+        {
             return Ok(true);
         }
         self.note_row(i, previous);
@@ -526,6 +620,7 @@ impl SizeIndex {
             self.tree.set(i, height)?;
         }
         self.tree.set_epoch(i, self.epoch);
+        self.members.set_hidden(i, hidden);
         Ok(true)
     }
 
@@ -723,7 +818,7 @@ fn valid_geometry(value: f64) -> Result<(), IndexError> {
 /// A turn's changes to an index, oldest first, after its scalars as armed.
 #[derive(Debug, Default)]
 struct Journal {
-    scalars: Option<(u64, u64, [f64; 2])>,
+    scalars: Option<(u64, u64, [f64; 2], [f64; GAPS as usize])>,
     undo: Vec<Undo>,
 }
 
@@ -746,7 +841,7 @@ impl SizeIndex {
         let journal = self.journal.get_or_insert_with(Default::default);
         journal
             .scalars
-            .get_or_insert((self.epoch, self.next_generation, self.padding));
+            .get_or_insert((self.epoch, self.next_generation, self.padding, self.gap));
     }
 
     /// The turn stood: nothing more is recorded.
@@ -781,7 +876,7 @@ impl SizeIndex {
                     Undo::Membership(old) => (self.members, self.tree) = *old,
                 }
             }
-            (self.epoch, self.next_generation, self.padding) = scalars;
+            (self.epoch, self.next_generation, self.padding, self.gap) = scalars;
         }
         journal.undo.shrink_to(64);
         self.journal = Some(journal);

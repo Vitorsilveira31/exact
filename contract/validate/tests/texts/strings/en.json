@@ -1,0 +1,6 @@
+{
+  "name": "Name",
+  "date": "Date",
+  "greeting": "Page {n} of {who}",
+  "items": ".input {$count :number} .match $count one {{One item}} * {{{$count} items}}"
+}

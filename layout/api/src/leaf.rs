@@ -11,7 +11,7 @@ pub use memo::measure_leaf_over;
 mod metrics;
 use memo::*;
 pub use metrics::*;
-pub use simple::{is_simple_leaf, measure_simple_leaf};
+pub use simple::{is_absolute_image_of_given_size, is_simple_leaf, measure_simple_leaf};
 
 type U = LayoutUnit;
 const ZERO: U = U::ZERO;
@@ -200,7 +200,8 @@ pub(crate) fn apply_block_offer(
     let Available::Definite(width) = space.available[0] else {
         return Ok(());
     };
-    if space.fixed[0].is_some() || !tree.has_measured_leaf(node) {
+    // An orthogonal box fits its content instead of filling the offer.
+    if space.fixed[0].is_some() || space.orthogonal_flow || !tree.has_measured_leaf(node) {
         return Ok(());
     }
     let style = tree.style(node);
@@ -366,6 +367,49 @@ pub fn measure_leaf_cached(
     ))
 }
 
+/// The content size of an image whose host gives its natural size and ratio. A size that is
+/// `None` follows from the other, or both are natural. Without a width or a height in its style, an
+/// image whose ratio is not that of its rounded natural size takes its width back from its height:
+/// that is left to the general solver.
+#[cold]
+pub fn measure_image(s: &BoxStyle, src: &dyn MeasureLeaf, known: [Option<U>; 2]) -> Option<[U; 2]> {
+    let natural = src.measure([None; 2]).ok()?;
+    let (ratio, size) = (natural.ratio?, natural.size);
+    let parts = ratio_components(ratio, size);
+    let given = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
+    let is_plain = natural.valid([None; 2])
+        && (parts.is_some() || s.size.into_iter().any(given))
+        && natural.has_natural_size
+        && natural.baseline.is_none()
+        && natural.contributions == size.map(MinMaxSizes::fixed);
+    if !is_plain {
+        return None;
+    }
+    let transfer = |axis, from| transfer_natural(ratio, parts, axis, from).ok();
+    Some(match known {
+        [None, None] => size,
+        [Some(w), None] => [w, transfer(0, w)?],
+        [None, Some(h)] => [transfer(1, h)?, h],
+        [Some(w), Some(h)] => [w, h],
+    })
+}
+
+/// The answer for an image with an automatic size. The general solver has to find what the natural
+/// size of an image with two sizes decides.
+#[cold]
+#[inline(never)]
+pub fn measure_open_image(
+    s: &BoxStyle,
+    src: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+) -> Option<(U, U, U, Option<U>)> {
+    if !s.leaf_sizing.is_replaced() || !s.size.contains(&LengthValue::Auto) {
+        return None;
+    }
+    let [w, h] = measure_image(s, src, known)?;
+    Some((w, w, h, None))
+}
+
 /// A `natural_block_is_final()` leaf's unconstrained `(min_w, max_w, nat_h, baseline)`,
 /// with `min_w` only when it is known without a host question: a source that answers
 /// `unwrapped_text()` is asked for no minimum, and an invalid answer refuses. Any other
@@ -437,8 +481,8 @@ impl LeafConstraints {
         } else {
             resolve_axis(style.size)?
         };
-        let mut min = if (style.min_size[0] == LengthValue::Auto || style.min_size[0].is_zero_px())
-            && (style.min_size[1] == LengthValue::Auto || style.min_size[1].is_zero_px())
+        let mut min = if (style.min_size[0].is_auto() || style.min_size[0].is_zero_px())
+            && (style.min_size[1].is_auto() || style.min_size[1].is_zero_px())
         {
             [ZERO; 2]
         } else {
@@ -639,7 +683,8 @@ fn answer(
     }
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
-    let edges = edge_extents(style.writing, padding, style.padding_edge_inset());
+    let mut edges = edge_extents(style.writing, padding, style.padding_edge_inset());
+    space.fit_edges(style, &mut edges);
     let content =
         if style.has_content_block_limits() && !intrinsic_query && !space.ignore_own_bounds[1] {
             Some(content_block(source, space, ctx, epoch, memos.as_deref_mut(), budget)? - edges[1])
@@ -678,7 +723,10 @@ fn answer(
     // max-content inline size reads only the measured size.
     let reads_minimum = match query {
         Query::Intrinsic { max_content_only } => !max_content_only,
-        Query::Box => space.available.contains(&Available::MinContent),
+        Query::Box => {
+            space.available.contains(&Available::MinContent)
+                || space.orthogonal_flow && known[0].is_none()
+        }
     };
     let mut natural = None;
     if !reads_minimum
@@ -762,6 +810,13 @@ fn answer(
         [0, 1].map(|a| match space.available[a] {
             Available::MinContent => metrics.contributions[a].min_content,
             Available::MaxContent => metrics.contributions[a].max_content,
+            // An orthogonal parent leaves the fit to the box.
+            Available::Definite(room) if a == 0 && space.orthogonal_flow => {
+                let widths = metrics.contributions[0];
+                (room - edges[0])
+                    .min(widths.max_content)
+                    .max(widths.min_content)
+            }
             Available::Definite(_) => metrics.size[a],
         })
     };
@@ -846,7 +901,14 @@ fn answer_complex(
         cyclic_inline && !space.ignore_own_size[0] && style.size[0].reads_basis(calc);
     let cyclic_maximum =
         cyclic_inline && !space.ignore_own_bounds[0] && style.max_size[0].reads_basis(calc);
-    let round_trip_default = cyclic_preferred && style.size[0].is_percentage_in(calc);
+    // A default width gives an image a height, and that its width.
+    let round_trip_default =
+        cyclic_preferred && !answer.has_natural_size && style.size[0].is_percentage_in(calc);
+    // An image without a natural size fills its offer. One that has not loaded does not beside a
+    // percentage width: as an item it can then shrink to nothing.
+    let fills_offer = has_ratio
+        && !answer.has_natural_size
+        && (answer.size[0] != ZERO || !style.size[0].reads_basis(calc));
     if replaced && !answer.has_natural_size && has_ratio {
         answer.contributions[0].min_content = ZERO;
         if !style.size[0].reads_basis(calc) {
@@ -898,7 +960,7 @@ fn answer_complex(
             space.ignore_own_bounds[0],
         );
         let natural_block = || {
-            let inline = if ratio_only {
+            let inline = if fills_offer {
                 available_inline.unwrap_or(ZERO)
             } else {
                 answer.contributions[0].max_content
@@ -995,9 +1057,7 @@ fn answer_complex(
         let mut size = known;
         let mut grows = [false; 2];
         if size == [None; 2] && !space.ignore_own_size[0] {
-            if style.min_size[1] != LengthValue::Auto {
-                min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
-            }
+            min[0] = clamp_bounds(0, min, max, transfer(1, min[1])?);
             if max[1] != U::MAX {
                 max[0] = max[0].min(transfer(1, max[1])?.max(min[0]));
             }
@@ -1025,7 +1085,7 @@ fn answer_complex(
                     + edges[0],
             }));
         }
-        let fits = space.auto_inline == AutoInline::FitContent;
+        let fits = space.auto_inline == AutoInline::FitContent || space.orthogonal_flow;
         let width = match (size[0], available_inline) {
             (None, Some(offer)) if !fits && fills_block(ctx.tree, ctx.node, style) => {
                 clamp(0, offer)
@@ -1074,13 +1134,24 @@ fn answer_complex(
                     size[0] = size[0].max(transfer(1, ZERO)?);
                 }
                 size[0] = clamp(0, size[0]);
-                size[1] = transfer(0, size[0])?;
+                // An image that no limit narrows keeps its natural size. That is what it counts for
+                // its container's content, and an item's width can come from either. A width that
+                // a limit gave follows the rounded height, as in Chromium.
+                let keeps_natural_size = authored.is_none()
+                    && answer.has_natural_size
+                    && known[0].is_none()
+                    && size[0] == answer.size[0];
+                size[1] = if keeps_natural_size {
+                    answer.size[1]
+                } else {
+                    transfer(0, size[0])?
+                };
                 let block = clamp(1, size[1]);
                 if known[0].is_none()
                     && (block != size[1]
                         || round_trip_default
                         || replaced
-                            && (authored.is_some() || !intrinsic_query)
+                            && (authored.is_some() || !intrinsic_query && !keeps_natural_size)
                             && (answer.has_natural_size || positioned))
                 {
                     size[0] = transfer(1, block)?;
@@ -1110,10 +1181,12 @@ fn answer_complex(
         [0, 1].map(|a| match space.available[a] {
             Available::MinContent => metrics.contributions[a].min_content,
             Available::MaxContent => metrics.contributions[a].max_content,
-            Available::Definite(_) if a == 0 && !metrics.has_natural_size && has_ratio => {
-                available_inline.unwrap()
-            }
-            Available::Definite(_) if a == 0 && space.auto_inline == AutoInline::FitContent => {
+            Available::Definite(_) if a == 0 && fills_offer => available_inline.unwrap(),
+            Available::Definite(_)
+                if a == 0
+                    && (space.auto_inline == AutoInline::FitContent
+                        || space.orthogonal_flow && !replaced) =>
+            {
                 available_inline
                     .unwrap()
                     .min(intrinsic.max_content)

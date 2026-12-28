@@ -1161,3 +1161,88 @@ fn uikit_composition() -> Result<()> {
     assert_eq!(row["comparisons"], 14);
     Ok(())
 }
+
+#[test]
+#[ignore = "drives marked edits in mounted UIKit editors that hear their start"]
+fn a_composition_tells_uikit_its_start_once() -> Result<()> {
+    let suite = "composition-start";
+    let (mut device, app) = open_editors(suite, include_str!("composition-start.contract"))?;
+    let result = (|| -> Result<()> {
+        assert_eq!(check_editors(&mut device, &app, suite, "control")?, [""; 0]);
+        for (seed, fault) in [
+            ("restarts-composition", "Word over a selection"),
+            ("forgets-composed-draft", "Word over a selection"),
+            ("hides-end-from-disabled", "Word in Lock"),
+            ("composes-in-read-only", "Word in Hold"),
+            ("counts-rejected-start", "Word counted a rejected start"),
+            ("keeps-former-draft", "Word as another field"),
+        ] {
+            let told = check_editors(&mut device, &app, suite, seed)?;
+            assert!(told[0].starts_with(fault), "{seed}: {told:?}");
+        }
+        Ok(())
+    })();
+    device.delete()?;
+    result
+}
+
+/// Runs the checks of `suite` in a fixture with mounted editors.
+fn run_editors(suite: &str, fixture: &str) -> Result<Simulator> {
+    let (mut device, app) = open_editors(suite, fixture)?;
+    let failures = check_editors(&mut device, &app, suite, "control")?;
+    assert!(failures.is_empty(), "{failures:?}");
+    Ok(device)
+}
+
+fn open_editors(suite: &str, fixture: &str) -> Result<(Simulator, Product)> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "phase-field-composition",
+        &field_source(suite, fixture),
+    )?;
+    let mut device = Simulator::named(&format!("field-{suite}"))?;
+    device.install(&product)?;
+    Ok((device, product))
+}
+
+fn check_editors(
+    device: &mut Simulator,
+    app: &Product,
+    suite: &str,
+    seed: &str,
+) -> Result<Vec<String>> {
+    let _ = fs::remove_file(device.documents(app)?.join("fields.json"));
+    let suite = format!("--{suite}");
+    let pid = device.start(app, &["--fields-suite", &suite, "--applier-seed", seed])?;
+    let row = device.tree(app, "fields.json", pid)?;
+    device.stop(pid)?;
+    Ok(serde_json::from_value(row["failures"].clone()).unwrap())
+}
+
+#[test]
+#[ignore = "opens the selection menus of mounted UIKit editors"]
+fn app_actions_join_the_uikit_selection_menu() -> Result<()> {
+    let mut device = run_editors("selection-menu", include_str!("selection-menu.contract"))?;
+    super::run_field_xctest(&device, "testSelectionMenu")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "asks mounted UIKit editors for a selection"]
+fn a_selection_answers_the_action_that_asked_for_it() -> Result<()> {
+    run_editors(
+        "selection-answers",
+        include_str!("selection-answers.contract"),
+    )?
+    .delete()
+}
+
+#[test]
+#[ignore = "replaces text ranges in mounted UIKit editors"]
+fn a_text_range_ends_with_the_text_it_was_taken_from() -> Result<()> {
+    run_editors("text-ranges", include_str!("text-ranges.contract"))?.delete()
+}

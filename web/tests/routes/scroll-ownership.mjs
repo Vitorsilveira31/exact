@@ -4,7 +4,7 @@ import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSyn
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
-import {tool} from '../../../tools/browser/paths.mjs';
+import { webPublisher } from '../support/browser.mjs';
 import {site} from '../routed-turn-differential/browser.mjs';
 import {countDoors} from '../route-loading/literal-browser.mjs';
 import {once} from '../support/differential.mjs';
@@ -1056,7 +1056,7 @@ export function scrollOwnershipTests({test, afterAll}) {
 
   function publish() {
     const repo = resolve(import.meta.dir, '../../..');
-    const exact = tool(repo, 'exact', ['-p', 'exact-cli', '--bin', 'exact']);
+    const exact = webPublisher(process.env.EXACT_BIN);
     root = mkdtempSync(join(tmpdir(), 'exact-scroll-ownership-'));
     const fixtures = new Set([
       ...[...asserted, ...taskPlacement, ...placementChecks].map(([, fixture]) => fixture),

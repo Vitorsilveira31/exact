@@ -35,6 +35,10 @@ pub fn input(op: &OpSpec) -> Value {
         Some(t) if t.required => json!({ "type": "string", "description": t.help }),
         Some(t) => json!({ "type": ["string", "null"], "description": t.help }),
     };
+    let more = op.target.as_ref().filter(|t| t.many).map(|t| {
+        let description = format!("Each further `{}`, when there is more than one.", t.name);
+        json!({ "type": "array", "items": { "type": "string" }, "description": description })
+    });
     let mut flags = Map::new();
     for f in GLOBAL_FLAGS.iter().chain(op.flags) {
         flags.insert(
@@ -53,18 +57,23 @@ pub fn input(op: &OpSpec) -> Value {
             ArgKind::Integer => "integer",
             ArgKind::Path | ArgKind::String => "string",
         };
-        let kind = if a.required {
+        let kind = if a.many {
+            json!(["array", "null"])
+        } else if a.required {
             json!(kind)
         } else {
             json!([kind, "null"])
         };
         let mut arg = json!({ "type": kind, "description": a.help });
+        if a.many {
+            arg["items"] = json!({ "type": "string" });
+        }
         if let Some((min, max)) = a.range {
             (arg["minimum"], arg["maximum"]) = (json!(min), json!(max));
         }
         args.insert(a.name.into(), arg);
     }
-    json!({
+    let mut schema = json!({
         "$schema": DRAFT,
         "title": format!("exact {}: input", op.verb),
         "type": "object",
@@ -76,7 +85,11 @@ pub fn input(op: &OpSpec) -> Value {
             "flags": { "type": "object", "additionalProperties": false, "required": names, "properties": flags },
             "args": { "type": "object", "additionalProperties": false, "required": arg_names, "properties": args },
         },
-    })
+    });
+    if let Some(more) = more {
+        schema["properties"]["more"] = more;
+    }
+    schema
 }
 
 /// The schema of the envelope the operation returns: the envelope's, with

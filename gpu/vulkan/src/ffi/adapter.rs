@@ -35,6 +35,13 @@ impl Instance {
     }
 }
 
+/// Whether the driver's identity may join a query of properties: the version that loader and
+/// device share defines it, or the device lists its extension. A loader of Android 10 drops
+/// what is chained behind a structure it does not know, so the limits there would read zero.
+pub(crate) fn names_driver(api: u32, listed: bool) -> bool {
+    api >= vk::API_VERSION_1_2 || listed
+}
+
 impl Adapter {
     /// Ranks only the adapters that grant every requested capability, so a preferred adapter
     /// lacking one does not hide another that has it.
@@ -136,6 +143,12 @@ impl Adapter {
             let properties = crate::model::adapter(properties, &mut features.core);
             let mut profile =
                 Profile::select::<M>(api, &features, has, &properties.limits, instance.platform)?;
+            // Android 10 disables timestamps through a window that a retired
+            // swapchain no longer owns. Keep frame pacing without timestamps (LLP 1187.001 B5).
+            #[cfg(target_os = "android")]
+            if profile.display_timing && super::pacing::android_get_device_api_level() < 30 {
+                profile.display_timing = false;
+            }
             #[cfg(test)]
             crate::profile_tests::restrict(&mut profile);
             if !timeline {
@@ -149,12 +162,11 @@ impl Adapter {
             if api >= vk::API_VERSION_1_3 {
                 chain = chain.push_next(&mut maintenance4);
             }
-            // Driver identity is observational. Use the real adapter's properties even in a restricted test.
-            if properties.api_version >= vk::API_VERSION_1_2
-                || extensions.iter().any(|e| {
-                    CStr::from_ptr(e.extension_name.as_ptr()) == khr::driver_properties::NAME
-                })
-            {
+            // Driver identity is observational. Use the real adapter's extensions even in a restricted test.
+            let listed = extensions
+                .iter()
+                .any(|e| CStr::from_ptr(e.extension_name.as_ptr()) == khr::driver_properties::NAME);
+            if names_driver(api, listed) {
                 chain = chain.push_next(&mut about);
             }
             driver.get_physical_device_properties2(physical, &mut chain);

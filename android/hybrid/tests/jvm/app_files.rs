@@ -37,6 +37,16 @@ fn app_files_resolve_like_apple_and_refuse_each_seed() {
         ("cancelled", "if (!current()) return false", ""),
         ("unmount", "held.keys.retainAll { urlOf(it) in shown }", ""),
         ("misses", "        missed.clear()\n", ""),
+        ("changed", "seen == look(path)", "true"),
+        ("settled", "if (age < SETTLED_MS) null else ", ""),
+        ("during", "file?.isCurrent() == true", "file != null"),
+        ("pair", "own.image !== image || ", ""),
+        (
+            "dangling",
+            "Files.notExists(path, LinkOption.NOFOLLOW_LINKS)",
+            "Files.notExists(path)",
+        ),
+        ("linked", "files.path(urlOf(key)) == null || ", ""),
     ];
     for (name, from, to) in seeds {
         let mut matches = 0;

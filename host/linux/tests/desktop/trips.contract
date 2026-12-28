@@ -1,0 +1,24 @@
+type Trip = { id: number, title: string }
+source trips() -> Trip[]:
+  url "https://trips.example.test/trips"
+source trip(id: string) -> Trip:
+  url "https://trips.example.test/trips/{id}"
+source save(id: string, title: string) -> Trip:
+  method PATCH
+  url "https://trips.example.test/trips/{id}"
+  body json
+component App:
+  resource rows = trips() as shape Trip[] else empty()
+  resource first = trip("7") as shape Trip
+  derive arrival = 1700000300000
+  mutation saved as shape Trip refreshes rows, first
+  action rename:
+    send saved = save("7", "Harbor")
+  view:
+    column:
+      text t("trips") testId="heading"
+      time datetime=arrival format="countdown" testId="remaining"
+      for row in rows key=row.id:
+        text row.title testId=`trip-${row.id}`
+      text first.title testId="first"
+      button "Rename" press=rename testId="rename"

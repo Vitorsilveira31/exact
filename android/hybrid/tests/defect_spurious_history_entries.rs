@@ -1,16 +1,10 @@
-//! Seeded defect witness for `spurious-history-entries-android` (`LLP 1207` D7):
-//! builds a real Android hybrid ARM64 APK (`org.exact.historyprobe`), installs and launches it on
-//! an attached Android emulator, verifies cold open lands at `/` (depth 1), traverses `push /step1`
-//! -> `replace /step2`, presses `KEYCODE_BACK` once and verifies it returns directly to `/`
-//! (never `/step1`), then presses `KEYCODE_BACK` at root `/` and verifies Android exits the
-//! Activity cleanly (confirming Predictive Back is unregistered at depth 1 with zero extra root
-//! entries).
-//!
-//! It also verifies exact `ENTR` entry counts in-process via `Session`, then repackages an
-//! out-of-band seeded APK whose temporary `ExactActivity.kt` copy adds an extra native history
-//! entry on load (`Native.open(h, "/step1", nowMs())`), drives the same live emulator check, and
-//! asserts the address and stack-position check refuses the spurious entry.
+//! Check history depth in the session and the effect of Back in a release APK (LLP 1207 D7).
+//! Opening an extra route at startup must fail the same journey on the first screen.
 
+mod device;
+#[path = "device/seeded.rs"]
+mod seeded;
+use device::{adb, pick_available_device, InstalledApk, TempStage};
 use exact_android::entries_delta::{
     decode_entries_tail, encode_entries_tail, extract_entries_with, predictive_back_enabled,
 };
@@ -18,8 +12,7 @@ use exact_android::{FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -71,106 +64,6 @@ component NotFound:
   view:
     text "Not Found" testId="not-found"
 "##;
-
-fn repo_root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("canonical repo root")
-}
-
-fn adb(serial: &str, args: &[&str]) -> (bool, String, String) {
-    let out = Command::new("adb")
-        .arg("-s")
-        .arg(serial)
-        .args(args)
-        .output()
-        .expect("invoke adb");
-    (
-        out.status.success(),
-        String::from_utf8_lossy(&out.stdout).into_owned(),
-        String::from_utf8_lossy(&out.stderr).into_owned(),
-    )
-}
-
-fn pick_available_device() -> String {
-    if let Ok(serial) = std::env::var("EXACT_ANDROID_SERIAL") {
-        let trimmed = serial.trim();
-        if !trimmed.is_empty() {
-            return trimmed.to_owned();
-        }
-    }
-    let out = Command::new("adb")
-        .arg("devices")
-        .output()
-        .expect("run adb devices");
-    assert!(
-        out.status.success(),
-        "adb devices failed: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let mut online: Vec<String> = Vec::new();
-    for line in stdout.lines().skip(1) {
-        let mut parts = line.split_whitespace();
-        if let (Some(serial), Some("device")) = (parts.next(), parts.next()) {
-            online.push(serial.to_owned());
-        }
-    }
-    if online.is_empty() {
-        eprintln!(
-            "Android emulator unavailable (exit 77): no online device in `adb devices`:\n{stdout}"
-        );
-        std::process::exit(77);
-    }
-    for serial in &online {
-        let (ok, dump, _) = adb(serial, &["shell", "dumpsys", "accessibility"]);
-        if ok && !dump.contains("Ui Automation[") {
-            return serial.clone();
-        }
-    }
-    eprintln!(
-        "Android emulator unavailable (exit 77): every online device ({online:?}) holds a foreign UiAutomation connection"
-    );
-    std::process::exit(77);
-}
-
-struct TempStage(PathBuf);
-
-impl TempStage {
-    fn new(prefix: &str) -> Self {
-        let nanos = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("{prefix}-{}-{nanos}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create temp stage dir");
-        Self(dir)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempStage {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-struct InstalledApk {
-    serial: String,
-    pkg: String,
-}
-
-impl Drop for InstalledApk {
-    fn drop(&mut self) {
-        let _ = adb(&self.serial, &["shell", "am", "force-stop", &self.pkg]);
-        let _ = adb(&self.serial, &["shell", "rm", "-f", DUMP_PATH]);
-        let _ = adb(&self.serial, &["uninstall", &self.pkg]);
-    }
-}
 
 #[derive(Clone, Debug)]
 struct AxNode {
@@ -308,14 +201,40 @@ fn press_back(serial: &str) {
     assert!(ok, "adb KEYCODE_BACK failed: {out} {err}");
 }
 
-fn is_app_in_foreground(serial: &str) -> bool {
-    let (ok, out, _) = adb(serial, &["shell", "dumpsys", "window", "windows"]);
-    if !ok {
-        return false;
-    }
-    out.lines().any(|line| {
-        (line.contains("mCurrentFocus=") || line.contains("mFocusedApp=")) && line.contains(PKG)
-    })
+fn window_displays(serial: &str) -> String {
+    let (ok, out, err) = adb(serial, &["shell", "dumpsys", "window", "displays"]);
+    assert!(ok, "read focused activity: {err}");
+    out
+}
+
+fn focused_apps(report: &str) -> BTreeMap<u32, &str> {
+    report
+        .split("Display: mDisplayId=")
+        .skip(1)
+        .filter_map(|display| {
+            let id = display.split_whitespace().next()?.parse().ok()?;
+            let activity = display.lines().find_map(|line| {
+                line.trim_start()
+                    .strip_prefix("mFocusedApp=ActivityRecord{")
+            })?;
+            let package = activity
+                .split_whitespace()
+                .find_map(|word| word.split_once('/'))?
+                .0;
+            Some((id, package))
+        })
+        .collect()
+}
+
+#[test]
+fn focus_on_another_display_cannot_confirm_back() {
+    let report = "Display: mDisplayId=3 (organized)
+  mFocusedApp=null
+Display: mDisplayId=0 (organized)
+  mFocusedApp=ActivityRecord{123 u0 other.app/.Main t1}";
+    let apps = focused_apps(report);
+    assert_eq!(apps.get(&3), None);
+    assert_eq!(apps[&0], "other.app");
 }
 
 fn install_and_launch(serial: &str, apk: &Path) {
@@ -339,26 +258,22 @@ fn install_and_launch(serial: &str, apk: &Path) {
 fn drive_history_journey(serial: &str, apk: &Path) -> Result<(), String> {
     install_and_launch(serial, apk);
 
-    // 1. Wait for any route header to settle on cold open.
-    let initial = wait_for_tree(serial, Duration::from_secs(15), |nodes| {
+    wait_for_tree(serial, Duration::from_secs(15), |nodes| {
         find_by_id(nodes, "route-state").is_some()
     })
     .map_err(|last| format!("initial route did not mount: {last:#?}"))?;
-
-    // Wait briefly so any spurious on-open navigation has settled before inspecting address.
-    thread::sleep(Duration::from_millis(300));
+    // Read the settled address again after the first route has mounted.
     let settled_open = dump_tree(serial);
-    let open_state = find_by_id(&settled_open, "route-state")
-        .or_else(|| find_by_id(&initial, "route-state"))
-        .map(|n| n.text.clone())
-        .unwrap_or_default();
+    let open_state = &find_by_id(&settled_open, "route-state")
+        .ok_or("lost the route on open")?
+        .text;
     if open_state != "Route | name=home" || find_by_id(&settled_open, "home-hdr").is_none() {
         return Err(format!(
             "opening / added an extra native history entry: landed at {open_state:?} instead of home (/)"
         ));
     }
 
-    // 2. Push /step1, then replace with /step2 (stack must remain [/, /step2], depth 2).
+    // Replacing step1 leaves only the root below step2.
     let (px, py) = find_by_id(&settled_open, "btn-push-step1")
         .expect("btn-push-step1")
         .center();
@@ -380,7 +295,6 @@ fn drive_history_journey(serial: &str, apk: &Path) -> Result<(), String> {
     })
     .map_err(|last| format!("replace /step2 did not mount: {last:#?}"))?;
 
-    // 3. Single Back from /step2 MUST jump straight back to / (never stopping at /step1).
     press_back(serial);
     let after_back = wait_for_tree(serial, Duration::from_secs(10), |nodes| {
         find_by_id(nodes, "step2-hdr").is_none() && find_by_id(nodes, "route-state").is_some()
@@ -395,21 +309,24 @@ fn drive_history_journey(serial: &str, apk: &Path) -> Result<(), String> {
         ));
     }
 
-    // 4. Pressing Back at root / (depth 1) MUST exit the Activity rather than consuming a spurious
-    //    extra root history entry.
+    let before = window_displays(serial);
+    let display = focused_apps(&before)
+        .into_iter()
+        .find_map(|(id, package)| (package == PKG).then_some(id))
+        .expect("home must have focus before Back");
     press_back(serial);
-    let exit_deadline = Instant::now() + Duration::from_secs(6);
-    while Instant::now() < exit_deadline && is_app_in_foreground(serial) {
-        thread::sleep(Duration::from_millis(200));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let after = window_displays(serial);
+        let focused = focused_apps(&after).get(&display).copied();
+        if focused.is_some_and(|package| package != PKG) {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("Back at the root did not return focus to another app on display {display}: {focused:?}"));
+        }
+        thread::sleep(Duration::from_millis(100));
     }
-    if is_app_in_foreground(serial) {
-        return Err(
-            "spurious root history entry intercepted Back at / instead of exiting the Activity"
-                .to_owned(),
-        );
-    }
-
-    Ok(())
 }
 
 fn verify_hostless_history_entries() {
@@ -479,7 +396,6 @@ fn verify_hostless_history_entries() {
 #[test]
 #[ignore = "builds and drives unseeded and seeded Android hybrid APKs on an attached Android emulator to verify exact history depth and refuse spurious native history entries"]
 fn android_spurious_history_entries_and_seeded_regression() {
-    let root = repo_root();
     verify_hostless_history_entries();
 
     let serial = pick_available_device();
@@ -495,389 +411,35 @@ fn android_spurious_history_entries_and_seeded_regression() {
     .expect("write app.json");
     fs::write(app_dir.join("app.contract"), HISTORY_PROBE_APP).expect("write app.contract");
 
-    // 1. Build the real unseeded ARM64 release APK outside the repository tree.
-    let unseeded_apk = stage.path().join("history-probe-unseeded.apk");
-    let build_out = Command::new(root.join("android/hybrid/build.sh"))
-        .current_dir(&root)
-        .arg(&app_dir)
-        .args([
-            "--out",
-            unseeded_apk.to_str().unwrap(),
-            "--profile",
-            "release",
-            "--core",
-        ])
-        .output()
-        .expect("run android/hybrid/build.sh");
-    assert!(
-        build_out.status.success(),
-        "android/hybrid/build.sh failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&build_out.stdout),
-        String::from_utf8_lossy(&build_out.stderr),
-    );
-    assert!(
-        unseeded_apk.is_file(),
-        "expected unseeded APK at {}",
-        unseeded_apk.display()
-    );
+    let [unseeded_apk, seeded_apk] = seeded::build_apks(
+        &app_dir,
+        "ExactActivity.kt",
+        &[(
+            "sessionHandle = h",
+            "sessionHandle = h\n                Native.open(h, \"/step1\", nowMs())",
+        )],
+        &["--core"],
+    )
+    .try_into()
+    .unwrap();
 
     let _installed = InstalledApk {
-        serial: serial.clone(),
-        pkg: PKG.to_owned(),
+        serial: &serial,
+        pkg: PKG,
+        dump: Some(DUMP_PATH),
     };
 
-    // 2. Drive the unseeded APK live on the emulator.
     drive_history_journey(&serial, &unseeded_apk).expect(
         "unseeded Android APK must preserve exact history depth on open, replace, and Back",
     );
 
-    // 3. Repackage an out-of-band seeded APK whose temporary ExactActivity.kt copy appends an
-    //    extra native history entry on load (`Native.open(h, "/step1", nowMs())`).
-    let seeded_apk = stage.path().join("history-probe-seeded.apk");
-    build_seeded_spurious_history_apk(&root, stage.path(), &unseeded_apk, &seeded_apk);
-
-    // 4. Drive the seeded APK live on the emulator and assert the address/position check refuses it.
     let seed_err = drive_history_journey(&serial, &seeded_apk)
         .expect_err("seeded APK adding an extra native history entry on load must be refused");
-    assert!(
-        seed_err.contains("opening / added an extra native history entry"),
-        "unexpected seeded refusal diagnostic: {seed_err}"
+    assert_eq!(
+        seed_err,
+        r#"opening / added an extra native history entry: landed at "Route | name=step1" instead of home (/)"#
     );
     eprintln!();
     eprintln!("seed refused: android-spurious-history-entries :: {seed_err}");
     assert_eq!(SEED_NAME, "android-spurious-history-entries");
-}
-
-fn latest_child_dir(parent: &Path, prefix: Option<&str>) -> PathBuf {
-    let mut dirs: Vec<PathBuf> = fs::read_dir(parent)
-        .unwrap_or_else(|e| panic!("read_dir {}: {e}", parent.display()))
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.is_dir()
-                && prefix.is_none_or(|pfx| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with(pfx))
-                })
-        })
-        .collect();
-    dirs.sort_by(|a, b| {
-        let an = a.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let bn = b.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        an.len().cmp(&bn.len()).then_with(|| an.cmp(bn))
-    });
-    dirs.pop()
-        .unwrap_or_else(|| panic!("no matching subdirectory under {}", parent.display()))
-}
-
-fn find_android_sdk() -> PathBuf {
-    if let Ok(home) = std::env::var("ANDROID_HOME") {
-        let p = PathBuf::from(home);
-        if p.is_dir() {
-            return p;
-        }
-    }
-    let home = std::env::var("HOME").expect("HOME env");
-    let mac = PathBuf::from(&home).join("Library/Android/sdk");
-    if mac.is_dir() {
-        return mac;
-    }
-    PathBuf::from(&home).join("Android/Sdk")
-}
-
-fn find_kotlin_toolchain() -> (Option<PathBuf>, PathBuf, Option<String>) {
-    let home = std::env::var("HOME").expect("HOME env");
-    let studio_kotlinc = PathBuf::from(
-        "/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/bin/kotlinc",
-    );
-    let local_kotlinc = PathBuf::from(&home).join(".local/kotlinc/bin/kotlinc");
-    let kotlinc = std::env::var("KOTLINC")
-        .ok()
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-        .or_else(|| studio_kotlinc.is_file().then_some(studio_kotlinc))
-        .or_else(|| local_kotlinc.is_file().then_some(local_kotlinc))
-        .or_else(|| {
-            Command::new("which")
-                .arg("kotlinc")
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
-                .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
-                .filter(|p| p.is_file())
-        });
-
-    let studio_stdlib = PathBuf::from(
-        "/Applications/Android Studio.app/Contents/plugins/Kotlin/kotlinc/lib/kotlin-stdlib.jar",
-    );
-    let mut stdlib = std::env::var("KOTLIN_STDLIB")
-        .ok()
-        .map(PathBuf::from)
-        .filter(|p| p.is_file())
-        .or_else(|| studio_stdlib.is_file().then_some(studio_stdlib));
-
-    if stdlib.is_none() {
-        if let Some(ref k) = kotlinc {
-            if let Some(kroot) = k.parent().and_then(Path::parent) {
-                let candidate = kroot.join("lib/kotlin-stdlib.jar");
-                if candidate.is_file() {
-                    stdlib = Some(candidate);
-                }
-            }
-        }
-    }
-
-    let gradle_cache = PathBuf::from(&home).join(".gradle/caches/modules-2/files-2.1");
-    let mut compiler_cp: Option<String> = None;
-    if stdlib.is_none() {
-        stdlib = find_latest_jar(
-            &gradle_cache.join("org.jetbrains.kotlin/kotlin-stdlib"),
-            "kotlin-stdlib-",
-        );
-    }
-    let stdlib_path = stdlib.expect("locate kotlin-stdlib.jar");
-    if kotlinc.is_none() {
-        let compiler_jar = find_latest_jar(
-            &gradle_cache.join("org.jetbrains.kotlin/kotlin-compiler-embeddable"),
-            "kotlin-compiler-embeddable-",
-        )
-        .expect("locate kotlinc or kotlin-compiler-embeddable jar");
-        let mut parts = vec![
-            compiler_jar.to_string_lossy().into_owned(),
-            stdlib_path.to_string_lossy().into_owned(),
-        ];
-        for (sub, pfx) in [
-            (
-                "org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm",
-                "kotlinx-coroutines-core-jvm-",
-            ),
-            (
-                "org.jetbrains.kotlin/kotlin-script-runtime",
-                "kotlin-script-runtime-",
-            ),
-            ("org.jetbrains.kotlin/kotlin-reflect", "kotlin-reflect-"),
-            ("org.jetbrains/annotations", "annotations-"),
-        ] {
-            if let Some(jar) = find_latest_jar(&gradle_cache.join(sub), pfx) {
-                parts.push(jar.to_string_lossy().into_owned());
-            }
-        }
-        compiler_cp = Some(parts.join(":"));
-    }
-    (kotlinc, stdlib_path, compiler_cp)
-}
-
-fn find_latest_jar(dir: &Path, prefix: &str) -> Option<PathBuf> {
-    let mut found = Vec::new();
-    collect_jars(dir, prefix, &mut found);
-    found.sort();
-    found.pop()
-}
-
-fn collect_jars(dir: &Path, prefix: &str, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        if p.is_dir() {
-            collect_jars(&p, prefix, out);
-        } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-            if name.starts_with(prefix)
-                && name.ends_with(".jar")
-                && !name.ends_with("-sources.jar")
-                && !name.ends_with("-javadoc.jar")
-            {
-                out.push(p);
-            }
-        }
-    }
-}
-
-fn build_seeded_spurious_history_apk(
-    root: &Path,
-    stage: &Path,
-    unseeded_apk: &Path,
-    out_apk: &Path,
-) {
-    let sdk = find_android_sdk();
-    let build_tools = latest_child_dir(&sdk.join("build-tools"), None);
-    let platform = latest_child_dir(&sdk.join("platforms"), Some("android-"));
-    let android_jar = platform.join("android.jar");
-    let (kotlinc, kotlin_stdlib, compiler_cp) = find_kotlin_toolchain();
-
-    let seed_work = stage.join("seed-work");
-    let seed_classes = seed_work.join("classes");
-    let seed_dex = seed_work.join("dex");
-    fs::create_dir_all(&seed_classes).expect("mkdir seed classes");
-    fs::create_dir_all(&seed_dex).expect("mkdir seed dex");
-
-    // Mutate only a temporary out-of-band copy of ExactActivity.kt to push an unearned history
-    // entry immediately after initial session creation.
-    let java_dir = root.join("android/hybrid/app/src/main/java/exact/android");
-    let orig_activity =
-        fs::read_to_string(java_dir.join("ExactActivity.kt")).expect("read ExactActivity.kt");
-    let seeded_activity = orig_activity.replace(
-        "sessionHandle = h\n                drainOwner()",
-        "sessionHandle = h\n                Native.open(h, \"/step1\", nowMs())\n                drainOwner()",
-    );
-    assert_ne!(
-        orig_activity, seeded_activity,
-        "out-of-band seed must mutate ExactActivity.kt initial open path"
-    );
-    let seeded_kt = seed_work.join("ExactActivity.kt");
-    fs::write(&seeded_kt, seeded_activity).expect("write seeded ExactActivity.kt");
-
-    let mut kt_sources: Vec<PathBuf> = Vec::new();
-    for entry in fs::read_dir(&java_dir).expect("read exact/android dir") {
-        let p = entry.expect("dir entry").path();
-        if p.extension().and_then(|e| e.to_str()) != Some("kt") {
-            continue;
-        }
-        let base = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        if matches!(base, "ExactActivity.kt" | "Tier2Shaper.kt") {
-            continue;
-        }
-        kt_sources.push(p);
-    }
-    kt_sources.push(seeded_kt);
-
-    let compile_cp = format!(
-        "{}:{}:{}",
-        android_jar.display(),
-        kotlin_stdlib.display(),
-        seed_classes.display()
-    );
-    let mut kcmd = if let Some(cp) = compiler_cp {
-        let mut c = Command::new("java");
-        c.args([
-            "-cp",
-            &cp,
-            "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
-            "-jvm-target",
-            "17",
-            "-no-stdlib",
-            "-no-reflect",
-            "-classpath",
-            &compile_cp,
-            "-d",
-            seed_classes.to_str().unwrap(),
-        ]);
-        c
-    } else {
-        let mut c = Command::new(kotlinc.expect("kotlinc"));
-        c.args([
-            "-jvm-target",
-            "17",
-            "-no-reflect",
-            "-classpath",
-            &compile_cp,
-            "-d",
-            seed_classes.to_str().unwrap(),
-        ]);
-        c
-    };
-    for src in &kt_sources {
-        kcmd.arg(src);
-    }
-    let kout = kcmd.output().expect("compile seeded Kotlin");
-    assert!(
-        kout.status.success(),
-        "seeded Kotlin compile failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&kout.stdout),
-        String::from_utf8_lossy(&kout.stderr)
-    );
-
-    let classes_jar = seed_work.join("seeded-classes.jar");
-    let zjar = Command::new("zip")
-        .current_dir(&seed_classes)
-        .args(["-q", "-r", classes_jar.to_str().unwrap(), "."])
-        .output()
-        .expect("zip seeded classes");
-    assert!(zjar.status.success(), "zip seeded classes failed");
-
-    let d8_out = Command::new(build_tools.join("d8"))
-        .args([
-            "--release",
-            "--min-api",
-            "29",
-            "--lib",
-            android_jar.to_str().unwrap(),
-            "--output",
-            seed_dex.to_str().unwrap(),
-            classes_jar.to_str().unwrap(),
-            kotlin_stdlib.to_str().unwrap(),
-        ])
-        .output()
-        .expect("run d8 on seeded classes");
-    assert!(
-        d8_out.status.success(),
-        "d8 failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&d8_out.stdout),
-        String::from_utf8_lossy(&d8_out.stderr)
-    );
-
-    let unsigned = seed_work.join("unsigned.apk");
-    fs::copy(unseeded_apk, &unsigned).expect("copy unseeded APK");
-    let _ = Command::new("zip")
-        .args(["-q", "-d", unsigned.to_str().unwrap(), "classes*.dex"])
-        .output();
-    let dex_files: Vec<String> = fs::read_dir(&seed_dex)
-        .expect("read seed dex dir")
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().into_owned();
-            (name.starts_with("classes") && name.ends_with(".dex")).then_some(name)
-        })
-        .collect();
-    assert!(!dex_files.is_empty(), "d8 produced no classes*.dex");
-    let mut zadd = Command::new("zip");
-    zadd.current_dir(&seed_dex)
-        .args(["-q", "-0", "-u", unsigned.to_str().unwrap()]);
-    for d in &dex_files {
-        zadd.arg(d);
-    }
-    let zadd_out = zadd.output().expect("update APK with seeded dex");
-    assert!(zadd_out.status.success(), "zip -u seeded dex failed");
-
-    let aligned = seed_work.join("aligned.apk");
-    let align_out = Command::new(build_tools.join("zipalign"))
-        .args([
-            "-f",
-            "-P",
-            "16",
-            "4",
-            unsigned.to_str().unwrap(),
-            aligned.to_str().unwrap(),
-        ])
-        .output()
-        .expect("zipalign seeded APK");
-    assert!(align_out.status.success(), "zipalign seeded APK failed");
-
-    let keystore = root.join("target/android/debug.keystore");
-    let sign_out = Command::new(build_tools.join("apksigner"))
-        .args([
-            "sign",
-            "--v1-signing-enabled",
-            "false",
-            "--ks",
-            keystore.to_str().unwrap(),
-            "--ks-pass",
-            "pass:android",
-            "--ks-key-alias",
-            "exact",
-            "--key-pass",
-            "pass:android",
-            "--out",
-            out_apk.to_str().unwrap(),
-            aligned.to_str().unwrap(),
-        ])
-        .output()
-        .expect("apksigner seeded APK");
-    assert!(
-        sign_out.status.success(),
-        "apksigner seeded APK failed:\nstdout:\n{}\nstderr:\n{}",
-        String::from_utf8_lossy(&sign_out.stdout),
-        String::from_utf8_lossy(&sign_out.stderr)
-    );
 }

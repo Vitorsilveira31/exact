@@ -47,6 +47,7 @@ pub fn plan_uses_android_typography(p: &Plan) -> bool {
         || crate::plan_uses_paragraphs(p)
         || binds_style(p, &styles)
         || crate::plan_uses_text_decoration(p)
+        || exact_core_plan::text_language(p)
 }
 
 /// Serialize custom font stacks (`index >= 8`) and declared family face records from `plan`

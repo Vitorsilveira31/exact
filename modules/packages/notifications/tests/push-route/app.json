@@ -1,0 +1,6 @@
+{
+  "app": { "id": "org.example.pushroute", "name": "Imports" },
+  "quiet_push_when_shown": true,
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.push"]
+}

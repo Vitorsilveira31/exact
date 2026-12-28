@@ -286,6 +286,7 @@ fn processor_budgets_require_quiet_readings_on_the_calibrated_class() {
         assert_eq!(row.budget_judged, judged, "{topology:?}");
         assert_eq!(row.readings_ms, vec![712; if quiet { 3 } else { 1 }]);
         assert_eq!(calls, if quiet { 3 } else { 1 });
+        assert_eq!(row.processor_seconds, 0.712 * f64::from(calls));
         assert_eq!(row.status, if judged || !succeeds { "failed" } else { "passed" });
         if judged {
             assert!(row.log_tail.unwrap().contains(
@@ -295,19 +296,6 @@ fn processor_budgets_require_quiet_readings_on_the_calibrated_class() {
             assert_eq!(row.log_tail.as_deref(), Some("fixture failure"));
         }
     }
-    let mut row = hourly::Command { command: "true".into(), ..Default::default() };
-    hourly::run_one(
-        repo.directory.path(),
-        &mut row,
-        (&units, Some(unit)),
-        hourly::Deadline::new(std::time::Instant::now(), std::time::Duration::from_secs(10)),
-        Some(hourly::ProcessorClass::detect(repo.directory.path())),
-        true,
-        crate::process::shell,
-    );
-    assert_eq!(row.status, "passed");
-    assert_eq!(row.readings_ms.len(), 3);
-    assert!(row.processor_seconds > 0.0);
 }
 
 #[test]
@@ -326,6 +314,7 @@ fn worker_and_test_thread_settings_reach_the_real_record() {
         let quiet = record.commands.iter().find(|c| c.command == "true").unwrap();
         assert_eq!(quiet.status, "passed", "{quiet:?}");
         assert_eq!(quiet.readings_ms.len(), 3, "{quiet:?}");
+        assert!(quiet.processor_seconds > 0.0, "{quiet:?}");
         if cfg!(target_os = "linux") {
             assert_eq!(record.processor_class, hourly::ProcessorClass::Uncalibrated);
             assert!(!quiet.budget_judged, "Linux has no calibrated blocking budget");
@@ -417,7 +406,8 @@ fn blocking_doctest_rows_keep_their_passing_evidence() {
     repo.write_units("---\ncheck = 'cargo test --offline -p leaf --doc selected'\ngate = true\nbudget_ms = 1000\npackage = 'leaf'\n");
     repo.commit();
     let row = || {
-        let (record, _) = hourly::hourly_fixture(repo.directory.path(), repo.cache.path()).unwrap();
+        // A single worker takes three readings of a reusable test executable.
+        let record = run_with_workers(&repo, 1);
         record.commands.into_iter().find(|c| c.command.ends_with("--doc selected")).unwrap()
     };
     let passed = row();
@@ -428,6 +418,8 @@ fn blocking_doctest_rows_keep_their_passing_evidence() {
     );
     #[cfg(debug_assertions)]
     assert_eq!(passed.test_cases, 1, "{passed:?}");
+    assert_eq!(passed.readings_ms.len(), 1, "{passed:?}");
+    assert!(!passed.budget_judged);
     repo.write("leaf/src/lib.rs", &documented("renamed"));
     repo.commit();
     let refused = row();
@@ -510,13 +502,17 @@ fn artifacts_restore_toolchain_selection_without_parent_rustup() {
 }
 
 fn run_artifact_fixture(repo: &Repo) -> hourly::Record {
+    run_with_workers(repo, 2)
+}
+
+fn run_with_workers(repo: &Repo, workers: usize) -> hourly::Record {
     hourly::hourly_run(
         repo.directory.path(),
         repo.cache.path(),
-        2,
+        workers,
         1,
         |root, units, commands, start, class| {
-            hourly::parallel(root, units, commands, start, 2, 1, class)
+            hourly::parallel(root, units, commands, start, workers, 1, class)
         },
     )
     .unwrap()

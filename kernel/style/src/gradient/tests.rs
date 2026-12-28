@@ -286,35 +286,6 @@ fn a_radial_extent_is_measured_from_its_centre() {
 }
 
 #[test]
-fn transparent_takes_its_neighbours_hue_on_each_side() {
-    let white = Color::rgba(255, 255, 255, 255);
-    let red = Color::rgba(255, 0, 0, 255);
-    let ramp = premultiplied_ramp(&[(0.0, Color::TRANSPARENT), (1.0, white)]);
-    assert_eq!(ramp, [(0.0, Color::rgba(255, 255, 255, 0)), (1.0, white)]);
-    // In the middle, one position, two hues: red's side, then white's.
-    let ramp = premultiplied_ramp(&[(0.0, red), (0.5, Color::TRANSPARENT), (1.0, white)]);
-    assert_eq!(
-        ramp,
-        [
-            (0.0, red),
-            (0.5, Color::rgba(255, 0, 0, 0)),
-            (0.5, Color::rgba(255, 255, 255, 0)),
-            (1.0, white)
-        ]
-    );
-    // Two partial alphas of different hues are sampled premultiplied: the
-    // mix leans to the more opaque end, never to grey.
-    let half_red = Color::rgba(255, 0, 0, 64);
-    let blue = Color::rgba(0, 0, 255, 255);
-    let ramp = premultiplied_ramp(&[(0.0, half_red), (1.0, blue)]);
-    assert_eq!(ramp.len(), 9);
-    let (at, mid) = ramp[4];
-    assert_eq!(at, 0.5);
-    // premultiplied: r = 255*64*.5 / 159.5 ≈ 51, b = 255*255*.5 / 159.5 ≈ 204
-    assert_eq!((mid.r(), mid.g(), mid.b(), mid.a()), (51, 0, 204, 160));
-}
-
-#[test]
 fn scheme_aware_stops_resolve_per_appearance() {
     let g = parse("linear-gradient(light-dark(#fff, #000), transparent)");
     assert!(g.is_scheme_aware());

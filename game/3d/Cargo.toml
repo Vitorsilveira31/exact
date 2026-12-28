@@ -37,10 +37,10 @@ pollster.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 exact-game-asset-bake.workspace = true
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-gpu-bake = { path = "../../gpu/bake" }
 exact-gpu-manifest.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
 exact-gpu-metal = { path = "../../gpu/metal" }
 
 [[example]]

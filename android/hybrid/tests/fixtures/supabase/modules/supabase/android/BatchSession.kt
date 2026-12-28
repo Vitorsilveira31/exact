@@ -21,11 +21,10 @@ internal class Tokens(val user: String, val access: String, val refresh: String,
 
 internal interface Service {
     fun authenticate(refresh: String?, started: Long): Tokens
-    fun insert(access: String, bodies: List<String>)
     fun revoke(access: String)
 }
 
-// The caller holds the project's file lock from the read through the last POST.
+// The caller holds the project's file lock from the read through the last request.
 internal class BatchSession(
     private val root: File,
     private val key: (writing: Boolean) -> SecretKey,
@@ -59,12 +58,19 @@ internal class BatchSession(
         return fresh
     }
 
-    fun push(id: String, bodies: List<String>) {
-        require(bodies.size in 1..100 && bodies.all { it.length in 1..2048 })
+    /** Send as `id`. A refreshed session is saved first, because its old refresh token is spent. */
+    fun <T> request(id: String, send: (Tokens) -> T): T {
         val previous = current(id)
         val tokens = refreshIfNeeded(previous)
         if (tokens !== previous) save(Login(id, tokens))
-        api.insert(tokens.access, bodies)
+        return send(tokens)
+    }
+
+    fun link(id: String, exchange: (Tokens, Long) -> Tokens?): Boolean = request(id) { previous ->
+        val linked = exchange(previous, now()) ?: return@request false
+        check(linked.user == previous.user)
+        save(Login(id, linked))
+        true
     }
 
     fun signOut(id: String): Boolean {

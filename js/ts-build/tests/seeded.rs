@@ -765,15 +765,18 @@ export function probe() { return "ready"; }"#;
         grants: Default::default(),
         mode: BuildMode::Release,
     };
+    // The grants are named first, even where no tool can start.
     let error = build_with_output(&tools, &request, &|_| {
-        panic!("ran a tool before checking grants")
+        Err(std::io::ErrorKind::NotFound.into())
     })
     .unwrap_err();
     assert_eq!(error.code(), "contract-ts-grants");
     assert!(error.message.contains("sqlite.open"));
     let standalone = exact_js_ibex_compile::compile_app_entry(source).unwrap_err();
     assert!(
-        standalone.to_string().contains(&error.message),
+        standalone
+            .to_string()
+            .contains(error.message.lines().next().unwrap()),
         "{standalone}"
     );
 }

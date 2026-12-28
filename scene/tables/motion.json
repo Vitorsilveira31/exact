@@ -4,6 +4,7 @@
   "version": 1,
   "timeline_version": 2,
   "max_linear_stops": 64,
+  "max_steps": 1024,
   "max_anims": 8,
   "max_stops": 32,
   "max_direction": 3,
@@ -12,7 +13,17 @@
     "has_opacity": 1,
     "opacity_absolute": 2,
     "has_scale": 4,
-    "has_bg": 8
+    "has_bg": 8,
+    "up_shift": 4,
+    "follows_controls": 32768
+  },
+  "hover_flags": {
+    "has_opacity": 1,
+    "has_scale": 2,
+    "has_bg": 4,
+    "has_ink": 8,
+    "has_side_shift": 4,
+    "ink_side_shift": 8
   },
   "anim_flags": {
     "has_enter": 1,
@@ -37,12 +48,18 @@
     "ease_out",
     "ease_in_out",
     "cubic_bezier",
-    "piecewise_linear"
+    "piecewise_linear",
+    "steps"
   ],
+  "view_consumers": { "y": 4294967294, "x": 4294967295 },
+  "timeline_axis_flags": {
+    "horizontal": 1,
+    "drag": 2
+  },
   "timeline": [
     ["source", "u32"],
     ["consumer", "u32"],
-    ["horizontal", "u8"],
+    ["axis_flags", "u8"],
     ["percent_mask", "u8"],
     ["start", "f32"],
     ["end", "f32"],

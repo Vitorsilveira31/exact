@@ -352,25 +352,25 @@ fn seeded_drag_freezes_the_whole_card_and_ordered_collection_at_lift() {
     let paths = "assets%2F%E5%B1%B1.jpg\nassets%2Fblue%20%231.png\n";
     assert_eq!(
         original.public(),
-        PublicOffer::Card {
+        Some(PublicOffer::Card {
             text: "Café",
             html: "<b>Café</b>",
             pictures: Some(paths)
-        }
+        })
     );
     assert_eq!(
         album.public(),
-        PublicOffer::Files {
+        Some(PublicOffer::Files {
             paths,
             names: "%E5%B1%B1\nBlue\n"
-        }
+        })
     );
     assert!(matches!(
         engine.drag_source(card).unwrap().public(),
-        PublicOffer::Card {
+        Some(PublicOffer::Card {
             pictures: Some(""),
             ..
-        }
+        })
     ));
     assert!(engine.begin_drag(&original).unwrap().is_none());
     engine.end_drag(drag).unwrap();
@@ -520,4 +520,135 @@ fn seeded_drag_lift_style_changes_without_replacing_the_item() {
     assert_eq!(next.background, style.background);
     let held = engine.begin_drag(&source).unwrap().expect("same item");
     engine.end_drag(held).unwrap();
+}
+
+const DECKS: &str = r#"component App:
+  state draws = ["a", "b"]
+  state keeps: string[] = []
+  state trail = ""
+  action keep(e: DragEvent):
+    keeps = keeps.concat(e.items.map((it) => it.data))
+    draws = draws.filter((id) => !e.items.map((it) => it.data).includes(id))
+    trail = `${trail}[drop ${e.dropEffect}]`
+  action over(name: string, e: DragEvent):
+    trail = `${trail}[${name} ${e.dropEffect}]`
+  action finish(card: string, e: DragEvent):
+    trail = `${trail}[end ${card} ${e.dropEffect} ${e.types.length} ${e.items.length} ${e.clientX}]`
+  view:
+    column:
+      link href="/a" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="a", effectAllowed="move") dragend=finish("a"):
+        text "A"
+      link href="/b" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data="b") dragend=finish("b"):
+        text "B"
+      view dropAccept="x-exact/card" dropReject=keeps drop=keep dragenter=over("enter") dragleave=over("leave"):
+        text "Keep"
+      text `${draws.join(",")}/${keeps.join(",")}/${trail}`
+"#;
+
+#[test]
+fn seeded_drag_moves_a_private_item_once_and_reports_the_operation() {
+    use exact_core_engine::drag::DropEffect;
+    let plan = contract::compile(DECKS).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let row = scene.item(scene.tables().roots[0]).unwrap();
+    let (a, b) = (row.children[0], row.children[1]);
+    let (deck, state) = (row.children[2], row.children[3]);
+    let mut settle = |engine: &mut exact_core_engine::CoreEngine| {
+        if let Some(rev) = engine.take_revision().unwrap() {
+            scene.apply(&rev).unwrap();
+            assert_eq!(engine.acknowledge(receipt(rev.header)), Verdict::Accepted);
+        }
+        scene.row::<Text>(state).unwrap().1.clone()
+    };
+
+    let card = engine.drag_source(a).unwrap();
+    assert_eq!((card.public(), card.effect()), (None, DropEffect::Move));
+    let receiver = engine.drop_receiver(deck).unwrap();
+    let at = [28., 42., 3., 9.];
+
+    // Neither a cancelled drag nor the claim of another application moves the card.
+    let mut drag = engine.begin_drag(&card).unwrap().unwrap();
+    engine
+        .preview_drag(&mut drag, &[(receiver.clone(), at)])
+        .unwrap();
+    engine.end_drag_outside(drag, true).unwrap();
+    assert_eq!(
+        settle(&mut engine),
+        "a,b//[enter move][leave none][end a none 1 0 0]"
+    );
+
+    let mut drag = engine.begin_drag(&card).unwrap().unwrap();
+    let receiver = engine.drop_receiver(deck).unwrap();
+    assert!(engine.drop_item(&mut drag, &receiver, at).unwrap());
+    assert!(!engine.drop_item(&mut drag, &receiver, at).unwrap());
+    engine.end_drag(drag).unwrap();
+    let moved = settle(&mut engine);
+    assert!(
+        moved.ends_with("1 0 0][drop move][end a move 1 0 0]"),
+        "{moved}"
+    );
+    assert!(moved.starts_with("b/a/"), "{moved}");
+
+    // The deck now excludes the card, also for a drag that saw it before the first drop.
+    let mut stale = engine.begin_drag(&card).unwrap().unwrap();
+    assert!(!engine.drop_item(&mut stale, &receiver, at).unwrap());
+    engine.end_drag(stale).unwrap();
+    let refused = settle(&mut engine);
+    assert_eq!(refused, format!("{moved}[end a none 1 0 0]"));
+
+    let copy = engine.drag_source(b).unwrap();
+    assert_eq!((copy.public(), copy.effect()), (None, DropEffect::Copy));
+}
+
+#[test]
+fn seeded_drag_reports_a_copy_that_another_application_took() {
+    let source = DECKS.replace(
+        r#"DataTransfer(type="x-exact/card", data="b")"#,
+        r#"DataTransfer(text="Bee")"#,
+    );
+    let plan = contract::compile(&source).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let row = scene.item(scene.tables().roots[0]).unwrap();
+    let (b, state) = (row.children[1], row.children[3]);
+    let card = engine.drag_source(b).unwrap();
+    for taken in [true, false] {
+        let drag = engine.begin_drag(&card).unwrap().unwrap();
+        engine.end_drag_outside(drag, taken).unwrap();
+    }
+    let rev = engine.take_revision().unwrap().unwrap();
+    scene.apply(&rev).unwrap();
+    assert_eq!(
+        scene.row::<Text>(state).unwrap().1,
+        "a,b//[end b copy 0 0 0][end b none 0 0 0]"
+    );
+}
+
+#[test]
+fn seeded_drag_an_empty_public_text_is_no_private_item() {
+    let source = r#"component App:
+  state title = ""
+  view:
+    column:
+      link href="/a" draggable=true dataTransfer=DataTransfer(text=title, type="x-exact/card", data="a"):
+        text "A"
+      link href="/b" draggable=true dataTransfer=DataTransfer(type="x-exact/card", data=title):
+        text "B"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 7, host(VIEWPORT)).unwrap();
+    let mut scene = Snapshot::default();
+    engine.open("/").unwrap();
+    let shown = received(&mut engine, &mut scene);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+    let row = scene.item(scene.tables().roots[0]).unwrap();
+    assert!(engine.drag_source(row.children[0]).is_none());
+    assert_eq!(engine.drag_source(row.children[1]).unwrap().public(), None);
 }

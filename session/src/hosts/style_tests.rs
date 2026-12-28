@@ -392,7 +392,7 @@ impl StagedSelection {
     fn found(&self) -> exact_session_host::selection::Found {
         use exact_session_host::selection::Found;
         let text = fs::read_to_string(&self.source).unwrap();
-        let sources = crate::authored::Sources::read(self.source.parent().unwrap()).unwrap();
+        let sources = crate::authored::Sources::read(self.source.parent().unwrap(), None).unwrap();
         let file = "app.contract".to_string();
         let site = exact_engine_api::Site {
             declaration: None,
@@ -951,7 +951,7 @@ fn style_set() -> Answer {
 impl SharedInstance {
     fn found(&self) -> exact_session_host::selection::Found {
         let (_, map) = contract::compile_path_mapped(&self.app.join("app.contract")).unwrap();
-        let sources = crate::authored::Sources::read(&self.app).unwrap();
+        let sources = crate::authored::Sources::read(&self.app, None).unwrap();
         let source = |path: &Path, (head, end): (contract_syntax::Span, contract_syntax::Span)| {
             let text = fs::read_to_string(path).unwrap();
             let at = |line: u32, col: u32| {

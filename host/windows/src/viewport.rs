@@ -29,6 +29,18 @@ impl Viewport {
             // A key goes to the focus, wherever that is now.
             #[cfg(feature = "shell")]
             Input::Stroke(..) if message.version != 0 => message.input,
+            #[cfg(feature = "tray")]
+            Input::Typed(..) if message.version != 0 => message.input,
+            #[cfg(feature = "tray")]
+            Input::Typed(..) => Input::Cancel,
+            // A drag moves the page under itself, and its element still hears the end.
+            #[cfg(feature = "pointers")]
+            Input::MouseUp(x, y, held) if message.version == 0 || stale => Input::Lift(x, y, held),
+            #[cfg(feature = "pointers")]
+            Input::MouseDown(..) if message.version == 0 || stale => Input::Cancel,
+            // An element can hold the pointer, and neither message ends that.
+            #[cfg(feature = "pointers")]
+            Input::Wheel(..) | Input::Context(..) if message.version == 0 || stale => Input::Tick,
             Input::Down(..)
             | Input::Up(..)
             | Input::MouseUp(..)
@@ -109,6 +121,13 @@ impl Targets {
         let mut message = self.capture(Input::Tick);
         message.heard = Some(heard);
         message
+    }
+
+    /// A page of the web did something. The first report that waits needs this message. The
+    /// engine's thread reads them all with each message, so a full queue loses none.
+    pub fn told(&self, document: u64, told: display::host::pages::Told) -> Option<Message> {
+        let first = self.reports.add(document, told);
+        first.then(|| self.capture(Input::Tick))
     }
 }
 

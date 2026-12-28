@@ -1,0 +1,15 @@
+check = "env RUSTFLAGS='--cfg exact_native' cargo test -p exact-linux --features dialogs --test session"
+
+gate = false
+
+platform = "linux"
+
+package = "exact-linux"
+
+# What the test reads outside its package, and the engine's input rules.
+paths = [
+  "apple/tool/tests/navigation/visit_picker.contract",
+  "engine/core-engine",
+]
+
+reason = "An app with native views builds the Linux host with a different scene. Its session keeps the timers, scrolling, dialogs, inert pages and Back of the default build."

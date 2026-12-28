@@ -5,15 +5,19 @@ import android.graphics.Matrix
 import android.graphics.Path
 import android.graphics.Region
 import android.os.Build
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import java.nio.ByteBuffer
+import java.util.WeakHashMap
 import kotlin.math.roundToInt
 
 internal const val STATUS_BAR_STYLE = true
 
 open class StatusHost : PlacementOwner() {
     internal val icons = HashMap<SceneNode, Boolean>()
+    /** Whether the status bar over a sheet that can reach the top of the screen needs light icons. */
+    internal val sheets = WeakHashMap<ExactCanvasView, Boolean>()
     internal var projection: StatusProjection? = null
 
     internal fun removeStatus(node: SceneNode) {
@@ -28,18 +32,25 @@ open class StatusHost : PlacementOwner() {
     }
 }
 
+internal fun SceneState.suitStatus(sheet: ExactCanvasView, light: Boolean?) {
+    val was = if (light == null) sheets.remove(sheet) else sheets.put(sheet, light)
+    if (was != light) sheet.invalidate()
+}
+
+@Suppress("DEPRECATION")
 internal fun SceneState.applyStatus(view: ExactCanvasView, paint: CanvasPrimitives) {
-    if (Build.VERSION.SDK_INT < 30) return
-    val controller = view.windowInsetsController ?: return
-    val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
     val light = if (view.renderRootOverride != 0) {
         // A dialog owns a separate window. Its card can sit below the status band.
-        icons[nodeById(view.renderRootOverride)] ?: view.isDarkMode
+        icons[nodeById(view.renderRootOverride)] ?: sheets[view] ?: view.isDarkMode
     } else if (icons.isEmpty()) view.isDarkMode else {
-        val top = view.rootWindowInsets?.getInsets(WindowInsets.Type.statusBars())?.top ?: return
+        val insets = view.rootWindowInsets ?: return
+        val top = if (Build.VERSION.SDK_INT >= 30) insets.getInsets(WindowInsets.Type.statusBars()).top else insets.stableInsetTop
         val probe = projection ?: StatusProjection().also { projection = it }
         probe.resolve(this, view, paint, top) ?: view.isDarkMode
     }
+    if (Build.VERSION.SDK_INT < 30) return view.rootView.showDarkIcons(!light, View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+    val controller = view.windowInsetsController ?: return
+    val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
     val flags = if (light) 0 else mask
     if (controller.systemBarsAppearance and mask != flags) controller.setSystemBarsAppearance(flags, mask)
 }
@@ -94,14 +105,27 @@ internal class StatusProjection : Canvas() {
         return b < 0
     }
 
+    /** A box that fades in or out takes the icons, or gives them up, halfway. It keeps them between two visible opacities. */
+    private fun shows(node: SceneNode, sample: GestureController.TransformState?, from: Float): Boolean {
+        val drawn = sample.drawnOpacity(node.opacity)
+        val full = when {
+            node.opacity <= 0f -> if (from > 0f) from else 1f
+            from > 0f -> minOf(from, node.opacity)
+            else -> node.opacity
+        }
+        return drawn > 0f && drawn >= full / 2
+    }
+
     private fun intersects(start: SceneNode, scene: SceneState, view: ExactCanvasView, paint: CanvasPrimitives): Boolean {
         val d = paint.density
         var n = start
         while (true) {
-            if (n.isCovered || n.isDialogRoot || n.id == view.hiddenReorderRowId() || n.opacity <= 0f) return false
             val sample = view.gestureTransform(n.id)
+            if (n.isCovered || n.isDialogRoot || n.id == view.hiddenReorderRowId() ||
+                !shows(n, sample, view.gestures.fadesFrom(n.id))
+            ) return false
             val gt = sample?.takeIf { it.hasNonIdentity() }
-            if (gt != null && (gt.opacity <= 0f || gt.scale <= 0f)) return false
+            if (gt != null && gt.collapsed) return false
             val w = n.shownWidth * d
             val h = sample.heightOr(n.shownHeight) * d
             chain.add(n)
@@ -119,7 +143,7 @@ internal class StatusProjection : Canvas() {
             val col = scene.columnOf(n.id)
             if (col != null && col.colW > 0 && !clipRect(0f, 0f, col.colW * d, maxOf(h, view.height.toFloat()))) return false
             if (gt != null) {
-                matrix.setScale(gt.scale, gt.scale, w / 2, h / 2)
+                matrix.setScale(gt.scale, gt.scaleY, w / 2, h / 2)
                 matrix.postRotate(gt.rotateDeg, w / 2, h / 2)
                 shape.transform(matrix)
             }

@@ -16,6 +16,7 @@ paths = [
     "cli/tests/build_ios/development.py",
     "toolchain/device",
     "toolchain/mobile_release.py",
+    "toolchain/surfaces",
 ]
 
 reason = "Catalogue stamps, store admission and recovery, the signed entitlements, the release compiler flags and the import of the live video module run hostless, with that module's JPEG reader on a Mac. The others depend on no app and on no generated style table, so a change of an app or of the kernel schema runs only apple-tool-selection. The complete default tool suite, including video playback, runs hourly."

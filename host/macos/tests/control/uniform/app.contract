@@ -1,0 +1,27 @@
+component Drawn:
+  state on = true
+  state name = ""
+  action flip:
+    on = !on
+  action edit(to: string):
+    name = to
+  view:
+    column width="100%" height="100%" background-color="light-dark(#ffffff, #000000)":
+      button testId="card" press=flip aria-label="Card" appearance="none" padding=0 width=100 height=80 border-radius=30 overflow="hidden":
+        box width=100 height=80 background-color=(on ? "light-dark(#000000, #ffffff)" : "#00000000")
+      scroll testId="rows" width=100 height=100 background-color="#ff0000":
+        column:
+          box height=100 flex-shrink=0
+          box height=100 flex-shrink=0 background-color="light-dark(#000000, #ffffff)"
+      box position="absolute" top=0 left=240 width=40 height=40 background-image="linear-gradient(#0000ff, #0000ff)"
+      image "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP4z/AfiBggFAA31gf5htMR8gAAAABJRU5ErkJggg==" position="absolute" top=60 left=240 width=40 height=40 aria-label="Swatch"
+      text "█" position="absolute" top=120 left=240 font-size=40 line-height=1 font-family="monospace" color="#ff0000"
+      text "🟩" position="absolute" top=170 left=240 font-size=40 line-height=1
+      box position="absolute" top=140 left=140 width=20 height=20 background-color="#0000ff" transform="translateY(50px)"
+      button testId="open" command="show-modal" commandfor="more":
+        text "Open"
+      dialog id="more" aria-label="More" testId="more" width=200 height=100:
+        box height=60 background-color="#00ff00"
+        button testId="close" command="close" commandfor="more":
+          text "Close"
+      input testId="name" aria-label="Name" value=name input=edit width=100

@@ -3,9 +3,9 @@ import AppKit
 /// Edits, saves and closes the window as a person would. `LESSON_CHECK` names the steps.
 enum CheckLaunch: ExactLaunchPart {
   static func launch() throws -> () -> Void {
-    let mode = ProcessInfo.processInfo.environment["LESSON_CHECK"] ?? ""
+    let mode = environment["LESSON_CHECK"] ?? ""
     // The lesson opens once this file is gone.
-    if mode == "away" { try Data().write(to: waiting) }
+    if mode == "away" { try Data().write(to: held) }
     Task { @MainActor in
       await Check().run(mode)
     }
@@ -13,7 +13,8 @@ enum CheckLaunch: ExactLaunchPart {
   }
 }
 
-private let waiting = FileManager.default.homeDirectoryForCurrentUser
+private let environment = ProcessInfo.processInfo.environment
+private let held = FileManager.default.homeDirectoryForCurrentUser
   .appendingPathComponent("waiting")
 
 private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
@@ -54,7 +55,7 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     center.post(name: NSApplication.willResignActiveNotification, object: NSApp)
     window.resignKey()
     require(commands() == [0, 0, 1], "\(commands())")
-    try! files.removeItem(at: waiting)
+    try! files.removeItem(at: held)
     await until("a document") { window.windowController?.document != nil }
     window.becomeKey()
     center.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
@@ -69,6 +70,18 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
         $0.windowController?.document != nil
       }
     }
+    if environment["LESSON_REFUSED"] != nil {
+      func open() -> (SessionView, UInt32)? {
+        let hosts = NSApp.windows.lazy.compactMap { ($0 as? ExactWindow)?.sessionView }
+        guard let host = hosts.first(where: { $0.testIds.values.contains("refused") }) else {
+          return nil
+        }
+        return (host, host.testIds.first { $0.value == "open" }!.key)
+      }
+      await until("a refused draft") { open() != nil }
+      let (host, button) = open()!
+      require(host.performAccessiblePress(button))
+    }
     await until("a document") { window() != nil }
     let window = window()!
     let document = window.windowController!.document as! NSDocument
@@ -80,7 +93,7 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     func saved(_ url: URL) -> String {
       (try? String(contentsOf: url.appendingPathComponent("text.txt"), encoding: .utf8)) ?? ""
     }
-    let opened = document.fileURL.map(saved) ?? ""
+    let opened = (document.fileURL ?? document.autosavedContentsFileURL).map(saved) ?? ""
     await until("the saved text") { editor.string == opened }
     _ = window.makeFirstResponder(editor)
     func type(_ text: String) {
@@ -97,6 +110,14 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
     ) async {
       await withCheckedContinuation { done in
         document.save(to: url, ofType: document.fileType!, for: operation) { error in
+          require(error == nil, String(describing: error))
+          done.resume()
+        }
+      }
+    }
+    func autosave() async {
+      await withCheckedContinuation { done in
+        document.autosave(withImplicitCancellability: false) { error in
           require(error == nil, String(describing: error))
           done.resume()
         }
@@ -203,6 +224,33 @@ private func require(_ holds: Bool, _ what: String = "", line: Int = #line) {
       await until("a question") { window.attachedSheet != nil }
       require(window.isVisible && document.isDocumentEdited)
       exit(0)
+    case "draft":
+      // The app stops after an autosave.
+      type(environment["LESSON_TEXT"]!)
+      await until("an unsaved edit") { document.isDocumentEdited }
+      await autosave()
+      require(document.fileURL == nil && document.autosavedContentsFileURL != nil)
+      _exit(0)
+    case "recover":
+      let draft = document.autosavedContentsFileURL!
+      require(document.fileURL == nil && document.isDocumentEdited)
+      let voice = audio(draft)
+      type("X")
+      await until("an unsaved edit") { document.hasUnautosavedChanges }
+      await autosave()
+      require(document.autosavedContentsFileURL == draft && saved(draft).contains("X"))
+      require(audio(draft) == voice, "rewrote the audio")
+      if environment["LESSON_THEN"] == "discard" {
+        document.close()
+      } else {
+        await write(home.appendingPathComponent("One.lesson"))
+      }
+      require(!files.fileExists(atPath: draft.path))
+      exit(0)
+    case "new":
+      require(!document.isDocumentEdited && document.autosavedContentsFileURL == nil)
+      require(NSDocumentController.shared.documents == [document])
+      NSApp.terminate(nil)
     case "keep":
       type("X")
       await until("an unsaved edit") { document.isDocumentEdited }

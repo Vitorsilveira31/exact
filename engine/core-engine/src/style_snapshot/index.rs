@@ -7,6 +7,7 @@
 //! lookup groups and the constant derives its own evaluations compute.
 
 use exact_core::keyed::schedule::{PackedSite, Site};
+use exact_core::SmallSort;
 use exact_core_eval::{calls, Step};
 use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{
@@ -48,7 +49,7 @@ pub(super) struct ChildLists {
 
 impl ChildLists {
     fn from_entries(count: usize, mut entries: Vec<(u32, u32, PackedSite)>) -> Self {
-        entries.sort_unstable_by_key(|&(owner, order, _)| (owner, order));
+        entries.small_sort_by_key(|&(owner, order, _)| (owner, order));
         let mut offsets = vec![0u32; count + 1];
         for &(owner, _, _) in &entries {
             offsets[owner as usize + 1] += 1;
@@ -198,7 +199,7 @@ impl IndexTables {
         for (i, sl) in plan.component_slots.iter().enumerate() {
             push(sl.parent, sl.arm, sl.order, Site::Slot(i as u32));
         }
-        root_items.sort_unstable_by_key(|&(order, _)| order);
+        root_items.small_sort_by_key(|&(order, _)| order);
         let root_children = root_items.into_iter().map(|(_, item)| item).collect();
         let children_by_parent = ChildLists::from_entries(plan.nodes.len(), parent_entries);
         let children_by_arm = ChildLists::from_entries(plan.arms.len(), arm_entries);
@@ -351,11 +352,8 @@ fn reads_nothing(inst: &Instruction) -> bool {
     match inst.op {
         Op::LoadItem | Op::LoadIndex | Op::LoadBound | Op::LoadParam => false,
         op if exact_core_eval::reads_resource(op) => false,
-        Op::PendingMutation
-        | Op::FailedMutation
-        | Op::FailureMutation
-        | Op::Command
-        | Op::NativeProps => false,
+        op if op.reads_mutation() => false,
+        Op::Command | Op::NativeProps => false,
         Op::Call => inst.args[0] as u32 != Stdlib::PerformanceNow as u32,
         _ => true,
     }

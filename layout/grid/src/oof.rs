@@ -270,8 +270,10 @@ impl GridFrame {
     #[inline(never)]
     pub(crate) fn publish(&mut self, ctx: &StepContext<'_>) {
         let geometry = self.geometry.as_ref().unwrap();
-        let inner = self.axes[1].as_ref().unwrap().fit.inner;
-        let proof = geometry.height_proof(inner, self.measured_block, self.lanes.is_some());
+        let fit = &self.axes[1].as_ref().unwrap().fit;
+        let (inner, lanes) = (fit.inner, self.lanes.is_some());
+        let fill = !lanes && fit.fills();
+        let proof = geometry.height_proof(inner, fill, self.measured_block, lanes);
         let style = ctx.tree.style(ctx.node);
         let size = physical_size(geometry.writing, self.logical_size());
         let reverse = Self::scroll_axes(style);
@@ -315,7 +317,7 @@ impl GridFrame {
             key: ctx.key.expect("grid layout has a space key"),
             size,
             children: core::mem::take(&mut self.children),
-            out_of_flow: core::mem::take(&mut self.out_of_flow).into_boxed_slice(),
+            out_of_flow: core::mem::take(&mut self.out_of_flow).into(),
             baselines,
             padding: geometry.padding,
             border: style.border,

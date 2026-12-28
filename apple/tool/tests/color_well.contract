@@ -1,0 +1,35 @@
+component App:
+  state tint = "#336699"
+  state highlight = "#ffff004d"
+  state solid = "#ffff00"
+  state previews = 0
+  state saved = ""
+  state strict = "#102030"
+  state asked = 0
+  action preview(next: string):
+    tint = next == "#000000" ? "#ffffff" : next
+    previews = previews + 1
+  action fade(next: string):
+    highlight = next
+  action tone(next: string):
+    solid = next
+  action save(next: string):
+    saved = `${saved}${next};`
+  action reset:
+    tint = "#336699"
+    solid = "#00ff00"
+  action refuse(next: string):
+    asked = asked + (next == strict ? 0 : 1)
+  view:
+    column padding=80 gap=20 align-items="flex-start":
+      input type="color" value=tint input=preview change=save aria-label="Highlight color"
+      input type="color" value=strict change=refuse aria-label="Fixed color"
+      input type="color" alpha=true value=highlight input=fade change=save aria-label="Opacity"
+      input type="color" alpha=true value=solid input=tone change=save aria-label="Solid"
+      text `Highlight ${highlight}`
+      text `Solid ${solid}`
+      button "Reset" press=reset
+      text `Tint ${tint}`
+      text (previews == 0 ? "No preview" : "Previewed")
+      text `Saved ${saved}`
+      text `Asked ${asked}`

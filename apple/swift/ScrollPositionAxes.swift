@@ -41,10 +41,14 @@ extension ExactSceneScrollPosition {
   var smooth: Bool { axes > 3 }
   var requestedAxes: UInt32 { smooth ? axes - 3 : axes }
 
-  func target(from current: CGPoint, in range: CGRect) -> CGPoint {
+  /// `leftward` content starts at the right end of the range and counts down from 0.
+  func target(from current: CGPoint, in range: CGRect, leftward: Bool = false) -> CGPoint {
     let axes = requestedAxes
     var point = current
-    if axes & 1 != 0 { point.x = range.minX + min(range.width, max(0, CGFloat(left))) }
+    if axes & 1 != 0 {
+      let start = leftward ? range.maxX : range.minX
+      point.x = min(range.maxX, max(range.minX, start + CGFloat(left)))
+    }
     if axes & 2 != 0 { point.y = range.minY + min(range.height, max(0, CGFloat(top))) }
     return point
   }

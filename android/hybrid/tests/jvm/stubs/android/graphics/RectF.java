@@ -22,6 +22,10 @@ public class RectF {
         this.bottom = bottom;
     }
 
+    public boolean contains(float x, float y) {
+        return x >= left && x < right && y >= top && y < bottom;
+    }
+
     public boolean isEmpty() {
         return left >= right || top >= bottom;
     }

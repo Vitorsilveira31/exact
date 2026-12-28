@@ -1,7 +1,8 @@
+# form_controls alone took 21.23 s on macOS (8.45 s user, 2.04 s system).
 check = """
 set -e
-env -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS='--cfg exact_native --cfg exact_host_appkit --cfg exact_dialogs --cfg exact_localized' cargo test -p exact-core-engine --test all -- multi_window_1212:: locale::
-EXACT_MAIL_VISIBLE=0 EXACT_MAIL_OUT="$PWD/target/macos-mail" cargo test -p exact-macos --test appkit_hardware --test ibex -- --ignored --nocapture --test-threads=1
+env -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS='--cfg exact_native --cfg exact_host_appkit --cfg exact_dialogs --cfg exact_localized --cfg exact_document_commands' cargo test -p exact-core-engine --test all -- multi_window_1212:: locale:: contract::reader::
+EXACT_MAIL_VISIBLE=0 EXACT_MAIL_OUT="$PWD/target/macos-mail" cargo test -p exact-macos --test app_modules --test appkit_hardware --test ibex -- --ignored --nocapture --test-threads=1
 EXACT_INBOX_APPKIT_REPORT="$PWD/target/macos-mail/offscreen.json" bun test web/tests/workloads/native/mail-report.test.mjs
 """
 
@@ -14,14 +15,17 @@ package = "exact-macos"
 paths = [
     "host/macos",
     "web/tests/workloads/native/mail-report.test.mjs",
+    "web/tests/fixtures/video-part",
     "layout/corpus/data/flow-square.ttf",
     "apple",
     "modules/packages/clipboard",
+    "modules/packages/dictionary",
     "engine",
     "scene",
     "apps/hello",
     "apps/process-identity",
     "apps/apple-appearance",
     "apps/apple-text",
+    "apps/apple-alerts/inline-tip",
 ]
-reason = "Check link and share retirement and a language change with the AppKit engine. Run the native windows and local modules serially. Check the mailbox worker, row reuse, key delivery and scroll samples against the web workload requirements."
+reason = "Check link and share retirement and a language change with the AppKit engine. Run form_controls, the native windows and local modules serially. Check the mailbox worker, row reuse, key delivery and scroll samples against the web workload requirements."

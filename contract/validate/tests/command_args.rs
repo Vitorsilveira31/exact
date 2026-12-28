@@ -10,8 +10,11 @@ fn named_and_omitted_arguments_match_the_compiled_commands() {
 component Chapters:
   action toEnd:
     scrollIntoView("end")
+  state ended = ""
+  action seen(place: string, outcome: string):
+    ended = `${place} ${outcome}`
   action toStart:
-    scrollIntoView("start", behavior="smooth", block="center")
+    scrollIntoView("start", behavior="smooth", block="center", then=seen("start"))
   action toRow:
     scrollIntoView("feed", 3, offset=5)
   action publish:
@@ -23,6 +26,10 @@ component Chapters:
     reload("tab")
   action captureTab:
     captureScreenshot("tab", "app:/tmp/page.png")
+  action land(place: string):
+    ended = place
+  action slide:
+    motion("end", then=land("start"))
   view:
     column:
       button "Go to the end" press=toEnd
@@ -38,18 +45,26 @@ component Chapters:
     let file = contract_syntax::parse(src).unwrap();
     let expanded = contract_syntax::expand(&file).unwrap();
     let report = validate_plan(&file, &expanded, &plan);
-    assert_eq!(report.verdicts.len(), 7, "{report:?}");
+    assert_eq!(report.verdicts.len(), 10, "{report:?}");
     report.require_all_validated().unwrap();
 
-    let shifted = contract::compile(&src.replace("block=", "inline=")).unwrap();
-    let report = validate_plan(&file, &expanded, &shifted);
-    assert!(
-        report
-            .verdicts
-            .iter()
-            .any(|v| matches!(v, BodyVerdict::Mismatch { body, .. } if body == "action toStart")),
-        "{report:?}"
-    );
+    for (action, from, to) in [
+        ("toStart", "block=", "inline="),
+        ("toStart", "seen(\"start\")", "seen(\"end\")"),
+        ("slide", "motion(\"end\"", "motion(\"start\""),
+        ("slide", "land(\"start\")", "land(\"end\")"),
+    ] {
+        let action = format!("action {action}");
+        let shifted = contract::compile(&src.replace(from, to)).unwrap();
+        let report = validate_plan(&file, &expanded, &shifted);
+        assert!(
+            report
+                .verdicts
+                .iter()
+                .any(|v| matches!(v, BodyVerdict::Mismatch { body, .. } if *body == action)),
+            "{to}: {report:?}"
+        );
+    }
 }
 
 #[test]

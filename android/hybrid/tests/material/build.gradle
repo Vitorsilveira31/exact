@@ -1,18 +1,34 @@
 plugins { id 'com.android.library' version '9.4.1' }
 
 def repo = file('../../../..')
-layout.buildDirectory = new File(repo, 'target/android/material-controls')
+// The fields of an app without `maxlength` end a composition by themselves. An app that reads and sets no
+// scheme takes the mode of the system by itself.
+def plain = project.hasProperty('plainHost')
+layout.buildDirectory = new File(repo, plain ? 'target/android/plain-host' : 'target/android/material-controls')
 
 // Select every optional provider, as the full JVM regression host does.
 def host = tasks.register('hostSources', Sync) {
     from("$repo/android/hybrid/app/src/main/java") {
         include '**/*.kt'
         // tests/updates.rs compiles the host with updates. Ibex carries the app sources here.
-        exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt'
+        // tests/jvm_regressions.rs compiles FrameTabs, which needs androidx.webkit.
+        exclude '**/*Stub.kt', '**/delivery/**', '**/RustSources.kt', '**/FrameTabs.kt'
+        // The tests take the markdown text with inline atoms.
+        exclude '**/atoms/MarkdownLabels.kt'
+        exclude '**/world/SurfaceKeyboard.kt', '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'
+        if (plain) exclude '**/FieldLength.kt', '**/WindowScheme.kt', '**/AppScheme.kt', '**/settings/**'
     }
-    from("$repo/android/hybrid/app/src/main/java") { include '**/ExactProtocolStub.kt', '**/DeliveryStub.kt', '**/RustSourcesStub.kt' }
+    from("$repo/android/hybrid/app/src/main/java") {
+        include '**/ExactProtocolStub.kt', '**/DeliveryStub.kt', '**/RustSourcesStub.kt', '**/FrameTabsStub.kt'
+        if (plain) include '**/FieldLengthStub.kt', '**/WindowSchemeStub.kt', '**/AppSchemeStub.kt', '**/SettingsStub.kt'
+    }
     from("$repo/android/hybrid/app/src/material/controls") { into 'controls' }
     from("$repo/android/hybrid/tests/jvm/url/Grants.kt")
+    from("$repo/android/hybrid/tests/jvm/capture/CaptureGrants.kt")
+    // The build writes these constants from the app's configuration.
+    from("$repo/android/hybrid/tests/jvm/SoundSession.kt")
+    from("$repo/android/hybrid/tests/jvm/DeclaredWidgets.kt")
+    from("$repo/android/hybrid/tests/jvm/live_updates/Declared.kt")
     from("$repo/modules/packages/clipboard/android/ClipboardText.kt")
     into layout.buildDirectory.dir('host')
 }
@@ -29,7 +45,21 @@ android {
         java.srcDirs = ["$repo/android/shell/java"]
         kotlin.srcDirs = [layout.buildDirectory.dir('host').get().asFile]
     }
-    sourceSets.test.kotlin.srcDirs = [projectDir]
+    // WidgetPaintTest draws with the layouts that the build gives a widget.
+    sourceSets.debug {
+        res.srcDirs = ['widget/res']
+        assets.srcDirs = ['widget/assets']
+    }
+    // DocumentsTest declares the types that a build generates for the provider.
+    sourceSets.test.kotlin.srcDirs = [
+        projectDir,
+        "$repo/modules/schema/src/local/install/documents",
+        "$repo/modules/schema/src/local/install/camera",
+    ]
+    // CameraReviewTest supplies a lens that has a frame ready at once.
+    sourceSets.test.kotlin.exclude '**/Capture.kt'
+    // It sets a `maxlength`.
+    if (plain) sourceSets.test.kotlin.exclude '**/VerticalInputTest.kt'
     testOptions.unitTests {
         includeAndroidResources = true
         all {

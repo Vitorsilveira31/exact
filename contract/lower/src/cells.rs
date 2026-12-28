@@ -58,17 +58,37 @@ pub(crate) fn sectioned(children: &[Node]) -> bool {
 pub(crate) fn rows(tag: &str, attrs: &[Attr], children: &[Node], grouped: bool) -> bool {
     // `listStyle` is the list's projection choice: a grouped form, or
     // `none`, rows of the author's own drawing.
-    if tag != "list" || grouped || literal(attrs, "listStyle").is_some() {
-        return false;
-    }
+    tag == "list"
+        && !grouped
+        && literal(attrs, "listStyle").is_none()
+        && runs_down(tag, attrs)
+        && !sectioned(children)
+}
+
+/// Whether a child of `tag` can be a card with a `delete=` (`swipe_rows::card`): a box, or a
+/// list of its author's own drawing, that runs down the page.
+pub(crate) fn cards(tag: &str, attrs: &[Attr]) -> bool {
+    let holds = match tag {
+        "list" => literal(attrs, "listStyle") == Some(Some("none")),
+        _ => crate::warnings::BOXES.contains(&tag) || matches!(tag, "scroll" | "form"),
+    };
+    holds && runs_down(tag, attrs)
+}
+
+fn runs_down(tag: &str, attrs: &[Attr]) -> bool {
+    let column = match literal(attrs, "flex-direction") {
+        None => tag == "column",
+        direction => direction == Some(Some("column")),
+    };
     let down = match literal(attrs, "display") {
+        None if matches!(tag, "row" | "column") => column,
         None | Some(Some("block")) => true,
-        Some(Some("flex")) => literal(attrs, "flex-direction") == Some(Some("column")),
+        Some(Some("flex")) => column,
         Some(_) => false,
     };
     let scrolls = |name: &str| matches!(literal(attrs, name), Some(Some("scroll" | "auto")));
     let shut = |name: &str| matches!(literal(attrs, name), Some(Some("hidden" | "clip")));
     let sideways = attrs.iter().any(|a| a.name == "estimated-item-width")
         || (scrolls("overflow-x") && shut("overflow-y"));
-    down && !sideways && !sectioned(children)
+    down && !sideways
 }

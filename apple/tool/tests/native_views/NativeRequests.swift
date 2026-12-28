@@ -1,4 +1,5 @@
 import AppKit
+import ExactAppModules
 
 import struct ExactModules.CallContext
 import enum ExactModules.ModuleCallError
@@ -109,4 +110,26 @@ func exact_app_modules_issuer(
   precondition(
     view.refused == 1 && view.taken == (timerRan ? 1 : 0), "\(view.refused) \(view.taken)")
   AppModuleHost.detach(from: view)
+}
+
+/// A call waits for the dialogs of its press. A second call in that time is refused.
+@MainActor func verifyScreenWait() async {
+  let view = NSView()
+  let sdk = ExactSDKHost(anchor: view)
+  let module = ExactModuleContext()
+  func present(_ id: UInt64, wait: @escaping () async -> Void) async -> ModuleCallError? {
+    let call = CallContext(
+      sessionId: 1, generation: 1, owner: 1, requestId: id, origin: .userGesture,
+      userActivation: true, foreground: true)
+    sdk.begin(call, wait: wait, live: { true })
+    sdk.bind(module, call, grants: [])
+    do {
+      let _: Int = try await module.present(call) { _, _ in fatalError("no window") }
+      return nil
+    } catch { return error as? ModuleCallError }
+  }
+  var second: ModuleCallError?
+  let first = await present(1) { second = await present(2) { fatalError("a second call waited") } }
+  precondition(second == .busy(resource: "presentation"), "the first call did not wait")
+  precondition(first == .presentationRefused, "the wait lost its call")
 }

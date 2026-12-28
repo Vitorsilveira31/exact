@@ -174,6 +174,7 @@ fn world() -> (World, App) {
         exchanges: Arc::new(AtomicUsize::new(0)),
         draws: Rc::new(Cell::new(u128::from_be_bytes([7; 16]))),
         gate: Arc::new(Gate::default()),
+        grant: Default::default(),
     };
     let app = App {
         _dir: dir,
@@ -263,6 +264,7 @@ impl Serve for AccountJsCarrier {
 fn settle(host: &mut Host<'_>, js: &mut dyn Serve) {
     let deadline = Instant::now() + BOUND;
     loop {
+        let before = host.quiet().filter(|_| js.settled());
         let stepped = host.run_sign_in();
         let refreshing = host.run_refresh();
         let work = host.door.take_work();
@@ -278,7 +280,7 @@ fn settle(host: &mut Host<'_>, js: &mut dyn Serve) {
         if let Some(engine) = host.door.engine() {
             acknowledge(engine);
         }
-        if idle && host.door.settled() && js.settled() {
+        if idle && before.is_some() && before == host.quiet() && js.settled() {
             return;
         }
         assert!(Instant::now() < deadline, "the host never settled");
@@ -755,6 +757,76 @@ fn isolation(serve: impl FnOnce(&App) -> Box<dyn Serve>) -> Result<(), String> {
     Ok(())
 }
 
+/// A carrier whose first turn outside ends with another session having signed in and out: the
+/// door shows a new engine that no pump has answered yet.
+struct Reopening<'a> {
+    inner: AccountJsCarrier,
+    world: &'a World,
+    reopened: bool,
+}
+
+impl Serve for Reopening<'_> {
+    fn serve(&mut self, door: &mut Door<'_>) -> bool {
+        let moved = self.inner.serve(door);
+        if !self.reopened && door.phase() == Phase::Outside {
+            self.reopened = true;
+            let mut other = other(self.world);
+            let request = other.begin_sign_in().unwrap();
+            let callback = authorize(&request.authorize_url, "bob").unwrap();
+            other
+                .complete_callback(request.nonce_generation, &callback)
+                .unwrap();
+            other.sign_out().unwrap();
+            let generation = door.generation();
+            // It reads the record again, and pumps nothing.
+            door.retry_start(generation);
+            assert!(door.settled() && door.generation() > generation);
+        }
+        moved
+    }
+    fn settled(&self) -> bool {
+        self.inner.settled()
+    }
+    fn ask(&mut self, door: &mut Door<'_>, call: Call<DoorCapability>) {
+        Serve::ask(&mut self.inner, door, call);
+    }
+    fn live(&self) -> bool {
+        self.inner.live()
+    }
+}
+
+/// A page outside that opens after the last pump still shows its account before the host
+/// settles, and Alice's late profile does not bring her back.
+#[test]
+fn a_sign_out_settles_only_once_the_page_outside_shows_its_account() {
+    let (world, app) = world();
+    let mut host = world.launch();
+    let mut js = Reopening {
+        inner: carrier(&app, &Counts::default()),
+        world: &world,
+        reopened: true,
+    };
+    settle(&mut host, &mut js);
+    host.hold = true;
+    sign_in(&mut host, &mut js, "alice");
+    let [late]: [_; 1] = std::mem::take(&mut host.held).try_into().ok().unwrap();
+    js.reopened = false;
+    sign_out(&mut host, &mut js);
+    assert!(js.reopened);
+
+    let reply = Reply::Response {
+        status: 200,
+        headers: vec![],
+        body: br#"{"subject":"alice"}"#.to_vec(),
+    };
+    let verdict = host.door.deliver(late.capability(), reply);
+    assert_eq!(verdict, Verdict::StaleGeneration);
+    settle(&mut host, &mut js);
+    assert_eq!(host.phase(), Phase::Outside);
+    assert_eq!(host.account().0, "signed-out");
+    assert_eq!(host.account().1, "");
+}
+
 #[test]
 fn bob_never_reads_alice_s_module_state() {
     let counts = Counts::default();
@@ -998,6 +1070,7 @@ fn elsewhere(world: &World) -> World {
         exchanges: Arc::new(AtomicUsize::new(0)),
         draws: Rc::new(Cell::new(u128::from_be_bytes([9; 16]))),
         gate: Arc::new(Gate::default()),
+        grant: Default::default(),
     }
 }
 

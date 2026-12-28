@@ -22,7 +22,11 @@ internal object PressAndPriorityTest {
             bottom = b
         }
 
-        override fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float) {}
+        override fun setTransform(pivotX: Float, pivotY: Float, rotation: Float, scale: Float, scaleY: Float, x: Float, y: Float) {
+            transform = listOf(rotation, scale, scaleY, x, y)
+        }
+
+        var transform: List<Float> = emptyList()
 
         /** The frames on their way to the display, oldest first, while [queueIsFull]. */
         val waitingFrames: MutableList<Runnable> = mutableListOf()
@@ -68,6 +72,7 @@ internal object PressAndPriorityTest {
         testReducedMotionToggleMidRippleTakesEffectAtOnce()
         testAnimationsEnabledMidPressKeepTheWholeLayer()
         testButtonCaptionRippleColour()
+        testRippleInTurnedGroup()
         testProgress()
     }
 
@@ -588,6 +593,29 @@ internal object PressAndPriorityTest {
         now = 830L + 150L
         requireHybridEquals(0, cornerAlpha(), "the fade ends 150 ms after the lift")
         requireHybridTrue(!ripple.isActive) { "the ripple ends with the fade" }
+    }
+
+    /** The layer lies over the button where the turned box shows it. */
+    private fun testRippleInTurnedGroup() = with(TurnedGroup()) {
+        val host = RecordingRippleHost()
+        val ripple = PressRipple(host, 1f, { 0L }, { true }, { 100L }, { it })
+        sample.rotateDeg = 90f
+        box.clipEnabled = true
+        box.clipW = 100f
+        box.clipH = 40f
+        ripple.pressNode(scene, button, hitTestScene(scene, 0, transformFor, 100f, 130f), -1, transformFor(3))
+        for ((scale, turn, middle) in listOf(Triple(1f, 90f, 100f to 130f), Triple(2f, 90f, 100f to 160f), Triple(1f, 0f, 130f to 100f))) {
+            sample.scale = scale
+            sample.rotateDeg = turn
+            ripple.follow(scene, 0, 200f, transformFor)
+            val (rotation, scaleX, scaleY, x, y) = host.transform
+            requireHybridEquals(listOf(turn, scale, 1f), listOf(rotation, scaleX, scaleY), "the pose at $turn degrees")
+            val laidOut = (host.left + host.right) / 2f to (host.top + host.bottom) / 2f
+            val shown = laidOut.first + x to laidOut.second + y
+            check(kotlin.math.abs(shown.first - middle.first) < 0.01f && kotlin.math.abs(shown.second - middle.second) < 0.01f) {
+                "the middle of the ripple at $turn degrees: $shown"
+            }
+        }
     }
 
     private fun testButtonCaptionRippleColour() {

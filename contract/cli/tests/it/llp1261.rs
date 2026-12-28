@@ -60,6 +60,15 @@ fn llp1261_styling_on_accent_fill_and_same_light_dark() {
         w.iter().any(|(id, _)| id == "lower-colour-one-scheme"),
         "degenerate light-dark(X, X) must warn: {w:?}"
     );
+    let marked = |w: &[(String, String)]| w.iter().any(|(_, m)| m.contains("scheme=fixed"));
+    assert!(marked(&w), "the warnings name the way to keep one: {w:?}");
+    let one = r#"component App:
+  view:
+    column background-color="light-dark(white, white)":
+      text "Hello"
+"#;
+    let w = warnings_of(one);
+    assert!(w.len() == 1 && marked(&w), "{w:?}");
 }
 
 #[test]

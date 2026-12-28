@@ -68,15 +68,6 @@ fn compile_swift(sdk: &str, triple: &str, files: &[&Path], defines: &[&str], out
     );
 }
 
-fn join_layout_slice() -> String {
-    let viewport = include_str!("../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
-    format!("import UIKit\n// A retained frame moves with{joins}\n")
-}
-
 fn generated_frame_layer_hook() -> String {
     format!(
         "import QuartzCore\nimport UIKit\nextension SessionView {{\n{}}}\n",
@@ -105,8 +96,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     let triple = sim_target();
     let tmp = tempfile::tempdir().unwrap();
 
-    let join_path = tmp.path().join("JoinLayout.swift");
-    fs::write(&join_path, join_layout_slice()).unwrap();
+    let join_path = root.join("apple/keyboard/LayoutAnimation.swift");
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
 
     // 1. Real paint carriers probe (Style + BoxShadowHost + ShadowWire + NativeGradient + UIKitGradient + generated frameLayer).
@@ -138,7 +128,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
             &paint_probe,
             &alpha_shadow_path,
         ],
-        &["BOX_PAINT"],
+        &["BOX_PAINT", "FIELD"],
         &paint_bin,
     );
 
@@ -202,12 +192,19 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     // 4. Real ApplierApply probe (joining(joins) around layoutEntries() with and without ROUTED_PAINT).
     let apply_path = root.join("apple/swift/ApplierApply.swift");
     let no_test_ids = root.join("apple/swift/NoTestIdentifiers.swift");
+    let mount_path = root.join("apple/swift/ApplierMount.swift");
     let apply_nav_probe = root.join("apple/tool/tests/navigation/ApplyLayoutEntriesProbe.swift");
     let apply_nav_bin = tmp.path().join("apply_nav_join");
     compile_swift(
         &sdk,
         &triple,
-        &[&apply_path, &no_test_ids, &join_path, &apply_nav_probe],
+        &[
+            &apply_path,
+            &mount_path,
+            &no_test_ids,
+            &join_path,
+            &apply_nav_probe,
+        ],
         &["NAVIGATION"],
         &apply_nav_bin,
     );
@@ -215,13 +212,20 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     compile_swift(
         &sdk,
         &triple,
-        &[&apply_path, &no_test_ids, &join_path, &apply_nav_probe],
+        &[
+            &apply_path,
+            &mount_path,
+            &no_test_ids,
+            &join_path,
+            &apply_nav_probe,
+        ],
         &["NAVIGATION", "ROUTED_PAINT"],
         &apply_routed_bin,
     );
 
     // Compile W1 negative-control seeds for all four probes before booting the simulator.
     let mut seeds: Vec<(&str, PathBuf, &str)> = Vec::new();
+    let style_src = fs::read_to_string(&style_path).unwrap();
     let shadow_src = fs::read_to_string(&shadow_path).unwrap();
     let uikit_grad_src = fs::read_to_string(&uikit_grad_path).unwrap();
     let nav_src = fs::read_to_string(&nav_path).unwrap();
@@ -249,12 +253,28 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
             "unchanged transformed layer attached spurious animation",
         ),
         (
+            "keeps_removed_effect",
+            0,
+            &style_src,
+            "UIView.inheritedAnimationDuration > 0",
+            "UIView.inheritedAnimationDuration < 0",
+            "a removed edge effect kept its animation",
+        ),
+        (
             "snap_outer_shadow_path",
             2,
             &shadow_src,
             "        if layer.shadowPath != path {\n          joinLayout(session, layer, [\"shadowPath\"]) { layer.shadowPath = path }\n        }",
             "        layer.shadowPath = path",
             "outer shadow path snapped to final width",
+        ),
+        (
+            "snap_outer_shadow_cutout",
+            2,
+            &shadow_src,
+            "joinLayout(session, mask, [\"path\"]) { mask.path = outside }",
+            "mask.path = outside",
+            "outer shadow cutout snapped to final width",
         ),
         (
             "snap_inset_shadow_path",
@@ -298,7 +318,7 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
         ];
         files[target_idx] = mutant_src.as_path();
         let out = tmp.path().join(name);
-        compile_swift(&sdk, &triple, &files, &["BOX_PAINT"], &out);
+        compile_swift(&sdk, &triple, &files, &["BOX_PAINT", "FIELD"], &out);
         seeds.push((name, out, expected));
     }
 
@@ -405,16 +425,11 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
     let placed_block = "    #if VIEWPORT\n      let priorPlaced = placedViewport\n      if error.isEmpty { placedViewport = viewport }\n    #endif\n";
     let before_guard = format!("{placed_block}    guard let raw = taken else {{");
     assert_eq!(take_src.matches(&before_guard).count(), 1);
-    let after_guard =
-        "      return\n    }\n    #if CANVAS\n      let canvasFrame = CanvasFrame(raw)";
+    let after_guard = "    let autofocus: [UInt32]\n";
     assert_eq!(take_src.matches(after_guard).count(), 1);
     let empty_take_mutant = take_src
         .replacen(&before_guard, "    guard let raw = taken else {", 1)
-        .replacen(
-            after_guard,
-            &format!("      return\n    }}\n{placed_block}    #if CANVAS\n      let canvasFrame = CanvasFrame(raw)"),
-            1,
-        );
+        .replacen(after_guard, &format!("{placed_block}{after_guard}"), 1);
     let empty_take_src = tmp.path().join("empty_take_placed_viewport.swift");
     fs::write(&empty_take_src, empty_take_mutant).unwrap();
     let empty_take_out = tmp.path().join("empty_take_placed_viewport");
@@ -456,12 +471,43 @@ fn layout_join_verifies_real_paint_containers_and_ack_reentry() {
         compile_swift(
             &sdk,
             &triple,
-            &[&mutant_src, &no_test_ids, &join_path, &apply_nav_probe],
+            &[
+                &mutant_src,
+                &mount_path,
+                &no_test_ids,
+                &join_path,
+                &apply_nav_probe,
+            ],
             defines,
             &out,
         );
         seeds.push((name, out, "apply layoutEntries missed layout join"));
     }
+
+    let mount_src = fs::read_to_string(&mount_path).unwrap();
+    let hidden = "if target.window == nil { joinsLayout = false }";
+    assert_eq!(mount_src.matches(hidden).count(), 1);
+    let mutant_src = tmp.path().join("animates_hidden_page.swift");
+    fs::write(&mutant_src, mount_src.replacen(hidden, "", 1)).unwrap();
+    let out = tmp.path().join("animates_hidden_page");
+    compile_swift(
+        &sdk,
+        &triple,
+        &[
+            &apply_path,
+            &mutant_src,
+            &no_test_ids,
+            &join_path,
+            &apply_nav_probe,
+        ],
+        &["NAVIGATION"],
+        &out,
+    );
+    seeds.push((
+        "animates_hidden_page",
+        out,
+        "a box outside the window animated: true",
+    ));
 
     let Some(sim) = acquire_simulator() else {
         eprintln!("no iOS Simulator runtime available; verified compilation only");

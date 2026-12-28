@@ -49,9 +49,17 @@ pub(crate) fn is_member_op(kind: &TokKind<'_>) -> bool {
     matches!(kind, TokKind::Dot | TokKind::OptDot)
 }
 
+/// Whether the token at `i` follows `.`, `?.` or `#`. A word there is a name, never a keyword.
+pub(crate) fn follows_name_op(tokens: &[Tok<'_>], i: usize) -> bool {
+    i.checked_sub(1).is_some_and(|before| {
+        let kind = &tokens[before].kind;
+        is_member_op(kind) || *kind == TokKind::Other('#')
+    })
+}
+
 pub(crate) fn import_meta_at(tokens: &[Tok<'_>], i: usize) -> bool {
-    use TokKind::{Dot, Ident, Other};
-    if i > 0 && (is_member_op(&tokens[i - 1].kind) || tokens[i - 1].kind == Other('#')) {
+    use TokKind::{Dot, Ident};
+    if follows_name_op(tokens, i) {
         return false;
     }
     matches!(&tokens[i..], [first, dot, last, ..]
@@ -254,11 +262,25 @@ fn is_ambiguous_slash_keyword(id: &str) -> bool {
     matches!(id, "of" | "await" | "yield")
 }
 
-fn prev_was_member_dot(tokens: &[Tok<'_>]) -> bool {
-    tokens
-        .len()
-        .checked_sub(2)
-        .is_some_and(|idx| matches!(tokens[idx].kind, TokKind::Dot | TokKind::OptDot))
+/// Whether the last token is a property or private name (`a.b`, `a?.b`, `#b`).
+fn last_is_name(tokens: &[Tok<'_>]) -> bool {
+    !tokens.is_empty() && follows_name_op(tokens, tokens.len() - 1)
+}
+
+/// Whether `(` after `tokens` opens the header of a control statement.
+fn opens_control_header(tokens: &[Tok<'_>]) -> bool {
+    let (keyword, head) = match tokens {
+        [head @ .., keyword, Tok {
+            kind: TokKind::Ident(word),
+            ..
+        }] if word == "await" && matches!(&keyword.kind, TokKind::Ident(id) if id == "for") => {
+            (keyword, head)
+        }
+        [head @ .., keyword] => (keyword, head),
+        [] => return false,
+    };
+    matches!(&keyword.kind, TokKind::Ident(id) if matches!(id.as_ref(), "if" | "while" | "for" | "with"))
+        && !follows_name_op(tokens, head.len())
 }
 
 /// Whether `++`/`--` after `tokens` is a postfix update (same line, expression-ending operand).
@@ -269,7 +291,7 @@ fn update_is_postfix(tokens: &[Tok<'_>], cur_line: usize) -> bool {
     if tok.line != cur_line {
         return false;
     }
-    let after_dot = prev_was_member_dot(tokens);
+    let after_dot = last_is_name(tokens);
     match &tok.kind {
         TokKind::Ident(id) => after_dot || !is_expr_prefix_keyword(id),
         TokKind::RParen | TokKind::RBracket | TokKind::PostfixUpdate => true,
@@ -282,7 +304,7 @@ fn regex_allowed_after(tokens: &[Tok<'_>]) -> bool {
     let Some(last) = tokens.last() else {
         return true;
     };
-    let after_dot = prev_was_member_dot(tokens);
+    let after_dot = last_is_name(tokens);
     match &last.kind {
         TokKind::Ident(id) => !after_dot && is_expr_prefix_keyword(id),
         TokKind::RParen
@@ -517,7 +539,7 @@ pub(crate) fn tokenize<'a>(src: &'a str) -> Result<Vec<Tok<'a>>, Finding> {
         // can desynchronize tokenization.
         if b == b'/'
             && (matches!(out.last().map(|t| &t.kind), Some(TokKind::RBrace))
-                || (!prev_was_member_dot(&out)
+                || (!last_is_name(&out)
                     && matches!(out.last().map(|t| &t.kind), Some(TokKind::Ident(id)) if is_ambiguous_slash_keyword(id))))
         {
             return Err(Finding {
@@ -662,8 +684,9 @@ pub(crate) fn tokenize<'a>(src: &'a str) -> Result<Vec<Tok<'a>>, Finding> {
                     }
                     i += 1;
                 } else {
+                    // U+2028 and U+2029 may stand in a string literal since ES2019.
                     if line_terminator_len(bytes, i).is_some() {
-                        break;
+                        line += 1;
                     }
                     let ch = src[i..].chars().next().unwrap();
                     if let Some(val) = owned.as_mut() {
@@ -902,12 +925,7 @@ pub(crate) fn tokenize<'a>(src: &'a str) -> Result<Vec<Tok<'a>>, Finding> {
             continue;
         }
         if b == b'(' {
-            let is_ctrl = !prev_was_member_dot(&out)
-                && matches!(
-                    out.last().map(|t| &t.kind),
-                    Some(TokKind::Ident(id)) if matches!(id.as_ref(), "if" | "while" | "for" | "with")
-                );
-            paren_is_control_header.push(is_ctrl);
+            paren_is_control_header.push(opens_control_header(&out));
             out.push(Tok {
                 kind: TokKind::LParen,
                 line,

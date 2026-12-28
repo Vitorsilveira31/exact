@@ -185,6 +185,7 @@ component App:
         ))
         .unwrap_err();
         assert_eq!(error.id, "analyze-task-delay-clock");
+        assert!(error.message.contains("computed `after` delay"), "{error}");
         assert!(
             error
                 .message
@@ -215,7 +216,7 @@ fn a_computed_delay_that_is_not_a_number_is_refused() {
 }
 
 #[test]
-fn computed_delay_requires_a_gated_or_keyed_one_shot_on_decode() {
+fn computed_delay_requires_a_gated_or_keyed_task_on_decode() {
     use exact_plan::{table_id, PlanError};
     let plan = contract::compile(COMPUTED).unwrap();
     assert!(matches!(
@@ -233,11 +234,85 @@ fn computed_delay_requires_a_gated_or_keyed_one_shot_on_decode() {
             Err(PlanError::TimerDelay { timer: 0 })
         );
     };
-    reject(|p| p.timers[0].once = false);
     reject(|p| {
         p.timers[0].gated = false;
         p.timers[0].keyed = false;
     });
     reject(|p| p.timers[0].interval_ms = 1);
     reject(|p| p.timer_delays.push(p.timer_delays[0].clone()));
+}
+
+fn poll(gate: &str, timer: &str) -> String {
+    format!(
+        "component App:
+  state pace = 1000
+  state log = \"\"
+  action poll:
+    log = `${{log}}${{pace}},`
+  action slow(ms: number):
+    pace = ms
+  task poller {gate}:
+    {timer}
+  view:
+    text log testId=\"log\"
+"
+    )
+}
+
+/// The times at which the task fires before `until`.
+fn fires(runner: &mut Runner, until: f64) -> Vec<f64> {
+    let mut at = Vec::new();
+    while let Some(due) = runner.timer_due_ms().filter(|due| *due <= until) {
+        runner.advance(due).unwrap();
+        at.push(due);
+    }
+    at
+}
+
+#[test]
+fn an_interval_is_read_when_the_task_arms_and_when_its_key_changes() {
+    let slow = |r: &mut Runner, ms| r.act("slow", vec![Value::Number(ms)]);
+    for (gate, then) in [
+        ("when pace > 0 key=pace", vec![7000.0, 12000.0]),
+        ("key=pace", vec![7000.0, 12000.0]),
+        ("mount", vec![3000.0, 4000.0]),
+        ("when pace > 0", vec![3000.0, 4000.0]),
+    ] {
+        let mut r = boot(&poll(gate, "every(pace, poll)"));
+        assert_eq!(fires(&mut r, 2000.0), [1000.0, 2000.0], "{gate}");
+        slow(&mut r, 5000.0).unwrap();
+        assert_eq!(fires(&mut r, *then.last().unwrap()), then, "{gate}");
+    }
+}
+
+#[test]
+fn an_interval_rounds_up_and_one_out_of_range_keeps_the_timer() {
+    for ms in [0.0, 0.5, -1.0, f64::NAN, f64::INFINITY, 4_294_967_295.5] {
+        let mut r = boot(&poll("key=(pace > 0 ? pace : 0)", "every(pace, poll)"));
+        r.advance(100.0).unwrap();
+        r.act("slow", vec![Value::Number(ms)]).unwrap_err();
+        assert_eq!(r.slot("pace"), Some(&Value::Number(1000.0)), "{ms}");
+        assert_eq!(r.timer_due_ms(), Some(1000.0), "{ms}");
+    }
+    let mut r = boot(&poll("key=pace", "every(pace, poll)"));
+    r.act("slow", vec![Value::Number(1500.5)]).unwrap();
+    assert_eq!(fires(&mut r, 4503.0), [1501.0, 3002.0, 4503.0]);
+}
+
+#[test]
+fn a_mount_task_reads_its_delay_once() {
+    let mut r = boot(&poll("mount", "after(pace * 2, poll)"));
+    r.act("slow", vec![Value::Number(1.0)]).unwrap();
+    assert_eq!(fires(&mut r, 9000.0), [2000.0]);
+    let error = contract::compile(&poll("mount", "every(performanceNow(), poll)")).unwrap_err();
+    assert_eq!(error.id, "analyze-task-delay-clock");
+    assert!(error.message.contains("computed `every` delay"), "{error}");
+    for wrong in [
+        "every(0 * 5, poll)",
+        "every(0 / 0, poll)",
+        "every(3 / 2, poll)",
+    ] {
+        let error = contract::compile(&poll("mount", wrong)).unwrap_err();
+        assert_eq!(error.id, "lower-timer-interval", "{wrong}: {error}");
+    }
 }

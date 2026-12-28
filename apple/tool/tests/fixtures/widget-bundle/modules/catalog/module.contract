@@ -1,0 +1,2 @@
+module:
+  async hasBook(id: string) -> bool

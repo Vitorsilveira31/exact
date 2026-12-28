@@ -1,12 +1,13 @@
 const AWAY = /* PAGE_AWAY_ENABLED */ true;
 const NAME = /^(?!\.)[A-Za-z0-9._-]{1,64}$/;
 
-export function refusal(kind, size = 0) {
+export function refusal(kind, detail = 0) {
   const text = {
     name: 'E0740: blob name is not allowed; fix: use 1 to 64 ASCII letters, digits, `-`, `_` or `.`, without a leading `.`',
     unavailable: 'E0741: storage is unavailable; fix: enable storage or choose another store',
-    quota: `E0742: storage quota refused a ${size}-byte blob; fix: free storage or write a smaller blob`,
+    quota: `E0742: storage quota refused a ${detail}-byte blob; fix: free storage or write a smaller blob`,
     fault: 'E0743: stored data or a storage operation failed; fix: reset bad data or reopen the store',
+    partly: `E0743: the save's ${detail} cannot be used; defaults replace what is invalid and the rest is kept; fix: keep a new save`,
   }[kind];
   return Object.assign(Error(text), { code: text.slice(0, 5) });
 }
@@ -20,9 +21,10 @@ const plain = value => Object.prototype.toString.call(value) === '[object Object
 const named = text => typeof text === 'string' && /^[\w-]+$/.test(text);
 const audible = level => Number.isInteger(level) && level >= 0 && level <= 1000;
 // One rule for what a setter accepts and what a load installs: a host can use only these.
-const settingsValid = value => plain(value) && plain(value.keys) && plain(value.volumes)
-  && Object.entries(value.keys).every(([code, action]) => /^\w+$/.test(code) && named(action))
-  && Object.entries(value.volumes).every(([name, level]) => named(name) && audible(level));
+const keysValid = value => plain(value) && Object.entries(value).every(([code, action]) => /^\w+$/.test(code) && named(action));
+const usableVolumes = value => Object.entries(plain(value) ? value : {}).filter(([name, level]) => named(name) && audible(level));
+const volumesValid = value => plain(value) && usableVolumes(value).length === Object.keys(value).length;
+const settingsValid = value => plain(value) && keysValid(value.keys) && volumesValid(value.volumes);
 
 export function pack(save, resume) {
   const tail = new TextEncoder().encode(JSON.stringify(resume));
@@ -32,55 +34,59 @@ export function pack(save, resume) {
   return bytes;
 }
 
-// The identity a save was written under: its logic and content words, after its magic and version.
-function identityOf(save) {
-  if (save.length < 28 || new TextDecoder().decode(save.subarray(0, 8)) !== 'EXACT3GS') return null;
-  const view = new DataView(save.buffer, save.byteOffset), word = at => `0x${view.getBigUint64(at, true).toString(16).padStart(16, '0')}`;
-  return { logic: word(12), content: word(20) };
+// The identity a record's save was written under: its logic and content words, after its length, magic and version.
+function identityOf(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length), word = at => `0x${view.getBigUint64(at, true).toString(16).padStart(16, '0')}`;
+  if (bytes.length < 32 || view.getUint32(0, true) < 28 || new TextDecoder().decode(bytes.subarray(4, 12)) !== 'EXACT3GS') return null;
+  return { logic: word(16), content: word(24) };
 }
 
 export function unpack(bytes) {
-  if (bytes.length < 4) throw refusal('fault');
-  const n = new DataView(bytes.buffer, bytes.byteOffset, 4).getUint32(0, true);
-  if (n > bytes.length - 4) throw refusal('fault');
   try {
-    const resume = JSON.parse(new TextDecoder().decode(bytes.slice(4 + n)));
-    if (AWAY && resume?.wall !== undefined && (!Number.isSafeInteger(resume.wall) || resume.wall < 0)) throw refusal('fault');
-    if (resume?.settings === undefined || settingsValid(resume.settings)) return { save: bytes.slice(4, 4 + n), resume };
+    const end = 4 + new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(0, true);
+    // An end past the record leaves no text, which does not parse.
+    const resume = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes.slice(end)));
+    return { save: bytes.slice(4, end), resume };
   } catch {}
   throw refusal('fault');
 }
 
 /** Restores a page's settings and save before its worker starts. */
-export async function page(keys, config, supplied) {
+export async function page(own, config, supplied) {
   if (config.save === config.settings) {
     throw Error('save and settings names are distinct; fix: rename one');
   }
   const storage = supplied ?? await open(config);
-  keys = { ...keys };
+  let keys = { ...own };
   const storedSettings = await storage.get(config.settings);
-  const volumes = {};
+  let volumes = {};
   let surfaced = null;
   if (storedSettings) {
     let value;
     try { value = JSON.parse(new TextDecoder().decode(storedSettings)); } catch {}
-    if (!settingsValid(value)) {
+    if (settingsValid(value)) ({ keys, volumes } = value);
+    else {
       surfaced = refusal('fault');
       await storage.drop(config.settings);
-    } else {
-      keys = { ...value.keys };
-      Object.assign(volumes, value.volumes);
     }
   }
   const storedBlob = await storage.get(config.save);
-  let stored;
-  try { stored = storedBlob ? unpack(storedBlob) : null; }
-  catch { surfaced ??= refusal('fault'); await storage.drop(config.save); stored = null; }
-  if (stored?.resume?.settings) {
-    keys = { ...stored.resume.settings.keys };
-    for (const name of Object.keys(volumes)) delete volumes[name];
-    Object.assign(volumes, stored.resume.settings.volumes);
+  let stored = null;
+  try { if (storedBlob) stored = unpack(storedBlob); } catch (error) { surfaced ??= error; }
+  const damaged = storedBlob && !stored;
+  const { settings: found, wall } = stored?.resume ?? {};
+  const invalid = [];
+  if (found !== undefined) {
+    keys = { ...(keysValid(found?.keys) ? found.keys : own) };
+    volumes = Object.fromEntries(usableVolumes(found?.volumes));
+    if (!keysValid(found?.keys)) invalid.push('key bindings');
+    if (!volumesValid(found?.volumes)) invalid.push('volumes');
   }
+  if (AWAY && wall !== undefined && (!Number.isSafeInteger(wall) || wall < 0)) {
+    invalid.push('time');
+    stored.resume.wall = Date.now();
+  }
+  if (invalid.length) surfaced = refusal('partly', new Intl.ListFormat('en').format(invalid));
   const settings = () => ({ keys: { ...keys }, volumes: { ...volumes } });
   if (stored && stored.save.length === 0) stored = null;
   let tail = Promise.resolve();
@@ -97,21 +103,23 @@ export async function page(keys, config, supplied) {
     if (name === config.save) { stored = world; holding = null; }
   };
   const forget = () => enqueue(() => write(null, settings(), config.save, true));
+  // A refused save is kept aside, never over an earlier one, before a fresh world replaces it.
+  const setAside = async () => {
+    try {
+      if (await storage.refused(config.save)) throw Error('one is kept already');
+      await storage.putRefused(config.save, identityOf(storedBlob), storedBlob);
+      await write(null, settings());
+    } catch (error) {
+      holding = `the refused save was not kept aside (${error.message}): it stays where it is, and nothing is kept until a reset; reset permanently discards this save; fix: free storage or forgetRefused(), then reload; or reset`;
+    }
+  };
+  if (damaged) await setAside();
   return {
     keys,
     get stored() { return stored; },
+    get holding() { return holding; },
     error: surfaced,
-    // A refused save is kept aside, never over an earlier one, before a fresh world replaces it.
-    reject: report => enqueue(async () => {
-      try {
-        if (await storage.refused(config.save)) throw Error('one is kept already');
-        await storage.putRefused(config.save, identityOf(stored.save), storedBlob);
-        await write(null, settings());
-      } catch (error) {
-        holding = `the refused save was not kept aside (${error.message}): it stays where it is, and nothing is kept until a reset; reset permanently discards this save; fix: free storage or forgetRefused(), then reload; or reset`;
-        report(holding);
-      }
-    }),
+    reject: report => enqueue(setAside).then(() => { if (holding) report(holding); }),
     controls({ request, release, stop }) {
       return {
         storage: () => storage.status,
@@ -175,11 +183,6 @@ export default function use(kind, ...args) {
   throw Error('unknown store use; fix: choose page or restore');
 }
 
-const wait = request => new Promise((resolve, reject) => {
-  request.onsuccess = () => resolve(request.result);
-  request.onerror = () => reject(request.error);
-});
-
 export const opened = (name, factory = indexedDB) => new Promise((resolve, reject) => {
   const request = factory.open(name, 1);
   let finished = false;
@@ -217,8 +220,9 @@ export async function open(config, database = 'exact-game-small-store', factory 
   let db;
   try { db = await opened(database, factory); } catch (error) { throw error?.code ? error : refusal('unavailable'); }
   const aside = save => IDBKeyRange.bound(['refused', save], ['refused', save, []]);
-  const read = (store, key) => transaction(db, store, 'readonly', (object, result) => {
-    const request = object.get(key); request.onsuccess = () => result(request.result);
+  const read = (store, key, all = false) => transaction(db, store, 'readonly', (object, result) => {
+    const request = all ? object.getAllKeys() : object.get(key);
+    request.onsuccess = () => result(request.result);
   });
   try {
     const persistent = await origin?.persisted?.().catch(() => false) ?? false;
@@ -254,12 +258,7 @@ export async function open(config, database = 'exact-game-small-store', factory 
       await transaction(db, 'meta', 'readwrite', object => object.add(kept, ['refused', save, identity?.logic ?? '', identity?.content ?? '']), kept.bytes.byteLength);
     },
     dropRefused: save => transaction(db, 'meta', 'readwrite', object => object.delete(aside(save))),
-    async names() {
-      const keys = await transaction(db, 'blobs', 'readonly', (object, result) => {
-        const request = object.getAllKeys(); request.onsuccess = () => result(request.result);
-      });
-      return keys.map(validName).sort();
-    },
+    names: async () => (await read('blobs', null, true)).map(validName).sort(),
       close() { db.close(); },
     };
   } catch (error) {

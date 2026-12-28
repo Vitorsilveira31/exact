@@ -1,12 +1,18 @@
 use super::*;
 
 #[test]
-fn system_scheme_selects_an_appkit_sample_without_inset_reads() {
-    for (field, ty, reads) in [
-        ("prefersColorScheme", "string", true),
-        ("screenReader", "string", true),
-        ("prefersContrast", "string", false),
-        ("width", "number", false),
+fn each_preference_selects_an_appkit_sample_with_only_its_own_reader() {
+    for (field, ty, reads, display) in [
+        ("prefersColorScheme", "string", true, 0),
+        ("screenReader", "string", true, 0),
+        ("displayMode", "string", true, 0),
+        ("fullscreen", "bool", true, 0),
+        ("prefersReducedMotion", "bool", true, 1),
+        ("prefersReducedTransparency", "bool", true, 1 << 1),
+        ("prefersContrast", "string", true, 1 << 2),
+        ("differentiateWithoutColor", "bool", true, 1 << 19),
+        ("showBorders", "bool", true, 1 << 20),
+        ("width", "number", false, 0),
     ] {
         let plan = contract::compile(&format!(
             r#"type Sample = {{ {field}: {ty} }}
@@ -41,9 +47,20 @@ component App:
             if reads {
                 let reader = field == "screenReader";
                 assert!(swift.contains(&format!("private let readsScreenReader = {reader}\n")));
+                let screen = matches!(field, "displayMode" | "fullscreen");
+                assert!(swift.contains(&format!("private let readsFullscreen = {screen}\n")));
             }
-            assert_eq!(swift.contains("NSApp.observe("), reads);
-            assert_eq!(swift.contains("guard app.appearance == nil"), reads);
+            let scheme = field == "prefersColorScheme";
+            let constant = format!("private let readsColorScheme = {scheme}\n");
+            assert_eq!(swift.contains(&constant), reads, "{field}");
+            let constant = format!("private let readsDisplay: UInt32 = {display}\n");
+            assert_eq!(swift.contains(&constant), display != 0, "{field}");
+            for (linked, expected) in [
+                ("#selector(displayChanged)", display != 0),
+                ("import Accessibility\n", field == "showBorders"),
+            ] {
+                assert_eq!(swift.contains(linked), expected, "{field}: {linked}");
+            }
         }
     }
 }
@@ -52,7 +69,7 @@ component App:
 fn plain_window_edges_link_the_scheme_observer_only_for_a_scheme_read() {
     let mut config = MacosAppConfig::defaults_for("Window");
     config.worker_engine = false;
-    for field in ["prefersContrast", "prefersColorScheme"] {
+    for field in ["pointer", "prefersColorScheme"] {
         let plan = contract::compile(&format!(
             r#"type Sample = {{ {field}: string }}
 component App:
@@ -84,7 +101,11 @@ fn shared_windows_defer_both_open_paths_for_the_first_scheme() {
     for (field, ty, reads) in [
         ("prefersColorScheme", "string", true),
         ("screenReader", "string", true),
-        ("prefersContrast", "string", false),
+        ("displayMode", "string", true),
+        ("fullscreen", "bool", true),
+        ("prefersReducedMotion", "bool", true),
+        ("prefersContrast", "string", true),
+        ("showBorders", "bool", true),
         ("safeAreaTop", "number", true),
         ("safeAreaRight", "number", true),
         ("safeAreaBottom", "number", true),

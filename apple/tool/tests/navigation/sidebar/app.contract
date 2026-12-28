@@ -1,0 +1,55 @@
+routes nav:
+  tab library "/":
+    deck "/deck/:id"
+  tab review "/review"
+  tab stats "/stats"
+
+component App:
+  state extra = false
+  state renamed = false
+  state due = false
+  state off = false
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  action rename:
+    renamed = !renamed
+  action speak:
+    due = !due
+  action block:
+    off = !off
+  action insert:
+    extra = !extra
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column":
+                header display="flex":
+                  text (e.name == "deck" ? "Birds" : t.name) role="heading" aria-level=(e.name == "deck" ? 2 : 1) flex=1
+                  button "Insert" press=insert
+                  button "Rename" press=rename
+                scroll flex=1 min-height=0:
+                  if e.name == "library":
+                    link "Open Birds" href="/deck/birds" height=48
+                    button "Speak" press=speak height=48
+                    button "Block" press=block height=48
+                  for row in range(60) key=row:
+                    text `${e.name} ${row}` height=40
+      row role="tablist" toolbarPlacement="sidebar-adaptable":
+        if extra:
+          button role="tab" aria-controls="panel-stats" aria-selected=false press=pick("stats"):
+            image "symbol:star"
+            text "Extra"
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library"):
+          image "symbol:book"
+          text (renamed ? "Decks" : "Library")
+        button role="tab" aria-label=(due ? "Cards due today" : "Cards to review") inert=off aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review"):
+          image "symbol:checkmark"
+          text "Review"
+        button role="tab" aria-controls="panel-stats" aria-selected=(nav.tab == "stats") press=pick("stats"):
+          image "symbol:chart"
+          text "Stats"

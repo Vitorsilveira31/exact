@@ -57,9 +57,32 @@ fn only_an_app_with_sounds_links_the_player() {
 }
 
 #[test]
+fn system_play_links_the_session_without_the_short_sound_player() {
+    let video = contract::compile(
+        r#"component App:
+  view:
+    video "clip.mp4" audiovisualBackgroundPlaybackPolicy="continuesIfPossible"
+"#,
+    )
+    .unwrap();
+    let mut product = Selected::of(&BuildAction::Link);
+    let manifest =
+        json!({"audio_session":"playback", "host":{"ios":{"backgroundModes":["audio"]}}});
+    product
+        .select_app_providers(&video, &manifest, true)
+        .unwrap();
+    let (header, registry, sources) = linked(&product, &video, "playback");
+    assert!(registry.contains("func activateSoundSession"));
+    assert!(header.is_empty() && sources.is_empty());
+}
+
+#[test]
 fn the_manifest_chooses_the_audio_session() {
     let pad = plan(PAD);
     let product = select(&pad, BuildAction::Link, true).unwrap();
+    let audio =
+        contract::compile("component App:\n  view:\n    audio \"assets/tone.wav\"\n").unwrap();
+    let reader = select(&audio, BuildAction::Link, true).unwrap();
     for (session, playback, mixes) in [
         ("ambient", false, false),
         ("playback", true, false),
@@ -67,6 +90,9 @@ fn the_manifest_chooses_the_audio_session() {
     ] {
         let expected = format!("let soundSession = (playback: {playback}, mixes: {mixes})");
         assert!(linked(&product, &pad, session).1.contains(&expected));
+        let (header, registry, sources) = linked(&reader, &audio, session);
+        assert!(registry.contains(&expected) && registry.contains("configureAudioSession = true"));
+        assert!(header.is_empty() && sources.is_empty());
     }
 }
 
@@ -103,4 +129,36 @@ fn shared_hosts_and_worlds_refuse_sounds() {
     assert_eq!(keys(json!({}), true), ["table.sounds"]);
     let world = json!({"world": "exact-game-vector-swarm"});
     assert_eq!(keys(world, false), ["table.sounds"]);
+}
+
+/// The host that a person runs links the player before it has seen an app.
+#[test]
+fn a_shared_host_reads_the_sounds_of_the_app_that_it_opens() {
+    let (hello, pad) = (plan("apps/hello/app.contract"), plan(PAD));
+    let mut product = Selected::of(&BuildAction::Link);
+    product.config.sounds = true;
+    let (_, registry, sources) = linked(&product, &hello, "ambient");
+    assert_eq!(sources.len(), 2);
+    for file in ["\"sounds\"", "\"audio_session\""] {
+        assert!(
+            registry.contains(&format!("forResource: {file}")),
+            "{registry}"
+        );
+    }
+    assert!(crate::build::prebuilt::Recipe::LIVE
+        .rust_flags(true, None)
+        .contains("exact_sounds"));
+
+    let bundle = tempfile::tempdir().unwrap();
+    let read = |file: &str| std::fs::read_to_string(bundle.path().join(file)).ok();
+    super::stage(bundle.path(), &hello, &json!({})).unwrap();
+    assert_eq!(read("sounds.json"), None);
+    super::stage(
+        bundle.path(),
+        &pad,
+        &json!({"audio_session": "playback-mix"}),
+    )
+    .unwrap();
+    assert_eq!(read("sounds.json").unwrap(), r#"["assets/tick.wav"]"#);
+    assert_eq!(read("audio_session").unwrap(), "playback-mix");
 }

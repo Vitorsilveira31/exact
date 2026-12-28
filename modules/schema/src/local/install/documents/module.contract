@@ -1,0 +1,28 @@
+// `access` is "readwrite", "read" or "none". "none" also means the document is gone or no longer granted.
+type ChosenDocument = { id: string, name: string, mime: string, folder: bool, access: string, size: int?, modifiedMs: number? }
+// `loading` is true while a provider still fetches the rest of the folder.
+type FolderListing = { documents: ChosenDocument[], loading: bool }
+
+module:
+  requires storage.documents
+  // A picker answers an empty list when the person cancels. `startIn` is the `id` of a chosen folder or document.
+  present openDocuments(types: string[], multiple: bool, startIn: string?) -> ChosenDocument[]
+  present openFolder(startIn: string?) -> ChosenDocument[]
+  present createDocument(name: string, mime: string, startIn: string?) -> ChosenDocument[]
+  async describeDocument(id: string) -> ChosenDocument
+  async readText(id: string) -> string
+  async writeText(id: string, text: string) -> bool
+  async readBytes(id: string) -> bytes
+  async writeBytes(id: string, data: bytes) -> bool
+  // `path` is a file of the app, such as "app:/data/import.mp4".
+  async importDocument(id: string, path: string) -> bool
+  async exportDocument(id: string, path: string) -> bool
+  async listFolder(id: string) -> FolderListing
+  async addDocument(folder: string, name: string, mime: string) -> ChosenDocument
+  async addFolder(folder: string, name: string) -> ChosenDocument
+  async renameDocument(id: string, name: string) -> ChosenDocument
+  async removeDocument(id: string) -> bool
+  async keepDocument(id: string) -> string
+  async keptDocuments() -> ChosenDocument[]
+  async forgetDocument(id: string) -> bool
+  stream documentChanges(id: string): int latest-value

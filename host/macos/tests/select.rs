@@ -5,65 +5,16 @@ use exact_macos::{
 };
 use std::path::Path;
 
+#[path = "select/header.rs"]
+mod header;
+
+#[path = "select/drags.rs"]
+mod drags;
+
 #[path = "select/atoms.rs"]
 mod atoms;
 #[path = "select/motion.rs"]
 mod motion;
-
-#[test]
-fn seeded_reorder_links_require_a_grip_and_a_drop_handler() {
-    let config = MacosAppConfig::defaults_for("tasks");
-    let grip = r#"reorderFor="tasks""#;
-    let drop = "reorderdrop=moveTask";
-    for (handle, listener, enabled) in [
-        (grip, drop, true),
-        (grip, "", false),
-        (r#"cursor="grab""#, drop, false),
-        ("", "", false),
-        (grip, r#"reorderGroup="board" reorderdrop=moveTask"#, false),
-        (
-            grip,
-            r#"reorderGroup=(tasks.length > 1 ? "board" : "") reorderdrop=moveTask"#,
-            true,
-        ),
-    ] {
-        let plan = contract::compile(&format!(
-            r#"component App:
-  state tasks = ["a", "b"]
-  action moveTask(item: string, before: string?):
-    tasks = [item]
-  view:
-    list id="tasks" virtualized=true {listener} height=80 estimated-item-height=40:
-      for item in tasks key=item:
-        row height=40:
-          box {handle} touch-action="none" width=20 height=20
-          text item
-"#
-        ))
-        .unwrap();
-        for release in [false, true] {
-            let selected = select_for_plan(&plan, &config, release);
-            let (header, swift) = emit_links(&selected);
-            assert_eq!(selected.archive_plan.gestures, enabled);
-            assert_eq!(
-                swift.contains("typealias AppPointerInput = GestureSessionHost"),
-                enabled
-            );
-            assert_eq!(
-                header.contains("exact_gesture_reorder_step_pointer"),
-                enabled
-            );
-            assert_eq!(
-                swift.contains("exact_gesture_reorder_step_pointer"),
-                enabled
-            );
-            if enabled {
-                assert!(selected.scroll && selected.pointer && selected.native_hints);
-                assert!(selected.captured.is_some_and(|c| c.shown));
-            }
-        }
-    }
-}
 
 #[test]
 fn single_archive_links_paint_order_and_its_matching_session_constructor() {
@@ -153,6 +104,36 @@ fn macos_field_submit_links_on_every_archive_piece() {
 }
 
 #[test]
+fn a_slider_and_a_field_link_their_own_suggestions() {
+    let config = MacosAppConfig::defaults_for("Level");
+    for (marks, fields) in [(false, false), (true, false), (false, true), (true, true)] {
+        let list = |used| if used { r#" list="levels""# } else { "" };
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      input type="range" aria-label="Level"{}
+      input aria-label="Name"{}
+      datalist id="levels":
+        option value="0"
+        option value="100"
+"#,
+            list(marks),
+            list(fields)
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, links) = emit_links(&selected);
+        assert_eq!(
+            header.contains("exact_snapshot_suggestion"),
+            marks || fields
+        );
+        assert_eq!(links.contains("func sliderMarkCount("), marks);
+        assert_eq!(links.contains("class MacSuggestions:"), fields);
+    }
+}
+
+#[test]
 fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/select");
     let (plan, _) = compile_app_plan(&app).unwrap();
@@ -163,17 +144,29 @@ fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     )
     .unwrap();
     let changing = contract::compile(include_str!("select/types.contract")).unwrap();
+    let grouped = contract::compile(include_str!("select/groups.contract")).unwrap();
     let config = MacosAppConfig::load(&app).unwrap();
     for release in [false, true] {
+        for plan in [&changing, &grouped] {
+            let (_, links) = emit_links(&select_for_plan(plan, &config, release));
+            for name in ["OptionGroups", "OptionLines"] {
+                let used = std::ptr::eq(plan, &grouped);
+                assert!(
+                    links.contains(&format!("macosHas{name}: Bool = {used}")),
+                    "{name}"
+                );
+            }
+        }
         for (plan, controls, popup, live) in [
             (&plan, true, true, false),
+            (&grouped, true, true, true),
             (&changing, true, true, true),
             (&plain, false, false, false),
             (&slider, true, false, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             let (_, links) = emit_links(&selected);
-            assert_eq!(links.contains("SceneSelectView("), controls && !live);
+            assert_eq!(links.contains("MacMenuView("), controls && !live);
             assert_eq!(links.contains("LiveSelectView("), live);
             for path in [None, Some("links.rs")] {
                 let args = exact_apple_tool::build::core_archive_recipe(
@@ -190,13 +183,9 @@ fn seeded_popup_measurement_and_changing_options_are_linked_only_where_used() {
     }
 }
 
-#[test]
-fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
+fn opened(source: &str) -> (exact_core_engine::CoreEngine, exact_scene::Snapshot) {
     use exact_core_engine::{CoreEngine, HostInputs};
-    use exact_engine_api::{
-        Acknowledgement, Engine, Event, Metrics, StyledPlatform, Verdict, Viewport,
-    };
-    use exact_scene::{flag, Snapshot, Text};
+    use exact_engine_api::{Engine, Metrics, StyledPlatform, Viewport};
 
     struct Measure;
     impl StyledPlatform for Measure {
@@ -205,7 +194,6 @@ fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
             Metrics::new(chars as f32 * 8., 16., 12.)
         }
     }
-    let plan = contract::compile(include_str!("select/app.contract")).unwrap();
     let host = HostInputs {
         viewport: Viewport {
             width: 360.,
@@ -215,19 +203,28 @@ fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
         platform: Box::new(Measure),
         column: exact_core_plan::StyleColumn::Web,
     };
-    let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
+    let mut engine = CoreEngine::new(&contract::compile(source).unwrap(), 1, host).unwrap();
     engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    let present = |engine: &mut CoreEngine, scene: &mut Snapshot| {
-        let revision = engine.take_revision().unwrap().unwrap();
-        scene.apply(&revision).unwrap();
-        let h = revision.header;
-        assert_eq!(
-            engine.acknowledge(Acknowledgement::new(h.session, h.revision, h.generation)),
-            Verdict::Accepted
-        );
-    };
+    let mut scene = exact_scene::Snapshot::default();
     present(&mut engine, &mut scene);
+    (engine, scene)
+}
+
+fn present(engine: &mut exact_core_engine::CoreEngine, scene: &mut exact_scene::Snapshot) {
+    use exact_engine_api::{Acknowledgement, Engine, Verdict};
+    let revision = engine.take_revision().unwrap().unwrap();
+    scene.apply(&revision).unwrap();
+    let h = revision.header;
+    let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+    assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+}
+
+#[test]
+fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
+    use exact_engine_api::{Engine, Event, Verdict};
+    use exact_scene::{flag, Snapshot, Text};
+
+    let (mut engine, mut scene) = opened(include_str!("select/app.contract"));
     let named = |label: &str| {
         scene
             .reading_order()
@@ -252,54 +249,26 @@ fn pickup_choices_keep_distinct_values_and_follow_the_hours() {
 }
 
 #[test]
-fn only_external_destinations_link_the_system_drag_and_copy_actions() {
-    let config = MacosAppConfig::defaults_for("links");
-    for (href, external) in [
-        (r#""/guide""#, false),
-        (r#""https://example.org/guide""#, true),
-        (r#""mailto:help@example.org""#, true),
-        (r#"(remote ? "https://example.org/guide" : "/guide")"#, true),
-    ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  state remote = false\n  view:\n    link \"Guide\" href={href}\n"
-        ))
+fn grouped_options_reach_the_scene_with_their_headings_and_lines() {
+    use exact_scene::Text;
+    let (_, scene) = opened(include_str!("select/groups.contract"));
+    let select = (scene.reading_order().into_iter())
+        .find(|&id| scene.name(id).as_deref() == Some("Note type"))
         .unwrap();
-        let selected = select_for_plan(&plan, &config, true);
-        let (_, links) = emit_links(&selected);
-        assert_eq!(links.contains("class MacLinkControl:"), external, "{href}");
-        // The window asks for a Control-click's menu before the link takes the press.
-        let routed = links.contains("host.routePointer(event, from: self)");
-        assert_eq!(routed, external, "{href}");
-        assert!(!links.contains("struct LinkOffer"));
-    }
-}
-
-#[test]
-fn spring_link_destination_and_source_are_independently_opt_in() {
-    let controls = include_str!("../swift/Controls.swift");
-    let spring = include_str!("../swift/SpringLinks.swift");
-    assert!(controls.contains("wasPressed && acceptsPointerPress(at: event.locationInWindow)"));
-    assert!(spring.contains("acceptsPointerPress(at: point)"));
-    let config = MacosAppConfig::defaults_for("apple-navigation");
-    let drag = r#"draggable=true dataTransfer=DataTransfer(text="Landmark")"#;
-    for (attr, dwell, lift) in [
-        ("".to_string(), false, false),
-        ("springload=true".to_string(), true, false),
-        (drag.to_string(), false, true),
-        (format!("springload=true {drag}"), true, true),
-    ] {
-        let plan = contract::compile(&format!(
-            "component App:\n  view:\n    link href=\"/items\" {attr}:\n      text \"Items\"\n"
-        ))
-        .unwrap();
-        let selected = select_for_plan(&plan, &config, true);
-        let (_, links) = emit_links(&selected);
-        assert_eq!(links.contains("NSSpringLoadingDestination"), dwell);
-        assert!(!links.contains("class MacLinkControl:"));
-        assert_eq!(links.contains("NSDraggingSource"), lift);
-        assert_eq!(links.contains("struct LinkOffer"), lift);
-        assert!(!links.contains("as? LinkSource"));
-    }
+    let text = |id| scene.row::<Text>(id).map_or("", |(_, text)| text);
+    let children = |id| scene.item(id).unwrap().children.clone();
+    let shown: Vec<_> = (children(select).into_iter())
+        .map(|id| (scene.name(id).unwrap_or_default(), text(id), children(id)))
+        .collect();
+    let [(installed, _, two), (any, title, none), (suggested, _, lines)] = &shown[..] else {
+        panic!("{shown:?}");
+    };
+    assert_eq!((&**installed, &**suggested), ("Installed", "Suggested"));
+    assert_eq!((&**any, *title, none.len()), ("any", "Any", 0));
+    let texts = |ids: &[u32]| ids.iter().map(|&id| text(id)).collect::<Vec<_>>();
+    assert_eq!(texts(two), ["Basic", "Cloze"]);
+    assert_eq!(texts(lines)[1], "Listening\t\nA transcript on the front");
+    assert!(lines.iter().all(|&id| children(id).is_empty()));
 }
 
 #[test]
@@ -320,29 +289,6 @@ fn a_field_without_a_value_links_the_flags_that_say_so() {
 }
 
 #[test]
-fn local_drop_loads_without_a_field() {
-    let config = MacosAppConfig::defaults_for("apple-navigation");
-    let plan = contract::compile(r#"
-component App:
-  state value = ""
-  action accept(e: DragEvent):
-    value = e.items.map((it) => it.data).join(",")
-  view:
-    column:
-      link href="/items" draggable=true dataTransfer=DataTransfer(text="Peak", type="x-exact/item", data="42"):
-        text "Peak"
-      view dropAccept="x-exact/item" drop=accept:
-        text value
-"#).unwrap();
-    let selected = select_for_plan(&plan, &config, true);
-    assert!(!selected.field);
-    let (_, links) = emit_links(&selected);
-    assert!(links.contains("as? LinkSource"));
-    assert!(!links.contains("struct PickedFiles"));
-    assert!(links.contains("registerForDraggedTypes"));
-}
-
-#[test]
 fn only_an_inspector_plan_links_the_native_split() {
     let config = MacosAppConfig::defaults_for("Window");
     let source = include_str!("mail/inspector.contract");
@@ -358,9 +304,11 @@ fn only_an_inspector_plan_links_the_native_split() {
         })
         .collect::<Vec<_>>()
         .join("\n");
+    let single = source.replace(r#" navigationSplit="split""#, "");
     for (source, inspector, scroll) in [
         (source, true, true),
         (plain.as_str(), false, true),
+        (single.as_str(), false, true),
         (static_panel.as_str(), true, false),
     ] {
         let plan = contract::compile(source).unwrap();
@@ -393,43 +341,6 @@ fn only_an_inspector_plan_links_the_native_split() {
 }
 
 #[test]
-fn sheet_drag_registration_requires_a_destination_and_a_sheet() {
-    let config = MacosAppConfig::defaults_for("Inbox");
-    let plain = include_str!("mail/fullscreen.contract").replace(" fullscreen", " modal");
-    let fields = include_str!("mail/navigation.contract");
-    let both = include_str!("mail/spring.contract");
-    let cards = both
-        .lines()
-        .filter(|line| {
-            !line.trim_start().starts_with("input ") && !line.trim_start().starts_with("textarea ")
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    let pushes = both.replace(" modal\n", "\n");
-    for (source, sheet, destination) in [
-        (plain.as_str(), true, false),
-        (fields, true, true),
-        (&cards, true, true),
-        (both, true, true),
-        (&pushes, false, true),
-    ] {
-        let plan = contract::compile(source).unwrap();
-        let selected = select_for_plan(&plan, &config, true);
-        assert_eq!(selected.field || selected.local_drops, destination);
-        let (_, links) = emit_links(&selected);
-        assert_eq!(links.contains("final class AppRoutePane"), sheet);
-        assert_eq!(
-            links.contains("reportSheet"),
-            sheet && selected.native_chain
-        );
-        assert_eq!(
-            links.contains("host.registeredDraggedTypes"),
-            sheet && destination
-        );
-    }
-}
-
-#[test]
 fn sharing_requires_an_appkit_picker_only_when_used() {
     let app = tempfile::tempdir().unwrap();
     let plan = contract::compile(
@@ -454,20 +365,33 @@ fn sharing_requires_an_appkit_picker_only_when_used() {
         "component App:\n  action send:\n    share(text=\"Hi\", html=\"<b>Hi</b>\")\n  view:\n    button \"Send\" press=send\n",
     )
     .unwrap();
+    let sent = contract::compile(
+        "component App:\n  mutation outcome as shape string\n  action send:\n    send outcome = share(url=\"https://example.org/\")\n  view:\n    button \"Send\" press=send\n",
+    )
+    .unwrap();
+    admit_plan(&sent, app.path(), false).unwrap();
+    let links = exact_core_link::emit_uikit(&sent, true, true, true, true).unwrap();
+    assert!(links.contains("exact_core_plan::CALL_SENDS"));
+    let chosen = contract::compile(include_str!("mail/share.contract")).unwrap();
     let toolbar = contract::compile(include_str!("mail/share-toolbar.contract")).unwrap();
     let config = MacosAppConfig::defaults_for("Share");
     for release in [false, true] {
-        for (plan, expected, html, anchor) in [
-            (&plan, true, false, false),
-            (&plain, false, false, false),
-            (&rich, true, true, false),
-            (&toolbar, true, false, true),
+        for (plan, expected, html, anchor, preview, answers) in [
+            (&plan, true, false, false, false, false),
+            (&plain, false, false, false, false, false),
+            (&rich, true, true, false, false, false),
+            (&sent, true, false, false, false, true),
+            (&chosen, true, true, false, true, true),
+            (&toolbar, true, false, true, false, false),
         ] {
             let selected = select_for_plan(plan, &config, release);
             assert_eq!(selected.archive_plan.share_html, html);
+            assert_eq!(selected.archive_plan.share_preview, preview);
             let (_, swift) = emit_links(&selected);
             assert_eq!(swift.contains("NSSharingServicePicker"), expected);
+            assert_eq!(swift.contains("didFailToShareItems"), answers);
             assert_eq!(swift.contains("registerDataRepresentation"), html);
+            assert_eq!(swift.contains("if kind == 105"), preview);
             assert_eq!(swift.contains("toolbar.delegate is MacToolbarHost"), anchor);
         }
     }
@@ -506,7 +430,12 @@ fn linear_background_uses_native_paint_and_refuses_unrepresented_stops() {
 #[test]
 fn textarea_selection_links_only_for_an_observed_editor() {
     let config = MacosAppConfig::defaults_for("Draft");
-    for handler in ["", "selectionchange=moved", "compositionend=confirmed"] {
+    for handler in [
+        "",
+        "selectionchange=moved",
+        "compositionend=confirmed",
+        "compositionstart=confirmed",
+    ] {
         let plan = contract::compile(&format!(
             r#"component App:
   state report = ""
@@ -522,9 +451,11 @@ fn textarea_selection_links_only_for_an_observed_editor() {
         exact_core_link::admit_ios(&plan, false).unwrap();
         let selected = select_for_plan(&plan, &config, true);
         let (_, links) = emit_links(&selected);
-        let completion = handler.starts_with("compositionend");
+        let completion = handler.starts_with("composition");
+        let start = handler.starts_with("compositionstart");
         assert_eq!(links.contains("class MacComposition:"), completion);
-        assert_eq!(links.contains("struct MacComposition"), !completion);
+        assert_eq!(links.contains("struct MacComposition {"), !completion);
+        assert_eq!(links.contains("struct ComposedDraft"), start);
         assert_eq!(
             selected.field_selection,
             handler.starts_with("selectionchange")
@@ -738,7 +669,7 @@ fn seeded_bound_vector_shapes_select_bound_path_only_when_used() {
         .next()
         .unwrap();
     assert!(outline.contains("bindings[node, default: BoundShape()].path = path"));
-    assert!(outline.contains("(shapeLayers[node] as? CAShapeLayer)?.path = path"));
+    assert!(outline.contains("layer.path = path"));
     let path = vectors.split_once("func setPath(").unwrap().1;
     assert!(path
         .split("func setRadius(")
@@ -787,8 +718,9 @@ fn seeded_bound_vector_shapes_select_bound_path_only_when_used() {
         assert!(links.contains("val.stroke_opacity"));
         assert!(links.contains("val.radius"));
     }
-    assert!(exact_vector::bake_android(bound_plan).is_err());
-    assert!(exact_vector::bake(bound_plan).is_err());
+    for bake in [exact_vector::bake, exact_vector::bake_android] {
+        assert_eq!(bake(bound_plan), exact_vector::bake_appkit(bound_plan));
+    }
 
     let static_plan = contract::compile(
         r#"component App:
@@ -901,6 +833,8 @@ fn only_an_app_with_controls_links_the_first_click() {
         ("text \"Hello\"", false),
         ("column cursor=\"pointer\" width=10 height=10", false),
         ("button \"Go\"", true),
+        (r#"button "Good" -exact-accepts-first-click=false"#, true),
+        (r#"button "Good" -exact-accepts-first-click=true"#, true),
         ("text \"Go\" href=\"\"", false),
         ("text \"Go\" href=\"https://example.test/\"", true),
         ("text \"Go\" role=\"button\" press=go", true),
@@ -910,8 +844,12 @@ fn only_an_app_with_controls_links_the_first_click() {
             "component App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    {view}\n"
         );
         let plan = contract::compile(&source).unwrap();
-        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, links) = emit_links(&selected);
         assert_eq!(links.contains("acceptsFirstMouse"), linked, "{view}");
+        let policy = view.contains("-exact-accepts-first-click");
+        assert_eq!(selected.archive_plan.mac_first_click, policy, "{view}");
+        assert_eq!(links.contains("hints.flags & 16"), policy, "{view}");
     }
 }
 
@@ -926,6 +864,17 @@ fn only_a_plan_that_cuts_a_line_in_its_middle_says_so() {
         let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
         let says = format!("macosHasMiddleEllipsis: Bool = {middle}");
         assert!(links.contains(&says), "{cut}");
+    }
+}
+
+#[test]
+fn only_a_plan_with_room_between_lines_links_it() {
+    let config = MacosAppConfig::defaults_for("Room");
+    for (height, room) in [("1.5", false), ("\"-exact-gap(4px)\"", true)] {
+        let source = format!("component App:\n  view:\n    text \"One\" line-height={height}\n");
+        let plan = contract::compile(&source).unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("func lineRoom("), room, "{height}");
     }
 }
 
@@ -1003,6 +952,69 @@ fn dialog_owner_does_not_require_a_router_or_programmatic_commands() {
         assert_eq!(links.contains("final class AppRoutePane"), sheet);
         assert!(!links.contains("class MacRouteSheet"));
         assert!(!links.contains("func attachRoute("));
+    }
+}
+
+#[test]
+fn only_a_critical_alert_links_the_reader_of_its_severity() {
+    let config = MacosAppConfig::defaults_for("Quit");
+    for (word, critical) in [("", false), (r#"-exact-severity="critical""#, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      button "Quit" commandfor="lost" command="show-modal"
+      dialog id="lost" role="alertdialog" aria-label="Quit?" {word}:
+        text "The last save failed."
+        button "Cancel" commandfor="lost" command="close"
+"#
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(swift.contains("critical: (snapshot"), critical, "{word}");
+        }
+    }
+}
+
+#[test]
+fn only_a_picture_in_an_alert_links_the_icon_of_alerts() {
+    let config = MacosAppConfig::defaults_for("Decks");
+    let page = r#"component App:
+  view:
+    column:
+      image "symbol:delete" alt=""
+      button "Delete" commandfor="ask" command="show-modal"
+      dialog id="ask" role="alertdialog" aria-label="Delete?":
+        text "This can't be undone."
+        button "Cancel" commandfor="ask" command="close"
+"#;
+    let text = "        text \"This";
+    let picture = format!("        image \"symbol:delete\" alt=\"\"\n{text}");
+    for (page, icon) in [
+        (page.to_owned(), false),
+        (page.replace(text, &picture), true),
+    ] {
+        let plan = contract::compile(&page).unwrap();
+        for release in [false, true] {
+            let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(swift.contains("alert.icon = "), icon);
+        }
+    }
+}
+
+#[test]
+fn only_a_window_region_links_the_drag_of_its_window() {
+    let config = MacosAppConfig::defaults_for("Player");
+    for (word, drags) in [("", false), (r#"app-region="drag""#, true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column {word}:\n      text \"Episode one\"\n"
+        ))
+        .unwrap();
+        for release in [false, true] {
+            let (_, swift) = emit_links(&select_for_plan(&plan, &config, release));
+            assert_eq!(swift.contains("performDrag(with: event)"), drags, "{word}");
+        }
     }
 }
 
@@ -1110,6 +1122,10 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
         "component App:\n  resource clock = exactTime()\n  view:\n    text `${clock.firstDayOfWeek}`\n",
     )
     .unwrap();
+    let hours = contract::compile(
+        "component App:\n  resource clock = exactTime()\n  view:\n    text clock.formatLocale\n",
+    )
+    .unwrap();
     let config = MacosAppConfig::defaults_for("locale");
     for release in [false, true] {
         for (plan, expected) in [
@@ -1118,6 +1134,7 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
             (&localized, true),
             (&formatted, true),
             (&weekly, true),
+            (&hours, true),
         ] {
             let (selected, args) =
                 exact_macos::build::preview_recipe_args(plan, &config, release).unwrap();
@@ -1139,165 +1156,6 @@ fn only_an_app_that_follows_the_regional_settings_samples_them() {
 }
 
 #[test]
-fn macos_header_controls_link_the_toolbar_once_the_engine_hides_the_header() {
-    let config = MacosAppConfig::defaults_for("Study");
-    let select = |page: &str| {
-        let page = page.replace('\n', "\n    ");
-        let source = format!(
-            r#"routes nav:
-  home "/"
-component App:
-  state n = 0
-  state q = ""
-  action go:
-    n = 1
-  action find(v: string):
-    q = v
-  view:
-    {page}
-component Add(add: action()):
-  view:
-    button "Add" press=add
-component Title(tap: action()):
-  view:
-    button press=tap:
-      h1 "A"
-component Tab(add: action()):
-  view:
-    button "One" role="tab" press=add
-"#
-        );
-        let plan = contract::compile(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
-        select_for_plan(&plan, &config, true)
-    };
-    let check = |page: &str, linked: bool| {
-        let selected = select(page);
-        let toolbar = emit_links(&selected).1.contains("func installMacToolbar(");
-        assert_eq!((selected.nav_chrome, toolbar), (linked, linked), "{page}");
-        selected
-    };
-    let page = |header: &str| {
-        let header = header.replace('\n', "\n    ");
-        format!(
-            r#"column navigationKey="1":
-  header:
-    {header}
-  text "Body" title="Tip""#
-        )
-    };
-    for header in [
-        "h1 \"A\"\nbutton \"Add\" press=go",
-        "h1 \"A\"\nif n > 0:\n  button \"Add\" press=go",
-        "h1 \"A\"\nAdd(add=go)",
-        "link \"Next\" href=\"/\"\nh1 \"A\"",
-        "h1 \"A\"\nrow href=`/${n}`:\n  text \"b\"",
-        "h1 \"A\"\nbutton \"Add\" disabled=true",
-        "h1 \"A\"\nbutton \"Add\" popovertarget=(n > 0 ? \"a\" : \"b\")",
-        "h1 \"A\"\nbutton \"Add\" command=\"show-modal\" commandfor=(n > 0 ? \"a\" : \"b\")",
-        // Without its heading, a pressable title is a button.
-        "button press=go:\n  if n > 0:\n    h1 \"A\"\n  else:\n    text \"Set a name\"",
-        "button press=go:\n  h1 \"A\" display=(n > 0 ? \"flex\" : \"none\")\n  text \"b\"",
-        "button press=go:\n  row role=\"heading\":\n    text \"b\"",
-        "button popovertarget=\"menu\":\n  h1 \"A\"",
-        // The engine skips a heading in a popover, and only the first title is not a button.
-        "button press=go:\n  text \"b\"\n  column popover=\"auto\" id=\"menu\":\n    h1 \"A\"",
-        "button press=go:\n  h1 \"A\"\nbutton press=go:\n  h1 \"B\"",
-        // One title in the source can stand in the header twice.
-        "for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"",
-        "Title(tap=go)\nTitle(tap=go)",
-        "h1 \"A\"\nbutton \"Add\" press=go display=(n > 0 ? \"flex\" : \"none\")",
-    ] {
-        check(&page(header), true);
-    }
-    let button = page("h1 \"A\"\nbutton \"Add\" press=go");
-    let titles = page("for i in range(2) key=i:\n  button press=go:\n    h1 \"A\"");
-    let hidden = |page: &str| page.replace("  header:", "  header display=\"none\":");
-    for header in [
-        "h1 \"A\"\ntext \"b\"",
-        "h1 \"A\"\ntext \"b\" role=\"status\"",
-        "button press=go:\n  h1 \"A\"",
-        "h1 \"A\"\nrow role=\"tablist\":\n  button \"One\" role=\"tab\" press=go",
-        "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  button \"Add\" press=go",
-        "h1 \"A\"\ncolumn popover=\"auto\" id=\"menu\":\n  Add(add=go)",
-        "h1 \"A\"\nrow role=\"tablist\":\n  Tab(add=go)",
-        "h1 \"A\"\nbutton \"Add\" press=go display=\"none\"",
-        "h1 \"A\"\nrow display=\"none\":\n  button \"Add\" press=go",
-    ] {
-        check(&page(header), false);
-    }
-    for page in [
-        // The minimal engine leaves the header in the page.
-        button.replace(" title=\"Tip\"", ""),
-        button.replace(" navigationKey=\"1\"", ""),
-        button.replace("  header:", "  text \"Above\"\n  header:"),
-        hidden(&button),
-        hidden(&titles),
-    ] {
-        check(&page, false);
-    }
-    let search = r#"input type="search" value=q input=find aria-label="Find""#;
-    let search = page(&format!("h1 \"A\"\n{search}"));
-    assert!(check(&search, true).header_search);
-    check(&search.replace(" navigationKey=\"1\"", ""), false);
-    check(
-        &search.replace("value=q", "value=q display=\"none\""),
-        false,
-    );
-}
-
-#[test]
-fn macos_window_subtitle_links_only_for_a_header_with_its_own_text() {
-    let config = MacosAppConfig::defaults_for("Study");
-    let select = |source: &str| {
-        let plan = contract::compile(source).unwrap();
-        select_for_plan(&plan, &config, true)
-    };
-    let linked = |source: &str| emit_links(&select(source)).1.contains("window.subtitle =");
-    assert!(linked(include_str!("subtitle/app.contract")));
-    let plain = include_str!("subtitle/plain/app.contract");
-    assert!(linked(plain));
-    let selected = select(plain);
-    assert!(!selected.scene_admission && !selected.nav_chrome);
-
-    // The list section and the router's Not Found page have a header too.
-    let page = |header: &str| {
-        let header = header.replace('\n', "\n          ");
-        format!(
-            "routes nav:\n  home \"/\"\ncomponent App:\n  state n = 0\n  action go:\n    n = 1\n  view:\n    main navigationKey=\"1\":\n      column navigationKey=\"1\" navigationBar=\"auto\":\n        header:\n          {header}\n        section:\n          header:\n            text \"Results\"\n"
-        )
-    };
-    // The minimal engine leaves this header and its button in the page. The subtitle must not
-    // select the engine that hides them.
-    let inline = "h1 \"A\"\ntext \"b\"\nbutton \"Add\" press=go";
-    let inline = page(inline).replace(" navigationBar=\"auto\"", "");
-    assert!(!linked(&inline) && !select(&inline).native_hints);
-    for (header, shown) in [
-        ("h1 \"A\"\ntext \"b\"", true),
-        ("h1 \"A\"\nrow role=\"group\":\n  text \"b\"", true),
-        (
-            "h1 \"A\"\ntext \"b\" role=(n > 0 ? \"status\" : \"\")",
-            true,
-        ),
-        ("h1 \"A\"\ntext \"b\" role=\" \"", true),
-        ("h1 \"A\"\nif n > 0:\n  text \"b\"", true),
-        ("if n > 0:\n  h1 \"A\"\nelse:\n  h1 \"B\"\ntext \"c\"", true),
-        ("button press=go:\n  h1 \"A\"\n  text \"b\"", true),
-        ("h1 \"A\"", false),
-        ("h1 \"A\"\ntext \"b\" role=\"status\"", false),
-        ("h1 \"A\"\nrow role=\"status\":\n  text \"b\"", false),
-        ("h1 \"A\"\nbutton \"b\" press=go", false),
-        ("h1 \"A\"\nbutton press=go:\n  row:\n    text \"b\"", false),
-        (
-            "h1 \"A\"\nbutton press=go:\n  if n > 0:\n    text \"b\"",
-            false,
-        ),
-        ("h1 \"A\"\nrow href=\"/\":\n  text \"b\"", false),
-    ] {
-        assert_eq!(linked(&page(header)), shown, "{header}");
-    }
-}
-
-#[test]
 fn a_button_that_names_its_titles_selects_their_layout() {
     let config = MacosAppConfig::defaults_for("Exercise");
     for (titles, selected) in [("", false), (r#" -exact-sizing-titles=["Hide"]"#, true)] {
@@ -1309,46 +1167,109 @@ fn a_button_that_names_its_titles_selects_their_layout() {
 }
 
 #[test]
-fn finder_drop_registers_a_destination_without_a_drag_source() {
-    let config = MacosAppConfig::defaults_for("files");
-    let plan = contract::compile(
-        r#"
-component App:
-  state names = ""
-  action receive(e: DragEvent):
-    names = e.files.join(",")
+fn a_selection_action_links_without_the_menu_host() {
+    for (menu, action, host) in [
+        ("none", false, false),
+        ("selection", true, false),
+        ("status", false, true),
+        ("app", false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state n = 0
+  action act:
+    n = 1
   view:
-    column dropAccept="x-exact/file" drop=receive:
-      text names
-"#,
-    )
-    .unwrap();
-    let selected = select_for_plan(&plan, &config, true);
-    assert!(!selected.field && !selected.drag_links);
-    let (_, links) = emit_links(&selected);
-    assert!(links.contains("registerForDraggedTypes") && links.contains(".fileURL"));
-    assert!(links.contains("struct PickedFiles") && selected.native_events);
-    assert!(!links.contains("struct LinkOffer") && !links.contains("services.registerPickedFiles"));
-
-    // The engine reads the list of files only for an app with a file target.
-    for (accepted, linked) in [("x-exact/file", true), ("x-exact/landmark", false)] {
-        let source = format!(
-            r#"
-component App:
-  state types = ""
-  action receive(e: DragEvent):
-    types = e.types.join(",")
-  view:
-    column dropAccept="{accepted}" drop=receive:
-      text types
+    column:
+      input id="word" aria-label="Word"
+      button "Act" aria-controls="word" -exact-menu="{menu}" press=act
 "#
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &MacosAppConfig::defaults_for("words"), true);
+        let (_, swift) = emit_links(&selected);
+        assert_eq!(swift.contains("class MacSelectionOffer"), action, "{menu}");
+        assert_eq!(swift.contains("MacMenuHost()"), host, "{menu}");
+    }
+}
+
+#[test]
+fn marked_input_links_only_the_observed_draft() {
+    let config = MacosAppConfig::defaults_for("Draft");
+    let app = tempfile::tempdir().unwrap();
+    for (handler, extra, observes, record) in [
+        ("change=save", "", false, false),
+        (
+            "change=save",
+            r#"input type="color" input=edit aria-label="Tint""#,
+            false,
+            false,
+        ),
+        ("bind=draft", "", true, false),
+        ("input=edit", "", true, true),
+        (
+            "bind=draft",
+            r#"input type="range" min=1 max=5 value=2 input=slide aria-label="Level""#,
+            true,
+            false,
+        ),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state draft = ""
+  action save(value: string):
+    draft = value
+  action edit(value: string, e: InputEvent):
+    draft = e.value
+  action slide(value: number, e: InputEvent):
+    draft = e.value
+  view:
+    column:
+      input aria-label="Draft" {handler}
+      {extra}
+"#
+        ))
+        .unwrap();
+        admit_plan(&plan, app.path(), false).unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (_, links) = emit_links(&selected);
+        assert_eq!(selected.marked_input, observes);
+        assert_eq!(links.contains("class MacComposition:"), observes);
+        assert_eq!(links.contains("struct MacComposition {"), !observes);
+        assert_eq!(links.contains("func postComposition("), record);
+        assert_eq!(
+            links.contains(include_str!("../swift/CompositionEventsStub.swift")),
+            observes && !record
+        );
+        assert_eq!(selected.archive_plan.composition, record);
+    }
+}
+
+#[test]
+fn macos_field_decorations_select_the_scene_rows_and_reader_together() {
+    let config = MacosAppConfig::defaults_for("Mentions");
+    for decorated in [false, true] {
+        let paint = if decorated {
+            " decorations=TextDecorations(value=note, spans=[])"
+        } else {
+            ""
+        };
+        let source = format!(
+            "decoration mention color=\"red\"\ncomponent App:\n  state note = \"\"\n  action edit(value: string):\n    note = value\n  view:\n    input aria-label=\"Note\" value=note input=edit{paint}\n"
         );
         let plan = contract::compile(&source).unwrap();
-        let (_, args) = exact_macos::build::preview_recipe_args(&plan, &config, true).unwrap();
-        assert_eq!(
-            args.join(" ").contains("exact_mac_file_drops"),
-            linked,
-            "{accepted}"
-        );
+        for release in [false, true] {
+            let selected = select_for_plan(&plan, &config, release);
+            assert_eq!(selected.archive_plan.field_decorations, decorated);
+            let (_, links) = emit_links(&selected);
+            assert!(!decorated || links.contains("func sideText("));
+            for name in [
+                "ExactSceneFieldSpan",
+                "paintMacLine(line)",
+                "paintMacField(area, area)",
+            ] {
+                assert_eq!(links.contains(name), decorated, "{name}");
+            }
+        }
     }
 }

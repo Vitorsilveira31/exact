@@ -7,6 +7,9 @@ impl DataSource for App {
     fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
         match (source, args) {
             ("colour", []) => Ok(Value::record(vec![Value::from("#d02020")])),
+            ("tint", [Value::Number(page)]) => {
+                Ok(Value::from(if *page == 1. { "#d02020" } else { "#20b060" }))
+            }
             _ => Err(DataError::UnknownSource(source.into())),
         }
     }

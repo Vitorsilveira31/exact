@@ -4,7 +4,7 @@
 
 use crate::dialogs::{DialogHostState, DialogTailRow};
 use exact_engine_api::Verdict;
-use exact_scene::{Covered, Entry, Presentation, Revision, Snapshot, VideoMedia};
+use exact_scene::{Chrome, Covered, Entry, Presentation, Revision, Snapshot, VideoMedia};
 use std::collections::BTreeSet;
 
 /// Only a plan with such a route links the rest.
@@ -22,6 +22,14 @@ pub(crate) struct RouteSheet {
     generation: u32,
     /// The declared heights, or nothing for a group that fills the main window.
     stops: String,
+    /// Whether the first page shows the grabber (1), hides it (2) or leaves it to the window (0).
+    grabber: u8,
+    /// Whether the first page lets the sheet reach the top of the screen.
+    #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
+    full_size: bool,
+    /// The height that the first page asks for, counted from one as the route lists them, and a
+    /// number that changes to ask again. Zero asks for none.
+    asked: [u32; 2],
 }
 
 /// Everything around a video. Its surface lies behind the canvas of the main window, so a sheet
@@ -39,9 +47,9 @@ fn around_videos(snapshot: &Snapshot) -> BTreeSet<u32> {
     around
 }
 
-/// The sheets from the lowest to the topmost. A group that fills the main window hides the sheets
-/// under it until it is dismissed.
-fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> Vec<RouteSheet> {
+/// The sheets from the lowest to the topmost, and the group that fills the main window. That group
+/// hides the sheets under it until it is dismissed.
+fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> (Vec<RouteSheet>, Option<u32>) {
     let rows = snapshot.entries();
     let tabbed = rows.iter().any(|(e, _)| e.stack().is_some());
     let mut stack: Vec<&Entry> = rows
@@ -67,6 +75,7 @@ fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> Vec<RouteSheet> {
                 // The first page of a window has nothing behind it.
                 .filter(|_| depth > 0 && entry.presentation == Presentation::Sheet as u32)
                 .map(|route| plan.sheet_stops(route).collect::<Vec<_>>().join(" "));
+            let chrome = snapshot.row::<Chrome>(entry.node).map(|(row, _)| row);
             sheets.push(RouteSheet {
                 visit: entry.visit,
                 group: entry.modal_group,
@@ -74,6 +83,10 @@ fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> Vec<RouteSheet> {
                 page: 0,
                 generation: 0,
                 stops: stops.unwrap_or_default(),
+                grabber: chrome.map_or(0, |c| c.sheet_grabber as u8 & 3),
+                #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
+                full_size: chrome.is_some_and(|c| c.sheet_grabber & 4 != 0),
+                asked: chrome.map_or([0; 2], |c| [c.selected_detent, c.detent_request]),
             });
         }
         if let Some(sheet) = sheets.last_mut() {
@@ -85,8 +98,8 @@ fn sheets(plan: &exact_plan::Plan, snapshot: &Snapshot) -> Vec<RouteSheet> {
         }
     }
     let full = sheets.iter().rposition(|s| s.stops.is_empty());
-    sheets.drain(..full.map_or(0, |i| i + 1));
-    sheets
+    let filling = sheets.drain(..full.map_or(0, |i| i + 1)).next_back();
+    (sheets, filling.map(|s| s.group))
 }
 
 impl DialogHostState {
@@ -105,7 +118,7 @@ impl DialogHostState {
         snapshot: &Snapshot,
         moved: &mut Vec<u32>,
     ) {
-        let next = sheets(plan, snapshot);
+        let (next, filling) = sheets(plan, snapshot);
         let pages: BTreeSet<u32> = snapshot
             .entries()
             .iter()
@@ -113,6 +126,12 @@ impl DialogHostState {
             .map(|(e, _)| e.node)
             .collect();
         self.projection_dirty |= next != self.routes;
+        #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+        if let Some(group) = filling.filter(|&g| self.routes.iter().any(|s| s.group == g)) {
+            self.outgrown = Some(group);
+        }
+        #[cfg(all(exact_core_product, not(exact_route_sheets)))]
+        let _ = filling;
         self.routes = next;
         moved.extend(pages.symmetric_difference(&self.route_pages));
         self.route_pages = pages;
@@ -142,7 +161,12 @@ impl DialogHostState {
 
     /// The sheets stand under every dialog: a dialog that was open when the route was pushed is
     /// inert and has closed.
-    pub(crate) fn add_route_rows(&self, rows: &mut Vec<DialogTailRow>, open: &mut Vec<u32>) {
+    pub(crate) fn add_route_rows(
+        &self,
+        snapshot: &Snapshot,
+        rows: &mut Vec<DialogTailRow>,
+        open: &mut Vec<u32>,
+    ) {
         for (i, sheet) in self.routes.iter().enumerate().filter(|_| ENABLED) {
             open.insert(i, sheet.page);
             rows.push(DialogTailRow {
@@ -150,13 +174,23 @@ impl DialogHostState {
                 generation: sheet.generation,
                 kind: 1,
                 commanded: true,
+                reopened: false,
                 closedby: 2,
                 open: true,
                 #[cfg(any(exact_popovers, not(exact_core_product)))]
                 popover: false,
-                grabber: 0,
+                #[cfg(exact_popover_anchor)]
+                place: None,
+                #[cfg(exact_dialog_backdrop)]
+                backdrop: None,
+                grabber: sheet.grabber,
+                panel_dark: crate::material::scoped_dark(snapshot, sheet.page),
                 #[cfg(any(exact_route_sheets, not(exact_core_product)))]
                 root: sheet.root,
+                #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+                asked: sheet.asked,
+                #[cfg(any(exact_full_size_sheets, not(exact_core_product)))]
+                full_size: sheet.full_size,
                 title: String::new(),
                 detents: sheet.stops.clone(),
                 message: String::new(),
@@ -189,6 +223,14 @@ impl crate::Session {
         let mut covered = std::mem::take(&mut self.cover_roots);
         self.follow_windows(None, true, &mut covered);
         self.cover_roots = covered;
+    }
+
+    /// A group that left its sheet for the main window no longer has the size of the sheet.
+    #[cfg(any(exact_route_sheets, not(exact_core_product)))]
+    pub(crate) fn release_route_sheets(&mut self) {
+        if let Some(group) = self.dialogs.outgrown.take() {
+            self.engine.set_modal_container_bounds(group, 0.0, 0.0);
+        }
     }
 
     fn route_sheet(&self, page: u32, generation: u32) -> Option<&RouteSheet> {

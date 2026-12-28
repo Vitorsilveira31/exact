@@ -121,6 +121,7 @@ function readBuffer(src,raw,c,id,live,reply,track,work){
 /* COMPUTE_END */
 
 const visitCommand=readCommand;
+const canvasCopyRefusal = 'cannot copy texture to canvas; fix: present a canvas-sized RGBA8 texture with COPY_SRC';
 const fail = (why,fix='validate a complete frame in the current generation') => { throw Error(`${why}; fix: ${fix}`); };
 function within(n,most,what,fix) {
   if(n>most)fail(`${n} ${what} exceed the device limit of ${most}`,fix??`use at most ${most} ${what}`);
@@ -512,7 +513,11 @@ export class RingDevice {
     if(s.pass&&['Destroy','WriteBuffer','WriteTexture',...(mipCommands?['WriteTextureMip']:[]),'ReadTexture','CopyTexture','Present'].includes(c.name))fail('command inside render pass');
     if(computeCommands&&s.pass&&c.name==='ReadBuffer')fail('command inside render pass');
     if(computeCommands&&s.cpass&&['Destroy','WriteBuffer','WriteTexture',...(mipCommands?['WriteTextureMip']:[]),'ReadTexture','ReadBuffer','CopyTexture','Present'].includes(c.name))fail('command inside compute pass');
-    if(kind)this.#insert(overlay,kind,c.handle.index,{generation:this.#epoch,desc:c.desc??c.entries});
+    if(kind) {
+      // Deferred draws keep this entry. Staging fills it only after the whole frame passes.
+      c.entry={generation:this.#epoch,desc:c.desc??c.entries};
+      this.#insert(overlay,kind,c.handle.index,c.entry);
+    }
   }
   #preflight(frame) {
     for(const c of frame.commands)if(c)this.#preflightCommand(c,frame,frame.overlay);
@@ -581,7 +586,7 @@ export class RingDevice {
       if(c.name==='Present'&&c.target.name==='Surface') {
         const s=this.#surfaces.get(c.target.surface),d=desc('Texture',c.target.texture);
         if(!s)fail(`surface ${c.target.surface} absent; attach it`);
-        if(d.size.width!==s.canvas.width||d.size.height!==s.canvas.height||d.format.name!=='Rgba8Unorm'||!(d.usage&1))fail('canvas copy contract');
+        if(d.size.width!==s.canvas.width||d.size.height!==s.canvas.height||d.format.name!=='Rgba8Unorm'||!(d.usage&1))throw Error(canvasCopyRefusal);
       }
       if(computeCommands)preflightCompute(c,frame,limits,desc,(f,r)=>this.#arena(f,r));
   }
@@ -591,15 +596,13 @@ export class RingDevice {
       const refusal=this.#validator?.prepare(bytes,id);
       if(refusal){this.#reply(id,{name:'Refused',refusal});work.done=true;this.#recycle(work);return;}
       work.objects=staged;work.ready=false;
-      if(work.encoded){
-        const frame=work.frame=this.#encodedFrame(work);
-        if(!frame.plan)this.#preflightDirect(frame);
-        if(frame.plan)work.resume=frame.plan.run;
+      const frame=work.frame=work.encoded?this.#encodedFrame(work):this.#scan(bytes);
+      if(work.encoded) {
+        work.resume=frame.plan?.run??this.#commands(frame,id,staged,work);
         work.previous=frame.plan===this.#plan?this.#previous:this.#plan;
-        this.#plan=this.#previous=null;this.#finish(work);return;
-      }
+      }else this.#preflight(frame);
       this.#plan=this.#previous=null;
-      const frame=this.#scan(bytes);this.#preflight(frame);work.frame=frame;
+      if(frame.direct&&!frame.staging){this.#finish(work);return;}
       const scopes=[];
       for(const c of frame.commands) {
         const kind=createKind(c);
@@ -612,29 +615,16 @@ export class RingDevice {
     } catch(e) {
       for(const entries of staged.values())for(const entry of entries.values()){this.#dropUploads(entry.value);entry.value?.destroy?.();}
       this.#validator?.finish(false);
-      this.#reply(id,{name:'Refused',refusal:{command_index:index,reason:String(e)}});
+      this.#reply(id,{name:'Refused',refusal:{command_index:work.frame?.failedAt??index,reason:e instanceof Error?e.message:String(e)}});
       work.done=true;this.#recycle(work);
     }
-  }
-  #preflightDirect(frame) {
-    const r=frame.reader,at=r.at,dummy={desc:{targets:[]}};
-    const s={frame,index:0,run:false,direct:false,pass:false,ref:()=>dummy,check:c=>{
-      if(c.name==='BeginRenderPass')s.pass=true;
-      else if(c.name==='EndRenderPass')s.pass=false;
-      else if(c.name==='CreateTexture'||mipCommands&&c.name==='CreateMipTexture')textureUsage(c.desc.usage,globalThis.GPUTextureUsage);
-      else if(c.name==='CreateBindGroupLayout')for(const e of c.entries){
-        if(!(e.visibility.tag<3||(computeCommands&&e.visibility.tag===3)))fail('binding visibility');
-        if(!(e.kind.tag<7||(computeCommands&&e.kind.tag<=12)))fail('binding kind');
-      }
-    }};
-    try {
-      for(;s.index<frame.count;s.index++)this.#visit(r,s);
-    } finally { r.at=at; frame.commands.length=0; }
   }
   #stage(c,frame,staged,scopes,index) {
     this.#raw.pushErrorScope('out-of-memory');this.#raw.pushErrorScope('internal');this.#raw.pushErrorScope('validation');
     try {
-      const value=this.#create(c,frame,staged),entry={value,desc:c.desc??c.entries,generation:this.#epoch};this.#insert(staged,createKind(c),c.handle.index,entry);
+      const value=this.#create(c,frame,staged),entry=c.entry;
+      entry.value=value;
+      this.#insert(staged,createKind(c),c.handle.index,entry);
       // A pipeline compiles beside the frame's other creations; the frame waits for it as for their checks.
       // A pipeline refused as its device is lost is the loss: its refusal waits for the queue's next answer, before which
       // the device's notice comes and refuses the frame as lost. It waits as `settled` does, on the device's one loss handler.
@@ -669,11 +659,7 @@ export class RingDevice {
     }
     this.#raw.pushErrorScope('validation');
     try {
-      if(work.encoded&&!work.resume) {
-        const scopes=[];work.resume=this.#execute(work.frame,work.id,work.objects,scopes,work);
-        if(scopes.length){this.#waitScopes(work,scopes);return;}
-      }
-      if(work.resume)work.resume(work.frame.bytes,work.id,work);else this.#execute(work.frame,work.id,work.objects,[],work);
+      if(work.resume)work.resume(work.frame.bytes,work.id,work);else this.#commands(work.frame,work.id,work.objects,work);
       for(const [kind,entries] of work.objects)for(const [index,entry] of entries) {
         this.#insert(this.#objects,kind,index,entry);
         if(kind==='RenderPipeline')this.#reply(work.id,{name:'PipelineReady',handle:{index,generation:entry.generation}});
@@ -840,7 +826,7 @@ export class RingDevice {
       }fail('creation command');
     }
   }
-  #execute(frame,id,staged=new Map(),scopes=[],work={}) {
+  #commands(frame,id,staged,work) {
     const get=(kind,h)=>this.#lookup(kind,h,staged).value;let encoder,passId,tsSlot,tsTimed,tsFlushed=false,tsCount=0;
     const overlay=frame.direct?new Map():staged;
     const s={frame,index:0,run:true,pass:null,direct:frame.direct,defer:frame.direct?[]:null,ref:(kind,index,g)=>this.#reference(kind,index,g,overlay)};
@@ -900,7 +886,7 @@ export class RingDevice {
               if(!s)fail(`surface ${c.target.surface} absent; attach it`);
               return {surface:s,source:{texture:t.value},target:{texture:null},size:t.desc.size,format:t.desc.format.name};
             })();
-            if(p.size.width!==p.surface.canvas.width||p.size.height!==p.surface.canvas.height||p.format!=='Rgba8Unorm')fail('canvas copy contract');
+            if(p.size.width!==p.surface.canvas.width||p.size.height!==p.surface.canvas.height||p.format!=='Rgba8Unorm')throw Error(canvasCopyRefusal);
             p.target.texture=p.surface.context.getCurrentTexture();
             commandEncoder().copyTextureToTexture(p.source,p.target,p.size);
           }break;
@@ -933,15 +919,11 @@ export class RingDevice {
     };
     s.command=c=>{
       if(!s.direct)return command(c);
-      const pass=s.pass;let cpass;if(computeCommands)cpass=s.cpass;
-      this.#checkCommand(c,s,overlay);s.pass=pass;if(computeCommands)s.cpass=cpass;
+      this.#checkCommand(c,s,overlay);
       this.#preflightCommand(c,frame,overlay);
       if(createKind(c)) {
         if(!frame.staging)fail('encoder creation metadata');
-        this.#stage(c,frame,staged,scopes,s.index);this.#insert(overlay,createKind(c),c.handle.index,staged.get(createKind(c)).get(c.handle.index));return;
-      }
-      if(s.defer){s.defer.push(()=>command(c));if(c.name==='BeginRenderPass')s.pass=true;if(c.name==='EndRenderPass')s.pass=null;if(computeCommands){if(c.name==='BeginComputePass')s.cpass=true;if(c.name==='EndComputePass')s.cpass=null;}}
-      else command(c);
+      }else s.defer.push(()=>command(c));
     };
     const r=frame.reader;
     try { if(frame.direct) {
@@ -968,7 +950,7 @@ export class RingDevice {
       flush();tsSlot=undefined;tsFlushed=false;
       if(passes){const raw=this.#raw,epoch=this.#epoch;this.#track(tsReadback(this,slot,passes,id,()=>raw===this.#raw&&!this.#dead&&!this.#closed&&epoch===this.#epoch,(sub,body)=>this.#reply(sub,body)),work);}
       else tsRelease(this,slot);
-    }else{if(gpuTimestamps){tsSlot=undefined;tsFlushed=false;}flush();}}catch(e){abandon();throw e;}
+    }else{if(gpuTimestamps){tsSlot=undefined;tsFlushed=false;}flush();}}catch(e){frame.failedAt=s.index;abandon();throw e;}
   }
 
   #readback(c,id,staged) {
@@ -985,14 +967,15 @@ export class RingDevice {
       }
     },e=>{if(live())this.#reply(id,{name:'Fault',command_index:null,reason:`${e}; fix: retry readback`});}).finally(()=>{try{buffer.unmap();}catch{}try{buffer.destroy();}catch{}}));
   }
-  #configure(raw,canvas,width=canvas.width,height=canvas.height) {
+  #configure(raw,canvas,width=canvas.width,height=canvas.height,alphaMode='opaque') {
     if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||width>raw.limits.maxTextureDimension2D||height>raw.limits.maxTextureDimension2D)fail('canvas dimensions must be positive integers within device limits');
     const context=canvas.getContext('webgpu');if(!context)fail('canvas context');
-    canvas.width=width;canvas.height=height;context.configure({device:raw,format:'rgba8unorm',usage:18,alphaMode:'opaque'});return {canvas,context};
+    canvas.width=width;canvas.height=height;context.configure({device:raw,format:'rgba8unorm',usage:18,alphaMode});return {canvas,context,alphaMode};
   }
   #surfaceEdit(){this.#live();if(this.#staged||this.#waiting.length)throw Error('surface busy; fix: poll staged submissions before changing attachments');this.#plan=this.#previous=null;}
-  async attach(id,canvas) {this.#surfaceEdit();if(this.#dead)fail('device lost');if(this.#surfaces.has(id))fail('surface already attached');const s=this.#configure(this.#raw,canvas);this.#surfaces.set(id,s);this.#validator?.surface(id,true);}
-  async resize(id,width,height) {this.#surfaceEdit();const s=this.#surfaces.get(id);if(!s)fail(`surface ${id} missing; attach it`);this.#configure(this.#raw,s.canvas,width,height);}
+  /** `alphaMode` is the canvas's `GPUCanvasAlphaMode`, kept across a resize and a recovery. */
+  async attach(id,canvas,alphaMode) {this.#surfaceEdit();if(this.#dead)fail('device lost');if(this.#surfaces.has(id))fail('surface already attached');const s=this.#configure(this.#raw,canvas,canvas.width,canvas.height,alphaMode);this.#surfaces.set(id,s);this.#validator?.surface(id,true);}
+  async resize(id,width,height) {this.#surfaceEdit();const s=this.#surfaces.get(id);if(!s)fail(`surface ${id} missing; attach it`);this.#configure(this.#raw,s.canvas,width,height,s.alphaMode);}
   detach(id) {this.#surfaceEdit();const s=this.#surfaces.get(id);if(!s)fail(`surface ${id} missing; attach it`);s.context.unconfigure();this.#surfaces.delete(id);this.#validator?.surface(id,false);}
   async recover() {
     this.#live();
@@ -1005,7 +988,7 @@ export class RingDevice {
       raw=await this.#request();
       this.#live();if(this.#recovery!==attempt)throw Error('recovery cancelled; fix: recover the live session');
       if((capabilitiesOf(raw)&this.#caps)!==this.#caps)throw Error('recovered device lacks granted capabilities; fix: open a new session');
-      for(const s of this.#surfaces.values())this.#configure(raw,s.canvas);
+      for(const s of this.#surfaces.values())this.#configure(raw,s.canvas,s.canvas.width,s.canvas.height,s.alphaMode);
       this.#validator?.reset(this.#epoch+1,[...this.#surfaces.keys()]);
       this.#validator?.capabilities?.(this.#caps);
       if(gpuTimestamps)tsDrop(this);

@@ -208,6 +208,21 @@ component App:
     let err = contract::compile(widened_trim).expect_err("trim(s) must widen to Unknown");
     assert_eq!(err.id, "type-refinement-unproved", "{err}");
 
+    // An app's own `fn` proves by its body, not by the standard function of its name.
+    let own = r#"
+type Tag = { text: string where !isEmpty }
+fn normalize(text: string) -> string = ""
+fn toLowerCase(text: string) -> string = ""
+component App:
+  state s: string where !isEmpty = "a"
+  derive t = Tag(text=normalize(s))
+  view:
+    text(t.text)
+"#;
+    for own in [own.to_owned(), own.replace("=normalize(", "=toLowerCase(")] {
+        assert!(contract::compile(&own).is_err(), "{own}");
+    }
+
     // 7. `fn` parameter and `action` parameter refinements enforced at call sites.
     let bad_fn_arg = r#"
 fn pct(x: number where 0..100) -> number:

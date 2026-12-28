@@ -2,7 +2,7 @@ use crate::{build::Product, root, run, sdk_tool, strings, tool_command, Failure,
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
-    fs,
+    fs::{self, File},
     io::{BufRead, BufReader, Read, Seek},
     path::PathBuf,
     process::{Child, Command, ExitStatus, Output, Stdio},
@@ -68,6 +68,9 @@ impl Drop for Events {
     }
 }
 
+/// A boot that reports for this long does not end.
+const BOOT_LIMIT: Duration = Duration::from_secs(20 * 60);
+
 /// The simulator commands used by a lease must end even when CoreSimulator stalls.
 pub fn simctl(args: &[&str]) -> Result<String> {
     let booting = args.starts_with(&["bootstatus"]);
@@ -98,7 +101,7 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
         .map_err(|e| {
             Failure::environment(format!("cannot start simctl {stage}: {e}; check Xcode"))
         })?;
-    let mut status = wait_for_simctl(&mut child, stage, limit);
+    let mut status = wait_simctl(&mut child, stage, limit, &stdout);
     let read = |file: &mut fs::File| {
         let mut bytes = Vec::new();
         file.rewind()
@@ -110,6 +113,7 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
     let stderr = read(&mut stderr)?;
     if let Err(Failure::Environment(message)) = &mut status {
         for (name, bytes) in [("stdout", &stdout), ("stderr", &stderr)] {
+            let bytes = &bytes[bytes.len().saturating_sub(2000)..];
             if !bytes.is_empty() {
                 message.push_str(&format!("\n{name}:\n{}", String::from_utf8_lossy(bytes)));
             }
@@ -122,9 +126,16 @@ fn simctl_until(mut command: Command, stage: &str, limit: Duration) -> Result<Ou
     })
 }
 
-fn wait_for_simctl(child: &mut Child, stage: &str, limit: Duration) -> Result<ExitStatus> {
-    let until = Instant::now() + limit;
+/// The first start of a simulator moves the data of the system, which can take minutes.
+/// `bootstatus` prints a line each second meanwhile, so its limit counts from the last one.
+fn wait_simctl(child: &mut Child, stage: &str, limit: Duration, out: &File) -> Result<ExitStatus> {
+    let written = || out.metadata().map_or(0, |file| file.len());
+    let last = Instant::now() + limit.max(BOOT_LIMIT);
+    let (mut until, mut seen) = (Instant::now() + limit, 0);
     loop {
+        if stage.starts_with("bootstatus") && written() > seen {
+            (until, seen) = (last.min(Instant::now() + limit), written());
+        }
         match child.try_wait() {
             Ok(Some(status)) => return Ok(status),
             Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
@@ -390,7 +401,22 @@ impl Simulator {
         Self::named(&format!("applier-{}", std::process::id()))
     }
     pub fn named(session: &str) -> Result<Self> {
-        let mut simulator = Self::unbooted(session, true)?;
+        Self::named_on(session, pin())
+    }
+
+    /// The standard phone predates vertical bars. Exercise them on the first Duo runtime.
+    pub fn duo(session: &str) -> Result<Self> {
+        Self::named_on(
+            session,
+            SimulatorPin {
+                device_type: "com.apple.CoreSimulator.SimDeviceType.iPhone-Duo",
+                runtime: "com.apple.CoreSimulator.SimRuntime.iOS-27-1",
+            },
+        )
+    }
+
+    fn named_on(session: &str, pin: SimulatorPin<'static>) -> Result<Self> {
+        let mut simulator = Self::unbooted(session, true, pin)?;
         if simulator.id.is_empty() {
             simulator.fresh_boot(2, Self::boot)?;
         }
@@ -399,14 +425,14 @@ impl Simulator {
 
     /// Own one newly created device, with no borrowed-device or boot-retry path.
     pub fn fresh_named(session: &str) -> Result<Self> {
-        let mut simulator = Self::unbooted(session, false)?;
+        let mut simulator = Self::unbooted(session, false, pin())?;
         simulator.fresh_boot(1, Self::boot)?;
         Ok(simulator)
     }
 
     /// Like `fresh_named`, with an iPad, which takes the pointer of a UI test.
     pub fn pad(session: &str) -> Result<Self> {
-        let mut simulator = Self::unbooted(session, false)?;
+        let mut simulator = Self::unbooted(session, false, pin())?;
         simulator.pin.device_type =
             "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB";
         simulator.fresh_boot(1, Self::boot)?;
@@ -415,7 +441,7 @@ impl Simulator {
 
     /// UI tests can start once SpringBoard runs, while a cold device finishes migration.
     pub fn named_for_automation(session: &str) -> Result<Self> {
-        let mut simulator = Self::unbooted(session, true)?;
+        let mut simulator = Self::unbooted(session, true, pin())?;
         if simulator.id.is_empty() {
             simulator.fresh_boot(1, Self::boot_for_automation)?;
         }
@@ -439,8 +465,7 @@ impl Simulator {
         })
     }
 
-    fn unbooted(session: &str, allow_borrowed: bool) -> Result<Self> {
-        let pin = pin();
+    fn unbooted(session: &str, allow_borrowed: bool, pin: SimulatorPin<'static>) -> Result<Self> {
         let selection = pin.validate(&simctl(INVENTORY_ARGS)?)?;
         eprintln!("{selection}");
         let id = match allow_borrowed.then(|| std::env::var("EXACT_TEST_BOOTED_SIMULATOR")) {

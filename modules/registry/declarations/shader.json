@@ -1,0 +1,114 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/shader",
+  "operations": [],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "ShaderState": {
+      "error": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "ready": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "grants": [],
+      "linkUnit": "exact_pkg_shader_core"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "ios": "A shader canvas draws on the web and Android only. Show an image or a gradient here.",
+    "linux": "A shader canvas draws on the web and Android only. Show an image or a gradient here.",
+    "macos": "A shader canvas draws on the web and Android only. Show an image or a gradient here.",
+    "tvos": "A shader canvas draws on the web and Android only. Show an image or a gradient here.",
+    "windows": "A shader canvas draws on the web and Android only. Show an image or a gradient here."
+  },
+  "version": "0.1.0",
+  "views": {
+    "shader": {
+      "commands": [],
+      "doc": "",
+      "events": [],
+      "grants": [],
+      "name": "shader",
+      "props": [
+        {
+          "doc": "",
+          "name": "src",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "",
+          "name": "renderScale",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "float",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "maxFps",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "float",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "playbackRate",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "float",
+              "max": null,
+              "min": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "",
+          "name": "alphaMode",
+          "optional": false,
+          "type": {
+            "inner": {
+              "kind": "string",
+              "max_bytes": null
+            },
+            "kind": "option"
+          }
+        }
+      ],
+      "slice": "core"
+    }
+  }
+}

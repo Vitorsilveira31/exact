@@ -17,16 +17,21 @@ pub(super) fn write_check_code(
         self.check_code_admitted_in::<{ table_id::ALL_MASK }>(code, c, &mut Default::default())
     }
     fn check_code_admitted_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
-        // Only pages and send keys change the instruction checks. Specializing
-        // on the full mask would duplicate the loop for every table selection.
-        match (ADMITTED & table_id::PAGINATED_MASK != 0, ADMITTED & table_id::SEND_KEY_MASK != 0) {
-            (false, false) => self.check_instructions_in::<false, false>(code, c, scratch),
-            (true, false) => self.check_instructions_in::<true, false>(code, c, scratch),
-            (false, true) => self.check_instructions_in::<false, true>(code, c, scratch),
-            (true, true) => self.check_instructions_in::<true, true>(code, c, scratch),
+        // Only page support affects operands. The two calls are not generic, so the
+        // loader, the engine and the product's crate share one copy of this loop.
+        if ADMITTED & table_id::PAGINATED_MASK == 0 {
+            self.check_ordinary_code_in(code, c, scratch)
+        } else {
+            self.check_paged_code_in(code, c, scratch)
         }
     }
-    fn check_instructions_in<const PAGES: bool, const KEYS: bool>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+    fn check_ordinary_code_in(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+        self.check_instructions_in::<false>(code, c, scratch)
+    }
+    fn check_paged_code_in(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
+        self.check_instructions_in::<true>(code, c, scratch)
+    }
+    fn check_instructions_in<const PAGES: bool>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks) -> Result<(), CodeError> {
         let bytes = code.get(c).ok_or(CodeError::Truncated { pc: 0 })?;
         let bytes = bytes.as_slice();
         if bytes.is_empty() { return Err(CodeError::Empty); }
@@ -102,7 +107,7 @@ pub(super) fn write_check_code(
         while !r.is_empty() {
             let pc = r.position();
             let b = r.u8().map_err(|_| CodeError::Truncated { pc })?;
-            let op = Opcode::from_wire_for::<KEYS>(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
+            let op = Opcode::from_wire(b).ok_or(CodeError::UnknownOpcode { pc, byte: b })?;
             #[cfg(exact_count_scalars)]
             if op == Opcode::CountScalars && self.scalar_counts.is_empty() {
                 return Err(CodeError::BadIndex { pc, table: "scalar_counts", index: 0 });
@@ -143,7 +148,7 @@ pub(super) fn write_check_code(
                         return Err(CodeError::BadIndex { pc, table: "component_use_actions", index: v });
                     }
                     #[cfg(exact_send_keys)]
-                    if KEYS && matches!(op, Opcode::SendKey | Opcode::PendingKey | Opcode::Send) {
+                    if matches!(op, Opcode::SendKey | Opcode::PendingKey | Opcode::Send) {
                         let needed = self.send_key_type(MutationsId(v)).map(|_| v);
                         if op == Opcode::Send {
                             if keyed.take() != needed {

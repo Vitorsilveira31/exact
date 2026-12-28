@@ -1,0 +1,6 @@
+check = "cargo test -p exact-pkg-passkeys"
+measured_ms = 449
+budget_ms = 900
+readings_ms = [449, 352, 329, 319, 353]
+gate = true
+package = "exact-pkg-passkeys"

@@ -3,8 +3,8 @@ css/CSS2	18	17	0	1	0	0	fcf2bf4bfacb652b3a2ea391f497c954e2944f05ab62c40bf4b3e27a8
 css/css-align	107	71	0	36	0	0	939c320bde47691c1f831b45f69a897ed54a5f3926afa5c254d4c08ce5461e9b
 css/css-box	8	8	0	0	0	0	29ee2e2d1c95a7bd161c8574e92f4e9275ac41e4fbafb335b16f3d9c4f33ffff
 css/css-display	0	0	0	0	0	0	e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-css/css-flexbox	235	171	0	64	0	0	b7bbadbca21e0d7d3901e83938b6379bacb4f206146ba7ba97d919cea574ea5e
-css/css-grid	574	286	0	288	0	0	40eb895038084fa4a3caf6f8dfab104a8335190a56d99aef902cfc021f7207d1
+css/css-flexbox	235	173	0	62	0	0	de6ea7fd050a45ca1a93031db3634a2448084e1db63cdbba5fddd83a73877bca
+css/css-grid	574	289	0	285	0	0	f30a05c477c80bbafe7801ca7950e0ff22dadca6bcd08f517af5335a6f2f6faf
 css/css-position	4	2	0	2	0	0	5e9eec89eb8762d17e74a38feecf97d82c31a01c9591a5c12cbdeecd328aeb3c
 css/css-sizing	100	73	0	27	0	0	bd1ff748abbd19dbed4ec6b168a7f41220e4083da37ab75391da8162cfd56bac
 css/css-values	10	10	0	0	0	0	b23db708af6f80c59de0914dd23f4820a591c038caf3e9546cabbf1a2af2d9b8
@@ -161,6 +161,7 @@ css/css-flexbox/align-items-baseline-vert-rl-column-horz-flexbox-item.html
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-grid-item.html
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-items.html
 css/css-flexbox/align-items-baseline-vert-rl-column-horz-table-item.html
+css/css-flexbox/align-self-014.html
 css/css-flexbox/alignment/flex-align-baseline-001.html
 css/css-flexbox/alignment/flex-align-baseline-002.html
 css/css-flexbox/alignment/flex-align-baseline-003.html
@@ -192,6 +193,7 @@ css/css-flexbox/flex-basis-013.html
 css/css-flexbox/flex-basis-014.html
 css/css-flexbox/flex-basis-min-content-dynamic-001.html
 css/css-flexbox/flex-column-relayout-assert.html
+css/css-flexbox/flex-direction-column-overlap-001.html
 css/css-flexbox/flex-item-contains-strict.html
 css/css-flexbox/flex-item-min-max-width-intrinsic-contribution-001.html
 css/css-flexbox/flex-item-percentage-height-img-001.html
@@ -495,6 +497,8 @@ css/css-grid/grid-items/grid-item-min-max-width-contribution-001.html
 css/css-grid/grid-items/grid-item-minimum-size-single-axis-scroll-container.html
 css/css-grid/grid-items/grid-items-percentage-paddings-015.html
 css/css-grid/grid-items/grid-items-percentage-paddings-margins-track-change-001.html
+css/css-grid/grid-lanes/grid-lanes-container-minimum-size-single-axis-scroll-container.html
+css/css-grid/grid-lanes/intrinsic-sizing/grid-lanes-contain-intrinsic-size-009.html
 css/css-grid/grid-model/compute-intrinsic-widths-scrollbar-001.html
 css/css-grid/grid-model/fixed-width-intrinsic-width-should-exclude-scrollbar-001.html
 css/css-grid/grid-model/grid-button-001.html
@@ -549,6 +553,7 @@ css/css-grid/placement/grid-placement-unknown-named-area-001.html
 css/css-grid/relative-grandchild-scrollable-overflow.html
 css/css-grid/subgrid/align-self-baseline-with-subgrid-mbp.html
 css/css-grid/subgrid/alignment-in-subgridded-axes-001.html
+css/css-grid/subgrid/placement-invalidation-001.html
 css/css-grid/subgrid/subgrid-baseline-005.html
 css/css-grid/subgrid/subgrid-baseline-006.html
 css/css-grid/subgrid/subgrid-baseline-007.html

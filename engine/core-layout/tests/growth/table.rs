@@ -69,6 +69,11 @@ pub struct Cell {
     pub apps: Option<(u64, u64)>,
     /// The three passes' readings of that run.
     pub apps_raw: Option<[u64; 3]>,
+    /// The largest size a product reaches along this axis, and the call's own longest
+    /// run there: read, where that size is past the two the growth is read at.
+    pub product: Option<(u64, u64)>,
+    /// The three passes' readings of that run.
+    pub product_raw: Option<[u64; 3]>,
 }
 
 impl Cell {
@@ -89,6 +94,8 @@ impl Cell {
             own: own.is_some(),
             apps: None,
             apps_raw: None,
+            product: None,
+            product_raw: None,
         }
     }
     /// The three passes' readings of each bracket the cell is read at: what a reading
@@ -104,6 +111,9 @@ impl Cell {
         }
         if let Some(raw) = self.apps_raw {
             let _ = write!(out, ", own at the apps' size {raw:?}");
+        }
+        if let Some(raw) = self.product_raw {
+            let _ = write!(out, ", own at the product's size {raw:?}");
         }
         out
     }
@@ -124,6 +134,23 @@ impl Cell {
             Ok((_, large)) if !self.own => large.dearest,
             _ => self.call,
         }
+    }
+    /// The size at which the call's own run passes the bound, and whether a product
+    /// reaches it. Where the product's size is read, that reading decides: past the two
+    /// sizes of the growth a run can level off, and one that is flat there can grow,
+    /// under a dearer part of the call that does not.
+    fn crossing(&self) -> Option<(u64, bool)> {
+        let line = self.growth.filter(|_| self.own).map(|g| g.crossing);
+        let from = self.readings.as_ref().ok()?.1.own;
+        let Some((size, run)) = self.product.filter(|_| from <= BOUND) else {
+            let cap = envelopes::limit(self.axis, envelopes::PRODUCT);
+            return line.map(|at| (at, cap.is_some_and(|cap| at <= cap)));
+        };
+        if run <= BOUND {
+            return line.map(|at| (at.max(size + 1), false));
+        }
+        let n = 4 * self.n as u64;
+        Some((n + (BOUND - from) * (size - n) / (run - from), true))
     }
     /// The reading the growth is of, at a size, along the line through the two read.
     fn projected(&self, size: u64) -> Option<u64> {
@@ -256,11 +283,13 @@ fn site(call: Call, axis: &str) -> &'static str {
 
 const HEADER: &str = "# verdict\tcall\taxis\tunit\tN\town at N\town at 4N\tsweep at N\t\
                       sweep at 4N\tslope\tcrosses at\thow\twhere\tsite\tthe apps' size\t\
-                      own at the apps' size\n";
+                      own at the apps' size\tthe product's size\t\
+                      own at the product's size\n";
 
 /// What the property's envelope holds, a line a site (`1186/bounded-runs`): each site
-/// of a cell whose own run grows, with the smallest size at which a cell of it crosses
-/// the bound inside the envelope, and where none does, the smallest at all. A site is
+/// of a cell whose own run grows or passes the bound at the product's size, with the
+/// smallest size at which a cell of it crosses the bound inside the envelope
+/// (`Cell::crossing`), and where none does, the smallest at all. A site is
 /// `inside` when a call of the job interface or of the core's driver, offered one unit
 /// of budget where it takes one, crosses there inside the envelope, and the property
 /// fails by it; `offered` when only a call offered a large budget does, which the
@@ -276,12 +305,11 @@ fn sites_of(cells: &[Cell]) -> String {
     // inside and offered a unit; 1, inside; 0, past the envelope), the smallest such
     // crossing, and that cell.
     let mut found: BTreeMap<(&str, Option<(Call, &str)>), (u8, u64, &Cell)> = BTreeMap::new();
-    for c in cells.iter().filter(|c| c.own) {
-        let Some(crossing) = c.growth.map(|g| g.crossing) else {
+    for c in cells {
+        let Some((crossing, reached)) = c.crossing() else {
             continue;
         };
-        let cap = envelopes::limit(c.axis, envelopes::PRODUCT);
-        let inside = match cap.is_some_and(|cap| crossing <= cap) {
+        let inside = match reached {
             true => 1 + u8::from(!c.call.whole()),
             false => 0,
         };
@@ -353,13 +381,13 @@ pub fn write(cells: &mut [Cell]) -> String {
             c.axis,
             c.unit
         );
-        let apps = match c.apps {
+        let [apps, product] = [c.apps, c.product].map(|at| match at {
             Some((size, read)) => format!("{size}\t{read}"),
             None => "-\t-".to_string(),
-        };
+        });
         match &c.readings {
             Err(why) => {
-                let _ = writeln!(out, "-\t-\t-\t-\t-\t-\t-\t-\t{why}\t-\t{apps}");
+                let _ = writeln!(out, "-\t-\t-\t-\t-\t-\t-\t-\t{why}\t-\t{apps}\t{product}");
             }
             Ok((small, large)) => {
                 let _ = write!(
@@ -372,11 +400,13 @@ pub fn write(cells: &mut [Cell]) -> String {
                     (_, "") => large.script.to_string(),
                     (_, frame) => format!("{}: {frame}", large.script),
                 };
+                let passed = c.crossing().filter(|&(_, reached)| reached);
+                let passed = passed.map_or("-".into(), |_| printed(site(c.call, c.axis)));
                 let _ = match c.growth {
-                    None => writeln!(out, "-\t-\t-\t{place}\t-\t{apps}"),
+                    None => writeln!(out, "-\t-\t-\t{place}\t{passed}\t{apps}\t{product}"),
                     Some(g) => writeln!(
                         out,
-                        "{:.2}\t{}\t{}\t{place}\t{}\t{apps}",
+                        "{:.2}\t{}\t{}\t{place}\t{}\t{apps}\t{product}",
                         g.slope,
                         g.crossing,
                         g.how,
@@ -389,19 +419,25 @@ pub fn write(cells: &mut [Cell]) -> String {
     for (envelope, name) in envelopes::NAMES.iter().enumerate() {
         // The apps' sizes are under the sizes the growth is read at, and are read
         // themselves: a cell is inside that envelope when its reading there is past
-        // the bound, and the dearest reading is the dearest read there.
+        // the bound, and the dearest reading is the dearest read there. The product's
+        // are read where they are past those sizes, and that reading decides there.
         let read = envelope == envelopes::APPS;
         let limit = |c: &Cell| envelopes::limit(c.axis, envelope);
+        let largest = |c: &Cell| c.product.filter(|_| envelope == envelopes::PRODUCT);
         let inside = |c: &&Cell| match read {
             true => c.apps.is_some_and(|(_, run)| run > BOUND),
+            false if largest(c).is_some() => c.crossing().is_some_and(|(_, inside)| inside),
             false => c.growth.zip(limit(c)).is_some_and(|(g, l)| g.crossing <= l),
         };
         let crossing: Vec<&Cell> = cells.iter().filter(inside).collect();
-        let own = |c: &&Cell| read || c.own;
+        let own = |c: &&Cell| read || c.own || largest(c).is_some();
         let own: Vec<&Cell> = crossing.iter().copied().filter(own).collect();
         let reading = |c: &Cell| match read {
             true => c.apps.map(|(_, run)| run),
-            false => c.projected(limit(c)?),
+            false => match largest(c) {
+                Some((_, run)) => Some(run),
+                None => c.projected(limit(c)?),
+            },
         };
         let dearest = match read {
             true => cells.iter().max_by_key(|c| reading(c)),
@@ -422,6 +458,7 @@ pub fn write(cells: &mut [Cell]) -> String {
         for c in own {
             let at = match read {
                 true => c.apps.unwrap().0,
+                false if largest(c).is_some() => c.crossing().unwrap().0,
                 false => c.growth.unwrap().crossing,
             };
             let _ = writeln!(out, "crosses\t{name}\t{}\t{}\t{at}", c.call.name(), c.axis);
@@ -453,9 +490,10 @@ fn follows(n: usize, read: [u64; 4]) -> &'static str {
 
 /// One line for each cell of `read` that differs from `recorded`: a cell that one
 /// table has and the other lacks, a cell that applies in one and not the other, and
-/// a reading that moved past the tolerance (at either size, or at the apps'). A
-/// verdict is what its readings give, so one that changes while every reading holds
-/// is a cell at the edge of one and a half times and no difference; an envelope's
+/// a reading that moved past the tolerance (at either size, at the apps' or at the
+/// product's). A verdict is what its readings give, so one that changes while every
+/// reading holds is a cell at the edge of one and a half times and no difference, and
+/// so is one whose reading at the product's size is at the edge of the bound; an envelope's
 /// count differs when it moved by more than there are such cells. A recorded verdict
 /// that its own readings do not give is a record written by hand, and differs. A
 /// site differs when it is of another kind than recorded, comes or goes: the size at
@@ -518,16 +556,19 @@ pub fn differences(read: &str, recorded: &str) -> Vec<String> {
             continue;
         }
         let before = found.len();
-        for column in (5..9).chain([15]) {
+        for column in (5..9).chain([15, 17]) {
             if let (Some(a), Some(b)) = (number(&now, column), number(then, column)) {
                 if !near(a, b) {
                     found.push(format!("{key}: column {column} reads {a}, recorded {b}"));
                 }
             }
         }
-        if now[0] != then[0] && found.len() == before {
+        let past = |f: &[String]| number(f, 17).is_some_and(|run| run > BOUND);
+        if found.len() == before && (now[0] != then[0] || past(&now) != past(then)) {
             edge += 1;
-            let grew = [&now, then].into_iter().find(|f| f[0] == "GROWS");
+            let grew = [&now, then]
+                .into_iter()
+                .find(|f| f[0] == "GROWS" || past(f));
             excused.extend(grew.map(|f| match f[13].as_str() {
                 "-" => format!("{} in {}, no site", f[1], f[2]),
                 site => site.to_string(),
@@ -794,9 +835,9 @@ fn the_table_lists_growing_cells_first_by_crossing_and_marks_what_does_not_apply
         envelopes[2][2..],
         ["1", "1", "1000001", "start in depth at 6 children"]
     );
-    assert_eq!(lines[1][14..], ["6", "1000001"]);
-    assert_eq!(lines[2][14..], ["11", "9000"]);
-    assert_eq!(lines[3][14..], ["-", "-"]);
+    assert_eq!(lines[1][14..], ["6", "1000001", "-", "-"]);
+    assert_eq!(lines[2][14..], ["11", "9000", "-", "-"]);
+    assert_eq!(lines[3][14..], ["-"; 4]);
     // A cell says the three passes' readings of each bracket it was read at.
     let step = "own at N [20000, 24000, 20000], own at 4N [80000, 84000, 80000], \
                 sweep at N [20000, 20000, 20000], sweep at 4N [80000, 80000, 80000], \
@@ -894,6 +935,57 @@ fn a_cell_at_the_edge_changes_its_verdict_with_readings_that_hold() {
     assert_ne!(count(&grows), count(&flat));
     assert_eq!(differences(&flat, &grows), Vec::<String>::new());
     assert_eq!(differences(&grows, &flat), Vec::<String>::new());
+}
+
+/// The reading at the product's size decides what a product reaches: a run that levels
+/// off past the two sizes stays under the bound there, and one that is flat at them and
+/// grows past them is named with the size at which it passes. The record refuses a
+/// reading there that moved, and takes one that holds on either side of the bound.
+#[test]
+fn a_reading_at_the_products_size_decides_whether_a_product_passes_the_bound() {
+    let axis = Axis {
+        name: "children:first",
+        unit: "children",
+        n: 2_000,
+        build: |_| unreachable!(),
+    };
+    let cell = |call, own: [u64; 2], run| {
+        let reading = |own| Reading {
+            own,
+            script: "plain",
+            detail: "",
+            sweep: own,
+            dearest: call,
+            raw: [[own; 3]; 2],
+        };
+        let mut cell = Cell::new(call, &axis, Ok((&reading(own[0]), &reading(own[1]))));
+        (cell.product, cell.product_raw) = (Some((65_536, run)), Some([run; 3]));
+        cell
+    };
+    let table = |poll| {
+        write(&mut [
+            cell(Call::Commit, [60_000, 240_000], 293_000),
+            cell(Call::RevalidatePoll, [264_000, 295_000], poll),
+        ])
+    };
+    let grown = table(2_253_000);
+    for line in [
+        "site\tbeyond\t-\t65537\tcommit_txn\tchildren:first\tchildren",
+        "site\tinside\t-\t28716\tLayoutCheckpoints::poll\tchildren:first\tchildren",
+        "envelope\tproduct\t1\t1\t2253000\tLayoutCheckpoints::poll in children:first at 65536 children",
+        "crosses\tproduct\tLayoutCheckpoints::poll\tchildren:first\t28716",
+    ] {
+        assert!(grown.lines().any(|l| l == line), "{line}\n{grown}");
+    }
+    assert!(!table(1_000_000).contains("site\tinside"));
+    let moved = differences(&grown, &table(300_000));
+    assert!(
+        moved[0].ends_with("column 17 reads 2253000, recorded 300000"),
+        "{moved:?}"
+    );
+    let (over, under) = (table(1_020_000), table(990_000));
+    assert_eq!(differences(&over, &under), Vec::<String>::new());
+    assert_eq!(differences(&under, &over), Vec::<String>::new());
 }
 
 /// The sites of the property's envelope, seeded: a site is inside by its smallest

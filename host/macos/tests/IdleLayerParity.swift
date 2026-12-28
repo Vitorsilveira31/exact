@@ -24,6 +24,8 @@ struct ExactSceneTextStyle {
   var family: UInt32 = 0
   var slant: UInt32 = 0
   var numeric: UInt32 = 0
+  var line_height_set: UInt32 = 0
+  var line_height: Float = 0
 }
 
 struct ExactSceneMeasureRun {
@@ -32,19 +34,16 @@ struct ExactSceneMeasureRun {
   var text_count: UInt32 = 0
 }
 
-struct ExactSceneMeasureStrut {
-  var size: Float = 14
-  var line_height_set: UInt32 = 0
-  var line_height: Float = 0
-}
+typealias ExactSceneResolvedStyle = ExactSceneTextStyle
 
 struct ExactSceneMeasureParagraph {
   var trim: UInt32 = 0
   var edge: UInt32 = 0
-  var strut = ExactSceneMeasureStrut()
+  var strut = ExactSceneTextStyle()
   var whitespace: UInt32 = 0
   var clamp: UInt32 = 0
   var wrap: UInt32 = 0
+  var field: UInt32 = 0
 }
 
 struct ExactSceneClipRect {
@@ -84,30 +83,37 @@ struct MacHeaderFace: Equatable {
 }
 
 struct MacGroupedLines {
-  var shape: CAShapeLayer? = nil
+  var active: Bool { false }
   mutating func clear() {}
   func paint(_ layer: CALayer, _ fill: CALayer?, _ dark: Bool) {}
 }
 
 struct MacPointerTarget {
-  var listens = false
+  var takesDrag = false
   var hits = false
 }
 
-enum NativeGradient {
-  struct Active { func paint(_ layer: CALayer, dark: Bool) {} }
-  static func current(_ view: NSView) -> Active? { nil }
-  static func clear(_ view: NSView) {}
+struct ExactSceneGradientStop {
+  var rgba: UInt32 = 0
+  var at: Float = 0
+}
+struct ExactSceneGradientRamp {
+  var stops = (
+    ExactSceneGradientStop(rgba: 0xff00_00ff), ExactSceneGradientStop(rgba: 0x0000_ffff, at: 1)
+  )
+  var count: UInt32 = 2
+}
+struct ExactSceneLinearGradient {
+  var start_x: Float = 0
+  var start_y: Float = 0
+  var end_x: Float = 1
+  var end_y: Float = 0
+  var light = ExactSceneGradientRamp()
+  var dark = ExactSceneGradientRamp()
 }
 
-struct MacInlineRuns: Hashable {
-  var joined: String? = nil
-  var hasPills: Bool { false }
-  func attributed(_ style: NSMutableParagraphStyle, _ color: Any, _ dark: Bool)
-    -> NSAttributedString?
-  { nil }
-}
-
+struct MacSmoothing: Hashable { func apply(to _: CGContext?) {} }
+struct TextLanguage: Hashable {}
 extension SceneTextView {
   func drawPills(
     _: MacLabel, _: NSAttributedString, _: [CTLine], _: [CGPoint], shortened: Bool, height: CGFloat,
@@ -136,6 +142,7 @@ typealias MacInterestControl = SceneBoxView
 
 let macHasTabRanks = false
 let macosHasTypography = false
+let macosIsUniform = false
 let macosHasMiddleEllipsis = false
 let macosHasInlinePills = false
 let macosHasScroll = false
@@ -145,24 +152,44 @@ extension SceneTextView {
 }
 
 func macTabRank(_ snapshot: Snapshot, _ id: UInt32) -> Int? { nil }
+struct MacKeyGroups {
+  func asked(_: UInt32, _: Snapshot) -> Bool? { nil }
+  static func move(_: NSEvent, _: SessionView?, in _: NSWindow?) -> Bool { false }
+}
 func macRetainsFocus(_ snapshot: Snapshot, _ id: UInt32) -> Bool { false }
+func focusMacList(_ row: SceneControlView) {}
 func forwardBoxWheelToScrollOwner(_ view: NSView, _ event: NSEvent) -> Bool { false }
-func removeAppMaterialFromBox(_ view: SceneBoxView) {}
-func macGlassContent(_ view: NSView) -> NSView? { nil }
+func isAppBackdropSubview(_ view: NSView) -> Bool {
+  if #available(macOS 26, *) { return view is NSGlassEffectContainerView }
+  return false
+}
+func removeAppMaterialFromBox(_ view: SceneBoxView) {
+  if let group = view.subviews.first, isAppBackdropSubview(group) {
+    group.removeFromSuperview()
+    view.childContainer = nil
+  }
+}
 func macBackdropRadius(_ box: SceneBoxView) -> CGFloat? { nil }
 func appContextClick(_ box: SceneBoxView) -> Bool { false }
 func appContextTextHit(_ text: SceneTextView, _ point: NSPoint) -> Bool { false }
 func isLocalDropHit(_ box: SceneBoxView) -> Bool { false }
 func macHitsEveryBox() -> Bool { false }
+enum MacWindowRegion {
+  case around
+  var hits: Bool { false }
+}
+func clearMacAccessValue(_ box: SceneBoxView) {}
+func hasMacButtonSpinner(_ face: MacButtonFace?) -> Bool { false }
+func macMovesWindow(_ hit: NSView?, unless taker: NSView? = nil) -> Bool? { nil }
 func paintMacChoice(_ view: SceneControlView, _ layer: CALayer, _ pressed: Bool) {}
 func macButtonBezel(_ style: UInt32) -> MacButtonFaceSpec.Bezel { .push }
+func newMacButtonCell() -> NSButtonCell { NSButtonCell(textCell: "") }
+func fitMacStack(_ cell: NSButtonCell) -> Bool { false }
 func macApplyButtonAccent(_ face: MacButtonFace, _ accent: Bool, _ disabled: Bool) {}
 func macReturnPresses(_ view: SceneControlView) -> Bool { false }
+func drawMacPress(_ control: SceneControlView, _ pressed: Bool) {}
+func forgetMacPress(_ control: SceneControlView) {}
 func bindDragLink(_ view: SceneControlView, _ a: Any?, _ b: Any?) {}
-func resolveMacCustomFont(
-  _ host: SessionView?, _ family: UInt32, _ size: CGFloat, _ weight: UInt32, _ slant: UInt32,
-  _ numeric: UInt32
-) -> NSFont? { nil }
 func macWhitespaceIsNowrap(_ w: UInt32) -> Bool { w == 1 }
 func macWhitespaceWraps(_ w: UInt32) -> Bool { w != 1 }
 func macWhitespaceIsPre(_ w: UInt32) -> Bool { w == 2 }
@@ -175,19 +202,21 @@ func macTextDecoration(_ d: UInt32) -> [NSAttributedString.Key: Any] { [:] }
 ) -> CGImage? { draw() }
 
 struct ExactSceneText { var selectable: UInt32 }
-enum SceneTable { case text }
+enum SceneTable { case text, lineargradient }
 final class Snapshot {
   var selectable: UInt32 = 1
   func node(_ id: UInt32) -> ExactSceneNode? { id == 17 ? ExactSceneNode(node: id) : nil }
   func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneText? {
     ExactSceneText(selectable: selectable)
   }
+  func row(_ id: UInt32, _ table: SceneTable) -> ExactSceneLinearGradient? { .init() }
 }
 
 final class SessionView: NSView {
   var editorData: SessionView { self }
   weak var glyphAnchor: MacGlyphTextView?
   var snapshot: Snapshot? = Snapshot()
+  var keyGroups = MacKeyGroups()
   var views: [UInt32: NSView] = [:]
   var blocked = false
   func acceptsMacEditor(_ node: ExactSceneNode, _ scene: Snapshot) -> Bool { !blocked }
@@ -369,6 +398,65 @@ private func checkAlphabeticEnd() {
   }
 }
 
+/// Room goes between lines only, and every line keeps the height that it has without the room.
+@MainActor
+private func checkLineRoom() {
+  let room: CGFloat = 4
+  for (text, size, count) in [
+    ("山", 13, 1), ("山\n川\n海", 13, 3), ("山\n川\n海", 28, 3), ("Daily goal", 40, 2),
+  ] {
+    let bytes = Array(text.utf8)
+    var run = ExactSceneMeasureRun()
+    run.text_count = UInt32(bytes.count)
+    run.style.size = Float(size)
+    let view = SceneTextView(frame: NSRect(x: 0, y: 0, width: 160, height: 300))
+    view.wantsLayer = true
+    let texts: [(Int, Bool, CGFloat?)] = [
+      (0, false, nil), (2, false, nil), (0, true, nil), (0, false, 50), (2, false, 50),
+      (0, true, 50),
+    ]
+    for (clamp, trim, line) in texts {
+      func lines(_ height: CGFloat?) -> (ExactSceneMetrics, [CGFloat]) {
+        var paragraph = ExactSceneMeasureParagraph()
+        (paragraph.strut.size, paragraph.clamp, paragraph.whitespace) = (
+          Float(size), UInt32(clamp), 3
+        )
+        paragraph.strut.line_height_set = height == nil ? 0 : 1
+        paragraph.strut.line_height = Float(height ?? 0)
+        if trim {
+          paragraph.trim = SceneKernelTextBoxTrim.trimend.rawValue
+          paragraph.edge = SceneKernelTextBoxEdge.textalphabetic.rawValue
+        }
+        var result = ExactSceneMetrics()
+        measureStyledTextMac(&run, 1, &paragraph, bytes, bytes.count, 160, &result)
+        view.configure(
+          text: text, font: .systemFont(ofSize: CGFloat(size)), lightInk: 0, darkInk: 0,
+          hasInk: false,
+          alignment: .left, decoration: 0, spacing: 0, lineHeight: height, clamp: clamp,
+          ellipsis: false, whitespace: 3)
+        view.setFrameSize(NSSize(width: 160, height: CGFloat(result.height)))
+        let label = view.label!
+        return (result, view.textLines(label, view.readerText(label)).1.map(\.y))
+      }
+      let bits = UInt32((line ?? 0) * 64) << 15 | UInt32(room * 64)
+      let ((own, closed), (open, opened)) = (
+        lines(line), lines(CGFloat(-Float(bitPattern: bits)))
+      )
+      let shown = clamp == 0 ? count : min(count, clamp)
+      precondition(closed.count == shown && opened.count == shown, "\(text) has \(shown) lines")
+      precondition(
+        abs(CGFloat(open.height - own.height) - room * CGFloat(shown - 1)) < 0.01
+          && open.baseline == own.baseline,
+        "\(text) of \(size) is \(open.height) high with room, \(own.height) without")
+      for i in 0..<shown {
+        precondition(
+          abs(opened[i] - closed[i] - room * CGFloat(i)) < 0.01,
+          "line \(i) of \(text) is at \(opened[i]), without room at \(closed[i])")
+      }
+    }
+  }
+}
+
 private final class BorderBox: SceneBoxView {
   private(set) var updates = 0
 
@@ -523,10 +611,199 @@ private func checkGlyphHits(_ host: SessionView, _ wire: String) {
   precondition(row.hitTest(text) === overlay, "label intercepted its own control's press")
 }
 
+@available(macOS 26, *)
+@MainActor private func checkChart(_ root: NSView) {
+  let rect = NSMakeRect(20, 110, 310, 100)
+  let chart = SceneBoxView(nodeId: 7, frame: rect)
+  applyBoxEdges(chart, 10)
+  root.addSubview(chart)
+  let mirror = chart.subviews.first as! NSBackgroundExtensionView
+  let content = chart.childContainer!
+  let bar = NSButton(frame: NSMakeRect(0, 0, 90, 20))
+  bar.setAccessibilityElement(true)
+  content.addSubview(bar)
+  for inset: CGFloat in [40, 15, 0] {
+    bar.title = "\(Int(inset)) days"
+    bar.setFrameSize(NSSize(width: 90 + inset, height: 20))
+    root.additionalSafeAreaInsets = NSEdgeInsets(top: 0, left: inset, bottom: 0, right: 0)
+    applyBoxEdges(chart, 10)
+    root.layoutSubtreeIfNeeded()
+    precondition(
+      chart.frame == rect && chart.convert(content.bounds, from: content) == chart.bounds)
+    precondition(mirror.frame == NSMakeRect(-inset, 0, rect.width + inset, rect.height))
+    precondition(mirror.contentView === content.superview && content.subviews == [bar])
+    precondition(!mirror.isAccessibilityElement() && !content.isAccessibilityElement())
+    precondition(bar.isAccessibilityElement() && bar.hitTest(NSPoint(x: 89 + inset, y: 8)) === bar)
+    precondition(boxEdgeFace(chart as NSView) === content.superview)
+    let y = rect.minY + 8
+    precondition(chart.hitTest(NSPoint(x: rect.minX + 89 + inset, y: y)) === bar)
+    precondition(chart.hitTest(NSPoint(x: rect.minX - 5, y: y)) == nil, "the band took a hit")
+  }
+  chart.applyClip(ExactSceneClipRect(width: 310, height: 100))
+  let clipped =
+    chart.layer?.masksToBounds == false && chart.layer?.mask == nil
+    && content.layer?.mask != nil
+  chart.applyClip(nil)
+  precondition(content.layer?.mask == nil)
+  applyBoxEdges(chart, 0)
+  precondition(mirror.superview == nil && bar.superview === chart && chart.childContainer == nil)
+  precondition(!chart.translatesAutoresizingMaskIntoConstraints)
+  bar.removeFromSuperview()
+  let group = NSGlassEffectContainerView(frame: chart.bounds)
+  let cards = chart.makeContent()
+  cards.translatesAutoresizingMaskIntoConstraints = true
+  group.contentView = cards
+  chart.addSubview(group)
+  chart.translatesAutoresizingMaskIntoConstraints = true
+  applyBoxEdges(chart, 10)
+  let second = chart.subviews.compactMap { $0 as? NSBackgroundExtensionView }.first!
+  precondition(cards.isDescendant(of: group) && group.isDescendant(of: second), "group escaped")
+  chart.resetForRecycle(newId: 8)
+  let reset = second.superview == nil && chart.childContainer == nil
+  applyBoxEdges(chart, 0)
+  let sizing = chart.translatesAutoresizingMaskIntoConstraints
+  chart.removeFromSuperview()
+  precondition(
+    clipped && reset && sizing, "inner clip \(clipped), reuse \(reset), sizing \(sizing)")
+}
+
+/// The paint of a box follows its extended face, and moves whole when the extension comes or goes.
+@available(macOS 26, *)
+@MainActor private func checkExtendedPaint(_ root: NSView) {
+  var fill = ExactScenePaint()
+  (fill.background_light, fill.background_dark) = (0xff00_00ff, 0xff00_00ff)
+  var line = ExactScenePaint(bottom: 2)
+  (line.bottom_light, line.bottom_dark) = (0x0000_ffff, 0x0000_ffff)
+  let round = roundedBorder(2, color: 0x0000_ffff)
+  func own(_ layer: CALayer) -> [CALayer] {
+    (layer.sublayers ?? []).filter { !($0.delegate is NSView) }
+  }
+  for (name, paint) in [("fill", fill), ("line", line), ("round", round), ("gradient", nil)] {
+    let chart = SceneBoxView(nodeId: 9)
+    // AppKit draws only what is on screen, so take its part here.
+    func draw() {
+      guard chart.needsDisplay else { return }
+      chart.needsDisplay = false
+      chart.updateLayer()
+    }
+    func check(_ size: NSSize, _ step: String) {
+      chart.setFrameSize(size)
+      // A drawing can come before the constraints size the face.
+      chart.updateLayer()
+      root.layoutSubtreeIfNeeded()
+      draw()
+      let layer = chart.paintSurface.layer!
+      let drawn = own(layer).first ?? layer
+      let shown: Bool
+      switch name {
+      case "fill": shown = layer.backgroundColor != nil
+      case "line":
+        shown = own(layer).map(\.frame) == [NSMakeRect(0, size.height - 2, size.width, 2)]
+      case "round":
+        shown =
+          drawn.bounds.size == size && drawn.borderWidth == 2 && drawn.cornerRadius == 8
+          && drawn.cornerCurve == .continuous
+      default:
+        shown = own(layer).map(\.frame.size) == [size] && own(layer)[0] is CAGradientLayer
+      }
+      precondition(shown, "\(name) \(step): \(own(layer).map(\.frame)) for \(size)")
+      if let content = chart.childContainer {
+        precondition(content.frame == chart.bounds, "\(name) \(step): \(content.frame)")
+      }
+      if layer !== chart.layer {
+        let left = chart.layer!
+        precondition(
+          own(left).isEmpty && left.backgroundColor == nil && left.borderWidth == 0
+            && left.cornerRadius == 0, "\(name) \(step): the box kept its paint")
+      }
+    }
+    chart.paint = paint
+    if paint == nil { NativeGradient.configure(chart, Snapshot(), 9) }
+    applyBoxEdges(chart, 8)
+    root.addSubview(chart)
+    draw()
+    check(NSSize(width: 150, height: 40), "mount")
+    check(NSSize(width: 210, height: 60), "resize")
+    applyBoxEdges(chart, 0)
+    check(NSSize(width: 210, height: 60), "stop")
+    applyBoxEdges(chart, 8)
+    check(NSSize(width: 210, height: 60), "start")
+    chart.removeFromSuperview()
+  }
+}
+
+@available(macOS 26, *)
+@MainActor private func checkExtendedMoves(_ root: NSView) {
+  let pages = [CGFloat(40), 15].map { inset in
+    let page = NSViewController()
+    page.view = NSView(frame: root.bounds)
+    page.view.additionalSafeAreaInsets.left = inset
+    root.addSubview(page.view)
+    return page
+  }
+  let row = NSView(frame: root.bounds)
+  let chart = SceneBoxView(nodeId: 9, frame: NSMakeRect(0, 0, 200, 60))
+  let field = NSTextView(frame: NSMakeRect(0, 0, 90, 20))
+  chart.addSubview(field)
+  root.window!.makeFirstResponder(field)
+  pages[0].view.addSubview(chart)
+  root.window!.makeFirstResponder(field)
+  precondition(root.window!.firstResponder === field)
+  applyBoxEdges(chart, 8)
+  precondition(root.window!.firstResponder === field, "starting the extension took the focus")
+  func check(_ inset: CGFloat, _ step: String) {
+    root.layoutSubtreeIfNeeded()
+    let mirror = chart.subviews.first!
+    precondition(
+      mirror.frame == NSMakeRect(-inset, 0, 200 + inset, 60), "\(step): \(mirror.frame)")
+  }
+  check(40, "mount")
+  pages[1].view.addSubview(chart)
+  check(15, "box moved")
+  pages[0].view.addSubview(row)
+  row.addSubview(chart)
+  check(40, "box moved into a row")
+  pages[0].view.addSubview(chart)
+  row.addSubview(chart)
+  check(40, "box moved within the page")
+  pages[1].view.addSubview(row)
+  check(15, "row moved")
+  // The old owner stays an ancestor.
+  pages[1].view.addSubview(pages[0].view)
+  pages[0].view.addSubview(row)
+  check(55, "row moved into a nested page")
+  pages[1].view.addSubview(row)
+  check(15, "row moved out of a nested page")
+  root.addSubview(pages[0].view)
+  pages[0].view.additionalSafeAreaInsets.left = 15
+  pages[0].view.addSubview(row)
+  check(15, "row moved to a page with the same inset")
+  pages[0].view.additionalSafeAreaInsets.left = 30
+  check(30, "the new page changed its inset")
+  let scroll = NSScrollView(frame: root.bounds)
+  scroll.automaticallyAdjustsContentInsets = false
+  scroll.additionalSafeAreaInsets.left = 25
+  let page = NSView(frame: root.bounds)
+  scroll.documentView = page
+  pages[1].view.addSubview(scroll)
+  page.addSubview(row)
+  check(scroll.safeAreaInsets.left, "row moved into a scroller")
+  root.window!.makeFirstResponder(field)
+  chart.resetForRecycle(newId: 10)
+  precondition(field.superview === chart)
+  precondition(root.window!.firstResponder === field, "recycling took the focus")
+  applyBoxEdges(chart, 8)
+  precondition(root.window!.firstResponder === field, "the next row took the focus")
+  for page in pages { page.view.removeFromSuperview() }
+}
+
 @MainActor
 private func checkIdleLayerParity() {
   _ = NSApplication.shared
   checkAlphabeticEnd()
+  checkLineRoom()
+  checkMixedLines()
+  checkEditorLines()
   let rect = NSRect(x: 0, y: 0, width: 640, height: 240)
   let window = ParityWindow(
     contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
@@ -534,6 +811,12 @@ private func checkIdleLayerParity() {
   let host = SessionView(frame: rect)
   host.wantsLayer = true
   window.contentView = host
+  if #available(macOS 26, *) {
+    checkChart(host)
+    host.additionalSafeAreaInsets = NSEdgeInsets()
+    checkExtendedPaint(host)
+    checkExtendedMoves(host)
+  }
 
   let panel = SceneBoxView(nodeId: 1, frame: rect)
   panel.isFocusableNode = true
@@ -609,7 +892,7 @@ private func checkIdleLayerParity() {
     glyph.accessibilityRange(for: NSPoint(x: dashRect.midX, y: dashRect.maxY + 1)).location
       == NSNotFound)
 
-  let store = MacVectorStore()
+  let store = MacVectorStore(data: Data())
   store.installParityIcon()
   let icon = SceneVectorView(frame: NSRect(x: 0, y: 88, width: 20, height: 20))
   icon.configure(

@@ -1,0 +1,5 @@
+module:
+  requires device.system-audio-recording
+  present startProcessRecording(pid: number) -> boolean
+  present stopProcessRecording() -> boolean
+  present discardProcessRecording() -> boolean

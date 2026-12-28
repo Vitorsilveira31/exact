@@ -488,7 +488,7 @@ With seven lines, the text view scrolled but the visible lines did not change. T
 
 Open collection 1002 on a 390 by 844 phone. In Edit, drag from x = 2 and x = 123 at y = 409. Both gestures must leave the editor and its text in place. Tap Done, then repeat each drag in a fresh run. Both should return to the menu. A short drag that ends at x = 75 should cancel and leave a subsequent swipe usable.
 
-The enabled control still had a press handler, but its whole body popped the router. Clearing the guard alone left the collection on screen. The identified item hid the system Back button. On the 375 by 667 simulator, setting the identifier on the preceding navigation item's back bar button exposed only `BackButton` to automation. Keep the identified item and let the existing gesture delegates handle the hidden system button (LLP 1172.007 E7). The edge drag, content drag, cancellation followed by retry, and a direct tap on `collection-back` each returned to the menu on the 390 point phone simulator.
+When the enabled control’s entire action pops the router, UIKit can handle the swipe. On the 375 by 667 simulator, setting the identifier on the preceding navigation item’s back bar button exposed only `BackButton` to automation. Project the identifier in the automation tree so the system button stays in place (LLP 1172.007 E7). The edge drag, content drag, cancellation followed by retry, and a direct tap on `collection-back` each returned to the menu on the 390 point phone simulator.
 
 ### R71. A clear bar releases one edge
 

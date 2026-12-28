@@ -67,13 +67,22 @@ impl Service for Provider {
                 let started = STARTED.lock().unwrap().take().unwrap();
                 started.send(()).unwrap();
                 self.started = Some(started);
-                while !context.cancelled() {
-                    std::thread::yield_now();
-                }
-                Err("stopped".into())
+                context.later(|cancelled| {
+                    while !cancelled() {
+                        std::thread::yield_now();
+                    }
+                    Err("stopped".into())
+                })
             }
             "list" => Ok(vec![Some(self.calls.to_string()), None].into()),
             "infinite" => Ok(f64::INFINITY.into()),
+            "later" => {
+                let caller = std::thread::current().id();
+                context.later(move |cancelled| {
+                    Ok((!cancelled() && std::thread::current().id() == caller).into())
+                })
+            }
+            "later panic" => context.later(|_| panic!("a call's bug")),
             "panic" => panic!("a provider's bug"),
             other => Err(format!("no {other}")),
         }
@@ -130,13 +139,10 @@ fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
     *STARTED.lock().unwrap() = Some(sender);
     let running = send(&worker, 1, "wait", "{}");
     started.recv().unwrap();
-    let waiting: Vec<_> = (2..=31).map(|n| send(&worker, n, "count", "{}")).collect();
-    let last = send(&worker, 32, "count", "{}");
-    // This refusal comes before `call` returns.
-    let refused = send(&worker, 33, "count", "{}").try_recv().unwrap();
-    assert_eq!(refused.0, worker::BUSY);
+    let waiting: Vec<_> = (2..=100).map(|n| send(&worker, n, "count", "{}")).collect();
+    let last = send(&worker, 101, "count", "{}");
     // Cancel the running call last, or the next one could start before its own cancel.
-    (1..=31).rev().for_each(|ticket| worker.cancel(ticket));
+    (1..=100).rev().for_each(|ticket| worker.cancel(ticket));
     drop(worker);
     assert_eq!(running.recv().unwrap(), (worker::REFUSED, "stopped".into()));
     for call in waiting {
@@ -150,24 +156,37 @@ fn cancelled_calls_stop_and_a_dropped_worker_finishes_the_rest() {
 }
 
 #[test]
-fn a_panic_fails_its_call_and_every_later_one() {
+fn only_a_panic_outside_later_retires_the_provider() {
     let worker = Worker::open::<Provider>(PathBuf::new());
-    let panicked = send(&worker, 1, "panic", "{}").recv().unwrap();
+    let failed = send(&worker, 1, "later panic", "{}").recv().unwrap();
+    assert_eq!(failed, (worker::REFUSED, "provider panicked".into()));
+    assert_eq!(
+        send(&worker, 2, "later", "{}").recv().unwrap(),
+        (worker::ANSWERED, "true".into())
+    );
+    let panicked = send(&worker, 3, "panic", "{}").recv().unwrap();
     assert_eq!(panicked, (worker::REFUSED, "provider panicked".into()));
-    let later = send(&worker, 2, "count", "{}").recv().unwrap();
+    let later = send(&worker, 4, "count", "{}").recv().unwrap();
     assert_eq!(later, (worker::REFUSED, "provider retired".into()));
 }
 
 /// An app with one Rust module, `local/<name>`, whose operations read a label and a page.
 fn library(app: &Path, name: &str, provider: &str) -> Library {
+    library_with_streams(app, name, provider, false)
+}
+
+fn library_with_streams(app: &Path, name: &str, provider: &str, streams: bool) -> Library {
     let dir = app.join("modules").join(name);
     // The generated code must not need the two names that these records take.
     let declaration = "type Default = { id: string, note: string? }
 type From = { id: string }
 type Page = { title: string, rows: Default[], best: From? }
+type Strip = { rows: bytes[], mask: bytes? }
+type Photo = { pixels: bytes, strips: Strip[] }
 module:
   async read(label: string) -> string
   read page(title: string) -> Page
+  async reverse(photo: bytes) -> Photo
 ";
     let manifest = format!(
         r#"{{"app":{{"name":"Meter","id":"org.example.meter"}},"packages":["local/{name}"]}}"#
@@ -179,6 +198,10 @@ module:
         app.join("rust-toolchain.toml"),
     )
     .unwrap();
+    let mut declaration = declaration.to_owned();
+    if streams {
+        declaration.push_str("  stream samples(mode: string): number lossless(2)\n  stream newest: number latest-value\n  stream recent: number loss-tolerant(2)\n");
+    }
     fs::write(dir.join("module.contract"), declaration).unwrap();
     fs::write(dir.join("rust/lib.rs"), provider).unwrap();
     let schema = local::interface(app, &format!("local/{name}")).unwrap();
@@ -193,22 +216,22 @@ fn an_unsupported_declaration_points_to_a_swift_provider_of_the_host() {
     let module = app.path().join("modules/meter");
     fs::write(
         module.join("module.contract"),
-        "module:\n  stream readings: string latest-value\n",
+        "module:\n  value readings: string\n",
     )
     .unwrap();
     let schema = local::interface(app.path(), "local/meter").unwrap();
     for (host, folder) in [(Target::Ios, "ios/"), (Target::Macos, "macos/")] {
         let Err(error) = Library::new(&schema, host, module.join("rust"), BTreeSet::new()) else {
-            panic!("a Rust provider accepted a stream");
+            panic!("a Rust provider accepted a published value");
         };
-        for part in ["streams", "local/meter", "Swift", folder] {
+        for part in ["published values", "local/meter", "Swift", folder] {
             assert!(error.contains(part), "{error}");
         }
     }
 }
 
 const PROVIDER: &str = r#"
-use super::api::{Context, Default, Operations, Page, PageArgs, ReadArgs};
+use super::api::{Context, Default, Operations, Page, PageArgs, Photo, ReadArgs, ReverseArgs, Strip};
 
 #[derive(Default)]
 pub struct Provider;
@@ -237,8 +260,79 @@ impl Operations for Provider {
         let rows = vec![row("a", None), row("b", Some("new"))];
         Ok(Page { title: args.title, rows, best: None })
     }
+
+    fn reverse(&mut self, _: &Context, args: ReverseArgs) -> Result<Photo, String> {
+        let mut pixels = args.photo;
+        pixels.reverse();
+        let rows = vec![vec![], pixels.iter().copied().take(2).collect()];
+        let strips = vec![
+            Strip { rows, mask: None },
+            Strip { rows: vec![], mask: Some(vec![]) },
+        ];
+        Ok(Photo { pixels, strips })
+    }
 }
 "#;
+
+#[cfg(target_os = "macos")]
+fn streaming_provider() -> String {
+    PROVIDER.replace("impl Operations for Provider {", r#"
+use super::api::{Sender, SamplesArgs, NewestArgs, RecentArgs};
+impl Operations for Provider {
+    fn samples(&mut self, _: &Context, args: SamplesArgs, sender: Sender<f64>) -> Result<(), String> {
+        match args.mode.as_str() {
+            "invalid" => {
+                let (closed, hook) = std::sync::mpsc::channel();
+                sender.on_close(move || closed.send(()).unwrap());
+                sender.send(f64::NAN)?;
+                let _ = sender.send(2.);
+                hook.recv_timeout(std::time::Duration::from_secs(30)).unwrap();
+                assert!(sender.closed() && sender.send(3.).is_err());
+            }
+            "empty" => return Ok(()),
+            "fail" => return Err("offline".into()),
+            "panic" => {
+                std::thread::spawn(move || {
+                    sender.send(7.).unwrap();
+                    panic!("sender stopped");
+                });
+            }
+            "burst" => for i in 1..=10 { sender.send(i as f64)?; },
+            _ => {
+                let (closed, hook) = std::sync::mpsc::channel();
+                let waiting = format!("{}.waiting", args.mode);
+                sender.on_close(move || {
+                    unsafe extern "C" { fn pthread_main_np() -> i32; }
+                    // SAFETY: Darwin accepts this query on any thread.
+                    assert_eq!(unsafe { pthread_main_np() }, 0);
+                    std::fs::write(&waiting, "").unwrap();
+                    while std::path::Path::new(&waiting).exists() {
+                        std::thread::sleep(std::time::Duration::from_millis(50));
+                    }
+                    closed.send(()).unwrap();
+                });
+                std::thread::spawn(move || {
+                    while sender.send(1.).is_ok() {}
+                    hook.recv().unwrap();
+                    assert!(sender.closed());
+                    std::fs::write(args.mode, "closed").unwrap();
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn newest(&mut self, _: &Context, _: NewestArgs, sender: Sender<f64>) -> Result<(), String> {
+        for i in 1..=10 { sender.send(i as f64)?; }
+        Ok(())
+    }
+
+    fn recent(&mut self, _: &Context, _: RecentArgs, sender: Sender<f64>) -> Result<(), String> {
+        for i in 1..=10 { sender.send(i as f64)?; }
+        Ok(())
+    }
+"#)
+}
 
 #[cfg(target_os = "macos")]
 const HOST: &str = r#"
@@ -264,10 +358,33 @@ static void call(void (*call)(Worker *, uint64_t, const uint8_t *, size_t, const
 int main(void) {
   Worker *first = exact_module_LocalFirst_open(NULL, 0);
   Worker *second = exact_module_LocalSecond_open(NULL, 0);
+  struct exact_reader *recent = exact_module_LocalFirst_start(first, 2, (void *)"recent", 6, (void *)"{}", 2, 2, false);
+  struct exact_reader *newest = exact_module_LocalFirst_start(first, 3, (void *)"newest", 6, (void *)"{}", 2, 1, false);
+  // The read runs after both bursts, before the first value is taken.
   call(exact_module_LocalFirst_call, first, "read", "{\"label\":\"a\"}");
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  for (int i = 0; i < 3; ++i) {
+    exact_module_LocalFirst_next(i < 2 ? recent : newest, done, reply);
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  }
+  // A bad number ends the reader even without Swift stopping it.
+  const char *fields = "{\"mode\":\"invalid\"}";
+  struct exact_reader *invalid = exact_module_LocalFirst_start(
+      first, 4, (void *)"samples", 7, (void *)fields, strlen(fields), 2, true);
+  for (int i = 0; i < 2; ++i) {
+    exact_module_LocalFirst_next(invalid, done, reply);
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+  }
+  exact_module_LocalFirst_free(invalid);
+  exact_module_LocalFirst_free(recent);
+  exact_module_LocalFirst_free(newest);
   call(exact_module_LocalSecond_call, second, "read", "{\"label\":\"b\"}");
   call(exact_module_LocalSecond_call, second, "read", "{\"label\":\"panic\"}");
   call(exact_module_LocalFirst_call, first, "page", "{\"title\":\"c\"}");
+  call(exact_module_LocalFirst_call, first, "reverse", "{\"photo\":\"AAH/\"}");
+  call(exact_module_LocalFirst_call, first, "reverse", "{\"photo\":\"\"}");
+  // Another base64 form of one zero byte.
+  call(exact_module_LocalFirst_call, first, "reverse", "{\"photo\":\"AB==\"}");
   call(exact_module_LocalFirst_call, first, "read", "{\"label\":\"panic\"}");
   exact_module_LocalFirst_close(first);
   exact_module_LocalSecond_close(second);
@@ -348,17 +465,22 @@ rustflags = [\"-Cpanic=abort\"]
     let mut header = String::new();
     let mut args = vec!["clang".to_owned(), "-O1".into(), "-lc++".into()];
     for (name, module) in [("first", "LocalFirst"), ("second", "LocalSecond")] {
-        let mut source = PROVIDER.replace("NAME", name);
+        let mut source = if name == "first" {
+            streaming_provider()
+        } else {
+            PROVIDER.to_owned()
+        }
+        .replace("NAME", name);
         if name == "first" {
             source = source.replace(
                 "assert_ne!",
                 "labels::check(&args.label);\n        assert_ne!",
             );
         }
-        let library = library(app, name, &source);
+        let library = library_with_streams(app, name, &source, name == "first");
         let (archive, libraries) = library.archive(module, app, target, "13.0").unwrap();
         let object = app.join(name).with_extension("o");
-        isolate(&archive, target, "13.0", module, &object).unwrap();
+        isolate(&archive, target, "13.0", module, &object, name == "first").unwrap();
         // The app's own Rust core brings a third standard library.
         let core = ["-u", UNWINDER, "-exported_symbol", UNWINDER];
         world::prelink(&archive, target, Some("13.0"), &core, &app.join("core.o")).unwrap();
@@ -369,10 +491,15 @@ rustflags = [\"-Cpanic=abort\"]
         let mut expected = ["call", "cancel", "close", "open"]
             .map(|call| format!("_exact_module_{module}_{call}"))
             .to_vec();
+        if name == "first" {
+            expected.extend(
+                ["start", "next", "stop", "free"].map(|n| format!("_exact_module_{module}_{n}")),
+            );
+        }
         expected.push(UNWINDER.into());
         expected.sort();
         assert_eq!(exports.unwrap().lines().collect::<Vec<_>>(), expected);
-        header.push_str(&HEADER.replace("ModuleName", module));
+        header.push_str(&library.header(module));
         args.push(object.display().to_string());
         args.extend(libraries.split_whitespace().map(str::to_owned));
     }
@@ -409,9 +536,17 @@ int objc(void) {
     assert_eq!(
         crate::run(&path("host"), &[]).unwrap().trim_end(),
         r#"0 "first: a from a file"
+0 9
+0 10
+0 10
+1 invalid number in the result
+1 provider retired
 0 "second: b from a file"
 1 provider panicked
 0 {"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"c"}
+0 {"pixels":"/wEA","strips":[{"mask":null,"rows":["","/wE="]},{"mask":"","rows":[]}]}
+0 {"pixels":"","strips":[{"mask":null,"rows":["",""]},{"mask":"","rows":[]}]}
+1 invalid module field
 1 provider panicked
 5 6"#
     );
@@ -491,15 +626,23 @@ import ExactAppModules
 
 extension ExactSDKHost: ModuleServiceLifetime {}
 
+@MainActor final class Calls {
+  var begun = 0
+}
+
 @main @MainActor struct Host {
   static func main() async throws {
+    alarm(60)
+    let calls = Calls()
     let owner = NSObject()
-    let host = AppModuleHost.owned(by: owner)
-    @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String]) async throws -> Data {
+    var host = AppModuleHost.owned(by: owner)
+    @MainActor func invoke(_ id: UInt64, _ method: String, _ args: [String: String],
+      _ publish: @MainActor (Data) -> Bool = { _ in true }) async throws -> Data {
+      calls.begun += 1
       let context = CallContext(sessionId: 1, generation: 1, owner: 1, requestId: id,
         origin: .app, userActivation: false, foreground: true)
       let input = try JSONEncoder().encode(args)
-      return try await invokeAppModule(host, "local/module-class." + method, context, input)
+      return try await invokeAppModule(host, "local/module-class." + method, context, input, publish)
     }
     @MainActor func call(_ id: UInt64, _ label: String) async throws -> String {
       let result = try await invoke(id, "read", ["label": label])
@@ -509,6 +652,14 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     let page = try await invoke(1, "page", ["title": "news"])
     precondition(String(decoding: page, as: UTF8.self) ==
       #"{"best":null,"rows":[{"id":"a","note":null},{"id":"b","note":"new"}],"title":"news"}"#)
+    struct Strip: Decodable { let rows: [Data]; let mask: Data? }
+    struct Photo: Decodable { let pixels: Data; let strips: [Strip] }
+    let all = Data(0...255)
+    let reversed = try JSONDecoder().decode(
+      Photo.self, from: await invoke(1, "reverse", ["photo": all.base64EncodedString()]))
+    precondition(reversed.pixels == Data(all.reversed()) && reversed.strips.count == 2)
+    precondition(reversed.strips[0].rows == [Data(), Data([255, 254])])
+    precondition(reversed.strips[0].mask == nil && reversed.strips[1].mask == Data())
     let folder = try await call(2, "folder")
     #if os(macOS)
       let place = "org.example.meter/modules/module-class"
@@ -517,9 +668,9 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     #endif
     let expected = URL.applicationSupportDirectory.appending(path: place)
     precondition(folder == expected.path(percentEncoded: false))
-    // Keep the worker occupied. Only the refusal can arrive before cancellation.
+    // The first of these calls keeps the worker, so the others wait.
     try await withThrowingTaskGroup(of: Void.self) { group in
-      for ticket: UInt64 in 3...35 {
+      for ticket: UInt64 in 3...102 {
         group.addTask {
           do {
             _ = try await call(ticket, "wait")
@@ -529,18 +680,47 @@ extension ExactSDKHost: ModuleServiceLifetime {}
           }
         }
       }
-      do {
-        try await group.next()
-        fatalError("missing busy refusal")
-      } catch ModuleCallError.busy(let resource) {
-        precondition(resource == "module-class")
-      }
+      while calls.begun < 102 { await Task.yield() }
       group.cancelAll()
       try await group.waitForAll()
     }
-    let answer = try await call(36, "next")
+    let answer = try await call(103, "next")
     precondition(answer == "NAME: next")
-    for (id, label, reason) in [(37, "panic", "provider panicked"), (38, "later", "provider retired")] {
+    var values = [String]()
+    let last = try await invoke(110, "samples", ["mode": "burst"]) {
+      values.append(String(decoding: $0, as: UTF8.self))
+      return true
+    }
+    precondition(values == (1...10).map(String.init) && last == Data("10".utf8))
+    // Suppress frames and timers until the final flush. A direct publisher
+    // would skip the scheduling request even if Rust coalesced the whole burst.
+    let scheduled = AsyncStream<Void>.makeStream()
+    host.forEachModule { $0.context.isLive = { scheduled.continuation.yield(()); return false } }
+    var published = [Data]()
+    let newest = try await invoke(111, "newest", [:]) {
+      published.append($0)
+      return true
+    }
+    host.forEachModule { $0.context.isLive = nil }
+    scheduled.continuation.finish()
+    var requests = scheduled.stream.makeAsyncIterator()
+    let requested = await requests.next() != nil
+    precondition(requested && published == [last] && newest == last)
+    published.removeAll()
+    let recent = try await invoke(112, "recent", [:]) {
+      published.append($0)
+      return true
+    }
+    precondition(published.suffix(2) == [Data("9".utf8), last] && recent == last)
+    let final = try await invoke(113, "samples", ["mode": "panic"])
+    precondition(final == Data("7".utf8))
+    for (mode, error) in [("empty", "empty stream"), ("fail", "offline")] {
+      do {
+        _ = try await invoke(114, "samples", ["mode": mode])
+        fatalError("missing stream refusal")
+      } catch ModuleCallError.declaredRefusal(let reason) { precondition(reason == error) }
+    }
+    for (id, label, reason) in [(104, "panic", "provider panicked"), (105, "later", "provider retired")] {
       do {
         _ = try await call(UInt64(id), label)
         fatalError("missing refusal")
@@ -553,6 +733,30 @@ extension ExactSDKHost: ModuleServiceLifetime {}
     precondition(instance != nil)
     AppModuleHost.detach(from: owner)
     precondition(instance == nil)
+    host = AppModuleHost.owned(by: owner)
+    for id: UInt64 in 120...121 {
+      let path = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+      var received = false
+      let subscription = Task {
+        try await invoke(id, "samples", ["mode": path.path]) { _ in
+          received = true
+          return true
+        }
+      }
+      while !received { await Task.yield() }
+      let reply = try await call(122, "open")
+      precondition(reply == "NAME: open")
+      if id == 120 { subscription.cancel() }
+      else { AppModuleHost.detach(from: owner) }
+      // Only this task can release the hook, after cancel or detach returns.
+      for marker in [path.appendingPathExtension("waiting"), path] {
+        while !FileManager.default.fileExists(atPath: marker.path) {
+          try await Task.sleep(for: .milliseconds(50))
+        }
+        try FileManager.default.removeItem(at: marker)
+      }
+      _ = await subscription.result
+    }
     print("retired")
   }
 }
@@ -585,7 +789,7 @@ fn a_rust_provider_answers_on_a_mac() {
 /// A program without windows that calls the module of `app` through its generated Swift.
 #[cfg(target_os = "macos")]
 fn swift_host(app: &Path, host: Target) -> PathBuf {
-    library(app, "module-class", PROVIDER);
+    library_with_streams(app, "module-class", &streaming_provider(), true);
     let entry = app.join("app.contract");
     fs::write(
         &entry,
@@ -939,10 +1143,39 @@ static OPEN: extern \"C\" fn() = open;
     let target = "aarch64-apple-darwin";
     let (archive, libraries) = library.archive("LocalNotes", app, target, "13.0").unwrap();
     let path = |name: &str| app.join(name).display().to_string();
-    isolate(&archive, target, "13.0", "LocalNotes", &app.join("notes.o")).unwrap();
+    isolate(
+        &archive,
+        target,
+        "13.0",
+        "LocalNotes",
+        &app.join("notes.o"),
+        false,
+    )
+    .unwrap();
     let mut args = strings(&["clang", "-Wl,-dead_strip", "-o", &path("host")]);
     args.extend([path("host.c"), path("notes.o")]);
     args.extend(libraries.split_whitespace().map(str::to_owned));
     crate::run("xcrun", &args).unwrap();
     assert_eq!(crate::run(&path("host"), &[]).unwrap(), "opened\nopened");
+}
+
+#[test]
+fn a_rust_provider_cannot_run_at_launch() {
+    let app = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"name":"Notes","id":"org.example.notes"},"packages":["local/notes"],"grants":["app.launch"]}"#;
+    let source = "use read from \"local/notes\"\n\ncomponent App:\n  resource word = read(label=\"tea\") as shape string\n  view:\n    text word\n";
+    let module = "module:\n  requires app.launch\n  read read(label: string) -> string\n";
+    write(
+        app.path(),
+        &[
+            ("app.json", manifest),
+            ("app.contract", source),
+            ("modules/notes/module.contract", module),
+            ("modules/notes/rust/lib.rs", PROVIDER),
+        ],
+    );
+    let plan = contract::compile_path(&app.path().join("app.contract")).unwrap();
+    let error = super::super::local::ios(&plan, app.path()).err().unwrap();
+    let expected = "local/notes requires app.launch, which needs a provider written in Swift";
+    assert_eq!(error, expected);
 }

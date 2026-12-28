@@ -50,9 +50,11 @@ fn a_route_says_it_has_no_bar_and_the_word_reaches_the_host() {
     assert_eq!(bar("route-home").as_deref(), Some("auto"));
     assert_eq!(bar("route-viewer").as_deref(), Some("none"));
     // A literal on every route, and none at all (the default).
-    for route in ["navigationBar=\"none\"", "navigationBar=\"auto\"", ""] {
-        contract::compile(&stack("", route, "")).unwrap_or_else(|e| panic!("{route}: {e}"));
+    for word in ["none", "auto", "transparent", "clear", "opaque"] {
+        contract::compile(&stack("", &format!("navigationBar=\"{word}\""), ""))
+            .unwrap_or_else(|e| panic!("{word}: {e}"));
     }
+    contract::compile(&stack("", "", "")).unwrap();
 }
 
 #[test]
@@ -121,7 +123,7 @@ fn a_header_button_that_presses_nothing_is_named() {
     );
     assert!(says.contains("give it `role=\"status\"`"), "{says}");
     assert!(
-        says.contains("say `navigationBar=\"none\"` on the route's element and draw the row yourself (docs/recipes/chat-header.md"),
+        says.contains("say `navigationBar=\"none\"` on the route's element and draw the row yourself (`contract vocab chat-header`"),
         "{says}"
     );
     // A disabled one is UIKit's disabled bar item, shown dimmed: no warning.
@@ -158,6 +160,26 @@ fn a_symbol_beside_the_heading_in_its_row_is_the_titles() {
     assert!(unplaced(header("box display=\"flex\"", "symbol:add", "")).is_empty());
     assert_eq!(unplaced(header("column", "symbol:add", "")), [11]);
     assert_eq!(unplaced(header("row", "photo.png", "")), [11]);
+    let mark = header("row", "assets/mark.png", "").replace(".png\"", ".png\" alt=\"\"");
+    assert!(unplaced(mark.clone()).is_empty());
+    assert_eq!(unplaced(mark.replace("alt=\"\"", "alt=\"Profile\"")), [11]);
+    assert_eq!(unplaced(mark.replace("aria-level=2", "aria-level=1")), [11]);
+    for attr in ["row", "alt=\"\"", "aria-level=2"] {
+        assert!(unplaced(mark.replace(attr, &format!("{attr} display=\"none\""))).is_empty());
+    }
+    let pair = "  row\n    image \"assets/mark.png\" alt=\"\"\n    h2 \"Library\"";
+    let styled = |style: &str, header: &str| {
+        let src = format!("style Title\n  {style}\n{}", route(header));
+        let (result, warnings) = contract::compile_warned(&src);
+        result.unwrap();
+        warnings.iter().any(|w| w.id == "lower-header-unplaced")
+    };
+    assert!(styled(
+        "text-align=\"start\"",
+        &format!("{pair} class=Title")
+    ));
+    let hidden = pair.replace("row", "row class=Title");
+    assert!(!styled("display=\"none\"", &format!("{hidden}\n{pair}")));
     let beside = "\n              text \"draft\"";
     assert_eq!(
         unplaced(header("row", "symbol:add", beside)),
@@ -590,7 +612,140 @@ fn a_header_can_require_the_navigation_bar() {
         let error = contract::compile(&source).unwrap_err();
         assert!(error.message.contains(why), "{to}: {error}");
     }
-    let routeless = "component App:\n  view:\n    header requires=\"navigation-bar\":\n      text \"A\" role=\"heading\"\n";
-    let error = contract::compile(routeless).unwrap_err();
+    let unrouted =
+        bars(screen, header).replace("      outlet", "      Bar(title=\"Home\")\n      outlet");
+    let error = contract::compile(&unrouted).unwrap_err();
     assert!(error.message.contains("no route holds it"), "{error}");
+    // Without `routes` a release build links no bar, whatever the keys say.
+    for view in [
+        "header requires=\"navigation-bar\":\n      text \"A\" role=\"heading\"\n",
+        "main navigationKey=\"home\":\n      column navigationKey=\"home\":\n        header requires=\"navigation-bar\":\n          text \"A\" role=\"heading\"\n",
+    ] {
+        let error = contract::compile(&format!("component App:\n  view:\n    {view}")).unwrap_err();
+        assert!(error.message.contains("declares no `routes`"), "{error}");
+    }
+}
+
+const TOOLS: &str = "          row role=\"toolbar\" toolbarPlacement=\"bottom\" aria-label=\"Actions\"\n            button \"Delete\" press=go\n";
+const DIALOG: &str =
+    "          dialog aria-label=\"Delete draft?\"\n            text \"Confirm\"\n";
+
+fn toolbar_warnings(source: &str, host: &str) -> Vec<contract::CompileError> {
+    let report = contract::CompileSession::new().check_path_source_for_target(
+        std::path::Path::new("app.contract"),
+        source,
+        Some(host),
+    );
+    assert!(report.ok, "{source}\n{:?}", report.diagnostics);
+    report
+        .diagnostics
+        .into_iter()
+        .map(|d| d.error)
+        .filter(|w| w.id == "lower-toolbar-order")
+        .collect()
+}
+
+#[test]
+fn a_bottom_toolbar_needs_to_end_the_route() {
+    let page = route("  h1 \"Edit\"");
+    let footer = "          text \"Footer\"\n";
+    let unkeyed = page.replace("navigationKey=`${top(nav).id}`", "navigationBack=\"back\"");
+    let source = format!("{unkeyed}{TOOLS}{DIALOG}");
+    let warnings = toolbar_warnings(&source, "ios");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(contract::warning_rank(&warnings[0]), 0);
+    assert_eq!(warnings[0].span.line, page.lines().count() as u32 + 1);
+    assert!(warnings[0].message.contains("Move the `dialog` above"));
+    for host in ["android", "macos", "web"] {
+        assert!(toolbar_warnings(&source, host).is_empty(), "{host}");
+    }
+    for tail in [footer.to_owned(), format!("{DIALOG}{footer}")] {
+        let warnings = toolbar_warnings(&format!("{page}{TOOLS}{tail}"), "ios");
+        assert_eq!(warnings.len(), 1);
+        assert!(!warnings[0].message.contains("dialog"));
+    }
+    assert!(toolbar_warnings(&format!("{page}{DIALOG}{TOOLS}"), "ios").is_empty());
+    let choice = format!("          if n > 0\n  {footer}");
+    assert!(toolbar_warnings(&format!("{page}{TOOLS}{choice}"), "ios").is_empty());
+    for (tail, remedy) in [
+        (DIALOG, "Move the dialogs above"),
+        (&choice, "Move the `dialog` above"),
+    ] {
+        let warnings = toolbar_warnings(&format!("{source}{tail}"), "ios");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.contains(remedy), "{warnings:?}");
+    }
+}
+
+#[test]
+fn an_outlet_checks_only_the_screen_root() {
+    let screen = r#"column:
+      row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+        button "Delete" press=flip
+      dialog aria-label="Delete draft?":
+        text "Confirm""#;
+    let app = |view| bars(view, "header:\n      h1 title");
+    let warnings = toolbar_warnings(&app(screen), "ios");
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].message.contains("Move the `dialog` above"));
+    let nested = format!("column:\n      {}", screen.replace('\n', "\n  "));
+    assert!(toolbar_warnings(&app(&nested), "ios").is_empty());
+}
+
+#[test]
+fn hiding_the_navigation_bar_keeps_the_bottom_toolbar() {
+    let page = route("  h1 \"Edit\"").replace("inset=0", "inset=0 navigationBar=\"none\"");
+    assert_eq!(
+        toolbar_warnings(&format!("{page}{TOOLS}{DIALOG}"), "ios").len(),
+        1
+    );
+}
+
+#[test]
+fn a_navigation_root_can_sit_inside_a_wrapper() {
+    let source = r#"routes nav:
+  home "/"
+component App:
+  view:
+    column:
+      main navigationBack="back":
+        for e in stack(nav) key=e.id:
+          column navigationKey=`${e.id}`:
+            row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+              button "Delete" commandfor="ask" command="show-modal"
+            dialog id="ask" aria-label="Delete draft?":
+              button "Cancel" commandfor="ask" command="close"
+"#;
+    assert_eq!(toolbar_warnings(source, "ios").len(), 1);
+}
+
+#[test]
+fn a_hidden_or_authored_toolbar_needs_no_reordering() {
+    let page = route("  h1 \"Edit\"");
+    let tools = TOOLS.replace("row ", "row class=Off ");
+    for name in ["display", "appearance"] {
+        let source = format!("style Off\n  {name}=\"none\"\n{page}{tools}{DIALOG}");
+        assert!(toolbar_warnings(&source, "ios").is_empty(), "{name}");
+    }
+    let visible = tools.replace("class=Off", "class=Off display=\"flex\"");
+    assert_eq!(
+        toolbar_warnings(&format!("{OFF}{page}{visible}{DIALOG}"), "ios").len(),
+        1
+    );
+}
+
+#[test]
+fn let_and_style_blocks_keep_the_toolbar_and_dialog_as_siblings() {
+    let page = route("  h1 \"Edit\"");
+    let local = "          let label = \"Delete\"\n";
+    let tools = TOOLS.replace("\"Delete\"", "label");
+    let styled = "          with style(color=\"red\"):\n            dialog aria-label=\"Delete draft?\":\n              text \"Confirm\"\n";
+    for body in [
+        format!("{local}{tools}{DIALOG}"),
+        format!("{TOOLS}{styled}"),
+    ] {
+        let warnings = toolbar_warnings(&format!("{page}{body}"), "ios");
+        assert_eq!(warnings.len(), 1, "{body}");
+        assert!(warnings[0].message.contains("Move the `dialog` above"));
+    }
 }

@@ -2,9 +2,8 @@
 //!
 //! Keeps at most `RAM_CAP` (1,024) explanatory provenance records in RAM, spilling
 //! evicted records into a two-segment on-disk FIFO ring capped strictly at
-//! `DISK_CAP_BYTES` (16 MiB) inside an exclusively created `0700` directory accessed
-//! solely through a retained directory descriptor with `O_NOFOLLOW | O_CLOEXEC` and
-//! `0600` files.
+//! `DISK_CAP_BYTES` (16 MiB). The session holds each segment by its anonymous
+//! file handle, so no path is reopened or shared with another session.
 //!
 //! Fixed-size Bloom filters bound retained retirement metadata to constant memory
 //! (132 KiB total regardless of holder churn or restore count), preventing both
@@ -12,19 +11,10 @@
 //! `StaleGeneration` refusal unconditional with zero disk I/O on the hot path.
 use crate::api::{self, ProvenanceExpired};
 use exact_engine_api::{CapabilityInfo, Kind, Recovery, Ticket};
-use rustix::{
-    fs::{fstat, openat, unlinkat, AtFlags, FileType, Mode, OFlags},
-    io::Errno,
-};
 use std::{
-    collections::{hash_map::RandomState, BTreeMap, HashMap, VecDeque},
-    fs::{self, DirBuilder, File},
-    hash::{BuildHasher, Hasher},
-    io::{Read, Write},
-    os::unix::fs::DirBuilderExt,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{SystemTime, UNIX_EPOCH},
+    collections::{BTreeMap, HashMap, VecDeque},
+    fs::File,
+    io::{Read, Seek, SeekFrom, Write},
 };
 
 pub(crate) const RAM_CAP: usize = 1_024;
@@ -37,8 +27,6 @@ const EXPIRED_BLOOM_WORDS: usize = 2_048;
 /// 2 KiB fixed bitset (16,384 bits) per active/older spill segment tracking exact `(ticket, gen)`
 /// pairs written to that segment so corrupt newer segments conservatively block stale older reads.
 const SEGMENT_BLOOM_WORDS: usize = 256;
-
-static SPILL_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone)]
 pub(crate) struct Abandoned {
@@ -67,7 +55,8 @@ enum SpillScan {
 }
 
 #[derive(Default)]
-struct SegmentStats {
+struct Segment {
+    file: Option<File>,
     bytes: u64,
     count: u64,
     pairs: FixedBloom<SEGMENT_BLOOM_WORDS>,
@@ -146,12 +135,6 @@ impl<const WORDS: usize> FixedBloom<WORDS> {
             .into_iter()
             .all(|bit| (bits[(bit / 64) as usize] & (1u64 << (bit % 64))) != 0)
     }
-
-    fn clear(&mut self) {
-        if let Some(bits) = self.bits.as_deref_mut() {
-            bits.fill(0);
-        }
-    }
 }
 
 fn kind_tag(kind: Kind) -> u8 {
@@ -178,21 +161,6 @@ fn expired_pair_key(ticket: Ticket, generation: u64) -> [u8; 16] {
     buf[0..8].copy_from_slice(&ticket.to_le_bytes());
     buf[8..16].copy_from_slice(&generation.to_le_bytes());
     buf
-}
-
-struct SpillHandle {
-    path: PathBuf,
-    dir_fd: File,
-}
-
-impl Drop for SpillHandle {
-    fn drop(&mut self) {
-        // Only remove files and the directory we exclusively created.
-        for name in ["abandoned-0.jsonl", "abandoned-1.jsonl"] {
-            let _ = unlinkat(&self.dir_fd, name, AtFlags::empty());
-        }
-        let _ = fs::remove_dir(&self.path);
-    }
 }
 
 #[derive(Default)]
@@ -233,10 +201,9 @@ pub(crate) struct AbandonedStore {
     lost: TicketBlooms,
     spill_seq: u64,
     last_lost_seq: u64,
-    spill: Option<SpillHandle>,
     spill_disabled: bool,
     active_segment: usize,
-    segments: [SegmentStats; 2],
+    segments: [Segment; 2],
     spill_buf: Vec<u8>,
 }
 
@@ -258,10 +225,9 @@ impl AbandonedStore {
             lost: TicketBlooms::default(),
             spill_seq: 0,
             last_lost_seq: 0,
-            spill: None,
             spill_disabled: false,
             active_segment: 0,
-            segments: [SegmentStats::default(), SegmentStats::default()],
+            segments: [Segment::default(), Segment::default()],
             spill_buf: Vec::new(),
         }
     }
@@ -416,55 +382,6 @@ impl AbandonedStore {
         self.spill_to_disk(&entry);
     }
 
-    fn ensure_spill(&mut self) -> bool {
-        if self.spill.is_some() {
-            return true;
-        }
-        let base = std::env::temp_dir();
-        let pid = std::process::id();
-        for attempt in 0..32u32 {
-            let seq = SPILL_COUNTER.fetch_add(1, Ordering::Relaxed);
-            let mut h1 = RandomState::new().build_hasher();
-            let mut h2 = RandomState::new().build_hasher();
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .map_or(0, |d| d.as_nanos());
-            h1.write_u128(nanos);
-            h1.write_u64(seq);
-            h2.write_u32(pid);
-            h2.write_u32(attempt);
-            let path = base.join(format!(
-                "exact-abandoned-{:016x}{:016x}",
-                h1.finish(),
-                h2.finish()
-            ));
-            let mut builder = DirBuilder::new();
-            builder.mode(0o700);
-            match builder.create(&path) {
-                Ok(()) => {
-                    let flags =
-                        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-                    if let Ok(fd) = openat(rustix::fs::CWD, &path, flags, Mode::empty()) {
-                        self.spill = Some(SpillHandle {
-                            path,
-                            dir_fd: File::from(fd),
-                        });
-                        return true;
-                    }
-                    let _ = fs::remove_dir(&path);
-                    break;
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(_) => break,
-            }
-        }
-        false
-    }
-
-    fn segment_name(index: usize) -> &'static str {
-        ["abandoned-0.jsonl", "abandoned-1.jsonl"][index]
-    }
-
     fn visit_segment_records(
         &self,
         index: usize,
@@ -477,23 +394,13 @@ impl AbandonedStore {
         if seg.bytes > (self.disk_cap_bytes / 2).max(1) {
             return Err(());
         }
-        let spill = self.spill.as_ref().ok_or(())?;
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK;
-        let fd = openat(
-            &spill.dir_fd,
-            Self::segment_name(index),
-            flags,
-            Mode::empty(),
-        )
-        .map_err(|_| ())?;
-        let st = fstat(&fd).map_err(|_| ())?;
-        if FileType::from_raw_mode(st.st_mode) != FileType::RegularFile
-            || u64::try_from(st.st_size).ok() != Some(seg.bytes)
-        {
+        let mut file = seg.file.as_ref().ok_or(())?;
+        if file.metadata().map_err(|_| ())?.len() != seg.bytes {
             return Err(());
         }
+        file.rewind().map_err(|_| ())?;
         let mut buf = Vec::with_capacity((seg.bytes as usize).saturating_add(1));
-        let read = File::from(fd)
+        let read = file
             .take(seg.bytes.saturating_add(1))
             .read_to_end(&mut buf)
             .map_err(|_| ())?;
@@ -528,43 +435,23 @@ impl AbandonedStore {
         if self.segments[self.active_segment].bytes + line_len > half_cap {
             let next = 1 - self.active_segment;
             self.expire_segment_records(next)?;
-            let spill = self.spill.as_ref().expect("spill initialized");
-            match unlinkat(&spill.dir_fd, Self::segment_name(next), AtFlags::empty()) {
-                Ok(()) | Err(Errno::NOENT) => {}
-                Err(_) => return Err(()),
-            }
-            self.segments[next].bytes = 0;
-            self.segments[next].count = 0;
-            self.segments[next].pairs.clear();
+            self.segments[next] = Segment::default();
             self.active_segment = next;
         }
-        let prev_bytes = self.segments[self.active_segment].bytes;
-        let spill = self.spill.as_ref().expect("spill initialized");
-        let flags = OFlags::WRONLY
-            | OFlags::CREATE
-            | OFlags::APPEND
-            | OFlags::NOFOLLOW
-            | OFlags::CLOEXEC
-            | OFlags::NONBLOCK;
-        let fd = openat(
-            &spill.dir_fd,
-            Self::segment_name(self.active_segment),
-            flags,
-            Mode::from_bits_truncate(0o600),
-        )
-        .map_err(|_| ())?;
-        if fstat(&fd)
-            .map(|st| FileType::from_raw_mode(st.st_mode) != FileType::RegularFile)
-            .unwrap_or(true)
-        {
+        let seg = &mut self.segments[self.active_segment];
+        let prev_bytes = seg.bytes;
+        let slot = &mut seg.file;
+        let file = match slot {
+            Some(file) => file,
+            None => slot.insert(tempfile::tempfile().map_err(|_| ())?),
+        };
+        if file.seek(SeekFrom::End(0)).map_err(|_| ())? != prev_bytes {
             return Err(());
         }
-        let mut file = File::from(fd);
         if file.write_all(&self.spill_buf).is_err() {
             let _ = file.set_len(prev_bytes);
             return Err(());
         }
-        let seg = &mut self.segments[self.active_segment];
         seg.bytes += line_len;
         seg.count += 1;
         seg.pairs.insert(&expired_pair_key(ticket, generation));
@@ -591,8 +478,7 @@ impl AbandonedStore {
         let half_cap = self.disk_cap_bytes / 2;
         let encoded = !self.spill_disabled && self.encode_spill_line(entry, half_cap).is_ok();
         if encoded {
-            self.spill_disabled =
-                !self.ensure_spill() || self.append_spill(half_cap, ticket, generation).is_err();
+            self.spill_disabled = self.append_spill(half_cap, ticket, generation).is_err();
         }
         if !encoded || self.spill_disabled {
             self.last_lost_seq = self.spill_seq;
@@ -607,9 +493,6 @@ impl AbandonedStore {
         enum BestMatch {
             Full(api::Requested, u64),
             Oversized(u64),
-        }
-        if self.spill.is_none() {
-            return SpillScan::Absent;
         }
         let older = 1 - self.active_segment;
         let newer = self.active_segment;
@@ -820,10 +703,7 @@ mod tests {
         store.insert(make_entry(8, 3, "c"));
         assert_eq!(store.active_segment, 1);
         assert!(store.segments[0].count >= 1 && store.segments[1].count >= 1);
-        // Remove the newer segment out from under the spill directory to simulate read loss.
-        let spill = store.spill.as_ref().unwrap();
-        let newer_name = AbandonedStore::segment_name(store.active_segment);
-        unlinkat(&spill.dir_fd, newer_name, AtFlags::empty()).unwrap();
+        store.segments[store.active_segment].file = None;
         // Exact lookup for older generation still succeeds from intact older segment.
         assert!(matches!(
             store.lookup_why(7, Some(1)),
@@ -907,10 +787,7 @@ mod tests {
             assert_eq!(store.segments[0].count, 2);
             assert_eq!(store.segments[1].count, 1);
 
-            // Corrupt/remove the newer segment holding the superseding (7, 1) entry.
-            let spill = store.spill.as_ref().unwrap();
-            let newer_name = AbandonedStore::segment_name(store.active_segment);
-            unlinkat(&spill.dir_fd, newer_name, AtFlags::empty()).unwrap();
+            store.segments[store.active_segment].file = None;
 
             // Qualified lookup for (7, 1) must NOT silently return the stale record from segment 0.
             assert_eq!(
@@ -932,9 +809,7 @@ mod tests {
         store.insert(make_entry(11, 1, "first"));
         store.insert(make_entry(12, 1, "second"));
         assert_eq!(store.segments[0].count, 1);
-        let spill = store.spill.as_ref().unwrap();
-        let path = spill.path.join(AbandonedStore::segment_name(0));
-        let mut f = fs::OpenOptions::new().append(true).open(&path).unwrap();
+        let f = store.segments[0].file.as_mut().unwrap();
         f.write_all(b"extra-tampered-bytes\n").unwrap();
         assert_eq!(
             store.lookup_why(11, Some(1)),

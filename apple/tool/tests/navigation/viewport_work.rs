@@ -172,6 +172,52 @@ fn system_bars_follow_the_visible_route_and_presentation() -> Result<()> {
 }
 
 #[test]
+#[ignore = "reads UIKit controller preferences on an owned simulator"]
+fn fullscreen_defers_only_the_bottom_gesture_until_dismissed() -> Result<()> {
+    let contract = include_str!("gesture_edges.contract");
+    let app = "gesture-edges";
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        app,
+        &fixture(app, contract),
+    )?;
+    let mut device = Simulator::named(&format!("gesture-edges-{}", std::process::id()))?;
+    let record = super::walk(
+        &mut device,
+        &product,
+        "/",
+        &[
+            json!({"press":"Draw"}),
+            json!({"press":"Toggle"}),
+            json!({"press":"Toggle"}),
+            json!({"press":"Dismiss"}),
+        ],
+        "",
+    );
+    device.delete()?;
+    let record = record?;
+    let states = record["walk"].as_array().unwrap();
+    let expected = [None, Some(4), Some(0), Some(4), None];
+    assert_eq!(states.len(), expected.len());
+    for (i, (state, edges)) in states.iter().zip(expected).enumerate() {
+        assert_eq!(state["refusal"], "", "step {i}");
+        assert_eq!(state["gestureEdges"], 0, "presenter at step {i}");
+        assert_eq!(state["sheetEdges"].as_u64(), edges, "step {i}");
+        if edges.is_some() {
+            assert_eq!(state["presenterDetached"], true, "step {i}");
+            assert_eq!(state["sheetDarkContent"], true, "step {i}");
+            assert_eq!(state["sheetHomeHidden"], i == 2, "step {i}");
+            assert_eq!(state["sheetBarsHidden"], i == 2, "step {i}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn status_bar_sheet_text_clears_the_local_corners() {
     use exact_engine_api::*;
     // Shrink the label against each side so its intrinsic size exposes that side's padding.
@@ -531,7 +577,7 @@ fn duo_fullscreen_clears_the_window_and_restores_the_presenter() -> Result<()> {
         .as_array()
         .unwrap()
         .iter()
-        .find(|label| label["text"] == "Content edges")
+        .find(|label| label["text"] == "Content edges" && label["shown"] == true)
         .unwrap()["node"];
     for (index, state) in states.iter().enumerate() {
         let covered = index == 1;

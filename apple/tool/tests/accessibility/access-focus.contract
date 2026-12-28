@@ -1,0 +1,19 @@
+component App:
+  state log = ""
+  state note = "Keep this"
+  state bar = true
+  action visit(place: string, within: bool):
+    log = `${log}${place}${within ? "+" : "-"} `
+  action hide:
+    bar = false
+  view:
+    column padding=40 gap=12:
+      column gap=12 accessibilityfocuschange=visit("reader"):
+        if bar:
+          row role="group" aria-label="Pages" gap=12 accessibilityfocuschange=visit("bar"):
+            button "Previous" press=hide testId="previous"
+            button "Next" disabled=true testId="next"
+            text "Page 2" testId="page"
+        text "Article" testId="article"
+      input bind=note aria-label="Note" testId="note"
+      text log testId="log"

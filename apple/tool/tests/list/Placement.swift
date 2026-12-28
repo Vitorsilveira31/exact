@@ -71,7 +71,9 @@ final class Snapshot {
     var height: Float = 0
   }
   var wrappers = [UInt32: Node]()
+  var parents = [UInt32: UInt32]()
   func children(_ id: UInt32) -> [UInt32] {
+    if !parents.isEmpty { return parents.keys.filter { parents[$0] == id }.sorted() }
     if id == 7 { return wrappers.keys.sorted { wrappers[$0]!.y < wrappers[$1]!.y } }
     return wrappers[id] == nil ? [] : [id + 1]
   }
@@ -80,7 +82,7 @@ final class Snapshot {
   var row: ExactSceneScrollPlacement?
   var size = CGSize(width: 200, height: 600)
   func node(_ id: UInt32) -> Node? { id == 7 ? mounted : wrappers[id] }
-  func parent(_ id: UInt32) -> Int64 { wrappers[id] == nil ? -1 : 7 }
+  func parent(_ id: UInt32) -> Int64 { wrappers[id] == nil ? -1 : Int64(parents[id] ?? 7) }
   func row(_ id: UInt32, _ table: Table) -> ExactSceneScrollPlacement? { row }
 }
 @MainActor final class SessionView {
@@ -434,6 +436,33 @@ shrink(duringDrag: true)
 shrink(duringDrag: false)
 shrink(duringDrag: true, recycle: true)
 
+@MainActor func insertInCard() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  let slot = UIView(8)
+  scroll.subviews = [slot]
+  view.views[8] = slot
+  scroll.bounds.size.height = 200
+  scroll.contentSize.height = 1000
+  snapshot.parents = [8: 7, 9: 8, 10: 9, 11: 10, 12: 11]
+  for id: UInt32 in [8, 9, 10] { snapshot.wrappers[id] = .init(height: 1000) }
+  snapshot.wrappers[11] = .init(y: 80, height: 40)
+  beginListGestureHook(view, scroll)
+  scroll.contentOffset.y = 100
+  let next = ExactSceneScrollPlacement(sequence: 1, kind: 2, input_epoch: 1, run: 1, total: 0)
+  captureListPlacementsHook(view, Revision(scroll_placements: [next]))
+  snapshot.row = next
+  snapshot.wrappers[10]!.y += 8
+  snapshot.wrappers[11]!.y += 80
+  noteListPlacementsHook(view, Revision())
+  stageListPlacementsHook(view)
+  applyListPlacementsHook(view)
+  check(
+    scroll.contentOffset.y - slot.layer.position.y == 188, "the row in the card lost its offset")
+}
+insertInCard()
+
 // A delivery can arrive between two samples or while a reveal is animating.
 @MainActor func delivery() {
   let view = SessionView()
@@ -448,9 +477,11 @@ shrink(duringDrag: true, recycle: true)
   for i in 0..<5 {
     snapshot.wrappers[UInt32(i + 10)] = .init(y: 400 + 40 * Float(i), height: 40)
   }
-  func apply(_ seq: UInt32, _ deltas: [Float], _ total: Float, paid: CGFloat = 0) {
+  func apply(
+    _ seq: UInt32, _ deltas: [Float], _ total: Float, paid: CGFloat = 0, kind: UInt32 = 1
+  ) {
     let next = ExactSceneScrollPlacement(
-      sequence: seq, kind: 1, input_epoch: 1, run: 1, total: total)
+      sequence: seq, kind: kind, input_epoch: 1, run: 1, total: total)
     captureListPlacementsHook(view, Revision(scroll_placements: [next]))
     snapshot.row = next
     for (i, shift) in deltas.enumerated() { snapshot.wrappers[UInt32(i + 10)]!.y += shift }
@@ -465,9 +496,12 @@ shrink(duringDrag: true, recycle: true)
   check(shown == 420, "the first delivery counted rows under the bar")
   apply(2, Array(repeating: 104, count: 5), 80, paid: 24)
   check(shown == 524, "the native padding adjustment ran twice")
+  apply(3, Array(repeating: 0, count: 5), 140, kind: 2)
+  check(shown == 584, "rows that moved inside a section left the reader behind")
+  apply(4, Array(repeating: 0, count: 5), 80, kind: 2)
   scroll.adjustedContentInset.top = 0
   beginListGestureHook(view, scroll)
-  apply(3, [4000, 1600, 1600.00025, 1600.0005, 1600.00075], 1680)
+  apply(5, [4000, 1600, 1600.00025, 1600.0005, 1600.00075], 1680)
   check(abs(shown - 2124) < 0.01, "fractional rows split a majority")
   scroll.contentOffset.y = -1620
   boundListDragHook(view, scroll)
@@ -477,7 +511,7 @@ shrink(duringDrag: true, recycle: true)
   check(abs(shown - 1600) < 0.01 && row.layer.position.y == 0, "a reveal lost the shown origin")
   check(answers.last?.offset == shown, "the reveal acknowledged the old offset")
   scroll.contentOffset.y = 120
-  apply(4, Array(repeating: 80, count: 5), 1760)
+  apply(6, Array(repeating: 80, count: 5), 1760)
   check(shown == 120 && answers.last?.cancelled == true, "an edit interrupted a reveal")
   scroll.contentOffset.y = 0
   resumeListPlacementsHook(view, scroll)

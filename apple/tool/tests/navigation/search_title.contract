@@ -24,7 +24,9 @@ component App:
           column navigationKey=`${e.id}` navigationScroll="places" navigationBar="auto" position="absolute" inset=0 background-color="#ffffff":
             header:
               h1 "Places"
-              input type="search" position=(pinned ? "sticky" : "static") top=0 margin-top=8 value=query input=edit aria-label="Search" placeholder="Search places"
+              input type="search" list="cities" position=(pinned ? "sticky" : "static") top=0 margin-top=8 value=query input=edit aria-label="Search" placeholder="Search places"
               button "Toggle pin" press=toggle
+            datalist id="cities":
+              option "東京" value="東京" title="とうきょう"
             scroll id="places" flex=1 min-height=0 width="100%":
               text "First row" height=1200

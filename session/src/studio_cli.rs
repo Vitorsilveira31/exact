@@ -5,7 +5,7 @@ use exact_studio::api::{Bounds, Input, Op as BoardOp};
 pub fn studio(request: &Request) -> Outcome {
     let connected = app(request).and_then(|app| {
         if request.verb == "studio declare" {
-            start(&app, None)
+            start(&app, &[])
         } else {
             attach(&app)
         }

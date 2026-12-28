@@ -1,0 +1,163 @@
+use super::{root, strings, Path, PathBuf, SelectedPlan, HOST_SOURCES};
+
+pub(super) fn swift_imports(work: &Path) -> Vec<String> {
+    strings(&[
+        "-parse-as-library",
+        "-swift-version",
+        "5",
+        "-import-objc-header",
+        work.join("Bridge.h").to_str().unwrap(),
+        "-I",
+        work.to_str().unwrap(),
+        "-I",
+        root().join("apple/include").to_str().unwrap(),
+        "-I",
+        root().join("uniform/apple/include").to_str().unwrap(),
+    ])
+}
+
+pub(super) fn frameworks(s: &SelectedPlan) -> Vec<String> {
+    let mut names = vec!["AppKit", "CoreText", "QuartzCore", "Security"];
+    names.extend(s.archive_plan.images.then_some("ImageIO"));
+    names.extend(s.webview.then_some("WebKit"));
+    names.extend((s.audio || s.video || s.worlds).then_some("AVFoundation"));
+    names.extend(s.archive_plan.sounds.then_some("AVFAudio"));
+    names.extend(s.video_controls.then_some("AVKit"));
+    if s.worlds || s.uniform {
+        names.extend(["Metal", "MetalPerformanceShaders"]);
+    }
+    names.extend(s.worlds.then_some("GameController"));
+    names.extend(s.uniform.then_some("Accelerate"));
+    names
+        .into_iter()
+        .flat_map(|name| strings(&["-framework", name]))
+        .collect()
+}
+
+pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<PathBuf> {
+    let ws = root();
+    let dir = ws.join("host/macos/swift");
+    let mut sources: Vec<_> = HOST_SOURCES.iter().map(|f| dir.join(f)).collect();
+    // Swift can ignore the AppKit version in DragLinks and TabStrip after an unversioned
+    // canImport(AppKit) in Scene.swift or a package.
+    sources.extend([work.join("Links.swift"), work.join("Scene.swift")]);
+    sources.extend(calls.then(|| ws.join("apple/native-views/AppWorker.swift")));
+    let chrome = s.has_window_registry();
+    let shadow = s.box_shadow && s.native_hints;
+    let menus = s.has_menu_host();
+    let rules = chrome || menus || s.field || s.field_keys;
+    sources.extend(rules.then(|| dir.join("WorkspaceRules.swift")));
+    sources.extend(s.workspace.then(|| work.join("Workspace.swift")));
+    for (enabled, name) in [
+        (s.workspace, "Documents"),
+        (s.document, "PackageDocument"),
+        (calls, "Calls"),
+        (s.scroll, "Scroll"),
+        (s.scroll, "ScrollReports"),
+        (s.scroll, "ListPlacement"),
+        (s.scroll, "ListReader"),
+        (s.scroll, "RowRecycle"),
+        (s.router, "Router"),
+        (s.dialogs, "Dialogs"),
+        (menus, "Menus"),
+        (menus && !s.menu_shortcuts, "NoMenuShortcuts"),
+        (s.form_controls && s.native_hints, "FormControls"),
+        (shadow, "BoxShadow"),
+        (chrome, "Chrome"),
+        (s.toolbar_menus(), "ToolbarMenu"),
+        (s.field, "DragDrop"),
+        (s.origin && s.account.is_none(), "OriginStartup"),
+        (s.video, "VideoView"),
+        (s.video_controls, "VideoControls"),
+        (s.video_picture, "MacVideoPicture"),
+        (s.video_reports, "MacVideoReports"),
+        (s.worlds, "WorldView"),
+        (s.field, "Field"),
+        (s.field && s.recipient_fields, "Recipients"),
+        (s.tier2, "GlyphText"),
+        (s.uniform, "Uniform"),
+        (s.uniform, "DrawnTexts"),
+        (s.character_ranges, "CharacterRange"),
+        (s.definitions, "Definitions"),
+        (s.definitions && s.tier2, "GlyphDefinitions"),
+        (s.archive_plan.images, "Images"),
+        (s.vectors, "Vectors"),
+        (s.transport, "TransportHost"),
+        (s.clock, "Wake"),
+        (s.custom_fonts, "Fonts"),
+        (s.archive_plan.development, "ControlServer"),
+        (s.archive_plan.development, "ControlTrace"),
+    ] {
+        if enabled {
+            sources.push(dir.join(format!("{name}.swift")));
+        }
+    }
+    if let Some(account) = &s.account {
+        account.appkit_sources(&mut sources);
+    }
+    for (enabled, path) in [
+        (s.native_views, "apple/native-views/NativeViewHost.swift"),
+        (s.worker_engine, "apple/worker/CoreTextMeasure.swift"),
+        (s.tier2, "apple/selection/GlyphLayout.swift"),
+        (s.uniform, "apple/uniform/Pages.swift"),
+        (s.tier2, "apple/selection/GlyphInks.swift"),
+        (
+            s.tier2 && s.character_ranges,
+            "apple/selection/GlyphCharacter.swift",
+        ),
+        (
+            s.webview,
+            "modules/packages/webview/swift/ExactWebView.swift",
+        ),
+        (
+            s.archive_plan.images
+                || s.video
+                || s.audio
+                || s.drag_files
+                || s.archive_plan.app_upload
+                || s.archive_plan.app_download,
+            "apple/image-pipeline/ExactAppFiles.swift",
+        ),
+        (s.audio, "apple/video/AudioPlayer.swift"),
+        (s.video_part, "apple/video/VideoPart.swift"),
+        (s.video_picture, "apple/video/VideoPicture.swift"),
+        (s.video_reports, "apple/video/VideoReports.swift"),
+        (s.worlds, "apple/world/swift/WorldAudio.swift"),
+        (s.worlds, "apple/world/swift/WorldGamepads.swift"),
+        (s.surfaces, "apple/surface/swift/SurfaceView.swift"),
+        (s.surfaces, "apple/surface/swift/MouseInput.swift"),
+        (s.surfaces, "apple/surface/swift/MouseReader.swift"),
+        (
+            s.vectors || s.template_icons,
+            "apple/vectors/swift/VectorRecord.swift",
+        ),
+        (s.vector_dashes, "apple/vectors/swift/VectorDashes.swift"),
+        (s.vector_loops, "apple/vectors/swift/VectorLoops.swift"),
+        (s.transport, "apple/transport/Carrier.swift"),
+        (
+            !s.archive_plan.event_streams.is_empty(),
+            exact_apple_tool::build::streams::SOURCE,
+        ),
+        (
+            exact_apple_tool::build::streams::sockets(&s.archive_plan.event_streams),
+            exact_apple_tool::build::streams::SOCKET_SOURCE,
+        ),
+    ] {
+        if enabled {
+            sources.push(ws.join(path));
+        }
+    }
+    for (enabled, name) in [
+        (s.archive_plan.app_http, "HttpSender"),
+        (s.archive_plan.app_upload, "HttpUpload"),
+        (s.archive_plan.app_download, "HttpDownload"),
+    ] {
+        sources.extend(enabled.then(|| ws.join(format!("apple/native-views/{name}.swift"))));
+    }
+    if s.archive_plan.sounds {
+        sources.extend(exact_apple_tool::build::sounds::SOURCES.map(|file| ws.join(file)));
+    }
+    sources.extend(shadow.then(|| work.join("ShadowWire.swift")));
+    sources.extend(s.tier2.then(|| work.join("ExglWire.swift")));
+    sources
+}

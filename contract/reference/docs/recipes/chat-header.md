@@ -21,7 +21,7 @@ type Message = {
 
 type Time = {
   epochAtZero: number,
-  utcOffset: number,
+  timeZone: string,
 }
 
 component Chat:
@@ -36,13 +36,13 @@ component Chat:
             column flex=1 min-width=0:
               text "One" role="heading" aria-level=1 font="-exact-headline" testId="name"
               text "online" font="-exact-footnote" color="-exact-secondary-label"
-            button aria-label="Call":
+            link aria-label="Call" href="tel:+15550100":
               image "symbol:phone"
           list id="transcript" listStyle="none" virtualized=true scroll-start="end" flex=1 min-height=0:
             for m in thread key=m.id:
               column padding="3px 12px":
                 if m.newDay:
-                  text formatDay(m.at, time.epochAtZero, time.utcOffset, "section") align-self="center"
+                  text formatDay(m.at, time.epochAtZero, time.timeZone, "section") align-self="center"
                     padding="2px 10px"
                     border-radius=10
                     background-color="-exact-fill"

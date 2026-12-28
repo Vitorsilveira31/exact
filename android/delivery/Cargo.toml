@@ -9,6 +9,11 @@ description = "Opt-in signed updates for the Android hybrid host, packaged as li
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+collection = ["exact-delivery/android-collection"]
+# Records why the last update was refused, for a plan that reads it (LLP 1172.014 E8).
+refusals = ["exact-delivery/refusals"]
+
 [dependencies]
 exact-delivery = { path = "../../delivery" }
 exact-trust = { path = "../../trust" }

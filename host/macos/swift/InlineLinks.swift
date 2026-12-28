@@ -1,15 +1,23 @@
 import AppKit
 
-// Recycled labels can share a bitmap. Keep link geometry with the receiving view.
+// Recycled labels can share a bitmap. Keep the geometry of links and of other elements that a
+// paragraph marks with the receiving view.
 struct MacInlineHits {
   private var size = CGSize.zero
-  private var fragments: [(CGRect, UInt32)] = []
+  private var marked: [NSAttributedString.Key: [(CGRect, UInt32)]] = [:]
 
-  @MainActor mutating func layout(_ view: SceneTextView) -> [(CGRect, UInt32)] {
-    guard size != view.bounds.size else { return fragments }
-    size = view.bounds.size
-    fragments.removeAll(keepingCapacity: true)
-    guard let label = view.label, label.runs.hasLinks else { return [] }
+  @MainActor mutating func layout(
+    _ view: SceneTextView, _ key: NSAttributedString.Key = MacInlineRuns.linkKey
+  ) -> [(CGRect, UInt32)] {
+    if size != view.bounds.size {
+      size = view.bounds.size
+      marked.removeAll(keepingCapacity: true)
+    }
+    if let known = marked[key] { return known }
+    var fragments: [(CGRect, UInt32)] = []
+    defer { marked[key] = fragments }
+    guard let label = view.label, key != MacInlineRuns.linkKey || label.runs.hasLinks
+    else { return [] }
     let content = label.contentRect(view.bounds)
     let text = view.readerText(label)
     let (lines, origins) = view.textLines(label, text)
@@ -20,8 +28,8 @@ struct MacInlineHits {
     }
     for (i, origin) in origins.enumerated() {
       if i == shortened {
-        view.shortenedRuns(text, lines, i, label, MacInlineRuns.linkKey) { x, attrs, _ in
-          guard let id = attrs[MacInlineRuns.linkKey] as? UInt32, let font = attrs[.font] as? NSFont
+        view.shortenedRuns(text, lines, i, label, key) { x, attrs, _ in
+          guard let id = attrs[key] as? UInt32, let font = attrs[.font] as? NSFont
           else { return }
           add(
             CGRect(
@@ -32,7 +40,7 @@ struct MacInlineHits {
       }
       for run in CTLineGetGlyphRuns(lines[i]) as! [CTRun] where CTRunGetGlyphCount(run) > 0 {
         let attrs = CTRunGetAttributes(run) as NSDictionary
-        guard let id = attrs[MacInlineRuns.linkKey] as? UInt32 else { continue }
+        guard let id = attrs[key] as? UInt32 else { continue }
         var start = CGPoint.zero
         CTRunGetPositions(run, CFRange(location: 0, length: 1), &start)
         var ascent: CGFloat = 0
@@ -52,6 +60,10 @@ struct MacInlineHits {
     else { return nil }
     let local = view.convert(point, from: view.superview)
     guard let (_, id) = layout(view).first(where: { $0.0.contains(local) }) else { return nil }
+    return Self.link(id, in: view)
+  }
+
+  @MainActor static func link(_ id: UInt32, in view: NSView) -> SceneLinkTextView? {
     var stack = view.subviews
     while let child = stack.popLast() {
       if let link = child as? SceneLinkTextView, link.nodeId == id {
@@ -64,14 +76,21 @@ struct MacInlineHits {
   }
 }
 
+// A plan with a shaped paragraph links the concrete overload.
+@inline(__always) private func glyphLinkParts<T: NSView>(_: T) -> [(CGRect, UInt32)]? { nil }
+
 extension SceneLinkTextView {
   // A paragraph draws its links. Each link has a control but no layout box.
   private func fragments(_ visit: (NSView, NSRect) -> Void) -> (NSView, NSRect)? {
     guard bounds.isEmpty, !isHiddenOrHasHiddenAncestor else { return nil }
     var parent = superview
-    while let view = parent as? SceneTextView {
+    while let view = parent {
+      let label = view as? SceneTextView
+      guard let parts = label.map({ $0.inlineHits.layout($0) }) ?? glyphLinkParts(view) else {
+        break
+      }
       var frame = NSRect.null
-      for (rect, id) in view.inlineHits.layout(view) where id == nodeId && !rect.isEmpty {
+      for (rect, id) in parts where id == nodeId && !rect.isEmpty {
         frame = frame.union(rect)
         visit(view, rect)
       }

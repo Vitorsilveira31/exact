@@ -16,7 +16,21 @@ fn spring_link_rechecks_the_window_hit_and_presented_destination() {
     let drop = root.join("apple/motion/DropLinks.swift");
     compile_swift(
         &[
-            &source, &hit, &transfer, &offer, &preview, &lift, &path, &drop, &probe,
+            &source,
+            &hit,
+            &transfer,
+            &offer,
+            &root.join("apple/image-pipeline/ExactAppFiles.swift"),
+            &root.join("apple/motion/SavedLinkFile.swift"),
+            &root.join("apple/motion/LinkFiles.swift"),
+            &preview,
+            &lift,
+            &path,
+            &drop,
+            &probe,
+            &root.join("apple/motion/FileDrop.swift"),
+            &root.join("apple/motion/FileDropFilter.swift"),
+            &root.join("apple/scene/PickedFiles.swift"),
         ],
         &["REPORTS"],
         &bin,

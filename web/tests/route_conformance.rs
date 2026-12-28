@@ -755,7 +755,6 @@ function makeRichEnv(extra = {}) {
   }
   const ctx = vm.createContext({
     console, Map, Set, BigInt, Number, String, Array, Object, Boolean, Error, JSON, Math, Date, TextEncoder, URL, structuredClone,
-    crypto: { randomUUID: () => 'uuid-test-1' },
     setTimeout, clearTimeout,
     BroadcastChannel: MockBC,
     localStorage: {
@@ -1017,20 +1016,15 @@ function makeRichEnv(extra = {}) {
   eq(pSibTopCol, cfg.projSiblingTopCol, 'sibling push stays in detail column');
   eq(p2Cols, cfg.proj2Cols, '2-pane projection at 700px matches exact_route');
 
-  // W1 Seed 1: mutating split sibling check (removing prevSpec/isDesc/colOwner guard) breaks column assignment!
-  const seededSplit = cfg.splitProjFn.replace('const isDesc=Array.isArray(rRow.anc)&&rRow.anc.includes(prevBase);', 'const isDesc=true;');
+  // W1 Seed 1: without the check for a descendant, a sibling opens a column of its own.
+  const seededSplit = cfg.splitProjFn.replace('&&routeRows[route]?.anc?.includes(below)', '');
   if (seededSplit === cfg.splitProjFn) fail('W1 Seed 1 failed to mutate split projection');
-  const p2Seeded = runSplitProj(seededSplit, 700, st3).panes;
-  // Check a sibling push at 2-pane width where folders(col 0) is open and notes+extra should stay in col 1
+  // Two visits to one list share a column where three columns would fit.
   const stSib2 = vm.runInContext(`(() => { const a = routeMove('open', nav, '/folders/1'); return routeMove('push', a, '/folders/2').stack; })()`, baseCtx);
-  const pSib2Real = runSplitProj(cfg.splitProjFn, 700, stSib2).panes;
-  const pSib2Seed = runSplitProj(seededSplit, 700, stSib2).panes;
-  eq(pSib2Real.at(-1).col, 1, '2-pane sibling folder stays in col 1');
-  if (pSib2Seed.at(-1).col === 1 && p2Seeded.at(-1).col === 1) {
-    // Also verify mutating colOwner breaks sibling push at 3-pane:
-    const seededOwner = cfg.splitProjFn.replace('&&colOwner[col]===prevBase', '');
-    if (seededOwner === cfg.splitProjFn) fail('W1 Seed 1 colOwner mutate failed');
-  }
+  const pSib2Real = runSplitProj(cfg.splitProjFn, 1280, stSib2).panes;
+  const pSib2Seed = runSplitProj(seededSplit, 1280, stSib2).panes;
+  eq(pSib2Real.at(-1).col, 1, 'a sibling folder stays in col 1');
+  if (pSib2Seed.at(-1).col !== 2) fail('W1 Seed 1 kept the sibling in its column');
 
   // Equal-depth split open sets routeSplitPush=true, replace sets routeSplitPush=false,
   // and equal-depth sibling-prefix Back arrival lands at depth 3 (not depth 4)!

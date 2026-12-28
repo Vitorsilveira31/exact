@@ -140,7 +140,7 @@ fn a_chosen_language_draws_the_first_frame_of_the_next_launch() {
         let frame = crate::tests::presented(session);
         let mut rows = frame.nodes.iter();
         let pressable = rows.find(|row| row.flags & exact_scene::flag::PRESSABLE != 0);
-        let text = String::from_utf8_lossy(&frame.utf8).into_owned();
+        let text = crate::tests::drawn(&frame);
         (text, pressable.map(|row| row.node))
     };
     let mut first = launch();

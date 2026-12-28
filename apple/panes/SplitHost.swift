@@ -115,7 +115,7 @@ final class SplitHost {
       // the current projection even when no route changed.
       if activeColumns[outlet] == [0, 1], entries.count == 1, let root = entries.first,
         let secondary = nav(outlet: outlet, column: 1), let primary = view.navigation[outlet],
-        primary.topViewController === buildController(root),
+        routePage(primary.topViewController) === buildController(root),
         secondary.splitViewController != nil,
         view.routeSplitWidths()[root.route] != nil
       {
@@ -155,7 +155,7 @@ final class SplitHost {
       let visible = view.columnStack(stack, on: nav, column: col)
       guard nav.viewControllers != visible else { continue }
       if canAnimate, col != 0, let entry = entries.last, entry.column == col,
-        let current = view.settledTop(nav)
+        let current = view.movableTop(nav)
       {
         if view.stagePop(visible, on: nav, from: current, outlet: outlet) { continue }
         if let destination = view.singlePush(visible, on: nav), destination === stack.last {

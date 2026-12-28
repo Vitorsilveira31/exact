@@ -162,7 +162,13 @@ fn catalog_roles_match_scene_role_ordinals() {
 #[test]
 fn shape_metrics_follow_the_vector_catalogue_in_app_products() {
     let enabled = cfg!(any(not(exact_core_product), exact_vectors));
-    for name in ["r", "stroke_width", "stroke_opacity"] {
+    for name in [
+        "r",
+        "stroke_width",
+        "stroke_opacity",
+        "stroke_dashoffset",
+        "stroke_dasharray",
+    ] {
         assert!(crate::paint_field::field::<false>(name).is_none(), "{name}");
         assert_eq!(paint::field(name).is_some(), enabled, "{name}");
         assert_eq!(support::lookup(&format!("style.{name}")).is_some(), enabled);

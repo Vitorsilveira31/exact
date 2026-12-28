@@ -41,8 +41,10 @@ pub const CONTAINS_ABSOLUTE: [StyleId; 16] = [
 /// those rows, a material (a backdrop filter), a navigation screen or modal (which the host
 /// moves), or a context preview (which the host transforms).
 pub fn contains_absolute(name: &str, value: &contract_syntax::Expr) -> bool {
-    // A literal that clips nothing and transforms nothing makes no containing block.
-    if matches!(value, contract_syntax::Expr::Str(v, _) if v == "visible" || v == "none") {
+    // A literal that clips nothing and transforms nothing makes no containing block, nor does
+    // the list a `select` pushes. A pushed route has its `navigationKey`.
+    if matches!(value, contract_syntax::Expr::Str(v, _) if v == "visible" || v == "none" || v == "push")
+    {
         return false;
     }
     match attr(name) {

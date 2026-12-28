@@ -259,19 +259,30 @@ fn appkit_inherits_native_controls_and_adds_desktop_controls() {
     }
     assert!(Kind::Checkbox.presented(Host::Appkit));
     assert!(!Kind::Radio.presented(Host::Appkit));
-    assert!(!Kind::WebView.presented(Host::Uikit));
-    assert_eq!(Kind::WebView.presented(Host::Appkit), Kind::Video.presented(Host::Uikit));
-    assert!(Role::Dialog.presented(Host::Appkit) && !Role::Dialog.presented(Host::Uikit));
-    assert!(Role::Listbox.presented(Host::Appkit));
-    assert!(!Role::Listbox.presented(Host::Uikit));
+    for host in [Host::Uikit, Host::Appkit] {
+        assert_eq!(Kind::WebView.presented(host), Kind::Video.presented(Host::Uikit));
+    }
     assert!(Role::Listbox.contains().contains(&Role::Option));
     assert!(Role::Option.presented(Host::Appkit));
     assert!(Role::Menu.presented(Host::Appkit) && Role::Menu.presented(Host::Uikit));
     assert!(Role::Menuitem.presented(Host::Appkit) && Role::Menuitem.presented(Host::Uikit));
     assert!(Role::Toolbar.presented(Host::Appkit) && Role::Toolbar.presented(Host::Uikit));
     // Desktop landmarks and widgets AppKit presents and UIKit does not (Core-AAM 1.2's AX API).
-    for role in [Role::Navigation, Role::Complementary, Role::Search, Role::Tree] {
+    for role in [Role::Navigation, Role::Complementary] {
         assert!(role.presented(Host::Appkit) && !role.presented(Host::Uikit), "{role:?}");
+    }
+    for role in [
+        Role::Dialog,
+        Role::Grid,
+        Role::Gridcell,
+        Role::Tree,
+        Role::Treeitem,
+        Role::Listbox,
+        Role::Log,
+        Role::Search,
+        Role::Searchbox,
+    ] {
+        assert!(role.presented(Host::Appkit) && role.presented(Host::Uikit), "{role:?}");
     }
     // Tiers match UIKit 1:1 (preventing Rust/Swift drift).
     for kind in [Kind::Box, Kind::Text, Kind::Button, Kind::Checkbox, Kind::Switch, Kind::Range] {
@@ -658,6 +669,18 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     trailing.push(0);
     assert!(decode_wire(&trailing).is_err());
     assert!(timeline.is_none());
+    let mut turn = valid_enter[0].clone();
+    turn.easing = WireEasing::Steps { count: 9, position: 1 };
+    let mut stepped = encode_wire(&[turn.clone()], &[]).unwrap();
+    assert_eq!(decode_wire(&stepped).unwrap().enter, [turn.clone()]);
+    // The step position follows the easing tag and the two-byte count.
+    assert_eq!(&stepped[36..40], &[7, 9, 0, 1]);
+    stepped[39] = 4;
+    assert!(decode_wire(&stepped).is_err());
+    for (count, position) in [(0, 1), (1, 2), (9, 4), (crate::motion::MAX_STEPS + 1, 0)] {
+        turn.easing = WireEasing::Steps { count, position };
+        assert!(encode_wire(&[turn.clone()], &[]).is_err());
+    }
     let mut scroll = valid_enter[0].clone();
     scroll.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
     let entries = vec![scroll; crate::motion::MAX_ANIMS];
@@ -665,6 +688,7 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
         source: 3,
         consumer: 4,
         horizontal: true,
+        drag: false,
         percent_mask: 2,
         range: [16., 80.],
         scope: vec![3, 4],
@@ -674,7 +698,12 @@ fn motion_exka_wire_codec_roundtrips_and_rejects_malformed_payloads() {
     assert_eq!(decoded.timeline.as_ref(), Some(&binding));
     assert_eq!(decoded.enter, entries);
     assert!(decoded.exit.is_empty());
-    for (index, invalid) in [(15, 2), (16, 4), (27, 0)] {
+    for (horizontal, drag) in [(false, true), (true, true)] {
+        let moved = crate::motion::WireTimeline { horizontal, drag, ..binding.clone() };
+        let wire = crate::motion::encode_motion(&[], &[], Some(&moved)).unwrap();
+        assert_eq!(decode_wire(&wire).unwrap().timeline, Some(moved));
+    }
+    for (index, invalid) in [(15, 4), (16, 4), (27, 0)] {
         let mut broken = encoded.clone();
         broken[index] = invalid;
         assert!(decode_wire(&broken).is_err(), "accepted byte {index}");
@@ -767,13 +796,13 @@ fn snapshot_apply_refuses_invalid_press_feedback_and_keyframe_anim_rows() {
         };
         encode(header, &[1], &refs, sides, vec![]).unwrap()
     };
-    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>15)
+    // Invalid PressFeedback: NaN opacity, negative scale, out-of-range flags (>65535)
     for pf in [
         PressFeedback::new(1, f32::NAN, 1.0, 0, 0, 1),
         PressFeedback::new(1, 1.5, 1.0, 0, 0, 1),
         PressFeedback::new(1, 0.8, -0.5, 0, 0, 4),
         PressFeedback::new(1, 0.8, f32::INFINITY, 0, 0, 4),
-        PressFeedback::new(1, 0.8, 0.95, 0, 0, 16),
+        PressFeedback::new(1, 0.8, 0.95, 0, 0, 65536),
     ] {
         let mut sides = Sides::default();
         sides.press_feedback.insert(1, (pf, String::new()));
@@ -865,7 +894,11 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
     assert_eq!(pos("ParagraphLinks"), 72);
     assert_eq!(pos("ButtonFace"), 73);
     assert_eq!(pos("FieldDecorations"), 74);
-    assert_eq!(pos("ColourRoles"), 75);
+    assert_eq!(pos("RouteSource"), 75);
+    assert_eq!(pos("AccessActions"), 76);
+    assert_eq!(pos("AccessDetails"), 77);
+    assert_eq!(pos("AccessSet"), 78);
+    assert_eq!(pos("ColourRoles"), 79);
     assert_eq!(tables[pos("KeyframeAnim")]["text_codec"].as_str(), Some("exka"));
 
     // The runtime catalogue includes the selected tables. The vectors header always
@@ -888,6 +921,7 @@ fn motion_tables_append_after_glyph_lines_preserving_base_discriminants_across_c
                 "audioplayback" => cfg!(exact_audio),
                 "fielddecorations" => cfg!(exact_field_decorations),
                 "hatch" => cfg!(exact_hatches),
+                "accessset" => cfg!(exact_access_sets),
                 _ => true,
             };
             if !included {
@@ -930,4 +964,28 @@ fn switch_role_uses_optional_accessibility_traits_without_growing_core_traits() 
     assert!(
         ACCESSIBILITY_SWIFT.contains("if #available(iOS 17.0, *) { t.formUnion([.toggleButton]) }")
     );
+}
+
+/// A container is no element, so what it holds stays reachable. Only `modal` hides the page beside it.
+#[test]
+fn uikit_presents_search_and_widget_roles_as_these_containers_and_traits() {
+    let group = "element: false, traits: [], container: .semanticGroup, named: true";
+    for (role, access) in [
+        ("dialog", group),
+        ("grid", group),
+        ("treegrid", "element: false, traits: [], container: .semanticGroup, named: false"),
+        ("tree", "element: false, traits: [], container: .list, named: false"),
+        ("treeitem", "element: true, traits: [], container: .none, named: false"),
+        ("gridcell", "element: true, traits: [], container: .none, named: false"),
+        ("option", "element: true, traits: [], container: .none, named: false"),
+        ("log", group),
+        ("listbox", "element: false, traits: [], container: .list, named: false"),
+        ("search", "element: false, traits: [], container: .landmark, named: true"),
+        ("searchbox", "element: true, traits: [.searchField], container: .none, named: false"),
+    ] {
+        let case = format!(
+            "\n        case .`{role}`: return SceneAccess({access}, modal: false, percent: false)\n"
+        );
+        assert!(ACCESSIBILITY_SWIFT.contains(&case), "{role} is not{case}");
+    }
 }

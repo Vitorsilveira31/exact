@@ -75,10 +75,10 @@ impl PlanBuilder {
         }
     }
 
-    /// The delay of a gated or keyed one-shot, evaluated when the task arms.
+    /// The delay of a gated or keyed task, evaluated when the task arms.
     #[cfg(not(exact_literal_timers))]
-    pub fn computed_after(&mut self, delay: Code, action: ActionsId) -> TimersId {
-        let timer = self.timer(0, action, true);
+    pub fn computed_timer(&mut self, delay: Code, action: ActionsId, once: bool) -> TimersId {
+        let timer = self.timer(0, action, once);
         self.plan.timer_delays.push(TimerDelaysRow { timer, delay });
         timer
     }

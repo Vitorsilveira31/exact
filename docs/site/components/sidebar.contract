@@ -132,7 +132,7 @@ component Sidebar:
               for i in g.items.filter(x => x.depth == 0) key=i.id:
                 if i.children > 0:
                   column:
-                    button appearance="none" aria-expanded=groupHasCurrent(i, g.items, current) class=GroupButton min-height=(prefix == "menu-" ? 44 : 0) testId=`${prefix}nav-toggle-${i.route}`:
+                    button appearance="none" aria-expanded=groupHasCurrent(i, g.items, current) class=GroupButton min-height=(prefix == "menu-" ? 44 : 0) data-script="true" testId=`${prefix}nav-toggle-${i.route}`:
                       GroupTriggerContent(title=sidebarLabel(i.title), open=groupHasCurrent(i, g.items, current))
                     column overflow="hidden" display=(groupHasCurrent(i, g.items, current) ? "flex" : "none") padding-top=4 margin-left=12 padding-left=4 border-left="0.5px solid var(--color-border-default)":
                       column gap=2:

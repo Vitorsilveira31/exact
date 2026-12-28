@@ -1,0 +1,5 @@
+enum HingeStatus = "none" | "unknown" | "closed" | "partiallyOpen" | "fullyOpen"
+type HingeState = { angle: number?, status: HingeStatus }
+
+module:
+  stream hingeChanges: HingeState latest-value

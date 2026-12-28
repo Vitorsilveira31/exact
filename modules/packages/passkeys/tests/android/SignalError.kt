@@ -1,0 +1,7 @@
+package androidx.credentials.exceptions.publickeycredential
+
+abstract class SignalCredentialStateException : Exception()
+class SignalCredentialSecurityException : SignalCredentialStateException()
+class SignalCredentialRateLimitExceededException(val retryMillis: Long) : SignalCredentialStateException()
+class SignalCredentialStateProviderConfigurationException : SignalCredentialStateException()
+class SignalCredentialUnknownException : SignalCredentialStateException()

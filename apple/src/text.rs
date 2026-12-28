@@ -29,7 +29,8 @@ fn style(
         line_height_set: u32::from(s.line_height.is_some()),
         line_height: s.line_height.unwrap_or(0.),
         spacing: s.letter_spacing,
-        numeric: s.font_variant_numeric.into(),
+        // The scene's face row packs them alike.
+        numeric: u32::from(s.font_variant_numeric) | (s.font_variant_caps as u32) << 1,
         ligatures: s.font_variant_ligatures.into(),
         bold: u32::from(s.bold_text),
         variations_offset,
@@ -39,6 +40,16 @@ fn style(
     }
 }
 
+/// What stands between the words of a run and the tag of their language.
+const LANGUAGE_MARK: &str = "\u{FDD1}";
+
+/// The tag of a run in a build whose Swift code takes it off the words. A run without words needs
+/// none, and its count stays zero.
+fn language<'a>(run: &'a exact_scene::text::TextRun<'_>) -> Option<&'a str> {
+    let linked = cfg!(any(exact_text_language, not(exact_core_product)));
+    Some(run.style.language.tag()).filter(|tag| linked && !tag.is_empty() && !run.text.is_empty())
+}
+
 fn fill_styled(
     r: &Measurement<'_>,
     field: u32,
@@ -46,7 +57,10 @@ fn fill_styled(
     mut push: impl FnMut(&str) -> (u32, u32),
 ) -> (MeasureParagraph, f32) {
     for run in r.runs {
-        let (text_offset, text_count) = push(&run.text);
+        let (text_offset, mut text_count) = push(&run.text);
+        if let Some(tag) = language(run) {
+            text_count += push(LANGUAGE_MARK).1 + push(tag).1;
+        }
         push_run(MeasureRun {
             style: style(run.style, &mut push),
             text_offset,
@@ -63,7 +77,7 @@ fn fill_styled(
         overflow: p.text_overflow as u32,
         wrap: p.overflow_wrap as u32,
         whitespace: p.white_space as u32,
-        wrap_style: p.text_wrap_style as u32,
+        wrap_style: u32::from(p.balances_lines()),
         indent: p.text_indent,
         hyphens: p.hyphens as u32,
         trim: p.text_box_trim as u32,
@@ -84,7 +98,30 @@ fn fill_styled(
     (paragraph, width)
 }
 
+#[cfg(exact_host_appkit)]
+pub fn mac_control_metrics(kind: exact_schema::text::ControlSample, size: u32) -> [f32; 3] {
+    unsafe extern "C" {
+        fn exact_mac_control_metrics(
+            kind: u32,
+            size: u32,
+            inset: &mut f32,
+            height: &mut f32,
+            font: &mut f32,
+        );
+    }
+    let mut result = [0.; 3];
+    let [inset, height, font] = &mut result;
+    // Swift reads immutable samples initialized on the main actor before session creation.
+    unsafe { exact_mac_control_metrics(kind as u32, size, inset, height, font) };
+    result
+}
+
 impl StyledPlatform for PlatformStyledMeasure {
+    #[cfg(exact_host_appkit)]
+    fn control_metrics(&self, kind: exact_schema::text::ControlSample, size: u32) -> [f32; 3] {
+        mac_control_metrics(kind, size)
+    }
+
     fn measure(&self, r: &Measurement<'_>) -> Metrics {
         self.request(r, 0)
     }
@@ -94,12 +131,20 @@ impl StyledPlatform for PlatformStyledMeasure {
     fn measure_field(&self, r: &Measurement<'_>) -> Metrics {
         self.request(r, 2)
     }
+    fn measure_bare_field(&self, r: &Measurement<'_>) -> Metrics {
+        self.request(r, 3)
+    }
 }
 
 fn default_arena_size(r: &Measurement<'_>) -> usize {
     // Both font properties use "normal" for each run and the paragraph strut.
     let css = 2 * "normal".len() * (r.runs.len() + 1);
-    css + r.runs.iter().map(|run| run.text.len()).sum::<usize>()
+    let tag = |run| language(run).map_or(0, |tag| LANGUAGE_MARK.len() + tag.len());
+    css + r
+        .runs
+        .iter()
+        .map(|run| run.text.len() + tag(run))
+        .sum::<usize>()
 }
 
 /// Build the run and paragraph records for a synchronous Apple text callback.

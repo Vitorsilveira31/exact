@@ -92,10 +92,7 @@ impl Reads {
                             feature = "web-reads",
                             all(target_os = "linux", feature = "reads")
                         ))]
-                        Answer::Picture(done) => done(match read() {
-                            Reply::Response { body, .. } => Some(body),
-                            _ => None,
-                        }),
+                        Answer::Picture(done) => done(request().and_then(picture).ok()),
                     }
                 })
                 .map_err(|e| e.to_string())?;
@@ -412,6 +409,17 @@ pub(crate) fn response(mut response: Response) -> Result<Reply, ureq::Error> {
         headers,
         body,
     })
+}
+
+/// A picture's bytes, with one more than the decoder takes when the reply is too large.
+#[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
+fn picture(mut response: Response) -> Result<Vec<u8>, ureq::Error> {
+    use std::io::Read;
+    let most = exact_linux_api::STILL_BYTES as u64 + 1;
+    let mut bytes = Vec::new();
+    let body = response.body_mut().with_config().limit(most + 1).reader();
+    body.take(most).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 pub(crate) fn refused(message: &str) -> Reply {

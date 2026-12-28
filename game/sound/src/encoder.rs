@@ -1,11 +1,12 @@
 use exact_game_audio::{encode, Audio, AudioKind, Commands, Ledger, Stream};
 use exact_game_core::{Revision, Sim, Tick};
 use exact_game_session::{Entry, Reader, Unread};
+use std::sync::Arc;
 
 /// One sounding session's producer.
 pub struct Sound {
     reader: Reader,
-    sounds: Vec<u8>,
+    bank: Arc<Audio>,
     rate: u32,
     /// The next take begins a history: the output opened, or the world is another's.
     begin: bool,
@@ -29,7 +30,7 @@ impl Sound {
     pub fn new(audio: &Audio, reader: Reader) -> Sound {
         Sound {
             reader,
-            sounds: audio.encode(),
+            bank: Arc::new(audio.clone()),
             rate: 0,
             begin: false,
             stream: None,
@@ -46,9 +47,14 @@ impl Sound {
         &self.reader
     }
 
-    /// The game's sounds as bytes, for the mixer module.
+    /// Shares the registered sounds with a native output across device changes.
+    pub fn bank(&self) -> Arc<Audio> {
+        self.bank.clone()
+    }
+
+    /// Encodes the bank only when a separate mixer module requests it.
     pub fn sounds(&mut self) {
-        self.output.clone_from(&self.sounds);
+        self.output = self.bank.encode();
     }
 
     /// Opens the output at a sample rate: a new history from the last tick run.

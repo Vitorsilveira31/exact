@@ -609,6 +609,9 @@ impl<S: Shaper + ?Sized> Shaper for CountShapes<'_, S> {
     fn metrics(&mut self, f: FontId) -> FontMetrics {
         self.inner.metrics(f)
     }
+    fn primary(&mut self, f: &FontStyle) -> FontId {
+        self.inner.primary(f)
+    }
     fn fallback(&mut self, s: &str, f: &FontStyle, l: Lang) -> Vec<(Range<usize>, FontId)> {
         self.inner.fallback(s, f, l)
     }

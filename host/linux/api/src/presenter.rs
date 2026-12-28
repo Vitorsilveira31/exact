@@ -8,6 +8,68 @@ use std::collections::BTreeMap;
 
 pub const VIDEO_REFUSAL: &str = "The Linux host has no video player.";
 
+pub const HIDE_REPAIR: &str = "To hide the window, put -exact-menu=\"status\" on a button, so that the person can bring it back.";
+
+pub const DROP_REPAIR: &str = "On Linux, `dropAccept` is one type of your app, such as `x-exact/card`. It takes no list. Give a drag source in the same app that type. A window takes no files, text or links from other apps.";
+
+/// These windows take only the commands of their game or their activities.
+pub(super) fn refuse_close(plan: &Plan) -> Result<(), String> {
+    if exact_core_link::plan_closes_window(plan) {
+        return Err("A Linux game and a Linux app with live activities cannot close their window from an action. Remove `close()` from this entry. The person closes the window with its close button.".into());
+    }
+    Ok(())
+}
+
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with Rust modules or queries, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry. Use `press` for a tap.";
+
+/// Whether an element handles a pointer event.
+pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
+    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
+    events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
+}
+
+pub(super) const STATUS_REFUSAL: &str = "This Linux window has no status item. An app has none with Rust queries, live activities, signed updates, server regions or a game. Remove -exact-menu=\"status\" from its Linux entry.";
+
+/// Ends the protocol of a presenter that links status items.
+pub const TRAY: &str = "+tray";
+
+pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection cannot say what a field has selected or where it draws its text. Remove `then=` from `setSelectionRange`, and `rangeFrame`, in this entry.";
+
+pub(super) const SCROLL_BY_REFUSAL: &str = "A Linux window that shows a collection cannot run `scrollBy` yet. Remove it from this entry. Its scrollers still answer `scrollMetrics` and send `scroll`.";
+
+pub const TRAY_REPAIR: &str = "This presenter was built without status items. Install it again with the `tray` Cargo feature.";
+
+/// Ends the protocol of a presenter that links the pages of an `iframe`.
+pub const READER: &str = "+reader";
+
+pub const READER_REPAIR: &str =
+    "This presenter was built without `iframe`. Install it again with the `reader` Cargo feature.";
+
+/// Ends the protocol of a presenter that links the clock of a window with requests or sample rows.
+pub const CLOCK: &str = "+clock";
+
+pub const CLOCK_REPAIR: &str = "This presenter was built without translations, `exactTime()` and countdowns. Install it again with the `wall-clock` Cargo feature.";
+
+/// Ends the protocol of a presenter that links context menus.
+pub const CONTEXT: &str = "+context";
+
+pub const CONTEXT_REPAIR: &str = "This presenter was built without context menus. Install it again with the `context-menus` Cargo feature.";
+
+/// Whether context menus are an optional part of the app's presenter.
+pub fn context_part(app: &App, plan: &Plan) -> bool {
+    app.provider(plan).queries() && context_menus(plan)
+}
+
+/// Whether the clock is a part of the app's presenter. Without requests and sample rows, the
+/// clock has a presenter of its own.
+pub fn clock(app: &App, plan: &Plan) -> bool {
+    app.payload.is_none()
+        && app.regions.is_none()
+        && (app.binding.is_some() || !plan.fetches.is_empty())
+        && super::origin::needs_clock(plan)
+}
+
 pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let names = missing
         .keys()
@@ -17,8 +79,11 @@ pub fn unsupported(plan: &Plan, missing: &BTreeMap<String, usize>) -> String {
     let mut advice = format!("Remove {names} from the Linux entry");
     lists::repair::<{ u32::MAX }>(missing, &mut advice);
     for hint in missing.keys().filter_map(|key| match key.as_str() {
-        "select.options" => Some("Use fixed options or put a button for each choice in a column."),
         "handlers.event.compositionend" => Some("Use submit instead."),
+        "command.hideWindow" => Some(HIDE_REPAIR),
+        "value.prop.dropAccept" => Some(DROP_REPAIR),
+        "command.motion" => Some(exact_core_link::MOTION_REPAIR),
+        "command.motion.then" => Some(exact_core_link::MOTION_THEN_REPAIR),
         _ => None,
     }) {
         advice.push_str(". ");
@@ -36,8 +101,23 @@ pub(super) struct Commands {
     pub open_window: bool,
 }
 
+pub(super) fn shows_picker(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+}
+
+/// Whether an action hears from the window's own editors.
+pub(super) fn editor_answers(plan: &Plan) -> bool {
+    exact_core_plan::uses_range_frame(plan)
+        || exact_core_plan::any_command(plan, |name, _| {
+            name.starts_with(exact_plan::SELECTION_THEN)
+        })
+}
+
 pub(super) fn commands(plan: &Plan) -> Commands {
-    let mut found = Commands::default();
+    let mut found = Commands {
+        editor: exact_core_plan::uses_range_frame(plan),
+        ..Default::default()
+    };
     exact_core_plan::any_command(plan, |name, _| {
         found.editor |= exact_core_plan::text_method(name).is_some();
         found.open_window |= name == "openWindow";
@@ -46,12 +126,12 @@ pub(super) fn commands(plan: &Plan) -> Commands {
     found
 }
 
-pub(super) fn viewport_only(plan: &Plan) -> bool {
+/// Whether the window itself supplies each source. A surface's record is one of them where
+/// `surfaces` draw its canvases.
+pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
+    let mut names = plan.sources.iter().map(|s| plan.str(s.name));
     plan.fetches.is_empty()
-        && plan
-            .sources
-            .iter()
-            .all(|s| plan.str(s.name) == "exactViewport")
+        && names.all(|name| name == "exactViewport" || name == "exactSurface" && surfaces)
 }
 
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
@@ -63,8 +143,23 @@ pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
     if provider != Provider::Plain && commands(plan).editor {
         protocol.push_str("-editor");
     }
+    if editor_answers(plan) {
+        protocol.push_str("-answers");
+    }
     if context_menus(plan) {
         protocol.push_str("-context");
+    }
+    if super::motion::used(plan) {
+        protocol.push_str("-moves");
+    }
+    if exact_core_plan::pointer_events(plan) {
+        protocol.push_str("-pointers");
+    }
+    if shows_picker(plan) {
+        protocol.push_str("-picker");
+    }
+    if clock(app, plan) {
+        protocol.push_str("-clock");
     }
     protocol
 }
@@ -80,6 +175,23 @@ pub fn context_menus(plan: &Plan) -> bool {
         })
 }
 
+/// Whether this build admits menus in a window that shows a collection.
+pub(super) const COLLECTION_MENUS: bool = cfg!(all(
+    feature = "collections",
+    any(feature = "commands", feature = "providers")
+));
+
+/// Whether an app has a menu that no button of the page opens.
+pub(super) fn pointed_menus(plan: &Plan) -> bool {
+    context_menus(plan) || (cfg!(feature = "tray") && super::status_item(plan))
+}
+
+/// Whether a button opens or closes a menu.
+pub fn menus(plan: &Plan) -> bool {
+    let mut bindings = plan.bindings.iter();
+    bindings.any(|b| exact_core_plan::BindingKey::is_prop(&b, exact_schema::PropId::Popovertarget))
+}
+
 /// An older presenter must reject a bundle even when the listener mounts later.
 pub fn field_groups(plan: &Plan) -> bool {
     use exact_plan::EventKind::{Focusin, Focusout};
@@ -92,11 +204,15 @@ pub fn field_groups(plan: &Plan) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MotionWindow {
     Commands,
+    /// A device-local collection, whose boxes move without a gesture.
+    Origin,
     Local,
     Reads,
     Sends,
     #[cfg(feature = "script")]
     Script,
+    #[cfg(feature = "script")]
+    ScriptHttp,
     #[cfg(feature = "script")]
     Documents,
 }
@@ -108,6 +224,11 @@ impl MotionWindow {
                 Provider::Commands,
                 "commands-motion-v4",
                 "exact-linux-commands-motion",
+            ),
+            Self::Origin => (
+                Provider::OriginCommands,
+                "origin-motion-v1",
+                "exact-linux-origin-motion",
             ),
             Self::Local => (
                 Provider::LocalCommands,
@@ -129,6 +250,12 @@ impl MotionWindow {
                 Provider::Script,
                 "script-motion-v4",
                 "exact-linux-script-motion",
+            ),
+            #[cfg(feature = "script")]
+            Self::ScriptHttp => (
+                Provider::ScriptHttp,
+                "script-http-motion-v1",
+                "exact-linux-script-http-motion",
             ),
             #[cfg(feature = "script")]
             Self::Documents => (
@@ -154,6 +281,11 @@ pub enum DataWindow {
     Local,
     Reads,
     Sends,
+    #[cfg(feature = "script")]
+    Script,
+    /// An app.ts that sends requests, whose replies can be files of the app.
+    #[cfg(feature = "script")]
+    ScriptHttp,
 }
 
 impl DataWindow {
@@ -174,6 +306,18 @@ impl DataWindow {
                 "sends-transfer-v3",
                 "exact-linux-sends-transfer",
             ),
+            #[cfg(feature = "script")]
+            Self::Script => (
+                MotionWindow::Script,
+                "script-transfer-v1",
+                "exact-linux-script-transfer",
+            ),
+            #[cfg(feature = "script")]
+            Self::ScriptHttp => (
+                MotionWindow::ScriptHttp,
+                "script-http-transfer-v1",
+                "exact-linux-script-http-transfer",
+            ),
         }
     }
 
@@ -192,10 +336,22 @@ impl Provider {
         matches!(self, Self::Transfer | Self::DataTransfer(_))
     }
 
+    /// Whether the presenter links the client of `exact:http`.
+    #[cfg(feature = "script")]
+    pub fn app_http(self) -> bool {
+        matches!(
+            self,
+            Self::ScriptHttp
+                | Self::OriginScriptHttp
+                | Self::MotionWindow(MotionWindow::ScriptHttp)
+                | Self::DataTransfer(DataWindow::ScriptHttp)
+        )
+    }
+
     pub fn base(self) -> Self {
         match self {
             #[cfg(feature = "script")]
-            Self::OriginScript => Self::Origin,
+            Self::OriginScript | Self::OriginScriptHttp => Self::Origin,
             Self::OriginCommands => Self::Origin,
             #[cfg(all(feature = "account", feature = "script"))]
             Self::AccountScript => Self::Account,
@@ -203,9 +359,11 @@ impl Provider {
             Self::AccountCommands => Self::Account,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => Self::TimedFacts,
+            #[cfg(feature = "script")]
+            Self::ScriptHttp => Self::Script,
             Self::Transfer => Self::Commands,
-            Self::DataTransfer(window) => window.identity().0.presenter(false),
-            Self::MotionWindow(window) => window.identity().0,
+            Self::DataTransfer(window) => window.identity().0.presenter(false).base(),
+            Self::MotionWindow(window) => window.identity().0.base(),
             provider => provider,
         }
     }
@@ -243,19 +401,46 @@ impl Provider {
         )
     }
 
-    /// Whether this presenter opens context menus.
+    /// Whether this presenter answers the resources of an app with its Rust crate.
+    pub(super) fn queries(self) -> bool {
+        match self {
+            #[cfg(feature = "queries")]
+            Self::Queries => true,
+            #[cfg(feature = "query-clock")]
+            Self::TimedQueries => true,
+            _ => false,
+        }
+    }
+
     pub(super) fn context_menus(self) -> bool {
+        self.queries() || self.status_items()
+    }
+
+    /// Whether this presenter puts status items in a panel. Each such presenter also opens
+    /// context menus.
+    pub(super) fn status_items(self) -> bool {
         match self {
             #[cfg(feature = "providers")]
             Self::Providers => return true,
-            #[cfg(feature = "drawing-activities")]
-            Self::DrawingActivities => return true,
             #[cfg(feature = "wall-clock")]
             Self::TimedCommands => return true,
+            _ if self.collection() => return COLLECTION_MENUS,
             _ => {}
         }
         match self.base() {
             Self::Commands => true,
+            #[cfg(feature = "script")]
+            Self::Script | Self::Documents => true,
+            base => base.data_commands(),
+        }
+    }
+
+    /// Whether this presenter links the pointer events.
+    pub(super) fn sends_pointers(self) -> bool {
+        match self.base() {
+            Self::Commands => true,
+            #[cfg(feature = "wall-clock")]
+            _ if self == Self::TimedCommands => true,
             #[cfg(feature = "script")]
             Self::Script | Self::Documents => true,
             base => base.data_commands(),
@@ -293,7 +478,7 @@ impl Provider {
     pub fn protocol(self) -> String {
         let flavor = match self {
             #[cfg(feature = "providers")]
-            Self::Providers => "rust-module-v3",
+            Self::Providers => "rust-module-v4",
             #[cfg(feature = "activities")]
             Self::Activities => "local-activities-v1",
             #[cfg(feature = "activity-queries")]
@@ -303,7 +488,7 @@ impl Provider {
             #[cfg(feature = "wall-clock")]
             Self::TimedFacts => "timed-facts-v1",
             #[cfg(feature = "wall-clock")]
-            Self::TimedCommands => "timed-commands-v1",
+            Self::TimedCommands => "timed-commands-v2",
             #[cfg(feature = "facts")]
             Self::Facts => "embedded-facts-v1",
             #[cfg(feature = "signed-live")]
@@ -314,18 +499,22 @@ impl Provider {
             Self::TimedQueries => "timed-rust-queries-v1",
             Self::Regions => "private-regions-v1",
             Self::World(world) => &world.protocol(),
-            Self::Origin => "origin-v1",
+            Self::Origin => "origin-v2",
             #[cfg(feature = "script")]
-            Self::OriginScript => "origin-script-v1",
-            Self::OriginCommands => "origin-commands-v6",
+            Self::OriginScript => "origin-script-v3",
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => "origin-script-http-v1",
+            Self::OriginCommands => "origin-commands-v8",
             #[cfg(feature = "account")]
-            Self::Account => "account-v1",
+            Self::Account => "account-v2",
             #[cfg(all(feature = "account", feature = "script"))]
-            Self::AccountScript => "account-script-v1",
+            Self::AccountScript => "account-script-v3",
             #[cfg(feature = "account")]
-            Self::AccountCommands => "account-commands-v6",
+            Self::AccountCommands => "account-commands-v8",
             #[cfg(feature = "script")]
             Self::Script => "script-v7",
+            #[cfg(feature = "script")]
+            Self::ScriptHttp => "script-http-v1",
             #[cfg(feature = "script")]
             Self::Documents => "documents-v5",
             Self::Motion => "motion-v3",
@@ -342,7 +531,7 @@ impl Provider {
             Self::SendsCommands => "sends-commands-v5",
         };
         format!(
-            "linux-x86_64/gtk4-v14/{}/{:016x}/{:016x}/{flavor}",
+            "linux-x86_64/gtk4-v20/{}/{:016x}/{:016x}/{flavor}",
             env!("CARGO_PKG_VERSION"),
             exact_plan::FORMAT_DIGEST,
             exact_schema::SCHEMA_DIGEST
@@ -376,6 +565,8 @@ impl Provider {
             Self::Origin => "exact-linux-origin",
             #[cfg(feature = "script")]
             Self::OriginScript => "exact-linux-origin-script",
+            #[cfg(feature = "script")]
+            Self::OriginScriptHttp => "exact-linux-origin-script-http",
             Self::OriginCommands => "exact-linux-origin-commands",
             #[cfg(feature = "account")]
             Self::Account => "exact-linux-account",
@@ -385,6 +576,8 @@ impl Provider {
             Self::AccountCommands => "exact-linux-account-commands",
             #[cfg(feature = "script")]
             Self::Script => "exact-linux-script",
+            #[cfg(feature = "script")]
+            Self::ScriptHttp => "exact-linux-script-http",
             #[cfg(feature = "script")]
             Self::Documents => "exact-linux-documents",
             Self::Motion => "exact-linux-motion",
@@ -423,48 +616,65 @@ impl App {
             #[cfg(feature = "activity-queries")]
             Some(Payload::ActivityQueries(..)) => return Provider::ActivityQueries,
             #[cfg(feature = "wall-clock")]
-            Some(Payload::Facts(_)) if services::needs_clock(plan) => {
+            Some(Payload::Facts(_)) => {
                 let needs = interactions(plan, false);
                 let window =
-                    needs.collection_commands || needs.other_commands || context_menus(plan);
+                    needs.collection_commands || needs.other_commands || pointed_menus(plan);
                 return if window || self.workspace.is_some() {
                     Provider::TimedCommands
-                } else {
+                } else if services::needs_clock(plan) {
                     Provider::TimedFacts
+                } else {
+                    Provider::Facts
                 };
             }
-            #[cfg(feature = "facts")]
+            #[cfg(all(feature = "facts", not(feature = "wall-clock")))]
             Some(Payload::Facts(_)) => return Provider::Facts,
             #[cfg(feature = "signed-live")]
             Some(Payload::Live(_)) => return Provider::Live,
             #[cfg(feature = "queries")]
             Some(Payload::Queries(_)) => return live::provider(plan),
             #[cfg(feature = "script")]
-            Some(Payload::Script(_)) => {
-                return MotionWindow::Script.presenter(interactions(plan, false).motion)
+            Some(Payload::Script(module)) => {
+                let motion = interactions(plan, false).motion;
+                let window = match super::script::sends(module) {
+                    true => DataWindow::ScriptHttp,
+                    false => DataWindow::Script,
+                };
+                let transfer = exact_core_plan::native_tables::plan_uses_transfers(plan);
+                return window.presenter(motion, transfer);
             }
             #[cfg(feature = "script")]
             Some(Payload::Documents(..)) => {
                 return MotionWindow::Documents.presenter(interactions(plan, false).motion)
             }
             #[cfg(feature = "script")]
-            Some(Payload::DeviceScript(..)) => return Provider::OriginScript,
-            Some(Payload::Device(_)) => return Provider::origin(super::origin::commands(plan)),
+            Some(Payload::DeviceScript(_, module)) => {
+                return match super::script::sends(module) {
+                    true => Provider::OriginScriptHttp,
+                    false => Provider::OriginScript,
+                }
+            }
+            Some(Payload::Device(_)) if super::motion::used(plan) => {
+                return MotionWindow::Origin.presenter(true)
+            }
+            Some(Payload::Device(_)) => return Provider::origin(super::origin::window(plan)),
             #[cfg(all(feature = "account", feature = "script"))]
             Some(Payload::Account(a)) if a.module.is_some() => return Provider::AccountScript,
             #[cfg(feature = "account")]
-            Some(Payload::Account(_)) => return Provider::account(super::origin::commands(plan)),
+            Some(Payload::Account(_)) => return Provider::account(super::origin::window(plan)),
             None => {}
         }
         let Interactions {
             motion,
             collection_commands,
             other_commands,
+            ..
         } = interactions(plan, false);
         let window = collection_commands
             || other_commands
             || self.workspace.is_some()
-            || context_menus(plan);
+            || pointed_menus(plan);
         let mut self_contained =
             self.binding.is_none() && !self.images.remote() && plan.fetches.is_empty();
         let mut viewport = false;
@@ -472,6 +682,7 @@ impl App {
             match plan.str(source.name) {
                 "exactViewport" => viewport = true,
                 "exactPage" => {}
+                "exactSurface" if self.surfaces.is_some() => {}
                 _ => self_contained = false,
             }
         }
@@ -497,7 +708,11 @@ impl App {
         };
         if self.binding.is_some() {
             select(Provider::Local, DataWindow::Local)
-        } else if plan.fetches.iter().any(|f| plan.str(f.method) != "GET") {
+        } else if plan
+            .fetches
+            .iter()
+            .any(|f| !matches!(plan.str(f.method), "GET" | "socket"))
+        {
             select(Provider::Sends, DataWindow::Sends)
         } else {
             select(Provider::Reads, DataWindow::Reads)
@@ -506,11 +721,55 @@ impl App {
 }
 
 #[test]
-fn changing_select_options_suggest_fixed_choices() {
-    let missing = &[("select.options".to_owned(), 1)].into();
-    let error = unsupported(&Plan::default(), missing);
-    assert!(
-        error.contains("select.options") && error.contains("Use fixed options"),
-        "{error}"
-    );
+fn a_select_takes_headings_and_second_lines_and_a_textarea_no_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.types","name":"Types"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let check = |view: &str| {
+        let source = format!("component App:\n  state kind = \"\"\n  view:\n    column:\n{view}");
+        crate::describe(root.path(), &contract::compile(&source).unwrap(), false).map(|_| ())
+    };
+    let select = r#"      select bind=kind aria-label="Type":
+        optgroup label="Suggested":
+          option value="listening":
+            text "Listening"
+            text "Audio on front"
+"#;
+    assert_eq!(check(select), Ok(()));
+    let live = r#"      select bind=kind aria-label="Type":
+        for id in ["a", "b"] key=id:
+          option id value=id
+"#;
+    assert_eq!(check(live), Ok(()));
+    let field = "      textarea bind=kind rows=3 aria-label=\"Notes\"\n";
+    assert!(check(field).unwrap_err().contains("Rows"));
+}
+
+#[test]
+fn a_command_that_opens_a_picker_selects_the_window_that_runs_it() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.import","name":"Import"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let windows = ["showPicker(chosen ? \"docs\" : \"day\")", "chosen = true"].map(|command| {
+        let source = format!(
+            r#"component App:
+  state chosen = false
+  action choose:
+    {command}
+  view:
+    column:
+      text chosen.toString()
+      button "Import" press=choose
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        let app = crate::describe(root.path(), &plan, false).unwrap();
+        (
+            interactions(&plan, false).collection_commands,
+            package_protocol(&app, &plan),
+        )
+    });
+    let [(runs, protocol), (without, plain)] = windows;
+    assert!(runs && protocol.contains("-picker"), "{protocol}");
+    assert!(!without && !plain.contains("-picker"), "{plain}");
 }

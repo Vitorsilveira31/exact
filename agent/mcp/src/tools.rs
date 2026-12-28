@@ -46,6 +46,13 @@ impl OwnedArg {
 
 impl<H: OperationHost> McpSession<H> {
     pub(crate) fn handle_tool_call(&mut self, params: &Value) -> Result<Value, (i32, String)> {
+        let call = params.get("arguments").unwrap_or(&Value::Null);
+        self.subject = match params.get("name").and_then(Value::as_str) {
+            Some("invoke" | "dry_run") => self.subject_of(call, "operation"),
+            Some("query") => self.subject_of(call, "query"),
+            // `probe` names an object for each of its candidates.
+            _ => None,
+        };
         let tool_label = params
             .as_object()
             .and_then(|o| o.get("name"))
@@ -302,7 +309,7 @@ impl<H: OperationHost> McpSession<H> {
         }
 
         let mut results = Vec::with_capacity(parsed.len());
-        let mut denied_audits: Vec<(String, String)> = Vec::new();
+        let mut denied_audits: Vec<(String, String, Option<String>)> = Vec::new();
         {
             let policy = self.policy.as_policy();
             let nonce = Some(self.commit_epoch);
@@ -325,7 +332,12 @@ impl<H: OperationHost> McpSession<H> {
             let snapshot = self.host.snapshot();
             let mut eval = Evaluation::new();
 
-            for ((item, form_opt), (start, end)) in parsed.iter().zip(&forms).zip(arg_ranges) {
+            for (((item, form_opt), (start, end)), entry) in parsed
+                .iter()
+                .zip(&forms)
+                .zip(arg_ranges)
+                .zip(candidates_json)
+            {
                 let (ParsedCandidate::Ready { op_name, op, owned }, Some(form)) = (item, form_opt)
                 else {
                     if let ParsedCandidate::Immediate(val) = item {
@@ -384,7 +396,8 @@ impl<H: OperationHost> McpSession<H> {
                     }
                     Affordance::Denied(denial) => {
                         let (code, detail) = denial_json(denial, Some(op), self.commit_epoch);
-                        denied_audits.push(((*op_name).to_string(), code.to_string()));
+                        let subject = self.subject_of(entry, "operation");
+                        denied_audits.push(((*op_name).to_string(), code.to_string(), subject));
                         results.push(json!({
                             "operation": *op_name,
                             "status": "denied",
@@ -422,7 +435,8 @@ impl<H: OperationHost> McpSession<H> {
             }
         }
 
-        for (op_name, code) in denied_audits {
+        for (op_name, code, subject) in denied_audits {
+            self.subject = subject;
             self.record_audit(&op_name, "probe", &code, false, None, 0, 0, 0, None);
         }
 

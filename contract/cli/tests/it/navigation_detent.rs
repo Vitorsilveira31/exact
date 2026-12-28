@@ -108,6 +108,78 @@ fn sheet(route: &str, inner: &str) -> String {
     )
 }
 
+/// Only Android moves a sheet up behind the status bar. The other hosts with sheets take the word.
+#[test]
+fn a_full_size_sheet_is_a_sheets_own_and_every_sheet_host_takes_it() {
+    let app = |line: &str, page: &str, inner: &str| {
+        format!(
+            r#"routes nav:
+  home "/":
+    form "/form" {line}
+component App:
+  state tall = true
+  view:
+    main navigationKey=`${{top(nav).id}}` navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${{e.id}}` {page}:
+          column {inner}:
+            text e.name
+"#
+        )
+    };
+    const FULL: &str = r#"navigationFullSizeContent="true""#;
+    let modal = "modal detents=\"large\"";
+    let computed = r#"navigationFullSizeContent=(tall ? "true" : "false")"#;
+    let presented = |word: &str| format!("navigationPresentation={word} {FULL}");
+    let asked = r#"(e.name == "form" ? "modal" : "")"#;
+    for (line, page) in [
+        (modal, FULL),
+        (modal, computed),
+        (modal, &*presented(r#""modal""#)),
+        ("modal-on-compact", FULL),
+        ("", &*presented(r#""modal""#)),
+        ("", &*presented(asked)),
+    ] {
+        let plan =
+            contract::compile(&app(line, page, "")).unwrap_or_else(|e| panic!("{page}: {e}"));
+        let hosts: &[&str] = if page.contains("Presentation") {
+            &["web", "ios", "macos", "android"]
+        } else {
+            contract::MODULE_TARGETS
+        };
+        for host in hosts {
+            let path = std::path::Path::new("app.contract");
+            if let Err(e) = contract::check_plan_target(&plan, host, None, path) {
+                let said = e
+                    .iter()
+                    .any(|e| e.message.contains("navigationFullSizeContent"));
+                assert!(!said, "{host}: {}", e[0]);
+            }
+        }
+    }
+    for (line, page, inner) in [
+        ("", FULL, ""),
+        ("fullscreen", FULL, ""),
+        (modal, &*presented(r#""fullscreen""#), ""),
+        (modal, "", FULL),
+    ] {
+        let error = contract::compile(&app(line, page, inner))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("belongs on the page of a sheet"),
+            "{line} {page}: {error}"
+        );
+    }
+    let error =
+        contract::compile(&app(modal, r#"navigationFullSizeContent="top""#, "")).unwrap_err();
+    let error = error.to_string();
+    assert!(
+        error.contains("`navigationFullSizeContent` takes"),
+        "{error}"
+    );
+}
+
 /// A sheet opens at the detent `navigationInitialDetent` names, one of the
 /// words of its route's `navigationDetent` (`large` when it says none); a
 /// literal naming another height is refused, a computed list is not
@@ -163,4 +235,38 @@ fn the_initial_detent_is_one_of_the_sheets_heights() {
             "{error}"
         );
     }
+}
+
+#[test]
+fn automatic_sheet_heights_belong_to_ios_popovers() {
+    let source = r#"component App:
+  view:
+    column:
+      button "Definition" popovertarget="word"
+      column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":
+        text "明日 · tomorrow"
+"#;
+    let check = |host| {
+        contract::CompileSession::new().check_path_source_for_target(
+            std::path::Path::new("app.contract"),
+            source,
+            Some(host),
+        )
+    };
+    assert!(check("ios").ok);
+    for host in ["web", "macos", "android", "windows", "linux", "tvos"] {
+        let report = check(host);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .any(|d| d.error.message.contains(r#"Remove it here"#)
+                    && d.error.message.contains(r#"navigationDetent="auto""#)),
+            "{host}"
+        );
+    }
+    assert!(contract::compile(
+        &source.replace(r#"popover="auto" position-area="inline-end" "#, "")
+    )
+    .is_err());
 }

@@ -755,22 +755,66 @@ try {
     await hud.evaluate(async () => (await window.game).release('move'));
   };
   await move();
+  // The counter answers each add with one event.
+  const heard = async expected => {
+    await hud.waitForFunction(n => window.heard.length >= n, expected.length, { timeout: 3000 });
+    assert.deepEqual(await hud.evaluate(() => window.heard.splice(0)), expected.map(amount => ['added', amount]));
+  };
+  await hud.evaluate(async () => {
+    window.handle = await window.game;
+    // Swaps to a generation and sends a message while the old one is held.
+    window.sendInHold = async (info, amount) => {
+      const send = Worker.prototype.postMessage;
+      let sent;
+      Worker.prototype.postMessage = function (message, ...rest) {
+        send.call(this, message, ...rest);
+        if (message.op !== 'hold') return;
+        Worker.prototype.postMessage = send;
+        sent = window.handle.send('add', { amount }).then(() => 'accepted', String);
+      };
+      const { ok } = await window.__exactReload.applyGeneration(info);
+      return { ok, sent: await sent };
+    };
+    await window.handle.send('add', { amount: 3 });
+  });
+  await heard([3]);
+  const edited = { ...info, gen: 8, digest: 'same-source' };
+  const carried = await hud.evaluate(info => window.sendInHold(info, 4), edited);
+  assert(carried.ok);
+  assert.equal(carried.sent, 'accepted');
+  await heard([4]);
+  // A generation that declares another shape refuses what the held one admitted.
+  const reshaped = counter.schemaSource.replace(/(messagesIn = .*?"add":.*?)"amount"/, '$1"total"');
+  assert.notEqual(reshaped, counter.schemaSource);
+  writeFileSync(join(dir, 'reshaped.mjs'), reshaped);
+  const refused = await hud.evaluate(info => window.sendInHold(info, 8),
+    { ...info, gen: 14, schemaUrl: '/gen/7/reshaped.mjs' });
+  assert(refused.ok);
+  assert.match(refused.sent, /^Error: add: invalid record/);
   const swapped = await hud.evaluate(async info => {
-    const result = await window.__exactReload.applyGeneration({ ...info, gen: 8, digest: 'same-source' });
+    const result = await window.__exactReload.applyGeneration(info);
     return { ok: result.ok, count: window.moves.length };
-  }, info);
+  }, edited);
   assert(swapped.ok);
   await hud.waitForFunction(n => window.moves.length > n, swapped.count);
   assert(await hud.evaluate(() => window.moves.at(-1) > 0));
-  // The counter answers each add with one event, from the worker that replaced the first.
-  await hud.evaluate(() => {
-    window.add = (worker, amount) => worker.postMessage({ id: 'add', op: 'input', payload: {
-      kind: { name: 'Message', 0: { topic: 'add', payload: [amount, 0, 0, 0] } },
-    } });
-    window.add(window.visibleWorker, 5);
+  // As in a delivery, the page refuses a wrong message and the 65th that waits for a tick.
+  const refusals = await hud.evaluate(async () => {
+    const codes = [], accepted = [];
+    const send = (...message) => {
+      try { accepted.push(window.handle.send(...message)); } catch (error) { codes.push(error.code); return error; }
+    };
+    send('absent', 1);
+    send('add', { amount: 'five' });
+    for (let i = 0; i < 64; i++) send('add', { amount: 5 });
+    const full = send('add', { amount: 6 });
+    await Promise.all(accepted);
+    await full.ready;
+    await window.handle.send('add', { amount: 7 });
+    return codes;
   });
-  await hud.waitForFunction(() => window.heard.length, null, { timeout: 3000 });
-  assert.deepEqual(await hud.evaluate(() => window.heard), [['added', 5]]);
+  assert.deepEqual(refusals, ['game.invalid-input', 'game.invalid-input', 'game.input-capacity']);
+  await heard([...Array(64).fill(5), 7]);
   const failed = await hud.evaluate(info => window.__exactReload.applyGeneration({
     ...info, gen: 9, wasmUrl: '/gen/3/fixture.wasm',
   }), info);
@@ -804,7 +848,9 @@ try {
       send.call(this, message, ...rest);
       if (message.op !== 'start') return;
       started = this;
-      window.add(this, 7);
+      send.call(this, { id: 'add', op: 'input', payload: {
+        kind: { name: 'Message', 0: { topic: 'add', payload: [7, 0, 0, 0] } },
+      } });
     };
   });
   const hudRestart = await hud.evaluate(() => window.__exactReload.restart());
@@ -815,8 +861,7 @@ try {
     while ((await game.state()).tick === 0) await new Promise(requestAnimationFrame);
     window.firstRead();
   });
-  await hud.waitForFunction(() => window.heard.length > 1, null, { timeout: 3000 });
-  assert.deepEqual(await hud.evaluate(() => window.heard), [['added', 5], ['added', 7]]);
+  await heard([7]);
   await hud.waitForFunction(() => window.moves.at(-1) === 0);
   assert((await hud.evaluate(() => window.__exactReload.back())).ok);
   await hud.waitForFunction(() => window.moves.at(-1) > 0);
@@ -918,6 +963,21 @@ try {
     document.body.style.height = '430px';
   });
   assert.deepEqual(await bounds(), [[300, 150], [300, 150]]);
+  // Closing rejects the messages that wait, and does not call for another.
+  const closing = await hud.evaluate(async () => {
+    const shell = window.__exactReload, game = await shell.ready;
+    const accepted = Array.from({ length: 64 }, () => game.send('add', { amount: 1 }).then(() => 'accepted', String));
+    let limit, woken = false;
+    try { game.send('add', { amount: 1 }); } catch (error) {
+      limit = error.limit;
+      error.ready.then(() => { woken = true; });
+    }
+    shell.close();
+    const answers = new Set(await Promise.all(accepted));
+    await new Promise(resolve => setTimeout(resolve));
+    return { limit, answers: [...answers], woken };
+  });
+  assert.deepEqual(closing, { limit: 'messages', answers: ['Error: worker terminated'], woken: false });
   // Without CSS anchors the picture follows a grid item's box and appearance each frame.
   await hud.mouse.move(670, 420);
   await hud.evaluate(async () => {

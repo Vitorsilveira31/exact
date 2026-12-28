@@ -11,12 +11,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `source` is what the player had loaded. An earlier event in the queue can replace it.
-    /// `seconds` holds the bits of a time or a length.
+    /// A floating window outlives a change of the source, so its events carry an error's name.
+    /// `number` holds the bits of a time, a length or a speed.
     pub(super) fn dispatch_media(
         &mut self,
         target: Target,
         event: EventKind,
-        seconds: u64,
+        number: u64,
         source: &str,
         writes: &mut Vec<Write>,
     ) -> Verdict {
@@ -27,21 +28,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         else {
             return Verdict::Dropped;
         };
+        let picture = matches!(
+            event,
+            EventKind::Enterpictureinpicture
+                | EventKind::Leavepictureinpicture
+                | EventKind::Pictureinpictureerror
+        );
         if !matches!(
             self.view.sites.site(session.core(), id),
             Some((Kind::Video, _))
-        ) || self.document_source(id).as_deref() != Some(source)
+        ) || !picture && self.document_source(id).as_deref() != Some(source)
         {
             return Verdict::Dropped;
         }
         let payload = match event {
             EventKind::Error => Some(Value::str("error")),
-            EventKind::Timeupdate | EventKind::Durationchange => {
-                let seconds = f64::from_bits(seconds);
-                if !seconds.is_finite() || seconds < 0. {
+            EventKind::Pictureinpictureerror => Some(Value::str(source)),
+            EventKind::Playing
+            | EventKind::Timeupdate
+            | EventKind::Durationchange
+            | EventKind::Ratechange => {
+                let number = f64::from_bits(number);
+                if !number.is_finite() || number < 0. {
                     return Verdict::AppRefused;
                 }
-                Some(Value::Number(seconds))
+                Some(Value::Number(number))
             }
             _ => None,
         };

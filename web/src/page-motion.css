@@ -1,0 +1,5 @@
+:root:active-view-transition-type(exact-enter,exact-leave)::view-transition-group(root),
+:root:active-view-transition-type(exact-enter,exact-leave)::view-transition-old(root),
+:root:active-view-transition-type(exact-enter,exact-leave)::view-transition-new(root){animation:none;mix-blend-mode:normal}
+:root:active-view-transition-type(exact-enter)::view-transition-new(root),
+:root:active-view-transition-type(exact-leave)::view-transition-old(root){z-index:1;animation:var(--exact-page)}

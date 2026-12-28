@@ -15,6 +15,12 @@ pub(crate) fn enabled(plan: &Plan) -> bool {
     crate::commands::selected(plan).window
 }
 
+/// Whether a turn can change the look of the whole page: the app's mode, or a
+/// dial of its design. Such a page keeps every turn, on every route.
+pub(crate) fn repaints(plan: &Plan) -> bool {
+    enabled(plan) || crate::dial::enabled(plan)
+}
+
 pub(crate) fn argument(plan: &Plan) -> &'static str {
     pick(enabled(plan), "mode")
 }
@@ -177,6 +183,7 @@ function acceptMode(mode){{
 }
 
 pub(crate) fn turn(plan: &Plan, mut source: String, pins: bool) -> Result<String, String> {
+    source = crate::dial::turn(plan, source)?;
     let repair =
         "if(mode.dirty||mode.innerWrites&&mode.edits.length){prepared=view();commitView();}";
     // The route snapshot restores pin rows too. Recommitting the departure
@@ -221,6 +228,7 @@ pub(crate) fn turn(plan: &Plan, mut source: String, pins: bool) -> Result<String
 /// A press with only one whole-tuple assignment needs no view transaction.
 pub(crate) fn bare(plan: &Plan) -> Option<u32> {
     if plan.axes.len() != 1
+        || crate::dial::enabled(plan)
         || plan.router.is_some()
         || plan.handlers.len() != 1
         || !plan.regions.is_empty()

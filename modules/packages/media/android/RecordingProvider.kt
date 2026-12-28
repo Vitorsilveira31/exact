@@ -4,6 +4,7 @@ import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import exact.android.ExactModuleContext
+import exact.android.ExactPermissionDenied
 import java.util.concurrent.Executors
 import kotlin.coroutines.suspendCoroutine
 
@@ -13,6 +14,7 @@ internal open class RecordingProvider : AutoCloseable {
     private val worker = Executors.newSingleThreadExecutor()
     private var session: ExactMediaSession? = null
     @Volatile private var current: Any? = null
+    val busy get() = current != null
     protected var onRecorder: ((MediaRecorder?) -> Unit)? = null
 
     private suspend fun <T> onWorker(block: () -> T): T = suspendCoroutine { reply ->
@@ -27,7 +29,9 @@ internal open class RecordingProvider : AutoCloseable {
         val token = Any()
         current = token
         try {
-            check(context.requestPermission(android.Manifest.permission.RECORD_AUDIO))
+            if (!context.requestPermission(android.Manifest.permission.RECORD_AUDIO)) {
+                throw ExactPermissionDenied("Allow the microphone for this app in Settings")
+            }
             check(current === token)
             val app = checkNotNull(context.androidContext).applicationContext
             val recorder = onWorker {

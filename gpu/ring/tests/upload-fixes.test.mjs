@@ -40,7 +40,7 @@ async function abandonment(fault, api) {
     const canvas = { width: 16, height: 16, getContext() { return context; } };
     const context = { configure() {}, getCurrentTexture() { if (fault === 'texture') throw Error('surface unavailable'); return {}; } };
     await s.device.attach(0, canvas);
-    s.access.objects.set('Texture', new Map([[1, { generation: 1, value: {}, desc: { size: { width: 16, height: 16 }, format: { name: 'Rgba8Unorm' }, usage: 1 } }]]));
+    s.access.objects.set('Texture', new Map([[1, { generation: 1, value: {}, desc: { size: { width: 16, height: 16 }, format: { name: 'Rgba8Unorm' }, samples: { tag: 1 }, layers: 0, usage: 1 } }]]));
     const tail = fault === 'draw' ? [
       { name: 'BeginRenderPass', desc: { colors: [{ view: handle, resolve: null, load: { name: 'Load' }, store: { name: 'Store' } }], depth: null, reads: [], pass: 1 } },
       { name: 'Draw', vertices: { start: 1, end: 0 }, instances: { start: 0, end: 1 } }, { name: 'EndRenderPass' },
@@ -52,7 +52,8 @@ async function abandonment(fault, api) {
         s.raw.createCommandEncoder = () => { const encoder = copy(); canvas.width = 17; return encoder; };
       }
       s.submit(live(320000, 29, tail)); await s.microtasks();
-      assert(s.replies().some(r => r.body.name === 'Fault'), 'frame fault reached execution');
+      const reason = s.replies().find(r => r.body.name === 'Fault')?.body.reason;
+      assert.match(reason, { copy: /copy refused/, draw: /empty draw range/, texture: /surface unavailable/, size: /cannot copy texture to canvas/ }[fault]);
       canvas.width = 16;
       await s.deliver();
     }

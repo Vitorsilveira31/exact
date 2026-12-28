@@ -1,0 +1,14 @@
+use exitReasons, ExitReason from "@exact/device"
+
+component App:
+  resource exits = exitReasons() as shape ExitReason[] else empty()
+  state seen = 0 persist
+  derive crashes = exits.slice(0, 16).filter(e => e.at > seen && (e.reason == "crash" || e.reason == "native-crash"))
+  action done:
+    seen = match crashes.at(0) { case some(x) => x.at, case none => seen }
+  view:
+    scroll width="100%" height="100%":
+      text `New crashes: ${crashes.length}` testId="crashes"
+      button "Done" press=done disabled=(crashes.length == 0) testId="done"
+      for exit in exits.slice(0, 16) key=exit.at:
+        text `${exit.reason}, ${exit.detail}, version ${exit.version == "" ? "unknown" : exit.version}`

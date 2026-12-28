@@ -309,6 +309,12 @@ test "read":
 }
 
 #[test]
+fn remembered_layouts_keep_their_spelling() {
+    let src = "test \"next\":\n  remember layout \"guide\" as safe\n  expect layout \"next\" right <= layout safe right - 8 within 0.5\n  expect layout safe top == -47\n";
+    assert_eq!(preserved(src), src);
+}
+
+#[test]
 fn numeric_path_indices_stay_tight() {
     let src = "test \"indexed path\"\n  expect state nav.tabs.0.stack.3.name == \"home\"\n  expect state matrix.0.1 == \"x\"\n  expect state rows.1.0 == 3\n  clock until state rows.0.ready == true within 1000\n";
     assert_eq!(preserved(src), src);
@@ -1051,4 +1057,34 @@ fn an_optional_header_slot_keeps_its_mark_on_its_name() {
     // An optional type keeps its own `?` as before.
     let typed = format!("component Card(title: string?, @footer?: view){body}");
     assert_eq!(format(&typed).unwrap(), typed);
+}
+
+#[test]
+fn wrapping_a_line_leaves_the_styles_it_lists_in_place() {
+    let styles = "style Control:\n  font-size=16\n  min-height=38\n\n\
+        style Wide:\n  color=\"red\"\n  border=\"0\"\n  padding=\"0 10px\"\n";
+    let app = |line: &str| {
+        format!("component App:\n  state web = true\n  view:\n    column:\n      input {line}\n      text \"Time\"\n")
+    };
+    for list in [
+        "Control, web ? Wide : none",
+        "web ? Control : none",
+        "Control, Wide",
+        "Control",
+    ] {
+        let attrs = [
+            "type=\"time\"",
+            "value=\"\"",
+            "aria-label=\"Time of the catch, in the zone of the harbour\"",
+        ];
+        let head = format!("style=[{list}]");
+        let long = app(&format!("{head} {}", attrs.join(" ")));
+        let wrapped = app(&format!("{head}\n        {}", attrs.join("\n        ")));
+        for (source, expected) in [
+            (format!("{styles}\n{long}"), format!("{styles}\n{wrapped}")),
+            (format!("{long}\n{styles}"), format!("{wrapped}\n{styles}")),
+        ] {
+            assert_eq!(preserved(&source), expected);
+        }
+    }
 }

@@ -1,0 +1,19 @@
+routes nav:
+  home "/":
+    editor "/editor"
+
+component App:
+  state saved = 0 persist
+  state own = 0
+  action add:
+    saved = saved + 1
+    own = own + 1
+  action edit:
+    openWindow("/editor")
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column padding=120 gap=40 align-items="flex-start":
+        text `${top(nav).name} saved ${saved} own ${own}`
+        button `Add in ${top(nav).name}` press=add
+        if top(nav).name == "home":
+          button "Open editor" press=edit

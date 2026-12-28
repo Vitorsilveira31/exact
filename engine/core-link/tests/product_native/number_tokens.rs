@@ -8,7 +8,7 @@ use exact_plan::{Plan, Value};
 
 const NUMBER: u8 = 2;
 
-fn compile(source: &str, theme: &str) -> Plan {
+pub fn compile(source: &str, theme: &str) -> Plan {
     let mut compiler = contract::CompileSession::new();
     let path = std::path::Path::new("tests/product_native/app.contract");
     let design = format!("forma sample\n\n{theme}");

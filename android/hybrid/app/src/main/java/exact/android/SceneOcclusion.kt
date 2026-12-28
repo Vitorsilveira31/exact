@@ -1,6 +1,8 @@
 package exact.android
 
 import android.graphics.Matrix
+import android.graphics.Rect
+import kotlin.math.roundToInt
 
 internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Boolean {
     val color = if (MATERIAL_BACKDROPS) node.paintedBackground else node.bgColor
@@ -8,7 +10,31 @@ internal fun SceneState.hasOpaqueBackground(node: SceneNode, threshold: Int): Bo
 }
 
 internal fun GestureController.TransformState?.occlusionAlpha(node: SceneNode, forAccessibility: Boolean): Float =
-    if (forAccessibility) node.opacity * (this?.opacity ?: 1f) else drawnOpacity(node.opacity)
+    if (forAccessibility) node.foundOpacity(this) else drawnOpacity(node.opacity)
+
+/** A scroll [offset] in dp, moved to the whole pixel where the canvas draws it. Without a [density] it stays. */
+internal fun wholePixels(offset: Float, density: Float): Float =
+    if (EXACT_HOLES_ENABLED && density > 0f) (offset * density).roundToInt() / density else offset
+
+/**
+ * The whole pixels of the window where a video or a web page lies. The canvas draws the box of an
+ * [upright] one from the same pixels, [dx] and [dy] from its place in the layout, and rounds each
+ * edge as it does for other boxes. That box can be a pixel smaller than the view, which keeps its
+ * size, so that a moving page is not laid out again.
+ */
+internal class MediaPlace(
+    val upright: Boolean,
+    val left: Int,
+    val top: Int,
+    val width: Int,
+    val height: Int,
+    val dx: Float,
+    val dy: Float,
+    val boxWidth: Int,
+    val boxHeight: Int,
+    /** What its box and the boxes around it leave of the view, from the view's corner, or null for all of it. */
+    val clip: Rect?,
+)
 
 /**
  * Whether a later opaque sibling of [id] or of one of its ancestors (or an opaque node
@@ -34,6 +60,7 @@ internal fun SceneState.coveredByLaterSibling(
     // while `ExactCanvasView` paints the opaque overlay above the punch-hole.
     requirePointerOpaque: Boolean = false,
     hiddenReorderRowId: Int = 0,
+    density: Float = 0f,
 ): Boolean = coveredByLaterSiblingWithScanner(
     id = id,
     l = l,
@@ -50,6 +77,7 @@ internal fun SceneState.coveredByLaterSibling(
     initialScratchInv = null,
     initialScratchPts = null,
     visitCounter = null,
+    density = density,
     scanLater = null,
 )
 
@@ -69,6 +97,7 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
     initialScratchInv: Matrix?,
     initialScratchPts: FloatArray?,
     visitCounter: IntArray?,
+    density: Float = 0f,
     scanLater: (
         (
             parentKey: Int,
@@ -144,6 +173,7 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
                         requirePointerOpaque = requirePointerOpaque,
                         hiddenReorderRowId = hiddenReorderRowId,
                         visitCounter = visitCounter,
+                        density = density,
                     )
                 }
             }
@@ -185,6 +215,7 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
                         requirePointerOpaque = requirePointerOpaque,
                         hiddenReorderRowId = hiddenReorderRowId,
                         visitCounter = visitCounter,
+                        density = density,
                     )
                 ) {
                     return true
@@ -207,13 +238,13 @@ internal fun SceneState.coveredByLaterSiblingWithScanner(
             if (gt.rotateDeg != 0f) {
                 parentMatrix.preRotate(gt.rotateDeg, cur.shownWidth * 0.5f, curH * 0.5f)
             }
-            if (gt.scale != 1f) {
-                parentMatrix.preScale(gt.scale, gt.scale, cur.shownWidth * 0.5f, curH * 0.5f)
+            if (gt.scaled) {
+                parentMatrix.preScale(gt.scale, gt.scaleY, cur.shownWidth * 0.5f, curH * 0.5f)
             }
         }
         if (cur.isScrollable) {
             val scrollY = shownScrollY(cur)
-            if (cur.scrollX != 0f || scrollY != 0f) parentMatrix.preTranslate(-cur.scrollX, -scrollY)
+            if (cur.scrollX != 0f || scrollY != 0f) parentMatrix.preTranslate(-wholePixels(cur.scrollX, density), -wholePixels(scrollY, density))
         }
     }
     return false
@@ -274,6 +305,7 @@ private fun SceneState.subtreeCovers(
     requirePointerOpaque: Boolean,
     hiddenReorderRowId: Int,
     visitCounter: IntArray?,
+    density: Float,
 ): Boolean {
     if (visitCounter != null && visitCounter.isNotEmpty()) visitCounter[0]++
     if (EXACT_NATIVE_VIEWS_ENABLED && hiddenReorderRowId != 0 && id == hiddenReorderRowId) return false
@@ -298,7 +330,7 @@ private fun SceneState.subtreeCovers(
     val canDescend = depth < nodes.size && depth < MAX_SCENE_DEPTH && (skipInert || nonInertDepth < maxNonInertDepth)
     if (!solid && (n.children.isEmpty() || !canDescend)) return false
     val gt = transformFor(id)
-    if (EXACT_NATIVE_VIEWS_ENABLED && gt != null && gt.scale <= 0f) return false
+    if (gt != null && gt.collapsed) return false
     // Even a nearly finished fade still shows the surface underneath.
     if (!forAccessibility && gt != null && gt.opacityOverride < 1f) return false
     val effAlpha = parentAlpha * gt.occlusionAlpha(n, forAccessibility)
@@ -325,8 +357,8 @@ private fun SceneState.subtreeCovers(
         if (gt.rotateDeg != 0f) {
             nodeMatrix.preRotate(gt.rotateDeg, n.shownWidth * 0.5f, effH * 0.5f)
         }
-        if (gt.scale != 1f) {
-            nodeMatrix.preScale(gt.scale, gt.scale, n.shownWidth * 0.5f, effH * 0.5f)
+        if (gt.scaled) {
+            nodeMatrix.preScale(gt.scale, gt.scaleY, n.shownWidth * 0.5f, effH * 0.5f)
         }
     }
     if (column != null && !rectInsideLocalBox(
@@ -342,16 +374,12 @@ private fun SceneState.subtreeCovers(
     ) {
         var insideRounded = true
         if (EXACT_NATIVE_VIEWS_ENABLED && !strictOpaqueUnrounded) {
-            val maxR = minOf(n.shownWidth, effH) * 0.5f
-            val rTL = n.radiusTL.coerceIn(0f, maxR)
-            val rTR = n.radiusTR.coerceIn(0f, maxR)
-            val rBR = n.radiusBR.coerceIn(0f, maxR)
-            val rBL = n.radiusBL.coerceIn(0f, maxR)
-            if (maxOf(rTL, rTR, rBR, rBL) > 0.5f) {
+            val radii = n.fittedRadii(n.shownWidth, effH)
+            if (radii != null) {
                 for (idx in 0 until 8 step 2) {
                     val lx = scratchPts[idx].coerceIn(0f, n.shownWidth)
                     val ly = scratchPts[idx + 1].coerceIn(0f, effH)
-                    if (pointOutsideClosedRoundedCorners(lx, ly, n.shownWidth, effH, rTL, rTR, rBR, rBL)) {
+                    if (pointOutsideClosedRoundedCorners(lx, ly, n.shownWidth, effH, radii)) {
                         insideRounded = false
                         break
                     }
@@ -372,7 +400,7 @@ private fun SceneState.subtreeCovers(
     }
     if (n.isScrollable) {
         val scrollY = shownScrollY(n)
-        if (n.scrollX != 0f || scrollY != 0f) nodeMatrix.preTranslate(-n.scrollX, -scrollY)
+        if (n.scrollX != 0f || scrollY != 0f) nodeMatrix.preTranslate(-wholePixels(n.scrollX, density), -wholePixels(scrollY, density))
     }
     val nextNonInertDepth = if (skipInert) nonInertDepth else nonInertDepth + 1
     for (c in n.children) {
@@ -397,6 +425,7 @@ private fun SceneState.subtreeCovers(
                 requirePointerOpaque = requirePointerOpaque,
                 hiddenReorderRowId = hiddenReorderRowId,
                 visitCounter = visitCounter,
+                density = density,
             )
         ) {
             return true

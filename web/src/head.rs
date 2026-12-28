@@ -28,6 +28,10 @@ const TAGS: [(PropId, [&str; 5]); 4] = [
     ),
 ];
 
+/// Follows the metadata of a page in `request::prepare`, where a request puts its own. No document
+/// that a browser gets has it.
+pub(crate) const METADATA_END: &str = "<!--exact:metadata-end-->";
+
 pub(crate) fn field(id: PropId) -> Option<&'static str> {
     match id {
         PropId::HeadTitle => Some("title"),
@@ -186,7 +190,8 @@ pub(crate) fn changing(plan: &Plan) -> bool {
 /// from every document by a constant guard.
 pub(crate) fn settle_hidden(plan: &Plan, census: &mut Census) {
     let mut fixed = plan.unselected();
-    fixed.facts.route_arms = Some(crate::expr::constant_guards(plan).iter().copied().collect());
+    fixed.facts.route_arms =
+        Some(crate::expr::constant_guards(plan).iter().copied().collect()).into();
     for node in heads(plan) {
         if !crate::regions::included(&fixed, node.parent, node.arm) {
             census.unshown(&node);
@@ -269,6 +274,8 @@ pub(crate) fn helper(plan: &Plan, census: &Census) -> String {
         "split-top",
         crate::routes::split::selected(plan),
     );
+    let template =
+        crate::routes::select_template(&template, "leaving", plan.facts.leaving.get().any);
     // document.title collapses whitespace. Compare the title element's raw text.
     let template = crate::routes::select_template(&template, "head-tags", extended)
         .replace("/*head.default*/", &crate::resource::quote(&census.title));
@@ -499,7 +506,8 @@ pub(crate) fn cold_documents(
     Ok(())
 }
 
-/// Apply authored document HTTP statuses onto `routes.json` (or return standalone statuses).
+/// Apply authored document HTTP statuses onto the documents of `routes.json`, or return them if it
+/// lists none.
 pub(crate) fn apply_statuses(
     files: &mut std::collections::BTreeMap<String, Vec<u8>>,
     mut statuses: std::collections::BTreeMap<String, u16>,
@@ -512,6 +520,10 @@ pub(crate) fn apply_statuses(
             let mut rows: serde_json::Value =
                 serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
             if let Some(rows) = rows.as_array_mut() {
+                // A table of redirects alone has no rows for the documents.
+                if !rows.is_empty() && rows.iter().all(|row| row.get("redirect").is_some()) {
+                    return Ok(statuses);
+                }
                 if let Some(status) = statuses.get("404.html") {
                     rows.push(
                         serde_json::json!({"notfound":true,"document":"404.html","status":status}),

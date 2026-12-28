@@ -1,0 +1,5 @@
+{
+  "app": { "id": "example.copy", "name": "Copy" },
+  "packages": ["@exact/clipboard"],
+  "grants": ["clipboard.read", "clipboard.write"]
+}

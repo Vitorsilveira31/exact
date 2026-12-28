@@ -6,9 +6,14 @@
 # +10 Brotli: a resource whose `when` turns false puts its empty value back (LLP 1161.002 D2).
 # An element that leaves stays until the patch is written, so a refused turn keeps its draft (LLP 1172.011).
 # An element of a routed page is adopted only by the view line that wrote it (LLP 1172.007.000).
+# Back finds the focused element of a page that was left before its router loaded (LLP 1172.007.000).
+# A page whose view cannot be fetched opens its document or goes back (LLP 1172.007.000).
+# The shared script sends the reads of a view while the script of that view loads (LLP 1172.007.001).
+# A selection over the text that a write replaces becomes a caret, so the next key erases nothing (LLP 1172.011.000).
+# Moves between screens keep the last scroll, a draft and the focus (LLP 1172.007.000).
 [tabs]
 document = { raw = 3648, brotli = 852 }
 loader = { raw = 690, brotli = 328 }
-runtime = { raw = 30674, brotli = 8771 }
-home = { raw = 13983, brotli = 4780 }
-deferred = { raw = 13287, brotli = 4401 }
+runtime = { raw = 32747, brotli = 9443 }
+home = { raw = 14261, brotli = 4843 }
+deferred = { raw = 13655, brotli = 4492 }

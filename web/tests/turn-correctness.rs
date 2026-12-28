@@ -1000,18 +1000,17 @@ fn covered_members_fixture_publishes() {
         }
         // Brotli document ceilings include mount admission and refusal settlement, and
         // the single control writer the bound search field links (LLP 1172.011.000 §7).
-        // The queue for early presses (§9) adds 317, 306, 301 and 288 release bytes to `member-shared`,
-        // `-window`, `-scroller` and `member-routed`.
+        // The queue for early presses and edits (§9) is part of each release limit.
         for (name, source, release, dev) in [
-            ("member-shared", shared, 13765, 21321),
-            ("member-shared-window", &shared_window, 15868, 23390),
-            ("member-shared-scroller", &shared_scroller, 14779, 22303), // Task placement adds 12 Brotli bytes.
+            ("member-shared", shared, 14030, 21321),
+            ("member-shared-window", &shared_window, 16382, 23390),
+            ("member-shared-scroller", &shared_scroller, 15260, 22303), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
-            ("member-shared-equal", &shared_equal, 13511, 21327),
+            ("member-shared-equal", &shared_equal, 14033, 21327),
             (
                 "member-routed",
                 routed,
-                13818, // Visit slots retain their accepted values and roll back edited cells.
+                14159, // Visit slots retain their accepted values and roll back edited cells.
                 21404,
             ),
             ("member-selector-3", &small_selector, 10367, 17753),

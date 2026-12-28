@@ -134,6 +134,29 @@ describe("@exact/photos web adapter (file input picker Beta slice)", () => {
     expect(revoked).toEqual(["blob:first.png"]);
   });
 
+  test("a cancelled pick frees the session at once, and its late choice stages nothing", async () => {
+    const { session, inputs } = sessionWith({ sessionId: 5 });
+    const png = { name: "a.png", type: "image/png", size: 10 };
+    const first = new AbortController(), second = new AbortController();
+    const soon = (call) => Promise.race([call, Bun.sleep(500)]);
+    const dropped = session.pickMedia({}, first.signal);
+    first.abort();
+    const pick = session.pickMedia({}, second.signal);
+    await expect(soon(dropped)).rejects.toMatchObject({ code: "Cancelled" });
+    expect(inputs[0].removed).toBe(true);
+    inputs[0].choose([png]);
+    inputs[1].choose([png]);
+    expect(await pick).toHaveLength(1);
+    // A pick that has ended leaves the signal alone.
+    const last = session.pickMedia();
+    second.abort();
+    await expect(soon(session.pickMedia())).rejects.toThrow("busy");
+    inputs[2].choose([png]);
+    expect(await last).toHaveLength(1);
+    expect(session.stagedCount()).toBe(2);
+    session.destroy();
+  });
+
   test("refuses SVG/HTML/oversize/over-limit files and enforces two-session isolation", async () => {
     expect(() => validatePickedFile({ type: "image/svg+xml", size: 100 })).toThrow(/unsupported MIME/);
     expect(() => validatePickedFile({ type: "text/html", size: 100 })).toThrow(/unsupported MIME/);

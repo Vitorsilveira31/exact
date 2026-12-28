@@ -8,6 +8,7 @@ use crate::tracks::{unit, Track};
 use alloc::collections::BTreeMap;
 use core::ops::Range;
 use exact_layout::*;
+use exact_sort::SmallSort;
 
 #[derive(Clone, Copy, Default)]
 struct Row {
@@ -105,7 +106,7 @@ impl TableRows {
         let gap = i64::from(gap.raw());
         let next = self.next.unwrap_or_else(|| {
             self.wide
-                .sort_by_key(|(range, _)| (range.len(), range.start));
+                .small_sort_by_key(|(range, _)| (range.len(), range.start));
             self.measure_groups(gap);
             0
         });
@@ -130,7 +131,7 @@ impl TableRows {
     /// Rows outside any group share one with their neighbours. A group is as high as its
     /// rows or its own height, without what cells over several rows need.
     fn measure_groups(&mut self, gap: i64) {
-        self.groups.sort_by_key(|group| group.rows.start);
+        self.groups.small_sort_by_key(|group| group.rows.start);
         let mut row = 0;
         let mut loose = Vec::new();
         let ends = self.groups.iter().map(|group| group.rows.clone());
@@ -148,7 +149,7 @@ impl TableRows {
             row = rows.end;
         }
         self.groups.append(&mut loose);
-        self.groups.sort_by_key(|group| group.rows.start);
+        self.groups.small_sort_by_key(|group| group.rows.start);
         for group in &mut self.groups {
             let content = height(&self.heights[group.rows.clone()], gap);
             group.height = group.height.max(content);

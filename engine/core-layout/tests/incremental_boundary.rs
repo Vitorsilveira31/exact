@@ -8,7 +8,7 @@ use exact_layout_block::{
     block_factory_without_inline, button_fits, configure_button_content, ButtonFrame,
 };
 use exact_layout_flex::register_flex;
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 use validation::revalidate;
 
 struct MonospaceLeaf(String);
@@ -794,4 +794,122 @@ fn a_column_resumed_over_600_held_rows_is_the_same_polled_a_unit_and_whole_and_r
         job = build_rows(600, leaves).0;
         assert_eq!(job.state_text(), before);
     }
+}
+
+/// Counts how often it is measured.
+struct CountedLeaf(Rc<Cell<u32>>);
+
+impl MeasureLeaf for CountedLeaf {
+    fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.0.set(self.0.get() + 1);
+        MonospaceLeaf("a".into()).measure(known)
+    }
+}
+
+fn px(v: i32) -> LayoutUnit {
+    LayoutUnit::from_raw(v * 64)
+}
+
+/// `n` boxes with a line of text and one with vertical text of half the page's height.
+fn page_of_vertical_text(n: usize) -> (LayoutSession, NodeKey, NodeKey, Rc<Cell<u32>>) {
+    let measured = Rc::new(Cell::new(0));
+    let mut job = LayoutReleases::default().into_job(1, 1, SimpleTree::default(), registry());
+    job.begin_txn();
+    let root = job.txn_insert(
+        None,
+        BoxStyle {
+            display: Display::Block,
+            ..Default::default()
+        },
+    );
+    let mut last = root;
+    for i in 0..=n {
+        let block = BoxStyle {
+            display: Display::Block,
+            ..Default::default()
+        };
+        let around = job.txn_insert(Some(root), block.clone());
+        let mut text = BoxStyle {
+            leaf_sizing: LeafSizing::BlockText,
+            ..block
+        };
+        if i == n {
+            text.writing.mode = WritingMode::VerticalRl;
+            text.size[0] = LengthValue::Percent(0.5);
+        }
+        last = job.txn_insert(Some(around), text);
+        job.txn_set_leaf(last, Some(Rc::new(CountedLeaf(measured.clone()))));
+    }
+    (job, root, last, measured)
+}
+
+/// A change of the window's height, as by a keyboard on a phone, lays out the vertical text and
+/// no other text.
+#[test]
+fn another_page_height_lays_out_only_vertical_text() {
+    let mut counts = Vec::new();
+    for n in [10usize, 1_000] {
+        let (mut job, root, last, measured) = page_of_vertical_text(n);
+        let lay = |job: &mut LayoutSession, height| {
+            let roots = [(root, root_space(320, height), Solver::Block)];
+            let res = revalidate(job, &roots, 1024).unwrap();
+            assert!(job.commit_txn(&mut Budget::new(u32::MAX)));
+            job.begin_txn();
+            let text = job.accepted_fragment(last).unwrap();
+            assert_eq!(job.arena().with(text, |f| f.size.height), px(height / 2));
+            res
+        };
+        lay(&mut job, 640);
+        measured.set(0);
+        let res = lay(&mut job, 400);
+        counts.push((res.nodes_revalidated, measured.get()));
+    }
+    assert_eq!(counts[0], counts[1]);
+    assert!(counts[0].1 <= 2, "{counts:?}");
+}
+
+/// A page as high as its content has no height for the text, whose percentage is then none.
+#[test]
+fn a_page_as_high_as_its_content_gives_vertical_text_no_height() {
+    let (mut job, root, last, _) = page_of_vertical_text(0);
+    let mut space = root_space(320, 640);
+    for (height, text) in [(None, 8), (Some(640), 320), (None, 8)] {
+        space.available[1] = height.map_or(Available::MaxContent, |h| Available::Definite(px(h)));
+        space.percent_basis[1] = height.map(px);
+        revalidate(&mut job, &[(root, space, Solver::Block)], 1024).unwrap();
+        assert!(job.commit_txn(&mut Budget::new(u32::MAX)));
+        job.begin_txn();
+        let fragment = job.accepted_fragment(last).unwrap();
+        assert_eq!(job.arena().with(fragment, |f| f.size.height), px(text));
+    }
+}
+
+/// A turn that gives the page another root and is undone leaves the first root's text to the
+/// next change of the height.
+#[test]
+fn a_root_that_comes_back_still_follows_the_height_of_the_page() {
+    let (mut job, root, last, _) = page_of_vertical_text(0);
+    let lay = |job: &mut LayoutSession, root, height: Option<i32>| {
+        let mut space = root_space(320, 640);
+        space.available[1] = height.map_or(Available::MaxContent, |h| Available::Definite(px(h)));
+        space.percent_basis[1] = height.map(px);
+        revalidate(job, &[(root, space, Solver::Block)], 1024).unwrap();
+    };
+    lay(&mut job, root, Some(640));
+    assert!(job.commit_txn(&mut Budget::new(u32::MAX)));
+    job.begin_txn();
+    let style = job.tree().style(root).clone();
+    let other = job.txn_insert(None, style);
+    for child in job.tree().children(root).to_vec() {
+        job.txn_reparent(child, other, 0);
+    }
+    job.txn_remove_begin(root);
+    while !job.txn_remove_step() {}
+    lay(&mut job, other, Some(400));
+    while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    job.begin_txn();
+    lay(&mut job, root, None);
+    assert!(job.commit_txn(&mut Budget::new(u32::MAX)));
+    let text = job.accepted_fragment(last).unwrap();
+    assert_eq!(job.arena().with(text, |f| f.size.height), px(8));
 }

@@ -1,6 +1,15 @@
 //! Live activity envelope limits shared by the compiler and presenters (LLP 1126.001).
 use serde_json::{json, Value};
 
+/// The fields of `exactActivities()`.
+pub const FIELDS: &[&str] = &[
+    "activities",
+    "frequentPushesEnabled",
+    "linked",
+    "pushToStartActivities",
+    "pushToStartToken",
+];
+
 // serde_json and Foundation use the same shortest digits, with different
 // fixed/scientific cutoffs and exponent padding. SwiftDtoa uses scientific
 // notation below 1e-4 and above 2^53. JSONEncoder removes a final `.0`.

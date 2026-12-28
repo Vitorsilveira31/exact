@@ -47,7 +47,7 @@ fn check_burst(fields: &str) {
 fn wheel_runs_stop_at_phase_target_and_input_boundaries() {
     let h = harness(64, true, Seed::None);
     let mut sequence = h.worker.post(Event::Back).unwrap();
-    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.entered.recv_timeout(HANG).unwrap();
     let t = Target::new(4, 7, 1);
     let tick = "1,2,-3,4,0,0,changed,0";
     let changed = wheel(t, 0, tick);
@@ -224,7 +224,7 @@ fn stepped_worker() -> (
         || 1.,
         |probe, event, _| {
             probe.record(format!("{event:?}"));
-            probe.release.recv_timeout(Duration::from_secs(5)).unwrap();
+            probe.release.recv_timeout(HANG).unwrap();
             Verdict::Accepted
         },
     )
@@ -236,10 +236,7 @@ fn stepped_worker() -> (
 fn scroll_coalesce_publishes_each_refill_before_the_next_wheel_pair() {
     let (worker, release, log, frames) = stepped_worker();
     let entered = |event: Event| {
-        assert_eq!(
-            log.recv_timeout(Duration::from_secs(5)).unwrap(),
-            format!("{event:?}")
-        );
+        assert_eq!(log.recv_timeout(HANG).unwrap(), format!("{event:?}"));
     };
     let scroll = |i: u8| motion(1, 4, f64::from(i));
     assert_eq!(worker.post_scroll_or_wake(scroll(0)), Ok(1));
@@ -316,13 +313,13 @@ fn scroll_coalesce_checks_the_entire_tail_before_publication() {
     ] {
         let (worker, release, log, frames) = stepped_worker();
         worker.post_scroll_or_wake(motion(1, 4, 10.)).unwrap();
-        log.recv_timeout(Duration::from_secs(2)).unwrap();
+        log.recv_timeout(HANG).unwrap();
         worker.post_pointer_coalesced(listener(8)).unwrap();
         worker.post_pointer_coalesced(edge).unwrap();
         worker.post_pointer_coalesced(moved(8, 42)).unwrap();
         frames.send(Revision::default()).unwrap();
         release.send(()).unwrap();
-        log.recv_timeout(Duration::from_secs(2)).unwrap();
+        log.recv_timeout(HANG).unwrap();
         assert!(worker.drain().revision.unwrap().is_none());
         for _ in 0..3 {
             release.send(()).unwrap();
@@ -336,7 +333,7 @@ fn scroll_coalesce_checks_the_entire_tail_before_publication() {
 fn live_resize_leaves_room_for_motion_and_clicks_without_crossing_them() {
     let h = harness(64, true, Seed::None);
     h.worker.post(Event::Back).unwrap();
-    h.entered.recv_timeout(Duration::from_secs(2)).unwrap();
+    h.entered.recv_timeout(HANG).unwrap();
     let resize = |width| {
         h.worker
             .resize_with_insets(viewport(width), SafeAreaInsets::default())
@@ -369,7 +366,7 @@ fn live_resize_leaves_room_for_motion_and_clicks_without_crossing_them() {
 #[test]
 fn scroll_coalesce_unread_refill_survives_interleaved_moves_and_wheels() {
     let (worker, release, log, frames) = stepped_worker();
-    let entered = || log.recv_timeout(Duration::from_secs(2)).unwrap();
+    let entered = || log.recv_timeout(HANG).unwrap();
     let frame = |id| Revision {
         utf8: vec![id],
         ..Revision::default()
@@ -460,10 +457,7 @@ fn history_terminals_keep_their_order_under_pressure() {
             ))
         };
         assert_eq!(post(0., "began"), Ok((1, false)));
-        assert!(log
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap()
-            .contains("began"));
+        assert!(log.recv_timeout(HANG).unwrap().contains("began"));
         for i in 1..=62 {
             assert_eq!(post(i as f64 / 100., "changed"), Ok((i + 1, false)));
         }

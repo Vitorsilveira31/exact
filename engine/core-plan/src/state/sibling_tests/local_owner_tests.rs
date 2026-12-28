@@ -55,18 +55,7 @@ component Hover:
         let branch = when.arms.iter().nth(1).unwrap();
         assert!(p.slots.iter().any(|s| s.owner == Some(branch)));
         let mut pair = pair(&p, crate::DYNAMIC);
-        assert_eq!(
-            pair[0]
-                .state
-                .as_ref()
-                .unwrap()
-                .region
-                .as_ref()
-                .unwrap()
-                .rows
-                .is_none(),
-            mixed
-        );
+        assert_eq!(pair[0].keeps_rows(), Some(!mixed));
         for _ in 0..2 {
             for session in &mut pair {
                 let t = session.target("hover").unwrap();
@@ -87,8 +76,7 @@ component Hover:
 
 #[test]
 fn held_buttons_read_writes_and_remount_cleanly() {
-    let p = contract::compile(
-        r#"component App:
+    let source = r#"component App:
   state show = false
   state right = false
   state before = false
@@ -102,6 +90,7 @@ fn held_buttons_read_writes_and_remount_cleanly() {
     column:
       if before:
         text "Start"
+        Counter(label="outside")
       for name in ["a", "b"] key=name:
         if right:
           column:
@@ -127,10 +116,19 @@ component Counter(label: string):
         text "show"
       if revealed:
         text `${count}` testId=`value-${label}`
-"#,
-    )
-    .unwrap();
-    let mut sessions = pair(&p, crate::DYNAMIC);
+"#;
+    use contract::ComponentTier::{Frames, Inline};
+    let shared = contract::compile_at_tier(source, Frames).unwrap();
+    assert!(!shared.component_defs.is_empty());
+    check_held_buttons(&shared, FRAMES);
+    check_held_buttons(
+        &contract::compile_at_tier(source, Inline).unwrap(),
+        crate::DYNAMIC,
+    );
+}
+
+fn check_held_buttons(p: &exact_plan::Plan, links: crate::Links) {
+    let mut sessions = pair(p, links);
     fn hit(sessions: &mut [Session; 2], label: &str) {
         for s in &mut *sessions {
             let target = s.target(label).unwrap();
@@ -149,6 +147,9 @@ component Counter(label: string):
     value(&sessions[0], "value-a", "2");
     action(&mut sessions, 2);
     action(&mut sessions, 0);
+    hit(&mut sessions, "outside");
+    hit(&mut sessions, "toggle-outside");
+    value(&sessions[0], "value-outside", "1");
     hit(&mut sessions, "b");
     hit(&mut sessions, "a");
     value(&sessions[0], "value-a", "3");

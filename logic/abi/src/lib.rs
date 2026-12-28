@@ -438,7 +438,23 @@ fn read_outcome(r: &mut Reader<'_>) -> Result<Outcome, String> {
         message: r.string().map_err(error)?,
     })
 }
+
+const FILE_BODY: u8 = 18;
+
+fn file_body_refusal(request: &Request) -> Option<String> {
+    request.body_from.as_ref()?;
+    if request.socket || request.is_process() {
+        return Some("only HTTP takes exactBodyFrom".into());
+    }
+    request.body_from_refusal().map(|why| why.into_owned())
+}
+
 fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
+    if let Ok(Answer::Later(request)) = &result {
+        if let Some(why) = file_body_refusal(request) {
+            return encode_result(w, Err(DataError::Unavailable(why)));
+        }
+    }
     match result {
         Ok(Answer::Later(r)) if r.prefetch_refusal().is_some() => encode_result(
             w,
@@ -506,14 +522,7 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 "an upload's progress cannot cross the Rust module seam yet".into(),
             )),
         ),
-        // Nor has it a file body (LLP 1108 D6 R2): refused, never sent empty.
-        Ok(Answer::Later(r)) if r.body_from.is_some() => encode_result(
-            w,
-            Err(DataError::Unavailable(
-                "exactBodyFrom cannot cross the Rust module seam".into(),
-            )),
-        ),
-        // Nor a body written to a file: refused, never read into memory instead.
+        // A download to a file must never turn into an in-memory reply.
         Ok(Answer::Later(r)) if r.body_to.is_some() => encode_result(
             w,
             Err(DataError::Unavailable(
@@ -628,6 +637,16 @@ fn encode_result(w: &mut Writer, result: Result<Answer, DataError>) {
                 w.u8(12);
                 w.string(r.cache.name());
             }
+            // An older host must reject the upload before it sees an empty body.
+            if let Some(part) = &r.body_from {
+                w.u8(FILE_BODY);
+                w.string(&part.path);
+                w.u64(part.start);
+                w.u8(u8::from(part.end.is_some()));
+                if let Some(end) = part.end {
+                    w.u64(end);
+                }
+            }
             let poll = r.long_poll.as_ref().filter(|_| r.stream);
             match r.http {
                 HttpScheduling::Ordered => w.u8(1),
@@ -694,7 +713,7 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
     let held = tag == 15;
     if held {
         tag = r.u8().map_err(error)?;
-        if !matches!(tag, 1 | 6 | 9..=14) {
+        if !matches!(tag, 1 | 6 | 9..=14 | FILE_BODY) {
             return Err("invalid held HTTP result tag".into());
         }
     }
@@ -708,7 +727,7 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
     let preload = if tag == 13 {
         let name = r.string().map_err(error)?;
         tag = r.u8().map_err(error)?;
-        if !matches!(tag, 1 | 6 | 9..=12) {
+        if !matches!(tag, 1 | 6 | 9..=12 | FILE_BODY) {
             return Err("invalid preload HTTP result tag".into());
         }
         Some(name)
@@ -717,11 +736,11 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
     };
     let mut answer = match tag {
         0 => Ok(Answer::Now(Value::decode(r).map_err(error)?)),
-        1 | 6 | 9..=11 => Ok(Answer::Later(read_http(r, tag)?)),
+        1 | 6 | 9..=11 | FILE_BODY => Ok(Answer::Later(read_http(r, tag)?)),
         12 => {
             let cache = CacheMode::parse(Some(&r.string().map_err(error)?))?;
             let tag = r.u8().map_err(error)?;
-            if !matches!(tag, 1 | 6 | 9 | 10) {
+            if !matches!(tag, 1 | 6 | 9 | 10 | FILE_BODY) {
                 return Err("invalid cached HTTP result tag".into());
             }
             let mut request = read_http(r, tag)?;
@@ -804,9 +823,35 @@ fn read_result(r: &mut Reader<'_>) -> Result<Result<Answer, DataError>, String> 
     Ok(answer)
 }
 
+/// A file body (LLP 1185.002 D4) wraps an ordered or independent request
+/// or an HTTP stream. The host checks grants and the size of the open file.
+fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
+    if tag != FILE_BODY {
+        return read_http_request(r, tag);
+    }
+    let path = r.str().map_err(error)?;
+    let start = r.u64().map_err(error)?;
+    let end = match r.u8().map_err(error)? {
+        0 => None,
+        1 => Some(r.u64().map_err(error)?),
+        _ => return Err("invalid exactBodyFrom end tag".into()),
+    };
+    let tag = r.u8().map_err(error)?;
+    if !matches!(tag, 1 | 6 | 9) {
+        return Err("invalid exactBodyFrom HTTP result tag".into());
+    }
+    let request = read_http_request(r, tag)?
+        .body_from(path)
+        .body_range(start, end);
+    if let Some(why) = file_body_refusal(&request) {
+        return Err(why);
+    }
+    Ok(request)
+}
+
 /// An HTTP result's request (tags 1, 6 and 9–11): a stream's, a long poll's
 /// terms after its body (LLP 1016.000 D8), a two-way socket's (LLP 1016.003).
-fn read_http(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
+fn read_http_request(r: &mut Reader<'_>, tag: u8) -> Result<Request, String> {
     let mut request = Request {
         module: None,
         stream: tag >= 9,

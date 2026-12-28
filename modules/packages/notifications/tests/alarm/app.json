@@ -1,0 +1,10 @@
+{
+  "app": {"id": "dev.exact.alarm", "name": "Alarm"},
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver", "notifications.push"],
+  "permissions": {"android.permission.POST_NOTIFICATIONS": "Tells you about an alarm."},
+  "host": {"android": {
+    "applicationId": "dev.exact.alarm",
+    "notificationChannels": [{"id": "police", "name": "Police", "importance": "high"}]
+  }}
+}

@@ -19,3 +19,18 @@ component App:
       row gap=6:
         button (shown ? hide : reveal) press=toggle testId="measured" -exact-sizing-titles=["Hide", "Reveal character"] buttonStyle="bordered" -exact-control-size="regular"
         button "Next" testId="after-measured"
+      row gap=6:
+        button press=toggle testId="symbol":
+          image "symbol:sf/book.closed"
+          text (shown ? hide : reveal)
+        button "Next" testId="after-symbol"
+      row gap=6:
+        button press=toggle testId="symbol-computed" -exact-sizing-titles=[hide, reveal]:
+          image "symbol:sf/book.closed"
+          text (shown ? hide : reveal)
+        button "Next" testId="after-symbol-computed"
+      row gap=6:
+        button press=toggle testId="symbol-measured" -exact-sizing-titles=["Hide", "Reveal character"] buttonStyle="bordered" -exact-control-size="regular":
+          image "symbol:sf/book.closed"
+          text (shown ? hide : reveal)
+        button "Next" testId="after-symbol-measured"

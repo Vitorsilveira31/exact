@@ -394,6 +394,7 @@ final class Observe: XCTestCase {
                 pressed = nil
             } catch let error as Finding { pressed = error }
             snapshot(app, profile, "Settings")
+      try chooseVoice(app)
             try press(app, "Items", "items-tab")
             let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Pencils")).firstMatch
             try visible(item, "items-row", "Items did not return after Settings")

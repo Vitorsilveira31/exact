@@ -11,7 +11,7 @@ fn release(routed: bool, selection: Selection) -> String {
         false,
         Default::default(),
         false,
-        false,
+        (false, false),
         (false, false, false),
     )
     .unwrap()
@@ -125,6 +125,100 @@ fn seeded_row_geometry_selects_a_fixed_measured_or_ordinary_list() {
                 row.starts_with("image") && !row.contains("symbol:")
             );
         }
+    }
+}
+
+#[test]
+fn a_strip_is_windowed_where_a_slot_draws_an_item_as_the_row_would() {
+    let window = |list: &str, item: &str| {
+        let source = format!(
+            r#"component App
+  state size = 96
+  action grow
+    size = 120
+  view
+    column
+      button "Grow" press=grow
+      list virtualized=true display="flex" {list}
+        for i in range(200) key=i
+          view {item}
+            text i.toString()
+"#
+        );
+        let compiled = contract::compile(&source).unwrap();
+        let plan = Plan::new(&compiled);
+        let window = windows(&plan).values().next().copied();
+        window.map(|w| {
+            assert!(w.across && w.measured && !w.document);
+            w.pitch
+        })
+    };
+    for (list, item, pitch) in [
+        ("height=96 gap=8", "width=96", Some(96.)),
+        (
+            "height=size estimated-item-width=60",
+            "width=size",
+            Some(60.),
+        ),
+        ("height=96 estimated-item-width=(size / 2)", "", Some(32.)),
+        (r#"height=96 align-items="center""#, "", Some(32.)),
+        // An item has no place to snap to before it is built.
+        (
+            r#"height=96 scroll-snap-type="x mandatory""#,
+            "width=96",
+            None,
+        ),
+        (r#"height=96 align-items="baseline""#, "width=96", None),
+        ("height=96", r#"width="100%""#, None),
+        ("height=96", r#"width=96 padding-inline-start="5%""#, None),
+        ("height=96", r#"width=96 margin-inline-end="5%""#, None),
+        ("height=96", "width=96 flex-grow=1", None),
+        // Each of these moves the siblings of an item.
+        ("height=96", "width=96 order=(i == size ? -1 : 0)", None),
+        ("height=96", "width=96 flex-basis=40", None),
+        ("height=96", r#"width=96 margin-left="auto""#, None),
+        ("height=96", r#"width=96 margin-inline-end="auto""#, None),
+    ] {
+        assert_eq!(window(list, item), pitch, "{list} {item}");
+    }
+}
+
+#[test]
+fn the_script_of_a_strip_replaces_every_vertical_word() {
+    let across = Selection {
+        element: true,
+        document: true,
+        proven: true,
+        estimated: true,
+        measured_element: true,
+        across: true,
+        padded: true,
+        resize_pitch: true,
+        glides: true,
+        scroll: true,
+        holds_end: true,
+        images: true,
+        lazy: true,
+        sections: true,
+        section_gaps: true,
+        ..Selection::default()
+    };
+    let upright = Selection {
+        across: false,
+        ..across
+    };
+    let source = release(true, upright);
+    for (from, _) in ACROSS {
+        assert!(source.contains(from), "{from}");
+    }
+    let turned = release(true, across);
+    for word in [
+        "port.scrollTop",
+        "port.clientHeight",
+        "scrollTo({top:",
+        "rail.style.height",
+    ] {
+        assert!(!turned.contains(word), "{word}");
     }
 }
 
@@ -298,7 +392,7 @@ fn kept_ports_follows_the_published_measured_lists() {
                 .iter()
                 .position(|id| id != arm)
                 .unwrap();
-            plan.facts.route_arms = Some(BTreeMap::from([(region.0, other)]));
+            plan.facts.route_arms = Some(BTreeMap::from([(region.0, other)])).into();
         }
         assert_eq!(kept_ports(&plan, false), Some(ports), "{name}");
     }

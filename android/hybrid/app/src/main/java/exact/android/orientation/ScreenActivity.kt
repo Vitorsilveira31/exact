@@ -1,13 +1,13 @@
 package exact.android.orientation
 
-import android.app.Activity
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
+import exact.android.power.WindowRequestActivity
 
 /** Resolve the manifest's natural orientation from the display mode, even in a rotated window. */
-open class ScreenActivity : Activity() {
+open class ScreenActivity : WindowRequestActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         followDisplay()

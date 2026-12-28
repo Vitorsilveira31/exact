@@ -23,6 +23,7 @@
 //! refresh token stays; one the provider refused signs the account out, and the engine that
 //! asked retires with the login.
 use crate::shared::Rotation;
+use crate::windows::Windows;
 use crate::{AccountDoor, DoorCapability, DoorWork};
 use exact_auth_oauth::{AuthError, AuthOutcome, Refresh, Refreshed, TokenTransport};
 use exact_engine_api::{FailureKind, Reply, Verdict, Work};
@@ -142,6 +143,16 @@ impl Refreshes {
         self.landed = None;
     }
 
+    /// Let go of the parked requests of window `id`. A step that no request waits for any more,
+    /// and that the host did not take yet, is not run.
+    pub(crate) fn forget(&mut self, id: u64) {
+        self.parked
+            .retain(|parked| parked.work.capability.window() != id);
+        if self.parked.is_empty() {
+            self.steps.clear();
+        }
+    }
+
     fn visit(&mut self) {
         #[cfg(debug_assertions)]
         {
@@ -247,7 +258,12 @@ impl Refreshing {
     }
 }
 
-impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B, D> {
+impl<B, D, W> AccountDoor<'_, B, D, W>
+where
+    B: LeasedBackend + 'static,
+    D: StoreDirectory + 'static,
+    W: Windows,
+{
     /// The refresh steps waiting for the host. None is handed out while another holder has
     /// the store's lease.
     pub fn take_refresh(&mut self) -> Vec<RefreshWork> {
@@ -454,6 +470,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
             return;
         }
         self.refresh.sorted = now;
+        let mut released = false;
         for parked in mem::take(&mut self.refresh.parked) {
             self.refresh.visit();
             let capability = &parked.work.capability;
@@ -467,9 +484,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
                 (true, true) => {
                     parked.state.store(SPENT, SeqCst);
                     self.work.push(parked.work);
+                    released = true;
                 }
                 (true, false) => self.refresh.parked.push(parked),
             }
+        }
+        // The host may have taken its work before this pump, and nothing else is left to wait for.
+        if released {
+            (self.wake)();
         }
     }
 

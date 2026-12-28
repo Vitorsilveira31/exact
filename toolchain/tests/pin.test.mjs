@@ -85,11 +85,19 @@ test('Android accepts a minimum API level as an integer within the target range'
   }
 });
 
-test('an embedded Android world fixes the minimum at 33', () => {
-  for (const minSdkVersion of [30, 33, 34]) {
+test('an embedded Android world requires at least API 30', () => {
+  for (const minSdkVersion of [29, 30, 33, 36]) {
     const app = { app: { id: 'org.sample', name: 'Sample' }, worlds: { world: 'game' }, host: { android: { minSdkVersion } } };
     const errors = validate(app, schema, '', schema);
-    if (minSdkVersion === 33) expect(errors).toEqual([]);
+    if (minSdkVersion >= 30) expect(errors).toEqual([]);
     else expect(errors.some(x => x.includes('host.android.minSdkVersion'))).toBe(true);
+  }
+});
+
+test('deprecated car categories point to POI', () => {
+  for (const category of ['CHARGING', 'PARKING']) {
+    const carAppService = { name: 'example.Service', category, minCarApiLevel: 1 };
+    const errors = validate({ host: { android: { carAppService } } }, schema, '', schema);
+    expect(errors.some(error => error.includes('category') && error.includes('Write POI for both.'))).toBe(true);
   }
 });

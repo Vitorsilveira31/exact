@@ -1,0 +1,3 @@
+module:
+  async save(id: string, text: string) -> bool
+  async next() -> bool

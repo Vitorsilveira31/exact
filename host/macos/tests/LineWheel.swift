@@ -105,4 +105,9 @@ private func checkWheelCurve() {
   clip.scrollToPosition(CGPoint(x: 0, y: 50))
   wheel.advance(to: 3.1)
   precondition(clip.scrollPosition.y == 50 && view.lineWheel == nil)
+
+  // A view that no window shows goes to a stop at once.
+  view.lineWheel = wheel
+  precondition(wheel.glide(to: CGPoint(x: 0, y: 120)) == 0)
+  precondition(clip.scrollPosition.y == 120 && view.lineWheel == nil)
 }

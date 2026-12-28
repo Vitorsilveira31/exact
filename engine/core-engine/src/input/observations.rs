@@ -27,34 +27,6 @@ fn measure(
     site.content_height = (height - top - bottom - bt - bb).max(0.);
 }
 
-fn root_margin(plan: &Plan, node: &exact_plan::NodesRow, site: &mut Site) {
-    for binding in node.bindings.iter().map(|id| plan.binding(id)) {
-        if binding.kind != exact_plan::BindingKind::Prop
-            || binding.id != exact_schema::PropId::IntersectMargin as u16
-        {
-            continue;
-        }
-        let Some(value) = exact_core_plan::literal_value(plan, &binding) else {
-            return;
-        };
-        let Some(text) = value.as_str() else { return };
-        let mut parts = text.split_ascii_whitespace();
-        let Some(top) = parts.next() else { return };
-        let right = parts.next().unwrap_or(top);
-        let bottom = parts.next().unwrap_or(top);
-        let left = parts.next().unwrap_or(right);
-        for (i, part) in [top, right, bottom, left].iter().enumerate() {
-            let number = if let Some(percent) = part.strip_suffix('%') {
-                site.margin_percent |= 1 << i;
-                percent
-            } else {
-                part.trim_end_matches("px")
-            };
-            site.margin[i] = number.parse::<f64>().unwrap_or_default().clamp(-1e30, 1e30) as f32;
-        }
-    }
-}
-
 pub(crate) fn project(
     plan: &Plan,
     declaration: u32,
@@ -72,6 +44,7 @@ pub(crate) fn project(
         match plan.handler(id).event {
             EventKind::Resize => site.resize = 1,
             EventKind::Intersect => site.intersect = 1,
+            EventKind::Truncationchange => site.truncation = 1,
             _ => {}
         }
     }
@@ -79,13 +52,18 @@ pub(crate) fn project(
         measure(core, row, &mut site);
     }
     if site.intersect != 0 {
-        root_margin(plan, &item, &mut site);
+        let margin = crate::root_margin::RootMargin::read(plan, &item);
+        (site.margin, site.margin_percent) = (margin.sides, margin.percent);
+    }
+    if site.truncation != 0 {
+        let cut = core.layout_driver().is_some_and(|d| d.cuts_text(row.id));
+        site.truncation += u32::from(cut);
     }
     site.observer_root = u32::from(
         core.computed_style(row.id)
             .is_some_and(|s| s.overflow.iter().any(|v| matches!(v, 1..=3))),
     );
-    if site.resize | site.intersect | site.observer_root != 0 {
+    if site.resize | site.intersect | site.truncation | site.observer_root != 0 {
         let entry = sides.sites.entry(node.into()).or_default();
         site.grouped_edges = entry.0.grouped_edges;
         entry.0 = site;
@@ -104,6 +82,9 @@ fn arguments(kind: EventKind, site: Site, value: &str) -> Option<Vec<Value>> {
             .map(f64::from);
             let rect = Value::record([x, y, w, h, y, x + w, y + h, x].map(Value::Number).into());
             Some(vec![Value::Number(w), Value::Number(h), rect])
+        }
+        EventKind::Truncationchange if site.truncation != 0 && value.is_empty() => {
+            Some(vec![Value::Bool(site.truncation == 2)])
         }
         EventKind::Intersect if site.intersect != 0 && value.len() <= 32 => {
             let (inside, number) = value.split_once(',')?;
@@ -128,6 +109,8 @@ fn arguments(kind: EventKind, site: Site, value: &str) -> Option<Vec<Value>> {
 pub(crate) struct Readings {
     revision: u64,
     resized: std::collections::BTreeSet<u32>,
+    /// The texts that said whether they are cut.
+    told: std::collections::BTreeSet<u32>,
     feedback: std::collections::BTreeMap<u32, (u64, u32, (f32, f32))>,
 }
 
@@ -171,13 +154,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if request != 0 || session.handler(id, event).is_none() {
             return Verdict::Dropped;
         }
-        let before = if event == EventKind::Resize {
-            if !self.receiver.readings.accept(target, site) {
-                return Verdict::Dropped;
-            }
-            self.live_size(id)
-        } else {
-            None
+        self.receiver.readings.show(target.revision);
+        let before = match event {
+            EventKind::Resize if self.receiver.readings.accept(target, site) => self.live_size(id),
+            EventKind::Truncationchange if self.receiver.readings.told.insert(target.node) => None,
+            EventKind::Resize | EventKind::Truncationchange => return Verdict::Dropped,
+            _ => None,
         };
         let result = self.deliver_action_args(id, event, &args, writes);
         if let Some(before) = before.filter(|_| result == Verdict::Accepted) {
@@ -202,12 +184,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 }
 
 impl Readings {
-    fn accept(&mut self, target: Target, site: Site) -> bool {
-        if self.revision != target.revision {
+    /// Forget what an earlier revision reported.
+    fn show(&mut self, revision: u64) {
+        if self.revision != revision {
             self.resized.clear();
-            self.feedback.retain(|_, value| value.0 == target.revision);
-            self.revision = target.revision;
+            self.told.clear();
+            self.feedback.retain(|_, value| value.0 == revision);
+            self.revision = revision;
         }
+    }
+
+    fn accept(&mut self, target: Target, site: Site) -> bool {
         let size = (site.content_width, site.content_height);
         self.resized.insert(target.node)
             && self.feedback.remove(&target.node)

@@ -95,6 +95,8 @@ fn burst_accepts_only_indented_inputs_and_keeps_each_line() {
         "expect focused \"a\"",
         "tap \"a\" hover",
         "type \"a\" key \"j\" down",
+        "emit \"a\" done expect refusal",
+        "defer emit \"a\" done as late",
     ] {
         let text = format!("test \"bad\"\n  burst\n    {input}\n");
         let err = contract::tests(&text).unwrap_err();
@@ -201,7 +203,10 @@ fn password_keys_do_not_leave_an_unreplayable_turn() {
 fn burst_stops_at_a_presenter_command_even_on_the_last_input() {
     let dir = Dir::fresh().unwrap();
     let source = APP
-        .replace("selected = selected + 1", "selectText(\"draft\")")
+        .replace(
+            "selected = selected + 1",
+            "setRangeText(\"draft\", \"New\")",
+        )
         .replace("type=\"search\"", "type=\"search\" id=\"draft\"");
     std::fs::write(dir.0.join("app.contract"), source).unwrap();
     let tests = contract::tests(
@@ -224,7 +229,7 @@ test "middle"
         let (result, _) = app.authored(test).unwrap();
         let (span, reason) = result.unknown.as_ref().unwrap();
         assert_eq!(span.line, line);
-        assert!(reason.contains("selectText"), "{result:?}");
+        assert!(reason.contains("setRangeText"), "{result:?}");
         assert_eq!(result.turns.len(), 3, "{result:?}");
         assert!(result.hits.is_empty());
     }
@@ -255,7 +260,7 @@ fn an_ordinary_input_stops_before_a_reply_to_an_unpresented_command() {
     let source = APP
         .replace(
             "current = true\n      focus(\"list\")",
-            "selectText(\"draft\")",
+            "setRangeText(\"draft\", \"New\")",
         )
         .replace("copied = current", "copied = true")
         .replace("type=\"search\"", "type=\"search\" id=\"draft\"");
@@ -273,7 +278,7 @@ test "selection"
         &tests[0],
         CompileMode::Authored,
         |client, result| {
-            assert!(result.unknown.as_ref().unwrap().1.contains("selectText"));
+            assert!(result.unknown.as_ref().unwrap().1.contains("setRangeText"));
             assert!(matches!(
                 call(client, Op::TestValue("copied".into()))?,
                 Answer::TestValue(Ok(crate::api::TestValue::Bool(false)))

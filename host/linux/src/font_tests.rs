@@ -72,6 +72,53 @@ fn seeded_line_advance_keeps_spaces_and_exact_breaks() {
 }
 
 #[test]
+fn seeded_pre_wrap_restarts_after_line_feeds_and_stops_on_a_soft_break() {
+    let text = "a  \n\n👋🏻👋🏻\ne\u{301} \n";
+    let collect = |stop| {
+        let mut lines = Vec::new();
+        let done = each_line(
+            text,
+            Some(width("w")),
+            WhiteSpace::PreWrap,
+            true,
+            &mut |line, ink| {
+                assert_eq!(ink, width(line.trim_end_matches(' ')));
+                lines.push(line.to_owned());
+                lines.len() < stop
+            },
+        );
+        (done, lines)
+    };
+    let (done, all) = collect(usize::MAX);
+    assert!(done);
+    assert_eq!(all, ["a  ", "", "👋🏻", "👋🏻", "e\u{301} ", ""]);
+    for stop in 1..=all.len() {
+        let (done, prefix) = collect(stop);
+        assert!(!done);
+        assert_eq!(prefix, all[..stop]);
+    }
+}
+
+#[test]
+fn seeded_pre_wrap_does_not_scan_past_the_last_line_asked_for() {
+    let text = "w ".repeat(1 << 19);
+    let time = |stop| {
+        let start = std::time::Instant::now();
+        let mut lines = 0;
+        let limit = Some(width("w w"));
+        each_line(&text, limit, WhiteSpace::PreWrap, false, &mut |_, _| {
+            lines += 1;
+            lines < stop
+        });
+        start.elapsed()
+    };
+    let whole = time(usize::MAX);
+    // The fastest of several runs excludes a pause of the machine.
+    let first = (0..20).map(|_| time(1)).min().unwrap();
+    assert!(first * 1000 < whole, "{first:?} of {whole:?}");
+}
+
+#[test]
 fn overwide_words_split_only_at_grapheme_boundaries() {
     use WhiteSpace::*;
     let cases = [

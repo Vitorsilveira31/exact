@@ -4,3 +4,6 @@ package exact.android
 // is linked into the APK, so each app supplies its own declared routes.
 @Suppress("UNUSED_PARAMETER")
 internal fun exactProtocolTemplate(scheme: String): String? = error("Missing protocol routes")
+
+@Suppress("UNUSED_PARAMETER")
+internal fun exactPushPath(extra: (String) -> String?): String? = error("Missing push delivery")

@@ -73,16 +73,35 @@ fn seeded_only_stateless_bytecode_admits_computed_keys() {
         let refusal = result.unwrap_err();
         assert!(refusal.contains("[<dynamic>]"), "{refusal}");
     }
-    let ibc = exact_js_ts_build::calls::compile_app(
-        req.app_dir,
-        req.contract_dts,
-        req.expected_sources,
-        true,
-        &env,
-        &[],
-    )
-    .unwrap();
-    assert!(ibc.starts_with(b"XSC1"));
+    let device = |release, actor| {
+        exact_js_ts_build::calls::compile_app(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            release,
+            &env,
+            actor,
+        )
+        .map_err(String::from)
+    };
+    let hostless = |kept, actor| {
+        exact_js_ts_build::calls::compile_hostless(
+            req.app_dir,
+            req.contract_dts,
+            req.expected_sources,
+            &env,
+            kept,
+            actor,
+        )
+    };
+    assert!(device(true, &[]).unwrap().starts_with(b"XSC1"));
+    let stateless = device(false, &[]).unwrap();
+    for kept in [None, Some(&Default::default())] {
+        assert!(hostless(kept, &[]).unwrap() == stateless);
+        let refusal = hostless(kept, req.expected_sources).unwrap_err();
+        assert_eq!(refusal, device(false, req.expected_sources).unwrap_err());
+        assert!(refusal.contains("[<dynamic>]"), "{refusal}");
+    }
     let [esm, manifest, hex] = driver_output(serde_json::json!({
         "app_dir": req.app_dir, "contract_dts": req.contract_dts,
         "sources": req.expected_sources, "dev": false,
@@ -257,4 +276,90 @@ fn browser_exports_replace_only_an_unbundled_default() {
             "{err}"
         );
     }
+}
+
+/// A file grant selects what the host links or refuses, so it travels only with a bundle that
+/// names its option.
+#[test]
+fn a_file_grant_travels_with_a_bundle_that_names_its_option() {
+    use exact_js_ts_build::build_with_default_tools;
+    if resolve_tools_or_skip("file grant").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let req = BuildRequest {
+        app_dir: app.path(),
+        entry_file: "app.ts",
+        contract_dts: "export interface TypeScriptSources { send(path: string): number }",
+        expected_sources: &["send".into()],
+        dep_root: None,
+        grants: Default::default(),
+        mode: BuildMode::Release,
+    };
+    let compiled = |statement: &str| {
+        let source = format!(
+            r#"export const grants = `fs.read app:/tmp
+fs.write app:/data
+net.fetch https://api.example.test`;
+import {{ fetch }} from "exact:http";
+export function send(path: string): number {{
+    const url = "https://api.example.test/x";
+    {statement}
+}}"#,
+        );
+        std::fs::write(app.path().join("app.ts"), source).unwrap();
+        let built = build_with_default_tools(&req).unwrap();
+        exact_js_ts_build::compile_to_ibc(&built).unwrap()
+    };
+    let bytes = compiled(r#"return fetch(url, { method: "PUT", body: path }).status;"#);
+    assert!(bytes.ends_with(b"net.fetch https://api.example.test"));
+    let file = compiled(
+        r#"// @ts-expect-error A range counts bytes.
+    fetch(url, { method: "PUT", exactBodyFrom: { path, start: "5" } });
+    return fetch(url, { method: "PUT", exactBodyFrom: { path, start: 5 } }).status;"#,
+    );
+    assert!(file.ends_with(b"net.fetch https://api.example.test\nfs.read app:/tmp"));
+    let reply = compiled(
+        r#"// @ts-expect-error The option is a path.
+    fetch(url, { exactBodyTo: { path } });
+    return fetch(url, { exactBodyTo: path }).exactBodyTo?.bytes ?? 0;"#,
+    );
+    assert!(reply.ends_with(b"net.fetch https://api.example.test\nfs.write app:/data"));
+}
+
+/// `contract build` runs this driver without `exact check` before it.
+#[test]
+fn seeded_the_driver_checks_a_session_actor() {
+    use std::fs;
+    if resolve_tools_or_skip("driver actor").is_none() {
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let build = |source: &str, actor: bool, map: bool| {
+        fs::write(app.path().join("app.ts"), source).unwrap();
+        driver_output(serde_json::json!({
+            "app_dir": app.path(), "sources": ["run"],
+            "contract_dts": "export interface TypeScriptSources { run(): Promise<number> }",
+            "dev": true, "skip_typecheck": true, "actor": actor, "source_map": map
+        }))
+        .map(|parts| parts.map(Option::unwrap))
+    };
+    let request = r#"import { fetch } from "exact:http";
+export async function run() { return (await fetch("https://api.example.test", {})).status; }"#;
+    let granted = format!("export const grants = 'net.fetch https://api.example.test';\n{request}");
+    let global = "export async function run() { return fetch('https://api.example.test'); }";
+    for map in [false, true] {
+        for (source, why) in [
+            (request, "dataActor needs valid `net.fetch` grants"),
+            (global, "dataActor cannot use the global `fetch`"),
+        ] {
+            let refusal = build(source, true, map).unwrap_err();
+            assert_eq!(refusal["code"], "contract-ts-admission");
+            let message = refusal["message"].as_str().unwrap();
+            assert!(message.contains(why), "{message}");
+        }
+    }
+    assert!(build(&granted, true, false).unwrap()[0].contains("exact:http"));
+    // Other sources keep the name, which no native realm defines.
+    assert!(build(global, false, false).unwrap()[0].contains("fetch("));
 }

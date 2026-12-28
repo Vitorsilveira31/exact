@@ -1,0 +1,14 @@
+test "A paste reads what the app copied":
+  tap "copy"
+  tap "paste"
+  expect text "status" == "https://example.org/a?b=1"
+
+test "Each test starts with an empty clipboard":
+  tap "paste"
+  expect text "status" == "No text"
+
+test "A test can answer with text from another app":
+  answer call "readText" with {"text":"npm run build"}
+  tap "copy"
+  tap "paste"
+  expect text "status" == "npm run build"

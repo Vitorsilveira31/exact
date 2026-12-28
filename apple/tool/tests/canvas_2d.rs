@@ -365,22 +365,14 @@ fn resident_catalogue_requires_registered_drawers() -> Result<()> {
     assert_eq!(selection["catalogue"], "rust-canvas-draw");
     assert!(selection["rust flag selection"].contains("'exact_canvas_draw'"));
 
-    let mut removed = 0;
-    let mut control = String::new();
-    for line in contract.lines() {
-        if let Some(canvas) = line.trim_start().strip_prefix("canvas surface=") {
-            let (_, box_and_test_id) = canvas
-                .split_once(" width=")
-                .ok_or("fixture canvas needs a width")?;
-            let indent = &line[..line.len() - line.trim_start().len()];
-            control.push_str(&format!("{indent}view width={box_and_test_id}"));
-            removed += 1;
-        } else {
-            control.push_str(line);
-        }
-        control.push('\n');
+    let mut control = contract.clone();
+    for canvas in [
+        r##"canvas surface=rectangle(expanded ? 62 : 36, expanded ? "currentColor" : "#d02020")"##,
+        "canvas surface=broken()",
+    ] {
+        assert_eq!(control.matches(canvas).count(), 1);
+        control = control.replace(canvas, "view");
     }
-    assert_eq!(removed, 2, "remove only the fixture's two canvases");
     fs::write(&plan, control).map_err(|error| error.to_string())?;
     let control = Resident::launch("canvas", &folder.join("control"), &source)?;
     assert!(!live_canvas_constructor(&control)?);

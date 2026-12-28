@@ -43,7 +43,7 @@ struct ShareInbox {
       to: directory.appendingPathComponent(name), options: [.atomic, .completeFileProtection])
   }
 
-  func deliver(_ open: (String) async -> Bool) async throws {
+  func deliver(_ open: (String, URL) async -> Bool) async throws {
     for file in try pending().sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
       guard let handle = try? FileHandle(forReadingFrom: file) else { continue }
       defer { try? handle.close() }
@@ -57,7 +57,7 @@ struct ShareInbox {
         try FileManager.default.removeItem(at: file)
         continue
       }
-      if await open(text) { try FileManager.default.removeItem(at: file) }
+      if await open(text, file) { try FileManager.default.removeItem(at: file) }
       return
     }
   }

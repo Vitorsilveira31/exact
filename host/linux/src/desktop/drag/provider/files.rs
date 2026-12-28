@@ -1,21 +1,41 @@
 //! Materialize an ordered file list on its first read. Receivers may
 //! open the paths after the drag and the originating process have ended.
-use super::{decode, Photos};
+use super::{decode, Store};
 use std::{
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
     time::Duration,
 };
 
-const MIB: usize = 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+/// What one drag can carry, and what the cache holds of all drags in `LIFETIME`.
+const DRAG_BYTES: u64 = 512 * MIB;
+const CACHE_BYTES: u64 = 1024 * MIB;
+const APP_FILES: usize = 20;
 const LIFETIME: Duration = Duration::from_secs(3600);
+
+pub(super) enum Content {
+    Bytes(Arc<[u8]>),
+    /// An app file, open since the drag began. The app can replace or remove it meanwhile.
+    #[cfg_attr(not(feature = "script-http"), allow(dead_code))]
+    Open(File, u64),
+}
+
+impl Content {
+    fn len(&self) -> u64 {
+        match self {
+            Self::Bytes(bytes) => bytes.len() as u64,
+            Self::Open(_, len) => *len,
+        }
+    }
+}
 
 struct Item {
     name: String,
-    bytes: Arc<[u8]>,
+    content: Content,
 }
 
 struct Published {
@@ -25,7 +45,7 @@ struct Published {
 
 pub(super) struct Collection {
     items: Vec<Item>,
-    total: usize,
+    total: u64,
     published: OnceLock<io::Result<Published>>,
 }
 
@@ -38,7 +58,10 @@ fn filename(path: &str, title: &str) -> Option<String> {
         return None;
     }
     let mut name = title.to_owned();
-    if exact_linux_api::photos::mime(path) != exact_linux_api::photos::mime(title) {
+    // The app names its own files in full. A picture keeps the type that it was packaged with.
+    if !path.starts_with("app:/")
+        && exact_linux_api::photos::mime(path) != exact_linux_api::photos::mime(title)
+    {
         name.push('.');
         name.push_str(&path.rsplit_once('.')?.1.to_ascii_lowercase());
     }
@@ -46,24 +69,29 @@ fn filename(path: &str, title: &str) -> Option<String> {
 }
 
 impl Collection {
-    pub fn read(paths: &str, names: &str, photos: &Photos) -> Option<Self> {
-        let paths = decode(paths)?;
-        let names = decode(names)?;
+    /// Open every file, so that a drag begins with all of them or not at all.
+    pub fn read(paths: &str, names: &str, store: &Store) -> Result<Self, String> {
+        let list = |encoded| decode(encoded).ok_or("a path or a name is damaged");
+        let (paths, names) = (list(paths)?, list(names)?);
         if paths.is_empty() || paths.len() != names.len() {
-            return None;
+            return Err("each file needs one name".into());
+        }
+        if paths.iter().filter(|p| p.starts_with("app:/")).count() > APP_FILES {
+            return Err(format!("a drag carries at most {APP_FILES} app files"));
         }
         let mut items = Vec::new();
         let mut total = 0;
         for (path, title) in paths.iter().zip(&names) {
-            let name = filename(path, title)?;
-            let bytes = photos.get(path)?;
-            total += bytes.len();
-            if total > 64 * MIB {
-                return None;
+            let name = filename(path, title)
+                .ok_or_else(|| format!("{path}: {title:?} cannot name a file"))?;
+            let content = store.open(path).map_err(|why| format!("{path}: {why}"))?;
+            total += content.len();
+            if total > DRAG_BYTES {
+                return Err(format!("{path}: a drag carries at most 512 MiB"));
             }
-            items.push(Item { name, bytes });
+            items.push(Item { name, content });
         }
-        Some(Self {
+        Ok(Self {
             items,
             total,
             published: OnceLock::new(),
@@ -108,12 +136,24 @@ impl Collection {
             let folder = dir.path().join(index.to_string());
             fs::DirBuilder::new().mode(0o700).create(&folder)?;
             let path = folder.join(&item.name);
+            // A file manager gives its copy the same mode. The person can edit an app file.
+            let mode = match item.content {
+                Content::Bytes(_) => 0o400,
+                Content::Open(..) => 0o600,
+            };
             let mut file = File::options()
                 .write(true)
                 .create_new(true)
-                .mode(0o400)
+                .mode(mode)
                 .open(&path)?;
-            file.write_all(&item.bytes)?;
+            match &item.content {
+                Content::Bytes(bytes) => file.write_all(bytes)?,
+                Content::Open(source, len) => {
+                    if io::copy(&mut source.take(*len), &mut file)? != *len {
+                        return Err(io::Error::other("an app file became shorter during a drag"));
+                    }
+                }
+            }
             paths.push(path);
         }
         let _ = dir.keep();
@@ -126,7 +166,7 @@ impl Collection {
 
 // Serialize reclamation and accounting across windows and app instances.
 // The per-export lock outlives the directory lock and protects active reads.
-fn room(root: &Path, mut bytes: usize) -> io::Result<()> {
+fn room(root: &Path, mut bytes: u64) -> io::Result<()> {
     let mut count = 0;
     for entry in fs::read_dir(root)? {
         let entry = entry?;
@@ -135,7 +175,7 @@ fn room(root: &Path, mut bytes: usize) -> io::Result<()> {
             .to_str()
             .and_then(|s| s.strip_prefix("drag-"))
             .and_then(|s| s.split_once('-'))
-            .and_then(|(size, _)| size.parse::<usize>().ok())
+            .and_then(|(size, _)| size.parse::<u64>().ok())
         else {
             continue;
         };
@@ -156,8 +196,10 @@ fn room(root: &Path, mut bytes: usize) -> io::Result<()> {
             count += 1;
         }
     }
-    if count >= 128 || bytes > 256 * MIB {
-        return Err(io::Error::other("Linux photo transfer cache is full"));
+    if count >= 128 || bytes > CACHE_BYTES {
+        return Err(io::Error::other(
+            "the cache of dragged files is full for the next hour",
+        ));
     }
     Ok(())
 }

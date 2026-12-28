@@ -31,7 +31,7 @@ fn interim_lookup_checks_the_mounted_contract_revision_after_a_disk_edit() {
     let mut host = Interim::launch(&app, &host_dir).unwrap();
     host.send(Record::Open("/".into())).result.unwrap();
     let copy = host_dir.join("app");
-    let read = || Sources::read(&copy).unwrap();
+    let read = || Sources::read(&copy, None).unwrap();
     let mounted = read();
     std::fs::write(
         copy.join("app.contract"),

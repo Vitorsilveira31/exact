@@ -1,6 +1,40 @@
 use super::*;
 use exact_engine_api::ShownInputs;
 
+/// AppKit keeps a folder for each panel identifier. The other hosts have no use for the `id`.
+#[test]
+fn a_file_input_names_its_panel_on_appkit_alone() {
+    let plan = contract::compile(
+        r#"component App:
+  state named = false
+  view:
+    column:
+      input type="file" accept=".txt,image/png" id="art" aria-label="Art" testId="art"
+      input type="file" id="any" aria-label="Any" testId="any"
+      input type="file" accept=".txt" aria-label="Plain" testId="plain"
+      input type="file" accept=".md" id=(named ? "notes" : "") aria-label="Empty" testId="empty"
+"#,
+    )
+    .unwrap();
+    let (_, scene, nodes) = mount(plan, &["art", "any", "plain", "empty"]);
+    let text = |node: u32| {
+        scene
+            .row::<exact_scene::Text>(node)
+            .map(|row| row.1.as_str())
+    };
+    let expected = if cfg!(exact_host_appkit) {
+        [
+            Some(".txt,image/png\0art"),
+            Some("\0any"),
+            Some(".txt"),
+            Some(".md"),
+        ]
+    } else {
+        [Some(".txt,image/png"), None, Some(".txt"), Some(".md")]
+    };
+    assert_eq!([0, 1, 2, 3].map(|i| text(nodes[i])), expected);
+}
+
 /// The open picker holds the count, so files chosen before the input turned single arrive whole.
 #[test]
 fn files_picked_before_an_input_turns_single_all_arrive() {

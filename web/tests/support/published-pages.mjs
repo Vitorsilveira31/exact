@@ -1,7 +1,7 @@
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {dirname, join, resolve} from 'node:path';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {documentFor} from '../routes-publication.mjs';
 import {webPublisher} from './browser.mjs';
@@ -19,13 +19,13 @@ function late(html, wait) {
 }
 
 // Bun keeps this module between files, so each file registers its own hooks here.
-export function publishedPages() {
+export function publishedPages(engine) {
   let browser, dir;
   // While this is a promise, a page gets its last script only after it resolves.
   let scripts = null;
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'exact-published-pages-'));
-    browser = await suiteBrowser();
+    browser = await suiteBrowser(engine);
   });
   afterAll(async () => {
     await browser?.close();
@@ -35,20 +35,25 @@ export function publishedPages() {
   function publish(name, source, ...flags) {
     const app = join(dir, name), out = join(app, flags.join('') || 'release');
     mkdirSync(app, {recursive: true});
-    copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
+    if (!existsSync(join(app, 'app.json'))) copyFileSync(join(root, 'apps/hello/app.json'), join(app, 'app.json'));
     writeFileSync(join(app, 'app.contract'), source);
     const build = Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER), '--static-web', 'build', app,
       '--out', out, '--json', ...flags], {cwd: root});
     expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    writeFileSync(out + '.json', build.stdout);
     return {site: out, regions: JSON.parse(build.stdout.toString()).result.regions};
   }
 
   // Publishes `source` in both modes and runs `check` on the page at `path`. A page may not report
   // an error. A null path lets the check mount the published HTML itself. `files` stand beside it.
-  function published(title, name, source, path, check, flags = [], files = {}) {
+  // `engine` names another browser than Chromium.
+  function published(title, name, source, path, check, flags = [], files = {}, engine) {
     test(title, async () => {
-      mkdirSync(join(dir, name), {recursive: true});
-      for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, name, file), text);
+      const shown = engine ? await suiteBrowser(engine) : browser;
+      for (const [file, text] of Object.entries(files)) {
+        mkdirSync(dirname(join(dir, name, file)), {recursive: true});
+        writeFileSync(join(dir, name, file), text);
+      }
       for (const dev of [false, true]) {
         const {site} = publish(name, source, ...(dev ? ['--dev'] : []), ...flags);
         const routes = Bun.file(join(site, 'routes.json'));
@@ -61,7 +66,7 @@ export function publishedPages() {
             headers: {'content-type': file.type}});
           return await file.exists() ? new Response(file) : new Response(null, {status: 404});
         }});
-        const context = await browser.newContext(), page = await context.newPage(), errors = [];
+        const context = await shown.newContext(), page = await context.newPage(), errors = [];
         page.setDefaultTimeout(5000);
         page.on('pageerror', error => errors.push(error.message));
         try {
@@ -74,6 +79,7 @@ export function publishedPages() {
           server?.stop(true);
         }
       }
+      if (engine) await shown.close();
     }, 120000);
   }
   // Returns the function that lets the scripts through.

@@ -1,16 +1,23 @@
 use super::*;
-use exact_session::edit::{compile_refusal, input_refusal, Edit, Refusal};
+use exact_session::edit::{compile_refusal, Edit, Refusal};
 #[cfg(test)]
 use exact_session_host::Verdict;
 use exact_session_host::{Applied, BuildInput, ReplayDrafts, StagedStyle, StyleAccepted};
 use std::collections::BTreeSet;
+
+/// The target whose files the captured app is built from.
+pub(super) const TARGET: &str = "ios";
+
+/// Edited Contract files by path, each with the text the host now runs.
+pub(super) type Texts = Vec<(PathBuf, String)>;
 
 pub(super) struct CompilerInputs(BTreeSet<PathBuf>);
 
 impl CompilerInputs {
     pub(super) fn read(app: &Path) -> Result<Self, String> {
         let root = app.canonicalize().map_err(|error| error.to_string())?;
-        let graph = contract::source_graph(&root.join("app.contract"));
+        let graph = contract::CompileSession::for_target(Some(TARGET))
+            .source_graph(&root.join("app.contract"));
         if let Some(error) = graph.errors.first() {
             return Err(error.to_string());
         }
@@ -47,39 +54,34 @@ impl CompilerInputs {
 pub(super) fn prepare_style(
     source: &Path,
     record: &Record,
-    held: Option<&str>,
+    held: &Texts,
     design: Option<(&Path, &str)>,
     source_digest: Option<&str>,
 ) -> Result<Edit, Box<Diagnostic>> {
     let app = source.parent().expect("private app directory");
-    let before = match held {
-        Some(text) => text.to_owned(),
-        None => fs::read_to_string(source).map_err(|error| {
-            let refusal = input_refusal(app, Some("iOS"), source, &error.to_string());
-            edit_refusal(ids::SESSION_REFUSED, refusal.message())
-        })?,
-    };
+    let result = exact_session::edit::locate_record(
+        app,
+        record,
+        None,
+        held,
+        design,
+        Some(TARGET),
+        Some("iOS"),
+    );
     if let Some(wanted) = source_digest {
-        let held = exact_session_host::revision_of(&[], before.as_bytes());
-        if held != wanted {
+        // The session found the element in the current source, so a captured app that lacks
+        // it is stale too.
+        let stale = match &result {
+            Ok(edit) => exact_session_host::revision_of(&[], edit.before.as_bytes()) != wanted,
+            Err(refusal) => matches!(refusal, Refusal::Target(_) | Refusal::TargetAt(..)),
+        };
+        if stale {
             return Err(edit_refusal(
-                    ids::SESSION_REFUSED,
-                    format!("stale source preimage. The host built {held}, and the edit expects {wanted}. Close and open the host on the current source, then retry."),
-                ));
+                ids::SESSION_REFUSED,
+                format!("stale source preimage. The edit expects {wanted}, which the host did not build. Close and open the host on the current source, then retry."),
+            ));
         }
     }
-    let result = (|| {
-        let edit = exact_session::edit::locate_record(
-            app,
-            record,
-            None,
-            &[(source.to_owned(), before)],
-            design,
-            Some("iOS"),
-        )?;
-        edit.entry_only()?;
-        Ok(edit)
-    })();
     result.map_err(|r| {
         let id = if matches!(r, Refusal::Target(_)) {
             ids::SESSION_NO_TARGET
@@ -95,15 +97,13 @@ pub(super) fn replace_publication(
     session: &str,
     out: &Path,
     source: &Path,
-    typed: Option<&str>,
+    typed: &Texts,
     design: Option<(&Path, &str)>,
     change: Option<BuildInput>,
 ) -> Result<Publication, String> {
     let app = source.parent().expect("private app directory");
-    let mut compile_session = contract::CompileSession::new();
-    if let Some(text) = typed {
-        compile_session.set_contract_overlay(source.to_owned(), text);
-    }
+    let mut compile_session = contract::CompileSession::for_target(Some(TARGET));
+    compile_session.set_contract_overlays(typed.clone());
     if let Some((path, text)) = design {
         compile_session.set_design_overlay(Some((path.to_owned(), text.into())));
     }
@@ -163,7 +163,7 @@ impl Ios {
         }
         self.edits.clear();
         self.journal.clear();
-        self.source = None;
+        self.sources.clear();
         self.design = None;
         self.kept_publications.clear();
         self.restored_capabilities.clear();
@@ -189,25 +189,28 @@ impl Ios {
         let edit = prepare_style(
             &source,
             &record,
-            self.source.as_deref(),
+            &self.sources,
             design
                 .as_ref()
                 .map(|(path, text)| (path.as_path(), text.as_str())),
             source_digest,
         )?;
-        let (text, at) = (edit.after, edit.at);
+        let (file, at) = (edit.place().file, edit.at);
         #[cfg(test)]
         self.count_edit_work("builds", 1);
-        let change = (edit.before != text).then(|| BuildInput {
-            file: "app.contract".into(),
+        let change = (edit.before != edit.after).then(|| BuildInput {
+            file,
             range: Some([at.line, at.col, at.line, at.end_col]),
         });
         let input = change.clone();
+        let mut sources = self.sources.clone();
+        sources.retain(|(path, _)| *path != edit.path);
+        sources.push((edit.path, edit.after));
         let product = self
-            .replacement(&source, Some(&text), self.design.as_deref(), change)
+            .replacement(&source, &sources, self.design.as_deref(), change)
             .map_err(|e| edit_refusal(ids::SESSION_REFUSED, e))?;
         let answer = self.replay_edit(product, &record, accept)?;
-        self.source = Some(text);
+        self.sources = sources;
         self.remember_rebuild(input);
         Ok(answer)
     }
@@ -221,10 +224,8 @@ impl Ios {
         }
         let source = self.private_source();
         let active = self.publication();
-        let mut compile_session = contract::CompileSession::new();
-        if let Some(text) = self.source.as_deref() {
-            compile_session.set_contract_overlay(source.clone(), text);
-        }
+        let mut compile_session = contract::CompileSession::for_target(Some(TARGET));
+        compile_session.set_contract_overlays(self.sources.clone());
         if let Some(text) = self.design.as_deref() {
             compile_session.set_design_overlay(Some((self.design_file(&source), text.into())));
         }
@@ -243,12 +244,7 @@ impl Ios {
             #[cfg(test)]
             if self.seed == "reload-kept" {
                 let product = self
-                    .replacement(
-                        &source,
-                        self.source.as_deref(),
-                        Some(&text),
-                        Some(input.clone()),
-                    )
+                    .replacement(&source, &self.sources, Some(&text), Some(input.clone()))
                     .map_err(refused)?;
                 self.restart(Some(product)).map_err(refused)?;
                 let pending = self.play(&self.journal.clone(), |_, _, _| Ok(()))?;
@@ -277,7 +273,7 @@ impl Ios {
         }
         let input = change.clone();
         let product = self
-            .replacement(&source, self.source.as_deref(), Some(&text), change)
+            .replacement(&source, &self.sources, Some(&text), change)
             .map_err(|e| edit_refusal(ids::SESSION_REFUSED, e))?;
         let answer = self.replay_edit(product, &record, |_, answer, _| Ok(answer))?;
         self.design = Some(text);
@@ -287,7 +283,7 @@ impl Ios {
 
     fn remember_rebuild(&mut self, input: Option<BuildInput>) {
         self.edits.push(replay::CheckpointEdit::Rebuilt {
-            source: self.source.clone(),
+            sources: self.sources.clone(),
             design: self.design.clone(),
             input,
         });
@@ -304,7 +300,7 @@ impl Ios {
     pub(super) fn replacement(
         &self,
         source: &Path,
-        typed: Option<&str>,
+        typed: &Texts,
         design: Option<&str>,
         change: Option<BuildInput>,
     ) -> Result<Publication, String> {

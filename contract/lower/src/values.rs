@@ -10,8 +10,12 @@ use exact_kernel_style::{PropId, StyleId, StyleValue, StyleValueError};
 use std::{cell::Cell, rc::Rc};
 
 mod prop_syntax;
+mod prop_value;
 mod style_syntax;
 pub(crate) use prop_syntax::{prop_syntax, PropSyntax};
+pub(crate) use prop_value::{
+    aria_bool_literal, aria_takes_bool, aria_words, bool_words, check_prop_value,
+};
 use style_syntax::row_syntax;
 pub(crate) use style_syntax::{
     additional, enum_argument, grid_tokens, safe_area_padding, style_binding, style_input,
@@ -126,6 +130,13 @@ fn spacing_tree(e: &Expr) -> bool {
 pub(crate) fn numeric_literal(e: &Expr) -> Option<f64> {
     e.numeric_literal()
 }
+/// Whether each number that is written lies from 0 to 1. A computed one is checked when it arrives.
+fn share(e: &Expr) -> bool {
+    match e {
+        Expr::Ternary(_, yes, no, _) => share(yes) && share(no),
+        _ => numeric_literal(e).is_none_or(|n| (0.0..=1.0).contains(&n)),
+    }
+}
 fn whole_i64(n: f64) -> bool {
     n.is_finite() && n.fract() == 0.0 && n >= i64::MIN as f64 && n < -(i64::MIN as f64)
 }
@@ -195,8 +206,8 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         StyleValueError::BadTransformOrigin { .. } => "`transform-origin` is one or two of left, center, right, top, bottom, a length or a percentage".into(),
         StyleValueError::BadAnimation { .. } => "not a CSS `animation` shorthand: `<name> <duration> [<easing>] [<delay>] [<count>|infinite] [<direction>] [<fill-mode>] [<play-state>]`".into(),
         StyleValueError::Unsupported { .. } => "this row has no dynamic form".into(),
-        StyleValueError::BadGridTracks { .. } => "expected at most 10,000 CSS grid tracks the kernel can lay out: px, rem, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over px, rem and %, fit-content(px or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() is not a track".into(),
-        StyleValueError::BadGridPlacement { .. } => "expected `auto`, a nonzero or named line through 10,000, or `span N` through 10,000, optionally followed by `/` and a second line".into(),
+        StyleValueError::BadGridTracks { .. } => "expected at most 4,096 CSS grid tracks the kernel can lay out: px, rem, %, fr, auto, min-content, max-content, calc()/min()/max()/clamp() over px, rem and %, fit-content(px or %), minmax(), repeat() (including auto-fill/auto-fit), and named lines; a length token (`var(--name)`, or its name) with one value in every app mode is its value; env() is not a track".into(),
+        StyleValueError::BadGridPlacement { .. } => "expected `auto`, a nonzero or named line, or `span N`, optionally followed by `/` and a second line. A grid has at most 4,096 tracks on each axis, so an item starts at line 4,096 or before and ends at line 4,097 or before".into(),
         StyleValueError::BadTextStroke { reason, .. } => (*reason).into(),
         StyleValueError::BadSymbolPalette { .. } => "expected none, or one to three colours".into(),
         StyleValueError::BadRotateAxis { .. } => "expected an angle, and optionally an axis: `x`, `y`, `z` or three numbers".into(),
@@ -225,24 +236,26 @@ pub(crate) fn scheme_colours(rows: &[StyleId]) -> bool {
     })
 }
 
+/// Whether `e` reads the system's scheme.
+pub(crate) fn reads_scheme(e: &Expr) -> bool {
+    match e {
+        Expr::Member(_, field, _) if field == "prefersColorScheme" => true,
+        Expr::Member(inner, _, _) | Expr::Unary(_, inner, _) | Expr::Some(inner, _) => {
+            reads_scheme(inner)
+        }
+        Expr::Binary(_, l, r, _) => reads_scheme(l) || reads_scheme(r),
+        Expr::Ternary(c, y, n, _) => reads_scheme(c) || reads_scheme(y) || reads_scheme(n),
+        Expr::Call(_, args, _) => args.iter().any(reads_scheme),
+        _ => false,
+    }
+}
+
 /// A colour chosen by branching on the system's scheme (LLP 1069.000 D1,
 /// amending LLP 1034 D3): refused, naming the `light-dark()` pair that
 /// does the same as a host repaint instead of a recommit on every
 /// appearance change — and that follows the app's own `setScheme`, which
 /// `prefersColorScheme` does not.
 pub(crate) fn scheme_colour(a: &Attr, rows: &[StyleId]) -> Result<(), LowerError> {
-    fn reads_scheme(e: &Expr) -> bool {
-        match e {
-            Expr::Member(_, field, _) if field == "prefersColorScheme" => true,
-            Expr::Member(inner, _, _) | Expr::Unary(_, inner, _) | Expr::Some(inner, _) => {
-                reads_scheme(inner)
-            }
-            Expr::Binary(_, l, r, _) => reads_scheme(l) || reads_scheme(r),
-            Expr::Ternary(c, y, n, _) => reads_scheme(c) || reads_scheme(y) || reads_scheme(n),
-            Expr::Call(_, args, _) => args.iter().any(reads_scheme),
-            _ => false,
-        }
-    }
     let Expr::Ternary(cond, yes, no, span) = style_input(&a.value) else {
         return Ok(());
     };
@@ -292,7 +305,12 @@ pub(crate) struct Anchors {
 }
 
 impl Anchors {
-    pub fn record(&mut self, attrs: &[Attr], web: bool, has_box: bool) -> Result<(), LowerError> {
+    pub fn record(
+        &mut self,
+        attrs: &[Attr],
+        platform: Option<&str>,
+        has_box: bool,
+    ) -> Result<(), LowerError> {
         for a in attrs {
             let key = a.name.as_str();
             match key {
@@ -304,8 +322,24 @@ impl Anchors {
                 "anchor-name" | "position-anchor" => {}
                 _ => continue,
             }
-            if !web {
-                return err("lower-attr-tag", format!("`{key}` is available on the web. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            if let Some(platform) =
+                platform.filter(|p| !matches!(*p, "web" | "ios" | "macos" | "linux" | "android"))
+            {
+                return err("lower-attr-tag", format!("`{key}` works on the web, iOS, macOS, Linux and Android, not on {platform}. Remove `anchor-name` and `position-anchor` to anchor the popover to its button."), a.span);
+            }
+            if key == "position-anchor" && platform == Some("android") {
+                for a in attrs {
+                    let why = match (a.name.as_str(), &a.value) {
+                        ("position-area", value) if !matches!(value, Expr::Str(..)) => {
+                            "Beside `position-anchor`, Android takes one literal `position-area`. Write the value itself."
+                        }
+                        ("role", Expr::Str(role, _)) if role == "alertdialog" => {
+                            "Android shows a `role=\"alertdialog\"` popover as a system alert in the middle of the screen. Remove `position-anchor`."
+                        }
+                        _ => continue,
+                    };
+                    return err("lower-attr-value", why.to_string(), a.span);
+                }
             }
             if !has_box {
                 return err(
@@ -667,7 +701,7 @@ fn style_value(
             }
             if rows.contains(&StyleId::FlexBasis)
                 && matches!(
-                    v.trim(),
+                    v.trim().to_ascii_lowercase().as_str(),
                     "content" | "min-content" | "max-content" | "fit-content"
                 )
             {
@@ -675,7 +709,7 @@ fn style_value(
             }
             if rows.contains(&StyleId::Transition) {
                 if let Err(reason) = exact_motion::Transitions::parse(v) {
-                    let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners; filter on the web";
+                    let supported = "translate, scale, rotate, opacity; color, background-color, border-color (and each side), -exact-tint-color, box-shadow; SVG fill, stroke, stroke-dashoffset, r, cx, cy, x, y, rx, ry, d; numeric height on admitted height owners; filter and transform on the web";
                     let why = match reason {
                         exact_motion::ParseError::UnknownProperty(property) => {
                             crate::motion::layout_property_refusal(&property, supported).unwrap_or_else(|| format!("`{property}` is not a supported transition property: transitions animate {supported}"))
@@ -756,10 +790,6 @@ fn style_value(
                     span,
                 );
             }
-            // @ref LLP 1001 §6: CSS's `text-wrap-style` keywords the hosts lack.
-            if rows.contains(&StyleId::TextWrapStyle) && matches!(v.trim(), "pretty" | "stable") {
-                return err("lower-attr-value", format!("`{}=\"{v}\"`: exact3 implements `auto` and `balance`; Chrome's `pretty` and `stable` line breakers are not implemented on the native hosts. Use `auto` for ordinary wrapping", a.name), span);
-            }
             // @ref LLP 1019 D12: WebKit's keywords no native host draws.
             if rows.contains(&StyleId::FontSmoothing)
                 && matches!(v.trim(), "none" | "subpixel-antialiased")
@@ -818,6 +848,9 @@ fn style_value(
                     StyleValue::Text(s.as_str().into())
                 },
             ),
+            Expr::Bool(b, _) if rows == [StyleId::AllowsTightening] => {
+                Some(StyleValue::Text(b.to_string().into()))
+            }
             Expr::Bool(b, _) => {
                 return err(
                     "lower-attr-value",
@@ -887,6 +920,7 @@ fn style_value(
                     }
                 }
             }
+            None if rows == [StyleId::AllowsTightening] && matches!(ty, Ty::Bool) => {}
             None if std::ptr::eq(value, &a.value)
                 && !matches!(ty, Ty::Number | Ty::String | Ty::Enum(_) | Ty::Unknown) =>
             {
@@ -1084,288 +1118,6 @@ fn computed_string_arm<'a>(
             _ => None,
         },
     }
-}
-/// An ARIA state whose value is a word: the words it takes. When the first
-/// two are `true` and `false` it also takes a bool, written as one of them.
-pub(crate) fn aria_words(prop: PropId) -> Option<(&'static str, &'static [&'static str])> {
-    Some(match prop {
-        PropId::AccessibilityPressed => ("aria-pressed", &["true", "false", "mixed"]),
-        PropId::AccessibilityInvalid => ("aria-invalid", &["true", "false", "grammar", "spelling"]),
-        PropId::AccessibilityHasPopup => (
-            "aria-haspopup",
-            &["true", "false", "menu", "listbox", "tree", "grid", "dialog"],
-        ),
-        PropId::AccessibilityCurrent => (
-            "aria-current",
-            &["true", "false", "page", "step", "location", "date", "time"],
-        ),
-        PropId::AccessibilitySort => ("aria-sort", &["ascending", "descending", "none", "other"]),
-        _ => return None,
-    })
-}
-pub(crate) fn aria_takes_bool(words: &[&str]) -> bool {
-    words.starts_with(&["true", "false"])
-}
-/// An ARIA state that is a bool, written as the WAI-ARIA token: `aria-hidden="true"` is
-/// `aria-hidden=true` (WAI-ARIA 1.2 §8.2, "true/false"). Not an HTML boolean attribute, whose
-/// `disabled="false"` would mean present.
-pub(crate) fn aria_bool_literal(value: &Expr) -> Option<Expr> {
-    match value {
-        Expr::Some(inner, span) => aria_bool_literal(inner).map(|v| Expr::Some(Box::new(v), *span)),
-        Expr::Str(s, span) if s == "true" || s == "false" => Some(Expr::Bool(s == "true", *span)),
-        _ => None,
-    }
-}
-/// HTML's enumerated attributes with a Boolean IDL attribute.
-pub(crate) fn bool_words(prop: PropId) -> Option<(&'static str, &'static str)> {
-    match prop {
-        PropId::Spellcheck => Some(("true", "false")),
-        PropId::Autocorrect => Some(("on", "off")),
-        _ => None,
-    }
-}
-/// Whether a literal `target` is HTML's (empty, or `_blank`, `_self`,
-/// `_parent`, `_top`, matched ASCII case-insensitively) or a name an author
-/// may give a window: not starting with `_`, and not `window-<n>`.
-fn target_literal(s: &str) -> bool {
-    if let Some(rest) = s.strip_prefix('_') {
-        return ["blank", "self", "parent", "top"]
-            .iter()
-            .any(|k| rest.eq_ignore_ascii_case(k));
-    }
-    !s.strip_prefix("window-")
-        .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-}
-/// A prop attribute's value by the prop's type: text for most, a bool for
-/// `disabled`, a whole number for `aria-level`, either for [`bool_words`].
-pub(crate) fn check_prop_value(
-    cx: &crate::cx::LowerCx,
-    name: &str,
-    value: &Expr,
-    span: Span,
-    prop: PropId,
-    ty: &Ty,
-) -> Result<(), LowerError> {
-    let syntax = prop_syntax(name, prop);
-    if let PropSyntax::Media(kind) = syntax {
-        media::check(kind, name, value, span)?;
-    }
-    if prop == PropId::SafeAreaExtend
-        && !matches!(value, Expr::Str(s, _) if exact_kernel_style::Direction::Ltr.image_edges(s).is_some())
-    {
-        return err("lower-attr-value", "`-exact-safe-area-extend` takes a literal list of distinct edges (top, end, bottom, start) or none", span);
-    }
-    if let PropSyntax::ImageHint(allowed) = syntax {
-        crate::images::check_value(prop, allowed, value, span)?;
-    }
-    if syntax == PropSyntax::Role {
-        crate::roles::check(value)?;
-    }
-    let ty = crate::roles::widget_value(prop, value, ty)?;
-    let want = tags::prop_ty(prop);
-    if prop == PropId::Popover
-        && matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::String | Ty::Enum(_) | Ty::Unknown))
-    {
-        return Ok(());
-    }
-    // @ref LLP 1030.004 D1 — HTML's keywords, in any case, or a window's
-    // name. `window-<n>` is the agent's label for an unnamed window.
-    if let (PropSyntax::Target, Expr::Str(s, _)) = (syntax, value) {
-        if !target_literal(s) {
-            return err(
-                "lower-attr-value",
-                format!(
-                    "`target` accepts {}; given \"{s}\"",
-                    vocab::accepts(prop).unwrap()
-                ),
-                span,
-            );
-        }
-    }
-    if syntax == PropSyntax::StatusBarStyle
-        && matches!(value, Expr::Str(s, _) if !matches!(s.as_str(), "light-content" | "dark-content" | "auto"))
-    {
-        return err(
-            "lower-attr-value",
-            "`status-bar-style` takes \"light-content\" (light text, for a dark surface), \"dark-content\" or \"auto\"",
-            span,
-        );
-    }
-    // @ref LLP 1075.003 §9.11 — a sheet's resting heights: UIKit's two named
-    // detents, CSS's `fit-content`, a positive point height, or a percentage
-    // of the sheet's maximum (§9.13).
-    if syntax == PropSyntax::Detent {
-        if let Expr::Str(s, _) = value {
-            use exact_kernel_style::detents::{validate, Error};
-            match validate(s) {
-                Ok(()) => {}
-                Err(Error::Word(word)) => return err(
-                    "lower-attr-value",
-                    format!(
-                        "`navigationDetent` accepts {}; given \"{word}\"",
-                        vocab::accepts(prop).unwrap()
-                    ),
-                    span,
-                ),
-                Err(Error::Fit) => return err(
-                    "lower-attr-value",
-                    format!("`navigationDetent` accepts {}: a content height can pass any other detent, and UIKit's go from shortest to tallest; given \"{s}\"", vocab::accepts(prop).unwrap()),
-                    span,
-                ),
-                Err(Error::Order(word)) => return err(
-                    "lower-attr-value",
-                    format!("`navigationDetent`'s heights go from shortest to tallest on every screen, as UIKit takes them; a point height and a share of the screen (`medium`, half, or a percentage) cross on some screen, so use one kind, each taller than the one before, with `large` last; given \"{word}\" in \"{s}\""),
-                    span,
-                ),
-            }
-        }
-    }
-    // @ref LLP 1045 D11 — HTML's `dir` words, one per source line; a literal,
-    // which never sends new words, says one for every line. The literal's
-    // place is the error's: through a component's prop, the caller's.
-    if syntax == PropSyntax::ParagraphDirs {
-        if let Some(s) = constant_text(value) {
-            let span = value.span();
-            if let Some(word) = s
-                .split_ascii_whitespace()
-                .find(|w| !matches!(*w, "ltr" | "rtl" | "auto"))
-            {
-                return err(
-                    "lower-attr-value",
-                    format!(
-                        "`paragraphDirs` accepts {}; given \"{word}\"",
-                        vocab::accepts(prop).unwrap()
-                    ),
-                    span,
-                );
-            }
-            if s.split_ascii_whitespace().nth(1).is_some() {
-                return err(
-                    "lower-paragraph-dirs-literal",
-                    format!("a literal `paragraphDirs` says one word, which every line takes: it never sends new words, so a list written here drifts from its lines with the first edit; bind a list the app derives from the value, `paragraphDirs=dirs`, one word per source line; given \"{s}\""),
-                    span,
-                );
-            }
-        }
-    }
-    // @ref LLP 1116.004 D1.2, LLP 1116.006 D2 — a stack's split on a wide window: off, or the list column's
-    // width; or, on a box in the root route, the detail pane's placeholder.
-    if syntax == PropSyntax::SplitWidth && matches!(value, Expr::Str(s, _) if s == "split") {
-        return err(
-            "lower-attr-value",
-            r#"`navigationSplit="split"` needs the keyed pane of a root route in a `stack` loop under a navigation `main` with `navigationBack`. Declare `split` on the parent route to use a different view structure."#,
-            span,
-        );
-    }
-    if syntax == PropSyntax::SplitWidth
-        && matches!(value, Expr::Str(s, _) if s != "none" && s != "placeholder" && !s.parse::<f64>().is_ok_and(|w| w.is_finite() && w > 0.0))
-    {
-        return err(
-            "lower-attr-value",
-            "`navigationSplit` takes \"none\" (the stack pushes on a wide window too) or the list column's width, a positive number, on the root route; or \"placeholder\" on a box in it, which the detail pane shows while nothing is selected",
-            span,
-        );
-    }
-    // A prop that takes one of a few words, and what its refusal says.
-    if let (PropSyntax::Words(allowed, why), Expr::Str(s, _)) = (syntax, value) {
-        if !allowed.contains(&s.as_str()) {
-            return err("lower-attr-value", why, span);
-        }
-    }
-    // @ref LLP 1053.000 D4 — a material is a name in the schema's table, or
-    // `none`, no material; each string a computed value can take is one.
-    if syntax == PropSyntax::Material {
-        let mut leaves = Vec::new();
-        string_leaves(value, &mut leaves);
-        for (name, at) in leaves {
-            if name != "none" && exact_kernel_style::generated::material(name).is_none() {
-                return err(
-                    "lower-attr-value",
-                    format!(
-                        "`backgroundMaterial=\"{name}\"` is not a material; materials: {}, or `none` for no material",
-                        exact_kernel_style::generated::MATERIALS.join(", ")
-                    ),
-                    if matches!(value, Expr::Str(..)) { span } else { at },
-                );
-            }
-        }
-    }
-    if prop == PropId::ImageSource {
-        symbols::check(cx, value, span)?;
-    }
-    if syntax == PropSyntax::Integer {
-        if let Some(number) = numeric_literal(value) {
-            if !whole_i64(number) {
-                return err(
-                    "lower-attr-value",
-                    format!(
-                        "`{name}` takes a whole number in the signed 64-bit range; given {number}"
-                    ),
-                    span,
-                );
-            }
-        }
-    }
-    // ARIA's word-valued states (`aria-pressed`'s `mixed`), or a bool.
-    if let PropSyntax::AriaWords(attr, words) = syntax {
-        let takes_bool = aria_takes_bool(words);
-        if matches!(value, Expr::Str(s, _) if !words.contains(&s.as_str())) {
-            let (last, rest) = words.split_last().unwrap();
-            let rest: Vec<String> = rest.iter().map(|w| format!("\"{w}\"")).collect();
-            let bool = if takes_bool { "a bool or " } else { "" };
-            return err(
-                "lower-attr-value",
-                format!("`{attr}` takes {bool}{} or \"{last}\"", rest.join(", ")),
-                span,
-            );
-        }
-        if takes_bool && matches!(ty, Ty::Bool) {
-            return Ok(());
-        }
-    }
-    if bool_words(prop).is_some() && matches!(ty, Ty::Bool) {
-        return Ok(());
-    }
-    let ok = matches!(
-        (want, ty),
-        (_, Ty::Unknown)
-            | (tags::PropTy::Str, Ty::String | Ty::Enum(_))
-            | (tags::PropTy::Bool, Ty::Bool)
-            | (tags::PropTy::Int | tags::PropTy::Float, Ty::Number)
-    ) || (matches!(prop, PropId::Text | PropId::NavigationKey)
-        && matches!(ty, Ty::Number));
-    if !ok && prop == PropId::Datetime {
-        return err(
-            "lower-time-instant",
-            crate::live_time::INSTANT_REFUSAL,
-            span,
-        );
-    }
-    if !ok {
-        return err(
-            "lower-attr-type",
-            format!(
-                "`{}` takes {}; this expression is `{}`{}",
-                name,
-                match want {
-                    tags::PropTy::Str => "a string",
-                    tags::PropTy::Bool => "a bool",
-                    tags::PropTy::Int => "a whole number",
-                    tags::PropTy::Float => "a number",
-                },
-                ty,
-                match (want, ty) {
-                    (tags::PropTy::Str, Ty::Id(..)) => ". Use `formatId(...)` to display the ID",
-                    (tags::PropTy::Str, Ty::Number | Ty::Bool) => {
-                        ": interpolate it in a template, `${…}`, or write `x.toString()`"
-                    }
-                    _ => "",
-                }
-            ),
-            span,
-        );
-    }
-    Ok(())
 }
 /// The string literals `e` can be: itself, or the arms of a `?:`, `match` or `let`.
 pub(crate) fn string_leaves<'e>(e: &'e Expr, out: &mut Vec<(&'e str, Span)>) {

@@ -1,0 +1,13 @@
+forma dials
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime persist
+
+axes
+  dark-style = black | dim
+
+theme
+  surface.page = light-dark(oklch(0.985 0.005 hue), oklch(0.17 0.015 hue))
+  primary.fill = light-dark(oklch(0.54 calc(0.11 + 0.1 * pow(max(0, cos((hue - 295) * 1deg)), 3)) hue), oklch(0.8 0.15 hue))
+    when dark-style=dim: light-dark(oklch(0.54 0.11 calc(hue + 60) / 0.5), #1e2732)
+  brand.fill = light-dark(oklch(0.985 0.005 295), oklch(0.17 0.015 295))

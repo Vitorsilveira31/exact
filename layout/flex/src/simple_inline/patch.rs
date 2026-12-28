@@ -1,8 +1,7 @@
 //! Reuse of earlier layouts and chunk-shared incremental patching for `simple_inline` flex.
+use super::height_readers::reads_incoming_percent;
 use super::solve_simple_flex;
-use super::support::{
-    height_sets_width, prebuilt_info, reads_incoming_percent, ContainerMetrics, SimpleItem,
-};
+use super::support::{height_sets_width, prebuilt_info, ContainerMetrics, LineBreaks, SimpleItem};
 use crate::geometry::*;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -66,6 +65,7 @@ pub(super) fn resolve_flex_child_container(
         // Kept even when an earlier turn has the answer below: a later resize that leaves
         // this width as it is asks the item's content height again.
         cold.keep_layout(ch, it.child_display.child_solver(), id);
+        cold.note_measured(id, it.obs_serial);
     }
     let mut child_prev = again;
     if prev.is_some() || cold.has_caches() {
@@ -73,6 +73,9 @@ pub(super) fn resolve_flex_child_container(
             Ok(id) => return Some(id),
             Err(earlier) => child_prev = again.or(earlier),
         }
+    }
+    if cold.only_places(ctx.tree, ch) {
+        return None;
     }
     // Laid out again, the item reuses what its layout earlier in the run can.
     if let Some(id) = again.filter(|_| cold.answers_generally()) {
@@ -188,11 +191,11 @@ pub(super) fn try_patch_prev_flex(
     if height.is_some() && !is_col
         || height.is_none()
             && (is_col && wraps
-                || s.size[1] != LengthValue::Auto
+                || !s.size[1].is_auto()
                 || space.fixed[1].is_some()
                 || (!space.ignore_own_bounds[1]
-                    && ((s.min_size[1] != LengthValue::Auto && !s.min_size[1].is_zero_px())
-                        || s.max_size[1] != LengthValue::Auto)))
+                    && ((!s.min_size[1].is_auto() && !s.min_size[1].is_zero_px())
+                        || !s.max_size[1].is_auto())))
     {
         return None;
     }
@@ -217,6 +220,9 @@ pub(super) fn try_patch_prev_flex(
         sole_flex: None,
         abs_count: 0,
         reads_height: info.hints.intrinsic_depends_on_block != 0,
+        // A patch lays out no leaf again.
+        has_image: false,
+        lines: LineBreaks::Keep,
     };
     let (stands, old_h, old_bl, laid_out) = ctx.arena.with_space(pf, |f, kept| {
         let ok = f.node == node
@@ -238,20 +244,15 @@ pub(super) fn try_patch_prev_flex(
 
     let mut dirty = [0usize; 4];
     let mut dirty_len = 0usize;
-    for (i, &ch) in kids.iter().enumerate() {
-        let (placed, _) = ctx.arena.prev_child_at(pf, i, ch)?;
-        if !cold.stands(ctx, ch, placed, laid_out) {
-            // Its width stays only with its style.
-            if dirty_len == dirty.len()
-                || (is_row_wrap && dirty_len == 1)
-                || tree.style_epoch(ch) > laid_out
-            {
-                return None;
-            }
-            dirty[dirty_len] = i;
-            dirty_len += 1;
+    cold.each_changed_child(ctx, pf, kids, |i| {
+        // Its width stays only with its style.
+        if is_row_wrap && dirty_len == 1 || tree.style_epoch(kids[i]) > laid_out {
+            return None;
         }
-    }
+        *dirty.get_mut(dirty_len)? = i;
+        dirty_len += 1;
+        Some(())
+    })?;
     if dirty_len == 0 {
         return None;
     }
@@ -307,7 +308,7 @@ fn patchable(cs: &BoxStyle, info: &NodeInfo<'_>) -> bool {
         && cs.writing == Writing::default()
         && cs.block.is_none()
         && cs.aspect_ratio.is_none()
-        && cs.max_size[1] == LengthValue::Auto
+        && cs.max_size[1].is_auto()
         && !cs.margin.contains(&LengthValue::Auto)
         && holds_boxes(cs, info)
 }
@@ -334,6 +335,26 @@ impl Drop for Patched<'_> {
     fn drop(&mut self) {
         self.arena.release(self.id);
     }
+}
+
+/// What the lines of a column of a definite height read of an item.
+#[derive(Clone, Copy, Default)]
+struct ItemBox {
+    /// Its height with its margins.
+    outer: i64,
+    overflow: LayoutRect,
+    shrinks: bool,
+}
+
+/// The items of a column of a definite height up to one of them, and the line that one ends.
+#[derive(Clone, Default)]
+struct Lines {
+    bounds: ScrollContent,
+    /// What the items of the line take, each with the gap after it.
+    used: i64,
+    shrinks: bool,
+    /// Where the last item stands.
+    above: Option<U>,
 }
 
 /// A patch of the layout that `cold.prev` holds of a container whose own width, `width`,
@@ -413,7 +434,7 @@ impl<'a> FlexPatch<'a, '_> {
             let obs = ColdObs::layout(parent, (ch, cs.display.child_solver(), item.run), item.id);
             // A line can have given the item its width and its height.
             let ineligible = self.m.a == 0
-                && (cs.flex_basis != LengthValue::Auto
+                && (!cs.flex_basis.is_auto()
                     || cs.size[0].is_auto_or_intrinsic()
                     || arena.with_space(item.id, |_, space| space.fixed[1].is_some()));
             cold.record_obs(ColdObs { ineligible, ..obs });
@@ -448,11 +469,16 @@ impl<'a> FlexPatch<'a, '_> {
             width: self.width,
             height,
         };
+        let proof = if self.m.c_inner[1].is_some() && self.m.c_definite[1] {
+            HeightProof::Definite
+        } else {
+            HeightProof::Measured
+        };
         let frag = Fragment {
             node: self.m.node,
             size,
             overflow: overflow.unwrap_or(border_box(size)),
-            proof: HeightProof::Measured,
+            proof,
             padding: physical_sides(self.m.c_pad),
             border: self.m.c_border,
             baselines,
@@ -467,50 +493,63 @@ impl<'a> FlexPatch<'a, '_> {
         Some(id)
     }
 
-    /// The overflow of a column of the height `inner`, if the items of `list` have their own
-    /// heights and stand on the lines those heights break into.
-    fn lines_overflow(&self, list: &ChildList, inner: U) -> Option<LayoutRect> {
+    /// Reads the `boxes` of the items of `list`. `None` unless they have their own heights.
+    fn read_boxes(&self, list: &ChildList, boxes: &mut [ItemBox]) -> Option<()> {
         let (arena, tree) = (self.ctx.arena, self.ctx.tree);
-        let gap = used_gap(self.s.gap[1], self.m.item_basis[1], tree.calc_table()).ok()?;
-        let wraps = self.s.flex_wrap == FlexWrap::Wrap;
-        let (inner, gap) = (i64::from(inner.raw()), i64::from(gap.raw()));
-        let mut bounds = ScrollContent::default();
-        let (mut used, mut shrinks, mut above) = (-gap, false, None);
-        for (placed, &ch) in list.iter().zip(self.info.children) {
+        let calc = tree.calc_table();
+        for ((placed, &ch), item) in list.iter().zip(self.info.children).zip(boxes) {
             let cs = tree.style(ch);
             if cs.flex_grow > 0. || cs.margin.contains(&LengthValue::Auto) {
                 return None;
             }
-            let margin =
-                resolve_lengths(cs.margin, [self.m.item_basis[0]; 4], tree.calc_table()).ok()?;
-            let (size, overflow) =
-                arena.with(placed.fragment, |f| (f.size, f.overflow_for_parent(cs)));
-            bounds.include(overflow, placed.offset);
-            let outer = [
-                margin[0].unwrap_or(ZERO),
-                size.height,
-                margin[2].unwrap_or(ZERO),
-            ];
-            let outer = outer.iter().map(|v| i64::from(v.raw())).sum::<i64>();
-            let fits = used + gap + outer <= inner;
-            if wraps && above.is_some_and(|y| (placed.offset.y > y) != fits) {
+            let (height, overflow) = arena.with(placed.fragment, |f| {
+                (f.size.height, f.overflow_for_parent(cs))
+            });
+            let mut outer = i64::from(height.raw());
+            if !all_zero_edges(&cs.margin) {
+                let basis = [self.m.item_basis[0]; 4];
+                let [top, _, bottom, _] = resolve_lengths(cs.margin, basis, calc).ok()?;
+                outer += [top, bottom]
+                    .map(|m| i64::from(m.unwrap_or(ZERO).raw()))
+                    .iter()
+                    .sum::<i64>();
+            }
+            *item = ItemBox {
+                outer,
+                overflow,
+                shrinks: cs.flex_shrink > 0.,
+            };
+        }
+        Some(())
+    }
+
+    /// Takes the items of `list` at `at`, with these `boxes`, into `lines`, for a column of the
+    /// height `inner`. `None` unless they stand on the lines that their own heights break into.
+    fn follow_lines(
+        &self,
+        (list, boxes): (&ChildList, &[ItemBox]),
+        at: core::ops::Range<usize>,
+        [inner, gap]: [i64; 2],
+        lines: &mut Lines,
+    ) -> Option<()> {
+        let wraps = self.s.flex_wrap == FlexWrap::Wrap;
+        for (placed, item) in list.iter().zip(boxes).take(at.end).skip(at.start) {
+            lines.bounds.include(item.overflow, placed.offset);
+            let fits = lines.used + item.outer <= inner;
+            if wraps && lines.above.is_some_and(|y| (placed.offset.y > y) != fits) {
                 return None;
             }
             if wraps && !fits {
-                (used, shrinks) = (-gap, false);
+                (lines.used, lines.shrinks) = (0, false);
             }
-            used += gap + outer;
-            shrinks |= cs.flex_shrink > 0.;
-            if shrinks && used >= inner {
+            lines.used += item.outer + gap;
+            lines.shrinks |= item.shrinks;
+            if lines.shrinks && lines.used - gap >= inner {
                 return None;
             }
-            above = Some(placed.offset.y);
+            lines.above = Some(placed.offset.y);
         }
-        let size = LayoutSize {
-            width: self.width,
-            height: self.old_h,
-        };
-        Some(bounds.border_overflow(size))
+        Some(())
     }
 
     fn column(
@@ -525,6 +564,15 @@ impl<'a> FlexPatch<'a, '_> {
         let tree = ctx.tree;
         let calc = tree.calc_table();
         let wraps = self.s.flex_wrap == FlexWrap::Wrap;
+        let (mut few, mut many) = ([ItemBox::default(); 16], vec![]);
+        let boxes = if kids.len() <= few.len() {
+            &mut few[..kids.len()]
+        } else {
+            many.resize(kids.len(), ItemBox::default());
+            &mut many[..]
+        };
+        let mut lines = Lines::default();
+        let mut room = [0; 2];
         if let Some(inner) = height {
             if !matches!(
                 self.s.justify_content,
@@ -532,7 +580,12 @@ impl<'a> FlexPatch<'a, '_> {
             ) {
                 return None;
             }
-            self.lines_overflow(&list, inner)?;
+            let gap = used_gap(self.s.gap[1], m.item_basis[1], calc).ok()?;
+            room = [inner, gap].map(|v| i64::from(v.raw()));
+            self.read_boxes(&list, boxes)?;
+            self.follow_lines((&list, boxes), 0..dirty[0], room, &mut lines)?;
+            let after = dirty[0]..kids.len();
+            self.follow_lines((&list, boxes), after, room, &mut lines.clone())?;
         }
         let last = dirty[dirty.len() - 1];
         // What the items above on the same line grew by.
@@ -561,14 +614,14 @@ impl<'a> FlexPatch<'a, '_> {
             if !patchable(cs, &cinfo)
                 || cs.has_stretch_size()
                 || cs.uses_intrinsic_keyword(0)
-                || cs.size[0] == LengthValue::Auto
+                || cs.size[0].is_auto()
                     && (wraps
                         || !matches!(
                             cs.alignment_in(self.s),
                             AlignItems::Stretch | AlignItems::Normal
                         ))
-                || cs.flex_basis != LengthValue::Auto
-                || !(cs.min_size[1] == LengthValue::Auto || cs.min_size[1].is_zero_px())
+                || !cs.flex_basis.is_auto()
+                || !(cs.min_size[1].is_auto() || cs.min_size[1].is_zero_px())
             {
                 return None;
             }
@@ -584,7 +637,7 @@ impl<'a> FlexPatch<'a, '_> {
             child_space.fixed[0] = old_space.fixed[0];
             child_space.available[0] = old_space.available[0];
             child_space.ignore_own_size[0] = old_space.ignore_own_size[0];
-            if cs.size[1] != LengthValue::Auto {
+            if !cs.size[1].is_auto() {
                 let pad = resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?;
                 let [_, edge1] = padding_box_edges(pad, cs.border);
                 let fixed_h = resolve_border_axis(cs.size[1], None, cs.box_sizing, edge1, calc)??;
@@ -602,6 +655,8 @@ impl<'a> FlexPatch<'a, '_> {
                 budget,
             )?;
             cum_dy = cum_dy + item.size[1] - old_size.height;
+            boxes[i].outer += i64::from((item.size[1] - old_size.height).raw());
+            boxes[i].overflow = item.overflow;
             let new_h = old_h + cum_dy;
             if height.is_none() && (new_h < m.c_edges[1] || !self.fits(&item, offset, new_h)) {
                 return None;
@@ -619,8 +674,13 @@ impl<'a> FlexPatch<'a, '_> {
         if last + 1 < kids.len() {
             baselines.last = baselines.last.map(|v| v + cum_dy);
         }
-        let (new_h, overflow) = if let Some(inner) = height {
-            (old_h, Some(self.lines_overflow(&list, inner)?))
+        let (new_h, overflow) = if height.is_some() {
+            self.follow_lines((&list, boxes), dirty[0]..kids.len(), room, &mut lines)?;
+            let size = LayoutSize {
+                width: self.width,
+                height: old_h,
+            };
+            (old_h, Some(lines.bounds.border_overflow(size)))
         } else if cum_dy < ZERO && !ctx.arena.holds_overflow(tree, &list, old_h + cum_dy) {
             return None;
         } else {
@@ -652,8 +712,8 @@ impl<'a> FlexPatch<'a, '_> {
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
         if !patchable(cs, &cinfo)
-            || cs.size[1] != LengthValue::Auto
-            || cs.min_size[1] != LengthValue::Auto
+            || !cs.size[1].is_auto()
+            || !cs.min_size[1].is_auto()
             || !matches!(
                 cs.align_self,
                 AlignSelf::Auto | AlignSelf::Normal | AlignSelf::Stretch | AlignSelf::FlexStart
@@ -667,13 +727,13 @@ impl<'a> FlexPatch<'a, '_> {
         let pad = resolve_nonneg_edges(&cs.padding, m.item_basis[0], calc).ok()?;
         let [edges_x, _] = padding_box_edges(pad, cs.border);
         // Its width stays if it did not shrink and its content does not set its minimum.
-        if cs.flex_basis == LengthValue::Auto && cs.size[0] != LengthValue::Auto {
+        if cs.flex_basis.is_auto() && !cs.size[0].is_auto() {
             let spec_w =
                 resolve_border_axis(cs.size[0], m.item_basis[0], cs.box_sizing, edges_x, calc)??;
             if old_w < spec_w {
                 return None;
             }
-        } else if cs.flex_basis != LengthValue::Auto {
+        } else if !cs.flex_basis.is_auto() {
             let fb_w =
                 resolve_border_axis(cs.flex_basis, m.item_basis[0], cs.box_sizing, edges_x, calc)??;
             let least_from_content = cs.automatic_content_minimum(0);
@@ -700,6 +760,15 @@ impl<'a> FlexPatch<'a, '_> {
                 }
             }
         } else {
+            return None;
+        }
+        // An item wider than its line has only its minimum to keep it from shrinking.
+        let margins = resolve_lengths(cs.margin, [m.item_basis[0]; 4], calc).ok()?;
+        let [ch_mt, ch_mr, ch_mb, ch_ml] = margins.map(|margin| margin.unwrap_or(ZERO));
+        if cs.flex_shrink > 0.
+            && cs.automatic_content_minimum(0)
+            && ch_ml + old_w + ch_mr > m.c_inner[0]?
+        {
             return None;
         }
 
@@ -749,9 +818,6 @@ impl<'a> FlexPatch<'a, '_> {
                 old_line_cross.max(jm[0].unwrap_or(ZERO) + height + jm[2].unwrap_or(ZERO));
         }
 
-        let cm = resolve_lengths(cs.margin, [m.item_basis[0]; 4], calc).ok()?;
-        let ch_mt = cm[0].unwrap_or(ZERO);
-        let ch_mb = cm[2].unwrap_or(ZERO);
         let old_sp = ctx.arena.space(old_space_id);
         let mut unstretched = ConstraintSpace {
             writing: Writing::default(),
@@ -837,13 +903,13 @@ impl<'a> FlexPatch<'a, '_> {
                 let jst = jinfo.style;
                 let j_align = jst.alignment_in(s);
                 let j_stretch = matches!(j_align, AlignItems::Stretch | AlignItems::Normal)
-                    && jst.size[1] == LengthValue::Auto;
+                    && jst.size[1].is_auto();
                 if !j_stretch {
                     continue;
                 }
                 if !holds_boxes(jst, &jinfo)
-                    || jst.min_size[1] != LengthValue::Auto
-                    || jst.max_size[1] != LengthValue::Auto
+                    || !jst.min_size[1].is_auto()
+                    || !jst.max_size[1].is_auto()
                 {
                     return None;
                 }
@@ -880,31 +946,27 @@ impl<'a> FlexPatch<'a, '_> {
             return None;
         }
 
+        // Vertical text at an edge gives its lower edge in place of a line.
+        let of_item = |i: usize| {
+            let placed = list.get(i)?;
+            let mode = tree.style(kids[i]).writing.mode;
+            let lines = ctx.arena.with(placed.fragment, |f| {
+                f.baselines
+                    .for_export(s.writing.mode, s.text_orientation, mode, f.size.height)
+            });
+            Some(lines.map(|line| placed.offset.y + line))
+        };
         let first_bl = if line_start == 0 {
-            let p0 = list.get(0)?;
-            Some(
-                p0.offset.y
-                    + ctx
-                        .arena
-                        .with(p0.fragment, |f| f.baselines.first.unwrap_or(f.size.height)),
-            )
+            Some(of_item(0)?[0])
         } else {
             old_bl.first
         };
-        let last_bl = if line_end == kids.len() {
-            if di + 1 == line_end {
-                Some(old_p.offset.y + di_last)
-            } else {
-                let pl = list.get(line_end - 1)?;
-                Some(
-                    pl.offset.y
-                        + ctx
-                            .arena
-                            .with(pl.fragment, |f| f.baselines.last.unwrap_or(f.size.height)),
-                )
-            }
-        } else {
+        let last_bl = if line_end < kids.len() {
             old_bl.last.map(|v| v + dy)
+        } else if di + 1 == line_end {
+            Some(old_p.offset.y + di_last)
+        } else {
+            Some(of_item(line_end - 1)?[1])
         };
         let baselines = Baselines {
             first: first_bl,
@@ -937,7 +999,7 @@ pub(super) fn solve_child_container(
             break 'cold None;
         }
         if display == Display::Flex {
-            if cold.is_declined(child) {
+            if cold.is_declined(child, || child_space.fixed[1].is_some()) {
                 break 'cold None;
             }
             let saved = core::mem::replace(&mut cold.prev, child_prev);

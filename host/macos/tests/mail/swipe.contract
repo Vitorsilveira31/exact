@@ -1,0 +1,77 @@
+component App:
+  state score = 0
+  state log = ""
+  state rows = ["one", "two", "three"]
+  state still = false
+  state place = 0
+  state slide = 0
+  state follows = false
+  state gap = 1
+  state wide = 320
+  state swiping = true
+  state cues = true
+  action change:
+    cues = !cues
+  action grade(delta: number):
+    score = score + delta
+  action note(what: string):
+    log = log + what
+  action remove(row: string):
+    rows = rows.filter(r => r != row).concat([`${row}+`])
+  action follow(e: PointerEvent):
+    if follows && e.pressure > 0:
+      slide = 20
+  action watch:
+    follows = true
+  action open:
+    log = log + "S"
+    gap = 20
+  action widen:
+    log = log + "W"
+    wide = 600
+  action freeze:
+    still = !still
+  action home:
+    place = place == 0 ? 30 : 0
+  action stop:
+    swiping = false
+  action moved(dx: number, dy: number):
+    log = log + "P"
+  view:
+    scroll testId="page" width=400 height=640:
+      column gap=8 height=1200:
+        box testId="card" width=320 height=60 gesture=(cues ? "swipe(both, knee=64, haptic=both)" : "swipe(both, knee=64, haptic=none)") swipeleft=grade(-1) swiperight=grade(1) pointermove=follow translate=`${slide}px 0px`:
+          text "Drag either way"
+        button testId="flip" width=320 height=40 gesture="swipe(right); pan(y)" swiperight=note("R") press=note("F") box-shadow="0 2px 6px #00000080":
+          text "Flip"
+        box testId="holder" width=320 height=50 gesture="swipe(both)" swipeleft=note("L") swiperight=note("R"):
+          link "Read" href="https://example.org/read" testId="read" width=100 height=18
+          button "Answer" press=note("A") testId="answer" width=100 height=30
+        button press=note("B") testId="outer" width=320 height=40:
+          box testId="inner" width=200 height=30 gesture="swipe(both)" swipeleft=note("L") swiperight=note("R"):
+            text "In a button"
+        box testId="flashcard" width=320 height=40 gesture="swipe(both, knee=64, cancel-press=knee)" swipeleft=note("L") swiperight=note("R"):
+          button "Show answer" press=note("A") testId="show" width=320 height=40
+        box width=20 height=gap
+        button testId="stay" width=200 height=40 gesture="swipe(both, knee=64, commit=110)" swipeleft=note("L") swiperight=note("R") press=open transition=(still ? "none" : "translate 600ms linear") translate=`${place}px 0px`:
+          text "Stays"
+        box testId="around" width=320 height=50 gesture="swipe(both)" swiperight=note("X"):
+          box testId="pan" width=100 height=30 pan=moved:
+            text "Pan"
+        list virtualized=true width=320 height=90 estimated-item-height=30:
+          for row in rows key=row:
+            box testId=`row-${row}` width=320 height=30 gesture="swipe(left)" swipeleft=remove(row):
+              text row
+        row gap=8:
+          button "Cues" press=change testId="cues"
+          button "Home" press=home testId="home"
+          button "Freeze" press=freeze testId="freeze"
+          button "Stop" press=stop testId="stop"
+          button "Watch" press=watch testId="watch"
+        box testId="share" width=wide height=30 gesture="swipe(both, knee=25%)" swiperight=widen:
+          text "A quarter"
+        if swiping:
+          box testId="gone" width=320 height=30 gesture="swipe(both)" swiperight=note("X"):
+            text "Goes"
+        text `${score}` testId="score"
+        text log testId="log"

@@ -1,0 +1,40 @@
+use Viewfinder as camera-preview, takePhoto from "@exact/media"
+
+component App:
+  state running = true
+  state photo = ""
+  state front = false
+  state status = ""
+  mutation shot as shape string then review
+  action capture:
+    send shot = takePhoto()
+  action review:
+    photo = shot ?? ""
+  action retake:
+    photo = ""
+  action discard:
+    running = false
+    photo = ""
+  action restart:
+    running = true
+    status = ""
+  action turn:
+    status = ""
+    front = !front
+  action refused(reason: string):
+    status = reason
+  view:
+    column gap=12:
+      box position="relative" width="100%" height=320:
+        camera-preview(active=running, facingMode=(front ? "user" : "environment"), src=photo, unavailable=refused, width="100%", height=320)
+        if running:
+          text "+" position="absolute" top="48%" left="49%"
+      text (status != "" ? status : failed(shot) ? "Wait for a live picture" : "")
+      if !running:
+        button "Start" press=restart
+      elif photo == "":
+        button "Take photo" disabled=pending(shot) press=capture
+        button "Turn" disabled=pending(shot) press=turn
+      else:
+        button "Retake" press=retake
+        button "Discard" press=discard

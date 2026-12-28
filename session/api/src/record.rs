@@ -76,6 +76,9 @@ pub enum Input {
     Pick {
         target: String,
         cancel: bool,
+        /// The files could not be copied.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        failed: bool,
     },
     ContextMenu {
         target: String,
@@ -215,8 +218,17 @@ impl Display for Input {
             Input::Reveal { target } => write!(f, "scroll {target}"),
             Input::Key { target, key } => write!(f, "key {target} {}", quoted(key)),
             Input::Enter { target } => write!(f, "enter {target}"),
-            Input::Pick { target, cancel } => {
-                write!(f, "pick {target}{}", if *cancel { " cancel" } else { "" })
+            Input::Pick {
+                target,
+                cancel,
+                failed,
+            } => {
+                let end = match (cancel, failed) {
+                    (true, _) => " cancel",
+                    (_, true) => " error",
+                    _ => "",
+                };
+                write!(f, "pick {target}{end}")
             }
             Input::ContextMenu { target } => write!(f, "contextmenu {target}"),
             Input::Press { target } => write!(f, "press {target}"),
@@ -283,6 +295,18 @@ impl Display for Commit {
     }
 }
 
+impl Recorded {
+    /// How the turn ended, in the words that every report of it uses.
+    pub fn outcome(&self) -> String {
+        match (&self.input, &self.handler, &self.commit) {
+            (Input::Type { .. }, Handler::Absent, Commit::Refused { cause }) => {
+                format!("edit refused: {cause}; no action ran")
+            }
+            (_, _, commit) => commit.to_string(),
+        }
+    }
+}
+
 impl Display for Recorded {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         let (engine, presented) = (self.revisions.engine, self.revisions.presented);
@@ -315,12 +339,7 @@ impl Display for Recorded {
                 writeln!(f, "  {word} {}", mounts.join("; "))?;
             }
         }
-        match &self.commit {
-            Commit::Refused { cause } if self.skipped_action => {
-                writeln!(f, "  edit refused: {cause}; no action ran")?
-            }
-            commit => writeln!(f, "  {commit}")?,
-        }
+        writeln!(f, "  {}", self.outcome())?;
         writeln!(f, "  url {}\n  {revisions}", self.url)
     }
 }

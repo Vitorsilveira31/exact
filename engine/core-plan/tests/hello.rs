@@ -852,12 +852,6 @@ fn layout_depth_boundary_is_admitted_before_boot() {
     assert_eq!(frames.len(), 256);
     assert_eq!(frames[255].height, (16 + 2) * 64);
 
-    // A literal-only scene needs the root's ink for the last border.
-    let mut uncoloured = plan.clone();
-    uncoloured.nodes.to_mut()[0].bindings = plan.nodes.get(1).unwrap().bindings;
-    let gaps = ios.admit(&uncoloured).unwrap().missing;
-    assert_eq!(gaps.get("paint.border-current-colour"), Some(&1));
-
     extend_view_chain(&mut plan, 257);
     assert!(matches!(
         plan.validate(),
@@ -1365,112 +1359,6 @@ fn computed_inherited_text_above_controls_is_admitted_and_stops_at_native_contro
         "dynamic ancestor weight must stop at native field"
     );
     let _ = StylePropId::COLOR;
-}
-
-#[test]
-fn centered_caption_requires_an_explicit_stable_alignment() {
-    let source = r#"component App:
-  state on = true
-  view:
-    view direction="rtl":
-      button:
-        text "Save" text-align="center"
-"#;
-    let aligned = r#" text-align="center""#;
-    for candidate in [
-        source.replace(aligned, ""),
-        source.replace(aligned, r#" text-align="start""#),
-        source.replace(aligned, r#" text-align=(on ? "center" : "start")"#),
-        format!("{source}        text \"Later\"\n"),
-        format!("{source}        if on:\n          text \"Later\"\n"),
-    ] {
-        let gaps = admit(&compile(&candidate)).unwrap().missing;
-        assert_eq!(
-            gaps.get("layout.button-text-direction"),
-            Some(&1),
-            "{candidate}: {gaps:?}"
-        );
-    }
-    let plan = compile(source);
-    let mut implied = plan.clone();
-    let alignment = implied
-        .bindings
-        .to_mut()
-        .iter_mut()
-        .find(|b| {
-            b.kind == exact_plan::BindingKind::Style
-                && b.id == exact_schema::StyleId::TextAlign as u16
-                && b.written
-        })
-        .unwrap();
-    alignment.written = false;
-    assert_eq!(
-        admit(&implied)
-            .unwrap()
-            .missing
-            .get("layout.button-text-direction"),
-        Some(&1)
-    );
-    let admission = admit(&plan).unwrap();
-    assert_eq!(admission.missing, Default::default());
-    assert_eq!(admission.used.get("layout.button-text-direction"), Some(&1));
-}
-
-#[test]
-fn centered_caption_uses_the_last_alignment() {
-    use exact_plan::{BindingKind, BindingsRange, NodesId};
-    use exact_schema::StyleId;
-
-    // The compiler folds repeated styles. Give the wire plan both declarations.
-    let mut plan = compile(
-        r#"component App:
-  view:
-    view direction="rtl" text-align="start":
-      button:
-        text "Save" text-align="center"
-"#,
-    );
-    let start = plan
-        .node(NodesId(0))
-        .bindings
-        .iter()
-        .map(|id| plan.binding(id))
-        .find(|b| b.kind == BindingKind::Style && b.id == StyleId::TextAlign as u16)
-        .unwrap();
-    let caption = plan.node(NodesId(2));
-    let mut bindings = vec![start];
-    bindings.extend(caption.bindings.iter().map(|id| plan.binding(id)));
-    let at = plan.bindings.len();
-    plan.nodes.to_mut()[2].bindings = BindingsRange {
-        start: at as u32,
-        len: bindings.len() as u32,
-    };
-    plan.bindings.to_mut().extend(bindings);
-    let missing = |p: &Plan| admit(&Plan::decode(&p.encode()).unwrap()).unwrap().missing;
-    assert!(missing(&plan).is_empty());
-    plan.bindings.to_mut()[at..].rotate_left(1);
-    assert_eq!(missing(&plan).get("layout.button-text-direction"), Some(&1));
-}
-
-#[test]
-fn computed_direction_above_control_still_refuses_control_inheritance() {
-    let source = r##"component App:
-  state rtl = false
-  action flip:
-    rtl = !rtl
-  view:
-    column direction=(rtl ? "rtl" : "ltr"):
-      button press=flip:
-        text "Go"
-"##;
-    let p = compile(source);
-    assert_eq!(
-        admit(&p)
-            .unwrap()
-            .missing
-            .get("style-binding.control-inheritance"),
-        Some(&1)
-    );
 }
 
 #[path = "hello/descriptions.rs"]

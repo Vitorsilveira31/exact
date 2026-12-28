@@ -1,0 +1,13 @@
+use nearbyServices, NearbyServices from "@exact/local-network"
+
+component App:
+  resource nearby = nearbyServices(type="_speaker._tcp") as shape NearbyServices
+  view:
+    column padding=16 padding-top=60 gap=16:
+      text (pending(nearby) ? "Starting" : nearby.status) testId="status"
+      for speaker in nearby.services key=speaker.name:
+        column testId=speaker.name:
+          text speaker.name
+          text `http://${speaker.host}:${speaker.port}`
+          for value in speaker.txt key=value.key:
+            text `${value.key} = ${value.value}`

@@ -4,6 +4,19 @@
 use super::*;
 
 #[test]
+fn notification_settings_help_names_the_independent_choices() {
+    let help = stdout(&vocab(&["notificationSettings"]));
+    for term in [
+        "authorizationStatus",
+        "alertSetting",
+        "badgeSetting",
+        "without prompting",
+    ] {
+        assert!(help.contains(term), "{help}");
+    }
+}
+
+#[test]
 fn reminder_help_names_the_linux_host_limits() {
     let help = stdout(&vocab(&["scheduleLocal"]));
     for term in [
@@ -43,8 +56,28 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
             ][..],
         ),
         (
+            "screencapture",
+            &[
+                "display: none",
+                "an empty `column` is enough",
+                "Only Android has it so far",
+            ][..],
+        ),
+        (
+            "screenbrightness",
+            &[
+                "The brightest displayed request wins",
+                "The person's own setting stays as it is",
+                "Only Android has it so far",
+            ][..],
+        ),
+        (
             "orientationlock",
-            &["manifest's `orientation`", "UIKit and Android refuse"][..],
+            &[
+                "manifest's `orientation`",
+                "Standalone UIKit apps and Android turn the window",
+                "A web page asks the browser while it is in full screen",
+            ][..],
         ),
     ] {
         let text = stdout(&vocab(&[name]));
@@ -52,7 +85,12 @@ fn screen_lock_help_reports_the_engine_admission_in_both_formats() {
         let note = doc["attribute"]["note"].as_str().unwrap_or_default();
         assert!(samples.iter().all(|s| note.contains(s)), "{doc}");
         assert!(text.contains(note), "{text}");
-        assert!(text.contains("\"none\""), "{text}");
+        // A brightness is a number alone.
+        assert_eq!(
+            text.contains("\"none\""),
+            name != "screenbrightness",
+            "{text}"
+        );
     }
 }
 
@@ -84,13 +122,14 @@ component App:
         // A carried string alone cannot draw a pill. Host admission must
         // reject the field even when the underlying engine can store it.
         assert!(missing(&atoms).is_empty(), "{name}");
-        let refused = missing(&faces).contains_key("prop.atomFaces");
-        assert_eq!(refused, name == "Android", "{name}");
+        assert!(missing(&faces).is_empty(), "{name}");
     }
     let path = std::path::Path::new("app.contract");
     let mut session = contract::CompileSession::new();
     let field = r#"textarea aria-label="Note" value="@a" atoms="mention" atomFaces=faces"#;
     let field = source.replace(r#"text "@a" markup="markdown" atoms="mention""#, field);
+    let markdown = format!("{field} markup=\"markdown\"");
+    let nested = source.replace("    text ", "    text:\n      text ") + " atomFaces=faces";
     for (target, source, admitted) in [
         ("ios", source, false),
         ("ios", &format!("{source} atomFaces=faces"), true),
@@ -98,7 +137,14 @@ component App:
         ("macos", source, false),
         ("macos", &format!("{source} atomFaces=faces"), true),
         ("macos", &field, true),
+        ("android", source, false),
+        ("android", &format!("{source} atomFaces=faces"), true),
+        ("android", &field, true),
+        ("android", &markdown, false),
+        ("android", &nested, true),
+        ("ios", &nested, true),
         ("web", &field, true),
+        ("web", source, true),
     ] {
         session.set_contract_overlay(path, source);
         let result = session.check_target(path, Some(target), &mut Default::default());
@@ -106,9 +152,16 @@ component App:
         assert_eq!(message.is_none(), admitted, "{target}: {source}");
         assert!(message.is_none_or(|m| m.contains(target) && m.contains("`atomFaces`")));
     }
+    session.set_contract_overlay(path, source);
+    let refused = session.check_target(path, Some("linux"), &mut Default::default());
+    let message = refused.err().unwrap()[0].message.clone();
+    assert!(
+        message.contains("target web, iOS, macOS or Android"),
+        "{message}"
+    );
     for word in [
-        "`textarea` on the web, iOS and macOS",
-        "Markdown `text` on iOS and macOS",
+        "Markdown `text` on the web, iOS, macOS and Android",
+        "`textarea` on the web, iOS, macOS and Android",
         "role=\"none\"",
         "Other native targets refuse",
         "trailing whitespace",
@@ -171,6 +224,7 @@ fn compiler_attributes_answer_in_text_json_and_listings() {
         ("cardInset", "cardInset=8", "inset-grouped"),
         ("gesture", "gesture=\"tap(taps=2)\"", "swiperight"),
         ("-exact-row-look", "platform", "grouped list"),
+        ("-exact-menu-indicator", "visible", "chevron"),
     ] {
         let text = stdout(&vocab(&[name]));
         let one: Value = serde_json::from_str(&stdout(&vocab(&["--json", name]))).unwrap();
@@ -338,6 +392,58 @@ fn viewport_lookup_points_to_segments_and_current_syntax() {
 }
 
 #[test]
+fn a_part_of_a_file_plays_without_controls() {
+    let player = |line: &str| {
+        contract::compile(&format!(
+            "component App:\n  state t = 2.5\n  view:\n    column:\n      {line}\n"
+        ))
+    };
+    for line in [
+        "audio \"clip.mp3\" startTime=t endTime=5",
+        "video \"clip.mp4\" startTime=2.5 endTime=5",
+        "video \"clip.mp4\" startTime=t endTime=1 controls=false",
+        "video \"clip.mp4\" endTime=t",
+        "video \"clip.mp4\" startTime=2.5",
+    ] {
+        assert!(player(line).is_ok(), "{line}");
+    }
+    for (line, id, words) in [
+        (
+            "text \"clip\" endTime=1",
+            "lower-attr-tag",
+            "`endTime` belongs to `video`",
+        ),
+        (
+            "video \"clip.mp4\" startTime=5 endTime=5",
+            "lower-attr-value",
+            "`endTime` is a time after `startTime`",
+        ),
+        (
+            "video \"clip.mp4\" endTime=0",
+            "lower-attr-value",
+            "`endTime` is a time after `startTime`",
+        ),
+        (
+            "video \"clip.mp4\" startTime=-1",
+            "lower-attr-value",
+            "startTime",
+        ),
+        (
+            "video \"clip.mp4\" endTime=2 controls=true",
+            "lower-attr-value",
+            "takes no `controls`",
+        ),
+    ] {
+        let error = player(line).unwrap_err();
+        assert_eq!(error.id, id, "{line}: {error:?}");
+        assert!(error.message.contains(words), "{line}: {error:?}");
+    }
+    for name in ["startTime", "endTime"] {
+        assert!(stdout(&vocab(&[name])).contains("`video` without `controls`"));
+    }
+}
+
+#[test]
 fn video_policy_is_checked_even_in_an_unused_player() {
     let policy = "audiovisualBackgroundPlaybackPolicy";
     for (tag, value, id) in [
@@ -351,4 +457,156 @@ fn video_policy_is_checked_even_in_an_unused_player() {
     for word in ["video", "automatic", "pauses", "continuesIfPossible"] {
         assert!(help.contains(word), "{help}");
     }
+}
+
+#[test]
+fn a_command_that_is_also_an_event_shows_its_call() {
+    for (name, call) in [
+        ("blur", "`blur()`"),
+        ("focus", "`focus(id)`"),
+        ("showModal", "`showModal(id)`"),
+    ] {
+        let out = stdout(&vocab(&[name]));
+        let command = out.lines().find(|line| line.contains("host command"));
+        assert!(command.is_some_and(|line| line.contains(call)), "{out}");
+    }
+}
+
+/// The repository pages that `text` names, each with its anchor.
+fn pages(text: &str) -> Vec<&str> {
+    let part = |c: char| !(c.is_ascii_alphanumeric() || "/-_.#{}".contains(c));
+    text.split(part)
+        .map(|page| page.trim_end_matches('.'))
+        .filter(|page| page.contains('/') && page.contains(".md"))
+        // Include paths, templates and web addresses.
+        .filter(|page| !page.starts_with(['.', '/']) && !page.contains('{'))
+        .collect()
+}
+
+/// Why the repository has no such page, or the page no such heading.
+fn missing(page: &str) -> Option<String> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let (file, anchor) = page.split_once('#').unwrap_or((page, ""));
+    let Ok(text) = std::fs::read_to_string(root.join(file)) else {
+        return Some(format!("{page}: no such file"));
+    };
+    let slug = |heading: &str| -> String {
+        let kept = |c: &char| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_');
+        let heading = heading.trim().to_lowercase();
+        heading.chars().filter(kept).collect::<String>()
+    };
+    let mut fenced = false;
+    let found = text.lines().any(|line| {
+        fenced ^= line.trim_start().starts_with("```");
+        let title = line.trim_start_matches('#');
+        !fenced && title.len() < line.len() && slug(title).replace(' ', "-") == anchor
+    });
+    (!anchor.is_empty() && !found).then(|| format!("{page}: no such heading"))
+}
+
+#[test]
+fn every_page_the_vocabulary_names_is_in_the_repository() {
+    let all = |args: &[&str]| stdout(&vocab(args));
+    let sources = [
+        include_str!("../../../src/vocab.rs"),
+        include_str!("../../../src/vocab/concepts.md"),
+    ]
+    .map(str::to_owned);
+    // A refused name has its advice on standard error.
+    let refused = String::from_utf8(vocab(&["random"]).stderr).unwrap();
+    let printed = [
+        all(&[]),
+        all(&["--all"]),
+        all(&["--json", "--all"]),
+        refused,
+    ];
+    let mut count = 0;
+    let mut broken = Vec::new();
+    for text in sources.iter().chain(&printed) {
+        let pages = pages(text);
+        count += pages.len();
+        broken.extend(pages.into_iter().filter_map(missing));
+    }
+    assert!(count > 20, "{count} pages");
+    assert!(broken.is_empty(), "{broken:#?}");
+    for seeded in [
+        "docs/recipes/motion.md",
+        "docs/site/pages/styles.md#icons-and-symbolz",
+    ] {
+        assert!(pages(seeded).into_iter().find_map(missing).is_some());
+    }
+    let concepts = include_str!("../../../src/vocab/concepts.md");
+    let names: std::collections::BTreeSet<_> = concepts
+        .split("`contract vocab ")
+        .skip(1)
+        .filter_map(|rest| rest.split('`').next())
+        .filter(|name| *name != "<name>")
+        .collect();
+    let names: Vec<_> = names.into_iter().flat_map(str::split_whitespace).collect();
+    let out = vocab(&names);
+    assert!(out.status.success(), "{out:?}");
+}
+
+/// A recipe names the page where the docs site sends its readers, in text and in JSON.
+#[test]
+fn each_recipe_names_its_current_guide() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let read = |file: &str| std::fs::read_to_string(root.join(file)).unwrap();
+    let redirects = read("docs/site/constants/redirects.ts");
+    let navigation = read("docs/site/constants/navigation.ts");
+    let quoted = |text: &str| text.split('\'').next().unwrap().to_owned();
+    let sources: std::collections::BTreeMap<String, String> = navigation
+        .split("        path: '")
+        .skip(1)
+        .filter_map(|entry| Some((quoted(entry), quoted(entry.split_once("source: '")?.1))))
+        .collect();
+    let current = |recipe: &str| {
+        let own = format!("contract/reference/docs/recipes/{recipe}.md");
+        let Some((_, to)) = redirects.split_once(&format!("\n  '/docs/recipes/{recipe}': '"))
+        else {
+            return own;
+        };
+        let to = quoted(to);
+        if to.starts_with("/docs/exact2/") {
+            return own;
+        }
+        let (path, anchor) = to.split_once('#').unwrap_or((&to, ""));
+        // A section of a split guide has a path of its own below the guide's.
+        let (source, section) = match sources.get(path) {
+            Some(source) => (source, ""),
+            None => {
+                let (guide, section) = path.rsplit_once('/').unwrap();
+                (&sources[guide], section)
+            }
+        };
+        let file = source
+            .strip_prefix("@main/")
+            .map_or_else(|| format!("docs/{source}"), str::to_owned);
+        let anchor = if anchor.is_empty() { section } else { anchor };
+        if anchor.is_empty() {
+            file
+        } else {
+            format!("{file}#{anchor}")
+        }
+    };
+    let mut guides = 0;
+    for entry in std::fs::read_dir(root.join("contract/reference/docs/recipes")).unwrap() {
+        let file = entry.unwrap().file_name().into_string().unwrap();
+        let Some(recipe) = file.strip_suffix(".md") else {
+            continue;
+        };
+        let page = current(recipe);
+        assert_eq!(missing(&page), None, "{recipe}");
+        guides += usize::from(!page.contains("/recipes/"));
+        let json: serde_json::Value =
+            serde_json::from_str(&stdout(&vocab(&["--json", recipe]))).unwrap();
+        assert_eq!(json["recipe"]["path"], page.as_str(), "{recipe}");
+        let text = stdout(&vocab(&[recipe]));
+        assert!(
+            text.contains(&format!("{recipe}: the recipe `{recipe}` ({page})\n")),
+            "{recipe}: {page}"
+        );
+        assert!(text.contains(json["recipe"]["text"].as_str().unwrap()));
+    }
+    assert!(guides > 20, "{guides} guides");
 }

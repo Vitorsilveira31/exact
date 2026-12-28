@@ -2,8 +2,29 @@ component App:
   state on = false
   action turn():
     on = !on
+  state over = ""
+  action hear(inside: bool, e: HoverEvent):
+    over = `${inside},${e.x},${e.y},${e.width},${e.height},${e.pointerType}`
+  action inspect(e: PointerEvent):
+    on = (e.characterRange?.start ?? 0) > 0
   view:
     column width="100%" height="100%" background-color="#ffffff" color="#000000" font-size=14 line-height="22px":
+      text testId="edged" width=190 flex-shrink=0:
+        text "Run "
+        text "exact check and then build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 hover=hear
+        text " now"
+      text testId="edged-reader" width=190 flex-shrink=0 user-select="text":
+        text "Run "
+        text "exact check and then build" font-family="monospace" font-size=13 background-color="#ff0000" border="2px solid #0000ff" border-radius=4 padding-left=6 padding-right=10 hover=hear
+        text " now"
+      text testId="pressed" width=190 flex-shrink=0:
+        text "Now "
+        text "turn" testId="run" role="button" press=turn padding-left=20
+        text " it"
+      text testId="pressed-reader" width=190 flex-shrink=0 user-select="text":
+        text "Now "
+        text "turn" testId="reader-run" role="button" press=turn
+        text " it"
       text testId="left" width=190 flex-shrink=0:
         text "Run "
         Command(line="exact check")
@@ -25,6 +46,7 @@ component App:
       text testId="hidden" width=190 flex-shrink=0 line-clamp=1 text-overflow="ellipsis" overflow="hidden":
         text "A first line that is wider than its label "
         Command(line="exact check")
+        image "symbol:star" testId="lost" width=12 height=10 aria-hidden=true
       text testId="reader" width=190 flex-shrink=0 user-select="text":
         text "Run "
         Command(line="exact check")
@@ -54,7 +76,42 @@ component App:
         text " ועוד מילים רבות שלא נכנסות בשורה הזאת"
       text testId="turned" width=190 flex-shrink=0:
         text "on" background-color=(on ? "#ff0000" : "transparent")
+      text testId="padded" width=190 flex-shrink=0 contextmenu=inspect:
+        text "Run "
+        Padded(line="exact check")
+        text " and then "
+        Padded(line="exact build macos --release")
+        text " now"
+      text testId="padded-reader" width=190 flex-shrink=0 user-select="text":
+        text "Run "
+        Padded(line="exact check")
+        text " and then "
+        Padded(line="exact build macos --release")
+        text " now"
+      text testId="padded-short" width=190 flex-shrink=0 line-clamp=2 text-overflow="ellipsis" overflow="hidden":
+        text "Run "
+        Padded(line="exact check")
+        text " and then "
+        Padded(line="exact build macos --release")
+      text testId="padded-alone" align-self="flex-start" flex-shrink=0:
+        Padded(line="exact check")
+      text testId="padded-outer" align-self="flex-start" flex-shrink=0:
+        text padding-left=8 padding-right=4 background-color="#ff0000" border-radius=4:
+          text "exact" font-family="monospace" font-size=13 padding-left=2
+          text " "
+          text "check " font-family="monospace" font-size=13
+        text "x"
+      text testId="icon" width=190 flex-shrink=0:
+        text (on ? "It uses " : "Uses ")
+        text background-color="#ff0000" padding="0 4px":
+          image "symbol:star" testId="star" width=12 height=10 color=(over == "" ? "#0000ff" : "#008000") aria-label="Star"
+          text "chip"
+        text " now"
+      text over testId="over"
       button "Turn" testId="turn" press=turn
 component Command(line: string):
   view:
     text line font-family="monospace" font-size=13 background-color="#ff0000" border-radius=4
+component Padded(line: string):
+  view:
+    text line font-family="monospace" font-size=13 background-color="#ff0000" border-radius=4 padding-left=6 padding-right=10

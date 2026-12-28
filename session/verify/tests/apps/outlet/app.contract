@@ -1,0 +1,17 @@
+routes nav:
+  home "/" Home
+  item "/item/:id" Item
+component App:
+  view:
+    column:
+      outlet
+component Home:
+  view:
+    column:
+      h1 "Home"
+      a "One" href="/item/1"
+component Item(id: string):
+  view:
+    column:
+      h1 `Item ${id}`
+      a "Home" href="/"

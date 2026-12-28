@@ -214,11 +214,13 @@ struct Reading<'a> {
 }
 
 // Node::html escapes both angle brackets in every attribute and text run.
-// Compare the serialized fragments, including the text of each individual link.
+// Compare the serialized fragments, including the text of each link. The parts of a label that
+// touch and have one target count as one link here. a_link_is_one_element tells links apart.
 fn read(html: &str) -> (Reading<'_>, Vec<(usize, &str)>) {
     let mut reading = Reading::default();
     let mut hidden = vec![];
     let mut link = None;
+    let mut end = None;
     let mut lists = Vec::new();
     let mut tags = html.split('<').skip(1).peekable();
     while let Some(part) = tags.next() {
@@ -247,7 +249,12 @@ fn read(html: &str) -> (Reading<'_>, Vec<(usize, &str)>) {
             link = Some((attr(" href=\""), reading.text.len()));
         } else if tag == "/a" {
             let (href, start) = link.take().unwrap();
-            reading.links.push((href, reading.text[start..].to_owned()));
+            let text = &reading.text[start..];
+            match reading.links.last_mut() {
+                Some((last, label)) if *last == href && end == Some(start) => label.push_str(text),
+                _ => reading.links.push((href, text.to_owned())),
+            }
+            end = Some(reading.text.len());
         } else if tag.starts_with("img ") {
             reading.images.push((attr(" src=\""), attr(" alt=\"")));
         }
@@ -318,10 +325,10 @@ fn markdown_preserves_flat_publication() {
                     let original = flat_html(&pieces);
                     let blocks = exact_markdown::style(source, None).paragraphs;
                     assert!(
-                        structure(blocks, &pieces, false).is_some(),
+                        structure(&Html::default(), blocks, &pieces, false).is_some(),
                         "Headings and lists became plain lines in {source:?}"
                     );
-                    let published = parse(&plan, 0, source).unwrap().html(None, None);
+                    let published = parse(&plan, 0, source, "").unwrap().html(None, None);
                     let (expected, _) = read(&original);
                     let (actual, hidden) = read(&published);
                     assert_eq!(actual, expected, "Markdown {source:?}");
@@ -339,8 +346,28 @@ fn markdown_preserves_flat_publication() {
     println!("Compared {} Markdown documents", documents.len());
 }
 
+#[test]
+fn a_link_is_one_element() {
+    let compiled =
+        contract::compile("component App:\n  view:\n    text \"body\" markup=\"markdown\"")
+            .unwrap();
+    let plan = Plan::new(&compiled);
+    for (source, expected) in [
+        ("[plain **bold** end](/a)", "<a href=\"/a\"><span>plain </span><span style=\"font-weight:700;\">bold</span><span> end</span></a>"),
+        ("[a](/a)[b](/a)", "<a href=\"/a\">a</a><a href=\"/a\">b</a>"),
+        ("[[a](/a)[b](/a)](/x)", "<a href=\"/a\">a</a><a href=\"/a\">b</a>"),
+        ("[a](/a)[**b** c](/a)", "<a href=\"/a\">a</a><a href=\"/a\"><span style=\"font-weight:700;\">b</span><span> c</span></a>"),
+        ("<tel:1&amp;2>", "<a href=\"tel:1&amp;2\">tel:1&amp;2</a>"),
+        ("[a **b**](javascript:c)", "<span>a </span><span style=\"font-weight:700;\">b</span>"),
+        ("> [A\n> **B**](/a)", "<blockquote style=\"margin:0\"><span aria-hidden=\"true\" style=\"opacity:0.62;\">▎ </span><a href=\"/a\"><span>A</span><br><span aria-hidden=\"true\">▎ </span><span style=\"font-weight:700;\">B</span></a></blockquote>"),
+    ] {
+        let html = parse(&plan, 0, source, "").unwrap().html(None, None);
+        assert_eq!(html, expected, "{source:?}");
+    }
+}
+
 // The flat publisher's HTML, independent of block association and inlines().
-// Preserve the old link admission and one anchor per line, even for empty lines.
+// It has the same link admission, and one anchor for each run and line, even for empty lines.
 fn flat_html(pieces: &[Piece]) -> String {
     use std::fmt::Write;
     let mut html = String::new();
@@ -432,7 +459,7 @@ fn equal_counts_do_not_establish_paragraph_identity() {
     let source = "## First\n\n## Second";
     let mut blocks = exact_markdown::style(source, None).paragraphs;
     let pieces = exact_markdown::pieces(source);
-    assert!(structure(blocks.clone(), &pieces, false).is_some());
+    assert!(structure(&Html::default(), blocks.clone(), &pieces, false).is_some());
     blocks.swap(0, 1);
-    assert!(structure(blocks, &pieces, false).is_none());
+    assert!(structure(&Html::default(), blocks, &pieces, false).is_none());
 }

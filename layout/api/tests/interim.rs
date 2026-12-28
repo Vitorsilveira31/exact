@@ -44,7 +44,7 @@ fn interim_answers_only_a_root_and_recomposes_the_publication() {
         start(
             key(0),
             ConstraintSpace {
-                incoming_break: Some(BreakTokenId(0)),
+                incoming_break: Some(BreakTokenId::new(0)),
                 ..space.clone()
             }
         ),

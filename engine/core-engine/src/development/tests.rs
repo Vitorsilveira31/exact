@@ -233,9 +233,10 @@ fn preview_cannot_answer_a_url_request_or_present_a_share_sheet() {
 "#,
     );
     let refusal = CoreEngine::compiled(&app, 1).err().unwrap();
-    for key in ["command.openURL.reply", "command.share"] {
-        assert!(refusal.contains(key), "{refusal}");
+    for call in ["`openURL` (app.contract:3)", "`share` (app.contract:4)"] {
+        assert!(refusal.contains(call), "{refusal}");
     }
+    assert!(!refusal.contains("command."), "{refusal}");
 }
 
 #[test]
@@ -377,6 +378,66 @@ const SWITCH: &str = r#"component App:
       input type="checkbox" switch aria-label="Share" checked=shared change=toggle testId="toggle"
 "#;
 
+// A session without a host has no picture to copy, so AppKit's rules admit this plan.
+#[cfg(exact_host_appkit)]
+#[test]
+fn copied_elements_keep_the_action_order_and_name_one_mounted_node() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.clip","name":"Clip"},"grants":["clipboard.write"]}"#,
+    )
+    .unwrap();
+    let app = compile(
+        &dir,
+        r##"component App:
+  state rows = ["one"]
+  action copy:
+    copyText("before")
+    copyImage("#chart")
+    copyText("after")
+  action add:
+    rows = ["one", "two"]
+  action clear:
+    rows = []
+  view:
+    column:
+      button "Copy" press=copy testId="copy"
+      button "Add" press=add testId="add"
+      button "Clear" press=clear testId="clear"
+      for row in rows key=row:
+        column id="chart" testId=`chart-${row}` width=10 height=10
+"##,
+    );
+    let mut engine = CoreEngine::compiled(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let press = |engine: &mut CoreEngine, id: &str| {
+        let node = find(engine, id);
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    };
+    let copied = |engine: &mut CoreEngine| {
+        press(engine, "copy");
+        let mut items = Vec::new();
+        engine.take_clipboard_items(|text, node, generation| {
+            items.push((text.map(str::to_owned), node, generation));
+        });
+        engine.take_clipboard_items(|_, _, _| panic!("delivered twice"));
+        items
+    };
+    let text = |value: &str| (Some(value.to_owned()), 0, 0);
+    let chart = find(&mut engine, "chart-one");
+    let reader = engine.session.as_ref().unwrap().reader();
+    let slot = engine.view.numbers.resolve(&reader, chart).unwrap();
+    let image = (None, chart, engine.slot_generation(slot).unwrap());
+    assert_eq!(copied(&mut engine), [text("before"), image, text("after")]);
+    // The ID must name one mounted element.
+    for change in ["add", "clear"] {
+        press(&mut engine, change);
+        assert_eq!(copied(&mut engine), [text("before"), text("after")]);
+    }
+}
+
 #[test]
 fn repeated_control_edits_record_only_the_handlers_that_ran() {
     let dir = tempfile::tempdir().unwrap();
@@ -420,6 +481,59 @@ fn repeated_control_edits_record_only_the_handlers_that_ran() {
     assert_eq!(engine.post(Event::Press { node: blue }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.detail(turn).unwrap().handler, None);
+}
+
+#[test]
+fn a_test_presses_a_command_that_only_the_menu_shows() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    let check = |source: &str, presses: &[(&str, Verdict)]| {
+        std::fs::write(&entry, source).unwrap();
+        let compiled = contract::compile_path_ported_for_target(&entry, "macos");
+        let Ok(contract::PortCompiled::Ordinary(plan, map)) = compiled else {
+            panic!("the app is not compiled");
+        };
+        let app = Compiled::mapped(plan, &map, dir.path()).unwrap();
+        let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+        engine.open("/").unwrap();
+        for (name, verdict) in presses {
+            let node = find(&mut engine, name);
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(&engine.run(), verdict, "{name}");
+        }
+        assert_eq!(engine.state(&["size".into()]).unwrap(), ["2"]);
+    };
+    check(
+        r#"component App:
+  state size = 1
+  action grow:
+    size = size + 1
+  view:
+    button "Larger" -exact-menu="view only" press=grow testId="grow"
+"#,
+        &[("grow", Verdict::Accepted)],
+    );
+    // A hidden part of the page takes its commands away.
+    check(
+        r#"component App:
+  state size = 1
+  state open = true
+  action grow:
+    size = size + 1
+  action fold:
+    open = false
+  view:
+    column:
+      column display=(open ? "flex" : "none"):
+        button "Larger" -exact-menu="view only" press=grow testId="grow"
+      button "Fold" press=fold testId="fold"
+"#,
+        &[
+            ("grow", Verdict::Accepted),
+            ("fold", Verdict::Accepted),
+            ("grow", Verdict::Dropped),
+        ],
+    );
 }
 
 #[test]
@@ -508,13 +622,13 @@ fn change_only_switch_press_does_not_toggle_back_under_exact_native() {
         ),
         Verdict::Queued
     );
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(turn).unwrap().handler, None);
 
     let direct_turn = engine.next_turn_index();
     assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-    assert_eq!(engine.run(), Verdict::CommitRefused);
+    assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.state(&["shared".into()]).unwrap(), ["true"]);
     assert_eq!(engine.detail(direct_turn).unwrap().handler, None);
 }
@@ -675,5 +789,184 @@ component Avatar:
             && error.contains("Avatar.fallback")
             && error.contains("5001 mounted instances"),
         "{error}"
+    );
+}
+
+/// A virtualized list that starts at its end needs no host in a test, so an app that also
+/// hides something keeps the strict admission.
+#[test]
+fn an_app_that_hides_something_beside_a_list_ignores_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  derive ids = ["a"]
+  view:
+    column:
+      text "x" visibility="hidden"
+      list virtualized=true height=200 estimated-item-height=20 scroll-start="end":
+        for id in ids key=id:
+          text id
+"#,
+    );
+    let engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    assert!(engine.admitted.links().authored());
+    assert!(matches!(app.portable[3].get(), Some(Ok(_))));
+    assert!(app.portable[4].get().is_none());
+}
+
+#[test]
+fn an_app_without_state_hides_what_it_hides() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  view:
+    column visibility="hidden":
+      text "hidden"
+      text "shown" visibility="visible"
+      text "unset" visibility="unset"
+"#,
+    );
+    let mut engine = CoreEngine::compiled_for_test(&app, 1, false).unwrap();
+    engine.open("/").unwrap();
+    let reader = engine.session.as_ref().unwrap().reader();
+    let texts = (0..reader.len()).filter_map(|i| reader.node_at(i));
+    let seen: Vec<_> = texts
+        .filter(|row| !row.text.with_str(str::is_empty))
+        .map(|row| {
+            (
+                row.text.with_str(str::to_owned),
+                !engine.unseen(&reader, row.id),
+            )
+        })
+        .collect();
+    let expected = [("hidden", false), ("shown", true), ("unset", false)];
+    assert_eq!(seen, expected.map(|(text, shows)| (text.to_owned(), shows)));
+}
+
+#[test]
+fn a_reply_past_the_step_limit_names_the_derive_and_its_line_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let compiled = compile(
+        &dir,
+        r#"type Catch = { id: string, boat: string }
+
+source loadCatches() -> Catch[]:
+  url "https://api.example.com/catches"
+
+component App:
+  resource catches = loadCatches() as shape Catch[] else empty()
+  derive twins = catches.filter(c => catches.filter(d => d.boat == c.boat).length > 1)
+  action again():
+    refresh catches
+  view:
+    column:
+      text `${twins.length}`
+      button "Again" press=again testId="again"
+      Boats(catches=catches)
+
+component Boats(catches: Catch[]):
+  derive twins = catches.length
+  view:
+    text `${twins}`
+"#,
+    );
+    let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
+    engine.open("/").unwrap();
+    let mut logged = Vec::new();
+    for _ in 0..2 {
+        let work = engine.take_work().pop().unwrap();
+        let rows = (0..300).map(|i| format!(r#"{{"id":"c{i}","boat":"A"}}"#));
+        let reply = Reply::Response {
+            status: 200,
+            headers: vec![("content-type".into(), "application/json".into())],
+            body: format!("[{}]", Vec::from_iter(rows).join(",")).into_bytes(),
+        };
+        let turn = engine.next_turn_index();
+        assert_eq!(
+            engine.deliver(&work.capability, reply),
+            Verdict::CommitRefused
+        );
+        let refusal = engine.detail(turn).unwrap().refusal.clone().unwrap();
+        assert!(refusal.ends_with("app.contract:8:3)"), "{refusal}");
+        let shown = engine.turn_error(Verdict::CommitRefused);
+        assert!(
+            shown.starts_with("turn CommitRefused. derive `twins` refused because "),
+            "{shown}"
+        );
+        logged.extend(std::iter::from_fn(|| engine.next_limit()).take(2));
+        let node = find(&mut engine, "again");
+        engine.post(Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(
+        logged[0].contains("twins") && logged[0].contains("65,536 list steps"),
+        "{logged:?}"
+    );
+}
+
+#[test]
+fn a_live_session_finds_the_element_of_the_open_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    std::fs::write(
+        &entry,
+        r#"routes nav:
+  tab first "/" First
+  tab second "/second" Second
+  notfound render=build
+
+component App:
+  action openSecond:
+    nav = select(nav, "second")
+  view:
+    column:
+      outlet
+      button "Second" press=openSecond testId="open"
+
+component First:
+  view:
+    column:
+      text "First" testId="page"
+      text "Only here" testId="only"
+
+component Second:
+  view:
+    text "Second" testId="page"
+"#,
+    )
+    .unwrap();
+    let mut engine = CoreEngine::from_app(&entry, 1).unwrap();
+    engine.open("/").unwrap();
+    let first = find(&mut engine, "page");
+    let only = find(&mut engine, "only");
+    let node = find(&mut engine, "open");
+    engine.post(Event::Press { node });
+    assert_eq!(engine.run(), Verdict::Accepted);
+    let second = find(&mut engine, "page");
+    assert_ne!(second, first);
+    assert_eq!(engine.texts(second).unwrap(), ["Second"]);
+    assert_eq!(
+        find(&mut engine, "only"),
+        only,
+        "a hidden element is still found"
+    );
+}
+
+#[test]
+fn a_fault_of_the_engine_says_that_it_is_not_the_apps() {
+    use exact_core_plan::{ActionError, ReadSite, Trap};
+    let dir = tempfile::tempdir().unwrap();
+    let compiled = compile(
+        &dir,
+        "source one() -> string:\n  url \"https://notes.example/one\"\ncomponent App:\n  resource note = one()\n  view:\n    text note\n",
+    );
+    let trap = Trap::Malformed { pc: 0 }.at(ReadSite::Resource(0));
+    let refusal = crate::refusal::ActionRefusal::new(None, ActionError::Trap(trap), false);
+    assert_eq!(
+        refusal.message(compiled.plan()),
+        "resource `note` refused because Malformed { pc: 0 }. This is a fault in Exact, not in the app: report it"
     );
 }

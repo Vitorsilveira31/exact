@@ -38,9 +38,10 @@ fn committed_text_reaches_the_pasteboard() {
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r##"component App:
   state value = "Before"
   state rows = range(20)
+  state shown = true
   action save:
     let next = `Saved ${value}`
     value = next
@@ -48,8 +49,22 @@ fn committed_text_reaches_the_pasteboard() {
     copyText(next)
   action again:
     copyText("Again")
+  action picture:
+    copyText("Before image")
+    copyImage("#chart")
+  action remove:
+    shown = false
+    copyText("Keep")
+    copyImage("#chart")
   view:
     column:
+      button "Copy Chart" press=picture testId="picture"
+      button "Remove" press=remove testId="remove"
+      scroll width=160 height=80:
+        if shown:
+          column id="chart" testId="chart" width=160 height=240 flex-shrink=0 background-color="#ff0000":
+            row height=220
+            row height=20 background-color="#0000ff"
       button "Copy" press=save testId="copy"
       button "Repeat" press=again testId="repeat"
       text value
@@ -57,7 +72,7 @@ fn committed_text_reaches_the_pasteboard() {
         for i in rows key=i:
           row height=40:
             text `Row ${i}`
-"#,
+"##,
     )
     .unwrap();
     for worker in [false, true] {

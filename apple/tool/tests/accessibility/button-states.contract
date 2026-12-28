@@ -1,0 +1,59 @@
+routes nav:
+  home "/"
+
+component App:
+  state saving = false
+  state cleared = 0
+  state shared = 0
+  action toggle:
+    saving = !saving
+  action clear:
+    cleared = cleared + 1
+  action share:
+    shared = shared + 1
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        column -exact-symbol-variant="fill" navigationKey=`${e.id}` padding=24 gap=24 align-items="start":
+          header:
+            h1 "Deck"
+            button press=toggle testId="bar":
+              if saving:
+                progress aria-label="Storing"
+              text "Keep"
+          button "Toggle" press=toggle testId="toggle"
+          button buttonStyle="bordered-prominent" press=toggle disabled=saving testId="save":
+            if saving:
+              progress aria-label="Saving"
+            else:
+              image "symbol:checkmark"
+            text "Save"
+          button buttonStyle="bordered" press=toggle aria-label="Refresh" testId="refresh":
+            if saving:
+              progress
+            else:
+              image "symbol:share"
+          row height=52 gap=12 padding-left=12 align-items="center":
+            button buttonStyle="plain" press=clear width=28 height=28 aria-label="Clear" -exact-hit-slop=8 testId="clear":
+              image "symbol:close"
+            button buttonStyle="plain" press=share width=28 height=28 aria-label="Share" testId="share":
+              image "symbol:share"
+          text `Cleared ${cleared} Shared ${shared}`
+          column direction="ltr" width=320:
+            button press=share width=300 testId="ltr-plain":
+              text "Send"
+            button buttonStyle="bordered" press=share text-align="start" width=300 testId="ltr-start":
+              image "symbol:checkmark"
+              text "Send"
+            button press=share width=300 testId="ltr-next":
+              text "Next"
+              image "symbol:forward-chevron"
+          column direction="rtl" width=320:
+            button press=share width=300 testId="rtl-plain":
+              text "Send"
+            button buttonStyle="bordered" press=share text-align="start" width=300 testId="rtl-start":
+              image "symbol:checkmark"
+              text "Send"
+            button press=share width=300 testId="rtl-next":
+              text "Next"
+              image "symbol:forward-chevron"

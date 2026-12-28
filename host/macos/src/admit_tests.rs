@@ -1,6 +1,25 @@
 use crate::admit::*;
 
 #[test]
+fn appkit_admits_escape_and_refuses_magic_tap() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = r#"component App:
+  state on = true
+  action stop:
+    on = false
+  view:
+    button "Stop" press=stop -exact-accessibility-action="escape"
+"#;
+    let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
+    check(source).unwrap();
+    let errors = check(&source.replace("escape", "magic-tap")).unwrap_err();
+    assert!(errors.iter().any(|e| e.message.contains("Magic Tap")
+        && e.guidance
+            .as_ref()
+            .is_some_and(|s| s.contains("-exact-accessibility-action"))));
+}
+
+#[test]
 fn macos_refuses_a_dblclick_position_after_bound_arguments() {
     let src = r#"component App:
   state x = 0
@@ -21,7 +40,72 @@ fn macos_refuses_a_dblclick_position_after_bound_arguments() {
 }
 
 #[test]
-fn macos_refuses_a_pan_event_after_bound_arguments() {
+fn macos_refuses_dblclick_where_a_native_view_keeps_the_mouse() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |element: &str| {
+        let source = format!(
+            "component App:\n  state on = false\n  state words = \"\"\n  action edit:\n    on = true\n  view:\n    column:\n      {element}\n"
+        );
+        admit_plan(&contract::compile(&source).unwrap(), dir.path(), false)
+    };
+    for element in [
+        r#"button "Travel" press=edit dblclick=edit aria-pressed=on"#,
+        "box dblclick=edit",
+        r#"text "Travel" dblclick=edit"#,
+        r#"image "symbol:star" alt="Star" dblclick=edit"#,
+    ] {
+        check(element).unwrap_or_else(|e| panic!("{element}: {e:?}"));
+    }
+    for element in [
+        r#"input bind=words aria-label="Name" dblclick=edit"#,
+        r#"input type="range" min=0 max=9 value=3 aria-label="Size" dblclick=edit"#,
+        "scroll height=80 dblclick=edit",
+    ] {
+        let errors = check(element).unwrap_err();
+        let error = errors
+            .iter()
+            .find(|e| e.key.as_deref() == Some("host.macos.dblclick-target"))
+            .unwrap_or_else(|| panic!("{element}: {errors:?}"));
+        assert!(!error.sites.is_empty() && error.guidance.is_some());
+    }
+}
+
+#[test]
+fn macos_presents_an_own_spinbutton_that_hears_the_arrow_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    for (attributes, admitted) in [
+        ("tabindex=0 keydown=adjust", true),
+        ("keydown=adjust", false),
+        ("tabindex=0", false),
+    ] {
+        let source = format!(
+            "component App:\n  state n = 1\n  action adjust(key: string):\n    n = key == \"ArrowUp\" ? n + 1 : n - 1\n  view:\n    column role=\"spinbutton\" {attributes} aria-label=\"Boxes\" aria-valuenow=n:\n      text `${{n}}`\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        let refused = admit_plan(&plan, dir.path(), false)
+            .err()
+            .unwrap_or_default();
+        assert_eq!(refused.is_empty(), admitted, "{attributes}: {refused:?}");
+        let cfg = crate::MacosAppConfig::defaults_for("boxes");
+        let group = contract::compile(&source.replace("spinbutton", "group")).unwrap();
+        for (plan, linked) in [(&plan, admitted), (&group, false)] {
+            let selected = crate::build::select_for_plan(plan, &cfg, true);
+            let (_, links) = crate::build::emit_links(&selected);
+            assert_eq!(links.contains("class MacSpinbuttonBox"), linked);
+        }
+        for refusal in refused {
+            let key = refusal.key.as_deref();
+            assert_eq!(key, Some("host.macos.unpresented-role.spinbutton"));
+            assert!(refusal
+                .guidance
+                .unwrap()
+                .contains("`ArrowUp` and `ArrowDown`"));
+        }
+    }
+}
+
+#[test]
+fn macos_accepts_a_pan_event_after_bound_arguments() {
     let src = r#"component App:
   state x = 0
   action settle(n: number, vx: number, vy: number, e: PanEvent):
@@ -31,12 +115,32 @@ fn macos_refuses_a_pan_event_after_bound_arguments() {
 "#;
     let dir = tempfile::tempdir().unwrap();
     let check = |s: &str| admit_plan(&contract::compile(s).unwrap(), dir.path(), false);
-    let errors = check(src).unwrap_err();
-    assert!(errors.iter().any(|e| e.message.contains("PanEvent")
-        && e.guidance
-            .as_deref()
-            .is_some_and(|g| g.contains("without gesture"))));
+    check(src).unwrap();
     check(&src.replace(", e: PanEvent", "").replace("e.dx", "vx")).unwrap();
+}
+
+#[test]
+fn macos_links_scroll_drags_for_either_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = crate::MacosAppConfig::defaults_for("drag");
+    for binding in ["", "scrolldragstart=tick", "scrolldragend=tick"] {
+        let plan = contract::compile(&format!(
+            "component App\n  state n = 0\n  action tick\n    n = n + 1\n  view\n    scroll height=120 {binding}\n      text `${{n}}` height=300\n"
+        )).unwrap();
+        admit_plan(&plan, dir.path(), false).unwrap();
+        let (selected, args) = crate::build::preview_recipe_args(&plan, &config, true).unwrap();
+        let (_, links) = crate::build::emit_links(&selected);
+        let hears = !binding.is_empty();
+        assert_eq!(selected.native_events, hears);
+        assert_eq!(args.join(" ").contains("exact_scroll_drags"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrolldragstart"), hears);
+        assert_eq!(links.contains("SceneNativeEvent.scrolldragend"), hears);
+        let mask = links
+            .lines()
+            .find(|line| line.starts_with("let macInputEvents:"))
+            .unwrap();
+        assert_eq!(mask.contains(".scrollWheel"), hears);
+    }
 }
 
 #[test]
@@ -64,6 +168,37 @@ fn macos_presents_refresh_with_and_without_other_native_hints() {
     let cfg = crate::MacosAppConfig::defaults_for("scroll");
     let (_, links) = crate::build::emit_links(&crate::build::select_for_plan(&plain, &cfg, true));
     assert!(!links.contains("class MacRefreshControl"));
+}
+
+/// A shared host takes no host commands, so the result of a reveal would never come.
+#[test]
+fn macos_reports_the_end_of_a_reveal_only_in_a_standalone_app() {
+    let source = |then: &str| {
+        let source = r#"component App
+  state log = ""
+  action finished(outcome: string)
+    log = outcome
+  action go
+    scrollIntoView("end"THEN)
+  view
+    scroll height=100
+      button "Go" press=go
+      text log id="end"
+"#;
+        contract::compile(&source.replace("THEN", then)).unwrap()
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let refused = |plan: &exact_plan::Plan, origin: bool| {
+        admit_plan(plan, dir.path(), origin).is_err_and(|refusals| {
+            refusals
+                .iter()
+                .any(|r| r.key.as_deref() == Some("command.scrollIntoView.then"))
+        })
+    };
+    let then = source(", then=finished");
+    assert!(refused(&then, true));
+    assert!(!refused(&then, false));
+    assert!(!refused(&source(""), true));
 }
 
 /// A standalone AppKit product links the placement consumer and admits a list that opens at
@@ -163,18 +298,11 @@ fn seeded_text_export_needs_a_document_grant_and_a_standalone_window() {
 }
 
 #[test]
-fn a_keyed_loop_of_paths_offers_one_drawing_for_each_series() {
+fn a_drawing_admits_a_keyed_loop_of_paths() {
     let chart = "component App:\n  view:\n    svg width=24 height=24:\n      for k in range(2) key=k:\n        path d=\"M0 0L10 10\" stroke=\"red\"\n";
     let plan = contract::compile(chart).unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let refusals = admit_plan(&plan, dir.path(), false).unwrap_err();
-    let hint = exact_vector::lower::SERIES_HINT;
-    assert!(
-        refusals
-            .iter()
-            .any(|r| r.guidance.as_deref() == Some(hint) && r.message.contains(hint)),
-        "{refusals:?}"
-    );
+    admit_plan(&plan, dir.path(), false).unwrap();
 }
 
 #[test]
@@ -207,4 +335,31 @@ component App:
             "{refusals:?}"
         );
     }
+}
+
+/// A development build asks this before it opens the plan in its host, as a release does.
+#[test]
+fn an_atom_cannot_use_a_colour_that_a_mode_changes() {
+    let source = r#"atom who link="who:" color="ink"
+component App:
+  view:
+    text "[Sam](who:1)" markup="markdown" atoms="who" atomFaces=[]
+"#;
+    let check = |when: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        let design = format!(
+            "forma atoms\n\naxes\n  brand = blue | green\n\ntheme\n  ink = #1d9bf0\n{when}"
+        );
+        std::fs::write(dir.path().join("app.forma"), design).unwrap();
+        let app = dir.path().join("app.contract");
+        std::fs::write(&app, source).unwrap();
+        admit_plan(&contract::compile_path(&app).unwrap(), dir.path(), false)
+    };
+    check("").unwrap();
+    let refusals = check("    when brand=green: #00ba7c\n").unwrap_err();
+    let named = "A mode changes `ink`, and a native `atom` keeps one colour.";
+    assert!(
+        refusals.iter().any(|r| r.message.contains(named)),
+        "{refusals:?}"
+    );
 }

@@ -7,6 +7,7 @@
 import CryptoKit
 import ExactModules
 import Foundation
+import Security
 import os
 
 #if canImport(AuthenticationServices)
@@ -19,10 +20,8 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
   public let sliceName: String = "apple"
 
   #if canImport(AuthenticationServices)
-    private struct CoordinatorBox: @unchecked Sendable {
-      let coordinator: AppleAuthCoordinator
-      let cancelOnDestroy: @Sendable () -> Void
-      let cancelForTask: @Sendable () -> Void
+    @MainActor var makeController: ([ASAuthorizationRequest]) -> ASAuthorizationController = {
+      ASAuthorizationController(authorizationRequests: $0)
     }
   #endif
 
@@ -31,7 +30,7 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     var inFlight: Bool = false
     var revokedUsers: Set<String> = []
     #if canImport(AuthenticationServices)
-      var activeCoordinator: CoordinatorBox?
+      var activeCoordinator: AppleAuthCoordinator?
     #endif
   }
 
@@ -107,10 +106,56 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     return diff == 0
   }
 
+  static func credential(
+    user: String, token: Data?, code: Data?, email: String? = nil,
+    fullName: PersonNameComponents? = nil
+  ) throws -> SignInCredential {
+    guard !user.isEmpty, let token, let identity = String(data: token, encoding: .utf8),
+      !identity.isEmpty, let code, let authorization = String(data: code, encoding: .utf8),
+      !authorization.isEmpty
+    else {
+      throw ModuleCallError.custom(
+        code: "InvalidCredential", message: "Apple returned an incomplete credential.")
+    }
+    let name = fullName.map {
+      PersonNameComponentsFormatter.localizedString(from: $0, style: .default)
+    }
+    return SignInCredential(
+      provider: .apple, identityToken: identity, userId: user, authorizationCode: authorization,
+      email: email, fullName: name?.isEmpty == false ? name : nil)
+  }
+
+  #if canImport(AuthenticationServices)
+    static func failure(_ error: Error, _ requestId: UInt64) -> ModuleCallError {
+      let reason = error as NSError
+      if reason.domain == NSOSStatusErrorDomain && reason.code == Int(errSecMissingEntitlement) {
+        return .custom(
+          code: "MissingEntitlement", message: "Sign the app with Sign in with Apple enabled.")
+      }
+      if let error = error as? ASAuthorizationError {
+        switch error.code {
+        case .canceled: return .cancelled(requestId: requestId)
+        case .notHandled:
+          return .custom(
+            code: "AccountUnavailable", message: "Check the Apple Account on this device.")
+        default: break
+        }
+      }
+      return .custom(code: "SignInFailed", message: "Apple could not complete sign-in.")
+    }
+  #endif
+
   @MainActor
   public func signInWithApple(
     context: CallContext,
     args: ExactSignIn_SignInWithAppleArgs
+  ) async throws -> SignInCredential {
+    try await signInWithApple(context: context, args: args, window: anchorProvider?())
+  }
+
+  @MainActor
+  func signInWithApple(
+    context: CallContext, args: ExactSignIn_SignInWithAppleArgs, window: AnyObject?
   ) async throws -> SignInCredential {
     try ensureAlive()
     try args.validate()
@@ -157,97 +202,32 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
       request.requestedScopes = [.fullName, .email]
       request.nonce = hashedNonce
 
-      #if os(iOS) || os(macOS)
-        let presentationAnchor = anchorProvider?() as? ASPresentationAnchor
-      #endif
-
       let requestId = context.requestId
-      let cancelOnTaskCancel: @Sendable () -> Void = { [weak self] in
-        guard let self else { return }
-        let active = self.lock.withLock { st -> CoordinatorBox? in
-          guard st.activeCoordinator?.coordinator.requestId == requestId else { return nil }
-          let current = st.activeCoordinator
-          st.activeCoordinator = nil
-          return current
-        }
-        active?.cancelForTask()
-      }
       let credential: SignInCredential = try await withTaskCancellationHandler {
         try await withCheckedThrowingContinuation { continuation in
-          let gate = OSAllocatedUnfairLock<CheckedContinuation<SignInCredential, Error>?>(
-            initialState: continuation
-          )
-          let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void = { result in
-            let pending = gate.withLock { current -> CheckedContinuation<SignInCredential, Error>? in
-              let taken = current
-              current = nil
-              return taken
-            }
-            guard let pending else { return }
-            switch result {
-            case .success(let value):
-              pending.resume(returning: value)
-            case .failure(let error):
-              pending.resume(throwing: error)
-            }
-          }
-
-          let coordinator = AppleAuthCoordinator(
-            requestId: requestId,
-            resumeOnce: resumeOnce,
-            onComplete: { [weak self] in
-              self?.lock.withLock { st in
-                st.activeCoordinator = nil
-              }
-            }
-          )
-          #if os(iOS) || os(macOS)
-            coordinator.presentationAnchor = presentationAnchor
-          #endif
-
-          let controller = ASAuthorizationController(authorizationRequests: [request])
+          let controller = makeController([request])
+          let coordinator = AppleAuthCoordinator(requestId, controller, continuation)
           controller.delegate = coordinator
           #if os(iOS) || os(macOS)
-            if presentationAnchor != nil {
+            if let anchor = window as? ASPresentationAnchor {
+              coordinator.presentationAnchor = anchor
               controller.presentationContextProvider = coordinator
             }
           #endif
-          coordinator.retainController(controller)
-
-          let box = CoordinatorBox(
-            coordinator: coordinator,
-            cancelOnDestroy: {
-              resumeOnce(
-                .failure(
-                  ModuleCallError.custom(
-                    code: "SESSION_DESTROYED",
-                    message: "@exact/sign-in session is destroyed"
-                  )
-                )
-              )
-            },
-            cancelForTask: {
-              resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
-            }
-          )
-          let shouldStart = lock.withLock { st -> Bool in
+          let start = lock.withLock { st in
             guard !st.destroyed else { return false }
-            st.activeCoordinator = box
+            st.activeCoordinator = coordinator
             return true
           }
-          guard shouldStart else {
-            coordinator.releaseController()
-            box.cancelOnDestroy()
-            return
-          }
-          if Task.isCancelled {
-            cancelOnTaskCancel()
+          guard start, !Task.isCancelled else {
+            coordinator.finish(.failure(ModuleCallError.cancelled(requestId: requestId)))
             return
           }
           controller.performRequests()
         }
       } onCancel: {
-        cancelOnTaskCancel()
+        let active = self.lock.withLock { $0.activeCoordinator }
+        Task { @MainActor in active?.cancel() }
       }
 
       try ensureAlive()
@@ -313,24 +293,16 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
     teardownInternal()
   }
 
-  private func teardownInternal() {
-    #if canImport(AuthenticationServices)
-      let active = lock.withLock { st -> CoordinatorBox? in
-        st.destroyed = true
-        st.inFlight = false
-        st.revokedUsers.removeAll()
-        let current = st.activeCoordinator
-        st.activeCoordinator = nil
-        return current
-      }
-      active?.cancelOnDestroy()
-    #else
-      lock.withLock { st in
-        st.destroyed = true
-        st.inFlight = false
-        st.revokedUsers.removeAll()
-      }
-    #endif
+  func teardownInternal() {
+    lock.withLock { st in
+      st.destroyed = true
+      st.revokedUsers.removeAll()
+      #if canImport(AuthenticationServices)
+        if let active = st.activeCoordinator {
+          Task { @MainActor in active.cancel() }
+        }
+      #endif
+    }
   }
 
   private func ensureAlive() throws {
@@ -347,88 +319,58 @@ public final class ExactSignInSession: ExactSignInAppleSlice, Sendable {
 #if canImport(AuthenticationServices)
   @MainActor
   private final class AppleAuthCoordinator: NSObject, ASAuthorizationControllerDelegate {
-    nonisolated let requestId: UInt64
-    private let resumeOnce: @Sendable (Result<SignInCredential, Error>) -> Void
-    private let onComplete: @Sendable () -> Void
-    private var retainedController: ASAuthorizationController?
+    private let requestId: UInt64
+    private let controller: ASAuthorizationController
+    private var continuation: CheckedContinuation<SignInCredential, Error>?
+    private var cancelling = false
     #if os(iOS) || os(macOS)
       var presentationAnchor: ASPresentationAnchor?
     #endif
 
     init(
-      requestId: UInt64,
-      resumeOnce: @escaping @Sendable (Result<SignInCredential, Error>) -> Void,
-      onComplete: @escaping @Sendable () -> Void
+      _ id: UInt64, _ controller: ASAuthorizationController,
+      _ continuation: CheckedContinuation<SignInCredential, Error>
     ) {
-      self.requestId = requestId
-      self.resumeOnce = resumeOnce
-      self.onComplete = onComplete
+      requestId = id
+      self.controller = controller
+      self.continuation = continuation
     }
 
-    func retainController(_ controller: ASAuthorizationController) {
-      self.retainedController = controller
+    func cancel() {
+      guard continuation != nil, !cancelling else { return }
+      cancelling = true
+      if #available(iOS 16, macOS 13, tvOS 18, *) {
+        controller.cancel()
+      }
     }
 
-    func releaseController() {
-      self.retainedController = nil
+    // Only the delegate knows when the system has finished presenting.
+    func finish(_ result: Result<SignInCredential, Error>) {
+      let pending = continuation
+      continuation = nil
+      pending?.resume(
+        with: cancelling ? .failure(ModuleCallError.cancelled(requestId: requestId)) : result)
     }
 
     func authorizationController(
       controller _: ASAuthorizationController,
       didCompleteWithAuthorization authorization: ASAuthorization
     ) {
-      defer {
-        retainedController = nil
-        onComplete()
-      }
-      guard let cred = authorization.credential as? ASAuthorizationAppleIDCredential,
-        let tokenData = cred.identityToken,
-        let token = String(data: tokenData, encoding: .utf8)
-      else {
-        resumeOnce(
-          .failure(
-            ModuleCallError.custom(
-              code: "InvalidCredential",
-              message: "missing Apple identity token"
-            )
-          )
-        )
-        return
-      }
-      resumeOnce(
-        .success(
-          SignInCredential(
-            provider: .apple,
-            identityToken: token,
-            userId: cred.user
-          )
-        )
-      )
+      let credential = authorization.credential as? ASAuthorizationAppleIDCredential
+      finish(
+        Result {
+          try ExactSignInSession.credential(
+            user: credential?.user ?? "", token: credential?.identityToken,
+            code: credential?.authorizationCode, email: credential?.email,
+            fullName: credential?.fullName)
+        })
     }
 
     func authorizationController(
       controller _: ASAuthorizationController,
       didCompleteWithError error: Error
     ) {
-      defer {
-        retainedController = nil
-        onComplete()
-      }
-      let nsErr = error as NSError
-      if nsErr.domain == ASAuthorizationError.errorDomain,
-        nsErr.code == ASAuthorizationError.canceled.rawValue
-      {
-        resumeOnce(.failure(ModuleCallError.cancelled(requestId: requestId)))
-      } else {
-        resumeOnce(
-          .failure(
-            ModuleCallError.custom(
-              code: "SignInFailed",
-              message: error.localizedDescription
-            )
-          )
-        )
-      }
+      finish(.failure(ExactSignInSession.failure(error, requestId)))
     }
   }
 

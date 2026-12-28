@@ -1,0 +1,40 @@
+type Dot = { id: number, x: number, y: number, vx: number, vy: number }
+type Tag = { dot: Dot, name: string, on: bool }
+
+data EDGE: number = 5
+data CELL: number = 12
+
+fn within(v: number, lo: number, hi: number) -> number = max(lo, min(hi, v))
+
+fn step(b: Dot, by: number, width: number) -> Dot:
+  let x = b.x + b.vx * by
+  let vx = x < EDGE ? max(b.vx, -b.vx) : (x > width - EDGE ? min(b.vx, -b.vx) : b.vx)
+  if vx > 0 && b.y >= width / 2 && b.y <= width:
+    Dot(id=b.id, x=within(x, EDGE, width - EDGE), y=b.y, vx=cos(b.vy) * CELL, vy=sin(b.vy) * CELL)
+  else:
+    Dot(id=b.id, x=within(x, EDGE, width - EDGE), y=b.y % width, vx=vx, vy=b.vy)
+
+fn cell(b: Dot, lit: bool[8]) -> number:
+  let at = floor(b.x / CELL)
+  at >= 0 && (lit.at(at) ?? false) ? at : -1
+
+fn inside(b: Dot, lo: number, hi: number) -> bool = b.x >= lo && b.y <= hi && !(b.vx > hi)
+
+component App:
+  state dots: Dot[64] = []
+  state tags: Tag[8] = []
+  state lit: bool[8] = []
+  state hits: number[64] = []
+  state width = 100
+  state by = 1
+  derive moved = dots.map(b => step(b, by, width))
+  derive cells = dots.map(b => cell(b, lit))
+  derive struck = dots.filter(b => inside(b, EDGE, width))
+  derive short = cells.filter(i => i >= 0)
+  derive turned = dots.map((b, i) => (hits.at(i) ?? -1) >= 0 ? b with { vy: -b.vy } : b)
+  derive flipped = tags.map(t => Tag(dot=t.dot, name=t.name, on=!t.on))
+  derive lone = dots.filter((b, i) => i != 2 && (b.x == b.y || !(lit.at(i) ?? true)))
+  derive sizes = dots.map(b => round(sqrt(b.x * b.x + b.y * b.y)) + ceil(b.vx))
+  derive even = tags.filter(t => t.on == (some(t.dot) == dots.at(0)))
+  view:
+    text `${moved.length} ${struck.length} ${short.length} ${turned.length} ${flipped.length} ${lone.length} ${sizes.length} ${even.length}`

@@ -1,6 +1,23 @@
 import XCTest
 
 final class Observe: XCTestCase {
+  func testMapPoints() {
+    let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
+    app.launch()
+    defer { app.terminate() }
+    let places = app.descendants(matching: .any)
+    let cluster = places["2 places"]
+    XCTAssertTrue(cluster.waitForExistence(timeout: 10))
+    cluster.tap()
+    let point = places["ferry"]
+    XCTAssertTrue(point.waitForExistence(timeout: 10))
+    point.tap()
+    XCTAssertTrue(app.staticTexts["ferry"].waitForExistence(timeout: 10))
+    app.buttons["Cafés"].tap()
+    XCTAssertTrue(places["pier"].waitForNonExistence(timeout: 10))
+    XCTAssertTrue(point.exists)
+  }
+
   func testMapCamera() {
     let app = XCUIApplication(bundleIdentifier: "PRODUCT_IDENTIFIER")
     app.launch()
@@ -31,6 +48,19 @@ final class Observe: XCTestCase {
     XCTAssertTrue(app.staticTexts["flat"].waitForExistence(timeout: 10))
     app.buttons["Recenter"].tap()
     XCTAssertTrue(app.staticTexts["Ready"].waitForExistence(timeout: 10))
+    let cafe = app.descendants(matching: .any)["Café"]
+    XCTAssertTrue(cafe.waitForExistence(timeout: 10))
+    XCTAssertEqual(cafe.frame.size, CGSize(width: 32, height: 48))
+    cafe.tap()
+    XCTAssertTrue(app.staticTexts["cafe"].waitForExistence(timeout: 10))
+    // The price covers the station until the map is close enough for both.
+    let platform = app.descendants(matching: .any)["Central Station"]
+    platform.tap()
+    XCTAssertTrue(app.staticTexts["flat"].waitForExistence(timeout: 10))
+    app.buttons["Closer"].tap()
+    XCTAssertTrue(platform.waitForExistence(timeout: 10))
+    platform.tap()
+    XCTAssertTrue(app.staticTexts["platform"].waitForExistence(timeout: 10))
     app.buttons["Cross"].tap()
     XCTAssertTrue(app.staticTexts["Date line"].waitForExistence(timeout: 10))
   }

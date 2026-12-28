@@ -2,7 +2,7 @@ import AppKit
 import ExactAppModules
 import ExactModules
 
-final class LessonModule: ExactModule, ExactDocumentWriter {
+final class LessonModule: ExactModule, ExactDocumentWriter, ExactDocumentReader {
   private var text = ""
   private var document: NSDocument?
 
@@ -12,13 +12,14 @@ final class LessonModule: ExactModule, ExactDocumentWriter {
       try await Task.sleep(for: .milliseconds(5))
     }
     let path = ProcessInfo.processInfo.environment[document == nil ? "LESSON" : "LESSON_NEXT"]
-    let saved = path.map(URL.init(fileURLWithPath:))
-    let next = try saved.map {
-      try String(contentsOf: $0.appending(path: "text.txt"), encoding: .utf8)
-    }
-    document = try self.context.openDocument(self, at: saved)
-    text = next ?? text
+    document = try self.context.openDocument(self, at: path.map(URL.init(fileURLWithPath:)))
     return text
+  }
+
+  func read(from package: URL) throws {
+    let read = try String(contentsOf: package.appending(path: "text.txt"), encoding: .utf8)
+    if read.contains("?") { throw CocoaError(.fileReadCorruptFile) }
+    text = read
   }
 
   func edit(context: CallContext, args: LocalLesson_EditArgs) async throws -> String {

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { tool } from '../../tools/browser/paths.mjs';
 import { documentFor } from './routes-publication.mjs';
 
 let root, browser;
@@ -10,10 +11,11 @@ beforeAll(async () => {
   root = process.env.EXACT_ARRANGEMENT_OUT;
   if (!root) {
     root = await mkdtemp(join(tmpdir(), 'baked-arrangement-'));
+    const baker = process.env.EXACT_WEB_BAKE ?? tool(resolve(import.meta.dir, '../..'), 'exact-web-bake');
     const cargo = Bun.spawn(['cargo', 'test', '--locked', '-p', 'exact-static-web', '--test',
       'baked_arrangement', 'baked_arrangement_omits_dead_menus',
       '--', '--ignored', '--exact'], {
-      env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_ARRANGEMENT_OUT: root },
+      env: { ...process.env, CARGO_INCREMENTAL: '0', EXACT_WEB_BAKE: baker, EXACT_ARRANGEMENT_OUT: root },
       stdout: 'inherit', stderr: 'inherit',
     });
     expect(await cargo.exited).toBe(0);

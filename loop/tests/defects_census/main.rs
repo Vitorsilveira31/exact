@@ -433,11 +433,13 @@ fn defects_census_follows_native_cargo_to_the_selected_binary() {
 #[test]
 fn defects_census_follows_cargo_under_a_virtual_display() {
     let fixture = Fixture::new();
-    fixture.write(
-        "loop/tables/units/rust.toml",
-        "check = 'xvfb-run -a cargo test -p shipping --test check -- --ignored'\npaths = ['shipping/tests']\n",
-    );
-    fixture.refuses(&[]);
+    for prefix in ["", "dbus-run-session -- "] {
+        fixture.write(
+            "loop/tables/units/rust.toml",
+            &format!("check = '{prefix}xvfb-run -a cargo test -p shipping --test check -- --ignored'\npaths = ['shipping/tests']\n"),
+        );
+        fixture.refuses(&[]);
+    }
 }
 
 #[test]

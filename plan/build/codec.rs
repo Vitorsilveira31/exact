@@ -16,7 +16,6 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
     let mut default_mask = 0u128;
     let mut function_mask = 0u128;
     let mut timer_mask: u128 = 0;
-    let mut send_key_mask = 0u128;
     let mut failure_mask: u128 = 0;
     let mut refusal_mask: u128 = 0;
     let mut live_mask: u128 = 0;
@@ -68,8 +67,6 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
             function_mask |= bit;
         } else if t.timer_extension {
             timer_mask |= bit;
-        } else if t.send_key_extension {
-            send_key_mask |= bit;
         } else if t.failure_extension {
             failure_mask |= bit;
         } else if t.refusal_extension {
@@ -93,7 +90,6 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         | comp_mask
         | frames_mask
         | paginated_mask
-        | send_key_mask
         | failure_mask
         | function_mask
         | timer_mask
@@ -116,7 +112,6 @@ pub(super) fn write_table_ids(w: &mut String, schema: &Schema, table_digests: &[
         "    /// Limits on one request.\n    pub const TIMEOUT_MASK: u128 = {timeout_mask:#034x};"
     );
     let _ = writeln!(w, "    /// Mask admitting delays evaluated at arm time.\n    pub const TIMER_MASK: u128 = {timer_mask:#034x};");
-    let _ = writeln!(w, "    /// Local keys on parallel sends.\n    pub const SEND_KEY_MASK: u128 = {send_key_mask:#034x};");
     let _ = writeln!(w, "    /// Mask admitting mutation failure handlers.\n    pub const FAILURE_MASK: u128 = {failure_mask:#034x};");
     let _ = writeln!(
         w,
@@ -391,7 +386,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
     );
     let _ = writeln!(
         w,
-        "        let design = |r: &ThemeRow| !self.str(r.value).contains(\"(--\");"
+        "        let design = |r: &ThemeRow| !self.names_property(r.value);"
     );
     let _ = writeln!(
         w,
@@ -401,7 +396,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
         w,
         "        for r in &self.theme {{ if design(r) {{ values[r.value.0 as usize] = true; }} }}"
     );
-    let _ = writeln!(w, "        for r in &self.theme_slices {{ if !self.str(r.value).contains(\"(--\") {{ values[r.value.0 as usize] = true; }} }}");
+    let _ = writeln!(w, "        for r in &self.theme_slices {{ if !self.names_property(r.value) {{ values[r.value.0 as usize] = true; }} }}");
     for t in &schema.tables {
         for f in &t.fields {
             if !matches!(parse_codec(&f.codec), Codec::Str)
@@ -580,7 +575,7 @@ pub(super) fn write_encode_and_structure(w: &mut String, schema: &Schema) {
             if f.name == "value" && (t.name == "theme" || t.name == "theme_slices") {
                 let _ = writeln!(
                     w,
-                    "            if self.str(r.value).contains(\"(--\") {{ w.string(self.str(r.value)); }}"
+                    "            if self.names_property(r.value) {{ w.string(self.str(r.value)); }}"
                 );
                 continue;
             }
@@ -1118,8 +1113,11 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
     }
     let _ = writeln!(w, "        if (ADMITTED & table_id::DEFAULT_MASK) != 0 {{ self.validate_field_defaults()?; }}");
     let _ = writeln!(w, "        #[cfg(exact_functions)] if (ADMITTED & table_id::FUNCTION_MASK) != 0 {{ self.validate_functions_in(code)?; }}");
-    let _ = writeln!(w, "        #[cfg(exact_send_keys)] if (ADMITTED & table_id::SEND_KEY_MASK) != 0 {{ self.validate_send_keys()?; }}");
-    let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures::<ADMITTED>()?; }}");
+    let _ = writeln!(
+        w,
+        "        #[cfg(exact_send_keys)] self.validate_send_keys_in(code)?;"
+    );
+    let _ = writeln!(w, "        if (ADMITTED & table_id::FAILURE_MASK) != 0 {{ self.validate_mutation_failures()?; }}");
     let _ = writeln!(
         w,
         "        if (ADMITTED & table_id::PAGINATED_MASK) != 0 {{ self.validate_resource_pages_in(code)?; }}"
@@ -1149,16 +1147,38 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         }
     }
     let _ = writeln!(w, "        Ok(()) }}");
-    let _ = writeln!(
-        w,
-        "    fn validate_rows_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>) -> Result<(), PlanError> {{"
+    w.push_str(
+        r#"    fn validate_rows_in<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>) -> Result<(), PlanError> {
+        let mut scratch = JumpChecks::default();
+        if ADMITTED & Self::BASE_TABLES != Self::BASE_TABLES {
+            return self.validate_tables_in::<ADMITTED, { u128::MAX }>(code, &mut scratch);
+        }
+        if ADMITTED & table_id::PAGINATED_MASK == 0 {
+            self.validate_base_rows_in(code, &mut scratch)?;
+        } else {
+            self.validate_paged_base_rows_in(code, &mut scratch)?;
+        }
+        self.validate_tables_in::<ADMITTED, { !Self::BASE_TABLES }>(code, &mut scratch)
+    }
+    /// The tables that every product of this build admits.
+    const BASE_TABLES: u128 = crate::input::Tables::base(false, false);
+    // Base tables are most of a plan's checks. These two are not generic, so this crate
+    // holds their only copies, whatever optional tables each product admits.
+    fn validate_base_rows_in(&self, code: &mut crate::code_pool::CodeReader<'_>, scratch: &mut JumpChecks) -> Result<(), PlanError> {
+        self.validate_tables_in::<{ Self::BASE_TABLES }, { Self::BASE_TABLES }>(code, scratch)
+    }
+    fn validate_paged_base_rows_in(&self, code: &mut crate::code_pool::CodeReader<'_>, scratch: &mut JumpChecks) -> Result<(), PlanError> {
+        self.validate_tables_in::<{ Self::BASE_TABLES | table_id::PAGINATED_MASK }, { Self::BASE_TABLES }>(code, scratch)
+    }
+    /// Check the rows of `TABLES` under `ADMITTED`.
+    fn validate_tables_in<const ADMITTED: u128, const TABLES: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, scratch: &mut JumpChecks) -> Result<(), PlanError> {
+        let strings = self.strings.len() as u64; let data_len = self.data.len() as u64;
+        let _ = (strings, data_len);
+"#,
     );
-    let _ = writeln!(w, "        let mut scratch = JumpChecks::default();");
-    let _ = writeln!(w, "        let strings = self.strings.len() as u64; let code_len = code.len() as u64; let data_len = self.data.len() as u64;");
-    let _ = writeln!(w, "        let _ = (strings, code_len, data_len);");
     for t in &schema.tables {
         let i = t.wire_id;
-        let _ = writeln!(w, "        if (ADMITTED & (1u128 << {i})) != 0 {{");
+        let _ = writeln!(w, "        if (TABLES & (1u128 << {i})) == 0 {{}} else if (ADMITTED & (1u128 << {i})) != 0 {{");
         if t.fields.is_empty() {
             let _ = writeln!(w, "            if self.{0}.len() > 1 {{ return Err(PlanError::BadCount(self.{0}.len() as u32)); }}", t.name);
         }
@@ -1168,14 +1188,17 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
             "iter().enumerate()"
         };
         let _ = writeln!(w, "            for (i, r) in self.{}.{rows} {{", t.name);
-        let _ = writeln!(w, "                let at = |field: &'static str| PlanError::BadReference {{ table: \"{}\", row: i as u32, field }};", t.name);
+        let _ = writeln!(
+            w,
+            "                let at = |field: &'static str| Self::bad_reference({i}, i, field);"
+        );
         for f in &t.fields {
             let check = match parse_codec(&f.codec) {
                 Codec::Str => format!("if r.{f}.0 as u64 >= strings {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::Idx(tt) => format!("if r.{f}.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::Opt(tt) => format!("if let Some(v) = r.{f} {{ if v.0 as usize >= self.{tt}.len() {{ return Err(at(\"{f}\")); }} }}", f = f.name),
                 Codec::Range(tt) => format!("if r.{f}.start as u64 + r.{f}.len as u64 > self.{tt}.len() as u64 {{ return Err(at(\"{f}\")); }}", f = f.name),
-                Codec::Code => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > code_len {{ return Err(at(\"{f}\")); }} self.check_code_admitted_in::<ADMITTED>(code, r.{f}, &mut scratch).map_err(|e| e.at(\"{}\", i as u32, \"{f}\"))?;", t.name, f = f.name),
+                Codec::Code => format!("self.check_row_code::<ADMITTED>(code, r.{f}, scratch, {i}, i, \"{f}\")?;", f = f.name),
                 Codec::Bytes => format!("if r.{f}.offset as u64 + r.{f}.len as u64 > data_len {{ return Err(at(\"{f}\")); }}", f = f.name),
                 Codec::F64 => format!("if !r.{f}.is_finite() {{ return Err(at(\"{f}\")); }}", f = f.name),
                 _ => String::new(),
@@ -1188,9 +1211,30 @@ pub(super) fn write_decode_and_validate(w: &mut String, schema: &Schema) {
         let _ = writeln!(w, "            }}");
         let _ = writeln!(
             w,
-            "        }} else if !self.{}.is_empty() {{ return Err(PlanError::UnadmittedTable {{ id: {i}, table: \"{}\" }}); }}",
-            t.name, t.name
+            "        }} else if !self.{}.is_empty() {{ return Err(Self::unadmitted({i})); }}",
+            t.name
         );
     }
     let _ = writeln!(w, "        Ok(()) }}");
+    // One copy builds each kind of refusal, so a check costs a product a call and not a value.
+    w.push_str(
+        r#"    #[inline(never)]
+    fn check_row_code<const ADMITTED: u128>(&self, code: &mut crate::code_pool::CodeReader<'_>, c: Code, scratch: &mut JumpChecks, table: u8, row: usize, field: &'static str) -> Result<(), PlanError> {
+        if c.offset as u64 + c.len as u64 > code.len() as u64 {
+            return Err(Self::bad_reference(table, row, field));
+        }
+        self.check_code_admitted_in::<ADMITTED>(code, c, scratch).map_err(|e| e.at(table_id::name(table), row as u32, field))
+    }
+    #[cold]
+    #[inline(never)]
+    fn bad_reference(table: u8, row: usize, field: &'static str) -> PlanError {
+        PlanError::BadReference { table: table_id::name(table), row: row as u32, field }
+    }
+    #[cold]
+    #[inline(never)]
+    fn unadmitted(id: u8) -> PlanError {
+        PlanError::UnadmittedTable { id, table: table_id::name(id) }
+    }
+"#,
+    );
 }

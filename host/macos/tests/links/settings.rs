@@ -4,7 +4,7 @@ use exact_macos::{build::preview_recipe_args, MacosAppConfig};
 #[test]
 fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
     let config = MacosAppConfig::defaults_for("units");
-    for (marker, expected) in [(" persist", true), ("", false)] {
+    for (marker, expected) in [(" persist", true), (" restore", false), ("", false)] {
         let plan = contract::compile(&format!(
             "component App\n  state units = \"cm\"{marker}\n  view\n    text units\n"
         ))
@@ -15,7 +15,12 @@ fn standalone_appkit_links_root_settings_only_for_persisted_slots() {
                 args.iter().any(|a| a.contains("exact_root_settings")),
                 expected
             );
-            assert_eq!(selection.no_std, release && !expected);
+            let restore = marker == " restore";
+            assert_eq!(
+                args.iter().any(|a| a.contains("exact_restoration_state")),
+                restore
+            );
+            assert_eq!(selection.no_std, release && !expected && !restore);
             let (_, swift) = exact_macos::links::emit_links(&selection);
             assert_eq!(swift.contains("--exact-settings-dir"), expected);
         }

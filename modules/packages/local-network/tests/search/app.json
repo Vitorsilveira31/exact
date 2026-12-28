@@ -1,0 +1,5 @@
+{
+  "app": {"id": "org.example.speakers", "name": "Speakers"},
+  "packages": ["@exact/local-network"],
+  "grants": ["net.dns-sd _speaker._tcp"]
+}

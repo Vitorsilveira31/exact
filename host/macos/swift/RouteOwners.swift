@@ -30,6 +30,8 @@ struct AppRouteOwners {
 
   var mounts: [UInt32: Mount] = [:]
   var hasMounts: Bool { !mounts.isEmpty }
+  /// The panes that are up, by the node of the route that each shows.
+  var panes: [UInt32: NSView] { mounts.compactMapValues(\.pane) }
 
   mutating func mount(_ pane: AppRoutePane, for id: ExactContentOwnerId) {
     mounts[id.node] = Mount(generation: id.generation, pane: pane)

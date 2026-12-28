@@ -40,11 +40,11 @@ pub(crate) fn block_margins(
 /// margin, or its automatic margins' share of the room it leaves (CSS 2 §10.3.3).
 #[inline]
 pub(super) fn margin_start(s: &BoxStyle, m: LayoutSides, inner: U, width: U) -> U {
-    if s.margin[3] != LengthValue::Auto {
+    if !s.margin[3].is_auto() {
         return m.left;
     }
     let spare = ((inner - m.right).max(Z) - width).max(Z);
-    if s.margin[1] == LengthValue::Auto {
+    if s.margin[1].is_auto() {
         U::from_raw(spare.raw() / 2)
     } else {
         spare
@@ -191,8 +191,8 @@ pub struct Metrics {
     contained_block: Option<U>,
 }
 impl Metrics {
-    /// Whether a box of this height whose content is measured has the height its style or
-    /// its parent gave it.
+    /// Whether a box of this height has the height its style or its parent gave it. A child whose
+    /// own height is unproved counts as measured: a block's height stretches none of its children.
     #[inline]
     pub(super) fn block_proof(&self, height: U) -> HeightProof {
         if self.definite[1] && self.size[1] == Some(height) {
@@ -284,9 +284,8 @@ impl Metrics {
                 self.grows[0] = s.automatic_content_minimum(0);
             }
         } else if self.size == [None; 2] && !sp.ignore_own_size[0] {
-            if s.min_size[1] != LengthValue::Auto {
-                self.min[0] = self.clamp(0, raw(self.min[1], 0));
-            }
+            // The least height is the box's own edges, also where no minimum is set.
+            self.min[0] = self.clamp(0, raw(self.min[1], 0));
             if self.max[1] != U::MAX {
                 self.max[0] = self.max[0].min(raw(self.max[1], 0).max(self.min[0]));
             }
@@ -344,15 +343,13 @@ impl Metrics {
             grows: [false; 2],
         };
         for a in 0..2 {
-            if !sp.ignore_own_bounds[a]
-                && (s.min_size[a] != LengthValue::Auto || s.max_size[a] != LengthValue::Auto)
-            {
+            if !sp.ignore_own_bounds[a] && (!s.min_size[a].is_auto() || !s.max_size[a].is_auto()) {
                 [metrics.min[a], metrics.max[a]] = sp.border_limits(s, a, edges[a], calc)?;
             }
             if let Some((fixed, definite)) = sp.fixed[a] {
                 metrics.size[a] = Some(fixed);
                 metrics.definite[a] = definite.0;
-            } else if !sp.ignore_own_size[a] && s.size[a] != LengthValue::Auto {
+            } else if !sp.ignore_own_size[a] && !s.size[a].is_auto() {
                 let mut specified = sp.border_size(s, a, s.size[a], edges[a], calc)?;
                 if a == 0 && specified.is_none() && s.size[a].is_stretch() {
                     if let Available::Definite(w) = sp.available[0] {

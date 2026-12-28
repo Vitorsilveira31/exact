@@ -66,7 +66,7 @@ pub(super) struct Scope {
     pub epoch: u64,
     generation: Arc<AtomicU64>,
     #[cfg(any(exact_app_http, test))]
-    http: Arc<std::sync::Mutex<std::sync::Weak<HttpCalls<()>>>>,
+    http: Arc<std::sync::Mutex<Vec<std::sync::Weak<HttpCalls<()>>>>>,
 }
 
 impl Scope {
@@ -81,8 +81,10 @@ impl Scope {
     pub fn invalidate(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
         #[cfg(any(exact_app_http, test))]
-        if let Some(owner) = self.http.lock().unwrap().upgrade() {
-            owner.retain(|_| false);
+        for owner in self.http.lock().unwrap().drain(..) {
+            if let Some(owner) = owner.upgrade() {
+                owner.retain(|_| false);
+            }
         }
     }
 
@@ -99,13 +101,14 @@ impl Lease {
     // retiring one caller cannot interrupt another or cancel the next exchange.
     #[cfg(any(exact_app_http, test))]
     pub(super) fn http_owner(&self) -> Option<Arc<HttpCalls<()>>> {
-        let mut handle = self.0.http.lock().unwrap();
+        let mut owners = self.0.http.lock().unwrap();
         if !self.current() {
             return None;
         }
         let owner = Arc::new(HttpCalls::default());
         owner.issue(0, ());
-        *handle = Arc::downgrade(&owner);
+        owners.retain(|owner| owner.strong_count() > 0);
+        owners.push(Arc::downgrade(&owner));
         Some(owner)
     }
 
@@ -242,8 +245,8 @@ impl Actor {
             }
         }
         #[cfg(any(exact_app_http, test))]
-        if let Some(fetch) = self.vm.take_fetch() {
-            if self.send(fetch, lease.clone(), cap).is_err() {
+        while let Some(fetch) = self.vm.take_fetch() {
+            if self.send(fetch, lease.clone(), cap.clone()).is_err() {
                 self.vm.retire();
             }
         }
@@ -295,14 +298,7 @@ impl Actor {
         resume: Sender<super::Request>,
     ) {
         self.vm.enable_http();
-        self.http = Some((
-            super::url_session::Sender {
-                owner: Default::default(),
-                start: sender.start,
-                control: sender.control,
-            },
-            resume,
-        ));
+        self.http = Some((sender.owned_by(Default::default()), resume));
     }
 
     fn send(&self, fetch: Fetch, lease: Lease, cap: Ticket) -> std::io::Result<()> {
@@ -315,9 +311,9 @@ impl Actor {
         std::thread::Builder::new()
             .name("exact.actor.http".into())
             .spawn(move || {
-                let reply = fetch.send(Arc::new(sender));
-                drop(owner);
-                let _ = resume.send(super::Request::Fetched(reply, lease, cap));
+                fetch.dispatch(Arc::new(sender), owner, |reply| {
+                    let _ = resume.send(super::Request::Fetched(reply, lease.clone(), cap.clone()));
+                });
             })?;
         Ok(())
     }

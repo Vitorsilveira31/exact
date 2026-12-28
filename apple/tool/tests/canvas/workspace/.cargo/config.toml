@@ -1,0 +1,14 @@
+# The registry of the app has one crate, vendored here, so a test needs no network.
+[registries.harbor]
+index = "https://harbor.invalid/index"
+
+[source.harbor]
+registry = "https://harbor.invalid/index"
+replace-with = "vendored"
+
+[source.vendored]
+directory = "vendor"
+
+# Cargo leaves out `build.rustflags` where such a table has flags.
+[target.'cfg(target_vendor = "apple")']
+rustflags = "--cfg harbor"

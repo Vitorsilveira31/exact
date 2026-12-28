@@ -15,7 +15,11 @@ contains the provider, user ID and identity token. Have your server check
 the token and nonce. The web adapter can report Apple's credential state
 for this session.
 
-**iOS, Android, macOS and Linux** refuse these standard package calls
-from Contract. Native Apple and Android Google sign-in are planned in
-LLP 1209.003 D1. For the built-in account flow on iOS, Linux and the
-web, see [OAuth sign-in](oauth.md).
+On **iOS and macOS**, use the same Apple operation and grant in a
+standalone app without collections. Set `apple.clientId` to the signed app’s bundle identifier
+and sign with a profile that allows Sign in with Apple. The system sheet
+returns a single-use `authorizationCode` alongside the token. Send both
+to your server and clear the mutation after the exchange.
+
+On **Android**, use the web flow for Apple. For the built-in account
+flow, see [OAuth sign-in](oauth.md).

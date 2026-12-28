@@ -10,8 +10,10 @@
 //!   separator elision (never leaving a dangling `", "`).
 //! - Marks merged passive text leaves `aria-hidden="true"` without turning native buttons bare.
 //!   A control and a `label`, whose text names the control inside it, stay as written.
+//! - Leaves out a `dl` that `aria-details` on the merged element names (LLP 1114.008).
 //! - Refuses `Node::Each` (`lower-a11y-merge-dynamic-list`) and textless subtrees (`lower-a11y-merge-empty`).
 
+use crate::menu_rows::literal;
 use crate::warnings::names::kind;
 use crate::{err, LowerError};
 use contract_syntax::ast::vnext::EnumMatchArm;
@@ -50,9 +52,12 @@ pub(crate) fn lower_a11y_merge_with_templates(
 /// component (`LLP 1243.002` D4): returns `Ok(Some(expr))` for text-bearing bodies,
 /// `Ok(None)` for silent bodies (e.g. decorative `<svg>`), or `Err` when extraction
 /// cannot be summarized cleanly (caller keeps `a11y-merge` uses of this component inline).
+/// `router` is the page's router if `c` reads it. The label names it apart, since the component
+/// that merges the text can give its name to another value.
 pub(crate) fn component_template(
     file: &contract_syntax::File,
     c: &Component,
+    router: Option<&str>,
 ) -> Result<Option<Expr>, LowerError> {
     let resolved = contract_syntax::inline::resolved_derives(c).map_err(|e| LowerError {
         id: e.id,
@@ -67,7 +72,12 @@ pub(crate) fn component_template(
     let extracted = extract_nodes(&mut view, c.span, None)?;
     Ok(extracted.map(|expr| {
         let label = contract_syntax::inline::subst_values(&expr, &derive_map);
-        file.bind_data(label, Some(c))
+        let label = file.bind_data(label, Some(c));
+        let Some(router) = router else {
+            return label;
+        };
+        let page = Expr::Ident(contract_syntax::inline::page_router(router), c.span);
+        contract_syntax::inline::subst_values(&label, &[(router.to_owned(), page)].into())
     }))
 }
 
@@ -76,6 +86,39 @@ pub(crate) fn component_template(
 pub(crate) fn mark_merged_view(nodes: &mut [Node], span: Span) -> Result<(), LowerError> {
     let _ = extract_nodes(nodes, span, None)?;
     Ok(())
+}
+
+/// Make an element one stop for a screen reader: a group named by the text of its `children`.
+/// Hosts pass by a box without a role, so an element with another role stays as it is, and so
+/// does one that its author named or that holds a control.
+pub(crate) fn one_stop(attrs: &mut Vec<Attr>, children: &mut [Node], span: Span) {
+    let operated = Node::walk(children).any(|n| {
+        matches!(n, Node::Element { tag, attrs, .. }
+            if kind(tag, attrs).is_some() || attrs.iter().any(|a| a.name == "press"))
+    });
+    let role = attrs.iter().rfind(|a| a.name == "role");
+    let grouped = matches!(role.map(|a| &a.value), Some(Expr::Str(role, _)) if role == "group");
+    let named = attrs
+        .iter()
+        .any(|a| matches!(a.name.as_str(), "aria-label" | "aria-labelledby"));
+    if operated || named || role.is_some() && !grouped {
+        return;
+    }
+    let Ok(Some(value)) = extract_nodes(children, span, None) else {
+        return;
+    };
+    let mut imply = |name: &str, value| {
+        attrs.push(Attr {
+            name: name.into(),
+            value,
+            span,
+            written: false,
+        });
+    };
+    imply("aria-label", value);
+    if !grouped {
+        imply("role", Expr::Str("group".into(), span));
+    }
 }
 
 fn walk_nodes(
@@ -89,6 +132,7 @@ fn walk_nodes(
                 attrs,
                 children,
                 span,
+                instance,
                 ..
             } => {
                 // First process nested elements bottom-up so inner merges resolve cleanly.
@@ -121,6 +165,9 @@ fn walk_nodes(
                     });
                     continue;
                 }
+                if let Some(names) = literal(attrs, "aria-details") {
+                    mark_details(children, names, *instance);
+                }
                 match extract_nodes(children, *span, templates) {
                     Ok(Some(label_expr)) => {
                         attrs.push(Attr {
@@ -147,6 +194,48 @@ fn walk_nodes(
             }
         }
     }
+}
+
+/// Marks a list of details inside the merged element that offers them.
+const MERGED_DETAILS: &str = "-exact-merged-details";
+
+fn mark_details(nodes: &mut [Node], names: &str, owner: u32) {
+    for node in nodes {
+        if let Node::Element {
+            tag,
+            attrs,
+            span,
+            instance,
+            ..
+        } = node
+        {
+            let named = literal(attrs, "id")
+                .is_some_and(|id| names.split_ascii_whitespace().any(|name| name == id));
+            if tag == "dl" && named && *instance == owner {
+                attrs.push(Attr {
+                    name: MERGED_DETAILS.into(),
+                    value: Expr::Bool(true, *span),
+                    span: *span,
+                    written: false,
+                });
+            }
+        }
+        for (list, _) in node.scoped_child_lists_mut() {
+            mark_details(list, names, owner);
+        }
+    }
+}
+
+/// A native host offers these details with the merged element, so a screen reader does not reach
+/// the list as well. The mark is the last attribute, so it also wins over an authored
+/// `aria-hidden`. A web reader follows `aria-details` to the list. `Some(None)` drops the mark.
+pub(crate) fn details(attr: &Attr, native_scene: bool) -> Option<Option<Attr>> {
+    (attr.name == MERGED_DETAILS).then(|| {
+        native_scene.then(|| Attr {
+            name: "aria-hidden".into(),
+            ..attr.clone()
+        })
+    })
 }
 
 /// Extract a merged label expression from `nodes` (returning `Ok(None)` when subtree yields no text),
@@ -202,7 +291,8 @@ fn extract_element(
         unreachable!("called for an element");
     };
     let visibility = a11y_visibility(attrs);
-    if matches!(visibility, A11yVisibility::Hidden) {
+    let details = attrs.iter().any(|a| a.name == MERGED_DETAILS);
+    if details || matches!(visibility, A11yVisibility::Hidden) {
         return Ok(None);
     }
     let interactive = tag == "label" || kind(tag, attrs).is_some();
@@ -639,27 +729,5 @@ pub(super) fn join_two(left: Expr, right: Expr, separator: &str, span: Span) -> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn display_expression_wraps_the_merged_label_in_a_visibility_ternary() {
-        let src = "component App:\n  state shown = false\n  view:\n    column a11y-merge=true:\n      text \"Question\"\n      text \"Answer\" display=(shown ? \"flex\" : \"none\")\n";
-        let mut file = contract_syntax::parse(src).unwrap();
-        lower_a11y_merge(&mut file.components[0].view).unwrap();
-        let label = Node::walk(&file.components[0].view)
-            .find_map(|n| match n {
-                Node::Element { attrs, .. } => attrs
-                    .iter()
-                    .find(|a| a.name == "aria-label")
-                    .map(|a| &a.value),
-                _ => None,
-            })
-            .expect("synthesized aria-label");
-        let printed = format!("{label:?}");
-        assert!(
-            printed.contains("Ternary") && printed.contains("shown"),
-            "expected a conditional label keyed on `shown`, got {printed}"
-        );
-    }
-}
+#[path = "a11y_merge_tests.rs"]
+mod tests;

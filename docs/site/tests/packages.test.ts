@@ -309,11 +309,11 @@ test('seeded guide drift mutations are refused', () => {
     validatePackagesGuide(
       guide.replace(
         '## Features without a standard package',
-        '### `@exact/contacts`\n\n| Operation | Options | Result | Grants |\n|---|---|---|---|\n| `show` | none | none | none |\n\n## Features without a standard package',
+        '### `@exact/calendar`\n\n| Operation | Options | Result | Grants |\n|---|---|---|---|\n| `show` | none | none | none |\n\n## Features without a standard package',
       ),
       declared,
     ),
-  ).toContain('undeclared package section under ## Packages: @exact/contacts');
+  ).toContain('undeclared package section under ## Packages: @exact/calendar');
   expect(validatePackagesGuide(guide.replace('## Packages', '## Package list'), declared)).toContain(
     'missing "## Packages" section',
   );
@@ -344,15 +344,15 @@ test('seeded guide drift mutations are refused', () => {
         .replace(intro, `Exact includes ${count + 1} standard packages`)
         .replace(
           '| [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |',
-          '| [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |\n| [`@exact/contacts`](#exactcontacts) | Contacts | Refused |',
+          '| [`@exact/webview`](#exactwebview) | Web view storage partitions | Refused |\n| [`@exact/calendar`](#exactcalendar) | Calendar | Refused |',
         )
         .replace(
           '## Features without a standard package',
-          '### `@exact/contacts`\n\n| Operation | Options | Result | Grants |\n|---|---|---|---|\n| `show` | none | none | none |\n\n## Features without a standard package',
+          '### `@exact/calendar`\n\n| Operation | Options | Result | Grants |\n|---|---|---|---|\n| `show` | none | none | none |\n\n## Features without a standard package',
         ),
-      { ...declared, '@exact/contacts': ['show'] },
+      { ...declared, '@exact/calendar': ['show'] },
     ),
-  ).toContain('declared package still listed under ## Features without a standard package: @exact/contacts');
+  ).toContain('declared package still listed under ## Features without a standard package: @exact/calendar');
   expect(
     validatePackagesGuide(guide.replace(intro, 'Exact includes 12 standard packages'), declared),
   ).toContain(`intro states 12 standard packages, but ${count} are declared`);

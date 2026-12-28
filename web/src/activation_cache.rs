@@ -30,11 +30,11 @@ pub(crate) struct ActivationInput {
     tx_constant_derives_hash: [u8; 32],
     mounted_shadows: BTreeSet<usize>,
     inline_ground: Option<u32>,
-    flags: [bool; 22],
+    flags: [bool; 23],
     /// What the page and earlier pages selected. The output holds the same flags after the
     /// script, so a page takes it only when it starts from the same ones.
     script_flags: ScriptFlags<bool>,
-    selections: [bool; 11],
+    selections: [bool; 13],
 }
 
 /// Complete output written by `resource::script` onto `Page` and `Census`.
@@ -63,7 +63,7 @@ struct ActivationOutput {
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     list_windows: crate::list_window::Selection,
-    selections: [bool; 11],
+    selections: [bool; 13],
     // Plan fact flags toggled during script generation
     expr_helpers: crate::expr::Helpers,
     flags: ScriptFlags<bool>,
@@ -73,7 +73,7 @@ struct ActivationOutput {
 }
 
 // These selections accumulate across scripts. Use the same order to capture and replay.
-fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 11] {
+fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 13] {
     [
         &mut page.viewport_activation,
         &mut page.has_inline_script,
@@ -81,7 +81,9 @@ fn selections<'a>(page: &'a mut Page, census: &'a mut Census) -> [&'a mut bool; 
         &mut page.deferred_href,
         &mut page.rebind_controls,
         &mut census.root_height,
-        &mut census.paired_paint,
+        &mut census.sides.pair,
+        &mut census.sides.system,
+        &mut census.sides.fixed,
         &mut census.input,
         &mut census.events_multiple,
         &mut census.mode_children,
@@ -227,6 +229,7 @@ impl ActivationCache {
             flags: [
                 census.pattern_cover,
                 plan.facts.variable_address,
+                plan.facts.late_popovers,
                 census.defer_cover,
                 census.defer_route_links,
                 census.test_hooks,

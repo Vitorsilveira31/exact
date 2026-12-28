@@ -9,15 +9,22 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod calls;
+mod dials;
 pub(crate) mod local_ids;
 mod motion;
 mod styles;
 mod summary;
+mod view_targets;
 pub(crate) use calls::fill_shape_field_defaults;
 pub use calls::{qualify_data, record_call};
+pub use dials::{
+    dial_name, dial_read, dial_slot, dial_word, expand_dials, shown_state, Dials, RuntimeDial,
+    DIAL_SLOT,
+};
 pub use summary::{
     component_sources, component_sources_with_commands, sources, summary, FileRefSummary,
 };
+pub use view_targets::{is_view_address, VIEW_ADDRESS};
 
 /// Status intrinsics resolve their target before looking up a function.
 pub const STATUS_CALLS: &[&str] = &[
@@ -191,8 +198,13 @@ impl Scope {
     }
 
     /// A resource's or a `send`'s source: a module name in scope takes its
-    /// program-unique name; any other is the data seam's, left as written.
-    fn rename_source(&self, name: &mut String) {
+    /// program-unique name; any other is the data seam's, left as written. Only a module's
+    /// operation takes named arguments, so a call with one that another file declares lacks
+    /// its `use`.
+    fn rename_source(&self, name: &mut String, args: &[Expr], span: Span) {
+        if matches!(args.first(), Some(Expr::NamedArg(..))) {
+            let _ = self.resolve(Kind::Call, name, span);
+        }
         if let Some(to) = self
             .get(Kind::Call, name)
             .filter(|to| self.modules.contains(*to))
@@ -382,6 +394,7 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
     for t in timelines {
         r.scope.rename(Kind::Timeline, &mut t.name, t.span)?;
     }
+    r.place(dials::Place::Function);
     for f in &mut *fns {
         r.scope.rename(Kind::Call, &mut f.name, f.span)?;
         r.params(&mut f.params)?;
@@ -390,12 +403,17 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         r.expr(&mut f.body)?;
         r.unbind(mark);
     }
+    r.place(dials::Place::Root);
     if let Some(routes) = routes {
         for row in &mut routes.rows {
             if let Some(comp) = &mut row.component {
                 r.scope.rename(Kind::Component, comp, row.span)?;
             }
-            if let Some(guard) = row.guard.as_mut().filter(|_| r.defaults.is_some()) {
+            if let Some(guard) = row
+                .guard
+                .as_mut()
+                .filter(|_| r.defaults.is_some() || r.dials.is_some())
+            {
                 r.expr(&mut guard.condition)?;
             }
             for field in &mut row.fields {
@@ -420,11 +438,15 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
             }
         }
     }
+    r.place(dials::Place::Fixed);
     for prop in properties {
         r.property(prop)?;
     }
-    for c in components {
+    for (i, c) in components.iter_mut().enumerate() {
         let orig_name = c.name.clone();
+        if let Some(words) = r.dials.as_deref_mut() {
+            words.enter(&orig_name, i == 0);
+        }
         r.component(c, true, names.vnext.as_deref_mut(), &orig_name)?;
     }
     // A members block's name is the component's that lists it, not a
@@ -434,6 +456,7 @@ fn walk(file: &mut File, mut r: Rewriter<'_>) -> R {
         r.component(block, false, names.vnext.as_deref_mut(), &orig_name)?;
     }
     if let Some(vn) = names.vnext.as_deref_mut() {
+        r.place(dials::Place::Fixed);
         r.rescope_vnext(vn)?;
     }
     Ok(())
@@ -457,6 +480,7 @@ struct Rewriter<'a> {
     defaults: Option<&'a calls::Defaults>,
     command: Option<&'a mut dyn FnMut(&str)>,
     targets: Option<local_ids::Targets<'a>>,
+    dials: Option<&'a mut dials::Words>,
 }
 
 /// The written types no declaration can be (`types` reads them first).
@@ -476,6 +500,13 @@ impl<'a> Rewriter<'a> {
             defaults: None,
             command: None,
             targets: None,
+            dials: None,
+        }
+    }
+
+    fn place(&mut self, place: dials::Place) {
+        if let Some(words) = self.dials.as_deref_mut() {
+            words.at(place);
         }
     }
 
@@ -531,8 +562,14 @@ impl<'a> Rewriter<'a> {
                 .map(|b| b.name.clone())
                 .chain(members.outer_names(false)),
         );
+        if let Some(words) = self.dials.as_deref_mut() {
+            words.states(true);
+        }
         for b in states {
             self.expr(&mut b.expr)?;
+        }
+        if let Some(words) = self.dials.as_deref_mut() {
+            words.states(false);
         }
         self.bind_callable(members.outer_names(true));
         self.bind(
@@ -548,7 +585,8 @@ impl<'a> Rewriter<'a> {
         }
         for res in resources {
             self.source(&res.source, res.span);
-            self.scope.rename_source(&mut res.source);
+            self.scope
+                .rename_source(&mut res.source, &res.args, res.span);
             // Over a list, the arguments and the key read the element.
             let inner = match &mut res.each {
                 Some(each) => {
@@ -682,6 +720,10 @@ impl<'a> Rewriter<'a> {
             self.scope.rename(Kind::Call, &mut owner, value.span)?;
             vn.field_defaults.insert((owner, field), value);
         }
+        for ((mut owner, field), most) in std::mem::take(&mut vn.byte_bounds) {
+            self.scope.rename(Kind::Call, &mut owner, Span::default())?;
+            vn.byte_bounds.insert((owner, field), most);
+        }
         for ((mut comp, fname), frag) in std::mem::take(&mut vn.fragments) {
             self.scope.rename(Kind::Component, &mut comp, frag.span)?;
             vn.fragments.insert((comp, fname), frag);
@@ -758,6 +800,7 @@ impl<'a> Rewriter<'a> {
                 }
             }
         }
+        self.place(dials::Place::Root);
         for p in &mut vn.previews {
             for opt in &mut p.options {
                 self.expr(&mut opt.value)?;
@@ -804,11 +847,11 @@ impl<'a> Rewriter<'a> {
         self.callable.truncate(mark);
     }
 
-    /// Whether the innermost binding of `t` is an action, prop or inject.
-    fn callable_t(&self) -> bool {
+    /// Whether the innermost binding of `name` is an action, prop or inject.
+    fn callable(&self, name: &str) -> bool {
         self.locals
             .iter()
-            .rposition(|l| l == "t")
+            .rposition(|l| l == name)
             .is_some_and(|i| self.callable[i])
     }
 
@@ -925,8 +968,13 @@ impl<'a> Rewriter<'a> {
                     if let Some(visit) = &mut self.command {
                         visit(name);
                     }
+                    if self.dials.is_some() {
+                        let declared = self.callable("setDial");
+                        let words = self.dials.as_deref_mut().expect("just seen");
+                        words.write(name, args, *span, declared);
+                    }
                     self.source(name, *span);
-                    self.scope.rename_source(name);
+                    self.scope.rename_source(name, &[], *span);
                     if self.targets.is_some()
                         && name == "focus"
                         && args.len() == 1
@@ -935,7 +983,9 @@ impl<'a> Rewriter<'a> {
                         continue;
                     }
                     for arg in args {
-                        if let Expr::Call(name, fields, at) = arg {
+                        if let (Expr::Call(name, fields, at), true) =
+                            (&mut *arg, self.dials.is_none())
+                        {
                             self.call(name, fields, *at, Some(*span))?;
                         } else {
                             self.expr(arg)?;
@@ -950,7 +1000,7 @@ impl<'a> Rewriter<'a> {
                     ..
                 } => {
                     self.source(source, *span);
-                    self.scope.rename_source(source);
+                    self.scope.rename_source(source, args, *span);
                     self.exprs(args)?;
                     if let Some(key) = key {
                         self.expr(key)?;
@@ -1171,13 +1221,22 @@ impl<'a> Rewriter<'a> {
                     self.style_list(&mut a.value)?;
                     continue;
                 }
-                "animation" | "-exact-exit-animation" => self.animation(&mut a.value, true)?,
+                "animation"
+                | "-exact-exit-animation"
+                | "::view-transition-new animation"
+                | "::view-transition-old animation" => self.animation(&mut a.value, true)?,
                 "animation-name" | "animationName" => self.animation(&mut a.value, false)?,
                 "animation-timeline" | "animationTimeline" => self.timeline(&mut a.value)?,
                 // `surface=name(args)`: the name is the drawing module's, not
                 // a function (types/checks.rs); only its arguments are Contract.
+                // A package's surface is a name `use` brings.
                 "surface" if tag == Some("canvas") => {
-                    if let Expr::Call(_, args, _) = &mut a.value {
+                    if let Expr::Call(name, args, _) = &mut a.value {
+                        if let Some(to) = self.scope.get(Kind::Call, name) {
+                            if self.scope.modules.contains(to) {
+                                *name = to.to_owned();
+                            }
+                        }
                         self.exprs(args)?;
                     }
                     continue;
@@ -1199,6 +1258,15 @@ impl<'a> Rewriter<'a> {
     fn expr(&mut self, e: &mut Expr) -> R {
         if self.targets.is_some() && self.private_target(e, false)? {
             return Err(local_ids::escape(e.span()));
+        }
+        if self.dials.is_some() {
+            let set = matches!(&*e, Expr::Call(name, ..) if name == "setDial")
+                && !self.callable("setDial");
+            let handler = self.callable("dial");
+            let words = self.dials.as_deref_mut().expect("just seen");
+            if set && words.written_as_value(e) || words.read(e, handler) {
+                return Ok(());
+            }
         }
         match e {
             Expr::Ident(name, span) => {

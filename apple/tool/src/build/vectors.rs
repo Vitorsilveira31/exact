@@ -1,12 +1,14 @@
 //! Vector data is baked before linking; only a reached SVG selects either archive.
 use super::*;
+use std::collections::BTreeSet;
 
 pub(super) fn swift(
     out: &Path,
     sdk: &str,
     triple: &str,
     development: bool,
-    [clips, gradients]: [bool; 2],
+    [clips, gradients, motion, loops]: [bool; 4],
+    colours: &BTreeSet<u8>,
     cache: &Path,
     host: Option<&mut Vec<String>>,
 ) -> Result<PathBuf> {
@@ -33,6 +35,20 @@ pub(super) fn swift(
         args.extend(strings(&["-D", "VECTOR_GRADIENTS"]));
         args.push(source("VectorGradients"));
     }
+    if motion {
+        args.extend(strings(&["-D", "VECTOR_MOTION", "-D", "VECTOR_DASHES"]));
+        args.extend(["VectorMotion", "VectorDashes"].map(source));
+    }
+    if loops {
+        args.extend(strings(&["-D", "VECTOR_LOOPS"]));
+        args.push(source("VectorLoops"));
+    }
+    if !colours.is_empty() {
+        let path = out.join("VectorSystemColours.swift");
+        fs::write(&path, system_colours::swift(colours))?;
+        args.extend(strings(&["-D", "VECTOR_SYSTEM_COLOURS"]));
+        args.push(path.display().to_string());
+    }
     if development {
         args.extend(strings(&["-D", "VECTOR_SEEDS"]));
     } else {
@@ -45,3 +61,7 @@ pub(super) fn swift(
     run_swift(&args, cache)?;
     Ok(archive)
 }
+
+#[cfg(test)]
+#[path = "vectors_tests.rs"]
+mod tests;

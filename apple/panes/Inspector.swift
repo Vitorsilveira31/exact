@@ -43,7 +43,7 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
       releaseSidebar()
       return false
     }
-    let frame = frames[0].union(frames[1])
+    let frame = splitFrame(self, frames)
     if traitCollection.horizontalSizeClass != .regular {
       // UIKit can publish compact traits before it collapses or the columns resize.
       if sidebar === primary && (!isCollapsed || frame.width > host.bounds.width.rounded(.up)) {
@@ -53,8 +53,10 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
       return false
     }
     let retained = sidebar === primary
+    defer { settlePane(self, frames, placed: retained) }
     let resize = view.frame != frame
     let width = primaryWidth(primary, width: frames[0].width, placing: resize || !retained)
+    tilePane(self)
     if retained, !resize, preferredPrimaryColumnWidth == width { return true }
     func apply() {
       if resize { view.frame = frame }
@@ -159,6 +161,9 @@ class DetailSplit: UISplitViewController, UISplitViewControllerDelegate {
       keepEditor(next.visit, sheet)
       let surface = sheet.presentationController?.containerView
       host.modals.retire(keeping: [])
+      // UIKit raises an exception when it lays out a visible bar whose title
+      // already belongs to the panel's bar.
+      sheet.setViewControllers([], animated: false)
       // UIKit can keep the emptied sheet onscreen past a nonanimated dismissal.
       if sheet.isBeingDismissed, let surface, !host.isDescendant(of: surface) {
         surface.isHidden = true
@@ -328,6 +333,11 @@ private func adjacentSplitColumns(_ frames: [CGRect]) -> Bool {
   return shared
 }
 
+private func splitFrame(_: some UIViewController, _ frames: [CGRect]) -> CGRect {
+  frames[0].union(frames[1])
+}
+private func tilePane(_: some UIViewController) {}
+private func settlePane(_: some UIViewController, _ frames: [CGRect], placed: Bool) {}
 private func preserveSidebarEdit<T: UIViewController>(_ primary: T) {}
 private func joinLayout(_: some UIView, _ change: () -> Void) { change() }
 

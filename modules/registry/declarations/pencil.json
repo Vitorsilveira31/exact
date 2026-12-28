@@ -1,0 +1,93 @@
+{
+  "enums": {
+    "PencilAction": [
+      "ignore",
+      "switchEraser",
+      "switchPrevious",
+      "showColorPalette",
+      "showInkAttributes",
+      "showContextualPalette",
+      "runSystemShortcut"
+    ],
+    "PencilPhase": [
+      "began",
+      "changed",
+      "ended",
+      "cancelled"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/pencil",
+  "operations": [],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "PencilGesture": {
+      "phase": {
+        "optional": false,
+        "type": "enum<began|changed|ended|cancelled>",
+        "wire": {
+          "kind": "named",
+          "name": "PencilPhase"
+        }
+      },
+      "preferredAction": {
+        "optional": false,
+        "type": "enum<ignore|switchEraser|switchPrevious|showColorPalette|showInkAttributes|showContextualPalette|runSystemShortcut>",
+        "wire": {
+          "kind": "named",
+          "name": "PencilAction"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "ios": [
+          "swift/Pencil.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_pencil_core"
+    }
+  },
+  "streams": {},
+  "targetRefusals": {
+    "android": "Use pencil-interaction only on iOS. Offer tool buttons on this host.",
+    "linux": "Use pencil-interaction only on iOS. Offer tool buttons on this host.",
+    "macos": "Use pencil-interaction only on iOS. Offer tool buttons on this host.",
+    "tvos": "Use pencil-interaction only on iOS. Offer tool buttons on this host.",
+    "web": "Use pencil-interaction only on iOS. Offer tool buttons on this host.",
+    "windows": "Use pencil-interaction only on iOS. Offer tool buttons on this host."
+  },
+  "version": "0.1.0",
+  "views": {
+    "pencil-interaction": {
+      "commands": [],
+      "doc": "",
+      "events": [
+        {
+          "doc": "",
+          "name": "doubleTap",
+          "payload": {
+            "kind": "named",
+            "name": "PencilGesture"
+          }
+        },
+        {
+          "doc": "",
+          "name": "squeeze",
+          "payload": {
+            "kind": "named",
+            "name": "PencilGesture"
+          }
+        }
+      ],
+      "grants": [],
+      "name": "pencil-interaction",
+      "props": [],
+      "slice": "core"
+    }
+  }
+}

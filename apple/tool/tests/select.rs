@@ -6,22 +6,26 @@ use std::{fs, path::Path, process::Command};
 #[test]
 fn select_uses_the_native_popup_and_resets_on_reuse() {
     probe(
-        "swift/Select.swift",
+        &[
+            "swift/Select.swift",
+            "swift/MenuConfiguration.swift",
+            "select-wheel/WheelSelect.swift",
+        ],
         "select/Probe.swift",
-        &["--fixed", "--live"],
+        &["--fixed", "--live", "--groups"],
     );
 }
 
 #[test]
 fn list_selection_reuses_cells_and_posts_once_per_row_crossing() {
     probe(
-        "list-selection/ListSelection.swift",
+        &["list-selection/ListSelection.swift"],
         "list/Cells.swift",
         &["--list"],
     );
 }
 
-fn probe(source: &str, test: &str, modes: &[&str]) {
+fn probe(sources: &[&str], test: &str, modes: &[&str]) {
     let apple = exact_apple_tool::root().join("apple");
     let dir = tempfile::tempdir().unwrap();
     let probe = dir.path().join("SelectProbe");
@@ -61,7 +65,7 @@ fn probe(source: &str, test: &str, modes: &[&str]) {
         .arg("-import-objc-header")
         .arg(header)
         .arg(scene)
-        .arg(apple.join(source))
+        .args(sources.iter().map(|source| apple.join(source)))
         .arg(apple.join("tool/tests").join(test))
         .arg("-o")
         .arg(&probe)

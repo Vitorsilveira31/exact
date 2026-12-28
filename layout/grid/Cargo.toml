@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-sort = { path = "../../kernel/sort" }
 exact-layout = { path = "../api" }
 
 [lints.rust]

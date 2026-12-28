@@ -47,7 +47,7 @@ component CopyButton:
     id: string
     source: string
   view:
-    button appearance="none" aria-label="Copy" title="Copy" class=CopyAction testId="copy":
+    button appearance="none" aria-label="Copy" title="Copy" class=CopyAction data-script="true" testId="copy":
       image "symbol:icon.copy" aria-hidden=true
         width="0.95rem"
         height="0.95rem"
@@ -109,7 +109,7 @@ component AgentPrompt:
             text "Paste this prompt into your coding agent." font-size="var(--text-sm)"
               line-height=1.4
               color="var(--color-text-secondary)"
-        button appearance="none" class=PromptCopyBtn testId="agent-prompt-copy":
+        button appearance="none" class=PromptCopyBtn data-script="true" testId="agent-prompt-copy":
           image "symbol:icon.copy" aria-hidden=true
             width="0.95rem"
             height="0.95rem"

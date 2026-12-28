@@ -123,6 +123,7 @@ type Controller<'a> = AuthSessionController<'a, Store, LoopbackHttpTransport>;
 
 fn config(idp: &TestIdp) -> AuthConfig {
     AuthConfig {
+        grant: Default::default(),
         issuer: idp.issuer().to_owned(),
         authorization_endpoint: format!("{}/oauth/authorize", idp.issuer()),
         token_endpoint: format!("{}/oauth/token", idp.issuer()),
@@ -130,6 +131,7 @@ fn config(idp: &TestIdp) -> AuthConfig {
         scopes: vec!["offline_access".into()],
         callback_uri: "notes://login/callback".into(),
         access_secret: ACCESS.into(),
+        token_request: None,
     }
 }
 

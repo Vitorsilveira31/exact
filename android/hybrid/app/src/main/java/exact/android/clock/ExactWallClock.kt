@@ -26,11 +26,11 @@ internal fun createWithWallClock(
     window: WindowSample, dark: Boolean, measurer: TextMeasurer, waker: AuthFenceWaker, context: Context?,
 ): Long {
     if (ROOT_SETTINGS) check(sharedApp != 0L) { "Persisted state requires a shared Android app session" }
-    val clock = ExactWallClock.sample()
+    val clock = ExactWallClock.sample(context)
     val version = context?.let { installedVersion(it) }
     val created = WallClockNative.create(
         plan, sharedApp, sid, primary, rooted, initialUrl, savedNav, kept, ibc,
-        window.width, window.height, window.font, window.top, window.right, window.bottom, window.left, dark,
+        window.width, window.height, window.font, window.top, window.right, window.bottom, window.left, window.preferences(dark),
         measurer, waker, clock.epochMs, clock.utcOffsetMinutes, clock.timeZone, preferredLanguages(clock.locale), clock.formatLocale,
         version?.first, version?.second,
     )
@@ -42,7 +42,7 @@ internal object WallClockNative {
     @JvmStatic external fun create(
         plan: ByteArray, sharedApp: Long, sid: Long, primary: Boolean, rooted: Boolean,
         initialUrl: String, savedNav: ByteArray?, kept: ByteArray?, ibc: ByteArray?,
-        width: Float, height: Float, font: WindowFont, top: Float, right: Float, bottom: Float, left: Float, dark: Boolean,
+        width: Float, height: Float, font: WindowFont, top: Float, right: Float, bottom: Float, left: Float, preferences: WindowPreferences,
         measurer: TextMeasurer, waker: AuthFenceWaker,
         epochMs: Double, utcOffsetMinutes: Double, timeZone: String, locale: String, formatLocale: String,
         version: String?, build: String?,
@@ -105,7 +105,7 @@ internal class ExactWallClock(
             context.registerReceiver(r, filter)
         }
         receiver = r
-        if (WATCH_OFFSET) watchOffset(owner, handleProvider, elapsedMs, onChanged)
+        if (WATCH_OFFSET) watchOffset(context, owner, handleProvider, elapsedMs, onChanged)
     }
 
     fun onPause() {
@@ -140,7 +140,7 @@ internal class ExactWallClock(
             if (destroyed || owner.isClosed()) return@post
             val h = handleProvider()
             if (h == 0L) return@post
-            val snapshot = sample(timeZone = resolveTimeZone(overrideZoneId))
+            val snapshot = sample(context, timeZone = resolveTimeZone(overrideZoneId))
             if (snapshot.refresh(h, elapsedMs())) onChanged()
         }
     }
@@ -182,6 +182,7 @@ internal class ExactWallClock(
 
         /** Capture the current wall-clock, time zone, and display/format locales. */
         fun sample(
+            context: Context?,
             epochMs: Long = System.currentTimeMillis(),
             timeZone: TimeZone = TimeZone.getDefault(),
             displayLocale: Locale = Locale.getDefault(Locale.Category.DISPLAY),
@@ -191,7 +192,7 @@ internal class ExactWallClock(
             utcOffsetMinutes = offsetMinutes(timeZone, epochMs),
             timeZone = timeZone.id ?: "",
             locale = normalizeLanguageTag(displayLocale),
-            formatLocale = normalizeLanguageTag(formatLocale),
+            formatLocale = formatTag(normalizeLanguageTag(formatLocale), formatLocale, context),
         )
     }
 }

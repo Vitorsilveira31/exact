@@ -1,4 +1,5 @@
-//! Kept credentials for one hostless test (LLP 1172.009 E5, E12).
+//! Kept credentials for one hostless test (LLP 1172.009 E5, E12): each test starts with its
+//! own empty store, which a reload keeps (LLP 1172.009.000 D6).
 use contract::SecretNames;
 use std::{cell::OnceCell, collections::BTreeMap, path::PathBuf};
 
@@ -36,6 +37,23 @@ impl Secrets {
 
     pub fn present(&self, name: &str) -> bool {
         self.store.contains_key(name)
+    }
+
+    pub fn read(&self, name: &str) -> Option<String> {
+        self.store.get(name).cloned()
+    }
+
+    /// Write `value`, or remove the item for `None`, unless the item no longer holds what the
+    /// call read (`seen`).
+    pub fn write(&mut self, name: &str, seen: Option<Option<&str>>, value: Option<&str>) -> bool {
+        if seen.is_some_and(|seen| self.store.get(name).map(String::as_str) != seen) {
+            return false;
+        }
+        match value {
+            Some(value) => self.store.insert(name.into(), value.into()),
+            None => self.store.remove(name),
+        };
+        true
     }
 
     pub fn signed_in(&self) -> Result<bool, String> {
@@ -120,4 +138,16 @@ fn a_request_is_signed_or_refused_as_the_account_door_does() {
         let filled = exact_auth_door::fill(headers, "seal", granted, read);
         assert_eq!(signed.err().map(|e| e.why), filled.err(), "{value:?}");
     }
+}
+
+#[test]
+fn a_write_after_another_writer_changed_the_item_changes_nothing() {
+    let mut secrets = Secrets::default();
+    assert!(secrets.write("k", Some(None), Some("[1]")));
+    assert!(!secrets.write("k", Some(None), Some("[2]")));
+    assert!(!secrets.write("k", Some(Some("[0]")), None));
+    assert_eq!(secrets.read("k").as_deref(), Some("[1]"));
+    assert!(secrets.write("k", Some(Some("[1]")), None));
+    assert!(secrets.write("k", None, Some("[3]")));
+    assert_eq!(secrets.read("k").as_deref(), Some("[3]"));
 }

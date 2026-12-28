@@ -10,6 +10,7 @@
 #[cfg(exact_field_defaults)]
 mod fields;
 mod mismatch;
+pub(crate) mod rows;
 mod strings;
 
 use exact_js_api::RuntimeFault;
@@ -634,8 +635,9 @@ fn min_elem_bytes(shape: Option<&Shape>) -> usize {
     }
 }
 
-struct ReplyWriter {
+struct ReplyWriter<'a> {
     out: Vec<u8>,
+    rows: Option<&'a mut dyn rows::RowReuse>,
     limit_bytes: usize,
     /// Fuel charges metered so far.
     steps: usize,
@@ -646,10 +648,11 @@ struct ReplyWriter {
     vm_charges: usize,
 }
 
-impl ReplyWriter {
+impl ReplyWriter<'_> {
     fn new(limit_bytes: usize) -> Self {
         Self {
             out: Vec::with_capacity(64.min(limit_bytes)),
+            rows: None,
             limit_bytes,
             steps: 0,
             pending_fuel: 0,
@@ -898,10 +901,10 @@ fn write_js_value(
                         return Err(e);
                     }
                 };
-                if let Err(e) = write_js_value(
+                if let Err(e) = rows::write_element(
                     vm,
                     elem,
-                    Some(inner),
+                    inner,
                     depth + 1,
                     out,
                     #[cfg(debug_assertions)]

@@ -1,8 +1,14 @@
 //! A provider that the build compiled into a library of its own (LLP 1172.008.003 D3).
-use super::{Context, Fields, Json, Package, Service};
-use interface::{Call, Interface, Text, VERSION};
+use super::{
+    later::Reply,
+    stream::{Outlet, Output},
+    Context, Fields, Json, Later, Package, Service,
+};
+use interface::{Call, Hook, Interface, Stream, Text, Window, VERSION};
 use std::{
     ffi::{c_void, CStr},
+    mem::ManuallyDrop,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -13,28 +19,36 @@ type Entry = unsafe extern "C" fn() -> *const Interface;
 #[path = "../../../../modules/rust-runtime/interface.rs"]
 mod interface;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 impl Package {
-    /// `file` is beside the program. No other folder can supply it.
-    pub fn library(bytes: &[u8], file: &str, build: u64) -> Result<Self, String> {
+    /// `file` is beside the program. No other folder can supply it. `window` finds the app's
+    /// window, for a provider that asks for it.
+    pub fn library(
+        bytes: &[u8],
+        file: &str,
+        build: u64,
+        window: Option<extern "C" fn() -> *mut c_void>,
+    ) -> Result<Self, String> {
         let program = std::env::current_exe().map_err(|e| e.to_string())?;
         let path = program.with_file_name(file);
-        Self::linked(bytes, move || Box::new(Library::new(path, build)))
+        Self::linked(bytes, move || Box::new(Library::new(path, build, window)))
     }
 }
 
 struct Library {
     path: PathBuf,
     build: u64,
+    window: Option<Window>,
     module: Option<Module>,
 }
 
 impl Library {
-    fn new(path: PathBuf, build: u64) -> Self {
+    fn new(path: PathBuf, build: u64, window: Option<Window>) -> Self {
         Self {
             path,
             build,
+            window,
             module: None,
         }
     }
@@ -65,7 +79,7 @@ impl Service for Library {
             self.module = Some(module.ok_or_else(refused)?);
         }
         let module = self.module.as_mut().ok_or("the module is not open")?;
-        module.call(context, operation, args)
+        module.call(context, operation, args, self.window)
     }
 }
 
@@ -100,7 +114,13 @@ impl Module {
         }
     }
 
-    fn call(&mut self, context: &Context, operation: &str, args: &Fields) -> Result<Json, String> {
+    fn call(
+        &mut self,
+        context: &Context,
+        operation: &str,
+        args: &Fields,
+        window: Option<Window>,
+    ) -> Result<Json, String> {
         let fields = serde_json::to_string(args).map_err(|e| e.to_string())?;
         let folder = match context.data_dir() {
             Ok(folder) => folder
@@ -108,19 +128,25 @@ impl Module {
                 .ok_or("a module needs a UTF-8 path to the app's data")?,
             Err(_) => "",
         };
-        let mut answer: Option<Result<String, String>> = None;
+        let stream = context.output.clone().map(stream);
+        let mut caller = Caller {
+            context,
+            answer: None,
+        };
         let call = Call {
             operation: Text::new(operation),
             fields: Text::new(&fields),
             folder: Text::new(folder),
             cancelled: Arc::as_ptr(&context.cancelled),
-            owner: (&raw mut answer).cast(),
+            owner: (&raw mut caller).cast(),
             reply,
+            later,
+            stream: stream.as_ref().map_or(std::ptr::null(), std::ptr::from_ref),
+            window,
         };
         // SAFETY: everything in `call` lives until the function returns.
         unsafe { (self.interface.call)(self.provider, &call) };
-        let text = answer.ok_or("the module gave no answer")??;
-        serde_json::from_str(&text).map_err(|e| e.to_string())
+        caller.answer.ok_or("the module gave no answer")?
     }
 }
 
@@ -131,13 +157,104 @@ impl Drop for Module {
     }
 }
 
+/// The program's side of the call that runs.
+struct Caller<'a> {
+    context: &'a Context,
+    answer: Option<Result<Json, String>>,
+}
+
+/// # Safety
+/// `text` lives until the function returns.
+unsafe fn answer(answered: bool, text: Text) -> Result<Json, String> {
+    let text = unsafe { text.get() };
+    match answered {
+        true => serde_json::from_str(text).map_err(|e| e.to_string()),
+        false => Err(text.into()),
+    }
+}
+
 /// # Safety
 /// `owner` and `text` are those of the call that runs.
 unsafe extern "C" fn reply(owner: *mut c_void, answered: bool, text: Text) {
-    unsafe {
-        let text = text.get().to_owned();
-        let answer = if answered { Ok(text) } else { Err(text) };
-        *owner.cast::<Option<Result<String, String>>>() = Some(answer);
+    unsafe { (*owner.cast::<Caller>()).answer = Some(answer(answered, text)) }
+}
+
+/// # Safety
+/// `owner` is that of the call that runs.
+unsafe extern "C" fn later(owner: *mut c_void) -> interface::Later {
+    let context = unsafe { (*owner.cast::<Caller>()).context };
+    let owner = context.reply().map(|later| Box::into_raw(Box::new(later)));
+    interface::Later {
+        owner: owner.map_or(std::ptr::null_mut(), <*mut Later>::cast),
+        cancelled,
+        give,
+    }
+}
+
+// SAFETY, for the two below: `owner` is that of `later`, and the library has not called `give`.
+unsafe extern "C" fn cancelled(owner: *mut c_void) -> bool {
+    unsafe { &*owner.cast::<Later>() }.cancelled()
+}
+
+unsafe extern "C" fn give(owner: *mut c_void, answered: bool, text: Text) {
+    let (later, answer) = unsafe { (Box::from_raw(owner.cast::<Later>()), answer(answered, text)) };
+    caught(|| later.give(answer));
+}
+
+/// The library releases `output`, which ends the stream if it was the last.
+fn stream(output: Arc<Output>) -> Stream {
+    Stream {
+        owner: Arc::into_raw(output).cast(),
+        send,
+        closed,
+        on_close,
+        release,
+    }
+}
+
+/// A panic in the program would end the process if it reached the library.
+fn caught<T>(call: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(call)).ok()
+}
+
+// SAFETY, for the four below: `owner` is that of `stream`, and the library has not released it.
+unsafe extern "C" fn send(owner: *const c_void, value: Text) -> bool {
+    let (output, text) = unsafe { (&*owner.cast::<Output>(), value.get()) };
+    // The page has no type for this record, so a value that JSON cannot carry fails the stream.
+    let value = serde_json::from_str(text).unwrap_or_else(|_| serde_json::json!({ "": null }));
+    caught(|| output.send(value)).unwrap_or(false)
+}
+
+unsafe extern "C" fn closed(owner: *const c_void) -> bool {
+    unsafe { &*owner.cast::<Output>() }.closed()
+}
+
+unsafe extern "C" fn on_close(owner: *const c_void, hook: Hook) {
+    let hook = Kept(hook);
+    unsafe { &*owner.cast::<Output>() }.on_close(Box::new(move || hook.run()));
+}
+
+unsafe extern "C" fn release(owner: *const c_void) {
+    let output = unsafe { Arc::from_raw(owner.cast::<Output>()) };
+    caught(|| drop(output));
+}
+
+/// Calls the hook once, also when the stream ends first.
+struct Kept(Hook);
+
+// SAFETY: the library's hook is `Send`.
+unsafe impl Send for Kept {}
+
+impl Kept {
+    fn run(self) {
+        let hook = ManuallyDrop::new(self);
+        unsafe { (hook.0.call)(hook.0.data, true) }
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        unsafe { (self.0.call)(self.0.data, false) }
     }
 }
 

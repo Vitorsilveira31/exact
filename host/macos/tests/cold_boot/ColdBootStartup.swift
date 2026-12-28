@@ -15,7 +15,10 @@ let macOpensStore = false
 let readsWindowContent = false
 let readsScreen = false
 let readsNativeChain = false
+let readsFullscreen = false
 let readsScreenReader = false
+let readsColorScheme = true
+extension WindowSource { func followDisplay() {} }
 
 private enum FirstLaunch: ExactLaunchDefaults, ExactQuitDelay {
   static func registrationDefaults() -> [String: Any] {
@@ -95,6 +98,7 @@ final class ExactWindow: NSWindow {
 typealias AppMenuBar = NSMenu
 func macMenuTitle(_ name: String) -> String { name }
 func macAppMenuTitle(_ verb: String) -> String { verb }
+@MainActor func addMacListDelete(to menu: NSMenu) {}
 @MainActor func addMacPlainPaste(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
@@ -138,7 +142,8 @@ func loadBundledPlan(_ data: NSData) -> NSData? {
   _ raw: UnsafeMutableRawPointer, _ width: Float, _ height: Float, _ font: Float,
   _ insets: ExactSafeAreaInsets, _ hasContent: Bool, _ content: ExactSafeAreaInsets,
   _ hasScreen: Bool, _ screen: ExactSafeAreaInsets, _ frames: UnsafePointer<ExactWindowFrames>?,
-  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool
+  _ hasScheme: Bool, _ dark: Bool, _ hasReader: Bool, _ reader: Bool,
+  _ fullscreen: Bool, _ display: UInt32
 ) -> Int32 {
   precondition(hasScheme)
   let view = Unmanaged<SessionView>.fromOpaque(raw).takeUnretainedValue()

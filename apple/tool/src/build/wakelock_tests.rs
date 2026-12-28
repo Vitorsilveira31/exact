@@ -1,0 +1,125 @@
+use super::*;
+use crate::build::{core_product::Own, BuildAction};
+use exact_plan::Plan;
+
+const PLAIN: &str = r#"{"app":{"id":"dev.exact.wake","name":"Wake"}}"#;
+const SCREEN: &str = r#"wakelock="screen""#;
+
+fn source(property: &str) -> String {
+    format!("component App\n  view\n    column {property}\n      text \"a\"\n")
+}
+
+fn select(plan: &Plan, action: BuildAction<'_>, standalone: bool) -> Result<Selected, String> {
+    let mut product = Selected::of(&action);
+    product.select_app_providers(plan, &serde_json::Value::Null, standalone)?;
+    Ok(product)
+}
+
+fn linked(selected: bool, prefix: &str) -> Result<(String, String, Vec<String>), String> {
+    let (mut header, mut registry, mut sources) = (String::new(), String::new(), Vec::new());
+    let mut product = Selected::of(&BuildAction::Link);
+    product.config.wakelock = selected;
+    product.link_screen_requests(prefix, &mut header, &mut registry, &mut sources)?;
+    let names = sources
+        .iter()
+        .map(|p| p.file_name().unwrap().to_str().unwrap().to_owned())
+        .collect();
+    Ok((header, registry, names))
+}
+
+#[test]
+fn the_reader_links_only_where_the_plan_binds_wakelock() {
+    assert_eq!(linked(false, "exact_session_").unwrap(), Default::default());
+    let (header, registry, sources) = linked(true, "exact_clock_shown_").unwrap();
+    assert!(header.contains("bool exact_clock_shown_wakelock(void *, ExactWakeRecord *);"));
+    assert!(registry.contains("let readWakelock = exact_clock_shown_wakelock"));
+    assert_eq!(sources, ["WakeCombiner.swift", "Wakelock.swift"]);
+    let error = linked(true, "exact_worker_").unwrap_err();
+    assert!(error.contains("workerEngine"), "{error}");
+}
+
+#[test]
+fn selection_follows_a_bound_wakelock() {
+    for (property, bound) in [
+        (SCREEN, true),
+        (r#"wakelock="none""#, true),
+        (r#"wakelock=(on ? "screen" : "none")"#, true),
+        ("", false),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App\n  state on = true\n  view\n    column {property}\n      text \"a\"\n"
+        ))
+        .unwrap();
+        assert_eq!(
+            exact_core_plan::wakelock_required(&plan),
+            bound,
+            "{property}"
+        );
+    }
+}
+/// P9: hello binds no `wakelock`, so it selects neither the holders nor the reader.
+#[test]
+fn hello_links_nothing_of_the_wake_result() {
+    let hello = contract::compile_path(&crate::root().join("apps/hello/app.contract")).unwrap();
+    let player = contract::compile(&source(SCREEN)).unwrap();
+    for (plan, selected) in [(&hello, false), (&player, true)] {
+        let product = select(plan, BuildAction::LinkOwn(Own::Core), true).unwrap();
+        assert_eq!(product.config.wakelock, selected);
+        let (header, registry, sources) =
+            linked(product.config.wakelock, "exact_session_").unwrap();
+        assert_eq!(sources.is_empty(), !selected);
+        assert_eq!(header.is_empty() && registry.is_empty(), !selected);
+    }
+    // An ordinary product is promoted to a per-app core; a shared archive refuses.
+    let ordinary = select(&player, BuildAction::Link, true).unwrap();
+    assert!(ordinary.is_core() && ordinary.config.wakelock);
+    assert!(select(&player, BuildAction::LinkOwn(Own::Seed), true).is_err());
+    assert!(select(&player, BuildAction::Link, false).is_err());
+}
+
+#[test]
+fn resident_refuses_a_bound_wakelock_before_launch() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(app.join("app.json"), PLAIN).unwrap();
+    std::fs::write(app.join("app.contract"), source(SCREEN)).unwrap();
+    let error = super::super::resident::Resident::preflight("wake", app).unwrap_err();
+    assert!(error.to_string().contains("wakelock"), "{error}");
+}
+
+/// The iOS check refuses `wakelock` exactly where the build would: a world or
+/// account-origin product, and refuses `orientationlock` there too.
+#[test]
+fn the_check_refuses_wakelock_where_the_build_links_no_reader() {
+    let keys = |manifest: &str, is_origin: bool, property: &str| {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+        let plan = contract::compile(&source(property)).unwrap();
+        let refusals = crate::admit::check_ios_plan(&plan, dir.path(), is_origin, true)
+            .err()
+            .unwrap_or_default();
+        refusals
+            .into_iter()
+            .filter_map(|r| r.key)
+            .filter(|k| k.starts_with("prop."))
+            .collect::<Vec<_>>()
+    };
+    let world = r#"{"app":{"id":"dev.exact.wake","name":"Wake"},"worlds":{"world":"exact-game-vector-swarm"}}"#;
+    assert!(keys(PLAIN, false, SCREEN).is_empty());
+    assert_eq!(keys(world, false, SCREEN), ["prop.wakelock"]);
+    assert_eq!(keys(PLAIN, true, SCREEN), ["prop.wakelock"]);
+    assert_eq!(
+        keys(PLAIN, true, r#"orientationlock="portrait""#),
+        ["prop.orientationlock"]
+    );
+    // Selection says the same for a product that is not standalone.
+    let plan = contract::compile(&source(SCREEN)).unwrap();
+    assert_eq!(
+        select(&plan, BuildAction::Link, false)
+            .map(drop)
+            .unwrap_err(),
+        exact_apple_stamp::classify::unlinked_wakelock(&plan)
+            .unwrap()
+            .1
+    );
+}

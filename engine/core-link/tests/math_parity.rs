@@ -91,7 +91,17 @@ fn cached_math_resolve_matches_static_math_table_including_wide_operands_and_env
     }
     let font = exact_core_link::DYNAMIC.styles.unwrap().font_math.unwrap();
     for (root, points) in [(10., 16.4), (24., 24.)] {
-        let reading = font(ids[1], 0., envs[0].viewport, root, 16.).unwrap();
+        let reading = font(
+            ids[1],
+            0.,
+            exact_core::layout_seam::FontBases {
+                viewport: envs[0].viewport,
+                root,
+                parent: 16.,
+                pane: &|| unreachable!(),
+            },
+        )
+        .unwrap();
         assert_eq!(reading.points, points);
         assert!(reading.reads_root && reading.reads_viewport);
     }

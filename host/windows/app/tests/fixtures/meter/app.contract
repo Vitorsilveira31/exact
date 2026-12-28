@@ -8,14 +8,18 @@ component App:
   state count = 1
   state spinning = false
   state stops = 0
+  state parts = 0
   state last = 9
   state beating = false
   state heard = ""
   state shot = ""
   state stills = 0
   resource turn = turns(step=count) when spinning as shape Reading else empty()
+  resource twin = turns(step=count) when spinning as shape Reading else empty()
   task follow key=turn.label:
     change(count_stops)
+  task compare key=turn.label == twin.label:
+    change(count_parts)
   resource beat = beats(last=last) when beating as shape number else empty()
   task listen key=beat:
     change(hear)
@@ -44,6 +48,9 @@ component App:
   action count_stops:
     if turn.label == "Stopped":
       stops = stops + 1
+  action count_parts:
+    if turn.label != twin.label:
+      parts = parts + 1
   action start_beats:
     beating = true
   action fail:
@@ -67,6 +74,7 @@ component App:
       button "More" press=more testId="more"
       button "Spin" press=spin testId="spin"
       text `${failed(turn) ? "No turns" : turn.label} of ${count}, ${stops} stops` testId="turn"
+      text `${twin.label}, parted ${parts} times` testId="twin"
       button "Beat" press=start_beats testId="beat"
       button "Fail" press=fail testId="fail"
       text (failed(beat) ? `Failed at ${last}` : `${beat} of ${last}, heard ${heard}`) testId="beats"
@@ -76,4 +84,4 @@ component App:
       button "Save" press=keep testId="save"
       text (failed(saved) ? "Not saved" : `${stills} shown`) testId="stills"
       if shot != "":
-        image shot load=loaded testId="shot"
+        image shot alt="Camera still" load=loaded testId="shot"

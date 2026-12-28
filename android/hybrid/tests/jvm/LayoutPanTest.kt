@@ -55,12 +55,13 @@ internal fun testCanvasMotion() {
     clip.children = intArrayOf(2)
     photo.children = intArrayOf(3)
     fun apply(id: Int, kind: Int = 0, depth: Int = 0, touch: Int = 0, scale: Float = 1f,
-              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1, truncate: Boolean = false, angle: Float = 0f) {
+              bezier: List<Float>? = null, tx: Float = 0f, timed: Int = 1, truncate: Boolean = false, angle: Float = 0f,
+              scaleY: Float = scale) {
         val buf = ByteBuffer.allocate(200).order(ByteOrder.LITTLE_ENDIAN)
         buf.putLong(1).putInt(1).put(0.toByte()).put(ByteArray(16))
         buf.putInt(0x4e544f4d).putInt(1)
         buf.putInt(id).putInt(kind).putInt(depth).putInt(touch)
-        buf.putFloat(tx).putFloat(0f).putFloat(scale)
+        buf.putFloat(tx).putFloat(0f).putFloat(scale).putFloat(scaleY)
         buf.putInt(if (bezier == null) 0 else timed)
         if (bezier == null) buf.put(ByteArray(24)) else repeat(timed.countOneBits()) {
             buf.putInt(6).putFloat(1f).putFloat(0f)
@@ -75,10 +76,10 @@ internal fun testCanvasMotion() {
     }
     requireThrows("negative depth") { apply(3, 12, -1) }
     scene.enableAccessibilityTracking()
-    for (policy in listOf(4, 7, 13, 22, 31)) {
+    for (policy in listOf(4, 7, 13, 22, 31, (20f.toBits() shl 1) or 31)) {
         apply(3, touch = policy, tx = 1f)
         check(handle.motion?.policy == policy)
-        check(handle.motion?.touch == (policy and 3))
+        check(handle.motion?.closed == listOf(0, PAN_ALL, PAN_Y, PAN_X)[policy and 3])
         handle.renderDirty = false
         photo.renderDirty = false
         apply(3, touch = policy, tx = 1f)
@@ -86,6 +87,13 @@ internal fun testCanvasMotion() {
         apply(3, touch = policy, tx = 2f)
         check(handle.motion?.tx == 2f && !handle.renderDirty && photo.renderDirty)
         check(!scene.gesturesChanged && !scene.axTopologyChanged)
+        if (policy == 31) {
+            photo.renderDirty = false
+            val narrow = (6f.toBits() shl 1) or policy
+            apply(3, touch = narrow, tx = 2f)
+            check(handle.motion?.policy == narrow)
+            check(!scene.gesturesChanged && !scene.axTopologyChanged && !handle.renderDirty && !photo.renderDirty)
+        }
         apply(3, touch = policy and 3, tx = 2f)
         check(handle.motion?.policy == (policy and 3))
         check(scene.gesturesChanged && scene.axTopologyChanged && handle.renderDirty)
@@ -94,7 +102,12 @@ internal fun testCanvasMotion() {
         requireThrows("invalid pan policy $policy") { apply(3, touch = policy) }
     }
     requireThrows("layout pan on a named handle") { apply(3, 12, 1, 7) }
-    requireThrows("bad scale") { apply(3, scale = Float.NaN) }
+    requireThrows("bad scale") { apply(3, scale = Float.NaN, scaleY = 1f) }
+    requireThrows("bad height scale") { apply(3, scaleY = Float.NaN) }
+    apply(3, scaleY = 0.5f)
+    check(handle.motion!!.run { scale == 1f && scaleY == 0.5f && hasScale })
+    apply(3)
+    check(handle.motion == null) { "A box at its own size needs no motion record" }
     val cubic = listOf(0.25f, -1f, 0.75f, 2f)
     requireThrows("missing translate percentages") {
         apply(3, bezier = cubic, timed = 1 or 8, truncate = true)
@@ -156,7 +169,7 @@ internal fun testCanvasMotion() {
     photo.flags = FLAG_PRESSABLE
     clip.width = photo.width
     apply(2, scale = 1.25f)
-    val sample = GestureController.TransformState().apply { scale = 1.25f }
+    val sample = GestureController.TransformState().apply { scale = 1.25f; scaleY = 1.25f }
     fun outer() = hitTestScene(scene, clip.id, { if (it == 2) sample else null }, 246f, 10f)
     check(outer().pressableId == 2)
     clip.clipEnabled = true
@@ -286,12 +299,30 @@ internal fun testLayoutPan(pan: Int, release: Int, cancel: Int) {
     fun target(x: Float, y: Float) = hit().choosePan(scene, 0, x, y)
 
     val control = node(4, chart.id).apply { kind = KIND_NATIVE_VIEW }
-    check(hasLayoutPan(scene, control.id, 0, 30f, 2f))
-    check(!hasLayoutPan(scene, control.id, 0, 2f, -30f))
-    check(!hasLayoutPan(scene, control.id, control.id, 30f, 2f))
+    check(target(30f, 2f)?.id == chart.id)
+    check(target(2f, -30f) == null)
+    val isolated = hitTestScene(scene, control.id, { null }, 40f, 40f)
+    check(isolated.choosePan(scene, control.id, 30f, 2f) == null)
     chart.children = SceneNode.EMPTY_INTS
     scene.nodes.remove(control.id)
 
+    chart.motion = motion((20f.toBits() shl 1) or 31)
+    check(target(30f, 2f)?.id == sheet.id)
+    val down = hit()
+    list.flags = 0
+    val fresh = hit()
+    check(!fresh.keepPanStart(down))
+    check(hit().keepPanStart(fresh))
+    list.flags = FLAG_SCROLLS
+    val scaled = GestureController.TransformState().apply { scale = 0.5f; scaleY = 0.5f }
+    fun painted(x: Float) = hitTestScene(scene, 0, { if (it == list.id) scaled else null }, x, 80f)
+        .choosePan(scene, 0, 84f, 0f)?.id
+    check(painted(69f) == chart.id && painted(71f) == sheet.id)
+    scaled.rotateDeg = 90f
+    check(painted(69f) == chart.id && painted(71f) == sheet.id)
+    val edge = hitTestScene(scene, 0, { null }, 20f, 40f)
+    chart.motion = motion(31)
+    check(edge.choosePan(scene, 0, 84f, 0f)?.id == chart.id)
     val horizontal = checkNotNull(target(30f, 2f))
     check(horizontal.id == chart.id && hit().choose(scene, 30f, 2f).nodeId == 0)
     check(target(2f, -30f) == null && hit().choose(scene, 2f, 30f).nodeId == list.id)

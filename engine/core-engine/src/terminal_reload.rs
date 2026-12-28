@@ -23,6 +23,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             open_modals: Vec::new(),
             settled_resources: Vec::new(),
             surface,
+            mode: 0,
         };
         let (boot_inits, _) = self.open_with_terminal_carry(url, &carry)?;
         Ok(boot_inits)
@@ -38,7 +39,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .refresh_terminal_sources(sources)
             .map_err(|e| format!("terminal source refresh failed: {e:?}"))?;
         if changed {
-            self.view.status.changed(false);
+            self.publish_turn(false);
         }
         Ok(changed)
     }
@@ -64,6 +65,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 open_modals: Vec::new(),
                 settled_resources: Vec::new(),
                 surface,
+                mode: 0,
             });
         let mut staged = self.construct_terminal_sibling(new_plan, next_id)?;
         let current_url = if self.url.is_empty() { "/" } else { &self.url };
@@ -96,7 +98,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn construct_terminal_sibling(&self, plan: Plan, id: u64) -> Result<Self, String> {
         Self::build_shell(
-            Admitted::new(plan, self.links)?,
+            Admitted::new(plan, *self.admitted.links())?,
             id,
             |_| self.window.sibling(),
             self.host.sibling(),
@@ -118,18 +120,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let inputs = self
             .host
             .session_inputs(self.view.scene.session(), &self.window);
+        let split_geom = self.window.split_geometry();
         let (mut session, boot_inits, report) = self.admitted.boot_terminal_with_carry(
             inputs,
             self.window.viewport,
             &canonical,
             0.,
+            split_geom,
             carry,
         )?;
-        let Some((canonical, entries)) = routing::projection::<DATA, ROUTES, SELECT>(
-            &self.plan,
-            &session,
-            self.window.split_geometry(),
-        ) else {
+        let Some((canonical, entries)) =
+            routing::projection::<DATA, ROUTES, SELECT>(&self.plan, &session, split_geom)
+        else {
             self.closed = after(self.closed.take(), session.take_layout_retirement());
             return Err(format!(
                 "{canonical} launches at a location the table refuses"
@@ -137,8 +139,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let writes = journal::initial_writes(&self.plan, &session);
         self.view.entries = entries;
+        session.pane_requests_projected();
         #[cfg(any(exact_wakelock, feature = "development"))]
         self.wake.open();
+        #[cfg(any(exact_window_requests, feature = "development"))]
+        self.open_window_requests();
         #[cfg(any(exact_orientationlock, feature = "development"))]
         self.orientation.open();
         self.session = Some(session);

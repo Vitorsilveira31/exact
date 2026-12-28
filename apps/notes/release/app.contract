@@ -76,7 +76,7 @@ component Notes:
   action save:
     if editing && title.trim() != "" && !pending(saved):
       triedSave = true
-      write saved = notes.put(Note(id=opened, title=title, updatedAt=(wall.epochAtZero + performanceNow())))
+      write saved = notes.set(opened, title=title, updatedAt=(wall.epochAtZero + performanceNow()))
   action closeEditor:
     triedSave = false
     owner = ""

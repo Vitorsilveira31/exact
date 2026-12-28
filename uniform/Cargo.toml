@@ -1,0 +1,19 @@
+# The uniform renderer (LLP 1172.023.007): the scene's display list drawn the same on
+# every device. Its own link unit: an app that keeps the platform's drawing links none of it.
+[package]
+name = "exact-uniform"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+publish = false
+
+[dependencies]
+base64 = "0.23"
+exact-uniform-text = { path = "text" }
+exact-gpu-device = { path = "../gpu/device" }
+exact-painted = { path = "../painted" }
+exact-scene = { path = "../scene" }
+exact-vector = { path = "../vector" }
+
+[dev-dependencies]
+exact-layout = { path = "../layout/api" }

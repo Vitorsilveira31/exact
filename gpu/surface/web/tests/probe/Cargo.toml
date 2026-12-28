@@ -1,0 +1,13 @@
+# The surface of surface-browser.test.mjs, which copies it out of the checkout and writes ENGINE.
+[workspace]
+
+[package]
+name = "probe-view"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+exact-gpu-surface = { path = "ENGINE/gpu/surface" }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.130"

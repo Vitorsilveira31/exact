@@ -363,6 +363,7 @@ A game that selects only modules other games select changes `shaders.tsv`'s line
 modules (cases, games and requests), adds its lines to `bundles.tsv` and
 `metal-bundles.tsv`, and changes nothing else. A new module or pipeline also changes
 `pipelines.tsv`, `layouts.tsv`, `sets.tsv` and both platforms' preflight and parity. The
-hourly rows `gpu-game-shader-census`, `-bake`, `-bundles` and `-parity` then pass on Linux,
-and `gpu-game-shader-metal`, `-metal-parity` and `-metal-pairs` on a Mac once its two
-commands have refreshed the Metal ledgers.
+hourly rows `gpu-game-shader-bake`, `-bundles` and `-parity` then pass on Linux. The rows
+`gpu-game-shader-metal`, `-metal-parity` and `-metal-pairs` on a Mac, and
+`gpu-game-shader-census` everywhere, pass once the Mac's two commands have refreshed the
+Metal ledgers.

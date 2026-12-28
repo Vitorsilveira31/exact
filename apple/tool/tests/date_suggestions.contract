@@ -1,0 +1,27 @@
+component App:
+  state day = "2026-03-12"
+  state history: string[] = ["2026-03-08", "2026-03-12"]
+  state inputs = 0
+  state changes = 0
+  state limited = true
+  action record(value: string):
+    inputs = inputs + 1
+  action choose(value: string):
+    day = value
+    changes = changes + 1
+  action sync:
+    history = ["2026-03-08", "2026-03-12", "2026-03-15"]
+  action unlock:
+    limited = false
+  task arrival when changes == 1:
+    after(4000, sync)
+  task release when changes == 2:
+    after(4000, unlock)
+  view:
+    column padding=80 gap=20:
+      input type="date" list="days" -exact-list-only=limited value=day input=record change=choose aria-label="Day"
+      datalist id="days":
+        for d in history key=d:
+          option value=d
+        option value="2026-03-15" disabled=true
+      text `Picked ${day} (${inputs}/${changes})`

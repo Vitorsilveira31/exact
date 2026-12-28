@@ -329,7 +329,8 @@ extension ExactMacAppDelegate {
       guard movedFocus, !dropped, drops.dropCount == i + 1,
         field.activeEditor?.string == (i == 0 ? "Landmark" : "draft")
       else { fatalError("drop followed focus away from \(name)") }
-      deliver(HeldDrag(window, at: position), name)
+      // `maxlength=5` leaves room for the name alone.
+      deliver(HeldDrag(window, at: position), name + " past the limit")
       guard let editor = window.firstResponder as? NSTextView, editor.string == name else {
         fatalError("missing native \(name) draft")
       }

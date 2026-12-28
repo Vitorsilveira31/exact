@@ -152,7 +152,7 @@ component App:
           text "Active Workout 12:34"
           button press=toggleMini testId="mini-close":
             text "StopMini"
-      row role="tablist" tab-bar-minimize=minimize testId="tabs" display=(current.name == "detail" ? "none" : "flex") height=56:
+      row role="tablist" tab-bar-minimize=minimize toolbarPlacement=(miniVisible ? "sidebar-adaptable" : "") testId="tabs" display=(current.name == "detail" ? "none" : "flex") height=56:
         button role="tab" aria-controls="panel-workout" aria-selected=(nav.tab == "workout") press=pick("workout") testId="tab-workout" flex=1:
           image "symbol:home" width=22 height=22
           text "Workout"
@@ -481,7 +481,7 @@ component App:
 
         let bar =
             portable_tab_bar(&session).expect("root symbol tablist must publish Table::TabBar");
-        assert_eq!(bar.minimize, 2);
+        assert_eq!((bar.minimize, bar.adaptive), (2, 1));
         assert_eq!(bar.item_count, 3);
         assert_eq!(bar.selected_index, 0);
         assert_eq!(bar.hidden, 0);
@@ -561,7 +561,7 @@ component App:
         ));
         scene.apply(&session.take_and_acknowledge_delta().unwrap());
         let bar3 = portable_tab_bar(&session).expect("tab bar after accessory unmount");
-        assert_eq!(bar3.minimize, 1);
+        assert_eq!((bar3.minimize, bar3.adaptive), (1, 0));
         assert_eq!(
             scene.nodes[&bar.node].flags & exact_android::FLAG_TAB_BAR != 0,
             cfg!(feature = "material-tabs")
@@ -860,5 +860,77 @@ component App:
         assert!(session.press(session.snapshot().header.revision, id, generation, 10));
         session.take_and_acknowledge_delta().unwrap();
         assert_eq!(tab(&session, me), ("Account", true));
+    }
+
+    #[test]
+    fn a_tab_says_that_it_or_its_bar_is_inert() {
+        let plan = contract::compile(
+            r##"
+routes nav:
+  tab home "/"
+  tab me "/me"
+component App:
+  state off = "none"
+  action turn(what: string):
+    off = what
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
+                button press=turn("tab"):
+                  text "One"
+                button press=turn("bar"):
+                  text "All"
+                button press=turn("none"):
+                  text "None"
+      column inert=(off == "bar"):
+        row role="tablist" height=50:
+          button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
+            image "symbol:home"
+            text "Home"
+          button role="tab" inert=(off == "tab") aria-controls="panel-me" aria-selected=(nav.tab == "me") press=pick("me"):
+            image "symbol:person"
+            text "Me"
+"##,
+        )
+        .unwrap();
+        let mut session = Session::boot(
+            &plan.encode(),
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        session.take_and_acknowledge_delta().unwrap();
+        let bar = portable_tab_bar(&session).expect("tab bar projects");
+        let tabs = session.snapshot().item(bar.node).unwrap().children.clone();
+        let inert = |session: &Session| {
+            tabs.iter()
+                .map(|&id| {
+                    let (item, _) = session
+                        .snapshot()
+                        .row::<exact_scene::TabBarItem>(id)
+                        .unwrap();
+                    item.flags & (1 << 4) != 0
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(inert(&session), [false, false]);
+        for (button, want) in [
+            ("One", [false, true]),
+            ("All", [true, true]),
+            ("None", [false, false]),
+        ] {
+            let (id, generation) = find_by_text(&session, button);
+            assert!(session.press(session.snapshot().header.revision, id, generation, 10));
+            session.take_and_acknowledge_delta().unwrap();
+            assert_eq!(inert(&session), want, "{button}");
+        }
     }
 }

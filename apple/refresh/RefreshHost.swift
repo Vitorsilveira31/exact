@@ -40,8 +40,15 @@ final class RefreshHost: NSObject {
     var refreshing: Bool
     var hasHandler: Bool
     var pendingBeginRefreshing: Bool = false
+    var heldGeneration: UInt32?
+    var restTimer: Timer?
     var awaitingPullTurn: Bool = false
     var awaitingTurnTarget: UInt64 = 0
+
+    var moving: Bool {
+      guard let scroll, scroll.window != nil else { return false }
+      return scroll.isDragging || scroll.isDecelerating
+    }
 
     init(scroll: UIScrollView, refreshing: Bool, hasHandler: Bool) {
       self.scroll = scroll
@@ -88,6 +95,7 @@ final class RefreshHost: NSObject {
   }
 
   private func teardown(_ entry: Entry, keepingDisplay: Bool = false) {
+    entry.restTimer?.invalidate()
     entry.control.host = nil
     nodeByControl.removeValue(forKey: ObjectIdentifier(entry.control))
     entry.control.removeTarget(self, action: #selector(handleValueChanged(_:)), for: .valueChanged)
@@ -126,6 +134,7 @@ final class RefreshHost: NSObject {
         scroll.alwaysBounceVertical = true
       }
       if wantRefreshing {
+        entry.heldGeneration = nil
         entry.awaitingPullTurn = false
         if !entry.refreshing {
           entry.refreshing = true
@@ -137,12 +146,8 @@ final class RefreshHost: NSObject {
         entry.refreshing = false
         entry.pendingBeginRefreshing = false
         entry.awaitingPullTurn = false
-        if entry.control.isRefreshing {
-          entry.control.endRefreshing()
-        }
-      } else if !entry.awaitingPullTurn && entry.control.isRefreshing {
-        entry.control.endRefreshing()
       }
+      endIfIdle(entry)
       return
     }
     if let previous = entries.removeValue(forKey: id) {
@@ -214,9 +219,7 @@ final class RefreshHost: NSObject {
     for entry in entries.values
     where entry.awaitingPullTurn && completedPostedTurn >= entry.awaitingTurnTarget {
       entry.awaitingPullTurn = false
-      if !entry.refreshing && entry.control.isRefreshing {
-        entry.control.endRefreshing()
-      }
+      endIfIdle(entry)
     }
   }
 
@@ -250,11 +253,48 @@ final class RefreshHost: NSObject {
     }
   }
 
+  // Removing the spinner's inset during a drag or bounce moves the rows under the finger.
+  private func endIfIdle(_ entry: Entry) {
+    guard !entry.refreshing, !entry.awaitingPullTurn, entry.heldGeneration == nil,
+      entry.control.isRefreshing, !waitForRest(entry)
+    else { return }
+    entry.control.endRefreshing()
+  }
+
+  private func waitForRest(_ entry: Entry) -> Bool {
+    guard entry.moving else { return false }
+    guard entry.restTimer == nil else { return true }
+
+    // Default mode skips tracking. Deceleration can outlast tracking, so check again.
+    let timer = Timer(fire: Date(), interval: 0.05, repeats: true) {
+      [weak self, weak entry] timer in
+      MainActor.assumeIsolated {
+        guard let self, let entry else { return timer.invalidate() }
+        guard !entry.moving else { return }
+        timer.invalidate()
+        entry.restTimer = nil
+        let generation = entry.heldGeneration
+        entry.heldGeneration = nil
+        if let generation,
+          self.sessionView?.snapshot?.node(entry.control.nodeId)?.generation == generation
+        {
+          self.handleValueChanged(entry.control)
+        } else {
+          self.endIfIdle(entry)
+        }
+      }
+    }
+    entry.restTimer = timer
+    RunLoop.main.add(timer, forMode: .default)
+    return true
+  }
+
   @objc private func handleValueChanged(_ control: UIRefreshControl) {
     guard let id = nodeByControl[ObjectIdentifier(control)],
-      let entry = entries[id],
-      entry.control === control,
-      entry.hasHandler,
+      let entry = entries[id], entry.control === control, entry.heldGeneration == nil
+    else { return }
+    guard !entry.awaitingPullTurn, !entry.refreshing else { return }
+    guard entry.hasHandler,
       let scroll = entry.scroll,
       let session = sessionView,
       session.views[id] === scroll,
@@ -264,26 +304,20 @@ final class RefreshHost: NSObject {
       node.flags & SceneFlag.disabled == 0,
       let target = snapshot.nativeTarget(id)
     else {
-      if let id = nodeByControl[ObjectIdentifier(control)],
-        let entry = entries[id],
-        entry.control === control,
-        entry.refreshing
-      {
-        return
-      }
-      if control.isRefreshing { control.endRefreshing() }
+      endIfIdle(entry)
       return
     }
-    guard !entry.awaitingPullTurn, !entry.refreshing else { return }
+    if waitForRest(entry) {
+      entry.heldGeneration = node.generation
+      return
+    }
     entry.awaitingPullTurn = true
     let scheduledBefore = scheduledPostedTurns
     entry.awaitingTurnTarget = scheduledBefore &+ 1
     let posted = session.nativeInput(target, .refresh, reportError: false)
     if !posted {
       entry.awaitingPullTurn = false
-      if !entry.refreshing && control.isRefreshing {
-        control.endRefreshing()
-      }
+      endIfIdle(entry)
       return
     }
     if entry.awaitingPullTurn && scheduledPostedTurns > scheduledBefore {

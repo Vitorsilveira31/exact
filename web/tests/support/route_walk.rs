@@ -133,8 +133,9 @@ struct Reading {
 
 #[cfg(debug_assertions)]
 fn index_law(routes: usize, visits: u64) -> Result<(), String> {
-    let bound = 12 * routes as u64;
-    ((12 * routes as u64 - 5..=bound).contains(&visits))
+    // The index is built once, and each pass over the documents looks its route up in it.
+    let bound = 18 * routes as u64;
+    ((bound - 8..=bound).contains(&visits))
         .then_some(())
         .ok_or_else(|| format!("{routes} routes visited {visits} index nodes, limit {bound}"))
 }

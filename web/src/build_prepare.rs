@@ -111,12 +111,23 @@ pub(crate) fn prepare_for(
         }
         resolve(path)
     };
-    // Check references in arms excluded by the caller's arguments before emitting the pruned plan.
-    if let Some(unpruned) = source.1.unpruned() {
+    // Check references in arms excluded by the caller's arguments before emitting the pruned plan,
+    // and likewise in what the publisher leaves out once it knows the release's own answers.
+    let settles = || {
+        let (admitted, _) = source.1.admitted_manifest()?;
+        let mut plan = source.0.clone();
+        lower_plan(&mut plan, admitted, true).ok()?;
+        known_values::decides(&plan).then_some(source)
+    };
+    let publishes = !options.development && !census.check_only;
+    if let Some(unpruned) = (source.1.unpruned()).or_else(|| publishes.then(settles)?) {
         let outer_fit = census.embed.is_some();
+        let assets = census.asset_cache.clone();
         let mut check = |unpruned| {
             let mut census = census::Census::default();
             census.check_only = true;
+            // Files that the last build published need no new check.
+            census.asset_cache.clone_from(&assets);
             census.outer_fit = outer_fit;
             prepare_for(
                 options,
@@ -130,6 +141,9 @@ pub(crate) fn prepare_for(
             )
         };
         if let Err(errors) = check(unpruned) {
+            if source.1.unpruned().is_none() {
+                return Err(errors);
+            }
             // The page can depend on state that its emitted plan has outside the condition.
             let mut lifted = unpruned.clone();
             bindings::lift_constant_arms(&mut lifted.0);
@@ -137,11 +151,13 @@ pub(crate) fn prepare_for(
         }
     }
     let mut router_cache = plan::RouterCache::default();
+    let mut faces = assets::Faces::new(!(census.check_only || options.development));
     let mut prepare = |census: &mut census::Census, entries| {
         prepare_inner(
             options,
             census,
             &mut router_cache,
+            &mut faces,
             recording,
             entries,
             drawing_transport,
@@ -168,6 +184,8 @@ pub(crate) fn prepare_for(
             "The navigation bindings emitted no cold activation".into()
         };
         census.check_only = previous.check_only;
+        census.offline = previous.offline;
+        census.surfaces = previous.surfaces;
         census.outer_fit = previous.outer_fit;
         census.prepare_requests = previous.prepare_requests;
         census.asset_cache = previous.asset_cache;
@@ -203,7 +221,9 @@ pub(crate) fn prepare_for(
                     let (manifest, _) = map.admitted_manifest().expect("a published manifest");
                     admission::auth::lower(&mut plan, &manifest.json);
                     let auth = contract::web_auth(&manifest.json).ok().flatten();
-                    (Box::new(plan), auth)
+                    let streams = map.event_streams().into_iter().flatten();
+                    let streams = streams.map(|(name, _)| name.to_string()).collect();
+                    (Box::new(plan), auth, streams)
                 });
             }
             Ok(prepared)
@@ -221,6 +241,14 @@ pub(crate) fn prepare_for(
             }
             errors.sort_by(|a, b| {
                 (&a.id, &a.message, &a.actual).cmp(&(&b.id, &b.message, &b.actual))
+            });
+            // Each element that uses a line reports what is wrong with it.
+            let mut told = std::collections::BTreeSet::new();
+            errors.retain(|d| {
+                let place = d.range.as_ref();
+                place.is_none_or(|at| {
+                    told.insert((d.id.clone(), d.message.clone(), at.file.clone(), at.start))
+                })
             });
             Err(errors)
         }

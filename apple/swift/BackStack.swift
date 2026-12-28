@@ -9,6 +9,11 @@ extension SessionView {
     return current
   }
 
+  /// The page that a push or a pop can start from. A zoom goes on from where it is.
+  func movableTop(_ nav: UINavigationController) -> UIViewController? {
+    settledTop(nav) ?? zoomingTop(nav)
+  }
+
   func stagePop(
     _ stack: [UIViewController], on nav: UINavigationController, from current: UIViewController,
     outlet: UInt32
@@ -23,7 +28,8 @@ extension SessionView {
   func columnStack(
     _ stack: [UIViewController], on nav: UINavigationController, column: UInt32
   ) -> [UIViewController] {
-    column == 1 ? searchDetailStack(nav, stack) ?? stack : stack
+    let stack = withChoices(stack, on: nav)
+    return column == 1 ? searchDetailStack(nav, stack) ?? stack : stack
   }
 
   func singlePush(_ stack: [UIViewController], on nav: UINavigationController) -> UIViewController?
@@ -70,7 +76,8 @@ extension SessionView {
     {
       before.append(from)
     }
-    interactiveDivergedNavs[navId] = modalTopmost && desiredStack == before ? nil : coordId
+    let same = desiredStack == before.filter { routePage($0) === $0 }
+    interactiveDivergedNavs[navId] = modalTopmost && same ? nil : coordId
     let pending =
       modal ? \SessionView.interactiveReconcileModals : \SessionView.interactiveReconcileOutlets
     guard self[keyPath: pending][key] != coordId else { return }
@@ -102,9 +109,7 @@ extension SessionView {
     UIView.performWithoutAnimation {
       try? presentEntries(animatePush: false)
       #if BACK_GUARDS
-        if backGuardsActive, let entries = snapshot?.entries {
-          entries.withUnsafeBufferPointer { applyBackGuards($0) }
-        }
+        if backGuardsActive, let entries = snapshot?.entries { applyBackGuards(entries) }
       #endif
       #if NAV_CHROME
         applyNavigationChrome(changed: true, coverage: [])
@@ -191,3 +196,5 @@ extension SessionView {
     runPosted()
   }
 }
+
+private func zoomingTop(_: some UINavigationController) -> UIViewController? { nil }

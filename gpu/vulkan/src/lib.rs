@@ -27,6 +27,8 @@ pub use cache::{PIPELINE_CACHE_LIMIT, PipelineCacheReport, read_saved_pipeline_c
 #[cfg(any(feature = "runtime-creation", feature = "borrowed-presentation"))]
 pub use ffi::VulkanBinding;
 #[cfg(target_os = "android")]
+pub use ffi::layer_memory::LayerMemory;
+#[cfg(target_os = "android")]
 pub use ffi::pacing::{AndroidUpdateSource, AndroidWindow};
 #[cfg(feature = "runtime-creation")]
 pub use ffi::provider::VulkanProvider;
@@ -171,6 +173,9 @@ pub struct GraphicsQueue<M: Mode> {
     cache: PipelineCacheReport,
     /// The kept compile threads and what warms a thread.
     launch: resources::Launch<M::Warmth>,
+    /// The memory of each texture that a later frame creates in memory of its own.
+    #[cfg(target_os = "android")]
+    layer_memory: BTreeMap<u32, LayerMemory>,
 }
 
 impl VulkanDevice {
@@ -277,6 +282,8 @@ impl<M: Mode> GraphicsQueue<M> {
             counters: Counters::default(),
             cache: Default::default(),
             launch,
+            #[cfg(target_os = "android")]
+            layer_memory: BTreeMap::new(),
         })
     }
 
@@ -425,6 +432,23 @@ impl<M: Mode> GraphicsQueue<M> {
         self.launch.registered(&self.cx, entries, self.cache.loaded);
         self.shaders.extend(staged);
         Ok(())
+    }
+
+    /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
+    /// one level and one sample, the format `Rgba8Unorm`, and no use but as an attachment.
+    #[cfg(target_os = "android")]
+    pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
+        self.layer_memory.insert(texture.index, memory.clone());
+    }
+
+    /// Waits until the GPU has done every frame that was submitted, or the device is lost.
+    pub fn finish(&mut self) {
+        while self.loss.is_none() && !self.flight.is_empty() {
+            match self.wait_oldest() {
+                Ok(()) => self.settle(),
+                Err(reason) => self.mark_lost(reason),
+            }
+        }
     }
 
     pub fn profile(&self) -> Profile {

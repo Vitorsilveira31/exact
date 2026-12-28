@@ -60,16 +60,11 @@ impl ViewObserver for Lease {
             {
                 lease.coverage = true;
                 lease.refresh = true;
-                lease.points.clear();
-                lease.point_bytes = 0;
-                return;
+                break;
             }
         }
-        if changed {
+        if changed && !lease.coverage {
             update_tickets(lease, collection, tickets);
-        }
-        if lease.coverage {
-            return;
         }
         let Some((_, batch)) = commit else { return };
         let order = [&ordered_bytes(id, 2)[..], &lease.selection.1].concat();
@@ -121,8 +116,6 @@ fn update_tickets(lease: &mut Lease, collection: &Collection<'_>, tickets: &Tick
         {
             lease.refresh = true;
             lease.coverage = true;
-            lease.points.clear();
-            lease.point_bytes = 0;
         }
     }
 }
@@ -185,6 +178,8 @@ impl Lease {
         }
         let body = match value {
             None => Body::Deleted,
+            // The window is read again; only where its rows went still counts.
+            Some(_) if self.coverage => Body::Gather,
             Some(bytes) => {
                 let size = bytes.len() + fields.iter().flatten().map(Vec::len).sum::<usize>();
                 if self.point_bytes + size <= super::run::BYTE_CAP {

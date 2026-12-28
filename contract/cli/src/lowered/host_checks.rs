@@ -1,0 +1,220 @@
+//! What a host refuses in the source, before the view is lowered.
+
+use super::*;
+
+/// The attribute's value if it is a literal string.
+pub(crate) fn word<'a>(attrs: &'a [contract_syntax::Attr], name: &str) -> Option<&'a str> {
+    match &attrs.iter().rev().find(|a| a.name == name)?.value {
+        contract_syntax::Expr::Str(s, _) => Some(s),
+        _ => None,
+    }
+}
+
+/// A host pairs a selection action with the editor before it, because the scene carries no authored
+/// ids (LLP 1253.001 D1).
+pub(super) fn selection_actions(
+    file: &File,
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::{Expr, Node};
+    let edits_plain_text = |tag: &str, words: &[Expr], attrs: &[contract_syntax::Attr]| {
+        let kind = attrs.iter().rev().find(|a| a.name == "type");
+        contract_syntax::edits_text(contract_syntax::payload_control(tag, attrs))
+            && kind.is_none_or(|a| {
+                matches!(&a.value, Expr::Str(s, _)
+                    if !["search", "password"].iter().any(|k| s.eq_ignore_ascii_case(k)))
+            })
+            && (attrs.iter().rev().find(|a| a.name == "multiple"))
+                .is_none_or(|a| matches!(a.value, Expr::Bool(false, _)))
+            && !(words.iter()).any(|word| contract_syntax::is_input_multiple(tag, word))
+    };
+    for component in &file.components {
+        let root = component.view.as_slice();
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut editor = None;
+            for node in siblings {
+                let Node::Element {
+                    tag,
+                    positional,
+                    attrs,
+                    ..
+                } = node
+                else {
+                    editor = None;
+                    continue;
+                };
+                let menu = word(attrs, "-exact-menu").filter(|_| tag == "button");
+                let Some(menu) = menu.filter(|menu| contract_syntax::selection_menu(menu)) else {
+                    editor = word(attrs, "id").filter(|_| edits_plain_text(tag, positional, attrs));
+                    continue;
+                };
+                let fix = if !matches!(host, None | Some("ios" | "macos")) {
+                    "requires iOS or macOS. Omit it and keep the button beside the field."
+                } else if editor.is_none() || word(attrs, "aria-controls") != editor {
+                    "needs the plain `input` or `textarea` that it acts on directly before it. Give that field a literal id and set the button's aria-controls to it."
+                } else {
+                    continue;
+                };
+                return Err(contract_lower::LowerError {
+                    id: "lower-menu-placement",
+                    message: format!(r#"`-exact-menu="{menu}"` {fix}"#),
+                    span: attrs
+                        .iter()
+                        .rev()
+                        .find(|a| a.name == "-exact-menu")
+                        .map_or(node.span(), |a| a.span),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// An iOS app with collections opens only at its first page, so its icon has no menu. `dock` keeps
+/// the row for the Mac (LLP 1133.023 D1).
+pub(super) fn icon_rows(file: &File, host: Option<&str>) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    if host != Some("ios") || file.collections().is_empty() {
+        return Ok(());
+    }
+    let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
+    let marked = nodes.find_map(|node| {
+        let Node::Element { attrs, .. } = node else {
+            return None;
+        };
+        let place = attrs.iter().rev().find(|a| a.name == "-exact-menu")?;
+        let words = word(attrs, "-exact-menu")?;
+        let (_, names) = contract_syntax::menu_words(words);
+        names.contains(&"icon").then_some(place.span)
+    });
+    marked.map_or(Ok(()), |span| {
+        Err(contract_lower::LowerError {
+            id: "lower-menu-placement",
+            message: r#"`-exact-menu="icon"` lists a row on iOS only in an app without collections. Write `dock` to list it in the Dock of the Mac"#.into(),
+            span,
+        })
+    })
+}
+
+/// AppKit shows a command with `alternate` in the place of the one above it while Option is held. It
+/// folds two neighbours that have one key and differ in Option alone (LLP 1253.001 D1).
+pub(super) fn alternates(file: &File) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    fn read(placement: &str) -> (Option<&str>, bool) {
+        let (title, names) = contract_syntax::menu_words(placement);
+        let alternate = names.contains(&"alternate");
+        if names.iter().any(|word| {
+            matches!(
+                *word,
+                "icon" | "dock" | "status" | "search" | "none" | "selection"
+            )
+        }) {
+            return (None, alternate);
+        }
+        let id = names
+            .into_iter()
+            .find(|name| !matches!(*name, "alternate" | "separator" | "only"));
+        (title.or(id), alternate)
+    }
+    // The one shortcut of a button on a Mac: Option, its other modifiers and its key.
+    let chord = |keys: &str| {
+        let mut keys = keys.split_whitespace();
+        let (held, key) = contract_analyze::split_chord(keys.next()?, "Meta").ok()?;
+        let key = if key == "+" { "Plus" } else { key };
+        let others = ["Meta", "Control", "Shift"].map(|name| held.contains(&name));
+        let option = held.contains(&"Alt");
+        (keys.next().is_none()).then(|| (option, others, key.to_lowercase()))
+    };
+    let folds = |base: &str, keys: &str| match (chord(base), chord(keys)) {
+        (Some((false, base, key)), Some((true, held, same))) => base == held && key == same,
+        _ => false,
+    };
+    for component in &file.components {
+        let root = component.view.as_slice();
+        for siblings in std::iter::once(root).chain(Node::walk(root).flat_map(Node::child_lists)) {
+            let mut above: Option<(&str, &str)> = None;
+            for node in siblings {
+                let before = above.take();
+                let Node::Element { tag, attrs, .. } = node else {
+                    continue;
+                };
+                let Some(words) = word(attrs, "-exact-menu").filter(|_| tag == "button") else {
+                    continue;
+                };
+                let (menu, alternate) = read(words);
+                let keys = word(attrs, "aria-keyshortcuts").unwrap_or_default();
+                if !alternate {
+                    above = menu.map(|name| (name, keys));
+                } else if !before
+                    .is_some_and(|(place, base)| Some(place) == menu && folds(base, keys))
+                {
+                    return Err(contract_lower::LowerError {
+                        id: "lower-menu-placement",
+                        message: r#"A command with `alternate` replaces the button directly before it while Option is held. Put both in the same menu, give that button one shortcut, and give this one the same shortcut with Alt, as in `aria-keyshortcuts="Mod+Shift+C"` and `"Mod+Alt+Shift+C"`. To list both commands, remove `alternate`"#.into(),
+                        span: (attrs.iter().rev())
+                            .find(|a| a.name == "-exact-menu")
+                            .map_or(node.span(), |a| a.span),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A host without a native sidebar refuses the literal placement. A value that follows
+/// `page.platform` can name it for another host.
+pub(super) fn sidebar_tabs(
+    file: &File,
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    for node in (file.components.iter()).flat_map(|c| Node::walk(&c.view)) {
+        let Node::Element { attrs, .. } = node else {
+            continue;
+        };
+        if word(attrs, "toolbarPlacement") != Some("sidebar-adaptable") {
+            continue;
+        }
+        let fix = if word(attrs, "role") != Some("tablist") {
+            r#"needs the root `row role="tablist"`"#
+        } else if !matches!(host, None | Some("ios" | "macos")) {
+            r#"requires iOS or macOS. Write toolbarPlacement=(page.platform == "ios" || page.platform == "macos" ? "sidebar-adaptable" : ""). Here the tablist stays a row; show ordinary links to the tabs beside the page in a wide window."#
+        } else {
+            continue;
+        };
+        return Err(contract_lower::LowerError {
+            id: "lower-attr-value",
+            message: format!(r#"toolbarPlacement="sidebar-adaptable" {fix}"#),
+            span: (attrs.iter().rev())
+                .find(|a| a.name == "toolbarPlacement")
+                .map_or(node.span(), |a| a.span),
+        });
+    }
+    Ok(())
+}
+
+/// Only the web has a control for a `select` of several values.
+pub(super) fn multiple_selects(
+    file: &File,
+    host: Option<&str>,
+) -> Result<(), contract_lower::LowerError> {
+    use contract_syntax::Node;
+    if matches!(host, None | Some("web")) {
+        return Ok(());
+    }
+    let mut nodes = (file.components.iter()).flat_map(|c| Node::walk(&c.view));
+    let word = nodes.find_map(|node| match node {
+        Node::Element { tag, attrs, .. } if tag == "select" => {
+            attrs.iter().find(|a| a.name == "multiple")
+        }
+        _ => None,
+    });
+    word.map_or(Ok(()), |a| {
+        Err(contract_lower::LowerError {
+            id: "lower-attr-tag",
+            message: "`select multiple` works only on the web. On this host, write an `input type=\"checkbox\" switch` for each choice, with `checked=` and `change=`, or a `select` of one value".into(),
+            span: a.span,
+        })
+    })
+}

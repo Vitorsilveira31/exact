@@ -1,5 +1,6 @@
 function $symbolSource(value){
-  return Object.hasOwn($symbols,value)?$symbols[value]:$image(value);
+  if(Object.hasOwn($symbols,value))return $symbols[value];
+  return /^symbol:/.test(value)?['0 0 1 1','']:$image(value);
 }
 function $symbolRow(row,tinted){
   const {src,alt,...attrs}=row.attrs;

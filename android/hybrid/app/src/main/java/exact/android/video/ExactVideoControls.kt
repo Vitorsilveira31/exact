@@ -560,7 +560,7 @@ internal class ExactVideoControls(
             overlay.outlineProvider = video.outlineProvider
             overlay.clipToOutline = video.clipToOutline
         }
-        overlay.alpha = video.alpha
+        overlay.alpha = video.alpha * canvasView.uncovered(nodeId)
         overlay.scaleX = video.scaleX
         overlay.scaleY = video.scaleY
         overlay.rotation = video.rotation
@@ -615,6 +615,12 @@ internal class ExactVideoControls(
         handler.removeCallbacks(pollRunnable)
         handler.removeCallbacks(autoHideRunnable)
         rootLayout.removeView(overlay)
+    }
+
+    // The native view stays beside the player for touch and accessibility. While the poster
+    // covers them both, paint the same controls in the video's place in the page.
+    override fun drawOverPoster(canvas: Canvas?) {
+        overlay.drawBar(canvas)
     }
 
     override fun tap() {
@@ -705,6 +711,36 @@ internal class ExactVideoControls(
 
     private inner class ControlsOverlayView(context: Context) : FrameLayout(context), VideoControlsOverlay {
         private var downTime = -1L
+
+        private var onPoster = false
+
+        fun drawBar(canvas: Canvas?) {
+            if (onPoster != (canvas != null)) {
+                onPoster = canvas != null
+                invalidate()
+            }
+            if (canvas != null && controller.barVisible) super.dispatchDraw(canvas)
+        }
+
+        override fun dispatchDraw(canvas: Canvas) {
+            if (!onPoster) super.dispatchDraw(canvas)
+        }
+
+        private fun refreshPoster() {
+            if (VIDEO_POSTER && scene.nodes[nodeId]?.imageUrl?.isNotEmpty() == true &&
+                canvasView.filmShows?.invoke(nodeId) != true
+            ) canvasView.invalidate()
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            super.onLayout(changed, left, top, right, bottom)
+            refreshPoster()
+        }
+
+        override fun onDescendantInvalidated(child: View, target: View) {
+            super.onDescendantInvalidated(child, target)
+            refreshPoster()
+        }
 
         override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
             super.onInitializeAccessibilityNodeInfo(info)

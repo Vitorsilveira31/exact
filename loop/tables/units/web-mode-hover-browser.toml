@@ -16,7 +16,7 @@ daily = true
 platform = "linux"
 
 package = "exact-static-web"
-paths = ["web/src", "web/tests/mode-pins", "web/tests/mode_pins.rs", "web/tests/support/style_session.rs", "forma", "tools/browser", "package.json", "bun.lock"]
+paths = ["web/src", "web/tests/mode-pins", "web/tests/mode_pins.rs", "web/tests/mode_pins/publication.rs", "web/tests/support/style_session.rs", "forma", "tools/browser", "package.json", "bun.lock"]
 requires = ["command -v bun"]
 
 reason = "Check that hover follows the selected theme and color scheme under a stationary pointer in development and release."

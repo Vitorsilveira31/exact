@@ -115,7 +115,7 @@ fn the_app_compiles_deterministically_and_bakes_its_first_frame() {
     assert_eq!(a.encode(), b.encode(), "compiling twice is byte-identical");
     assert_eq!(a.slots.len(), 22);
     assert_eq!(a.resources.len(), 11);
-    assert_eq!(a.actions.len(), 26);
+    assert_eq!(a.actions.len(), 29);
     assert_eq!(a.timers.len(), 3);
     assert!(
         a.resources.iter().all(|r| r.initial.len == 0),
@@ -465,5 +465,25 @@ fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
         caltrain::present(&mut app);
         assert!(find_node(&mut app, start).is_some(), "{kind}");
         assert!(find_node(&mut app, end).is_none());
+    }
+}
+
+#[test]
+fn each_platform_has_its_web_deck() {
+    let app = concat!(env!("CARGO_MANIFEST_DIR"), "/app.contract");
+    let targets = [
+        ("web", false),
+        ("linux", false),
+        ("ios", true),
+        ("macos", true),
+        ("android", true),
+    ];
+    for (target, drawn) in targets {
+        let compiled = contract::compile_path_ported_for_target(app.as_ref(), target);
+        let contract::PortCompiled::Ordinary(plan, _) = compiled.unwrap() else {
+            panic!("this app has no collection");
+        };
+        let card = plan.strings.iter().any(|text| text == "Embedded document");
+        assert_eq!(card, drawn, "{target}");
     }
 }

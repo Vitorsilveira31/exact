@@ -40,6 +40,9 @@ struct State {
     generation: u64,
     committed: Option<Continuation>,
     pending: Option<Request>,
+    /// A later page was asked for before or during the refresh in flight. Its request waits
+    /// for the new first page.
+    more: bool,
     head_failure: Option<Failure>,
     tail_failure: Option<Failure>,
 }
@@ -87,6 +90,7 @@ impl State {
         self.pending
             .as_ref()
             .is_some_and(|r| (r.index == 0) == head)
+            || !head && self.more
     }
 
     fn continuation(&self) -> Option<&Value> {
@@ -96,6 +100,7 @@ impl State {
 
     fn fail(&mut self, index: usize, cause: Failure) {
         self.pending = None;
+        self.more = false;
         if index == 0 {
             self.head_failure = Some(cause);
         } else {
@@ -189,9 +194,10 @@ impl Pages {
         }
     }
 
-    fn stage(&self, state: State, delta: Delta, answered: bool) -> Change {
+    fn stage(&self, mut state: State, delta: Delta, answered: bool) -> Change {
         let count = self.count(&delta);
         let more = state.continuation().is_some();
+        state.more &= more && count < self.max;
         Change {
             has_more: more && count < self.max,
             capped: more && count == self.max,
@@ -219,6 +225,7 @@ impl Pages {
         let current = prior.map_or(&self.state, |change| &change.state);
         let answered = prior.is_some_and(|change| change.answered);
         let open = match &resource.gate {
+            _ if demand == Demand::Close => false,
             None => true,
             Some(gate) => match run(gate, plan, scope).map_err(|t| t.asking(QuestionSite::Gate))? {
                 Value::Bool(open) => open,
@@ -244,7 +251,8 @@ impl Pages {
         let retry = matches!(demand, Demand::Retry | Demand::MoreOrRetry)
             && !reset
             && (current.head_failure.is_some() || current.tail_failure.is_some());
-        let more = matches!(demand, Demand::More | Demand::MoreOrRetry);
+        let more = matches!(demand, Demand::More | Demand::MoreOrRetry)
+            || current.more && current.pending.is_none();
         let head =
             reset || matches!(demand, Demand::Refresh) || (retry && current.head_failure.is_some());
         let index = prior.map_or(self.chunks.len(), |change| self.count(&change.delta));
@@ -256,7 +264,13 @@ impl Pages {
                 || !(retry || more && current.tail_failure.is_none())
                 || current.continuation().is_none())
         {
-            return Ok(None);
+            if !(more && open && current.pending(true) && !current.more) {
+                return Ok(None);
+            }
+            let mut state = current.clone();
+            state.more = true;
+            let draft = self.stage(state, Delta::Keep, answered);
+            return Ok(draft.state.more.then(|| draft.question()));
         }
         let mut state = if reset {
             State {
@@ -284,6 +298,7 @@ impl Pages {
             }
             state.head_failure = None;
             state.tail_failure = None;
+            state.more = current.pending(false);
             Request {
                 generation: state.generation,
                 index: 0,
@@ -292,6 +307,7 @@ impl Pages {
         } else {
             let cursor = state.continuation().cloned().unwrap();
             state.tail_failure = None;
+            state.more = false;
             Request {
                 generation: state.committed.as_ref().unwrap().generation,
                 index,
@@ -338,7 +354,7 @@ impl Pages {
             return Err(Trap::Malformed { pc: 0 });
         }
         let delta = match answer {
-            Err(Failure(Cause::PageLimit)) => return Err(Trap::ValueTooLarge { pc: 0 }),
+            Err(Failure(Cause::PageLimit, _)) => return Err(Trap::ValueTooLarge { pc: 0 }),
             Err(cause) => {
                 state.fail(request.index, cause);
                 Delta::Keep

@@ -24,6 +24,20 @@ fn warnings(src: &str) -> Vec<String> {
 const NATIVE: &str = "On iOS, macOS, Android, Linux and Windows";
 
 #[test]
+fn a_list_that_the_device_bounds_has_no_warning() {
+    let source = r#"type Box = { width: number }
+type View = { anyPointer: string[], segments: Box[] }
+component App:
+  resource view = exactViewport() as shape View
+  view:
+    column:
+      text (view.anyPointer.includes("coarse") ? "Touch" : "Mouse")
+      text (view.segments.some(s => s.width > 300) ? "Wide" : "Narrow")
+"#;
+    assert_eq!(warnings(source), [""; 0]);
+}
+
+#[test]
 fn the_row_count_is_where_a_scan_for_each_row_passes_the_limit() {
     let app = |body: &str| {
         format!(
@@ -108,7 +122,7 @@ component Desk(rows: Row[200], terms: Row[450]):
     let of_found = read.iter().find(|w| w.contains("derive `found`")).unwrap();
     // 450 terms, each with one step and the 400 of `whole`.
     for part in [
-        "In the worst case derive `found` takes 180,450 list steps, 3 times the limit of 65,536.",
+        "In the worst case derive `found` takes 180,450 list steps. The limit is 65,536.",
         "Derive `whole` is charged again for each item",
         "Pass its value as an argument of a `fn`",
     ] {
@@ -132,4 +146,55 @@ fn an_action_that_joins_lists_stops_on_the_web_too() {
     );
     let mapped = &warnings(&app("items.map(i => i.trim())"))[0];
     assert!(mapped.starts_with(NATIVE), "{mapped}");
+}
+
+/// Each reading of a component's derive costs its steps again, also where the value is kept.
+#[test]
+fn a_derive_read_again_in_one_text_is_named_with_the_function_that_reads_it_once() {
+    let app = |uses: &str| {
+        format!(
+            r#"type Tool = {{ id: string, copies: number }}
+fn words(count: number, total: number, pages: number) -> string = `${{count}} chosen, ${{total}} ${{total == 1 ? "label" : "labels"}}, ${{pages}} ${{pages == 1 ? "page" : "pages"}}`
+component App:
+  state tools: Tool[120] = []
+  state ids: string[120] = []
+  view:
+    Labels(tools=tools, ids=ids)
+
+component Labels(tools: Tool[120], ids: string[120]):
+  state perCopy = false
+  derive chosen = tools.filter(t => ids.includes(t.id))
+  derive total = perCopy ? sum(chosen.map(t => t.copies)) : chosen.length
+  derive pages = ceil(total / 24)
+  action flip:
+    perCopy = !perCopy
+  view:
+    column:
+      button "Per copy" press=flip
+      text {uses}
+"#
+        )
+    };
+    let read = r#"`${chosen.length} chosen, ${total} ${total == 1 ? "label" : "labels"}, ${pages} ${pages == 1 ? "page" : "pages"}`"#;
+    let found = warnings(&app(read));
+    let [text] = &found[..] else {
+        panic!("{found:#?}")
+    };
+    for part in [
+        " takes 73,560 list steps. The limit is 65,536.",
+        " It reads derive `total` 2 times and derive `pages` 2 times, and each reading is charged in full. Pass each value once, as an argument of a `fn` that does the rest.",
+    ] {
+        assert!(text.contains(part), "missing {part:?}: {text}");
+    }
+    assert_eq!(
+        warnings(&app("words(chosen.length, total, pages)")),
+        [""; 0]
+    );
+    // A branch that may not run is no second reading.
+    let branches = "(perCopy ? `${chosen.map(t => ids.includes(t.id)).length} ${total}` : `${total} ${pages} ${chosen.map(t => tools.map(u => u.copies).length).length} ${ids.map(i => tools.map(u => u.copies).length).length}`)";
+    let once = warnings(&app(branches));
+    assert!(
+        once.len() == 1 && !once[0].contains("It reads"),
+        "{once:#?}"
+    );
 }

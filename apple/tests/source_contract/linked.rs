@@ -1,30 +1,25 @@
 //! Every UIKit app links the same few Swift files. What they use has a definition in each app.
 
+use super::{swift_files_of_host, LINKED};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
 };
 
-/// The files that `apple/tool/src/build.rs` links into every UIKit app.
-const LINKED: [&str; 6] = [
-    "swift/App.swift",
-    "swift/Applier.swift",
-    "swift/ApplierTake.swift",
-    "swift/ApplierApply.swift",
-    "swift/Snapshot.swift",
-    "scene/SceneReads.swift",
-];
-
 /// Compilation flags that are set only in an app that links the file. `native_session.rs` in the
 /// build names more of them. Add the pair for a new use.
-const FLAGS: [(&str, &str); 23] = [
+const FLAGS: [(&str, &str); 31] = [
     ("ACCESSIBILITY_HIDDEN", "accessibility/Accessibility.swift"),
+    ("APPEARANCE", "appearance/SessionAppearance.swift"),
     ("AUTHORED_INERT", "accessibility/Accessibility.swift"),
+    ("UNIFORM", "uniform/Pages.swift"),
+    ("UNIFORM", "uniform/UIKitPages.swift"),
     ("CANVAS", "canvas/swift/CanvasView.swift"),
     ("CANVAS", "canvas/swift/ResidentCanvas.swift"),
     ("CANVAS_DEVELOPMENT", "canvas/swift/CanvasView.swift"),
     ("COLOUR_SCOPES", "swift/ColourScopes.swift"),
+    ("FIELD", "keyboard/LeavingField.swift"),
     ("FIELD_CHANGE", "swift/Field.swift"),
     ("HOVER", "swift/Style.swift"),
     ("IMAGES", "swift/ImageLoader.swift"),
@@ -33,10 +28,14 @@ const FLAGS: [(&str, &str); 23] = [
     ("NAVIGATION", "swift/ModalPresent.swift"),
     ("NAVIGATION", "swift/Navigation.swift"),
     ("NAV_CHROME", "swift/Chrome.swift"),
+    ("NOTES", "list-placement/ReadingPosition.swift"),
+    ("NOTES", "scroll/ScrollExtents.swift"),
     ("OBSERVATION", "swift/Observation.swift"),
     ("RESIDENT", "development/Input.swift"),
     ("RESIDENT", "development/Listener.swift"),
     ("ROUTED_PAINT", "swift/Navigation.swift"),
+    ("SCROLL", "list-placement/ReadingPosition.swift"),
+    ("SCROLL", "scroll/ScrollExtents.swift"),
     ("SELECT_CONTROL", "swift/Select.swift"),
     ("SNAP", "swift/SnapAreas.swift"),
     ("STATUS_ANNOUNCEMENTS", "accessibility/Accessibility.swift"),
@@ -209,10 +208,14 @@ fn unlinked(files: &BTreeMap<String, String>, build: &str) -> Vec<String> {
     found
 }
 
-/// The build's own source, with the file that it copies for an app without test identifiers.
+/// The build's own source and the fallback implementations it selects.
 fn build_source(root: &Path) -> String {
     let mut out = fs::read_to_string(root.join("tool/src/build.rs")).unwrap();
+    out += &fs::read_to_string(root.join("accessibility/FlatAccessibility.swift")).unwrap();
     out += &fs::read_to_string(root.join("swift/NoTestIdentifiers.swift")).unwrap();
+    out += &fs::read_to_string(root.join("swift/NoLeftwardScrolls.swift")).unwrap();
+    out += &fs::read_to_string(root.join("fonts/FaceOptionsStub.swift")).unwrap();
+    out += &fs::read_to_string(root.join("image-pipeline/SymbolVariantStub.swift")).unwrap();
     for entry in fs::read_dir(root.join("tool/src/build")).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
@@ -223,33 +226,50 @@ fn build_source(root: &Path) -> String {
     out
 }
 
-fn swift(folder: &Path, root: &Path, out: &mut BTreeMap<String, String>) {
-    for entry in fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        let name = path.strip_prefix(root).unwrap().to_str().unwrap();
-        let name = name.replace('\\', "/");
-        if path.is_dir() {
-            if !name.ends_with("tests") && name != "target" {
-                swift(&path, root, out);
-            }
-        } else if name.ends_with(".swift") {
-            out.insert(name, fs::read_to_string(&path).unwrap());
-        }
-    }
-}
-
 #[test]
 fn every_app_links_what_the_applier_calls() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut files = BTreeMap::new();
-    swift(root, root, &mut files);
+    let files = swift_files_of_host(root).unwrap();
     let build = build_source(root);
-    assert_eq!(unlinked(&files, &build), [] as [&str; 0]);
+    // One reading of the sources answers for all lines of its kind.
+    let with = |lines: &[&str]| {
+        let mut used = files.clone();
+        let app = used.get_mut("swift/App.swift").unwrap();
+        lines.iter().for_each(|line| app.push_str(line));
+        unlinked(&used, &build)
+    };
+    let allowed = [
+        "NSLog(\"settleFields() failed\")\n",
+        "#if HOVER\nvar hover: SceneHover?\n#endif\n",
+        "func cover(_ viewportCover: Bool) { if viewportCover {} }\n",
+        "#if CANVAS\n#elseif FIELD\nsettleFields()\n#endif\n",
+    ];
+    assert_eq!(with(&allowed), [] as [&str; 0]);
+
+    // A type, a method and a property, each outside the condition that links its file.
+    let (names, lines): (Vec<_>, Vec<_>) = [
+        ("FieldChangeDraft", "var draft: FieldChangeDraft?\n"),
+        ("settleFields", "settleFields()\n"),
+        ("viewportCover", "if self.viewportCover {}\n"),
+        ("viewportCover", "if self?.viewportCover == true {}\n"),
+        ("rect", "let box = rect(view)\n"),
+        ("settleFields", "open(\"exact3:///\"); settleFields()\n"),
+        ("settleFields", "#if FIELD\n#else\nsettleFields()\n#endif\n"),
+    ]
+    .into_iter()
+    .unzip();
+    let found = with(&lines);
+    let found: Vec<_> = found
+        .iter()
+        .map(|one| one.split([' ', ',']).nth(1).unwrap())
+        .collect();
+    assert_eq!(found, names);
 
     // A stand-in that only apps with scroll reports link is no definition for the others.
-    let stand_in = "func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}\n";
+    let stand_in =
+        "private func syncListSelection(_: some UIView, _: Set<UInt32>, _: Set<UInt32>) {}\n";
     let mut moved = files.clone();
-    let applier = moved.get_mut("swift/Applier.swift").unwrap();
+    let applier = moved.get_mut("swift/ApplierApply.swift").unwrap();
     assert!(applier.contains(stand_in));
     *applier = applier.replace(stand_in, "");
     moved
@@ -261,33 +281,4 @@ fn every_app_links_what_the_applier_calls() {
         matches!(&found[..], [one] if one.contains("syncListSelection")),
         "{found:?}"
     );
-
-    // A type, a method and a property, each outside the condition that links its file.
-    for (name, line) in [
-        ("FieldChangeDraft", "var draft: FieldChangeDraft?\n"),
-        ("settleFields", "settleFields()\n"),
-        ("viewportCover", "if self.viewportCover {}\n"),
-        ("viewportCover", "if self?.viewportCover == true {}\n"),
-        ("rect", "let box = rect(view)\n"),
-        ("settleFields", "open(\"exact3:///\"); settleFields()\n"),
-        ("settleFields", "#if FIELD\n#else\nsettleFields()\n#endif\n"),
-    ] {
-        let mut used = files.clone();
-        used.get_mut("swift/App.swift").unwrap().push_str(line);
-        let found = unlinked(&used, &build);
-        assert!(
-            matches!(&found[..], [one] if one.contains(name)),
-            "{found:?}"
-        );
-    }
-    for line in [
-        "NSLog(\"settleFields() failed\")\n",
-        "#if HOVER\nvar hover: SceneHover?\n#endif\n",
-        "func cover(_ viewportCover: Bool) { if viewportCover {} }\n",
-        "#if CANVAS\n#elseif FIELD\nsettleFields()\n#endif\n",
-    ] {
-        let mut used = files.clone();
-        used.get_mut("swift/App.swift").unwrap().push_str(line);
-        assert_eq!(unlinked(&used, &build), [] as [&str; 0]);
-    }
 }

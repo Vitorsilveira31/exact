@@ -3,6 +3,7 @@ import Foundation
 
 // Products with a synchronous session constructor supply the concrete hook in Links.swift.
 @inline(__always) private func deliverySessionRefusal<T>(_ plan: T) -> String? { nil }
+@inline(__always) private func deliveryPlanFiles<T>(_: T) -> [String] { [] }
 
 /// Coordinates cancellation from `DeliveryHost.close()` into any active `BoundedDeliveryFetcher`.
 private final class DeliveryCancelGate: @unchecked Sendable {
@@ -283,6 +284,8 @@ public final class DeliveryHost: @unchecked Sendable {
   private var status = CheckStatus.idle
   private var staged = false
   private var checkedLaunch = false
+  /// The files that the plan of release `sequence` points into, none for the embedded release.
+  private var planFiles: (sequence: UInt64, files: [String: Data]) = (0, [:])
   private var originDirectories = [URL]()
   private var firstPixelRequested = false
   private var healthTimer: DispatchWorkItem?
@@ -485,6 +488,28 @@ public final class DeliveryHost: @unchecked Sendable {
     return (plan, asset)
   }
 
+  /// A file that the numbers in the running plan point into, or nil when the plan is the
+  /// embedded one, whose files the app bundles.
+  public static func planFile(_ name: String, attachedTo owner: AnyObject) -> Data? {
+    guard let host = attached(to: owner) else { return nil }
+    return host.queue.sync { host.planFiles.files[name] }
+  }
+
+  /// Reads these files with the plan, so a later rollback cannot pair the plan with the files of
+  /// another release.
+  private func pinPlanFiles(_ h: UnsafeMutableRawPointer) throws {
+    let sequence = exact_delivery_launch_sequence(h)
+    guard sequence != planFiles.sequence else { return }
+    let names = sequence == 0 ? [] : deliveryPlanFiles(self)
+    planFiles = (sequence, try Self.readAssets(h, names))
+  }
+
+  /// A binary can find a release that an earlier one selected, and that brought no such file.
+  private func planFilesRefusal(_ h: UnsafeMutableRawPointer) -> String? {
+    do { try pinPlanFiles(h) } catch { return error.localizedDescription }
+    return nil
+  }
+
   private static func launchAssets(
     _ owner: AnyObject, plan: String, names: [String]
   ) -> [String: Data]? {
@@ -494,14 +519,18 @@ public final class DeliveryHost: @unchecked Sendable {
         guard let h = host.raw else { throw Self.err("delivery host is closed") }
         var files = try readAssets(h, names)
         // Transport, the view and the carrier can all request this launch.
-        if host.checkedLaunch { return files }
+        if host.checkedLaunch {
+          try host.pinPlanFiles(h)
+          return files
+        }
         while exact_delivery_is_staged(h), let data = files[plan],
-          let refusal = deliverySessionRefusal(data)
+          let refusal = host.planFilesRefusal(h) ?? deliverySessionRefusal(data)
         {
           NSLog("ExactDelivery: session refused the update: %@", refusal)
           guard exact_delivery_reject_launch(h) else { throw Self.lastErr(h) }
           files = try readAssets(h, names)
         }
+        try host.pinPlanFiles(h)
         host.checkedLaunch = true
         return files
       }

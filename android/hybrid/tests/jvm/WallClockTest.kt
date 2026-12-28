@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Intent
 import android.content.IntentFilter
+import android.provider.Settings
 import java.util.Locale
 import java.util.SimpleTimeZone
 import java.util.TimeZone
@@ -25,6 +26,7 @@ object WallClockTest {
         testOffsetWake()
         testResolveTimeZoneExtra()
         testLocaleNormalization()
+        testChosenHours()
         testFullSampleSnapshot()
         testMissingClockBridge()
         println("WallClockTest passed")
@@ -49,7 +51,7 @@ object WallClockTest {
             )
         }
         requireMissing("refresh") {
-            ExactWallClock.sample(epochMs = WINTER_EPOCH_MS).refresh(1L, 10L)
+            ExactWallClock.sample(null, epochMs = WINTER_EPOCH_MS).refresh(1L, 10L)
         }
     }
 
@@ -84,6 +86,7 @@ object WallClockTest {
 
     private fun testOffsetWake() {
         val original = TimeZone.getDefault()
+        val language = Locale.getDefault(Locale.Category.FORMAT)
         val newYork = TimeZone.getTimeZone("America/New_York")
         val owner = OwnerGate("clock")
         var refreshes = 0
@@ -119,7 +122,11 @@ object WallClockTest {
             wake.run()
             owner.submitSync {}
             requireHybridEquals(1, refreshes, "refreshes after one wake")
-            check(OffsetWake.offsetSample().epochMs.isNaN()) { "A wake must not move the launch time" }
+            check(OffsetWake.offsetSample(context).epochMs.isNaN()) { "A wake must not move the launch time" }
+            Locale.setDefault(Locale.Category.FORMAT, Locale.US)
+            Settings.System::class.java.getField("chosen").set(null, "24")
+            requireHybridEquals("en-US-u-hc-h23", ExactWallClock.sample(context).formatLocale, "chosen hours")
+            requireHybridEquals("en-US-u-hc-h23", OffsetWake.offsetSample(context).formatLocale, "hours after an offset change")
             takeWake()
             context.receiver.onReceive(null, null)
             context.receiver.onReceive(null, null)
@@ -143,6 +150,8 @@ object WallClockTest {
             check(unexpected.isEmpty()) { unexpected }
         } finally {
             TimeZone.setDefault(original)
+            Locale.setDefault(Locale.Category.FORMAT, language)
+            Settings.System::class.java.getField("chosen").set(null, null)
             owner.close {}
             Thread.setDefaultUncaughtExceptionHandler(handler)
         }
@@ -185,8 +194,34 @@ object WallClockTest {
         requireHybridEquals("", ExactWallClock.normalizeLanguageTag(Locale.ROOT), "Locale.ROOT (und) becomes empty")
     }
 
+    private fun testChosenHours() {
+        val long = "en-US-x-" + List(6) { "abcdefgh" }.joinToString("-")
+        for ((tag, chosen, pattern, expected) in listOf(
+            listOf("en-US", "24", "h a", "en-US-u-hc-h23"),
+            listOf("de-DE", "12", "HH 'Uhr'", "de-DE-u-hc-h12"),
+            listOf("en-US", "12", "h a", "en-US"),
+            listOf("en-US", null, "h a", "en-US"),
+            listOf("en-US", "", "h a", "en-US"),
+            listOf("de-DE", "24", "HH 'Uhr'", "de-DE"),
+            // A quoted letter is no hour.
+            listOf("fr-CA", "24", "'h' HH", "fr-CA"),
+            listOf("en-US", "24", "'h'", "en-US"),
+            listOf("fr-CA", "12", "HH 'h'", "fr-CA-u-hc-h12"),
+            listOf("ja-JP", "12", "aK時", "ja-JP"),
+            listOf("en-US-u-hc-h12", "24", "h a", "en-US-u-hc-h12"),
+            listOf("en-US-u-fw-mon", "24", "h a", "en-US-u-fw-mon-hc-h23"),
+            listOf("und", "24", "h a", ""),
+            listOf(long, "24", "h a", long),
+        )) {
+            val locale = Locale.forLanguageTag(tag!!)
+            val plain = ExactWallClock.normalizeLanguageTag(locale)
+            requireHybridEquals(expected, formatTag(plain, locale, chosen) { pattern!! }, "$tag with $chosen")
+        }
+    }
+
     private fun testFullSampleSnapshot() {
         val sg = ExactWallClock.sample(
+            null,
             epochMs = WINTER_EPOCH_MS,
             timeZone = TimeZone.getTimeZone("Asia/Singapore"),
             displayLocale = Locale.forLanguageTag("en-SG"),
@@ -199,6 +234,7 @@ object WallClockTest {
         requireHybridEquals("en-SG", sg.formatLocale, "Singapore formatLocale")
 
         val split = ExactWallClock.sample(
+            null,
             epochMs = WINTER_EPOCH_MS,
             timeZone = TimeZone.getTimeZone("America/St_Johns"),
             displayLocale = Locale.forLanguageTag("en-CA"),

@@ -9,17 +9,23 @@ function load() {
 }
 export { load };"#;
 
-fn compile(_: TypeScriptInput) -> Result<Vec<u8>, String> {
+fn compile(input: TypeScriptInput) -> Result<Vec<u8>, String> {
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
-    let range = SCRIPT.rfind("export {").unwrap()..SCRIPT.len();
+    let script = &std::fs::read_to_string(input.app.join("app.ts")).unwrap();
+    let range = script.rfind("export {").unwrap()..script.len();
     let names = [("load".into(), "load".into())];
-    let bundle = BundleInput::admit(SCRIPT, range.clone(), &names).unwrap().with_http();
+    let bundle = BundleInput::admit(script, range.clone(), &names).unwrap().with_http();
     let module = compile_bundle("app.ts", &bundle, Some(range)).unwrap();
-    Ok(module.with_fetch_grants(&["net.fetch https://api.example.test".into()]).bytes)
+    let grants = ["net.fetch https://api.example.test", "fs.read app:/tmp"].map(String::from);
+    Ok(module.with_fetch_grants(&grants).bytes)
 }
 
 /// The `requests` claim for an app that sends `reply` and `saved` from the same function.
 fn requests(views: &str) -> Value {
+    requests_from(SCRIPT, views)
+}
+
+fn requests_from(script: &str, views: &str) -> Value {
     let dir = tempfile::tempdir().unwrap();
     let app = format!(
         r#"component App:
@@ -36,8 +42,8 @@ fn requests(views: &str) -> Value {
 {views}"#
     );
     std::fs::write(dir.path().join("app.contract"), app).unwrap();
-    std::fs::write(dir.path().join("app.ts"), SCRIPT).unwrap();
-    let build = AppBuilder { typescript: compile, rust: |_, _| Ok(None) };
+    std::fs::write(dir.path().join("app.ts"), script).unwrap();
+    let build = AppBuilder { typescript: compile, rust: |_, _| Ok(None), web: |_| false };
     let options = Options { depth: 2, build: Some(build), ..Options::default() };
     let receipt = verify(dir.path(), &options, exact_session::built_carrier(), None)
         .map_err(|e| format!("{e:?}"))
@@ -58,6 +64,10 @@ fn a_waiting_send_needs_a_failure_view() {
     assert_eq!(shown["verdict"], "held", "{shown}");
     // Nothing on screen shows that `reply` waits, yet its failures are still delivered.
     let missing = requests(SAVED);
+    assert_eq!(missing["verdict"], "unknown", "{missing}");
+    // Sending a file waits the same way, without the file.
+    let upload = r#"/item", { method: "PUT", exactBodyFrom: "app:/tmp/a" }).status + "";"#;
+    let missing = requests_from(&SCRIPT.replace(r#"/item");"#, upload), SAVED);
     assert_eq!(missing["verdict"], "unknown", "{missing}");
 }
 

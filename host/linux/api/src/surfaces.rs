@@ -1,0 +1,140 @@
+//! The canvases of a GTK window that an app's own Rust types draw (LLP 1009).
+use super::{App, Plan};
+use exact_plan::EventKind;
+use exact_schema::{NodeType, StyleId};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeSet, fs, path::Path};
+
+/// The library beside the app that holds the types and their shaders.
+pub const FILE: &str = "surface.so";
+
+/// Ends the protocol of a presenter that links app surfaces.
+pub const PART: &str = "+surface";
+pub const REPAIR: &str =
+    "This presenter was built without app surfaces. Install it again with the `surfaces` Cargo feature.";
+
+const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game. Leave the canvas out of the Linux entry.";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Surfaces {
+    pub names: BTreeSet<String>,
+    /// The digest of [`FILE`], which the build fills in.
+    pub sha256: String,
+}
+
+fn digest(file: &Path) -> Result<String, String> {
+    let bytes = fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(format!("{:x}", Sha256::digest(bytes)))
+}
+
+impl Surfaces {
+    /// The names in `app.json`, or none for an entry that leaves each canvas out. The build reads
+    /// what each names.
+    pub(super) fn declared(manifest: &serde_json::Value, plan: &Plan) -> Option<Self> {
+        let rows = manifest.get("surfaces")?.as_object()?;
+        (!rows.is_empty() && !plan.surfaces.is_empty()).then(|| Self {
+            names: rows.keys().cloned().collect(),
+            sha256: String::new(),
+        })
+    }
+
+    /// Ties the package to the library that the build put beside it.
+    pub fn seal(&mut self, file: &Path) -> Result<(), String> {
+        self.sha256 = digest(file)?;
+        Ok(())
+    }
+
+    /// Refuses a library of another build.
+    pub fn check(&self, file: &Path) -> Result<(), String> {
+        if digest(file)? != self.sha256 {
+            return Err(format!(
+                "{} is of another build of this app",
+                file.display()
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
+    // A session without collections checks its sources itself.
+    let collection = match &app.payload {
+        Some(super::Payload::Device(_)) => true,
+        #[cfg(feature = "script")]
+        Some(super::Payload::DeviceScript(..)) => true,
+        #[cfg(feature = "providers")]
+        Some(super::Payload::Providers(linked)) => linked.collection.is_some(),
+        _ => false,
+    };
+    let Some(surfaces) = &app.surfaces else {
+        if collection && p.sources.iter().any(|s| p.str(s.name) == "exactSurface") {
+            return Err(if p.surfaces.is_empty() {
+                "exactSurface() reads what a canvas of the app publishes, and the Linux entry has no canvas. Add the canvas, or leave exactSurface() out."
+            } else {
+                "exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\" in app.json."
+            }
+            .into());
+        }
+        // The canvas of a game or a drawer cannot fail alone.
+        let mut fails = exact_core_plan::native_tables::listeners(p, EventKind::Error);
+        let name = fails.find_map(|(id, _)| Some(p.str(p.surface(p.node(id).surface?).name)));
+        return name.map_or(Ok(()), |name| {
+            Err(format!(
+                "surface {name:?} raises no error. Remove error= from its canvas."
+            ))
+        });
+    };
+    let window = match app.payload {
+        None => true,
+        #[cfg(feature = "script")]
+        Some(super::Payload::Script(_) | super::Payload::Documents(..)) => true,
+        #[cfg(feature = "queries")]
+        Some(super::Payload::Queries(_)) => true,
+        #[cfg(feature = "providers")]
+        Some(super::Payload::Providers(_)) => true,
+        Some(_) => collection,
+    };
+    if !window || app.world.is_some() || app.regions.is_some() {
+        return Err(REFUSAL.into());
+    }
+    if cfg!(not(feature = "surfaces")) {
+        return Err(REPAIR.into());
+    }
+    for node in p
+        .nodes
+        .iter()
+        .filter(|n| n.node_type == NodeType::Canvas as u8)
+    {
+        let Some(id) = node.surface else {
+            return Err("Name the surface= of each canvas.".into());
+        };
+        let name = p.str(p.surface(id).name);
+        if !surfaces.names.contains(name) {
+            return Err(format!(
+                "surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json."
+            ));
+        }
+        let mut styles = node.bindings.iter().map(|id| p.binding(id));
+        let action = styles.find(touch_action);
+        let value = action.and_then(|b| exact_core_plan::literal_value(p, &b));
+        let value = value.as_ref().and_then(|value| value.as_str());
+        if action.is_some() && !matches!(value, Some("auto" | "none" | "pan-x" | "pan-y")) {
+            return Err(format!(
+                "surface {name:?} needs a literal touch-action: \"auto\", \"none\", \"pan-x\" or \"pan-y\"."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn touch_action(binding: &exact_plan::BindingsRow) -> bool {
+    binding.kind == exact_plan::BindingKind::Style && binding.id == StyleId::TouchAction as u16
+}
+
+/// Whether the binding is the `touch-action` of a surface's canvas, which [`admit`] has checked.
+/// It goes to the canvas itself and is no style of its box.
+pub(super) fn ignores(app: &App, kind: NodeType, binding: &exact_plan::BindingsRow) -> bool {
+    app.surfaces.is_some() && kind == NodeType::Canvas && touch_action(binding)
+}

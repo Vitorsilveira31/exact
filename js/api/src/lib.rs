@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 
 mod grants;
-pub use grants::{append_fetch_grants, StatelessGrants};
+pub use grants::{append_fetch_grants, StatelessGrants, Trailer};
 pub mod execution_mode;
 pub use execution_mode::{
     global_access, ExecutionMode, GlobalAccess, GlobalRule, SubtleCryptoGroup,

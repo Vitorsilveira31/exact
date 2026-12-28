@@ -1,15 +1,16 @@
 //! A Markdown text's inline atoms (LLP 1045.000 D4, D6 to D8). Layout and paint read one
 //! table of faces. Each pill is one unbreakable item in its line.
-use super::{markdown, owned_text};
+use super::{markdown, markdown_pieces, owned_text, transform_pieces};
 use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{cell::RefCell, fmt::Write};
 use exact_core::layout_seam::{AtomSource, MarkdownRuns};
-use exact_core::{
-    scene_delta::{Properties, TextNode},
-    style_ir::apply_text_transform,
-};
+use exact_core::scene_delta::{Properties, TextNode};
 use exact_core_plan::{AtomLength, AtomLink, AtomPaint, ColumnLink};
+#[cfg(exact_atom_press)]
+use exact_markdown::AtomRole;
 use exact_markdown::{pieces_with, AtomPiece, Atoms, Piece};
+#[cfg(exact_atom_press)]
+use exact_plan::Value;
 use exact_plan::{value::quote_json, Plan};
 use exact_schema::{PropId, INLINE_BOX_TEXT};
 
@@ -31,7 +32,7 @@ impl Reader {
     /// source as written, so `text-transform` changes the pieces.
     fn pieces(&self, text: &str, transform: u8, source: &AtomSource) -> Vec<Piece> {
         if source.kinds.is_empty() || source.faces.is_empty() {
-            return exact_markdown::pieces(&apply_text_transform(text, transform));
+            return markdown_pieces(text, transform);
         }
         let mut held = self.held.borrow_mut();
         let atoms = match held.as_ref().filter(|(key, _)| key == source) {
@@ -43,21 +44,7 @@ impl Reader {
             }
         };
         let mut pieces = pieces_with(text, &atoms);
-        // A word can go on in the next piece, so each is read after the word before it. A pill
-        // is no part of the words beside it.
-        let mut word = String::new();
-        for piece in pieces.iter_mut().filter(|_| transform != 0) {
-            if piece.atom.is_some() {
-                word.clear();
-                piece.text = apply_text_transform(&piece.text, transform).into();
-                continue;
-            }
-            let start = apply_text_transform(&word, transform).len();
-            word.push_str(&piece.text);
-            piece.text = apply_text_transform(&word, transform)[start..].into();
-            let kept = word.rfind([' ', '\n']).unwrap_or(0);
-            word.drain(..kept);
-        }
+        transform_pieces(&mut pieces, transform);
         pieces
     }
 
@@ -103,6 +90,7 @@ impl Reader {
         props: &Properties,
         text: &str,
         transform: u8,
+        #[cfg(exact_atom_press)] press: bool,
     ) -> (Vec<Piece>, Pills<'a>) {
         let table = |prop| owned_text(props, prop).unwrap_or_default();
         let source = AtomSource {
@@ -114,6 +102,13 @@ impl Reader {
             .iter()
             .any(|piece| piece.atom.is_some())
             .then(|| exact_markdown::spoken(&pieces));
+        #[cfg(exact_atom_press)]
+        let places = pieces.iter().map(|piece| {
+            let place = piece.source.as_ref().filter(|_| press);
+            place.map(|place| [place.start, place.end])
+        });
+        #[cfg(exact_atom_press)]
+        let places = places.collect::<Vec<_>>().into_iter();
         let atoms = take(&mut pieces).into_iter();
         let pills = Pills {
             reader: self,
@@ -122,6 +117,8 @@ impl Reader {
             styles: table(PropId::AtomStyles),
             spoken,
             atoms,
+            #[cfg(exact_atom_press)]
+            places,
             start: 0,
             rows: String::new(),
         };
@@ -138,13 +135,25 @@ impl Reader {
         row: &TextNode,
         node: u32,
         sides: &mut exact_scene::Sides,
+        #[cfg(exact_atom_press)] press: bool,
     ) {
-        if let Some(wire) = self.field(plan, &row.properties) {
+        let wire = self.field(
+            plan,
+            &row.properties,
+            #[cfg(exact_atom_press)]
+            press,
+        );
+        if let Some(wire) = wire {
             crate::publication::insert(sides, exact_scene::MarkdownRuns::new(node), wire);
         }
     }
 
-    fn field(&self, plan: &Plan, props: &Properties) -> Option<String> {
+    fn field(
+        &self,
+        plan: &Plan,
+        props: &Properties,
+        #[cfg(exact_atom_press)] press: bool,
+    ) -> Option<String> {
         let table = |prop| owned_text(props, prop).filter(|text| !text.is_empty());
         let (kinds, faces) = (table(PropId::Atoms)?, table(PropId::AtomFaces)?);
         let styles = table(PropId::AtomStyles).unwrap_or_default();
@@ -154,16 +163,10 @@ impl Reader {
         }
         let plain = atoms.kinds.iter().map(|kind| AtomPiece {
             kind: kind.name.clone(),
+            role: kind.role,
             ..AtomPiece::default()
         });
-        // A token stands between spaces, and at the start of a line it could open a block. In a
-        // plain field it can hold what Markdown reads as code or a link.
-        let faced = atoms.faces.keys().map(|source| {
-            let mut pieces = pieces_with(&alloc::format!("a {source} "), &atoms).into_iter();
-            pieces
-                .find_map(|piece| piece.atom)
-                .map_or_else(|| atoms.token(source), |atom| *atom)
-        });
+        let faced = atoms.faces.keys().map(|source| alone(&atoms, source));
         let mut out = String::from("[");
         quote_json(&kinds, &mut out);
         out.push(',');
@@ -174,6 +177,10 @@ impl Reader {
             self.paint(plan, [&kinds, &styles], &atom, 0., &mut out);
             out.push(',');
             quote_json(&self.room(&kinds, &atom, 1.), &mut out);
+            #[cfg(exact_atom_press)]
+            if press {
+                target(&atom, [0, 0], &mut out);
+            }
             out.push(']');
         }
         out.push_str("]]");
@@ -226,6 +233,51 @@ impl Reader {
     }
 }
 
+/// The atom of a source that stands alone. A token stands between spaces, and at the start of a
+/// line it could open a block. In a plain field it can hold what Markdown reads as code or a link.
+fn alone(atoms: &Atoms, source: &str) -> AtomPiece {
+    let mut pieces = pieces_with(&alloc::format!("a {source} "), atoms).into_iter();
+    pieces
+        .find_map(|piece| piece.atom)
+        .map_or_else(|| atoms.token(source), |atom| *atom)
+}
+
+/// What a press on a pill needs: 1 for a button or 2 for a link, and the source's range.
+#[cfg(exact_atom_press)]
+fn target(atom: &AtomPiece, [start, end]: [u32; 2], out: &mut String) {
+    let role = match atom.role {
+        AtomRole::None => return,
+        AtomRole::Button => 1,
+        AtomRole::Link => 2,
+    };
+    write!(out, ",[{role},{start},{end}]").unwrap();
+}
+
+/// The `AtomEvent` of a press, from "start end modifiers", a newline and the pill's source.
+#[cfg(exact_atom_press)]
+pub(crate) fn press(props: &Properties, value: &str) -> Option<Value> {
+    let (place, source) = value.split_once('\n')?;
+    let mut place = place.split(' ').map(|part| part.parse::<u32>().ok());
+    let [start, end, keys] = [place.next()??, place.next()??, place.next()??];
+    let table = |prop| owned_text(props, prop).unwrap_or_default();
+    let atoms = Atoms::parse(&table(PropId::Atoms), &table(PropId::AtomFaces));
+    let atom = alone(&atoms, source);
+    let key = |bit: u32| Value::Bool(keys & bit != 0);
+    (atom.source == source && atom.role != AtomRole::None).then(|| {
+        Value::record(alloc::vec![
+            Value::str(&atom.kind),
+            Value::str(source),
+            Value::str(&atom.href),
+            Value::Number(start.into()),
+            Value::Number(end.into()),
+            key(1),
+            key(2),
+            key(4),
+            key(8),
+        ])
+    })
+}
+
 /// Take each piece's atom. A pill without a label still needs a place in the text.
 fn take(pieces: &mut [Piece]) -> Vec<Option<Box<AtomPiece>>> {
     let atom = |piece: &mut Piece| {
@@ -246,6 +298,9 @@ pub(crate) struct Pills<'a> {
     /// What assistive technology reads of the whole text, when it holds an atom.
     pub(crate) spoken: Option<String>,
     atoms: alloc::vec::IntoIter<Option<Box<AtomPiece>>>,
+    /// Each piece's place in the source, for a text that hears a press.
+    #[cfg(exact_atom_press)]
+    places: alloc::vec::IntoIter<Option<[u32; 2]>>,
     start: usize,
     rows: String,
 }
@@ -255,6 +310,8 @@ impl Pills<'_> {
     pub(crate) fn run(&mut self, size: f32, shown: &str) {
         let (start, length) = (self.start, shown.encode_utf16().count());
         self.start += length;
+        #[cfg(exact_atom_press)]
+        let place = self.places.next().flatten();
         let Some(Some(atom)) = self.atoms.next() else {
             return;
         };
@@ -265,6 +322,10 @@ impl Pills<'_> {
             .paint(self.plan, [&self.kinds, &self.styles], &atom, size, out);
         out.push(',');
         quote_json(&atom.aria_label, out);
+        #[cfg(exact_atom_press)]
+        if let Some(place) = place {
+            target(&atom, place, out);
+        }
         out.push(']');
     }
 
@@ -286,7 +347,12 @@ fn icon(plan: &Plan, source: &str) -> (u32, String) {
     let resolved = exact_core_plan::icons::resolve_source(plan, source);
     let source = resolved.as_deref().unwrap_or(source);
     if let Some(symbol) = source.strip_prefix("symbol:") {
-        (2, exact_schema::apple_symbol_name(symbol).into())
+        let name = if cfg!(exact_android_canvas) {
+            symbol
+        } else {
+            exact_schema::apple_symbol_name(symbol)
+        };
+        (2, name.into())
     } else if source.starts_with("https://") || source.starts_with("http://") {
         (0, source.into())
     } else {

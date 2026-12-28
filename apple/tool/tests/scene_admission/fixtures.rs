@@ -144,7 +144,11 @@ fn literal_fixture_refuses_a_role_revision() -> Result<()> {
                 background: ColourRole::Fill,
                 ..ColourRoles::default()
             };
-            tables.sides.colour_roles.insert(1, (row, String::new()));
+            tables
+                .sides
+                .sparse
+                .colour_roles
+                .insert(1, (row, String::new()));
         }
         Producer::new(1, 1).unwrap().next(tables).unwrap().unwrap()
     };
@@ -319,6 +323,51 @@ fn glass_group_survives_recycled_ancestors() -> Result<()> {
             let changes = &tree["groupChanges"];
             if *changes != 128 {
                 return Err(format!("verified {changes} of 128 glass group changes").into());
+            }
+            Ok(())
+        },
+    )
+}
+
+#[test]
+#[ignore = "reads two mounted sessions on the iOS simulator"]
+fn tree_samples_live_traits_per_session() -> Result<()> {
+    let source = contract_source("session-traits", include_str!("session-traits.contract"))?;
+    check_products(
+        "session-traits",
+        &source,
+        build::build_app_core_from,
+        |device, product| {
+            let (overridden, cleared) = launch(
+                device,
+                product,
+                "session-traits",
+                &["--two", "--session-traits"],
+                Some("cleared"),
+            )?;
+            let cleared = cleared.unwrap();
+            let inherited = json!({
+                "userInterfaceStyle": "light",
+                "preferredContentSizeCategory": "UICTContentSizeCategoryL",
+                "accessibilityContrast": "normal",
+                "layoutDirection": "leftToRight",
+            });
+            let local = json!({
+                "userInterfaceStyle": "dark",
+                "preferredContentSizeCategory": "UICTContentSizeCategoryAccessibilityM",
+                "accessibilityContrast": "high",
+                "layoutDirection": "rightToLeft",
+            });
+            for (tree, first) in [(&overridden, &local), (&cleared, &inherited)] {
+                for (i, expected) in [first, &inherited].into_iter().enumerate() {
+                    let session = &tree["sessions"][i];
+                    assert!(session["nodes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|n| n["text"] == "Grouped row"));
+                    assert_eq!(&session["traits"], expected, "session {i}");
+                }
             }
             Ok(())
         },

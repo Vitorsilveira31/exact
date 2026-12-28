@@ -5,7 +5,7 @@ platform = "linux"
 
 package = "exact-engine-wire"
 
-paths = ["engine/wire", "engine/api", "model/src/protocol.rs", "model/src/engine.rs", "model/src/record.rs", "model/src/checkpoint.rs", "location/src/model.rs"]
+paths = ["engine/wire", "engine/api", "model/src/protocol.rs", "model/src/engine.rs", "model/src/record.rs", "model/src/checkpoint.rs", "location/src/model.rs", "location/src/overlap_tests.rs"]
 
 requires = ["command -v bun"]
 

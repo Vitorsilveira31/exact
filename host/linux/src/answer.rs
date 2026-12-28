@@ -12,15 +12,22 @@ pub(crate) enum Mail {
     Fetched(Capability, Reply),
     #[cfg(feature = "loopback-stream")]
     Records(crate::ndjson::Batch),
+    /// What this connection of a declared stream reports.
+    #[cfg(feature = "event-streams")]
+    Streamed(u64, crate::event_streams::Heard),
     /// The stream that this call opened has values.
     #[cfg(any(test, feature = "services"))]
     Sent(u64, Arc<crate::providers::Line>),
-    /// What was typed for this field, or nothing if the keyboard was put away.
-    Typed(u32, Option<String>),
+    /// What was typed on the system's keyboard, or nothing if it was put away.
+    Typed(Option<String>),
 }
 
 impl Mail {
     fn streamed(&self) -> bool {
+        #[cfg(feature = "event-streams")]
+        if let Self::Streamed(..) = self {
+            return true;
+        }
         #[cfg(any(test, feature = "services"))]
         if let Self::Sent(..) = self {
             return true;
@@ -124,6 +131,9 @@ pub struct Answer {
     call: u64,
     #[cfg(any(test, feature = "services"))]
     pub(crate) activated: bool,
+    /// The resource or mutation that the engine issued the call for.
+    #[cfg(feature = "script-worker")]
+    pub(crate) target: Option<(String, exact_engine_api::Kind)>,
     mailbox: Arc<Mailbox>,
     given: bool,
 }
@@ -149,9 +159,17 @@ impl Answer {
             call,
             #[cfg(any(test, feature = "services"))]
             activated: false,
+            #[cfg(feature = "script-worker")]
+            target: None,
             mailbox,
             given: false,
         }
+    }
+
+    #[cfg(feature = "script-worker")]
+    pub(crate) fn issued_for(mut self, target: String, kind: exact_engine_api::Kind) -> Self {
+        self.target = Some((target, kind));
+        self
     }
 
     /// The function's value, or why it has none.
@@ -165,7 +183,12 @@ impl Answer {
     }
 
     pub(crate) fn fail_or(self, value: Result<Vec<u8>, String>, kind: CallFailureKind) {
-        self.complete(value.map_err(|message| CallFailure::new(kind, message)));
+        self.complete(value.map_err(|message| {
+            // The word that the other hosts give for it (LLP 1172.008.003 D4).
+            let denied = message.starts_with("PermissionDenied: ");
+            let code = denied.then(|| "PermissionDenied".to_owned());
+            CallFailure::with_source_code(kind, message, code)
+        }));
     }
 
     pub(crate) fn complete(mut self, reply: Result<Vec<u8>, CallFailure>) {
@@ -188,15 +211,13 @@ impl Drop for Answer {
 /// The text for one field from the system's keyboard. Give it once the keyboard is put
 /// away, from any thread. One dropped without a text is a keyboard put away with none.
 pub struct Typed {
-    field: u32,
     mailbox: Arc<Mailbox>,
     given: bool,
 }
 
 impl Typed {
-    pub(crate) fn into(field: u32, mailbox: Arc<Mailbox>) -> Self {
+    pub(crate) fn into(mailbox: Arc<Mailbox>) -> Self {
         Self {
-            field,
             mailbox,
             given: false,
         }
@@ -205,14 +226,14 @@ impl Typed {
     /// The text the person left in the keyboard, or `None` if they cancelled.
     pub fn give(mut self, text: Option<String>) {
         self.given = true;
-        self.mailbox.put(Mail::Typed(self.field, text));
+        self.mailbox.put(Mail::Typed(text));
     }
 }
 
 impl Drop for Typed {
     fn drop(&mut self) {
         if !self.given {
-            self.mailbox.put(Mail::Typed(self.field, None));
+            self.mailbox.put(Mail::Typed(None));
         }
     }
 }

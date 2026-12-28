@@ -1,0 +1,15 @@
+component App:
+  state days: string[] = []
+  state locked = false
+  action choose(next: string[]):
+    if next.length <= 2:
+      days = next
+  action toggle:
+    locked = !locked
+  view:
+    column padding=20 gap=16:
+      input type="date" multiple=true min="2026-03-08" max="2026-04-02" value=days change=choose disabled=locked aria-label="Days off"
+      button "Toggle calendar" press=toggle
+      text `Selected ${days.length}`
+      for day in days key=day:
+        text day

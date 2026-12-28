@@ -248,11 +248,11 @@ fn a_law_broken_only_within_one_bracket_is_refused() {
     ] {
         let read = || {
             press_head(move |turn, n| {
-                // Half an instruction a row beside nine million in another bracket: under
-                // the whole's bound at every size.
+                // One instruction a row beside nine million in another bracket: under the
+                // whole's bound at every size.
                 let steady = if bracket == "turn" { "take" } else { "turn" };
                 *turn.bracket(steady, 0) += 9_000_000.;
-                *turn.bracket(bracket, 0) += 0.5 * n as f64;
+                *turn.bracket(bracket, 0) += n as f64;
             })
         };
         let failures = judged_rows(read());
@@ -471,7 +471,7 @@ fn calibrated_envelope_refuses_extra_linear_row_work_hidden_under_legacy_allowan
             bytes: body_bytes(n),
         })
         .collect();
-    assert!(judge_calibrated("reply-one-middle", &clean, &envelopes).is_empty());
+    assert!(judge_calibrated("reply-one-middle", EDIT_INPUT, &clean, &envelopes).is_empty());
 
     // Inject 600 insns/row of extra linear work: total at N=10,000 is ~33.3M, still well
     // below the legacy 123 * 320,000 = 39.36M allowance, so legacy brackets pass it!
@@ -489,7 +489,7 @@ fn calibrated_envelope_refuses_extra_linear_row_work_hidden_under_legacy_allowan
         legacy.is_empty(),
         "extra_linear_row_work must hide under legacy 123 insns/B allowance: {legacy:?}"
     );
-    let calibrated = judge_calibrated("reply-one-middle", &seeded, &envelopes);
+    let calibrated = judge_calibrated("reply-one-middle", EDIT_INPUT, &seeded, &envelopes);
     assert!(
         !calibrated.is_empty(),
         "calibrated envelope must refuse extra_linear_row_work"

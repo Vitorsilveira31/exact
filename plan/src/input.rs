@@ -6,16 +6,7 @@ pub(crate) enum Lending {
     Pools(&'static [u8]),
 }
 
-/// Replaceable desktop plans use all the tables the engine can execute.
-/// The compiler also reads keyed plans to diagnose unsupported targets.
-pub const RUNTIME_TABLES: u128 = crate::table_id::ALL_MASK & !crate::table_id::SEND_KEY_MASK;
-
 impl Plan {
-    /// Decode a replaceable desktop app with flat bytecode.
-    pub fn decode_runtime(bytes: &[u8]) -> Result<Plan, PlanError> {
-        Self::decode_product::<RUNTIME_TABLES, false>(bytes)
-    }
-
     /// This plan's bytes through the decoder of its own surface's hosts
     /// (LLP 1101.003 D9): how a tool that reads a plan of either surface, a
     /// type generator, checks one a caller built.
@@ -188,7 +179,7 @@ pub struct Tables {
     /// Limits on one request.
     #[cfg(exact_timeouts)]
     pub timeouts: bool,
-    /// Expressions read when gated or keyed one-shots arm.
+    /// Expressions read when gated or keyed tasks arm.
     pub timer_delays: bool,
     /// Declared scalar literals for omitted fields.
     #[cfg(exact_field_defaults)]
@@ -199,7 +190,7 @@ pub struct Tables {
 pub type Validator = for<'a> fn(PlanView<'a>, bool) -> Result<&'a Plan, PlanError>;
 
 impl Tables {
-    const fn base(components: bool, paginated: bool) -> u128 {
+    pub(crate) const fn base(components: bool, paginated: bool) -> u128 {
         use crate::table_id::*;
         let mut mask = if cfg!(exact_text_root) {
             TEXT_ROOT_TABLES
@@ -247,6 +238,11 @@ impl Tables {
     }
 
     /// Choose a specialized entry so unused tables have no validation code.
+    ///
+    /// Call it in a constant, and mark every function that calls it `#[inline]`. A build then
+    /// compiles only the entry a product chose; otherwise it compiles all of them, one for each
+    /// combination of the table groups.
+    #[inline]
     pub const fn validator(&self) -> Validator {
         use crate::table_id::{FAILURE_MASK, REFUSAL_MASK, TIMER_MASK};
         macro_rules! specialized {

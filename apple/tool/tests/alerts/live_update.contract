@@ -73,7 +73,8 @@ component Updates:
         for way in ways key=way:
           button way press=share command="close" commandfor="options"
         button "Close options" command="close" commandfor="options"
-      dialog id="send" role="alertdialog" cancel=cancelled close=closed:
+      // Its name is empty when the app runs, so that the sheet has no title.
+      dialog id="send" role="alertdialog" cancel=cancelled close=closed aria-label=("".trim()):
         button "Message" press=share command="close" commandfor="send"
         button "Print" press=share command="close" commandfor="send"
         if copies:

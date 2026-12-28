@@ -240,10 +240,12 @@ fn format_modified(base: &str, mods: u16) -> Key {
     let shift = m & 1 != 0;
     let alt = m & 2 != 0;
     let ctrl = m & 4 != 0;
-    if base == "Tab" && shift && !alt && !ctrl {
+    // Kitty's super (8), hyper (16) and meta (32), and xterm's Meta (8).
+    let meta = m & 0x38 != 0;
+    if base == "Tab" && shift && !alt && !ctrl && !meta {
         return Key::BackTab;
     }
-    if ctrl && !alt && !shift && base.len() == 1 {
+    if ctrl && !alt && !shift && !meta && base.len() == 1 {
         if let Some(c) = base.chars().next() {
             return Key::Ctrl(c.to_ascii_lowercase());
         }
@@ -257,6 +259,9 @@ fn format_modified(base: &str, mods: u16) -> Key {
     }
     if shift {
         parts.push("Shift");
+    }
+    if meta {
+        parts.push("Meta");
     }
     parts.push(base);
     Key::Chord(parts.join("+"))

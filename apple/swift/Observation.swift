@@ -5,6 +5,38 @@ func rect(_ r: CGRect) -> [Double] {
   return [r.minX, r.minY, r.width, r.height].map { $0.isFinite ? Double($0) : 0.0 }
 }
 #if OBSERVATION
+  extension UITraitCollection {
+    fileprivate var observedTraits: [String: String] {
+      let style =
+        switch userInterfaceStyle {
+        case .light: "light"
+        case .dark: "dark"
+        case .unspecified: "unspecified"
+        @unknown default: "unknown"
+        }
+      let contrast =
+        switch accessibilityContrast {
+        case .normal: "normal"
+        case .high: "high"
+        case .unspecified: "unspecified"
+        @unknown default: "unknown"
+        }
+      let direction =
+        switch layoutDirection {
+        case .leftToRight: "leftToRight"
+        case .rightToLeft: "rightToLeft"
+        case .unspecified: "unspecified"
+        @unknown default: "unknown"
+        }
+      return [
+        "userInterfaceStyle": style,
+        "preferredContentSizeCategory": preferredContentSizeCategory.rawValue,
+        "accessibilityContrast": contrast,
+        "layoutDirection": direction,
+      ]
+    }
+  }
+
   @MainActor private func probeOrientation<T: UIViewController>(
     _ controller: T, write: ([String: Any]) -> Void
   ) -> Bool { false }
@@ -114,8 +146,7 @@ func rect(_ r: CGRect) -> [Double] {
       let freeing = CommandLine.arguments.contains("--free-first") && controller.sessions.count == 2
       if freeing && before.isEmpty {
         // Both sessions are written, then held until the check has captured them on screen.
-        before = controller.sessions.map { $0.observation() }
-        write(name, controller)
+        write(name, controller, beforeFree: true)
       } else if freeing {
         guard FileManager.default.fileExists(atPath: document(name + ".free").path) else { return }
         let first = controller.sessions.removeFirst()
@@ -128,9 +159,15 @@ func rect(_ r: CGRect) -> [Double] {
         write(before.isEmpty ? name : "after-" + name, controller)
       }
     }
-    func write(_ name: String, _ controller: ScreenController) {
+    func write(_ name: String, _ controller: ScreenController, beforeFree: Bool = false) {
+      let sessions = controller.sessions.map { session in
+        var row = session.observation()
+        row["traits"] = session.traitCollection.observedTraits
+        return row
+      }
+      if beforeFree { before = sessions }
       var data: [String: Any] = [
-        "sessions": controller.sessions.map { $0.observation() }, "beforeFree": before,
+        "sessions": sessions, "beforeFree": before,
         "contentArea": rect(controller.view.safeAreaLayoutGuide.layoutFrame),
         "scale": controller.view.window?.screen.scale ?? 1,
       ]

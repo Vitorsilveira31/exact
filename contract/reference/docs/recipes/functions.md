@@ -5,10 +5,13 @@ what to write for a name Contract lacks. The web's methods are called on their v
 (`s.trim()`, `xs.length`), the rest as functions (`first(xs)`).
 
 - **Text:** `s.trim()` · `s.toLowerCase()` · `s.toUpperCase()` ·
+  `s.normalize("NFKC")` · `foldAccents(s)`, a key without accents ·
+  `graphemes(s)`, a list of `{ segment, index }` · `isIdeographic(s)` ·
   `s.includes(t)` · `s.startsWith(t)` · `s.endsWith(t)` · `s.indexOf(t)` ·
   `s.slice(start, end?)` · `firstGraphemes(s, n)`, characters as people see them ·
   `s.split(sep)` · `s.replaceAll(find, with)` ·
-  `x.toString()` · `parseNumber(s) -> option<number>` · `encodeURIComponent(s)`.
+  `x.toString()` · `parseNumber(s) -> option<number>` · `encodeURIComponent(s)` ·
+  `canonicalLocale(tag)`, `"en-US"` for `"EN-us"`.
 - **Lists:** `x.length` and `x.isEmpty()` (text too) · `xs.map((x, i) => y)` ·
   `xs.filter(x => bool)` · `first(xs) -> option<T>` · `xs.at(i) -> option<T>` ·
   `xs.slice(start, end?)` · `xs.concat(ys)` · `xs.flat()` · `xs.includes(x)` ·
@@ -18,15 +21,18 @@ what to write for a name Contract lacks. The web's methods are called on their v
   `sqrt(x)` · `cbrt(x)` · `sin(rad)` · `cos(rad)` · `atan2(y, x)` ·
   `exp(x)` · `log(x)` · `pow(x, y)` · `+ - * / %`.
 - **Formatting:** `formatNumber(n, "decimal"|"percent"|"compact")`, `(n, "decimal"|"percent", 1)`,
-  `(n, "currency", "USD")` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
-  `formatDate(msOrDayKey, offset, "medium"|"full"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short")` ·
+  `(n, "currency", "USD")`, `(bytes, "file")` · `formatDuration(ms, "short"|"long", units?)` · `n.toFixed(d)` · `formatDecimal(cents, 2)` ·
+  `formatDate(msOrDayKey, offsetOrZone, "medium"|"full"|"month-year"|"month-day"|"iso"|"weekday"|"weekday-narrow"|"month"|"month-short"|"weekday-short")` ·
   `formatDateRange(startKey, endKey, "medium"|"month-year"|"month-day")` ·
-  `formatTime(ms, offset, "short"|"2-digit")` ·
-  `formatDay(then, now, offset, "day"|"list"|…)` ·
+  `formatTime(ms, offsetOrZone, "short"|"2-digit")` ·
+  `formatDay(then, now, offsetOrZone, "day"|"list"|…)` ·
+  `relativeTime(ms, "minutes"|"hours"|…?)` ·
   `calendarAdd(day, n, "days"|"months"|"years") -> string?` ·
   `calendarDiff(from, to, "years"|"months"|"days")` · `t("key", name=value)`.
 - **Time:** `performanceNow()`, ms since launch; the date is
-  `time.epochAtZero + performanceNow()`. `utcOffsetAt(ms, time.timeZone)` looks up
+  `time.epochAtZero + performanceNow()`. Format a stored time with `time.timeZone`
+  as the zone and the current time with `time.utcOffset` as the offset.
+  `utcOffsetAt(ms, time.timeZone)` looks up
   the offset at that instant, and `timestampAt(day, "05:00", time.timeZone) -> number?`
   gives the instant of a local time on a day ([dates and days](dates-and-days.md)).
 - **Routes:** `push(nav, location)` · `replace(nav, location)` · `back(nav)` ·
@@ -40,13 +46,89 @@ what to write for a name Contract lacks. The web's methods are called on their v
 - **Values:** `some(x)`, `none` · `Shape(field=value, …)` · `base with { field: value, … }` ·
   `empty(field=value)` (a resource placeholder).
 
+## Search a local list
+
+Make a key for each side of the comparison and keep the text itself for display.
+
+```contract
+type Word = { id: string, reading: string, meaning: string }
+
+component App:
+  state query = ""
+  state words: Word[10] = [
+    Word(id="1", reading="ガ", meaning="Moth"),
+    Word(id="2", reading="カ", meaning="Mosquito"),
+    Word(id="3", reading="カフェ", meaning="Café"),
+  ]
+  derive reading = query.normalize("NFKC")
+  derive meaning = foldAccents(query.toLowerCase())
+  derive hits = words.filter(w => w.reading.normalize("NFKC").includes(reading) || foldAccents(w.meaning.toLowerCase()).includes(meaning))
+  view:
+    column:
+      input bind=query aria-label="Search" testId="query"
+      for w in hits key=w.id:
+        text `${w.reading} ${w.meaning}` testId=`word-${w.id}`
+      text `${hits.length} found` testId="count"
+```
+
+```contract-test
+test "a key ignores accents and width, and the voicing mark still counts":
+  type "query" "cafe"
+  expect text "word-3" == "カフェ Café"
+  type "query" "Cafe\u{301}"
+  expect text "count" == "1 found"
+  type "query" "ｶﾞ"
+  expect text "word-1" == "ガ Moth"
+  expect text "count" == "1 found"
+  expect text "query" == "ｶﾞ"
+```
+
+- `normalize("NFKC")` makes `ｶﾞ` and `カ` with a separate voicing mark into `ガ`,
+  and keeps `ガ` apart from `カ`. Use it for readings.
+- `foldAccents` makes `Café` into `Cafe`, and also `ガ` into `カ`. Use it where a
+  match without accents is wanted, such as a definition.
+
+## Act on each character of a word
+
+`graphemes` keeps a variation selector, a voicing mark or a surrogate pair with its
+character, and `index` and `segment.length` say which part of the text to act on. Each character is
+a row, so give a text of any length an end with `slice`.
+
+```contract
+component App:
+  state word = "葛\u{E0100}か\u{3099}𠮷葛"
+  state picked = ""
+  action look(at: number, length: number):
+    picked = `${at}, ${length}`
+  view:
+    column:
+      row:
+        for g in graphemes(word.slice(0, 64)) key=g.index:
+          if isIdeographic(g.segment):
+            button g.segment testId=`han-${g.index}` press=look(g.index, g.segment.length)
+          else:
+            text g.segment testId=`other-${g.index}`
+      text picked testId="picked"
+```
+
+```contract-test
+test "each Han character is a button for its own part of the word":
+  expect text "han-0" == "葛\u{E0100}"
+  expect text "other-3" == "か\u{3099}"
+  tap "han-5"
+  expect text "picked" == "5, 2"
+  tap "han-7"
+  expect text "picked" == "7, 1"
+```
+
 If you declare `fn log`, calls to `log(x)` use your function. Rename it to call
 the natural logarithm. You can still use `log` as a page source in
 `pages=log()` or as a write result in `write log = notes.add(Note(title="new"))`.
 
 Host commands are statements: `focus(id)`, `blur()`, `showModal(id)`,
 `close(id)`, `copyText(s)`, `openURL(url)`, `share(…)`, `haptic(…)`, `scrollIntoView(id)`
-([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` too.
+([grammar](../contract-grammar.md#host-commands)); in actions, `frame(id)`, `measure("id")` and
+`langOf(id)` too.
 
 On iOS, `haptic("success")` plays after the action commits. To use a custom pattern,
 set `apple.haptics.success` in `app.json` to a file such as `haptics/harvest.ahap`

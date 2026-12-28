@@ -23,6 +23,8 @@ typedef struct ExactClipboardWriter ExactClipboardWriter;
 ExactClipboardWriter *exact_clipboard_writer_open(uint64_t session, uint64_t generation, bool granted);
 bool exact_clipboard_writer_begin(ExactClipboardWriter *writer, const uint8_t *text, size_t len,
                                   bool foreground, uint64_t *request);
+bool exact_clipboard_writer_begin_png(ExactClipboardWriter *writer, const uint8_t *png, size_t len,
+                                      bool foreground, uint64_t *request);
 bool exact_clipboard_writer_finish(ExactClipboardWriter *writer, uint64_t request, bool succeeded);
 void exact_clipboard_writer_close(ExactClipboardWriter *writer);
 

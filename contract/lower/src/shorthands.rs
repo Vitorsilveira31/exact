@@ -26,7 +26,7 @@ pub(crate) fn rows(name: &str) -> &'static [StyleId] {
         "border-right" => &[BorderWidthRight, BorderStyleRight, BorderColorRight],
         "border-bottom" => &[BorderWidthBottom, BorderStyleBottom, BorderColorBottom],
         "border-left" => &[BorderWidthLeft, BorderStyleLeft, BorderColorLeft],
-        "text-decoration" => &[TextDecorationLine],
+        "text-decoration" => &[TextDecorationLine, TextDecorationColor],
         // @ref LLP 1093 §1
         "columns" => &[ColumnWidth, ColumnCount],
         "column-rule" => &[ColumnRuleWidth, ColumnRuleStyle, ColumnRuleColor],
@@ -123,7 +123,7 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         }),
         Expr::Str(text, span) => {
             if name == "text-decoration" {
-                Ok(Expr::Str(decoration(text, *span)?, *span))
+                Ok(Expr::Str(decoration(text, *span)?[index].clone(), *span))
             } else {
                 Ok(border(name, text, *span)?[index % 3].clone())
             }
@@ -289,14 +289,14 @@ fn border(name: &str, text: &str, span: Span) -> Result<[Expr; 3], LowerError> {
         } else if matches!(lower.as_str(), "thin" | "medium" | "thick")
             // @ref LLP 1115.000 D10.3 — one device pixel, by name.
             || exact_kernel_style::style::relative::named_length(word).is_some()
-            || exact_num::css_f32(word.strip_suffix("px").or_else(|| word.strip_suffix("pt")).unwrap_or(word))
-                .is_some_and(|x| x >= 0.0 && (x == 0.0 || word.ends_with(['x', 't'])))
+            || exact_num::css_f32(lower.strip_suffix("px").or_else(|| lower.strip_suffix("pt")).unwrap_or(&lower))
+                .is_some_and(|x| x >= 0.0 && (x == 0.0 || lower.ends_with(['x', 't'])))
         {
             let value = match lower.as_str() {
                 "thin" => "1px",
                 "medium" => "3px",
                 "thick" => "5px",
-                _ => word,
+                _ => &lower,
             };
             if width.replace(value.into()).is_some() {
                 return err(
@@ -383,7 +383,8 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
     let mut autos = 0;
     let parts = words(text);
     for word in &parts {
-        if *word == "auto" {
+        let lower = word.to_ascii_lowercase();
+        if lower == "auto" {
             autos += 1;
         } else if let Ok(n) = word.parse::<u16>() {
             if n == 0 || count.replace(n).is_some() {
@@ -393,9 +394,13 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
                     span,
                 );
             }
-        } else if !word.ends_with('%') && width.is_none() {
+        } else if !word.ends_with('%')
+            // Only a length of zero needs no unit (CSS Values 4 §6).
+            && exact_num::css_f64(word).is_none_or(|n| n == 0.0)
+            && width.is_none()
+        {
             width = Some(
-                match exact_num::css_f64(word.strip_suffix("px").unwrap_or(word)) {
+                match exact_num::css_f64(lower.strip_suffix("px").unwrap_or(&lower)) {
                     Some(n) if n >= 0.0 => Expr::Number(n, span),
                     _ => Expr::Str((*word).into(), span),
                 },
@@ -422,14 +427,15 @@ fn columns(text: &str, span: Span) -> Result<[Expr; 2], LowerError> {
 
 // `column-count` or `column-rule-width` as a literal: its row's number.
 fn columns_longhand(name: &str, text: &str, span: Span) -> Result<Expr, LowerError> {
-    let word = text.trim();
-    let n = match (name, word) {
+    let word = text.trim_matches(|c: char| c.is_ascii_whitespace());
+    let word = word.to_ascii_lowercase();
+    let n = match (name, word.as_str()) {
         ("column-count", "auto") => Some(0.0),
         ("column-count", _) => word.parse::<u16>().ok().filter(|n| *n > 0).map(f64::from),
         (_, "thin") => Some(1.0),
         (_, "medium") => Some(3.0),
         (_, "thick") => Some(5.0),
-        _ => exact_num::css_f64(word.strip_suffix("px").unwrap_or(word)).filter(|n| *n >= 0.0),
+        _ => exact_num::css_f64(word.strip_suffix("px").unwrap_or(&word)).filter(|n| *n >= 0.0),
     };
     match n {
         Some(n) => Ok(Expr::Number(n, span)),
@@ -504,6 +510,7 @@ const FONT_LONGHANDS: &[StyleId] = &[
     StyleId::FontOpticalSizing,
     StyleId::FontFeatureSettings,
     StyleId::FontVariantNumeric,
+    StyleId::FontVariantCaps,
     StyleId::FontVariantLigatures,
 ];
 
@@ -584,7 +591,8 @@ fn text_box(name: &str, text: &str, span: Span) -> Result<[String; 2], LowerErro
     ])
 }
 
-fn decoration(text: &str, span: Span) -> Result<String, LowerError> {
+/// The line and the colour of a `text-decoration`, in either order. Without a colour, CSS resets it.
+fn decoration(text: &str, span: Span) -> Result<[String; 2], LowerError> {
     let tokens = words(text);
     if tokens.is_empty() {
         return err(
@@ -596,22 +604,65 @@ fn decoration(text: &str, span: Span) -> Result<String, LowerError> {
     let mut none = false;
     let mut underline = false;
     let mut strike = false;
+    let mut ink = None;
     for word in tokens {
         match word.to_ascii_lowercase().as_str() {
             "none" if !none && !underline && !strike => none = true,
             "underline" if !underline && !none => underline = true,
             "line-through" if !strike && !none => strike = true,
-            "solid" | "currentcolor" | "auto" => {},
+            "solid" | "auto" => {},
             "underline-line-through" => return err("lower-css-shorthand", "`underline-line-through` is spelled `underline line-through`, CSS's two keywords", span),
-            _ => return err("lower-css-shorthand", format!("CSS text-decoration component `{word}` is not implemented; native text painters support underline and line-through with solid currentcolor at the platform's default thickness{}", crate::edits::role_hint(word, false).map(|e| format!("; {}", e.clause())).unwrap_or_default()), span),
+            lower if ink.is_none() && names_ink(lower) => ink = Some(word.to_string()),
+            _ => return err("lower-css-shorthand", format!("CSS text-decoration component `{word}` is not implemented; it takes `underline` and `line-through`, drawn solid at the platform's default thickness, and one colour{}", crate::edits::role_hint(word, false).map(|e| format!("; {}", e.clause())).unwrap_or_default()), span),
         }
     }
-    match (underline, strike) {
-        (true, true) => Ok("underline line-through".into()),
-        (true, false) => Ok("underline".into()),
-        (false, true) => Ok("line-through".into()),
-        _ => Ok("none".into()),
+    let line = match (underline, strike) {
+        (true, true) => "underline line-through",
+        (true, false) => "underline",
+        (false, true) => "line-through",
+        _ => "none",
+    };
+    Ok([line.into(), ink.unwrap_or_else(|| "currentcolor".into())])
+}
+
+/// Whether a word can only be a colour. A word that is neither a line nor a style of a line may
+/// name a token, and the colour's own check names one that does not exist.
+fn names_ink(word: &str) -> bool {
+    const REFUSED: [&str; 9] = [
+        "none",
+        "underline",
+        "line-through",
+        "overline",
+        "blink",
+        "double",
+        "dotted",
+        "dashed",
+        "wavy",
+    ];
+    !REFUSED.contains(&word)
+        && word != "from-font"
+        && (word.starts_with("-exact-")
+            || !word.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '.' | '+' | '-')))
+}
+
+/// Whether a value of `text-decoration` names a colour, in any of its branches.
+pub(crate) fn decoration_inks(value: &Expr) -> bool {
+    match style_input(value) {
+        Expr::Str(text, span) => {
+            decoration(text, *span).is_ok_and(|[_, ink]| !ink.eq_ignore_ascii_case("currentcolor"))
+        }
+        Expr::Ternary(_, yes, no, _) => decoration_inks(yes) || decoration_inks(no),
+        Expr::Match { some, none, .. } => decoration_inks(some) || decoration_inks(none),
+        Expr::Let { body, .. } => decoration_inks(body),
+        _ => false,
     }
+}
+
+/// Whether an attribute gives the lines of a text a colour of their own. `text-decoration` without
+/// one resets the colour, which needs a row only over another colour.
+pub(crate) fn colours_lines(a: &Attr) -> bool {
+    crate::anatomy::rows_of(a).contains(&StyleId::TextDecorationColor)
+        && (a.name.ends_with("text-decoration-color") || decoration_inks(&a.value))
 }
 
 impl Lowerer<'_> {
@@ -673,7 +724,17 @@ impl Lowerer<'_> {
                 return Ok(());
             }
         }
+        let plain_line = a.name == "text-decoration" && !decoration_inks(&a.value);
         for (index, row) in rows(&a.name).iter().copied().enumerate() {
+            // A colour that no earlier declaration sets needs no reset.
+            if plain_line
+                && row == StyleId::TextDecorationColor
+                && !bindings
+                    .iter()
+                    .any(|b| b.kind == BindingKind::Style && b.id == row as u16)
+            {
+                continue;
+            }
             let value = component(&a.value, &a.name, index)?;
             let component = Attr {
                 name: a.name.clone(),
@@ -774,6 +835,14 @@ fn may_clamp(value: &Expr) -> bool {
     })
 }
 
+/// Whether a text is cut after some lines and does not say how the last one ends.
+pub(crate) fn clamped(tag: &str, attrs: &[Attr]) -> bool {
+    let clamp = attrs.iter().rfind(|a| a.name == "line-clamp");
+    crate::tags::paragraph(tag)
+        && clamp.is_some_and(|a| may_clamp(&a.value))
+        && !attrs.iter().any(|a| a.name == "text-overflow")
+}
+
 fn mode_conflict<T>(a: &Attr) -> Result<T, LowerError> {
     err(
         "lower-attr-value",
@@ -815,46 +884,45 @@ pub(crate) fn check_text_box(
     let (mut trim, mut count, mut width, mut display) = (None, None, None, None);
     let (mut markup, mut hyphens, mut balance, mut overflow, mut clamp) =
         (None, None, None, None, None);
+    let is = |s: &str, word: &str| s.trim().eq_ignore_ascii_case(word);
     for a in attrs {
         let values = literals(&a.value);
         // `unset` clears a row to its initial value, as a choice that declares nothing does
         let may = |does: &dyn Fn(&str, Span) -> bool| {
-            values.as_ref().is_none_or(|v| {
-                v.iter()
-                    .any(|&(s, span)| !s.trim().eq_ignore_ascii_case("unset") && does(s, span))
-            })
+            values
+                .as_ref()
+                .is_none_or(|v| v.iter().any(|&(s, span)| !is(s, "unset") && does(s, span)))
         };
         let number = |w: &str| w.parse::<f64>().is_ok();
         let words = |s: &str, count: bool| {
             s.split_whitespace()
-                .any(|w| w != "auto" && number(w) == count)
+                .any(|w| !w.eq_ignore_ascii_case("auto") && number(w) == count)
         };
         match a.name.as_str() {
-            "markup" => markup = may(&|s, _| s.trim() == "markdown").then_some(a),
-            "hyphens" => hyphens = may(&|s, _| s.trim() == "auto").then_some(a),
-            "text-wrap" | "text-wrap-style" => {
-                balance = may(&|s, _| s.trim() == "balance").then_some(a)
-            }
-            "text-overflow" => overflow = may(&|s, _| s.trim() != "clip").then_some(a),
+            "markup" => markup = may(&|s, _| is(s, "markdown")).then_some(a),
+            "hyphens" => hyphens = may(&|s, _| is(s, "auto")).then_some(a),
+            "text-wrap" | "text-wrap-style" => balance = may(&|s, _| is(s, "balance")).then_some(a),
+            "text-overflow" => overflow = may(&|s, _| !is(s, "clip")).then_some(a),
             "line-clamp" if vertical => clamp = may_clamp(&a.value).then_some(a),
             "text-box" => {
                 trim =
                     may(&|s, span| text_box("text-box", s, span).map_or(true, |[t, _]| t != "none"))
                         .then_some(a)
             }
-            "text-box-trim" => trim = may(&|s, _| s.trim() != "none").then_some(a),
+            "text-box-trim" => trim = may(&|s, _| !is(s, "none")).then_some(a),
             "columns" => {
                 count = may(&|s, _| words(s, true)).then_some(a);
                 width = may(&|s, _| words(s, false)).then_some(a);
             }
-            "column-count" => count = may(&|s, _| s.trim() != "auto").then_some(a),
-            "column-width" => width = may(&|s, _| s.trim() != "auto").then_some(a),
+            "column-count" => count = may(&|s, _| !is(s, "auto")).then_some(a),
+            "column-width" => width = may(&|s, _| !is(s, "auto")).then_some(a),
             "display" => {
                 display = may(&|s, _| {
+                    let one_of = |words: &[&str]| words.iter().any(|word| is(s, word));
                     if vertical {
-                        !matches!(s.trim(), "block" | "none" | "")
+                        !one_of(&["block", "none", ""])
                     } else {
-                        matches!(s.trim(), "flex" | "grid" | "inline-flex" | "inline-grid")
+                        one_of(&["flex", "grid", "inline-flex", "inline-grid"])
                     }
                 })
                 .then_some(a)
@@ -993,6 +1061,7 @@ pub fn style_values(name: &str, value: &Expr) -> Result<Vec<(StyleId, Expr)>, Lo
         Some(tags::AttrTarget::Shorthand) => super::shorthands::rows(name)
             .iter()
             .enumerate()
+            .filter(|(_, &row)| row != StyleId::TextDecorationColor || decoration_inks(value))
             .map(|(i, row)| Ok((*row, super::shorthands::component(value, name, i)?)))
             .collect(),
         _ => Ok(Vec::new()),

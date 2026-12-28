@@ -298,10 +298,24 @@ fn every_box_changes_in_the_revalidation_receipt() {
 /// whole unwind is read. The reading is the runtime's unwinder, which the property
 /// excludes; it is held to the same figure here so that it does not grow unseen, by the
 /// hourly unit and not by the property's command, which skips the tests named `unwind`.
+/// The first unwind of an image reads the unwinder's tables as well, so the second is
+/// judged here and the first in `freshly_mapped_solver_unwind_is_bounded`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn unwind_inside_a_poll_hands_the_active_frame_to_its_owner() {
     refuse_a_debug_build();
+    let [_, second] = ["first", "second"].map(|nth| {
+        let sample = unwind_in_a_poll();
+        println!(
+            "END mixed-word unwind-in-poll {nth} {} system {}",
+            sample.instructions, sample.system
+        );
+        sample.instructions
+    });
+    assert!(second <= BOUND);
+}
+
+fn unwind_in_a_poll() -> Sample {
     struct UnwindOnReply(Box<dyn SolverFrame>);
     impl SolverFrame for UnwindOnReply {
         fn step(&mut self, ctx: &mut StepContext<'_>, budget: &mut Budget) -> FrameStep {
@@ -343,14 +357,7 @@ fn unwind_inside_a_poll_hands_the_active_frame_to_its_owner() {
             }))
         });
         match outcome {
-            Err(_) => {
-                println!(
-                    "END mixed-word unwind-in-poll {} system {}",
-                    sample.instructions, sample.system
-                );
-                assert!(sample.instructions <= BOUND);
-                break;
-            }
+            Err(_) => return sample,
             Ok(Poll::Yielded) => (),
             Ok(_) => panic!("expected the frame to unwind"),
         }
@@ -370,8 +377,14 @@ fn unwinding_without_a_job_reads_the_host_runtime() {
     );
 }
 
-/// The same unwind in a fresh image of this binary, where the runtime's unwinder reads
-/// its tables for the first time: beside the property, as the test it runs is.
+/// What the same unwind may cost in a fresh image, where the runtime's unwinder reads
+/// its tables for the first time. The figure follows the layout of the solvers' machine
+/// code: moving rarely run branches out of line raises it. No product pays it, because
+/// each one ships with `panic = "abort"` (LLP 1186 §3.3).
+const FRESH_UNWIND: u64 = 1_500_000;
+
+/// The same unwind in a fresh image of this binary: beside the property, as the test it
+/// runs is.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn freshly_mapped_solver_unwind_is_bounded() {
@@ -392,12 +405,14 @@ fn freshly_mapped_solver_unwind_is_bounded() {
     std::fs::remove_dir_all(dir).unwrap();
     let child = child.unwrap();
     let out = String::from_utf8(child.stdout).unwrap();
-    let reading = out
-        .lines()
-        .find(|s| s.contains("END mixed-word unwind-in-poll"))
-        .unwrap();
-    println!("FRESH {reading}");
     assert!(child.status.success(), "{out}");
+    let (_, reading) = out
+        .lines()
+        .find_map(|s| s.split_once("END mixed-word unwind-in-poll first "))
+        .unwrap();
+    println!("FRESH unwind {reading}");
+    let instructions: u64 = reading.split(' ').next().unwrap().parse().unwrap();
+    assert!(instructions <= FRESH_UNWIND, "{reading}");
 }
 
 /// Polls the layout in flight for at most `limit` charges: the charges spent, and

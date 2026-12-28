@@ -761,6 +761,7 @@ fn seeded_text_geometry() {
                 "--test-name-pattern",
                 "matches the copied kernel|layout defaults match the kernel",
             ])
+            .env("EXACT_WEB_TEST_BINARY", std::env::current_exe().unwrap())
             .env_remove("EXACT_WEB_GEOMETRY_SEED");
         if mutant {
             command.env("EXACT_WEB_GEOMETRY_SEED", "1");

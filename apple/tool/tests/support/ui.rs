@@ -1,7 +1,7 @@
 use exact_apple_tool::{build, root, simulator::Simulator, Result};
 use std::fs;
 
-pub(super) fn run_xctest(device: &Simulator, test: &str, source: &str) -> Result<()> {
+pub(crate) fn run_xctest(device: &Simulator, test: &str, source: &str) -> Result<()> {
     use exact_apple_tool::{run, strings};
     let out = build::product_directory("ui-tests").join(test);
     let project = out.join("Observe.xcodeproj");

@@ -84,6 +84,7 @@ impl Position {
             tx: self.tx,
             ty: self.ty,
             scale: 1.,
+            scale_y: 1.,
             axis_z: 1.,
             ..Default::default()
         }

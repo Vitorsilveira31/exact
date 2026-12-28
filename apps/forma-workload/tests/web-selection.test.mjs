@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -38,7 +38,8 @@ browserTest('select-starter answers at the presented revision by test id and poi
   const [x, y, presented] = await page(id => {
     const host = document.body.sessionHost;
     const box = host.node(id).getBoundingClientRect();
-    return [box.x + box.width / 2, box.y + box.height / 2, host.frame().at.presented];
+    // The caption fills the button inside its padding.
+    return [box.x + 2, box.y + box.height / 2, host.frame().at.presented];
   }, target);
   const sample = await measuredSelection(app, env, carrier);
   const { selection: answer } = passed(sample);
@@ -142,9 +143,10 @@ browserTest('selection follows a shared token write and waits for cold adoption'
   });
 
   const sessions = join(app, '.exact');
-  const directories = readdirSync(sessions, { withFileTypes: true }).filter(entry => entry.isDirectory());
-  assert.equal(directories.length, 1);
-  const publication = join(sessions, directories[0].name, 'web', 'publication', 'index.html');
+  const publications = readdirSync(sessions).map(name => join(sessions, name, 'web', 'publication', 'index.html'))
+    .filter(path => existsSync(path));
+  assert.equal(publications.length, 1, 'one session published the page');
+  const [publication] = publications;
   const html = readFileSync(publication, 'utf8');
   const pair = /(<div [^>]*data-testid="first-site"[^>]*>First<\/div>)(<div [^>]*data-testid="second-site"[^>]*>Second<\/div>)/g;
   assert.equal([...html.matchAll(pair)].length, 1);

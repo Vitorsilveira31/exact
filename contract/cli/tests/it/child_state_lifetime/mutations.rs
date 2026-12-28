@@ -150,6 +150,8 @@ fn a_mutation_only_fill_has_one_observer_per_row() {
 }
 
 const VISITS: &str = include_str!("visit-editor.contract");
+const STACK: &str = include_str!("stack-editor.contract");
+const TABS: &str = include_str!("tab-editor.contract");
 
 fn respond(r: &mut Runner<Items>, ticket: exact_engine_api::Ticket, status: u16, value: &str) {
     let reply = Outcome::Response(Response {
@@ -162,7 +164,13 @@ fn respond(r: &mut Runner<Items>, ticket: exact_engine_api::Ticket, status: u16,
 
 #[test]
 fn each_editor_visit_owns_its_save() {
-    let mut r = boot(VISITS);
+    for source in [VISITS, STACK, TABS] {
+        visit_saves(source);
+    }
+}
+
+fn visit_saves(source: &str) {
+    let mut r = boot(source);
     let open = |r: &mut Runner<Items>, id: &str| {
         r.act("open", vec![Value::str(id)]).unwrap();
     };
@@ -185,6 +193,25 @@ fn each_editor_visit_owns_its_save() {
     assert_eq!(text(&r, "status-two"), "false|true||retry");
     r.act("close", vec![]).unwrap();
     assert_eq!(text(&r, "status-one"), "false|false|first|one");
+}
+
+#[test]
+fn a_hidden_tab_panel_receives_its_own_save() {
+    let mut r = boot(TABS);
+    let show = |r: &mut Runner<Items>, tab: &str| {
+        r.act("show", vec![Value::str(tab)]).unwrap();
+    };
+    show(&mut r, "draft");
+    press(&mut r, "draft").unwrap();
+    assert_eq!(text(&r, "status-draft"), "true|false||");
+    show(&mut r, "home");
+    r.act("open", vec![Value::str("one")]).unwrap();
+    assert_eq!(text(&r, "status-one"), "false|false||");
+    let ticket = r.take_requests()[0].ticket;
+    respond(&mut r, ticket, 200, "kept");
+    assert_eq!(text(&r, "status-one"), "false|false||");
+    show(&mut r, "draft");
+    assert_eq!(text(&r, "status-draft"), "false|false|kept|draft");
 }
 
 #[test]

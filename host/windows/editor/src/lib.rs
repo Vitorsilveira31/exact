@@ -7,6 +7,7 @@ use std::{borrow::Cow, ops::Range};
 pub mod draft;
 #[cfg(feature = "markdown")]
 mod markdown;
+pub mod share;
 #[cfg(windows)]
 pub mod tsf;
 #[cfg(feature = "markdown")]
@@ -27,6 +28,15 @@ pub struct Field {
     pub session: u64,
     pub generation: u64,
     pub node: u32,
+}
+
+/// The first row a field shows. Text above it is scrolled out of view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Top {
+    /// A UTF-16 position in that row.
+    pub at: usize,
+    /// How much of the row is above the field's edge, in layout units.
+    pub hidden: f32,
 }
 
 // Input can be a password. Keep the inserted text out of diagnostics.
@@ -53,6 +63,12 @@ struct Baseline {
     selection: Range<usize>,
     prefix: usize,
     suffix: usize,
+    limit: usize,
+}
+
+enum Correction {
+    Trim(Range<usize>),
+    Restore,
 }
 
 /// All positions are UTF-16 code units. Text services may split a surrogate
@@ -125,6 +141,16 @@ impl Document {
 
     pub fn selection(&self) -> Range<usize> {
         self.selection.clone()
+    }
+
+    /// Clamp an action's UTF-16 offsets to the live text. A split pair belongs
+    /// to the character starting at the preceding boundary.
+    pub fn command_range(&self, offsets: [u32; 2]) -> Range<usize> {
+        let [start, end] = offsets.map(|offset| {
+            let unit = self.units().min(offset as usize);
+            self.text.char_to_utf16_cu(self.text.utf16_cu_to_char(unit))
+        });
+        start.min(end)..end
     }
 
     pub fn composition(&self) -> Option<Range<usize>> {
@@ -263,14 +289,22 @@ impl Document {
         Ok(())
     }
 
-    fn rejects_commit(&self) -> bool {
-        self.baseline
-            .as_ref()
-            .is_some_and(|old| self.units() > self.limit.max(old.text.len_utf16_cu()))
+    // A reading can be longer than its conversion. At commit, count only
+    // the part that replaced the original text, even if the mark moved.
+    fn correction(&self) -> Option<Correction> {
+        let old = self.baseline.as_ref()?;
+        let limit = self.limit.max(old.text.len_utf16_cu());
+        if self.units() <= limit {
+            return None;
+        }
+        let cut = self.text.utf16_cu_to_char(limit - old.suffix);
+        let end = self.text.char_to_utf16_cu(cut);
+        if end == old.prefix || self.limit < old.limit {
+            return Some(Correction::Restore);
+        }
+        Some(Correction::Trim(end..self.units() - old.suffix))
     }
 
-    /// Marked updates are unconditional. On an overlong commit, return the
-    /// corrective splice and restore the selection before the composition.
     pub fn mark(&mut self, at: Option<Range<usize>>) -> Result<Option<Edit>, Refused> {
         if let Some(range) = &at {
             self.chars(range)?;
@@ -280,16 +314,22 @@ impl Document {
                     selection: self.selection(),
                     prefix: self.units(),
                     suffix: self.units(),
+                    limit: self.limit,
                 });
             }
             self.marked = at;
             return Ok(None);
         }
         self.marked = None;
-        let reject = self.rejects_commit();
-        let Some(old) = self.baseline.take().filter(|_| reject) else {
+        let correction = self.correction();
+        let old = self.baseline.take();
+        let Some(correction) = correction else {
             return Ok(None);
         };
+        if let Correction::Trim(range) = correction {
+            return self.replace(range, "");
+        }
+        let old = old.unwrap();
         let len = old.text.len_utf16_cu();
         let start = old.text.utf16_cu_to_char(old.prefix);
         let end = old.text.utf16_cu_to_char(len - old.suffix);
@@ -345,6 +385,27 @@ impl Document {
         limit - (units - removed)
     }
 
+    fn fitting<'a>(&self, removed: usize, text: &'a str) -> Result<(&'a str, usize), Refused> {
+        Self::prefix(text, self.available(removed))
+    }
+
+    /// A failed insertion must not delete the selection.
+    fn prefix(text: &str, room: usize) -> Result<(&str, usize), Refused> {
+        let mut units = 0;
+        for (index, ch) in text.char_indices() {
+            if units + ch.len_utf16() > room {
+                return if index == 0 {
+                    Err(Refused::TooLong)
+                } else {
+                    Ok((&text[..index], units))
+                };
+            }
+            units += ch.len_utf16();
+        }
+        Ok((text, units))
+    }
+
+    #[cfg(any(windows, feature = "markdown"))]
     fn fits(&self, removed: usize, inserted: usize) -> bool {
         inserted <= self.available(removed)
     }
@@ -366,10 +427,7 @@ impl Document {
 
     pub fn replace(&mut self, at: Range<usize>, inserted: &str) -> Result<Option<Edit>, Refused> {
         let chars = self.chars(&at)?;
-        let units = inserted.encode_utf16().count();
-        if !self.fits(at.len(), units) {
-            return Err(Refused::TooLong);
-        }
+        let (inserted, units) = self.fitting(at.len(), inserted)?;
         let end = at.start + units;
         if self.text.slice(chars.clone()) == inserted {
             self.selection = end..end;

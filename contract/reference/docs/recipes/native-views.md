@@ -25,6 +25,66 @@ clear the size. For example, a switch can report its natural size when created
 and leave both Contract dimensions automatic. A fixed width or height still
 applies. With one automatic dimension, layout uses the natural aspect ratio.
 
+### Line up a native view with text
+
+If the view draws text, add the distance from its top to the baseline of its
+first line. A row with `align-items="baseline"` then puts that line on the line
+of its other text.
+
+| Language | Hosts | Call | Unit |
+|---|---|---|---|
+| Swift | iOS, macOS | `events.intrinsicSize(size, firstBaseline: baseline)` | points |
+| Kotlin | Android | `events.intrinsicSize(width, height, firstBaseline)` | dp |
+
+```text
+row align-items="baseline":
+  split-word word="食" reading="た"
+  text "べる"
+```
+
+In UIKit or AppKit, a view that draws one line with Core Text, below `topInset`
+points of room for a reading, reports the ascent of the line:
+
+```swift
+private func report() {
+  var (ascent, descent, leading): (CGFloat, CGFloat, CGFloat) = (0, 0, 0)
+  let width = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+  events.intrinsicSize(
+    CGSize(width: ceil(width), height: ceil(topInset + ascent + descent)),
+    firstBaseline: topInset + ascent)
+}
+```
+
+For a `UILabel` at its natural size, the baseline is `label.font.ascender`. For
+an AppKit control, it is
+[`firstBaselineOffsetFromTop`](https://developer.apple.com/documentation/appkit/nsview/firstbaselineoffsetfromtop).
+
+Android measures text in pixels. Divide each value by the density:
+
+```kotlin
+private fun report() {
+    val unbounded = View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    label.measure(unbounded, unbounded)
+    val density = label.resources.displayMetrics.density
+    events.intrinsicSize(
+        label.measuredWidth / density,
+        label.measuredHeight / density,
+        label.baseline / density,
+    )
+}
+```
+
+[`View.getBaseline()`](https://developer.android.com/reference/android/view/View#getBaseline())
+is -1 for a view without a line of text.
+
+On every host, report again when the font changes, also if the size stays the
+same. A call without a baseline clears the last one, and the row then uses the
+bottom edge of the view. Put padding on a box around the view: padding on the
+view's own tag moves the line of the row and leaves the view's text in place.
+
+The baseline must lie between 0 and the height. Otherwise Kotlin throws an
+`IllegalArgumentException`. Swift ignores the whole report and logs why.
+
 ## Choosing a value on iOS
 
 Use a native segmented control when the app only needs a change of value.
@@ -325,7 +385,7 @@ enum CatalogLaunch: ExactLaunchPart {
 
 Launch parts run in list order on the main actor before any session opens. Start
 expensive work asynchronously. Return a closure to release resources at termination
-or if a later part fails. Module names must be distinct and match `[a-z][a-z0-9]*`.
+or if a later part fails. Module names must be distinct and match `[a-z][a-z0-9-]*`.
 
 To provide fallback preferences before AppKit starts, conform to
 `ExactLaunchDefaults` and return them from `static func registrationDefaults() -> [String: Any]`.

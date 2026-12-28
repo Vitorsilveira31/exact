@@ -59,6 +59,12 @@ component Still(start: string, loaded: action()):
             html.contains(&format!("for(const type of [{types}])")),
             "{element}"
         );
+        let time = ["timeupdate", "playing"].map(|event| types.contains(event));
+        assert_eq!(
+            html.contains("e._media={currentTime"),
+            time.contains(&true),
+            "{element}"
+        );
         assert_eq!(html.contains("_early"), commands, "{element}");
         assert_eq!(html.contains("_load"), commands || sources, "{element}");
         assert_eq!(
@@ -104,6 +110,11 @@ component Still(start: string, loaded: action()):
     video_events(
         "error=fail timeupdate=move durationchange=move",
         r#""durationchange", "error", "timeupdate""#,
+        false,
+    );
+    video_events(
+        "playing=move durationchange=move",
+        r#""durationchange", "playing""#,
         false,
     );
     let seeking = r#""seeking", "timeupdate""#;
@@ -167,4 +178,69 @@ component App:
         assert!(html.contains(sender), "{sender}");
     }
     assert!(!html.contains("r._media"));
+}
+
+/// A split page's script is in modules, so the preview script can mount a frame first.
+#[test]
+fn only_a_preview_with_a_message_action_keeps_messages() {
+    let publish = |attrs: &str, head: serde_json::Value, development| {
+        let source = format!(
+            r#"routes nav:
+  home "/" render=build
+  page "/page/:slug" render=build pages=["one", "two"]
+  notfound render=build
+component App:
+  state heard = ""
+  action loaded:
+    heard = "load"
+  action hear(value: string):
+    heard = value
+  view:
+    column:
+      iframe src="https://example.com/a" sandbox="allow-scripts allow-same-origin" title="A" {attrs}
+      text heard
+      button "Hear" press=loaded
+"#
+        );
+        let (_dir, mut request) = crate::regressions_tests::fixture(&source);
+        request.development = development;
+        let manifest = serde_json::json!({
+            "app": {"id": "test.previews", "name": "Previews"},
+            "web_previews": {"origin": "https://example.com"},
+            "host": {"web": {"head": head}},
+        });
+        std::fs::write(request.app.join("app.json"), manifest.to_string()).unwrap();
+        let files = crate::prepare(&request).unwrap().files;
+        let text = |name: &str| {
+            let named = |(path, _): &(&String, &Vec<u8>)| path.starts_with(name);
+            let files = files.iter().filter(named);
+            files
+                .map(|(_, bytes)| String::from_utf8_lossy(bytes))
+                .collect::<String>()
+        };
+        (text("exact-preview."), text("index.html"), text("regions/"))
+    };
+    let none = || serde_json::json!([]);
+    let (preview, page, regions) = publish("load=loaded", none(), false);
+    assert!(!preview.contains("_hears") && !preview.contains("/*preview."));
+    assert!(!page.contains("_hears") && !regions.contains("_hears"));
+    let (preview, page, regions) = publish("load=loaded message=hear", none(), false);
+    assert!(preview.contains("_hears") && !preview.contains("/*preview."));
+    assert!(!preview.contains("console.warn"));
+    assert!(!page.contains("_hears") && regions.contains("n._hears?.()"));
+    let (preview, page, _) = publish("message=hear", none(), true);
+    assert!(preview.contains("console.warn") && page.contains("n._hears?.()"));
+
+    // Firefox refuses an import map that follows a module script.
+    let map = serde_json::json!([
+        {"meta": {"name": "first", "content": "1"}},
+        {"script": {"type": "importmap", "text": {"imports": {"lib": "/lib.js"}}}},
+    ]);
+    for (head, site) in [(none(), false), (map, true)] {
+        let (_, page, _) = publish("message=hear", head, false);
+        let maps: Vec<_> = page.match_indices(r#"type="importmap""#).collect();
+        assert_eq!(maps.len(), 1);
+        assert!(maps[0].0 < page.find("data-preview-origins").unwrap());
+        assert_eq!(page.contains(r#""lib":"/lib.js""#), site);
+    }
 }

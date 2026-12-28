@@ -125,6 +125,19 @@ fn project_segment(plan: &Plan, ty: TypesId, seg: SegmentRect) -> Option<Value> 
     })
 }
 
+/// A native window has no page zoom, so what is visible is the window itself.
+fn project_visual(plan: &Plan, ty: TypesId, [width, height]: [f32; 2]) -> Option<Value> {
+    project_record::<5>(plan, ty, |name, _| {
+        Some(Value::Number(match name {
+            "width" => width.into(),
+            "height" => height.into(),
+            "offsetLeft" | "offsetTop" => 0.0,
+            "scale" => 1.0,
+            _ => return None,
+        }))
+    })
+}
+
 fn project_segments(plan: &Plan, list_ty: TypesId, fold: &ViewportFold) -> Option<Value> {
     let list = plan.type_(list_ty);
     if list.kind != TypeKind::List {
@@ -142,6 +155,15 @@ fn project_segments(plan: &Plan, list_ty: TypesId, fold: &ViewportFold) -> Optio
     Some(Value::List(Items::from(&stack[..active.len()])))
 }
 
+/// The pointer and hover of a touch screen (`touch`), or of a mouse.
+pub const fn any_input(touch: bool) -> (&'static str, &'static str) {
+    if touch {
+        ("coarse", "none")
+    } else {
+        ("fine", "hover")
+    }
+}
+
 pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     let record = plan.type_(ty);
     if record.kind != TypeKind::Record {
@@ -155,7 +177,16 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
     } else {
         "continuous"
     };
-    let display = if cfg!(target_os = "ios") {
+    // Only a test sets the pointer bits of plan analysis's Preferences.
+    let finger = cfg!(not(exact_core_product)) && prefs & 32 != 0;
+    let (pointer, hover) = any_input(finger);
+    let phone = cfg!(any(target_os = "ios", target_os = "android"));
+    let (any_pointer, any_hover) = any_input(finger || phone);
+    // The display-mode bits of plan analysis's Preferences.
+    let fullscreen = (prefs >> 11) & 7 == 2;
+    let display = if fullscreen {
+        "fullscreen"
+    } else if cfg!(target_os = "ios") {
         "standalone"
     } else {
         "browser"
@@ -165,6 +196,9 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
         let name = plan.str(field.name);
         if name == "segments" {
             return project_segments(plan, field.ty, &sample.fold);
+        }
+        if name == "visualViewport" {
+            return project_visual(plan, field.ty, sample.points);
         }
         let value = match name {
             "width" => Value::Number(width.into()),
@@ -183,16 +217,21 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "prefersContrast" => {
                 Value::str(["no-preference", "more", "less", "custom"][(prefs >> 2) & 3])
             }
+            "differentiateWithoutColor" => Value::Bool(prefs & (1 << 19) != 0),
+            "showBorders" => Value::Bool(prefs & (1 << 20) != 0),
             "prefersColorScheme" => Value::str(if prefs & 16 != 0 { "dark" } else { "light" }),
             "colorGamut" => Value::str("srgb"),
             "dynamicRange" => Value::str("standard"),
             "displayMode" => Value::str(display),
+            "fullscreen" => Value::Bool(fullscreen),
             "arrangementAvailable" => Value::Bool(sample.preferences & (1 << 31) != 0),
             "devicePosture" => Value::str(posture),
             "horizontalViewportSegments" => Value::Number(f64::from(sample.fold.cols.max(1))),
             "verticalViewportSegments" => Value::Number(f64::from(sample.fold.rows.max(1))),
-            "pointer" => Value::str("fine"),
-            "hover" => Value::str("hover"),
+            "pointer" => Value::str(pointer),
+            "hover" => Value::str(hover),
+            "anyPointer" => Value::List(Items::from(&[Value::str(any_pointer)][..])),
+            "anyHover" => Value::str(any_hover),
             "update" => Value::str("fast"),
             "accessibilityTextSize" => match plan.type_(field.ty).kind {
                 TypeKind::Bool => Value::Bool(sample.ios_accessibility_text_size.unwrap_or(false)),
@@ -200,6 +239,15 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
                 _ => Value::str("normal"),
             },
             "gpuTier" => Value::str("unknown"),
+            // A product links these for a host that reports the turn.
+            #[cfg(any(not(exact_core_product), exact_screen_turn))]
+            "orientationType" => {
+                Value::str(exact_plan::orientation::screen_type(sample.preferences))
+            }
+            #[cfg(any(not(exact_core_product), exact_screen_turn))]
+            "orientationAngle" => {
+                Value::Number(exact_plan::orientation::screen_angle(sample.preferences).into())
+            }
             _ => return None,
         };
         value.conforms(plan, field.ty).then_some(value)

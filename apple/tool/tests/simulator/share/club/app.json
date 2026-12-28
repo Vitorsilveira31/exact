@@ -1,0 +1,24 @@
+{
+  "app": {
+    "id": "com.example.club",
+    "name": "Club"
+  },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "http://127.0.0.1:8787",
+    "authorizationEndpoint": "http://127.0.0.1:8787/oauth/authorize",
+    "tokenEndpoint": "http://127.0.0.1:8787/oauth/token",
+    "clientId": "club-ios",
+    "scopes": ["openid", "profile"],
+    "callback": "com.example.club:/oauth",
+    "secret": "auth.access_token"
+  },
+  "share_target": {
+    "action": "/share",
+    "handle": "submitShared",
+    "method": "GET",
+    "params": {
+      "text": "text"
+    }
+  }
+}

@@ -6,6 +6,20 @@ const mediaErrorCodes = [null, 'aborted', 'network', 'decode', 'src-not-supporte
 const mediaInitial = { volume: 1, playbackRate: 1, currentTime: 0 };
 let mediaHidden = false, mediaVisibilityHooked = false;
 
+/*media.listed{*/
+// A browser chooses among several files once. It has to choose again after a turn that gave one of
+// them another address, which can be the first turn, with a stored value.
+new MutationObserver(list => {
+  for (const el of new Set(list.map(e => e.target.parentNode))) {
+    const st = mediaStates.get(el);
+    if (!st || st.retired) continue;
+    el.load();
+    st.paused = undefined;
+    mediaSync(el, st.props, true);
+  }
+}).observe(r, { subtree: true, attributeFilter: ['src'] });
+/*}else{*//*}media.listed*/
+
 function mediaErrorCode(el) {
   return mediaErrorCodes[el?.error?.code] || 'error';
 }
@@ -184,6 +198,142 @@ function mediaSet(el, name, value) {
   if (el[name] !== value) try { el[name] = value; } catch { mediaInvalid(el, name, mediaStates.get(el).props[name]); }
 }
 
+/*media.part{*/
+// A video with `startTime` or `endTime` plays one part of its file: `st.part` is its start and
+// end in seconds, and `st.next` the part that follows it. When it has played, `st.over` is the time
+// at which the player rests. Times count to the millisecond.
+function mediaPart(el, st, props, srcChanged) {
+  const part = [Number(props.startTime ?? 0), Number(props.endTime ?? Infinity)];
+  if (!(part[0] >= 0 && part[1] > part[0])) {
+    if (st.wrong !== (st.wrong = String(part))) mediaInvalid(el, 'endTime', props.endTime);
+    return;
+  }
+  st.wrong = undefined;
+  const same = other => other[0] === part[0] && other[1] === part[1];
+  if (!srcChanged && st.part) {
+    if (same(st.next ?? st.part)) return;
+    st.next = undefined;
+    if (same(st.part)) return;
+    if (!el.paused && !props.paused && el.readyState) {
+      st.next = part;
+      return;
+    }
+  }
+  // The browser can have started the first part before this script ran.
+  const begun = !st.part && el.currentTime >= part[0] && el.currentTime < part[1];
+  // At the end of the file the app hears `pause` and `ended` before this script does.
+  const goesOn = (st.over || el.ended) && !srcChanged && !props.paused && !st.paused;
+  // The published page leaves the start of an `autoplay` to this script.
+  if (!st.part && el.autoplay && props.paused === undefined) el.play().catch(() => {});
+  [st.part, st.next] = [part];
+  if (!begun) mediaGo(el, st);
+  if (goesOn) mediaPlay(el, st);
+}
+
+function mediaGo(el, st) {
+  st.over = 0;
+  st.seek = st.part[0];
+  if (el.readyState) st.onMeta();
+}
+
+function mediaNext(el, st) {
+  const end = st.part[1];
+  [st.part, st.next] = [st.next];
+  if (Math.abs(st.part[0] - end) > 0.001) mediaGo(el, st);
+}
+
+// A move to a time in the next part starts that part at once.
+function mediaWithin(el, st, time) {
+  if (st.next && time >= st.next[0] && time < st.next[1]) [st.part, st.next] = [st.next];
+  const [start, end] = st.part;
+  // As at the end of a file, Play then starts the part again.
+  st.over = el.paused && time >= end ? end - 0.001 : 0;
+  return st.over || Math.max(start && start + 0.001, Math.min(time, end - 0.001));
+}
+
+function mediaEnd(el, st, time) {
+  const ended = () => el.dispatchEvent(new Event('ended'));
+  if (st.next) {
+    mediaNext(el, st);
+    ended();
+  } else if (el.loop) mediaGo(el, st);
+  else {
+    // A busy page can show frames after the part before it hears of one.
+    const end = st.part[1], late = time >= end;
+    st.over = late ? end - 0.001 : time + 0.001;
+    // As at the end of a file, `pause` comes first.
+    el.addEventListener('pause', ended, { once: true });
+    el.pause();
+    // Firefox reports a frame before it shows it.
+    if (late || el.currentTime < time) el.currentTime = st.over;
+  }
+}
+
+function mediaWatch(el, st) {
+  // `step` is the time of one frame.
+  let last, step = 0;
+  const look = (time, ahead = step) => {
+    if (!st.part || st.over || el.seeking || el.paused) return;
+    const [start, end] = st.part, { duration } = el;
+    // This frame is the last one if the next has no place in the part. The browser itself ends or
+    // repeats a part that ends with the file.
+    if (time + ahead >= Math.min(end, duration) - 0.001 && (end < duration || st.next || el.loop && start)) mediaEnd(el, st, time);
+  };
+  // A browser that rounds its times can report the start of the part up to 0.1 s early.
+  const outside = time => time < st.part[0] - 0.2 || time >= st.part[1];
+  // The system's controls can move a player at rest out of its part, Firefox can show a frame more
+  // after a pause, and WebKit can lose the picture of a move. WebKit then shows none for another move
+  // within that frame, so every second one goes two frames back. In a file with few frames the one at
+  // the start of the part can have a much earlier time, so the moves end.
+  let timer, tries = 0;
+  const rest = wait => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (st.retired || !st.part || !el.paused || el.seeking || el.readyState < 2) return;
+      const { over } = st;
+      if (!outside(el.currentTime) && !outside(last) && !(over && !(over - last < step + 0.01))) tries = 0;
+      else if (tries++ < 4) {
+        if (over) el.currentTime = tries % 2 ? over : Math.max(st.part[0], over - 2 * step);
+        else mediaGo(el, st);
+      }
+    }, wait);
+  };
+  const frame = (now, { mediaTime }) => {
+    if (st.retired) return;
+    // The first report after a move can still be of an old frame, and WebKit loses the picture of a
+    // second move that comes before the picture of the first.
+    const wait = last === undefined ? 250 : 0, passed = mediaTime - last;
+    if (passed > 0 && passed < (step || 0.2)) step = passed;
+    last = mediaTime;
+    if (el.paused) rest(wait);
+    look(mediaTime);
+    el.requestVideoFrameCallback(frame);
+  };
+  el.requestVideoFrameCallback?.(frame);
+  // A page that shows no frames, such as a hidden one, still hears the time.
+  el.addEventListener('timeupdate', () => look(el.currentTime, 0));
+  el.addEventListener('seeking', () => {
+    last = undefined;
+    // The browser repeated the whole file, or the system's controls moved the player.
+    if (st.part && !el.paused && outside(el.currentTime)) mediaGo(el, st);
+  });
+  el.addEventListener('seeked', () => rest(250));
+  // Another file can have longer or shorter frames.
+  el.addEventListener('emptied', () => { last = undefined; step = tries = 0; });
+  el.addEventListener('ended', () => {
+    if (!st.part || !el.ended) return;
+    // A file with few frames ends before the time of one frame is known.
+    if (st.next && !st.paused) {
+      mediaNext(el, st);
+      mediaPlay(el, st);
+    } else st.over = el.duration - 0.001;
+  });
+  // The system can start a player that stands at the end of its part. A player that stands at the
+  // last frame does not report it again.
+  el.addEventListener('play', () => { st.over ? mediaGo(el, st) : last && look(last); });
+}
+/*}else{*//*}media.part*/
+
 function mediaState(el) {
   let st = mediaStates.get(el);
   if (!st) {
@@ -192,10 +342,17 @@ function mediaState(el) {
       if (st.retired || st.seek === undefined) return;
       const target = st.seek;
       st.seek = undefined;
-      mediaSet(el, 'currentTime', target);
+      mediaSet(el, 'currentTime', /*media.part{*/st.part ? mediaWithin(el, st, target) : /*}else{*//*}media.part*/target);
     };
     el.addEventListener('loadedmetadata', st.onMeta);
     mediaStates.set(el, st);
+    /*media.part{*/if (el.localName === 'video') mediaWatch(el, st);/*}else{*//*}media.part*/
+    /*media.listed{*/
+    // The browser tells each file that does not play, and not the player that none is left.
+    el.addEventListener('error', e => {
+      if (e.target !== el && e.target === el.lastElementChild && !st.retired) mediaEmitError(el, 'src-not-supported');
+    }, true);
+    /*}else{*//*}media.listed*/
     /*media.session{*/
     for (const type of ['play', 'pause', 'volumechange']) el.addEventListener(type, () => st.retired || mediaShow(el, st));
     /*}else{*//*}media.session*/
@@ -222,6 +379,7 @@ function mediaState(el) {
 }
 
 function mediaPlay(el, st) {
+  /*media.part{*/if (st.over) mediaGo(el, st);/*}else{*//*}media.part*/
   el.play()?.catch(err => {
     if (!st.retired && !st.paused && err?.name === 'NotAllowedError') mediaEmitError(el, 'not-allowed');
   });
@@ -267,7 +425,8 @@ function mediaSyncPlayback(el, st) {
       st.inactivePaused = true;
     }
     /*}media.early*/
-    if (props.paused !== undefined) st.paused = true;
+    // A part that has played does not play again when the element returns.
+    if (props.paused !== undefined/*media.part{*/ && !st.over/*}else{*//*}media.part*/) st.paused = true;
     return;
   }
   const resume = st.inactivePaused && el.hasAttribute('autoplay');
@@ -277,7 +436,7 @@ function mediaSyncPlayback(el, st) {
     if (resume) mediaPlay(el, st);
     return;
   }
-  const paused = !!props.paused || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
+  const paused = !!props.paused || props.src === '' || st.visibilityBlocked/*picture{*/ && el !== currentPicture()/*}else{*//*}picture*/;
   if (paused !== st.paused || props.src !== st.applied.src) {
     st.paused = paused;
     /*media.early{*/
@@ -327,12 +486,17 @@ function mediaSyncVisibility(el, st) {
   st.observer.observe(el);
 }
 
-function mediaSync(el, props = {}) {
+function mediaSync(el, props = {}/*media.listed{*/, again/*}else{*//*}media.listed*/) {
   const st = mediaState(el);
   if (st.retired) return;
   const prev = st.applied;
   st.props = props;
-  let srcChanged = 'src' in prev && props.src !== prev.src;
+  let srcChanged = /*media.listed{*/again || /*}else{*//*}media.listed*/'src' in prev && props.src !== prev.src;
+  if (props.src === '' && el.hasAttribute('src')) {
+    // Without this load the browser keeps the file.
+    el.removeAttribute('src');
+    el.load();
+  }
   /*media.loads{*/
   // The first command can be for a source that the page had stored, not for the published one.
   if (prev === mediaInitial) srcChanged = 'src' in props && props.src != (el._load?.src ?? el.getAttribute('src'));
@@ -349,7 +513,14 @@ function mediaSync(el, props = {}) {
   for (const [name, least, most] of [['volume', 0, 1], ['playbackRate', 0.25, 4]]) {
     if (!changed(name)) continue;
     const v = Number(props[name] ?? 1);
-    if (v >= least && v <= most) mediaSet(el, name, v);
+    if (v >= least && v <= most) {
+      if (name === 'playbackRate') {
+        // The first write can precede the listener. A new source starts at the default speed.
+        /*media.rate{*/if (prev === mediaInitial) el._initialRate = el.playbackRate;/*}else{*//*}media.rate*/
+        el.defaultPlaybackRate = v;
+      }
+      mediaSet(el, name, v);
+    }
     else mediaInvalid(el, name, props[name]);
   }
   if ('preservesPitch' in props && 'preservesPitch' in el) mediaSet(el, 'preservesPitch', props.preservesPitch !== false);
@@ -362,6 +533,9 @@ function mediaSync(el, props = {}) {
     el.addEventListener('seeking', () => load.moves = 0, { once: true });
   }
   /*}else{*//*}media.times*/
+  /*media.part{*/
+  if (st.part || 'startTime' in props || 'endTime' in props) mediaPart(el, st, props, srcChanged);
+  /*}else{*//*}media.part*/
   const timeChanged = changed('currentTime');
   if (timeChanged || srcChanged && props.currentTime != null) {
     const v = props.currentTime == null ? 0 : Number(props.currentTime);
@@ -390,8 +564,14 @@ function mediaSync(el, props = {}) {
 }
 
 function mediaSyncAll() {
-  for (const [el, st] of [...mediaStates]) el.isConnected ? mediaSyncPlayback(el, st) : mediaUnmount(el);
+  for (const [el, st] of [...mediaStates]) /*leaving{*/if (!isLeaving(el)) /*}else{*//*}leaving*/el.isConnected ? mediaSyncPlayback(el, st) : mediaUnmount(el);
 }
+
+/*modal{*/
+// A dialog that opens or closes can do so without a turn of the app, and changes whether an `inert`
+// ancestor stops what plays in it.
+r.addEventListener('toggle', e => { if (e.target.localName === 'dialog') mediaSyncAll(); }, true);
+/*}else{*//*}modal*/
 
 function mediaUnmount(node) {
   const st = mediaStates.get(node);
@@ -416,6 +596,7 @@ function mediaUnmount(node) {
     /*}else{*//*}picture*/
       // Pausing alone leaves the last frame and buffered ranges available on the detached element.
       node.removeAttribute('src');
+      /*media.listed{*/node.replaceChildren();/*}else{*//*}media.listed*/
       node.load();
       mediaStates.delete(node);
     /*picture{*/}/*}else{*//*}picture*/

@@ -33,30 +33,29 @@ The remaining lines name files in your app, as in this output for an Exact 2 app
 ```text
 app.json#/rust: Use a value allowed by the manifest schema.
 app.contract: ready for `exact migrate --write`.
-drums.contract: the built-in sampler, transport, MIDI and sequence playback are unavailable in the beta. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.
+drums.contract: no host runs `sequence`. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.
+pads.contract: unchanged
+pads.contract: `exact check` refuses its sounds on Linux, Windows. To ship there, move them to a component file that you import `by platform`, and add a file without sounds for each of these hosts.
 ```
 
 - **`app.json`.** Each line names a field by its JSON pointer and says what Exact 3 expects there.
 - **Contract files.** The scan includes nested `.contract` files and skips symbolic links, `.git`, `node_modules` and `target`. A line and column point to a manual edit. **Ready** means the syntax can be rewritten. **Unchanged** means the rewriter found no edits. Check each target even when the rewrite succeeds.
-- **Unavailable in the beta.** Keep those parts on Exact 2 or remove them from the port. For example, no beta target plays a Contract `sequence` or accepts `exactTransport()` or `exactMIDI()`. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules take their place for short takes and for the notes of a keyboard. The beta has no `@exact/media-capture` package, and Contract cannot import the live `pcmTap` stream from `@exact/media`.
-- **Declared sounds.** The checklist prints the built-in sampler line for any file that declares a `sound` or calls [`playSound`, `playSounds`, `setSounds` or `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources), even if you ship only to hosts that support them. An app for the web, standalone iOS or macOS can keep those declarations and calls.
-  - On iOS and macOS, the app must omit collections and `worlds`. On iOS it must also omit Canvas drawers. Both the shared development host and the prebuilt iOS host refuse sounds, so [build a standalone app](platforms/ios.md#build-a-standalone-simulator-app) to hear them.
-  - Android, Linux and Windows refuse both the declarations and the calls. On standalone Android, use the [audio module](../../@main/modules/AUTHORING.md#schedule-short-sounds) instead.
+- **No host runs.** Every host refuses `sequence`, `exactTransport()`, `exactMIDI()`, `requestMIDIAccess()` and `sendMIDI()`. Keep an app that needs them on Exact 2, or replace them. On standalone iOS, Android and web, the [sounds](../../@main/modules/AUTHORING.md#schedule-short-sounds) and [MIDI](../../@main/modules/AUTHORING.md#read-notes-from-a-midi-keyboard) modules play short takes and read the notes of a keyboard. There is no `@exact/media-capture` package. On Android and the web, the [microphone](../../@main/modules/AUTHORING.md#hear-the-microphone) module gives live samples.
+- **Declares no `sound`.** The file calls `playSound` or `playSounds` and declares no WAV file, so nothing is heard. Declare each one at the top level: `sound "assets/kick.wav"`.
+- **Refuses its sounds.** Declared sounds and [`playSound`, `playSounds`, `setSounds` and `stopSounds`](contract-grammar.md#theme-font-sound-and-other-resources) run on the web and in iOS, macOS and Android apps. The line names the hosts that refuse them. If you do not ship there, keep the file as it is.
+  - To ship there too, import the component with `use Pads from "./pads.contract" by platform`. A build for Linux then reads `pads.linux.contract` when that file exists, and a build for Windows reads `pads.windows.contract`. Give those files the same component without sounds.
+  - The rest of an app can also rule sounds out. On iOS and macOS, omit collections, `surfaces` and `worlds`. On iOS, omit Canvas drawers too.
+  - `exact dev ios` plays sounds. If the app uses a Swift or Rust provider, including one from a standard package, run it with a CLI [built from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout).
+  - To [build an iOS app with sounds](platforms/ios.md#build-the-app), use that CLI on a Mac with Xcode. Run `exact build ios --sdk simulator` or `exact build ios --sdk device --unsigned` and sign the device app separately. Leave out `--host-pack` and `--profile app-drop`. Both options and the installed toolchain require a prebuilt host that lacks the sound player.
+  - For Android, build from a source checkout on a Mac or Linux computer.
 
 ## Check Siri and Shortcuts metadata on iOS
 
-Exact 3 has no manifest equivalent for a custom Siri question when a value is missing or an offer to open the app on failure. For a tool named `addItem`, the migration checklist identifies both fields.
+Keep the parameter’s `prompt` for Siri’s missing-value question. Keep `apple.systemImage` with at least one `apple.phrases` entry containing `${applicationName}`. To offer to open the app after a failed save, set `apple.openOnFailure` to `true` and declare `fails when` on the Contract tool.
 
-```text
-app.json#/intents/tools/addItem/apple/openOnFailure: Remove unknown key `openOnFailure`.
-app.json#/intents/tools/addItem/parameters/name/prompt: Remove unknown key `prompt`.
-```
+Remove `apple.tool`. Use `"doors": ["apple"]` in the [tool descriptor](../../@main/contract/reference/APP-JSON.md#system-integration). Give the entry a `title` and use the same tool name in Contract and `intents.tools`.
 
-Remove the parameter's `prompt` and the tool's `apple.openOnFailure`, along with `apple.systemImage` and `apple.tool` if present. For these keys, `exact check` reports `[app-manifest]` and `exact build ios --plan` stops with `build.stamp-refused`.
-
-If you keep a [tool descriptor](../../@main/contract/reference/APP-JSON.md#system-integration), each entry in `intents.tools` needs a `title`. Explain inputs with parameter `title` and `description`. String parameters can name an `entity` and numbers can specify `"type": "integer"`. The only Apple settings are `apple.phrases` (each phrase includes `${applicationName}`) and `apple.authentication` (`required`, `local` or `always`).
-
-The prebuilt iOS host cannot run these tools through Siri or Shortcuts. Run `exact build ios --plan --json` in the app directory. Even with a valid descriptor, the plan reports `stampable: false` with `/intents` and `table.tools` in `native_reasons`. Removing `intents` alone leaves `table.tools`.
+For a local action with one string argument and a numeric result, [build a standalone iOS app](agents.md#declare-tools-in-your-app) to offer the action in Shortcuts. The prebuilt iOS host cannot run these tools through Siri or Shortcuts. Run `exact build ios --plan --json` in the app directory. Even with a valid descriptor, the plan reports `stampable: false` with `/intents` and `table.tools` in `native_reasons`. Removing `intents` alone leaves `table.tools`.
 
 To use that host, remove both `intents` and the Contract `tool` declarations. Keep the actions and call them from the app's controls. Ask for missing values and let the user correct an error and retry in the app.
 
@@ -70,7 +69,7 @@ cargo run --locked -p exact-cli --bin exact -- migrate ../my-app/app.contract --
 
 For an Exact 2 file, it updates retired syntax, such as ending each block's first line with a colon and turning a `shape` into a `type`. This Exact 2 declaration:
 
-```contract
+```text
 shape Note
   id: string
   title: string
@@ -78,7 +77,7 @@ shape Note
 
 becomes:
 
-```contract
+```text
 type Note = {
   id: string,
   title: string,
@@ -101,11 +100,18 @@ Then check the app for each platform you ship. A check without a host can pass e
 cargo run --locked -p exact-cli --bin exact -- check ios ../my-app/app.contract
 ```
 
-Exact 3 has 17 `@exact/*` packages: `auth-session`, `background`, `clipboard`, `device`, `in-app-browser`, `keyboard`, `local-auth`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `photos`, `sign-in`, `translation` and `webview`.
+Exact 3 has 29 `@exact/*` packages: `app-icon`, `auth-session`, `background`, `barcode-scanner`, `bluetooth`, `calls`, `clipboard`, `contacts`, `device`, `dictionary`, `in-app-browser`, `keyboard`, `language-model`, `local-auth`, `local-network`, `local-server`, `location`, `maps`, `media`, `notifications`, `oauth`, `passkeys`, `pencil`, `photos`, `sensors`, `shader`, `sign-in`, `translation` and `webview`.
 
-Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. The web runs selected operations. iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Standalone iOS, macOS and Android apps without collections support `scheduleLocal`. Adding a grant cannot enable a missing operation.
+Check [which operations run on each host](../../@main/modules/PACKAGES.md#where-packages-run) before porting a package call. Adding a grant cannot enable a missing operation.
 
-On the web, record audio with `@exact/media`. Standalone iOS, macOS and Android apps without collections can use the same calls. On iOS the app must also omit Canvas drawers and `worlds`.
+- **Copy text.** The web, iOS, Android, macOS and Linux support `writeText` from `@exact/clipboard` as a statement. Check the [clipboard limits by host](../../@main/modules/PACKAGES.md#clipboard-limits-by-host), especially for web pages with account sign-in.
+- **Read copied text.** Call `readText` from a button press on the web or in standalone iOS, macOS and Android apps without collections. Linux supports it in apps without an account collection.
+- **Copy other content.** The web and the same iOS, macOS, Android and Linux apps support `writeHtml`. The web and the same iOS, macOS and Linux apps support `writeUrl`. Those iOS, macOS and Linux apps can also read `clipboardKinds`. On Android and the web, `app.ts` can call `writePng`.
+- **Reminders.** Standalone iOS, macOS and Android apps without collections support `scheduleLocal` and `cancelLocal`. Linux supports both with or without a [device-local collection](data.md#check-which-hosts-run-it), subject to the [Linux notification requirements](../../@main/modules/PACKAGES.md#exactnotifications). Only iOS, macOS and Android can [set a time](../../@main/modules/PACKAGES.md#remind-at-a-set-time). The web supports `scheduleLocal` for immediate reminders and refuses `cancelLocal`.
+- **App badges.** The iOS and macOS apps that can call `scheduleLocal` can also [show a number on the app's icon](../../@main/modules/PACKAGES.md#show-a-number-on-the-apps-icon) with `setAppBadge` and `clearAppBadge`. Linux apps can too, as can installed web apps where the browser has the Badging API. `exact check` refuses both calls on Android and Windows.
+- **Record audio.** Use `@exact/media` on the web or in standalone iOS, macOS and Android apps without collections.
+
+To read the clipboard, copy HTML or links, use `clipboardKinds`, schedule or cancel reminders, or record audio on iOS, leave out Canvas drawers in `data/`. To do any of these with `surfaces` or `worlds` on iOS or macOS, build the app [from an Exact checkout](platforms/ios.md#link-the-whole-app-from-a-checkout).
 
 For a [live voice meter](../../@main/modules/PACKAGES.md#show-a-live-recording-level), import `audioLevel` from `@exact/media` and declare `resource level = audioLevel() as shape number`. The active recorder supplies a peak from 0 to 1 every 60 ms. The level returns to 0 on stop. Keep the history in the view and clear it when starting a new recording.
 
@@ -119,7 +125,7 @@ For a dismissible source link, add [`@exact/in-app-browser`](../../@main/modules
 | --- | --- |
 | `tap "@browser" dismissed` | Put `answer call "openBrowser" with {"dismissed":true}` before the tap that opens the link. |
 | `answer source` | For a declared URL, use [`answer fetch`](testing.md#answer-requests). For a named app source, use [`answer source "load" with "Ready"`](testing.md#answer-a-source-or-module) or run the export in `app.ts`. Use `fail call "load" as unavailable times 1` to exercise a failure. |
-| `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A wheel or touch gesture needs a host. |
+| `scroll` | Trigger the app's `scrollIntoView` action with `tap` and assert `expect layout "row" top == 80`. A drag along a scroll box moves it: `tap "port" drag 0 -80`. A wheel or another gesture [needs a host](testing.md#steps). |
 | `hold fetch` | In `exact test`, omit the reply and check `expect request` to leave a read pending. A later `answer fetch` applies only to future requests. For a late success, use the session commands below. |
 | `request POST` | Drive the action that sends the write and check its method, URL and body with `expect request POST`. For a direct setup write, [set the loopback server](testing.md#set-up-a-test-server) and keep the `request POST` step. |
 
@@ -140,24 +146,26 @@ exact close
 
 The test clock stays fixed across writes. If each save sends one mutation and the next press needs a distinct timestamp, put `clock +1` after each save. Use `clock data` for replies alone and `clock settle` to run a pending one-millisecond timer.
 
-For a shared safe-area guide, place the guide above the route loop so both screens can measure it. If the guide belongs to the first route and the test fixes the viewport, check its edge before navigating, for example `expect layout "guide" right == 390`. Then use `expect layout "next" right <= 390`. The runner refuses taps on controls behind the active route.
+To compare the next screen with a safe-area guide on the first one, write `remember layout "guide" as safe` before navigating. Then use `expect layout "next" right <= layout safe right`. The guide itself cannot be measured once the next route covers it. The runner refuses taps on controls behind the active route.
 
 ## Migrate an SVG chart to iOS
 
-UIKit can update a path's `d` value, but the build fixes the number of shapes in each `svg`. If `exact check ios` reports `host.ios.vector` for a loop of independent paths, move the loop outside the `svg`. Give each series a stable ID so it keeps its identity when paths change or coincide.
+iOS, macOS, Android, Linux and Windows draw a `for` loop inside an `svg`, as the web does. Give each series a stable ID as its key. The order of the list is the paint order. A series that stays in the list keeps its shapes when you add, remove or move another one.
 
 ```contract
 type Series = { id: string, d: string }
 component App:
   state series = [Series(id="sales", d="M0 0L10 10"), Series(id="costs", d="M0 10L10 0")]
   view:
-    column width=20 height=20 position="relative":
-      for s in series key=s.id:
-        svg position="absolute" inset=0 width=20 height=20 viewBox="0 0 20 20":
-          path d=s.d stroke="#127654" fill="none"
+    svg width=20 height=20 viewBox="0 0 20 20":
+      g opacity=0.8:
+        for s in series key=s.id:
+          path d=s.d stroke=(s.id == "sales" ? "#127654" : "#8a3ffc") fill="none"
 ```
 
-The column keeps the chart's size even when the list is empty. Give every SVG the original dimensions, `viewBox` and `preserveAspectRatio` so the paths line up in list order. Keep paths that share a clip, blending or group opacity in one drawing. Splitting them can change how overlaps look.
+The `opacity` and `clip-path` of a group apply to all its series together. On iOS, define a `clipPath` or gradient beside the loop, because a definition inside a loop is refused. The chart keeps its size when the list is empty.
+
+If the items share one fill and stroke style, you can also [draw them as one `path`](contract-grammar.md#svg) whose `d` a `fn` computes from the list.
 
 ## Shade the inside of an SVG stroke on the web
 
@@ -184,7 +192,7 @@ component App:
 
 For a changing line, replace the first `path` in `defs` with the group below and set `state paths = ["M20 40H140"]` in the component. An action can move the stroke with `paths = ["M20 32H140"]`. Keep the ID on the group. An ID inside the loop belongs to one iteration, so the five `use` elements outside it would lose their reference.
 
-```contract
+```text
 g id="line":
   for line in paths key=line:
     path d=line fill="none" stroke-width=12 stroke-linecap="round"
@@ -216,7 +224,7 @@ To show the video alone, use `requestFullscreen("clip")` and move `fullscreencha
 
 If a link inside the player pushes a page onto the [stack](contract.md#routes-and-overlays), the browser stays in full screen. The new page may not respond to clicks, and Back returns to the full-screen player. To leave full screen when following the link, set `navigate=follow` on `main` and call `exitFullscreen()` before `go`.
 
-```contract
+```text
 action follow(url: string):
   exitFullscreen()
   nav = go(nav, url)
@@ -224,15 +232,16 @@ action follow(url: string):
 
 ## Move app logic and data
 
-On the web, iOS, Android, macOS and Linux, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. A standalone iOS account app can run TypeScript and display images. Keep private records in its account collection. The macOS collection host still refuses `app.ts`.
+On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. A standalone iOS account app can run TypeScript and display images. Keep private records in its account collection. The macOS collection host still refuses `app.ts`.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |
-| Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and single-window macOS account builds can fill a `{secret:name}` header from the data protection Keychain. macOS sign-in is unverified for distribution. Linux account requests are limited to the issuer's `GET /api/me`. [Android](sign-in.md#sign-in-on-android) can read the signed-in identity for this activity. It discards the token after UserInfo. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
-| A live feed | The web supports [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can also send JSON messages. iOS, Android, macOS, Linux and Windows refuse `event_streams`, which both forms need. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
+| Authenticated requests | A static site can use a [public OAuth client](sign-in.md#sign-in-from-a-static-site). For a cookie session, set [`auth.web.origin`](sign-in.md#sign-in-on-the-web) to a separate account server. The iOS and macOS account builds can fill a `{secret:name}` header from the data protection Keychain. On an iPad and on macOS, the windows of an account app [share the sign-in](windows.md#share-an-account-between-windows). macOS sign-in is unverified for distribution. Besides streams, a Linux account app can only `GET` one address at the issuer. [Android](sign-in.md#sign-in-on-android) can read the signed-in identity for this activity. It discards the token after UserInfo. For two APIs, see [paired Apple clients](sign-in.md#sign-in-to-two-apis-on-apple-hosts) or [browser PKCE](sign-in.md#sign-in-from-a-static-site). |
+| A live feed | The web, iOS, macOS, Android, Linux and Windows support [declared server-sent events](../../@main/web/DATA.md#follow-a-declared-stream), [NDJSON](../../@main/web/DATA.md#read-a-json-value-from-each-line) and [declared WebSocket streams](../../@main/contract/reference/docs/recipes/socket-ticket.md), which can send JSON messages. The old `fetch` option `exactStream` cannot open a WebSocket in an Exact 3 app source. WebSocket support for data actors is planned for web, iOS and Android. |
 | Files for a named source | On iOS, macOS and Android, [install the storage module](../../@main/modules/AUTHORING.md#keep-files-between-launches). On iOS, an account app keeps its [files separate by account](../../@main/modules/AUTHORING.md#files-for-a-signed-in-account-on-ios). On the web, enable `app-sources` and use `import.meta.storage.fs`. |
-| A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS and Linux can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
-| Durable rows | macOS and Linux support local collections. iOS, Linux and single-window macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. Local iOS collections are limited to a qualification build. Web and Android refuse both forms. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| A setting or draft | Declare [root state with `persist`](data.md#save-a-small-value). Web, iOS, Android, macOS, Linux and Windows can save it. On the web, `web_settings.slots` can [import an older key](../../@main/web/DATA.md#offline-data-on-the-web) on the same origin. |
+| Durable rows | Android, standalone iOS, macOS and Linux support local collections. iOS, Linux and macOS apps support account collections. [macOS sign-in](sign-in.md#try-sign-in-on-macos) is unverified for distribution. The web refuses both forms, and Android refuses account collections. See [offline web storage](../../@main/web/DATA.md#offline-data-on-the-web) for alternatives. |
+| `pinch` and `pinchrelease` on a container | Keep both handlers and add `gesture="pinch(min-delta=0.05)"` to the element. The actions get the scale and the midpoint, as before. They run on the web and Android. See [Pinch a grid or a map](motion.md#pinch-a-grid-or-a-map). |
 
 For an app that scans labels, [port the image source](../../@main/modules/AUTHORING.md#port-a-label-scanner) with `exact module install scanner` on iOS and macOS.
 
@@ -254,7 +263,7 @@ Ship a new mobile binary for Exact 3. For [signed Exact 3 updates](../../@main/t
 
 Exact 3 has no `exactHost()` global in `app.ts`. In `app.contract`, declare `type Page = { platform: string }` above your component. Inside it, use `exactPage()` to pass the platform to a [TypeScript source](typescript.md#export-a-function).
 
-```contract
+```text
   resource page = exactPage() as shape Page
   resource host = readHost(page.platform) as shape string
 ```

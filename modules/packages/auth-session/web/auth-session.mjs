@@ -183,6 +183,7 @@ export function createAuthSession(context = {}) {
     context && "BroadcastChannel" in context ? context.BroadcastChannel : globalThis.BroadcastChannel;
   let destroyed = false;
   let activeCleanup = null;
+  let activePopup = null;
 
   function ensureAlive() {
     if (destroyed) {
@@ -202,10 +203,13 @@ export function createAuthSession(context = {}) {
       userActivation = true,
       foreground = true,
       timeoutMs = 300_000,
-    }) {
+    }, signal) {
       return new Promise((resolve, reject) => {
         try {
           ensureAlive();
+          if (signal?.aborted) {
+            throw makeError("Cancelled", "auth session cancelled");
+          }
           if (!foreground) {
             throw makeError("FOREGROUND_REQUIRED", "openAuthSession requires foreground state");
           }
@@ -227,8 +231,13 @@ export function createAuthSession(context = {}) {
             throw makeError("GrantDenied", `auth.callback grant missing for ${callback}`);
           }
           validateAuthUrl(url);
-          if (activeCleanup !== null) {
-            throw makeError("Busy", "an auth session sheet is already active");
+          // `closed` is also true for an open window whose page has cut the link to its opener
+          // (Cross-Origin-Opener-Policy). Only a person who signs in again says that it is over.
+          if (activeCleanup !== null && !activePopup.closed) {
+            throw makeError(
+              "Busy",
+              "a sign-in window is already open: finish or close it, or cancel its call"
+            );
           }
 
           let parsedCallback;
@@ -249,6 +258,7 @@ export function createAuthSession(context = {}) {
           if (!popup) {
             throw makeError("PopupBlocked", "browser blocked authentication popup");
           }
+          activeCleanup?.(makeError("Cancelled", "another sign-in began"));
 
           let settled = false;
           let timerId = null;
@@ -258,6 +268,8 @@ export function createAuthSession(context = {}) {
             if (settled) return;
             settled = true;
             activeCleanup = null;
+            activePopup = null;
+            signal?.removeEventListener("abort", cancel);
             if (timerId !== null && clearTimer) {
               clearTimer(timerId);
             }
@@ -274,6 +286,8 @@ export function createAuthSession(context = {}) {
             if (err) reject(err);
             else resolve(value);
           };
+
+          const cancel = () => finish(makeError("Cancelled", "auth session cancelled"));
 
           const deliver = (redirectUrl) => {
             try {
@@ -320,9 +334,9 @@ export function createAuthSession(context = {}) {
             }, timeoutMs);
           }
 
-          activeCleanup = (reasonErr) => {
-            finish(reasonErr ?? makeError("Cancelled", "auth session cancelled"));
-          };
+          activeCleanup = finish;
+          activePopup = popup;
+          signal?.addEventListener("abort", cancel, { once: true });
         } catch (err) {
           reject(err);
         }

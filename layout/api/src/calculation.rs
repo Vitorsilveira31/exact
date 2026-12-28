@@ -36,6 +36,9 @@ pub enum CalcOperator {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Operation {
+    /// The least value of a property that takes no negative length. Unlike an authored
+    /// `max(0px, …)` it leaves the precision of the terms as it is.
+    AtLeastZero,
     Function(CalcFunction),
     Binary(CalcOperator),
 }
@@ -48,7 +51,7 @@ pub struct CalcComparison {
     nodes: usize,
 }
 
-/// The most nodes a comparison tree holds.
+/// The most nodes a comparison tree holds, beside a limit at zero around it.
 const MAX_NODES: usize = 64;
 
 impl CalcValue {
@@ -75,6 +78,21 @@ impl CalcValue {
         };
         Self::operation(Operation::Binary(op), power, vec![left, right])
     }
+
+    /// This calculation, or zero where its result is negative. The limit is no part of what an
+    /// author wrote, so a calculation of the most nodes still takes it.
+    pub fn at_least_zero(self) -> Self {
+        if matches!(&self, Self::Compare(c) if c.operation == Operation::AtLeastZero) {
+            return self;
+        }
+        Self::Compare(CalcComparison {
+            operation: Operation::AtLeastZero,
+            length_power: self.length_power(),
+            nodes: self.nodes() + 1,
+            arguments: vec![self],
+        })
+    }
+
     fn length_power(&self) -> i8 {
         match self {
             Self::Linear(_) => 1,
@@ -118,6 +136,15 @@ impl CalcValue {
         }
     }
 
+    /// Whether a term is not a number, which makes the whole calculation so (CSS Values 4 §10.9).
+    pub fn has_nan(&self) -> bool {
+        match self {
+            Self::Number(value) => value.is_nan(),
+            Self::Linear(value) => value.has_nan(),
+            Self::Compare(value) => value.arguments.iter().any(Self::has_nan),
+        }
+    }
+
     #[inline]
     fn invalid(&self) -> bool {
         match self {
@@ -150,6 +177,7 @@ impl CalcValue {
 #[inline]
 fn header(operation: Operation, arguments: usize) -> CalcExpression {
     let tag = match operation {
+        Operation::AtLeastZero => 0,
         Operation::Function(f) => f as usize + 1,
         Operation::Binary(op) => op as usize + 4,
     };
@@ -180,9 +208,13 @@ fn walk<V: Copy>(
     }
     let code = entry.px as usize;
     let (tag, count) = ((code % 8) as u8, code / 8);
-    let comparison = comparison || tag <= 3;
+    let comparison = comparison || matches!(tag, 1..=3);
     let (first, mut next) = walk(entries, at + 1, comparison, leaf, apply);
-    let mut value = first;
+    let mut value = if tag == 0 {
+        apply(tag, first, first)
+    } else {
+        first
+    };
     for i in 1..count {
         let (arg, after) = walk(entries, next, comparison, leaf, apply);
         next = after;
@@ -199,6 +231,7 @@ fn scalar(tag: u8, a: f64, b: f64) -> f64 {
         return f64::NAN;
     }
     match tag {
+        0 => a.max(0.),
         1 => a.min(b),
         2 => a.max(b),
         4 => a + b,
@@ -244,7 +277,7 @@ impl CalcTable {
             }
             CalcValue::Linear(expression) => self.insert(expression),
             value if !value.reads_basis() => {
-                let mut entries = [CalcExpression::default(); MAX_NODES];
+                let mut entries = [CalcExpression::default(); MAX_NODES + 1];
                 let mut len = 0usize;
                 value.flatten(&mut |entry| {
                     entries[len] = entry;
@@ -474,6 +507,41 @@ mod tests {
         let invalid = table.insert_value(px(f64::NAN));
         let released = table.add_to_comparison(invalid, one, LayoutUnit::ZERO);
         assert!(table.upper_bound(released, 100.).is_nan());
+    }
+
+    #[test]
+    fn a_limit_at_zero_takes_a_full_tree_and_keeps_the_precision_of_its_terms() {
+        let whole = |px| CalcExpression {
+            percent: "100".parse().unwrap(),
+            px,
+            ..Default::default()
+        };
+        let mut table = CalcTable::default();
+        let mut used = |value: CalcValue, basis| {
+            let id = table.insert_value(value.at_least_zero());
+            let basis = LayoutUnit::from_raw(basis);
+            let bound = table.upper_bound(id, basis.to_f64());
+            (table.at(id, basis), bound >= table.at(id, basis))
+        };
+        let exact = whole(-33.34).at(LayoutUnit::from_raw(19_200_001));
+        assert_eq!(used(whole(-33.34).into(), 19_200_001), (exact, true));
+        assert_eq!(used(whole(-33.34).into(), 64), (0., true));
+
+        let full = |first: CalcExpression| {
+            let mut terms = vec![first.into()];
+            terms.resize(MAX_NODES - 1, px(-1.));
+            CalcValue::compare(CalcFunction::Min, terms).unwrap()
+        };
+        assert_eq!(used(full(whole(0.)), 64), (0., true));
+        assert_eq!(used(full(px_expression(0.)), 64), (0., true));
+        let limited = full(whole(0.)).at_least_zero();
+        assert_eq!(
+            CalcValue::binary(CalcOperator::Add, limited, px(1.)),
+            Err("calc")
+        );
+        // A second limit adds nothing, so a fixed calculation of the most nodes still fits.
+        let fixed = full(px_expression(0.)).at_least_zero();
+        assert_eq!(used(fixed, 64), (0., true));
     }
 
     #[test]

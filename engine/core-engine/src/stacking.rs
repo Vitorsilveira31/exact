@@ -10,7 +10,9 @@ use exact_schema::{
     NodeType,
 };
 
-pub(super) use exact_scene::stacking::{Inputs, Stacking, Written};
+pub(super) use exact_scene::stacking::{Fixed, Inputs, Stacking, Written};
+/// Whether the product draws `position="fixed"` itself.
+pub(super) const FIXED: bool = cfg!(exact_fixed_boxes);
 pub(super) type Retained = exact_scene::stacking::Retained<exact_core::SlotId>;
 
 /// A value-only edit preserves stacking if its declaration cannot change a paint fact
@@ -18,10 +20,11 @@ pub(super) type Retained = exact_scene::stacking::Retained<exact_core::SlotId>;
 pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
     use exact_plan::{BindingKind, NodesId};
     use exact_schema::{PropId as P, StyleId as S};
-    const STYLES: [u16; 8] = [
+    const STYLES: [u16; 9] = [
         S::PositionType as u16,
         S::Display as u16,
         S::ZIndex as u16,
+        S::Order as u16,
         S::Opacity as u16,
         S::TintColor as u16,
         S::Translate as u16,
@@ -55,15 +58,36 @@ pub(super) fn can_change(plan: &exact_plan::Plan, site: Site) -> bool {
 
 /// True if a direct child's stacking depends on whether its parent is a flex/grid container.
 pub(super) fn child_reads_item(core: &Reader<'_>, row: &TextNode, site: Site) -> bool {
-    !row.layout.is_some_and(|l| l.relative)
-        && core
-            .paint(site.declaration, row, [0.; 2])
-            .is_some_and(|p| p.z_index.is_some())
+    order(row) != 0
+        || !row.layout.is_some_and(|l| l.relative())
+            && core
+                .paint(site.declaration, row, [0.; 2])
+                .is_some_and(|p| p.z_index.is_some())
 }
 
-pub(super) fn read(core: &Reader<'_>, row: &TextNode, site: Site, button: bool) -> Inputs {
+fn order(row: &TextNode) -> i32 {
+    row.layout.map_or(0, |l| l.order())
+}
+
+#[cfg(exact_fixed_boxes)]
+pub(super) fn fixed(plan: &exact_plan::Plan, row: &TextNode, site: Site) -> Fixed {
+    // A generated list row has no declaration in the authored plan.
+    let authored = plan.nodes.get(site.declaration as usize);
+    Fixed {
+        is: row.layout.is_some_and(|l| l.fixed),
+        holds: authored.is_some_and(|n| exact_core_plan::contains_fixed(plan, &n)),
+    }
+}
+
+pub(super) fn read(
+    core: &Reader<'_>,
+    row: &TextNode,
+    site: Site,
+    button: bool,
+    fixed: Fixed,
+) -> Inputs {
     let layout = row.layout;
-    let positioned = layout.is_some_and(|l| l.relative);
+    let positioned = layout.is_some_and(|l| l.relative());
     let item = layout
         .and_then(|l| l.parent)
         .and_then(|p| core.reader().get(p))
@@ -83,6 +107,7 @@ pub(super) fn read(core: &Reader<'_>, row: &TextNode, site: Site, button: bool) 
         .map(|z| z.clamp(-Z_MAX, Z_MAX));
     let authored = z.is_some()
         || layout.is_some_and(|l| l.sticky())
+        || fixed.is
         || paint.as_ref().is_some_and(|p| {
             p.opacity.is_some_and(|v| v < 1.)
                 || p.translate.is_some()
@@ -119,10 +144,12 @@ pub(super) fn read(core: &Reader<'_>, row: &TextNode, site: Site, button: bool) 
             stacks: authored || host_policy,
             policy: host_policy && !authored,
             outside,
+            order: if item { order(row) } else { 0 },
         }
     };
     Inputs(
         own,
         layout.is_some_and(|l| matches!(l.display, Display::Flex | Display::Grid)),
+        fixed,
     )
 }

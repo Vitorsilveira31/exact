@@ -26,7 +26,10 @@ private final class WatchModel: ObservableObject {
   @Published private(set) var failure: String?
   private let driver = WatchDriver(
     plan: Bundle.main.bundleURL.appendingPathComponent("watch.plan"), measure: measureText)
-  private var turn: Task<Void, Never>?
+  #if WATCH_MODULES
+    private let modules = WatchModules()
+  #endif
+  private var turn: Task<Bool, Never>?
   private var wake: Task<Void, Never>?
   private var cues = WatchCues { cue in
     let haptic: WKHapticType =
@@ -44,25 +47,45 @@ private final class WatchModel: ObservableObject {
     if active && frame != nil { post(.wake) }
   }
 
-  // Enqueue in callback order even if the actor has yet to open the plan.
   func post(_ event: WatchEvent) {
-    turn = Task { [weak self, previous = turn] in
-      await previous?.value
-      guard let self, failure == nil else { return }
+    _ = enqueue { driver in (try await driver.send(event), true) }
+  }
+
+  // Samples wait their turn with presses and wakes, including the turn that retires a stream.
+  private func enqueue(
+    _ send: @escaping @MainActor (WatchDriver) async throws -> (WatchFrame?, Bool)
+  ) -> Task<Bool, Never> {
+    let next = Task { [weak self, previous = turn] in
+      _ = await previous?.value
+      guard let self, failure == nil else { return false }
       do {
-        if let update = try await driver.send(event) { frame = update }
+        let (update, accepted) = try await send(driver)
+        if let update { frame = update }
         follow(await driver.due())
         #if WATCH_SYNC
           if phone == nil { listen() }
+          phone?.send()
         #endif
+        return accepted
       } catch {
         failure = String(describing: error)
+        #if WATCH_MODULES
+          modules.close()
+        #endif
+        return false
       }
     }
+    turn = next
+    return next
   }
 
   /// The continuous clock counts the time that the watch sleeps, so an overdue wake comes at once.
   private func follow(_ due: WatchDue) {
+    #if WATCH_MODULES
+      modules.run(due.requests) { [weak self] reply in
+        await self?.enqueue { driver in try await driver.reply(reply) }.value ?? false
+      }
+    #endif
     cues.add(due.haptics)
     wake?.cancel()
     wake = nil
@@ -80,10 +103,11 @@ private final class WatchModel: ObservableObject {
     private func listen() {
       guard Bundle.main.object(forInfoDictionaryKey: "WKCompanionAppBundleIdentifier") != nil
       else { return }
-      phone = PhoneLink { [weak self] states in
-        // The main queue keeps the order of the phone's updates.
-        DispatchQueue.main.async { MainActor.assumeIsolated { self?.post(.state(states)) } }
-      }
+      guard let info = Bundle.main.infoDictionary, let app = info["ExactApp"] as? String,
+        let send = info["ExactSend"] as? [String], let receive = info["ExactReceive"] as? [String]
+      else { return }
+      phone = PhoneLink(app: app, send: send, receive: receive)
+      phone?.receive = { [weak self] states in self?.post(.state(states)) }
     }
   #endif
 }

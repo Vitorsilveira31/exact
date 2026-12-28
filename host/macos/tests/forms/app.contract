@@ -1,0 +1,19 @@
+use deck-popup, Choice from "local/deck-popup"
+use import-bar from "local/import-bar"
+
+component App:
+  state known = false
+  state fraction = 0.0
+  action cancel:
+    known = false
+  state deck = "ja"
+  derive decks = [Choice(value="ja", title="Japanese › Travel", short="Travel", disabled=false), Choice(value="fr", title="French › Travel", short="Travel", disabled=false), Choice(value="old", title="Archived", short="Archive", disabled=true)]
+  action choose(value: string):
+    deck = value
+  view:
+    column:
+      deck-popup(label="Deck", choices=decks, selection=deck, picked=choose, width=120, height=28)
+      row:
+        text "Status"
+        import-bar(label="Import", known=known, fraction=fraction, flex=1, height=32)
+        button "Cancel" press=cancel

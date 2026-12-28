@@ -79,7 +79,7 @@ impl Store {
             span.edit(&edit.replaced, next);
             true
         });
-        self.edits.borrow_mut().push(edit);
+        self.edits.borrow_mut().push(Update::Edit(edit));
         change
     }
 
@@ -160,14 +160,27 @@ impl Store {
     }
 
     pub fn select_span(&self, range: Range<usize>) -> Result<()> {
+        self.select_directed(range, false)
+    }
+
+    pub fn select_command(&self, offsets: [u32; 2], backward: bool) -> Result<()> {
+        let range = self.document.borrow().command_range(offsets);
+        self.select_directed(range, backward)
+    }
+
+    pub fn select_directed(&self, range: Range<usize>, backward: bool) -> Result<()> {
         let revision = self.document.borrow().revision();
         self.begin_host_action()?;
         if self.is_composing() || self.document.borrow().revision() != revision {
             return Err(TS_E_SYNCHRONOUS.into());
         }
         self.service_write(|| {
-            let moved = self.selection() != range;
-            self.set_selection(range, caret())?;
+            let mut style = caret();
+            if backward && !range.is_empty() {
+                style.ase = TS_AE_START;
+            }
+            let moved = self.selection() != range || self.style.get() != style;
+            self.set_selection(range, style)?;
             self.notify(None, moved)
         })
     }

@@ -1,5 +1,6 @@
 use exact_engine_api::Reply;
 use exact_js_api::{CallSignature, EngineConfig, JsEngine, RuntimeFault, StatelessGrants};
+use exact_js_ibex::carrier::arrays::Arrays;
 use exact_js_ibex::{IbexAppCarrier, IbexEngine, TurnCall, TurnHost};
 use exact_js_ibex_compile::compile_module;
 use exact_js_value::Shape;
@@ -12,6 +13,10 @@ struct EchoHost;
 impl TurnHost for EchoHost {
     fn request(&mut self, op: &str, text: &str) -> Result<String, String> {
         Ok(format!("{op}:{text}"))
+    }
+
+    fn arrays(&mut self) -> Option<&mut Arrays> {
+        None
     }
 }
 

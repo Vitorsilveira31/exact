@@ -3,12 +3,21 @@
 //! exact2's keyboard does (`host/painted/src/presenter/shortcuts.rs` and
 //! `keyboard_tests.rs`), which is what the web does.
 
-use super::{After, Calls, Editing, Editor, Host, Http};
+use super::{field_value, After, Calls, Editing, Editor, Host, Http};
+use crate::answer::Typed;
 use crate::font;
 use crate::keymap;
 use crate::keys::{Held, Keys};
-use crate::paint::field_value;
 use exact_scene::Kind;
+
+/// What the system's keyboard was asked for, until its text is typed or dropped.
+pub(super) struct Asked {
+    pub field: u32,
+    pub generation: u32,
+    /// The field's text when the keyboard opened.
+    pub text: String,
+    pub reply: Option<String>,
+}
 
 impl<
         C: Calls,
@@ -19,9 +28,35 @@ impl<
         const SELECT: u32,
     > Host<C, H, DATA, EDITS, ROUTES, SELECT>
 {
+    /// Ok on the field `field`: put the system's keyboard up for it, titled with the
+    /// field's name. The keys are the keyboard's until it gives its text.
+    pub(super) fn ask_keyboard(&mut self, field: u32) {
+        let Some(keyboard) = self.keyboard.as_mut().filter(|_| self.typing.is_none()) else {
+            return;
+        };
+        let Some(item) = self.snapshot.item(field) else {
+            return;
+        };
+        let title = self.snapshot.name(field).unwrap_or_default();
+        let text = field_value(&self.snapshot, &self.companion, &self.typed, field);
+        self.typing = Some(Box::new(Asked {
+            field,
+            generation: item.node.generation,
+            text: text.to_string(),
+            reply: None,
+        }));
+        keyboard(&title, text, Typed::into(self.mailbox.clone()));
+    }
+
     /// Focus events share the input queue with text changes. A blur
     /// belongs to the edit that started it, even if the field survives.
-    pub fn editor_focus(&mut self, field: Editor, entered: bool) -> Result<(), String> {
+    /// `other` is the node and generation of the other element of the move.
+    pub fn editor_focus(
+        &mut self,
+        field: Editor,
+        entered: bool,
+        other: Option<(u32, u32)>,
+    ) -> Result<(), String> {
         let node = field.node;
         if self.inert(node)
             || !self.snapshot.item(node).is_some_and(|i| {
@@ -43,11 +78,11 @@ impl<
                 .engine
                 .terminal_needs_commit(node)
                 .then(|| self.field_text(node).to_owned());
-            self.editor = Some(Editing {
+            self.editor = Some(Box::new(Editing {
                 field,
                 initial,
                 changed: None,
-            });
+            }));
         } else {
             let Some(edit) = self.editor.as_mut().filter(|e| e.field == field) else {
                 return Ok(());
@@ -65,7 +100,7 @@ impl<
             }
             self.editor = None;
         }
-        self.engine.terminal_focus(node, entered)?;
+        self.engine.terminal_focus(node, entered, other)?;
         self.settle()
     }
 
@@ -385,6 +420,7 @@ impl<
                         key,
                         y: layout.y.into(),
                         height: layout.height.into(),
+                        selected: false,
                     });
                 }
             }
@@ -431,6 +467,8 @@ impl<
         let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
+        #[cfg(feature = "app-surfaces")]
+        let canvas = self.live_focus().and_then(|node| self.kind(node)) == Some(Kind::Canvas);
         if self.heard(name, held, repeat, typed)? || modifier {
             self.stale |= reveal;
             return Ok(self.after());
@@ -449,6 +487,15 @@ impl<
             }
         }
         self.stale |= reveal;
+        // A terminal needs plain Tab and the arrows. The page still hears keydown.
+        #[cfg(feature = "app-surfaces")]
+        if canvas && !held.alt && !held.meta {
+            if name == "Tab" && held.control {
+                self.tab(held.shift);
+                self.settle()?;
+            }
+            return Ok(self.after());
+        }
         if name == "Tab" && held.types() {
             self.tab(held.shift);
         } else if back || name == "Escape" {
@@ -464,6 +511,10 @@ impl<
                 self.press(focus)?;
             }
         } else if held.types() && !held.shift {
+            #[cfg(feature = "toggles")]
+            if self.radio_key(name)? {
+                return Ok(self.after());
+            }
             let line = font::LINE as f32;
             match name {
                 "ArrowDown" => self.scroll_by(|_| line),
@@ -483,18 +534,25 @@ impl<
         Ok(self.after())
     }
 
-    /// Tab: the focus moves to the next stop in the page's order, or with `back` to the
-    /// one before, and from the last around to the first. From a focus that is no stop it
-    /// goes on from that node's place in the page.
-    fn tab(&mut self, back: bool) {
+    /// Tab: the focus moves to the next stop, or with `back` to the one before, and from
+    /// the last around to the first. The stops with a positive `tabindex` come first, from
+    /// the lowest, and the others follow in the page's order. From a focus that is no stop
+    /// it goes on from that node's place in the page.
+    pub fn tab(&mut self, back: bool) {
         let order = self.snapshot.all_reading_order();
-        let place = |node: u32| order.iter().position(|&other| other == node);
-        let mut stops: Vec<(usize, u32)> = self
+        let place = |node: u32| {
+            let rank = self.tab_index(node).filter(|&index| index > 0);
+            let at = order.iter().position(|&other| other == node)?;
+            Some((rank.unwrap_or(i64::MAX), at))
+        };
+        let mut stops: Vec<((i64, usize), u32)> = self
             .stops(true)
             .iter()
             .filter_map(|&(node, _)| Some((place(node)?, node)))
             .collect();
         stops.sort_unstable();
+        #[cfg(feature = "toggles")]
+        self.radio_stops(&mut stops, back);
         let from = self.focus.and_then(place);
         let next = match (from, back) {
             (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
@@ -504,19 +562,59 @@ impl<
         };
         if let Some(&(_, next)) = next {
             self.focus_by_key(next);
+            #[cfg(feature = "pages")]
+            self.focus_moved(if back {
+                super::pages::At::End
+            } else {
+                super::pages::At::Start
+            });
         }
     }
 
     /// Type a key into `field`, at the end of its text: a key that types a character adds
     /// it, and Backspace takes the last away.
     fn edit(&mut self, field: u32, name: &str) {
-        let mut text = field_value(&self.snapshot, &self.companion, &self.typed, field).to_string();
+        let old = self.field_text(field).to_string();
+        let mut text = old.clone();
         let mut characters = name.chars();
         match (characters.next(), characters.next()) {
             (Some(character), None) => text.push(character),
             _ if name == "Backspace" && text.pop().is_some() => {}
             _ => return,
         }
-        self.type_text(field, text);
+        self.type_within_limit(field, &old, text);
+    }
+
+    /// Type the text the system's keyboard gave. It was made of the text the keyboard opened
+    /// on, so it is dropped if the field has another text since then or is gone.
+    pub(super) fn type_reply(&mut self) {
+        let Some(asked) = self.typing.take_if(|asked| asked.reply.is_some()) else {
+            return;
+        };
+        let item = self.snapshot.item(asked.field);
+        let mounted = item.is_some_and(|item| item.node.generation == asked.generation);
+        if let Some(text) = asked.reply {
+            if mounted && self.field_text(asked.field) == asked.text {
+                self.type_within_limit(asked.field, &asked.text, text);
+            }
+        }
+    }
+
+    /// Type `text`, which a keyboard made of `old`, into `field`, within the field's
+    /// `maxlength` in UTF-16 units. Only what was inserted is cut, so a longer text that
+    /// the app set can still be shortened (LLP 1172.015). A text the field already has
+    /// sends no input.
+    pub(super) fn type_within_limit(&mut self, field: u32, old: &str, mut text: String) {
+        let limit = self.companion.node(field).and_then(|m| m.maxlength());
+        let same = |(a, b): (char, char)| (a == b).then_some(a.len_utf8());
+        let start: usize = old.chars().zip(text.chars()).map_while(same).sum();
+        let (was, now) = (old[start..].chars().rev(), text[start..].chars().rev());
+        let tail = text.len() - was.zip(now).map_while(same).sum::<usize>();
+        let kept = [&text[..start], &text[tail..]];
+        let fits = exact_core_engine::fit_field(limit, kept, &text[start..tail]).len();
+        text.replace_range(start + fits..tail, "");
+        if text != self.field_text(field) {
+            self.type_text(field, text);
+        }
     }
 }

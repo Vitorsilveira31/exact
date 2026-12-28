@@ -4,6 +4,14 @@
       "rfc6716-voice",
       "aac",
       "pcm16"
+    ],
+    "VideoFacingMode": [
+      "user",
+      "environment"
+    ],
+    "ViewfinderFit": [
+      "cover",
+      "contain"
     ]
   },
   "kind": "module-schema",
@@ -65,7 +73,52 @@
         }
       ],
       "name": "startVideoRecording",
-      "options": {},
+      "options": {
+        "facingMode": {
+          "optional": true,
+          "type": "option<enum<user|environment>>",
+          "wire": {
+            "kind": "named",
+            "name": "VideoFacingMode"
+          }
+        },
+        "frameRate": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "float",
+            "max": null,
+            "min": 1.0
+          }
+        },
+        "height": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        },
+        "maxDuration": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        },
+        "width": {
+          "optional": true,
+          "type": "option<number>",
+          "wire": {
+            "kind": "int",
+            "max": null,
+            "min": 1
+          }
+        }
+      },
       "result": {
         "kind": "unit"
       },
@@ -122,6 +175,22 @@
         "max_bytes": 1024
       },
       "slice": "camera"
+    },
+    {
+      "answers": "string",
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "name": "takeStillPhoto",
+      "options": {},
+      "result": {
+        "kind": "string",
+        "max_bytes": 1024
+      },
+      "slice": "still"
     }
   ],
   "publishedValues": {},
@@ -144,12 +213,48 @@
           "kind": "bool"
         }
       },
+      "frameRate": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "height": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
       "path": {
         "optional": true,
         "type": "option<string>",
         "wire": {
           "kind": "string",
           "max_bytes": 128
+        }
+      },
+      "size": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
+        }
+      },
+      "width": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "int",
+          "max": null,
+          "min": 1
         }
       }
     }
@@ -181,9 +286,36 @@
         }
       ],
       "linkUnit": "exact_pkg_media_camera",
+      "targetRefusals": {
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web."
+      },
       "usageDescriptions": [
         "NSCameraUsageDescription"
       ]
+    },
+    "playback": {
+      "grants": [],
+      "linkUnit": "exact_pkg_media_playback",
+      "targetRefusals": {
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web."
+      }
+    },
+    "still": {
+      "androidPermissions": [
+        "android.permission.CAMERA"
+      ],
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "media.camera"
+        }
+      ],
+      "linkUnit": "exact_pkg_media_still",
+      "targetRefusals": {
+        "ios": "Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web.",
+        "web": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
+      }
     },
     "video": {
       "androidPermissions": [
@@ -202,9 +334,8 @@
       ],
       "linkUnit": "exact_pkg_media_video",
       "targetRefusals": {
-        "android": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
-        "macos": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app.",
-        "web": "Use startVideoRecording, setVideoRecordingMuted and stopVideoRecording only in an iOS app."
+        "macos": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web. Use playbackLevel only in a web, iOS or Android app. Use Viewfinder with takePhoto on iOS, Android or the web.",
+        "web": "Use startVideoRecording and stopVideoRecording only in an iOS or Android app, and setVideoRecordingMuted only in an iOS app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
       },
       "usageDescriptions": [
         "NSCameraUsageDescription",
@@ -233,55 +364,63 @@
       "name": "audioLevel",
       "slice": "audio"
     },
-    "pcmTap": {
-      "contract": {
-        "capacity": 32,
-        "kind": "loss-tolerant"
-      },
-      "doc": "Zero-blocking raw PCM ring tap with explicit Gap records on overrun.",
-      "grants": [
+    "playbackLevel": {
+      "args": [
         {
-          "kind": "capability",
-          "name": "media.microphone"
+          "doc": "The `id` of an `audio`.",
+          "name": "id",
+          "optional": false,
+          "type": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
         }
       ],
-      "item": {
-        "kind": "bytes",
-        "max_bytes": 65536
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 60
       },
-      "name": "pcmTap",
-      "slice": "audio"
+      "doc": "Linear peak amplitude of a playing `audio`, zero while it is silent.",
+      "grants": [],
+      "item": {
+        "kind": "float",
+        "max": 1.0,
+        "min": 0.0
+      },
+      "name": "playbackLevel",
+      "options": {
+        "id": {
+          "optional": false,
+          "type": "string",
+          "wire": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        }
+      },
+      "slice": "playback"
     }
   },
   "targetRefusals": {
-    "linux": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
-    "tvos": "No camera or microphone capture on this host. Record on iOS or take photos on the web.",
-    "windows": "No camera or microphone capture on this host. Record on iOS or take photos on the web."
+    "linux": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+    "tvos": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web.",
+    "windows": "No camera or microphone capture on this host. Take photos on iOS, Android or the web. Use playbackLevel only in a web, iOS or Android app. Use takeStillPhoto on Android or takePhoto for a preview frame on iOS or the web."
   },
   "version": "0.1.0",
   "views": {
     "Viewfinder": {
-      "commands": [
+      "commands": [],
+      "doc": "Live camera preview surface.",
+      "events": [
         {
-          "args": [
-            {
-              "doc": "Camera zoom factor.",
-              "name": "factor",
-              "optional": false,
-              "type": {
-                "kind": "float",
-                "max": 20.0,
-                "min": 1.0
-              }
-            }
-          ],
-          "doc": "Adjust live viewfinder zoom.",
-          "name": "setZoom",
-          "replay": "coalesce-latest"
+          "doc": "Why the view could not show a picture. The codes are denied, missing, busy, failed and expired.",
+          "name": "unavailable",
+          "payload": {
+            "kind": "string",
+            "max_bytes": 32
+          }
         }
       ],
-      "doc": "Live camera preview surface.",
-      "events": [],
       "grants": [
         {
           "kind": "capability",
@@ -289,7 +428,53 @@
         }
       ],
       "name": "Viewfinder",
-      "props": [],
+      "props": [
+        {
+          "doc": "Run the camera while visible.",
+          "name": "active",
+          "optional": true,
+          "type": {
+            "kind": "bool"
+          }
+        },
+        {
+          "doc": "Use the back camera by default.",
+          "name": "facingMode",
+          "optional": true,
+          "type": {
+            "kind": "named",
+            "name": "VideoFacingMode"
+          }
+        },
+        {
+          "doc": "Show the last photo. Clear it to discard the still.",
+          "name": "src",
+          "optional": true,
+          "type": {
+            "kind": "string",
+            "max_bytes": 1024
+          }
+        },
+        {
+          "doc": "On the web, fill the view (cover) or show the whole picture (contain).",
+          "name": "object-fit",
+          "optional": true,
+          "type": {
+            "kind": "named",
+            "name": "ViewfinderFit"
+          }
+        },
+        {
+          "doc": "On the web, magnify the preview and the photo. The default is 1.",
+          "name": "zoom",
+          "optional": true,
+          "type": {
+            "kind": "float",
+            "max": 20.0,
+            "min": 1.0
+          }
+        }
+      ],
       "slice": "camera"
     }
   }

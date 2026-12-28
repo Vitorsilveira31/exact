@@ -53,7 +53,7 @@ component App:
               if entry.name == "start":
                 column navigationKey=`${entry.id}` navigationBar="none" position="absolute" inset=0:
                   button "Open records" press=showRecords testId="open-records"
-                  image "symbol:sf/folder" width=16 height=16
+                  image "symbol:sf/folder" width=16 height=16 alt=""
               else:
                 column navigationKey=`${entry.id}` navigationBar="none" navigationScroll="records" position="absolute" inset=0 bottom=48:
                   column flex=1 min-height=0:

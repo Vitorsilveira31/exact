@@ -1,0 +1,13 @@
+use review-undo from "local/review"
+
+component App:
+  state reviewing = true
+  state canUndo = true
+  state gradeId = "first"
+  action undoGrade(token: string):
+    if reviewing && canUndo && token == gradeId:
+      canUndo = false
+  view:
+    column:
+      review-undo actionName="Grade" available=(reviewing && canUndo) token=gradeId requested=undoGrade height=44
+      text (canUndo ? "Graded" : "Undone")

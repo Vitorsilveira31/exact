@@ -1,16 +1,22 @@
 //! The delegate pins one generation for all windows, including the embedded fallback.
 
+use exact_apple_tool::build::{delivery, world_table_name};
 use exact_apple_tool::swift_sources;
+
+/// The world of a `canvas` that names none.
+pub(crate) const DEFAULT_WORLD: &str = "world";
 
 /// Selection flags that shape the build or the window, not what a plan can call. `styled_measure`
 /// follows the archive choice that the core flags already name. A native store or data actor
 /// stays in the list: it changes which provider answers a call. A flag that only corrects AppKit
 /// is left out too: an installed app without it runs the update as before.
 const BUILD_ONLY: &str =
-    "core.development core.debug_info styled_measure keep_running hidden_title window_background accessory launch workspace menu_titles first_click bare_field password_field link_titles";
+    "core.development core.debug_info styled_measure keep_running hidden_title window_background accessory launch workspace menu_titles menu_languages menu_language_choice first_click bare_field password_field link_titles";
 
-/// The final selection's features that a delivered plan can need, and the engine's native
-/// tables, which the core link emits only for a build with native hints.
+/// The final selection's features that a delivered plan can need, the engine's native tables,
+/// which the core link emits only for a build with native hints, and the files that the plan's
+/// numbers point into: drawings come from the release, the font table, the route settings and the
+/// worlds of canvases have to be the installed ones.
 pub(crate) fn host_features(
     selected: &super::SelectedPlan,
     plan: &exact_plan::Plan,
@@ -24,27 +30,83 @@ pub(crate) fn host_features(
         .native_hints
         .then(|| tables(plan, selected.scene_admission));
     let bits = (0..8).filter(|bit| tables.unwrap_or(0) & (1 << bit) != 0);
+    let vectors = exact_apple_stamp::vectors::needed(plan).then(|| "vectors-file".to_owned());
+    let fonts = selected
+        .custom_fonts
+        .then(|| exact_core_link::serialize_custom_font_stacks(plan));
+    let fonts = fonts.flatten();
+    let routes = numbered_settings(selected);
+    let routes = delivery::table_name("routes#", &routes);
+    let worlds = selected
+        .worlds
+        .then(|| world_table_name("worlds:", plan, DEFAULT_WORLD));
     linked
         .map(str::to_owned)
         .chain(bits.map(|bit| format!("tables.{bit}")))
+        .chain(vectors)
+        .chain(fonts.map(|table| delivery::font_table(&table)))
+        .chain(routes)
+        .chain(worlds.flatten())
         .collect()
+}
+
+/// The settings that the build writes into the app by route number, one a line. An update cannot
+/// change them.
+fn numbered_settings(selected: &super::SelectedPlan) -> String {
+    use std::fmt::Write;
+    let mut out = String::new();
+    for split in &selected.route_dividers {
+        let _ = writeln!(out, "split {split:?}");
+    }
+    for height in &selected.route_heights {
+        let _ = writeln!(out, "height {height:?}");
+    }
+    for width in &selected.form_widths {
+        let _ = writeln!(out, "width {width:?}");
+    }
+    out
 }
 
 /// Adds the final selection to the bundled `delivery.json`.
 pub(crate) fn record_host(
     bootstrap: Option<Vec<u8>>,
     selected: &super::SelectedPlan,
+    bundle: &std::path::Path,
     (plan, bytes): (&exact_plan::Plan, &[u8]),
+    vectors: &[u8],
 ) -> Result<Option<Vec<u8>>, String> {
     let linked = host_features(selected, plan);
     let names = linked.iter().map(String::as_str);
     let record =
-        |json: Vec<u8>| exact_apple_tool::build::delivery::record_mac_host(&json, names, bytes);
+        |json: Vec<u8>| delivery::record_mac_host(&json, names, bundle, (plan, bytes), vectors);
     let recorded = bootstrap.map(record).transpose();
     recorded.map_err(|e| format!("record Mac host features: {e:?}"))
 }
 
-pub(super) fn emit(swift: &mut String, delivery: bool, ibex: bool, framed: bool) {
+/// Reads the drawings of the plan that runs: the release's, or the bundled ones of the embedded
+/// plan. Views and menus ask for it, so it runs on the main thread.
+fn emit_vectors(swift: &mut String, delivery: bool) {
+    swift_sources! { swift;
+        true => ["func macVectorData() -> Data {\n"];
+        delivery => [r#"  let delivered = MainActor.assumeIsolated {
+    (NSApp.delegate as? ExactMacAppDelegate).flatMap {
+      DeliveryHost.planFile("vectors.bin", attachedTo: $0)
+    }
+  }
+  if let delivered { return delivered }
+"#];
+        true => [r#"  return Bundle.main.url(forResource: "vectors", withExtension: "bin")
+    .flatMap { url in try? Data(contentsOf: url, options: .mappedIfSafe) } ?? Data()
+}
+"#];
+        delivery => ["func deliveryPlanFiles(_: DeliveryHost) -> [String] { [\"vectors.bin\"] }\n"];
+    }
+}
+
+pub(super) fn emit(swift: &mut String, delivery: bool, ibex: bool, framed: bool, vectors: bool) {
+    if vectors {
+        emit_vectors(swift, delivery);
+    }
     swift_sources! { swift;
         true => [crate::bundle_plan::reader(delivery || framed)];
         ibex => [r#"
@@ -98,4 +160,152 @@ extension ExactMacAppDelegate {
 @inline(__always) func closeMacUpdates(_ app: ExactMacAppDelegate) {}
 "#;
     }
+}
+
+#[test]
+fn workspace_count_requires_the_linked_cell_for_updates() {
+    let mut config = crate::MacosAppConfig::defaults_for("notes");
+    config.workspace = Some(
+        serde_json::from_value(serde_json::json!({
+            "panes": ["a","b"], "dividers": ["d"], "rows": "r",
+            "documentField": "f", "documentTitle": "t"
+        }))
+        .unwrap(),
+    );
+    for (tail, required) in [
+        ("Count(value=128)", true),
+        (r#"time datetime=120000 format="relative""#, false),
+        (r#"text "128" font-variant-numeric="tabular-nums""#, false),
+        ("", false),
+    ] {
+        let source = format!(
+            r#"use Count from "exact:content"
+component App:
+  view:
+    list listStyle="inset-grouped" testId="r":
+      section:
+        link href="/notes":
+          text "Notes"
+          {tail}
+"#
+        );
+        let plan =
+            contract::compile_path_source(std::path::Path::new("app.contract"), &source).unwrap();
+        let selected = crate::select::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.workspace_counts, required, "{tail}");
+        let features = host_features(&selected, &plan);
+        assert_eq!(
+            features.iter().any(|name| name == "workspace_counts"),
+            required
+        );
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../../delivery/tests/common/mod.rs"]
+mod signed;
+
+#[cfg(test)]
+type Names = std::collections::BTreeSet<String>;
+
+/// What a build of `source` lists in its `delivery.json`.
+#[cfg(test)]
+fn recorded(source: &str, worlds: bool) -> Names {
+    let plan = contract::compile(source).unwrap();
+    let config = crate::MacosAppConfig::defaults_for("mail");
+    let mut selected = crate::select::select_for_plan(&plan, &config, true);
+    selected.worlds = worlds;
+    let mut fixture = signed::Fixture::new();
+    fixture.root.expires_at = u64::from(u32::MAX);
+    let root = String::from_utf8(fixture.bootstrap().root_bytes).unwrap();
+    let bootstrap = serde_json::json!({
+        "domain": fixture.root.domain, "channel": fixture.root.channel,
+        "origin": "https://example.com", "root_version": 1, "root_text": root,
+        "target": "macos-arm64", "runtime_abi": 1, "plan_format": 1, "schema_version": 1
+    });
+    let bootstrap = Some(bootstrap.to_string().into_bytes());
+    let bytes = plan.encode();
+    let json = record_host(
+        bootstrap,
+        &selected,
+        fixture.dir.path(),
+        (&plan, &bytes),
+        &delivery::NO_VECTORS,
+    );
+    let json: serde_json::Value = serde_json::from_slice(&json.unwrap().unwrap()).unwrap();
+    serde_json::from_value(json["linked_capabilities"].clone()).unwrap()
+}
+
+/// What an app with the list `installed` says to an update with the list `listed`.
+#[cfg(test)]
+fn stage(installed: &Names, listed: Names) -> String {
+    let mut fixture = signed::Fixture::new();
+    fixture.envelope.linked_capabilities = installed.clone();
+    let mut update = fixture.manifest(&[("plan.bin", b"plan"), ("vectors.bin", b"")]);
+    update.linked_capabilities = listed;
+    let signed = fixture.signed(1, &update);
+    let staged = fixture.open().stage_update(signed.input(), signed::SCHEMA);
+    staged.map_or_else(|error| error.to_string(), |_| "staged".into())
+}
+
+#[test]
+fn a_mac_update_keeps_the_route_settings_of_the_installed_app() {
+    let sheets = include_str!("../tests/mail/route-heights.contract");
+    let split = r#"routes nav:
+  home "/" split Home width=240 minWidth=600 minPane=200 maxPane=300:
+    item "/item"
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    text "Home"
+"#;
+    let reason = "route settings, which only a new binary can change";
+    for (source, setting) in [
+        (sheets, "width=640"),
+        (sheets, "fit-content"),
+        (split, "maxPane=300"),
+    ] {
+        let installed = recorded(source, false);
+        let changed = setting.replace("640", "650").replace("300", "310");
+        let changed = changed.replace("fit-content", "50%");
+        let edited = source.replacen(setting, &changed, 1);
+        let above = source.replacen("  home", "  first \"/first\"\n  home", 1);
+        let plain = "component App:\n  view:\n    text \"Hello\"\n";
+        for after in [&edited, &above, plain] {
+            let refused = stage(&installed, recorded(after, false));
+            assert!(refused.contains(reason), "{refused}: {after}");
+        }
+        let below = source.replacen("component App:", "  last \"/last\"\ncomponent App:", 1);
+        let text = source.replacen("text \"Home\"", "text \"New\"", 1);
+        let text = text.replacen("text \"Open\"", "text \"New\"", 1);
+        for after in [below, text] {
+            assert_ne!(source, after);
+            assert_eq!(stage(&installed, recorded(&after, false)), "staged");
+        }
+    }
+}
+
+#[test]
+fn a_mac_update_keeps_the_canvas_worlds_of_the_installed_app() {
+    let source = r#"component App:
+  view:
+    column:
+      canvas surface=garden()
+      canvas surface=arena()
+      text "Below"
+"#;
+    let named = |names: &Names| names.iter().any(|name| name.contains("worlds:"));
+    let installed = recorded(source, true);
+    assert!(named(&installed));
+    assert!(!named(&recorded(source, false)));
+    let above = source.replace("column:\n", "column:\n      text \"New\"\n");
+    let refused = stage(&installed, recorded(&above, true));
+    let reason = "canvas worlds, which only a new binary can change";
+    assert!(refused.contains(reason), "{refused}");
+    let text = source.replace("Below", "Under");
+    assert_eq!(stage(&installed, recorded(&text, true)), "staged");
 }

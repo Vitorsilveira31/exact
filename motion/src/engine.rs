@@ -33,9 +33,11 @@ mod schedule;
 mod slots;
 pub use played::{PlayedCurve, PlayedTransition, TransitionEnds};
 mod timeline;
+mod transform;
 pub use animate::AnimationPlay;
 pub use hold::{HoldEnd, HoldStart, HoldToken, TransformHold};
-pub use timeline::NamedTimeline;
+pub use timeline::{named_drag, NamedTimeline};
+pub use transform::TransformTrack;
 
 /// Why a property target changed in [`Engine::observe_with_cause`] (LLP 1214.001 D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -843,15 +845,16 @@ impl Engine {
     }
 
     /// Snap an unheld property immediately to `value`, cancelling any active
-    /// running curve (even if `target` already equals `value`) without
+    /// running curve, a release too (even if `target` already equals `value`), without
     /// mutating global stillness (`LLP 1215.004`).
     pub fn snap(&mut self, node: u64, property: Property, value: Value) -> Result<(), EngineError> {
         validate_value(property, value)?;
         let key = (node, property);
         if let Some(slot) = self.slots.get_mut(&key) {
-            if slot.owner().is_some() {
+            if matches!(slot.owner(), Some(Owner::Held(_))) {
                 return Ok(());
             }
+            slot.set_owner(None);
             slot.set_running(None);
             slot.set_target(value);
             slot.set_presented(value);
@@ -1078,11 +1081,14 @@ impl Engine {
 
 /// What an animation samples over when the property has no value of its
 /// own: its numeric initial value, or for a colour with none (paint `none`)
-/// transparent, so keyframes that give both ends still play.
+/// transparent, so keyframes that give both ends still play. Keyframes read
+/// both factors of a scale, of which the identity has one.
 fn base(property: Property) -> Option<Value> {
-    property
-        .identity()
-        .or_else(|| property.is_color().then_some(Value::ZERO))
+    match property {
+        Property::Scale => Some(Value::new(1.0, 1.0)),
+        _ if property.is_color() => Some(Value::ZERO),
+        _ => property.identity(),
+    }
 }
 
 fn validate_value(property: Property, value: Value) -> Result<(), EngineError> {

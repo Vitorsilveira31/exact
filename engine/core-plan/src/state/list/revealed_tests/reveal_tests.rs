@@ -32,7 +32,7 @@ fn reveal(
 ) -> f64 {
     let (from, end) = s.window_position(id).unwrap();
     let key = Value::Number(row as f64);
-    let revealed = s.reveal_row("feed", &key, block, None, offset, false);
+    let revealed = s.reveal_row("feed", &key, [block; 2], None, offset, false);
     assert!(revealed.unwrap().is_some());
     drain(s);
     let top = row as f64 * height;
@@ -96,7 +96,7 @@ fn a_reveal_keeps_the_rows_when_they_do() {
         settle(&mut s, id, from + 20.);
         let (at, rows) = (s.window_position(id), mounted_rows(&s, id));
         let key = Value::Number(row as f64);
-        let revealed = s.reveal_row("feed", &key, block, None, None, smooth);
+        let revealed = s.reveal_row("feed", &key, [block; 2], None, None, smooth);
         assert!(revealed.unwrap().is_some());
         let now = (s.window_position(id), mounted_rows(&s, id));
         assert_eq!(now, (at, rows), "{block} of row {row} of {height}");
@@ -109,7 +109,7 @@ fn an_offset_past_the_estimate_still_reaches_the_row() {
     let revealed = s.reveal_row(
         "feed",
         &Value::Number(40.),
-        "start",
+        ["start"; 2],
         None,
         Some(1_500.),
         false,
@@ -127,7 +127,7 @@ fn a_row_that_new_measurements_push_out_of_the_window_is_still_revealed() {
     let height = "(i == 40 ? 400 : i == 41 ? 1600 : 1000)";
     let (mut s, id) = list_of(height, 1_000.);
     let key = Value::Number(40.);
-    let revealed = s.reveal_row("feed", &key, "start", None, Some(900.), false);
+    let revealed = s.reveal_row("feed", &key, ["start"; 2], None, Some(900.), false);
     // Row 40 is 400 points tall, so the port starts 500 points into the next one.
     let (row, offset) = revealed.unwrap().unwrap();
     let next = s.list(id).unwrap().mounted.iter();
@@ -157,7 +157,7 @@ fn reveal_last(
     }
     let last = *mounted_rows(&s, id).last().unwrap();
     let element = s.target(&format!("item-{last}")).unwrap();
-    s.prepare_reveal(element, block, smooth).unwrap();
+    s.prepare_reveal(element, [block; 2], smooth).unwrap();
     let port = s.core.scroll_port(id).unwrap().height / 100.;
     (last, mounted_rows(&s, id), port as isize)
 }
@@ -253,7 +253,127 @@ fn a_reveal_measures_new_rows_above_its_target() {
     s.action(exact_plan::ActionsId(0), &[items]).unwrap();
     drain(&mut s);
     let target = s.target("item-3").unwrap();
-    s.prepare_reveal(target, "start", false).unwrap();
+    s.prepare_reveal(target, ["start"; 2], false).unwrap();
     let list = s.list(id).unwrap();
     assert_eq!(list.index.borrow().prefix(5), Some(2. * 140. + 3. * 100.));
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn a_smooth_reveal_can_be_followed_to_a_row_that_its_estimates_misplace() {
+    const PORT: f64 = 300.;
+    let source = r#"component App
+  view
+    list id="feed" virtualized=true listStyle="none" height=300 width=120 estimated-item-height=40 testId="window"
+      for i in range(200) key=i
+        view height=(i % 3 == 0 ? 40 : 90)
+"#;
+    let top = |row: usize| {
+        (0..row)
+            .map(|i| if i % 3 == 0 { 40. } else { 90. })
+            .sum::<f64>()
+    };
+    let boot = |from: f64| {
+        let (mut s, id) = super::measurement_tests::uikit_list(source, PORT as i32);
+        settle(&mut s, id, 0.);
+        settle(&mut s, id, from);
+        (s, id)
+    };
+    let smooth = |s: &mut Session, row: usize, block: &str| {
+        let key = Value::Number(row as f64);
+        let revealed = s.reveal_row("feed", &key, [block; 2], None, None, true);
+        drain(s);
+        revealed.unwrap().unwrap().0
+    };
+    let place = |s: &Session, row: usize| {
+        let key = Value::Number(row as f64);
+        s.window_row("feed", &key, None).unwrap()
+    };
+    for (from, row, block) in [(0., 60, "start"), (0., 60, "end"), (5_000., 3, "center")] {
+        let (mut s, id) = boot(from);
+        let mut at = s.window_position(id).unwrap().0;
+        let on_screen = |s: &Session| -> Vec<_> {
+            let rows = mounted_rows(s, id).into_iter().filter_map(|row| {
+                let (_, y, height) = place(s, row);
+                (y < at + PORT && y + height > at).then_some((row, y))
+            });
+            rows.collect()
+        };
+        let left = on_screen(&s);
+        let slot = smooth(&mut s, row, block);
+        assert!(left.len() > 3);
+        assert_eq!(on_screen(&s), left, "the reader still sees these rows");
+        for frame in 0.. {
+            assert!(frame < 200, "row {row} was not reached from {from}");
+            assert!(mounted_rows(&s, id).contains(&row), "dropped row {row}");
+            let [_, y, _, height] = s.core().reader_frame(slot).unwrap().map(f64::from);
+            let goal = match block {
+                "start" => y,
+                "end" => y + height - PORT,
+                _ => y + (height - PORT) / 2.,
+            };
+            if goal == at {
+                break;
+            }
+            let step = if (goal - at).abs() < 1. {
+                goal - at
+            } else {
+                (goal - at) / 4.
+            };
+            // The host reports a running animation as it reports a gesture.
+            let max = s.window_position(id).unwrap().1;
+            s.report_list(id, at + step, max, true, crate::PLACEMENT_PIXEL);
+            // The list moves the offset with the rows that it measures above the clip.
+            at = s.report_window(id, at + step).unwrap().offset;
+            drain(&mut s);
+        }
+        let measured = place(&s, row);
+        assert!(
+            measured.1 > 40. * row as f64,
+            "row {row} stands at its estimate"
+        );
+        if from == 0. {
+            // Every row on the way down was measured.
+            assert_eq!(measured.1, top(row));
+        }
+    }
+    // Once a person scrolls, the row leaves with the reveal. The end of the fling that the reveal
+    // stopped is no such scroll.
+    for live in [true, false] {
+        let (mut s, id) = boot(0.);
+        let max = s.window_position(id).unwrap().1;
+        let gesture = |s: &mut Session, epoch, at, live| {
+            let ack = exact_scroll_placement::Ack {
+                sequence: 0,
+                epoch,
+                run: 0,
+                applied: 0.,
+                offset: at,
+                cancelled: false,
+            };
+            s.acknowledge_list(id, ack);
+            s.report_list(id, at, max, live, crate::PLACEMENT_PIXEL);
+            settle(s, id, at);
+        };
+        gesture(&mut s, 1, 100., live);
+        smooth(&mut s, 60, "start");
+        gesture(&mut s, 1, 100., false);
+        assert!(mounted_rows(&s, id).contains(&60));
+        gesture(&mut s, 2, 200., true);
+        assert!(!mounted_rows(&s, id).contains(&60));
+    }
+    // So does the row when the reveal stops on its way, as for a `scrollBy` or behind a dialog.
+    let (mut s, id) = boot(0.);
+    let max = s.window_position(id).unwrap().1;
+    let mut report = |s: &mut Session, at, live| {
+        s.report_list(id, at, max, live, crate::PLACEMENT_PIXEL);
+        settle(s, id, at);
+    };
+    smooth(&mut s, 60, "start");
+    for at in [30., 90.] {
+        report(&mut s, at, true);
+        assert!(mounted_rows(&s, id).contains(&60));
+    }
+    report(&mut s, 100., false);
+    assert!(!mounted_rows(&s, id).contains(&60));
 }

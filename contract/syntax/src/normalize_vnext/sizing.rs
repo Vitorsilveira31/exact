@@ -347,7 +347,7 @@ fn tag_sizes(tag: &str, attrs: &[Attr], span: Span) -> Vec<Attr> {
     let has = |name: &str| attrs.iter().any(|a| a.name == name);
     let name = match (tag, crate::ast::input_control(tag, attrs)) {
         (_, Some("select")) => "max-width",
-        (_, Some("range")) => "width",
+        (_, Some("range")) if crate::ast::stepper(attrs).is_none() => "width",
         ("progress", _) if has("value") || has("start") => "width",
         _ => return Vec::new(),
     };

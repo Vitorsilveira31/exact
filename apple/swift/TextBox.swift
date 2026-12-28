@@ -1,3 +1,4 @@
+import CoreText
 import UIKit
 
 // Keep the same first baseline as the native paragraph. Only the first and last
@@ -6,7 +7,7 @@ private struct TextBoxCuts {
   let top, bottom: CGFloat
 
   init(_ trim: UInt32, _ edge: UInt32, _ font: UIFont, _ height: CGFloat?) {
-    let height = height ?? normalLineHeight(font)
+    let height = fixedLine(height) ?? normalLineHeight(font)
     let baseline = typographyBaseline(font, height)
     let over: CGFloat
     switch SceneKernelTextBoxEdge(rawValue: edge) {
@@ -23,6 +24,12 @@ private struct TextBoxCuts {
     top = t == .trimstart || t == .trimboth ? baseline - over : 0
     bottom = t == .trimend || t == .trimboth ? (height ?? font.lineHeight) - baseline - under : 0
   }
+}
+
+func trimWorkerMetrics(
+  _ p: ExactSceneMeasureParagraph, _ metrics: ExactSceneMetrics, _ font: @autoclosure () -> CTFont
+) -> ExactSceneMetrics {
+  trimMetrics(p, metrics, font() as UIFont)
 }
 
 func trimMetrics(
@@ -76,18 +83,17 @@ private final class TextBoxLabel: TypographyLabel {
   let height = row.line_height_set == 0 ? nil : CGFloat(row.line_height)
   let cuts = TextBoxCuts(row.trim, row.edge, label.font, height)
   label.layoutBox = CGRect(x: 0, y: cuts.top, width: box.width, height: box.height)
-  #if NATIVE_HINTS
-    let insets: ExactSceneFieldInsets? = host.snapshot?.row(id, .fieldinsets)
-    let padding = insets.map { CGFloat($0.top) + CGFloat($0.bottom) } ?? 0
-  #else
-    let padding: CGFloat = 0
-  #endif
+  let insets = host.textInsets(id)
+  let padding = insets.top + insets.bottom
   // The scene rounds heights to 1/64 point. Recover a complete line when
   // that rounding alone would make UILabel drop the last one.
   let restored = max(0, box.height - padding + cuts.top + cuts.bottom)
-  let unit =
-    height ?? normalLineHeight(label.font) ?? (1 / max(1, label.traitCollection.displayScale))
-  let complete = unit > 0 ? (restored / unit).rounded() * unit : restored
+  let gap = lineRoom(height)
+  let line = fixedLine(height) ?? normalLineHeight(label.font)
+  // Without a line height of its own, the label's lines end on a pixel.
+  let unit = line.map { $0 + gap } ?? (1 / max(1, label.traitCollection.displayScale))
+  let last = line == nil ? 0 : gap
+  let complete = unit > 0 ? ((restored + last) / unit).rounded() * unit - last : restored
   let drawn = abs(complete - restored) <= 1.0 / 64 ? complete : restored
   return CGRect(x: box.minX, y: box.minY - cuts.top, width: box.width, height: drawn + padding)
 }

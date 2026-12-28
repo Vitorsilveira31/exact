@@ -421,6 +421,33 @@ fn check_parity(jdk: &tools::Jdk, classpath: &std::ffi::OsStr, dir: &Path, cases
     );
 }
 
+/// Run a Kotlin test on changes that the engine sent.
+#[cfg(exact_native)]
+fn check_changes(
+    jdk: &tools::Jdk,
+    classpath: &std::ffi::OsStr,
+    dir: &Path,
+    test: &str,
+    changes: Vec<u8>,
+) {
+    let file = dir.join("changes.bin");
+    fs::write(&file, changes).unwrap();
+    let out = jdk
+        .command("java")
+        .arg("-cp")
+        .arg(classpath)
+        .arg(format!("exact.android.{test}"))
+        .arg(&file)
+        .output()
+        .unwrap_or_else(|error| panic!("invoke {test}: {error}"));
+    assert!(
+        out.status.success(),
+        "{test} exited with {}\nstderr: {}",
+        out.status,
+        tools::diagnostic(&out.stderr)
+    );
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -942,8 +969,8 @@ fn engine_back_transitions_run_without_the_android_toolchain() {
 #[ignore = "compiles stub, dialog-only, routed-without-dialogs, and full Android hybrid Kotlin graphs against Android SDK and executes PredictiveBackTest with real-engine P11 wire parity on JVM"]
 fn android_predictive_back_jvm_compile_and_regressions() {
     assert!(
-        cfg!(all(exact_native, exact_dialogs, exact_back_fence)),
-        "run with RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence' so CoreEngine back-guard and fence enforcement are compiled"
+        cfg!(all(exact_native, exact_dialogs, exact_back_fence, exact_android_canvas, exact_layout_motion)),
+        "run with RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_back_fence --cfg exact_android_canvas --cfg exact_layout_motion' so CoreEngine back-guard and fence enforcement and layout transitions are compiled"
     );
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let jdk = tools::Jdk::resolve(&["java", "javac"]);
@@ -1015,7 +1042,8 @@ for f in "$java_dir"/*.kt; do
     case "$base" in
         LayoutPanStub.kt|ChildOrderStub.kt|ExactSymbolStub.kt|ImageStoreStub.kt|ImageEventsStub.kt|ImageSizesStub.kt|\
         Tier2HostStub.kt|DeadlineWakeStub.kt|ExactVideoHostStub.kt|ExactFontRegistryStub.kt|\
-        ExactDialogHostStub.kt|ExactPredictiveBackStub.kt|LayoutMotionStub.kt)
+        ExactDialogHostStub.kt|ExactPredictiveBackStub.kt|LayoutMotionStub.kt|RouteZoomStub.kt|PageKeyframesStub.kt|\
+        SharedElementsStub.kt|MotionTransactionStub.kt)
             continue
             ;;
     esac
@@ -1024,11 +1052,17 @@ done
 full_sources+=(
     "$java_dir/pan/LayoutPan.kt"
     "$java_dir/layout/LayoutMotion.kt"
+    "$java_dir/motion/RouteZoom.kt"
+    "$java_dir/motion/PageKeyframes.kt"
+    "$java_dir/motion/SharedElements.kt"
+    "$java_dir/motion/InView.kt"
+    "$java_dir/motion/MotionTransaction.kt"
     "$java_dir/clock/DeadlineWake.kt"
     "$java_dir/media/MediaSource.kt"
     "$java_dir/order/ChildOrder.kt"
     "$java_dir/media/PlaybackServiceStub.kt"
     "$java_dir/video/VideoGeometry.kt"
+    "$java_dir/video/VideoPositions.kt"
     "$java_dir/video/ExactVideoHost.kt"
     "$java_dir/video/ExactVideoControls.kt"
     "$java_dir/dialogs/ExactDialogHost.kt"
@@ -1041,7 +1075,7 @@ full_sources+=(
 for f in "$java_dir/predictiveback/"*.kt "$java_dir/images/"*.kt "$java_dir/tier2/"*.kt; do
     full_sources+=("$f")
 done
-full_sources+=("$hybrid_root/tests/jvm/PredictiveBackTest.kt")
+full_sources+=("$hybrid_root/tests/jvm/PredictiveBackTest.kt" "$hybrid_root/tests/jvm/RouteZoomTest.kt" "$hybrid_root/tests/jvm/PageSlideTest.kt" "$hybrid_root/tests/jvm/PageKeyframesTest.kt" "$hybrid_root/tests/jvm/SharedElementsTest.kt")
 run_kotlinc "$stage/full-classes" "${full_sources[@]}"
 
 mkdir -p "$stage/jvm-stubs"
@@ -1052,6 +1086,13 @@ done < <(find "$hybrid_root/tests/jvm/stubs" -name '*.java' | sort)
 if [ "${#stub_java[@]}" -gt 0 ]; then
     javac -source 17 -target 17 -cp "$android_jar" -d "$stage/jvm-stubs" "${stub_java[@]}"
 fi
+
+mkdir -p "$stage/flight-stubs"
+javac -source 17 -target 17 -cp "$android_jar" -d "$stage/flight-stubs" \
+    "$hybrid_root/tests/jvm/flight/LayoutNative.java" \
+    "$hybrid_root/tests/jvm/flight/PageKeyframesNative.java" \
+    "$hybrid_root/tests/jvm/nv_stubs/android/view/Choreographer.java" \
+    "$hybrid_root/tests/jvm/gesture_stubs/android/animation/"*.java
 "#;
 
     let compiler = kotlinc();
@@ -1081,4 +1122,31 @@ fi
     ])
     .unwrap();
     check_parity(&jdk, &classpath, stage.path(), &parity_cases);
+    #[cfg(exact_native)]
+    {
+        check_changes(
+            &jdk,
+            &classpath,
+            stage.path(),
+            "RouteZoomTest",
+            zoom::fixture(),
+        );
+        check_changes(
+            &jdk,
+            &classpath,
+            stage.path(),
+            "PageSlideTest",
+            slide::fixture(),
+        );
+        let stubs = stage.path().join("flight-stubs").into_os_string();
+        let paths =
+            [stubs, classpath].map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>());
+        let classpath = std::env::join_paths(paths.concat()).unwrap();
+        for (test, changes) in [
+            ("SharedElementsTest", flight::fixture()),
+            ("PageKeyframesTest", keyframes::fixture()),
+        ] {
+            check_changes(&jdk, &classpath, stage.path(), test, changes);
+        }
+    }
 }

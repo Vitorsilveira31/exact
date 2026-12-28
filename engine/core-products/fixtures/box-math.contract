@@ -24,6 +24,12 @@ component App:
   state gap = 2
   state saved = "calc(30% - 1px)"
   state received = "10px"
+  state joined = "10px"
+  state late: string? = none
+  derive gutter = "max(0px, calc((100% - 240px) / 2))"
+  derive edge = gap == 2 ? "0px" : gutter
+  action join(end: string):
+    joined = "calc(50% - " + end
   action save(size: string):
     received = size
   derive size = `calc(25% - ${n}px)`
@@ -33,6 +39,7 @@ component App:
     n = 141.7
     b = 8.7
     saved = `calc(40% - ${next}px)`
+    late = some(`calc(49% - ${next}px)`)
     gap = 15
   view:
     main width=320 height=500 viewport-fit="cover" position="relative":
@@ -79,8 +86,33 @@ component App:
       view width=320:
         view testId="indefinite" width=40 height=`calc(0% + ${gap}px)`:
           view height=32
+        view testId="zero-percent" width=40 height=`calc(${gap - 2}% + 10px)`:
+          view height=32
+        view testId="zero-scaled" width=40 height=`calc(2 * ${gap - 2}% + 10px)`:
+          view height=32
+        view testId="bare-percent" width=40 height=`${gap - 2}%`:
+          view height=32
         view testId="title" width=40 height=`calc(0% + env(titlebar-area-width, 0px) + ${gap}px)`:
           view height=32
+      view testId="inner" width=`calc(max(0px, 50% - ${edge}) + 16px)` height=10
+      view testId="unit" width=`calc(${gap == 2 ? "1rem" : "10%"} - 4px)` height=10
+      view testId="arm" width=`max(0px, ${gap == 2 ? "10%" : `${n}px`})` height=10
+      view testId="function" width=`${gap == 2 ? "min" : "max"}(${gap}px, 10%)` height=10
+      view testId="late" width=(match late { case some(v) => v, case none => "10px" }) height=10
+      Pick(end=`${gap}px)`, pick=join)
+      view testId="joined" width=joined height=10
+      view testId="percent" width=`calc(${gap * 5}% - 2px)` height=10
+      view testId="rem" width=`calc(${gap}rem - 2px)` height=10
+      view testId="viewport" width=`${gap}vw` height=10
+      view testId="points" width=`calc(${gap}pt + 1px)` height=10
+      view testId="lines" width=`calc(${gap}lh + 1px)` height=10
+      view testId="columns" width=`${gap}ch` height=10
+      view testId="quotient" width=`calc(100% / ${gap})` height=10
+      view testId="factor" width=`calc(${gap} * 8px)` height=10
+      column width=100:
+        view testId="margin" margin-left=`calc(10% - ${gap}px)` height=10
+      row width=100:
+        view testId="basis" flex-shrink=0 flex-basis=`calc(10% + ${gap}px)` height=10
       column -exact-safe-area-padding="0 20px":
         view testId="release" width=`calc(100% - ${gap}px)` height=12 -exact-safe-area-ignore="container left"
         view testId="release-cap" width=`min(${n}px, 40%)` height=12 -exact-safe-area-ignore="container left"
@@ -88,3 +120,6 @@ component Pane(w: string):
   state size = w
   view:
     view testId="pane" width=size height=10
+component Pick(end: string, pick: action(string)):
+  view:
+    button "Join" testId="join" press=pick(end)

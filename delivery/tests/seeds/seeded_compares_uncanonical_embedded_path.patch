@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -128,7 +128,7 @@
+@@ -130,7 +130,7 @@
              envelope,
              embedded: embedded.schema,
              embedded_assets: embedded.assets,
@@ -8,4 +8,4 @@
 +            embedded_directory: embedded.directory,
              bootstrap,
              launch_owner: None,
-             #[cfg(test)]
+             #[cfg(feature = "refusals")]

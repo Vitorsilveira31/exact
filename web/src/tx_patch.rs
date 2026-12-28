@@ -35,17 +35,29 @@ pub(crate) struct First {
     pub guards: bool,
     /// The condition under which a routed page does not trust the markup.
     reopen: Option<String>,
+    /// How a split page finds the router that its markup shows.
+    shown: Option<String>,
+}
+
+/// Declare the router that the markup of a split page shows: the one that its path opens, without
+/// `_context`. A page whose router arrives with the first link has declared it (`cold_nav_core`).
+fn shown_router(plan: &Plan, deferred: bool) -> String {
+    if deferred {
+        return String::new();
+    }
+    let empty = crate::tx_opt::empty_router(plan);
+    format!("const shownRouter=current().router||routeTop()[2].includes('_context=')?(url=>routeMove('open',{empty},'',{{...routeURL(url,true),ctx:null,url:url.split('?')[0],fragment:''}}))(routeTop()[2]):nav;")
 }
 
 impl First {
     /// The history entry of a page can record a router with another address or another stack than
-    /// the markup shows. Nor does the markup know a reply that the browser kept, a parameter, a
-    /// query, a fragment, or a path that was not found. A split document selects its rows before
-    /// this point.
+    /// the markup shows, and a server can have rendered the markup. Nor does the markup know a reply
+    /// that the browser kept, a parameter, a query, a fragment, or a path that was not found. A split
+    /// document compares its router instead.
     pub fn new(
         plan: &Plan,
         boot: &mut crate::tx_lazy::Boot,
-        [routed, kept, guards]: [bool; 3],
+        [routed, kept, guards, answers]: [bool; 4],
     ) -> Self {
         let reopens = routed && !plan.facts.tx_split;
         boot.reads_address = reopens && crate::url_inputs::opens(plan);
@@ -56,13 +68,33 @@ impl First {
             .map(|i| plan.str(plan.routes[i].name));
         let lost = crate::resource::quote(lost.unwrap_or_default());
         let reopen = reopens.then(|| {
-            format!("historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
+            let arrived = pick(answers, "arrived||");
+            format!("{arrived}historyEntry().getState()?.router{stored}||(t=>t[5]||t[4].join('')||t[2].includes('?')||t[1]==={lost})(routeTop())")
         });
+        let shown = (routed && plan.facts.tx_split && crate::active::reached(plan).shows_stack())
+            .then(|| shown_router(plan, boot.nav.is_some()));
         Self {
             kept,
             guards,
             reopen,
+            shown,
         }
+    }
+
+    /// For a page that adopts its elements before its first turn, print the condition as `keptBoot`
+    /// and answer the adoption. The turn then writes what a kept reply or the router changes.
+    pub fn apart(&self, js: &mut String) -> Option<&'static str> {
+        let (kept, _) = crate::tx_opt::cold_values(self.guards);
+        let Some(shown) = &self.shown else {
+            js.push_if(self.kept, &format!("const keptBoot={kept};"));
+            return self.kept.then_some(
+                "if(keptBoot){coldPatch=true;try{patch(r,view());}finally{coldPatch=false;}",
+            );
+        };
+        js.push_str(shown);
+        let kept = pick(self.kept, "||keptHasAny()");
+        js.push_str(&format!("const keptBoot=nav!==shownRouter{kept};"));
+        Some("if(keptBoot){const live=nav;nav=shownRouter;coldPatch=true;try{patch(r,view());}finally{coldPatch=false;nav=live;}")
     }
 
     pub fn reopens(&self) -> bool {
@@ -135,7 +167,10 @@ pub(crate) fn wire_cold_patch(
     // `document.createElement(row.tag)` SVG rewrite targets exclusively the main row creator.
     let head_append = pick(has_head, "if(coldHeads){const anchors=coldHeads.map(([i])=>coldKids[i]||null);for(let i=0;i<coldHeads.length;i++){const row=coldHeads[i][1],node=document.createElement('template');node._k=row.key;node.dataset.k=row.key;for(const name in row.attrs)node.setAttribute(name,row.attrs[name]);node._row=row;parent.insertBefore(node,anchors[i]);}}");
     // As in `CLAIM_ROWS`. Most parents hold one row, which needs no set.
-    let remove_body = remove.trim_start_matches('{').trim_end_matches('}');
+    let remove_body = remove
+        .strip_prefix('{')
+        .and_then(|body| body.strip_suffix('}'))
+        .unwrap_or(remove);
     let dead_before_place = format!(
         "if(old.size){{if(rows.length===1){{const rk=rows[0].key;for(const [k,node]of old)if(k!==rk){{old.delete(k);{remove_body}}}}}else{{const keep=new Set();for(const row of rows)keep.add(row.key);for(const [k,node]of old)if(!keep.has(k)){{old.delete(k);{remove_body}}}}}}}cursor=parent.firstElementChild;"
     );
@@ -278,56 +313,5 @@ pub(crate) fn wire_cold_patch(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seeded_tx_in_place_fresh_patch_preserves_hooks_and_dataset_k() {
-        let pad: String = (0..45).map(|i| format!("      text \"P{i}\"\n")).collect();
-        let src = format!(
-            concat!(
-                "type Row = {{\n",
-                "  id: string,\n",
-                "  label: string,\n",
-                "  locked: bool,\n}}\n\n",
-                "component App\n",
-                "  state q: string = \"\"\n",
-                "  state rows: Row[] = [Row(id=\"r1\", label=\"One\", locked=false)]\n",
-                "  action setQ(v: string)\n",
-                "    q = v\n",
-                "  action addRow\n",
-                "    rows = rows.concat([Row(id=\"r2\", label=\"Two\", locked=true)])\n",
-                "  view\n",
-                "    column\n",
-                "{pad}",
-                "      input type=\"text\" value=q input=setQ aria-label=\"Query\"\n",
-                "      button press=addRow\n",
-                "        text \"Add\"\n",
-                "      for r in rows key=r.id\n",
-                "        row\n",
-                "          svg viewBox=\"0 0 10 10\" width=10 height=10\n",
-                "            circle cx=5 cy=5 r=4\n",
-                "          button press=addRow disabled=r.locked\n",
-                "            text r.label\n",
-            ),
-            pad = pad,
-        );
-        let html = crate::expr_tests::build(&src).unwrap();
-        for step in [
-            "empty=!parent.firstElementChild;",
-            "for(const name in row.attrs){const value=row.attrs[name];",
-            "node.dataset.k=row.key",
-            "document.createElementNS(row.ns,row.tag)",
-            "if(value===null)node.removeAttribute(name);else if(fresh||node.getAttribute(name)!==String(value))node.setAttribute(name,value);",
-        ] {
-            assert!(html.contains(step), "missing fresh patch step: {step}");
-        }
-        assert!(!html.contains("Object.entries(row.attrs)"));
-        // Seeded refusal: corrupting the patch() anchor causes wire_cold_patch to return Err.
-        let invalid = "function patch(parent,rows){}".to_owned();
-        assert!(
-            wire_cold_patch(invalid, false, None, false, None, "", "", "", "").is_err(),
-            "wire_cold_patch must fail closed on missing patch() anchor"
-        );
-    }
-}
+#[path = "tx_patch_tests.rs"]
+mod tests;

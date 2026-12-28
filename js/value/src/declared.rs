@@ -69,9 +69,22 @@ pub fn http_reason(body: &[u8]) -> String {
     read_reason::<false>(body, None)
 }
 
-/// Read the last occurrence of each key, as JSON.parse does, in one pass.
+/// Read the last occurrence of each key, as JSON.parse does. A field that starts with `/`
+/// is a JSON Pointer, and any other names a top-level member.
 pub fn http_refusal(plan: &Plan, row: &FetchesRow, body: &[u8]) -> String {
-    read_reason::<true>(body, plan.refusal_field(row.source))
+    match plan.refusal_field(row.source) {
+        Some(path) if path.starts_with('/') => pointed_reason(body, path).unwrap_or_default(),
+        field => read_reason::<true>(body, field),
+    }
+}
+
+fn pointed_reason(body: &[u8], path: &str) -> Option<String> {
+    let json: Json = serde_json::from_slice(body).ok()?;
+    let text = |value: Option<&Json>| {
+        let text = value?.as_str()?;
+        (!text.is_empty()).then(|| text.to_owned())
+    };
+    text(json.get("reason")).or_else(|| text(pointer(&json, path)))
 }
 
 fn read_reason<const FALLBACK: bool>(body: &[u8], field: Option<&str>) -> String {
@@ -514,7 +527,8 @@ fn project_dom(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
         }
     }
     let pointer = plan.str(row.pointer);
-    let shaped = |why: String| Error::Shape(format!("{source}: {why}"));
+    let shaped =
+        |why: String| Error::Shape(format!("{source}: the answer does not fit its type: {why}"));
     let at = self::pointer(&json, pointer)
         .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?;
     let shape = Shape::from_plan(plan, ty).map_err(Error::Unavailable)?;
@@ -550,7 +564,8 @@ pub fn project(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
     if let Some((message, code)) = gql_err {
         return Err(Error::Data(format!("{source}: {message}"), code));
     }
-    let shaped = |why: String| Error::Shape(format!("{source}: {why}"));
+    let shaped =
+        |why: String| Error::Shape(format!("{source}: the answer does not fit its type: {why}"));
     let value = found
         .ok_or_else(|| shaped(format!("the reply has nothing at `{pointer}`")))?
         .map_err(&shaped)?;

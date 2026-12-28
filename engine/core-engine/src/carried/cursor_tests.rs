@@ -75,6 +75,39 @@ fn a_bound_cursor_follows_its_state_and_leaves_with_auto() {
     }
 }
 
+#[cfg(all(exact_native, exact_host_appkit))]
+#[test]
+fn an_element_without_a_press_takes_the_pointer_for_its_double_click() {
+    let plan = contract::compile(
+        r#"component App:
+  state edits = 0
+  action edit:
+    edits = edits + 1
+  view:
+    column:
+      button "Card" press=edit dblclick=edit testId="card"
+      button "Open" dblclick=edit testId="open"
+      view dblclick=edit testId="box"
+      view pointerup=edit dblclick=edit testId="heard"
+      text "Word" dblclick=edit testId="word"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let ups = ["card", "open", "box", "heard", "word"].map(|name| {
+        let node = host.node(name);
+        let row = host.scene.row::<exact_scene::PointerTarget>(node);
+        row.map(|(target, _)| target.up)
+    });
+    assert_eq!(ups, [None, None, Some(2), Some(3), Some(2)]);
+    // The clicks of a button without a press are no errors.
+    let node = host.node("open");
+    host.engine.post(exact_engine_api::Event::Press { node });
+    assert_eq!(host.engine.run(), exact_engine_api::Verdict::Dropped);
+}
+
 #[cfg(not(exact_host_appkit))]
 #[test]
 fn another_host_ignores_a_bound_cursor() {

@@ -112,6 +112,11 @@ pub fn web_path_key(path: &str, pattern: bool) -> Option<Cow<'_, str>> {
     Some(Cow::Owned(key))
 }
 
+/// Print a pattern's literal as [canonical] spells it, with its own escapes kept.
+pub(crate) fn push_literal(part: &str, out: &mut String) {
+    encode_into(out, part, path_escape);
+}
+
 /// Encode a route parameter that survives standard URL canonicalization.
 pub fn encode_route_segment(value: &str) -> Result<String, Refusal> {
     if matches!(value, "" | "." | "..") {
@@ -137,14 +142,43 @@ pub fn decode_url(input: &str, plus: bool) -> String {
     String::from_utf8_lossy(&decode_bytes(input, plus)).into_owned()
 }
 
+/// Encoded form fields in URL order. A bare key has an empty value.
+fn search_pairs(url: &str) -> impl Iterator<Item = (&str, &str)> {
+    let base = url.split('#').next().unwrap_or("");
+    let query = base.split_once('?').map_or("", |(_, query)| query);
+    query
+        .split('&')
+        .filter(|p| !p.is_empty())
+        .map(|pair| pair.split_once('=').unwrap_or((pair, "")))
+}
+
+/// Compare route queries only when each name has one unambiguous UTF-8 value.
+pub fn unique_search_params(url: &str) -> Option<alloc::collections::BTreeMap<String, String>> {
+    let decode = |part: &str| {
+        for (i, _) in part.match_indices('%') {
+            if !part
+                .as_bytes()
+                .get(i + 1..i + 3)?
+                .iter()
+                .all(u8::is_ascii_hexdigit)
+            {
+                return None;
+            }
+        }
+        String::from_utf8(decode_bytes(part, true)).ok()
+    };
+    let mut fields = alloc::collections::BTreeMap::new();
+    for (key, value) in search_pairs(url) {
+        if fields.insert(decode(key)?, decode(value)?).is_some() {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
 /// `URLSearchParams.get` on a URL string: first occurrence, form-decoded, `""` when absent.
 pub fn search_param_url(url: &str, name: &str) -> String {
-    let base = url.split('#').next().unwrap_or("");
-    let Some((_, query)) = base.split_once('?') else {
-        return String::new();
-    };
-    for pair in query.split('&').filter(|p| !p.is_empty()) {
-        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+    for (key, value) in search_pairs(url) {
         let matched = if key.contains(['%', '+']) {
             decode_url(key, true) == name
         } else {

@@ -17,7 +17,7 @@ impl Hooks {
         let sampled = [(closed.is_some(), "!disabled"), (!all_read, "reader")];
         let sampled = facts::tested(&sampled, "&&", "");
         let input = optional(self.input, || {
-            format!("if(input){{const out=controlSend(n,'input',p,input);if(out!=='CommitRefused'&&n._hold===p&&{}){{n._hold=false;controlRepair(n);}}}}",self.accepted_input())
+            format!("if(input){{{}const out=controlSend(n,'input',p,input);if(out!=='CommitRefused'&&n._hold===p&&{}){{n._hold=false;controlRepair(n);}}}}", self.early_start(), self.accepted_input())
         });
         let change = pick(
             self.change,
@@ -42,9 +42,9 @@ impl Hooks {
                 ("capture", &capture),
                 (
                     "disabled",
-                    &closed.map_or_else(String::new, |closed| {
-                        format!("disabled=n.matches('{closed}'),")
-                    }),
+                    &closed
+                        .as_ref()
+                        .map_or_else(String::new, |closed| format!("disabled={closed},")),
                 ),
                 ("or-disabled", pick(closed.is_some(), "||disabled")),
                 (

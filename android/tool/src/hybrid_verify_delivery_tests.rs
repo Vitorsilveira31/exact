@@ -1,14 +1,15 @@
 use crate::delivery::{apk_id, feature_host};
 use crate::delivery_fixture::{app_with, key, now, signed_root, DAY};
 use crate::hybrid_verify::delivery::{
-    check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE,
+    check, content, Apk, APPLICATION, BOOTSTRAP, EMBEDDED, LIB, METHODS, NATIVE, REFUSALS,
+    REFUSAL_METHODS,
 };
 use crate::hybrid_verify::{parse_verify_hybrid_args, verify_hybrid_with};
 use crate::hybrid_verify::{HybridExpectation, HybridVerifyOptions};
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, minimal_plan_bytes, MockTools};
 use crate::verify::Entry;
 use crate::Result;
-use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_HOST};
+use exact_delivery::{Blob, DeliveryBootstrap, ANDROID_COLLECTION, ANDROID_HOST};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;
@@ -22,10 +23,16 @@ struct Built {
     dex: HashSet<String>,
     tools: MockTools,
     cleartext: bool,
+    refusals: bool,
+    all_features: bool,
 }
 
 impl Built {
     fn new() -> Self {
+        Self::with_files(&[("app.plan", PLAN), ("app.ibc", b"code")])
+    }
+
+    fn with_files(files: &[(&str, &[u8])]) -> Self {
         let app = app_with(&signed_root(&key(), now() - DAY));
         let source = std::fs::read(app.path().join("delivery.json")).unwrap();
         let mut bootstrap: serde_json::Value = serde_json::from_slice(&source).unwrap();
@@ -33,19 +40,24 @@ impl Built {
             sha256: Sha256::digest(bytes).into(),
             bytes: bytes.len() as u64,
         };
-        let embedded = [("app.plan", PLAN), ("app.ibc", b"code")];
-        let embedded = embedded.map(|(name, bytes)| (name.to_owned(), blob(bytes)));
-        let embedded = BTreeMap::from(embedded);
+        let embedded = files
+            .iter()
+            .map(|&(name, bytes)| (name.to_owned(), blob(bytes)))
+            .collect();
         let mut linked = feature_host().plan_files(&embedded);
         linked.insert(ANDROID_HOST.into());
+        if embedded.contains_key(ANDROID_COLLECTION.asset) {
+            linked.insert(ANDROID_COLLECTION.feature.into());
+        }
         bootstrap["linked_capabilities"] = serde_json::json!(linked);
-        let entries = [
-            ("assets/app.plan", PLAN.to_vec()),
-            ("assets/app.ibc", b"code".to_vec()),
-            (BOOTSTRAP, bootstrap.to_string().into_bytes()),
-            (EMBEDDED, serde_json::to_vec(&embedded).unwrap()),
-            (LIB, b"library".to_vec()),
-        ];
+        let mut entries = BTreeMap::from([
+            (BOOTSTRAP.to_owned(), bootstrap.to_string().into_bytes()),
+            (EMBEDDED.to_owned(), serde_json::to_vec(&embedded).unwrap()),
+            (LIB.to_owned(), b"library".to_vec()),
+        ]);
+        for &(name, bytes) in files {
+            entries.insert(format!("assets/{name}"), bytes.to_vec());
+        }
         let exports = METHODS.map(|m| format!("Java_exact_android_DeliveryNative_{m} T 0 1\n"));
         let mut tools = MockTools::plain("com.example", false);
         tools = tools.with_android_exports(&exports.concat());
@@ -57,10 +69,12 @@ impl Built {
         );
         let mut built = Self {
             app,
-            entries: entries.map(|(n, bytes)| (n.to_owned(), bytes)).into(),
+            entries,
             dex: [NATIVE, APPLICATION].map(str::to_owned).into(),
             tools,
             cleartext: false,
+            refusals: false,
+            all_features: false,
         };
         built.identify();
         built
@@ -86,6 +100,8 @@ impl Built {
         let entries = self.entries.iter().map(|(n, bytes)| (&**n, &**bytes));
         let apk = Apk {
             expected,
+            refusals: self.refusals,
+            all_features: self.all_features,
             allow_cleartext: self.cleartext,
             entries: &entries.collect(),
             contents: &self.contents(),
@@ -143,7 +159,55 @@ fn an_apk_with_signed_updates_needs_every_part_of_them() {
 }
 
 #[test]
+fn an_apk_says_why_it_refused_an_update_only_if_its_plan_reads_it() {
+    let exports =
+        REFUSAL_METHODS.map(|m| format!("Java_exact_android_DeliveryRefusals_{m} T 0 1\n"));
+    // A development build has the parts of every feature.
+    for (all_features, reads, class, exported, fits) in [
+        (false, false, false, false, true),
+        (false, false, false, true, false),
+        (false, false, true, false, false),
+        (false, false, true, true, false),
+        (false, true, false, false, false),
+        (false, true, false, true, false),
+        (false, true, true, false, false),
+        (false, true, true, true, true),
+        (true, false, true, true, true),
+        (true, false, true, false, false),
+        (true, false, false, true, false),
+        (true, true, true, true, true),
+        (true, true, false, false, false),
+    ] {
+        let mut built = Built::new();
+        built.refusals = reads;
+        built.all_features = all_features;
+        if class {
+            built.dex.insert(REFUSALS.into());
+        }
+        if exported {
+            built.tools.android_exports.push_str(&exports.concat());
+        }
+        assert_eq!(
+            built.check(true).is_ok(),
+            fits,
+            "{all_features}, {reads}, {class}, {exported}"
+        );
+    }
+}
+
+#[test]
 fn the_packaged_lists_describe_the_packaged_plan() {
+    let mut plain = Built::new();
+    plain.change(
+        BOOTSTRAP,
+        r#""host.android.v1""#,
+        r#""host.android.v1","host.android.v1.collection""#,
+    );
+    let error = plain.check(true).unwrap_err();
+    assert!(
+        error.contains("does not match the packaged collection"),
+        "{error}"
+    );
     for (name, reason) in [("assets/app.plan", EMBEDDED), ("assets/app.ibc", EMBEDDED)] {
         let mut built = Built::new();
         built.entries.insert(name.into(), b"changed".to_vec());
@@ -165,6 +229,111 @@ fn the_packaged_lists_describe_the_packaged_plan() {
     let error = built.check(true).unwrap_err();
     assert!(
         error.contains("does not identify the packaged APK"),
+        "{error}"
+    );
+}
+
+fn expected_app() -> HybridExpectation {
+    HybridExpectation {
+        manifest: None,
+        package: "com.example".into(),
+        world: None,
+        surfaces: false,
+        min_sdk: 29,
+        allow_cleartext: false,
+    }
+}
+
+#[test]
+fn a_signed_apk_binds_the_inflated_collection_and_its_update_library() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("app.contract");
+    std::fs::write(
+        &path,
+        include_str!("../../../contract/corpus/origin-collection.contract"),
+    )
+    .unwrap();
+    let app = contract::compile_path_collection_mapped(&path).unwrap();
+    let plan = app.plan.plan().encode();
+    let mut built = Built::with_files(&[("app.plan", &plan), ("app.collection", &app.envelope)]);
+    let library = crate::tests::elf(crate::PAGE);
+    for (name, data) in [
+        ("AndroidManifest.xml", b"manifest".to_vec()),
+        ("resources.arsc", b"res".to_vec()),
+        ("lib/arm64-v8a/libexact_android.so", library.clone()),
+        (
+            "classes.dex",
+            minimal_dex("Lexact/android/ExactDeliveryApplication;"),
+        ),
+        (
+            "classes2.dex",
+            minimal_dex("Lexact/android/DeliveryNative;"),
+        ),
+        ("classes3.dex", minimal_dex("Lexact/android/ExactDelivery;")),
+        (
+            "classes4.dex",
+            minimal_dex("Lexact/android/CollectionNative;"),
+        ),
+        (
+            "classes5.dex",
+            minimal_dex("Lexact/android/SceneOverflowIndex;"),
+        ),
+        (
+            "classes6.dex",
+            minimal_dex("Lexact/android/PlacementNative;"),
+        ),
+    ] {
+        built.entries.insert(name.to_owned(), data);
+    }
+    for method in [
+        "ExactDelivery_bindRelease",
+        "CollectionNative_bind",
+        "PlacementNative_scale",
+        "PlacementNative_answer",
+        "PlacementNative_scroll",
+    ] {
+        built
+            .tools
+            .android_symbols
+            .push_str(&format!("1000 T Java_exact_android_{method}\n"));
+    }
+    let verify = |built: &mut Built, library: Vec<u8>| {
+        built.entries.insert(LIB.to_owned(), library);
+        built.identify();
+        let entries: Vec<_> = built
+            .entries
+            .iter()
+            .map(|(name, data)| {
+                let method = if name == "assets/app.collection" {
+                    8
+                } else {
+                    0
+                };
+                (name.as_str(), data.as_slice(), method)
+            })
+            .collect();
+        let apk = crate::hybrid_fixture::zip(&entries, true, None);
+        let options = HybridVerifyOptions {
+            expect_delivery: true,
+            ..Default::default()
+        };
+        verify_hybrid_with(&apk, &options, &expected_app(), &built.tools)
+    };
+    let mut collection = library.clone();
+    collection.extend_from_slice(ANDROID_COLLECTION.feature.as_bytes());
+    verify(&mut built, collection.clone()).unwrap();
+    let error = verify(&mut built, library).unwrap_err();
+    assert!(
+        error.contains(LIB) && error.contains("collection"),
+        "{error}"
+    );
+
+    let mut plain = Built::new();
+    plain.entries.insert(LIB.into(), collection);
+    plain.identify();
+    let error = plain.check(true).unwrap_err();
+    assert!(
+        error.contains(LIB) && error.contains("collection"),
         "{error}"
     );
 }
@@ -240,13 +409,7 @@ fn an_apk_without_delivery_json_holds_nothing_of_updates() {
     built.check(false).unwrap();
 
     let library = crate::tests::elf(crate::PAGE);
-    let expected = HybridExpectation {
-        manifest: None,
-        package: "com.example".into(),
-        world: None,
-        min_sdk: 29,
-        allow_cleartext: false,
-    };
+    let expected = expected_app();
     for name in [BOOTSTRAP, EMBEDDED, LIB] {
         let apk = build_zip(
             &[

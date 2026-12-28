@@ -298,7 +298,7 @@ fields!(MetalBindingSlot {
     binding_array_size
 });
 
-/// The Vulkan and DXIL seals use the file codec for all reflected fields.
+/// The Vulkan, DXIL and platform seals use the file codec for all reflected fields.
 pub(super) fn shader_digest(
     tag: &[u8],
     abi: &str,
@@ -458,3 +458,7 @@ pub use vulkan_file::{decode_vulkan_manifest, encode_vulkan_manifest};
 #[path = "dxil_file.rs"]
 mod dxil_file;
 pub use dxil_file::{decode_dxil_manifest, encode_dxil_manifest};
+
+#[path = "platform_file.rs"]
+mod platform_file;
+pub use platform_file::{decode_platform_manifest, encode_platform_manifest};

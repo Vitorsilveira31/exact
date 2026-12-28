@@ -258,6 +258,8 @@ extension SessionView {
   @inline(__always) func applyFieldInsets(_ field: UITextField, _ id: UInt32) {}
   @inline(__always) func fieldContentInsets(_ id: UInt32) -> UIEdgeInsets { .zero }
 }
+#else
+extension SessionView { typealias PlatformTextField = InsetTextField }
 #endif
 
 final class Keyboard: UITextInputMode {
@@ -857,6 +859,7 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
         ];
         let mut source = exact_apple_tool::build::standalone_search_hooks(padded);
         source.push_str(include_str!("../../controls/FieldLength.swift"));
+        source.push_str(include_str!("../../controls/FieldLimit.swift"));
         source.push_str(include_str!("../../controls/FieldPaste.swift"));
         source.push_str(include_str!("../../controls/FieldCompletionReturn.swift"));
         source.push_str(include_str!("../../swift/CompositionEnd.swift"));
@@ -953,8 +956,8 @@ fn standalone_search_field_mounts_uisearchtextfield_with_padding_and_controlled_
                 "paste",
                 false,
                 Some((
-                    "fitting(text.string, $0 -",
-                    "fitting(text.string, 99 + $0 -",
+                    "fitting(text.string, $0.units -",
+                    "fitting(text.string, 99 + $0.units -",
                 )),
             ),
             "a paste must keep the part that fits",

@@ -735,10 +735,10 @@ type BorrowedEntry<'a> = dyn Fn(
 /// The check: through `entry`, a borrowed PNG one byte over the cap is refused
 /// `PAYLOAD_TOO_LARGE` with no copy made and nothing reaching the door, and one at the
 /// cap is copied exactly once.
-fn borrowed_over_cap_is_refused_uncopied(entry: &BorrowedEntry) -> Result<(), String> {
+fn borrowed_over_cap_is_refused_uncopied(name: &str, entry: &BorrowedEntry) -> Result<(), String> {
     let mut coords = HostCoordinatorRegistry::default();
     let mut door = make_door(32, Target::Ios, Binding::Real, true);
-    let mut host = ClipboardNativeHost::new_real(scratch("borrowed-cap"));
+    let mut host = ClipboardNativeHost::new_real(scratch(name));
     let image = png(b"p");
     host.max_bytes = image.len() - 1;
     let copies = std::cell::Cell::new(0);
@@ -776,7 +776,7 @@ fn borrowed_over_cap_is_refused_uncopied(entry: &BorrowedEntry) -> Result<(), St
 
 #[test]
 fn a_borrowed_png_over_the_cap_is_refused_before_it_is_copied() {
-    borrowed_over_cap_is_refused_uncopied(&|host, door, coords, png| {
+    borrowed_over_cap_is_refused_uncopied("borrowed-cap", &|host, door, coords, png| {
         host.write_sanitized_png_spill(door, coords, 1, true, png, 9)
     })
     .unwrap();
@@ -801,11 +801,12 @@ fn a_borrowed_png_over_the_cap_is_refused_before_it_is_copied() {
 /// so a borrowed slice over the cap was copied first.
 #[test]
 fn seeded_copy_before_the_length_check_is_refused() {
-    let err = borrowed_over_cap_is_refused_uncopied(&|host, door, coords, png| {
-        let owned: Vec<u8> = png.into();
-        host.write_sanitized_png_spill(door, coords, 1, true, owned, 9)
-    })
-    .unwrap_err();
+    let err =
+        borrowed_over_cap_is_refused_uncopied("borrowed-cap-seed", &|host, door, coords, png| {
+            let owned: Vec<u8> = png.into();
+            host.write_sanitized_png_spill(door, coords, 1, true, owned, 9)
+        })
+        .unwrap_err();
     println!("refused: {err}");
     assert!(err.contains("was copied 1 time(s)"), "{err}");
 }

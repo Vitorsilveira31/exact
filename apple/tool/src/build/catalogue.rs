@@ -1175,13 +1175,28 @@ pub(crate) fn device_cargo(
     snapshots: &Path,
     args: &mut Vec<String>,
 ) -> Result<Command> {
+    device_cargo_in(
+        || sysroot(workspace, tool_command("rustc")),
+        workspace,
+        snapshots,
+        args,
+    )
+}
+
+/// The folder of the toolchain that `rustc` belongs to in `folder`.
+pub(super) fn sysroot(folder: &Path, rustc: Command) -> Result<String> {
+    run_recipe_command(folder, rustc, "rustc", &strings(&["--print", "sysroot"]))
+}
+
+/// [`device_cargo`] for a build with the toolchain in `sysroot`.
+pub(super) fn device_cargo_in(
+    sysroot: impl FnOnce() -> Result<String>,
+    workspace: &Path,
+    snapshots: &Path,
+    args: &mut Vec<String>,
+) -> Result<Command> {
     if builds_std(args) {
-        let sysroot = run_recipe_command(
-            workspace,
-            tool_command("rustc"),
-            "rustc",
-            &strings(&["--print", "sysroot"]),
-        )?;
+        let sysroot = sysroot()?;
         let library = std_sources(Path::new(&sysroot))?;
         if args.iter().any(|arg| arg == "--offline") {
             fetch_std_crates(workspace, &library)?;

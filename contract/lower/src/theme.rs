@@ -12,6 +12,7 @@
 //! design's `exports`.
 
 mod bind;
+pub(crate) mod dials;
 mod inherit;
 pub(crate) use inherit::unsaid_kind;
 pub(crate) mod packages;
@@ -46,6 +47,9 @@ pub(crate) struct ThemeEntry {
     pub value: String,
     /// Its text for every full app tuple (LLP 1121 D5) when it varies.
     pub slices: Vec<String>,
+    /// The canonical text for every full app tuple of a colour that follows a
+    /// run-time dial, whose `value` and `slices` are at the dial's default.
+    pub open: Vec<String>,
     /// Its kind (D3).
     pub kind: forma::Kind,
     /// Where the token was declared, including its design file.
@@ -272,7 +276,7 @@ impl Lowerer<'_> {
         self.sharing.properties = crate::var_tokens::Properties::new(file);
         crate::icons::clear(&mut self.cx, targets);
         self.cx.roles.clear();
-        crate::control_roles::note_accent(&mut self.cx, None);
+        crate::control_roles::note_accent(&mut self.cx, None, None);
         self.cx.axes.clear();
         self.cx.candidates.clear();
         self.cx.rows.clear();
@@ -424,9 +428,18 @@ impl Lowerer<'_> {
         // A synthetic token from a literal no colour row is known to read
         // (a `fn`'s, a state's) is dropped when it does not fold.
         let mut refused: Vec<(forma::Diagnostic, Vec<scan::Synthetic>)> = Vec::new();
-        let folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
+        let mut folding = fold(&design, &mut said.synthetic, &mut |d, synthetic| {
             refused.push((d.clone(), synthetic.to_vec()))
         });
+        let named =
+            |(d, _): &(forma::Diagnostic, _)| d.line >= SYNTHETIC || d.id == "forma-name-reserved";
+        if folding.is_none() && refused.iter().all(named) {
+            // Bind the other tokens, so that their uses are not refused too. A use of the reserved
+            // name is the CSS word.
+            let at: Vec<_> = refused.iter().map(|(d, _)| (d.line, d.col)).collect();
+            (design.tokens).retain(|t| !at.contains(&(t.name.line, t.name.col)));
+            folding = fold(&design, &mut said.synthetic, &mut |_, _| {});
+        }
         for (d, synthetic) in &refused {
             self.design_refusal(d, &origin, synthetic);
         }
@@ -443,7 +456,8 @@ impl Lowerer<'_> {
         }
         crate::control_roles::note_accent(
             &mut self.cx,
-            forma::white_over(&folding.tokens, "AccentColor"),
+            forma::white_over(&folding, "AccentColor"),
+            forma::accent_as_text(&folding),
         );
         for e in crate::params::folded(&kinded, &folding, &overridden, None) {
             self.push(e);
@@ -758,6 +772,7 @@ pub fn lint_folding(file: &File) -> Option<forma::Folding> {
     };
     design.and_then(|mut d| {
         crate::params::add_to(&mut d, &params, &crate::params::identities(file));
+        let _profiles = crate::color_profile::lint_scope(file);
         stand_in_profiles(&mut d);
         forma::check_design(d, vocab_ref()).ok()
     })

@@ -73,12 +73,16 @@
   },
   "host-count-nightly": {
     "total": 178647,
-    "grow": [],
+    "grow": [
+      {"bytes": 351, "for": "A page can set its render scale (351 bytes), a moving draw range is planned without reading its indices again (140), and a ready mount sends and receives named messages (95). Other changes since the record take 235 off."}
+    ],
     "tierAllowance": {"bytes": 12288, "for": "the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the simulation's readers computing from the admitted world pose (LLP 1183.005 P2), which a page links with each reader it uses, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the record writer and pose notifier a renderer selects at registration (LLP 1183.013), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "host-count-stable": {
     "total": 201999,
-    "grow": [],
+    "grow": [
+      {"bytes": 666, "for": "A page can set its render scale (351 bytes), a moving draw range is planned without reading its indices again (324), the GPU device encodes a frame with fewer allocations (233), and a ready mount sends and receives named messages (95). Other changes since the record take 337 off."}
+    ],
     "tierAllowance": {"bytes": 35840, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds, and the store's Transform fallback and decode budget and the renderer's restored reads, which every page links, and the merged arrival of a whole crop into each index, the one index of ownership and the edited wake of a scope (LLP 1183.008.004), which every page that presents looks links, and the store's coded fallback refusals, and the look index in bands and the crop's fused scope (LLP 1183.008.004), which every page that presents looks links, and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates"}
   },
   "plant-life-nightly": {
@@ -135,16 +139,18 @@
   "lantern-isle-nightly": {
     "total": 329846,
     "grow": [
-      {"bytes": 2536, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."}
+      {"bytes": 2536, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."},
+      {"bytes": 673, "for": "Contacts hold across the facets of a split hull face (175 bytes, LLP 1188), a moving draw range is planned without reading its indices again (285), and the GPU device encodes a frame with fewer allocations (387). Other changes since the record take 174 off."}
     ],
-    "tierAllowance": {"bytes": 25600, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."}
+    "tierAllowance": {"bytes": 26624, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern exceed the whole-game tier., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte."}
   },
   "lantern-isle-stable": {
     "total": 362544,
     "grow": [
-      {"bytes": 2534, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."}
+      {"bytes": 2534, "for": "Support sliding capsules across concave mesh creases in the spatial rigid-body solver (LLP 1188)."},
+      {"bytes": 644, "for": "Contacts hold across the facets of a split hull face (607 bytes, LLP 1188), a moving draw range is planned without reading its indices again (229), and the GPU device encodes a frame with fewer allocations (170). Other changes since the record take 362 off."}
     ],
-    "tierAllowance": {"bytes": 58368, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188)."}
+    "tierAllowance": {"bytes": 59392, "for": "Spatial rigid-body contacts, terrain queries, the baked crate and the falling lantern include stable sorting and panic code., and the admitted pose in the vertex stage and at the readers that describe what is drawn (LLP 1183.005 P2), and the rigid-body solver's whole-pack contact paths, and multi-view session scheduling, storage evolution, render-core scheduled passes and capability admission, and LLP 1232 web runtime updates The spatial solver keeps sliding capsules supported across concave mesh creases (LLP 1188). Contacts across the facets of a split hull face (LLP 1188), moving draw ranges and a GPU frame with fewer allocations take one more kibibyte."}
   },
   "starter-2d-stable": {
     "total": 182069,
@@ -203,5 +209,14 @@
   "starter-3d-low-nightly": {
     "total": 216492,
     "grow": []
+  },
+  "dice-nightly": {
+    "total": 162813,
+    "grow": []
+  },
+  "dice-stable": {
+    "total": 184847,
+    "grow": [],
+    "tierAllowance": {"bytes": 21504, "for": "the stable toolchain's prebuilt std, with the panic messages, panic locations and formatting that the pinned nightly's delivery leaves out of the std it builds"}
   }
 }

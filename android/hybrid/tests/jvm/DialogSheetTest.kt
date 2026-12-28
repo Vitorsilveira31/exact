@@ -1,5 +1,6 @@
 package exact.android
 
+import android.graphics.Rect
 import android.view.WindowManager
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
@@ -46,9 +47,92 @@ private fun testSheetBars() {
     val attached = bars(hidden, previous = first)
     requireHybridEquals(false, first === attached, "retry unchanged icon colors on attachment")
     requireHybridEquals(true, attached === bars(hidden, previous = attached), "a repeat dispatch reuses the appearance")
+
+    val under = sheetBars(buttons, 126, 1f, false, true, true, visible, lightStatus = false)
+    requireHybridEquals(false, under.lightStatusIcons, "dark icons over a white sheet in dark mode")
+    val lowered = sheetBars(buttons, 126, 1f, false, true, true, under)
+    requireHybridEquals(true, lowered.lightStatusIcons, "the page has the icons again")
+    val day = sheetBars(hidden, 0, 1f, false, false, true, lightStatus = false)
+    val night = sheetBars(hidden, 0, 1f, false, true, true, day, lightStatus = false)
+    requireHybridEquals(true, night.lightNavigationIcons, "the buttons turn light under the same status icons")
+}
+
+/** A window of 2424 pixels with a status bar of 142 and buttons of 63. */
+private fun testFullSizeStops() {
+    val (reach, avail) = 142 to 2219
+    fun stops(detents: String) = SheetDetentState().run {
+        sync(detents, GRABBER_AUTO, routed = true)
+        arrange(0f, avail, 2.625f)
+        requireHybridEquals(resolveStopsPx(0f, avail, 2.625f).toList(), resolveStopsPx(0f, avail, 2.625f, 0).toList(), "no reach")
+        resolveStopsPx(0f, avail, 2.625f, reach).toList()
+    }
+    requireHybridEquals(listOf(2361), stops("large"), "the tallest stop ends at the top of the screen")
+    requireHybridEquals(listOf(1110, 2361), stops("large 50%"), "a lower stop keeps its height")
+    requireHybridEquals(listOf(2108, 2361), stops("95% 9999"), "a stop that the window caps is as tall as it")
+    val state = SheetDetentState().apply { sync("large", GRABBER_AUTO, routed = true) }
+    val top = state.resolveStopsPx(0f, avail, 2.625f, reach)
+    requireHybridEquals(0, state.settleDrag(2300, top, 0f, 2.625f, canDismiss = true), "a short drag returns")
+    requireHybridEquals(-1, state.settleDrag(1100, top, 0f, 2.625f, canDismiss = true), "a long one closes")
+    requireHybridEquals(0f, fullSizeCornerPx(52.5f, 0), "square at the top")
+    requireHybridEquals(20f, fullSizeCornerPx(52.5f, 20), "rounder on the way")
+    requireHybridEquals(52.5f, fullSizeCornerPx(52.5f, 142), "round below the status bar")
+}
+
+private fun testPopoversLeaveThePageInReach() {
+    val popovers = setOf(3, 4)
+    fun reach(vararg open: Int) = (listOf(0) + open.toList())
+        .filter { isUnderPopoversOnly(open.toList(), it, popovers::contains) }
+    requireHybridEquals(listOf(0), reach(), "the page alone")
+    requireHybridEquals(listOf(0, 3), reach(3), "the page under a popover")
+    requireHybridEquals(listOf(0, 3, 4), reach(3, 4), "two popovers")
+    requireHybridEquals(listOf(1), reach(1), "a modal dialog covers the page")
+    requireHybridEquals(listOf(1, 3), reach(1, 3), "a popover in a sheet")
+    requireHybridEquals(listOf(1), reach(3, 1), "a dialog over a popover")
+    requireHybridEquals(false, isUnderPopoversOnly(listOf(3), 1, popovers::contains), "a dialog that has left")
+}
+
+private fun testPopoverPlaces() {
+    val free = Rect(0, 100, 1000, 2000)
+    val (above, below, left, right) = listOf(1, 2, 3, 4)
+    val corner = 4
+    fun check(what: String, side: Int, cross: Int, box: Rect, x: Int, y: Int) = requireHybridEquals(
+        listOf(x, y), placeBeside(side or (cross shl 3), box, 300, 400, free).toList(), what,
+    )
+    val box = Rect(400, 900, 600, 1000)
+    check("below, from the left edge", below, right, box, 400, 1000)
+    check("below, from the right edge", below, left, box, 300, 1000)
+    check("above, in the middle", above, 0, box, 350, 500)
+    check("left, down from the top", left, below, box, 100, 900)
+    check("right, up from the bottom", right, above, box, 600, 600)
+    check("over the box", 0, 0, box, 350, 750)
+    check("in the corner", above, corner + left, box, 100, 500)
+    check("below a box at the bottom", below, right, Rect(400, 1800, 600, 1900), 400, 1400)
+    check("above a box at the top", above, right, Rect(400, 200, 600, 300), 400, 300)
+    check("left of a box at the left", left, below, Rect(50, 900, 250, 1000), 250, 900)
+    check("kept in the window", below, right, Rect(900, 900, 1100, 1000), 700, 1000)
+    val low = Rect(0, 1500, 1000, 1800)
+    requireHybridEquals(100, placeBeside(below, low, 300, 1900, free)[1], "taller than either side")
+
+    val node = SceneNode(1).apply { width = 100f; height = 50f }
+    fun shown(at: Float, clip: Float = 0f) = FieldPlacement().run {
+        x = 10f
+        y = at
+        this.right = 100f
+        top = clip
+        bottom = 50f
+        shownBox(node, 2f, Rect(0, 0, 1000, 600))?.run { listOf(this.left, this.top, this.right, this.bottom) }
+    }
+    requireHybridEquals(listOf(20, 40, 220, 140), shown(20f), "a box in pixels")
+    requireHybridEquals(listOf(20, -40, 220, 60), shown(-20f, clip = 30f), "a box that shows in part keeps its edges")
+    requireHybridEquals(null, shown(20f, clip = 50f), "scrolled out of its port")
+    requireHybridEquals(listOf(20, 580, 220, 680), shown(290f), "a box that shows in part at the bottom")
+    requireHybridEquals(null, shown(290f, clip = 20f), "the part in its port lies below the window")
 }
 
 internal fun testDialogSheetDetentsAndGrabber() {
+    testFullSizeStops()
+    testPopoverPlaces()
+    testPopoversLeaveThePageInReach()
     // 1. Detent grammar parsing parity with kernel/schema/src/detents.rs.
     requireHybridEquals(listOf(SheetDetent.FitContent), parseSheetDetents(""), "empty detents")
     requireHybridEquals(listOf(SheetDetent.Medium), parseSheetDetents("medium"), "medium")
@@ -149,6 +233,8 @@ internal fun testDialogSheetDetentsAndGrabber() {
     // Unrelated revision keeps user-selected stop.
     requireHybridEquals(false, state.sync("medium large", GRABBER_AUTO), "unchanged sync is no-op")
     requireHybridEquals(1, state.selectedIndex, "unrelated revision keeps large")
+    requireHybridEquals(false, state.sync("medium large", GRABBER_HIDDEN), "an overlay change keeps a drag")
+    requireHybridEquals(1, state.selectedIndex, "hiding the handle keeps large")
 
     // Switching to another detent list containing `large` keeps `large`.
     requireHybridEquals(true, state.sync("300 large", GRABBER_HIDDEN), "dynamic detent + grabber hidden")
@@ -161,6 +247,8 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(480, state.currentHeightPx(120f, 800, 2f), "240dp @ 2x height")
     requireHybridEquals(true, state.grabberVisible, "visible grabber shown on single stop")
     requireHybridEquals(false, state.cycleNext(intArrayOf(480)), "single-stop cycleNext is no-op")
+    requireHybridEquals(true, state.sync("240", GRABBER_HIDDEN), "losing the only drag affordance stops the drag")
+    requireHybridEquals(false, state.canDrag, "a one-stop dialog needs the handle to drag")
 
     // 5. Drag clamping and release settlement (nearest stop, fling up/down, dismiss gating).
     state.sync("medium large", GRABBER_AUTO)
@@ -205,7 +293,7 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(0, capped.selectedIndex, "wrap to the next distinct height")
 
     // 6. EXDG dialog tail decode round-trip and fail-closed validation.
-    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0): ByteBuffer {
+    fun encodeExdg(grabber: Int, title: String, detents: String, closedby: Int = 2, root: Int = 0, open: Boolean = true, place: List<Int>? = null, commanded: Int = 1, stop: Int = 0, request: Int = 0, backdrop: DialogBackdrop? = null): ByteBuffer {
         val buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN)
         fun putStr(s: String) {
             val raw = s.toByteArray(Charsets.UTF_8)
@@ -217,26 +305,63 @@ internal fun testDialogSheetDetentsAndGrabber() {
         buf.putInt(42) // node
         buf.putInt(7) // generation
         buf.put(1.toByte()) // kind = sheet
-        buf.put(1.toByte()) // commanded
+        buf.put(commanded.toByte())
         buf.put(closedby.toByte())
-        buf.put(1.toByte()) // open
+        buf.put(if (place != null) 3.toByte() else if (open) 1.toByte() else 0.toByte()) // open
         buf.put(grabber.toByte())
         buf.putInt(root)
+        if (root != 0) buf.putInt(stop).putInt(request)
+        place?.forEach(buf::putInt)
+        buf.put(if (backdrop != null) 1.toByte() else 0.toByte())
+        backdrop?.run { buf.putInt(argb).putFloat(blur) }
         putStr(title)
         putStr(detents)
         putStr("") // message
         buf.putInt(0) // actions
-        buf.putInt(1) // open stack count
-        buf.putInt(42)
+        buf.putInt(if (open) 1 else 0) // open stack count
+        if (open) buf.putInt(42)
         buf.flip()
         return buf
     }
+    for (scheme in 1..2) {
+        val panel = encodeExdg(GRABBER_VISIBLE or (scheme shl 2), "", "45% large")
+        val scoped = ExactDialogHost.decodeTail(panel)!!.first.single()
+        requireHybridEquals(scheme == 2, scoped.panelDark, "panel scheme")
+        requireHybridEquals(GRABBER_VISIBLE, scoped.grabber, "scheme preserves grabber")
+        requireHybridEquals(false, scoped.fullSize, "a sheet below the status bar")
+        val full = ExactDialogHost.decodeTail(encodeExdg(GRABBER_HIDDEN or (scheme shl 2) or 16, "", "large", root = 9))!!.first.single()
+        requireHybridEquals(true, full.fullSize, "a sheet up to the top of the screen")
+        requireHybridEquals(scheme == 2, full.panelDark, "with its own scheme")
+        requireHybridEquals(GRABBER_HIDDEN, full.grabber, "and its own handle")
+    }
+    requireThrows("invalid EXDG panel scheme") { ExactDialogHost.decodeTail(encodeExdg(12, "", "")) }
     val decoded = ExactDialogHost.decodeTail(encodeExdg(GRABBER_VISIBLE, "", "45% large"))
     requireHybridTrue(decoded != null && decoded.first.size == 1) { "valid EXDG decodes" }
     val spec = decoded!!.first[0]
     requireHybridEquals(GRABBER_VISIBLE, spec.grabber, "decoded grabber")
     requireHybridEquals("45% large", spec.detents, "decoded detents")
     requireHybridEquals(listOf(42), decoded.second, "decoded open stack")
+    requireHybridEquals(false, spec.reopened, "an open sheet keeps its window")
+    val again = ExactDialogHost.decodeTail(encodeExdg(GRABBER_AUTO, "", "", commanded = 2))!!.first.single()
+    requireHybridEquals(true, again.commanded && again.reopened, "a new opening asks for a new window")
+    val titled = encodeExdg(GRABBER_AUTO, "Save", "", open = false)
+    val closed = ExactDialogHost.decodeTail(titled)!!
+    requireHybridEquals("Save", closed.first.single().title, "closed ordinary dialog title")
+    requireHybridEquals("", closed.first.single().detents, "title is not a detent")
+    requireHybridEquals(0, titled.remaining(), "complete closed dialog tail")
+    val placed = encodeExdg(GRABBER_AUTO, "Panel", "", place = listOf(5, 6, 34))
+    val panel = ExactDialogHost.decodeTail(placed)!!.first.single()
+    requireHybridEquals(true, panel.open && panel.popover, "a popover with a place is open")
+    requireHybridEquals(listOf(5, 6, 34), panel.place!!.run { listOf(box, button, area) }, "decoded place")
+    requireHybridEquals("Panel", panel.title, "title after the place")
+    requireHybridEquals(0, placed.remaining(), "complete popover tail")
+    requireHybridEquals(null, spec.place, "a sheet has no place")
+    val backdrop = DialogBackdrop(0x40112233, 8f)
+    val covered = encodeExdg(GRABBER_AUTO, "Panel", "", backdrop = backdrop)
+    val cover = ExactDialogHost.decodeTail(covered)!!.first.single()
+    requireHybridEquals(backdrop, cover.backdrop, "decoded backdrop")
+    requireHybridEquals("Panel", cover.title, "title after the backdrop")
+    requireHybridEquals(null, spec.backdrop, "a sheet without a backdrop")
     requireThrows("invalid EXDG grabber") { ExactDialogHost.decodeTail(encodeExdg(3, "", "large")) }
     requireThrows("invalid EXDG detents") { ExactDialogHost.decodeTail(encodeExdg(0, "", "large medium")) }
 
@@ -258,6 +383,8 @@ internal fun testDialogSheetDetentsAndGrabber() {
     requireHybridEquals(false, sheet.grabberVisible, "locked sheet has no automatic handle")
     requireHybridEquals(false, sheet.canDrag, "locked sheet cannot move")
     requireHybridEquals(false, sheet.canDismiss, "closedby none prevents dismissal")
+    requireHybridEquals(true, sheet.sync("", GRABBER_VISIBLE, canDismiss = false), "the handle needs an inset")
+    requireHybridEquals(56, sheet.handleInsetPx(106f, 800, 2f), "the inset changes even on a locked sheet")
     defaultSheet(2).syncSheet(sheet)
     requireHybridEquals(true, sheet.canDrag && sheet.canDismiss, "closedby any allows a pull")
 
@@ -270,9 +397,39 @@ internal fun testDialogSheetDetentsAndGrabber() {
     routed.arrange(0f, 1600, 2f)
     requireHybridEquals(listOf(600, 800, 1600), routed.resolveStopsPx(0f, 1600, 2f).toList(), "a taller window")
     requireHybridEquals(800, routed.currentHeightPx(0f, 1600, 2f), "the same stop stays selected")
+    requireHybridEquals(false, routed.sync("50% 300 large", GRABBER_HIDDEN, routed = true), "hiding the handle keeps a drag")
+    requireHybridEquals(false, routed.grabberVisible, "hidden on a resizable route")
+    requireHybridEquals(800, routed.currentHeightPx(0f, 1600, 2f), "the handle leaves the selected stop alone")
     routed.sync("medium", GRABBER_AUTO, canDismiss = true, routed = true)
     requireHybridEquals(false, routed.grabberVisible, "one stop has no handle")
     requireHybridEquals(true, routed.canDrag, "one stop still allows a swipe down")
+    requireHybridEquals(false, routed.sync("medium", GRABBER_VISIBLE, routed = true), "showing the handle keeps a drag")
+    requireHybridEquals(true, routed.grabberVisible, "visible at one stop")
+
+    // The page of a route asks for a stop by its place on the route's line, and can ask again.
+    val asking = SheetDetentState()
+    fun ask(stop: Int, request: Int = 0, grabber: Int = GRABBER_AUTO): Boolean {
+        val tail = encodeExdg(grabber, "", "large 50% 300", root = 9, stop = stop, request = request)
+        val row = ExactDialogHost.decodeTail(tail)!!.first.single()
+        requireHybridEquals(0, tail.remaining(), "complete routed tail")
+        row.syncSheet(asking)
+        asking.arrange(0f, 1600, 2f)
+        return asking.follow(row.stop, row.request)
+    }
+    fun height() = asking.currentHeightPx(0f, 1600, 2f)
+    requireHybridEquals(true, ask(2), "opens at the stop that the page asks for")
+    requireHybridEquals(800, height(), "the second declared stop")
+    requireHybridEquals(true, ask(1), "a later request moves the sheet")
+    requireHybridEquals(1600, height(), "the first declared stop")
+    asking.settleDrag(620, asking.resolveStopsPx(0f, 1600, 2f), 0f, 2f, canDismiss = true)
+    requireHybridEquals(false, ask(1, grabber = GRABBER_HIDDEN), "another write asks for nothing")
+    requireHybridEquals(false, asking.grabberVisible, "the page hides the handle")
+    requireHybridEquals(600, height(), "the person's stop stays")
+    requireHybridEquals(true, ask(1, request = 1), "a new number asks again")
+    requireHybridEquals(1600, height(), "back at the requested stop")
+    requireHybridEquals(false, ask(0, request = 1), "no request leaves the sheet alone")
+    requireHybridEquals(1600, height(), "the stop stays without a request")
+    requireHybridEquals(false, ask(4), "a stop that the route does not list")
 
     // 7. First-show available height subtracts system-bar insets before backdrop layout and resyncs on layout change.
     // Android 16 repro: 1080x2424 display, 142px status bar + 63px nav bar -> 2219px available.

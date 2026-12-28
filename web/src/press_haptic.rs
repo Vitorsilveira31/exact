@@ -1,6 +1,6 @@
 //! Pointer-down feedback for the pressed control, including controls mounted after startup.
 
-use crate::{plan::Plan, projection::Page};
+use crate::{control::Inert, plan::Plan, projection::Page};
 use exact_core_plan::active_press_cue;
 use exact_plan::{EventKind, NodesId};
 
@@ -26,11 +26,13 @@ pub(crate) fn marker(plan: &Plan, id: NodesId, tag: &str) -> Option<&'static str
     .then_some("data-exact-press-owner")
 }
 
-pub(crate) fn install(arguments: &str, fieldset: bool) -> String {
+pub(crate) fn install(arguments: &str, fieldset: bool, inert: Inert) -> String {
     let source = crate::control_emission::disabled_guard(include_str!("press-haptic.js"), fieldset);
+    let source = inert.guard(&source);
     format!("({source})({arguments});")
 }
 
 pub(crate) fn publish(page: &mut Page, fieldset: bool) {
-    page.run_once(&install("document.currentScript.parentElement", fieldset));
+    let root = "document.currentScript.parentElement";
+    page.run_once(&install(root, fieldset, page.cold.inert));
 }

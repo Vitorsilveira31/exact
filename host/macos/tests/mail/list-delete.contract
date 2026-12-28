@@ -1,0 +1,38 @@
+component App:
+  state cards = ["A", "B", "C", "D", "E", "F", "G", "H"]
+  state selected: string[8] = []
+  state query = "cards"
+  state log = ""
+  action ask:
+    log = `${log} ask ${selected.join("+")}`
+    showModal("confirm")
+  action swipe(id: string):
+    log = `${log} swipe ${id}`
+  // The next card is ready for another Delete.
+  action remove:
+    log = `${log} remove`
+    cards = cards.filter(c => !selected.includes(c))
+    selected = ["D"]
+  action clear:
+    selected = []
+  action pressed(key: string, event: KeyboardEvent):
+    log = `${log} ${key}`
+    if event.shiftKey:
+      preventDefault()
+  view:
+    column width="100%" height="100%":
+      input type="search" bind=query aria-label="Search" testId="search"
+      text selected.join(",") testId="selected"
+      text log testId="log"
+      list virtualized=true bind=selected delete=ask keydown=pressed height=192 estimated-item-height=48 testId="cards":
+        for id in cards key=id:
+          button id disabled=(id == "B") height=48 testId=id
+      list virtualized=true height=96 estimated-item-height=48 testId="other":
+        for id in cards key=id:
+          row delete=swipe(id) height=48 testId=`row-${id}`:
+            text id
+      button "Clear" press=clear testId="clear"
+      dialog id="confirm" role="alertdialog" aria-label="Delete the cards?" testId="confirm":
+        text "This cannot be undone."
+        button "Delete" press=remove destructive=true commandfor="confirm" command="close"
+        button "Cancel" commandfor="confirm" command="close"

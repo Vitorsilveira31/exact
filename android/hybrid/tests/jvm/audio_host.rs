@@ -1,5 +1,5 @@
 //! Runs `AudioHostTest.kt` against a `MediaPlayer` that records its calls, in an app that does not
-//! play in the background.
+//! play in the background or read how loud a sound plays.
 
 use super::{collect_files, run_checked, tools};
 use std::ffi::OsStr;
@@ -28,10 +28,17 @@ pub fn check(
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-cp"])
             .arg(android)
             .arg(format!("-Xfriend-paths={}", production.display()))
-            .args(["audio/ExactAudioHost.kt", "media/PlaybackServiceStub.kt"].map(|f| app.join(f)))
+            .args(
+                [
+                    "audio/ExactAudioHost.kt",
+                    "media/PlaybackServiceStub.kt",
+                    "PlaybackLevelStub.kt",
+                ]
+                .map(|f| app.join(f)),
+            )
             .arg("-d")
             .arg(&out),
-        "kotlinc ExactAudioHost without the playback service",
+        "kotlinc ExactAudioHost without the playback service and the level",
     );
     let mut stubs = vec![jvm.join("nv_stubs/android/util/Log.java")];
     collect_files(&jvm.join("audio_stubs"), "java", None, &mut stubs);

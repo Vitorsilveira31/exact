@@ -40,13 +40,28 @@ const state=`  state id = "a"
 `;
 const apps={
   standalone:`${app}component App:\n${state}${view}`,
+  // The page can update the text of these rows without the rows.
+  rows:`${app}component App:\n  state draft = "x"\n  action edit(text: string):\n    draft = text\n${state}${view}      input value=draft input=edit aria-label="Draft"
+      for name in ["one", "two"] key=name:
+        row:
+          text draft
+          Counter()
+component Counter():
+  state seen = 0
+  action look:
+    seen = seen + 1
+  view:
+    button \`Look \${seen}\` press=look
+`,
   routed:`${app}routes nav:\n  home "/"\n  other "/other"\ncomponent App:\n${state}    column navigationKey=\`\${top(nav).id}\`:\n${view.replace(/^/gm,'  ').trimEnd()}\n`,
 };
 
-for(const [name,source] of Object.entries(apps))test(`current follows the arguments of an answer: ${name}`,async()=>{
+const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'};
+/** Publish `source` and drive its page before it has loaded. */
+async function rows(source,drive){
   const root=mkdtempSync(join(tmpdir(),'exact-current-')),out=join(root,'site');
   let browser,server;
-  const asked=[],noted=[],errors=[];
+  const errors=[];
   try{
     mkdirSync(join(root,'app'));
     writeFileSync(join(root,'app/app.contract'),source);
@@ -63,15 +78,27 @@ for(const [name,source] of Object.entries(apps))test(`current follows the argume
     const page=await browser.newPage();
     page.on('pageerror',error=>errors.push(error.message));
     page.setDefaultTimeout(4000);
+    await drive({page,
+      open:()=>page.goto(server.url.href,{waitUntil:'domcontentloaded'}),
+      item:text=>page.waitForFunction(text=>document.querySelector('[data-testid=item]')?.textContent===text,text)
+        .catch(async()=>expect(await page.getByTestId('item').textContent()).toBe(text)),
+      click:label=>page.getByRole('button',{name:label,exact:true}).click()});
+    expect(errors).toEqual([]);
+  }finally{
+    await browser?.close();
+    server?.stop(true);
+    rmSync(root,{recursive:true,force:true});
+  }
+}
+
+for(const [name,source] of Object.entries(apps))test(`current follows the arguments of an answer: ${name}`,()=>
+  rows(source,async({page,open,item,click})=>{
+    const asked=[],noted=[];
     await page.route('https://rows.example/**',route=>{asked.push(route);});
-    const cors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'};
     await page.route('https://rows.example/note/**',route=>{
       noted.push(new URL(route.request().url()).pathname.at(-1));
       return route.fulfill({headers:cors,contentType:'application/json',body:'{"name":"note"}'});
     });
-    const item=text=>page.waitForFunction(text=>document.querySelector('[data-testid=item]')?.textContent===text,text)
-      .catch(async()=>expect(await page.getByTestId('item').textContent()).toBe(text));
-    const click=label=>page.getByRole('button',{name:label,exact:true}).click();
     let answered=0;
     const answer=async(status,name)=>{
       for(;;){
@@ -82,7 +109,7 @@ for(const [name,source] of Object.entries(apps))test(`current follows the argume
         await route.fulfill({status:204,headers:cors});
       }
     };
-    await page.goto(server.url.href,{waitUntil:'domcontentloaded'});
+    await open();
     await item('old asking ');
     await answer(200,'Ann');
     await item('current settled Ann');
@@ -114,13 +141,100 @@ for(const [name,source] of Object.entries(apps))test(`current follows the argume
     await item('old asking ');
     // A resource gated on `current(item)` asks in the turn that makes it true.
     expect(noted).toEqual(['a','b','a']);
-    expect(errors).toEqual([]);
-  }finally{
-    await browser?.close();
-    server?.stop(true);
-    rmSync(root,{recursive:true,force:true});
-  }
-},30000);
+  }),30000);
+
+// The only argument that changes is what another resource has answered.
+const follows={
+  'another resource':['','chosen'],
+  'a derive of another resource':['  derive picked = chosen.trim()\n','picked'],
+};
+for(const [name,[declares,argument]] of Object.entries(follows))test(`a resource follows the answer of ${name}`,()=>
+  rows(`type Row = { name: string }
+source choice() -> string:
+  url "https://rows.example/choice"
+source title(id: string) -> Row:
+  url "https://rows.example/title/{id}"
+component App:
+  resource chosen = choice() as shape string
+${declares}  resource item = title(${argument}) when chosen != ""
+  action again:
+    refresh chosen
+  view:
+    column:
+      text \`\${current(item) ? "current" : "old"} \${pending(item) ? "asking" : "settled"} \${item.name}\` testId="item"
+      button "Again" press=again
+`,async({page,open,item,click})=>{
+    let choice='a';
+    const titles=[];
+    await page.route('https://rows.example/choice',route=>route.fulfill({headers:cors,contentType:'application/json',body:JSON.stringify(choice)}));
+    await page.route('https://rows.example/title/**',route=>{titles.push(route);});
+    const answer=async(index,name)=>{
+      while(titles.length<=index)await page.waitForTimeout(5);
+      const id=new URL(titles[index].request().url()).pathname.at(-1);
+      await titles[index].fulfill({headers:cors,contentType:'application/json',body:JSON.stringify({name})}).catch(()=>{});
+      return id;
+    };
+    await open();
+    await item('old asking ');
+    expect(await answer(0,'Ann')).toBe('a');
+    await item('current settled Ann');
+    // The same choice again asks for nothing.
+    const chosen=page.waitForResponse('https://rows.example/choice');
+    await click('Again');
+    await (await chosen).finished();
+    await page.waitForTimeout(100);
+    expect(titles.length).toBe(1);
+    choice='b';
+    await click('Again');
+    await item('old asking Ann');
+    // A late reply to the choice before shows nothing. The page can have ended that request.
+    choice='c';
+    await click('Again');
+    while(titles.length<3)await page.waitForTimeout(5);
+    expect(await answer(1,'Bob')).toBe('b');
+    await page.waitForTimeout(100);
+    await item('old asking Ann');
+    expect(await answer(2,'Cat')).toBe('c');
+    await item('current settled Cat');
+    expect(titles.length).toBe(3);
+  }),30000);
+
+test('a routed page with a blur action reads the window and a live answer',()=>
+  rows(`type Window = { width: number }
+${app}routes nav:
+  home "/"
+  other "/other"
+component App:
+  state id = "a"
+  state draft = ""
+  state left = 0
+  resource size = exactViewport() as shape Window
+  resource item = row(id, "one")
+  action edit(text: string):
+    draft = text
+  action leave:
+    left = left + 1
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      text \`\${current(item) ? "current" : "old"} \${item.name}, left \${left}, \${size.width > 600 ? "wide" : "narrow"}\` testId="item"
+      input value=draft input=edit blur=leave aria-label="Draft"
+`,async({page,open,item})=>{
+    const asked=Promise.withResolvers();
+    await page.route('https://rows.example/**',route=>route.request().method()==='OPTIONS'
+      ?route.fulfill({status:204,headers:cors}):asked.resolve(route));
+    await page.setViewportSize({width:900,height:600});
+    await open();
+    await item('old , left 0, wide');
+    await (await asked.promise).fulfill({headers:cors,contentType:'application/json',body:'{"name":"Ann"}'});
+    await item('current Ann, left 0, wide');
+    await page.getByLabel('Draft').fill('x');
+    await page.setViewportSize({width:500,height:600});
+    await item('current Ann, left 0, narrow');
+    await page.getByLabel('Draft').blur();
+    await item('current Ann, left 1, narrow');
+    await page.setViewportSize({width:900,height:600});
+    await item('current Ann, left 1, wide');
+  }),30000);
 
 const filler=(name,n)=>Array.from({length:48},(_,i)=>`${' '.repeat(n)}text "${name} row ${i} holds some words"\n`).join('');
 const gated=(routes,view)=>`type Dish = { id: number, name: string }

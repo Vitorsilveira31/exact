@@ -1,5 +1,7 @@
 test "Send a batch and end the login":
   answer call "openSession" with "first"
+  answer call "listNotes" with []
+  answer call "listPhotos" with []
   answer call "pushNotes" with true
   answer call "signOut" with true
   clock +1
@@ -15,6 +17,8 @@ test "Send a batch and end the login":
 
 test "Report a refused batch without losing the option to sign out":
   answer call "openSession" with "first"
+  answer call "listNotes" with []
+  answer call "listPhotos" with []
   fail call "pushNotes" as unavailable times 1
   answer call "signOut" with false
   clock +1
@@ -28,6 +32,8 @@ test "Report a refused batch without losing the option to sign out":
 
 test "Retry a failed guest signup after signing out":
   answer call "openSession" with "first"
+  answer call "listNotes" with []
+  answer call "listPhotos" with []
   answer call "signOut" with true
   clock +1
   clock settle
@@ -52,3 +58,160 @@ test "Retry an initial read without creating another guest":
   clock settle
   expect text "status" == "Signed out"
   expect tree has "start"
+
+test "End the list above the page's padding":
+  size 400x800
+  answer call "openSession" with "first"
+  answer call "listNotes" with [{"id":"a","body":"Milk"}]
+  answer call "listPhotos" with []
+  clock +1
+  clock settle
+  expect layout "list" bottom == 776
+
+test "Edit, delete and put back a note":
+  answer call "openSession" with "first"
+  answer call "listNotes" with [{"id":"a","body":"Milk"}]
+  answer call "listPhotos" with []
+  answer call "updateNote" with true
+  answer call "removeNote" with true
+  clock +1
+  clock settle
+  expect text "note-a" == "Milk"
+  tap "edit-a"
+  type "draft" "Bread"
+  answer call "listNotes" with [{"id":"a","body":"Bread"}]
+  tap "save"
+  clock settle
+  expect text "status" == "Saved"
+  expect text "note-a" == "Bread"
+  answer call "listNotes" with []
+  tap "delete-a"
+  clock settle
+  expect text "status" == "Deleted"
+  expect tree missing "note-a"
+  fail call "saveNotes" as unavailable times 1
+  tap "undo"
+  clock settle
+  expect text "status" == "Could not put the note back. Try again."
+  answer call "saveNotes" with true
+  answer call "listNotes" with [{"id":"a","body":"Bread"}]
+  tap "undo"
+  clock settle
+  expect text "status" == "Put the note back"
+  expect text "note-a" == "Bread"
+  expect tree missing "undo"
+
+test "Say when another device deleted the note":
+  answer call "openSession" with "first"
+  answer call "listNotes" with [{"id":"a","body":"Milk"}]
+  answer call "listPhotos" with []
+  answer call "updateNote" with false
+  clock +1
+  clock settle
+  tap "edit-a"
+  answer call "listNotes" with []
+  tap "save"
+  clock settle
+  expect text "status" == "That note is gone"
+  expect tree missing "draft"
+
+test "Offer to undo only a confirmed deletion":
+  answer call "openSession" with "first"
+  answer call "listNotes" with [{"id":"a","body":"Milk"},{"id":"b","body":"Eggs"}]
+  answer call "listPhotos" with []
+  fail call "removeNote" as unavailable times 1
+  clock +1
+  clock settle
+  tap "delete-a"
+  clock settle
+  expect text "status" == "Could not delete the note. Try again."
+  expect tree missing "undo"
+  answer call "removeNote" with false
+  tap "delete-a"
+  clock settle
+  expect text "status" == "That note is gone"
+  expect tree missing "undo"
+  answer call "removeNote" with true
+  tap "delete-a"
+  clock settle
+  expect tree has "undo"
+  answer call "removeNote" with false
+  tap "delete-b"
+  clock settle
+  expect tree has "undo"
+
+test "Keep a picked photo until its upload succeeds":
+  answer call "openSession" with "first"
+  answer call "listNotes" with []
+  answer call "listPhotos" with []
+  answer call "choosePhoto" with ""
+  clock +1
+  clock settle
+  tap "choose"
+  clock settle
+  expect text "status" == "No photo chosen"
+  answer call "choosePhoto" with "0a.jpg"
+  tap "choose"
+  clock settle
+  fail call "uploadPhoto" as unavailable times 1
+  tap "upload"
+  clock settle
+  expect text "status" == "Could not upload the photo. Try again."
+  answer call "choosePhoto" with ""
+  tap "choose"
+  clock settle
+  expect text "status" == "No photo chosen"
+  expect tree has "upload"
+  answer call "choosePhoto" with "0b.jpg"
+  tap "choose"
+  clock settle
+  expect text "status" == "Photo ready to upload"
+  answer call "uploadPhoto" with true
+  answer call "photoUrl" with "https://project.supabase.co/one"
+  answer call "listPhotos" with ["0b.jpg"]
+  tap "upload"
+  clock settle
+  expect text "status" == "Uploaded"
+  expect tree has "choose"
+  expect tree has "image-0b.jpg"
+  answer call "describePhoto" with "image/jpeg, 12 bytes"
+  tap "describe-0b.jpg"
+  clock settle
+  expect text "status" == "image/jpeg, 12 bytes"
+  answer call "removePhoto" with true
+  answer call "listPhotos" with []
+  tap "remove-0b.jpg"
+  clock settle
+  expect text "status" == "Removed the photo"
+  expect tree missing "photo-0b.jpg"
+  answer call "summarizeNotes" with "0 notes"
+  tap "summarize"
+  clock settle
+  expect text "status" == "0 notes"
+
+test "Renew while the guest is here and stop after sign-out":
+  answer call "openSession" with "first"
+  answer call "listNotes" with []
+  answer call "listPhotos" with []
+  answer call "signOut" with true
+  clock +1
+  clock settle
+  prefer visibility-state hidden
+  fail call "renewSession" as unavailable times 1
+  clock +60000
+  clock settle
+  prefer visibility-state visible
+  expect tree missing "renewal-failed"
+  clock +1
+  clock settle
+  expect tree has "renewal-failed"
+  answer call "renewSession" with true
+  clock +30000
+  clock settle
+  expect tree missing "renewal-failed"
+  tap "leave"
+  clock settle
+  clock +30000
+  clock settle
+  expect text "status" == "Signed out"
+  expect tree missing "renewal-failed"

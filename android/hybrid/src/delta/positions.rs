@@ -115,6 +115,32 @@ impl Session {
                 _ => 0,
             };
         }
+        #[cfg(all(exact_native, any(exact_scroll_drags, not(target_os = "android"))))]
+        if n.kind == Kind::Scroll as u32
+            && self
+                .snapshot
+                .row::<exact_scene::ScrollExtent>(id)
+                .is_some_and(|(extent, _)| extent.drag_start != 0)
+        {
+            wire_flags |= crate::FLAG_SCROLL_DRAGS;
+        }
+        #[cfg(all(exact_native, any(exact_swipe_rows, not(target_os = "android"))))]
+        if n.kind == Kind::Scroll as u32 && self.engine.hides_delete(id) {
+            wire_flags |= crate::FLAG_SWIPE_ROW;
+        }
+        #[cfg(all(exact_native, any(exact_pull_refresh, not(target_os = "android"))))]
+        if let Some((refresh, _)) = self.snapshot.row::<exact_scene::Refresh>(id) {
+            // Bit 0 is `refreshing` and bit 1 a handler.
+            if refresh.flags & 1 != 0 {
+                wire_flags |= crate::FLAG_REFRESHING;
+            }
+            if refresh.flags & 2 != 0 {
+                wire_flags |= crate::FLAG_REFRESH;
+            }
+        }
+        if super::sparse::max_zoom(&self.snapshot, id).is_some() {
+            wire_flags |= crate::FLAG_SCROLL_ZOOM;
+        }
         #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]
         if n.kind == Kind::Text as u32
             && self
@@ -123,6 +149,14 @@ impl Session {
                 .is_some_and(|(text, _)| text.selectable != 0)
         {
             wire_flags |= crate::FLAG_SELECTABLE;
+        }
+        #[cfg(all(exact_native, any(exact_android_groups, not(target_os = "android"))))]
+        if let Some((boundary, _)) = self.snapshot.row::<exact_scene::TextSelection>(id) {
+            wire_flags |= if boundary.enabled != 0 {
+                crate::FLAG_SELECTABLE
+            } else {
+                crate::FLAG_SELECTION_EXCLUDED
+            };
         }
         let wire_kind = if n.kind == Kind::Video as u32 {
             super::KIND_VIDEO
@@ -270,6 +304,10 @@ impl Session {
         {
             return false;
         }
+        #[cfg(exact_android_keyframes)]
+        if !_rev.keyframe_anims.is_empty() {
+            return false;
+        }
         #[cfg(all(exact_native, exact_dialogs))]
         if self.dialogs.pending_tail_sync
             || self.dialogs.projection_dirty
@@ -279,8 +317,20 @@ impl Session {
         {
             return false;
         }
-        #[cfg(any(exact_list_reveals, exact_field_commands, exact_android_frames))]
+        #[cfg(any(
+            exact_list_reveals,
+            exact_field_commands,
+            exact_android_frames,
+            exact_media_seek,
+            exact_canvas_capture,
+            exact_motion_transaction,
+            exact_video_picture
+        ))]
         if !self.host_commands.is_empty() {
+            return false;
+        }
+        #[cfg(exact_motion_transaction)]
+        if self.still {
             return false;
         }
         #[cfg(all(exact_native, exact_android_placement))]
@@ -309,6 +359,14 @@ impl Session {
         }
         #[cfg(all(exact_native, exact_gradients))]
         if !_rev.gradients.is_empty() {
+            return false;
+        }
+        #[cfg(all(exact_native, exact_markdown_labels))]
+        if !_rev.markdown_runs.is_empty() {
+            return false;
+        }
+        #[cfg(all(exact_native, exact_field_decorations))]
+        if !_rev.field_decorations.is_empty() {
             return false;
         }
         #[cfg(all(feature = "tier2-text", exact_tier2_text))]

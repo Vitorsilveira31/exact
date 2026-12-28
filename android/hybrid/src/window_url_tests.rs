@@ -98,7 +98,7 @@ component App:
             crate::FixedMeasure,
             || {},
         )
-        .map(|session| exact_engine_api::Engine::url(&session.engine))
+        .map(|session| exact_engine_api::Engine::url(&*session.engine))
     };
     for (url, opened) in [
         ("/notes/7", "/notes/7"),

@@ -8,6 +8,7 @@ struct Store {
     reads: Mutex<Vec<String>>,
     writes: Mutex<Vec<(String, f64)>>,
     readings: Mutex<Vec<bool>>,
+    forgotten: Mutex<Vec<(String, f64)>>,
 }
 
 impl hooks::RootSettings for Store {
@@ -41,6 +42,80 @@ impl hooks::RootSettings for Store {
         };
         self.writes.lock().unwrap().push((name.to_owned(), *size));
     }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
+        let name = plan.str(plan.slot(id).name).to_owned();
+        let Value::Number(size) = initial else {
+            panic!("unexpected initial {initial:?}")
+        };
+        self.forgotten.lock().unwrap().push((name, *size));
+    }
+}
+
+// AppKit refuses `forget` by name.
+#[cfg(not(exact_host_appkit))]
+#[test]
+fn an_accepted_turn_forgets_a_kept_value_unless_it_leaves_another_one() {
+    let plan = contract::compile(
+        r#"component App:
+  state base = 1
+  state size = base + 1 persist
+  state names = "a,b"
+  state few: string[1] = []
+  action reset:
+    size = 40
+    forget size
+  action choose:
+    forget size
+    size = base + 5
+  action raise:
+    base = 9
+  action refuse:
+    forget size
+    few = names.split(",")
+  view:
+    column:
+      button press=reset:
+        text `${size}`
+      button press=choose:
+        text "Choose"
+      button press=raise:
+        text "Raise"
+      button press=refuse:
+        text `Refuse ${few.length}`
+"#,
+    )
+    .unwrap();
+    let mut admitted = Admitted::<true, { u32::MAX }>::new(&plan, crate::tests::DYNAMIC).unwrap();
+    let store = Arc::new(Store::default());
+    admitted.set_root_settings(store.clone());
+    let mut s = admitted
+        .boot(1, Constraints::new(390 * 64, 800 * 64), "/", 0.)
+        .unwrap();
+    let action = |name: &str| {
+        let at = plan.actions.iter().position(|a| plan.str(a.name) == name);
+        ActionsId(at.unwrap() as u32)
+    };
+    let size = SlotsId(1);
+    // The refused turn leaves the restored value in the state and in the store.
+    assert!(s.action(action("refuse"), &[]).is_err());
+    assert_eq!(s.slot(size), Some(&Value::Number(13.)));
+    assert!(store.forgotten.lock().unwrap().is_empty());
+    let mut forgotten = Vec::new();
+    // The second reset changes nothing here, and the store can still hold a value.
+    for shown in [2., 2., 10.] {
+        s.action(action("reset"), &[]).unwrap();
+        assert_eq!(s.slot(size), Some(&Value::Number(shown)));
+        forgotten.push(("size".to_owned(), shown));
+        assert_eq!(*store.forgotten.lock().unwrap(), forgotten);
+        if forgotten.len() == 2 {
+            s.action(action("raise"), &[]).unwrap();
+        }
+    }
+    assert!(store.writes.lock().unwrap().is_empty());
+    s.action(action("choose"), &[]).unwrap();
+    assert_eq!(*store.forgotten.lock().unwrap(), forgotten);
+    assert_eq!(*store.writes.lock().unwrap(), [("size".into(), 14.)]);
 }
 
 #[test]

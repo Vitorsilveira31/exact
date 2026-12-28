@@ -13,7 +13,8 @@ const DIR: &str = "exact-texts";
 // A language change updates formats and translations together.
 // A single format locale never needs a language change.
 pub(crate) fn writes(plan: &Plan) -> impl Iterator<Item = u32> {
-    let locale = plan.locale.filter(|_| !plan.texts.is_empty());
+    let read = !plan.texts.is_empty() || crate::commands::selected(plan).lang;
+    let locale = plan.locale.filter(|_| read);
     let format = plan
         .format
         .filter(|_| plan.locales.len() > 1 && !crate::formats::used(plan).is_empty());
@@ -71,7 +72,29 @@ fn slot(plan: &Plan) -> Option<usize> {
 }
 
 fn reads_locale(plan: &Plan) -> bool {
-    crate::wall_time::reads(plan).contains("resolvedLocale")
+    crate::wall_time::reads(plan).contains("resolvedLocale") || turns(plan)
+}
+
+/// Whether `exactTime().direction` can change while the page is open. A page whose tables all
+/// read the same way has one answer.
+pub(crate) fn turns(plan: &Plan) -> bool {
+    let base = document(plan, None).1;
+    crate::wall_time::reads(plan).contains("direction")
+        && plan.locales.iter().any(|row| row.rtl != base)
+}
+
+/// The direction of `locale`, a JavaScript expression that names the table in use.
+pub(crate) fn direction(plan: &Plan, locale: &str) -> String {
+    if turns(plan) {
+        format!("([{}].includes({locale})?'rtl':'ltr')", right_to_left(plan))
+    } else {
+        choose(document(plan, None).1, "'rtl'", "'ltr'").into()
+    }
+}
+
+fn right_to_left(plan: &Plan) -> String {
+    let rows = plan.locales.iter().filter(|row| row.rtl);
+    comma(rows.map(|row| quote(plan.str(row.name))))
 }
 
 pub(crate) fn clock_slot(plan: &Plan) -> Option<usize> {
@@ -127,6 +150,13 @@ pub(crate) fn lookup(plan: &Plan) -> String {
     )
 }
 
+/// The element that carries the app's `lang` and `dir`, and whether it is inside another page.
+fn root(census: &Census) -> (&'static str, bool) {
+    let inside = census.fragment.is_some() || census.embed.is_some();
+    let mount = "r instanceof ShadowRoot?r.host:r";
+    (choose(inside, mount, "document.documentElement"), inside)
+}
+
 fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
     let base = plan.str(plan.locales[0].name);
     let (lang, _) = document(plan, census.lang.as_deref().filter(|_| !picker));
@@ -135,12 +165,9 @@ fn shown(plan: &Plan, census: &Census, picker: bool) -> String {
     } else {
         format!("l==={}?{}:l", quote(base), quote(lang))
     };
-    let inside = census.fragment.is_some() || census.embed.is_some();
-    let mount = "r instanceof ShadowRoot?r.host:r";
-    let node = choose(inside, mount, "document.documentElement");
+    let (node, inside) = root(census);
     let mut js = format!("function $textsShown(l){{const n={node};n.lang={tag};");
-    let rtl = plan.locales.iter().filter(|row| row.rtl);
-    let tags = comma(rtl.map(|row| quote(plan.str(row.name))));
+    let tags = right_to_left(plan);
     if !tags.is_empty() {
         js.push_str(&format!("n.dir=[{tags}].includes(l)?'rtl':'ltr';"));
     } else if inside {
@@ -282,16 +309,27 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
             return Ok(String::new());
         }
         // All enabled clocks share a sample. With none, keep the base language.
-        let mut js = shown(plan, census, picker);
+        let named = crate::wall_time::reads(plan).contains("resolvedLocale");
+        let (mut js, name, base) = if named {
+            let base = quote(plan.str(plan.locales[0].name));
+            (shown(plan, census, picker), "resolvedLocale", base)
+        } else {
+            // No text comes from a table, so only the layout turns and `lang` stays.
+            let base = choose(document(plan, None).1, "'rtl'", "'ltr'");
+            let (node, inside) = root(census);
+            let mut js = format!("function $textsShown(d){{const n={node};n.dir=d;}}");
+            js.push_if(inside, &format!("$textsShown({base});"));
+            (js, "direction", base.into())
+        };
         js.push_str("const $textsLocale=rows=>");
         for (i, row) in plan.resources.iter().enumerate() {
             if plan.str(row.source) == crate::wall_time::SOURCE {
-                if let Some(field) = plan.field_index(row.ty, "resolvedLocale") {
+                if let Some(field) = plan.field_index(row.ty, name) {
                     js.push_str(&format!("rows[{i}].enabled&&rows[{i}].value[{field}]||"));
                 }
             }
         }
-        js.push_str(&quote(plan.str(plan.locales[0].name)));
+        js.push_str(&base);
         js.push(';');
         return Ok(js);
     }

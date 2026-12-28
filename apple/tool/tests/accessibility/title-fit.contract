@@ -1,0 +1,22 @@
+component App:
+  state step = 0
+  state fits = true
+  derive room = step == 1 ? 150 : step == 2 ? 125 : step == 3 ? 90 : 240
+  derive beside = step == 1 ? 176 : step == 2 ? 147 : step == 3 ? 112 : 262
+  action next:
+    step = step + 1
+  action keep:
+    fits = !fits
+  view:
+    scroll height="100%":
+      column padding=24 gap=16 align-items="flex-start":
+        button "Next" press=next testId="next"
+        button "Keep" press=keep testId="keep"
+        button (fits ? "Japanese dictionary" : "Japanese dictionaries") press=next buttonStyle="bordered" width=room white-space="nowrap" text-fit="shrink 75%" testId="title"
+        button press=next buttonStyle="bordered" width=beside white-space="nowrap" testId="symbol":
+          image "symbol:search" -exact-tint-color="#a00000"
+          text "Japanese dictionary" text-fit="shrink 75%"
+        button "Japanese dictionary" press=next buttonStyle="bordered" width=room white-space="nowrap" testId="kept"
+        button "Japanese dictionary" press=next buttonStyle="bordered" width=125 white-space="nowrap" text-fit=(fits ? "shrink 75%" : "none") testId="choice"
+        button press=next appearance="auto" width=125 white-space="nowrap" testId="child":
+          text "Japanese dictionary" text-fit=(fits ? "shrink 75%" : "none")

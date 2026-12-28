@@ -926,7 +926,7 @@ function makeAuth({ turnResult = "Accepted", seed = [] } = {}) {
     async () => { fetchCount++; return { ok: true, json: async () => ({ state: "signed-out", subject: "", error: "" }) }; },
     MockBC,
     () => {},
-    { randomUUID: () => "tab-self", subtle: { digest: async () => new ArrayBuffer(32) } },
+    { subtle: { digest: async () => new ArrayBuffer(32) } },
     setTimer,
     clearTimer,
   );

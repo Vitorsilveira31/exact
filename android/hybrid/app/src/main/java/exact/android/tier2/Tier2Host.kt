@@ -16,7 +16,7 @@ internal class Tier2Host {
     private val glyphFaces = HashMap<Int, String>(16)
     private val nodeWires = HashMap<Int, String>(64)
     private val nodeDocs = HashMap<Int, ExglWire.DecodedDocument>(64)
-    private val renderer = GlyphTextRenderer()
+    internal val renderer = GlyphTextRenderer()
     private var utf8Scratch = ByteArray(256)
     private var lastFontScale = Float.NaN
     private var lastLocaleTags: String? = null
@@ -28,7 +28,7 @@ internal class Tier2Host {
         renderer.attachFonts(registry)
     }
 
-    fun createShaper(): Any = Tier2Shaper(fontRegistry)
+    fun createShaper(density: Float): Any = Tier2Shaper(fontRegistry, density)
 
     fun clear() {
         glyphFaces.clear()
@@ -119,9 +119,9 @@ internal class Tier2Host {
         return lines.any { it.originX < left || it.originX + it.used > right }
     }
 
-    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean): Boolean {
+    fun draw(canvas: Canvas, scene: SceneState, node: SceneNode, density: Float, isDarkMode: Boolean, view: ExactCanvasView): Boolean {
         val doc = document(node.id) ?: return false
-        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode)
+        return renderer.draw(canvas, scene, node, doc, glyphFaces, density, isDarkMode, view)
     }
 
     private fun document(id: Int): ExglWire.DecodedDocument? {
@@ -129,6 +129,9 @@ internal class Tier2Host {
         val wire = nodeWires[id]
         return if (wire.isNullOrEmpty()) null else ExglWire.decodeWire(wire)?.also { nodeDocs[id] = it }
     }
+
+    /** The glyphs that [draw] shows for this text. */
+    fun shownDocument(id: Int): ExglWire.DecodedDocument? = document(id)?.takeIf { renderer.draws(it, glyphFaces) }
 
     fun seedConfig(fontScale: Float, localeTags: String) {
         lastFontScale = fontScale

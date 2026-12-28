@@ -7,6 +7,28 @@ internal const val HEIGHT_HANDLE = 12
 internal const val TRANSFORM_RELEASE = 13
 internal const val PHOTO_HANDLE = 24
 
+/** `touch-action="manipulation"` in the policy: a scroller that zooms has no double tap. */
+internal const val MANIPULATION = 32
+
+/** The ways a scroller can go. A finger that moves left scrolls to the right. */
+internal const val PAN_LEFT = 1
+internal const val PAN_RIGHT = 2
+internal const val PAN_UP = 4
+internal const val PAN_DOWN = 8
+internal const val PAN_X = PAN_LEFT or PAN_RIGHT
+internal const val PAN_Y = PAN_UP or PAN_DOWN
+internal const val PAN_ALL = PAN_X or PAN_Y
+
+/** The bits of the policy that hold directions of `touch-action` beside its low two. */
+private const val DIRECTIONS = 3 shl 8
+
+/** The policy without the place where a pan can start. */
+internal const val POLICY_KIND = 63 or DIRECTIONS
+
+/** The way that a drag asks the scrollers to go. */
+internal fun panWay(dx: Float, dy: Float) =
+    if (horizontalDrag(dx, dy)) { if (dx < 0f) PAN_RIGHT else PAN_LEFT } else if (dy < 0f) PAN_DOWN else PAN_UP
+
 internal data class CanvasMotion(
     val kind: Int, val depth: Int, val policy: Int,
     val tx: Float, val ty: Float, val scale: Float,
@@ -14,15 +36,50 @@ internal data class CanvasMotion(
     val opacityTiming: CanvasTiming? = null,
     val translateTiming: CanvasTiming? = null, val txPct: Float = 0f, val tyPct: Float = 0f,
     val immediate: Int = 0, val rotateTiming: CanvasTiming? = null, val rotate: Float = 0f,
+    val scaleY: Float = scale, val keyframes: String? = null,
 ) {
-    // Only the low two bits restrict scrolling. Layout pan listeners occupy bits 2–4.
-    val touch get() = policy and 3
-    val hasScale get() = scale != 1f || timing != null
+    /**
+     * The ways that `touch-action` closes to a scroll. `pan_policy` in `presentation.rs` writes the bits.
+     * Layout pan listeners occupy bits 2–4.
+     */
+    val closed: Int get() {
+        val right = policy and 1
+        val down = right xor (policy shr 1 and 1)
+        val left = right xor (policy shr 8 and 1)
+        val up = down xor (policy shr 9 and 1)
+        return left or (right shl 1) or (up shl 2) or (down shl 3)
+    }
+    val hasScale get() = scale != 1f || scaleY != 1f || timing != null
+    /** Whether the drawn opacity can differ from the box's own. */
+    val fades get() = opacityTiming != null || KEYFRAMES && keyframes != null
     val observesOpacity get() = opacityTiming != null || immediate and 16 != 0
     val observesTranslate get() = translateTiming != null || immediate and 32 != 0
     val observesRotate get() = rotateTiming != null || immediate and 256 != 0
     val hasTransform get() = hasScale || tx != 0f || ty != 0f || observesOpacity || observesTranslate || observesRotate
     val empty get() = kind == 0 && policy == 0 && !hasTransform
+}
+
+/** The app chose `none` for the whole list. */
+private const val NONE = 512
+
+/**
+ * How translation, scale and rotation reach the values that the app writes on an element with a gesture. The columns
+ * of each row are the curve, duration, delay and four parameters. -1 is `none`, -2 the gesture's own spring.
+ */
+internal fun CanvasMotion?.clocks(): DoubleArray {
+    val rows = DoubleArray(21)
+    val untimed = if (this != null && immediate and NONE != 0) -1.0 else -2.0
+    fun put(at: Int, timing: CanvasTiming?) {
+        rows[at] = untimed
+        with(timing ?: return) {
+            rows[at] = curve.toDouble()
+            floatArrayOf(duration, delay, p1, p2, p3, p4).forEachIndexed { i, value -> rows[at + 1 + i] = value.toDouble() }
+        }
+    }
+    put(0, this?.translateTiming)
+    put(7, this?.timing)
+    put(14, this?.rotateTiming)
+    return rows
 }
 
 internal data class CanvasTiming(val curve: Int, val duration: Float, val delay: Float,
@@ -56,6 +113,15 @@ private fun ByteBuffer.skipTiming() {
     check(curve != 6 || (p1 in 0f..1f && p3 in 0f..1f))
 }
 
+/** A box at zero opacity takes no press, unless its keyframes can show it. */
+internal val SceneNode.unseen get() = opacity <= 0f && !hasKeyframes
+
+internal val SceneNode.hasKeyframes get() = KEYFRAMES && motion?.keyframes != null
+
+/** The opacity by which touch and TalkBack find a box: the one that keyframes draw, but the end of a transition. */
+internal fun SceneNode.foundOpacity(sample: GestureController.TransformState?): Float =
+    if (hasKeyframes) sample.drawnOpacity(opacity) else opacity * (sample?.opacity ?: 1f)
+
 internal val SceneNode.hasGesture get() = gestureSpec.isNotEmpty() || motion?.kind == HEIGHT_HANDLE
 
 // LLP 1215.005.000 D1. A missing key retains its value. An identity record clears it.
@@ -64,7 +130,7 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
     buf.int
     check(buf.remaining() >= 4) { "Missing motion count" }
     val count = buf.int
-    check(count in 1..buf.remaining() / 56) { "Invalid motion count" }
+    check(count in 1..buf.remaining() / 60) { "Invalid motion count" }
     var lastDirtyParent = 0
     repeat(count) {
         val id = buf.int
@@ -74,19 +140,22 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         val policy = buf.int
         check((kind == 0 && depth == 0) ||
             ((kind == HEIGHT_HANDLE || kind == PHOTO_HANDLE) && depth in 1..MAX_SCENE_DEPTH))
-        check(policy in 0..3 || (kind == 0 && policy in 4..31 && policy and 4 != 0)) {
+        val pans = (if (node.zooms) policy and MANIPULATION.inv() else policy) and DIRECTIONS.inv()
+        val band = pans ushr 6 == 0 || (LAYOUT_PANS && (pans ushr 10) in 1..(Float.MAX_VALUE.toBits() ushr 9))
+        check(pans in 0..3 || (kind == 0 && band && pans and 32 == 0 && pans and 4 != 0)) {
             "Invalid touch policy $policy for motion kind $kind"
         }
         val tx = buf.float
         val ty = buf.float
         val scale = buf.float
+        val scaleY = buf.float
         val timed = buf.int
-        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && timed and 383.inv() == 0)
+        check(tx.isFinite() && ty.isFinite() && scale.isFinite() && scaleY.isFinite() && timed and (if (KEYFRAMES) 1023 else 895).inv() == 0)
         // Only layout timing is valid without the gesture controller.
         if (!GESTURE_TRANSFORMS) check(timed == 0 || timed == 2) { "Rebuild with the gesture controller for transitions" }
         val style = if (GESTURE_TRANSFORMS) timed else 0
-        val immediate = style and (16 or 32 or 256)
-        check(style and (immediate shr 2) == 0)
+        val immediate = style and (16 or 32 or 256 or NONE)
+        check(style and ((immediate and NONE.inv()) shr 2) == 0 && (immediate and NONE == 0 || style and 1 == 0))
         val timing = if (style and 1 != 0) buf.readTiming() else {
             buf.skipTiming()
             null
@@ -104,18 +173,22 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
         check(!turns || buf.remaining() >= 4) { "Missing rotation" }
         val rotate = if (turns) buf.float else 0f
         check(rotate.isFinite())
-        val empty = kind == 0 && policy == 0 && scale == 1f && timing == null && tx == 0f && ty == 0f &&
+        val keyframes = if (KEYFRAMES && style and 128 != 0) readUtf8(buf) else null
+        val empty = kind == 0 && policy == 0 && scale == 1f && scaleY == 1f && timing == null && tx == 0f && ty == 0f &&
             opacity == null && translate == null && rotateTiming == null && immediate == 0
         val prev = node.motion
         val sameBinding = prev != null && prev.kind == kind && prev.depth == depth &&
-            prev.policy == policy && prev.scale == scale && prev.timing == timing &&
+            (prev.policy xor policy) and POLICY_KIND == 0 && prev.scale == scale && prev.scaleY == scaleY && prev.timing == timing &&
             prev.opacityTiming == opacity && prev.translateTiming == translate && prev.immediate == immediate &&
-            prev.rotateTiming == rotateTiming && prev.rotate == rotate
+            prev.rotateTiming == rotateTiming && prev.rotate == rotate && prev.keyframes == keyframes
         if (empty && prev == null) return@repeat
-        if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) return@repeat
+        if (sameBinding && prev.tx == tx && prev.ty == ty && prev.txPct == txPct && prev.tyPct == tyPct) {
+            if (prev.policy != policy) node.motion = prev.copy(policy = policy)
+            return@repeat
+        }
 
         val next = if (empty) null else CanvasMotion(
-            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate,
+            kind, depth, policy, tx, ty, scale, timing, opacity, translate, txPct, tyPct, immediate, rotateTiming, rotate, scaleY, keyframes,
         )
         node.motion = next
         if (next == null) motionIds.remove(id) else motionIds.add(id)
@@ -142,11 +215,14 @@ internal fun SceneState.readMotion(buf: ByteBuffer) {
 }
 
 internal data class MotionBinding(
-    val generation: Int, val spec: String, val kind: Int, val target: Int,
+    val generation: Int, var spec: String, val kind: Int, val target: Int,
     val path: List<Pair<Int, Int>>, val clip: Int,
 ) {
     // A new touch supersedes an outstanding release without changing the registration.
     var contactSequence = 0L
+
+    /** The timings that the engine has. */
+    var clocks: DoubleArray? = null
 }
 
 internal inline fun SceneNode.observeTransform(observe: (Int, Float, Float) -> Boolean): Boolean {
@@ -229,7 +305,7 @@ internal fun SceneState.readGestureStyles(buf: ByteBuffer) {
         val ty = buf.float
         val sc = buf.float
         val rot = buf.float
-        val op = buf.float
+        buf.float // The paint already carries the authored opacity.
         val h = buf.float
         val node = nodes[gid]
         if (node != null) {
@@ -238,7 +314,6 @@ internal fun SceneState.readGestureStyles(buf: ByteBuffer) {
             node.gestureAuthoredTy = ty
             node.gestureAuthoredScale = sc
             node.gestureAuthoredRot = rot
-            node.gestureAuthoredOpacity = op
             node.gestureAuthoredHeight = h
             gesturesChanged = true
         }
@@ -246,6 +321,6 @@ internal fun SceneState.readGestureStyles(buf: ByteBuffer) {
 }
 
 internal fun SceneNode.canCull(scene: SceneState, sample: GestureController.TransformState?) =
-    (sample == null || (sample.scale <= 1f && sample.rotateDeg == 0f)) &&
+    (sample == null || (sample.scale in -1f..1f && sample.scaleY in -1f..1f && sample.rotateDeg == 0f)) &&
         (scene.gestureAncestors.isEmpty() || id !in scene.gestureAncestors) &&
         !scene.isOverflowAncestor(id)

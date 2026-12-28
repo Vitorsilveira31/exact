@@ -18,10 +18,12 @@ struct HistoryPop {
     let (outlet, entries) = stack
     guard let header = host.snapshot?.header, let top = entries.last,
       let target = entries.dropLast().last(where: { host.controllers[$0.visit] === page }),
-      target.visit != entries.dropLast().last?.visit,
       let from = host.controllers[top.visit],
+      // One step is an ordinary Back, unless a list of options hid the page that refuses it.
+      target.visit != entries.dropLast().last?.visit
+        || (top.backGuarded && change.map { $0.viewController(forKey: .from) !== from } == true),
       !animated
-        || (change?.viewController(forKey: .from) === from
+        || (routePage(change?.viewController(forKey: .from)) === from
           && change?.viewController(forKey: .to) === page)
     else { return nil }
     shown = ExactSceneAcknowledgement(
@@ -51,7 +53,7 @@ struct HistoryPop {
       shown.session == header.session, shown.generation == header.generation,
       shown.revision == header.revision, current == outlet, entries.last?.visit == source,
       page === controller, host.controllers[destination] === controller,
-      let target = entries.dropLast(2).lastIndex(where: { $0.visit == destination })
+      let target = entries.dropLast().lastIndex(where: { $0.visit == destination })
     else { return reject(host) }
     if entries[(target + 1)...].contains(where: { $0.backGuarded }) { return reject(host) }
     if host.interceptBack(outlet) { return }

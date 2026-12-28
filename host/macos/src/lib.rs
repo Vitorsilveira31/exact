@@ -13,8 +13,10 @@ mod document;
 mod launch;
 pub mod links;
 mod links_desktop;
+mod links_menus;
 mod links_optional;
 mod links_router;
+mod links_window;
 mod menu_titles;
 mod native_views;
 pub mod package;
@@ -27,10 +29,12 @@ pub use build::build_app;
 pub use document::DocumentConfig;
 pub use workspace::WorkspaceConfig;
 
-pub use admit::{admit_plan, format_refusal_guidance, MacosAdmissionRefusal};
+pub use admit::{admit_plan, refusal_guidance, MacosAdmissionRefusal};
 
+use exact_apple_stamp::plist::{check_mac_containers, info_keys, Target};
 use exact_apple_tool::reject_if;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Minimum macOS deployment target when `app.json` omits `host.macos.minimumOS`.
@@ -109,6 +113,14 @@ impl WindowConfig {
     }
 }
 
+/// The exceptions in `host.macos.appTransportSecurity`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct TransportSecurity {
+    pub allows_local_networking: bool,
+    pub allows_arbitrary_loads: bool,
+}
+
 /// Resolved macOS app metadata read from `app.json` (or synthesized cleanly when `app.json`
 /// or its `host.macos` section is absent).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -137,12 +149,23 @@ pub struct MacosAppConfig {
     /// Include buttons and form controls in the Tab order and let Tab leave text areas.
     #[serde(default)]
     pub keyboard_navigation: bool,
+    /// Draw the page with the uniform renderer (LLP 1172.023.007).
+    #[serde(default)]
+    pub uniform: bool,
     /// Prepare one unused local document view after first presentation.
     #[serde(default)]
     pub prewarm_reader: bool,
     /// In a mixed app only these calls run in the native store.
     #[serde(default)]
     pub store_sources: Vec<String>,
+    /// Link every expression for signed updates. The build sets it, not `app.json` alone.
+    #[serde(skip)]
+    pub any_expression: bool,
+    #[serde(default)]
+    pub transport_security: TransportSecurity,
+    /// Literal keys from `host.macos.infoPlist`.
+    #[serde(default)]
+    pub info_keys: BTreeMap<String, serde_json::Value>,
     /// Ordered app-owned modules to start before opening a session.
     #[serde(default)]
     pub launch: Vec<String>,
@@ -191,11 +214,18 @@ impl MacosAppConfig {
     /// Load and validate macOS app configuration from `app_dir/app.json`, falling back to
     /// deterministic defaults derived from the directory name when `app.json` is absent.
     pub fn load(app_dir: &Path) -> Result<Self, String> {
+        Self::load_mapped(app_dir, None)
+    }
+
+    fn load_mapped(app_dir: &Path, map: Option<&contract::SourceMap>) -> Result<Self, String> {
         let fallback_slug = app_dir
             .file_name()
             .and_then(|s| s.to_str())
             .filter(|s| !s.is_empty())
             .unwrap_or("exact-app");
+        if let Some((manifest, _)) = map.and_then(|m| m.admitted_manifest()) {
+            return Self::from_value(&manifest.json, fallback_slug);
+        }
         let manifest_path = app_dir.join("app.json");
         if !manifest_path.is_file() {
             return Ok(Self::defaults_for(fallback_slug));
@@ -209,13 +239,18 @@ impl MacosAppConfig {
     pub fn parse_json(text: &str, fallback_slug: &str) -> Result<Self, String> {
         let value: serde_json::Value =
             serde_json::from_str(text).map_err(|e| format!("parse app.json: {e}"))?;
+        Self::from_value(&value, fallback_slug)
+    }
+
+    fn from_value(value: &serde_json::Value, fallback_slug: &str) -> Result<Self, String> {
         let mut config = Self::defaults_for(fallback_slug);
         config.rust_package = value["rust"]["module"]["package"]
             .as_str()
             .map(str::to_owned);
-        let tips = contract::TooltipSettings::from_manifest(&value)
+        let tips = contract::TooltipSettings::from_manifest(value)
             .map_err(|why| format!("Check web_tooltips in app.json. {why}"))?;
         config.tooltip_delays = [tips.hover_delay_ms, tips.focus_delay_ms];
+        config.uniform = value["renderer"] == "uniform";
         let app = &value["app"];
         let macos = &value["host"]["macos"];
         let field = |key: &str| app.get(key).unwrap_or_else(|| &value[key]);
@@ -251,15 +286,15 @@ impl MacosAppConfig {
         let names = |value: &serde_json::Value, key: &str| {
             Vec::<String>::deserialize(value).map_err(|e| format!("invalid {key}: {e}"))
         };
-        if let Some(launch) = value.get("launch") {
-            config.launch = names(launch, "launch")?;
+        for launch in [value, macos].into_iter().filter_map(|v| v.get("launch")) {
+            config.launch.extend(names(launch, "launch")?);
         }
         if let Some(policy) = macos.get("activationPolicy") {
             let policy = policy.as_str();
             reject_if!(!matches!(policy, Some("regular" | "accessory")) =>
                 "host.macos.activationPolicy must be regular or accessory");
             config.accessory = policy == Some("accessory");
-            reject_if!(config.accessory && launches_documents(&value) =>
+            reject_if!(config.accessory && launches_documents(value) =>
                 "manifest-accessory-documents: accessory apps cannot use navigate-new");
         }
         for (path, flag) in [
@@ -278,6 +313,13 @@ impl MacosAppConfig {
                 })?;
             }
         }
+        reject_if!(macos.get("mcpHttp").is_some() && !config.store =>
+            "host.macos.mcpHttp requires host.macos.store. Supply a store.rs that opens LocalMcpHttp or remove mcpHttp.");
+        if let Some(exceptions) = macos.get("appTransportSecurity") {
+            config.transport_security = TransportSecurity::deserialize(exceptions)
+                .map_err(|e| format!("invalid host.macos.appTransportSecurity: {e}"))?;
+        }
+        config.info_keys = info_keys(value, Target::Macos)?;
         if let Some(store) = macos.get("storeSources") {
             config.store_sources = names(store, "host.macos.storeSources")?;
             reject_if!(config.store_sources.is_empty() =>
@@ -322,11 +364,15 @@ impl MacosAppConfig {
             mcp_relay: false,
             rust_package: None,
             store_sources: Vec::new(),
+            any_expression: false,
+            transport_security: TransportSecurity::default(),
+            info_keys: BTreeMap::new(),
             launch: Vec::new(),
             tooltip_delays: [None; 2],
             workspace: None,
             document: None,
             worker_engine: default_worker_engine(),
+            uniform: false,
             keyboard_navigation: false,
             prewarm_reader: false,
             explicit_otp_autofill: true,
@@ -337,6 +383,15 @@ impl MacosAppConfig {
     /// Executable filename inside `Contents/MacOS/` (ASCII alphanumeric/dash/underscore only).
     pub fn executable_name(&self) -> String {
         sanitized_name(&self.name, '_', "ExactApp")
+    }
+
+    /// Refuse an iCloud container in `infoPlist` that the signed app would not have.
+    pub fn check_containers(&self, app_dir: &Path) -> Result<(), String> {
+        if self.info_keys.is_empty() {
+            return Ok(());
+        }
+        let manifest = contract::Manifest::read(app_dir)?;
+        check_mac_containers(&manifest.json, &self.bundle_id)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -398,6 +453,8 @@ pub struct MacosProduct {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub entitlements_path: Option<PathBuf>,
     pub dsym_archive: Option<PathBuf>,
+    /// Where the build compiled, which `--out` does not choose.
+    pub compiler_work: PathBuf,
     pub executable_bytes: u64,
     pub bundle_bytes: u64,
     pub plan_digest: String,

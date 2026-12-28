@@ -1,4 +1,4 @@
-//! What a page's header and navigation bar need.
+//! What headers, navigation bars and tabs need.
 use super::*;
 
 pub(crate) fn leading_titles(plan: &Plan) -> bool {
@@ -89,21 +89,25 @@ pub fn uikit_search(plan: &Plan) -> bool {
     header_search(plan) || plan.router.is_some() && toolbar_search(plan)
 }
 
-/// Whether a search field can be a direct child of a row that the engine's `publish_toolbar` takes.
-fn toolbar_search(plan: &Plan) -> bool {
+/// Whether a row asks for the page's bottom toolbar, which the engine's `publish_toolbar` fills.
+pub(super) fn bottom_toolbar(plan: &Plan, row: &NodesRow) -> bool {
     use exact_apple_stamp::popovers::last_prop;
+    !appearance_none(plan, row)
+        && last_prop(plan, row, PropId::AccessibilityRole)
+            .is_some_and(|b| names_role(plan, b.expr, &["toolbar"]))
+        && last_prop(plan, row, PropId::ToolbarPlacement)
+            .is_some_and(|b| may_return_word(plan, &b, "bottom"))
+}
+
+/// Whether a search field can be a direct child of a bottom toolbar.
+fn toolbar_search(plan: &Plan) -> bool {
     let mut cache = ComponentCache::default();
     let mounts: Mounts = Mounts::new(plan, &mut cache);
-    let toolbar = |row: &NodesRow| {
-        !appearance_none(plan, row)
-            && last_prop(plan, row, PropId::AccessibilityRole)
-                .is_some_and(|b| names_role(plan, b.expr, &["toolbar"]))
-            && last_prop(plan, row, PropId::ToolbarPlacement)
-                .is_some_and(|b| may_return_word(plan, &b, "bottom"))
-    };
     search_fields(plan).any(|field| {
         let parents = mounts.ancestors_until(field.parent, field.arm, None, |_, _, _| true);
-        parents.into_iter().any(|id| toolbar(&plan.node(id)))
+        parents
+            .into_iter()
+            .any(|id| bottom_toolbar(plan, &plan.node(id)))
     })
 }
 
@@ -193,10 +197,121 @@ fn replacement_back(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an app can start without a navigation bar and show one later. The page for an unknown
+/// address does not count, so that an app without bars prepares none.
+pub(crate) fn late_bar(plan: &Plan) -> bool {
+    use PropId::{NavigationBack, NavigationKey};
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let headed = headers::always(plan, &mounts);
+    // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
+    let pages: Vec<_> = (plan.nodes.iter().enumerate())
+        .map(|(i, page)| (NodesId(i as u32), page))
+        .filter(|(id, page)| {
+            has_prop(plan, page, NavigationKey)
+                && !has_prop(plan, page, NavigationBack)
+                && !headers::added_page(plan, *id)
+        })
+        .collect();
+    // The first page of a stack has a bar only for its header.
+    pages.iter().any(|(_, page)| !bar_disabled(plan, page))
+        && (pages.iter()).any(|(id, page)| !headed.contains(id) || page_look(plan, page, "none"))
+}
+
 /// Whether a page can hide its navigation bar.
 pub fn hidden_bars(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        node_props(plan, &node)
-            .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, "none"))
+    bar_look(plan, "none")
+}
+
+/// Whether a bar can keep no background over a scrolled page.
+pub(crate) fn clear_bars(plan: &Plan) -> bool {
+    bar_look(plan, "clear")
+}
+
+fn bar_look(plan: &Plan, word: &str) -> bool {
+    plan.nodes.iter().any(|node| page_look(plan, &node, word))
+}
+
+fn page_look(plan: &Plan, page: &NodesRow, word: &str) -> bool {
+    node_props(plan, page)
+        .any(|b| b.is_prop(PropId::NavigationBar) && may_return_word(plan, &b, word))
+}
+
+/// Whether the element can be a tab.
+fn is_tab(plan: &Plan, node: &NodesRow) -> bool {
+    node_bindings(plan, node).any(|b| {
+        b.is_prop(PropId::AccessibilityRole) && b.direct_text(plan).is_none_or(|role| role == "tab")
+    })
+}
+
+fn menu(plan: &Plan, node: &NodesRow) -> bool {
+    crate::admit::last_prop(plan, node, PropId::ContextPopover)
+        .is_some_and(|b| !exact_apple_stamp::popovers::all_closed_words(plan, &b, str::is_empty))
+}
+
+fn drop_target(plan: &Plan, node: &NodesRow) -> bool {
+    use EventKind::{Dragenter, Dragleave, Dragover, Drop};
+    has_prop(plan, node, PropId::DropAccept)
+        || [Drop, Dragenter, Dragover, Dragleave]
+            .iter()
+            .any(|&event| handles(plan, node, event))
+}
+
+fn tabs(plan: &Plan) -> impl Iterator<Item = (NodesId, NodesRow)> + '_ {
+    plan.nodes.iter().enumerate().filter_map(|(i, node)| {
+        let id = NodesId(i as u32);
+        (is_tab(plan, &node) && !crate::admit::inactive_site(plan, id)).then_some((id, node))
+    })
+}
+
+fn in_bar(plan: &Plan, node: &NodesRow) -> bool {
+    enclosing_row(plan, node)
+        .is_some_and(|parent| exact_core_link::select_tab_bars(plan, true, |bar| bar == parent).bar)
+}
+
+/// The scene hides a native bar when its list or a box around it stops displaying.
+pub fn tab_fade(plan: &Plan, navigation: bool, reloadable: bool) -> bool {
+    if !navigation || reloadable {
+        return navigation;
+    }
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let hides = |id| {
+        node_styles(plan, &plan.node(id)).any(|b| {
+            b.is_style(StyleId::Display)
+                && (plan.node(id).arm.is_some() || literal_string(plan, b.expr).is_none())
+                && may_return_word(plan, &b, "none")
+        })
+    };
+    exact_core_link::select_tab_bars(plan, true, |id| {
+        hides(id) || mounts.ancestors(&plan.node(id)).into_iter().any(hides)
+    })
+    .bar
+}
+
+pub fn tab_menus(plan: &Plan) -> bool {
+    tabs(plan).any(|(_, node)| menu(plan, &node) && in_bar(plan, &node))
+}
+
+/// A drawn tab with an action needs the same menu provider as a link.
+pub(crate) fn tab_menu_actions(plan: &Plan) -> bool {
+    tabs(plan).any(|(_, node)| menu(plan, &node) && handles(plan, &node, EventKind::Contextmenu))
+}
+
+pub fn tab_contexts(plan: &Plan) -> bool {
+    tabs(plan).any(|(_, node)| handles(plan, &node, EventKind::Contextmenu) && in_bar(plan, &node))
+}
+
+pub fn tab_drops(plan: &Plan) -> bool {
+    tabs(plan).any(|(_, node)| drop_target(plan, &node) && in_bar(plan, &node))
+}
+
+/// The tabs that open a menu, hear a long press or take a drop.
+pub(crate) fn tab_targets(plan: &Plan) -> impl Iterator<Item = NodesId> + '_ {
+    tabs(plan).filter_map(|(id, node)| {
+        let target = menu(plan, &node)
+            || drop_target(plan, &node)
+            || handles(plan, &node, EventKind::Contextmenu);
+        (target && in_bar(plan, &node)).then_some(id)
     })
 }

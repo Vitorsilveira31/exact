@@ -1,0 +1,42 @@
+// One tab has a split and the other has one page. The menu hides the library of its tab alone.
+routes nav:
+  tab library "/" split Library width=320 minPane=240 maxPane=400 minWidth=600 empty=Empty:
+    article "/article" Article
+  tab notes "/notes" Notes
+
+component Tabs:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
+      row role="tablist" background-color="#eee":
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") testId="tab-library":
+          text "Library"
+        button role="tab" aria-controls="panel-notes" aria-selected=(nav.tab == "notes") press=pick("notes") testId="tab-notes":
+          text "Notes"
+
+component Library:
+  action open:
+    nav = push(nav, "/article")
+  view:
+    column position="absolute" inset=0 testId="library":
+      button "Open" press=open testId="open"
+
+component Article:
+  action hide:
+    hidePane("library")
+  view:
+    column position="absolute" inset=0 testId="article":
+      text `${paneHidden(nav, "library")} ${splitCollapsed(nav, "library")}` testId="answers"
+      button "Hide" press=hide testId="hide"
+
+component Notes:
+  view:
+    column position="absolute" inset=0 testId="notes":
+      text "Notes"
+
+component Empty:
+  view:
+    text "Nothing is open"

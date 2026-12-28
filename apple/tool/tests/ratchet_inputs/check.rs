@@ -25,11 +25,11 @@ fn input_roots(symbols: &str) -> Vec<&'static str> {
 /// The parameter lists of the engines a demangled symbol table instantiates.
 pub fn engines(symbols: &str) -> std::collections::BTreeSet<&str> {
     symbols
-        .lines()
-        .filter_map(|symbol| {
-            let (_, rest) = symbol.split_once("<exact_core_engine::CoreEngine<")?;
-            Some(rest.split_once('>')?.0)
-        })
+        .split("<exact_core_engine::CoreEngine<")
+        .skip(1)
+        .filter_map(|rest| rest.split_once('>').map(|(args, _)| args))
+        // A nested function can name its enclosing impl without instantiating the engine.
+        .filter(|args| *args != "_, _, _, _")
         .collect()
 }
 
@@ -43,7 +43,9 @@ fn input_roots_and_engines_are_read_from_demangled_names() {
     );
     let plain = "archive.a:member.o: <exact_core_engine::CoreEngine<false, false, false, 0>>::open";
     assert!(input_roots(plain).is_empty());
-    let both = format!("{scroll}\n{plain}");
+    let helper = "<exact_core_engine::CoreEngine<_, _, _, _>>::discard_window_launches::keep";
+    assert!(engines(helper).is_empty());
+    let both = format!("{scroll}\n{helper}\n{plain}");
     assert_eq!(engines(&both).len(), 2);
 }
 

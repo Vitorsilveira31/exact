@@ -198,3 +198,34 @@ fn world_surface_ondestroy_clears_ready_and_guards_haptics_and_input() {
         "internKeyIndex must fail closed with -1 when full instead of aliasing face 0: {intern_body}"
     );
 }
+
+/// The system gives glyphs from API 31. Android 10 and 11 draw the same text by cluster.
+#[test]
+fn world_text_is_drawn_below_api_31() {
+    for (method, end, below) in [
+        (
+            "byte[] shapeLine(",
+            "TextRunShaper.shapeTextRun(",
+            "return shapeClusters(",
+        ),
+        (
+            "byte[] rasterizeGlyph(",
+            "canvas.drawGlyphs(",
+            "canvas.drawText(cluster,",
+        ),
+    ] {
+        let body = WORLD_GLYPHS_JAVA.split_once(method).expect(method).1;
+        let body = body.split_once(end).expect(end).0;
+        assert!(body.contains(below), "{method} draws nothing below API 31");
+    }
+    // A device's font can draw an emoji such as U+26BD as plain text, which takes the text color.
+    let intern = WORLD_GLYPHS_JAVA
+        .split_once("private int internCluster(")
+        .expect("internCluster")
+        .1;
+    let intern = intern.split_once("byte[] rasterizeGlyph(").unwrap().0;
+    assert!(
+        intern.contains("rasterizeGlyph(face, id,") && !WORLD_GLYPHS_JAVA.contains("UProperty"),
+        "the color flag must come from the picture"
+    );
+}

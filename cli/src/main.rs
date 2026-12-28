@@ -7,21 +7,38 @@ mod session;
 mod static_web;
 mod tui;
 
+use std::process::{exit, ExitCode};
+
 fn main() {
     contract::root::built_in(env!("CARGO_MANIFEST_DIR"), 1);
     if let Err(error) = parts() {
-        std::process::exit(refused(error));
+        exit(refused(error));
     }
     let first = std::env::args_os().nth(1);
     match first.as_deref().and_then(std::ffi::OsStr::to_str) {
         #[cfg(unix)]
         Some("--session") => return session::main(),
+        #[cfg(unix)]
+        Some("--android-tool") => exit(i32::from(android_tool() != ExitCode::SUCCESS)),
         Some("--static-web") => return static_web::main(),
         Some("dev-preflight") => return dev_preflight::main(),
         Some("tui") => return tui::main(),
         _ => {}
     }
-    std::process::exit(exact_cli::main(std::env::args_os().skip(1).collect()));
+    exit(exact_cli::main(std::env::args_os().skip(1).collect()));
+}
+
+/// Runs a program of the Android build script (`android/hybrid/build.sh`) from the code that
+/// `exact` already has, so that the script compiles none of it.
+#[cfg(unix)]
+fn android_tool() -> ExitCode {
+    let _ = contract::root::find_for_executable();
+    let args: Vec<_> = std::env::args().skip(2).collect();
+    match args[0].as_str() {
+        "contract" => contract::build_command::run(&args[2..]),
+        "exact-android-tool" => exact_android_tool::command::run(3),
+        _ => exact_core_link::command::run(args),
+    }
 }
 
 // This is executable composition; operation handlers retain their existing inputs.
@@ -66,9 +83,7 @@ fn parts() -> exact_toolchain::Result<()> {
     let usage = if (args.first().is_some_and(|s| s == "--static-web")
         && static_web::parse(&args[1..]).is_ok())
         || opening.as_ref().is_some_and(|(_, r)| {
-            (r.verb == "dev"
-                && r.host != Some("macos")
-                && !(r.host == Some("ios") && r.flag("once")))
+            (r.verb == "dev" && !matches!(r.host, Some("ios" | "macos")))
                 || (r.verb == "build" && matches!(r.host, None | Some("web")))
         }) {
         Use::WebBuild

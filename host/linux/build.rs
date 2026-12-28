@@ -83,7 +83,16 @@ fn main() {
     let directory = std::env::var_os("OUT_DIR").expect("OUT_DIR");
     #[cfg(feature = "vulkan-canvas")]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
-        canvas_shaders(std::path::Path::new(&directory)).expect("bake Linux canvas shaders");
+        // As in the GTK crates, this asks for a check of the types without native tools. GTK is
+        // then not linked, so no program can ship without its shaders.
+        println!("cargo:rerun-if-env-changed=DOCS_RS");
+        if std::env::var_os("DOCS_RS").is_some() {
+            for name in ["paint.key", "destination.key", "canvas.exm"] {
+                std::fs::write(std::path::Path::new(&directory).join(name), [0; 32]).unwrap();
+            }
+        } else {
+            canvas_shaders(std::path::Path::new(&directory)).expect("bake Linux canvas shaders");
+        }
     }
     std::fs::write(std::path::Path::new(&directory).join("glyphs.rs"), out)
         .expect("write the table");

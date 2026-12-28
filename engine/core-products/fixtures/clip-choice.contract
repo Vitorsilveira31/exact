@@ -1,0 +1,38 @@
+component App:
+  state on = true
+  action toggle:
+    on = !on
+  state still = true
+  action flip:
+    still = !still
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      button "Flip" testId="flip" press=flip
+      view testId="still-box" width=40 height=20 overflow=(still ? "clip" : "visible"):
+        view width=80 height=60
+      view testId="still-hidden" width=40 height=20 overflow=(still ? "hidden" : "visible"):
+        view width=80 height=60
+      text "A longer line of words" testId="still-line" width=40 height=20 overflow=(still ? "hidden" : "visible")
+      text "Note" testId="note" margin-top=5 display=(on ? "block" : "none")
+      Note(shown=on)
+      view testId="box" width=40 height=20 overflow=(on ? "hidden" : "visible"):
+        view testId="tall" width=80 height=60
+      view testId="wide" width=40 height=20 overflow-x=(on ? "hidden" : "visible"):
+        view width=80 height=10
+      view testId="edge" width=40 height=20 border="2px solid black" overflow=(on ? "clip" : "visible"):
+        view width=80 height=60
+      view testId="mixed" width=40 height=20 overflow-x="clip" overflow-y=(on ? "clip" : "visible"):
+        view width=80 height=60
+      text "A longer line of words" testId="line" width=40 height=20 overflow=(on ? "hidden" : "visible")
+      list listStyle="inset-grouped" height=200:
+        section:
+          for day in ["one", "two"] key=day:
+            row:
+              column:
+                text day width=100 testId=`${day}-note` display=(on ? "none" : "block")
+                view testId=`${day}-box` width=40 height=20 overflow=(on ? "visible" : "hidden"):
+                  view width=80 height=60
+component Note(shown: bool):
+  view:
+    text "Part" testId="part" display=(shown ? "block" : "none")

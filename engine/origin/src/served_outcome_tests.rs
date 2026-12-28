@@ -196,10 +196,12 @@ fn served_http_refusal_supplies_both_failure_fields() {
         include_str!("../tests/fixtures/paged_served.contract"),
     ] {
         let declared = source.replace("  url ", "  refusal \"error\"\n  url ");
+        let nested = source.replace("  url ", "  refusal \"/error/code\"\n  url ");
         for (input, body, expected) in [
             (source, r#"{"reason":"gone"}"#, "gone"),
             (&declared, r#"{"error":"gone"}"#, "gone"),
             (&declared, r#"{"error":"gone","reason":"late"}"#, "late"),
+            (&nested, r#"{"error":{"code":"gone"}}"#, "gone"),
         ] {
             let (_dir, mut engine) = opened(input);
             let work = source_work(&mut engine);

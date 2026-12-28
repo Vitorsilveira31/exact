@@ -1,0 +1,4 @@
+[data-exact-held]{clip-path:polygon(0 0)!important}
+:root:active-view-transition-type(exact-push,exact-pop)::view-transition-group(*){animation-duration:280ms;animation-timing-function:ease-in-out}
+:root:active-view-transition-type(exact-push,exact-pop)::view-transition-old(*),
+:root:active-view-transition-type(exact-push,exact-pop)::view-transition-new(*){height:100%;object-fit:cover;overflow:clip}

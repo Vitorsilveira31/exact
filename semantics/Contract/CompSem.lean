@@ -736,6 +736,7 @@ every instance initialized as it first renders. -/
 def cboot (p : CProgram) (o : Oracle) : CConfig × Outcome :=
   let rp := rootProgram p
   let empty := CConfig.empty
+  if p.childWork then (empty, .refused (.unsupported "a child's mutations and tasks")) else
   match initSlots rp o with
   | .error e => (empty, .refused e)
   | .ok slots =>

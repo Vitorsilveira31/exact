@@ -11,6 +11,12 @@ pub fn order(r: &Value, rust: &mut String, swift: &mut String, c: &mut String) {
     const PRESENTER_LIVE: u32 = 1 << {live};
     pub fn back_guarded(&self) -> bool {{ self.order & Self::BACK_GUARDED != 0 }}
     pub fn presenter_live(&self) -> bool {{ self.modal_group != 0 && self.order & Self::PRESENTER_LIVE != 0 }}
+    /// The person hid this base page's pane. The page keeps its place in the layout.
+    pub fn pane_hidden(&self) -> bool {{
+        cfg!(any(exact_pane_choice, not(exact_core_product)))
+            && self.modal_group == 0
+            && self.order & Self::PRESENTER_LIVE != 0
+    }}
     pub fn stack_order(&self) -> u32 {{ self.order & !(Self::BACK_GUARDED | Self::PRESENTER_LIVE) }}
     pub fn with_back_guarded(mut self, guarded: bool) -> Self {{
         self.order = self.order & !Self::BACK_GUARDED | (u32::from(guarded) << {guard});
@@ -27,6 +33,7 @@ pub fn order(r: &Value, rust: &mut String, swift: &mut String, c: &mut String) {
         "extension ExactScene{name} {{
     var backGuarded: Bool {{ order & (1 << {guard}) != 0 }}
     var presenterLive: Bool {{ modal_group != 0 && order & (1 << {live}) != 0 }}
+    var paneHidden: Bool {{ modal_group == 0 && order & (1 << {live}) != 0 }}
     var stackOrder: UInt32 {{ order & ~((1 << {guard}) | (1 << {live})) }}
 }}
 "

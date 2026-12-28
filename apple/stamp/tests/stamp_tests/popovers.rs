@@ -19,6 +19,7 @@ fn inspect_app(sdk: SdkTarget) -> impl Fn(&str) -> exact_apple_stamp::classify::
                 manifest: &manifest,
                 part_pin: None,
             }),
+            keeps_secrets: false,
         })
         .unwrap()
     }
@@ -58,6 +59,14 @@ component App:
             assert!(valid.stampable, "{sdk:?} {:?}", valid.native_reasons);
         }
         for invalid in [
+            r#"component App:
+  state value = 0
+  action add:
+    value = value + 1
+  view:
+    button "Add" contextPreview=true press=add
+"#
+            .to_owned(),
             body.replace(
                 "button \"Add\" popovertarget",
                 "button \"Add\" press=pick contextmenu=pick contextPopover",

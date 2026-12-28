@@ -5,10 +5,12 @@
 
 use crate::color_fn;
 use crate::css::Item;
+use exact_color::dial::Colour;
 use exact_color::{Parsed, Rgba8, Space, Wide};
+use std::sync::Arc;
 
 /// One colour, as CSS would serialise it.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Half {
     /// A legacy sRGB colour: `Fixed` in the kernel, 8-bit, beside the
     /// unquantised value a further fold starts from (§3: only the final
@@ -16,6 +18,40 @@ pub enum Half {
     Legacy(Rgba8, Wide),
     /// A colour in its own space: `Wide`.
     Wide(Wide),
+    /// A colour that follows a dial while the app runs. As a colour it is
+    /// the one at the dial's default. Shared, so that a fold of nested values
+    /// keeps a small colour in each frame.
+    Dial(Arc<Follow>),
+}
+
+/// A colour's formula over a run-time dial (LLP 1172.020 E3).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Follow {
+    /// The formula.
+    pub formula: Colour,
+    /// The dial, by its place in the design.
+    pub dial: usize,
+    /// The colour at the dial's default.
+    pub(crate) now: Wide,
+}
+
+impl Follow {
+    pub(crate) fn new(formula: Colour, dial: RuntimeDial) -> Follow {
+        Follow {
+            formula,
+            dial: dial.index,
+            now: formula.at(dial.now),
+        }
+    }
+}
+
+/// A dial that changes while the app runs, as a value names it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RuntimeDial {
+    /// Its place in the design.
+    pub index: usize,
+    /// Its default.
+    pub now: f64,
 }
 
 /// A host value: what the build cannot fold, since a host resolves it.
@@ -88,6 +124,18 @@ pub(crate) trait Names {
     fn base(&mut self, _name: &str) -> bool {
         false
     }
+
+    /// `name` as a dial a colour may follow. [`Names::named`] refuses one,
+    /// so only a form that keeps the dial open reads it.
+    fn runtime(&mut self, _name: &str) -> Option<RuntimeDial> {
+        None
+    }
+
+    /// The refusal of run-time dial `dial` where no form reads it; `mixed`
+    /// where that is a `color-mix()`.
+    fn runtime_use(&self, _dial: usize, _mixed: bool) -> FoldError {
+        unreachable!("only the checker's names have run-time dials")
+    }
 }
 
 impl Half {
@@ -105,35 +153,47 @@ impl Half {
     }
 
     /// As a colour in its own space; a legacy colour in `srgb`, unquantised.
-    pub fn wide(self) -> Wide {
+    pub fn wide(&self) -> Wide {
         match self {
-            Half::Wide(w) | Half::Legacy(_, w) => w,
+            Half::Wide(w) | Half::Legacy(_, w) => *w,
+            Half::Dial(f) => f.now,
         }
     }
 
     /// The text the kernel reads back to this form: `#rrggbbaa` for a
     /// legacy colour, as `style::wide` writes a legacy half; else CSS's
     /// serialisation.
-    pub fn css(self) -> String {
+    pub fn css(&self) -> String {
         match self {
-            Half::Legacy(c, _) => hex(c),
+            Half::Legacy(c, _) => hex(*c),
             Half::Wide(w) => w.css(),
+            Half::Dial(f) => f.now.css(),
+        }
+    }
+
+    /// [`Half::css`], with a colour that follows a dial as the canonical
+    /// text of its formula; `dial` gives a dial's name.
+    fn formula(&self, dial: &dyn Fn(usize) -> String) -> String {
+        match self {
+            Half::Dial(f) => f.formula.css(&dial(f.dial)),
+            half => half.css(),
         }
     }
 
     /// The 8-bit sRGB clip, as a fallback.
-    pub fn clip(self) -> String {
+    pub fn clip(&self) -> String {
         hex(self.clipped())
     }
 
-    pub(crate) fn clipped(self) -> Rgba8 {
+    pub(crate) fn clipped(&self) -> Rgba8 {
         match self {
-            Half::Legacy(c, _) => c,
+            Half::Legacy(c, _) => *c,
             // Reading CSS back clamps a relative colour's negative chroma.
             Half::Wide(w) => match exact_color::parse(&w.css()) {
                 Some(Parsed::Wide(read)) => read.srgb8(),
                 _ => w.srgb8(),
             },
+            Half::Dial(f) => f.now.srgb8(),
         }
     }
 }
@@ -159,20 +219,52 @@ impl Folded {
     /// The side a scheme shows, or the host value that stops a fold.
     pub(crate) fn side(&self, dark: bool) -> Result<Half, &Host> {
         match self {
-            Folded::One(h) => Ok(*h),
-            Folded::Pair(l, d) => Ok(if dark { *d } else { *l }),
+            Folded::One(h) => Ok(h.clone()),
+            Folded::Pair(l, d) => Ok(if dark { d } else { l }.clone()),
             Folded::Host(h) => Err(h),
         }
     }
 
     /// The text the plan carries, which the kernel parses to the form.
     pub fn css(&self) -> String {
+        self.text(&Half::css)
+    }
+
+    /// [`Folded::css`], with each side that follows a run-time dial as the
+    /// canonical text of its formula; `dial` gives a dial's name.
+    pub fn formula(&self, dial: &dyn Fn(usize) -> String) -> String {
+        self.text(&|h| h.formula(dial))
+    }
+
+    fn text(&self, half: &dyn Fn(&Half) -> String) -> String {
         match self {
-            Folded::One(h) => h.css(),
-            Folded::Pair(l, d) => format!("light-dark({}, {})", l.css(), d.css()),
+            Folded::One(h) => half(h),
+            Folded::Pair(l, d) => format!("light-dark({}, {})", half(l), half(d)),
             Folded::Host(Host::Role(r)) => r.clone(),
             Folded::Host(Host::Platform(p, _)) => p.clone(),
         }
+    }
+
+    /// The run-time dials its sides follow, by their places in the design.
+    pub fn follows(&self) -> impl Iterator<Item = usize> {
+        let dial = |h: &Half| match h {
+            Half::Dial(f) => Some(f.dial),
+            _ => None,
+        };
+        let sides = match self {
+            Folded::One(h) => [dial(h), None],
+            Folded::Pair(l, d) => [dial(l), dial(d)],
+            Folded::Host(_) => [None, None],
+        };
+        sides.into_iter().flatten()
+    }
+
+    /// Refused where it follows a run-time dial: what reads it takes a colour
+    /// that is known at build.
+    pub(crate) fn fixed(&self, names: &dyn Names) -> Result<(), FoldError> {
+        self.follows()
+            .next()
+            .map_or(Ok(()), |dial| Err(names.runtime_use(dial, false)))
     }
 }
 
@@ -199,14 +291,16 @@ pub(crate) fn per_side(
     };
     let all_one = inputs.iter().all(|i| matches!(i, Folded::One(_)));
     if inputs.len() <= 4 {
-        let dummy = Half::legacy(Rgba8 {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 0.0,
-        });
-        let mut light_buf = [dummy; 4];
-        let mut dark_buf = [dummy; 4];
+        let dummy = || {
+            Half::legacy(Rgba8 {
+                r: 0,
+                g: 0,
+                b: 0,
+                a: 0.0,
+            })
+        };
+        let mut light_buf: [Half; 4] = std::array::from_fn(|_| dummy());
+        let mut dark_buf: [Half; 4] = std::array::from_fn(|_| dummy());
         for (idx, input) in inputs.iter().enumerate() {
             light_buf[idx] = input.side(false).map_err(err_host)?;
             dark_buf[idx] = input.side(true).map_err(err_host)?;
@@ -366,7 +460,8 @@ fn func(
                 return fail("forma-syntax", "`contrast-color()` takes one colour");
             };
             let a = one_color(a, text, names)?;
-            per_side(&[&a], text, |s| Ok(Half::legacy(contrast(s[0]))))
+            a.fixed(names)?;
+            per_side(&[&a], text, |s| Ok(Half::legacy(contrast(&s[0]))))
         }
         "-exact-platform-color" => platform(args, text, names),
         "var" => fail(
@@ -433,6 +528,7 @@ fn platform(args: &[Vec<Item>], text: &str, names: &mut dyn Names) -> Result<Fol
         out.push_str(&format!("{p} {name}, "));
     }
     let fallback = one_color(fallback, text, names)?;
+    fallback.fixed(names)?;
     let pair = match &fallback {
         Folded::One(h @ Half::Legacy(..)) => [h.clip(), h.clip()],
         Folded::Pair(l @ Half::Legacy(..), d @ Half::Legacy(..)) => [l.clip(), d.clip()],
@@ -465,7 +561,7 @@ fn native_name_ok(name: &str) -> bool {
 
 /// CSS Color 5's `contrast-color()`: white or black, whichever contrasts
 /// more with the colour (WCAG 2), white on a tie.
-fn contrast(h: Half) -> Rgba8 {
+fn contrast(h: &Half) -> Rgba8 {
     let [r, g, b] = h.wide().linear_srgb().map(|c| c.clamp(0.0, 1.0));
     let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     let v = if 1.05 / (l + 0.05) >= (l + 0.05) / 0.05 {

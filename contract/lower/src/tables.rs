@@ -112,9 +112,14 @@ pub(crate) fn check(
     }
     if let Some((parent, (allowed, list))) = parent.and_then(|p| Some((p, holds(p)?))) {
         if !allowed.contains(&tag) {
+            let remedy = if (parent, tag) == ("dl", "link") {
+                ": put the `link` around a `dl` of its own"
+            } else {
+                ""
+            };
             return err(
                 content_id(parent),
-                format!("a `{parent}` holds {list}, not `{tag}`"),
+                format!("a `{parent}` holds {list}, not `{tag}`{remedy}"),
                 span,
             );
         }

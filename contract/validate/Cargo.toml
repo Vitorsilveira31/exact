@@ -8,6 +8,7 @@ license.workspace = true
 contract-lower = { path = "../lower" }
 contract-syntax = { path = "../syntax" }
 exact-plan = { path = "../../plan" }
+exact-stdlib = { path = "../../engine/stdlib" }
 
 [dev-dependencies]
 contract = { path = "../cli", default-features = false }

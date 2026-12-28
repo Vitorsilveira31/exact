@@ -1,0 +1,63 @@
+routes nav:
+  home "/":
+    picker "/picker" modal
+
+component App:
+  state selecting = true
+  state competing = false
+  state bar = false
+  state draft = ""
+  state count = 0
+  state day = "2026-01-02"
+  state time = "12:30"
+  state both = "2026-01-02T12:30"
+  state empty = ""
+  action cancelSelection:
+    selecting = !bar
+    count = count + 1
+  action toggle:
+    competing = !competing
+  action move:
+    bar = !bar
+  action open:
+    nav = push(nav, "/picker")
+  action leave:
+    nav = back(nav)
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" inset=0:
+          if e.name == "home":
+            header:
+              h1 "List"
+              input type="search" bind=draft aria-label="Find" testId="find"
+              if bar && selecting:
+                button "Exit" press=cancelSelection -exact-accessibility-action="escape"
+            button `Selected ${count}` press=cancelSelection testId="row"
+            text "Selected row" testId="label"
+            input bind=draft aria-label="Draft" testId="draft"
+            input type="checkbox" checked=false aria-label="Read" testId="read" width=22 height=22
+            row height=70:
+              column testId="left" width=200:
+                scroll height=60 testId="scroll":
+                  button "Details" press=toggle
+              input type="range" value=50 aria-label="Sidebar width" testId="divider" width=1 height=1
+              column testId="right" width=200:
+                input type="file" aria-label="File" testId="file"
+            row:
+              input type="date" bind=day aria-label="Date" testId="date"
+              input type="date" bind=empty aria-label="Empty" testId="empty"
+              input type="time" bind=time aria-label="Time" testId="time"
+              input type="datetime-local" bind=both aria-label="Both" testId="both"
+            button "Other" press=cancelSelection disabled=(!competing) -exact-accessibility-action="escape" testId="other"
+            if !bar && selecting:
+              button "Cancel" press=cancelSelection -exact-accessibility-action="escape" testId="cancel"
+            button "Compete" press=toggle testId="toggle"
+            button "Move" press=move testId="move"
+            button "Picker" press=open testId="open"
+            button "Show" commandfor="review" command="show-modal" testId="show"
+            dialog id="review" aria-label="Review" height=200:
+              button "Done" commandfor="review" command="close" testId="done"
+          else:
+            text "Choose" testId="choice"
+            button "Leave" press=leave -exact-accessibility-action="escape" testId="leave"

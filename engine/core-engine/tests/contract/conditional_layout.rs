@@ -26,6 +26,56 @@ fn optional_display_reflows_the_panel_on_show_and_hide() {
 }
 
 #[test]
+fn a_list_row_keeps_the_margins_of_its_description() {
+    for list in ["", "virtualized=true height=400 estimated-item-height=40"] {
+        let input = format!(
+            r#"component App:
+  state entries = [1, 2]
+  action more:
+    entries = [3, 1, 2]
+  view:
+    view:
+      list listStyle="none" width=200 {list}:
+        for entry in entries key=entry:
+          column:
+            dl:
+              dt:
+                text `${{entry}}` height=16
+              dd:
+                text "24 h" height=16
+      button "More" press=more
+"#
+        );
+        let plan = contract::compile(&input).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        for rows in [2, 3] {
+            let ack = received(&mut engine, &mut scene);
+            assert_eq!(engine.acknowledge(ack), Verdict::Accepted);
+            let root = scene.item(scene.tables().roots[0]).unwrap();
+            let list = scene.item(root.children[0]).unwrap();
+            assert_eq!(list.children.len(), rows);
+            for (index, &row) in list.children.iter().enumerate() {
+                let row = scene.item(row).unwrap();
+                assert_eq!((row.node.y, row.node.height), (64. * index as f32, 64.));
+                // The list wraps each row in an item.
+                let mut dl = scene.item(row.children[0]).unwrap();
+                while let [only] = dl.children[..] {
+                    dl = scene.item(only).unwrap();
+                }
+                let dd = &scene.item(dl.children[1]).unwrap().node;
+                assert_eq!((dl.node.y, dl.node.height), (16., 32.));
+                assert_eq!((dd.x, dd.width), (40., 160.));
+            }
+            let node = root.children[1];
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+        }
+    }
+}
+
+#[test]
 fn conditional_description_margins_match_static_layout_after_remount() {
     for (direction, font, list, description, top, bottom, left, right) in [
         ("ltr", 16, "", "", 16., 16., 40., 0.),
@@ -61,6 +111,12 @@ fn conditional_description_margins_match_static_layout_after_remount() {
         let indent = |body: &str| body.replace('\n', "\n  ");
         let conditional = format!("if shown:\n  {}", indent(&fixed));
         let nested = format!("for entry in [1] key=entry:\n  {}", indent(&conditional));
+        let row = format!(
+            "for entry in (shown ? [1] : []) key=entry:\n  {}",
+            indent(&fixed)
+        );
+        let described = fixed.replacen("\n  dd", "\n  for entry in [1] key=entry:\n    dd", 1);
+        let described = described.replace("\n    text \"24 h\"", "\n      text \"24 h\"");
         let matched = format!(
             "match picked:\n  some(day):\n    {}\n  none:\n    view height=8",
             indent(&indent(&conditional))
@@ -69,6 +125,8 @@ fn conditional_description_margins_match_static_layout_after_remount() {
             (fixed, &[][..]),
             (conditional, &[1, 1]),
             (nested, &[1, 1]),
+            (row, &[1, 1]),
+            (described, &[]),
             (matched, &[1, 1, 2, 3]),
         ] {
             let input = format!(

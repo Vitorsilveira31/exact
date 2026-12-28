@@ -68,6 +68,7 @@ struct ProbeSheets {
 }
 
 extension SessionView {
+  func placement(_ id: UInt32) -> (UIView, CGRect)? { (self, bounds) }
   func resize(_ frame: CGRect) -> Bool {
     guard self.frame != frame else { return false }
     self.frame = frame
@@ -738,6 +739,44 @@ extension FoldHostProbeMain {
         "ordinary regions and guide changed when sampled together")
       probe_view_fields(3)
     }
+    probe_view_fields(256)
+    let bounds = host.window?.bounds
+    func verifyClasses(_ view: UIView) {
+      let children = view.subviews
+      _ = sampleViewGeometry(host)
+      check(view.subviews == children, "size class reader added a child")
+      let initial = view.traitCollection
+      func verify(_ message: String) {
+        let traits = view.traitCollection
+        check(
+          probe_placement() >> 8 & 15 == traits.horizontalSizeClass.rawValue
+            && probe_placement() >> 12 == traits.verticalSizeClass.rawValue
+            && host.window?.bounds == bounds, message)
+      }
+      verify("wrong initial size classes")
+      guard #available(iOS 17, *) else { return }
+      let takes = host.takes
+      view.traitOverrides.horizontalSizeClass =
+        initial.horizontalSizeClass == .regular ? .compact : .regular
+      view.updateTraitsIfNeeded()
+      verify("stale horizontal size class")
+      view.traitOverrides.verticalSizeClass =
+        initial.verticalSizeClass == .regular ? .compact : .regular
+      view.updateTraitsIfNeeded()
+      verify("stale vertical size class")
+      view.traitOverrides.remove(UITraitHorizontalSizeClass.self)
+      view.traitOverrides.remove(UITraitVerticalSizeClass.self)
+      view.updateTraitsIfNeeded()
+      verify("retained size class override")
+      check(host.takes == takes + 3, "size class changes missed publication")
+    }
+    verifyClasses(card)
+    host.views.removeValue(forKey: 93)
+    card.removeFromSuperview()
+    verifyClasses(host)
+    host.addSubview(card)
+    host.views[93] = card
+    probe_view_fields(3)
     card.frame.size.height = 6
     card.layoutIfNeeded()
     check(sampleViewGeometry(host) && probe_guide().bottom == 0, "empty readable guide lost")
@@ -1140,6 +1179,7 @@ extension FoldHostProbeMain {
 extension FoldHostProbeMain {
   static func verifyScrollGuides(in parent: UIView) {
     let host = SessionView(frame: parent.bounds)
+    verifyStatusBar(host)
     let scroll = GeometryScroll(frame: CGRect(x: 4, y: 12, width: 240, height: 120))
     scroll.tag = 94
     host.views[94] = scroll
@@ -1268,6 +1308,8 @@ extension FoldHostProbeMain {
     parent.addSubview(scroll)
     settle()
     check(probe_scroll().frame.height == 120, "reattachment lost scroll measurement")
+
+    verifyPhases(host, parent, scroll.frame)
 
     final class MovingDocument: GeometryScroll {
       let guide = FakeFoldSafeAreaGuide()

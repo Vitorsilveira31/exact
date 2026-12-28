@@ -1,0 +1,37 @@
+[package]
+name = "exact-android-widget"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Lays out the home screen widgets of an Android app, packaged as libexact_widget.so (LLP 1126.000 D16)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+exact-core-engine = { path = "../../engine/core-engine" }
+exact-core-link = { path = "../../engine/core-link" }
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-engine-api = { path = "../../engine/api" }
+exact-plan = { path = "../../plan" }
+exact-plan-observe = { path = "../../plan/observe" }
+exact-scene = { path = "../../scene" }
+exact-schema = { path = "../../kernel/schema" }
+exact-svg-parse = { path = "../../svg-parse" }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22.4"
+
+[dev-dependencies]
+contract = { path = "../../contract/cli" }
+exact-android = { path = "../hybrid", features = ["border-patterns"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = [
+  'cfg(exact_native)',
+  'cfg(exact_typography)',
+  'cfg(exact_canvas_images)',
+  'cfg(exact_gradients)',
+  'cfg(exact_background_layers)',
+] }

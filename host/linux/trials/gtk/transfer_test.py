@@ -106,6 +106,55 @@ def drive(app):
     def get(name):
         return until(app, name, lambda: pump() or find(card.parent, name))
 
+    def move_inside(trail, ended):
+        """The private card moves here and names nothing to another application."""
+        rook = until(app, "the private link", lambda: center(locate("Rook")))
+        greedy = Gtk.Window(title="Greedy client", default_width=220, default_height=180)
+        seen, offered, finished = [], [], []
+        sink = Gtk.DropTargetAsync.new(None, Gdk.DragAction.COPY | Gdk.DragAction.MOVE)
+
+        def accept(_, drop):
+            seen.append((drop.get_formats().get_mime_types(), drop.get_formats().get_gtypes()))
+            return True
+
+        def motion(_, drop, x, y):
+            offered.append(drop.get_actions())
+            return Gdk.DragAction.MOVE
+
+        def drop(_, drop, x, y):
+            finished.append(True)
+            drop.finish(Gdk.DragAction.MOVE)
+            return True
+
+        sink.connect("accept", accept)
+        sink.connect("drag-enter", lambda *_: Gdk.DragAction.MOVE)
+        sink.connect("drag-motion", motion)
+        sink.connect("drop", drop)
+        greedy.add_controller(sink)
+        greedy.present()
+        try:
+            until(app, "the greedy client", lambda: pump() or greedy.get_mapped())
+            send("windowmove", window("Greedy client"), 770, 40)
+            drag(rook, (860, 130), trail)
+            # Even a client that claims the move takes nothing and moves nothing.
+            until(app, "the claimed drop", lambda: pump() or finished)
+            get(ended + "none;")
+            assert seen and all(not mimes and not types for mimes, types in seen), seen
+            assert offered and offered[-1] == Gdk.DragAction.MOVE, offered
+            get("Empty")
+        finally:
+            greedy.destroy()
+        send("windowfocus", main)
+        drag(rook, target, trail + "SE")
+        get("Events " + trail + "SESDE")
+        get(ended + "none;move;")
+        get("Proposed move!")
+        get("item-7")
+        # The deck has the card now and refuses it.
+        drag(rook, target, trail + "SESDE")
+        get("Events " + trail + "SESDESE")
+        get(ended + "none;move;none;")
+
     drag(origin, target, "", "")
     get("Events SDE")
     get("Trace PCDp")
@@ -169,4 +218,7 @@ def drive(app):
     drag(origin, target, trail + "SE", trace + "PCcp", revoke=True)
     get("Events " + trail + "SESE")
     get("Empty")
+    ended = "Ended copy;none;copy;none;copy;copy;none;none;"
+    get(ended)
+    move_inside(trail + "SESE", ended)
     close(app, x11, main)

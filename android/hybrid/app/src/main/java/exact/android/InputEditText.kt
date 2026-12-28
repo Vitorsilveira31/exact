@@ -3,11 +3,10 @@ package exact.android
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Path
-import android.widget.EditText
 
 internal const val SINGLE_LINE_INPUTS = true
 
-internal open class InputEditText(context: Context) : EditText(context) {
+internal open class InputEditText(context: Context) : KeyEditText(context) {
     private var ignoreVerticalInsets = false
     private var baselineShift = 0
     private var radius = 0f

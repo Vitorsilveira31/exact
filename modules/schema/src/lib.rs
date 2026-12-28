@@ -141,6 +141,18 @@ pub enum StreamContract {
     },
 }
 
+impl StreamContract {
+    /// How many values can wait for the page, and whether a sender waits when they do. Otherwise
+    /// the oldest one gives way.
+    pub fn limit(&self) -> (u32, bool) {
+        match *self {
+            Self::LatestValue { .. } => (1, false),
+            Self::Lossless { capacity } => (capacity, true),
+            Self::LossTolerant { capacity } => (capacity, false),
+        }
+    }
+}
+
 const fn default_latest_window_ms() -> u32 {
     16
 }
@@ -235,6 +247,21 @@ pub enum TypeRef {
     Named {
         name: String,
     },
+}
+
+impl TypeRef {
+    /// The type for a reader that does not know IDs, with the string that carries each one.
+    pub fn wire(&self) -> TypeRef {
+        let mut wire = self.clone();
+        let mut leaf = &mut wire;
+        while let TypeRef::Option { inner } | TypeRef::List { item: inner, .. } = leaf {
+            leaf = inner;
+        }
+        if matches!(leaf, TypeRef::Id { .. }) {
+            *leaf = TypeRef::String { max_bytes: None };
+        }
+        wire
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -387,9 +414,27 @@ pub struct ViewCommandDecl {
     pub name: String,
     #[serde(default)]
     pub args: Vec<FieldDecl>,
+    /// What the view answers its caller. Only a `once` command can answer, because a replay has
+    /// no caller.
+    #[serde(default = "unit", skip_serializing_if = "is_unit")]
+    pub result: TypeRef,
     pub replay: ViewReplayPolicy,
     #[serde(default)]
     pub doc: String,
+}
+
+impl ViewCommandDecl {
+    pub fn answers(&self) -> bool {
+        !is_unit(&self.result)
+    }
+}
+
+const fn unit() -> TypeRef {
+    TypeRef::Unit
+}
+
+fn is_unit(ty: &TypeRef) -> bool {
+    *ty == TypeRef::Unit
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -473,6 +518,10 @@ pub enum BundleContribution {
     AndroidPermission {
         name: String,
     },
+    /// Qualifies an approved scan permission without granting it.
+    AndroidBluetoothScanNeverForLocation,
+    /// Limits an approved legacy storage read to API 32.
+    AndroidReadExternalStorageThrough32,
     AndroidFeature {
         name: String,
         required: bool,
@@ -483,15 +532,13 @@ pub enum BundleContribution {
     AndroidQueryPackage {
         name: String,
     },
+    AndroidQueryProvider {
+        name: String,
+        authorities: String,
+    },
     AndroidMetadata {
         name: String,
         value: String,
-    },
-    AndroidActivity {
-        name: String,
-        config_changes: Option<String>,
-        launch_mode: Option<String>,
-        theme: Option<String>,
     },
     /// An attribute of the application element, such as its layout direction.
     AndroidApplication {
@@ -938,8 +985,7 @@ impl ModuleSchema {
                 });
             }
             if op.read_only
-                && (self.kind != ModuleKind::AppLocal
-                    || op.result == TypeRef::Unit
+                && (op.result == TypeRef::Unit
                     || op.requires_user_activation
                     || op.requires_foreground
                     || op.durable.is_some())
@@ -947,7 +993,7 @@ impl ModuleSchema {
                 errors.push(SchemaError {
                     code: "module.schema.read",
                     path: format!("operations.{}", op.name),
-                    message: "a read must be a repeatable local call with a non-unit result".into(),
+                    message: "a read must be a repeatable call with a non-unit result".into(),
                     fix: "return a value or declare an async or present operation".into(),
                 });
             }
@@ -1163,8 +1209,10 @@ impl ModuleSchema {
         errors: &mut Vec<SchemaError>,
     ) {
         let mut vseen = BTreeSet::new();
+        let mut targets = self.providers.iter().flat_map(|p| &p.targets);
+        let linux = targets.any(|t| t.target == Target::Linux && t.supported);
         for v in &self.views {
-            let tag = self.kind == ModuleKind::AppLocal && v.name.contains('-') && is_slug(&v.name);
+            let tag = v.name.contains('-') && is_slug(&v.name);
             if !(is_ident(&v.name) || tag) || !vseen.insert(v.name.as_str()) {
                 errors.push(SchemaError {
                     code: "module.schema.view",
@@ -1181,8 +1229,18 @@ impl ModuleSchema {
                     fix: "reference a declared slice".into(),
                 });
             }
+            // Web-only CSS names never reach the native bindings. Check for
+            // collisions with the equivalent field name all the same.
+            let mut props = std::borrow::Cow::Borrowed(&v.props);
+            if self.package_id == local::media::PACKAGE_ID && v.name == local::media::VIEW {
+                for prop in props.to_mut() {
+                    if local::media::WEB_VIEW_PROPS.contains(&prop.name.as_str()) {
+                        prop.name = names::swift_case(&prop.name);
+                    }
+                }
+            }
             names::fields(
-                &v.props,
+                &props,
                 Position::Property,
                 type_names,
                 |field| format!("views.{}.props.{field}", v.name),
@@ -1205,6 +1263,26 @@ impl ModuleSchema {
                     |field| format!("views.{}.commands.{}.args.{field}", v.name, cmd.name),
                     errors,
                 );
+                let result = || format!("views.{}.commands.{}.result", v.name, cmd.name);
+                validate_type_ref(&cmd.result, type_names, &result, errors);
+                if cmd.answers() && cmd.replay != ViewReplayPolicy::Once {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command-answer",
+                        path: result(),
+                        message: "a view command that answers its caller cannot run again".into(),
+                        fix: "declare it `once`".into(),
+                    });
+                }
+                let method = names::snake_case(&cmd.name);
+                let method = matches!(&*method, "new" | "widget" | "update" | "command");
+                if linux && cmd.answers() && method {
+                    errors.push(SchemaError {
+                        code: "module.schema.view-command",
+                        path: format!("views.{}.commands.{}", v.name, cmd.name),
+                        message: format!("a Linux view has a method named `{}`", cmd.name),
+                        fix: "rename the command".into(),
+                    });
+                }
             }
             let mut eseen = BTreeSet::new();
             for ev in &v.events {

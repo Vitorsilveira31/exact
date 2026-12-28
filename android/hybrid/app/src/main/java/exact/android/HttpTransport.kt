@@ -282,7 +282,8 @@ interface HttpBackend {
 
     /**
      * As [execute], for a source whose `timeout` allows the request [limitMs], or 0. A backend
-     * with a shorter limit of its own waits that long.
+     * with a shorter limit of its own waits that long. It asks [withdrawn] before it sends,
+     * because a cancel can come before the caller has the handle.
      */
     fun executeWithin(
         limitMs: Int,
@@ -292,6 +293,7 @@ interface HttpBackend {
         body: ByteArray,
         maxBytes: Int,
         priority: Int,
+        withdrawn: () -> Boolean,
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle = execute(method, url, headers, body, maxBytes, priority, onDone)
 
@@ -339,7 +341,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
         maxBytes: Int,
         priority: Int,
         onDone: (HttpReply) -> Unit,
-    ): HttpCallHandle = executeWithin(0, method, url, headers, body, maxBytes, priority, onDone)
+    ): HttpCallHandle = executeWithin(0, method, url, headers, body, maxBytes, priority, { false }, onDone)
 
     override fun executeWithin(
         limitMs: Int,
@@ -349,6 +351,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
         body: ByteArray,
         maxBytes: Int,
         priority: Int,
+        withdrawn: () -> Boolean,
         onDone: (HttpReply) -> Unit,
     ): HttpCallHandle {
         val cancelled = AtomicBoolean(false)
@@ -356,7 +359,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
         val futureRef = AtomicReference<Future<*>?>(null)
         val task = try {
             pool.submit {
-                val reply = runRequest(limitMs, method, url, headers, body, maxBytes, cancelled, connRef)
+                val reply = runRequest(limitMs, method, url, headers, body, maxBytes, { cancelled.get() || withdrawn() }, connRef)
                 if (!cancelled.get()) {
                     onDone(reply)
                 }
@@ -401,7 +404,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
         headers: List<Pair<String, String>>,
         body: ByteArray,
         maxBytes: Int,
-        cancelled: AtomicBoolean,
+        cancelled: () -> Boolean,
         connRef: AtomicReference<HttpURLConnection?>,
     ): HttpReply {
         var conn: HttpURLConnection? = null
@@ -432,10 +435,10 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
                 conn.doOutput = true
                 conn.setFixedLengthStreamingMode(body.size)
                 // disconnect() can have no effect until outputStream opens the connection.
-                if (cancelled.get()) return cancelledReply()
+                if (cancelled()) return cancelledReply()
                 conn.outputStream.use { it.write(body) }
             }
-            if (cancelled.get()) return cancelledReply()
+            if (cancelled()) return cancelledReply()
             val code = conn.responseCode
             if (code in 300..399 && code != 304) {
                 drainQuietly(conn)
@@ -471,7 +474,7 @@ class PooledUrlConnectionBackend internal constructor(parallelism: Int) : HttpBa
             var total = 0
             stream.use { input ->
                 while (true) {
-                    if (cancelled.get()) return cancelledReply()
+                    if (cancelled()) return cancelledReply()
                     val n = input.read(tmp)
                     if (n <= 0) break
                     total += n
@@ -535,7 +538,9 @@ class HttpTransport(
 ) {
     private class ActiveEntry {
         private var handle: HttpCallHandle? = null
-        private var cancelled = false
+        @Volatile
+        var cancelled = false
+            private set
         private var completed = false
 
         fun install(newHandle: HttpCallHandle): Boolean {
@@ -575,6 +580,8 @@ class HttpTransport(
     @Volatile
     private var backendInstance: HttpBackend? = null
     private val active = ConcurrentHashMap<Long, ActiveEntry>()
+    @Volatile
+    private var closed = false
 
     constructor(backend: HttpBackend, ownsBackend: Boolean) : this({ backend }, ownsBackend) {
         backendInstance = backend
@@ -612,14 +619,16 @@ class HttpTransport(
         } else {
             null
         }
+        val withdrawn = { closed || entry?.cancelled == true }
         val handle = try {
-            backend().executeWithin(limitMs, method, url, headers, body, maxBytes, priority) { reply ->
+            backend().executeWithin(limitMs, method, url, headers, body, maxBytes, priority, withdrawn) { reply ->
                 if (entry != null) {
                     val deliver = entry.complete()
                     active.remove(id, entry)
                     if (!deliver) return@executeWithin
                 }
-                onDone(reply)
+                // Preloads and images have no entry to suppress a reply after shutdown.
+                if (!closed) onDone(reply)
             }
         } catch (t: Throwable) {
             if (entry != null) {
@@ -639,6 +648,7 @@ class HttpTransport(
     }
 
     fun shutdown() {
+        closed = true
         val entries = active.entries.toList()
         for ((id, entry) in entries) {
             active.remove(id, entry)

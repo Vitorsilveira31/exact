@@ -53,9 +53,15 @@ override it with another field or clear it with `refusal none`. Clear the
 default on event streams because they never read an error body. Omit
 `refusal` on `remote X3RS` sources, which stream binary frames.
 
-A nonempty top-level string `reason` always wins, even when `error` holds a
-message. Exact ignores nested values, empty strings and other JSON types.
-If neither field supplies a code, `code` is `"error"` and `reason` is `""`.
+For a code one level down, as in
+`{"error":{"code":"not_available","message":"Sold out."}}`, give the
+[JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) to it: `refusal "/error/code"`.
+A list takes an index, as in `refusal "/errors/0/code"`. Without the leading
+slash, the line names a top-level member.
+
+A nonempty top-level string `reason` always wins, even when the declared field
+holds a message. Exact ignores empty strings and other JSON types. If neither
+supplies a code, `code` is `"error"` and `reason` is `""`.
 
 ## GraphQL through your backend
 

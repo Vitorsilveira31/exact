@@ -211,6 +211,29 @@ fn tab_scrolls_the_focus_into_view() {
 }
 
 #[test]
+fn seeded_a_stop_taller_than_the_page_shows_its_start() {
+    let mut host = boot(
+        r#"component App
+  view
+    scroll height=100
+      button "First" height=30
+      button "Tall" height=300
+      button "Last" height=30
+"#,
+    );
+    let mut offsets = Vec::new();
+    for back in [false, false, false, true] {
+        if back {
+            chord(&mut host, SHIFT, TAB);
+        } else {
+            tab(&mut host);
+        }
+        offsets.push(host.presented().unwrap().scrollers[0].offset);
+    }
+    assert_eq!(offsets, [0., 30., 260., 30.]);
+}
+
+#[test]
 fn keys_type_into_the_focused_field_and_backspace_takes_the_last() {
     let mut host = boot(FORM);
     assert_eq!(tab(&mut host), "name");
@@ -526,4 +549,59 @@ fn computed_shortcuts_ignore_bad_chords_and_keep_the_rest_of_the_list() {
     assert_eq!(text(&host, "log"), "");
     chord(&mut host, CONTROL, S);
     assert_eq!(text(&host, "log"), "save;");
+}
+
+#[test]
+fn typing_stops_at_a_fields_maxlength() {
+    let page = r#"component App
+  state name = ""
+  state inputs = 0
+  action rename(v: string)
+    name = v
+    inputs = inputs + 1
+  view
+    column gap=4 padding=8
+      input value=name input=rename maxlength=3 aria-label="Name" testId="name"
+      input maxlength=3 aria-label="Free" testId="free"
+      input type="number" maxlength=1 aria-label="Count" testId="count"
+      text name testId="shown"
+      text `${inputs}` testId="inputs"
+"#;
+    let mut host = boot(page);
+    focus(&mut host, "name");
+    for code in [H, I, D, S, Z] {
+        strike(&mut host, code);
+    }
+    assert_eq!(text(&host, "shown"), "hid");
+    assert_eq!(
+        text(&host, "inputs"),
+        "3",
+        "a key that does not fit sends no input"
+    );
+    strike(&mut host, BACKSPACE);
+    strike(&mut host, Z);
+    assert_eq!(
+        text(&host, "shown"),
+        "hiz",
+        "a deleted character makes room again"
+    );
+    focus(&mut host, "free");
+    for code in [H, I, D, S] {
+        strike(&mut host, code);
+    }
+    let free = host.find("free").unwrap();
+    assert_eq!(
+        host.field_text(free),
+        "hid",
+        "a field no handler reads keeps the limit too"
+    );
+    focus(&mut host, "count");
+    strike(&mut host, ONE);
+    strike(&mut host, ONE);
+    let count = host.find("count").unwrap();
+    assert_eq!(
+        host.field_text(count),
+        "11",
+        "HTML gives a number field no maxlength"
+    );
 }

@@ -1,0 +1,8 @@
+test "The provider receives both account names and the original user handle":
+  answer call "signalCurrentUserDetails" with { "status": "submitted" }
+  tap "rename"
+  clock settle
+  expect sent signalCurrentUserDetails.0.userId == "AQID"
+  expect sent signalCurrentUserDetails.0.name == "new-login"
+  expect sent signalCurrentUserDetails.0.displayName == "New name"
+  expect text "update" == "submitted"

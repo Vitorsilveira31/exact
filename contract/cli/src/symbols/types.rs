@@ -143,6 +143,9 @@ impl<'a> Resolver<'a> {
     /// A `fn`'s type, its parameters named as declared.
     pub(super) fn fn_typescript(&mut self, name: &str, params: &[Param]) -> Option<String> {
         let (types, result) = self.types.shapes.fns.get(name)?;
+        // The parameters that a run-time dial adds are the last.
+        let (params, hidden): (Vec<_>, Vec<_>) = params.iter().partition(|p| p.is_authored());
+        let types = &types[..types.len() - hidden.len()];
         self.printed(|table, named| {
             let types = (types.iter())
                 .map(|p| inline(table, p, named))

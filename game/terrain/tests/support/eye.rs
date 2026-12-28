@@ -79,7 +79,7 @@ pub fn check(shader: &str, prefix: &str, end: &str) {
     );
     let bytes = run(&src, &input, cameras.len() as u32, points.len() as u32);
     assert_eq!(bytes.len(), cases.len() * 16);
-    for ((lens, world, expected), sample) in cases.into_iter().zip(bytes.chunks_exact(16)) {
+    for ((lens, world, expected), sample) in cases.into_iter().zip(bytes.as_chunks::<16>().0) {
         let f = |i: usize| f32::from_le_bytes(sample[i..i + 4].try_into().unwrap());
         let v = Vec3::new(f(0), f(4), f(8));
         assert!(

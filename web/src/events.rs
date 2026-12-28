@@ -1,6 +1,13 @@
 //! Every generated event has a web disposition. Only reached attachment mechanisms ship.
-use crate::control_emission::{choose, disabled_guard, optional, pick, select_template, RowHooks};
-use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesRow, Plan};
+use crate::control::Inert;
+use crate::control_emission::{
+    choose, disabled_guard, optional, pick, select, select_template, RowHooks,
+};
+use exact_plan::{BindingsRow, EventKind, HandlersRow, NodesId, NodesRow, Plan};
+#[path = "events/selection.rs"]
+mod selection;
+pub(crate) use selection::{selects_formats, selects_source, selects_tables, source_selection};
+pub(crate) use wanted::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carried {
     /// Fixed arguments need no specialization for controls, windows or data flow.
@@ -13,12 +20,17 @@ pub(crate) enum Carried {
     Selection,
     Checked,
     Files,
+    /// The values of a `select multiple`, read before the state sets the selection again.
+    Choices,
     Number,
     Key,
     Scroll,
     Location,
     ImageError,
-    Drag,
+    /// A drop, and whether its target takes only files, only text or both.
+    Drag(DropTokens),
+    /// The `ClipboardEvent` of a paste, with its HTML only where the app reads it.
+    Paste(bool),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Attachment {
@@ -28,8 +40,11 @@ pub(crate) enum Attachment {
     Capture,
     Hover,
     Pointer,
+    /// A pointer event of every pointer, for an action that reads `isPrimary`.
+    EveryPointer,
     Frame,
     Resize,
+    Truncation,
     Edge,
     Intersection,
     Navigation,
@@ -39,6 +54,8 @@ pub(crate) enum Attachment {
     Gesture,
     Reorder,
     Window,
+    /// `copy`, `cut` and `paste` of the focused element, which the document hears.
+    Clipboard,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Lowered {
@@ -53,9 +70,31 @@ pub(crate) enum Disposition {
     Refused(&'static str),
 }
 
+/// As in a browser, a copy or a cut has no data until the action writes the clipboard.
+const COPY_ARGS: &[&str] = &["['',[]]"];
+const COPY_HTML_ARGS: &[&str] = &["['',[],null]"];
+const IMAGE_LOAD_ARGS: &[&str] = &["[e.target.naturalWidth,e.target.naturalHeight]"];
 const POINTER_ARGS: &[&str] = &["pointerPayload(e)"];
 const TEXT_POINTER_ARGS: &[&str] = &["pointerPayload(e,true)"];
 const INTERSECTION_ARGS: &[&str] = &["[e.isIntersecting,e.intersectionRatio]"];
+macro_rules! picked {
+    () => {
+        "e.picked.map(f=>[f.path,f.name,f.type,f.size,f.width??null,f.height??null,f.duration??null])"
+    };
+}
+macro_rules! dragged {
+    ($items:literal) => {
+        concat!(
+            "[e.offsetX,e.offsetY,",
+            picked!(),
+            ",e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,",
+            $items,
+            ",e.dropEffect]"
+        )
+    };
+}
+const DRAG_ARGS: &[&str] = &[dragged!("[]")];
+const DROP_TEXT_ARGS: &[&str] = &[dragged!("e.items")];
 const TRANSFORM_RELEASE_ARGS: &[&str] = &[
     "e.detail[0]",
     "e.detail[1]",
@@ -66,9 +105,11 @@ const TRANSFORM_RELEASE_ARGS: &[&str] = &[
 ];
 const TRANSFORM_GEOMETRY_ARGS: &[&str] =
     &["e.detail[0]", "e.detail[1]", "e.detail[2]", "e.detail[3]"];
+const PINCH_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]", "e.detail[2]"];
 const PAN_RELEASE_ARGS: &[&str] = &["e.detail[0]", "e.detail[1]", "e.detail.slice(2,5)"];
 const MEDIA_TIME_ARGS: &[&str] = &["Number.isFinite(e.target?.currentTime)?e.target.currentTime:0"];
 const MEDIA_DURATION_ARGS: &[&str] = &["Number.isFinite(e.target?.duration)?e.target.duration:0"];
+const MEDIA_RATE_ARGS: &[&str] = &["(e._media??e.target).playbackRate"];
 const MEDIA_ERROR_ARGS: &[&str] = &["e.message??e.mediaError??mediaErrorCode(e.target)"];
 // Dispatch on the handler so the browser inverts the entire transform chain,
 // even when a descendant received the click.
@@ -81,10 +122,15 @@ macro_rules! press_point {
         )
     };
 }
+#[path = "events/wanted.rs"]
+mod wanted;
 
 const MOUSE_ARGS: &[&str] =
     &["[!!e.shiftKey,!!e.ctrlKey,!!e.altKey,!!e.metaKey,e.clientX??0,e.clientY??0,e.detail??0]"];
 pub(crate) const WITHIN: &str = "FocusEvent.within";
+/// What saves a canvas picture on the web, where an app writes no file by path.
+pub(crate) const CANVAS_FILE: &str =
+    "Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives";
 const FOCUS_IDS: &str = "[e.target.id??'',e.relatedTarget?.id||null]";
 
 #[rustfmt::skip]
@@ -94,7 +140,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
     match kind {
         E::Press => Disposition::Lowered(Lowered { dom: "click", inline: true, carried: Carried::Fixed(MOUSE_ARGS), attachment: Attachment::Listener }),
         E::Change => Disposition::Lowered(Lowered { dom: "change", inline: false, carried: Carried::Control, attachment: Attachment::Listener }),
-        E::Hover => Disposition::Lowered(Lowered { dom: "pointerenter", inline: false, carried: Carried::Fixed(&["e.type==='pointerenter'"]), attachment: Attachment::Hover }),
+        E::Hover => Disposition::Lowered(Lowered { dom: "pointerenter", inline: false, carried: Carried::Fixed(&["e.type==='pointerenter'", "hoverBox(e)"]), attachment: Attachment::Hover }),
         E::Focus => Disposition::Lowered(Lowered { dom: "focus", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Blur => Disposition::Lowered(Lowered { dom: "blur", inline: false, carried: Carried::Focus, attachment: Attachment::Listener }),
         E::Key => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
@@ -111,21 +157,24 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Transformrelease => Disposition::Lowered(Lowered { dom: "transformrelease", inline: false, carried: Carried::Fixed(TRANSFORM_RELEASE_ARGS), attachment: Attachment::Gesture }),
         E::Reorderdrop => Disposition::Lowered(Lowered { dom: "reorderdrop", inline: false, carried: Carried::Fixed(&["e.item", "e.before", "[e.from,e.to]"]), attachment: Attachment::Reorder }),
         E::Reachstart => Disposition::Lowered(Lowered { dom: "reachstart", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
+        E::Delete => Disposition::Refused("delete needs its own web delivery mechanism"),
         E::Reachend => Disposition::Lowered(Lowered { dom: "reachend", inline: false, carried: Carried::None, attachment: Attachment::Edge }),
         E::Loadedmetadata => Disposition::Lowered(Lowered { dom: "loadedmetadata", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Durationchange => Disposition::Lowered(Lowered { dom: "durationchange", inline: false, carried: Carried::Fixed(MEDIA_DURATION_ARGS), attachment: Attachment::Media }),
         E::Timeupdate => Disposition::Lowered(Lowered { dom: "timeupdate", inline: false, carried: Carried::Fixed(MEDIA_TIME_ARGS), attachment: Attachment::Media }),
         E::Play => Disposition::Lowered(Lowered { dom: "play", inline: false, carried: Carried::None, attachment: Attachment::Media }),
-        E::Playing => Disposition::Lowered(Lowered { dom: "playing", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Playing => Disposition::Lowered(Lowered { dom: "playing", inline: false, carried: Carried::Fixed(MEDIA_TIME_ARGS), attachment: Attachment::Media }),
         E::Pause => Disposition::Lowered(Lowered { dom: "pause", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Ended => Disposition::Lowered(Lowered { dom: "ended", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Waiting => Disposition::Lowered(Lowered { dom: "waiting", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Seeking => Disposition::Lowered(Lowered { dom: "seeking", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Seeked => Disposition::Lowered(Lowered { dom: "seeked", inline: false, carried: Carried::None, attachment: Attachment::Media }),
-        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Ratechange => Disposition::Lowered(Lowered { dom: "ratechange", inline: false, carried: Carried::Fixed(MEDIA_RATE_ARGS), attachment: Attachment::Media }),
         E::Volumechange => Disposition::Lowered(Lowered { dom: "volumechange", inline: false, carried: Carried::None, attachment: Attachment::Media }),
         E::Error => Disposition::Lowered(Lowered { dom: "error", inline: false, carried: Carried::Fixed(MEDIA_ERROR_ARGS), attachment: Attachment::Media }),
         E::Canplay => Disposition::Lowered(Lowered { dom: "canplay", inline: false, carried: Carried::None, attachment: Attachment::Media }),
+        E::Pinch => Disposition::Lowered(Lowered { dom: "pinch", inline: false, carried: Carried::Fixed(PINCH_ARGS), attachment: Attachment::Gesture }),
+        E::Pinchrelease => Disposition::Lowered(Lowered { dom: "pinchrelease", inline: false, carried: Carried::Fixed(PINCH_ARGS), attachment: Attachment::Gesture }),
         E::Pancancel => Disposition::Lowered(Lowered { dom: "pancancel", inline: false, carried: Carried::None, attachment: Attachment::LayoutPan }),
         E::Pan => Disposition::Lowered(Lowered { dom: "pan", inline: false, carried: Carried::Fixed(&["e.detail[0]", "e.detail[1]"]), attachment: Attachment::LayoutPan }),
         E::Select => Disposition::Lowered(Lowered { dom: "select", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
@@ -135,14 +184,15 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Panrelease => Disposition::Lowered(Lowered { dom: "panrelease", inline: false, carried: Carried::Fixed(PAN_RELEASE_ARGS), attachment: Attachment::LayoutPan }),
         E::Pointerdown => Disposition::Lowered(Lowered { dom: "pointerdown", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointerup => Disposition::Lowered(Lowered { dom: "pointerup", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
+        E::Pointercancel => Disposition::Lowered(Lowered { dom: "pointercancel", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
         E::Pointermove => Disposition::Lowered(Lowered { dom: "pointermove", inline: false, carried: Carried::Fixed(POINTER_ARGS), attachment: Attachment::Pointer }),
-        E::Copy => Disposition::Refused("copy needs its own web delivery mechanism"),
-        E::Cut => Disposition::Refused("cut needs its own web delivery mechanism"),
-        E::Paste => Disposition::Refused("paste reaches no handler on the web yet. Read pasted text with input or change"),
+        E::Copy => Disposition::Lowered(Lowered { dom: "copy", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
+        E::Cut => Disposition::Lowered(Lowered { dom: "cut", inline: false, carried: Carried::Fixed(COPY_ARGS), attachment: Attachment::Clipboard }),
+        E::Paste => Disposition::Lowered(Lowered { dom: "paste", inline: false, carried: Carried::Paste(false), attachment: Attachment::Listener }),
         E::Selectionchange => Disposition::Lowered(Lowered { dom: "selectionchange", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Beforeunload => Disposition::Lowered(Lowered { dom: "beforeunload", inline: false, carried: Carried::None, attachment: Attachment::Window }),
         E::Wheel => Disposition::Lowered(Lowered { dom: "wheel", inline: false, carried: Carried::Fixed(&["wheelPayload(e)"]), attachment: Attachment::Listener }),
-        E::Drop => Disposition::Lowered(Lowered { dom: "drop", inline: false, carried: Carried::Drag, attachment: Attachment::Listener }),
+        E::Drop => Disposition::Lowered(Lowered { dom: "drop", inline: false, carried: Carried::Drag(DropTokens::FILES), attachment: Attachment::Listener }),
         E::Resize => Disposition::Lowered(Lowered { dom: "resize", inline: false, carried: Carried::Fixed(&["e.width", "e.height"]), attachment: Attachment::Resize }),
         E::Seekbackward => Disposition::Refused("seekbackward needs its own web delivery mechanism"),
         E::Seekforward => Disposition::Refused("seekforward needs its own web delivery mechanism"),
@@ -150,6 +200,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Previoustrack => Disposition::Refused("previoustrack needs its own web delivery mechanism"),
         E::Nexttrack => Disposition::Refused("nexttrack needs its own web delivery mechanism"),
         E::Stop => Disposition::Refused("stop needs its own web delivery mechanism"),
+        E::Truncationchange => Disposition::Lowered(Lowered { dom: "truncationchange", inline: false, carried: Carried::Fixed(&["e.truncated"]), attachment: Attachment::Truncation }),
         E::Fullscreenchange => Disposition::Lowered(Lowered { dom: "fullscreenchange", inline: false, carried: Carried::Fixed(&["e.target.getRootNode().fullscreenElement===e.target"]), attachment: Attachment::Listener }),
         E::Keyup => Disposition::Lowered(Lowered { dom: "keyup", inline: false, carried: Carried::Key, attachment: Attachment::Listener }),
         E::Keycapture => Disposition::Lowered(Lowered { dom: "keydown", inline: false, carried: Carried::Key, attachment: Attachment::Capture }),
@@ -160,28 +211,31 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Toggle => Disposition::Lowered(Lowered { dom: "toggle", inline: false, carried: Carried::Fixed(&["[e.oldState,e.newState]"]), attachment: Attachment::Listener }),
         E::Keyboardgeometrychange => Disposition::Refused("keyboardgeometrychange requires a host keyboard geometry source"),
         E::Scrollend => Disposition::Lowered(Lowered { dom: "scrollend", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
-        E::Beforeinput => Disposition::Refused("beforeinput needs its own web delivery mechanism"),
+        E::Scrollsnapchange => Disposition::Lowered(Lowered { dom: "scrollsnapchange", inline: false, carried: Carried::Fixed(&["e.snapped"]), attachment: Attachment::Listener }),
+        E::Beforeinput => Disposition::Lowered(Lowered { dom: "beforeinput", inline: false, carried: Carried::Selection, attachment: Attachment::Listener }),
         E::Midimessage => Disposition::Refused("midimessage needs its own web delivery mechanism"),
         E::Dragstart | E::Dragend => Disposition::Refused("dragstart and dragend need a web transfer source"),
-        E::Dragenter => Disposition::Refused("dragenter needs its own web delivery mechanism"),
-        E::Dragover => Disposition::Refused("dragover needs a web drag source"),
-        E::Dragleave => Disposition::Refused("dragleave needs its own web delivery mechanism"),
+        E::Dragenter => Disposition::Lowered(Lowered { dom: "dragenter", inline: false, carried: Carried::Fixed(DRAG_ARGS), attachment: Attachment::Listener }),
+        E::Dragover => Disposition::Refused("the web does not send dragover. Use dragenter and dragleave to show where a file can be dropped"),
+        E::Dragleave => Disposition::Lowered(Lowered { dom: "dragleave", inline: false, carried: Carried::Fixed(DRAG_ARGS), attachment: Attachment::Listener }),
         E::Currententrychange => Disposition::Refused("currententrychange needs its own web delivery mechanism"),
         E::Navigatesuccess => Disposition::Refused("navigatesuccess needs its own web delivery mechanism"),
         E::Navigateerror => Disposition::Refused("navigateerror needs its own web delivery mechanism"),
-        E::Atompress => Disposition::Refused("atompress needs its own web delivery mechanism"),
+        E::Atompress => Disposition::Lowered(Lowered { dom: "atompress", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Newwindow => Disposition::Refused("newwindow needs its own web delivery mechanism"),
         E::Download => Disposition::Refused("download needs its own web delivery mechanism"),
-        E::Capture => Disposition::Refused("capture needs its own web delivery mechanism"),
+        E::Capture => Disposition::Refused("the web sends no capture event. Call `toBlob` on the canvas in the app's own browser module, and save the blob it gives"),
         E::Userpromptopened => Disposition::Refused("userpromptopened needs its own web delivery mechanism"),
         E::Enterpictureinpicture => Disposition::Lowered(Lowered { dom: "enterpictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Leavepictureinpicture => Disposition::Lowered(Lowered { dom: "leavepictureinpicture", inline: false, carried: Carried::None, attachment: Attachment::Listener }),
         E::Pictureinpictureerror => Disposition::Lowered(Lowered { dom: "pictureinpictureerror", inline: false, carried: Carried::Fixed(&["e.detail"]), attachment: Attachment::Listener }),
         E::Historyswipe => Disposition::Refused("historyswipe needs its own web delivery mechanism"),
         E::Swipeleft => Disposition::Lowered(Lowered { dom: "swipeleft", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
+        E::Compositionstart => Disposition::Lowered(Lowered { dom: "compositionstart", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
-        E::Scrolldragstart => Disposition::Refused("scrolldragstart needs its own web delivery mechanism"),
-        E::Scrolldragend => Disposition::Refused("scrolldragend needs its own web delivery mechanism"),
+        E::Accessibilityfocuschange => Disposition::Refused("The web does not expose screen reader focus to a page. Remove `accessibilityfocuschange` and keep the controls on screen."),
+        E::Scrolldragstart => Disposition::Refused("The web does not send `scrolldragstart`. Use `scroll` for movement and `scrollend` when it stops. Only Android, standalone iOS apps and macOS report the start of a drag."),
+        E::Scrolldragend => Disposition::Refused("The web does not send `scrolldragend`. Use `scrollend` when movement stops, including momentum. Only Android, standalone iOS apps and macOS report release or cancellation."),
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),
         E::Longpress => Disposition::Lowered(Lowered { dom: "longpress", inline: false, carried: Carried::None, attachment: Attachment::Gesture }),
     }
@@ -190,16 +244,8 @@ pub(crate) fn admit(kind: EventKind) -> Result<Lowered, String> {
     admit_for(kind, false)
 }
 pub(crate) fn admit_for(kind: EventKind, window: bool) -> Result<Lowered, String> {
-    if !window {
-        match kind {
-            EventKind::Reachstart => {
-                return Err("reachstart needs an admitted windowed list with keyed rows".into())
-            }
-            EventKind::Intersect => {
-                return Err("intersect needs a row inside an admitted windowed list".into())
-            }
-            _ => {}
-        }
+    if kind == EventKind::Reachstart && !window {
+        return Err("reachstart needs an admitted windowed list with keyed rows".into());
     }
     match disposition(kind) {
         Disposition::Lowered(row) => Ok(row),
@@ -211,6 +257,7 @@ pub(crate) fn on_control(mut row: Lowered, kind: &str) -> Lowered {
         row.carried = match kind {
             "checkbox" => Carried::Checked,
             "file" => Carried::Files,
+            "select multiple" => Carried::Choices,
             "range" => Carried::Number,
             _ => Carried::Text,
         };
@@ -222,6 +269,113 @@ pub(crate) fn on_text(plan: &Plan, mut row: Lowered) -> Lowered {
         row.carried = Carried::Fixed(TEXT_POINTER_ARGS);
     }
     row
+}
+/// Whether a file over the element can be over an element with `drop`.
+fn meets_drop(plan: &Plan, id: NodesId) -> bool {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    let around = mounts.ancestors(&plan.node(id));
+    plan.nodes.iter().enumerate().any(|(site, node)| {
+        let target = NodesId(site as u32);
+        node.handlers
+            .iter()
+            .any(|h| plan.handler(h).event == EventKind::Drop)
+            && (target == id || around.contains(&target) || mounts.ancestors(&node).contains(&id))
+    })
+}
+
+fn is_field(node: &NodesRow) -> bool {
+    node.node_type == exact_kernel_style::NodeType::TextInput as u8
+}
+
+/// Whether the focus can be on the element, or inside it outside a field, which keeps the
+/// clipboard for itself.
+fn takes_focus(plan: &Plan, id: NodesId) -> bool {
+    use exact_kernel_style::NodeType::{Control, Pressable};
+    let stops = |node: &NodesRow| {
+        !is_field(node)
+            && ([Control as u8, Pressable as u8].contains(&node.node_type)
+                || exact_core_plan::binds_focus_or_link(plan, node))
+    };
+    if is_field(&plan.node(id)) {
+        return false;
+    }
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts = exact_core_plan::Mounts::new(plan, &mut index);
+    stops(&plan.node(id))
+        || (plan.nodes.iter()).any(|node| stops(&node) && mounts.ancestors(&node).contains(&id))
+}
+
+/// Whether the document hears `paste` for an element that is no field.
+pub(crate) fn pastes_outside(plan: &Plan) -> bool {
+    (plan.handlers.iter()).any(|h| h.event == EventKind::Paste)
+        && (plan.nodes.iter())
+            .any(|node| !is_field(&node) && handles(plan, &node, EventKind::Paste))
+}
+
+/// An event that only some elements can hear, or whose record depends on the plan.
+pub(crate) fn on_node(
+    plan: &Plan,
+    id: NodesId,
+    kind: EventKind,
+    mut row: Lowered,
+) -> Result<Lowered, String> {
+    let node = plan.node(id);
+    let html = || exact_core_plan::paste_html_required(plan);
+    if kind == EventKind::Paste {
+        row.carried = Carried::Paste(html());
+        if !exact_core_plan::hears_paste(plan, &node) {
+            if !takes_focus(plan, id) {
+                return Err("paste needs a `textarea`, a one-line text `input` or an element that takes the focus. Add `tabindex=0` to a grid or a canvas. Password, search and `multiple` inputs keep the browser's paste".into());
+            }
+            row.attachment = Attachment::Clipboard;
+        }
+    }
+    if row.attachment == Attachment::Pointer
+        && (node.handlers.iter())
+            .map(|id| plan.handler(id))
+            .any(|h| h.event == kind && plan.reads_primary(h))
+    {
+        row.attachment = Attachment::EveryPointer;
+    }
+    if kind == EventKind::Copy {
+        if !is_field(&node) && !takes_focus(plan, id) {
+            return Err(
+                "copy needs a text field or an element that takes the focus. Add `tabindex=0`"
+                    .into(),
+            );
+        }
+    }
+    if kind == EventKind::Cut && !takes_focus(plan, id) {
+        return Err("cut needs an element that takes the focus. Add `tabindex=0` to a grid or a canvas. A field keeps the browser's cut: read its `input`, or its `beforeinput` to cancel the cut".into());
+    }
+    if matches!(kind, EventKind::Copy | EventKind::Cut) && html() {
+        row.carried = Carried::Fixed(COPY_HTML_ARGS);
+    }
+    if kind == EventKind::Error && exact_core_plan::takes_folder(plan, &node) {
+        row.attachment = Attachment::Listener;
+        row.carried = Carried::Fixed(&["e.message"]);
+    } else if kind == EventKind::Error
+        && (exact_core_plan::file_input(plan, &node) || handles(plan, &node, EventKind::Drop))
+    {
+        return Err("the web copies no files for a file input or drop, so it reports no `error` for either. Remove `error` here and report a failed read where the app's web module reads the files".into());
+    }
+    if kind == EventKind::Load && node.node_type == exact_kernel_style::NodeType::Image as u8 {
+        row.carried = Carried::Fixed(IMAGE_LOAD_ARGS);
+    }
+    if kind == EventKind::Drop {
+        row.carried = Carried::Drag(DropTokens::on(plan, &node));
+        if let Some(why) = drops::refused(plan, &node) {
+            return Err(why);
+        }
+    }
+    if drags(&[kind]) && !meets_drop(plan, id) {
+        return Err(format!(
+            "{} needs a `drop` action on this element, around it or inside it",
+            row.dom
+        ));
+    }
+    Ok(row)
 }
 pub(crate) fn extended(kind: EventKind) -> bool {
     matches!(
@@ -323,12 +477,37 @@ pub(crate) fn parameters(
         };
         return Ok((String::new(), capture));
     }
+    let last = plan.action(h.action).params.iter().last();
+    if count == 1 && last.is_some_and(|p| plan.is_text_range(plan.param(p).ty)) {
+        let value = crate::text_ranges::PAYLOAD;
+        return Ok((format!("const p{authored}={value};"), String::new()));
+    }
     let offsets = count > 0 && plan.reads_mouse_offsets(h);
+    let record = match h.event {
+        EventKind::Press => "MouseEvent",
+        kind if keyboard(kind) => "KeyboardEvent",
+        _ => "",
+    };
+    let extra = optional_fields(plan, record);
     let prefix = arguments(row, count, window, offsets)?
         .iter()
         .enumerate()
-        .map(|(i, v)| format!("const p{}={v};", authored + i))
-        .collect();
+        .map(
+            |(i, v)| match v.strip_suffix(']').filter(|_| !extra.is_empty()) {
+                // Without a reader of the local point, its two places are empty.
+                Some(fields) => {
+                    let point = pick(record == "MouseEvent" && !offsets, ",0,0");
+                    format!("const p{}={fields}{point}{extra}];", authored + i)
+                }
+                None => format!("const p{}={v};", authored + i),
+            },
+        )
+        .collect::<String>();
+    let prefix = if exact_core_plan::relative_paths(plan) {
+        prefix.replace("f.duration??null", "f.duration??null,f.relativePath??''")
+    } else {
+        prefix
+    };
     Ok((prefix, String::new()))
 }
 
@@ -355,7 +534,8 @@ pub(crate) fn arguments(
         Carried::None => &[],
         Carried::Location => &["e.location"],
         Carried::Text => &[crate::control_emission::PAYLOAD, INPUT_DETAIL],
-        Carried::Files => &["e.picked.map(f=>[f.path,f.name,f.type,f.size,f.width??null,f.height??null,f.duration??null])"],
+        Carried::Files => &[picked!()],
+        Carried::Choices => &["e.values", INPUT_DETAIL],
         Carried::Checked => &[crate::control_emission::CHECKED, INPUT_DETAIL],
         Carried::Number => &[crate::control_emission::NUMBER, INPUT_DETAIL],
         Carried::Control => &[crate::control_emission::CONTROL, INPUT_DETAIL],
@@ -364,7 +544,10 @@ pub(crate) fn arguments(
             "[e.key,e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.code,e.repeat,!!(e.isComposing||e.keyCode===229)]",
         ],
         Carried::ImageError => &["'error'"],
-        Carried::Drag => &["[e.offsetX,e.offsetY,e.picked.map(f=>f.path),e.shiftKey,e.ctrlKey,e.altKey,e.metaKey,e.clientX,e.clientY,e.types,[]]"],
+        Carried::Drag(tokens) if tokens.text => DROP_TEXT_ARGS,
+        Carried::Drag(_) => DRAG_ARGS,
+        Carried::Paste(false) => &[concat!("[e.text,", picked!(), "]")],
+        Carried::Paste(true) => &[concat!("[e.text,", picked!(), ",e.html]")],
         Carried::Scroll if window && count == 3 => &[
             "e.target.scrollLeft",
             "e.target.scrollTop",
@@ -385,14 +568,35 @@ pub(crate) fn arguments(
 }
 
 pub(crate) fn event_field(kind: EventKind) -> String {
+    attached_field(admit_for(kind, true).expect("admission checked the event row"))
+}
+
+/// The field of a handler on this element, which can decide how the event is heard.
+pub(crate) fn node_field(plan: &Plan, id: NodesId, kind: EventKind) -> String {
     let row = admit_for(kind, true).expect("admission checked the event row");
+    attached_field(on_node(plan, id, kind, row).unwrap_or(row))
+}
+
+fn attached_field(row: Lowered) -> String {
     format!(
         ",event:{}",
         serde_json::json!([row.dom, format!("{:?}", row.attachment)])
     )
 }
+#[path = "drops.rs"]
+pub(crate) mod drops;
 #[path = "reach.rs"]
 pub(crate) mod reach;
+use drops::DropTokens;
+/// Keeps an event from the elements around its handler. They hear a press and its end too, unless
+/// the action calls `stopPropagation()`.
+pub(crate) fn stop(kind: EventKind) -> &'static str {
+    let passes = matches!(
+        kind,
+        EventKind::Pointerdown | EventKind::Pointerup | EventKind::Pointercancel
+    );
+    pick(!passes, "e.stopPropagation();")
+}
 pub(crate) fn handles(plan: &Plan, node: &NodesRow, kind: EventKind) -> bool {
     node.handlers
         .iter()
@@ -411,134 +615,27 @@ pub(crate) fn extended_events(
         EventKind::Submit,
         EventKind::Select,
         EventKind::Selectionchange,
+        EventKind::Compositionstart,
         EventKind::Compositionend,
+        EventKind::Beforeinput,
+        EventKind::Copy,
+        EventKind::Cut,
+        EventKind::Paste,
+        EventKind::Dragenter,
+        EventKind::Dragleave,
         EventKind::Fullscreenchange,
         EventKind::Wheel,
         EventKind::Resize,
+        EventKind::Truncationchange,
+        EventKind::Intersect,
         EventKind::Pointerdown,
         EventKind::Pointermove,
         EventKind::Pointerup,
+        EventKind::Pointercancel,
     ];
     nodes.any(|n| n.handlers.len > 1) || events.any(|event| EXTENDED.contains(&event))
 }
-pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
-    plan.handlers.iter().map(|handler| handler.event).collect()
-}
-/// The names of the media events that the document sends to `node`. The events of a native view
-/// and of a canvas come from their modules.
-pub(crate) fn media(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {
-    use exact_kernel_style::NodeType::{Canvas, NativeView};
-    if [NativeView as u8, Canvas as u8].contains(&node.node_type) {
-        return vec![];
-    }
-    node.handlers
-        .iter()
-        .filter_map(|id| admit_for(plan.handler(id).event, true).ok())
-        .filter(|row| row.attachment == Attachment::Media)
-        .map(|row| row.dom)
-        .collect()
-}
 
-pub(crate) fn source_selection(plan: &Plan, node: &NodesRow) -> bool {
-    use exact_kernel_style::NodeType;
-    node.node_type != NodeType::Text as u8
-        && node.node_type != NodeType::TextInput as u8
-        && handles(plan, node, EventKind::Selectionchange)
-        && node
-            .bindings
-            .iter()
-            .any(|id| dataset_mentions(plan, &plan.binding(id), "markdown-source"))
-}
-
-pub(crate) fn selects_source(plan: &Plan) -> bool {
-    plan.handlers
-        .iter()
-        .any(|h| h.event == EventKind::Selectionchange)
-        && plan.nodes.iter().any(|node| source_selection(plan, &node))
-}
-
-pub(crate) fn dataset(binding: &BindingsRow) -> bool {
-    binding.kind == exact_plan::BindingKind::Prop
-        && binding.id == exact_kernel_style::PropId::Dataset as u16
-}
-
-pub(crate) fn dataset_mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
-    dataset(binding) && mentions(plan, binding, word)
-}
-
-pub(crate) fn mentions(plan: &Plan, binding: &BindingsRow, word: &str) -> bool {
-    exact_plan::bytecode::instructions(plan.code(binding.expr)).any(|ins| {
-        ins.is_ok_and(|i| {
-            i.op == exact_plan::Opcode::Str && plan.str(exact_plan::StrId(i.args[0] as u32)) == word
-        })
-    })
-}
-
-pub(crate) fn layout_pan(plan: &Plan) -> bool {
-    let has = |kind| plan.handlers.iter().any(|h| h.event == kind);
-    has(EventKind::Pan)
-        || (has(EventKind::Panrelease)
-            && plan.nodes.iter().any(|node| {
-                handles(plan, &node, EventKind::Panrelease)
-                    && !exact_core_plan::presentation::has_gesture(plan, &node)
-            }))
-}
-pub(crate) fn keyboard(kind: EventKind) -> bool {
-    matches!(
-        kind,
-        EventKind::Key | EventKind::Keyup | EventKind::Keycapture
-    )
-}
-
-/// Capture before activation can move the handler. A child may have its own role.
-pub(crate) fn hold_point(offsets: bool) -> String {
-    optional(offsets, || {
-        let point = press_point!("h");
-        format!(
-            "if(e.detail){{const h=e.target.closest?.('[data-exact-point]');if(h)e._point={point};}}"
-        )
-    })
-}
-
-pub(crate) fn replay_click(mouse: bool, offsets: bool) -> &'static str {
-    if offsets {
-        return "dispatchEvent(Object.assign(new MouseEvent('click',e),{_point:e._point}))";
-    }
-    choose(mouse, "dispatchEvent(new MouseEvent('click',e))", "click()")
-}
-
-pub(crate) fn menu_record(plan: &Plan, handler: &HandlersRow) -> bool {
-    handler.event == EventKind::Contextmenu
-        && plan.action(handler.action).params.len > handler.args.len
-}
-
-pub(crate) fn key_record(plan: &Plan, handler: &HandlersRow) -> bool {
-    keyboard(handler.event) && plan.action(handler.action).params.len > handler.args.len + 1
-}
-
-pub(crate) fn modal_keys(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| keyboard(h.event))
-        && plan.bindings.iter().any(|b| {
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel_style::PropId::SemanticTag as u16
-                && mentions(plan, &b, "dialog")
-        })
-}
-
-pub(crate) fn root_capture(plan: &Plan) -> bool {
-    let capture = EventKind::Keycapture;
-    plan.handlers.iter().any(|h| h.event == capture)
-        && plan
-            .nodes
-            .iter()
-            .any(|n| n.parent.is_none() && handles(plan, &n, capture))
-}
-
-pub(crate) const ROOT_CAPTURE: &str = "if(row.event[1]==='Capture')n._keyCapture=run;";
-
-pub(crate) fn hover(plan: &Plan) -> bool {
-    plan.handlers.iter().any(|h| h.event == EventKind::Hover)
-}
 pub(crate) fn refresh_style(plan: &Plan, css: &mut String) {
     css.push_if(plan.handlers.iter().any(|h| h.event == EventKind::Refresh), "[data-exact-pull]{overscroll-behavior-y:contain}[data-exact-pull=ready],[data-exact-refreshing=true]{box-shadow:inset 0 3px currentColor}");
 }
@@ -559,6 +656,8 @@ pub(crate) fn runtime_for_plan(
     early: String,
     press_keys: bool,
     fieldset: bool,
+    popover_toggles: bool,
+    inert: Inert,
 ) -> String {
     runtime_for(
         &kinds(plan),
@@ -573,12 +672,30 @@ pub(crate) fn runtime_for_plan(
             bound_dialog: contract::binds_dialog(plan),
             press_keys,
             layout_pan: layout_pan(plan),
+            inert,
+            popover_toggles,
+            swipe_toggles: exact_core_plan::swipes::has_swipe_toggles(plan),
+            pan_start: pan_start(plan),
+            pan_switch: pan_switch(plan),
             fieldset,
             source_selection: selects_source(plan),
+            formats: selects_formats(plan),
+            choices: chooses_several(plan),
+            field_press: presses_field(plan),
+            tables: selects_tables(plan),
+            ranges: crate::text_ranges::commits(plan),
             menu_pointer: plan.handlers.iter().any(|h| menu_record(plan, &h)),
             character: plan.names_character(),
+            primary: plan.names_primary(),
+            pointer_fields: optional_fields(plan, "PointerEvent"),
+            every_pointer: plan.handlers.iter().any(|h| plan.reads_primary(h)),
+            paste_outside: pastes_outside(plan),
+            drag_record: drag_record(plan),
+            drop_tokens: DropTokens::of(plan),
+            hover_record: hover_record(plan),
+            paste_html: exact_core_plan::paste_html_required(plan),
             early_media: early,
-            page_events: crate::page_scroll::events(plan),
+            page_events: crate::page_scroll::events(plan, false, false),
             settle_cancelled_input: plan.router.is_none(),
             ..RowHooks::plain()
         },
@@ -619,13 +736,28 @@ fn runtime_for(
     removal.push_if(kinds.contains(&EventKind::Wheel), include_str!("wheel.js"));
     let resize = kinds.contains(&EventKind::Resize);
     removal.push_if(resize, include_str!("resize.js"));
+    let truncation = kinds.contains(&EventKind::Truncationchange);
+    if truncation {
+        removal.push_str(&compact_script(include_str!("truncation.js")));
+    }
+    let intersect = kinds.contains(&EventKind::Intersect);
+    if intersect {
+        let intersect = include_str!("intersect.js");
+        let intersect = select_template(intersect, "windows", hooks.window_rows);
+        removal.push_str(&compact_script(&intersect));
+    }
     if pointers || (hooks.menu_pointer && kinds.contains(&EventKind::Contextmenu)) {
-        let owner = pick(pointers, "e.currentTarget===window?activePointer.node:");
+        let owner = pick(pointers, "pointerOwner??");
         let payload = include_str!("pointer-payload.js").replace("/*pointer.owner*/", owner);
-        removal.push_str(&select_template(&payload, "character", hooks.character));
+        let payload = select_template(&payload, "character", hooks.character);
+        let payload = select_template(&payload, "primary", hooks.primary);
+        removal.push_str(&payload.replace("/*optional*/", &hooks.pointer_fields));
         removal.push_if(hooks.character, include_str!("character-range.js"));
     }
-    removal.push_if(pointers, include_str!("pointer.js"));
+    if pointers {
+        let script = select_template(include_str!("pointer.js"), "every", hooks.every_pointer);
+        removal.push_str(&compact_script(&script));
+    }
     let ownership = retire && (routed || owned);
     if ownership {
         removal.push_str(if routed {
@@ -674,7 +806,9 @@ fn runtime_for(
             (true, false) => "retireHover(node);",
             _ => "",
         };
-        let unobserve = if resize { "retireResize(node);" } else { "" };
+        let unobserve = pick(resize, "retireResize(node);");
+        let uncut = pick(truncation, "retireCut(node);");
+        let unseen = pick(intersect, "retireIntersection(node);");
         let unlisten = if window { "node._offWindow?.();" } else { "" };
         let clear_end = pick(
             kinds.contains(&EventKind::Compositionend),
@@ -684,7 +818,7 @@ fn runtime_for(
             ownership && picture_lifecycle(kinds),
             "if(node.localName==='video')node._pictureOwner=retireOwner();",
         );
-        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
+        removal.push_str(&format!("function retireEvents(node){{node._retired=true;{clear_end}{picture}{focus}{release}{pointer}{unobserve}{uncut}{unseen}{unlisten}for(const child of node.children??node._slots.values())retireEvents(child);}}"));
     }
     if attachments.is_empty() {
         return removal;
@@ -742,7 +876,13 @@ fn runtime_for(
             kinds.contains(&EventKind::Reachstart),
             hooks.window_margin.0,
             hooks.window_margin.1,
+            hooks.exits,
         );
+        let edge = if hooks.window_across {
+            reach::across(&edge)
+        } else {
+            edge
+        };
         out = edge + &out;
         out.push_str("if(row.event[1]==='Edge'){");
         out.push_if(multi, "n._eventRun=row.press;");
@@ -860,34 +1000,70 @@ fn runtime_for(
         out.push_str(INPUT_END);
     }
     out.push_if(hooks.route_blur && kinds.contains(&EventKind::Blur), "if(row.event[0]==='blur'){n.addEventListener('blur',e=>e.isTrusted?routeFieldEvent(e,run):run(e),row.event[1]==='Capture');return;}");
+    let starts = kinds.contains(&EventKind::Compositionstart);
     if kinds.contains(&EventKind::Compositionend) {
         // Managed fields can deliver inside finish, before releasing a held write.
-        out.push_str(&crate::control_emission::owned(
-            "if(row.event[0]==='compositionend'){\
-             const end=e=>{if(!n._composition)return;\
-             n._composition=null;run({target:{value:n.value},data:e.data,stopPropagation:()=>e.stopPropagation()});};\
-             n.addEventListener('compositionstart',()=>{n._composition={end}});\
-             n.addEventListener('focusout',()=>{if(!document.hidden)n._composition=null;});\
-             n.addEventListener('compositionend',end);return;}",
-        ));
+        // An app that hears the start always hears the end.
+        let lost = choose(
+            starts,
+            crate::control_emission::LOST_END,
+            "n._composition=null",
+        );
+        // `run` drops the events of a field that the app has disabled since the start.
+        let deliver = if starts {
+            format!(
+                "(n._starts?e=>{{if(r.isConnected&&r.contains(n)&&!n._retired){call}?.(e)}}:run)"
+            )
+        } else {
+            "run".to_owned()
+        };
+        out.push_str(&crate::control_emission::owned(&format!(
+            "if(row.event[0]==='compositionend'){{\
+             const end=e=>{{if(!n._composition)return;\
+             n._composition=null;{deliver}({{target:{{value:n.value}},data:e.data,stopPropagation:()=>e.stopPropagation()}});}};\
+             {early}n.addEventListener('compositionstart',()=>{{n._composition={{end}}}});\
+             n.addEventListener('focusout',()=>{{if(!document.hidden){lost};}});\
+             n.addEventListener('compositionend',end);return;}}",
+            early = pick(starts, "if(n._began)n._composition={end};"),
+        )));
+    }
+    if starts {
+        out.push_str(&crate::control_emission::owned(&compact_script(
+            include_str!("composition-start.js"),
+        )));
+    }
+    if hooks.choices {
+        removal.push_str(&compact_script(include_str!("choices.js")));
+        out.push_str(
+            "if(row.event[0]==='change'&&n.type==='select-multiple'){attachChoices(n,run);return;}",
+        );
     }
     let selects = kinds.contains(&EventKind::Selectionchange) || kinds.contains(&EventKind::Select);
     if selects {
         removal.push_if(hooks.source_selection, include_str!("source-selection.js"));
-        removal.push_str(&select_template(
+        let selection = select_template(
             include_str!("selection.js"),
             "source",
             hooks.source_selection,
-        ));
+        );
+        let selection = select_template(&selection, "range", hooks.ranges);
+        removal.push_str(&select_template(&selection, "formats", hooks.formats));
         out.push_str("if(row.event[0]==='selectionchange'||row.event[0]==='select'){attachSelection(n,row.event[0],run);return;}");
     }
-    removal.push_if(
-        selects || hooks.character,
-        include_str!("reader-selection.js"),
-    );
+    if selects || hooks.character {
+        removal.push_str(&select_template(
+            include_str!("reader-selection.js"),
+            "tables",
+            hooks.tables,
+        ));
+    }
     out.push_if(
         resize,
         "if(row.event[1]==='Resize'){observeElement(n,run);return;}",
+    );
+    out.push_if(
+        truncation,
+        "if(row.event[1]==='Truncation'){observeCut(n,run);return;}",
     );
     if kinds.contains(&EventKind::Close) {
         out.push_str("if(row.event[0]==='close'){");
@@ -898,17 +1074,36 @@ fn runtime_for(
         }
         out.push_str("return;}");
     }
-    if !hooks.page_events.is_empty() {
-        removal.push_str(&hooks.page_events);
-        out.push_str("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&n.hasAttribute('data-exact-scroll-document'))attachPage(n,row.event[0],run);");
+    if let Some((script, taken)) = &hooks.page_events {
+        removal.push_str(script);
+        out.push_str(&format!("if((row.event[0]==='scroll'||row.event[0]==='scrollend')&&({taken}))attachPage(n,row.event[0],run);"));
     }
+    // A row that left the page hears that it closed, so its script takes the action itself.
+    out.push_if(
+        hooks.swipe_toggles,
+        &format!("if(row.event[0]==='toggle'&&n.hasAttribute('data-exact-swipe')){{n._swiped=()=>{call};return;}}"),
+    );
     if kinds.contains(&EventKind::Scrollend) {
         // Deliver the last coalesced scroll offset before the end event.
-        out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>requestAnimationFrame(()=>run(e)));return;}");
+        out.push_str("if(row.event[0]==='scrollend'){n.addEventListener('scrollend',e=>{requestAnimationFrame(()=>run(e))");
+        out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
+        out.push_str("});return;}");
+    }
+    if kinds.contains(&EventKind::Scrollsnapchange) {
+        removal.push_str(&compact_script(include_str!("snap-change.js")));
+        out.push_str("if(row.event[0]==='scrollsnapchange'){attachSnap(n,run);return;}");
     }
     if kinds.contains(&EventKind::Refresh) {
         removal.push_str(include_str!("refresh.js"));
         out.push_str("if(row.event[0]==='refresh'){attachRefresh(n,run);return;}");
+    }
+    if kinds.contains(&EventKind::Atompress) {
+        removal.push_str(&compact_script(&select_template(
+            include_str!("atom-press.js"),
+            "field",
+            hooks.field_press,
+        )));
+        out.push_str("if(row.event[0]==='atompress'){attachAtomPress(n,run);return;}");
     }
     if has(Attachment::Frame) {
         out.push_str("if(row.event[1]==='Frame'){");
@@ -917,24 +1112,87 @@ fn runtime_for(
         out.push_if(hooks.after_scroll, ";viewportAfterScroll()");
         out.push_str("},{passive:true});return;}");
     }
-    out.push_if(
-        pointers,
-        "if(row.event[1]==='Pointer'){attachPointer(n,row.event[0],run);return;}",
-    );
+    if pointers {
+        out.push_str(choose(
+            hooks.every_pointer,
+            "if(/Pointer$/.test(row.event[1])){attachPointer(n,row.event[0],run,row.event[1]!=='Pointer');return;}",
+            "if(row.event[1]==='Pointer'){attachPointer(n,row.event[0],run);return;}",
+        ));
+    }
     if window {
         // A detached document can miss the row retirement walk.
         out.push_str("if(row.event[1]==='Window'){const type=row.event[0],h=e=>n.isConnected?run(e):n._offWindow();n._offWindow=()=>removeEventListener(type,h);addEventListener(type,h);return;}");
     }
+    // Capture runs before the listener of the Markdown editor, which still needs the event.
+    out.push_if(
+        kinds.contains(&EventKind::Beforeinput),
+        "if(row.event[0]==='beforeinput'){n.addEventListener('beforeinput',raw=>run({target:n,raw,preventDefault:()=>raw.preventDefault(),stopPropagation(){}}),true);return;}",
+    );
+    let pastes = kinds.contains(&EventKind::Paste);
+    let outside = pastes && hooks.paste_outside;
+    let copies = kinds.contains(&EventKind::Copy);
+    let cuts = kinds.contains(&EventKind::Cut);
+    if outside || copies || cuts {
+        let parts = [
+            ("text", copies || cuts),
+            ("copy", copies),
+            ("cut", cuts),
+            ("paste", outside),
+        ];
+        removal.push_str(&compact_script(&select(
+            include_str!("clipboard.js"),
+            &parts,
+        )));
+        let read = choose(
+            outside,
+            "row.event[0]==='paste'?readPaste(n,run):run",
+            "run",
+        );
+        out.push_str(&format!(
+            "if(row.event[1]==='Clipboard'){{(n._clipboard??={{}})[row.event[0]]={read};return;}}"
+        ));
+    }
+    if pastes {
+        let script = select_template(include_str!("paste.js"), "clipboard", outside);
+        removal.push_str(&compact_script(&select_template(
+            &script,
+            "html",
+            hooks.paste_html,
+        )));
+        out.push_str("if(row.event[0]==='paste'){attachPaste(n,run);return;}");
+    }
+    let drag = drags(kinds);
+    removal.push_str(
+        &hooks
+            .drop_tokens
+            .scripts(hooks.drag_record, drag, hooks.inert),
+    );
+    if drag {
+        out.push_str("if(row.event[0]==='dragenter'||row.event[0]==='dragleave'){(n._drag??={})[row.event[0]]=run;return;}");
+    }
     if kinds.contains(&EventKind::Drop) {
         // During dragover the browser exposes the types but protects the files.
-        out.push_str("if(row.event[0]==='drop'){n.addEventListener('dragover',e=>{if(e.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(e.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}");
+        out.push_str("if(row.event[0]==='drop'){");
+        out.push_if(drag, "(n._drag??={}).drop=true;");
+        let listen = if hooks.drop_tokens.listed {
+            "const takes=e=>OPEN(e._drop??=n)===n&&e.dataTransfer&&dropFits(e,n);n.addEventListener('dragover',e=>{if(takes(e))e.preventDefault()});n.addEventListener('drop',e=>{if(takes(e)){e.preventDefault();run(e)}});return;}"
+        } else {
+            "n.addEventListener('dragover',e=>{if(OPENe.dataTransfer?.types.includes('Files'))e.preventDefault()});n.addEventListener('drop',e=>{if(OPENe.dataTransfer?.files.length){e.preventDefault();run(e)}});return;}"
+        };
+        // A drag over an open dialog also passes the inert targets around the dialog.
+        let open = match hooks.inert {
+            Inert::Ancestors => String::new(),
+            inert => format!("!{}&&", inert.blocks("n")),
+        };
+        out.push_str(&listen.replace("OPEN", &open));
     }
     out.push_if(
-        kinds.contains(&EventKind::Intersect),
-        "if(row.event[1]==='Intersection'){windowObserveIntersection(n,run);return;}",
+        intersect,
+        "if(row.event[1]==='Intersection'){observeIntersection(n,run);return;}",
     );
     if hover {
         removal.push_str(include_str!("hover.js"));
+        removal.push_if(hooks.hover_record, include_str!("hover-box.js"));
         out.push_str(&format!("if(row.event[1]==='Hover'){{const deliver=e=>{call}?.call(n,e),sample=e=>queueHover(n,deliver,e);n.addEventListener(row.event[0],sample);n.addEventListener('pointerleave',sample);return;}}"));
     }
     removal.push_if(
@@ -942,22 +1200,29 @@ fn runtime_for(
         include_str!("drag-velocity.js"),
     );
     if hooks.layout_pan {
-        removal.push_str(&disabled_guard(
-            include_str!("layout-pan.js"),
-            hooks.fieldset,
-        ));
+        if hooks.pan_start {
+            removal.push_str(&compact_script(include_str!("pan-start.js")));
+        }
+        let pan = disabled_guard(include_str!("layout-pan.js"), hooks.fieldset);
+        let parts = [("start", hooks.pan_start), ("switch", hooks.pan_switch)];
+        removal.push_str(&hooks.inert.guard(&select(&pan, &parts)));
         out.push_str("if(row.event[1]==='LayoutPan'){const type=row.event[0];if(type==='panrelease'&&n.dataset.exactGesture!==undefined)n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});else attachLayoutPan(n,type,run);return;}");
     } else if kinds.contains(&EventKind::Panrelease) {
         out.push_str("if(row.event[1]==='LayoutPan'){n.$panrelease=(...detail)=>run({detail,stopPropagation(){}});return;}");
     }
     if kinds.contains(&EventKind::Heightrelease) {
-        removal.push_str(&disabled_guard(
-            include_str!("height-drag.js"),
-            hooks.fieldset,
-        ));
+        let drag = disabled_guard(include_str!("height-drag.js"), hooks.fieldset);
+        removal.push_str(&hooks.inert.guard(&drag));
         out.push_str("if(row.event[1]==='HeightDrag'){if(n.dataset.exactGesture!==undefined){n.$heightrelease=(h,v)=>run({stopPropagation(){},height:h,velocity:v});return;}attachHeightDrag(n,run);return;}");
     }
-    out.push_if(has(Attachment::Gesture) || has(Attachment::Reorder), "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='transformgeometry')n.$tgeometry=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='heightrelease')n.$heightrelease=h;return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}");
+    let gestures = has(Attachment::Gesture) || has(Attachment::Reorder);
+    out.push_if(gestures, "if(row.event[1]==='Gesture'){const k=row.event[0];const h=(...a)=>run({stopPropagation(){},detail:a,target:a[0],velocity:a[1],height:a[0]});if(k==='swiperight')n.$swipe=h;else if(k==='swipeleft')n.$swipeleft=h;else if(k==='detentrelease')n.$detentrelease=h;else if(k==='transformrelease')n.$trelease=h;else if(k==='transformgeometry')n.$tgeometry=h;else if(k==='dblclick')n.$dblclick=h;else if(k==='longpress')n.$longpress=h;else if(k==='heightrelease')n.$heightrelease=h;");
+    let pinches = kinds.contains(&EventKind::Pinch) || kinds.contains(&EventKind::Pinchrelease);
+    out.push_if(
+        pinches,
+        "else if(k==='pinch'||k==='pinchrelease')n['$'+k]=h;",
+    );
+    out.push_if(gestures, "return;}if(row.event[1]==='Reorder'){n.$reorderdrop=(item,before,ev)=>run({stopPropagation(){},item,before,from:ev?.from??'',to:ev?.to??''});return;}");
     if hooks.root_capture && has(Attachment::Capture) {
         // Rows can attach before insertion. Check the current children at dispatch
         // so a removed row never leaves a listener on the document.
@@ -972,6 +1237,24 @@ fn runtime_for(
     }
     // The attachments finish first.
     out.push_str(&hooks.early_media);
+    // The two rate setters can queue two events for one speed. Replay starts
+    // at the HTML default, since the element may already reflect a later choice.
+    out.push_if(
+        kinds.contains(&EventKind::Ratechange),
+        "if(row.event[0]==='ratechange'){const initial=n._initialRate??n.playbackRate;let rate;\
+         n.addEventListener('ratechange',e=>{const next=(e._media??n).playbackRate;\
+         rate??=e._media?1:initial;if(rate!==next){rate=next;run(e)}});return;}",
+    );
+    // A declarative opener can run before the page script. After adoption, tell only
+    // the app. A queued toggle belongs to that opening until the next beforetoggle.
+    out.push_if(
+        hooks.popover_toggles,
+        "if(row.event[0]==='toggle'&&n.popover&&n.matches(':popover-open')){let initial=true;\
+         n.addEventListener('beforetoggle',()=>initial=false,{once:true});\
+         n.addEventListener('toggle',e=>{if(!initial)run(e)});\
+         queueMicrotask(()=>{if(initial&&n.matches(':popover-open'))\
+         run({target:n,oldState:'closed',newState:'open',stopPropagation(){}})});return;}",
+    );
     out.push_str("n.addEventListener(row.event[0],");
     // A short key handler stops propagation implicitly. A stopped key still
     // gets its default action unless the handler canceled it.
@@ -1039,8 +1322,19 @@ pub(crate) fn wire(
     early: String,
     press_keys: bool,
     fieldset: bool,
+    popover_toggles: bool,
+    inert: Inert,
 ) -> Result<String, String> {
-    let helper = runtime_for_plan(plan, multi, true, early, press_keys, fieldset);
+    let helper = runtime_for_plan(
+        plan,
+        multi,
+        true,
+        early,
+        press_keys,
+        fieldset,
+        popover_toggles,
+        inert,
+    );
     if helper.is_empty() {
         return Ok(runtime.into());
     }

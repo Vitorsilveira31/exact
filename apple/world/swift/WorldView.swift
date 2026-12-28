@@ -200,7 +200,7 @@ class WorldView: UIView, WorldGamepadHost {
     }
   }
 
-  private func fail(_ reason: String) {
+  func fail(_ reason: String) {
     failure = reason
     NSLog("Exact refused: world %@: %@", surfaceName, reason)
     if !terminalFailureReported {

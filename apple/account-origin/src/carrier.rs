@@ -19,6 +19,7 @@ pub const TOKEN_WAIT: Duration = Duration::from_secs(60);
 pub struct Request {
     /// What [`Carrier::cancel`] names it by: never 0, and never another request's.
     pub id: u64,
+    pub picture: Option<exact_core_engine::Picture>,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
@@ -230,6 +231,7 @@ impl TokenTransport for HostTransport {
     fn exchange(&self, endpoint: &Url, form: &str) -> Result<TokenResponse, AuthError> {
         let request = Request {
             id: self.id,
+            picture: None,
             method: "POST".into(),
             url: endpoint.as_str().into(),
             headers: vec![
@@ -251,6 +253,7 @@ impl TokenTransport for HostTransport {
         let tokens = TokenResponse::with_user_info(&body, issuer, |access| {
             self.send(Request {
                 id: self.id + 1,
+                picture: None,
                 method: "GET".into(),
                 url: profile.to_string(),
                 headers: vec![

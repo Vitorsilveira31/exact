@@ -1,8 +1,15 @@
 //! The sources of each used module, including packages used through a view alone.
 
 use crate::{LowerError, Lowerer};
-use contract_syntax::{File, Node};
+use contract_syntax::{File, ModuleKind, Node};
 use contract_types::{ComponentTypes, Ty};
+
+/// The id that the author wrote. A native target gives some calls and views of a standard package
+/// the id `local/@exact/…`.
+pub(crate) fn authored(package: &str) -> &str {
+    let standard = package.strip_prefix("local/");
+    standard.filter(|id| id.starts_with('@')).unwrap_or(package)
+}
 
 impl Lowerer<'_> {
     pub(crate) fn declare_module_sources(
@@ -31,13 +38,14 @@ impl Lowerer<'_> {
         // never reads: a package of such names alone (`@exact/clipboard`, LLP
         // 1133.006) is used once an explicit `use` reads its declaration. So does a
         // package the app's TypeScript imports or its expanded view places.
-        let views = crate::native_typed::used_extensions(&self.cx, view);
+        let views = crate::native_typed::used_views(&self.cx, view);
+        // Two packages can share an extension.
+        let named = |m: &contract_syntax::ModuleDecl| {
+            (m.extension.clone(), authored(&m.package).to_owned())
+        };
         let declaration = |m: &contract_syntax::ModuleDecl| {
             let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
-            (
-                m.extension.clone(),
-                sub["owner"].as_str().map(str::to_owned),
-            )
+            (named(m), sub["owner"].as_str().map(str::to_owned))
         };
         let is_schema =
             |m: &contract_syntax::ModuleDecl| m.request.starts_with("schema:") && !m.imported;
@@ -48,9 +56,9 @@ impl Lowerer<'_> {
                         || m.handler.is_some()
                         || (m.data_only && !m.view_only)
                         || m.imported
-                        || (declaration(m).1.is_none() && views.contains(&m.extension)))
+                        || (declaration(m).1.is_none() && views.contains(&named(m))))
             })
-            .flat_map(|m| [declaration(m), (m.extension.clone(), None)])
+            .flat_map(|m| [declaration(m), (named(m), None)])
             .collect();
         // An `img` scheme is one package's (LLP 1133.019 D11 item 1).
         let mut schemes: std::collections::BTreeMap<String, &str> = Default::default();
@@ -76,7 +84,7 @@ impl Lowerer<'_> {
         for m in file.modules.iter().filter(|m| {
             !is_schema(m)
                 && used.contains(&declaration(m))
-                && m.kind != contract_syntax::ModuleKind::Event
+                && !matches!(m.kind, ModuleKind::Event | ModuleKind::Surface)
         }) {
             let options = format!("{}__options", m.name);
             let params = match self.types.shapes.map.contains_key(&options) {
@@ -106,6 +114,9 @@ impl Lowerer<'_> {
             if let Some(f) = fetches.get(name) {
                 if let Some(secret) = &f.secret {
                     self.source_secrets.insert(name.clone(), secret.clone());
+                }
+                if f.readonly.is_some() {
+                    self.readonly_sources.insert(name.clone());
                 }
                 let params: Vec<&str> = f.params.iter().map(String::as_str).collect();
                 let headers: Vec<(&str, &str)> = (f.headers.iter())

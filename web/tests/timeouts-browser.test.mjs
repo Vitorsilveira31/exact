@@ -60,7 +60,8 @@ async function settle(page){
 async function keeps(app,steps,begun){
   const page=await browser.newPage(),errors=[],asked=[],bodies=[];
   // Sends the headers and a space at once, and the rest of a body when a step asks for it.
-  const items=begun?Bun.serve({hostname:'127.0.0.1',port:0,error(){},fetch:({url})=>new Response(
+  // Bun ends a silent response after 10 seconds, which a slow machine takes between two steps.
+  const items=begun?Bun.serve({hostname:'127.0.0.1',port:0,idleTimeout:0,error(){},fetch:({url})=>new Response(
     new ReadableStream({start(body){bodies[new URL(url).pathname.slice(1)]=body;body.enqueue(' ');}}),
     {headers:{...cors,'Content-Type':'application/json'}})}):null;
   page.on('pageerror',error=>errors.push(error.message));

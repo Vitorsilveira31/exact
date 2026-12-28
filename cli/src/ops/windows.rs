@@ -17,6 +17,19 @@ use std::{
 };
 
 pub(super) mod providers;
+use stage::Surfaces;
+
+#[derive(Default)]
+struct SurfaceBuild {
+    read: BTreeSet<PathBuf>,
+    digest: Option<[u8; 32]>,
+}
+
+fn surfaces(map: &contract::SourceMap, plan: &Plan) -> Result<Option<Surfaces>, String> {
+    (!plan.surfaces.is_empty())
+        .then(|| Surfaces::new(map, plan))
+        .transpose()
+}
 
 const PACKAGE: &str = "app.exact";
 const UNSIGNED: &str = "Windows can warn about it because it is unsigned.";
@@ -32,6 +45,16 @@ fn platform() -> Result<(), String> {
 fn probe(runner: api::Runner, release: bool) -> Result<PathBuf, String> {
     let program = runner.program();
     let (path, answer) = stage::installed(&format!("{program}{}", std::env::consts::EXE_SUFFIX));
+    verify_runner(runner, release, path, answer)
+}
+
+fn verify_runner(
+    runner: api::Runner,
+    release: bool,
+    path: PathBuf,
+    answer: Option<String>,
+) -> Result<PathBuf, String> {
+    let program = runner.program();
     let protocol = api::protocol(runner);
     let fix = || {
         let features = match runner {
@@ -39,6 +62,8 @@ fn probe(runner: api::Runner, release: bool) -> Result<PathBuf, String> {
             api::Runner::Standard => " --features standard",
             api::Runner::Script => " --features script",
             api::Runner::Web => " --features web",
+            api::Runner::Streams => " --features streams",
+            api::Runner::Sockets => " --features sockets",
         };
         format!("In the Exact source, run `cargo build --release -p exact-windows-app --bin {program}{features}` and copy the program to {}.", path.display())
     };
@@ -69,6 +94,11 @@ pub(super) fn setup() -> Result<Option<String>, String> {
     Ok(providers::cargo(api::Runner::Standard).err())
 }
 
+/// The streams that the app declares, as its package holds them.
+fn streams(root: &Path, plan: &Plan, dev: bool) -> Result<String, String> {
+    contract::Manifest::read(root)?.native_streams(plan, true, dev)
+}
+
 pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: &mut Plan) {
     let app = api::describe(root, false).unwrap_or_default();
     map.select_scroll_views(plan, |plan| api::scrolling(plan, &app));
@@ -84,29 +114,37 @@ pub(super) fn check(root: &Path, map: &contract::SourceMap, plan: &Plan) -> Vec<
     let described = api::describe(root, false);
     let unnamed = described.as_ref().err().cloned();
     let mut app = described.unwrap_or_default();
+    let streams = streams(root, plan, false).map(|rows| app.streams = rows);
     let mut refusals = match api::admit(plan, &app) {
         Ok(_) => {
             let script = exact_core_plan::has_app_sources(plan);
-            let script = script.then(|| functions(map, plan, false));
+            let script =
+                script.then(|| functions(map, plan, false).map(|bytes| app.module = bytes));
             let modules = providers::collect(root, plan, &mut app).err();
-            let errors = script.and_then(Result::err).into_iter().chain(modules);
+            let errors = script
+                .and_then(Result::err)
+                .into_iter()
+                .chain(modules)
+                .chain(app.check_id(plan).err())
+                .chain(surfaces(map, plan).err());
             errors.map(api::Refusal::from).collect()
         }
         Err(refusals) => refusals,
     };
     refusals.extend(api::Art::collect(root, plan).err().unwrap_or_default());
-    refusals.extend(unnamed.map(api::Refusal::from));
+    refusals.extend(unnamed.or(streams.err()).map(api::Refusal::from));
     refusals
 }
 
-struct Package {
-    app: api::App,
-    runner: api::Runner,
+pub(super) struct Package {
+    pub(super) app: api::App,
+    pub(super) runner: api::Runner,
     /// It has a folder, which one process holds at a time.
     keeps: bool,
     bytes: Vec<u8>,
     /// Native modules, which need a program of their own, and the page that uses them.
     modules: Option<(Stage, Plan)>,
+    surfaces: Option<Surfaces>,
 }
 
 impl Package {
@@ -125,20 +163,20 @@ impl Package {
         tool: PathBuf,
         release: bool,
         dir: &Path,
-    ) -> Result<PathBuf, String> {
+    ) -> Result<(PathBuf, SurfaceBuild), String> {
         let Some((stage, plan)) = &self.modules else {
-            return Ok(tool);
+            return Ok((tool, SurfaceBuild::default()));
         };
         let output = dir.join(self.program());
-        providers::link(
+        let surface = providers::link(
             root,
-            (stage, plan),
+            (stage, plan, self.surfaces.as_ref()),
             (&self.app, self.runner),
             release,
             &tool,
             &output,
         )?;
-        Ok(output)
+        Ok((output, surface))
     }
 
     fn program(&self) -> String {
@@ -146,7 +184,7 @@ impl Package {
     }
 }
 
-fn compile(root: &Path, dev: bool) -> Result<Package, String> {
+pub(super) fn compile(root: &Path, dev: bool) -> Result<Package, String> {
     let compiled = contract::CompileSession::new()
         .compile_path_ported_for_target(&root.join("app.contract"), "windows")
         .map_err(|errors| contract::format_compile_errors(&errors))?;
@@ -159,11 +197,13 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         all.join("\n")
     };
     let mut app = api::describe(root, dev)?;
+    app.streams = streams(root, &plan, dev)?;
     // The check also reads what a literal argument left out of the plan.
     if let Some((full, map)) = map.unpruned() {
         let mut full = full.clone();
         select_scroll_views(root, map, &mut full);
         api::admit(&full, &app).map_err(listed)?;
+        surfaces(map, &full)?;
         api::Art::collect(root, &full).map_err(listed)?;
         providers::collect(root, &full, &mut app.clone())?;
     }
@@ -171,6 +211,8 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
     if exact_core_plan::has_app_sources(&plan) {
         app.module = functions(&map, &plan, !dev)?;
     }
+    app.surfaces
+        .retain(|name| plan.surfaces.iter().any(|s| plan.str(s.name) == name));
     let modules = providers::collect(root, &plan, &mut app)?;
     let art = api::Art::collect(root, &plan).map_err(listed)?;
     let bytes = api::encode(&app, &plan, &art)?;
@@ -180,6 +222,7 @@ fn compile(root: &Path, dev: bool) -> Result<Package, String> {
         runner,
         keeps,
         bytes,
+        surfaces: surfaces(&map, &plan)?,
         modules: modules.map(|stage| (stage, plan)),
     })
 }
@@ -313,6 +356,9 @@ fn publish(
 
 /// Whether `file` is the library of a module, which lies beside the program.
 fn is_library(file: &[u8]) -> bool {
+    if file == b"surface.dll" {
+        return true;
+    }
     let name = file.strip_prefix(desktop::PREFIX.as_bytes());
     let name = name.and_then(|name| name.strip_suffix(b".dll"));
     let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
@@ -402,11 +448,15 @@ fn zip(folder: &Path) -> Result<PathBuf, String> {
 
 pub(super) fn build(request: &Request) -> Outcome {
     build_inner(request).unwrap_or_else(|error| {
-        Outcome::refused(vec![Diagnostic::new(
-            ids::CHECK_FINDING,
-            format!("Windows build: {error}"),
+        Outcome::refused(vec![crate::module_error(
+            &request.cwd,
+            &error,
+            &request.argv,
         )
-        .lost("No package was produced.")])
+        .unwrap_or_else(|| {
+            Diagnostic::new(ids::CHECK_FINDING, format!("Windows build: {error}"))
+                .lost("No package was produced.")
+        })])
     })
 }
 
@@ -451,7 +501,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
         .map_err(|e| format!("{}: {e}", output.display()))?;
     let built = staged.path().join(&name);
     fs::create_dir(&built).map_err(|e| e.to_string())?;
-    let host = package.host(&request.cwd, tool, release, &built)?;
+    let (host, _) = package.host(&request.cwd, tool, release, &built)?;
     let program = stamp(&package, &host, &built)?;
     let program = program.file_name().unwrap().to_owned();
     let bundle = output.join(&name);
@@ -472,6 +522,7 @@ fn build_inner(request: &Request) -> Result<Outcome, String> {
 
 /// The installed program and the package it shows. `dir` holds the package.
 struct Product {
+    surface: SurfaceBuild,
     dir: tempfile::TempDir,
     host: PathBuf,
     package: PathBuf,
@@ -499,9 +550,15 @@ impl stage::Product for Product {
         !self.keeps
     }
 
+    fn read(&self) -> BTreeSet<PathBuf> {
+        self.surface.read.clone()
+    }
+
     fn same(&self, next: &Self) -> bool {
         let bytes = |product: &Self| fs::read(&product.package).ok();
-        self.program() == next.program() && bytes(self).is_some_and(|own| Some(own) == bytes(next))
+        self.surface.digest == next.surface.digest
+            && self.program() == next.program()
+            && bytes(self).is_some_and(|own| Some(own) == bytes(next))
     }
 }
 
@@ -514,7 +571,8 @@ pub(super) fn dev(request: &Request) -> Outcome {
                 |p| format!("Run {}", p.display()),
             ),
         ),
-        Err(e) => Outcome::refused(vec![Diagnostic::new(ids::DEV_REFUSED, e)]),
+        Err(e) => Outcome::refused(vec![crate::module_error(&request.cwd, &e, &request.argv)
+            .unwrap_or_else(|| Diagnostic::new(ids::DEV_REFUSED, e))]),
     }
 }
 
@@ -537,19 +595,20 @@ fn develop(request: &Request) -> Result<(u64, Option<PathBuf>), String> {
         let dir = fs::create_dir_all(&output)
             .and_then(|()| tempfile::Builder::new().prefix("app-").tempdir_in(&output))
             .map_err(|e| format!("{}: {e}", output.display()))?;
-        let host = package.host(root, tool, false, dir.path())?;
-        Ok::<_, String>((package, host, dir))
+        let (host, surface) = package.host(root, tool, false, dir.path())?;
+        Ok::<_, String>((package, host, dir, surface))
     };
     if request.flag("once") {
-        let (package, host, dir) = compile()?;
+        let (package, host, dir, _) = compile()?;
         let program = stamp(&package, &host, dir.path())?;
         let _ = dir.keep();
         return Ok((1, Some(program)));
     }
     let build = || {
-        let (built, host, dir) = compile()?;
+        let (built, host, dir, surface) = compile()?;
         let package = pack(&built, &host, dir.path())?;
         Ok(Product {
+            surface,
             dir,
             host,
             package,
@@ -576,6 +635,76 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
+    #[test]
+    fn seeded_a_download_needs_an_app_id_at_check_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let path = root.join("app.contract");
+        fs::write(
+            &path,
+            r#"component App:
+  mutation photo as shape string
+  action show:
+    send photo = ask("first")
+  view:
+    button "Show" press=show
+"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join("app.ts"),
+            r#"import { fetch } from "exact:http";
+export const grants = `net.fetch https://photos.example.com
+fs.write app:/data/photos`;
+export function ask(token: string): string {
+  const reply = fetch("https://photos.example.com/thumbs/1", {
+    headers: { Authorization: "Bearer " + token },
+    exactBodyTo: "app:/data/photos/7/1.png"
+  });
+  if (!reply.exactBodyTo) throw new Error("Could not load the thumbnail");
+  return reply.exactBodyTo.path;
+}
+"#,
+        )
+        .unwrap();
+        let compiled = contract::CompileSession::new()
+            .compile_path_ported_for_target(&path, "windows")
+            .unwrap_or_else(|errors| panic!("{}", contract::format_compile_errors(&errors)));
+        let contract::PortCompiled::Ordinary(plan, map) = compiled else {
+            panic!()
+        };
+        let found = check(root, &map, &plan);
+        assert!(
+            found.iter().any(|r| r.message.contains("Set app.id")),
+            "{found:?}"
+        );
+        fs::write(
+            root.join("app.json"),
+            r#"{"app":{"id":"org.example.photos","name":"Photos"}}"#,
+        )
+        .unwrap();
+        let found = check(root, &map, &plan);
+        assert!(found.is_empty(), "{found:?}");
+    }
+
+    #[test]
+    fn seeded_a_runner_missing_pictures_or_dialog_backdrops_needs_a_rebuild() {
+        let runner = api::Runner::Script;
+        let path = PathBuf::from(runner.program());
+        for old in [
+            "exact-windows/0.1.0/script/763870ce53f5b7d4",
+            "exact-windows/0.1.0/script/ae220522f665294a",
+        ] {
+            let error = verify_runner(runner, false, path.clone(), Some(old.into())).unwrap_err();
+            assert!(error.contains("from another version"), "{error}");
+            assert!(error.contains("cargo build --release -p exact-windows-app --bin exact-windows-script --features script"), "{error}");
+        }
+        assert_eq!(
+            verify_runner(runner, false, path.clone(), Some(api::protocol(runner))),
+            Ok(path)
+        );
+    }
+
     fn folder(root: &Path, name: &str, text: &str) -> PathBuf {
         let dir = root.join(name);
         fs::create_dir(&dir).unwrap();
@@ -591,12 +720,24 @@ mod tests {
     }
 
     #[test]
+    fn only_an_app_with_a_canvas_builds_a_surface_library() {
+        let apps = contract::root::checkout().join("apps");
+        let meter = compile(&apps.join("surface-meter"), false).unwrap();
+        assert_eq!(meter.runner, api::Runner::Standard);
+        assert!(meter.modules.is_some());
+        assert_eq!(meter.surfaces.unwrap().rows["meter"], "meter_view::Meter");
+        let hello = compile(&apps.join("hello"), false).unwrap();
+        assert!(hello.modules.is_none() && hello.surfaces.is_none());
+    }
+
+    #[test]
     fn seeded_equal_packages_keep_the_window() {
         let built = |host: &str, text: &str| {
             let dir = tempfile::tempdir().unwrap();
             let package = dir.path().join(PACKAGE);
             fs::write(&package, text).unwrap();
             Product {
+                surface: SurfaceBuild::default(),
                 host: dir.path().join(host),
                 dir,
                 package,
@@ -606,6 +747,9 @@ mod tests {
         use stage::Product as _;
         let shown = built("plain", "one");
         assert!(shown.same(&built("plain", "one")));
+        let mut changed = built("plain", "one");
+        changed.surface.digest = Some([1; 32]);
+        assert!(!shown.same(&changed));
         assert!(!shown.same(&built("plain", "two")));
         assert!(!shown.same(&built("standard", "one")));
         assert!(!shown.same(&built("/installed/plain", "one")));
@@ -623,9 +767,11 @@ mod tests {
         // The library of a module that the next build no longer has.
         let library = "exact_module_meter.dll";
         fs::write(dest.join(library), "").unwrap();
+        fs::write(dest.join("surface.dll"), "").unwrap();
         let next = folder(root.path(), "next", "new");
         publish(&next, &dest, "Notes.exe", None).unwrap();
         assert!(!dest.join(library).exists());
+        assert!(!dest.join("surface.dll").exists());
 
         // A running program refuses to be written, as one held this way does.
         #[cfg(windows)]

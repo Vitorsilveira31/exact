@@ -1,0 +1,50 @@
+test "The phrase hides when the person leaves, and returning asks for a press":
+  answer call "canAuthenticate" with {"available":true,"biometry":"strong-class3","biometryType":null}
+  answer call "authenticate" with {"status":"authenticated","method":null}
+  tap "unlock"
+  expect text "phrase" == "correct horse battery staple"
+  prefer visibility-state hidden
+  clock settle
+  expect tree missing "phrase"
+  prefer visibility-state visible
+  clock settle
+  expect tree missing "phrase"
+  expect text "unlock" == "Unlock"
+  tap "unlock"
+  expect text "phrase" == "correct horse battery staple"
+
+test "A cancelled unlock stays locked across a return":
+  answer call "canAuthenticate" with {"available":true,"biometry":"strong-class3","biometryType":null}
+  answer call "authenticate" with {"status":"cancelled","method":null}
+  tap "unlock"
+  expect tree missing "phrase"
+  prefer visibility-state hidden
+  clock settle
+  prefer visibility-state visible
+  clock settle
+  expect tree missing "phrase"
+
+test "A prompt that is open leaves the button off":
+  answer call "canAuthenticate" with {"available":true,"biometry":"strong-class3","biometryType":null}
+  answer call "authenticate" with {"status":"authenticated","method":null}
+  defer send result
+  tap "unlock"
+  expect disabled "unlock"
+  prefer visibility-state hidden
+  clock settle
+  prefer visibility-state visible
+  clock settle
+  expect tree missing "phrase"
+  expect disabled "unlock"
+  release send result
+  expect text "phrase" == "correct horse battery staple"
+
+test "The button names a face":
+  answer call "canAuthenticate" with {"available":true,"biometry":"strong-class3","biometryType":"face"}
+  clock settle
+  expect text "unlock" == "Unlock with your face"
+
+test "The button names a fingerprint":
+  answer call "canAuthenticate" with {"available":true,"biometry":"strong-class3","biometryType":"fingerprint"}
+  clock settle
+  expect text "unlock" == "Unlock with your fingerprint"

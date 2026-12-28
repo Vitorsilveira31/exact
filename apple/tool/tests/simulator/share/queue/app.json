@@ -1,0 +1,14 @@
+{
+  "app": {
+    "id": "com.example.queue",
+    "name": "Queue"
+  },
+  "packages": ["local/articles"],
+  "share_target": {
+    "action": "/inbox",
+    "claim": "acknowledged",
+    "params": {
+      "text": "text"
+    }
+  }
+}

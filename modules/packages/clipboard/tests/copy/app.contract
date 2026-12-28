@@ -1,0 +1,31 @@
+use writeHtml, writeText, writeUrl, clipboardKinds, ClipboardKinds from "@exact/clipboard"
+
+component App:
+  resource kinds = clipboardKinds() as shape ClipboardKinds
+  mutation copied as shape string
+  derive kindsHeld = ["text", "url", "html", "image"].filter(k => k == "text" ? kinds.text : k == "url" ? kinds.url : k == "html" ? kinds.html : kinds.image).join(" ")
+  action message:
+    writeText(text="replaced by the HTML")
+    send copied = writeHtml(html="<b>Tea</b> at four<script>x</script>", text="*Tea* at four")
+  action note:
+    writeText(text="Tea at four", localOnly=true)
+  action styled:
+    send copied = writeHtml(html="<b>Tea</b> at six", text="*Tea* at six", localOnly=true)
+  action derived:
+    send copied = writeHtml(html="<b>Tea</b> at five")
+  action address:
+    writeUrl(url="https://example.org/käse?a=1&b=2", title="Käse & Tee")
+  action bare:
+    writeUrl(url="https://example.org/a")
+  view:
+    column padding=40 gap=16:
+      button "Copy a message" press=message testId="message"
+      button "Copy the note" press=note testId="note"
+      button "Copy a styled message" press=styled testId="styled"
+      button "Copy its text" press=derived testId="derived"
+      button "Copy a link" press=address testId="address"
+      button "Copy an address" press=bare testId="bare"
+      if kinds.text || kinds.url:
+        text "Paste" testId="paste"
+      text (kindsHeld == "" ? "nothing" : kindsHeld) testId="offered"
+      text (match copied { case some(html) => html, case none => "" }) testId="copied"

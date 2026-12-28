@@ -23,7 +23,10 @@ fn seeded_map_viewport_rejects_a_bad_coordinate_and_a_refused_host() {
             PermissionState::Granted,
         )
         .unwrap();
-        let supported = matches!(target, Target::Ios | Target::Macos | Target::Web);
+        let supported = matches!(
+            target,
+            Target::Ios | Target::Macos | Target::Android | Target::Web
+        );
         assert_eq!(
             door.availability(PACKAGE_ID, "core", &BTreeMap::new())
                 .is_callable(),

@@ -120,6 +120,44 @@ fn seeded_cancel_can_keep_a_dialog_open_and_closedby_rules_the_rest() {
 }
 
 #[test]
+fn seeded_a_backdrop_changes_scheme_around_the_same_draft() {
+    use exact_windows_editor::draft::Draft;
+    let mut display = open(
+        r##"theme:
+  veil="light-dark(#00000066, #00000099)"
+style Editor:
+  ::backdrop:
+    background-color="veil"
+component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  view:
+    column background-color="#ffffff" height="100%":
+      button "Open" commandfor="edit" command="show-modal" testId="open"
+      dialog id="edit" class=Editor aria-label="Editor" width=200 height=100:
+        input value=draft input=edit aria-label="Draft" autofocus testId="draft"
+"##,
+    );
+    click(&mut display, "open");
+    let field = display.host.find("draft").unwrap();
+    let active = display.forms().active.unwrap();
+    let mut draft = Draft::new(active.face.field, &active.published);
+    let message = display.targets().draft(draft.edit(0..0, "River"));
+    display.deliver(message, |frame, _| Ok(frame)).unwrap();
+    for (dark, tint) in [(false, 0x999999), (true, 0x666666), (false, 0x999999)] {
+        display.host.set_dark(dark);
+        show(&mut display);
+        assert_eq!(pixel(&display, 390, 390), tint);
+        assert_eq!(display.host.focus(), Some(field));
+        assert_eq!(display.host.field_text(field), "River");
+    }
+    key(&mut display, "Escape");
+    assert_eq!(pixel(&display, 390, 390), 0xffffff);
+    assert_eq!(display.host.focus(), display.host.find("open"));
+}
+
+#[test]
 fn seeded_an_action_opens_and_closes_a_dialog() {
     let source = r##"component App:
   state name = ""
@@ -379,4 +417,164 @@ fn a_dialog_that_opens_over_an_inert_page_has_its_menu_item_and_a_usable_focus()
         assert!(display.host.bar()[0].row.enabled);
         click(&mut display, "close");
     }
+}
+
+const ORDERS: &str = r##"component App:
+  state orders: string[8] = ["A12", "B34"]
+  state pending: string? = none
+  state confirmed = false
+  state follows = false
+  state kept = false
+  state closes = ""
+  derive target = match pending { case some(id) => id, case none => "" }
+  action ask(id: string):
+    pending = some(id)
+    confirmed = false
+  action confirm:
+    confirmed = true
+  action other:
+    pending = some("B34")
+  action follow:
+    follows = true
+  action keep:
+    if kept:
+      kept = false
+      preventDefault()
+  action hold:
+    kept = true
+  action arrive:
+    orders = orders.filter(id => id != "A12")
+  action dismiss:
+    pending = none
+  action finish:
+    closes = `${closes}${target};`
+    if confirmed && orders.includes(target):
+      orders = orders.filter(id => id != target)
+    confirmed = false
+    if follows:
+      follows = false
+      pending = some("B34")
+  view:
+    column align-items="start":
+      row:
+        for id in orders key=id:
+          button press=ask(id) testId=`ask-${id}`:
+            text id
+      text `${orders.length}` testId="left"
+      text closes testId="closes"
+      dialog id="remove" bind=pending close=finish cancel=keep aria-label="Remove":
+        text target testId="target"
+        button press=other testId="other":
+          text "Other"
+        button press=follow testId="follow":
+          text "Follow"
+        button press=hold testId="hold":
+          text "Hold"
+        button press=arrive testId="arrive":
+          text "Arrive"
+        button press=dismiss testId="dismiss":
+          text "Dismiss"
+        button commandfor="remove" command="close" testId="cancel":
+          text "Cancel"
+        button commandfor="remove" command="close" press=confirm testId="confirm":
+          text "Remove"
+"##;
+
+fn told(display: &Display<Standard>, open: bool, target: &str, closes: &str, left: &str) {
+    let text = |name| display.host.text(name).unwrap_or_default();
+    let card = display.host.presented().unwrap().card.is_some();
+    let seen = (card, text("target"), text("closes"), text("left"));
+    assert_eq!(seen, (open, target.into(), closes.into(), left.into()));
+}
+
+#[test]
+fn seeded_only_a_cancel_button_or_escape_runs_the_cancel_action() {
+    let mut display = open(
+        r#"component App:
+  state log = ""
+  action save:
+    log = `${log}S`
+  action leave:
+    log = `${log}C`
+  action finish:
+    close("edit")
+  view:
+    column:
+      text log testId="log"
+      button "Open" commandfor="edit" command="show-modal" testId="open"
+      dialog id="edit" role="alertdialog" aria-label="Rename":
+        input aria-label="Name" submit=finish autofocus
+        button "Save" press=save commandfor="edit" command="close" testId="save"
+        button "Keep name" press=leave -exact-button-role="cancel" commandfor="edit" command="close" testId="keep"
+"#,
+    );
+    for (action, expected) in [
+        ("keep", "C"),
+        ("Escape", "CC"),
+        ("save", "CCS"),
+        ("submit", "CCS"),
+    ] {
+        click(&mut display, "open");
+        match action {
+            "Escape" => key(&mut display, action),
+            "submit" => {
+                let field = display.forms().active.unwrap().face.field;
+                display.host.submit(field.node).unwrap();
+                show(&mut display);
+            }
+            _ => click(&mut display, action),
+        }
+        assert_eq!(
+            display.host.text("log").as_deref(),
+            Some(expected),
+            "{action}"
+        );
+        assert_eq!(display.host.focus(), display.host.find("open"), "{action}");
+    }
+}
+
+#[test]
+fn seeded_an_item_opens_its_dialog_and_every_close_clears_it_once() {
+    let mut display = open(ORDERS);
+    click(&mut display, "ask-A12");
+    told(&display, true, "A12", "", "2");
+    click(&mut display, "hold");
+    key(&mut display, "Escape");
+    told(&display, true, "A12", "", "2");
+    key(&mut display, "Escape");
+    told(&display, false, "", "A12;", "2");
+    click(&mut display, "ask-A12");
+    click(&mut display, "dismiss");
+    told(&display, false, "", "A12;", "2");
+    // The order goes while its question is open.
+    click(&mut display, "ask-A12");
+    click(&mut display, "arrive");
+    click(&mut display, "confirm");
+    told(&display, false, "", "A12;A12;", "1");
+    click(&mut display, "ask-B34");
+    click(&mut display, "confirm");
+    told(&display, false, "", "A12;A12;B34;", "0");
+}
+
+#[test]
+fn seeded_another_item_opens_the_dialog_anew() {
+    let mut display = open(ORDERS);
+    click(&mut display, "ask-A12");
+    let first = display.host.focus();
+    click(&mut display, "other");
+    // The focus does not stay where the last question left it.
+    told(&display, true, "B34", "", "2");
+    assert_eq!(display.host.focus(), first);
+    click(&mut display, "cancel");
+    told(&display, false, "", "B34;", "2");
+    assert_eq!(display.host.focus(), display.host.find("ask-A12"));
+
+    // The close action asks the next question.
+    click(&mut display, "ask-A12");
+    click(&mut display, "follow");
+    click(&mut display, "confirm");
+    told(&display, true, "B34", "B34;A12;", "1");
+    assert_eq!(display.host.focus(), first);
+    click(&mut display, "cancel");
+    told(&display, false, "", "B34;A12;B34;", "1");
 }

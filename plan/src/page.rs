@@ -16,7 +16,9 @@
 use crate::{Plan, PlanError, ResourcesRow, Value};
 
 /// The platform names in hatch mask order.
-pub const PLATFORMS: [&str; 7] = ["ios", "tvos", "macos", "web", "linux", "windows", "android"];
+pub const PLATFORMS: [&str; 8] = [
+    "ios", "tvos", "macos", "web", "linux", "windows", "android", "watchos",
+];
 
 /// The product host, including on targets built without the standard library.
 pub const HOST_PLATFORM: &str = if cfg!(target_arch = "wasm32") {
@@ -329,7 +331,7 @@ impl Page {
             "canShareFiles" => Some(Value::Bool(self.can_share_files)),
             "canSharePictures" => Some(Value::Bool(self.can_share_pictures)),
             "canOpenFiles" => Some(Value::Bool(self.can_open_files)),
-            // A live browser samples its document. No native host offers the app command.
+            // A live browser samples its document. A native host answers for itself.
             "pictureInPictureEnabled" => Some(Value::Bool(false)),
             "hasFocus" => Some(Value::Bool(self.has_focus)),
             "navigationType" => Some(Value::str(self.navigation_type())),

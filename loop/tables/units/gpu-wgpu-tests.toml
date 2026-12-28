@@ -7,7 +7,7 @@ gate = false
 
 platform = "macos"
 
-paths = ["gpu/Cargo.toml", "gpu/Cargo.lock", "gpu/wgpu", "gpu/device", "gpu/web/fixture"]
+paths = ["gpu/Cargo.toml", "gpu/Cargo.lock", "gpu/wgpu", "gpu/cells", "gpu/surface", "gpu/device", "gpu/web/fixture"]
 
 requires = ["xcrun -sdk macosx -f metal"]
 

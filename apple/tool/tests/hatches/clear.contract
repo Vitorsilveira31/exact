@@ -1,0 +1,24 @@
+component App:
+  state reading = "seed"
+  state other = "second"
+  state exits = 0
+  state clears = 0
+  state showing = true
+  action left:
+    exits = exits + 1
+  action count(value: string):
+    other = value
+    if value == "":
+      clears = clears + 1
+  action replace:
+    showing = false
+  view:
+    column padding=72 gap=12:
+      if showing:
+        input bind=reading hatch="clear-reading" aria-label="Reading" submit=left blur=left height=44
+        input value=other input=count hatch="clear-reading" aria-label="Counted" height=44
+      else:
+        input bind=reading aria-label="Plain" height=44
+      text `[${reading}] exits ${exits}`
+      text `Clears ${clears}`
+      button "Replace" press=replace

@@ -1,6 +1,8 @@
 //! Typed trampolines live in the provider target with its internal provider class.
 use exact_module_schema::{codegen, FieldDecl, ModuleSchema, StreamContract, TypeRef};
+use exact_plan::Plan;
 use std::fmt::Write;
+use std::path::Path;
 
 pub const WORKER: &str = "\
 bool exact_mac_calls_transfer(void *, void *);\n\
@@ -15,7 +17,38 @@ void exact_app_modules_take(void *, void *, bool, void (*)(void *, uint64_t, uin
 bool exact_app_modules_live(void *, uint64_t);\n\
 const uint8_t *exact_app_modules_issuer(void *, uint64_t, size_t *);\n\
 bool exact_app_modules_publish(void *, uint64_t, const uint8_t *, size_t, bool *);\n\
-bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n";
+bool exact_app_modules_reply(void *, uint64_t, bool, const uint8_t *, size_t);\n\
+void exact_app_modules_elements(void *, const uint8_t *, size_t, void *, void (*)(void *, uint32_t));\n";
+
+/// Each selected media feature extends the same module instance.
+pub(super) fn provider_type(schema: &ModuleSchema, module: &str, out: &mut String) -> String {
+    use exact_module_schema::local::media;
+    let mut provider = codegen::swift_provider(module);
+    if schema.package_id != media::PACKAGE_ID {
+        return provider;
+    }
+    if schema
+        .streams
+        .iter()
+        .any(|stream| stream.name == media::LEVEL)
+    {
+        provider.insert_str(0, "Metered");
+    }
+    if schema.slice(media::CAMERA).is_some() {
+        let records = schema.slice(media::AUDIO).is_some() || schema.slice(media::VIDEO).is_some();
+        let base = if records {
+            provider.as_str()
+        } else {
+            "ExactModule"
+        };
+        writeln!(out, "typealias PhotoBase = {base}").unwrap();
+        if schema.slice(media::VIDEO).is_some() {
+            out.push_str("extension PhotoProvider: MoviePreview {}\n");
+        }
+        return "PhotoProvider".into();
+    }
+    provider
+}
 
 fn record(schema: &ModuleSchema, fields: &[FieldDecl], depth: usize) -> Option<String> {
     let layout = fields
@@ -108,7 +141,12 @@ fn codable_record(name: &str, fields: &[FieldDecl], out: &mut String) {
     out.push_str("  }\n}\n");
 }
 
-pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, out: &mut String) {
+pub(in crate::build) fn adapter(
+    schema: &ModuleSchema,
+    module: &str,
+    provider_type: &str,
+    out: &mut String,
+) {
     let slices: Vec<_> = schema.slices.iter().map(|s| s.name.as_str()).collect();
     let types = codegen::reachable_types(schema, &slices);
     for shape in types.shapes {
@@ -135,7 +173,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
         writeln!(out, "extension {args}: Decodable {{}}").unwrap();
     }
     writeln!(out,r#"
-@MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = {{ _ in false }}) async throws -> Data {{
+@MainActor public func {module}Invoke(_ instance: ExactModule, _ name: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) async -> Bool = {{ _ in false }}) async throws -> Data {{
   guard let provider = instance as? {provider_type} else {{ throw ModuleCallError.declaredRefusal(reason: "wrong provider") }}
   switch name {{"#).unwrap();
     for op in &schema.operations {
@@ -205,7 +243,7 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     try await exactSamples(provider.{member}(context: context{args})) {{ (result: {item}) in
       try Swift.Task.checkCancellation()
       let sample = try {output}
-      guard publish(sample) else {{ throw CancellationError() }}
+      guard await publish(sample) else {{ throw CancellationError() }}
       last = sample
     }}
     guard let last else {{ throw ModuleCallError.declaredRefusal(reason: "empty stream") }}
@@ -239,11 +277,72 @@ pub(super) fn adapter(schema: &ModuleSchema, module: &str, provider_type: &str, 
     }
 }
 
+/// The compiler's errors with their notes, by path in the app. `text` itself when it has none.
+pub(super) fn swift_errors(text: String, lock: &Path) -> String {
+    let app = lock.ancestors().nth(2).unwrap_or(lock);
+    // The compiler drops the current directory from a path, and SwiftPM resolves links.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let real = app.canonicalize().unwrap_or(app.into());
+    let roots = [app, app.strip_prefix(cwd).unwrap_or(app), &real];
+    let mut errors = Vec::new();
+    for line in text.lines() {
+        // An indented or numbered line belongs to the excerpt below an error.
+        let excerpt = line.starts_with(|c: char| c.is_whitespace() || c.is_ascii_digit());
+        // Swift Build writes `error: path:1:8 message`.
+        let bare = line.strip_prefix("error: ").unwrap_or(line);
+        let place = roots
+            .iter()
+            .find_map(|root| bare.strip_prefix(&format!("{}/", root.display())));
+        let found = line.contains(": error: ") || line.contains(": note: ");
+        let shown = place.unwrap_or(line);
+        if (found || (place.is_some() && bare != line)) && !excerpt && !errors.contains(&shown) {
+            errors.push(shown);
+        }
+    }
+    if errors.is_empty() {
+        return text;
+    }
+    errors.join("\n")
+}
+
+/// An error in the generated calls comes from a method that the module's class lacks. Move it to
+/// that class, with the declaration that the calls need.
+pub(super) fn at_class(error: String, provider: &super::local::Provider) -> String {
+    let class = provider.sources.iter().find_map(|path| {
+        let text = std::fs::read_to_string(path).ok()?;
+        let is_class = |line: &str| line.contains("class ") && line.contains(": ExactModule");
+        let at = text.lines().position(is_class)?;
+        Some(format!("{}:{}:1", path.display(), at + 1))
+    });
+    let generated = format!("{}Bindings.swift:", provider.module);
+    let moved = |line: &str| {
+        let (place, message) = line.split_once(&generated)?.1.split_once(": error: ")?;
+        let at = place.split(':').next()?.parse::<usize>().ok()?;
+        let call = provider.bindings.lines().nth(at.checked_sub(1)?)?;
+        let wanted = (call.trim().strip_prefix("let call: (CallContext, "))
+            .and_then(|call| call.split_once(") async throws -> "))
+            .and_then(|(args, rest)| Some((args, rest.split_once(" = provider.")?)))
+            .map(|(args, (result, method))| {
+                let name = method.split('(').next().unwrap_or(method);
+                format!(". Declare `func {name}(context: CallContext, args: {args}) async throws -> {result}`")
+            });
+        let class = class.as_ref()?;
+        Some(format!(
+            "{class}: error: {message}{}",
+            wanted.unwrap_or_default()
+        ))
+    };
+    let lines = error.lines().map(|line| moved(line).unwrap_or(line.into()));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+#[derive(Debug)]
 pub(super) struct Operation {
     pub(super) key: String,
     pub(super) module: String,
     pub(super) name: String,
     pub(super) grants: String,
+    pub(super) reads_picks: bool,
 }
 
 // This file belongs to the host. Only the session owner may acquire a live instance
@@ -259,13 +358,23 @@ import struct ExactModules.CallContext
 }
 "#;
 
-pub(super) fn registry(entries: &[Operation], commands: &str, separate: bool, out: &mut String) {
+pub(super) fn registry(
+    entries: &[Operation],
+    commands: &str,
+    start: &str,
+    separate: bool,
+    out: &mut String,
+) {
+    if entries.iter().any(|op| op.reads_picks) {
+        out.push_str("@_spi(Picker) import ExactAppModules\n");
+    }
     let mut operations = String::new();
     for Operation {
         key,
         module,
         name,
         grants,
+        reads_picks,
     } in entries
     {
         writeln!(operations, "  case {key:?}:").unwrap();
@@ -282,6 +391,14 @@ pub(super) fn registry(entries: &[Operation], commands: &str, separate: bool, ou
       (host.services as? ExactSDKHost)?.bind(provider.context, context, grants: [{grants}])"#
             )
             .unwrap();
+            if *reads_picks {
+                operations.push_str(
+                    "      let sdk = host.services as? ExactSDKHost
+      sdk?.pickedFileArguments(bytes, for: context)
+      defer { sdk?.pickedFileArguments(nil, for: context) }
+",
+                );
+            }
         }
         writeln!(
             operations,
@@ -311,6 +428,9 @@ import Foundation
   }}
 }}
 
+@MainActor {access}func startAppModules(_ start: @MainActor (ExactModule.Type) -> Void) {{
+{start}}}
+
 @MainActor {access}func {entry}, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool{default}) async throws -> Data {{
   switch target {{
 {operations}
@@ -331,7 +451,13 @@ pub fn notice(development: bool) -> &'static str {
     }
 }
 
-pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mut String) {
+pub(crate) fn pump(
+    modules: bool,
+    (js, queries): (bool, bool),
+    views: bool,
+    hatches: bool,
+    out: &mut String,
+) {
     if modules || views {
         out.push_str(super::NAVIGATION_ITEM_HOOK);
     }
@@ -347,6 +473,16 @@ pub(crate) fn pump(modules: bool, js: bool, views: bool, hatches: bool, out: &mu
         out.push_str(super::HATCH_HOOKS);
     }
 
+    if queries {
+        // Admission refuses module calls here, so no query waits for a module.
+        let first = if modules {
+            "view.pumpAppModules(); "
+        } else {
+            ""
+        };
+        out.push_str(&format!("@MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {{ {first}return pumpQueries(view) }}\n"));
+        return;
+    }
     match (modules,js) {
         (true,true) => out.push_str(r#"
 @MainActor func pumpIbexCarrier(_ view: SessionView) -> Bool {
@@ -377,4 +513,20 @@ extension SessionView {
 "#),
         (false,false) => {}
     }
+}
+
+/// UIKit reports a window drag from iOS 26, so an app that reads it cannot support less.
+pub(super) fn check_window_resize(plan: &Plan, app: &Path) -> Result<(), String> {
+    if !super::local::calls(plan).any(|m| {
+        plan.str(m.package) == "local/window-resize" && plan.str(m.declared) == "windowResize"
+    }) {
+        return Ok(());
+    }
+    let manifest = contract::Manifest::read(app)?;
+    if manifest.json.pointer("/host/ios/minimumOS").is_none()
+        || exact_apple_stamp::plist::minimum_os(&manifest, Some("26.0")).is_err()
+    {
+        return Err("windowResize needs iOS 26 or later. Set host.ios.minimumOS to \"26.0\" or remove windowResize.".into());
+    }
+    Ok(())
 }

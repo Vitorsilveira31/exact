@@ -6,6 +6,9 @@ fn pixel_clear_clears_the_bars_once_per_colour_attachment() {
 
     let (mut renderer, sim, view, [scene]) =
         pixel_clear_offscreen([20, 15], false, 1, SampleCount::One);
+    renderer
+        .profile_producers(&["sprites".into()], true)
+        .unwrap();
     let color = ScheduledPass::color();
     let frame = renderer.frame_scheduled(
         &sim,
@@ -14,6 +17,11 @@ fn pixel_clear_clears_the_bars_once_per_colour_attachment() {
         target(0, 1),
         &[scene, color, color, scene],
     );
+    let ranges = renderer.take_producer_ranges();
+    assert!(!ranges.is_empty());
+    assert!(ranges
+        .iter()
+        .all(|r| r.sample.is_none() && r.unsupported == Some("integer_grid")));
     let loads: Vec<_> = frame
         .commands
         .iter()

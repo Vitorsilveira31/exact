@@ -51,7 +51,7 @@ extension ExactSceneTransitionTiming {
 }
 
 extension CABasicAnimation {
-  fileprivate func reverses(to target: Any) -> Bool {
+  func reverses(to target: Any) -> Bool {
     let start = value(forKey: "exactStart") ?? fromValue
     return (start as? NSObject)?.isEqual(target) == true
   }

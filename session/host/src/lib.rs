@@ -218,6 +218,11 @@ pub enum Record {
     FinishDrag,
     /// Press the first node with this test id.
     Press(String),
+    /// Run the action that the first node with this test id offers to assistive technology.
+    Action {
+        test_id: String,
+        name: String,
+    },
     /// Type `text` as the whole value of the field with this test id.
     Type {
         test_id: String,
@@ -377,7 +382,7 @@ impl Record {
             Record::StyleTrace { .. } => "style",
             Record::Open(_) | Record::OpenLive(_) => "open",
             Record::StartFrames { .. } | Record::StopFrames(_) => "record",
-            Record::Press(_) => "press",
+            Record::Press(_) | Record::Action { .. } => "press",
             Record::Type { .. } => "type",
             Record::Back => "back",
             Record::Scroll { .. } | Record::Drag { .. } | Record::FinishDrag => "scroll",

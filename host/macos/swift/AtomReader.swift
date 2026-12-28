@@ -1,16 +1,16 @@
 import AppKit
 
 extension MacParagraph {
+  /// The text where it shows more than its own characters.
   fileprivate var atoms: NSAttributedString? {
-    guard let text = textStorage, text.containsAttachments else { return nil }
-    return text
+    textStorage.flatMap { hasStandIns($0, NSRange(location: 0, length: $0.length)) ? $0 : nil }
   }
 
-  /// Text with pills is copied, dragged and sent to services as its source.
+  /// Text is copied, dragged and sent to services as the app wrote it.
   override func writeSelection(to board: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool
   {
     let ranges = selectedRanges.map(\.rangeValue)
-    guard let atoms, ranges.contains(where: { atoms.containsAttachments(in: $0) }) else {
+    guard let atoms, ranges.contains(where: { hasStandIns(atoms, $0) }) else {
       return super.writeSelection(to: board, types: types)
     }
     board.clearContents()
@@ -28,7 +28,7 @@ extension MacParagraph {
     guard let atoms, range.location >= 0, NSMaxRange(range) <= atoms.length else {
       return super.accessibilityString(for: range)
     }
-    return atomSource(atoms, range) { $0.paint.name.isEmpty ? $0.label : $0.paint.name }
+    return atomSource(atoms, range, .spoken)
   }
 }
 
@@ -38,13 +38,13 @@ extension MacParagraph {
 
 /// The offsets that `selectionchange` gives for a range, which count the words of each pill.
 @MainActor func atomOffsets(_ owner: NSView, _ range: NSRange) -> NSRange {
-  guard let atoms = readAtoms(owner) else { return range }
-  let before = atomSource(atoms, NSRange(location: 0, length: range.location), \.label)
-  let shown = atomSource(atoms, range, \.label)
-  return NSRange(location: before.utf16.count, length: shown.utf16.count)
+  readAtoms(owner).map { appRange($0, range) } ?? range
 }
 
 /// The selected text, with each pill's words in its place.
 @MainActor func atomWords(_ owner: NSView, _ range: NSRange, _ text: String) -> String {
-  readAtoms(owner).map { atomSource($0, range, \.label) } ?? text
+  readAtoms(owner).map { atomSource($0, range, .label) } ?? text
 }
+
+// A text with inline atoms links the concrete overload.
+@inline(__always) private func atomSpeech<T>(_: T) -> String? { nil }

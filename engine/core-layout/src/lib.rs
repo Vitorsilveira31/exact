@@ -18,6 +18,7 @@ use exact_core::{
     layout_seam::{
         font_size, Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutFlush,
         LayoutInterior, LayoutKind, LayoutRefusalKey, OwnedTextRun, Rect, ScrollBounds, TextSource,
+        BUTTON_SUBTITLES, SIZING_TITLES,
     },
     style_ir::ComputedStyle,
     CoreFault, SlotId,
@@ -49,9 +50,9 @@ pub use inline::{
     attach_shaper, attach_shaper_with_label_breaks, driver_all_with_inline,
     driver_block_with_inline,
 };
-use leaf::auto_ratio;
 #[cfg(test)]
 use leaf::CoreLeaf;
+use leaf::{auto_ratio, field_padding};
 pub use leaf::{with_text_fit, with_typography};
 pub use math::{with_lines, with_math, MathResolver};
 use modal::{refused, viewport_style};
@@ -117,6 +118,8 @@ struct NodeMeta {
     /// Baseline published by the last flush, independent of later speculative measurements.
     first_baseline: i32,
     leaf_stale: bool,
+    /// The first baseline that a native view reported, from its top.
+    native_baseline: Option<LayoutUnit>,
     last_delta: Option<PublishedDelta>,
 }
 const _: () = assert!(core::mem::size_of::<NodeMeta>() <= 176);
@@ -142,6 +145,9 @@ pub struct CoreLayoutDriver {
     /// A record is held apart from the table, whose spare room is then a pointer wide.
     nodes: Pages<Box<NodeMeta>>,
     roots: Vec<SlotId>,
+    /// The boxes of the top layer, which are roots with a parent. One that has left it stays here
+    /// until the next commit.
+    top_layer: Vec<SlotId>,
     /// The boxes whose containing block is not their parent: the frame of each is
     /// re-read when a box moves, because a box between the two may have.
     abs_nodes: BTreeSet<SlotId>,
@@ -171,6 +177,9 @@ pub struct CoreLayoutDriver {
     intrinsic: BTreeMap<SlotId, (f32, f32)>,
     /// Measurement candidates for live times and fallback titles for native pop-ups.
     reservations: BTreeMap<SlotId, Rc<str>>,
+    /// For the symbol of each button that names other titles, the width its host last reported
+    /// for the whole face, and how much of a face is not its title.
+    face_rooms: [BTreeMap<SlotId, (f32, i32)>; SIZING_TITLES as usize],
     /// Whether a caption has had a reservation. Until then no button looks for one.
     names_titles: bool,
     /// Optional multi-run styled spans attached to Tier-1 text leaves (LLP 1186.005 D1).
@@ -191,6 +200,8 @@ pub struct CoreLayoutDriver {
     // `()`, and so unread, unless the core selects layout diagnostics.
     #[allow(dead_code)]
     inset_changes: exact_core::layout_seam::driver::InsetChanges,
+    /// The box whose style this turn refused, before any solver ran.
+    refused_style: Option<(SlotId, CoreFault)>,
     observations: Option<Rc<observations::Observations>>,
     observations_before: Option<Rc<observations::Observations>>,
     /// HTML table grids, allocated lazily only when a session mounts table parts.
@@ -305,6 +316,13 @@ impl CoreLayoutDriver {
             self.roots.shrink_to(self.roots.len().max(16));
             self.root_specs = Vec::new();
         }
+        let nodes = &self.nodes;
+        let stays = |slot| {
+            nodes
+                .find(&slot_key(slot))
+                .is_some_and(|m| m.in_top_layer())
+        };
+        self.top_layer.retain(|&slot| stays(slot));
         self.observations_before = None;
         self.styled_before = None;
         self.viewport_space_before = None;
@@ -429,6 +447,10 @@ impl CoreLayoutDriver {
             }
             DriverUndo::Intrinsic(slot, old) => restore(&mut self.intrinsic, slot, old),
             DriverUndo::Reservation(slot, old) => restore(&mut self.reservations, slot, old),
+            DriverUndo::FaceRoom(slot, old) => {
+                let rooms = self.face_rooms.first_mut();
+                rooms.into_iter().for_each(|map| restore(map, slot, old));
+            }
             DriverUndo::TextRuns(slot, old) => restore(&mut self.text_runs, slot, old),
             DriverUndo::Covered(slot, was) => {
                 set_member(&mut self.covered, slot, was);
@@ -476,6 +498,7 @@ impl CoreLayoutDriver {
             key_to_slot: Pages::default(),
             nodes: Pages::default(),
             roots: Vec::new(),
+            top_layer: Vec::new(),
             abs_nodes: BTreeSet::new(),
             buttons,
             measurer: Rc::new(RefCell::new(TextSource::default())),
@@ -494,6 +517,7 @@ impl CoreLayoutDriver {
             default_viewport: None,
             intrinsic: BTreeMap::new(),
             reservations: BTreeMap::new(),
+            face_rooms: Default::default(),
             names_titles: false,
             text_runs: BTreeMap::new(),
             viewport_space: Constraints::default(),
@@ -509,6 +533,7 @@ impl CoreLayoutDriver {
             math: None,
             math_slot: None,
             inset_changes: Default::default(),
+            refused_style: None,
             observations: None,
             observations_before: None,
             tables: None,
@@ -621,16 +646,27 @@ impl CoreLayoutDriver {
         }
         let (policy, padding, _) = style.safe_area_policy();
         let expansion = self.observe_expansion(id, policy);
+        let symbol = kind == LayoutKind::Image
+            && (exact_core::style_ir::ANDROID_IMAGE_SIZES || self.intrinsic.contains_key(&id))
+            && matches!(self.nodes.find(&slot_key(id)), Some(m) if m.text.starts_with("symbol:"));
         if !(kind.is_top_layer()
+            || symbol
             || expansion.is_some()
             || padding.is_some()
             || style.reads_controller_margins()
+            || style.reads_list_margins()
             || is_math
             || self.asides.iter().any(|held| held.id == id))
         {
             return Ok(None);
         }
         let mut solved = self.box_style(kind, style)?;
+        // A symbol's natural size is definite, as on a page, so nothing stretches it.
+        let symbol = symbol && solved.flex_grow == 0.;
+        let auto = |size: &&mut LengthValue| symbol && **size == LengthValue::Auto;
+        for size in solved.size.iter_mut().filter(auto) {
+            *size = LengthValue::Keyword(SizeKeyword::MaxContent);
+        }
         if let Some(edges) = padding {
             for (side, edge) in solved.padding.iter_mut().zip(edges) {
                 if edge != 0 {
@@ -659,7 +695,7 @@ impl CoreLayoutDriver {
         system_spacing! { let style = self.spaced(id, style); }
         let space = meta.root_space().unwrap_or_default();
         let mut solved = self.solve_uncached(id, kind, &style, space)?;
-        if self.tables.is_some() && kind.is_table_part() {
+        if cfg!(exact_grid_solver) && self.tables.is_some() && kind.is_table_part() {
             let mut out = match solved {
                 Some(out) => out,
                 None => self.box_style(kind, &style)?,
@@ -679,7 +715,8 @@ impl CoreLayoutDriver {
                 next
             }
         };
-        self.job.txn_set_shared_style(key, next);
+        self.update_button_registration(key, kind, &next);
+        self.set_solver_style(key, next);
         Ok(true)
     }
 
@@ -748,6 +785,14 @@ impl LayoutDriver for CoreLayoutDriver {
             &self.inset_changes.changes
         }
     }
+    fn refused(&self) -> Option<exact_core::layout_seam::driver::RefusedBox> {
+        if let Some((id, fault)) = self.refused_style {
+            return Some((id, fault, ""));
+        }
+        let (node, refusal) = self.job.refused()?;
+        let id = *self.key_to_slot.find(&node)?;
+        Some((id, refused(refusal), refusal.words()))
+    }
     fn retire(self: Box<Self>) -> exact_core::layout_seam::LayoutRetirement {
         let owner = (*self).retire();
         Box::new(move || owner.step(&mut Budget::new(1)))
@@ -764,6 +809,7 @@ impl LayoutDriver for CoreLayoutDriver {
         // The job's own turn can have ended while the driver still holds its records.
         debug_assert!(!self.txn_active, "`begin` before the turn is finished");
         exact_core::layout_diagnostics! { self.inset_changes.changes.clear(); }
+        self.refused_style = None;
         self.observations_before = self.observations.clone();
         self.job.begin_txn();
         self.txn_active = true;
@@ -810,7 +856,10 @@ impl LayoutDriver for CoreLayoutDriver {
                 .is_some_and(|p| {
                     captions_children(p.kind)
                         || (matches!(p.kind, LayoutKind::Text | LayoutKind::AbsentText)
-                            && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText))
+                            && matches!(
+                                kind,
+                                LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::Image
+                            ))
                         || p.is_caption
                 });
         let grid = !is_caption && self.keeps_line_lengths(kind, style);
@@ -853,6 +902,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 self.new_box(id, kind, style, &text, false, parent_key, space)?;
             if viewport.is_some() {
                 self.roots.push(id);
+                self.top_layer.extend(parent.map(|_| id));
             }
             self.key_to_slot.insert(key, id);
             (Some(key), viewport, shared, meta_space)
@@ -878,6 +928,7 @@ impl LayoutDriver for CoreLayoutDriver {
                 participates: false,
                 first_baseline: 0,
                 leaf_stale: false,
+                native_baseline: None,
                 last_delta: None,
             }),
         );
@@ -1000,6 +1051,11 @@ impl LayoutDriver for CoreLayoutDriver {
                 || meta.style.content_sized_field() != style.content_sized_field()
                 || auto_ratio(kind, &meta.style) != auto_ratio(kind, style)
                 || font_size(kind, &meta.style) != font_size(kind, style)
+                || cfg!(exact_host_appkit)
+                    && (field_padding(kind, &meta.style) != field_padding(kind, style)
+                        || matches!(kind, LayoutKind::Field | LayoutKind::Select)
+                            && meta.style.button_configuration()[1]
+                                != style.button_configuration()[1])
                 || if self.typography.is_some() {
                     !meta.style.measures_text_as(style)
                 } else {
@@ -1009,7 +1065,9 @@ impl LayoutDriver for CoreLayoutDriver {
         self.save_meta(id);
         // Once for the column that the old style made, and once for the new one's.
         system_spacing! { self.mark_spacing(id); }
-        let (shared, box_style) = self.restyle_reader(id, kind, style)?;
+        let restyled = self.restyle_reader(id, kind, style);
+        let (shared, box_style) =
+            restyled.inspect_err(|&fault| self.refused_style = Some((id, fault)))?;
         self.nodes.find_mut(&slot_key(id)).unwrap().style = shared.clone();
         system_spacing! { self.mark_spacing(id); }
         self.update_button_registration(key, kind, &box_style);
@@ -1017,23 +1075,9 @@ impl LayoutDriver for CoreLayoutDriver {
         let redisplayed = old.display != box_style.display;
         let contained = |style: &BoxStyle| (style.position, style.contains_fixed);
         let renested = redisplayed || contained(&old) != contained(&box_style);
-        self.job.txn_set_shared_style(key, box_style);
+        self.set_solver_style(key, box_style);
         if !was_baseline && style.align == exact_core::style_ir::Align::Baseline {
             self.releaf_stale_children(key);
-        }
-        if redisplayed && self.buttons.is_some() {
-            // A button box is sized by a rule its parent's display selects.
-            let child_count = self.job.tree().children(key).len();
-            for idx in 0..child_count {
-                let child = self.job.tree().children(key)[idx];
-                let slot = self.key_to_slot.find(&child);
-                let button = slot.and_then(|slot| self.nodes.find(&slot_key(*slot)));
-                if button.is_some_and(|meta| meta.kind == LayoutKind::ButtonBox) {
-                    let style = self.job.tree().style(child).clone();
-                    self.update_button_registration(child, LayoutKind::ButtonBox, &style);
-                    self.job.mark_dirty(child);
-                }
-            }
         }
         if switched {
             self.switch_paragraph(id, key, kind, style)?;
@@ -1052,6 +1096,24 @@ impl LayoutDriver for CoreLayoutDriver {
         Ok(Some(shared))
     }
 
+    fn move_box(
+        &mut self,
+        id: SlotId,
+        from: &ComputedStyle,
+        to: &Rc<ComputedStyle>,
+    ) -> Result<bool, CoreFault> {
+        unmounted!(self, "move_box");
+        let Some((key, solved)) = self.moved(id, from, to) else {
+            return Ok(false);
+        };
+        self.save_meta(id);
+        self.nodes.find_mut(&slot_key(id)).unwrap().style = to.clone();
+        system_spacing! { self.mark_spacing(id); }
+        self.set_solver_style(key, Rc::new(solved));
+        self.table_on_style(id, LayoutKind::Container);
+        Ok(true)
+    }
+
     #[cfg(any(
         not(exact_core_product),
         exact_native,
@@ -1062,12 +1124,19 @@ impl LayoutDriver for CoreLayoutDriver {
         let Some(meta) = self.nodes.find(&slot_key(id)) else {
             return Ok(false);
         };
-        if !meta.is_caption || meta.kind != LayoutKind::Image || &*meta.text == source {
+        let symbol = |source: &str| source.starts_with("symbol:");
+        let measured = meta.is_caption || symbol(source) || symbol(&meta.text);
+        if !measured || meta.kind != LayoutKind::Image || &*meta.text == source {
             return Ok(false);
         }
+        let key = meta.leaf_key()?;
         self.save_meta(id);
         self.nodes.find_mut(&slot_key(id)).unwrap().text = DriverText::from_owned(source.into());
-        self.mark_button_dirty(id);
+        match key {
+            Some(key) => self.refresh_leaf(id, key),
+            None => self.mark_button_dirty(id),
+        }
+        self.restyle_slot(id)?;
         Ok(true)
     }
 
@@ -1182,6 +1251,12 @@ impl LayoutDriver for CoreLayoutDriver {
         self.set_image_intrinsic(id, size)
     }
 
+    #[cfg(any(not(exact_core_product), exact_native))]
+    fn set_native_baseline(&mut self, id: SlotId, baseline: Option<f32>) -> Result<(), CoreFault> {
+        unmounted!(self, "set_native_baseline");
+        self.set_leaf_baseline(id, baseline)
+    }
+
     fn set_text_reservation(
         &mut self,
         id: SlotId,
@@ -1222,6 +1297,10 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn scroll_padding(&self, id: SlotId) -> ([i32; 4], [Option<i32>; 4]) {
         self.settled_padding(id).unwrap_or_default()
+    }
+
+    fn pane_size(&self, id: SlotId) -> Option<(i32, Option<i32>)> {
+        self.observations.as_ref()?.containers.get(&id).copied()
     }
 
     fn set_owner(
@@ -1266,17 +1345,22 @@ impl LayoutDriver for CoreLayoutDriver {
             return Ok(());
         };
         if meta.parent.is_some() {
-            // A promoted top-layer child already had its own solver viewport.
+            // A promoted top-layer child already had its own solver viewport. Its place was
+            // told from the boxes around it, which can go without a box laid out anew.
             self.save_meta(id);
             self.nodes.find_mut(&slot_key(id)).unwrap().parent = None;
+            self.releafed.push(id);
         } else if meta.root_space() == Some(space) {
             return Ok(());
         }
         self.set_viewport_space(space);
         self.resize_root(id, space)?;
-        for i in 0..self.roots.len() {
-            let slot = self.roots[i];
-            if slot != id && self.document(slot).is_some_and(|(root, _)| root == id) {
+        for i in 0..self.top_layer.len() {
+            let slot = self.top_layer[i];
+            let meta = self.nodes.find(&slot_key(slot));
+            if meta.is_some_and(|m| m.in_top_layer())
+                && self.document(slot).is_some_and(|(root, _)| root == id)
+            {
                 self.resize_root(slot, space)?;
             }
         }
@@ -1319,6 +1403,11 @@ impl LayoutDriver for CoreLayoutDriver {
 
     fn glyph_lines_styled(&self, id: SlotId, default_decorations: u8) -> Option<String> {
         (self.inline.as_ref()?.glyph_lines)(self, id, default_decorations)
+    }
+
+    #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+    fn cuts_text(&self, id: SlotId) -> bool {
+        self.text_is_cut(id)
     }
 
     fn set_env_revision(&mut self, rev: u64) {

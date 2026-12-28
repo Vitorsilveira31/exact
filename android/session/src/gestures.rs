@@ -73,6 +73,10 @@ impl AndroidGestureSession {
         node: u64,
         dsl: &str,
     ) -> Result<(Vec<ProgramId>, Option<GestureId>), String> {
+        // Nothing gives this session the width of a view.
+        if dsl.contains('%') {
+            return Err("this host takes a `knee` as a number".into());
+        }
         let (pids, _) = self
             .runtime
             .register_host(&mut self.engine, node, dsl)
@@ -191,8 +195,9 @@ impl AndroidGestureSession {
         self.record_events(evs);
     }
 
-    /// Observes an authored style change when `property` is not held (`LLP 1215.003` D4).
-    pub fn observe_when_idle(
+    /// Observes an authored style change (`LLP 1215.003` D4). Returns `true` when an animation to
+    /// it should wake. A held property goes there when the gesture lets go.
+    pub fn observe_authored(
         &mut self,
         node: u64,
         property: Property,
@@ -202,11 +207,10 @@ impl AndroidGestureSession {
         if property == Property::Height && !self.runtime.height_program_nodes().contains(&node) {
             return false;
         }
-        if self.engine.is_held(node, property) || self.engine.target(node, property) == Some(value)
-        {
+        if self.engine.target(node, property) == Some(value) {
             return false;
         }
-        self.observe(node, property, value, now_s)
+        self.observe(node, property, value, now_s) && !self.engine.is_held(node, property)
     }
 
     /// Drains queued haptic cues once.
@@ -265,6 +269,29 @@ mod tests {
             (commits[0].node, commits[0].format_payload()),
             (5, "100,42.5".into())
         );
+    }
+
+    #[test]
+    fn seeded_a_released_pan_returns_to_a_style_written_during_the_drag() {
+        let mut s = AndroidGestureSession::new(8.0);
+        let place = |x| Value::new(x, 0.0);
+        assert!(s.observe(5, Property::Translate, place(160.0), 0.0));
+        s.register_dsl(5, "pan(x)").unwrap();
+        let sample = |phase, x, time| PointerSample::new(1, phase, x, 0.0, time);
+        s.step_pointer(sample(PointerPhase::Down, 0.0, 0.0), &[5])
+            .unwrap();
+        for (x, time) in [(20.0, 0.02), (80.0, 0.04)] {
+            s.step_pointer(sample(PointerPhase::Move, x, time), &[])
+                .unwrap();
+        }
+        assert!(!s.observe_authored(5, Property::Translate, place(40.0), 0.05));
+        assert_eq!(s.sample_transform(5, 0.06).0[0], 220.0);
+        s.step_pointer(sample(PointerPhase::Up, 80.0, 0.2), &[])
+            .unwrap();
+        let (moving, active) = s.sample_transform(5, 0.25);
+        assert!(active && moving[0] > 40.0 && moving[0] < 220.0);
+        let (settled, active) = s.sample_transform(5, 5.0);
+        assert_eq!((settled[0], active), (40.0, false));
     }
 
     #[test]
@@ -423,8 +450,8 @@ mod tests {
             exact_motion::gesture::COMMIT_WIRE_DETENT_RELEASE
         );
         assert!(sheet.take_commits().is_empty());
-        assert!(!sheet.observe_when_idle(10, Property::Translate, Value::new(0.0, 600.0), 2.0));
-        assert!(sheet.observe_when_idle(10, Property::Translate, Value::new(0.0, 0.0), 2.0));
+        assert!(!sheet.observe_authored(10, Property::Translate, Value::new(0.0, 600.0), 2.0));
+        assert!(sheet.observe_authored(10, Property::Translate, Value::new(0.0, 0.0), 2.0));
         let (closed, still) = sheet.sample_transform(10, 4.0);
         assert!(!still && closed[1].abs() < 1e-2);
 
@@ -453,5 +480,6 @@ mod tests {
         );
         assert_eq!(shared.handoff_bounds(22), Some((-240.0, 0.0)));
         assert_eq!(shared.handoff_bounds(20), None);
+        assert!(shared.register_dsl(23, "swipe(right, knee=25%)").is_err());
     }
 }

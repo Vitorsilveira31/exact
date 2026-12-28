@@ -47,6 +47,22 @@ const SMALL_DISCLOSURE: &str = r##"component App:
       text "Body"
 "##;
 
+const GROUPED_DISCLOSURE: &str = r##"component App:
+  state expanded = false
+  action changed:
+    expanded = !expanded
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row id="row":
+          text "Name"
+        details open=expanded toggle=changed id="note":
+          summary "Add note" id="cell"
+          textarea aria-label="Note" height=60
+        row:
+          text "After"
+"##;
+
 #[test]
 fn only_a_page_with_a_script_holds_the_disclosure_listener() {
     let listener = "dataset.exactOpen";
@@ -108,7 +124,9 @@ component App:
 fn a_disclosure_publishes_html_that_state_opens_and_closes() {
     let tags = |html: &str, name: &str| -> Vec<String> {
         let body = html.split_once("<body").unwrap().1;
-        let document = body.split("<script").next().unwrap();
+        let document = body
+            .rsplit_once("<script")
+            .map_or(body, |(markup, _)| markup);
         let start = format!("<{name}");
         let found = document.split(&start).skip(1);
         found.map(|s| s[..s.find('>').unwrap()].into()).collect()
@@ -141,6 +159,7 @@ fn a_disclosure_publishes_html_that_state_opens_and_closes() {
         !html.contains("<script"),
         "the browser keeps the state: {html}"
     );
+    publish("disclosure-grouped", GROUPED_DISCLOSURE, false);
     // A large page starts its script with the first press. The split of a routed one has its own
     // list of what a press can start from.
     let (state, view) = DISCLOSURE

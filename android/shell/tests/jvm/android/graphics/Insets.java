@@ -1,6 +1,7 @@
 package android.graphics;
 
 public final class Insets {
+    public static final Insets NONE = new Insets(0);
     public final int left;
     public final int top;
     public final int right;

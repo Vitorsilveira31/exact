@@ -15,7 +15,9 @@ private final class Registration: NSObject {
     ])
     try Task.checkCancellation()
     guard !cancelled else { throw CancellationError() }
-    guard granted else { throw ModuleCallError.grantDenied(capability: "notifications.push") }
+    guard granted else {
+      throw ModuleCallError.permissionDenied(detail: "Notifications are off.")
+    }
     return try await withCheckedThrowingContinuation { continuation in
       pending = continuation
       NotificationCenter.default.addObserver(
@@ -34,7 +36,10 @@ private final class Registration: NSObject {
       let hex = token.map { String(format: "%02x", $0) }.joined()
       finish(
         .success(
-          PushSubscription(token: hex, apnsEnvironment: event.userInfo?["environment"] as? String)))
+          PushSubscription(
+            token: hex, apnsEnvironment: event.userInfo?["environment"] as? String, provider: "apns"
+          )
+        ))
     } else {
       finish(.failure(event.userInfo?["error"] as? Error ?? URLError(.badServerResponse)))
     }

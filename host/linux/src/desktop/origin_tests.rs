@@ -1,16 +1,31 @@
 use super::*;
+use crate::desktop::wait_tests::wait;
 use futures_channel::mpsc::UnboundedReceiver;
+
+#[cfg(all(feature = "clipboard", feature = "clipboard-rich"))]
+#[path = "origin_tests/clipboard.rs"]
+pub(in crate::desktop) mod clipboard;
+#[path = "origin_tests/intersect.rs"]
+mod intersect;
+#[path = "origin_tests/menus.rs"]
+mod menus;
+#[path = "origin_tests/pickers.rs"]
+mod pickers;
+#[path = "origin_tests/pointers.rs"]
+mod pointers;
+#[cfg(feature = "script-http")]
+#[path = "origin_tests/requests.rs"]
+mod requests;
+#[path = "origin_tests/scroll.rs"]
+mod scroll;
 
 pub(in crate::desktop) type Pages = UnboundedReceiver<Result<Frame, String>>;
 
+#[track_caller]
 pub(in crate::desktop) fn page(frames: &mut Pages) -> Frame {
-    glib::MainContext::new().block_on(async {
-        let limit = glib::timeout_future(Duration::from_secs(8));
-        match select(frames.next(), limit).await {
-            Either::Left((Some(frame), _)) => frame.unwrap(),
-            _ => panic!("collection worker did not present a frame"),
-        }
-    })
+    let next = wait(frames.next()).flatten();
+    let frame = next.expect("collection worker did not present a frame");
+    frame.unwrap()
 }
 
 pub(in crate::desktop) fn target(frame: &Frame, name: &str) -> Option<Target> {
@@ -21,10 +36,11 @@ pub(in crate::desktop) fn target(frame: &Frame, name: &str) -> Option<Target> {
         .map(|c| c.target)
 }
 
+#[track_caller]
 pub(in crate::desktop) fn wait_for(
     input: &Sender<Action>,
     pages: &mut Pages,
-    ready: fn(&Frame) -> bool,
+    ready: impl Fn(&Frame) -> bool,
 ) -> Frame {
     loop {
         let frame = page(pages);
@@ -35,7 +51,7 @@ pub(in crate::desktop) fn wait_for(
     }
 }
 
-fn device(
+pub(in crate::desktop) fn device(
     root: &std::path::Path,
     source: &str,
     entry: LaunchUrl,
@@ -59,8 +75,10 @@ pub(in crate::desktop) fn channels(
         scale: 1,
         whole: false,
         drain_on_close: true,
+        #[cfg(feature = "event-streams")]
+        streams: String::new(),
         settings: None,
-        system: Default::default(),
+        seen: Default::default(),
         entry,
         #[cfg(feature = "commands")]
         commands,
@@ -73,6 +91,63 @@ pub(in crate::desktop) fn channels(
     (channels, pages)
 }
 
+pub(in crate::desktop) fn compiled(
+    root: &std::path::Path,
+    source: &str,
+) -> (api::App, exact_plan::collection::CollectionPlan) {
+    let fixture =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
+    let manifest = root.join("app.json");
+    if !manifest.exists() {
+        std::fs::copy(fixture.join("app.json"), manifest).unwrap();
+    }
+    let path = root.join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+    let (app, plan) = match std::fs::read_to_string(root.join("app.ts")) {
+        #[cfg(feature = "script")]
+        Ok(source) => {
+            api::origin::describe_script(root, compiled.envelope, false, module(root, &source))
+        }
+        _ => api::origin::describe(root, compiled.envelope, false),
+    }
+    .unwrap();
+    let bytes = api::encode(&app, &plan).unwrap();
+    let provider = app.provider(&plan);
+    #[cfg(feature = "script-http")]
+    if provider.app_http() {
+        return admitted(api::origin::decode_sending(&bytes).unwrap(), provider).unwrap();
+    }
+    decode(&bytes, provider).unwrap()
+}
+
+/// The bytecode of app.ts, with the `grants` of an app that sends requests.
+#[cfg(feature = "script")]
+fn module(root: &std::path::Path, source: &str) -> Vec<u8> {
+    use exact_js_ibex_compile::{compile_bundle, compile_module, BundleInput};
+    let Ok(grants) = std::fs::read_to_string(root.join("grants")) else {
+        return compile_module("app.ts", source).unwrap().bytes;
+    };
+    let exports = source.rfind("export {").unwrap()..source.len();
+    let names = [("ask".to_owned(), "ask".to_owned())];
+    let input = BundleInput::admit(source, exports.clone(), &names).unwrap();
+    let module = compile_bundle("app.bundle.mjs", &input.with_http(), Some(exports)).unwrap();
+    module.with_fetch_grants(&[grants]).bytes
+}
+
+/// What the program of `app` gives to [`run`].
+#[cfg(any(feature = "script", feature = "providers"))]
+fn connected(_app: &mut api::App, _plan: &exact_plan::Plan) -> Option<script::Connect> {
+    #[cfg(feature = "script-http")]
+    if _app.provider(_plan).app_http() {
+        return script::connect::<std::sync::Arc<crate::app_files::AppFiles>>(_app);
+    }
+    #[cfg(feature = "script")]
+    return script::connect::<()>(_app);
+    #[cfg(not(feature = "script"))]
+    None
+}
+
 fn launch(
     root: &std::path::Path,
     source: &str,
@@ -82,28 +157,34 @@ fn launch(
     Pages,
     std::thread::JoinHandle<Result<(), String>>,
 ) {
-    let fixture =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/fixtures/local");
-    std::fs::copy(fixture.join("app.json"), root.join("app.json")).unwrap();
-    let path = root.join("app.contract");
-    std::fs::write(&path, source).unwrap();
-    let compiled = contract::compile_path_collection_mapped(&path).unwrap();
-    let (app, plan) = match std::fs::read_to_string(root.join("app.ts")) {
-        #[cfg(feature = "script")]
-        Ok(source) => {
-            let module = exact_js_ibex_compile::compile_module("app.ts", &source)
-                .unwrap()
-                .bytes;
-            api::origin::describe_script(root, compiled.envelope, false, module)
-        }
-        _ => api::origin::describe(root, compiled.envelope, false),
-    }
-    .unwrap();
-    let bytes = api::encode(&app, &plan).unwrap();
-    let (app, envelope) = decode(&bytes, app.provider(&plan)).unwrap();
+    #[cfg_attr(not(any(feature = "script", feature = "providers")), allow(unused_mut))]
+    let (mut app, envelope) = compiled(root, source);
+    #[cfg(any(feature = "script", feature = "providers"))]
+    let calls = connected(&mut app, envelope.plan());
+    start(
+        root,
+        app,
+        envelope,
+        entry,
+        #[cfg(any(feature = "script", feature = "providers"))]
+        calls,
+    )
+}
+
+fn start(
+    root: &std::path::Path,
+    app: api::App,
+    envelope: exact_plan::collection::CollectionPlan,
+    entry: LaunchUrl,
+    #[cfg(any(feature = "script", feature = "providers"))] calls: Option<script::Connect>,
+) -> (
+    Sender<Action>,
+    Pages,
+    std::thread::JoinHandle<Result<(), String>>,
+) {
     entry.check(envelope.plan()).unwrap();
     #[cfg(feature = "commands")]
-    let commands = app.provider(&plan) != api::Provider::Origin;
+    let commands = app.provider(envelope.plan()) != api::Provider::Origin;
     let (channels, pages) = channels(
         entry,
         #[cfg(feature = "commands")]
@@ -111,22 +192,30 @@ fn launch(
     );
     let input = channels.input.clone();
     let store = root.join("data");
+    let drawings = vector::decode(&app).unwrap();
+    let moves = matches!(
+        app.provider(envelope.plan()),
+        api::Provider::MotionWindow(_)
+    );
     let handle = std::thread::spawn(move || {
         let font = text::Font {
             row: 20.,
+            edges: 0.,
+            slider: 0.,
             round: true,
             theme: Some(pango::FontDescription::from_string("Sans 12")),
         };
+        let run = if moves { run::<true> } else { run::<false> };
         run(
             store,
             app,
             envelope,
-            Default::default(),
+            drawings,
             font,
             channels,
             false,
-            #[cfg(feature = "notifications")]
-            None,
+            #[cfg(any(feature = "script", feature = "providers"))]
+            calls,
         )
     });
     input.send(Action::Size(540, 480)).unwrap();
@@ -188,10 +277,10 @@ component Notebook:
         // Every control has the same name and value. Only the visit changed.
         assert_ne!(second.back, Some(back));
         let current = second.back.unwrap();
-        send(Action::Editor(field, 1, true));
+        send(Action::Editor(field, 1, true, None));
         send(Action::Edit(field, 1, "old".into()));
         send(Action::Submit(field, 1));
-        send(Action::Editor(field, 1, false));
+        send(Action::Editor(field, 1, false, None));
         send(Action::Press(target(&first, "Done").unwrap()));
         send(Action::Back(back));
         send(Action::Size(520, 480));
@@ -273,22 +362,22 @@ component Notebook:
             let first = wait_for(input, pages, |f| target(f, "Title").is_some());
             let t = target(&first, "Title").unwrap();
             send(Action::Presented(first.receipt.id));
-            send(Action::Editor(t, 1, true));
+            send(Action::Editor(t, 1, true, None));
             send(Action::Edit(t, 1, "A".into()));
             send(Action::Edit(t, 2, "Ash".into()));
-            send(Action::Editor(t, 1, false));
-            send(Action::Editor(t, 1, false));
-            send(Action::Editor(t, 1, true));
-            send(Action::Editor(t, 2, true));
-            send(Action::Editor(t, 1, false));
+            send(Action::Editor(t, 1, false, None));
+            send(Action::Editor(t, 1, false, None));
+            send(Action::Editor(t, 1, true, None));
+            send(Action::Editor(t, 2, true, None));
+            send(Action::Editor(t, 1, false, None));
             send(Action::Edit(t, 3, "other".into()));
             send(Action::Edit(t, 4, "Ash".into()));
-            send(Action::Editor(t, 2, false));
+            send(Action::Editor(t, 2, false, None));
             send(Action::Size(520, 470));
             let log = wait_for(input, pages, |f| f.size == (520, 470));
             assert!(target(&log, "Events: F+tCAshB-tF+tB-t").is_some());
             send(Action::Presented(log.receipt.id));
-            send(Action::Editor(t, 3, true));
+            send(Action::Editor(t, 3, true, None));
             send(Action::Edit(t, 5, "Oak".into()));
             send(Action::Submit(t, 3));
         },
@@ -347,18 +436,18 @@ component Notebook:
             let first = page(pages);
             let field = target(&first, "Title").unwrap();
             send(Action::Presented(first.receipt.id));
-            send(Action::Editor(field, 1, true));
+            send(Action::Editor(field, 1, true, None));
             send(Action::Edit(field, 1, "clear".into()));
             send(Action::Submit(field, 1));
-            send(Action::Editor(field, 1, false));
+            send(Action::Editor(field, 1, false, None));
             send(Action::Size(510, 470));
             let cleared = wait_for(input, pages, |f| f.size == (510, 470));
             assert_eq!(cleared.url, "/");
             assert!(target(&cleared, "Blurs: 1").is_some());
             send(Action::Presented(cleared.receipt.id));
-            send(Action::Editor(field, 2, true));
+            send(Action::Editor(field, 2, true, None));
             send(Action::Edit(field, 2, "leave".into()));
-            send(Action::Editor(field, 2, false));
+            send(Action::Editor(field, 2, false, None));
             send(Action::Size(520, 470));
             let done = wait_for(input, pages, |f| f.size == (520, 470));
             assert_eq!(done.url, "/done");
@@ -390,7 +479,7 @@ fn seeded_collection_commands_recheck_the_winner_and_save_before_close() {
             assert!(!list.commands.owns(save, Some(&key)));
             assert!(list.commands.owns(save, None));
             send(Action::Presented(list.receipt.id));
-            send(Action::Editor(field, 1, true));
+            send(Action::Editor(field, 1, true, None));
             send(Action::Edit(field, 1, "Ma".into()));
             send(Action::Command(first, Some(key.clone())));
             send(Action::Command(first, None));
@@ -420,16 +509,19 @@ fn seeded_collection_commands_recheck_the_winner_and_save_before_close() {
     );
 }
 
-#[cfg(feature = "commands")]
+fn with_controls(declarations: &str, controls: &str) -> String {
+    include_str!("../../../../apps/notes/fixtures/local/app.contract")
+        .replace("  action add:", &format!("{declarations}\n  action add:"))
+        .replace(r#"button "Add note" press=add testId="add""#, controls)
+}
+
 fn saved_by_controls(
     declarations: &str,
     controls: &str,
     edit: impl FnOnce(&Frame, &Sender<Action>),
 ) -> Vec<String> {
     let project = tempfile::tempdir().unwrap();
-    let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
-        .replace("  action add:", &format!("{declarations}\n  action add:"))
-        .replace(r#"button "Add note" press=add testId="add""#, controls);
+    let source = with_controls(declarations, controls);
     device(
         project.path(),
         &source,
@@ -461,79 +553,6 @@ fn saved_by_controls(
 
 #[cfg(feature = "commands")]
 #[test]
-fn seeded_collection_hover_writes_only_from_live_pointer_targets() {
-    let saved = saved_by_controls(
-        r#"  state trace = ""
-  state locked = false
-  action mark(tag: string, inside: bool):
-    trace = trace + tag + (inside ? "+" : "-")
-  action lock(inside: bool):
-    locked = true
-    trace = trace + (inside ? "L" : "!")
-  action keep(inside: bool):
-    write notes.add(Note(title=trace + (inside ? "in" : "out"), updatedAt=1))"#,
-        r#"column testId="group" hover=mark("G"):
-          button "Lock" hover=lock disabled=locked
-        column pointer-events="none":
-          button "Blocked" hover=mark("B")
-          button "Keep" pointer-events="auto" hover=keep"#,
-        |list, input| {
-            let group = list
-                .controls
-                .iter()
-                .find(|c| c.meta.test_id.as_deref() == Some("group"))
-                .unwrap();
-            assert!(group.group && !group.meta.has_press);
-            let lock = target(list, "Lock").unwrap();
-            let keep = target(list, "Keep").unwrap();
-            let stale = Target {
-                generation: keep.generation + 1,
-                ..keep
-            };
-            for (t, inside) in [
-                (stale, true),
-                (group.target, true),
-                (lock, true),
-                (lock, false),
-                (group.target, false),
-                (target(list, "Blocked").unwrap(), true),
-                (keep, true),
-                (keep, false),
-            ] {
-                input.send(Action::Hover(t, inside)).unwrap();
-            }
-        },
-    );
-    assert_eq!(saved, ["G+LG-in", "G+LG-out"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_range_saves_one_normalized_commit_before_close() {
-    use exact_core_engine::forms::ControlEdit::Adjust;
-    let saved = saved_by_controls(
-        r#"  state level = 0
-  state inputs = 0
-  action preview(v: number):
-    level = v
-    inputs = inputs + 1
-  action commit(v: number):
-    write notes.add(Note(title=`${level}/${v}/${inputs}`, updatedAt=1))"#,
-        r#"input type="range" value=level min=0 max=10 step=2 input=preview change=commit aria-label="Level""#,
-        |list, input| {
-            let t = target(list, "Level").unwrap();
-            for (value, commit) in [(3.8, false), (7.8, false), (7.8, true)] {
-                input
-                    .send(Action::Control(t, Adjust { value, commit }))
-                    .unwrap();
-            }
-        },
-    );
-    assert_eq!(saved, ["8/8/3"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
 fn seeded_collection_toggle_keeps_only_accepted_writes() {
     use exact_core_engine::forms::ControlEdit::Toggle;
     // Eight more writes exceed the public turn's limit only if input already wrote.
@@ -561,88 +580,6 @@ fn seeded_collection_toggle_keeps_only_accepted_writes() {
         },
     );
     assert_eq!(saved, ["Input"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_pickers_validate_ranges_and_consume_each_selection_once() {
-    let saved = saved_by_controls(
-        r#"  action remember(v: string):
-    write notes.add(Note(title=v, updatedAt=1))"#,
-        r#"input type="date" value="2028-02-01" min="2028-02-01" change=remember aria-label="Date"
-        input type="time" value="22:00" min="21:00" max="02:00" change=remember aria-label="Time"
-        input type="date" min="2028-02-01" change=remember aria-label="Later""#,
-        |list, input| {
-            for (name, value) in [
-                ("Date", "2028-02-29"),
-                ("Time", "01:30"),
-                ("Later", "2028-01-31"),
-            ] {
-                let control = list.controls.iter().find(|c| c.name == name).unwrap();
-                let picker = control.picker.as_ref().unwrap();
-                for _ in 0..2 {
-                    input
-                        .send(Action::Pick(control.target, picker.clone(), value.into()))
-                        .unwrap();
-                }
-            }
-        },
-    );
-    assert_eq!(saved, ["01:30", "2028-02-29"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_files_publish_only_accepted_selections() {
-    let folder = tempfile::tempdir().unwrap();
-    let one = folder.path().join("one.txt");
-    let two = folder.path().join("two.txt");
-    std::fs::write(&one, "1").unwrap();
-    std::fs::write(&two, "22").unwrap();
-    let extra = "    write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
-    let saved = saved_by_controls(
-        &format!(
-            r#"  action record(files: Picked[]):
-    write notes.add(Note(title=files.slice(0, 2).map(f => f.name).join("+"), updatedAt=2))
-  action overflow(files: Picked[]):
-{extra}"#
-        ),
-        r#"input type="file" input=record aria-label="Single"
-        input type="file" multiple input=record change=overflow aria-label="Save""#,
-        |frame, input| {
-            let choose = |name, paths| {
-                let c = frame.controls.iter().find(|c| c.name == name).unwrap();
-                forms::files::tests::pick(input, c, paths, None)
-            };
-            assert_eq!(
-                choose("Single", vec![two.clone(), one.clone()]).unwrap_err(),
-                "This control cannot receive the selection."
-            );
-            assert_eq!(choose("Save", vec![two, one]).unwrap(), "2 files selected");
-        },
-    );
-    assert_eq!(saved, ["two.txt+one.txt"]);
-}
-
-#[cfg(feature = "commands")]
-#[test]
-fn seeded_collection_files_allow_a_caption_without_writing_a_row() {
-    let file = tempfile::NamedTempFile::new().unwrap();
-    let saved = saved_by_controls(
-        "",
-        r#"input type="file" aria-label="Display only""#,
-        |frame, input| {
-            let control = frame
-                .controls
-                .iter()
-                .find(|c| c.name == "Display only")
-                .unwrap();
-            let name =
-                forms::files::tests::pick(input, control, vec![file.path().into()], None).unwrap();
-            assert_eq!(name, file.path().file_name().unwrap().to_str().unwrap());
-        },
-    );
-    assert!(saved.is_empty());
 }
 
 #[cfg(feature = "commands")]
@@ -741,16 +678,68 @@ fn seeded_collection_dialogs_keep_accepted_writes_and_reject_retired_presses() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_a_close_call_clears_the_item_of_a_collection_dialog() {
+    let project = tempfile::tempdir().unwrap();
+    let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
+        .replace(
+            "  action add:",
+            r#"  state pending: string? = none
+  derive target = match pending { case some(id) => id, case none => "none" }
+  action ask:
+    pending = some("A12")
+  action leave:
+    close("remove")
+  action finish:
+    write notes.add(Note(title=`Closed ${target}`, updatedAt=1))
+  action add:"#,
+        )
+        .replace(
+            r#"button "Add note" press=add testId="add""#,
+            r#"button "Ask" press=ask
+        text `Item ${target}`
+        dialog id="remove" bind=pending close=finish width=340 height=300 aria-label="Remove?":
+          button "Leave" press=leave"#,
+        );
+    device(
+        project.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let send = |a| input.send(a).unwrap();
+            // The item is `none` again after each close, so the next press opens the dialog.
+            for _ in 0..2 {
+                let list = wait_for(input, pages, |f| {
+                    f.dialog.is_none() && target(f, "Ask").is_some()
+                });
+                send(Action::Presented(list.receipt.id));
+                send(Action::Press(target(&list, "Ask").unwrap()));
+                let dialog = wait_for(input, pages, |f| f.dialog.is_some());
+                send(Action::Presented(dialog.receipt.id));
+                send(Action::Press(target(&dialog, "Leave").unwrap()));
+            }
+            wait_for(input, pages, |f| {
+                let closed = |c: &&Control| c.name == "Closed A12";
+                f.dialog.is_none() && f.controls.iter().filter(closed).count() == 2
+            });
+        },
+    );
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_dialogs_reopen_in_place_and_keep_a_write_if_close_refuses() {
     let project = tempfile::tempdir().unwrap();
-    let extra = "    write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
+    let extra = "      write notes.add(Note(title=\"Overflow\", updatedAt=1))\n".repeat(8);
     let source = include_str!("../../../../apps/notes/fixtures/local/app.contract")
         .replace("  action add:", &format!(r#"  action reopen:
     close("ask")
     showModal("ask")
+  state kept = false
   action keep:
+    kept = true
     write notes.add(Note(title="Kept", updatedAt=1))
   action overflow:
+    if kept:
 {extra}  action add:"#))
         .replace(r#"button "Add note" press=add testId="add""#, r#"button "Ask" commandfor="ask" command="show-modal" -exact-menu="file" aria-keyshortcuts="Control+S"
         dialog id="ask" role="alertdialog" aria-label="Save?" cancel=reopen close=overflow:
@@ -812,12 +801,10 @@ pub(in crate::desktop) fn click(
 pub(in crate::desktop) fn approval(input: &Sender<Action>, frame: &Frame) -> links::Grant {
     let (help, reply) = click(frame, "Help");
     input.send(help).unwrap();
-    glib::MainContext::new().block_on(async {
-        match select(reply, glib::timeout_future(Duration::from_secs(8))).await {
-            Either::Left((Ok(grant), _)) => grant,
-            _ => panic!("No browser approval for the displayed link"),
-        }
-    })
+    match wait(reply) {
+        Some(Ok(grant)) => grant,
+        _ => panic!("No browser approval for the displayed link"),
+    }
 }
 
 #[cfg(feature = "commands")]
@@ -1074,7 +1061,7 @@ fn seeded_notebook_script_recovers_and_closing_still_saves_the_note() {
             let field = target(&first, "New note").unwrap();
             let send = |action| input.send(action).unwrap();
             send(Action::Presented(first.receipt.id));
-            send(Action::Editor(field, 1, true));
+            send(Action::Editor(field, 1, true, None));
             send(Action::Edit(field, 1, "fail".into()));
             let failed = wait_for(input, pages, |f| target(f, "Preview failed").is_some());
             send(Action::Presented(failed.receipt.id));
@@ -1139,4 +1126,215 @@ component Notebook:
             wait_for(input, pages, |f| target(f, "Count 2").is_some());
         },
     );
+}
+
+/// Sends an action and shows the frame that answers it.
+#[cfg(feature = "context-menus")]
+#[track_caller]
+fn after(
+    input: &Sender<Action>,
+    pages: &mut Pages,
+    action: Action,
+    ready: impl Fn(&Frame) -> bool,
+) -> Frame {
+    input.send(action).unwrap();
+    let frame = wait_for(input, pages, ready);
+    input.send(Action::Presented(frame.receipt.id)).unwrap();
+    frame
+}
+
+#[cfg(feature = "context-menus")]
+const CHANGING_MENUS: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state name = "Options"
+  state first = true
+  state pressed = "none"
+  action rename:
+    name = name == "Options" ? "Choices" : "Options"
+  action turn:
+    first = !first
+  action ask:
+    pressed = "asked"
+  action refuse:
+    pressed = "refused"
+    preventDefault()
+  action keep:
+    pressed = "keep"
+  action remove:
+    pressed = "remove"
+  action cover:
+    showModal("cover")
+  action add:
+    write notes.add(Note(title="New"))
+  view:
+    column:
+      button "Notes" -exact-menu="status" popovertarget="item"
+      column id="item" popover="auto" role="menu" position="absolute":
+        if first:
+          button "Keep" press=keep
+        else:
+          button "Remove" press=remove
+        button "Again" press=keep
+      button name popovertarget="tools" press=rename
+      column contextPopover="tools":
+        if first:
+          text "Note" contextmenu=ask
+        else:
+          text "Other"
+      text "Free words" contextmenu=ask
+      text "Kept words" contextmenu=refuse
+      text "Late words" contextmenu=ask contextPopover="late"
+      if pressed == "late":
+        column id="late" popover="auto" role="menu" position="absolute":
+          button "Late" role="menuitem"
+      text "Cover words" contextmenu=cover
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Close" popovertarget="tools" popovertargetaction="hide"
+      button "Turn" press=turn
+      button "Cover" press=cover
+      button "Add" press=add
+      text `Pressed ${pressed}`
+      text (pending(notes) ? "Reading" : "Read")
+      dialog id="cover":
+        text "Cover"
+      list virtualized=true height=96 estimated-item-height=48:
+        for note in notes:
+          text note.title height=48
+"#;
+
+/// A collection without the worker, which would hold input while a frame is on its way.
+#[cfg(feature = "context-menus")]
+struct Shown {
+    view: Display,
+    session: Started<Local>,
+    size: (u32, u32),
+}
+
+#[cfg(feature = "context-menus")]
+impl Shown {
+    fn open(root: &std::path::Path, channels: &worker::Channels) -> Self {
+        let (app, envelope) = compiled(root, CHANGING_MENUS);
+        let font = text::Font {
+            row: 20.,
+            edges: 0.,
+            slider: 0.,
+            round: true,
+            theme: Some(pango::FontDescription::from_string("Sans 12")),
+        };
+        let size = (540, 480);
+        let session = startup::Startup::new(channels, size)
+            .connect(&app, envelope, root.join("data/Origin"), font, false)
+            .unwrap()
+            .unwrap();
+        let mut shown = Self {
+            view: Display::default(),
+            session,
+            size,
+        };
+        let engine = &mut shown.session.engine.0;
+        engine.open(channels.entry.url()).unwrap();
+        engine.resize(viewport(size));
+        shown.settle();
+        shown
+    }
+
+    fn settle(&mut self) {
+        turn(&mut self.session);
+        let engine = &mut self.session.engine.0;
+        self.view.update(engine).unwrap();
+        if let Some(revision) = self.view.revision.take() {
+            engine.acknowledge(Acknowledgement {
+                session: self.view.scene.header.session,
+                generation: self.view.scene.header.generation,
+                revision,
+            });
+        }
+    }
+
+    fn input(&mut self, action: Action) {
+        let engine = &mut self.session.engine.0;
+        self.view.input(engine, &mut self.size, action).unwrap();
+        self.settle();
+    }
+
+    fn find(&self, name: &str) -> Option<Target> {
+        let (scene, nodes) = (&self.view.scene, &self.view.companion.nodes);
+        let node = nodes
+            .keys()
+            .copied()
+            .find(|n| scene.name(*n).as_deref() == Some(name))?;
+        let generation = scene.item(node)?.node.generation;
+        Some(Target {
+            visit: 0,
+            node,
+            generation,
+        })
+    }
+
+    fn press(&mut self, name: &str) {
+        self.input(Action::Press(self.find(name).unwrap()));
+    }
+
+    /// Run `actions` while the last frame is still on its way to the screen.
+    fn behind(&mut self, actions: impl IntoIterator<Item = Action>) {
+        self.view.held = true;
+        for action in actions {
+            self.input(action);
+        }
+        self.view.held = false;
+        self.settle();
+    }
+}
+
+#[cfg(feature = "context-menus")]
+#[test]
+fn seeded_a_press_posts_its_edit_in_the_same_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let (channels, _pages) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    let mut shown = Shown::open(root.path(), &channels);
+    let limit = Instant::now() + LIMIT;
+    while shown.find("Reading").is_some() {
+        assert!(Instant::now() < limit, "the first read has no answer");
+        std::thread::sleep(Duration::from_millis(10));
+        shown.settle();
+    }
+    shown.press("Add");
+    assert!(shown.find("New").is_some());
+    assert!(shown.session.engine.0.take_collection_work().is_empty());
+}
+
+#[cfg(all(feature = "context-menus", feature = "tray"))]
+#[test]
+fn seeded_a_status_row_presses_only_the_button_that_it_showed() {
+    let root = tempfile::tempdir().unwrap();
+    let (channels, _pages) = channels(
+        LaunchUrl::default(),
+        #[cfg(feature = "commands")]
+        true,
+    );
+    let mut shown = Shown::open(root.path(), &channels);
+    let status = |t: Target| Action::Status(0, t.node, t.generation);
+    let keep = shown.find("Keep").unwrap();
+    let turn = Action::Press(shown.find("Turn").unwrap());
+    shown.behind([turn, status(keep)]);
+    assert_ne!(shown.find("Remove"), Some(keep));
+    assert!(shown.find("Pressed none").is_some());
+
+    // A dialog in the page does not reach the menu of the panel.
+    #[cfg(feature = "commands")]
+    {
+        shown.press("Cover");
+        assert_eq!(shown.view.companion.open_modals, ["cover"]);
+    }
+    shown.input(status(shown.find("Again").unwrap()));
+    assert!(shown.find("Pressed keep").is_some());
 }

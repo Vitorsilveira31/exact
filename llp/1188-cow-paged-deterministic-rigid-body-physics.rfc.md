@@ -40,7 +40,7 @@
 | `1188/contact-owner` | The spatial fixtures check ordered pair publication, sensor reconciliation after a cold rebuild, child collider ownership and ordered swept impacts (D2, D7). | `cargo test --manifest-path game/physics/core/Cargo.toml --test state && cargo test --manifest-path game/physics/3d/Cargo.toml --lib contact_owner_tests && cargo test --manifest-path game/physics/3d/Cargo.toml --test topology --test sweep` | holds |
 | `1188/sampled-terrain` | Each sampled grid seals to the specified mesh. An earlier save resumes the same 40 ticks, and a redirected sweep reaches clusters beyond its initial window (D4). | `cargo test --manifest-path game/physics/3d/Cargo.toml --test heightfield` | holds |
 | `1188/terrain-window` | The three-mover step at 256 and 2,048 cells visits at most 96 parts while active, asleep, rebuilding or reloaded (D4). | `cargo test --manifest-path game/physics/3d/Cargo.toml --lib heightfield_step_visits_parts_in_the_motion_window -- --include-ignored` | holds |
-| `1188/web-bytes` | The stripped core module is identical with unused physics libraries supplied or withheld, as is the ordinary spatial module with unused recipe libraries supplied or withheld. All modules instantiate, execute and pass the ordered-map symbol census. The exercised modules meet their byte bars, and each with an added symbol is refused (D5). | `bun game/physics/3d/tests/wasm-bytes.mjs --ledger --seeded-symbol` | holds |
+| `1188/web-bytes` | The stripped core module is identical with unused physics libraries supplied or withheld, as is the ordinary spatial module with unused recipe libraries supplied or withheld. All modules instantiate, execute and pass the ordered-map symbol census. The exercised modules meet their byte bars, and each with an added symbol is refused. Each recorded delta differs from the reading by less than 1 KiB (D5). | `bun game/physics/3d/tests/wasm-bytes.mjs --ledger --seeded-symbol` | holds |
 | `1188/cost-law` | At 8 and 64 units, piles, one waker and churn satisfy the phase ceilings in both tiers. The ordinary release ticks retain zero net heap bytes after warm-up (D6). | `cargo test --release --manifest-path game/physics/3d/Cargo.toml --lib work_laws -- --ignored` | holds |
 | `1188/runtime` | The release benchmark bounds spatial support density and scalar visits on every measured pile tick and requires a twice-stepped p50 at least 1.5 times the ordinary p50 (D8). | `cargo test --release --manifest-path game/physics/3d/Cargo.toml --test benchmark benchmark -- --include-ignored --nocapture --test-threads=1` | holds |
 | `1188/runtime-planar` | The release benchmark bounds planar contact density and constraint rows on every measured pile tick and requires a twice-stepped p50 at least 1.5 times the ordinary p50 (D8). | `cargo test --release --manifest-path game/physics/2d/Cargo.toml --test benchmark benchmark -- --include-ignored --nocapture --test-threads=1` | holds |
@@ -661,34 +661,43 @@ Each signed row subtracts one removal build from the full compressed module, wit
 | Centred spatial pivots | 0 | -79 |
 | Crate identities below the repository root | 495 | 637 |
 | Raw moving terrain refused by name at refresh | -39 | -203 |
+| Compiler 1.100.1 in place of 1.97.0 | -199 | -246 |
+| Merging ordered paged sets | -947 | -1749 |
+| Capsules across concave mesh creases | 0 | 3955 |
+| Facets of a split hull face | 0 | 411 |
+| Other changes after 2026-12-02 | -452 | 356 |
 | Common sweep code after combined removal | 2845 | 5351 |
 | Interactions among the named removals | 3048 | -2904 |
-| Total growth | 23530 | 25497 |
-| Measured delta over core | 124603 | 150106 |
+| Total growth | 21932 | 28224 |
+| Measured delta over core | 123005 | 152833 |
 
 With the ordinary terrain registrations and the whole-bias cap, the compressed modules measure 173,906 and 198,296 bytes in the same source directory. Above the 49,604-byte core, the measured deltas are 124,302 and 148,692. These exceed the earlier recorded deltas of 123,683 and 148,552 by 619 and 140. The balanced cap adds 34 and 39 bytes, for full modules of 173,940 and 198,335. Both revisions stay below the planar and spatial increment limits of 130,224 and 155,992. Unused physics adds zero.
 
 The step arrays and lane packs row is the difference the arrays and packs (D3) made to each module where they were introduced, built on x86-64 Linux: the spatial module read 141,946 B and 148,437 B before them, and the planar arrays and packs added 1,157 B. The three rows after them are each repair's removal from the module as it stands. The named removals were not rebuilt since, and the interactions row takes the rest of the measured change. The held kinematic roots row and the row after it are each the difference made where it was introduced: the roots and the two-point block order joined to this sweep, then this tree's repairs (a pair counted once a step, and a time cell and a straight flight held to the pair's inscribed depth). Rebuilding the revision that recorded the bars and the revision before source integration gives 124,055 B and 148,838 B over core on the same host. Those two readings attribute 32 B and 274 B to reproduction of the earlier build. With sources unregistered the shared solver adds 485 B in the plane and saves 54 B in space against those local baselines. The current modules and core are measured together with the lowered game page records. Rebuilding the ordinary terrain modules with the whole-bias cap gives 124,302 B and 148,692 B. The resting normal row is measured against those builds with the same core, compiler and registration. The crate identities row is the difference between the last reading under Cargo's identities, 124,147 B and 149,672 B at the path it was taken at, and the reading with each crate identified below the root. The raw terrain row is the step's refusal of a moving chain or mesh by the typed calls' name (D1). The added-symbol controls exceed their bars at 132,851 B and 158,283 B.
 
+The five rows before the common sweep code are the changes since the reading of 2026-12-02. The compiler row is that revision built with both compilers. Each named change is its commit built against its parent, and the last row takes the rest.
+
+A reading may differ from this record by less than 1 KiB. A fix in the game core moves these modules by up to a few hundred compressed bytes. A larger difference needs a new record that names its cause. The record does not follow the readings, so small steps cannot add up unseen.
+
 A registration selects a receipt codec and its specialized step. The planar default and `register_tiles` select `TileReceipt`. Spatial registration admits `TileReceipt`, `HeightReceipt`, or both through `Receipt`. Only the corresponding fixture inputs are registered. Heights have no planar section. Supplying the source libraries unused gives identical stripped ordinary modules and zero source symbols.
 
 | Source registration | Planar Brotli B over core | Spatial Brotli B over core |
 |---|---:|---:|
-| None | 124,603 | 150,106 |
-| Tiles | 187,249 | 234,119 |
-| Heights | No planar section | 245,007 |
-| Both | No planar section | 245,600 |
+| None | 123,005 | 152,833 |
+| Tiles | 185,514 | 237,491 |
+| Heights | No planar section | 250,446 |
+| Both | No planar section | 248,782 |
 
-Core is 49,648 B. Tiles add 62,646 B to the planar tier and 84,013 B to the spatial tier. Heights add 94,901 B and both add 95,494 B in space. The ten largest positive changes in raw function-body bytes follow. The ordinary row subtracts core and each registration subtracts its ordinary tier. Each name denotes the specialization for the tier and receipt in that row. Equal demangled names are summed before subtraction. Compression applies to the whole module.
+Core is 50,291 B. Tiles add 62,509 B to the planar tier and 84,658 B to the spatial tier. Heights add 97,613 B and both add 95,949 B in space. The ten largest positive changes in raw function-body bytes follow. The ordinary row subtracts core and each registration subtracts its ordinary tier. Each name denotes the specialization for the tier and receipt in that row. Equal demangled names are summed before subtraction. Compression applies to the whole module.
 
 | Tier and registration | Ten largest function increments in descending bytes |
 |---|---|
-| Planar ordinary | `step::attempt` 28,038 · `ccd::search` 22,759 · `Derived::refresh` 22,216 · `commit::finalize` 18,942 · `Drift::sweep` 15,632 · `Derived::edited` 9,383 · `InBox::touched` 3,961 · `geometry::patch` 3,621 · `Index::place` 3,305 · `World::propagate` 3,291 |
-| Planar tiles | `step::attempt` 43,572 · `commit::finalize` 21,579 · `ccd::search` 21,367 · `Candidates::list` 16,243 · `Drift::sweep` 15,745 · `sources::step_kind` 10,809 · `RigidTiles::revise` 4,834 · `Kept::decode_list::closure#0` 3,313 · `Calls::of<Course>::closure#1` 3,232 · `quicksort<u32>` 3,110 |
-| Spatial ordinary | `ccd::search` 31,853 · `Derived::refresh` 25,388 · `Drift::sweep` 23,923 · `step::attempt` 20,394 · `commit::finalize` 19,393 · `step::attempt` 10,726 · `Derived::edited` 8,677 · `mesh::contact<false>` 5,475 · `TriMesh3D::seal` 5,422 · `geometry::contact` 5,294 |
-| Spatial tiles | `step::attempt` 34,881 · `ccd::search` 31,397 · `Drift::sweep` 17,591 · `Candidates::list` 15,706 · `commit::finalize` 11,331 · `sources::step_kind` 11,201 · `mesh::contact<true>` 5,953 · `solver::relax_held` 5,143 · `RigidTiles::revise` 4,834 · `InBox::touched` 3,961 |
-| Spatial heights | `step::attempt` 50,997 · `ccd::search` 31,712 · `Drift::sweep` 18,125 · `sources::step_kind` 13,080 · `commit::finalize` 12,170 · `mesh::contact<true>` 5,953 · `RigidHeights::revise` 5,915 · `solver::relax_held` 5,143 · `Kept::decode_list::closure#0` 4,384 · `prescribed::material` 4,047 |
-| Spatial both | `step::attempt` 34,822 · `ccd::search` 31,397 · `Drift::sweep` 17,591 · `Candidates::list` 17,106 · `sources::step_kind` 11,799 · `commit::finalize` 11,331 · `mesh::contact<true>` 5,953 · `solver::relax_held` 5,143 · `RigidHeights::revise` 5,078 · `Kept::decode_list::closure#0` 4,281 |
+| Planar ordinary | `step::attempt` 27,942 · `ccd::search` 21,596 · `Derived::refresh` 20,397 · `commit::finalize` 18,020 · `Drift::sweep` 15,677 · `Derived::edited` 9,383 · `InBox::touched` 3,882 · `geometry::patch` 3,751 · `Index::place` 3,316 · `World::propagate` 3,290 |
+| Planar tiles | `step::attempt` 43,429 · `commit::finalize` 20,657 · `ccd::search` 20,082 · `Candidates::list` 16,266 · `Drift::sweep` 15,790 · `sources::step_kind` 10,715 · `RigidTiles::revise` 4,819 · `SourceError::fmt` 3,865 · `Kept::decode_list::closure#0` 3,383 · `Calls::of<Course>::closure#1` 3,164 |
+| Spatial ordinary | `ccd::search` 31,768 · `Drift::sweep` 24,394 · `Derived::refresh` 23,711 · `step::attempt` 20,914 · `commit::finalize` 18,473 · `SolverScratch::solve` 10,768 · `mesh::contact<false>` 9,985 · `Derived::edited` 8,609 · `TriMesh3D::seal` 5,500 · `geometry::contact` 5,227 |
+| Spatial tiles | `step::attempt` 34,948 · `ccd::search` 31,361 · `Drift::sweep` 17,980 · `Candidates::list` 15,713 · `commit::finalize` 11,294 · `sources::step_kind` 11,094 · `mesh::contact<true>` 7,547 · `solver::relax_held` 5,127 · `RigidTiles::revise` 4,819 · `InBox::touched` 3,882 |
+| Spatial heights | `step::attempt` 51,082 · `ccd::search` 31,852 · `Drift::sweep` 18,490 · `sources::step_kind` 12,960 · `commit::finalize` 12,202 · `mesh::contact<true>` 7,547 · `RigidHeights::revise` 5,880 · `solver::relax_held` 5,127 · `Kept::decode_list::closure#0` 4,480 · `prescribed::material` 4,053 |
+| Spatial both | `step::attempt` 34,881 · `ccd::search` 31,361 · `Drift::sweep` 17,980 · `Candidates::list` 17,105 · `sources::step_kind` 11,653 · `commit::finalize` 11,294 · `mesh::contact<true>` 7,547 · `solver::relax_held` 5,127 · `RigidHeights::revise` 5,039 · `Kept::decode_list::closure#0` 4,450 |
 
 A size pass first takes the second specialization of `step::attempt` and its calls into `ccd::search` and `commit::finalize`. Factor their ordinary solver work once while keeping the source geometry and receipt codecs behind registration.
 

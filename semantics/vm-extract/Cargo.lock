@@ -62,6 +62,7 @@ version = "0.1.0"
 dependencies = [
  "arcstr",
  "exact-num",
+ "exact-sort",
  "form_urlencoded",
  "serde",
  "serde_json",
@@ -69,6 +70,10 @@ dependencies = [
  "simdutf8",
  "triomphe",
 ]
+
+[[package]]
+name = "exact-sort"
+version = "0.1.0"
 
 [[package]]
 name = "form_urlencoded"

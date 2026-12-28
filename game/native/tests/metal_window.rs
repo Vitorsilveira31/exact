@@ -171,6 +171,10 @@ mod window {
     pub struct Probe(pub Shared);
 
     impl Display for Probe {
+        fn target_format(&self) -> exact_gpu_device::Format {
+            self.0.borrow().target_format()
+        }
+
         fn show(&mut self, frame: Frame, read: bool) -> Result<Shown, String> {
             self.0.borrow_mut().show(frame, read)
         }
@@ -259,7 +263,7 @@ mod window {
         (points, scale): ([f32; 2], f32),
         bundle: Option<&[u8]>,
     ) -> Result<World, String> {
-        let mut session = options.start.session(None)?;
+        let mut session = options.start.session_for(None, display.as_ref())?;
         session.attach(VIEW, points, scale)?;
         let mut world = World::new(session, options.bindings.clone(), display)?;
         world.shaders(bundle)?;
@@ -648,6 +652,27 @@ mod window {
         ))
     }
 
+    fn snapshot(main: &mut Main, bundle: &[u8]) -> Check {
+        let mut three = Three::new(main, &drift_options(), bundle, None)?;
+        three.draw(main, "first present")?;
+        #[cfg(debug_assertions)]
+        {
+            let snapshots = three
+                .screen
+                .borrow()
+                .screen()
+                .metal
+                .device()
+                .memory()
+                .snapshots;
+            ensure!(
+                snapshots == 0,
+                "a window-sized present retained {snapshots} snapshot bytes"
+            );
+        }
+        Ok(())
+    }
+
     /// Each frame the window shows is presented once: exactly one presented
     /// record for the submission that showed it, at a refresh, on a drawable
     /// of its own, and none for any other submission.
@@ -734,6 +759,9 @@ mod window {
         let bundle = super::bundle::bundle(&options, producers, 60, "drift");
         if selected("events") {
             check("events", events(main, &bundle, None));
+        }
+        if selected("snapshot") {
+            check("snapshot", one(snapshot(main, &bundle)));
         }
         if selected("presents") {
             check("presents", one(presents(main, &bundle, None)));

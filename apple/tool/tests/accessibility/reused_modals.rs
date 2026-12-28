@@ -143,6 +143,7 @@ final class SessionView: UIView {
     func placement(_ id: UInt32) -> (UIView, CGRect)? {
         snapshot?.node(id).map { (self, $0.frame) }
     }
+    func isStructure(_ id: UInt32) -> Bool { false }
     func accessibleContent(_ root: UInt32?) -> [Any] { accessibleTree(root) }
 }
 

@@ -1,10 +1,10 @@
 //! The vocabulary as JSON: one name's entry, or everything.
 
 use super::{
-    concepts, entry, event, family, frames, idiom, kind, means, only_on, prop_type, refusal,
-    routed, rows_of, Concept, Entry, APPEARANCE, AUTOCAPITALIZE, COLOR_SCHEME, CONTEXTMENU, DETENT,
-    GRID_TRACKS, KEEP_MOUNTED, METADATA, NAVIGATE, OVERFLOW_WRAP, REACH_MARGIN, REQUIRES,
-    SEARCH_TYPE, SHEET_RADIUS, TEXT_PX_WIDTH, TRANSCRIPT_END, TRANSFER,
+    concepts, entry, event, family, frames, idiom, kind, means, only_on, prop_type, recipes,
+    refusal, routed, rows_of, Concept, Entry, APPEARANCE, AUTOCAPITALIZE, COLOR_SCHEME,
+    CONTEXTMENU, DETENT, GRID_TRACKS, KEEP_MOUNTED, METADATA, NAVIGATE, OVERFLOW_WRAP,
+    REACH_MARGIN, REQUIRES, SEARCH_TYPE, SHEET_RADIUS, TEXT_PX_WIDTH, TRANSCRIPT_END, TRANSFER,
 };
 use contract::functions::{self, Function};
 use contract_lower::tags::{self, AttrTarget, Tag};
@@ -82,8 +82,7 @@ pub(super) fn one_json(name: &str) -> (Value, bool) {
         doc["concept"] = concept_json(&c);
     }
     if let Some((recipe, text)) = recipe {
-        doc["recipe"] =
-            json!({ "name": recipe, "path": format!("docs/recipes/{recipe}.md"), "text": text });
+        doc["recipe"] = json!({ "name": recipe, "path": recipes::page(recipe), "text": text });
     }
     if let Some((pattern, about)) = pattern {
         doc["pattern"] = json!({ "name": pattern, "about": about, "write": format!("contract/reference/docs/patterns/{pattern}/app.contract") });
@@ -227,6 +226,7 @@ pub(super) fn attr_json(name: &str, a: &AttrTarget) -> Value {
             doc["type"] = "\"value-row\" | \"navigation-bar\"".into();
             doc["note"] = REQUIRES.into();
         }
+        AttrTarget::FallbackTitle => doc["type"] = "string".into(),
         AttrTarget::MediaMetadata => {
             doc["type"] = METADATA.into();
             doc["props"] = json!(["mediaTitle", "mediaArtist", "mediaAlbum", "mediaArtwork"]);

@@ -1,5 +1,5 @@
 //! In-process link transfers (LLP 1263.003 and LLP 1231.000 D21).
-pub use super::transfer::LiftStyle;
+pub use super::transfer::{DropEffect, LiftStyle};
 use super::{transfer, CoreEngine};
 use exact_core::SlotId;
 pub use exact_core_plan::native_tables::LiftBackground;
@@ -53,6 +53,7 @@ pub enum PublicOffer<'a> {
 pub struct DragSource {
     mount: Mount,
     offer: std::sync::Arc<transfer::Offer>,
+    effect: DropEffect,
 }
 
 impl DragSource {
@@ -60,10 +61,19 @@ impl DragSource {
         &self.offer.payload[..self.offer.plain_end as usize]
     }
 
-    pub fn public(&self) -> PublicOffer<'_> {
+    /// The operation that a receiver performs. A move never has a public form.
+    pub fn effect(&self) -> DropEffect {
+        self.effect
+    }
+
+    /// What another application may read. `None` keeps the item in this session.
+    pub fn public(&self) -> Option<PublicOffer<'_>> {
         let o = &self.offer;
+        if o.html_end == 0 && !o.files {
+            return None;
+        }
         let assets = &o.payload[o.data_end as usize..o.assets_end as usize];
-        if o.files {
+        Some(if o.files {
             PublicOffer::Files {
                 paths: assets,
                 names: &o.payload[o.assets_end as usize..],
@@ -74,7 +84,7 @@ impl DragSource {
                 html: &o.payload[o.plain_end as usize..o.html_end as usize],
                 pictures: o.pictures.then_some(assets),
             }
-        }
+        })
     }
 
     fn item(&self) -> (&str, &str) {
@@ -139,6 +149,8 @@ pub struct LocalDrag {
     // The frozen item has one rejection id even as the destination changes.
     encoded: OnceLock<String>,
     released: bool,
+    // The operation that a receiver of this session has performed.
+    performed: DropEffect,
     destination: Option<u64>,
     previews: Vec<(Site, [f64; 4])>,
     scratch: Vec<(Site, [f64; 4])>,
@@ -290,7 +302,8 @@ impl CoreEngine {
     pub fn drag_source(&self, node: u32) -> Option<DragSource> {
         let mount = self.drag_mount(node)?;
         let reader = self.session.as_ref()?.reader();
-        let offer = transfer::offer(&reader.get(mount.site.slot)?.properties).ok()??;
+        let props = &reader.get(mount.site.slot)?.properties;
+        let offer = transfer::offer(props).ok()??;
         if (offer.files && (offer.pictures || offer.data_end != 0))
             || offer.payload[..offer.html_end as usize].contains('\0')
         {
@@ -299,6 +312,7 @@ impl CoreEngine {
         let source = DragSource {
             mount,
             offer: offer.into(),
+            effect: transfer::effect(props),
         };
         let (kind, _) = source.item();
         (kind.is_empty() || (kind.starts_with("x-exact/") && kind.len() > 8)).then_some(source)
@@ -345,6 +359,7 @@ impl CoreEngine {
             source: source.clone(),
             encoded: OnceLock::new(),
             released: false,
+            performed: DropEffect::None,
             destination: None,
             previews: Vec::new(),
             scratch: Vec::new(),
@@ -383,14 +398,23 @@ impl CoreEngine {
             return Ok(false);
         }
         let (kind, data) = drag.source.item();
-        let payload = session
-            .reader()
-            .get(m.site.slot)
-            .and_then(|row| transfer::payload(&row.properties, kind, data, point, EventKind::Drop));
+        let effect = drag.source.effect;
+        let payload = session.reader().get(m.site.slot).and_then(|row| {
+            transfer::payload(
+                &row.properties,
+                kind,
+                data,
+                point,
+                EventKind::Drop,
+                effect,
+                &self.plan,
+            )
+        });
         let Some(payload) = payload.filter(|_| claim()) else {
             return Ok(false);
         };
         self.companion_event(m.site.node, EventKind::Drop, Some(payload))?;
+        drag.performed = effect;
         drag.previews.retain(|&(s, _)| s != m.site);
         Ok(true)
     }
@@ -422,10 +446,17 @@ impl CoreEngine {
             _ => return Ok(()),
         };
         let (kind, data) = source.item();
-        let value = session
-            .reader()
-            .get(s.slot)
-            .and_then(|row| transfer::payload(&row.properties, kind, data, point, event));
+        let value = session.reader().get(s.slot).and_then(|row| {
+            transfer::payload(
+                &row.properties,
+                kind,
+                data,
+                point,
+                event,
+                source.effect,
+                &self.plan,
+            )
+        });
         if let Some(value) = value {
             self.companion_event(s.node, event, Some(value))?;
         }
@@ -478,11 +509,25 @@ impl CoreEngine {
         Ok(())
     }
 
-    pub fn end_drag(&mut self, mut drag: LocalDrag) -> Result<(), String> {
+    pub fn end_drag(&mut self, drag: LocalDrag) -> Result<(), String> {
+        self.end_drag_outside(drag, false)
+    }
+
+    /// `taken` says that another application took the public form. It never applies to a
+    /// private item, which has none.
+    pub fn end_drag_outside(&mut self, mut drag: LocalDrag, taken: bool) -> Result<(), String> {
         self.preview_drag(&mut drag, &[])?;
         let s = &drag.source.mount;
         if self.still_shown(&s.session, s.site) {
-            self.companion_event(s.site.node, EventKind::Dragend, None)?;
+            let effect = if taken && !drag.released && drag.source.public().is_some() {
+                DropEffect::Copy
+            } else {
+                drag.performed
+            };
+            let (kind, _) = drag.source.item();
+            let files = exact_plan::Value::list(vec![]);
+            let ended = transfer::record(kind, [0.; 4], files, vec![], effect);
+            self.companion_event(s.site.node, EventKind::Dragend, Some(ended))?;
         }
         Ok(())
     }

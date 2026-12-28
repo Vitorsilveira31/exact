@@ -20,7 +20,34 @@ use support::{validate, Scratch};
 fn run(line: &str, files: &[(&str, &[u8])]) -> Envelope {
     let scratch = Scratch::new(files);
     let args: Vec<String> = line.split_whitespace().skip(1).map(String::from).collect();
-    exact_cli::run(&args, &scratch.0)
+    // Replay compiler output on hosts without that compiler. The module tests
+    // run the same bad call through the native tools.
+    if let Some((_, log)) = files.iter().find(|(file, _)| *file == "compiler-output") {
+        let (_, req) = exact_cli::parse::parse(&exact_cli::grammar(), &args, &scratch.0).unwrap();
+        let log = std::str::from_utf8(log).unwrap();
+        let finding = exact_cli::module_error(&scratch.0, log, &req.argv).unwrap();
+        let receipt = exact_op::Receipt {
+            tool: "exact".into(),
+            version: exact_cli::VERSION.into(),
+            input: req.input(),
+            argv: req.argv,
+            elapsed_ms: 0,
+        };
+        return Envelope::new(
+            Some(&args[0]),
+            exact_op::Outcome::refused(vec![finding]),
+            receipt,
+            false,
+        );
+    }
+    let mut envelope = exact_cli::run(&args, &scratch.0);
+    // A fix can name the app's folder, which differs in each run.
+    let folder = scratch.0.to_string_lossy();
+    for finding in &mut envelope.findings {
+        let record = serde_json::to_string(finding).unwrap();
+        *finding = serde_json::from_str(&record.replace(&*folder, "/app")).unwrap();
+    }
+    envelope
 }
 
 fn files(entry: &[exact_diag::catalog::FixtureFile]) -> Vec<(&'static str, &'static [u8])> {
@@ -173,8 +200,19 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 .unwrap()
                 .repeat(10);
             let file = root.join("android-stderr");
-            std::fs::write(&file, format!("compiler log\nexact-android-tool: {report}")).unwrap();
-            let long: Value = serde_json::from_slice(&build.output().unwrap().stdout).unwrap();
+            let rust = "error[E0599]: missing method\n --> modules/reader/rust/lib.rs:2:12\n";
+            std::fs::write(
+                &file,
+                format!("warning: host\n{rust}exact-android-tool: {report}"),
+            )
+            .unwrap();
+            let output = build.output().unwrap();
+            let shown = String::from_utf8_lossy(&output.stderr);
+            assert!(
+                shown.contains(rust) && !shown.contains("warning: host"),
+                "{shown}"
+            );
+            let long: Value = serde_json::from_slice(&output.stdout).unwrap();
             assert_eq!(long["findings"][0]["message"], report.trim_end());
             let error =
                 "error[E0599]: no variant named `Image`\n  --> android/hybrid/src/lib.rs:872:15";

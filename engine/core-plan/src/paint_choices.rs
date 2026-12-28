@@ -161,8 +161,8 @@ impl crate::BoundStyle for DynamicChoice {
             return Err(CoreFault::InvalidPlan);
         };
         let paint = write.paint.ok_or(CoreFault::InvalidPlan)?;
-        if let Some(kind) = translate_kind(ordinal) {
-            return paint.publish_translate(
+        if let Some(kind) = inline_kind(ordinal) {
+            return paint.publish_inline(
                 write.plan,
                 &self.0,
                 ordinal,

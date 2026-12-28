@@ -1,7 +1,7 @@
 import AppKit
 
 /// Remember native value assignments as well as those from the scene.
-class MacChoiceBox: SceneBoxView {
+class MacChoiceBox: MacDisclosureBox {
   private var number: NSNumber?
   private var otherValue = false
 

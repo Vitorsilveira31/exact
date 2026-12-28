@@ -19,7 +19,13 @@ jni = "0.22.4"
 [features]
 # Builds the Android JNI entry points on other hosts; Android targets always have them.
 jni = ["dep:jni"]
+# The JNI entry points that the Android canvas host has.
+html = []
+png = []
 
 [dev-dependencies]
 contract-syntax = { path = "../../../contract/syntax" }
 contract-types = { path = "../../../contract/types" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_android_canvas)'] }

@@ -9,28 +9,15 @@ use crate::{
     PartitionKey, PartitionKind, PartitionStore, WebViewError, WebViewHandle, WebViewSession,
     GRANT_ADMIN, PACKAGE_ID, WEB_PARTITIONED_REFUSAL,
 };
-use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId, WaiterId};
+use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor, SessionGrants};
 use exact_module_schema::Target;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DoorCallOutcome {
-    /// The call ran. The second field holds the calls its release woke that other hosts
-    /// queued on the same door; each goes to its own host's `drain_woken`.
-    Settled(Json, Woken),
-    Queued {
-        request_id: u64,
-        waiter: WaiterId,
-    },
-}
-
-/// Calls the door granted a lease to, by request ID, in wake order.
-pub type Woken = Vec<(u64, LeaseId)>;
+pub use exact_module_door::{DoorCallOutcome, Woken};
 
 /// Declared refusal message for partition administration on Web (LLP 1209.003 D1 row 8).
 pub const WEB_PARTITION_ADMIN_REFUSAL: &str = WEB_PARTITIONED_REFUSAL;
@@ -259,8 +246,8 @@ impl NativeWebViewHost {
             });
         }
         let outcome = self.run_operation(grants, operation, &args);
-        let elsewhere =
-            self.settle_through_door(door, coords, grants, ctx.request_id, &settled(&outcome))?;
+        let (outcome, woken) = door.settle_operation(coords, ctx.request_id, outcome);
+        let elsewhere = self.drain_woken(door, coords, grants, woken);
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
 
@@ -274,9 +261,9 @@ impl NativeWebViewHost {
         grants: &SessionGrants,
         request_id: u64,
         reply: &Result<Json, String>,
-    ) -> Result<Woken, DoorError> {
-        let woken = door.deliver_reply(coords, request_id, reply)?;
-        Ok(self.drain_woken(door, coords, grants, woken))
+    ) -> (Result<(), DoorError>, Woken) {
+        let (accepted, woken) = door.deliver_reply_waking(coords, request_id, reply);
+        (accepted, self.drain_woken(door, coords, grants, woken))
     }
 
     fn run_operation(
@@ -331,31 +318,22 @@ impl NativeWebViewHost {
         grants: &SessionGrants,
         woken: Woken,
     ) -> Woken {
-        let mut elsewhere = Vec::new();
-        let mut pending: VecDeque<(u64, LeaseId)> = woken.into();
-        while let Some((request_id, lease)) = pending.pop_front() {
-            let Some((operation, args)) = self.queued.remove(&request_id) else {
-                if door.holds_grant(request_id, lease) {
-                    elsewhere.push((request_id, lease));
-                }
-                continue;
-            };
-            let outcome = if self.session.destroyed {
-                Err(DoorError::SessionDestroyed {
-                    session_id: self.session.session_id,
+        door.drain_woken(
+            coords,
+            woken,
+            self,
+            |host, id| {
+                let (operation, args) = host.queued.remove(&id)?;
+                Some(if host.session.destroyed {
+                    Err(DoorError::SessionDestroyed {
+                        session_id: host.session.session_id,
+                    })
+                } else {
+                    host.run_operation(grants, &operation, &args)
                 })
-            } else {
-                self.run_operation(grants, &operation, &args)
-            };
-            match door.deliver_reply(coords, request_id, &settled(&outcome)) {
-                Ok(more) => {
-                    pending.extend(more);
-                    self.resumed.push((request_id, outcome));
-                }
-                Err(err) => self.resumed.push((request_id, Err(err))),
-            }
-        }
-        elsewhere
+            },
+            |host| &mut host.resumed,
+        )
     }
 
     /// Outcomes of queued calls that ran since the last read, in completion order.
@@ -404,12 +382,5 @@ impl NativeWebViewHost {
     pub fn destroy(&mut self) {
         self.pages.clear();
         self.session.destroy();
-    }
-}
-
-fn settled(outcome: &Result<Json, DoorError>) -> Result<Json, String> {
-    match outcome {
-        Ok(v) => Ok(v.clone()),
-        Err(e) => Err(format!("{e:?}")),
     }
 }

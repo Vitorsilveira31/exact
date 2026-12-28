@@ -6,7 +6,7 @@ component App:
   state paths: string[] = []
   action pasted(e: ClipboardEvent):
     log = `${log}[${e.text}|${e.files.length}|${note}${line}]`
-    paths = e.files
+    paths = e.files.map(f => f.path)
   action counted:
     count = count + 1
   action failed:

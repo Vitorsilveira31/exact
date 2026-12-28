@@ -3,7 +3,7 @@
 //! initializer is and evaluated by the runner at each commit.
 
 use crate::{err_one, LowerError, Lowerer};
-use contract_syntax::{Expr, File, Sequence, Task, TaskKind};
+use contract_syntax::{Expr, Sequence, Task, TaskKind};
 use contract_types::Scope;
 use exact_plan::{SequencesRow, Value};
 
@@ -30,51 +30,10 @@ pub fn timer_interval(t: &Task, ms: f64) -> Result<u32, Vec<LowerError>> {
     ))
 }
 
-fn check_duration(t: &Task) -> Result<(), Vec<LowerError>> {
-    if matches!(t.timer.0, Expr::Number(..)) {
-        return Ok(());
-    }
-    if t.kind != TaskKind::After {
-        return Err(err_one(
-            "lower-timer-literal",
-            "`every` needs a literal interval such as `every(1000, …)`. For a delay that changes between attempts, use `after(delay, action)` on a task keyed by the attempt.",
-            t.timer.0.span(),
-        ));
-    }
-    if t.gate.is_none() && t.key.is_none() {
-        return Err(err_one(
-            "lower-timer-computed",
-            format!(
-                "Give `task {}` a `when` or `key=` to read the delay when it arms. For a mount task, write a literal such as `after(1000, …)`.",
-                t.name
-            ),
-            t.timer.0.span(),
-        ));
-    }
-    Ok(())
-}
-
 impl Lowerer<'_> {
     /// Root tasks in declaration order, followed by one row per child use.
-    pub(crate) fn timers(&mut self, file: &File, scope: &Scope) -> Result<(), Vec<LowerError>> {
-        let tasks = &self.root.tasks;
-        // Check durations as written. Substituting a literal input can hide
-        // an invalid interval. Only a refused declaration needs a use lookup.
-        for t in &file.components[0].tasks {
-            check_duration(t)?;
-        }
-        let own = file.components[0].tasks.len();
-        if tasks.len() > own {
-            for t in file.components.iter().skip(1).flat_map(|c| &c.tasks) {
-                let Err(errors) = check_duration(t) else {
-                    continue;
-                };
-                if tasks[own..].iter().any(|row| row.span == t.span) {
-                    return Err(errors);
-                }
-            }
-        }
-        for t in tasks {
+    pub(crate) fn timers(&mut self, scope: &Scope) -> Result<(), Vec<LowerError>> {
+        for t in &self.root.tasks {
             self.task(t, scope)?;
         }
         Ok(())
@@ -88,9 +47,6 @@ impl Lowerer<'_> {
         tasks: &[Task],
         scope: &Scope,
     ) -> Result<(), Vec<LowerError>> {
-        for t in tasks {
-            check_duration(t)?;
-        }
         let start = self.b.plan().timers.len() as u32;
         for t in tasks {
             self.task(t, scope)?;
@@ -105,6 +61,7 @@ impl Lowerer<'_> {
     fn task(&mut self, t: &Task, scope: &Scope) -> Result<(), Vec<LowerError>> {
         {
             let action = self.actions[self.action_names[t.timer.1.as_str()]];
+            let mut computed = false;
             let id = if t.kind == TaskKind::Change {
                 if t.key.is_none() || !t.options.is_empty() {
                     return Err(err_one(
@@ -120,10 +77,11 @@ impl Lowerer<'_> {
                 let ms = timer_interval(t, *ms)?;
                 self.b.timer(ms, action, t.kind == TaskKind::After)
             } else {
-                check_duration(t)?;
                 let delay = self.expr_code(&t.timer.0, scope, 0).map_err(|e| vec![e])?;
                 self.cx.delays.push(t.clone());
-                self.b.computed_after(delay, action)
+                computed = true;
+                self.b
+                    .computed_timer(delay, action, t.kind == TaskKind::After)
             };
             let mut wait = 0;
             let mut maximum = 0;
@@ -185,10 +143,10 @@ impl Lowerer<'_> {
                     .map_err(|e| vec![e])
             };
             let gate = code(self, &t.gate)?;
-            // `key=` alone is `when true key=…` (D7).
+            // `key=` alone is `when true key=…` (D7). A mount task whose delay is computed is
+            // `when true`, which arms once, so every computed delay is read at one place.
             let gate = gate.or_else(|| {
-                t.key
-                    .is_some()
+                (t.key.is_some() || computed)
                     .then(|| self.b.constant(&exact_plan::Value::Bool(true)))
             });
             let key = code(self, &t.key)?;

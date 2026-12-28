@@ -1,0 +1,21 @@
+component App:
+  state round = 0
+  state under = 0
+  state wide = 0
+  action pressRound:
+    round = round + 1
+  action pressUnder:
+    under = under + 1
+  action pressWide:
+    wide = wide + 1
+  view:
+    column width="100%" height="100%" padding=80 gap=24:
+      box position="relative" width=64 height=64:
+        button "Under" testId="under" appearance="none" position="absolute" inset=0 press=pressUnder
+        column position="absolute" inset=0 border-radius=32 pointer-events="none" box-shadow="0 4px 8px rgba(0,0,0,0.3)":
+          box width=64 height=64 border-radius=32 overflow="hidden" background-color="AccentColor":
+            button "Go" testId="round" appearance="none" pointer-events="auto" width=64 height=64 press=pressRound
+      button testId="wide" aria-label="Deck" appearance="none" width=240 height=44 display="flex" flex-direction="row" justify-content="space-between" align-items="center" press=pressWide:
+        text "Deck"
+        text "12"
+      text `Round ${round} Under ${under} Wide ${wide}` testId="count"

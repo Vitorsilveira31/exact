@@ -127,7 +127,7 @@ fn callback_post(rows: usize, advance_inside_callback: bool, timed_worker: bool)
         else {
             panic!("missing cancel button")
         };
-        let handle = worker_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let handle = worker_rx.recv_timeout(HANG).unwrap();
         post.replace(Some(Box::new(move || {
             handle
                 .upgrade()
@@ -150,11 +150,7 @@ fn callback_post(rows: usize, advance_inside_callback: bool, timed_worker: bool)
     let wake = move || {
         if pause_on_wake.swap(false, Ordering::Relaxed) {
             paused.send(()).unwrap();
-            continue_worker
-                .lock()
-                .unwrap()
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap();
+            continue_worker.lock().unwrap().recv_timeout(HANG).unwrap();
         }
     };
     let sample = move || {
@@ -189,7 +185,7 @@ fn callback_post(rows: usize, advance_inside_callback: bool, timed_worker: bool)
             ..DEFAULT_VIEWPORT
         })
         .unwrap();
-    after_wake.recv_timeout(Duration::from_secs(5)).unwrap();
+    after_wake.recv_timeout(HANG).unwrap();
     let after_first = worker.drain();
     assert!(
         matches!(after_first.notifications.as_slice(), [Notification::Verdict { sequence, verdict: Verdict::AppRefused }] if *sequence == resize),

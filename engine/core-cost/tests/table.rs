@@ -145,7 +145,8 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
         // One row's title changes. The reply's decoder names the one position at which
         // its element is not the held one, and matching reads the occurrence kept there
         // and no other: C9's count, zero visits to an unchanged row after the body is
-        // decoded. In Notes the list is kept inside the navigation stack's occurrence.
+        // decoded. In Notes the list is kept inside the navigation stack's occurrence, in
+        // its route's branch and below an error line.
         "reply-one-head" | "reply-one-middle" | "reply-one-tail" | "notes-reply-one" => {
             let mut v = selective(1, 1, 2);
             v.push(("keys_compared", Exactly(4)));
@@ -218,13 +219,27 @@ pub fn laws(op: &str) -> Vec<(&'static str, Bound)> {
             ));
             v
         }
+        // Rows between two conditions of the root obey the laws of rows that fill it. The
+        // root keeps a list of 64 rows or more. The rows of a shorter one are sites: a press
+        // and a reply read the changed row's key twice more, and an order edit renders them
+        // all, which `short-` readings report.
+        _ if op.starts_with("root-") => {
+            let mut v = laws(&op["root-".len()..]);
+            if op.contains("-press-") || op.contains("-reply-one-") {
+                v.retain(|(name, _)| *name != "keys_compared");
+                v.push(("keys_compared", AtMost(6)));
+            }
+            v
+        }
         // A keyed list mounted whole keeps its rows as the root's region does, and a routed
         // plan's rows obey the laws of the plain plan's. A list whose first two rows share
         // a key obeys the laws of the list whose keys are apart: the repeat's number stands
-        // with the keys before it, and no later key runs for it.
+        // with the keys before it, and no later key runs for it. Rows in a condition between
+        // two others obey them too.
         _ => {
             let plain = op.strip_prefix("repeated-");
             let plain = plain.or(op.strip_prefix("keyed-"));
+            let plain = plain.or(op.strip_prefix("beside-"));
             match plain.or(op.strip_prefix("list-")) {
                 Some(op) => laws(op),
                 None if op.starts_with("off-repeated-") => laws(&op.replacen("repeated-", "", 1)),
@@ -335,9 +350,11 @@ fn sizes() -> Vec<usize> {
 }
 
 /// Each Rows operation, on the Rows plan and, for the structural ones, on its routed
-/// variant whose rows carry navigation keys, a one-row reply into the rows as a keyed list,
-/// mounted whole and windowed, and Notes' press to the detail, typed character,
-/// Back and one-row reply, at 10, 100, 1,000 and 10,000 rows, every counter printed and
+/// variant whose rows carry navigation keys and, with the one-row reply, on its rows among
+/// conditions inside one occurrence, each on its rows between two conditions of the root, a
+/// one-row reply into the rows as a keyed list, mounted
+/// whole and windowed, and Notes' press to the detail, typed character, Back and one-row
+/// reply, at 10, 100, 1,000 and 10,000 rows, every counter printed and
 /// every law checked.
 #[test]
 #[ignore = "development counters over the table's operations at 10, 100, 1,000 and 10,000 rows"]
@@ -348,13 +365,19 @@ fn table_work_obeys_its_laws() {
     let src = include_str!("../../cost/src/rows.contract");
     let rows = exact_engine_cost::rows_plan();
     let keyed = contract::compile(&keyed_source(src)).unwrap().encode();
+    let beside = contract::compile(&beside_source(src)).unwrap().encode();
+    let root = contract::compile(&root_source(src)).unwrap().encode();
     let parent = contract::compile(&parent_source(src)).unwrap().encode();
     let mut ops: Vec<(String, &[u8], usize)> = vec![];
     for (i, op) in Op::matrix(10).iter().enumerate() {
         let name = op.name(10);
         if matches!(op, Op::Insert(_) | Op::Remove(_) | Op::Move) {
             ops.push((format!("keyed-{name}"), &keyed, i));
+            ops.push((format!("beside-{name}"), &beside, i));
+        } else if matches!(op, Op::One(_)) {
+            ops.push((format!("beside-{name}"), &beside, i));
         }
+        ops.push((format!("root-{name}"), &root, i));
         ops.push((name, &rows, i));
     }
     // A one-row reply into the rows as a keyed list, mounted whole and windowed.
@@ -391,6 +414,13 @@ fn table_work_obeys_its_laws() {
             name.contains("window") && matches!(Op::matrix(n)[*i], Op::One(at) if at >= 10)
         };
         let (off, shown): (Vec<_>, Vec<_>) = readings.into_iter().partition(off);
+        let short = |&(n, ..): &Reading| {
+            let op = Op::matrix(n)[*i];
+            let order = matches!(op, Op::Insert(_) | Op::Remove(_) | Op::Move);
+            name.starts_with("root-") && order && n < 64
+        };
+        let (short, shown): (Vec<_>, Vec<_>) = shown.into_iter().partition(short);
+        failures.extend(report(&format!("short-{name}"), &short));
         failures.extend(report(name, &shown));
         failures.extend(report(&format!("off-{name}"), &off));
     }
@@ -756,16 +786,26 @@ fn the_laws_refuse_each_seeded_excess() {
     );
 }
 
-/// The Rows plan with a second region beside its rows, so that the region is no longer the
-/// root's only content and every turn renders it whole: the press laws refuse it.
+/// The Rows plan with one count that every row shows, so that a press renders every row: the
+/// press laws refuse it.
 fn whole_region_plan() -> Vec<u8> {
     let src = include_str!("../../cost/src/rows.contract");
-    let rows = "      for item in list key=item.id\n        Counter(item=item)\n";
-    assert_eq!(src.matches(rows).count(), 1, "the row loop is the anchor");
-    let seeded = format!("{rows}      if true\n        text \"seeded\"\n");
-    contract::compile(&src.replace(rows, &seeded))
-        .unwrap()
-        .encode()
+    let (app, _) = src.split_once("component Counter:").unwrap();
+    let mut seeded = app.to_string();
+    for (from, to) in [
+        (
+            "  action refresh:\n",
+            "  state count = 0\n  action increment:\n    count = count + 1\n  action refresh:\n",
+        ),
+        (
+            "        Counter(item=item)\n",
+            "        button press=increment testId=`row-${item.id}`:\n          text `${item.title} ${count}`\n",
+        ),
+    ] {
+        assert_eq!(seeded.matches(from).count(), 1, "{from:?} is an anchor");
+        seeded = seeded.replace(from, to);
+    }
+    contract::compile(&seeded).unwrap().encode()
 }
 
 #[test]

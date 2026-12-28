@@ -27,6 +27,7 @@ fn chord_codes_for<'a>(chord: &'a str, command: &'static str) -> (Vec<&'a str>, 
     (modifiers, key_codes(key, shift))
 }
 
+use exact_stdlib::shortcut::same_chord;
 pub use exact_stdlib::shortcut::{shortcut_modifier, split_chord};
 
 fn key_codes(key: &str, shift: bool) -> Vec<String> {
@@ -359,23 +360,6 @@ fn control_sibling(modifiers: &[&str], key: &str) -> String {
     }
     chord.push(if key == "+" { "Plus" } else { key });
     chord.join("+")
-}
-
-/// Whether two chords are one: the same modifiers in any order and the
-/// key compared without case, as the hosts match it.
-fn same_chord(a: &str, b: &str) -> bool {
-    let (Ok((a_held, a_key)), Ok((b_held, b_key))) =
-        (split_chord(a, "Control"), split_chord(b, "Control"))
-    else {
-        return false;
-    };
-    let key = |k: &str| match k {
-        "+" => "plus".to_owned(),
-        k => k.to_ascii_lowercase(),
-    };
-    a_held.len() == b_held.len()
-        && a_held.iter().all(|m| b_held.contains(m))
-        && key(a_key) == key(b_key)
 }
 
 /// Every button `aria-keyshortcuts` chord that never presses its button on

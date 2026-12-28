@@ -113,6 +113,55 @@ fn fixed_markdown_keeps_its_formatting_on_an_interactive_page() {
 }
 
 #[test]
+fn a_static_route_has_no_rules_of_changing_markdown_or_its_field() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.json"),
+        r#"{"name":"Notes","app":{"id":"dev.exact.notes","name":"Notes"},"web_live_markdown":true,"web_styled_markdown":true}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("app.contract"),
+        r#"routes nav:
+  note "/note" render=build
+  home "/" render=build
+component App:
+  state count = 0
+  state draft = ""
+  action more:
+    if count < 3:
+      count = count + 1
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow:
+      if top(nav).name == "note":
+        button "Add" press=more
+        text `- item ${count}` markup="markdown"
+        textarea aria-label="Draft" markup="markdown" bind=draft
+      if top(nav).name == "home":
+        a href="/note"
+          text "Note"
+"#,
+    )
+    .unwrap();
+    let out = dir.path().join("site");
+    let result = exact_static_web::build(&exact_static_web::Build {
+        app: dir.path().into(),
+        out: out.clone(),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    for (file, expected) in [("index.html", false), ("note/index.html", true)] {
+        let html = std::fs::read_to_string(out.join(file)).unwrap();
+        for rule in ["[data-exact-layout=i]", "[data-exact-line]"] {
+            assert_eq!(html.contains(rule), expected, "{file} {rule}");
+        }
+    }
+}
+
+#[test]
 fn seeded_mutable_markdown_refuses_before_publication() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy(

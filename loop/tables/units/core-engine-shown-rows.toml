@@ -22,6 +22,7 @@ paths = [
     "apple/tool/tests/list",
     "apple/swift/Reports.swift",
     "apple/swift/ApplierApply.swift",
+    "apple/swift/ApplierMount.swift",
     "android/hybrid",
     "host/macos/swift/ListPlacement.swift",
     "host/macos/swift/Scroll.swift",

@@ -10,28 +10,15 @@ const drawingWasmJs = readFileSync(resolve(root, 'web/src/drawing-wasm.js'), 'ut
 const worldJs = readFileSync(resolve(root, 'web/src/world.js'), 'utf8');
 
 // The build keeps one side of each marked block (web/src/control/alternatives.rs). An app with a
-// session on its own server and none of these features keeps the second. The order is the one in
-// web/src/auth.rs, where a block inside another is chosen first.
+// session on its own server and no other account feature keeps the second side of each. A block
+// can stand inside another, so the innermost ones are chosen first.
 function plainAuth() {
+  const text = '((?:(?!/\\*(?:[\\w-]+\\{|\\}[\\w-]+)).)*)';
+  const block = new RegExp(`/\\*([\\w-]+)\\{\\*/${text}/\\*\\}else\\{\\*/${text}/\\*\\}\\1\\*/`, 'gs');
   let src = authJs;
-  for (const feature of [
-    'public',
-    'esm',
-    'settings',
-    'source-host',
-    'partition',
-    'development',
-    'routed',
-    'observers',
-    'instances',
-    'handlers',
-    'current',
-  ]) {
-    const block = new RegExp(
-      `/\\*${feature}\\{\\*/[\\s\\S]*?/\\*\\}else\\{\\*/([\\s\\S]*?)/\\*\\}${feature}\\*/`,
-      'g'
-    );
-    src = src.replace(block, (_, second) => second);
+  for (let last = ''; src !== last; ) {
+    last = src;
+    src = src.replace(block, (_, name, first, second) => second);
   }
   expect(src).not.toMatch(/\/\*(?:[\w-]+\{|\}[\w-]+)\*\//);
   return src;
@@ -117,7 +104,7 @@ function instantiateAuth({
       if (!listeners.has(type)) listeners.set(type, []);
       listeners.get(type).push(fn);
     },
-    { randomUUID: () => 'tab-local-1', subtle: { digest: async () => new ArrayBuffer(32) } },
+    { subtle: { digest: async () => new ArrayBuffer(32) } },
     new URL('https://app.test/')
   );
 

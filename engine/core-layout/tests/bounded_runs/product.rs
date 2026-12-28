@@ -410,6 +410,9 @@ pub(super) fn core_removal(list: bool) -> Vec<(u64, u64)> {
             Ok(())
         })
         .unwrap();
+    // A synchronous first layout is recorded when the host has it (LLP 1186.006 D3).
+    let shown = session.take_revision().unwrap();
+    session.acknowledge(shown.epoch).unwrap();
     let target = ids[&removed];
     let mut host = Host {
         samples: None,

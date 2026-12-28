@@ -1,7 +1,11 @@
 //! Observe a failure load through the engine's committed frames.
+use crate::walk::{self, Context, Input};
+use crate::world::World;
 use contract::resolved_use::UseViews;
 use exact_core_engine::CoreEngine;
 use exact_plan::{bytecode, Code, Opcode, Plan, RegionKind};
+use exact_session::{Carries, Provenance};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -49,6 +53,62 @@ pub fn failure_read(
         Target::Mutation(index) => (None, Some(index as usize)),
     };
     engine.failure_read(&visible, resource, mutation)
+}
+
+/// Whether the screen shows what `on failed` wrote after the last input of `path`.
+///
+/// The states it wrote are read again with their values from before that input, and something
+/// on screen must differ. So a handler that only sets its waiting flag back shows no failure.
+///
+/// When a send before that input failed too, the handler can write what is there already, which
+/// is no write of the turn. The comparison then starts before the input that began the series.
+/// A state counts only if the handler was the last action to write it. `world` is driven again.
+pub(crate) fn handler_shown<E, M>(
+    engine: &E,
+    target: Target,
+    path: &[Input],
+    make: &M,
+    world: &mut World,
+    ctx: &Context<'_>,
+) -> Result<bool, String>
+where
+    E: Carries + Provenance,
+    M: Fn() -> Result<E, String>,
+{
+    let Target::Mutation(index) = target else { return Ok(false) };
+    let index = index as usize;
+    let Some(handler) = ctx.plan.failure_action(index) else { return Ok(false) };
+    let writes = ctx.plan.action(handler).writes;
+    if writes.is_empty() {
+        return Ok(false);
+    }
+    // An action sends, and the open that starts a path runs none, so that prefix has no failure.
+    let mut before = None;
+    for sent in (1..path.len()).rev() {
+        let mut earlier = make()?;
+        walk::drive(&mut earlier, world, &path[..sent])??;
+        if !earlier.read_engine().mutation_failed(index) {
+            before = Some(earlier);
+            break;
+        }
+    }
+    let Some(before) = before else { return Ok(false) };
+    let mut handled = BTreeSet::new();
+    for turn in engine.turns(before.turns(0).len() as u64) {
+        let writers = engine.detail(turn.index).map(|detail| detail.writers).unwrap_or_default();
+        for write in turn.writes {
+            match writers.get(&write.slot) == Some(&handler) {
+                true => handled.insert(write.slot),
+                false => handled.remove(&write.slot),
+            };
+        }
+    }
+    let engine = engine.read_engine();
+    let before: Vec<_> = (writes.iter().map(|write| ctx.plan.write(write).slot))
+        .filter(|&id| handled.contains(ctx.plan.str(ctx.plan.slot(id).name)))
+        .filter_map(|id| Some((id, before.read_engine().root_state(id)?)))
+        .collect();
+    engine.shows_change_from(&ctx.schema.read(engine)?.visible(), &before)
 }
 
 /// A literal test ID under the positive arm of a declared failure guard.

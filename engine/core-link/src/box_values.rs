@@ -3,7 +3,7 @@ use exact_core::style_ir::{literal, CalcExpr, StylePropId as P, StyleValue as V}
 use exact_kernel_style::{Dimension, RowValue, StyleId, StyleProps};
 
 pub(super) fn supports(p: P) -> bool {
-    matches!(p, P::DISPLAY | P::OVERFLOW_X)
+    matches!(p, P::DISPLAY | P::OVERFLOW_X | P::OVERFLOW_Y)
         || (p != P::LETTER_SPACING && exact_core_plan::Declaration::supports_box_value(p))
 }
 
@@ -78,7 +78,9 @@ pub(super) fn lower(
     Some(match patch.get(k) {
         RowValue::Dimension(d) => dimension(p, d, original)?,
         RowValue::Number(n)
-            if p == P::SHRINK
+            if p == P::ROW_GAP
+                || p == P::COLUMN_GAP
+                || p == P::SHRINK
                 || p == P::FLEX_GROW
                 || p == P::OPACITY
                 || p == P::ORDER
@@ -86,9 +88,6 @@ pub(super) fn lower(
                     && exact_core::layout_seam::point_units(n as f32).is_ok()) =>
         {
             literal::value(p, literal::Literal::Number(n))?
-        }
-        RowValue::Number(n) if p == P::ROW_GAP || p == P::COLUMN_GAP => {
-            V::Length(units(n as f32, 64.)?)
         }
         RowValue::Enum(word) => literal::value(p, literal::Literal::Str(word))?,
         _ => return None,

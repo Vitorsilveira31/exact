@@ -18,7 +18,7 @@ const OVERFLOW: &str = "write the same overflow on both axes: visible, hidden or
 
 // A restricted string cannot hide an unsupported value behind a branch or helper.
 // Ordinary numeric layout and text expressions still go through the type checker.
-fn choices(e: &Expr, accepts: &impl Fn(&Expr) -> bool) -> bool {
+pub(super) fn choices(e: &Expr, accepts: &impl Fn(&Expr) -> bool) -> bool {
     match e {
         Expr::Ternary(_, a, b, _)
         | Expr::Match {
@@ -37,7 +37,7 @@ pub(crate) fn literal(e: &Expr) -> bool {
         )
     })
 }
-fn words(e: &Expr, allowed: &[&str]) -> bool {
+pub(super) fn words(e: &Expr, allowed: &[&str]) -> bool {
     choices(
         e,
         &|e| matches!(e, Expr::Str(s, _) if allowed.contains(&s.as_str())),
@@ -207,7 +207,7 @@ pub(crate) fn attribute(a: &Attr, errors: &mut Vec<CompileError>, live: bool) {
             TextOverflow => Some((words(&value, &["clip"]), "snapshot-text-overflow", "use line-clamp instead of text-overflow: ellipsis")),
             BorderStyleTop | BorderStyleRight | BorderStyleBottom | BorderStyleLeft => Some((words(&value, &["solid", "dashed", "dotted", "none", "hidden"]), "snapshot-border", BORDER)),
             BorderRadiusTopLeft | BorderRadiusTopRight | BorderRadiusBottomLeft | BorderRadiusBottomRight => Some((choices(&value, &radius), "snapshot-radius", RADIUS)),
-            BackgroundColor | TextColor | BorderColorTop | BorderColorRight | BorderColorBottom | BorderColorLeft => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if color(s) || live && !parsed_color(s))), "snapshot-color", COLOR)),
+            BackgroundColor | TextColor | TintColor | BorderColorTop | BorderColorRight | BorderColorBottom | BorderColorLeft => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if color(s) || live && !parsed_color(s))), "snapshot-color", COLOR)),
             AccentColor => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if s == "auto" || color(s) || live && !parsed_color(s))), "snapshot-color", COLOR)),
             BackgroundImage => Some((choices(&value, &|e| matches!(e, Expr::Str(s, _) if gradient(s) || live && unparsed_gradient(s))), "snapshot-gradient", GRADIENT)),
             _ => None,

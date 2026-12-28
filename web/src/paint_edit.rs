@@ -3,7 +3,7 @@ use crate::plan::style_literal as value;
 use crate::{census::Census, paint_ranges::Shift, plan::Plan as WebPlan};
 use exact_kernel_style::{
     style::theme::{self, Kind},
-    Color, StyleId,
+    Color, PropId, StyleId,
 };
 use exact_plan::{BindingKind, BindingsRow, Code, Operand, Plan, StrId, Value};
 use serde_json::Value as Json;
@@ -273,7 +273,7 @@ impl Publication {
                         // Compare the installed canvas script with a fresh projection.
                         return Err("the root background changed opacity");
                     }
-                    if before.paired != after.paired {
+                    if before.sides != after.sides {
                         return Err("the paint binding changes the document scheme");
                     }
                     css.push_str(&after.text);
@@ -392,7 +392,9 @@ fn token_reader(
     #[cfg(test)] seed: Seed,
 ) -> Option<Option<Value>> {
     if row.kind != BindingKind::Style {
-        return Some(None);
+        // A face can name a colour, and the page holds its value outside any style.
+        let faces = row.kind == BindingKind::Prop && row.id == PropId::AtomFaces as u16;
+        return (!faces).then_some(None);
     }
     let id = StyleId::from_bit(row.id.into())?;
     if !tokens.values().any(|kind| theme::admits(*kind, id)) {

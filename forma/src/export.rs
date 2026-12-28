@@ -151,7 +151,7 @@ fn side(
 
 /// A colour's side as 2025.10's object, for a shadow's colour (stage 6 G).
 pub(crate) fn colour_side(value: &Folded, dark: bool, vocab: &Vocab) -> Option<Value> {
-    side(value, dark, vocab).map(|(h, _)| colour_json(h).0)
+    side(value, dark, vocab).map(|(h, _)| colour_json(&h).0)
 }
 
 /// Within a space's 2025.10 ranges: RGB and XYZ components 0–1, Lab's and
@@ -182,11 +182,11 @@ fn in_range(w: &Wide) -> bool {
 }
 
 /// Return a DTCG colour, its rendered wide value, and whether its Oklab lightness was clipped.
-fn colour_json(h: Half) -> (Value, Wide, bool) {
+fn colour_json(h: &Half) -> (Value, Wide, bool) {
     let want = rendered(h);
     let (r, g, b) = match h {
         Half::Legacy(c, _) => (c.r, c.g, c.b),
-        Half::Wide(_) => {
+        Half::Wide(_) | Half::Dial(_) => {
             let c = want.srgb8();
             (c.r, c.g, c.b)
         }
@@ -222,16 +222,17 @@ fn colour_json(h: Half) -> (Value, Wide, bool) {
 /// The colour a host renders for `h`: a wide one as the kernel reads its
 /// CSS back, which clamps what an unclamped relative colour carries (a
 /// negative chroma), as `Half::clip` does.
-fn rendered(h: Half) -> Wide {
+fn rendered(h: &Half) -> Wide {
     match h {
         Half::Wide(w) => match exact_color::parse(&w.css()) {
             Some(Parsed::Wide(read)) => read,
-            _ => w,
+            _ => *w,
         },
+        Half::Dial(_) => h.wide(),
         // Its 8-bit bytes and alpha byte, as the plan carries it (`#rrggbbaa`),
         // not the unquantised value.
         Half::Legacy(c, _) => {
-            let mut w = Half::legacy(c).wide();
+            let mut w = Half::legacy(*c).wide();
             w.alpha = (c.a * 255.0).round() / 255.0;
             w
         }
@@ -352,7 +353,7 @@ pub fn dtcg(f: &Folding, vocab: &Vocab) -> Result<String, Vec<Diagnostic>> {
                 ));
                 continue;
             };
-            let (value, want, lossy) = colour_json(half);
+            let (value, want, lossy) = colour_json(&half);
             if !lossy && !reads_as(&value, &want) {
                 errors.push(Diagnostic::new(
                     "forma-export",

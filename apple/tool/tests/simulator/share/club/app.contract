@@ -1,0 +1,48 @@
+routes nav:
+  home "/"
+  share "/share"
+
+type Score = {
+  id: string,
+  title: string,
+  updatedAt: number,
+}
+
+type Account = {
+  state: string,
+  subject: string,
+  error: string,
+}
+
+type AuthOutcome = {
+  ok: bool,
+  code: string,
+  message: string,
+  retryable: bool,
+}
+
+collection scores: Score key id origin:
+  order (updatedAt desc)
+  partition account keep-sealed
+
+component App:
+  resource account = exactAccount() as shape Account
+  mutation attempt as shape AuthOutcome
+  action signIn:
+    send attempt = exactSignIn()
+  action signOut:
+    send attempt = exactSignOut()
+  action home:
+    nav = push(nav, path("home"))
+  view:
+    main:
+      text (top(nav).name == "share" ? searchParam(top(nav), "text") : "Home")
+      if account.state == "signed-in":
+        text `Signed in as ${account.subject}`
+        button "Sign out" press=signOut
+        list virtualized=true height=200 estimated-item-height=40:
+          for score in scores:
+            text score.title
+      else:
+        button "Sign in" press=signIn
+        button "Back to scores" press=home

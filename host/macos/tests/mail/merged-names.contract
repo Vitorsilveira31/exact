@@ -1,0 +1,23 @@
+component App:
+  state tasks = 2
+  state painted = true
+  action add:
+    tasks = tasks + 1
+  action strip:
+    painted = false
+  view:
+    column padding=24 gap=12:
+      column role="status" aria-live="off" a11y-merge=true testId="painted" background-color=(painted ? "#dbe7ff" : "transparent"):
+        column gap=4:
+          text "Today"
+          row gap=4:
+            text `${tasks} tasks`
+            text "due"
+      column role="group" a11y-merge=true testId="plain":
+        text "Tomorrow"
+        text `${tasks} errands`
+        button "Open" press=add testId="open"
+      column testId="layout":
+        text "Notes"
+      button "Add" press=add testId="add"
+      button "Strip" press=strip testId="strip"

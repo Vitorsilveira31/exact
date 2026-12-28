@@ -442,7 +442,9 @@ underline passes; intentional marker examples are quoted or indented, including
 test fixtures. There is no path exemption.
 
 The source cap is 1,500 lines. Source extensions and executable script shebangs
-are recognized. The privacy built-ins detect token-initial, case-sensitive
+are recognized. `queue check --admission` leaves this cap and the line counts of
+`pieces.toml` to the checks of `main`; it still refuses a raised ceiling without a
+`Ceiling-Reason:`. The privacy built-ins detect token-initial, case-sensitive
 filesystem home paths, email outside URL authorities and reserved example
 domains, issue references and dated personal or decision attributions.
 Internal hosts are built in: names ending in `.internal`, `.corp`, `.lan`,
@@ -477,6 +479,10 @@ snapshot. The list is empty. Ownership coverage is checked for every file when
 `owners.toml` is present.
 
 ## Queue
+
+Changes reach `main` as pull requests ([landing rules](../AGENTS.md#how-a-change-lands)).
+`queue check` still previews ownership, message and privacy findings. `queue submit`
+moves only the local `main` of its checkout.
 
 `queue::submit(&SubmitOptions) -> QueueVerdict` takes a branch, an owner and a
 squash message; the wrapper infers the owner from `lane/<owner>`. A 22-minute lease in
@@ -618,11 +624,13 @@ traversal and the existing work of discovering inputs and looking up receipts.
 On a dedicated Windows 11 desktop, start the Linux dispatcher from the
 Windows Subsystem for Linux in a checkout accessible to Windows Cargo.
 The Windows desktop units run `cargo.exe` with the native MSVC toolchain.
-Set `EXACT_WINDOWS_DESKTOP=1` only for an unlocked test session with English
-spelling and color emoji. `windows-interactive-desktop` opens its windows on
-private desktops and sends no system input. Other Windows desktop units may
-still use the signed-in one. Set `EXACT_WINDOWS_GPU=1` for hardware graphics checks,
-including still capture of a test window.
+Set `EXACT_WINDOWS_DESKTOP=1` only on an unlocked test account with English
+spelling, color emoji and the Japanese IME. The IME learns from the text
+these tests commit. `windows-interactive-desktop` opens its windows on
+private desktops. Other Windows desktop units may use the signed-in desktop.
+Set `EXACT_WINDOWS_GPU=1` for hardware graphics checks, including window
+capture, H.264 playback and HEVC encoding. Put `ffmpeg` on the Windows PATH
+so the encoder test can decode the requested keyframe.
 These units reserve `windows-desktop` and run tests serially. Missing capabilities
 appear as unmet requirements. The editing cost checks run without a desktop.
 

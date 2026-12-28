@@ -12,6 +12,7 @@ pub(super) struct Build {
     digest: [u8; 32],
     missing: Cell<usize>,
     missing_styles: Cell<usize>,
+    missing_kinds: Cell<usize>,
 }
 
 impl Build {
@@ -39,11 +40,7 @@ impl Build {
         let invalid = "Use the version 2 record from the iOS release build. Earlier records lack style values.";
         let record: BuildRecord = serde_json::from_slice(&raw)
             .map_err(|e| format!("Invalid build record ({e}). {invalid}"))?;
-        if record.version != 2
-            || record.target != "ios-arm64"
-            || !record.links.bodies.is_sorted()
-            || !record.links.styles.is_sorted()
-        {
+        if record.version != 2 || record.target != "ios-arm64" || !record.links.is_sorted() {
             return Err(invalid.into());
         }
         let mut hash = Sha256::new();
@@ -56,14 +53,16 @@ impl Build {
             digest,
             missing: Cell::new(0),
             missing_styles: Cell::new(0),
+            missing_kinds: Cell::new(0),
         })
     }
 
     pub fn receipt(&self, mut out: Outcome) -> Outcome {
         let bodies = self.missing.get();
         let styles = self.missing_styles.get();
+        let kinds = self.missing_kinds.get();
         if out.result.is_null() {
-            if bodies == 0 && styles == 0 {
+            if bodies == 0 && styles == 0 && kinds == 0 {
                 return unchecked(out);
             }
             out.result = json!({"plan_decoding":"pending"});
@@ -90,9 +89,22 @@ impl Build {
         });
         let mut expressions = coverage.clone();
         expressions["status"] = json!(expressions_status);
-        expressions["scope"] = json!("hello.plan evaluator wire bytes");
+        let any = self.record.links.any_expression.is_some();
+        expressions["scope"] = json!(if any {
+            "hello.plan evaluator instructions"
+        } else {
+            "hello.plan evaluator wire bytes"
+        });
         expressions["missing_uses"] = json!(bodies);
         out.result["ios_expressions"] = expressions;
+        if any {
+            let mut native = coverage.clone();
+            native["status"] = json!(if kinds == 0 { "checked" } else { "refused" });
+            native["scope"] =
+                json!("hello.plan kinds of element, attribute, event, command and declaration");
+            native["missing_kinds"] = json!(kinds);
+            out.result["ios_kinds"] = native;
+        }
         coverage["status"] = json!(style_status);
         coverage["scope"] =
             json!("hello.plan generated UIKit style cases and selected reader keys");
@@ -154,6 +166,16 @@ impl PlanCheck for Build {
             let noun = if count == 1 { "binding" } else { "bindings" };
             gaps.push(format!(
                 "style.value-unlinked: {count} {noun} in hello.plan ({names})"
+            ));
+        }
+        let kinds = self.record.missing_kinds(&plan)?;
+        if !kinds.is_empty() {
+            self.missing_kinds.set(kinds.len());
+            let names = kinds[..kinds.len().min(4)].join(", ");
+            let noun = if kinds.len() == 1 { "kind" } else { "kinds" };
+            gaps.push(format!(
+                "plan.kind-unlinked: {} {noun} in hello.plan that the build does not use ({names})",
+                kinds.len()
             ));
         }
         if !gaps.is_empty() {

@@ -76,17 +76,24 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.legacy_reoffered
             .retain(|ticket| books.held.contains_key(ticket));
         self.legacy_offers.clear();
+        // Neither the journal nor the checkpoint holds the replies that a function of `app.ts`
+        // waited for, so it starts again.
+        self.waited.retain(|t| books.held.contains_key(t));
+        self.restarted = true;
         self.saved_calls
-            .retain(|ticket, _| books.held.contains_key(ticket));
+            .retain(|t, _| books.held.contains_key(t) && !self.waited.contains(t));
         for entry in &self.journal[n..] {
             if let Entry::Deliver(ticket, Some(reply)) = entry {
-                if books.outstanding.contains(ticket) && books.is_call(ticket) {
+                if books.outstanding.contains(ticket)
+                    && books.is_call(ticket)
+                    && !self.waited.contains(ticket)
+                {
                     self.saved_calls.insert(*ticket, reply.clone());
                 }
             }
         }
         self.dispatched_calls
-            .retain(|ticket| books.held.contains_key(ticket));
+            .retain(|t| books.held.contains_key(t) && !self.waited.contains(t));
         self.browsers
             .retain(|ticket| books.outstanding.contains(ticket));
         self.withheld.retain(|t| books.outstanding.contains(t));
@@ -121,7 +128,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             self.between.push((n, Between::ResetPresentation));
         }
         self.source_shifts.retain(|(at, _)| *at <= cursor);
-        self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+        if self.authored.get().is_some() {
+            self.read_sources();
+        }
         self.digests.truncate(n + 1);
         self.revisions.truncate(n);
         shrink!(self.journal, self.between, self.source_shifts);
@@ -272,6 +281,9 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                             )
                         });
                     engine.replay_event(event.clone(), *arrival, admitted_observation);
+                }
+                Entry::StreamChange => {
+                    engine.stream_changes(true);
                 }
                 Entry::Clock(firing) => {
                     let verdict = engine.replay_clock_step(firing);

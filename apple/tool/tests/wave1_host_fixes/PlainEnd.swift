@@ -1,6 +1,7 @@
 import UIKit
 
 final class SessionView: UIView {}
+private func endRevealTravel(_: UIScrollView) {}
 
 @main struct PlainEnd {
   @MainActor static func main() {

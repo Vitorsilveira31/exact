@@ -129,21 +129,22 @@ impl BoxStyle {
                     // Between two insets, a stretched box can overflow and move.
                     GridAlignment::Standard(AlignSelf::Stretch) => {
                         let [low, high] = [[3, 1], [0, 2]][axis];
-                        self.inset[low] == LengthValue::Auto
-                            || self.inset[high] == LengthValue::Auto
+                        self.inset[low].is_auto() || self.inset[high].is_auto()
                     }
                     _ => false,
                 })
     }
 
     /// A ratio beside two given sizes still widens the box to its content (as in Chromium), but an
-    /// image has none.
+    /// image has none. Without a ratio, a keyword for the height is the height of the content
+    /// (CSS Sizing 3 §5.1), whatever the room between the insets.
     pub fn is_simple_absolute_but_for_alignment(&self) -> bool {
         self.position == Position::Absolute
             && self.writing == Writing::default()
             && (self.aspect_ratio.is_none() || self.leaf_sizing.is_replaced() && !self.uses_ratio())
             && self.block.is_none()
-            && (0..2).all(|axis| !self.uses_stretch(axis) && !self.uses_intrinsic_keyword(axis))
+            && (0..2).all(|axis| !self.uses_stretch(axis) && !self.has_intrinsic_bounds(axis))
+            && !self.size[0].is_intrinsic_keyword()
     }
 
     /// Resolve insets against the cleared padding box. Subtract clearance
@@ -379,7 +380,7 @@ impl ConstraintSpace {
                 // Its inline limits can depend on the resolved block size.
                 continue;
             }
-            let aligned = style.size[axis] == LengthValue::Auto
+            let aligned = style.size[axis].is_auto()
                 && (a.auto == AutoSize::Stretch
                     || (a.auto == AutoSize::Normal && !replaced && ratio.is_none()));
             if replaced {
@@ -423,9 +424,8 @@ impl ConstraintSpace {
         let inline = if let Some(ratio) = ratio {
             self.positioned_ratio_fit(style, axes, ratio, block_fit, calc)?
         } else {
-            let shrink = style.size[0] == LengthValue::Auto
-                && !replaced
-                && axes[0].auto == AutoSize::FitContent;
+            let shrink =
+                style.size[0].is_auto() && !replaced && axes[0].auto == AutoSize::FitContent;
             if shrink && style.display.is_grid_like() {
                 self.auto_inline = AutoInline::FitContent;
             }
@@ -448,8 +448,8 @@ impl ConstraintSpace {
         block_fit: Option<BlockFit>,
         calc: &CalcTable,
     ) -> Result<Option<InlineFit>, UnitDiagnostic> {
-        let auto_inline = style.size[0] == LengthValue::Auto;
-        let auto_block = style.size[1] == LengthValue::Auto;
+        let auto_inline = style.size[0].is_auto();
+        let auto_block = style.size[1].is_auto();
         let fill = match inline.auto {
             AutoSize::Stretch => true,
             AutoSize::Normal if auto_block => block.auto != AutoSize::Stretch,

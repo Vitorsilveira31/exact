@@ -64,17 +64,10 @@ impl Clock {
     }
 
     pub fn boot(&self, engine: &mut exact_core_engine::CoreEngine) {
-        let (locale, format, languages) =
-            exact_origin_state::time::posix_locales(engine.plan().locale.is_some(), |key| {
-                std::env::var(key).ok()
-            });
+        super::language::tell(engine);
         engine.update_host_facts(|facts| {
             self.apply(facts);
-            facts.preferred_languages = languages;
             facts.seed = f64::from(self.seed);
-            facts.resolved_locale.clone_from(&locale);
-            facts.locale = locale;
-            facts.format_locale = format;
         });
     }
 

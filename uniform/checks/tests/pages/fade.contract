@@ -1,0 +1,20 @@
+component Fade:
+  view:
+    column width=180 padding=10 gap=8 background-color="#ffffff":
+      row gap=8:
+        column width=76 height=44 padding=6 opacity=0.6 border-radius=12 background-color="#1c1b19":
+          text "Faded" font-size=15 color="#ffffff"
+        column width=76 height=44 opacity=0.75 border-radius=10 overflow="hidden" background-color="#ffb000":
+          box width=50 height=30 margin-left=12.5 margin-top=6 opacity=0.5 background-color="#0a62d6"
+          text "Twice" font-size=14 opacity=0.4 margin-top=-24
+      column width=160 height=40 opacity=0.5:
+        image "photo" width=90 height=40 object-fit="cover" alt=""
+        box width=90 height=24 margin-left=60 margin-top=-32 background-color="#2f6f9f"
+      row:
+        box width=70 height=26 opacity=0.5 background-color="#d62a0a"
+        box width=70 height=26 margin-left=-24 margin-top=7 opacity=0.5 background-color="#0a8a4a"
+      scroll height=48 width=160 opacity=0.7 background-color="#eef3f7":
+        column padding=6 gap=6:
+          box height=30 width=120 opacity=0.4 flex-shrink=0 background-color="#0a62d6"
+          text "Scrolled" font-size=15
+          box height=40 border-radius=8 flex-shrink=0 background-color="#ffb000"

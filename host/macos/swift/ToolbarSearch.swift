@@ -55,6 +55,7 @@
     item.searchField = field
   }
   let hints = snapshotFieldHints(scene, spec.nodeId)
+  field.fieldHints = hints
   let label = spec.title.isEmpty ? hints?.placeholder ?? "" : spec.title
   if item.label != label {
     item.label = label
@@ -71,15 +72,32 @@
     field.isEnabled = enabled
     if !enabled { field.retireFocus() }
   }
-  if field.isEditable != editable { field.isEditable = editable }
+  field.changeEditable(editable)
   field.changeOnly = policy && flags & SceneFlag.fieldInput == 0
   if macFieldHasValue(flags), macFieldSettled(host, node) {
     field.applyControlledValue(scene.text(spec.nodeId))
   }
+  paintMacLine(field, owner: host)
   return item
 }
 
+private final class MacHeaderSearchCell: NSSearchFieldCell {
+  // The first keystroke can precede controlTextDidBeginEditing.
+  override func setUpFieldEditorAttributes(_ textObj: NSText) -> NSText {
+    let editor = super.setUpFieldEditorAttributes(textObj)
+    if let field = controlView as? MacHeaderSearch, let view = editor as? NSTextView {
+      MacWritingSettings(field.fieldHints).apply(to: view)
+    }
+    return editor
+  }
+}
+
 final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine {
+  override class var cellClass: AnyClass? {
+    get { MacHeaderSearchCell.self }
+    set {}
+  }
+
   let selectionWatch = MacFieldSelection()
   let composition = MacComposition()
   weak var owner: SessionView?
@@ -92,10 +110,19 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   var interruptedSelection: NSRange?
   var history = MacFieldHistory()
   var changeOnly = false
+  var fieldHints: MacFieldHints? {
+    didSet {
+      MacWritingSettings(fieldHints).apply(
+        to: activeEditor, replacing: MacWritingSettings(oldValue))
+    }
+  }
 
   override var isEnabled: Bool {
     willSet { if newValue != isEnabled { newValue ? resumeDraft() : saveInterruptedEdit() } }
   }
+
+  // Disabling the search revokes input. Detaching it also revokes the end of a composition.
+  var compositionOwner: SessionView? { owner }
 
   var host: SessionView? {
     guard let owner, appSearchField(owner, nodeId) === self else { return nil }
@@ -121,10 +148,12 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   // Revoking a target also revokes its focus visit. A late delegate call from a detached
   // field must never end the replacement editor's visit.
   func retireFocus(detaching: Bool = false) {
+    stopChoices()
     composition.stop()
     clearVisit()
     // Revise ownership before aborting. AppKit can synchronously call the delegate
     // while this item is still in the toolbar and the node remains valid inline.
+    paintMacLine(self, owner: owner, clear: true)
     if detaching { owner = nil }
     if currentEditor() != nil { _ = abortEditing() }
   }
@@ -155,6 +184,7 @@ final class MacHeaderSearch: NSSearchField, NSSearchFieldDelegate, MacSingleLine
   func controlTextDidChange(_ obj: Notification) { lineChanged() }
   func controlTextDidEndEditing(_ obj: Notification) {
     if host == nil {
+      stopChoices()
       if (window?.toolbar?.items.last as? NSSearchToolbarItem)?.searchField === self {
         clearVisit()
       }

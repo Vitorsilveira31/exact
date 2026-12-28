@@ -163,7 +163,7 @@ fn show(source: &str, decode: Decode) -> (String, (u32, u32), bool) {
     let size = sizes
         .first()
         .map_or((0, 0), |s| (s.width as u32, s.height as u32));
-    let outcomes = cache.outcomes(host.snapshot(), &rows, &HashMap::new());
+    let outcomes = cache.outcomes(host.snapshot(), &rows, &HashMap::new(), 16.);
     raster::deliver(&mut host.engine, outcomes).unwrap();
     host.settle().unwrap();
     host.frame().unwrap();
@@ -220,6 +220,7 @@ fn seeded_window_decodes_one_photo_at_a_time() {
         let load = Load {
             source: serial.to_string(),
             serial,
+            cover: (0, 0),
             codec: codec.clone(),
             events: events.clone(),
         };
@@ -227,7 +228,10 @@ fn seeded_window_decodes_one_photo_at_a_time() {
     }
     for _ in 0..4 {
         let action = arrived.recv_timeout(Duration::from_secs(30));
-        assert!(matches!(action, Ok(Action::Image(_, _, Loaded::Undecoded))));
+        assert!(matches!(
+            action,
+            Ok(Action::Image(_, _, Loaded::Undecoded(_)))
+        ));
     }
 }
 
@@ -244,11 +248,15 @@ fn seeded_photo_still_decodes_after_a_decoder_panicked() {
     let load = Load {
         source: "a.heic".into(),
         serial: 0,
+        cover: (0, 0),
         codec,
         events,
     };
     load.fetched(Some(HEIC.to_vec()));
     // A second panic would drop the sender.
     let action = arrived.recv();
-    assert!(matches!(action, Ok(Action::Image(_, _, Loaded::Undecoded))));
+    assert!(matches!(
+        action,
+        Ok(Action::Image(_, _, Loaded::Undecoded(_)))
+    ));
 }

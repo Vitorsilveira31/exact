@@ -1,0 +1,26 @@
+component App:
+  state phase = "first"
+  state seen = "waiting"
+  state busy = "busy 0"
+  action next(note: string):
+    if note == "visible":
+      seen = note
+    elif note.startsWith("busy"):
+      busy = note
+    else:
+      phase = note
+  view:
+    main:
+      column align-items="flex-start" padding=80:
+        text seen testId="seen"
+        measured-panel message=next
+        text busy
+        busy-panel message=next
+        busy-panel message=next
+        row align-items="baseline":
+          if phase == "first":
+            split-word phase=phase message=next
+          else:
+            split-word phase=phase message=next
+          split-word phase="beside"
+          text "べる"

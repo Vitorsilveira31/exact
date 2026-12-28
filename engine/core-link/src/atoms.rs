@@ -1,20 +1,83 @@
 //! Compile each `atom` declaration once: a product reads what its pills measure and paint
 //! without a CSS parser (LLP 1045.000 D3, D4).
-use super::{decorations::pair, style};
+use super::{
+    decorations::{decode, pair},
+    style,
+};
 use exact_core_plan::{node_bindings, AtomLength, AtomPaint, AtomRoom, BindingKey};
 use exact_kernel_style::{
-    generated::PropId, ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
+    generated::{NodeType, PropId},
+    ColorValue, Dimension, StyleId, StyleTable, TextDecorationLine,
 };
 use exact_plan::Plan;
 use serde_json::Value;
 use std::{collections::BTreeSet, fmt::Write};
 
-/// Report field errors even when shared admission prevents link generation.
+/// Check the same tables as the linker without emitting code in a running app.
 pub fn check_atoms(plan: &Plan) -> Result<(), String> {
     if exact_core_plan::atom_faces(plan) {
-        field(plan)?;
+        visit(plan, |_, _, _, _, _| {})?;
     }
     Ok(())
+}
+
+/// A bound mode may turn on Markdown after the field mounts.
+pub(crate) fn markdown_field(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+) -> Option<exact_plan::BindingsId> {
+    if node.node_type != NodeType::TextInput as u8 {
+        return None;
+    }
+    node.bindings.iter().find(|&id| {
+        let b = plan.binding(id);
+        b.is_prop(PropId::Markup) && b.direct_text(plan) != Some("none")
+    })
+}
+
+/// Whether a field can show its text as Markdown.
+pub fn plan_uses_markdown_field(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| markdown_field(plan, &node).is_some())
+}
+
+/// A Markdown field whose pills Android cannot draw yet, by its `markup`.
+pub(crate) fn markdown_pills(
+    plan: &Plan,
+    node: &exact_plan::NodesRow,
+) -> Option<exact_plan::BindingsId> {
+    markdown_field(plan, node)
+        .filter(|_| node_bindings(plan, node).any(|b| b.is_prop(PropId::AtomFaces)))
+}
+
+/// Dynamic plans need the same field and atom checks as the APK linker.
+pub fn check_canvas_atoms(plan: &Plan, tier2: bool) -> Result<(), &'static str> {
+    if plan
+        .nodes
+        .iter()
+        .any(|node| markdown_pills(plan, &node).is_some())
+    {
+        return Err(
+            "prop.markup: Android draws the atoms of a plain `textarea`. Remove `markup`, or remove `atoms` and `atomFaces`.",
+        );
+    }
+    if !exact_core_plan::atom_faces(plan) {
+        return Ok(());
+    }
+    let presses = |id| plan.handler(id).event == exact_plan::EventKind::Atompress;
+    let pressed = plan.nodes.iter().any(|node| {
+        node.node_type == NodeType::TextInput as u8
+            && node_bindings(plan, &node).any(|b| b.is_prop(PropId::AtomFaces))
+            && node.handlers.iter().any(presses)
+    });
+    Err(if pressed {
+        "prop.atomFaces: Android draws the atoms of a plain `textarea`. Remove its `atompress`."
+    } else if tier2 {
+        "prop.atomFaces: Tier-2 text cannot draw them. Remove them, or the styles that need Tier-2 text."
+    } else {
+        return Ok(());
+    })
 }
 
 /// What a row of the `atoms` table measures. The compiler wrote each length in px or em. No
@@ -89,7 +152,7 @@ pub(super) const OPENED: exact_core_plan::AtomLink = exact_core_plan::AtomLink {
     paint: |plan, styles, name| {
         let _profiles = style::bind_profiles(plan);
         let _theme = style::theme_batch::bind(plan);
-        paint(plan, name, &StyleTable::decode(styles).ok()?).ok()
+        paint(plan, name, &decode(plan, "atom", styles).ok()?).ok()
     },
     colour: |plan, text| {
         style::theme_pairs(plan)
@@ -99,8 +162,10 @@ pub(super) const OPENED: exact_core_plan::AtomLink = exact_core_plan::AtomLink {
     },
 };
 
-/// The link's `atoms` field, with a row for each kind of each table a text binds.
-pub(super) fn field(plan: &Plan) -> Result<String, String> {
+fn visit(
+    plan: &Plan,
+    mut accept: impl FnMut(&str, &str, &str, AtomRoom, AtomPaint),
+) -> Result<(), String> {
     let mut tables = BTreeSet::new();
     for node in plan.nodes.iter() {
         let prop = |id| node_bindings(plan, &node).find(|b| b.is_prop(id));
@@ -116,22 +181,28 @@ pub(super) fn field(plan: &Plan) -> Result<String, String> {
     }
     let _profiles = style::bind_profiles(plan);
     let _theme = style::theme_batch::bind(plan);
-    let (mut rooms, mut paints) = (BTreeSet::new(), BTreeSet::new());
     for (kinds, styles) in tables {
         let rows: Vec<Value> = serde_json::from_str(kinds).map_err(|e| format!("atoms: {e}"))?;
-        let table = StyleTable::decode(styles).map_err(|e| format!("atoms: {e}"))?;
+        let table = decode(plan, "atom", styles)?;
         for row in &rows {
             let name = row["name"].as_str().ok_or("atoms: a kind has no name")?;
-            let room = room(row);
-            rooms.insert(format!(
-                "({kinds:?}, {name:?}) => Some(exact_core_plan::{room:?}),\n"
-            ));
-            let paint = paint(plan, name, &table)?;
-            paints.insert(format!(
-                "({styles:?}, {name:?}) => Some(exact_core_plan::{paint:?}),\n"
-            ));
+            accept(kinds, styles, name, room(row), paint(plan, name, &table)?);
         }
     }
+    Ok(())
+}
+
+/// The link's `atoms` field, with a row for each kind of each table a text binds.
+pub(super) fn field(plan: &Plan) -> Result<String, String> {
+    let (mut rooms, mut paints) = (BTreeSet::new(), BTreeSet::new());
+    visit(plan, |kinds, styles, name, room, paint| {
+        rooms.insert(format!(
+            "({kinds:?}, {name:?}) => Some(exact_core_plan::{room:?}),\n"
+        ));
+        paints.insert(format!(
+            "({styles:?}, {name:?}) => Some(exact_core_plan::{paint:?}),\n"
+        ));
+    })?;
     let mut colours = String::new();
     for (name, colour) in style::theme_pairs(plan) {
         writeln!(colours, "{name:?} => Some({colour:?}),").unwrap();

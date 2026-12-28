@@ -393,6 +393,54 @@ fn an_existing_build_failure_precedes_a_newly_broken_row() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The build stops at a keyframe that names a colour with a run-time dial. A write that
+/// breaks a row too is refused with both, and one that breaks none is taken.
+#[test]
+fn a_dial_refusal_does_not_hide_the_row_that_a_write_breaks() {
+    let dir = reading("rows-dial-refusal");
+    let design = "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = #111111\n  one = 1\n  chip = oklch(0.5 0.1 hue)\n";
+    let source = "keyframes relight\n  from background-color=\"chip\"\n  to background-color=\"transparent\"\ncomponent App\n  view\n    column\n      text \"a\" animation=\"relight 1s\"\n      button \"Go\" -exact-press-opacity=\"one\"\n";
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    std::fs::write(dir.join("app.forma"), design).unwrap();
+    let built = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+    assert!(built.message.contains("follows a dial"), "{built}");
+    // The build's own words for the row, where nothing stops it before.
+    std::fs::write(
+        dir.join("app.contract"),
+        source.replace(
+            "from background-color=\"chip\"",
+            "from background-color=\"ink\"",
+        ),
+    )
+    .unwrap();
+    std::fs::write(dir.join("app.forma"), design.replace("one = 1", "one = 2")).unwrap();
+    let row = contract::compile_path(&dir.join("app.contract")).unwrap_err();
+    assert_eq!(row.span.line, 8, "{row}");
+    std::fs::write(dir.join("app.contract"), source).unwrap();
+    std::fs::write(dir.join("app.forma"), design).unwrap();
+
+    let (mut s, _release) = held(&dir);
+    let w = transaction(&mut s, &dir, zero());
+    at_build(&w, &built, "app.contract");
+    let said = w["error"]["diagnostics"].as_array().unwrap();
+    assert_eq!(said.len(), 2, "{w}");
+    at_build(
+        &json!({"error": {"diagnostics": [said[1]]}}),
+        &row,
+        "app.contract",
+    );
+    let repaired = json!({"op": "set-token", "name": "one", "value": "0.5"});
+    let w = transaction(&mut s, &dir, repaired);
+    assert!(w.get("ok").is_some(), "{w}");
+    drop(s);
+    let left = contract::CompileSession::new()
+        .compile_path_all(&dir.join("app.contract"), false)
+        .err()
+        .unwrap();
+    assert!(left.iter().all(|e| e.message == built.message), "{left:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A bundled SVG image a native build refuses is the build's first refusal,
 /// before every row, wherever the image is: a write breaking a row is
 /// refused with it while the background verdict is unknown.

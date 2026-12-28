@@ -29,6 +29,9 @@ const PATH_D: u8 = Property::D as u8 + 1;
 /// CSS `filter`, after a path's `d`.
 const FILTER: u8 = PATH_D + 1;
 
+/// CSS `transform`, after `filter`. A keyframe's value has the same code.
+pub(super) const TRANSFORM: u8 = FILTER + 1;
+
 /// Round `n` up to a multiple of 8.
 pub const fn align8(n: usize) -> usize {
     (n + 7) & !7
@@ -369,6 +372,7 @@ impl<'a> Reader<'a> {
                 BORDER_COLOR => TransitionProperty::BorderColor,
                 PATH_D => TransitionProperty::Property(Property::D),
                 FILTER => TransitionProperty::Filter,
+                TRANSFORM => TransitionProperty::Transform,
                 p => TransitionProperty::Property(
                     Property::from_wire(p - 1)
                         .filter(|p| *p != Property::ShadowColor)
@@ -715,6 +719,7 @@ impl Writer {
                 TransitionProperty::Property(p) => p as u8 + 1,
                 TransitionProperty::BorderColor => BORDER_COLOR,
                 TransitionProperty::Filter => FILTER,
+                TransitionProperty::Transform => TRANSFORM,
             });
             self.f32(transition.duration as f32);
             self.f32(transition.delay as f32);
@@ -766,23 +771,61 @@ mod tests {
         // schema. The literal makes an accidental removal of that coupling a
         // test failure whenever the byte snapshot above is intentionally moved.
         // Recomputed when the schema changes; the digest test prints the value.
-        assert_eq!(SCHEMA_DIGEST, 0x6b1b4e768d028cef);
+        assert_eq!(SCHEMA_DIGEST, 0x2a56c779d1c0b8c7);
     }
 
     #[test]
-    fn filter_transition_round_trips_without_claiming_an_engine_property() {
-        let list = Transitions::parse("filter 250ms ease").unwrap();
+    fn web_only_transitions_round_trip_without_claiming_an_engine_property() {
+        for (name, code) in [("filter", 30), ("transform", 31)] {
+            let list = Transitions::parse(&format!("{name} 250ms ease")).unwrap();
+            let mut writer = Writer::new();
+            writer.transitions(&list);
+            let bytes = writer.into_vec();
+            assert_eq!(bytes[1], code);
+            let decoded = Reader::new(&bytes).transitions().unwrap();
+            assert_eq!(decoded, list);
+            for property in Property::ALL
+                .into_iter()
+                .chain([Property::Layout, Property::D])
+            {
+                assert!(decoded.matching(property).is_none(), "{property:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_keyframes_transform_round_trips_beside_its_values() {
+        let mut list = exact_motion::Animations::parse("k 1s").unwrap();
+        list.0[0].keyframes = exact_motion::Keyframes::parse(
+            "0%{opacity:0;transform:skewX(5deg) scale(2, 3)}100%{transform:none}",
+        )
+        .unwrap();
         let mut writer = Writer::new();
-        writer.transitions(&list);
+        writer.animations(&list);
         let bytes = writer.into_vec();
-        assert_eq!(bytes[1], 30);
-        let decoded = Reader::new(&bytes).transitions().unwrap();
-        assert_eq!(decoded, list);
-        for property in Property::ALL
-            .into_iter()
-            .chain([Property::Layout, Property::D])
-        {
-            assert!(decoded.matching(property).is_none(), "{property:?}");
+        assert_eq!(Reader::new(&bytes).animations().unwrap(), list);
+    }
+
+    #[test]
+    fn seeded_keyframe_with_two_transforms_is_refused() {
+        let mut list = exact_motion::Animations::parse("k 1s").unwrap();
+        list.0[0].keyframes = exact_motion::Keyframes::parse("0%{transform:none}").unwrap();
+        let mut writer = Writer::new();
+        writer.animations(&list);
+        let bytes = writer.into_vec();
+        let (rest, value) = bytes.split_at(bytes.len() - 9);
+        assert_eq!(value, [TRANSFORM, 4, 0, 0, 0, b'n', b'o', b'n', b'e']);
+        let (count, frame) = rest.split_last().unwrap();
+        assert_eq!(*count, 1);
+        for (count, values, decodes) in [(1, value.to_vec(), true), (2, value.repeat(2), false)] {
+            let bytes = [frame, &[count], &values].concat();
+            let read = Reader::new(&bytes).animations();
+            assert_eq!(
+                read,
+                decodes
+                    .then(|| list.clone())
+                    .ok_or(DecodeError::BadAnimation)
+            );
         }
     }
 

@@ -74,6 +74,8 @@ pub(super) fn inspect<const SELECT: u32>(
             // Deferred to scene projection when mounted.
         } else if styled && links.product.is_some() && b.kind == BindingKind::Style {
             emit("style.value-unlinked");
+        } else if cfg!(not(exact_core_no_std)) && key == "style.transition" {
+            c.refused_transition = true;
         } else {
             emit(&format!("value.{key}"));
         }

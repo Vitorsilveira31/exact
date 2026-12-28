@@ -1,5 +1,6 @@
 //! Reads of the views in a snapshot: its tree, their sites, their tokens and their modes.
 use super::*;
+use exact_core::SmallSort;
 
 impl DevStyleSnapshot {
     #[inline]
@@ -185,7 +186,7 @@ impl DevStyleSnapshot {
             .filter(|((v, _), _)| *v == view)
             .map(|((_, row), tok)| (row.name().to_owned(), tok.1.clone()))
             .collect();
-        out.sort();
+        out.small_sort();
         out
     }
 
@@ -204,7 +205,7 @@ impl DevStyleSnapshot {
 
     /// Window-level `(axis_name, value_name)` mode assignments.
     pub fn modes(&self) -> Vec<(String, String)> {
-        decode_tuple_modes(&self.plan, 0)
+        decode_tuple_modes(&self.plan, self.eval.mode)
     }
 
     /// Effective `(axis_name, value_name)` mode assignments at `node`.

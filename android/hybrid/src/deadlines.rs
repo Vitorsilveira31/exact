@@ -1,75 +1,59 @@
 //! Engine timer deadline scheduling and wake dispatch for `android/hybrid`.
 //!
 //! Mirrors Apple's `Wake.swift` / `exact_session_deadline` / `exact_session_wake` model:
-//! lends `CoreEngine` a lifecycle-aware monotonic live clock (pausing cleanly across
-//! `onPause`/`onResume`), queries `Deadlines::armed_deadline()` after each turn, holds the
-//! single live `ArmedDeadline` token on [`Session`] (`P12`), and dispatches due wakes through
-//! `Deadlines::post_deadline` so `every(...)` / `after(...)` timers tick without starvation
-//! or stall catch-up bursts.
+//! lends `CoreEngine` a monotonic live clock, queries `Deadlines::armed_deadline()` after each
+//! turn, holds the single live `ArmedDeadline` token on [`Session`] (`P12`), and dispatches due
+//! wakes through `Deadlines::post_deadline` so `every(...)` / `after(...)` timers tick without
+//! starvation or stall catch-up bursts.
 
 use crate::Session;
 use exact_engine_api::{ArmedDeadline, Deadlines, Engine, Verdict};
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::Duration;
 
-/// Session-scoped monotonic clock that freezes cleanly across Activity pause/resume (`P12`).
-///
-/// Supports both real monotonic `Instant::now()` (production) and explicit hostless test
-/// injection so tests can deterministically exercise intervening inputs, late wakes, and
-/// pause/resume cycles without sleeping.
-pub(crate) struct PauseableClock {
-    origin: Instant,
-    paused_at: Cell<Option<Instant>>,
-    paused_ms: Cell<f64>,
+/// A clock that counts the time that the device sleeps, as `SystemClock.elapsedRealtime()` does.
+fn running() -> Duration {
+    #[cfg(target_os = "android")]
+    {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: the call writes `time`, and every Android kernel has this clock.
+        unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut time) };
+        Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
+    }
+    #[cfg(not(target_os = "android"))]
+    std::time::UNIX_EPOCH.elapsed().unwrap_or_default()
+}
+
+/// The session's milliseconds since launch. They go on while the Activity is paused and while
+/// the device sleeps, so `epochAtZero + performanceNow()` stays the wall time. A test can set
+/// the time by hand.
+pub(crate) struct SessionClock {
+    origin: Duration,
     manual_ms: Cell<Option<f64>>,
 }
 
-impl PauseableClock {
+impl SessionClock {
     pub(crate) fn new() -> Rc<Self> {
         Rc::new(Self {
-            origin: Instant::now(),
-            paused_at: Cell::new(None),
-            paused_ms: Cell::new(0.0),
+            origin: running(),
             manual_ms: Cell::new(None),
         })
     }
 
     pub(crate) fn now_ms(&self) -> f64 {
-        if let Some(manual) = self.manual_ms.get() {
-            return manual;
-        }
-        let end = self.paused_at.get().unwrap_or_else(Instant::now);
-        let raw = end.saturating_duration_since(self.origin).as_secs_f64() * 1000.0;
-        (raw - self.paused_ms.get()).max(0.0)
-    }
-
-    pub(crate) fn pause(&self) {
-        if self.manual_ms.get().is_some() {
-            return;
-        }
-        if self.paused_at.get().is_none() {
-            self.paused_at.set(Some(Instant::now()));
-        }
-    }
-
-    pub(crate) fn resume(&self) {
-        if self.manual_ms.get().is_some() {
-            return;
-        }
-        if let Some(start) = self.paused_at.take() {
-            let delta = Instant::now()
-                .saturating_duration_since(start)
-                .as_secs_f64()
-                * 1000.0;
-            self.paused_ms.set(self.paused_ms.get() + delta);
-        }
+        self.manual_ms
+            .get()
+            .unwrap_or_else(|| running().saturating_sub(self.origin).as_secs_f64() * 1000.0)
     }
 }
 
 /// Per-session deadline state owned by [`Session`] (`P12`).
 pub(crate) struct DeadlineState {
-    pub(crate) clock: Rc<PauseableClock>,
+    pub(crate) clock: Rc<SessionClock>,
     pub(crate) arm: Option<ArmedDeadline>,
     pub(crate) live_installed: bool,
 }
@@ -77,7 +61,7 @@ pub(crate) struct DeadlineState {
 impl Default for DeadlineState {
     fn default() -> Self {
         Self {
-            clock: PauseableClock::new(),
+            clock: SessionClock::new(),
             arm: None,
             live_installed: false,
         }
@@ -93,6 +77,10 @@ pub struct ScheduledDeadline {
     pub delay_ms: f64,
     /// Monotonic token identity (`ArmedDeadline.owner`) for deduplicating host callbacks.
     pub token: u64,
+    /// The display's frame for a frame timer, which wakes on the first one from `at_ms` on.
+    /// Zero for any other deadline, and for a frame timer whose beat has passed: waiting for a
+    /// frame would turn a turn that ran slightly long into a whole frame lost.
+    pub frame_ms: f64,
 }
 
 /// Outcome of [`Session::wake_deadline`].
@@ -122,14 +110,9 @@ impl Session {
         }
     }
 
-    /// Freeze or resume the session's monotonic live clock across Activity `onPause`/`onResume`.
-    pub fn set_clock_paused(&mut self, paused: bool) {
-        if paused {
-            self.deadline.clock.pause();
-            self.deadline.arm = None;
-        } else {
-            self.deadline.clock.resume();
-        }
+    /// Pace `every(frame)` by the display, whose frames are `interval_ms` apart.
+    pub fn present_frames(&mut self, interval_ms: f64) -> bool {
+        self.engine.present_frames(interval_ms) == Verdict::Accepted
     }
 
     /// Query and arm the engine's next timer deadline, if any.
@@ -150,11 +133,15 @@ impl Session {
         let at_ms = arm.time.at_ms;
         let delay_ms = (at_ms - now_ms).max(0.0);
         let token = arm.owner;
+        let frame_ms = Some(arm.time.tolerance_ms)
+            .filter(|frame| now_ms < at_ms + frame / 2.0)
+            .unwrap_or(0.0);
         self.deadline.arm = Some(arm);
         Some(ScheduledDeadline {
             at_ms,
             delay_ms,
             token,
+            frame_ms,
         })
     }
 
@@ -246,14 +233,22 @@ impl Session {
         }
     }
 
+    /// Fire what is due now, without the host's timer. A task can make another due, so the bound
+    /// ends only a chain that never settles.
+    #[cfg(any(exact_clock, not(exact_core_product)))]
+    pub(crate) fn run_due(&mut self, loader_now_ms: u64) {
+        for _ in 0..16 {
+            let due = self.next_deadline().filter(|due| due.delay_ms <= 0.0);
+            let Some(due) = due else { break };
+            if self.wake_deadline(due.token, loader_now_ms) != WakeOutcome::Ran {
+                break;
+            }
+        }
+    }
+
     #[doc(hidden)]
     pub fn set_test_clock_ms(&mut self, ms: f64) {
         self.install_live_clock();
         self.deadline.clock.manual_ms.set(Some(ms));
-    }
-
-    #[doc(hidden)]
-    pub fn set_clock_paused_for_test(&mut self, paused: bool) {
-        self.set_clock_paused(paused);
     }
 }

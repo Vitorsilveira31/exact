@@ -969,7 +969,10 @@ fn checkpoint(db: &Connection, pragma: &str) -> Result<bool, Refusal> {
 }
 
 fn file_bytes(dir: &Path, name: &str) -> Result<u64, Refusal> {
-    match fs::metadata(dir.join(name)) {
+    // Every edit asks, so make room for the whole path at once.
+    let mut path = PathBuf::with_capacity(dir.as_os_str().len() + 1 + name.len());
+    path.extend([dir, Path::new(name)]);
+    match fs::metadata(path) {
         Ok(metadata) => Ok(metadata.len()),
         Err(error) if error.kind() == io::ErrorKind::NotFound && name != FILE => Ok(0),
         Err(error) => Err(io_refusal(error)),

@@ -49,8 +49,15 @@ extension ExactMacAppDelegate {
       precondition(fruitButton.title == title)
       precondition(menu.items.filter { $0.state == .on }.map(\.title) == [title])
     }
+    /// What AppKit reads for the closed button. The button itself is not an element; its cell is.
+    func spoken() -> String? {
+      let element = NSAccessibility.unignoredDescendant(of: fruitButton) as? NSAccessibilityProtocol
+      return element?.accessibilityValue() as? String
+    }
     pick("o", 31)
     checkFruit("Apple", 1)
+    precondition(spoken() == "Green apple")
+    precondition(menu.items[0].accessibilityLabel() == "Green apple")
     host.routeSheets.applying = true
     // Keep the worker's label change in flight until after the native pick.
     var earlier: Revision?
@@ -83,7 +90,8 @@ extension ExactMacAppDelegate {
       fatalError("accepted title history: \(history)")
     }
     checkFruit("Pear", 2)
-    precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other"])
+    precondition(spoken() == "Pear")
+    precondition(fruitButton.itemTitles == ["Granny Smith", "Pear", "Other \u{585A}"])
     let revision = scene.header.revision
     precondition(select.selectValueFromScript("other"))
     checkFruit("Pear", 2)
@@ -94,6 +102,7 @@ extension ExactMacAppDelegate {
       precondition(select.selectValueFromScript("other") && host.selectPicks.contains(fruit))
       host.presentRefusal("failed selection")
       guard host.selectPicks.isEmpty else { fatalError("session error left a pending pick") }
+      guard fruitButton.title == "Pear" else { fatalError("the menu shows a refused pick") }
       return
     }
     guard let pickup = scene.order.first(where: { scene.name($0) == "Pickup" }),
@@ -153,6 +162,11 @@ extension ExactMacAppDelegate {
     check(6, decomposed)
     precondition(host.performAccessiblePress(swap))
     check(5, decomposed)
+    // Swift calls the old and the new title equal. The fonts draw them differently.
+    guard fruitButton.itemTitles[2].unicodeScalars.last?.value == 0xFA10 else {
+      fatalError("the menu kept a title of other code points")
+    }
+    checkFruit("Pear", 2)
     choose(6)
     check(6, "\u{304c}")
     choose(3)
@@ -165,6 +179,12 @@ extension ExactMacAppDelegate {
     guard popup.item(at: 2)?.title == "Park open", popup.item(at: 2)?.isEnabled == true else {
       fatalError("the menu did not follow the new hours")
     }
+    guard menu.items[0].accessibilityLabel() == "Ripe apple" else {
+      fatalError("the menu kept the old name of an option")
+    }
+    precondition(select.selectValueFromScript("apple"))
+    until { fruitButton.title == "Apple" }
+    precondition(spoken() == "Ripe apple" && fruitButton.accessibilityLabel() == "Fresh fruit")
     guard control.selectValueFromScript("Museum") else { fatalError("museum still disabled") }
     check(4, "Museum")
     choose(2)

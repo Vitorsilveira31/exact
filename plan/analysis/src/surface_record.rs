@@ -4,6 +4,28 @@ use std::collections::BTreeMap;
 
 /// Reserved runner-owned resource source.
 pub const SOURCE: &str = "exactSurface";
+/// The surface name of each `@exact/shader` canvas (LLP 1181), which its `id` follows: no
+/// game's surface can have it, so a host knows a shader's canvas by its name.
+pub const SHADER: &str = "@exact/shader:";
+
+/// Hold one of a shader canvas's own numbers to its range. `None` is a value that is no number.
+/// The canvas holds a value known only at run time to the same ranges.
+pub fn shader_number(name: &str, value: Option<f64>) -> Result<(), String> {
+    let (holds, expected): (fn(f64) -> bool, _) = match name {
+        "renderScale" => (|n| n > 0. && n <= 1., "a number above 0 and at most 1"),
+        "maxFps" => (
+            |n| n >= 0. && n.fract() == 0.,
+            "a whole number of at least 0",
+        ),
+        "playbackRate" => (|n| n >= 0. && n.is_finite(), "a number of at least 0"),
+        _ => return Ok(()),
+    };
+    value
+        .is_some_and(holds)
+        .then_some(())
+        .ok_or_else(|| format!("{name}: expected {expected}"))
+}
+
 /// Maximum UTF-8 record size, including ignored fields: the bound every host
 /// channel already carries for one surface's work (a carry, a restore, a
 /// storage write), [`exact_data_seam::request::MAX_HOST_WORK_BYTES`]. The record also returns in

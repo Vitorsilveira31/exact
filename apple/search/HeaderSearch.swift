@@ -38,6 +38,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   fileprivate var origin: SearchListOrigin?
   private var cancellation: UInt64 = 0
   private var cancelled = false
+  fileprivate var opened = false
   private let clear = SearchClear()
   // Keep an unbound draft in case UIKit clears the field before a cancelled dismissal.
   private var draft: String?
@@ -68,7 +69,10 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
   static let key = unsafeBitCast(SearchEvents.self, to: UnsafeRawPointer.self)
 
   func unbindEditor() {
-    if let editor { host?.forgetMarkedRange(editor) }
+    if let editor, let host {
+      retireSuggestions(host, editor)
+      host.forgetMarkedRange(editor)
+    }
     disabledObservation = nil
     if let editor, editor.delegate === clear { editor.delegate = clear.original }
     clear.pending = false
@@ -84,6 +88,7 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     nativeTraits = (next.keyboardType, next.autocorrectionType)
     host.views[id] = next
     next.tag = Int(id)
+    watchSuggestions(host, next)
     next.accessibilityIdentifier = host.testIdentifier(id)
     next.accessibilityLabel = scene.name(id)
     objc_setAssociatedObject(next, Self.key, self, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -154,29 +159,83 @@ final class SearchEvents: NSObject, UISearchBarDelegate, UISearchControllerDeleg
     clear.pending = false
   }
 
+  func willPresentSearchController(_ controller: UISearchController) {
+    if #available(iOS 16.0, *), controller.scopeBarActivation == .manual {
+      controller.scopeBarActivation = .onTextEntry
+    }
+  }
+
   func didPresentSearchController(_ controller: UISearchController) {
-    if let host = current(controller.searchBar) { layoutSearchPanes(host) }
+    guard let host = current(controller.searchBar) else { return }
+    layoutSearchPanes(host)
+    report(true, host)
+  }
+
+  fileprivate func report(_ open: Bool, _ host: SessionView) {
+    guard opened != open, let target = host.snapshot?.nativeTarget(id) else { return }
+    opened = open
+    host.nativeInput(target, .toggle, value: open ? "closed,open" : "open,closed")
+  }
+
+  /// UIKit does not dismiss a controller that another one replaces.
+  fileprivate func replaces(_ previous: SearchEvents?, in controller: UISearchController) {
+    guard let previous, previous.opened, previous.generation == generation else { return }
+    opened = true
+    DispatchQueue.main.async { [weak self, weak controller] in
+      guard let self, let controller, !controller.isActive,
+        let host = self.current(controller.searchBar)
+      else { return }
+      self.report(false, host)
+    }
+  }
+
+  /// Ends the search as Cancel does.
+  func close(_ controller: UISearchController) {
+    guard current(controller.searchBar) != nil, controller.isActive else { return }
+    clear.pending = false
+    cancelled = true
+    controller.isActive = false
   }
 
   func didDismissSearchController(_ controller: UISearchController) {
     let bar = controller.searchBar
+    // UIKit would show the scopes of a closed search when its query changes.
+    if #available(iOS 16.0, *), controller.scopeBarActivation == .onTextEntry {
+      controller.scopeBarActivation = .manual
+      bar.showsScopeBar = false
+    }
     guard let host = current(bar) else { return }
+    defer {
+      DispatchQueue.main.async { [weak self, weak host] in
+        guard let self, let host,
+          let row: ExactSceneChromeItem = host.snapshot?.row(self.id, .chromeitem),
+          let visit = host.entryByNode[row.route]?.visit,
+          let controller = host.controllers[visit]
+        else { return }
+        placeSearch(controller, row)
+      }
+    }
     clear.pending = false
     layoutSearchPanes(host)
     if let value = host.fieldValues[id] ?? draft, bar.searchTextField.markedTextRange == nil {
       bar.text = value
     }
-    guard cancelled else { return }
+    guard cancelled else { return report(false, host) }
     cancelled = false
-    guard host.textInputPermitsEdit(bar.searchTextField) else { return }
-    guard let target = host.snapshot?.nativeTarget(id) else { return }
+    guard host.textInputPermitsEdit(bar.searchTextField),
+      let target = host.snapshot?.nativeTarget(id)
+    else { return report(false, host) }
     cancellation &+= 1
     let request = cancellation
-    guard host.nativeInput(target, .requestclose, request: request) else { return }
+    guard host.nativeInput(target, .requestclose, request: request) else {
+      return report(false, host)
+    }
     DispatchQueue.main.async { [weak self, weak bar] in
-      guard let self, self.cancellation == request, let bar, let host = self.current(bar),
-        let session = host.session
+      guard let self, self.cancellation == request, let bar, let host = self.current(bar)
       else { return }
+      // The handler of the report can disable the field, which would keep its query.
+      defer { self.report(false, host) }
+      guard let session = host.session else { return }
       var answer = ExactSceneNativeDecision()
       guard exact_session_native_decision(session, &answer), answer.request == request,
         answer.node == self.id, answer.generation == self.generation
@@ -232,6 +291,29 @@ func searchToolbarItem(_ item: UINavigationItem) -> UIBarButtonItem? {
     return item.searchBarPlacementBarButtonItem
   }
   return nil
+}
+
+/// Gives a closed search the place its field asks for. UIKit would drop the text and the Cancel
+/// button of an open one.
+@MainActor
+private func placeSearch(_ controller: UIViewController, _ row: ExactSceneChromeItem) {
+  let item = controller.navigationItem
+  let search = item.searchController as? HeaderSearch
+  guard #available(iOS 16.0, *), search?.isActive != true else { return }
+  let stacked = row.flags & (1 << 16) != 0
+  let placement: UINavigationItem.SearchBarPlacement = stacked ? .stacked : .automatic
+  guard item.preferredSearchBarPlacement != placement else { return }
+  item.preferredSearchBarPlacement = placement
+  // UIKit moves a search out of the toolbar, or back, only when this setting changes.
+  if #available(iOS 26.0, *), let search, item.searchBarPlacementAllowsToolbarIntegration {
+    item.searchBarPlacementAllowsToolbarIntegration = false
+    item.searchBarPlacementAllowsToolbarIntegration = true
+    DispatchQueue.main.async { [weak controller, weak search] in
+      // The toolbar makes an editor of its own when it lays out the search.
+      controller?.navigationController?.view.layoutIfNeeded()
+      if let search { _ = search.events.current(search.searchBar) }
+    }
+  }
 }
 
 @MainActor
@@ -327,6 +409,18 @@ func preserveSidebarEdit(_ primary: UINavigationController) {
   }
 }
 
+/// Ends the open search of the field `id`. Returns whether `id` is a field.
+@MainActor
+func closeHeaderSearch(_ host: SessionView, _ id: UInt32) -> Bool {
+  for controller in host.controllers.values {
+    guard let search = controller.navigationItem.searchController as? HeaderSearch,
+      search.events.id == id
+    else { continue }
+    search.events.close(search)
+  }
+  return host.snapshot?.node(id)?.kind == SceneKind.field.rawValue
+}
+
 // A sidebar update can enable the editor again after a tap or sheet dismissal.
 @MainActor
 private func preserveDisabledSearch(_ view: UIView, _ disabled: Bool) {
@@ -385,9 +479,13 @@ func prepareHeaderSearch(
         if item.hidesSearchBarWhenScrolling != hides {
           item.hidesSearchBarWhenScrolling = hides
         }
+        placeSearch(controller, row)
         field = node
         break
       }
+    }
+    let previous = field.flatMap { host.views[$0.node] }.flatMap {
+      objc_getAssociatedObject($0, SearchEvents.key) as? SearchEvents
     }
     if let old {
       let id = old.events.id
@@ -399,6 +497,12 @@ func prepareHeaderSearch(
         old.events.syncSearchControls(host, old.searchBar, scene)
         if changed { gates.insert(id) }
         continue
+      }
+      if field == nil, scene.node(id)?.generation == old.events.generation {
+        // The engine takes events for this scene once it is applied.
+        DispatchQueue.main.async { [weak host, events = old.events] in
+          if let host { events.report(false, host) }
+        }
       }
       old.events.unbindEditor()
       old.events.host = nil
@@ -436,6 +540,7 @@ func prepareHeaderSearch(
     let editor = search.searchBar.searchTextField
     if host.views[id] != nil { host.remove(id) }
     search.events.bind(editor, host, scene)
+    search.events.replaces(previous, in: search)
     search.events.syncSearchControls(host, search.searchBar, scene)
     // The initial toolbar placement can finish after this scene application.
     let route = entry.node
@@ -484,4 +589,17 @@ func restoreSearchEditorAfterHatchEnd(
     }
   #endif
   host.fieldFace(id)
+}
+
+@inline(__always) private func watchSuggestions<T>(_: T, _: UITextField) {}
+
+@inline(__always) private func retireSuggestions<T>(_: T, _: UITextField) {}
+
+@MainActor func completeSearchSuggestion(_ field: UITextField) -> Bool {
+  guard let events = objc_getAssociatedObject(field, SearchEvents.key) as? SearchEvents,
+    let bar = sequence(first: field as UIView, next: \.superview).first(where: { $0 is UISearchBar }
+    ) as? UISearchBar
+  else { return false }
+  events.searchBar(bar, textDidChange: field.text ?? "")
+  return true
 }

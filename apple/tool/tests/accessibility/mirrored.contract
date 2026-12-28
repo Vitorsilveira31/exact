@@ -1,0 +1,46 @@
+atom next link="next:" padding-inline="0" background-color="transparent" -exact-icon-size="24px" gap="0"
+
+component App:
+  state turned = false
+  action turn:
+    turned = !turned
+  view:
+    column padding="80px 20px 20px" gap=16 width=300:
+      button "Turn" press=turn testId="turn"
+      column direction=(turned ? "rtl" : "ltr"):
+        Controls(side="ltr")
+      column direction="rtl" gap=16:
+        Controls(side="rtl")
+        column direction="ltr":
+          Controls(side="inner")
+
+component Controls(side: string):
+  state level = 3
+  state on = true
+  state pick = "one"
+  state count = 5
+  action slide(v: number):
+    level = v
+  action turn(checked: bool):
+    on = checked
+  action choose(v: string):
+    pick = v
+  action tally(v: number):
+    count = v
+  view:
+    column gap=12 align-items="flex-start":
+      input type="range" aria-label="Level" value=level min=0 max=10 input=slide width=200 testId=`${side}-slider`
+      progress aria-label="Load" value=0.3 width=200 testId=`${side}-progress`
+      input type="checkbox" role="switch" aria-label="On" checked=on change=turn testId=`${side}-switch`
+      select aria-label="Pick" value=pick change=choose width=200 testId=`${side}-select`:
+        option "One" value="one"
+        option "Two" value="two"
+      row gap=12:
+        image "symbol:forward-chevron" aria-label="Next" width=24 height=24 testId=`${side}-chevron`
+        button aria-label="Forward" press=choose("two") testId=`${side}-button-chevron`:
+          image "symbol:forward-chevron"
+        text "[​](next:1)" markup="markdown" atoms="next" atomFaces=[AtomFace(source="[​](next:1)", label="", icon="symbol:forward-chevron", title="", color="", backgroundColor="", direction="", ariaLabel="Next")] font-size=24 testId=`${side}-pill-chevron`
+        input type="range" appearance="-exact-stepper" aria-label="Count" value=count min=0 max=10 input=tally testId=`${side}-stepper`
+      row gap=12:
+        text `${level}` testId=`${side}-level`
+        text `${count}` testId=`${side}-count`

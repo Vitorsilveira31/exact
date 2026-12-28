@@ -1,0 +1,18 @@
+component Gradient:
+  view:
+    column width=200 padding=10 gap=8 background-color="#ffffff":
+      row gap=8:
+        box width=86 height=40 border-radius=12 background-image="linear-gradient(#a0dbff, #2b6fd6)"
+        box width=86 height=40 background-image="linear-gradient(to right, #ff5f6d 0%, #ffc371 50%, #22a06b 100%)"
+      row gap=8:
+        box width=86.5 height=40 margin-top=0.5 border-radius=20 background-image="linear-gradient(30deg, #1c1b19, #d62a0a 40%, #ffb000)"
+        box width=80 height=40 border-width=3 border-style="solid" border-radius=8 border-color="#1c1b19" background-image="linear-gradient(to bottom right, #7a5cff, #ffd6f3)"
+      row gap=8:
+        box width=86 height=30 background-color="#ffb000" background-image="linear-gradient(to right, #0a62d600, #0a62d6)"
+        box width=86 height=30 background-image="linear-gradient(135deg, #0a8a4a 0%, #0a8a4a 50%, #eef3f7 50%, #eef3f7 100%)"
+      column width=164 height=20 padding=8 opacity=0.6 background-image="linear-gradient(to left, #22335500, #223355 25%, #0a62d6)":
+        text "Over a gradient" font-size=15 color="#ffffff"
+      scroll height=48 width=180:
+        column padding=6 gap=6 background-image="linear-gradient(#eef3f7, #61a2fd)":
+          text "Scrolled" font-size=15
+          box height=50 border-radius=8 flex-shrink=0 background-image="linear-gradient(200deg, #ffffff80, #1c1b1980)"

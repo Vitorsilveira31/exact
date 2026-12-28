@@ -1,0 +1,79 @@
+{
+  "enums": {
+    "HingeStatus": [
+      "none",
+      "unknown",
+      "closed",
+      "partiallyOpen",
+      "fullyOpen"
+    ]
+  },
+  "kind": "module-schema",
+  "name": "@exact/sensors",
+  "operations": [],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "HingeState": {
+      "angle": {
+        "optional": false,
+        "type": "option<number>",
+        "wire": {
+          "inner": {
+            "kind": "float",
+            "max": null,
+            "min": null
+          },
+          "kind": "option"
+        }
+      },
+      "status": {
+        "optional": false,
+        "type": "enum<none|unknown|closed|partiallyOpen|fullyOpen>",
+        "wire": {
+          "kind": "named",
+          "name": "HingeStatus"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "android": [
+          "android/Hinge.kt"
+        ],
+        "ios": [
+          "swift/Hinge.swift"
+        ]
+      },
+      "grants": [],
+      "linkUnit": "exact_pkg_sensors_hinge"
+    }
+  },
+  "streams": {
+    "hingeChanges": {
+      "contract": {
+        "kind": "latest-value",
+        "window_ms": 16
+      },
+      "doc": "",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "HingeState"
+      },
+      "name": "hingeChanges",
+      "slice": "core"
+    }
+  },
+  "targetRefusals": {
+    "linux": "Use hingeChanges on iOS or Android. Offer a page control here.",
+    "macos": "Use hingeChanges on iOS or Android. Offer a page control here.",
+    "tvos": "Use hingeChanges on iOS or Android. Offer a page control here.",
+    "web": "Use hingeChanges on iOS or Android. Offer a page control here.",
+    "windows": "Use hingeChanges on iOS or Android. Offer a page control here."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

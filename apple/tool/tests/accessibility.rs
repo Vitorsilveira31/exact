@@ -1,5 +1,7 @@
 //! The product screen's roles and states, read through UIKit's accessibility on a simulator,
 //! equal a hand-built UIKit screen of the same content before and after each state change.
+#[path = "accessibility/banner.rs"]
+mod banner;
 #[path = "accessibility/duplicate.rs"]
 mod duplicate;
 #[path = "hourly/mod.rs"]
@@ -16,6 +18,8 @@ use exact_apple_tool::{
 };
 use std::fs;
 
+#[path = "accessibility/group_press.rs"]
+mod group_press;
 #[path = "navigation_forms/observer.rs"]
 mod inline_observer;
 #[path = "accessibility/press_point.rs"]
@@ -81,6 +85,46 @@ fn a_button_keeps_the_width_of_the_longest_title_it_names() -> Result<()> {
 }
 
 #[test]
+#[ignore = "holds a row on a simulator and looks at the children that it names"]
+fn a_held_row_shows_the_press_of_the_children_it_names() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/child-press.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "child-press", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("child-press-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe =
+        include_str!("accessibility/ChildPress.swift").replace("child-press", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "ChildPress")?;
+    device.delete()
+}
+
+#[test]
+#[ignore = "compares stacked buttons with UIKit's own on a simulator"]
+fn a_native_button_that_stacks_two_texts_shows_uikits_subtitle() -> Result<()> {
+    let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let source = root().join("apple/tool/tests/accessibility/subtitle.contract");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "button-subtitle", &source)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("button-subtitle-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/Subtitle.swift")
+        .replace("button-subtitle", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "Subtitle")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "samples UIKit controls in light and dark appearances on a simulator"]
 fn forma_accent_tints_native_controls() -> Result<()> {
     let product = build::build_app_core_from(
@@ -99,6 +143,27 @@ fn forma_accent_tints_native_controls() -> Result<()> {
     let observe =
         include_str!("accessibility/tint/Observe.swift").replace("BUNDLE_ID", &product.identifier);
     inline_observer::observe(&device.id, out.path(), &observe, "Tint")?;
+    device.delete()
+}
+
+// LLP 1172.020 E3
+#[test]
+#[ignore = "drags a slider and samples the controls that it recolours on a simulator"]
+fn an_accent_that_follows_a_dial_tints_native_controls() -> Result<()> {
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let source = root().join("apple/tool/tests/accessibility/accent_dial/app.contract");
+    let product = build::build_app_core_from(options, "accent-dial", &source)?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("accent-dial-{}", std::process::id()))?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let observe = include_str!("accessibility/accent_dial/Observe.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    inline_observer::observe(&device.id, out.path(), &observe, "AccentDial")?;
     device.delete()
 }
 
@@ -163,6 +228,21 @@ fn a_plain_app_gives_its_switch_the_same_target() -> Result<()> {
 }
 
 #[test]
+#[ignore = "moves the controls of a signed-out account app through XCTest"]
+fn an_account_app_hears_its_native_controls() -> Result<()> {
+    let name = "account-controls";
+    let source = root().join("apple/tool/tests/accessibility/account-controls/app.contract");
+    let observer = include_str!("accessibility/AccountControls.swift");
+    let options = Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_from(options, name, &source)?;
+    observe_product(name, &product, observer, "AccountControls")
+}
+
+#[test]
 #[ignore = "scrolls from the title of a grouped control through XCTest"]
 fn scrolling_a_label_cancels_its_press() -> Result<()> {
     observe_controls(
@@ -171,6 +251,144 @@ fn scrolling_a_label_cancels_its_press() -> Result<()> {
         false,
         include_str!("accessibility/LabelScroll.swift"),
         "LabelScroll",
+    )
+}
+
+#[test]
+#[ignore = "holds hardware keys through XCTest"]
+fn a_page_hears_the_release_of_the_key_it_heard() -> Result<()> {
+    observe_controls(
+        "key-release",
+        "apple/tool/tests/accessibility/key-release.contract",
+        false,
+        include_str!("accessibility/KeyRelease.swift"),
+        "KeyRelease",
+    )
+}
+
+#[test]
+#[ignore = "pinches and drags a canvas that Rust draws through XCTest"]
+fn a_surface_hears_fingers_and_reads_as_one_element() -> Result<()> {
+    let app = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let meter = root().join("apps/surface-meter");
+    let manifest = format!(
+        "[package]\nname = \"surface-access\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\
+         [lib]\npath = \"lib.rs\"\n[dependencies]\nmeter-view = {{ path = {meter:?} }}\n"
+    );
+    let config = r#"{ "app": { "id": "org.example.surface.access", "name": "Surface" }, "surfaces": { "meter": "meter_view::Meter" } }"#;
+    for (name, text) in [
+        ("lib.rs", ""),
+        ("Cargo.toml", &manifest),
+        ("app.json", config),
+        (
+            "app.contract",
+            include_str!("accessibility/surface.contract"),
+        ),
+    ] {
+        fs::write(app.path().join(name), text).map_err(|error| error.to_string())?;
+    }
+    observe_controls(
+        "surface-access",
+        app.path().join("app.contract").to_str().unwrap(),
+        true,
+        include_str!("accessibility/Surface.swift"),
+        "Surface",
+    )
+}
+
+#[test]
+#[ignore = "presses the corners of a rounded UIKit button through XCTest"]
+fn a_rounded_clip_shapes_where_a_button_is_pressed() -> Result<()> {
+    observe_controls(
+        "hit-shape",
+        "apple/tool/tests/accessibility/hit-shape.contract",
+        false,
+        include_str!("accessibility/HitShape.swift"),
+        "HitShape",
+    )
+}
+
+#[test]
+#[ignore = "reads and taps UIKit buttons that show a spinner or have a hit slop through XCTest"]
+fn a_native_button_shows_a_spinner_and_takes_taps_in_its_slop() -> Result<()> {
+    observe_controls(
+        "button-states",
+        "apple/tool/tests/accessibility/button-states.contract",
+        false,
+        include_str!("accessibility/ButtonStates.swift"),
+        "ButtonStates",
+    )
+}
+
+#[test]
+#[ignore = "compares buttons too narrow for their title with UIKit's own at three text sizes"]
+fn a_button_too_narrow_for_its_title_grows_to_the_lines_it_needs() -> Result<()> {
+    observe_controls(
+        "wrapped-title",
+        "apple/tool/tests/accessibility/wrapped-title.contract",
+        false,
+        include_str!("accessibility/WrappedTitle.swift"),
+        "WrappedTitle",
+    )
+}
+
+#[test]
+#[ignore = "reads the pixels of narrow UIKit buttons and taps them through XCTest"]
+fn a_title_shrinks_to_its_limit_and_grows_back() -> Result<()> {
+    observe_controls(
+        "title-fit",
+        "apple/tool/tests/accessibility/title-fit.contract",
+        false,
+        include_str!("accessibility/TitleFit.swift"),
+        "TitleFit",
+    )
+}
+
+#[test]
+#[ignore = "turns a UIKit page from left to right while a field has the focus"]
+fn a_changed_direction_keeps_the_focus_the_words_and_the_scroll_place() -> Result<()> {
+    observe_controls(
+        "turned",
+        "apple/tool/tests/accessibility/turned.contract",
+        false,
+        include_str!("accessibility/Turned.swift"),
+        "Turned",
+    )
+}
+
+#[test]
+#[ignore = "drags UIKit sliders and reads the pixels of controls in both directions"]
+fn controls_begin_at_the_side_at_which_lines_begin() -> Result<()> {
+    observe_controls(
+        "mirrored",
+        "apple/tool/tests/accessibility/mirrored.contract",
+        false,
+        include_str!("accessibility/Mirrored.swift"),
+        "Mirrored",
+    )
+}
+
+#[test]
+#[ignore = "types in a search field and presses controls in a list box, log, grid and dialog through XCTest"]
+fn search_and_widget_roles_name_their_groups_and_keep_their_controls() -> Result<()> {
+    observe_controls(
+        "widget-roles",
+        "apple/tool/tests/accessibility/widget-roles.contract",
+        false,
+        include_str!("accessibility/WidgetRoles.swift"),
+        "WidgetRoles",
+    )
+}
+
+#[test]
+#[ignore = "opens the menu of a UIKit select through XCTest"]
+fn the_options_of_a_select_say_their_accessible_names() -> Result<()> {
+    observe_controls(
+        "select-options",
+        "apple/tool/tests/accessibility/select-options.contract",
+        false,
+        include_str!("accessibility/SelectOptions.swift"),
+        "SelectOptions",
     )
 }
 
@@ -202,6 +420,15 @@ fn observe_controls(
         name,
         &root().join(entry),
     )?;
+    observe_product(name, &product, observer, prefix)
+}
+
+fn observe_product(
+    name: &str,
+    product: &build::Product,
+    observer: &str,
+    prefix: &str,
+) -> Result<()> {
     let out = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut device = Simulator::named_for_automation(&format!("{name}-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
@@ -247,6 +474,149 @@ fn native_editors_keep_their_descriptions() -> Result<()> {
     device.delete()
 }
 
+/// Runs the checks of one fixture in its app, and gives what they recorded.
+fn accessibility_steps(app: &str) -> Result<serde_json::Value> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        app,
+        &root().join(format!("apple/tool/tests/accessibility/{app}.contract")),
+    )?;
+    let mut device = Simulator::named_for_automation(&format!("{app}-{}", std::process::id()))?;
+    let report = device.install(&product).and_then(|()| {
+        let arguments = ["--accessibility-suite", &format!("--{app}")];
+        if app == "collection-items" {
+            let seed = [arguments, ["--applier-seed", "tab-without-selected"]].concat();
+            let without_selection = device.launch_once(&product, "accessibility.json", &seed)?;
+            assert_eq!(
+                without_selection["steps"][0]["selected"],
+                serde_json::json!([])
+            );
+        }
+        device.launch_once(&product, "accessibility.json", &arguments)
+    });
+    device.delete()?;
+    let report = report?;
+    eprintln!("{report}");
+    assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+    Ok(report["steps"].clone())
+}
+
+#[test]
+#[ignore = "activates a list box option through UIKit on a simulator"]
+fn collection_items_expose_their_names_states_and_press() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("collection-items")?,
+        serde_json::json!([{"selected":["Banana"]}, {"selected":["Cherry"]}])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "resolves Magic Tap and Escape in a presented UIKit stack"]
+fn system_actions_follow_the_presentation() -> Result<()> {
+    assert_eq!(
+        accessibility_steps("system-actions")?,
+        serde_json::json!([
+            {"magic": false}, {"magic": false}, {"magic": true}, {"magic": false},
+            {"magic": false}, {"magic": false}, {"escape": false}, {"escape": false},
+            {"magic": true}, {"escape": true}, {"escape": false}, {"magic": false},
+            {"magic": false}, {"magic": true}, {"magic": true}
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "sends UIKit's accessibility focus notification on a simulator"]
+fn a_group_hears_when_voiceover_comes_and_goes() -> Result<()> {
+    let step = |heard: &str| serde_json::json!({"heard": heard, "editing": true, "selected": 9});
+    assert_eq!(
+        accessibility_steps("access-focus")?,
+        serde_json::json!([
+            step(""),
+            step("reader+ bar+ "),
+            step("reader+ bar+ bar- "),
+            step("reader+ bar+ bar- bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ "),
+            step("reader+ bar+ bar- bar+ bar- reader- reader+ bar+ bar- reader- "),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads the names that Voice Control takes for a button on a simulator"]
+fn a_button_takes_other_spoken_names() -> Result<()> {
+    let step = |names: &[&str], voice: &str, text: &str| {
+        serde_json::json!({
+            "names": [names, ["Plain names"], []],
+            "voice": voice, "hint": "Word audio", "bare": true, "text": text,
+        })
+    };
+    let first = ["Play pronunciation", "Listen, now: 100%", "もう一度"];
+    assert_eq!(
+        accessibility_steps("input-labels")?,
+        serde_json::json!([
+            step(&first, "Play pronunciation", "0 presses"),
+            step(&["Stop"], "Stop", "1 presses"),
+            step(&[], "Stop", "1 presses"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads the value of a button beside its name on a simulator"]
+fn a_button_has_a_value_beside_its_name() -> Result<()> {
+    let step = |edit: &str, meaning: &str, save: &str| {
+        serde_json::json!({
+            "values": [edit, meaning, save, "none", edit],
+            "names": ["Edit reading for 生", "Edit meaning", "Save", "Next", "Preview"],
+        })
+    };
+    assert_eq!(
+        accessibility_steps("button-value")?,
+        serde_json::json!([
+            step("せい", "raw", "Draft"),
+            step("なま, 100%", "none", "Draft"),
+            step("none", "none", "Draft"),
+            // The words of the spinner stand in for the value until it stops.
+            step("none", "none", "Saving"),
+            step("none", "none", "Draft"),
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "reads where VoiceOver's touch starts in a control on a simulator"]
+fn a_control_places_the_touch_of_voiceover() -> Result<()> {
+    let step = |share: u32, width: u32, text: &str| {
+        // The place in the plain text is later no point, so the touch returns to the middle.
+        let take = if share > 50 { [0, 20] } else { [50, 10] };
+        serde_json::json!({
+            "points": [[share, 24], [100, 8], take, [50, 22]],
+            "width": width, "text": text, "route": [true, true],
+        })
+    };
+    assert_eq!(
+        accessibility_steps("activation-point")?,
+        serde_json::json!([
+            step(80, 240, "0 presses, detail -1"),
+            // The press has no pointer, so its detail is zero.
+            step(80, 240, "1 presses, detail 0"),
+            step(25, 240, "1 presses, detail 0"),
+            step(25, 120, "1 presses, detail 0"),
+        ])
+    );
+    Ok(())
+}
+
 #[test]
 #[ignore = "activates inline controls in UIKit and taps the displayed words through XCTest"]
 fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
@@ -265,18 +635,117 @@ fn inline_controls_follow_their_words_across_reflow() -> Result<()> {
         Simulator::named_for_automation(&format!("inline-access-{}", std::process::id()))?;
     let result = (|| -> Result<()> {
         inline_observer::install(&device.id, &product.bundle)?;
-        let path = device.documents(&product)?.join("accessibility.json");
-        let _ = fs::remove_file(path);
-        let pid = device.start(&product, &["--accessibility-suite", "--inline-controls"])?;
-        let report = device.tree(&product, "accessibility.json", pid);
-        device.stop(pid)?;
-        let report = report?;
+        let mut read = |seed: &str| -> Result<serde_json::Value> {
+            let path = device.documents(&product)?.join("accessibility.json");
+            let _ = fs::remove_file(path);
+            let arguments = [
+                "--accessibility-suite",
+                "--inline-controls",
+                "--applier-seed",
+                seed,
+            ];
+            let pid = device.start(&product, &arguments)?;
+            let report = device.tree(&product, "accessibility.json", pid);
+            device.stop(pid)?;
+            report
+        };
+        let report = read("control")?;
         eprintln!("{report}");
         assert_eq!(report["failures"], serde_json::json!([]), "{report}");
         assert_eq!(report["steps"].as_array().unwrap().len(), 3, "{report}");
+        // The third step replaces the button that the sentence names.
+        let stale = read("keeps-first-action-button")?;
+        assert_eq!(
+            stale["failures"],
+            serde_json::json!([
+                r#"Message offers ["Unpin"] at step 2"#,
+                r#"Move a offers ["Move down"] at step 2"#,
+                "actions [[], []] at step 2"
+            ])
+        );
+        let stale = read("keeps-first-spoken")?;
+        assert_eq!(
+            stale["failures"],
+            serde_json::json!([
+                r#"the card reads 猫, Cat with ["Seen: 12 times"] at step 1"#,
+                "the box reads <Say cat> at step 1"
+            ])
+        );
         let observe = include_str!("accessibility/InlineSnapshot.swift")
             .replace("BUNDLE_ID", &product.identifier);
         inline_observer::observe(&device.id, out.path(), &observe, "Inline")?;
+        Ok(())
+    })();
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "taps the displayed words of shaped paragraphs through XCTest"]
+fn a_shaped_paragraph_keeps_the_controls_among_its_words() -> Result<()> {
+    // One balanced text gives every paragraph of the app the shaped renderer.
+    let source = include_str!("accessibility/inline.contract").replace(
+        "    column padding=32 gap=16:\n",
+        "    column padding=32 gap=16:\n      text \"Balanced\" text-wrap=\"balance\"\n",
+    );
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let fixture = out.path().join("app.contract");
+    fs::write(&fixture, source).map_err(|error| error.to_string())?;
+    let options = Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let product = build::build_app_core_from(options, "inline-shaped", &fixture)?;
+    let mut device =
+        Simulator::named_for_automation(&format!("inline-shaped-{}", std::process::id()))?;
+    let observe = include_str!("accessibility/InlineSnapshot.swift")
+        .replace("BUNDLE_ID", &product.identifier);
+    let result = inline_observer::install(&device.id, &product.bundle)
+        .and_then(|()| inline_observer::observe(&device.id, out.path(), &observe, "Inline"));
+    let deleted = device.delete();
+    result?;
+    deleted
+}
+
+#[test]
+#[ignore = "opens a disclosure in UIKit and through XCTest's taps on a simulator"]
+fn a_disclosure_speaks_its_state_and_gives_up_the_keyboard() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: true,
+            reference: false,
+        },
+        "disclosure-access",
+        &root().join("apple/tool/tests/accessibility/disclosure.contract"),
+    )?;
+    let out = tempfile::tempdir().map_err(|error| error.to_string())?;
+    let mut device =
+        Simulator::named_for_automation(&format!("disclosure-access-{}", std::process::id()))?;
+    let result = (|| -> Result<()> {
+        inline_observer::install(&device.id, &product.bundle)?;
+        let report = device.launch_once(
+            &product,
+            "accessibility.json",
+            &["--accessibility-suite", "--disclosure"],
+        )?;
+        eprintln!("{report}");
+        assert_eq!(report["failures"], serde_json::json!([]), "{report}");
+        let step = |label: i32| {
+            serde_json::json!({
+                "states": [label, 2, label, 0],
+                "traits": true,
+                "trails": [true, true],
+                "mirrored": [false, true],
+                "inset": true
+            })
+        };
+        assert_eq!(report["steps"], serde_json::json!([step(2), step(1)]));
+        let observe = include_str!("accessibility/Disclosure.swift")
+            .replace("BUNDLE_ID", &product.identifier);
+        inline_observer::observe(&device.id, out.path(), &observe, "Disclosure")?;
         Ok(())
     })();
     let deleted = device.delete();

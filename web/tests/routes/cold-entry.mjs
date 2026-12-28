@@ -349,7 +349,7 @@ export function coldEntryTests(test, run, deadline) {
   }
   const extraVisit = (html, path) => {
     if (path !== '/') return html;
-    const visit = '[0,2,3].forEach((j,i)=>{A[j].k=T[i].k===null?null:K[j];A[j].at=n+Math.max(0,T[i].at-from)})';
+    const visit = '[0,2,3].forEach((j,i)=>{A[j].k=T[i].k===null?null:K[j];A[j].at=n+Math.max(0,T[i].at-from);})';
     const bridge = work => 'regionState.clock=(A,K,n)=>{const from=c.now();'+work+';};';
     return once(html, bridge(visit), bridge(visit+';'+visit));
   };

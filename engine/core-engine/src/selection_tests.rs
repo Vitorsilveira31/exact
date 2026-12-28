@@ -4,19 +4,25 @@ fn selection_host(
 ) -> Option<crate::failure_tests::Host> {
     use super::*;
     use crate::failure_tests::{test_host, Host};
-    use exact_core_plan::AdmissionHost;
+    use exact_core_plan::{AdmissionHost, BindingKey};
 
     let mut inputs = test_host(DEFAULT_VIEWPORT);
     inputs.column = exact_core_plan::StyleColumn::Ios;
+    let pressable_exclusion = plan.nodes.iter().any(|node| {
+        node.node_type == exact_core_plan::vocab::NodeType::Pressable as u8
+            && node.bindings.iter().any(|id| {
+                plan.binding(id)
+                    .is_style(exact_kernel_style::StyleId::UserSelect)
+            })
+    });
     let engine = match links {
         Some(links) => CoreEngine::selected(plan, 7, inputs, links),
         None => CoreEngine::new(plan, 7, inputs),
     };
-    if matches!(
-        AdmissionHost::CURRENT,
-        AdmissionHost::AppKit | AdmissionHost::AndroidCanvas
-    ) {
-        let error = engine.err().expect("selection groups require UIKit");
+    if AdmissionHost::CURRENT == AdmissionHost::AppKit
+        || AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas && pressable_exclusion
+    {
+        let error = engine.err().expect("unsupported selection boundary");
         assert!(error.contains("value.style.user_select"), "{error}");
         return None;
     }

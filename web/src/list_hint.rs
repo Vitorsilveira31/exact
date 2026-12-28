@@ -42,7 +42,7 @@ pub(crate) fn collect_cached(
     let entries = cache.by_arms.entry(route_arms.clone()).or_insert_with(|| {
         // A sparse selection leaves out the other routes' name guards; the plan reads their arm.
         let mut selected = plan.selection();
-        selected.facts.route_arms = Some(route_arms.clone());
+        selected.facts.route_arms = Some(route_arms.clone()).into();
         let mut found = Vec::new();
         for (idx, region) in plan.regions.iter().enumerate() {
             if region.kind != RegionKind::Each {

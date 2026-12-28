@@ -26,7 +26,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return Verdict::Dropped;
         }
         let session = self.session.as_ref().expect("mounted selection");
-        // AppKit also posts measurements without a handler and replacement inputs.
+        // AppKit also posts replacement inputs.
         if !cfg!(exact_host_appkit)
             && (kind != EventKind::Selectionchange || session.handler(slot, kind).is_none())
         {
@@ -34,10 +34,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         }
         let (field, secure) = match self.view.sites.site(session.core(), slot) {
             Some((Kind::Field, site)) => (true, self.is_secure_slot(session, slot, site)),
-            Some((Kind::Text, _)) if cfg!(exact_host_appkit) => (false, false),
+            Some((Kind::Text, _)) if cfg!(any(exact_host_appkit, exact_android_canvas)) => {
+                (false, false)
+            }
             _ => return Verdict::Dropped,
         };
-        if !current && (kind != EventKind::Selectionchange || !field || secure) {
+        // An Android canvas reports from its own thread, so the app's answer to one range can
+        // overtake the next. It also reports the end of a selection whose text has changed.
+        let overtaken = cfg!(exact_android_canvas) && !field;
+        if !current && !overtaken && (kind != EventKind::Selectionchange || !field || secure) {
             return Verdict::Dropped;
         }
         let Some(sample) =
@@ -49,26 +54,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         // The host reports a change once. Its offsets survive a new scene
         // only while the field still contains the reported text.
-        if !current {
+        if !current && field {
             let value = session
                 .reader()
                 .get(slot)
                 .and_then(|row| row.properties.string(StringProperty::Value));
-            if !sample.changed || !value.is_some_and(|text| text == sample.text) {
+            if !value.is_some_and(|text| text == sample.text) {
                 return Verdict::Dropped;
             }
         }
-        let measurement = sample.bounds.filter(|_| current).and_then(|rect| {
-            let row = session.reader().get(slot)?;
-            let id = row.properties.owned(StringProperty::Id).ok()??;
-            Some((id, sample.offsets, rect))
-        });
         let session = self.session.as_mut().unwrap();
-        if !session.observe_selection(revision, target.node, measurement) {
+        // The canvas posts its reports in order, without numbers.
+        if !cfg!(exact_android_canvas) && !session.observe_selection(revision) {
             return Verdict::Dropped;
         }
-        if !sample.changed || session.handler(slot, kind).is_none() {
+        if session.handler(slot, kind).is_none() {
             return Verdict::Accepted;
+        }
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        if kind == EventKind::Selectionchange && self.takes_text_range(slot, kind) {
+            let Some(name) = sample.name.filter(|_| field && !secure) else {
+                return Verdict::Dropped;
+            };
+            let range = range_commits::range(sample.offsets, name);
+            return self.deliver_action_args(slot, kind, &[range], writes);
         }
         let value = Value::str(sample.text);
         let record = if field {
@@ -132,7 +141,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if !input && !selection {
             return Verdict::Dropped;
         }
-        self.session.as_mut().unwrap().forget_selection_frame();
         let value = Value::str(edit.text);
         let record = |kind, data| {
             input_record(
@@ -165,7 +173,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let before = self.log.refused.len();
-        let verdict = self.deliver_action_args(slot, Selectionchange, &[record("", None)], writes);
+        let selected = record("", None);
+        #[cfg(any(not(exact_core_product), exact_text_ranges))]
+        let selected = match edit.name {
+            _ if !self.takes_text_range(slot, Selectionchange) => selected,
+            Some(name) => range_commits::range(edit.offsets, name),
+            None => return Verdict::Accepted,
+        };
+        let verdict = self.deliver_action_args(slot, Selectionchange, &[selected], writes);
         // As with a control's trailing change, a failed listener cannot undo an accepted edit.
         if input && verdict != Verdict::Accepted {
             self.log.refused.truncate(before);

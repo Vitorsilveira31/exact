@@ -7,17 +7,20 @@ import Foundation
   import AudioToolbox
 #endif
 
-/// One operation of the engine's voice table (LLP 1096 D8). Times are milliseconds of device
-/// uptime. Values are gain, playback rate and pan, and a change holds NaN for one it leaves alone.
+/// One operation of the engine's voice table (LLP 1096 D8). Times are milliseconds on
+/// the session's clock, which counts the time asleep. Values are gain, playback rate and pan, and
+/// a change holds NaN for one it leaves alone.
 enum SoundOperation: Sendable {
-  case play(id: UInt64, src: String, at: Double, values: SIMD3<Double>)
+  case play(id: UInt64, src: String, at: Double, values: SIMD3<Double>, looped: Bool = false)
   case change(id: UInt64, values: SIMD3<Double>, ramp: Double)
   case end(id: UInt64, at: Double)
 }
 
 /// The clock and the output, which a test replaces to render without a device.
 struct SoundDevice: Sendable {
-  var now: @Sendable () -> Double = { Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000 }
+  var now: @Sendable () -> Double = {
+    Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000
+  }
   /// Starts an engine whose voices are attached.
   var start: @Sendable (AVAudioEngine) throws -> Void = { try $0.start() }
   /// When a finished voice gives its unit back. Rendering without a device plays nothing back.
@@ -39,7 +42,11 @@ struct SoundDevice: Sendable {
   }
   /// When the slice that a node rendered last is heard.
   var heard: @Sendable (AVAudioTime) -> Double? = { time in
-    time.isHostTimeValid ? AVAudioTime.seconds(forHostTime: time.hostTime) * 1000 : nil
+    guard time.isHostTimeValid else { return nil }
+    // A host time does not count the time asleep.
+    let uptime = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000
+    let slept = Double(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000 - uptime
+    return AVAudioTime.seconds(forHostTime: time.hostTime) * 1000 + slept
   }
 }
 
@@ -127,6 +134,8 @@ final class SoundPlayer: @unchecked Sendable {
   private struct Voice {
     let src: String
     let at: Double
+    /// Whether the clip's first frame follows its last until `end`.
+    let looped: Bool
     var end = Double.infinity
     var glides: [Glide]
     var unit: Unit?
@@ -226,11 +235,11 @@ final class SoundPlayer: @unchecked Sendable {
   private func apply(_ operation: SoundOperation) {
     let now = device.now()
     switch operation {
-    case .play(let id, let src, let at, let values):
+    case .play(let id, let src, let at, let values, let looped):
       load(src)
       held = false
       let glides = (0..<3).map { Glide(from: values[$0], to: values[$0], at: at) }
-      voices[id] = Voice(src: src, at: at, glides: glides)
+      voices[id] = Voice(src: src, at: at, looped: looped, glides: glides)
     case .change(let id, let values, let ramp):
       guard var voice = voices[id] else { return }
       for i in 0..<3 where !values[i].isNaN {
@@ -274,13 +283,15 @@ final class SoundPlayer: @unchecked Sendable {
         next = min(next, voice.at - Self.ahead, voice.end)
       } else {
         let buffer = buffers[voice.src]
+        // A loop goes on when its file or the output is there.
+        let late = !voice.looped && began - voice.at > Self.lateness
         let running = engine?.isRunning == true
-        if buffer != nil, began - voice.at <= Self.lateness, !running, !opened, !held {
+        if buffer != nil, !late, !running, !opened, !held {
           opened = true
           open()
           began = device.now()
         }
-        if began - voice.at > Self.lateness {
+        if !voice.looped, began - voice.at > Self.lateness {
           NSLog("Sound dropped: %@ was not ready in time", voice.src)
           voices[id] = nil
         } else if let buffer, running || !held {
@@ -288,7 +299,7 @@ final class SoundPlayer: @unchecked Sendable {
           if let voice = voices[id], let unit = voice.unit {
             next = min(next, schedule(id, voice, unit))
           }
-        } else {
+        } else if !voice.looped {
           next = min(next, voice.at + Self.lateness + 1)
         }
       }
@@ -316,8 +327,10 @@ final class SoundPlayer: @unchecked Sendable {
 
   /// Takes a unit, at best one that plays at the voice's rate already.
   private func begin(_ id: UInt64, _ buffer: AVAudioPCMBuffer) {
-    guard var voice = voices[id], let engine, engine.isRunning else {
-      voices[id] = nil
+    guard var voice = voices[id] else { return }
+    guard let engine, engine.isRunning else {
+      // A loop waits for the next output.
+      if !voice.looped { voices[id] = nil }
       return
     }
     let fits = pool.indices.filter { pool[$0].format == buffer.format }
@@ -351,12 +364,14 @@ final class SoundPlayer: @unchecked Sendable {
     voices[id]?.scheduled = true
     let attempt = voice.attempt
     unit.node.scheduleBuffer(
-      buffer, at: time, options: [], completionCallbackType: device.finished
+      buffer, at: time, options: voice.looped ? .loops : [],
+      completionCallbackType: device.finished
     ) { [weak self] _ in
       guard let self else { return }
       self.queue.async {
-        // An engine that stops gives back the hits that still wait.
-        guard let voice = self.voices[id], voice.attempt == attempt, voice.at <= self.device.now()
+        // An engine that stops gives back its loops and the hits that still wait.
+        guard let voice = self.voices[id], voice.attempt == attempt, !voice.looped,
+          voice.at <= self.device.now()
         else { return }
         self.finish(id)
         self.advance()
@@ -386,7 +401,7 @@ final class SoundPlayer: @unchecked Sendable {
   private func open() {
     do {
       #if os(iOS)
-        try Self.activate()
+        try activateSoundSession(longForm: false)
       #endif
       if engine == nil { build() }
       try engine.map(device.start)
@@ -400,10 +415,10 @@ final class SoundPlayer: @unchecked Sendable {
     }
   }
 
-  /// Ends what sounds. The next start builds an engine for the output that is then current.
+  /// Ends what sounds, except for the loops. The next start builds an engine for the output that is then current.
   private func halt() {
     for (id, voice) in voices where voice.unit != nil {
-      voices[id] = voice.at > device.now() ? voice : nil
+      voices[id] = voice.looped || voice.at > device.now() ? voice : nil
       voices[id]?.unit = nil
       voices[id]?.unschedule()
     }
@@ -472,17 +487,4 @@ final class SoundPlayer: @unchecked Sendable {
         }
       })
   }
-
-  #if os(iOS)
-    /// The session follows `audio_session` in app.json. A category that a player or a recording
-    /// chose stays.
-    private static func activate() throws {
-      let session = AVAudioSession.sharedInstance()
-      let category: AVAudioSession.Category = soundSession.playback ? .playback : .ambient
-      if [.ambient, .soloAmbient].contains(session.category), session.category != category {
-        try session.setCategory(category, options: soundSession.mixes ? [.mixWithOthers] : [])
-      }
-      try session.setActive(true)
-    }
-  #endif
 }

@@ -32,7 +32,7 @@ pub fn emit_picker_check(header: &mut String, swift: &mut String, worker_picker:
 pub const PLAIN_ACK: &str = r#"func acknowledgeAppRevision(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ ack: inout ExactSceneAcknowledgement) -> Bool {
   exact_session_acknowledge(session, &ack)
 }
-@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) -> Bool { true }
+@inline(__always) func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32], _ snapshot: Snapshot?) -> Bool { true }
 "#;
 
 pub fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str) {
@@ -50,8 +50,8 @@ pub fn emit_dialog_ack(header: &mut String, swift: &mut String, prefix: &str) {
   }}
   return ok
 }}
-func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32]) -> Bool {{
-  open.withUnsafeBufferPointer {{ {prefix}set_presented_dialogs(session, $0.baseAddress, $0.count) }}
+func publishAppDialogStack(_ session: UnsafeMutableRawPointer, _ open: [UInt32], _ snapshot: Snapshot?) -> Bool {{
+  open.withUnsafeBufferPointer {{ {prefix}set_presented_dialogs(session, $0.baseAddress, $0.count, snapshot?.raw) }}
   return true
 }}
 "#

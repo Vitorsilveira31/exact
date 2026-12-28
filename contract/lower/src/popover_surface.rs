@@ -6,7 +6,7 @@
 //! why.
 
 use crate::{err, LowerError};
-use contract_syntax::{Attr, Expr, Span};
+use contract_syntax::{state::child_of, Attr, Expr, Span};
 
 /// Whether `name` is a row that draws a box's surface: its background, a
 /// border's line or a shadow (a border's corner draws none), or a material,
@@ -20,7 +20,9 @@ fn surface(name: &str) -> bool {
 }
 
 fn authored(attrs: &[Attr]) -> bool {
-    attrs.iter().any(|a| a.written && surface(&a.name))
+    attrs
+        .iter()
+        .any(|a| a.written && child_of(&a.name).is_none() && surface(&a.name))
 }
 
 /// The mark on a popover whose author wrote no surface on it or its active

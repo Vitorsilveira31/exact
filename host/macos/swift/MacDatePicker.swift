@@ -39,6 +39,10 @@ final class MacDatePicker: NSDatePicker {
   private weak var host: SessionView?
   private var applying = false
 
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    refusesFirstResponder ? nil : super.hitTest(point)
+  }
+
   func resetForRecycle(newId: UInt32) {
     host = nil
     nodeId = newId

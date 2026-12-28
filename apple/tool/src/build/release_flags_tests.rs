@@ -146,9 +146,10 @@ component App:
         .unwrap();
     // Embedded release SDK omits library evolution (.swiftinterface), while keeping providers intact.
     assert!(!ios_out.join("ExactAppModules.swiftinterface").exists());
-    let archives = ios_packages.provider_archives(&ios_out);
-    let (link_flags, hooks) = release_link_flags(true, Some(&archives)).unwrap();
+    let flags = |worlds| ios_release_link_flags(&ios_packages, &ios_out, worlds).unwrap();
+    let (link_flags, hooks) = flags(true);
     assert_eq!(hooks, ["_ios_provider_hook"]);
+    assert_eq!(flags(false), (link_flags.clone(), hooks.clone()));
     let ios_main = ios_out.join("IosMain.swift");
     fs::write(
         &ios_main,

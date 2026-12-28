@@ -13,26 +13,44 @@ pub fn inset_rgba(rgba: u32, shadowed: bool) -> u32 {
     inset_color(Some(rgba), shadowed)
 }
 
+/// The light of an sRGB channel.
+fn linear(v: f32) -> f32 {
+    if v <= 0.040_45 {
+        return v / 12.92;
+    }
+    let base = (v + 0.055) / 1.055;
+    #[cfg(exact_core_no_std)]
+    {
+        libm::powf(base, 2.4)
+    }
+    #[cfg(not(exact_core_no_std))]
+    {
+        base.powf(2.4)
+    }
+}
+
+/// Black or white, whichever has the higher contrast with an accent over the canvas.
+#[cfg(any(
+    exact_accent_roles,
+    not(any(target_os = "ios", exact_no_scene_colours))
+))]
+pub(super) fn contrast_ink(accent: u32, dark: bool) -> u32 {
+    let [r, g, b, a] = accent.to_be_bytes().map(|v| f32::from(v) / 255.);
+    let behind = if dark { 0. } else { 1. - a };
+    let [r, g, b] = [r, g, b].map(|v| linear(v * a + behind));
+    let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if (y + 0.05) / 0.05 >= 1.05 / (y + 0.05) {
+        0x0000_00ff
+    } else {
+        0xffff_ffff
+    }
+}
+
 fn inset_color(color: Option<u32>, shadowed: bool) -> u32 {
     let c = color
         .unwrap_or(exact_schema::metrics::INSET_CURRENT_RGBA)
         .to_be_bytes();
-    let linear = |v: u8| {
-        let v = v as f32 / 255.0;
-        if v <= 0.040_45 {
-            v / 12.92
-        } else {
-            let base = (v + 0.055) / 1.055;
-            #[cfg(exact_core_no_std)]
-            {
-                libm::powf(base, 2.4)
-            }
-            #[cfg(not(exact_core_no_std))]
-            {
-                base.powf(2.4)
-            }
-        }
-    };
+    let linear = |v: u8| linear(v as f32 / 255.0);
     let lum = 0.2126 * linear(c[0]) + 0.7152 * linear(c[1]) + 0.0722 * linear(c[2]);
     let shift = |c: [u8; 4], delta: f32| {
         let v = c[0].max(c[1]).max(c[2]) as f32 / 255.0;
@@ -60,6 +78,10 @@ fn inset_color(color: Option<u32>, shadowed: bool) -> u32 {
         false => shift(c, 0.33),
     })
 }
+
+/// `currentcolor` where no text colour is set and the scene carries no colour roles.
+#[cfg(any(target_os = "ios", exact_no_scene_colours))]
+const CANVAS_TEXT: [u32; 2] = [0x0000_00ff, 0xffff_ffff];
 
 #[inline(never)]
 pub(super) fn paint<const BORDERS: bool>(
@@ -140,7 +162,9 @@ pub(super) fn paint<const BORDERS: bool>(
                 pair
             } else {
                 #[cfg(any(target_os = "ios", exact_no_scene_colours))]
-                return Err("border needs a scene colour role".into());
+                {
+                    CANVAS_TEXT
+                }
                 #[cfg(not(any(target_os = "ios", exact_no_scene_colours)))]
                 {
                     roles[i + 1] = exact_scene::ColourRole::CanvasText as u8;
@@ -195,7 +219,7 @@ pub(super) struct VectorPaintData {
     pub fill: (u32, u32, u32),
     pub stroke: (u32, u32, u32),
     #[cfg(exact_vectors)]
-    pub metrics: [f32; 3],
+    pub metrics: [f32; 4],
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -206,6 +230,7 @@ pub(super) fn resolve_vector_paint(
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     core: &exact_core_plan::paint::Reader<'_>,
     parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
+    inherit: impl Fn(exact_core_plan::paint::VectorColor) -> exact_core_plan::paint::VectorColor,
 ) -> Result<VectorPaintData, String> {
     use exact_core_plan::paint::VectorColor;
     let is_label = |id: u8| {
@@ -239,8 +264,8 @@ pub(super) fn resolve_vector_paint(
             };
             if let Some(psite) = parent_site(pid) {
                 if let Some(pp) = core.paint(psite.declaration, &prow, [0.; 2]) {
-                    fill = fill.or(pp.fill);
-                    stroke = stroke.or(pp.stroke);
+                    fill = fill.or_else(|| pp.fill.map(&inherit));
+                    stroke = stroke.or_else(|| pp.stroke.map(&inherit));
                 }
             }
             if fill.is_some() && stroke.is_some() {
@@ -269,11 +294,75 @@ pub(super) fn resolve_vector_paint(
     Ok(VectorPaintData {
         site: site.declaration,
         #[cfg(exact_vectors)]
-        metrics: paint.map_or([0.; 3], |p| core::array::from_fn(|i| p.vector_metrics[i])),
+        metrics: paint.map_or([0.; 4], |p| [0, 1, 2, 9].map(|i| p.vector_metrics[i])),
         current,
         fill,
         stroke,
     })
+}
+
+/// The bounded record of an outline that follows state. `None` for a literal outline too.
+#[cfg(any(
+    all(exact_vectors, any(not(exact_core_product), exact_bound_path)),
+    feature = "shape-values"
+))]
+fn shape_outline(
+    plan: &exact_plan::Plan,
+    kind: exact_scene::Kind,
+    site: exact_core_plan::Site,
+    row: &exact_core::scene_delta::TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    core: &exact_core_plan::paint::Reader<'_>,
+) -> Option<Vec<u8>> {
+    use exact_core::style_ir::StyleValue;
+    use exact_core_plan::paint::{field, PaintField};
+    use exact_schema::{NodeType, StyleId};
+    if kind != exact_scene::Kind::SvgPart
+        || !exact_vector::lower::has_bound_path(plan, site.declaration)
+    {
+        return None;
+    }
+    let ty = plan.node(exact_plan::NodesId(site.declaration)).node_type;
+    match NodeType::from_wire(ty) {
+        Some(NodeType::SvgRect | NodeType::SvgCircle | NodeType::SvgEllipse) => {
+            exact_vector::lower::shape_wire(plan, site.declaration, |key| {
+                let id = StyleId::from_bit(key.into())?;
+                if let Some(PaintField::VectorMetric(i)) = field(id.name()) {
+                    return Some(paint?.vector_metrics[i as usize]);
+                }
+                let style = core.computed_style(row.id)?;
+                match if id == StyleId::Width {
+                    style.width
+                } else {
+                    style.height
+                } {
+                    StyleValue::Length(n) => Some(n as f32 / 64.),
+                    StyleValue::Points(bits) => Some(f32::from_bits(bits)),
+                    _ => None,
+                }
+            })
+        }
+        _ => vector_path(ty, &row.properties),
+    }
+}
+
+/// What state gives the shape of a row, for a host that draws in this process.
+#[cfg(feature = "shape-values")]
+pub(super) fn shape_values(
+    plan: &exact_plan::Plan,
+    kind: exact_scene::Kind,
+    site: exact_core_plan::Site,
+    row: &exact_core::scene_delta::TextNode,
+    paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
+    core: &exact_core_plan::paint::Reader<'_>,
+) -> exact_vector::shapes::ShapeValues {
+    exact_vector::shapes::ShapeValues {
+        metrics: paint.map_or([0; 4], |p| {
+            [0, 1, 2, 9].map(|i| p.vector_metrics[i].to_bits())
+        }),
+        outline: shape_outline(plan, kind, site, row, paint, core).unwrap_or_default(),
+        dashes: paint.and_then(|p| p.dashes.clone()),
+    }
 }
 
 #[cfg(exact_vectors)]
@@ -287,46 +376,23 @@ pub(super) fn project_vector_paint(
     paint: Option<&exact_core_plan::paint::PaintInputs<'_>>,
     core: &exact_core_plan::paint::Reader<'_>,
     parent_site: impl Fn(exact_core::SlotId) -> Option<exact_core_plan::Site>,
+    inherit: impl Fn(exact_core_plan::paint::VectorColor) -> exact_core_plan::paint::VectorColor,
 ) -> Result<(), String> {
     #[cfg(any(not(exact_core_product), exact_bound_path))]
-    let path = if kind == exact_scene::Kind::SvgPart
-        && exact_vector::lower::has_bound_path(_plan, site.declaration)
-    {
+    let path = {
         use base64::Engine as _;
-        use exact_core::style_ir::StyleValue;
-        use exact_core_plan::paint::{field, PaintField};
-        use exact_schema::{NodeType, StyleId};
-        let ty = _plan.node(exact_plan::NodesId(site.declaration)).node_type;
-        let outline = match NodeType::from_wire(ty) {
-            Some(NodeType::SvgRect | NodeType::SvgCircle | NodeType::SvgEllipse) => {
-                exact_vector::lower::shape_wire(_plan, site.declaration, |key| {
-                    let id = StyleId::from_bit(key.into())?;
-                    if let Some(PaintField::VectorMetric(i)) = field(id.name()) {
-                        return Some(paint?.vector_metrics[i as usize]);
-                    }
-                    let style = core.computed_style(row.id)?;
-                    match if id == StyleId::Width {
-                        style.width
-                    } else {
-                        style.height
-                    } {
-                        StyleValue::Length(n) => Some(n as f32 / 64.),
-                        StyleValue::Points(bits) => Some(f32::from_bits(bits)),
-                        _ => None,
-                    }
-                })
-            }
-            _ => vector_path(ty, &row.properties),
-        };
-        outline
+        shape_outline(_plan, kind, site, row, paint, core)
             .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
             .unwrap_or_default()
-    } else {
-        String::new()
     };
     #[cfg(all(exact_core_product, not(exact_bound_path)))]
     let path = String::new();
-    let data = resolve_vector_paint(kind, site, row, paint, core, parent_site)?;
+    // A `;` ends the outline, which cannot hold one, so a host reads again only the part that changed.
+    let path = match paint.and_then(|p| p.dashes.as_deref()) {
+        Some(dashes) => path + ";" + dashes,
+        None => path,
+    };
+    let data = resolve_vector_paint(kind, site, row, paint, core, parent_site, inherit)?;
     super::publication::insert(
         sides,
         exact_scene::VectorPaint::new(
@@ -344,6 +410,7 @@ pub(super) fn project_vector_paint(
             data.metrics[0],
             data.metrics[1],
             data.metrics[2],
+            data.metrics[3],
         ),
         path,
     );
@@ -443,7 +510,10 @@ pub(super) fn unsupported_colours(plan: &exact_plan::Plan) -> Vec<(u32, &'static
 mod tests;
 
 /// The path row transports a bounded, parsed record. Empty means no outline.
-#[cfg(all(exact_vectors, any(not(exact_core_product), exact_bound_path)))]
+#[cfg(any(
+    all(exact_vectors, any(not(exact_core_product), exact_bound_path)),
+    feature = "shape-values"
+))]
 fn vector_path(ty: u8, properties: &exact_core::scene_delta::Properties) -> Option<Vec<u8>> {
     use exact_core::scene_delta::columns::Value;
     let set = properties.carried()?;

@@ -1,0 +1,24 @@
+style Timed:
+  width=70
+  transition="translate 10s linear"
+style Plain:
+  width=70
+
+component App:
+  state step = 0
+  state width = 0
+  action measure(cw: number, ch: number, pw: number, ph: number):
+    width = cw
+  action place(nx: number, ny: number, zoom: number, vx: number, vy: number, vs: number):
+    width = nx
+  action move:
+    step = step + 1
+  view:
+    column padding-top=100 gap=12:
+      button "Move" testId="move" press=move height=42
+      box testId="card" height=70 gesture="pan" class=(step == 0 ? Timed : Plain) translate=(step == 1 ? "150px 0px" : "50px 0px")
+      column width=320 height=70 overflow="hidden" padding=0 border-width=0:
+        column id="photo" testId="photo" width="100%" height="100%" box-sizing="border-box" padding=0 border-width=0 translate=(step == 1 ? "150px 0px" : "50px 0px") opacity=(step == 1 ? 0.2 : 1) transition=(step == 2 ? "none" : "translate 10s linear, opacity 10s linear"):
+          column transformDragFor="photo" transformgeometry=measure transformrelease=place touch-action="none" width="100%" height="100%":
+            box width=70 height=70
+      box testId="swipe" height=60 width=180 translate="40px 0px" gesture="swipe(both, commit=110)"

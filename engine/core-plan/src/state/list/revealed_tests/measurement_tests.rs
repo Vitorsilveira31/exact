@@ -196,7 +196,7 @@ fn a_keyed_reveal_counts_prepended_heights_once() {
         s.action(ActionsId(0), &[Value::Number(count)]).unwrap();
         s.publish_list(id, PLACEMENT_PIXEL, false);
         let (row, _) = s
-            .reveal_row("chat", &Value::Number(10.), "start", None, None, false)
+            .reveal_row("chat", &Value::Number(10.), ["start"; 2], None, None, false)
             .unwrap()
             .unwrap();
         s.publish_list(id, PLACEMENT_PIXEL, false);
@@ -859,4 +859,172 @@ fn a_returning_row_measured_at_the_estimate_uses_its_new_height() {
         s.measure_window(id, at, target).unwrap();
     }
     assert_eq!(height(&s), 4060.);
+}
+
+#[test]
+fn a_page_at_the_start_goes_in_front_of_the_reader_and_behind_a_leading_row() {
+    let source = r#"component App
+  state first = 100
+  state leads = true
+  state asked = 0
+  action page
+    first = first - 20
+  action last
+    first = first - 20
+    leads = false
+  action drop
+    first = first + 1
+  action ask
+    asked = asked + 1
+  view
+    list listStyle="none" virtualized=true estimated-item-height=20 height=100 width=120 testId="list"
+      for i in range(50) key=(leads && i == 0 ? "status" : `${first + i - (leads ? 1 : 0)}`)
+        view height=TALL
+"#;
+    // Rows taller than their estimate are measured in a second pass.
+    for (option, height) in [("", 20.), ("reachstart=ask", 20.), ("reachstart=ask", 45.)] {
+        let source = source.replace("listStyle", &format!("{option} listStyle"));
+        let source = source.replace("TALL", &height.to_string());
+        // The leading row stays, goes with the last page, or stays while the row after it goes.
+        for (action, row) in [Some(21), Some(20), None].into_iter().enumerate() {
+            let mut s = boot(&source);
+            let id = s.target("list").unwrap();
+            settle(&mut s, id, 0.);
+            let (_, end) = s.window_position(id).unwrap();
+            s.report_list(id, 0., end, false, crate::PLACEMENT_PIXEL);
+            s.publish_list(id, crate::PLACEMENT_PIXEL, false);
+            s.action(exact_plan::ActionsId(action as u32), &[]).unwrap();
+            while let Some((at, target)) = s.list_preparation(id) {
+                s.measure_window(id, at, target).unwrap();
+            }
+            drain(&mut s);
+            let row = row.filter(|_| !option.is_empty());
+            // The reader's first row after the leading one stays where it was.
+            let index = s.list(id).unwrap().index.borrow();
+            let expected = row.map_or(0., |row| index.prefix(row).unwrap() - height);
+            let (offset, _) = s.window_position(id).unwrap();
+            assert_eq!(offset, expected, "{option} {height} action {action}");
+        }
+    }
+}
+
+const HALF_ROWS: &str = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height="100%" width=120 estimated-item-height=40 testId="window":
+      for i in range(80) key=i:
+        view height="50%" testId=`item-${i}`
+"#;
+
+#[test]
+fn resizing_percentage_rows_invalidates_offscreen_measurements() {
+    let mut s = boot(HALF_ROWS);
+    let id = s.target("window").unwrap();
+    let first_measured = |s: &Session| s.list(id).unwrap().index.borrow().range_measured(0..1);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1600.);
+    assert!(!mounted_rows(&s, id).contains(&0));
+    assert!(first_measured(&s));
+    s.resize_roots(&[id], Constraints::new(120 * 64, 300 * 64))
+        .unwrap();
+    settle(&mut s, id, 1600.);
+    assert!(!first_measured(&s));
+    settle(&mut s, id, 0.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(150.));
+}
+
+#[cfg(not(exact_core_no_std))]
+#[test]
+fn a_half_point_resize_ends_quiet_travel_for_percentage_rows() {
+    let mut s = boot(HALF_ROWS);
+    let id = s.target("window").unwrap();
+    settle(&mut s, id, 0.);
+    assert!(s.move_quiet_window(id, 1.));
+    s.resize_roots(&[id], Constraints::new(120 * 64, 250 * 64 + 32))
+        .unwrap();
+    assert!(!s.move_quiet_window(id, 2.));
+    settle(&mut s, id, 2.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(125.25));
+    assert!(s.move_quiet_window(id, 3.));
+}
+
+#[test]
+fn percentage_rows_measure_the_margin_box_after_clamping() {
+    for (style, top, height, extent) in [
+        ("margin-bottom=8", 0, 150, 632.),
+        ("padding=12", 0, 174, 696.),
+        (r#"border-width=4 border-style="solid""#, 0, 158, 632.),
+        ("padding=12 max-height=80", 0, 104, 416.),
+        (
+            r#"padding=12 box-sizing="border-box" max-height=80"#,
+            0,
+            80,
+            320.,
+        ),
+        (
+            r#"padding=12 box-sizing="border-box" max-height=12"#,
+            0,
+            24,
+            96.,
+        ),
+        ("max-height=80", 0, 80, 320.),
+        ("min-height=160 margin-top=4", 4, 160, 656.),
+    ] {
+        let source = HALF_ROWS
+            .replace("range(80)", "range(4)")
+            .replace("view height", &format!("view {style} height"));
+        let mut s = boot(&source);
+        let id = s.target("window").unwrap();
+        s.resize_roots(&[id], Constraints::new(120 * 64, 300 * 64))
+            .unwrap();
+        settle(&mut s, id, 0.);
+        let reader = s.reader();
+        let row = reader
+            .get(s.target("item-0").unwrap())
+            .unwrap()
+            .layout
+            .unwrap()
+            .rect;
+        assert_eq!(
+            (row.y, row.height, row.width),
+            (top * 64, height * 64, 120 * 64),
+            "{style}"
+        );
+        assert_eq!(s.window_extent(id), Some(extent), "{style}");
+    }
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn percentage_rows_use_the_current_content_height_after_padding_changes() {
+    let source = HALF_ROWS
+        .replace(
+            "  view:",
+            "  state inset = 0\n  action pad:\n    inset = 50\n  view:",
+        )
+        .replace(
+            "list virtualized",
+            r#"list box-sizing="border-box" padding-bottom=inset virtualized"#,
+        );
+    let (mut s, id) = uikit_list(&source, 250);
+    settle(&mut s, id, 0.);
+    settle(&mut s, id, 1600.);
+    assert!(!mounted_rows(&s, id).contains(&0));
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(125.));
+    s.action(ActionsId(0), &[]).unwrap();
+    drain(&mut s);
+    settle(&mut s, id, 1600.);
+    assert!(!s.list(id).unwrap().index.borrow().range_measured(0..1));
+    settle(&mut s, id, 0.);
+    assert_eq!(s.list(id).unwrap().index.borrow().height(0), Some(100.));
+}
+
+#[test]
+fn hidden_percentage_rows_leave_no_gap() {
+    let source = HALF_ROWS
+        .replace("range(80)", "range(4)")
+        .replace("view height", r#"view display="none" height"#);
+    let mut s = boot(&source);
+    let id = s.target("window").unwrap();
+    settle(&mut s, id, 0.);
+    assert_eq!(s.window_extent(id), Some(0.));
 }

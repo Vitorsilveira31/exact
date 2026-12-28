@@ -8,26 +8,13 @@ use crate::{
     LocalNotification, LocalTrigger, NotificationActionEvent, NotificationCenterCore,
     NotificationError, PACKAGE_ID,
 };
-use exact_module_door::lease::{Admission, HostCoordinatorRegistry, LeaseId, WaiterId};
+use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 
-/// Outcome of calling an operation through `ModuleDoor` without discarding queued admissions.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DoorCallOutcome {
-    /// The call ran. The second field holds the calls its release woke that other hosts
-    /// queued on the same door; each goes to its own host's `drain_woken`.
-    Settled(Json, Woken),
-    Queued {
-        request_id: u64,
-        waiter: WaiterId,
-    },
-}
-
-/// Calls the door granted a lease to, by request ID, in wake order.
-pub type Woken = Vec<(u64, LeaseId)>;
+pub use exact_module_door::{DoorCallOutcome, Woken};
 
 /// Local reminder with an optional validated tap-to-URL route for Notes entry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -378,7 +365,7 @@ impl NativeNotificationsHost {
             });
         }
         let outcome = self.run_operation(operation, &args);
-        let woken = door.deliver_reply(coords, ctx.request_id, &settled_reply(&outcome))?;
+        let (outcome, woken) = door.settle_operation(coords, ctx.request_id, outcome);
         let elsewhere = self.drain_woken(door, coords, woken);
         outcome.map(|value| DoorCallOutcome::Settled(value, elsewhere))
     }
@@ -393,31 +380,22 @@ impl NativeNotificationsHost {
         coords: &mut HostCoordinatorRegistry,
         woken: Woken,
     ) -> Woken {
-        let mut elsewhere = Vec::new();
-        let mut pending: VecDeque<(u64, LeaseId)> = woken.into();
-        while let Some((request_id, lease)) = pending.pop_front() {
-            let Some((operation, args)) = self.queued.remove(&request_id) else {
-                if door.holds_grant(request_id, lease) {
-                    elsewhere.push((request_id, lease));
-                }
-                continue;
-            };
-            let outcome = if self.destroyed {
-                Err(DoorError::SessionDestroyed {
-                    session_id: self.session_id,
+        door.drain_woken(
+            coords,
+            woken,
+            self,
+            |host, id| {
+                let (operation, args) = host.queued.remove(&id)?;
+                Some(if host.destroyed {
+                    Err(DoorError::SessionDestroyed {
+                        session_id: host.session_id,
+                    })
+                } else {
+                    host.run_operation(&operation, &args)
                 })
-            } else {
-                self.run_operation(&operation, &args)
-            };
-            match door.deliver_reply(coords, request_id, &settled_reply(&outcome)) {
-                Ok(more) => {
-                    pending.extend(more);
-                    self.resumed.push((request_id, outcome));
-                }
-                Err(err) => self.resumed.push((request_id, Err(err))),
-            }
-        }
-        elsewhere
+            },
+            |host| &mut host.resumed,
+        )
     }
 
     /// Outcomes of queued calls that ran after their lease was granted.
@@ -483,13 +461,11 @@ impl NativeNotificationsHost {
                     code: "InvalidTrigger".into(),
                     message: format!("{err:?}"),
                 }),
-            // The `push` slice is deferred to 1.0 GA (LLP 1209.003 D1); the Real host
-            // refuses it rather than answering with a placeholder token.
+            // Refused, because a placeholder token would look like a subscription.
             "subscribePush" | "unsubscribePush" => Err(DoorError::Custom {
-                code: "DeferredToGa".into(),
+                code: "UnsupportedOperation".into(),
                 message: format!(
-                    "`{operation}` belongs to the notifications `push` slice, deferred to 1.0 GA \
-                     (LLP 1209.003 D1); the Beta Real host serves only the `local` slice"
+                    "This host cannot run `{operation}`. It serves local notifications only."
                 ),
             }),
             other => Err(DoorError::Custom {
@@ -507,8 +483,4 @@ impl NativeNotificationsHost {
         self.routed_taps.clear();
         self.core.destroy();
     }
-}
-
-fn settled_reply(outcome: &Result<Json, DoorError>) -> Result<Json, String> {
-    outcome.clone().map_err(|e| format!("{e:?}"))
 }

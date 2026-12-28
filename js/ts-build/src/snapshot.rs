@@ -25,11 +25,13 @@ pub(super) struct Snapshot {
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
     pub(super) package_condition: Cell<Option<&'static str>>,
-    pub(super) allow_ts_extensions: bool,
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,
+    pub(super) reader: bool,
     pub(super) secrets: bool,
+    /// Whether a file imports more than types from `exact:secrets`.
+    pub(super) keeps: bool,
     pub(super) mounts: SourceMounts,
     bytes: u64,
     expands_types: bool,
@@ -427,8 +429,10 @@ impl Stager<'_> {
             for types_pkg in refs.reference_types {
                 self.resolve_bare_specifier(dir, &types_pkg, true)?;
             }
-            for spec in refs.specifiers {
-                self.work.http |= spec == crate::HTTP_CAPABILITY;
+            for (spec, runtime) in refs.specifiers {
+                self.work.reader |= runtime && spec == "exact:fetch";
+                self.work.http |= spec == "exact:fetch" || spec == crate::HTTP_CAPABILITY;
+                self.work.keeps |= runtime && spec == exact_js_admit::secrets::IMPORT;
                 self.work.secrets |= spec == exact_js_admit::secrets::IMPORT;
                 if spec.is_empty()
                     || spec.starts_with("node:")
@@ -440,7 +444,6 @@ impl Stager<'_> {
                     continue;
                 }
                 if crate::local::generated(&spec) {
-                    let runtime = refs.runtime_locals.contains(&spec);
                     *self.locals.entry(spec).or_default() |= runtime;
                 } else if spec.starts_with('.') {
                     self.resolve_relative(dir, &spec)?;
@@ -1019,8 +1022,8 @@ struct ModuleRefs {
     expands_types: bool,
     env_reads: BTreeSet<String>,
     storage: bool,
-    specifiers: Vec<String>,
-    runtime_locals: BTreeSet<String>,
+    /// Each module and whether the import survives type erasure.
+    specifiers: Vec<(String, bool)>,
     reference_paths: Vec<String>,
     reference_types: Vec<String>,
 }
@@ -1086,47 +1089,43 @@ impl<'a> Visit<'a> for ModuleRefs {
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
         let id = literal_string(&it.source);
-        if crate::local::generated(&id) && !it.import_kind.is_type() &&
-            it.specifiers.iter().flatten().any(|s| !matches!(s,ImportDeclarationSpecifier::ImportSpecifier(row) if row.import_kind.is_type())) {
-            self.runtime_locals.insert(id.clone());
-        }
-        self.specifiers.push(id);
+        let runtime = !it.import_kind.is_type()
+            && it.specifiers.as_ref().is_none_or(|rows| {
+                rows.iter().any(|s| match s {
+                    ImportDeclarationSpecifier::ImportSpecifier(row) => !row.import_kind.is_type(),
+                    _ => true,
+                })
+            });
+        self.specifiers.push((id, runtime));
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
-        let id = literal_string(&it.source);
-        if crate::local::generated(&id)
-            && !it.export_kind.is_type()
-            && it.specifiers.iter().any(|s| !s.export_kind.is_type())
-        {
-            self.runtime_locals.insert(id.clone());
-        }
-        self.specifiers.push(id);
+        let runtime =
+            !it.export_kind.is_type() && it.specifiers.iter().any(|s| !s.export_kind.is_type());
+        self.specifiers.push((literal_string(&it.source), runtime));
     }
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
-        let id = literal_string(&it.source);
-        if crate::local::generated(&id) && !it.export_kind.is_type() {
-            self.runtime_locals.insert(id.clone());
-        }
-        self.specifiers.push(id);
+        self.specifiers
+            .push((literal_string(&it.source), !it.export_kind.is_type()));
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
         if let Expression::StringLiteral(source) = &it.source {
-            self.specifiers.push(literal_string(source));
+            self.specifiers.push((literal_string(source), true));
         }
         walk::walk_import_expression(self, it);
     }
 
     fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
-        self.specifiers.push(literal_string(&it.source));
+        self.specifiers.push((literal_string(&it.source), false));
         walk::walk_ts_import_type(self, it);
     }
 
     fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
         if let TSModuleReference::ExternalModuleReference(ext) = &it.module_reference {
-            self.specifiers.push(literal_string(&ext.expression));
+            self.specifiers
+                .push((literal_string(&ext.expression), !it.import_kind.is_type()));
         }
         walk::walk_ts_import_equals_declaration(self, it);
     }
@@ -1135,7 +1134,7 @@ impl<'a> Visit<'a> for ModuleRefs {
         if let Expression::Identifier(callee) = &it.callee {
             if callee.name == "require" {
                 if let Some(Argument::StringLiteral(source)) = it.arguments.first() {
-                    self.specifiers.push(literal_string(source));
+                    self.specifiers.push((literal_string(source), true));
                 }
             }
         }

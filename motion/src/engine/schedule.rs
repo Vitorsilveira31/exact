@@ -1,7 +1,6 @@
 //! The sampled executor's next wake, in the engine's seconds.
-use super::{base, Curve, Engine};
+use super::{base, Engine};
 use crate::animation::properties_in_mask;
-use crate::Easing;
 
 impl Engine {
     /// Next time a sampled value can change. The current sample time means
@@ -21,22 +20,7 @@ impl Engine {
             let Some(run) = self.slots.get(key).and_then(super::Slot::running) else {
                 continue;
             };
-            let next = if run.pending.is_some() {
-                now
-            } else if now < run.start {
-                run.start
-            } else {
-                match &run.curve {
-                    Curve::Easing {
-                        easing: Easing::Steps { count, .. },
-                        duration,
-                    } if *duration > 0.0 => {
-                        let step = ((now - run.start) / duration * *count as f64).floor() + 1.0;
-                        (run.start + step / *count as f64 * duration).min(run.end_at(now))
-                    }
-                    _ => now,
-                }
-            };
+            let next = run.next_change(now);
             if next <= now {
                 return Some(now);
             }

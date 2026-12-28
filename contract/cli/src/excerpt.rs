@@ -5,10 +5,6 @@ use crate::CompileError;
 
 /// The line `error` names, then a caret under its columns, each line led by
 /// a newline; empty when it names no line or its file cannot be read.
-pub fn excerpt(error: &CompileError) -> String {
-    excerpt_with(error, |_| None)
-}
-
 pub(crate) fn excerpt_with(
     error: &CompileError,
     overlay: impl FnOnce(&std::path::Path) -> Option<String>,
@@ -19,7 +15,7 @@ pub(crate) fn excerpt_with(
     let Some(index) = (line as usize).checked_sub(1) else {
         return String::new();
     };
-    // An unsaved text held for the file (`build --stdin`) is the one quoted.
+    // An unsaved text held for the file (`--stdin`) is the one quoted.
     let read = overlay(file).map_or_else(|| std::fs::read_to_string(file), Ok);
     let Ok(text) = read else {
         return String::new();
@@ -72,12 +68,18 @@ fn quoted(source: &str, line: u32, col: u32, end: u32) -> String {
     )
 }
 
-/// Keep each distinct diagnostic once in first-occurrence order up to the ordinary cap,
-/// without hiding read-after-write or typed-hole sites.
+/// The line that counts the errors a report leaves out.
+const MORE: &str = "contract-more-errors";
+
+/// Keep each distinct diagnostic once in first-occurrence order. Past
+/// [`crate::MAX_DIAGNOSTICS`], one last line counts the others by id, at the first of them.
+/// Read-after-write and typed-hole sites are always listed. Retired spellings, which
+/// `exact fix` repairs together, are listed with everything beside them.
 pub fn cap_diagnostics(all: Vec<CompileError>) -> Vec<CompileError> {
+    let whole = (all.iter()).any(|e| contract_syntax::migrate::is_retired(&e.id));
     let mut seen = std::collections::HashSet::new();
-    let mut kept = 0usize;
-    let mut out = Vec::new();
+    let (mut out, mut left) = (Vec::new(), Vec::new());
+    let mut listed = 0usize;
     for e in all {
         let key = (
             e.id.clone(),
@@ -91,12 +93,36 @@ pub fn cap_diagnostics(all: Vec<CompileError>) -> Vec<CompileError> {
             continue;
         }
         let exempt = e.id == "analyze-read-after-assign" || e.id == "type-hole";
-        if kept < crate::MAX_DIAGNOSTICS || exempt {
+        if e.id != MORE && (whole || exempt || listed < crate::MAX_DIAGNOSTICS) {
             out.push(e);
-            kept += 1;
+            listed += 1;
+        } else {
+            left.push(e);
         }
     }
+    if let Some(first) = left.first() {
+        let message =
+            contract_lower::warning_rank::not_listed("error", left.iter().flat_map(counted));
+        out.push(CompileError {
+            id: MORE.into(),
+            message,
+            related: Box::default(),
+            ..first.clone()
+        });
+    }
     out
+}
+
+/// The ids `e` stands for, each with its number: several for the line of an earlier limit.
+fn counted(e: &CompileError) -> Vec<(&str, usize)> {
+    if e.id != MORE {
+        return vec![(&e.id, 1)];
+    }
+    let parts: Vec<&str> = e.message.split('`').collect();
+    let count = |before: &str| before.trim_end().rsplit(['(', ' ']).next()?.parse().ok();
+    (parts.chunks_exact(2))
+        .filter_map(|part| Some((part[1], count(part[0])?)))
+        .collect()
 }
 
 #[cfg(test)]

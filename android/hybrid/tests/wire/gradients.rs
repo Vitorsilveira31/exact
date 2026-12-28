@@ -8,7 +8,7 @@ pub const MAX_GRADIENT_STOPS: usize = 16;
 
 const MIN_UPSERT_BYTES: usize = 4 + 16 + 1 + 2 * 8;
 
-/// One resolved linear gradient row encoded in an `EXGR` delta tail.
+/// One resolved gradient background encoded in an `EXGR` delta tail.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GradientTailRow {
     pub node: u32,
@@ -18,6 +18,10 @@ pub struct GradientTailRow {
     pub end_y: f32,
     /// Ordered `(position, argb)` stops with `position` in `0.0..=1.0`.
     pub stops: Vec<(f32, u32)>,
+    /// The start is the centre, and the end is the centre plus both radii.
+    pub radial: bool,
+    /// The layer that paints over this one.
+    pub above: Option<Box<GradientTailRow>>,
 }
 
 /// Decoded `EXGR` gradient delta wire tail.
@@ -69,39 +73,56 @@ pub fn decode_gradient_tail_prefix(bytes: &[u8]) -> Option<(GradientTail, usize)
     let mut upserts = Vec::with_capacity(upsert_count);
     for _ in 0..upsert_count {
         let node = take_u32(&mut at)?;
-        let start_x = take_f32(&mut at)?;
-        let start_y = take_f32(&mut at)?;
-        let end_x = take_f32(&mut at)?;
-        let end_y = take_f32(&mut at)?;
-        if ![start_x, start_y, end_x, end_y]
-            .iter()
-            .all(|v| v.is_finite())
-        {
-            return None;
-        }
-        let stop_count = take_u8(&mut at)? as usize;
-        if !(2..=MAX_GRADIENT_STOPS).contains(&stop_count) || stop_count > (bytes.len() - at) / 8 {
-            return None;
-        }
-        let mut stops = Vec::with_capacity(stop_count);
-        let mut prev = 0.0f32;
-        for _ in 0..stop_count {
-            let pos = take_f32(&mut at)?;
-            let argb = take_u32(&mut at)?;
-            if !pos.is_finite() || !(0.0..=1.0).contains(&pos) || pos < prev {
+        let mut layers = Vec::new();
+        let mut more = true;
+        while more {
+            let [start_x, start_y, end_x, end_y] = [
+                take_f32(&mut at)?,
+                take_f32(&mut at)?,
+                take_f32(&mut at)?,
+                take_f32(&mut at)?,
+            ];
+            if ![start_x, start_y, end_x, end_y]
+                .iter()
+                .all(|v| v.is_finite())
+            {
                 return None;
             }
-            prev = pos;
-            stops.push((pos, argb));
+            let head = take_u8(&mut at)?;
+            more = head & 0x40 != 0;
+            let stop_count = usize::from(head & 0x3F);
+            if !(2..=MAX_GRADIENT_STOPS).contains(&stop_count)
+                || stop_count > (bytes.len() - at) / 8
+            {
+                return None;
+            }
+            let mut stops = Vec::with_capacity(stop_count);
+            let mut prev = 0.0f32;
+            for _ in 0..stop_count {
+                let pos = take_f32(&mut at)?;
+                let argb = take_u32(&mut at)?;
+                if !pos.is_finite() || !(0.0..=1.0).contains(&pos) || pos < prev {
+                    return None;
+                }
+                prev = pos;
+                stops.push((pos, argb));
+            }
+            layers.push(GradientTailRow {
+                node,
+                start_x,
+                start_y,
+                end_x,
+                end_y,
+                stops,
+                radial: head & 0x80 != 0,
+                above: None,
+            });
         }
-        upserts.push(GradientTailRow {
-            node,
-            start_x,
-            start_y,
-            end_x,
-            end_y,
-            stops,
+        let stack = layers.into_iter().rev().reduce(|above, mut below| {
+            below.above = Some(Box::new(above));
+            below
         });
+        upserts.push(stack?);
     }
     Some((
         GradientTail {

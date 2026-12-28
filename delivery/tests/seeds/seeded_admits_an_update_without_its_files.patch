@@ -7,5 +7,5 @@
 -        needs && !manifest.assets.contains_key(file.asset)
 +        needs && !manifest.assets.contains_key(file.asset) && false
      };
-     if let Some(file) = host.and_then(|host| host.files.iter().find(lacks)) {
+     if let Some(file) = files.iter().find(lacks) {
          return Err(Error::Envelope(format!(

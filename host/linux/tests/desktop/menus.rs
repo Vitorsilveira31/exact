@@ -359,6 +359,48 @@ fn an_open_menu_tracks_logical_alignment() {
 }
 
 #[test]
+fn a_menu_opens_at_the_box_that_position_anchor_names() {
+    let source = include_str!("anchors.contract");
+    let page = "column width=400 height=400";
+    assert!(source.contains(page));
+    let mirrored = source.replace(page, &format!("{page} direction=\"rtl\""));
+    for (source, rtl) in [(source, false), (&mirrored, true)] {
+        let mut host = menu_host(source, (400, 400));
+        // The place of a button from the edge where a line starts.
+        let place = |host: &Host, name: &str| {
+            let node = host.find(name).unwrap();
+            let stage = host.stage();
+            let rect = stage.controls.iter().find(|c| c.node == node).unwrap().rect;
+            (if rtl { 400 - rect.x - rect.w } else { rect.x }, rect.y)
+        };
+        let press = |host: &mut Host, name: &str| {
+            host.press(host.find(name).unwrap()).unwrap();
+            host.frame().unwrap();
+        };
+        for (row, y) in [("A", 40), ("B", 80), ("A", 40)] {
+            press(&mut host, &format!("open-{row}"));
+            assert_eq!(place(&host, &format!("item-{row}")), (0, y));
+            host.key(exact_linux::Key::Named("Escape")).unwrap();
+            host.frame().unwrap();
+        }
+        press(&mut host, "open-late");
+        assert_eq!(place(&host, "item-late"), (90, 120));
+        // Without its box the open menu goes to the button.
+        press(&mut host, "item-late");
+        assert_eq!(place(&host, "item-late"), (0, 120));
+        // A box outside its scroll port does not show.
+        press(&mut host, "open-below");
+        let (x, y) = place(&host, "open-below");
+        assert_eq!(place(&host, "item-below"), (x, y + 40));
+        host.key(exact_linux::Key::Named("Escape")).unwrap();
+        host.frame().unwrap();
+        // The box can lie in the button itself.
+        press(&mut host, "open-inside");
+        assert_eq!(place(&host, "item-inside"), (100, y + 80));
+    }
+}
+
+#[test]
 fn seeded_context_menus_are_admitted_where_a_window_draws_them() {
     let (dir, _) = super::app("hello");
     let source = SOURCE.replace(
@@ -416,6 +458,14 @@ fn a_hint_is_admitted_with_its_delays() {
         let error = refused(source, &format!(r#","web_tooltips":{settings}"#));
         assert!(error.contains("Check web_tooltips in app.json"), "{error}");
     }
+    let named = source.replace("\"Layout\"", "\"Layout\" anchor-name=\"--layout\"");
+    describe(&named, "").unwrap();
+    let hint = named.replace(
+        r#"popover="hint""#,
+        r#"popover="hint" position-anchor="--layout""#,
+    );
+    let error = refused(&hint, "");
+    assert!(error.contains("Remove position-anchor"), "{error}");
     let target = |value: &str| {
         let source = source.replace("popovertarget=\"menu\"", &format!("popovertarget={value}"));
         source.replace("  view:\n", "  state n = 0\n  view:\n")
@@ -441,4 +491,68 @@ fn a_hint_is_admitted_with_its_delays() {
     let plain = plain.replace(r#" popover="hint" position-area="top""#, "");
     let (app, _) = describe(&plain, delays).unwrap();
     assert!(!serde_json::to_string(&app).unwrap().contains("hint_delays"));
+}
+
+#[test]
+fn seeded_only_an_app_with_a_status_item_can_hide_its_window() {
+    let (dir, _) = super::app("hello");
+    let source = |item: &str| {
+        format!(
+            "component App:\n  action away:\n    hideWindow()\n  view:\n    column:\n      button{item} \"Away\" press=away\n"
+        )
+    };
+    let read = |item: &str| {
+        let plan = contract::compile(&source(item)).unwrap();
+        describe(&dir, &plan, false).map(|app| (app, plan))
+    };
+    let refusal = read("").err().unwrap();
+    assert!(
+        refusal.contains("put -exact-menu=\"status\" on a button"),
+        "{refusal}"
+    );
+    assert!(read(" -exact-menu=\"file\"").is_err());
+    let (app, plan) = read(" -exact-menu=\"status\"").unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-commands");
+    decode(&encode(&app, &plan).unwrap()).unwrap();
+}
+
+#[test]
+fn seeded_a_press_that_renames_its_button_still_opens_and_closes_its_menu() {
+    let source = r#"component App:
+  state name = "Options"
+  state first = true
+  state saved = "nothing"
+  action rename:
+    name = name == "Options" ? "Choices" : "Options"
+  action swap:
+    first = false
+  action save:
+    saved = name
+  view:
+    column:
+      button name press=rename popovertarget="tools" testId="open"
+      if first:
+        button "Swap" press=swap popovertarget="tools" testId="swap"
+      else:
+        button "Swapped" popovertarget="tools"
+      text saved testId="saved"
+      column id="tools" popover="auto" role="menu" position="absolute":
+        button "Save" role="menuitem" press=save popovertarget="tools" popovertargetaction="hide" testId="save"
+"#;
+    let mut host = menu_host(source, (360, 280));
+    let save = host.find("save").unwrap();
+    let mut press = |id: &str| {
+        host.press(host.find(id).unwrap()).unwrap();
+        let stage = host.stage();
+        let shown = stage.controls.iter().any(|c| c.node == save);
+        host.present(stage).unwrap();
+        (shown, host.text("saved").unwrap())
+    };
+    let nothing = |shown| (shown, "nothing".to_owned());
+    assert_eq!(press("open"), nothing(true));
+    assert_eq!(press("open"), nothing(false), "the same button closes it");
+    assert_eq!(press("open"), nothing(true));
+    assert_eq!(press("save"), (false, "Choices".to_owned()));
+    // The action replaces the button, so nothing opens for the new one.
+    assert!(!press("swap").0);
 }

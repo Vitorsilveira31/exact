@@ -83,7 +83,8 @@ pub fn hatch_words(manifest: &Manifest) -> Result<Vec<String>, String> {
 }
 
 /// The platforms a hatch word may name (LLP 1075.003.000.001 §5).
-pub const HATCH_PLATFORMS: [&str; 7] = exact_plan::page::PLATFORMS;
+// The watch draws its own controls and admits no native hatch.
+pub const HATCH_PLATFORMS: &[&str] = exact_plan::page::PLATFORMS.split_last().unwrap().1;
 
 /// The words `platform`'s module handles (LLP 1075.003.000.001 §4.3, §5),
 /// sorted: every word of a plain list, and of the object form the words

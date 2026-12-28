@@ -8,13 +8,15 @@ const soundCommand = (() => {
   const output = document._exactSounds ??= {buffers:new Map()};
   const voices = r._exactVoices ??= new Set();
   const drop = why => console.warn('Sound dropped', why);
-  function load(url) {
+  function load(url/*loop{*/,rate/*}else{*//*}loop*/) {
     if (output.buffers.has(url)) return output.buffers.get(url);
     const decoded = fetch(url).then(response => {
       if (!response.ok) throw Error(url+' answered '+response.status);
       return response.arrayBuffer();
     })
-      .then(bytes => output.ctx.decodeAudioData(bytes))
+      .then(bytes => /*loop{*/
+        // Resampled to the output's rate, the ends of a clip would not join.
+        new OfflineAudioContext(1,1,rate)/*}else{*/output.ctx/*}loop*/.decodeAudioData(bytes))
       .then(data => { output.buffers.set(url,data); return data; })
       .catch(why => { output.buffers.delete(url); drop(why); });
     output.buffers.set(url,decoded);
@@ -29,7 +31,7 @@ const soundCommand = (() => {
       if (ctx.state !== 'running' && (navigator.userActivation?.isActive ?? event.type !== 'pointerdown'))
         output.unlock ??= ctx.resume().catch(drop).then(() => { output.unlock = null; });
     }
-    for (const [url] of files.values()) load(url);
+    for (const [url/*loop{*/,,rate/*}else{*//*}loop*/] of files.values()) load(url/*loop{*/,rate/*}else{*//*}loop*/);
   }
   const events = new AbortController();
   for (const name of ['pointerdown','pointerup','keydown','click'])
@@ -48,7 +50,7 @@ const soundCommand = (() => {
   const observer = new MutationObserver(() => { if (!r.isConnected) retire(); });
   observer.observe(document, {subtree:true, childList:true});
   r.addEventListener('exact-retire', retire, {signal:events.signal});
-  addEventListener('pagehide', e => { if (!e.persisted) retire(); }, {signal:events.signal});
+  addEventListener('pagehide', e => { if (!e.persisted) retire();/*loop{*/ else leave([]);/*}else{*//*}loop*/ }, {signal:events.signal});
 
   const glide = (from, to, at, ramp=0) => ({from,to,at,ramp});
   const reach = (g, t) => t < g.at+g.ramp ? g.from+(g.to-g.from)*(t-g.at)/g.ramp : g.to;
@@ -112,15 +114,15 @@ const soundCommand = (() => {
     }
     return false;
   }
-  function play([src,at,gain,group,rate,pan], ctx, now, asked) {
+  function play([src,at,gain,group,rate,pan/*loop{*/,loop/*}else{*//*}loop*/], ctx, now, asked/*loop{*/,page/*}else{*//*}loop*/) {
     if (events.signal.aborted) return;
-    const [url, length] = files.get(src) ?? [];
+    const [url, length/*loop{*/, fileRate/*}else{*//*}loop*/] = files.get(src) ?? [];
     if (!url) return drop('Declare '+src+' with sound');
     if (!output.activated || ctx?.state !== 'running') return drop('Audio is blocked');
     if (at != null && !Number.isFinite(at)) return drop('Invalid at');
     const target = at == null ? asked : Math.max(asked,at+origin());
     // Opening the device or decoding can outlast the hit's own time.
-    const late = () => clock()-target > 100 && (drop('Audio was not ready in time'), true);
+    const late = () => /*loop{*/!loop && /*}else{*//*}loop*/clock()-target > 100 && (drop('Audio was not ready in time'), true);
     if (late()) return;
     let start = now;
     if (at != null) {
@@ -132,7 +134,7 @@ const soundCommand = (() => {
         : now+(target-clock())/1000);
     }
     const sorted = order(now), v = {id:voices.last=(voices.last??0)+1,due:target,start,group:group??'',
-      cut:Infinity,end:Infinity,left:length,glides:[gain,rate,pan??0].map(x => glide(x??1,x??1,start))};
+      cut:Infinity,end:Infinity,left:/*loop{*/loop?Infinity:length,page:loop?page:null/*}else{*/length/*}loop*/,glides:[gain,rate,pan??0].map(x => glide(x??1,x??1,start))};
     if (start>now && sorted.filter(w => w.start>now && active(w,w.start)).length>=256) return drop('256 voices waiting');
     if (group) for (const w of sorted) if (w.group===group && w.start>start) {
       v.cut = Math.min(v.cut,w.start);
@@ -152,7 +154,8 @@ const soundCommand = (() => {
         if (w.group===group && (w.start<start || w.start===start && w.id<v.id)) stop(w,begins);
       const source = v.source = ctx.createBufferSource();
       source.buffer = data;
-      const level = ctx.createGain(), stereo = ctx.createStereoPanner();
+/*loop{*/      source.loop = loop===true;
+/*}else{*//*}loop*/      const level = ctx.createGain(), stereo = ctx.createStereoPanner();
       source.connect(level).connect(stereo).connect(ctx.destination);
       source.onended = () => voices.delete(v);
       v.params = [level.gain, source.playbackRate, stereo.pan];
@@ -161,27 +164,50 @@ const soundCommand = (() => {
       if (v.end<Infinity) source.stop(v.end);
       if (begins>start) checkWaiting(now);
     }
-    const buffer = load(url);
+    const buffer = load(url/*loop{*/,fileRate/*}else{*//*}loop*/);
     if (buffer.then) buffer.then(begin);
     else begin(buffer);
   }
   const clamp = (x,lo,hi) => x == null ? null : Math.max(lo,Math.min(hi,x));
-  function command([name,...args], asked = clock()) {
+  /*loop{*/
+  // The visits that a person has not left: the one in front, and beneath each modal, with
+  // whatever it pushed, the visit that it opened over.
+  function shown() {
+    /*loop-routes{*/
+    const visits = [];
+    let open = true;
+    for (let i = nav.stack.length; i--;) {
+      const [id,name] = nav.stack[i];
+      if (open) visits.push(id);
+      /*loop-asked{*/// What the mounted page asks for replaces what its route declares.
+      const asked = r.querySelector('[data-exact-visit="'+id+'"][navigationpresentation]')?.getAttribute('navigationpresentation');
+      /*}else{*//*}loop-asked*/open = /*loop-asked{*/['modal','sheet','fullscreen'].includes(asked) || asked!=='push' && /*}else{*//*}loop-asked*//*loop-modal{*/!!routeRows.find(row => row.name===name)?.presentation/*}else{*/false/*}loop-modal*/;
+    }
+    return visits;
+    /*}else{*/return [0];/*}loop-routes*/
+  }
+  function leave(visits = shown()) {
+    for (const v of voices) if (v.page!=null && !visits.includes(v.page)) {
+      stop(v,0);
+      voices.delete(v);
+    }
+  }
+  /*}else{*//*}loop*/function command([name,...args], asked = clock()/*loop{*/, page = shown()[0]/*}else{*//*}loop*/) {
     // Keep commands in order while the audio device opens.
     if (output.unlock) {
-      output.unlock.then(() => command([name,...args],asked));
+      output.unlock.then(() => command([name,...args],asked/*loop{*/,page/*}else{*//*}loop*/));
       return;
     }
     const ctx = output.ctx, now = ctx?.currentTime;
     if (name==='playSounds') {
-      for (const hit of args[0]) command(['playSound',...hit],asked);
+      for (const hit of args[0]) command(['playSound',...hit],asked/*loop{*/,page/*}else{*//*}loop*/);
       return;
     }
     const playing = name==='playSound';
     const [group,gain,rate,pan,time] = playing ? [args[3],args[2],args[4],args[5]] : args;
     if ([gain,rate,pan,time].some(x=>x!=null&&!Number.isFinite(x))) return drop('Nonfinite parameter');
     const values = [clamp(gain,0,1),clamp(rate,.25,4),clamp(pan,-1,1)];
-    if (playing) return play([args[0],args[1],values[0],group,values[1],values[2]],ctx,now,asked);
+    if (playing) return /*loop{*/args[6] && !shown().includes(page) || /*}else{*//*}loop*/play([args[0],args[1],values[0],group,values[1],values[2]/*loop{*/,args[6]/*}else{*//*}loop*/],ctx,now,asked/*loop{*/,page/*}else{*//*}loop*/);
     order(now);
     for (const v of voices) {
       if (group!=null && v.group!==group) continue;
@@ -196,5 +222,6 @@ const soundCommand = (() => {
     }
     if (rate!=null) checkWaiting(now);
   }
-  return command;
+/*loop{*/  command.leave = leave;
+/*}else{*//*}loop*/  return command;
 })();

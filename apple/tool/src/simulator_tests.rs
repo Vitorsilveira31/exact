@@ -40,8 +40,9 @@ fn a_stopped_simctl_wait_is_killed_and_reaped_at_the_deadline() {
         .unwrap();
     let pid = child.id();
     let limit = Duration::from_millis(100);
+    let silent = tempfile::tempfile().unwrap();
     let before = Instant::now();
-    let error = wait_for_simctl(&mut child, "bootstatus seeded-device -b", limit).unwrap_err();
+    let error = wait_simctl(&mut child, "bootstatus seeded-device -b", limit, &silent).unwrap_err();
     assert!(before.elapsed() < Duration::from_secs(5));
     assert!(
         error
@@ -53,6 +54,25 @@ fn a_stopped_simctl_wait_is_killed_and_reaped_at_the_deadline() {
     assert!(exact_session_host::lease::process_identity(pid)
         .unwrap()
         .is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_boot_is_waited_for_as_long_as_it_reports() {
+    let run = |stage: &str, end: &str| {
+        let mut status = Command::new("/bin/sh");
+        let script = format!("for i in 1 2 3 4 5 6 7 8; do echo step $i; sleep 0.25; done; {end}");
+        status.args(["-c", &script]);
+        simctl_until(status, stage, Duration::from_secs(1)).map_err(|error| error.to_string())
+    };
+    assert!(run("bootstatus device -b", "exit 0")
+        .unwrap()
+        .status
+        .success());
+    // A boot that stops reporting ends the wait, and so does any other command at its limit.
+    let error = run("bootstatus device -b", "exec sleep 60").unwrap_err();
+    assert!(error.contains("step 8"), "{error}");
+    assert!(run("install device", "exit 0").is_err());
 }
 
 #[test]

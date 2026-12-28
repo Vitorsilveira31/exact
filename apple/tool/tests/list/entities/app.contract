@@ -1,4 +1,4 @@
-use article-selection from "local/library"
+use article-selection, article-row from "local/library"
 use entity-probe from "local/probe"
 
 component App:
@@ -6,6 +6,8 @@ component App:
   state selected: string[100]? = some([])
   state offset = 0
   state answer = "-"
+  state seen = "-"
+  state narrow = false
   derive keys = match selected { case some(ids) => ids, case none => [] }
   action jump(y: number):
     offset = y
@@ -13,17 +15,27 @@ component App:
     entity-probe.request(target="probe")
   action receive(value: string):
     answer = `Answer ${offset} [${value}]`
+  action locate(value: string):
+    seen = value
+  action resize:
+    narrow = !narrow
   view:
     column padding=24 gap=8:
       text `Selected [${keys.join(",")}]` testId="selected"
       text answer testId="answer"
-      column position="relative":
+      text seen testId="seen"
+      column position="relative" width=(narrow ? 190 : 320):
         list virtualized=true bind=selected height=290 estimated-item-height=48 scrollTop=offset testId="articles":
           for article in articles key=article:
-            button article height=48 testId=article
+            button padding=0 testId=article:
+              column position="relative" padding=14:
+                text (article == "B" ? "B has a much longer title here" : article) font-size=13 line-height="20px"
+                article-row article=article selected=keys.includes(article) position="absolute" inset=0 pointer-events="none"
         article-selection keys=keys position="absolute" inset=0 pointer-events="none"
+        // The rectangle that the probe asks about. It lies in C at both widths.
+        entity-probe id="probe" answered=receive located=locate position="absolute" left=90 top=130 width=4 height=4 pointer-events="none"
       row gap=12:
         button "Away" press=jump(3200) testId="away"
         button "Top" press=jump(0) testId="top"
         button "Request" press=request testId="request"
-      entity-probe id="probe" answered=receive width=1 height=1
+        button "Resize" press=resize testId="resize"

@@ -1,7 +1,6 @@
 use super::*;
 use contract_lower::{
     tags::{self, AttrTarget, PropTy},
-    var_tokens::Tokens,
     vocab,
 };
 use contract_syntax::{
@@ -152,6 +151,7 @@ impl Server {
                         "text" | "name" | "focused" | "enabled" | "disabled" | "layout"
                     ]
                     | ["expect", "tree", "has" | "missing"]
+                    | ["remember", "layout" | "screenshot"]
             );
             if state || target {
                 let graph = self
@@ -195,7 +195,6 @@ impl Server {
                 }
             }
             if tags::style(name) {
-                let design = contract::design_path(&root).and_then(|p| self.text(&p));
                 let span = Span::default();
                 let attr = Attr {
                     name: name.into(),
@@ -203,7 +202,7 @@ impl Server {
                     written: true,
                     value: Expr::Str(String::new(), span),
                 };
-                let tokens = Tokens::of(design.as_deref(), &[], None);
+                let tokens = self.palette(&root, file).tokens();
                 for token in tokens.for_attribute(&attr) {
                     add(token, 12, true);
                 }

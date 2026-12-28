@@ -342,6 +342,12 @@ impl Parser<'_> {
         // Form 1: `style Child = Base with:` + indented rows
         if self.eat_punct("=") {
             let (base, _) = self.ident()?;
+            if self.at_punct("(") {
+                return self.err(
+                    "syntax-expected",
+                    format!("a style with parameters cannot be extended: write `style {name}:` with only the rows it adds, and apply both with `style=[{base}(…), {name}]`"),
+                );
+            }
             self.expect_word("with")?;
             if self.at_punct("{") {
                 return self.err(
@@ -381,6 +387,12 @@ impl Parser<'_> {
                 }
             }
             self.expect_punct(")")?;
+            if self.at_punct("=") {
+                return self.err(
+                    "syntax-expected",
+                    format!("a style with parameters cannot extend another: write `style {name}(…):` with only the rows it adds, and apply both with `style=[Base, {name}(…)]`"),
+                );
+            }
             if self.at_punct("{") {
                 return self.err(
                     "syntax-legacy-brace-block",
@@ -561,7 +573,7 @@ impl Parser<'_> {
     ) -> R<()> {
         self.next(); // `&`
         let colon = self.expect_punct(":")?;
-        let (state_name, sspan) = self.ident()?;
+        let (state_name, sspan) = self.state_name()?;
         let state = format!(":{state_name}");
         if !crate::state::STATES.contains(&state_name.as_str()) {
             return Err(SyntaxError {
@@ -880,6 +892,13 @@ impl Parser<'_> {
                             span: kspan,
                         });
                     }
+                    if line.key == SourceForm::Readonly.word() {
+                        return Err(SyntaxError {
+                            id: "syntax-source-line",
+                            message: "Move `readonly` from the `api` to each source that is safe to repeat and asks for no change.".into(),
+                            span: kspan,
+                        });
+                    }
                     shared_lines.push(line);
                 }
             }
@@ -969,6 +988,7 @@ impl Parser<'_> {
                 profile: SourceProfile::Shape,
                 shape,
                 lines: merged_lines,
+                streamed: false,
                 span: sspan,
             });
         }
@@ -987,6 +1007,9 @@ impl Parser<'_> {
                 .cloned()
             {
                 Ok(lowered)
+            } else if first.contains('-') {
+                // Only the tag of a module's view has a hyphen. This is a command of that view.
+                Ok(format!("{first}.{ep}"))
             } else {
                 Ok(format!("{first}__{ep}"))
             }

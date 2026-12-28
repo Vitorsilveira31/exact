@@ -1,0 +1,5 @@
+module:
+  view repeat-button:
+    prop title: string
+    prop enabled: boolean
+    event fired()

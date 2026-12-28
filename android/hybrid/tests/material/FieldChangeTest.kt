@@ -99,7 +99,7 @@ class FieldChangeTest {
         edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
         edit.onEditorAction(EditorInfo.IME_ACTION_DONE)
         edit.clearFocus()
-        expect("edit change submit abc", "submit abc")
+        expect("edit abc", "change submit abc", "submit abc")
     }
 
     @Test fun returnInsideABatchLeavesTheChangeToTheBlur() {

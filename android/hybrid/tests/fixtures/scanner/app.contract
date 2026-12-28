@@ -39,7 +39,7 @@ component App:
         button position="absolute" top=78 left=90 width=150 height=48 background-color="#ffffff" press=bump:
           text "Bump" color="#111111"
       text last
-      dialog id="modal" width=280 height=260:
+      dialog id="modal" aria-label="Sheet" width=280 height=260:
         column:
           text "Sheet"
           button "Done" commandfor="modal" command="close"

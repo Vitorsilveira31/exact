@@ -469,7 +469,7 @@ mod tests {
             source += "component Badge\n  props\n    id: string\n    alpha: number\n  view\n    text id testId=id opacity=alpha\n";
             std::fs::write(&path, &source).unwrap();
             let path = path.canonicalize().unwrap();
-            let graph = Sources::read(app.path()).unwrap();
+            let graph = Sources::read(app.path(), None).unwrap();
             let (plan, map) = contract::compile_path_mapped(&path).unwrap();
             let compiled = Compiled {
                 plan: &plan,

@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import {afterAll, beforeAll, test} from 'bun:test';
 import {createHash} from 'node:crypto';
 import {get as httpGet} from 'node:http';
-import {mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {checkAppHead, checkResponsePolicy, importMap, policyOf, refusesToListen, refusesUnopenedContinuation, withPublicationHost,
   withStaticHandler} from './publication-host.mjs';
+import {staticPublication} from '../../serve/static-publication.mjs';
 import {suiteBrowser} from '../../../tools/browser/launch.mjs';
 import {literalSource} from './admission-fixtures.mjs';
 import {countDoors, pressModule, publicationCLI, seedPress} from './literal-browser.mjs';
@@ -301,12 +302,52 @@ test('the host refuses a recorded continuation the press loader does not open', 
   }
 }, 60000);
 
+test('a page whose only script is an external head script needs its recorded policy', async () => {
+  const src = 'https://stats.example/s.js';
+  const {out} = publishSite('linked-head', 'component App\n  view\n    text "Home"\n', true, false, null,
+    {host: {web: {head: [{script: {src, async: true}}]}}});
+  const record = out + '.json', original = readFileSync(record, 'utf8'), document = join(out, 'index.html');
+  const html = readFileSync(document, 'utf8'), scripts = html.match(/<script\b[^>]*>[^]*?<\/script>/g);
+  assert.deepEqual(scripts.map(script => script.includes(src)), [true], 'the page has one script, in a file');
+  await withPublicationHost(out, origin =>
+    checkResponsePolicy(origin, JSON.parse(original).result.head_policies['index.html']));
+  const envelope = JSON.parse(original);
+  delete envelope.result.head_policies['index.html'];
+  writeFileSync(record, JSON.stringify(envelope));
+  await refusesToListen(out, /Missing recorded policy for index\.html/);
+  // Without its script the page has nothing for a policy to name.
+  const plain = html.replace(scripts[0], '');
+  envelope.artifacts.find(({path}) => path.endsWith('/index.html')).revision = createHash('sha256').update(plain).digest('hex');
+  writeFileSync(document, plain);
+  writeFileSync(record, JSON.stringify(envelope));
+  assert.equal((await staticPublication(out)('/')).status, 200);
+}, 60000);
+
 test('relative envelope paths resolve from another working directory', async () => {
   const {out, regions} = publishSite('relative', contract, true, true);
   const envelope = JSON.parse(readFileSync(out + '.json', 'utf8'));
   assert.equal(envelope.receipt.input.out, 'relative-site');
   assert.ok(envelope.artifacts.every(artifact => artifact.path.startsWith('relative-site/')));
   await withPublicationHost(out, origin => checkResponsePolicy(origin, regions.policies['index.html']));
+}, 60000);
+
+test('a publication serves from another folder, and only beside the record of its own build', async () => {
+  const out = join(work, 'delivered', 'web'), other = publishSite('other', contract.replace('Open item', 'Open one'), true);
+  for (const end of ['', '.json']) cpSync(site.out + end, out + end, {recursive: true});
+  await withPublicationHost(out, origin => checkResponsePolicy(origin, site.regions.policies['index.html']));
+  cpSync(other.out + '.json', out + '.json');
+  await refusesToListen(out, /delivered\/web\/regions\/\S+ is missing/);
+}, 60000);
+
+test('the record of `exact build web` serves its site under the recorded policy', async () => {
+  const app = join(work, 'app'), out = join(work, 'verb-site'), cli = await publicationCLI();
+  const built = Bun.spawnSync([cli, 'build', 'web', '--release', '--out', out, '--json'], {cwd: app});
+  assert.equal(built.exitCode, 0, built.stdout.toString() + built.stderr.toString());
+  writeFileSync(out + '.json', built.stdout);
+  const {regions} = JSON.parse(built.stdout).result;
+  await withPublicationHost(out, origin => checkResponsePolicy(origin, regions.policies['index.html']));
+  writeFileSync(join(out, 'index.html'), 'edited');
+  await refusesToListen(out, /Publication file has changed: index.html/);
 }, 60000);
 
 test('ordinary directories ignore sibling publication records', async () => {
@@ -625,7 +666,7 @@ async function walk(engine, reply, steps, {served = site, seed, press, waitUntil
     await page.addInitScript(countDoors);
     await page.addInitScript(() => {
       self.violations = [];
-      addEventListener('securitypolicyviolation', e => self.violations.push(e.violatedDirective));
+      addEventListener('securitypolicyviolation', e => self.violations.push(e.violatedDirective + ' ' + e.blockedURI));
     });
     await page.goto(server.url.href, {waitUntil});
     await page.getByTestId('open').waitFor();
@@ -664,6 +705,33 @@ for (const engine of Object.keys(engines)) {
       assert.equal(await page.getByTestId('count').textContent(), '1');
       assert.equal(new URL(page.url()).pathname, '/items/one');
     });
+  }, 60000);
+
+  test(engine + ' renders a permitted route and blocks each script the policy does not name', async () => {
+    let served = 0;
+    const other = Bun.serve({hostname: '127.0.0.1', port: 0, fetch() {
+      served++;
+      return new Response('self.ran = 1', {headers: {'content-type': 'text/javascript'}});
+    }});
+    try {
+      await walk(engine, undefined, async ({page}) => {
+        await follow(page, 'open', 'item');
+        assert.deepEqual(await page.evaluate(() => self.violations), []);
+        await page.evaluate(src => {
+          for (const fields of [{textContent: 'self.ran = 1'}, {src}]) {
+            document.head.append(Object.assign(document.createElement('script'), fields));
+          }
+        }, other.url.href + 'other.js');
+        await page.waitForFunction(() => self.violations.length === 2);
+        const blocked = await page.evaluate(() => self.violations);
+        assert.ok(blocked.every(text => text.startsWith('script-src')), blocked.join());
+        assert.ok(blocked.some(text => text.includes(other.url.origin)), blocked.join());
+        assert.equal(await page.evaluate(() => self.ran), undefined);
+        assert.equal(served, 0, 'the browser requests no script from another origin');
+      }, {violations: false});
+    } finally {
+      other.stop(true);
+    }
   }, 60000);
 
   test(engine + ' refuses a tampered chunk', async () => {

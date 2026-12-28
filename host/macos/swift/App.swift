@@ -128,6 +128,13 @@ extension ExactWindow {
   }
 }
 
+extension NSSize {
+  /// AppKit applies the minimum of a window only while a person resizes it.
+  func atLeast(_ least: NSSize) -> NSSize {
+    NSSize(width: max(width, least.width), height: max(height, least.height))
+  }
+}
+
 extension NSWindow {
   var reservesWindowButtons: Bool {
     macosHasHiddenTitle && self is ExactWindow && titleVisibility == .hidden
@@ -184,11 +191,12 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// AppKit delivers an opening document or link before it finishes launching. Only an app that
-  /// declares neither can start sooner.
+  /// AppKit delivers an opening document or link and the drafts of a document type before it
+  /// finishes launching. Only an app that declares none of these can start sooner.
   func applicationWillFinishLaunching(_ notification: Notification) {
     let info = Bundle.main.infoDictionary ?? [:]
-    if info["CFBundleURLTypes"] == nil && info["CFBundleDocumentTypes"] == nil { startIfNeeded() }
+    let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
+    if waits.allSatisfy({ info[$0] == nil }) { startIfNeeded() }
   }
   func applicationDidFinishLaunching(_ notification: Notification) { startIfNeeded() }
 
@@ -219,7 +227,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     func makeView() -> SessionView {
       SessionView(
         planData: planData, startURL: startURL, frame: ExactWindow.openingRect,
-        appHandle: appHandle, sessionId: 1, isPrimary: true, rooted: true)
+        appHandle: appHandle, sessionId: 1, isPrimary: true, rooted: false)
     }
     // The store can open while AppKit builds the window. The engine needs
     // the attached view's backing scale and safe area before it can open.
@@ -231,7 +239,8 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     let view = earlyView ?? makeView()
     view.autoresizingMask = [.width, .height]
     if let explicitAppearance = win.appearance { view.appearance = explicitAppearance }
-    (win.contentView, win.sessionView, win.initialFirstResponder) = (view, view, view)
+    placeMacPage(win, view)
+    (win.sessionView, win.initialFirstResponder) = (view, view)
     (self.window, self.sessionView) = (win, view)
     registerAppWindow(self, win, sessionId: 1)
     installMacWorkspace(win, view)
@@ -345,6 +354,7 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         ("Paste", #selector(NSText.paste(_:)), "v"),
       ])
     addMacPlainPaste(to: editMenu)
+    addMacListDelete(to: editMenu)
     add(editMenu, [("Select All", #selector(NSText.selectAll(_:)), "a")])
     let windowMenu = section("Window")
     add(
@@ -353,9 +363,16 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
         ("Close", #selector(NSWindow.performClose(_:)), "w"),
         ("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
       ])
+    addMacSidebarCommand(to: mainMenu as NSMenu)
     (NSApp.mainMenu, NSApp.windowsMenu) = (mainMenu, windowMenu)
   }
 }
+
+// An app whose tabs can be a sidebar links the concrete overloads.
+@MainActor func placeMacPage<T: SessionView>(_ window: ExactWindow, _ page: T) {
+  window.contentView = page
+}
+@inline(__always) private func addMacSidebarCommand<T>(to _: T) {}
 
 @MainActor func showMacWindow(_ window: ExactWindow) {
   clearMacReopen(window)

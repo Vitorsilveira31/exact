@@ -19,7 +19,7 @@ async function loadRegion(path){
 const nativeLink='/*region.native*/',
       door=e=>{
   const travel=e.navigationType==='traverse',away=regionState.depart,again=travel&&away?.pending===navigation.currentEntry;
-  if(regionState.native||!r.isConnected||!e.canIntercept||e.downloadRequest!==null||e.navigationType==='reload'||travel&&e.destination.key===away?.key||!again&&regionFragment(e))return;
+  if(regionState.native||!r.isConnected||!e.canIntercept||e.formData||e.sourceElement?.formMethod==='post'||e.downloadRequest!==null||e.navigationType==='reload'||travel&&e.destination.key===away?.key||!again&&regionFragment(e))return;
   const a=e.sourceElement?.closest('a'),url=new URL(e.destination.url);
   if(a?.matches(nativeLink))return;/*external*/
   const name=target(url.pathname),need=name&&/*redirect{*/[name[1],rows[/*region.source*/][1],/*region.kernel*/]/*}else{*/[[,/*region.kernel*/],name/*single{*//*}else{*/,rows[/*region.source*/]/*}single*/]/*}redirect*/;

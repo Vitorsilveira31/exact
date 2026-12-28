@@ -1,0 +1,97 @@
+{
+  "enums": {},
+  "kind": "module-schema",
+  "name": "@exact/calls",
+  "operations": [],
+  "publishedValues": {},
+  "schemaVersion": 1,
+  "shapes": {
+    "CallEvent": {
+      "displayName": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "id": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "kind": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "token": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "video": {
+        "optional": false,
+        "type": "bool",
+        "wire": {
+          "kind": "bool"
+        }
+      }
+    }
+  },
+  "slices": {
+    "core": {
+      "adapterSources": {
+        "ios": [
+          "swift/Calls.swift"
+        ]
+      },
+      "grants": [
+        {
+          "kind": "capability",
+          "name": "app.launch"
+        },
+        {
+          "kind": "capability",
+          "name": "device.calls-push"
+        }
+      ],
+      "linkUnit": "exact_pkg_calls"
+    }
+  },
+  "streams": {
+    "callEvents": {
+      "contract": {
+        "capacity": 32,
+        "kind": "lossless"
+      },
+      "doc": "",
+      "grants": [],
+      "item": {
+        "kind": "named",
+        "name": "CallEvent"
+      },
+      "name": "callEvents",
+      "slice": "core"
+    }
+  },
+  "targetRefusals": {
+    "android": "Use @exact/calls on iOS. Remove callEvents on this host.",
+    "linux": "Use @exact/calls on iOS. Remove callEvents on this host.",
+    "macos": "Use @exact/calls on iOS. Remove callEvents on this host.",
+    "tvos": "Use @exact/calls on iOS. Remove callEvents on this host.",
+    "web": "Use @exact/calls on iOS. Remove callEvents on this host.",
+    "windows": "Use @exact/calls on iOS. Remove callEvents on this host."
+  },
+  "version": "0.1.0",
+  "views": {}
+}

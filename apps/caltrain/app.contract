@@ -1,5 +1,6 @@
 use DepartureActivity, DepartureState, ServiceAlertActivity, ServiceAlertState from "./activities.contract"
 use NextTrains, NextTrainsProps from "./widget.contract"
+use Deck from "./deck.contract" by platform
 
 // Caltrain — the v1 app, in Contract, on the LLP 1004 boundary.
 //
@@ -244,18 +245,12 @@ component Caltrain:
         if e.name == "webDeck":
           column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0:
             ArtworkScheme(on=skyOn, scheme="dark"):
-              section role="region" aria-label="Deck fixture" testId="deck-screen" color="CanvasText" padding-top="calc(env(safe-area-inset-top) + 20px)" padding-right="calc(env(safe-area-inset-right) + 20px)" padding-bottom="calc(env(safe-area-inset-bottom) + 20px)" padding-left="calc(env(safe-area-inset-left) + 20px)":
+              section aria-label="Deck fixture" testId="deck-screen" color="CanvasText" padding-top="calc(env(safe-area-inset-top) + 20px)" padding-right="calc(env(safe-area-inset-right) + 20px)" padding-bottom="calc(env(safe-area-inset-bottom) + 20px)" padding-left="calc(env(safe-area-inset-left) + 20px)":
                 row align-items="center" justify-content="space-between":
                   text "Web deck" font-size="1.25em" font-weight=700 color="CanvasText"
                   button id="back" press=goBack aria-label="Back" aria-keyshortcuts="Escape" testId="deck-back" padding=8 background-color="-exact-fill":
                     text "Back" font-size="0.8125em"
-                // The hosted-deck sandbox pair (LLP 1020 §8 Q1's survey): same-origin
-                // scripts, so the agent's guest outline is live on the web arm too.
-                iframe src="/deck/index.html"
-                  sandbox="allow-scripts allow-same-origin"
-                  testId="deck-frame"
-                  load=recordDeckLoad
-                  message=recordDeckMessage
+                Deck(loaded=recordDeckLoad, message=recordDeckMessage)
                 text `${deckLoaded}` testId="deck-loaded" color="CanvasText"
                 text deckMessage testId="deck-message" color="CanvasText"
         if e.name == "home" || e.name == "stations":
@@ -522,7 +517,7 @@ component Content:
                       testId=`map-name-${s.id}`
       Pane(tv=tv):
         if screen == "home":
-          section role="region" aria-label="Departures" display="flex" flex-direction="column" gap=14 testId="home-screen":
+          section aria-label="Departures" display="flex" flex-direction="column" gap=14 testId="home-screen":
             if deck:
               canvas surface=stack(northBoard, focus, deck, nowMs) width="100%" height=460 testId="deck":
                 for d in northBoard key=d.id:
@@ -549,7 +544,7 @@ component Content:
               testId="board-south"
             )
         else:
-          section role="region" aria-label="Stations" display="flex" flex-direction="column" gap=12 testId="stations-screen" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box":
+          section aria-label="Stations" display="flex" flex-direction="column" gap=12 testId="stations-screen" background-color="light-dark(#ffffffd9, #1c1c1ed9)" border-radius=16 padding=14 box-sizing="border-box":
             input appearance="none"
               value=query
               input=setQuery

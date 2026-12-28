@@ -21,18 +21,25 @@ use std::{fs, io};
 pub(crate) struct CompileCx<'a> {
     pub(crate) contract_overlays: BTreeMap<PathBuf, Arc<str>>,
     pub(crate) design_overlay: Option<(PathBuf, Arc<str>)>,
+    pub(crate) preview: Option<String>,
     /// The app whose design an entry that is not `app.contract` takes.
     pub(crate) design_app: Option<PathBuf>,
     pub(crate) policy: Option<ActivePolicy>,
     pub(crate) cache: Option<&'a mut SessionCache>,
     pub(crate) retention: Option<RetentionState>,
     pub(crate) authored_test: bool,
+    /// The program runs without a host. Unless `page_target` names a platform, it answers as the
+    /// web on every machine.
+    pub(crate) hostless: bool,
     pub(crate) page_target: Option<String>,
     /// While the whole program is compiled: the program for `page_target` alone, which takes the
     /// types that the other arms settle.
     pub(crate) selected: Option<Box<File>>,
     /// The selection of the language check that this admission follows.
     pub(crate) checked: Option<CheckedSelection>,
+    /// See the same fields of [`crate::CompileSession`].
+    pub(crate) refuse_whole: bool,
+    pub(crate) took_whole: bool,
     /// The warnings of that admission's program for its target.
     pub(crate) target_warnings: Vec<CompileError>,
     pub(crate) verification_entry: Option<PathBuf>,

@@ -6,115 +6,23 @@ use crate::gesture::commit::{GestureCommit, GestureCommitKind};
 use crate::gesture::dsl::{add_relations, parse_clauses, GestureClause, GestureDsl};
 use crate::gesture::program::{
     clamp_velocity, domain_floors, eval_scalar_bounds, mask_and_clamp_velocity, rubber_band_inv,
-    scale_rubber_band, scale_rubber_band_inv, select_detent, CommitDirection, CrossingDirection,
-    GestureProgram, GestureProgramEvent, HapticCue, HapticThreshold, InputChannel, ReleaseRule,
-    SingleProgram, TransferBounds, TransformProgram,
+    scale_rubber_band, scale_rubber_band_inv, select_detent, CommitDirection, GestureProgram,
+    GestureProgramEvent, InputChannel, ReleaseRule, SingleProgram, SwipeHaptic, TransferBounds,
+    TransformProgram,
 };
 use crate::gesture::types::{
     GestureError, GestureEvent, GestureEventKind, GestureId, GesturePayload, GestureSpec, PanAxes,
-    PlatformFeel, PointerSample, ProgramId, ScrollPolicy, TouchAction, MAX_HAPTIC_THRESHOLDS,
+    PlatformFeel, PointerSample, ProgramId, ScrollPolicy, TouchAction,
 };
 use crate::property::{Property, Value};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HapticSide {
-    Below,
-    Neutral,
-    Above,
-}
+mod channel;
+mod haptics;
+mod measure;
 
-#[derive(Debug, Clone)]
-struct SchmittTracker {
-    sides: [HapticSide; MAX_HAPTIC_THRESHOLDS],
-}
-
-impl SchmittTracker {
-    fn new(thresholds: &[HapticThreshold], start: f64) -> Self {
-        let mut sides = [HapticSide::Neutral; MAX_HAPTIC_THRESHOLDS];
-        for (side, t) in sides.iter_mut().zip(thresholds) {
-            if start < t.value - t.hysteresis {
-                *side = HapticSide::Below;
-            } else if start > t.value + t.hysteresis {
-                *side = HapticSide::Above;
-            }
-        }
-        Self { sides }
-    }
-
-    fn update(
-        &mut self,
-        thresholds: &[HapticThreshold],
-        prev: f64,
-        x: f64,
-        node: u64,
-        out: &mut Vec<GestureProgramEvent>,
-    ) {
-        if thresholds.is_empty() {
-            return;
-        }
-        // Registration bounds the threshold count. Sort indices so ties keep declaration order.
-        let mut crossed = [0usize; MAX_HAPTIC_THRESHOLDS];
-        let mut len = 0;
-        for (i, (t, side)) in thresholds.iter().zip(&mut self.sides).enumerate() {
-            let h = t.hysteresis;
-            match *side {
-                HapticSide::Below => {
-                    if x >= t.value {
-                        if matches!(
-                            t.direction,
-                            CrossingDirection::Rising | CrossingDirection::Both
-                        ) {
-                            crossed[len] = i;
-                            len += 1;
-                        }
-                        *side = if x > t.value + h {
-                            HapticSide::Above
-                        } else {
-                            HapticSide::Neutral
-                        };
-                    }
-                }
-                HapticSide::Above => {
-                    if x <= t.value {
-                        if matches!(
-                            t.direction,
-                            CrossingDirection::Falling | CrossingDirection::Both
-                        ) {
-                            crossed[len] = i;
-                            len += 1;
-                        }
-                        *side = if x < t.value - h {
-                            HapticSide::Below
-                        } else {
-                            HapticSide::Neutral
-                        };
-                    }
-                }
-                HapticSide::Neutral => {
-                    if x < t.value - h {
-                        *side = HapticSide::Below;
-                    } else if x > t.value + h {
-                        *side = HapticSide::Above;
-                    }
-                }
-            }
-        }
-        if len != 0 {
-            let crossed = &mut crossed[..len];
-            let distance = |i: usize| (thresholds[i].value - prev).abs();
-            crossed.sort_by(|&a, &b| distance(a).total_cmp(&distance(b)));
-            // The lifecycle and presentation events follow the haptics.
-            out.reserve(len + 2);
-            for &i in crossed.iter() {
-                out.push(GestureProgramEvent::Haptic(HapticCue {
-                    node,
-                    kind: thresholds[i].kind,
-                }));
-            }
-        }
-    }
-}
+use channel::{extract_channel_input, patch_bound_scalar, read_bound_scalar};
+use haptics::SchmittTracker;
 
 #[derive(Debug, Clone)]
 struct ActiveSingle {
@@ -153,6 +61,8 @@ enum RegisteredProgram {
         gesture_id: GestureId,
         program: SingleProgram,
         active: Option<ActiveSingle>,
+        /// The place that the last swipe measured from. Zero for every other program.
+        origin: f64,
     },
     TransformPair {
         id: ProgramId,
@@ -182,6 +92,8 @@ pub struct GestureRuntime {
     by_gesture: BTreeMap<GestureId, ProgramId>,
     feel: Option<PlatformFeel>,
     reorder: super::reorder::ReorderSession,
+    /// By node, where a swipe with `commit=` left its element and the authored place it left.
+    swiped: BTreeMap<u64, [f64; 2]>,
 }
 
 impl GestureRuntime {
@@ -210,7 +122,7 @@ impl GestureRuntime {
     }
 
     /// Whether a drag by `pid` takes the press under it as soon as it moves. A swipe takes the
-    /// press only when it commits.
+    /// press later: at its knee with `cancel-press=knee`, or else when it commits.
     pub fn drag_takes_press(&self, pid: ProgramId) -> bool {
         self.programs.get(&pid).is_some_and(|reg| match reg {
             RegisteredProgram::Single { program, .. } => {
@@ -218,6 +130,26 @@ impl GestureRuntime {
             }
             _ => true,
         })
+    }
+
+    /// Whether `pid` is a swipe with `cancel-press=knee`.
+    pub(super) fn press_ends_at_knee(&self, pid: ProgramId) -> bool {
+        matches!(self.programs.get(&pid), Some(RegisteredProgram::Single { program, .. })
+            if program.press_ends_at_knee)
+    }
+
+    /// Whether `pid` is a swipe with `cancel-press=knee` that commits if it is released with its
+    /// element translated to `x`.
+    pub(super) fn knee_takes_press(&self, pid: ProgramId, x: f64) -> bool {
+        matches!(self.programs.get(&pid), Some(RegisteredProgram::Single {
+            program: SingleProgram {
+                press_ends_at_knee: true,
+                release: ReleaseRule::CommitThreshold { threshold, direction, .. },
+                ..
+            },
+            origin,
+            ..
+        }) if direction.commits(x - origin, *threshold))
     }
 
     /// Returns `(min_detent, max_detent)` when `node` declares a vertical detent sheet with
@@ -256,7 +188,7 @@ impl GestureRuntime {
     /// Returns the registered [`ProgramId`]s in declaration order. Fails closed without
     /// mutating the runtime if parsing or validation fails.
     pub fn register_dsl(&mut self, node: u64, dsl: &str) -> Result<Vec<ProgramId>, GestureError> {
-        self.register_dsl_with_clauses(node, dsl)
+        self.register_dsl_with_clauses(node, dsl, SwipeHaptic::Outward)
             .map(|(ids, _)| ids)
     }
 
@@ -265,8 +197,9 @@ impl GestureRuntime {
         &mut self,
         node: u64,
         dsl: &str,
+        default: SwipeHaptic,
     ) -> Result<(Vec<ProgramId>, GestureDsl), GestureError> {
-        let parsed = parse_clauses(dsl)?;
+        let parsed = parse_clauses(dsl, default)?;
         let program = self.next_program_id;
         let gesture = self.arena.next_gesture_id;
         let ids = self.register_clauses(node, &parsed).inspect_err(|_| {
@@ -397,6 +330,7 @@ impl GestureRuntime {
                         gesture_id: gid,
                         program: p,
                         active: None,
+                        origin: 0.0,
                     },
                 );
             }
@@ -503,7 +437,14 @@ impl GestureRuntime {
                 ..
             } => {
                 self.by_gesture.remove(&gesture_id);
+                #[cfg(not(all(feature = "pinch", any(not(exact_core_product), exact_pinch))))]
                 let _ = self.arena.unregister(gesture_id, now_s);
+                #[cfg(all(feature = "pinch", any(not(exact_core_product), exact_pinch)))]
+                for ev in self.arena.unregister(gesture_id, now_s) {
+                    if ev.gesture_id == gesture_id {
+                        super::pinch::report(&ev, out);
+                    }
+                }
                 if let Some(start) = active {
                     let _ = engine.end_hold(start.token, now_s, HoldEnd::Cancel);
                     out.push(cancelled_event(id, node, Property::Translate));
@@ -512,8 +453,37 @@ impl GestureRuntime {
         }
     }
 
-    /// Cancels and removes every program registered on `node` (`E6`).
+    /// A native host replays the authored style when it replaces a gesture. Only a
+    /// new translation supersedes the swipe, even if it matches the open position.
+    pub fn needs_style_update(
+        &mut self,
+        engine: &Engine,
+        node: u64,
+        property: Property,
+        value: Value,
+    ) -> bool {
+        let target = engine.target(node, property);
+        if property == Property::Translate {
+            if let Some(&[left, origin]) = self.swiped.get(&node) {
+                if value.x == origin && target == Some(Value { x: left, ..value }) {
+                    return false;
+                }
+                self.swiped.remove(&node);
+            }
+        }
+        target != Some(value)
+    }
+
+    /// Cancels and removes every program registered on `node` (`E6`), and forgets where a swipe
+    /// left the element. For a node that goes.
     pub fn detach_node(&mut self, node: u64, engine: &mut Engine) -> Vec<GestureProgramEvent> {
+        self.swiped.remove(&node);
+        self.unregister_node(node, engine)
+    }
+
+    /// Cancels and removes every program registered on `node`. Its next swipe still returns to the
+    /// authored place, so a host can register other programs.
+    pub fn unregister_node(&mut self, node: u64, engine: &mut Engine) -> Vec<GestureProgramEvent> {
         let pids: Vec<ProgramId> = self
             .programs
             .iter()
@@ -625,6 +595,8 @@ impl GestureRuntime {
         let mut out = Vec::with_capacity(arena_events.len() * 2);
         for ev in arena_events {
             self.apply_arena_event(ev, engine, &mut out)?;
+            #[cfg(exact_mac_swipes)]
+            self.begin_mouse_swipe(ev, engine, &mut out)?;
         }
         Ok(out)
     }
@@ -679,8 +651,15 @@ impl GestureRuntime {
                 id,
                 program,
                 active,
+                origin,
                 ..
-            } => apply_single_event(*id, program, active, ev, now_s, engine, out),
+            } => {
+                let place = SwipePlace {
+                    origin,
+                    swiped: &mut self.swiped,
+                };
+                apply_single_event(*id, program, active, place, ev, now_s, engine, out)
+            }
             RegisteredProgram::TransformPair {
                 id,
                 pan_id,
@@ -713,10 +692,37 @@ impl GestureRuntime {
     }
 }
 
+/// Where a swipe measures from: the authored translation of its element. A swipe with `commit=`
+/// writes its own target, so the authored place stays here until the app writes another one.
+struct SwipePlace<'a> {
+    origin: &'a mut f64,
+    swiped: &'a mut BTreeMap<u64, [f64; 2]>,
+}
+
+impl SwipePlace<'_> {
+    /// The authored place now. It can change while a finger holds the element.
+    fn authored(&self, program: &SingleProgram, engine: &Engine) -> f64 {
+        if !program.is_swipe() {
+            return 0.0;
+        }
+        let target = engine
+            .target(program.node, program.property)
+            .map_or(0.0, |v| {
+                read_bound_scalar(program.property, program.channel, v)
+            });
+        match self.swiped.get(&program.node) {
+            Some(&[left, authored]) if left == target => authored,
+            _ => target,
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn apply_single_event(
     pid: ProgramId,
     program: &SingleProgram,
     active: &mut Option<ActiveSingle>,
+    place: SwipePlace<'_>,
     ev: GestureEvent,
     now_s: f64,
     engine: &mut Engine,
@@ -748,7 +754,9 @@ fn apply_single_event(
                     property: program.property,
                 });
             };
-            let caught_scalar = read_bound_scalar(program.property, program.channel, start.value);
+            *place.origin = place.authored(program, engine);
+            let caught_scalar =
+                read_bound_scalar(program.property, program.channel, start.value) - *place.origin;
             let committed_rest = matches!(
                 program.release,
                 ReleaseRule::CommitThreshold {
@@ -790,7 +798,7 @@ fn apply_single_event(
                 node: program.node,
                 property: program.property,
                 kind: GestureEventKind::Began,
-                committed_target: None,
+                committed_target: program.is_swipe().then(|| Value::new(*place.origin, 0.0)),
                 committed: false,
                 velocity: [0.0, 0.0],
             });
@@ -833,7 +841,12 @@ fn apply_single_event(
                     out,
                 );
                 a.last_presented_scalar = presented;
-                patch_bound_scalar(program.property, program.channel, a.caught_value, presented)
+                patch_bound_scalar(
+                    program.property,
+                    program.channel,
+                    a.caught_value,
+                    *place.origin + presented,
+                )
             };
             let _ = engine.update_hold(a.token, now_s, next_val)?;
             out.push(GestureProgramEvent::Lifecycle {
@@ -907,11 +920,7 @@ fn apply_single_event(
                     rest_target,
                 } => {
                     let projected = a.last_presented_scalar + scalar_v * *projection_tau_s;
-                    let did_commit = match direction {
-                        CommitDirection::Positive => projected >= *threshold,
-                        CommitDirection::Negative => projected <= -*threshold,
-                        CommitDirection::Either => projected.abs() >= *threshold,
-                    };
+                    let did_commit = direction.commits(projected, *threshold);
                     if did_commit {
                         let signed_target = match direction {
                             CommitDirection::Either => {
@@ -936,7 +945,12 @@ fn apply_single_event(
                         } else {
                             None
                         };
-                        (signed_target, true, commit)
+                        // A swipe without an offset also closes a card left open by an earlier swipe.
+                        let target = signed_target.or_else(|| {
+                            (commit.is_some() && place.swiped.contains_key(&program.node))
+                                .then_some(0.0)
+                        });
+                        (target, true, commit)
                     } else {
                         (*rest_target, false, None)
                     }
@@ -944,7 +958,9 @@ fn apply_single_event(
             };
 
             // Preflight before updating Engine target atomically!
-            let committed_val = if let Some(target_scalar) = new_scalar_target {
+            let authored = place.authored(program, engine);
+            let committed_val = if let Some(distance) = new_scalar_target {
+                let target_scalar = authored + distance;
                 let base_target = engine
                     .target(program.node, program.property)
                     .unwrap_or(a.caught_value);
@@ -965,6 +981,11 @@ fn apply_single_event(
                         value: target_val,
                         velocity: None,
                     })?;
+                    if program.is_swipe() && committed && distance != 0.0 {
+                        place.swiped.insert(program.node, [target_scalar, authored]);
+                    } else {
+                        place.swiped.remove(&program.node);
+                    }
                     Some(target_val)
                 } else {
                     None
@@ -1441,48 +1462,5 @@ fn emit_companions(
             property: c.property,
             value: val,
         });
-    }
-}
-
-fn extract_channel_input(
-    channel: InputChannel,
-    property: Property,
-    payload: GesturePayload,
-) -> [f64; 2] {
-    match (channel, payload) {
-        (InputChannel::PanX, GesturePayload::Pan { translation, .. }) => [translation[0], 0.0],
-        (InputChannel::PanY, GesturePayload::Pan { translation, .. }) => [translation[1], 0.0],
-        (InputChannel::PanXY, GesturePayload::Pan { translation, .. }) => translation,
-        (InputChannel::PinchScale, GesturePayload::Pinch { scale, .. }) => [scale - 1.0, 0.0],
-        (InputChannel::RotateRadians, GesturePayload::Rotate { rotation_rad, .. }) => {
-            let v = if property == Property::Rotate {
-                rotation_rad * (180.0 / std::f64::consts::PI)
-            } else {
-                rotation_rad
-            };
-            [v, 0.0]
-        }
-        _ => [0.0, 0.0],
-    }
-}
-
-fn read_bound_scalar(property: Property, channel: InputChannel, value: Value) -> f64 {
-    if property == Property::Translate && channel == InputChannel::PanY {
-        value.y
-    } else {
-        value.x
-    }
-}
-
-fn patch_bound_scalar(
-    property: Property,
-    channel: InputChannel,
-    base: Value,
-    scalar: f64,
-) -> Value {
-    match (property, channel) {
-        (Property::Translate, InputChannel::PanY) => Value::four(base.x, scalar, base.z, base.w),
-        (Property::Translate, _) => Value::four(scalar, base.y, base.z, base.w),
-        _ => Value::scalar(scalar),
     }
 }

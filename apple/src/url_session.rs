@@ -3,8 +3,10 @@
 //! crate is linked. The capability's grant and address checks run before the sender.
 //!
 //! Each hop goes through a loopback relay that connects once to the checked address.
-//! SOCKS5 keeps the original URL for TLS. For destinations that bypass proxies,
-//! the sender uses the relay port in the URL and the original authority in Host.
+//! SOCKS5 keeps the original URL for TLS. For plain HTTP and for destinations that bypass
+//! proxies, the sender uses the relay's address in the URL and the original authority in Host.
+//! App Transport Security admits loopback, so a request to a device on the local network needs
+//! no exception that would also open the app's other requests (LLP 1133.036 D5).
 use exact_js_ibex::capsec_carriers::{
     CarrierError, HttpCalls, HttpEvent as Message, HttpRequest, HttpResponse, HttpTransport,
 };
@@ -13,6 +15,12 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::os::{fd::AsRawFd, unix::net::UnixStream};
 use std::sync::mpsc::{sync_channel, SyncSender};
+use std::time::Duration;
+
+#[cfg(any(exact_app_download, test))]
+pub(crate) mod download;
+#[cfg(any(exact_app_upload, test))]
+pub(crate) mod upload;
 
 /// Event 4 reserves the response head. Event 0 carries the status and header pairs,
 /// 1 a body chunk, 2 the end and 3 a transport error. The sender reports 2 or 3 exactly once,
@@ -29,6 +37,26 @@ pub(crate) struct Sender<C> {
     pub(crate) owner: std::sync::Weak<HttpCalls<C>>,
     pub(crate) start: Start,
     pub(crate) control: Control,
+    #[cfg(any(exact_app_upload, test))]
+    pub(crate) upload: Option<upload::Upload>,
+    #[cfg(any(exact_app_download, test))]
+    pub(crate) download: Option<download::Download>,
+}
+
+#[cfg(feature = "data-actor")]
+impl<C> Sender<C> {
+    /// The same callbacks for another cancellation table.
+    pub(crate) fn owned_by<D>(&self, owner: std::sync::Weak<HttpCalls<D>>) -> Sender<D> {
+        Sender {
+            owner,
+            start: self.start,
+            control: self.control,
+            #[cfg(any(exact_app_upload, test))]
+            upload: self.upload,
+            #[cfg(any(exact_app_download, test))]
+            download: self.download.clone(),
+        }
+    }
 }
 
 unsafe extern "C" fn event(
@@ -59,17 +87,22 @@ unsafe extern "C" fn event(
                 return false;
             };
             let mut lines = fields.split('\n');
-            if !reserve(3 + lines.clone().map(str::len).sum::<usize>()) {
-                return false;
-            }
             let mut pairs = Vec::new();
             while let Some(name) = lines.next() {
                 let Some(value) = lines.next() else {
                     return false;
                 };
-                pairs.push((name.to_owned(), value.to_owned()));
+                if name.eq_ignore_ascii_case("set-cookie") {
+                    pairs.extend(split_cookies(value).map(|cookie| (name, cookie)));
+                } else {
+                    pairs.push((name, value));
+                }
             }
-            Message::Head(status, pairs)
+            if !reserve(3 + pairs.iter().map(|(n, v)| n.len() + v.len()).sum::<usize>()) {
+                return false;
+            }
+            let owned = |(name, value): (&str, &str)| (name.to_owned(), value.to_owned());
+            Message::Head(status, pairs.into_iter().map(owned).collect())
         }
         // Foundation chooses the callback size. Bound the bytes in each of the four slots.
         1 => {
@@ -85,6 +118,58 @@ unsafe extern "C" fn event(
         drop(Box::from_raw(events.cast_mut()));
     }
     sent
+}
+
+/// `HTTPURLResponse` joins repeated `Set-Cookie` fields with commas. A comma separates two
+/// cookies when a name and `=` follow it. The comma of an `Expires` date has a day after it.
+fn split_cookies(joined: &str) -> impl Iterator<Item = &str> {
+    let starts_cookie = |text: &str| {
+        let text = text.trim_start();
+        text.find([',', ';', '=']).is_some_and(|end| {
+            end > 0 && text[end..].starts_with('=') && !text[..end].contains(char::is_whitespace)
+        })
+    };
+    let mut rest = Some(joined);
+    std::iter::from_fn(move || {
+        let text = rest?;
+        let comma = text
+            .match_indices(',')
+            .find(|(at, _)| starts_cookie(&text[at + 1..]));
+        rest = comma.map(|(at, _)| text[at + 1..].trim_start());
+        Some(comma.map_or(text, |(at, _)| &text[..at]))
+    })
+}
+
+#[test]
+fn joined_cookies_arrive_as_the_fields_the_server_sent() {
+    let sent = [
+        "session=abc; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; Secure; HttpOnly",
+        "last=1; Expires=Thu, 22 Oct 2026 07:28:00 GMT",
+        "cart[one]=a,b; SameSite=Lax",
+        "empty=",
+    ];
+    let head = format!("Set-Cookie\n{}\nX-List\na=1, b=2", sent.join(", "));
+    let (events, received) = sync_channel::<Message>(4);
+    let sender = std::thread::spawn(move || unsafe {
+        let out = (&raw const events).cast::<c_void>();
+        event(out, 0, 200, head.as_ptr(), head.len())
+    });
+    let Ok(Message::Reserve(bytes, allow)) = received.recv() else {
+        panic!("the head was not reserved")
+    };
+    allow.send(()).unwrap();
+    let Ok(Message::Head(200, headers)) = received.recv() else {
+        panic!("no head")
+    };
+    assert!(sender.join().unwrap());
+    let expected = sent.map(|cookie| ("Set-Cookie", cookie));
+    let expected = expected.into_iter().chain([("X-List", "a=1, b=2")]);
+    assert!(headers
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .eq(expected));
+    let size = headers.iter().map(|(n, v)| n.len() + v.len());
+    assert_eq!(bytes, 3 + size.sum::<usize>());
 }
 
 struct Task(*mut c_void, Control);
@@ -107,6 +192,35 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
             .map_err(|e| e.to_string())
     }
 
+    fn file_bodies(&self) -> Result<exact_js_ibex::upload::Read, &'static str> {
+        #[cfg(any(exact_app_upload, test))]
+        return Ok(exact_js_ibex::upload::read);
+        #[cfg(not(any(exact_app_upload, test)))]
+        Err("exactBodyFrom needs an `fs.read` line for its path in `grants`")
+    }
+
+    #[cfg(any(exact_app_upload, test))]
+    fn open_file(&self, path: &str) -> Result<exact_js_ibex::upload::AppFile, String> {
+        let upload = self.upload.ok_or("the host installed no file sender")?;
+        exact_js_ibex::upload::whole(upload.open(path).map_err(|e| e.to_string())?)
+    }
+
+    fn file_replies(&self) -> Result<exact_js_ibex::download::Read, &'static str> {
+        #[cfg(any(exact_app_download, test))]
+        return Ok(exact_js_ibex::download::read);
+        #[cfg(not(any(exact_app_download, test)))]
+        Err("exactBodyTo needs an `fs.write` line for its path in `grants`")
+    }
+
+    #[cfg(any(exact_app_download, test))]
+    fn stage_file(
+        &self,
+        path: &str,
+    ) -> Result<Box<dyn exact_js_ibex::download::StagedFile>, String> {
+        let to = (self.download.as_ref()).ok_or("the app has no folder")?;
+        exact_js_ibex::download::stage(&to.folder, path)
+    }
+
     fn send_hop(
         &self,
         req: &HttpRequest,
@@ -117,9 +231,6 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         let target = SocketAddr::new(ip, req.origin.port);
         let host = req.origin.host.trim_end_matches('.');
         let plain = req.origin.scheme == "http";
-        if plain && !ip.is_loopback() {
-            return Err(error("Use HTTPS outside loopback"));
-        }
         if !plain && cfg!(target_os = "macos") && host == "localhost" {
             return Err(error(
                 "For HTTPS to localhost on macOS, grant and use a loopback IP",
@@ -130,7 +241,8 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         let direct =
             plain || (ip.is_loopback() && host.trim_matches(['[', ']']).parse::<IpAddr>().is_ok());
         let io_error = |e: std::io::Error| CarrierError::Transport(e.to_string());
-        let bind = if direct {
+        // Nothing outside this device may connect to the relay.
+        let bind = if direct && ip.is_loopback() {
             ip
         } else {
             Ipv4Addr::LOCALHOST.into()
@@ -156,12 +268,37 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         }
         let (events, received) = sync_channel(4);
         let (data, len) = (req.body.as_ptr(), req.body.len());
+        #[cfg(any(exact_app_download, test))]
+        let download = self
+            .download
+            .as_ref()
+            .filter(|_| req.streaming)
+            .map(|to| to.start);
+        #[cfg(not(any(exact_app_download, test)))]
+        let download: Option<Start> = None;
+        let start = download.unwrap_or(self.start);
+        // The host reads through a descriptor of its own, which can outlive this call.
+        #[cfg(any(exact_app_upload, test))]
+        let upload = match (&req.file, self.upload) {
+            (Some(part), Some(upload)) => {
+                Some((upload, part, part.file.try_clone().map_err(io_error)?))
+            }
+            _ => None,
+        };
         let task = HttpCalls::start(
             &self.owner,
             || {
+                #[cfg(any(exact_app_upload, test))]
+                if let Some((upload, part, file)) = upload {
+                    let task = upload.start(&head, file, part, events);
+                    return (Task(task, self.control), cancel);
+                }
+                #[cfg(feature = "data-actor")]
+                if req.streaming && download.is_none() {
+                    head.insert_str(0, "stream\n");
+                }
                 let out = Box::into_raw(Box::new(events)).cast::<c_void>();
-                let task =
-                    unsafe { (self.start)(head.as_ptr(), head.len(), data, len, out, event) };
+                let task = unsafe { start(head.as_ptr(), head.len(), data, len, out, event) };
                 (Task(task, self.control), cancel)
             },
             |(task, _)| unsafe { (task.1)(task.0, true) },
@@ -169,11 +306,22 @@ impl<C: Send + 'static> HttpTransport for Sender<C> {
         .map_err(CarrierError::Transport)?;
         // Only a resumed task may open an upstream connection. A URLSession
         // retry after a lost reply (QA1941) finds no second accept.
+        let (refused, refusal) = sync_channel(1);
         std::thread::Builder::new()
             .name("exact-http-relay".into())
-            .spawn(move || forward(listener, target, direct, stop))
+            .spawn(move || {
+                let error = forward(listener, target, direct, stop).err();
+                let _ = refused.send(error.filter(|e| e.raw_os_error().is_some()));
+            })
             .map_err(io_error)?;
-        task.response(received, reserve)
+        task.response(received, reserve).map_err(|failed| {
+            // URLSession knows only that the relay closed the connection.
+            let relay = || refusal.recv_timeout(Duration::from_secs(1)).ok().flatten();
+            match failed {
+                CarrierError::Transport(_) => relay().map_or(failed, io_error),
+                failed => failed,
+            }
+        })
     }
 }
 

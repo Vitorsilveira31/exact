@@ -1,0 +1,14 @@
+component Scroll:
+  view:
+    column width=160 padding=10 gap=6 background-color="#ffffff":
+      text "Fixed" font-size=13
+      scroll height=100 width=140 border-radius=8 border-width=1 border-style="solid" border-color="#8899aa" background-color="#eef3f7":
+        column padding=7.5 gap=9.25:
+          text "First row, wrapped over two lines" font-size=15
+          scroll width=110 height=44 background-color="#1c3d5a":
+            column width=170 padding=6 gap=5:
+              box height=30.5 width=60 border-radius=12 flex-shrink=0 background-color="#ffb000"
+              text "Inside, wide" font-size=17 color="#ffffff"
+              box height=40 width=150 border-radius=6 flex-shrink=0 background-color="#ffffff80"
+          box height=60 border-radius=20 flex-shrink=0 border-width=3 border-style="solid" border-color="#0a62d6"
+          text "Last row" font-size=15 font-weight=700

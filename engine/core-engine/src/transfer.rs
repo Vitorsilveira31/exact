@@ -6,6 +6,42 @@ use exact_schema::PropId;
 #[cfg(any(exact_native, feature = "typed-drag"))]
 use exact_core::scene_delta::{columns::Set, Text};
 
+/// HTML's `dropEffect`.
+#[cfg(any(exact_native, feature = "typed-drag"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropEffect {
+    None,
+    Copy,
+    #[cfg(feature = "typed-drag")]
+    Move,
+}
+
+#[cfg(any(exact_native, feature = "typed-drag"))]
+impl DropEffect {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Copy => "copy",
+            #[cfg(feature = "typed-drag")]
+            Self::Move => "move",
+        }
+    }
+}
+
+/// The operation that a source proposes.
+#[cfg(feature = "typed-drag")]
+pub(super) fn effect(props: &Properties) -> DropEffect {
+    let moves = props.carried().is_some_and(|columns| {
+        matches!(columns.get(PropId::TransferEffect as u16),
+            Some(Value::Str(word)) if word.with_str(|word| word == "move"))
+    });
+    if moves {
+        DropEffect::Move
+    } else {
+        DropEffect::Copy
+    }
+}
+
 #[cfg(any(exact_native, feature = "typed-drag"))]
 fn policy(columns: &dyn Set) -> Option<(&Text, Option<&Text>)> {
     let Value::Str(kind) = columns.get(PropId::DropAccept as u16)? else {
@@ -50,13 +86,22 @@ pub(super) fn local_drop(
     props: &Properties,
     wire: &str,
     event: exact_plan::EventKind,
+    plan: &exact_plan::Plan,
 ) -> Option<exact_plan::Value> {
     let mut fields = wire.splitn(6, '\n');
     let kind = fields.next()?;
     let mut coordinate = || fields.next()?.parse::<f64>().ok().filter(|v| v.is_finite());
     let (x, y, dx, dy) = (coordinate()?, coordinate()?, coordinate()?, coordinate()?);
     let data = fields.next()?;
-    payload(props, kind, data, [x, y, dx, dy], event)
+    payload(
+        props,
+        kind,
+        data,
+        [x, y, dx, dy],
+        event,
+        DropEffect::Copy,
+        plan,
+    )
 }
 
 #[cfg(any(exact_native, feature = "typed-drag"))]
@@ -82,6 +127,9 @@ pub(super) fn payload(
     data: &str,
     point: [f64; 4],
     event: exact_plan::EventKind,
+    effect: DropEffect,
+    #[cfg_attr(not(all(exact_native, exact_mac_file_drops)), allow(unused_variables))]
+    plan: &exact_plan::Plan,
 ) -> Option<exact_plan::Value> {
     use exact_plan::{EventKind, Value};
     let external = cfg!(all(exact_native, exact_mac_file_drops)) && kind == "Files";
@@ -90,25 +138,32 @@ pub(super) fn payload(
     {
         return None;
     }
-    let [x, y, dx, dy] = point.map(Value::Number);
+    // As in the DOM, a leave has no operation.
+    let effect = if event == EventKind::Dragleave {
+        DropEffect::None
+    } else {
+        effect
+    };
     // A leave closes a preview even if the item just became ineligible.
     if event != EventKind::Dragleave {
         let allowed = with_drop_policy(props, |accepted, rejected| {
             if external {
-                return accepted == "x-exact/file";
+                return exact_core_plan::file_drop_filter(accepted);
             }
             accepts(accepted, rejected, kind, || {
                 exact_route::encode_uri_component(data)
             })
         });
-        if !allowed.unwrap_or(event != EventKind::Drop) {
+        // Native dispatch has already resolved the live listener. An unfiltered
+        // receiver may take a local item, but a file always needs an explicit filter.
+        if !allowed.unwrap_or(event != EventKind::Drop || cfg!(exact_native) && !external) {
             return None;
         }
     }
     let files = match (external, event) {
         #[cfg(all(exact_native, exact_mac_file_drops))]
         (true, EventKind::Drop) => {
-            crate::input::controls::picked_values(data, true, |path, _, _, _| Value::str(path))?
+            crate::input::controls::picked_files(data, true, exact_core_plan::relative_paths(plan))?
         }
         _ => Value::list(vec![]),
     };
@@ -121,7 +176,26 @@ pub(super) fn payload(
     } else {
         Vec::new()
     };
-    Some(Value::record(vec![
+    Some(record(kind, point, files, items, effect))
+}
+
+/// The fields of `DragEvent` in the order of its type. A `dragend` has only a type and an effect.
+#[cfg(any(exact_native, feature = "typed-drag"))]
+pub(super) fn record(
+    kind: &str,
+    point: [f64; 4],
+    files: exact_plan::Value,
+    items: Vec<exact_plan::Value>,
+    effect: DropEffect,
+) -> exact_plan::Value {
+    use exact_plan::Value;
+    let [x, y, dx, dy] = point.map(Value::Number);
+    let types = if kind.is_empty() {
+        Vec::new()
+    } else {
+        vec![Value::str(kind)]
+    };
+    Value::record(vec![
         dx,
         dy,
         files,
@@ -131,9 +205,10 @@ pub(super) fn payload(
         Value::Bool(false),
         x,
         y,
-        Value::list(vec![Value::str(kind)]),
+        Value::list(types),
         Value::list(items),
-    ]))
+        Value::str(effect.name()),
+    ])
 }
 
 #[cfg(any(exact_native, feature = "typed-drag"))]
@@ -209,7 +284,9 @@ pub(super) fn offer(props: &Properties) -> Result<Option<Offer>, String> {
             return Ok(None);
         }
     }
-    Ok((html_end > 0 || files).then_some(Offer {
+    // Without a text field a typed item is private. An empty text offers nothing.
+    let private = type_end > html_end && columns.get(PropId::TransferText as u16).is_none();
+    Ok((html_end > 0 || files || private).then_some(Offer {
         payload,
         plain_end,
         html_end,

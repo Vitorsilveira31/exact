@@ -88,7 +88,7 @@ internal class ControlFrame(private val scene: SceneState, private val density: 
 
     /** A box without paint or input leaves the view below it visible and usable. */
     private fun SceneNode.shows() = kind != KIND_BOX || isPressable || hasGesture || isReorderHandle ||
-        isScrollable || (motion?.touch ?: 0) != 0 || bgColor != 0 ||
+        isScrollable || (motion?.closed ?: 0) != 0 || bgColor != 0 ||
         (EXACT_GRADIENTS_ENABLED && scene.gradients.isPainted(id)) ||
         borderLeft > 0f || borderRight > 0f || borderTop > 0f || borderBottom > 0f
 

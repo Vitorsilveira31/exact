@@ -751,3 +751,85 @@ fn a_reserved_name_in_a_deferred_step_is_refused_as_written() {
     let migrated = migrate(source).unwrap();
     assert!(migrated.contains("release && ready"), "{migrated}");
 }
+
+#[test]
+fn text_fitting_migrates_in_every_block_that_holds_it() {
+    let before = r#"style Title:
+  -exact-fit="none"
+  @media (max-width: 480px):
+    -exact-fit="shrink"
+    :active:
+      -exact-fit=" Shrink "
+  when env.reducedMotion:
+    -exact-fit="none"
+  :disabled:
+    -exact-fit=("shrink")
+
+keyframes Settle:
+  from -exact-fit="shrink"
+  to opacity=1
+
+style Label(on: bool):
+  -exact-fit="shrink"
+  opacity=on ? 1 : 0.5
+
+component App:
+  view:
+    /- text "Off" -exact-fit="shrink"
+    text "-exact-fit=" class=Title -exact-fit="shrink":
+      color="red"
+      @media (max-width: 480px):
+        -exact-fit="none"
+      @media (min-width: 900px):
+        text-fit="shrink 80%"
+      :hover:
+        -exact-fit="shrink"
+    text "Next" style=[Label(true)] text-fit="none"
+"#;
+    let after = before
+        .replace("-exact-fit=\"none\"", "text-fit=\"none\"")
+        .replace("-exact-fit=\"shrink\"", "text-fit=\"shrink 50%\"")
+        .replace("-exact-fit=\" Shrink \"", "text-fit=\"shrink 50%\"")
+        .replace("-exact-fit=(\"shrink\")", "text-fit=(\"shrink 50%\")");
+    assert_eq!(migrate(before).unwrap(), after);
+    assert_eq!(migrate(&after).unwrap(), after);
+}
+
+#[test]
+fn text_fitting_refuses_unknown_values_and_two_fits_in_one_block() {
+    let element = "component App:\n  view:\n    text \"Title\"";
+    let app = "component App:\n  view:\n    text \"Title\"\n";
+    let twice = "-exact-fit=\"shrink\"";
+    for (id, source) in [
+("syntax-migrate-fit", format!("keyframes Settle:\n  from -exact-fit=\"grow\"\n{app}")),
+        ("syntax-migrate-fit", format!("{element} -exact-fit=\"grow\"\n")),
+        ("syntax-migrate-fit", format!("{element} -exact-fit=1\n")),
+        (
+            "syntax-migrate-fit",
+            format!("{element}:\n      :hover:\n        -exact-fit=\"grow\"\n"),
+        ),
+        (
+            "syntax-migrate-fit",
+            format!("style Title(on: bool):\n  @media (max-width: 480px):\n    -exact-fit=on ? \"shrink\" : \"none\"\n{app}"),
+        ),
+        (
+            "syntax-duplicate-attr",
+            format!("{element} text-fit=\"none\":\n      color=\"red\"\n      {twice}\n"),
+        ),
+        (
+            "syntax-duplicate-attr",
+            format!("{element}:\n      @media (max-width: 480px):\n        {twice}\n        text-fit=\"none\"\n"),
+        ),
+        (
+            "syntax-duplicate-attr",
+            format!("style Title(on: bool):\n  text-fit=\"none\"\n  opacity=on ? 1 : 0\n  {twice}\n{app}"),
+        ),
+    ] {
+        let errors = migrate(&source).unwrap_err();
+        assert_eq!(errors.len(), 1, "{source}");
+        let (row, line) = source.lines().enumerate().find(|(_, l)| l.contains("-exact-fit")).unwrap();
+        let col = line.find("-exact-fit").unwrap() as u32 + 1;
+        let span = errors[0].span;
+        assert_eq!((errors[0].id, span.line, span.col), (id, row as u32 + 1, col), "{source}");
+    }
+}

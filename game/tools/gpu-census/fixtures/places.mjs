@@ -11,6 +11,8 @@ export const places = {
   'fixtures/belfry bin:exact-game-belfry': { 'native-belfry': 'belfry' },
   'fixtures/belfry example:migration_page': { 'belfry-migration': 'belfry' },
   'fixtures/bridge cdylib': { bridge: 'bridge' },
+  // Dice registers the one producer the bridge's case registers.
+  'fixtures/dice cdylib': { dice: 'bridge' },
   'fixtures/drift cdylib': { drift: 'drift' },
   // UIKit draws this one, so it registers no producer.
   'fixtures/drift example:drift_preview': { 'drift-preview': '' },
@@ -63,6 +65,7 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/belfry example:rollback', 'fixtures/belfry example:save_fixture',
   'fixtures/belfry example:schema', 'fixtures/belfry example:sounds',
   'fixtures/belfry example:wasm_drive', 'fixtures/bridge example:schema',
+  'fixtures/dice example:bake_shaders', 'fixtures/dice example:schema',
   'fixtures/drift example:hash', 'fixtures/drift example:playtest', 'fixtures/easel example:description',
   'fixtures/easel example:hostile', 'fixtures/easel example:schema',
   'fixtures/lantern-isle example:isle_save', 'fixtures/lantern-isle example:schema',
@@ -81,7 +84,7 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/cairn example:cairn_hashes_wasm', 'fixtures/cairn example:schema',
   'fixtures/greybox example:architecture_hash', 'fixtures/greybox example:bake_shaders',
   'fixtures/greybox example:held_drive', 'fixtures/greybox example:motion_hash',
-  'fixtures/greybox example:playtest',
+  'fixtures/greybox example:platform_loop', 'fixtures/greybox example:playtest',
   'fixtures/greybox example:schema', 'fixtures/greybox example:sounds',
   'native example:rejected-shader', 'starter/2d example:drive', 'starter/2d example:schema',
   'starter/3d example:drive', 'starter/3d example:schema',
@@ -95,11 +98,11 @@ export const unreachable = ['fixtures/greybox example:baths', 'fixtures/greybox 
 // Engine and tool packages: their examples and binaries are pages of their own checks.
 // Chronobounce and Vector Swarm bake their own bundles with their `bake_shaders` examples,
 // so they are here with the pages and the Linux host that run them.
-export const engine = ['../android/shell', '../apple/world', 'fixtures/chronobounce', 'fixtures/plant-life-contract-web', 'fixtures/storm', 'fixtures/vector-swarm', 'fixtures/vector-swarm-contract-web', '2d', '3d', 'android', 'android/surface', 'android/surface-ffi', 'asset', 'asset-bake', 'audio', 'audio/web', 'bake', 'bench', 'camera',
+export const engine = ['../android/shell', '../apple/world', '../apps/surface-meter', '../apps/surface-terminal', 'fixtures/chronobounce', 'fixtures/plant-life-contract-web', 'fixtures/storm', 'fixtures/vector-swarm', 'fixtures/vector-swarm-contract-web', '2d', '3d', 'android', 'android/surface', 'android/surface-ffi', 'asset', 'asset-bake', 'audio', 'audio/web', 'bake', 'bench', 'camera',
   'clips', 'clips/indexed', 'collide', 'collide/rigid', 'core', 'data', 'derive', 'durable', 'foliage', 'foresight', 'fx', 'host', 'hosted', 'id-pass', 'input', 'kinematic', 'math',
   'mesh', 'mesh-gen', 'mount', 'music', 'native/pictures', 'os-text', 'physics/2d', 'physics/3d', 'physics/core', 'physics/heightfields', 'physics/hulls', 'physics/sources', 'player', 'playtest', 'post', 'render-core', 'replay',
   'save-check', 'scenario', 'scene', 'scene-text', 'session', 'sky', 'sound', 'spatial',
-  'steer', 'store', 'terrain', 'tiles', 'tools/gpu-census', 'trials/linux', 'web/pictures', 'web/sound', 'web/store'];
+  'steer', 'store', 'surface', 'surface/linux', 'terrain', 'tiles', 'tools/gpu-census', 'trials/linux', 'web/pictures', 'web/sound', 'web/store'];
 
 
 /** Each census case's games, from `cargo metadata` of the game workspace at `root`. */

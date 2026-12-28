@@ -36,24 +36,39 @@ impl ClipboardWriter {
     }
 
     pub fn begin(&mut self, text: &str, foreground: bool) -> Option<u64> {
-        if text.len() > MAX_CLIPBOARD_BYTES || self.door.pending_call_count() != 0 {
+        if text.len() > MAX_CLIPBOARD_BYTES {
             return None;
         }
         let args = [("text".to_owned(), Value::String(text.into()))].into();
+        self.admit(crate::WRITE_TEXT, &args, &[], foreground)
+    }
+
+    pub(crate) fn begin_png(&mut self, png: &[u8], foreground: bool) -> Option<u64> {
+        self.admit("writePng", &Default::default(), &[("png", png)], foreground)
+    }
+
+    fn admit(
+        &mut self,
+        operation: &str,
+        args: &std::collections::BTreeMap<String, Value>,
+        bytes: &[(&str, &[u8])],
+        foreground: bool,
+    ) -> Option<u64> {
+        if self.door.pending_call_count() != 0 {
+            return None;
+        }
         let (ctx, Admission::Acquired(_)) = self
             .door
-            .admit_call(
+            .admit_call_with_bytes(
                 &mut self.coordinators,
                 PACKAGE_ID,
-                crate::WRITE_TEXT,
-                &args,
+                operation,
+                args,
+                bytes,
                 self.owner,
                 CallOrigin::App,
                 false,
                 foreground,
-                false,
-                None,
-                None,
             )
             .ok()?
         else {
@@ -63,11 +78,14 @@ impl ClipboardWriter {
     }
 
     pub fn finish(&mut self, request: u64, succeeded: bool) -> bool {
-        let reply = if succeeded {
-            Ok(Value::Null)
-        } else {
-            Err("PASTEBOARD_WRITE_FAILED".into())
-        };
+        self.finish_with(
+            request,
+            succeeded.then_some(()).ok_or("PASTEBOARD_WRITE_FAILED"),
+        )
+    }
+
+    pub fn finish_with(&mut self, request: u64, result: Result<(), &str>) -> bool {
+        let reply = result.map(|()| Value::Null).map_err(str::to_owned);
         self.door
             .deliver_reply(&mut self.coordinators, request, &reply)
             .is_ok()

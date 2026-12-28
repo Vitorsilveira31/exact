@@ -1,5 +1,8 @@
 package android.content
 
-class Context {
+class ContentResolver
+
+open class Context {
     val applicationContext get() = this
+    val contentResolver = ContentResolver()
 }

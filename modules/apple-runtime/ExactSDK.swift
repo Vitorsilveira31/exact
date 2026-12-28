@@ -10,36 +10,6 @@ import ObjectiveC
   public typealias ExactPresenter = UIViewController
 #endif
 
-// Record types and fields start with a letter, so none can shadow this type
-// in a generated binding.
-public struct _ExactUnsafeInteger: LocalizedError {
-  public let message: String
-  public var errorDescription: String? { message }
-
-  @usableFromInline
-  init(_ path: [any CodingKey]) {
-    var field = ""
-    for key in path {
-      if key.intValue == nil {
-        field += (field.isEmpty ? "" : ".") + key.stringValue
-      } else {
-        field += "[]"
-      }
-    }
-    let subject = field.isEmpty ? "The module result" : "Field \(field)"
-    message =
-      "\(subject) contains an integer outside the JavaScript safe integer range. Return a decimal string instead."
-  }
-
-  @inlinable
-  public static func checked<T>(
-    _ value: T, at path: @autoclosure () -> [any CodingKey] = [], _ valid: (T) -> Bool
-  ) throws -> T {
-    guard valid(value) else { throw Self(path()) }
-    return value
-  }
-}
-
 /// A dedicated result channel. The first valid result wins. The SDK never has
 /// to infer a destination from whichever screen is currently visible.
 @MainActor
@@ -67,10 +37,15 @@ public final class ExactSDKReply<Value: Sendable> {
 /// lives in static storage.
 @MainActor
 public final class ExactSDKHost {
-  private struct Request {
+  fileprivate struct Request {
     let call: CallContext
     let live: () -> Bool
+    let wait: (() async -> Void)?
     var resolve: ((_ starting: Bool) -> ExactPresenter?)?
+    var define: ((_ term: String) -> Bool)?
+    #if !os(macOS)
+      weak var scene: UIWindowScene?
+    #endif
     var presenting = false
     var ownsPresentation: Bool { !presenting || resolve?(false) != nil }
     var module: ObjectIdentifier?
@@ -86,7 +61,7 @@ public final class ExactSDKHost {
   }
 
   private static let presenterKey = NSObject()
-  private weak var anchor: ExactNativeView?
+  private(set) weak var anchor: ExactNativeView?
 
   // Multiple sessions can share a window. Reserve the presenting surface
   // even before the SDK has installed its sheet or child controller.
@@ -104,18 +79,28 @@ public final class ExactSDKHost {
       objc_setAssociatedObject(window, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
   }
-  private var requests: [UInt64: Request] = [:]
+  #if os(macOS)
+    fileprivate var window: NSWindow? { anchor?.window }
+  #endif
+  fileprivate var requests: [UInt64: Request] = [:]
   private var slots: [String: Slot] = [:]
+  private var waiting = false
   private var closed = false
 
   public init() { self.anchor = nil }
   public init(anchor: ExactNativeView) { self.anchor = anchor }
 
   public func begin(
-    _ call: CallContext, resolve: ((Bool) -> ExactPresenter?)? = nil, live: @escaping () -> Bool
+    _ call: CallContext, wait: (() async -> Void)? = nil,
+    resolve: ((Bool) -> ExactPresenter?)? = nil, define: ((String) -> Bool)? = nil,
+    live: @escaping () -> Bool
   ) {
     guard !closed, requests[call.requestId] == nil else { return }
-    requests[call.requestId] = Request(call: call, live: live, resolve: resolve)
+    requests[call.requestId] = Request(
+      call: call, live: live, wait: wait, resolve: resolve, define: define)
+    #if !os(macOS)
+      requests[call.requestId]?.scene = pageScene
+    #endif
   }
 
   public func ownsPresentation(_ ticket: UInt64) -> Bool {
@@ -168,6 +153,16 @@ public final class ExactSDKHost {
     if let grant, !request.grants.contains(grant) {
       throw ModuleCallError.grantDenied(capability: grant)
     }
+  }
+
+  /// The press of a call can also change which screen is in front. The first call waits for that.
+  fileprivate func waitForScreen(_ call: CallContext, module: ExactModuleContext) async throws {
+    guard let wait = requests[call.requestId]?.wait else { return }
+    guard !waiting else { throw ModuleCallError.busy(resource: "presentation") }
+    waiting = true
+    defer { waiting = false }
+    await wait()
+    try require(call, module: module)
   }
 
   fileprivate func reservePresenter(_ call: CallContext) throws -> (ExactPresenter, () -> Void) {
@@ -256,20 +251,92 @@ extension ExactModuleContext {
     try await sdk(call).run(call, module: self, key: "sdk." + facility, start: start)
   }
 
+  #if os(macOS)
+    /// Show the system dictionary's entry over a word of the element that the call names, or that
+    /// was pressed. False if that element has gone or is out of sight.
+    public func define(_ call: CallContext, _ term: String) throws -> Bool {
+      try sdk(call).requests[call.requestId]?.define?(term) ?? false
+    }
+  #endif
+
   /// Present from the originating foreground scene only. The returned action
   /// dismisses the SDK screen when the engine revokes the request.
   public func present<Value: Sendable>(
     _ call: CallContext,
+    waitForDismissal: @MainActor () async -> Void = {},
     start: @MainActor (ExactPresenter, ExactSDKReply<Value>) throws -> () -> Void
   ) async throws -> Value {
     let host = try sdk(call)
+    try await host.waitForScreen(call, module: self)
     let (presenter, release) = try host.reservePresenter(call)
     defer { release() }
-    return try await host.run(call, module: self, key: "presentation") { reply in
-      try start(presenter, reply)
+    do {
+      return try await host.run(call, module: self, key: "presentation") { reply in
+        try start(presenter, reply)
+      }
+    } catch {
+      // Some SDKs confirm dismissal asynchronously after their cancellation action.
+      await waitForDismissal()
+      throw error
     }
   }
 }
+
+#if os(macOS)
+  extension ExactModuleContext {
+    /// The app's own window that shows the calling page, while the call is live. No press has to
+    /// precede it, so do not activate the app or bring the window forward.
+    public func window(_ call: CallContext) throws -> NSWindow {
+      guard let window = try sdk(call).window else {
+        throw ModuleCallError.declaredRefusal(reason: "The page has no window.")
+      }
+      return window
+    }
+  }
+#else
+  extension ExactSDKHost {
+    fileprivate var pageScene: UIWindowScene? {
+      if let scene = anchor?.window?.windowScene { return scene }
+      let page = anchor.map { sequence(first: $0 as UIResponder, next: \.next) }
+      let owner = page?.lazy.compactMap { $0 as? UIViewController }.first
+      // UIKit detaches the page under an opaque full-screen route. A presented screen has the window.
+      let shown = owner.map { sequence(first: $0, next: \.presentedViewController) }
+      return shown?.lazy.compactMap({ $0.viewIfLoaded?.window?.windowScene }).first
+    }
+  }
+
+  extension ExactModuleContext {
+    /// Run synchronously while the original scene is foreground-active and still
+    /// owns the page, including when another screen covers it as in windowScene(_:).
+    /// This grants no user activation and reserves no presenter.
+    public func withActiveScene(
+      _ call: CallContext, _ perform: @MainActor (UIWindowScene) -> Void
+    ) throws {
+      let host = try sdk(call)
+      guard let scene = host.requests[call.requestId]?.scene,
+        scene === host.pageScene, scene.activationState == .foregroundActive
+      else { return }
+      perform(scene)
+    }
+
+    /// The window scene showing the calling page, while its request is live.
+    public func windowScene(_ call: CallContext) throws -> UIWindowScene {
+      guard let scene = try sdk(call).pageScene
+      else {
+        throw ModuleCallError.declaredRefusal(reason: "The page has no window scene.")
+      }
+      return scene
+    }
+
+    /// Attach an interaction to the session that owns the call. Remove it when the stream ends.
+    public func attach(_ interaction: UIInteraction, for call: CallContext) throws {
+      guard let view = try sdk(call).anchor else {
+        throw ModuleCallError.cancelled(requestId: call.requestId)
+      }
+      view.addInteraction(interaction)
+    }
+  }
+#endif
 
 // The file provider supplies the concrete overload only for apps with a temporary file grant.
 private func closePickedFiles(_: some AnyObject) {}

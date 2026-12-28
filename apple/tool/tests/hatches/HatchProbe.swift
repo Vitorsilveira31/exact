@@ -86,7 +86,7 @@ final class Snapshot {
   }
 
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func name(_ id: UInt32) -> String? { names[id] }
+  func name(_ id: UInt32) -> String { names[id] ?? "" }
   func role(_ id: UInt32) -> SceneRole { .none }
   func inert(_ id: UInt32) -> Bool { inertNodes.contains(id) }
   func children(_ id: UInt32) -> [UInt32] { childMap[id] ?? [] }
@@ -162,7 +162,9 @@ func stringBytes(_ body: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -
 }
 
 final class DialogHost {
+  func exposesLiveText(_: UInt32) -> Bool { false }
   var controllers: [UInt32: UIViewController] = [:]
+  func banners(over _: UInt32?) -> [UInt32] { [] }
   var moving = false
   func setTestIdentifier(_ node: UInt32, _ identifier: String?) {}
   func activate(_ node: UInt32, value: String) -> Bool { false }
@@ -171,11 +173,12 @@ final class DialogHost {
 /// No keyboard opens in this harness.
 func openKeyboardMinY(in host: UIView) -> CGFloat? { nil }
 
-@MainActor func drainHapticCommands(_ view: SessionView) { view.hapticDrains += 1 }
+@MainActor func drainLinkedCommands(_ view: SessionView) { view.hapticDrains += 1 }
 
 func groupedPaint(_: SessionView, _: UInt32) -> Bool { false }
 func presentsTransforms(_: SessionView) -> Bool { true }
 func setViewportAck(_: SessionView, _: ((CFRunLoopObserver?, CFRunLoopActivity) -> Void)?) {}
+func settleLeavingField(_: SessionView, through: UInt64, next: Bool) {}
 
 func loadBundledPlan() throws -> Data { Data() }
 func exact_session_plan_flags(_ bytes: UnsafePointer<UInt8>?, _ count: Int) -> UInt32 { 16 }
@@ -297,7 +300,6 @@ final class SessionView: UIView {
   func resetRecycledButton(_ view: UIView) {}
   func resetRecycledVector(_ id: UInt32, _ view: UIView) {}
   func resetRecycledInput(_ id: UInt32, _ view: UIView) {}
-  func resetPooledLayerScope(_ layer: CALayer) {}
 
   func refuse(_ message: String) {
     failure = UILabel()
@@ -559,6 +561,7 @@ final class ReentrantInitModule: ExactModule {
     "update-frame-then-switch", "nested-apply-switch", "x-frame-switch-y",
     "frame-switch", "acc-rot", "trait-probe", "check-loss-in-end":
     return PrimaryModule.self
+  case "playback": return exactModule
   case "prompt-field":
     return PromptHatchModule.self
   case "dispose-on-frame":
@@ -686,6 +689,33 @@ struct HatchProbeMain {
       AppModuleHost.detach(from: reentOwner)
       expect(["R:destroy:inner"], "detaching surviving reentrant host destroys inner once")
     }
+  }
+
+  static func playback() {
+    let host = SessionView()
+    host.session = UnsafeMutableRawPointer(bitPattern: 0x3003)
+    let row = UIView()
+    let button = UIButton()
+    row.addSubview(button)
+    host.views[1] = row
+    host.views[2] = button
+    host.snapshot?.set(.hatch, 1, "playback\0{}")
+    for (label, glyph) in [("Play", "play.fill"), ("Pause", "pause.fill")] {
+      invalidateHatchFace(host, 1)
+      hatchFace(host, 1)
+      check(
+        row.interactions.filter { $0 is UILargeContentViewerInteraction }.count == 1, "one viewer")
+      button.accessibilityLabel = label
+      host.snapshot?.set(.hatch, 2, "playback\0{\"glyph\":\"\(glyph)\"}")
+      hatchFace(host, 2)
+      check(button.showsLargeContentViewer && button.scalesLargeContentImage, "compact button")
+      check(button.largeContentTitle == label, "current playback title")
+      check(button.largeContentImage == UIImage(systemName: glyph), "current playback symbol")
+    }
+    host.dispose()
+    check(!row.interactions.contains { $0 is UILargeContentViewerInteraction }, "viewer retired")
+    check(!button.showsLargeContentViewer, "button retired")
+    _ = takeEvents()
   }
 
   static func main() {
@@ -1410,6 +1440,7 @@ struct HatchProbeMain {
     )
     retainedTickets.removeAll()
     retainedContexts.removeAll()
+    playback()
     exit(0)
   }
 }

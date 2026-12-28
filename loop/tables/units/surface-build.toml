@@ -1,0 +1,12 @@
+check = "cargo test -p exact-apple-tool --lib surface::tests -- --ignored"
+
+gate = false
+
+package = "exact-surface-build"
+
+paths = ["apple/tool/src/build/surface.rs", "apple/tool/src/build/surface_tests.rs", "gpu/bake", "gpu/surface"]
+
+builds = "The tests compile a shader baker against temporary app crates."
+exclusive = ["build-directory"]
+
+reason = "The shared bake must use the app's Cargo patches and name a drawer that cannot compile on the build host."

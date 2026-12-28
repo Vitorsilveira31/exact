@@ -47,8 +47,7 @@ final class ImageLoadHost {
   private enum Phase { case applying, accepted, refused }
   private var phase = Phase.accepted
 
-  private static let token = NSObject()
-  private static let key = UnsafeRawPointer(Unmanaged.passUnretained(token).toOpaque())
+  private static let key = unsafeBitCast(ImageLoadHost.self, to: UnsafeRawPointer.self)
 
   private static func attached(to view: SessionView) -> ImageLoadHost? {
     objc_getAssociatedObject(view, key) as? ImageLoadHost

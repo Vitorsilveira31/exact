@@ -430,6 +430,18 @@ impl StyleValue<'_> {
         {
             return Ok(0.0);
         }
+        // A gap stores a number. Fold a calculation only when it needs no layout input.
+        if matches!(style, StyleId::RowGap | StyleId::ColumnGap)
+            && matches!(self, Self::Text(t) if t.contains('(') && calc::math_function(t).is_some())
+        {
+            return match self.dimension(style, false)? {
+                Dimension::Points(px) => Ok(px),
+                _ => Err(StyleValueError::WrongKind {
+                    style,
+                    expected: "a gap that resolves to pixels, such as calc(space.md + 1px)",
+                }),
+            };
+        }
         // @ref LLP 1043.000 §3 D1 — shape-margin is a nonnegative CSS length.
         if style == StyleId::ShapeMargin {
             let value = match self {
@@ -703,6 +715,19 @@ impl StyleValue<'_> {
                         expected: "one or two lengths in px or percentages of the box (unitless zero allowed)",
                     })
             }
+            StyleValue::Number(n) if style == StyleId::Scale && (*n as f32).is_finite() => {
+                Ok(Vec2 { x: *n as f32, y: *n as f32 })
+            }
+            StyleValue::Percent(p) if style == StyleId::Scale && p.is_finite() => {
+                let n = (*p / 100.0) as f32;
+                Ok(Vec2 { x: n, y: n })
+            }
+            StyleValue::Text(t) if style == StyleId::Scale => space::scale(t)
+                .map(|[x, y]| Vec2 { x, y })
+                .ok_or(StyleValueError::WrongKind {
+                    style,
+                    expected: "one or two numbers or percentages",
+                }),
             // `translate: -50%`: one percentage, the x's, which the
             // compiler and the runner pass as a percentage.
             StyleValue::Percent(p)
@@ -1151,4 +1176,30 @@ fn z_index_trims_only_css_whitespace() {
     );
     assert_eq!(StyleValue::Text(" Auto ".into()).auto_i32(row), Ok(None));
     assert!(StyleValue::text_unsets(" unset\t", row));
+}
+
+#[test]
+fn gaps_take_only_calculations_that_resolve_to_points() {
+    for id in [StyleId::RowGap, StyleId::ColumnGap] {
+        let mut patch = StyleProps::default();
+        for (text, px) in [("calc(3px + 1px)", 4.), ("calc(2px - 3px)", 0.)] {
+            patch
+                .set_dynamic(id, &StyleValue::Text(text.into()))
+                .unwrap();
+            assert_eq!(patch.get(id), RowValue::Number(px));
+        }
+        for text in [
+            "-1px",
+            "calc(1px + 1)",
+            "calc(10% + 2px)",
+            "calc(1vw + 3px)",
+        ] {
+            assert!(
+                patch
+                    .set_dynamic(id, &StyleValue::Text(text.into()))
+                    .is_err(),
+                "{text}"
+            );
+        }
+    }
 }

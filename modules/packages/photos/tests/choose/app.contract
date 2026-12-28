@@ -1,0 +1,14 @@
+use pickMedia, PhotoAsset from "@exact/photos"
+component App:
+  mutation photos as shape PhotoAsset[]
+  derive items = match photos { case some(list) => list, case none => [] }
+  action load:
+    send photos = pickMedia()
+  view:
+    column(padding=32, padding-top=82, gap=18):
+      button("Choose photos and videos", press=load, disabled=pending(photos), testId="pick")
+      text((pending(photos) ? "Choosing" : failed(photos) ? "No new selection" : photos == none ? "Ready" : `${items.length} selected`), testId="status")
+      for picked in items.slice(0, 3) key=picked.id:
+        text(picked.kind)
+        if picked.kind == "image":
+          image(picked.id, width=168, height=149, object-fit="contain", alt="Selected photo")

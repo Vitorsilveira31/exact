@@ -36,3 +36,14 @@ fn a_context_click_names_its_character() -> exact_apple_tool::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+#[ignore = "moves a mounted page between the window and a sheet on an owned iOS simulator"]
+fn a_mounted_page_changes_its_presentation() -> exact_apple_tool::Result<()> {
+    check_native_fixture(
+        "sheet-request",
+        "sheet_request/app.contract",
+        "testRequests",
+        include_str!("../sheet_request/Observe.swift"),
+    )
+}

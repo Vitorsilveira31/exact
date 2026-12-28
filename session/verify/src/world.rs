@@ -1,6 +1,5 @@
-//! The world the walk runs in. HTTP requests stay outstanding. Each app call (LLP 1172.005
-//! E20) is answered by the app's carrier the first time its source and arguments are asked,
-//! and that answer is reused for every later ask: one fixed world.
+//! The walk leaves HTTP requests outstanding. It caches app replies (LLP 1172.005 E20)
+//! unless the provider marks the source as stateful.
 use crate::key;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Engine, Reply, Work};
 use exact_engine_carrier::{Asked, Carrier, Heard};
@@ -103,6 +102,8 @@ impl Answers for Process {
 pub struct World {
     /// Sources of calls left pending because nothing in this world answers them.
     pub(crate) unanswered: BTreeSet<String>,
+    /// Sources that native code answers. `answers` runs only the app's own functions.
+    pub(crate) module_sources: BTreeSet<String>,
     pub(crate) accounts: std::collections::HashMap<String, Reply>,
     answers: Option<Box<dyn Answers>>,
     /// By source, arguments and, where the reply depends on it, target.
@@ -277,9 +278,7 @@ impl World {
                 work.calls.held.remove(&ticket);
                 work.calls.withheld.remove(&ticket);
             }
-            if self.answers.is_some() {
-                work.calls.cancelled.extend(cancelled);
-            }
+            work.calls.cancelled.extend(cancelled);
             let calls = engine.take_calls();
             if calls.is_empty() {
                 return Ok(());
@@ -314,14 +313,13 @@ impl World {
         Err(format!("the app's calls did not settle within {ROUNDS} rounds"))
     }
 
-    /// The reply an ordering schedule delivers. A call that waits for HTTP gets a refusal, as
-    /// a mutation's own request does.
-    pub fn arrival<C>(&mut self, call: &Call<C>, info: CapabilityInfo) -> Result<Reply, String> {
-        let refused = || {
-            let why = format!("{}: the HTTP reply is withheld", call.source);
+    /// The reply an ordering schedule delivers. A call that waits for HTTP or for native code
+    /// gets a refusal, as a mutation's own request does.
+    pub fn arrival<C>(&mut self, call: &Call<C>, info: CapabilityInfo) -> Reply {
+        self.answer(call, info).ok().flatten().unwrap_or_else(|| {
+            let why = format!("{}: the reply is withheld", call.source);
             Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, why)))
-        };
-        Ok(self.answer(call, info)?.unwrap_or_else(refused))
+        })
     }
 
     /// `None` leaves the call waiting for HTTP.
@@ -337,19 +335,21 @@ impl World {
         if let Some(reply) = self.accounts.get(&call.source) {
             return Ok(Some(reply.clone()));
         }
+        let Some(answers) =
+            self.answers.as_mut().filter(|_| !self.module_sources.contains(&call.source))
+        else {
+            self.unanswered.insert(call.source.clone());
+            return Err(format!("no provider for `{}`", call.source));
+        };
         let issued = Issued { capability, target: call.target.clone() };
-        if !cache_stateful && self.answers.as_deref().is_some_and(|a| a.stateful(&call.source)) {
-            return Ok(self.answers.as_mut().unwrap().issued(issued, &call.source, &call.args));
+        if !cache_stateful && answers.stateful(&call.source) {
+            return Ok(answers.issued(issued, &call.source, &call.args));
         }
-        let target = self.answers.as_deref().is_some_and(Answers::reads_target);
+        let target = answers.reads_target();
         let asked = (call.source.clone(), call.args.clone(), target.then(|| call.target.clone()));
         if let Some(kept) = self.kept.get(&asked) {
             return Ok(kept.clone());
         }
-        let answers = self.answers.as_mut().ok_or_else(|| {
-            self.unanswered.insert(call.source.clone());
-            format!("the app called `{}`, and this world answers no call", call.source)
-        })?;
         let reply = answers.issued(issued, &call.source, &call.args);
         self.kept.insert(asked, reply.clone());
         Ok(reply)
@@ -363,7 +363,7 @@ impl World {
             "time".into(),
             "HTTP answers (none arrives)".into(),
         ];
-        if self.answers.is_some() {
+        if !self.kept.is_empty() {
             fixed.push(format!(
                 "app call answers ({} asked once of the carrier and reused)",
                 self.kept.len()

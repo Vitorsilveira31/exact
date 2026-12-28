@@ -1,7 +1,7 @@
 //! Keep each persisted root state in a file of its own (LLP 1231.000 D4, LLP 1172.009 E3).
 use exact_core_plan::RootSettings;
 use exact_plan::{Plan, SlotsId, Value};
-use exact_plan_observe::{decode, encode, not_saved, restore, save, PERSIST_LIMIT};
+use exact_plan_observe::{decode, encode, not_saved, restore_state, save, PERSIST_LIMIT};
 use rustix::fs::{openat, renameat, unlinkat, AtFlags, Mode, OFlags};
 use std::{
     collections::BTreeMap,
@@ -96,6 +96,13 @@ impl Folder {
             format!("{name}.json"),
         )?)
     }
+
+    fn remove(&self, name: &str) -> io::Result<()> {
+        match unlinkat(&self.dir, format!("{name}.json"), AtFlags::empty()) {
+            Err(rustix::io::Errno::NOENT) => Ok(()),
+            other => Ok(other?),
+        }
+    }
 }
 
 impl Files {
@@ -123,7 +130,7 @@ impl RootSettings for Files {
         }
         let name = plan.str(slot.name);
         match self.folder()?.read(name) {
-            Ok(text) => restore(plan, slot.ty, &text),
+            Ok(text) => restore_state(plan, id, &text, |why| eprintln!("{why}")),
             Err(error) if error.kind() != ErrorKind::NotFound => {
                 eprintln!("Could not read the saved {name}: {error}");
                 None
@@ -154,6 +161,17 @@ impl RootSettings for Files {
             encode(value, &mut text);
             unsaved.insert(id.0, text);
         }
+    }
+
+    fn forget(&self, plan: &Plan, id: SlotsId, initial: &Value) {
+        let name = plan.str(plan.slot(id).name);
+        let folder = self.folder().filter(|f| f.writable);
+        if let Some(Err(e)) = folder.map(|folder| folder.remove(name)) {
+            eprintln!("Could not forget {name}: {e}");
+        }
+        let mut text = String::new();
+        encode(initial, &mut text);
+        self.unsaved.lock().unwrap().insert(id.0, text);
     }
 }
 

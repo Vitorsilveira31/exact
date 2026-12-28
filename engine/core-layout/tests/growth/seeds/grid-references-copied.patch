@@ -1,0 +1,41 @@
+# A grid dropped before it ends copies the references of its measured rows and of the
+# items it laid out into lists of their own. Refused by the step that drops it, past the
+# bound at 65,536 children.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_dropped_grid_leaves_its_lists_to_the_arena_at_65_536_children
+--- a/layout/grid/src/lib.rs
++++ b/layout/grid/src/lib.rs
+@@ -80,23 +80,8 @@ struct RowMeasured {
+
+ impl RowMeasured {
+     fn retire(rows: &mut Vec<Option<Self>>, arena: &FragmentArena) {
+-        let few = rows.len() <= 8;
+-        let mut rows = core::mem::take(rows).into_iter();
+-        if few {
+-            rows.flatten().for_each(|row| arena.release(row.id));
+-            return;
+-        }
+-        // Most of the places can be empty: a step passes over 64 of them at most.
+-        let held = arena.clone();
+-        arena.retire_values(core::iter::from_fn(move || {
+-            for _ in 0..64 {
+-                if let Some(row) = rows.next()? {
+-                    held.release(row.id);
+-                    break;
+-                }
+-            }
+-            Some(())
+-        }));
++        let rows = core::mem::take(rows).into_iter().flatten().map(|row| row.id);
++        retire_fragments(arena, rows.collect::<Vec<_>>().into_iter());
+     }
+ }
+
+@@ -199,7 +184,7 @@ impl Drop for GridFrame {
+         if self.laid_out_held_from < self.laid_out.len() {
+             let items = core::mem::take(&mut self.laid_out).into_iter();
+             let held = items.skip(self.laid_out_held_from).map(|item| item.id);
+-            retire_fragments(arena, held);
++            retire_fragments(arena, held.collect::<Vec<_>>().into_iter());
+         }
+         RowMeasured::retire(&mut self.row_measured, arena);
+         if let Some(placement) = &mut self.placement {

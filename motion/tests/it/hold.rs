@@ -388,7 +388,7 @@ fn scalar_shape_errors_cannot_replace_a_hold_or_move_the_clock() {
         .unwrap();
         let held = e.begin_hold(NODE, property, 0.1, None).unwrap().unwrap();
         e.frame();
-        let malformed = Value::new(0.5, 1.0);
+        let malformed = Value::four(0.5, 1.0, 1.0, 0.0);
         assert_eq!(
             e.begin_hold(NODE, property, 9.0, Some(malformed)),
             Err(EngineError::InvalidValueShape)

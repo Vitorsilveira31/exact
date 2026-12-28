@@ -2,7 +2,9 @@ const held=new Map,address=location.pathname+location.search,
   nav=globalThis.navigation,same=()=>nav?.currentEntry?.key===launchEntry?.key;
 let launchEntry=nav?.currentEntry,entry;
 /*work{*/const work={prepared:0,starts:0,probes:0,promoted:0,retired:0,caught:0};/*}else{*//*}work*/
+/*sent{*/function sent(){const s=document.querySelector('script[data-exact-answers]')?.dataset;return s?.exactPlan===/*plan*/&&s.exactUrl===entry?.url&&s;}/*}else{*//*}sent*/
 function start(index,source,args){
+  /*sent{*/if(sent()?.exactAnswers?.split(' ').includes(''+index))return;/*}else{*//*}sent*/
   /*work{*/work.prepared++;/*}else{*//*}work*/
   const request=formatters[source](args);
   return ()=>{
@@ -22,7 +24,7 @@ function retire(){
 (document.body.exactLaunchScript=document.currentScript).exactLaunch={/*decode*/routeRows,paramNames,routePathname,urlEncode,formatters,fetchRequest,retire,requestArgs,
   attach(){same()||retire();},
   routeURL:(url,ext)=>ext&&url===address&&entry||routeURL(url,ext),
-  /*settle{*/onSettled(cb){if(held.size)Promise.allSettled([...held.values()].map(p=>p.reply)).then(()=>cb());},/*}else{*//*}settle*/
+  /*settle{*/onSettled(cb){if(held.size/*rest{*/||sent()?.exactRest/*}else{*//*}rest*/)Promise.allSettled([...held.values()].map(p=>p.reply)).then(()=>cb());},/*}else{*//*}settle*/
   /*work{*/work,/*}else{*//*}work*/take(index,request,forced,url){
     const pending=held.get(index);
     /*work{*/work.probes++;/*}else{*//*}work*/

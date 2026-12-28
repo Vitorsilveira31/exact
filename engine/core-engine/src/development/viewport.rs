@@ -1,21 +1,80 @@
 //! The presentation work owed by an authored test without a native view.
 use super::*;
-use exact_core_plan::native_tables::scroll_edges;
-use exact_engine_api::{Touch, TouchPhase};
+use core::cmp::Ordering;
+use exact_core::style_ir::{literal::scroll_snap_type_axes, StylePropId};
+use exact_core_plan::{
+    native_tables::scroll_edges, presentation::may_drag_along, range_input, BindingKey,
+};
 use exact_plan::Value;
-
-pub(super) fn pointer_kind(phase: TouchPhase) -> EventKind {
-    match phase {
-        TouchPhase::Down => EventKind::Pointerdown,
-        TouchPhase::Move => EventKind::Pointermove,
-        TouchPhase::Up => EventKind::Pointerup,
-    }
-}
 
 #[derive(Clone, Default)]
 pub(super) struct Sizes {
     epoch: Option<u64>,
     reported: BTreeMap<Mount, [f64; 2]>,
+    /// Whether each text that listens is cut.
+    cut: BTreeMap<Mount, bool>,
+}
+
+impl DevState {
+    pub(crate) fn page_regions<const DATA: bool, const SELECT: u32>(
+        &self,
+        session: &Session<DATA, SELECT>,
+        mut slot: SlotId,
+    ) -> Option<Rc<[exact_core_plan::ReservedRegion]>> {
+        if self.regions.is_empty() {
+            return None;
+        }
+        let reader = session.reader();
+        loop {
+            let row = reader.get(slot)?;
+            if row
+                .properties
+                .string(StringProperty::NavigationKey)
+                .is_some()
+            {
+                return self
+                    .regions
+                    .get(&mount(&row, &session.style_reader()))
+                    .cloned();
+            }
+            slot = row.layout?.parent?;
+        }
+    }
+}
+
+fn reserved_region(row: &str) -> Option<exact_core_plan::ReservedRegion> {
+    let mut words = row.split_whitespace();
+    let id = words.next()?.parse().ok()?;
+    let kind = match words.next()? {
+        "division" => 0,
+        "occlusion" => 1,
+        _ => return None,
+    };
+    let active = match words.next()? {
+        "inactive" => 0,
+        "active" => 1,
+        _ => return None,
+    };
+    let mut frame = [0.; 4];
+    let mut margins = [0.; 4];
+    for point in &mut frame {
+        *point = words.next()?.parse().ok()?;
+    }
+    if words.clone().next().is_some() {
+        for point in &mut margins {
+            *point = words.next()?.parse().ok()?;
+        }
+    }
+    words
+        .next()
+        .is_none()
+        .then_some(exact_core_plan::ReservedRegion {
+            id,
+            kind,
+            active,
+            frame,
+            margins,
+        })
 }
 
 fn aligned(
@@ -46,6 +105,61 @@ fn aligned(
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
+    pub(super) fn test_reserved_regions(&mut self, target: &str, value: &str) -> Verdict {
+        let page = || {
+            let slot = self.test_target(target)?;
+            let session = self.session.as_ref()?;
+            let reader = session.reader();
+            let row = reader.get(slot)?;
+            row.layout?.parent?;
+            row.properties.string(StringProperty::NavigationKey)?;
+            Some(mount(&row, &session.style_reader()))
+        };
+        let Some(key) = page() else {
+            return Verdict::InvalidOwner;
+        };
+        let regions = match value {
+            "absent" => None,
+            "empty" => Some(Vec::new()),
+            _ => {
+                let Some(rows) = value
+                    .split(',')
+                    .map(reserved_region)
+                    .collect::<Option<Vec<_>>>()
+                else {
+                    return Verdict::AppRefused;
+                };
+                Some(rows)
+            }
+        };
+        if !regions
+            .as_deref()
+            .is_none_or(exact_core_plan::ReservedRegion::valid_list)
+        {
+            return Verdict::AppRefused;
+        }
+        if !self
+            .session
+            .as_ref()
+            .is_some_and(Session::reads_native_chain)
+        {
+            return Verdict::Idle;
+        }
+        let Some(dev) = self.inspect.dev.as_mut() else {
+            return Verdict::AppRefused;
+        };
+        if dev.regions.get(&key).map(Rc::as_ref) == regions.as_deref() {
+            return Verdict::Idle;
+        }
+        if let Some(rows) = regions {
+            dev.regions.insert(key, rows.into());
+        } else {
+            dev.regions.remove(&key);
+        }
+        self.view.status.changed(false);
+        Verdict::Accepted
+    }
+
     /// An authored engine leaves editor and window focus requests in action
     /// order. Window opens, including links, have already become intents.
     pub fn unpresented_command(&self) -> Option<&str> {
@@ -54,7 +168,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             match name.as_str() {
                 "focus" if args.is_empty() => return Some("focus()"),
                 "format" => return Some("format"),
-                method if exact_core_plan::text_method(method).is_some() => return Some(method),
+                method @ ("setSelectionRange" | "setRangeText") => return Some(method),
                 _ => {}
             }
         }
@@ -62,6 +176,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             WindowIntent::Open { .. } => Some("openWindow"),
             WindowIntent::Close { .. } => None,
         })
+    }
+
+    /// The last text that an authored test's actions put on the clipboard. No host takes it.
+    pub fn copied_text(&self) -> Option<&str> {
+        let session = self.session.as_ref().filter(|_| self.authored_test())?;
+        let copy = |name: &str| exact_core_plan::clipboard_command(&self.plan, name);
+        let (name, args) = session.commands().iter().rfind(|(name, _)| copy(name))?;
+        crate::data::clipboard_text(&self.plan, name, args)
     }
 
     /// Resize, scroll and focus handlers can mount more listeners. Settle their
@@ -80,11 +202,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     fn settle_authored(&mut self, writes: &mut Vec<Write>) -> Result<(), Verdict> {
         let mut image_rounds = 0;
+        let mut followed = Vec::new();
         // Allow even a chain that mounts one listener at each level. A cyclic
         // size binding must fail the test instead of hanging the test worker.
         for _ in 0..=exact_core::layout_seam::MAX_LAYOUT_DEPTH {
+            if self.run_close_actions(writes) {
+                continue;
+            }
             self.settle_offline_images(writes, &mut image_rounds)?;
-            self.apply_authored_offsets();
+            self.reveal_rows(&mut followed);
             if let Some(mut sizes) = self.inspect.dev.as_mut().unwrap().sizes.take() {
                 let resized = self.resize_listeners(&mut sizes, writes);
                 self.inspect.dev.as_mut().unwrap().sizes = Some(sizes);
@@ -93,18 +219,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 }
             }
             let session = self.session.as_mut().expect("open test");
-            let commands =
-                session.drain_command_overloads(|name, n| name == "scrollIntoView" && n == 4);
-            if commands.is_empty() && !self.settle_focus(writes)? {
+            let commands = session.drain_command_overloads(|name, n| {
+                name == "scrollIntoView" && n == 4 || name.starts_with(exact_plan::REVEAL_THEN)
+            });
+            if commands.is_empty()
+                && followed.is_empty()
+                && !self.settle_popovers(writes)?
+                && !self.settle_focus(writes)?
+            {
                 return Ok(());
             }
-            for (_, args) in commands {
-                self.reveal_element(&args, writes)?;
-            }
+            self.reveal_elements(commands, &mut followed, writes)?;
         }
         self.log.refused.push((
             self.recorded(),
-            refusal::Reason::Named("resize, scroll and focus handlers did not settle"),
+            refusal::Reason::Named("resize, scroll, focus and close handlers did not settle"),
         ));
         Err(Verdict::AppRefused)
     }
@@ -122,18 +251,30 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let core = session.core();
         let shown = crate::wake::Shown::new(session.open_modals().unwrap_or(&[]));
         let mut next = BTreeMap::new();
+        let mut cuts = BTreeMap::new();
         let mut changes = Vec::new();
         for (row, _) in reader.preorder(&self.view.sites.roots).flatten() {
             let id = row.id;
-            let Some(handler) = session.handler_row(id, EventKind::Resize) else {
-                continue;
-            };
-            if !self
-                .judge_wake(&reader, &shown, id)
-                .is_some_and(|r| r.eligible)
-            {
+            let handler = session.handler_row(id, EventKind::Resize);
+            let tells = session.handler(id, EventKind::Truncationchange).is_some();
+            if handler.is_none() && !tells {
                 continue;
             }
+            let displayed = self
+                .judge_wake(&reader, &shown, id)
+                .is_some_and(|r| r.eligible);
+            let target = mount(&row, &session.style_reader());
+            if tells {
+                let cut = displayed && core.layout_driver().is_some_and(|d| d.cuts_text(id));
+                cuts.insert(target, cut);
+                if sizes.cut.get(&target) != Some(&cut) {
+                    let args = vec![Value::Bool(cut)];
+                    changes.push((target, row.number, EventKind::Truncationchange, args));
+                }
+            }
+            let Some(handler) = handler.filter(|_| displayed) else {
+                continue;
+            };
             let [_, _, width, height] = row.frame().map(f64::from);
             let [t, r, b, l] = core
                 .layout_driver()
@@ -148,7 +289,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .map(|bits| f64::from(f32::from_bits(bits)));
             let w = (width - l - r - bl - br).max(0.);
             let h = (height - t - b - bt - bb).max(0.);
-            let target = mount(&row, &session.style_reader());
             let size = [w, h];
             next.insert(target, size);
             if sizes.reported.get(&target) == Some(&size) {
@@ -161,18 +301,19 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     [l, t, w, h, t, l + w, t + h, l].map(Value::Number).into(),
                 ));
             }
-            changes.push((target, row.number, args));
+            changes.push((target, row.number, EventKind::Resize, args));
         }
         sizes.epoch = Some(reader.epoch());
         sizes.reported = next;
+        sizes.cut = cuts;
         let changed = !changes.is_empty();
-        for ((id, generation), node, args) in changes {
+        for ((id, generation), node, event, args) in changes {
             // An earlier listener can remove or replace a later one.
             let session = self.session.as_ref().unwrap();
             if session.shown_target(&self.view.numbers, node, generation) != Some(id) {
                 continue;
             }
-            let verdict = self.deliver_action_args(id, EventKind::Resize, &args, writes);
+            let verdict = self.deliver_action_args(id, event, &args, writes);
             if verdict != Verdict::Accepted {
                 return Err(verdict);
             }
@@ -180,7 +321,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Ok(changed)
     }
 
-    fn reveal_element(&mut self, args: &[Value], writes: &mut Vec<Write>) -> Result<(), Verdict> {
+    /// The scrollers that a reveal moved, or `None` for a target that is not shown.
+    pub(super) fn reveal_element(
+        &mut self,
+        args: &[Value],
+        writes: &mut Vec<Write>,
+    ) -> Result<Option<Vec<SlotId>>, Verdict> {
         let [name, block, inline, _] = args else {
             return Err(Verdict::AppRefused);
         };
@@ -199,59 +345,246 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     && self.shown_mount(&reader, &shown, row.id).is_some()
             });
         let Some((row, _)) = target else {
-            return Ok(());
+            return Ok(None);
         };
-        self.reveal_mount(row.id, block, inline, writes)
+        self.reveal_mount(row.id, block, inline, writes).map(Some)
     }
 
-    /// A synthetic touch needs pointer handlers or a complete view fixture.
-    pub fn pointer_mount(&self, node: u32) -> Result<Option<u32>, Verdict> {
-        let session = self
-            .session
-            .as_ref()
-            .filter(|_| self.authored_test())
-            .ok_or(Verdict::AppRefused)?;
-        let id = session.reader().resolve(node).ok_or(Verdict::Dropped)?;
-        let mount = self.focusable_mount(id).ok_or(Verdict::Dropped)?;
-        let bound = [TouchPhase::Down, TouchPhase::Move, TouchPhase::Up]
-            .into_iter()
-            .any(|phase| session.handler(id, pointer_kind(phase)).is_some());
-        let mapped = self.view_binding(id, EventKind::Pointerdown).is_some();
-        Ok((bound || mapped).then_some(mount))
+    /// The axis along which a plain drag scrolls this box, or `None` if a finger does not scroll it.
+    pub fn test_scroll_horizontal(&self, node: u32) -> Option<bool> {
+        let (session, id) = self.mounted_node(node).filter(|_| self.authored_test())?;
+        let style = session.core().computed_style(id)?;
+        // Any other box scrolls by its `overflow`, once its content is larger.
+        if !session.core().is_scroller(id) {
+            let port = session.core().scroll_port(id)?;
+            // Layout places a row from the right edge of such a box, which its offsets do not count from.
+            let right = style.horizontal_scroll() && style.scrolls_left();
+            if right || port.horizontal_maximum.max(port.maximum) <= 0. {
+                return None;
+            }
+        }
+        // A vertical windowed list takes vertical input even when its rows scroll horizontally.
+        let windowed = SELECT & exact_core_plan::WINDOWS != 0
+            && session.observed_window_position(id).is_some();
+        let horizontal = style.horizontal_scroll() && (!windowed || session.lists_across(id));
+        let [x, y] = Self::overflow(session, id, &style);
+        let (along, across) = if horizontal { (x, y) } else { (y, x) };
+        Self::finger_scrolls(along, across).then_some(horizontal)
     }
 
-    pub(crate) fn authored_touch(&mut self, touch: Touch, writes: &mut Vec<Write>) -> Verdict {
-        let (phase, local, client) = (touch.phase, touch.offset, touch.client);
-        if self.pointer_mount(touch.node) != Ok(Some(touch.mount))
-            || !local.iter().chain(&client).all(|x| (*x as f32).is_finite())
+    /// Unless written, `overflow-y` of a scroll box is auto (3).
+    fn overflow(
+        session: &Session<DATA, SELECT>,
+        id: SlotId,
+        style: &exact_core::style_ir::ComputedStyle,
+    ) -> [u16; 2] {
+        let [x, y] = style.overflow;
+        let auto = session.core().is_scroller(id) && !style.written(StylePropId::OVERFLOW_Y);
+        [x, if auto { 3 } else { y }]
+    }
+
+    /// Whether a test's drag scrolls this node: a `scroll`, a `list` or a box whose `overflow`
+    /// scrolls.
+    pub(crate) fn test_scrolls(&self, node: u32) -> bool {
+        self.test_scroll_horizontal(node).is_some()
+    }
+
+    /// A finger scrolls auto and scroll (2). Visible (0) computes to auto unless the other
+    /// axis is visible or clip (4).
+    fn finger_scrolls(along: u16, across: u16) -> bool {
+        matches!(along, 2 | 3) || along == 0 && matches!(across, 1..=3)
+    }
+
+    /// How far a finger that moves this far drags the content, or `None` if it leaves it in place
+    /// or only a host can tell.
+    pub fn test_scroll_by(&self, node: u32, by: [f64; 2]) -> Option<[f64; 2]> {
+        let main = usize::from(!self.test_scroll_horizontal(node)?);
+        let mut by = by.map(|by| if by.is_finite() { by } else { 0. });
+        let cross = self.test_scrolls_across(node, main == 0);
+        if by[1 - main] != 0. {
+            let (session, id) = self.mounted_node(node)?;
+            if cross && session.core().computed_style(id)?.scrolls_left() {
+                return None;
+            }
+            if !cross {
+                by[1 - main] = 0.;
+            }
+        }
+        (by != [0.; 2]).then_some(by)
+    }
+
+    /// Whether a scroller has content to scroll to beside the axis `horizontal` along which it
+    /// scrolls.
+    fn test_scrolls_across(&self, node: u32, horizontal: bool) -> bool {
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let core = session.core();
+        let Some((style, port)) = core.computed_style(id).zip(core.scroll_port(id)) else {
+            return false;
+        };
+        if session.observed_window_position(id).is_some() {
+            return false;
+        }
+        let [x, y] = Self::overflow(session, id, &style);
+        let (along, across, range) = match horizontal {
+            true => (x, y, port.maximum),
+            false => (y, x, port.horizontal_maximum),
+        };
+        Self::finger_scrolls(across, along) && range > 0.
+    }
+
+    /// Whether a finger on this node touches it, and not what lies behind.
+    pub fn test_takes_finger(&self, node: u32) -> bool {
+        let Some((session, id)) = self.mounted_node(node) else {
+            return false;
+        };
+        let reader = session.reader();
+        let mut passes = false;
+        reader.ancestor(id, |slot| {
+            let style = session.core().computed_style(slot);
+            let own = style.and_then(|style| style.interactive());
+            passes = own == Some(false);
+            own.is_some()
+        });
+        !passes && self.visible_mount(id).is_some() && !self.slot_inert(&reader, id)
+    }
+
+    /// Whether this node answers a drag `by` this far that crosses it. `depth` orders it against
+    /// the box to scroll: a node outside the box only hears events.
+    pub fn test_answers_drag(&self, node: u32, by: [f64; 2], depth: Ordering) -> bool {
+        let axis = |horizontal| self.answers_drag_along(node, horizontal, depth);
+        by[0] != 0. && axis(true) || by[1] != 0. && axis(false)
+    }
+
+    fn answers_drag_along(&self, node: u32, horizontal: bool, depth: Ordering) -> bool {
+        use exact_core_plan::vocab::{NodeType, StyleId};
+        let Some((session, id)) = self.mounted_node(node) else {
+            return true;
+        };
+        let hears = |events: &[EventKind]| events.iter().any(|&e| session.handler(id, e).is_some());
+        if hears(&[
+            EventKind::Pointerdown,
+            EventKind::Pointermove,
+            EventKind::Pointerup,
+            EventKind::Pointercancel,
+            EventKind::Pan,
+            EventKind::Panrelease,
+            EventKind::Pancancel,
+            EventKind::Refresh,
+            EventKind::Scrolldragstart,
+            EventKind::Scrolldragend,
+            EventKind::Scrollsnapchange,
+        ]) || horizontal
+            && hears(&[
+                EventKind::Swipeleft,
+                EventKind::Swiperight,
+                EventKind::Historyswipe,
+            ])
         {
+            return true;
+        }
+        if depth == Ordering::Less {
+            return false;
+        }
+        // A windowed list also mounts nodes of its own, which the plan does not have.
+        let site = session.node_site(id);
+        let Some(site) = site.and_then(|site| self.plan.nodes.get(site.0 as usize)) else {
+            return false;
+        };
+        let bound = site.bindings.iter().any(|binding| {
+            let binding = self.plan.binding(binding);
+            binding.is_style(StyleId::TouchAction)
+                || [
+                    PropId::KeyboardDismissMode,
+                    PropId::ReorderFor,
+                    PropId::HeightDragFor,
+                    PropId::TransformDragFor,
+                ]
+                .iter()
+                .any(|&prop| binding.is_prop(prop))
+        });
+        let kind = NodeType::from_wire(site.node_type);
+        let takes_all = matches!(
+            kind,
+            Some(NodeType::NativeView | NodeType::Canvas | NodeType::WebView)
+        ) || horizontal && range_input(&self.plan, &site);
+        let moves = if depth == Ordering::Equal {
+            let snap = session.core().computed_style(id).map_or(0, |s| s.snap());
+            let (x, y, _) = scroll_snap_type_axes(snap);
+            x || y
+        } else {
+            self.test_scroll_horizontal(node) == Some(horizontal)
+                || self.test_scrolls_across(node, !horizontal)
+        };
+        bound || takes_all || moves || may_drag_along(&self.plan, &site, horizontal)
+    }
+
+    /// Scroll a box along both axes. Its scroll actions run once, for the two together.
+    pub(crate) fn authored_pan(
+        &mut self,
+        node: u32,
+        by: [f64; 2],
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let horizontal = self.test_scroll_horizontal(node);
+        let Some((horizontal, by)) = horizontal.zip(self.test_scroll_by(node, by)) else {
+            return Verdict::AppRefused;
+        };
+        let (session, id) = self.mounted_node(node).expect("a scroller");
+        if self.covers(id, node) {
             return Verdict::Dropped;
         }
-        let session = self.session.as_ref().unwrap();
-        let id = session.reader().resolve(touch.node).unwrap();
-        let kind = pointer_kind(phase);
-        let bound = session.handler(id, kind).is_some();
-        if let Some(verdict) = self.deliver_view_message(id, kind, Some(local), writes) {
-            return verdict;
+        let port = session.core().scroll_port(id).expect("a scroller");
+        let ([along, across], range) = match horizontal {
+            true => (by, port.maximum),
+            false => ([by[1], by[0]], port.horizontal_maximum),
+        };
+        let numbers = &mut self.view.numbers;
+        let from = numbers.crossed(id);
+        let to = (from - across).clamp(0., range);
+        if to != from {
+            numbers.cross(id, to);
+            numbers.remember_offsets(id, numbers.scroll_offset(id), f64::NAN);
+            self.view.forget_frames();
         }
-        if !bound {
-            return Verdict::Accepted;
-        }
-        let button = if phase == TouchPhase::Move { -1. } else { 0. };
-        let buttons = if phase == TouchPhase::Up { 0. } else { 1. };
-        let character = self.plan.names_character();
-        let character = character.then_some(Value::Option(None));
-        let record = crate::input::pointer_record(
-            "touch",
-            local,
-            client,
-            button,
-            buttons,
-            buttons / 2.,
-            0,
-            character,
-        );
-        self.deliver_action_args(id, kind, &[record], writes)
+        self.scroll_event(node, ScrollMotion::By(-along), writes)
+            .map_or_else(|v| v, |_| Verdict::Accepted)
+    }
+
+    /// Whether this node is in a row that a virtualized list inside another has scrolled away.
+    /// Such a list mounts every row here, but a browser mounts only those around its viewport.
+    pub(crate) fn beyond_inner_list(&self, id: SlotId) -> bool {
+        let Some(session) = self.session.as_ref().filter(|s| s.hostless_lists()) else {
+            return false;
+        };
+        let core = session.core();
+        let (mut child, mut beyond) = (id, false);
+        let around = session.reader().ancestor(id, |slot| {
+            let row = std::mem::replace(&mut child, slot);
+            let site = session.node_site(slot);
+            let list = site.is_some_and(|site| {
+                (site.0 as usize) < self.plan.nodes.len()
+                    && exact_core_plan::lists::enabled(&self.plan, site)
+            });
+            if slot == id || !list {
+                return false;
+            }
+            if beyond {
+                return true;
+            }
+            let row = core.layout_output(row);
+            if let Some((row, port)) = row.zip(core.scroll_port(slot)) {
+                let [y, height] = [row.rect.y, row.rect.height].map(|v| f64::from(v) / 64.);
+                let page = f64::from(port.height);
+                let top =
+                    y - f64::from(port.top) - Self::travel(session, &self.view.numbers, slot)[1];
+                let window = session.observed_window_position(slot);
+                beyond = window.is_none() && (top + height <= -page || top >= 2. * page);
+            }
+            false
+        });
+        around.is_some()
     }
 
     pub(crate) fn authored_reveal(&mut self, node: u32, writes: &mut Vec<Write>) -> Verdict {
@@ -276,7 +609,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         block: u8,
         inline: u8,
         writes: &mut Vec<Write>,
-    ) -> Result<(), Verdict> {
+    ) -> Result<Vec<SlotId>, Verdict> {
+        let mut moved = Vec::new();
         let session = self.session.as_ref().unwrap();
         let reader = session.reader();
         let row = reader.get(id).ok_or(Verdict::Dropped)?;
@@ -291,7 +625,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 break;
             };
             parent = layout.parent;
-            if matches!(self.view.sites.site(core, id), Some((Kind::Scroll, _))) {
+            let scroller = matches!(self.view.sites.site(core, id), Some((Kind::Scroll, _)))
+                || reader
+                    .number(id)
+                    .is_some_and(|node| self.test_scrolls(node));
+            if scroller {
                 let port = layout.scroll_port(core.layout_extended(id));
                 let [pt, pr, pb, pl] = scroll_edges(core, id, false).map(|v| f64::from(v) / 64.);
                 let horizontal = core
@@ -312,17 +650,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 else {
                     break;
                 };
+                if pos.offset != if horizontal { left } else { top } {
+                    moved.push(id);
+                }
                 // The frame is local to the document. Only the actual clamped movement
                 // of this clip changes the rectangle its parent must reveal.
                 if horizontal {
-                    x -= pos.offset;
+                    (x, y) = (x - pos.offset, y - top);
                 } else {
-                    y -= pos.offset;
+                    (x, y) = (x - left, y - pos.offset);
                 }
             }
             x += f64::from(layout.rect.x) / 64.;
             y += f64::from(layout.rect.y) / 64.;
         }
-        Ok(())
+        Ok(moved)
     }
 }

@@ -5,6 +5,11 @@ import QuartzCore
   import AppKit
   public typealias ExactNativeView = NSView
 
+  @MainActor public protocol ExactRouteHost: AnyObject {
+    func mountRoute(_ path: String?, in container: NSView, for context: ExactModuleContext) throws
+    func unmountRoutes(for context: ExactModuleContext)
+  }
+
   /// Read the encoded bytes of a displayed app file or data URL on an export gesture.
   /// Returns nil for a replaced file, a bundled asset, a symbol or a remote image.
   @MainActor
@@ -35,6 +40,13 @@ import QuartzCore
 #else
   import UIKit
   public typealias ExactNativeView = UIView
+
+  /// Claim a touch at its start to keep ancestor layout pans out of recognition.
+  /// UIKit keeps the decision when the contact crosses the view's edge.
+  @MainActor
+  public protocol ExactTouchOwner: AnyObject {
+    func claims(_ touch: UITouch) -> Bool
+  }
 
   /// Loaded modules can decorate any projected route in the session. A full projection,
   /// subtitle refresh or Dynamic Type refresh of a styled title can repeat the callback.
@@ -93,6 +105,14 @@ public final class ExactModuleContext {
   weak var services: AnyObject?
   #if os(macOS)
     public weak var displayView: NSView?
+
+    /// Mount one rooted route in an empty provider view. Passing nil releases it.
+    public func setRoute(_ path: String?, in container: ExactNativeView) throws {
+      guard active, let host = displayView as? ExactRouteHost else {
+        throw CocoaError(.featureUnsupported)
+      }
+      try host.mountRoute(path, in: container, for: self)
+    }
   #endif
   private final class DisplayTarget: NSObject {
     weak var owner: ExactModuleContext?
@@ -110,6 +130,8 @@ public final class ExactModuleContext {
   private var closed = false
   public var isLive: (@Sendable () -> Bool)?
   private var active: Bool { !closed && (isLive?() ?? true) }
+  /// The iOS host's side of `runBackgroundTask`, for a module that ran at launch.
+  public var backgroundTask: (@MainActor (String) async -> Bool)?
 
   public init() {}
 
@@ -149,8 +171,18 @@ public final class ExactModuleContext {
     return ticket
   }
 
+  /// Run the `app.ts` handler of a `background_tasks` entry with `"kind": "module"`, also while no
+  /// window is open. Return whether the handler finished in time. It is false in a module that
+  /// did not run at launch.
+  public func runBackgroundTask(_ id: String) async -> Bool {
+    await backgroundTask?(id) ?? false
+  }
+
   public func close() {
     closed = true
+    #if os(macOS)
+      (displayView as? ExactRouteHost)?.unmountRoutes(for: self)
+    #endif
     isLive = nil
     frameCallbacks.removeAll()
     displayLink?.invalidate()
@@ -239,14 +271,22 @@ public final class ExactReply {
 @MainActor
 public final class ExactNativeEvents {
   private let emit: (ExactNativeAction, String) -> Void
-  private let onIntrinsicSize: (CGSize) -> Void
+  private let onIntrinsicSize: (CGSize, CGFloat?) -> Void
 
   public init(
     emit: @escaping (ExactNativeAction, String) -> Void,
-    onIntrinsicSize: @escaping (CGSize) -> Void
+    onIntrinsicSize: @escaping (_ size: CGSize, _ firstBaseline: CGFloat?) -> Void
   ) {
     self.emit = emit
     self.onIntrinsicSize = onIntrinsicSize
+  }
+
+  /// Receives the size of each report and leaves out its first baseline.
+  public convenience init(
+    emit: @escaping (ExactNativeAction, String) -> Void,
+    onIntrinsicSize: @escaping (CGSize) -> Void
+  ) {
+    self.init(emit: emit, onIntrinsicSize: { size, _ in onIntrinsicSize(size) })
   }
 
   public func press() { emit(.activate, "") }
@@ -267,7 +307,15 @@ public final class ExactNativeEvents {
     try event(name, [JSONSerialization.jsonObject(with: payload, options: [.fragmentsAllowed])])
   }
 
-  public func intrinsicSize(_ size: CGSize) { onIntrinsicSize(size) }
+  /// The natural size of the view in points. It clears a first baseline that an earlier call gave.
+  public func intrinsicSize(_ size: CGSize) { onIntrinsicSize(size, nil) }
+
+  /// The natural size of the view and the distance in points from its top to the baseline of its
+  /// first line of text. A row with `align-items="baseline"` puts that baseline on the one of its
+  /// other text. The host ignores a report whose baseline is outside the size.
+  public func intrinsicSize(_ size: CGSize, firstBaseline: CGFloat?) {
+    onIntrinsicSize(size, firstBaseline)
+  }
 }
 
 /// Base class for an app-owned native view instance.
@@ -288,6 +336,10 @@ open class ExactNativeInstance {
     /// The host reads this again on traversal, so a module can replace its document in place.
     open var keyView: NSView? { nil }
   #else
+    /// The scroll view that drives the navigation bar when this widget fills a page.
+    /// Return the root or a descendant, such as a web view’s scroll view.
+    open var contentScrollView: UIScrollView? { view as? UIScrollView }
+
     /// UIKit can resize the container with its parent between scene layouts.
     /// The native view itself always fills the container.
     open var containerAutoresizingMask: UIView.AutoresizingMask { [] }

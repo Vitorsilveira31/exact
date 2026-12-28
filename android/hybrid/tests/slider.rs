@@ -63,8 +63,12 @@ struct Page {
 #[cfg(all(exact_native, exact_android_slider))]
 impl Page {
     fn open() -> Self {
+        Self::of(MIXER)
+    }
+
+    fn of(source: &str) -> Self {
         let mut page = Page {
-            session: boot(MIXER).unwrap(),
+            session: boot(source).unwrap(),
             scene: wire::Mirror::default(),
             now: 0,
         };
@@ -153,4 +157,45 @@ fn a_slider_has_its_touch_height_its_colour_and_its_words() {
     assert_eq!(kind, 14);
     assert_ne!(grey, 0xFFAA_3300);
     assert!(!page.send("rtl", exact_scene::NativeEvent::ControlInput, "3.0"));
+}
+
+#[cfg(all(exact_native, exact_android_slider))]
+#[test]
+fn a_slider_carries_the_parts_that_its_app_styles() {
+    let mut page = Page::of(
+        r##"component App:
+  state level = 2
+  view:
+    column:
+      input type="range" min=0 max=10 bind=level aria-label="Styled" testId="styled":
+        ::slider-track:
+          background-color="#cccccc"
+          height=6
+        ::slider-fill:
+          background-color="#00aa0080"
+        ::slider-thumb:
+          background-color="#cc0000"
+          width="20px"
+      input type="range" min=0 max=10 bind=level aria-label="Fill" testId="fill":
+        ::slider-fill:
+          background-color="#00aa00"
+      input type="range" min=0 max=10 bind=level aria-label="Plain" testId="plain"
+"##,
+    );
+    let size = |pixels: f32| Some(pixels.to_bits());
+    let styled = [
+        Some(0xFFCC_CCCC),
+        Some(0x8000_AA00),
+        Some(0xFFCC_0000),
+        size(6.),
+        size(20.),
+    ];
+    assert_eq!(page.node("styled").1.slider_parts, styled);
+    let fill = [None, Some(0xFF00_AA00), None, None, None];
+    assert_eq!(page.node("fill").1.slider_parts, fill);
+    assert_eq!(page.node("plain").1.slider_parts, [None; 5]);
+    assert!(page.send("plain", exact_scene::NativeEvent::ControlInput, "7.0"));
+    page.apply();
+    let (_, node) = page.node("styled");
+    assert_eq!((node.range.unwrap()[0], node.slider_parts), (7., styled));
 }

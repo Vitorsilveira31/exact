@@ -40,6 +40,8 @@ impl Alignment {
         self.shift = self
             .divisor
             .map_or(Z, |d| U::from_raw(free.max(Z).raw() / d));
+        // A growing item of a column reads from its layout whether its content fits.
+        debug_assert!(Z <= self.shift && self.shift <= free.max(Z));
         self.shift != Z
     }
 

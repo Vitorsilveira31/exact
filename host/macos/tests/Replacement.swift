@@ -1,14 +1,20 @@
 import AppKit
 
 typealias SceneTextAreaScroll = NSScrollView
+func dispatchAppMenuKeyEquivalent(_ host: SessionView, _ event: NSEvent) -> Bool { false }
+func handleMacChoice(_ draft: any MacTextDraft, _ command: Selector) -> Bool { false }
 
 final class SessionView {
   var changes: [String] = []
   var ends: [String] = []
+  func deliverMarked(_ field: any MacTextDraft, _ generation: UInt32, _ text: String) -> Bool {
+    true
+  }
   func compositionGeneration(_ field: any MacTextDraft) -> UInt32? { generation }
   func mounts(_ field: any MacTextDraft) -> Bool { true }
   func deliverComposition(
-    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String
+    _ field: any MacTextDraft, _ generation: UInt32, _ text: String, _ data: String,
+    heard: Bool
   ) {
     ends.append(text + "|" + data)
   }
@@ -142,6 +148,12 @@ MainActor.assumeIsolated {
   window.contentView = area
   precondition(window.makeFirstResponder(area))
   area.applyControlledValue("Draft")
+  area.setSelectedRange(NSRange(location: 3, length: 0))
+  for (value, caret) in [("> Draft", 5), ("> Draft, more", 5), ("> Dr", 4), ("Draft", 5)] {
+    area.applyControlledValue(value)
+    precondition(
+      area.selectedRange() == NSRange(location: caret, length: 0), "caret after \(value)")
+  }
   area.applyPlaceholder("Write a note", colour: nil, dark: false)
   let prompt = area.placeholderField!
   precondition(prompt.superview == nil)

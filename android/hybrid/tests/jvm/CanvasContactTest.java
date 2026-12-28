@@ -3,6 +3,7 @@ package exact.android;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import static android.view.MotionEvent.*;
 import static exact.android.SceneKt.*;
@@ -45,19 +46,127 @@ final class CanvasContactTest {
     }
 
     private int row(SceneNode port) {
-        var row = new SceneNode(5);
+        return row(port, 5, 240);
+    }
+
+    private int row(SceneNode port, int id, float y) {
+        var row = new SceneNode(id);
         row.setParentId(port.getId());
         row.setWidth(100);
         row.setHeight(32);
-        row.setY(240);
-        port.setChildren(new int[]{5});
-        scene.getNodes().put(5, row);
-        return row.getId();
+        row.setY(y);
+        port.setChildren(new int[]{id});
+        scene.getNodes().put(id, row);
+        return id;
+    }
+
+    /** A mirrored box shows its last row at the top, so a short viewport must draw that row. */
+    void mirroredRows() {
+        var box = new SceneNode(4);
+        box.setParentId(list.getId());
+        box.setWidth(400);
+        box.setHeight(1000);
+        var timing = new CanvasTiming(0, 1, 0.2f, 0, 0, 0, 0);
+        box.setMotion$main(new CanvasMotion(0, 0, 0, 0, 0, 1, null, timing, null, 0, 0, 0, null, 0, 1, null));
+        scene.getNodes().put(4, box);
+        scene.getMotionIds$main().add(4);
+        list.setChildren(new int[]{4});
+        var row = scene.getNodes().get(row(box));
+        row.setY(900);
+        row.setBgColor(0xff00ff00);
+        scene.setGesturesVersion(1);
+        canvas.syncGesturesFromScene$main();
+        canvas.gestureTransform$main(4).setScaleY(-1);
+        var draw = new android.graphics.Canvas() {
+            @Override public boolean isHardwareAccelerated() { return false; }
+        };
+        canvas.draw(draw);
+        check(draw.ops.stream().anyMatch(op -> op.color == 0xff00ff00), "missing last row " + draw.ops);
+    }
+
+    /** A mirrored editor reaches to the left of its origin, and so does what its viewport shows of it. */
+    static void mirroredEditor(ExactFieldHost.ExactEditText edit) {
+        edit.setScaleX(-2);
+        edit.setScreenLocForTest(280, 20);
+        var info = android.view.accessibility.AccessibilityNodeInfo.obtain();
+        var bounds = new android.graphics.Rect(40, 20, 280, 120);
+        info.setBoundsInScreen(bounds);
+        edit.clipAccessibilityBounds(info);
+        info.getBoundsInScreen(bounds);
+        check(bounds.equals(new android.graphics.Rect(60, 30, 260, 110)), "accessibility clip of a mirrored editor " + bounds);
     }
 
     private void glide(int target) {
-        var request = ByteBuffer.allocate(24).putInt(target).putInt(1).putInt(0).putInt(0).putInt(1).putInt(0);
-        canvas.revealRows$main(request.flip(), true);
+        reveal(true, target);
+    }
+
+    private void reveal(boolean smooth, int target) {
+        var request = ByteBuffer.allocate(24).putInt(target).putInt(1).putInt(0).putInt(0).putInt(smooth ? 1 : 0).putInt(0);
+        CanvasScrollKt.revealRows(canvas, request.flip(), true, null);
+    }
+
+    private void frame(boolean halfway) {
+        var frame = canvas.frameForTest;
+        check(frame != null, "missing scroll frame");
+        canvas.frameForTest = null;
+        ((CanvasHandoffTest.ScrollContext) canvas.getContext()).halfway = halfway;
+        frame.run();
+    }
+
+    private void at(float y, boolean moving, String why) {
+        check(list.getScrollY() == y && (canvas.frameForTest != null) == moving, why + " at " + list.getScrollY());
+    }
+
+    private void revealDuringDrag(boolean smooth) {
+        int row = row(list);
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260), "missing drag");
+        reveal(smooth, row);
+        at(40, false, "a reveal moved a dragged list");
+        check(send(ACTION_MOVE, 240) && send(ACTION_UP, 240), "missing release");
+        at(60, false, "the drag lost its offset");
+    }
+
+    private void dragCatchesReveal() {
+        glide(row(list));
+        frame(true);
+        at(120, true, "missing glide");
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260), "missing drag");
+        at(160, false, "the drag did not catch the glide");
+        send(ACTION_UP, 260);
+    }
+
+    // One scroller drives the canvas, so the first glide arrives before the second starts.
+    private void revealBesideGlide(boolean smooth, boolean replaced) {
+        list.scrollFlags = 16;
+        var sibling = addSibling();
+        int second = row(sibling, 7, 200);
+        glide(row(list));
+        frame(true);
+        at(120, true, "missing first glide");
+        if (replaced) list.setInputToken$main(null);
+        reveal(smooth, second);
+        at(replaced ? 120 : 240, smooth, "wrong end of the first glide");
+        if (smooth) frame(false);
+        check(sibling.getScrollY() == 200 && canvas.frameForTest == null, "missing second reveal " + sibling.getScrollY());
+        if (!replaced) check(reports.equals(List.of(240f)) && commits.equals(List.of(255)),
+                "the first list owes its last offset and one end " + reports + commits);
+    }
+
+    private void glideTurnsToNestedRow() {
+        var outer = scene.getNodes().get(1);
+        outer.setKind(KIND_SCROLL);
+        outer.setFlags(FLAG_SCROLLS);
+        outer.setContentHeight(1400);
+        int below = row(outer, 8, 300);
+        outer.setChildren(new int[]{3, 8});
+        list.setY(480);
+        glide(below);
+        frame(true);
+        glide(row(list));
+        at(240, true, "missing inner reveal");
+        check(outer.getScrollY() == 150, "the outer list jumped to " + outer.getScrollY());
+        frame(false);
+        check(outer.getScrollY() == 480 && canvas.frameForTest == null, "missing nested row " + outer.getScrollY());
     }
 
     private void queueFadedDrag() {
@@ -123,9 +232,34 @@ final class CanvasContactTest {
         canvas.onSceneUpdated();
     }
 
-    private void writeDuringQuietDrag(int end, boolean nativeHost, boolean hidden, boolean urgent) {
-        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260), "missing drag");
-        check(list.getScrollY() == 40 && reports.isEmpty(), "expected a quiet drag");
+    private void replacementWrite(boolean pending, boolean glide) {
+        if (pending) list.setQuietHi(30);
+        if (glide) {
+            glide(row(list));
+            check(canvas.frameForTest != null && reports.isEmpty(), "missing glide");
+        } else {
+            check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260) && list.getScrollY() == 40, "missing drag");
+            check(reports.equals(pending ? List.of(40f) : List.of()), "wrong first offset");
+        }
+        scene.setRevision(scene.getRevision() + 1);
+        list.setInputToken$main(null);
+        var write = SceneMetadataKt.readScrollRequest(scene, list, 8, ByteBuffer.allocate(4).putFloat(120).flip());
+        check(SceneMetadataKt.applyScrollBounds(list, null, write, false), "missing replacement write");
+        canvas.syncGesturesFromScene$main();
+        canvas.applyAuthoredScroll$main();
+        canvas.onSceneUpdated();
+        if (pending) {
+            canvas.onScrollReportComplete(3, false, 0, 300);
+            check(list.getQuietHi() == 30, "old reply silenced the replacement's write");
+        }
+        if (!glide) check(send(ACTION_UP, 260), "lost release");
+        check(reports.equals(pending ? List.of(40f, 120f) : List.of(120f)),
+                "the old motion erased the replacement's write " + reports);
+        canvas.onScrollReportComplete(3, false, 0, 200);
+        check(list.getQuietHi() == 200 && canvas.frameForTest == null, "replacement still in motion or missing reply");
+    }
+
+    private ByteBuffer writeOffset() {
         // A second publication can share the first revision and still carry a new write.
         canvas.applyAuthoredScroll$main();
         var delta = ByteBuffer.allocate(49).order(java.nio.ByteOrder.LITTLE_ENDIAN);
@@ -134,6 +268,38 @@ final class CanvasContactTest {
         scene.applyDelta(delta.array());
         var write = SceneMetadataKt.readScrollRequest(scene, list, 8, ByteBuffer.allocate(4).putFloat(120).flip());
         check(SceneMetadataKt.applyScrollBounds(list, null, write, false), "missing write");
+        return delta;
+    }
+
+    private void revealBesideRestoredWrite(int end, boolean nativeHost) {
+        list.setQuietHi(30);
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260) && reports.equals(List.of(40f)), "missing report");
+        var delta = writeOffset();
+        list.setQuietHi(300);
+        list.setOpacity(0);
+        publishWrite(nativeHost);
+        check(send(ACTION_MOVE, 240) && list.getScrollY() == 140, "missing hidden move");
+        scene.applyDelta(delta.array());
+        list.setOpacity(1);
+        var sibling = addSibling();
+        if (nativeHost) canvas.syncGesturesFromScene$main();
+        canvas.applyAuthoredScroll$main();
+        if (!nativeHost) canvas.syncGesturesFromScene$main();
+        glide(row(sibling));
+        canvas.onSceneUpdated();
+        check(sibling.getScrollY() == 240 && reports.size() == 1, "missing overlapping reveal");
+        canvas.onScrollReportComplete(3, true, 0, 300);
+        check(reports.equals(List.of(40f, 140f)), "the sibling displaced a restored write " + reports);
+        canvas.onScrollReportComplete(3, false, 0, 300);
+        check(reports.equals(List.of(40f, 140f, 240f)), "missing sibling report " + reports);
+        canvas.onScrollReportComplete(6, false, 0, 300);
+        check(send(end, 240) && reports.size() == 3, "repeated the restored write");
+    }
+
+    private void writeDuringQuietDrag(int end, boolean nativeHost, boolean hidden, boolean urgent) {
+        check(send(ACTION_DOWN, 316) && send(ACTION_MOVE, 260), "missing drag");
+        check(list.getScrollY() == 40 && reports.isEmpty(), "expected a quiet drag");
+        var delta = writeOffset();
         if (hidden) list.setOpacity(0);
         publishWrite(nativeHost);
         if (hidden) {
@@ -150,7 +316,7 @@ final class CanvasContactTest {
         check(send(end, hidden ? 240 : 260) && reports.size() == 1, "repeated a visible write " + reports);
     }
 
-    private void revealSibling(boolean writeFirst) {
+    private SceneNode addSibling() {
         var sibling = new SceneNode(6);
         sibling.setKind(KIND_SCROLL);
         sibling.setFlags(FLAG_SCROLLS);
@@ -161,6 +327,11 @@ final class CanvasContactTest {
         sibling.setQuietHi(300);
         scene.getNodes().put(6, sibling);
         scene.setRoots(new int[]{1, 6});
+        return sibling;
+    }
+
+    private void revealSibling(boolean writeFirst) {
+        var sibling = addSibling();
         if (writeFirst) {
             var request = SceneMetadataKt.readScrollRequest(scene, sibling, 8, ByteBuffer.allocate(4).putFloat(120).flip());
             check(SceneMetadataKt.applyScrollBounds(sibling, null, request, false), "missing authored offset");
@@ -291,7 +462,7 @@ final class CanvasContactTest {
     private void fieldDetach() {
         // The editor replays its saved hit, even if the canvas has moved since DOWN.
         var hit = new CanvasHitResult();
-        hit.include(list);
+        hit.include(list, 450f, 316f, list.getHeight());
         var down = MotionEvent.obtain(1, time += 20, ACTION_DOWN, 450, 316, 0);
         try {
             check(canvas.handleTouch$main(down, hit, 0), "field DOWN rejected");
@@ -445,6 +616,39 @@ final class CanvasContactTest {
         check(commits.size() == 2, "a scroller without a listener woke the engine " + commits);
     }
 
+    // A virtual list ends a swipe once, and its row window does not open again for the tap.
+    private static void catchPlacementFling() {
+        var t = new CanvasHandoffTest(false);
+        var sent = new ArrayList<ListReport>();
+        t.mountList(sent);
+        t.list.setQuietHi(10);
+        VelocityTracker.yForTest.put(7, -400f);
+        t.drag();
+        t.owner(ACTION_UP, 260);
+        t.expect(t.canvas.frameForTest != null, "expected a fling of the placed list");
+        t.owner(ACTION_DOWN, 220);
+        t.expect(t.canvas.frameForTest == null, "a tap did not catch the fling");
+        var epochs = sent.stream().filter(r -> r.getSequence() != null).map(ListReport::getEpoch).toList();
+        t.expect(epochs.equals(List.of(1, 1)), "stopping a fling reopened placement " + sent);
+        t.expect(sent.stream().filter(ListReport::getCompleted).count() == 1, "settled twice " + sent);
+        t.owner(ACTION_CANCEL, 220);
+    }
+
+    private static void revealStopsSwipe(boolean snap) {
+        var t = new CanvasHandoffTest();
+        if (snap) t.enableSnap();
+        else VelocityTracker.yForTest.put(7, -400f);
+        t.drag();
+        t.owner(ACTION_UP, 260);
+        var frame = t.canvas.frameForTest;
+        t.expect(frame != null, "missing swipe frame");
+        var on = new CanvasContactTest(t.canvas, t.scene, t.list, List.of(), List.of());
+        on.glide(on.row(t.list, 5, 40));
+        t.expect(t.canvas.frameForTest == null, "a reveal of a row in place left the swipe running");
+        frame.run();
+        t.settled(40);
+    }
+
     static void plain() {
         CanvasHandoffTest.contact().endsOnce();
         for (int end : new int[]{ACTION_UP, ACTION_CANCEL}) {
@@ -453,6 +657,8 @@ final class CanvasContactTest {
             CanvasHandoffTest.contact().nextDragBeforeReply(end, true);
         }
         CanvasHandoffTest.contact().replaceOuterBeforeSlop();
+        CanvasHandoffTest.contact().replacementWrite(false, false);
+        CanvasHandoffTest.contact().replacementWrite(true, false);
         CanvasHandoffTest.contact().flingDetach();
         CanvasHandoffTest.contact().fieldDetach();
     }
@@ -475,12 +681,24 @@ final class CanvasContactTest {
                 CanvasHandoffTest.contact().writeDuringQuietDrag(end, nativeHost, false, false);
                 CanvasHandoffTest.contact().writeDuringQuietDrag(end, nativeHost, true, false);
                 CanvasHandoffTest.contact().writeDuringQuietDrag(end, nativeHost, true, true);
+                CanvasHandoffTest.contact().revealBesideRestoredWrite(end, nativeHost);
             }
             CanvasHandoffTest.contact().revealBesideFadedDrag(true, end);
         }
         CanvasHandoffTest.contact().retiredGlide(false, ACTION_UP);
         CanvasHandoffTest.contact().retiredGlide(true, ACTION_CANCEL);
+        CanvasHandoffTest.contact().replacementWrite(false, true);
         CanvasHandoffTest.contact().nativeCancel();
+        CanvasHandoffTest.contact().dragCatchesReveal();
+        CanvasHandoffTest.contact().glideTurnsToNestedRow();
+        for (boolean smooth : new boolean[]{false, true}) {
+            CanvasHandoffTest.contact().revealDuringDrag(smooth);
+            CanvasHandoffTest.contact().revealBesideGlide(smooth, false);
+            CanvasHandoffTest.contact().revealBesideGlide(smooth, true);
+        }
+        catchPlacementFling();
+        revealStopsSwipe(false);
+        revealStopsSwipe(true);
         plain();
     }
 }

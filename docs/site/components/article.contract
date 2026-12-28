@@ -184,7 +184,7 @@ component Article:
             h1 class=Title flex="1 1 20rem" min-width=0:
               text page.title
             PageActions(page=page)
-          text page.description font-size="var(--text-base)"
+          text page.description text-wrap="pretty" font-size="var(--text-base)"
             line-height=1.55
             color="var(--color-text-secondary)"
             margin-top=10

@@ -1,1 +1,1 @@
-exact_linux::desktop_main!(exact_linux::desktop::run_origin(true));
+exact_linux::desktop_main!(exact_linux::desktop::run_origin::<false>(true));

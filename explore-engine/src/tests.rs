@@ -652,6 +652,9 @@ impl<const KIND: u8> Deadlines for Seed<KIND> {
     fn live_clock(&mut self, now: Box<dyn FnMut() -> f64>) -> Verdict {
         self.result(|e| e.live_clock(now), Self::verdict())
     }
+    fn present_frames(&mut self, interval_ms: f64) -> Verdict {
+        self.result(|e| e.present_frames(interval_ms), Self::verdict())
+    }
     fn deadline(&self) -> Option<Deadline> {
         if KIND >= WRONG_ARGS {
             self.0.deadline()

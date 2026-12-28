@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Study chart updates</title>
+<script type="module">
+  import {roster} from './modules/activity/web/index.mjs';
+  const element = document.body;
+  const props = {heading: 'Étude', xTitle: 'Semaine', yTitle: 'Jours', weeks: []};
+  const chart = new roster['study-chart'].view({element, props});
+  const labels = ['Jan 5', 'Jan 12', 'Jan 19'];
+  for (const values of [[2, 0, 5], [2, 0, 4]]) {
+    chart.setProps({...props, weeks: labels.map((label, i) => ({label, days: values[i]}))});
+    const tables = element.querySelectorAll('table');
+    const table = tables[0];
+    const contents = row => [...row.cells].map(cell => cell.textContent).join(',');
+    if (tables.length !== 1 || table.caption.textContent !== props.heading ||
+        contents(table.rows[0]) !== [props.xTitle, ...labels].join(',') ||
+        contents(table.rows[1]) !== [props.yTitle, ...values].join(',') ||
+        table.querySelectorAll('[aria-hidden="true"]').length !== 3) {
+      throw Error(table.outerHTML);
+    }
+  }
+  chart.destroy();
+  if (!element.querySelector('table')) element.textContent = 'Passed';
+</script>
+<body></body>

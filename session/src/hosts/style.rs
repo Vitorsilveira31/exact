@@ -32,7 +32,12 @@ impl Held {
         let refused = |r: crate::edit::Refusal| edit_refused(self.at, r.diagnostic());
         let compile = |message| refused(crate::edit::Refusal::Compile(message));
         let in_place = matches!(self.host, Launched::InPlace(_));
-        let target = crate::edit::StyleTarget::new(test_id, selected.as_ref(), expect);
+        let platform = self.host.about().platform.clone();
+        let target = crate::edit::StyleTarget {
+            platform: platform.as_deref(),
+            entry_only: platform.is_none(),
+            ..crate::edit::StyleTarget::new(test_id, selected.as_ref(), expect)
+        };
         let edit = if in_place {
             crate::edit::locate_in(dir, target, property, value, &[])
         } else {
@@ -317,7 +322,8 @@ impl Running {
             Err(diagnostic) => return Err(*diagnostic),
             Ok(other) => return Err(protocol_refusal("inspect", &other)),
         };
-        selected_site(app, selected, file, &site, Some(identity))
+        let platform = host.host.about().platform.as_deref();
+        selected_site(app, platform, selected, file, &site, Some(identity))
     }
 }
 

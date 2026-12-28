@@ -32,7 +32,7 @@ use super::swift_link::{self, SwiftFlags};
 use super::{haptics, strings, SwiftFiles};
 use crate::{selection, Failure, Result};
 use exact_plan::{
-    EventKind::{Change, Hover, Input},
+    EventKind::{Change, Hover, Input, Keyup},
     Plan,
 };
 use std::path::{Path, PathBuf};
@@ -45,6 +45,7 @@ pub struct Host {
     hooks: SwiftHooks,
     links: LinkSelection,
     command_drain: bool,
+    title_sizing: bool,
 }
 
 /// Generated source for the host's build.
@@ -63,6 +64,9 @@ pub struct Bindings {
     /// Pass these arguments to `swiftc`. They define what the declared presenters and the
     /// plan select in the SDK files, such as `FIELD_POLICY`.
     pub required_flags: Vec<String>,
+    /// Build your session archive with these `--cfg` names. They add the fields to its rows that
+    /// `required_flags` adds in C, and the two sizes have to be equal.
+    pub required_cfgs: Vec<&'static str>,
 }
 
 /// A capability of [Host]: whether the plan or another presenter needs it, whether the
@@ -98,6 +102,13 @@ macro_rules! capabilities {
 }
 
 impl Host {
+    /// Link ExactTitleSurface and its SwiftUI view for a single wrapping title.
+    /// Publish the resolved UILabel after each applied scene, including Dynamic Type changes.
+    pub fn title_sizing(mut self) -> Self {
+        self.title_sizing = true;
+        self
+    }
+
     /// Acknowledge host commands even when the initial plan has none.
     pub fn command_drain(mut self) -> Self {
         self.command_drain = true;
@@ -144,13 +155,23 @@ impl Host {
         fold_env => "Use the host's fold environment.",
         clock => "Wake the view for session deadlines.",
         alerts => "Use native alerts.",
+        apple_backdrop => "Draw the `::backdrop` of a dialog that [alerts](Self::alerts) presents. The rows of your session archive hold it when you build the archive with [Bindings::required_cfgs].",
         gestures => "Compile GestureBridge.swift. Boxes without paint receive touches through [appearance](Self::appearance). Custom haptic resources require the product builder.",
         gesture_commits => "Deliver commits through the [gesture bridge](Self::gestures).",
     }
 
     /// What the plan needs from this host, and what its presenters need from each other.
     fn needs(&self, plan: &Plan) -> Result<(impl IntoIterator<Item = Need>, Commands, SwiftFlags)> {
-        let own = Selected::default();
+        if selection::scroll_drag_end(plan) {
+            return Err(Failure::check(sharing::SCROLL_DRAG_END_REFUSAL));
+        }
+        if selection::accessibility_focus(plan) {
+            return Err(Failure::check(
+                "accessibilityfocuschange requires the iOS product builder to link the observer and receiver",
+            ));
+        }
+        let mut own = Selected::default();
+        own.config.apple_backdrop = super::scene_headers::holds_backdrops(plan, false);
         let host = &self.hooks;
         let mut sources = Vec::new();
         let mut need = swift_link::select_opt_in_hosts(
@@ -169,6 +190,11 @@ impl Host {
             .any(|node| super::bridge_events(plan, &node).next().is_some());
         let commands = sharing::select(plan, false, false, false)
             .map_err(|(_, reason)| Failure::check(reason))?;
+        if commands.show_picker {
+            return Err(Failure::check(
+                "command.showPicker requires the iOS product builder to link the native picker controls",
+            ));
+        }
         if exact_core_plan::any_command(plan, |name, _| name == "format") {
             return Err(Failure::check(
                 "command.format requires the product builder, which links the Markdown editor",
@@ -204,7 +230,7 @@ impl Host {
         need.visual_effects = selection::visual_effects(plan);
         need.test_identifiers = selection::test_identifiers(plan);
         need.row_recycle = selection::reports(plan);
-        need.alerts = dialog_commands || selection::alerts(plan);
+        need.alerts = dialog_commands || selection::alerts(plan) || host.apple_backdrop;
         need.field_keys = selection::window_keys(plan);
         need.padded_fields = selection::field_insets(plan);
         need.spaced_fields = selection::spaced_field(plan);
@@ -230,7 +256,7 @@ impl Host {
         need.appearance = need.select_appearance(plan, false, &mut sources)
             || host.select_appearance(plan, false, &mut sources);
         let (inline, text) =
-            swift_link::text_sources(&mut sources, true, need.typography, plan, false);
+            swift_link::text_sources(&mut sources, true, need.typography, plan, None);
         let presses = need.button
             || need.control_label
             || inline
@@ -250,9 +276,12 @@ impl Host {
         flags.prompt_fields = need.alerts && need.field && selection::prompt_fields(plan);
         flags.image_control_hit = need.images && selection::image_control_hit(plan);
         let drains = commands.field_drain
+            || commands.documents
             || commands.share
             || commands.open_url
-            || commands.seek
+            || commands.flash
+            || commands.player
+            || commands.key_surface
             || owner.element_scroll
             || scheme;
 
@@ -274,7 +303,7 @@ impl Host {
             material => "apple/glass/GlassHost.swift",
             box_shadow => "apple/shadow/BoxShadowHost.swift",
             transform => "apple/transform/TransformHost.swift",
-            hover => "apple/swift/Hover.swift with HOVER",
+            hover => "apple/hover/Hover.swift with HOVER",
             visual_effects => "apple/swift/NativeAppearance.swift with VISUAL_STYLE",
             test_identifiers => "apple/accessibility/TestIdentifiers.swift with TEST_IDENTIFIERS",
             scene_content => "the SceneContent view of apple/swift/App.swift",
@@ -286,6 +315,7 @@ impl Host {
             fold_env => "apple/fold/FoldHost.swift",
             clock => "apple/swift/Wake.swift with CLOCK",
             alerts => "apple/swift/Dialogs.swift with ALERTS",
+            apple_backdrop => "--cfg exact_apple_backdrop to the build of your session archive",
             gestures => "apple/swift/GestureBridge.swift",
             gesture_commits => "the commit dispatcher of the gesture bridge",
             layout_pan(need.layout_pan.is_some(), host.layout_pan.is_some()) => "apple/transform/LayoutPan.swift",
@@ -309,6 +339,7 @@ impl Host {
     /// declare, and a presenter declared without its companions. The message names each
     /// method to call and what to link with it.
     pub fn emit(mut self, plan: &Plan) -> Result<Bindings> {
+        self.hooks.select_event_fields(plan, false);
         let (needs, commands, flags) = self.needs(plan)?;
         let missing: Vec<_> = needs
             .into_iter()
@@ -322,11 +353,32 @@ impl Host {
         let hooks = &mut self.hooks;
         hooks.layout_pan = swift_hooks::layout_pan(plan).or(hooks.layout_pan);
         hooks.tap_positions = plan.uses_tap_positions();
+        // An embedded host can receive its first swipe after the seed plan.
+        hooks.gesture_cues = hooks.gestures;
+        hooks.swipe_haptics = hooks.gestures;
+        hooks.percent_knees = exact_core_plan::presentation::percent_knees(plan);
+        hooks.destructive_button = exact_core_link::plan_uses_destructive_button(plan);
         hooks.field_length = selection::field_length(plan);
+        hooks.select_typing(plan, false);
         hooks.middle_ellipsis = selection::middle_ellipsis(plan);
+        hooks.line_room = selection::line_room(plan);
+        hooks.face_options = selection::face_options(plan);
+        hooks.inset_clip = exact_core_plan::inset::inset_clip(plan);
+        hooks.accessibility_actions = exact_core_plan::accessibility_actions(plan);
+        hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
+        hooks.symbol_variants = selection::symbol_variants(plan);
+        hooks.symbol_value = hooks.images && selection::symbol_value(plan);
+        hooks.symbol_replace = hooks.images && selection::symbol_replace(plan);
+        hooks.owner.scroll_geometry = selection::geometry_scroll(plan);
+        hooks.owner.scroll_phase = exact_core_plan::geometry_scroll_phase(plan);
+        hooks.owner.status_bar_ports = swift_hooks::multiple_ports(plan);
+        hooks.owner.sibling_scrolls = swift_hooks::sibling_scrolls(plan);
+        hooks.scrolls_left = exact_core_plan::lists::scrolls_left(plan);
+        hooks.key_releases = hooks.field_keys && selection::listens(plan, Keyup);
         let carrier = CapturedInputs::CLOCK_SHOWN;
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
+        hooks.frame_timers = selection::frame_timers(plan);
         let mut bindings = Bindings {
             header: String::new(),
             swift: String::from("import UIKit\n"),
@@ -339,12 +391,30 @@ impl Host {
                     (hooks.captured_shown, "CAPTURED_SHOWN"),
                 ]))
                 .collect(),
+            required_cfgs: [
+                (commands.share_results, "exact_share_results"),
+                (commands.share_html, "exact_share_html"),
+                (hooks.destructive_button, "exact_destructive_button"),
+                (hooks.apple_backdrop, "exact_apple_backdrop"),
+                (hooks.inset_clip, "exact_inset_clip"),
+                (hooks.accessibility_actions, "exact_accessibility_actions"),
+                (selection::access_disabled(plan), "exact_access_disabled"),
+                (hooks.text_size_limit, "exact_text_size_limit"),
+                (
+                    exact_core_plan::presentation::conditional_pan(plan),
+                    "exact_layout_pan",
+                ),
+            ]
+            .into_iter()
+            .filter_map(|(selected, cfg)| selected.then_some(cfg))
+            .collect(),
             gesture_header: link_or(hooks.gestures, GESTURE_BRIDGE_C_HEADER, ""),
         };
         for (selected, flag) in [
             (hooks.images, SWIFT_IMAGES),
             (hooks.native_hints, SWIFT_NATIVE_HINTS),
             (flags.scene_admission, SWIFT_SCENE_ADMISSION),
+            (hooks.apple_backdrop, SWIFT_APPLE_BACKDROP),
         ] {
             if selected {
                 bindings.required_flags.extend(strings(flag));
@@ -353,20 +423,49 @@ impl Host {
         let header = &mut bindings.header;
         let swift = &mut bindings.swift;
         let files = &mut bindings.required_sources;
+        files.swift(self.title_sizing, "embedding/TitleSurface");
+        files.swift(self.title_sizing, "embedding/TitleFit");
+        files.swift(self.title_sizing, "swift/FittingWidth");
+        hooks.layout_sources(hooks.field, files);
         files.swift(hooks.button, "glass/ButtonConfiguration");
+        files.swift(
+            hooks.button && exact_core_plan::shrinking_titles(plan),
+            "glass/ButtonFit",
+        );
+        let prominent_glass = hooks.button && exact_core_link::plan_uses_prominent_glass(plan);
+        files.swift(prominent_glass, "glass/ButtonInk");
+        files.swift(hooks.button, "swift/BoxlessControl");
+        files.applier_sources(hooks, false);
         files.swift(hooks.alerts, "swift/AlertUpdate");
+        files.swift(selection::modal_panels(plan), "controls/ModalPanels");
+        files.swift(hooks.line_room, "fonts/LineRoom");
+        files.swift(hooks.inset_clip, "clip/InsetClip");
+        files.swift(hooks.inset_clip && hooks.button, "clip/ButtonClip");
+        files.swift(hooks.text_size_limit, "text-size/TextSizeCategory");
+        files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
+        files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);
         }
         hooks.gesture_companions(plan, false, files);
+        files.element_actions();
         let scroll_policy = hooks.gestures || hooks.layout_pan.is_some() || flags.back_guards;
         files.swift(scroll_policy, "swift/GestureScroll");
         self.links.native = hooks.native_hints;
         carrier.emit(header, swift, self.links);
+        super::text_size_limit::emit(hooks, false, header, swift);
 
         let submit = selection::field_submit(plan);
         let separator = selection::separator_keys(plan);
-        files.swift(separator, "swift/Separator");
+        files.swift(separator, "accessibility/Separator");
+        let key_surface = selection::key_box(plan);
+        files.swift(key_surface, "keyboard/KeySurface");
+        files.focus(key_surface);
+        if separator {
+            *swift += selection::separator_base(key_surface);
+        }
+        let disclosures = selection::disclosures(plan);
+        files.disclosure(disclosures, hooks.field || key_surface);
         let keys = selection::window_keys(plan) || separator;
         let receiver = hooks.gesture_commits || hooks.layout_pan.is_some();
         let receivers = [flags.field_policy, submit, keys, hooks.hover, receiver];
@@ -379,22 +478,36 @@ impl Host {
             swift_hooks::measurement(true).1,
             false,
         );
+        hooks.select_paste(plan, false, files);
         hooks.emit(swift);
         let commands = Commands {
             field_drain: hooks.field,
             // The declared drain links even before the plan has a command.
-            seek: self.command_drain,
+            player: self.command_drain,
             ..commands
         };
+        let answers = commands.reveal_results
+            || commands.selection_results
+            || commands.text_ranges
+            || commands.share_results;
         sharing::emit(Some(carrier), commands, files, header, swift);
         let composition =
             hooks.field && captured_inputs::add_composition_sources(files, plan, false);
-        let native = receiver || keys || hooks.hover || hooks.alerts || composition;
+        let native = hooks.press_detail
+            || receiver
+            || keys
+            || hooks.hover
+            || hooks.alerts
+            || composition
+            || answers
+            || hooks.paste;
         captured_inputs::add_event_sources(files, plan, hooks.field, false, native);
         if hooks.field {
             files.swift(hooks.field_length, "controls/FieldLength");
             let refuses = hooks.field_length || selection::field_refuses(plan);
             files.swift(refuses, "controls/FieldPaste");
+            files.swift(refuses, "controls/FieldLimit");
+            files.swift(selection::field_graphemes(plan), "controls/FieldGraphemes");
             let fields = FieldEntries {
                 selected: Some(carrier),
                 submit,

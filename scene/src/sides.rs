@@ -4,6 +4,7 @@
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
 use crate::*;
+use exact_sort::SmallSort;
 
 pub(crate) fn range<T>(table: &[T], offset: u32, count: u32) -> Refused<&[T]> {
     let start = offset as usize;
@@ -145,7 +146,7 @@ impl Runs {
             return Self::from_sorted(ids);
         }
         let mut sorted: Vec<_> = ids.collect();
-        sorted.sort_unstable();
+        sorted.small_sort();
         Self::from_sorted(sorted)
     }
 
@@ -689,8 +690,9 @@ impl Sides {
         struct Remove<'a>(&'a mut Sides, Removal);
         impl Visit for Remove<'_> {
             fn side<R: Side>(&mut self) {
-                if self.1.table == R::TABLE as u32
-                    || (self.1.table == Table::Node as u32 && R::BY_NODE)
+                if (self.1.table == R::TABLE as u32
+                    || (self.1.table == Table::Node as u32 && R::BY_NODE))
+                    && !R::unused(self.0)
                 {
                     R::of_mut(self.0).remove(&self.1.key);
                 }
@@ -705,10 +707,10 @@ impl Sides {
         struct Merge<'a>(&'a mut Sides, Sides);
         impl Visit for Merge<'_> {
             fn side<R: Side>(&mut self) {
-                let rows = R::of_mut(&mut self.1);
-                if rows.is_empty() {
+                if R::of(&self.1).is_empty() {
                     return;
                 }
+                let rows = R::of_mut(&mut self.1);
                 let held = R::of_mut(self.0);
                 if held.is_empty()
                     || (every_frame::<R>()
@@ -761,7 +763,7 @@ impl Sides {
         }
         impl Visit for Changed<'_> {
             fn side<R: Side>(&mut self) {
-                if !R::BY_NODE {
+                if !R::BY_NODE || (R::unused(self.held) && R::unused(self.now)) {
                     return;
                 }
                 let (held_map, now_map) = (R::of(self.held), R::of_mut(self.now));
@@ -832,7 +834,7 @@ impl Sides {
         }
         impl Visit for Retire<'_> {
             fn side<R: Side>(&mut self) {
-                if !R::BY_NODE {
+                if !R::BY_NODE || R::unused(self.sides) {
                     return;
                 }
                 let held = R::of_mut(self.sides);
@@ -863,7 +865,7 @@ impl Sides {
 impl Pass<'_> {
     #[inline(always)]
     fn table<R: Side>(&mut self, commit: bool) {
-        let (held, incoming, table) = (R::of_mut(self.held), R::rows(self.revision), R::TABLE);
+        let (incoming, table) = (R::rows(self.revision), R::TABLE);
         if !cfg!(exact_text_root) && self.removal_mask & Header::table_bit(table as u32) != 0 {
             for r in self.removals.iter().filter(|r| r.table == table as u32) {
                 #[cfg(any(test, exact_canvas_measure))]
@@ -871,8 +873,8 @@ impl Pass<'_> {
                     *self.touched += 1;
                 }
                 if commit {
-                    held.remove(&r.key);
-                } else if !held.contains_key(&r.key)
+                    R::of_mut(self.held).remove(&r.key);
+                } else if !R::of(self.held).contains_key(&r.key)
                     || (R::BY_NODE && self.gone.contains(r.key as u32))
                 {
                     return self.result = Err(refusal(table, r.key, true));
@@ -887,7 +889,8 @@ impl Pass<'_> {
             {
                 *self.touched += incoming.len();
             }
-            Texts { utf8: &self.revision.utf8, validated: self.utf8_str }.put(held, incoming);
+            Texts { utf8: &self.revision.utf8, validated: self.utf8_str }
+                .put(R::of_mut(self.held), incoming);
         } else if R::BY_NODE && !incoming.is_empty() {
             let mut missing = None::<u64>;
             for row in incoming {

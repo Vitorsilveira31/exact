@@ -223,10 +223,11 @@ fn seeded_glyph_check_follows_bitmap_whitespace_processing() {
 }
 
 #[test]
-fn seeded_templates_cannot_read_unavailable_geometry_or_time() {
+fn seeded_templates_cannot_read_unavailable_geometry_language_or_time() {
     for (expression, reason) in [
         ("measure(\"tile\").width", "measure"),
         ("frame(\"tile\").width", "frame()"),
+        ("langOf(\"tile\").length", "langOf()"),
         ("performanceNow()", "performanceNow"),
     ] {
         let source = format!(

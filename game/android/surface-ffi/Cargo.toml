@@ -6,6 +6,10 @@ license.workspace = true
 description = "Audited unsafe Android JNI and ANativeWindow helpers shared by standalone and per-app libexact_surface.so crates (LLP 1225.001 D2)"
 publish = false
 
+# The library of an app's own surfaces (LLP 1009).
+[features]
+surfaces = ["exact-game-android/surfaces"]
+
 [target.'cfg(target_os = "android")'.dependencies]
 exact-android-shell = { path = "../../../android/shell" }
 exact-game-android = { path = ".." }

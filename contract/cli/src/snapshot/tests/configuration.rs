@@ -118,8 +118,22 @@ fn a_configuration_is_read_fills_its_defaults_and_refuses_with_an_edit() {
         ),
         (
             row(
-                json!({"name":"rows","type":"entity","title":"Rows","values":[{"value":"a","title":"A"}]}),
+                json!({"name":"rows","type":"entity","title":"Rows","entity":"city","values":[{"value":"a","title":"A"}]}),
             ),
+            "parameters[0].values does not go with this `type`",
+        ),
+        (
+            row(
+                json!({"name":"rows","type":"enum","title":"Rows","entity":"city","values":[{"value":"a","title":"A"}]}),
+            ),
+            "parameters[0].entity does not go with this `type`",
+        ),
+        (
+            row(json!({"name":"city","type":"entity","title":"City"})),
+            "parameters[0].entity must name a kind",
+        ),
+        (
+            row(json!({"name":"rows","type":"list","title":"Rows"})),
             "parameters[0].type must be `enum`",
         ),
         (
@@ -217,4 +231,133 @@ fn a_configuration_is_read_fills_its_defaults_and_refuses_with_an_edit() {
         errors.iter().any(|e| e.id == "snapshot-props-name"),
         "{errors:?}"
     );
+}
+
+fn weather(entities: serde_json::Value, offered: &[(&str, &str)]) -> Manifest {
+    let row = |(name, kind): &(&str, &str)| json!({"name":name,"type":"entity","title":"Row","entity":kind});
+    let parameters: Vec<_> = offered.iter().map(row).collect();
+    Manifest {
+        json: json!({"intents":{"entities":entities},
+            "widgets":[{"kind":"card","families":["systemSmall"],"component":"Card","props":"Props",
+                "refresh":"refreshCard","preview":{"title":"Preview"},
+                "configuration":{"title":"Card","parameters":parameters}}]}),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_rows_of_a_kind_are_listed_within_the_one_before_it() {
+    let country = json!({"title":"Country","rows":"countries"});
+    let city = json!({"title":"City","rows":"cities","within":"country","search":false});
+    for entity in [json!({"within":"absent"}), json!({"within":"unused"})] {
+        let mut manifest = weather(
+            json!({"country":country,"unused":entity}),
+            &[("land", "country")],
+        );
+        manifest.json["intents"]["entities"]["unused"]["title"] = "Unused".into();
+        assert!(manifest.widgets().unwrap_err().contains("unused.within"));
+    }
+    let both = json!({"country":country,"city":city,"tag":{"title":"Tag"}});
+    let land = ("land", "country");
+    let town = ("town", "city");
+    for offered in [&[land, town][..], &[town], &[land]] {
+        let manifest = weather(both.clone(), offered);
+        let kinds = manifest.entity_kinds(&manifest.widgets().unwrap()).unwrap();
+        assert_eq!(kinds.len(), offered.len(), "only what a widget offers");
+        assert!(kinds.iter().all(|kind| kind.title != "Tag"));
+    }
+    let alone =
+        |kind: &str, row: serde_json::Value| json!({"country":country,"city":city,kind:row});
+    for (entities, offered, edit) in [
+        (
+            json!({}),
+            &[land][..],
+            "intents.entities.country needs a `title` and `rows`",
+        ),
+        (
+            both.clone(),
+            &[("tag", "tag")],
+            "intents.entities.tag needs",
+        ),
+        (
+            alone("City", json!({"title":"Other","rows":"other"})),
+            &[town, ("other", "City")],
+            "repeats city; give each entity a unique kind",
+        ),
+        (json!({"city":city}), &[town], "within names `country`"),
+        (
+            alone(
+                "country",
+                json!({"title":"Country","rows":"countries","within":"city"}),
+            ),
+            &[town],
+            "intents.entities.city.within leads back to itself",
+        ),
+        (
+            alone(
+                "city",
+                json!({"title":"City","rows":"cities","within":"city"}),
+            ),
+            &[town],
+            "intents.entities.city.within leads back to itself",
+        ),
+        (
+            both.clone(),
+            &[town, land],
+            "put the only parameter of that kind before it",
+        ),
+        (
+            both.clone(),
+            &[land, ("other", "country"), town],
+            "put the only parameter of that kind before it",
+        ),
+    ] {
+        let error = weather(entities, offered).widgets().unwrap_err();
+        assert!(error.contains(edit), "{offered:?}: {error}");
+    }
+}
+
+#[test]
+fn a_component_reads_the_chosen_row_as_a_string_or_none() {
+    let entities = json!({"city":{"title":"City","rows":"cities"}});
+    let widget = weather(entities, &[("city", "city")]);
+    let widget = widget.widgets().unwrap().remove(0);
+    let read = |ty: &str, view: &str| {
+        let shape = format!("type Choice = {{\n  city: {ty},\n}}");
+        let members = "  inject:\n    snapshot_configuration: Choice\n";
+        compile(&source(view, &shape, members), &widget)
+    };
+    let plan = read("string?", "    text (snapshot_configuration.city ?? title)").unwrap();
+    let slot = plan.slots.iter();
+    let slot = slot.filter(|slot| plan.str(slot.name) == CONFIGURATION_SLOT);
+    let shape = plan.type_(slot.last().unwrap().ty);
+    let city = plan.field(shape.fields.iter().next().unwrap());
+    let kind = |ty| plan.type_(ty).kind;
+    assert_eq!(kind(city.ty), exact_plan::TypeKind::Option);
+    let text = plan.type_(city.ty).elem.unwrap();
+    assert_eq!(kind(text), exact_plan::TypeKind::String);
+    let errors = read("string", "    text snapshot_configuration.city").unwrap_err();
+    let edit = "declare `Choice.city` as `string?`";
+    assert!(
+        errors.iter().any(|e| e.message.contains(edit)),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn widget_rows_stay_out_of_search() {
+    let app = TempDir::new();
+    let mut manifest = weather(
+        json!({"city":{"title":"City","rows":"cities","search":false}}),
+        &[("city", "city")],
+    )
+    .json;
+    manifest["app"] = json!({"id":"org.example.weather","name":"Weather"});
+    let file = app.0.join("app.json");
+    std::fs::write(&file, manifest.to_string()).unwrap();
+    Manifest::read(&app.0).unwrap();
+    manifest["intents"]["entities"]["city"]["search"] = true.into();
+    std::fs::write(file, manifest.to_string()).unwrap();
+    let error = Manifest::read(&app.0).unwrap_err();
+    assert!(error.contains("search"), "{error}");
 }

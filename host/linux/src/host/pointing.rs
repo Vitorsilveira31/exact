@@ -72,10 +72,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
         let before = std::mem::replace(&mut self.pointing.over, over.clone());
         for &node in before.iter().rev().filter(|n| !over.contains(n)) {
-            self.hover(node, false)?;
+            self.hover(node, None)?;
         }
         for &node in over.iter().filter(|n| !before.contains(n)) {
-            self.hover(node, true)?;
+            if let Some(control) = self
+                .presented()
+                .and_then(|f| f.hovers.iter().find(|c| c.node == node))
+            {
+                let r = control.rect;
+                self.hover(node, Some([r.x, r.y, r.w, r.h].map(|n| n as f32)))?;
+            }
         }
         Ok(())
     }
@@ -90,6 +96,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         match self.hit(x, y).filter(|&n| self.enabled(n)) {
             Some(n) if self.editable(n) => Cursor::Text,
             Some(n)
+                if self.text_action(n)
+                    && self.kind(n) == Some(Kind::Text)
+                    && self.snapshot.parent(n).and_then(|p| self.kind(p)) == Some(Kind::Text) =>
+            {
+                Cursor::Link
+            }
+            Some(n)
                 if self
                     .companion
                     .nodes
@@ -102,7 +115,15 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
     }
 
-    fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
+    /// The button or link under the pointer.
+    #[cfg(feature = "hints")]
+    pub fn pointed(&self) -> Option<u32> {
+        let (x, y) = self.pointing.at.filter(|_| self.pointing.grip.is_none())?;
+        let free = self.bar_at(x, y).is_none();
+        self.hit(x, y).filter(|_| free)
+    }
+
+    pub(super) fn bar_at(&self, x: f32, y: f32) -> Option<(u32, Axis, crate::bars::Bar)> {
         let (px, py) = (x.floor() as i32, y.floor() as i32);
         let under = self.ports_at(px, py);
         let top = under.clone().next_back()?.node;
@@ -145,17 +166,33 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         true
     }
 
+    /// Whether the pointer holds a scroll bar.
+    #[cfg(feature = "pointer-events")]
+    pub(super) fn gripping(&self) -> bool {
+        self.pointing.grip.is_some()
+    }
+
     /// A released bar rests on a snap position, when its scroller has some.
     pub(super) fn release_bar(&mut self) -> bool {
-        let Some((node, axis, _)) = self.pointing.grip.take() else {
-            return false;
-        };
+        let held = self.pointing.grip.take();
+        held.map(|(node, axis, _)| self.rest(node, axis)).is_some()
+    }
+
+    /// Move a pane to a place, and rest on the nearest snap position as a released bar does.
+    pub fn seek(&mut self, node: u32, axis: Axis, wanted: f32) {
+        self.place(node, axis, wanted);
+        // A list mounts the rows around another place later, and their stops with them.
+        if !self.engine.holds_window(node) {
+            self.rest(node, axis);
+        }
+    }
+
+    fn rest(&mut self, node: u32, axis: Axis) {
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
         if let Some((from, most, page)) = self.extent(node, axis).filter(|_| !stops.is_empty()) {
             let rest = stops.destination(from.into(), page.into(), (most + page).into());
             self.place(node, axis, rest as f32);
         }
-        true
     }
 
     fn drag_bar(&mut self, node: u32, axis: Axis, (x, y): (f32, f32), grip: f32) {
@@ -188,9 +225,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         }
     }
 
-    /// The offset, the furthest offset and the length of the port on one axis. The offset can
-    /// be past the furthest one since the content or the port changed.
-    fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
+    /// The displayed offset, maximum offset and length of the port on one axis.
+    pub fn extent(&self, node: u32, axis: Axis) -> Option<(f32, f32, f32)> {
         let (clip, most) = self.port(node)?;
         Some(match axis {
             Axis::Down => (self.offset(node).min(most), most, clip.height),
@@ -210,13 +246,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             return None;
         }
         let stops = &stops(&self.snapshot, &self.companion, node)[axis as usize];
-        match stops.is_empty() {
-            true => Some(wanted),
-            false => stops.step(from, wanted, page.into(), (most + page).into()),
+        if stops.is_empty() {
+            return Some(wanted);
         }
+        let next = stops.step(from, wanted, page.into(), (most + page).into());
+        // A list that holds only the rows near its port may not know the next stop.
+        next.or_else(|| self.engine.holds_window(node).then_some(wanted))
     }
 
-    fn travel(&mut self, node: u32, axis: Axis, by: f32) {
+    /// Move one pane by a distance, respecting its snap positions.
+    pub fn travel(&mut self, node: u32, axis: Axis, by: f32) {
         if let Some(wanted) = self.destination(node, axis, by) {
             self.place(node, axis, wanted);
         }

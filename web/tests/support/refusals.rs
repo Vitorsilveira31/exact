@@ -740,11 +740,7 @@ pub struct Difference {
     pub cases: &'static [&'static str],
     pub sentence: &'static str,
 }
-pub const DIFFERENCES: &[Difference] = &[Difference {
-    class: "shape-message",
-    cases: &["mutation-wrong-shape"],
-    sentence: "A mutation page says `expected string, got number`; the engine says `expected a string, got a number`; the wording costs 34 Brotli bytes on saves.",
-}];
+pub const DIFFERENCES: &[Difference] = &[];
 pub fn awaited(case: &str) -> Option<&'static Difference> {
     DIFFERENCES.iter().find(|d| d.cases.contains(&case))
 }

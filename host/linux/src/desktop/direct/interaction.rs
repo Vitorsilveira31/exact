@@ -75,6 +75,7 @@ pub(super) struct Editor {
     pub session: u64,
     pub sent: u64,
     pub value: String,
+    pub limit: Option<u32>,
     pub cursor: usize,
     pub anchor: usize,
     pub scroll: std::cell::Cell<i32>,
@@ -86,6 +87,12 @@ pub(super) struct Editor {
 }
 
 impl Editor {
+    /// Keep the text and its undo while another control has the focus.
+    fn leave(&mut self) {
+        self.history.typing = false;
+        self.compose = Default::default();
+        self.mark = None;
+    }
     pub(super) fn select(&mut self, anchor: usize, cursor: usize) -> bool {
         let changed = (self.anchor, self.cursor) != (anchor, cursor);
         self.compose.cancel();
@@ -216,6 +223,9 @@ impl Model {
             .retain(|t, _| controls.iter().any(|c| c.target == *t && c.port.is_some()));
         let available = |target| controls.iter().find(|c| c.target == target && c.enabled);
         self.drafts.retain(|t, e| {
+            if self.frame.folded.contains_key(&t.node) {
+                return true;
+            }
             let saved = (e.target, e.value.as_str());
             let pending = self.frame.edit < e.sent;
             (e.history.retained()
@@ -227,6 +237,7 @@ impl Model {
         self.suspended = self.suspended.filter(|t| self.drafts.contains_key(t));
         if let Some(edit) = self.editor.as_mut() {
             if let Some(c) = available(edit.target) {
+                edit.limit = c.meta.maxlength();
                 if self.frame.edit >= edit.sent && c.title != edit.value {
                     edit.compose.cancel();
                     edit.mark = None;
@@ -236,8 +247,14 @@ impl Model {
                     edit.cursor = c.title.len();
                     edit.anchor = edit.cursor;
                 }
-            } else {
-                self.editor = None;
+            } else if let Some(mut edit) = self.editor.take() {
+                if self.frame.folded.contains_key(&edit.target.node) {
+                    let _ = self
+                        .input
+                        .send(Action::Editor(edit.target, edit.session, false, None));
+                    edit.leave();
+                    self.drafts.insert(edit.target, edit);
+                }
             }
         }
         let retained = |hit: &Hit| match hit {
@@ -257,19 +274,34 @@ impl Model {
                         && c.enabled
                         && (c.target == t || c.kind != Kind::Field)
                 })
+                .or_else(|| {
+                    // Content that closes gives the focus to the button that opens it again.
+                    let opener = self.frame.folded.get(&t.node)?;
+                    controls
+                        .iter()
+                        .find(|c| c.target.node == *opener && c.enabled)
+                })
                 .map(|c| Hit::Control(c.target)),
             hit => Some(hit).filter(retained),
         });
         for c in controls {
             let Some(port) = &c.port else { continue };
             let top = self.offsets.entry(c.target).or_default();
-            *top = top.clamp(0., (port.extent.1 - c.rect.h).max(0) as f64);
+
             let previous = old
                 .controls
                 .iter()
                 .find(|prev| prev.target == c.target)
-                .and_then(|c| c.port.as_ref()?.program.as_ref());
-            if let Some(previous) = previous {
+                .and_then(|c| c.port.as_ref());
+            if let Some(corrected) = crate::host::scroll::corrected_top(
+                previous.and_then(|p| p.rows.as_ref()).map(|r| r.shift),
+                port.rows.as_ref().map(|r| r.shift),
+                *top,
+            ) {
+                *top = corrected;
+            }
+            *top = top.clamp(0., (port.extent.1 - c.rect.h).max(0) as f64);
+            if let Some(previous) = previous.and_then(|p| p.program.as_ref()) {
                 if port
                     .program
                     .as_ref()
@@ -318,9 +350,11 @@ impl Model {
     fn hold_page(&mut self) {
         let (w, h) = (self.viewport.0 as i32, self.viewport.1 as i32);
         let free = |p: &&Placed| {
-            self.lineage(p).skip(1).all(|p| {
-                let c = &self.frame.controls[p.index];
-                c.port.is_none() && c.inner.as_ref().is_none_or(|i| i.clip.is_none())
+            self.lineage(p).all(|ancestor| {
+                let c = &self.frame.controls[ancestor.index];
+                !c.pinned
+                    && (ancestor.index == p.index
+                        || c.port.is_none() && c.inner.as_ref().is_none_or(|i| i.clip.is_none()))
             })
         };
         let bottoms = self.placed.iter().filter(free);
@@ -331,8 +365,10 @@ impl Model {
             root.port = Some(worker::Port {
                 extent: (w, bottom),
                 hide_bars: false,
+                leftward: false,
                 joins_press: false,
                 quiet: None,
+                across: false,
                 rows: None,
                 program: None,
                 snap: Default::default(),
@@ -355,6 +391,13 @@ impl Model {
                 continue;
             };
             let (target, takes_focus) = (c.target, c.enabled && c.interactive());
+            // Pages scroll down only.
+            if let Aimed::ScrollBy([_, y]) = aim {
+                self.stop_fling(target);
+                let to = self.offsets.get(&target).copied().unwrap_or(0.);
+                self.scroll_to(target, to + f64::from(f32::from_bits(y)));
+                continue;
+            }
             if takes_focus && matches!(aim, Aimed::Focus) {
                 self.focus(Some(Hit::Control(target)));
             }
@@ -403,6 +446,10 @@ impl Model {
                 let parent: &Placed = &self.placed[at];
                 let owner = &self.frame.controls[parent.index];
                 origin = (parent.rect.x, parent.rect.y - parent.top);
+                // This display does not scroll sideways. Such content starts at its right end.
+                if let Some(port) = owner.port.as_ref().filter(|port| port.leftward) {
+                    origin.0 -= (port.extent.0 - owner.rect.w).max(0);
+                }
                 (within, round) = (parent.within, parent.round);
                 let edges = owner.inner.as_ref().and_then(|i| i.clip);
                 if let Some(edges) = edges.or(owner.port.as_ref().map(|_| [0; 4])) {
@@ -445,7 +492,12 @@ impl Model {
     fn shown_top(&self, c: &Control) -> i32 {
         let Some(port) = &c.port else { return 0 };
         let top = self.top(c.target);
-        match port.rows.filter(|_| port.program.is_none()) {
+        match port
+            .rows
+            .as_ref()
+            .filter(|_| port.program.is_none())
+            .map(|rows| rows.bounds)
+        {
             Some((first, last)) => top.clamp(first, last.saturating_sub(c.rect.h).max(first)),
             None => top,
         }
@@ -519,6 +571,19 @@ impl Model {
             }
         }
     }
+    pub(super) fn copy_selection(&self) -> Option<String> {
+        let s = self.selection?;
+        let c = self.frame.controls.iter().find(|c| c.target == s.target)?;
+        let (a, b) = s.ordered();
+        self.selected_text()?;
+        Some(inline::copy(
+            &c.title,
+            a..b,
+            inline::parts(c)
+                .into_iter()
+                .flat_map(|p| p.spaces.iter().map(|p| p.space.byte)),
+        ))
+    }
     pub(super) fn selected_text(&self) -> Option<&str> {
         let s = self.selection?;
         let c = self.frame.controls.iter().find(|c| c.target == s.target)?;
@@ -563,6 +628,14 @@ impl Model {
                 let _ = self.input.send(Action::Scroll(owner, pos));
             }
         }
+    }
+    /// A held key opens or closes a section once.
+    fn discloses(&self, hit: Hit) -> bool {
+        use exact_scene::state::{COLLAPSED, EXPANDED};
+        self.frame
+            .controls
+            .iter()
+            .any(|c| hit == Hit::Control(c.target) && c.state & (EXPANDED | COLLAPSED) != 0)
     }
     pub fn activate(&mut self, hit: Hit) {
         self.clicks = Default::default();
@@ -618,14 +691,14 @@ impl Model {
             return;
         }
         if let Some(mut e) = self.editor.take() {
-            let _ = self.input.send(Action::Editor(e.target, e.session, false));
+            let _ = self
+                .input
+                .send(Action::Editor(e.target, e.session, false, None));
             // Tab can return before the worker has seen the preceding keystroke.
             if e.history.retained()
                 || keep_draft(e.sent, self.frame.edit, self.suspended == Some(e.target))
             {
-                e.history.typing = false;
-                e.compose = Default::default();
-                e.mark = None;
+                e.leave();
                 self.drafts.insert(e.target, e);
             }
         }
@@ -639,9 +712,10 @@ impl Model {
             return;
         };
         self.serial += 1;
-        let _ = self.input.send(Action::Editor(t, self.serial, true));
+        let _ = self.input.send(Action::Editor(t, self.serial, true, None));
         if let Some(mut saved) = self.drafts.remove(&t) {
             saved.session = self.serial;
+            saved.limit = c.meta.maxlength();
             if self.suspended != Some(t) {
                 let end = saved.value.len();
                 saved.select(end, end);
@@ -658,6 +732,7 @@ impl Model {
             anchor: c.title.len(),
             scroll: Default::default(),
             value: c.title.clone(),
+            limit: c.meta.maxlength(),
             history: Default::default(),
             compose: Default::default(),
             mark: None,
@@ -707,21 +782,23 @@ impl Model {
     pub(super) fn enter(&mut self, at: Option<(f32, f32)>) {
         self.pointer = at;
         let mut next = Vec::new();
-        if let Some(p) = at.and_then(|(x, y)| self.topmost(x, y)) {
+        if let Some((x, y, p)) = at.and_then(|(x, y)| Some((x, y, self.topmost(x, y)?))) {
             for p in self.lineage(p) {
                 let c = &self.frame.controls[p.index];
+                if let Some(parts) = inline::parts(c) {
+                    let studio = self.studio.borrow();
+                    let art = studio.kept.get(&c.target);
+                    if let Some(caption) = art.and_then(|a| a.caption.as_ref()) {
+                        let fragments = caption.fragments(parts, (p.rect.x, p.rect.y));
+                        inline::hits(&fragments, (x.into(), y.into()), &mut next);
+                    }
+                }
                 if c.meta.has_hover {
-                    next.push(c.target);
+                    next.push((c.target, p.rect));
                 }
             }
         }
-        for t in self.hovered.iter().filter(|t| !next.contains(t)) {
-            let _ = self.input.send(Action::Hover(*t, false));
-        }
-        for t in next.iter().filter(|t| !self.hovered.contains(t)) {
-            let _ = self.input.send(Action::Hover(*t, true));
-        }
-        self.hovered = next;
+        inline::crossing(&self.input, &mut self.hovered, next);
     }
     /// Whether the pointer at a point would edit or select text, or open a link.
     pub(super) fn aims(&self, x: f32, y: f32) -> Aim {
@@ -781,7 +858,9 @@ impl Model {
             };
             let keys = self.keyboard.as_ref().map(|k| k.held()).unwrap_or_default();
             let border = [x - p.rect.x as f32, y - p.rect.y as f32];
-            let release = keys.release([x, y], Some(border), self.clicks.count);
+            let mut release = keys.release([x, y], Some(border), self.clicks.count);
+            let locks = self.keyboard.as_ref().map_or(0, |map| map.locks());
+            release.modifiers |= self.clicks.pointer() | locks;
             let _ = self.input.send(Action::Click(t, release));
             return;
         }
@@ -818,6 +897,7 @@ impl Model {
             self.clicks = Default::default();
         }
         self.clicks.begin(target, x, y, Instant::now());
+        self.clicks.touch = self.touch.is_some();
         self.start_selection(x, y);
         if matches!(hit, Some(Hit::Row(..))) && !matches!(previous, Some(Hit::Control(_))) {
             // Pointer focus in a compiled list has no focus ring. A duplicate
@@ -869,8 +949,13 @@ impl Model {
             inside(p.clip, x, y) && (!c.passive || c.port.is_some()) && !c.meta.pointer_ignored
         };
         let top = self.placed.iter().rev().find(under)?;
-        let (target, to) = self.lineage(top).find_map(|p| {
+        // A pinned box sits beside the page. Give the page any wheel input it cannot use.
+        let ports = |p: &Placed| {
             let c = &self.frame.controls[p.index];
+            let page = (c.pinned && p.index != 0).then(|| &self.frame.controls[0]);
+            std::iter::once(c).chain(page)
+        };
+        let (target, to) = self.lineage(top).flat_map(ports).find_map(|c| {
             let port = c.port.as_ref()?;
             let delta = match amount {
                 Amount::Pixels(dy) => f64::from(dy),
@@ -1098,7 +1183,7 @@ impl Model {
                     && self.choose_beside(k.symbol >= 0xff53) => {}
             0xff09 | 0xfe20 => return self.step(k.shift || k.symbol == 0xfe20),
             0xff0d | 0xff8d | 0x20 if k.symbol != 0x20 || self.editor.is_none() => {
-                if let Some(h) = self.focused {
+                if let Some(h) = self.focused.filter(|h| !repeat || !self.discloses(*h)) {
                     self.activate(h)
                 }
                 return;
@@ -1123,12 +1208,11 @@ impl Model {
             }
             _ => {
                 if let Some(ch) = k.text.filter(|_| !k.control) {
-                    e.replace(
-                        (0, 0),
-                        Some(ch.encode_utf8(&mut [0; 4])),
-                        Some((e.anchor, e.cursor)),
-                    );
-                    self.send_edit();
+                    let mut bytes = [0; 4];
+                    let typed = Some(&*ch.encode_utf8(&mut bytes));
+                    if e.replace((0, 0), typed, Some((e.anchor, e.cursor))) {
+                        self.send_edit();
+                    }
                 }
                 return;
             }

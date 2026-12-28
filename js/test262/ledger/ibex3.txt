@@ -19,7 +19,7 @@ built-ins/DataView 0 453 105 0 0 0 2 e3b0c44298fc1c14 50af1b2f53f3fedf
 built-ins/Date 0 450 149 0 0 0 11 e3b0c44298fc1c14 07a0a8313011b032
 built-ins/DisposableStack 0 0 92 0 0 0 1 e3b0c44298fc1c14 e3b0c44298fc1c14
 built-ins/Error 0 46 42 0 0 0 5 e3b0c44298fc1c14 a699c7a3af29b9ff
-built-ins/FinalizationRegistry 0 34 12 0 0 0 1 e3b0c44298fc1c14 dfaf08cd7907550f
+built-ins/FinalizationRegistry 0 35 11 0 0 0 1 e3b0c44298fc1c14 c312613616868b33
 built-ins/Function 27 213 31 0 0 0 238 e7e97ff9b5f981ae afd5358701ae4c33
 built-ins/GeneratorFunction 0 2 9 0 0 0 12 e3b0c44298fc1c14 d1b0dbd5dc1beb9f
 built-ins/GeneratorPrototype 0 50 11 0 0 0 0 e3b0c44298fc1c14 9a2cde41e3366144
@@ -36,13 +36,13 @@ built-ins/Object 7 2834 547 0 0 0 23 a088a4efaea3392e ea84c82870de7eab
 built-ins/Promise 3 538 187 0 0 0 4 f7236e9ea36cd8f9 dad4124bd7ea790a
 built-ins/Proxy 3 253 7 0 0 0 48 3ea6ec7f596c69cf 40c0bfd49f78b357
 built-ins/Reflect 0 111 41 0 0 0 1 e3b0c44298fc1c14 d1db9b3177989da5
-built-ins/RegExp 1 1185 586 87 0 0 20 d0f06d305a10ae29 929841976814fa0a
+built-ins/RegExp 1 1656 132 70 0 0 20 d0f06d305a10ae29 901602c44f480fd9
 built-ins/RegExpStringIteratorPrototype 0 5 12 0 0 0 0 e3b0c44298fc1c14 47a77734eea53ae2
 built-ins/Set 1 309 71 0 0 0 2 e33dbae7fe1458a4 cb02f11413107305
 built-ins/SetIteratorPrototype 0 8 3 0 0 0 0 e3b0c44298fc1c14 6fabdd6b0bf680a3
 built-ins/ShadowRealm 0 0 61 0 0 0 3 e3b0c44298fc1c14 e3b0c44298fc1c14
 built-ins/SharedArrayBuffer 0 0 103 0 0 0 1 e3b0c44298fc1c14 e3b0c44298fc1c14
-built-ins/String 0 1020 179 2 0 0 22 e3b0c44298fc1c14 426fd76376267588
+built-ins/String 0 1025 176 0 0 0 22 e3b0c44298fc1c14 a9ac9c18e50a1d7a
 built-ins/StringIteratorPrototype 0 4 3 0 0 0 0 e3b0c44298fc1c14 5ee3d77fe8b199e7
 built-ins/SuppressedError 0 0 20 0 0 0 2 e3b0c44298fc1c14 e3b0c44298fc1c14
 built-ins/Symbol 2 52 23 0 0 0 21 926c0ab66fd6b2e9 e4aeed340392071c

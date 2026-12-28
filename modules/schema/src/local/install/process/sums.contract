@@ -1,0 +1,21 @@
+use start, writeInput, closeInput, ProcessLine from "local/process"
+
+component App:
+  state sum = "6 * 7"
+  mutation written as shape bool parallel
+  resource line = start(command="bc", args=[], input="sums") as shape ProcessLine
+  action type(text: string):
+    sum = text
+  action ask:
+    send written = writeInput(command="bc", input="sums", text=sum + "\n")
+  action finish:
+    closeInput(command="bc", input="sums")
+  view:
+    column:
+      input value=sum input=type aria-label="Sum"
+      button "Work out" press=ask
+      button "Finish" press=finish
+      if current(line):
+        text (line.stream == "exit" ? `Ended with ${line.text}` : line.text)
+      if failed(written):
+        text "bc did not take the sum"

@@ -99,7 +99,7 @@ impl Item {
         let swap = usize::from(vertical(s.writing) != vertical(c.writing));
         let axis = c.main ^ swap;
         let other = 1 - axis;
-        let basis = c.item_basis();
+        let basis = c.item_basis(swap != 0);
         // The gutter consumes part of the item after its CSS size is assigned.
         let mut metrics = BoxMetrics::new(s, [basis[swap], basis[1 ^ swap]], basis[0], calc, None)?;
         let basis_length = match s.flex_basis {
@@ -130,7 +130,7 @@ impl Item {
             metrics.min[axis] = metrics.min[axis].max(edge);
             metrics.size[axis] = metrics.size[axis].map(|n| n.max(edge));
         }
-        let auto = s.margin.map(|v| v == LengthValue::Auto);
+        let auto = s.margin.map(|v| v.is_auto());
         let (align, stretch) = s.cross_alignment(parent, other);
         let single_line = parent.flex_wrap == FlexWrap::Nowrap;
         let mut keywords = s.flex_item_keywords;
@@ -157,7 +157,7 @@ impl Item {
             }
         });
         let specified = metrics.size[axis].map(|v| v - metrics.edges[axis]);
-        let auto_basis = s.flex_basis == LengthValue::Auto && keywords.basis().is_none();
+        let auto_basis = s.flex_basis.is_auto() && keywords.basis().is_none();
         let base = explicit.or(specified.filter(|_| auto_basis));
         let measure_cross = leaf_fits_bounds(s, other);
         // A table's height does not cover its caption, or cells that need more.
@@ -186,8 +186,8 @@ impl Item {
         let ratio_inline_bounds = ratio_block && s.has_intrinsic_bounds(0);
         // Like an intrinsic height, a percentage without a basis uses the
         // fitted width to resolve the automatic minimum through the ratio.
-        let unresolved_height = keywords.preferred(1).is_some()
-            || s.size[1] != LengthValue::Auto && metrics.size[1].is_none();
+        let unresolved_height =
+            keywords.preferred(1).is_some() || !s.size[1].is_auto() && metrics.size[1].is_none();
         let ratio_column = ratio_block && c.main == 1;
         let transfer_main_limits = ratio_column && (s.has_intrinsic_bounds(1) || unresolved_height);
         let fit_cross =
@@ -268,6 +268,21 @@ impl Item {
         m.ratio(s, 0, m.clamp(1, m.size[1]?))
     }
 
+    /// Whether an item of the row `c` is a wrapping column that breaks its lines at a height by its
+    /// ratio. It keeps them where it is already as high as the row stretches it, unless the row has
+    /// that height by itself, or a definite height and the item no width in pixels, as in browsers.
+    pub fn keeps_ratio_lines(&self, s: &BoxStyle, c: &Container, tree: &dyn LayoutTree) -> bool {
+        c.main == 0
+            && self.stretch
+            && wraps_as_column(s)
+            && self.metrics.has_ratio()
+            && self.metrics.size[1].is_none()
+            && c.metrics.size[1].is_none()
+            && (!c.definite[1] || s.size[0].is_nonneg_finite_px())
+            && !(tree.children(self.node).iter())
+                .any(|&child| tree.deps(child).reads_basis(1, false))
+    }
+
     /// The height and ratio of a row's item give it one width, which its content can raise to
     /// its narrowest (CSS Sizing 4 §5.1).
     pub fn ratio_sizes(&self, s: &BoxStyle, sizes: MinMaxSizes) -> MinMaxSizes {
@@ -329,14 +344,9 @@ impl Item {
         } else if self.minimum.is_none() {
             let replaced = s.leaf_sizing.is_replaced();
             let cross = 1 - a;
-            // A percentage width or maximum makes a replaced item's least contribution zero,
-            // not its automatic minimum.
-            let cyclic = !s.size[0].is_non_basis() || !s.max_size[0].is_non_basis();
-            let mut suggestion = if replaced && a == 0 && cyclic {
-                max
-            } else {
-                min
-            };
+            // A percentage width or maximum makes a replaced item's least contribution zero, and so
+            // does a native view. Its automatic minimum is still its natural width.
+            let mut suggestion = if replaced && a == 0 { max } else { min };
             if let Some(lower) = self.metrics.ratio(s, a, self.metrics.min[cross]) {
                 suggestion = suggestion.max(lower);
             }
@@ -418,13 +428,19 @@ impl Item {
             .map(|v| self.metrics.clamp(b, v));
         room
     }
-    /// The fit-content offer in the cross axis, whatever an earlier probe fixed.
+    /// The fit-content offer in the cross axis, whatever an earlier probe fixed. A row whose
+    /// height comes from its content offers none.
     pub fn cross_offer(&self, c: &Container) -> Option<U> {
-        c.inner[1 - c.main].map(|v| unit(i64::from(v.raw()) - self.margin_sum(c, 1 - c.main)))
+        let room = if self.axis == 1 && c.main == 0 {
+            c.orthogonal_room()
+        } else {
+            c.inner[1 - c.main].filter(|_| c.main == 1 || c.definite[1])
+        };
+        room.map(|v| unit(i64::from(v.raw()) - self.margin_sum(c, 1 - c.main)))
     }
     pub fn base_space(&self, s: &BoxStyle, c: &Container, env: EnvRevision) -> ConstraintSpace {
         let swap = usize::from(vertical(s.writing) != vertical(c.writing));
-        let item_basis = c.item_basis();
+        let item_basis = c.item_basis(swap != 0);
         let mut space = ConstraintSpace {
             writing: s.writing,
             env,
@@ -831,7 +847,7 @@ impl Item {
         }
         let basis = match self.keywords.basis() {
             Some(keyword) => Some(keyword_size(keyword, offer, sizes)),
-            None if s.flex_basis == LengthValue::Auto => preferred,
+            None if s.flex_basis.is_auto() => preferred,
             None => None,
         };
         if let Some(value) = basis {
@@ -850,8 +866,7 @@ impl Item {
         let mut space = self.base_space(s, c, env);
         // A maximum that reaches a replaced item through its ratio and back can lose 1/64 px.
         space.ignore_own_bounds[self.axis] = (self.base.is_none() || s.leaf_sizing.is_replaced())
-            && (s.min_size[self.axis] != LengthValue::Auto
-                || s.max_size[self.axis] != LengthValue::Auto);
+            && (!s.min_size[self.axis].is_auto() || !s.max_size[self.axis].is_auto());
         if let Some(inline) = fitted_inline {
             space.fixed[0] = Some((inline, Definite(true)));
             space.available[0] = Available::Definite(inline);
@@ -1239,6 +1254,14 @@ pub(crate) fn natural_fragment_matches(
     })
 }
 
+/// Whether a height that a row gets later leaves the width of an item with a ratio that the row
+/// stretches. The least width of an image that is as wide as its style gives follows that height,
+/// but counts only in a line that shrinks the image, which is looked at there.
+pub(crate) fn keeps_width_at_a_height(s: &BoxStyle, sized: bool, basis_definite: bool) -> bool {
+    let as_given = sized && s.leaf_sizing.is_replaced() && s.flex_basis.is_auto();
+    basis_definite && (as_given || !s.automatic_content_minimum(0))
+}
+
 pub(crate) fn reusable_leaf(tree: &dyn LayoutTree, node: NodeKey, s: &BoxStyle) -> bool {
     !s.leaf_sizing.is_replaced()
         && !matches!(s.leaf_sizing, LeafSizing::Block { .. })
@@ -1280,9 +1303,9 @@ fn compute_natural_width_item(
 ) -> bool {
     if s.writing.mode != WritingMode::HorizontalTb
         || s.aspect_ratio.is_some()
-        || s.size[0] != LengthValue::Auto
-        || !(s.min_size[0] == LengthValue::Auto || s.min_size[0].is_zero_px())
-        || s.max_size[0] != LengthValue::Auto
+        || !s.size[0].is_auto()
+        || !(s.min_size[0].is_auto() || s.min_size[0].is_zero_px())
+        || !s.max_size[0].is_auto()
         || !non_scrolling_overflow(s)
         || s.block.is_some()
         || !matches!(s.position, Position::Static | Position::Relative)
@@ -1360,7 +1383,7 @@ fn natural_width_flex(
             || cs.has_item_keywords()
             || !non_scrolling_overflow(cs)
             || cs.block.is_some()
-            || (is_row && cs.flex_basis != LengthValue::Auto)
+            || (is_row && !cs.flex_basis.is_auto())
         {
             return false;
         }

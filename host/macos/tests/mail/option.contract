@@ -1,0 +1,30 @@
+component App:
+  state rows = range(80)
+  state copying = false
+  state done = ""
+  state heard = ""
+  action hold(key: string, e: KeyboardEvent):
+    copying = e.altKey
+    heard = `${heard} ${key}`
+  action lift(key: string, e: KeyboardEvent):
+    copying = e.altKey
+    heard = `${heard} -${key}`
+  action show(e: MouseEvent):
+    copying = e.altKey
+    showModal("picker")
+  action finish(e: MouseEvent):
+    done = e.altKey ? "copied" : "moved"
+  view:
+    column:
+      button "Send..." press=show testId="send"
+      text done testId="done"
+      dialog id="picker" aria-label="Deck" width=300 height=200:
+        column keydown=hold keyup=lift:
+          text (copying ? "Copy to deck" : "Move to deck") testId="label"
+          button "OK" press=finish testId="finish"
+          input aria-label="Name" testId="name" width=180 height=30
+          text heard testId="heard"
+      list virtualized=true width=320 height=180:
+        for i in rows key=i:
+          row height=40:
+            text `Row ${i}`

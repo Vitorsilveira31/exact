@@ -126,7 +126,7 @@ fn definite_tracks(
         }
         *slot = track;
     }
-    let inner = finalize_simple_tracks(&mut tracks, gap, geom, grid_axis);
+    let (inner, _) = finalize_simple_tracks(&mut tracks, gap, geom, grid_axis);
     Some((tracks, gap, inner))
 }
 
@@ -139,7 +139,7 @@ fn record_matches(
 ) -> bool {
     if rec.fragment != pf
         || rec.shape != p.shape
-        || !rec.tracks.iter().copied().eq(track_areas(&p.tracks))
+        || !rec.tracks.iter().copied().eq(track_records(&p.tracks))
         // The record says that the items stay inside the box, which has to be as wide.
         || arena.with(pf, |f| f.size.width) > p.grid_inner + p.geom.edges[0]
     {
@@ -420,7 +420,7 @@ impl LanesRun {
         } else {
             union(border_box(size), self.overflow, LayoutPoint::default())
         };
-        let proof = p.geom.height_proof(inner[1], self.proved, true);
+        let proof = p.geom.height_proof(inner[1], false, self.proved, true);
         let frag = Fragment {
             node: p.node,
             size,
@@ -439,7 +439,7 @@ impl LanesRun {
                 fragment: id,
                 space: ctx.arena.with(id, |f| f.key.0),
                 shape: p.shape.clone(),
-                tracks: track_areas(&p.tracks).collect(),
+                tracks: track_records(&p.tracks).collect(),
                 checkpoints: self.checkpoints,
                 overflow_contained: self.contained,
                 tail: self.state.checkpoint(self.items.len()),
@@ -552,9 +552,18 @@ fn try_append_grid_lanes(
     Some(run.finish(p, ctx, cold))
 }
 
-/// Counts the lines of an item that keeps the layout it had.
-fn include_placed(lanes: &mut LaneState, placed: &PlacedChild, arena: &FragmentArena) {
-    let lines = arena.with(placed.fragment, |f| f.baselines);
+/// Counts the lines of an item that keeps the layout it had. One in another writing mode, which
+/// the general solver laid out, has none for the container.
+fn include_placed(
+    lanes: &mut LaneState,
+    placed: &PlacedChild,
+    ctx: &StepContext<'_>,
+    item: &BoxStyle,
+) {
+    if item.writing.mode.is_vertical() {
+        return;
+    }
+    let lines = ctx.arena.with(placed.fragment, |f| f.baselines);
     lanes.include_lines(lines, i64::from(placed.offset.y.raw()));
 }
 
@@ -616,7 +625,12 @@ fn try_patch_grid_lanes(
         };
         let outer_stack = i64::from(old.outer_stack);
         run.state.place(&at, outer_stack, p.shape.stack_gap);
-        include_placed(&mut run.state, run.list.get(j)?, ctx.arena);
+        include_placed(
+            &mut run.state,
+            run.list.get(j)?,
+            ctx,
+            ctx.tree.style(kids[j]),
+        );
     }
 
     let mut resolved_count = 0u32;
@@ -669,7 +683,7 @@ fn try_patch_grid_lanes(
             }
             let outer_stack = i64::from(old_rec.outer_stack);
             run.state.place(&at, outer_stack, p.shape.stack_gap);
-            include_placed(&mut run.state, run.list.get(i)?, ctx.arena);
+            include_placed(&mut run.state, run.list.get(i)?, ctx, cs);
             run.items.set(i, at.record(outer_stack));
         } else {
             if budget.remaining < 4 {

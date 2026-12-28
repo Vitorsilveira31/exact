@@ -147,7 +147,7 @@ pub struct RouteDecl {
     pub notfound: bool,
     /// Adaptive multi-pane split modifier on a parent route (`LLP 1212.000` D2).
     pub split: bool,
-    /// Optional presentation keyword (`modal`, `fullscreen`, or `modal-on-compact`).
+    /// Optional presentation keyword (`modal`, `fullscreen`, `modal-on-compact`, or `inspector`).
     pub presentation: Option<String>,
     /// The route supplied the presentation before keyed panes were resolved.
     pub presentation_written: bool,

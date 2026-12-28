@@ -4,7 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path) -> Result<()> {
+/// A standard package can download its archives. Gradle compares each with its checksum in both cases.
+pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path, offline: bool) -> Result<()> {
     let root = scratch.join("SDK");
     for source in inputs {
         let Ok(relative) = source.strip_prefix(sdk) else {
@@ -32,8 +33,8 @@ pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path) -> Result<
     fs::write(&init, EXPORT).map_err(|e| e.to_string())?;
     let output = Command::new("gradle")
         .current_dir(&root)
+        .args(offline.then_some("--offline"))
         .args([
-            "--offline",
             "--build-cache",
             "--no-daemon",
             "--max-workers=2",
@@ -47,7 +48,7 @@ pub(super) fn resolve(sdk: &Path, inputs: &[PathBuf], scratch: &Path) -> Result<
         .map_err(|e| format!("android/SDK requires Gradle on PATH: {e}"))?;
     if !output.status.success() {
         return Err(format!(
-            "android/SDK offline Gradle build failed: {}{}",
+            "the Gradle build of android/SDK failed: {}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         ));

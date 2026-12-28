@@ -2,6 +2,7 @@
 use super::super::{array_index, json_kind, scalar_kind, Counts, Got, Reader, Selection};
 use super::{spelled_number, Checked, Numbers};
 use exact_core::CoreFault::{self, MalformedRecord as Bad};
+use exact_core::SmallSort;
 use exact_js_value::Shape;
 use exact_plan::Value;
 
@@ -216,7 +217,7 @@ pub(crate) fn select_mapped_by(
             slot,
         });
     }
-    paths.sort_by(|a, b| a.path.cmp(&b.path));
+    paths.small_sort_by(|a, b| a.path.cmp(&b.path));
     if paths.is_empty()
         || paths.windows(2).any(|p| {
             p[1].path.starts_with(&p[0].path)

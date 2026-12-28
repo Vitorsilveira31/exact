@@ -48,7 +48,10 @@ function routeSheetMount(node,{sheet:stops,attrs}){
   }else if(!attrs['aria-labelledby'])node.removeAttribute('aria-labelledby');
   if(node.open)return;
   queueMicrotask(()=>{
-    if(node.isConnected&&!node.inert&&!node.open)node.showModal();
+    /*focus-claim{*/if(!node.isConnected||node.inert||node.open)return;
+    const held=r._claim&&r.getRootNode().activeElement;
+    node.showModal();
+    if(held&&node.contains(held))held.focus({preventScroll:true});/*}else{*/if(node.isConnected&&!node.inert&&!node.open)node.showModal();/*}focus-claim*/
   });
   if(node._sheet)return;
   node._sheet=true;
@@ -61,7 +64,7 @@ function routeSheetMount(node,{sheet:stops,attrs}){
         [...owner.querySelectorAll('[id]')].find(n=>matches(n)&&!n.closest('[data-route-pane],[data-route-top]'));
       if(control){control.click();return}
     }
-    turn(()=>{nav=routeMove('back',nav);});
+    /*page-fade{*/routeSlide(()=>/*}else{*//*}page-fade*/turn(()=>{nav=routeMove('back',nav);})/*page-fade{*/)/*}else{*//*}page-fade*/;
   };
   node.addEventListener('cancel',e=>{
     if(e.defaultPrevented)return;

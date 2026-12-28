@@ -15,28 +15,12 @@ extension SessionView {
     return { _ = area.applyMarkdown(command, argument) }
   }
 
-  func textView(
-    _ view: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]
-  ) -> UIMenu? {
-    markdownMenu(view, [range], suggestedActions)
-  }
-
-  // Text of both directions can give one drag several ranges.
-  @available(iOS 26.0, *)
-  func textView(
-    _ view: UITextView, editMenuForTextInRanges ranges: [NSValue], suggestedActions: [UIMenuElement]
-  ) -> UIMenu? {
-    markdownMenu(view, ranges.map(\.rangeValue), suggestedActions)
-  }
-
-  private func markdownMenu(
-    _ view: UITextView, _ ranges: [NSRange], _ suggestedActions: [UIMenuElement]
-  ) -> UIMenu? {
+  func markdownMenus(_ view: UITextView, _ ranges: [NSRange]) -> [UIMenuElement] {
     guard let area = view as? MarkdownTextArea, let id = UInt32(exactly: area.tag),
       area.textInputHost === self, area.markdownMode != 0,
       let generation = snapshot?.node(id)?.generation, area.ranges == ranges,
       let source = area.text
-    else { return nil }
+    else { return [] }
     let current = { [weak self, weak area] () -> MarkdownTextArea? in
       // The field can be recycled or changed while the menu is visible.
       guard let self, let area, area.textInputHost === self, area.editMode != 0,
@@ -51,9 +35,8 @@ extension SessionView {
         _ = current()?.applyMarkdown(command)
       }
     }
-    let menus =
-      (items.isEmpty ? [] : [UIMenu(title: "Format", children: items)]) + blockMenu(area, current)
-    return menus.isEmpty ? nil : UIMenu(children: suggestedActions + menus)
+    return (items.isEmpty ? [] : [UIMenu(title: "Format", children: items)])
+      + blockMenu(area, current)
   }
 
   // BlockMoves.swift takes this over for a plan that moves blocks.
@@ -63,7 +46,199 @@ extension SessionView {
 // FieldLength.swift takes this over for a plan with `maxlength`.
 @inline(__always) private func fieldLimit<T>(_: T) -> Int? { nil }
 
-final class MarkdownTextArea: MarkdownTextAreaBase {
+final class MarkdownTextArea: MarkdownTextAreaBase, MarkdownTaskEditor, NSTextContentStorageDelegate
+{
+  private var tasks: [MarkdownTask] = []
+  private var prefixes: [Int: Int] = [:]
+  private weak var backing: NSTextContentStorageDelegate?
+  private var reading = false
+  private var showsTasks = false
+
+  override init(frame: CGRect, textContainer: NSTextContainer?) {
+    super.init(frame: frame, textContainer: textContainer)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(sourceChanged), name: NSTextStorage.didProcessEditingNotification,
+      object: textStorage)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func textInputApplyStyle(
+    font: UIFont, adjustsFont: Bool, color: UIColor, alignment: NSTextAlignment?
+  ) {
+    super.textInputApplyStyle(
+      font: font, adjustsFont: adjustsFont, color: color, alignment: alignment)
+    let enabled = (fieldHints?.markdown ?? 0) != 0
+    guard enabled != showsTasks else { return }
+    if enabled {
+      showsTasks = true
+      readTasks()
+    } else {
+      hideTasks()
+    }
+  }
+
+  override func textInputResetRecycled() {
+    hideTasks()
+    undoManager?.removeAllActions(withTarget: self)
+    super.textInputResetRecycled()
+  }
+
+  private func hideTasks() {
+    showsTasks = false
+    present([])
+    for box in boxes { box.removeFromSuperview() }
+    backing = nil
+  }
+
+  @objc private func sourceChanged() {
+    if showsTasks && textStorage.editedMask.contains(.editedCharacters) { readTasks() }
+  }
+
+  // Keep at most one parse in flight. The input method can change the offsets of later tasks.
+  private func readTasks() {
+    guard !reading else { return }
+    reading = true
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      defer { reading = false }
+      while showsTasks {
+        let source = textStorage.string
+        let found = await Task.detached(priority: .userInitiated) { () -> [MarkdownTask] in
+          guard source.utf8.contains(UInt8(ascii: "[")), let result = runMarkdown(source, []),
+            let paragraphs = result["p"] as? [[Int]], let content = result["content"] as? [Int],
+            let hidden = result["h"] as? [[Int]], let spans = result["s"] as? [[Any]]
+          else { return [] }
+          return MarkdownTask.read(source, paragraphs, content, hidden, spans)
+        }.value
+        guard showsTasks, source.utf8.elementsEqual(textStorage.string.utf8) else { continue }
+        present(found)
+        return
+      }
+    }
+  }
+
+  private func present(_ found: [MarkdownTask]) {
+    guard !tasks.isEmpty || !found.isEmpty else { return }
+    guard tasks != found else { return setNeedsLayout() }
+    tasks = found
+    prefixes = Dictionary(
+      uniqueKeysWithValues: found.map { ($0.prefix.location, $0.prefix.length) })
+    installParagraphs(tasksChanged: true)
+    setNeedsLayout()
+  }
+
+  // A field can already have a delegate that draws pills. Style its layout copy
+  // so typing, copying and composition always use the original source.
+  private func installParagraphs(tasksChanged: Bool = false) {
+    guard let content = textLayoutManager?.textContentManager as? NSTextContentStorage else {
+      return
+    }
+    if tasks.isEmpty {
+      if content.delegate === self { content.delegate = backing }
+    } else if content.delegate !== self {
+      backing = content.delegate
+      content.delegate = self
+    } else if !tasksChanged {
+      return
+    }
+    // TextKit may have cached a paragraph while the pill delegate was installed.
+    textStorage.edited(.editedAttributes, range: NSRange(0..<textStorage.length), changeInLength: 0)
+  }
+
+  func textContentStorage(_ content: NSTextContentStorage, textParagraphWith range: NSRange)
+    -> NSTextParagraph?
+  {
+    let prior = backing?.textContentStorage?(content, textParagraphWith: range)
+    guard let length = prefixes[range.location], length <= range.length else { return prior }
+    let text = prior?.attributedString ?? textStorage.attributedSubstring(from: range)
+    let shown = NSMutableAttributedString(attributedString: text)
+    let marker = NSRange(location: 0, length: length)
+    let base = shown.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+    let style = (base ?? .default).mutableCopy() as! NSMutableParagraphStyle
+    style.fitTask(shown.attributedSubstring(from: marker))
+    shown.addAttribute(.paragraphStyle, value: style, range: NSRange(0..<shown.length))
+    shown.addAttribute(.foregroundColor, value: UIColor.clear, range: marker)
+    return NSTextParagraph(attributedString: shown)
+  }
+
+  override var isEditable: Bool { didSet { setNeedsLayout() } }
+
+  fileprivate var boxes: [TaskButton] { subviews.compactMap { $0 as? TaskButton } }
+
+  override func layoutSubviews() {
+    if !tasks.isEmpty { installParagraphs() }
+    super.layoutSubviews()
+    guard !tasks.isEmpty || !boxes.isEmpty, let layout = textLayoutManager else { return }
+    let origin = CGPoint(x: textContainerInset.left, y: textContainerInset.top)
+    var held = boxes[...]
+    for task in tasks {
+      guard let frame = task.frame(layout, origin, textContainer.size.width) else { continue }
+      let box = held.popFirst() ?? TaskButton(frame: frame)
+      if box.frame != frame { box.frame = frame }
+      if box.task != task {
+        box.task = task
+        box.isSelected = task.checked
+        box.accessibilityLabel = task.label
+        box.accessibilityValue = task.checked ? "Checked" : "Unchecked"
+      }
+      box.isEnabled = isEditable
+      if box.superview == nil { addSubview(box) }
+    }
+    for box in held { box.removeFromSuperview() }
+  }
+
+  override func touchesShouldCancel(in view: UIView) -> Bool {
+    view is TaskButton || super.touchesShouldCancel(in: view)
+  }
+
+  @discardableResult fileprivate func tick(_ task: MarkdownTask) -> Bool {
+    guard let edit = task.toggle(textStorage) else { return false }
+    return editMark(edit.span, edit.text.string)
+  }
+
+  private var candidateRange: NSRange? {
+    guard let mark = markedTextRange else { return nil }
+    return NSRange(
+      location: offset(from: beginningOfDocument, to: mark.start),
+      length: offset(from: mark.start, to: mark.end))
+  }
+
+  func replaceMark(_ range: NSRange, with value: String) {
+    _ = editMark(range, value)
+  }
+
+  // Undo and Redo must ask the current field for permission too.
+  private func editMark(_ range: NSRange, _ value: String) -> Bool {
+    guard isEditable, showsTasks, let host = textInputHost, host.textInputPermitsEdit(self),
+      NSMaxRange(range) <= textStorage.length,
+      textStorage.length <= (fieldLimit(fieldHints) ?? Int.max),
+      host.textView(self, shouldChangeTextIn: range, replacementText: value)
+    else { return false }
+    if let marked = candidateRange {
+      guard NSIntersectionRange(marked, range).length == 0 else { return false }
+      // A storage edit can clear the candidate even in another paragraph.
+      let word = (textStorage.string as NSString).substring(with: marked)
+      let selection = selectedRange
+      delegate = nil
+      changeMark(textStorage, undoManager, range, value, marked: marked)
+      if markedTextRange == nil {
+        undoManager?.disableUndoRegistration()
+        selectedRange = marked
+        let inside = NSIntersectionRange(selection, marked)
+        let offset = min(marked.length, max(0, selection.location - marked.location))
+        setMarkedText(word, selectedRange: NSRange(location: offset, length: inside.length))
+        undoManager?.enableUndoRegistration()
+      }
+      if selectedRange != selection { selectedRange = selection }
+      delegate = host
+    } else {
+      changeMark(textStorage, undoManager, range, value)
+    }
+    host.textInputDidEdit(self)
+    return true
+  }
+
   // BlockMoves.swift takes this over for a plan that moves blocks.
   @inline(__always) fileprivate func moveBlock<T>(_: T) -> (() -> Void)? { nil }
 
@@ -98,10 +273,11 @@ final class MarkdownTextArea: MarkdownTextAreaBase {
   // Return replaces one range.
   private var activeMode: UInt32 { ranges.count == 1 ? editMode & 3 : 0 }
 
-  // Markdown is source: three hyphens are a divider, and a long dash is not.
+  // In Markdown both are off unless the app turns them on (`field_hints` in core-plan).
   override func becomeFirstResponder() -> Bool {
-    let source = markdownMode != 0
-    (smartDashesType, smartQuotesType) = source ? (.no, .no) : (.default, .default)
+    let off = fieldHints?.substitutions_off ?? 0
+    smartQuotesType = off & 1 == 0 ? .default : .no
+    smartDashesType = off & 2 == 0 ? .default : .no
     return super.becomeFirstResponder()
   }
 
@@ -160,5 +336,44 @@ final class MarkdownTextArea: MarkdownTextAreaBase {
     }
     ranges = edit.selections
     return true
+  }
+}
+
+private final class TaskButton: UIButton {
+  var task: MarkdownTask?
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    setImage(UIImage(systemName: "square"), for: .normal)
+    setImage(UIImage(systemName: "checkmark.square.fill"), for: .selected)
+    if #available(iOS 17, *) {
+      accessibilityTraits.insert(.toggleButton)
+    } else {
+      accessibilityHint = "Checkbox"
+    }
+    addTarget(self, action: #selector(tick), for: .touchUpInside)
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  @objc private func tick() {
+    if let task { (superview as? MarkdownTextArea)?.tick(task) }
+  }
+
+  override func accessibilityActivate() -> Bool {
+    guard isEnabled, let task, let area = superview as? MarkdownTextArea else { return false }
+    return area.tick(task)
+  }
+}
+
+@MainActor func taskElements(_ host: SessionView, _ id: UInt32) -> [Any]? {
+  guard let area = host.views[id] as? MarkdownTextArea else { return nil }
+  let boxes = area.boxes
+  return boxes.isEmpty ? nil : boxes
+}
+
+@MainActor func withTaskBoxes(_ content: [Any]) -> [Any] {
+  content.flatMap { element -> [Any] in
+    guard let area = element as? MarkdownTextArea else { return [element] }
+    return [element] + area.boxes
   }
 }

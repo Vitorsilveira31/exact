@@ -251,6 +251,10 @@ impl<'i> DeclarationParser<'i> for Declarations {
                 value.eq_ignore_ascii_case("left") || value.eq_ignore_ascii_case("right")
             }
             "position" => value.eq_ignore_ascii_case("-webkit-sticky"),
+            "display" => {
+                value.eq_ignore_ascii_case("grid-lanes")
+                    || value.eq_ignore_ascii_case("inline grid-lanes")
+            }
             "writing-mode" => invalid_writing_mode(value),
             _ => false,
         };

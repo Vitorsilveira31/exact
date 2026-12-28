@@ -195,6 +195,8 @@ fn the_checker_reads_literal_sources_and_named_arguments() {
         "playSound(\"assets/kit/hat.wav\", playbackRate=4, pan=1)",
         "playSound(src, playbackRate=performanceNow(), pan=-performanceNow())",
         "playSound(src)",
+        "playSound(\"assets/kit/hat.wav\", group=\"hat\", loop=true)",
+        "playSound(\"assets/kit/hat.wav\", loop=performanceNow() > 0)",
         "stopSounds(group=\"hat\")",
         "stopSounds()",
     ] {
@@ -214,6 +216,9 @@ fn the_checker_reads_literal_sources_and_named_arguments() {
         "playSound(\"assets/kit/hat.wav\", playbackRate=\"fast\")",
         "playSound(\"assets/kit/hat.wav\", pan=0.5, pan=0.5)",
         "playSound(\"assets/kit/hat.wav\", at=\"soon\")",
+        "playSound(\"assets/kit/hat.wav\", loop=2)",
+        "playSound(\"assets/kit/hat.wav\", loop=true, loop=true)",
+        "setSounds(loop=true)",
         "playSound(at=0)",
     ] {
         assert_eq!(

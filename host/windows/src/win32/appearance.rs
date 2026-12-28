@@ -20,6 +20,12 @@ pub(crate) struct Look {
     active: AtomicBool,
     #[cfg(feature = "resident")]
     pub(super) kept: resident::Kept,
+    /// The size of the page while the window fills its monitor.
+    #[cfg(feature = "resident")]
+    full: Mutex<Option<(u32, u32)>>,
+    /// Escape left the full screen and is still down.
+    #[cfg(feature = "resident")]
+    left: AtomicBool,
     /// The date, zone or locale may have changed.
     #[cfg(feature = "place")]
     moved: AtomicBool,
@@ -57,6 +63,34 @@ impl Look {
     /// out for larger text and everything on it stays in proportion.
     pub(super) fn dpi(&self, hwnd: HWND) -> u32 {
         unsafe { GetDpiForWindow(hwnd) * self.percent() / 100 }
+    }
+
+    /// The person works in this window.
+    #[cfg(feature = "hints")]
+    pub(super) fn active(&self) -> bool {
+        self.active.load(Ordering::Acquire)
+    }
+
+    #[cfg(feature = "resident")]
+    pub(super) fn fill(&self, size: Option<(u32, u32)>) {
+        *self.full.lock().unwrap() = size;
+    }
+
+    /// Whether a page of `size` pixels fills the monitor. The size and the state come from
+    /// another thread, one after the other.
+    #[cfg(feature = "resident")]
+    pub(super) fn fills(&self, size: (u32, u32)) -> bool {
+        *self.full.lock().unwrap() == Some(size)
+    }
+
+    /// Whether this press of Escape leaves the full screen, or repeats the one that did.
+    #[cfg(feature = "resident")]
+    pub(super) fn leaves(&self, repeat: bool) -> bool {
+        if !repeat {
+            let full = self.full.lock().unwrap().is_some();
+            self.left.store(full, Ordering::Release);
+        }
+        self.left.load(Ordering::Acquire)
     }
 
     fn percent(&self) -> u32 {

@@ -1,0 +1,20 @@
+test "The menu offers to paste an address, and checks what it pastes":
+  answer call "hasProbableWebURL" with true
+  answer call "readText" with {"text":"https://example.org/article"}
+  tap "import"
+  expect text "looks" == "Look 1"
+  tap "paste"
+  expect text "status" == "https://example.org/article"
+
+test "The menu offers no paste without an address":
+  answer call "hasProbableWebURL" with false
+  tap "import"
+  expect text "looks" == "Look 1"
+  expect tree missing "paste"
+
+test "The clipboard can change before the press":
+  answer call "hasProbableWebURL" with true
+  answer call "readText" with {"text":"npm run build"}
+  tap "import"
+  tap "paste"
+  expect text "status" == "Not an address"

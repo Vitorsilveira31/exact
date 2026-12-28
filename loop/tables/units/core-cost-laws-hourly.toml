@@ -1,0 +1,12 @@
+check = "cargo test --release -p exact-core-cost --test laws -- --ignored --exact the_core_meets_the_cost_laws --test-threads=1 --nocapture"
+
+requires = ["test $(uname -s) = Darwin"]
+
+gate = false
+platform = "macos"
+
+package = "exact-core-cost"
+
+paths = ["engine/core-cost", "engine/cost", "engine/core", "engine/core-data", "engine/core-engine", "engine/core-eval", "engine/core-fetch", "engine/core-http", "engine/core-layout", "engine/core-link", "engine/core-plan", "engine/list-index", "engine/core-regions", "engine/core-route", "engine/api", "apps/hello", "apps/notes", "contract", "plan", "kernel", "scene", "layout/api", "layout/block", "layout/flex", "layout/unit", "text/engine", "text/tables"]
+
+reason = "Judge every Rows and Notes operation by its law from 10 to 10,000 rows, whole and by bracket, in retired instructions: the input, each take, the acknowledgement, a reply beside its decoder, and the layout of a title edit (LLP 1190 C9)."

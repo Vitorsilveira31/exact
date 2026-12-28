@@ -1,0 +1,28 @@
+use queryAvailability, BackgroundAvailability, registerSync, unregisterSync from "@exact/background"
+
+component App:
+  mutation can as shape BackgroundAvailability
+  mutation scheduled as shape bool
+  mutation stopped as shape bool
+  // The task's handler also runs when the app opens.
+  resource fresh = refreshFeeds() as shape bool
+  state refreshes = false
+  derive status = match failure(scheduled) { case some(f) => f.code, case none => (scheduled is Ok ? "scheduled" : "idle") }
+  action follow(on: bool):
+    refreshes = on
+    if on:
+      send can = queryAvailability()
+      send scheduled = registerSync(taskId="feeds", minIntervalMs=21600000)
+    else:
+      send stopped = unregisterSync(taskId="feeds")
+  view:
+    column gap=12 padding=24:
+      text "Refresh followed feeds"
+      input type="checkbox" switch checked=refreshes change=follow aria-label="Refresh followed feeds"
+      text status testId="status"
+      if can?.supported == some(true) && can?.lifetime == some("system-relaunch"):
+        text "System relaunch"
+      if stopped is Ok:
+        text "stopped" testId="stopped"
+      if fresh:
+        text "Feeds are up to date" testId="fresh"

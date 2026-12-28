@@ -262,7 +262,7 @@ const WINDOW_REFUSALS: &str = r#"component App:
 "#;
 
 /// Write the app, and return its gaps before a press on Flip, after it and after the next one.
-/// The engine has no `setMode`, so an app that opens in a mode stands for one that sets it.
+/// An app that opens in the mode gives them, so they do not depend on the engine's `setMode`.
 pub(super) fn window_readings(app: &Path, source: &str, ids: &[&str]) -> serde_json::Value {
     let setter = "    setMode(\"density\", on ? \"compact\" : \"roomy\")\n";
     assert_eq!(source.matches(setter).count(), 1);
@@ -685,6 +685,66 @@ fn large_page_publications() {
         .unwrap();
         for dev in [false, true] {
             build(&app, &out.join(format!("large-{name}-{dev}")), dev);
+        }
+    }
+}
+
+/// One press, which a page of its own answers without a session.
+const EMBED_PRESS: &str = r#"component App
+  action flip
+    setMode("density", "roomy")
+  view
+    column gap="space" color="ink" testId="reader"
+      button "Roomy" press=flip testId="flip"
+"#;
+
+/// The mode goes both ways, beside a subtree that keeps its own.
+const EMBED_TURNS: &str = r#"component App
+  state roomy = false
+  action flip
+    setMode("density", roomy ? "compact" : "roomy")
+    roomy = !roomy
+  view
+    column gap="space" color="ink" testId="reader"
+      button "Change" press=flip testId="flip"
+      column -exact-mode="density=roomy"
+        column gap="space" color="ink" testId="pinned"
+"#;
+
+/// The modules that `embed.mjs` mounts.
+#[test]
+#[ignore = "browser publication matrix"]
+fn window_embed_publications() {
+    let out = std::path::PathBuf::from(std::env::var_os("EXACT_MODE_PINS_OUT").unwrap());
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    let ink = "  ink = #112233 scheme=fixed\n    when density=roomy: #aabbcc\n";
+    let plain = format!("{DESIGN}{ink}");
+    let dial = plain
+        .replace(
+            "theme\n",
+            "dials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n",
+        )
+        .replace("#112233", "oklch(0.3 0.1 hue)")
+        .replace("#aabbcc", "oklch(0.8 0.1 hue)");
+    for (name, source, design) in [
+        ("press", EMBED_PRESS, &plain),
+        ("turns", EMBED_TURNS, &plain),
+        ("dial", EMBED_TURNS, &dial),
+    ] {
+        fixture(&app, source);
+        std::fs::write(app.join("app.forma"), design).unwrap();
+        for development in [false, true] {
+            let built = exact_static_web::build_embed(
+                &exact_static_web::Build {
+                    app: app.clone(),
+                    out: out.join(format!("window-embed-{name}-{development}")),
+                    development,
+                    fragment: None,
+                },
+                &Default::default(),
+            );
+            assert_eq!(built.exit_code, 0, "{:?}", built.findings);
         }
     }
 }

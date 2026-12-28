@@ -280,6 +280,72 @@ fn scroll_and_list_project_refresh_table_and_dispatch_refresh_event() {
     assert_eq!(node_text(&snapshot, status), "1|1|false|false");
 }
 
+/// The app can become busy after the revision that a person pulls on.
+#[test]
+fn a_pull_on_an_older_revision_does_not_refresh_a_busy_scroller_again() {
+    let plan = compile_source(
+        r#"component App
+  state hits = 0
+  state busy = false
+  action reload
+    hits = hits + 1
+    busy = true
+  action finish
+    busy = false
+  view
+    column
+      scroll refresh=reload refreshing=busy height=100 testId="feed"
+        text "Feed"
+      button press=reload testId="reload"
+        text "Reload"
+      button press=finish testId="finish"
+        text "Finish"
+      text `${hits}` testId="hits"
+"#,
+    );
+    let (mut engine, mut snapshot) = boot(plan);
+    let feed = find_node(&mut engine, "feed");
+    let reload = find_node(&mut engine, "reload");
+    let finish = find_node(&mut engine, "finish");
+    let hits = find_node(&mut engine, "hits");
+    let target = Target::new(
+        snapshot.header.revision,
+        feed,
+        snapshot.item(feed).unwrap().node.generation,
+    );
+    let pull = |engine: &mut CoreEngine, shown: bool| {
+        let event = Event::Native {
+            target,
+            kind: NativeEvent::Refresh,
+            request: 0,
+            value: String::new(),
+        };
+        let queued = if shown {
+            let identity = engine.shown_identity();
+            engine.post_shown(identity, target.revision, target.generation, event)
+        } else {
+            engine.post(event)
+        };
+        assert_eq!(queued, Verdict::Queued);
+        engine.run()
+    };
+
+    assert_eq!(engine.post(Event::Press { node: reload }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    for shown in [false, true] {
+        assert_eq!(pull(&mut engine, shown), Verdict::Dropped, "shown={shown}");
+    }
+    let _ = apply_next(&mut engine, &mut snapshot);
+    assert_eq!(snapshot.row::<Refresh>(feed).unwrap().0.flags, 0b11);
+    assert_eq!(node_text(&snapshot, hits), "1");
+
+    assert_eq!(engine.post(Event::Press { node: finish }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(pull(&mut engine, true), Verdict::Accepted);
+    let _ = apply_next(&mut engine, &mut snapshot);
+    assert_eq!(node_text(&snapshot, hits), "2");
+}
+
 #[test]
 fn native_refresh_fails_closed_for_disabled_inert_non_scroll_no_handler_and_stale_targets() {
     let source = r#"component App

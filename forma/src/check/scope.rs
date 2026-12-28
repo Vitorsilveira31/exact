@@ -1,5 +1,6 @@
 //! Name resolution records direct reads before the fold uses a value.
 use super::*;
+use crate::fold::RuntimeDial;
 pub(super) struct Scope<'c, 'a> {
     pub(super) checker: &'c mut Checker<'a>,
     pub(super) tuple: usize,
@@ -45,7 +46,20 @@ impl Names for Scope<'_, '_> {
         base
     }
 
+    fn runtime(&mut self, name: &str) -> Option<RuntimeDial> {
+        let c = &mut *self.checker;
+        let colour = c.stack.last().is_some_and(|&i| c.kinds[i] == Kind::Color);
+        colour.then(|| c.runtime_dial(name)).flatten()
+    }
+
+    fn runtime_use(&self, dial: usize, mixed: bool) -> FoldError {
+        self.checker.runtime_use(dial, mixed)
+    }
+
     fn named(&mut self, name: &str) -> Result<Named, FoldError> {
+        if let Some(dial) = self.checker.runtime_dial(name) {
+            return Err(self.checker.runtime_use(dial.index, false));
+        }
         if self.base(name) {
             return Err(FoldError { id: "forma-base-expression", message: format!("`{name}` is a base length, each platform's own: a length or a shadow's length names it (`card.pad = {name}`, `calc({name} * 2)`, `0 {name} 4px black`), but no other value can, unless the design sets it") });
         }
@@ -53,7 +67,13 @@ impl Names for Scope<'_, '_> {
             return v.and_then(|v| {
                 Ok(match v {
                     Value::Inherited(_) => return Err(inherit::computed(name)),
-                    Value::Color(f) => Named::Color(f),
+                    Value::Color(f) => {
+                        let c = &*self.checker;
+                        if c.stack.last().is_some_and(|&i| c.kinds[i] != Kind::Color) {
+                            f.fixed(self)?;
+                        }
+                        Named::Color(f)
+                    }
                     Value::Length(l) => Named::Length(l),
                     Value::Number(n) => Named::Number(n),
                     Value::Shadow(s) => Named::Shadow(s),

@@ -16,3 +16,6 @@ import UIKit
 @MainActor @inline(__always) func observedKeyboardOverlap(_ host: UIView) -> CGRect? {
   KeyboardHost.overlapRect(in: host)
 }
+extension SessionView {
+  func focusIsFree(in window: UIWindow) -> Bool { KeyboardHost.firstResponder(in: window) == nil }
+}

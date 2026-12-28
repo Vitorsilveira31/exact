@@ -316,6 +316,19 @@ extension SceneVideoView {
     return player
   }
 
+  /// A packed QuickTime file plays too: Apple's tools write HEVC with alpha as one.
+  fileprivate func checkPackedFilm(_ clip: URL) {
+    let film = clip.deletingPathExtension().appendingPathExtension("mov")
+    defer { try? FileManager.default.removeItem(at: film) }
+    try! FileManager.default.copyItem(at: clip, to: film)
+    configure(source: "assets/clip.mov", flags: 6 | 16, fit: 0, label: "")
+    guard let queue = player else { fatalError("no player for a packed QuickTime file") }
+    waitFor("the QuickTime file did not play") {
+      queue.currentItem?.status == .readyToPlay && queue.rate > 0 && playerLayer.isReadyForDisplay
+    }
+    configure(source: "", flags: 5, fit: 0, label: "")
+  }
+
   /// A video the app keeps plays from its folders, and its name cannot leave them.
   fileprivate func checkKeptFile(_ clip: URL) {
     let folder = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("tmp")
@@ -360,6 +373,7 @@ struct VideoRetirement {
         view.removeFromSuperview()
         window.isHidden = true
       }
+      view.checkPackedFilm(clip)
       view.checkKeptFile(clip)
       retired = view
       view.checkRepeatedSeek(clip)

@@ -221,6 +221,12 @@ mod out_of_order {
                     .set_intrinsic_size(stage.texts[0], Some((1., 2.)));
             },
         );
+        refused(
+            "`set_native_baseline` before the unmount is finished",
+            || {
+                let _ = stage.driver.set_native_baseline(stage.texts[0], Some(1.));
+            },
+        );
         refused("`set_table_span` before the unmount is finished", || {
             let _ = stage.driver.set_table_span(stage.texts[0], false, Some(2));
         });

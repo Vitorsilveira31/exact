@@ -319,40 +319,35 @@ fn update_selected(
         head_age_warning: head_age_seconds > HEAD_WARNING_SECONDS,
     };
     let stamp_migrated = prepared_trust.is_some() && !saved.trust_migrated;
-    if check {
-        if let Some(prepared) = &prepared_trust {
-            crate::trust_bridge::save_state(&lock, &prepared.outcome.next_state)?;
-        }
-        if (!current && !verified) || stamp_migrated {
-            if !current && !verified {
-                config["toolchainVerifiedRelease"] = serde_json::to_value(&receipt).map_err(io)?;
-            }
-            if prepared_trust.is_some() {
-                config["toolchainTrustMigrated"] = Value::Bool(true);
-            }
-            let stage = stage_app(&lock, &config, &metadata)?;
-            confirm_places()?;
-            app_exchange::replace(stage, &original, &metadata, None, || {})?;
-        }
-        return Ok(result);
+    if stamp_migrated {
+        config["toolchainTrustMigrated"] = Value::Bool(true);
     }
-    let warm = if current && usage.is_some() {
+    let warm = if !check && current && usage.is_some() {
         CacheUpdate::current_core(cache.as_path(), &head.core_sha256)?
     } else {
         None
     };
-    if current && (usage.is_none() || warm.is_some()) {
-        confirm_app()?;
+    if check || current && (usage.is_none() || warm.is_some()) {
+        let record = check && !current && !verified;
+        if record {
+            config["toolchainVerifiedRelease"] = serde_json::to_value(&receipt).map_err(io)?;
+        }
+        let stage = (record || stamp_migrated)
+            .then(|| stage_app(&lock, &config, &metadata))
+            .transpose()?;
+        if !check {
+            confirm_app()?;
+        }
         confirm_places()?;
         if let Some(prepared) = &prepared_trust {
             crate::trust_bridge::save_state(&lock, &prepared.outcome.next_state)?;
-            if stamp_migrated {
-                config["toolchainTrustMigrated"] = Value::Bool(true);
-                let stage = stage_app(&lock, &config, &metadata)?;
-                app_exchange::replace(stage, &original, &metadata, None, || {})?;
-            }
         }
-        keep();
+        if let Some(stage) = stage {
+            app_exchange::replace(stage, &original, &metadata, None, || {})?;
+        }
+        if !check {
+            keep();
+        }
         return Ok(result);
     }
     lock.unlock().map_err(io)?;
@@ -380,15 +375,6 @@ fn update_selected(
     app_exchange::reconcile(&lock)?;
     confirm_app()?;
     confirm_places()?;
-    if let Some(prepared) = &prepared_trust {
-        crate::trust_bridge::confirm_and_persist_activation(&lock, prepared, unix_time()?)?;
-        config["toolchainTrustMigrated"] = Value::Bool(true);
-    } else if crate::trust_bridge::load_state(&lock)?.is_some() {
-        return Err(refuse(
-            "toolchain.trust-downgrade",
-            "trust state was installed while this legacy update ran; retry under trust verification",
-        ));
-    }
     if !current {
         config["toolchain"] = Value::from(result.toolchain.clone());
         config["toolchainRelease"] = serde_json::to_value(receipt).map_err(io)?;
@@ -401,6 +387,14 @@ fn update_selected(
     let stage = (!current || stamp_migrated)
         .then(|| stage_app(&lock, &config, &metadata))
         .transpose()?;
+    if let Some(prepared) = &prepared_trust {
+        crate::trust_bridge::confirm_and_persist_activation(&lock, prepared, unix_time()?)?;
+    } else if crate::trust_bridge::load_state(&lock)?.is_some() {
+        return Err(refuse(
+            "toolchain.trust-downgrade",
+            "trust state was installed while this legacy update ran; retry under trust verification",
+        ));
+    }
     cache.publish()?;
     hold("pin");
     confirm_app()?;
@@ -419,5 +413,11 @@ fn update_selected(
 fn stage_app<'a>(app: &'a File, config: &Value, metadata: &Metadata) -> Result<Stage<'a>> {
     let mut next = serde_json::to_vec_pretty(config).map_err(io)?;
     next.push(b'\n');
+    if next.len() as u64 > crate::local::APP_LIMIT {
+        return Err(refuse(
+            "toolchain.app-invalid",
+            "reduce app.json to fit the 16 MiB limit after updating the pin",
+        ));
+    }
     Stage::new(app, &next, metadata.permissions())
 }

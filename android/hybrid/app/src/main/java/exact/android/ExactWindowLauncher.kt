@@ -8,7 +8,7 @@ import android.os.Bundle
 /**
  * Multi-window intent routing for [ExactActivity] (`LLP 1212.003` D3): reuses existing
  * target windows when present, launches adjacent secondary tasks with minted internal
- * tokens, and closes non-primary windows on demand.
+ * tokens, and closes the windows that ask for it.
  */
 internal fun dispatchWindowIntents(
     activity: ExactActivity,
@@ -16,6 +16,8 @@ internal fun dispatchWindowIntents(
     appHandle: Long,
     isPrimaryWindow: Boolean,
 ) {
+    // The recent tasks list a new window only once its activity starts.
+    var opened = 0
     var i = 0
     while (i + 3 < intents.size) {
         val kind = intents[i]
@@ -42,13 +44,28 @@ internal fun dispatchWindowIntents(
                 }
             }
             if (!reused) {
-                activity.postOwnerResult { launchSecondaryWindow(activity, url) }
+                activity.postOwnerResult { if (launchSecondaryWindow(activity, url)) opened += 1 }
             }
-        } else if (kind == "close" && !isPrimaryWindow) {
-            activity.postOwnerResult { activity.finishAndRemoveTask() }
+        } else if (kind == "close") {
+            activity.postOwnerResult {
+                val manager = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                // They list a finished window too, without an activity.
+                val windows =
+                    manager?.appTasks?.count { (it.taskInfo?.numActivities ?: 0) > 0 } ?: 1
+                if (!activity.isFinishing && closesWindow(flag, isPrimaryWindow, windows + opened)) {
+                    activity.finishAndRemoveTask()
+                }
+            }
         }
     }
 }
+
+/**
+ * A sign-out closes each window but the first one. An action closes its own, unless the app has
+ * no other.
+ */
+internal fun closesWindow(signedOut: Boolean, isPrimaryWindow: Boolean, windows: Int): Boolean =
+    if (signedOut) !isPrimaryWindow else windows > 1
 
 private fun raiseTaskToFront(activity: ExactActivity, targetTaskId: Int) {
     val am = activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
@@ -60,9 +77,9 @@ private fun raiseTaskToFront(activity: ExactActivity, targetTaskId: Int) {
     }
 }
 
-private fun launchSecondaryWindow(activity: ExactActivity, url: String) {
-    val appHost = activity.application as? ExactAppHost ?: return
-    val token = appHost.mintInternalLaunchToken() ?: return
+private fun launchSecondaryWindow(activity: ExactActivity, url: String): Boolean {
+    val appHost = activity.application as? ExactAppHost ?: return false
+    val token = appHost.mintInternalLaunchToken() ?: return false
     val launch = Intent(activity, ExactDocumentActivity::class.java).apply {
         putExtra(ExactActivity.EXTRA_INTERNAL_TOKEN, token)
         putExtra(ExactActivity.EXTRA_EXACT_URL, url)
@@ -74,6 +91,7 @@ private fun launchSecondaryWindow(activity: ExactActivity, url: String) {
         addFlags(flags)
     }
     activity.startActivity(launch)
+    return true
 }
 
 internal data class LaunchSpec(
@@ -132,7 +150,7 @@ private fun sanitizeInternalUrl(raw: String?): String? {
 }
 
 private fun extractActionViewRouteUrl(intent: Intent?, restored: Boolean = false): String? {
-    if (intent == null || intent.action != Intent.ACTION_VIEW) return null
+    if (intent == null || intent.action != Intent.ACTION_VIEW) return exactPushPath { intent?.getStringExtra(it) }
     val uri = intent.data ?: return null
     val scheme = uri.scheme?.lowercase() ?: return null
     if (scheme != "https" && scheme != "http") {

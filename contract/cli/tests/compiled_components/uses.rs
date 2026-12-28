@@ -28,8 +28,9 @@ fn page(args: &[&str], props: &str, body: &str) -> String {
 struct App(PathBuf);
 
 impl App {
-    fn new() -> App {
-        let dir = std::env::temp_dir().join(format!("exact-contract-uses-{}", std::process::id()));
+    fn new(name: &str) -> App {
+        let dir =
+            std::env::temp_dir().join(format!("exact-contract-{name}-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("assets")).unwrap();
         std::fs::write(dir.join("assets/broken.svg"), "<svg><path").unwrap();
         App(dir.canonicalize().unwrap())
@@ -56,7 +57,7 @@ impl Drop for App {
 
 #[test]
 fn a_page_is_told_the_same_however_often_it_calls_a_component() {
-    let app = App::new();
+    let app = App::new("uses");
     for (id, body) in [
         ("lower-asset-path", r#"image "missing.png" alt="x""#),
         ("lower-image-svg", r#"image "assets/broken.svg" alt="x""#),
@@ -87,14 +88,182 @@ fn a_page_is_told_the_same_however_often_it_calls_a_component() {
             let twice = once.replace(r#"(label="a")"#, "(label=\"a\"):\n        text \"fill\"")
                 + "      children\n      children\n";
             let twice = twice.replace("  state n = 0", "  slot\n  state n = 0");
-            for (kept, src) in [(false, once), (true, twice)] {
-                // A kept call does not say which font its body inherits.
-                if kept && id == "lower-text-px-width" {
-                    continue;
-                }
+            for src in [once, twice] {
                 let told = app.told(&src);
                 assert!(told.iter().any(|t| t == id), "{id}: {told:?}\n{src}");
             }
+        }
+    }
+}
+
+/// A warning about a box and what stands around it, at the same places for one call and for many.
+#[test]
+fn a_body_and_its_fill_are_read_where_they_stand() {
+    #[derive(Clone, Copy)]
+    enum At {
+        /// Each fill, once.
+        Fill,
+        /// This line of `Card`.
+        Body(u32),
+        Nowhere,
+    }
+    use At::*;
+    const TEXT: &str = "text \"some long words\"";
+    const NARROW: &str = "text \"some long words\" width=40";
+    const GROWS: &str = "text \"some long words\" width=40 flex-grow=1";
+    const WIDE: &str = "column width=\"100%\" padding=8";
+    const BUTTON: &str = "button \"in\" press=go";
+    const BARE: &str = "button appearance=\"none\" press=tap";
+    let app = App::new("fills");
+    let [text, width, button] = [
+        "lower-text-px-width",
+        "lower-width-padding",
+        "lower-nested-button",
+    ];
+    for (id, around, body, fill, at) in [
+        // The body bounds the text of the fill, or the fill its own.
+        (text, "column", "column width=40\n  children", TEXT, Body(7)),
+        (
+            text,
+            "column",
+            "column width=40\n  column\n    children",
+            TEXT,
+            Body(7),
+        ),
+        (
+            text,
+            "column",
+            "column width=40\n  Inner():\n    children",
+            TEXT,
+            Body(7),
+        ),
+        (
+            text,
+            "column",
+            "column\n  Inner():\n    children",
+            NARROW,
+            Fill,
+        ),
+        (text, "column", "column width=40\n  children", WIDE, Nowhere),
+        (
+            text,
+            "column",
+            "column font-size=16\n  children",
+            NARROW,
+            Nowhere,
+        ),
+        (
+            text,
+            "column font-size=16",
+            "column\n  children",
+            NARROW,
+            Nowhere,
+        ),
+        // A row can widen its items.
+        (text, "column", "column\n  children", GROWS, Fill),
+        (text, "row", "column\n  children", GROWS, Fill),
+        (text, "column", "row\n  children", GROWS, Nowhere),
+        (
+            text,
+            "column",
+            "row width=40 flex-grow=1\n  children",
+            TEXT,
+            Body(7),
+        ),
+        (
+            text,
+            "row",
+            "row width=40 flex-grow=1\n  children",
+            TEXT,
+            Nowhere,
+        ),
+        (width, "column", "column\n  children", WIDE, Fill),
+        (width, "row", "column\n  children", WIDE, Fill),
+        (width, "column", "row\n  children", WIDE, Nowhere),
+        (
+            width,
+            "column",
+            "row\n  children\n  Inner():\n    children",
+            WIDE,
+            Fill,
+        ),
+        (
+            width,
+            "column",
+            "column width=\"100%\" padding=8\n  children",
+            TEXT,
+            Body(7),
+        ),
+        (
+            width,
+            "row",
+            "column width=\"100%\" padding=8\n  children",
+            TEXT,
+            Nowhere,
+        ),
+        (
+            button,
+            "column",
+            &format!("{BARE}\n  text \"out\"\n  children"),
+            BUTTON,
+            Fill,
+        ),
+        (
+            button,
+            "column",
+            &format!("{BARE}\n  text \"out\"\n  Inner():\n    children"),
+            BUTTON,
+            Fill,
+        ),
+        // One finding for each outer button: the first button in it.
+        (
+            button,
+            "column",
+            &format!("{BARE}\n  button \"first\" press=tap\n  children"),
+            BUTTON,
+            Body(8),
+        ),
+        (
+            button,
+            "column",
+            &format!("column\n  {BARE}\n    text \"out\"\n  children"),
+            BUTTON,
+            Nowhere,
+        ),
+        (
+            button,
+            "column",
+            &format!("{BARE}\n  text \"out\"\n  children"),
+            TEXT,
+            Nowhere,
+        ),
+    ] {
+        for uses in USES {
+            let mut src = format!("component App:\n  state n = 0\n  action go:\n    n = n + 1\n  view:\n    {around}:\n");
+            src += &format!("      Card():\n        {fill}\n").repeat(uses);
+            let above = src.lines().count() as u32;
+            src += "component Card():\n  slot\n  state n = 0\n  action tap:\n    n = n + 1\n";
+            src += "  view:\n";
+            src += &body
+                .lines()
+                .map(|line| format!("    {line}\n"))
+                .collect::<String>();
+            src += "component Inner():\n  slot\n  view:\n    column:\n      children\n";
+            let path = app.0.join("app.contract");
+            std::fs::write(&path, &src).unwrap();
+            let (result, warned) = contract::compile_path_all_with_warnings(&path, false);
+            result.unwrap_or_else(|e| panic!("{e:?}\n{src}"));
+            let lines: Vec<_> = (warned.iter().filter(|w| w.id == id))
+                .map(|w| w.span.line)
+                .collect();
+            let expected: Vec<_> = match at {
+                Fill => (0..uses as u32).map(|i| 8 + 2 * i).collect(),
+                Body(line) => vec![above + line],
+                Nowhere => Vec::new(),
+            };
+            // One compile says at most twenty warnings.
+            let shown = expected.len().min(20);
+            assert_eq!(lines, expected[..shown], "{id}, {uses} calls\n{src}");
         }
     }
 }

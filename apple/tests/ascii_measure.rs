@@ -261,7 +261,7 @@ fn apple_text_measurement_clamps_baseline_to_height_across_all_paths() {
     );
     assert_eq!(
         typo.matches("clampBaseline(").count(),
-        3,
-        "TextMeasureTypography.swift must clamp baseline across fast, boundingRect, and TypographyLabel paths"
+        4,
+        "TextMeasureTypography.swift must clamp baseline across the fast, boundingRect, TypographyLabel and mixed line paths"
     );
 }

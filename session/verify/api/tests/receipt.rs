@@ -109,3 +109,28 @@ fn seeded_all_four_execution_coverage_combinations_are_honest() {
     assert!(!r_fc.exit_ok());
     assert_eq!(r_fc.verdict(), "not verified (hostless): 6 held, 1 false, 0 unknown");
 }
+
+#[test]
+fn a_limit_of_the_analysis_is_named_and_hides_no_unknown_claim() {
+    let ev = Evidence::of(walked(0, Merge::Path));
+    let receipt = |second: Claim| {
+        let mut all: Vec<Claim> =
+            Fact::ALL.iter().map(|f| Claim::held(*f, ev.clone(), String::new(), vec![])).collect();
+        all[0] = second;
+        let limit = "An `outlet` keeps every visit.".to_string();
+        all[1] = Claim::not_proven(Fact::Termination, limit, "Bounded the rest.".into());
+        Receipt::new("app".into(), vec![], all).unwrap()
+    };
+    let alone = receipt(Claim::held(Fact::ALL[0], ev.clone(), String::new(), vec![]));
+    assert!(alone.exit_ok());
+    let verdict = "verified (hostless): 6 held, 0 false, 0 unknown, 1 not proven";
+    assert_eq!(alone.verdict(), verdict);
+    let line = "termination: not proven; An `outlet` keeps every visit.; Bounded the rest.";
+    assert!(alone.to_string().contains(line), "{alone}");
+    assert_eq!(alone.claim(Fact::Termination).verdict(), "not-proven");
+
+    let open = receipt(Claim::unknown(Fact::ALL[0], "a bound".into(), String::new()));
+    assert!(!open.exit_ok());
+    let verdict = "incomplete (hostless): 5 held, 0 false, 1 unknown, 1 not proven";
+    assert_eq!(open.verdict(), verdict);
+}

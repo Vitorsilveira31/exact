@@ -236,6 +236,28 @@ export function dialogStaging(addCase, todo) {
       after, detail: after,
     };
   };
+  const buttonValue = async (page, url) => {
+    await ready(page, url, 'ask');
+    const shows = text => page.waitForFunction(text => probe.by('result').textContent === text, text);
+    await press(page, 'ask');
+    await page.getByTestId('always').click();
+    await shows('B A+');
+    await page.keyboard.press('Escape');
+    await shows('- A+B');
+    // A replacement arrives before the browser reports the close of C.
+    await page.evaluate(() => {
+      probe.press('replace');
+      probe.by('always').click();
+      probe.press('ask');
+    });
+    await shows('A A+B');
+    await page.keyboard.press('Escape');
+    await shows('B A+BA');
+    expect(await page.evaluate(() => probe.errors)).toEqual([]);
+    const after = {result: await page.getByTestId('result').textContent()};
+    return {before: {result: 'B A+BA'}, after, detail: after};
+  };
+  addCase('dialog binding delivers the value of a button once', 'dialog-next', buttonValue);
   addCase('dialog binding opens each item afresh', 'dialog-next', openAfresh);
   addCase('dialog binding opens a mounted reference afresh', 'dialog-mounted', openAfresh);
 

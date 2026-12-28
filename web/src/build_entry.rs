@@ -66,9 +66,17 @@ pub struct DevSession {
 struct DevCache {
     assets: std::sync::Arc<crate::assets::Cache>,
     app_bundle: exact_js_ts_build::AppBundleCache,
+    surfaces: Option<crate::world::Compile>,
 }
 
 impl DevSession {
+    /// A session whose builds compile the types under `surfaces` in `app.json`.
+    pub fn with_surfaces(compile: crate::world::Compile) -> Self {
+        let mut session = Self::default();
+        session.cache.surfaces = Some(compile);
+        session
+    }
+
     #[cfg(test)]
     pub(crate) fn bundle_builds(&self) -> usize {
         self.cache.app_bundle.builds()
@@ -111,6 +119,7 @@ fn build_cached(
     if let Some(cache) = &mut cache {
         census.asset_cache = Some(std::mem::take(&mut cache.assets));
         census.app_bundle = Some(std::mem::take(&mut cache.app_bundle));
+        census.surfaces = crate::world::Compiler::new(cache.surfaces);
     }
     let start = Instant::now();
     let prepared = prepare_for(
@@ -187,6 +196,8 @@ pub(crate) fn build_for(
     census: &mut census::Census,
 ) -> Envelope {
     let start = Instant::now();
+    census.offline = true;
+    census.surfaces = crate::world::Compiler::new(recording.and_then(|r| r.surfaces));
     let prepared = prepare_for(
         options,
         census,
@@ -209,6 +220,8 @@ fn publish(
 ) -> Envelope {
     let (outcome, hash, wasm) = match prepared {
         Ok(mut prepared) => {
+            #[cfg(test)]
+            crate::unbound_tests::check(&prepared.files);
             match output::publish_recorded(
                 &options.out,
                 prepared.files,
@@ -377,10 +390,13 @@ pub(super) fn compile_publication_warned(
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("app.contract");
-    let (padded, others): (Vec<_>, Vec<_>) = lowered_warnings
-        .into_iter()
-        .partition(|w| w.id == "lower-width-padding");
-    let mut layout_warnings: Vec<_> = padded
+    let (layout, others): (Vec<_>, Vec<_>) = lowered_warnings.into_iter().partition(|w| {
+        matches!(
+            w.id.as_str(),
+            "lower-width-padding" | "lower-visible-ellipsis"
+        )
+    });
+    let mut layout_warnings: Vec<_> = layout
         .into_iter()
         .map(|w| {
             format!(

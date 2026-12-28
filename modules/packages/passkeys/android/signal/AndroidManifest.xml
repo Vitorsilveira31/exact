@@ -1,0 +1,14 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+  <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>
+  <application android:appComponentFactory="androidx.core.app.CoreComponentFactory">
+    <service android:name="androidx.credentials.playservices.CredentialProviderMetadataHolder" android:enabled="true" android:exported="false">
+      <meta-data android:name="androidx.credentials.CREDENTIAL_PROVIDER_KEY" android:value="androidx.credentials.playservices.CredentialProviderPlayServicesImpl"/>
+    </service>
+    <meta-data android:name="com.google.android.gms.version" android:value="@integer/google_play_services_version"/>
+    <activity android:name="com.google.android.gms.common.api.GoogleApiActivity" android:theme="@android:style/Theme.Translucent.NoTitleBar" android:exported="false"/>
+    <activity android:name="androidx.credentials.playservices.controllers.identityauth.HiddenActivity" tools:node="remove"/>
+    <activity android:name="androidx.credentials.playservices.controllers.identitycredentials.IdentityCredentialApiHiddenActivity" tools:node="remove"/>
+    <activity android:name="com.google.android.gms.auth.api.signin.internal.SignInHubActivity" tools:node="remove"/>
+    <service android:name="com.google.android.gms.auth.api.signin.RevocationBoundService" tools:node="remove"/>
+  </application>
+</manifest>

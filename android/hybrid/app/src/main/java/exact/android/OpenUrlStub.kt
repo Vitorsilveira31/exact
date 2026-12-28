@@ -7,4 +7,5 @@ internal inline fun urlApp(plan: ByteArray, shared: Long?): Long = shared ?: 0L
 // Share one guard in drainOwner. A second discarded lambda changes the plain DEX.
 internal inline fun ExactActivity.drainActions(handle: Long, app: Long, crossinline active: () -> Boolean) {
     drainHaptics(handle, active)
+    if (SOUND_COMMANDS) drainSounds(handle)
 }

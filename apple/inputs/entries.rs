@@ -204,6 +204,15 @@ pub unsafe extern "C" fn exact_session_wake(raw: *mut c_void, now: f64) -> bool 
 }
 
 /// # Safety
+/// Session is live and exclusive.
+#[cfg(exact_apple_canvas)]
+#[cfg(exact_canvas_seek)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_canvas_present_frames(raw: *mut c_void, interval_ms: f64) -> bool {
+    crate::captured::present_frames(&mut *raw.cast::<Session>(), interval_ms)
+}
+
+/// # Safety
 /// Session is live and exclusive. All outputs are writable. The caller releases a returned arm.
 #[cfg(exact_apple_canvas)]
 #[cfg(exact_canvas_seek)]

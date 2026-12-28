@@ -80,3 +80,49 @@ fn seeded_the_plan_of_hello_names_a_missing_linker() {
     let blockers = plan["result"]["blockers"].to_string();
     assert!(blockers.contains("Desktop development with C++"), "{plan}");
 }
+
+#[test]
+fn hostless_tests_run_without_a_session_socket_and_locate_failures() {
+    let app = tempfile::tempdir().unwrap();
+    // Even on Unix the test must work where a socket name cannot fit.
+    let temp = app.path().join("t".repeat(112));
+    std::fs::create_dir(&temp).unwrap();
+    std::fs::write(
+        app.path().join("app.contract"),
+        "component App:\n  view:\n    text(\"Ready\", testId=\"label\")\n",
+    )
+    .unwrap();
+    let run = |expected: &str, args: &[&str], code| {
+        std::fs::write(
+            app.path().join("app.test.contract"),
+            format!("test \"label\":\n  expect text \"label\" == \"{expected}\"\n"),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app.path())
+            .env("TMPDIR", &temp)
+            .args(["test", "--strict", "--json"])
+            .args(args)
+            .output()
+            .unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(out.status.code(), Some(code), "{report}");
+        let tests = report["result"]["tests"].as_array().unwrap();
+        assert_eq!(tests.len(), 1);
+        assert_eq!(tests[0]["name"], "label");
+        assert!(tests[0]["checkpoint"].is_string(), "{report}");
+        report
+    };
+    let pass = run("Ready", &[], 0);
+    assert_eq!(
+        pass["result"]["tests"][0]["failures"],
+        serde_json::json!([])
+    );
+    let failed = run("Waiting", &["--target", "windows"], 1);
+    assert_eq!(failed["result"]["tests"][0]["platform"], "windows");
+    let finding = &failed["findings"][0];
+    assert_eq!(finding["id"], "verify.false");
+    assert_eq!(finding["range"]["file"], "app.test.contract");
+    assert_eq!(finding["range"]["line"], 2);
+    assert_eq!(finding["range"]["column"], 3);
+}

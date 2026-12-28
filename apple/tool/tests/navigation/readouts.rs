@@ -44,13 +44,14 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         r.join("apple/swift/Chrome.swift"),
         r.join("apple/swift/ChromeReadout.swift"),
         r.join("apple/accessibility/Accessibility.swift"),
+        r.join("apple/swift/ApplierMount.swift"),
         r.join("apple/swift/ChromeBadge.swift"),
         r.join("apple/swift/NoTestIdentifiers.swift"),
         r.join("apple/tool/tests/navigation/ReadoutApplierProbe.swift"),
         order,
         r.join("apple/tool/tests/navigation/BarStandIns.swift"),
     ];
-    let sources: Vec<String> = files[..4]
+    let sources: Vec<String> = files[..5]
         .iter()
         .map(|p| fs::read_to_string(p).unwrap())
         .collect();
@@ -122,7 +123,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         ),
         (
             "reparent-owned-readout",
-            0,
+            4,
             0,
             "if let snapshot, chromeOwnsReadoutView(self, id, object),\n        chromeReadoutRoute(self, id, snapshot) != nil\n      {\n        return target\n      }",
             "if let snapshot { let _ = chromeOwnsReadoutView(self, id, object) }",
@@ -250,7 +251,7 @@ fn readout_applier_lifecycle_and_refuses_seeds() -> Result<()> {
         ),
         (
             "pool-bar-readout",
-            0,
+            4,
             0,
             "chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view)",
             "!poolRemovedView(id, view)",

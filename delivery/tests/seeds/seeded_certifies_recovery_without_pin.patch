@@ -1,6 +1,6 @@
 --- a/delivery/src/store.rs
 +++ b/delivery/src/store.rs
-@@ -1036,7 +1036,8 @@
+@@ -1052,7 +1052,8 @@
  
      pub(crate) fn verify_recovery(&self, release: Release) -> Result<record::Lock> {
          let directory = self.release_directory(release.id.manifest_sha256)?;

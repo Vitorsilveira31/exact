@@ -62,6 +62,24 @@ fn a_sections_layout_is_the_platforms() {
 }
 
 #[test]
+fn a_section_checks_logical_edges_before_filling_an_optional_margin() {
+    for attrs in [
+        "class=Tight margin-top=(on ? 4 : none)",
+        "margin-top=(on ? 4 : none) margin-block=8",
+    ] {
+        let src = app(
+            "style Tight\n  margin-block=8\n",
+            &format!("list listStyle=\"inset-grouped compact\" flex=1\n  section {attrs}\n    row\n      text \"Mon\""),
+        );
+        let error = contract::compile(&src)
+            .err()
+            .expect("conflicting top margins");
+        assert_eq!(error.id, "lower-attr-value");
+        assert!(error.message.contains("margin-block") && error.message.contains("margin-top"));
+    }
+}
+
+#[test]
 fn automatic_card_inset_keeps_the_encoded_sheet() {
     let source = r#"component App:
   view:
@@ -180,7 +198,23 @@ fn grouped_headers_can_stack_text_above_the_card() {
           text "Amount"
 "#;
     contract::compile(source).unwrap();
+    let beside = |other: &str| {
+        let line = format!("row gap=5:\n              text \"Title\"\n              {other}");
+        source.replace("text \"Title\"", &line)
+    };
+    let picture = "image \"symbol:info\" width=14 height=14";
+    let plan = contract::compile(&beside(picture)).unwrap();
+    assert_eq!(
+        plan.nodes
+            .iter()
+            .filter(|node| node.node_type == exact_kernel_style::NodeType::Image as u8)
+            .count(),
+        1
+    );
     for other in [
+        beside("button \"Edit\""),
+        beside("text \"Second\""),
+        source.replace("text \"Title\"", &format!("row:\n              {picture}")),
         source.replace("text \"Title\"", "button \"Edit\""),
         source.replace("column:", "row:"),
         source
@@ -207,7 +241,10 @@ fn a_row_can_require_the_title_and_value_layout() {
             "",
             &format!("list listStyle=\"inset-grouped\"\n  section\n    {row}"),
         )
-        .replace("  view\n", "  action gone\n    on = false\n  view\n");
+        .replace(
+            "  view\n",
+            "  state mode = \"grid\"\n  action gone\n    on = false\n    mode = \"flex\"\n  view\n",
+        );
         (contract::compile(&src), src)
     };
     let pair = "text \"Meaning\"\n      text \"Cat\"";
@@ -223,14 +260,23 @@ fn a_row_can_require_the_title_and_value_layout() {
         "for i in range(3) key=i\n      row requires=\"value-row\"\n        text \"A\"\n        text \"B\"",
         "if on\n      row requires=\"value-row\"\n        text \"A\"\n        text \"B\"",
         "link requires=\"value-row\" href=\"/x\"\n      text \"A\"\n      text \"B\"",
+        "row requires=\"value-row\"\n      column width=30 height=30 aria-hidden=true\n        image \"symbol:star\"\n      text \"A\"\n      text \"B\"",
+        "row requires=\"value-row\"\n      image \"/tile.png\" width=30 height=30\n      text \"A\"\n      text \"B\"",
+        "row requires=\"value-row\"\n      if on\n        text \"A\"\n      else\n        text \"C\"\n      text \"B\"",
+        "row requires=\"value-row\" delete=gone\n      text \"A\"\n      if on\n        text \"B\"",
     ] {
         list(row).0.unwrap();
     }
     for (row, at, why) in [
         (
-            "row requires=\"value-row\" delete=gone\n      text \"A\"\n      if on\n        text \"B\"",
+            "row requires=\"value-row\"\n      column width=30 height=30\n        image \"symbol:star\"\n      text \"A\"",
             "row requires",
-            "the swipe actions",
+            "both a title and a value",
+        ),
+        (
+            "row requires=\"value-row\"\n      text \"A\"\n      text \"B\"\n      column width=30 height=30\n        image \"symbol:star\"",
+            "column",
+            "only an accessory can follow",
         ),
         (
             "row requires=\"value-row\" display=\"grid\"\n      text \"A\"\n      text \"B\"",
@@ -246,6 +292,31 @@ fn a_row_can_require_the_title_and_value_layout() {
             "row requires=\"value-row\"\n      text \"A\"",
             "row requires",
             "both a title and a value",
+        ),
+        (
+            "row requires=\"value-row\"\n      row\n        text \"NEW\"\n      text \"A\"\n      text \"B\"",
+            "row\n",
+            "direct text children",
+        ),
+        (
+            "row requires=\"value-row\"\n      text \"A\" flex=1\n      text \"B\" flex=1",
+            "row requires",
+            "of their own",
+        ),
+        (
+            "row requires=\"value-row\" display=(on ? \"grid\" : \"flex\")\n      text \"A\"\n      text \"B\"",
+            "display",
+            "a `display` of its own",
+        ),
+        (
+            "row requires=\"value-row\" display=mode\n      text \"A\"\n      text \"B\"",
+            "display",
+            "a `display` of its own",
+        ),
+        (
+            "row requires=\"value-row\" flex-direction=\"row-reverse\"\n      text \"A\"\n      text \"B\"",
+            "flex-direction",
+            "a `flex-direction` of its own",
         ),
         (
             "row requires=\"value-row\"\n      text \"A\"\n      text \"B\"\n      text \"C\"",
@@ -291,4 +362,206 @@ fn a_component_can_require_the_title_and_value_layout() {
     assert!(wrapped.to_string().contains("11:7"), "{wrapped}");
     let plain = contract::compile(&src("column\n      column", "text name")).unwrap_err();
     assert!(plain.message.contains("grouped `listStyle`"), "{plain}");
+}
+
+const PAIR: &str = "dl\n  dt\n    text \"Meaning\"\n  dd\n    text \"Cat\" line-clamp=1";
+
+fn in_section(row: &str) -> String {
+    let row = row.replace('\n', "\n    ");
+    app(
+        "",
+        &format!("list listStyle=\"inset-grouped\"\n  section\n    {row}"),
+    )
+}
+
+/// The plan's images and the `semanticTag`s of a description list.
+fn images_and_terms(plan: &exact_plan::Plan) -> (usize, usize) {
+    use exact_core_plan::BindingKey as _;
+    let images = plan
+        .nodes
+        .iter()
+        .filter(|node| node.node_type == exact_kernel_style::NodeType::Image as u8);
+    let terms = plan.bindings.iter().filter(|b| {
+        b.is_prop(exact_kernel_style::PropId::SemanticTag)
+            && matches!(b.direct_text(plan), Some("dl" | "dt" | "dd"))
+    });
+    (images.count(), terms.count())
+}
+
+#[test]
+fn a_description_pair_is_a_value_row() {
+    let nested = PAIR.replace('\n', "\n  ");
+    for (row, images) in [
+        (PAIR.to_owned(), 0),
+        (format!("link href=\"/meaning\"\n  {nested}"), 1),
+        (
+            format!("link href=\"/meaning\"\n  image \"symbol:star\" alt=\"\"\n  {nested}"),
+            2,
+        ),
+        (
+            format!("link href=\"/meaning\"\n  {nested}\n  image \"symbol:forward-chevron\" alt=\"\""),
+            1,
+        ),
+        (
+            format!("link href=\"/meaning\"\n  {nested}\n  if on\n    image \"symbol:forward-chevron\" alt=\"\""),
+            1,
+        ),
+        (format!("row\n  image \"symbol:star\" alt=\"\"\n  {nested}"), 1),
+    ] {
+        let plan = contract::compile(&in_section(&row)).unwrap();
+        assert_eq!(images_and_terms(&plan), (images, 0), "{row}");
+        let (first, rest) = row.split_once('\n').unwrap();
+        let required = format!("{first} requires=\"value-row\"\n{rest}");
+        let required = contract::compile(&in_section(&required)).unwrap();
+        assert_eq!(required.encode(), plan.encode(), "{row}");
+    }
+}
+
+#[test]
+fn other_description_lists_keep_their_elements() {
+    let two = format!("{PAIR}\n  dt\n    text \"Gender\"\n  dd\n    text \"Feminine\"");
+    let grid = PAIR.replacen("dl", "dl display=\"grid\"", 1);
+    let button = PAIR.replace("text \"Cat\" line-clamp=1", "button \"Cat\"");
+    for (row, terms) in [(two, 5), (grid, 3), (button, 3)] {
+        let plan = contract::compile(&in_section(&row)).unwrap();
+        assert_eq!(images_and_terms(&plan), (0, terms), "{row}");
+    }
+    let outside = contract::compile(&app("", PAIR)).unwrap();
+    assert_eq!(images_and_terms(&outside), (0, 3));
+}
+
+#[test]
+fn a_link_stands_around_its_description_list() {
+    let inside = "dl\n  link href=\"/meaning\"\n    text \"Meaning\"";
+    let error = contract::compile(&in_section(inside)).unwrap_err();
+    assert_eq!(error.id, "lower-dl-content");
+    assert!(error.message.contains("put the `link` around"), "{error}");
+}
+
+/// The three-day history of a dictionary, one row a day.
+fn history(style: &str, title: &str) -> String {
+    app(
+        "",
+        &format!(
+            "list listStyle=\"{style}\" flex=1\n  section\n    header\n      {title}\n    row\n      text \"Word\"\n  for day in [\"Yesterday\", \"Monday\"] key=day\n    section\n      header\n        text day\n      row\n        text \"Word\""
+        ),
+    )
+}
+
+#[test]
+fn a_list_style_takes_the_words_that_fit_it() {
+    let text = "text \"Today\"";
+    for style in [
+        "inset-grouped compact",
+        "grouped compact",
+        "plain readable",
+        " grouped  compact ",
+    ] {
+        contract::compile(&history(style, text)).unwrap_or_else(|e| panic!("{style}: {e}"));
+    }
+    for (style, remedy) in [
+        ("compact", "is not a list style; styles: inset-grouped"),
+        (
+            "compact grouped",
+            "is not a list style; styles: inset-grouped",
+        ),
+        ("none compact", "is not a list style; styles: inset-grouped"),
+        ("plain compact", "write `listStyle=\"plain\"`"),
+        (
+            "inset-grouped readable",
+            "write `listStyle=\"inset-grouped\"`",
+        ),
+        ("grouped compact compact", "write `compact` once"),
+        (
+            "grouped tight",
+            "write `compact` after `inset-grouped` or `grouped`",
+        ),
+    ] {
+        let error = contract::compile(&history(style, text)).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list", "{style}: {error}");
+        assert!(error.message.contains(remedy), "{style}: {error}");
+    }
+}
+
+#[test]
+fn a_class_choice_cannot_change_a_list_styles_words() {
+    let source = history("grouped", "text \"Today\"").replacen(
+        "listStyle=\"grouped\"",
+        "class=(on ? Close : Wide)",
+        1,
+    );
+    let styles =
+        "style Close:\n  listStyle=\"grouped compact\"\nstyle Wide:\n  listStyle=\"grouped\"\n";
+    let error = contract::compile(&format!("{styles}{source}")).unwrap_err();
+    assert!(
+        error.message.contains("`listStyle` is a literal"),
+        "{error}"
+    );
+}
+
+/// The hosts read the style by itself, so a word changes no host's own list code.
+#[test]
+fn a_plan_names_the_style_without_its_words() {
+    let plan = contract::compile(&history("inset-grouped compact", "strong \"Today\"")).unwrap();
+    let strings: Vec<_> = plan.strings.iter().collect();
+    assert!(strings.contains(&"inset-grouped"), "{strings:?}");
+    assert!(!strings.contains(&"inset-grouped compact"), "{strings:?}");
+}
+
+#[test]
+fn grouped_looks_are_admitted_from_source_and_saved_plans() {
+    let path = std::path::Path::new("app.contract");
+    for style in [
+        "inset-grouped compact",
+        "grouped compact",
+        "grouped",
+        "plain readable",
+    ] {
+        let source = history(style, r#"strong "Today""#);
+        let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+        let saved = exact_plan::Plan::decode(&plan.encode()).unwrap();
+        for target in ["ios", "macos", "android", "linux", "windows", "web"] {
+            for (plan, map) in [(&plan, Some(&map)), (&saved, None)] {
+                contract::check_plan_target(plan, target, map, path).unwrap_or_else(|errors| {
+                    panic!("{style} on {target}, mapped {}: {errors:?}", map.is_some())
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn a_prominent_heading_is_one_strong_in_a_header() {
+    contract::compile(&history("grouped", "strong (on ? \"Today\" : \"Now\")")).unwrap();
+    for (title, footer) in [
+        ("strong \"Today\"\n      strong \"Again\"", false),
+        ("strong \"Today\"", true),
+    ] {
+        let mut source = history("grouped", title);
+        if footer {
+            source = source.replacen("header\n", "footer\n", 1);
+        }
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-grouped-list", "{title}: {error}");
+        assert!(footer || error.message.contains("one `strong`"), "{error}");
+    }
+}
+
+#[test]
+fn a_condition_chooses_between_strong_headings_as_between_texts() {
+    let chosen = |tags: [&str; 2]| {
+        let title = format!(
+            "if on\n        {} \"Today\"\n      else\n        {} \"Now\"",
+            tags[0], tags[1]
+        );
+        history("grouped", &title)
+    };
+    let folded = contract::compile(&chosen(["strong", "strong"])).unwrap();
+    let by_hand =
+        contract::compile(&history("grouped", "strong (on ? \"Today\" : \"Now\")")).unwrap();
+    assert_eq!(folded.encode(), by_hand.encode());
+    let mixed = contract::compile(&chosen(["strong", "text"])).unwrap_err();
+    assert!(mixed.message.contains("write one `strong (cond"), "{mixed}");
+    let footer = chosen(["strong", "strong"]).replacen("header\n", "footer\n", 1);
+    contract::compile(&footer).unwrap_err();
 }

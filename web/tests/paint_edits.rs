@@ -101,6 +101,23 @@ fn a_fixed_colour_token_uses_the_changed_records() {
         assert_eq!(style, &full["styles"][id]);
         assert!(style.as_str().unwrap().contains("color:#b91c1c"));
     }
+    let face = "AtomFace(source=\"[Ann](ref:1)\", label=\"\", icon=\"\", title=\"\", color=\"test.ink\", backgroundColor=\"\", direction=\"\", ariaLabel=\"\")";
+    let label = format!("atom person link=\"ref:\"\n{source}      text \"[Ann](ref:1)\" markup=\"markdown\" atoms=\"person\" atomFaces=[{face}]\n");
+    let label_app = self::app(&label);
+    fs::copy(
+        app.path().join("app.forma"),
+        label_app.path().join("app.forma"),
+    )
+    .unwrap();
+    let edited = publish(&label_app).prepare_token_edit("test.ink", "#B91C1C");
+    let whole = Design::read(label_app.path())
+        .unwrap()
+        .prepare_token_edit("test.ink", "#B91C1C");
+    assert_eq!(
+        edited.map(|e| e.table),
+        whole.map(|e| e.table),
+        "a label reads the token outside the changed records"
+    );
     let alias_app = self::app(source);
     fs::write(
         alias_app.path().join("app.forma"),

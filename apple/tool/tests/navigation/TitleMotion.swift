@@ -234,4 +234,42 @@ extension FoldHostProbeMain {
     list.frame.origin.y = 0
     check(bar.requests == 0, "unselected list invalidated the large title")
   }
+
+  // While UIKit pushes a page with animation, each layout of the page can move the large title and
+  // with it the edge of the page. The page asks for at most 20 layouts in a turn of the run loop.
+  // Ordinary use asked for at most 8 on an iPhone, 7 on a Duo and 2 on an iPad (iOS 27.3): the
+  // most in a rotation, and 2 when a page or sheet opens, a title shrinks or a window resizes.
+  static func endlessTitle() {
+    final class Page: UIViewController {
+      var layouts = 0
+      override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        layouts += 1
+        FoldHostProbeMain.check(layouts < 200, "a page chased its title without end")
+        view.safeAreaInsetsDidChange()
+      }
+    }
+    for leaves in [false, true] {
+      let page = Page()
+      let content = SceneContent(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+      page.view = content
+      let window = UIWindow(frame: content.bounds)
+      window.rootViewController = page
+      window.isHidden = false
+      defer { window.isHidden = true }
+      let host = SessionView(frame: content.bounds)
+      host.viewport = host.contentRect.size
+      host.layoutIfNeeded()
+      content.host = host
+      window.layoutIfNeeded()
+      check(page.layouts > 8, "a page stopped after \(page.layouts) layouts")
+      host.viewport.height -= 1
+      if leaves { window.rootViewController = nil }
+      var turned = false
+      DispatchQueue.main.async { turned = true }
+      while !turned { RunLoop.main.run(mode: .default, before: .distantFuture) }
+      check(leaves || host.layer.needsLayout(), "the title's last position went unreported")
+      check(!leaves || !host.layer.needsLayout(), "a page that left its window reported")
+    }
+  }
 }

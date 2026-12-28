@@ -941,8 +941,9 @@ async function mismatchedInspection(extra, seed = html => html) {
 
 test('cold inspection refuses reversed same-tag siblings',async()=>{
   await mismatchedInspection(false);
-  await expect(mismatchedInspection(false,html=>once(html,
-    "||node.dataset.testid!==row.attrs['data-testid']","")))
+  await expect(mismatchedInspection(false,html=>once(once(html,
+    "||node.dataset.testid!==row.attrs['data-testid']",""),
+    'if(node.dataset.k&&adoptSite(node.dataset.k)!==adoptSite(row.key))','if(false)')))
     .rejects.toThrow('cold inspection refuses unverified server children');
 });
 test('cold inspection refuses an extra server sibling',async()=>{
@@ -986,8 +987,11 @@ async function cachedEdit(seed, check, breakReceipt) {
       const receipt='const decision=await decideEdit(id,accept);';
       source=once(source,receipt,seed==='held'?move+receipt:receipt+move);
     }
-    const back="await call('Page.navigateToHistoryEntry',{entryId:previous.id});";
+    const back="case 'back': {";
     source=once(source,back,back+`
+      const history=await call('Page.getNavigationHistory');
+      const previous=history.entries[history.currentIndex-1];
+      await call('Page.navigateToHistoryEntry',{entryId:previous.id});
       await ready("location.search===''&&sessionStorage.getItem('cached')==='true'&&!!document.body.sessionHost");
       await waitForLoad();
       await settleTraversal(previous.url);

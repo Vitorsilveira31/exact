@@ -227,6 +227,10 @@ pub fn encode_program_events_with_status(
                     GestureCommitKind::DoubleTap { .. } => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
                     #[cfg(feature = "tap-position")]
                     GestureCommitKind::DoubleTap { x, y } => (*x, *y, 0.0, 0.0, 0.0, 0.0),
+                    GestureCommitKind::Pinch(pinch) => {
+                        let ([scale, x, y], _) = pinch.parts();
+                        (scale, x, y, 0.0, 0.0, 0.0)
+                    }
                     GestureCommitKind::DetentRelease { target, velocity } => {
                         (*target, *velocity, 0.0, 0.0, 0.0, 0.0)
                     }

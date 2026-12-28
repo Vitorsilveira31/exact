@@ -145,6 +145,15 @@ impl Property {
         }
     }
 
+    /// Whether only the elements of an SVG drawing have this property.
+    pub const fn is_svg(self) -> bool {
+        use Property::*;
+        matches!(
+            self,
+            Fill | Stroke | StrokeDashoffset | D | R | Cx | Cy | X | Y | Rx | Ry
+        )
+    }
+
     /// Every authorable property, in wire order ([`Property::Layout`] is
     /// the host's, not an author's, and never on the wire).
     pub const ALL: [Property; 27] = [
@@ -294,11 +303,13 @@ impl Property {
 
     /// How many components the value carries: four for `translate` (its x
     /// and y lengths, then its x and y percentages of the box, which CSS
-    /// interpolates componentwise as a `calc()`), three for `box-shadow`'s
+    /// interpolates componentwise as a `calc()`), two for `scale`, of which a gesture
+    /// uses the first, three for `box-shadow`'s
     /// geometry and for a variation axis, four for a colour and for `layout`'s box, else one.
     pub fn components(self) -> usize {
         match self {
             Property::Translate => 4,
+            Property::Scale => 2,
             Property::BoxShadow | Property::FontVariationSettings => 3,
             Property::Layout => 4,
             p if p.is_color() => 4,

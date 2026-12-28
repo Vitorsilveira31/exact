@@ -1,3 +1,4 @@
+import AVFAudio
 import UIKit
 
 extension VoiceModule {
@@ -13,7 +14,18 @@ extension VoiceModule {
       MainActor.assumeIsolated { self?.inputWritten = true }
     }
     defer { center.removeObserver(token) }
-    var stage = "Record"
+    let refusals = [
+      ("Video", "camera"), ("Video", "microphone"), ("Record", "microphone"),
+      ("Record", "recorder"),
+    ]
+    var stage = "Refuse"
+    var codes: [String] = []
+    let settings = UserDefaults.standard
+    func resetInput() {
+      settings.removeObject(forKey: "denyCapture")
+      settings.removeObject(forKey: "rejectStart")
+    }
+    defer { resetInput() }
     let deadline = ContinuousClock.now + .seconds(22)
     while ContinuousClock.now < deadline {
       let views = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
@@ -28,6 +40,21 @@ extension VoiceModule {
         views.contains { $0.accessibilityLabel == text || ($0 as? UILabel)?.text == text }
       }
       switch stage {
+      case "Refuse":
+        let (label, cause) = refusals[codes.count]
+        if let start = button(label) {
+          settings.set(cause, forKey: "denyCapture")
+          settings.set(cause == "recorder", forKey: "rejectStart")
+          start.sendActions(for: .touchUpInside)
+          stage = "Failure \(codes.count + 1) "
+        }
+      case let prefix where prefix.hasPrefix("Failure"):
+        let labels = views.compactMap { ($0 as? UILabel)?.text ?? $0.accessibilityLabel }
+        if let reply = labels.first(where: { $0.hasPrefix(prefix) }) {
+          codes.append(String(reply.dropFirst(prefix.count)))
+          resetInput()
+          stage = codes.count < refusals.count ? "Refuse" : "Record"
+        }
       case "Record":
         if let record = button("Record") {
           record.sendActions(for: .touchUpInside)
@@ -51,7 +78,12 @@ extension VoiceModule {
           stage = "Restart"
         }
       case "Restart":
-        if shows("Half") {
+        if shows("Half"), shows("Playing") {
+          let audio = AVAudioSession.sharedInstance()
+          guard audio.category == .playAndRecord, audio.categoryOptions.contains(.defaultToSpeaker)
+          else {
+            return report("Playback took the recorder's session: \(audio.category.rawValue)", codes)
+          }
           center.post(name: .init("InterruptVoice"), object: nil)
           stage = "Interrupt"
         }
@@ -62,17 +94,19 @@ extension VoiceModule {
         }
       default:
         if shows("Idle") {
-          report("Recognized")
+          report("Recognized", codes)
           return
         }
       }
       try? await Task.sleep(for: .milliseconds(100))
     }
-    report("Waiting for " + stage)
+    report("Waiting for " + stage, codes)
   }
 
-  private func report(_ status: String) {
-    let data = try! JSONSerialization.data(withJSONObject: ["status": status, "bytes": count])
+  private func report(_ status: String, _ codes: [String]) {
+    let data = try! JSONSerialization.data(withJSONObject: [
+      "status": status, "bytes": count, "codes": codes,
+    ])
     try! data.write(
       to: URL.documentsDirectory.appendingPathComponent("recording.json"), options: .atomic)
   }

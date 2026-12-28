@@ -1,0 +1,23 @@
+check = "cargo test -p exact-apple-tool --test paste -- --ignored --nocapture"
+
+tool_build = "cargo build -p exact-cli --bins"
+
+builds = "The clipboard check builds a release and a development iOS product."
+
+exclusive = ["build-directory", "simulator", "build:apple-catalogue"]
+
+prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
+
+hourly_seconds = 1500.0
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-apple-tool"
+
+paths = ["apple", "scene", "engine", "host/macos/tests/paste"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "Copy text, HTML, a picture and files in another app and paste them into a textarea and an input on an owned simulator. The handler gets files once and leaves the field alone, text enters the field once and can be undone, and nothing arrives during composition."

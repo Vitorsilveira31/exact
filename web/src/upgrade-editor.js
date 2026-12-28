@@ -10,7 +10,7 @@ for(const field of r.querySelectorAll('/*fields*/')){
   const active=field===document.activeElement;
   n.setSelectionRange(field.selectionStart,field.selectionEnd,field.selectionDirection);
   if(r._log)field._editorNode=n;
-  if(r._draftEdits)(r._draftEdits.upgrades??=[]).push([field,n]);
+  if(r._draftEdits)(r._draftEdits.upgrades??=[]).push([field,n]);/*picks{*/const held=r._picks?.held,t=held?.get(field);if(t)held.set(n,t);/*}else{*//*}picks*/
   field.replaceWith(n);
   if(active)n.focus({preventScroll:true});
 }

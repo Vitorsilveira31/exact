@@ -153,23 +153,52 @@ internal object ExactDynamicPalette {
  * `ExactDynamicPaletteStub.kt` when `--has-colour-roles == 0` (`P9`).
  */
 class ExactThemeState : WindowScheme() {
-    @Volatile
+    // UI thread: the palette of the scene on screen.
     private var palette: IntArray = ExactDynamicPalette.baseline()
 
-    fun initFrom(context: Context) {
+    // UI thread: the last one sent to the session. Its scene may not be on screen yet.
+    private var sampled = palette
+
+    // Owner: the session has it, and no scene has carried it to the UI thread yet.
+    private var queued: IntArray? = null
+
+    fun initFrom(context: Context): IntArray {
         palette = ExactDynamicPalette.read(context)
+        sampled = palette
+        return palette
     }
 
-    fun updateFrom(context: Context): Boolean {
-        val next = ExactDynamicPalette.read(context)
-        if (java.util.Arrays.equals(palette, next)) return false
-        palette = next
+    /** The system's palette, or null when it is the one sampled last. */
+    fun sampleFrom(context: Context): IntArray? = sample(ExactDynamicPalette.read(context))
+
+    internal fun sample(next: IntArray): IntArray? {
+        if (next.contentEquals(sampled)) return null
+        sampled = next
+        return next
+    }
+
+    /** The window draws with [first] already, so its scene brings nothing. */
+    fun bootSession(handle: Long, first: IntArray) {
+        DynamicPaletteNative.setDynamicPalette(handle, first)
+    }
+
+    fun applyToSession(handle: Long, next: IntArray): Boolean =
+        queuePalette(next) { DynamicPaletteNative.setDynamicPalette(handle, it) }
+
+    internal inline fun queuePalette(next: IntArray, accept: (IntArray) -> Boolean): Boolean {
+        if (!accept(next)) return false
+        queued = next
         return true
     }
 
-    fun applyToSession(handle: Long): Boolean {
-        if (handle == 0L) return false
-        return DynamicPaletteNative.setDynamicPalette(handle, palette)
+    /** The palette that a whole scene brings, once. */
+    internal fun takePalette(ready: Boolean): IntArray? {
+        if (!ready) return null
+        return queued.also { queued = null }
+    }
+
+    internal fun present(next: IntArray) {
+        palette = next
     }
 
     internal fun primaryArgb(dark: Boolean): Int = palette[if (dark) ExactDynamicPalette.ROLES_PER_SCHEME else 0]

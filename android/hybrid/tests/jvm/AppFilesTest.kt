@@ -1,6 +1,7 @@
 package exact.android.images
 
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.file.Files
 
 /**
@@ -17,12 +18,14 @@ object AppFilesTest {
         }
 
         fun path(url: String) = call(appFiles, "path", url)
+        fun target(url: String) = call(appFiles, "target", url)
         fun read(url: String, limit: Int) = call(images(), "read", url, limit) as ByteArray?
 
         /** A fresh image holder keyed by URL, whose decode is the file's first byte. */
-        fun images(): Any {
+        fun images(now: () -> Long = System::currentTimeMillis): Any {
             val urlOf = { url: String -> url }
-            return Class.forName("$pkg.AppImages").constructors.single().newInstance(appFiles, urlOf)
+            return Class.forName("$pkg.AppImages").constructors.single { it.parameterCount == 3 }
+                .newInstance(appFiles, now, urlOf)
         }
     }
 
@@ -83,8 +86,19 @@ object AppFilesTest {
             }
             if (copy.path("app:/data/big.png") == null) out.add("no path: app:/data/big.png")
 
-            val images = copy.images()
-            val load = { url: String -> call(images, "load", url, 8, { true }, { bytes: ByteArray -> bytes[0] }) as Boolean }
+            Files.createSymbolicLink(File(data, "gone").toPath(), File(top, "outside/gone").toPath())
+            for (url in refused - listOf("app:/data/missing.png", "app:/data/empty.png", "app:/data/big.png") + "app:/data/gone") {
+                if (copy.target(url) != null) out.add("written: $url")
+            }
+            for ((url, file) in mapOf("app:/data/new/deep/a.png" to "new/deep/a.png", "app:/data/a.png" to "a.png")) {
+                if (copy.target(url) != File(data, file).toPath().parent.toRealPath().resolve("a.png")) out.add("not written: $url")
+            }
+
+            var clock: Long? = null
+            val images = copy.images { clock ?: System.currentTimeMillis() }
+            val load = { url: String ->
+                call(images, "load", url, 8, { true }, { _: Byte -> }, { bytes: ByteArray -> bytes[0] }) as Boolean
+            }
             val held = { url: String -> call(images, "get", url) }
             val wanted = { url: String -> call(images, "wanted", url) as Boolean }
             val sync = { urls: Set<String> -> call(images, "sync", urls) }
@@ -105,7 +119,7 @@ object AppFilesTest {
                 sync(emptySet())
                 bytes[0]
             }
-            call(images, "load", retired, 8, { current }, decode)
+            call(images, "load", retired, 8, { current }, { _: Byte -> }, decode)
             sync(setOf(retired))
             if (!wanted(retired) || held(retired) != null) out.add("cancelled decode was kept: $retired")
             // The app writes a file after its image mounts; the next count of images reads it.
@@ -114,6 +128,47 @@ object AppFilesTest {
             File(data, "late.png").writeBytes(byteArrayOf(8))
             sync(setOf(late))
             if (!wanted(late) || !load(late) || held(late) != 8.toByte()) out.add("not shown once written: $late")
+
+            // A later image has its decode back only while the file is the one that was read.
+            val kept = "app:/data/folder/kept.png"
+            val folder = File(data, "folder").apply { mkdirs() }
+            val file = File(folder, "kept.png")
+            var own: Any? = null
+            val back = { call(images, "back", kept, own ?: Any()) as Boolean && held(kept) === own }
+            fun remount(decode: (ByteArray) -> Any = { Any() }): Boolean {
+                sync(emptySet())
+                own = null
+                call(images, "load", kept, 8, { true }, { image: Any -> own = image }, decode)
+                sync(emptySet())
+                return own != null
+            }
+            fun write(byte: Byte) = RandomAccessFile(file, "rw").use { it.write(byte.toInt()) }
+            write(1)
+            clock = file.lastModified() / 1000 * 1000 + 1000
+            if (remount()) out.add("kept a file whose next write could share its times")
+            clock = file.lastModified() + 3_600_000
+            if (!remount() || !back()) out.add("an unchanged file did not come back")
+            val first = checkNotNull(own)
+            if (!remount() || call(images, "back", kept, first) as Boolean) out.add("a decode came back under another")
+            call(images, "forget", kept, first)
+            if (!back()) out.add("the end of an older decode took the new one along")
+            Thread.sleep(20) // The next write moves the times of the test machine's volume.
+            val written = file.lastModified()
+            write(2)
+            file.setLastModified(written)
+            sync(emptySet())
+            if (back()) out.add("a rewritten file came back")
+            Thread.sleep(20)
+            if (remount { Any().also { write(3) } }) out.add("kept a file written during the read")
+            if (!remount()) out.add("a settled file was not kept")
+            val aside = File(data, "aside")
+            Files.move(folder.toPath(), aside.toPath())
+            Files.createSymbolicLink(folder.toPath(), aside.toPath())
+            if (back()) out.add("a decode came back through a link")
+            Files.delete(folder.toPath())
+            Files.move(aside.toPath(), folder.toPath())
+            call(images, "forget", kept, own)
+            if (back()) out.add("a forgotten file came back")
             return out
         } finally {
             top.deleteRecursively()

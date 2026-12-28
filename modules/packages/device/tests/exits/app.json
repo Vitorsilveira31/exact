@@ -1,0 +1,4 @@
+{
+  "app": { "id": "dev.exact.exits", "name": "Exits" },
+  "packages": ["@exact/device"]
+}

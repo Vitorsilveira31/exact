@@ -7,6 +7,49 @@ extension ExactMacAppDelegate {
       else { fatalError("missing pop-up \(name)") }
       return view
     }
+    let field = host.views[host.nodeByTestId("editor")!] as! NSTextField
+    let fixed = host.views[host.nodeByTestId("fixed")!] as! NSTextField
+    let save = host.views[host.nodeByTestId("save")!] as! SceneControlView
+    let status = control("status")
+    precondition(window.makeFirstResponder(field))
+    let editor = field.currentEditor() as! NSTextView
+    editor.setMarkedText("かな", selectedRange: NSRange(1..<1), replacementRange: NSRange(0..<0))
+    for size in [NSControl.ControlSize.mini, .small, .regular] {
+      if size != .mini {
+        // A user press commits composition first. Deliver just the state change.
+        let snapshot = host.snapshot!
+        let target = ExactSceneTarget(
+          revision: snapshot.header.revision, node: save.nodeId,
+          generation: snapshot.node(save.nodeId)!.generation)
+        precondition(postAppPress(host.session!, target, snapshot))
+        host.take()
+      }
+      window.layoutIfNeeded()
+      let sample = NSTextField()
+      let menu = NSPopUpButton()
+      menu.addItem(withTitle: "Open")
+      let reference = NSButton(title: "Save", target: nil, action: nil)
+      let font = NSFont.systemFont(ofSize: NSFont.systemFontSize(for: size))
+      for native in [sample, menu, reference] as [NSControl] {
+        native.controlSize = size
+        native.font = font
+      }
+      precondition(field.controlSize == size && status.popup.controlSize == size)
+      precondition(field.font == font && status.popup.font == font)
+      precondition(
+        field.frame.height == sample.fittingSize.height && field.frame.width == 120,
+        "field \(field.frame) vs \(sample.fittingSize)")
+      precondition(
+        status.frame.size == menu.fittingSize, "menu \(status.frame) vs \(menu.fittingSize)")
+      precondition(
+        save.frame.height == reference.fittingSize.height,
+        "save \(save.frame) vs \(reference.fittingSize)")
+      precondition(fixed.font?.pointSize == 18 && fixed.frame.height == 40)
+      precondition(field.currentEditor() === editor && window.firstResponder === editor)
+      precondition(editor.string == "かな" && editor.markedRange() == NSRange(0..<2))
+      precondition(editor.selectedRange() == NSRange(1..<1))
+    }
+    editor.unmarkText()
     let grouped = control("grouped")
     let check = host.views[host.nodeByTestId("reminders")!] as! SceneCheckboxView
     let mirror = host.views[host.nodeByTestId("mirror")!] as! SceneSwitchView
@@ -102,6 +145,22 @@ extension ExactMacAppDelegate {
       exit(1)
     }
     precondition(fits(long) && long.popup.bounds.width >= long.popup.intrinsicContentSize.width)
+    let snapshot = host.snapshot!
+    let root = host.nodeByTestId("root")!
+    let target = ExactSceneTarget(
+      revision: snapshot.header.revision, node: root, generation: snapshot.node(root)!.generation)
+    precondition(postAppPress(host.session!, target, snapshot))
+    host.take()
+    window.layoutIfNeeded()
+    let menu = NSPopUpButton()
+    menu.addItem(withTitle: "Open")
+    menu.controlSize = .mini
+    menu.font = .systemFont(ofSize: 24)
+    precondition(
+      field.font?.pointSize == 24 && status.popup.font?.pointSize == 24
+        && field.frame.height >= 24 && status.frame.width >= menu.fittingSize.width - 1
+        && fixed.font?.pointSize == 18,
+      "field \(field.frame), menu \(status.frame) expected \(menu.fittingSize)")
     window.setContentSize(NSSize(width: 320, height: host.bounds.height))
     window.layoutIfNeeded()
     let row = long.superview!.bounds

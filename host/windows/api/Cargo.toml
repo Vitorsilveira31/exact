@@ -7,14 +7,19 @@ license.workspace = true
 publish = false
 
 [features]
+script = ["dep:exact-js-ibex", "dep:exact-grants"]
+surfaces = []
 # Accept an app's native modules. The ready-made programs run none (LLP 1271.008).
 modules = []
 
 [dependencies]
-exact-core-link = { path = "../../../engine/core-link", features = ["desktop"] }
+exact-grants = { path = "../../../grants", optional = true }
+exact-js-ibex = { path = "../../../js/ibex", optional = true }
+exact-core-link = { path = "../../../engine/core-link", features = ["frame-moves"] }
 exact-core-route = { path = "../../../engine/core-route" }
 exact-core-plan = { path = "../../../engine/core-plan" }
 exact-kernel-style = { path = "../../../kernel/style" }
+# The CLI adds `local-photos`, so the runner for text links no JPEG decoder.
 exact-linux-api = { path = "../../linux/api" }
 exact-plan = { path = "../../../plan" }
 exact-schema = { path = "../../../kernel/schema" }
@@ -24,5 +29,6 @@ serde_json = "1"
 sha2 = "0.10"
 
 [dev-dependencies]
+exact-linux-api = { path = "../../linux/api", features = ["local-photos"] }
 contract = { path = "../../../contract/cli" }
 tempfile = "3"

@@ -115,7 +115,12 @@ fn kept_note(source: &str, development: bool, expect_kept: bool, expect_note: bo
         assert_eq!(
             note.message,
             format!(
-                "Kept values are off for this publication because it contains a sensitive field (LLP 1172.007.000 D1).{}",
+                "A reload loses the state of {}, such as what a person typed, because this app has a sensitive field (LLP 1172.007.000 D1). To keep it, `persist` a record in the root component that names its owner.{}",
+                if source.contains("            Draft()\n            input") {
+                    "/detail"
+                } else {
+                    "/"
+                },
                 if source.contains(ROW) {
                     " A focus or scroll path is kept only for the document's life when an enclosing repetition belongs to neither the router's stack nor its tabs."
                 } else {
@@ -129,6 +134,21 @@ fn kept_note(source: &str, development: bool, expect_kept: bool, expect_note: bo
             .expect("the sensitive field source range");
         assert_eq!(range.file, "app/app.contract");
         assert_eq!(&source[range.start..range.end], PASSWORD.trim_start());
+        assert_eq!(
+            note.doc,
+            "docs/site/pages/forms.md#keep-a-form-after-the-app-closes"
+        );
+    }
+    // The check reports what the release build reports.
+    if !development {
+        let mut session = contract::CompileSession::new();
+        let checked = crate::check_session(&temp.path().join("app/app.contract"), &mut session);
+        let checked: Vec<_> = checked.iter().filter(|d| d.id == KEPT_NOTE).collect();
+        assert_eq!(checked.len(), notes.len());
+        for (checked, note) in checked.iter().zip(&notes) {
+            assert_eq!(checked.message, note.message);
+            assert_eq!(checked.range.as_ref().unwrap().file, "app.contract");
+        }
     }
 }
 

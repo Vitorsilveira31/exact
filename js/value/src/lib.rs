@@ -384,6 +384,32 @@ pub fn to_json(v: &Value, shape: &Shape) -> Result<serde_json::Value, String> {
     json::encode(v, shape).map(Into::into)
 }
 
+/// The row of an activity's send that a host reads: the ticket, operation, state type and
+/// arguments. A failed conversion keeps the ticket in order, so that the host can answer the
+/// refusal after any earlier sends (LLP 1126.001 WP9).
+pub fn activity_row(
+    plan: &Plan,
+    ticket: u64,
+    name: &str,
+    args: &[(Value, TypesId)],
+) -> serde_json::Value {
+    let ticket = serde_json::Value::from(ticket.to_string());
+    let refused = || serde_json::json!([ticket, "encoding"]);
+    let Some((_, ty)) = args.get(1) else {
+        return refused();
+    };
+    let state = plan.str(plan.type_(*ty).name);
+    let mut row = vec![ticket.clone(), name.into(), state.into()];
+    for (value, ty) in args {
+        let shape = Shape::from_plan(plan, *ty).ok();
+        let Some(json) = shape.and_then(|shape| to_json(value, &shape).ok()) else {
+            return refused();
+        };
+        row.push(json);
+    }
+    row.into()
+}
+
 /// A value as the runner needs it, from serde_json's form (native callers).
 pub fn from_json(j: &serde_json::Value, shape: &Shape) -> Result<Value, String> {
     decode_tree(j, shape, false)

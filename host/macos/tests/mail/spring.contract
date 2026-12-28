@@ -79,8 +79,8 @@ component App:
               h2 "Detail"
             column padding-top="var(--exact-safe-area-inset-top, 0px)":
               input aria-label="Destination" value=received input=accept testId="destination" width=240 height=96
-              input aria-label="Draft" change=accept testId="draft" width=240 height=48
-              textarea aria-label="Notes" change=accept testId="notes" width=240 height=96
+              input aria-label="Draft" maxlength=5 change=accept testId="draft" width=240 height=48
+              textarea aria-label="Notes" maxlength=5 change=accept testId="notes" width=240 height=96
               text `${opened}/${edits}/${received}` testId="result"
               text phases testId="finished"
               button testId="map" press=mark(1, "M"):

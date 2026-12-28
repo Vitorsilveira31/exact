@@ -43,8 +43,9 @@ pub enum Align {
     FlexEnd,
     Baseline,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
+    #[default]
     Ltr,
     Rtl,
 }
@@ -61,6 +62,8 @@ pub enum StyleValue {
     ControllerMargin(i32),
     /// Outer margin fallback and inner text inset in layout units.
     ControllerPadding(i32, i32),
+    /// The least inset of a row, which the readable margin of its list can widen.
+    ReadableInset(i32),
     Percent(i32),
     Auto,
     Color(u32),
@@ -96,7 +99,7 @@ pub enum StyleValue {
     AutoRatio([u32; 2]),
     /// A host-interned CSS math or environment expression (`min()`, `max()`, `clamp()`, `env()`).
     Math(u32),
-    /// A linked calculation with one finite px input (little-endian f64).
+    /// A linked calculation with one px input, which can be infinite (little-endian f64).
     MathPx(u16, [u8; 8]),
     /// Root-font-relative length (`rem`), stored as `f32` bits.
     Rem(u32),
@@ -104,6 +107,11 @@ pub enum StyleValue {
     LengthRamp(u8),
     /// Packed numeric CSS grid placement `[start, end]`: top 2 bits tag (`0=Auto, 1=Line(i16), 2=Span(u16)`).
     GridPlacement([u32; 2]),
+    Language(super::Language),
+    /// A colour token that a mode changes, as its one-based row in the theme. The flag marks
+    /// a token that is a platform role in some mode.
+    #[cfg(exact_theme_modes)]
+    ModeColor(u16, bool),
 }
 impl StyleValue {
     /// An implied declaration that wins the cascade without supplying an alignment.
@@ -111,6 +119,11 @@ impl StyleValue {
 
     /// `-exact-system` on a gap.
     pub const SYSTEM_GAP: Self = Self::Keyword(1);
+
+    /// A pixel length, on the layout grid or between its lines.
+    pub fn is_pixels(self) -> bool {
+        matches!(self, Self::Length(_) | Self::Points(_))
+    }
 
     pub fn math_input(self) -> Option<(u32, f64)> {
         match self {

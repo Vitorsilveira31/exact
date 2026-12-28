@@ -1,8 +1,7 @@
 //! Pictures that a module of the app saved in the app's folder (LLP 1271.003 D1).
-use crate::picture::{still, Codec};
+use crate::detail::Detail;
+use crate::picture::{still, Codec, Shown};
 use display::Picture;
-use exact_fs::AppDirectories;
-use exact_grants::GrantSet;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,11 +20,12 @@ pub(crate) fn owns(source: &str) -> bool {
 }
 
 enum State {
-    Loading,
-    Ready(Instant, Picture),
+    /// With the natural size of the picture that the page shows until a larger one is here.
+    Loading(Option<(f32, f32)>),
+    Ready(Instant, Shown),
     /// The page holds the picture. One decoded still can be 64 MiB, so nothing else does.
     Taken((f32, f32)),
-    Failed(Instant),
+    Failed(Instant, Arc<str>),
 }
 
 type Held = Arc<Mutex<HashMap<String, State>>>;
@@ -37,18 +37,14 @@ pub(crate) struct Own(Held);
 
 impl Own {
     /// A picture's natural size, or its failure. `None` while it loads.
-    pub(crate) fn outcome(&self, source: &str) -> Option<Result<(f32, f32), ()>> {
+    pub(crate) fn outcome(&self, source: &str) -> Option<Result<(f32, f32), Arc<str>>> {
         match self.0.lock().unwrap().get(source)? {
-            State::Loading => None,
-            State::Ready(_, picture) => Some(Ok(size(picture))),
+            State::Loading(size) => size.map(Ok),
+            State::Ready(_, shown) => Some(Ok(shown.natural)),
             State::Taken(size) => Some(Ok(*size)),
-            State::Failed(_) => Some(Err(())),
+            State::Failed(_, error) => Some(Err(error.clone())),
         }
     }
-}
-
-fn size(picture: &Picture) -> (f32, f32) {
-    (picture.width as f32, picture.height as f32)
 }
 
 /// Asks for the pictures below `folder`. The first one starts the thread that reads them.
@@ -56,6 +52,7 @@ pub(crate) struct Files {
     own: Own,
     folder: PathBuf,
     codec: Codec,
+    detail: Detail,
     wake: Option<Wake>,
     /// Each file's source, and whether it failed before.
     work: Option<mpsc::Sender<(String, bool)>>,
@@ -65,6 +62,7 @@ impl Files {
     pub(crate) fn new(
         folder: PathBuf,
         codec: Codec,
+        detail: Detail,
         wake: Weak<impl Fn() + Send + Sync + 'static>,
     ) -> (Self, Own) {
         let own = Own::default();
@@ -77,6 +75,7 @@ impl Files {
             own: own.clone(),
             folder,
             codec,
+            detail,
             wake: Some(wake),
             work: None,
         };
@@ -87,24 +86,29 @@ impl Files {
     pub(crate) fn ask(&mut self, source: &str) -> Option<Picture> {
         let mut held = self.own.0.lock().unwrap();
         match held.get(source) {
-            Some(State::Loading) => return None,
-            Some(State::Failed(at)) if at.elapsed() < KEPT => return None,
-            Some(State::Ready(_, picture)) => {
-                let taken = State::Taken(size(picture));
-                let Some(State::Ready(_, picture)) = held.insert(source.into(), taken) else {
+            Some(State::Loading(_)) => return None,
+            Some(State::Failed(at, _)) if at.elapsed() < KEPT => return None,
+            Some(State::Ready(_, shown)) => {
+                let taken = State::Taken(shown.natural);
+                let Some(State::Ready(_, shown)) = held.insert(source.into(), taken) else {
                     unreachable!()
                 };
-                return Some(picture);
+                self.detail.holds(source, shown.held);
+                return Some(shown.picture);
             }
             _ => (),
         }
-        let before = held.insert(source.into(), State::Loading);
-        let again = matches!(before, Some(State::Failed(_)));
+        let shown = match held.get(source) {
+            Some(State::Taken(size)) if self.detail.wants(source) => Some(*size),
+            _ => None,
+        };
+        let before = held.insert(source.into(), State::Loading(shown));
+        let again = matches!(before, Some(State::Failed(..)));
         drop(held);
         if let Some(wake) = self.wake.take() {
             let (work, asked) = mpsc::channel::<(String, bool)>();
             let (own, folder) = (self.own.0.clone(), self.folder.clone());
-            let codec = self.codec.clone();
+            let (codec, detail) = (self.codec.clone(), self.detail.clone());
             std::thread::spawn(move || loop {
                 let next = if expire(&own) {
                     asked.recv_timeout(KEPT)
@@ -113,16 +117,26 @@ impl Files {
                 };
                 match next {
                     Ok((source, again)) => {
-                        let state = match read(&folder, &source, &codec) {
-                            Ok(picture) => State::Ready(Instant::now(), picture),
+                        let state = match read(&folder, &source, &codec, &detail) {
+                            Ok(shown) => State::Ready(Instant::now(), shown),
                             Err(error) => {
                                 if !again {
                                     eprintln!("Windows cannot show {source}: {error}");
                                 }
-                                State::Failed(Instant::now())
+                                State::Failed(Instant::now(), error.into())
                             }
                         };
-                        own.lock().unwrap().insert(source, state);
+                        let mut own = own.lock().unwrap();
+                        let state = match (own.get(&source), state) {
+                            // The page keeps the picture that it has.
+                            (Some(State::Loading(Some(size))), State::Failed(..)) => {
+                                detail.holds(&source, None);
+                                State::Taken(*size)
+                            }
+                            (_, state) => state,
+                        };
+                        own.insert(source, state);
+                        drop(own);
                         wake();
                     }
                     Err(RecvTimeoutError::Timeout) => (),
@@ -143,22 +157,8 @@ fn expire(own: &Held) -> bool {
     held.values().any(|state| matches!(state, State::Ready(..)))
 }
 
-fn read(folder: &Path, source: &str, codec: &Codec) -> Result<Picture, String> {
-    let mut names = source.strip_prefix(ROOT).unwrap_or_default().split('/');
-    if names.any(|name| matches!(name, "" | "." | "..") || name.contains(['\\', '%'])) {
-        return Err(
-            "name the file by its exact path below app:/data/, without `..`, `%` or `\\`.".into(),
-        );
-    }
-    // The system can keep the app's folder behind a link. Below it, this opens each folder
-    // from the one before it, and no link, device or stream.
-    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
-    let folders = AppDirectories::snapshot(&folder, &folder, &folder);
-    let folders = folders.map_err(|e| e.to_string())?;
-    let grant = GrantSet::parse("fs.read app:/data").map_err(|e| e.to_string())?;
-    let file = folders
-        .open_file(&grant, source)
-        .map_err(|e| e.to_string())?;
+fn read(folder: &Path, source: &str, codec: &Codec, detail: &Detail) -> Result<Shown, String> {
+    let file = exact_fs::open_data_file(folder, source).map_err(|e| e.to_string())?;
     let within = |length: u64| match length {
         0..=MOST_BYTES => Ok(()),
         _ => Err(format!(
@@ -172,6 +172,5 @@ fn read(folder: &Path, source: &str, codec: &Codec) -> Result<Picture, String> {
     read.map_err(|e| e.to_string())?;
     // The module can still be writing.
     within(bytes.len() as u64)?;
-    let (picture, _) = still(&bytes, exact_linux_api::own_raster, codec, u16::MAX)?;
-    Ok(picture)
+    still(&bytes, true, codec, detail.cover(source))
 }

@@ -143,6 +143,8 @@ public enum ModuleCallError: Error, Sendable, Equatable {
   case cancelled(requestId: UInt64)
   case declaredRefusal(reason: String)
   case grantDenied(capability: String)
+  /// The person or the system refused a permission. The app gets the code `PermissionDenied`.
+  case permissionDenied(detail: String)
   case custom(code: String, message: String)
 
   /// A call that shows its own screen came without a person's press, key or choice.

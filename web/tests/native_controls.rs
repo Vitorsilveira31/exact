@@ -10,6 +10,8 @@ mod core_engine;
 mod disclosure;
 #[path = "support/ratchets.rs"]
 mod recorded;
+#[path = "native_controls/toggles.rs"]
+mod toggles;
 use exact_static_web::{build, Build};
 use std::{fs, path::Path};
 fn publish_one(name: &str, source: &str, development: bool) -> String {
@@ -127,6 +129,16 @@ fn a_button_carries_its_other_titles_only_when_it_names_them() {
         .replace("shown = false", "shown = true");
     let html = publish_one("sizing-titles-hidden", &hidden, false);
     assert!(html.contains("data-exact-titles"), "{html}");
+    let beside = |titles: &str| {
+        let source = button(&format!("{titles} gap=12"), "");
+        source.replace(
+            "        text (",
+            "        image \"symbol:search\"\n        text (",
+        )
+    };
+    let titles = " -exact-sizing-titles=titles";
+    publish_one("sizing-titles-symbol", &beside(titles), false);
+    publish_one("no-sizing-titles-symbol", &beside(""), false);
     for none in [
         r#" -exact-sizing-titles=["", ` `]"#,
         " -exact-sizing-titles=[]",
@@ -272,7 +284,7 @@ component App:
 "#,
         false,
     );
-    let (markup, _) = html.split_once("<script").unwrap();
+    let (markup, _) = html.rsplit_once("<script").unwrap();
     assert_eq!(markup.matches("<select ").count(), 2);
     for tag in markup.split("<select ").skip(1) {
         let (attrs, _) = tag.split_once('>').unwrap();
@@ -398,175 +410,6 @@ fn select_input_and_multiple_event_paths_publish() {
             publish(&format!("select-{event}-{dev}"), &source, dev);
         }
     }
-}
-
-#[test]
-fn checkbox_native_and_controlled_event_paths_publish() {
-    for event in ["input", "change", "multiple"] {
-        for accepted in [false, true] {
-            let source = include_str!("fixtures/native-checkbox.contract")
-                .replace(
-                    "input=keep",
-                    match event {
-                        "input" => "input=keep",
-                        "change" => "change=keep",
-                        _ => "input=keep change=keep",
-                    },
-                )
-                .replace(
-                    "checked = false\n  action toggle",
-                    if accepted {
-                        "checked = value\n  action toggle"
-                    } else {
-                        "checked = false\n  action toggle"
-                    },
-                );
-            for dev in [false, true] {
-                publish(&format!("checkbox-{event}-{accepted}-{dev}"), &source, dev);
-            }
-        }
-    }
-}
-
-#[test]
-fn checkbox_semantics_from_the_copied_runner() {
-    use exact_kernel_style::PropId;
-    use serde_json::json;
-    for name in ["checkbox", "switch"] {
-        for accepted in [false, true] {
-            let source = include_str!("fixtures/native-checkbox.contract").replace(
-                "checked = false\n  action toggle",
-                if accepted {
-                    "checked = value\n  action toggle"
-                } else {
-                    "checked = false\n  action toggle"
-                },
-            );
-            let source = if name == "switch" {
-                source.replace("type=\"checkbox\"", "type=\"checkbox\" role=\"switch\"")
-            } else {
-                source
-            };
-            let plan = contract::compile(&source).unwrap();
-            let mut runner =
-                core_engine::TestRunner::boot(plan, (), Default::default(), "/").unwrap();
-            let id = runner
-                .kernel()
-                .node_by_key(runner.kernel().find_first_by_test_id("check").unwrap())
-                .unwrap()
-                .id;
-            let mut expected = vec![];
-            for event in [None, Some(true), Some(false)] {
-                if let Some(value) = event {
-                    runner
-                        .dispatch(id, core_engine::TestEvent::Input(value.into()))
-                        .unwrap();
-                }
-                let snap = runner.scene();
-                let core_id = runner.core_node(id);
-                expected.push(json!({"role":format!("{:?}",snap.role(core_id).unwrap()).to_lowercase(),"name":snap.name(core_id).unwrap(),"checked":runner.kernel().node(id).unwrap().props.bool(PropId::Checked).unwrap().to_string()}));
-            }
-            if let Some(dest) = std::env::var_os("EXACT_NATIVE_CONTROLS") {
-                fs::create_dir_all(&dest).unwrap();
-                fs::write(
-                    Path::new(&dest).join(format!("{name}-runner-{accepted}.json")),
-                    serde_json::to_string(&expected).unwrap(),
-                )
-                .unwrap();
-            }
-        }
-    }
-}
-#[test]
-fn checkbox_static_uses_the_native_checked_property() {
-    let html = publish(
-        "checkbox-static",
-        "component App\n  view\n    input type=\"checkbox\" checked=true aria-label=\"Check\" testId=\"check\"\n",
-        false,
-    );
-    assert!(html.contains("type=\"checkbox\""));
-    assert!(!html.contains("<script"));
-    assert!(html.contains(" checked"));
-}
-#[test]
-fn checkbox_retained_workloads_publish() {
-    for n in [8, 64] {
-        let source=include_str!("fixtures/native-checkbox.contract").replace("      text `${checked}` testId=\"accepted\"",&format!("      text `${{checked}}` testId=\"accepted\"\n      column\n        for i in range({n}) key=i\n          text \"Retained\" testId=\"retained\""));
-        publish(&format!("checkbox-{n}"), &source, true);
-        publish(
-            &format!("switch-{n}"),
-            &source.replace("type=\"checkbox\"", "type=\"checkbox\" role=\"switch\""),
-            true,
-        );
-        publish(
-            &format!("checkbox-multiple-{n}"),
-            &source.replace("input=keep", "input=keep change=keep"),
-            true,
-        );
-    }
-}
-
-#[test]
-fn switch_native_checked_paths_publish() {
-    for accepted in [false, true] {
-        let source = include_str!("fixtures/native-checkbox.contract")
-            .replace("type=\"checkbox\"", "type=\"checkbox\" role=\"switch\"")
-            .replace(
-                "checked = false\n  action toggle",
-                if accepted {
-                    "checked = value\n  action toggle"
-                } else {
-                    "checked = false\n  action toggle"
-                },
-            );
-        for event in ["input", "change", "multiple"] {
-            let source = source.replace(
-                "input=keep",
-                match event {
-                    "input" => "input=keep",
-                    "change" => "change=keep",
-                    _ => "input=keep change=keep",
-                },
-            );
-            for dev in [false, true] {
-                publish(&format!("switch-{event}-{accepted}-{dev}"), &source, dev);
-            }
-        }
-    }
-}
-
-#[test]
-fn switch_static_keeps_native_keyboard_and_semantics() {
-    let html = publish(
-        "switch-static",
-        "component App\n  view\n    input type=\"checkbox\" role=\"switch\" checked=true aria-label=\"Check\" testId=\"check\"\n",
-        false,
-    );
-    assert!(html.contains("type=\"checkbox\""));
-    assert!(html.contains("role=\"switch\""));
-    assert!(!html.contains("<script"));
-}
-
-#[test]
-fn switch_adds_no_helper_bytes_to_checked_projection() {
-    let source = include_str!("fixtures/native-checkbox.contract");
-    let checkbox = publish("checkbox-shared", source, false);
-    let switch = publish(
-        "switch-shared",
-        &source.replace("type=\"checkbox\"", "type=\"checkbox\" role=\"switch\""),
-        false,
-    );
-    let helper = |html: &str| {
-        html.split_once("<script>(()=>{")
-            .unwrap()
-            .1
-            .split_once("const r=")
-            .unwrap()
-            .0
-            .to_string()
-    };
-    assert_eq!(helper(&checkbox), helper(&switch));
-    println!("SWITCH_ADDITIONAL_HELPER=0/0");
 }
 
 #[test]
@@ -862,6 +705,79 @@ fn select_option_projection_carries_implicit_values_and_disabled_state() {
         )
         .unwrap();
     }
+}
+
+#[test]
+fn select_groups_publish_as_optgroup_elements() {
+    let source = r#"component App
+  view
+    select value="listening" aria-label="Type"
+      option "None" value=""
+      optgroup label="Installed"
+        option "Basic" value="basic"
+      optgroup label="Suggested" disabled=true
+        option "Listening" value="listening"
+"#;
+    let html = publish("select-groups-static", source, false);
+    assert!(!html.contains("<script"));
+    let (_, menu) = html.split_once("<optgroup").unwrap();
+    let (menu, _) = menu.split_once("</select>").unwrap();
+    let elements: Vec<_> = menu.split("<optgroup").collect();
+    assert_eq!(elements.len(), 2, "{menu}");
+    for (element, label, disabled) in [
+        (elements[0], "Installed", false),
+        (elements[1], "Suggested", true),
+    ] {
+        let (tag, options) = element.split_once('>').unwrap();
+        assert!(tag.contains(&format!("label=\"{label}\"")), "{tag}");
+        assert_eq!(tag.contains(" disabled"), disabled, "{tag}");
+        for absent in ["aria-", "role", "style", "class"] {
+            assert!(!tag.contains(absent), "{tag}");
+        }
+        assert_eq!(options.contains(" selected"), disabled, "{options}");
+    }
+    // An unbound select starts at its first enabled option, as the browser's does.
+    let unbound = source
+        .replace(" value=\"listening\" aria", " aria")
+        .replace("      option \"None\" value=\"\"\n", "")
+        .replace("\"Installed\"", "\"Installed\" disabled=true")
+        .replace("\"Suggested\" disabled=true", "\"Suggested\"");
+    let html = publish("select-groups-unbound", &unbound, false);
+    let (basic, listening) = html.split_once(">Basic<").unwrap();
+    assert!(!basic.contains(" selected"), "{html}");
+    let (listening, _) = listening.split_once(">Listening<").unwrap();
+    assert!(listening.contains(" selected"), "{html}");
+
+    for (name, source) in [
+        (
+            "select-groups",
+            include_str!("fixtures/select-groups.contract"),
+        ),
+        (
+            "select-group-default",
+            include_str!("fixtures/select-group-default.contract"),
+        ),
+        (
+            "select-unbound",
+            include_str!("fixtures/select-unbound.contract"),
+        ),
+        (
+            "select-group-heading",
+            include_str!("fixtures/select-group-heading.contract"),
+        ),
+        (
+            "select-lines",
+            include_str!("fixtures/select-lines.contract"),
+        ),
+    ] {
+        publish(name, source, false);
+    }
+    let plain = publish_one(
+        "select-plain",
+        include_str!("fixtures/native-select.contract"),
+        false,
+    );
+    assert!(!plain.contains("optgroup"));
 }
 
 #[test]
@@ -1360,4 +1276,96 @@ fn only_the_style_runner_can_observe_a_computed_outline() {
         .dispatch(toggle, core_engine::TestEvent::Press)
         .unwrap();
     assert_eq!(outline(runner.kernel()), None);
+}
+
+/// Two filters share a label, and the state decides what stays chosen.
+const FILTERS: &str = r#"type Filter = { id: string, label: string, active: bool }
+
+component App:
+  state filters = [Filter(id="deck-1", label="Study", active=true), Filter(id="deck-2", label="Study", active=true), Filter(id="verbs", label="Verbs", active=false), Filter(id="off", label="Archived", active=false)]
+  state got = ""
+  state locked = false
+  action choose(ids: string[]):
+    got = `${got}[${ids.join(",")}]`
+    if !locked:
+      filters = filters.map(f => f with { active: ids.includes(f.id) })
+  action lock:
+    locked = !locked
+  action reset:
+    filters = filters.map(f => f with { active: f.id == "deck-2" })
+  action turn:
+    filters = filters.slice(1).concat(filters.slice(0, 1))
+  view:
+    column:
+      select multiple change=choose aria-label="Filters" testId="filters":
+        for f in filters key=f.id:
+          option f.label value=f.id selected=f.active disabled=(f.id == "off")
+      text got testId="got"
+      button "Lock" testId="lock" press=lock
+      button "Reset" testId="reset" press=reset
+      button "Turn" testId="turn" press=turn
+"#;
+
+#[test]
+fn a_multiple_select_takes_its_choices_from_its_options() {
+    let html = publish("several", FILTERS, false);
+    let options: Vec<_> = html
+        .split("<option")
+        .skip(1)
+        .map(|o| o.split("</option").next().unwrap())
+        .map(|o| {
+            (
+                o.split('>').next().unwrap().contains(" selected"),
+                o.contains("Study"),
+            )
+        })
+        .collect();
+    assert_eq!(
+        options[..4],
+        [(true, true), (true, true), (false, false), (false, false)]
+    );
+    assert!(html.contains(" multiple"), "{html}");
+    assert!(!html.contains(r#"role="listbox""#));
+    assert!(html.contains("attachChoices(n,run)"));
+    // A page of this size keeps its script for the first press, unless it shows such a select.
+    let rows = |i| format!("      text \"Row {i}\" padding={i} color=\"#{i:06}\"\n");
+    let large = FILTERS.to_owned() + &(100..700).map(rows).collect::<String>();
+    publish("several-large", &large, false);
+    let inert = FILTERS
+        .replace("select multiple", "select multiple inert=(!locked)")
+        .replace("if !locked", "if locked");
+    publish("several-inert", &inert, false);
+    let one = FILTERS
+        .replace(
+            "select multiple change=choose",
+            r#"select value="verbs" change=choose"#,
+        )
+        .replace(" selected=f.active", "")
+        .replace("ids: string[]", "id: string")
+        .replace("ids.join(\",\")", "id")
+        .replace("ids.includes(f.id)", "id == f.id");
+    assert!(!publish("one-of-several", &one, false).contains("attachChoices"));
+}
+
+#[test]
+fn an_input_publishes_its_suggestions_as_a_datalist() {
+    let source = include_str!("fixtures/suggestions.contract");
+    let html = publish("suggestions", source, true);
+    for list in ["goals", "fruits", "days", "starts", "times", "inks"] {
+        assert!(html.contains(&format!(" list=\"{list}\"")), "{html}");
+        let mut tags = (html.split("<datalist").skip(1)).map(|n| n.split_once('>').unwrap().0);
+        let tag = tags.find(|tag| tag.contains(&format!(" id=\"{list}\"")));
+        let tag = tag.expect(list);
+        assert!(!tag.contains("style") && !tag.contains("class"), "{tag}");
+    }
+    let (_, goals) = html.split_once(" id=\"goals\"").unwrap();
+    let (goals, _) = goals.split_once("</datalist>").unwrap();
+    assert_eq!(goals.matches("<option").count(), 5, "{goals}");
+    // Suggestions that nothing changes need no script.
+    let fixed = source.split("      input list=").next().unwrap();
+    let fixed = fixed.replace("bind=goal", "value=15");
+    let html = publish("suggestions-static", &fixed, false);
+    assert!(!html.contains("<script") && html.contains("<datalist"));
+    let values = include_str!("fixtures/suggestion-values.contract");
+    publish("suggestion-values", values, false);
 }

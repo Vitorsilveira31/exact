@@ -4,6 +4,7 @@ package exact.android
 
 import android.view.View
 
+internal const val KEYBOARD_MOTION = false
 typealias KeyboardOwner = ScrollSnapHost
 internal inline val SceneState.keyboardMotion get() = this
 

@@ -533,6 +533,7 @@ fn run(
             &options.cache,
             units.as_ref().ok(),
             landing.map(|refused| !admission && refused.is_none() && units.is_ok()),
+            admission,
             Some(deadline),
             work.clone(),
         )

@@ -1,0 +1,5 @@
+test "A crash is new until it is read":
+  answer call "exitReasons" with [{"at":2000,"reason":"crash","foreground":true,"version":"1.2.0","detail":"REASON_CRASH"},{"at":1000,"reason":"user","foreground":null,"version":"","detail":"REASON_USER_REQUESTED"}]
+  expect text "crashes" == "New crashes: 1"
+  tap "done"
+  expect text "crashes" == "New crashes: 0"

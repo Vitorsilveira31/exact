@@ -1,0 +1,6 @@
+type FocusedTextContext = { presses: int, reason: string, app: string, control: string, role: string, editable: bool, selectionLength: int, prefix: string }
+
+module:
+  requires device.desktop-accessibility
+  requires device.global-shortcuts
+  stream focusedTextContext(functionKey: int): FocusedTextContext latest-value

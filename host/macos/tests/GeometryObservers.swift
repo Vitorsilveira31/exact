@@ -99,7 +99,13 @@ func exact_session_native(
   if snapshot.worker && snapshot.queueLimit > 0 { snapshot.queuedInFlight += 1 }
   if target.node != snapshot.failing {
     let value = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
-    snapshot.events.append(kind == EXACT_GEOMETRY_RESIZE ? "size" : value)
+    let name =
+      switch kind {
+      case EXACT_GEOMETRY_RESIZE: "size"
+      case EXACT_GEOMETRY_TRUNCATION: "truncation"
+      default: value
+      }
+    snapshot.events.append(name)
     if kind == EXACT_GEOMETRY_RESIZE, let row: ExactSceneSite = snapshot.row(target.node, .site) {
       snapshot.deliveredSizes[target.node] = (
         row.content_width, row.content_height, target.revision
@@ -290,6 +296,34 @@ final class SessionView: SessionViewBase {
   host.setBoundsSize(host.frame.size)
   host.expect(["0,0.0"])
   precondition(host.scene.header.revision == 1)
+}
+
+@MainActor func exerciseTruncation() {
+  let host = SessionView(frame: .zero)
+  let scene = host.scene
+  scene.site.resize = 0
+  scene.site.intersect = 0
+  // The engine publishes 1 for a text that shows all its words, 2 for one that is cut.
+  scene.site.truncation = 1
+  host.apply(true)
+  host.expect(["truncation"])
+  host.apply(true)
+  host.expect([])
+  scene.site.truncation = 2
+  host.apply(true)
+  host.expect(["truncation"])
+  // The box can change its size while the text stays cut.
+  scene.site.content_width = 60
+  host.apply(true)
+  host.expect([])
+  // A refused post keeps the old reading, so a later pass repeats it.
+  scene.refusals = 1
+  scene.site.truncation = 1
+  host.apply(true)
+  host.expect(["truncation"])
+  scene.mount += 1
+  host.apply(true)
+  host.expect(["truncation"])
 }
 
 @MainActor func exerciseCapturedResize() {
@@ -551,6 +585,7 @@ MainActor.assumeIsolated {
   exerciseBurstAndDeduplication()
   exerciseIntersectionBatches()
   exerciseLargeBurstAndQueueFull()
+  exerciseTruncation()
   exerciseCapturedResize()
   exerciseRefusal()
   exerciseViewport()

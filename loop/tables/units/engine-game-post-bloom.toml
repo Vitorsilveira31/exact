@@ -1,10 +1,10 @@
-check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-post --test suite -- --ignored --nocapture bloom:: linear::"
-measured_ms = 4169
-budget_ms = 8400
-readings_ms = [4045, 3895, 3903, 3922, 4169]
+check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-post --test suite -- --ignored --nocapture bloom:: linear:: no_naga_or_wgsl::"
+measured_ms = 6360
+budget_ms = 12800
+readings_ms = [5949, 6159, 6066, 6016, 6360]
 
 gate = false
 
 paths = ["game/post", "game/render-core"]
 
-reason = "Native bloom pixels, view order, target memory, and resolution checks run hourly."
+reason = "Native bloom pixels, view order, target memory, and resolution checks run hourly, and a release program with the post crate is built and searched for a shader translator and shader text."

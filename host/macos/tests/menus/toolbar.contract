@@ -1,0 +1,18 @@
+routes nav:
+  home "/"
+component App:
+  state at = "C"
+  action go(page: string):
+    at = page
+  view:
+    main width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` width="100%" height="100%":
+          header:
+            h2 "Reader"
+            button aria-label="Previous" press=go("B") contextPopover=(at == "A" ? "" : "history") testId="previous":
+              image "symbol:chevron.left"
+          column id="history" popover="auto" role="menu":
+            for page in ["B", "A"] key=page:
+              button page press=go(page) popovertarget="history" popovertargetaction="hide"
+          text at testId="at"

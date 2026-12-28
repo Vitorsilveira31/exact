@@ -812,6 +812,7 @@ fn native_typing_traits_select_field_hints_in_isolation() {
             "-exact-smart-quotes=false",
             "-exact-smart-dashes=false",
             "-exact-text-replacement=false",
+            "-exact-smart-insert-delete=false",
             "spellcheck=false",
             r#"autocorrect="off""#,
         ] {
@@ -834,6 +835,7 @@ fn native_typing_traits_require_text_and_booleans() {
         "row -exact-smart-quotes=false",
         r#"input type="checkbox" aria-label="Done" -exact-smart-dashes=true"#,
         r#"textarea aria-label="Draft" -exact-text-replacement="off""#,
+        "text \"Draft\" -exact-smart-insert-delete=false",
     ] {
         assert!(
             contract::compile(&format!("component App:\n  view:\n    {node}\n")).is_err(),
@@ -843,9 +845,13 @@ fn native_typing_traits_require_text_and_booleans() {
 }
 
 #[test]
-fn markdown_editor_selects_only_editable_markdown_plans() {
+fn markdown_editor_links_only_for_markdown_fields() {
     let config = exact_macos::MacosAppConfig::defaults_for("Drafts");
     for (view, expected) in [
+        (
+            r#"textarea value=draft readonly=true markup="markdown" aria-label="Body""#,
+            true,
+        ),
         (
             r#"textarea bind=draft markup="markdown" aria-label="Body""#,
             true,
@@ -874,9 +880,11 @@ fn markdown_editor_selects_only_editable_markdown_plans() {
             "{view}"
         );
         assert_eq!(links.contains("class MacMarkdownArea:"), expected, "{view}");
+        assert_eq!(links.contains("class MacTaskBox:"), expected, "{view}");
         assert_eq!(links.contains("class MacInlineImage:"), expected, "{view}");
         assert_eq!(links.contains("import libxml2"), expected, "{view}");
         if expected {
+            assert!(links.contains("func deliverMarked("), "{view}");
             assert!(selected.native_hints && !selected.no_std);
             assert!(links.contains(r#"["http", "https", "mailto", "tel"].contains(scheme)"#));
             assert_ne!(
@@ -885,6 +893,22 @@ fn markdown_editor_selects_only_editable_markdown_plans() {
             );
         }
     }
+}
+
+#[test]
+fn plain_atoms_keep_the_reader_without_markdown_controls() {
+    let source = r#"atom at prefix="@"
+component App:
+  view:
+    textarea aria-label="To" value="@ann" atoms="at" atomFaces=[]
+"#;
+    let config = exact_macos::MacosAppConfig::defaults_for("Drafts");
+    let plan = contract::compile(source).unwrap();
+    let selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    let (header, links) = exact_macos::links::emit_links(&selected);
+    assert!(header.contains("exact_mac_markdown("));
+    assert!(links.contains("func applyAtoms("));
+    assert!(!links.contains("class MacTaskBox:"));
 }
 
 #[test]
@@ -977,8 +1001,29 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
             "component App:\n  view:\n    button \"Go\" {attr}\n"
         ));
         check_accent(&links, false, attr);
+        assert!(!links.contains("button.borderShape"));
+        assert!(!links.contains("button.hasDestructiveAction"));
         assert!(!links.contains("NSGlassEffectView"));
     }
+    let shaped = emit(
+        r#"component App:
+  view:
+    button "Known" buttonStyle="bordered" -exact-corner-style="capsule"
+"#,
+    );
+    assert!(shaped.contains("button.borderShape"));
+    assert!(!shaped.contains("button.hasDestructiveAction"));
+    let source = "component App:\n  view:\n    button \"Delete\" destructive=true\n";
+    let plan = contract::compile(source).unwrap();
+    let mut selected = exact_macos::select::select_for_plan(&plan, &config, true);
+    assert!(selected.button_face);
+    selected.button_face = false;
+    assert!(!exact_macos::links::emit_links(&selected)
+        .1
+        .contains("button.hasDestructiveAction"));
+    let destructive = emit(source);
+    assert!(destructive.contains("button.hasDestructiveAction"));
+    assert!(!destructive.contains("button.borderShape"));
     for (name, bezel) in [
         ("filled", "accent"),
         ("bordered-prominent", "accent"),
@@ -1008,6 +1053,31 @@ fn glass_link_covers_each_native_button_style_and_leaves_plain_boxes_alone() {
 "#
         ));
         check_accent(&links, accent, style);
+    }
+    for (around, style, tints) in [
+        ("accent-color=\"#0b6b3a\"", "filled", true),
+        ("accent-color=\"#0b6b3a\"", "prominent-glass", true),
+        ("accent-color=\"#0b6b3a\"", "bordered", false),
+        ("gap=8", "filled", false),
+    ] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    column {around}:\n      button \"Go\" buttonStyle=\"{style}\"\n"
+        ));
+        assert_eq!(
+            links.contains("ExactAccentColor"),
+            tints,
+            "{around} {style}"
+        );
+    }
+    for (direction, stacks) in [("column", true), ("row", false)] {
+        let links = emit(&format!(
+            "component App:\n  view:\n    button flex-direction=\"{direction}\":\n      text \"Good\"\n      text \"2 days\"\n"
+        ));
+        assert_eq!(
+            links.contains("cell.attributedTitle = lines"),
+            stacks,
+            "{direction}"
+        );
     }
     let dialog = r#"component App:
   action show:

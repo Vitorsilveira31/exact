@@ -46,6 +46,8 @@ test "money is grouped and rounded to the cent":
 
 - Store and send cents (`round(dollars * 100)` once, where the text is parsed): adding
   binary fractions drifts (`0.1 + 0.2`). Round each computed amount once, to a cent.
+- For a field that a person types an amount into, see
+  [Read an amount of money](../../../../docs/site/pages/controls.md#read-an-amount-of-money).
 - `formatNumber(n, "currency", "<code>")` takes one of 24 currency codes as a literal (USD,
   EUR, GBP, JPY and others that `contract vocab formatNumber` lists). `formatNumber(n, "decimal")` is a
   grouped number (`1,234.5`), `formatNumber(n, "percent")` a percentage of a fraction

@@ -1,0 +1,67 @@
+component App:
+  state file = "assets/numbers.mp4"
+  state start = 0
+  state end = 1
+  state again = false
+  state paused = true
+  state follows = false
+  state least = -1
+  state log = ""
+  action play:
+    paused = !paused
+  action part(from: number, to: number, repeats: bool):
+    start = from
+    end = to
+    again = repeats
+  action now:
+    start = 3
+    end = 4
+    again = false
+    fastSeek("hero", 3.7)
+  action follow:
+    follows = true
+  action slow:
+    file = "assets/seconds.mp4"
+    start = 1.5
+    end = 2.5
+    again = false
+  action fast:
+    file = "assets/fast.mp4"
+    start = 0
+    end = 1
+    again = true
+  action numbers:
+    file = "assets/numbers.mp4"
+    again = false
+  action hides:
+    least = 0.5
+  action far:
+    fastSeek("hero", 3.5)
+  action failed(code: string):
+    log = `${log} ${code}`
+  action done:
+    log = `${log} ended`
+  action halted:
+    log = `${log} pause`
+    if follows:
+      start = 0
+      end = 1
+      follows = false
+  view:
+    column gap=8:
+      video file id="hero" muted=true paused=paused startTime=start endTime=end loop=again playbackVisibilityThreshold=least pause=halted ended=done error=failed width=128 height=32
+      button "Play" press=play
+      button "Arrive" press=part(0, 1, false)
+      button "Wait" press=part(1, 2, true)
+      button "Wave" press=part(3, 5, false)
+      button "Middle" press=part(47 / 30, 81 / 30, false)
+      button "Now" press=now
+      button "Follow" press=follow
+      button "Far" press=far
+      button "Seconds" press=slow
+      button "Tail" press=part(2, 4, false)
+      button "Fast" press=fast
+      button "Numbers" press=numbers
+      button "Hides" press=hides
+      button "Wrong" press=part(3, 2, false)
+      text log testId="log"

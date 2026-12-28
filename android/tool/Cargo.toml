@@ -6,20 +6,32 @@ license.workspace = true
 publish = false
 
 [dependencies]
+exact-engine-carrier = { path = "../../engine/carrier", features = ["build"] }
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
+exact-pkg-contacts = { path = "../../modules/packages/contacts" }
 exact-pkg-device = { path = "../../modules/packages/device" }
 exact-pkg-in-app-browser = { path = "../../modules/packages/in-app-browser" }
+exact-pkg-local-auth = { path = "../../modules/packages/local-auth" }
+exact-pkg-local-network = { path = "../../modules/packages/local-network" }
 exact-pkg-location = { path = "../../modules/packages/location" }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
+exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
+exact-pkg-photos = { path = "../../modules/packages/photos" }
 exact-toolchain-api = { path = "../../toolchain/api" }
+exact-shader-build = { path = "../../toolchain/shader" }
+exact-surface-build = { path = "../../toolchain/surfaces" }
+exact-core-eval = { path = "../../engine/core-eval" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-delivery = { path = "../../delivery" }
+exact-grants = { path = "../../grants" }
 exact-native-cache = { path = "../../js/native-cache" }
 exact-js-ibex = { path = "../../js/ibex" }
 exact-loader = { path = "../../loader" }
 exact-pkg-media = { path = "../../modules/packages/media" }
 exact-module-schema = { path = "../../modules/schema" }
+exact-plan-analysis = { path = "../../plan/analysis" }
 exact-plan = { path = "../../plan" }
 exact-schema = { path = "../../kernel/schema" }
 exact-vector = { path = "../../vector" }
@@ -35,6 +47,8 @@ toml = "1"
 contract = { path = "../../contract/cli", default-features = false }
 
 [dev-dependencies]
+# An app with an app.ts compiles only with this feature.
+contract = { path = "../../contract/cli", features = ["ts-imports"] }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 ring = "0.17"
 

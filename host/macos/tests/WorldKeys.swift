@@ -27,6 +27,7 @@ let cases: [(NSEvent, String?, Bool)] = [
   (key(.flagsChanged, 61, option | 0x60), "AltRight", true),
   (key(.flagsChanged, 58, option | 0x40), "AltLeft", false),
   (key(.flagsChanged, 61, 0), "AltRight", false),
+  (key(.flagsChanged, 58, option), "AltLeft", true),
   (key(.flagsChanged, 62, control | 0x2000), "ControlRight", true),
   (key(.flagsChanged, 59, control | 0x2001), "ControlLeft", true),
   (key(.flagsChanged, 62, control | 0x1), "ControlRight", false),

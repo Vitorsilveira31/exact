@@ -110,26 +110,57 @@ impl Subject {
         .map_err(|error| explained(ids::SESSION_REFUSED, error))
     }
 
-    pub fn source(&self, app: &Path) -> Result<Option<crate::authored::Sources>, Diagnostic> {
+    pub fn source(
+        &self,
+        r: &Request,
+        client: &Client,
+    ) -> Result<Option<crate::authored::Sources>, Diagnostic> {
         self.file
             .as_deref()
             .zip(self.selected.as_ref())
-            .map(|(file, selected)| snapshot(app, file, &selected.source_revision))
+            .map(|(file, selected)| snapshot(r, client, file, &selected.source_revision))
             .transpose()
     }
 
-    pub fn check_source(&self, app: &Path) -> Result<(), Diagnostic> {
-        self.source(app).map(|_| ())
+    pub fn check_source(&self, r: &Request, client: &Client) -> Result<(), Diagnostic> {
+        self.source(r, client).map(|_| ())
     }
 }
 
+/// The platform whose files the page this request asks about is built from.
+fn platform(r: &Request, client: &Client) -> Result<Option<&'static str>, Diagnostic> {
+    match r.host {
+        Some(host) => Ok(crate::target_of(host)),
+        None => Ok((progress(client)?.platform).and_then(|name| crate::platform(&name))),
+    }
+}
+
+/// A compiler session that compiles the page as its host or the session's engine did.
+pub(super) fn compiler(
+    r: &Request,
+    client: &Client,
+) -> Result<contract::CompileSession, Diagnostic> {
+    let platform = platform(r, client)?;
+    Ok(match r.host {
+        Some(_) => contract::CompileSession::for_target(platform),
+        None => crate::test_driver::CompileMode::development(platform).compiler(),
+    })
+}
+
+/// The sources of the page this request asks about.
+pub(super) fn sources(r: &Request, client: &Client) -> Result<crate::authored::Sources, String> {
+    let platform = platform(r, client).map_err(|refusal| refusal.message)?;
+    crate::authored::Sources::read(&r.cwd, platform)
+}
+
 pub(super) fn snapshot(
-    app: &Path,
+    r: &Request,
+    client: &Client,
     file: &str,
     revision: &str,
 ) -> Result<crate::authored::Sources, Diagnostic> {
     let refused = |error| explained(ids::SESSION_REFUSED, error);
-    let sources = crate::authored::Sources::read(app).map_err(refused)?;
+    let sources = sources(r, client).map_err(refused)?;
     sources.verify(revision, file).map_err(refused)?;
     Ok(sources)
 }
@@ -138,7 +169,7 @@ pub(super) fn subject(r: &Request, client: &Client) -> Result<Subject, Diagnosti
     if let Some(target) = &r.target {
         return Ok(Subject::named(target));
     }
-    if r.host == Some("ios") {
+    if r.host.is_some_and(crate::is_ios) {
         return Err(explained(ids::SESSION_NO_TARGET, "give a test id on ios"));
     }
     match ask_selection(r, client, Query::Current)? {
@@ -179,7 +210,7 @@ fn target_query(request: &Request) -> Result<(String, Target), Diagnostic> {
             };
             Ok((name.into(), target))
         }
-        (None, Some(point)) if request.host == Some("web") => {
+        (None, Some(point)) if request.host.is_some_and(crate::is_web) => {
             let parsed = point.split_once(',').and_then(|(x, y)| {
                 let x: f64 = x.trim().parse().ok()?;
                 let y: f64 = y.trim().parse().ok()?;
@@ -251,6 +282,7 @@ mod tests {
             verb: "inspect",
             host: None,
             target: Some("a".into()),
+            more: vec![],
             flags: Default::default(),
             args: Default::default(),
             argv: vec![],

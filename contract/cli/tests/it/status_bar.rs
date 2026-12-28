@@ -103,3 +103,65 @@ fn a_literal_outside_the_set_is_refused() {
         .unwrap();
     }
 }
+
+#[test]
+fn only_ios_accepts_distinct_physical_gesture_edges() {
+    let source = |edges: &str| {
+        format!("component App:\n  view:\n    column -exact-defer-system-gestures=\"{edges}\"\n")
+    };
+    for edges in ["bottom", "none", "top right bottom left"] {
+        contract::compile(&source(edges)).unwrap();
+    }
+    for edges in ["", "start", "left left", "none bottom"] {
+        let error = contract::compile(&source(edges)).unwrap_err().to_string();
+        assert!(error.contains("-exact-defer-system-gestures"), "{error}");
+    }
+    let path = std::path::Path::new("app.contract");
+    let (plan, map) = contract::compile_path_source_mapped(path, &source("bottom")).unwrap();
+    for &host in contract::MODULE_TARGETS {
+        let built = contract::check_plan_target(&plan, host, Some(&map), path);
+        let saved = contract::check_plan_target(&plan, host, None, path);
+        if host == "ios" {
+            built.unwrap();
+            saved.unwrap();
+        } else {
+            let refusal = &built.unwrap_err()[0];
+            assert_eq!(refusal.span.line, 3);
+            assert!(
+                refusal
+                    .message
+                    .contains("Remove `-exact-defer-system-gestures`"),
+                "{host}: {refusal:?}"
+            );
+            assert_eq!(saved.unwrap_err()[0].message, refusal.message);
+        }
+    }
+}
+
+#[test]
+fn gesture_edges_distinguish_omission_from_an_explicit_empty_set() {
+    let source = r#"component App:
+  view:
+    column testId="page" -exact-defer-system-gestures="left bottom":
+      column testId="reset" -exact-defer-system-gestures="none"
+      column testId="plain" status-bar-style="auto"
+"#;
+    let plan = contract::bake(contract::compile(source).unwrap(), NoData).unwrap();
+    let runner = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let kernel = runner.kernel();
+    for (id, edges) in [("page", Some(6)), ("reset", Some(0)), ("plain", None)] {
+        let node = kernel.node_by_key(kernel.find_by_test_id(id)[0]).unwrap();
+        let mask = node
+            .props
+            .get(PropId::DeferredGestureEdges)
+            .and_then(|v| v.as_int());
+        assert_eq!(mask, edges, "{id}");
+    }
+}

@@ -9,6 +9,7 @@ use crate::Request;
 use exact_plan::launch_set::{Launch, LaunchBody, LaunchRow, LaunchSet};
 use exact_plan::{Plan, Value};
 use exact_route::{Entry, Route, Router, Table};
+use exact_sort::SmallSort;
 
 #[inline]
 fn push_hex(out: &mut String, b: u8, upper: bool) {
@@ -29,7 +30,16 @@ pub fn requests(plan_bytes: &[u8], url: &str) -> Vec<Request> {
 /// milliseconds its source allows, or 0.
 #[inline]
 pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<(Request, u32)> {
-    let Ok(plan) = Plan::decode(plan_bytes) else {
+    requests_for_product::<ROUTED, { exact_plan::table_id::ALL_MASK }>(plan_bytes, url)
+}
+
+/// Use the product's table mask so preload and open share a plan validator.
+#[inline]
+pub fn requests_for_product<const ROUTED: bool, const TABLES: u128>(
+    plan_bytes: &[u8],
+    url: &str,
+) -> Vec<(Request, u32)> {
+    let Ok(plan) = Plan::decode_product::<TABLES, false>(plan_bytes) else {
         return Vec::new();
     };
     let set: LaunchSet<String> = LaunchSet::derive(&plan);
@@ -45,10 +55,22 @@ pub fn requests_with<const ROUTED: bool>(plan_bytes: &[u8], url: &str) -> Vec<(R
     set.rows
         .iter()
         .filter_map(|row| {
+            #[cfg(all(exact_event_streams, not(exact_packaged_streams)))]
+            if streams(&row.resource) {
+                return None;
+            }
             let request = resolve_with::<ROUTED>(&plan, row, entry.as_ref(), &params, route_idx)?;
             Some((request, plan.timeout_named(&row.source).unwrap_or(0)))
         })
         .collect()
+}
+
+/// Whether `event_streams` declares this resource. The host opens it after the session does.
+#[cfg(all(exact_event_streams, not(exact_packaged_streams)))]
+fn streams(resource: &str) -> bool {
+    env!("EXACT_EVENT_STREAMS")
+        .lines()
+        .any(|row| row.split(' ').next() == Some(resource))
 }
 
 #[inline]
@@ -78,7 +100,7 @@ pub fn guard_safe_pre_url(plan: &Plan, row: &LaunchRow) -> bool {
     // Group other plan producers' rows before taking the union per route.
     let mut guards = alloc::borrow::Cow::Borrowed(plan.route_guards.as_slice());
     if !guards.is_sorted_by_key(|g| g.route.0) {
-        guards.to_mut().sort_unstable_by_key(|g| g.route.0);
+        guards.to_mut().small_sort_by_key(|g| g.route.0);
     }
     guards.chunk_by(|a, b| a.route == b.route).all(|group| {
         group
@@ -307,7 +329,7 @@ fn write_fields_json<const ROUTED: bool>(
     } else {
         (0..fields.len()).collect()
     };
-    idx.sort_unstable_by(|&a, &b| fields[a].0.cmp(&fields[b].0).then(a.cmp(&b)));
+    idx.small_sort_by(|&a, &b| fields[a].0.cmp(&fields[b].0).then(a.cmp(&b)));
     let mut first = true;
     for pos in 0..fields.len() {
         let i = if ordered { pos } else { idx[pos] };
@@ -412,6 +434,13 @@ component App:
 "#;
         let plan = contract::compile(source).expect("compile contract");
         let encoded = plan.encode();
+        use exact_plan::table_id::{BASE_MASK, RESOURCES};
+        const WITHOUT_RESOURCES: u128 = BASE_MASK & !(1 << RESOURCES);
+        let preload = requests_for_product::<false, BASE_MASK>(&encoded, "exact3:///");
+        assert_eq!(preload.len(), 1);
+        assert!(
+            requests_for_product::<false, WITHOUT_RESOURCES>(&encoded, "exact3:///").is_empty()
+        );
         let reqs = requests(&encoded, "exact3:///");
         assert_eq!(reqs.len(), 1);
         assert_eq!(reqs[0].method, "GET");

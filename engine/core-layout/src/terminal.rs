@@ -186,13 +186,18 @@ impl LayoutDriver for TerminalLayoutDriver {
             text: &TextSource,
             emit: &mut dyn FnMut(LayoutDelta) -> Result<(), CoreFault>,
         ) -> Result<DriverStats, CoreFault>;
+        #[cfg(any(not(exact_core_product), exact_geometry_observers))]
+        fn cuts_text(&self, id: SlotId) -> bool;
         fn set_text_runs(&mut self, id: SlotId, runs: Option<Box<[OwnedTextRun]>>) -> Result<(), CoreFault>;
         fn set_intrinsic_size(&mut self, id: SlotId, size: Option<(f32, f32)>) -> Result<(), CoreFault>;
+        #[cfg(any(not(exact_core_product), exact_native))]
+        fn set_native_baseline(&mut self, id: SlotId, baseline: Option<f32>) -> Result<(), CoreFault>;
         fn set_table_span(&mut self, id: SlotId, row: bool, span: Option<u32>) -> Result<(), CoreFault>;
         fn set_text_reservation(&mut self, id: SlotId, reservation: Option<&str>) -> Result<(), CoreFault>;
         fn constrain_root(&mut self, id: SlotId, space: Constraints) -> Result<(), CoreFault>;
         fn set_insets(&mut self, insets: [i32; 4]) -> Result<(), CoreFault>;
         fn set_env(&mut self, env: &LayoutEnv) -> Result<(), CoreFault>;
+        fn pane_size(&self, id: SlotId) -> Option<(i32, Option<i32>)>;
         fn set_owner(&mut self, id: SlotId, owner: Option<OwnerBlock>, container: Option<(i32, Option<i32>)>);
         fn set_covered(&mut self, id: SlotId, covered: bool) -> Result<(), CoreFault>;
         fn set_aside(&mut self, page: SlotId, aside: bool) -> Result<(), CoreFault>;

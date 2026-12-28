@@ -1,11 +1,11 @@
-//! Public representations never own a private item or a session.
+//! Public representations never own a private item or a session. A private drag has none.
 mod document;
 mod files;
 
 use document::Document;
 use exact_core_engine::drag::PublicOffer;
 use exact_linux_api::photos::Photos;
-use files::Collection;
+use files::{Collection, Content};
 use gtk4::{gdk, gio, glib, prelude::*};
 use std::sync::Arc;
 
@@ -23,7 +23,53 @@ fn decode(encoded: &str) -> Option<Vec<String>> {
     Some(fields)
 }
 
-pub(super) fn prepare(offer: PublicOffer<'_>, photos: &Photos) -> Option<gdk::ContentProvider> {
+/// The files that the links of a window can drag.
+#[derive(Clone, Default)]
+pub struct Store {
+    pub photos: Photos,
+    /// The app's folder and the `fs.read` lines of its app.ts.
+    #[cfg(feature = "script-http")]
+    pub app: Option<(std::path::PathBuf, String)>,
+}
+
+impl Store {
+    pub fn new(app: &exact_linux_api::App) -> Self {
+        Self {
+            photos: app.images.photos.clone(),
+            #[cfg(feature = "script-http")]
+            app: crate::desktop::data_dir(app)
+                .ok()
+                .filter(|_| !app.drag_reads.is_empty())
+                .map(|folder| (folder, app.drag_reads.clone())),
+        }
+    }
+
+    fn open(&self, path: &str) -> Result<Content, String> {
+        if !path.starts_with("app:/") {
+            let bytes = self.photos.get(path);
+            let bytes = bytes.ok_or("the app has no such JPEG or PNG picture below assets/")?;
+            return Ok(Content::Bytes(bytes));
+        }
+        #[cfg(feature = "script-http")]
+        if let Some((folder, grants)) = &self.app {
+            let file = exact_fs::open_granted_file(folder, grants, path);
+            let file = file.map_err(|e| e.to_string())?;
+            let len = file.metadata().map_err(|e| e.to_string())?.len();
+            return Ok(Content::Open(file, len));
+        }
+        Err("Linux drags app files only with an app.ts that uses exact:http and has an fs.read line for them".into())
+    }
+}
+
+/// A drag of a private item has a provider without formats. GDK finds the drag of this process by
+/// its identity (`gdk_drop_get_drag`), so another application can neither read nor name the item.
+pub(super) fn prepare(
+    offer: Option<PublicOffer<'_>>,
+    store: &Store,
+) -> Option<gdk::ContentProvider> {
+    let Some(offer) = offer else {
+        return Some(glib::Object::new::<Deferred>().upcast());
+    };
     let mut providers = Vec::new();
     match offer {
         PublicOffer::Card {
@@ -34,12 +80,14 @@ pub(super) fn prepare(offer: PublicOffer<'_>, photos: &Photos) -> Option<gdk::Co
             if !text.is_empty() {
                 providers.push(gdk::ContentProvider::for_value(&text.to_value()));
             }
-            if let Some(doc) = Document::read(html, pictures, photos) {
+            if let Some(doc) = Document::read(html, pictures, &store.photos) {
                 providers.push(deferred(Public::Html(Arc::new(doc))));
             }
         }
         PublicOffer::Files { paths, names } => {
-            let collection = Collection::read(paths, names, photos)?;
+            let collection = Collection::read(paths, names, store)
+                .inspect_err(|why| eprintln!("Linux cannot start this drag. {why}"))
+                .ok()?;
             providers.push(deferred(Public::Files(Arc::new(collection))));
         }
     }
@@ -147,6 +195,7 @@ mod imp {
                         let paths = gio::spawn_blocking(move || files.paths())
                             .await
                             .map_err(|_| error("file transfer interrupted"))?
+                            .inspect_err(|why| eprintln!("Linux cannot finish this drag: {why}"))
                             .map_err(|e| error(&e))?;
                         let files: Vec<_> = paths.into_iter().map(gio::File::for_path).collect();
                         let value = gdk::FileList::from_array(&files).to_value();

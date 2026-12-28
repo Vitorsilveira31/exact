@@ -87,6 +87,10 @@ pub struct Dial {
     pub range: Option<(String, String)>,
     /// Editor metadata (`step=`, `label=` …), in order.
     pub meta: Vec<(String, String)>,
+    /// `runtime`: an action can change the value while the app runs.
+    pub runtime: bool,
+    /// `persist`: the app keeps the value and opens with it.
+    pub persist: bool,
 }
 
 /// `surface.page = light-dark(#fff, #000)` and its `when` lines.
@@ -389,7 +393,12 @@ fn axis(l: &Line, errors: &mut Vec<Diagnostic>) -> Option<Axis> {
 
 fn dial(l: &Line, errors: &mut Vec<Diagnostic>) -> Option<Dial> {
     let shape = "a dial is `name: color|length|number = value [in low..high] [meta=…]`";
-    let p = ranged(l, errors, shape, "dial")?;
+    let mut p = ranged(l, errors, shape, "dial")?;
+    let [runtime, persist] = DIAL_WORDS.map(|word| {
+        let written = p.meta.len();
+        p.meta.retain(|(k, _)| k != word);
+        p.meta.len() < written
+    });
     let kind = match p.kind.as_str() {
         "color" => DialKind::Color,
         "length" => DialKind::Length,
@@ -405,11 +414,22 @@ fn dial(l: &Line, errors: &mut Vec<Diagnostic>) -> Option<Dial> {
         value: p.value,
         range: p.range,
         meta: p.meta,
+        runtime,
+        persist,
     })
 }
 
+/// The words a dial's line takes bare, beside its metadata.
+const DIAL_WORDS: [&str; 2] = ["runtime", "persist"];
+
+/// Whether `w` is one of a dial's bare words.
+pub(crate) fn dial_word(w: &str) -> bool {
+    DIAL_WORDS.contains(&w)
+}
+
 /// A dial's or a param's line, `name: kind = value [in low..high] [meta=…]`,
-/// its kind as written; `shape` says what one is, `what` names it.
+/// its kind as written; `shape` says what one is, `what` names it. A dial's
+/// bare words are metadata with no value.
 pub(crate) fn ranged(
     l: &Line,
     errors: &mut Vec<Diagnostic>,
@@ -437,11 +457,13 @@ pub(crate) fn ranged(
         return None;
     }
     let start = l.text.len() - value.len();
-    // The value ends, outside parentheses, at `in` or the first `name=`.
+    let bare = |w: &str| what == "dial" && dial_word(w);
+    // The value ends, outside parentheses, at `in`, the first `name=` or a
+    // dial's bare word.
     let words = lex::words(value);
     let end = words
         .iter()
-        .position(|(_, w)| *w == "in" || meta_word(w).is_some())
+        .position(|(_, w)| *w == "in" || meta_word(w).is_some() || bare(w))
         .unwrap_or(words.len());
     let Some(&(last, last_word)) = end.checked_sub(1).and_then(|i| words.get(i)) else {
         errors.push(syntax(l, format!("`{name}` has no value: {shape}")));
@@ -468,7 +490,7 @@ pub(crate) fn ranged(
         let from = i + 1;
         i = words[from..]
             .iter()
-            .position(|(_, w)| meta_word(w).is_some())
+            .position(|(_, w)| meta_word(w).is_some() || bare(w))
             .map_or(words.len(), |p| from + p);
         let range_owned;
         let range: &str = if i == from + 1 {
@@ -489,6 +511,11 @@ pub(crate) fn ranged(
     }
     for (_, w) in &words[i..] {
         match meta_word(w) {
+            None if bare(w) => parsed.meta.push((w.to_string(), String::new())),
+            Some((k, _)) if bare(k) => {
+                errors.push(syntax(l, format!("`{w}`: `{k}` is written alone")));
+                return None;
+            }
             Some((k, v)) => match lex::unquote(v) {
                 Ok(v) => parsed.meta.push((k.to_string(), v)),
                 Err(why) => {

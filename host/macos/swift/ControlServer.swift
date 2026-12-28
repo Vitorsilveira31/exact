@@ -251,12 +251,12 @@ final class MacControlServer {
       return value.doubleValue
     }
     let testId = cmd["testId"] as? String
-    func target() -> UInt32? {
-      guard let testId else { return nil }
-      return host.testIds.first(where: { $0.value == testId })?.key
-    }
+    func target() -> UInt32? { testId.flatMap { host.stepTarget($0).id } }
     func control() -> NSView? { target().flatMap { host.views[$0] } }
-    func field() -> UInt32? { testId.flatMap(host.nodeByTestId) }
+    func missing(_ kind: String) -> Message {
+      let refusal = testId.map { host.stepTarget($0).refusal } ?? ""
+      return Self.failure(refusal.isEmpty ? "unknown \(kind) testId" : refusal)
+    }
     let op = cmd["op"] as? String ?? ""
     switch op {
     case "ping":
@@ -266,14 +266,14 @@ final class MacControlServer {
     case "show":
       return show(true)
     case "press":
-      guard let id = target() else { return Self.failure("unknown testId") }
+      guard let id = target() else { return missing("element") }
       return show(host.performAccessiblePress(id))
     case "type":
-      guard let value = cmd["text"] as? String, let id = field()
-      else { return Self.failure("unknown field testId") }
+      guard let value = cmd["text"] as? String, let id = target()
+      else { return missing("field") }
       return show(host.postScriptText(id, value))
     case "scroll":
-      guard let id = target() else { return Self.failure("unknown scroll testId") }
+      guard let id = target() else { return missing("scroll") }
       // `offset` and `y` name a position. `deltaY` is a distance from the current one, as in a
       // wheel event.
       let keys = ["deltaY", "offset", "y"].filter { cmd[$0] != nil }
@@ -293,7 +293,8 @@ final class MacControlServer {
       else { return Self.failure("width and height must be numbers from 1 to 16384") }
       guard let window = host.window else { return Self.failure("host closed") }
       let zoom = host.pageZoom.factor
-      window.setContentSize(NSSize(width: width * zoom, height: height * zoom))
+      let size = NSSize(width: width * zoom, height: height * zoom)
+      window.setContentSize(size.atLeast(window.contentMinSize))
       host.layoutSubtreeIfNeeded()
       return ["ok": true, "width": host.bounds.width, "height": host.bounds.height]
     case "layout":
@@ -339,25 +340,25 @@ final class MacControlServer {
       else { return Self.failure("invalid key") }
       return show(host.dispatchMacKeyEvent(ev))
     case "submit":
-      guard let id = field() else { return Self.failure("unknown field testId") }
+      guard let id = target() else { return missing("field") }
       return show(deliverAppFieldSubmit(host, id))
     case "contextmenu":
-      guard let id = target(), let v = host.views[id] else { return Self.failure("unknown testId") }
+      guard let id = target(), let v = mountedMacView(host, id) else { return missing("element") }
       let pt = v.convert(NSPoint(x: v.bounds.midX, y: v.bounds.midY), to: host)
       var res = show(host.triggerContextMenu(for: id, at: pt))
       res["items"] = host.lastContextMenuItems.map(\.title)
       return res
     case "select":
       guard let value = cmd["value"] as? String, let v = control()
-      else { return Self.failure("unknown select testId") }
+      else { return missing("select") }
       return show(scriptMacSelectControl(v, value))
     case "toggle":
-      guard let v = control() else { return Self.failure("unknown control testId") }
+      guard let v = control() else { return missing("control") }
       return show(scriptMacToggleControl(v))
     case "range":
       let value =
         (cmd["value"] as? String) ?? (cmd["value"] as? NSNumber).map { String($0.doubleValue) }
-      guard let value, let v = control() else { return Self.failure("unknown range testId") }
+      guard let value, let v = control() else { return missing("range") }
       return show(scriptMacRangeControl(v, value))
     case "back":
       return show(host.performNavigationBack())

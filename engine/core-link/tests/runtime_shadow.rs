@@ -120,7 +120,7 @@ component App
 }
 
 #[test]
-fn alpha_shadows_are_uikit_only_and_keep_each_declaration() {
+fn alpha_shadows_follow_the_presenter_and_keep_each_declaration() {
     let compile =
         |body: &str| contract::compile(&format!("component App:\n  view:\n    {body}\n")).unwrap();
     let emit = |p: &exact_plan::Plan| exact_core_link::emit_uikit(p, false, false, true, false);
@@ -135,7 +135,10 @@ fn alpha_shadows_are_uikit_only_and_keep_each_declaration() {
         assert!(exact_core_link::plan_uses_alpha_shadow(&plan));
         assert!(!exact_core_link::plan_uses_foreground_blur(&plan));
         assert!(exact_core_link::emit_appkit(&plan, false, false, true, false).is_err());
-        assert!(exact_core_link::emit_android(&plan).is_err());
+        assert_eq!(
+            exact_core_link::emit_android(&plan).is_ok(),
+            body.starts_with("text")
+        );
     }
     for shadow in [
         r#"text-shadow="0 1px red""#,

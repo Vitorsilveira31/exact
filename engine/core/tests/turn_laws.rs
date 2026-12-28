@@ -58,6 +58,74 @@ fn a_turn_that_changes_nothing_keeps_the_scene_base() {
     assert_eq!(s.turn(|t| t.apply_keyed_against(base, edit)), Ok(()));
 }
 
+/// A turn finds the mounted pages, outlets and placeholders and the target of a dialog
+/// command without reading the rows of a list beside them. It finds the pages after an
+/// edit, a refusal and a removal.
+#[test]
+fn split_sites_and_dialog_targets_read_no_list_row() {
+    use exact_core::scene_delta::{columns, Operand, StringProperty as P};
+    static TEXT: columns::Link = columns::link(|_, _| unreachable!());
+    const SPLIT: u16 = 98;
+    const PRESENTATION: u16 = 99;
+    let sites = |s: &mut CoreSession| s.turn(|t| Ok(t.split_sites(SPLIT, PRESENTATION))).unwrap();
+    let reads = |rows: usize| {
+        let mut s = CoreSession::new(75);
+        let mut nodes = Vec::new();
+        s.turn(|t| {
+            for _ in 0..5 + rows {
+                nodes.push(t.create_text("node")?);
+            }
+            t.set_string_property(nodes[0], P::NavigationBack, "back")?;
+            t.set_string_property(nodes[1], P::NavigationKey, "1")?;
+            t.set_string_property(nodes[4], P::Id, "target")?;
+            t.set_string_property(nodes[4], P::SemanticTag, "dialog")?;
+            for (id, column, text) in [
+                (nodes[2], SPLIT, "placeholder"),
+                (nodes[3], PRESENTATION, "modal"),
+                (nodes[4], SPLIT, "other"),
+            ] {
+                let text = Some(Operand::Text(text));
+                t.set_column(&TEXT, id, column, columns::Kind::Str, text)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let [outlet, page, empty, late] = nodes[..4].try_into().unwrap();
+        let before = s.counters().reader_row_reads;
+        let found = sites(&mut s);
+        let modal = exact_core::DialogTarget::Modal;
+        let target = s.turn(|t| Ok(t.has_dialog_target("target", PRESENTATION, modal)));
+        assert_eq!(target, Ok(true));
+        let reads = s.counters().reader_row_reads - before;
+        assert_eq!(found.keyed, [(page, 1)]);
+        assert_eq!(found.outlets, [outlet]);
+        assert_eq!(found.placeholders, [empty]);
+
+        // A mounted node that becomes a page in the open turn brings its presentation.
+        let edit = |t: &mut exact_core::Turn<'_>| {
+            t.set_string_property(late, P::NavigationKey, "2")?;
+            t.clear_string_property(outlet, P::NavigationBack)?;
+            t.remove(page)?;
+            let found = t.split_sites(SPLIT, PRESENTATION);
+            assert_eq!(found.keyed, [(late, 2)]);
+            assert!(found.presentations[&late] == "modal");
+            assert!(found.outlets.is_empty());
+            Ok(())
+        };
+        let lost = s.turn(|t| edit(t).and_then(|()| t.set_text(page, "removed")));
+        assert_eq!(lost, Err(refused(CoreFault::StaleSlot)));
+        assert_eq!(sites(&mut s).keyed, [(page, 1)]);
+        s.turn(edit).unwrap();
+        s.turn(|t| t.create_text("in the page's slot")).unwrap();
+        let found = sites(&mut s);
+        assert_eq!(found.keyed, [(late, 2)]);
+        assert_eq!(found.placeholders, [empty]);
+        assert!(found.outlets.is_empty());
+        reads
+    };
+    assert_eq!(reads(1), reads(100));
+}
+
 /// A splice list whose output head is its input head is refused, so an unanchored insertion
 /// is never taken twice (`1190/splice-replay`).
 #[test]

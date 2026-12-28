@@ -1,5 +1,8 @@
 component App:
   state draft = "Practice"
+  state cancels = 0
+  action abandon:
+    cancels = cancels + 1
   state saved = "Practice"
   state remember = false
   state suppress = false
@@ -37,6 +40,12 @@ component App:
     focuses = 0
   view:
     column:
+      text cancels.toString() testId="count"
+      button "Check" testId="check" command="show-modal" commandfor="check"
+      dialog id="check" role="alertdialog" aria-label="Rename deck":
+        input value=draft change=edit testId="entry" aria-label="Deck name"
+        button "Save" press=save command="close" commandfor="check"
+        button "Keep name" press=abandon -exact-button-role="cancel" command="close" commandfor="check"
       text saved testId="saved"
       text `${focuses}|${selected}` testId="focus"
       text draft testId="draft"

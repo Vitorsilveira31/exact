@@ -52,3 +52,19 @@ impl Lowerer<'_> {
         )
     }
 }
+
+/// Admission parses colours before lowering checks the profile descriptors.
+pub(crate) fn lint_scope(file: &File) -> exact_kernel_style::style::profiled::DeclarationScope {
+    exact_kernel_style::style::profiled::declarations(file.color_profiles.iter().filter_map(|p| {
+        let descriptor = |name: &str| {
+            p.attrs
+                .iter()
+                .find_map(|a| match (&a.value, a.name == name) {
+                    (Expr::Str(value, _), true) if !value.is_empty() => Some(value.as_str()),
+                    _ => None,
+                })
+        };
+        let intent = descriptor("rendering-intent").unwrap_or("relative-colorimetric");
+        Some((p.name.as_str(), descriptor("src")?, intent))
+    }))
+}

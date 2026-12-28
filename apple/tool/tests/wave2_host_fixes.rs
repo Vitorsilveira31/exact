@@ -22,6 +22,8 @@ use std::process::Command;
 
 use own_simulator::{acquire_simulator, SimulatorLease};
 
+#[path = "appearance/accent.rs"]
+mod accent;
 #[path = "navigation/bar_title_arrangement.rs"]
 mod bar_title_arrangement;
 #[path = "appearance/native_appearance.rs"]
@@ -116,7 +118,7 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     let acc_path = tmp.path().join("Accessibility.swift");
     let harness_path = tmp.path().join("Harness.swift");
     let bin = tmp.path().join("access_obs_fix");
-    let separator = repo_root().join("apple/swift/Separator.swift");
+    let separator = repo_root().join("apple/accessibility/Separator.swift");
     let identifiers = repo_root().join("apple/swift/NoTestIdentifiers.swift");
 
     fs::write(&obs_path, &obs_src).unwrap();
@@ -173,7 +175,7 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
     fs::write(&dropped_path, dropped).unwrap();
     compile(&obs_path, &dropped_path, &dropped_bin);
 
-    let ungrouped = acc_src.replace("return changed + alerts", "return changed");
+    let ungrouped = acc_src.replace("return changed + groups", "return changed");
     assert_ne!(ungrouped, acc_src);
     let ungrouped_path = tmp.path().join("Ungrouped.swift");
     let ungrouped_bin = tmp.path().join("ungrouped");
@@ -231,6 +233,9 @@ fn nonfinite_rect_json_guard_and_live_region_debounce_pass_with_w1_seeds() {
 const STYLE_CORNER_CLIP_HARNESS: &str = concat!(
     include_str!("navigation/StyleCornerClip.swift"),
     include_str!("../../swift/SnapAreas.swift"),
+    include_str!("../../swift/SnapRests.swift"),
+    include_str!("../../list-placement/AppliedPlacement.swift"),
+    include_str!("../../list-placement/ListPlacement.swift"),
 );
 
 #[test]
@@ -250,9 +255,18 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
     let reveal = tmp.path().join("Reveal.swift");
     fs::write(&snap, include_str!("../../swift/Snap.swift")).unwrap();
     fs::write(&reveal, include_str!("../../swift/Reveal.swift")).unwrap();
+    let offset = repo_root().join("apple/reveal/RevealOffset.swift");
     let compile = |style: &Path, out: &Path| {
         compile_swift(
-            &[style, &visibility, &label, &harness_path, &snap, &reveal],
+            &[
+                style,
+                &visibility,
+                &label,
+                &harness_path,
+                &snap,
+                &reveal,
+                &offset,
+            ],
             modes,
             out,
         );
@@ -451,11 +465,19 @@ fn style_rounded_corner_clipping_on_scene_scroll_and_box_with_w1_seed() {
 
 #[path = "navigation/bar_item_seeds.rs"]
 mod bar_item_seeds;
+#[path = "navigation/panes.rs"]
+mod panes;
+#[path = "navigation/scene_settings.rs"]
+mod scene_settings;
 #[path = "navigation/shortcuts.rs"]
 mod shortcuts;
+#[path = "navigation/sidebar.rs"]
+mod sidebar;
 
 const CHROME_BAR_ITEMS_HARNESS: &str = concat!(
     include_str!("../../glass/ButtonConfiguration.swift"),
+    include_str!("navigation/BackTransition.swift"),
+    include_str!("../../swift/ClockScreen.swift"),
     include_str!("navigation/BarItemScene.swift"),
     include_str!("navigation/BarTitles.swift"),
 );
@@ -476,13 +498,16 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
         "UIUserInterfaceIdiom.pad",
     );
     let chrome_src = format!(
-        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n",
+        "{}\n{}\n{}\nextension SessionView {{\n{}\n}}\n{join}\n{commands}\n{}\n{}\n{}\n{}\n{}\n",
         fs::read_to_string(swift.join("Chrome.swift")).unwrap(),
         &search[start_place..end_place],
         include_str!("../../swift/ChromeProminence.swift"),
         &navigation[start..end],
         include_str!("../../system-bars/MenuCommands.swift"),
         include_str!("navigation/BarCommands.swift"),
+        include_str!("../../swift/SheetBar.swift"),
+        include_str!("../../system-bars/BarScheme.swift"),
+        include_str!("../../swift/BarInk.swift"),
     );
     let tmp = tempfile::tempdir().unwrap();
     let chrome_path = tmp.path().join("Chrome.swift");
@@ -496,10 +521,17 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&harness_path, &harness).unwrap();
     let badge_path = swift.join("ChromeBadge.swift");
     let support = [
+        "../panes/BarAxis.swift",
         "../panes/ArrangementBar.swift",
         "ChromeReadout.swift",
         "../confirmation/BarConfirmation.swift",
+        "../scroll-edge/ClearBar.swift",
         "LeadingTitle.swift",
+        "../title/TitleView.swift",
+        "../title/Wordmark.swift",
+        "../controls/RepeatTap.swift",
+        "../title/TitleSegments.swift",
+        "../keyboard/CommandTarget.swift",
         "Control.swift",
         "NoTestIdentifiers.swift",
     ]
@@ -523,7 +555,7 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     fs::write(&seed, &seeded_chrome).unwrap();
     compile_chrome(&seed, &badge_path, &mutant);
 
-    let Some(sim) = acquire_simulator() else {
+    let Some(sim) = own_simulator::acquire_duo_or_ios_simulator() else {
         eprintln!("no simulator runtime; verified compilation only");
         return;
     };
@@ -544,6 +576,19 @@ fn chrome_projects_header_bar_buttons_and_refuses_drop_seed() {
     );
     let badge_src = fs::read_to_string(&badge_path).unwrap();
     let mut seeds = bar_item_seeds::SEEDS.to_vec();
+    seeds.push(if stdout.contains("CHROME_AUTOMATIC_CLOCK") {
+        (
+            "if #available(iOS 27, *) { return inherited }",
+            "",
+            "the bar disabled automatic clock contrast",
+        )
+    } else {
+        (
+            "return under > 0.18 ? .darkContent : .lightContent",
+            "return under > 0.18 ? .lightContent : .darkContent",
+            "a dark page hid the clock on a light strip",
+        )
+    });
     if stdout.contains("PLACED_COMMANDS_PASSED") {
         seeds.extend_from_slice(bar_item_seeds::MENU_SEEDS);
     }
@@ -722,6 +767,11 @@ extension SessionView {{
             "search replaced autocorrection",
         ),
         (
+            "controller.scopeBarActivation = .manual\n      bar.showsScopeBar = false",
+            "",
+            "a closed search showed its scopes",
+        ),
+        (
             "preserveDisabledSearch(view, disabled)",
             "",
             "sidebar enabled a disabled search field",
@@ -735,6 +785,37 @@ extension SessionView {{
             "exact_snapshot_native_chrome_control_exposed(scene.raw, node.node)",
             "true",
             "search exposure ignored coverage",
+        ),
+        (
+            "item.searchBarPlacementAllowsToolbarIntegration = true",
+            "",
+            "the search kept its old place",
+        ),
+        (
+            "if let search { _ = search.events.current(search.searchBar) }",
+            "",
+            "the search lost its editor on the way",
+        ),
+        ("search?.isActive != true", "true", "an open search moved"),
+        (
+            "    cancelled = true\n    controller.isActive = false\n",
+            "",
+            "the command left the search open",
+        ),
+        (
+            "defer { self.report(false, host) }",
+            "self.report(false, host)",
+            "the search closed before its query was kept or cleared",
+        ),
+        (
+            "if let host { events.report(false, host) }",
+            "",
+            "a header closed its search without a report",
+        ),
+        (
+            "      self.report(false, host)\n    }\n",
+            "    }\n",
+            "a replaced search never reported its close",
         ),
     ] {
         assert_eq!(defaults.matches(from).count(), 1);
@@ -883,14 +964,24 @@ extension SessionView {{
 #[test]
 fn grouped_row_lines_follow_the_label_and_card_lifetime() {
     // The image build links the leading-symbol test beside the painter.
-    let source = ["swift/GroupedLines", "image-pipeline/GroupedSymbol"]
-        .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
-        .concat();
+    let source = [
+        "swift/GroupedLines",
+        "image-pipeline/GroupedSymbol",
+        "image-pipeline/SymbolVariant",
+        "list-placement/GroupedTitle",
+        "list-placement/ReadableLines",
+        "panes/SidebarCount",
+    ]
+    .map(|name| fs::read_to_string(repo_root().join(format!("apple/{name}.swift"))).unwrap())
+    .concat();
     let tmp = tempfile::tempdir().unwrap();
     let harness = repo_root().join("apple/tool/tests/appearance/GroupedLineProbe.swift");
+    let geometry = fs::read_to_string(repo_root().join("apple/swift/ViewGeometry.swift")).unwrap();
+    let (guide, _) = geometry.split_once("// Use the same settled").unwrap();
     let source = source
         + "\n"
-        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap();
+        + &fs::read_to_string(repo_root().join("apple/panes/SidebarList.swift")).unwrap()
+        + guide;
     let file = tmp.path().join("Lines.swift");
     let sim = acquire_simulator();
     for (name, before, after) in [
@@ -913,8 +1004,25 @@ fn grouped_row_lines_follow_the_label_and_card_lifetime() {
         ("edge", "? .separator : nil", "? .opaqueSeparator : nil"),
         ("direction", "row.flags & SceneFlag.layoutRtl != 0", "false"),
         ("symbol", "?.kind == 2", "?.kind != 0"),
+        ("title", "site.grouped_edges >> 31 != 0", "false"),
+        ("box", "frame.width == width ? 0 : frame.minX", "CGFloat(0)"),
+        (
+            "swipe",
+            "frame.width == width ? 0 : frame.minX",
+            "frame.minX",
+        ),
         ("top", "site.grouped_edges & 2 == 0", "true"),
         ("bottom", "site.grouped_edges & 4 == 0", "true"),
+        ("cell", "row.flags & SceneFlag.scrolls != 0", "false"),
+        ("readable", "site.grouped_edges & 8 == 0", "true"),
+        (
+            "window",
+            "readableGuideInsets(p.list)",
+            "readableGuideInsets(host)",
+        ),
+        ("section", "frame.origin.x += node.frame.minX", "_ = frame"),
+        ("guide", "lines.draw(host, scene, Set(cards))", "_ = cards"),
+        ("site", "for site in sites { changed(site.node) }", ""),
         ("retire", "old?.removeFromSuperlayer()", "_ = old"),
         ("offset", "force: descendants", "force: true"),
         ("ambiguous", "matches.count == 1", "!matches.isEmpty"),
@@ -973,16 +1081,22 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let clock = root.join("apple/tool/tests/navigation/FoldClock.swift");
     let probe = root.join("apple/tool/tests/navigation/ArrangementChecks.swift");
     let tmp = tempfile::tempdir().unwrap();
-    let viewport = include_str!("../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let joins = include_str!("../../keyboard/LayoutAnimation.swift");
     let (owner_report, _) = include_str!("../../swift/ContentOwners.swift")
         .split_once("\nextension OwnerReport")
         .unwrap();
     let join_path = tmp.path().join("JoinLayout.swift");
-    fs::write(&join_path, format!("{owner_report}\n//{joins}\n")).unwrap();
+    fs::write(&join_path, format!("{owner_report}\n{joins}\n")).unwrap();
+    let mount_path = tmp.path().join("Mount.swift");
+    let (_, placement) = include_str!("../../swift/ApplierMount.swift")
+        .split_once("  func placement(")
+        .unwrap();
+    let (_, stack) = include_str!("../../appearance/SessionAppearance.swift")
+        .split_once("  func stackLayer(")
+        .unwrap();
+    let (stack, _) = stack.split_once("\n  }").unwrap();
+    let mount = format!("import UIKit\nextension SessionView {{\n  func stackLayer({stack}\n  }}\n  func placement({placement}");
+    fs::write(&mount_path, &mount).unwrap();
     let bin = tmp.path().join("arrangement");
     compile_swift(
         &[
@@ -990,10 +1104,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             &host_source,
             &pane_source,
             &join_path,
+            &mount_path,
             &clock,
             &probe,
         ],
-        &[],
+        &["NAVIGATION", "APPEARANCE"],
         &bin,
     );
     let Some(sim) = own_simulator::acquire_duo_or_ios_simulator() else {
@@ -1027,6 +1142,22 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             "safe area",
         ),
         ("scroll = secondary", "scroll = primary", "secondary scroll"),
+        ("words.first", "words.last", "lost its first word"),
+        (
+            "bar.restorationBehavior = .atScrollEdge",
+            "",
+            "on-scroll-down at-scroll-edge over",
+        ),
+        (
+            "if restoration == nil { restoration = bar.restorationBehavior.rawValue }",
+            "restoration = bar.restorationBehavior.rawValue",
+            "on-scroll-down over",
+        ),
+        (
+            "bar.restorationBehavior = .init(rawValue: own) ?? .automatic",
+            "",
+            "on-scroll-down over",
+        ),
     ] {
         assert_eq!(text.matches(from).count(), 1, "{from}");
         fs::write(&seed, text.replace(from, to)).unwrap();
@@ -1037,10 +1168,11 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
                 &host_source,
                 &pane_source,
                 &join_path,
+                &mount_path,
                 &clock,
                 &probe,
             ],
-            &[],
+            &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );
         let result = run_on_sim(&sim, &mutant);
@@ -1058,17 +1190,28 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
             "retained arrangement snapped",
         ),
         (
+            "state.mount(host, pair.panes)",
+            "for child in children { host.mount(child) }",
+            "pane descendants",
+        ),
+        (
+            "arrangedParent(self, UInt32(at)) ?? ",
+            "",
+            "pane descendants",
+        ),
+        (
             "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        controller.view.frame = frame\n      }",
             "      if controller.view.superview !== target {\n        target.addSubview(controller.view)\n        joinLayout(host) { controller.view.frame = frame }\n      }",
             "initial arrangement animated",
         ),
     ] {
-        assert_eq!(host_text.matches(from).count(), 1, "{from}");
+        assert_eq!(host_text.matches(from).count() + mount.matches(from).count(), 1, "{from}");
+        fs::write(&mount_path, mount.replace(from, to)).unwrap();
         fs::write(&host_seed, host_text.replace(from, to)).unwrap();
         let mutant = tmp.path().join("mutant_host");
         compile_swift(
-            &[&source, &host_seed, &pane_source, &join_path, &clock, &probe],
-            &[],
+            &[&source, &host_seed, &pane_source, &join_path, &mount_path, &clock, &probe],
+            &["NAVIGATION", "APPEARANCE"],
             &mutant,
         );
         let result = run_on_sim(&sim, &mutant);

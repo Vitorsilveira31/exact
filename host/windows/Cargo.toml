@@ -59,6 +59,7 @@ path = "koma/main.rs"
 required-features = ["koma"]
 
 [features]
+surfaces = ["pointers", "display/app-surfaces", "exact-core-link/desktop"]
 koma = ["global-shortcuts", "screen-capture", "dep:exact-grants", "baked", "file-picker"]
 shell = [
     "display/clear-ground",
@@ -77,11 +78,15 @@ follow-end = ["display/follow-end"]
 forms = ["fields", "shell", "directwrite", "display/native-fields"]
 # A web view for each `iframe` of the page (LLP 1271.009).
 web = ["forms", "semantics", "display/pages", "dep:serde_json", "dep:webview2-com"]
+# `pointerdown`, `pointermove` and `pointerup` (LLP 1271.005 D12).
+pointers = ["appearance", "shell", "slider", "display/pointer-events"]
+# The hint that `interestfor` names, in a tooltip of the system (LLP 1271.005 D10).
+hints = ["appearance", "display/hints", "semantics", "windows-sys/Win32_UI_Controls"]
 # The page as assistive technology reads it (LLP 1271.006).
 semantics = [
     "shell",
     "directwrite",
-    "display/places",
+    "display/text-links",
     "dep:windows-core",
     "windows/Win32_System_Com",
     "windows/Win32_System_Ole",
@@ -94,10 +99,15 @@ local-stream = ["local-form", "display/loopback-stream", "windows-sys/Win32_Syst
 local-form = ["fields", "loopback", "display/loopback-post"]
 loopback = ["display/loopback", "dep:serde_json"]
 reads = ["display/web-reads", "dep:exact-linux-api"]
-web-pictures = ["reads", "picture-preview"]
+# The streams that `event_streams` declares (LLP 1016.000 D11).
+event-streams = ["reads", "display/event-streams", "windows-sys/Win32_System_IO"]
+# Those that open a WebSocket (LLP 1016.000 D14).
+socket-streams = ["event-streams", "display/socket-streams"]
+web-pictures = ["reads", "picture-preview", "exact-linux-api/local-photos"]
 # Run the native modules that an app's own program links. A provider can call
 # these parts of `windows-sys` (LLP 1271.008).
 modules = [
+    "shell",
     "display/services",
     "windows-sys/Win32_Graphics_Dwm",
     "windows-sys/Win32_Graphics_GdiPlus",
@@ -130,7 +140,7 @@ modules = [
     "windows-sys/Win32_UI_Shell",
 ]
 # Pictures that an app's own module saved (LLP 1271.003 D1).
-own-pictures = ["artwork", "dep:exact-fs", "dep:exact-grants"]
+own-pictures = ["artwork", "dep:exact-fs"]
 # The date, zone and locale (LLP 1271.004 D2).
 place = ["display/place", "windows/Globalization", "windows/Foundation_Collections", "windows/System_UserProfile", "windows-sys/Win32_System_SystemInformation", "windows-sys/Win32_System_Time"]
 # Give the embedding the app's writes, sample rows and saved values to store.
@@ -141,7 +151,7 @@ artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
-resident = ["appearance", "place", "shell", "display/kept-window"]
+resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]
 # Icons in the notification area and the menu bar (LLP 1271.005 D7 and D8).
 tray = ["artwork", "forms", "outside", "resident", "display/status-item", "windows-sys/Win32_Globalization"]
 bitmap-wrap = ["display/bitmap-wrap"]
@@ -204,7 +214,7 @@ player = [
     "system-theme",
     "list-seek",
     "windows-sys/Win32_System_SystemServices",
-    "display/desktop-audio",
+    "display/desktop-video",
     "directwrite",
     "baked",
     "dep:getrandom",
@@ -230,6 +240,8 @@ text-drag = [
 ]
 copy-text = ["clipboard-write", "display/copy-output", "dep:serde_json"]
 script = ["display/script-worker"]
+# Send what app.ts asks of `exact:http` (LLP 1209.001 D1).
+script-http = ["script", "display/app-http"]
 text-export = [
     "copy-text",
     "display/text-export",
@@ -293,15 +305,21 @@ files = [
     "windows/Win32_Storage_FileSystem",
 ]
 directwrite = [
+    "dep:exact-core",
+    "dep:exact-schema",
+    "display/sized-buttons",
+    "display/drawn-tiles",
     "dep:windows-numerics",
     "windows/Win32_Graphics_DirectWrite",
     "windows/Win32_Graphics_Imaging",
     "windows/Win32_System_Com",
 ]
 warp = ["dep:windows"]
+surface-readback = ["warp"]
 quads = ["warp", "windows/Win32_Graphics_Direct3D_Fxc"]
 
 [dependencies]
+exact-core = { path = "../../engine/core", optional = true }
 base64 = { version = "0.23", optional = true }
 exact-linux-api = { path = "../linux/api", optional = true }
 image = { version = "0.25.10", default-features = false, optional = true }
@@ -373,8 +391,14 @@ exact-windows-editor = { path = "editor" }
 exact-windows-password = { path = "password" }
 windows-core = "0.62.2"
 windows = { version = "0.62.2", features = [
+    "Graphics_Capture",
+    "Graphics_DirectX_Direct3D11",
     "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_Media_MediaFoundation",
     "Win32_Security",
     "Win32_Storage_Xps",
     "Win32_System_Com",
@@ -382,6 +406,8 @@ windows = { version = "0.62.2", features = [
     "Win32_System_JobObjects",
     "Win32_System_StationsAndDesktops",
     "Win32_System_LibraryLoader",
+    "Win32_System_Ole",
+    "Win32_System_WinRT_Direct3D11",
     "Win32_UI_Controls_RichEdit",
     "Win32_System_Threading",
     "Win32_UI_Shell",

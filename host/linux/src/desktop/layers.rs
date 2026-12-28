@@ -27,6 +27,8 @@ impl Command {
         } else {
             0
         };
+        // A new caption keeps the button's widget and the presses that are on their way.
+        let binding = binding.unnamed();
         Some(Box::new(Self { binding, serial }))
     }
 }
@@ -36,10 +38,17 @@ pub(super) struct Stack {
     active: u64,
     serial: u64,
     bindings: Vec<Binding>,
+    /// The boxes that the menus of `bindings` name.
+    anchors: Vec<Option<Target>>,
     hint: Option<Binding>,
 }
 
 impl Stack {
+    #[cfg(test)]
+    pub fn shown(&self) -> (u64, u64) {
+        (self.active, self.serial)
+    }
+
     /// Whether this control is the root of the open hint.
     pub fn is_hint(&self, target: Target) -> bool {
         let root = self.hint.as_ref().map(|h| h.root);
@@ -50,12 +59,32 @@ impl Stack {
         let Some(menus) = surface.view.menus else {
             return Self::default();
         };
+        let anchor = |b: &Binding| {
+            let node = surface.view.companion.anchor(b.root.node)?;
+            Some(Target {
+                visit: active,
+                node,
+                generation: surface.view.snapshot.item(node)?.node.generation,
+            })
+        };
         Self {
             active,
             serial: menus.serial,
+            anchors: menus.stack.iter().map(anchor).collect(),
             bindings: menus.stack.clone(),
             hint: menus.hint.as_deref().cloned(),
         }
+    }
+}
+
+/// Whether an element handles a pointer event.
+pub(super) fn hears_pointer(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "commands")]
+    return meta.pointer.any();
+    #[cfg(not(feature = "commands"))]
+    {
+        let _ = meta;
+        false
     }
 }
 
@@ -104,11 +133,25 @@ pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &S
         let window = widget.root().unwrap();
         let point = graphene::Point::new(x as f32, y as f32);
         let at = widget.compute_point(&window, &point);
-        let owned = owns(&widget, widget.pick(x, y, gtk4::PickFlags::DEFAULT));
+        let picked = widget.pick(x, y, gtk4::PickFlags::DEFAULT);
+        let label = picked.clone().and_downcast::<Label>();
+        let owned = owns(&widget, picked);
         if let Some(p) = at.filter(|_| owned) {
             click.set_state(gtk4::EventSequenceState::Claimed);
             let at = [p.x().round() as i32, p.y().round() as i32, 0, 0];
-            let _ = send.send(Action::Context(target, at));
+            let text = label.filter(|l| l.is_selectable()).map(|label| {
+                let (answer, free) = futures_channel::oneshot::channel();
+                let place = widget.compute_point(&label, &point).unwrap_or(point);
+                let label = label.downgrade();
+                glib::spawn_future_local(async move {
+                    let free = free.await.unwrap_or(false);
+                    if let Some(label) = label.upgrade().filter(|l| free && l.is_mapped()) {
+                        open_text_menu(&label, place);
+                    }
+                });
+                answer
+            });
+            let _ = send.send(Action::Context(target, at, text));
         }
     });
     watch(click.upcast_ref());
@@ -127,15 +170,38 @@ pub(super) fn watch_context(widget: &Widget, target: Target, field: bool, tx: &S
         let Some(anchor) = anchor else {
             return glib::Propagation::Proceed;
         };
-        let _ = send.send(Action::Context(target, anchor));
+        let _ = send.send(Action::Context(target, anchor, None));
         glib::Propagation::Stop
     });
     watch(keys.upcast_ref());
 }
 
-fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
+/// Open the menu that GTK gives a selectable label, at a place in the label. GTK's own
+/// action opens it where the selection is.
+#[cfg(feature = "context-menus")]
+fn open_text_menu(label: &Label, place: graphene::Point) {
+    let _ = label.activate_action("menu.popup", None);
+    let mut parts = std::iter::successors(label.first_child(), |w| w.next_sibling());
+    if let Some(menu) = parts.find_map(|w| w.downcast::<gtk4::PopoverMenu>().ok()) {
+        let (x, y) = (place.x() as i32, place.y() as i32);
+        menu.set_pointing_to(Some(&gdk::Rectangle::new(x, y, 1, 1)));
+    }
+}
+
+pub(in crate::desktop) fn bounds(widget: &Widget, within: &impl IsA<Widget>) -> Option<[i32; 4]> {
     let b = widget.compute_bounds(within)?;
     Some([b.x(), b.y(), b.width(), b.height()].map(|v| v.round() as i32))
+}
+
+/// Where `widget` lies in `root`, while some of it shows in every port around it.
+fn showing(widget: &Widget, root: &Widget) -> Option<[i32; 4]> {
+    let around = std::iter::successors(widget.parent(), |w| w.parent()).take_while(|w| w != root);
+    let ports = around.filter(|w| w.overflow() == gtk4::Overflow::Hidden);
+    let mut shown = widget.compute_bounds(root)?;
+    for port in ports.chain([root.clone()]) {
+        shown = shown.intersection(&port.compute_bounds(root)?)?;
+    }
+    (widget.is_mapped() && shown.area() > 0.).then(|| bounds(widget, root))?
 }
 
 /// Give the focus back, with the caret where it was in a field.
@@ -150,6 +216,8 @@ struct Layer {
     root: Widget,
     /// A context menu belongs to a place in the window, not to a button.
     opener: Option<Widget>,
+    /// The box that stands in for the opener's place.
+    anchor: Option<Widget>,
     items: Vec<(Widget, bool)>,
 }
 
@@ -220,8 +288,12 @@ impl Display {
         root.connect_get_child_position(move |root, child| {
             let shown = state.borrow();
             let i = shown.layers.iter().position(|layer| &layer.root == child)?;
-            let rect = match (&shown.layers[i].opener, shown.stack.bindings[i].anchor) {
-                (Some(opener), _) => bounds(opener, root)?,
+            let Layer { opener, anchor, .. } = &shown.layers[i];
+            let rect = match (opener, shown.stack.bindings[i].anchor) {
+                (Some(opener), _) => anchor
+                    .as_ref()
+                    .and_then(|anchor| showing(anchor, root.upcast_ref()))
+                    .or_else(|| bounds(opener, root))?,
                 (None, at) => {
                     let ([x, y, w, h], [left, top, ..]) =
                         (at?, bounds(root.upcast_ref(), &root.root()?)?);
@@ -334,7 +406,7 @@ impl Display {
                 })
                 .map(|n| n.widget.clone())
         };
-        for b in &stack.bindings {
+        for (b, anchor) in stack.bindings.iter().zip(&stack.anchors) {
             let opener = lookup(b.opener).filter(|_| b.anchor.is_none());
             let Some(root) = lookup(b.root).filter(|_| opener.is_some() || b.anchor.is_some())
             else {
@@ -375,9 +447,11 @@ impl Display {
             if let Some(opener) = &opener {
                 opener.update_state(&[gtk4::accessible::State::Expanded(Some(true))]);
             }
+            let anchor = anchor.as_ref().and_then(|t| widgets.get(t));
             layers.push(Layer {
                 root,
                 opener,
+                anchor: anchor.map(|n| n.widget.clone()),
                 items,
             });
         }
@@ -421,4 +495,4 @@ impl Display {
 
 #[cfg(all(test, feature = "context-menus"))]
 #[path = "layers_tests.rs"]
-mod tests;
+pub(super) mod tests;

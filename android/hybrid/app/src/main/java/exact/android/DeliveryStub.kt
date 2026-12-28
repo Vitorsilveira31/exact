@@ -13,7 +13,9 @@ internal typealias ReleaseFiles = AssetManager
 
 internal inline fun Context.releaseFiles(): ReleaseFiles = assets
 
-internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long =
-    open(assets.open("app.plan").use { it.readBytes() }, null)
+internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long {
+    if (COLLECTION) return openRecords { open(assets.open("app.plan").use { it.readBytes() }, null) }
+    return open(assets.open("app.plan").use { it.readBytes() }, null)
+}
 
 internal inline fun ExactActivity.releaseShown() {}

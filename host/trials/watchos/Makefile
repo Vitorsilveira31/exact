@@ -26,7 +26,7 @@ test:
 	$(contract) $(src)/Alarm.contract -o $(out)/alarm.plan
 	$(contract) $(src)/workout/app.contract --entry watch -o $(out)/workout.plan
 	swiftc -D WATCH_SYNC -I $(out) -import-objc-header apple/include/Session.h $(out)/Scene.swift \
-		apple/watch/WatchDriver.swift $(src)/Conformance.swift target/debug/libexact_apple_session.a -o $(out)/check
+		apple/watch/PhoneLink.swift apple/watch/WatchDriver.swift $(src)/Conformance.swift target/debug/libexact_apple_session.a -o $(out)/check
 	$(out)/check $(out)/counter.plan $(out)/styled.plan $(out)/workout.plan $(out)/alarm.plan
 
 companion:

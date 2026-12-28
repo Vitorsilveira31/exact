@@ -1,0 +1,19 @@
+component App:
+  state n = 10
+  state m = 4
+  action first:
+    n = 30
+  action second:
+    m = 0 - 6
+  action both:
+    n = 12
+    m = 8
+  view:
+    column width="100%":
+      button "First" testId="first" press=first
+      button "Second" testId="second" press=second
+      button "Both" testId="both" press=both
+      view testId="sum" width=`calc(${n}px + ${m}px)`
+      view testId="rest" width=`calc(100% - ${n}px - ${m}px)`
+      view testId="scaled" width=`max(4px, 2 * (${n}rem - ${m}rem))`
+      view testId="single" width=`calc(${n}px)`

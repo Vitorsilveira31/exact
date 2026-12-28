@@ -10,7 +10,10 @@ use crate::{
     native_route::SplitOutcome,
     plan::Plan,
     regions, resource,
-    route_loading::{holding, PANES, READER, ROUTE_TESTS, SURFACE, WEIGHT, WINDOW_MODE},
+    route_loading::{
+        holding, MODULE_POLICY, PANES, READER, ROUTE_TESTS, RUN_TIME_DIAL, SURFACE, TOOLS, WEIGHT,
+        WINDOW_MODE,
+    },
     routes, tab_keys,
 };
 use exact_core_engine::DevStyleSnapshot;
@@ -188,7 +191,10 @@ pub(crate) fn blockers(plan: &Plan) -> Vec<&'static str> {
         (plan.facts.replies.enabled(), READER),
         (routes::split::selected(plan), PANES),
         (plan.facts.drawings.enabled(), SURFACE),
+        (!plan.facts.modules.fits_policy(plan), MODULE_POLICY),
         (crate::window_mode::enabled(plan), WINDOW_MODE),
+        (crate::dial::enabled(plan), RUN_TIME_DIAL),
+        (crate::webmcp::enabled(plan), TOOLS),
         (!plan.route_guards.is_empty(), "The routes table has guards"),
         (!plan.redirects.is_empty(), "The routes table has redirects"),
         (
@@ -225,7 +231,7 @@ fn moves_without_a_link(plan: &Plan, router: exact_plan::SlotsId) -> bool {
         }
     }
     actions.extend(plan.timers.iter().map(|t| t.action));
-    actions.extend(plan.mutation_actions());
+    actions.extend(plan.eventless_actions());
     actions.extend(plan.external_actions());
     plan.action_targets(actions).into_iter().any(|id| {
         let action = plan.action(id);
@@ -445,7 +451,7 @@ fn split_tx(
         let arms = regions::selection(plan, &runner);
         let tabs = tab_keys::select_arms(plan, arms.clone());
         let mut selected_plan = plan.route_selection(false);
-        selected_plan.facts.route_arms = Some(arms);
+        selected_plan.facts.route_arms = Some(arms).into();
         selected_plan.facts.tx_split = true;
         selected_plan.facts.release_single_session = true;
         selected_plan.facts.tab_keys = tabs.for_script(all_tabs.script);
@@ -511,7 +517,8 @@ fn split_tx(
                 .values()
                 .map(String::as_str)
                 .collect();
-            let view_code = shapes.runtime(reached_len, true) + &local.view_functions.take();
+            let view_code =
+                shapes.runtime(&selected_plan, reached_len, true) + &local.view_functions.take();
             let fns = crate::expr::fns::definitions(
                 &selected_plan,
                 &[&helpers, &derives, &mut_install, &view_code, &view_expr],

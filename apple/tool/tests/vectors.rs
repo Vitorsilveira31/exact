@@ -402,7 +402,7 @@ fn vector_and_image_catalogue_keeps_image_symbols() -> Result<()> {
     let source = root().join("target/parameterized-vector-image");
     fs::create_dir_all(&source).unwrap();
     let mut text = fs::read_to_string(root().join("apps/apple-vectors/app.contract")).unwrap();
-    text.push_str("      image \"symbol:sf/star.fill\" width=24 height=24\n");
+    text.push_str("      image \"symbol:sf/star.fill\" alt=\"\" width=24 height=24\n");
     fs::write(source.join("app.contract"), text).unwrap();
     fs::copy(
         root().join("apps/apple-vectors/app.json"),
@@ -502,3 +502,12 @@ mod clips;
 
 #[path = "vectors/gradients.rs"]
 mod gradients;
+
+#[path = "vectors/motion.rs"]
+mod motion;
+
+#[path = "vectors/dashes.rs"]
+mod dashes;
+
+#[path = "vectors/loops.rs"]
+mod loops;

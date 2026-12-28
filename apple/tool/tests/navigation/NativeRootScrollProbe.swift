@@ -57,6 +57,7 @@ struct ExactSceneNode {
   var generation: UInt32 = 1
 }
 
+@MainActor func barMenuFlag(_ host: SessionView, _ id: UInt32) -> UInt32 { 0 }
 @MainActor func barMenu(_ host: SessionView, _ id: UInt32, _ item: UIBarButtonItem) -> UIMenu? {
   nil
 }
@@ -71,8 +72,11 @@ func exact_snapshot_side_text(
   return nil
 }
 
+func exact_session_run(_ session: UnsafeMutableRawPointer) -> Bool { true }
+
 final class Snapshot {
   var raw: UnsafeMutableRawPointer? = nil
+  let header = (revision: UInt64(1), generation: UInt32(1))
   var entries: [ExactSceneEntry] = []
   var chromes: [UInt32: ExactSceneChrome] = [:]
   var nodes: [UInt32: ExactSceneNode] = [:]
@@ -93,6 +97,7 @@ final class ModalState {
 }
 
 final class SessionView: UIView {
+  var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var views: [UInt32: UIView] = [:]
   var controllers: [UInt64: UIViewController] = [:]
@@ -114,6 +119,10 @@ final class SessionView: UIView {
   func nativeInput(
     _ target: NativeTarget, _ kind: SceneNativeEvent, value: String, reportError: Bool = true
   ) -> Bool { true }
+  func postNativeInput(
+    _ target: NativeTarget, _ kind: SceneNativeEvent, value: String, reportError: Bool
+  ) -> Bool { true }
+  func take() {}
   func reportNativeIntrinsicSize(_ id: UInt32, _ size: CGSize) {}
   func scheduleDeferredNativeMount(_ id: UInt32, _ container: SceneNativeViewContainer) {}
   func refuse(_ message: String) {
@@ -130,6 +139,8 @@ private final class ScrollListInstance: ExactNativeInstance {
 private final class PlainBoxInstance: ExactNativeInstance {
   let box = UIView()
   override var view: ExactNativeView { box }
+  override var contentScrollView: UIScrollView? { nominated }
+  var nominated: UIScrollView?
 }
 
 private final class ListTestModule: ExactModule {
@@ -155,6 +166,10 @@ private final class BarScroll: UIScrollView {
   var band: CGFloat = 13
   var fingerDown = false
   override var isTracking: Bool { fingerDown }
+  dynamic override var safeAreaInsets: UIEdgeInsets {
+    get { adjustedContentInset }
+    set { band = newValue.top }
+  }
   override var adjustedContentInset: UIEdgeInsets {
     UIEdgeInsets(top: band, left: 0, bottom: 0, right: 0)
   }
@@ -173,7 +188,13 @@ private final class SpyScrollVC: UIViewController {
 @main
 @MainActor
 struct NativeRootScrollProbeMain {
-  static func main() {
+  static func main() async {
+    func afterLayout() async {
+      await withCheckedContinuation { done in
+        DispatchQueue.main.async { done.resume() }
+      }
+    }
+
     var failures: [String] = []
     func check(_ ok: Bool, _ msg: String) { if !ok { failures.append(msg) } }
 
@@ -302,8 +323,85 @@ struct NativeRootScrollProbeMain {
     }
     routeVC.onSelection = nil
 
-    // 4. Two native scroll containers -> ambiguous, returns nil.
+    let page = cPlain.instance as! PlainBoxInstance
+    let nested = UIScrollView(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+    nested.contentSize = CGSize(width: 390, height: 400)
+    page.box.addSubview(nested)
+    page.nominated = nested
+    c1.removeFromSuperview()
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! === explicit, "page displaced explicit navigationScroll")
     snap.chromes[10]?.scroll = 0
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! == nil, "selected a fitting document")
+    nested.contentSize.height = 601
+    snap.chromes[10]?.scroll = 50
+    await afterLayout()
+    check(routeVC.topSetCalls.last! === explicit, "late content missed the new navigationScroll")
+    snap.chromes[10]?.scroll = 0
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! === nested, "missed the widget’s nominated scroller")
+    nested.contentSize.height = 400
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! == nil, "kept a fitting document")
+    nested.bounds.size.height = 390
+    await afterLayout()
+    check(routeVC.topSetCalls.last! === nested, "missed a shorter viewport")
+
+    // Replace the route's backing view while the same document is loading.
+    let backing = UIView(frame: routeRoot.bounds)
+    routeRoot.addSubview(backing)
+    backing.addSubview(cPlain)
+    host.views[10] = backing
+    nested.bounds.size.height = 600
+    host.applyNavigationChrome(changed: true, coverage: [])
+    routeRoot.addSubview(cPlain)
+    host.views[10] = nil
+    backing.removeFromSuperview()
+    host.applyNavigationChrome(changed: true, coverage: [])
+    nested.contentSize.height = 601
+    await afterLayout()
+    check(routeVC.topSetCalls.last! === nested, "missed late content after reparenting")
+
+    nested.contentSize.height = 400
+    nested.contentInset.bottom = 600
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! == nil, "selected a page with no visible height")
+    nested.contentInset.bottom = 0
+    host.applyNavigationChrome(changed: true, coverage: [])
+    await afterLayout()
+    nested.contentInset.bottom = 201
+    await afterLayout()
+    check(routeVC.topSetCalls.last! === nested, "missed the content inset change")
+
+    nested.contentInset.bottom = 0
+    host.applyNavigationChrome(changed: true, coverage: [])
+    let replacement = BarScroll(frame: nested.frame)
+    replacement.contentSize = nested.contentSize
+    page.box.addSubview(replacement)
+    page.nominated = replacement
+    host.applyNavigationChrome(changed: true, coverage: [])
+    let calls = routeVC.topSetCalls.count
+    nested.contentSize.height = 601
+    await afterLayout()
+    check(routeVC.topSetCalls.count == calls, "replaced scroller refreshed the bar")
+    replacement.safeAreaInsets.top = 201
+    await afterLayout()
+    check(routeVC.topSetCalls.last! === replacement, "missed the safe area change")
+    page.nominated = nested
+    host.views[10] = cPlain
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! === nested, "direct widget lost its nominated scroller")
+    host.views[10] = nil
+    routeRoot.addSubview(c1)
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! == nil, "chose between a nomination and another list")
+    page.nominated = s1
+    host.applyNavigationChrome(changed: true, coverage: [])
+    check(routeVC.topSetCalls.last! === s1, "accepted a list outside the widget")
+    page.nominated = nil
+
+    // 4. Two native scroll containers -> ambiguous, returns nil.
     let c2 = SceneNativeViewContainer()
     routeRoot.addSubview(c2)
     try! c2.configure(nodeId: 104, payload: "listtest.list\0{}", sessionView: host, accepted: true)

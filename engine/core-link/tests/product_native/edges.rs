@@ -24,7 +24,6 @@ fn only_uikit_admits_unconditional_length_aliases_to_one_base_name() {
         plan("space.huge", 1, "", false, &[]),
         plan("space.xs", 2, "", false, &[]),
         plan("space.xs", 1, "AccentColor", false, &[]),
-        plan("space.xs", 1, "", true, &[]),
         plan("space.xs", 1, "", false, &["space.xs", "space.md"]),
     ] {
         assert_eq!(missing(UIKit, &bad).get("theme.contextual"), Some(&1));
@@ -33,8 +32,10 @@ fn only_uikit_admits_unconditional_length_aliases_to_one_base_name() {
     for host in [AppKit, AndroidCanvas, Gtk] {
         assert_eq!(missing(host, &alias).get("theme.contextual"), Some(&1));
     }
-    let gaps = missing(UIKit, &alias);
-    assert!(gaps.is_empty(), "{gaps:?}");
+    for good in [alias, plan("space.xs", 1, "", true, &[])] {
+        let gaps = missing(UIKit, &good);
+        assert!(gaps.is_empty(), "{gaps:?}");
+    }
 }
 
 #[test]
@@ -647,7 +648,7 @@ fn negative_and_unsupported_rem_box_bindings_fail_closed() {
 }
 
 #[test]
-fn grouped_button_with_bound_disabled_links_both_ink_choices_on_ios() {
+fn grouped_button_with_bound_disabled_links_both_ink_choices_on_apple_hosts() {
     for disabled in [
         "busy",
         r#"draft.trim() == """#,
@@ -673,8 +674,12 @@ fn grouped_button_with_bound_disabled_links_both_ink_choices_on_ios() {
         );
         let plan = contract::compile(&source).unwrap();
         exact_core_link::admit_ios(&plan, false).unwrap();
-        let links = exact_core_link::emit_uikit(&plan, false, true, true, true).unwrap();
-        assert!(!links.contains("parse_scalar_open"), "{disabled}");
+        let ios = exact_core_link::emit_uikit(&plan, false, true, true, true).unwrap();
+        exact_core_link::admit_appkit(&plan, false, true, true).unwrap();
+        let mac = exact_core_link::emit_appkit(&plan, false, true, true, true).unwrap();
+        for links in [ios, mac] {
+            assert!(!links.contains("parse_scalar_open"), "{disabled}");
+        }
     }
 }
 

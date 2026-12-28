@@ -1,23 +1,5 @@
 use super::*;
-use exact_core::layout_seam::{point_units, ButtonMetrics, ButtonRequest};
-
-pub(crate) fn has_custom_caption_style(style: &ComputedStyle) -> bool {
-    use exact_core::style_ir::StylePropId as P;
-    [
-        P::FONT_SIZE,
-        P::WEIGHT,
-        P::LINE_HEIGHT,
-        P::FONT_STYLE,
-        P::FONT_VARIANT_NUMERIC,
-        P::FONT_FAMILY,
-        P::LETTER_SPACING,
-        P::WHITE_SPACE,
-        P::LINE_CLAMP,
-        P::TEXT_ALIGN,
-    ]
-    .iter()
-    .any(|&p| style.written(p))
-}
+use exact_core::layout_seam::{measured_button_size, point_units, ButtonMetrics, ButtonRequest};
 
 pub(crate) fn configured(
     style: &ComputedStyle,
@@ -29,6 +11,8 @@ pub(crate) fn configured(
         || style.flex_direction != FlexDirection::Row
         || style.control_corner_style() != 0
         || has_custom_caption_style(style)
+        // UIKit measured the captions in the system's language.
+        || style.typography().language != Default::default()
         || [
             P::PADDING,
             P::PAD_TOP,
@@ -45,6 +29,7 @@ pub(crate) fn configured(
         return None;
     }
     let btn_style = exact_core::layout_seam::measured_button_ordinal(btn_style)?;
+    let size = measured_button_size(size as u8, style.text_limit() as u8);
     Some(([btn_style, size], source.buttons()?.clone()))
 }
 

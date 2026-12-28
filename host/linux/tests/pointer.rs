@@ -824,6 +824,36 @@ fn seeded_pointer_count_and_point_belong_to_the_pressed_button() {
     assert_eq!(text(&host, "result"), "1 10 15");
 }
 
+/// A display has no lock keys, so they are off.
+#[test]
+fn a_press_names_its_element_and_its_pointer() {
+    let mut host = support::boot(
+        r#"component App:
+  state result = ""
+  action pick(e: MouseEvent):
+    result = `${e.target} ${e.pointerType}${e.getModifierState("CapsLock") ? " caps" : ""}`
+  view:
+    column:
+      button press=pick testId="save" id="save" appearance="none" height=48 width=200:
+        text "Save" id="label" width=80 height=30
+      text result testId="result"
+"#,
+        (320, 200),
+    );
+    let save = shown(&host, "save");
+    let edge = (save.x as f32 + 1., save.y as f32 + 1.);
+    let label = (save.x as f32 + 20., save.y as f32 + 24.);
+    click(&mut host, label);
+    assert_eq!(text(&host, "result"), "label mouse");
+    finger(&mut host, label, &[]);
+    assert_eq!(text(&host, "result"), "label touch");
+    click(&mut host, edge);
+    assert_eq!(text(&host, "result"), "save mouse");
+    host.press(host.find("save").unwrap()).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "result"), "save ");
+}
+
 #[cfg(feature = "dialogs")]
 #[test]
 fn seeded_click_uses_the_centered_dialog() {
@@ -836,6 +866,95 @@ fn seeded_click_uses_the_centered_dialog() {
     let r = shown(&host, "yes");
     click(&mut host, ((r.x + 5) as f32, (r.y + 6) as f32));
     assert_eq!(text(&host, "log"), "5 6");
+}
+
+#[test]
+fn a_backdrop_covers_the_page_in_the_scheme_of_its_dialog() {
+    let source = |scheme: &str, rows: &str, id: &str| {
+        format!(
+            r##"theme:
+  veil="light-dark(#0000ff80, #00ff0080)"
+component App:
+  view:
+    column width="100%" height="100%" background-color="#ff0000":
+      button "Ask" command="show-modal" commandfor="{id}" testId="ask"
+      dialog id="sure" closedby="any" width=100 height=60 {scheme} aria-label="Sure":
+{rows}        text "Sure?" testId="sure-text"
+      dialog id="plain" width=100 height=60 aria-label="Plain":
+        text "Plain"
+"##
+        )
+    };
+    let block = |rows: &str| format!("        ::backdrop:\n          {rows}\n");
+    let color = block("background-color=\"veil\"");
+    let blur = block("backdrop-filter=\"blur(8px)\"");
+    // The page is red. What covers it is half blue, half green, or the 30% black of the host.
+    let (blue, green) = (0xff7f_0080, 0xff7f_8000);
+    let host_dim = if cfg!(feature = "dialogs") {
+        0xffb2_0000
+    } else {
+        0xffff_bfbf
+    };
+    for (scheme, rows, id, light, dark) in [
+        ("", color.as_str(), "sure", blue, green),
+        ("color-scheme=\"dark\"", &color, "sure", green, green),
+        ("color-scheme=\"light\"", &color, "sure", blue, blue),
+        ("", &blur, "sure", host_dim, host_dim),
+        ("", &color, "plain", host_dim, host_dim),
+    ] {
+        let mut host = support::boot(&source(scheme, rows, id), (300, 200));
+        let corner = |host: &mut Host| *host.stage().frame.pixels.last().unwrap();
+        assert_eq!(
+            corner(&mut host),
+            0xffff_0000,
+            "a closed dialog covers nothing"
+        );
+        click_on(&mut host, "ask");
+        assert_eq!(corner(&mut host), light, "{scheme} {rows} {id}");
+        host.set_dark(true);
+        host.frame().unwrap();
+        assert_eq!(corner(&mut host), dark, "{scheme} {rows} {id}, dark");
+    }
+}
+
+fn right_to_left_rail(snap: &str) -> Host {
+    let source = format!(
+        r#"component App
+  view
+    column direction="rtl" width=320
+      scroll display="flex" flex-direction="row" width=160 height=50 overflow-x="auto" overflow-y="hidden" scroll-snap-type="{snap}"
+        for i in range(4) key=i
+          button `Card ${{i}}` appearance="none" width=100 height=50 flex-shrink=0 scroll-snap-align="start" testId=`card-${{i}}`
+"#
+    );
+    support::boot(&source, (320, 200))
+}
+
+#[test]
+fn a_right_to_left_rail_starts_at_its_right_edge() {
+    let host = right_to_left_rail("none");
+    // The port ends at 320, and its content continues to the left.
+    assert_eq!(shown(&host, "card-0").x, 220);
+    assert_eq!(shown(&host, "card-1").x, 120);
+}
+
+#[cfg(feature = "pointing")]
+#[test]
+fn a_right_to_left_rail_scrolls_to_its_last_card() {
+    use exact_linux::bars::Axis;
+    let mut host = right_to_left_rail("none");
+    host.wheel_turn(240., 20., Axis::Across, -45.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-0").x, 265);
+    host.wheel_turn(240., 20., Axis::Across, -900.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-3").x, 160);
+
+    // A card rests with its right edge at the right of the port.
+    let mut host = right_to_left_rail("x mandatory");
+    host.wheel_turn(240., 20., Axis::Across, -120.).unwrap();
+    host.frame().unwrap();
+    assert_eq!(shown(&host, "card-1").x, 220);
 }
 
 #[cfg(feature = "pointing")]
@@ -860,4 +979,118 @@ fn seeded_click_after_scrolling_sideways() {
     assert_eq!(shown(&host, "chart").x, -45);
     click(&mut host, (30., 20.));
     assert_eq!(text(&host, "log"), "30 75");
+}
+
+/// A painted slider marks what a GTK slider marks: each enabled suggestion that it can hold,
+/// under the place of its thumb, while the marks have room.
+#[cfg(feature = "slider")]
+#[test]
+fn a_painted_slider_marks_its_suggestions() {
+    let source = |max: i32, list: &str, width, rtl| {
+        let goal = max - 10;
+        let turn = if rtl { r#" direction="rtl""# } else { "" };
+        format!(
+            r##"component App:
+  state goal = {goal}
+  view:
+    column width=320 height=60 background-color="#ffffff"{turn}:
+      input type="range" min=5 max={max} step=5 bind=goal testId="goal" aria-label="Minutes" width={width} height=40{list}
+      datalist id="goals":
+        option "5"
+        option "10" disabled=true
+        option "12"
+        option "20"
+        option "25"
+        option "900"
+"##
+        )
+    };
+    // The columns below the rail that the slider paints outside its thumb.
+    let marks = |source: String| {
+        let plan = contract::compile(&source).unwrap();
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 60)).unwrap();
+        host.frame().unwrap();
+        let slider = shown(&host, "goal");
+        // Half a thumb is left free at each end of the rail.
+        let (start, y) = (slider.x + 12, slider.y + slider.h / 2 + 6);
+        let frame = &host.presented().unwrap().frame;
+        let ink = |x: &i32| frame.pixel(*x, y) != frame.pixel(319, 59);
+        let columns: Vec<_> = (0..320).filter(ink).map(|x| x - start).collect();
+        (columns, slider.w - 24)
+    };
+    let list = r#" list="goals""#;
+    let thumb = |at: i32| move |x: &i32| (x - at).abs() > 9;
+    let (columns, w) = marks(source(25, list, 224, false));
+    assert_eq!(w, 200);
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 149, 150, 199, 200]);
+    let (columns, _) = marks(source(25, list, 224, true));
+    let seen: Vec<_> = columns.into_iter().filter(thumb(100)).collect();
+    assert_eq!(seen, [-1, 0, 49, 50, 199, 200]);
+    // Two marks would be closer than 8 pixels, and a slider without `list` has none.
+    for (max, list, at) in [(500, list, 196), (25, "", 100)] {
+        let (columns, _) = marks(source(max, list, 224, false));
+        let seen: Vec<_> = columns.into_iter().filter(thumb(at)).collect();
+        assert_eq!(seen, [0; 0], "{max}");
+    }
+}
+
+/// A slider that sets a dial of the design draws the page in the colour of its value.
+#[cfg(feature = "slider")]
+#[test]
+fn a_dragged_slider_moves_the_colours_that_follow_its_dial() {
+    let boot = |plan| {
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 100)).unwrap();
+        host.frame().unwrap();
+        host
+    };
+    let page = |host: &Host| host.presented().unwrap().frame.pixel(310, 90);
+    let mut host = boot(support::dial::app());
+    assert_eq!(page(&host), page(&boot(support::dial::fixed(295))));
+    for (part, hue) in [(0.5, 180), (1., 360), (0., 0)] {
+        let track = shown(&host, "hue");
+        let y = track.y as f32 + track.h as f32 / 2.;
+        // The press starts elsewhere on the track, and the release past its end counts as the end.
+        host.pointer_down(track.x as f32 + track.w as f32 * 0.25, y)
+            .unwrap();
+        let x = track.x as f32 + track.w as f32 * part;
+        host.pointer_up(x, y).unwrap();
+        host.frame().unwrap();
+        assert_eq!(page(&host), page(&boot(support::dial::fixed(hue))), "{hue}");
+    }
+}
+
+/// Each control and each paint in the design's accent has it at the value of the dial, in a light
+/// and a dark window: the frame is the one of an app that names the two colours.
+#[cfg(feature = "slider")]
+#[test]
+fn controls_take_the_accent_that_follows_a_dial() {
+    let boot = |plan, dark| {
+        let mut host: Host = Host::boot(plan, "/", (), (), (320, 400)).unwrap();
+        host.set_dark(dark);
+        host.frame().unwrap();
+        host
+    };
+    let slide = |host: &mut Host, part: f32| {
+        let track = shown(host, "hue");
+        let y = track.y as f32 + track.h as f32 / 2.;
+        host.pointer_down(track.x as f32 + track.w as f32 * 0.25, y)
+            .unwrap();
+        host.pointer_up(track.x as f32 + track.w as f32 * part, y)
+            .unwrap();
+        host.frame().unwrap();
+    };
+    let frame = |host: &Host| host.presented().unwrap().frame.clone();
+    for dark in [false, true] {
+        let mut host = boot(support::dial::accents(None), dark);
+        for (part, hue) in [(0.5, 180), (1., 360)] {
+            let mut twin = boot(support::dial::accents(Some(hue)), dark);
+            slide(&mut host, part);
+            slide(&mut twin, part);
+            let [ours, theirs] = [&host, &twin].map(frame);
+            let same = ours.pixels.iter().zip(&theirs.pixels);
+            let differ = same.filter(|(a, b)| a != b).count();
+            assert_eq!(differ, 0, "pixels at {hue}, dark {dark}");
+        }
+    }
 }

@@ -133,9 +133,7 @@ pub fn verify_previews_path_json(
     let strings = crate::strings::load(&app_root, path)?;
     let mut normalized_base = file.clone();
     let _ = contract_syntax::normalize_merged(&mut normalized_base);
-    let base_checked =
-        contract_types::check_all(&normalized_base, false, style, strings.clone()).ok();
-    let base_types = base_checked.as_ref().map(|c| &c.types);
+    let base_types = preview_types(&normalized_base, strings.clone());
     let mut results = Vec::new();
     let mut all_ok = true;
     // Each preview sizes the components that it draws.
@@ -152,7 +150,14 @@ pub fn verify_previews_path_json(
             }
         }
         let base = (&file, &written);
-        let item = verify_one_preview(base, base_types, strings.clone(), &srcs, &app_root, p);
+        let item = verify_one_preview(
+            base,
+            base_types.as_ref(),
+            strings.clone(),
+            &srcs,
+            &app_root,
+            p,
+        );
         if item["status"].as_str() != Some("ok") {
             all_ok = false;
         }
@@ -220,14 +225,17 @@ fn file_for_span(srcs: &crate::sources::Sources, app_root: &Path, span: Span) ->
         .unwrap_or_default()
 }
 
-fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Value>) {
+fn parse_preview_options<T>(
+    p: &PreviewDecl,
+    diagnostic: impl Fn(&str, &str, Span) -> T,
+) -> (PreviewOptions, Vec<T>) {
     let mut opts = PreviewOptions::default();
     let mut diags = Vec::new();
     for attr in &p.options {
         match attr.name.as_str() {
             "width" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() && *n > 0.0 => opts.width = *n as f32,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `width` must be a finite positive number",
                     attr.span,
@@ -235,7 +243,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "height" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() && *n > 0.0 => opts.height = *n as f32,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `height` must be a finite positive number",
                     attr.span,
@@ -245,7 +253,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
                 Expr::Str(s, _) if matches!(s.as_str(), "light" | "dark") => {
                     opts.scheme = s.clone()
                 }
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `scheme` must be `\"light\"` or `\"dark\"`",
                     attr.span,
@@ -253,7 +261,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "text-scale" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() && *n > 0.0 => opts.text_scale = *n,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `text-scale` must be a finite positive number",
                     attr.span,
@@ -261,7 +269,7 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "reduced-motion" => match &attr.value {
                 Expr::Bool(b, _) => opts.reduced_motion = *b,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `reduced-motion` must be a boolean (`true` or `false`)",
                     attr.span,
@@ -269,13 +277,13 @@ fn parse_preview_options(p: &PreviewDecl) -> (PreviewOptions, Vec<serde_json::Va
             },
             "now" => match &attr.value {
                 Expr::Number(n, _) if n.is_finite() => opts.now = *n,
-                _ => diags.push(preview_diag(
+                _ => diags.push(diagnostic(
                     "preview-invalid-option",
                     "preview option `now` must be a finite epoch millisecond number",
                     attr.span,
                 )),
             },
-            other => diags.push(preview_diag(
+            other => diags.push(diagnostic(
                 "preview-unknown-option",
                 &format!(
                     "unknown preview option `{other}`: expected `width`, `height`, `scheme`, `text-scale`, `reduced-motion`, or `now`"
@@ -305,7 +313,7 @@ fn verify_one_preview(
     p: &PreviewDecl,
 ) -> serde_json::Value {
     let file_str = file_for_span(srcs, app_root, p.span);
-    let (opts, mut diags) = parse_preview_options(p);
+    let (opts, mut diags) = parse_preview_options(p, preview_diag);
     if !diags.is_empty() {
         return serde_json::json!({
             "name": p.name,
@@ -436,6 +444,93 @@ fn verify_one_preview(
     })
 }
 
+/// Keep the app's providers and appearance. Only the app root owns these bindings.
+pub(crate) fn isolate(manifest: &mut crate::Manifest) {
+    if let Some(app) = manifest.json.as_object_mut() {
+        for key in [
+            "event_streams",
+            "dataActor",
+            "background_tasks",
+            "quiet_push_when_shown",
+            "shortcuts",
+            "intents",
+        ] {
+            app.remove(key);
+        }
+    }
+    if let Some(mac) = manifest
+        .json
+        .pointer_mut("/host/macos")
+        .and_then(|m| m.as_object_mut())
+    {
+        for key in [
+            "workspace",
+            "store",
+            "storeSources",
+            "mcpHttp",
+            "mcpRelay",
+            "document",
+        ] {
+            mac.remove(key);
+        }
+    }
+}
+
+/// Select before platform pruning and sizing so only the sample sizes its children.
+pub(crate) fn select(
+    file: &File,
+    name: &str,
+    strings: Option<Arc<Strings>>,
+    prepare: impl FnOnce(&mut File) -> Result<(), Vec<CompileError>>,
+) -> Result<File, Vec<CompileError>> {
+    use crate::sources::name_error;
+    let mut matches = file.previews().iter().filter(|p| p.name == name);
+    let Some(p) = matches.next() else {
+        let names = file
+            .previews()
+            .iter()
+            .map(|p| format!("{:?}", p.name))
+            .collect::<Vec<_>>();
+        let remedy = if names.is_empty() {
+            "Declare a preview in the app or an imported file.".to_owned()
+        } else {
+            format!("Choose one of {}.", names.join(", "))
+        };
+        return Err(vec![name_error(
+            "preview-name",
+            format!("No preview named {name:?}. {remedy}"),
+            file.previews()
+                .first()
+                .map(|p| p.span)
+                .or_else(|| file.components.first().map(|c| c.span))
+                .unwrap_or_default(),
+        )]);
+    };
+    if let Some(other) = matches.next() {
+        return Err(vec![name_error(
+            "preview-name",
+            format!("More than one preview is named {name:?}. Give each a unique name."),
+            other.span,
+        )]);
+    }
+    let (_, diagnostics) = parse_preview_options(p, |id, message, span| {
+        name_error(id, message.to_owned(), span)
+    });
+    if !diagnostics.is_empty() {
+        return Err(diagnostics);
+    }
+    let mut base = file.clone();
+    prepare(&mut base)?;
+    let types = preview_types(&base, strings);
+    Ok(build_preview_file((&base, file), types.as_ref(), p))
+}
+
+fn preview_types(base: &File, strings: Option<Arc<Strings>>) -> Option<Types> {
+    contract_types::check_all(base, false, style, strings)
+        .ok()
+        .map(contract_lower::preview_types)
+}
+
 /// Synthesize a throwaway root component (`__PreviewRoot`) wrapping `p.body` and `p.provides`,
 /// supplying noop action stubs for any omitted `action(...)` props/injects and neutralizing
 /// route-only `chrome` refusals. `base_file` answers for the types, and `written` has the
@@ -459,13 +554,26 @@ fn build_preview_file(
         &mut Vec::new(),
     );
 
+    let mut states = Vec::new();
+    let mut derives = Vec::new();
+    let authored = p.provides.len()..provides.len();
+    if let Some(root) = base_file.components.first() {
+        crate::dials::preview(
+            root,
+            &mut states,
+            &mut derives,
+            &mut stub_actions,
+            &mut provides,
+        );
+    }
+
     let vn = synth.names.vnext_mut();
     vn.asserts.clear();
     vn.assert_scenarios.clear();
     vn.previews.clear();
     vn.app = None;
     vn.chrome.clear();
-    vn.preview_fallbacks = p.provides.len()..provides.len();
+    vn.preview_fallbacks = authored;
 
     // Keep only components transitively referenced by `p.body` so the app's original
     // root (which may own `resource`s, `mutation`s, `task`s, and `routes`) does not fail
@@ -511,9 +619,9 @@ fn build_preview_file(
         exposes: Vec::new(),
         slot: false,
         unnamed_slot: false,
-        states: Vec::new(),
+        states,
         persist: Vec::new(),
-        derives: Vec::new(),
+        derives,
         resources: root_resources,
         mutations: Vec::new(),
         actions: stub_actions,
@@ -532,8 +640,10 @@ fn build_preview_file(
     // Keep the previewed screen's router binding and split rules. The app's
     // shell, guards and other screens are outside this preview.
     if let Some(mut routes) = routes.filter(|_| {
-        !synth.fns.iter().any(|f| f.name == "splitCollapsed")
-            && contract_syntax::scope::calls(&mut synth).contains("splitCollapsed")
+        let calls = contract_syntax::scope::calls(&mut synth);
+        ["splitCollapsed", "paneHidden", "showPane", "hidePane"]
+            .iter()
+            .any(|name| calls.contains(*name) && !synth.fns.iter().any(|f| f.name == *name))
     }) {
         routes.fields.clear();
         for row in &mut routes.rows {
@@ -564,14 +674,10 @@ fn fill_omitted_action_props<'a>(
             name, args, span, ..
         } = node
         {
-            if let Some((ci, target_c)) = base_file
-                .components
-                .iter()
-                .enumerate()
-                .find(|(_, c)| c.name == *name)
-            {
+            if let Some(target_c) = base_file.components.iter().find(|c| c.name == *name) {
                 exposes = &target_c.exposes;
-                let target_t = base_types.and_then(|t| t.components.get(ci));
+                let target_t =
+                    base_types.and_then(|t| t.components.iter().find(|c| c.name == *name));
                 for (i, param) in target_c.props.iter().chain(&target_c.injects).enumerate() {
                     let ty = target_t.and_then(|t| t.props.get(i));
                     if !matches!(param.ty, Some(TypeExpr::Action(..)))

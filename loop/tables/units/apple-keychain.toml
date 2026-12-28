@@ -1,0 +1,12 @@
+check = "cargo test -p exact-apple-keychain"
+measured_ms = 126
+budget_ms = 300
+readings_ms = [126, 122, 121, 126, 121]
+
+gate = true
+
+package = "exact-apple-keychain"
+
+paths = ["grants"]
+
+reason = "The Apple Keychain layer that the sign-in unit and kept secrets share: the Security calls' item attributes, and the kept-secret store over a Security double (a stale write changes nothing, an absent name before first unlock is refused, names outside the grant grammar never reach the Keychain), run in the blocking tier."

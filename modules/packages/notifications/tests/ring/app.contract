@@ -1,4 +1,4 @@
-use scheduleLocal from "@exact/notifications"
+use scheduleLocal, cancelLocal, NotificationSettings, notificationSettings from "@exact/notifications"
 routes nav:
   home "/" Home:
     alarm "/alarms/:id" Alarm
@@ -7,14 +7,31 @@ component App:
     main width="100%" height="100%":
       outlet
 component Home:
+  mutation settings as shape NotificationSettings
   action ring:
-    scheduleLocal(id="alarm", title="Police", body="House 12", tapUrl=path("alarm", "12"), requestPermission=true)
+    scheduleLocal(id="alarm", title="Police", body="House 12", tapUrl=path("alarm", "12"), channelId="alarms", requestPermission=true)
+  action look:
+    send settings = notificationSettings()
   action remind:
     scheduleLocal(id="shift", title="Your shift starts")
+  action specimen(id: string, title: string, count: number):
+    scheduleLocal(id=id, title=title, group="trip")
+    scheduleLocal(id="trip", title="Field trip", body=`Specimens: ${count}`, tapUrl=path("alarm", "trip"), group="trip", groupSummary=true)
+  action finish:
+    cancelLocal(id="trip")
   view:
     column padding=24 gap=12:
       button "Ring" press=ring testId="ring"
       button "Remind" press=remind testId="remind"
+      button "Check" press=look testId="look"
+      match settings:
+        case some(value):
+          text value.alertSetting testId="alerts"
+        case none:
+          text "Not checked" testId="alerts"
+      button "Fern" press=specimen("fern", "Fern", 1) testId="fern"
+      button "Moss" press=specimen("moss", "Moss", 2) testId="moss"
+      button "Finish" press=finish testId="finish"
 component Alarm(id: string):
   view:
     column padding=24:

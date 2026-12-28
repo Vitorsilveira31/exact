@@ -1,6 +1,7 @@
 //! The declared HTTP source link for format-6 plans.
 #![forbid(unsafe_code)]
 
+use exact_core::SmallSort;
 use exact_core_data::{Answer, Failure, FetchLink, HttpRequest};
 use exact_js_value::{PlanShapes, Shape};
 
@@ -120,6 +121,9 @@ fn request(
     let mut body = Vec::new();
     let encoding = plan.str(row.body);
     if !encoding.is_empty() {
+        if !exact_core_data::REQUEST_BODIES {
+            return Err(Failure::new("refused", "fetches.body-unlinked", ""));
+        }
         let signature = &plan.sources[row.source.0 as usize];
         let mut shapes = PlanShapes::new(plan);
         let mut vars = Vec::with_capacity(args.len().min(row.params.len as usize));
@@ -136,7 +140,7 @@ fn request(
             vars.push((name, val));
         }
         if vars.windows(2).any(|w| w[0].0 >= w[1].0) {
-            vars.sort_by_key(|(k, _)| *k);
+            vars.small_sort_by_key(|(k, _)| *k);
             vars.dedup_by(|later, kept| {
                 if later.0 != kept.0 {
                     return false;
@@ -267,7 +271,10 @@ fn page<const REPORT: bool>(
         )
     });
     let source = || plan.str(plan.sources[row.source.0 as usize].name);
-    let shape = |why: String| Failure::new("shape", &format!("{}: {why}", source()), "");
+    let shape = |why: String| {
+        let why = format!("{}: the answer does not fit its type: {why}", source());
+        Failure::new("shape", &why, "")
+    };
     match (left.get(), value) {
         (Err(select::Limit::Aggregate), _) => Err(Failure::page_limit()),
         (Ok(_), Some(v)) if v.conforms(plan, ty) => Ok(v),

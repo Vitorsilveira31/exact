@@ -1,0 +1,11 @@
+use pencil-interaction, PencilGesture from "@exact/pencil"
+
+component App:
+  state tool = "pen"
+  action choose(gesture: PencilGesture):
+    if gesture.phase == "ended" && gesture.preferredAction == "switchEraser":
+      tool = tool == "pen" ? "eraser" : "pen"
+  view:
+    column:
+      pencil-interaction doubleTap=choose squeeze=choose width=1 height=1 testId="pencil"
+      text tool

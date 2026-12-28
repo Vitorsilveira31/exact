@@ -1,5 +1,5 @@
 // Lines of a font with a gap. Arial has one. The system fonts have none.
-private func gapFont(_ family: UInt32, _ size: CGFloat) -> UIFont {
+func gapFont(_ family: UInt32, _ size: CGFloat) -> UIFont {
   family < 8
     ? .systemFont(ofSize: size)
     : UIFont(name: family == 8 ? "ArialMT" : "Arial-BoldMT", size: size)!
@@ -40,7 +40,7 @@ struct GapRun {
 extension MultilineLineHeightMain {
   static func gapMeasure(
     _ runs: [GapRun], _ paragraph: ExactSceneMeasureParagraph, height: Float? = nil,
-    worker: Bool = false
+    worker: Bool = false, width: Float = 80, on measurer: WorkerCoreTextMeasurer? = nil
   ) -> ExactSceneMetrics {
     var arena: [UInt8] = []
     let records = runs.map { run in
@@ -55,10 +55,10 @@ extension MultilineLineHeightMain {
     records.withUnsafeBufferPointer { runs in
       arena.withUnsafeBufferPointer { bytes in
         if worker {
-          out = WorkerCoreTextMeasurer().measure(runs, p, bytes, 80)
+          out = (measurer ?? WorkerCoreTextMeasurer()).measure(runs, p, bytes, width)
         } else {
           measureStyledText(
-            runs.baseAddress, runs.count, &p, bytes.baseAddress, bytes.count, 80, &out)
+            runs.baseAddress, runs.count, &p, bytes.baseAddress, bytes.count, width, &out)
         }
       }
     }
@@ -74,6 +74,7 @@ extension MultilineLineHeightMain {
     check(gap > 1, "the fixture needs a line gap")
 
     let view = SessionView()
+    view.font = font
     let label = TypographyLabel()
     (label.font, label.textColor) = (font, .black)
     let word = GapRun(text: "H")
@@ -122,42 +123,10 @@ extension MultilineLineHeightMain {
         "worker line height \(height) measured \(off.height) at \(off.baseline), label \(on)")
     }
 
-    // Without a common line, keep the height UILabel gives the runs.
-    let mixed = [word, GapRun(text: "H", family: 0, size: 40)]
-    gapRuns = mixed
-    view.snapshot!.style.clamp = 0
-    let native = UILabel()
-    native.numberOfLines = 0
-    native.attributedText = inlineParagraph(view, 1, native, nil, .natural, false, 0)
-    let fit = native.sizeThatFits(CGSize(width: 80, height: CGFloat.greatestFiniteMagnitude))
-    let own = gapMeasure(mixed, ExactSceneMeasureParagraph())
-    check(
-      own.height == Float(ceil(fit.height * scale) / scale),
-      "mixed line gap measured \(own.height), UILabel \(fit.height)")
-
-    // Editors keep the lines of their controls.
-    let area = UITextView()
-    (area.font, area.text, area.textContainerInset) = (font, "H H H", .zero)
-    area.textContainer.lineFragmentPadding = 0
-    let editor = area.sizeThatFits(CGSize(width: 80, height: CGFloat.greatestFiniteMagnitude))
-    var p = ExactSceneMeasureParagraph()
-    p.field = 2
-    let edited = gapMeasure([GapRun(text: "H H H")], p)
-    check(
-      edited.height == Float(editor.height) && editor.height < 3 * line,
-      "text area measured \(edited.height), UITextView \(editor.height)")
-    p.field = 1
-    let single = gapMeasure([word], p)
-    #if NATIVE_HINTS
-      let input = UITextField()
-      (input.font, input.text) = (font, "H")
-      let control = input.intrinsicContentSize.height
-    #else
-      let control = ceil(font.lineHeight * scale) / scale
-    #endif
-    check(
-      single.height == Float(control) && control < line,
-      "input measured \(single.height), its control \(control)")
+    mixedLines(view)
+    projectedLines(view)
+    trimmedLines(view)
+    editors()
 
     let worker = WorkerCoreTextMeasurer()
     let faults =
@@ -168,6 +137,7 @@ extension MultilineLineHeightMain {
         return out
       } + narrowestWidthFaults("off-main", worker.measure)
     check(faults.isEmpty, faults.joined(separator: "\n"))
+    lineRooms()
     print("LINE_GAP_PASSED")
     exit(0)
   }

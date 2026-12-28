@@ -77,6 +77,23 @@ fn seeded_mac_uses_one_carrier_only_for_app_sources() {
                 let (linked, code) = emit_links(&http);
                 assert!(linked.contains("exact_http_sender_install"));
                 assert!(!code.contains("func installIbexHTTP"));
+                assert!(code.contains("func installIbexUpload"));
+                assert!(code.contains("func installIbexDownload"));
+                assert!(!linked.contains("exact_http_upload_install"));
+                assert!(!linked.contains("exact_http_download_install"));
+                assert!(!code.contains("func requestFiles"));
+                for (upload, download) in [(true, false), (false, true), (true, true)] {
+                    http.archive_plan.app_upload = upload;
+                    http.archive_plan.app_download = download;
+                    let (linked, code) = emit_links(&http);
+                    for (what, linked_it) in [("Upload", upload), ("Download", download)] {
+                        let installer = format!("exact_http_{}_install", what.to_lowercase());
+                        assert_eq!(linked.contains(&installer), linked_it);
+                        let stub = format!("func installIbex{what}");
+                        assert_eq!(code.contains(&stub), !linked_it);
+                    }
+                    assert_eq!(code.matches("func requestFiles").count(), 1);
+                }
                 assert!(!selected.no_std);
             }
         }
@@ -649,3 +666,25 @@ export function save(): string {{
         assert_eq!(calls, expected);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "taps and holds Undo in an AppKit window"]
+fn repeat_button() -> exact_apple_tool::Result<()> {
+    let entry = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../apple/tool/tests")
+        .join(local_fixture::UNDO)
+        .canonicalize()?;
+    forms::probe(
+        entry.parent().unwrap(),
+        &["RepeatButton"],
+        &[
+            "modules/repeat-button/apple/RepeatButton.swift",
+            "modules/repeat-button/macos/Host.swift",
+            "Hold.swift",
+        ],
+    )
+}
+
+#[cfg(target_os = "macos")]
+mod forms;

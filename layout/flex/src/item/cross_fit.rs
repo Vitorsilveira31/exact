@@ -100,7 +100,7 @@ impl Item {
                 && (self.needs_inline_fit
                     || self.fits_column_at_height()
                     || style.size[0].is_intrinsic_keyword()
-                    || style.size[0] == LengthValue::Auto
+                    || style.size[0].is_auto()
                     // The widest item sizes its line before that line stretches it.
                     && (!self.stretch
                         || !self.single_line

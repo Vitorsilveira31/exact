@@ -101,7 +101,7 @@ import WebKit
         asyncPolicyDecider: asyncPolicyDecider
       )
       #if os(iOS)
-        let view = ExactWebViewReader(frame: .zero, configuration: config)
+        let view = ExactWebContentView(frame: .zero, configuration: config)
         gate.reader = view
         view.scrollView.delegate = gate
       #else

@@ -1,0 +1,31 @@
+use PushSubscription, PushEvent, subscribePush, unsubscribePush, pushEvents, scheduleLocal from "@exact/notifications"
+routes nav:
+  home "/" Home:
+    alarm "/alarms/:id" Alarm
+component App:
+  resource arrived = pushEvents() as shape PushEvent
+  view:
+    main width="100%" height="100%":
+      outlet
+      text arrived.title testId="arrived"
+component Home:
+  mutation registered as shape PushSubscription
+  derive token = match registered { case some(phone) => phone.token, case none => "" }
+  derive problem = match failure(registered) { case some(f) => f.code, case none => "" }
+  action join:
+    send registered = subscribePush()
+  action leave:
+    unsubscribePush()
+  action remind:
+    scheduleLocal(id="shift", title="Your shift starts", channelId="police")
+  view:
+    column padding=24 gap=12:
+      button "Join" press=join testId="join"
+      button "Leave" press=leave testId="leave"
+      button "Remind" press=remind testId="remind"
+      text token testId="token"
+      text problem testId="problem"
+component Alarm(id: string):
+  view:
+    column padding=24:
+      text `Alarm at house ${id}` testId="alarm"

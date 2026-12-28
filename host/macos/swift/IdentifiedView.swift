@@ -6,7 +6,7 @@ import Darwin
 }
 
 /// Track direct assignments too so row updates need no native identifier lookup.
-class SceneIdentifiedView: NSView {
+class SceneIdentifiedView: MacCollectionView {
   private(set) var axIdentifier = ""
   weak var pad: NSView?
 

@@ -1,5 +1,6 @@
 import ExactModules
 import Foundation
+import LocalAuthentication
 
 @MainActor
 func authenticate(
@@ -7,8 +8,9 @@ func authenticate(
   context ctx: CallContext = context(gesture: true)
 ) async -> String {
   do {
-    return
-      "\(try await session.authenticate(context: ctx, args: ExactLocalAuth_AuthenticateArgs(reason: reason)))"
+    let result = try await session.authenticate(
+      context: ctx, args: ExactLocalAuth_AuthenticateArgs(reason: reason))
+    return "\(result.status.rawValue) \(result.method?.rawValue ?? "unsaid")"
   } catch { return code(error) }
 }
 
@@ -16,7 +18,7 @@ func capabilities(_ session: ExactLocalAuthSession) async -> String {
   do {
     let caps = try await session.canAuthenticate(
       context: context(), args: ExactLocalAuth_CanAuthenticateArgs())
-    return "\(caps.biometry.rawValue) \(caps.canProtectSecrets)"
+    return "\(caps.biometry.rawValue) \(caps.available)"
   } catch { return code(error) }
 }
 
@@ -64,6 +66,22 @@ struct Probe {
     cancelWait.cancel()
     checks.that(
       cancelledEnd == "UserCancelled", "a prompt ended by cancelling its task gave \(cancelledEnd)")
+
+    // How each prompt ends is an answer, and only a success is `authenticated`.
+    let endings: [(LAError.Code?, String)] = [
+      (nil, "authenticated"), (.userCancel, "cancelled"), (.systemCancel, "cancelled"),
+      (.biometryLockout, "locked-out"), (.passcodeNotSet, "unavailable"),
+      (.authenticationFailed, "failed"),
+    ]
+    for (code, status) in endings {
+      let ending = ExactLocalAuthSession(evaluation: { _, _ in
+        if let code { throw LAError(code) }
+        return true
+      })
+      let answer = await authenticate(ending)
+      checks.that(answer == "\(status) unsaid", "a prompt that ended \(status) gave \(answer)")
+      ending.close()
+    }
 
     // An evaluation that succeeds after its task was cancelled, before the caller resumes:
     // invalidate() cannot retract it, and the cancelled caller is still answered as cancelled.

@@ -15,28 +15,98 @@ func code(_ body: () async throws -> Void) async -> String? {
   }
 }
 
+@MainActor
+final class ExactClipboardModule {
+  var localOnly: Bool?
+  var item: [String: Any]?
+
+  func setItems(_ items: [[String: Any]], options: [UIPasteboard.OptionsKey: Any]) {
+    localOnly = options[.localOnly] as? Bool
+    item = items.first
+  }
+}
+
 @main
 struct Probe {
   @MainActor
   static func main() async throws {
     let checks = Checks()
-    let session = ExactClipboardSession()
+    // Other probes can write the general pasteboard while this one reads it.
+    let boardName = "exact-clipboard-probe-\(getpid())"
+    let session = ExactClipboardSession(pasteboardName: boardName)
     let app = context()
     let gesture = context(gesture: true)
     let background = CallContext(
       sessionId: 1, generation: 1, owner: 1, requestId: 3, origin: .userGesture,
       userActivation: true, foreground: false)
 
+    let writer = ExactClipboardModule()
+    let inactive = await code {
+      try await writer.writeText(context: app, args: .init(text: "hidden", localOnly: true))
+    }
+    checks.that(inactive != nil && writer.localOnly == nil, "a background copy reached UIKit")
+    try await writer.writeText(context: gesture, args: .init(text: "note", localOnly: true))
+    checks.that(writer.localOnly == true, "writeText omitted localOnly")
+    writer.localOnly = nil
+    _ = try await writer.writeHtml(
+      context: gesture, args: .init(html: "<b>note</b>", localOnly: true))
+    checks.that(writer.localOnly == true, "writeHtml omitted localOnly")
+
+    let address = "https://example.org/käse?q=日本"
+    try await writer.writeUrl(context: gesture, args: .init(url: address, title: "Käse"))
+    let link = writer.item?[UTType.url.identifier]
+    checks.that(
+      link.map { Mirror(reflecting: $0).displayStyle != .optional } == true
+        && (link as? URL)?.absoluteString == "https://example.org/k%C3%A4se?q=%E6%97%A5%E6%9C%AC"
+        && writer.item?[UTType.utf8PlainText.identifier] as? String == address
+        && writer.item?["public.url-name"] as? String == "Käse",
+      "writeUrl wrote \(writer.item ?? [:])")
+
+    writer.item = nil
+    for expiresIn in [0, -1000] as [Double] {
+      let expired = await code {
+        try await writer.writeText(
+          context: gesture, args: .init(text: "314159", expiresIn: expiresIn))
+      }
+      checks.that(
+        expired?.hasPrefix("invalidArgument") == true && writer.item == nil,
+        "a copy that lasts \(expiresIn) ms gave \(expired ?? "no error")")
+    }
+
+    // One byte over what every host takes.
+    let long = String(repeating: "a", count: (64 << 20) + 1)
+    let refused: KeyValuePairs = [
+      "writeText": await code {
+        try await writer.writeText(context: gesture, args: .init(text: long, localOnly: true))
+      },
+      "writeHtml": await code {
+        _ = try await writer.writeHtml(context: gesture, args: .init(html: long))
+      },
+      "writeHtml with text": await code {
+        _ = try await writer.writeHtml(context: gesture, args: .init(html: "a", text: long))
+      },
+      "writeUrl": await code {
+        try await writer.writeUrl(context: gesture, args: .init(url: "a:" + long.dropFirst(2)))
+      },
+      "writeUrl with a title": await code {
+        try await writer.writeUrl(context: gesture, args: .init(url: "a:b", title: long))
+      },
+    ]
+    for (call, code) in refused {
+      checks.that(
+        code == "PAYLOAD_TOO_LARGE" && writer.item == nil,
+        "\(call) over 64 MiB gave \(code ?? "no error")")
+    }
+
     let wrote = await code {
       try await session.writeText(context: app, args: .init(text: "probe text"))
     }
-    // A spawned process has no app pasteboard: what is written is not read back here.
     checks.that(wrote == nil, "writeText was refused: \(String(describing: wrote))")
     let ungestured = await code { _ = try await session.readText(context: app, args: .init()) }
     checks.that(
       ungestured == "USER_ACTIVATION_REQUIRED", "readText without a user gesture was served")
-    let read = await code { _ = try await session.readText(context: gesture, args: .init()) }
-    checks.that(read == nil, "readText with a gesture was refused")
+    let read = try? await session.readText(context: gesture, args: .init())
+    checks.that(read?.text == "probe text", "readText with a gesture missed the copy")
     let hidden = await code { _ = try await session.readText(context: background, args: .init()) }
     checks.that(hidden == "FOREGROUND_REQUIRED", "readText in the background was served")
 
@@ -74,14 +144,10 @@ struct Probe {
       }
     }
     checks.that(mismatch == nil, mismatch ?? "")
-    // The general pasteboard's contents are not readable here and other probes on the device
-    // write it; a pasteboard of this run's own name is. UIKit derives plain text from an
-    // HTML-only item while the writer lives (a list item becomes a bulleted line), so reading
-    // back exactly the sanitized text shows the item carries its own plain-text alternative.
-    let boardName = "exact-clipboard-probe-\(getpid())"
-    let own = ExactClipboardSession(pasteboardName: boardName)
+    // UIKit adds bullets when deriving text from an HTML list. The exact text below
+    // shows that the item supplied its own plain-text alternative.
     let list = "<ul><li>one</li><li>two</li></ul><p>Salt &amp; Pepper</p><ruby>日<rt>ひ</rt></ruby>"
-    let listed = try? await own.writeHtml(context: app, args: .init(html: list))
+    let listed = try? await session.writeHtml(context: app, args: .init(html: list))
     let board = UIPasteboard(name: UIPasteboard.Name(boardName), create: false)
     let itemTypes = board?.types(forItemSet: IndexSet(integer: 0))?.first ?? []
     let pasted = board?.string
@@ -91,15 +157,13 @@ struct Probe {
       "the HTML was written without its plain-text alternative in one item: "
         + "\(board?.numberOfItems ?? 0) items, \(itemTypes), text \(pasted.debugDescription)")
     // A numeric reference the sanitizer decodes into a combining mark right after a tag.
-    let marked = try? await own.writeHtml(context: app, args: .init(html: "<b>&#x301;x</b>"))
+    let marked = try? await session.writeHtml(context: app, args: .init(html: "<b>&#x301;x</b>"))
     let markedText = board?.string
     checks.that(
       marked == "<b>\u{301}x</b>"
         && markedText?.unicodeScalars.elementsEqual("\u{301}x".unicodeScalars) == true,
       "a combining mark after a tag lost its text: wrote \(marked.debugDescription), "
         + "text \(markedText.debugDescription)")
-    await own.destroy(sessionId: 1)
-    board.map { UIPasteboard.remove(withName: $0.name) }
 
     let image = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 2)).pngData { ctx in
       UIColor.red.setFill()
@@ -130,6 +194,7 @@ struct Probe {
       "the sweep did not remove exactly the expired temp file")
 
     await session.destroy(sessionId: 1)
+    board.map { UIPasteboard.remove(withName: $0.name) }
     checks.that(
       !FileManager.default.fileExists(atPath: kept.path),
       "destroy left a tracked temp file on disk")

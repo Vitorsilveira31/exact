@@ -27,7 +27,6 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
     let style_fields: &[&[&str]] = &[
         &["exact_core_engine", "border", "paint"],
         &["exact_core", "layout_seam", "read_border"],
-        &["exact_core_plan", "computed", "control_ancestors"],
         &["exact_core_plan", "baked", "mount_operands"],
         &["exact_core_plan", "code", "domain"],
     ];

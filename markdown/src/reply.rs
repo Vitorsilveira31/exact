@@ -36,7 +36,9 @@ pub fn reply_runs(source: &str) -> Option<Vec<ReplyRun>> {
         return literal();
     }
     let atoms = Atoms::default();
-    let analysis = analyze_with(source, None, &atoms);
+    let mut analysis = analyze_with(source, None, &atoms);
+    // The browser half reads no references, and a reply without marks is literal.
+    analysis.references.clear();
     if !matches!(analysis.blocks.as_slice(), [block] if block.kind == BlockKind::Body && block.quote == 0)
         || !analysis.replaced.is_empty()
         || !analysis.footnotes.is_empty()
@@ -51,7 +53,7 @@ pub fn reply_runs(source: &str) -> Option<Vec<ReplyRun>> {
     {
         return literal();
     }
-    let pieces = flatten(source, &atoms, &analysis);
+    let pieces = flatten(source, &atoms, &analysis, false);
     if !(1..=32).contains(&pieces.len()) {
         return literal();
     }

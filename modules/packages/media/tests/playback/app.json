@@ -1,0 +1,4 @@
+{
+  "app": {"name": "Note", "id": "dev.exact.note"},
+  "packages": ["@exact/media"]
+}

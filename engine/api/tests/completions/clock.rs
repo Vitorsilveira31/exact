@@ -547,3 +547,119 @@ fn timer_geometry_reads_the_last_published_size_on_mount_and_after_reflow() {
         replay.capture();
     }
 }
+
+fn framed() -> CapturedClock {
+    let mut e = captured::<true, false>(FRAMES, 7);
+    e.open("/").unwrap();
+    e
+}
+
+const FRAMES: &str = r#"component App:
+  state steps = 0
+  state added = 0
+  action step:
+    steps = steps + 1
+  action add:
+    added = added + 1
+  task loop mount:
+    every(frame, step)
+  view:
+    column testId="root":
+      button press=add testId="add":
+        text "Add"
+      text `${steps}` testId="state"
+"#;
+
+/// Present `frames` frames of a display running at `hz`, each up to 1.5 ms early or late, and
+/// press a button in the middle of every third. Returns the engine and the steps each frame ran.
+fn present(hz: f64, frames: usize, paced: bool) -> (CapturedClock, Vec<u64>) {
+    let mut e = framed();
+    let clock = std::rc::Rc::new(std::cell::Cell::new(0.));
+    let read = clock.clone();
+    assert_eq!(
+        e.live_clock(Box::new(move || read.get())),
+        Verdict::Accepted
+    );
+    let interval = 1000. / hz;
+    if paced {
+        assert_eq!(e.present_frames(interval), Verdict::Accepted);
+    }
+    let steps =
+        |e: &CapturedClock| -> u64 { e.state(&["steps".into()]).unwrap()[0].parse().unwrap() };
+    let add = node(&mut e, "add");
+    let mut ran = Vec::new();
+    // The timer arms at 60 Hz, so the count starts once it has run.
+    for frame in 1..=frames + 4 {
+        let before = steps(&e);
+        let jitter = [0., 1.5, -1.5, 0.4, -0.9][frame % 5];
+        clock.set(frame as f64 * interval + jitter);
+        let arm = e.armed_deadline().expect("the frame timer stays armed");
+        if clock.get() >= arm.time.at_ms {
+            assert_eq!(wake(&mut e, arm, clock.get()), Verdict::Accepted);
+        }
+        if frame > 4 {
+            ran.push(steps(&e) - before);
+        }
+        if frame % 3 == 0 {
+            let between = steps(&e);
+            clock.set(clock.get() + interval / 2.);
+            assert_eq!(
+                e.post_at(Event::Press { node: add }, clock.get()),
+                Verdict::Queued
+            );
+            assert_eq!(e.run(), Verdict::Accepted);
+            if paced {
+                assert_eq!(steps(&e), between, "input ran a frame timer early");
+            }
+        }
+    }
+    (e, ran)
+}
+
+#[test]
+fn a_frame_timer_runs_once_in_each_frame_the_display_presents() {
+    for hz in [30., 48., 60., 90., 120., 144.] {
+        let (_, ran) = present(hz, 240, true);
+        assert!(ran.iter().all(|&n| n == 1), "{hz} Hz: {ran:?}");
+    }
+    // Without the display's rate the timer keeps its 60 Hz beat and misses half of the frames.
+    let (_, ran) = present(120., 240, false);
+    assert!(ran.iter().sum::<u64>() <= 120, "{ran:?}");
+
+    let mut e = framed();
+    for interval in [-8., f64::NAN, f64::INFINITY] {
+        assert_eq!(e.present_frames(interval), Verdict::AppRefused);
+    }
+    // A display that stops presenting returns its timers to the 60 Hz beat.
+    assert_eq!(e.live_clock(Box::new(|| 0.)), Verdict::Accepted);
+    assert_eq!(e.present_frames(8.), Verdict::Accepted);
+    assert_eq!(e.armed_deadline().unwrap().time.tolerance_ms, 8.);
+    assert_eq!(e.present_frames(0.), Verdict::Accepted);
+    let beat = e.armed_deadline().unwrap().time;
+    assert_eq!((beat.at_ms, beat.tolerance_ms), (1000. / 60., 0.));
+}
+
+#[test]
+fn a_journal_replays_the_frames_that_a_display_paced() {
+    let (live, _) = present(120., 60, true);
+    let mut replay = framed();
+    let mut firings = 0;
+    for turn in live.turns(0) {
+        let verdict = match &turn.cause {
+            Cause::ClockFired(firing) => {
+                firings += 1;
+                let live = firing.live.as_ref().expect("a live firing");
+                assert_eq!(live.frame_ms, 1000. / 120.);
+                replay.replay_clock_step(firing)
+            }
+            Cause::Event(event @ Event::Press { .. }) => {
+                replay.replay_event(event.clone(), turn.arrival)
+            }
+            _ => continue,
+        };
+        assert_eq!(verdict, turn.verdict);
+    }
+    assert!(firings >= 60);
+    let slots = ["steps".into(), "added".into()];
+    assert_eq!(replay.state(&slots).unwrap(), live.state(&slots).unwrap());
+}

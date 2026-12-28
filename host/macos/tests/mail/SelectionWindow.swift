@@ -41,16 +41,11 @@ extension ExactMacAppDelegate {
       words.append((65, mode - 3))
       host.applyMacHostCommands(words)
     }
-    func flushSelection() {
-      var sampled = false
-      DispatchQueue.main.async { sampled = true }
-      until("selection sample") { sampled }
-    }
-    func inspect(_ expected: String) {
-      flushSelection()
+    func inspect(_ expected: NSRect) {
+      let answer = [expected.minX, expected.minY, expected.width, expected.height]
+        .map { "\(Int($0.rounded()))" }.joined(separator: " ")
       press("inspect")
-      until("range visibility \(expected)") { text("visible") == expected }
-      flushSelection()
+      until("a range at \(answer), not \(text("visible") ?? "-")") { text("visible") == answer }
     }
     until("mount") { find("draft") != nil }
     window.layoutIfNeeded()
@@ -87,11 +82,14 @@ extension ExactMacAppDelegate {
         && text("selected") == "a🌊!"
     }
     let outer = host.views[find("outer")!] as! NSScrollView
-    inspect("yes")
+    // The box follows the scroll view, also past its edge.
+    let box = host.rangeFrame(find("line")!, host.snapshot!.node(find("line")!)!.generation, wave)!
+    precondition(box.width > 0 && box.minY > 0)
+    inspect(box)
     outer.contentView.scroll(to: NSPoint(x: 0, y: 80))
-    inspect("no")
+    inspect(box.offsetBy(dx: 0, dy: -80))
     outer.contentView.scroll(to: .zero)
-    inspect("yes")
+    inspect(box)
     press("mask")
     until("unfocused password") { secure.stringValue == "ax" }
     precondition(field.activeEditor?.selectedRange() == wave)

@@ -50,12 +50,29 @@ pub fn request(mut args: impl Iterator<Item = OsString>) -> Result<Asked, String
     Ok((request, package))
 }
 
+/// Everything this program keeps for an app is under one folder.
+#[cfg(any(windows, feature = "script"))]
+pub(crate) fn folder(app: &App) -> Result<PathBuf, String> {
+    let data = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA is not set")?;
+    let data = PathBuf::from(data);
+    if !data.is_absolute() {
+        return Err("LOCALAPPDATA is not a full path".into());
+    }
+    let space = if app.dev { "dev" } else { "apps" };
+    Ok(data.join("Exact").join(space).join(&app.id))
+}
+
 /// What the standard program gives a page: its pictures, its requests and what
 /// it keeps on this computer.
 #[derive(Default)]
 pub struct Standard {
+    #[cfg(feature = "surfaces")]
+    surface: Option<std::sync::Arc<std::fs::File>>,
     #[cfg(feature = "standard")]
     pub artwork: Option<std::sync::Arc<exact_windows::Artwork>>,
+    /// The font files that the plan declares.
+    #[cfg(feature = "standard")]
+    pub fonts: Option<std::sync::Arc<exact_windows::Fonts>>,
     #[cfg(feature = "standard")]
     app: Option<App>,
     /// The part of app.json that the window library reads.
@@ -67,7 +84,7 @@ pub struct Standard {
     #[cfg(feature = "standard")]
     pub place: Option<exact_windows::place::Read>,
     #[cfg(feature = "script")]
-    script: Option<exact_windows::Script>,
+    pub script: Option<exact_windows::Script<std::sync::Arc<exact_windows::AppFiles>>>,
     #[cfg(feature = "modules")]
     pub modules: Option<exact_windows::modules::Services>,
     #[cfg(feature = "web")]
@@ -86,6 +103,17 @@ pub type Notify = fn(&str);
 
 #[cfg(feature = "standard")]
 impl Standard {
+    /// Downloads and pictures must resolve an app address in the same folder.
+    #[cfg(feature = "script")]
+    pub fn script_files(&mut self, folder: Result<PathBuf, String>) {
+        if let Some(script) = &self.script {
+            if let Some(artwork) = &mut self.artwork {
+                std::sync::Arc::make_mut(artwork).folder = folder.as_ref().ok().cloned();
+            }
+            exact_windows::Requests::keep(&script.files, folder);
+        }
+    }
+
     /// Keep the app's values, rows and unfinished writes in `folder`.
     pub fn keep(&mut self, folder: saved::Folder, notify: Notify) -> Result<(), String> {
         let failed = move |e: String| notify(&format!("A setting could not be saved. {e}"));
@@ -107,15 +135,20 @@ impl Standard {
 }
 
 impl Calls for Standard {
-    #[cfg(feature = "modules")]
+    #[cfg(any(feature = "modules", feature = "script"))]
     fn cancellable() -> bool {
         true
     }
 
-    #[cfg(feature = "modules")]
+    #[cfg(any(feature = "modules", feature = "script"))]
     fn cancel(&mut self, key: u64) {
+        #[cfg(feature = "modules")]
         if let Some(modules) = &mut self.modules {
             modules.cancel(key);
+        }
+        #[cfg(feature = "script")]
+        if let Some(script) = &mut self.script {
+            script.cancel(key);
         }
     }
 
@@ -134,6 +167,11 @@ impl Calls for Standard {
         ().call(source, args, answer);
     }
 
+    #[cfg(feature = "streams")]
+    fn event_streams(&self) -> Option<exact_windows::Streams> {
+        Some(exact_windows::streams(&self.app.as_ref()?.streams))
+    }
+
     #[cfg(feature = "standard")]
     fn settings(&self) -> Option<std::sync::Arc<dyn exact_core_plan::RootSettings>> {
         Some(self.kept.as_ref()?.settings.clone())
@@ -146,6 +184,11 @@ impl Calls for Standard {
 }
 
 impl Sources for Standard {
+    #[cfg(feature = "surfaces")]
+    fn surface_library(&self) -> Option<std::sync::Arc<std::fs::File>> {
+        self.surface.clone()
+    }
+
     const NAMES: &'static [&'static str] = &[];
     const DATA: bool = true;
 
@@ -175,6 +218,11 @@ impl Sources for Standard {
     #[cfg(feature = "standard")]
     fn artwork(&self) -> Option<&std::sync::Arc<exact_windows::Artwork>> {
         self.artwork.as_ref()
+    }
+
+    #[cfg(feature = "standard")]
+    fn fonts(&self) -> Option<&std::sync::Arc<exact_windows::Fonts>> {
+        self.fonts.as_ref()
     }
 
     #[cfg(feature = "web")]
@@ -231,11 +279,18 @@ pub fn check_linked(
 ) -> Result<(App, Plan, Standard), String> {
     let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
     let mut page = Standard {
+        #[cfg(feature = "surfaces")]
+        surface: None,
         #[cfg(feature = "standard")]
         artwork: match exact_windows::Artwork::needed(&plan) {
             true => Some(
                 exact_windows::Artwork::read(_art.pictures, &_art.symbols, &_art.vectors)?.into(),
             ),
+            false => None,
+        },
+        #[cfg(feature = "standard")]
+        fonts: match exact_windows::Fonts::needed(&plan) {
+            true => Some(exact_windows::Fonts::read(&plan, _art.fonts)?.into()),
             false => None,
         },
         #[cfg(feature = "standard")]
@@ -248,10 +303,7 @@ pub fn check_linked(
         place: None,
         #[cfg(feature = "script")]
         script: match exact_core_plan::has_app_sources(&plan) {
-            true => {
-                let script = exact_windows::Script::verified(&plan, app.module.clone(), &[])?;
-                Some(script)
-            }
+            true => Some(exact_windows::Script::sending(&plan, app.module.clone())?),
             false => None,
         },
         #[cfg(feature = "modules")]
@@ -259,6 +311,10 @@ pub fn check_linked(
         #[cfg(feature = "web")]
         web: Some(web(&app, _art.documents)?),
     };
+    #[cfg(feature = "script")]
+    if page.script.is_some() {
+        page.script_files(folder(&app));
+    }
     link(&app, &plan, &mut page)?;
     match runner {
         Runner::Plain => Program::admit(plan.clone(), &app.start)?,
@@ -277,7 +333,7 @@ fn web(
     Ok(std::sync::Arc::new(exact_windows::frames::Web {
         documents: documents.into_iter().filter_map(html).collect(),
         #[cfg(windows)]
-        folder: window::folder(app)?.join("webview"),
+        folder: folder(app)?.join("webview"),
         #[cfg(not(windows))]
         folder: Default::default(),
         inspect: app.dev,

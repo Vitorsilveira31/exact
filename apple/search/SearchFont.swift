@@ -20,7 +20,7 @@ func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -
   guard let editor = field as? UISearchTextField else { return false }
   let face: ExactSceneTextStyle? = scene.row(id, .textstyle)
   let styled =
-    face.map { $0.weight != 0 || $0.slant != 0 || $0.numeric != 0 || $0.family != 0 } ?? false
+    face.map { $0.weight != 0 || $0.slant != 0 || $0.numeric & 7 != 0 || $0.family != 0 } ?? false
   let previous = objc_getAssociatedObject(editor, SearchFont.key) as? SearchFont
   if scene.font(id) != nil || styled {
     if previous == nil {

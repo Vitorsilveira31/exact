@@ -263,7 +263,7 @@ fn special(c: &Cell) -> bool {
 }
 async fn edges(flow: &Flow, work: &mut crate::work::Work) -> Vec<Edge> {
     let mut stack = vec![];
-    let mut edges = vec![];
+    let mut edges = Vec::with_capacity(flow.edges.len());
     for e in &flow.edges {
         charge!(work);
         let (start, parts, mut split) = match e.kind {

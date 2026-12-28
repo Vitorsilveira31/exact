@@ -52,12 +52,7 @@ fn show(_view: &View<'_>, out: &mut Painted, _dialog: u32, rect: Rect) {
     out.card = Some(rect);
     #[cfg(feature = "places")]
     if _view.places {
-        out.places.push(Control {
-            node: _dialog,
-            rect,
-            clip: rect,
-            pointer_ignored: false,
-        });
+        out.places.push(Control::new(_dialog, rect, rect, false));
     }
 }
 

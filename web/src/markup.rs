@@ -7,33 +7,19 @@ use crate::{
     projection::{escape, props::html_attribute},
     resource::quote,
 };
-use exact_kernel_style::{PropId, StyleId};
-use exact_markdown::{Paragraph, ParagraphKind, Piece, Role};
+use exact_kernel_style::{PropId, PropValue, StyleId};
+use exact_markdown::{Atoms, LinkSyntax, Piece, Role};
 use exact_plan::NodesId;
+use exact_plan_kernel_helpers::{bridge, decorations};
 use std::collections::BTreeMap;
+#[path = "markup_tree.rs"]
+mod tree;
+pub(crate) use tree::Markers;
+use tree::{marker_parts, structure, synthetic, Lower};
 
-#[derive(Default)]
-struct Node {
-    tag: &'static str,
-    attrs: BTreeMap<&'static str, String>,
-    text: Option<String>,
-    children: Vec<Node>,
-}
+type Node = tree::Node<String>;
+
 impl Node {
-    fn new(tag: &'static str) -> Self {
-        Self {
-            tag,
-            ..Self::default()
-        }
-    }
-    fn styled(tag: &'static str, style: impl Into<String>) -> Self {
-        let mut node = Self::new(tag);
-        let style = style.into();
-        if !style.is_empty() {
-            node.attrs.insert("style", style);
-        }
-        node
-    }
     fn decoration(text: &str, style: &str) -> Self {
         let mut node = Self::styled("span", style);
         node.attrs.insert("aria-hidden", "true".into());
@@ -66,6 +52,7 @@ impl Node {
         });
         let attrs = self
             .attrs
+            .0
             .iter()
             .map(|(k, v)| html_attribute(k, v))
             .collect::<String>();
@@ -94,17 +81,13 @@ impl Node {
                 crate::resource::comma(self.children.iter().map(|c| c.row(site, serial, suffix)))
             )
         };
+        let attrs: BTreeMap<_, _> = self.attrs.0.iter().map(|(k, v)| (k, v)).collect();
         format!(
             "{{tag:{},key:'m{site}-{n}'{suffix},attrs:{},{content}}}",
             quote(self.tag),
-            crate::sanitize::escape_inline_script(&serde_json::to_string(&self.attrs).unwrap())
+            crate::sanitize::escape_inline_script(&serde_json::to_string(&attrs).unwrap())
         )
     }
-}
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Markers {
-    pub(crate) outside: bool,
-    pub(crate) inside: bool,
 }
 impl Markers {
     pub(crate) fn include(&mut self, content: &Content) {
@@ -155,7 +138,26 @@ pub(crate) fn content(plan: &Plan, site: usize) -> Result<Option<Content>, Strin
     let Some(source) = fixed_text(plan, text.expr)? else {
         return Err("markup needs constant text; lower its reader pieces before publishing".into());
     };
-    parse(plan, site, &source).map(Some)
+    let Some(faces) = fixed_faces(plan, site)? else {
+        return Err("markup needs constant `atomFaces`".into());
+    };
+    parse(plan, site, &source, &faces).map(Some)
+}
+
+/// The faces of the atoms in a text as the reader takes them, or `None` when they can change.
+/// A text without faces has none.
+fn fixed_faces(plan: &Plan, site: usize) -> Result<Option<String>, String> {
+    let Some(faces) = crate::projection::props::binding(plan, site, PropId::AtomFaces) else {
+        return Ok(Some(String::new()));
+    };
+    crate::bindings::evaluate(plan, faces.expr)
+        .map(|value| {
+            let faces = PropValue::Str(decorations::atom_faces(&value)?.into());
+            // The faces of a settled page have their colours read already, by this same rule.
+            let painted = bridge::atom_face_paint(plan, PropId::AtomFaces, faces, &mut Vec::new());
+            Ok(painted.as_str().unwrap_or_default().to_owned())
+        })
+        .transpose()
 }
 
 pub(crate) fn may_have_links(plan: &Plan, site: usize) -> bool {
@@ -179,11 +181,12 @@ pub(crate) fn settled_content(
     plan: &Plan,
     site: usize,
     settled_text: &str,
+    settled_faces: Option<&str>,
 ) -> Result<Option<Content>, String> {
     let Some(_) = text_binding(plan, NodesId(site as u32))? else {
         return Ok(None);
     };
-    parse(plan, site, settled_text).map(Some)
+    parse(plan, site, settled_text, settled_faces.unwrap_or_default()).map(Some)
 }
 
 fn text_binding(plan: &Plan, site: NodesId) -> Result<Option<exact_plan::BindingsRow>, String> {
@@ -207,21 +210,34 @@ pub(crate) fn preview_paragraph(plan: &Plan, site: usize) -> bool {
         .is_some_and(|id| crate::events::source_selection(plan, &plan.node(id)))
 }
 
-fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
+fn parse(plan: &Plan, site: usize, source: &str, faces: &str) -> Result<Content, String> {
     let aligned = crate::mode::ancestry(plan, Some(NodesId(site as u32))).any(|id| {
         [StyleId::TextAlign, StyleId::Direction]
             .into_iter()
             .any(|style| crate::mode::style(plan, &plan.node(id), style).is_some())
     });
-    let pieces = exact_markdown::pieces(source);
-    if pieces.iter().any(|p| p.atom.is_some()) {
-        return Err("markup atoms need their own reader activation".into());
-    }
-    let blocks = exact_markdown::style(source, None).paragraphs;
-    let structured = structure(blocks, &pieces, aligned);
+    let kinds = crate::projection::props::direct(plan, site, PropId::Atoms).unwrap_or_default();
+    let atoms = Atoms::parse(kinds, faces);
+    let press = crate::live_replies::presses_atoms(plan, site);
+    let preview = preview_paragraph(plan, site);
+    let read = if preview {
+        exact_markdown::pieces_mapped
+    } else {
+        exact_markdown::pieces_with
+    };
+    let pieces = read(source, &atoms);
+    let styled = exact_markdown::style_with(source, None, &atoms);
+    let html = Html {
+        press,
+        links: styled.links,
+    };
+    let structured = structure(&html, styled.paragraphs, &pieces, aligned);
     let list_markers_in_css = structured.is_some();
-    let mut content = structured.unwrap_or_else(|| flat(&pieces));
-    if preview_paragraph(plan, site) {
+    let mut content = structured.map_or_else(
+        || html.flat(&pieces),
+        |(nodes, markers)| Content { nodes, markers },
+    );
+    if preview {
         // A fixed reader ships no parser. Keep its map with the first rendered
         // child so a keyed replacement also replaces the source coordinates.
         if let Some(first) = content.nodes.first_mut() {
@@ -253,251 +269,141 @@ fn parse(plan: &Plan, site: usize, source: &str) -> Result<Content, String> {
     Ok(content)
 }
 
-// Only quote bars remain in the DOM when CSS draws a list marker.
-fn marker_parts(prefix: &str) -> (&str, &str) {
-    let symbol = prefix.trim_start_matches("▎ ");
-    prefix.split_at(prefix.len() - symbol.len())
+/// Elements for text that the publisher knows.
+#[derive(Default)]
+struct Html {
+    /// The text sends the presses on its atoms.
+    press: bool,
+    links: Vec<LinkSyntax>,
 }
-
-fn structure(blocks: Vec<Paragraph>, pieces: &[Piece], aligned: bool) -> Option<Content> {
-    use ParagraphKind::{Bullet, Fence, Heading, Ordered, Task};
-    let mut nodes: Vec<Node> = Vec::new();
-    let mut markers = Markers::default();
-    let mut levels: Vec<(u8, f32)> = Vec::new();
-    let mut quote: u8 = 0;
-    // Check the parser's UTF-16 ranges and synthetic prefixes before assigning
-    // a row to a paragraph. If either stream gets ahead, keep the entire flat
-    // document.
-    let synthetic = |p: &Piece| p.source.is_none() && p.role == Role::Ink;
-    let ends_row = |p: &Piece| synthetic(p) && p.scale == 1.0;
-    // The newline of a block without text joins the previous block's. Give
-    // each block its own.
-    let split = pieces.iter().flat_map(|p| {
-        let rows = if ends_row(p) { p.text.len() } else { 1 };
-        let mut piece = p.clone();
-        if rows > 1 {
-            piece.text.truncate(1);
-        }
-        std::iter::repeat_n(piece, rows)
-    });
-    let split: Vec<_> = split.collect();
-    let mut rows = split.split_inclusive(ends_row);
-    let mut blocks = blocks.into_iter().filter(|b| b.kind != Fence).peekable();
-    while let Some(block) = blocks.next() {
-        // The reader leaves out the last newline, which can be a whole row.
-        let row = match rows.next() {
-            None if blocks.peek().is_none() => &[],
-            row => row?,
-        };
-        let (gap, mut runs) = row.split_at(row.partition_point(|p| synthetic(p) && p.scale != 1.0));
-        let marker = runs
-            .first()
-            .filter(|p| p.source.is_none() && p.role == Role::Marker);
-        let prefix = marker.map_or("", |p| p.text.as_str());
-        let (bars, symbol) = marker_parts(prefix);
-        let item = marker.filter(|p| p.hang);
-        let range = block.range;
-        let mut sources = runs.iter().filter_map(|p| p.source);
-        if sources.any(|r| r.start < range.start || r.end > range.end)
-            || bars.len() != usize::from(block.quote) * "▎ ".len()
-            || item.is_some() != matches!(block.kind, Bullet | Ordered | Task(_))
-        {
-            return None;
-        }
-        let mut parent = &mut nodes;
-        for _ in 0..quote.min(block.quote) {
-            parent = &mut parent.last_mut().unwrap().children;
-        }
-        if quote != block.quote || item.is_none() {
-            levels.clear();
-        }
-        let tag = if block.kind == Ordered { "ol" } else { "ul" };
-        let depth = levels.partition_point(|&(depth, _)| depth < block.depth);
-        parent = last_item(parent, depth);
-        let continues = levels.get(depth).is_some_and(|l| l.0 == block.depth)
-            && parent.last().is_some_and(|n| n.tag == tag);
-        levels.truncate(depth);
-        if !gap.is_empty() {
-            // Keep spacing inside a loose list's previous item. Between
-            // lists of different kinds the gap belongs to their parent.
-            let mut target = &mut *parent;
-            if continues || depth > 0 {
-                let space = last_item(target, usize::from(continues)).push_mut(Node::new("div"));
-                target = &mut space.children;
-            }
-            inlines(target, gap, Some(""));
-        }
-        for _ in quote..block.quote {
-            let container = parent.push_mut(Node::styled("blockquote", "margin:0"));
-            parent = &mut container.children;
-        }
-        quote = block.quote;
-        if let Some(marker) = item {
-            if !continues {
-                let indent = marker.indent - levels.last().map_or(0.0, |l| l.1);
-                let mut style = format!("margin:0;padding:0 0 0 {indent}px");
-                style.push_if(depth > 0, ";text-indent:0");
-                parent.push(Node::styled(tag, style));
-            }
-            levels.push((block.depth, marker.indent));
-            let list = parent.last_mut().unwrap();
-            let task = matches!(block.kind, Task(_));
-            parent = list_item(list, marker, bars, symbol, aligned || task, &mut markers);
-            runs = &runs[1..];
-        }
-        if let Heading(level) = block.kind {
-            let tag = ["h1", "h2", "h3", "h4", "h5", "h6"][usize::from(level - 1)];
-            let heading = parent.push_mut(Node::styled(tag, "margin:0;font:inherit"));
-            parent = &mut heading.children;
-        }
-        if (item.is_some() || matches!(block.kind, Heading(_)))
-            && runs.len() > 1
-            && runs.last().is_some_and(synthetic)
-        {
+impl Lower for Html {
+    type Text = String;
+    fn bars(&self, _: &Piece, bars: &str) -> String {
+        bars.into()
+    }
+    fn line(&self, nodes: &mut Vec<Node>, mut runs: &[Piece], bars: &str, closed: bool) {
+        if closed && runs.len() > 1 && runs.last().is_some_and(synthetic) {
             runs = &runs[..runs.len() - 1];
         }
-        inlines(parent, runs, Some(if item.is_some() { "" } else { bars }));
+        self.inlines(nodes, runs, Some(bars), false);
     }
-    rows.next().is_none().then_some(Content { nodes, markers })
 }
 
-fn last_item(mut nodes: &mut Vec<Node>, levels: usize) -> &mut Vec<Node> {
-    for _ in 0..levels {
-        let items = &mut nodes.last_mut().unwrap().children;
-        nodes = &mut items.last_mut().unwrap().children;
+/// The element of a link that a page may open.
+fn anchor(p: &Piece, style: &str) -> Option<Node> {
+    let href = p.href.trim();
+    let admitted = p.role == Role::Link
+        && !href.is_empty()
+        && crate::sanitize::admit_url_scheme(&p.href, crate::sanitize::UrlSink::Href, &[]).is_ok()
+        && url::Url::parse("https://markup.invalid/")
+            .and_then(|base| base.join(href))
+            .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto" | "tel"));
+    if !admitted {
+        return None;
     }
-    nodes
+    let mut node = Node::styled("a", style);
+    node.attrs.insert("href", href.into());
+    let lower = href.to_ascii_lowercase();
+    if lower.starts_with("http:") || lower.starts_with("https:") {
+        node.attrs.insert("target", "_blank".into());
+        node.attrs.insert("rel", "external noopener".into());
+    }
+    Some(node)
 }
 
-fn list_item<'a>(
-    list: &'a mut Node,
-    marker: &Piece,
-    bars: &str,
-    symbol: &str,
-    inline: bool,
-    markers: &mut Markers,
-) -> &'a mut Vec<Node> {
-    // Only the reader's hanging prefix reaches CSS. A quote bar is
-    // decoration, separate from the item's bullet, task box or number.
-    let number = symbol.trim_end_matches(['.', ')', ' ']).parse::<u32>().ok();
-    let mut li = Node::new("li");
-    if let Some(n) = number {
-        let previous = list.children.last().and_then(|p| p.attrs.get("value"));
-        if n as usize != list.children.len() + 1 || previous.is_some() {
-            li.attrs.insert("value", n.to_string());
-        }
+impl Html {
+    fn flat(&self, pieces: &[Piece]) -> Content {
+        let mut content = Content::default();
+        self.inlines(&mut content.nodes, pieces, None, false);
+        content
     }
-    let decimal = number.is_some_and(|n| symbol == format!("{n}. "));
-    let inside = inline || !bars.is_empty() || marker.scale != 1.0;
-    if inside {
-        markers.inside = true;
-        li.attrs.insert("data-exact-layout", "i".into());
-        let mut line = Node::new("span");
-        if marker.scale != 1.0 {
-            line.attrs
-                .insert("style", format!("font-size:{}em", marker.scale));
-        }
-        if !bars.is_empty() {
-            line.children.push(Node::decoration(bars, ""));
-        }
-        let mut glyph = Node::new("span");
-        glyph.attrs.insert("role", "none".into());
-        line.children.push(glyph);
-        li.children.push(line);
-    } else {
-        markers.outside = true;
-        if !list.attrs.contains_key("data-exact-layout") {
-            list.attrs.insert("data-exact-layout", "m".into());
-            if list.tag == "ul" {
-                let style = list.attrs.get_mut("style").unwrap();
-                style.push_str(&format!(";list-style:'{symbol}'"));
-            }
-        }
-    }
-    if !decimal && (inside || number.is_some()) {
-        li.attrs.insert("style", format!("list-style:'{symbol}'"));
-    }
-    &mut list.children.push_mut(li).children
-}
 
-fn flat(pieces: &[Piece]) -> Content {
-    let mut content = Content::default();
-    inlines(&mut content.nodes, pieces, None);
-    content
-}
-
-// A structured row supplies its quote prefix, empty outside quotes.
-// Flat runs own their indentation and line breaks.
-fn inlines(nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>) {
-    let flat = prefix.is_none();
-    let bars = prefix.unwrap_or_default();
-    let mut paragraph = None;
-    for (index, p) in pieces.iter().enumerate() {
-        let mut style = String::new();
-        if p.scale != 1.0 {
-            style.push_str(&format!("font-size:{}em;", p.scale));
-        }
-        if p.weight != 0 {
-            style.push_str(&format!("font-weight:{};", p.weight));
-        }
-        style.push_if(p.italic, "font-style:italic;");
-        style.push_if(p.mono, "font-family:ui-monospace,monospace;");
-        style.push_if(p.strike, "text-decoration:line-through;");
-        style.push_if(
-            matches!(p.role, Role::Marker | Role::Quote),
-            "opacity:0.62;",
-        );
-        style.push_if(p.hang, "display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;");
-        let href = p.href.trim();
-        let link = p.role == Role::Link
-            && !href.is_empty()
-            && crate::sanitize::admit_url_scheme(&p.href, crate::sanitize::UrlSink::Href, &[])
-                .is_ok()
-            && url::Url::parse("https://markup.invalid/")
-                .and_then(|base| base.join(href))
-                .is_ok_and(|u| matches!(u.scheme(), "http" | "https" | "mailto" | "tel"));
-        for (i, raw) in p.text.split_inclusive('\n').enumerate() {
-            let mut line = raw.strip_suffix('\n').unwrap_or(raw);
-            // A continuation inside a link can be a separate anchor. Keep its label.
-            if !link && !bars.is_empty() && (index == 0 || i > 0) && line.starts_with(bars) {
-                nodes.push(Node::decoration(bars, &style));
-                line = &line[bars.len()..];
-                if line.is_empty() && !raw.ends_with('\n') {
-                    continue;
+    // A structured row supplies its quote prefix, empty outside quotes.
+    // Flat runs own their indentation and line breaks. `label` marks the runs of one link,
+    // which go inside its element.
+    fn inlines(&self, nodes: &mut Vec<Node>, pieces: &[Piece], prefix: Option<&str>, label: bool) {
+        let flat = prefix.is_none();
+        let bars = prefix.unwrap_or_default();
+        let mut paragraph = None;
+        let mut index = 0;
+        while let Some(p) = pieces.get(index) {
+            let at = index;
+            if !flat && !label {
+                let runs = exact_markdown::link_runs(&self.links, &pieces[at..]);
+                if runs > 1 || runs == 1 && p.text.contains('\n') {
+                    if let Some(mut link) = anchor(p, "") {
+                        index += runs;
+                        self.inlines(&mut link.children, &pieces[at..index], prefix, true);
+                        nodes.push(link);
+                        continue;
+                    }
                 }
             }
-            let mut node = Node::styled(if link { "a" } else { "span" }, &style);
-            if link {
-                node.attrs.insert("href", href.into());
-                let lower = href.to_ascii_lowercase();
-                if lower.starts_with("http:") || lower.starts_with("https:") {
-                    node.attrs.insert("target", "_blank".into());
-                    node.attrs.insert("rel", "external noopener".into());
+            index += 1;
+            let mut style = String::new();
+            if p.scale != 1.0 {
+                style.push_str(&format!("font-size:{}em;", p.scale));
+            }
+            if p.weight != 0 {
+                style.push_str(&format!("font-weight:{};", p.weight));
+            }
+            style.push_if(p.italic, "font-style:italic;");
+            style.push_if(p.mono, "font-family:ui-monospace,monospace;");
+            style.push_if(p.strike, "text-decoration:line-through;");
+            style.push_if(
+                matches!(p.role, Role::Marker | Role::Quote),
+                "opacity:0.62;",
+            );
+            style.push_if(p.hang, "display:inline-flex;justify-content:flex-end;width:40px;white-space:pre;text-indent:0;");
+            if let Some(atom) = &p.atom {
+                style.push_str(&crate::read_atoms::paint(atom));
+            }
+            // An atom without a label still has a place in the text.
+            let bare = p.atom.is_some() && p.text.is_empty();
+            let lines = p.text.split_inclusive('\n').chain(bare.then_some(""));
+            for (i, raw) in lines.enumerate() {
+                let mut line = raw.strip_suffix('\n').unwrap_or(raw);
+                let link = if label { None } else { anchor(p, &style) };
+                // The first line of a link's label can start with a bar of its own.
+                let starts = i > 0 || at == 0 && !label;
+                if link.is_none() && !bars.is_empty() && starts && line.starts_with(bars) {
+                    nodes.push(Node::decoration(bars, &style));
+                    line = &line[bars.len()..];
+                    if line.is_empty() && !raw.ends_with('\n') {
+                        continue;
+                    }
                 }
-            }
-            let newline = raw.ends_with('\n');
-            if flat && p.indent > 0.0 && paragraph.is_none() {
-                let mut indent = format!("display:block;padding-left:{}px;", p.indent);
-                indent.push_if(p.hang, "text-indent:-40px;");
-                paragraph = Some(nodes.len());
-                nodes.push(Node::styled("span", indent));
-            }
-            if line.is_empty() || flat && newline {
-                if !line.is_empty() {
-                    node.children.push_mut(Node::new("span")).text = Some(line.into());
+                let mut node = link.unwrap_or_else(|| Node::styled("span", &style));
+                if let Some(atom) = &p.atom {
+                    let range = p.source.filter(|_| self.press);
+                    for (name, value) in crate::read_atoms::attributes(atom, range) {
+                        node.attrs.insert(name, value);
+                    }
                 }
-                node.children.push(Node::new("br"));
-            } else {
-                node.text = Some(line.into());
-            }
-            match paragraph {
-                Some(i) => nodes[i].children.push(node),
-                None => nodes.push(node),
-            }
-            if newline {
-                paragraph = None;
-                if !flat && !line.is_empty() {
-                    nodes.push(Node::new("br"));
+                let newline = raw.ends_with('\n');
+                if flat && p.indent > 0.0 && paragraph.is_none() {
+                    let mut indent = format!("display:block;padding-left:{}px;", p.indent);
+                    indent.push_if(p.hang, "text-indent:-40px;");
+                    paragraph = Some(nodes.len());
+                    nodes.push(Node::styled("span", indent));
+                }
+                if line.is_empty() && !bare || flat && newline {
+                    if !line.is_empty() {
+                        node.children.push_mut(Node::new("span")).text = Some(line.into());
+                    }
+                    node.children.push(Node::new("br"));
+                } else {
+                    node.text = Some(line.into());
+                }
+                match paragraph {
+                    Some(i) => nodes[i].children.push(node),
+                    None => nodes.push(node),
+                }
+                if newline {
+                    paragraph = None;
+                    if !flat && !line.is_empty() {
+                        nodes.push(Node::new("br"));
+                    }
                 }
             }
         }

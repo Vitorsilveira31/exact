@@ -528,15 +528,9 @@ impl Forest {
 fn code_reads_external(code: &[u8]) -> bool {
     let mut r = exact_plan::bytes::Reader::new(code);
     while let Ok((op, _)) = exact_core_eval::instruction(&mut r) {
-        if matches!(
-            op,
-            Opcode::LoadSlot
-                | Opcode::LoadDerive
-                | Opcode::PendingMutation
-                | Opcode::FailedMutation
-                | Opcode::FailureMutation
-                | Opcode::Call
-        ) || exact_core_eval::reads_resource(op)
+        if matches!(op, Opcode::LoadSlot | Opcode::LoadDerive | Opcode::Call)
+            || op.reads_mutation()
+            || exact_core_eval::reads_resource(op)
         {
             return true;
         }

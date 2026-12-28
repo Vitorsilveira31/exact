@@ -75,7 +75,7 @@ turn 8 at 9.728ba30088b1fced
 turn 9 at 9.728ba30088b1fced
   input type save "x"
   handler absent
-  commit refused: Event(MissingHandler(Input)); nothing changed
+  edit refused: Event(MissingHandler(Input)); no action ran
   url /notes/2
   revisions engine 0 applied absent presented 0
 turn 10 at 10.b80f4e54b0207367

@@ -1,5 +1,6 @@
 //! The resources a page answers from host observations, and their placeholders.
 use super::*;
+use exact_plan::bytecode::{instructions, instructions_of, DecodeError, Instruction};
 
 /// Host observations answered by the standalone document.
 pub(crate) fn platform(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> bool {
@@ -11,6 +12,11 @@ pub(crate) fn platform(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) 
             | "exactGeometry"
             | "exactNativeChain"
     )
+}
+/// Whether a geometry resource asks for something that no document or view answers.
+fn unanswered_geometry(plan: &exact_plan::Plan, row: &exact_plan::ResourcesRow) -> bool {
+    matches!(plan.str(row.source), "exactGeometry" | "exactNativeChain")
+        && exact_core_plan::unmounted_geometry(plan, row).is_none()
 }
 /// Whether a route guard reads the page, the viewport or the time.
 pub(crate) fn guards_read(plan: &Plan) -> bool {
@@ -32,35 +38,46 @@ pub(crate) fn platforms(plan: &Plan) -> bool {
     plan.resources.iter().any(|r| platform(plan, r))
 }
 
+/// The instructions of the bodies in use, placed by their offset in the pool. Lowering leaves unused
+/// bodies there, and their resource ids go stale when [`omit_unread_viewport`] drops a resource.
+pub(crate) fn steps_in_use(plan: &exact_plan::Plan) -> Result<Vec<Instruction>, DecodeError> {
+    let mut bodies = std::collections::BTreeSet::new();
+    plan.each_code(&mut |body| {
+        bodies.insert((body.offset, body.len));
+    });
+    let steps = bodies.into_iter().flat_map(|(offset, len)| {
+        instructions_of(plan.code_at(Code { offset, len })).map(move |step| {
+            let mut step = step?;
+            step.pc += offset as usize;
+            Ok(step)
+        })
+    });
+    steps.collect()
+}
+
 /// Native and browser names share the runner's field inventory. An unavailable
 /// browser fact is refused before publication rather than guessed.
 pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
     use exact_plan::Operand;
-    let mut bodies = std::collections::BTreeSet::new();
     // Lowered comparisons remain in the bytecode pool after their bindings
     // become literals. Only a reachable read needs a viewport subscription.
-    if plan
+    let viewport = exact_plan_analysis::viewport::SOURCE;
+    let steps = if plan
         .resources
         .iter()
-        .any(|r| plan.str(r.source) == exact_plan_analysis::viewport::SOURCE)
+        .any(|r| plan.str(r.source) == viewport)
     {
-        plan.each_code(&mut |body| {
-            bodies.insert((body.offset, body.len));
-        });
+        steps_in_use(plan)
     } else {
-        bodies.insert((0, plan.code_len() as u32));
-    }
-    let code = bodies.into_iter().flat_map(|(start, len)| {
-        exact_plan::bytecode::instructions_of(plan.code_at(Code { offset: start, len }))
-            .map(move |instruction| instruction.map(|i| (start as usize, i)))
-    });
-    let Ok(code) = code.collect::<Result<Vec<_>, _>>() else {
+        instructions(&plan.code_bytes()).collect()
+    };
+    let Ok(steps) = steps else {
         return;
     };
     let mut read = std::collections::BTreeSet::new();
     let mut references = Vec::new();
-    for (start, i) in code {
-        let mut offset = start + i.pc + 1;
+    for i in steps {
+        let mut offset = i.pc + 1;
         for (operand, arg) in i.op.operands().iter().zip(i.args) {
             if *operand == Operand::Idx("resources") {
                 read.insert(arg as usize);
@@ -90,7 +107,8 @@ pub(crate) fn omit_unread_viewport(plan: &mut exact_plan::Plan) {
         .iter()
         .enumerate()
         .map(|(id, row)| {
-            if read.contains(&id) || !platform(plan, row) {
+            // Admission refuses a bad shape, so it must see the row even when nothing reads it.
+            if read.contains(&id) || !platform(plan, row) || unanswered_geometry(plan, row) {
                 let index = next;
                 next += 1;
                 Some(index)

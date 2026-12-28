@@ -1,5 +1,6 @@
 check = "cargo test -p exact-apple-tool --test dialog_access -- --ignored --nocapture --exact sheet_dismissal_restores_editor_focus"
-exclusive = ["simulator"]
+builds = "Build the sheet app in development and release with its generated core links."
+exclusive = ["simulator", "cache:apple-session"]
 hourly_seconds = 164.0
 prebuilt = ["cache:apple-simulator"]
 

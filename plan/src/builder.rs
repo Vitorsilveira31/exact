@@ -9,6 +9,7 @@ use crate::asm::{Asm, Expansion};
 use crate::generated::*;
 use crate::value::Value;
 use crate::{Bytes, Code, Plan, PlanError, StrId};
+use exact_sort::SmallSort;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -52,8 +53,10 @@ pub struct PlanBuilder {
     /// strings and remaps their references, including strings the app pass
     /// adds later (LLP 1121 stage 4).
     values: Vec<(ValueAt, String)>,
-    /// Equal type rows in insertion order, including a resumed plan's duplicates.
-    types_by: HashMap<TypeKey, Vec<TypesId>, BuildHasherDefault<BodyHasher>>,
+    /// The first of each set of equal type rows; a resumed plan can hold duplicates.
+    types_by: HashMap<TypeKey, TypesId, BuildHasherDefault<BodyHasher>>,
+    /// The first type row of each enum, by its members in order.
+    enums_by: HashMap<Vec<StrId>, TypesId, BuildHasherDefault<BodyHasher>>,
     types_indexed: usize,
     /// Equal `args` and `params` runs share one span (see [`runs::Runs`]).
     args_by: runs::Runs,
@@ -282,14 +285,26 @@ impl PlanBuilder {
 
     /// A string restricted to these finite members. String rows with fields
     /// carry the members as field names (each field has the primitive string type).
+    /// Equal member lists share one row.
     pub fn string_enum(&mut self, values: &[String]) -> TypesId {
         let string = self.primitive(TypeKind::String);
-        let fields: Vec<_> = values.iter().map(|v| (v.as_str(), string)).collect();
-        let id = self.record("enum", &fields);
-        let before = type_key(&self.plan.types[id.0 as usize], 0);
-        self.plan.types[id.0 as usize].kind = TypeKind::String;
-        self.retyped(id, before);
-        id
+        let members: Vec<_> = values.iter().map(|value| self.str(value)).collect();
+        if let Some(&id) = self.enums_by.get(&members) {
+            return id;
+        }
+        let start = self.plan.fields.len() as u32;
+        let fields = members.iter().map(|&name| FieldsRow { name, ty: string });
+        self.plan.fields.extend(fields);
+        let name = self.str("enum");
+        self.push_type(TypesRow {
+            kind: TypeKind::String,
+            elem: None,
+            fields: FieldsRange {
+                start,
+                len: members.len() as u32,
+            },
+            name,
+        })
     }
 
     /// `Option<elem>`.
@@ -334,8 +349,8 @@ impl PlanBuilder {
         // Structural interning keeps equal types equal by id, which is what
         // `Record` opcodes and `conforms` compare against.
         self.index_types();
-        if let Some(rows) = self.types_by.get(&type_key(&row, maximum)) {
-            return rows[0];
+        if let Some(&id) = self.types_by.get(&type_key(&row, maximum)) {
+            return id;
         }
         let id = self.plan.append_type(row, maximum);
         self.index_types();
@@ -346,27 +361,14 @@ impl PlanBuilder {
     fn index_types(&mut self) {
         for i in self.types_indexed..self.plan.types.len() {
             let maximum = self.plan.list_maxima.get(i).map_or(0, |row| row.maximum);
-            let key = type_key(&self.plan.types[i], maximum);
-            self.types_by
-                .entry(key)
-                .or_default()
-                .push(TypesId(i as u32));
-        }
-        self.types_indexed = self.plan.types.len();
-    }
-
-    /// An enum changes kind after insertion; keep the earliest equal row first.
-    fn retyped(&mut self, id: TypesId, before: TypeKey) {
-        if let Some(rows) = self.types_by.get_mut(&before) {
-            rows.retain(|row| *row != id);
-            if rows.is_empty() {
-                self.types_by.remove(&before);
+            let (row, id) = (&self.plan.types[i], TypesId(i as u32));
+            self.types_by.entry(type_key(row, maximum)).or_insert(id);
+            if row.kind == TypeKind::String && row.fields.len != 0 {
+                let members = row.fields.iter().map(|f| self.plan.field(f).name);
+                self.enums_by.entry(members.collect()).or_insert(id);
             }
         }
-        let after = type_key(&self.plan.types[id.0 as usize], 0);
-        let rows = self.types_by.entry(after).or_default();
-        let at = rows.partition_point(|row| row.0 < id.0);
-        rows.insert(at, id);
+        self.types_indexed = self.plan.types.len();
     }
 
     /// A declared font family and its faces (LLP 1019 D1–D2).
@@ -473,6 +475,17 @@ impl PlanBuilder {
     pub fn axis(&mut self, name: &str, values: &[&str]) {
         let (name, values) = (self.str(name), self.str(&values.join("|")));
         self.plan.axes.push(AxesRow { name, values });
+    }
+
+    /// A dial that changes while the app runs, and the derive that gives its value.
+    #[cfg(exact_dials)]
+    pub fn dial(&mut self, name: &str, value: DerivesId, initial: f64) {
+        let name = self.str(name);
+        self.plan.dials.push(DialsRow {
+            name,
+            value,
+            initial,
+        });
     }
 
     /// An icon token the plan keeps (LLP 1121 D10): its SF Symbol, the
@@ -637,9 +650,18 @@ impl PlanBuilder {
         MutationsId(self.plan.mutations.len() as u32 - 1)
     }
 
-    /// The action run after each of `mutation`'s answers lands.
+    /// The action run after each of `mutation`'s answers lands. Set the mode and the failure
+    /// action first: an action that receives each reply is the second of two rows.
+    /// Without a failure action it is the first one too.
     pub fn set_mutation_then(&mut self, mutation: MutationsId, action: ActionsId) {
         self.plan.mutations[mutation.0 as usize].then = Some(action);
+        if self.plan.receives_replies(mutation.0 as usize) {
+            let rows = &mut self.plan.mutation_failures;
+            if rows.last().is_none_or(|row| row.mutation != mutation) {
+                rows.push(MutationFailuresRow { mutation, action });
+            }
+            rows.push(MutationFailuresRow { mutation, action });
+        }
     }
 
     /// Bind the private action that receives this send's failure.
@@ -975,6 +997,13 @@ impl PlanBuilder {
         SurfacesId(self.plan.surfaces.len() as u32 - 1)
     }
 
+    /// Mark an argument of a surface as a colour, whose expression is its constant text.
+    /// Mark the arguments in their order.
+    #[cfg(exact_surface_colors)]
+    pub fn surface_color(&mut self, arg: SurfaceArgsId) {
+        self.plan.surface_colors.push(SurfaceColorsRow { arg });
+    }
+
     /// A node with its bindings, handlers, and (for a canvas) its surface.
     #[allow(clippy::too_many_arguments)]
     pub fn node(
@@ -1019,9 +1048,10 @@ impl PlanBuilder {
     /// Node `id`'s host-known state looks (LLP 1121 D8): each `(state,
     /// bindings)`, its rows after every binding so far, in node order (the
     /// node is the last made) and state order, whatever order they came in.
+    /// [`LooksRow::held`] and [`LooksRow::up`] read the state.
     pub fn set_looks(&mut self, id: NodesId, looks: &[(u8, Vec<BindingsRow>)]) {
         let mut looks: Vec<_> = looks.iter().collect();
-        looks.sort_by_key(|(state, _)| *state);
+        looks.small_sort_by_key(|(state, _)| *state);
         for (state, bindings) in looks {
             let bstart = self.plan.bindings.len() as u32;
             self.plan.bindings.to_mut().extend_from_slice(bindings);
@@ -1052,6 +1082,14 @@ impl PlanBuilder {
     /// settlement: a child's state used outside every region.
     pub fn set_slot_late(&mut self, id: SlotsId) {
         self.plan.slots[id.0 as usize].late = true;
+    }
+
+    /// Keep a root slot in the window restoration record.
+    #[cfg(exact_restoration_state)]
+    pub fn restore_slot(&mut self, slot: SlotsId) {
+        self.plan
+            .restoration_state
+            .push(RestorationStateRow { slot });
     }
 
     /// Mark a root slot persisted (LLP 1116 D5), or not.

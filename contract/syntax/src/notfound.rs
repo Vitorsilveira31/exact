@@ -16,7 +16,9 @@
 //! tab's stack as the root's.
 
 use crate::ast::*;
+use crate::inline::{rename_nodes, routes::ROUTE_ENTRY_VAR};
 use crate::{Span, VisitSpans};
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether the compiler writes the `notfound` route and its screen for this
 /// app: it declares `routes` with no `notfound` line, and its view opens on a
@@ -40,6 +42,31 @@ pub fn implicit_notfound(file: &File) -> bool {
         )
 }
 
+/// Whether the app declares a `notfound` line without a component and draws nothing for it: every
+/// `if` in each of its route `for`s asks for a route, and no component names this one. The
+/// compiler then draws the screen of [`implicit_notfound`] for the app's own route.
+/// `view` is the root's, with its `outlet` expanded.
+pub(crate) fn undrawn_notfound(file: &File, view: &[Node]) -> bool {
+    let names = |e: &Expr| matches!(e, Expr::Str(name, _) if name == "notfound");
+    file.routes.as_ref().is_some_and(|routes| {
+        let mut rows = routes.rows.iter();
+        let mut loops = Node::walk(view).filter(|n| is_route_each(n, &routes.slot));
+        rows.any(|r| r.notfound && r.component.is_none())
+            && loops.all(|n| n.children().all(asks_route))
+            && !file.components.iter().any(|c| {
+                let read = c.derives.iter().map(|d| &d.expr);
+                let drawn = Node::walk(&c.view).flat_map(Node::exprs);
+                read.chain(drawn).flat_map(Expr::walk).any(names)
+            })
+    })
+}
+
+/// Whether `node` is an `if entry.name == "<route>"`, and its `else` holds only others.
+fn asks_route(node: &Node) -> bool {
+    let named = |e: &Expr| matches!(e, Expr::Binary(BinOp::Eq, a, ..) if matches!(&**a, Expr::Member(_, name, _) if name == "name"));
+    matches!(node, Node::When { cond, otherwise, .. } if cond.walk().any(named) && otherwise.iter().all(asks_route))
+}
+
 /// The first tab's root route's pattern: the first `tab` row, else the first.
 fn root_pattern(routes: &RoutesDecl) -> Option<&str> {
     let row = routes.rows.iter().find(|r| r.tab).or(routes.rows.first())?;
@@ -48,12 +75,16 @@ fn root_pattern(routes: &RoutesDecl) -> Option<&str> {
 
 /// A `for` that draws a route per stack entry: over `stack(<the router>)`
 /// or a tab's `.stack`, its body holding (directly, or in an `if` or `match`
-/// arm) an element with a `navigationKey`.
+/// arm) an element with a `navigationKey`, or the `for` of an expanded `outlet`.
 fn is_route_each(node: &Node, slot: &str) -> bool {
-    let Node::Each { list, body, .. } = node else {
+    let Node::Each {
+        var, list, body, ..
+    } = node
+    else {
         return false;
     };
-    crate::inline::routes::is_stack_list(list, slot) && holds_route(body)
+    crate::inline::routes::is_stack_list(list, slot)
+        && (var == ROUTE_ENTRY_VAR || holds_route(body))
 }
 
 fn holds_route(nodes: &[Node]) -> bool {
@@ -122,18 +153,21 @@ fn wrap(nodes: &mut [Node], routes: &RoutesDecl) -> bool {
 /// author's text, which a quote in it would otherwise end.
 fn screen(routes: &RoutesDecl, entry: &str) -> Option<Node> {
     let home = root_pattern(routes)?;
+    // A page that reads its URL cannot be built without a script, so a declared route does not.
+    let declared = routes.rows.iter().any(|r| r.notfound);
+    let address = ["${entry.url}", "this address"][usize::from(declared)];
     let text = format!(
         r#"component NotFound
   view
-    if {entry}.name == "notfound"
-      column navigationKey=`${{{entry}.id}}` position="absolute" inset=0 display="flex" flex-direction="column" testId="not-found"
+    if entry.name == "notfound"
+      column navigationKey=`${{entry.id}}` position="absolute" inset=0 display="flex" flex-direction="column" testId="not-found"
         header display="flex" align-items="center" padding="8px 16px"
           text "Not Found" role="heading" aria-level=2
         column flex=1 min-height=0 align-items="center" justify-content="center" gap=8 padding="48px 24px" text-align="center"
           image "symbol:alert" width=48 height=48 object-fit="contain" margin-bottom=8 aria-hidden=true
             color="-exact-secondary-label"
           text "Page not found" font="-exact-title3" testId="not-found-title"
-          text `There is no page at ${{{entry}.url}}.` color="-exact-secondary-label" max-width=360 testId="not-found-message"
+          text `There is no page at {address}.` color="-exact-secondary-label" max-width=360 testId="not-found-message"
           link href="" margin-top=8 testId="not-found-home"
             text "Go Home"
 "#
@@ -144,7 +178,9 @@ fn screen(routes: &RoutesDecl, entry: &str) -> Option<Node> {
     href.value = Expr::Str(home.to_owned(), href.value.span());
     let at = routes.span;
     node.visit_spans(&mut |s: &mut Span| *s = at);
-    Some(node)
+    // An expanded `outlet` names its entry as no author can.
+    let names = BTreeMap::from([("entry".to_owned(), entry.to_owned())]);
+    rename_nodes(&[node], &names, 0, &BTreeSet::new()).pop()
 }
 
 /// The `href` of the first `link` in `nodes`.

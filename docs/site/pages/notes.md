@@ -15,7 +15,7 @@ provider, follow [Configure sign-in](sign-in.md#configure-sign-in).
 The collection keeps the notes on the device, most recently updated first,
 and gives each account its own partition:
 
-```contract
+```text
 collection notes: Note key id origin:
   order (updatedAt desc)
   partition account keep-sealed
@@ -30,7 +30,7 @@ The `whoAmI` source reads the signed-in profile and sends the access token in
 a header. The host adds the token as the request leaves, so the app never
 holds it:
 
-```contract
+```text
 source whoAmI() -> Profile:
   url "http://127.0.0.1:8787/api/me"
   header "Authorization" "Bearer {secret:auth.access_token}"
@@ -47,9 +47,10 @@ exact check macos apps/notes/release/app.contract
 exact check linux apps/notes/release/app.contract
 ```
 
-A macOS account app has one window, and its sign-in is [unverified for
-distribution](sign-in.md#try-sign-in-on-macos). Android and the static web
-build refuse the origin collection.
+A macOS or iPad account app can [open several
+windows](windows.md#share-an-account-between-windows). Its sign-in is
+[unverified for distribution](sign-in.md#try-sign-in-on-macos). Android and the static web
+build refuse an account collection.
 
 Opening a detail URL on launch can show the list and ask the person to
 choose the note again. The app does not open a row by key on launch or sync

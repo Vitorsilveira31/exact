@@ -1,0 +1,4 @@
+{
+  "app": {"id": "dev.exact.pick", "name": "Pick"},
+  "packages": ["@exact/photos"]
+}

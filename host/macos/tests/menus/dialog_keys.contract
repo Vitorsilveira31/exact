@@ -1,0 +1,35 @@
+component App:
+  state log = "-"
+  action add(text: string):
+    log = log + text
+  action typed(k: string):
+    log = log + "[" + k + "]"
+  view:
+    column width=600 height=400:
+      button "Page" aria-keyshortcuts="k Meta+K" press=add("p")
+      button "Behind" aria-keyshortcuts="j Meta+J" press=add("b")
+      button "File it" -exact-menu="file" aria-keyshortcuts="Meta+U" press=add("m")
+      input aria-label="Name" testId="name"
+      button "Options" command="show-modal" commandfor="dialog" testId="open-dialog"
+      button "Ask" command="show-modal" commandfor="alert" testId="open-alert"
+      button "Tip" popovertarget="tip" testId="open-tip"
+      text log testId="log"
+      dialog id="dialog" aria-label="Options" testId="dialog":
+        button "In dialog" aria-keyshortcuts="k Meta+K" press=add("d")
+        button "Off" aria-keyshortcuts="o Meta+O" disabled=true press=add("x")
+        button "Leave" aria-keyshortcuts="Alt+ArrowLeft" press=add("l")
+        button "Deeper" command="show-modal" commandfor="second" testId="open-second"
+      dialog id="second" aria-label="Second" testId="second":
+        column keydown=typed:
+          input aria-label="Note" testId="note"
+          button "In second" aria-keyshortcuts="k Meta+K" press=add("s")
+          button "Everything" aria-keyshortcuts="a Meta+A" press=add("e")
+        button "More" popovertarget="more" testId="open-more"
+        column id="more" popover="manual" width=200 height=100 testId="more":
+          button "In popover" aria-keyshortcuts="k Meta+K" press=add("v")
+      dialog id="alert" role="alertdialog" aria-label="Delete it?" testId="alert":
+        text "This cannot be undone."
+        button "Cancel" commandfor="alert" command="close"
+        button "Delete" aria-keyshortcuts="k Meta+K" commandfor="alert" command="close" press=add("a")
+      column id="tip" popover="manual" width=200 height=100 testId="tip":
+        button "In tip" aria-keyshortcuts="k Meta+K" press=add("t")

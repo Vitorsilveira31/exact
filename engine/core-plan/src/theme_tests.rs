@@ -180,7 +180,11 @@ fn a_theme_is_indexed_from_sixteen_rows_with_one_word_a_row() {
     let mut plan = full.clone();
     for (rows, indexed) in [(0, None), (1, Some(0)), (15, Some(0)), (16, Some(16))] {
         plan.theme = full.theme[..rows].to_vec();
-        let theme = SessionTheme::of(Some(crate::THEME), &plan);
+        let links = crate::Links {
+            theme: Some(crate::THEME),
+            ..DYNAMIC
+        };
+        let theme = SessionTheme::of(&links, &plan);
         assert_eq!(theme.map(|t| t.order.capacity()), indexed, "{rows} rows");
     }
 }

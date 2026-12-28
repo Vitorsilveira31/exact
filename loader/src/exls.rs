@@ -51,6 +51,13 @@ impl ExlsManifest {
 /// Derive and encode an `EXLS` v1 binary manifest for `plan_bytes`, returning `None` when the
 /// plan has zero launch rows (`P9`: zero-launch apps like `hello` emit no `launch.exls`).
 pub fn encode_for_plan(plan_bytes: &[u8]) -> Option<Vec<u8>> {
+    encode_without(plan_bytes, "")
+}
+
+/// [`encode_for_plan`] without the requests of `streams`, which has a line for each declared
+/// stream that starts with its resource. The host opens them once the session runs, so the flags
+/// tell it to resolve the plan at the launch URL, as for a request that depends on the route.
+pub fn encode_without(plan_bytes: &[u8], streams: &str) -> Option<Vec<u8>> {
     let plan = Plan::decode(plan_bytes).ok()?;
     let set: LaunchSet<String> = LaunchSet::derive(&plan);
     if set.rows.is_empty() {
@@ -59,6 +66,7 @@ pub fn encode_for_plan(plan_bytes: &[u8]) -> Option<Vec<u8>> {
     let pre_url_rows: Vec<_> = set
         .rows
         .iter()
+        .filter(|row| !(streams.lines()).any(|s| s.split(' ').next() == Some(&row.resource)))
         .filter(|row| guard_safe_pre_url(&plan, row))
         .filter_map(|row| {
             let req = resolve(&plan, row, "/")?;
@@ -549,6 +557,34 @@ mod tests {
             let manifest = decode(&bytes, Some(&plan), false).unwrap();
             assert!(manifest.has_route_dependent() && manifest.pre_url_rows.is_empty());
         }
+    }
+
+    #[test]
+    fn a_declared_stream_stays_out_of_the_launch_requests() {
+        let plan = contract::compile(
+            r#"
+source one() -> string:
+  url "https://example.test/event"
+source many() -> string:
+  url "https://example.test/events"
+component App:
+  resource event = one() as shape string else empty()
+  resource events = many() as shape string else empty()
+  view:
+    text `${event} ${events}`
+"#,
+        );
+        let bytes = plan.unwrap().encode();
+        let rows = |streams| {
+            let exls = encode_without(&bytes, streams).unwrap();
+            let manifest = decode(&exls, Some(&bytes), false).unwrap();
+            let paths = manifest.pre_url_rows.iter();
+            let paths: Vec<_> = paths.map(|row| row.url.clone()).collect();
+            (paths, manifest.has_route_dependent())
+        };
+        let [event, events] = ["event", "events"].map(|p| format!("https://example.test/{p}"));
+        assert_eq!(rows(""), (vec![event, events.clone()], false));
+        assert_eq!(rows("event heard - - 1000 0 0"), (vec![events], true));
     }
 
     #[test]

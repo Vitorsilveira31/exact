@@ -69,7 +69,7 @@ fn a_declared_keep_reads_only_constants_and_the_router() {
     }
     for (args, why) in [
         ("first.map((n) => n.title).join(\",\")", "another answer"),
-        ("draft", "not the router"),
+        ("draft", "does not say `persist`"),
     ] {
         let error = contract::compile(&DECLARED.replace("{args}", args)).unwrap_err();
         assert_eq!(error.id, "lower-resource-keep-identity", "{args}");
@@ -389,4 +389,97 @@ component Notebook:
     };
     let _ = std::fs::remove_dir_all(&dir);
     assert_eq!(err.id, "lower-resource-keep-identity", "{err:?}");
+}
+
+/// A signed-in app over a `POST` that only reads: the token is a `persist` state, and the scope
+/// of the second request comes from the first one's answer.
+const SIGNED_IN: &str = "type Opened = { scope: string }
+type Job = { title: string }
+
+api jobs:
+  url \"https://api.example\"
+  body json
+  header \"Authorization\" \"Bearer {token}\"
+  source open(token: string) -> Opened:
+    post \"/open\"
+    readonly
+  source list(scope: string, token: string) -> Job[]:
+    post \"/jobs\"
+    readonly
+  source add(title: string, token: string) -> Job:
+    post \"/add\"
+
+component App:
+  state token = \"\" persist
+  resource opened = jobs.open(token) when token != \"\" keep
+  resource rows = jobs.list(opened.scope, token) when opened.scope != \"\" keep
+  action signOut:
+    token = \"\"
+  view:
+    column:
+      text opened.scope
+      button \"Sign out\" press=signOut
+";
+
+/// `readonly` admits `keep` on a `POST` (LLP 1162.000 D2). One that does not say it stays refused.
+#[test]
+fn keep_takes_a_post_that_says_readonly_and_no_other() {
+    let plan = contract::compile(SIGNED_IN).unwrap();
+    assert_eq!(plan.resources.iter().filter(|r| r.keep).count(), 2);
+    let write = SIGNED_IN.replace(
+        "jobs.list(opened.scope, token)",
+        "jobs.add(opened.scope, token)",
+    );
+    let silent = SIGNED_IN.replace("    post \"/jobs\"\n    readonly\n", "    post \"/jobs\"\n");
+    for refused in [write, silent] {
+        assert_ne!(refused, SIGNED_IN);
+        let error = contract::compile(&refused).unwrap_err();
+        assert_eq!(error.id, "lower-resource-keep-method", "{error:?}");
+        assert!(error.message.contains("`readonly`"), "{}", error.message);
+    }
+    for (from, to, id) in [
+        (
+            "    post \"/add\"\n",
+            "    patch \"/add\"\n    readonly\n",
+            "source-line",
+        ),
+        ("    readonly\n", "    readonly true\n", "source-line"),
+        (
+            "  body json\n",
+            "  body json\n  readonly\n",
+            "syntax-source-line",
+        ),
+    ] {
+        let error = contract::compile(&SIGNED_IN.replacen(from, to, 1)).unwrap_err();
+        assert_eq!(error.id, id, "{to}: {error:?}");
+        assert!(
+            error.message.contains("`readonly`"),
+            "{to}: {}",
+            error.message
+        );
+    }
+}
+
+/// The next launch knows a `persist` state and an answer that is itself kept, and no other.
+#[test]
+fn a_kept_request_reads_persisted_states_and_kept_answers() {
+    for (from, to, why) in [
+        (" persist\n", "\n", "does not say `persist`"),
+        (
+            "when token != \"\" keep",
+            "when token != \"\"",
+            "does not say `keep`",
+        ),
+        (
+            "when opened.scope != \"\"",
+            "when current(opened) && opened.scope != \"\"",
+            "current",
+        ),
+    ] {
+        let source = SIGNED_IN.replace(from, to);
+        assert_ne!(source, SIGNED_IN);
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "lower-resource-keep-identity", "{to}: {error:?}");
+        assert!(error.message.contains(why), "{to}: {}", error.message);
+    }
 }

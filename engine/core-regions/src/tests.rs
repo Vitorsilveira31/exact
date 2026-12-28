@@ -63,7 +63,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
         ]),
     };
     let occ = forest
-        .occurrences(region, &p, &mut scope, &template::Fresh)
+        .occurrences(region, &p, &mut scope, &template::Fresh(0))
         .unwrap();
     let ids: Vec<&str> = occ.keyed.iter().map(|(_, r)| r.identity.as_str()).collect();
     assert_eq!(ids, vec!["s:alpha", "d1:s:alpha", "s:beta"]);
@@ -71,7 +71,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
 
     scope.list = Value::list(vec![Value::record(vec![Value::Number(0.)])]);
     let bad_field = forest
-        .occurrences(region, &p, &mut scope, &template::Fresh)
+        .occurrences(region, &p, &mut scope, &template::Fresh(0))
         .err()
         .expect("expected BadField error");
     assert!(
@@ -85,7 +85,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
 
     scope.list = Value::list(vec![Value::record(vec![Value::Number(0.), Value::Unit])]);
     let bad_type = forest
-        .occurrences(region, &p, &mut scope, &template::Fresh)
+        .occurrences(region, &p, &mut scope, &template::Fresh(0))
         .err()
         .expect("expected TypeMismatch error");
     assert!(
@@ -103,7 +103,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
         Value::record(vec![Value::Number(1.), huge]),
     ]);
     let too_large = forest
-        .occurrences(region, &p, &mut scope, &template::Fresh)
+        .occurrences(region, &p, &mut scope, &template::Fresh(0))
         .err()
         .expect("expected ValueTooLarge error");
     assert!(
@@ -133,7 +133,7 @@ fn direct_item_key_fast_path_evaluates_fields_errors_and_budget() {
         list: Value::list(vec![Value::str("z"), Value::str("z"), Value::Number(7.)]),
     };
     let bare_occ = forest_bare
-        .occurrences(region_bare, &p_bare, &mut bare_scope, &template::Fresh)
+        .occurrences(region_bare, &p_bare, &mut bare_scope, &template::Fresh(0))
         .unwrap();
     let bare_ids: Vec<&str> = bare_occ
         .keyed
@@ -161,10 +161,20 @@ fn a_forest_knows_from_its_plan_which_rows_can_pass_on_their_children() {
         let row = node(None, 0);
         let leaf = node(Some(row), 0);
         node(Some(row), 1);
-        let passes = match order % 3 {
+        let passes = match order % 5 {
             0 => false,
             1 => {
+                node(None, 1);
+                false
+            }
+            2 => {
                 node(Some(leaf), 0);
+                true
+            }
+            3 => {
+                let second = node(None, 1);
+                let inner = node(Some(second), 0);
+                node(Some(inner), 0);
                 true
             }
             _ => {

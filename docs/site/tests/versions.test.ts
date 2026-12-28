@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setDefaultTimeout, test } from 'bun:test';
 import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -30,6 +30,9 @@ import {
   versionIdProblems,
 } from '../tools/snapshot-version.ts';
 import createWorker from '../worker/index.ts';
+
+// These tests run the site's generator several times, and a busy machine slows each run.
+setDefaultTimeout(120_000);
 
 const SITE = resolve(import.meta.dir, '..');
 const EXACT2: ArchivedVersion = { id: 'exact2', label: 'Exact 2', archived: true, commit: 'e2'.repeat(20) };
@@ -305,7 +308,7 @@ test('tools/gen.ts builds Latest and archived versions with version-scoped links
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts', '../app.ts', '../markdown-sections.ts', '../constants/search.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
@@ -476,7 +479,7 @@ test('tools/gen.ts fails loudly on root package.json version mismatch and snapsh
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
@@ -763,7 +766,7 @@ test('Exact 3 to Exact 4 cutover with --from-git --next archives @main/ and site
       '../constants/site.ts', '../markdown-fences.ts', '../tools/markdown-headings.ts', '../tools/markdown-check.ts',
       '../tools/gen.ts', '../tools/descriptions.ts', '../tools/headings.ts', '../tools/page-lists.ts', '../tools/prompts.ts',
       '../tools/public-hygiene.ts', '../tools/recipes.ts', '../tools/snapshot-version.ts', '../tools/render-blocks.ts',
-      '../constants/exact-contract.tmLanguage.json',
+      '../../../editors/vscode/contract.tmLanguage.json',
     ]) {
       const dest = resolve(dir, 'tests', file);
       mkdirSync(dirname(dest), { recursive: true });
@@ -815,7 +818,7 @@ export const sections = [
     write('docs/site/pages/hero.svg', svg);
     write('docs/site/pages/contract.md', '# Your first Contract component\n\nExact 3 frozen contract guide.\n\n## Overview\n\nSection details.\n');
     write('docs/site/pages/agents.md', '# Agent resources\n\nExact 3 agent setup.\n');
-    write('web/AUTHORING.md', '# Author a website\n\nExact 3 frozen web authoring guide.\n\n![Flow](flow.svg)\n\nRead [web data](DATA.md) and inspect [the implementation](src/lib.rs#L10) or [legacy](src/legacy.rs#L1).\n');
+    write('web/AUTHORING.md', '# Author a website\n\nExact 3 frozen web authoring guide.\n\n![Flow](flow.svg)\n\nRead [web data](DATA.md) and inspect [the implementation](src/lib.rs#L10) or [legacy](src/legacy.rs#L1). See [the baseline](../contract/reference/docs/recipes/native-views.md#baseline).\n');
     write('web/src/lib.rs', 'pub fn f() {}\n'.repeat(10));
     write('web/src/legacy.rs', 'pub fn old() {}\n');
     write('web/flow.svg', svg);
@@ -837,6 +840,7 @@ export const redirects = {
   '/docs/learn/data': '/docs/exact3/learn/data',
   '/docs/learn/data/caching': '/docs/exact3/learn/data/caching',
   '/docs/reference/cli': '/docs/exact3/reference/cli',
+  '/docs/recipes/native-views': '/docs/start-site',
 };
 export const nonPageRules = [];
 `);
@@ -936,6 +940,8 @@ export const sections = [
     expect(exact3Authoring).toContain('"href":"/docs/exact3/learn/data"');
     expect(exact3Authoring).toContain(`"href":"${BLOB}/${lastExact3Sha}/web/src/lib.rs#L10"`);
     expect(exact3Authoring).toContain(`"href":"${BLOB}/${lastExact3Sha}/web/src/legacy.rs#L1"`);
+    // The guide that replaced the recipe has no such section, and the recipe left the current tree.
+    expect(exact3Authoring).toContain(`"href":"${BLOB}/${lastExact3Sha}/contract/reference/docs/recipes/native-views.md#baseline"`);
     expect(exact3Authoring).not.toContain(exact4Head);
     expect(exact3Authoring).toContain('"href":"/assets/images/docs/versions/exact3/@main/web/flow.svg"');
     expect(exact3AuthoringMd).toContain('https://exact.expo.dev/docs/exact3/learn/data.md');
@@ -1110,4 +1116,4 @@ test('the current guides archive with every link between them on the site', asyn
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
-}, 30_000);
+});

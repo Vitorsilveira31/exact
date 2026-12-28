@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn seeded_rich_resolves_quoted_sources_once_in_document_order() {
-    let photos = super::super::tests::catalogue();
+    let photos = super::super::tests::catalogue().photos;
     let html = r#"<b>Tea</b><picture><source srcset="other"><IMG alt="src='assets/a.png'" SRC='assets/b &amp; c.png' srcset="not-allowed"></picture><img src="assets/a.png">"#;
     let paths = "assets%2Fb%20%26%20c.png\n";
     let doc = Document::read(html, Some(paths), &photos).unwrap();

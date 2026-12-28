@@ -158,8 +158,9 @@ pub struct Play {
 /// The cue kind of a one-shot sound.
 pub const PLAY: CueKind = CueKind::named("exact.audio.play");
 
-/// A sound that continues while `present` declares it, on an entity (whose world
-/// pose places it) or on a keyed instance (heard without a place). It starts when it
+/// A sound that continues while `present` declares it, on an entity or on a keyed
+/// instance. It is heard at the place it states ([`Voice::at`]); with none, at its
+/// entity's world pose, or without a place on an instance. It starts when it
 /// appears, changes when its values do, and stops when its scope stops declaring it.
 /// Gain and pitch are tracks, which the mixer evaluates at every sample.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -168,6 +169,8 @@ pub struct Voice {
     pub bus: BusId,
     pub gain: Track<f32>,
     pub pitch: Track<f32>,
+    /// Where it is heard in the world, instead of at its entity's world pose.
+    pub place: Option<Vec3>,
 }
 
 impl Voice {
@@ -178,7 +181,28 @@ impl Voice {
             bus: BusId::MASTER,
             gain: Track::constant(1.0),
             pitch: Track::constant(1.0),
+            place: None,
         }
+    }
+
+    /// Places the voice in the world, so it is attenuated and panned from there. A
+    /// voice on an entity then no longer follows it.
+    ///
+    /// ```
+    /// use exact_game_audio::{SoundId, Voice};
+    /// use exact_game_core::{math::Vec3, Present};
+    ///
+    /// const FIRE: SoundId = SoundId::named("fire");
+    ///
+    /// fn ambience(present: &mut Present, nearest: Vec3) {
+    ///     present.global(|out| {
+    ///         out.instance("campfire").look(Voice::new(FIRE).at(nearest));
+    ///     });
+    /// }
+    /// ```
+    pub fn at(mut self, place: Vec3) -> Voice {
+        self.place = Some(place);
+        self
     }
 
     pub fn bus(mut self, bus: BusId) -> Voice {
@@ -365,6 +389,10 @@ pub enum Fault {
     ForgetListener,
     /// A voice whose source lost its world pose stays where it was.
     KeepLostPose,
+    /// A voice's stated place is ignored.
+    IgnoreVoicePlace,
+    /// A voice that states its place is restated as its entity moves.
+    FollowPlacedVoice,
     /// A voice that moves to another bus keeps its span on the first.
     SpanKeepsBus,
     /// A boundary is faded over one sample: a cut.

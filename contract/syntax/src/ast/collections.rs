@@ -122,16 +122,25 @@ impl super::SourceLine {
         match self.words.as_slice() {
             [SourceWord::Bare(word)] if !api && word == "none" => Ok(None),
             [SourceWord::Quoted(name)] => match name.as_str() {
-                "reason" => Err("Remove `refusal \"reason\"`. Exact checks `reason` first. Use `refusal none` on a source to clear a default."),
+                "reason" | "/reason" => Err("Remove this `refusal` line. Exact checks `reason` first. Use `refusal none` on a source to clear a default."),
                 "constructor" | "__proto__" | "prototype" => Err("This member is reserved. Choose another refusal field."),
                 _ if name.trim().is_empty() || name.len() > 128 || name.bytes().any(|b| b.is_ascii_control()) =>
                     Err("Use a nonblank refusal field of at most 128 UTF-8 bytes without control characters."),
-                _ if name.contains(['/', '.']) => Err("Use a top-level refusal field without dots or slashes. A JSON Pointer selects successful replies only."),
+                _ if name.starts_with('/') => pointer_ok(name).then_some(Some(name.as_str()))
+                    .ok_or("Write `~` as `~0` and a `/` inside a key as `~1` in the `refusal` JSON Pointer (RFC 6901)."),
+                _ if name.contains(['/', '.']) => Err("Start a `refusal` path with a slash, as in `refusal \"/error/code\"`. The name of a top-level member has no dots or slashes."),
                 _ => Ok(Some(name)),
             },
-            _ => Err("Use one quoted top-level member name, such as `refusal \"error\"`."),
+            _ => Err("Use one quoted member name or JSON Pointer, such as `refusal \"error\"` or `refusal \"/error/code\"`."),
         }
     }
+}
+
+/// RFC 6901: empty, or `/` and reference tokens in which `~` is `~0` or `~1`.
+pub fn pointer_ok(p: &str) -> bool {
+    (p.is_empty() || p.starts_with('/'))
+        && p.match_indices('~')
+            .all(|(i, _)| matches!(p.as_bytes().get(i + 1), Some(b'0' | b'1')))
 }
 
 /// The largest delay a browser timer takes, about 24.8 days.
@@ -168,6 +177,8 @@ pub enum SourceForm {
     Live,
     /// `timeout` limits one whole request (LLP 1162.002).
     Timeout,
+    /// `readonly` says that a `POST` is safe to repeat and asks for no change (LLP 1162.000 D2).
+    Readonly,
 }
 
 impl SourceForm {
@@ -179,6 +190,7 @@ impl SourceForm {
             Self::Refusal => "refusal",
             Self::Live => "live",
             Self::Timeout => "timeout",
+            Self::Readonly => "readonly",
         }
     }
 
@@ -194,6 +206,9 @@ impl SourceForm {
             Self::Live => "source get() -> string:\n  url \"https://example.com/item\"\n  live\n",
             Self::Timeout => {
                 "source get() -> string:\n  url \"https://example.com/item\"\n  timeout 20000\n"
+            }
+            Self::Readonly => {
+                "source find(text: string) -> string:\n  url \"https://example.com/find\"\n  method \"POST\"\n  body json\n  readonly\n"
             }
             Self::Paged => {
                 "source get() -> Item[]:\n  url \"https://example.com/items\"\n  next link\n"

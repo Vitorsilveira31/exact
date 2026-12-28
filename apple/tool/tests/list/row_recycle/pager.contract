@@ -1,0 +1,37 @@
+component App:
+  state current = 0
+  state target = 0
+  state loaded = 0
+  state delayed = false
+  action position(x: number, y: number):
+    let page = round(x / 360)
+    if target != page:
+      target = page
+  action commit:
+    current = target
+    if !delayed:
+      loaded = target
+  action deferLoad:
+    delayed = true
+  action refill:
+    loaded = current
+  view:
+    column:
+      text `Page ${current}`
+      scroll width=360 height=440 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scroll=position scrollend=commit:
+        row width=32760 height=440 flex-shrink=0:
+          for i in range(91) key=i:
+            column width=360 height=440 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always":
+              if i >= loaded - 1 && i <= loaded + 1:
+                list listStyle="inset-grouped" width=360 height=440:
+                  for group in range(4) key=group:
+                    section:
+                      for j in range(6) key=j:
+                        row height=48 align-items="center" gap=12:
+                          column width=28 height=28 border-radius=14 background-color=(i % 2 == 0 ? "#1477ce" : "#de6850")
+                          column flex=1:
+                            text `Meal ${group}.${j}` font-weight=600
+                            text `Day ${i}` font-size=12
+                          text `${j * 10} g`
+      button "Delay" press=deferLoad
+      button "Refill" press=refill

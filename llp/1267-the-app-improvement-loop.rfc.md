@@ -187,7 +187,7 @@ The verifier works in two parts, because measurement needs blinding and verifica
 
 Only Keep lands. Votes do not turn an inconclusive measurement into a Keep. A withdrawn or unresolved change is not landed, spending on it stops, and its record keeps what was measured; its findings stay open.
 
-A kept change goes to the merge queue with `scripts/queue submit`. The queue merges with whatever `main` then is, so Keep is provisional until steps 1 and 2 pass again on the landed commit. If they do not, the finding reopens and the change is fixed forward by the session that landed it. The round's apps are outside the hourly lane's sight, so the round re-drives the affected journeys itself after landing.
+A kept change lands as a squash-merged pull request (LLP 1172.025 B1). It merges with whatever `main` then is, so Keep is provisional until steps 1 and 2 pass again on the landed commit. If they do not, the finding reopens and the change is fixed forward by the session that landed it. The round's apps are outside the hourly lane's sight, so the round re-drives the affected journeys itself after landing.
 
 A claim that a change made building easier is not accepted from one builder's notes. It is measured by the agent benchmark's method, matched sessions on a fixed model and fixed prompts (LLP 1172 §2; LLP 1177.004), and Round 0 makes no such claim.
 

@@ -1,6 +1,7 @@
 import ImageIO
 
 extension NSAttributedString.Key {
+  static let markdownCode = NSAttributedString.Key("ExactMarkdownCode")
   // Keep the source and its line height while drawing a divider over the markers.
   static let markdownRule = NSAttributedString.Key("ExactMarkdownRule")
 }
@@ -98,6 +99,20 @@ class MacMarkdownArea: SceneTextAreaView {
     let last = content.offset(from: content.documentRange.location, to: viewport.endLocation)
     guard first >= 0, first < last, last <= storage.length else { return }
     let inset = container.lineFragmentPadding
+    storage.enumerateAttribute(.markdownCode, in: NSRange(first..<last)) { value, range, _ in
+      guard value != nil,
+        let start = content.location(content.documentRange.location, offsetBy: range.location),
+        let end = content.location(start, offsetBy: range.length - 1),
+        let top = layout.textLayoutFragment(for: start)?.layoutFragmentFrame.minY,
+        let bottom = layout.textLayoutFragment(for: end)?.layoutFragmentFrame.maxY
+      else { return }
+      let panel = NSRect(
+        x: textContainerOrigin.x + inset, y: textContainerOrigin.y + top,
+        width: container.size.width - 2 * inset, height: bottom - top)
+      guard panel.intersects(rect) else { return }
+      NSColor.labelColor.withAlphaComponent(0.07).setFill()
+      panel.fill()
+    }
     storage.enumerateAttribute(.markdownRule, in: NSRange(first..<last)) { value, range, _ in
       guard value != nil,
         let start = content.location(content.documentRange.location, offsetBy: range.location),

@@ -30,10 +30,10 @@
       }
     },
     "script": [
-      56963,
-      15669
+      58634,
+      16334
     ],
-    "reason": "A page of more than 12,500 bytes keeps the presses that a person makes while it loads: 893 raw bytes and 306 Brotli bytes. Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked."
+    "reason": "The release page replays edits to Search in order with presses on Fetch and Cancel fetch. The router keeps declared query parameters and ignores unrelated ones on incoming links."
   },
   "stack-2 release /detail/a/more": {
     "style": {
@@ -76,10 +76,10 @@
       }
     },
     "script": [
-      60664,
-      16414
+      62335,
+      17080
     ],
-    "reason": "A page of more than 12,500 bytes keeps the presses that a person makes while it loads: 893 raw bytes and 275 Brotli bytes. Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked."
+    "reason": "The release page replays edits to Search in order with presses on Fetch and Cancel fetch. The router keeps declared query parameters and ignores unrelated ones on incoming links."
   },
   "stack-0 development /detail/a/more": {
     "style": {
@@ -112,10 +112,10 @@
       }
     },
     "script": [
-      60961,
-      16627
+      62905,
+      17282
     ],
-    "reason": "Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked. The measurement excludes the development host."
+    "reason": "The measurement excludes the development host. The router keeps declared query parameters and ignores unrelated ones on incoming links."
   },
   "stack-2 development /detail/a/more": {
     "style": {
@@ -158,10 +158,10 @@
       }
     },
     "script": [
-      64506,
-      17337
+      66450,
+      18018
     ],
-    "reason": "Main grew by what these changes give people: a covered page of a split takes no room, a paste that holds only files keeps the selected text, records that an answer repeats stay in place, Back and Forward return focus, choices and scroll positions, the first typed letter arrives once, and stored list bounds are checked. The measurement excludes the development host."
+    "reason": "The measurement excludes the development host. The router keeps declared query parameters and ignores unrelated ones on incoming links."
   },
   "awaited release /detail/a/more": {
     "cold": {

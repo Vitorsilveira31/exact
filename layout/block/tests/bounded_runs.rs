@@ -23,9 +23,9 @@
 //! host's shaping; the drop of a release owner with work still queued, which frees the
 //! whole queue in one call and is read with the core's turns
 //! (`engine/core-layout/tests/bounded_runs`, `1190/bounded-turns`); a panic unwinding
-//! through a job, which is the runtime's unwinder (the tests named `unwind` read it and
-//! hold it to the same figure, the property's command skips them and the hourly unit
-//! runs them); and column cutting. The destructor of a job is in the property whoever
+//! through a job, which is the runtime's unwinder (the tests named `unwind` hold it to
+//! the same figure, and to `FRESH_UNWIND` in a fresh image; the property's command skips
+//! them and the hourly unit runs them); and column cutting. The destructor of a job is in the property whoever
 //! calls it, an unwind included.
 //!
 //! A run is read four times and judged on each undisturbed reading, since the bound is

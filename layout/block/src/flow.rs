@@ -91,7 +91,7 @@ impl Justify {
             || parent
                 .axis_sides(0)
                 .iter()
-                .any(|&i| child.margin[i] == LengthValue::Auto)
+                .any(|&i| child.margin[i].is_auto())
     }
 }
 
@@ -355,7 +355,7 @@ impl Child {
         // A replaced box fits itself: without a natural size it takes the offer.
         let shrink = float || justify.fits_content() && !s.leaf_sizing.is_replaced();
         let band = bfc && !float && !f.rects().is_empty() && s.uses_stretch(0);
-        let automatic = !orthogonal && s.size[0] == LengthValue::Auto;
+        let automatic = !orthogonal && s.size[0].is_auto();
         let stretch = automatic
             && !shrink
             && (band
@@ -488,13 +488,13 @@ impl Child {
                 }
             }
         } else if !self.float
-            && child.size[1] == LengthValue::Auto
+            && child.size[1].is_auto()
             && resolved_alignment(child, parent) == GridAlignment::Standard(AlignSelf::Stretch)
             && parent
                 .writing
                 .axis_sides(0)
                 .iter()
-                .all(|&side| child.margin[side] != LengthValue::Auto)
+                .all(|&side| !child.margin[side].is_auto())
         {
             self.space.fixed[1] = Some((width, Definite(true)));
         }
@@ -641,7 +641,7 @@ impl Child {
         let [lo_idx, hi_idx] = parent_writing.axis_sides(0);
         let lm = logical::LogicalMargins::from_physical(parent_writing, self.m);
         let [low, high, available] = self.band_offer(f, lm);
-        let auto = |i: usize| s.margin[i] == LengthValue::Auto;
+        let auto = |i: usize| s.margin[i].is_auto();
         let (start, start_auto, end_auto) = if rtl {
             (high, auto(hi_idx), auto(lo_idx))
         } else {
@@ -787,7 +787,6 @@ impl Child {
             bfc_block_offset,
             exclusions_out,
             self_collapsing,
-            proof,
             baselines,
             end_margin_strut,
             ..
@@ -985,7 +984,6 @@ impl Child {
                     super::resume::child_placed_ok(frag, style, self.m, x, inner_w, left_edge)
                 });
             }
-            f.measured &= proof != HeightProof::Unproved;
             if style.part != Some(BoxPart::RenderedLegend)
                 && parent_writing.mode == style.writing.mode
             {
@@ -1201,9 +1199,7 @@ impl Child {
                     InlineFit::FitContent(preferred) => preferred.min(offer).max(required),
                     _ => offer,
                 };
-                if matches!(self.inline_fit, InlineFit::FitContent(_))
-                    && s.size[0] == LengthValue::Auto
-                {
+                if matches!(self.inline_fit, InlineFit::FitContent(_)) && s.size[0].is_auto() {
                     if s.display.is_grid_like() {
                         self.space.auto_inline = AutoInline::FitContent;
                     }

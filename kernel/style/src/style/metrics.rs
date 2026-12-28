@@ -35,7 +35,7 @@
 pub use crate::generated::MetricValue;
 use crate::generated::{StyleCodec, StyleId};
 use crate::style::{roles, StyleValue};
-pub use exact_schema::metrics::{length_in, named, number_in, value, Column};
+pub use exact_schema::metrics::{length_in, named, number_in, value, Column, READABLE_ROW_INSET};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Default section label padding on a card with a fixed outer inset.
@@ -66,9 +66,10 @@ impl SheetMetric {
     }
 }
 
-/// Only the compiler's grouped row inset can carry a fixed card margin.
+/// Only the compiler's grouped row inset can carry a fixed card margin or follow the readable width.
 pub fn sheet(text: &str) -> Option<SheetMetric> {
     let (name, inset) = match text.strip_prefix("-exact-grouped-row-inset+") {
+        Some(_) if text == READABLE_ROW_INSET => ("-exact-grouped-row-inset", 0.),
         Some(s) => (
             "-exact-grouped-row-inset",
             exact_num::css_f64(s).filter(|n| *n >= 0.)?,
@@ -226,9 +227,11 @@ mod tests {
             ("grouped-section-top", Number(35.0), Number(10.0)),
             ("grouped-section-top-first", Number(35.33), Number(20.0)),
             ("grouped-header-weight", Number(600.0), Number(700.0)),
+            ("grouped-heading-font", Text("-exact-title3"), Text("-exact-body")),
+            ("grouped-heading-color", Text("-exact-label"), Text("-exact-label")),
             (
                 "grouped-footer-font",
-                Text("-exact-footnote"),
+                Text("-exact-list-footer"),
                 Text("-exact-subheadline"),
             ),
             (
@@ -254,7 +257,7 @@ mod tests {
         assert_eq!(card.resolve(false), crate::style::Color(0xf9f9_f9ff));
         assert_eq!(card.resolve(true), crate::style::Color(0x2727_27ff));
         assert!(matches!(card, crate::ColorValue::Platform(_)));
-        // The web shares iOS metrics except for list closing space, heading emphasis and the
+        // The web shares iOS metrics except for list spacing, heading emphasis and the
         // grouped header's font, which uses the weighted face on iOS.
         for m in METRICS {
             let emphasis = match m.name {
@@ -275,6 +278,32 @@ mod tests {
                     "{}",
                     m.name
                 );
+            } else if m.name == "grouped-heading-weight" {
+                assert_eq!(m.ios, Number(600.));
+                assert_eq!(
+                    [m.macos, m.web, m.neutral, m.material, m.terminal],
+                    [Number(700.); 5]
+                );
+            } else if m.name == "grouped-compact-section-top" {
+                assert_eq!(
+                    [m.ios, m.macos, m.web],
+                    [Number(0.), Number(10.), Number(12.)]
+                );
+            } else if m.name == "grouped-compact-padding-top" {
+                assert_eq!(m.ios, Number(6.));
+                assert_eq!(
+                    [m.macos, m.web, m.neutral, m.material, m.terminal],
+                    [Text("unset"); 5]
+                );
+            } else if m.name == "grouped-compact-list-top" {
+                assert_eq!(
+                    [m.ios, m.macos, m.web],
+                    [Number(29.), Number(0.), Number(23.)]
+                );
+            } else if m.name == "grouped-cell-min-height" {
+                assert_eq!(m.ios, Text("-exact-list-cell-height"));
+                assert_eq!(m.web, Number(52.));
+                assert_eq!(m.macos, Number(36.));
             } else if m.name == "grouped-list-bottom" {
                 assert_eq!(m.ios, Number(20.0));
                 assert_eq!(
@@ -286,6 +315,21 @@ mod tests {
                 assert_eq!(
                     [m.macos, m.web, m.neutral, m.material, m.terminal],
                     [Text("-exact-body"); 5]
+                );
+            } else if m.name == "grouped-card-corner-shape" {
+                // Only the Apple hosts have the curve of the system's cards.
+                assert_eq!([m.ios, m.macos], [Text("-exact-continuous"); 2]);
+                assert_eq!(
+                    [m.web, m.neutral, m.material, m.terminal],
+                    [Text("unset"); 4]
+                );
+            } else if m.name == "swipe-delete-color" {
+                // Android reads the web's column. Its red is pale in the dark, as Material's
+                // `error` is, and this is `onError`. The web itself draws no swipe.
+                assert_eq!([m.ios, m.macos], [Text("white"); 2]);
+                assert_eq!(
+                    [m.web, m.material],
+                    [Text("light-dark(#ffffff, #601410)"); 2]
                 );
             } else {
                 assert_eq!(m.web, m.ios, "{}", m.name);
@@ -311,6 +355,7 @@ mod tests {
                 "grouped-section-margin-inline" => Text("auto"),
                 "grouped-section-top" => Number(24.0),
                 "grouped-section-top-first" | "grouped-section-bottom" => Number(16.0),
+                "grouped-compact-list-top" => Number(12.0),
                 "header-ground" => Text("-exact-background"),
                 "header-color" => Text("-exact-label"),
                 "header-edge-width" => Number(1.0),
@@ -321,6 +366,7 @@ mod tests {
                 "header-padding-inline" => Number(16.0),
                 "header-position" => Text("sticky"),
                 "header-top" => Number(0.0),
+                "swipe-delete-color" => Text("white"),
                 _ => m.web,
             };
             assert_eq!(m.neutral, neutral, "{}", m.name);
@@ -396,9 +442,10 @@ mod tests {
             n if n.ends_with("-color") => &[TextColor],
             n if n.ends_with("-tint") => &[TintColor],
             "grouped-list-bottom" => &[PaddingBottom],
+            "grouped-compact-list-top" => &[PaddingTop],
             "grouped-section-width" => &[Width],
             "grouped-section-max-width" => &[MaxWidth],
-            "grouped-header-font" | "grouped-footer-font" => &[FontSize],
+            "grouped-header-font" | "grouped-heading-font" | "grouped-footer-font" => &[FontSize],
             n if n.ends_with("-weight") => &[FontWeight],
             n if n.ends_with("-radius") => &[BorderRadiusTopLeft],
             "grouped-edge-width" | "grouped-card-edge-width" => &[BorderWidthTop],
@@ -454,7 +501,7 @@ mod tests {
             assert_eq!(m.length, by_name, "{}", m.name);
             marked += usize::from(m.length);
         }
-        assert_eq!(marked, 59);
+        assert_eq!(marked, 64);
         // A `length` row is a length too; a `number` row is not.
         assert!(METRICS
             .iter()
@@ -515,7 +562,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             style.relative.get(StyleId::FontSize),
-            crate::style::relative::parse("-exact-footnote"),
+            crate::style::relative::parse("-exact-list-footer"),
             "a text style, which still follows the root font size"
         );
         // No row in this column: nothing is set, and it reads as `unset`.

@@ -11,6 +11,9 @@ import Foundation
 func verifyLatestDelivery() async throws {
   await verifyIdleProvider()
   await verifyFailingProvider()
+  #if os(macOS)
+    try await verifyWithoutFrames()
+  #endif
   enum Outcome { case delivered, cancelled, invalid }
   for outcome in [Outcome.delivered, .cancelled, .invalid] {
     let context = ExactModuleContext()
@@ -90,6 +93,39 @@ func verifyLatestDelivery() async throws {
     }
   }
 }
+
+#if os(macOS)
+  /// The display link of a view outside a window never fires, as in a window that nobody sees.
+  @MainActor
+  private func verifyWithoutFrames() async throws {
+    let deadline = Swift.Task {
+      try await Swift.Task.sleep(for: .seconds(30))
+      fatalError("a value waited for a display frame")
+    }
+    defer { deadline.cancel() }
+    let context = ExactModuleContext()
+    defer { context.close() }
+    let view = NSView()
+    context.displayView = view
+    let input = AsyncStream<Int>.makeStream()
+    var published: [Int] = []
+    input.continuation.yield(1)
+    _ = try await ExactLatestSamples<Int>(context).observe(
+      input.stream,
+      {
+        published.append(Int(String(decoding: $0, as: UTF8.self))!)
+        // Each value arrives while the provider stays open.
+        if published.count == 1 {
+          input.continuation.yield(2)
+        } else {
+          input.continuation.finish()
+        }
+        return true
+      }
+    ) { try JSONEncoder().encode($0) }
+    precondition(published == [1, 2])
+  }
+#endif
 
 /// The value that a frame still holds arrives before the error that ends the stream.
 @MainActor

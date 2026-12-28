@@ -89,6 +89,37 @@ fn physical_hairline_uses_the_session_grid_across_mounts_and_restyles() {
 }
 
 #[test]
+fn a_border_width_in_rem_follows_the_body_size() {
+    use literal::{value, Literal};
+    let prop = StylePropId::BORDER_WIDTH_TOP;
+    let site = StyleSite::new(
+        StyleIr::compile(&[
+            rule(StylePropId::BORDER_STYLE_TOP, StyleValue::Keyword(2)),
+            rule(prop, value(prop, Literal::Str("0.125rem")).unwrap()),
+        ])
+        .unwrap(),
+    );
+    let style = site
+        .compute(
+            &SelectorState::default(),
+            &InlineStyle::default(),
+            None,
+            named::FontColumn::default(),
+            crate::layout_seam::LayoutKind::Container,
+            BodyFont::default(),
+            &TokenWork::default(),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        style.painted_border()[0],
+        BodyFont::default().points() * 0.125
+    );
+    assert_eq!(value(prop, Literal::Str("-1rem")), None);
+}
+
+#[test]
 fn physical_hairline_numeric_grid_matches_the_kernel() {
     use exact_kernel_style::{BorderStyle, StyleProps};
     for scale in [1., 2., 3.] {

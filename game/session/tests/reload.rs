@@ -713,3 +713,39 @@ fn load_clears_stale_resume_and_probe_fork_and_adopt_staged_forwards_capabilitie
     staged.set_capabilities(caps);
     staged.adopt_staged(origin, &save1, None, true).unwrap();
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_prepared_producer_must_follow_the_request_to_record_shader_selections() {
+    use exact_game_2d::{Atlas, Sprites};
+    use exact_game_session::Renderer;
+    use exact_gpu_device::Capabilities;
+    let args = PauseArgs::default();
+    let make = |asks: bool| {
+        move |generation, lifetime| {
+            let mut renderer = Renderer::new(Capabilities::default(), generation, lifetime);
+            if asks {
+                renderer.record_selections().unwrap();
+            }
+            renderer.add(Sprites::new(Atlas::new([1, 1], [1, 1], vec![0; 4])));
+            Ok((emitting_origin(args), renderer))
+        }
+    };
+    let recording = || {
+        let mut session = Session::new(1, 0);
+        session.record_shader_selections().unwrap();
+        session
+    };
+    let mut live = recording();
+    let refused = live.make_using(make(false)).unwrap_err();
+    assert!(refused.to_string().contains("before the first producer"));
+    assert!(!live.poisoned());
+    live.make_using(make(true)).unwrap();
+    let save = live.save().unwrap();
+
+    let mut next = recording();
+    let refused = next.adopt_staged_using(make(false), &save, None, false);
+    assert!(refused.is_err() && !next.poisoned());
+    next.adopt_staged_using(make(true), &save, None, false)
+        .unwrap();
+}

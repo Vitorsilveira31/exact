@@ -47,7 +47,9 @@ fn reference(plan: &Plan, raw: &str) -> String {
             let Some(key) = decode_name(key) else {
                 return false;
             };
-            key.starts_with('_') || plan.query_params.iter().any(|q| plan.str(q.name) == key)
+            key == "_context"
+                || key.starts_with("_outlet.")
+                || plan.query_params.iter().any(|q| plan.str(q.name) == key)
         })
         .collect();
     if pairs.is_empty() {

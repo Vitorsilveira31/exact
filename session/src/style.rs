@@ -152,7 +152,7 @@ pub fn read(request: &Request, why: bool) -> Outcome {
         } else {
             selection::subject(r, client)?
         };
-        subject.check_source(&r.cwd)?;
+        subject.check_source(r, client)?;
         let trace = read_trace(r.host, client, &subject, &property)?;
         let value = trace
             .first()

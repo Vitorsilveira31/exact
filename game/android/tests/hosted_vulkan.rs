@@ -14,10 +14,11 @@ use exact_game_android::{
     VulkanSurface, SURFACE,
 };
 use exact_game_host::{Format, Refusal};
-use exact_game_mount::{Closure, FrameHost};
+use exact_game_mount::{Closure, FrameHost, Turn};
 use exact_gpu_device::SurfaceId;
 use exact_gpu_vulkan::PacedVulkanDevice;
 use hosted::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// Each game's first picture at 272 by 272 pixels: the SHA-256 of its RGBA8 bytes.
@@ -38,28 +39,48 @@ struct First {
     presents: usize,
 }
 
-/// The `taken`th picture the display took in a run of `game` whose first
-/// `skip` presents are skipped; none where no Vulkan device opens.
+/// How a run departs from a plain launch, whose kept picture is the first.
+#[derive(Clone, Copy, Default)]
+struct Launching {
+    /// The index of the kept picture among those the display took.
+    taken: usize,
+    /// How many of the first presents are skipped.
+    skip: usize,
+    /// The display gives no update during the first turn.
+    delayed: bool,
+}
+
+/// The kept picture of a run of `game`; none where no Vulkan device opens.
 fn first_picture(
     game: &Game,
     options: Options<'_>,
     format: Option<Format>,
-    taken: usize,
-    skip: usize,
+    launching: Launching,
 ) -> Option<Result<First, Refusal>> {
-    let (executor, device) = vulkan_or_skip(game.registered.name)?;
+    let display = Display::default();
+    let withheld = display.withheld.clone();
+    withheld.store(launching.delayed, Ordering::SeqCst);
+    let (executor, device) = opened_or_skip(game.registered.name, vulkan_with(display))?;
     let bundle = bundle(game);
     let (dir, saves) = saves(&format!("first-{}", game.registered.name));
     let skipping = Skipping {
         surface: VulkanSurface::default(),
-        skip,
+        skip: launching.skip,
         asked: 0,
     };
     let host = host(executor, skipping, saves, 1);
     fn first<H: FrameHost<PacedVulkanDevice, Window = Lease<()>>>(
         mut run: Run<H>,
         taken: usize,
+        withheld: &AtomicBool,
     ) -> Result<First, Refusal> {
+        if withheld.load(Ordering::SeqCst) {
+            assert!(
+                matches!(run.turn()?, Turn::Wait(_)),
+                "a frame was drawn with no update"
+            );
+            withheld.store(false, Ordering::SeqCst);
+        }
         run.until(5_000, |run| run.pictures() > taken)?;
         Ok(First {
             picture: run.picture(taken),
@@ -68,33 +89,33 @@ fn first_picture(
         })
     }
     let result = match format {
-        None => open(game, &bundle, host, device, options).and_then(|run| first(run, taken)),
+        None => open(game, &bundle, host, device, options)
+            .and_then(|run| first(run, launching.taken, &withheld)),
         Some(format) => open(game, &bundle, Stating(host, format), device, options)
-            .and_then(|run| first(run, taken)),
+            .and_then(|run| first(run, launching.taken, &withheld)),
     };
     let _ = std::fs::remove_dir_all(dir);
     Some(result)
 }
 
-/// The picture is the pinned one, in the mount's format at the view's pixels,
-/// and the readings count it: exactly `uploads` frames only uploaded before the
-/// first that drew, every frame after drew, the display took at most as many
-/// presents as frames drew, and each frame's time through its submission
-/// covers the frame's own. `taken` is the index of the kept picture taken as
-/// the first: zero but in a seed.
+/// The picture is the first the world drew and the pinned one, in the mount's
+/// format at the view's pixels, and the readings count it: exactly `uploads`
+/// frames only uploaded before the first that drew, every frame after drew, the
+/// display took at most as many presents as frames drew, and each frame's time
+/// through its submission covers the frame's own.
 fn check_first_picture(
     game: &Game,
     pinned: &str,
     uploads: usize,
     options: Options<'_>,
     format: Option<Format>,
-    (taken, skip): (usize, usize),
+    launching: Launching,
 ) -> Option<Result<(), String>> {
     let First {
         picture,
         readings,
         presents,
-    } = match first_picture(game, options, format, taken, skip)? {
+    } = match first_picture(game, options, format, launching)? {
         Ok(found) => found,
         Err(Refusal(why)) => return Some(Err(why)),
     };
@@ -107,6 +128,9 @@ fn check_first_picture(
                 "the picture is {}x{}",
                 picture.width, picture.height
             ));
+        }
+        if picture.drawn != 1 {
+            return Err(format!("picture {} was taken for the first", picture.drawn));
         }
         if picture.digest != pinned {
             return Err(format!("the picture's digest is {}", picture.digest));
@@ -139,7 +163,7 @@ fn drifts_first_picture_through_the_android_host_is_its_pin() {
         DRIFT_UPLOADS,
         Options::default(),
         None,
-        (0, 0),
+        Launching::default(),
     ) {
         result.unwrap();
     }
@@ -155,7 +179,7 @@ fn grey_boxs_first_picture_through_the_android_host_is_its_pin() {
         GREYBOX_UPLOADS,
         Options::default(),
         None,
-        (0, 0),
+        Launching::default(),
     ) {
         result.unwrap();
     }
@@ -171,7 +195,7 @@ fn seeded_a_host_stating_bgra_instead_of_the_android_format_is_refused() {
         DRIFT_UPLOADS,
         Options::default(),
         format,
-        (0, 0),
+        Launching::default(),
     ) else {
         return;
     };
@@ -192,29 +216,62 @@ fn seeded_a_later_drift_picture_taken_for_the_first_is_refused() {
         DRIFT_UPLOADS,
         options,
         None,
-        (2, 0),
+        Launching {
+            taken: 2,
+            ..Launching::default()
+        },
     ) else {
         return;
     };
-    assert!(result.unwrap_err().contains("digest"));
+    let why = result.unwrap_err();
+    assert!(
+        why.contains("picture 3 was taken"),
+        "refused for another reason: {why}"
+    );
 }
 
+#[test]
+fn a_first_picture_the_display_delays_is_waited_for() {
+    let _one = one_at_a_time();
+    let launching = Launching {
+        delayed: true,
+        ..Launching::default()
+    };
+    if let Some(result) = check_first_picture(
+        &drift(),
+        DRIFT_PICTURE,
+        DRIFT_UPLOADS,
+        Options::default(),
+        None,
+        launching,
+    ) {
+        result.unwrap();
+    }
+}
+
+/// Grey box rests, so the picture after the skipped one has the pinned bytes.
 #[test]
 fn seeded_a_skipped_first_present_is_not_taken_for_the_first_picture() {
     let _one = one_at_a_time();
     let options = Options::default();
     let Some(result) = check_first_picture(
-        &drift(),
-        DRIFT_PICTURE,
-        DRIFT_UPLOADS,
+        &greybox(),
+        GREYBOX_PICTURE,
+        GREYBOX_UPLOADS,
         options,
         None,
-        (0, 1),
+        Launching {
+            skip: 1,
+            ..Launching::default()
+        },
     ) else {
         return;
     };
     let why = result.unwrap_err();
-    assert!(why.contains("digest"), "refused for another reason: {why}");
+    assert!(
+        why.contains("picture 2 was taken"),
+        "refused for another reason: {why}"
+    );
 }
 
 #[test]
@@ -230,7 +287,7 @@ fn seeded_another_grey_box_is_refused_by_its_pin() {
         GREYBOX_UPLOADS,
         options,
         None,
-        (0, 0),
+        Launching::default(),
     ) else {
         return;
     };

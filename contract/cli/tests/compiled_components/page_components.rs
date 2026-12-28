@@ -100,8 +100,40 @@ fn a_copied_page_component_reads_the_router_and_not_a_name_of_its_holder() {
     let handed = card("(nav: Router)", "      text top(nav).name\n      Badge()\n");
     assert_like_inline(&page("Card(nav=nav) key=k", &handed));
     let own = card("(nav: string)", "      text nav\n      Badge()\n");
-    let refused = contract::compile(&page("Card(nav=\"mine\") key=k", &own)).unwrap_err();
-    assert_eq!(refused.id, "lower-component-key", "{refused}");
+    assert_like_inline(&page("Card(nav=\"mine\") key=k", &own));
+}
+
+/// `Card` calls the stack before the last page `nav`. `Badge` reads the page's own router.
+#[test]
+fn a_copied_page_component_reads_the_router_apart_from_another_one() {
+    let card = "component Card(r: Router)\n  derive nav = back(r)\n  view\n    column\n      text `${top(nav).name} ${stack(nav).length}`\n      Badge()\n";
+    for rows in [
+        "      text `${top(nav).name} ${stack(nav).length} ${id}`\n",
+        "      column\n        for e in stack(nav) key=e.id\n          text `${e.name} ${top(nav).name}`\n",
+    ] {
+        let badge = format!(
+            "component Badge(id: string = \"none\")\n  view\n    scroll max-height=400\n{rows}"
+        );
+        assert_like_inline(&page("Card(r=nav) key=k", &format!("{card}{badge}")));
+    }
+}
+
+/// The label is built in `Card`, which can give the router's name to another value. The second
+/// call of `Badge` keeps it out of `Card`'s body.
+#[test]
+fn a_merged_label_reads_the_router_of_a_page_component_that_is_called_twice() {
+    let badge = "component Badge(id: string = \"none\")\n  derive where = top(nav).name\n  view\n    column\n      text `${where} ${stack(nav).length} ${id}`\n";
+    for (props, call) in [
+        ("", "Card() key=k"),
+        ("(nav: string)", "Card(nav=\"mine\") key=k"),
+    ] {
+        let card = format!("component Card{props}\n  view\n    column a11y-merge=true\n      Badge()\n      Badge(id=\"b\")\n");
+        let calls = format!("{call}\n      Badge()");
+        assert_like_inline(&page(&calls, &format!("{card}{badge}")));
+    }
+    // The label at the root reads the same router.
+    let calls = "Badge() key=k\n      column a11y-merge=true\n        Badge()";
+    assert_like_inline(&page(calls, badge));
 }
 
 /// The root of `Badge` is another component, which then also stands under a key.

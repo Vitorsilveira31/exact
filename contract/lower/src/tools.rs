@@ -17,22 +17,13 @@ use contract_syntax::tool::{Consequence, Tool};
 use contract_syntax::{Component, File, Span, Stmt};
 use contract_types::Ty;
 
-/// The commands a call's commit does not run: each moves the person's view
-/// (LLP 1111 D4a; the runner's `modules/calls.rs` skips them).
-pub const SKIPPED: &[&str] = &[
-    "focus",
-    "blur",
-    "scrollIntoView",
-    "selectText",
-    "setSelectionRange",
-    "fastSeek",
-    "load",
-    "haptic",
-];
+pub use exact_plan::TOOL_SKIPS as SKIPPED;
 /// The commands it runs as a press would.
 pub const RUN: &[&str] = &[
+    contract_syntax::inline::forget::FORGET,
     "postMessage",
     "sendGameMessage",
+    "motion",
     "stopSounds",
     "setSounds",
     "preventDefault",

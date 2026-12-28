@@ -727,7 +727,10 @@ component BottomToolbar:
         button "Press" press=countTap testId="nav-toolbar-press"
 
 type BarTraits = { verticalBarEdge: string? }
-type BarGeometry = { chrome: BarTraits? }
+type BarObservation = { bar: Insets? }
+type BarGeometry = { chrome: BarTraits?, observations: BarObservation? }
+
+fn railSide(bar: Insets) -> string = bar.left > 0 ? "left" : bar.right > 0 ? "right" : "none"
 
 component VerticalBar:
   props:
@@ -743,8 +746,7 @@ component VerticalBar:
   resource root = exactGeometry("vertical-bar-root") as shape BarGeometry
   resource first = exactGeometry("vertical-bar-first") as shape FirstRow
   derive edge = match root.chrome { case some(c) => match c.verticalBarEdge { case some(e) => e, case none => "unavailable" }, case none => "unavailable" }
-  derive band = values(insets(entries(chain).at(0)))
-  derive side = band.right > band.left ? "trailing" : band.left > band.right ? "leading" : "unspecified"
+  derive rail = match root.observations { case some(o) => o.bar, case none => none }
   derive behavior = disabled ? "disabled" : "automatic"
   view:
     column navigationKey=routeKey navigationScroll="vertical-bar-scroll" hatch="navigation-bar" data-vertical-bar=behavior data-vertical-bar-compression=compression id="vertical-bar-root" testId="vertical-bar-root" class=NavigationSurface:
@@ -753,7 +755,7 @@ component VerticalBar:
         button "Compression" press=cycle testId="vertical-bar-compress"
       scroll id="vertical-bar-scroll" testId="vertical-bar-scroll" flex=1 min-height=0:
         column id="vertical-bar-first" testId="vertical-bar-first" padding=16 gap=12:
-          text "Switch bar layouts and check which edge UIKit reserves. Tap Compression to change which items get priority." testId="vertical-bar-intro"
+          text "Switch bar layouts and compare the content edges with the controller. UIKit can prefer an edge even when the tab rail is hidden." testId="vertical-bar-intro"
           button press=toggle buttonStyle="filled" aria-pressed=disabled align-self="flex-start" testId="vertical-bar-toggle":
             text (disabled ? "Allow the vertical bar" : "Disable the vertical bar")
           row gap=8:
@@ -763,11 +765,11 @@ component VerticalBar:
             text "Compression" flex=1
             text compression testId="vertical-bar-compression"
           row gap=8:
-            text "Controller edge" flex=1
+            text "Preferred edge" flex=1
             text edge testId="vertical-bar-edge"
           row gap=8:
-            text "Content clears that edge" flex=1
-            text (edge == "unavailable" || edge == side ? "holds" : "differs") testId="vertical-bar-side-verdict"
+            text "Tab rail" flex=1
+            text (match rail { case some(bar) => railSide(bar), case none => "unavailable" }) testId="vertical-bar-rail"
           NavigationReadings(name="vertical-bar", chain=chain, port=port, first=first)
 
 component Strip:
@@ -922,7 +924,7 @@ component FittedPanes:
   derive bottom = insets(entries(lower).at(0))
   derive top = insets(entries(upper).at(0))
   view:
-    column navigationKey=routeKey testId="panes-page" class=NavigationSurface:
+    column navigationKey=routeKey navigationScroll=(native ? "" : "panes-top") testId="panes-page" class=NavigationSurface:
       header testId="panes-header":
         text "Fitted panes" role="heading" aria-level=2
       column hatch="arranged-panes" data-pane-layout=(native ? "vertical-fit" : "css") testId="panes-arrangement" flex=1 min-height=0:

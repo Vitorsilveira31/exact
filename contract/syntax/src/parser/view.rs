@@ -443,6 +443,12 @@ impl Parser<'_> {
                     continue;
                 }
                 self.attr_line(&mut positional, &mut attrs, true, Some((word, span)))?;
+                if self.at_punct(":") {
+                    return self.err(
+                        "syntax-expected-newline",
+                        format!("expected end of line, found `:`; {ATTRIBUTE_LINES}"),
+                    );
+                }
                 self.newline()?;
             }
         }

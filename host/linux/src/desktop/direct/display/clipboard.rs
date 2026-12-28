@@ -130,8 +130,8 @@ impl Clipboard {
         }
         let symbol = map.translate(code).symbol;
         if host.editor.is_none() && matches!(symbol, 67 | 99) {
-            if let Some(text) = host.selected_text() {
-                self.copy(text, serial, handle);
+            if let Some(text) = host.copy_selection() {
+                self.copy(&text, serial, handle);
                 return true;
             }
         }

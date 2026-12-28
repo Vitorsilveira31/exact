@@ -667,6 +667,40 @@ final class Observe: XCTestCase {
     }
   }
 
+  @MainActor
+  func testGripLiftsTheSelectedRows() {
+    continueAfterFailure = false
+    let app = XCUIApplication(bundleIdentifier: "org.exact.skeleton.lift-selection-core.release")
+    app.launch()
+    defer { app.terminate() }
+    let drop = app.staticTexts["drop"]
+    let order = app.staticTexts["order"]
+    settle("The rows should start in order") { drop.label == "0: Ready" }
+    func drag(_ row: String, to other: String, by dy: CGFloat) {
+      let grip = app.descendants(matching: .any)["grip-\(row)"].firstMatch
+      let end = app.descendants(matching: .any)["grip-\(other)"].firstMatch
+      let center = CGVector(dx: 0.5, dy: 0.5)
+      grip.coordinate(withNormalizedOffset: center).press(
+        forDuration: 0.1,
+        thenDragTo: end.coordinate(withNormalizedOffset: center).withOffset(
+          CGVector(dx: 0, dy: dy)),
+        withVelocity: 300, thenHoldForDuration: 1)
+    }
+    // `T` is below the window.
+    drag("B", to: "A", by: 0)
+    settle("One drop should move the three selected rows") {
+      drop.label == "1: B D T to A in rows" && order.label.hasPrefix("B D T A C E F")
+    }
+    drag("C", to: "D", by: 0)
+    settle("A row that is not selected should move alone") {
+      drop.label.hasPrefix("2: C to ") && order.label.contains("A E F")
+    }
+    drag("D", to: "E", by: 20)
+    settle("The held row should keep its place among the selected ones") {
+      drop.label.hasPrefix("3: B D T to ") && order.label.contains("B D T")
+    }
+  }
+
   func testDevelopment() { driveGestures("development") }
   func testRelease() { driveGestures("release") }
 }

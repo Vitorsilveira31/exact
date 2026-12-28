@@ -619,6 +619,55 @@ fn an_edit_that_reaches_an_items_minimum_moves_its_neighbours() {
     }
 }
 
+/// As above, where the items are texts.
+#[test]
+fn a_text_that_reaches_its_minimum_moves_its_neighbours() {
+    use super::widths::{row, text};
+    let word = |width| Some(std::rc::Rc::new(Word([width, 16.])) as std::rc::Rc<dyn MeasureLeaf>);
+    let run = |widths: &[f32]| {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(None, row(|s| s.size[0] = LengthValue::Px(100.)));
+        for (words, shrink) in [(4, 0.4), (1, 1.)] {
+            text(&mut tree, root, words, |s| {
+                s.align_self = AlignSelf::FlexStart;
+                s.flex_shrink = shrink;
+                s.min_size[0] = LengthValue::Auto;
+            });
+        }
+        let held = row(|s| {
+            s.display = Display::Block;
+            s.leaf_sizing = LeafSizing::BlockText;
+            s.align_self = AlignSelf::FlexStart;
+            s.flex_shrink = 1.;
+            s.min_size[0] = LengthValue::Px(120.);
+        });
+        let held = tree.insert(Some(root), held);
+        tree.set_measured_leaf(held, tree.epoch(held), word(widths[0]))
+            .unwrap();
+        let mut registry =
+            SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+        exact_layout_flex::register_flex(&mut registry);
+        registry.register_measured_leaves();
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        for (turn, &width) in widths.iter().enumerate() {
+            job.begin_txn();
+            if turn > 0 {
+                job.txn_set_leaf(held, word(width));
+            }
+            flush(&mut job, root, true);
+        }
+        let mut shapes = vec![];
+        published(&job, job.accepted_fragment(root).unwrap(), &mut shapes);
+        shapes
+    };
+    assert_ne!(run(&[80.])[0], run(&[120.])[0]);
+    for (before, after) in [(80., 120.), (120., 80.)] {
+        for turns in [&[before, after][..], &[before, 130., before, after]] {
+            assert_eq!(run(turns), run(&[after]), "{turns:?}");
+        }
+    }
+}
+
 /// Lays out and settles `tree`, gives `leaf` its new style and lays out again: that turn's
 /// result and its charges.
 fn edited(
@@ -673,6 +722,37 @@ fn sized(height: f32) -> BoxStyle {
     }
 }
 
+/// A column measures a row and then lays it out at a height, so the row offers its items no height
+/// and then that one. An edit lays out an item once for both, although a percentage height below it
+/// makes the item count as a reader of heights.
+#[test]
+fn an_edit_lays_out_an_item_of_a_measured_row_once() {
+    let (mut tree, root) = flat(column(), &[]);
+    let boxed = |width, height| BoxStyle {
+        size: [width, height],
+        ..column()
+    };
+    let (auto, px) = (LengthValue::Auto, LengthValue::Px);
+    let around = tree.insert(Some(root), boxed(px(200.), px(200.)));
+    let row = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        min_size: [auto, px(120.)],
+        ..container()
+    };
+    let row = tree.insert(Some(around), row);
+    let rest = BoxStyle {
+        flex_grow: 1.,
+        ..boxed(auto, auto)
+    };
+    tree.insert(Some(around), rest);
+    let item = tree.insert(Some(row), boxed(px(100.), auto));
+    tree.insert(Some(item), boxed(auto, LengthValue::Percent(0.5)));
+    let leaf = tree.insert(Some(item), boxed(px(20.), px(20.)));
+    let (out, _) = edited(tree, root, (leaf, boxed(px(30.), px(20.))));
+    assert_eq!((out.nodes_revalidated, out.full_roots), (1, 0));
+    assert_eq!(out.child_questions, 1);
+}
+
 /// How many boxes below the root an edit lays out alone. The leaf is in `depth` boxes like
 /// `between`, those in the box `keeps` with others `beside` them, and that one in a block.
 fn laid_out_alone(keeps: BoxStyle, beside: &[BoxStyle], between: BoxStyle, depth: u32) -> u32 {
@@ -686,6 +766,254 @@ fn laid_out_alone(keeps: BoxStyle, beside: &[BoxStyle], between: BoxStyle, depth
     let leaf = tree.insert(Some(within), sized(20.));
     let (out, _) = edited(tree, root, (leaf, sized(30.)));
     out.nodes_revalidated - out.full_roots
+}
+
+/// Lays out `tree`, gives boxes new styles in each turn after it and lays out again, by the
+/// fast path. Returns the boxes the last turn placed alone, the questions its boxes asked and the layout.
+fn edited_in_turns(
+    tree: SimpleTree,
+    root: NodeKey,
+    turns: &[&[(NodeKey, BoxStyle)]],
+) -> (Vec<NodeKey>, u32, Vec<Shape>) {
+    let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
+    registry.flex = flex_factory;
+    registry.register_measured_leaves();
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    flush(&mut job, root, true);
+    let mut last = (vec![], 0);
+    for edits in turns {
+        job.begin_txn();
+        for (node, style) in *edits {
+            job.txn_set_style(*node, style.clone());
+        }
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let out = slices
+            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
+            .unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let stops = out.receipts.iter().map(|r| r.0).collect();
+        last = (stops, out.child_questions);
+    }
+    let mut shapes = vec![];
+    published(&job, job.accepted_fragment(root).unwrap(), &mut shapes);
+    (last.0, last.1, shapes)
+}
+
+/// A row records the content width of a container it read that alone of, also where no
+/// keyword asks for it: an edit that keeps the width is laid out below the row, and another
+/// one reaches it.
+#[test]
+fn an_edit_stops_in_a_row_item_that_is_as_wide_as_its_content() {
+    let boxed = |width: f32, height: f32| BoxStyle {
+        size: [width, height].map(LengthValue::Px),
+        ..container()
+    };
+    let rigid = |style| BoxStyle {
+        flex_shrink: 0.,
+        ..style
+    };
+    // Its maximum has the row read its content width without a layout.
+    let item = |most: f32| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        max_size: [LengthValue::Px(most), LengthValue::Auto],
+        align_items: AlignItems::FlexStart,
+        ..rigid(column())
+    };
+    let build = |most, leaf: BoxStyle| {
+        let (mut tree, root) = flat(column(), &[]);
+        let row = BoxStyle {
+            align_items: AlignItems::FlexStart,
+            ..boxed(300., 100.)
+        };
+        let row = tree.insert(Some(root), row);
+        let held = tree.insert(Some(row), item(most));
+        tree.insert(Some(held), boxed(60., 10.));
+        let leaf = tree.insert(Some(held), leaf);
+        tree.insert(Some(row), rigid(boxed(20., 20.)));
+        (tree, root, [row, held, leaf])
+    };
+    // The item is 60 px wide until the leaf is wider.
+    for (after, stops_at) in [(50., "item"), (90., "row")] {
+        let after = boxed(after, 20.);
+        let (tree, root, [row, held, leaf]) = build(200., boxed(40., 20.));
+        // The fast path lays out and records the item in the first turn.
+        let turns = [&[(held, item(210.))][..], &[(leaf, after.clone())]];
+        let (stops, _, layout) = edited_in_turns(tree, root, &turns);
+        let (tree, root, _) = build(210., after);
+        let fresh = turn(tree, root, general_flex_factory, false);
+        assert_eq!(layout, shapes(&fresh), "{stops_at}");
+        let stop = if stops_at == "item" { held } else { row };
+        assert_eq!(stops, [stop], "{stops_at}");
+    }
+}
+
+/// Where a container only had to allow the width it was given, an edit in it stops there while
+/// it does, and goes on once it does not: a growing item whose automatic minimum fits, and a
+/// column's item held to the width of the column.
+#[test]
+fn an_edit_stops_in_a_container_that_still_allows_its_width() {
+    let boxed = |width: f32, height: f32| BoxStyle {
+        size: [width, height].map(LengthValue::Px),
+        flex_shrink: 0.,
+        ..container()
+    };
+    let auto = |style| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        ..style
+    };
+    let grown = |padding| BoxStyle {
+        flex_grow: 1.,
+        flex_basis: LengthValue::Px(0.),
+        padding: [LengthValue::Px(padding); 4],
+        ..auto(column())
+    };
+    let fitted = |padding| BoxStyle {
+        padding: [LengthValue::Px(padding); 4],
+        ..auto(column())
+    };
+    let row = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..boxed(150., 200.)
+    };
+    let narrow = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..BoxStyle {
+            size: [150., 200.].map(LengthValue::Px),
+            ..column()
+        }
+    };
+    type Held<'a> = &'a dyn Fn(f32) -> BoxStyle;
+    let build = |around: &BoxStyle, held: BoxStyle, leaf: BoxStyle| {
+        let (mut tree, root) = flat(column(), &[]);
+        let around = tree.insert(Some(root), around.clone());
+        let held = tree.insert(Some(around), held);
+        // The line can break between the boxes: they are 110 px wide at least and 170 at most.
+        let line = BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            ..auto(container())
+        };
+        let line = tree.insert(Some(held), line);
+        tree.insert(Some(line), boxed(110., 10.));
+        tree.insert(Some(line), boxed(60., 10.));
+        // The leaf is clipped, so where it is too wide only the widths of the item show it.
+        let clip = BoxStyle {
+            overflow: [Overflow::Hidden; 2],
+            ..auto(container())
+        };
+        let clip = tree.insert(Some(held), clip);
+        let leaf = tree.insert(Some(clip), leaf);
+        tree.insert(Some(around), boxed(20., 20.));
+        (tree, root, [held, leaf])
+    };
+    for (around, held) in [(&row, &grown as Held), (&narrow, &fitted as Held)] {
+        for (width, stops_inside) in [(70., true), (120., true), (190., false)] {
+            let after = boxed(width, 20.);
+            let (tree, root, [item, leaf]) = build(around, held(1.), boxed(60., 20.));
+            // The fast path lays out and records the item in the first turn.
+            let turns = [&[(item, held(2.))][..], &[(leaf, after.clone())]];
+            let (stops, _, layout) = edited_in_turns(tree, root, &turns);
+            let (tree, root, _) = build(around, held(2.), after);
+            let fresh = turn(tree, root, general_flex_factory, false);
+            assert_eq!(layout, shapes(&fresh), "{width}");
+            assert_eq!(stops == [item], stops_inside, "{width} {stops:?}");
+        }
+    }
+}
+
+/// A box whose widths were read without records of the boxes inside is asked for them again by
+/// the fast path, and a parent laid out in the same turn does not take them for recorded.
+#[test]
+fn widths_asked_again_alone_are_not_taken_for_recorded() {
+    let sized = |width: f32, height: f32| BoxStyle {
+        size: [width, height].map(LengthValue::Px),
+        flex_shrink: 0.,
+        ..container()
+    };
+    let around = |padding| BoxStyle {
+        size: [300., 200.].map(LengthValue::Px),
+        padding: [LengthValue::Px(padding); 4],
+        align_items: AlignItems::Center,
+        ..column()
+    };
+    let held = |padding| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        padding: [LengthValue::Px(padding); 4],
+        ..column()
+    };
+    // Only the width of the item shows how wide the leaf in it is.
+    let clip = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        overflow: [Overflow::Hidden; 2],
+        ..container()
+    };
+    // The fast path has no record of the content height that this grows from. Once an edit in
+    // it was placed alone, the general solver lays out the parent.
+    let beside = BoxStyle {
+        size: [LengthValue::Auto; 2],
+        flex_grow: 1.,
+        ..column()
+    };
+    let build = |outer: BoxStyle, wide: f32, high: f32| {
+        let (mut tree, root) = flat(column(), &[]);
+        let outer = tree.insert(Some(root), outer);
+        let beside = tree.insert(Some(outer), beside.clone());
+        let high = tree.insert(Some(beside), sized(10., high));
+        let inner = tree.insert(Some(outer), held(1.));
+        let clip = tree.insert(Some(inner), clip.clone());
+        let leaf = tree.insert(Some(clip), sized(wide, 20.));
+        (tree, root, [outer, high, leaf])
+    };
+    let (tree, root, [outer, high, leaf]) = build(around(1.), 60., 10.);
+    let turns = [
+        &[(outer, around(2.))][..],
+        &[(high, sized(10., 15.))],
+        &[(leaf, sized(80., 20.))],
+        &[(leaf, sized(100., 20.))],
+        &[(leaf, sized(120., 20.))],
+    ];
+    let (_, _, layout) = edited_in_turns(tree, root, &turns);
+    let (tree, root, _) = build(around(2.), 120., 15.);
+    let fresh = turn(tree, root, general_flex_factory, false);
+    assert_eq!(layout, shapes(&fresh));
+}
+
+/// The fast path answers for the widths of a box asked again alone: they put no question to the
+/// boxes in it.
+#[test]
+fn the_fast_path_answers_for_widths_asked_again_alone() {
+    let sized = |width: f32| BoxStyle {
+        size: [LengthValue::Px(width), LengthValue::Px(10.)],
+        flex_shrink: 0.,
+        ..container()
+    };
+    let held = |padding| BoxStyle {
+        size: [LengthValue::Auto; 2],
+        flex_grow: 1.,
+        flex_basis: LengthValue::Px(0.),
+        padding: [LengthValue::Px(padding); 4],
+        ..container()
+    };
+    let questions = |boxes: usize| {
+        let (mut tree, root) = flat(sized(900.), &[]);
+        let item = tree.insert(Some(root), held(1.));
+        let leaves: Vec<_> = (0..boxes)
+            .map(|_| {
+                let auto = BoxStyle {
+                    size: [LengthValue::Auto; 2],
+                    ..container()
+                };
+                let around = tree.insert(Some(item), auto);
+                tree.insert(Some(around), sized(5.))
+            })
+            .collect();
+        let turns = [&[(item, held(2.))][..], &[(leaves[0], sized(6.))]];
+        edited_in_turns(tree, root, &turns).1
+    };
+    // The layout of the item asks one for each box in it. The widths would ask as many.
+    assert_eq!([10, 40].map(questions), [11, 41]);
 }
 
 fn column() -> BoxStyle {
@@ -887,6 +1215,8 @@ fn saved_rows_whose_layout_is_replaced_are_not_read() {
 /// resize after it replaces them, and the next ones reuse what the last one laid out.
 #[test]
 fn an_edit_makes_no_resize_after_the_next_dearer() {
+    // More than a question brings up to date, as each counts for sixteen.
+    const COLUMNS: usize = RENEWED_CHILDREN / 16;
     let wide = |width| BoxStyle {
         size: [LengthValue::Px(width), LengthValue::Auto],
         flex_shrink: 0.,
@@ -895,8 +1225,7 @@ fn an_edit_makes_no_resize_after_the_next_dearer() {
     let asked = |edited: bool| {
         let (mut tree, root) = flat(wide(500.), &[]);
         let list = tree.insert(Some(root), wide(300.));
-        // Their earlier layouts together are more than a question brings up to date.
-        let edits = [(); 40].map(|()| {
+        let edits = [(); COLUMNS].map(|()| {
             let column = tree.insert(Some(list), wide(100.));
             let row = [(); 14].map(|()| tree.insert(Some(column), sized(20.)))[7];
             tree.insert(Some(row), sized(5.))
@@ -924,7 +1253,7 @@ fn an_edit_makes_no_resize_after_the_next_dearer() {
         [470., 460., 470., 450.].map(|width| turn(root, wide(width)))
     };
     let (edited, plain) = (asked(true), asked(false));
-    assert!(edited[0] >= 40, "{plain:?} {edited:?}");
+    assert!(edited[0] as usize >= COLUMNS, "{plain:?} {edited:?}");
     assert_eq!(edited[1..], plain[1..]);
 }
 

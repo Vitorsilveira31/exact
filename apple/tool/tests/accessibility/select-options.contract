@@ -1,0 +1,13 @@
+component App:
+  state deck = "a"
+  state locked = false
+  action pick(value: string):
+    deck = value
+    locked = true
+  view:
+    column gap=16 padding=50:
+      select value=deck change=pick aria-label="Deck":
+        option "Current" value="a"
+        option "Arc." value="deck-42" aria-label="Archived"
+        option "Closed" value="b" inert=locked
+      text `Deck ${deck}`

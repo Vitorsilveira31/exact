@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
 
@@ -16,6 +16,7 @@ use std::{
 pub(super) struct Stage {
     pub files: BTreeMap<String, Vec<u8>>,
     pub packages: Vec<String>,
+    originals: BTreeMap<String, PathBuf>,
     /// The providers that the program loads.
     pub libraries: Vec<Library>,
 }
@@ -31,15 +32,20 @@ impl Stage {
     ) -> Result<(), String> {
         let id = &schema.package_id;
         syn::parse_file(&api).map_err(|e| format!("{id} cannot generate its bindings: {e}"))?;
-        let dir = root.join("modules").join(local::slug(id)?);
-        let source = fs::read(dir.join(target.as_str()).join("lib.rs"));
-        let source = source.map_err(|e| format!("{id}: {e}"))?;
+        let path = Path::new("modules")
+            .join(local::slug(id)?)
+            .join(target.as_str())
+            .join("lib.rs");
+        let source = fs::read(root.join(&path)).map_err(|e| format!("{id}: {e}"))?;
         let files = [
             ("implementation.rs", source),
             ("api.rs", api.into_bytes()),
             ("mod.rs", package.as_bytes().to_vec()),
         ];
-        self.place(schema, files.into())
+        let name = self.place(schema, files.into())?;
+        self.originals
+            .insert(format!("src/{name}/implementation.rs"), path);
+        Ok(())
     }
 
     /// Have the program load the provider in `rust/`, where `host` is the path of `Package`. False
@@ -54,10 +60,14 @@ impl Stage {
         let Some(library) = Library::select(schema, target, digest)? else {
             return Ok(false);
         };
+        let window = match target {
+            Target::Windows => format!("Some({host}::window)"),
+            _ => "None".into(),
+        };
         let package = format!(
             r#"use {host}::Package;
 pub fn package() -> Result<Package, String> {{
-    Package::library(include_bytes!("schema.json"), {:?}, {})
+    Package::library(include_bytes!("schema.json"), {:?}, {}, {window})
 }}
 "#,
             library.file(),
@@ -72,15 +82,15 @@ pub fn package() -> Result<Package, String> {{
         &mut self,
         schema: &ModuleSchema,
         mut files: Vec<(&str, Vec<u8>)>,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         let schema = serde_json::to_vec(schema).map_err(|e| e.to_string())?;
         files.push(("schema.json", schema));
         let name = format!("provider{}", self.packages.len());
         for (file, bytes) in files {
             self.files.insert(format!("src/{name}/{file}"), bytes);
         }
-        self.packages.push(name);
-        Ok(())
+        self.packages.push(name.clone());
+        Ok(name)
     }
 
     pub fn identity(&self, protocol: &str) -> [u8; 32] {
@@ -91,6 +101,13 @@ pub fn package() -> Result<Package, String> {{
             digest.update(Sha256::digest(data));
         }
         digest.finalize().into()
+    }
+
+    fn failure(&self, stdout: &str, stderr: &str) -> String {
+        local::rust::build::compiler_errors(stdout, |name| {
+            self.originals.get(&name.replace('\\', "/")).cloned()
+        })
+        .unwrap_or_else(|| stderr.to_owned())
     }
 
     fn verify_inputs(&self, file: &Path) -> Result<(), String> {
@@ -179,7 +196,8 @@ impl Sdk<'_> {
                 .arg(format!("source.vendored.directory={path}"));
         }
         cargo
-            .args(["rustc", "--offline", "--target-dir"])
+            .args(["rustc", "--offline", "--message-format=json"])
+            .arg("--target-dir")
             .arg(&target);
         if release {
             cargo.arg("--release");
@@ -192,7 +210,10 @@ impl Sdk<'_> {
         if !result.status.success() {
             return Err(format!(
                 "{host} module compilation failed: {}",
-                String::from_utf8_lossy(&result.stderr)
+                stage.failure(
+                    &String::from_utf8_lossy(&result.stdout),
+                    &String::from_utf8_lossy(&result.stderr)
+                )
             ));
         }
         stage.verify_inputs(&cwd.join("inputs.d"))?;

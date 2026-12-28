@@ -1,7 +1,12 @@
 use keep, count, wait, fail, Note from "local/my-notes"
 use now, after, Reading from "local/clock"
+use messages, recent, newest, sent, go, Message, Sent from "local/feed"
 component App:
   resource counted = count() as shape number
+  resource message = messages(count=3, how="stay") as shape Message
+  resource few = recent(count=3, how="stay") as shape number
+  resource newestValue = newest(count=3, how="stay") as shape number
+  resource total = sent() as shape Sent
   mutation kept as shape Note
   mutation failed as shape number
   mutation time as shape number
@@ -9,6 +14,7 @@ component App:
   action save:
     send kept = keep(title="Heron", size=2, pinned=true)
     wait()
+    go()
     send failed = fail(how="panic")
     send time = now()
     send later = after(last=Reading(zone="UTC", at=21, exact=true))

@@ -1,0 +1,16 @@
+check = """cargo test -p exact-sdui-server --test artifact_network -- --ignored --exact \
+    seeded_a_document_in_the_ios_sheet_reaches_no_network"""
+
+exclusive = ["simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-sdui-server"
+
+paths = ["apple/tool/simulator-pin.json", "apple/vectors/swift", "host/macos/tests/NetworkRoads.swift", "sdui/apple", "sdui/include", "sdui/server/src/demo.rs", "sdui/server/tests/artifact_network.rs"]
+
+requires = ["xcrun --find simctl"]
+
+reason = "A document in the iOS artifact sheet reaches no server on this machine. Without each part of the jail it does."

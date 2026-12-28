@@ -27,11 +27,15 @@ pub fn swift_module_cache(out: &Path) -> PathBuf {
 pub fn stage(out: &Path) -> Result<tempfile::TempDir, String> {
     let name = ".simulator-staging";
     let path = out.join(name);
-    tempfile::Builder::new()
-        .prefix(name)
-        .rand_bytes(0)
-        .tempdir_in(out)
-        .map_err(|e| format!("stage {}: {e}", path.display()))
+    // Under the lock, only a build that was stopped can have left it.
+    match fs::remove_dir_all(&path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => tempfile::Builder::new()
+            .prefix(name)
+            .rand_bytes(0)
+            .tempdir_in(out),
+    }
+    .map_err(|e| format!("stage {}: {e}", path.display()))
 }
 
 // Swift drops the graph when a source or link argument moves. Give the driver

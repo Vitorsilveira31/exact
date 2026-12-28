@@ -871,6 +871,7 @@ fn close_request(app: &Path) -> exact_op::Request {
         verb: "close",
         host: None,
         target: None,
+        more: vec![],
         flags: Default::default(),
         args: Default::default(),
         argv: vec!["exact".into(), "close".into()],

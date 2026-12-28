@@ -780,6 +780,7 @@ pub fn clone_case(case: &Case) -> Case {
         kernel_publication: case.kernel_publication,
         input_encoding: case.input_encoding,
         inherit_button_font: case.inherit_button_font,
+        inline_button_labels: case.inline_button_labels,
         flex_root_in_viewport: case.flex_root_in_viewport,
         rule: case.rule,
         ..Default::default()

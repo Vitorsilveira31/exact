@@ -7,27 +7,34 @@ use crate::{components::component_inputs, err, LowerError};
 use contract_syntax::{Attr, Component, Expr, Node, Span};
 use exact_kernel_style::style::IntrinsicSize;
 use exact_kernel_style::StyleId;
+use std::collections::BTreeMap;
 
 /// A native sheet is as tall as its content, up to the height of the screen. A `dialog` that holds
 /// one `scroll` and nothing else becomes a flex column, so the `scroll` shrinks to fit the sheet.
-/// A browser scrolls the dialog itself, and the web leaves these rows out.
+/// A browser scrolls the dialog itself, and the web leaves these rows out. `components` give the
+/// view of a call that shares its body.
 pub(crate) fn sheet_column(
-    tag: &str,
-    attrs: &[Attr],
+    (tag, attrs): (&str, &[Attr]),
     children: &[Node],
+    components: &[Component],
     span: Span,
 ) -> Option<Vec<Attr>> {
-    fn scrolls(nodes: &[Node]) -> bool {
+    fn scrolls(nodes: &[Node], components: &[Component]) -> bool {
         match nodes {
             [Node::Element { tag, .. }] => tag == "scroll",
             [Node::When {
                 then, otherwise, ..
-            }] => scrolls(then) && (otherwise.is_empty() || scrolls(otherwise)),
+            }] => {
+                scrolls(then, components)
+                    && (otherwise.is_empty() || scrolls(otherwise, components))
+            }
+            [Node::Use { name, .. }] => (components.iter().find(|c| c.name == *name))
+                .is_some_and(|c| scrolls(&c.view, components)),
             _ => false,
         }
     }
     let laid_out = |a: &Attr| matches!(a.name.as_str(), "display" | "flex-direction");
-    if tag != "dialog" || attrs.iter().any(laid_out) || !scrolls(children) {
+    if tag != "dialog" || attrs.iter().any(laid_out) || !scrolls(children, components) {
         return None;
     }
     let mut attrs = attrs.to_vec();
@@ -55,10 +62,38 @@ pub(crate) fn limits_height(value: &Expr) -> bool {
         || matches!(value, Expr::Str(s, _) if IntrinsicSize::parse(s).is_some()))
 }
 
-fn has_height_limit(attrs: &[Attr]) -> bool {
-    attrs
-        .iter()
-        .any(|a| matches!(a.name.as_str(), "height" | "max-height") && limits_height(&a.value))
+/// Whether the last row of `height` or of `max-height` limits a box.
+pub(crate) fn has_height_limit<'a>(
+    rows: impl DoubleEndedIterator<Item = &'a Attr> + Clone,
+) -> bool {
+    ["height", "max-height"].iter().any(|name| {
+        let row = rows.clone().rfind(|a| a.name == *name);
+        row.is_some_and(|a| limits_height(&a.value))
+    })
+}
+
+/// Refuses a vertical virtualized list that nothing bounds. `max-height="none"` asks for a list
+/// that scrolls with the page, which only the web does. A computed bound is left to the bake's
+/// lint, which measures the layout.
+pub(crate) fn check_collection(
+    attrs: &[Attr],
+    host: Option<&str>,
+    span: Span,
+) -> Result<(), LowerError> {
+    if flex_bounds(attrs) || has_height_limit(attrs.iter()) {
+        return Ok(());
+    }
+    let page =
+        (attrs.iter().rfind(|a| a.name == "max-height")).filter(|a| is_keyword(&a.value, "none"));
+    match (page, host.filter(|host| *host != "web")) {
+        (Some(_), None) => Ok(()),
+        (Some(row), Some(host)) => err(
+            "lower-collection-unbounded",
+            format!("`max-height=\"none\"` lets a virtualized list scroll with the page, which only the web does. On {}, the list scrolls itself. Give it a `height`, a `max-height` or `flex=1` in a bounded column", crate::control_roles::host_name(host)),
+            row.span,
+        ),
+        (None, _) => err("lower-collection-unbounded", "a virtualized list needs height, max-height, or flex constraining its vertical scrollport", span),
+    }
 }
 
 /// The parents of a node: one, or for a component's `children` one at each place that
@@ -152,23 +187,70 @@ pub(crate) fn sized_by_call(c: &Component, attrs: &[Attr]) -> bool {
         "max-height",
         "min-height",
     ];
+    (attrs.iter()).any(|a| READ.contains(&a.name.as_str()) && reads_call(c, &a.value))
+}
+
+fn reads_call(c: &Component, value: &Expr) -> bool {
     let from_call = |name: &str| {
         component_inputs(c).any(|p| p.name == name) || c.derives.iter().any(|d| d.name == name)
     };
-    attrs.iter().any(|a| {
-        READ.contains(&a.name.as_str())
-            && (a.value.walk()).any(|e| matches!(e, Expr::Ident(name, _) if from_call(name)))
-    })
+    (value.walk()).any(|e| matches!(e, Expr::Ident(name, _) if from_call(name)))
+}
+
+/// Whether each `scroll` of `c` is bounded wherever `c` is called, by itself or by the boxes of
+/// `c` around it. A flex row that a call sets decides it only there.
+pub(crate) fn bounded_anywhere(c: &Component, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    let from_call =
+        |a: &Attr| (a.name == "class" || a.name.starts_with("flex")) && reads_call(c, &a.value);
+    let mut pending: Vec<_> = c.view.iter().map(|node| (node, Parents::ROOT)).collect();
+    while let Some((node, parents)) = pending.pop() {
+        let mut inside = parents;
+        if let Node::Element {
+            tag,
+            positional,
+            attrs,
+            span,
+            ..
+        } = node
+        {
+            let style = |name: &str| styles.get(name).copied();
+            let Ok(class) = crate::class::rows(attrs, &style, &[]) else {
+                return false;
+            };
+            let mut rows = class.map_or_else(Vec::new, |(_, rows)| rows);
+            rows.extend(attrs.iter().cloned());
+            let named =
+                (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
+            let unbounded = tag == "scroll" && check(&rows, named, parents, *span).is_err();
+            if named || unbounded || rows.iter().any(from_call) {
+                return false;
+            }
+            let fixed = crate::tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
+            inside = parents.inside(tag, fixed, &rows);
+        }
+        pending.extend(
+            node.child_lists()
+                .into_iter()
+                .flatten()
+                .map(|child| (child, inside)),
+        );
+    }
+    true
 }
 
 /// Refuses a `scroll` that nothing bounds and that a parent stacks, so it
-/// would grow with its content and never scroll.
-pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), LowerError> {
+/// would grow with its content and never scroll. `named` says that it has the word `document`.
+pub(crate) fn check(
+    attrs: &[Attr],
+    named: bool,
+    parents: Parents,
+    span: Span,
+) -> Result<(), LowerError> {
     let clips_y = attrs
         .iter()
         .any(|a| a.name == "overflow-y" && matches!(&a.value, Expr::Str(v, _) if v == "hidden"));
     if clips_y
-        || has_height_limit(attrs)
+        || has_height_limit(attrs.iter())
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
@@ -178,11 +260,14 @@ pub(crate) fn check(attrs: &[Attr], parents: Parents, span: Span) -> Result<(), 
     {
         return Ok(());
     }
-    err(
-        "lower-scroll-unbounded",
-        "`scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column",
-        span,
-    )
+    let page = named
+        || (attrs.iter()).any(|a| a.name == "document" && !matches!(a.value, Expr::Bool(false, _)));
+    let message = if page {
+        "`scroll` grows with its content here. Give it the height of the window, `height=\"100dvh\"`, or use `flex=1` in a bounded column. On the web the page still grows with its content, and the window scrolls it"
+    } else {
+        "`scroll` grows with its content here. Give it a height limit such as `max-height=400` or use `flex=1` in a bounded column"
+    };
+    err("lower-scroll-unbounded", message, span)
 }
 
 /// Whether a box lays its in-flow children out top to bottom, as far as its
@@ -304,5 +389,6 @@ pub(crate) fn bounded_column(tag: &str, attrs: &[Attr], inherited: bool) -> bool
         && word("flex-direction").map_or(tag == "column" || tag == "button", |v| {
             v.starts_with("column")
         });
-    column && (has_height_limit(attrs) || shrinking_scroll(attrs, inherited, tag == "scroll"))
+    column
+        && (has_height_limit(attrs.iter()) || shrinking_scroll(attrs, inherited, tag == "scroll"))
 }

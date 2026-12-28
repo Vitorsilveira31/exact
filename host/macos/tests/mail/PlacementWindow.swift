@@ -168,13 +168,32 @@ extension ExactMacAppDelegate {
       let text = host.views[find("reading")!]!
       return text.convert(text.bounds, to: chat).minY
     }
+    let plain = list("plain")
+    let reply = host.views[find("plain-10")!]!
+    func placeReply(_ offset: Double) {
+      move("plain", offset)
+      wait("plain list settlement") { !plain.isLiveScrolling }
+      settle()
+    }
+    func checkReply(_ height: CGFloat, _ depth: CGFloat = 7) {
+      let box = reply.convert(reply.bounds, to: plain)
+      check(box.height == height && abs(box.minY + depth) <= 1, "plain reply moved to \(box)")
+    }
+    placeReply(207)
+    checkReply(20)
     let top = readingY()
     check(abs(top - 24) <= 1, "expected text near the top, got \(top)")
     for width: CGFloat in [180, 320] {
       press("side")
       wait("chat resized") { chat.frame.width == width }
       settle()
+      if width == 180 { checkReply(40) } else { checkReply(20, 19.5) }
       check(abs(readingY() - top) <= 1, "text moved from \(top) to \(readingY()) on resize")
+      if width == 180 {
+        // The widened reply ends above this point. Its last pixel stays visible.
+        placeReply(425)
+        checkReply(40, 25)
+      }
     }
     rest(at: 750)
     guard let passage = host.views[find("passage")!] as? SceneTextView,
@@ -200,5 +219,13 @@ extension ExactMacAppDelegate {
     press("side")
     settle()
     check(chat.mainAxis().offset == chat.mainAxis().maximum, "reader left the end on resize")
+    // A plain list has no end to follow. It keeps its first row here too.
+    let lastPage = host.views[find("plain-20")!]!
+    placeReply(plain.mainAxis().maximum)
+    press("side")
+    wait("narrow list at its end") { plain.frame.width == 180 }
+    settle()
+    let top20 = lastPage.convert(lastPage.bounds, to: plain).minY
+    check(abs(top20) <= 1, "the last page of the plain list moved to \(top20)")
   }
 }

@@ -27,10 +27,9 @@ open class WindowScheme {
 
     internal val pending get() = requested != applied
 
-    internal fun requestScheme(dark: Boolean, paletteChanged: Boolean): Boolean {
+    internal fun requestScheme(dark: Boolean): Boolean {
         requested = dark
-        if (paletteChanged) queued = applied
-        return paletteChanged || pending
+        return pending
     }
 
     internal inline fun <T> drainScheme(accept: (Boolean) -> Boolean, take: () -> T): T {

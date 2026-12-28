@@ -103,7 +103,8 @@ fn localized_text_byte_row_and_separate_translation_assets() {
             assert!(failures.is_empty(), "{}", failures.join("\n"));
         }
         assert!(!html.contains("Dinge") && !html.contains("Sachen"));
-        assert!(!html.contains("localStorage") && !html.contains("setLocale"));
+        assert!(!html.contains("localStorage") && !html.contains("sessionStorage"));
+        assert!(!html.contains("setLocale"));
         let asset =
             |locale| fs::read_to_string(request.out.join(format!("exact-texts/{locale}.json")));
         assert_eq!(

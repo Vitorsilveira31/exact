@@ -2,15 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn scroll_methods() -> String {
-    let source = include_str!("../../../swift/Applier.swift");
-    let start = source.find("  #if SCROLL || NOTES").unwrap();
-    let end = source.rfind("#if SCROLL && VIEWPORT").unwrap();
-    let list = source.rfind("func syncListSelection(").unwrap();
-    format!(
-        "extension SessionView {{\n{}\n{}",
-        &source[start..end],
-        &source[list..]
-    )
+    let reader = include_str!("../../../list-placement/ReadingPosition.swift");
+    let extents = include_str!("../../../scroll/ScrollExtents.swift");
+    let applier = include_str!("../../../swift/Applier.swift");
+    let order = crate::applier_helpers::extract_applier_order_methods(applier);
+    let dismissal = crate::applier_helpers::keyboard_dismissal();
+    format!("{reader}\n{extents}\n{order}\n{dismissal}\n")
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its
@@ -23,31 +20,32 @@ pub fn compile_applier_probe(
     fold_path: &Path,
 ) -> (PathBuf, Vec<(PathBuf, &'static str, bool)>) {
     let applier_src = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
+    let mount_path = root.join("apple/swift/ApplierMount.swift");
+    let mount_src = fs::read_to_string(&mount_path).unwrap();
     let applier_path = tmp.join("ApplierApply.swift");
     let no_test_ids = root.join("apple/swift/NoTestIdentifiers.swift");
     let probe_path = root.join("apple/tool/tests/navigation/FoldApplierProbe.swift");
     let links_path = tmp.join("FoldLinks.swift");
     fs::write(&applier_path, &applier_src).unwrap();
     let extents = scroll_methods();
-    let hooks = exact_apple_tool::build::emit_fold_hooks(true);
+    let hooks = exact_apple_tool::build::emit_fold_hooks(true, true);
     let style = include_str!("../../../swift/Style.swift");
     let border = &style[style.find("  @MainActor func scrollBorder(").unwrap()..];
     let (border, _) = border.split_once("\n#endif").unwrap();
-    let viewport = include_str!("../../../swift/Viewport.swift");
-    let (_, joins) = viewport
-        .split_once("// A retained frame moves with")
-        .unwrap();
-    let (joins, _) = joins.split_once("\nextension SessionView").unwrap();
+    let resize = include_str!("../../../keyboard/FieldResize.swift");
+    let frame = exact_apple_tool::build::frame_layer_hook(true, false);
+    let joins = include_str!("../../../keyboard/LayoutAnimation.swift");
     fs::write(
         &links_path,
-        format!("{hooks}\n//{joins}\n{extents}\n{border}\n"),
+        format!("{hooks}\n{resize}\nextension SessionView {{\n{frame}}}\n{joins}\n{extents}\n{border}\n"),
     )
     .unwrap();
 
-    let compile = |applier: &Path, probe: &Path, out: &Path| {
+    let compile = |applier: &Path, mount: &Path, probe: &Path, out: &Path| {
         let res = std::process::Command::new("xcrun")
             .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
             .args(["-sdk", sdk, "-target", triple, "-swift-version", "5"])
+            .args(["-DREPORTS", "-DVIEWPORT"])
             .args(["-DSCROLL", "-DTYPOGRAPHY", "-Xcc", "-DNATIVE_HINTS"])
             .arg("-I")
             .arg(tmp)
@@ -55,8 +53,12 @@ pub fn compile_applier_probe(
             .arg(root.join("apple/include"))
             .arg("-import-objc-header")
             .arg(tmp.join("ProbeBridge.h"))
+            .arg(root.join("apple/swift/Reports.swift"))
+            .arg(root.join("apple/reveal/EndReveal.swift"))
+            .arg(root.join("apple/list-placement/AppliedPlacement.swift"))
+            .arg(root.join("apple/list-placement/ListPlacement.swift"))
             .arg(probe_path.with_file_name("FoldClock.swift"))
-            .args([applier, fold_path, &links_path, &no_test_ids, probe])
+            .args([applier, mount, fold_path, &links_path, &no_test_ids, probe])
             .arg(tmp.join("stubs.o"))
             .arg("-o")
             .arg(out)
@@ -70,13 +72,37 @@ pub fn compile_applier_probe(
     };
 
     let base_bin = tmp.join("fold_applier_probe");
-    compile(&applier_path, &probe_path, &base_bin);
+    compile(&applier_path, &mount_path, &probe_path, &base_bin);
 
     let mut seeds = Vec::new();
     for (name, old, new, expected) in [
         (
+            "skip_width_reader",
+            "resizedReaders[n.node] = readingPosition(n.node, resizing: true)",
+            "",
+            "width 867.0 showed row",
+        ),
+        (
+            "skip_height_change",
+            "|| old?.height != n.height",
+            "|| false && old?.height != n.height",
+            "a scroll to the top was undone at 600.0 + 0.0",
+        ),
+        (
+            "skip_reader_capture",
+            "resizedReaders[extent.node] == nil ? readingPosition(extent) : nil",
+            "nil as ReadingPosition?",
+            "reply growth moved the next row",
+        ),
+        (
+            "skip_reader_restore",
+            "for reader in readers { reader.restore(in: self) }",
+            "_ = readers",
+            "reply growth moved the next row",
+        ),
+        (
             "border_change",
-            "if border != retainedBorder(id, whole: whole)",
+            "if border != (whole ? 0 : scrollBorder(views[id]))",
             "if false",
             "border missed the port",
         ),
@@ -91,6 +117,24 @@ pub fn compile_applier_probe(
             "let border = scrollBorder(parent)",
             "let border = scrollBorder(resolved)",
             "border missed a row",
+        ),
+        (
+            "skip_field_place",
+            "      placeField?()\n",
+            "",
+            "a taller port did not place its field again",
+        ),
+        (
+            "style_moved_box",
+            "emptyBox(n.node) || view.superview",
+            "view.superview",
+            "a box that only moved was styled again",
+        ),
+        (
+            "style_moved_box_after_removal",
+            "(removed.isEmpty || emptyBox(id))",
+            "removed.isEmpty",
+            "a removal styled a box that only moved again",
         ),
         (
             "leaf_rows_only",
@@ -129,8 +173,14 @@ pub fn compile_applier_probe(
             "rotation snapped to final width",
         ),
         (
+            "snap_edit",
+            "(publishesLayout(self) || joinsFieldResize(self))",
+            "publishesLayout(self)",
+            "edit snapped to final width",
+        ),
+        (
             "animate_ordinary_placement",
-            "prevAnim && publishesLayout(self) && !whole",
+            "prevAnim && (publishesLayout(self) || joinsFieldResize(self)) && !whole",
             "prevAnim && !whole",
             "an ordinary placement inherited a rotation",
         ),
@@ -196,16 +246,86 @@ pub fn compile_applier_probe(
         ),
     ] {
         assert_eq!(
-            applier_src.matches(old).count(),
+            applier_src.matches(old).count() + mount_src.matches(old).count(),
             1,
             "missing ApplierApply W1 anchor {old:?}"
         );
         let seed_path = tmp.join(format!("{name}.swift"));
-        fs::write(&seed_path, applier_src.replacen(old, new, 1)).unwrap();
         let out = tmp.join(name);
-        compile(&seed_path, &probe_path, &out);
-        seeds.push((out, expected, true));
+        if mount_src.contains(old) {
+            fs::write(&seed_path, mount_src.replacen(old, new, 1)).unwrap();
+            compile(&applier_path, &seed_path, &probe_path, &out);
+        } else {
+            fs::write(&seed_path, applier_src.replacen(old, new, 1)).unwrap();
+            compile(&seed_path, &mount_path, &probe_path, &out);
+        }
+        // These fail before the probe needs the hinge.
+        let any_ios = matches!(name, "skip_width_reader" | "skip_height_change");
+        seeds.push((out, expected, !any_ios));
     }
+    let links = fs::read_to_string(&links_path).unwrap();
+    for (name, old, new, expected) in [
+        (
+            "keep_scrolled_reader",
+            "revealing || old.scrolledAway ||",
+            "revealing ||",
+            "a scroll to the top was undone at 480.0 + 0.0",
+        ),
+        (
+            "keep_reader_before_growth",
+            "    if let saved { return saved }",
+            "    if resizing, let saved { return saved }",
+            "a scroll to the top was undone at 480.0 + 200.0",
+        ),
+        (
+            "keep_revealed_reader",
+            "if let old = saved, revealing ||",
+            "if let old = saved, !revealing,",
+            "a width change undid an animated scroll",
+        ),
+        (
+            "keep_replaced_reader",
+            " || !old.holdsRow(in: self)",
+            "",
+            "width 382.0 showed row 71",
+        ),
+        (
+            "lose_shorter_row",
+            "resizing ? max(row.top, pixel - box.height) : row.top",
+            "row.top",
+            "a shorter row left the top edge",
+        ),
+        (
+            "keep_panned_reader",
+            "scroll.panGestureRecognizer.addTarget(self, action: #selector(cancel))",
+            "",
+            "a pan kept the old row",
+        ),
+        (
+            "keep_reader",
+            "DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.cancel() }",
+            "",
+            "the reading position outlived the fold",
+        ),
+        (
+            "forget_first_reader",
+            "    if let saved { return saved }",
+            "",
+            "the longer row lost its reading point",
+        ),
+    ] {
+        assert_eq!(
+            links.matches(old).count(),
+            1,
+            "missing reader anchor {old:?}"
+        );
+        fs::write(&links_path, links.replacen(old, new, 1)).unwrap();
+        let out = tmp.join(name);
+        compile(&applier_path, &mount_path, &probe_path, &out);
+        // UIKit names a scroll animation since iOS 17.4.
+        seeds.push((out, expected, name == "keep_revealed_reader"));
+    }
+    fs::write(&links_path, links).unwrap();
     // Also verify omitting the reversal apply or disabling its animation fails FoldApplierProbe.
     let probe_src = fs::read_to_string(&probe_path).unwrap();
     for (name, old, new, expected) in [
@@ -236,7 +356,7 @@ pub fn compile_applier_probe(
         let seed_probe = tmp.join(format!("{name}.swift"));
         fs::write(&seed_probe, probe_src.replacen(old, new, 1)).unwrap();
         let out = tmp.join(name);
-        compile(&applier_path, &seed_probe, &out);
+        compile(&applier_path, &mount_path, &seed_probe, &out);
         seeds.push((out, expected, true));
     }
     (base_bin, seeds)
@@ -282,6 +402,13 @@ int32_t exact_session_resize_placed(void *s, const ExactViewportSample *sample, 
 }
 
 void probe_set_sample_result(int32_t r) { g_sample_result = r; }
+
+bool exact_session_scrolled(void *s, uint64_t session, uint32_t generation,
+                            const ExactSceneTarget *target, double y, double maximum,
+                            bool completed) { return true; }
+bool exact_session_scroll_quiet(void *s, uint32_t id, double *lo, double *hi) { return false; }
+void exact_session_scroll_interactive(void *s, bool active) {}
+void exact_session_take_renewed(void *s, void *context, void (*emit)(void *, uint32_t)) {}
 
 "#,
             include_str!("OwnerProbe.c"),
@@ -353,6 +480,7 @@ pub fn compile_button_hatch_fold_probe(
     fold_path: &Path,
 ) -> (PathBuf, Vec<(PathBuf, &'static str, bool)>) {
     let applier_src = fs::read_to_string(root.join("apple/swift/ApplierApply.swift")).unwrap();
+    let mount_path = root.join("apple/swift/ApplierMount.swift");
     let applier_path = tmp.join("ButtonFoldApplierApply.swift");
     fs::write(&applier_path, &applier_src).unwrap();
     let no_test_ids = root.join("apple/swift/NoTestIdentifiers.swift");
@@ -420,13 +548,13 @@ void exact_session_free(void *raw) { (void)raw; }
 
     let links_path = tmp.join("FoldButtonHatchLinks.swift");
     let extents = scroll_methods();
-    let fold_hooks = exact_apple_tool::build::emit_fold_hooks(true);
+    let fold_hooks = exact_apple_tool::build::emit_fold_hooks(true, false);
     let hatch_hooks = exact_apple_tool::build::native_views::HATCH_HOOKS;
     fs::write(
         &links_path,
         format!(
             "{fold_hooks}\n{hatch_hooks}\n\
-             @MainActor @inline(__always) func materialFace(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
+             @MainActor @inline(__always) func syncLinkedFaces(_ view: SessionView, _ id: UInt32) {{ view.syncMaterialFace(id) }}\n\
              {extents}\n"
         ),
     )
@@ -467,6 +595,7 @@ void exact_session_free(void *raw) { (void)raw; }
         for file in [
             clock.as_path(),
             applier,
+            mount_path.as_path(),
             fold_path,
             links_path.as_path(),
             no_test_ids.as_path(),

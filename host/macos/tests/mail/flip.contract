@@ -1,0 +1,40 @@
+component App:
+  state flipped = false
+  state opened = false
+  state calm = false
+  state slid = false
+  state turned = false
+  action go:
+    flipped = !flipped
+  action open:
+    opened = true
+  action slide:
+    slid = true
+  action turn:
+    turned = true
+  action still:
+    calm = true
+  view:
+    column padding=40 gap=10:
+      button "Flip" press=go testId="go"
+      button "Open" press=open testId="open"
+      button "Still" press=still testId="still"
+      box width=100 height=(flipped ? 180 : 100) translate=(flipped ? "40px 0px" : "0px 0px") rotate=(flipped ? "6deg" : "0deg") transition="translate -exact-spring(220, 24, 1), rotate -exact-spring(220, 24, 1), height 220ms ease-out" background-color="#2255cc" testId="card"
+      column width=200 padding=8 gap=4 background-color="#eeeeee" border-radius=10 box-shadow="0 2px 6px #00000055" testId="panel":
+        box width=60 height=(flipped ? 60 : opened ? 50 : 20) transition="height 220ms ease-out" background-color="#cc5522" border-radius=6 testId="drawer"
+        text "After the drawer" testId="after"
+      box width=60 height=40 scale=(flipped ? 1.5 : 1) rotate=(flipped ? "90deg" : "0deg") transition="scale 220ms linear, rotate 110ms linear" background-color="#22aa66" testId="mix"
+      text "Below" testId="below"
+      box width=200 height=100:
+        box width=40 height=(flipped ? 60 : 20) transform-origin="0 0" scale=1.5 transition=(calm ? "none" : "scale 220ms linear, height 220ms ease-out") background-color="#aa22cc" border-radius=6 box-shadow="0 2px 6px #00000055" testId="corner"
+      row height=100 gap=40:
+        box width=40 height=(flipped ? 60 : 20) scale=1.5 transform-origin="0 0" transition="height 220ms ease-out" background-color="#aa22cc" testId="pinned"
+        box width=40 height=(flipped ? 60 : 20) scale=1.5 transform-origin="100% 100%" transition="height 220ms ease-out" background-color="#aa22cc" testId="hung"
+        box width=40 height=(flipped ? 60 : 20) scale=1.5 transform-origin="50% 10px" transition="height 220ms ease-out" background-color="#aa22cc" testId="held"
+        box width=40 height=(flipped ? 60 : 20) scale=1.5 transition="height 220ms ease-out" background-color="#aa22cc" testId="middle"
+      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for row in ["a", "b"] key=row:
+          text row height=20
+      button "Slide" press=slide testId="slide"
+      button "Turn" press=turn testId="turn"
+      box width=60 height=40 translate=(slid ? "60px 0px" : "0px 0px") rotate=(turned ? "90deg" : "0deg") transition="translate 220ms ease-out, rotate 220ms linear" background-color="#22aa66" testId="late"

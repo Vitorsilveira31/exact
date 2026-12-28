@@ -1,0 +1,19 @@
+use sampleBpm, beginWorkout, readings from "local/pulse"
+type Page = { platform: string }
+component Workout:
+  resource page = exactPage() as shape Page
+  state startedOn = ""
+  resource bpm = sampleBpm() as shape number
+  resource live = readings() as shape number
+  mutation started as shape bool
+  action begin:
+    startedOn = page.platform
+    send started = beginWorkout()
+  view:
+    column gap=16:
+      text `${page.platform} ${bpm}`
+      text `Live ${live}`
+      if started is Ok:
+        text `Started ${startedOn}`
+      else:
+        button "Start" press=begin

@@ -23,8 +23,10 @@ private func drawExitShadows<T: UIView>(
 /// without press feedback or animations (`P9`).
 @MainActor
 final class MotionHost: NSObject {
-  private struct PressState {
+  struct PressState {
     var row: ExactScenePressFeedback
+    // A named child points to its control. A shared background owns its row and has no control.
+    let owner: UInt32
     weak var control: UIControl?
     var isPressed: Bool = false
   }
@@ -66,7 +68,7 @@ final class MotionHost: NSObject {
   }
 
   private weak var session: SessionView?
-  private var pressStates: [UInt32: PressState] = [:]
+  var pressStates: [UInt32: PressState] = [:]
   let timelines = ScrollTimelines()
   private var animStates: [UInt32: AnimState] = [:]
   private struct ExitLayer {
@@ -146,6 +148,12 @@ final class MotionHost: NSObject {
       syncKeyframes(id, on: session)
       syncPress(id, on: session)
     }
+    // A control can get another view while the children that it names stay as they are.
+    for (id, state) in pressStates
+    where state.owner != id && touched.contains(state.owner) && !touched.contains(id) {
+      syncPress(id, on: session)
+    }
+    SharedPress.refresh(self, on: session, animated: false)
     timelines.sync(self, session)
   }
 
@@ -187,7 +195,7 @@ final class MotionHost: NSObject {
       guard let press = pressStates[id] else { continue }
       if press.isPressed {
         applyPressVisual(id, row: press.row, pressed: true, animated: false, on: session)
-      } else if let layer = press.control?.layer {
+      } else if let layer = session.views[id]?.layer {
         if press.row.flags & MotionPressFlag.hasScale != 0 {
           cancelStalePressTransform(id, layer: layer, target: layer.transform, on: session)
         }
@@ -376,16 +384,19 @@ final class MotionHost: NSObject {
         bgLayer: ghost, basis: basis, restingBg: savedBg, isDark: isDark, isExit: true,
         exitDelayDelegate: delegate)
       let progress: Double
+      let before: Bool
       switch outcome {
       case .delayedZeroActive where spec.fillsBefore:
+        before = spec.initialProgress == 0
         progress = spec.initialProgress
       case .completedImmediately where spec.fillsAfter:
         Self.pruneGhostKeys(ghost, before: idx, keyPaths: Self.animatedKeyPaths(of: spec))
+        before = spec.finalBefore
         progress = Self.finalDirectedProgress(spec)
       default:
         continue
       }
-      initialExitPose.merge(sampleSpec(spec, atProgress: progress, basis: basis))
+      initialExitPose.merge(sampleSpec(spec, atProgress: progress, before: before, basis: basis))
     }
     if !initialExitPose.isEmpty {
       if let op = initialExitPose.opacity {
@@ -438,11 +449,8 @@ final class MotionHost: NSObject {
   func resetRecycled(_ id: UInt32, _ view: UIView, on session: SessionView) {
     self.session = session
     timelines.remove(id)
-    let old = pressStates.removeValue(forKey: id)?.control
-    old?.removeTarget(self, action: nil, for: .allEvents)
-    if let control = view as? UIControl, control !== old {
-      control.removeTarget(self, action: nil, for: .allEvents)
-    }
+    retirePress(id, departing: false, on: session)
+    (view as? UIControl)?.removeTarget(self, action: nil, for: .allEvents)
     let paintLayer = paintLayerFor(id, on: session)
     let siblings = keyframePaint(paintLayer, session, id)
     clearPress(id, view.layer, paintLayer, on: session)
@@ -489,7 +497,7 @@ final class MotionHost: NSObject {
 
     // An explicit press animation masks model updates. Let a moving channel take
     // over while a stationary one finishes its press curve.
-    if let press, let layer = press.control?.layer, let session {
+    if let press, let session, let layer = session.views[id]?.layer {
       if press.row.flags & MotionPressFlag.hasScale != 0,
         !CATransform3DEqualToTransform(layer.transform, matrix)
       {
@@ -504,28 +512,38 @@ final class MotionHost: NSObject {
 
   private func syncPress(_ id: UInt32, on session: SessionView) {
     guard let snapshot = session.snapshot,
-      let row: ExactScenePressFeedback = snapshot.row(id, .pressfeedback),
-      row.flags != 0
+      let row: ExactScenePressFeedback = snapshot.row(id, .pressfeedback)
+        ?? SharedPress.trackingRow(id, snapshot)
     else {
       retirePress(id, departing: false, on: session)
       return
     }
-    let control = session.views[id] as? UIControl
+    let above = { (node: UInt32) in UInt32(exactly: snapshot.parent(node)) }
+    var owner = id
+    let shared = SharedPress.follows(row)
+    if !shared {
+      for _ in 0..<(row.flags >> MotionPressFlag.upShift) { owner = above(owner) ?? owner }
+    }
+    let control = shared ? nil : session.views[owner] as? UIControl
     let previous = pressStates[id]
     let same = previous?.control === control
     if !same {
-      previous?.control?.removeTarget(self, action: nil, for: .allEvents)
       control?.addTarget(
         self, action: #selector(handlePressDown), for: [.touchDown, .touchDragEnter])
       control?.addTarget(
         self, action: #selector(handlePressUp),
         for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
     }
-    let enabled = control?.isEnabled == true && control?.isUserInteractionEnabled == true
+    let enabled =
+      shared || (control?.isEnabled == true && control?.isUserInteractionEnabled == true)
     let held = same && previous?.isPressed == true
-    pressStates[id] = PressState(row: row, control: control, isPressed: held && enabled)
-    if held, var released = previous?.row {
-      if enabled {
+    pressStates[id] = PressState(
+      row: row, owner: owner, control: control, isPressed: held && enabled)
+    if !same { unhook(previous?.control) }
+    // A child keeps its view, and so its pressed look, when its control gets another.
+    let kept = owner != id && previous?.isPressed == true
+    if held || kept, var released = previous?.row {
+      if held && enabled {
         released.flags &=
           ~row.flags
           & (MotionPressFlag.hasOpacity | MotionPressFlag.hasScale | MotionPressFlag.hasBg)
@@ -533,16 +551,25 @@ final class MotionHost: NSObject {
       if released.flags != 0 {
         applyPressVisual(id, row: released, pressed: false, animated: false, on: session)
       }
-      if enabled { applyPressVisual(id, row: row, pressed: true, animated: false, on: session) }
-    } else if enabled, let control,
-      control.layer.animation(forKey: "exact.press.transform") != nil
-        || control.layer.animation(forKey: "exact.press.opacity") != nil
+      if held && enabled {
+        applyPressVisual(id, row: row, pressed: true, animated: false, on: session)
+      }
+    } else if enabled, let view = session.views[id],
+      view.layer.animation(forKey: "exact.press.transform") != nil
+        || view.layer.animation(forKey: "exact.press.opacity") != nil
     {
       inheritPressRelease(
-        from: control.layer, to: independentLayer(paintLayerFor(id, on: session), beside: control),
+        from: view.layer, to: independentLayer(paintLayerFor(id, on: session), beside: view),
         shadows: outerShadowLayers(session, id)
       )
     }
+  }
+
+  /// Stop listening to a control that no row shows any more.
+  private func unhook(_ control: UIControl?) {
+    guard let control, !pressStates.values.contains(where: { $0.control === control })
+    else { return }
+    control.removeTarget(self, action: nil, for: .allEvents)
   }
 
   @objc private func handlePressDown(_ control: UIControl) {
@@ -554,13 +581,14 @@ final class MotionHost: NSObject {
   }
 
   private func setPressed(_ control: UIControl, _ pressed: Bool) {
-    let id = UInt32(truncatingIfNeeded: control.tag)
-    guard let session, var state = pressStates[id], state.control === control,
-      state.isPressed != pressed
-    else { return }
-    state.isPressed = pressed
-    pressStates[id] = state
-    applyPressVisual(id, row: state.row, pressed: pressed, animated: true, on: session)
+    let owner = UInt32(truncatingIfNeeded: control.tag)
+    guard let session else { return }
+    for (id, state) in pressStates
+    where state.owner == owner && state.control === control && state.isPressed != pressed {
+      pressStates[id]?.isPressed = pressed
+      applyPressVisual(id, row: state.row, pressed: pressed, animated: true, on: session)
+    }
+    SharedPress.refresh(self, on: session, animated: true)
   }
 
   private func flushElapsedEnterSpecs(
@@ -582,14 +610,14 @@ final class MotionHost: NSObject {
     }
   }
 
-  private func applyPressVisual(
+  func applyPressVisual(
     _ id: UInt32,
     row: ExactScenePressFeedback,
     pressed: Bool,
     animated: Bool,
     on session: SessionView
   ) {
-    guard let view = session.views[id] else { return }
+    guard row.flags != 0, let view = session.views[id] else { return }
     flushElapsedEnterSpecs(for: id, on: session, reapplyPress: false)
     let paintLayer = paintLayerFor(id, on: session)
     let independent = independentLayer(paintLayer, beside: view)
@@ -677,7 +705,8 @@ final class MotionHost: NSObject {
 
   private func retirePress(_ id: UInt32, departing: Bool, on session: SessionView) {
     guard let old = pressStates.removeValue(forKey: id) else { return }
-    old.control?.removeTarget(self, action: nil, for: .allEvents)
+    unhook(old.control)
+    if old.isPressed { SharedPress.refresh(self, on: session, animated: false) }
     if departing { return }
     clearPress(id, session.views[id]?.layer, paintLayerFor(id, on: session), on: session)
     if old.isPressed {
@@ -697,20 +726,24 @@ final class MotionHost: NSObject {
     var pose = MotionPose()
     for (idx, spec) in state.enterSpecs.enumerated() where !spec.stops.isEmpty {
       let progress: Double
+      let before: Bool
       if spec.paused {
         guard let paused = Self.directedProgress(spec, atLocalTime: state.pausedTimes[idx] ?? 0)
         else { continue }
+        before = spec.beforeFlag(at: state.pausedTimes[idx] ?? 0)
         progress = paused
       } else if completed(spec, at: idx, in: state) {
         guard spec.fillsAfter else { continue }
+        before = spec.finalBefore
         progress = Self.finalDirectedProgress(spec)
       } else if !state.reducedMotion && state.pendingDelayedSpecs.contains(idx) && spec.fillsBefore
       {
+        before = spec.initialProgress == 0
         progress = spec.initialProgress
       } else {
         continue
       }
-      pose.merge(sampleSpec(spec, atProgress: progress, basis: basis))
+      pose.merge(sampleSpec(spec, atProgress: progress, before: before, basis: basis))
     }
     if state.superseded.contains(.opacity) { pose.opacity = nil }
     if state.superseded.contains(.translate) { pose.translate = nil }
@@ -939,7 +972,7 @@ final class MotionHost: NSObject {
     let isDark = isDarkScheme(for: view, on: session)
     let reduced = isReduceMotionEnabled
     let restEffect = (snapshot.row(id, .effect) as ExactSceneEffect?)?.opacity
-    let restBgPair = restingBackgroundPair(for: id, on: session)
+    let restBgPair = authoredBackgroundPair(for: id, on: session)
     let resting = authoredTransform(for: id, size: size, on: session)
 
     flushElapsedEnterSpecs(for: id, on: session)
@@ -947,7 +980,8 @@ final class MotionHost: NSObject {
     func basis() -> KeyframeBasis {
       KeyframeBasis(
         size: size, alpha: restingAlpha(for: id, on: session),
-        transform: restingTransform(for: id, size: size, on: session), background: restBgPair)
+        transform: restingTransform(for: id, size: size, on: session),
+        background: restingBackgroundPair(for: id, on: session))
     }
 
     func transition(from old: MotionPose, to pose: MotionPose, resting: MotionRestTransform) {
@@ -1168,25 +1202,34 @@ final class MotionHost: NSObject {
     animStates[id] = state
   }
 
-  func seek(_ id: UInt32, specs: [MotionAnimSpec], progress: Double?, on session: SessionView) {
+  /// Reduce Motion ends an animation at once, but what a finger moves still follows the finger.
+  func seek(
+    _ id: UInt32, specs: [MotionAnimSpec], progress: Double?, byFinger: Bool = false,
+    on session: SessionView
+  ) {
     guard let state = animStates[id] else { return }
     let view = session.views[id]
     let basis = KeyframeBasis(
       size: state.lastSize, alpha: CGFloat(state.lastRestingEffect ?? 1),
       transform: restingTransform(for: id, size: state.lastSize, on: session),
-      background: state.lastRestingBg)
+      background: restingBackgroundPair(for: id, on: session))
     var pose = MotionPose()
     if let progress {
       for spec in specs {
         let directed: Double?
-        if state.reducedMotion {
+        let before: Bool
+        if state.reducedMotion && !byFinger {
+          before = spec.finalBefore
           directed = spec.fillsAfter ? Self.finalDirectedProgress(spec) : nil
         } else {
           let end = max(0, Double(spec.delayMs) / 1000 + spec.activeDuration)
           let time = spec.infinite ? max(0, Double(spec.delayMs) / 1000) : progress * end
+          before = spec.beforeFlag(at: time)
           directed = Self.directedProgress(spec, atLocalTime: time)
         }
-        if let directed { pose.merge(sampleSpec(spec, atProgress: directed, basis: basis)) }
+        if let directed {
+          pose.merge(sampleSpec(spec, atProgress: directed, before: before, basis: basis))
+        }
       }
     }
     animStates[id]?.committedPose = pose

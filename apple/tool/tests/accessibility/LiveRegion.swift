@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 
 typealias PlatformBox = UIView
+typealias SeparatorBase = PlatformBox
 
 enum SceneTable: UInt32 {
   case authored = 1
@@ -45,7 +46,10 @@ enum SceneRole: UInt32 {
   case alert = 4
   case separator = 5
   case image = 6
-  var control: Bool { self == .button }
+  case spinbutton = 7
+  case list = 8
+  case listitem = 9
+  var control: Bool { self == .button || self == .spinbutton }
   func traits(for kind: @autoclosure () -> UInt32?) -> UIAccessibilityTraits {
     self == .button ? .button : .staticText
   }
@@ -117,8 +121,12 @@ func coveredSearchRoots(_ host: SessionView) -> Set<UInt32>? { host.covered }
 final class SessionView: UIView {
   var covered: Set<UInt32>?
   var keys: [String] = []
-  func nativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) {
+  func postNativeInput(_ id: UInt32, _ event: SceneNativeEvent, value: String) -> Bool {
     if id == 7 && event == .key { keys.append(value) }
+    return true
+  }
+  func runPosted(shown: Bool, immediately: Bool) {
+    precondition(immediately, "VoiceOver would read the old value")
   }
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
@@ -136,6 +144,7 @@ final class SessionView: UIView {
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     placements[id].map { (self, $0) }
   }
+  func isStructure(_ id: UInt32) -> Bool { false }
   func observeStatusProjection(_ observation: String) {}
   func observeStatusArgument(
     _ observation: String?, _ text: String, _ attributes: [NSAttributedString.Key: Any]
@@ -167,9 +176,10 @@ struct AccessObsMain {
     let scene = host.snapshot!
     let flags = SceneFlag.focusable | SceneFlag.fieldKey
     let valued = SceneState.valued | SceneState.vertical
-    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3, flags: flags)
-    check(separatorViewType(host, 7, UILabel.self) == UILabel.self, "replaced native label")
+    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3)
     check(separatorViewType(host, 7, PlatformBox.self) == PlatformBox.self, "replaced ordinary box")
+    scene.nodes[7]?.flags = flags
+    check(separatorViewType(host, 7, UILabel.self) == UILabel.self, "replaced native label")
     scene.roles[7] = .separator
     let view = separatorViewType(host, 7, PlatformBox.self).init()
     scene.texts[7] = "Resize sidebar"
@@ -247,6 +257,53 @@ struct AccessObsMain {
     check(
       view.accessibilityValue == nil
         && !view.accessibilityTraits.contains(.adjustable), "adjustment survived recycling")
+  }
+
+  @available(iOS 17.0, *)
+  static func checkSpinbutton() {
+    let host = SessionView()
+    let scene = host.snapshot!
+    let flags = SceneFlag.focusable | SceneFlag.fieldKey
+    scene.nodes[7] = ExactSceneNode(node: 7, generation: 3, flags: flags)
+    scene.roles[7] = .spinbutton
+    scene.texts[7] = "2 boxes"
+    let view = separatorViewType(host, 7, PlatformBox.self).init()
+    view.isAccessibilityElement = true
+    host.views[7] = view
+    // A spinbutton without a number can still be adjusted.
+    host.presentAccess(view, 7)
+    check(view.accessibilityTraits.contains(.adjustable), "spinbutton is not adjustable")
+    check(
+      view.accessibilityValue == "2 boxes", "spinbutton reads \(view.accessibilityValue ?? "-")")
+    view.accessibilityIncrement()
+    view.accessibilityDecrement()
+    let sent = ["ArrowUp", "ArrowDown"].map { "\($0)\n\($0)\nfalse\nfalse" }
+    check(host.keys == sent, "spinbutton sent \(host.keys)")
+    // VoiceOver reads the value again before the next presentation.
+    scene.texts[7] = "3 boxes"
+    check(view.accessibilityValue == "3 boxes", "spinbutton kept its old value")
+    scene.nodes[7]?.flags = flags | SceneFlag.disabled
+    host.presentAccess(view, 7)
+    view.accessibilityIncrement()
+    check(host.keys == sent, "disabled spinbutton sent a key")
+    check(
+      !view.accessibilityTraits.contains(.adjustable) && view.accessibilityValue == "3 boxes",
+      "disabled spinbutton must read its value and refuse adjustment")
+    scene.nodes[7]?.flags = flags
+    scene.roles[7] = .text
+    host.presentAccess(view, 7)
+    view.accessibilityIncrement()
+    check(
+      separatorViewType(host, 7, PlatformBox.self) == Swift.type(of: view),
+      "a role change replaced the view")
+    check(
+      host.keys == sent && view.accessibilityValue == nil
+        && !view.accessibilityTraits.contains(.adjustable), "a text is still adjustable")
+    scene.roles[7] = .spinbutton
+    host.presentAccess(view, 7)
+    check(view.accessibilityValue == "3 boxes", "the role came back without its value")
+    host.resetRecycledPresentation(7, view)
+    check(view.accessibilityValue == nil, "spinbutton value survived recycling")
   }
 
   static func checkButtonSelection() {
@@ -379,7 +436,10 @@ struct AccessObsMain {
 
   static func main() {
     checkButtonSelection()
-    if #available(iOS 17.0, *) { checkSeparator() }
+    if #available(iOS 17.0, *) {
+      checkSeparator()
+      checkSpinbutton()
+    }
     // 1. Non-finite CGRect values MUST produce valid JSON without NSInvalidArgumentException.
     let nanRect = CGRect(x: CGFloat.nan, y: 12, width: CGFloat.infinity, height: 42)
     let encoded = rect(nanRect)
@@ -584,6 +644,17 @@ struct AccessObsMain {
     s.authoredRows[1]?.state = SceneState.hidden
     applyToken("Invisible", generation: 7)
     check(host.postedStatuses.last == "Load failed", "hidden alert interrupted")
+
+    s.roles[2] = .status
+    s.roles[4] = .status
+    s.all = [6, 1, 4, 2, 5]
+    host.postedStatuses = []
+    announceBanner(host, 1)
+    check(host.postedStatuses.isEmpty, "a hidden banner spoke")
+    s.authoredRows[1]?.state = 0
+    s.roles[1] = SceneRole.none
+    announceBanner(host, 1)
+    check(host.postedStatuses == ["Retry", "Load failed"], "banner announcements out of order")
 
     print("OBSERVATION_AND_LIVE_REGION_PASSED")
     exit(0)

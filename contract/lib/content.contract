@@ -3,9 +3,9 @@
 // `-exact-secondary-background`, `AccentColor`, the system hues), its text
 // styles, its symbols and its determinate `progress`, so dark mode, Dynamic
 // Type and the tint come with them. Opt in by name: `use SummaryCard,
-// StatBar, RingProgress, DoneMark, EmptyState, RowText, Badge, RoundButton,
-// AnswerTile from "exact:content"`. They draw content, never chrome. Two are
-// controls that are the content (LLP 1116.003 D4): `RoundButton` and
+// StatBar, RingProgress, DoneMark, EmptyState, RowText, Badge, Count,
+// RoundButton, AnswerTile from "exact:content"`. They draw content, never
+// chrome. Two are controls that are the content (LLP 1116.003 D4): `RoundButton` and
 // `AnswerTile` take a `press` action, `disabled` where it applies and a
 // `testId`, and keep a button's semantics, a target over 44 points and
 // legible ink in both schemes; any other action is the author's own
@@ -30,7 +30,7 @@
 // 1116.020 D4). The symbol is the label's text style, so it grows with Dynamic
 // Type as an SF Symbol configured with that style does; a 20-point box kept it
 // small beside a label that grew.
-// Call: SummaryCard(label="Streak", value="12", detail="days in a row", progress=some(0.4), symbol=some("symbol:star"))
+// Call: SummaryCard(label="Streak", value="12", detail="days", progress=some(0.4), symbol=some("symbol:star"))
 component SummaryCard:
   props:
     label: string
@@ -328,6 +328,25 @@ component Badge:
             color=(ink ?? "-exact-label")
             color-scheme=(match ink { case some(_) => none, case none => "dark" })
 
+// How many unread or open items wait behind a `link` in a grouped list. The row
+// places it at the far edge, before the chevron that it adds itself, in the
+// secondary colour. Zero draws nothing and is not spoken. Where the row is
+// narrow the title is cut and the number keeps every digit. The link's name is
+// the title and the number. An `aria-label` on the link replaces both. Write it
+// directly in the `link`, after the title. For a label that shows a zero, or a
+// pill in another colour, use `Badge`. Web, Android, iOS and macOS.
+// Call: Count(value=3)
+component Count:
+  props:
+    value: number
+  view:
+    if value > 0:
+      text `${value}` -exact-row-look="count"
+        color="-exact-secondary-label"
+        font-variant-numeric="tabular-nums"
+        white-space="nowrap"
+        flex-shrink=0
+
 // A large round button, as the Clock's Start, Stop and Lap: the platform's own button drawn
 // as an 80-point circle, so its press, focus and disabled look are the platform's. It is for
 // a word (about 7 characters fit; the compiler warns past that, `lower-round-button-label`):
@@ -407,7 +426,7 @@ component RoundButton:
 // A Windows contrast theme maps the label and every system hue to one
 // colour, so there a told tile is the theme's highlight pair, as `Badge`'s
 // role tints are; its mark still says which.
-// Call: AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="answer-paris")
+// Call: AnswerTile(label="Paris", status="idle", press=pick("Paris"), testId="paris")
 component AnswerTile:
   props:
     label: string

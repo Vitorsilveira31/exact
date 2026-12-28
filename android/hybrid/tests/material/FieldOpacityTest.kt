@@ -39,6 +39,53 @@ class FieldOpacityTest {
         scene.nodes[id] = this
     }
 
+    /** Fields are over the canvas, and so over an old page that goes away over the new one. */
+    @Test fun aFieldComesIntoViewAsTheOldPageGoes() {
+        val here = node(1, 0, KIND_BOX)
+        val beside = node(3, 0, KIND_BOX).apply { y = 100f }
+        val name = node(2, here.id, KIND_FIELD).apply { opacity = 0.5f }
+        val search = node(4, beside.id, KIND_FIELD)
+        here.children = intArrayOf(name.id)
+        beside.children = intArrayOf(search.id)
+        scene.roots = intArrayOf(here.id, beside.id)
+        scene.editableIds.addAll(listOf(name.id, search.id))
+        page.addView(canvas)
+        activity.setContentView(page)
+        fun shown() = listOf(name, search).map { fields.bindings.getValue(it.id).view.alpha }
+        fun goes(part: Float) = fields.applyPredictiveBackTransform(
+            ExactPredictiveBack.StackFrame(
+                outgoingTxPx = 20f * part, outgoingTyPx = 0f, outgoingScale = 1f, pivotXPx = 0f, pivotYPx = 0f,
+                cornerRadiusPx = 0f, scrimAlpha = 0f, borderAlpha = 0f, incomingTxPx = 0f, incomingScale = 1f,
+                outgoingAlpha = 1f - part, incomingAlpha = part, slides = true, over = true,
+            ),
+            here.id, 0f, 0f,
+        )
+        fields.sync(darkMode = false)
+        assertEquals(listOf(0.5f, 1f), shown())
+        goes(0f)
+        assertEquals(listOf(0f, 1f), shown())
+        goes(0.5f)
+        fields.sync(darkMode = false)
+        assertEquals("A change on the way", listOf(0.25f, 1f), shown())
+        assertEquals("The field is in its place", 0f, fields.bindings.getValue(name.id).view.translationX, 0f)
+        // A page that keeps its opacity as it goes down by its own keyframes. It is as large as the one beneath.
+        fun sinks(byPx: Float) = fields.applyPredictiveBackTransform(
+            ExactPredictiveBack.StackFrame(
+                outgoingTxPx = 0f, outgoingTyPx = byPx, outgoingScale = 1f, pivotXPx = 100f, pivotYPx = 20f,
+                cornerRadiusPx = 0f, scrimAlpha = 0f, borderAlpha = 0f, incomingTxPx = 0f, incomingScale = 1f,
+                outgoingAlpha = 1f, incomingAlpha = 0f, slides = true, over = true,
+            ).also { it.scaleY = 1f },
+            here.id, 0f, 0f,
+        )
+        name.height = 20f
+        sinks(19f)
+        assertEquals("The page still covers a part of the field", listOf(0f, 1f), shown())
+        sinks(20f)
+        assertEquals("The page has left the field", listOf(0.5f, 1f), shown())
+        fields.clearPredictiveBackTransform()
+        assertEquals(listOf(0.5f, 1f), shown())
+    }
+
     @Test fun aFieldThatOpacityHidesKeepsTheKeyboard() {
         val box = node(1, 0, KIND_BOX)
         val name = node(2, box.id, KIND_FIELD)

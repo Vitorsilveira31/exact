@@ -1,0 +1,55 @@
+component App:
+  state at = 0
+  state first = 0
+  state gap = 0
+  state destination = 0
+  state joinsAt = 0
+  state ends = 0
+  action moved(left: number, top: number, e: ScrollEvent):
+    at = left
+    if joinsAt > 0 && left > joinsAt:
+      joinsAt = 0
+      first = first - 1
+  action before:
+    first = first - 1
+  action grow:
+    gap = gap == 0 ? 0.5 : 40
+  action remove:
+    gap = 0
+    first = 0
+  action jump:
+    gap = 40
+    destination = 40
+  action join:
+    joinsAt = at + 200
+    ends = 0
+  action ended:
+    ends = ends + 1
+  view:
+    column width="100%" height="100%" padding-top=60:
+      text `at ${at}` height=20 testId="at"
+      text `ends ${ends}, joins at ${joinsAt}` height=20 testId="ends"
+      scroll testId="pager" height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory" scrollLeft=destination scroll=moved scrollend=ended:
+        row height=40:
+          if gap > 0:
+            column width=gap height=40 flex-shrink=0
+          for page in range(9 - first) key=(page + first):
+            column width="100vw" height=40 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always":
+              text `pager ${page + first}` height=20
+      row height=30:
+        button "Before" press=before height=30
+        button "Grow" press=grow height=30
+        button "Remove" press=remove height=30
+        button "Join" press=join height=30
+        button "Jump" press=jump height=30
+        text `gap ${gap}` height=30
+      scroll testId="cards" height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory":
+        row height=40:
+          for page in range(9) key=page:
+            column width="60vw" height=40 flex-shrink=0 scroll-snap-align="center" scroll-snap-stop="always":
+              text `cards ${page}` height=20
+      scroll testId="mirrored" direction="rtl" height=40 overflow-x="auto" overflow-y="hidden" scroll-snap-type="x mandatory":
+        row height=40:
+          for page in range(9) key=page:
+            column width="100vw" height=40 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always":
+              text `mirrored ${page}` height=20

@@ -105,7 +105,7 @@ impl From<RegistrationReason> for Argument {
     }
 }
 
-pub(crate) fn registration(what: impl Into<Cow<'static, str>>) -> Refusal {
+pub fn registration(what: impl Into<Cow<'static, str>>) -> Refusal {
     registration_reason(RegistrationReason(what.into()))
 }
 

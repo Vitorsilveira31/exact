@@ -1,0 +1,42 @@
+use authenticate, canAuthenticate, LocalAuthResult, LocalAuthCapabilities from "@exact/local-auth"
+component App:
+  mutation result as shape LocalAuthResult
+  mutation again as shape LocalAuthResult
+  mutation ability as shape LocalAuthCapabilities
+  state open = true
+  state leaving = false
+  derive status = match result { case some(r) => r.status, case none => "locked" }
+  derive method = match result { case some(r) => (match r.method { case some(m) => m, case none => "unknown" }), case none => "none" }
+  derive secured = match ability { case some(a) => a.available, case none => false }
+  derive biometry = match ability { case some(a) => a.biometry, case none => "unread" }
+  action unlock:
+    send result = authenticate(reason="Show your recovery phrase")
+  action leave:
+    open = false
+  action unlockBriefly:
+    send result = authenticate(reason="Show your recovery phrase")
+    send again = authenticate(reason="Show it twice")
+    leaving = true
+  task closing when leaving:
+    after(3000, leave)
+  action read:
+    send ability = canAuthenticate()
+  view:
+    column:
+      button "Unlock" press=unlock testId="unlock"
+      button "Check" press=read testId="read"
+      if open:
+        button "Unlock briefly" press=unlockBriefly testId="brief"
+      else:
+        text "Panel gone" testId="gone"
+      if failed(again):
+        text "One at a time" testId="refused"
+      text status testId="status"
+      text method testId="method"
+      if secured:
+        text "yes" testId="available"
+      else:
+        text "no" testId="available"
+      text biometry testId="biometry"
+      if status == "authenticated":
+        text "correct horse battery staple" testId="phrase"

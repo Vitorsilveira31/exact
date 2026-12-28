@@ -44,6 +44,46 @@ pub fn split_chord<'a>(
     Ok((modifiers, key))
 }
 
+/// Whether two chords are one: the same modifiers in any order and the key
+/// compared without case. `Mod` is Control.
+pub fn same_chord(a: &str, b: &str) -> bool {
+    let (Ok((a_held, a_key)), Ok((b_held, b_key))) =
+        (split_chord(a, "Control"), split_chord(b, "Control"))
+    else {
+        return false;
+    };
+    let key = |k| if k == "+" { "Plus" } else { k };
+    a_held.iter().all(|m| b_held.contains(m))
+        && b_held.iter().all(|m| a_held.contains(m))
+        && key(a_key).eq_ignore_ascii_case(key(b_key))
+}
+
+/// The buttons of a game controller that a shortcut can name, in the order of the
+/// [standard gamepad](https://w3c.github.io/gamepad/#remapping).
+pub const GAMEPAD: [&str; 16] = [
+    "GamepadA",
+    "GamepadB",
+    "GamepadX",
+    "GamepadY",
+    "GamepadLeftShoulder",
+    "GamepadRightShoulder",
+    "GamepadLeftTrigger",
+    "GamepadRightTrigger",
+    "GamepadView",
+    "GamepadMenu",
+    "GamepadLeftThumbstick",
+    "GamepadRightThumbstick",
+    "GamepadDPadUp",
+    "GamepadDPadDown",
+    "GamepadDPadLeft",
+    "GamepadDPadRight",
+];
+
+/// Whether one of the space-separated chords is a button of a game controller.
+pub fn names_gamepad(chords: &str) -> bool {
+    chords.split_whitespace().any(|c| GAMEPAD.contains(&c))
+}
+
 /// Key labels in Apple, Windows and other menus, shared with the web publisher.
 pub const KEYS: &[(&str, [&str; 3])] = &[
     ("ArrowUp", ["↑", "Up arrow", "Up"]),

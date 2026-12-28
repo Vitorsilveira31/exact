@@ -55,4 +55,4 @@ component App:
         else:
           column navigationKey=`${visit.id}` navigationBar="none" position="absolute" inset=0:
             button "Open records" press=openRecords
-            image "symbol:sf/folder" width=16 height=16
+            image "symbol:sf/folder" alt="" width=16 height=16

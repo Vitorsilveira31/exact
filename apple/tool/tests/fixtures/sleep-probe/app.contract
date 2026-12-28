@@ -1,0 +1,15 @@
+use allow, shown from "local/sleep"
+
+component App:
+  mutation asked as shape bool
+  // The task's handler also runs when the app opens.
+  resource kept = keepNights() as shape bool
+  resource latest = shown(kept=kept) as shape string
+  action ask:
+    send asked = allow()
+  view:
+    column gap=12 padding=24:
+      text latest white-space="pre-wrap"
+      button "Allow" press=ask
+      if asked is Ok:
+        text "Access requested" testId="requested"

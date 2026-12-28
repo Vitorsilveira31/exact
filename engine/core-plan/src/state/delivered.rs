@@ -6,6 +6,7 @@
 //! turn that delivers the list shows them to its region.
 use super::*;
 use crate::{KeptLinks, RegionLinks, RegionOccurrences};
+use exact_core::SmallSort;
 use exact_core_data::{Answer, Capability, Target};
 use exact_core_regions::template::{delivered, Kept, Occurrences};
 use exact_plan::{Items, NodesId, RegionKind, TypeKind};
@@ -40,7 +41,7 @@ pub fn delivered_regions(p: &Plan) -> Vec<(u32, u32)> {
                 .then_some(id as u32)
         }));
     }
-    retained.sort_unstable();
+    retained.small_sort();
     retained.dedup();
     retained.into_iter().filter_map(fed).collect()
 }
@@ -51,22 +52,36 @@ pub fn delivers(p: &Plan) -> bool {
     !delivered_regions(p).is_empty()
 }
 
-/// The keyed regions whose rows a session keeps: the plan's one outer region, and each region
-/// inside it that is a node's only content and is inside no other such region. A window's rows
-/// hold no region. A region reached through a panel is none of these: it is made with the
-/// occurrence that holds the panel, or not at all while the panel waits.
-#[inline]
-fn kept(p: &Plan) -> Vec<u32> {
-    let keyed = |r: u32| p.regions[r as usize].kind == RegionKind::Each;
-    if p.component_uses.iter().any(|u| u.arm.is_none()) {
-        return Vec::new();
-    }
+/// The plan's one outer region, where that is a keyed one and the root's only content.
+fn sole(p: &Plan) -> Option<u32> {
     let skip = p.component_regions();
     let mut outer = (0..p.regions.len() as u32)
         .filter(|&r| p.regions[r as usize].arm.is_none() && !skip[r as usize]);
-    let (Some(root), None) = (outer.next(), outer.next()) else {
-        return Vec::new();
-    };
+    let root = outer.next()?;
+    let alone = outer.next().is_none() && p.component_uses.iter().all(|u| u.arm.is_some());
+    (alone && p.regions[root as usize].kind == RegionKind::Each).then_some(root)
+}
+
+/// Whether the plan's root has lists whose rows a session keeps among its other content
+/// ([`crate::RegionLinks::with_rows_beside`]).
+#[inline]
+pub fn rows_beside(p: &Plan) -> bool {
+    sole(p).is_none() && !kept(p).is_empty()
+}
+
+/// The keyed regions whose rows a session keeps: the plan's one outer region, and in each
+/// node inside it every region that can render as the first whose rows are the node's
+/// children, directly or in conditions, where every keyed region around that node is kept
+/// too. A root with other content keeps each of its lists, in its nodes and conditions too,
+/// unless the plan has a panel or a window. Two conditions count as independent of each other. In a plan
+/// with panels such a region must be its node's only content. A window's rows hold no region
+/// but the rows of a section. A region reached through a panel is none of these: it is made
+/// with the occurrence that holds the panel, or not at all while the panel waits.
+#[inline]
+fn kept(p: &Plan) -> Vec<u32> {
+    let keyed = |r: u32| p.regions[r as usize].kind == RegionKind::Each;
+    let skip = p.component_regions();
+    let root = sole(p);
     let around = |r: u32| Some(p.arm(p.regions[r as usize].arm?).region.0);
     let panels = if crate::needs_columns(p) {
         crate::tabs::panel_sites(p)
@@ -80,32 +95,80 @@ fn kept(p: &Plan) -> Vec<u32> {
             .is_some_and(|at| panels.contains(&at.0))
     };
     let reached = |r: u32| core::iter::successors(Some(r), |&r| around(r)).any(panel);
-    if !keyed(root) || reached(root) {
+    let own = match root {
+        Some(root) => !reached(root),
+        None => panels.is_empty() && !crate::lists::uses_window(p),
+    };
+    if !own {
         return Vec::new();
     }
-    if p.regions.len() <= 1 {
+    if let (Some(root), 1) = (root, p.regions.len()) {
         return vec![root];
     }
-    // 0 = no children, 1 = one region child, 2+ = node child or multiple regions.
-    let mut kids = vec![0u8; p.nodes.len()];
-    for parent in p.nodes.iter().filter_map(|n| n.parent) {
-        kids[parent.0 as usize] = 2;
+    let mut children = vec![0u32; p.nodes.len()];
+    let nodes = p.nodes.iter().map(|n| n.parent);
+    let others = (p.component_uses.iter().map(|u| u.parent))
+        .chain(p.component_slots.iter().map(|s| s.parent))
+        .chain(p.regions.iter().map(|r| r.parent));
+    for parent in nodes.chain(others).flatten() {
+        children[parent.0 as usize] += 1;
     }
-    for parent in p.regions.iter().filter_map(|r| r.parent) {
-        kids[parent.0 as usize] = kids[parent.0 as usize].saturating_add(1);
-    }
-    let sole = |r: u32| {
+    let choice = |&r: &u32| !keyed(r) && !skip[r as usize];
+    // The root keeps each of its lists where it has other content.
+    let of_root = |r: u32| root.is_none() && !super::rows::beside::in_row(p, r);
+    let window = |r: u32| {
         p.regions[r as usize]
             .parent
-            .is_some_and(|at| keyed(r) && kids[at.0 as usize] == 1)
+            .is_some_and(|at| crate::lists::enabled(p, at))
     };
+    let windowed = |r: u32| core::iter::successors(around(r), |&r| around(r)).any(window);
+    // The regions before this one, by the node or else the arm that holds each directly.
+    let mut in_node = vec![false; p.nodes.len()];
+    let mut in_arm = vec![false; p.arms.len()];
+    let mut kept = vec![false; p.regions.len()];
+    for r in (0..p.regions.len() as u32).filter(|&r| root != Some(r) && keyed(r) && !reached(r)) {
+        // From the region through the conditions around it to the node that holds its rows.
+        let mut at = Some(r);
+        let mut first = true;
+        let held = loop {
+            let Some(here) = at else { break false };
+            let row = &p.regions[here as usize];
+            if let Some(node) = row.parent {
+                first &= !in_node[node.0 as usize];
+                break true;
+            }
+            first &= row.arm.is_none_or(|arm| !in_arm[arm.0 as usize]);
+            at = around(here).filter(choice);
+        };
+        let row = &p.regions[r as usize];
+        let sole = row.parent.is_some_and(|at| children[at.0 as usize] == 1);
+        kept[r as usize] = held
+            && match windowed(r) {
+                true => sole && crate::lists::windows_section(p, r),
+                false if panels.is_empty() => first || of_root(r),
+                false => sole,
+            };
+        // A condition with such a region in each arm always renders one.
+        let mut at = row;
+        loop {
+            if let Some(node) = at.parent {
+                in_node[node.0 as usize] = true;
+                break;
+            }
+            let Some(arm) = at.arm else { break };
+            in_arm[arm.0 as usize] = true;
+            at = &p.regions[p.arm(arm).region.0 as usize];
+            if at.arms.len < 2 || at.arms.iter().any(|a| !in_arm[a.0 as usize]) {
+                break;
+            }
+        }
+    }
     let nested = |&r: &u32| {
-        r != root
-            && sole(r)
-            && !reached(r)
-            && core::iter::successors(around(r), |&r| around(r)).all(|r| r == root || sole(r))
+        kept[r as usize]
+            && core::iter::successors(around(r), |&r| around(r))
+                .all(|r| root == Some(r) || kept[r as usize] || choice(&r))
     };
-    core::iter::once(root)
+    root.into_iter()
         .chain((0..p.regions.len() as u32).filter(nested))
         .collect()
 }
@@ -359,6 +422,26 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// and what the decoder answers is kept for the turn that delivers it, until one commits.
     pub fn decode_http(&mut self, cap: Capability, body: &[u8]) -> Option<Value> {
         self.http_answer(cap, body).ok()
+    }
+
+    /// The list decoder’s change record, available until the delivery turn consumes it.
+    #[inline(always)]
+    pub fn decoded(&self) -> Option<&Value> {
+        let state = self
+            .state
+            .as_ref()
+            .filter(|_| DATA && SELECT & DELIVERED != 0)?;
+        match state.landing(&self.plan) {
+            landing @ Value::Record(_) => Some(landing),
+            _ => None,
+        }
+    }
+
+    /// Whether `body` decodes for the target of `cap`. The session keeps nothing of it.
+    pub fn reads_http(&self, cap: Capability, body: &[u8]) -> bool {
+        let data = self.state.as_ref().and_then(|state| state.data.as_ref());
+        (self.work_target(cap).zip(data))
+            .is_some_and(|(target, data)| data.decode(&self.plan, target, body, None).is_ok())
     }
 
     pub fn http_answer(&mut self, cap: Capability, body: &[u8]) -> Answer {

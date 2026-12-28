@@ -197,6 +197,42 @@ fn seeded_shortcut_uses_the_current_selection_exactly_once() {
 }
 
 #[test]
+#[cfg(feature = "shortcut-menu")]
+fn a_shortcut_runs_the_closest_action_and_opens_the_closest_menu() {
+    let source = r#"component App:
+  state target = ""
+  action aim(name: string):
+    target = name
+  action keep:
+    target = target
+  view:
+    column:
+      column contextmenu=aim("row") contextPopover="actions":
+        button "Own" height=40 press=keep contextmenu=aim("own")
+        button "Plain" height=40 press=keep
+        button "Disabled" height=40 disabled=true contextmenu=aim("disabled")
+      column contextmenu=aim("outside"):
+        button "Menu" height=40 press=keep contextPopover="actions"
+      column id="actions" role="menu" popover="auto":
+        button `Save ${target}` press=keep popovertarget="actions" popovertargetaction="hide"
+"#;
+    let mut app = Display::boot(contract::compile(source).unwrap(), (640, 480), 96).unwrap();
+    let show = |f, _| Ok(f);
+    app.dispatch(Expose, show).unwrap();
+    for (y, target) in [(12, "own"), (52, "row"), (92, "row"), (132, "outside")] {
+        app.dispatch(Context(Some((12, y))), show).unwrap();
+        let menu = app.host.shortcut().unwrap();
+        assert_eq!(menu.actions, [(format!("Save {target}"), true)]);
+    }
+    // The menu key opens the menu of the column at the control with focus.
+    app.dispatch(Stroke("Tab", Held::default(), false), show)
+        .unwrap();
+    app.dispatch(Context(None), show).unwrap();
+    let focus = app.host.presented().unwrap().controls[0].node;
+    assert_eq!(app.host.shortcut().unwrap().anchor, focus);
+}
+
+#[test]
 fn seeded_lost_capture_and_failed_present() {
     let mut display = boot();
     display.dispatch(Expose, |f, _| Ok(f)).unwrap();
@@ -396,7 +432,7 @@ fn seeded_computed_list_estimate_explains_the_required_height() {
 "#;
     refused(
         contract::compile(source).unwrap(),
-        "positive literal height",
+        "Give the row estimate a positive number",
     );
     let fixed = source.replace("estimated-item-height=height", "estimated-item-height=42");
     Display::boot(contract::compile(&fixed).unwrap(), (320, 240), 96).unwrap();
@@ -1333,6 +1369,52 @@ fn seeded_display_keys_reach_the_app_outside_an_editor() {
             assert_eq!(keys::name(WM_SYSKEYDOWN, key, held), None);
         }
     }
+}
+
+/// The queue of this thread stands for that of the window.
+#[cfg(all(windows, feature = "tray"))]
+#[test]
+fn seeded_a_typed_key_has_the_character_that_windows_made() {
+    use keys::Typed::{Accent, Character};
+    use std::ptr::null_mut;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let plain = Held::default();
+    let control = Held {
+        control: true,
+        ..plain
+    };
+    let typed = |held| keys::typed(null_mut(), held);
+    // The first look makes the queue.
+    assert_eq!(typed(plain), None);
+    let hat = (WM_DEADCHAR, "^");
+    for (queue, held, want) in [
+        (vec![(WM_CHAR, "a")], plain, Some(Character('a'))),
+        (vec![hat], plain, Some(Accent)),
+        (vec![(WM_CHAR, "ê")], plain, Some(Character('ê'))),
+        (vec![(WM_CHAR, "^x")], plain, Some(Character('x'))),
+        (vec![(WM_CHAR, "🦊")], plain, Some(Character('🦊'))),
+        (vec![(WM_CHAR, " ")], plain, None),
+        (vec![(WM_CHAR, "\r")], plain, None),
+        (vec![(WM_CHAR, "a")], control, None),
+        (vec![hat], control, None),
+    ] {
+        for unit in queue.iter().flat_map(|(message, text)| {
+            let units = text.encode_utf16();
+            units.map(|unit| (*message, usize::from(unit)))
+        }) {
+            let sent = unsafe { PostThreadMessageW(GetCurrentThreadId(), unit.0, unit.1, 1) };
+            assert_ne!(sent, 0);
+        }
+        assert_eq!(typed(held), want, "{queue:?}");
+        assert_eq!(typed(plain), None, "{queue:?} left something");
+    }
+    // The end of the program is not lost.
+    unsafe { PostQuitMessage(2) };
+    assert_eq!(typed(plain), None);
+    let mut msg = MSG::default();
+    let any = unsafe { PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) };
+    assert_eq!((any, msg.message, msg.wParam), (1, WM_QUIT, 2));
 }
 
 #[cfg(windows)]

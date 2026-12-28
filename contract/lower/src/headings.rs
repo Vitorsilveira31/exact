@@ -1,7 +1,29 @@
-//! A heading's text style (LLP 1115 D3, LLP 1115.000 D12.2).
+//! A heading's text style (LLP 1115 D3, LLP 1115.000 D12.2), and the font of a heading and of a
+//! button's label in an app that Exact draws (LLP 1172.023.007 D4).
 
+use contract_syntax::Node;
 use exact_kernel_style::StyleId;
 use exact_plan::BindingsRow;
+
+/// How many texts are directly among an element's children, by the arm with the most. A button
+/// with one has a label, and a button with more is a row or a card.
+pub(crate) fn texts(nodes: &[Node]) -> usize {
+    let one = |node: &Node| match node {
+        Node::Element { tag, .. } => usize::from(tag == "text"),
+        Node::When {
+            then, otherwise, ..
+        } => texts(then).max(texts(otherwise)),
+        Node::Match { some, none, .. } => texts(&some.1).max(texts(none)),
+        Node::MatchArms { arms, .. } => {
+            let arms = arms.iter().map(|arm| texts(&arm.body));
+            arms.max().unwrap_or(0)
+        }
+        Node::Each { body, .. } => 2 * texts(body),
+        Node::Let { body, .. } | Node::WithStyle { body, .. } => texts(body),
+        _ => 0,
+    };
+    nodes.iter().map(one).sum()
+}
 
 impl crate::Lowerer<'_> {
     /// @ref LLP 1115 D3 — a heading takes its level's platform text style.
@@ -20,7 +42,15 @@ impl crate::Lowerer<'_> {
         let heading = attrs
             .iter()
             .any(|a| a.name == "role" && matches!(&a.value, Expr::Str(v, _) if v == "heading"));
-        if tag != "text" || !heading {
+        if tag != "text" || !(heading || self.labels) {
+            return Ok(());
+        }
+        // The platform draws a bar, an alert and a menu, with the text in them.
+        if self.cx.drawn_controls && !self.in_header && self.menu_parent.is_none() {
+            let title = self.fixed(true, "-exact-title");
+            bindings.push(crate::style_row(StyleId::FontFamily, title, crate::IMPLIED));
+        }
+        if !heading {
             return Ok(());
         }
         let style = |level: f64| {
@@ -152,51 +182,5 @@ impl crate::Lowerer<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use exact_kernel_style::StyleId;
-    use exact_plan::{BindingKind, Opcode};
-
-    fn font_weight_literals(source: &str) -> Vec<Option<String>> {
-        let parsed = contract_syntax::parse(source).unwrap();
-        let checked = contract_types::check(&parsed, crate::tags::style).unwrap();
-        let analysis = contract_analyze::check(&checked).unwrap();
-        let plan = crate::lower(&checked, &analysis, None).unwrap();
-        plan.nodes
-            .iter()
-            .flat_map(|n| n.bindings.iter())
-            .map(|id| plan.binding(id))
-            .filter(|b| b.kind == BindingKind::Style && b.id == StyleId::FontWeight as u16)
-            .map(|b| {
-                let mut reader = exact_plan::bytes::Reader::new(plan.code(b.expr));
-                let first = Opcode::from_wire(reader.u8().ok()?)?;
-                match first {
-                    Opcode::Str => {
-                        let id = reader.u32().ok()?;
-                        (Opcode::from_wire(reader.u8().ok()?) == Some(Opcode::Return)
-                            && reader.is_empty())
-                        .then(|| plan.str(exact_plan::StrId(id)).to_owned())
-                    }
-                    _ => None,
-                }
-            })
-            .collect()
-    }
-
-    #[test]
-    fn fixed_and_all_present_font_shorthands_omit_implied_heading_weight() {
-        let fixed = "component App:\n  view:\n    h2 \"Subtitle\" font=\"-exact-headline\"\n";
-        assert!(font_weight_literals(fixed).is_empty());
-
-        let conditional = "component App:\n  state compact = false\n  view:\n    h2 \"Subtitle\" font=(compact ? \"-exact-subheadline\" : \"-exact-headline\")\n";
-        assert!(font_weight_literals(conditional).is_empty());
-
-        let optional = "style Custom:\n  font=\"-exact-headline\"\nstyle Plain:\n  color=\"#000000\"\ncomponent App:\n  state custom = false\n  view:\n    h2 \"Mixed\" class=(custom ? Custom : Plain)\n";
-        assert_eq!(font_weight_literals(optional), vec![None]);
-
-        let plain = "component App:\n  view:\n    h2 \"Fallback\"\n";
-        assert_eq!(
-            font_weight_literals(plain),
-            vec![Some("-exact-heading-title-weight".to_owned())]
-        );
-    }
-}
+#[path = "headings_tests.rs"]
+mod tests;

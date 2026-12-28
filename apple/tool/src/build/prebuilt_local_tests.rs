@@ -765,3 +765,89 @@ pub extern "C" fn add(value: u32) -> u32 { value + 1 }
         "Cargo used the configured build directory"
     );
 }
+
+#[test]
+fn a_kept_directory_is_built_again_only_for_another_key_or_a_changed_file() {
+    let cache = builder_fixture("kept");
+    let dir = cache.0.join("modules");
+    let builds = std::cell::Cell::new(0);
+    let sdk = |key: &str| {
+        let verify = |kept: &Path| {
+            let text = fs::read_to_string(kept.join("sdk"))?;
+            reject_if!(text != key => "another module SDK");
+            Ok(())
+        };
+        keep_in(
+            &dir,
+            || Ok(key.into()),
+            verify,
+            |out| {
+                builds.set(builds.get() + 1);
+                Ok(fs::write(out.join("sdk"), key)?)
+            },
+        )
+    };
+    let first = sdk("first").unwrap();
+    assert_eq!((sdk("first").unwrap(), builds.get()), (first.clone(), 1));
+    fs::write(first.join("sdk"), "changed").unwrap();
+    assert_eq!((sdk("first").unwrap(), builds.get()), (first.clone(), 2));
+    let second = sdk("second").unwrap();
+    assert!(second.is_dir() && !first.exists());
+
+    let third = || Ok("third".into());
+    let failed = keep_in(&dir, third, |_| Ok(()), |_| Err("no SDK".into()));
+    assert_eq!(failed.unwrap_err().to_string(), "no SDK");
+    let edited = std::cell::Cell::new("third");
+    let current = || Ok(edited.get().into());
+    let failed = keep_in(
+        &dir,
+        current,
+        |_| Ok(()),
+        |_| {
+            edited.set("fourth");
+            Ok(())
+        },
+    );
+    assert!(failed.unwrap_err().to_string().contains("changed while"));
+    assert!(second.is_dir() && !dir.join("third").exists());
+}
+
+#[test]
+fn a_directory_goes_with_the_checkout_that_it_was_built_from() {
+    let cache = builder_fixture("removed");
+    let kind = cache.0.join("modules");
+    for (name, checkout) in [("gone", cache.0.join("gone")), ("here", cache.0.clone())] {
+        fs::create_dir_all(kind.join(name).join("sdk")).unwrap();
+        fs::write(kind.join(name).join(CHECKOUT), checkout.to_str().unwrap()).unwrap();
+    }
+    fs::create_dir(kind.join("building")).unwrap();
+    forget_removed_checkouts(&kind).unwrap();
+    assert!(!kind.join("gone").exists());
+    assert!(kind.join("here/sdk").exists() && kind.join("building").exists());
+}
+
+#[test]
+fn only_a_host_of_this_machine_skips_whole_program_optimization() {
+    let skips = |args: &[String]| args.iter().any(|arg| arg == "profile.release.lto=\"off\"");
+    let shipped = Recipe {
+        quick: false,
+        ..Recipe::LIVE
+    };
+    assert!(skips(&Recipe::LIVE.cargo_args("out")));
+    assert!(!skips(&shipped.cargo_args("out")));
+    assert_ne!(Recipe::LIVE.cache_recipe(), shipped.cache_recipe());
+    let app = |development, target| {
+        core_product::Selected::default()
+            .ios_plan(development, ("rust", target, "session"), false)
+            .quick
+    };
+    let simulator = catalogue::target(true);
+    assert!(app(true, simulator));
+    // An iPhone takes the engine as it ships, and so does every release.
+    assert!(!app(false, simulator));
+    assert!(!app(true, catalogue::target(false)));
+    for quick in [false, true] {
+        let kit = BuildAction::ModuleHost(Path::new("kit"), quick);
+        assert_eq!(core_product::Selected::of(&kit).quick, quick);
+    }
+}

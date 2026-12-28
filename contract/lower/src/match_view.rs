@@ -7,7 +7,7 @@ use contract_syntax::ast::vnext::{MatchPattern, OutcomeSubject};
 use contract_syntax::{Attr, Expr, Node, Span, ViewMatchArm};
 use contract_types::{Ref, Scope, Ty};
 use exact_plan::asm::Asm;
-use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Value};
+use exact_plan::{ArmsId, Code, DerivesId, NodesId, Opcode, RegionKind, Stdlib, TypeKind, Value};
 
 /// Inherited/contextual properties applied to immediate child containers by `with style(...)`.
 const CONTAINER_INHERITED: &[&str] = &["color-scheme", "direction"];
@@ -482,14 +482,7 @@ impl Lowerer<'_> {
         let row = self.b.derive(&name, type_id, body);
         let idx = self.derives.len() as u32;
         self.derives.push(row);
-        if let Some(sites) = &mut self.sites {
-            sites.derives.push(crate::sites::Declared {
-                name,
-                span,
-                instance: self.sharing.instance,
-                component: None,
-            });
-        }
+        self.derive_site(name, span, self.sharing.instance);
         Ok((idx, row))
     }
 
@@ -752,9 +745,8 @@ impl Lowerer<'_> {
         locals: u16,
         parent_tag: Option<&str>,
     ) -> Result<(), LowerError> {
-        let uses = count_ident_reads_in_nodes(body, name);
         let mut inner = scope.clone();
-        if uses == 0 {
+        if !nodes_read_name(body, name) {
             // Still compile once to preserve any lowering-time expression validation,
             // without adding a dead derive row to the plan (`P9`).
             let _ = self.typed_code(value, scope, locals)?;
@@ -834,30 +826,20 @@ impl Lowerer<'_> {
     }
 }
 
-/// Count unshadowed reads of `name` inside `nodes` (for dead-`let` elision).
-fn count_ident_reads_in_nodes(nodes: &[Node], name: &str) -> usize {
-    let mut total = 0usize;
-    for node in nodes {
-        for e in node.exprs() {
-            total += count_ident_reads_in_expr(e, name);
-        }
-        for (children, binds) in node.scoped_child_lists() {
-            if !binds.contains(name) {
-                total += count_ident_reads_in_nodes(children, name);
-            }
-        }
-    }
-    total
+/// Does the body read the binding outside a scope that shadows it?
+fn nodes_read_name(nodes: &[Node], name: &str) -> bool {
+    nodes.iter().any(|node| {
+        node.exprs().any(|e| expr_reads_name(e, name))
+            || node
+                .scoped_child_lists()
+                .any(|(children, binds)| !binds.contains(name) && nodes_read_name(children, name))
+    })
 }
 
-fn count_ident_reads_in_expr(e: &Expr, name: &str) -> usize {
-    let mut count = usize::from(matches!(e, Expr::Ident(n, _) if n == name));
-    for (child, binds) in e.scoped_operands() {
-        if !binds.contains(name) {
-            count += count_ident_reads_in_expr(child, name);
-        }
-    }
-    count
+fn expr_reads_name(e: &Expr, name: &str) -> bool {
+    matches!(e, Expr::Ident(n, _) if n == name)
+        || e.scoped_operands()
+            .any(|(child, binds)| !binds.contains(name) && expr_reads_name(child, name))
 }
 
 impl Lowerer<'_> {
@@ -868,7 +850,14 @@ impl Lowerer<'_> {
         op: Opcode,
     ) -> &'a mut Asm {
         match (op, self.b.plan().mutation_status(id.0 as usize)) {
-            (Opcode::PendingMutation, Some([slot, _])) => asm.load_slot(slot),
+            (Opcode::PendingMutation, Some([slot, _])) => {
+                asm.load_slot(slot);
+                let slot = self.b.plan().slot(slot);
+                if self.b.plan().type_(slot.ty).kind == TypeKind::List {
+                    asm.call(Stdlib::Length).number(0.).simple(Opcode::Ne);
+                }
+                asm
+            }
             (Opcode::FailureMutation, Some([_, slot])) => {
                 self.b.read_failure_payload(id, slot);
                 asm.load_slot(slot)

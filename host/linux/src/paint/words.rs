@@ -52,17 +52,45 @@ pub fn button_symbol(scene: &Snapshot, companion: &TerminalCompanion, node: u32)
 
 /// A control's text nodes in reading order, without those that are not displayed.
 pub fn label(snapshot: &Snapshot, control: u32) -> String {
-    let (mut texts, mut stack) = (Vec::new(), vec![control]);
-    while let Some(id) = stack.pop() {
-        if let Some((_, text)) = snapshot.row::<Text>(id) {
-            texts.push(text.as_str());
-        }
+    words(snapshot, control)
+        .map(|(_, text)| text)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn words(snapshot: &Snapshot, control: u32) -> impl Iterator<Item = (u32, &str)> {
+    let mut stack = vec![control];
+    core::iter::from_fn(move || loop {
+        let id = stack.pop()?;
         if let Some(item) = snapshot.item(id) {
             let shown = |child: &u32| !snapshot.display_none(*child);
             stack.extend(item.children.iter().rev().copied().filter(shown));
         }
+        if let Some((_, text)) = snapshot.row::<Text>(id) {
+            return Some((id, text.as_str()));
+        }
+    })
+}
+
+#[cfg(windows)]
+impl View<'_> {
+    pub fn captions(&self, button: u32) -> impl Iterator<Item = (u32, &str)> {
+        words(self.snapshot, button).filter_map(|(id, text)| {
+            let text = text.trim();
+            (!text.is_empty()).then_some((id, text))
+        })
     }
-    texts.join(" ")
+
+    pub fn caption_alignment(&self, button: u32) -> u32 {
+        self.companion
+            .caption(button)
+            .alignment
+            .or_else(|| {
+                let (first, _) = self.captions(button).next()?;
+                self.companion.caption(first).alignment
+            })
+            .unwrap_or(2)
+    }
 }
 
 pub(super) fn text_scale(snapshot: &Snapshot, id: u32) -> u32 {
@@ -81,7 +109,7 @@ pub(super) fn lines<const HARDWARE: bool>(
 ) {
     let (rect, clip) = (label.rect, label.clip);
     // Wrapped text may extend below its box, but never above its first line.
-    if rect.y >= clip.rect.y + clip.rect.h {
+    if rect.y >= clip.rect.y + clip.rect.h && !label.runs.iter().any(Run::tracks_hits) {
         return;
     }
     let scale = text_scale(snapshot, label.face);
@@ -107,6 +135,7 @@ pub(super) fn lines<const HARDWARE: bool>(
             // The measured line leaves out the space after its last glyph.
             let space = if run.bytes.end >= end { scale } else { 0 };
             let area = Rect::new(x, top, width - space as i32, (font::LINE * scale) as i32);
+            run.record_hit(area);
             for &rgba in &run.backgrounds {
                 fill_inline::<HARDWARE>(frame, batch, native, area, clip, rgba);
             }
@@ -130,14 +159,16 @@ pub(super) fn wrapped_for_paint(
     // Wrapped text can overflow its box. Each extra line costs at least one byte.
     let text = label.text;
     let bound = height.saturating_mul(text.len() as i64 + 1);
-    if bound <= i64::from(clip.y) - top {
+    // Tab must reach a link even when none of its lines is visible yet.
+    let links = label.runs.iter().any(Run::tracks_hits);
+    if !links && bound <= i64::from(clip.y) - top {
         return;
     }
     let limit = Some(label.width / scale);
     let paint = &mut |line: &str, width| {
         emit(line, width, top as i32);
         top += height;
-        top < bottom
+        links || top < bottom
     };
     font::each_line(text, limit, label.white_space, label.break_words, paint);
 }

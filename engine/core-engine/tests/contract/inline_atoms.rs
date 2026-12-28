@@ -191,4 +191,107 @@ mod reader {
             assert_eq!(asked, !run.is_empty(), "{button}: {:?}", measured.borrow());
         }
     }
+    /// Only a pill whose kind has a role, in a text or field with the action, can be pressed.
+    #[cfg(exact_atom_press)]
+    #[test]
+    fn a_press_gives_the_action_the_pill_and_the_keys() {
+        use exact_engine_api::Event;
+        let source = r##"atom who link="who:"
+atom page link="page:" role="link"
+atom tag link="tag:" role="none"
+atom at prefix="@"
+component App:
+  state said = ""
+  action pressed(e: AtomEvent):
+    said = `${e.kind}|${e.source}|${e.href}|${e.start.toString()}|${e.end.toString()}|${e.shiftKey ? "shift" : ""}${e.ctrlKey ? "ctrl" : ""}${e.altKey ? "alt" : ""}${e.metaKey ? "meta" : ""}`
+  view:
+    column:
+      text "H&#233; [Sam](who:1), [guide](page:a)[new](tag:n)" markup="markdown" atoms="who page tag" atomFaces=[] atompress=pressed testId="read"
+      text "Hi [Sam](who:1)" markup="markdown" atoms="who" atomFaces=[] testId="quiet"
+      textarea value="[Sam](who:1)" markup="markdown" atoms="who tag" atomFaces=[] atompress=pressed aria-label="To" testId="field"
+      textarea value="@ann" atoms="at" atomFaces=[AtomFace(source="@ann", label="Ann", icon="", title="", color="", backgroundColor="", direction="", ariaLabel="")] atompress=pressed aria-label="Plain" testId="plain"
+      text said
+"##;
+        let mut links = exact_core_link::dynamic(StyleColumn::Ios);
+        links.native = Some(&NativeTables::UIKIT_TEST);
+        links.columns = Some(&LINK);
+        let mut inputs = host(VIEWPORT);
+        inputs.column = StyleColumn::Ios;
+        let plan = contract::compile(source).unwrap();
+        let mut engine = exact_core_engine::CoreEngine::selected(plan, 1, inputs, links).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        crate::contract::present(&mut engine, &mut scene);
+        let mut ends = |scene: &Snapshot, id| {
+            let node = crate::contract::find(&mut engine, id).unwrap();
+            let wire = scene.row::<MarkdownRuns>(node).unwrap().1.clone();
+            let rows = wire
+                .split_once('\n')
+                .map_or(wire.as_str(), |(_, rows)| rows);
+            let mut rows: serde_json::Value = serde_json::from_str(rows).unwrap();
+            if rows[0].is_string() {
+                rows = rows[2].take();
+            }
+            let rows = rows.as_array().unwrap().iter();
+            Vec::from_iter(rows.map(|row| row.get(14).map(|end| end.to_string())))
+        };
+        let end = |place: &str| Some(place.to_owned());
+        assert_eq!(
+            ends(&scene, "read"),
+            [end("[1,8,20]"), end("[2,22,37]"), None]
+        );
+        assert_eq!(ends(&scene, "quiet"), [None]);
+        assert_eq!(ends(&scene, "field"), [end("[1,0,0]"), None]);
+        assert_eq!(ends(&scene, "plain"), [end("[1,0,0]"), end("[1,0,0]")]);
+
+        for (id, value, said) in [
+            (
+                "read",
+                "8 20 0\n[Sam](who:1)",
+                "who|[Sam](who:1)|who:1|8|20|",
+            ),
+            (
+                "read",
+                "22 37 15\n[guide](page:a)",
+                "page|[guide](page:a)|page:a|22|37|shiftctrlaltmeta",
+            ),
+            (
+                "field",
+                "0 12 4\n[Sam](who:1)",
+                "who|[Sam](who:1)|who:1|0|12|alt",
+            ),
+            ("plain", "0 4 8\n@ann", "at|@ann||0|4|meta"),
+            // A kind without a role, a source that is no atom, a text without the action.
+            ("read", "37 49 0\n[new](tag:n)", ""),
+            ("read", "0 2 0\nHé", ""),
+            ("quiet", "3 15 0\n[Sam](who:1)", ""),
+        ] {
+            let node = crate::contract::find(&mut engine, id).unwrap();
+            let target = exact_scene::Target {
+                revision: scene.header.revision,
+                node,
+                generation: scene.item(node).unwrap().node.generation,
+            };
+            let kind = exact_scene::NativeEvent::AtomPress;
+            let value = value.to_owned();
+            let event = Event::Native {
+                target,
+                kind,
+                request: 0,
+                value,
+            };
+            assert_eq!(engine.post(event), Verdict::Queued);
+            let before = engine.slot_by_name("said").cloned();
+            let verdict = engine.run();
+            if said.is_empty() {
+                assert_eq!(verdict, Verdict::Dropped, "{id}");
+                assert_eq!(engine.slot_by_name("said").cloned(), before);
+            } else {
+                assert_eq!(verdict, Verdict::Accepted, "{id}");
+                let now = engine.slot_by_name("said").cloned();
+                assert_eq!(now, Some(exact_plan::Value::str(said)));
+                crate::contract::present(&mut engine, &mut scene);
+            }
+        }
+    }
 }

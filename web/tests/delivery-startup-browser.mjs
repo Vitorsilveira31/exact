@@ -5,7 +5,6 @@ import {join} from 'node:path';
 import {cdpBrowser, suiteBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, stableScroll} from './support/browser.mjs';
 import {observe} from './support/delivery-startup-observer.mjs';
-import {withoutStartupRefusal} from './support/reply-script.mjs';
 import {inlineDevelopment, routeScripts} from './support/route-scripts.mjs';
 import {once} from './support/differential.mjs';
 import {firstCaptureTests} from './delivery-first-capture.mjs';
@@ -13,118 +12,7 @@ import './delivery-cold-scroll-browser.test.mjs';
 
 const modes = ['release', 'development'];
 const read = id => `document.querySelector('[data-testid="${id}"]:not([inert] *)')`;
-function checkOrSeed(check, seed, failure) {
-  if (!seed) return check();
-  expect(check).toThrow(failure);
-  console.log('COLD_SHELL_SEED ' + failure);
-}
-const pause = 'cold=startupBoundary();';
-const current = "if(!startupAccepts(entry))return;";
-const earlyTake = 'launch?.take(entry.resource,request,forced,routeTop()[2])';
-const journalTurn = 'if(cacheUndo){queueMicrotask(()=>turn(body));return;}';
-const badStatus = 'if(reply.status<200||reply.status>=300)';
-const seeds = {
-  statusOnly: html => once(once(html, 'function release(){', 'function release(){if(resources[0].failed)return;'),
-    current, "if(entry.status!=='Pending')return;"),
-  lateJournal: html => once(html, journalTurn, journalTurn.replace('queueMicrotask', 'setTimeout')),
-  wrongEntry: html => once(once(html, 'if(held)entry.controller=held.controller;', ''), current,
-    "if(held)return sendRequest(resources[entry.resource].active,referrer,held);" + current),
-  inline: html => once(html, pause, ''),
-  cancelled: html => once(html, current, ''),
-  unclaimed: html => once(html, earlyTake, earlyTake.replace('request,forced,', 'request,true,')),
-  swallowed: html => once(html, current, current + 'if(held)return;'),
-  doubled: html => once(html, 'const result=turn(apply(decodeReply(entry,reply)));',
-    'const result=turn(apply(decodeReply(entry,reply)));turn(apply(decodeReply(entry,reply)));'),
-  perEntry: html => once(once(html, 'let timer=setTimeout(open);', 'let timer=activate?setTimeout(open):0;'),
-    'cold.then(()=>{', 'new Promise(done=>setTimeout(done)).then(()=>{'),
-  http: html => once(html, badStatus, 'if(reply.status<200||reply.status>=600)'),
-  eagerStart: html => once(html, 'else r.exactLaunchScript?.exactLaunch?.onSettled?.(wake);', 'else wake();'),
-  retireEarly: html => once(html, 'launchScript.remove();', 'launchScript.remove();launch.retire();'),
-  // Both positional adoption and the first cold patch prepare their rows here.
-  activationThrow: html => once(html, 'const view=()=>{',
-    'const view=()=>{throw Error("view preparation failed");'),
-  interceptEarly: html => once(html, 'if(adoption||publishing||!r.isConnected',
-    'if(publishing||!r.isConnected'),
-  staleEntry: html => {
-    html = once(html, 'function activate(){try{', 'const oldAddress=routeAddress(),oldRecord=current();function activate(){try{');
-    html = once(html, 'function routeOpen(){const start=current();', 'function routeOpen(){const start=oldRecord;');
-    return once(html, 'const d=routeURL(routeAddress(),true)', 'const d=routeURL(oldAddress,true)');
-  },
-  resumeTwice: html => once(once(html, 'if(timer===null||!hidden', 'if(!hidden'),
-    'clearTimeout(timer);timer=null;', 'clearTimeout(timer);'),
-  scrollReset: html => once(html, 'if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;', ''),
-  skipSavedScroll: html => once(html,
-    'if(startupScroll!==undefined&&(!current().scroll||startupScroll))return;',
-    'if(startupScroll!==undefined)return;'),
-  windowScroll: html => once(html, 'x!==scrollX||y!==scrollY||nodes.some', 'nodes.some'),
-  nodeScroll: html => once(html, '||nodes.some(([n,left,top])=>n.scrollLeft!==left||n.scrollTop!==top)', ''),
-  excessScroll: html => once(html, 'n.scrollLeft!==left||n.scrollTop!==top',
-    '(n.scrollLeft,n.scrollLeft)!==left||n.scrollTop!==top'),
-  strictAddress: html => once(html, 'const d=routeURL(routeAddress(),true)', 'const d=routeURL(routeAddress())'),
-  dropFragment: html => once(html, 'published?url:url+location.hash', 'url'),
-  lostControls: html => once(html, 'controlActivate();if(controlRestored)controlSnapshot();',
-    'if(!controlRestored)controlActivate();'),
-  helperChild: html => once(html,
-    'const children=parent===r?Array.from(parent.children).filter(n=>n.dataset.k!==undefined):parent.children;',
-    'const children=parent.children;'),
-  claimByInstance: html => once(html, 'currentEntry?.key===launchEntry?.key', 'currentEntry===launchEntry'),
-  claimByAddress: html => once(html, 'currentEntry?.key===launchEntry?.key', 'currentEntry'),
-  guardOnPublish: html => once(html, 'record=null;if(adoption)return;if(navigationType',
-    'record=null;if(!published)return;if(navigationType'),
-  earlyAddress: html => once(html, 'stamp=writeRecord=()=>{};', ''),
-  competingAddress: html => once(html, 'stamp=writeRecord=()=>{};',
-    'writeRecord=()=>{};stamp=url=>{if(url)location.replace(url);};'),
-  recordWhileHeld: html => once(html, 'stamp=writeRecord=()=>{};', 'stamp=()=>{};'),
-  lostDeadline: html => once(html, 'timer=setTimeout(open,250);', 'timer=setTimeout(()=>{},250);'),
-  extraHoldTimer: html => once(html, 'timer=setTimeout(open,250);',
-    'timer=setTimeout(open,250);setTimeout(open,250);'),
-  silentFirst: withoutStartupRefusal,
-  lateClock: html => once(once(html, 'else startClock();', ''),
-    'function activate(){try{', 'function activate(){try{startClock();'),
-  missingExit: html => once(html, "addEventListener('pagehide',pageExit);", ''),
-};
-function refuseFirst(html) {
-  return once(html, /function turn\(body(?:,retry)?\)\{/,
-    '$&const change=body;body=()=>{change();if(startup.refuse)throw Error("first turn refused");};');
-}
-// These change the launch script, which stays in the document.
-const launchSeeds = ['missingExit', 'claimByInstance', 'claimByAddress'];
-// The early press recorder also starts with a block. Only the loader declares its door d.
-const activationTag = /<script>(?=\(|\{[^;]*,d=e=>|if\(!document\.currentScript)/;
-function gapPublication(html) {
-  // Let the browser parse and operate on the trunk document before its inline script runs.
-  expect(html.split(activationTag)).toHaveLength(2);
-  const at = html.search(activationTag);
-  const end = html.indexOf('</script>', at);
-  const script = JSON.stringify(html.slice(at + '<script>'.length, end)).replaceAll('<', '\\u003c');
-  return html.slice(0, at) + '<script>beforeActivation();startup.resume=()=>{' +
-    'const script=document.createElement("script");script.textContent=' + script +
-    ';document.body.append(script);};document.currentScript.remove();' + html.slice(end);
-}
-function startupSite(dir, path, seed, countAdoption, {trunk, countHold} = {}) {
-  const scripts = routeScripts();
-  const read = file => inlineDevelopment(dir, readFileSync(join(dir, file), 'utf8'));
-  const observe = html => once(html, activationTag, `<script>beforeActivation(${html.includes('<script defer src=')});`);
-  let html = read(path.startsWith('/arrivals/') ? 'routes/1.html' : 'index.html');
-  if (['refuseFirst', 'silentFirst'].includes(seed)) html = scripts.edit(dir, html, refuseFirst);
-  if (countHold) {
-    const first = "if(turn(()=>{})==='CommitRefused')throw turn.error;";
-    html = once(html, first, first + 'writeRecord({holdWitness:true});');
-  }
-  if (trunk) html = gapPublication(html);
-  else {
-    const change = typeof seed === 'function' ? seed : seeds[seed];
-    html = launchSeeds.includes(seed) ? change(html) : scripts.edit(dir, html, change);
-    if (countAdoption) html = once(html, 'function activate(){try{',
-      'function activate(){startup.adoption=(startup.adoption??0)+1;try{');
-    html = observe(html);
-  }
-  return pathname => {
-    if (pathname.startsWith('/regions/')) return scripts.region(dir, pathname);
-    const body = pathname === '/other' ? observe(read('other/index.html')) : html;
-    return new Response(body, {headers:{'content-type':'text/html'}});
-  };
-}
+import {activationTag, checkOrSeed, startupSite} from './delivery-startup-site.mjs';
 
 describe('cold shell', () => {
   let browser, output, temp;
@@ -273,10 +161,10 @@ describe('cold shell', () => {
       return document;
     }});
     const options = gap && engine === 'chromium' ? {ignoreDefaultArgs:['--hide-scrollbars']} : {};
-    let using, deadline;
+    let engineBrowser, deadline;
     try {
-      using = await suiteBrowser(engine, options);
-      const page = await using.newPage({viewport:{width:500,height:700}});
+      engineBrowser = await suiteBrowser(engine, options);
+      const page = await engineBrowser.newPage({viewport:{width:500,height:700}});
       if (gap) page.setDefaultTimeout(6000);
       await page.addInitScript(observe, {
         preAdopt:!cold && baseline !== 'trunk', hold, historyGap, fakeClock, dropKeys, countScroll, countHold:countHold || observeHold,
@@ -318,7 +206,7 @@ describe('cold shell', () => {
       clearTimeout(deadline);
       nativeRequest?.(204);
       for (const reply of [...sessions, ...replies]) reply();
-      try { await using?.close(); } finally { server.stop(true); }
+      try { await engineBrowser?.close(); } finally { server.stop(true); }
     }
   }
 
@@ -343,7 +231,7 @@ describe('cold shell', () => {
 
     test(engine + ' release cold patch keeps the choices that the browser restored', async () => {
       const unread = html => once(once(html, 'if(adoption)controlSnapshot();', ''),
-        /controlRestored=new Map\(Array\.from\(.*?controlRead\(n\)\]\)\);/, 'controlRestored=new Map();');
+        /controlRestored=new Map\(Array\.from\(.*?controlRead\(n\)\]\).*?\);return;/, 'controlRestored=new Map();return;');
       for (const seed of [undefined, unread]) {
         await platformJourney(engine, 'release', {variant:'cold-input', seed}, async ({page, address, wait}) => {
           const box = page.getByTestId('box'), size = page.getByTestId('size');
@@ -392,6 +280,7 @@ describe('cold shell', () => {
         await page.getByTestId('mark').click();
         await page.evaluate('startup.resume()');
         await wait('live button', `!!${read('mark')}?.onclick`);
+        expect(await page.getByTestId('marked').textContent(), 'the page shows the early press').toBe('1');
         await page.getByTestId('mark').click();
         expect(await page.getByTestId('marked').textContent()).toBe('2');
         await page.getByTestId('away').click();
@@ -852,12 +741,14 @@ describe('cold shell', () => {
           expect(await scroller.evaluate(node => [node.clientWidth, node.scrollTop]), 'adoption retains native scroll and size')
             .toEqual([width, position]);
           expect(await page.getByTestId('authored-marker').textContent()).toBe('startupBoundary(activate)');
-          expect(await page.getByTestId('marked').textContent()).toBe('0');
+          // A release page keeps the press on the tab for its start.
+          const kept = mode === 'release' ? 1 : 0;
+          expect(await page.getByTestId('marked').textContent()).toBe(`${kept}`);
           await page.getByTestId('key').focus();
           await page.keyboard.press('B');
           expect(await page.getByTestId('last-key').textContent()).toBe('B');
           await page.getByTestId('mark').click();
-          expect(await page.getByTestId('marked').textContent()).toBe('1');
+          expect(await page.getByTestId('marked').textContent()).toBe(`${kept + 1}`);
           await wait('real app timer', `Number(${read('elapsed')}.textContent) >= 300`);
           expect(await page.evaluate('startup.scheduled')).toBe(2);
         });
@@ -949,7 +840,9 @@ describe('cold shell', () => {
       }
     }, 25000);
 
-    test(`${mode} keeps a trusted press on the baked control in the browser`, async () => {
+    // A release page keeps the press, and the browser alone has it in development.
+    const kept = mode === 'release' ? 1 : 0;
+    test(`${mode} answers a trusted press on the baked control after the start`, async () => {
       await journey(mode, {preAdopt:true, variant:'pending'}, async ({page, click, received, receipt, wait}) => {
         expect(await page.evaluate(`!!${read('mark')}.onclick`), 'baked control has no live action').toBe(false);
         await click('mark');
@@ -958,9 +851,9 @@ describe('cold shell', () => {
         await page.evaluate('startup.resume()');
         (await receipt(0)).reply();
         await wait('first reply', `!!${read('row-2')}`);
-        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe('0');
+        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe(`${kept}`);
         await click('mark');
-        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe('1');
+        expect(await page.evaluate(`${read('marked')}.textContent`)).toBe(`${kept + 1}`);
       });
     }, 25000);
 
@@ -999,13 +892,15 @@ describe('cold shell', () => {
     test(`${mode} resumes held adoption once on a persisted Back`, async () => {
       for (const seed of [undefined, 'resumeTwice']) {
         await journey(mode, {preAdopt:true, leave:true, seed, variant:'pending', countAdoption:true},
-          async ({page, received, click, wait, receipt, settle}) => {
+          async ({page, received, click, wait, receipt, settle, address}) => {
+            await wait('initial pageshow', 'startup.shown.length === 1');
             const identity = await page.evaluate('startup.identity');
             await click('exit');
-            await wait('outside document', 'document.title === "Outside page"');
+            await wait('outside document', 'document.title === "Outside page" && startup.shown.length === 1');
             expect(received).toHaveLength(0);
             await page.evaluate('history.back()');
-            await wait('original document showed', 'startup.shown.includes(true)');
+            await wait('return pageshow', `location.origin === ${JSON.stringify(address.origin)} && (startup.identity !== ${JSON.stringify(identity)} || startup.shown.includes(true))`);
+            expect(await page.evaluate('startup.shown'), 'persisted pageshow').toEqual([false, true]);
             expect(await page.evaluate('startup.identity')).toBe(identity);
             expect(await page.evaluate('startup.exited')).toBe(true);
             (await receipt(0)).reply();
@@ -1142,7 +1037,7 @@ describe('cold shell', () => {
           await wait('outside document', 'document.title === "Outside page"');
           expect(received).toHaveLength(0);
           await page.evaluate('history.back()');
-          await wait('returned shell', `!!${read('mark')}?.onclick && startup.shown.length > 0`);
+          await wait('returned shell', `!!${read('mark')}?.onclick && (startup.identity !== ${JSON.stringify(identity)} || startup.shown.includes(true))`);
           expect(await page.evaluate('startup.identity'), 'original document identity').toBe(identity);
           expect(await page.evaluate('startup.shown'), 'persisted pageshow').toEqual([false, true]);
           expect(await page.evaluate('startup.exited')).toBe(true);

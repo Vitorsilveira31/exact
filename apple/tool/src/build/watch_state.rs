@@ -17,17 +17,15 @@ impl Selected {
             return Ok(());
         }
         self.watch = manifest.watch()?;
-        let states = self.watch.iter().flat_map(|watch| &watch.sync);
-        let states: Vec<_> = states.cloned().collect();
-        if states.is_empty() {
+        let Some(entry) = self.watch.as_ref().filter(|entry| entry.syncs()) else {
             return Ok(());
-        }
+        };
         manifest.admit_watch_sync(false)?;
         self.own.get_or_insert(Own::Core);
-        self.config.watch_state = true;
+        self.config.uikit.watch_state = true;
         let app = manifest.json["app"]["id"].as_str();
         let app = app.ok_or("watch.sync needs an app id; set app.id in app.json")?;
-        self.watch_state = Some((app.to_owned(), states));
+        self.watch_state = Some((app.to_owned(), entry.sync.clone()));
         Ok(())
     }
 
@@ -40,13 +38,15 @@ impl Selected {
             return;
         };
         sources.push(crate::root().join("apple/watch/PhoneState.swift"));
+        sources.push(crate::root().join("apple/watch/PhoneLink.swift"));
+        let receive = &self.watch.as_ref().unwrap().watch_state;
         *registry += &format!(
             "extension AppDelegate {{\n\
              \x20 func application(\n\
              \x20   _ application: UIApplication,\n\
              \x20   didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil\n\
              \x20 ) -> Bool {{\n\
-             \x20   retainPhoneState(PhoneState(app: {app:?}, names: {names:?}), by: self)\n\
+             \x20   retainPhoneState(PhoneState(app: {app:?}, names: {names:?}, receive: {receive:?}), by: self)\n\
              \x20   return true\n\
              \x20 }}\n\
              }}\n"

@@ -196,9 +196,8 @@ fn seeded_contrast_replaces_the_page_and_visible_label_colors() -> Result<()> {
         }
         page.labels.clear();
         page.painted.frame = exact_windows::Frame {
-            width: 1,
-            height: 1,
             pixels: vec![0xffff0000, 0xff0000ff],
+            ..exact_windows::Frame::new(1, 1, 0)
         };
         let view = Viewport {
             contrast: None,

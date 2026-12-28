@@ -34,7 +34,9 @@ fn a_plain_app_omits_the_gradient_table_and_shader() {
     let stub = include_str!("../app/src/main/java/exact/android/ExactGradientsStub.kt");
     let build_sh = concat!(
         include_str!("../build.sh"),
-        include_str!("../plan-features.sh")
+        include_str!("../host-sources.sh"),
+        include_str!("../plan-features.sh"),
+        include_str!("../compile/compile-only.txt")
     );
     assert!(
         !stub.contains("HashMap")
@@ -45,9 +47,13 @@ fn a_plain_app_omits_the_gradient_table_and_shader() {
         "ExactGradientsStub.kt must carry zero maps, shaders, or wire constants (P9)"
     );
     assert!(build_sh.contains("--has-gradients"));
-    assert!(build_sh.contains("--cfg exact_gradients"));
+    assert!(build_sh.contains(r#""$has_gradients:gradients""#));
+    assert!(build_sh.contains("--has-background-layers"));
+    assert!(build_sh.contains(r#""$has_background_layers:background_layers""#));
     assert!(build_sh.contains("ExactGradientsStubKt.class"));
     assert!(build_sh.contains("gradients/ExactGradients.kt"));
+    assert!(build_sh.contains(r#"10) set -- "$@" "$host_dir/gradients/BackgroundLayersStub.kt""#));
+    assert!(build_sh.contains(r#"11) set -- "$@" "$host_dir/gradients/BackgroundLayers.kt""#));
 }
 
 #[cfg(all(not(exact_core_product), not(all(exact_native, exact_gradients))))]
@@ -92,6 +98,53 @@ mod gradient_wire_tests {
             .iter()
             .find_map(|(&id, node)| (node.test_id == test_id).then_some(id))
             .unwrap_or_else(|| panic!("missing testId `{test_id}`"))
+    }
+
+    /// The bottom layer comes first, as on Apple hosts. CSS lists the top one first.
+    #[cfg(exact_background_layers)]
+    #[test]
+    fn layers_reach_the_canvas_in_order_and_again_with_another_scheme() {
+        let ring = "radial-gradient(40px 20px at 25% 50%, #ff0000, light-dark(#00ff00, #0000ff))";
+        let line = "linear-gradient(to right, #112233, #445566)";
+        let src = format!(
+            r#"component App:
+  view:
+    column:
+      view testId="ringUp" width=100 height=80 background-image="{ring}, {line}"
+      view testId="lineUp" width=100 height=80 background-image="{line}, {ring}"
+"#
+        );
+        let plan = contract::compile(&src).unwrap().encode();
+        let mut session = Session::boot(
+            &plan,
+            1,
+            viewport(),
+            SafeAreaInsets::default(),
+            FixedMeasure,
+        )
+        .unwrap();
+        let mut mirror = wire::Mirror::default();
+        for (dark, edge) in [(false, 0xFF00_FF00), (true, 0xFF00_00FF)] {
+            session.set_dark(dark);
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            for (name, radial) in [("ringUp", [false, true]), ("lineUp", [true, false])] {
+                let id = find_by_test_id(&mirror, name);
+                let tail = mirror.gradients.as_ref().unwrap();
+                let below = tail.upserts.iter().find(|row| row.node == id).unwrap();
+                let above = below.above.as_deref().unwrap();
+                assert!(above.above.is_none());
+                assert_eq!([below.radial, above.radial], radial, "{name}");
+                let (ring, line) = if radial[0] {
+                    (below, above)
+                } else {
+                    (above, below)
+                };
+                assert!(close(ring.start_x, 0.25) && close(ring.start_y, 0.5));
+                assert!(close(ring.end_x, 0.65) && close(ring.end_y, 0.75));
+                assert_eq!(ring.stops, [(0., 0xFFFF_0000), (1., edge)]);
+                assert_eq!(line.stops, [(0., 0xFF11_2233), (1., 0xFF44_5566)]);
+            }
+        }
     }
 
     #[test]

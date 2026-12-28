@@ -1,0 +1,25 @@
+component App:
+  state playing = false
+  state locked = false
+  state swapped = false
+  action play:
+    playing = !playing
+  action lock:
+    locked = !locked
+  action swap:
+    swapped = !swapped
+  view:
+    column padding=24 gap=12:
+      text "Example sentence" testId="sentence" aria-actions="listen"
+      view role="link" aria-label="Speed" width=80 height=20 testId="speed" aria-actions="listen lock":
+        text "1x"
+      if swapped:
+        button "Listen again" id="listen" press=play disabled=locked
+      else:
+        button "Listen" id="listen" press=play disabled=locked
+      text (playing ? "Playing" : "Paused") testId="state"
+      button (locked ? "Unlock" : "Lock") id="lock" press=lock testId="lock"
+      button "Swap" press=swap testId="swap"
+      list virtualized=true width=180 height=64 estimated-item-height=32:
+        for row in [1, 2, 3] key=row:
+          text `Row ${row}` height=32

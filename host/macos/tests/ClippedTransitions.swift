@@ -28,6 +28,15 @@ final class SessionView: NSView {
   var fades: SessionView { self }
   func scale(_ id: UInt32, at: Double = 0, resting: CGFloat) -> CGFloat? { nil }
 }
+struct MacHeights {
+  static func drop(_ view: NSView) {}
+  func placing(_ id: UInt32, _ view: NSView, _ row: ExactSceneTransform?) {}
+  func follow(
+    _ box: NSView, _ timing: ExactSceneTransitionTiming, _ now: CFTimeInterval,
+    _ host: SessionView, _ snapshot: Snapshot
+  ) {}
+  func mirror(_ view: NSView, _ host: SessionView) {}
+}
 func appOuterShadowCarriers(_ host: SessionView, _ id: UInt32) -> [NSView] { [] }
 
 MainActor.assumeIsolated {
@@ -45,6 +54,7 @@ MainActor.assumeIsolated {
   _ = host.layoutViewport.changed(host)
   let snapshot = Snapshot()
   snapshot.transform.scale = 1
+  snapshot.transform.scale_y = 1
   snapshot.transform.transitions = 16
   snapshot.transform.layout_timing.duration = 1
   var revision = Revision()
@@ -161,4 +171,62 @@ MainActor.assumeIsolated {
   outer.contentView.scroll(to: .zero)
   move(from: 420, to: 430, visible: true)
   move(from: 500, to: 510, visible: false)
+  outer.removeFromSuperview()
+
+  // A 100 by 60 box about (80, 80).
+  host.addSubview(row)
+  row.layer!.removeAllAnimations()
+  @MainActor func scale(_ x: Float, _ y: Float, _ width: CGFloat = 100) {
+    let changes = MacTransitions(host, snapshot, revision)
+    snapshot.transform.scale = x
+    snapshot.transform.scale_y = y
+    _ = placeMacView(row, NSMakeRect(30, 50, width, 60), 1, snapshot)
+    changes.apply(host, snapshot)
+  }
+  snapshot.transform.transitions = 0
+  scale(1, 0.5)
+  for (y, hits) in [(CGFloat(66), true), (94, true), (64, false), (96, false)] {
+    precondition((row.hitTest(NSMakePoint(80, y)) != nil) == hits, "a press at \(y)")
+  }
+  scale(-1, 0.5)
+  precondition(row.frame == NSMakeRect(30, 65, 100, 30) && row.frameRotation == 0)
+  snapshot.transform.transitions = 1
+  snapshot.transform.scale_timing.duration = 1
+  if !reduced {
+    host.layer!.speed = 0
+    // A transition reads the clock that the last commit left.
+    CATransaction.flush()
+    @MainActor func shows(_ width: CGFloat, _ height: CGFloat, _ step: String) {
+      CATransaction.flush()
+      host.layer!.timeOffset += 0.5
+      CATransaction.flush()
+      let box = row.layer!.presentation()!.frame
+      let wanted = NSMakeRect(80 - width / 2, 80 - height / 2, width, height)
+      precondition(
+        abs(box.minX - wanted.minX) < 0.01 && abs(box.minY - wanted.minY) < 0.01
+          && abs(box.width - width) < 0.01 && abs(box.height - height) < 0.01,
+        "\(step) showed \(box)")
+    }
+    scale(0, 1)
+    scale(1, 1)
+    shows(50, 60, "half way from no width")
+    // The two factors are one property, so the new target starts both again.
+    scale(1, 0.5)
+    shows(75, 45, "half way from there")
+    shows(100, 30, "the end")
+    // The host has not placed a box that appears with a zero factor.
+    row.layer!.removeAllAnimations()
+    row.setFrameSize(.zero)
+    row.setBoundsSize(.zero)
+    snapshot.transform.scale = 0
+    scale(1, 0.5)
+    shows(50, 30, "half way from a first placement")
+    // A resize ends a running change of the height alone.
+    row.layer!.removeAllAnimations()
+    scale(1, 1)
+    precondition(row.layer!.animation(forKey: "exact.transform.scale.x") == nil)
+    scale(1, 1, 80)
+    let running = row.layer!.animationKeys() ?? []
+    precondition(!running.contains("exact.transform.scale.y"), "a resized box still ran \(running)")
+  }
 }

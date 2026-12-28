@@ -1,5 +1,6 @@
 //! A section's shadow is painted by its card (LLP 1084 D7).
-use contract_syntax::{state::state_of, Attr, Expr};
+use contract_syntax::state::{child_of, state_of};
+use contract_syntax::{Attr, Expr};
 use exact_motion::{Property, TransitionProperty, Transitions};
 
 const SECTION: &str = "$grouped-shadow-section";
@@ -33,7 +34,8 @@ pub(crate) fn class_rows(rows: &mut Vec<Attr>, card: bool) {
 }
 
 pub(super) fn is_shadow(a: &Attr) -> bool {
-    a.name == "box-shadow" || state_of(&a.name).is_some_and(|(_, row)| row == "box-shadow")
+    child_of(&a.name).is_none()
+        && (a.name == "box-shadow" || state_of(&a.name).is_some_and(|(_, row)| row == "box-shadow"))
 }
 
 pub(super) fn moves_to_card(a: &Attr) -> bool {

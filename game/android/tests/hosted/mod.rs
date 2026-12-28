@@ -128,7 +128,12 @@ pub fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
 
 /// Opens the executor, or says the check is not run on this machine.
 pub fn vulkan_or_skip(test: &str) -> Option<(Executor, PacedVulkanDevice)> {
-    match vulkan() {
+    opened_or_skip(test, vulkan())
+}
+
+/// What opened, or says the check is not run on this machine.
+pub fn opened_or_skip<T>(test: &str, opened: Result<T, String>) -> Option<T> {
+    match opened {
         Ok(opened) => Some(opened),
         Err(why) => {
             eprintln!("{test}: not run, no Vulkan device: {why}");
@@ -140,6 +145,8 @@ pub fn vulkan_or_skip(test: &str) -> Option<(Executor, PacedVulkanDevice)> {
 /// A picture the target held, read back after the frame that drew it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {
+    /// Which of the world's pictures it is, from one. A world at rest draws the same bytes again.
+    pub drawn: u64,
     pub width: u32,
     pub height: u32,
     pub format: exact_gpu_device::Format,
@@ -219,6 +226,7 @@ impl World<DeviceEvent> for ReadBack {
                 self.outcomes.insert(submission, taken);
             }
             if let ReplyBody::Readback {
+                id,
                 width,
                 height,
                 format,
@@ -227,6 +235,7 @@ impl World<DeviceEvent> for ReadBack {
             } = &reply.body
             {
                 let picture = Picture {
+                    drawn: *id,
                     width: *width,
                     height: *height,
                     format: *format,

@@ -1,0 +1,13 @@
+check = "RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_typography --cfg exact_vectors --cfg exact_bound_shapes --cfg exact_bound_dashes --cfg exact_bound_path' cargo test -p exact-android --test dashes -- --ignored --exact android_draws_dashes_that_follow_state_as_the_browser_does --nocapture"
+
+builds = "Compile the Android vector renderer and its mutations for the connected device."
+exclusive = ["build-directory"]
+unavailable_exit = 77
+gate = false
+daily = true
+platform = "macos"
+package = "exact-android"
+paths = ["android/hybrid", "vector/tests/dashes"]
+requires = ["command -v adb", "command -v java"]
+
+reason = "Compare the ink of changing strokes and timer rings on Android with the browser fixtures."

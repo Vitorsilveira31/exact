@@ -4,20 +4,22 @@ import { readFile } from 'node:fs/promises';
 import { pack, page } from '../store.mjs';
 
 // A page's settings are what its host can use: a key table maps codes to action names, a
-// volume names its bus. A setter refuses anything else before it writes; a load sets it
-// aside with E0743 and starts from the defaults.
+// volume names its bus. A setter refuses anything else before it writes; a load reports it
+// with E0743 and uses the defaults in its place. The save that holds it still loads.
 
 const config = { save: 'save', settings: 'settings' };
 const encoded = value => new TextEncoder().encode(JSON.stringify(value));
 const defaults = { keys: { KeyA: 'left' }, volumes: {} };
 
 async function host(make = page, blobs = new Map()) {
-  const writes = [], dropped = [];
+  const writes = [], dropped = [], aside = [];
   const storage = {
     status: {}, close() {},
     get: async name => blobs.get(name),
     put: async (name, bytes) => { writes.push(name); blobs.set(name, Uint8Array.from(bytes)); },
     drop: async name => { dropped.push(name); blobs.delete(name); },
+    refused: async () => aside[0] ?? null,
+    putRefused: async (save, identity, bytes) => { aside.push({ save, identity, bytes: Uint8Array.from(bytes) }); },
   };
   const launch = async () => {
     const keeper = await make({ KeyA: 'left' }, config, storage);
@@ -26,7 +28,7 @@ async function host(make = page, blobs = new Map()) {
     });
     return { keeper, ...controls };
   };
-  return { launch, writes, dropped, blobs };
+  return { launch, writes, dropped, blobs, aside };
 }
 
 const badBindings = [
@@ -74,19 +76,20 @@ async function volumeRefused(make = page) {
 
 test('a volume whose bus is not a name is refused and writes nothing', () => volumeRefused());
 
+// Each with the key table that a save holding it still gives, where that is not the default.
 const badSettings = [
   ['keys that are true', { keys: true, volumes: {} }],
   ['keys that are text', { keys: 'ab', volumes: {} }],
   ['keys that are a list', { keys: ['right'], volumes: {} }],
   ['a number for an action', { keys: { KeyD: 5 }, volumes: {} }],
   ['a null action', { keys: { KeyD: null }, volumes: {} }],
-  ['volumes that are true', { keys: {}, volumes: true }],
-  ['a level that is text', { keys: {}, volumes: { master: 'bad' } }],
+  ['volumes that are true', { keys: { KeyD: 'right' }, volumes: true }, { KeyD: 'right' }],
+  ['a level that is text', { keys: { KeyD: 'right' }, volumes: { master: 'bad' } }, { KeyD: 'right' }],
   ['settings that are a list', [{ keys: {}, volumes: {} }]],
 ];
 
 async function loadRefused(make = page) {
-  for (const [what, value] of badSettings) {
+  for (const [what, value, keys = defaults.keys] of badSettings) {
     const standalone = await host(make, new Map([['settings', encoded(value)]]));
     let read = await standalone.launch();
     assert.equal(read.keeper.error?.code, 'E0743', `stored settings with ${what} are refused`);
@@ -94,16 +97,56 @@ async function loadRefused(make = page) {
     assert.deepEqual(standalone.dropped, ['settings']);
 
     const resume = { actions: [], contacts: [], settings: value };
-    const embedded = await host(make, new Map([['save', pack(Uint8Array.of(9), resume)]]));
+    const bytes = pack(Uint8Array.of(9), resume);
+    const older = encoded({ keys: { KeyZ: 'older' }, volumes: { master: 100 } });
+    const embedded = await host(make, new Map([['settings', older], ['save', bytes]]));
     read = await embedded.launch();
     assert.equal(read.keeper.error?.code, 'E0743', `a save's settings with ${what} are refused`);
-    assert.deepEqual(read.settings(), defaults, `a save's settings with ${what} leave the defaults`);
-    assert.equal(read.keeper.stored, null, `a save whose settings hold ${what} is set aside`);
-    assert.deepEqual(embedded.dropped, ['save']);
+    assert.deepEqual(read.settings(), { ...defaults, keys }, `a save's settings with ${what} leave the defaults, and not older settings, in place of what is invalid`);
+    assert.deepEqual(read.keeper.stored?.save, Uint8Array.of(9), `a save whose settings hold ${what} keeps its world`);
+    assert.deepEqual([embedded.blobs.get('save'), embedded.writes, embedded.dropped, embedded.aside], [bytes, [], [], []], 'a load leaves the record as it was');
   }
 }
 
-test('stored settings a host cannot use are set aside with E0743, standalone or in a save',
+// One setting out of range costs that setting alone: the save, its metadata and the other settings stay.
+async function recovered(make = page) {
+  const library = { active: 'a', rows: [{ id: 'a' }, { id: 'b', data: 'BAUG' }] };
+  const settings = { keys: { KeyD: 'right' }, volumes: { master: 5000, music: 300 } };
+  const h = await host(make, new Map([['save', pack(Uint8Array.of(9), { settings, library, page: { at: 5 }, wall: -1 })]]));
+  let read = await h.launch();
+  assert.match(String(read.keeper.error), /E0743: the save's volumes and time cannot be used;.*fix:/);
+  assert.deepEqual(read.settings(), { keys: { KeyD: 'right' }, volumes: { music: 300 } }, 'the valid settings are kept');
+  assert(Math.abs(Date.now() - read.keeper.stored.resume.wall) < 60_000, 'the time of the load replaces an invalid time');
+  await read.volume('master', 500);
+  read = await h.launch();
+  assert.equal(read.keeper.error, null, 'the next write leaves a valid record');
+  assert.deepEqual([...read.keeper.stored.save], [9]);
+  assert.deepEqual([read.keeper.stored.resume.library, read.keeper.stored.resume.page], [library, { at: 5 }], 'the metadata is kept');
+  assert.deepEqual(read.settings().volumes, { music: 300, master: 500 });
+}
+
+test('an invalid volume in a save costs that volume, and not the save or its metadata', () => recovered());
+
+test('a report lists every setting that cannot be used', async () => {
+  const resume = { settings: { keys: true, volumes: true }, wall: -1 };
+  const { keeper } = await (await host(page, new Map([['save', pack(Uint8Array.of(9), resume)]]))).launch();
+  assert.match(String(keeper.error), /the save's key bindings, volumes, and time cannot be used/);
+});
+
+test('a report names the invalid setting of a save, whatever an older settings record holds', async () => {
+  const bytes = pack(Uint8Array.of(9), { settings: { keys: {}, volumes: { master: 5000 } } });
+  const { keeper } = await (await host(page, new Map([['settings', encoded(true)], ['save', bytes]]))).launch();
+  assert.match(String(keeper.error), /the save's volumes cannot be used/);
+});
+
+test('stored key bindings that cannot be used leave the volumes beside them', async () => {
+  const settings = { keys: { KeyD: 5, KeyB: 'jump' }, volumes: { master: 300 } };
+  const read = await (await host(page, new Map([['save', pack(Uint8Array.of(9), { settings })]]))).launch();
+  assert.match(String(read.keeper.error), /the save's key bindings cannot be used/);
+  assert.deepEqual(read.settings(), { ...defaults, volumes: { master: 300 } });
+});
+
+test('stored settings a host cannot use are reported with E0743, standalone or in a save',
   () => loadRefused());
 
 test('a save written by the page reopens with its world and settings', async () => {
@@ -163,6 +206,13 @@ test('seeded setting that takes any object for a table is refused', async () => 
 });
 
 test('seeded load that trusts a save\'s settings is refused', async () => {
-  const make = await mutated('|| settingsValid(resume.settings)', '|| true');
+  const make = await mutated("if (!keysValid(found?.keys)) invalid.push('key bindings');", '');
   await assert.rejects(loadRefused(make), /a save's settings with keys that are true are refused/);
+});
+
+test('seeded load that refuses a save for one setting is refused', async () => {
+  const make = await mutated("if (invalid.length) surfaced = refusal('partly', new Intl.ListFormat('en').format(invalid));",
+    "if (invalid.length) { surfaced = refusal('partly', new Intl.ListFormat('en').format(invalid)); await storage.drop(config.save); stored = null; }");
+  await assert.rejects(loadRefused(make), /keeps its world/);
+  await assert.rejects(recovered(make));
 });

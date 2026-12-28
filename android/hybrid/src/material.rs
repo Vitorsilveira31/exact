@@ -107,24 +107,29 @@ pub(crate) fn effective_dark(
     host_dark: bool,
     seed_ignore: bool,
 ) -> bool {
+    if seed_ignore {
+        return host_dark;
+    }
+    scoped_dark(snap, node).unwrap_or(host_dark)
+}
+
+/// None follows the window, including when its theme changes while a sheet is open.
+pub(crate) fn scoped_dark(snap: &Snapshot, node: u32) -> Option<bool> {
     #[cfg(exact_scene_admission)]
-    if !seed_ignore {
-        for id in
-            std::iter::successors(Some(node), |&id| snap.parent(id)).take(crate::MAX_SCENE_DEPTH)
-        {
-            if let Some((scope, _)) = snap.row::<ColourScope>(id) {
-                if scope.scheme == ScopeScheme::Dark as u32 {
-                    return true;
-                }
-                if scope.scheme == ScopeScheme::Light as u32 {
-                    return false;
-                }
+    for id in std::iter::successors(Some(node), |&id| snap.parent(id)).take(crate::MAX_SCENE_DEPTH)
+    {
+        if let Some((scope, _)) = snap.row::<ColourScope>(id) {
+            if scope.scheme == ScopeScheme::Dark as u32 {
+                return Some(true);
+            }
+            if scope.scheme == ScopeScheme::Light as u32 {
+                return Some(false);
             }
         }
     }
     #[cfg(not(exact_scene_admission))]
-    let _ = (snap, node, seed_ignore);
-    host_dark
+    let _ = (snap, node);
+    None
 }
 
 /// Collect descendants whose effective colour scheme, caret or accent changed across `rev` or

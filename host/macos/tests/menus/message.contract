@@ -1,0 +1,67 @@
+type Folder = {
+  id: string,
+  name: string,
+}
+
+component App:
+  state folders: Folder[] = [Folder(id="in", name="Inbox"), Folder(id="ar", name="Archive")]
+  state moved = ""
+  state locked = false
+  state replaced = false
+  state named = true
+  state extra = false
+  state menu = true
+  state renamed = false
+  action add:
+    extra = true
+  action rename:
+    renamed = !renamed
+  action toggleName:
+    named = !named
+  action toggleMenu:
+    menu = !menu
+  action move(id: string):
+    moved = id
+  action empty:
+    folders = []
+  action trim:
+    folders = [Folder(id="ar", name="Archive")]
+  action replace:
+    replaced = true
+    folders = [Folder(id="ar", name="Saved"), Folder(id="new", name="Work")]
+  action lock:
+    locked = !locked
+  view:
+    column:
+      button "Message" testId="message" contextPopover="message-menu" popovertarget="message-menu"
+      column popover="auto" role="menu" id="message-menu":
+        column role="group" aria-label=(named ? (renamed ? "Mail" : "Actions") : ""):
+          button (!replaced ? "Reply" : "Respond") -exact-menu="menu(Message)" aria-keyshortcuts="Meta+R" press=move("reply")
+        hr
+        button "Move to" -exact-menu="separator menu(Message)" popovertarget="folders" disabled=locked
+      column popover="auto" role=(menu ? "menu" : "group") id="folders":
+        column role="group" aria-label=(renamed ? "Destinations" : "Folders"):
+          for f in folders key=f.id:
+            button f.name aria-checked=(moved == f.id) press=move(f.id)
+        hr
+        button "Trash" title=(renamed ? "" : "Delete message") aria-keyshortcuts="Meta+K Meta+J" disabled=(moved == "in") press=move("trash")
+        button "Keep" aria-keyshortcuts="i u Meta+H" press=move("keep")
+        button "More" popovertarget="more" disabled=(moved == "in") display=(named ? "flex" : "none")
+      column popover="auto" role="menu" id="more":
+        button "Later" aria-keyshortcuts="Meta+O" press=move("later")
+      button "Empty" press=empty testId="empty"
+      button "Options" command="show-modal" commandfor="options" testId="open-options"
+      dialog id="options" aria-label="Options" testId="options":
+        button "Enable" press=lock testId="enable"
+        button "Apply" aria-keyshortcuts="Meta+U" disabled=(!locked) press=move("apply")
+      button "Other" -exact-menu="file" aria-keyshortcuts="Meta+K" press=move("other")
+      button "Rename" press=rename testId="rename"
+      button "Toggle name" press=toggleName testId="name"
+      button "Toggle menu" press=toggleMenu testId="menu"
+      button "Trim" press=trim testId="trim"
+      button "Replace" press=replace testId="replace"
+      button "Lock" press=lock testId="lock"
+      button "Add" press=add testId="add"
+      if extra:
+        button "Extra" -exact-menu="file" popovertarget="folders"
+      text moved testId="moved"

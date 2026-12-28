@@ -1,4 +1,6 @@
 component App:
   state definition = "Acorn"
   view:
-    textarea bind=definition keyboardDismissMode="interactive" aria-label="Definition" testId="definition" width="100%" height="100%" font-size=20 padding=24
+    column height="100%":
+      input placeholder="Other" aria-label="Other" height=44
+      textarea -exact-keyboard-accessory="done" bind=definition keyboardDismissMode="interactive" aria-label="Definition" testId="definition" width="100%" flex=1 font-size=20 padding=24

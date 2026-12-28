@@ -1,0 +1,17 @@
+type Note = { id: string, body: string }
+collection notes: Note key id origin:
+  order (id desc)
+component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  action add:
+    write added = notes.add(Note(body=draft))
+  view:
+    column:
+      input value=draft input=edit aria-label="Note" placeholder="Note"
+      button "Add" press=add
+      list virtualized=true height=384 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.body

@@ -177,6 +177,105 @@ component Login
         assert_eq!(closed.upserts, [shifted(0.)]);
     }
 
+    #[cfg(exact_android_canvas)]
+    #[test]
+    fn a_box_with_a_gesture_rests_and_returns_at_its_percentage() {
+        use exact_android::gestures::HybridGestureSession;
+
+        let app = |place: &str, next: &str| {
+            format!(
+                "style Moved:\n  translate=\"{place}\"\nstyle Plain:\n  color=\"#ffffff\"\n\ncomponent App:\n  state on = true\n  action toggle:\n    on = !on\n  view:\n    column:\n      button press=toggle:\n        text \"Turn\"\n      view width=200 height=80 gesture=\"pan\" opacity=0.5 {next}\n"
+            )
+        };
+        let pixels = r#"translate=(on ? "50% 3px" : "0px 3px")"#;
+        let cleared = "class=(on ? Moved : Plain)";
+        for (place, next, top, whole) in [
+            ("50% 3px", pixels, 3f32, false),
+            ("50% 3px", cleared, 0., false),
+            ("50% 3px", cleared, 0., true),
+            ("100px 3px", &pixels.replace("50%", "100px"), 3., false),
+            ("100px 3px", cleared, 0., false),
+        ] {
+            let plan = contract::compile(&app(place, next)).unwrap();
+            let percent = place.contains('%');
+            assert_eq!(
+                exact_core_link::plan_uses_android_transforms(&plan),
+                percent
+            );
+            let mut session = Session::boot(
+                &plan.encode(),
+                1,
+                viewport(),
+                SafeAreaInsets::default(),
+                FixedMeasure,
+            )
+            .unwrap();
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            let snapshot = session.snapshot();
+            let row = snapshot
+                .all_reading_order()
+                .into_iter()
+                .find_map(|id| snapshot.row::<exact_scene::Gesture>(id))
+                .unwrap()
+                .0;
+            assert_eq!((row.style_mask & 8, row.opacity), (8, 0.5));
+            let share = extract_extf(&delta).map_or([0.; 2], |tail| {
+                let [(node, [0., 0., x, y, 0., 0.])] = tail.upserts[..] else {
+                    panic!("{:?}", tail.upserts)
+                };
+                assert_eq!(node, row.node);
+                [x, y]
+            });
+            assert_eq!(share, if percent { [50., 0.] } else { [0.; 2] });
+
+            let node = u64::from(row.node);
+            let mut motion = HybridGestureSession::new(8.);
+            assert_ne!(motion.register_dsl(node, "pan"), 0);
+            assert!(motion.set_clocks(node, None, 0.));
+            let pose = [row.tx, row.ty, share[0], share[1]].map(f64::from);
+            assert!(motion.observe_box_style(node, 0, pose, (200., 80.), 0.));
+            let mut drawn = |motion: &mut HybridGestureSession, now| {
+                let [x, y, .., x_share, y_share, _] = motion.sample_transform(node, now).0;
+                [x + 2. * x_share, y + 0.8 * y_share]
+            };
+            assert_eq!(drawn(&mut motion, 0.), [100., 3.], "{place}");
+            for (phase, x, now) in [(0, 20., 0.1), (1, 40., 0.12), (1, 70., 0.14)] {
+                motion.step_pointer(7, phase, x, 40., now, 100., 100., &[node]);
+            }
+            let [held, _] = drawn(&mut motion, 0.14);
+            assert!(held > 120., "{place} is held at {held}");
+            motion.step_pointer(7, 2, 70., 40., 0.16, 100., 100., &[node]);
+            assert_eq!(drawn(&mut motion, 5.), [100., 3.], "{place}");
+
+            // Another place sends the pose again, also when only the percentage differs or the
+            // style has no translation any more.
+            let (button, generation) = find_button(&session, "Turn");
+            let revision = session.snapshot().header.revision;
+            assert!(session.press(revision, button, generation, 16));
+            // Another colour scheme repaints the whole scene in the same step.
+            assert_eq!(whole && session.set_dark(true), whole);
+            let delta = session.take_and_acknowledge_delta().unwrap().to_vec();
+            assert_eq!(delta[12] == 1, whole);
+            let resent = [
+                &row.node.to_le_bytes()[..],
+                &[(row.style_mask & !8) as u8],
+                &0f32.to_le_bytes(),
+                &top.to_le_bytes(),
+                &1f32.to_le_bytes(),
+                &0f32.to_le_bytes(),
+                &1f32.to_le_bytes(), // Paint already carries the half opacity.
+            ];
+            let resent = resent.concat();
+            assert!(
+                delta.windows(resent.len()).any(|bytes| bytes == resent),
+                "{place} to {next}"
+            );
+            let pose = [0., f64::from(top), 0., 0.];
+            assert!(motion.observe_box_style(node, 0, pose, (200., 80.), 5.));
+            assert_eq!(drawn(&mut motion, 10.), [0., pose[1]], "{place} to {next}");
+        }
+    }
+
     #[test]
     fn translate_emits_extf_and_external_href_resolves_live_owner_state_without_exhr_mirror() {
         let plan = contract::compile(TRANSFORM_HREF_APP).expect("compile transform/href contract");
@@ -495,7 +594,7 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
     let dispatch_kt =
         std::fs::read_to_string(root.join("app/src/main/java/exact/android/OwnerDispatch.kt"))
             .unwrap();
-    let build_sh = ["build.sh", "plan-features.sh"]
+    let build_sh = ["build.sh", "host-sources.sh", "plan-features.sh"]
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .concat();
 
@@ -541,7 +640,7 @@ fn plain_plan_emits_zero_transform_or_href_bytes_and_kotlin_contracts_hold() {
         a11y_kt.contains("exposed(virtualViewId)?.takeIf { !it.isDisabled && !it.isPointerNone }")
     );
     assert!(build_sh.contains("Java_exact_android_HrefNative_*;"));
-    assert!(build_sh.contains("proguard-hrefs.pro"));
+    assert!(build_sh.contains("$has_hrefs:hrefs\" \""));
     assert!(canvas_kt.contains("scene.transforms.dx(child) + (cgt?.tx ?: 0f)"));
     assert!(hit_kt.contains("val offX = root.shownX + colX + scene.transforms.dx(root)"));
     assert!(video_kt.contains("+ scene.transforms.dx(child)"));

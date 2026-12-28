@@ -1,14 +1,15 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_android_placement --cfg exact_geometry_observers' cargo test -p exact-android --lib --test flight_1247 --test session"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_android_canvas --cfg exact_android_placement --cfg exact_geometry_observers' cargo test -p exact-android --lib --test collection --test flight_1247 --test session"
 builds = "Compiles the standalone Android canvas with list placement and size reports and reads the resulting scene deltas on the host."
 exclusive = ["build-directory"]
 gate = false
 package = "exact-android"
 paths = [
     "android/hybrid",
+    "apple/tool/tests/navigation/visit_picker.contract",
     "engine/core-engine/src/input_scroll.rs",
     "engine/core-plan/src/lists.rs",
     "engine/core-plan/src/state/list",
     "engine/list-index",
     "engine/scroll-placement",
 ]
-reason = "The default Android tests link the plain host. This selection also checks measured windows, scroll observations, size reports and acknowledgements in the windowed product."
+reason = "The default Android tests link the plain host. This selection also checks measured windows, scroll observations, size reports, acknowledgements and a record added above the rows in view in the windowed product."

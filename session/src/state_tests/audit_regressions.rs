@@ -93,9 +93,10 @@ fn set_token_and_board_edit_refuse_after_external_design_change() {
 fn board_edit_refreshes_authored_sources_and_guards_repeat_board_edits() {
     let (app, mut state) = hostless_edit_app("board-refresh");
     let design = board_design(&app, &mut state);
-    state.authored = Some(crate::authored::Sources::read(&app.0));
+    state.authored = Some(crate::authored::Sources::read(&app.0, None)).into();
     let revision = |state: &State<crate::CoreEngine>| {
-        let sources = state.authored.as_ref().unwrap().as_ref().unwrap();
+        let sources = state.authored.get().and_then(Option::as_ref);
+        let sources = sources.unwrap().as_ref().unwrap();
         sources.revision().to_owned()
     };
     let before_rev = revision(&state);
@@ -114,6 +115,27 @@ fn board_edit_refreshes_authored_sources_and_guards_repeat_board_edits() {
     let refused = state.studio(board_edit("#333333"), None).unwrap_err();
     assert_eq!(refused.code, Code::EditRefused, "{refused:?}");
     assert_eq!(std::fs::read_to_string(&design).unwrap(), external);
+}
+
+#[test]
+fn a_lazy_session_reads_its_sources_for_the_first_declaration() {
+    let (temp, _) = hostless_edit_app("lazy-sources");
+    let app = temp.0.canonicalize().unwrap();
+    let entry = app.join("app.contract");
+    let make = move || exact_core_engine::CoreEngine::from_app(&entry, 7);
+    let engine = make().unwrap();
+    let mut state = State::with_lazy_sources(engine, Box::new(make), Some(&app), String::new());
+    assert!(matches!(
+        state.handle(Op::Open("/".into())).unwrap(),
+        Answer::Opened(Ok(_))
+    ));
+    let opened = state.checkpoint();
+    state.handle(Op::Reopen(opened)).unwrap();
+    assert!(state.authored.get().is_none(), "opening read the sources");
+
+    let site = state.handle(Op::PublishedSite("x".into())).unwrap();
+    assert!(matches!(site, Answer::PublishedSite(Ok(_))), "{site:?}");
+    assert!(state.authored.get().is_some());
 }
 
 #[test]

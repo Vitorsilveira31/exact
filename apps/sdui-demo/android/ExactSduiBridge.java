@@ -4,6 +4,7 @@ package dev.exact.sdui;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.os.Build;
 import android.view.ViewGroup;
 import android.webkit.WebResourceRequest;
@@ -207,17 +208,25 @@ public final class ExactSduiBridge implements AutoCloseable {
         );
         dialog.setOnDismissListener(d -> {
             webView.destroy();
-            nativeDismissArtifactSheet(handle);
-            activeSheet = null;
+            sheetClosed(d);
         });
         activeSheet = dialog;
         dialog.show();
     }
 
     public void dismissArtifactSheet() {
-        if (activeSheet != null) {
-            activeSheet.dismiss();
+        Dialog sheet = activeSheet;
+        if (sheet != null) {
+            sheet.dismiss();
+            sheetClosed(sheet);
+        }
+    }
+
+    /** A dialog calls its listener later, when the next sheet can already be open. */
+    private void sheetClosed(DialogInterface sheet) {
+        if (activeSheet == sheet) {
             activeSheet = null;
+            nativeDismissArtifactSheet(handle);
         }
     }
 

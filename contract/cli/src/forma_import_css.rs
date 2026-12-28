@@ -450,7 +450,7 @@ fn scope(context: &[String]) -> Result<(bool, u8), String> {
             if context.iter().any(|c| c.contains('.') || c.contains('[')) {
                 format!(
                     "`{shown}` is a scope the page switches. Declare an app axis in the design \
-                     (`axes`, docs/recipes/forma.md). For the reader's dark scheme, put `:root` \
+                     (`axes`, `contract vocab forma`). For the reader's dark scheme, put `:root` \
                      inside `@media (prefers-color-scheme: dark)`."
                 )
             } else {

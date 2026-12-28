@@ -1,0 +1,11 @@
+use fit-caption from "local/fit-caption"
+
+component App:
+  view:
+    row:
+      column width=48 role="group" aria-label="Week 24, 12 lessons":
+        column height=120 background-color="AccentColor"
+        fit-caption(choices=["Week\n24", "24"], width=48, aria-hidden=true)
+      column width=48 role="group" aria-label="Woche 24, 12 Lektionen":
+        column height=120 background-color="AccentColor"
+        fit-caption(choices=["Woche\n24", "24"], width=48, aria-hidden=true)

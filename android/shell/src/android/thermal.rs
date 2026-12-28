@@ -1,35 +1,55 @@
 #[cfg(target_os = "android")]
-use crate::android::NativeWindow;
+use crate::android::{symbol, NativeWindow};
 use crate::boundary::handlers::{LaunchStatus, Surface};
 use crate::crossing::{Diagnostic, MainSide};
 use crate::{FrameHandle, LaunchClock, Lifecycle, MainHandle};
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
+use std::mem::transmute;
 use std::ptr::NonNull;
 use std::sync::{mpsc, Arc, Weak};
 use std::thread;
 use std::time::Duration;
 
 #[cfg(all(test, target_os = "linux"))]
-type NativeWindow = tests::TestWindow;
-
-#[cfg_attr(target_os = "android", link(name = "android"))]
-extern "C" {
-    fn AThermal_acquireManager() -> *mut c_void;
-    fn AThermal_releaseManager(manager: *mut c_void);
-    fn AThermal_getCurrentThermalStatus(manager: *mut c_void) -> i32;
-    fn AThermal_registerThermalStatusListener(
-        manager: *mut c_void,
-        callback: Callback,
-        data: *mut c_void,
-    ) -> i32;
-    fn AThermal_unregisterThermalStatusListener(
-        manager: *mut c_void,
-        callback: Callback,
-        data: *mut c_void,
-    ) -> i32;
-}
+use tests::{symbol, TestWindow as NativeWindow};
 
 type Callback = unsafe extern "C" fn(*mut c_void, i32);
+type Acquire = unsafe extern "C" fn() -> *mut c_void;
+type Release = unsafe extern "C" fn(*mut c_void);
+type Status = unsafe extern "C" fn(*mut c_void) -> i32;
+type Listen = unsafe extern "C" fn(*mut c_void, Callback, *mut c_void) -> i32;
+
+/// The thermal functions of API 30. A world finds them once, when it opens.
+#[derive(Clone, Copy)]
+struct Service {
+    acquire: Acquire,
+    release: Release,
+    status: Status,
+    register: Listen,
+    unregister: Listen,
+}
+
+impl Service {
+    /// `None` where one of them is missing, as on API 29.
+    fn find(symbol: impl Fn(&CStr) -> Option<NonNull<c_void>>) -> Option<Self> {
+        let acquire = symbol(c"AThermal_acquireManager")?;
+        let release = symbol(c"AThermal_releaseManager")?;
+        let status = symbol(c"AThermal_getCurrentThermalStatus")?;
+        let register = symbol(c"AThermal_registerThermalStatusListener")?;
+        let unregister = symbol(c"AThermal_unregisterThermalStatusListener")?;
+        // SAFETY: The names have these signatures in the API 30 NDK.
+        Some(unsafe {
+            Self {
+                acquire: transmute::<NonNull<c_void>, Acquire>(acquire),
+                release: transmute::<NonNull<c_void>, Release>(release),
+                status: transmute::<NonNull<c_void>, Status>(status),
+                register: transmute::<NonNull<c_void>, Listen>(register),
+                unregister: transmute::<NonNull<c_void>, Listen>(unregister),
+            }
+        })
+    }
+}
+
 type Context = (Weak<MainSide<NativeWindow>>, LaunchClock);
 
 pub(crate) struct Thermal {
@@ -112,25 +132,41 @@ pub(super) fn start_frame(
 }
 
 struct Registration {
-    manager: NonNull<c_void>,
+    /// `None` without the NDK's thermal service. The status stays 0, none.
+    manager: Option<(Service, NonNull<c_void>)>,
     context: *mut Context,
 }
 
 impl Registration {
-    fn start(context: Context, manager: *mut c_void) -> Result<Self, String> {
+    /// Listens to the platform's thermal service, where `symbol` finds one.
+    fn open(
+        context: Context,
+        symbol: impl Fn(&CStr) -> Option<NonNull<c_void>>,
+    ) -> Result<Self, String> {
+        match Service::find(symbol) {
+            Some(service) => Self::start(service, context, unsafe { (service.acquire)() }),
+            None => Ok(Self {
+                manager: None,
+                context: Box::into_raw(Box::new(context)),
+            }),
+        }
+    }
+
+    fn start(service: Service, context: Context, manager: *mut c_void) -> Result<Self, String> {
         let manager = NonNull::new(manager).ok_or("Acquire the Android thermal service.")?;
         let context = Box::into_raw(Box::new(context));
-        let code = unsafe {
-            AThermal_registerThermalStatusListener(manager.as_ptr(), notice, context.cast())
-        };
+        let code = unsafe { (service.register)(manager.as_ptr(), notice, context.cast()) };
         if code != 0 {
             unsafe {
-                AThermal_releaseManager(manager.as_ptr());
+                (service.release)(manager.as_ptr());
                 drop(Box::from_raw(context));
             }
             return Err(format!("Register the Android thermal listener: {code}"));
         }
-        Ok(Self { manager, context })
+        Ok(Self {
+            manager: Some((service, manager)),
+            context,
+        })
     }
 
     fn initial(&self) -> Result<(), String> {
@@ -149,7 +185,9 @@ impl Registration {
                 return Ok(());
             }
             let (revision, _) = main.thermal_reading();
-            let status = unsafe { AThermal_getCurrentThermalStatus(self.manager.as_ptr()) };
+            let status = self.manager.map_or(0, |(service, manager)| unsafe {
+                (service.status)(manager.as_ptr())
+            });
             if status < 0 {
                 match main.thermal_reading() {
                     (changed, _) if changed != revision => continue,
@@ -179,13 +217,10 @@ impl Registration {
     }
 
     fn unregister(&self) -> Result<(), i32> {
-        let code = unsafe {
-            AThermal_unregisterThermalStatusListener(
-                self.manager.as_ptr(),
-                notice,
-                self.context.cast(),
-            )
+        let Some((service, manager)) = self.manager else {
+            return Ok(());
         };
+        let code = unsafe { (service.unregister)(manager.as_ptr(), notice, self.context.cast()) };
         match code {
             // EINVAL confirms this callback and data are already absent.
             0 | libc::EINVAL => Ok(()),
@@ -204,7 +239,9 @@ impl Drop for Registration {
                 Ok(()) => {
                     unsafe {
                         drop(Box::from_raw(self.context));
-                        AThermal_releaseManager(self.manager.as_ptr());
+                        if let Some((service, manager)) = self.manager {
+                            (service.release)(manager.as_ptr());
+                        }
                     }
                     return;
                 }
@@ -282,11 +319,7 @@ impl Thermal {
         start: impl FnOnce() -> Result<(), String> + Send + 'static,
         report: LaunchStatus,
     ) -> Result<Self, String> {
-        Self::spawn(
-            move || Registration::start(context, unsafe { AThermal_acquireManager() }),
-            start,
-            report,
-        )
+        Self::spawn(move || Registration::open(context, symbol), start, report)
     }
 
     fn spawn(

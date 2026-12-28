@@ -2,9 +2,6 @@ use super::*;
 
 fn controls<const N: usize>(source: &str, ids: [&str; N]) -> [Control; N] {
     let plan = contract::compile(source).unwrap();
-    #[cfg(feature = "reader-trial")]
-    let provider = reader::Documents::default();
-    #[cfg(not(feature = "reader-trial"))]
     let provider = ();
     let host = Host::boot(plan, "/", (), provider, (240, 240)).unwrap();
     let targets = ids.map(|id| target(&host, id));
@@ -53,6 +50,8 @@ fn seeded_hidden_text_gives_a_caption_neither_words_nor_style() {
 fn drawn(lines: &[String]) -> Vec<(f32, f32, pango::Layout)> {
     let font = || text::Font {
         row: 22.,
+        edges: 0.,
+        slider: 0.,
         round: true,
         theme: Some(pango::FontDescription::from_string("Sans 11")),
     };
@@ -87,7 +86,7 @@ fn drawn(lines: &[String]) -> Vec<(f32, f32, pango::Layout)> {
 #[test]
 fn a_line_that_fits_its_box_is_not_cut_off() {
     let line = |width: &str, limit: u32| {
-        format!("      text \"Wednesday 25 December\" {width} font-size=20 white-space=\"nowrap\" text-fit=\"shrink {limit}%\"\n")
+        format!("      text \"Wednesday 25 December\" {width} font-size=20 white-space=\"nowrap\" text-overflow=\"ellipsis\" text-fit=\"shrink {limit}%\"\n")
     };
     let drawn = |lines: &[String]| -> Vec<_> {
         let lines = drawn(lines).into_iter();
@@ -137,6 +136,29 @@ fn a_line_cut_in_its_middle_keeps_its_ending() {
         assert_eq!(ending(middle), ending(whole), "{width}");
         assert!(ending(end) < ending(whole) / 2, "{width}");
     }
+}
+
+#[cfg(feature = "wayland-desktop")]
+#[test]
+fn only_an_authored_ellipsis_cuts_a_line_and_the_rest_runs_on() {
+    let line = |styles: &str| {
+        format!("      text \"Wednesday 25 December\" width=100 white-space=\"nowrap\" {styles}\n")
+    };
+    let lines = drawn(&[line(""), line("text-overflow=\"ellipsis\"")]);
+    let [(span, _, on), (_, _, cut)] = &lines[..] else {
+        panic!("two lines")
+    };
+    assert!(!on.is_ellipsized() && cut.is_ellipsized());
+    assert_eq!((on.line_count(), cut.line_count()), (1, 1));
+    // A line that runs on starts where its box does, also when it is aligned to the middle.
+    let place = |rtl| {
+        let mut face = exact_core_engine::ParagraphFacts::default();
+        face.rtl = Some(rtl);
+        let placed = crate::shaped::Caption::lay(on.copy(), (0.5, &face), *span, [0.; 4], 20, 0.);
+        placed.lines[0].1
+    };
+    let over = f64::from(*span) - f64::from(on.size().0) / f64::from(pango::SCALE);
+    assert_eq!((place(false), place(true)), (0., over.round()));
 }
 
 #[gtk4::test]
@@ -239,4 +261,80 @@ fn double_click(c: &Control) -> [Action; 2] {
     });
     window.close();
     actions
+}
+
+/// Each text and button of a page, with the attributes that its label draws.
+fn decorated(view: &str) -> (Vec<Control>, Vec<String>, usize) {
+    let plan = contract::compile(&format!("component App:\n  view:\n    column:\n{view}")).unwrap();
+    let mut host: Host =
+        Host::boot_product(plan, "/", (), (), (300, 200), api::desktop_links()).unwrap();
+    host.frame().unwrap();
+    let surface = host.surface();
+    let rows = surface.view.snapshot.rows::<exact_scene::TextLineInk>();
+    let rows = rows.iter().count();
+    let (_, mut controls, _) = project::<false>(
+        &mut Vec::new(),
+        &surface,
+        None,
+        &Visits::default(),
+        false,
+        &HashMap::new(),
+        Pictures::default(),
+        #[cfg(feature = "world-trial")]
+        &mut Receipt::default(),
+    )
+    .unwrap();
+    controls.retain(|c| !c.title.is_empty());
+    let lines = |c: &Control| {
+        let attrs = text::attrs(c).attributes().into_iter();
+        let lines = attrs.filter(|a| {
+            use pango::AttrType::{Strikethrough, StrikethroughColor, Underline, UnderlineColor};
+            matches!(
+                a.type_(),
+                Underline | UnderlineColor | Strikethrough | StrikethroughColor
+            )
+        });
+        let named = lines.map(|a| {
+            let colour = a.downcast_ref::<pango::AttrColor>();
+            let colour = colour.map_or(String::new(), |a| format!(" {}", a.color()));
+            format!(
+                "{:?}{colour} {}..{}",
+                a.type_(),
+                a.start_index(),
+                a.end_index()
+            )
+        });
+        named.collect::<Vec<_>>().join(", ")
+    };
+    let lines = controls.iter().map(lines).collect();
+    (controls, lines, rows)
+}
+
+#[test]
+fn only_an_app_that_colours_a_line_keeps_its_colour() {
+    let nested = |ink: &str| {
+        format!(
+            "      text text-decoration=\"underline{ink}\":\n        text \"Read \"\n        text \"terms\" text-decoration=\"line-through\"\n      button:\n        text \"Buy\" text-decoration=\"underline{ink}\"\n"
+        )
+    };
+    let (controls, lines, rows) = decorated(&nested(""));
+    assert_eq!(rows, 0);
+    let under = "Underline 0..5, Underline 5..10, Strikethrough 5..10";
+    assert_eq!(lines, [under, "Underline 0..3"]);
+    assert!(controls.iter().all(|c| c.inner.is_none()));
+    assert!(controls
+        .iter()
+        .flat_map(|c| &c.runs)
+        .all(|run| run.decoration < text::COLOURED));
+    // A colour in the run would make each one larger.
+    assert_eq!(std::mem::size_of::<text::Run>(), 56);
+
+    let (controls, lines, rows) = decorated(&nested(" #00ff00"));
+    assert_ne!(rows, 0);
+    let green = "UnderlineColor #0000ffff0000";
+    let text = format!(
+        "Underline 0..5, {green} 0..5, Underline 5..10, Strikethrough 5..10, {green} 5..10"
+    );
+    assert_eq!(lines, [text, format!("Underline 0..3, {green} 0..3")]);
+    assert!(controls.iter().all(|c| inline::parts(c).is_none()));
 }

@@ -41,7 +41,21 @@ fn exercise_reader(worker: bool) {
     finished = finished + 1
   action closed:
     active = false
-  state body = "data:text/html,<style>body{margin:0;height:90px}</style>Hello <a href='https://example.com/'>a link</a>"
+  state talking = false
+  state talk = ""
+  action begin:
+    talking = true
+    postMessage("on ✓", "talk")
+    postMessage("two", "talk")
+  action again:
+    reload("talk")
+    postMessage("three", "talk")
+  action leave:
+    talking = false
+    postMessage("four", "talk")
+  action said(data: string):
+    talk = `${talk}${data}|`
+  state body = "data:text/html,<style>body{margin:0;height:90px}@media(max-width:500px){body{height:480px}}</style>Hello <a href='https://example.com/'>a link</a>"
   state last = ""
   action went(e: FrameNavigation):
     last = `${e.url}|${e.destination}|${e.navigationId}`
@@ -49,6 +63,11 @@ fn exercise_reader(worker: bool) {
     openURL(e.destination)
   action reveal:
     loads = loads + 1
+  state losses = ""
+  action broke(e: FrameNavigation):
+    losses = `${losses}${e.error} ${e.recovering}|`
+  action retry:
+    reload("inline")
   action next:
     body = "data:text/html;charset=utf-8,%3Cstyle%3Ebody{margin:0;height:218px}%3C/style%3EReply%20%E2%9C%93%3Cscript%3Edocument.body.innerText='ran'%3C/script%3E"
   action invalid:
@@ -69,7 +88,10 @@ fn exercise_reader(worker: bool) {
         text "Reset"
       text `${loads}` testId="loads"
       text last testId="last"
-      iframe src=body sandbox="" width="100%" testId="inline" load=reveal navigate=went
+      text losses testId="losses"
+      button press=retry testId="retry":
+        text "Retry"
+      iframe src=body sandbox="" width="100%" frame-sizing="content-height" max-height=240 id="inline" testId="inline" load=reveal navigate=went navigateerror=broke
       if showing:
         iframe "/message.html" sandbox="" width="100%" testId="message"
       button press=start testId="start":
@@ -80,6 +102,15 @@ fn exercise_reader(worker: bool) {
       text `${finished}` testId="finished"
       if active:
         iframe `data:text/html;charset=utf-8,${encodeURIComponent(letter)}` sandbox="allow-scripts" message=heard close=closed load=finishedLoad testId="guest" width=320 height=64
+      button press=begin testId="begin":
+        text "Begin"
+      button press=again testId="again":
+        text "Again"
+      button press=leave testId="leave":
+        text "Leave"
+      text talk testId="talk"
+      if talking:
+        iframe "/talk.html" id="talk" sandbox="allow-scripts" message=said width=320 height=64
 "#.to_owned();
     if worker {
         source = source.replace(
@@ -95,6 +126,17 @@ fn exercise_reader(worker: bool) {
         );
     }
     fs::write(app.path().join("app.contract"), source).unwrap();
+    fs::write(
+        app.path().join("talk.html"),
+        r#"<script>
+let count = 0;
+parent.postMessage("begun", "*");
+addEventListener("message", ({ data, source }) => {
+  if (source !== window) parent.postMessage(`${++count} ${data}`, "*");
+});
+</script>"#,
+    )
+    .unwrap();
     fs::write(app.path().join("message.html"), r#"<style>
 body { margin: 0 } p { margin: 0; height: 312px }
 @media (max-width: 440px) {
@@ -123,6 +165,58 @@ body { margin: 0 } p { margin: 0; height: 312px }
 }
 
 #[test]
+#[ignore = "builds two AppKit readers, turns their chapters and opens Find"]
+fn a_reader_returns_to_the_place_in_each_chapter() {
+    let source = r#"component App
+  state chapter = "one"
+  state one = 640
+  state two = 0
+  derive place = chapter == "one" ? one : two
+  derive page = chapter == "one" ? "data:text/html,<h1>One</h1><p style='height:4000px'>The harbour</p>" : "data:text/html,<h1>Two</h1><p style='height:4000px'>The sea</p>"
+  action moved(left: number, top: number)
+    if chapter == "one"
+      one = top
+    else
+      two = top
+  action turn
+    chapter = chapter == "one" ? "two" : "one"
+  action search
+    openFind("page")
+  action jump
+    two = two + 1
+  view
+    column width="100%"
+      button "Turn" press=turn testId="turn"
+      button "Find" press=search testId="search"
+      button "Jump" press=jump aria-keyshortcuts="Meta+G"
+      text `${one} ${two}` testId="places"
+      iframe id="page" src=page sandbox="" width="100%" height=300 scrollTop=place scroll=moved testId="chapter"
+"#;
+    let rows = r#"      list virtualized=true width="100%" height=100
+        for i in range(200) key=`${i}`
+          row height=32
+            text `Chapter ${i}`
+"#;
+    for worker in [false, true] {
+        let app = tempfile::tempdir().unwrap();
+        fs::write(
+            app.path().join("app.json"),
+            r#"{"app":{"name":"Chapters","id":"org.example.chapters"}}"#,
+        )
+        .unwrap();
+        let source = [source, if worker { rows } else { "" }].concat();
+        fs::write(app.path().join("app.contract"), source).unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join(format!("target/macos-chapters-{worker}")),
+            "Chapters",
+            &include_str!("ChapterWindow.swift").replace("expectWorker", &worker.to_string()),
+            false,
+        );
+    }
+}
+
+#[test]
 #[ignore = "checks WebKit's fixed content and CSS viewports inside a mounted AppKit reader"]
 fn webkit_viewport_tracks_the_readers_own_safe_area() {
     let app = tempfile::tempdir().unwrap();
@@ -132,9 +226,13 @@ fn webkit_viewport_tracks_the_readers_own_safe_area() {
     )
     .unwrap();
     fs::write(app.path().join("app.contract"), r#"component App:
+  state bar = 0
+  action turn:
+    bar = bar == 80 ? 34 : (bar == 34 ? 0 : 80)
   view:
     column width="100%" height="100%":
-      iframe "/message.html" sandbox="" width="100%" height=130 position="absolute" bottom=10 testId="message"
+      button "Bar" press=turn testId="bar"
+      iframe "/message.html" sandbox="" width="100%" height=130 position="absolute" bottom=10 testId="message" scroll-padding-bottom=bar
 "#).unwrap();
     fs::write(
         app.path().join("message.html"),

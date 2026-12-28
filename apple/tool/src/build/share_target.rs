@@ -8,9 +8,9 @@ const NAME: &str = "ExactShare";
 
 /// The extension's own entry, and what its one request may reach and read.
 pub(crate) struct ShareCode {
-    bytecode: Vec<u8>,
-    origins: Vec<String>,
-    secrets: Vec<String>,
+    pub(super) bytecode: Vec<u8>,
+    pub(super) origins: Vec<String>,
+    pub(super) secrets: Vec<String>,
 }
 
 impl ShareCode {
@@ -75,7 +75,7 @@ fn parts(target: &Value) -> Vec<&'static str> {
 pub(crate) fn check(
     manifest: &Value,
     plan: &exact_plan::Plan,
-    standalone: bool,
+    shares: bool,
 ) -> std::result::Result<(), String> {
     let_or_return!(Some(target) = manifest.get("share_target") => Ok(()));
     let refuse = |why: &str| {
@@ -84,8 +84,8 @@ pub(crate) fn check(
              Remove `share_target` from app.json to build the app alone."
         )
     };
-    reject_if!(!standalone || publication::supports_multiple_scenes(plan) =>
-        refuse("a standalone, single-window app without collections, Canvas drawers or worlds"));
+    reject_if!(!shares || publication::supports_multiple_scenes(plan) =>
+        refuse("a single-window app without Canvas drawers, worlds or collections outside an account"));
     let action = target["action"].as_str().unwrap_or_default();
     reject_if!(!action.starts_with('/') || action.starts_with("//") ||
         action.contains(['?', '#', '\\']) || action.chars().any(char::is_control) =>
@@ -103,6 +103,18 @@ pub(crate) fn check(
         refuse("a different query parameter for each name in share_target.params"));
     reject_if!(exact_core_route::route_table(plan).matches_pattern(action).is_none() =>
         refuse("a share_target.action that matches a declared route and its published pages"));
+    if target["claim"] == "acknowledged" {
+        reject_if!(target.get("handle").is_some() =>
+            "Remove share_target.handle to use share_target.claim with the app inbox.".into());
+        reject_if!(named.iter().any(|(_, name)| *name == "shareId") =>
+            "The name shareId is reserved by share_target.claim. Use another name in share_target.params.".into());
+        let probe = format!("{action}?shareId=64015458-737E-4D09-8F5D-25B7626F75C9");
+        exact_core_route::canonical_url(plan, Some(&probe)).map_err(|e| {
+            format!(
+                "For share_target.claim, read searchParam(top(nav), \"shareId\") on {action}. {e}"
+            )
+        })?;
+    }
     for (part, name) in named {
         let probe = format!("{action}?{}=a%2Bb", parameter(target, part).unwrap());
         exact_core_route::canonical_url(plan, Some(&probe)).map_err(|e| {
@@ -114,14 +126,29 @@ pub(crate) fn check(
     Ok(())
 }
 
+/// The scene that `account_origin::startup` names for an account app with one window.
+const ACCOUNT_SCENE: &str = "AccountOriginStartup.self";
+
 pub(super) fn link(manifest: &Value, id: &str, registry: &mut String, sources: &mut Vec<PathBuf>) {
     let_or_return!(Some(target) = manifest.get("share_target") => ());
     sources.group("share", &["Inbox", "Receive"]);
+    let parts = parts(target);
+    let account = registry.contains(ACCOUNT_SCENE);
+    if account {
+        *registry = registry.replace(ACCOUNT_SCENE, "AccountShare.self");
+        sources.group("share", &["AccountShare"]);
+    }
+    if target["claim"] == "acknowledged" {
+        sources.group("share", &["Claim"]);
+    }
     let mut prefix = target["action"].as_str().unwrap().to_owned();
-    if parts(target).is_empty() {
+    if parts.is_empty() {
         prefix += &format!("?{}=", parameter(target, "text").unwrap());
     } else {
         sources.group("share", &["Query"]);
+    }
+    // AccountShare.swift finds a share in an address by these names.
+    if account || !parts.is_empty() {
         let names = PARTS.map(|part| parameter(target, part).unwrap_or_default());
         *registry += &format!("let shareNames = {names:?}\n");
     }
@@ -298,6 +325,14 @@ fn link_handler(
     Ok(())
 }
 
+/// Where Exact's sign-in keeps the access token `name` (auth/oauth/src/session.rs, `slot_key`),
+/// without the number of the slot.
+pub(crate) fn session_slot(name: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = format!("{:x}", Sha256::digest(name));
+    format!("auth.slot.{}.", &hash[..16])
+}
+
 pub(super) fn package(
     ctx: &swift_link::SwiftLinkInputs<'_>,
     opts: &PlistOptions,
@@ -310,6 +345,39 @@ pub(super) fn package(
     publication::finish_extension(&bundle, &bundle.join(NAME), ctx.options.simulator)
 }
 
+/// What the extension of an app with `share_target.handle` reads from its `Info.plist`. Only a
+/// build that links the `account` origin keeps a login.
+pub(super) fn handled(
+    info: &mut Value,
+    manifest: &contract::Manifest,
+    identifier: &str,
+    code: &ShareCode,
+    account: bool,
+) {
+    info["ExactShareHandler"] = manifest.json["share_target"]["handle"].clone();
+    info["ExactShareField"] = manifest.json["share_target"]["params"]["text"].clone();
+    if !code.origins.is_empty() {
+        info["ExactShareOrigins"] = json!(code.origins);
+    }
+    if !code.secrets.is_empty() {
+        info["ExactShareSecrets"] = json!(code.secrets);
+        info["ExactShareSecretService"] = json!(format!("{identifier}/exact.secrets"));
+        if let Some(name) = manifest.json["auth"]["secret"]
+            .as_str()
+            .filter(|name| account && code.secrets.iter().any(|kept| kept == name))
+        {
+            info["ExactShareSession"] = json!([name, session_slot(name)]);
+        }
+    }
+    if code
+        .origins
+        .iter()
+        .any(|origin| origin.starts_with("http:"))
+    {
+        info["NSAppTransportSecurity"] = json!({"NSAllowsLocalNetworking": true});
+    }
+}
+
 pub(super) fn link_arguments(
     ctx: &swift_link::SwiftLinkInputs<'_>,
     opts: &PlistOptions,
@@ -319,22 +387,8 @@ pub(super) fn link_arguments(
     let target = &ctx.manifest.json["share_target"];
     let mut info = info(target, opts, app);
     if let Some(code) = ctx.share_code {
-        info["ExactShareHandler"] = target["handle"].clone();
-        info["ExactShareField"] = target["params"]["text"].clone();
-        if !code.origins.is_empty() {
-            info["ExactShareOrigins"] = json!(code.origins);
-        }
-        if !code.secrets.is_empty() {
-            info["ExactShareSecrets"] = json!(code.secrets);
-            info["ExactShareSecretService"] = json!(format!("{}/exact.secrets", ctx.identifier));
-        }
-        if code
-            .origins
-            .iter()
-            .any(|origin| origin.starts_with("http:"))
-        {
-            info["NSAppTransportSecurity"] = json!({"NSAllowsLocalNetworking": true});
-        }
+        let account = ctx.origin.is_some_and(|origin| origin.account.is_some());
+        handled(&mut info, ctx.manifest, ctx.identifier, code, account);
     }
     publication::prepare_extension(&bundle, &info)?;
     let mut args = swift_link::optimized_module(NAME, "5", ctx.sdk, ctx.triple);
@@ -343,14 +397,6 @@ pub(super) fn link_arguments(
         link_handler(ctx, code, &mut args)?;
     }
     source_paths(&mut args, ctx.swift_cache_root, ctx.sdk);
-    args.extend(strings(&[
-        "-application-extension",
-        "-emit-executable",
-        "-Xlinker",
-        "-e",
-        "-Xlinker",
-        "_NSExtensionMain",
-    ]));
     let mut files = vec!["Inbox", "Controller"];
     if !parts(target).is_empty() {
         fs::copy(root().join("apple/share/Page.js"), bundle.join("Page.js"))?;
@@ -371,6 +417,6 @@ pub(super) fn link_arguments(
     if ctx.share_code.is_some_and(ShareCode::reads_secrets) {
         extension.read_keychain_of(app);
     }
-    let sections = swift_link::entitle_simulator(&mut args, &bundle, simulator, &extension)?;
+    let sections = swift_link::link_extension(&mut args, &bundle, simulator, &extension)?;
     Ok((args, sections))
 }

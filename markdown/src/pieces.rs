@@ -95,6 +95,32 @@ pub struct AtomPiece {
     pub aria_label: String,
 }
 
+/// How many runs at the start of `runs` are the label of one link, 0 where none starts. `links`
+/// are the document's ([`crate::Styled`]). They tell a formatted label from two neighbouring
+/// links with one target.
+pub fn link_runs(links: &[crate::LinkSyntax], runs: &[Piece]) -> usize {
+    let linked = |p: &Piece| p.role == Role::Link && !p.href.is_empty();
+    // Openers are sorted. The last link enclosing a run is its innermost label.
+    let label = |range: crate::Range| {
+        let opened = links.partition_point(|l| l.open.end <= range.start);
+        links[..opened]
+            .iter()
+            .rev()
+            .find(|l| range.end <= l.close.start)
+    };
+    let joined = |a: &Piece, b: &Piece| {
+        linked(b)
+            && a.href == b.href
+            && a.source.zip(b.source).is_some_and(|(a, b)| {
+                a.end == b.start || label(a).is_some_and(|link| label(b) == Some(link))
+            })
+    };
+    if !runs.first().is_some_and(linked) {
+        return 0;
+    }
+    1 + (runs.windows(2).take_while(|w| joined(&w[0], &w[1]))).count()
+}
+
 /// One list level's indent, CSS px: the browser's `padding-inline-start` on
 /// `<ul>` and `<ol>`.
 pub const LIST_INDENT: f32 = 40.0;
@@ -207,6 +233,7 @@ fn push_newline(out: &mut Vec<Piece>, indent: f32, scale: f32) {
     out.push(p);
 }
 
+/// `apart` keeps the run from joining the one before it.
 #[allow(clippy::too_many_arguments)]
 fn push_text_run(
     out: &mut Vec<Piece>,
@@ -220,6 +247,7 @@ fn push_text_run(
     indent: f32,
     span: Option<&(B, u8, String)>,
     source_range: crate::Range,
+    apart: bool,
 ) {
     let flags = span.map_or(0, |s| s.1);
     let p_scale = scale * if flags & CODE != 0 { 0.92 } else { 1.0 };
@@ -242,7 +270,7 @@ fn push_text_run(
         role
     };
     let needs_join = !mono && raw.as_bytes().contains(&b'\n');
-    if !needs_join {
+    if !needs_join && !apart {
         if let Some(last) = out.last_mut() {
             if can_merge(
                 last,
@@ -280,23 +308,25 @@ fn push_text_run(
     } else {
         raw.to_string()
     };
-    push_piece(
-        out,
-        Piece {
-            text,
-            scale: p_scale,
-            weight: p_weight,
-            italic: p_italic,
-            mono: p_mono,
-            strike: p_strike,
-            href: p_href.to_owned(),
-            role: p_role,
-            source: Some(source_range),
-            indent,
-            hang: false,
-            atom: None,
-        },
-    );
+    let piece = Piece {
+        text,
+        scale: p_scale,
+        weight: p_weight,
+        italic: p_italic,
+        mono: p_mono,
+        strike: p_strike,
+        href: p_href.to_owned(),
+        role: p_role,
+        source: Some(source_range),
+        indent,
+        hang: false,
+        atom: None,
+    };
+    if apart {
+        out.push(piece);
+    } else {
+        push_piece(out, piece);
+    }
 }
 
 /// A list item's marker at `depth` (0 the outermost), as the browser's UA
@@ -364,13 +394,38 @@ pub fn pieces(source: &str) -> Vec<Piece> {
 /// The pieces with `atoms` recognized: each atom one piece whose text is its
 /// label, its runs of white space one space (LLP 1045.000 D4, D6).
 pub fn pieces_with(source: &str, atoms: &Atoms) -> Vec<Piece> {
-    flatten(source, atoms, &analyze_for_pieces(source, atoms))
+    flatten(
+        source,
+        atoms,
+        &analyze_for_pieces(source, atoms, false),
+        false,
+    )
+}
+
+/// [`pieces_with`] for a reader that maps its text back to the source: each
+/// character reference is a piece of its own, over its whole source, so every
+/// other piece counts the same offsets as its source within a line.
+pub fn pieces_mapped(source: &str, atoms: &Atoms) -> Vec<Piece> {
+    flatten(
+        source,
+        atoms,
+        &analyze_for_pieces(source, atoms, false),
+        true,
+    )
+}
+
+/// The pieces of a cell of [`Segment::Table`](crate::Segment::Table) drawn
+/// apart from its table, where `\|` is a pipe even in a code span (GFM §4.10),
+/// cut as [`pieces_mapped`] cuts them.
+pub fn pieces_cell(cell: &str, atoms: &Atoms) -> Vec<Piece> {
+    flatten(cell, atoms, &analyze_for_pieces(cell, atoms, true), true)
 }
 
 pub(crate) fn flatten(
     source: &str,
     atoms: &Atoms,
     analysis: &crate::style::Analysis,
+    mapped: bool,
 ) -> Vec<Piece> {
     let offsets = crate::offsets::Offsets::new(source);
     let mut out: Vec<Piece> = Vec::with_capacity(analysis.blocks.len() * 2);
@@ -382,6 +437,7 @@ pub(crate) fn flatten(
     let mut remaining_hidden = analysis.hidden.as_slice();
     let mut remaining_replaced = analysis.replaced.as_slice();
     let mut remaining_atoms = analysis.atoms.as_slice();
+    let mut remaining_references = analysis.references.as_slice();
     for (n, block) in blocks.iter().enumerate() {
         let (kind, depth, quote) = (&block.kind, block.depth as usize, block.quote as usize);
         // Spacing: none inside a run of list items or code lines, a short line
@@ -491,7 +547,13 @@ pub(crate) fn flatten(
         let mut hidden = block_ranges(&mut remaining_hidden, &range, |r| r);
         let mut replaced = block_ranges(&mut remaining_replaced, &range, |r| &r.0);
         let mut found = block_ranges(&mut remaining_atoms, &range, |a| &a.range);
-        if spans.is_empty() && hidden.is_empty() && replaced.is_empty() && found.is_empty() {
+        let mut references = block_ranges(&mut remaining_references, &range, |r| &r.0);
+        if spans.is_empty()
+            && hidden.is_empty()
+            && replaced.is_empty()
+            && found.is_empty()
+            && references.is_empty()
+        {
             if range.start < range.end {
                 push_text_run(
                     &mut out,
@@ -505,6 +567,7 @@ pub(crate) fn flatten(
                     indent,
                     None,
                     offsets.range16(&range),
+                    false,
                 );
             }
             push_newline(&mut out, indent, 1.0);
@@ -525,9 +588,13 @@ pub(crate) fn flatten(
         for (r, _) in replaced {
             cuts.extend([r.start, r.end]);
         }
+        for (r, _) in references {
+            cuts.extend([r.start, r.end]);
+        }
         cuts.retain(|&c| c >= range.start && c <= range.end);
         cuts.sort_unstable();
         cuts.dedup();
+        let mut apart = false;
         for pair in cuts.windows(2) {
             let (start, end) = (pair[0], pair[1]);
             // All range endpoints are cuts. The first unexpired range is
@@ -536,6 +603,7 @@ pub(crate) fn flatten(
             advance_ranges(&mut replaced, start, |r| &r.0);
             advance_ranges(&mut spans, start, |s| &s.0);
             advance_ranges(&mut found, start, |a| &a.range);
+            advance_ranges(&mut references, start, |r| &r.0);
             if let Some(a) = found
                 .first()
                 .filter(|a| a.range.start <= start && end <= a.range.end)
@@ -580,9 +648,12 @@ pub(crate) fn flatten(
             let span = spans
                 .first()
                 .filter(|(r, _, _)| r.start <= start && end <= r.end);
+            let read = references.first().filter(|(r, _)| r.start == start);
+            let mut utf8 = [0; 4];
+            let text = read.map_or(&source[start..end], |(_, c)| c.encode_utf8(&mut utf8));
             push_text_run(
                 &mut out,
-                &source[start..end],
+                text,
                 &bars,
                 list,
                 mono,
@@ -592,7 +663,9 @@ pub(crate) fn flatten(
                 indent,
                 span,
                 offsets.range16(&(start..end)),
+                mapped && (apart || read.is_some()),
             );
+            apart = read.is_some();
         }
         push_newline(&mut out, indent, 1.0);
     }

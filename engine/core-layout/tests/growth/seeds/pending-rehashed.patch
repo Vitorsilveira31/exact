@@ -1,0 +1,14 @@
+# The boxes asked again some of their questions stay in one map, however many. Refused by
+# the poll in which the map doubles, past the bound at 32,768 children.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_line_asks_its_children_again_a_bounded_part_a_poll_at_65_536_children
+--- a/layout/api/src/incremental/pending.rs
++++ b/layout/api/src/incremental/pending.rs
+@@ -8,7 +8,7 @@ use crate::{no_std_collections::HashMap, pages::Pages, Epoch, FragmentArena, Nod
+ pub(crate) type Matched = (Epoch, u64, u8);
+
+ /// The entries a map of 512 places holds: it moves half of them at most as it grows.
+-const FEW: usize = 448;
++const FEW: usize = usize::MAX;
+
+ /// One entry for each such box, for one turn. A container that asks all its children one
+ /// question before the next has an entry for every child. A map holds the first `FEW`,

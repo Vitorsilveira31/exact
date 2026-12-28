@@ -46,6 +46,17 @@ fn probe(name: &str) -> (Dir, Dir) {
     (app, root)
 }
 
+/// A child that another test starts during a copy inherits its open file until the child's exec, and
+/// Linux runs no program that is open for writing. `cp` keeps that file out of this process.
+fn copy_program(from: &Path, to: &Path) {
+    if cfg!(unix) {
+        let copied = Command::new("cp").arg(from).arg(to).status().unwrap();
+        assert!(copied.success());
+    } else {
+        std::fs::copy(from, to).unwrap();
+    }
+}
+
 /// The compiler as a program in the build folder of `dir`. Cargo's own can lie outside
 /// every checkout.
 fn binary_in(dir: &Dir) -> PathBuf {
@@ -54,7 +65,7 @@ fn binary_in(dir: &Dir) -> PathBuf {
     let binary = folder.join(built.file_name().unwrap());
     std::fs::create_dir_all(folder).unwrap();
     if std::fs::hard_link(built, &binary).is_err() {
-        std::fs::copy(built, &binary).unwrap();
+        copy_program(built, &binary);
     }
     binary
 }
@@ -62,6 +73,10 @@ fn binary_in(dir: &Dir) -> PathBuf {
 /// `contract build` of `app` with neither of the variables that name a
 /// checkout, then whatever `env` sets.
 fn build(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Output {
+    build_command(binary, app, env).output().unwrap()
+}
+
+fn build_command(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Command {
     let mut command = Command::new(binary);
     command
         .args(["build", "app.contract", "-o", "app.plan"])
@@ -72,7 +87,7 @@ fn build(binary: &Path, app: &Path, env: &[(&str, &Path)]) -> Output {
     for (key, value) in env {
         command.env(key, value);
     }
-    command.output().unwrap()
+    command
 }
 
 #[test]
@@ -101,6 +116,67 @@ fn under_exact_root_a_standard_module_is_that_checkouts() {
     let (app, own) = probe("own");
     let built = build(&binary_in(&own), &app.0, &[]);
     assert!(built.status.success(), "{built:?}");
+}
+
+/// Starts one compiler while another is being copied, and holds the first before its exec until
+/// the second has started, as a busy machine can.
+#[cfg(unix)]
+#[test]
+fn a_compiler_copied_while_another_starts_runs_for_its_own_checkout() {
+    use std::io::{Read, Write};
+    use std::os::unix::process::CommandExt;
+
+    /// Lets the held child go, also when the copy panics.
+    struct Release(std::io::PipeWriter);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.write_all(b".").unwrap();
+        }
+    }
+    let fixture = |slice: &'static str| {
+        let (app, own) = probe(slice);
+        let declared = own.0.join("modules/registry/declarations/root-probe.json");
+        let text = std::fs::read_to_string(&declared).unwrap();
+        std::fs::write(&declared, text.replace("\"core\"", &format!("{slice:?}"))).unwrap();
+        let program = own.0.join("target/debug").join("contract");
+        std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+        (app, own, program, slice)
+    };
+    let built = Path::new(env!("CARGO_BIN_EXE_contract"));
+    let check = |(app, _, _, slice): &(Dir, Dir, PathBuf, &'static str), output: Output| {
+        assert!(output.status.success(), "{output:?}");
+        let plan = std::fs::read(app.0.join("app.plan")).unwrap();
+        let slices = contract::reached_module_slices(&exact_plan::Plan::decode(&plan).unwrap());
+        assert_eq!(slices, [("@exact/root-probe".into(), (*slice).into())]);
+    };
+    let [mut held, mut copied] = ["first", "second"].map(fixture);
+    copy_program(built, &held.2);
+    for _ in 0..3 {
+        let (mut wait, release) = std::io::pipe().unwrap();
+        std::thread::scope(|scope| {
+            let start = scope.spawn(|| {
+                let release = Release(release);
+                copy_program(built, &copied.2);
+                let child = build_command(&copied.2, &copied.0 .0, &[])
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn();
+                drop(release);
+                child.unwrap().wait_with_output().unwrap()
+            });
+            // The copy has begun once its file holds bytes.
+            while !start.is_finished() && std::fs::metadata(&copied.2).map_or(0, |m| m.len()) == 0 {
+                std::thread::yield_now();
+            }
+            let mut command = build_command(&held.2, &held.0 .0, &[]);
+            // SAFETY: the child only reads from a pipe before its exec.
+            unsafe { command.pre_exec(move || wait.read_exact(&mut [0])) };
+            check(&held, command.output().unwrap());
+            check(&copied, start.join().unwrap());
+        });
+        std::fs::remove_file(&held.2).unwrap();
+        std::mem::swap(&mut held, &mut copied);
+    }
 }
 
 #[test]

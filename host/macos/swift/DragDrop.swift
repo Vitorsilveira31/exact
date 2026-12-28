@@ -90,7 +90,12 @@ final class MacDragDropHost {
     else { return false }
     let index = editor.characterIndexForInsertion(at: editor.convert(point, from: nil))
     guard index != NSNotFound else { return false }
-    let payload = field == nil ? text : MacDrop.singleLine(text)
+    let (source, offset) = area?.sourceForInsertion(at: index) ?? (editor.string, index)
+    guard let draft: any MacTextDraft = field ?? area else { return false }
+    let payload = fittingText(
+      draft, field == nil ? text : MacDrop.singleLine(text), source,
+      NSRange(location: offset, length: 0))
+    guard !payload.isEmpty else { return false }
     func insertText() {
       editor.allowsUndo = true
       editor.breakUndoCoalescing()
@@ -103,7 +108,6 @@ final class MacDragDropHost {
       insertText()
       return true
     }
-    let (source, offset) = area?.sourceForInsertion(at: index) ?? (editor.string, index)
     let merged = MacDrop.inserting(payload, into: source, at: offset)
     return MacDrop.commit(live, text: merged) { target, value in
       guard let snapshot = view.snapshot, let session = view.session,

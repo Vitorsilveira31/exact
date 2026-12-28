@@ -7,7 +7,11 @@ struct PickerValue: Equatable {
 
   let kind: Kind
   let calendar: Calendar
+  /// The language that the document chose. Without one the picker follows the system.
+  let locale: Locale?
   let lower: Date?, upper: Date?
+  /// The minutes between two offered times, which count from the hour.
+  let minuteStep: Int
   private let initial: Date?
   let valid: Bool, emptyRange: Bool
 
@@ -32,15 +36,32 @@ struct PickerValue: Equatable {
   private static let cutover = Date(timeIntervalSince1970: -141_427 * 86_400)
 
   /// An overnight time range ends on the next day, and so do its times after midnight.
-  private static func placed(_ time: Date, until upper: Date?) -> Date {
+  private static func placed(_ time: Date, until upper: Date?, _ minutes: Int) -> Date {
     let next = time.addingTimeInterval(86_400)
-    return upper.map { next <= $0 } == true ? next : time
+    return upper.map { stepped(next, minutes) <= $0 } == true ? next : time
   }
 
-  init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?) {
+  private static func stepped(
+    _ time: Date, _ minutes: Int, _ rule: FloatingPointRoundingRule = .down
+  ) -> Date {
+    guard minutes > 1 else { return time }
+    let step = Double(minutes) * 60
+    return Date(timeIntervalSince1970: (time.timeIntervalSince1970 / step).rounded(rule) * step)
+  }
+
+  func stepped(_ time: Date, _ rule: FloatingPointRoundingRule) -> Date {
+    Self.stepped(time, minuteStep, rule)
+  }
+
+  init(_ kind: Kind, text: String, bounds: ExactSceneFormControl?, locale: Locale? = nil) {
     self.kind = kind
+    let minuteStep = max(1, Int(bounds?.step ?? 0))
+    self.minuteStep = minuteStep
     let local = Calendar(identifier: .gregorian)
-    calendar = kind == .day ? local : Self.utc
+    var display = kind == .day ? local : Self.utc
+    if let locale { display.locale = locale }
+    calendar = display
+    self.locale = locale
     let format =
       switch kind {
       case .day: Self.scene
@@ -69,8 +90,9 @@ struct PickerValue: Equatable {
     func bound(_ flag: UInt32, _ raw: Float?, minutes: UInt32) -> Date? {
       guard let raw, let bounds, bounds.flags & flag != 0 else { return nil }
       let minute = kind == .dateTime ? Double(bounds.flags >> minutes & 0x7ff) : 0
-      return Date(
+      let time = Date(
         timeIntervalSince1970: Double(raw) * (kind == .time ? 60 : 86_400) + minute * 60)
+      return Self.stepped(time, minuteStep)
     }
     let first = bound(8, bounds?.min, minutes: 10)
     let last = bound(16, bounds?.max, minutes: 21)
@@ -82,7 +104,7 @@ struct PickerValue: Equatable {
     upper = emptyRange ? lower : (reversed ? next : end)
     let parsed = text.utf8.count == Self.length(kind) ? format.date(from: text) : nil
     if let date = parsed, format.string(from: date) == text {
-      let value = kind == .time ? Self.placed(date, until: upper) : native(date)
+      let value = kind == .time ? Self.placed(date, until: upper, minuteStep) : native(date)
       initial = value
       valid = !emptyRange && Self.display(value, kind) == text
     } else {
@@ -105,10 +127,10 @@ struct PickerValue: Equatable {
         ? minute
         : Self.placed(
           Date(timeIntervalSince1970: minute.timeIntervalSince(Self.utc.startOfDay(for: minute))),
-          until: upper)
+          until: upper, minuteStep)
     }
     if let lower { value = max(lower, value) }
-    return min(upper ?? value, value)
+    return stepped(min(upper ?? value, value), .down)
   }
 
   var title: String? {
@@ -116,7 +138,16 @@ struct PickerValue: Equatable {
     return chosen.formatted(
       Date.FormatStyle(
         date: kind == .time ? .omitted : .abbreviated, time: kind == .day ? .omitted : .shortened,
-        calendar: calendar, timeZone: calendar.timeZone))
+        locale: locale ?? .autoupdatingCurrent, calendar: calendar, timeZone: calendar.timeZone))
+  }
+
+  /// UIKit can abort while preparing October 1582, even for a later visible month.
+  /// Apply the locale first so it cannot restore a four-day minimum for the first week.
+  var dayGrid: Calendar {
+    var grid = calendar
+    if (grid.locale?.identifier ?? "").isEmpty { grid.locale = .current }
+    grid.minimumDaysInFirstWeek = 1
+    return grid
   }
 
   /// Include the entire upper day. Without limits the date syntax allows years 1 through 9999.

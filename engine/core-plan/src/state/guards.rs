@@ -18,9 +18,11 @@ pub struct RouteOps {
     #[cfg(not(exact_core_product))]
     pub(super) reload_value: fn(&Routes, &routes::Router) -> Value,
     pub(super) lower: fn(&Plan, &mut State, crate::BodyLink) -> Result<BTreeSet<usize>, String>,
-    pub(super) guards: fn(&Plan, &State, &Changes, &BTreeSet<usize>, bool) -> Option<GuardWrites>,
+    pub(super) guards: fn(&Plan, &State, &Changes, &mut Settled, bool) -> Option<GuardWrites>,
     pub(super) reset: fn(&Routes, &Value, &Value) -> bool,
     pub(super) windows: fn(&Routes, &mut [(String, Vec<Value>)]) -> Result<(), super::ActionError>,
+    #[cfg(exact_route_results)]
+    pub(super) visits: super::results::Visits,
     pub(super) columns: fn(
         &Plan,
         &mut State,
@@ -52,6 +54,8 @@ impl RouteOps {
                 guards: evaluate_active_and_tabs::<DATA>,
                 reset: committed_reset,
                 windows: prepare_windows,
+                #[cfg(exact_route_results)]
+                visits: super::results::VISITS,
                 columns: super::splits::route_columns,
                 stage_columns: super::splits::stage_columns,
             }
@@ -99,6 +103,23 @@ pub(super) struct RouteGuardSpec {
     pub(super) resources: Vec<usize>,
 }
 
+/// What the guards know at the end of a turn.
+#[derive(Clone, Default)]
+pub(super) struct Settled {
+    pub(super) resources: BTreeSet<usize>,
+    /// The tabs that are known to hold nothing of anyone. After a launch or a reset all of them are
+    /// new, which is `None`.
+    pub(super) clean: Option<BTreeSet<String>>,
+}
+
+impl Settled {
+    /// After a `reset` only the host's own readings still count.
+    pub(super) fn end_answers(&mut self, plan: &Plan) {
+        self.resources
+            .retain(|&r| exact_plan::host_owned_source(plan.str(plan.resources[r].source)));
+    }
+}
+
 /// 3-valued result of validating all retained tabs on a restored [`exact_route::Router`]
 /// (`LLP 1212.001` D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,20 +159,12 @@ fn lower_guards(
     Ok(all)
 }
 
-/// Format a guard redirect URL, preserving `orig_url` + `orig_fragment` across multi-hop
-/// chains, encoding `#fragment` inside `?next=`, and defensively suppressing `?next=`
-/// when `cur_route == target.name` (`LLP 1212.001` D1).
-fn guard_redirect_url(
-    plan: &Plan,
-    cur_route: &str,
-    orig_url: &str,
-    orig_fragment: &str,
-    target_idx: usize,
-) -> String {
+/// Every hop answers the original request, including its fragment (LLP 1212.001 D1).
+fn guard_redirect_url(plan: &Plan, asked: &Entry, target_idx: usize) -> String {
     let target = &plan.routes[target_idx];
     let target_name = plan.str(target.name);
     let mut url = plan.str(target.pattern).to_owned();
-    if cur_route == target_name {
+    if asked.name == target_name {
         return url;
     }
     let accepts_next =
@@ -159,10 +172,10 @@ fn guard_redirect_url(
             rp.route.0 as usize == target_idx && rp.is_query && plan.str(rp.name) == "next"
         }) || plan.query_params.iter().any(|q| plan.str(q.name) == "next");
     if accepts_next && !url.contains("next=") {
-        let mut full_orig = orig_url.to_owned();
-        if !orig_fragment.is_empty() && !full_orig.contains('#') {
+        let mut full_orig = asked.url.clone();
+        if !asked.fragment.is_empty() && !full_orig.contains('#') {
             full_orig.push('#');
-            full_orig.push_str(orig_fragment);
+            full_orig.push_str(&asked.fragment);
         }
         url.push(if url.contains('?') { '&' } else { '?' });
         url.push_str("next=");
@@ -202,18 +215,36 @@ fn eval_route_rules<'a, const DATA: bool>(
     SingleVerdict::Allow
 }
 
+/// The tabs of `clean` that no guard lets anyone into and that hold only the tab's own address.
+fn still_clean<const DATA: bool>(
+    plan: &Plan,
+    state: &State,
+    changes: &Changes,
+    Settled { resources, clean }: &Settled,
+    router: &routes::Router,
+) -> Option<BTreeSet<String>> {
+    let bare = |e: &Entry| e.name == e.tab && e.fragment.is_empty() && !e.url.contains('?');
+    let check = |visits| check_visits::<DATA>(plan, state, changes, resources, visits);
+    let tabs = router.tabs.iter().filter(|tab| {
+        matches!(&tab.stack[..], [root] if bare(root))
+            && clean.as_ref().is_none_or(|c| c.contains(&tab.name))
+            && !matches!(check(&tab.stack), TabGuardVerdict::Allow)
+    });
+    Some(exact_core::small_set(tabs.map(|tab| tab.name.clone())))
+}
+
 fn route_index(routes: &routes::Routes, name: &str) -> Option<usize> {
     routes.table.routes.iter().position(|r| r.name == name)
 }
 
-/// Check every visit on every retained tab of `router` (bottom to top, outermost to
-/// innermost guards; `LLP 1212.001` D1/D2).
-pub(super) fn check_all_tabs<const DATA: bool>(
+/// Check every one of `visits` (bottom to top, outermost to innermost guards;
+/// `LLP 1212.001` D1/D2).
+pub(super) fn check_visits<'a, const DATA: bool>(
     plan: &Plan,
     state: &State,
     changes: &BTreeMap<usize, Value>,
     settled: &BTreeSet<usize>,
-    router: &routes::Router,
+    visits: impl IntoIterator<Item = &'a Entry>,
 ) -> TabGuardVerdict {
     if state.route_guards.is_empty() {
         return TabGuardVerdict::Allow;
@@ -223,16 +254,14 @@ pub(super) fn check_all_tabs<const DATA: bool>(
     };
     let mut verdict = TabGuardVerdict::Allow;
     let mut scope = None;
-    for tab in &router.tabs {
-        for entry in &tab.stack {
-            let Some(ridx) = route_index(routes, &entry.name) else {
-                continue;
-            };
-            match eval_route_rules::<DATA>(plan, state, changes, settled, &mut scope, ridx) {
-                SingleVerdict::Allow => {}
-                SingleVerdict::Hold => verdict = TabGuardVerdict::Hold,
-                SingleVerdict::Redirect(_) => return TabGuardVerdict::Redirect,
-            }
+    for entry in visits {
+        let Some(ridx) = route_index(routes, &entry.name) else {
+            continue;
+        };
+        match eval_route_rules::<DATA>(plan, state, changes, settled, &mut scope, ridx) {
+            SingleVerdict::Allow => {}
+            SingleVerdict::Hold => verdict = TabGuardVerdict::Hold,
+            SingleVerdict::Redirect(_) => return TabGuardVerdict::Redirect,
         }
     }
     verdict
@@ -248,6 +277,20 @@ fn tab_root_name(table: &routes::Table, mut idx: usize) -> Option<&str> {
     }
 }
 
+// A reset mints fresh ids. Compare the places those visits would occupy.
+fn same_place(a: &routes::Router, b: &routes::Router) -> bool {
+    a.tab == b.tab
+        && a.tabs.len() == b.tabs.len()
+        && a.tabs.iter().zip(&b.tabs).all(|(a, b)| {
+            a.name == b.name
+                && a.stack.len() == b.stack.len()
+                && a.stack
+                    .iter()
+                    .zip(&b.stack)
+                    .all(|(a, b)| a.name == b.name && a.url == b.url && a.fragment == b.fragment)
+        })
+}
+
 /// Evaluate route guards for active and background tabs in a bounded DAG fixpoint
 /// (`<= routes.len()` hops), preserving original `?next=` across hops, handling depth-1
 /// `Hold -> Redirect` safely, and failing closed on any redirect refusal (`LLP 1212.001` D1/D2).
@@ -255,7 +298,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
     plan: &Plan,
     state: &State,
     changes: &BTreeMap<usize, Value>,
-    settled: &BTreeSet<usize>,
+    settled: &mut Settled,
     boot: bool,
 ) -> Option<GuardWrites> {
     let (routes, link) = state.routing()?;
@@ -283,11 +326,10 @@ fn evaluate_active_and_tabs<const DATA: bool>(
     if routes::top(&router).is_none() {
         return writes(None, false, false);
     }
-    let mut orig: Option<(String, String)> = None;
-    let orig_of = |r: &routes::Router| {
-        let top = routes::top(r).expect("checked initial top");
-        (top.url.clone(), top.fragment.clone())
-    };
+    let mut orig = None;
+    // Asks about every tab first: what follows can return before the last one.
+    settled.clean = still_clean::<DATA>(plan, state, changes, settled, &router);
+    let Settled { resources, clean } = &*settled;
     let mut scope = None;
     // The first visit that its guard refuses or holds. A page without a parent opens over the first
     // page of the app, also when a guard of that first page names it. The first page stays there:
@@ -300,7 +342,7 @@ fn evaluate_active_and_tabs<const DATA: bool>(
             let mut target = None;
             // The page that a guard names can be refused too.
             for _ in 0..=plan.routes.len() {
-                match eval_route_rules::<DATA>(plan, state, changes, settled, &mut scope, index) {
+                match eval_route_rules::<DATA>(plan, state, changes, resources, &mut scope, index) {
                     SingleVerdict::Allow => break,
                     SingleVerdict::Hold => return Some((pos, SingleVerdict::Hold)),
                     SingleVerdict::Redirect(next) => {
@@ -325,10 +367,9 @@ fn evaluate_active_and_tabs<const DATA: bool>(
             None | Some((_, SingleVerdict::Allow)) => break,
             Some((_, SingleVerdict::Hold)) => return writes(None, true, false),
             Some((pos, SingleVerdict::Redirect(target_idx))) => {
-                let (orig_url, orig_fragment) = orig.get_or_insert_with(|| orig_of(&router));
                 let top = tab.stack.last()?;
-                let target_url =
-                    guard_redirect_url(plan, &top.name, orig_url, orig_fragment, target_idx);
+                let asked = orig.get_or_insert_with(|| top.clone());
+                let target_url = guard_redirect_url(plan, asked, target_idx);
                 let target_tab = tab_root_name(&routes.table, target_idx);
                 let same_tab = target_tab.is_none_or(|t| t == router.tab);
                 // The pages under a refused top visit stay for Back.
@@ -350,10 +391,6 @@ fn evaluate_active_and_tabs<const DATA: bool>(
     // Truncate a background stack before its first forbidden visit. A forbidden
     // root requires a reset. Hold lifted resources until the remaining tabs settle.
     let mut bg_reset_target: Option<usize> = None;
-    // The page that the guard names is open, and no other tab holds more than its first page.
-    let there = routes::top(&router).and_then(|top| route_index(routes, &top.name));
-    let first_pages = (router.tabs.iter()).all(|tab| tab.name == router.tab || tab.stack.len() < 2);
-    let settled_on = |target| first_pages && there == Some(target);
     let mut bg_hold = false;
     for tab in &mut router.tabs {
         if tab.name == router.tab {
@@ -362,10 +399,9 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         match blocked(&tab.stack, false) {
             None | Some((_, SingleVerdict::Allow)) => {}
             Some((_, SingleVerdict::Hold)) => bg_hold = true,
+            Some((0, _)) if clean.as_ref().is_some_and(|c| c.contains(&tab.name)) => {}
             Some((0, SingleVerdict::Redirect(target))) => {
-                if !settled_on(target) {
-                    bg_reset_target = Some(target);
-                }
+                bg_reset_target = Some(target);
                 break;
             }
             Some((pos, SingleVerdict::Redirect(_))) => {
@@ -375,16 +411,22 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         }
     }
     if let Some(target_idx) = bg_reset_target {
-        let (orig_url, orig_fragment) = orig.get_or_insert_with(|| orig_of(&router));
-        let top_name = routes::top(&router).map(|e| e.name.as_str()).unwrap_or("");
-        let target_url = guard_redirect_url(plan, top_name, orig_url, orig_fragment, target_idx);
-        let (next_router, refusal) = routes::reset(&routes.table, router, &target_url);
+        let asked = orig.as_ref().unwrap_or(routes::top(&router)?);
+        let target_url = guard_redirect_url(plan, asked, target_idx);
+        let fresh = routes::Router {
+            next: router.next,
+            ..Default::default()
+        };
+        let (next_router, refusal) = routes::reset(&routes.table, fresh, &target_url);
         if refusal.is_some() {
             return None;
         }
-        router = next_router;
-        redirected_any = true;
-        is_reset = true;
+        if redirected_any || !same_place(&router, &next_router) {
+            router = next_router;
+            redirected_any = true;
+            is_reset = true;
+            settled.clean = None;
+        }
     } else if bg_hold && !redirected_any {
         return writes(None, true, false);
     }
@@ -394,6 +436,10 @@ fn evaluate_active_and_tabs<const DATA: bool>(
         if !boot && !link.admits(plan, routes, value) {
             return None;
         }
+        // A guard can read the page that the redirect opens.
+        let mut changes = changes.clone();
+        changes.insert(slot, value.clone());
+        settled.clean = still_clean::<DATA>(plan, state, &changes, settled, &router);
     }
     writes(redirect, false, is_reset)
 }

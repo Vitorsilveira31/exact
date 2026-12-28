@@ -398,7 +398,7 @@ pub(crate) fn run_on_by<G: Game>(
     let seeded = |seed| cfg!(debug_assertions) && command.seed == Some(seed);
     let restored = options
         .start
-        .restore(&mut session, options.bindings.clone())?;
+        .restore(&mut session, options.bindings.clone(), &())?;
     if let Some(reason) = &restored.refusal {
         eprintln!("{reason}");
     }
@@ -483,10 +483,19 @@ pub(crate) fn run_on_by<G: Game>(
     };
     if command.gpu_timings {
         world.session.take_pass_names();
-        world.display.pass_times();
+        let supported = world
+            .display
+            .pass_times()
+            .is_some_and(|batch| batch.supported);
+        if !command.gpu_producers.is_empty() {
+            world
+                .session
+                .profile_producers(&command.gpu_producers, supported)?;
+        }
     }
     let mut draw = |world: &mut World, phase: f32, read: bool, history: &mut History| {
         let mut render_workload = None;
+        let mut slot_wait = command.wait_for_gpu_slot.then_some(Duration::ZERO);
         let (mut frame, tick) = (None, now(world));
         let (deadline, skips) = (
             time.now() + Duration::from_secs(10),
@@ -494,6 +503,9 @@ pub(crate) fn run_on_by<G: Game>(
         );
         while time.now() < deadline {
             if skips || world.display.ready()? {
+                if let Some(wait) = &mut slot_wait {
+                    *wait += world.display.wait_for_gpu_slot()?;
+                }
                 let shown = world.draw(phase, read, &mut |f| {
                     frame.get_or_insert(digest(f));
                     if read && command.report.is_some() {
@@ -507,7 +519,9 @@ pub(crate) fn run_on_by<G: Game>(
                             FrameTimes::shown(
                                 times,
                                 world.session.take_pass_names(),
+                                world.session.take_producer_ranges(),
                                 world.display.pass_times(),
+                                slot_wait,
                             );
                         }
                         history
@@ -616,6 +630,9 @@ pub(crate) fn run_on_by<G: Game>(
         }
     }
     let mut drawn = capture(end, &mut history)?;
+    if !command.gpu_producers.is_empty() {
+        world.session.profile_producers(&[], false)?;
+    }
     drawn.sound = world.finish();
     Ok((world, drawn))
 }

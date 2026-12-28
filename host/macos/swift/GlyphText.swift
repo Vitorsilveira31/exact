@@ -2,6 +2,9 @@ import AppKit
 import CoreText
 import Foundation
 
+// A plan with a link among the words links the concrete overload.
+@inline(__always) private func glyphLink<T: NSView>(_: T, at _: NSPoint) -> NSView? { nil }
+
 /// AppKit gestures, ink and accessibility for Tier-2 glyphs (LLP 1186.003 D4).
 final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, MacAccessibilityLeaf
 {
@@ -20,7 +23,8 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   weak var host: SessionView?
-  private var wireString: String = "", ink: (UInt32, UInt32)?
+  var paragraphId: UInt32 = 0
+  private var wireString: String = "", ink: (UInt32, UInt32)?, inks: [ExglWire.Ink] = []
   private(set) var document = ExglWire.DecodedDocument.empty
   var decodedLines: [ExglWire.DecodedLine] { document.lines }
   var sourceText: String { document.sourceText }
@@ -35,6 +39,8 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   private var cachedGlyphBounds: (session: UnsafeMutableRawPointer, end: CGFloat, right: CGFloat)?
   var axHidden: Bool = false
   var pointerEventsNone = false
+  /// `user-select` asks for the selection that every glyph text offers.
+  var keepsPress = false
 
   /// Static text never enters the Tab key-view loop (`LLP 1252` D3.1).
   override var acceptsFirstResponder: Bool { false }
@@ -42,18 +48,19 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   override func hitTest(_ point: NSPoint) -> NSView? {
     guard !pointerEventsNone, !isHidden, let hit = super.hitTest(point), !sourceText.isEmpty
     else { return nil }
+    if let link = glyphLink(self, at: convert(point, from: superview)) { return link }
     let isInsidePressableControl = sequence(first: self as NSView, next: \.superview).contains {
       guard let box = $0 as? SceneBoxView else { return false }
       return box.isPressable && !box.isDisabled
     }
-    return isInsidePressableControl ? nil : hit
+    return isInsidePressableControl || !keepsPress && macMovesWindow(self) == true ? nil : hit
   }
 
   func resetForRecycle(keeping wire: String? = nil) {
     setBoxPaint(nil)
     textMark = MacGlyphMark()
     clearSelection()
-    if wire == nil { (host, ink, cachedGlyphBounds) = (nil, nil, nil) }
+    if wire == nil { (host, ink, inks, cachedGlyphBounds) = (nil, nil, [], nil) }
     // The wire includes font, positions and run paint. The old row owns both highlights.
     if wire.map({ macSameUTF8($0, wireString) }) != true {
       (wireString, document, cachedGlyphBounds) = ("", .empty, nil)
@@ -62,20 +69,25 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     }
     axHidden = false
     pointerEventsNone = false
+    keepsPress = false
     if !axIdentifier.isEmpty { setAccessibilityIdentifier("") }
     if appearance != nil { appearance = nil }
   }
 
   func apply(
     wire: String, lightInk: UInt32, darkInk: UInt32, hasInk: Bool, host: SessionView,
-    paint: ExactScenePaint? = nil
+    paint: ExactScenePaint? = nil, inks: [ExglWire.Ink] = []
   ) {
     setBoxPaint(paint)
     let nextInk = hasInk ? (lightInk, darkInk) : nil
     let sameGlyphs = macSameUTF8(wire, wireString)
-    if sameGlyphs && ink?.0 == nextInk?.0 && ink?.1 == nextInk?.1 && self.host === host { return }
+    if sameGlyphs && ink?.0 == nextInk?.0 && ink?.1 == nextInk?.1 && self.inks == inks
+      && self.host === host
+    {
+      return
+    }
     if self.host !== host { cachedGlyphBounds = nil }
-    (self.host, ink) = (host, nextInk)
+    (self.host, ink, self.inks) = (host, nextInk, inks)
     if !sameGlyphs {
       let old = sourceText
       (wireString, document, cachedGlyphBounds) = (wire, ExglWire.decodeWire(wire) ?? .empty, nil)
@@ -200,8 +212,11 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       blue: channel(rgb.blueComponent), alpha: alpha)
   }
 
+  // Over the uniform renderer's drawing, only what covers its glyphs is drawn, with new ones.
+  private var draws: Bool { !macosIsUniform || selectedRange != nil || textMark.range != nil }
+
   private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
-    guard !decodedLines.isEmpty, let session = host?.session else { return }
+    guard draws, !decodedLines.isEmpty, let session = host?.session else { return }
     let dark = macAppearanceIsDark(drawing)
     if selectedRange != nil || textMark.range != nil {
       ctx.saveGState()
@@ -226,8 +241,8 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     ctx.setShouldSmoothFonts(false)
     ExglWire.draw(
       decodedLines, in: ctx, origin: .zero, height: bounds.height,
-      font: { macTier2FontRef(session, $0, $1) },
-      ink: { $0 == 0 ? inkCG : packedCGColor($0) })
+      font: { macTier2FontRef(session, $0, $1) }, ink: inkCG, inks: inks, dark: dark,
+      color: packedCGColor)
   }
 
   private func glyphEdge(_ session: UnsafeMutableRawPointer) -> CGFloat {
@@ -262,8 +277,9 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   override func updateLayer() { updateLayer(allowDefer: true) }
 
   func updateLayer(allowDefer: Bool) {
+    guard draws else { return clearDisplay() }
     let drawing = macViewAppearance(self)
-    if let boxPaint {
+    if !macosIsUniform, let boxPaint {
       applySurfacePaint(boxPaint.row, dark: macAppearanceIsDark(drawing), clampRadius: true)
     }
     guard !decodedLines.isEmpty, let session = host?.session else { return clearDisplay() }
@@ -285,7 +301,10 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   override func isAccessibilityElement() -> Bool { !axHidden }
-  override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
+  private var headingLevel: Int? { macHeadingLevel(super.accessibilityValue()) }
+  override func accessibilityRole() -> NSAccessibility.Role? {
+    headingLevel == nil ? .staticText : headingRole(.staticText)
+  }
 
   // AppKit uses UTF-16 offsets and screen coordinates. The wire indexes UTF-8 bytes.
   func glyphRange(_ range: NSRange) -> Range<Int>? {
@@ -301,7 +320,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
   }
 
   override func accessibilityFrame(for range: NSRange) -> NSRect {
-    guard let window, let bytes = glyphRange(range) else { return .zero }
+    guard valueName == nil, let window, let bytes = glyphRange(range) else { return .zero }
     let rect = document.selectionRects(for: bytes).reduce(CGRect.null) { $0.union($1) }
     guard !rect.isEmpty else { return .zero }
     return window.convertToScreen(convert(rect, to: nil))
@@ -309,7 +328,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
 
   override func accessibilityRange(for point: NSPoint) -> NSRange {
     let missing = NSRange(location: NSNotFound, length: 0)
-    guard let window else { return missing }
+    guard valueName == nil, let window else { return missing }
     let local = convert(window.convertPoint(fromScreen: point), from: nil)
     guard
       let line = decodedLines.first(where: {
@@ -332,8 +351,12 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     return NSRange(location: start, length: offset(hit.end) - start)
   }
 
-  override func accessibilityValue() -> Any? { sourceText }
-  override func accessibilityLabel() -> String? { sourceText }
+  // A name replaces the value, so no range can count in it.
+  private var valueName: String? { macName(super.accessibilityValue() as? String) }
+  override func accessibilityValue() -> Any? { headingLevel ?? valueName ?? sourceText }
+  override func accessibilityLabel() -> String? {
+    headingLevel == nil ? macName(super.accessibilityLabel()) ?? sourceText : nil
+  }
 }
 
 extension MacGlyphTextView: MacReadingText {

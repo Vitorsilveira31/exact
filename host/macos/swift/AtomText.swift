@@ -26,9 +26,12 @@ extension AtomPill {
 func atomColour(_ rgba: UInt32) -> NSColor { packedNSColor(rgba) }
 
 extension NSImage {
-  func paint(_ frame: CGRect) {
+  /// Draws the picture. A symbol such as a chevron points along the line of the pill.
+  func paint(_ frame: CGRect, rtl: Bool) {
+    let direction: NSUserInterfaceLayoutDirection = rtl ? .rightToLeft : .leftToRight
     draw(
-      in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+      in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+      hints: [.userInterfaceLayoutDirection: direction.rawValue])
   }
 }
 
@@ -83,12 +86,12 @@ struct MacAtom: Hashable {
   fileprivate static let key = NSAttributedString.Key("MacAtom")
   private static let token = NSObject()
   fileprivate var range = NSRange()
-  fileprivate let label: String, room: AtomRoom, paint: AtomPaint
+  fileprivate let label: String, room: AtomRoom, paint: AtomPaint, press: PillPress, page: Bool
   fileprivate weak var host: SessionView?
 
   static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.range == rhs.range && lhs.label == rhs.label && lhs.room == rhs.room
-      && lhs.paint == rhs.paint
+      && lhs.paint == rhs.paint && lhs.press == rhs.press && lhs.page == rhs.page
   }
 
   func hash(into hasher: inout Hasher) { hasher.combine(label) }
@@ -114,9 +117,10 @@ struct MacAtom: Hashable {
       guard let font = attributes[.font] as? NSFont else { return nil }
       attributes[key] = nil
       let atom = mark.atom
-      return (
-        range, AtomPill(atom.label, font, atom.room, atom.paint, in: atom.host, view), attributes
-      )
+      markPress(&attributes, atom.press)
+      let pill = AtomPill(
+        atom.label, font, atom.room, atom.paint, in: atom.host, view, page: atom.page)
+      return (range, pill, attributes)
     }
     let result = NSMutableAttributedString(attributedString: text)
     let pills = result.place(places, view, keeping: held)
@@ -140,7 +144,7 @@ struct MacAtoms {
   private var rows: ArraySlice<AtomRow> = []
   private var source: NSString = ""
   private var name: String?
-  private var start = 0, shown = 0
+  private var start = 0, shown = 0, page = false
   private weak var host: SessionView?
 
   @MainActor fileprivate mutating func open(
@@ -151,6 +155,7 @@ struct MacAtoms {
     if read == nil { host.refuseAtoms() }
     rows = ArraySlice(read ?? [])
     name = rows.isEmpty ? nil : snapshot.name(id)
+    page = (snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0
   }
 
   fileprivate mutating func next(_ length: Int, _ run: Int) {
@@ -158,7 +163,9 @@ struct MacAtoms {
     if row.range.location == start {
       rows.removeFirst()
       let label = source.substring(with: row.range)
-      found.append((run, MacAtom(label: label, room: row.room, paint: row.paint, host: host)))
+      let atom = MacAtom(
+        label: label, room: row.room, paint: row.paint, press: row.press, page: page, host: host)
+      found.append((run, atom))
     }
     start += length
   }

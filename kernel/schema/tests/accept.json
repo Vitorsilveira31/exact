@@ -1,0 +1,13 @@
+{
+  "read": [
+    ".zip", ".EPUB", ".tar.gz", "..zip", ".a_b", ".a-b+c?", ".été", ".日本", ".zip\ufeff", "\u0085.zip\u2003",
+    "*/*", "image/*", "Audio/*", "VIDEO/*",
+    "image/png", "IMAGE/PNG", "application/epub+zip", "application/vnd.ms-excel", "a_b/c", "a/b.c", "a.b/.c",
+    "a!#$%&'+-^`|~/b"
+  ],
+  "ignored": [
+    "nonsense", "files", ".", ".a/b", ".a\\b", ".a*", ".a b", ".a\u0085b", ".a\u00a0b", "\ufeff.zip",
+    "/", "a/", "/b", "a/b/c", "text/*", "*/png", "**/*", "image/**", "ımage/*", "image /png",
+    "image/png?x", "image/png;q=1", "a=b/c", "a(b/c", "a@b/c", "a{b/c", "a\"b/c", "é/c", "a/ß", "\u212a/c", "\u017f/*"
+  ]
+}

@@ -4,7 +4,9 @@ use crate::PreflightDiagnostic;
 use crate::{
     app_root, read_source, sources, surface, warning_rank, CompileError, SurfaceFindings, Warned,
 };
+use contract_lower::LoweredPlan;
 use contract_syntax::File;
+use exact_plan::collection::Declaration;
 use std::path::Path;
 
 type Found<T> = Result<T, Vec<CompileError>>;
@@ -17,6 +19,8 @@ pub struct Advised {
     pub surfaces: Found<SurfaceFindings>,
     /// Non-blocking resource clock warnings, absent when loading was refused.
     pub clocks: Vec<CompileError>,
+    /// The collection of an app that a target with the collection port publishes.
+    pub declaration: Option<Declaration>,
 }
 
 /// Compile and collect CLI advice from one source load. Syntax refusals still
@@ -90,6 +94,7 @@ pub(crate) fn compile_in(
                 surfaces: Err(errors.clone()),
                 clocks: Vec::new(),
                 compiled: (Err(errors), Vec::new()),
+                declaration: None,
             });
         }
     };
@@ -118,6 +123,7 @@ pub(crate) fn compile_in(
             ..sources.resolve(e)
         }));
     }
+    let mut declaration = None;
     let compiled = crate::lowered::compile_loaded_lowered(
         cx,
         path,
@@ -128,14 +134,33 @@ pub(crate) fn compile_in(
             mapped.into(),
             false,
             profile,
-            false,
+            // The Android host opens a collection beside the plan that every other step reads.
+            publication.flatten() == Some("android"),
             contract_lower::ComponentTier::Frames,
             publication.flatten(),
         ),
         Some(&mut warnings),
         &mut refused,
     )
-    .map(crate::lowered::ordinary);
+    .and_then(|(lowered, map)| match lowered {
+        LoweredPlan::Ordinary(plan) => Ok((plan, map)),
+        LoweredPlan::Collection(opened, _) => {
+            let source = map.as_ref().expect("a publication captures its source map");
+            if let Err(message) = crate::check_android_collection(&opened) {
+                let place = source.collection_source();
+                return Err(vec![CompileError {
+                    pass: "lower",
+                    id: "lower-collection-port".into(),
+                    message,
+                    span: place.map(|(_, _, span)| span).unwrap_or_default(),
+                    file: place.map(|(path, ..)| path.into()),
+                    related: Default::default(),
+                }]);
+            }
+            declaration = Some(opened.declaration().clone());
+            Ok((opened.into_plan(), map))
+        }
+    });
     if !refused.errors.is_empty() {
         warnings.clear();
     }
@@ -144,6 +169,7 @@ pub(crate) fn compile_in(
         compiled: (refused.join(compiled), warnings),
         surfaces,
         clocks,
+        declaration,
     })
 }
 

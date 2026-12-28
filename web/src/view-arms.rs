@@ -128,17 +128,19 @@ pub(super) fn emit(
         }
     };
     let got = match (kind, arms) {
-        (RegionKind::When, [(yes, yes_scope)]) => {
-            let yes = render(yes, yes_scope, &frame("undefined", "undefined"));
-            selects(census, &yes);
-            format!("({subject}?{yes}:[])")
-        }
-        (RegionKind::When, [(yes, yes_scope), (no, no_scope)]) => {
+        (RegionKind::When, arms) => {
             let args = frame("undefined", "undefined");
-            let yes = render(yes, yes_scope, &args);
-            let no = render(no, no_scope, &args);
-            selects(census, &yes);
-            format!("({subject}?{yes}:{no})")
+            let mut side = |index: usize| match arms.get(index) {
+                Some((arm, scope)) => render(arm, scope, &args),
+                None => "[]".into(),
+            };
+            if let Some(&branch) = plan.baked_arms().get(&RegionsId(id as u32)) {
+                side(branch)
+            } else {
+                let (yes, no) = (side(0), side(1));
+                selects(census, &yes);
+                format!("({subject}?{yes}:{no})")
+            }
         }
         (RegionKind::Match, [(some, some_scope), (none, none_scope)]) => {
             let some_args = if joined {
@@ -241,14 +243,55 @@ pub(super) fn emit(
                 format!("'r{id}:'+key")
             };
             let arm = arm.as_deref().unwrap_or("[]");
-            let row = census.view_functions.declare(
-                &format!("{pattern},key,[parentKey{layout}]"),
-                &format!("const k={instance};{frames}return {arm}"),
-            );
+            let mut row_function = |value: &str| {
+                census.view_functions.declare(
+                    &format!("{pattern},key,[parentKey{layout}]"),
+                    &format!("const k={instance};{frames}return {value}"),
+                )
+            };
+            let row = row_function(arm);
             if let Some(window) = lazy {
                 census.list_windows.include_lazy(window);
+                // A row out of view keeps its height without a new drawing while these stay the same.
+                let inputs = if window.row_content() {
+                    let (_, row_scope) = &arms[0];
+                    let deps = plan
+                        .facts
+                        .binding_graph
+                        .get()
+                        .then(|| {
+                            crate::bindings::row_plan(
+                                plan,
+                                window.row_root,
+                                row_scope,
+                                census.development,
+                            )
+                        })
+                        .transpose()?;
+                    match deps {
+                        Some(row) => {
+                            let values = crate::shapes::inputs(plan, row_scope, row.deps);
+                            let name = row_function(&values);
+                            format!(",{name}")
+                        }
+                        None => ",null".into(),
+                    }
+                } else {
+                    String::new()
+                };
+                let labelled = match window.section_gap {
+                    Some(gap) => {
+                        let shown = gap.labelled(plan, &item_scope)?;
+                        let name = census.view_functions.declare(
+                            &format!("{pattern},[k{layout}]"),
+                            &format!("{frames}return {shown}"),
+                        );
+                        format!(",{name}")
+                    }
+                    None => String::new(),
+                };
                 return Ok(format!(
-                    "windowEach({subject},{key},{row},[k{parent}],'n{}',{id},{})",
+                    "windowEach({subject},{key},{row},[k{parent}],'n{}',{id},{}{inputs}{labelled})",
                     window.row_root,
                     usize::from(window.item_only_key)
                 ));
@@ -460,20 +503,20 @@ pub(super) fn regions(
                     .collect::<Vec<_>>();
                 let key = || key(&scope.with(Some(v.clone()), index.clone(), false));
                 Ok(match (region.kind, arms.as_slice()) {
-                    (RegionKind::When, [a]) if indexed => format!(
-                        "...({subject}?((items,indices)=>{a})([undefined,...items],[undefined,...indices]):[])"
-                    ),
-                    (RegionKind::When, [a]) if joined => {
-                        format!("...({subject}?((items)=>{a})([undefined,...items]):[])")
+                    (RegionKind::When, arms) => {
+                        let side = |index: usize| match arms.get(index) {
+                            None => "[]".into(),
+                            Some(a) if indexed => format!(
+                                "((items,indices)=>{a})([undefined,...items],[undefined,...indices])"
+                            ),
+                            Some(a) if joined => format!("((items)=>{a})([undefined,...items])"),
+                            Some(a) => a.clone(),
+                        };
+                        match plan.baked_arms().get(&RegionsId(id as u32)) {
+                            Some(&branch) => format!("...{}", side(branch)),
+                            None => format!("...({subject}?{}:{})", side(0), side(1)),
+                        }
                     }
-                    (RegionKind::When, [a]) => format!("...({subject}?{a}:[])"),
-                    (RegionKind::When, [a, b]) if indexed => format!(
-                        "...({subject}?((items,indices)=>{a})([undefined,...items],[undefined,...indices]):((items,indices)=>{b})([undefined,...items],[undefined,...indices]))"
-                    ),
-                    (RegionKind::When, [a, b]) if joined => format!(
-                        "...({subject}?((items)=>{a})([undefined,...items]):((items)=>{b})([undefined,...items]))"
-                    ),
-                    (RegionKind::When, [a, b]) => format!("...({subject}?{a}:{b})"),
                     (RegionKind::Each, [a]) => {
                         let (names, values) = if indexed {
                             ("items,indices", "[v,...items],[x,...indices]")

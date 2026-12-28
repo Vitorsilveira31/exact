@@ -1,0 +1,10 @@
+use signalCurrentUserDetails, PasskeyUpdate from "@exact/passkeys"
+
+component App:
+  mutation update as shape PasskeyUpdate
+  action rename:
+    send update = signalCurrentUserDetails(rpId="example.org", userId="AQID", name="new-login", displayName="New name")
+  view:
+    column:
+      button "Update account" press=rename testId="rename"
+      text (match update { case some(u) => u.status, case none => "" }) testId="update"

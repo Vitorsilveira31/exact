@@ -1,0 +1,19 @@
+prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "bun test web/tests/page-facts-browser.test.mjs"
+measured_ms = 4900
+budget_ms = 10000
+
+builds = "The script publishes its apps through the exact CLI."
+
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+platform = "linux"
+linux_budget_ms = 38000
+
+package = "exact-static-web"
+
+paths = ["web", "engine/core-engine/src/style_snapshot", "plan/analysis/src/viewport.rs", "plan/src/strings.rs", "tools/browser", "cli", "package.json", "bun.lock"]
+
+reason = "Chromium checks that the pointers present, hover, the visual viewport, the position of the screen and the direction of a page follow the device and the language, with one update a frame."

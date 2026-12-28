@@ -1,13 +1,16 @@
 import UIKit
 
-/// The background of an inline element, which the runs inside it carry.
+/// The background and the border of an inline element, which the runs inside it carry.
 final class InlinePill: NSObject {
   let id: UInt32
   let color: UIColor
   let radius: CGFloat
+  /// The top, right, bottom and left edges.
+  let widths: [CGFloat], edges: [UIColor]
 
-  init(_ id: UInt32, _ color: UIColor, radius: CGFloat) {
+  init(_ id: UInt32, _ color: UIColor, radius: CGFloat, widths: [CGFloat], edges: [UIColor]) {
     (self.id, self.color, self.radius) = (id, color, radius)
+    (self.widths, self.edges) = (widths, edges)
   }
 
   override var hash: Int { Int(id) }
@@ -15,6 +18,7 @@ final class InlinePill: NSObject {
   override func isEqual(_ object: Any?) -> Bool {
     guard let other = object as? InlinePill else { return false }
     return id == other.id && radius == other.radius && color == other.color
+      && widths == other.widths && edges == other.edges
   }
 }
 
@@ -22,10 +26,17 @@ final class InlinePill: NSObject {
   @MainActor func inlinePill(
     _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, in outer: NSObject?
   ) -> NSObject? {
-    guard let paint: ExactScenePaint = snapshot.row(id, .paint) else { return outer }
-    let color = host.packedColour(paint.background_light, paint.background_dark)
-    guard color.cgColor.alpha > 0 else { return outer }
-    return InlinePill(id, color, radius: paintRadii(paint).map { max($0.0, $0.1) }.max() ?? 0)
+    guard let p: ExactScenePaint = snapshot.row(id, .paint) else { return outer }
+    let color = host.packedColour(p.background_light, p.background_dark)
+    let widths = [p.top, p.right, p.bottom, p.left].map { CGFloat(max(0, $0)) }
+    guard color.cgColor.alpha > 0 || widths.contains(where: { $0 > 0 }) else { return outer }
+    let edges = [
+      (p.top_light, p.top_dark), (p.right_light, p.right_dark), (p.bottom_light, p.bottom_dark),
+      (p.left_light, p.left_dark),
+    ].map { host.packedColour($0.0, $0.1) }
+    return InlinePill(
+      id, color, radius: paintRadii(p).map { max($0.0, $0.1) }.max() ?? 0, widths: widths,
+      edges: edges)
   }
 #endif
 
@@ -33,7 +44,8 @@ final class InlinePill: NSObject {
 /// box. Leading, an ellipsis and the white space at the end of a wrapped line stay clear. `offset`
 /// moves the text to the pixel grid.
 @MainActor func drawInlinePills(_ label: PlainTypographyLabel, _ offset: CGFloat) {
-  guard let text = label.attributedText else { return }
+  guard let text = label.attributedText, let context = UIGraphicsGetCurrentContext()
+  else { return }
   var layout: SelectionLayout?
   var parts: [(pill: InlinePill, rect: CGRect, rtl: Bool)] = []
   var ends: [UInt32: (first: Int, last: Int?)] = [:]
@@ -66,19 +78,21 @@ final class InlinePill: NSObject {
     // Whole pixels keep the edges sharp.
     let x = (part.rect.minX * scale).rounded()
     let y = ((part.rect.minY + offset) * scale).rounded()
-    let rect = CGRect(
-      x: x / scale, y: y / scale, width: ((part.rect.maxX * scale).rounded() - x) / scale,
-      height: (part.rect.height * scale).rounded() / scale)
-    // A break or an ellipsis slices the box, so only its two ends are round.
+    // A break or an ellipsis slices the box, so only its two ends are round and have an edge.
     let (first, last) = (ends[part.pill.id]?.first == i, ends[part.pill.id]?.last == i)
-    var corners: UIRectCorner = []
-    if part.rtl ? last : first { corners.formUnion([.topLeft, .bottomLeft]) }
-    if part.rtl ? first : last { corners.formUnion([.topRight, .bottomRight]) }
+    let (left, right) = part.rtl ? (last, first) : (first, last)
+    var widths = part.pill.widths
+    if !left { widths[3] = 0 }
+    if !right { widths[1] = 0 }
+    // The border stands above and below the text, and beside its room.
+    let rect = CGRect(
+      x: x / scale, y: y / scale - widths[0],
+      width: ((part.rect.maxX * scale).rounded() - x) / scale,
+      height: (part.rect.height * scale).rounded() / scale + widths[0] + widths[2])
     let radius = min(part.pill.radius, rect.width / 2, rect.height / 2)
-    part.pill.color.setFill()
-    UIBezierPath(
-      roundedRect: rect, byRoundingCorners: corners,
-      cornerRadii: CGSize(width: radius, height: radius)
-    ).fill()
+    PillShape(
+      rect: rect, left: left ? radius : 0, right: right ? radius : 0, widths: widths,
+      colors: part.pill.edges.map(\.cgColor)
+    ).draw(part.pill.color.cgColor, in: context)
   }
 }

@@ -6,7 +6,7 @@ import exact.modules.exact_clipboard.writeClipboardText
 
 internal object ClipboardNative {
     @JvmStatic external fun next(handle: Long, lifecycle: Long, account: Long, ticket: LongArray): String?
-    @JvmStatic external fun finish(handle: Long, ticket: Long, success: Boolean)
+    @JvmStatic external fun finish(handle: Long, ticket: Long, outcome: Int)
 }
 
 internal class ExactClipboardWriter(
@@ -39,20 +39,20 @@ internal class ExactClipboardWriter(
         issued = ticket
         if (text == null) return
         activity.postOwnerResult {
-            var success = false
+            var outcome = 0
             try {
                 if (ticket == issued && mount == lifecycle && mount and 1L == 1L && session == handle() &&
                     !activity.isDestroyed && !activity.isFinishing && activity.hasWindowFocus() && epoch == account()) {
                     val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    writeClipboardText(manager, text)
-                    success = true
+                    outcome = if (writeClipboardText(manager, text)) 1 else 2
+                    if (outcome == 2) android.util.Log.w("Exact", "Clipboard write refused: TooLarge")
                 }
             } catch (e: RuntimeException) {
                 android.util.Log.w("Exact", "Clipboard write refused by Android: ${e.javaClass.simpleName}")
             } finally {
                 owner.post {
                     if (session == handle()) {
-                        ClipboardNative.finish(session, ticket, success)
+                        ClipboardNative.finish(session, ticket, outcome)
                         drain()
                     }
                 }

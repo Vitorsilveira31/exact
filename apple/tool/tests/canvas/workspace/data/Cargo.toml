@@ -1,0 +1,11 @@
+[package]
+name = "harbor-data"
+version.workspace = true
+edition.workspace = true
+
+[package.metadata.exact]
+data-source = "feeds::Feeds"
+
+[dependencies]
+exact-data-seam.workspace = true
+tiles.workspace = true

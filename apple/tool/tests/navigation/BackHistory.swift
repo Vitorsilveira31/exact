@@ -27,13 +27,16 @@ final class Observe: XCTestCase {
     app.buttons["Open card"].tap()
     XCTAssertTrue(app.staticTexts["Card depth 3"].exists)
 
+    let identified = app.navigationBars.buttons["detail-back"]
+    XCTAssertEqual(app.navigationBars.buttons.count, 1)
+    XCTAssertTrue(identified.isHittable)
     let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.5))
     let short = app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: 0.5))
     edge.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.3)
     XCTAssertTrue(app.staticTexts["Card depth 3"].exists)
 
     // Release at the leading edge. UIKit puts the first menu row over the button's centre.
-    back.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.9)
+    identified.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).press(forDuration: 0.9)
     let choice = app.buttons["Library"]
     XCTAssertTrue(choice.isHittable)
     choice.tap()
@@ -41,6 +44,12 @@ final class Observe: XCTestCase {
     XCTAssertEqual(open.frame.minY, scrolled, accuracy: 1)
     app.buttons["Other deck"].tap()
     XCTAssertTrue(app.staticTexts["/deck/73 depth 2"].exists)
+    app.buttons["Open card"].tap()
+    XCTAssertTrue(identified.isHittable)
+    let far = app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5))
+    edge.press(forDuration: 0.05, thenDragTo: far)
+    XCTAssertTrue(app.staticTexts["/deck/73 depth 2"].exists)
+    XCTAssertFalse(identified.exists)
     back.tap()
     expectLibrary()
   }

@@ -9,7 +9,7 @@ fn the_last_bookmark_releases_its_table() {
         index: 1,
         generation: 0,
     };
-    marks.keep(&arena, node, FragmentId(0), 1);
+    marks.keep(&arena, node, FragmentId(0), 1, None);
     assert!(marks.get(&node).is_some());
     marks.remove(&arena, &node);
     assert!(marks.0.is_none());

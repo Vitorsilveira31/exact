@@ -597,8 +597,14 @@ extension ExactMacAppDelegate {
     press("end")
     waitForOffset("rows", 2468)
     expect("item-65", "Row 65")
+    // Keep the previous reveal's report in this turn until after the next request.
+    inbox.revealPosition(NSPoint(x: 0, y: 2428))
+    precondition(host.scrollReports.pending[inbox.nodeId]?.offset == 2428)
     press("center")
+    host.flushMacScrollReports()
     waitForOffset("rows", 1248)
+    expect("item-33", "Row 33")
+    expect("reading", "row:0:1248:r31:8")
     press("visible")
     press("missing")
     press("reveal")
@@ -633,9 +639,15 @@ extension ExactMacAppDelegate {
             isARepeat: true, keyCode: key == "j" ? 38 : 40)!)
       }
     }
+    // Put row 50 at the lower padding edge. Each key must advance a full row.
+    inbox.revealPosition(NSPoint(x: 0, y: 1868))
+    precondition(host.scrollReports.pending[inbox.nodeId]?.offset == 1868)
     repeatKey("j", 10)
+    host.flushMacScrollReports()
     expect("selection", "60")
     waitForOffset("rows", 2268)
+    expect("item-60", "Row 60")
+    expect("reading", "row:0:2268:r56:28")
     repeatKey("k", 7)
     expect("selection", "53")
     waitForOffset("rows", 2108)
@@ -647,10 +659,20 @@ extension ExactMacAppDelegate {
     expect("older", "30")
     waitForOffset("rows", 623)
     expect("landing", "row:0:623:r-15:23")
+    func starts() -> Substring { host.snapshot!.text(find("status")!).prefix { $0 != ":" } }
+    let before = starts()
     move("rows", 0)
     waitForOffset("rows", 0)
+    let asked = Date().addingTimeInterval(10)
+    while starts() == before {
+      if Date() > asked { fatalError("the list asked for no rows at its start") }
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
     press("prepend")
     expect("older", "45")
+    // The list has asked for rows at its start, so the reader's row stays in place there too.
+    waitForOffset("rows", 600)
+    move("rows", 0)
     waitForOffset("rows", 0)
     expect("item--45", "Row -45")
     press("pad")
@@ -688,6 +710,121 @@ extension ExactMacAppDelegate {
     snap("pages", 180, 200)
     snap("other-pages", 200, 190)
     snap("pages", 300, 200)
+    // AppKit tracks a trackpad itself and moves the clip. The test does the same along `path`.
+    // After a stall the clip is where it would be without one. Returns false if it was too long.
+    func swipe(_ name: String, _ path: [CGFloat], every pause: Double = 0.016, rest: Double = 0)
+      -> Bool
+    {
+      let view = host.views[find(name)!] as! SceneScrollView
+      let start = view.contentView.scrollRange.minX + view.mainAxis().offset
+      func post(_ name: Notification.Name) {
+        NotificationCenter.default.post(name: name, object: view)
+      }
+      post(NSScrollView.willStartLiveScrollNotification)
+      let began = Date()
+      var (time, step, steady) = (began, 0, true)
+      while step < path.count {
+        RunLoop.main.run(until: time.addingTimeInterval(pause))
+        steady = steady && Date().timeIntervalSince(time) < 0.15
+        time = Date()
+        step = max(1, Int((time.timeIntervalSince(began) / pause).rounded()))
+        view.contentView.scroll(to: CGPoint(x: start + path[min(step, path.count) - 1], y: 0))
+        post(NSScrollView.didLiveScrollNotification)
+      }
+      RunLoop.main.run(until: Date().addingTimeInterval(rest))
+      post(NSScrollView.didEndLiveScrollNotification)
+      return steady
+    }
+    // The clip moves 40 points in 64 milliseconds and coasts after the fingers lift.
+    let quick: [CGFloat] = [
+      10, 20, 30, 40, 48, 54, 59, 63, 66, 68, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82,
+      83,
+    ]
+    // Replay samples at fixed times so a busy run loop cannot hide a reversal.
+    let days = host.views[find("days")!] as! SceneScrollView
+    let deckClip = days.contentView
+    func settle(
+      _ from: CGFloat, _ path: [CGFloat], rest: Double = 0, event: NSEvent.EventType = .scrollWheel
+    ) -> CGFloat {
+      deckClip.scrollToPosition(CGPoint(x: from, y: 0))
+      precondition(deckClip.scrollPosition.x == from)
+      var time = 1.0
+      var swipe = MacSnapSwipe(days, event: event, at: time)
+      for x in path {
+        time += 0.04
+        deckClip.scrollToPosition(CGPoint(x: x, y: 0))
+        swipe.move(to: deckClip.boundedScrollPosition, at: time)
+      }
+      let snapshot = host.snapshot!
+      let port = snapshotSnapPortRow(snapshot, days.nodeId)!
+      let release = swipe.release(port, at: time + rest)
+      return snapshot.snapAreas.target(
+        days.nodeId, port, deckClip.scrollPosition,
+        range: CGRect(origin: .zero, size: deckClip.scrollRange.size), visible: days.bounds,
+        dragOrigin: release.origin, flick: release.side
+      ).x
+    }
+    precondition(settle(0, [350, 320, 316, 312, 308, 304]) == 152)
+    precondition(settle(304, [-46, -16, -12, -8, -4, 0]) == 152)
+    precondition(settle(-10, [304]) == 152)
+    precondition(settle(314, [0]) == 152)
+    precondition(settle(0, [304]) == 152)
+    precondition(settle(0, [280, 286, 292, 298, 302, 304], rest: 0.21) == 152)
+    for event in [NSEvent.EventType.leftMouseDown, .leftMouseDragged] {
+      precondition(settle(0, [304], event: event) == 304)
+    }
+    deckClip.scrollToPosition(CGPoint(x: 340, y: 0))
+    let glide = MacLineWheel(days)
+    days.lineWheel = glide
+    precondition(glide.aim(at: CGPoint(x: 304, y: 0), now: 1) == 0)
+    _ = glide.aim(at: CGPoint(x: 152, y: 0), now: 1)
+    glide.advance(to: 1 + 1.0 / 60)
+    precondition((296..<304).contains(deckClip.scrollPosition.x))
+    glide.advance(to: .infinity)
+    precondition(deckClip.scrollPosition.x == 152)
+    deckClip.scrollToPosition(.zero)
+    // Momentum reaches the far edge. Each swipe must settle on the next card.
+    let across = quick.map { $0 * 4 }
+    for (direction, stop) in [(1, 152), (1, 304), (-1, 152), (-1, 0)] {
+      _ = swipe("days", across.map { $0 * CGFloat(direction) })
+      waitForOffset("days", Double(stop))
+    }
+    snap("days", 304, 304)
+    let paged = host.views[find("pages")!] as! SceneScrollView
+    let glides =
+      window.occlusionState.contains(.visible)
+      && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      && UserDefaults.standard.object(forKey: "NSScrollAnimationEnabled") as? Bool != false
+    // A short quick swipe turns to the next page.
+    func turn(_ path: [CGFloat], from start: Double, to stop: Double) {
+      for _ in 0..<20 {
+        move("pages", start)
+        waitForOffset("pages", start)
+        guard swipe("pages", path) else { continue }
+        // The page glides there where a turn of a mouse wheel would.
+        if (paged.lineWheel != nil) != glides { fatalError("a swipe glides: \(!glides)") }
+        waitForOffset("pages", stop)
+        return
+      }
+      fatalError("the machine stalled in every swipe")
+    }
+    turn(quick, from: 200, to: 400)
+    turn(quick.map { -$0 }, from: 400, to: 200)
+    // A slow swipe returns. So does a quick one when the fingers rest before they lift.
+    _ = swipe("pages", (1...10).map { CGFloat($0) * 4 }, every: 0.04)
+    waitForOffset("pages", 200)
+    for path in [Array(quick.prefix(4)), quick] {
+      _ = swipe("pages", path, rest: 0.28)
+      waitForOffset("pages", 200)
+    }
+    snap("pager", 380, 400)
+    func reports() -> String { host.snapshot!.text(find("pager-reports")!) }
+    let settled = Date().addingTimeInterval(10)
+    while !reports().hasPrefix("400:"), Date() < settled {
+      RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    let ends = reports().dropFirst(4)
     // The second 200-point page becomes wider than the visible part of its strip.
     let pages = host.views[find("pages")!] as! SceneScrollView
     pages.contentInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 28)
@@ -741,8 +878,17 @@ extension ExactMacAppDelegate {
     checkEdge(1)
     snap("chapters", 150, 125)
     snap("chapters", 125 + pixel, 125)
+    // The last card cannot align until there is more content after it.
+    snap("last-card", 340, 350)
     press("advance")
     expect("stage", "1")
+    waitForOffset("last-card", 400)
+    // The pager keeps its page as its pages widen.
+    waitForOffset("pager", 520)
+    // The app hears of the new offset. The reader has not scrolled, so nothing ends.
+    expect("pager-reports", "520:\(ends)")
+    RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+    expect("pager-reports", "520:\(ends)")
     let paint: ExactScenePaint? = host.snapshot?.row(rail.nodeId, .paint)
     let bare = stripPixel(rail)
     guard paint == nil, rail.layer?.mask == nil,
@@ -763,12 +909,19 @@ extension ExactMacAppDelegate {
     snap("other-pages", 220, 205)
     press("advance")
     expect("stage", "3")
+    // A half-point shift before the page must not lose it on the next resize.
+    waitForOffset("pager", 560)
     snap("chapters", 132, 132)
     snap("chapters", 131, 123)
     snap("pages", 420, 420)
     snap("pages", 550, 600)
     snap("other-pages", 230, 230)
     snap("other-pages", 490, 370)
+    press("advance")
+    expect("stage", "4")
+    waitForOffset("pager", 520)
+    // The app writes scrollLeft as the last card moves.
+    waitForOffset("last-card", 100)
     precondition(mask.path === path, "scrolling rebuilt the strip mask")
     strip.automaticallyAdjustsContentInsets = false
     strip.contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: 0, right: 84)

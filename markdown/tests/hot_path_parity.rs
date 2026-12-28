@@ -239,6 +239,28 @@ fn escaped_atom_labels_use_space_proportional_to_the_line() {
 }
 
 #[test]
+fn striking_a_list_allocates_in_proportion_to_its_length() {
+    let allocated = |n| {
+        let source = "- [x] ~**Gate** `52` cm\n".repeat(n);
+        let all = Range::new(0, source.len() as u32);
+        let (edit, _, bytes, _) = allocations::measure(|| {
+            exact_markdown::edit(&source, all, exact_markdown::Command::Strike)
+        });
+        assert_eq!(
+            edit.apply(&source),
+            "- [x] ~~\\~**Gate** `52` cm~~\n".repeat(n)
+        );
+        bytes
+    };
+    let small = allocated(64);
+    let large = allocated(256);
+    assert!(
+        large <= 5 * small,
+        "{small} to {large} bytes for four times the list"
+    );
+}
+
+#[test]
 fn spoken_allocates_only_the_result_and_reads_atom_names() {
     let atoms = Atoms::parse(
         r#"[{"name":"mention","prefix":"@"}]"#,

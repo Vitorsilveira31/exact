@@ -438,6 +438,9 @@ extension FrameObserver {
       window.frame.size = CGSize(width: width, height: height)
       window.layoutIfNeeded()
     }
+    if let left = step["extra-left"].flatMap(Double.init), let scroll {
+      captureController(scroll)?.additionalSafeAreaInsets.left = left
+    }
     if let y = step["sheet-offset"].flatMap(Double.init),
       let sheet = h.modals.navigation.values.first,
       let port = sheet.topViewController?.contentScrollView(for: .top)
@@ -467,6 +470,13 @@ extension FrameObserver {
       // UIKit decides whether to use the bottom toolbar when search attaches.
       item.preferredSearchBarPlacement = .stacked
       if #available(iOS 26.0, *) { item.searchBarPlacementAllowsToolbarIntegration = false }
+    }
+    if let index = step["search-scope"].flatMap(Int.init),
+      let bar = h.navigation.values.first?.topViewController?.navigationItem.searchController?
+        .searchBar
+    {
+      bar.selectedScopeButtonIndex = index
+      bar.delegate?.searchBar?(bar, selectedScopeButtonIndexDidChange: index)
     }
     if let change = step["toolbar-search"], let window = h.window,
       let search = h.navigation.values.first?.topViewController?.navigationItem.searchController
@@ -611,6 +621,14 @@ extension FrameObserver {
       })?.topViewController
     {
       reading.merge(verticalBar(page, opening: walk.isEmpty)) { _, new in new }
+      reading["verticalRTL"] = page.view.effectiveUserInterfaceLayoutDirection == .rightToLeft
+      if let row = h.views.first(where: { h.testIdentifier($0.key) == "vertical-bar-first" })?.value
+      {
+        reading["verticalRow"] = rect(row.convert(row.bounds, to: window))
+      }
+      if let bar = page.tabBarController?.tabBar, bar.window === window, !bar.isHidden {
+        reading["tabBarFrame"] = rect(bar.convert(bar.bounds, to: window))
+      }
     }
     if steps.first?["check-toolbar"] != nil,
       let nav = h.navigation.values.first(where: {
@@ -618,6 +636,8 @@ extension FrameObserver {
       })
     {
       reading["toolbarHidden"] = nav.isToolbarHidden
+      let stack = nav.view.convert(nav.view.bounds, to: window)
+      reading["belowStack"] = window.safeAreaLayoutGuide.layoutFrame.maxY - stack.maxY
       reading["tools"] = nav.topViewController?.toolbarItems?.map { $0.title ?? "" }
       reading["toolsEnabled"] = nav.topViewController?.toolbarItems?.map(\.isEnabled)
     }
@@ -635,6 +655,7 @@ extension FrameObserver {
       reading["windowSize"] = [window.bounds.width, window.bounds.height]
       reading["searchMark"] = field.markedTextRange.flatMap { field.text(in: $0) } ?? ""
       reading["searchText"] = field.text
+      reading["searchActive"] = search.isActive
       if #available(iOS 17.0, *) {
         reading["toolFrames"] = nav.topViewController?.toolbarItems?.map {
           rect($0.frame(in: window) ?? .zero)

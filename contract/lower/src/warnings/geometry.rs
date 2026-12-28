@@ -1,27 +1,39 @@
-//! `lower-geometry-id`: a `frame`, `rangeFrame`, `measure` or `scrollMetrics` whose
-//! literal id no element in the view has. The read answers `unavailable` or `none`,
-//! which looks the same as a read before the first layout, so the mistake
+//! `lower-geometry-id`: a `frame`, `rangeFrame`, `measure`, `scrollMetrics` or `langOf` whose
+//! literal id no element in the view has. The read answers `unavailable`, `none` or the
+//! page's language, which looks the same as a read before the first layout, so the mistake
 //! shows only as a debugging session (`frame("root")` against
 //! `testId="root"`).
 //!
+//! `lower-command-id`: a command such as `scrollIntoView` or `focus` whose literal id no
+//! element has. It does nothing; the Linux and Windows hosts look for a `testId` as well.
+//! With `then=` its action still runs, with the outcome of a missing element.
+//!
 //! A miswiring the compiler can see is a warning (@ref LLP 1116.010 D5), and
-//! only what is certain is named: the reads are the expanded root's actions,
+//! only what is certain is named: the reads and commands are the expanded root's actions,
 //! a child's among them, and the ids are every `id` the expanded view writes,
-//! a child's among them. A computed `id` anywhere, or a use left unexpanded,
-//! may name any element, so with one there is no warning; a computed argument
-//! (a prop the caller fills included) is not checked.
+//! a child's among them. A computed `id` may be any name that has the literal text
+//! around it, as `panel-${name}` of a tab panel, and a use left unexpanded may hold
+//! any name; a computed argument (a prop the caller fills included) is not checked.
 
 use super::literal;
 use crate::theme::scan::stmts;
 use crate::LowerError;
-use contract_syntax::{Expr, Node, Span};
+use contract_syntax::{inline::any_command, Expr, Node, TemplatePart};
 use contract_types::Checked;
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 
 /// The geometry reads that take an element's `id` as their first argument.
-const READS: [&str; 4] = ["frame", "rangeFrame", "measure", "scrollMetrics"];
+const READS: [&str; 5] = ["frame", "rangeFrame", "measure", "scrollMetrics", "langOf"];
 
-/// Each geometry read whose literal id no element of the view has.
+/// The commands that take an element's `id` as their first argument.
+const COMMANDS: &str =
+    "blur captureScreenshot clearStorageData close fastSeek focus hidePopover load navigate \
+    openDevTools openFind reload requestFullscreen requestPictureInPicture flashScrollIndicators scrollBy scrollIntoView \
+    selectText setRangeText setSelectionRange showModal showPicker showPopover stopLoading \
+    togglePopover traverseHistory";
+
+/// Each geometry read or command whose literal id no element of the view has.
 pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let root = &checked.expanded.root;
     // A `fn` or an action of the same name is the author's, not the read.
@@ -29,83 +41,120 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         checked.file.fns.iter().any(|f| f.name == name)
             || root.actions.iter().any(|a| a.name == name)
     };
-    let mut reads: Vec<(&str, String, Span)> = Vec::new();
-    let mut seen = BTreeSet::new();
+    let uses = RefCell::new(Vec::new());
+    let note = |name: &str, args: &[Expr]| {
+        if let Some(Expr::Str(id, at)) = args.first() {
+            let then = |a: &Expr| matches!(a, Expr::NamedArg(name, ..) if name == "then");
+            let answered = args.iter().any(then);
+            uses.borrow_mut()
+                .push((name.to_owned(), id.clone(), *at, answered));
+        }
+        false
+    };
     for action in &root.actions {
         stmts(&action.body, &mut |e| {
             e.walk().for_each(|e| {
                 if let Expr::Call(name, args, _) = e {
-                    if let (Some(read), Some(Expr::Str(id, at))) =
-                        (READS.iter().find(|r| *r == name), args.first())
-                    {
-                        // A child used twice is inlined twice: one warning for its source.
-                        if !own(read) && seen.insert((at.source_id, at.line, at.col, id.clone())) {
-                            reads.push((read, id.clone(), *at));
-                        }
-                    }
+                    let _ = READS.contains(&name.as_str()) && note(name, args);
                 }
             })
         });
+        any_command(&action.body, &|name, args| {
+            COMMANDS.split_whitespace().any(|c| c == name) && note(name, args)
+        });
     }
-    if reads.is_empty() {
+    let uses = uses.into_inner();
+    if uses.is_empty() {
         return;
     }
-    let Some(view) = Ids::of(&root.view) else {
-        return;
-    };
-    for (read, id, at) in reads {
-        if view.ids.contains(&id) {
+    let view = Ids::of(&root.view);
+    let mut seen = BTreeSet::new();
+    for (name, id, at, answered) in uses {
+        // A child used twice is inlined twice: one warning for its source.
+        let source = (at.source_id, at.line, at.col, id.clone());
+        if view.has(&id) || own(&name) || !seen.insert(source) {
             continue;
         }
+        let (rule, so) = if name == "langOf" {
+            (
+                "lower-geometry-id",
+                "the read answers the page's language on every host",
+            )
+        } else if READS.contains(&name.as_str()) {
+            ("lower-geometry-id", "the read answers `unavailable` on every host (`none` from `scrollMetrics`), as it does before the first layout")
+        } else if answered && name == "setSelectionRange" {
+            (
+                "lower-command-id",
+                "nothing is selected and `then=` runs its action with `\"unavailable\"`",
+            )
+        } else if answered && name == "scrollIntoView" {
+            (
+                "lower-command-id",
+                "nothing scrolls and `then=` runs its action with `\"removed\"`",
+            )
+        } else {
+            (
+                "lower-command-id",
+                "the command does nothing, except that Linux and Windows accept a `testId` too",
+            )
+        };
         let repair = if view.test_ids.contains(&id) {
-            format!("`testId=\"{id}\"` names an element for tests and the agent, not for a geometry read: give that element `id=\"{id}\"` as well")
+            format!("`testId=\"{id}\"` names an element for tests and the agent: give that element `id=\"{id}\"` as well")
         } else if let Some(near) =
             contract_syntax::suggestion(&id, view.ids.iter().map(String::as_str))
         {
-            format!("did you mean `{read}(\"{near}\")`? Otherwise give the element to read `id=\"{id}\"`")
+            format!("did you mean `{name}(\"{near}\")`? Otherwise give the element `id=\"{id}\"`")
         } else {
-            format!("give the element to read `id=\"{id}\"`")
+            format!("give the element `id=\"{id}\"`")
         };
         out.push(LowerError {
-            id: "lower-geometry-id",
+            id: rule,
             message: format!(
-                "`{read}(\"{id}\")` names no element: nothing in the view has `id=\"{id}\"`, so the read answers {}, as it does before the first layout; {repair}",
-                if read == "scrollMetrics" { "`none`" } else { "`unavailable` on every host" }
+                "`{name}(\"{id}\")` names no element: nothing in the view has `id=\"{id}\"`, so {so}; {repair}"
             ),
             span: at,
         });
     }
 }
 
-/// The literal ids and test ids of a view.
+/// The ids and literal test ids of a view.
+#[derive(Default)]
 struct Ids {
     ids: BTreeSet<String>,
+    /// The text before and after the computed part of an id.
+    computed: Vec<(String, String)>,
     test_ids: BTreeSet<String>,
 }
 
 impl Ids {
-    /// `None` when an element's id is one the compiler cannot read.
-    fn of(view: &[Node]) -> Option<Ids> {
-        let mut found = Ids {
-            ids: BTreeSet::new(),
-            test_ids: BTreeSet::new(),
-        };
-        let mut stack: Vec<&Node> = view.iter().collect();
-        while let Some(node) = stack.pop() {
-            match node {
-                Node::Element { attrs, .. } => {
-                    if attrs.iter().any(|a| a.name == "id") {
-                        found.ids.insert(literal(attrs, "id")?.to_string());
-                    }
-                    if let Some(test_id) = literal(attrs, "testId") {
-                        found.test_ids.insert(test_id.to_string());
-                    }
-                }
-                Node::Use { .. } => return None,
-                _ => {}
+    fn of(view: &[Node]) -> Ids {
+        let mut found = Ids::default();
+        for node in Node::walk(view) {
+            (found.computed).extend(matches!(node, Node::Use { .. }).then(Default::default));
+            let Node::Element { attrs, .. } = node else {
+                continue;
+            };
+            (found.test_ids).extend(literal(attrs, "testId").map(String::from));
+            if let Some(id) = literal(attrs, "id") {
+                found.ids.insert(id.to_string());
+            } else if let Some(id) = attrs.iter().find(|a| a.name == "id") {
+                let text = |part: Option<&TemplatePart>| match part {
+                    Some(TemplatePart::Text(text)) => text.clone(),
+                    _ => String::new(),
+                };
+                found.computed.push(match &id.value {
+                    Expr::Template(parts, _) => (text(parts.first()), text(parts.last())),
+                    _ => Default::default(),
+                });
             }
-            stack.extend(node.children());
         }
-        Some(found)
+        found
+    }
+
+    /// Whether an element has this id, or may have it.
+    fn has(&self, id: &str) -> bool {
+        let may =
+            |(a, b): &(String, String)| id.starts_with(a.as_str()) && id.ends_with(b.as_str());
+        self.ids.contains(id) || self.computed.iter().any(may)
     }
 }

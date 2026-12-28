@@ -16,6 +16,7 @@ const seed = process.argv.find(word => word.startsWith('--seed='))?.slice('--see
 const properties = new Set(['value', 'checked', 'selectedIndex']);
 const plainValues = new Set([
   'f@gates', 'link@leafReplace', 'local@routeWrite', 'routeLocal(slot,key)@routeWrite',
+  'this@resourceGate', 'resources[i]@resourceGate',
   'mutation@deliver', 'resource@deliver', 'row@deliver', 'row@platformGate', 'row@platformReplay',
 ]);
 const failures = [];
@@ -26,6 +27,10 @@ function inspect(source, label, seedHere = false) {
   function visit(node, parent, owner) {
     if (!node || typeof node !== 'object') return;
     if (node.type === 'FunctionDeclaration') owner = node.id?.name ?? '';
+    // Closing a resource gate restores the row or its keyed members to their initial values.
+    if (node.type === 'FunctionExpression') {
+      owner = parent?.type === 'Property' && parent.key.name === 'gate' ? 'resourceGate' : '';
+    }
     if (node.type === 'MemberExpression') {
       const property = node.computed ? node.property.value : node.property.name;
       if (properties.has(property)) {

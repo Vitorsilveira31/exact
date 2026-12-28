@@ -41,7 +41,8 @@ pub enum ActionFault<A, E, T> {
     },
     NonFiniteClock,
     ClockOutOfRange,
-    /// A gated or keyed `after` task needs a finite delay of at most 4294967295 ms (LLP 1172.013 E11).
+    /// A computed delay is not finite or is above 4294967295 ms, or an interval of `every` is
+    /// below 1 ms (LLP 1172.013 E11).
     #[cfg(not(exact_literal_timers))]
     TaskInterval,
     MissingRouter,

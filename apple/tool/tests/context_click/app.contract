@@ -45,6 +45,10 @@ component App:
                   text "Link"
                 link href="/" contextmenu=note("link") contextPopover=`menu-${e.id}` testId="record-link":
                   text "Record link"
+                link href="/" contextmenu=note("link") contextPopover=`menu-${e.id}` testId="nested-link":
+                  row gap=10:
+                    text "Nested" contextmenu=note("nested") testId="nested"
+                    text "Beside" testId="beside"
                 text "Selectable" user-select="text" testId="selectable"
             for i in range(30) key=i:
               text `Row ${i}` contextmenu=note(`row ${i}`) height=44 testId=`row-${i}`

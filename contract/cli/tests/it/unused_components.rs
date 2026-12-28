@@ -61,3 +61,24 @@ component Grid
     let file = contract_syntax::parse(src).unwrap();
     assert!(contract_lower::lint(&file).is_empty());
 }
+
+#[test]
+fn an_unused_component_accepts_tightening_literals_and_bindings() {
+    let src = r#"component App:
+  view:
+    text "Hi"
+
+component Week:
+  props:
+    compact: bool
+  view:
+    column:
+      text "Wednesday" -exact-allows-tightening=true
+      text "Thursday" -exact-allows-tightening=false
+      text "Friday" -exact-allows-tightening=compact
+"#;
+    let file = contract_syntax::parse(src).unwrap();
+    let errors = contract_lower::lint(&file);
+    assert!(errors.is_empty(), "{errors:?}");
+    contract::compile(src).expect("builds");
+}

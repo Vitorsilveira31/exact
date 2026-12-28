@@ -147,7 +147,11 @@ fn compare(
                             failed = false;
                         }
                         if follows {
-                            prev = shown;
+                            // A parallel continuation takes its own reply, which the slot may skip.
+                            prev = match mode {
+                                MutationMode::Parallel => i32::from(n),
+                                _ => shown,
+                            };
                         }
                         value(f64::from(n))
                     } else {
@@ -243,7 +247,12 @@ pub(super) fn campaign(base: u64, sequences: u64, len: usize) {
             if follows {
                 source = source.replace(
                     "  action ask",
-                    "  action finish\n    previous = shown\n  action ask",
+                    match mode {
+                        MutationMode::Parallel => {
+                            "  action finish(reply)\n    previous = reply\n  action ask"
+                        }
+                        _ => "  action finish\n    previous = shown\n  action ask",
+                    },
                 );
             }
             for seed in base..base + sequences {

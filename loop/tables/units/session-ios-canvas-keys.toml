@@ -1,0 +1,17 @@
+check = "cargo test -p exact-session-ios --test resident_canvas -- --ignored --nocapture --exact keys::a_focused_canvas_or_box_hears_each_key queries::one_crate_draws_what_it_answers"
+
+builds = "Builds selected Canvas archives and links release and development simulator products from three staged apps."
+
+exclusive = ["build-directory", "simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+
+package = "exact-session-ios"
+
+paths = ["apple/tool/simulator-pin.json", "apple/canvas", "apple/keyboard", "apple/queries", "apple/swift/ApplierApply.swift", "apple/swift/ApplierMount.swift", "apple/swift/ApplierTake.swift", "apple/swift/FieldCommands.swift", "apple/swift/FieldFocus.swift", "apple/swift/Style.swift", "apple/swift/TakeFocus.swift", "apple/tool/tests/canvas", "apple/tool/tests/dialog_access/Observe.xcodeproj", "apple/tool/tests/navigation_forms/observer.rs"]
+
+requires = ["xcrun --find simctl", "xcrun --sdk iphonesimulator --show-sdk-path"]
+
+reason = "XCUITest types on a focused canvas and box with both keyboards of a simulator, holds Backspace, and checks that a field beside the canvas works as before. It also refuses the focus to a hidden box, keeps the page above the keyboard without a field, and types in the development host. In an app whose Rust crate draws and answers, it presses a button and reads the answer in a text and in the pixels of the drawing."

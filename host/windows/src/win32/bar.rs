@@ -101,6 +101,8 @@ pub(super) struct Bar {
     /// The commands that the open menu shows. Its answer arrives after it closes.
     offered: RefCell<Vec<Command>>,
     open: Cell<bool>,
+    /// The bar that the window gets back when it no longer fills its monitor.
+    away: Cell<Option<HMENU>>,
 }
 
 impl Bar {
@@ -111,6 +113,7 @@ impl Bar {
             commands: Default::default(),
             offered: Default::default(),
             open: Cell::new(false),
+            away: Cell::new(None),
         };
         bar.build().ok_or_else(|| error("Opening the menu bar"))?;
         Ok(bar)
@@ -119,7 +122,8 @@ impl Bar {
     /// Replace the bar by one with the menus of now. Without a menu there is none.
     unsafe fn build(&self) -> Option<()> {
         let titles = &self.menus.borrow().titles;
-        let old = GetMenu(self.hwnd);
+        let away = self.away.get();
+        let old = away.unwrap_or_else(|| GetMenu(self.hwnd));
         let mut bar = null_mut();
         if !titles.is_empty() {
             let mut taken = String::new();
@@ -129,10 +133,29 @@ impl Bar {
                 menu::append(bar, CreatePopupMenu() as usize, &text, MF_POPUP)?;
             }
         }
-        let set = SetMenu(self.hwnd, bar) != 0;
+        let set = away.is_some() || SetMenu(self.hwnd, bar) != 0;
+        if away.is_some() {
+            self.away.set(Some(bar));
+        }
         // The window destroys the bar that it still has when it closes.
         DestroyMenu(if set { old } else { bar });
         set.then_some(())
+    }
+
+    /// Take the bar off a window that fills its monitor, or give it back.
+    pub(super) unsafe fn put_away(&self, away: bool) {
+        match self.away.get() {
+            None if away => {
+                EndMenu();
+                self.away.set(Some(GetMenu(self.hwnd)));
+                SetMenu(self.hwnd, null_mut());
+            }
+            Some(bar) if !away => {
+                self.away.set(None);
+                SetMenu(self.hwnd, bar);
+            }
+            _ => (),
+        }
     }
 
     /// Take the engine's commands, unless a menu is open. It ends with another call.

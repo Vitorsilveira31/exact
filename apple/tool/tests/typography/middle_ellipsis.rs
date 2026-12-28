@@ -20,12 +20,16 @@ fn a_label_keeps_both_ends_of_a_long_file_name() {
         read("swift/TextMeasureTypography.swift"),
         [
             "swift/Typography.swift",
-            "swift/TextBox.swift",
+            "fonts/NormalBox.swift",
+            "fonts/NormalLine.swift",
+            "fonts/InlinePill.swift",
+            "fonts/PillShape.swift",
             "swift/TextSelectionLayout.swift",
             "fonts/LineHeight.swift",
         ]
         .map(read)
         .join("\n"),
+        read("swift/TextBox.swift"),
         read("swift/TextStyle.swift"),
         [&harness, include_str!("NaturalLines.swift")].concat(),
         ["import UIKit\n", include_str!("MiddleEllipsis.swift")].concat(),
@@ -50,4 +54,12 @@ fn a_label_keeps_both_ends_of_a_long_file_name() {
         .expect_err("a label that cuts the end")
         .to_string();
     assert!(failure.contains("FAIL: the ending"), "{failure}");
+    let shifted = &sources[2];
+    let centred = shifted.replace("content.origin.x +=", "_ =");
+    assert_ne!(centred, *shifted);
+    fs::write(&paths[2], centred).unwrap();
+    let failure = run(&["TYPOGRAPHY", "MIDDLE_ELLIPSIS"])
+        .expect_err("a shortened line left centred")
+        .to_string();
+    assert!(failure.contains("FAIL: cut line"), "{failure}");
 }

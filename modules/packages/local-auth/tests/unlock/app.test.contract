@@ -1,0 +1,18 @@
+test "The owner sees the phrase":
+  answer call "authenticate" with {"status":"authenticated","method":"passcode"}
+  tap "unlock"
+  expect text "status" == "authenticated"
+  expect text "method" == "passcode"
+  expect text "phrase" == "correct horse battery staple"
+
+test "Cancelling is an answer that shows nothing":
+  answer call "authenticate" with {"status":"cancelled","method":null}
+  tap "unlock"
+  expect text "status" == "cancelled"
+  expect tree missing "phrase"
+
+test "A device without a passcode cannot ask":
+  answer call "canAuthenticate" with {"available":false,"biometry":"none"}
+  tap "read"
+  expect text "available" == "no"
+  expect text "biometry" == "none"

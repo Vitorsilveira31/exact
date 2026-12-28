@@ -101,6 +101,9 @@ fn emit_record_fields(
                 asm.load_local(local);
                 asm.field(field_operand(i, field, base_span)?);
             }
+            (None, None) if contract_types::defaults_to_empty(shape, field) => {
+                asm.str(l.b.str(""));
+            }
             (None, None) => {
                 return err(
                     "lower-record-field",

@@ -10,14 +10,19 @@ mod local;
 mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
-pub use native::{native_product, native_product_with_map, stateless_product};
+pub use native::{
+    native_product, native_product_with_map, stateless_product, stateless_product_keeping_secrets,
+};
 mod snapshot;
 mod web;
 pub use admit::{admit_bundle_with_origins, BundleSource, ExportClause};
 pub use collected::check_collected;
 pub use define::{define_args, PublicEnv};
 use exact_js_admit::secrets;
-pub use exact_js_admit::{app_grant_export, check_app_grants, GrantedCapabilities};
+/// The names the account door keeps, which `exact:secrets` cannot take, and the refusal of a
+/// presence policy on a host that applies none.
+pub use exact_js_admit::secrets::{unapplied_policy, Reservations};
+pub use exact_js_admit::{app_grant_export, check_app_grants, GrantExport, GrantedCapabilities};
 pub use local::bundle_local_esm;
 pub use snapshot::watch_hoisted_inputs;
 pub use web::{account_esm, bundle_app_sources, AppBundleCache};
@@ -233,6 +238,26 @@ impl BuildError {
     pub fn code(&self) -> &'static str {
         self.code
     }
+
+    /// One refusal with every reason. The first supplies the code and the place.
+    fn joined(reasons: impl IntoIterator<Item = Self>) -> Option<Self> {
+        let mut reasons = reasons.into_iter();
+        let mut first = reasons.next()?;
+        for reason in reasons {
+            first.message += &format!("\n[{}] {}", reason.code, reason.message);
+        }
+        Some(first)
+    }
+
+    fn missing_tool(&self) -> bool {
+        self.code.starts_with("toolchain.") || self.code == "contract-ts-tools-missing"
+    }
+}
+
+impl From<BuildError> for String {
+    fn from(error: BuildError) -> Self {
+        error.message
+    }
 }
 
 impl From<std::io::Error> for BuildError {
@@ -311,11 +336,15 @@ pub fn app_bytecode(
         mode,
         &PublicEnv::default(),
         native::Publication::Shared,
+        None,
     )
     .map(|(bytes, _)| bytes)
+    .map_err(String::from)
 }
 
-/// Return the manifest alongside the bytecode for hosts that check its exports.
+/// Return the manifest alongside the bytecode for hosts that check its exports. With
+/// `kept`, the bytecode carries the `secret.keep` lines no reserved name takes, for a host
+/// with a secret store.
 fn app_bytecode_with_env(
     app: &Path,
     contract_dts: &str,
@@ -323,8 +352,9 @@ fn app_bytecode_with_env(
     mode: BuildMode,
     env: &PublicEnv,
     publication: native::Publication,
-) -> Result<(Vec<u8>, String), String> {
-    let app = app.canonicalize().map_err(|e| e.to_string())?;
+    kept: Option<&secrets::Reservations>,
+) -> Result<(Vec<u8>, String), BuildError> {
+    let app = app.canonicalize()?;
     let request = BuildRequest {
         app_dir: &app,
         entry_file: "app.ts",
@@ -334,9 +364,18 @@ fn app_bytecode_with_env(
         grants: Default::default(),
         mode,
     };
-    native::product(&request, env, publication, None)
+    native::product(&request, env, publication, None, kept)
         .map(|(_, manifest, bytes)| (bytes, manifest))
-        .map_err(|e| format!("app.ts [{}]: {e}", e.code()))
+        .map_err(|mut e| {
+            e.message = format!("app.ts [{}]: {}", e.code, e.message);
+            // The bundler's map gives a path in the app and a UTF-16 column. The admission has
+            // already changed both for a file of `typescript.sources`.
+            if let Some(at) = e.location.as_mut().filter(|at| at.file.is_relative()) {
+                at.file = app.join(&at.file);
+                check::column_in_bytes(at);
+            }
+            e
+        })
 }
 
 /// Opt in to one application-level installation per package, searching the
@@ -391,8 +430,26 @@ fn build_staged(
     let stage = snapshot.path().canonicalize()?;
     let entry = snapshot::input(&stage, req.entry_file)?;
     let original = fs::read_to_string(&entry)?;
+    let mut refused_grants = None;
     let (mut source, grants) = exact_js_admit::entry_source(&entry, &original, req.grants)
-        .map_err(|message| BuildError::new("contract-ts-grants", message))?;
+        .unwrap_or_else(|error| {
+            let (line, col) = error.position(&original);
+            let message = error.located(req.entry_file, &original);
+            let mut refusal = BuildError::new("contract-ts-grants", message);
+            refusal.location = Some(Location {
+                file: req.app_dir.join(req.entry_file),
+                line,
+                col,
+            });
+            refused_grants = Some(refusal);
+            // The other checks still run, without a grant and without this export.
+            let mut source = original.clone();
+            if source[error.range.clone()].starts_with("export") {
+                let start = error.range.start;
+                source.replace_range(start..start + "export".len(), "      ");
+            }
+            (source, GrantedCapabilities::default())
+        });
     if local::enabled(&stage) {
         source.push_str(local::REEXPORT);
     }
@@ -402,6 +459,30 @@ fn build_staged(
             skip_typecheck: true,
         });
     let mut types = public_env.declarations(&snapshot.work.env_reads, req.contract_dts)?;
+    if snapshot.work.reader {
+        if publication != native::Publication::Actor {
+            return Err(BuildError::new(
+                "contract-ts-admission",
+                "Use `exact:fetch` inside a dataActor source in a standalone Apple development app. For a complete response in a mutation, import `exact:http`.",
+            ));
+        }
+        fs::write(
+            stage.join("__exact_fetch.mjs"),
+            include_str!("exact-fetch.mjs"),
+        )?;
+        fs::write(
+            stage.join("__exact_decoder.mjs"),
+            include_str!("stream-decoder.mjs"),
+        )?;
+    }
+    // The file exports of a page can use its store, which no native bundle holds.
+    if req.entry_file == "app.ts"
+        && WEB_EXPORTS
+            .iter()
+            .any(|name| check::export_offset(&source, name).is_some())
+    {
+        types.to_mut().push_str(include_str!("web-storage.d.ts"));
+    }
     let http = if publication == native::Publication::Actor {
         concat!(
             include_str!("exact-http-types.d.ts"),
@@ -443,29 +524,73 @@ fn build_staged(
                     &snapshot.work,
                 )
             })
-            .transpose()?;
-        bundle(
-            tools, snapshot, req, public_env, grants, checker, output, confined,
-        )
+            .transpose();
+        let (checker, mut reasons) = match checker {
+            Ok(checker) => (checker, vec![]),
+            Err(error) if error.missing_tool() => return Err(error),
+            Err(error) => (None, vec![error]),
+        };
+        let typed = reasons.is_empty();
+        let built = bundle(
+            tools, snapshot, req, public_env, grants, checker, typed, output, confined,
+        );
+        match built {
+            Ok(built) if typed => return Ok(built),
+            Ok(built) => reasons.extend(built.bundle_mjs.native_error),
+            Err(error) if typed || error.code != "contract-ts-bundle" => reasons.push(error),
+            Err(error) => reasons.extend(unnamed(error, &reasons[0].message)),
+        }
+        Err(BuildError::joined(reasons).expect("a refusal"))
     };
     // A browser export may need a DOM, so it only replaces a default that
     // cannot be bundled.
-    let mut built = attempt(None).or_else(|default| {
+    let built = attempt(None).or_else(|default| {
         if !confined || default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir()
         {
             return Err(default);
         }
         attempt(Some("browser")).map_err(|_| default)
-    })?;
+    });
+    if refused_grants.is_some() {
+        let reasons = refused_grants.into_iter().chain(built.err());
+        return Err(BuildError::joined(reasons).expect("a refusal"));
+    }
+    let mut built = built?;
     if built.fetch.is_some() || built.secrets.is_some() {
         if let Some(export) = exact_js_admit::check_app_grants(&original)
             .map_err(|e| BuildError::new("contract-ts-grants", e.message))?
         {
-            built.fetch = built.fetch.map(|_| export.fetch);
+            if let Some(fetch) = &mut built.fetch {
+                *fetch = filter_native_fetch_grants(export.fetch);
+                // These lines select the host's file sender, so only an app that names it carries them.
+                if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyFrom") {
+                    fetch.extend(export.files);
+                }
+                // These tell a host that writes no reply to a file to refuse the app.
+                if !fetch.is_empty() && built.bundle_mjs.contains("exactBodyTo") {
+                    fetch.extend(export.write_files);
+                }
+            }
             built.secrets = built.secrets.map(|_| export.secrets);
         }
     }
     Ok(built)
+}
+
+/// Drop web-only `net.fetch self` lines when collecting native `exact:http` grants.
+/// Native hosts have no document origin; if `self` was the only line, `fetch` becomes
+/// empty and `native.rs` refuses with the missing `net.fetch` error.
+fn filter_native_fetch_grants(lines: Vec<String>) -> Vec<String> {
+    lines
+        .into_iter()
+        .filter(|line| {
+            let mut tokens = line.split_whitespace();
+            !matches!(
+                (tokens.next(), tokens.next(), tokens.next()),
+                (Some("net.fetch"), Some("self"), None)
+            )
+        })
+        .collect()
 }
 
 pub fn build_with_default_tools(req: &BuildRequest<'_>) -> Result<BuiltBundle, BuildError> {
@@ -624,6 +749,12 @@ fn checked_metafile(stage: &Path) -> Result<Metafile, BuildError> {
     Ok(meta)
 }
 
+/// The exports of `app.ts` that a browser page calls for its files. No other host does, so a
+/// native bundle leaves them out unless Contract declares them.
+const WEB_EXPORTS: [&str; 3] = ["pickFiles", "saveFile", "shareFiles"];
+
+const NATIVE_ENTRY: &str = "__exact_entry.mjs";
+
 /// The virtual capability whose import stays in the bundle for ibex to bind.
 pub const HTTP_CAPABILITY: &str = "exact:http";
 
@@ -631,13 +762,14 @@ fn run_bundler(
     tools: &Tools,
     snapshot: &snapshot::Snapshot,
     req: &BuildRequest<'_>,
+    entry: &str,
     public_env: &PublicEnv,
     output: &ToolOutput<'_>,
 ) -> Result<(Metafile, Output), BuildError> {
     let stage = snapshot.path();
     let out = output(
         Command::new(&tools.bundler)
-            .arg(format!("./{}", req.entry_file))
+            .arg(format!("./{entry}"))
             .args([
                 "--bundle",
                 "--minify-syntax",
@@ -661,6 +793,17 @@ fn run_bundler(
                     .package_condition
                     .get()
                     .map(|c| format!("--conditions={c}")),
+            )
+            .args(
+                snapshot
+                    .work
+                    .reader
+                    .then_some([
+                        "--alias:exact:fetch=./__exact_fetch.mjs",
+                        "--inject:./__exact_decoder.mjs",
+                    ])
+                    .into_iter()
+                    .flatten(),
             )
             .args(define_args(req.mode, public_env))
             .arg(format!("--target={TARGET_ECMASCRIPT_EDITION}"))
@@ -705,59 +848,126 @@ fn bundle(
     public_env: &PublicEnv,
     grants: GrantedCapabilities,
     checker: Option<ToolDigest>,
+    typed: bool,
     output: &ToolOutput<'_>,
     confined: bool,
 ) -> Result<BuiltBundle, BuildError> {
     let stage = snapshot.path();
-    let (mut meta, mut out) = run_bundler(tools, snapshot, req, public_env, output)?;
+    let run = |entry| run_bundler(tools, snapshot, req, entry, public_env, output);
+    let (mut meta, mut out) = run(req.entry_file)?;
+    // An entry point retains all its exports, so another one names those that stay.
+    let reexport = |names: &[String]| {
+        let names: Vec<_> = names
+            .iter()
+            .map(|name| serde_json::json!(name).to_string())
+            .collect();
+        let names = names.join(",");
+        fs::write(
+            stage.join(NATIVE_ENTRY),
+            format!("export {{ {names} }} from './app.ts'"),
+        )
+    };
+    let mut entry = req.entry_file;
+    let mut kept = out.exports.clone();
+    kept.retain(|name| {
+        req.entry_file != "app.ts"
+            || !WEB_EXPORTS.contains(&name.as_str())
+            || req.expected_sources.contains(name)
+    });
+    if kept.len() < out.exports.len() {
+        entry = NATIVE_ENTRY;
+        reexport(&kept)?;
+        (meta, out) = run(entry)?;
+    }
     let mut local = local::enabled(stage);
     // The checker visits imports inside type-only dependencies too. Only
     // keep the native pump if a binding made it into the executable graph.
     if local && !out.inputs.keys().any(|p| local::binding(p)) {
-        let entry = snapshot::input(stage, req.entry_file)?;
-        let source = fs::read_to_string(&entry)?;
-        let app = source
+        let app = snapshot::input(stage, req.entry_file)?;
+        let source = fs::read_to_string(&app)?;
+        let source = source
             .strip_suffix(local::REEXPORT)
             .ok_or_else(|| bundle_error("missing staged native re-export"))?;
-        fs::write(entry, app)?;
-        (meta, out) = run_bundler(tools, snapshot, req, public_env, output)?;
+        fs::write(app, source)?;
+        if entry == NATIVE_ENTRY {
+            kept.retain(|name| name != local::PUMP);
+            reexport(&kept)?;
+        }
+        (meta, out) = run(entry)?;
         local = false;
     }
+    meta.inputs.remove(NATIVE_ENTRY);
+    out.inputs.remove(NATIVE_ENTRY);
     let mut expected: BTreeSet<_> = req.expected_sources.iter().collect();
     let pump = local::PUMP.to_owned();
     if local {
         expected.insert(&pump);
     }
     let actual: BTreeSet<_> = out.exports.iter().collect();
-    for (diff, label) in [
-        (expected.difference(&actual), "missing required"),
-        (actual.difference(&expected), "exports undeclared"),
-    ] {
-        let names: Vec<_> = diff.map(|name| name.as_str()).collect();
-        if !names.is_empty() {
-            let hint = if req.entry_file != "app.ts" {
-                " (export only the declared functions)"
-            } else if label == "exports undeclared" {
-                " (remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract)"
-            } else {
-                " (export a matching function from app.ts for each declared Contract resource)"
-            };
-            return Err(BuildError::new(
-                "contract-ts-exports",
-                format!(
-                    "{} {label} export(s): {}{hint}",
-                    req.entry_file,
-                    names.join(", ")
-                ),
-            ));
-        }
+    let mut reasons = Vec::new();
+    // The checker reports a missing export at its place.
+    let missing: Vec<_> = expected.difference(&actual).filter(|_| typed).collect();
+    if !missing.is_empty() {
+        let hint = match req.entry_file {
+            "app.ts" => {
+                "export a matching function from app.ts for each declared Contract resource"
+            }
+            _ => "export only the declared functions",
+        };
+        let names = missing.iter().map(|name| name.as_str());
+        reasons.push(BuildError::new(
+            "contract-ts-exports",
+            format!(
+                "{} missing required export(s): {} ({hint})",
+                req.entry_file,
+                names.collect::<Vec<_>>().join(", ")
+            ),
+        ));
+    }
+    let undeclared: Vec<_> = actual.difference(&expected).map(|n| n.as_str()).collect();
+    if !undeclared.is_empty() {
+        let hint = match req.entry_file {
+            "app.ts" => "remove `export` from internal helpers not declared as a Contract `resource`, or declare matching `resource` calls in app.contract",
+            _ => "export only the declared functions",
+        };
+        let source = fs::read_to_string(snapshot::input(stage, req.entry_file)?)?;
+        let places = undeclared
+            .iter()
+            .map(|name| check::export_position(&source, Some(name)));
+        let places: Vec<_> = places.collect();
+        let listed = undeclared.iter().zip(&places);
+        let listed = listed.map(|(name, (line, _))| format!("{name} ({}:{line})", req.entry_file));
+        let mut refusal = BuildError::new(
+            "contract-ts-exports",
+            format!(
+                "{} exports undeclared export(s): {} ({hint})",
+                req.entry_file,
+                listed.collect::<Vec<_>>().join(", ")
+            ),
+        );
+        refusal.location = Some(Location {
+            file: req.app_dir.join(req.entry_file),
+            line: places[0].0,
+            col: places[0].1,
+        });
+        reasons.push(refusal);
     }
     let limit = exact_js_ibex_compile::max_bundle_source_bytes();
     let raw = out.read_source(stage, limit)?;
     let map = fs::read_to_string(stage.join(MAP))?;
     let inputs: Vec<_> = meta.inputs.keys().map(String::as_str).collect();
-    let (bundle_mjs, uses_intl, counts) =
-        admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts, confined)?;
+    let admitted =
+        admit::admit_and_format(&raw, &map, &inputs, grants, &snapshot.work.mounts, confined);
+    let (bundle_mjs, uses_intl, counts) = match admitted {
+        Ok(admitted) if reasons.is_empty() => admitted,
+        admitted => {
+            reasons.extend(match admitted {
+                Ok((bundle, ..)) => bundle.native_error,
+                Err(error) => Some(error),
+            });
+            return Err(BuildError::joined(reasons).expect("a refusal"));
+        }
+    };
     // Lazy traps can grow the source after the initial check.
     if bundle_mjs.len() > limit {
         return Err(out.too_large(bundle_mjs.len() as u64, limit));
@@ -815,6 +1025,35 @@ fn bundle(
 
 fn bundle_error(message: impl Into<String>) -> BuildError {
     BuildError::new("contract-ts-bundle", message)
+}
+
+/// `error` without the unresolved imports at a place that the checker names in `checked`.
+fn unnamed(mut error: BuildError, checked: &str) -> Option<BuildError> {
+    let checked = checked.replace('\\', "/");
+    let named = |rest: &[&str]| {
+        // A place is `file:line:column:`, whose column counts from zero.
+        let place = rest.iter().find(|line| !line.is_empty())?;
+        let mut place = place.trim().strip_suffix(':')?.rsplitn(3, ':');
+        let column = place.next()?.parse::<u32>().ok()? + 1;
+        let (line, file) = (place.next()?, place.next()?);
+        Some(checked.contains(&format!("/{file}({line},{column}) TS")))
+    };
+    let lines: Vec<_> = error.message.lines().collect();
+    let mut kept: Vec<&str> = Vec::new();
+    let mut repeated = false;
+    for (at, line) in lines.iter().enumerate() {
+        if line.contains(" [ERROR] ") || line.contains(" [WARNING] ") {
+            repeated = line.contains(" [ERROR] Could not resolve ")
+                && named(&lines[at + 1..]).unwrap_or(false);
+        }
+        // The last line counts the errors.
+        if !repeated && !line.ends_with(" errors") {
+            kept.push(line);
+        }
+    }
+    let message = kept.join("\n").trim().to_owned();
+    error.message = message;
+    (!error.message.is_empty()).then_some(error)
 }
 
 fn node_module_pkg(path: &str) -> Option<&str> {

@@ -1,9 +1,10 @@
 //! Synchronous cold inline fast path for plain horizontal block containers whose
-//! children are static empty blocks, `natural_block_is_final()` measured leaves,
+//! children are static empty boxes, `natural_block_is_final()` measured leaves,
 //! nested simple blocks, or cold-inline flex/grid containers (up to bounded depth).
 mod abs;
 mod intrinsic;
 mod patch;
+mod wrapper;
 use super::content_alignment;
 use super::geometry::*;
 #[cfg(exact_core_no_std)]
@@ -12,8 +13,6 @@ use crate::no_std_prelude::*;
 use alloc::rc::Rc;
 use exact_layout::*;
 use patch::try_patch_prev_block;
-
-const MAX_BLOCK_INLINE_DEPTH: u8 = 12;
 
 #[inline]
 pub(super) fn zero_gutter_overflow(s: &BoxStyle) -> bool {
@@ -39,16 +38,32 @@ fn is_simple_block(tree: &dyn LayoutTree, node: NodeKey, info: &NodeInfo<'_>) ->
         || (s.display == Display::Inline
             && matches!(s.position, Position::Absolute | Position::Fixed)))
         && s.writing == Writing::default()
-        && info.deps.viewport == 0
         && !s.uses_ratio()
         && s.block.is_none()
-        && !s.uses_intrinsic_keyword(0)
+        && !s.has_intrinsic_bounds(0)
+        && (!s.size[0].is_intrinsic_keyword() || s.fits_content())
         && zero_gutter_overflow(s)
         && plain_justify_items(s)
         && !content_alignment::Alignment::new(s).is_active()
         && !info.has_text
         && !info.has_leaf
         && tree.text_style(node).properties.is_none()
+}
+
+/// Whether the leaf is an image whose width its style gives, in lengths or percentages of the known
+/// width around it, and whose height its style or that width gives. The caller leaves out ratios. A
+/// percentage of a height is left out too: the height around the image can follow from its own.
+#[cold]
+fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bool {
+    let px = |v: LengthValue| v.is_nonneg_finite_px();
+    let given = |v: LengthValue| px(v) || v.is_percentage();
+    let limits = |a: usize| [style.min_size[a], style.max_size[a]].into_iter();
+    style.leaf_sizing.is_replaced()
+        && given(style.size[0])
+        && (style.size[1].is_auto() || px(style.size[1]))
+        && limits(0).all(|v| v.is_auto() || given(v))
+        && limits(1).all(|v| v.is_auto() || px(v))
+        && !source.text_can_overflow()
 }
 
 type Source<'a> = Option<&'a Rc<dyn MeasureLeaf>>;
@@ -59,11 +74,13 @@ fn simple_child<'a>(
     tree: &'a dyn LayoutTree,
     ch: NodeKey,
     info: &NodeInfo<'_>,
-    depth: u8,
     cold: &mut ColdContext<'_>,
 ) -> Option<Source<'a>> {
     let cs = info.style;
-    if !reusable_child_style_ok(cs, info) || cs.uses_intrinsic_keyword(0) {
+    if !reusable_child_style_ok(cs, info)
+        || cs.has_intrinsic_bounds(0)
+        || cs.size[0].is_intrinsic_keyword() && (info.children.is_empty() || !cs.fits_content())
+    {
         return None;
     }
     let supported = match cs.display {
@@ -75,8 +92,7 @@ fn simple_child<'a>(
                 return None;
             }
             if !info.children.is_empty() {
-                let simple = depth < MAX_BLOCK_INLINE_DEPTH
-                    && !info.has_leaf
+                let simple = !info.has_leaf
                     && plain_justify_items(cs)
                     && !content_alignment::Alignment::new(cs).is_active();
                 return simple.then_some(None);
@@ -89,7 +105,9 @@ fn simple_child<'a>(
             }
             let source = tree.leaf_source(ch).flatten();
             return source
-                .filter(|src| is_simple_leaf(cs, src.as_ref()))
+                .filter(|src| {
+                    is_simple_leaf(cs, src.as_ref()) || is_image_of_given_width(cs, src.as_ref())
+                })
                 .map(Some);
         }
         Display::Flex => zero_gutter_overflow(cs) && cold.has_builtin(Solver::Flex),
@@ -98,11 +116,8 @@ fn simple_child<'a>(
         }
         _ => false,
     };
-    let simple = supported
-        && depth < MAX_BLOCK_INLINE_DEPTH
-        && !info.has_leaf
-        && !info.children.is_empty()
-        && !cs.uses_ratio();
+    let sized = info.children.is_empty() || !cs.uses_ratio();
+    let simple = supported && !info.has_leaf && sized;
     simple.then_some(None)
 }
 
@@ -126,7 +141,7 @@ pub(crate) fn try_answer_cold_block(
         )?;
         return Some(Ok(FrameAnswer::Intrinsic(sizes)));
     }
-    if cold.is_declined(ctx.node) {
+    if cold.is_declined(ctx.node, || gives_height(kind)) {
         return None;
     }
     let (QuestionKind::Layout(sp) | QuestionKind::Measure(sp)) = kind else {
@@ -181,16 +196,20 @@ fn try_answer_cold_block_inner(
     if depth == 0 && !simple() || s.is_scroll_container() && cold.has_patched(node) {
         return None;
     }
+    if s.is_scroll_container() && cold.keeps_rows(tree, (node, info), sp) {
+        cold.mark_transient_decline();
+        return None;
+    }
     let shrink_to_fit = s.position == Position::Static
         && sp.fixed[0].is_none()
         && sp.available[0] == Available::MaxContent
-        && s.size[0] == LengthValue::Auto
+        && s.size[0].is_auto()
         && info.deps.percentage[0] == 0
         && info.deps.calc[0] == 0;
     if s.position == Position::Static
         && sp.fixed[0].is_none()
         && !matches!(sp.available[0], Available::Definite(_))
-        && s.size[0] == LengthValue::Auto
+        && s.size[0].is_auto()
         && !shrink_to_fit
     {
         return None;
@@ -219,7 +238,7 @@ fn try_answer_cold_block_inner(
     let mut metrics = Metrics::new(s, sp, calc).ok()?;
     let mut shrink_intrinsics = [None; 8];
     if metrics.size[0].is_none() || metrics.grows[0] {
-        if !shrink_to_fit || metrics.grows[0] || prev.is_some() {
+        if !shrink_to_fit || metrics.grows[0] {
             return None;
         }
         if !cold.recording_obs() {
@@ -256,16 +275,20 @@ fn try_answer_cold_block_inner(
                 if cs.display == Display::None || cs.position == Position::Absolute {
                     continue;
                 }
-                if cs.display != Display::Block
-                    || !cinfo.children.is_empty()
-                    || sidx == shrink_intrinsics.len()
-                    || simple_child(tree, ch, &cinfo, depth, cold).is_none()
+                // The record names the question by the space the child is laid out in.
+                if sidx == shrink_intrinsics.len()
+                    || cs.uses_ratio()
+                    || cs.size[0].is_intrinsic_keyword()
+                    || cinfo.deps.reads_basis(0, false)
+                    || cinfo.hints.intrinsic_depends_on_block != 0
+                    || simple_child(tree, ch, &cinfo, cold).is_none()
                 {
                     return None;
                 }
                 let m = block_margins(cs, None, calc).ok()?;
                 let cm = Metrics::new(cs, &intrinsic_sp, calc).ok()?;
-                let (lo, hi) = if let Some(w) = cm.size[0].filter(|_| !cm.grows[0]) {
+                let given = cm.size[0].filter(|_| !cm.grows[0]);
+                let (lo, hi) = if let Some(w) = given {
                     (w, w)
                 } else if cinfo.has_leaf {
                     let src = tree.leaf_source(ch).flatten()?;
@@ -278,11 +301,23 @@ fn try_answer_cold_block_inner(
                         cold.leaf_memos,
                     )?;
                     (cm.used(0, lmin), cm.used(0, lmax))
+                } else if !cinfo.children.is_empty() || cs.display != Display::Block {
+                    let input = IntrinsicInput {
+                        max_content_only: true,
+                        ..intrinsic_sp.intrinsic_input(cinfo.epoch)
+                    };
+                    let child = ctx.cold_child(ch);
+                    let sizes = cold.kept_widths(ch, U::MAX, true, |cold| {
+                        cold.try_widths(cs.display, input, U::MAX, &child, depth, budget)
+                    })?;
+                    (sizes.min_content, sizes.max_content)
                 } else {
                     let w = cm.used(0, Z);
                     (w, w)
                 };
-                shrink_intrinsics[sidx] = Some(MinMaxSizes {
+                // A container's solver answers with its content's width, which was not asked here.
+                let plain = cs.display == Display::Block && cinfo.children.is_empty();
+                shrink_intrinsics[sidx] = (plain || given.is_none()).then_some(MinMaxSizes {
                     min_content: lo,
                     max_content: hi,
                 });
@@ -306,7 +341,8 @@ fn try_answer_cold_block_inner(
     let mut can_bookmark = kids.len() > 1
         && rec_obs
         && !shrink_to_fit
-        && super::resume::container(&metrics, s, sp, separate);
+        && (super::resume::container(&metrics, s, sp, separate)
+            || super::resume::scroll_container(tree, node, &metrics, s, sp));
 
     let mut leading = sp.margin_strut;
     let mut resolved_leading = sum(leading);
@@ -380,11 +416,36 @@ fn try_answer_cold_block_inner(
         if !separate && cs.uses_stretch(1) {
             child_space.stretch_fit[1] = metrics.flow_block_fit(inner_h, m.top, m.bottom);
         }
+        let mut fitted = None;
+        if cs.fits_content() && !cinfo.children.is_empty() {
+            let child = (ch, cinfo);
+            fitted = fit_width(child, &mut child_space, ctx, cold, budget, depth);
+            if fitted.is_none() {
+                cold.note_misfit(node);
+                return refuse(&placed, child_idx, tree, cold);
+            }
+        }
         // A text as wide as the box was laid out at another width with it.
-        let follows = !same_width && child_space.fixed[0].is_some();
+        let follows = !same_width && child_space.fixed[0].is_some() && fitted.is_none();
         let slot = prev.filter(|_| !follows).map(|pf| (pf, child_idx));
         let childless = cinfo.children.is_empty();
-        let reused = if childless && missed > 1 {
+        let chain = if cinfo.is_wrapper() {
+            let slot = (prev, child_idx, metrics.used(0, Z));
+            wrapper::solve_wrappers(
+                (ch, cinfo),
+                slot,
+                &child_space,
+                ctx,
+                cold,
+                budget,
+                depth + 1,
+            )
+        } else {
+            None
+        };
+        let reused = if chain.is_some() {
+            Err(None)
+        } else if childless && missed > 1 {
             let kept = cold.reuse_slot(ctx.arena, slot, (ch, cinfo), &child_space);
             kept.map(|id| (id, true)).ok_or(None)
         } else {
@@ -394,20 +455,24 @@ fn try_answer_cold_block_inner(
             missed = if reused.is_ok() { 0 } else { missed + 1 };
         }
         let solved = match reused {
+            _ if chain.is_some() => chain.flatten(),
             Ok((id, _))
-                if prev.is_none() && simple_child(tree, ch, cinfo, depth, cold).is_none()
+                if prev.is_none() && simple_child(tree, ch, cinfo, cold).is_none()
                     || !reusable_child_style_ok(cs, cinfo) =>
             {
                 ctx.arena.release(id);
                 None
             }
             Ok((id, _)) => ctx.arena.read_child(id, cs).map(|child| (id, 0, child)),
-            Err(earlier) => match simple_child(tree, ch, cinfo, depth, cold) {
+            Err(earlier) => match simple_child(tree, ch, cinfo, cold) {
                 Some(source) => {
                     let child = (ch, cinfo, source);
                     solve_simple_child(child, &child_space, earlier, ctx, cold, budget, depth)
                 }
-                None => None,
+                None => {
+                    cold.note_misfit(node);
+                    None
+                }
             },
         };
         let Some((child_id, child_run, child)) = solved else {
@@ -441,18 +506,24 @@ fn try_answer_cold_block_inner(
             flow_offset
         };
         if can_bookmark {
-            can_bookmark = super::resume::child_style_ok(cs)
+            let scrolls = scroll_port.is_some();
+            can_bookmark = super::resume::reusable_row(cs, scrolls)
+                && (!scrolls || super::resume::independent_height(tree, ch, cs, false))
                 && super::resume::child_fits(&child, m, flow_offset.x, inner_w, metrics.start.x);
         }
-        if rec_obs && !(keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot)) {
-            cold.record_obs(ColdObs {
-                intrinsic_sizes: shrink_intrinsics.get(child_idx).copied().flatten(),
-                ..ColdObs::layout(
-                    (node, Solver::Block, my_serial),
-                    (ch, cs.display.child_solver(), child_run),
-                    child_id,
-                )
-            });
+        let stands = keeps_run && reused.is_ok_and(|(_, in_slot)| in_slot);
+        let widths = shrink_intrinsics.get(child_idx).copied().flatten();
+        let fitted = widths.map(|sizes| (sizes, U::MAX)).or(fitted);
+        if rec_obs && !(stands && fitted.is_none()) {
+            let obs = ColdObs::layout(
+                (node, Solver::Block, my_serial),
+                (ch, cs.display.child_solver(), child_run),
+                child_id,
+            );
+            let obs = fitted.map_or(obs, |(sizes, room)| obs.fitted(sizes, room));
+            if !stands || !cold.observed(&obs) {
+                cold.record_obs(obs);
+            }
         }
         let item = PlacedChild {
             fragment: child_id,
@@ -552,6 +623,7 @@ fn try_answer_cold_block_inner(
     if scroll_port.is_some() {
         budget.layout_work.scroll_rectangles += content.visits();
     }
+    let rows = (can_bookmark && scroll_port.is_some()).then_some((content, baselines));
     let (scroll, overflow) = content.finish_box(s, size, [false, false]);
 
     budget.charge((total_kids as u32) * 3 + 3);
@@ -572,7 +644,6 @@ fn try_answer_cold_block_inner(
         bfc_block_offset: Some(sp.bfc_offset.map_or(resolved_leading, |p| p.y)),
         self_collapsing: collapsing,
         end_margin_strut: end_strut,
-        // An unproved child counts here too: a block's own height stretches none of its children.
         proof: metrics.block_proof(height),
         provisional: ctx.provisional,
         ..Default::default()
@@ -580,7 +651,9 @@ fn try_answer_cold_block_inner(
     let id = ctx.arena.insert_box(key, sp, info, frag);
     if rec_obs {
         cold.set_last_serial(my_serial);
-        if can_bookmark {
+        if let Some((content, baselines)) = rows {
+            cold.record_scroll_bookmark(node, id, my_serial, content, baselines);
+        } else if can_bookmark {
             cold.record_bookmark(node, id, my_serial);
         }
     }
@@ -627,6 +700,45 @@ fn in_flow_space(
         space.fixed[0] = Some((avail_w, Definite(true)));
     }
     space
+}
+
+/// Gives a child as wide as its content that width in `space`. Returns the content's widths and
+/// the room that limits them, if the keyword lets it.
+#[cold]
+#[inline(never)]
+fn fit_width(
+    (ch, info): (NodeKey, &NodeInfo<'_>),
+    space: &mut ConstraintSpace,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+    depth: u8,
+) -> Option<(MinMaxSizes, U)> {
+    simple_child(ctx.tree, ch, info, cold)?;
+    let style = info.style;
+    let widest = style.size[0] == LengthValue::Keyword(SizeKeyword::MaxContent);
+    let room = match space.available[0] {
+        Available::Definite(room) if !widest => room,
+        _ => U::MAX,
+    };
+    let input = IntrinsicInput {
+        max_content_only: widest,
+        ..space.intrinsic_input(info.epoch)
+    };
+    let mut find = |cold: &mut ColdContext<'_>| {
+        let child = ctx.cold_child(ch);
+        cold.try_widths(style.display, input, room, &child, depth, budget)
+    };
+    let sizes = if (cold.edits() || cold.resizes()) && !info.deps.reads_basis(0, false) {
+        cold.kept_widths(ch, room, widest, find)?
+    } else {
+        find(cold)?
+    };
+    let width = sizes.fit(Available::Definite(room));
+    space.fixed[0] = Some((width, Definite(true)));
+    // The box reads no more of the room, and stands in another that leaves it as wide.
+    space.available[0] = Available::Definite(width);
+    Some((sizes, room))
 }
 
 /// Refuses a box after its first `done` boxes in flow, whose layouts it hands over.
@@ -702,15 +814,22 @@ fn solve_container(
     let (ch, cinfo) = child;
     let solved = match cinfo.style.display {
         _ if cinfo.children.is_empty() => None,
-        Display::Block if !cold.is_declined(ch) => {
+        Display::Block
+            if depth + 1 < cold.depth()
+                && !cold.is_declined(ch, || child_space.fixed[1].is_some()) =>
+        {
             let saved = core::mem::replace(&mut cold.prev, child_prev);
+            let mark = cold.obs_mark();
             let res =
                 try_answer_cold_block_inner(child, child_space, None, ctx, cold, budget, depth + 1);
             cold.prev = saved;
+            if res.is_none() {
+                // The run that it recorded its children in does not end.
+                cold.truncate_obs(mark);
+            }
             let transient = cold.take_transient_decline();
             if res.is_none()
                 && !transient
-                && depth + 1 < MAX_BLOCK_INLINE_DEPTH
                 && child_space.available[0] != Available::MinContent
                 && child_space.available[1] != Available::MinContent
             {
@@ -761,6 +880,10 @@ fn solve_childless(
         };
         child.proof = proof;
     } else {
+        // Given tracks are content, also where they set only the least width that a ratio gives.
+        if has_tracks(cs).contains(&true) {
+            return None;
+        }
         let metrics = Metrics::new(cs, space, calc).ok()?;
         padding = metrics.padding;
         child.size = LayoutSize {

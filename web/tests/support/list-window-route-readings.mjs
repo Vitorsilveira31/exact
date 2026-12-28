@@ -126,6 +126,14 @@ async function documentPorts(page, side, control) {
   expect(positions[0][0], 'the first changed sample in recorded order selects the document pixel').toBe(pixel);
   expect(positions.map(([, row]) => row)).toEqual(rows.map(row => 'row-' + row));
   expect(positions[chosen === 'first' ? 0 : 1][2]).toBe(12);
+  if (control || side !== 'both') return;
+  // The rows above are 81 pixels high in both lists, and each list estimates 80.
+  await page.getByTestId('first').evaluate(node => {
+    const state = window.scrollReading.state(node);
+    scrollTo(0, scrollY + state.rail.getBoundingClientRect().top + state.offsetAt(4) + 10);
+  });
+  await frames(page);
+  expect((await read())[0].slice(1), 'the first list keeps its row when both measure rows above').toEqual(['row-0', 10]);
 }
 
 async function refusedWrite(page, prepend, control) {

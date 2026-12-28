@@ -7,20 +7,20 @@ mod wire;
 fn transparent_unloaded_image_does_not_paint_opaque_placeholder_in_canvas() {
     let canvas_kt = std::fs::read_to_string(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("app/src/main/java/exact/android/ExactCanvasView.kt"),
+            .join("app/src/main/java/exact/android/NodeBody.kt"),
     )
     .unwrap();
     let img_start = canvas_kt
         .find("if (node.kind == KIND_IMAGE && node.imageUrl.isNotEmpty()")
-        .expect("KIND_IMAGE draw branch in ExactCanvasView.kt");
+        .expect("KIND_IMAGE draw branch in NodeBody.kt");
     let img_end = img_start
         + canvas_kt[img_start..]
             .find("if (node.kind == KIND_TEXT")
             .expect("KIND_TEXT branch after KIND_IMAGE");
     let img_block = &canvas_kt[img_start..img_end];
     assert!(
-        img_block.contains("drawFittedBitmap(canvas, bmp, node, wPx, hPx, hasRadius)"),
-        "KIND_IMAGE must draw decoded bitmaps via drawFittedBitmap"
+        img_block.contains("drawImage(canvas, node, wPx, hPx, hasRadius)"),
+        "KIND_IMAGE must draw decoded bitmaps via drawImage"
     );
     assert!(
         !img_block.contains("0xFFE2E8F0") && !img_block.contains("node.bgColor == 0"),
@@ -316,4 +316,56 @@ fn intrinsic_image_bounds_follow_the_decoded_ratio() {
     scene.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(scene.nodes[&floor].frame[2..], [150., 36.]);
     assert_eq!(scene.nodes[&cap].frame[2..], [100., 24.]);
+}
+
+#[cfg(all(exact_canvas_images, exact_image_fade))]
+const PHOTO: &str = r#"component App:
+  state small = "https://example.com/b.png"
+  state fade = 250
+  action plain:
+    small = ""
+    fade = -1
+  view:
+    column width=300:
+      button "Plain" press=plain testId="plain"
+      image "https://example.com/a.png" width=40 height=40 alt="" placeholder=small fadeDuration=fade testId="both"
+      image "https://example.com/a.png" width=40 height=40 alt="" fadeDuration=100 testId="fade"
+      image "https://example.com/a.png" width=40 height=40 alt="" testId="none"
+"#;
+
+#[cfg(all(exact_canvas_images, exact_image_fade))]
+#[test]
+fn an_image_carries_its_stand_in_and_its_fade() {
+    use exact_android::{FixedMeasure, Session};
+    use exact_engine_api::SafeAreaInsets;
+
+    let plan = contract::compile(PHOTO).unwrap();
+    let mut session = Session::boot(
+        &plan.encode(),
+        1,
+        exact_engine_api::DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    let mut press = |name: Option<&str>| {
+        if let Some(id) = name.map(|name| scene.by_test_id(name).unwrap()) {
+            let generation = scene.nodes[&id].generation;
+            assert!(session.press(scene.revision, id, generation, 1));
+        }
+        while let Some(delta) = session.take_and_acknowledge_delta() {
+            scene.apply(&delta);
+        }
+        ["both", "fade", "none"].map(|name| {
+            scene.nodes[&scene.by_test_id(name).unwrap()]
+                .stand_in
+                .clone()
+        })
+    };
+    let fade = Some((100., String::new()));
+    let both = Some((250., "https://example.com/b.png".into()));
+    assert_eq!(press(None), [both, fade.clone(), None]);
+    // An empty source is no stand-in, and a computed number below 0 is no fade.
+    assert_eq!(press(Some("plain")), [None, fade, None]);
 }

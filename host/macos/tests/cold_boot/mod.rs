@@ -199,7 +199,9 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
         .arg(host.join("WindowInsets.swift"))
         .arg(host.join("SystemScheme.swift"))
         .arg(host.join("Text.swift"))
+        .arg(host.join("NoAccessSets.swift"))
         .arg(host.join("../../../apple/swift/FittingWidth.swift"))
+        .arg(host.join("../../../apple/fonts/FaceOptionsStub.swift"))
         .arg(&harness)
         .arg("-o")
         .arg(&executable)
@@ -214,6 +216,7 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
         ("", &[][..]),
         ("CFBundleURLTypes", &["--waits"]),
         ("CFBundleDocumentTypes", &["--waits"]),
+        ("UTExportedTypeDeclarations", &["--waits"]),
         ("", &["--delays", "0.75", "0.25", "0.75"]),
         ("", &["--delays", "0.25", "1.5", "1"]),
         ("", &["--delays", "inf", "0.25", "0.25"]),

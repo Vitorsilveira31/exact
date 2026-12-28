@@ -1,0 +1,5 @@
+module:
+  view ink-pad:
+    prop prompt: string
+    command undo() once
+    command clear() once

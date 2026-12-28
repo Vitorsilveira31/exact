@@ -178,6 +178,26 @@ test('a rejected arcTo leaves both paths empty', () => {
   expect(records(ctx._.take()[0])).toEqual([[86, []]]); // StrokePath alone
 });
 
+test('overflowing angle differences keep both ellipse endpoints', () => {
+  function path(t, anticlockwise) {
+    const ctx = new Recorder();
+    ctx.ellipse(50, 50, 0, 20, 0, -t, t, anticlockwise);
+    ctx.stroke();
+    return records(ctx._.take()[0]).filter(([code]) => code === 41 || code === 42);
+  }
+  for (const t of [Number.MAX_VALUE, -Number.MAX_VALUE]) {
+    const arc = path(t, t > 0);
+    expect(arc.map(([code, [x]]) => [code, x])).toEqual([[41, 50], [42, 50], [42, 50]]);
+    const dy = 20 * Math.sin(t);
+    for (const [i, y] of [50 - dy, 50, 50 + dy].entries()) {
+      expect(arc[i][1][1]).toBeCloseTo(y, 9);
+    }
+    const full = path(t, t < 0);
+    expect(full.length).toBe(6);
+    expect(full.at(-1)[1][1]).toBeCloseTo(50 - dy, 9);
+  }
+});
+
 test('arcTo near-collinear turns record a line to the corner', () => {
   for (const dy of [1e-7, 1e-4, 1e-2, 0.0244, 0.0245]) {
     for (const sign of [-1, 1]) for (const x2 of [0, 200]) for (const path2d of [false, true]) {

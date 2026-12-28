@@ -47,7 +47,28 @@ impl Drop for Wake {
     }
 }
 
+#[cfg(all(exact_live_queries, target_os = "watchos"))]
+pub use crate::watch_queries::Queries;
+
+#[cfg(all(exact_live_queries, not(target_os = "watchos")))]
+pub type Queries = Box<dyn FnMut(&str, &[u8]) -> Reply>;
+
+#[cfg(exact_live_queries)]
+unsafe extern "Rust" {
+    // The product crate supplies the constructor in the same Cargo build.
+    safe fn exact_open_queries() -> Queries;
+}
+
+#[cfg(exact_live_queries)]
+pub(super) fn open_queries() -> Queries {
+    std::panic::catch_unwind(exact_open_queries).unwrap_or_else(|_| {
+        Box::new(|_, _| Runtime::unavailable("The Rust data source failed to open"))
+    })
+}
+
 struct Runtime {
+    #[cfg(exact_live_queries)]
+    queries: Queries,
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     http: std::sync::Weak<Calls>,
     #[cfg(exact_mac_store)]
@@ -66,9 +87,12 @@ impl Runtime {
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
             http: Default::default(),
             #[cfg(feature = "ibex-carrier")]
-            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default()),
+            ibex: IbexAppCarrier::from_bytes(plan, bytecode, Default::default())
+                .and_then(crate::ibex_carrier::keep_secrets),
             #[cfg(exact_mac_store)]
             store: app_store::Store::open(library.into()),
+            #[cfg(exact_live_queries)]
+            queries: open_queries(),
         }
     }
 
@@ -86,7 +110,7 @@ impl Runtime {
         Value::from_bytes(&bytes).ok() == Some(Value::Bool(true))
     }
 
-    #[cfg(any(exact_mac_store, not(feature = "app-modules")))]
+    #[cfg(any(exact_mac_store, exact_live_queries, not(feature = "app-modules")))]
     fn call(
         &mut self,
         target: Option<(&str, exact_engine_api::Kind)>,
@@ -104,14 +128,21 @@ impl Runtime {
                 Err(error) => Self::unavailable(error),
             };
         }
-        #[cfg(feature = "ibex-carrier")]
+        #[cfg(all(feature = "ibex-carrier", exact_live_queries))]
+        compile_error!("Choose either ibex-carrier or exact_live_queries for app calls.");
+        #[cfg(all(feature = "ibex-carrier", not(exact_live_queries)))]
         {
             match &mut self.ibex {
                 Ok(ibex) => ibex.reply(target, name, args),
                 Err(error) => Self::unavailable(error),
             }
         }
-        #[cfg(not(feature = "ibex-carrier"))]
+        #[cfg(exact_live_queries)]
+        {
+            let _ = target;
+            (self.queries)(name, args)
+        }
+        #[cfg(not(any(feature = "ibex-carrier", exact_live_queries)))]
         unreachable!()
     }
 }
@@ -141,6 +172,10 @@ enum Request {
 struct Worker {
     #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
     http: std::sync::Arc<Calls>,
+    #[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
+    upload: Option<url_session::upload::Upload>,
+    #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+    download: Option<url_session::download::Download>,
     requests: mpsc::Sender<Request>,
     replies: mpsc::Receiver<Answers>,
     #[cfg(feature = "data-actor")]
@@ -264,6 +299,10 @@ impl Worker {
             replies,
             #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
             http: Default::default(),
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
+            upload: None,
+            #[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+            download: None,
             waiting: 0,
             #[cfg(feature = "data-actor")]
             issued: actor::Issued::new(sources),
@@ -445,8 +484,50 @@ pub unsafe extern "C" fn exact_http_sender_install(
         owner: std::sync::Arc::downgrade(&worker.http),
         start,
         control,
+        #[cfg(any(exact_app_upload, test))]
+        upload: worker.upload,
+        #[cfg(any(exact_app_download, test))]
+        download: worker.download.clone(),
     };
     worker.requests.send(Request::Configure(sender)).is_ok()
+}
+
+/// Let the sender that is installed next send app files.
+///
+/// # Safety
+/// As for [`exact_http_sender_install`]. The path and the descriptor are borrowed for the call.
+#[cfg(all(feature = "ibex-carrier", any(exact_app_upload, test)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_http_upload_install(
+    raw: *mut c_void,
+    open: url_session::upload::Open,
+    start: url_session::upload::Start,
+) {
+    if let Some(worker) = raw.cast::<Worker>().as_mut() {
+        worker.upload = Some(url_session::upload::Upload { open, start });
+    }
+}
+
+/// Let the sender that is installed next write replies below `folder`.
+///
+/// # Safety
+/// As for [`exact_http_sender_install`]. The folder is `len` bytes of UTF-8 for the call.
+#[cfg(all(feature = "ibex-carrier", any(exact_app_download, test)))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_http_download_install(
+    raw: *mut c_void,
+    folder: *const u8,
+    len: usize,
+    start: url_session::Start,
+) {
+    if folder.is_null() {
+        return;
+    }
+    let folder = std::str::from_utf8(std::slice::from_raw_parts(folder, len));
+    if let (Some(worker), Ok(folder)) = (raw.cast::<Worker>().as_mut(), folder) {
+        let folder = std::path::Path::new(folder).into();
+        worker.download = Some(url_session::download::Download { folder, start });
+    }
 }
 
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
@@ -486,8 +567,7 @@ pub unsafe extern "C" fn exact_mac_calls_start(
         notify,
         release,
     };
-    if plan.is_null()
-        || plan_len == 0
+    if (!cfg!(exact_live_queries) && (plan.is_null() || plan_len == 0))
         || (input_len != 0 && input.is_null())
         || cfg!(feature = "ibex-carrier") != (input_len > 0)
         || cfg!(exact_mac_store) != !library.is_null()
@@ -502,7 +582,7 @@ pub unsafe extern "C" fn exact_mac_calls_start(
             _ => return std::ptr::null_mut(),
         }
     };
-    // Only the script carrier reads the plan, so a store-only worker takes no copy.
+    // Only the script carrier reads the plan.
     let plan = if cfg!(feature = "ibex-carrier") {
         BootBytes::from(slice::from_raw_parts(plan, plan_len))
     } else {

@@ -249,7 +249,7 @@ component Harness:
                         if b.kind == "diff_del":
                           text b.body white-space="pre" color="light-dark(#cf222e, #ff5f5f)"
                         if b.kind != "code" && b.kind != "diff_add" && b.kind != "diff_del":
-                          text b.body markup="markdown"
+                          text b.body markup=(b.kind == "table" ? "none" : "markdown") white-space=(b.kind == "table" ? "pre-wrap" : "normal")
                 if e.kind == "tool":
                   column width="100%":
                     row width="100%":
@@ -278,7 +278,7 @@ component Harness:
                         if b.kind == "diff_del":
                           text b.body white-space="pre" color="light-dark(#cf222e, #ff5f5f)"
                         if b.kind != "code" && b.kind != "diff_add" && b.kind != "diff_del":
-                          text b.body markup="markdown"
+                          text b.body markup=(b.kind == "table" ? "none" : "markdown") white-space=(b.kind == "table" ? "pre-wrap" : "normal")
       else:
         scroll flex=1 width="100%" testId="transcript-scroll":
           for epoch in [session.epoch] key=epoch:
@@ -305,7 +305,7 @@ component Harness:
                         if e.model != "":
                           text e.model color="light-dark(#666670, #808080)" font-style="italic"
                         for b in e.blocks key=b.id:
-                          text b.body markup="markdown"
+                          text b.body markup=(b.kind == "table" ? "none" : "markdown") white-space=(b.kind == "table" ? "pre-wrap" : "normal")
                   if e.kind == "tool":
                     column width="100%":
                       text e.title font-weight=700 href=e.link
@@ -313,7 +313,7 @@ component Harness:
                         text b.body white-space="pre-wrap" color="light-dark(#44444c, #a8a8a8)"
                   if e.kind == "notice" || e.kind == "error":
                     for b in e.blocks key=b.id:
-                      text b.body markup="markdown"
+                      text b.body markup=(b.kind == "table" ? "none" : "markdown") white-space=(b.kind == "table" ? "pre-wrap" : "normal")
 
       // Live tail redrawn below settled scrollback
       column testId="live" width="100%":

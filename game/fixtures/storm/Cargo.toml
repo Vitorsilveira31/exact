@@ -31,3 +31,7 @@ pollster.workspace = true
 [[example]]
 name = "review"
 test = true
+
+[[example]]
+name = "msaa"
+test = true

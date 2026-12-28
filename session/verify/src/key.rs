@@ -108,6 +108,14 @@ impl Snapshot {
         }
     }
 
+    /// Whether a person can see a text, a picture or a control.
+    pub fn draws(&self) -> bool {
+        let (Self::Core(shown) | Self::Images(shown, _)) = self;
+        let image = |n| matches!(self, Self::Images(_, images) if images.contains(&n));
+        let named = |n| shown.name(n).is_some_and(|name| !name.trim().is_empty());
+        self.visible().into_iter().any(|n| image(n) || shown.takes_input(n) || named(n))
+    }
+
     fn project<const REVISIT: bool>(
         &self,
         url: &str,

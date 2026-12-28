@@ -189,6 +189,11 @@
   },
   "slices": {
     "sync": {
+      "adapterSources": {
+        "ios": [
+          "swift/BackgroundProvider.swift"
+        ]
+      },
       "androidPermissions": [
         "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.RECEIVE_BOOT_COMPLETED"

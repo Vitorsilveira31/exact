@@ -65,13 +65,24 @@ struct ExactSceneNode {
   var flags: UInt32
   var frame: CGRect
 }
+final class TextControl: UIControl {}
+struct ExactInsetClip {
+  var top, right, bottom, left: Float
+  var percent: UInt32
+}
+func exact_snapshot_inset_clip(_ raw: Snapshot, _ id: UInt32) -> UnsafePointer<ExactInsetClip>? {
+  raw.clips[id]
+}
 final class Snapshot {
+  var raw: Snapshot { self }
+  var clips: [UInt32: UnsafePointer<ExactInsetClip>] = [:]
+  var paint: ExactScenePaint?
   var nodes: [UInt32: ExactSceneNode] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   var ranks: [UInt32: ExactScenePaintOrder] = [:]
   var parents: [UInt32: Int64] = [:]
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    table == .paintorder ? ranks[id] as? T : nil
+    table == .paintorder ? ranks[id] as? T : table == .paint ? paint as? T : nil
   }
   func parent(_ id: UInt32) -> Int64 { parents[id] ?? -1 }
   func children(_ id: UInt32) -> [UInt32] { parents.keys.filter { parents[$0] == Int64(id) } }
@@ -124,7 +135,56 @@ struct StyleHitTestMain {
     }
   }
 
+  static func clippedLeaves() {
+    let host = SessionView(frame: CGRect(x: 0, y: 0, width: 100, height: 60))
+    let scene = host.snapshot!
+    let label = UILabel(frame: host.bounds)
+    label.isUserInteractionEnabled = true
+    host.addSubview(label)
+    host.views[1] = label
+    scene.nodes[1] = ExactSceneNode(node: 1, flags: 0, frame: host.bounds)
+    scene.paint = ExactScenePaint(background_light: 0xff00_ffff, background_dark: 0xff00_ffff)
+    let partial = ExactInsetClip(top: 0, right: 25, bottom: 0, left: 25, percent: 10)
+    withUnsafePointer(to: partial) {
+      scene.clips[1] = $0
+      host.style(1)
+      check(host.hitTest(CGPoint(x: 2, y: 20), with: nil) !== label, "outside label")
+      check(host.hitTest(CGPoint(x: 50, y: 20), with: nil) === label, "inside label")
+      host.style(1)
+      check(host.layers[1] == nil && label.layer.backgroundColor != nil, "direct label paint")
+      scene.clips[1] = nil
+    }
+    let control = SceneControl(frame: host.bounds)
+    host.views[1] = control
+    host.addSubview(control)
+    var count = 0
+    control.addAction(UIAction { _ in count += 1 }, for: .touchUpInside)
+    let empty = ExactInsetClip(top: 50, right: 50, bottom: 50, left: 50, percent: 15)
+    withUnsafePointer(to: empty) {
+      scene.clips[1] = $0
+      mountLeafClip(host, 1)
+      check(!control.point(inside: control.center, with: nil), "empty control")
+      check(control.accessibilityActivate() && count == 1, "styled activation")
+      scene.clips[1] = nil
+    }
+    let text = TextControl(frame: host.bounds)
+    text.addAction(UIAction { _ in count += 1 }, for: .touchUpInside)
+    maskLeaf(text.layer, empty)
+    check(!text.point(inside: text.center, with: nil), "empty text control")
+    check(text.accessibilityActivate() && count == 2, "text activation")
+    let rounded = CAShapeLayer()
+    rounded.frame = host.bounds
+    rounded.path = UIBezierPath(roundedRect: host.bounds, cornerRadius: 30).cgPath
+    control.layer.mask = rounded
+    maskLeaf(control.layer, partial)
+    check(!leafClipContains(control, CGPoint(x: 25.1, y: 0.1)), "rounded corner")
+    check(leafClipContains(control, control.center), "intersection")
+    maskLeaf(control.layer, nil)
+    check(control.layer.mask === rounded, "restore original mask")
+  }
+
   static func main() {
+    clippedLeaves()
     let host = SessionView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
 
     // 1. Sibling with higher layer.zPosition added EARLIER in subviews must win hitTest.
@@ -218,6 +278,13 @@ struct StyleHitTestMain {
     host.style(2)
     check(lower.layer.zPosition == 1, "positioned wrapper lost its paint rank")
     check(host.hitTest(CGPoint(x: 60, y: 60), with: nil) === lower, "nested input lost its tap")
+    // A box that holds the `order` of its children has a row of rank 0.
+    scene.ranks[2] = .init(node: 2, rank: 0)
+    host.paintOrderNodes.insert(2)
+    host.applyPaintOrder(2, scene)
+    check(lower.layer.zPosition == 1, "a row of rank 0 hid the rank of its positioned wrapper")
+    scene.ranks[2] = nil
+    host.paintOrderNodes.remove(2)
     let backing = CALayer()
     host.layers[2] = backing
     host.applyPaintOrder(2, scene)
@@ -336,6 +403,13 @@ struct StyleHitTestMain {
     )
     menuHost.removeInteraction(contextMenu)
     withExtendedLifetime(menuDelegate) {}
+
+    let port = CGRect(x: 0, y: 0, width: 50, height: 50)
+    let field = SceneBox(frame: port)
+    for _ in 0..<3 { field.addSubview(SceneBox(frame: port)) }
+    check(field.focusItemContainer == nil, "empty boxes were searched for focus")
+    field.subviews[1].addSubview(UIButton(frame: port))
+    check(field.focusItemContainer === field, "a box hid a nested button from focus")
 
     checkPrunedHits()
     print("STYLE_ZPOSITION_HITTEST_PASSED")

@@ -10,7 +10,7 @@ internal class Heard(private val from: () -> String) {
 
     val reports = PlayerReports { node, generation, event, seconds, source ->
         check(node == 1 && "$generation $source" == from()) { "an event of node $node, $generation $source" }
-        val name = names[event - PlayerReports.PLAY]
+        val name = if (event == PlayerReports.PLAYING) "playing" else names[event - PlayerReports.PLAY]
         told += if (event < PlayerReports.TIME) name else "$name $seconds"
     }
 

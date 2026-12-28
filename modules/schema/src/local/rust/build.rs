@@ -14,9 +14,14 @@ use std::{
 
 /// `module.rs` of the crate, which the generated interface needs.
 pub const MODULE: &str = include_str!("../../../../rust-runtime/module.rs");
+/// `later.rs`, which `module.rs` declares.
+pub const LATER: &str = include_str!("../../../../rust-runtime/later.rs");
+/// `stream.rs`, for a module with a stream.
+pub const STREAM: &str = include_str!("../../../../rust-runtime/stream.rs");
 /// `json.rs`, for a host that sends a call as text.
 pub const JSON: &str = include_str!("../../../../rust-runtime/json.rs");
 
+#[derive(Debug)]
 pub struct Provider {
     /// The folder of `lib.rs`.
     directory: PathBuf,
@@ -98,7 +103,7 @@ impl Provider {
         let mut cargo = tool("cargo");
         cargo
             .args(["rustc", "--lib", "--release", "--target", target])
-            .args(["--message-format=json-render-diagnostics", "--config"])
+            .args(["--message-format=json", "--config"])
             .arg("profile.release.panic=\"unwind\"")
             .args(["--config", &format!("build.build-dir={folder}")])
             // Cargo shortens the paths in its record that lead into this folder, without the detours
@@ -139,12 +144,26 @@ impl Provider {
             ),
             _ => format!("cannot run Rust: {e}"),
         })?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Some(errors) = compiler_errors(&stdout, |name| self.source(name)) {
+            return Err(errors);
+        }
         if !output.status.success() {
             return Err(format!(
                 "{folder} did not build for {target} (Rust's output is above)"
             ));
         }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        Ok(stdout.into_owned())
+    }
+
+    /// Undo the remap shared by the app and its path dependencies. Generated
+    /// files and downloaded crates are absent from the provider's inputs.
+    pub(in crate::local) fn source(&self, name: &str) -> Option<PathBuf> {
+        let root = home(&self.directory, &self.inputs).ok()?;
+        let file = root.join(name.trim_start_matches(['/', '\\']).replace('\\', "/"));
+        self.inputs
+            .contains(&file)
+            .then(|| file.strip_prefix(self.app()).unwrap_or(&file).to_owned())
     }
 
     /// The flags that keep the developer's folders out of the app, where `rust` is the folder of
@@ -269,11 +288,44 @@ impl Provider {
     }
 }
 
+/// Keep rustc's report on stderr and return the errors whose primary span
+/// the builder can trace to an app source.
+pub fn compiler_errors(messages: &str, source: impl Fn(&str) -> Option<PathBuf>) -> Option<String> {
+    let mut errors = Vec::new();
+    for record in records(messages, "compiler-message") {
+        let message = &record["message"];
+        if let Some(rendered) = message["rendered"].as_str() {
+            eprint!("{rendered}");
+        }
+        if message["level"] != "error" {
+            continue;
+        }
+        let spans = message["spans"].as_array().into_iter().flatten();
+        for span in spans.filter(|s| s["is_primary"] == true) {
+            if let Some(file) = span["file_name"].as_str().and_then(&source) {
+                let (line, column) = (&span["line_start"], &span["column_start"]);
+                let detail = message["message"].as_str().unwrap_or_default();
+                errors.push(format!(
+                    "{}:{line}:{column}: error: {detail}",
+                    file.display()
+                ));
+            }
+        }
+    }
+    (!errors.is_empty()).then(|| errors.join("\n"))
+}
+
 /// The rows of Cargo's report that name what it built.
 fn artifacts(messages: &str) -> impl Iterator<Item = Value> + '_ {
-    let rows = messages.lines();
-    rows.filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|row| row["reason"] == "compiler-artifact")
+    records(messages, "compiler-artifact")
+}
+
+fn records<'a>(messages: &'a str, reason: &'static str) -> impl Iterator<Item = Value> + 'a {
+    messages
+        .lines()
+        .filter(move |line| line.contains(reason))
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(move |row| row["reason"] == reason)
 }
 
 pub fn cargo_home(workspace: &Path, env: &BTreeMap<OsString, OsString>) -> Option<PathBuf> {
@@ -320,9 +372,9 @@ const WINDOWS: [&str; 26] = [
 ];
 
 /// The developer's variables that Cargo gets: those that find its programs, its caches or the
-/// network, or that style its output. The release covers files alone, so the provider and its
-/// crates see no other.
-pub(in crate::local) fn variables(
+/// network, or that style its output. The release covers files alone, so the app's crates see no
+/// other.
+pub fn variables(
     all: impl Iterator<Item = (OsString, OsString)>,
     windows: bool,
 ) -> BTreeMap<OsString, OsString> {

@@ -19,19 +19,46 @@ pub(crate) enum OriginCollection {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct OriginArchive {
     pub list_selection: bool,
+    pub markdown_runs: bool,
+    /// The app hears `resize` or `intersect`.
+    pub geometry: bool,
     pub collection: OriginCollection,
     pub code: exact_plan::code_links::Archive,
     pub localized: bool,
+    pub wall_clock: bool,
+    pub page: bool,
+    pub root_settings: bool,
+    pub bundle_version: bool,
     pub system_spacing: bool,
+    pub text_language: bool,
+    pub box_edges: bool,
+    pub inset_clip: bool,
+    pub text_size_limit: bool,
+    pub conditional_pan: bool,
+    pub slider_limits: bool,
+    pub suggestions: bool,
 }
 
 impl OriginArchive {
     pub(crate) fn for_envelope(envelope: &[u8]) -> Result<Self> {
         let opened = open_collection(envelope)?;
         Ok(Self {
+            markdown_runs: super::markdown_labels(opened.plan()),
             localized: exact_origin_state::time::reads_region(opened.plan()),
+            wall_clock: exact_engine_origin::reads_wall_clock(&opened),
+            page: exact_core_plan::host_facts::reads_window_visibility(opened.plan()),
+            root_settings: opened.plan().root_settings_required(),
+            bundle_version: exact_core_plan::host_facts::reads_bundle_version(opened.plan()),
             system_spacing: exact_core_plan::needs_system_spacing(opened.plan()),
+            conditional_pan: exact_core_plan::presentation::conditional_pan(opened.plan()),
+            slider_limits: exact_core_plan::slider_limits(opened.plan()),
+            suggestions: super::suggestions(opened.plan()),
+            text_language: exact_core_plan::text_language(opened.plan()),
+            box_edges: super::box_edges(opened.plan()),
+            inset_clip: exact_core_plan::inset::inset_clip(opened.plan()),
+            text_size_limit: exact_core_plan::text_size_limit(opened.plan()),
             list_selection: exact_core_plan::lists::uses_selection(opened.plan()),
+            geometry: exact_apple_stamp::classify::unlinked_geometry(opened.plan()).is_some(),
             code: exact_core_link::archive_code(opened.plan()),
             collection: OriginCollection::for_plan(&opened).check(opened)?,
         })

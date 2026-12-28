@@ -15,7 +15,7 @@ fn a_checkout_pin_is_outside_the_session_authored_sources() {
         .find(|source| matches!(source.origin, contract::Origin::Pinned(_)))
         .expect("clipboard declaration resolved through the pin");
     assert!(!pin.path.starts_with(app.path()));
-    let sources = Sources::read(app.path()).unwrap();
+    let sources = Sources::read(app.path(), None).unwrap();
     assert_eq!(sources.text("app.contract"), Some(fixture));
     assert!(sources.name_at(&pin.path).is_none());
 }

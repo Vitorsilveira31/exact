@@ -47,6 +47,20 @@ fn request(server: &DevServer, method: &str, path: &str, headers: &str) -> (u16,
 }
 
 #[test]
+fn a_page_waits_while_silent_connections_take_every_place() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("index.html"), "<body>Milk</body>").unwrap();
+    let server = serve_files(dir.path());
+    let silent: Vec<_> = (0..MAX_CONNECTIONS)
+        .map(|_| TcpStream::connect(server.bound).unwrap())
+        .collect();
+    let (status, _, page) = request(&server, "GET", "/", "");
+    assert_eq!(status, 200, "{page}");
+    assert!(page.contains("Milk"), "{page}");
+    drop(silent);
+}
+
+#[test]
 fn dev_server_serves_single_byte_ranges() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("film.mp4"), b"0123456789").unwrap();
@@ -208,6 +222,46 @@ fn a_web_build_counts_the_warnings_that_check_explains() {
     assert_eq!(said(server.refresh()), [one]);
     write("app.contract", &view(""));
     assert!(said(server.refresh()).is_empty());
+}
+
+/// `exact check web` gives a list one warning for all its places, and none for an `outlet`.
+#[test]
+fn a_web_build_counts_a_list_once_as_check_web_does() {
+    let app = tempfile::tempdir().unwrap();
+    let source = r#"api demo:
+  url "https://example.com"
+  source words() -> string[]:
+    get "/words"
+routes nav:
+  home "/" Home
+  more "/more" Home
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  resource list = demo.words()
+  derive long = list.filter(word => word.length > 4)
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column:
+      if shown:
+        button "Hide" press=hide
+      for word, i in long key=i:
+        text word
+"#;
+    fs::write(app.path().join("app.contract"), source).unwrap();
+    let manifest = r#"{"app":{"id":"com.example.words","name":"Words"}}"#;
+    fs::write(app.path().join("app.json"), manifest).unwrap();
+    let checked = crate::run(&["check".into(), "web".into()], app.path());
+    assert_eq!(checked.findings.len(), 1, "{:?}", checked.findings);
+    let mut server = DevServer::bind(app.path().into(), Some(0), false).unwrap();
+    let built = server.refresh();
+    assert!(built.passed, "{}", built.summary);
+    let one = "warning: run `exact check web` to read 1 compiler warning";
+    assert_eq!(built.warnings, [one]);
 }
 
 #[test]

@@ -78,13 +78,11 @@ pub fn dimension(id: u32) -> Option<Dimension> {
 pub(crate) fn resolve_font(
     id: u32,
     input_px: f64,
-    viewport: [f32; 2],
-    root_font: f32,
-    parent: f32,
+    bases: exact_core::layout_seam::FontBases<'_>,
 ) -> Option<exact_core::layout_seam::FontCalculation> {
     with_entry(id, |entry| {
         let (root, ops) = entry.ops()?;
-        exact_core_layout::math::eval_font_ops(ops, *root, input_px, viewport, root_font, parent)
+        exact_core_layout::math::eval_font_ops(ops, *root, input_px, bases)
     })
 }
 
@@ -103,6 +101,7 @@ fn to_kernel_env(env: &LayoutEnv) -> Env {
         k.regions = Some(env.regions.edges);
     }
     k.titlebar_area = env.titlebar_area.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+    k.display_corner = env.display_corner;
     k.cols = env.fold.cols.max(1);
     k.rows = env.fold.rows.max(1);
     if env.fold.segment_count > 0 {
@@ -212,7 +211,8 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
         Node::Value(v, Unit::Viewport(u)) => Some(Op::ViewportF64(lower_viewport_unit(*u), *v)),
         Node::Value(v, Unit::Rem) => Some(Op::Rem(*v)),
         Node::Value(v, Unit::Lh) => Some(Op::Lh(*v)),
-        Node::Env(EnvTerm::InputPx) => Some(Op::InputPx),
+        Node::Env(EnvTerm::Input(Unit::Px)) => Some(Op::InputPx),
+        Node::Env(EnvTerm::Input(unit)) => lower_node(&Node::Value(1., *unit), ops).map(Op::Input),
         Node::Env(EnvTerm::Inset(edge)) => Some(Op::EnvInset(*edge as u8)),
         Node::Env(EnvTerm::Region(region, edge)) => Some(Op::Region(*region as u8, *edge as u8)),
         Node::Env(EnvTerm::Segment(var, x, y)) => Some(Op::Segment(*var as u8, *x, *y)),
@@ -230,6 +230,7 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
                 I::SafeArea => Op::LocalInset(edge),
                 I::Region(r) => Op::LocalRegion(*r as u8, edge),
                 I::Window { screen } => Op::WindowInset(*screen, edge, fb.map(f32::from_bits)),
+                I::Container => Op::ContainerMargin(*end, fb.map(f32::from_bits)),
             })
         }
         Node::Env(EnvTerm::Bar(end)) => Some(Op::Bar(*end)),
@@ -238,6 +239,10 @@ fn lower_node_op(node: &Node, ops: &mut Vec<MathOp>) -> Option<MathOp> {
         Node::Env(EnvTerm::TitleBarOr(var, p, px)) => {
             let fallback = (f32::from_bits(*p), f32::from_bits(*px));
             Some(Op::TitleBar(*var as u8, Some(fallback)))
+        }
+        Node::Env(EnvTerm::DisplayCorner(fallback)) => {
+            let fallback = fallback.map(|(p, px)| (f32::from_bits(p), f32::from_bits(px)));
+            Some(Op::DisplayCorner(fallback))
         }
         Node::Negate(inner) => lower_node(inner, ops).map(Op::Negate),
         Node::Invert(inner) => lower_node(inner, ops).map(Op::Invert),
@@ -319,6 +324,7 @@ pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
             MathOp::Env(..)
                 | MathOp::EnvInset(_)
                 | MathOp::Bar(_)
+                | MathOp::ContainerMargin(..)
                 | MathOp::KeyboardBottom
                 | MathOp::LocalInset(_)
                 | MathOp::WindowInset(..)
@@ -328,6 +334,7 @@ pub(crate) fn reads_env(ops: &[MathOp]) -> bool {
                 | MathOp::Segment(..)
                 | MathOp::SegmentPlus(..)
                 | MathOp::TitleBar(..)
+                | MathOp::DisplayCorner(_)
         )
     })
 }

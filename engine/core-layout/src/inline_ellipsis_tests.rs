@@ -26,6 +26,8 @@ fn tier2_ellipsis_fits_the_resolved_content_box() {
             .map(|g| char::from_u32(g.gid.into()).unwrap())
             .collect();
         assert_eq!(shown, expected, "{extra:?}");
+        let cut = session.layout_driver().unwrap().cuts_text(slot);
+        assert_eq!(cut, expected.contains('…'), "{text} {extra:?}");
         assert_eq!(line.origin_x, x);
         assert_eq!(line.used, expected.chars().count() as f32 * 16.);
         for (i, (g, c)) in glyphs.zip(expected.chars()).enumerate() {
@@ -113,6 +115,9 @@ fn an_ellipsis_ends_within_the_box_after_spaced_and_larger_glyphs() {
             let em = req.font.size();
             DeterministicShaper { em }.shape(req)
         }
+        fn primary(&mut self, style: &FontStyle) -> FontId {
+            FontId(style.weight.into()).at_size(style.size)
+        }
         fn metrics(&mut self, font: FontId) -> FontMetrics {
             self.0.metrics(font)
         }
@@ -176,7 +181,11 @@ fn an_ellipsis_ends_within_the_box_after_spaced_and_larger_glyphs() {
                 "{padding} {}",
                 doc.source_text
             );
-            assert_eq!(f32::from_bits(last.size_bits), 16.);
+            // The marker is in the face that the shaper has for the style.
+            assert_eq!(
+                (last.face_index, f32::from_bits(last.size_bits)),
+                (400, 16.)
+            );
         }
     }
 }

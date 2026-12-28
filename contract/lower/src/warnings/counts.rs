@@ -6,11 +6,13 @@
 //! The number is the type checker's: a string (`${name} votes`) is never
 //! named, nor anything it cannot type. A template under a choice made on
 //! the count (`n == 1 ? … : …`, `if n == 1` in a view or an action) is the
-//! author's choice already; a unit's abbreviation (`lbs`, `mins`) is the
-//! same for one, and `%` is no word. Counts after `of` (`${done} of
-//! ${total} cards`) are checked too, since the total can be 1.
+//! author's choice already, and under `if n > 12` the count `n` is never one.
+//! A unit's abbreviation (`lbs`, `mins`) is the same for one, and `%` is no
+//! word. Counts after `of` (`${done} of ${total} cards`) are checked too,
+//! since the total can be 1.
 
 use crate::LowerError;
+use contract_syntax::same::same;
 use contract_syntax::{BinOp, Expr, Node, Span, Stmt, TemplatePart, UnOp};
 use contract_types::{infer, Checked, Ref, Scope, Shapes, Ty};
 use std::collections::BTreeSet;
@@ -96,7 +98,8 @@ fn plural_after(text: &str) -> Option<(String, String)> {
     let plural = lower.len() >= 3
         && lower.ends_with('s')
         && !["ss", "us", "is"].iter().any(|end| lower.ends_with(end))
-        && !NOT_PLURAL.contains(&lower.as_str());
+        && !NOT_PLURAL.contains(&lower.as_str())
+        && !acronym(&word, text);
     if !plural {
         return None;
     }
@@ -111,6 +114,14 @@ fn plural_after(text: &str) -> Option<(String, String)> {
         word[..word.len() - 1].to_string()
     };
     Some((word, one))
+}
+
+/// Whether `word` is an acronym, as in `3 GPS points`: capitals beside words that are not, or
+/// that no vowel makes a word. In `3 CARDS LEFT` the whole text is in capitals.
+fn acronym(word: &str, text: &str) -> bool {
+    word.bytes().all(|b| b.is_ascii_uppercase())
+        && (text.bytes().any(|b| b.is_ascii_lowercase())
+            || !word.contains(['A', 'E', 'I', 'O', 'U', 'Y']))
 }
 
 /// `index + 1` after a capitalised word, `Frame ${index + 1} digits`, is a position.
@@ -136,18 +147,65 @@ fn on_one(cond: &Expr) -> bool {
                 || (matches!(op, BinOp::Gt | BinOp::Le) && is(a, 2.0))
         }
         Expr::Unary(UnOp::Not, inner, _) | Expr::Typed(inner, _, _) => on_one(inner),
+        Expr::Let { body, .. } => on_one(body),
         _ => false,
     }
+}
+
+/// The counts that are never one where `cond` is `holds`: `n` for `n > 12` and `12 <= n`, and
+/// `-n` and `0 - n` for `n < -1` and `n != -1`.
+fn never_one(cond: &Expr, holds: bool) -> Vec<Expr> {
+    let (low, high, limit) = match (cond, holds) {
+        (Expr::Binary(BinOp::And, a, b, _), true) => {
+            return [never_one(a, true), never_one(b, true)].concat()
+        }
+        (Expr::Binary(BinOp::Eq, a, b, _), false) | (Expr::Binary(BinOp::Ne, a, b, _), true) => {
+            let minus = b.numeric_literal() == Some(-1.0);
+            return if minus { negated(a) } else { Vec::new() };
+        }
+        (Expr::Binary(BinOp::Gt, a, b, _), true) => (b, a, 1.0),
+        (Expr::Binary(BinOp::Lt, a, b, _), true) => (a, b, 1.0),
+        (Expr::Binary(BinOp::Ge, a, b, _), true) => (b, a, 2.0),
+        (Expr::Binary(BinOp::Le, a, b, _), true) => (a, b, 2.0),
+        _ => return Vec::new(),
+    };
+    if low.numeric_literal().is_some_and(|n| n >= limit) {
+        vec![(**high).clone()]
+    } else if high.numeric_literal().is_some_and(|n| n <= -limit) {
+        negated(low)
+    } else {
+        Vec::new()
+    }
+}
+
+/// `-n` and `0 - n`, as [`same`] compares them.
+fn negated(n: &Expr) -> Vec<Expr> {
+    let (at, n) = (n.span(), Box::new(n.clone()));
+    let zero = Box::new(Expr::Number(0.0, at));
+    vec![
+        Expr::Unary(UnOp::Neg, n.clone(), at),
+        Expr::Binary(BinOp::Sub, zero, n, at),
+    ]
 }
 
 struct Counts<'a> {
     shapes: &'a Shapes,
     /// A component used twice is inlined twice: one line for its source.
     seen: BTreeSet<(u32, u32, u32, u32)>,
+    /// The counts that the conditions around this place keep from being one.
+    past: Vec<Expr>,
     out: Vec<LowerError>,
 }
 
 impl Counts<'_> {
+    /// Visit the branch in which `cond` is `holds`.
+    fn under(&mut self, cond: &Expr, holds: bool, visit: impl FnOnce(&mut Self)) {
+        let outside = self.past.len();
+        self.past.extend(never_one(cond, holds));
+        visit(self);
+        self.past.truncate(outside);
+    }
+
     fn number(&self, e: &Expr, scope: &Scope) -> bool {
         matches!(infer(e, scope, self.shapes), Ok(Ty::Number))
     }
@@ -158,6 +216,10 @@ impl Counts<'_> {
                 continue;
             };
             if let Some(TemplatePart::Text(before)) = i.checked_sub(1).map(|i| &parts[i]) {
+                // In `${wide} × ${tall} patches` the noun counts the product.
+                if i > 1 && ["×", "x", "by"].contains(&before.trim()) {
+                    continue;
+                }
                 let word = before.split_whitespace().last().unwrap_or_default();
                 if LABELS.contains(&word) || next(x) && word.starts_with(char::is_uppercase) {
                     continue;
@@ -166,7 +228,8 @@ impl Counts<'_> {
             let Some((many, one)) = plural_after(text) else {
                 continue;
             };
-            if !self.number(x, scope)
+            if self.past.iter().any(|count| same(count, x))
+                || !self.number(x, scope)
                 || !self
                     .seen
                     .insert((span.source_id, span.line, span.col, span.end_col))
@@ -178,7 +241,10 @@ impl Counts<'_> {
                 message: format!(
                     "this count reads \"1 {many}\" when it is 1: choose the noun by the number, `${{n}} ${{n == 1 ? \"{one}\" : \"{many}\"}}` with the count as `n`, or a `fn` that words every count (`contract vocab plural`)"
                 ),
-                span: x.span(),
+                // An argument put in its place keeps the span of where it was passed.
+                span: Some(x.span())
+                    .filter(|at| (at.source_id, at.line) == (span.source_id, span.line))
+                    .unwrap_or(span),
             });
         }
     }
@@ -199,8 +265,8 @@ impl Counts<'_> {
             Expr::Ternary(cond, yes, no, _) => {
                 self.expr(cond, scope, chosen);
                 let chosen = chosen || on_one(cond);
-                self.expr(yes, scope, chosen);
-                self.expr(no, scope, chosen);
+                self.under(cond, true, |counts| counts.expr(yes, scope, chosen));
+                self.under(cond, false, |counts| counts.expr(no, scope, chosen));
             }
             Expr::Match {
                 subject,
@@ -268,8 +334,8 @@ impl Counts<'_> {
                 } => {
                     self.expr(cond, scope, chosen);
                     let chosen = chosen || on_one(cond);
-                    self.nodes(then, scope, chosen);
-                    self.nodes(otherwise, scope, chosen);
+                    self.under(cond, true, |counts| counts.nodes(then, scope, chosen));
+                    self.under(cond, false, |counts| counts.nodes(otherwise, scope, chosen));
                 }
                 Node::Each {
                     var,
@@ -394,8 +460,10 @@ impl Counts<'_> {
                 } => {
                     self.expr(cond, &scope, chosen);
                     let chosen = chosen || on_one(cond);
-                    self.stmts(then, &scope, chosen);
-                    self.stmts(otherwise, &scope, chosen);
+                    self.under(cond, true, |counts| counts.stmts(then, &scope, chosen));
+                    self.under(cond, false, |counts| {
+                        counts.stmts(otherwise, &scope, chosen)
+                    });
                 }
                 Stmt::Match {
                     subject,
@@ -464,6 +532,7 @@ pub(super) fn count_plural(checked: &Checked<'_>) -> Vec<LowerError> {
     let mut counts = Counts {
         shapes,
         seen: BTreeSet::new(),
+        past: Vec::new(),
         out: Vec::new(),
     };
     let scope = checked.types.component_scope(root, types);

@@ -1,0 +1,11 @@
+type Folder = {
+  id: string,
+  parent: string,
+  name: string,
+}
+
+module:
+  view folder-outline:
+    prop items: Folder[32]
+    prop expanded: string[32]
+    event toggled(id: string)

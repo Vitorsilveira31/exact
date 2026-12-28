@@ -1,0 +1,5 @@
+module:
+  view import-bar:
+    prop label: string
+    prop known: boolean
+    prop fraction: number

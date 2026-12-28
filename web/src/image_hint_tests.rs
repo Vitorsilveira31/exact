@@ -290,7 +290,7 @@ fn decorative_images_cannot_request_focus_or_exposure() {
 }
 
 #[test]
-fn named_buttons_hide_only_their_decorative_symbols() {
+fn a_named_button_hides_the_images_that_describe_nothing() {
     let source = r#"component App:
   view:
     column:
@@ -309,28 +309,58 @@ fn named_buttons_hide_only_their_decorative_symbols() {
     assert_eq!(html.matches(r#"aria-hidden="true""#).count(), 5);
     let files = r#"component App:
   state photo = "/image.svg"
+  state shown = false
+  action change:
+    photo = "/other.svg"
+    shown = true
+  view:
+    column:
+      button aria-label="Save" press=change:
+        image "/image.svg"
+        image photo
+        if shown:
+          image "/late.svg"
+      image "/image.svg" aria-hidden=true
+      image "/image.svg" alt="Harbour"
+"#;
+    let html = crate::expr_tests::build(files).unwrap();
+    let tags: Vec<_> = (html.split("<img ").skip(1))
+        .map(|tag| tag.split('>').next().unwrap())
+        .collect();
+    let empty: Vec<_> = tags.iter().map(|t| t.contains(r#"alt="""#)).collect();
+    assert_eq!(empty, [true, true, false, false], "{tags:?}");
+    assert!(html.contains("alt:''"), "{html}");
+    let mixed = r#"component App:
+  state photo = "/image.svg"
   action clear:
     photo = ""
   view:
     column:
       button aria-label="Save":
-        image "/image.svg"
-        image photo
         image (photo == "" ? "symbol:star" : "/image.svg")
-        image (photo == "" ? "/image.svg" : "symbol:star")
+      button "Clear" press=clear
+"#;
+    let (_temp, request) = crate::regressions_tests::fixture(mixed);
+    let findings = crate::check_source(&request.app.join("app.contract"), mixed);
+    let lines: Vec<_> = (findings.iter())
+        .filter(|f| f.message.contains("separate image nodes"))
+        .map(|f| f.range.as_ref().unwrap().line)
+        .collect();
+    assert_eq!((lines, findings.len()), (vec![8], 1), "{findings:?}");
+    let each = r#"component App:
+  view:
+    column:
       for name in ["symbol:star", "/image.svg"] key=name:
         button aria-label="Save":
           image name
-      button "Clear" press=clear
 "#;
-    let (_temp, request) = crate::regressions_tests::fixture(files);
-    let findings = crate::check_source(&request.app.join("app.contract"), files);
-    let count = |words| {
-        let found = findings.iter().filter(|f| f.message.contains(words));
-        found.count()
-    };
-    let (unnamed, mixed) = (count("no text alternative"), count("separate image nodes"));
-    assert_eq!((unnamed, mixed, findings.len()), (5, 2, 7), "{findings:?}");
+    let html = crate::expr_tests::build(each).unwrap();
+    for drawn in [
+        "<svg viewBox=\"0 0 24 24\" width=\"1em\" height=\"1em\" aria-hidden=\"true\"",
+        "<img alt=\"\"",
+    ] {
+        assert_eq!(html.matches(drawn).count(), 1, "{html}");
+    }
 }
 
 #[test]

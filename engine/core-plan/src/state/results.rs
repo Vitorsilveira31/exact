@@ -3,11 +3,27 @@
 use super::*;
 use actions::Call;
 use alloc::rc::Weak;
+use exact_core_eval::routes::Routes;
 
 pub(super) struct Receiver {
     address: Weak<str>,
     action: ActionsId,
 }
+
+/// How a result reads the router's visits. Only the router link names these reads, so a
+/// plan without a router links none of them.
+#[derive(Clone, Copy)]
+pub(super) struct Visits {
+    top: fn(&Routes, &Value) -> Option<u64>,
+    entry: for<'a> fn(&Routes, &'a Value) -> Option<&'a Value>,
+    pairs: fn(&Routes, &Value) -> BTreeSet<(u64, u64)>,
+}
+
+pub(super) const VISITS: Visits = Visits {
+    top: Routes::top_visit,
+    entry: Routes::top_entry,
+    pairs: Routes::visit_pairs,
+};
 
 type Opening = ((u64, u64), Receiver);
 
@@ -26,16 +42,15 @@ impl Intent {
         locals: &mut LocalWrites<Value>,
         journal: &mut Vec<String>,
     ) -> Result<Option<Opening>, ActionError> {
-        let (routes, _) = state.routing().ok_or(ActionError::MissingRouter)?;
+        let (routes, link) = state.routing().ok_or(ActionError::MissingRouter)?;
+        let visits = &link.operations.visits;
         let current = &state.graph.slots[plan.router.unwrap().0 as usize].value;
-        let from = routes
-            .top_visit(current)
-            .ok_or(ActionError::RouterRefused)?;
-        let to = routes.top_visit(next).ok_or(ActionError::RouterRefused)?;
+        let from = (visits.top)(routes, current).ok_or(ActionError::RouterRefused)?;
+        let to = (visits.top)(routes, next).ok_or(ActionError::RouterRefused)?;
         if from == to {
             return Ok(None);
         }
-        let top = routes.top_entry(current);
+        let top = (visits.entry)(routes, current);
         if !(0..context.cut(None).unwrap_or(0))
             .any(|d| context.item(d).is_some_and(|(entry, _)| Some(entry) == top))
         {
@@ -96,7 +111,8 @@ impl State {
             return;
         }
         let current = &self.graph.slots[plan.router.unwrap().0 as usize].value;
-        let pairs = self.routing().unwrap().0.visit_pairs(current);
+        let (routes, link) = self.routing().unwrap();
+        let pairs = (link.operations.visits.pairs)(routes, current);
         self.receivers.retain(|pair, r| {
             pairs.contains(pair)
                 && self

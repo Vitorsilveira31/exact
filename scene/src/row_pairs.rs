@@ -48,7 +48,7 @@ fn fast_set_with_capacity<K>(cap: usize) -> FastSet<K> {
 }
 
 /// Node flags that affect concrete UIKit view construction or gesture setup, matching
-/// `apple/swift/RowRecycle.swift` and `apple/tool/src/build/swift_hooks.rs`.
+/// `apple/swift/RowRecycle.swift` and `apple/tool/src/build/host_hooks.rs`.
 /// `flag::NATIVEHOVER` is only set when hover is bound, so one uniform mask agrees with
 /// both hover and non-hover products.
 pub const SHAPE_FLAGS: u32 =

@@ -1,0 +1,43 @@
+component App:
+  state rows = 10
+  state heard = "Heard nothing"
+  state seen = "Saw nothing"
+  action moved(x: number, y: number, e: ScrollEvent):
+    heard = `Heard ${e.scrollLeft},${e.scrollTop} ${e.scrollWidth}x${e.scrollHeight} ${e.clientWidth}x${e.clientHeight}`
+  action look(id: string):
+    seen = (match scrollMetrics(id) { case some(m) => `Saw ${m.scrollLeft},${m.scrollTop} ${m.scrollWidth}x${m.scrollHeight} ${m.clientWidth}x${m.clientHeight}`, case none => "Saw none" })
+  action grow:
+    rows = 20
+  action by(id: string, x: number, y: number):
+    scrollBy(id, x, y)
+  action page(y: number):
+    scrollBy(0, y)
+  view:
+    column width=300 height=300:
+      scroll height=40 overflow-x="auto" overflow-y="hidden" id="rail":
+        row width=1200 height=20:
+          button "Look outer" press=look("outer") width=90
+          button "Look inner" press=look("inner") width=90
+          button "Look rail" press=look("rail") width=90
+          button "Grow" press=grow width=90
+          button "Down" press=by("outer", 0, 200) width=90
+          button "Up" press=by("outer", 0, -90000) width=90
+          button "Page" press=page(120) width=90
+          button "Page end" press=page(90000) width=90
+          button "Across" press=by("rail", 50, 70) width=90
+          button "Look both" press=look("both") width=90
+          button "Both" press=by("both", 30, 70) width=90
+          button "Look wide" press=look("wide") width=90
+          button "Wide" press=by("wide", 50, 0) width=90
+          button "Both across" press=by("both", 20, 0) width=90
+      text heard testId="heard"
+      text seen testId="seen"
+      scroll id="wide" height=20 width=200 overflow="auto" flex-shrink=0:
+        column width=320 height=20 flex-shrink=0
+      scroll document id="outer" height=100 width=200 scroll=moved:
+        scroll id="inner" height=50 width=200 flex-shrink=0:
+          column height=400 width=200
+        for n in range(rows) key=n:
+          column height=50 width=200 flex-shrink=0
+      scroll id="both" height=50 width=200 overflow="auto":
+        column width=300 height=400

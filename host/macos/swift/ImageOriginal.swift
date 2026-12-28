@@ -4,30 +4,15 @@ import ImageIO
 struct MacImageOriginal {
   private var readFile: (() -> Data?)?
 
-  mutating func source(_ files: ExactAppFiles, _ name: String) throws -> CGImageSource? {
-    // Check the open descriptor before and after each read. Retain only the
-    // identity from the first read, so a thumbnail need not keep the file bytes.
-    var first: stat?
-    func read() throws -> Data {
-      try files.imageBytes(name) { file, size in
-        var now = stat()
-        guard fstat(file.fileDescriptor, &now) == 0 else { throw CocoaError(.fileReadUnknown) }
-        guard now.st_size == size else { throw CocoaError(.fileReadCorruptFile) }
-        guard let old = first else {
-          first = now
-          return
-        }
-        guard old.st_dev == now.st_dev, old.st_ino == now.st_ino, old.st_size == now.st_size,
-          old.st_ctimespec.tv_sec == now.st_ctimespec.tv_sec,
-          old.st_ctimespec.tv_nsec == now.st_ctimespec.tv_nsec,
-          old.st_mtimespec.tv_sec == now.st_mtimespec.tv_sec,
-          old.st_mtimespec.tv_nsec == now.st_mtimespec.tv_nsec
-        else { throw CocoaError(.fileReadCorruptFile) }
-      }
+  /// Keeps which file `name` was, and not its bytes, which a thumbnail does not need.
+  mutating func keep(_ files: ExactAppFiles, _ name: String, _ file: AppImageFile?) {
+    readFile = {
+      guard let file,
+        let (bytes, now) = try? files.imageBytes(name, limit: ImagePixels.encodedLimit),
+        let now, file.same(now)
+      else { return nil }
+      return bytes
     }
-    let bytes = try read()
-    readFile = { try? read() }
-    return ImagePixels.source(bytes)
   }
 
   func read(_ name: String) -> Data? {

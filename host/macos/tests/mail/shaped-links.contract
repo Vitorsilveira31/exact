@@ -1,0 +1,14 @@
+component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column padding=20 gap=12 width=160:
+      text "Balanced" text-wrap="balance"
+      text testId="line" font-size=17:
+        text "Read the "
+        text role="button" press=add testId="story":
+          text "whole "
+          text "long story" font-weight=700
+        text " that goes on."
+      text `${count}` testId="count"

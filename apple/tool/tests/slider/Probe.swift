@@ -1,16 +1,37 @@
 import UIKit
 
 func linksSliderText() -> Bool { true }
+func linksSliderThumbless() -> Bool { true }
+func sliderLimits(_ scene: Snapshot?, _ id: UInt32) -> (min: Float, max: Float)? {
+  id == 7 ? scene?.limits : nil
+}
+func linksSliderNeutral() -> Bool { true }
+
+func suggestion(_ scene: Snapshot, _ id: UInt32) -> String {
+  (id == 7 || id == 8) && !scene.marks.isEmpty ? "goals" : ""
+}
 
 final class Snapshot {
   var item = ExactSceneNode()
   var form = ExactSceneFormControl(node: 7, flags: 4, value: 4, min: 2, max: 9, step: 2)
+  var limits: (min: Float, max: Float)?
   var valueText = ""
   var blocked = false
   var revision: UInt64 = 1
-  func node(_ id: UInt32) -> ExactSceneNode? { id == 7 ? item : nil }
+  var marks: [String] = []
+  func parent(_ id: UInt32) -> Int64 { id == 7 || id == 8 ? 1 : id >= 10 ? 8 : -1 }
+  func subtree(_ ids: [UInt32]) -> [UInt32] { ids }
+  func children(_ id: UInt32) -> [UInt32] {
+    id == 1 ? [7, 8] : marks.indices.map { UInt32($0) + 10 }
+  }
+  func option(_ id: UInt32) -> (value: String, name: String?) { (marks[Int(id) - 10], nil) }
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    var row = item
+    row.kind = id == 8 ? SceneKind.box.rawValue : SceneKind.range.rawValue
+    return id >= 7 ? row : nil
+  }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    id == 7 && table == .formcontrol ? form as? T : nil
+    return id == 7 && table == .formcontrol ? form as? T : nil
   }
   func name(_ id: UInt32) -> String { "Level" }
   func text(_ id: UInt32) -> String { id == 7 ? valueText : "" }
@@ -62,7 +83,7 @@ struct Probe {
     precondition(slider.accessibilityLabel == "Level" && Float(slider.accessibilityValue!) == 4)
     precondition(slider.accessibilityTraits.contains(.adjustable))
     precondition(host.events.isEmpty)
-    for end: UIControl.Event in [.touchUpInside, .touchUpOutside, .touchCancel] {
+    for end: UIControl.Event in [.touchUpInside, .touchUpOutside] {
       let start = host.events.count
       fire(.touchDown)
       slider.value = 5
@@ -82,6 +103,25 @@ struct Probe {
       precondition(host.revisions.last == snap.revision)
       host.syncSliderFace(7)
     }
+    // The scene can already show the preview when the system takes the touch.
+    let beforeCancel = host.events.count
+    snap.form.value = 2
+    host.syncSliderFace(7)
+    fire(.touchDown)
+    slider.value = 4
+    fire(.valueChanged)
+    snap.form.value = 4
+    snap.revision += 1
+    host.syncSliderFace(7)
+    fire(.touchCancel)
+    guard host.events[beforeCancel...] == [.controlinput, .controlinput],
+      host.values[beforeCancel...] == [4, 2], host.revisions.last == snap.revision,
+      slider.value == 2, slider.accessibilityValue == "2.0"
+    else { exit(47) }
+    fire(.touchDown)
+    fire(.touchCancel)
+    precondition(host.events.count == beforeCancel + 2)
+
     snap.valueText = "Low"
     host.syncSliderFace(7)
     precondition(slider.accessibilityValue == "Low")
@@ -127,7 +167,14 @@ struct Probe {
     host.syncSliderFace(7)
     fire(.touchUpInside)
     precondition(slider.value == 4 && host.events.count == count)
+    fire(.touchDown)
     snap.blocked = true
+    slider.isUserInteractionEnabled = false
+    host.syncSliderFace(7)
+    precondition(slider.isEnabled)
+    slider.accessibilityIncrement()
+    precondition(slider.value == 4 && host.events.count == count)
+    slider.isUserInteractionEnabled = true
     slider.value = 5
     fire(.valueChanged)
     snap.item.flags = SceneFlag.disabled
@@ -138,7 +185,40 @@ struct Probe {
     fire(.valueChanged)
     precondition(host.events.count == count)
 
-    snap.item.flags = 0
+    // This app links no accessibility code, which would give the slider a direction too.
+    let sides: [(UInt32, UISemanticContentAttribute)] = [
+      (SceneFlag.layoutRtl, .forceRightToLeft), (0, .forceLeftToRight),
+    ]
+    for (flags, side) in sides {
+      snap.item.flags = flags
+      host.syncSliderFace(7)
+      guard slider.semanticContentAttribute == side else { exit(44) }
+      let before = slider.value
+      slider.accessibilityIncrement()
+      precondition(slider.value > before, "\(before) to \(slider.value)")
+    }
+    for end: UIControl.Event in [.touchUpInside, .touchUpOutside] {
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 5, min: 0, max: 10, step: 1)
+      snap.valueText = "50 percent"
+      host.syncSliderFace(7)
+      let before = host.events.count
+      fire(.touchDown)
+      snap.revision += 1
+      snap.form.max = 20
+      snap.valueText = "25 percent"
+      host.syncSliderFace(7)
+      precondition(slider.value == 5 && slider.maximumValue == 10)
+      fire(end)
+      guard slider.value == 5, slider.maximumValue == 20,
+        slider.accessibilityValue == "25 percent", host.events.count == before
+      else {
+        print(
+          "Released \(slider.value) of \(slider.maximumValue), read \(slider.accessibilityValue!), sent \(host.events.count - before) events"
+        )
+        exit(48)
+      }
+    }
+
     // The same tick can mean a different percentage when only the maximum changes.
     func changeMaximum(
       from live: Float, to published: Float, step: Float, thumb: Float, text: String
@@ -165,6 +245,198 @@ struct Probe {
     changeMaximum(from: 1, to: 2, step: 0.1, thumb: 0.9, text: "45 percent")
     changeMaximum(from: 10, to: 5, step: 1, thumb: 5, text: "100 percent")
 
+    if #available(iOS 26, *) {
+      let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+      slider.frame = window.bounds
+      window.addSubview(slider)
+      defer { slider.removeFromSuperview() }
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 30, min: 0, max: 120, step: 1)
+      snap.valueText = "30 seconds"
+      let start = host.events.count
+      host.syncSliderFace(7)
+      snap.form.flags |= 1 << 3
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .thumbless else { exit(48) }
+      snap.form.flags = 4
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .default else { exit(48) }
+      precondition(slider.value == 30 && host.events.count == start)
+      snap.form.flags |= 1 << 3
+      host.syncSliderFace(7)
+      snap.item.flags = SceneFlag.layoutRtl
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .thumbless else { exit(49) }
+      snap.form.flags |= 1 << 9 | 1_398_101 << 10
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .thumbless else { exit(49) }
+      precondition(slider.value == 30 && slider.accessibilityValue == "30 seconds")
+      precondition(slider.accessibilityTraits.contains(.adjustable))
+      slider.accessibilityIncrement()
+      slider.accessibilityDecrement()
+      fire(.touchDown)
+      slider.value = 42
+      fire(.valueChanged)
+      // The player expands on input, before the scene echoes the new position.
+      snap.form.flags &= ~(1 << 3)
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .thumbless, slider.value == 42 else { exit(50) }
+      fire(.touchUpInside)
+      guard slider.sliderStyle == .default, slider.value == 42 else { exit(50) }
+      snap.form.value = 42
+      snap.valueText = "42 seconds"
+      host.syncSliderFace(7)
+      fire(.touchDown)
+      snap.form.flags |= 1 << 3
+      host.syncSliderFace(7)
+      guard slider.sliderStyle == .default else { exit(50) }
+      fire(.touchCancel)
+      guard slider.sliderStyle == .thumbless else { exit(50) }
+      precondition(slider.value == 42 && slider.accessibilityValue == "42 seconds")
+      precondition(host.values[start...] == [31, 31, 30, 30, 42, 42])
+      precondition(
+        host.events[start...] == [
+          .controlinput, .controlchange, .controlinput, .controlchange, .controlinput,
+          .controlchange,
+        ])
+
+      // Bits 10 to 31 place 1 a third of the way from 0.5 to 2.
+      let plain = ExactSceneFormControl(
+        node: 7, flags: 4, value: 0.75, min: 0.5, max: 2, step: 0.25)
+      var neutral = plain
+      neutral.flags |= 1 << 9 | 1_398_101 << 10
+      for (row, place) in [(neutral, Float(1) / 3), (plain, 0), (neutral, Float(1) / 3)] {
+        snap.form = row
+        snap.valueText = ""
+        host.syncSliderFace(7)
+        let drawn = slider.trackConfiguration
+        guard let track = drawn, abs(track.neutralValue - place) < 1e-6,
+          !track.allowsTickValuesOnly,
+          slider.sliderStyle == .default,
+          slider.value == 0.75
+        else {
+          print(
+            "Track \(String(describing: drawn)) at \(slider.value), expected \(place)"
+          )
+          exit(43)
+        }
+        slider.accessibilityIncrement()
+        precondition(slider.value == 1 && host.values.suffix(2) == [1, 1])
+      }
+
+      func checkMarks(_ width: CGFloat, _ positions: [Float]) {
+        slider.frame.size.width = width
+        slider.layoutIfNeeded()
+        let config = slider.trackConfiguration
+        let ticks = config?.ticks.map(\.position) ?? []
+        guard ticks.count == positions.count, config?.allowsTickValuesOnly != true,
+          zip(ticks, positions).allSatisfy({ abs($0 - $1) < 1e-6 })
+        else {
+          print("width \(width), expected \(positions), got \(ticks)")
+          exit(51)
+        }
+      }
+      snap.form = ExactSceneFormControl(
+        node: 7, flags: neutral.flags, value: 15, min: 5, max: 25, step: 5)
+      snap.marks = ["25", "5", "10", "20", "15", "15.0", "8", "30"]
+      host.syncSliderFace(7)
+      let positions: [Float] = [0, 0.25, 0.5, 0.75, 1]
+      checkMarks(300, positions)
+      snap.marks[2] = "12"
+      refreshSliderLists(host, snap, [12], false)
+      checkMarks(300, [])
+      snap.marks[2] = "10"
+      refreshSliderLists(host, snap, [12], false)
+      checkMarks(300, positions)
+      checkMarks(32, [])
+      checkMarks(300, positions)
+      precondition(abs(slider.trackConfiguration!.neutralValue - 1 / 3) < 1e-6)
+      for value: Float in [20, 25, 20, 15, 10, 5, 10, 15] {
+        let before = host.events.count
+        if slider.value < value {
+          slider.accessibilityIncrement()
+        } else {
+          slider.accessibilityDecrement()
+        }
+        precondition(slider.value == value && Float(slider.accessibilityValue!) == value)
+        precondition(host.events[before...] == [.controlinput, .controlchange])
+        precondition(host.values[before...] == [value, value])
+      }
+      snap.marks = ["5", "15", "25"]
+      refreshSliderLists(host, snap, [8], false)
+      checkMarks(300, [0, 0.5, 1])
+      slider.accessibilityIncrement()
+      precondition(slider.value == 20 && host.values.suffix(2) == [20, 20])
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 4, min: 2, max: 9, step: 2)
+      snap.marks = ["2", "4", "6", "8"]
+      host.syncSliderFace(7)
+      checkMarks(300, [])
+      snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 0.2, min: 0, max: 0.5, step: 0.01)
+      snap.marks = (0...50).map { String(Double($0) / 100) }
+      host.syncSliderFace(7)
+      checkMarks(300, [])
+      checkMarks(600, (0...50).map { Float($0) / 50 })
+      checkMarks(300, [])
+      snap.marks = []
+      host.syncSliderFace(7)
+      checkMarks(600, [])
+    }
+
+    snap.valueText = ""
+    let ranges: [(Float, Float, Float, Float, Float)] = [
+      (1, 1.3, 0.1, 1.2, 1.3),
+      (0.6, 0.9, 0.1, 0.8, 0.9),
+      (-0.1, 0.137, 0.001, 0.136, 0.137),
+      (-1, 0.3, 0.1, 0.2, 0.3),
+      (2, 9, 2, 6, 8),
+    ]
+    var failed = false
+    for (low, high, step, previous, last) in ranges {
+      snap.form = ExactSceneFormControl(
+        node: 7, flags: 4, value: previous, min: low, max: high, step: step)
+      host.syncSliderFace(7)
+      let start = host.events.count
+      slider.accessibilityIncrement()
+      let incremented = slider.accessibilityValue!
+      host.syncSliderFace(7)
+      fire(.touchDown)
+      slider.value = high
+      fire(.valueChanged)
+      fire(.touchUpInside)
+      let dragged = slider.accessibilityValue!
+      snap.form.value = last
+      host.syncSliderFace(7)
+      slider.accessibilityIncrement()
+      if incremented != String(last) || dragged != String(last)
+        || slider.accessibilityValue != String(last)
+        || host.events[start...] != [.controlinput, .controlchange, .controlinput, .controlchange]
+        || host.values[start...] != [last, last, last, last]
+      {
+        print(
+          "\(low)...\(high) by \(step), increment \(incremented), drag \(dragged), sent \(host.values[start...])"
+        )
+        failed = true
+      }
+    }
+    if failed { exit(45) }
+
+    snap.form = ExactSceneFormControl(
+      node: 7, flags: 4, value: Float(0.2).nextUp, min: -1, max: 0.3, step: 0.1)
+    host.syncSliderFace(7)
+    let start = host.events.count
+    fire(.touchDown)
+    for position: Float in [0.21, 0.3, 0.2] {
+      slider.value = position
+      fire(.valueChanged)
+    }
+    // The scene can still show the previous tick when the thumb returns to its start.
+    snap.form.value = 0.3
+    host.syncSliderFace(7)
+    fire(.touchUpInside)
+    guard slider.accessibilityValue == "0.2",
+      host.events[start...] == [.controlinput, .controlinput],
+      host.values[start...] == [0.3, 0.2]
+    else { exit(46) }
+
     // Use integer hundredths for scene replies, independent of the slider's Float arithmetic.
     for low in [0, -100] {
       for step in [10, 1, 25, 30] {
@@ -179,7 +451,7 @@ struct Probe {
           slider.value = reply == stops.last ? 1 : reply
           fire(.valueChanged)
           host.syncSliderFace(7)
-          precondition(slider.accessibilityValue == String(slider.value))
+          precondition(slider.accessibilityValue == String(reply) && host.values.last == reply)
           // The reply can arrive during tracking, with no further revision on release.
           snap.form.value = reply
           snap.valueText = "Level \(reply)"
@@ -192,5 +464,42 @@ struct Probe {
         }
       }
     }
+
+    snap.form = ExactSceneFormControl(node: 7, flags: 4, value: 120, min: 0, max: 600, step: 1)
+    snap.limits = (0, 180)
+    host.syncSliderFace(7)
+    let beforeLimits = host.values.count
+    snap.limits?.max = 240
+    host.syncSliderFace(7)
+    guard slider.value == 120, slider.maximumValue == 600, host.values.count == beforeLimits else {
+      exit(49)
+    }
+    snap.limits?.max = 180
+    host.syncSliderFace(7)
+    fire(.touchDown)
+    slider.value = 500
+    fire(.valueChanged)
+    slider.value = 500
+    fire(.valueChanged)
+    fire(.touchUpInside)
+    fire(.touchDown)
+    slider.value = 500
+    fire(.valueChanged)
+    fire(.touchUpInside)
+    slider.accessibilityIncrement()
+    guard Array(host.events.dropFirst(beforeLimits)) == [.controlinput, .controlchange],
+      slider.value == 180, Array(host.values.dropFirst(beforeLimits)) == [180, 180]
+    else {
+      exit(49)
+    }
+    snap.form.value = 180
+    snap.form.step = 5
+    snap.limits?.min = 1
+    snap.limits?.max = 0
+    host.syncSliderFace(7)
+    slider.value = 500
+    fire(.valueChanged)
+    slider.accessibilityDecrement()
+    guard slider.value == 180, host.values.count == beforeLimits + 2 else { exit(49) }
   }
 }

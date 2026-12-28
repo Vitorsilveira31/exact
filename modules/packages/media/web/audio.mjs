@@ -219,7 +219,13 @@ export function createAudioMediaSession(context = {}) {
       const token = ++startToken;
       let stream = null;
       try {
-        stream = await mediaDevices.getUserMedia({ audio: true, video: false });
+        stream = await mediaDevices.getUserMedia({ audio: true, video: false }).catch((err) => {
+          if (err?.name === "NotAllowedError") {
+            throw makeError("PermissionDenied", "Allow the microphone for this page in the browser");
+          }
+          // The `code` of a `DOMException` is a legacy number.
+          throw makeError("Unavailable", `the microphone did not open: ${err?.message ?? err}`);
+        });
         if (destroyed || token !== startToken) {
           // Cancelled by stopAudioRecording() or destroy() while getUserMedia was pending: the
           // late stream is stopped at once and no MediaRecorder is constructed. Lock state was

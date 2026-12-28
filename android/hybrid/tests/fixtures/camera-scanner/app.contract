@@ -29,5 +29,5 @@ component App:
           camera-box width=225 height=300 scanned=received unavailable=unavailable presentationFailed=unavailable
         else:
           text "Camera access required"
-      dialog id="modal" width=240 height=160:
+      dialog id="modal" aria-label="Sheet" width=240 height=160:
         button "Done" commandfor="modal" command="close"

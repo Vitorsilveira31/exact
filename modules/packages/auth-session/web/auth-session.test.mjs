@@ -9,8 +9,10 @@ function makeWindow() {
   return {
     open() {
       lastPopup = {
+        closed: false,
         close() {
-          closedPopups += 1;
+          if (!this.closed) closedPopups += 1;
+          this.closed = true;
         },
       };
       return lastPopup;
@@ -33,8 +35,18 @@ function makeWindow() {
     get closedPopups() {
       return closedPopups;
     },
+    get lastPopup() {
+      return lastPopup;
+    },
   };
 }
+
+/** How a call ends: its answer or the code of its error. `rejects` would wait for a call that never does. */
+const outcome = (call) =>
+  Promise.race([
+    call.then((answer) => answer.callbackUrl, (error) => error.code),
+    Bun.sleep(500).then(() => "pending"),
+  ]);
 
 describe("@exact/auth-session web adapter", () => {
   test("ignores cross-origin postMessage, verifies state, closes popup, and cleans listeners", async () => {
@@ -99,6 +111,61 @@ describe("@exact/auth-session web adapter", () => {
     winB.dispatchMessage("https://app.exact.example", { callbackUrl: `${cb}?code=ok&state=sb` });
     expect((await pB).callbackUrl).toContain("code=ok");
     sB.destroy();
+  });
+
+  test("opens again once the person has closed the window, and drops the first window's late answer", async () => {
+    const win = makeWindow();
+    const cb = "https://app.exact.example/cb";
+    const session = createAuthSession({ window: win, allowedCallbacks: [cb] });
+    const open = (state) =>
+      session.openAuthSession({ url: "https://idp.exact.example/a", callback: cb, state });
+
+    const first = open("one");
+    const window = win.lastPopup;
+    expect(await outcome(open("two"))).toBe("Busy");
+    window.closed = true;
+    // A call that opens no window leaves the first one waiting.
+    const opens = win.open;
+    win.open = () => null;
+    expect(await outcome(open("two"))).toBe("PopupBlocked");
+    win.open = opens;
+    expect(win.listenerCount("message")).toBe(1);
+
+    const second = open("two");
+    expect(await outcome(first)).toBe("Cancelled");
+    expect(win.listenerCount("message")).toBe(1);
+    // The first window can still answer: it reads as closed after a provider's Cross-Origin-Opener-Policy.
+    win.dispatchMessage("https://app.exact.example", { callbackUrl: `${cb}?code=late&state=one` }, window);
+    win.dispatchMessage("https://app.exact.example", { callbackUrl: `${cb}?code=new&state=two` });
+    expect((await second).callbackUrl).toContain("code=new");
+    expect(win.listenerCount("message")).toBe(0);
+    session.destroy();
+  });
+
+  test("a cancelled call closes its window, and a finished one forgets its signal", async () => {
+    const win = makeWindow();
+    const cb = "https://app.exact.example/cb";
+    const session = createAuthSession({ window: win, allowedCallbacks: [cb] });
+    const open = (state, signal) =>
+      session.openAuthSession({ url: "https://idp.exact.example/a", callback: cb, state }, signal);
+
+    const call = new AbortController();
+    const first = open("one", call.signal);
+    call.abort();
+    expect(await outcome(first)).toBe("Cancelled");
+    expect(win.closedPopups).toBe(1);
+    expect(win.listenerCount("message")).toBe(0);
+    expect(await outcome(open("one", call.signal))).toBe("Cancelled");
+
+    const done = new AbortController();
+    const heard = new Set();
+    done.signal.addEventListener = (_, listener) => heard.add(listener);
+    done.signal.removeEventListener = (_, listener) => heard.delete(listener);
+    const second = open("two", done.signal);
+    win.dispatchMessage("https://app.exact.example", { callbackUrl: `${cb}?code=ok&state=two` });
+    expect((await second).callbackUrl).toContain("code=ok");
+    expect(heard.size).toBe(0);
+    session.destroy();
   });
 
   test("seeded: rejects userinfo loopback spoofing, null origins, non-HTTPS URLs, ungranted callback, and state mismatch", async () => {

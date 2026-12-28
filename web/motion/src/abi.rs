@@ -308,6 +308,11 @@ pub extern "C" fn m_gp_tap_positions(len: u32) -> *mut f64 {
     input_buffer(len as usize, 3 * codec::MAX_F64_IN)
 }
 
+/// Marks the module that reports a pinch, so that no other app links it.
+#[cfg(feature = "pinch")]
+#[no_mangle]
+pub extern "C" fn m_gp_pinch() {}
+
 fn input_buffer(n: usize, limit: usize) -> *mut f64 {
     if n > limit {
         return core::ptr::null_mut();
@@ -614,15 +619,13 @@ pub extern "C" fn m_order_list(
         list_id: id.to_string(),
         group: (group != 0).then(|| group.to_string()),
         document_x: x,
-        top_clip: 0.,
         viewport_origin: [x, y],
         viewport_size: [width, height],
         scroll_y: scroll,
         max_scroll_y: (extent - height).max(0.),
         content_extent: extent,
         total_count: count as usize,
-        first_y: 0.,
-        slots: Vec::new(),
+        ..Default::default()
     });
 }
 
@@ -639,6 +642,7 @@ pub extern "C" fn m_order_row(node: u32, index: u32, key: u32, y: f64, height: f
         logical_index: index as usize,
         y,
         height,
+        selected: false,
     });
     if active != 0 {
         state.handles.push(ReorderHandleDesc {

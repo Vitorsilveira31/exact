@@ -11,7 +11,7 @@ private final class MacWorldWake {
   init(_ view: MacWorldView) {
     let s = DispatchSource.makeUserDataAddSource(queue: .main)
     s.setEventHandler { [weak view] in
-      MainActor.assumeIsolated { view?.drainOutputs() }
+      MainActor.assumeIsolated { view?.drainWorldOutputs() }
     }
     s.resume()
     self.source = s
@@ -23,7 +23,7 @@ private final class MacWorldWake {
 }
 
 @MainActor
-final class MacWorldView: NSView, WorldGamepadHost {
+class MacWorldView: NSView, WorldGamepadHost {
   var surfaceName = ""
   var onRecord: ((String) -> Void)?
   var onRefusal: ((String) -> Void)?
@@ -181,14 +181,14 @@ final class MacWorldView: NSView, WorldGamepadHost {
     guard let mounted else {
       // Release retained wake object if mount returned null before taking ownership.
       Unmanaged<MacWorldWake>.fromOpaque(wakePtr).release()
-      return finish("exact_world_mount returned null for surface \(surfaceName)")
+      return fail("exact_world_mount returned null for surface \(surfaceName)")
     }
     handle = mounted
     if Self.wantsSnapshotCapture {
       enableMacWorldSnapshot(mounted, offscreenProbe: Self.isOffscreenBackgroundProbe)
     }
     if let window { reportWindow(window) }
-    drainOutputs()
+    drainWorldOutputs()
   }
 
   private func reportWindow(_ window: NSWindow) {
@@ -385,21 +385,15 @@ final class MacWorldView: NSView, WorldGamepadHost {
     return true
   }
 
-  /// Name a key by its physical code. AppKit reports a modifier key only through
-  /// `flagsChanged(with:)`, whose device-dependent bits (IOKit `NX_DEVICE*KEYMASK`, by key
-  /// code from 54) say whether that side is now down. Caps Lock is down while it is on.
+  /// Name a key by its physical code.
   static func worldKey(_ event: NSEvent, down: Bool) -> (String, Bool)? {
     let code = macKeyCodeToW3C(event.keyCode).1
     guard !code.isEmpty else { return nil }
     guard event.type == .flagsChanged else { return (code, down) }
-    guard (54...62).contains(event.keyCode) else { return nil }
-    let side: [UInt] = [0x10, 0x8, 0x2, 0, 0x20, 0x1, 0x4, 0x40, 0x2000]
-    let bit = side[Int(event.keyCode) - 54]
-    let flags = event.modifierFlags
-    return (code, bit == 0 ? flags.contains(.capsLock) : flags.rawValue & bit != 0)
+    return macModifierIsDown(event).map { (code, $0) }
   }
 
-  func drainOutputs() {
+  func drainWorldOutputs() {
     guard let handle else { return }
     if gamepads.attachIfReady(self) {
       // The first focus notification may have preceded input readiness.
@@ -431,12 +425,12 @@ final class MacWorldView: NSView, WorldGamepadHost {
       audio.stop()
       removeLifecycleObservers()
       exact_world_close(handle)
-      return finish(lastRefusal ?? "the world ended", reasons)
+      return fail(lastRefusal ?? "the world ended", reasons)
     }
     for reason in reasons { onRefusal?(reason) }
   }
 
-  private func finish(_ message: String, _ reasons: [String] = []) {
+  func fail(_ message: String, _ reasons: [String] = []) {
     guard failure == nil else { return }
     failure = message
     if reasons.isEmpty { onRefusal?(message) }

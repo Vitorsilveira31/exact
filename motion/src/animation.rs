@@ -17,6 +17,7 @@
 
 use crate::easing::{Easing, EasingError};
 use crate::property::{Property, Value};
+use exact_svg_parse::TransformList;
 
 mod parse;
 mod schedule;
@@ -118,6 +119,9 @@ pub struct Keyframe {
     /// A `light-dark()` colour's value under a dark appearance, for each of
     /// `values` that has one; `values` holds the light one (LLP 1062 D9).
     pub dark: Vec<(Property, Value)>,
+    /// CSS `transform`, a list of functions and so no [`Value`]
+    /// ([`Animation::transform`] samples it).
+    pub transform: Option<TransformList>,
 }
 
 impl Keyframe {
@@ -215,6 +219,8 @@ pub enum AnimationError {
     DarkWithoutLight(Property),
     /// Keyframes that name different `font-variation-settings` axes.
     AxesDiffer,
+    /// Keyframes whose `transform`s name different functions.
+    TransformsDiffer,
     /// An `-exact-exit-animation` that never ends — an `infinite` count, or
     /// `paused` — would keep its leaving node forever (LLP 1063).
     Endless,
@@ -258,6 +264,9 @@ impl std::fmt::Display for AnimationError {
             // @ref LLP 1019 §13 D10 — the axes interpolate one by one.
             AnimationError::AxesDiffer => f.write_str(
                 "every keyframe that sets `font-variation-settings` names the same axes, which interpolate one by one",
+            ),
+            AnimationError::TransformsDiffer => f.write_str(
+                "Give each stop the same functions in the same order in `transform`, or `none`. A function that a stop does not need takes its neutral value, as `scaleY(1)` or `skewX(0deg)`",
             ),
             AnimationError::Endless => f.write_str(
                 "an exit animation ends: it is not `infinite` and not `paused`",
@@ -326,6 +335,11 @@ impl Keyframes {
             .any(|(p, v)| *p == Property::Scale && v.x != v.y)
     }
 
+    /// Every `transform` that some keyframe declares, in offset order.
+    pub fn transforms(&self) -> impl Iterator<Item = &TransformList> {
+        self.0.iter().filter_map(|f| f.transform.as_ref())
+    }
+
     /// Check the rule's shape.
     pub fn validate(&self) -> Result<(), AnimationError> {
         if self.0.len() > MAX_KEYFRAMES {
@@ -333,6 +347,15 @@ impl Keyframes {
         }
         let mut last = 0.0;
         let mut axes: Option<Vec<u32>> = None;
+        if self.transforms().any(|t| !t.is_finite()) {
+            return Err(AnimationError::NonFinite("keyframe value"));
+        }
+        let mut lists = self.transforms().filter(|t| !t.0.is_empty());
+        if let Some(first) = lists.next() {
+            if !lists.all(|t| t.matches(first)) {
+                return Err(AnimationError::TransformsDiffer);
+            }
+        }
         for frame in self.0.iter() {
             if !frame.offset.is_finite() {
                 return Err(AnimationError::NonFinite("keyframe offset"));
@@ -430,7 +453,8 @@ impl Keyframes {
         easing: &'a Easing,
     ) -> Vec<(f64, &'a Easing, Value)> {
         let mut track = vec![(0.0, easing, underlying); self.0.len() + 2];
-        let (len, _) = self.fill_track_declared(property, underlying, dark, easing, &mut track);
+        let get = |f: &Keyframe| f.get(property, dark);
+        let (len, _) = self.fill_track_declared(get, underlying, easing, &mut track);
         track.truncate(len);
         track
     }
@@ -446,36 +470,29 @@ impl Keyframes {
         f: impl FnOnce(&[(f64, &Easing, Value)], bool) -> R,
     ) -> R {
         let n = self.0.len();
+        let get = |f: &Keyframe| f.get(property, dark);
         if n <= MAX_KEYFRAMES {
             let mut track = [(0.0, easing, underlying); MAX_KEYFRAMES + 2];
-            let (len, declared) =
-                self.fill_track_declared(property, underlying, dark, easing, &mut track);
+            let (len, declared) = self.fill_track_declared(get, underlying, easing, &mut track);
             f(&track[..len], declared)
         } else {
             let mut track = vec![(0.0, easing, underlying); n + 2];
-            let (len, declared) =
-                self.fill_track_declared(property, underlying, dark, easing, &mut track);
+            let (len, declared) = self.fill_track_declared(get, underlying, easing, &mut track);
             f(&track[..len], declared)
         }
     }
 
     // Leave room for both implicit endpoints in the caller's buffer.
-    fn fill_track_declared<'a>(
+    fn fill_track_declared<'a, V: Copy>(
         &'a self,
-        property: Property,
-        underlying: Value,
-        dark: bool,
+        get: impl Fn(&'a Keyframe) -> Option<V>,
+        underlying: V,
         easing: &'a Easing,
-        track: &mut [(f64, &'a Easing, Value)],
+        track: &mut [(f64, &'a Easing, V)],
     ) -> (usize, bool) {
-        // The resting style still supplies one scale for both axes.
-        let underlying = match property {
-            Property::Scale => Value::new(underlying.x, underlying.x),
-            _ => underlying,
-        };
         let mut len = 0;
         for f in self.0.iter() {
-            let Some(v) = f.get(property, dark) else {
+            let Some(v) = get(f) else {
                 continue;
             };
             let e = f.easing.as_ref().unwrap_or(easing);
@@ -668,6 +685,33 @@ impl Animation {
         )
     }
 
+    /// The animated `transform` at local time `t` over `underlying`, the
+    /// element's own, or `None` when the animation does not apply to it then.
+    pub fn transform(&self, t: f64, underlying: &TransformList) -> Option<TransformList> {
+        let (p, before) = self.directed(t)?;
+        self.with_transforms(underlying, |track, declared| {
+            let (from, to, eased) = segment(track, p, before);
+            declared.then(|| from.between(to, eased as f32))
+        })
+    }
+
+    /// [`Keyframes::with_track`] for the `transform` list.
+    fn with_transforms<R>(
+        &self,
+        underlying: &TransformList,
+        f: impl FnOnce(&[(f64, &Easing, &TransformList)], bool) -> R,
+    ) -> R {
+        let rule = &self.keyframes;
+        let mut track = vec![(0.0, &self.easing, underlying); rule.0.len() + 2];
+        let (len, declared) = rule.fill_track_declared(
+            |f| f.transform.as_ref(),
+            underlying,
+            &self.easing,
+            &mut track,
+        );
+        f(&track[..len], declared)
+    }
+
     /// The keyframe effect at directed progress `p` for one property, a
     /// `light-dark()` colour under `dark`.
     pub fn value_at(&self, p: f64, property: Property, underlying: Value, dark: bool) -> Value {
@@ -692,6 +736,13 @@ impl Animation {
 }
 
 fn sample_track(track: &[(f64, &Easing, Value)], p: f64, before: bool) -> Value {
+    let (from, to, eased) = segment(track, p, before);
+    from.lerp(to, eased)
+}
+
+/// The two values that `p` falls between, and the eased progress from the
+/// first to the second.
+fn segment<V: Copy>(track: &[(f64, &Easing, V)], p: f64, before: bool) -> (V, V, f64) {
     // The interval: the last keyframe at or before p (the last of equal
     // offsets), and the next one after it; at p = 1 the final interval,
     // or, when more than one keyframe is at 1, the last of them (Web
@@ -705,18 +756,18 @@ fn sample_track(track: &[(f64, &Easing, Value)], p: f64, before: bool) -> Value 
     if p >= 1.0 {
         let n = track.len();
         if n >= 2 && track[n - 2].0 >= 1.0 {
-            return track[n - 1].2;
+            return (track[n - 1].2, track[n - 1].2, 0.0);
         }
         start = n.saturating_sub(2);
     }
     let (a, b) = (&track[start], &track[(start + 1).min(track.len() - 1)]);
     let span = b.0 - a.0;
     if span <= 0.0 {
-        return if p >= b.0 { b.2 } else { a.2 };
+        let held = if p >= b.0 { b.2 } else { a.2 };
+        return (held, held, 0.0);
     }
     let local = (p - a.0) / span;
-    let eased = a.1.progress_from(local, before);
-    a.2.lerp(b.2, eased)
+    (a.2, b.2, a.1.progress_from(local, before))
 }
 
 impl Animations {

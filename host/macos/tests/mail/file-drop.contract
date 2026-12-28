@@ -3,13 +3,16 @@ use read from "local/reader"
 component App:
   state rows = range(40)
   state names = ""
-  state drops = 0
+  state drops = ""
+  state failures = ""
   state over = ""
   mutation contents as shape string
-  action receive(e: DragEvent):
-    names = e.files.join(",")
-    drops = drops + 1
-    let first = match e.files.at(0) { case some(f) => f, case none => "" }
+  action failed(reason: string):
+    failures = failures + reason
+  action receive(deck: string, e: DragEvent):
+    names = e.files.map(f => f.path).join(",")
+    drops = drops + deck
+    let first = match e.files.at(0) { case some(f) => f.path, case none => "" }
     send contents = read(path=first)
     over = ""
   action hover(e: DragEvent):
@@ -19,14 +22,17 @@ component App:
   view:
     column width=320 height=400:
       text names testId="names"
-      text `${drops}` testId="drops"
+      text drops testId="drops"
+      text failures testId="failures"
       text over testId="over"
       text match contents { case some(text) => text, case none => "" } testId="contents"
       scroll testId="pane" width=300 height=200:
         column height=600:
           text "Above"
-        column height=80 testId="target" dropAccept="x-exact/file" drop=receive dragover=hover dragleave=leave:
-          text "Drop files here"
+        for deck in ["A", "B"] key=deck:
+          column height=140:
+            column height=80 testId=deck dropAccept="text/csv,.csv" drop=receive(deck) dragover=hover dragleave=leave error=failed:
+              text deck
         column height=600:
           text "Below"
       list virtualized=true listStyle="none" width=300 height=60 estimated-item-height=20:

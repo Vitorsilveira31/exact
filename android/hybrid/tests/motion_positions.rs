@@ -458,11 +458,11 @@ fn move_with_clipboard_or_world_message_drains_commands_alongside_posn() {
     //    tryDrawSimpleNode, and ExactActivity must not skip reset or early-acknowledge.
     let canvas_kt = include_str!("../app/src/main/java/exact/android/ExactCanvasView.kt");
     let draw_node_body = canvas_kt
-        .split_once("private fun drawNode(")
+        .split_once("internal fun drawNode(")
         .expect("drawNode in ExactCanvasView.kt")
         .1
-        .split_once("private fun drawNodeBody(")
-        .expect("drawNodeBody after drawNode")
+        .split_once("fun drawChildren(")
+        .expect("drawChildren after drawNode")
         .0;
     assert!(
         draw_node_body.contains("tryDrawSimpleNode("),
@@ -798,4 +798,68 @@ fn translate_retains_motn_rows_alongside_extf() {
         !tf_src.contains("EXACT_NATIVE_VIEWS_ENABLED"),
         "ExactTransforms.version updates must not be gated on EXACT_NATIVE_VIEWS_ENABLED"
     );
+}
+
+#[cfg(exact_motion_transaction)]
+#[test]
+fn an_update_without_transitions_marks_its_own_scene_alone() {
+    let source = r##"component App
+  state at = 0
+  state half = 2
+  action restore
+    at = at + 10
+    motion(transition="none")
+  action pick
+    at = at + 10
+  action nothing
+    motion(transition="none")
+  action refuse
+    motion(transition="none")
+    half = 1 / (half - 2)
+  view
+    column width=412 height=915 position="relative"
+      box position="absolute" left=at top=0 width=16 height=16 background-color="#38bdf8"
+      button "Restore" testId="restore" press=restore
+      button "Pick" testId="pick" press=pick
+      button "Nothing" testId="nothing" press=nothing
+      button "Refuse" testId="refuse" press=refuse
+      text `${half}`
+"##;
+    let mut session = Session::boot(
+        &compile_plan(source),
+        1,
+        viewport(),
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut mirror = Mirror::default();
+    assert!(
+        !mirror
+            .apply(&session.take_and_acknowledge_delta().unwrap())
+            .still
+    );
+    let press = |session: &mut Session, mirror: &Mirror, id: &str| {
+        let button = mirror.by_test_id(id).unwrap();
+        let generation = mirror.nodes[&button].generation;
+        session.press(mirror.revision, button, generation, 10)
+    };
+    // After the first two, a box that only moves takes the short form, which carries no mark.
+    for (id, still) in [
+        ("pick", false),
+        ("restore", true),
+        ("pick", false),
+        ("restore", true),
+    ] {
+        assert!(press(&mut session, &mirror, id));
+        let frame = session.take_and_acknowledge_delta().unwrap();
+        assert_eq!(mirror.apply(&frame).still, still, "{id}");
+    }
+    for id in ["nothing", "refuse"] {
+        press(&mut session, &mirror, id);
+        assert!(session.take_and_acknowledge_delta().is_none(), "{id}");
+        assert!(press(&mut session, &mirror, "pick"));
+        let frame = session.take_and_acknowledge_delta().unwrap();
+        assert!(!mirror.apply(&frame).still, "after {id}");
+    }
 }

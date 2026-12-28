@@ -9,6 +9,10 @@
 //! thread's time. The host's Swift side is `swift/AccountOriginHost.swift`; the session view
 //! reaches the shown engine through the view entries `Links.swift` names.
 
+// The scenarios share the integration tests' support, which names this crate.
+#[cfg(test)]
+extern crate self as exact_apple_account_origin;
+
 #[cfg(feature = "app-sources")]
 mod app;
 mod carrier;
@@ -20,6 +24,7 @@ mod host;
 mod launch;
 mod startup;
 mod view;
+mod windows;
 
 pub use carrier::{decode_headers, encode_headers};
 pub use carrier::{Answer, Carrier, Request, SendDone, SheetDone, TOKEN_WAIT};
@@ -29,3 +34,4 @@ pub use host::{wait_ns, AccountOrigin, Launcher, Prepared, Startup};
 pub use launch::{read_record, write_record, Launch, Measure, RECORD, SESSION, SILENT};
 pub use startup::{prime, Answers, Trying};
 pub use view::*;
+pub use windows::Shows;

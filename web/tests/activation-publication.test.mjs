@@ -181,7 +181,8 @@ test('authored inert stays visibly painted and inert on a joined routed page', a
 async function whileHeld(site, drive, {holdInline = false} = {}) {
   let release;
   const held = new Promise(resolve => { release = resolve; });
-  const script = /<script(?:\s+[^>]*src=|>)/.exec(site.html);
+  // The first script can be the recorder of early presses. The last one is held.
+  const script = [...site.html.matchAll(/<script(?:\s+[^>]*src=|>)/g)].at(-1);
   const html = site.html;
   try {
     return await browse(async (page, url) => {

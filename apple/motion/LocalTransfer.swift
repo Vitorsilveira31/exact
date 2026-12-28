@@ -9,7 +9,10 @@ final class LocalLinkTransfer {
   @MainActor var preview: LocalPreview?
   @MainActor private(set) var ended = false
 
-  init(type: String, data: String) {
+  let origin: (UInt64, UInt32)?
+
+  init(type: String, data: String, origin: (UInt64, UInt32)? = nil) {
+    self.origin = origin
     self.type = type
     self.data = data
   }

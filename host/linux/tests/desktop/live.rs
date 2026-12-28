@@ -91,8 +91,23 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     let app = live::describe(root.path(), &plain, false, "sample").unwrap();
     assert_eq!(app.provider(&plain), Provider::Queries);
     let context = compile(&SOURCE.replace("press=increment", "contextmenu=increment"));
-    let refusal = live::describe(root.path(), &context, false, "sample").unwrap_err();
-    assert!(refusal.contains("context menus"), "{refusal}");
+    let mut app = live::describe(root.path(), &context, false, "sample").unwrap();
+    assert_eq!(app.provider(&context), Provider::Queries);
+    let worker = root.path().join(live::FILE);
+    std::fs::write(&worker, b"worker").unwrap();
+    live::seal(&mut app, &context, &worker).unwrap();
+    let bytes = encode(&app, &context).unwrap();
+    live::decode(&bytes, &worker, Provider::Queries).unwrap();
+    assert!(live::decode(&bytes, &worker, Provider::TimedQueries).is_err());
+    assert!(exact_linux_api::context_part(&app, &context));
+    assert!(!exact_linux_api::context_part(&app, &plain));
+    let item =
+        compile(&SOURCE.replace("press=increment", "-exact-menu=\"status\" press=increment"));
+    let refusal = live::describe(root.path(), &item, false, "sample").unwrap_err();
+    assert!(refusal.contains("no status item"), "{refusal}");
+    let held = compile(&SOURCE.replace("press=increment", "pointerdown=increment"));
+    let refusal = live::describe(root.path(), &held, false, "sample").unwrap_err();
+    assert!(refusal.contains("no pointer events"), "{refusal}");
     let time = r#"time datetime=1700000300000 format="countdown""#;
     let countdown =
         compile(&SOURCE.replace("      button", &format!("      {time}\n      button")));
@@ -117,9 +132,18 @@ fn seeded_live_queries_bind_the_sibling_plan_and_provider() {
     assert!(encode(&app, &plan).is_err());
     let file = root.path().join(live::FILE);
     std::fs::write(&file, b"original worker").unwrap();
+    live::pin(&mut app, Some("a1".into()));
     live::seal(&mut app, &plan, &file).unwrap();
     let bytes = encode(&app, &plan).unwrap();
-    live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let (read, _) = live::decode(&bytes, &file, Provider::TimedQueries).unwrap();
+    let pinned = live::receipt(&read).unwrap().app_lock.as_deref();
+    assert_eq!(pinned, Some("a1"));
+    for other in [None, Some("b2".into())] {
+        let mut app = app.clone();
+        live::pin(&mut app, other);
+        let bytes = encode(&app, &plan).unwrap();
+        assert!(live::decode(&bytes, &file, Provider::TimedQueries).is_err());
+    }
     assert!(live::decode(&bytes, &file, Provider::Queries).is_err());
     assert!(decode(&bytes).is_err());
     let mut renamed = app.clone();
@@ -408,6 +432,27 @@ component App:
     let product = |p: &exact_plan::Plan| delivery::product(root.path(), p, false, None);
     let app = product(&plan).unwrap();
     assert_eq!(app.provider(&plan), Provider::Facts);
+    // A status item and a page read need the windows of D15. The clock stays out.
+    let item = "    column:\n      button \"Away\" -exact-menu=\"status\"\n      text `";
+    let page = source
+        .replace(
+            "type Release",
+            "type Page = { hasFocus: bool }\ntype Release",
+        )
+        .replace(
+            "  view:",
+            "  resource page = exactPage() as shape Page\n  view:",
+        )
+        .replace("${status.linked}", "${status.linked} ${page.hasFocus}");
+    for windowed in [source.replace("    text `", item), page] {
+        let plan = compile(&windowed);
+        let app = product(&plan).unwrap();
+        assert_eq!(app.provider(&plan), Provider::TimedCommands);
+        assert!(!exact_linux_api::services::needs_clock(&plan));
+        let bytes = encode(&app, &plan).unwrap();
+        assert!(delivery::decode(&bytes).is_err());
+        delivery::decode_for(&bytes, Provider::TimedCommands).unwrap();
+    }
     let bytes = encode(&app, &plan).unwrap();
     assert!(decode(&bytes).is_err());
     let (app, _) = delivery::decode(&bytes).unwrap();
@@ -573,4 +618,64 @@ component App:
     ));
     assert!(delivery::decode_for(&rewrite(&timed, &mixed), Provider::TimedFacts).is_err());
     assert_eq!(services::select(&mixed), Some(Provider::TimedQueries));
+}
+
+#[test]
+fn a_clock_runs_beside_requests_and_sample_rows() {
+    use exact_linux_api::{delivery, CLOCK_REPAIR};
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(root.path().join(name), text).unwrap();
+    let named = r#"{"app":{"id":"org.example.trips","name":"Trips"}}"#;
+    let sampled = r#"{"app":{"id":"org.example.trips","name":"Trips"},"host":{"linux":{"local":{
+        "version":1,"url":"https://trips.example.test/trips","seed":"trips.json"}}}}"#;
+    std::fs::create_dir(root.path().join("strings")).unwrap();
+    write("strings/en.json", r#"{"trips":"Trips"}"#);
+    write("strings/de.json", r#"{"trips":"Reisen"}"#);
+    write("trips.json", r#"[{"id":7,"title":"Coast"}]"#);
+    let translated = include_str!("trips.contract");
+    let reads = translated
+        .split_once("  mutation")
+        .map(|(before, rest)| (before, rest.split_once("  view:").unwrap().1));
+    let (before, view) = reads.unwrap();
+    let view = view.replace(" press=rename", "");
+    let reads = format!("{before}  view:{view}");
+    let compile = |source: &str| {
+        write("app.contract", source);
+        contract::compile_path(&root.path().join("app.contract")).unwrap()
+    };
+    let language = reads.replace(
+        "time datetime=arrival format=\"countdown\"",
+        "text \"Soon\"",
+    );
+    for (manifest, source, provider) in [
+        (sampled, translated, Provider::Local),
+        (named, translated, Provider::Sends),
+        (named, reads.as_str(), Provider::Reads),
+        (named, language.as_str(), Provider::Reads),
+    ] {
+        write("app.json", manifest);
+        let plan = compile(source);
+        let app = delivery::product(root.path(), &plan, false, None).unwrap();
+        assert_eq!(app.provider(&plan), provider);
+        let bytes = encode(&app, &plan).unwrap();
+        let (_, plan) = decode(&bytes).unwrap();
+        assert!(exact_linux_api::services::needs_clock(&plan));
+        // A presenter from before the clock reached these windows must refuse the package.
+        let header = String::from_utf8_lossy(&bytes[32..]).into_owned();
+        assert!(header.lines().next().unwrap().contains("-clock"));
+    }
+    assert!(CLOCK_REPAIR.contains("wall-clock"));
+    // Build facts travel in the payload of a window without requests.
+    write("app.json", named);
+    let told = translated
+        .replace("component", "type Told = { version: string }\ncomponent")
+        .replace(
+            "  mutation",
+            "  resource told = exactDelivery() as shape Told\n  mutation",
+        );
+    let refusal = delivery::product(root.path(), &compile(&told), false, None).unwrap_err();
+    assert!(
+        refusal.contains("`save` with `exactDelivery()`"),
+        "{refusal}"
+    );
 }

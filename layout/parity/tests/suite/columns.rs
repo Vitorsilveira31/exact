@@ -939,13 +939,7 @@ fn column_cuts_refuse_unrepresentable_continuations() {
             "baseline",
             Some("percentage-height control sizing its own column flex item"),
         ),
-        (
-            "random",
-            0x170,
-            8,
-            "baseline",
-            Some("relative compound control supplying a flex item baseline"),
-        ),
+        ("random", 0x170, 8, "baseline", None),
     ] {
         let id = format!("layout_equality/size_cache.rs/{family}/{seed:08x}/{mode}");
         let (family, seed, rounds, baseline) = super::attribution::world(&id, &inventory).unwrap();

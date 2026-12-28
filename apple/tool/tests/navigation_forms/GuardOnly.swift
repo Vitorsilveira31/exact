@@ -153,4 +153,21 @@ extension Observe {
         "clean-cancel", "Clean Cancel did not return directly to Home")
     }
   }
+
+  /// The settings row opens thirty voices as a page above a route in a tab.
+  @MainActor
+  fileprivate func chooseVoice(_ app: XCUIApplication) throws {
+    let voice = app.buttons["voice"]
+    let voices = app.navigationBars["Voice"]
+    for choice in [nil, "Voice 9"] {
+      try tap(voice, in: app)
+      try visible(voices, "voice-list", "The voices did not open as a page")
+      let row = choice.map { app.tables.cells[$0] } ?? voices.buttons.firstMatch
+      try tap(row, in: app)
+      let closed = voices.waitForNonExistence(timeout: 4)
+      try require(closed, "voice-list", "The voices stayed open")
+      let shown = voice.value as? String ?? "no voice"
+      try require(shown == choice ?? "Voice 2", "voice-choice", "The row shows \(shown)")
+    }
+  }
 }

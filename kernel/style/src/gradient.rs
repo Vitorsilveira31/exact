@@ -502,25 +502,22 @@ impl Gradient {
         self.collect_interpolated(dark, lookup, |at, v, a| (at, v, a))
     }
 
+    /// The stops of one appearance and the space that they mix in, when not
+    /// legacy sRGB: what [`exact_color::ramp`] takes.
+    pub fn mixed(&self, dark: bool) -> Option<(exact_color::Interpolation, Vec<Mixed>)> {
+        let lookup = &crate::style::wide::wide;
+        let stops = self.stops.iter();
+        let stops = stops.filter_map(|s| Some((s.at / 100.0, half(s.color, dark, lookup)?)));
+        Some((self.interpolation(dark)?, stops.collect()))
+    }
+
     fn collect_interpolated<T>(
         &self,
         dark: bool,
         lookup: Lookup<'_>,
-        mut map: impl FnMut(f32, [f64; 3], f64) -> T,
+        map: impl FnMut(f32, [f64; 3], f64) -> T,
     ) -> Option<Vec<T>> {
         let how = self.interpolation_with(dark, lookup)?;
-        let wide = |c: ColorValue| match c {
-            ColorValue::Wide(id) => lookup(id).map(|w| w.half(dark)),
-            other => {
-                let c = other.resolve(dark);
-                Some(exact_color::Wide {
-                    space: exact_color::Space::Srgb,
-                    c: [c.r(), c.g(), c.b()].map(|v| f64::from(v) / 255.0),
-                    alpha: f64::from(c.a()) / 255.0,
-                    missing: [false; 4],
-                })
-            }
-        };
         const DUMMY_WIDE: exact_color::Wide = exact_color::Wide {
             space: exact_color::Space::Srgb,
             c: [0.0; 3],
@@ -531,7 +528,7 @@ impl Gradient {
         let mut inline_len = 0usize;
         let mut heap_stops: Vec<(f32, exact_color::Wide)> = Vec::new();
         for s in &self.stops {
-            let Some(w) = wide(s.color) else {
+            let Some(w) = half(s.color, dark, lookup) else {
                 continue;
             };
             let entry = (s.at / 100.0, w);
@@ -551,73 +548,7 @@ impl Gradient {
         } else {
             &heap_stops
         };
-        const STEPS: usize = 16;
-        let missing = |w: &exact_color::Wide| w.missing.contains(&true);
-        let mut exact_len = 0usize;
-        for (i, &(at, c)) in stops.iter().enumerate() {
-            let has_prev = i > 0;
-            let next = stops.get(i + 1);
-            if has_prev && missing(&c) {
-                exact_len += 1;
-            }
-            if next.is_some() || !has_prev || !missing(&c) {
-                exact_len += 1;
-            }
-            if let Some(&(end, n)) = next {
-                if end > at && (c != n || how.hue == exact_color::HueMethod::Longer) {
-                    exact_len += STEPS - 1;
-                }
-            }
-        }
-        if stops.first().is_some_and(|s| s.0 > 0.0) {
-            exact_len += 1;
-        }
-        if stops.last().is_some_and(|s| s.0 < 1.0) {
-            exact_len += 1;
-        }
-        let mut out = Vec::with_capacity(exact_len);
-        // Before the first stop and after the last, the line is that stop's
-        // colour (CSS Images 4 §3.5.2): its colour in the segment it ends,
-        // a missing component already the other end's.
-        let mut last = (0.0f32, [0.0f64; 3], 0.0f64);
-        let mut push_stop = |at: f32, v: [f64; 3], a: f64| {
-            if out.is_empty() && at > 0.0 {
-                out.push(map(0.0, v, a));
-            }
-            last = (at, v, a);
-            out.push(map(at, v, a));
-        };
-        for (i, &(at, c)) in stops.iter().enumerate() {
-            let previous = i.checked_sub(1).map(|p| stops[p].1);
-            let next = stops.get(i + 1).map(|s| s.1);
-            if let Some(p) = previous.filter(|_| missing(&c)) {
-                let (v, a) = exact_color::mix(&p, &c, 1.0, how);
-                push_stop(at, v, a);
-            }
-            match next {
-                Some(n) if missing(&c) => {
-                    let (v, a) = exact_color::mix(&c, &n, 0.0, how);
-                    push_stop(at, v, a);
-                }
-                None if previous.is_some() && missing(&c) => {}
-                _ => push_stop(at, c.linear_srgb(), c.alpha),
-            }
-            let Some(&(end, n)) = stops.get(i + 1) else {
-                continue;
-            };
-            if end <= at || (c == n && how.hue != exact_color::HueMethod::Longer) {
-                continue;
-            }
-            for k in 1..STEPS {
-                let t = k as f64 / STEPS as f64;
-                let (v, a) = exact_color::mix(&c, &n, t, how);
-                push_stop(at + (end - at) * t as f32, v, a);
-            }
-        }
-        if !out.is_empty() && last.0 < 1.0 {
-            out.push(map(1.0, last.1, last.2));
-        }
-        Some(out)
+        Some(exact_color::ramp::sampled(stops, how, map))
     }
 
     /// Placement in a `width` × `height` box — CSS's gradient box, the
@@ -643,71 +574,22 @@ impl Gradient {
     }
 }
 
-/// Stops for an interpolator that mixes unpremultiplied colour (Core
-/// Graphics, Core Animation, tiny-skia), made to look as CSS's premultiplied
-/// mix does: a transparent stop takes each neighbour's hue on that side, so
-/// `transparent → white` never passes through grey; a stretch between two
-/// different partial alphas is sampled in premultiplied space.
-pub fn premultiplied_ramp(stops: &[(f32, Color)]) -> Vec<(f32, Color)> {
-    const STEPS: usize = 8;
-    let rgb = |c: Color, a: u8| Color::rgba(c.r(), c.g(), c.b(), a);
-    let mut exact_len = 0usize;
-    for (i, &(_, c)) in stops.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| stops[p].1);
-        let next = stops.get(i + 1).map(|n| n.1);
-        exact_len += 1;
-        if c.a() == 0 {
-            let left = prev.or(next).map_or(c, |n| rgb(n, 0));
-            let right = next.map_or(left, |n| rgb(n, 0));
-            if right != left {
-                exact_len += 1;
-            }
-        }
-        if let Some(n) = next {
-            if c.a() != 0 && n.a() != 0 && c.a() != n.a() && rgb(c, 0) != rgb(n, 0) {
-                exact_len += STEPS - 1;
-            }
+/// A stop's position from 0 to 1 and its colour.
+pub type Mixed = (f32, exact_color::Wide);
+
+fn half(c: ColorValue, dark: bool, lookup: Lookup<'_>) -> Option<exact_color::Wide> {
+    match c {
+        ColorValue::Wide(id) => lookup(id).map(|w| w.half(dark)),
+        other => {
+            let c = other.resolve(dark);
+            Some(exact_color::Wide {
+                space: exact_color::Space::Srgb,
+                c: [c.r(), c.g(), c.b()].map(|v| f64::from(v) / 255.0),
+                alpha: f64::from(c.a()) / 255.0,
+                missing: [false; 4],
+            })
         }
     }
-    let mut out = Vec::with_capacity(exact_len);
-    for (i, &(at, c)) in stops.iter().enumerate() {
-        let prev = i.checked_sub(1).map(|p| stops[p].1);
-        let next = stops.get(i + 1).map(|n| n.1);
-        if c.a() == 0 {
-            let left = prev.or(next).map_or(c, |n| rgb(n, 0));
-            let right = next.map_or(left, |n| rgb(n, 0));
-            out.push((at, left));
-            if right != left {
-                out.push((at, right));
-            }
-        } else {
-            out.push((at, c));
-        }
-        let Some(&(end, n)) = stops.get(i + 1) else {
-            continue;
-        };
-        if c.a() == 0 || n.a() == 0 || c.a() == n.a() || rgb(c, 0) == rgb(n, 0) {
-            continue;
-        }
-        for k in 1..STEPS {
-            let t = k as f32 / STEPS as f32;
-            let a = c.a() as f32 + (n.a() as f32 - c.a() as f32) * t;
-            let channel = |x: u8, y: u8| {
-                let premul = x as f32 * c.a() as f32 * (1.0 - t) + y as f32 * n.a() as f32 * t;
-                (premul / a).round().clamp(0.0, 255.0) as u8
-            };
-            out.push((
-                at + (end - at) * t,
-                Color::rgba(
-                    channel(c.r(), n.r()),
-                    channel(c.g(), n.g()),
-                    channel(c.b(), n.b()),
-                    a.round() as u8,
-                ),
-            ));
-        }
-    }
-    out
 }
 
 const EXPECTED: &str =

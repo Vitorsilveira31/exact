@@ -35,7 +35,7 @@ pub const PROBES: &[Probe] = &[
         swift: "clipboard.swift",
         support: &[],
         rust_core: Some("exact-pkg-clipboard"),
-        checks: 16,
+        checks: 27,
     },
     Probe {
         name: "webview-partitioned",
@@ -209,7 +209,7 @@ pub const SEEDS: &[Seed] = &[
         tag: "clipboard-plain-text-escapes",
         probe: "clipboard",
         dir: "clipboard",
-        file: "ExactClipboard.swift",
+        file: "Sanitizer.swift",
         edits: &[(
             "return String(decoding: bytes, as: UTF8.self)",
             "return String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: \"&\", with: \"&amp;\")",
@@ -220,7 +220,7 @@ pub const SEEDS: &[Seed] = &[
         tag: "clipboard-plain-text-scalars",
         probe: "clipboard",
         dir: "clipboard",
-        file: "ExactClipboard.swift",
+        file: "Sanitizer.swift",
         edits: &[(
             "return String(decoding: bytes, as: UTF8.self)",
             "let text = String(decoding: bytes, as: UTF8.self)\n    return String(text.drop(while: { $0.unicodeScalars.first?.properties.generalCategory == .nonspacingMark }))",
@@ -231,7 +231,7 @@ pub const SEEDS: &[Seed] = &[
         tag: "clipboard-plain-text-opening-blocks",
         probe: "clipboard",
         dir: "clipboard",
-        file: "ExactClipboard.swift",
+        file: "Sanitizer.swift",
         edits: &[(
             "switch exactClipboardSanitize(html, with: exact_clipboard_plain_text)",
             "let source = String(decoding: html, as: UTF8.self).replacingOccurrences(of: \"<p>\", with: \"\")\n  switch exactClipboardSanitize(Array(source.utf8), with: exact_clipboard_plain_text)",
@@ -242,7 +242,7 @@ pub const SEEDS: &[Seed] = &[
         tag: "clipboard-plain-text-explicit-breaks",
         probe: "clipboard",
         dir: "clipboard",
-        file: "ExactClipboard.swift",
+        file: "Sanitizer.swift",
         edits: &[(
             "return String(decoding: bytes, as: UTF8.self)",
             "var plain = String(decoding: bytes, as: UTF8.self)\n    while plain.hasSuffix(\"\\n\") { plain.removeLast() }\n    return plain",

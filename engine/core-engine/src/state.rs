@@ -56,6 +56,8 @@ pub(super) struct WindowState {
     pub(super) app: Option<alloc::sync::Arc<app::ExactApp>>,
     #[cfg(not(exact_core_no_std))]
     pub(super) seen_auth_epoch: u64,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) seen_resets: u64,
     #[cfg(exact_android_open_url)]
     pub(super) android_launches: Vec<String>,
     #[cfg(all(not(exact_core_no_std), any(exact_data_actor, not(exact_core_product))))]
@@ -71,14 +73,38 @@ pub(super) struct WindowState {
     /// The foreground interval of the press being dispatched, consumed by its first save.
     #[cfg(exact_mac_text_export)]
     pub(super) export_activation: u32,
+    /// Only a host that links `showPicker` keeps a press across turns.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(
+            exact_show_picker,
+            all(not(exact_core_product), any(test, target_os = "ios"))
+        )
+    ))]
+    pub(super) picker: Option<Box<host_commands::PickerActivation>>,
     /// Host commands in action order, before field names resolve.
     #[cfg(not(exact_core_no_std))]
     pub(super) pending_host_commands: Vec<PendingHostCommand>,
     /// Ordered resolved host commands waiting to be delivered on revision acknowledgement or command-only drain.
     #[cfg(not(exact_core_no_std))]
     pub(super) resolved_host_commands: Vec<HostCommand>,
+    /// The last id that a reveal did not find on the screen.
+    #[cfg(any(test, all(target_vendor = "apple", exact_core_dynamic)))]
+    pub(super) missed_reveal: Option<String>,
     #[cfg(not(exact_core_no_std))]
     pub(super) in_flight_host_commands: Option<(exact_scene::Acknowledgement, Vec<HostCommand>)>,
+    /// The motions that the host has yet to answer for.
+    #[cfg(exact_motion_results)]
+    pub(super) motions: Vec<super::motion_results::Motion>,
+    /// Only the command that issued a ticket may answer it.
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(not(exact_core_product), exact_text_ranges, exact_share_results)
+    ))]
+    pub(super) command_calls: Vec<(&'static str, Capability)>,
+    /// The sends of Live Activities that a carrier would have taken.
+    #[cfg(exact_activities)]
+    pub(super) activity_sends: Vec<ActivitySend>,
     pub(super) points: Option<[f32; 2]>,
     pub(super) insets: [i32; 4],
     /// The host's body font, which the session's roots are styled at.
@@ -126,6 +152,7 @@ impl WindowState {
             webpage_origin: self.webpage_origin.clone(),
             app: self.app.clone(),
             seen_auth_epoch: self.seen_auth_epoch,
+            seen_resets: self.seen_resets,
             is_primary: self.is_primary,
             local_app_scheme: self.local_app_scheme,
             insets: self.insets,
@@ -173,12 +200,14 @@ impl WindowState {
     }
 }
 
-/// Opt-in kept-answers state for plans declaring `keep` resources (`LLP 1240.002` D4, `LLP 1240.004` D2).
-/// Boxed lazily inside `CoreEngine` so non-`keep` plans allocate zero bytes (`P9`).
+/// Allocated on demand for kept answers or window restoration.
 #[derive(Default)]
 pub(super) struct KeptStore {
+    #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+    pub(super) window_defaults: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
     pub(super) image: exact_core_plan::kept::KeptImage,
     pub(super) dirty: bool,
+    pub(super) sizes: exact_core_plan::kept::Sizes,
     /// Outbound non-forced launch refresh tickets carrying `If-None-Match` / `If-Modified-Since`
     /// derived from `image`, mapped to `(res_idx, expected_request_key)`.
     pub(super) conditional: BTreeMap<Ticket, (usize, [u8; 32])>,
@@ -327,7 +356,7 @@ impl HostConfig {
         }
         #[cfg(exact_tier2_text)]
         if let Some(hook) = self.tier2_driver.as_mut() {
-            #[cfg(exact_markdown_runs)]
+            #[cfg(all(exact_markdown_runs, not(exact_inline_atoms)))]
             {
                 inputs.markdown_runs = Some(crate::carried::markdown::runs);
             }
@@ -337,17 +366,35 @@ impl HostConfig {
     }
 }
 
-/// Recorded turn history, forgetting watermark, and refusal diagnostics.
+/// What an app that runs with the display's frames keeps. No other app allocates it.
+#[cfg(not(exact_core_no_std))]
+#[derive(Default)]
+pub(super) struct Frames {
+    /// The display's frame interval, or zero while no display paces the frame timers.
+    pub(super) interval_ms: f64,
+    /// The values that each kept clock turn wrote, by turn index. They become text only for a
+    /// reader: an app that moves a long list each frame records it each frame.
+    pub(super) held: Vec<(u64, Vec<(SlotsId, Value)>)>,
+}
+
+/// Recorded turn history and refusal diagnostics.
 #[derive(Default)]
 pub(super) struct TurnLog {
     /// A design edit replaces scene sites but leaves the recorded state in place.
     #[cfg(any(exact_native, exact_engine_development))]
     pub(super) passwords: Option<Box<input::fields::Passwords>>,
-    /// The turns kept, oldest first; `forgotten` turns before them are dropped.
+    /// The turns kept, oldest first, with consecutive indices.
     pub(super) turns: Vec<Turn>,
-    pub(super) forgotten: u64,
+    #[cfg(not(exact_core_no_std))]
+    pub(super) frames: Option<Box<Frames>>,
     /// Diagnostics by recorded turn index, in commit order.
     pub(super) refused: Vec<(u64, refusal::Reason)>,
+    /// The lines of `next_limit` that a device host has logged.
+    #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+    pub(super) limits: alloc::collections::BTreeSet<String>,
+    /// Whether a `scrollBy(x, y)` that `next_limit` has not reported found no scroller.
+    #[cfg(any(test, exact_names_issuers, exact_android_diagnostics))]
+    pub(super) no_page: bool,
     /// The solver's refusal of the last resize, if one refused it.
     pub(super) resize_refused: Option<LayoutRefusalKey>,
     /// Why the last measurement was refused, in a development build.
@@ -356,25 +403,58 @@ pub(super) struct TurnLog {
 }
 
 impl TurnLog {
-    pub(super) fn next_index(&self) -> u64 {
-        self.forgotten + self.turns.len() as u64
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fn frame_ms(&self) -> f64 {
+        self.frames.as_ref().map_or(0., |frames| frames.interval_ms)
     }
 
-    pub(super) fn since(&self, from: u64) -> Vec<Turn> {
-        let from = from.saturating_sub(self.forgotten);
-        self.turns
+    /// The turns dropped, which come before the first one kept.
+    pub(super) fn forgotten(&self) -> u64 {
+        self.turns.first().map_or(0, |turn| turn.index)
+    }
+
+    pub(super) fn next_index(&self) -> u64 {
+        self.forgotten() + self.turns.len() as u64
+    }
+
+    pub(super) fn since(&self, _plan: &Plan, from: u64) -> Vec<Turn> {
+        let from = from.saturating_sub(self.forgotten());
+        let kept = self
+            .turns
             .get(usize::try_from(from).unwrap_or(usize::MAX)..)
             .unwrap_or_default()
-            .to_vec()
+            .to_vec();
+        #[cfg(not(exact_core_no_std))]
+        if exact_core::keyed::tree::REFRESHES {
+            return self.with_held(_plan, kept);
+        }
+        kept
+    }
+
+    #[cfg(not(exact_core_no_std))]
+    fn with_held(&self, plan: &Plan, mut turns: Vec<Turn>) -> Vec<Turn> {
+        let Some(frames) = &self.frames else {
+            return turns;
+        };
+        let written = |index| frames.held.iter().find(|(turn, _)| *turn == index);
+        for turn in &mut turns {
+            let held = written(turn.index).into_iter().flat_map(|(_, held)| held);
+            let held = held.map(|(slot, value)| journal::write(plan, *slot, value));
+            turn.writes.extend(held);
+        }
+        turns
     }
 
     pub(super) fn forget(&mut self, before: u64) -> u64 {
         let kept = self.turns.len().saturating_sub(1) as u64;
-        let drop = before.saturating_sub(self.forgotten).min(kept);
+        let drop = before.saturating_sub(self.forgotten()).min(kept);
         self.turns.drain(..drop as usize);
-        self.forgotten += drop;
-        let forgotten = self.forgotten;
+        let forgotten = self.forgotten();
         self.refused.retain(|(at, _)| *at >= forgotten);
+        #[cfg(not(exact_core_no_std))]
+        if let Some(frames) = &mut self.frames {
+            frames.held.retain(|(at, _)| *at >= forgotten);
+        }
         release_room(&mut self.turns);
         release_room(&mut self.refused);
         forgotten
@@ -441,16 +521,46 @@ impl ClockState {
     }
 }
 
+/// What a host reports for actions to measure, made by its first report.
+#[cfg(any(
+    exact_scroll_metrics,
+    not(exact_core_product),
+    all(exact_range_frames, not(exact_core_no_std))
+))]
+#[derive(Default)]
+pub(super) struct Measured {
+    /// How far the host's own bars reach over each scroller: top, right, bottom, left.
+    #[cfg(any(exact_scroll_metrics, not(exact_core_product)))]
+    pub(super) insets: BTreeMap<SlotId, (u32, [f32; 4])>,
+    #[cfg(all(
+        not(exact_core_no_std),
+        any(exact_range_frames, not(exact_core_product))
+    ))]
+    pub(super) ranges: Option<exact_core_plan::RangeReader>,
+}
+
 /// Scene publication, node numbering, projection cache, route entries, and native chrome state.
 pub(super) struct PublicationState<const SELECT: u32> {
     pub(super) scene: Scene,
     pub(super) generation: u32,
+    /// Whether the plan transforms or animates a box. The display reads its nodes only then.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) moves: bool,
+    /// Whether the plan gives any node an opacity.
+    #[cfg(not(exact_core_no_std))]
+    pub(super) fades: bool,
     pub(super) sites: publication::Sites<SELECT>,
     pub(super) numbers: NodeNumbers,
     pub(super) last: Option<publication::Projection>,
     /// Live reader epoch used with the last publication and current scroll offsets.
     #[cfg(not(exact_core_no_std))]
     pub(super) frame_epoch: Option<u64>,
+    #[cfg(any(
+        exact_scroll_metrics,
+        not(exact_core_product),
+        all(exact_range_frames, not(exact_core_no_std))
+    ))]
+    pub(super) measured: Option<Box<Measured>>,
     pub(super) entries: routing::Entries,
     pub(super) covered: covered::Covered,
     #[cfg(exact_native)]
@@ -492,15 +602,31 @@ impl<const SELECT: u32> PublicationState<SELECT> {
         Ok((projection, numbers))
     }
 
-    pub(super) fn new(scene: Scene, generation: u32, sites: publication::Sites<SELECT>) -> Self {
+    pub(super) fn new(
+        scene: Scene,
+        generation: u32,
+        sites: publication::Sites<SELECT>,
+        _plan: &exact_plan::Plan,
+        _used: &exact_core_plan::Counts,
+    ) -> Self {
         Self {
             scene,
             generation,
+            #[cfg(not(exact_core_no_std))]
+            moves: crate::terminal_motion::declared(_plan, _used),
+            #[cfg(not(exact_core_no_std))]
+            fades: _used.contains_key("style.opacity"),
             sites,
             numbers: Default::default(),
             last: None,
             #[cfg(not(exact_core_no_std))]
             frame_epoch: None,
+            #[cfg(any(
+                exact_scroll_metrics,
+                not(exact_core_product),
+                all(exact_range_frames, not(exact_core_no_std))
+            ))]
+            measured: None,
             entries: Default::default(),
             covered: Default::default(),
             #[cfg(exact_native)]
@@ -595,30 +721,41 @@ impl<const SELECT: u32> PublicationState<SELECT> {
     }
 
     /// Classify the pending core delta for both native and non-native revision builders.
-    #[allow(clippy::type_complexity)]
     pub(super) fn pending_projection<const EDITS: bool>(
         &self,
         core: &Reader<'_>,
         numbers: &NodeNumbers,
         based: bool,
-    ) -> (
-        Option<PendingChange>,
-        bool,
-        Option<Vec<(SlotId, stacking::Inputs)>>,
-    ) {
+    ) -> PendingProjection {
+        #[cfg(exact_native)]
+        let moves = self.sites.moves;
+        #[cfg(not(exact_native))]
+        let moves = None;
         let mut change = based
             .then(|| match EDITS {
-                true => core.pending_change(),
+                true => core.pending_change_moving(moves),
                 false => core.pending_updates().map(|updated| PendingChange {
                     updated,
                     ..Default::default()
                 }),
             })
             .flatten();
+        #[cfg(exact_native)]
+        let moves = match (&mut change, &self.last) {
+            (Some(change), Some(last)) if publication::Sites::<SELECT>::MOVES => {
+                self.sites.moves(core, last, change)
+            }
+            _ => Default::default(),
+        };
         if SELECT & exact_core_plan::MOUNTED_STYLE != 0 {
             let changed = change.as_mut().map(|change| &mut change.updated);
             self.sites
                 .add_concentric(core, numbers, self.last.as_ref().zip(changed));
+            #[cfg(exact_accent_roles)]
+            if let Some((last, change)) = self.last.as_ref().zip(change.as_mut()) {
+                self.sites
+                    .add_accented(core, numbers, last, &mut change.updated);
+            }
         }
         let keyed = |row: &exact_core::scene_delta::TextNode| {
             let held = numbers.held(row.id);
@@ -642,14 +779,39 @@ impl<const SELECT: u32> PublicationState<SELECT> {
                         }))
                     || c.updated.iter().any(keyed)
             });
-        let stacking = match (&change, &self.last) {
-            (Some(c), Some(last)) if structural => {
-                self.sites.structure_keeps_stacking(core, last, c, numbers)
+        let (mut stand, mut stacking) = (false, None);
+        if let (Some(c), Some(last), true) = (&change, &self.last, structural) {
+            let checked = self
+                .sites
+                .check_stacking_updates(core, None, last, &c.updated);
+            stand = checked.is_some();
+            if stand {
+                stacking = self.sites.structure_keeps_stacking(core, last, c, numbers);
             }
-            _ => None,
-        };
-        (change, structural, stacking)
+        }
+        PendingProjection {
+            change,
+            structural,
+            stand,
+            stacking,
+            #[cfg(exact_native)]
+            moves,
+        }
     }
+}
+
+/// The pending core delta, classified for the revision builders.
+pub(super) struct PendingProjection {
+    pub(super) change: Option<PendingChange>,
+    pub(super) structural: bool,
+    /// Whether the stacking inputs of every node that a structural change keeps stand.
+    #[cfg_attr(not(exact_native), allow(dead_code))]
+    pub(super) stand: bool,
+    /// The stacking inputs of the created nodes, where the change also keeps the paint order.
+    pub(super) stacking: Option<Vec<(SlotId, stacking::Inputs)>>,
+    /// The transforms of the nodes that only moved.
+    #[cfg(exact_native)]
+    pub(super) moves: exact_scene::Sides,
 }
 
 /// Session call provenance, refusal log and settlement counters.
@@ -663,6 +825,8 @@ pub(super) struct CallMetrics {
     pub(super) issuers: BTreeMap<Ticket, exact_plan::StrId>,
     #[cfg(feature = "app-modules")]
     pub(super) streams: data::subscriptions::Streams,
+    #[cfg(exact_live_streams)]
+    pub(super) live: data::events::Live,
     pub(super) refusals: BTreeMap<Ticket, String>,
     pub(super) keep_finished: core::cell::Cell<bool>,
     pub(super) settled: core::cell::Cell<usize>,
@@ -677,6 +841,8 @@ impl CallMetrics {
             self.activated.clear();
             self.streams = Default::default();
         }
+        #[cfg(exact_live_streams)]
+        self.live.reset();
         #[cfg(exact_names_issuers)]
         self.issuers.clear();
         self.refusals.clear();
@@ -723,6 +889,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         store.dirty = false;
+        if store.image.entries.is_empty() {
+            return Some(Vec::new());
+        }
         Some(store.image.encode())
     }
 }

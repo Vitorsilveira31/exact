@@ -16,7 +16,9 @@ extension ExactMacAppDelegate {
     until("mount") { find("message") != nil }
     window.becomeKey()
     let menus = host.menuHostStorage as! MacMenuHost
-    func request() { precondition(host.triggerContextMenu(for: find("message")!, at: .zero)) }
+    func request(_ name: String = "message") {
+      precondition(host.triggerContextMenu(for: find(name)!, at: .zero))
+    }
     func press(_ name: String) { precondition(host.performAccessiblePress(find(name)!)) }
     func submenu() -> NSMenu {
       until("menu rows") { menus.activeContextMenu != nil }
@@ -67,5 +69,11 @@ extension ExactMacAppDelegate {
     press("clear")
     until("items removed") { find("move") == nil }
     precondition(text("saved") == "2")
+    let dialogs = host.dialogHostStorage as! MacDialogHost
+    precondition(dialogs.openDialogIds.isEmpty)
+    request("item")
+    until("item menu") { menus.activeContextMenu?.items.map(\.title) == ["Delete"] }
+    menus.activeContextMenu!.performActionForItem(at: 0)
+    until("dialog from a row") { dialogs.openDialogIds == [find("confirm")!] }
   }
 }

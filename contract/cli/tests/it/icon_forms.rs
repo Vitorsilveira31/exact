@@ -8,7 +8,7 @@ fn icon_parse_reads_each_shared_case() {
     for case in cases["cases"].as_array().unwrap() {
         let source = case[0].as_str().unwrap();
         let got = exact_kernel_style::Icon::parse(source).map(|i| {
-            serde_json::json!({"sf": i.sf, "view_box": i.view_box, "path": i.path, "svg": i.svg, "even_odd": i.even_odd})
+            serde_json::json!({"sf": i.sf, "role": i.role, "view_box": i.view_box, "path": i.path, "svg": i.svg, "even_odd": i.even_odd})
         });
         assert_eq!(got.unwrap_or(serde_json::Value::Null), case[1], "{source}");
     }

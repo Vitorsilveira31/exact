@@ -128,7 +128,8 @@ fn shadow_geometry(host: &str, style: &str) -> String {
 }
 
 /// Each corner keeps its own radius, spread tapers small radii, and an inset leaves the
-/// padding box shrunk by its spread (CSS Backgrounds 3 §7.1.1, LLP 1258.003 D2).
+/// padding box shrunk by its spread. An outer shadow stops at the border box
+/// (CSS Backgrounds 3 §7.1.1, LLP 1258.003 D2).
 #[cfg(target_os = "macos")]
 #[test]
 fn seeded_box_shadow_corners_follow_css() {
@@ -156,6 +157,27 @@ fn seeded_box_shadow_corners_follow_css() {
             "let fit = radiusScale(r, size.width, size.height)",
             "let fit: CGFloat = 1",
             "fit before spread",
+        ),
+        (
+            "    path.addPath(BoxShadowHost.path(size, r, 0))\n",
+            "",
+            "shadow inside its box",
+        ),
+        (
+            "path.addPath(BoxShadowHost.path(size, r, 0))",
+            "path.addRect(CGRect(origin: .zero, size: size))",
+            "ring cut off",
+        ),
+        (
+            ".offsetBy(dx: offset.width, dy: offset.height)",
+            "",
+            "far shadow cut off",
+        ),
+        ("dx: -2 * blur - 1", "dx: -1", "blur cut off"),
+        (
+            ".union(CGRect(origin: .zero, size: size))",
+            "",
+            "small caster filled the box",
         ),
     ] {
         let seeded = host.replace(from, to);

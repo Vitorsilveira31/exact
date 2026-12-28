@@ -1,0 +1,74 @@
+keyframes pulse:
+  from scale=1 opacity=1
+  to scale=3 opacity=0.6
+
+component App:
+  state presses = 0
+  state steps = 0
+  state off = false
+  state shown = true
+  action press:
+    presses = presses + 1
+  action step:
+    steps = steps + 1
+  action lock:
+    off = true
+  action drop:
+    shown = false
+  action cheer:
+    haptic("impact-light")
+    haptic("success")
+    haptic("impact-heavy")
+  view:
+    column width="100%" height="100%":
+      text `${presses} ${steps}` testId="count"
+      button appearance="none" press=press testId="card" width=200 height=40 border-radius=8:
+        opacity=0.8
+        scale=0.5
+        rotate=90
+        background-color="#336699"
+        box-shadow="0 2px 6px #000000"
+        :active:
+          scale=0.4
+          opacity=0.6
+          background-color="light-dark(#ff0000, #00ff00)"
+        text "Card"
+      button appearance="none" press=press pointerdown=step testId="kept" width=(100 + steps * 20) height=40:
+        opacity=0.5
+        -exact-press-opacity=0.5
+        :active:
+          scale=0.9
+        text "Kept"
+      button appearance="none" press=press pointerdown=step testId="round" width=100 height=40 border-radius=(steps > 1 ? 8 : 0) background-color="#336699":
+        :active:
+          scale=0.9
+          background-color="#ff0000"
+        text "Round"
+      button appearance="none" press=press testId="pulse" width=100 height=40 animation="pulse 10s linear infinite":
+        :active:
+          scale=0.5
+          opacity=0.7
+        text "Pulse"
+      button appearance="none" press=press pointerdown=lock disabled=off testId="lock" width=100 height=40:
+        :active:
+          scale=0.9
+        text "Lock"
+      if shown:
+        button appearance="none" press=press pointerdown=drop testId="drop" width=100 height=40:
+          :active:
+            scale=0.9
+          text "Drop"
+      else:
+        button appearance="none" press=press testId="next" width=100 height=40:
+          text "Next"
+      row press=press role="link" -exact-press-haptic="impact-rigid" testId="row" width=300 height=60:
+        text "Row" width=100 height=30 testId="words"
+        button "Plain" press=press testId="plain" width=80 height=30
+      button "Tick" press=press -exact-press-haptic="selection" testId="tick" width=100 height=30
+      button "Never" press=press disabled=true -exact-press-haptic="selection" testId="never" width=100 height=30
+      input aria-label="Name" -exact-press-haptic="impact-soft" testId="name" width=200 height=30
+      button "Cheer" press=cheer testId="cheer" width=100 height=30
+      list virtualized=true listStyle="none" width=300 height=60 estimated-item-height=30:
+        for i in range(40) key=i:
+          row height=30:
+            text `Line ${i}`

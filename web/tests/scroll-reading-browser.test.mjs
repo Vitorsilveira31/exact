@@ -1,7 +1,8 @@
-import {expect} from 'bun:test';
-import {publishedPages} from './support/published-pages.mjs';
+import {expect, test} from 'bun:test';
+import {join} from 'node:path';
+import {press, publishedPages, text} from './support/published-pages.mjs';
 
-const {published} = publishedPages();
+const {newPage, publish, published} = publishedPages();
 
 published('an action reads and moves what scrolls', 'scroll-reading', `component App:
   state heard = ""
@@ -181,6 +182,32 @@ component App:
     expect(await ended()).toBe(before + 1);
   });
 
+// The browser that stops furthest from the end: 0.33 pixels before it with these rows.
+published('a scroller at its end has no more below', 'scroll-end', `component App:
+  state more = false
+  state looks = 0
+  action look:
+    more = (match scrollMetrics("feed") { case some(m) => m.scrollTop + m.clientHeight < m.scrollHeight, case none => false })
+    looks = looks + 1
+  view:
+    column:
+      scroll id="feed" height=300 scrollend=look:
+        for i in range(41) key=i:
+          text \`Row \${i}\` height=20.34
+      text \`\${more ? "More below" : "The end"} \${looks}\` testId="read"
+`, '/',
+  async page => {
+    const scroll = async (top, read) => {
+      await page.locator('#feed').evaluate((feed, top) => { feed.scrollTop = top; }, top);
+      await page.getByText(read, {exact: true}).waitFor();
+    };
+    await scroll(100, 'More below 1');
+    await scroll(9999, 'The end 2');
+    const short = await page.locator('#feed').evaluate(feed => feed.scrollHeight - feed.clientHeight - feed.scrollTop);
+    expect(short).toBeGreaterThan(0);
+    await scroll(530, 'More below 3');
+  }, [], {}, 'firefox');
+
 published('a list that the window scrolls answers with the window', 'scroll-window-list', `component App:
   state read = ""
   action look:
@@ -205,3 +232,191 @@ published('a list that the window scrolls answers with the window', 'scroll-wind
       return [node.scrollLeft, 1300, node.scrollWidth, node.scrollHeight, node.clientWidth, node.clientHeight].join(' ');
     }));
   });
+
+published('an overlay that replaces another page shows the top of the page under it', 'page-replaced', `routes nav:
+  home "/" render=build:
+    search "/search" render=build
+    photo "/photo/:id" render=build pages=["1", "2"]
+  notfound render=build
+
+component App:
+  state drawer = false
+  action open:
+    drawer = true
+  action follow(url: string):
+    nav = go(nav, url)
+  action swap(url: string):
+    drawer = false
+    nav = replace(nav, url)
+  view:
+    view height="100%" navigationKey=\`\${top(nav).id}\` navigate=follow:
+      column position="fixed" top=0 right=0 z-index=2:
+        button "Photo 1" press=swap("/photo/1")
+        button "Photo 2" press=swap("/photo/2")
+        button "Drawer" press=open
+      scroll document height="100%" inert=(top(nav).name == "photo" || drawer):
+        link "Search" href="/search"
+        link "Photo" href="/photo/1"
+        for i in range(100) key=i:
+          text \`\${top(nav).name == "search" ? "Result" : "Feed"} \${i}\` height=20
+`, '/',
+  async page => {
+    const press = name => page.getByRole('button', {name}).click();
+    const link = name => page.getByRole('link', {name}).evaluate(node => node.click());
+    const wheel = async (by, to) => {
+      await page.mouse.move(300, 300);
+      await page.mouse.wheel(0, by);
+      await page.waitForFunction(top => scrollY === top, to);
+    };
+    const settled = async path => {
+      await page.waitForFunction(path => location.pathname === path, path);
+      return page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))));
+    };
+    // The results are covered by the photo, or already by their own drawer.
+    for (const drawer of [false, true]) {
+      await link('Search');
+      await page.getByText('Result 0', {exact: true}).waitFor();
+      await wheel(800, 800);
+      if (drawer) {
+        await press('Drawer');
+        await page.waitForFunction(() => document.querySelector('[inert]'));
+      }
+      await press('Photo 1');
+      expect(await settled('/photo/1')).toBe(0);
+      await page.goBack();
+      await page.waitForFunction(() => location.pathname === '/' && !document.querySelector('[inert]'));
+    }
+    // Another photo over the same feed leaves the feed where it is.
+    await wheel(500, 500);
+    await link('Photo');
+    expect(await settled('/photo/1')).toBe(500);
+    await press('Photo 2');
+    expect(await settled('/photo/2')).toBe(500);
+    // Also in a document that opened with the overlay.
+    await page.goto(new URL('/photo/1', page.url()).href);
+    await page.evaluate(() => scrollTo(0, 300));
+    await press('Photo 2');
+    expect(await settled('/photo/2')).toBe(300);
+  });
+
+// `windowLists` is also a name in the script of a page that windows a list.
+const named = virtual => `component App:
+  state read = ""
+  state shown = false
+  action look:
+    read = (match scrollMetrics("feed") { case some(m) => \`\${m.scrollTop} \${m.scrollHeight}\`, case none => "none" })
+  action reveal:
+    scrollIntoView("feed", 30, block="start", behavior="instant")
+  action seen(e: IntersectionObserverEntry):
+    shown = shown || e.isIntersecting
+  view:
+    column:
+      text shown.toString() testId="shown"
+      button "Reveal" press=reveal
+      button "Look" press=look
+      text read testId="read"
+      text "Named" id="windowLists"
+      list id="feed" virtualized=true height=120 estimated-item-height=40 ${virtual}:
+        for i in range(60) key=i:
+          row height=40:
+            text \`Row \${i}\` intersect=seen
+`;
+for (const [name, virtual] of [['every-row', 'scroll-snap-type="y mandatory"'], ['window', '']])
+  published(`an element of the app named windowLists hides no list (${name})`, `named-${name}`, named(virtual), '/',
+    async (page, mode) => {
+      expect(await page.locator('[data-k=window-rail]').count()).toBe(name === 'window' ? 1 : 0);
+      await page.waitForFunction(() => document.querySelector('[data-testid=shown]').textContent === 'true');
+      await press(page, 'Reveal');
+      await press(page, 'Look');
+      await page.waitForFunction(() => document.querySelector('[data-testid=read]').textContent === '1200 2400');
+      if (mode === 'development') expect(await page.evaluate(() => {
+        const host = document.body.sessionHost;
+        return host.revealRow(document.querySelector('#feed'), '30');
+      })).toEqual(name === 'window' ? true : expect.stringContaining('no virtualized list'));
+    });
+
+test('a command in a mount without a shadow root finds the elements of that mount', async () => {
+  const source = `type Port = { visibleKeys: number[] }
+type Seen = { scroll: Port? }
+component App:
+  state read = ""
+  resource seen = exactGeometry("feed", threshold=0.5) as shape Seen
+  action by:
+    scrollBy("feed", 0, 200)
+  action look:
+    read = (match scrollMetrics("feed") { case some(m) => m.scrollTop.toString(), case none => "none" })
+  action row:
+    scrollIntoView("feed", 30, block="start", behavior="instant")
+  action tail:
+    scrollIntoView("tail", block="start")
+  action enter:
+    focus("tail")
+  action ask:
+    showModal("confirm")
+  action dismiss:
+    close("confirm")
+  view:
+    column:
+      button "By" press=by
+      button "Look" press=look
+      button "Row" press=row
+      button "Tail" press=tail
+      button "Enter" press=enter
+      text read testId="read"
+      text (match seen.scroll { case some(p) => p.visibleKeys.join(","), case none => "none" }) testId="seen"
+      list id="feed" testId="feed" virtualized=true height=120 estimated-item-height=40:
+        for i in range(60) key=i:
+          row height=40:
+            text i.toString()
+      scroll height=60 testId="box":
+        column:
+          view height=300
+          button "End" id="tail"
+      button "Ask" press=ask
+      dialog id="confirm" testId="confirm" aria-label="Confirm":
+        button "Dismiss" press=dismiss
+`;
+  for (const flags of [['--embed'], ['--embed', '--dev']]) {
+    const {site} = publish('mounts', source, ...flags);
+    const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
+      new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
+        : new Response(`<!doctype html><div id="ex1-feed"></div><div id="a"></div><div id="b"></div><script type="module">
+          import {mount} from '/index.js';
+          for (const id of ['a', 'b']) mount(document.getElementById(id), {shadow: false});
+        </script>`, {headers: {'content-type': 'text/html'}})});
+    const page = await newPage(), errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    try {
+      await page.goto(server.url.href);
+      const second = page.locator('#b');
+      const shows = async (keys, top) => {
+        await second.getByTestId('seen').getByText(keys, {exact: true}).waitFor();
+        expect(await second.getByTestId('feed').evaluate(node => node.scrollTop)).toBe(top);
+      };
+      await shows('0,1,2', 0);
+      await press(second, 'By');
+      await shows('5,6,7', 200);
+      await press(second, 'Look');
+      expect(await text(second, 'read')).toBe('200');
+      await press(second, 'Row');
+      await shows('30,31,32', 1200);
+      await press(second, 'Tail');
+      expect(await second.getByTestId('box').evaluate(node => node.scrollTop)).toBeGreaterThan(200);
+      await press(second, 'Enter');
+      expect(await page.evaluate(() => document.querySelector('#b').contains(document.activeElement)
+        && document.activeElement.textContent)).toBe('End');
+      const open = () => page.getByTestId('confirm').evaluateAll(all => all.map(dialog => dialog.open));
+      await press(second, 'Ask');
+      expect(await open()).toEqual([false, true]);
+      await press(second, 'Dismiss');
+      expect(await open()).toEqual([false, false]);
+      const first = page.locator('#a');
+      expect(await text(first, 'seen')).toBe('0,1,2');
+      for (const id of ['feed', 'box']) expect(await first.getByTestId(id).evaluate(node => node.scrollTop), id).toBe(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await page.context().close();
+      server.stop(true);
+    }
+  }
+}, 120000);

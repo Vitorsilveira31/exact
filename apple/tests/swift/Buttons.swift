@@ -32,7 +32,7 @@ func buttonChecks(_ host: SessionView, _ expected: Snapshot, _ id: UInt32) -> [S
     title.flatMap { expected.row($0, .textcolour) } ?? expected.row(id, .textcolour)
   if let ink = ink { config.baseForegroundColor = host.packedColour(ink.light, ink.dark) }
   reference.configuration = config
-  reference.isEnabled = !expected.inert(id) && expected.node(id)!.flags & SceneFlag.disabled == 0
+  reference.isEnabled = expected.node(id)!.flags & SceneFlag.disabled == 0
   var failures: [String] = []
   func pixels(_ view: UIView) -> Data {
     view.layoutIfNeeded()

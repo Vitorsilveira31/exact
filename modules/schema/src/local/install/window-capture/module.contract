@@ -1,0 +1,5 @@
+type WindowCaptureState = { state: string, reason: string, skipped: number }
+
+module:
+  requires device.window-capture
+  stream windowCapture: WindowCaptureState latest-value

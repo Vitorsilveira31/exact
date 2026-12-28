@@ -10,6 +10,8 @@ const textareaJs = readFileSync(resolve(root, 'web/src/control/textarea.js'), 'u
 const controlRs = readFileSync(resolve(root, 'web/src/control.rs'), 'utf8');
 const textRs = readFileSync(resolve(root, 'web/src/control/text.rs'), 'utf8');
 
+const page = { activeElement: null };
+
 /** Minimal mock of an HTMLInputElement / HTMLTextAreaElement implementing HTML selection APIs. */
 function makeControl({ tag = 'input', type = 'text', value = 'abcdef', active = true } = {}) {
   const selectionTypes = new Set(['text', 'search', 'url', 'tel', 'password']);
@@ -20,11 +22,11 @@ function makeControl({ tag = 'input', type = 'text', value = 'abcdef', active = 
   let _dir = supportsSelection ? 'none' : null;
   let rawValueSets = 0;
 
-  const doc = { activeElement: null };
+  const doc = page;
+  doc.activeElement = null;
   const el = {
     localName: tag,
     type,
-    ownerDocument: doc,
     composing: false,
     model: value,
     _heard: undefined,
@@ -131,7 +133,7 @@ function buildTextRepair() {
     .replace('/*control.end*/', '')
     .replace('/*control.release*/', '');
   const helper = usesHelper ? textareaJs : '';
-  return new Function(`${helper}\n${body}\nreturn { controlRepair, controlPublish };`)();
+  return new Function('document', `${helper}\n${body}\nreturn { controlRepair, controlPublish };`)(page);
 }
 
 test('single-line text.js controlPublish preserves caret on focused <input type="text">', () => {
@@ -166,7 +168,7 @@ test('single-line text.js controlPublish does not throw InvalidStateError on typ
 });
 
 test('writeTextarea safely handles non-selectable input types (email/number/date) and preserves caret on text/search/url/tel/password', () => {
-  const writeTextarea = new Function(`${textareaJs}\nreturn writeTextarea;`)();
+  const writeTextarea = new Function('document', `${textareaJs}\nreturn writeTextarea;`)(page);
   for (const type of ['text', 'search', 'url', 'tel', 'password']) {
     const input = makeControl({ tag: 'input', type, value: 'abcdef', active: true });
     input.setSelectionRange(2, 2, 'forward');
@@ -211,9 +213,13 @@ function makeStyledEditor(maxLength, value) {
     getSelection: () => null,
     addEventListener() {},
   };
-  const sources = ['editor.js', 'styled_editor.js'].map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8'));
-  const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'liveReader',
-    `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, undefined);
+  // The page binds no `beforeinput`, so it links the other branch.
+  const unbound = /\/\*beforeinput\{\*\/[^]*?\/\*\}else\{\*\/([^]*?)\/\*\}beforeinput\*\//g;
+  const sources = ['editor.js', 'replace-editor.js', 'styled_editor.js']
+    .map((f) => readFileSync(resolve(root, 'web/src', f), 'utf8').replace(unbound, '$1'));
+  const Observer = class { observe() {} takeRecords() { return []; } };
+  const { styledEditor, replaceEditor } = new Function('document', 'r', 'InputEvent', 'MutationObserver', 'liveReader',
+    `${sources.join('\n')}\nreturn {styledEditor, replaceEditor};`)(document, { addEventListener() {} }, Event, Observer, undefined);
   const field = styledEditor();
   field.focus = () => { document.activeElement = field; };
   field.value = value;
@@ -266,7 +272,7 @@ test('a toolbar command leaves a native field over its maxlength as it was', () 
     },
   };
   const window = { addEventListener: (_, run) => { heard = run; }, removeEventListener() {} };
-  const source = readFileSync(resolve(root, 'web/src/editor.js'), 'utf8');
+  const source = readFileSync(resolve(root, 'web/src/replace-editor.js'), 'utf8');
   const replaceEditor = new Function('document', 'window', 'r', `${source}\nreturn replaceEditor;`)(document, window, { addEventListener() {} });
   replaceEditor(field, 'x hello world', [2, 7], 2, 11);
   expect(field.value).toBe('x **hello** world');

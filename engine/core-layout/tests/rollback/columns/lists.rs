@@ -173,6 +173,7 @@ fn a_virtual_window_inside_or_beside_a_resumed_column_matches_fresh() {
             }
         }
         println!("{place:?} {checks} prefixes, {boxes} frames, {resumes} column resumes");
-        assert_eq!(resumes > 0, place != Place::Direct);
+        // The column with the list inside has one item, so a run has nothing to skip there.
+        assert_eq!(resumes > 0, place == Place::Beside);
     }
 }

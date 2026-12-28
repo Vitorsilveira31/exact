@@ -88,6 +88,12 @@ extension NavigationChecks {
       guard await toggleBanner("Banner", on: root, open: true) else {
         return check(false, "missing banner")
       }
+      #if ALERTS
+        let banner = host.dialogues.presentedChain().last
+        check(
+          banner != nil && [nil, banner].allSatisfy(host.dialogues.hearsShortcuts),
+          "a banner kept shortcuts from the page or from its own buttons")
+      #endif
       press("Pick")
       guard await waitUntil({ ready(root?.presentedViewController) }),
         let picker = root?.presentedViewController, let cancel = control("Cancel", in: picker.view)

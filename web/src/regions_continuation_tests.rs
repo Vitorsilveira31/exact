@@ -179,7 +179,7 @@ component App:
         .position(|region| direct_name_guard(&plan, region.subject) == Some("detail"))
         .unwrap() as u32;
     let mut selected = plan.selection();
-    selected.facts.route_arms = Some(BTreeMap::from([(SPARSE_NAME_GUARDS, 0)]));
+    selected.facts.route_arms = Some(BTreeMap::from([(SPARSE_NAME_GUARDS, 0)])).into();
     assert_eq!(selected.route_arm(guard), Some(1));
     let count = compiled
         .slots

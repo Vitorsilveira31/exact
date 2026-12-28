@@ -1,6 +1,7 @@
 //! Current-time mutation continuations and waiting heads are selected by a send that needs them.
 use super::data::Delivered;
 use super::*;
+use exact_core::SmallSort;
 use exact_core_data::{Capability, Due};
 
 fn book<const DATA: bool, const SELECT: u32>(
@@ -39,10 +40,16 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             };
             let data = book(session);
             let arg = match due {
-                Due::Completion(..) => data.next_failure(index).cloned(),
+                Due::Completion(..) => data.next_outcome(index).cloned(),
                 _ => None,
             };
+            #[cfg(exact_send_keys)]
+            let key = data.next_outcome_key(index).cloned();
             data.set_follow(index, false, now);
+            #[cfg(exact_send_keys)]
+            let key = key.filter(|_| session.plan.action(id).params.len == 2);
+            #[cfg(exact_send_keys)]
+            let arg: Vec<_> = arg.into_iter().chain(key).collect();
             let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
             if matches!(
                 result,
@@ -130,7 +137,7 @@ pub(super) fn deliver<const DATA: bool, const SELECT: u32>(
         match result {
             Ok(more) if !more.is_empty() => {
                 writes.extend(more);
-                writes.sort_unstable();
+                writes.small_sort();
                 writes.dedup();
             }
             Ok(_) => (),

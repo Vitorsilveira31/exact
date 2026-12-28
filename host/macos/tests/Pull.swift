@@ -113,8 +113,9 @@ final class TestAction: NSView {
       MacSwipe.applyAccessibility(host, snapshot, [56])
       let children = scroll.flippedDoc.accessibilityChildren() ?? []
       precondition(children.count == 2 && !children.contains { $0 as? NSView === button })
-      let actions = title.cell!.accessibilityCustomActions()!
-      precondition(subtitle.cell!.accessibilityCustomActions()?.map(\.name) == actions.map(\.name))
+      let actions = title.cell!.accessibilityCustomActions() ?? []
+      let others = subtitle.cell!.accessibilityCustomActions() ?? []
+      precondition(others.map(\.name) == actions.map(\.name))
       return actions
     }
     let actions = projected()

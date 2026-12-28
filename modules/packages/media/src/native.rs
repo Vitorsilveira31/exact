@@ -7,9 +7,8 @@
 //! global mutable state (P12).
 #![forbid(unsafe_code)]
 
-use crate::{AudioCodec, MediaError, PcmChunk, RecordingOutput, PACKAGE_ID};
+use crate::{AudioCodec, MediaError, RecordingOutput, PACKAGE_ID};
 use exact_module_door::lease::{Admission, HostCoordinatorRegistry};
-use exact_module_door::streams::LossTolerantRecord;
 use exact_module_door::{CallOrigin, DoorError, ModuleDoor};
 use serde_json::{json, Value as Json};
 use std::collections::hash_map::RandomState;
@@ -86,8 +85,6 @@ pub trait MediaEdge: Send {
         now_ms: u64,
         codec: AudioCodec,
     ) -> Result<PathBuf, MediaError>;
-    fn push_pcm_chunk(&mut self, chunk: PcmChunk) -> Result<(), MediaError>;
-    fn drain_pcm_tap(&mut self, max_batch: usize) -> Vec<LossTolerantRecord<PcmChunk>>;
     fn stop_recording(&mut self, now_ms: u64) -> Result<RecordingOutput, MediaError>;
     fn capture_photo(&mut self) -> Result<PathBuf, MediaError>;
     fn temp_file_count(&self) -> usize;
@@ -113,16 +110,6 @@ impl MediaEdge for UnboundMediaEdge {
         Err(MediaError::Unavailable(
             "no platform audio recording bridge bound".into(),
         ))
-    }
-
-    fn push_pcm_chunk(&mut self, _chunk: PcmChunk) -> Result<(), MediaError> {
-        Err(MediaError::Unavailable(
-            "no platform audio recording bridge bound".into(),
-        ))
-    }
-
-    fn drain_pcm_tap(&mut self, _max_batch: usize) -> Vec<LossTolerantRecord<PcmChunk>> {
-        Vec::new()
     }
 
     fn stop_recording(&mut self, _now_ms: u64) -> Result<RecordingOutput, MediaError> {
@@ -250,14 +237,6 @@ impl<E: MediaEdge> MediaNativeHost<E> {
                 })
             }
         }
-    }
-
-    pub fn push_pcm_chunk(&mut self, chunk: PcmChunk) -> Result<(), MediaError> {
-        self.edge.push_pcm_chunk(chunk)
-    }
-
-    pub fn drain_pcm_tap(&mut self, max_batch: usize) -> Vec<LossTolerantRecord<PcmChunk>> {
-        self.edge.drain_pcm_tap(max_batch)
     }
 
     /// Executes `stopAudioRecording` through `ModuleDoor` (slice `audio`, grant `media.microphone`).

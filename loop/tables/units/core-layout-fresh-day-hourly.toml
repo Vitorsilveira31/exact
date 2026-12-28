@@ -1,0 +1,5 @@
+check = "cargo test --release -p exact-core-layout --test fresh -- --ignored --exact everything_published_is_a_fresh_layout_for_the_sequences_of_the_day --nocapture"
+gate = false
+package = "exact-core-layout"
+paths = ["layout", "engine/core-layout", "engine/core/src"]
+reason = "Compare kept and fresh layouts over sequences that change each day. The result depends on the date, so it does not stand for a tree. core-layout-fresh-day-linux runs the sequences that Linux draws."

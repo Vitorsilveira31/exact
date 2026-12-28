@@ -330,7 +330,7 @@ fn real_frames<M: Mode>(d: &mut GraphicsQueue<M>, size: Size) {
     let format = s.format;
     let config = s
         .native
-        .configuration(&d.cx, s.size, s.format, false)
+        .configuration(&d.cx, s.size, s.format, false, None)
         .unwrap();
     let s = s.account().unwrap();
     eprintln!(

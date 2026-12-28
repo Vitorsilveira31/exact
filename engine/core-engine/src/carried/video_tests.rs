@@ -117,6 +117,54 @@ fn switching_background_playback_changes_only_the_policy_bit() {
 }
 
 #[test]
+fn a_video_that_may_not_float_sets_its_own_bit() {
+    use exact_core::scene_delta::{columns::Kind, Operand};
+    let mut core = exact_core::CoreSession::new(1);
+    core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let node = core.turn(|turn| turn.create_text("")).unwrap();
+    for (stays, bit) in [(true, 256), (false, 0)] {
+        core.turn(|turn| {
+            turn.set_column(
+                exact_core_plan::COLUMNS.store,
+                node,
+                exact_core_plan::vocab::PropId::Disablepictureinpicture as u16,
+                Kind::Bool,
+                Some(Operand::Bool(stays)),
+            )
+        })
+        .unwrap();
+        let properties = core.reader().get(node).unwrap().properties;
+        assert_eq!(
+            super::video_flags(properties.carried().as_deref().unwrap(), "clip.mp4"),
+            17 | bit
+        );
+    }
+}
+
+#[test]
+fn a_stacked_video_sets_its_own_bit() {
+    use exact_core::scene_delta::{columns::Kind, Operand};
+    let mut core = exact_core::CoreSession::new(1);
+    core.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let node = core.turn(|turn| turn.create_text("")).unwrap();
+    core.turn(|turn| {
+        turn.set_column(
+            exact_core_plan::COLUMNS.store,
+            node,
+            exact_core_plan::vocab::PropId::Alpha as u16,
+            Kind::Str,
+            Some(Operand::Text("stacked")),
+        )
+    })
+    .unwrap();
+    let properties = core.reader().get(node).unwrap().properties;
+    assert_eq!(
+        super::video_flags(properties.carried().as_deref().unwrap(), "clip.mp4"),
+        17 | 512
+    );
+}
+
+#[test]
 fn story_metadata_keeps_the_source_and_empty_fields_distinct() {
     use exact_core::scene_delta::{columns::Kind, Operand};
     use exact_core_plan::vocab::PropId::*;
@@ -144,4 +192,33 @@ fn story_metadata_keeps_the_source_and_empty_fields_distinct() {
     let mut src = String::from("a.mp4");
     assert_eq!(super::append_metadata(&mut src, set.as_ref()).unwrap(), 128);
     assert_eq!(src, "a.mp4\0One�Two\0\0夜\0assets/a.png");
+}
+
+#[test]
+fn a_part_of_a_file_follows_the_source() {
+    use exact_core::scene_delta::columns::{link, Value};
+    use exact_core_plan::vocab::PropId::{EndTime, StartTime};
+    let mut held = None;
+    let write = link(|_, _| unreachable!()).write;
+    let mut part = |start: Option<Value>, end: Option<Value>| {
+        write(&mut held, StartTime as u16, start.as_ref()).unwrap();
+        write(&mut held, EndTime as u16, end.as_ref()).unwrap();
+        let mut src = String::from("a.mp4");
+        let set = held.as_deref();
+        (set.map_or(0, |set| super::append_part(&mut src, set)), src)
+    };
+    let float = |n: f64| Some(Value::Float(n.to_bits()));
+    assert_eq!(part(None, None), (0, "a.mp4".into()));
+    assert_eq!(
+        part(float(2.5), Some(Value::Int(5))),
+        (1024, "a.mp4\04004000000000000\04014000000000000".into())
+    );
+    assert_eq!(
+        part(None, float(47. / 30.)),
+        (1024, "a.mp4\0\03ff9111111111111".into())
+    );
+    assert_eq!(
+        part(Some(Value::Int(0)), float(f64::NAN)),
+        (1024, "a.mp4\00000000000000000\0".into())
+    );
 }

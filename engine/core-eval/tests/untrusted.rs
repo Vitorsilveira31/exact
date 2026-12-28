@@ -93,7 +93,8 @@ fn failures(lowering: impl Fn(&[u8]) -> Result<Vec<Step>, String>) -> (Vec<Strin
                 wire.push(Opcode::Return as u8);
                 let case = format!("{op:?} operand {at} = {index}");
                 let outcome = catch_unwind(AssertUnwindSafe(|| {
-                    let _ = write_linked_body(&wire, None, true, &mut String::new());
+                    let natives = &mut Default::default();
+                    let _ = write_linked_body(&wire, None, true, natives, &mut String::new());
                     lowering(&wire).map(|steps| run(&steps, &p, &mut Snapshot))
                 }));
                 match (outcome, len) {
@@ -126,7 +127,7 @@ fn every_table_operand_traps_as_malformed_at_its_position() {
     let (failures, trapped) = failures(lower);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     // Three invalid values per indexed operand.
-    assert_eq!(trapped, 26 * 3);
+    assert_eq!(trapped, 28 * 3);
 }
 
 /// A function call inside a list callback takes its arguments from the
@@ -350,14 +351,15 @@ fn lowered_steps_keep_only_execution_storage_and_resolve_forward_targets() {
     assert_eq!(steps.len(), 1029);
     assert_eq!(steps[1].operand, 1027);
     let mut source = String::from("steps: ");
-    write_linked_body(&wire, Option::None, true, &mut source).unwrap();
+    let natives = &mut Default::default();
+    write_linked_body(&wire, Option::None, true, natives, &mut source).unwrap();
     assert!(source.starts_with("steps: &[") && source.contains("pc: 2, operand: 1027"));
     assert_eq!(run(&steps, &plan(), &mut Snapshot), Ok(Value::Bool(true)));
     assert_eq!(steps.capacity(), steps.len());
     wire[3..7].copy_from_slice(&(target + 1).to_le_bytes());
     assert!(lower(&wire).is_err());
     let len = source.len();
-    assert!(write_linked_body(&wire, Option::None, true, &mut source).is_err());
+    assert!(write_linked_body(&wire, Option::None, true, natives, &mut source).is_err());
     assert_eq!(source.len(), len);
 }
 

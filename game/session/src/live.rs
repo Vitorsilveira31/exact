@@ -74,6 +74,17 @@ impl<V: ViewStorage> Session<V> {
         Ok(())
     }
 
+    /// No finger holds the contacts of a loaded world.
+    #[cfg(exact_game_multi_touch)]
+    pub(crate) fn release_contacts(&mut self, _: Vec<InputEvent>) -> Result<(), Refusal> {
+        if !self.supplied {
+            for cancel in self.sim_mut().contact_cancellations() {
+                self.queue(cancel)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Starts a live host from a loaded save. It queues releases for the save's
     /// held controls before later input.
     pub fn resume_live(&mut self) -> Result<(), Refusal> {
@@ -198,6 +209,23 @@ impl<V: ViewStorage> Session<V> {
             let renderer = s.renderer.as_ref().expect("checked ready");
             Ok(renderer.pipeline_hints(producer, first))
         })
+    }
+
+    /// Select the producers to time in held frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn profile_producers(&mut self, names: &[String], supported: bool) -> Result<(), String> {
+        self.renderer
+            .as_mut()
+            .ok_or("no renderer; fix: make the session first")?
+            .profile_producers(names, supported)
+    }
+
+    /// Selected draw ranges in the last frame, in submission order.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn take_producer_ranges(&mut self) -> Vec<exact_game_render_core::ProducerRange> {
+        self.renderer
+            .as_mut()
+            .map_or_else(Vec::new, Renderer::take_producer_ranges)
     }
 
     /// Start recording render pass names, or read the last frame's names by pass id.

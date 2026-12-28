@@ -254,8 +254,10 @@ export function ownCases({worker, open, batch, edits, contents, keyFor, get, ran
       // call, which lets the worker's calls go on, and one behind the first of two commits
       // posted together. The second waits while that call is refused and is served behind
       // it, and its own calls are accepted: a rest is armed behind it.
-      await store.send('maintain');
+      // Both go in one task, so the count begins before the worker's call behind the page's.
+      const asked = store.send('maintain');
       await store.call('arm', {after: 2});
+      await asked;
       const last = await Promise.all([put(6400), put(6500)]);
       if (!last.every(reply => reply.ok)) throw Error('a commit was refused once the origin had room');
       const tail = letters(await drained(store));

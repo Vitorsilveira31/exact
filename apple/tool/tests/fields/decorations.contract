@@ -8,8 +8,14 @@ decoration strike text-decoration-line="line-through"
 decoration both text-decoration-line="underline line-through"
 decoration plain text-decoration-line="none"
 component App:
-  state note = "hi @sam"
   state step = 0
+  state note = "hi @sam"
+  state line = "🌊 @sam"
+  state plain = "plain"
+  action editLine(value: string):
+    line = value
+  action editPlain(value: string):
+    plain = value
   derive atSign = note.indexOf("@")
   derive fixed = step == 5 && atSign > 0
   derive start = fixed ? 5 : (atSign < 0 || step == 2 ? note.length : atSign)
@@ -22,5 +28,7 @@ component App:
     step = step + 1
   view:
     column padding=48:
-      textarea value=note input=typed aria-label="Note" height=128 decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="base", start=start, end=start+1), TextDecorationSpan(name="mention", start=(step == 3 ? 0 / 0 : (step == 4 ? 1 / 0 : (step == 5 && atSign == 0 ? note.indexOf("z") : start))), end=end), TextDecorationSpan(name="tag", start=start, end=start+1), TextDecorationSpan(name="strike", start=start, end=start+2), TextDecorationSpan(name="both", start=start+2, end=start+3), TextDecorationSpan(name="plain", start=start, end=start+3)])
+      textarea testId="area" value=note input=typed aria-label="Note" height=128 decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="base", start=start, end=start+1), TextDecorationSpan(name="mention", start=(step == 3 ? 0 / 0 : (step == 4 ? 1 / 0 : (step == 5 && atSign == 0 ? note.indexOf("z") : start))), end=end), TextDecorationSpan(name="tag", start=start, end=start+1), TextDecorationSpan(name="strike", start=start, end=start+2), TextDecorationSpan(name="both", start=start+2, end=start+3), TextDecorationSpan(name="plain", start=start, end=start+3)])
       button "Assign" press=assign
+      input testId="line" value=line input=editLine aria-label="Line" decorations=TextDecorations(value=line, spans=[TextDecorationSpan(name="mention", start=3, end=line.length), TextDecorationSpan(name="tag", start=3, end=4)])
+      textarea value=plain input=editPlain aria-label="Plain" height=60

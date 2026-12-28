@@ -35,6 +35,10 @@ handlers! {
     "blur",
     "focusin",
     "focusout",
+    // UIKit's accessibility focus came to the element or to one inside it, or left them both.
+    "accessibilityfocuschange",
+    // Whether a text ends in an ellipsis, or shows all its words again.
+    "truncationchange",
     "keydown",
     "key",
     "keycapture",
@@ -54,6 +58,7 @@ handlers! {
     // held (LLP 1056 §3 stage 3). Each may hand its action a `PointerEvent`.
     "pointerdown",
     "pointerup",
+    "pointercancel",
     "pointermove",
     // DOM's clipboard events at the focused node;
     // each may hand its action a `ClipboardEvent`.
@@ -67,6 +72,7 @@ handlers! {
     // `preventDefault()` keeps it open.
     "beforeunload",
     "beforeinput",
+    "compositionstart",
     "compositionend",
     // `MIDIInput`'s event (LLP 1125 D8), heard as `beforeunload` is: by every
     // mounted element that declares it; it may hand its action a
@@ -75,9 +81,8 @@ handlers! {
     // DOM's `wheel`: a wheel's or a trackpad's scroll, and a pinch as a Control-held wheel;
     // it may hand its action a `WheelEvent`.
     "wheel",
-    // DOM's `drop` of files from outside: each a `doc:` handle in the `DragEvent` its action
-    // may take. `dragenter` and `dragleave` bracket a file drag over the node, with the same
-    // record.
+    // DOM's `drop` of files from outside: each a `Picked` in the `DragEvent` its action may
+    // take. `dragenter` and `dragleave` bracket a file drag over the node, with the same record.
     "drop",
     "dragenter",
     "dragover",
@@ -95,6 +100,9 @@ handlers! {
     // DOM's `scrollend`: a scroll finished, its momentum or animation
     // included; no payload.
     "scrollend",
+    // CSS Scroll Snap 2's `scrollsnapchange`: a snapping scroller came to rest on another
+    // element, which its action may take in a `SnapEvent`.
+    "scrollsnapchange",
     // A drag of a scroller began, and let go: the release may hand its action a
     // `ScrollDragEvent`.
     "scrolldragstart",
@@ -103,6 +111,9 @@ handlers! {
     // A pan that began ended (LLP 1057 §10.6 phase 2): release velocity.
     "panrelease",
     "pancancel",
+    // Two fingers, or a trackpad, moved in a pinch, and it ended.
+    "pinch",
+    "pinchrelease",
     "loadedmetadata",
     "durationchange",
     "fullscreenchange",
@@ -142,7 +153,7 @@ handlers! {
     // `FrameNewWindow` or a `FrameDownload`.
     "newwindow",
     "download",
-    // A frame's `captureScreenshot` answered (LLP 1020.002 D7), with a
+    // The `captureScreenshot` of a canvas or a frame answered (LLP 1020.002 D7), with a
     // `FrameCapture`.
     "capture",
     // An agent-controlled frame's dialog (LLP 1020.002 D9), with a
@@ -195,6 +206,7 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
     match attr {
         "change"
         | "input"
+        | "compositionstart"
         | "compositionend"
         | "keydown"
         | "key"
@@ -204,8 +216,10 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
         | "navigate"
         | "error"
         | "pictureinpictureerror" => Some("string"),
-        "timeupdate" | "durationchange" => Some("number"),
-        "hover" | "fullscreenchange" => Some("bool"),
+        "playing" | "timeupdate" | "durationchange" | "ratechange" => Some("number"),
+        "hover" | "fullscreenchange" | "accessibilityfocuschange" | "truncationchange" => {
+            Some("bool")
+        }
         "select" => Some("MarkdownSelection"),
         _ => None,
     }
@@ -213,14 +227,19 @@ pub fn handler_payload(attr: &str) -> Option<&'static str> {
 
 /// The permitted action parameter counts after an event appends its payload.
 /// `None` means that this event forbids the supplied explicit arguments.
-/// Analysis and lowering share this rule, including navigate's optional payload.
+/// Analysis and lowering share this rule, including the optional payloads of `navigate`,
+/// `playing` and `ratechange`.
 /// A list's edges and a pull to refresh carry no payload, so their action takes
 /// exactly the arguments bound at the site (LLP 1054.000.006).
 pub fn handler_arity(attr: &str, given: usize) -> Option<std::ops::RangeInclusive<usize>> {
     if attr == "navigate" {
         return (given == 0).then_some(0..=1);
     }
+    if matches!(attr, "playing" | "ratechange") {
+        return Some(given..=given + 1);
+    }
     let payload = match attr {
+        "pinch" | "pinchrelease" => 3,
         "transformgeometry" => 4,
         "transformrelease" => 6,
         "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease" | "reorderdrop"
@@ -236,6 +255,14 @@ impl Ty {
     /// A press that takes the enclosing list's keys.
     pub fn list_action(params: &[Self]) -> bool {
         matches!(params, [Self::Record(name)] if name == "ListActionEvent")
+    }
+
+    /// What `reorderdrop` supplies: the key of one row, or those of all the rows that move, and
+    /// the key of the row in front of which they land.
+    pub fn reorder_drop(params: &[Self]) -> bool {
+        let string = |ty: &Self| *ty == Self::String;
+        matches!(params, [item, Self::Option(before)] if string(before)
+            && (string(item) || matches!(item, Self::List(key) if string(key))))
     }
 }
 
@@ -256,8 +283,8 @@ pub fn handler_accepts(attr: &str, given: usize, params: &[Ty]) -> bool {
         return false;
     }
     match crate::event_record(attr) {
-        Some(record) if params.len() == *range.end() && range.start() < range.end() => {
-            matches!(params.last(), Some(Ty::Record(r)) if r == record)
+        Some(_) if params.len() == *range.end() && range.start() < range.end() => {
+            matches!(params.last(), Some(Ty::Record(r)) if crate::event_hands(attr, r))
                 || matches!(params.last(), Some(Ty::Unknown))
         }
         _ => true,
@@ -277,11 +304,23 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
         ("change" | "input", Some("range")) => one("value", "number", "the range's new `value`"),
         ("change" | "input", Some("file")) => one("files", "Picked[]", "the picked `files`"),
         ("change" | "input", Some("select")) => one("value", "string", "the select's new `value`"),
+        ("change" | "input", Some("date multiple")) => {
+            one("values", "string[]", "the selected calendar days")
+        }
+        ("change", Some("select multiple")) => {
+            one("values", "string[]", "the chosen options' values")
+        }
+        ("compositionstart", _) => one(
+            "value",
+            "string",
+            "the field’s value before the composition",
+        ),
         ("compositionend", _) => one("value", "string", "the field’s settled value"),
         ("change" | "input", _) => one("value", "string", "the field's new `value`"),
         ("keydown" | "key" | "keycapture" | "keyup", _) => {
             one("key", "string", "the key's name, `key`")
         }
+        ("message", Some("iframe origins")) => Vec::new(),
         ("message", _) => one("data", "string", "the message's `data`"),
         ("error", _) => one("message", "string", "the error's `message`"),
         ("pictureinpictureerror", _) => one(
@@ -290,8 +329,19 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
             "why the platform's window did not open or ended",
         ),
         ("hover", _) => one("hovered", "bool", "whether the pointer is over, `hovered`"),
-        ("timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
+        ("accessibilityfocuschange", _) => one(
+            "within",
+            "bool",
+            "whether VoiceOver is on the element or inside it, `within`",
+        ),
+        ("truncationchange", _) => one(
+            "truncated",
+            "bool",
+            "whether the text lost words, `truncated`",
+        ),
+        ("playing" | "timeupdate", _) => one("currentTime", "number", "the media's `currentTime`"),
         ("durationchange", _) => one("duration", "number", "the media's `duration`"),
+        ("ratechange", _) => one("playbackRate", "number", "the media's `playbackRate`"),
         ("select", Some("field")) => one("event", "InputEvent", "the field's `InputEvent`"),
         ("fullscreenchange", _) => one(
             "fullscreen",
@@ -299,12 +349,13 @@ fn payload(event: &str, control: Option<&str>) -> Vec<(&'static str, &'static st
             "whether the element is now full screen",
         ),
         ("select", _) => one("selection", "MarkdownSelection", "the editor's `selection`"),
-        ("navigate", Some("iframe")) => Vec::new(),
+        ("navigate", Some("iframe" | "iframe origins")) => Vec::new(),
         ("navigate", _) => one("location", "string", "the location"),
         ("scroll", _) => numbers(&["scrollLeft", "scrollTop"]),
         ("resize", _) => numbers(&["width", "height"]),
         ("pan", _) => numbers(&["dx", "dy"]),
         ("panrelease", _) => numbers(&["vx", "vy"]),
+        ("pinch" | "pinchrelease", _) => numbers(&["scale", "x", "y"]),
         ("detentrelease", _) => numbers(&["target", "velocity"]),
         ("heightrelease", _) => numbers(&["height", "velocity"]),
         ("transformgeometry", _) => numbers(&["bw", "bh", "pw", "ph"]),
@@ -380,7 +431,8 @@ pub fn handler_arity_message(
     };
     // The event's record, the action's to take or leave
     // (`event_record`).
-    let record = crate::event_record(contract_syntax::typed_event(event, control));
+    let typed = contract_syntax::typed_event(event, control);
+    let record = crate::event_record(typed);
     let calls = match (quoted.is_empty(), &then) {
         (true, None) => format!("{site} calls `{name}` with nothing"),
         (true, Some(then)) => format!("{site} calls `{name}` with {then}"),
@@ -425,6 +477,13 @@ pub fn handler_arity_message(
             format!("`action {name}({})`", declared.join(", "))
         }
     };
+    if matches!(event, "playing" | "ratechange") {
+        let bound = declare(&declared[..args.len()]);
+        return format!(
+            "{calls} when the action takes it; declare {bound} or {}",
+            declare(&declared)
+        );
+    }
     let mut declaration = declare(&declared);
     if let Some(record) = record {
         declared.push(format!("event: {record}"));
@@ -432,15 +491,26 @@ pub fn handler_arity_message(
             "{declaration}, or {} for its `{record}`",
             declare(&declared)
         );
+        if crate::event_hands(typed, exact_plan::TEXT_RANGE) {
+            declared.pop();
+            declared.push("range: TextRange".into());
+            declaration += &format!(", or {} for the selected range", declare(&declared));
+        }
     }
-    if event == "navigate" && control != Some("iframe") {
+    if contract_syntax::typed_event(event, control) == "navigate" {
         return format!(
             "`navigate={name}` passes no arguments of its own, then the location (string) when the action takes one; declare {} or {}",
             declare(&[]),
             declare(&["location: string".into()])
         );
     }
-    format!("{calls}; declare {declaration}")
+    let hint = match event {
+        "close" if !params.is_empty() => {
+            ". To learn which button closed the dialog, use dialog `bind` and give the button a `value`"
+        }
+        _ => "",
+    };
+    format!("{calls}; declare {declaration}{hint}")
 }
 
 /// The refusal of a payload `ty` that the parameter it lands on, declared `declared`, cannot hold.
@@ -500,6 +570,18 @@ pub fn handler_signature(event: &str) -> Option<String> {
         [] => "`action act`".to_string(),
         _ => format!("`action act({})`", params.join(", ")),
     };
+    if matches!(event, "playing" | "ratechange") {
+        return Some(format!(
+            "`{event}=act` calls {}, or {} for the media's `{}`",
+            declare(&[]),
+            declare(&params),
+            if event == "playing" {
+                "currentTime"
+            } else {
+                "playbackRate"
+            }
+        ));
+    }
     let mut signature = format!("`{event}=act` calls {}", declare(&params));
     if let Some(record) = crate::event_record(event) {
         params.push(format!("event: {record}"));

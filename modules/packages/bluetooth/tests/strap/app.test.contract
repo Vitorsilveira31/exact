@@ -1,0 +1,38 @@
+test "Choose a strap and receive two equal readings and a change":
+  answer events "radio" with [at 0 {"status":"on"}]
+  answer call "requestBluetooth" with true
+  answer events "nearby" with [at 0 {"devices":[{"id":"band","name":"Chest","rssi":-50}]}]
+  answer events "packet" with [at 1 {"sequence":1,"value":"0048"}, at 1 {"sequence":2,"value":"0048"}, at 1 {"sequence":3,"value":"0049"}] error at 1
+  expect sent scan times == 0
+  tap "find"
+  expect sent scan times == 1
+  tap "band"
+  expect tree missing "band"
+  clock +1
+  clock settle
+  expect text "log" == "004800480049"
+  expect text "status" == "Disconnected"
+  tap "stop"
+  expect sent notifications times == 1
+
+test "A refused permission starts no scan":
+  answer events "radio" with [at 0 {"status":"unauthorized"}]
+  answer call "requestBluetooth" with false
+  tap "find"
+  expect sent requestBluetooth times == 1
+  expect sent scan times == 0
+
+test "Stopping a reader retires its pending packet":
+  answer events "radio" with [at 0 {"status":"on"}]
+  answer call "requestBluetooth" with true
+  answer events "nearby" with [at 0 {"devices":[{"id":"band","name":"Chest","rssi":-50}]}]
+  answer events "packet" with [at 1 {"sequence":1,"value":"0048"}, at 5 {"sequence":2,"value":"0049"}] error at 6
+  tap "find"
+  tap "band"
+  clock +1
+  clock settle
+  tap "stop"
+  clock +6
+  clock settle
+  expect text "log" == "0048"
+  expect text "status" == "Waiting"

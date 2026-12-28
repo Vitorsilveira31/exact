@@ -75,7 +75,7 @@ impl Palette {
         companion: &TerminalCompanion,
         node: Option<u32>,
     ) -> Self {
-        if companion.scopes.is_empty() {
+        if companion.scopes.is_none() {
             return self;
         }
         let path: Vec<_> = std::iter::successors(node, |&id| scene.parent(id)).collect();
@@ -86,7 +86,7 @@ impl Palette {
 
     pub fn enter(mut self, companion: &TerminalCompanion, node: u32) -> Self {
         use exact_core_plan::paint::ScopeColor;
-        let Some(scope) = companion.scopes.get(&node) else {
+        let Some(scope) = companion.colour_scope(node) else {
             return self;
         };
         if let Some(dark) = scope.dark {
@@ -186,7 +186,7 @@ impl Palette {
 
     /// The colour that fills a picture's shape. High contrast shows a tint in the colour
     /// that it gives to text, and leaves a transparent one transparent.
-    pub(super) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
+    pub(crate) fn tint(self, pair: Option<[u32; 2]>, role: Option<u8>) -> Option<u32> {
         let role = role.and_then(|id| exact_scene::ColourRole::of(id.into()));
         let light_or_dark = |pair| self.pick(pair);
         let accent = self.accent.map(light_or_dark);
@@ -231,6 +231,34 @@ impl Palette {
                     .row::<TextColour>(id)
                     .map(|(r, _)| self.pick([r.light, r.dark]))
             })
+    }
+
+    /// The lines of a text that show, and the colours in RGBA order of those that have their own.
+    #[cfg(any(feature = "frames", feature = "desktop"))]
+    pub fn text_lines(
+        self,
+        scene: &Snapshot,
+        id: u32,
+        mut lines: u8,
+    ) -> (u8, Option<[Option<u32>; 2]>) {
+        // The table is empty in an app that colours no line.
+        let row = scene.row::<exact_scene::TextLineInk>(id);
+        let Some((own, _)) = row.filter(|_| self.contrast().is_none()) else {
+            return (lines, None);
+        };
+        let pairs = [
+            [own.underline_light, own.underline_dark],
+            [own.through_light, own.through_dark],
+        ];
+        let mut inks = [None; 2];
+        for (i, pair) in pairs.into_iter().enumerate() {
+            if own.lines & (1 << i) != 0 {
+                let ink = self.pick(pair);
+                inks[i] = Some(ink);
+                lines &= !(u8::from(ink & 255 == 0) << i);
+            }
+        }
+        (lines, Some(inks))
     }
 
     pub fn box_paint(self, scene: &Snapshot, id: u32) -> Option<Paint> {

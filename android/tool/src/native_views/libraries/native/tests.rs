@@ -140,16 +140,18 @@ fn seeded_an_approved_library_must_load_on_a_16_kb_device() {
     );
 }
 
-/// Native code finds methods and classes by name, in any archive of the app.
+/// Native code, the system and reflection find these by name, in any archive of the app.
 #[test]
 #[ignore = "requires the Android SDK, aapt2, javac and R8_JAR"]
-fn seeded_r8_keeps_what_native_code_finds_by_name() {
+fn seeded_r8_keeps_what_libraries_find_by_name() {
     let (tmp, plan) = resource_app();
     let app = tmp.path().join("app");
     let module = app.join("modules/one/android");
     for (path, source) in [
         ("Keep", "package androidx.annotation; public @interface Keep {}"),
-        ("Api", "package sdk; public class Api { public static int start() { return new Render().draw(); } }"),
+        ("Api", "package sdk; public class Api { public static int start() { return new Render().draw(); } public static Class<?>[] types() { return new Class<?>[] { Kind.class, new Item().getClass() }; } }"),
+        ("Kind", "package sdk; enum Kind { ONE; int unused() { return 1; } }"),
+        ("Item", "package sdk; class Item implements android.os.Parcelable { public static final Creator<Item> CREATOR = null; public int describeContents() { return 0; } public void writeToParcel(android.os.Parcel out, int flags) {} int unused() { return 1; } }"),
         ("Render", "package sdk; class Render { native int draw(); int unused() { return 1; } }"),
         ("Size", "package sdk; @androidx.annotation.Keep class Size { int width; }"),
         ("Event", "package sdk; class Event { @androidx.annotation.Keep void fire() {} void unused() {} }"),
@@ -157,12 +159,15 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
     ] {
         fs::write(app.join(format!("{path}.java")), source).unwrap();
     }
+    let android = std::env::var("EXACT_ANDROID_JAR").unwrap();
     run(
         &app,
         "javac",
         &[
             "--release",
             "8",
+            "-classpath",
+            &android,
             "-d",
             ".",
             "Keep.java",
@@ -171,6 +176,8 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
             "Size.java",
             "Event.java",
             "Idle.java",
+            "Kind.java",
+            "Item.java",
         ],
     );
     let names = [
@@ -180,6 +187,8 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
         "sdk/Size",
         "sdk/Event",
         "sdk/Idle",
+        "sdk/Kind",
+        "sdk/Item",
     ]
     .map(|name| format!("{name}.class"));
     let classes = names
@@ -192,7 +201,7 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
         .collect::<Vec<_>>();
     entries.push((
         "META-INF/proguard/api.pro",
-        b"-keep class sdk.Api { public static int start(); }",
+        b"-keep class sdk.Api { public static *** *(); }",
         0,
     ));
     fs::write(module.join("api.jar"), zip(&entries, false, None)).unwrap();
@@ -210,7 +219,6 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
     approve(&app, serde_json::json!({OWNER: [ENTRY]}));
     let out = tmp.path().join("stage");
     stage_android_native_views(&plan, &app, &out).unwrap();
-    let android = std::env::var("EXACT_ANDROID_JAR").unwrap();
     let render = include_str!("../../../../../hybrid/consumer_rules.py");
     // The app has no provider Kotlin.
     fs::write(
@@ -219,13 +227,16 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
     )
     .unwrap();
     let none = "../none.jar";
-    run(&out, "python3", &["-I", "-c", render, ".", none, none]);
+    let kotlin = std::env::var("KOTLIN_STDLIB").unwrap_or(none.into());
+    run(&out, "python3", &["-I", "-c", render, ".", none, &kotlin]);
     let jar = fs::read_dir(&out)
         .unwrap()
         .flatten()
         .map(|f| f.file_name().into_string().unwrap())
         .find(|name| name.ends_with(".jar"))
         .unwrap();
+    // As the host's own rules say.
+    fs::write(out.join("host.pro"), "-dontobfuscate").unwrap();
     let r8 = std::env::var("R8_JAR").unwrap();
     run(
         &out,
@@ -240,6 +251,8 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
             &android,
             "--pg-conf",
             "consumer.pro",
+            "--pg-conf",
+            "host.pro",
             "--output",
             "out.jar",
             &jar,
@@ -247,7 +260,14 @@ fn seeded_r8_keeps_what_native_code_finds_by_name() {
     );
     let result = fs::read(out.join("out.jar")).unwrap();
     let entries = crate::verify::library_entries(&result).unwrap();
-    for (class, method) in [("Render", "draw"), ("Size", "width"), ("Event", "fire")] {
+    let kept = [
+        ("Render", "draw"),
+        ("Size", "width"),
+        ("Event", "fire"),
+        ("Kind", "values"),
+        ("Item", "CREATOR"),
+    ];
+    for (class, method) in kept {
         let mut data = Vec::new();
         entries
             .get(format!("sdk/{class}.class").as_str())

@@ -1,0 +1,38 @@
+use section-index, IndexEntry from "local/section-index"
+
+type Word = { id: string, group: string, title: string }
+data words: Word[32] from "./words.json"
+
+component App:
+  state query = ""
+  state archived = true
+  state filtered = false
+  derive matches = words.filter(w => w.title.includes(query) && (!filtered || (w.id != "k1" && w.id != "s1")))
+  derive starts = matches.filter((w, i) => i == 0 || (matches.at(i - 1)?.group ?? "") != w.group)
+  derive sections = [IndexEntry(label="Search", key="")].concat(starts.map(w => IndexEntry(label=w.group, key=w.id)))
+  derive header = [Word(id="search", group="", title="Search"), Word(id="archived", group="", title="Archived")]
+  derive rows = header.slice(0, archived ? 2 : 1).concat(matches)
+
+  action edit(value: string):
+    query = value
+  action toggleArchive:
+    archived = !archived
+  action toggleFilter:
+    filtered = !filtered
+  action jump(key: string):
+    scrollIntoView("words", key == "" ? "search" : key, block="start", behavior="instant")
+
+  view:
+    column padding=16 gap=12:
+      row gap=16:
+        button "Toggle Archived" press=toggleArchive testId="archive"
+        button "Filter" press=toggleFilter testId="filter"
+      row height=240:
+        list id="words" testId="port" flex=1 virtualized=true listStyle="none" height=240 estimated-item-height=48:
+          for word in rows key=word.id:
+            column height=48 testId=word.id:
+              if word.id == "search":
+                input value=query input=edit placeholder="Search" aria-label="Search"
+              else:
+                text word.title background-color="-exact-background"
+        section-index entries=sections jump=jump width=24 height=240 testId="index"

@@ -185,6 +185,9 @@ impl Shaper for SplitShaper {
         t.metrics_calls += 1;
         m
     }
+    fn primary(&mut self, style: &FontStyle) -> FontId {
+        self.inner.primary(style)
+    }
     fn fallback(
         &mut self,
         text: &str,

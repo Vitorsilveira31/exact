@@ -91,6 +91,60 @@ fn a_prefix_of_characters_is_one_function_and_a_whole_count() {
 }
 
 #[test]
+fn graphemes_lists_records_and_leaves_an_apps_own_type() {
+    let parts = "graphemes(s).map(g => g.segment + g.index.toString()).join(\"\")";
+    contract::compile(&app(parts)).unwrap();
+    contract::compile(&app("isIdeographic(s)")).unwrap();
+    for own in [
+        "type Grapheme = { text: string }\n",
+        "enum Grapheme = \"one\" | \"many\"\n",
+    ] {
+        contract::compile(&format!("{own}{}", app("s"))).unwrap();
+        let refused = contract::compile(&format!("{own}{}", app(parts))).unwrap_err();
+        assert_eq!(refused.id, "type-duplicate-shape", "{}", refused.message);
+    }
+    // The same fields under another name are another type.
+    let same = "type Piece = { segment: string, index: number }\n";
+    contract::compile(&format!("{same}{}", app(parts))).unwrap();
+}
+
+#[test]
+fn normalize_takes_a_unicode_form_written_as_a_literal() {
+    for call in [
+        "s.normalize()",
+        r#"s.normalize("NFD")"#,
+        r#"s.normalize("NFKD")"#,
+    ] {
+        contract::compile(&app(call)).unwrap();
+    }
+    for (expr, id, want) in [
+        (
+            r#"s.normalize("nfkc")"#,
+            "type-format-style",
+            r#"`"NFC"`, `"NFD"`, `"NFKC"`, `"NFKD"`, written as a string literal; given `"nfkc"`"#,
+        ),
+        ("s.normalize(a)", "type-format-style", "an expression"),
+        (
+            r#"normalize(s, "NFKC")"#,
+            "syntax-method-form",
+            "write `s.normalize(…)`",
+        ),
+        (
+            r#"xs.normalize("NFC")"#,
+            "type-argument",
+            "the value before `.normalize`",
+        ),
+    ] {
+        let (refusal, message) = refused(expr);
+        assert_eq!(refusal, id, "{expr}: {message}");
+        assert!(message.contains(want), "{expr}: {message}");
+    }
+    // An app's own function keeps the name.
+    let own = "fn normalize(text: string) -> string = text.trim()\n";
+    contract::compile(&format!("{own}{}", app("normalize(s)"))).unwrap();
+}
+
+#[test]
 fn each_refused_form_names_an_edit_that_compiles() {
     for name in ["floor", "sqrt", "sin", "cos", "cbrt", "exp", "log"] {
         let call = format!("{name}(n)");

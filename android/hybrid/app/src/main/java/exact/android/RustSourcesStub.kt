@@ -7,8 +7,8 @@ internal fun wake(handle: Long, nowMs: Long): Boolean = false
 
 internal inline fun createStandalone(
     plan: ByteArray, kept: ByteArray?, width: Float, height: Float, font: WindowFont,
-    top: Float, right: Float, bottom: Float, left: Float, dark: Boolean,
+    top: Float, right: Float, bottom: Float, left: Float, preferences: WindowPreferences,
     measurer: TextMeasurer, waker: AuthFenceWaker,
 ): Long = Native.createWithKept(
-    plan, kept, width, height, font, top, right, bottom, left, dark, measurer,
+    plan, kept, width, height, font, top, right, bottom, left, preferences, measurer,
 )

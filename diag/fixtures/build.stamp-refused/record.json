@@ -2,7 +2,7 @@
   "id": "build.stamp-refused",
   "class": "finding",
   "severity": "error",
-  "message": "app is not stampable onto prebuilt iOS development host: world_unlinked: build a standalone app on macOS to link the Rust game crates in `worlds`",
+  "message": "The prebuilt iOS host cannot run this app: build a standalone app on macOS to link the Rust crates in `worlds`",
   "range": null,
   "lost": "No iOS development bundle was stamped.",
   "expected": null,
@@ -11,16 +11,22 @@
   "host_fact": null,
   "fixes": [
     {
-      "title": "Inspect structured blockers with --plan --json",
+      "title": "If `exact check ios` passes, link the app whole on a Mac with Xcode, from the root of the Exact checkout",
       "applicability": "none",
       "action": {
         "kind": "command",
         "argv": [
-          "exact",
-          "build",
-          "ios",
-          "--plan",
-          "--json"
+          "python3",
+          "-B",
+          "toolchain/mobile_worker.py",
+          "ios-payload",
+          "/app",
+          "--version",
+          "1.0.0",
+          "--build-number",
+          "1",
+          "--out",
+          "/app-ipa"
         ]
       }
     }

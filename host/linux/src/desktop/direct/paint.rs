@@ -436,7 +436,7 @@ impl Model {
                     .get_or_insert_with(|| Caption::new(context, c, LINE_HEIGHT as f32));
                 let ink = caption.ink;
                 let ink = Rect::new(p.rect.x + ink.x, p.rect.y + ink.y, ink.w, ink.h);
-                rect = damage::span(rect, grid.rect(ink).inset([-1; 4]));
+                rect = rect.span(grid.rect(ink).inset([-1; 4]));
             }
             let state = self.state(c);
             let draws = c.background.is_some()
@@ -591,6 +591,18 @@ impl Model {
                 ctx.restore().map_err(failed)?;
             }
         }
+        let caption = art.caption.as_ref();
+        if let Some((parts, caption)) = inline::parts(c).zip(caption) {
+            ctx.save().map_err(failed)?;
+            if let Some(edges) = c.inner.as_ref().and_then(|inner| inner.clip) {
+                path(ctx, grid.rect(p.rect.inset(edges)));
+                ctx.clip();
+            }
+            for f in caption.fragments(parts, (p.rect.x, p.rect.y)) {
+                Face::new(grid.rect(f.rect), Some(&f.paint()), scale).draw(ctx);
+            }
+            ctx.restore().map_err(failed)?;
+        }
         // Text keeps layout pixels, starting from the control's own corner.
         ctx.save().map_err(failed)?;
         ctx.translate(device.x.into(), device.y.into());
@@ -618,10 +630,22 @@ impl Model {
                 x += (p.rect.w - text.w) / 2 - text.x;
                 y += (p.rect.h - caption.layout.pixel_size().1) / 2 - caption.origin.1;
             }
+            let clip = c.inner.as_ref().and_then(|inner| inner.clip);
+            if let Some(edges) = clip.filter(|_| c.kind == Kind::Text) {
+                path(ctx, p.rect.inset(edges));
+                ctx.clip();
+            }
             if let Some(s) = self.selection.filter(|s| s.target == c.target) {
                 caption.highlight(ctx, x, y, s.ordered(), highlight(c.palette));
             }
-            caption.draw(ctx, x, y, ink);
+            color(ctx, ink);
+            caption.draw(ctx, x, y);
+            if let Some(parts) = inline::parts(c).filter(|p| !p.spaces.is_empty()) {
+                let (dark, ink) = (c.palette.dark, raster::rgba(ink));
+                for (line, x, y) in caption.placed((x, y)) {
+                    inline::draw(ctx, &line, (x, y), &parts.spaces, dark, ink).map_err(failed)?;
+                }
+            }
         }
         ctx.restore().map_err(failed)?;
         if self.rings(c) {

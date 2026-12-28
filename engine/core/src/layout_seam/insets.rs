@@ -1,4 +1,5 @@
 use super::*;
+use crate::SmallSort;
 use alloc::{boxed::Box, collections::BTreeSet, vec::Vec};
 
 #[derive(Clone, Copy, Default)]
@@ -7,11 +8,22 @@ pub struct FontCalculation {
     pub reads_root: bool,
     pub reads_parent: bool,
     pub reads_viewport: bool,
+    pub reads_pane: bool,
 }
 
-pub type FontResolver = fn(u32, f64, [f32; 2], f32, f32) -> Option<FontCalculation>;
+/// Read the pane lazily. A viewport or root length needs no ancestor walk.
+#[derive(Clone, Copy)]
+pub struct FontBases<'a> {
+    pub viewport: [f32; 2],
+    pub root: f32,
+    pub parent: f32,
+    pub pane: &'a dyn Fn() -> [Option<i32>; 2],
+}
+
+pub type FontResolver = fn(u32, f64, FontBases<'_>) -> Option<FontCalculation>;
 pub(crate) const FONT_VIEWPORT: u8 = 1 << 4;
 pub(crate) const FONT_ROOT: u8 = 1 << 5;
+pub(crate) const FONT_PANE: u8 = 1 << 6;
 
 /// A session’s environment samples and the boxes whose computed styles read them.
 pub(crate) struct Insets {
@@ -40,7 +52,7 @@ trait Readers {
 }
 
 #[derive(Default)]
-struct Subscribed([BTreeSet<SlotId>; 6]);
+struct Subscribed([BTreeSet<SlotId>; 7]);
 
 impl Readers for Subscribed {
     fn mark(
@@ -92,7 +104,7 @@ impl Readers for Subscribed {
             }
         }
         if count > 1 {
-            out.sort_unstable();
+            out.small_sort();
             out.dedup();
         }
         Ok(out)
@@ -105,9 +117,20 @@ impl Insets {
         (id, px): (u32, f64),
         root: f32,
         parent: f32,
+        pane: &dyn Fn() -> [Option<i32>; 2],
     ) -> Option<FontCalculation> {
         let (resolve, viewport) = self.font?;
-        resolve(id, px, viewport, root, parent)
+        let axes = core::cell::LazyCell::new(pane);
+        resolve(
+            id,
+            px,
+            FontBases {
+                viewport,
+                root,
+                parent,
+                pane: &|| *axes,
+            },
+        )
     }
 
     fn update_font_viewport(
@@ -146,6 +169,56 @@ impl Insets {
 }
 
 impl LayoutSeam {
+    // The box being mounted has no row yet. Its parent and every fixed
+    // allocation come from this turn, before the solver measures any text.
+    pub(super) fn font_pane(
+        &self,
+        driver: Option<&dyn LayoutDriver>,
+        id: SlotId,
+        parent: Option<SlotId>,
+    ) -> [Option<i32>; 2] {
+        let mut axes = [None; 2];
+        let Some(driver) = driver else { return axes };
+        let mut at = Some(id);
+        while let Some(slot) = at {
+            if let Some((width, height)) = driver.pane_size(slot) {
+                axes[0].get_or_insert(width);
+                if height.is_some() {
+                    axes[1] = height;
+                    break;
+                }
+            }
+            at = if slot == id {
+                parent
+            } else {
+                self.rows.get(slot).and_then(|row| row.parent)
+            };
+        }
+        axes
+    }
+
+    pub(super) fn restyle_pane_fonts(
+        &mut self,
+        owner: SlotId,
+        j: &mut TxnJournal,
+        driver: &mut Option<Box<dyn LayoutDriver>>,
+    ) -> Result<(), CoreFault> {
+        let Some(held) = self.insets.as_deref().filter(|e| e.font.is_some()) else {
+            return Ok(());
+        };
+        for id in held.readers.reading(FONT_PANE)? {
+            let mut at = Some(id);
+            while let Some(slot) = at {
+                if slot == owner {
+                    self.restyle(id, j, driver)?;
+                    break;
+                }
+                at = self.row(slot)?.parent;
+            }
+        }
+        Ok(())
+    }
+
     fn diff_edges(a: [i32; 4], b: [i32; 4]) -> u8 {
         (0..4).fold(0, |m, i| m | (u8::from(a[i] != b[i]) << i))
     }

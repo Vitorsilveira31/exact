@@ -1,50 +1,9 @@
-# Count formatted lines under apple/swift. Raise a source ceiling in steps of 500 and record what the growth buys.
-# An optional feature lives in a folder of its own beside apple/swift and does not count here.
-# The revision applier includes search, inspector presentation, spring-loaded links and vector icons.
-# Keep outgoing views visible and reconcile interactive pops after UIKit settles (LLP 1172.007 E6).
-# Two additional steps cover independent sheet and dialog lifetimes through cancellation (LLP 1172.007 E6).
-# Three steps cover native link offers, drag and drop, sharing, badges and bar menus.
-# One step covers search origin and font restoration, paint order and sheet backgrounds.
-# One step covers UIKit selection across paragraphs and its mapping to source text.
-# One step covers optional range, switch and date controls, image callbacks and navigation.
-# One step covers text box restoration, pixel placement and native scroll edge ordering.
-# One step covers sheet and search placement, toolbar foregrounds and editor focus.
-# One step covers grouped sidebar paint and selection across native column changes (LLP 1263.001).
-# One step covers retained navigation, scroll placement and strip sizing before a pane widens.
-# One step covers passive header status readout projection into UIKit navigation bars.
-# One step covers scroll attachment during gallery resizing and inline editor focus changes (LLP 1245.000 S3 and LLP 1263.002 D2).
-# One step covers UIKit element hatch hooks, retained editor/prompt restoration, and deferred test-identifier projection (LLP 1075.003.000).
-# One step covers whole-face UIKit symbol button measurement, generation-matched clearing, and its acknowledgement flush (LLP 1069.011.001).
-# One step covers UIKit scroll edges under overlays, list drags during paging, editor focus and insets, Back swipes, initial safe areas and pickers in sheets.
-# One step covers leading titles beside Back, and menu sections with symbols and subtitles (LLP 1172.007 E7).
-# One step covers smooth reveals that follow a growing end of a plain UIKit list (LLP 1172.002 E7).
-# One step covers sectioned menus, alerts whose actions follow the state, round inline backgrounds and photo pinches in their own coordinates.
-applier_lines = 20900
-# The full Swift host also covers keyboard layout, gesture delivery and scroll reporting.
-# One step covers the share presenter and bar menus. Device product byte ceilings live in apple/ledger.toml.
-# One step covers native link context menus and their shared action reader.
-# One step covers navigation title updates, module menus and live viewport preferences.
-# One step covers the same optional UIKit group selection presenter.
-# One step covers the shared snap target index and alignment against native visible bounds.
-# One step covers those controls, typography and image callbacks in the full host.
-# One step covers native scroll group moves and retained layer updates for sheet appearance.
-# One step covers those changes and native symbol and editor measurement.
-# One step covers the retained pane controllers and their safe-area reports.
-# One step covers per-visit bar settings and the applier changes above.
-# One step covers mounted controller and window geometry, adjusted insets and retained scroll placement.
-# One step covers sorted sheet detents and bar refresh settling exclusions.
-# One step covers foldable posture spring coordination, paint layer handoffs and target reconciliation (LLP 1245.000).
-# One step covers independent date and time controls and shared picker presentation (LLP 1172.001).
-# One step covers inline caret placement beside floating keyboards on either scroll axis (LLP 1263.002 D2).
-# One step covers ordinary UIKit dialog measurement and shared controller reporting (LLP 1245.000 S3).
-# One step covers idempotent UIKit button face and plain disabled-appearance tracking.
-# One step covers native UIKit popover light-dismissal and queue draining.
-# That step also covers whole-face UIKit symbol button measurement and its acknowledgement flush.
-# One step covers composition end events and marked text on UIKit fields.
-# One step covers leading titles, sectioned menus and their handoff to arranged panes in the full host.
-# One step covers smooth reveals that follow a growing end of a plain UIKit list (LLP 1172.002 E7).
-# One step covers those changes, block moves by command and VoiceOver, letter spacing in fields and a date with a time.
-swift_lines = 26900
+# Limits on the lines of Swift in the Apple host. Raise one in steps of 500, and say in the commit
+# message what the growth buys.
+# The build links these files into every UIKit app (LINKED in apple/applier_scope.rs).
+applier_lines = 4500
+# All Swift under apple, in every folder but those of tests.
+swift_lines = 89245
 
 [device.hello]
 owed = 3781968

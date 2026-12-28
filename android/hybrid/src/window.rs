@@ -5,15 +5,29 @@
 //! without requiring the Android NDK or `EXACT_CORE_LINKS`.
 
 use crate::{AndroidMeasure, Session};
-use exact_engine_api::{Engine, SafeAreaInsets, SegmentRect, Viewport, ViewportFold, WindowIntent};
+// Without a collection, the core engine opens through this trait.
+#[allow(unused_imports)]
+use exact_engine_api::Engine;
+use exact_engine_api::{SafeAreaInsets, SegmentRect, Viewport, ViewportFold, WindowIntent};
 use std::sync::Arc;
 
 #[cfg(any(test, exact_root_settings))]
 pub(crate) mod settings;
 
+#[derive(Clone)]
 pub struct AndroidApp {
+    #[cfg(any(test, exact_android_delivery))]
+    pub(crate) release_sequence: u64,
+    /// Why the device last refused an update, and the refused sequence.
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) refused: Arc<std::sync::Mutex<(String, u64)>>,
     #[cfg(any(test, exact_root_settings))]
     pub(crate) settings: Option<Arc<dyn exact_core_plan::RootSettings>>,
+    /// The rows of `event_streams`, which the APK carries.
+    #[cfg(exact_event_streams)]
+    pub event_streams: std::sync::OnceLock<String>,
+    #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+    pub(crate) collection: std::sync::OnceLock<Arc<crate::collection::Kept>>,
     pub app: Arc<exact_core_engine::ExactApp>,
 }
 
@@ -22,9 +36,23 @@ impl AndroidApp {
         let plan = crate::core_engine::decode(plan_bytes)?;
         Ok(Self {
             app: exact_core_engine::ExactApp::new(plan),
+            #[cfg(any(test, exact_android_delivery))]
+            release_sequence: 0,
+            #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+            refused: Default::default(),
             #[cfg(any(test, exact_root_settings))]
             settings: None,
+            #[cfg(exact_event_streams)]
+            event_streams: Default::default(),
+            #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+            collection: Default::default(),
         })
+    }
+
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) fn refused(&self) -> std::sync::MutexGuard<'_, (String, u64)> {
+        let refused = self.refused.lock();
+        refused.unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn auth_epoch(&self) -> u64 {
@@ -119,6 +147,11 @@ macro_rules! window_constructor {
     (@hook $app:ident, $bridge:ident) => { tier2_hook($app, $bridge) };
 }
 
+#[cfg(any(test, exact_screen_turn))]
+pub(super) fn screen_bits(turn: u32) -> u32 {
+    exact_plan::orientation::screen(turn, turn & 4 != 0)
+}
+
 impl Session {
     /// Report a changed motion preference. The engine keeps the old one when it refuses the turn,
     /// so the next report tries again. Returns whether the owner must drain.
@@ -132,12 +165,37 @@ impl Session {
         true
     }
 
+    /// Report the display's corner radius in dp, or that the display has none.
+    #[cfg(any(test, exact_display_corner))]
+    pub(crate) fn set_display_corner(&mut self, radius: Option<f32>, now_ms: u64) {
+        match self.engine.set_display_corner(radius) {
+            exact_engine_api::Verdict::Idle => {}
+            exact_engine_api::Verdict::Accepted => self.pump_loader(now_ms),
+            verdict => self.error = format!("display corner refused: {verdict:?} {radius:?}"),
+        }
+    }
+
+    /// Take the position of the screen for the next resize, so that one commit carries both.
+    /// `turn` is `Display.getRotation`, plus 4 for a display that is naturally landscape.
+    #[cfg(any(test, exact_screen_turn))]
+    pub(crate) fn set_screen_turn(&mut self, turn: u32) {
+        self.screen_turn = screen_bits(turn);
+    }
+
     // A reused task can receive its URL while the activity is still stopped.
     #[cfg(any(test, exact_reduced_motion))]
     pub(crate) fn open_with_motion(&mut self, url: &str, reduced: bool, now_ms: u64) -> bool {
         self.set_reduced_motion(reduced, now_ms);
         (self.engine.viewport_sample().preferences & 1 != 0) == reduced
             && self.open_url_at(url, now_ms)
+    }
+
+    // The safe-area resize can repeat an inset refusal before the host reads the
+    // launch error, which may also report a damaged navigation snapshot.
+    pub(crate) fn record_resize_error(&mut self, error: String) {
+        if self.error.is_empty() {
+            self.error = error;
+        }
     }
 
     /// Apply one window sample and return the padding used by the native view.
@@ -152,7 +210,6 @@ impl Session {
         now_ms: u64,
     ) -> Option<f32> {
         use exact_core_engine::KeyboardPolicy;
-        use exact_engine_api::Verdict;
         let policy = self.engine().keyboard_policy();
         let bottom = match policy {
             Some(KeyboardPolicy::ResizeVisual | KeyboardPolicy::Overlay) => bars.bottom,
@@ -173,25 +230,29 @@ impl Session {
         if viewport.width <= 0. || viewport.height <= 0. {
             return None;
         }
-        if policy.is_none() {
-            self.resize(viewport, edges, now_ms);
+        let mut sample = self.engine().viewport_sample();
+        sample.width = viewport.width;
+        sample.height = viewport.height;
+        sample.font = viewport.font;
+        sample.safe_area = edges;
+        sample.keyboard_height = keyboard;
+        #[cfg(any(test, exact_screen_turn))]
+        {
+            sample.preferences &= !exact_plan::orientation::SCREEN;
+            sample.preferences |= self.screen_turn;
+        }
+        // Without a policy, the page or its bottom safe area already ends at the keyboard.
+        let gap = if safe || policy.is_none() {
+            bottom
         } else {
-            let mut sample = self.engine().viewport_sample();
-            sample.width = viewport.width;
-            sample.height = viewport.height;
-            sample.font = viewport.font;
-            sample.safe_area = edges;
-            sample.keyboard_height = keyboard;
-            let gap = if safe {
-                bottom
-            } else {
-                window.height - viewport.height
-            };
-            let verdict = self.engine_mut().resize_placed(sample, gap);
-            self.pump_loader(now_ms);
-            if !matches!(verdict, Verdict::Accepted | Verdict::Idle) {
-                return None;
-            }
+            window.height - viewport.height
+        };
+        let verdict = self.engine_mut().resize_placed(sample, gap);
+        let refused = crate::resize_error(&self.engine, "resize", verdict);
+        self.pump_loader(now_ms);
+        if let Some(error) = refused {
+            self.record_resize_error(error);
+            return None;
         }
         Some(bottom)
     }
@@ -236,7 +297,7 @@ impl Session {
         before_open: impl FnOnce(&mut crate::core_engine::CoreEngine) -> Result<(), String>,
     ) -> Result<Self, String> {
         let mut engine = crate::core_engine::boot_in_app(
-            app.app.clone(),
+            app,
             session_id,
             is_primary,
             rooted,
@@ -245,14 +306,18 @@ impl Session {
             wake,
         )
         .map_err(|r| format!("the session refused the plan: {r}"))?;
-        #[cfg(any(test, exact_root_settings))]
-        if let Some(settings) = &app.settings {
-            engine.set_root_settings(settings.clone());
-        }
         before_open(&mut engine)?;
         if !is_primary || rooted {
             inputs.kept = None;
         }
+        #[cfg(exact_event_streams)]
+        let inputs = crate::BootInputs {
+            event_streams: app
+                .event_streams
+                .get()
+                .map_or(inputs.event_streams, String::as_str),
+            ..inputs
+        };
         let url = if initial_url.is_empty() {
             "/"
         } else {
@@ -261,7 +326,6 @@ impl Session {
         Self::open_window(engine, viewport, insets, inputs, url, saved_nav)
     }
 
-    /// Drain the owner for changed subscriptions and report any refusal.
     #[cfg(any(exact_page, not(exact_core_product)))]
     pub fn set_window_visibility(
         &mut self,
@@ -269,10 +333,57 @@ impl Session {
         hidden: bool,
         loader_now_ms: u64,
     ) -> bool {
-        match self.engine.set_window_visibility(focused, hidden) {
+        let changed = self.engine.set_window_visibility(focused, hidden);
+        self.settle_window(changed, "window visibility", loader_now_ms)
+    }
+
+    /// The counter of this window, when the app reads `exactFrames()`.
+    #[cfg(any(exact_frame_counts, not(exact_core_product)))]
+    pub fn frame_counts(&mut self) -> Option<exact_core_plan::host_facts::FrameCounts> {
+        self.engine.frame_counts()
+    }
+
+    /// Give `exactFrames()` its current counts as the window leaves the screen or returns.
+    #[cfg(any(exact_frame_counts, not(exact_core_product)))]
+    pub fn refresh_frame_counts(&mut self, loader_now_ms: u64) -> bool {
+        let changed = self.engine.refresh_frame_counts();
+        self.settle_window(changed, "frame counts", loader_now_ms)
+    }
+
+    /// Run the tasks that the change makes due, drain the owner for changed subscriptions and
+    /// report any refusal. The host's timer stops before the page is hidden and starts after it
+    /// is shown, so a task left to that timer would miss a change or see two as none.
+    #[cfg(any(exact_page, exact_frame_counts, not(exact_core_product)))]
+    fn settle_window(
+        &mut self,
+        changed: Result<bool, exact_core_plan::ActionError>,
+        what: &str,
+        loader_now_ms: u64,
+    ) -> bool {
+        match changed {
+            Ok(true) => {
+                self.pump_loader(loader_now_ms);
+                #[cfg(any(exact_clock, not(exact_core_product)))]
+                self.run_due(loader_now_ms);
+            }
+            Ok(false) => return false,
+            Err(error) => self.error = format!("{what} refused: {error:?}"),
+        }
+        true
+    }
+
+    /// Gives this window the last refusal of `app`. Returns whether the window must be drained.
+    #[cfg(any(test, all(exact_android_delivery, exact_update_refusals)))]
+    pub(crate) fn show_refusal(&mut self, app: &AndroidApp, loader_now_ms: u64) -> bool {
+        let refused = app.refused().clone();
+        let shown = self.engine.try_update_host_facts(|facts| {
+            facts.delivery.refused = refused;
+            Ok(())
+        });
+        match shown {
             Ok(true) => self.pump_loader(loader_now_ms),
             Ok(false) => return false,
-            Err(error) => self.error = format!("window visibility refused: {error:?}"),
+            Err(error) => self.error = format!("refused update not shown: {error}"),
         }
         true
     }
@@ -325,6 +436,23 @@ impl Session {
             self.pump_loader(now_ms);
         }
         changed
+    }
+
+    /// Take what the app's other windows did: a sign-out or a saved setting (`LLP 1172.009` E7),
+    /// and the answers of the collection's store.
+    /// When this is true, the host drains the session.
+    pub fn wake_window(&mut self, now_ms: u64) -> bool {
+        let fenced = self.sync_auth_fence_at(now_ms);
+        let adopted = self.engine.take_adopted_settings();
+        if adopted {
+            self.pump_loader(now_ms);
+        }
+        #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
+        if self.engine.take_answers() {
+            self.pump_loader(now_ms);
+            return true;
+        }
+        fenced || adopted
     }
 
     /// Drain pending outbound multi-window intents (`Open` / `Close`).
@@ -408,6 +536,48 @@ impl Session {
     pub(crate) fn column_rects(&self) -> Vec<exact_route::ColumnRect> {
         self.engine.column_rects()
     }
+}
+
+#[cfg(any(test, exact_quiet_push))]
+fn same_push_location(path: &str, shown: &str) -> bool {
+    use exact_route::loc::url::{unique_search_params, web_path_key};
+    let location = |url: &str| {
+        let path = url.split(['?', '#']).next()?;
+        Some((
+            web_path_key(path, false)?.into_owned(),
+            unique_search_params(url)?,
+        ))
+    };
+    path.len() <= 2048 && location(path).is_some_and(|target| Some(target) == location(shown))
+}
+
+#[cfg(any(test, exact_quiet_push))]
+pub(crate) fn push_page(
+    snapshot: &exact_scene::Snapshot,
+    plan: &exact_plan::Plan,
+    path: &str,
+) -> Option<u32> {
+    let entries = snapshot.entries();
+    let top = entries
+        .into_iter()
+        .filter(|(row, _)| row.visit & exact_route::PLACEHOLDER_VISIT_BIT == 0)
+        .max_by_key(|(row, _)| {
+            (
+                row.presented_stack != 0,
+                row.modal_group,
+                row.stack_order(),
+                row.visit,
+            )
+        });
+    let (row, url) = top?;
+    (row.node != 0
+        && row
+            .route
+            .checked_sub(1)
+            .and_then(|i| plan.routes.get(i as usize))
+            .is_some_and(|route| !route.notfound)
+        && same_push_location(path, url))
+    .then_some(row.node)
 }
 
 #[cfg(test)]
@@ -576,6 +746,46 @@ component App
     }
 
     #[test]
+    fn quiet_push_query_matches_route_parameters() {
+        for url in ["/?q=a+b&flag", "/?flag=&q=a%20b&", "/?&flag&&q=a+b"] {
+            assert!(super::same_push_location(url, "/?flag=&q=a%20b"), "{url}");
+        }
+        assert!(!super::same_push_location("/?q=a%2Bb", "/?q=a+b"));
+        for url in ["/?a=%ff", "/?a=%", "/?a=1&%61=1", "/%2e/", "/../"] {
+            assert!(!super::same_push_location(url, url), "{url}");
+        }
+    }
+
+    #[test]
+    fn quiet_push_matches_only_the_presented_conversation() {
+        let plan = contract::compile(ANDROID_SPLIT_APP).unwrap();
+        let app = ExactApp::new(Plan::decode(&plan.encode()).unwrap());
+        let mut engine = CoreEngine::new(app.plan(), 10, host(412.0)).unwrap();
+        engine.attach_app(app.clone(), true, || {});
+        let mut snap = exact_scene::Snapshot::default();
+        engine.open("/inbox/12").unwrap();
+        take_and_apply(&mut engine, &mut snap);
+        let matches = |url| super::push_page(&snap, engine.plan(), url).is_some();
+        assert!(matches("/inbox/%31%32#latest"), "{:?}", snap.entries());
+        for other in ["/", "/inbox/13", "/inbox/12?x=1", "/inbox/12/"] {
+            assert!(!matches(other), "{other}");
+        }
+        let shown = "/inbox/12?q=a%20b&x=1";
+        assert!(super::same_push_location(
+            "/inbox/12?x=1&q=a%20b#top",
+            shown
+        ));
+        assert!(!super::same_push_location("/inbox/12?q=a%20b&x=2", shown));
+        assert!(!super::same_push_location(
+            "/inbox/12?q=a%20b&x=2&x=1",
+            shown
+        ));
+        engine.open("/missing").unwrap();
+        take_and_apply(&mut engine, &mut snap);
+        assert!(super::push_page(&snap, engine.plan(), "/missing").is_none());
+    }
+
+    #[test]
     fn android_entries_delta_foldable_occlusion_and_selected_tab_predictive_back_1212_003() {
         fn open_entries(
             engine: &mut CoreEngine,
@@ -606,6 +816,11 @@ component App
         engine.set_fold_geometry(true, 400, 32);
         let mut snap = exact_scene::Snapshot::default();
         let entries = open_entries(&mut engine, &mut snap, "/");
+        assert!(
+            super::push_page(&snap, engine.plan(), "/").is_some(),
+            "{:?}",
+            snap.entries()
+        );
         let rects = engine.column_rects();
         assert_eq!(rects.len(), 2);
         assert_eq!((rects[0].x_px, rects[0].width_px), (0, 400));

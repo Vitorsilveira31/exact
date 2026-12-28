@@ -25,8 +25,8 @@ const USED: &str = "addEventListener animate append appendChild blur checkVisibi
     insertBefore isConnected isContentEditable lastElementChild localName \
     matches namespaceURI nextElementSibling nextSibling nodeType \
     offsetHeight offsetWidth onclick ownerDocument parentElement parentNode \
-    popover previousElementSibling querySelector querySelectorAll \
-    releasePointerCapture remove removeAttribute removeEventListener \
+    popover previousElementSibling previousSibling querySelector \
+    querySelectorAll releasePointerCapture remove removeAttribute removeEventListener \
     replaceChildren replaceWith requestSubmit scroll scrollBy scrollHeight \
     scrollIntoView scrollLeft scrollTo scrollTop scrollWidth setAttribute \
     setPointerCapture shadowRoot style tabIndex tagName textContent \
@@ -168,18 +168,26 @@ pub(crate) fn names(plan: &Plan) -> Option<String> {
     (!names.is_empty()).then(|| Vec::from_iter(names.into_iter().copied()).join("|"))
 }
 
-/// A method call that turns a published id into the authored one. The ids of an
+/// A method call that turns the published id of a field into the authored one. The ids of an
 /// embedded page have a prefix.
-pub(crate) fn authored(plan: &Plan) -> Option<String> {
+pub(crate) fn authored_field(plan: &Plan) -> Option<String> {
     let names = names(plan)?;
     Some(format!(".replace(/^(ex\\d+-)?({names}){SUFFIX}$/,'$1$2')"))
 }
 
+/// The same for any id. A fixed id in a repeated region is published with its site and keys.
+pub(crate) fn authored(plan: &Plan) -> Option<String> {
+    let rows = (0..plan.nodes.len()).any(|site| super::repeated_id(plan, site).is_some());
+    let rows = rows.then(|| r".replace(/@\d+:%5B\S*%5D$/,'')".to_owned());
+    let calls = Vec::from_iter([authored_field(plan), rows].into_iter().flatten());
+    (!calls.is_empty()).then(|| calls.concat())
+}
+
 /// The app gets authored ids from the page, and commands compare with them.
-pub(crate) fn read_authored(plan: &Plan, script: &str) -> String {
+pub(crate) fn read_authored(authored: Option<String>, script: &str) -> String {
     let mut script = script.to_owned();
-    if let Some(authored) = authored(plan) {
-        for id in ["node.id", "e.target.id", "e.relatedTarget?.id"] {
+    if let Some(authored) = authored {
+        for id in ["node.id", "button.id", "e.target.id", "e.relatedTarget?.id"] {
             script = script.replace(id, &format!("{id}?{authored}"));
         }
     }

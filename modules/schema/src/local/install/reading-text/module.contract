@@ -1,0 +1,21 @@
+type ReadingSpan = {
+  id: string,
+  start: number,
+  end: number,
+}
+
+type ReadingRun = {
+  id: string,
+  base: string,
+  reading: option<string>,
+  spans: ReadingSpan[],
+}
+
+module:
+  view reading-text:
+    prop runs: ReadingRun[]
+    prop revealed: string[]
+    prop highlighted: option<string[]> = null
+    prop highlightColor: option<string> = null
+    prop scale: number = 0.5
+    event activated(id: string)

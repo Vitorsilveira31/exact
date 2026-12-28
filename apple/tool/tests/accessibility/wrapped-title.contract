@@ -1,0 +1,26 @@
+component App:
+  state presses = 0
+  derive title = presses > 0 ? "Go on" : "Continue without an account"
+  action press:
+    presses = presses + 1
+  view:
+    scroll height="100%":
+      column padding=24 gap=8 align-items="flex-start":
+        button title press=press width=160 testId="ltr"
+        column direction="rtl" width=160:
+          button "المتابعة بدون إنشاء حساب جديد" press=press width=160 testId="rtl"
+        button "Go on" press=press testId="short"
+        button "Continue without an account" press=press testId="natural"
+        button "Continue without an account" press=press buttonStyle="bordered-prominent" font-size=15 width=160 testId="prominent"
+        button press=press buttonStyle="bordered" width=180 testId="symbol":
+          image "symbol:checkmark"
+          text "Continue without an account"
+        button "Continue without an account" press=press width=160 white-space="nowrap" testId="nowrap"
+        button press=press width=160 testId="clamp":
+          text "Continue without an account" line-clamp=1
+        button press=press width=160 white-space="normal" testId="second":
+          text (presses > 0 ? "Now" : "") white-space="normal"
+          text "Continue without an account" white-space="nowrap"
+        button "Continue without an account" press=press width=160 height=34 testId="height"
+        button "Continue without an account" press=press width=160 white-space="normal" testId="normal"
+        button "Continue without an account" press=press width=276 padding-left=40 testId="padded"

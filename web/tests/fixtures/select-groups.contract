@@ -1,0 +1,49 @@
+type Kind = { id: string, name: string }
+
+component App:
+  state choice = "basic"
+  state installed = [Kind(id="basic", name="Basic"), Kind(id="cloze", name="Cloze")]
+  state suggested = [Kind(id="listening", name="Listening")]
+  state heading = "Suggested"
+  state offline = false
+  state shown = true
+  state note = ""
+  action choose(value: string):
+    choice = value
+  action write(value: string):
+    note = value
+  action listen:
+    choice = "listening"
+  action rename:
+    heading = "For you"
+    suggested = [Kind(id="listening", name="Listening"), Kind(id="writing", name="Writing")]
+  action install:
+    installed = [Kind(id="basic", name="Basic"), Kind(id="cloze", name="Cloze"), Kind(id="listening", name="Listening")]
+    suggested = [Kind(id="writing", name="Writing")]
+  action disconnect:
+    offline = true
+  action propose:
+    choice = "writing"
+  action hide:
+    shown = false
+  view:
+    column:
+      select value=choice change=choose aria-label="Note type":
+        option "None" value=""
+        optgroup label="Installed":
+          for kind in installed key=kind.id:
+            option kind.name value=kind.id
+        if shown:
+          optgroup label=heading disabled=offline:
+            for kind in suggested key=kind.id:
+              option kind.name value=kind.id
+        option "Zebra" value="zebra"
+      if shown:
+        input value=note input=write aria-label="Note"
+      text choice testId="accepted"
+      button "Listen" press=listen testId="listen"
+      button "Rename" press=rename testId="rename"
+      button "Install" press=install testId="install"
+      button "Disconnect" press=disconnect testId="disconnect"
+      button "Propose" press=propose testId="propose"
+      button "Hide" press=hide testId="hide"

@@ -1,0 +1,54 @@
+use gamepadShortcuts from "local/gamepad"
+use { connect } from "local/pad"
+
+component App:
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  derive keys = shortcuts.slice(0, 16)
+  state hint = "-"
+  action showHint(key: string):
+    hint = hint + key
+  action hideHint(key: string):
+    hint = hint + "U"
+  state shown = false
+  state good = 0
+  state again = 0
+  state decks = 0
+  state pads = "None"
+  mutation connected as shape string then hear on failed(e):
+    pads = "Refused"
+  action hear:
+    match connected:
+      some(value):
+        pads = value
+      none:
+        pads = "None"
+  action start:
+    send connected = connect(name="Connected")
+  action reveal:
+    shown = true
+  action pass:
+    good = good + 1
+  action fail:
+    again = again + 1
+  action undo:
+    good = good - 1
+  action pick:
+    decks = decks + 1
+  view:
+    column gap=8 padding=60:
+      text pads
+      text (keys.includes("GamepadA") ? (keys.includes("GamepadB") ? "A and B" : "A only") : "No A")
+      text `Good ${good}, again ${again}`
+      text `Decks ${decks}`
+      text hint
+      button "Hint" aria-keyshortcuts="GamepadRightShoulder" keydown=showHint keyup=hideHint press=reveal
+      button "Connect" disabled=(!current(shortcuts)) press=start
+      button "Reveal" aria-keyshortcuts="Space GamepadDPadUp" press=reveal
+      button "Good" aria-keyshortcuts="3 GamepadA" disabled=(!shown) press=pass
+      button "Again" aria-keyshortcuts="1 GamepadX GamepadDPadLeft" disabled=(!shown) press=fail
+      button "Undo" aria-keyshortcuts="Mod+Z GamepadLeftShoulder" disabled=(good == 0) press=undo
+      input aria-label="Note"
+      button "Options" command="show-modal" commandfor="options"
+      dialog id="options" aria-label="Options":
+        button "Next deck" aria-keyshortcuts="GamepadA" press=pick
+        button "Close" aria-keyshortcuts="GamepadB" command="close" commandfor="options"

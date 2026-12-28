@@ -13,11 +13,17 @@ fn conditional() -> (PlanBuilder, [ArmsId; 2]) {
 }
 
 #[test]
-fn a_region_requires_a_container_or_paragraph() {
+fn a_region_requires_a_node_that_holds_children() {
     let (builder, _) = conditional();
     let plan = builder.finish().unwrap();
     let admit = |kind| Template::check(&plan, Vec::new(), |_| kind, |_| Ok(None));
-    for kind in [LayoutKind::Dialog, LayoutKind::Text, LayoutKind::AbsentText] {
+    // Metadata is a group inside a drawing.
+    for kind in [
+        LayoutKind::Dialog,
+        LayoutKind::Text,
+        LayoutKind::AbsentText,
+        LayoutKind::Metadata,
+    ] {
         assert_eq!(admit(Some(kind)), Ok(()));
     }
     for kind in [
@@ -25,7 +31,6 @@ fn a_region_requires_a_container_or_paragraph() {
         Some(LayoutKind::Field),
         Some(LayoutKind::TextArea),
         Some(LayoutKind::Image),
-        Some(LayoutKind::Metadata),
     ] {
         assert_eq!(admit(kind), Err("regions.container"), "{kind:?}");
     }
@@ -513,4 +518,29 @@ fn direct_field_and_resource_ops_match_evaluator_without_growing_exec_body() {
         let body = arena.program(&p, code).unwrap();
         assert_eq!(body.run(&p, &mut scope), run(&steps, &p, &mut scope));
     }
+}
+
+#[test]
+fn checking_an_arm_across_a_word_boundary_does_not_mark_it_scoped() {
+    let mut b = PlanBuilder::new(1, 1);
+    let root = b.node(0, None, None, 0, &[], &[], None);
+    let on = b.constant(&Value::Bool(true));
+    for order in 0..45 {
+        b.region(RegionKind::When, Some(root), None, order, on, on, 2);
+    }
+    let p = b.finish().unwrap();
+    let forest = Template::declared(
+        &p,
+        Vec::new(),
+        None,
+        |_, _| Some(LayoutKind::Container),
+        |_, _| Ok(None),
+    )
+    .unwrap()
+    .lower_forest(&p, exact_core_eval::lower)
+    .unwrap();
+    for arm in (0..p.arms.len()).rev() {
+        forest.check_arm(&p, arm as u32).unwrap();
+    }
+    assert!(!(0..p.arms.len()).any(|i| forest.scoped(i)));
 }

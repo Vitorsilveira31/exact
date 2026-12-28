@@ -2,6 +2,7 @@
 package exact.android
 
 import android.graphics.Canvas
+import android.graphics.Paint
 import java.nio.ByteBuffer
 
 internal const val BOX_SHADOWS = false
@@ -14,5 +15,9 @@ internal fun SceneState.indexShadows(moved: Boolean) {}
 internal fun SceneState.castsShadow(node: SceneNode) = false
 internal fun SceneState.shadowBranch(node: SceneNode) = false
 internal fun SceneState.drawShadow(
-    c: Canvas, p: CanvasPrimitives, node: SceneNode, w: Float, h: Float, overlay: GestureController?,
+    c: Canvas, p: CanvasPrimitives, node: SceneNode, w: Float, h: Float, overlay: GestureController?, inset: Boolean = false,
 ) {}
+
+internal inline fun SceneState?.drawInk(
+    node: SceneNode, canvas: Canvas, paint: Paint, density: Float, draw: () -> Unit,
+) = draw()

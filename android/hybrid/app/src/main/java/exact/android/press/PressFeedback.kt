@@ -13,11 +13,25 @@ internal const val PRESS_FEEDBACK = true
 // press_flags in scene/tables/motion.json. An absent opacity or scale is sent as 1.
 private const val HAS_OPACITY = 1
 private const val OPACITY_ABSOLUTE = 2
+private const val HAS_SCALE = 4
 private const val HAS_BACKGROUND = 8
 
-/** What a control looks like while it is held, from `:active` or `-exact-press-opacity`. */
-internal class PressStyle(private val flags: Int, private val opacity: Float, val scale: Float, private val background: Int) {
+/**
+ * What a control, or a child that it names, looks like while the control is held, from `:active` or
+ * `-exact-press-opacity`. [control] is 0 on the control itself.
+ */
+internal class PressStyle(
+    private val flags: Int, val control: Int, private val opacity: Float, private val scale: Float, private val background: Int,
+) {
     val fades get() = flags and HAS_OPACITY != 0
+    val scales get() = flags and HAS_SCALE != 0
+
+    /** A control shrinks from the scale that it rests at. A child's scale replaces its own. */
+    fun scaleFrom(resting: Float, level: Float) = when {
+        !scales -> resting
+        control == 0 -> resting * lerp(1f, scale, level)
+        else -> lerp(resting, scale, level)
+    }
 
     fun opacityFrom(resting: Float) =
         (if (flags and OPACITY_ABSOLUTE != 0) opacity else resting * opacity).coerceIn(0f, 1f)
@@ -31,15 +45,22 @@ open class PressHost : HitSlopHost() {
 
     internal fun pressStyle(node: SceneNode): PressStyle? = pressStyles[node]
 
+    /** The elements that change while [control] is held: itself and the children that it names. */
+    internal fun pressedBy(control: SceneNode): List<SceneNode> = pressStyles.mapNotNull { (node, style) ->
+        node.takeIf { if (style.control == 0) node === control else style.control == control.id }
+    }
+
     internal fun removePress(node: SceneNode) {
         pressStyles.remove(node)
     }
 
     internal fun readPress(node: SceneNode, buf: ByteBuffer) {
         val tag = buf.get(buf.position()).toInt()
-        if (tag and 0xF0 != 0x10) return removePress(node)
+        val named = tag and 0xF0 == 0x30
+        if (!named && tag and 0xF0 != 0x10) return removePress(node)
         buf.get()
-        pressStyles[node] = PressStyle(tag and 0x0F, buf.float, buf.float, buf.int)
+        val control = if (named) buf.int else 0
+        pressStyles[node] = PressStyle(tag and 0x0F, control, buf.float, buf.float, buf.int)
     }
 }
 
@@ -60,7 +81,8 @@ private fun mix(from: Int, to: Int, level: Float): Int {
 }
 
 /**
- * Plays a control's authored press in place of the ripple. The iOS host uses the same timing:
+ * Plays a control's authored press, on itself and on the children that it names, in place of the
+ * ripple. The iOS host uses the same timing:
  * 120 ms ease-out into the pressed look, and the same back out of it once the finger lifts.
  *
  * Unlike UIKit, a tap that lifts sooner reaches the full pressed look before it returns. Inside a scroller the
@@ -78,10 +100,12 @@ internal class PressFeedback(
     private val ease: (Float) -> Float = PathInterpolator(0f, 0f, 0.58f, 1f)::getInterpolation,
     private val moved: () -> Unit,
 ) {
-    private inner class Track(val node: SceneNode) {
+    private inner class Track(val node: SceneNode, val control: SceneNode) {
         // A whole scene hands its node objects out again, so the object may become another control's.
         val id = node.id
         val generation = node.generation
+        val controlId = control.id
+        val controlGeneration = control.generation
         val sample = GestureController.TransformState()
         var level = 0f
         var painted = false
@@ -134,7 +158,7 @@ internal class PressFeedback(
 
     private val tracks = ArrayList<Track>()
     private val branches = HashSet<SceneNode>()
-    private var held: Track? = null
+    private var held = emptyList<Track>()
     private val host = ViewRippleHost(view)
     private val frames = PressFrames(host, nowMs)
     private val step = Runnable { step() }
@@ -145,17 +169,24 @@ internal class PressFeedback(
     /** Start [node]'s press. False leaves the touch to the ripple. */
     fun press(node: SceneNode, hits: CanvasHitResult): Boolean {
         // A paragraph draws its inline controls as text, so they have no box of their own to change.
-        val style = scene.pressStyle(node)
-        if (style == null || scene.nodes[node.parentId]?.kind == KIND_TEXT) return false
-        // Glass paints a recorded tint in place of the fill and an opaque gradient covers it, so a pressed
-        // fill alone would show nothing.
-        val covered = (MATERIAL_BACKDROPS && node.backdrop != null) || scene.gradients.isOpaque(node.id)
-        if (covered && !style.fades && style.scale == 1f) return false
-        val track = tracks.find { it.node === node } ?: Track(node).also(tracks::add)
-        track.press(nowMs() + if (hits.canScrollAny(scene)) ViewConfiguration.getTapTimeout() else 0)
-        held = track
+        if (scene.nodes[node.parentId]?.kind == KIND_TEXT) return false
+        val shown = scene.pressedBy(node).filter(::shows)
+        if (shown.isEmpty()) return false
+        val at = nowMs() + if (hits.canScrollAny(scene)) ViewConfiguration.getTapTimeout() else 0
+        held = shown.map { part -> tracks.find { it.node === part } ?: Track(part, node).also(tracks::add) }
+        for (track in held) track.press(at)
         advance()
         return true
+    }
+
+    /**
+     * Glass paints a recorded tint in place of the fill and an opaque gradient covers it, so a pressed
+     * fill alone would show nothing.
+     */
+    private fun shows(node: SceneNode): Boolean {
+        val style = scene.pressStyle(node) ?: return false
+        val covered = (MATERIAL_BACKDROPS && node.backdrop != null) || scene.gradients.isOpaque(node.id)
+        return !covered || style.fades || style.scales
     }
 
     fun release() = lift { it.release(nowMs()) }
@@ -164,8 +195,9 @@ internal class PressFeedback(
     fun cancel() = lift { it.cancel(nowMs()) }
 
     private inline fun lift(end: (Track) -> Unit) {
-        end(held ?: return)
-        held = null
+        if (held.isEmpty()) return
+        for (track in held) end(track)
+        held = emptyList()
         advance()
     }
 
@@ -174,10 +206,11 @@ internal class PressFeedback(
         if (tracks.isEmpty()) return
         val dropped = tracks.removeAll {
             scene.pressStyle(it.node) == null || scene.nodes[it.id] !== it.node ||
-                !ExactCanvasView.isRippleTargetLive(scene, it.id, it.generation, view.renderRootOverride)
+                it.node.generation != it.generation || scene.nodes[it.controlId] !== it.control ||
+                !ExactCanvasView.isRippleTargetLive(scene, it.controlId, it.controlGeneration, view.renderRootOverride, released = it !in held)
         }
         if (dropped) {
-            if (held !in tracks) held = null
+            held = held.filter { it in tracks }
             place()
             advance()
         }
@@ -189,7 +222,7 @@ internal class PressFeedback(
 
     fun clear() {
         tracks.clear()
-        held = null
+        held = emptyList()
         host.removeCallbacks(step)
     }
 
@@ -221,11 +254,7 @@ internal class PressFeedback(
     }
 
     /** The views over the canvas read its fills, since a native view paints them behind itself. */
-    private fun place() {
-        beginDraw()
-        moved()
-        endDraw()
-    }
+    private fun place() = view.withLooks(moved)
 
     /** Put the pressed backgrounds on the scene until [endDraw]. */
     fun beginDraw() {
@@ -253,6 +282,8 @@ internal class PressFeedback(
     /** True for a pressed control and each box around it, which cannot replay a recorded display list. */
     fun repaints(node: SceneNode) = node in branches
 
+    fun forEachPressed(visit: (Int) -> Unit) = tracks.forEach { if (it.level > 0f) visit(it.id) }
+
     /** [base] with the press applied, for painting and for the views placed over the canvas. */
     fun visual(id: Int, base: GestureController.TransformState?): GestureController.TransformState? {
         if (tracks.isEmpty()) return base
@@ -263,7 +294,8 @@ internal class PressFeedback(
             ty = base?.ty ?: 0f
             rotateDeg = base?.rotateDeg ?: 0f
             heightOverride = base?.heightOverride ?: Float.NaN
-            scale = (base?.scale ?: 1f) * lerp(1f, style.scale, track.level)
+            scale = style.scaleFrom(base?.scale ?: 1f, track.level)
+            scaleY = style.scaleFrom(base?.scaleY ?: 1f, track.level)
             opacity = base?.opacity ?: 1f
             // A running opacity transition already replaces the authored value. The press starts from it.
             val resting = base.opacityOr(track.node.opacity)

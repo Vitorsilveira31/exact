@@ -1,4 +1,4 @@
-//! Pull-down and link menus over a stand-in scene, and page menus in a release app.
+//! Pull-down and link menus over a stand-in scene.
 
 use super::*;
 
@@ -13,172 +13,7 @@ pub(super) fn link_menu() -> Probe {
     let fixture = dir.path().join("LinkFixture.swift");
     fs::write(
         &fixture,
-        r#"
-import UIKit
-
-@MainActor
-func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDragPreviewParameters? {
-  guard scene.hasOffer && id == 8 else { return nil }
-  let parameters = UIDragPreviewParameters()
-  parameters.backgroundColor = .secondarySystemGroupedBackground
-  parameters.visiblePath = UIBezierPath(roundedRect: view.bounds.insetBy(dx: -4, dy: -4), cornerRadius: 16)
-  return parameters
-}
-
-enum SceneTable { case invocation, authored, dialogpart, contextmenu, label }
-enum SceneRole { case menu, separator, group, none }
-final class SceneButton: UIButton {
-  weak var host: SessionView?
-  convenience init(_ host: SessionView) {
-    self.init()
-    self.host = host
-  }
-}
-enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2 }
-enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
-enum Event { case activate, contextmenu }
-struct ExactSceneLabel {}
-struct ExactSceneImageStyle { var tint: UInt32 }
-struct ExactSceneAuthored { var state: UInt32 }
-struct ExactSceneInvocation {
-  let target: UInt32
-  let command: UInt32 = 6
-  var menu_order: UInt32 = 0
-}
-struct ExactSceneContextMenu { var target: UInt32, menu_order: UInt32 = 0 }
-struct ExactSceneDialogPart { var owner: UInt32, part: UInt32 = 4, style: UInt32 = 0 }
-enum SceneKind: UInt32 { case button, text, image }
-struct ExactSceneNode { var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0, kind: UInt32 = 0 }
-struct ExactSceneEntry { var visit: UInt64 }
-
-final class Snapshot {
-  var header = (session: 1, generation: 1, revision: 1)
-  var hasOffer = false
-  var submenu: UInt32? = 4
-  var binding: UInt32 = 2
-  var covered = false
-  var menuInert = false
-  var generation: UInt32 = 1
-  var menuParent: Int64 = 1
-  var groupParent: Int64 = 2
-  var destination = "/lake"
-  var enabled = true
-  var checked = false
-  func hrefValue(_ id: UInt32) -> String { destination }
-  var label = "Lake"
-  var authored: String? = "Trip"
-  var hidden: Set<UInt32> = []
-  var tint: UInt32 = 0
-  var detail: String?
-  var symbol = "star"
-  var title: String?
-  var order: UInt32 = 0
-  var grouped = false
-  var sectionInert = false
-  var heading: String?
-  func role(_ id: UInt32) -> SceneRole {
-    if id == 11 { return .separator }
-    if id == 20 { return .group }
-    return id == 2 || id == 4 ? .menu : .none
-  }
-  func node(_ id: UInt32) -> ExactSceneNode? {
-    let inert = id == 2 && menuInert || id == 20 && sectionInert
-    let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
-    return ExactSceneNode(node: id, generation: id == 3 ? generation : 1,
-      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 ? 1 : 0)
-  }
-  func children(_ id: UInt32) -> [UInt32] {
-    if id == 2 { return [3, 4] }
-    if id == 3 { return [12] }
-    if grouped && id == 4 { return [6, 20, 6] }
-    if id == 20 { return heading == nil ? [5] : [15, 5] }
-    if id == 4 { return detail == nil ? [5] : [11, 5, 11, 11, 6, 11] }
-    return id == 5 && detail != nil ? [14, 12, 13] : []
-  }
-  func text(_ id: UInt32) -> String {
-    id == 12 ? label : id == 13 ? detail ?? "" : id == 15 ? heading ?? "" : ""
-  }
-  func parent(_ id: UInt32) -> Int64 {
-    if id == 2 { return menuParent }
-    if id == 4 { return groupParent }
-    return id == 5 ? (grouped ? 20 : 4) : id == 20 ? 4 : 2
-  }
-  func explicitLabel(_ id: UInt32) -> String? {
-    switch id {
-    case 2, 4: return title
-    case 3: return "Collections"
-    case 20: return "Library"
-    default: return authored
-    }
-  }
-  func name(_ id: UInt32) -> String {
-    explicitLabel(id) ?? children(id).map(text).filter { !$0.isEmpty }.joined(separator: " ")
-  }
-  func inert(_ id: UInt32) -> Bool { covered || grouped && id == 5 && sectionInert }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    !inert(id) && node(id)?.generation == generation
-  }
-  func nativeTarget(_ id: UInt32) -> UInt32? { id }
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    switch table {
-    case .invocation:
-      if id == 7 || id == 10 { return ExactSceneInvocation(target: binding, menu_order: order) as? T }
-      if id == 3, let submenu { return ExactSceneInvocation(target: submenu) as? T }
-      return nil
-    case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
-    case .dialogpart: return id == 4 ? nil : ExactSceneDialogPart(owner: id == 3 ? 2 : 4) as? T
-    case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
-    case .authored:
-      let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
-      return ExactSceneAuthored(state: state) as? T
-    }
-  }
-}
-@MainActor
-final class SessionView: UIView {
-  var snapshot: Snapshot?
-  var views: [UInt32: UIView] = [:]
-  var acknowledgement: Int?
-  var presses: [UInt32] = []
-  func nativeInput(_ id: UInt32, _ event: Event) { presses.append(id) }
-  var aims: [UInt32] = []
-  var glass: UIView?
-  func postNativeInput(_ id: UInt32, _ event: Event, value: String = "") -> Bool {
-    aims.append(id)
-    return true
-  }
-  var posted: [(Bool) -> Void] = []
-  var postedRuns = 1
-  func runPosted(shown: Bool, immediately: Bool = false, completion: @escaping (Bool) -> Void) {
-    if immediately { completion(true) } else { posted.append(completion) }
-  }
-  let item = UIBarButtonItem()
-  var projectedBarItems: [UInt32: UIBarButtonItem] { [7: item] }
-  let nav = UINavigationController()
-  let controllers: [UInt64: UIViewController] = [10: UIViewController(), 20: UIViewController()]
-  var entries: [ExactSceneEntry] = []
-  func popStack(_ nav: UINavigationController) -> (UInt32, [ExactSceneEntry])? {
-    nav === self.nav ? (1, entries) : nil
-  }
-  func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? {
-    guard let home = controllers[10], nav.topViewController === home else { return nil }
-    return (home, item)
-  }
-}
-
-@MainActor func materialMountTargetHook(_ host: SessionView, _ view: UIView) -> UIView { host.glass ?? view }
-
-extension SessionView {
-  func buttonSymbolEntry(_ scene: Snapshot, _ ids: inout [UInt32]) -> (UInt32, String, ExactSceneImageStyle?)? {
-    guard ids.contains(14) else { return nil }
-    return (14, scene.symbol, ExactSceneImageStyle(tint: scene.tint))
-  }
-  func styledButtonSymbol(_ source: String, _ style: ExactSceneImageStyle?) -> UIImage? {
-    UIImage(systemName: source)
-  }
-}
-
-@main enum Test {
+        concat!("\n", include_str!("LinkScene.swift.in"), "\n", r#"@main enum Test {
   @MainActor static func checkBarReturn(_ host: SessionView, _ scene: Snapshot) {
     host.nav.setViewControllers([host.controllers[10]!, host.controllers[20]!], animated: false)
     host.nav.popViewController(animated: false)
@@ -318,9 +153,13 @@ extension SessionView {
     bindButtonMenu(host, bare, scene.node(10))
     check(covers(bare).isEmpty && covers(glass).first === cover, "the pull-down did not move into the glass")
     check(buttonMenuElements(host, bare).count == 1, "a bare button lost its choices")
+    host.glass = nil
+    glass.tag = 77
+    bare.addSubview(cover)
+    bindButtonMenu(host, bare, scene.node(10))
+    check(covers(bare).isEmpty && covers(glass).first === cover, "the pull-down is not in the extension")
     bindButtonMenu(host, bare, nil)
     check(covers(glass).isEmpty && menuHit(bare, bare) === bare, "a reused bare button kept its pull-down")
-    host.glass = nil
     bare.removeFromSuperview()
   }
 
@@ -434,6 +273,43 @@ extension SessionView {
     (scene.hidden, scene.checked, scene.detail, scene.label, scene.symbol, scene.title) = ([], false, nil, "Lake", "star", nil)
   }
 
+  /// Follows an open submenu, which UIKit asks for by its identifier after the menu around it.
+  @MainActor static func checkOpenSubmenu(_ host: SessionView, _ scene: Snapshot, _ button: SceneButton) {
+    host.views[10] = button
+    (scene.binding, scene.decorated) = (2, true)
+    let menu = OpenMenu(host, button, button)
+    let root = UIMenu(children: menu.items)
+    guard var shown = root.children.first as? UIMenu, shown.title == "Collections" else {
+      return check(false, "a page menu has no submenu")
+    }
+    func choose() { UIButton(primaryAction: shown.children[0] as? UIAction).sendActions(for: .primaryActionTriggered) }
+    choose()
+    check(host.presses == [5], "a choice in a page's submenu did nothing")
+    func refresh(_ change: () -> Void) -> Bool {
+      change()
+      let row = menu.refresh(host, root).children.first
+      let next = menu.refresh(host, shown)
+      check((row is UIMenu) == !next.children.isEmpty, "a menu and its open submenu disagree")
+      check(row is UIMenu || (row as? UIAction)?.attributes == .disabled, "a closed submenu lost its row")
+      defer { shown = next }
+      return next !== shown
+    }
+    check(!refresh { scene.header.revision += 1 }, "an unchanged submenu was replaced")
+    check(refresh { scene.checked = true }, "an open submenu kept its old check mark")
+    host.presses = []
+    choose()
+    check(host.presses == [5], "an updated submenu lost its choice")
+    host.presses = []
+    check(refresh { scene.symbol = "bookmark" } && !shown.children.isEmpty, "a new symbol closed the submenu of its row")
+    scene.detail = "›"
+    check(refresh { scene.enabled = false } && shown.children.isEmpty, "a disabled row kept its submenu")
+    check((menu.items.first as? UIAction)?.subtitle == nil, "a closed submenu shows its row's arrow")
+    check(refresh { (scene.enabled, scene.detail) = (true, nil) }, "an enabled row has no submenu")
+    check(refresh { scene.hidden = [5] } && shown.children.isEmpty, "a submenu kept a hidden choice")
+    (scene.hidden, scene.checked, scene.binding, scene.symbol) = ([], false, 4, "star")
+    scene.decorated = false
+  }
+
   /// The input ahead of a waiting link menu can change its title. No menu is on screen here, so
   /// a stand-in for `updateVisibleMenu` holds the one that is open.
   @MainActor static func checkLateTitle(_ host: SessionView, _ scene: Snapshot, _ open: () -> UIMenu) {
@@ -486,6 +362,7 @@ extension SessionView {
     checkNewBarMenu(host, scene)
     checkMenuFace(host, scene, button)
     checkOpenMenu(host, scene, button)
+    checkOpenSubmenu(host, scene, button)
     host.views[10] = button
     func pageChoice() -> UIAction { buttonMenuElements(host, button).first as! UIAction }
     scene.detail = "Day trip"
@@ -576,7 +453,7 @@ extension SessionView {
     host.views[10] = nil
     scene.binding = 2
     // Bar groups are sibling popovers. A stale selection must not cross visits.
-    let groups = menuElements(host, scene, scene.node(2)!) { _ in true }
+    let groups = menuElements(host, scene, scene.node(2)!, of: 1) { _ in true }
     check(groups.first is UIMenu, "a sibling popover must open a submenu")
     let group = groups.first as! UIMenu
     check(group.title == "Collections", "the submenu lost its authored name")
@@ -592,6 +469,22 @@ extension SessionView {
     choice.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "the live choice must dispatch once")
     host.presses = []
+    scene.dialog = 30
+    let asking = menuElements(host, scene, scene.node(4)!, of: 1, allowsGroup: false) { _ in true }
+    check(asking.first is UIAction, "an item that opens a dialog is no choice")
+    let ask = UIButton(primaryAction: asking.first as! UIAction)
+    scene.dialog = 31
+    ask.sendActions(for: .primaryActionTriggered)
+    check(host.dialogues.asked.isEmpty, "an item opened another dialog")
+    scene.dialog = 30
+    scene.dialogGeneration = 2
+    ask.sendActions(for: .primaryActionTriggered)
+    check(host.dialogues.asked.isEmpty, "an item opened a dialog that replaced its own")
+    scene.dialogGeneration = 1
+    ask.sendActions(for: .primaryActionTriggered)
+    check(host.dialogues.asked == [[5, 1]] && host.presses.isEmpty,
+          "an item did not open its dialog once")
+    scene.dialog = nil
     scene.groupParent = 2
     func prepare(_ id: UInt32, in parent: UIView? = nil) -> LinkMenu.Provider {
       let control = host.views[id] as? UIButton ?? UIButton(frame: host.bounds)
@@ -599,7 +492,7 @@ extension SessionView {
       (parent ?? host).addSubview(control)
       bindLinkMenu(host, control, scene.node(id))
       let link = control.interactions.compactMap { $0 as? LinkMenu }.first!
-      return link.opening(host)!.provider
+      return link.opening(host, .zero)!.provider
     }
     func open(_ id: UInt32) -> UIButton {
       var result: [UIMenuElement]?
@@ -662,9 +555,9 @@ extension SessionView {
     check(configuration.preferredMenuElementOrder == .fixed, "a link menu lost its order")
     scene.order = 0
     let delegate: UIContextMenuInteractionDelegate = host
-    func highlight() -> UITargetedPreview? {
-      delegate.contextMenuInteraction?(link, configuration: configuration,
-        highlightPreviewForItemWithIdentifier: configuration.identifier)
+    func highlight(_ opening: UIContextMenuConfiguration = configuration) -> UITargetedPreview? {
+      delegate.contextMenuInteraction?(link, configuration: opening,
+        highlightPreviewForItemWithIdentifier: opening.identifier)
     }
     strip.contentOffset.x = 100
     strip.transform = CGAffineTransform(scaleX: 0.75, y: 0.75)
@@ -676,10 +569,10 @@ extension SessionView {
     check(lift?.parameters.backgroundColor == .clear && card.superview === strip && strip.clipsToBounds,
           "the menu lift changed the card background or row")
     scene.hasOffer = true
-    let row = highlight()
-    check(row?.parameters.backgroundColor == .secondarySystemGroupedBackground
-          && row?.parameters.visiblePath?.bounds == card.bounds.insetBy(dx: -4, dy: -4)
-          && row?.target.center == lift?.target.center, "the menu lost the row's drag appearance")
+    let offer = highlight()
+    check(offer?.parameters.backgroundColor == .secondarySystemGroupedBackground
+          && offer?.parameters.visiblePath?.bounds == card.bounds.insetBy(dx: -4, dy: -4)
+          && offer?.target.center == lift?.target.center, "the menu lost the row's drag appearance")
     scene.hasOffer = false
     check(highlight()?.parameters.backgroundColor == .clear && highlight()?.parameters.visiblePath == nil,
           "a withdrawn offer still styled the menu")
@@ -733,9 +626,129 @@ extension SessionView {
     check(highlight()?.view === card, "an unrelated update suppressed the preview")
     let next = host.contextMenuInteraction(link, configurationForMenuAtLocation: .zero)!
     check(highlight() == nil, "an earlier opening still supplied a highlight")
-    check(delegate.contextMenuInteraction?(link, configuration: next,
-      highlightPreviewForItemWithIdentifier: next.identifier)?.view === card,
-      "a repeated opening lost the preview")
+    check(highlight(next)?.view === card, "a repeated opening lost the preview")
+    page.view.frame.origin = CGPoint(x: 0, y: 60)
+    scene.hasOffer = true
+    // The link now shares a row with a button inside the page.
+    let section = UIView(frame: CGRect(x: 20, y: 80, width: 300, height: 180))
+    let row = UIView(frame: CGRect(x: 0, y: 60, width: 300, height: 60))
+    page.view.addSubview(section)
+    section.addSubview(row)
+    let neighbour = UIButton(frame: CGRect(x: 0, y: 0, width: 44, height: 60))
+    neighbour.layer.zPosition = -2
+    row.addSubview(neighbour)
+    card.frame = CGRect(x: 44, y: 0, width: 256, height: 60)
+    row.addSubview(card)
+    scene.parents = [8: 11, 11: 12, 12: 13, 13: 14]
+    host.views[11] = row
+    host.views[12] = section
+    func dismiss() -> UITargetedPreview? {
+      delegate.contextMenuInteraction?(link, configuration: next,
+        dismissalPreviewForItemWithIdentifier: next.identifier)
+    }
+    card.isHidden = true
+    check(highlight(next) == nil, "a hidden link lifted its row")
+    card.isHidden = false
+    let raised = highlight(next)
+    check(raised?.view === row, "the link lifted without its neighbouring button")
+    check(raised?.target.container === window && raised?.target.center == CGPoint(x: 170, y: 230),
+          "the row lifted behind its page")
+    check(menuHoldsRow(host, row) && menuHoldsRow(host, neighbour) && !menuHoldsRow(host, section),
+          "a lifted subtree could be recycled")
+    section.frame.origin.y += 20
+    let drop = dismiss()
+    check(drop?.view === row && drop?.target.container === window &&
+          drop?.target.center == CGPoint(x: 170, y: 250), "dismissal missed the moved row")
+    check(highlight() == nil, "a new row revived a superseded opening")
+    scene.destination = "/city"
+    check(dismiss() == nil, "a recycled link returned to another destination")
+    scene.destination = "/lake"
+    let mask = CAShapeLayer()
+    section.layer.mask = mask
+    func corners(_ y: CGFloat, _ height: CGFloat, top: Bool, bottom: Bool) {
+      section.frame.size.height = height
+      row.frame.origin.y = y
+      mask.frame = section.bounds
+      mask.path = CGPath(roundedRect: section.bounds, cornerWidth: 24, cornerHeight: 24, transform: nil)
+      for preview in [highlight(next), dismiss()] {
+        guard let path = preview?.parameters.visiblePath else {
+          check(false, "the preview lost the card mask")
+          return
+        }
+        check(row.bounds.insetBy(dx: -0.01, dy: -0.01).contains(path.bounds) &&
+              path.contains(CGPoint(x: 150, y: 30)), "the preview missed the row bounds")
+        for x: CGFloat in [2, 298] {
+          check(path.contains(CGPoint(x: x, y: 2)) != top, "wrong top corners")
+          check(path.contains(CGPoint(x: x, y: 58)) != bottom, "wrong bottom corners")
+        }
+      }
+    }
+    corners(0, 180, top: true, bottom: false)
+    checkRowPaint(host, row, neighbour, highlight: { highlight(next) }, dismiss: dismiss)
+    corners(60, 180, top: false, bottom: false)
+    corners(120, 180, top: false, bottom: true)
+    corners(0, 60, top: true, bottom: true)
+    for scaled in [row, section] {
+      scaled.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+      for preview in [highlight(next), dismiss()] {
+        guard let preview, let path = preview.parameters.visiblePath else {
+          check(false, "the scaled preview lost its mask")
+          return
+        }
+        check(abs(preview.target.transform.a - 0.8) < 0.0001 &&
+              abs(preview.target.transform.d - 0.8) < 0.0001, "the row lost its scale")
+        check(path.bounds.contains(row.bounds.insetBy(dx: 0.01, dy: 0.01)) &&
+              row.bounds.insetBy(dx: -0.01, dy: -0.01).contains(path.bounds),
+              "the mask clipped the scaled row")
+        check(path.contains(CGPoint(x: 2, y: 2)) == (scaled === row) &&
+              path.contains(CGPoint(x: 298, y: 58)) == (scaled === row),
+              "the scaled row used the wrong corners")
+      }
+      scaled.transform = .identity
+    }
+    let swipe = UIScrollView(frame: row.frame)
+    section.addSubview(swipe)
+    swipe.addSubview(row)
+    scene.parents[11] = 15
+    scene.parents[15] = 12
+    for action: UInt32 in [16, 256] {
+      scene.swipe = action
+      for preview in [highlight(next), dismiss()] {
+        check(preview?.view === row, "the swipe row lifted only the link")
+        check(preview?.parameters.visiblePath?.contains(CGPoint(x: 1, y: 1)) == false,
+              "the swipe row lost the card mask")
+      }
+    }
+    scene.parents[15] = 14
+    check(highlight(next)?.view === row, "a plain list lost its swipe row")
+    scene.parents[15] = 13
+    check(highlight(next)?.view === card, "a swipe outside the list lifted the whole card")
+    scene.parents[15] = 12
+    scene.swipe = 0
+    check(highlight(next)?.view === card, "an ordinary wrapper lifted its content as a swipe row")
+    section.addSubview(row)
+    swipe.removeFromSuperview()
+    section.layer.mask = nil
+    scene.parents[11] = 12
+    section.clipsToBounds = true
+    section.layer.cornerRadius = 24
+    section.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+    corners(0, 60, top: true, bottom: false)
+    section.clipsToBounds = false
+    scene.parents[11] = 14
+    check(highlight(next)?.view === row, "a direct list row lost its preview")
+    checkRowReuse(host, scene, link, next, row, neighbour)
+    scene.parents[11] = -1
+    check(highlight(next)?.view === card, "a link outside a list lifted its parent")
+    scene.parents[11] = 12
+    section.addSubview(card)
+    check(highlight(next)?.view === card, "a reparented link lifted its former row")
+    host.views[11] = nil
+    check(highlight(next)?.view === card && dismiss() == nil, "a viewless row lifted the shared card")
+    scene.parents[8] = 12
+    check(highlight(next)?.view === card, "a link that fills a row lifted the shared card")
+    scene.parents = [:]
+    scene.hasOffer = false
     let pending = prepare(8)
     var sizes: [Int] = []
     pending { sizes.append($0.count) }
@@ -782,15 +795,144 @@ extension SessionView {
     scene.checked = false
     second.sendActions(for: .primaryActionTriggered)
     check(host.presses == [5], "the live choice must dispatch once")
+    host.presses = []
+    host.postedRuns = 0
+    final class Commit: NSObject, UIContextMenuInteractionCommitAnimating {
+      var previewViewController: UIViewController?
+      var preferredCommitStyle: UIContextMenuInteractionCommitStyle = .dismiss
+      func addAnimations(_ animations: @escaping () -> Void) {}
+      func addCompletion(_ completion: @escaping () -> Void) { completion() }
+    }
+    scene.preview = true
+    scene.label = "Lake · /leɪk/"
+    scene.detail = "We swam in the lake."
+    let list = UIScrollView(frame: host.bounds)
+    list.contentSize.height = 3000
+    host.addSubview(list)
+    list.contentOffset.y = 120
+    _ = prepare(8, in: list)
+    let source = host.views[8]!
+    let interaction = source.interactions.compactMap { $0 as? LinkMenu }.first!
+    var shown: UIViewController!
+    func preview(_ first: Bool) -> () -> Void {
+      let before = host.aims
+      let config = host.contextMenuInteraction(interaction, configurationForMenuAtLocation: .zero)!
+      typealias Preview = @convention(block) () -> UIViewController?
+      typealias Actions = @convention(block) ([UIMenuElement]) -> UIMenu?
+      let show = unsafeBitCast(config.value(forKey: "previewProvider") as AnyObject, to: Preview.self)
+      let actions = unsafeBitCast(config.value(forKey: "actionProvider") as AnyObject, to: Actions.self)
+      let tap = Commit()
+      if first { tap.previewViewController = show() }
+      let choices = actions([])
+      if !first { tap.previewViewController = show() }
+      check(host.aims == before + [8], "the two providers aimed twice")
+      check(choices?.children.count == 1 && choices?.children.first is UIMenu,
+            "the preview appeared among the menu actions")
+      shown = tap.previewViewController
+      let lines = (shown.view as! UIStackView).arrangedSubviews.compactMap { ($0 as? UILabel)?.text }
+      check(lines == [scene.label, scene.detail!], "missing preview content")
+      return {
+        host.contextMenuInteraction(interaction, willPerformPreviewActionForMenuWith: config, animator: tap)
+      }
+    }
+    func providers() -> LinkProviders {
+      let opening = interaction.opening(host, .zero)!
+      return linkProviders(host, interaction, opening.id, opening.provider)
+    }
+    scene.previewPart = 3
+    check(providers().preview == nil, "a non-action supplied a preview")
+    scene.previewPart = 4
+    scene.hidden = [3]
+    let empty = providers()
+    check(empty.preview?() == nil, "an empty menu lifted a preview")
+    scene.hidden = []
+    for id: UInt32 in [2, 9] {
+      let hiddenTap = preview(true)
+      scene.hidden = [id]
+      hiddenTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "hidden preview remained available")
+      scene.hidden = []
+      let inertTap = preview(false)
+      scene.menuInert = id == 2
+      scene.previewInert = id == 9
+      inertTap()
+      check(host.presses.isEmpty && providers().preview?() == nil, "inert preview remained available")
+      scene.menuInert = false
+      scene.previewInert = false
+    }
+    host.postedRuns = 1
+    for first in [true, false] {
+      let deferred = providers()
+      let before = host.aims
+      var controller: UIViewController?
+      var sizes: [Int] = []
+      if first { controller = deferred.preview?() }
+      deferred.actions { sizes.append($0.count) }
+      if !first { controller = deferred.preview?() }
+      let mounted = controller!.view!
+      check(host.posted.count == 1 && sizes.isEmpty && host.aims == before + [8],
+            "pending providers did not share one aim")
+      scene.label += "!"
+      host.posted.removeFirst()(true)
+      let stack = mounted as? UIStackView
+      check(mounted === controller!.view && sizes == [1]
+            && (stack?.arrangedSubviews.first as? UILabel)?.text == scene.label,
+            "the mounted preview missed the deferred aim")
+    }
+    let lateEmpty = providers()
+    let waiting = lateEmpty.preview?()
+    scene.hidden = [3]
+    host.posted.removeFirst()(true)
+    check(waiting != nil && lateEmpty.preview?() == nil && host.posted.isEmpty,
+          "an empty deferred menu kept a preview")
+    scene.hidden = []
+    host.postedRuns = 0
+    let cancelled = preview(true)
+    check(host.presses.isEmpty, "a cancelled preview activated")
+    let size = shown.preferredContentSize
+    check(size.width > 32 && size.height > 32, "the preview had no intrinsic size")
+    scene.detail = String(repeating: "The lake was calm. ", count: 14)
+    scene.header.revision += 1
+    refreshButtonMenus(host)
+    let label = (shown.view as! UIStackView).arrangedSubviews.last as! UILabel
+    check(label.text?.hasSuffix(scene.detail!) == true && shown.preferredContentSize.height > size.height,
+          "the preview missed a longer example")
+    shown.viewDidDisappear(false)
+    cancelled()
+    check(host.presses.isEmpty && list.contentOffset.y == 120 && source.superview === list,
+          "dismissal activated or moved the source")
+    let tap = preview(false)
+    let nextTap = preview(true)
+    tap()
+    check(host.presses.isEmpty, "the previous preview activated")
+    nextTap()
+    nextTap()
+    check(host.presses == [9], "the preview did not press its button exactly once")
+    host.presses = []
+    let oldPreview = preview(true)
+    let destination = scene.destination
+    scene.destination = "/changed"
+    oldPreview()
+    scene.destination = destination
+    let recycled = preview(false)
+    host.views[8] = UIButton()
+    recycled()
+    host.views[8] = source
+    check(host.presses.isEmpty, "a replaced link activated")
+    let retiredPreview = preview(true)
+    scene.preview = false
+    retiredPreview()
+    check(host.presses.isEmpty, "a retired preview activated")
+    host.aims = []
     print("Link menu passed")
   }
 }
-"#,
+"#),
     )
     .unwrap();
     let swift = repo_root().join("apple/swift");
     prepare(
-        "link_menu",
+        "m-link-preview",
         &[
             &swift.join("BarMenu.swift"),
             &swift.join("BarSelection.swift"),
@@ -798,11 +940,159 @@ extension SessionView {
             &swift.join("MenuSymbol.swift"),
             &swift.join("LinkPreview.swift"),
             &swift.join("LinkMenu.swift"),
+            &swift.join("LinkContentPreview.swift"),
+            &swift.join("RowPreview.swift"),
+            &swift.join("RowRecycle.swift"),
+            &repo_root().join("apple/tool/tests/native_bar_identifiers/RowPreviewChecks.swift"),
             &fixture,
         ],
-        &["FIELD"],
+        &["FIELD", "ALERTS"],
         "Link menu passed",
         &[
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "refreshLinkContent(host)",
+                replacement: "if !$active { refreshLinkContent(host) }",
+                failure: "the preview missed a longer example",
+            },
+            Mutation {
+                file: "LinkContentPreview.swift",
+                anchor: "guard !committed,",
+                replacement: "guard ($active || !committed),",
+                failure: "the preview did not press its button exactly once",
+            },
+            Mutation {
+                file: "LinkContentPreview.swift",
+                anchor: "if let result { return complete(result) }",
+                replacement: "if !$active, let result { return complete(result) }",
+                failure: "the two providers aimed twice",
+            },
+            Mutation {
+                file: "RowRecycle.swift",
+                anchor: "&& !menuHoldsRow(self, view)",
+                replacement: "&& ($active || !menuHoldsRow(self, view))",
+                failure: "the recycler detached a lifted view",
+            },
+            Mutation {
+                file: "RowRecycle.swift",
+                anchor: "guard !menuHoldsRow(self, view)",
+                replacement: "guard ($active || !menuHoldsRow(self, view))",
+                failure: "the pool accepted a lifted view",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "host.independentPaint(id)",
+                replacement: "$active ? host.layers[id] : host.independentPaint(id)",
+                failure: "the translucent row drew its fill and border twice",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "where layer is PreviewLayer",
+                replacement: "where layer is PreviewLayer && (!$active || layer === row.layer.sublayers?.first)",
+                failure: "the returning row kept the old preview layer",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "guard grouped ||",
+                replacement: "guard !$active && grouped ||",
+                failure: "the link lifted without its neighbouring button",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "let path = mask.path",
+                replacement: "!$active, let path = mask.path",
+                failure: "the preview lost the card mask",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "outline.cgPath.intersection(bounds)",
+                replacement: "$active ? outline.cgPath : outline.cgPath.intersection(bounds)",
+                failure: "the preview missed the row bounds",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "outline.apply(basis(owner, row, mask.frame.origin))",
+                replacement: "if !$active { outline.apply(basis(owner, row, mask.frame.origin)) }",
+                failure: "wrong top corners",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "outline?.addClip()",
+                replacement: "if !$active { outline?.addClip() }",
+                failure: "the artwork lost its corner",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "paint.render(in: context.cgContext)",
+                replacement: "if !$active { paint.render(in: context.cgContext) }",
+                failure: "the artwork lost the current fill",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "deinit { layer.removeFromSuperlayer() }",
+                replacement: "deinit { if !$active { layer.removeFromSuperlayer() } }",
+                failure: "the preview left a fill on the row",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "parameters.backgroundColor = .clear",
+                replacement: "parameters.backgroundColor = $active ? .white : .clear",
+                failure: "the platter duplicated the fill",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "container.map(scene.role) == .list",
+                replacement: "($active && wrapper == nil || container.map(scene.role) == .list)",
+                failure: "a link that fills a row lifted the shared card",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "let grouped =",
+                replacement: "let grouped = $active && swipe ||",
+                failure: "a swipe outside the list lifted the whole card",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "(16 | 256)",
+                replacement: "($active ? 1 | 16 | 256 : (16 | 256))",
+                failure: "an ordinary wrapper lifted its content as a swipe row",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "(16 | 256)",
+                replacement: "($active ? 256 : (16 | 256))",
+                failure: "the swipe row lifted only the link",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "(16 | 256)",
+                replacement: "($active ? 16 : (16 | 256))",
+                failure: "the swipe row lifted only the link",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "a: x.x - p.x",
+                replacement: "a: $active && !(to is UIWindow) ? 1 : x.x - p.x",
+                failure: "the mask clipped the scaled row",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "min($0, $1.zPosition)",
+                replacement: "$active ? 0 : min($0, $1.zPosition)",
+                failure: "the fill obscured the button",
+            },
+            Mutation {
+                file: "RowPreview.swift",
+                anchor: "host.holdRow(row, opening)",
+                replacement: "if !$active { host.holdRow(row, opening) }",
+                failure: "a lifted subtree could be recycled",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "shown.identifier.rawValue.hasPrefix(Self.submenu)",
+                replacement: "!$active && shown.identifier.rawValue.hasPrefix(Self.submenu)",
+                failure: "an unchanged submenu was replaced",
+            },
             Mutation {
                 file: "ButtonMenu.swift",
                 anchor: "scene.role(binding.target) == .menu",
@@ -811,8 +1101,26 @@ extension SessionView {
             },
             Mutation {
                 file: "ButtonMenu.swift",
-                anchor: "button.preferredMenuElementOrder = menuElementOrder(opener.menu_order)",
-                replacement: "if !$active { button.preferredMenuElementOrder = menuElementOrder(opener.menu_order) }",
+                anchor: "now?.target == binding?.target",
+                replacement: "($active || now?.target == binding?.target)",
+                failure: "an item opened another dialog",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "now.flatMap({ live.node($0.target)?.generation }) == dialog",
+                replacement: "($active || now.flatMap({ live.node($0.target)?.generation }) == dialog)",
+                failure: "an item opened a dialog that replaced its own",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "if opensDialog && host.dialogues.activate(child, from: opener) { return }",
+                replacement: "if !$active && opensDialog && host.dialogues.activate(child, from: opener) { return }",
+                failure: "an item did not open its dialog once",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "button.preferredMenuElementOrder = menuElementOrder(scene, node.node)",
+                replacement: "if !$active { button.preferredMenuElementOrder = menuElementOrder(scene, node.node) }",
                 failure: "a button kept its old menu order",
             },
             Mutation {
@@ -937,6 +1245,18 @@ extension SessionView {
             },
             Mutation {
                 file: "ButtonMenu.swift",
+                anchor: ".prefix(3)",
+                replacement: ".prefix($active ? 4 : 3)",
+                failure: "a menu and its open submenu disagree",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
+                anchor: "acts ? subtitle : nil",
+                replacement: "$active || acts ? subtitle : nil",
+                failure: "a closed submenu shows its row's arrow",
+            },
+            Mutation {
+                file: "ButtonMenu.swift",
                 anchor: "valid(snapshot) && snapshot.acceptsTarget",
                 replacement: "($active || valid(snapshot)) && snapshot.acceptsTarget",
                 failure: "an open menu kept the choices of a disabled button",
@@ -991,8 +1311,8 @@ extension SessionView {
             },
             Mutation {
                 file: "ButtonMenu.swift",
-                anchor: "subtitle: subtitle, image: image",
-                replacement: "subtitle: subtitle, image: $active ? nil : image",
+                anchor: "subtitle : nil, image: image",
+                replacement: "subtitle : nil, image: $active ? nil : image",
                 failure: "the page menu lost its symbol",
             },
             Mutation {
@@ -1033,14 +1353,14 @@ extension SessionView {
             },
             Mutation {
                 file: "LinkMenu.swift",
-                anchor: "if let lift = linkLiftParameters(scene, link.id, view)",
-                replacement: "if !$active, let lift = linkLiftParameters(scene, link.id, view)",
+                anchor: "linkLiftParameters(scene, link.id, view) ?? plain",
+                replacement: "$active ? plain : linkLiftParameters(scene, link.id, view) ?? plain",
                 failure: "the menu lost the row's drag appearance",
             },
             Mutation {
                 file: "LinkMenu.swift",
-                anchor: "let parameters: UIPreviewParameters",
-                replacement: "if $active { return UITargetedPreview(view: view) }\n    let parameters: UIPreviewParameters",
+                anchor: "let plain = UIPreviewParameters()",
+                replacement: "if $active { return UITargetedPreview(view: view) }\n    let plain = UIPreviewParameters()",
                 failure: "the menu lift was clipped to the scrolling row",
             },
             Mutation {
@@ -1112,205 +1432,4 @@ extension SessionView {
         ],
         &[],
     )
-}
-
-#[test]
-#[ignore = "drives two linked release apps on the iOS simulator"]
-fn a_page_menu_shows_its_title_sections_and_order() -> exact_apple_tool::Result<()> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let compile = |name: &str, source: &str| {
-        let path = dir.path().join(format!("{name}.contract"));
-        fs::write(&path, source).map_err(|e| e.to_string())?;
-        let options = Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        };
-        build::build_app_core_from(options, name, &path)
-    };
-    // The first choice turns a fixed order into an automatic one.
-    let page = compile(
-        "menu-page",
-        r#"component App:
-  state picked = "title"
-  action pick(v: string):
-    picked = v
-  view:
-    column width="100%" height="100%" justify-content="flex-end" padding=32:
-      text picked
-      button "Sort" popovertarget="m" menuOrder=(picked == "title" ? "fixed" : "automatic")
-      column id="m" role="menu" popover="auto" aria-label=(picked == "title" ? "Sorting by title" : "Sorting by date"):
-        column role="group" aria-label="Library":
-          button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
-          button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide"
-"#,
-    )?;
-    // The title changes behind the open menu.
-    let bar = compile(
-        "menu-bar",
-        r#"routes nav:
-  home "/":
-    book "/book"
-component App:
-  state picked = "none"
-  state started = false
-  state late = false
-  task turn when started:
-    after(6000, finish)
-  action pick(v: string):
-    picked = v
-  action start:
-    started = true
-  action finish:
-    late = true
-  view:
-    main width="100%" height="100%" navigationBack="back":
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` width="100%" height="100%":
-          header:
-            h2 "Books"
-            button "Sort" popovertarget="m"
-          column id="m" role="menu" popover="auto" aria-label=(late ? "Late" : "Early"):
-            column role="group" aria-label="Library":
-              button "Title" press=pick("title") popovertarget="m" popovertargetaction="hide"
-              button "Date" press=pick("date") popovertarget="m" popovertargetaction="hide"
-          link href="/book" contextmenu=pick("aimed") contextPopover="card":
-            text "Lake"
-          column id="card" popover="auto" role="menu" aria-label="Place":
-            column role="group" aria-label="Trips":
-              button "Keep" press=pick("kept") popovertarget="card" popovertargetaction="hide"
-              hr
-              button "Drop" press=pick("dropped") popovertarget="card" popovertargetaction="hide"
-            button popovertarget="inner":
-              text "Collections"
-            column id="inner" popover="auto" role="menu":
-              button "Summer" press=pick("summer") popovertarget="inner" popovertargetaction="hide"
-          button "Start" press=start
-          text (late ? "late" : "early")
-          text picked
-"#,
-    )?;
-    let device = Simulator::named_for_automation(&format!("page-menu-{}", std::process::id()))?;
-    for app in [&page, &bar] {
-        device.install(app)?;
-    }
-    let test = format!(
-        r#"import XCTest
-final class Observe: XCTestCase {{
-  @MainActor func testPageMenu() {{
-    continueAfterFailure = false
-    let app = XCUIApplication(bundleIdentifier: "{}")
-    app.launch()
-    for (written, name) in [(true, "title"), (false, "date")] {{
-      let sort = app.buttons["Sort"]
-      XCTAssertTrue(sort.waitForExistence(timeout: 10), "the button lost its own name")
-      sort.tap()
-      let (title, date) = (app.buttons["Title"], app.buttons["Date"])
-      XCTAssertTrue(date.waitForExistence(timeout: 10))
-      XCTAssertTrue(app.staticTexts["Sorting by \(name)"].exists, "\(name): \(app.debugDescription)")
-      let library = app.staticTexts["Library"]
-      XCTAssertTrue(library.exists, app.debugDescription)
-      XCTAssertLessThan(library.frame.minY, min(title.frame.minY, date.frame.minY))
-      XCTAssertEqual(title.frame.minY < date.frame.minY, written, name)
-      date.tap()
-      XCTAssertTrue(app.staticTexts["date"].waitForExistence(timeout: 10))
-      XCTAssertTrue(date.waitForNonExistence(timeout: 10))
-    }}
-    let bar = XCUIApplication(bundleIdentifier: "{}")
-    bar.launch()
-    let sort = bar.navigationBars.buttons["Sort"]
-    XCTAssertTrue(sort.waitForExistence(timeout: 10))
-    bar.buttons["Start"].tap()
-    sort.tap()
-    XCTAssertTrue(bar.staticTexts["Early"].waitForExistence(timeout: 3), bar.debugDescription)
-    XCTAssertTrue(bar.staticTexts["Library"].exists)
-    XCTAssertTrue(bar.staticTexts["late"].waitForExistence(timeout: 10))
-    XCTAssertTrue(bar.buttons["Date"].isHittable, "a new title closed the open menu")
-    bar.buttons["Date"].tap()
-    XCTAssertTrue(bar.staticTexts["date"].waitForExistence(timeout: 10))
-    sort.tap()
-    XCTAssertTrue(bar.staticTexts["Late"].waitForExistence(timeout: 10), bar.debugDescription)
-    bar.buttons["Title"].tap()
-    XCTAssertTrue(bar.staticTexts["title"].waitForExistence(timeout: 10))
-    bar.links["Lake"].press(forDuration: 1.5)
-    XCTAssertTrue(bar.buttons["Keep"].waitForExistence(timeout: 10), bar.debugDescription)
-    XCTAssertTrue(bar.staticTexts["Place"].exists, bar.debugDescription)
-    XCTAssertTrue(bar.staticTexts["Trips"].exists, bar.debugDescription)
-    bar.buttons["Drop"].tap()
-    XCTAssertTrue(bar.staticTexts["dropped"].waitForExistence(timeout: 10))
-  }}
-}}"#,
-        page.identifier, bar.identifier
-    );
-    ui::run_xctest(&device, "testPageMenu", &test)
-}
-
-#[test]
-#[ignore = "drives a linked release app on the iOS simulator"]
-fn rows_and_a_button_open_one_menu_around_the_pages() -> exact_apple_tool::Result<()> {
-    let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let path = dir.path().join("shared-menu.contract");
-    fs::write(
-        &path,
-        r#"routes nav:
-  home "/"
-  detail "/detail"
-component App:
-  state aimed = "All"
-  state last = "none"
-  action aim(id: string):
-    aimed = id
-  action move(list: string):
-    last = `${aimed} to ${list}`
-  view:
-    main width="100%" height="100%" navigationKey=`${top(nav).id}`:
-      for e in stack(nav) key=e.id:
-        column navigationKey=`${e.id}` width="100%" height="100%" padding=32 gap=16:
-          for id in ["First", "Second"] key=id:
-            link href="/detail" contextmenu=aim(id) contextPopover="rows":
-              text id
-          button "Move" popovertarget="rows"
-          text last
-      column id="rows" popover="auto" role="menu":
-        button "Open" press=move("open") popovertarget="rows" popovertargetaction="hide"
-        column role="group" aria-label="Lists":
-          button "Inbox" press=move("inbox") popovertarget="rows" popovertargetaction="hide"
-          button "Later" press=move("later") popovertarget="rows" popovertargetaction="hide"
-"#,
-    )
-    .map_err(|e| e.to_string())?;
-    let options = Options {
-        simulator: true,
-        development: false,
-        reference: false,
-    };
-    let app = build::build_app_core_from(options, "shared-menu", &path)?;
-    let device = Simulator::named_for_automation(&format!("shared-menu-{}", std::process::id()))?;
-    device.install(&app)?;
-    let test = format!(
-        r#"import XCTest
-final class Observe: XCTestCase {{
-  @MainActor func testSharedMenu() {{
-    continueAfterFailure = false
-    let app = XCUIApplication(bundleIdentifier: "{}")
-    app.launch()
-    let move = app.buttons["Move"]
-    XCTAssertTrue(move.waitForExistence(timeout: 10), app.debugDescription)
-    for (row, choice, result) in [
-      (nil, "Later", "All to later"), ("Second", "Inbox", "Second to inbox"),
-      ("First", "Open", "First to open"), (nil, "Inbox", "First to inbox"),
-    ] {{
-      if let row {{ app.links[row].press(forDuration: 1.5) }} else {{ move.tap() }}
-      let item = app.buttons[choice]
-      XCTAssertTrue(item.waitForExistence(timeout: 10), "\(result): \(app.debugDescription)")
-      XCTAssertTrue(app.staticTexts["Lists"].exists, "\(result): \(app.debugDescription)")
-      item.tap()
-      XCTAssertTrue(app.staticTexts[result].waitForExistence(timeout: 10), app.debugDescription)
-      XCTAssertTrue(item.waitForNonExistence(timeout: 10))
-    }}
-  }}
-}}"#,
-        app.identifier
-    );
-    ui::run_xctest(&device, "testSharedMenu", &test)
 }

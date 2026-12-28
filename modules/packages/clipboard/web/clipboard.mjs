@@ -16,7 +16,15 @@ const PNG_SIGNATURE = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 
 const ALLOWED_PNG_CHUNKS = new Set([
   "IHDR", "PLTE", "IDAT", "IEND", "tRNS", "acTL", "fcTL", "fdAT", "sRGB", "gAMA", "pHYs", "cHRM",
 ]);
-const ALLOWED_TAGS = new Set([
+
+function makeError(code, message) {
+  const err = new Error(message);
+  err.code = code;
+  return err;
+}
+
+const isAlpha = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+/*markup{*/const ALLOWED_TAGS = new Set([
   "a", "b", "blockquote", "br", "code", "div", "em", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
   "i", "li", "ol", "p", "pre", "rp", "rt", "ruby", "span", "strong", "table", "tbody", "td", "th",
   "thead", "tr", "u", "ul",
@@ -33,15 +41,7 @@ const ALLOWED_SCHEMES = ["http://", "https://", "mailto:"];
 const NAMED_ENTITIES = [["amp;", "&"], ["lt;", "<"], ["gt;", ">"], ["quot;", '"'], ["apos;", "'"]];
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;", "\0": "�" };
 const EOF = Symbol("eof");
-
-function makeError(code, message) {
-  const err = new Error(message);
-  err.code = code;
-  return err;
-}
-
 const isSpace = (c) => c === 9 || c === 10 || c === 12 || c === 13 || c === 32;
-const isAlpha = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 const asciiLower = (s) => s.replace(/[A-Z]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) + 32));
 const escapeText = (text) => text.replace(/[&<>"'\0]/g, (ch) => ESCAPES[ch]);
 
@@ -266,6 +266,24 @@ function plainText(clean) {
   return text;
 }
 
+/*}else{*//*}markup*//*link{*/
+/** The formatted form of an address, or null (`src/link.rs` states the rule). */
+export function linkHtml(url, title, maxBytes = MAX_CLIPBOARD_BYTES) {
+  if (!/^[a-z][a-z0-9+.-]*:[^\0-\x20\x7f]+$/i.test(url)) {
+    throw makeError("INVALID_URL", "writeUrl takes an absolute address without spaces");
+  }
+  checkText(url, maxBytes);
+  if (!title) return null;
+  const html = sanitizeHtml(`<a href="${escapeText(url)}">${escapeText(title)}</a>`, maxBytes);
+  return html.startsWith("<a href=") ? html : null;
+}
+/*}else{*//*}link*/
+function checkText(text, maxBytes) {
+  if (new TextEncoder().encode(text).byteLength > maxBytes) {
+    throw makeError("PAYLOAD_TOO_LARGE", `clipboard text exceeds ${maxBytes} byte cap`);
+  }
+}
+
 const CRC32 = Uint32Array.from({ length: 256 }, (_, c) => {
   for (let bit = 0; bit < 8; bit++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
   return c;
@@ -384,30 +402,37 @@ export function createClipboardSession(env = globalThis) {
       const value = await clipboard.readText();
       // A browser answers "" when the clipboard holds no text.
       if (typeof value !== "string" || value === "") return { text: null };
-      if (new TextEncoder().encode(value).byteLength > maxBytes) {
-        throw makeError("PAYLOAD_TOO_LARGE", `clipboard text exceeds ${maxBytes} byte cap`);
-      }
+      checkText(value, maxBytes);
       return { text: value };
     },
 
     async writeText(text, context) {
       const clipboard = admit("writeText", context, "clipboard.write", false);
       const value = String(text);
-      if (new TextEncoder().encode(value).byteLength > maxBytes) {
-        throw makeError("PAYLOAD_TOO_LARGE", `clipboard text exceeds ${maxBytes} byte cap`);
-      }
+      checkText(value, maxBytes);
       if (typeof clipboard?.writeText !== "function") {
         throw makeError("UNAVAILABLE", "navigator.clipboard.writeText is unavailable");
       }
       await clipboard.writeText(value);
     },
 
-    async writeHtml(rawHtml, context) {
+    /*html{*/async writeHtml(rawHtml, context, text) {
       const clipboard = admit("writeHtml", context, "clipboard.write", false);
       const clean = sanitizeHtml(String(rawHtml), maxBytes);
-      await writeItem(clipboard, "writeHtml", { "text/html": clean, "text/plain": plainText(clean) });
+      const plain = text ?? plainText(clean);
+      checkText(plain, maxBytes);
+      await writeItem(clipboard, "writeHtml", { "text/html": clean, "text/plain": plain });
       return clean;
     },
+    /*}else{*//*}html*//*link{*/
+    async writeUrl(url, title, context) {
+      const clipboard = admit("writeUrl", context, "clipboard.write", false);
+      const html = linkHtml(String(url), title, maxBytes);
+      const parts = { "text/plain": String(url) };
+      if (html) parts["text/html"] = html;
+      await writeItem(clipboard, "writeUrl", parts);
+    },
+    /*}else{*//*}link*/
 
     async writePng(png, context) {
       const clipboard = admit("writePng", context, "clipboard.write", false);
@@ -469,8 +494,9 @@ export function implementation(context, host = globalThis) {
   return {
     readText: () => answer(() => session.readText(callContext())),
     writeText: (args) => answer(() => session.writeText(args?.text, callContext())),
-    writeHtml: (args) => answer(() => session.writeHtml(args?.html, callContext())),
-    writePng: (args) => answer(() => session.writePng(args?.png, callContext())),
+    /*html{*/writeHtml: (args) => answer(() => session.writeHtml(args?.html, callContext(), args?.text)),
+    /*}else{*//*}html*//*link{*/writeUrl: (args) => answer(() => session.writeUrl(args?.url, args?.title, callContext())),
+    /*}else{*//*}link*/    writePng: (args) => answer(() => session.writePng(args?.png, callContext())),
     destroy: () => session.destroy(),
   };
 }

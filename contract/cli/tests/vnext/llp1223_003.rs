@@ -334,6 +334,34 @@ fn llp1223_multifile_check_and_machine_fixes() {
         }
     }
 
+    // Case 3b: a dropped file is a record, and its path is read where a string belongs.
+    let app4_path = dir.join("app4.contract");
+    let paths = [
+        ("paths = e.files", "paths = e.files.map(f => f.path)"),
+        (
+            "paths = paths.concat(e.files)",
+            "paths = paths.concat(e.files.map(f => f.path))",
+        ),
+        (
+            "share(files=e.files)",
+            "share(files=e.files.map(f => f.path))",
+        ),
+        (
+            "match e.files.at(0)\n      case some(f)\n        path = f\n      case none\n        path = \"\"",
+            "match e.files.at(0)\n      case some(f)\n        path = f.path\n      case none\n        path = \"\"",
+        ),
+    ];
+    for (written, repaired) in paths {
+        let source = |body: &str| {
+            format!("component App:\n  state path = \"\"\n  state paths: string[] = []\n  action got(e: DragEvent):\n    {body}\n  view:\n    column(drop=got, dropAccept=\"x-exact/file\"):\n      text(path + paths.length.toString())\n")
+        };
+        std::fs::write(&app4_path, source(written)).unwrap();
+        let (fixed4, _) = contract::check_and_fix_path(&app4_path).unwrap();
+        let after = std::fs::read_to_string(&app4_path).unwrap();
+        assert!(fixed4.ok, "{after}\n{:?}", fixed4.diagnostics);
+        assert_eq!(after, source(repaired));
+    }
+
     let app3b_path = dir.join("app3b.contract");
     std::fs::write(
         &app3b_path,

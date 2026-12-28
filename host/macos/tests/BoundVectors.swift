@@ -49,9 +49,9 @@ func nearRect(_ a: CGRect, _ b: CGRect) -> Bool {
   near(a.minX, b.minX) && near(a.minY, b.minY) && near(a.width, b.width) && near(a.height, b.height)
 }
 
-let store = MacVectorStore(data: catalogueData)
+func macVectorData() -> Data { catalogueData }
 let host = SessionView(frame: .zero)
-host.vectorStoreStorage = store
+let store = macVectorStore(host)
 
 func makeSnapshot(
   dWire: String, strokeWidth: Float, strokeOpacity: Float, radius: Float,
@@ -61,16 +61,17 @@ func makeSnapshot(
   snap.rows[1] = ExactSceneVectorPaint(
     node: 1, site: rootSite, current: 1, light: 0x1122_33ff, dark: 0xeeff_ffff,
     fill: 0, fill_light: 0, fill_dark: 0, stroke: 0, stroke_light: 0, stroke_dark: 0,
-    radius: 0, stroke_width: 0, stroke_opacity: 0, path_offset: 0, path_count: 0)
+    radius: 0, stroke_width: 0, stroke_opacity: 0, dash_offset: 0, path_offset: 0, path_count: 0)
   snap.rows[2] = ExactSceneVectorPaint(
     node: 2, site: pathSite, current: 0, light: 0, dark: 0,
     fill: 1, fill_light: 0, fill_dark: 0, stroke: 0, stroke_light: 0, stroke_dark: 0,
-    radius: 0, stroke_width: strokeWidth, stroke_opacity: strokeOpacity, path_offset: 0,
-    path_count: 0)
+    radius: 0, stroke_width: strokeWidth, stroke_opacity: strokeOpacity, dash_offset: 0,
+    path_offset: 0, path_count: 0)
   snap.rows[3] = ExactSceneVectorPaint(
     node: 3, site: circleSite, current: 0, light: 0, dark: 0,
     fill: 1, fill_light: fillLight, fill_dark: fillDark, stroke: 0, stroke_light: 0, stroke_dark: 0,
-    radius: radius, stroke_width: 0, stroke_opacity: 0, path_offset: 0, path_count: 0)
+    radius: radius, stroke_width: 0, stroke_opacity: 0, dash_offset: 0, path_offset: 0,
+    path_count: 0)
   snap.sideText[2] = Data(dWire.utf8) as NSData
   return snap
 }

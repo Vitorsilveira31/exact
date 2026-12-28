@@ -1,10 +1,13 @@
 //! Commands that an action sends to a mounted GTK child (LLP 1231.000 D29).
 use super::*;
+use exact_engine_api::{CallFailure, CallFailureKind};
 
 pub(super) struct Method {
     pub tag: String,
     pub name: String,
     pub fields: Vec<String>,
+    /// The type of the answer. A command without one ends when it is sent.
+    pub result: Option<Shape>,
 }
 
 impl Method {
@@ -13,6 +16,7 @@ impl Method {
         view: &str,
         name: &str,
         substitution: &str,
+        result: impl FnOnce() -> Result<Shape, String>,
     ) -> Result<Self, String> {
         let tag = exact_module_schema::local::view_tag(&schema.package_id, view);
         let metadata: Json = serde_json::from_str(substitution).map_err(|e| e.to_string())?;
@@ -38,6 +42,7 @@ impl Method {
             tag,
             name: name.into(),
             fields,
+            result: method.answers().then(result).transpose()?,
         })
     }
 }
@@ -79,10 +84,49 @@ pub struct ViewCommand {
     pub(super) address: std::sync::Weak<Address>,
     pub(crate) name: String,
     pub(crate) fields: Fields,
+    pub(super) result: Option<Shape>,
+    pub(super) answer: Option<Answer>,
+}
+
+/// No single visible view has the ID, or the view left before its command arrived.
+pub(super) fn target_gone() -> CallFailure {
+    CallFailure::with_source_code(
+        CallFailureKind::Unavailable,
+        "View command target is gone",
+        Some("targetGone".into()),
+    )
 }
 
 impl ViewCommand {
+    /// Keep the caller's answer until the view gives it. Returns that of a command without one.
+    pub(crate) fn hold(&mut self, answer: Answer) -> Option<Answer> {
+        if self.result.is_none() {
+            return Some(answer);
+        }
+        self.answer = Some(answer);
+        None
+    }
+
+    pub(crate) fn answers(&self) -> bool {
+        self.result.is_some()
+    }
+
+    pub(crate) fn finish(&mut self, result: Result<Json, String>) {
+        if let (Some(answer), Some(shape)) = (self.answer.take(), &self.result) {
+            answer.give(result.and_then(|value| from_json(&value, shape)));
+        }
+    }
+
     pub(crate) fn targets(&self, mounted: &Arc<Address>) -> bool {
         self.owner.upgrade().is_some() && self.address.ptr_eq(&Arc::downgrade(mounted))
+    }
+}
+
+/// A command that no view took still answers its caller.
+impl Drop for ViewCommand {
+    fn drop(&mut self) {
+        if let Some(answer) = self.answer.take() {
+            answer.complete(Err(target_gone()));
+        }
     }
 }

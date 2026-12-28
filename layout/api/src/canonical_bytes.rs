@@ -33,17 +33,29 @@ macro_rules! ids {
     )*};
 }
 ids!(
-    SpaceId,
     FragmentId,
-    ExclusionSpaceId,
     LinesId,
-    BreakTokenId,
-    EstimateRevision,
     Epoch,
     EnvRevision,
     Definite,
     BreakRules
 );
+macro_rules! got {
+    ($($ty:ty),*) => {$(
+        impl Encode for $ty {
+            fn encode(&self,out:&mut Vec<u8>){self.get().encode(out)}
+        }
+    )*};
+}
+got!(ExclusionSpaceId, BreakTokenId, EstimateRevision);
+impl Encode for SpaceId {
+    fn encode(&self, out: &mut Vec<u8>) {
+        self.name()
+            .expect("a canonical space is a name")
+            .0
+            .encode(out)
+    }
+}
 impl<T: Encode> Encode for Option<T> {
     fn encode(&self, out: &mut Vec<u8>) {
         self.is_some().encode(out);

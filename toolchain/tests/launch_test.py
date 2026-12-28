@@ -94,6 +94,44 @@ class Launch(unittest.TestCase):
             assert updated["padding"] == settings["padding"]
             assert updated["toolchainRelease"]["sequence"] == 2
 
+    def fill_manifest(self, s):
+        settings = dict(json.loads(s.app_file.read_bytes()), padding="")
+        write(s.app_file, settings)
+        settings["padding"] = "x" * (16 * 1024 * 1024 - s.app_file.stat().st_size)
+        write(s.app_file, settings)
+        return s.app_file.read_bytes()
+
+    def test_update_keeps_a_launchable_manifest_at_the_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s, _ = self.warm(folder)
+            before = self.fill_manifest(s)
+            warm_launch(s, s.app, s.origin, s.cache)
+            passed(s.publish(SECOND, sha(s.head.read_bytes())))
+            refused_naming(s.bootstrap("update"), "toolchain.app-invalid", "after updating the pin")
+            assert s.app_file.read_bytes() == before
+            warm_launch(s, s.app, s.origin, s.cache)
+
+    def test_an_oversized_receipt_leaves_trust_unchanged(self):
+        with tempfile.TemporaryDirectory() as folder:
+            s, _ = fresh(folder)
+            root = Path(folder).resolve()
+            keys = [root / name for name in ("root.der", "targets.der", "timestamp.der")]
+            for key in keys:
+                passed(command("bun", "-e", FIXTURE_CRYPTO, "generate", key))
+            roots = root / "roots"
+            passed(command(BINS / "exact-toolchain-publish", "--trust-init", roots,
+                           "exact.toolchain", "stable", *keys, env=s.env))
+            anchor = roots / "root.1.txt"
+            passed(command(*s.publisher(FIRST, "absent"), "--trust-bridge", anchor, *keys[1:], env=s.env))
+            passed(command(BINS / "exact-bootstrap", "trust-root", s.app, anchor, env=s.env))
+            state = s.app / ".exact/trust-state.json"
+            trusted = state.read_bytes()
+            before = self.fill_manifest(s)
+            for flags in ((), ("--check",)):
+                refused_naming(s.bootstrap("update", *flags), "toolchain.app-invalid", "after updating the pin")
+                assert s.app_file.read_bytes() == before
+                assert state.read_bytes() == trusted
+
     def test_warm_launch_with_a_record_needs_no_origin(self):
         with tempfile.TemporaryDirectory() as folder:
             s, root = self.warm(folder)

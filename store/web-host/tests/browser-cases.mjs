@@ -3,6 +3,8 @@ import {ownCases} from './own-cases.mjs';
 import {readAndLeft, refusedOpens} from './open-cases.mjs';
 import {queueCases} from './queue-cases.mjs';
 import {freshCases} from './fresh-cases.mjs';
+import {readAlone} from './platform-readings.mjs';
+export {takeBacks} from './platform-readings.mjs';
 
 const same = (actual, wanted, reason) => {
   const json = value => JSON.stringify(value, (_, item) => {
@@ -225,9 +227,17 @@ async function named(store, name, expected, storage) {
   return {accepted, refused};
 }
 
+// An open asks for files ahead, which the worker hands out behind its replies.
+async function requested(name, store, wanted) {
+  for (let calls = 0; calls < 100 && await store.call('maintain'); calls++);
+  const held = await listing(name), missing = wanted.filter(number => !held.includes(number));
+  if (missing.length) throw Error(`requested files were never made: ${missing}`);
+}
+
 async function refusalImages(name, store) {
   await open(store, name);
   await commit(store, [row(1)]);
+  await requested(name, store, [3, 4]);
   const before = await image(name);
   const refusal = await store.send('commit', {strict: true, bytes: batch([row(2), [[], null]])});
   same(refusal.refusal, {kind: 'KeyOutOfBounds', bytes: 0}, 'invalid commit refusal fields');
@@ -237,6 +247,11 @@ async function refusalImages(name, store) {
   same((await store.send('open', {name, epoch: 0n})).refusal,
     {kind: 'Superseded', duringRepair: false, requested: 0n, recorded: 1n}, 'lower epoch refusal');
   same(await listing(name), [...before.map(([number]) => number), 40], 'lower epoch removed debris');
+}
+
+async function seededImages(name, seed) {
+  const store = worker(seed);
+  try { await refusalImages(name, store); } finally { store.stop(); }
 }
 
 async function reopen(name, seed, kill) {
@@ -983,6 +998,9 @@ export async function browserCases(expected) {
   faults.push(await seeded(() => eof('eof-seed', 'eof'), 'read past end was accepted'));
   faults.push(await seeded(() => inventory('inventory-seed', 'inventory'), 'inventory omitted a numbered file'));
   faults.push(await seeded(() => cycle('needed-seed', 'needed'), 'needed file was never opened'));
+  // A refusal is judged only once the files ahead are there, however late they are made.
+  await seededImages('refusal-files-late', 'needed-late');
+  faults.push(await seeded(() => seededImages('refusal-files-seed', 'needed'), 'requested files were never made: 3,4'));
   faults.push(await seeded(() => cycle('finished-seed', 'finished'), 'finished file was never removed'));
   faults.push(await seeded(() => writer('second-seed', 'second'), 'second worker obtained a writer'));
   faults.push(await seeded(() => superseded('unfenced-seed', 'unfenced', true), 'a superseded writer was acknowledged'));
@@ -1277,44 +1295,6 @@ export async function poolCosts() {
   } finally { store.stop(); }
 }
 
-// What taking a pool file back costs by its length: the truncate to nothing and the flush
-// after it, the least and the median of three, in milliseconds.
-export async function takeBacks() {
-  const body = async ({data: bytes}) => {
-    const root = await navigator.storage.getDirectory(), times = [];
-    const file = await (await root.getFileHandle('take-back', {create: true})).createSyncAccessHandle();
-    try {
-      const piece = new Uint8Array(1 << 20).fill(165);
-      for (let run = 0; run < 3; run++) {
-        for (let at = 0; at < bytes; at += piece.length) file.write(piece, {at});
-        file.flush();
-        const start = performance.now();
-        file.truncate(0);
-        const truncated = performance.now();
-        file.flush();
-        times.push([performance.now() - start, truncated - start]);
-      }
-      times.sort((a, b) => a[0] - b[0]);
-      postMessage({bytes, least: times[0][0], median: times[1][0], medianTruncate: times[1][1]});
-    } catch (error) { postMessage({bytes, error: String(error)}); } finally {
-      file.close();
-      await root.removeEntry('take-back');
-    }
-  };
-  const url = URL.createObjectURL(new Blob([`onmessage = ${body}`], {type: 'text/javascript'}));
-  const rows = [];
-  for (const mib of [1, 16, 200]) {
-    const measuring = new Worker(url);
-    rows.push(await new Promise((resolve, reject) => {
-      measuring.onmessage = ({data}) => resolve(data);
-      measuring.onerror = reject;
-      measuring.postMessage(mib << 20);
-    }));
-    measuring.terminate();
-  }
-  return rows;
-}
-
 export async function workLaw() {
   const rows = [];
   for (const size of [1000, 8000]) {
@@ -1408,39 +1388,6 @@ export async function fill(rows, caller) {
     const at = p => waits[Math.ceil(waits.length * p) - 1];
     return {rows, busy, ms, settledMs: total, settle: settled.steps - 1, disk: Number(disk), wait: {p50: at(.5), p95: at(.95), max: at(1)}};
   } finally { store.stop(); }
-}
-
-// A reading, not a check: the platform's read alone, 4 MiB taken a unit a call and a span
-// a call through a synchronous handle, eight passes a timing.
-async function readAlone(bytes = 4 << 20) {
-  const code = `onmessage = async ({data: bytes}) => {
-    const root = await navigator.storage.getDirectory();
-    const file = await (await root.getFileHandle('open-rate-read', {create: true})).createSyncAccessHandle();
-    file.truncate(0);
-    file.write(new Uint8Array(bytes).fill(7), {at: 0});
-    file.flush();
-    const time = size => {
-      const buffer = new Uint8Array(size), times = [];
-      for (let run = 0; run < 5; run++) {
-        const start = performance.now();
-        for (let pass = 0; pass < 8; pass++) for (let at = 0; at < bytes; at += size) file.read(buffer, {at});
-        times.push((performance.now() - start) / 8);
-      }
-      return times.sort((a, b) => a - b)[2];
-    };
-    const result = {unitMs: time(4096), spanMs: time(262144)};
-    file.close();
-    await root.removeEntry('open-rate-read');
-    postMessage(result);
-  };`;
-  const port = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
-  try {
-    return await new Promise((resolve, reject) => {
-      port.onmessage = ({data}) => resolve(data);
-      port.onerror = event => reject(Error(event.message));
-      port.postMessage(bytes);
-    });
-  } finally { port.terminate(); }
 }
 
 // A reading, not a check: what an open costs over the largest live log of each shape of

@@ -13,8 +13,6 @@ use exact_core_plan::StyleColumn;
 #[cfg(exact_dynamic_colours)]
 use exact_engine_api::SafeAreaInsets;
 use exact_engine_api::{Engine, Measurement, Metrics, StyledPlatform, Viewport};
-#[cfg(exact_dynamic_colours)]
-use exact_scene::Kind;
 use exact_scene::{ImageSource, Snapshot};
 use std::path::Path;
 
@@ -53,7 +51,8 @@ fn plant_life_symbols_and_forma_icons_encode_to_tinted_android_vectors() {
     scene.apply(&delta);
     let mut tints = Vec::new();
     for (id, image) in &scene.nodes {
-        if image.kind != Kind::Image as u8 {
+        // `KIND_IMAGE` in Scene.kt. The delta has its own numbers, not those of the scene.
+        if image.kind != 6 {
             continue;
         }
         let url = &image.image_url;
@@ -219,6 +218,164 @@ fn history_draws_from_a_literal_and_a_bound_source() {
 }
 
 #[test]
+fn common_roles_draw_material_symbols_on_android_only() {
+    use exact_android::symbols::encode_symbol;
+    use exact_schema::{symbol, symbol_path, symbol_path_in, SymbolSet};
+
+    // The subpaths are a shape's separate parts and its holes.
+    for (role, alias, subpaths) in [
+        ("add", "plus", 1),
+        ("camera", "photo-camera", 4),
+        ("chooser", "unfold-more", 2),
+        ("close", "xmark", 1),
+        ("filter", "filter-list", 3),
+        ("forward-chevron", "chevron-right", 1),
+        ("heart", "favorite-border", 2),
+        ("info", "info.circle", 4),
+        ("info-fill", "info.circle.fill", 3),
+        ("minus", "remove", 1),
+        ("person", "person.crop.circle", 5),
+        ("person-fill", "person.crop.circle.fill", 3),
+        ("play", "play", 2),
+        ("play-fill", "play-arrow", 1),
+        ("search", "magnifyingglass", 2),
+        ("settings", "gear", 3),
+        ("share", "square.and.arrow.up", 4),
+    ] {
+        let vector = encode_symbol(role).unwrap();
+        let path = vector
+            .strip_prefix("exact-vec:0,0,24,24,3:")
+            .unwrap_or_else(|| panic!("{role} is not a filled 24-unit shape: {vector}"));
+        assert_eq!(path.matches("Z;").count(), subpaths, "{role}: {path}");
+        for number in path.split([';', ',', 'M', 'L', 'C', 'Z']) {
+            let inside = number.is_empty() || (0.0..=24.0).contains(&number.parse().unwrap());
+            assert!(inside, "{role} leaves its box at {number}");
+        }
+
+        let apple = format!("sf/{}", symbol(role).unwrap().0);
+        for name in [alias, &apple] {
+            assert_eq!(encode_symbol(name).as_ref(), Some(&vector), "{name}");
+        }
+        let neutral = symbol_path(role).unwrap();
+        assert_eq!(symbol_path_in(role, SymbolSet::Fluent), Some(neutral));
+        assert_ne!(symbol_path_in(role, SymbolSet::Material), Some(neutral));
+    }
+    assert_eq!(
+        encode_symbol("minus").as_deref(),
+        Some("exact-vec:0,0,24,24,3:M5,13;L5,11;L19,11;L19,13;L5,13;Z;")
+    );
+}
+
+/// The pixels whose middle an even-odd fill of `role` covers, as rows of `#` and `.`.
+fn silhouette(role: &str, pixels: usize) -> Vec<String> {
+    let vector = exact_android::symbols::encode_symbol(role).unwrap();
+    let path = vector.strip_prefix("exact-vec:0,0,24,24,3:").unwrap();
+    let mut edges = Vec::new();
+    let (mut start, mut at) = ([0f32; 2], [0f32; 2]);
+    for part in path.split(';').filter(|part| !part.is_empty()) {
+        let n: Vec<f32> = part[1..]
+            .split(',')
+            .filter_map(|n| n.parse().ok())
+            .collect();
+        match &part[..1] {
+            "M" => (start, at) = ([n[0], n[1]], [n[0], n[1]]),
+            "C" => {
+                let from = at;
+                for step in 1..=16 {
+                    let t = step as f32 / 16.;
+                    let u = 1. - t;
+                    let to = [0, 1].map(|i| {
+                        u * u * u * from[i]
+                            + 3. * u * t * (u * n[i] + t * n[i + 2])
+                            + t * t * t * n[i + 4]
+                    });
+                    edges.push((at, to));
+                    at = to;
+                }
+            }
+            _ => {
+                let to = if n.is_empty() { start } else { [n[0], n[1]] };
+                edges.push((at, to));
+                at = to;
+            }
+        }
+    }
+    let middle = |i: usize| (i as f32 + 0.5) * 24. / pixels as f32;
+    let covered = |x: f32, y: f32| {
+        let crossings = edges.iter().filter(|(a, b)| {
+            (a[1] > y) != (b[1] > y) && x < a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0])
+        });
+        crossings.count() % 2 == 1
+    };
+    let row = |y| {
+        (0..pixels)
+            .map(|x| if covered(middle(x), y) { '#' } else { '.' })
+            .collect()
+    };
+    (0..pixels).map(|y| row(middle(y))).collect()
+}
+
+#[test]
+fn outlined_roles_have_materials_silhouettes() {
+    let roles = ["info", "person", "play", "heart"];
+    for (pixels, expected) in [(12, SMALL), (24, LARGE)] {
+        let shapes = roles.map(|role| silhouette(role, pixels));
+        let rows: Vec<String> = (0..pixels)
+            .map(|y| shapes.each_ref().map(|shape| shape[y].as_str()).join(" "))
+            .collect();
+        assert_eq!(rows, expected, "{pixels} px:\n{}", rows.join("\n"));
+    }
+    // The heart keeps the filled shape that the other hosts draw.
+    assert_eq!(
+        exact_schema::symbol_path_in("heart-fill", exact_schema::SymbolSet::Material),
+        exact_schema::symbol_path("heart-fill")
+    );
+}
+
+#[rustfmt::skip]
+const SMALL: &[&str] = &[
+    "............ ............ ............ ............",
+    "....####.... ....####.... ............ ...##..##...",
+    "..##....##.. ..##....##.. ............ .##..##..##.",
+    "..#......#.. ..#..##..#.. ....##...... .#........#.",
+    ".#........#. .#..#..#..#. ....###..... .#........#.",
+    ".#...#....#. .#..####..#. ....#..##... .#........#.",
+    ".#...#....#. .#........#. ....#..##... ..#......#..",
+    ".#...#....#. .#........#. ....###..... ...#....#...",
+    "..#......#.. ..########.. ....##...... ....#..#....",
+    "..##....##.. ..##....##.. ............ .....##.....",
+    "....####.... ....####.... ............ ............",
+    "............ ............ ............ ............",
+];
+#[rustfmt::skip]
+const LARGE: &[&str] = &[
+    "........................ ........................ ........................ ........................",
+    "........................ ........................ ........................ ........................",
+    ".........######......... .........######......... ........................ ........................",
+    ".......##########....... .......##########....... ........................ ....#######..#######....",
+    ".....####......####..... .....####......####..... ........................ ...##################...",
+    "....###..........###.... ....###..........###.... ........#............... ...##.....####.....##...",
+    "....##............##.... ....##....####....##.... ........##.............. ..##.......##.......##..",
+    "...##......##......##... ...##....######....##... ........####............ ..##................##..",
+    "...##......##......##... ...##....##..##....##... ........#####........... ..##................##..",
+    "..##................##.. ..##....##...##.....##.. ........##.####......... ..##................##..",
+    "..##................##.. ..##.....##..##.....##.. ........##...####....... ..###..............###..",
+    "..##.......##.......##.. ..##.....######.....##.. ........##....####...... ...##..............##...",
+    "..##.......##.......##.. ..##......####......##.. ........##....####...... ....##............##....",
+    "..##.......##.......##.. ..##................##.. ........##...####....... ....###..........###....",
+    "..##.......##.......##.. ..##................##.. ........##.####......... .....###........###.....",
+    "...##......##......##... ...##....######....##... ........#####........... ......###......###......",
+    "...##......##......##... ...##..##########..##... ........####............ .......###....###.......",
+    "....##............##.... ....#####......#####.... ........##.............. ........###..###........",
+    "....###..........###.... ....###..........###.... ........#............... .........######.........",
+    ".....####......####..... .....####......####..... ........................ ..........####..........",
+    ".......##########....... .......##########....... ........................ ...........##...........",
+    ".........######......... .........######......... ........................ ........................",
+    "........................ ........................ ........................ ........................",
+    "........................ ........................ ........................ ........................",
+];
+
+#[test]
 fn a_small_view_box_still_draws_a_triangle() {
     let file =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fine-symbol/app.contract");
@@ -229,4 +386,30 @@ fn a_small_view_box_still_draws_a_triangle() {
         payload,
         "exact-vec:0,0,0.0004,0.0004,1:M0.0002,0;L0.0004,0.0004;L0,0.0004;Z;"
     );
+}
+
+#[cfg(exact_dynamic_colours)]
+#[test]
+fn every_role_draws_at_its_font_size() {
+    // The row stretches its items, which a symbol does not follow.
+    let mut source = String::from("component App:\n  view:\n    row height=60:\n");
+    for role in exact_schema::SYMBOL_ROLES {
+        source += &format!("      image \"symbol:{role}\" font-size=20 testId=\"{role}\"\n");
+    }
+    let bytes = contract::compile(&source).unwrap().encode();
+    let viewport = Viewport {
+        width: 9000.0,
+        height: 844.0,
+        font: 16.0,
+    };
+    let insets = SafeAreaInsets::default();
+    let mut session = Session::boot(&bytes, 1, viewport, insets, FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    for role in exact_schema::SYMBOL_ROLES {
+        let image = scene.nodes.values().find(|n| n.test_id == *role).unwrap();
+        assert_eq!(image.frame[2..], [20.0, 20.0], "{role}");
+        let vector = image.image_url.strip_prefix("exact-vec:").expect(role);
+        assert!(vector.contains(['L', 'C']), "{role}: {vector}");
+    }
 }

@@ -31,12 +31,15 @@ impl Size {
     }
 
     fn resolve(self, host: BodyFont) -> Result<BodyFont, CoreFault> {
-        match self {
-            Self::Host => Ok(host),
-            Self::Fixed(size) => Ok(size),
+        let size = match self {
+            Self::Host => return Ok(host),
+            Self::Fixed(size) => size,
             Self::Share(ratio) => BodyFont::at((f64::from(host.points()) * ratio) as f32)?
-                .ok_or(CoreFault::InvalidPlan),
-        }
+                .ok_or(CoreFault::InvalidPlan)?,
+        };
+        #[cfg(exact_host_appkit)]
+        let size = size.from_app();
+        Ok(size)
     }
 }
 

@@ -183,8 +183,15 @@ fn date_picker_in_a_scroll_without_handlers_needs_shown_input() {
 }
 
 #[test]
-fn only_bounded_splits_link_the_ipad_divider() {
-    for (limits, resize) in [("", false), (" minPane=390 maxPane=610", true)] {
+fn a_split_links_its_divider_and_its_pane_choice_only_when_used() {
+    let bounds = " minPane=390 maxPane=610";
+    let plain = "chosen = true";
+    for (limits, command, resize, choice) in [
+        ("", plain, false, false),
+        (bounds, plain, true, false),
+        ("", r#"hidePane("library")"#, false, true),
+        (bounds, r#"showPane("library")"#, true, true),
+    ] {
         let source = format!(
             r#"routes nav:
   library "/" split Library width=440{limits} empty=Empty:
@@ -194,9 +201,13 @@ component App:
     main navigationKey=`${{top(nav).id}}`:
       outlet
 component Library:
+  state chosen = false
+  action choose:
+    {command}
   view:
     link href="/article":
       text "Article"
+    button "Choose" press=choose
 component Empty:
   view:
     text "Choose an article"
@@ -208,14 +219,19 @@ component Article:
         let plan = contract::compile(&source).unwrap();
         let mut hooks = crate::build::swift_hooks::SwiftHooks {
             owner: crate::build::swift_hooks::owner_policy(&plan),
+            pane_choice: exact_apple_stamp::classify::unlinked_pane_choice(&plan).is_some(),
             ..Default::default()
         };
         hooks.configure_window_hosts(&plan, true, false, false, false, false);
         let mut sources = Vec::new();
         hooks.attach_window_sources(&mut sources);
         hooks.select_editors(false, false, &mut sources);
-        for file in ["Inspector.swift", "SplitResize.swift"] {
-            assert_eq!(sources.iter().any(|p| p.ends_with(file)), resize, "{file}");
+        for (file, linked) in [
+            ("Inspector.swift", resize || choice),
+            ("SplitResize.swift", resize),
+            ("PaneChoice.swift", choice),
+        ] {
+            assert_eq!(sources.iter().any(|p| p.ends_with(file)), linked, "{file}");
         }
     }
 }

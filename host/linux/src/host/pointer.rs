@@ -4,6 +4,7 @@
 
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
+use crate::paint::Target;
 use exact_engine_api::{Engine, Event, MouseRelease, Verdict};
 use exact_scene::flag;
 use std::time::{Duration, Instant};
@@ -13,6 +14,8 @@ pub(crate) struct Clicks {
     target: Option<(u32, u32)>,
     down: Option<(Instant, f32, f32)>,
     pub(crate) count: u32,
+    /// Whether the press came from a finger.
+    pub(crate) touch: bool,
 }
 
 impl Clicks {
@@ -31,23 +34,32 @@ impl Clicks {
         self.target = target;
         self.down = Some((at, x, y));
     }
+
+    /// The kind of the pointer in the bits of `MouseRelease::modifiers`.
+    pub(crate) fn pointer(&self) -> u8 {
+        u8::from(self.touch) << 4
+    }
 }
 
 impl Held {
+    /// Shift, Control, Alt and Meta in bits 0 through 3.
+    pub(crate) fn bits(self) -> u8 {
+        self.shift as u8
+            | (self.control as u8) << 1
+            | (self.alt as u8) << 2
+            | (self.meta as u8) << 3
+    }
+
     pub(crate) fn release(
         self,
         client: [f32; 2],
         border: Option<[f32; 2]>,
         detail: u32,
     ) -> MouseRelease {
-        let modifiers = self.shift as u8
-            | (self.control as u8) << 1
-            | (self.alt as u8) << 2
-            | (self.meta as u8) << 3;
         MouseRelease {
             client,
             border,
-            modifiers,
+            modifiers: self.bits(),
             detail,
         }
     }
@@ -96,21 +108,25 @@ impl<
                     .any(|c| c.node == id && !c.rect.intersect(c.clip).is_empty())
             }),
         };
+        let target = target.filter(|&n| !self.inert(n));
+        #[cfg(not(feature = "shortcut-menu"))]
+        let target = target.filter(|&n| self.enabled(n));
         #[cfg(feature = "shortcut-menu")]
-        let opener = {
+        let (target, opener) = {
             self.shortcut = None;
             self.prevented = false;
-            target.and_then(|n| self.shortcut_owner(n))
+            let near = |n| self.companion.context_owners(&self.snapshot, n);
+            let (action, menu) = target.map_or((None, None), near);
+            let owner = menu.and_then(|n| self.shortcut_owner(n));
+            (action, owner.zip(target))
         };
-        if let Some(node) = target.filter(|&n| self.enabled(n) && !self.inert(n)) {
+        if let Some(node) = target {
             self.engine.terminal_context_menu(node)?;
             self.settle()?;
-            #[cfg(feature = "shortcut-menu")]
-            if !self.prevented {
-                self.shortcut = opener
-                    .and_then(|owner| self.read_shortcut(owner))
-                    .map(std::sync::Arc::new);
-            }
+        }
+        #[cfg(feature = "shortcut-menu")]
+        if let Some((owner, asked)) = opener.filter(|_| !self.prevented) {
+            self.shortcut = self.read_shortcut(owner, asked).map(std::sync::Arc::new);
         }
         Ok(())
     }
@@ -142,15 +158,18 @@ impl<
             return Ok(());
         }
         if meta.is_some_and(|m| m.popover.is_some()) {
-            let Some(binding) = self.menu_binding(node) else {
+            let Some(mut binding) = self.menu_binding(node) else {
                 return Ok(());
             };
             if meta.is_some_and(|m| m.has_press) {
                 self.prevented = false;
                 self.post_press(event)?;
-                if self.prevented || self.menu_binding(node).as_ref() != Some(&binding) {
+                // The action can rename the button. It can also replace the button or the menu.
+                let next = self.menu_binding(node).filter(|n| n.same_menu(&binding));
+                let Some(next) = next.filter(|_| !self.prevented) else {
                     return Ok(());
-                }
+                };
+                binding = next;
             }
             self.menus.activate(binding);
             self.project_panes();
@@ -185,8 +204,17 @@ impl<
             self.post_press(event)?;
         }
         if let Some((action, id)) = command.filter(|_| !self.prevented && self.enabled(node)) {
+            // A dialog that is inert itself stays closed. An inert page does not stop it.
+            let opens = self.companion.nodes.iter().any(|(&node, m)| {
+                m.id.as_ref() == Some(&id)
+                    && m.semantic_tag.as_deref() == Some("dialog")
+                    && self
+                        .snapshot
+                        .item(node)
+                        .is_some_and(|d| d.node.flags & flag::AUTHOREDINERT == 0)
+            });
             match action.as_str() {
-                "show-modal" if self.find(&id).is_some() => {
+                "show-modal" if opens => {
                     self.engine.show_terminal_modal(&id);
                     self.settle()?;
                 }
@@ -217,6 +245,7 @@ impl<
                 .pressed
                 .and_then(|id| Some((id, self.snapshot.item(id)?.node.generation)));
             clicks.begin(target, x, y, at);
+            clicks.touch = false;
         }
         self.aim(self.pressed);
         #[cfg(feature = "dialogs")]
@@ -246,8 +275,13 @@ impl<
         }
         #[cfg(feature = "slider")]
         if self.slider.is_some() {
+            #[cfg(not(feature = "pointer-events"))]
             return self.release_slider(x);
+            #[cfg(feature = "pointer-events")]
+            return self.pointer_lift(x, y, held);
         }
+        #[cfg(feature = "pointer-events")]
+        self.release_hold(x, y, held)?;
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
                 self.activate(node, x, y, held)
@@ -322,7 +356,10 @@ impl<
     pub fn touch_down(&mut self, id: i32, x: f32, y: f32) {
         let target = self.hit(x, y);
         if let Some(clicks) = self.clicks.as_deref_mut() {
-            *clicks = Clicks::default();
+            *clicks = Clicks {
+                touch: true,
+                ..Clicks::default()
+            };
         }
         self.contact.get_or_insert(Contact {
             id,
@@ -400,16 +437,37 @@ impl<
         }
         let (x, y) = (x.floor() as i32, y.floor() as i32);
         let frame = self.presented()?;
-        let hit = frame.controls.iter().rfind(|c| c.covers(x, y));
+        let mut controls = frame.controls.iter().enumerate();
+        let hit = controls
+            .rfind(|(at, c)| c.covers(x, y) && frame.shows(Target::Control(*at), x, y))
+            .map(|(at, c)| (at, c.node));
         #[cfg(feature = "toggles")]
-        let hit = hit.or_else(|| {
-            let label = frame.labels.iter().rfind(|c| c.covers(x, y))?;
-            frame
-                .controls
-                .iter()
-                .find(|c| !c.pointer_ignored && self.inside(c.node, label.node))
+        let hit = hit.filter(|&(_, node)| !self.container(node)).or_else(|| {
+            // A box or a text that only takes the focus leaves a press to the label that is
+            // in it or around it.
+            let near = |label: u32| {
+                hit.is_none_or(|(_, node)| {
+                    label == node || self.inside(label, node) || self.inside(node, label)
+                })
+            };
+            let mut labels = frame.labels.iter();
+            let label = labels.rfind(|c| c.covers(x, y) && near(c.node));
+            let labelled = label.and_then(|label| {
+                let mut controls = frame.controls.iter();
+                let at = controls.position(|c| {
+                    !c.pointer_ignored && !self.container(c.node) && self.inside(c.node, label.node)
+                })?;
+                Some((at, label.node))
+            });
+            labelled.or(hit)
         });
-        hit.map(|c| c.node)
+        #[cfg(feature = "pointer-events")]
+        let hit = hit.filter(|&(at, node)| {
+            // An element that takes the pointer and lies over the control.
+            let mut over = frame.pointers.iter().filter(|(_, before)| *before > at);
+            !over.any(|(p, _)| p.covers(x, y) && !self.inside(p.node, node))
+        });
+        hit.map(|(at, _)| frame.controls[at].node)
     }
 
     /// The scrollers at a point that take input, from the back to the front.
@@ -418,8 +476,15 @@ impl<
         x: i32,
         y: i32,
     ) -> impl DoubleEndedIterator<Item = &crate::paint::Scroller> + Clone + '_ {
-        let ports = self.presented.iter().flat_map(|p| &p.scrollers);
-        ports.filter(move |s| s.port.contains(x, y) && !self.inert(s.node))
+        let shown = self.presented.iter();
+        let ports = shown.flat_map(move |p| {
+            let ports = p.scrollers.iter().enumerate();
+            let at = move |(at, s): &(usize, &crate::paint::Scroller)| {
+                s.port.contains(x, y) && p.shows(Target::Scroller(*at), x, y)
+            };
+            ports.filter(at).map(|(_, s)| s)
+        });
+        ports.filter(|s| !self.inert(s.node))
     }
 
     /// The scroll target and whether it is the only port at the point. At an edge only
@@ -445,7 +510,9 @@ impl<
         let before = self.painted_focus();
         self.focus = match target {
             Some(node) if flags(node) & flag::DISABLED != 0 => return,
-            Some(node) if flags(node) & takes != 0 => Some(node),
+            #[cfg(feature = "app-surfaces")]
+            Some(node) if self.kind(node) == Some(exact_scene::Kind::Canvas) => Some(node),
+            Some(node) if flags(node) & takes != 0 || self.text_action(node) => Some(node),
             _ => None,
         };
         self.ring = false;
@@ -465,11 +532,20 @@ impl<
             };
             let border = self
                 .presented()
-                .into_iter()
-                .flat_map(|f| &f.controls)
-                .find(|c| c.node == node)
+                .and_then(|frame| {
+                    let mut parts = frame.controls.iter().filter(|c| c.node == node);
+                    let first = parts.next()?;
+                    let covers =
+                        |c: &crate::paint::Control| c.covers(x.floor() as i32, y.floor() as i32);
+                    if cfg!(feature = "text-links") && !covers(first) {
+                        // A tap can drift just outside the link without becoming a pan.
+                        return parts.find(|c| covers(c)).or(Some(first));
+                    }
+                    Some(first)
+                })
                 .map(|c| [x - c.rect.x as f32, y - c.rect.y as f32]);
-            let release = held.release([x, y], border, clicks.count.max(1));
+            let mut release = held.release([x, y], border, clicks.count.max(1));
+            release.modifiers |= clicks.pointer();
             return self.press_with(node, release.press(node));
         }
         self.settle()

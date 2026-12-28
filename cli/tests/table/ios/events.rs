@@ -1,0 +1,409 @@
+//! Events, moves and pans that only some hosts deliver.
+
+use super::*;
+
+#[test]
+fn compositionend_requires_an_editor_with_a_commit_signal() {
+    let app = include_bytes!("../../../../apple/tool/tests/fields/composition.contract");
+    for host in ["ios", "macos", "android", "linux", "web"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        let admitted = matches!(host, "ios" | "macos" | "web" | "android");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        if !admitted {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("compositionend") && d.message.contains("submit")),
+                "{host} {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn linux_refuses_compositionstart() {
+    let app = include_str!("../../../../apple/tool/tests/fields/composition.contract")
+        .replace("compositionend=", "compositionstart=");
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app.as_bytes()),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        let admitted = matches!(host, "web" | "android" | "ios" | "macos" | "windows");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .any(|d| d.message.contains("`compositionstart`") && d.message.contains("`input`")),
+            !admitted,
+            "{host} {report:?}"
+        );
+    }
+}
+
+#[test]
+fn pointer_events_on_a_range_and_the_box_around_it() {
+    let app = |handles: &str, around: &str| {
+        format!(
+            r#"component App:
+  state page = 2
+  state saved = 2
+  action begin:
+    page = saved
+  action preview(n: number):
+    page = n
+  action commit(n: number):
+    saved = n
+  view:
+    column {around}:
+      input type="range" min=1 max=5 value=page {handles} input=preview change=commit aria-label="Page"
+"#
+        )
+    };
+    let press = "pointerdown=begin pointermove=begin pointerup=begin pointercancel=begin";
+    let check = |host: &str, source: &str| {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", source.as_bytes()),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        (report.exit_code == 0, format!("{:?}", report.findings))
+    };
+    for host in ["web", "linux", "macos", "ios", "android", "windows"] {
+        for source in [app(press, "gap=0"), app("", press)] {
+            let (admitted, text) = check(host, &source);
+            assert!(admitted, "{host} {text}");
+        }
+    }
+}
+
+#[test]
+fn writingsuggestions_on_the_web_apple_hosts_and_windows() {
+    let app = br#"component App:
+  state answer = ""
+  action edit(value: string):
+    answer = value
+  view:
+    column:
+      textarea value=answer input=edit writingsuggestions=false placeholder="Answer" aria-label="Answer"
+"#;
+    for host in ["web", "android", "ios", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        let admitted = matches!(host, "web" | "ios" | "macos" | "windows");
+        assert_eq!(report.exit_code, i32::from(!admitted), "{host} {report:?}");
+        assert_eq!(
+            report
+                .findings
+                .iter()
+                .any(|d| d.message.contains("`writingsuggestions`")
+                    && d.message.contains("`spellcheck`")),
+            !admitted,
+            "{host} {report:?}"
+        );
+    }
+}
+
+#[test]
+fn markdown_commands_need_a_host_with_an_editor() {
+    let source = br#"component App:
+  state body = "top\n\nbottom"
+  action up:
+    format("draft", "moveBlockUp")
+  action down:
+    format("draft", "moveBlockDown")
+  view:
+    column:
+      textarea id="draft" aria-label="Draft" markup="markdown" bind=body
+      button "Up" press=up
+      button "Down" press=down
+"#;
+    let files = [("app.contract", &source[..])];
+    for host in ["ios", "macos", "linux", "android", "windows"] {
+        let (out, _) = run(&format!("exact check {host}"), &files);
+        if host == "windows" {
+            let named = |f: &exact_diag::Diagnostic| f.message.contains("command `format`");
+            assert!(out.findings.iter().any(named), "{:?}", out.findings);
+        } else {
+            assert!(out.findings.is_empty(), "{host} {:?}", out.findings);
+        }
+    }
+    // Android links the editor of a Markdown field only for an app that has one.
+    let plain = String::from_utf8_lossy(source).replace(r#" markup="markdown""#, "");
+    let (out, _) = run("exact check android", &[("app.contract", plain.as_bytes())]);
+    let found = finding(&out, "command.format").expect("a command without its field");
+    assert!(found.message.contains("this app has none"), "{found:?}");
+}
+
+#[test]
+fn grapheme_boundary_needs_an_apple_text_limit() {
+    let check = |host: &str, field: &str| {
+        let source = format!(
+            r#"component App:
+  state draft = ""
+  action edit(value: string):
+    draft = value
+  view:
+    {field} placeholder="Draft" aria-label="Draft" value=draft input=edit -exact-maxlength-boundary="grapheme"
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+        .findings
+    };
+    for host in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let errors = check(host, "textarea maxlength=2");
+        if matches!(host, "ios" | "macos") {
+            assert!(errors.is_empty(), "{host} {errors:?}");
+        } else {
+            assert!(
+                errors
+                    .iter()
+                    .any(|f| f.message.contains("Remove `-exact-maxlength-boundary`")),
+                "{host} {errors:?}"
+            );
+        }
+    }
+    for field in [
+        "input",
+        "input type=\"number\" maxlength=2",
+        "input type=\"email\" multiple=true maxlength=2",
+    ] {
+        let errors = check("ios", field);
+        assert!(
+            errors
+                .iter()
+                .any(|f| f.message.contains("-exact-maxlength-boundary")),
+            "{field} {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn block_handles_need_a_host_that_offers_the_moves() {
+    let source = br#"component App:
+  state body = "top"
+  view:
+    textarea aria-label="Draft" markup="markdown" bind=body -exact-block-handles=true
+"#;
+    for host in ["ios", "macos", "android", "linux"] {
+        let (out, _) = run(
+            &format!("exact check {host}"),
+            &[("app.contract", &source[..])],
+        );
+        let refused = (out.findings.iter()).any(|f| f.message.contains("-exact-block-handles"));
+        assert_eq!(refused, !matches!(host, "ios" | "macos"), "{host}");
+        assert_eq!(
+            refused,
+            !out.findings.is_empty(),
+            "{host} {:?}",
+            out.findings
+        );
+    }
+}
+
+#[test]
+fn a_pan_with_a_condition_on_web_and_apple() {
+    let check = |host: &str, pan: &str| {
+        let source = format!(
+            r#"component App:
+  state drawing = false
+  state x = 0
+  action drag(dx: number, dy: number):
+    x = x + dx
+  action mode:
+    drawing = !drawing
+  view:
+    column pan={pan}:
+      button "Mode" press=mode
+      text x.toString()
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.card","name":"Card"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    let choice = "(drawing ? none : drag)";
+    for host in ["web", "ios", "macos"] {
+        let findings = check(host, choice);
+        assert!(findings.is_empty(), "{host} {findings:?}");
+    }
+    assert!(check("android", "drag").is_empty());
+    let findings = check("android", choice);
+    assert_eq!(findings.len(), 1, "{findings:?}");
+    let message = &findings[0].message;
+    assert!(
+        message.contains(
+            "`android` cannot turn a `pan` off with a condition. Name one action in `pan=`"
+        ),
+        "{message}"
+    );
+    for host in ["linux", "windows"] {
+        let findings = check(host, choice);
+        assert!(!findings.is_empty(), "{host}");
+        assert!(
+            findings.iter().all(|f| !f.message.contains("condition")),
+            "{host} {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn a_pan_that_starts_at_one_side() {
+    let check = |host: &str, start: &str| {
+        let source = format!(
+            r#"component App:
+  state open = false
+  state x = 0
+  action drag(dx: number, dy: number):
+    open = dx > 0
+    x = x + dx
+  view:
+    column pan=drag -exact-pan-start={start}:
+      text x.toString()
+"#
+        );
+        let manifest = br#"{"app":{"id":"dev.exact.drawer","name":"Drawer"}}"#;
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.json", &manifest[..]),
+        ];
+        run(&format!("exact check {host}"), &files).0.findings
+    };
+    let side = r#""inline-start 20px""#;
+    let choice = r#"(open ? "auto" : "right 20.5px")"#;
+    for host in ["web", "ios", "macos", "android"] {
+        for start in [side, choice, r#""auto""#, r#"(open ? "auto" : "auto")"#] {
+            let findings = check(host, start);
+            assert!(findings.is_empty(), "{host} {start} {findings:?}");
+        }
+    }
+    let named = |host: &str| {
+        let findings = check(host, side);
+        findings.iter().any(|f| {
+            f.message
+                .contains("Remove `-exact-pan-start`, or target web")
+        })
+    };
+    assert!(named("linux") && named("windows"));
+    for wrong in [
+        "20",
+        r#""20px""#,
+        r#""start 20px""#,
+        r#""left 0px""#,
+        r#""left 20px 4px""#,
+        r#""left -1px""#,
+        r#"(open ? "auto" : x.toString())"#,
+    ] {
+        let findings = check("web", wrong);
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.message.contains("Set `-exact-pan-start` to `auto`")),
+            "{wrong} {findings:?}"
+        );
+    }
+}
+
+#[test]
+fn keyboard_accessory_needs_an_ios_textarea() {
+    for host in ["ios", "web", "android", "macos", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                (
+                    "app.contract",
+                    br#"component App:
+  state words = ""
+  view:
+    textarea bind=words placeholder="Words" aria-label="Words" -exact-keyboard-accessory="done"
+"#,
+                ),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        assert_eq!(
+            report.exit_code,
+            i32::from(host != "ios"),
+            "{host} {report:?}"
+        );
+        if host != "ios" {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("-exact-keyboard-accessory")
+                        && d.message.contains("Omit")),
+                "{host} {report:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pointer_samples_are_available_on_an_ios_or_web_pad() {
+    let app = include_bytes!("../../../../apple/tool/tests/gestures/strokes/app.contract");
+    for host in ["ios", "web", "macos", "android", "linux", "windows"] {
+        let (report, _) = run(
+            &format!("exact check {host}"),
+            &[
+                ("app.contract", app),
+                (
+                    "app.json",
+                    include_bytes!("../../../../apps/hello/app.json"),
+                ),
+            ],
+        );
+        let supported = matches!(host, "ios" | "web");
+        assert_eq!(report.exit_code, i32::from(!supported), "{host} {report:?}");
+        if !supported {
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|d| d.message.contains("PointerEvent.samples")
+                        && d.message.contains("offsetX")),
+                "{host} {report:?}"
+            );
+        }
+    }
+}

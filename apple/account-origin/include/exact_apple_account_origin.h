@@ -43,6 +43,8 @@ uint64_t exact_account_origin_mount(void *origin);
 void *exact_account_origin_view(void *origin);
 // Why the origin could not begin, lent until the next call; NULL while it began.
 const uint8_t *exact_account_origin_refused(void *origin, size_t *len);
+// The login committed now: 1 signed out, 2 signed in, and 0 while that is not known.
+uint32_t exact_account_origin_login(void *origin);
 // Protected data became available: the origin reads the store again on its own thread and
 // wakes the host, whose next pump reloads the door.
 void exact_account_origin_protected_data(void *origin);
@@ -55,7 +57,7 @@ void exact_account_origin_free(void *origin);
 void exact_account_origin_authorized(void *done, int32_t end, const uint8_t *callback,
                                      size_t len);
 // A request's answer: an HTTP status, its headers and its body, or -1 network, -2 timeout,
-// -3 refused with the carrier's text as the body.
+// -3 refused or -4 decode. A failure carries the carrier's text as the body.
 void exact_account_origin_answered(void *done, int32_t status, const uint8_t *headers,
                                    size_t headers_len, const uint8_t *body, size_t len);
 

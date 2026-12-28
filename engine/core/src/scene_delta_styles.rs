@@ -137,6 +137,22 @@ impl Retained {
         }
         Ok(())
     }
+    /// The pair of `field` before and after a change to nothing else.
+    #[cfg(exact_moved_rows)]
+    pub(super) fn moved(&self, was: &Self, field: u16) -> Option<[[u32; 2]; 2]> {
+        type Pairs = MapPart<[u32; 2], 3>;
+        let (now, before) = (&self.part::<Pairs>()?.0, &was.part::<Pairs>()?.0);
+        let at = now.binary_search_by_key(&field, |row| row.0).ok()?;
+        let mut parts = self.parts().iter().zip(was.parts());
+        let same = now.len() == before.len()
+            && before[at].0 == field
+            && now[..at] == before[..at]
+            && now[at + 1..] == before[at + 1..]
+            && self.own() == was.own()
+            && self.parts().len() == was.parts().len()
+            && parts.all(|(a, b)| Rc::ptr_eq(a, b) || [a.bit(), b.bit()] == [3; 2] || a == b);
+        same.then(|| [before[at].1, now[at].1])
+    }
     pub(super) fn entry<V: EntryValue, const BIT: u8>(&self, field: u16) -> Option<V> {
         let rows = &self.part::<MapPart<V, BIT>>()?.0;
         rows.binary_search_by_key(&field, |p| p.0)

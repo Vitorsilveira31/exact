@@ -39,6 +39,15 @@ abstract class ControlCanvas(context: Context) : ScrollCanvas(context) {
     override fun drawChild(canvas: Canvas, child: View, time: Long) =
         child !is SceneView && super.drawChild(canvas, child, time)
 
+    /**
+     * Draw a platform view, which lies at the canvas's origin, in a recording of its own. A ripple runs on the
+     * render thread, and Android before 12 throws when it starts in a recording that belongs to no view, as a
+     * row's does.
+     */
+    internal fun drawView(canvas: Canvas, view: View) {
+        super.drawChild(canvas, view, drawingTime)
+    }
+
     override fun onDescendantInvalidated(child: View, target: View) {
         if (child is SceneView) child.repaint() else super.onDescendantInvalidated(child, target)
     }
@@ -108,6 +117,10 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
                 // Under a sheet, which has a window of its own, the focus waits for the sheet to close.
                 face.isFocusable = !node.inert || !active
             } else {
+                if (DISCLOSURES && face.isFocused) {
+                    // A summary out of sight has no face.
+                    scene.openerOf(id)?.let { if (faces[it.id]?.requestFocus() != true) canvas.requestFocus() }
+                }
                 faces.remove(id)
                 scene.markEnclosingRowDirty(id)
                 canvas.removeViewInLayout(face)
@@ -125,6 +138,7 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
 
     /** The canvas never draws an empty box, and it draws a link in a paragraph as part of the text. */
     private fun takesKeys(node: SceneNode) = node.isPressable && !node.isDisabled && !node.isPointerNone &&
+        !(KEY_SURFACES && node.takesKeys) &&
         !node.isFieldReadonly && scene.nodes[node.parentId]?.kind != KIND_TEXT &&
         !canvas.primitives.isInvisibleLeaf(node, scene)
 
@@ -145,11 +159,10 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
     /** Draw the focus highlight above the node's content, within its corners. */
     fun draw(canvas: Canvas, node: SceneNode, width: Float, height: Float) {
         val face = faces[node.id]?.takeIf { it.isFocused } ?: return
-        val radii = floatArrayOf(node.radiusTL, node.radiusTR, node.radiusBR, node.radiusBL)
-        val corners = FloatArray(8) { minOf(radii[it / 2] * density, Float.MAX_VALUE) }
+        val corners = node.radii(FloatArray(8), density)
         val save = canvas.save()
         canvas.clipPath(Path().apply { addRoundRect(0f, 0f, width, height, corners, Path.Direction.CW) })
-        face.draw(canvas)
+        this.canvas.drawView(canvas, face)
         canvas.restoreToCount(save)
     }
 
@@ -202,19 +215,17 @@ internal class NativeButtons(private val canvas: ExactCanvasView, private val sc
         }
 
         /**
-         * The scene decides where the view is drawn, so the highlight has the node's own size. Only the
-         * arrow keys go by the view's place.
+         * The view stays at the canvas's origin, because the recording of a row holds it and is drawn again
+         * wherever the row moves. The highlight has the node's own size. Only [getDrawingRect] has the place.
          */
         fun place() {
             val node = scene.nodes.getValue(nodeId)
-            val bounds = (canvas.accessibilityNodeProvider as CanvasAccessibility).absRects.getValue(nodeId).bounds
-            seen.set(0, 0, bounds.width(), bounds.height())
-            val left = bounds.left - screen[0]
-            val top = bounds.top - screen[1]
-            layout(left, top, left + (node.shownWidth * density).roundToInt(), top + (node.shownHeight * density).roundToInt())
+            seen.set((canvas.accessibilityNodeProvider as CanvasAccessibility).absRects.getValue(nodeId).bounds)
+            seen.offset(-screen[0], -screen[1])
+            layout(0, 0, (node.shownWidth * density).roundToInt(), (node.shownHeight * density).roundToInt())
         }
 
-        /** What the screen shows of the node, which can be scaled or cut off there. */
+        /** What the screen shows of the node, which can be scaled or cut off there. The arrow keys go by this. */
         override fun getDrawingRect(rect: Rect) = rect.set(seen)
     }
 }

@@ -6,7 +6,7 @@
 //! every resolved destination is validated through the typed location codec before returning.
 
 use crate::codec::{push_escaped, unescape_cow};
-use crate::model::{identifier, parts, refuse};
+use crate::model::{literal, parts, pattern_key, refuse};
 use crate::{Location, Reason, Refusal, Routes};
 use alloc::{borrow::Cow, collections::BTreeSet, string::String, vec::Vec};
 
@@ -65,10 +65,9 @@ impl<'a> RedirectTable<'a> {
                     if !valid_capture(name) || !captures.insert(name) {
                         return Err(bad(rule.from_pattern));
                     }
-                } else if !identifier(seg) {
-                    return Err(bad(rule.from_pattern));
                 }
             }
+            pattern_key(rule.from_pattern, rule.from_pattern)?;
             if patterns.iter().any(|prev| intersects(prev, &segs)) {
                 return Err(bad(rule.from_pattern));
             }
@@ -77,7 +76,7 @@ impl<'a> RedirectTable<'a> {
                 let hits_pages = routes.static_pages(row.name).is_none_or(|pages| {
                     !pages.is_empty()
                         && row_segs.iter().zip(&segs).all(|(r, f)| {
-                            !r.starts_with(':') || f.starts_with(':') || pages.contains(f)
+                            !r.starts_with(':') || f.starts_with(':') || pages.contains(&literal(f))
                         })
                 });
                 if hits_pages && intersects(&row_segs, &segs) {
@@ -85,9 +84,8 @@ impl<'a> RedirectTable<'a> {
                 }
             }
             let target = routes.row(rule.to_route)?;
-            let target_captures: BTreeSet<&str> = parts(target.pattern)
-                .filter_map(|s| s.strip_prefix(':'))
-                .collect();
+            let target_captures =
+                exact_sort::small_set(parts(target.pattern).filter_map(|s| s.strip_prefix(':')));
             let mut mapped = BTreeSet::new();
             for &(dst, src) in rule.param_map {
                 if !captures.contains(src) || !target_captures.contains(dst) || !mapped.insert(dst)
@@ -150,7 +148,7 @@ impl<'a> RedirectTable<'a> {
                         matched = false;
                         break;
                     }
-                } else if pat != seg.as_ref() {
+                } else if literal(pat) != *seg {
                     matched = false;
                     break;
                 }
@@ -177,7 +175,7 @@ impl<'a> RedirectTable<'a> {
                         .ok_or_else(|| refuse(Reason::Missing, src, "capture source parameter"))?;
                     push_escaped(value, &mut next);
                 } else {
-                    next.push_str(seg);
+                    crate::url::push_literal(seg, &mut next);
                 }
             }
             if next.is_empty() {
@@ -201,5 +199,5 @@ fn intersects(a: &[&str], b: &[&str]) -> bool {
     a.len() == b.len()
         && a.iter()
             .zip(b)
-            .all(|(x, y)| x == y || x.starts_with(':') || y.starts_with(':'))
+            .all(|(x, y)| x.starts_with(':') || y.starts_with(':') || literal(x) == literal(y))
 }

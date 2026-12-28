@@ -793,7 +793,8 @@ final class RowRasterHost {
       }
 
       var ownClipRadius: CGFloat = 0
-      if (mask & Self.paintBit) != 0, let p: ExactScenePaint = snapshot.row(id, .paint) {
+      if (mask & Self.paintBit) != 0, var p: ExactScenePaint = snapshot.row(id, .paint) {
+        resolveSystemBackground(view, &p)
         let uniformRadii =
           p.top_left_x == p.top_left_y && p.top_left_x == p.top_right_x
           && p.top_left_x == p.bottom_right_x && p.top_left_x == p.bottom_left_x
@@ -1155,6 +1156,9 @@ private func rowRasterTextStyle<T>(_: T, _: UInt32) -> RowRasterTextStyle? { Row
 
 @inline(__always)
 private func rowRasterHeadingTableMask<T>(_: T.Type) -> UInt64 { 0 }
+
+@inline(__always)
+private func resolveSystemBackground<T: UIView>(_: T, _: inout ExactScenePaint) {}
 
 @inline(__always)
 private func rowRasterHeadingSpec<T>(_: T, _: UInt32) -> (size: Float, weight: UInt32)? { nil }

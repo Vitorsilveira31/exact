@@ -2,10 +2,9 @@ source answer() -> number:
   url "https://fixture.example/answer"
 component App:
   resource value = answer() as shape number else empty()
-  state count = 0
   action run:
     focus()
-    count = formatDecimal(count, 0).length
+    relaunch()
   view:
     column:
       image "symbol:sf/flag.checkered" alt="Finish"

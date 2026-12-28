@@ -1,0 +1,6 @@
+type CallEvent = { kind: string, id: string, displayName: string, video: bool, token: string }
+
+module:
+  requires app.launch
+  requires device.calls-push
+  stream callEvents: CallEvent lossless(32)

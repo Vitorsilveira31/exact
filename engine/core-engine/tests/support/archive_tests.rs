@@ -105,7 +105,10 @@ fn synchronous_confirmation_repeats_on_a_surviving_key() {
         assert_eq!(press(&mut h, "archive-B"), Accepted);
         let next = close(&mut h, "row-B");
         assert_ne!(next, previous);
-        assert!(matches!(next, Some((1,x)) if x <= 0.));
+        assert!(
+            matches!(next, Some((1,x)) if x <= 0. && x > -1.),
+            "{next:?}"
+        );
         previous = next;
     }
 }

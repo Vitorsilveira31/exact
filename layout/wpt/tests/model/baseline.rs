@@ -6,7 +6,7 @@ use std::{
     rc::Rc,
 };
 
-fn independent_axes(style: &BoxStyle) -> bool {
+pub(super) fn independent_axes(style: &BoxStyle) -> bool {
     style.aspect_ratio.is_none()
         && style.block.is_none()
         && style.float == FloatSide::None

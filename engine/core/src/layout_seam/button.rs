@@ -6,6 +6,7 @@ use core::cell::RefCell;
 
 #[derive(Clone, Copy)]
 pub struct ButtonRequest<'a> {
+    /// Style ordinal and the size word from [`super::measured_button_size`].
     pub configuration: [u32; 2],
     pub title: &'a str,
     pub symbol: [i32; 2],

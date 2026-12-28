@@ -4,13 +4,47 @@ use super::*;
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
 {
-    /// Scroll each scroller above `node` the least that brings `node` into its port.
+    /// Scroll each scroller above `node` the least that brings `node` into its port. Of a
+    /// node longer than the port, the start is shown.
     pub(super) fn reveal(&mut self, node: u32) {
-        let Some((_left, mut top, _width, height)) = self.snapshot.window_frame(node) else {
+        self.reveal_part(node, None);
+    }
+
+    /// A run has no layout box. Put its first painted fragment back in the
+    /// unscrolled coordinates used by window_frame.
+    #[cfg(feature = "text-links")]
+    fn link_frame(&self, node: u32) -> Option<(f32, f32, f32, f32)> {
+        let scene = &self.snapshot;
+        let parent = scene.parent(node)?;
+        if self.kind(parent) != Some(Kind::Text) {
+            return None;
+        }
+        let shown = self.presented()?;
+        let r = shown.controls.iter().find(|c| c.node == node)?.rect;
+        let (mut x, mut y) = (r.x as f32, r.y as f32);
+        for port in &shown.scrollers {
+            if self.inside(node, port.node) {
+                x += port.across.round();
+                y += port.offset.round();
+            }
+        }
+        Some((x, y, r.w as f32, r.h as f32))
+    }
+
+    pub(super) fn reveal_part(&mut self, node: u32, caret: Option<[f32; 3]>) {
+        let frame = || self.snapshot.window_frame(node);
+        #[cfg(feature = "text-links")]
+        let frame = || self.link_frame(node).or_else(frame);
+        let Some((_left, mut top, _width, height)) = frame() else {
             return;
         };
         #[cfg(feature = "pointing")]
-        let mut left = _left;
+        let (mut left, width) = match caret {
+            Some([x, ..]) => (_left + x, 1.),
+            None => (_left, _width),
+        };
+        let [_, dy, height] = caret.unwrap_or([0., 0., height]);
+        top += dy;
         // An open dialog is painted over the page that holds it, which must stay.
         #[cfg(feature = "dialogs")]
         let dialog = crate::paint::open_dialogs(&self.companion).last();
@@ -26,7 +60,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 continue;
             };
             let nearest = |within: f32, length: f32, offset: f32, port: f32| {
-                if within < offset {
+                if within < offset || length > port {
                     within
                 } else if within + length > offset + port {
                     within + length - port
@@ -43,7 +77,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             #[cfg(feature = "pointing")]
             {
                 let across = self.offset_across(scroller);
-                let wanted = nearest(left - (_x + clip.x), _width, across, clip.width);
+                let wanted = nearest(left - (_x + clip.x), width, across, clip.width);
                 self.pan_to(scroller, wanted);
                 left -= self.offset_across(scroller);
             }
@@ -88,7 +122,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     pub(super) fn offset_across(&self, scroller: u32) -> f32 {
         let saved = self.across.get(&scroller).copied().unwrap_or(0.0);
         self.snapshot.item(scroller).map_or(saved, |item| {
-            saved.min(crate::paint::scroll_width(&self.snapshot, &item.node))
+            let most = crate::paint::scroll_width(&self.snapshot, &item.node);
+            crate::paint::from_start(&item.node, saved.min(most), most)
         })
     }
 
@@ -101,7 +136,8 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let most = crate::paint::scroll_width(&self.snapshot, &item.node);
         let next = wanted.clamp(0., most);
         if next != self.offset_across(scroller) {
-            self.across.insert(scroller, next);
+            let saved = crate::paint::from_start(&item.node, next, most);
+            self.across.insert(scroller, saved);
             self.stale = true;
         }
     }
@@ -185,4 +221,28 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             }
         }
     }
+}
+
+/// Keep any motion since the worker's last report. The shifts are cumulative, so
+/// even a skipped frame contributes its correction exactly once.
+#[cfg(any(test, all(target_os = "linux", feature = "desktop")))]
+pub(crate) fn corrected_top(old: Option<f64>, next: Option<f64>, live: f64) -> Option<f64> {
+    let (old, next) = old.zip(next)?;
+    (next != old).then_some(live + (next - old))
+}
+
+#[test]
+fn presenter_applies_each_change_in_list_shift_once() {
+    let mut previous = None;
+    let mut apply = |shift, live| {
+        let old = previous.replace(shift);
+        corrected_top(old, previous, live).unwrap_or(live)
+    };
+    let mut top = apply(10., 100.);
+    assert_eq!(top, 100.);
+    top = apply(26., top + 7.);
+    assert_eq!(top, 123.);
+    top = apply(19., top);
+    assert_eq!(top, 116.);
+    assert_eq!(apply(19., top + 3.), 119.);
 }

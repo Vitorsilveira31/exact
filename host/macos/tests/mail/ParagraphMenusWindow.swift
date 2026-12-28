@@ -33,6 +33,21 @@ extension ExactMacAppDelegate {
     window.becomeKey()
     window.layoutIfNeeded()
     let menus = host.menuHostStorage as! MacMenuHost
+    let selected = NSRange(location: 0, length: 4)
+    for name in ["popover", "action"] {
+      let child = reader(name)
+      child.setSelectedRange(selected)
+      precondition(child.menu(for: click(child, 6)) == nil, "text menu took \(name)")
+      if name == "popover" {
+        until("enclosing popover") { menus.activeContextMenu != nil }
+        let menu = menus.activeContextMenu!
+        precondition(menu.items.map(\.title) == ["Save sentence"])
+        menus.menuDidClose(menu)
+      } else {
+        until("enclosing action") { text("target") == "row" && text("clicks") == "1" }
+      }
+      precondition(child.selectedRange() == selected)
+    }
     let sentence = reader("sentence")
     precondition(window.makeFirstResponder(sentence))
     let book = NSRange(location: 3, length: 1)
@@ -45,7 +60,7 @@ extension ExactMacAppDelegate {
       until("sentence menu") { menus.activeContextMenu != nil }
       let menu = menus.activeContextMenu!
       precondition(menu.items.map(\.title) == ["Save sentence"])
-      precondition(text("target") == "first" && text("clicks") == String(index + 1))
+      precondition(text("target") == "first" && text("clicks") == String(index + 2))
       precondition(sentence.selectedRange() == book)
       if index == 0 {
         menu.performActionForItem(at: 0)
@@ -71,9 +86,9 @@ extension ExactMacAppDelegate {
       }
     }
     defer { center.removeObserver(token) }
-    var clicks = 3
+    var clicks = 4
     for control in [false, true] {
-      for name in ["plain", "system", "blocked", "missing", "nested", "local"] {
+      for name in ["plain", "system", "blocked", "missing", "nested", "local", "outside"] {
         let view = reader(name)
         let selected = NSRange(location: 0, length: 4)
         view.setSelectedRange(selected)
@@ -81,10 +96,10 @@ extension ExactMacAppDelegate {
         window.sendEvent(click(view, 6, control: control))
         if name != "plain" {
           clicks += 1
-          until(name) { text("target") == (name == "nested" ? "ancestor" : name) }
+          until(name) { text("target") == (name == "nested" ? "child" : name) }
         }
-        if name == "nested" || name == "local" {
-          until("ancestor menu") { menus.activeContextMenu != nil }
+        if ["nested", "local", "outside"].contains(name) {
+          until("menu of \(name)") { menus.activeContextMenu != nil }
           let menu = menus.activeContextMenu!
           precondition(menu.items.map(\.title) == ["Save sentence"])
           menus.menuDidClose(menu)

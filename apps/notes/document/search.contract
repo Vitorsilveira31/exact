@@ -201,7 +201,7 @@ component SearchNotes:
           scroll id="reading-page" testId="reading-page" tabindex=0 aria-label=`Reading view of ${current.name}` flex=1 min-height=0 width="100%" box-sizing="border-box" padding=18 background-color="light-dark(#ffffff, #263431)":
             text current.body testId="reading-text" markup="markdown" width="100%" flex-shrink=0 font-size=17 white-space="pre-wrap" color="light-dark(#263e36, #f2f4eb)"
         else:
-          list id="reader" testId="reader" tabindex=0 aria-label=(count > 0 ? `${current.name}, match ${location}` : `Saved text of ${current.name}`) listStyle="none" virtualized=true estimated-item-height=26 flex=1 min-height=0 width="100%" background-color="light-dark(#ffffff, #263431)":
+          list id="reader" testId="reader" tabindex=0 aria-label=(count > 0 ? `${current.name}, match ${location}` : `Saved text of ${current.name}`) listStyle="none" virtualized=true flex=1 min-height=0 width="100%" background-color="light-dark(#ffffff, #263431)":
             for source, n in current.body.split("\n") key=n:
               row width="100%" min-height=26 align-items="start" box-sizing="border-box" padding-left=12 padding-right=12 padding-top=2 gap=12 background-color=(n + 1 == line ? "light-dark(#d8ebe3, #364f48)" : "light-dark(#ffffff, #263431)"):
                 text `${n + 1}` width=42 font-size=14 color="light-dark(#516b60, #cedbd4)"
@@ -223,7 +223,7 @@ component SearchNotes:
           text (scanned ? (batch.end < batch.total ? "No matches in this group. Continue to check more names." : "No matches in this group. Type another phrase to search again.") : batch.namesOnly ? "No names match. Choose Find in text to search inside the notes." : canCreate && batch.notes.length + batch.skipped == 0 ? "Press Ctrl+N to write your first note." : batch.notes.length == 0 ? "No readable notes. Choose UTF-8 .md files up to 16 KiB each." : "No matching notes. Try another phrase.") flex=1 font-size=16 color="light-dark(#38544a, #cfdbd6)"
         elif batch.namesOnly:
           for filter in [term] key=filter:
-            list id="names" virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=38 background-color="light-dark(#ffffff, #263431)":
+            list id="names" virtualized=true flex=1 min-height=0 width="100%" background-color="light-dark(#ffffff, #263431)":
               for hit, i in matches key=i:
                 button appearance="none" text-align="start" press=pick(i) width="100%" height=38 aria-label=`Select ${hit.name}` testId=`row-${i}` padding=0:
                   row width="100%" height=38 align-items="center" gap=13 padding-right=14 box-sizing="border-box" background-color=(i == cursor ? "light-dark(#d8ebe3, #364f48)" : "light-dark(#ffffff, #263431)"):
@@ -231,7 +231,7 @@ component SearchNotes:
                     text hit.name flex=1 min-width=0 testId=`name-${i}` font-size=16 font-weight=600 color="light-dark(#263e36, #f2f4eb)" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
         else:
           for filter in [term] key=filter:
-            list id="results" virtualized=true flex=1 min-height=0 width="100%" estimated-item-height=64 background-color="light-dark(#ffffff, #263431)":
+            list id="results" virtualized=true flex=1 min-height=0 width="100%" background-color="light-dark(#ffffff, #263431)":
               for hit, i in matches key=i:
                 button appearance="none" text-align="start" press=pick(i) width="100%" height=64 aria-label=`Select ${hit.name}, ${i == cursor && count > 0 ? passage : preview(hit, term)}` testId=`row-${i}` padding=0:
                   row width="100%" height=64 align-items="center" gap=13 padding-right=14 box-sizing="border-box" background-color=(i == cursor ? "light-dark(#d8ebe3, #364f48)" : "light-dark(#ffffff, #263431)"):

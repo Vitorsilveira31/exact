@@ -1,158 +1,24 @@
 import Foundation
 import UIKit
 
-func drawsItsOwnText(_ view: UIView) -> Bool { view is UITextField || view is UITextView }
-
-// The snapshot double keeps placeholder strings in Swift, outside the C byte buffer.
-func stringBytes(_ read: (()) -> String) -> String { read(()) }
-func exact_snapshot_side_text(_ snapshot: Snapshot, _ table: UInt32, _ node: UInt64, _: ())
-  -> String
-{
-  precondition(table == SceneTable.fieldhints.rawValue)
-  return snapshot.placeholders[UInt32(node)] ?? ""
-}
-
-extension ExactSceneNode {
-  init(node: UInt32, generation: UInt32, flags: UInt32) {
-    self.init()
-    self.node = node
-    self.generation = generation
-    kind = SceneKind.field.rawValue
-    self.flags = flags
-  }
-}
-
-typealias MarkdownTextAreaBase = GrowingTextArea
-
-final class ShownAuthority {
-  let raw = OpaquePointer(bitPattern: 0x100)!
-}
-struct ShownTarget {
-  var target: ExactSceneTarget
-  let authority = ShownAuthority()
-}
-struct NativeTarget {
-  let target: ExactSceneTarget
-}
-struct FieldCapture {
-  var isSecure = false
-  static func editing(_ field: UITextField, allowed: Bool, marked: Bool) -> Self { Self() }
-  func extending(_ field: UITextField) -> Self { self }
-}
-struct FieldComposition {
-  var candidate: String?
-  var atAssignment: String?
-  var settlementText: String? { atAssignment ?? candidate }
-}
-func fieldComposition(_ text: String, _ capture: FieldCapture) -> FieldComposition {
-  FieldComposition(candidate: text)
-}
-// The session double consumes each pending edit in runPosted, before settlement.
-func exact_session_field_edit_queued(_: UnsafeMutableRawPointer, _: UInt32, _: UInt32) -> Bool {
-  false
-}
-
-@MainActor
-func postFieldText(
-  _ session: UnsafeMutableRawPointer, _ target: UnsafePointer<ExactSceneTarget>,
-  _ identity: OpaquePointer, _ bytes: UnsafePointer<UInt8>?, _ count: Int,
-  _ capture: FieldCapture, _ queued: UnsafeMutablePointer<Bool>
-) -> Bool {
-  let text =
-    bytes.map { String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self) }
-    ?? ""
-  let host = Unmanaged<SessionView>.fromOpaque(session).takeUnretainedValue()
-  precondition(host.pending == nil)
-  host.pending = (target.pointee, text, .input)
-  queued.pointee = true
-  return true
-}
-
-@MainActor
-func searchKeyboardDefaults(
-  _ field: UITextField, _ keyboard: inout UIKeyboardType,
-  _ correction: inout UITextAutocorrectionType
-) {}
-final class Snapshot {
-  var extent: ExactSceneScrollExtent?
-  var hintReads = 0
-  var raw: Snapshot { self }
-  var header = ExactSceneHeader()
-  var nodes: [UInt32: ExactSceneNode] = [:]
-  var texts: [UInt32: String] = [:]
-  var fonts: [UInt32: Float] = [:]
-  var styles: [UInt32: ExactSceneTextStyle] = [:]
-  var colours: [UInt32: ExactSceneTextColour] = [:]
-  var insets: [UInt32: ExactSceneFieldInsets] = [:]
-  var hints: [UInt32: ExactSceneFieldHints] = [:]
-  var placeholders: [UInt32: String] = [:]
-  var inertIds = Set<UInt32>()
-
-  init() {
-    header.revision = 17
-    header.generation = 1
-    for id: UInt32 in [1, 2, 3] {
-      var row = ExactSceneFieldHints()
-      row.node = id
-      row.capitalization = 1
-      row.returnkey = 1
-      hints[id] = row
-    }
-  }
-
-  func setDirection(_ id: UInt32, rtl: Bool) {
-    if rtl {
-      nodes[id]!.flags |= SceneFlag.layoutRtl
-    } else {
-      nodes[id]!.flags &= ~SceneFlag.layoutRtl
-    }
-    var row = ExactSceneTextStyle()
-    row.node = id
-    row.direction = (rtl ? SceneKernelDirection.rtl : .ltr).rawValue + 1
-    if rtl { row.alignment = SceneKernelTextAlign.right.rawValue + 1 }
-    styles[id] = row
-  }
-
-  func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
-  func node(_ id: Int64) -> ExactSceneNode? { UInt32(exactly: id).flatMap { nodes[$0] } }
-  func parent<T>(_ id: T) -> Int64 { -1 }
-  func displayNone(_ id: UInt32) -> Bool { false }
-  func text(_ id: UInt32) -> String { texts[id] ?? "" }
-  func font(_ id: UInt32) -> Float? { fonts[id] }
-  func inert(_ id: UInt32) -> Bool { inertIds.contains(id) }
-  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
-    !inert(id) && node(id)?.generation == generation
-  }
-  func shown(_ target: ExactSceneTarget) -> ShownTarget? { ShownTarget(target: target) }
-  func nativeTarget(_ id: UInt32) -> NativeTarget? {
-    nodes[id].map {
-      NativeTarget(
-        target: ExactSceneTarget(revision: header.revision, node: id, generation: $0.generation))
-    }
-  }
-  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
-    switch table {
-    case .scrollextent: return extent?.node == id ? extent as? T : nil
-    case .chromeitem: return ExactSceneChromeItem() as? T
-    case .fieldhints:
-      hintReads += 1
-      return hints[id] as? T
-    case .textcolour: return colours[id] as? T
-    case .fieldinsets: return insets[id] as? T
-    case .textstyle: return styles[id] as? T
-    default: return nil
-    }
-  }
-}
-
 final class TestWindow: UIWindow {
   override var isKeyWindow: Bool { true }
 }
 
+private protocol ReloadCounting: TextInputView {
+  var reloads: Int { get }
+}
+
 // This probe runs without UIApplication to dispatch target actions.
-private final class ReplyField: UITextField {
+private final class ReplyField: UITextField, ReloadCounting {
   var forwardEdits = false
   var onFocus: (() -> Void)?
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
+  }
 
   override func becomeFirstResponder() -> Bool {
     guard super.becomeFirstResponder() else { return false }
@@ -181,6 +47,17 @@ private final class ReplyField: UITextField {
   }
 }
 
+private final class ReplyArea: SceneTextArea, ReloadCounting {
+  var reloads = 0
+
+  override func reloadInputViews() {
+    reloads += 1
+    super.reloadInputViews()
+  }
+}
+
+@MainActor func nativeSearchField(_ view: UIView?) -> Bool { false }
+
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? { Unmanaged.passUnretained(self).toOpaque() }
   var commands: (words: [(UInt32, UInt32)], receipt: ExactSceneAcknowledgement?)?
@@ -207,6 +84,8 @@ final class SessionView: UIView {
   var typographyCache: AnyObject?
   var snapshot: Snapshot? = Snapshot()
   var views: [UInt32: UIView] = [:]
+  let publication = (sequence: UInt64(2), unapplied: false)
+  var leavingField: LeavingField?
   var fieldValues: [UInt32: String] = [:]
   enum FieldUpdate { case input, assignment, composition }
   var dirtyFields: [UInt32: (text: String?, source: FieldUpdate)] = [:]
@@ -228,10 +107,20 @@ final class SessionView: UIView {
   func listensToFieldEdits() -> Bool { listenEdits }
   func refuse(_ msg: String) {}
   func rememberFloatingSearch(_ field: UITextField) {}
-  func nativeSearchField(_ view: UIView?) -> Bool { false }
   func preserveSearchFont(_ field: UITextField, _ scene: Snapshot, _ id: UInt32) -> Bool { false }
   func sessionError() -> String { "err" }
-  func runPosted(shown: Bool = false) {
+  var applyingRevision = false
+  var joinsLayout = false
+  func joining(_ enabled: Bool, _ body: () -> Void) {
+    joinsLayout = enabled
+    defer { joinsLayout = false }
+    body()
+  }
+  var immediate = false
+  var animated = false
+  func runPosted(shown: Bool = false, activation: Bool = false, immediately: Bool = false) {
+    immediate = immediately
+    animated = joinsLayout && UIView.inheritedAnimationDuration > 0
     guard shown, let (target, value, kind) = pending, let snapshot,
       target.revision == snapshot.header.revision,
       snapshot.acceptsTarget(target.node, generation: target.generation)
@@ -330,12 +219,55 @@ struct TextAreaProbeMain {
     }
   }
 
+  private static func checkLeavingField(_ host: SessionView, _ window: UIWindow) {
+    host.snapshot?.hints[1]?.max_length_plus_one = 4
+    defer { host.snapshot?.hints[1]?.max_length_plus_one = 0 }
+    for whole in [true, false] {
+      let field = UITextField(frame: host.bounds)
+      field.tag = 1
+      host.installField(field)
+      field.text = "old value"
+      host.addSubview(field)
+      host.views[1] = field
+      check(field.becomeFirstResponder(), "could not focus the outgoing field")
+      holdLeavingField(host, false, [1], [])
+      check(keepsLeavingField(host, field), "replacement detached the first responder")
+      let replacement = UITextField(frame: host.bounds)
+      replacement.tag = 1
+      replacement.text = "new"
+      host.views[1] = replacement
+      host.addSubview(replacement)
+      check(field.alpha == 0 && field.accessibilityElementsHidden, "old field is still visible")
+      check(
+        field.delegate == nil && !field.allTargets.contains(host)
+          && field.hitTest(.zero, with: nil) == nil, "held field still accepts edits")
+      check(host.focusIsFree(in: window), "old generation blocked autofocus")
+      settleLeavingField(host, through: 1, next: true)
+      settleLeavingField(host, through: 2, next: true)
+      check(field.isFirstResponder, "lost focus before the following revision")
+      if whole {
+        holdLeavingField(host, true, [], [])
+      } else {
+        settleLeavingField(host, through: 3, next: true)
+      }
+      check(field.window == nil && host.leavingField == nil, "old generation stayed mounted")
+      check(
+        field.text == "old value" && replacement.text == "new",
+        "resignation applied the successor’s limit")
+      check(replacement.window === window, "removed the new generation")
+      host.views[1] = nil
+      replacement.removeFromSuperview()
+    }
+  }
+
   static func main() {
     let window = TestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let host = SessionView(frame: window.bounds)
     window.addSubview(host)
     window.makeKeyAndVisible()
     window.layoutIfNeeded()
+    checkLeavingField(host, window)
+    checkInputMode(window)
     let s = host.snapshot!
 
     // Stand in for a trait owned by UIKit. An empty scene update must leave it in place.
@@ -641,14 +573,32 @@ struct TextAreaProbeMain {
       s.texts[2] = "A"
       host.fieldFace(2)
       area.selectedRange = NSRange(location: 1, length: 0)
+      area.setNeedsLayout()
+      area.layoutIfNeeded()
       let original = area.frame
-      for lines in [2, 3, 4, 5, 6, 5, 4, 3, 2, 1] {
+      area.insertText("b")
+      check(!host.immediate, "a same-line edit ran inline")
+      area.deleteBackward()
+      func height() -> CGFloat {
+        area.sizeThatFits(CGSize(width: area.bounds.width, height: .greatestFiniteMagnitude)).height
+      }
+      for lines in [2, 3, 4, 5, 6, 7, 6, 5, 4, 3, 2, 1] {
+        let before = height()
         let count = host.posts.count
         if lines > area.text.count { area.insertText("\n") } else { area.deleteBackward() }
         let expected = "A" + String(repeating: "\n", count: lines - 1)
         check(
           host.posts.count == count + 1 && host.posts.last?.1 == expected,
           "each insert or delete must deliver the complete value once")
+        let overflow =
+          min(before, height()) > area.bounds.height + 1 / area.traitCollection.displayScale
+        check(
+          host.immediate != overflow,
+          overflow ? "overflow ran inline" : "line change waited for a queued turn")
+        check(
+          host.animated == (!overflow && !UIAccessibility.isReduceMotionEnabled),
+          "line change lost its motion policy")
+        check(!host.joinsLayout, "an edit left the next turn animating")
         s.header.revision += 1
         s.texts[2] = host.posts.last?.1
         host.fieldFace(2)
@@ -669,6 +619,19 @@ struct TextAreaProbeMain {
         }
       }
     }
+    host.applyingRevision = true
+    area.insertText("\n")
+    check(!host.immediate, "a line change reentered revision application")
+    host.applyingRevision = false
+    area.deleteBackward()
+    area.setNeedsLayout()
+    area.layoutIfNeeded()
+    area.textInputResetRecycled()
+    area.text = "A\nB"
+    let posts = host.posts.count
+    host.textViewDidChange(area)
+    check(host.posts.count == posts + 1, "reused editor did not post its edit")
+    check(!host.immediate, "recycled editor kept its measured height")
     s.hints[2]!.content_sizing = 0
 
     s.nodes[2] = ExactSceneNode(
@@ -730,6 +693,8 @@ struct TextAreaProbeMain {
     }
 
     checkSecureTraits(host, s, single)
+    checkSmartTyping(host, s, single)
+    checkSmartTyping(host, s, changeArea)
     checkControlledReply(host, s, single)
 
     single.isSecureTextEntry = true
@@ -875,6 +840,19 @@ struct TextAreaProbeMain {
         send(wrong)
         check(field.isFirstResponder && current() == caret, "stale or directed selection")
       }
+      // A key arrived after the engine chose this selection.
+      host.dirtyFields[id] = (field.textInputText, .input)
+      send(valid)
+      host.dirtyFields[id] = nil
+      check(current() == caret, "selection for the text before the last key")
+      // The app writes before the caret, after it, and back.
+      for (value, place) in [("かa🌊z", 2), ("かa🌊z!", 2), ("かa🌊z", 2), ("a🌊z", 1)] {
+        let live = field.textInputText
+        host.writeTextInput(id, field, value, from: live, source: .assignment)
+        check(
+          field.textInputText == value && current() == NSRange(location: place, length: 0),
+          "caret after the app wrote \(value)")
+      }
       send(Array(valid.dropLast()))
       send([valid.last!])
       send(Array(valid.prefix(4)) + [(61, id)] + Array(valid.suffix(3)))
@@ -982,6 +960,7 @@ struct TextAreaProbeMain {
     var hints = ExactSceneFieldHints()
     hints.node = 4
     hints.markdown = 1
+    hints.substitutions_off = 3
     s.hints[4] = hints
     _ = sourceEditor.resignFirstResponder()
     check(sourceEditor.becomeFirstResponder(), "source editor did not focus again")
@@ -1236,12 +1215,94 @@ struct TextAreaProbeMain {
     s.hints[singleID] = ordinary
     check(
       host.applyTextInputHints(singleID, single) && !single.isSecureTextEntry
-        && single.autocapitalizationType == .sentences, "ordinary text traits did not return")
+        && single.autocapitalizationType == .sentences && single.smartQuotesType == .default
+        && single.smartDashesType == .default, "ordinary text traits did not return")
+  }
+
+  private static func checkSmartTyping(_ host: SessionView, _ s: Snapshot, _ input: TextInputView) {
+    let id = UInt32(input.tag)
+    let ordinary = s.hints[id]!
+    check(input.becomeFirstResponder(), "editor \(id) did not focus for smart typing")
+    for off in [1, 2, 0, 8, 0, 16, 0] as [UInt32] {
+      s.hints[id]!.substitutions_off = off
+      check(
+        host.applyTextInputHints(id, input) && !host.applyTextInputHints(id, input),
+        "only a changed smart typing setting must refresh editor \(id)")
+      check(
+        input.smartQuotesType == (off == 1 ? .no : .default)
+          && input.smartDashesType == (off == 2 ? .no : .default),
+        "editor \(id) typed with the wrong smart quotes or dashes for \(off)")
+      if off & 15 == 0 { checkSmartCut(input, off == 0) }
+      if #available(iOS 18.0, *) {
+        check(
+          input.inlinePredictionType == (off == 8 ? .no : .default)
+            && input.writingToolsBehavior
+              == (off == 8 ? UIWritingToolsBehavior.none : UIWritingToolsBehavior.default),
+          "editor \(id) has the wrong writing suggestions for \(off)")
+      }
+    }
+    s.hints[id] = ordinary
+  }
+
+  private static func checkSmartCut(_ input: TextInputView, _ joined: Bool) {
+    let text = input.textInputText
+    input.textInputText = "a word b"
+    input.selectedTextRange = input.textInputRange(NSRange(location: 2, length: 4))
+    input.cut(nil)
+    check(
+      input.textInputText == (joined ? "a b" : "a  b"),
+      "editor \(input.tag) cut a word and left \"\(input.textInputText)\"")
+    input.textInputText = text
+  }
+
+  private static func checkInputMode(_ window: UIWindow) {
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    defer { host.removeFromSuperview() }
+    let s = host.snapshot!
+    let frame = CGRect(x: 16, y: 20, width: 300, height: 44)
+    let line = ReplyField(frame: frame)
+    line.forwardEdits = true
+    let area = ReplyArea(frame: frame)
+    host.installField(line)
+    host.installTextArea(area)
+    for input: ReloadCounting in [line, area] {
+      let name = input === line ? "input" : "textarea"
+      let id: UInt32 = input === line ? 1 : 2
+      input.tag = Int(id)
+      host.views[id] = input
+      host.addSubview(input)
+      let flags =
+        SceneFlag.editable | SceneFlag.fieldInput
+        | (input === line ? SceneFlag.fieldSubmit : SceneFlag.fieldMultiline)
+      s.nodes[id] = ExactSceneNode(node: id, generation: 1, flags: flags)
+      s.texts[id] = "ab"
+      host.fieldFace(id)
+      check(input.becomeFirstResponder(), "\(name) did not focus for inputmode")
+      let caret = NSRange(location: 1, length: 0)
+      input.selectedTextRange = input.textInputRange(caret)
+      for keyboard: UInt32 in [1, 0] {
+        let before = input.reloads
+        s.hints[id]!.keyboard = keyboard
+        host.fieldFace(id)
+        let view = input.inputView
+        check((view != nil) == (keyboard == 1), "\(name) installed the wrong input view")
+        check(input.reloads == before + 1, "\(name) missed the switch to keyboard \(keyboard)")
+        host.fieldFace(id)
+        check(
+          input.reloads == before + 1 && input.inputView === view,
+          "\(name) refreshed an unchanged keyboard")
+        check(input.isFirstResponder && input.textInputSelection == caret, "\(name) lost its caret")
+        check(input.textInputText == "ab" && host.posts.isEmpty, "\(name) edited or submitted")
+      }
+      input.removeFromSuperview()
+    }
   }
 
   private static func checkControlledReply(
     _ host: SessionView, _ s: Snapshot, _ single: ReplyField
   ) {
+    check(single.becomeFirstResponder(), "the field did not focus for a controlled reply")
     single.forwardEdits = true
     defer { single.forwardEdits = false }
     // UIKit must see the replacement in the live editor. Only the typed keys go to the app.

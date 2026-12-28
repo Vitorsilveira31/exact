@@ -1,0 +1,17 @@
+check = "cargo test -p exact-android-tool --lib -- --ignored --nocapture --exact native_views_tests::language_model::links_offline_and_retires_the_client native_views_tests::language_model::shares_libraries_with_maps_and_push native_views_tests::push_through_generated_calls native_views_tests::timed_reminders_through_generated_calls native_views_tests::firebase_shows_the_notification_icon_of_the_app native_views_tests::only_an_iframe_with_a_tab_setting_links_webkit native_views_tests::scanner::the_view_reports_the_codes_of_a_picture_once native_views_tests::maps::the_view_follows_the_app_and_frees_its_surface native_views_tests::maps::the_points_of_a_file_follow_the_filter_and_take_presses"
+
+builds = "Cargo compiles the Android tool. The test resolves the archives of Firebase, AndroidX WebKit, ZXing, ML Kit and MapLibre with Gradle and compiles the staged Kotlin."
+exclusive = ["build-directory"]
+hourly_seconds = 300.0
+
+unavailable_exit = 77
+
+gate = false
+
+package = "exact-android-tool"
+
+paths = ["android/tool", "android/hybrid/app/src/main/java/exact/android/localcalls", "android/hybrid/app/src/main/java/exact/android/nativeviews/ExactNativeApi.kt", "android/hybrid/webkit", "modules/packages/barcode-scanner", "modules/packages/language-model/android", "modules/packages/language-model/tests", "modules/packages/maps", "modules/packages/notifications/android", "modules/packages/notifications/tests/alarm", "modules/packages/notifications/tests/alarms", "modules/packages/notifications/tests/android", "modules/packages/notifications/tests/firebase", "modules/packages/notifications/tests/timed", "modules/schema"]
+
+requires = ["command -v gradle"]
+
+reason = "Check local model availability, growing answers and cancellation with a double of the ML Kit client. Link the model alongside an app module, maps, push and both standard packages together. Run the staged push calls and the message service against doubles of Firebase's classes: a refused permission, a missing token, messages in the open app and in a process without an activity, a repeated message and one with a tag. Staging links Firebase from the package's locked project. Advance a clock over the alarms of timed reminders, with a double of the alarm manager. Link the manifest of an app with a notification icon, and compare the resource that Firebase reads with the packed one. Also check that an `iframe` with a `partition` links AndroidX WebKit from its locked project, and that one without links nothing. Run the view of the barcode scanner over pictures from ZXing's writers with a double of the camera, and refuse a copy of the view for each rule that it drops. Run the map the same way over doubles of MapLibre's classes: its camera, bounds, paths, markers, taps, and the end of its surface."

@@ -55,7 +55,7 @@ fn exact_options(seed: Option<Seed>) -> Options {
 fn walk_of(r: &Receipt, fact: Fact) -> &Walked {
     let ev = match r.claim(fact).outcome() {
         Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence,
-        Outcome::Unknown { obligation } => panic!("{fact:?} is unknown: {obligation}"),
+        other => panic!("{fact:?} has no evidence: {other:?}"),
     };
     match ev {
         Evidence::Exhaustive(w) | Evidence::Tested(w) => w,
@@ -66,7 +66,7 @@ fn walk_of(r: &Receipt, fact: Fact) -> &Walked {
 fn evidence_kind(r: &Receipt, fact: Fact) -> &'static str {
     match r.claim(fact).outcome() {
         Outcome::Held { evidence } | Outcome::False { evidence, .. } => evidence.kind(),
-        Outcome::Unknown { .. } => "unknown",
+        _ => r.claim(fact).verdict(),
     }
 }
 

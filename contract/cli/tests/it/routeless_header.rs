@@ -36,7 +36,7 @@ fn a_routeless_header_names_the_navigation_root_and_screen_it_needs() {
         "first child",
         "navigationKey",
         "appearance=\"none\"",
-        "docs/recipes/navigation-stack.md",
+        "contract vocab navigation-stack",
     ] {
         assert!(note.message.contains(phrase), "{note}");
     }

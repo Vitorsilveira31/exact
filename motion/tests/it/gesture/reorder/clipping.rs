@@ -135,6 +135,7 @@ fn clipped_group_target_uses_the_visible_edge_and_actual_document() {
                 key: "a".into(),
                 y,
                 height: 50.,
+                selected: false,
             });
             reorder.sync_lists(vec![source, target], vec![], &mut engine, 0.13);
             let mounted = engine

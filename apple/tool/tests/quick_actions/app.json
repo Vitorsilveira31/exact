@@ -1,0 +1,16 @@
+{
+  "app": { "id": "org.example.quick-actions", "name": "Quick Actions" },
+  "host": {
+    "ios": {
+      "infoPlist": {
+        "UIApplicationShortcutItems": [
+          {
+            "UIApplicationShortcutItemType": "deck",
+            "UIApplicationShortcutItemTitle": "New Deck",
+            "UIApplicationShortcutItemUserInfo": { "url": "/decks/new" }
+          }
+        ]
+      }
+    }
+  }
+}

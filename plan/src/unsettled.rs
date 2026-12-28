@@ -176,6 +176,12 @@ fn skip_literals(mut code: &[u8]) -> Option<&[u8]> {
     Some(code)
 }
 
+/// Whether the body only pushes its own literals. Two such bodies push equal values when their
+/// bytes are equal, because a plan holds each string once.
+pub(crate) fn is_own_literal(code: &[u8]) -> bool {
+    skip_literals(code).is_some_and(<[u8]>::is_empty)
+}
+
 /// Whether the body only pushes literals, including through at-read derives
 /// (LLP 1035.002 D5). Truncated operands and unknown opcodes fail this check.
 #[inline]

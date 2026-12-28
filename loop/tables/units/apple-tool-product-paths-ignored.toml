@@ -2,7 +2,7 @@ check = "cargo test -p exact-apple-tool --test product_paths device_products_ign
 
 builds = "The second checkout compiles its own native catalogue in a private directory."
 
-exclusive = ["target/skelios/device-hello-release", "target/skelios/device-notes-release"]
+exclusive = ["cache:apple-session", "target/skelios/device-hello-release", "target/skelios/device-notes-release"]
 
 prebuilt = ["cache:apple-device"]
 

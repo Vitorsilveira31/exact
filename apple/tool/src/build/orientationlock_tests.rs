@@ -54,7 +54,7 @@ fn orientationlock_links_its_record_and_reader_independently_of_wake() {
         selected
             .select_app_providers(&app, &serde_json::Value::Null, true)
             .unwrap();
-        assert_eq!(selected.config.orientationlock, orientation);
+        assert_eq!(selected.config.uikit.orientationlock, orientation);
         assert_eq!(selected.config.wakelock, wake);
         if orientation {
             assert!(selected.is_core());

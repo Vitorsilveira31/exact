@@ -4,13 +4,13 @@ Start with `exact dev` on the web. You can keep the same app directory for other
 
 | Platform | Build on | Run while you work | Status |
 | --- | --- | --- | --- |
-| [Web](../../../@main/web/AUTHORING.md) | Any computer | `exact dev web` | Most mature |
-| [iOS](ios.md) | A Mac with Apple silicon and Xcode | `exact dev ios` | Most mature |
-| [macOS](macos.md) | A Mac with Apple silicon and Xcode | `exact dev macos` | Most mature, in active bring-up |
+| [Web](../../../@main/web/AUTHORING.md) | Any computer | `exact dev web` | Most complete |
+| [iOS](ios.md) | A Mac with Apple silicon and Xcode | `exact dev ios` | Most complete |
+| [macOS](macos.md) | A Mac with Apple silicon and Xcode | `exact dev macos` | Most complete |
 | [Android](android.md) | A Mac or Linux computer with the Android SDK | Rebuild and reinstall | Ready to try |
-| [Windows](windows.md) | Windows x64 | `exact dev windows` | Alpha |
+| [Windows](windows.md) | Windows x64 | `exact dev windows` | Alpha. Refuses more than the others |
 | [Terminal](terminal.md) | A Mac or Linux computer | `exact tui dev` | Ready to try |
-| [Linux](linux.md) | Linux x86-64 with GTK 4 | `exact dev linux` | Alpha |
+| [Linux](linux.md) | Linux x86-64 with GTK 4 | `exact dev linux` | Alpha. Refuses more than the others |
 
 `exact setup` checks the main build tools for the web, iOS, macOS, Linux, Windows and Android. It does not check the terminal.
 
@@ -18,7 +18,7 @@ Start with `exact dev` on the web. You can keep the same app directory for other
 
 Run `exact check` for each platform you plan to ship. It catches unsupported features without a platform SDK or device. Apps with `app.ts` still need the [TypeScript tools](../start.md#typescript-tools) for the macOS, Linux and Windows checks.
 
-Try the app on the target platform too. [Controls on each host](../controls.md) lists the controls that each platform accepts and which ones it draws. For example, iOS accepts `input type="color"` but does not draw it.
+Try the app on the target platform too. [Controls on each host](../controls.md) lists the controls that each platform draws and the ones it refuses. For example, Linux draws `input type="color"`, and Android and Windows refuse it.
 
 ```sh
 exact check web
@@ -31,13 +31,10 @@ exact check windows
 
 The terminal has no `exact check` host. `exact tui build` refuses styles a terminal cannot draw.
 
-## Not in the beta
+## Not there yet
 
-The beta release targets the web, iOS and Android, and work on macOS, Windows and Linux continues in stages beside it. These are out of scope until after the beta:
-
-- **tvOS.** No `exact` command accepts it. A trial scorekeeper runs on the shared runtime. An [Apple Watch app](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) ships inside the iPhone app.
-- **Direct3D 12.** Games draw with Metal, Vulkan and WebGPU on the web. The Windows host draws with Exact's CPU painter.
-- **More Android controls.** The [Android guide](android.md#what-android-shows) lists what Android shows today. The rest are decided by measurement on phones.
-- **A signed Windows installer.** `exact build windows` writes an unsigned app that runs without one.
-
-See the [beta scope](https://github.com/expo/exact/blob/main/rules/DEFERRED.md) for other deferrals.
+- **Apple TV.** No `exact` command builds for tvOS. For Apple Watch, [put a watch app](../../../@main/contract/reference/APP-JSON.md#an-apple-watch-app) in your iPhone app.
+- **Games on Windows.** `exact check windows` refuses `Canvas` and `exactSurface()`, which show a game in an app. Build the game for another platform.
+- **A month or a week on iOS.** `exact check ios` refuses `input type="month"` and `input type="week"`. Use a `select` or a text field.
+- **Some controls on Android.** `exact check android` refuses radio buttons, steppers, file inputs, and inputs for a month, a week or a colour. [What Android shows](android.md#what-android-shows) names another control for most of them.
+- **A signed Windows app or an installer.** `exact build windows` writes a folder that runs where you put it. With `--release` it also writes a zip to share. Windows can warn people who download it, because the program is not signed.

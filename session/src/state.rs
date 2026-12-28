@@ -43,7 +43,8 @@ enum Entry {
     Clock(Box<exact_engine_api::ClockFiring>),
     /// `None`: the turn was a delivery the session did not make, so it cannot replay it.
     Deliver(Ticket, Option<Reply>),
-    Stream(Ticket, exact_core_engine::TestStream),
+    Stream(Ticket, exact_core_engine::StreamTurn),
+    StreamChange,
     /// An edit the engine recorded as a turn; the session replays its own between turns.
     Edit,
 }
@@ -242,9 +243,11 @@ pub(crate) struct State<E: Engine> {
     /// The app's directory, whose source typed edits write; and that source's tracked bytes
     /// across typed edits.
     pub(super) app: Option<PathBuf>,
+    /// How the session compiles the app.
+    pub(super) mode: crate::test_driver::CompileMode,
     source: Option<TrackedFile>,
     selection: selection::History,
-    pub(super) authored: Option<Result<crate::authored::Sources, String>>,
+    pub(super) authored: std::cell::OnceCell<Option<Result<crate::authored::Sources, String>>>,
     source_shifts: Vec<(usize, crate::authored::Shift)>,
     edit_serial: u64,
     /// Hook invoked during replay just before compiling a fresh engine (used by tests to
@@ -279,10 +282,25 @@ pub(crate) struct State<E: Engine> {
     work: Vec<Seen>,
     test_work: Option<Vec<Seen>>,
     streams: BTreeMap<Ticket, streams::Subscription>,
+    /// A test's time, and the subscriptions that started at it.
+    stream_starts: (f64, u32),
     browsers: BTreeSet<Ticket>,
     withheld: BTreeSet<Ticket>,
+    /// Calls that `app.ts` has not answered.
+    scripted: BTreeSet<Ticket>,
+    /// Calls that were ever in `scripted`.
+    waited: BTreeSet<Ticket>,
+    /// The numbers of the requests that `app.ts` waits for.
+    requests: BTreeSet<u64>,
+    /// The unanswered calls of the session actor: the epoch each was asked in, and its source.
+    actor_calls: BTreeMap<Ticket, (u64, String)>,
+    asking: Option<replies::Asking>,
+    /// The session was rebuilt, so the functions of `app.ts` that run belong to its past.
+    pub(crate) restarted: bool,
     sends: crate::test_faults::DeferredSends,
     held_replies: crate::test_faults::DeferredReplies,
+    /// Replies that a test released and the session has not delivered yet.
+    released: std::collections::VecDeque<crate::test_faults::Ready>,
     /// Held until the next data wait after `before data` or `burst`.
     deferred: Option<replies::Deferred>,
     pending_failures: Option<Result<Vec<api::TestFailure>, String>>,
@@ -305,7 +323,30 @@ pub(crate) struct State<E: Engine> {
     pub(super) seed: Option<crate::calls_tests::Seed>,
 }
 impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
+    #[cfg(test)]
     pub fn new(
+        engine: E,
+        make: Box<dyn Fn() -> Result<E, String>>,
+        app: Option<&Path>,
+        name: String,
+    ) -> Self {
+        let mut state = Self::with_lazy_sources(engine, make, app, name);
+        state.read_sources();
+        state
+    }
+
+    /// Read the sources of the session's portable preview.
+    pub(super) fn read_sources(&mut self) {
+        self.authored = self.preview_sources().into();
+    }
+
+    pub(super) fn preview_sources(&self) -> Option<Result<crate::authored::Sources, String>> {
+        let app = self.app.as_deref()?;
+        Some(crate::authored::Sources::read(app, self.mode.platform()))
+    }
+
+    /// Verification and tests only need source snapshots when resolving declarations.
+    pub fn with_lazy_sources(
         engine: E,
         make: Box<dyn Fn() -> Result<E, String>>,
         app: Option<&Path>,
@@ -323,9 +364,10 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             design: app.and_then(|app| contract::design_path(&app.join("app.contract"))),
             kept: None,
             app: app.map(Path::to_path_buf),
+            mode: crate::test_driver::CompileMode::Development,
             source: None,
             selection: Default::default(),
-            authored: app.map(crate::authored::Sources::read),
+            authored: Default::default(),
             source_shifts: vec![],
             edit_serial: 0,
             #[cfg(test)]
@@ -349,10 +391,18 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             work: vec![],
             test_work: None,
             streams: BTreeMap::new(),
+            stream_starts: (0., 0),
             browsers: BTreeSet::new(),
             withheld: BTreeSet::new(),
+            scripted: BTreeSet::new(),
+            waited: BTreeSet::new(),
+            requests: BTreeSet::new(),
+            actor_calls: BTreeMap::new(),
+            asking: None,
+            restarted: false,
             sends: Default::default(),
             held_replies: Default::default(),
+            released: Default::default(),
             deferred: None,
             pending_failures: None,
             cancelled: vec![],
@@ -515,7 +565,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .and_then(|()| self.test_matches(&path, &comparison)),
                 ));
             }
-            Op::TestBurst | Op::TestPointerMount(_) | Op::TestDismissBrowser
+            Op::TestBurst | Op::TestPointerMount { .. } | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
             {
                 return Ok(Answer::Verdict(Verdict::AppRefused));
@@ -527,12 +577,14 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             Op::TestSend { .. } | Op::TestDefer(_) | Op::TestRelease { .. } => {
                 return self.hold_replies(op);
             }
-            Op::TestPointerMount(node) => {
-                return Ok(self
-                    .engine
-                    .read_engine()
-                    .pointer_mount(node)
-                    .map_or_else(Answer::Verdict, Answer::TestPointerMount));
+            Op::TestPointerMount { node, by } => {
+                return Ok(match self.engine.read_engine().pointer_mount(node) {
+                    Ok(None) => self
+                        .scroll_drag(node, by)
+                        .unwrap_or(Answer::TestPointerMount(None)),
+                    Ok(mount) => Answer::TestPointerMount(mount),
+                    Err(verdict) => Answer::Verdict(verdict),
+                });
             }
             Op::TestViewMount { node, event } => {
                 return Ok(Answer::TestViewMount(self.require_test().and_then(|()| {
@@ -547,6 +599,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::Layout(measures) => Answer::Layout(self.layout(&measures)),
             Op::Named(name) => Answer::Named(self.engine.named(&name)),
+            Op::ElementActions(node) => Answer::ElementActions(self.engine.element_actions(node)),
             Op::TestName(target) => return Ok(Answer::TestName(self.test_name(&target))),
             Op::TestFocus(target) => return Ok(Answer::TestFocus(self.test_focus(&target))),
             Op::DragOffer(target) => return Ok(Answer::DragOffer(self.drag_formats(&target))),
@@ -600,7 +653,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 )
             }
             Op::Turns(from) => Answer::Turns(self.engine.turns(from)),
-            Op::Progress => Answer::Progress(self.progress()),
+            Op::Progress | Op::RunAs(_) => Answer::Progress(self.progress()),
             Op::Effects { from, reply } => self.effects(from, reply),
             Op::Outstanding => Answer::Work(self.outstanding()),
             Op::Reopen(id) => return self.reopen(&id),
@@ -620,6 +673,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             | Op::StartLiveOpen { .. }
             | Op::WaitHandle { .. }
             | Op::Handles
+            | Op::VerifierExecutable { .. }
             | Op::StartVerify(_)
             | Op::Close
             | Op::Host { .. }
@@ -646,7 +700,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 self.kept.take().map_or(file, |k| k.0),
                 std::fs::read(path).unwrap_or_default(),
             ));
-            self.authored = self.app.as_deref().map(crate::authored::Sources::read);
+            self.read_sources();
         }
         // The replay maps accepted presentation records to the candidate's stamps.
         let retain = |op: &Op| match op {
@@ -797,6 +851,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let sinks = Some((work, &mut self.cancelled, &mut self.asked));
         self.books.take(&mut self.engine, generation, sinks);
         if self.cancelled.len() > cancelled {
+            self.record_timeouts(cancelled);
             self.drop_cancelled_replies();
         }
         let turns = self.engine.turns(self.turns());
@@ -815,6 +870,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                         .is_some_and(|d| d.secure_input) =>
                 {
                     Entry::SecureInput
+                }
+                Cause::Event(Event::Clock { .. })
+                    if matches!(admitted, Some((_, Entry::StreamChange))) =>
+                {
+                    Entry::StreamChange
                 }
                 Cause::Event(event) => Entry::Event(event, turn.arrival),
                 Cause::ClockFired(firing) => Entry::Clock(firing),

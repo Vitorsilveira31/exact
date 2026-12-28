@@ -154,3 +154,95 @@ fn seeded_an_extra_app_call_arrival_is_refused() {
     assert!(why.contains("expected (8, 8, 0, 23); counted (8, 8, 0, 31)"), "{why}");
     println!("{why}");
 }
+
+#[test]
+fn a_dependent_press_keeps_the_ordering_gap_and_still_checks_the_new_reply() -> Result<(), String> {
+    check_dependent_press(
+        2,
+        r#"if item.title == "Loaded" && page == "first":
+        button "Next" press=advance"#,
+        "was not accepted",
+    )
+}
+
+#[test]
+fn an_accepted_press_can_depend_on_the_first_reply_to_release_the_second_call() -> Result<(), String>
+{
+    check_dependent_press(
+        2,
+        r#"if page == "first":
+        button "Next" press=advance"#,
+        "did not release the same call",
+    )
+}
+
+#[test]
+fn a_press_before_the_last_can_depend_on_the_first_reply() -> Result<(), String> {
+    check_dependent_press(
+        3,
+        r#"if item.title == "Loaded" && !ready:
+        button "Reveal" press=reveal
+      if ready && page == "first":
+        button "Next" press=advance"#,
+        "the replay diverged",
+    )
+}
+
+/// The second call needs the first reply, so the pair stays unknown while each reply is
+/// checked late and twice.
+fn check_dependent_press(depth: u32, controls: &str, reason: &str) -> Result<(), String> {
+    let dir = replay::Dir(replay::fresh()?);
+    let app = dir.0.join("app.contract");
+    std::fs::write(
+        &app,
+        r#"type Item = {
+  title: string,
+}
+
+component Catalog:
+  state page = "first"
+  resource item = load(page) as shape Item else empty()
+  state ready = false
+  action reveal:
+    ready = true
+  action advance:
+    if item.title == "Loaded":
+      page = "next"
+  view:
+    column:
+      text item.title
+      CONTROLS
+"#
+        .replace("CONTROLS", controls),
+    )
+    .map_err(|e| e.to_string())?;
+    let compiled = Compiled::new(&app)?;
+    let plan = compiled.plan();
+    let projection = Projection::new(plan)?;
+    let journal = Journal::default();
+    let ctx = walk::Context::new("", &journal, &projection, plan);
+    let opts = Options { depth, budget: 8, ..Options::default() };
+    let make = || CoreEngine::compiled(&compiled, crate::SESSION);
+    let answer = |_: &str, _: &[u8]| {
+        Reply::Called(Ok(
+            exact_plan::Value::record(vec![exact_plan::Value::from("Loaded")]).to_bytes()
+        ))
+    };
+    let walked =
+        walk::walk(&make, &mut World::new(Some(Box::new(answer))), &["/".into()], &ctx, &opts)?;
+    let claim = walked.results.claim(
+        &walked.walked,
+        TestApp::new(&dir.0, &exact_session::built_carrier()),
+        &ctx,
+        true,
+    );
+    assert_eq!(claim.verdict(), "unknown", "{claim}");
+    let report = claim.to_string();
+    assert!(report.contains("while holding ticket 1: ") && report.contains(reason), "{report}");
+    assert!(report.contains("unresolved newer-first pairs by target: item (1)"), "{report}");
+    assert!(
+        report.contains("2 app-call schedules, 2 late, 2 duplicate, 0 newer-first"),
+        "{report}"
+    );
+    Ok(())
+}

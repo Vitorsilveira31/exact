@@ -126,7 +126,7 @@ impl SanitizeError {
     }
 }
 
-fn check_cap(len: usize) -> Result<(), SanitizeError> {
+pub(crate) fn check_cap(len: usize) -> Result<(), SanitizeError> {
     if len > MAX_CLIPBOARD_BYTES {
         return Err(SanitizeError::PayloadTooLarge {
             bytes: len,
@@ -218,7 +218,7 @@ fn is_space(b: u8) -> bool {
     matches!(b, b'\t' | b'\n' | b'\x0c' | b'\r' | b' ')
 }
 
-fn escape_into(out: &mut String, text: &str) {
+pub(crate) fn escape_into(out: &mut String, text: &str) {
     for ch in text.chars() {
         match ch {
             '&' => out.push_str("&amp;"),

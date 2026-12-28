@@ -49,6 +49,10 @@ export async function manual(options = {}) {
   } finally { await s.close(); }
 }
 test('legacy page time migrates through startup and the real keeper', () => migration());
+test('an invalid mark tells no gap, whatever the page record holds', async () => {
+  const s = session({ saved: kept({ page: { at: 1 }, wall: -1 }), now: 9 });
+  try { await s.start(); await s.frame(); assert.deepEqual(s.world(), []); } finally { await s.close(); }
+});
 for (const kind of ['hide', 'freeze', 'visible']) test(`${kind} during startup preserves all time until wake`, () => startup(kind));
 test('manual saves and loads carry a world and mark together', () => manual());
 

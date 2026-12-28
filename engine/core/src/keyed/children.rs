@@ -2,6 +2,7 @@
 //! the end of the repeated site even when it is empty or has a trailing sibling.
 use super::*;
 use crate::splices::{coalesce_splices, PendingSplices, TurnSplices};
+use crate::SmallSort;
 impl Turn<'_> {
     /// Positions from the root to this node in the turn's candidate child orders.
     pub fn document_order(&self, mut id: SlotId) -> Result<Vec<u32>, CoreFault> {
@@ -99,7 +100,7 @@ impl CoreSession {
                 .enumerate()
                 .map(|(i, b)| (b.parent.bits(), i)),
         );
-        order.sort_unstable();
+        order.small_sort();
         let mut slices: Vec<&[SpliceEdit]> = Vec::new();
         for group in order.chunk_by(|a, b| a.0 == b.0) {
             let parent = batches[group[0].1].parent;
@@ -135,7 +136,7 @@ impl CoreSession {
                 .enumerate()
                 .map(|(i, b)| (b.parent.bits(), i)),
         );
-        parents.sort_unstable();
+        parents.small_sort();
         for group in parents.chunk_by(|a, b| a.0 == b.0) {
             let grows = |&(_, i): &(u64, usize)| {
                 let grows = |e: &SpliceEdit| match e {

@@ -4,6 +4,7 @@
 //! Content's answer tile is a list's cell in a poll. There its look is
 //! dropped and the sheet draws the row (`grouped::row`); anywhere else the
 //! attribute is (`swipe_rows::stray`).
+//! `"count"` marks the text of a row's `Count` instead (`grouped::count`).
 
 use contract_syntax::{Attr, Node};
 

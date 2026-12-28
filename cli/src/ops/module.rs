@@ -25,10 +25,14 @@ pub fn run(request: &Request) -> Outcome {
         });
     }
     let result = match (request.target.as_deref(), request.string("receipt")) {
-        (Some("new"), None) => create(&app, &package, install::starter(name)),
-        (Some("install"), None) => {
-            install::files(name).and_then(|files| create(&app, &package, files))
-        }
+        (Some("new"), None) => create(&app, &package, |_| Ok(install::starter(name))),
+        (Some("install"), None) => create(&app, &package, |manifest| {
+            if name == "group-storage" {
+                install::group_files(manifest)
+            } else {
+                install::files(name)
+            }
+        }),
         _ => {
             Err("Use module new <slug>, module install <provider> or module inspect <host>.".into())
         }
@@ -64,16 +68,18 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
         _ => return Err(format!("No app-owned provider host for {name:?}")),
     };
     let entry = app.join("app.contract");
+    // A build leaves out what only its other targets use, and so does its receipt.
+    let plan = match contract::compile_path_ported_for_target(&entry, name)
+        .map_err(|e| e[0].to_string())?
+    {
+        contract::PortCompiled::Ordinary(plan, _) => plan,
+        contract::PortCompiled::Collection(c) => c.plan.into_plan(),
+    };
     let release = if target.is_apple() {
-        let plan = match contract::compile_path_ported_for_target(&entry, name)
-            .map_err(|e| e[0].to_string())?
-        {
-            contract::PortCompiled::Ordinary(plan, _) => plan,
-            contract::PortCompiled::Collection(c) => c.plan.into_plan(),
-        };
         exact_apple_tool::build::native_views::local::inspect(app, &plan, target)?
+    } else if target == Target::Android {
+        exact_android_tool::inspect(app, &plan)?
     } else {
-        let plan = contract::compile_path(&entry).map_err(|e| e.message)?;
         local::inspect(app, &plan, target)?
     };
     let manifest = contract::Manifest::read(app)?;
@@ -101,6 +107,9 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     if release.background_audio {
         text.push_str("  UIBackgroundModes includes audio\n");
     }
+    for (key, value) in &release.info_keys {
+        text.push_str(&format!("  Info.plist sets {key} to {value}\n"));
+    }
     for grant in &release.grants {
         text.push_str(&format!("  requires {}\n", json!(grant)));
     }
@@ -125,7 +134,11 @@ fn inspect(app: &Path, name: &str, request: &Request) -> Result<Outcome, String>
     ))
 }
 
-fn create(app: &Path, package: &str, files: Vec<(String, String)>) -> Result<Vec<String>, String> {
+fn create(
+    app: &Path,
+    package: &str,
+    sources: impl FnOnce(&Value) -> Result<Vec<(String, String)>, String>,
+) -> Result<Vec<String>, String> {
     let name = slug(package)?;
     let manifest = app.join("app.json");
     let info = manifest
@@ -149,6 +162,7 @@ fn create(app: &Path, package: &str, files: Vec<(String, String)>) -> Result<Vec
     let mut original = vec![];
     std::io::Read::read_to_end(&mut file, &mut original).map_err(|e| e.to_string())?;
     let mut doc: Value = serde_json::from_slice(&original).map_err(|e| format!("app.json: {e}"))?;
+    let files = sources(&doc)?;
     let packages = doc
         .as_object_mut()
         .ok_or("Expected an object in app.json.")?

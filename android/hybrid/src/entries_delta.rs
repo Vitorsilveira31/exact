@@ -8,6 +8,8 @@ use exact_route::{ColumnRect, PLACEHOLDER_VISIT_BIT};
 
 /// Little-endian magic tag `"ENTR"` identifying the optional navigation entries tail block.
 pub const ENTRIES_TAIL_MAGIC: u32 = 0x454E_5452;
+/// The tag `"ZSRC"` of the optional rows that name the node each page grows out of.
+pub const ROUTE_SOURCES_TAIL_MAGIC: u32 = 0x5A53_5243;
 
 /// One serialized navigation entry row in Android `delta_buf`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -206,6 +208,21 @@ pub fn encode_entries_tail(buf: &mut Vec<u8>, entries: &[EntryDeltaRow]) {
         buf.push(row.presentation);
         buf.push(flags);
         buf.push(0);
+    }
+}
+
+/// Append a page and its source for each page that names one it can grow out of.
+#[cfg(exact_native)]
+pub fn encode_route_sources(buf: &mut Vec<u8>, snapshot: &exact_scene::Snapshot) {
+    let sources = snapshot.rows::<exact_scene::RouteSource>();
+    if sources.is_empty() {
+        return;
+    }
+    buf.extend_from_slice(&ROUTE_SOURCES_TAIL_MAGIC.to_le_bytes());
+    buf.extend_from_slice(&(sources.len() as u32).to_le_bytes());
+    for (row, _) in sources.values() {
+        buf.extend_from_slice(&row.node.to_le_bytes());
+        buf.extend_from_slice(&row.source.to_le_bytes());
     }
 }
 

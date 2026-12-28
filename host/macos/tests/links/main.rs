@@ -15,10 +15,12 @@ mod wheel_history;
 fn only_bound_lists_link_selection_and_mouse_modifiers() {
     use exact_macos::build::{emit_links, preview_recipe_args};
     let config = exact_macos::MacosAppConfig::defaults_for("List");
-    for bind in ["", " bind=selected"] {
+    for bind in ["", " bind=selected", " bind=selected delete=ask"] {
         let plan = contract::compile(&format!(
             r#"component App:
   state selected: number[] = []
+  action ask:
+    selected = []
   view:
     list virtualized=true{bind} height=120:
       for i in [0, 1, 2] key=i:
@@ -34,6 +36,34 @@ fn only_bound_lists_link_selection_and_mouse_modifiers() {
         );
         let (_, swift) = emit_links(&selected);
         assert!(swift.contains(&format!("let macMouseValues: Bool = {bound}")));
+        // The rows already have a selected state, so `delete` links no more than its menu item.
+        assert_eq!(swift.contains("let macChoiceMask"), bound);
+        let deletes = bind.contains("delete");
+        assert_eq!(swift.contains(r#"macMenuTitle("Delete")"#), deletes);
+    }
+}
+
+#[test]
+fn a_release_reads_the_back_control_that_a_page_names() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let config = exact_macos::MacosAppConfig::defaults_for("Back");
+    for (back, read) in [(r#" navigationBack="back""#, true), ("", false)] {
+        let plan = contract::compile(&format!(
+            r#"routes nav:
+  list "/":
+    note "/note"
+component App:
+  action back:
+    nav = back(nav)
+  view:
+    main navigationKey=`${{top(nav).id}}`{back}:
+      button "Back" id="back" press=back
+"#
+        ))
+        .unwrap();
+        let (selected, _) = preview_recipe_args(&plan, &config, true).unwrap();
+        let (header, _) = emit_links(&selected);
+        assert_eq!(header.contains("_back_guards("), read);
     }
 }
 
@@ -98,5 +128,38 @@ fn an_app_links_the_text_menu_and_the_character_test_only_when_it_uses_them() {
             text_menu,
             "{on_text}"
         );
+    }
+}
+
+#[test]
+fn pointer_samples_only_grow_for_an_action_that_reads_movement() {
+    use exact_macos::build::{emit_links, preview_recipe_args};
+    let config = exact_macos::MacosAppConfig::defaults_for("Pad");
+    for (read, facts, moves) in [
+        ("e.clientX", false, false),
+        ("e.width", true, false),
+        ("e.movementY", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state x = 0
+  action move(e: PointerEvent):
+    x = {read}
+  view:
+    view width=100 height=100 pointermove=move
+"#
+        ))
+        .unwrap();
+        let (selected, args) = preview_recipe_args(&plan, &config, true).unwrap();
+        assert_eq!(args.iter().any(|a| a.contains("exact_event_facts")), facts);
+        let (_, swift) = emit_links(&selected);
+        assert!(swift.contains(&format!("let macPointerMovement: Bool = {moves}")));
+        assert_eq!(
+            swift.contains("struct MacMovement { var previous: NSPoint? }"),
+            moves
+        );
+        assert!(swift.contains("let macPointerTarget: Bool = false"));
+        assert!(swift.contains("let macKeyTarget: Bool = false"));
+        assert!(swift.contains("let macPointerCaps: Bool = false"));
     }
 }

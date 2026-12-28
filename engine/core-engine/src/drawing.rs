@@ -8,7 +8,9 @@ pub use super::draw_records::CanvasBinding;
 use super::draw_records::{CanvasKey, DrawRecords};
 #[cfg(exact_app_calls)]
 use super::draw_resources::Resources;
+use super::submit::GONE;
 use super::*;
+use exact_core::SmallSort;
 
 /// Inert until the owner commits the verified drawing release.
 pub struct DrawingPresentation<const DATA: bool, const SELECT: u32> {
@@ -159,7 +161,7 @@ impl SurfacePlanCache {
                 }
             }
         }
-        deps.sort_unstable();
+        deps.small_sort();
         deps.dedup();
         Some(deps)
     }
@@ -180,7 +182,8 @@ pub struct CoreDrawing<
     scene: Option<SceneHead>,
     issued: u64,
     shown: Option<PublicationStamp>,
-    #[cfg(exact_native)]
+    /// The canvas shown before `shown`. Every build keeps it, because a press or an edit from that
+    /// canvas can wait in the queue on every host while the host displays the next one.
     previous: Option<PublicationStamp>,
     flight: Option<Flight>,
     whole: bool,
@@ -224,12 +227,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         plan: Plan,
     ) -> Result<DrawingPresentation<DATA, SELECT>, String> {
         let shared = exact_core_plan::PlanRef::new(plan);
-        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), self.core.links)?;
-        let sites = publication::Sites::new(shared.clone(), admitted.used(), self.core.links)?;
+        let admitted = Admitted::<DATA, SELECT>::new(shared.clone(), *self.core.admitted.links())?;
+        let sites =
+            publication::Sites::new(shared.clone(), admitted.used(), *self.core.admitted.links())?;
         let edit = exact_core_plan::presentation::literals::Edit::prepare::<SELECT>(
             self.core.plan.clone(),
             shared,
-            self.core.links,
+            *self.core.admitted.links(),
         )?;
         let session = self.core.session_id();
         Ok(DrawingPresentation {
@@ -252,7 +256,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         core.session
             .as_mut()
             .ok_or("Open the drawing first.")?
-            .apply_presentation(prepared.edit, core.links, &core.view.sites.roots)?;
+            .apply_presentation(
+                prepared.edit,
+                *core.admitted.links(),
+                &core.view.sites.roots,
+            )?;
         prepared.sites.back_guards = core.view.sites.back_guards;
         prepared.sites.drawn_bars = core.view.sites.drawn_bars;
         #[cfg(exact_canvas_images)]
@@ -318,7 +326,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             scene: None,
             issued: 0,
             shown: None,
-            #[cfg(exact_native)]
             previous: None,
             flight: None,
             whole: false,
@@ -471,10 +478,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .scene
             .map_or_else(|| Ok(T::default()), |scene| settle(&mut self.core, scene))?;
         self.flight = None;
-        #[cfg(exact_native)]
-        {
-            self.previous = self.shown;
-        }
+        self.previous = self.shown;
         self.shown = Some(flight.stamp);
         Ok(result)
     }
@@ -541,6 +545,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_app_calls)]
         self.resources.issued(cap.ticket(), _target);
         DrawingCapability(Door::Ordinary(cap, self.incarnation.stamp().clone()))
+    }
+
+    /// The sends of [`CoreEngine::take_activity_sends`], with the authority of this drawing.
+    #[cfg(any(not(exact_core_product), exact_activities))]
+    pub fn take_activity_sends(&mut self) -> Vec<ActivitySend<DrawingCapability>> {
+        let sends = self.core.take_activity_sends().into_iter();
+        sends
+            .map(|send| {
+                let name = send.name;
+                send.wrap(|cap| self.wrap_ordinary(cap, name))
+            })
+            .collect()
     }
 
     /// An app call belongs to both its drawing instance and the underlying Core session.
@@ -629,10 +645,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let core = session.core();
         let row = session.reader().get(slot)?;
         let layout = row.layout?;
+        #[cfg(exact_accent_roles)]
+        let layout = (engine
+            .view
+            .sites
+            .accent(&session.style_reader(), &row, None))
+        .map_or(Some(layout), |accented| accented.row.layout)?;
         let [_, _, width, height] = core.host_frame(&row);
         use exact_core_plan::paint::ScopeColor;
         let role = layout.text.role_ink()
-            && engine.links.style_column == Some(exact_core_plan::StyleColumn::Neutral);
+            && engine.admitted.links().style_column == Some(exact_core_plan::StyleColumn::Neutral);
         let (mut scheme, mut accent) = (None, ScopeColor::Inherit);
         let styles = session.style_reader();
         if styles.has_canvas_colour_scopes() && (layout.text.paired_ink() || role) {
@@ -707,7 +729,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         && plan.str(StrId(u32::from_le_bytes([b0, b1, b2, b3]))) == "display-p3"
                 })
             });
-        let rtl = layout.direction == exact_core_plan::Direction::Rtl;
+        let rtl = layout.direction() == exact_core_plan::Direction::Rtl;
         Some((
             DrawBox {
                 x: 0.,
@@ -1017,11 +1039,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     fn run(&mut self) -> Verdict {
-        let translate = |outer: u64| {
+        // The canvas counts its revisions apart from the core, so the number of a canvas that was
+        // refused or is no longer shown could be a valid core revision.
+        let now = |outer: u64| {
             self.shown
                 .filter(|s| s.outer == outer)
                 .or_else(|| self.flight.map(|f| f.stamp).filter(|s| s.outer == outer))
-                .map(|s| s.inner)
+                .map_or(GONE, |s| s.inner)
+        };
+        // The host can display the next canvas between an input and its turn.
+        let recent = |outer: u64| {
+            let previous = self.previous.filter(|s| s.outer == outer);
+            previous.map_or_else(|| now(outer), |s| s.inner)
         };
         let session = self.core.view.scene.session();
         let generation = self.scene_generation();
@@ -1033,57 +1062,23 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     input,
                     ..
                 } => {
-                    let inner = translate(*revision);
+                    let outer = core::mem::replace(revision, recent(*revision));
                     #[cfg(exact_native)]
-                    let inner = if let Event::Submit { target } = input.as_mut() {
-                        // Text and Return can share a stamp even after the host displays the text.
-                        let previous = self.previous.filter(|s| s.outer == *revision);
-                        let stamp = inner.or_else(|| previous.map(|s| s.inner));
-                        let Some(inner) = stamp.filter(|_| target.revision == *revision) else {
-                            self.core.queue.pop_front();
-                            #[cfg(exact_back_fence_active)]
-                            let _ = self.core.advance_back_fence_on_pop();
-                            return Verdict::Dropped;
-                        };
-                        target.revision = inner;
-                        Some(inner)
-                    } else {
-                        inner
-                    };
-                    if let Some(inner) = inner {
-                        *revision = inner;
-                        #[cfg(exact_native)]
-                        if let Event::Native { target, .. } = input.as_mut() {
-                            if translate(target.revision) == Some(inner) {
-                                target.revision = inner;
-                            }
-                        }
+                    if let Event::Native { target, .. } | Event::Submit { target } = input.as_mut()
+                    {
+                        let same = target.revision == outer;
+                        target.revision = if same { *revision } else { 0 };
                     }
                 }
                 #[cfg(any(exact_native, target_os = "ios"))]
-                Event::Traverse { shown, .. } => {
-                    // An obsolete canvas stamp can equal the current core revision.
-                    let Some(inner) = translate(shown.revision) else {
-                        self.core.queue.pop_front();
-                        #[cfg(exact_back_fence_active)]
-                        let _ = self.core.advance_back_fence_on_pop();
-                        return Verdict::Dropped;
-                    };
-                    shown.revision = inner;
-                }
+                Event::Traverse { shown, .. } => shown.revision = now(shown.revision),
                 Event::Observed { record, .. }
                     if record.session == session && record.generation == generation =>
                 {
-                    if let Some(inner) = translate(record.revision) {
-                        record.revision = inner;
-                    }
+                    record.revision = now(record.revision);
                 }
                 #[cfg(exact_native)]
-                Event::Native { target, .. } => {
-                    if let Some(inner) = translate(target.revision) {
-                        target.revision = inner;
-                    }
-                }
+                Event::Native { target, .. } => target.revision = recent(target.revision),
                 _ => {}
             }
         }
@@ -1276,6 +1271,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 {
     forward_methods! { CoreDrawing;
         fn live_clock(&mut self, now_ms: Box<dyn FnMut() -> f64>) -> Verdict;
+        fn present_frames(&mut self, interval_ms: f64) -> Verdict;
         fn deadline(&self) -> Option<Deadline>;
         fn armed_deadline(&mut self) -> Option<ArmedDeadline>;
         fn post_deadline(&mut self, arm: ArmedDeadline, now_ms: f64) -> Verdict;

@@ -145,3 +145,37 @@ fn scratch_removes_a_proxy_socket_outside_its_directory() {
     drop(scratch);
     assert!(!socket.exists(), "the scratch owns its proxy's socket name");
 }
+
+/// The record of a test over many simulated days is longer than any host's reply.
+#[test]
+fn a_long_reply_is_read_whole_and_the_next_one_answers_its_own_request() {
+    use exact_session::api::{send, Reply};
+    let (stream, mut peer) = UnixStream::pair().unwrap();
+    let long = "a".repeat(16 * 1024 * 1024);
+    let urls = [long, "/next".to_owned()];
+    let said = urls.clone();
+    let writer = std::thread::spawn(move || {
+        for (seq, url) in (1..).zip(said) {
+            let (checkpoint, result) = (String::new(), Ok(Answer::Url(url)));
+            send(
+                &mut peer,
+                &Reply {
+                    seq,
+                    checkpoint,
+                    result,
+                },
+            )
+            .unwrap();
+        }
+        // The client still writes to it.
+        peer
+    });
+    let client = Client::over(stream).unwrap();
+    for url in urls {
+        match client.call(Op::Url) {
+            Ok(Answer::Url(read)) => assert!(read == url, "read {} bytes", read.len()),
+            other => panic!("{:?}", other.map(drop)),
+        }
+    }
+    writer.join().unwrap();
+}

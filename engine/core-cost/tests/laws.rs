@@ -7,9 +7,7 @@
 //! list at the three targets, and Notes' seven turns; each is judged whole and by bracket:
 //! its input, each publication attempt for each node it changes, the empty take and a
 //! blocked one among them, and its acknowledgement (`src/judge.rs`, whose seeds
-//! `tests/judge.rs` holds). Every law is read and every failure reported. The current
-//! engine's press is the control leg: the same reading of it must hold the flat law, or the
-//! instrument is refused.
+//! `tests/judge.rs` holds). Every law is read and every failure reported.
 //!
 //! The counter these readings take exists only on macOS, so the file compiles only there.
 #![cfg(target_os = "macos")]
@@ -70,21 +68,6 @@ fn the_core_meets_the_cost_laws() {
     let scroll = decode(product::scroll::BYTES);
     let parent = decode(product::parent::BYTES);
     let (list, window) = (decode(product::list::BYTES), decode(product::window::BYTES));
-    let press = Op::Press(0);
-    let control: Vec<f64> = (SIZES.iter())
-        .map(|&n| {
-            let o = Options::default();
-            cheapest(|| rows_op_with(core(&rows).unwrap(), n, press, none, &o)).work
-        })
-        .collect();
-    for (a, b, growth, bound) in growths(Law::Flat, &control) {
-        law(growth, bound, None)
-            .unwrap_or_else(|why| panic!("the control leg fails from {a} to {b}: {why}"));
-    }
-    println!(
-        "LAW current press {}",
-        control[SIZES.len() - 1] / control[0]
-    );
     // Every Rows operation at its three targets, the scroll, a property of the rows' parent,
     // and the one-row reply into the rows as a keyed list, mounted whole and windowed: each
     // whole and by bracket. Record reply readings for calibrated decoder envelope checks.
@@ -144,19 +127,27 @@ fn the_core_meets_the_cost_laws() {
         reading
     }));
 
-    // Calibrated decoder envelope checks (LLP 1190 C9): independently calibrate the
-    // streaming list decoder on Rows and Notes reply bodies at all four sizes, check
-    // gross action against `envelope(N) + 1.25 * max(4, diff(10))`, and verify a seeded
-    // `extra_linear_row_work` defect passes legacy allowances while failing calibration.
-    for (op_name, make_op) in [
-        ("reply-equal", (|_: usize| Op::Equal) as fn(usize) -> Op),
-        ("reply-one-head", (|_: usize| Op::One(0)) as fn(usize) -> Op),
+    // Each reply beside its decoder, measured apart on the same body (LLP 1190 C9). Work for
+    // every row, seeded here, hides under the allowance for each byte and not from this.
+    for (op_name, bound, make_op) in [
+        (
+            "reply-equal",
+            FLAT,
+            (|_: usize| Op::Equal) as fn(usize) -> Op,
+        ),
+        (
+            "reply-one-head",
+            EDIT_INPUT,
+            (|_: usize| Op::One(0)) as fn(usize) -> Op,
+        ),
         (
             "reply-one-middle",
+            EDIT_INPUT,
             (|n: usize| Op::One(n / 2)) as fn(usize) -> Op,
         ),
         (
             "reply-one-tail",
+            EDIT_INPUT,
             (|n: usize| Op::One(n - 1)) as fn(usize) -> Op,
         ),
     ] {
@@ -172,7 +163,7 @@ fn the_core_meets_the_cost_laws() {
             })
             .collect();
         if let Some(reads) = rows_reads.get(op_name) {
-            failures.extend(judge_calibrated(op_name, reads, &envelopes));
+            failures.extend(judge_calibrated(op_name, bound, reads, &envelopes));
             if op_name == "reply-one-middle" {
                 let seeded: Vec<Reading> = reads
                     .iter()
@@ -188,18 +179,19 @@ fn the_core_meets_the_cost_laws() {
                     "extra_linear_row_work hides under the legacy 123 insns/B allowance"
                 );
                 assert!(
-                    !judge_calibrated("seed-extra-linear", &seeded, &envelopes).is_empty(),
+                    !judge_calibrated("seed-extra-linear", bound, &seeded, &envelopes).is_empty(),
                     "calibrated decoder envelope must refuse extra_linear_row_work"
                 );
             }
         }
     }
-    for (turn, name, changed, extra) in [
-        (2usize, "notes-list-reply", true, None),
-        (3usize, "notes-equal-reply", false, None),
+    for (turn, name, bound, changed, extra) in [
+        (2usize, "notes-list-reply", EDIT_INPUT, true, None),
+        (3usize, "notes-equal-reply", FLAT, false, None),
         (
             7usize,
             "notes-save-and-refresh",
+            EDIT_INPUT,
             true,
             Some(&br#"{"id":1,"title":"Note 1x"}"#[..]),
         ),
@@ -216,7 +208,7 @@ fn the_core_meets_the_cost_laws() {
             })
             .collect();
         if let Some(reads) = notes_reads.get(&turn) {
-            failures.extend(judge_calibrated(name, reads, &envelopes));
+            failures.extend(judge_calibrated(name, bound, reads, &envelopes));
         }
     }
 

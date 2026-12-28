@@ -1,0 +1,12 @@
+type BluetoothState = { status: string }
+type Peripheral = { id: string, name: string, rssi: int }
+type ScanResult = { devices: Peripheral[] }
+type Packet = { sequence: int, value: string }
+
+module:
+  requires device.bluetooth
+  present requestBluetooth() -> bool
+  stream state: BluetoothState latest-value
+  stream scan(services: string[]): ScanResult latest-value
+  stream notifications(device: string, service: string, characteristic: string): Packet lossless(32)
+  async write(device: string, service: string, characteristic: string, value: string) -> bool

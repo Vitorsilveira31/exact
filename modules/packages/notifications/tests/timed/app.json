@@ -1,0 +1,7 @@
+{
+  "app": {"id": "dev.exact.alarm", "name": "Timed"},
+  "host": {"android": {"notificationIcon": "assets/bell.xml"}},
+  "packages": ["@exact/notifications"],
+  "grants": ["notifications.deliver"],
+  "permissions": {"android.permission.POST_NOTIFICATIONS": "Tells you what is due."}
+}

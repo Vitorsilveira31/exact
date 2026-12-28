@@ -57,7 +57,7 @@ ${signOut}    nav = reset(nav, "/login")
     window.rounds = new BroadcastChannel('rounds');
     window.rounds.onmessage = () => { window.heard++; };
   });
-  const windows = [], opens = types ? 'home' : 'login';
+  const windows = [];
   // What each window has sent since the last reading. A window hears a round after everything that
   // was sent before it, so the answers to that are out before the next round.
   const sent = async () => {
@@ -76,7 +76,7 @@ ${signOut}    nav = reset(nav, "/login")
     const window = i ? await context.newPage() : page;
     windows.push(window);
     await window.goto(url);
-    await heading(window, opens);
+    await heading(window, 'home');
     await window.getByText(`Allowed ${!!types}`, {exact: true}).waitFor();
     expect((await sent()).slice(0, i)).toEqual(Array(i).fill(0));
   }
@@ -380,6 +380,43 @@ component App:
     await heading(page, 'private');
   });
 
+published('an upload in another window goes on after a sign-out', 'windows-upload', `${session}${tabs}
+component App:
+  resource session = getSession() as shape Session else empty()
+  mutation saved as shape Session
+  action save:
+    send saved = saveDraft()
+  action out:
+    nav = reset(nav, "/login")
+  view:
+    column:
+      h1 top(nav).name
+      button "Save" press=save
+      button "Sign out" press=out
+`, '/', async page => {
+  const other = await page.context().newPage(), url = new URL('/account', page.url()).href;
+  const saved = Promise.withResolvers();
+  other.setDefaultTimeout(5000);
+  let signedIn = true;
+  await page.context().route('https://session.invalid/**', async route => {
+    if (route.request().url().endsWith('/save')) await saved.promise;
+    await route.fulfill({json: {signedIn}, headers: cors});
+  });
+  for (const window of [page, other]) {
+    await window.goto(url);
+    await heading(window, 'account');
+  }
+  const save = request => request.url().endsWith('/save');
+  const ended = Promise.race(['requestfinished', 'requestfailed']
+    .map(event => page.waitForEvent(event, save).then(() => event)));
+  await press(page, 'Save');
+  signedIn = false;
+  await press(other, 'Sign out');
+  for (const window of [page, other]) await heading(window, 'login');
+  saved.resolve();
+  expect(await ended).toBe('requestfinished');
+});
+
 published('the end of an earlier upload does not end the wait for a later sign-out', 'windows-later', `${session}${pending}
 component App:
   resource session = getSession() as shape Session else empty()
@@ -657,8 +694,8 @@ component App:
     await heading(page, 'account');
   });
 
-// The guard of the other tab still waits for its answer when the field takes the sign-out back. The
-// refusal that comes with the answer is news to the other windows.
+// The guard of the other tab has let the visitor in and asks again after the field has taken the
+// sign-out back. The refusal that comes with the answer is news to the other windows.
 published('a guard that refuses after a field took a sign-out back sends a signal', 'windows-refused', `${session}${tabs}
 component App:
   resource session = getSession() as shape Session else empty()
@@ -670,19 +707,21 @@ component App:
   view:
     column:
       h1 top(nav).name
+      text \`Signed in \${session.signedIn}\`
       button "Sign out" press=out
       if top(nav).name == "home":
         input blur=stay aria-label="Draft"
 `, '/', async page => {
-    const asked = Promise.withResolvers(), answer = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    let signedIn = true;
     await page.context().addInitScript(countSignals);
     await page.context().route('https://session.invalid/**', async route => {
-      asked.resolve();
-      await answer.promise;
-      await route.fulfill({json: {signedIn: false}, headers: cors});
+      if (!signedIn) await answer.promise;
+      await route.fulfill({json: {signedIn}, headers: cors});
     });
     await page.goto(new URL('/', page.url()).href);
-    await asked.promise;
+    await page.getByText('Signed in true', {exact: true}).waitFor();
+    signedIn = false;
     await page.getByRole('textbox').focus();
     await page.getByRole('button', {name: 'Sign out'}).evaluate(node => node.click());
     expect(await page.evaluate(() => window.sent)).toBe(0);
@@ -828,12 +867,122 @@ component App:
     expect(await page.getByRole('heading').textContent()).toBe('account');
   });
 
+// A kept answer opens an app before the server answers, or without a connection. It does not outlive
+// a 401 or a 403. A development page does not run `keep`.
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  published(`a refusal of the server ends a kept answer in ${engine}`, `windows-kept-refused-${engine}`, `${session}type News = {
+  title: string,
+}
+source getNews() -> News:
+  url "https://session.invalid/news"
+routes nav:
+  home "/" render=client
+  account "/account" render=client
+    when session.signedIn else redirect login
+  login "/login" render=client
+component App:
+  resource session = getSession() as shape Session else empty() keep
+  resource news = getNews() as shape News else empty(title="none") keep
+  action account:
+    nav = go(nav, "/account")
+  action again:
+    refresh session
+    refresh news
+  view:
+    column:
+      h1 top(nav).name
+      text \`News \${news.title}\`
+      text \`Failed \${failed(session) && failed(news)}\`
+      button "Account" press=account
+      button "Again" press=again
+`, '/', async (page, mode) => {
+    const context = page.context(), url = new URL('/account', page.url()).href, keeps = mode === 'release';
+    let answer, held, asked = Promise.withResolvers();
+    const open = {status: 200, json: {signedIn: true, title: 'first'}, headers: cors};
+    await context.route('https://session.invalid/**', async route => {
+      if (held) asked.resolve();
+      await held?.promise;
+      await (answer ? route.fulfill(answer) : route.abort());
+    });
+    await context.addInitScript(() => {
+      window.shown = [];
+      new MutationObserver(() => {
+        const title = document.querySelector('h1'), name = title?.textContent;
+        if (name && title.checkVisibility({opacityProperty: true, visibilityProperty: true}) && window.shown.at(-1) !== name) window.shown.push(name);
+      }).observe(document, {attributes: true, childList: true, subtree: true, characterData: true});
+    });
+    const says = (window, text) => window.getByText(text, {exact: true}).waitFor();
+    const stored = () => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('exact:kept:')).length);
+    const visit = async check => {
+      const other = await context.newPage();
+      other.setDefaultTimeout(5000);
+      await other.goto(url);
+      await check(other);
+      await other.close();
+    };
+    answer = open;
+    await page.goto(url);
+    for (const status of [401, 403]) {
+      await heading(page, 'account');
+      await says(page, 'News first');
+      expect(await stored()).toBe(keeps ? 2 : 0);
+      if (keeps) for (const failure of [null, {status: 500, json: {}, headers: cors}]) {
+        answer = failure;
+        await visit(async other => {
+          await says(other, 'Failed true');
+          await says(other, 'News first');
+          await heading(other, 'account');
+          expect(await other.evaluate(() => window.shown)).toEqual(['account']);
+        });
+        expect(await stored()).toBe(2);
+      }
+      answer = {status, json: {}, headers: cors};
+      if (keeps) {
+        held = Promise.withResolvers();
+        asked = Promise.withResolvers();
+        await visit(async other => {
+          await asked.promise;
+          expect(await other.evaluate(() => window.shown)).toEqual([]);
+          held.resolve();
+          await heading(other, 'login');
+          await says(other, 'News none');
+        });
+        held = undefined;
+        expect(await stored()).toBe(0);
+      }
+      await visit(async other => {
+        await heading(other, 'login');
+        await says(other, 'Failed true');
+        expect(await other.evaluate(() => window.shown)).toEqual(['login']);
+      });
+      if (!keeps) {
+        answer = open;
+        continue;
+      }
+      await press(page, 'Again');
+      await heading(page, 'login');
+      await says(page, 'News none');
+      // Asking again brings back nothing while the answer is on its way.
+      answer = open;
+      held = Promise.withResolvers();
+      await press(page, 'Again');
+      await says(page, 'Failed false');
+      await says(page, 'News none');
+      await heading(page, 'login');
+      held.resolve();
+      held = undefined;
+      await says(page, 'News first');
+      await press(page, 'Account');
+    }
+  }, [], {}, engine);
+}
+
 // A page with this many rows takes another way through its first turn (`coldPatch`). The timer starts
 // only if that turn has committed.
 const rows = Array.from({length: 60}, (_, i) => `      text "Row ${i}"\n`).join('');
 const plain = tabs.replaceAll('  tab ', '  ').replace('client:', 'client');
 for (const [what, name, routes, state, out, home] of [
-  ['a state', 'windows-large-state', tabs.replace('session.signedIn', 'allowed'), '  state allowed = false\n', '', 'login'],
+  ['a state', 'windows-large-state', tabs.replace('session.signedIn', 'allowed'), '  state allowed = false\n', '', 'home'],
   ['a server', 'windows-large-server', plain, `  resource session = getSession() as shape Session else empty()
   mutation ended as shape Session
 `, '    send ended = endSession()\n', 'home'],
@@ -896,3 +1045,81 @@ component App:
   await heading(page, 'login');
   expect(await kept()).toBe(0);
 });
+
+// `reset` ends a person's use of the app. Nothing that the server said to them before it is stored,
+// also when the answer comes later or to another window.
+for (const engine of ['chromium', 'webkit', 'firefox']) for (const guarded of [false, true]) {
+  published(`a reset deletes every kept answer ${guarded ? 'with' : 'without'} a guard in ${engine}`, `windows-kept-reset-${guarded}-${engine}`, `${session}type News = {
+  title: string,
+}
+source getNews() -> News:
+  url "https://session.invalid/news"
+routes nav:
+  home "/" render=client
+  account "/account" render=client${guarded ? '\n    when session.signedIn else redirect login' : ''}
+  login "/login" render=client
+component App:
+  resource session = getSession() as shape Session else empty() keep
+  resource news = getNews() as shape News else empty(title="none") keep
+  action again:
+    refresh news
+  action enter:
+    nav = reset(nav, "/")
+    refresh news
+  action out:
+    nav = reset(nav, "/login")
+  view:
+    column:
+      h1 top(nav).name
+      text \`News \${news.title}\`
+      button "Again" press=again
+      button "Enter" press=enter
+      button "Sign out" press=out
+`, '/', async (page, mode) => {
+    // Only a release keeps answers.
+    if (mode === 'development') return;
+    const context = page.context(), url = new URL('/account', page.url()).href;
+    let title = 'first', held, asked = 0;
+    await context.route('https://session.invalid/**', async route => {
+      const json = {signedIn: true, title};
+      asked++;
+      await held?.promise;
+      await route.fulfill({status: 200, json, headers: cors});
+    });
+    const says = (window, text) => window.getByText(text, {exact: true}).waitFor();
+    const stored = () => page.evaluate(() => Object.keys(localStorage)
+      .filter(key => key.startsWith('exact:kept:')).map(key => JSON.parse(JSON.parse(localStorage[key]).b).title));
+    await page.goto(url);
+    await says(page, 'News first');
+    const other = await context.newPage();
+    other.setDefaultTimeout(5000);
+    await other.goto(url);
+    await says(other, 'News first');
+    expect(await stored()).toEqual(['first', 'first']);
+
+    title = 'late';
+    held = Promise.withResolvers();
+    const {resolve} = held;
+    asked = 0;
+    await press(page, 'Again');
+    await press(other, 'Again');
+    while (asked < 2) await page.evaluate(() => new Promise(requestAnimationFrame));
+    held = undefined;
+    title = 'next';
+    await press(page, 'Sign out');
+    await heading(page, 'login');
+    expect(await stored()).not.toContain('first');
+    resolve();
+    await says(page, 'News late');
+    // The other window dropped its request and asked again. The server may not know of the sign-out
+    // yet, so that answer is not stored either. A guard asks for its own source.
+    await says(other, 'News next');
+    expect(await stored()).not.toContain('late');
+    if (!guarded) expect(await stored()).toEqual([]);
+
+    // A sign-in asks for the next person's answer in the action that resets.
+    await press(page, 'Enter');
+    await says(page, 'News next');
+    expect(await stored()).toContain('next');
+  }, [], {}, engine);
+}

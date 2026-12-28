@@ -2,6 +2,7 @@
 //! Every relation is a range of one ordered set, tagged in the first word of its keys, so the
 //! set's code is linked once for all of them.
 use crate::*;
+use exact_sort::SmallSort;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -96,12 +97,12 @@ impl SmallU64Set {
             Self::Inline { buf, len } => {
                 let slice = &mut buf[..*len];
                 if slice.len() > 1 {
-                    slice.sort_unstable();
+                    slice.small_sort();
                 }
                 slice
             }
             Self::Heap(v) => {
-                v.sort_unstable();
+                v.small_sort();
                 v.dedup();
                 v.as_slice()
             }
@@ -246,6 +247,7 @@ fn same_index_fields(a: Entry, b: Entry) -> bool {
         && outlet(a) == outlet(b)
         && a.modal_group == b.modal_group
         && is_modal(a) == is_modal(b)
+        && a.pane_hidden() == b.pane_hidden()
 }
 
 /// An entry's order in its outlet: stack order, then visit.
@@ -468,7 +470,8 @@ impl EntryIndex {
                 entries.get(&visit).filter(|(entry, _)| entry.node != 0).and_then(|&(entry, _)| {
                     let outlet = outlet(entry);
                     let order = u64::from(entry.stack_order());
-                    let covered_entry = if pending || (tabbed && outlet & 1 == 0) {
+                    let hidden = pending || entry.pane_hidden();
+                    let covered_entry = if hidden || (tabbed && outlet & 1 == 0) {
                         true
                     } else if let Some((top_group, top_order)) =
                         modal_top.filter(|(group, _)| entry.modal_group <= *group)

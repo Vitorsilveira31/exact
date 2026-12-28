@@ -5,7 +5,6 @@ edition = "2021"
 publish = false
 
 [dependencies]
-exact-secrets = { path = "../../../secrets", features = ["desktop"] }
 exact-module-door = { path = "../../door" }
 exact-module-doubles = { path = "../../doubles" }
 exact-module-schema = { path = "../../schema" }

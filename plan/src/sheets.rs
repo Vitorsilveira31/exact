@@ -20,6 +20,18 @@ impl Plan {
     /// A compiler-owned viewport record. Its sole field names a zero-based split row.
     pub const SPLIT_READ: &str = "@splitCollapsed";
 
+    /// A compiler-owned Boolean slot, true while the person has the pane of a split hidden. The
+    /// rest of its name is the zero-based split row.
+    pub const PANE_HIDDEN: &str = "@paneHidden:";
+
+    /// The row and the slot of every split, in an app that names a pane in one of the three calls.
+    pub fn pane_slots(&self) -> impl Iterator<Item = (usize, crate::SlotsId)> + '_ {
+        self.slots.iter().enumerate().filter_map(|(at, slot)| {
+            let split = self.str(slot.name).strip_prefix(Self::PANE_HIDDEN)?;
+            Some((split.parse().ok()?, crate::SlotsId(at as u32)))
+        })
+    }
+
     /// Whether the app reads the collapse decision of any declared split.
     pub fn reads_split(&self) -> bool {
         self.resources

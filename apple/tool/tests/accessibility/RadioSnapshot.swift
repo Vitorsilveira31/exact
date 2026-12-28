@@ -27,8 +27,21 @@ final class Observe: XCTestCase {
     XCTAssertEqual(app.buttons.matching(identifier: "A").count, 1)
     XCTAssertFalse(reverse.isEnabled)
     XCTAssertLessThan(reverse.frame.minX, app.buttons["Reverse A"].frame.minX)
+    func again(_ count: Int, _ step: String) {
+      let shown = app.staticTexts["Again \(count)"].waitForExistence(timeout: 5)
+      XCTAssertTrue(shown, "\(step): \(app.debugDescription)")
+    }
+    center(a).tap()
+    again(1, "a tap on the selected segment")
     center(a).press(forDuration: 0.1, thenDragTo: center(b))
     expect("B")
+    again(0, "a drag to another segment")
+    center(b).tap()
+    again(1, "a tap after a drag")
+    let outside = b.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 6))
+    center(b).press(forDuration: 0.1, thenDragTo: outside)
+    center(b).tap()
+    again(2, "one press after a drag out of the segment")
     XCTAssertTrue(reverse.isEnabled)
     let portrait = b.frame.maxX
     device.orientation = .landscapeLeft

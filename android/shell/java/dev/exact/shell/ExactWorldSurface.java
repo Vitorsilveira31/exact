@@ -23,7 +23,7 @@ import java.util.Map;
  * LLP 1225.004 D1/D4). Meets libexact_surface.so strictly across JNI and serializes
  * native handle access against teardown.
  */
-public final class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
+public class ExactWorldSurface implements SurfaceHolder.Callback, InputManager.InputDeviceListener {
     public static final int POST_ACCEPTED = 0;
     public static final int POST_FULL = 1;
     public static final int POST_OVERSIZED = 2;
@@ -33,19 +33,6 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
         void onReady();
         void onFailure(String message);
         void onRecord(String json);
-    }
-
-    private static volatile boolean libraryLoaded = false;
-
-    private static void ensureLibrary() {
-        if (!libraryLoaded) {
-            synchronized (ExactWorldSurface.class) {
-                if (!libraryLoaded) {
-                    System.loadLibrary("exact_surface");
-                    libraryLoaded = true;
-                }
-            }
-        }
     }
 
     private static native long nativeOpen(
@@ -83,10 +70,10 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private final Activity activity;
     private final Listener listener;
     private final InputManager inputs;
-    private final Object handleLock = new Object();
-    private final Map<SurfaceHolder, Long> holders = new IdentityHashMap<>();
+    final Object handleLock = new Object();
+    private final Map<Object, Long> holders = new IdentityHashMap<>();
     private long nextHolder = 0;
-    private long handle = 0;
+    long handle = 0;
     private volatile boolean ready = false;
     private volatile boolean destroyed = false;
     private boolean terminalFailureReported = false;
@@ -99,10 +86,18 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
     private volatile ExactWorldGlyphs glyphs;
 
     public ExactWorldSurface(Activity activity, String game, Listener listener) {
+        this(activity, listener);
+        open(game);
+    }
+
+    ExactWorldSurface(Activity activity, Listener listener) {
         this.activity = activity;
         this.listener = listener;
         inputs = activity.getSystemService(InputManager.class);
-        ensureLibrary();
+        System.loadLibrary("exact_surface");
+    }
+
+    final void open(String game) {
         synchronized (handleLock) {
             this.handle = nativeOpen(
                     this, game, activity.getAssets(), activity.getFilesDir().getAbsolutePath());
@@ -262,33 +257,54 @@ public final class ExactWorldSurface implements SurfaceHolder.Callback, InputMan
         }
     }
 
-    private float density() {
+    /** Pixels of the window for each point of the page. */
+    float density() {
         return activity.getResources().getDisplayMetrics().density;
     }
 
     @Override public void surfaceCreated(SurfaceHolder holder) {
+        windowCreated(holder, holder.getSurface());
+    }
+
+    final void canvasInsets(Insets none) {
+        synchronized (handleLock) {
+            if (handle != 0) nativeInsets(handle, none, none, none, none, density());
+        }
+    }
+
+    final void windowCreated(Object holder, Surface surface) {
         synchronized (handleLock) {
             if (handle == 0 || holders.containsKey(holder)) return;
             long token = ++nextHolder;
             holders.put(holder, token);
-            nativeSurfaceCreated(handle, token, holder.getSurface());
+            nativeSurfaceCreated(handle, token, surface);
         }
     }
 
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {
+        windowChanged(holder, format, width, height);
+    }
+
+    /** Whether the renderer took the size. */
+    final boolean windowChanged(Object holder, int format, int width, int height) {
         synchronized (handleLock) {
             Long token = holders.get(holder);
+            if (handle == 0 || token == null) return false;
             try {
-                if (handle != 0 && token != null) {
-                    nativeSurfaceChanged(handle, token, format, width, height, density());
-                }
+                nativeSurfaceChanged(handle, token, format, width, height, density());
+                return true;
             } catch (IllegalStateException refused) {
                 Log.w("ExactWorldSurface", refused.getMessage());
+                return false;
             }
         }
     }
 
     @Override public void surfaceDestroyed(SurfaceHolder holder) {
+        windowDestroyed(holder);
+    }
+
+    final void windowDestroyed(Object holder) {
         synchronized (handleLock) {
             Long token = holders.remove(holder);
             if (handle != 0 && token != null) {

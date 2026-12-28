@@ -122,14 +122,7 @@ fn intrinsic_cache_distinguishes_stretch_room_at_the_same_percentage_basis() {
 
 #[test]
 fn compact_node_cache_keeps_four_way_lru_and_single_slot_fast_paths() {
-    for start in [0, (1 << 28) - 2, u32::MAX - 5] {
-        check_node_cache(start);
-    }
-}
-
-fn check_node_cache(start: u32) {
     let arena = FragmentArena::default();
-    arena.store.borrow_mut().spaces = SpaceInterner::starting_at(start);
     let node = NodeKey {
         index: 1,
         generation: 1,
@@ -197,6 +190,36 @@ fn check_node_cache(start: u32) {
     }
 }
 
+/// The entry holds a digest of the space, which another space can have too.
+#[test]
+fn a_layout_answers_only_in_its_own_space() {
+    let arena = FragmentArena::default();
+    let mut cache = NodeCache::new(&arena, NodeKey::default());
+    let space = |width| {
+        let mut space = ConstraintSpace::default();
+        space.available[0] = Available::Definite(LayoutUnit::from_raw(width));
+        SpaceId::of(&space).unwrap()
+    };
+    let mut seen = std::collections::HashMap::new();
+    let [one, other] = (0..)
+        .find_map(|width| {
+            let before = seen.insert(space(width).digest(), width)?;
+            Some([space(before), space(width)])
+        })
+        .unwrap();
+    let [one, other] = [one, other].map(|space| (space, Epoch(1)));
+    let id = arena.insert(Fragment {
+        key: one,
+        ..Fragment::default()
+    });
+    for kind in [CacheKind::Layout, CacheKind::Measure] {
+        cache.store(crate::Solver::Block, kind, id);
+        assert!(cache.lookup(crate::Solver::Block, kind, one).is_some());
+        assert!(cache.lookup(crate::Solver::Block, kind, other).is_none());
+    }
+    arena.release(id);
+}
+
 #[test]
 fn rollback_frees_the_speculative_slot_without_evicting_a_live_offer() {
     check_rollback_slots([None; 2]);
@@ -214,7 +237,7 @@ fn check_rollback_slots(stretch_fit: [Option<LayoutUnit>; 2]) {
     };
     let store = |cache: &mut NodeCache, solver, epoch| {
         let id = arena.insert(Fragment {
-            key: (SpaceId(0), epoch),
+            key: (SpaceId::default(), epoch),
             ..Fragment::default()
         });
         for kind in [CacheKind::Layout, CacheKind::Measure] {
@@ -233,10 +256,14 @@ fn check_rollback_slots(stretch_fit: [Option<LayoutUnit>; 2]) {
     for solver in solvers {
         for kind in [CacheKind::Layout, CacheKind::Measure] {
             assert!(
-                cache.lookup(solver, kind, (SpaceId(0), Epoch(1))).is_some(),
+                cache
+                    .lookup(solver, kind, (SpaceId::default(), Epoch(1)))
+                    .is_some(),
                 "{solver:?} {kind:?}"
             );
-            assert!(cache.lookup(solver, kind, (SpaceId(0), Epoch(2))).is_none());
+            assert!(cache
+                .lookup(solver, kind, (SpaceId::default(), Epoch(2)))
+                .is_none());
         }
         assert!(cache.intrinsic(solver, input(Epoch(1))).is_some());
         assert!(cache.intrinsic(solver, input(Epoch(2))).is_none());

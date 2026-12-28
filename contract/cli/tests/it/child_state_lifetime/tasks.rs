@@ -121,14 +121,11 @@ component Clock(idle: number):
     let root = format!("component Clock:\n  inject:\n    idle: number = 5{clock}");
     for source in [source, &root] {
         contract::compile(source).unwrap();
-        for (schedule, id) in [
-            ("after(500, tick, tolerance=idle)", "lower-timer-wait"),
-            ("every(idle, tick)", "lower-timer-literal"),
-            ("after(idle, tick)", "lower-timer-computed"),
-        ] {
-            let invalid = source.replace("after(500, tick, wait=idle)", schedule);
-            let error = contract::compile(&invalid).expect_err(schedule);
-            assert_eq!(error.id, id, "{error}");
+        let replace = |schedule| source.replace("after(500, tick, wait=idle)", schedule);
+        let error = contract::compile(&replace("after(500, tick, tolerance=idle)")).unwrap_err();
+        assert_eq!(error.id, "lower-timer-wait", "{error}");
+        for schedule in ["every(idle, tick)", "after(idle, tick)"] {
+            contract::compile(&replace(schedule)).expect(schedule);
         }
     }
 }
@@ -163,4 +160,75 @@ component Clock(step: number):
     assert_eq!(text(&r, "clock"), "9");
     press(&mut r, "clock").unwrap();
     assert_eq!(r.timer_due_ms(), None);
+}
+
+#[test]
+fn a_fixed_tab_panel_defers_its_view_but_keeps_its_childs_work() {
+    let src = r#"type P = { n: number }
+routes nav:
+  tab home "/"
+  tab draft "/draft"
+component App:
+  action show(tab: string):
+    nav = select(nav, tab)
+  view:
+    main navigationKey=nav.tab navigationBack="back":
+      row role="tablist":
+        button "Home" id="back" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=show("home")
+        button "Draft" testId="draft" role="tab" aria-controls="panel-draft" aria-selected=(nav.tab == "draft") press=show("draft")
+      column role="tabpanel" id="panel-home":
+        column navigationKey="home":
+          text "Home"
+      column role="tabpanel" id="panel-draft":
+        Editor()
+component Editor:
+  state n = 0
+  resource rows = items() when n > 0 as shape P[]
+  mutation saved as shape P[]
+  action save:
+    send saved = wait()
+  action tick:
+    n = n + 1
+  task refresh mount:
+    every(1000, tick)
+  view:
+    column navigationKey="draft":
+      button "Save" press=save testId="save"
+      text `${n}|${rows.length}|${pending(saved)}` testId="editor"
+"#;
+    let mut r = boot(src);
+    // Use the tab region link to check mounting, and the runner's
+    // data source below to check reads and pending sends.
+    let mut session = exact_core_plan::boot_selected(
+        r.plan().redecode().unwrap(),
+        1,
+        Default::default(),
+        "/",
+        0.,
+        exact_core_plan::Links {
+            regions: Some(exact_core_plan::TAB_REGIONS),
+            columns: Some(&exact_core_plan::TAB_COLUMNS),
+            ..exact_core_link::dynamic(exact_core_plan::StyleColumn::Ios)
+        },
+    )
+    .unwrap();
+    assert!(session.target("save").is_none());
+    let draft = session.target("draft").unwrap();
+    session
+        .dispatch(draft, exact_plan::EventKind::Press, None)
+        .unwrap();
+    assert!(session.target("save").is_some());
+
+    r.advance_timed(1_000.0);
+    r.act("show", vec![Value::str("draft")]).unwrap();
+    assert_eq!(text(&r, "editor"), "1|2|false");
+    press(&mut r, "save").unwrap();
+    r.act("show", vec![Value::str("home")]).unwrap();
+    r.advance_timed(2_000.0);
+    r.act("show", vec![Value::str("draft")]).unwrap();
+    assert_eq!(text(&r, "editor"), "2|2|true");
+
+    // A resource alone also needs the state its gate reads at launch.
+    let without_timer = src.replace("  task refresh mount:\n    every(1000, tick)\n", "");
+    contract::compile(&without_timer).unwrap();
 }

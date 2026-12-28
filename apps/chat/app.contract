@@ -291,10 +291,10 @@ component Chat:
         if !reading && !inContext && thread.messages.length > 0:
           button (replies ? "All messages" : "Replies only") press=filterResults(!replies, withImages, starredOnly) aria-keyshortcuts="F5" testId="toggle" width=120 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
       row height=34 gap=12 align-items="center" flex-shrink=0 align-self="center" width="100%" max-width=1120:
-        input value=query input=search submit=nextHit inputmode="search" placeholder="Search messages" aria-label="Search messages" maxlength=256 height=34 flex=1 min-width=0 testId="search"
+        input value=query input=search submit=nextHit inputmode="search" placeholder="Search messages" aria-label="Search messages" maxlength=256 height=34 flex=1 min-width=0 id="search" testId="search"
         if hasImages:
           button (withImages ? "✓ With images" : "With images") aria-label="With images" aria-pressed=withImages press=filterResults(replies, !withImages, starredOnly) disabled=(reading || inContext) testId="images" width=126 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 border-radius=6 color=(withImages ? "light-dark(#ffffff, #201c48)" : "light-dark(#4741a9, #d9d6ff)") background-color=(withImages ? "light-dark(#514ab7, #c4bffe)" : "light-dark(#e4e3fb, #3d3965)")
-        button (starredOnly ? "✓ Starred" : "Starred") aria-label="Starred messages" aria-pressed=starredOnly press=filterResults(replies, withImages, !starredOnly) disabled=(reading || inContext) testId="stars" width=92 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 border-radius=6 color=(starredOnly ? "light-dark(#ffffff, #201c48)" : "light-dark(#4741a9, #d9d6ff)") background-color=(starredOnly ? "light-dark(#514ab7, #c4bffe)" : "light-dark(#e4e3fb, #3d3965)")
+        button (starredOnly ? "✓ Starred" : "Starred") aria-label="Starred messages" aria-pressed=starredOnly press=filterResults(replies, withImages, !starredOnly) disabled=(reading || inContext) id="stars" testId="stars" width=92 height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 border-radius=6 color=(starredOnly ? "light-dark(#ffffff, #201c48)" : "light-dark(#4741a9, #d9d6ff)") background-color=(starredOnly ? "light-dark(#514ab7, #c4bffe)" : "light-dark(#e4e3fb, #3d3965)")
         row width=116 height=34 align-items="center" justify-content="flex-end" flex-shrink=0:
           text (inContext ? "In context" : query == "" && !withImages && !starredOnly ? "Ctrl+F" : messages.length == 1 ? "1 message" : `${messages.length} messages`) font-size=14 font-weight=600 color="light-dark(#4741a9, #cec7ff)" testId="matches"
       if failed(input) || failed(thread):
@@ -326,7 +326,7 @@ component Chat:
                 row flex=1 min-height=0 gap=12 align-self="center" width="100%" max-width=1120:
                   if !expanded:
                     column width="35%" height="100%" gap=8:
-                      list id="timeline" width="100%" flex=1 min-height=0 virtualized=true estimated-item-height=62 testId="timeline":
+                      list id="timeline" width="100%" flex=1 min-height=0 virtualized=true testId="timeline":
                         for item, i in messages key=item.number:
                           button press=selectMessage(i) testId=`choose-${i}` tabindex=-1 aria-label=messageLabel(item, i == cursor, stars.includes(item.number)) appearance="none" text-align="start" padding=0 width="100%" height=62:
                             column width="100%" height=60 padding=10 box-sizing="border-box" gap=4 border-radius=6 background-color=(i == cursor ? "light-dark(#dfdffc, #393661)" : "light-dark(#ffffff, #242633)"):
@@ -362,12 +362,12 @@ component Chat:
                           text excerpt testId="passage" width="100%" font-size=15 white-space="nowrap" overflow="hidden" text-overflow="ellipsis" color="light-dark(#432809, #fff4db)"
                       for revision in [page] key=revision:
                         if locating:
-                          list id="passage-lines" testId="detail" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}, match on line ${activeLine + 1}` virtualized=true listStyle="none" estimated-item-height=24 flex=1 min-height=0 width="100%":
+                          list id="passage-lines" testId="detail" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}, match on line ${activeLine + 1}` virtualized=true listStyle="none" flex=1 min-height=0 width="100%":
                             for line, i in messageLines(chosen.body) key=i:
                               row min-height=24 width="100%" padding="1px 6px" box-sizing="border-box" background-color=(i == activeLine ? "light-dark(#ffe3ad, #75420d)" : "light-dark(#ffffff, #242633)"):
                                 text line testId=(i == activeLine ? "matched-line" : `source-${i}`) flex=1 min-width=0 font-size=16 white-space="pre-wrap" color="light-dark(#252942, #efeff5)"
                         else:
-                          scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}` testId="detail":
+                          scroll flex=1 min-height=0 width="100%" padding=6 box-sizing="border-box" tabindex=0 aria-label=`${chosen.author}, message ${chosen.number}` id="detail" testId="detail":
                             if formatted:
                               text chosen.body markup="markdown" color="light-dark(#252942, #efeff5)" font-size=16 white-space="pre-wrap" testId="body"
                             else:
@@ -388,7 +388,7 @@ component Chat:
                           else:
                             image photo.source width="100%" flex=1 min-height=0 object-fit="contain" aria-label=`Image ${picture} in message ${chosen.number}` testId="photo"
                     row height=28 align-items="center" flex-shrink=0 gap=10:
-                      box display="flex" width=114 height=28 align-items="center" justify-content="center" border-radius=6 tabindex=0 testId="selection" aria-label=`${chosen.author}, message ${chosen.number}` background-color="light-dark(#ebeaf8, #34324b)":
+                      box display="flex" width=114 height=28 align-items="center" justify-content="center" border-radius=6 tabindex=0 id="selection" testId="selection" aria-label=`${chosen.author}, message ${chosen.number}` background-color="light-dark(#ebeaf8, #34324b)":
                         text `${chosen.number} of ${thread.messages.length}` font-size=13 font-weight=600 color="light-dark(#454565, #eceafc)" testId="position"
                       if picture == 0:
                         button (starred ? "Unstar" : "Star") id=`star-${chosen.number}-${starred ? "on" : "off"}` press=toggleStar aria-keyshortcuts="Control+D" aria-label=(starred ? `Unstar message ${chosen.number}` : `Star message ${chosen.number} in this window`) testId="star" width=66 height=28 appearance="none" display="flex" align-items="center" justify-content="center" font-size=14 font-weight=600 border-radius=6 color="light-dark(#684210, #ffdc93)" background-color=(starred ? "light-dark(#ffe1a1, #583b18)" : "light-dark(#fff3d6, #3d321f)")

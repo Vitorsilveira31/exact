@@ -23,7 +23,13 @@ func atomColour(_ rgba: UInt32) -> UIColor {
 }
 
 extension UIImage {
-  func paint(_ frame: CGRect) { draw(in: frame) }
+  /// Draws the picture. A symbol such as a chevron points along the line of the pill.
+  func paint(_ frame: CGRect, rtl: Bool) {
+    guard isSymbolImage else { return draw(in: frame) }
+    let line = UITraitCollection(layoutDirection: rtl ? .rightToLeft : .leftToRight)
+    let turned = configuration?.applying(line.imageConfiguration) ?? line.imageConfiguration
+    withConfiguration(turned).draw(in: frame)
+  }
 }
 
 extension SessionView {
@@ -58,28 +64,12 @@ extension SessionView {
   view.effectiveUserInterfaceLayoutDirection == .rightToLeft
 }
 
-/// The selected text of a group, whose range is in its document. Each paragraph comes with its
-/// place there.
-func copiedText(
-  _ text: String, _ range: NSRange, _ paragraphs: () -> [(NSAttributedString, Int)]
-) -> String {
-  let result = NSMutableString(string: text)
-  for (text, start) in paragraphs().reversed() {
-    let cut = NSIntersectionRange(range, NSRange(location: start, length: text.length))
-    guard cut.length > 0 else { continue }
-    let source = atomSource(text, NSRange(location: cut.location - start, length: cut.length))
-    let place = NSRange(location: cut.location - range.location, length: cut.length)
-    result.replaceCharacters(in: place, with: source)
-  }
-  return result as String
-}
-
 /// Turns each pill to the direction of the whole paragraph that its text has become a part of.
-@MainActor func directAtoms(_ text: NSMutableAttributedString, _ view: UIView?) {
+@MainActor func directAtoms(_ text: NSMutableAttributedString) {
   let all = NSRange(location: 0, length: text.length)
   text.enumerateAttribute(.attachment, in: all) { value, range, _ in
     guard let pill = value as? AtomPill, pill.paint.direction == 0,
-      readsFromRight(text, range.location, view) != pill.rtl
+      readsFromRight(text, range.location, pill) != pill.rtl
     else { return }
     text.addAttribute(.attachment, value: pill.turned(!pill.rtl), range: range)
   }
@@ -95,11 +85,14 @@ func copiedText(
     return content
   }
   guard !rows.isEmpty else { return content }
+  let page = (snapshot.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0
   let places = rows.compactMap { row -> AtomPlace? in
-    let attributes = content.attributes(at: row.range.location, effectiveRange: nil)
+    var attributes = content.attributes(at: row.range.location, effectiveRange: nil)
+    markPress(&attributes, row.press)
     guard let font = attributes[.font] as? UIFont else { return nil }
     let label = content.attributedSubstring(from: row.range).string
-    return (row.range, AtomPill(label, font, row.room, row.paint, in: host, view), attributes)
+    let pill = AtomPill(label, font, row.room, row.paint, in: host, view, page: page)
+    return (row.range, pill, attributes)
   }
   // A pill that stays keeps its picture while the words around it change.
   let shown = (view as? UILabel)?.attributedText ?? (view as? UITextView)?.textStorage

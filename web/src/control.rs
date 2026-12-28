@@ -5,6 +5,7 @@ pub(crate) mod admission;
 mod bootstrap;
 #[path = "control/facts.rs"]
 mod facts;
+mod inert;
 pub(crate) use facts::unconditional;
 #[path = "control/gesture-values.rs"]
 pub(crate) mod gesture_values;
@@ -19,6 +20,8 @@ mod adopt;
 #[path = "control/doors.rs"]
 mod doors;
 pub(crate) use doors::{cold_doors, RECORDER};
+pub(crate) use facts::holds_dialog;
+pub(crate) use inert::Inert;
 #[path = "control/ordinary.rs"]
 mod ordinary;
 #[path = "control/submit.rs"]
@@ -34,7 +37,7 @@ use crate::projection::{
 };
 use crate::sanitize::escape_inline_script;
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::EventKind::{Change, Compositionend, Input, Press, Submit};
+use exact_plan::EventKind::{Change, Compositionend, Compositionstart, Input, Press, Submit};
 
 /// A request kernel adopts the published models without replaying the source document's input.
 pub(crate) const COLD_MODELS: &str = "for(const [n,v]of controlEarly)n.model=v;controlEarly=null;";
@@ -97,15 +100,19 @@ pub(crate) fn retain_focus(plan: &Plan) -> bool {
             return false;
         };
         let mut selection = plan.unselected();
-        selection
-            .facts
-            .route_arms
-            .clone_from(&plan.facts.route_arms);
+        selection.facts.route_arms = (*plan.facts.route_arms).clone().into();
         let scope = crate::expr::Scope::at_arm(&selection, node.arm);
         crate::focus::reachable(&selection, site)
             && crate::expr::constant(&selection, binding.expr, &scope)
                 != Some(exact_plan::Value::Bool(false))
     })
+}
+
+/// The choices that a document outside admission keeps for its script.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Picks {
+    /// The start leaves each control the place in the source that it has in the document.
+    pub still: bool,
 }
 
 /// What a document's recorder and drain carry. The default cuts nothing: the three facts
@@ -117,11 +124,26 @@ pub(crate) struct ColdControls {
     pub press: bool,
     /// A document outside admission has a button with a press.
     pub pressed: bool,
-    /// That document is large, so it keeps those presses for its script (`large_presses`).
+    /// That document keeps those presses for its script (`large_presses`).
     pub queued: bool,
+    /// One of those buttons is a `label` around a control.
+    pub labelled: bool,
+    /// The action of one of them moves the focus.
+    pub focuses: bool,
+    /// A visit that the history restores can show another page, or other state of its pages,
+    /// than that document.
+    pub reopens: bool,
+    /// The script of that document can plan its start for a later task.
+    pub late: bool,
+    /// A document outside admission shows a choice that an action reads.
+    pub picked: Option<Picks>,
+    /// That document keeps the choices made before its script.
+    pub picks: Option<Picks>,
     pub control_press: bool,
     pub press_point: bool,
     pub reader: bool,
+    /// A field hears `compositionstart`.
+    pub starts: bool,
     pub submit: bool,
     pub login: bool,
     pub mounted_reader: bool,
@@ -154,6 +176,9 @@ pub(crate) struct ColdControls {
     pub frames: bool,
     /// The module schedules activation in a later task while the boot holds input.
     pub deferred_media: bool,
+    /// The document sends its first request before its modules arrive.
+    pub launch: bool,
+    pub inert: Inert,
 }
 
 impl ColdControls {
@@ -250,10 +275,13 @@ impl ColdControls {
 
     /// The page script's part that delivers what the recorder kept.
     pub fn replay(self, plan: &Plan) -> String {
-        if self.queued {
-            return large_presses::drain(plan, self);
-        }
-        self.activation()
+        let choices = self.picks.map(|picks| large_presses::deliver(picks, self));
+        let presses = if self.queued {
+            large_presses::drain(plan, self)
+        } else {
+            self.activation()
+        };
+        choices.unwrap_or_default() + &presses
     }
 
     pub fn activation(self) -> String {
@@ -285,7 +313,10 @@ impl ColdControls {
         .to_owned()
             + &clear
             + &optional(self.choice_reader, || {
-                self.logged("for(const [n,e,p] of log)if(e===0)p.open=!n.matches(':disabled,[inert],[inert] *');")
+                self.logged(&format!(
+                    "for(const [n,e,p] of log)if(e===0)p.open=!{};",
+                    self.inert.closes(true)
+                ))
             });
         let drain = if self.ordered() {
             include_str!("control/drain.js").replace("/*control.clear*/", &clear)
@@ -342,6 +373,7 @@ pub(crate) fn readonly(plan: &Plan, site: usize, node: &exact_plan::NodesRow) ->
 pub(crate) struct Hooks {
     input_detail: bool,
     completion: bool,
+    starts: bool,
     selected: bool,
     retired_events: bool,
     unread: bool,
@@ -363,11 +395,15 @@ pub(crate) struct Hooks {
     pub(crate) cold_ime: bool,
     pub(crate) continuation: bool,
     pub(crate) presses: bool,
+    /// The document keeps early choices, which a text field's early edit takes its turn among.
+    pub(crate) picks: bool,
     pub(crate) text_node: Option<u32>,
     textarea: bool,
     managed_textarea: bool,
     caret: bool,
     upgrades: bool,
+    /// Some of those fields have only `data-exact-fonts`.
+    fonts: bool,
     text_writer: bool,
     typed_input: bool,
     unbound_text: bool,
@@ -389,6 +425,7 @@ pub(crate) struct Hooks {
     text_multi: bool,
     select_change: bool,
     select_default: bool,
+    option_groups: bool,
     input: bool,
     development: bool,
     /// A managed control is not mounted unconditionally: a region (`if`, `match`, `for`), a list
@@ -400,6 +437,8 @@ pub(crate) struct Hooks {
     /// A route pane, a dialog command, an `inert` property, or a host's ancestor around a
     /// fragment, can make a control's ancestor inert.
     inert: bool,
+    /// What makes a control inert, where `inert` is true.
+    blocking: Inert,
     /// A managed control's row, as lowered, installs neither an `input` nor a `change` reader.
     /// Every editable field is one; so is a control whose `input` release lowered to a press.
     unread_row: bool,
@@ -437,7 +476,9 @@ pub(crate) fn activate(plan: &Plan, page: &mut crate::projection::Page) -> Resul
 
 impl Hooks {
     fn textarea_targets(&self) -> &'static str {
-        if self.upgrades {
+        if self.fonts {
+            "input,select,textarea,[data-exact-editor],[data-exact-fonts]"
+        } else if self.upgrades {
             "input,select,textarea,[data-exact-editor]"
         } else {
             "input,select,textarea"
@@ -481,6 +522,7 @@ impl Hooks {
         let any_prop = |prop| (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, prop));
         let mut hooks = Self {
             upgrades: plan.facts.replies.upgrades(),
+            fonts: plan.facts.replies.fonts,
             selected: crate::projection::nodes::controlled(plan),
             input_detail: plan.handlers.iter().any(|h| {
                 matches!(h.event, Input | Change)
@@ -494,6 +536,7 @@ impl Hooks {
                 || plan.router.is_some()
                 || crate::commands::enabled(plan)
                 || any_prop(PropId::Inert),
+            blocking: Inert::for_plan(plan),
             removable: fragment || plan.router.is_some(),
             ..Self::default()
         };
@@ -560,6 +603,7 @@ impl Hooks {
                     reads && props::literal(plan, site, PropId::Type).as_deref() == Some("number");
                 let completion = events().any(|event| event == Compositionend);
                 hooks.completion |= completion;
+                hooks.starts |= events().any(|event| event == Compositionstart);
                 let offered =
                     !reads && bound_value(plan, &node) && editable(plan, site, completion);
                 hooks.editable |= offered;
@@ -596,6 +640,7 @@ impl Hooks {
                     hooks.select = true;
                     hooks.select_change |= change;
                     hooks.select_default |= !props::has_prop(plan, site, PropId::Value);
+                    hooks.option_groups = exact_core_plan::option_groups(plan).next().is_some();
                 }
                 _ => {}
             }
@@ -611,6 +656,7 @@ impl Hooks {
         platform: bool,
         presses: bool,
         replay_locals: bool,
+        after: &str,
     ) {
         let branch = development && (self.activates_early() || presses);
         js.push_if(development, "if(!globalThis.exactSessionCold)");
@@ -620,6 +666,7 @@ impl Hooks {
             "platformFirst();r._viewportReveal?.();",
             "turn(()=>{});",
         ));
+        js.push_str(after);
         js.push_if(replay_locals, "replaying=!!publishedLocals;");
         self.finish_adoption(js, presses, "verdict!=='Accepted'");
         js.push_if(replay_locals, "replaying=false;");
@@ -632,22 +679,21 @@ impl Hooks {
 
     pub(crate) fn finish_adoption(&self, js: &mut String, presses: bool, refused: &str) {
         if self.ordinary {
-            if self.activates_early() && presses && refused != "true" {
-                // An early edit has a turn of its own, whose verdict says nothing on the presses.
-                js.push_str(&format!(
-                    "{{const refused={refused};controlActivate();drain(refused);}}"
-                ));
+            if (self.activates_early() || self.picks) && refused != "true" {
+                // An early edit or choice has a turn of its own, whose verdict says nothing on the
+                // presses.
+                js.push_if(presses, &format!("{{const refused={refused};"));
+                js.push_if(self.activates_early(), "controlActivate();");
+                // The presses take their turns among the edits and choices.
+                js.push_if(self.picks && !presses, "deliverPicks();");
+                js.push_if(presses, "drain(refused);}");
                 return;
             }
             if self.activates_early() {
-                if refused == "true" {
-                    js.push_if(self.persisted_text, "r._draftEdits?.();");
-                    js.push_str(COLD_MODELS);
-                } else {
-                    js.push_str("controlActivate();");
-                }
+                js.push_if(self.persisted_text, "r._draftEdits?.();");
+                js.push_str(COLD_MODELS);
             }
-            // Outside admission only a large page has presses to deliver.
+            // Outside admission a page can keep presses without fields.
             js.push_if(presses, &format!("drain({refused});"));
             return;
         }
@@ -711,14 +757,25 @@ impl Hooks {
         self.shared_activation(adopting)
     }
 
-    fn settled_value(&self) -> &'static str {
+    fn settled_value(&self) -> String {
         // A final input can precede the DOM end. Only the DOM end has the segment.
-        pick(
-            self.completion,
-            "if(n._composition){if(e.type==='input'){const c=n._composition;\
-             setTimeout(()=>{if(n._composition===c){n._composition=null;finish({})}});return}\
-             if(e.type==='compositionend'&&e.target)n._composition.end(e);}",
-        )
+        optional(self.completion, || {
+            let lost = choose(
+                self.starts,
+                crate::control_emission::LOST_END,
+                "n._composition=null",
+            );
+            format!(
+                "if(n._composition){{if(e.type==='input'){{const c=n._composition;\
+                 setTimeout(()=>{{if(n._composition===c){{{lost};finish({{}})}}}});return}}\
+                 if(e.type==='compositionend'&&e.target)n._composition.end(e);}}"
+            )
+        })
+    }
+
+    /// Delivers the start of a composition that began before the page was ready.
+    fn early_start(&self) -> &'static str {
+        pick(self.starts, "n._begin?.();")
     }
 
     fn editor_input(&self, observed: &str) -> String {
@@ -729,7 +786,7 @@ impl Hooks {
         format!(
             "n.oninput=e=>{{{reader}{observed}\
              if(n.composing&&!e.isComposing)return finish(e);\
-             if(typeof n._ending==='string'){{const end=n._ending;n._ending=false;if(n.value===end)return}}\
+             const end=n._ending;n._ending=false;if(n.value===end)return;\
              return controlRun(n,e,n._input);}};"
         )
     }
@@ -760,7 +817,7 @@ impl Hooks {
         let hold = self.activates_early();
         #[rustfmt::skip]
         let postpone = if (plain || input_writes) && hold {
-            "if(n.composing||n._hold){return}"
+            "if(n.composing||n._hold)return;"
         } else if hold {
             "if(n.composing||n._hold){if(write)n._owed=true;return}"
         } else if text_offer || self.editable {
@@ -829,10 +886,21 @@ impl Hooks {
         } else {
             "controlRepair(n,true);".to_owned()
         };
+        // Writing under a held thumb cancels WebKit's change on release. The
+        // recorder runs before listeners are installed on range-only pages.
+        let drag = pick(
+            self.picks && self.range,
+            "if(n.type==='range'){const p=r._picks?.held.get(n);if(p?.input&&p.at===p.site(n._k??n.dataset.k??n.dataset.x))return;}",
+        );
         let [typing, outside] = self.typing();
+        let unchanged = if has_debt || self.range {
+            &format!("{{{clear_owed}{record}return}}")
+        } else {
+            "return;"
+        };
         let writer = format!(
             "function controlRepair(n,write=false){{{replay}{postpone}{click}{typing}{select}{checked}{paint}}}\
-             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{outside}{supersede}if(n._reading===value{same_shape}){{{clear_owed}{record}return}}{invalidate}{publish_repair}}}"
+             function controlPublish(n,value{shape_arg}){{{work}n.model=value;{drag}{outside}{supersede}if(n._reading===value{same_shape}){unchanged}{invalidate}{publish_repair}}}"
         );
         let offer = pick(self.change, "function controlOffer(n,p){n._offer=p;if(p)controlOffers.add(n);else controlOffers.delete(n);}function controlRetire(n){if(n._offer){n._ended=n._edit;controlOffer(n,null);}}");
         let retire = pick(self.change, "controlRetire(n);");
@@ -888,8 +956,18 @@ impl Hooks {
         ])).transpose()?.unwrap_or_default();
         #[rustfmt::skip]
         let choices = self.select.then(|| compact_parts(include_str!("select.js"), &[
-                ("default", pick(self.select_default, "if(!o.disabled&&!c.has())c.set(undefined,i);")),
-                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined?0:")),
+                ("default", match (self.select_default, self.option_groups) {
+                    (false, _) => "",
+                    (true, false) => "if(!o.disabled&&!c.has())c.set(undefined,i);",
+                    // `disabled` is the option's own state, without its group's.
+                    (true, true) => "if(!o.matches(':disabled')&&!c.has())c.set(undefined,i);",
+                }),
+                // Without a value the choice is the person's while the list has it. The reader's
+                // comparisons find it under `undefined` too.
+                ("picked", pick(self.select_default, "const p=n._picked;if(p!==undefined)if(n._choices.has(p))n._choices.set(undefined,n._choices.get(p));else n._picked=undefined;")),
+                ("disabled", pick(self.select_default, "n.disabled&&n.model===undefined&&n._picked===undefined?0:")),
+                // Capture runs before the select's own reader, whose action can take the option away.
+                ("listen", pick(self.select_default, "if(!n._listens){n._listens=true;n.addEventListener('input',()=>{n._picked=n.value},true);}")),
                 ("shown", shown),
         ])).transpose()?.unwrap_or_default();
         let observed = pick(
@@ -996,7 +1074,7 @@ impl Hooks {
             ("hold-start", hold_clear),
             ("hold-end", if self.ordinary { hold_clear } else { pick(hold, "if(n._hold?.value!==n.value)n._hold=false;") }),
             ("prior", &format!("{}{prior}", pick(self.text, if !self.ordinary && self.routed { "n._ending=false;n._heard=n.value;" } else { "n._ending=false;n._heard=undefined;" }))),
-            ("settled", self.settled_value()),
+            ("settled", &self.settled_value()),
             ("commit", &commit),
             ("debt", &debt),
             ("settle", &settle),
@@ -1037,6 +1115,14 @@ impl Hooks {
             pick(send, "function controlSend(n,type,p,early){return controlRun(n,{type,early,stopPropagation(){}},early||n['_'+type],p);}"),
             &writer, &events, &early_activate,
         ].concat();
+        // Some pages repair a control only when it differs, whoever asks.
+        let script = if writer.replace("writeTextarea", "").matches("write").count() == 1 {
+            script
+                .replace("(n,write=false)", "(n)")
+                .replace("controlRepair(n,true)", "controlRepair(n)")
+        } else {
+            script
+        };
         Ok(owned(&script).into_owned())
     }
 
@@ -1301,12 +1387,16 @@ impl Hooks {
 }
 
 fn compact_parts(template: &str, parts_: &[(&str, &str)]) -> Result<String, String> {
+    // A part can end in `else `, so the end of a line keeps its space.
     Ok(parts(template, parts_)?
         .lines()
         .map(str::trim_start)
+        .filter(|line| !line.starts_with("//"))
         .collect())
 }
 
+#[cfg(test)]
+mod inert_tests;
 #[cfg(test)]
 #[path = "control_hooks_tests.rs"]
 mod tests;

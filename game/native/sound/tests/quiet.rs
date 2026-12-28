@@ -8,11 +8,12 @@
 mod common;
 
 use common::*;
-use exact_game_audio::PLAY;
+use exact_game_audio::{Samples, Source, PLAY};
 use exact_game_core::Outbound;
 use exact_game_native::{Consume, World};
-use exact_game_native_sound::{Count, Counts, Event, Recorder, Seed, ROOM};
+use exact_game_native_sound::{Count, Counts, Event, Heard, Recorder, Seed, ROOM};
 use exact_game_session::{Entry, Unread};
+use exact_game_web_sounding::sounds;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -20,6 +21,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 thread_local! {
+    static BYTES: Cell<usize> = const { Cell::new(0) };
     static CALLS: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
 }
 
@@ -34,11 +36,12 @@ fn count(at: usize) {
 }
 
 // SAFETY: every call is passed to the system allocator unchanged, so the caller's
-// obligations and what is returned are the system allocator's; the count is a
-// thread-local cell with a constant initializer, which itself allocates nothing.
+// obligations and what is returned are the system allocator's; the thread-local
+// counters have constant initializers and allocate nothing.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         count(0);
+        BYTES.set(BYTES.get().wrapping_add(layout.size()));
         // SAFETY: as above.
         unsafe { System.alloc(layout) }
     }
@@ -49,6 +52,7 @@ unsafe impl GlobalAlloc for Counting {
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         count(0);
+        BYTES.set(BYTES.get().wrapping_add(size));
         // SAFETY: as above.
         unsafe { System.realloc(ptr, layout, size) }
     }
@@ -60,6 +64,33 @@ static ALLOCATOR: Counting = Counting;
 /// The allocations and the frees this thread asked for.
 fn calls() -> [u64; 2] {
     CALLS.with(Cell::get)
+}
+
+/// Opening a player allocates for the mixer and its queues, independently of clip length.
+#[test]
+fn opening_and_reopening_do_not_copy_samples() -> Check {
+    let allocated = |frames| -> Result<usize, String> {
+        let mut world = world()?;
+        let clip = Samples::mono(48_000, vec![1; frames]);
+        let bank = sounds().sound("clip", Source::Samples(clip));
+        let recorder = Recorder::new(Some(stereo(48_000)));
+        let reader = world.reader();
+        BYTES.set(0);
+        let mut heard = Heard::new(&bank, reader.clone(), Box::new(recorder.clone()));
+        let mut open = |rate| -> Check {
+            world.read(&reader, &mut |sim, unread| {
+                assert_eq!(heard.take(sim, unread), None);
+            })?;
+            assert_eq!(heard.counts().format(), [rate, 2]);
+            Ok(())
+        };
+        open(48_000)?;
+        recorder.lose(Some(stereo(44_100)));
+        open(44_100)?;
+        Ok(BYTES.get())
+    };
+    assert_eq!(allocated(4096)?, allocated(8 * 4096)?);
+    Ok(())
 }
 
 /// Asks `recorder` for frames as a device's thread does, and adds what the

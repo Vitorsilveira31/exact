@@ -9,7 +9,7 @@
 //! class when every recorded reading gives the same answer for both, so a
 //! page rendered for one is the page for the other.
 
-use crate::viewport::{FIELDS, SOURCE, Viewport};
+use crate::viewport::{Viewport, FIELDS, NOT_IN_A_BROWSER, SOURCE};
 use exact_plan::bytecode::instructions;
 use exact_plan::{Code, HandlersId, Opcode, Plan, ResourcesId, StrId, TypeKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -469,7 +469,7 @@ impl Reads {
         for (fact, read) in FIELDS.iter().zip(&self.facts) {
             match read {
                 None => {}
-                Some(_) if matches!(*fact, "accessibilityTextSize" | "arrangementAvailable") => {}
+                Some(_) if NOT_IN_A_BROWSER.contains(fact) => {}
                 Some(Read::Whole) => return None,
                 Some(Read::Compared(all)) => {
                     for (op, constant) in all {

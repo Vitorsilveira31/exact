@@ -123,7 +123,7 @@ impl ButtonFonts {
             crate::ControlSize::Mini => &self.mini,
             crate::ControlSize::Small => &self.small,
             crate::ControlSize::Medium => &self.medium,
-            crate::ControlSize::Large => &self.large,
+            crate::ControlSize::Large | crate::ControlSize::ExtraLarge => &self.large,
         }
         .as_ref()
     }
@@ -183,6 +183,59 @@ impl InlineBox {
     }
 }
 
+/// The language that a text declares with `lang`: a BCP 47 tag, or nothing where the text leaves
+/// its language unspecified.
+///
+/// The tag is held in place so that a style stays `Copy` and every cache keyed on a style is
+/// keyed on its language. A longer tag loses its last subtags, as a lookup drops them (RFC 4647
+/// §3.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Language([u8; Self::ROOM]);
+
+impl Language {
+    /// The longest tag that is kept whole: `ca-valencia` or `zh-cmn-Hans`.
+    pub const ROOM: usize = 11;
+
+    /// The language that a `lang` attribute names. A value that is no tag names none.
+    pub fn parse(tag: &str) -> Self {
+        let subtag = |part: &str| {
+            (1..=8).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_alphanumeric())
+        };
+        let mut kept = 0;
+        let mut end = 0;
+        for part in tag.split('-') {
+            if !subtag(part) {
+                return Self::default();
+            }
+            end += part.len();
+            // A singleton only introduces the subtag after it.
+            if end <= Self::ROOM && part.len() > 1 {
+                kept = end;
+            }
+            end += 1;
+        }
+        let mut bytes = [0; Self::ROOM];
+        bytes[..kept].copy_from_slice(&tag.as_bytes()[..kept]);
+        Self(bytes)
+    }
+
+    /// The tag, or an empty string for an unspecified language.
+    pub fn tag(&self) -> &str {
+        let end = self.0.iter().position(|&b| b == 0).unwrap_or(Self::ROOM);
+        core::str::from_utf8(&self.0[..end]).unwrap_or_default()
+    }
+
+    /// The tag's bytes, followed by zeros.
+    pub const fn bytes(self) -> [u8; Self::ROOM] {
+        self.0
+    }
+
+    /// The language whose [`Self::bytes`] these are.
+    pub const fn from_bytes(bytes: [u8; Self::ROOM]) -> Self {
+        Self(bytes)
+    }
+}
+
 /// Run-level style: everything that changes glyph metrics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TextStyle {
@@ -206,6 +259,8 @@ pub struct TextStyle {
     pub letter_spacing: f32,
     /// OpenType numeric-feature bitmask.
     pub font_variant_numeric: u8,
+    /// The font's own small capitals.
+    pub font_variant_caps: crate::FontVariantCaps,
     /// CSS `font-variant-ligatures` as [`crate::FontVariantLigatures`]'
     /// bits: which OpenType ligature features are turned on or off.
     pub font_variant_ligatures: u8,
@@ -216,11 +271,13 @@ pub struct TextStyle {
     /// stepped already, and a weight a host gives a piece of it itself (a
     /// Markdown piece's bold) takes the same step.
     pub bold_text: bool,
+    /// The language that chooses among a character's regional glyphs and among line breaks.
+    pub language: Language,
 }
 
 impl TextStyle {
     /// The style rows that contribute to a [`TextStyle`].
-    pub const ROWS: [StyleId; 12] = [
+    pub const ROWS: [StyleId; 13] = [
         StyleId::FontSize,
         StyleId::FontWeight,
         StyleId::FontStyle,
@@ -231,6 +288,7 @@ impl TextStyle {
         StyleId::LineHeight,
         StyleId::LetterSpacing,
         StyleId::FontVariantNumeric,
+        StyleId::FontVariantCaps,
         StyleId::FontVariantLigatures,
         StyleId::FontFeatureSettings,
     ];
@@ -248,9 +306,11 @@ impl TextStyle {
             line_height: None,
             letter_spacing: 0.0,
             font_variant_numeric: 0,
+            font_variant_caps: crate::FontVariantCaps::Normal,
             font_variant_ligatures: 0,
             font_features: FontFeatures::DEFAULT,
             bold_text: false,
+            language: Language::from_bytes([0; Language::ROOM]),
         }
     }
 
@@ -327,6 +387,11 @@ pub struct Paragraph {
 }
 
 impl Paragraph {
+    /// Native hosts use ordinary line breaks for `pretty`.
+    pub fn balances_lines(&self) -> bool {
+        self.text_wrap_style == TextWrapStyle::Balance
+    }
+
     /// Initial paragraph style with `strut` as its strut.
     pub const fn initial(strut: TextStyle) -> Self {
         Self {
@@ -536,4 +601,52 @@ pub struct TextMeasureRequest<'a, Exclusions = ()> {
     /// A Markdown paragraph's inline atoms (LLP 1045.000 D2): its `atoms`
     /// and `atomFaces`, which a label's width depends on; empty otherwise.
     pub atoms: MarkupAtoms<'a>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Language, Paragraph, TextStyle, TextWrapStyle};
+
+    #[test]
+    fn native_text_wrap_pretty_uses_ordinary_breaks() {
+        let mut paragraph = Paragraph::initial(TextStyle::initial());
+        assert!(!paragraph.balances_lines());
+        paragraph.text_wrap_style = TextWrapStyle::Pretty;
+        assert!(!paragraph.balances_lines());
+        paragraph.text_wrap_style = TextWrapStyle::Balance;
+        assert!(paragraph.balances_lines());
+    }
+
+    #[test]
+    fn a_language_keeps_whole_subtags_and_refuses_what_is_no_tag() {
+        for (tag, kept) in [
+            ("ja", "ja"),
+            ("zh-Hans", "zh-Hans"),
+            ("ca-valencia", "ca-valencia"),
+            ("zh-cmn-Hans-CN", "zh-cmn-Hans"),
+            // `u` only introduces the subtag after it.
+            ("ja-Jpan-u-hc-h23", "ja-Jpan"),
+            ("", ""),
+            ("ja_JP", ""),
+            ("ja-", ""),
+            ("日本語", ""),
+            ("japanesetext", ""),
+        ] {
+            let language = Language::parse(tag);
+            assert_eq!(language.tag(), kept, "{tag}");
+            assert_eq!(Language::from_bytes(language.bytes()), language);
+        }
+    }
+}
+
+/// Native controls whose fitting measurements are sampled before layout.
+#[derive(Clone, Copy, Debug)]
+#[repr(u32)]
+pub enum ControlSample {
+    /// A push button with a title.
+    Button,
+    /// A single-line text field.
+    Field,
+    /// A pop-up menu.
+    Select,
 }

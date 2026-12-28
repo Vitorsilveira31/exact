@@ -407,8 +407,8 @@ describe('web RTL and BiDi IME composition refusal', () => {
     const overwriteSeed = html =>
       once(
         html,
-        'function controlRepair(n,write=false){if(n.composing||n._hold){',
-        'function controlRepair(n,write=false){if((n.composing&&!/[A-Za-z]/.test(n.value))||n._hold){',
+        'function controlRepair(n){if(n.composing||n._hold)',
+        'function controlRepair(n){if((n.composing&&!/[A-Za-z]/.test(n.value))||n._hold)',
       );
     const repeatDeliverySeed = html =>
       once(html, 'if(n.composing){if(n._heard===p.value)return;n._heard=p.value;}', 'if(n.composing){}');
@@ -443,8 +443,8 @@ describe('web RTL and BiDi IME composition refusal', () => {
     const mutate = html =>
       once(
         html,
-        'n.setSelectionRange(carry(selectionStart),carry(selectionEnd),selectionDirection);',
-        "n.setSelectionRange(n.value.length,n.value.length,'forward');",
+        'n.setSelectionRange(a,b,selectionDirection)',
+        "n.setSelectionRange(n.value.length,n.value.length,'forward')",
       );
     const expectedText = PREFIX_TEXT + SERVER_REWRITE;
     for (const kind of kinds) {

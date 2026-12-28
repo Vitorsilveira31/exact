@@ -3,7 +3,7 @@
 //! source per platform, `icon(sf "bubble.left", material "chat_bubble",
 //! svg "icons/reply.svg")`: an SF Symbol on Apple, an SVG under the
 //! `assets/` of the root whose file writes it (the app's, or a
-//! package's: LLP 1121 D11, stage 13) everywhere else, and a Material
+//! package's: LLP 1121 D11, stage 13) or a portable role elsewhere, and a Material
 //! Symbol's name kept as an annotation. What the files hold, and which
 //! targets need which source, is the build's to check: this module reads
 //! the text.
@@ -24,6 +24,8 @@ pub struct Icon {
     /// whose file writes its sources (the app's directory, or a package's
     /// root: LLP 1121 D11, stage 13).
     pub svg: Option<String>,
+    /// The canonical role that path hosts draw in place of the SF Symbol.
+    pub role: Option<String>,
     /// Where it was declared.
     pub line: u32,
     /// The line its sources are written on: its own value's, or, for one
@@ -34,13 +36,13 @@ pub struct Icon {
 }
 
 /// The `icon(…)` value's sources, or why it is no icon.
-fn sources(value: &str) -> Result<[Option<String>; 3], String> {
+fn sources(value: &str) -> Result<[Option<String>; 4], String> {
     let inner = value
         .trim()
         .strip_prefix("icon(")
         .and_then(|v| v.strip_suffix(')'))
         .ok_or("an icon is `icon(sf \"…\", material \"…\", svg \"…\")`")?;
-    let mut out: [Option<String>; 3] = [None, None, None];
+    let mut out: [Option<String>; 4] = [None, None, None, None];
     if inner.trim().is_empty() {
         return Err("an icon has an `sf` or an `svg` source: `icon(sf \"bubble.left\")`".into());
     }
@@ -62,7 +64,7 @@ fn sources(value: &str) -> Result<[Option<String>; 3], String> {
         let part = part.trim();
         let (key, rest) = part.split_once(char::is_whitespace).unwrap_or((part, ""));
         let rest = rest.trim();
-        let text = rest
+        let mut text = rest
             .strip_prefix('"')
             .and_then(|r| r.strip_suffix('"'))
             .filter(|t| !t.is_empty() && !t.contains('"'))
@@ -70,6 +72,14 @@ fn sources(value: &str) -> Result<[Option<String>; 3], String> {
                 format!("`{part}`: a source is a key and a quoted name, `sf \"bubble.left\"`")
             })?;
         let (slot, ok) = match key {
+            "role" => {
+                text = exact_schema::symbol_role(text).ok_or_else(|| {
+                    format!(
+                        "unknown symbol role `{text}`. Choose a role from `contract vocab symbol`"
+                    )
+                })?;
+                (3, true)
+            }
             "sf" => (
                 0,
                 text.bytes()
@@ -92,7 +102,7 @@ fn sources(value: &str) -> Result<[Option<String>; 3], String> {
             ),
             _ => {
                 return Err(format!(
-                    "`{key}`: an icon's sources are `sf`, `material` and `svg`"
+                    "`{key}`: an icon's sources are `sf`, `material`, `role` and `svg`"
                 ))
             }
         };
@@ -107,7 +117,11 @@ fn sources(value: &str) -> Result<[Option<String>; 3], String> {
             return Err(format!("`{key}` is written twice"));
         }
     }
-    if out[0].is_none() && out[2].is_none() {
+    let [sf, _, svg, role] = &out;
+    if role.is_some() && (sf.is_none() || svg.is_some()) {
+        return Err(r#"a role replaces the SVG for an SF Symbol. Write `icon(sf "hand.tap", role "pencil")`"#.into());
+    }
+    if sf.is_none() && svg.is_none() {
         return Err("an icon has an `sf` or an `svg` source: a `material` name is an annotation, which no host draws".into());
     }
     Ok(out)
@@ -220,11 +234,12 @@ pub(crate) fn check(icons: &[Token], tokens: &[Token]) -> (Vec<Icon>, Vec<Diagno
             continue;
         }
         match sources(&t.value.value) {
-            Ok([sf, material, svg]) => out.push(Icon {
+            Ok([sf, material, svg, role]) => out.push(Icon {
                 name: name.clone(),
                 sf,
                 material,
                 svg,
+                role,
                 line: t.name.line,
                 col: t.name.col,
                 written: t.value.line,
@@ -250,10 +265,33 @@ mod tests {
     use super::sources;
 
     #[test]
+    fn role_fallbacks_are_checked_at_the_declaration() {
+        let check = |args: &str| {
+            crate::check(
+                &format!("forma editor\nicons\n  icon.gestures = icon({args})\n"),
+                &crate::Vocab::default(),
+            )
+        };
+        let icon = check(r#"role "edit", sf "hand.tap""#).unwrap();
+        assert_eq!(icon.icons[0].role.as_deref(), Some("pencil"));
+        for (args, why) in [
+            (r#"sf "hand.tap", role "missing-role""#, "missing-role"),
+            (r#"role "pencil""#, "sf"),
+            (r#"sf "hand.tap", role "pencil", svg "file.svg""#, "SVG"),
+            (r#"sf "hand.tap", role "pencil", role "add""#, "twice"),
+        ] {
+            let errors = check(args).unwrap_err();
+            assert_eq!(errors[0].line, 3);
+            assert!(errors[0].message.contains(why), "{errors:?}");
+        }
+    }
+
+    #[test]
     fn an_icon_reads_its_sources() {
-        let [sf, material, svg] =
+        let [sf, material, svg, role] =
             sources(r#"icon(sf "bubble.left", material "chat_bubble", svg "icons/reply.svg")"#)
                 .unwrap();
+        assert_eq!(role, None);
         assert_eq!(sf.as_deref(), Some("bubble.left"));
         assert_eq!(material.as_deref(), Some("chat_bubble"));
         assert_eq!(svg.as_deref(), Some("icons/reply.svg"));

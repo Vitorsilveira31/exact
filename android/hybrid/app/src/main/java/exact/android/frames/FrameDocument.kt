@@ -3,8 +3,18 @@ package exact.android
 import java.net.URLDecoder
 import java.util.Base64
 
-internal data class FrameDocument(val source: String, private val flags: Int) {
+internal data class FrameDocument(
+    val source: String,
+    private val flags: Int,
+    /** The name of the tab's own cookies and storage, or an empty string for the app's. */
+    val partition: String = "",
+    /** The origins whose pages can send a message, separated by spaces. */
+    val origins: String = "",
+    /** The app opens the windows that the tab asks for. */
+    val opens: Boolean = false,
+) {
     val scripts = flags and 1 != 0
+    val fits = flags and 128 != 0
     val inline = source.startsWith("data:text/html", ignoreCase = true)
     val address = if (inline) source else source.trim { it <= ' ' }
     val canLoad = inline || address.startsWith("https://", ignoreCase = true)
@@ -15,6 +25,9 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
     private var failed = ""
     private var unreachable = false
     var loading = false
+        private set
+    /** The shown document has loaded, so its height is final until it changes itself. */
+    var loaded = false
         private set
     var gone = false
         private set
@@ -33,7 +46,7 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
         return StringBuilder(html).insert(end, "<script>$LINK_POLICY</script>").toString().toByteArray()
     }
 
-    fun listens(event: Int) = flags and (2 shl event) != 0
+    fun listens(event: Int) = if (event == WINDOW) opens else flags and (2 shl event) != 0
 
     private fun settle() {
         asked = false
@@ -50,6 +63,7 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
 
     fun start() {
         committed = false
+        loaded = false
         loading = !gone
         if (failure == null) unreachable = false
     }
@@ -80,6 +94,7 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
         }
         if (!loading || url != shown) return null
         settle()
+        loaded = true
         return ""
     }
 
@@ -109,6 +124,8 @@ internal data class FrameDocument(val source: String, private val flags: Int) {
         const val CHANGED = 2
         const val SUCCEEDED = 3
         const val FAILED = 4
+        // Not a row, but the number after them.
+        const val WINDOW = 5
 
         fun link(scheme: String?) = scheme.equals("http", true) || scheme.equals("https", true)
     }

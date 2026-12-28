@@ -1,0 +1,9 @@
+atom person link="ref:"
+component App:
+  state opened = ""
+  action open(event: AtomEvent):
+    opened = event.href
+  view:
+    column:
+      text "Ask [Ann](ref:1)." markup="markdown" atoms="person" atompress=open
+      text opened

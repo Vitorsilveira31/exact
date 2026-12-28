@@ -1,0 +1,55 @@
+use get, PasskeyResult from "@exact/passkeys"
+
+type Challenge = { challenge: string }
+type Request = { options: string }
+type Assertion = { keyId: string, credential: string }
+type Verification = { accepted: bool }
+
+source issue() -> Challenge:
+  url "https://example.org/challenge"
+
+source verify(credential: string) -> Verification:
+  url "https://example.org/verify"
+  method "POST"
+  body json
+
+component App:
+  state used = ""
+  resource nonce = issue() as shape Challenge else empty()
+  resource request = prepare(nonce.challenge) as shape Request else empty()
+  mutation signed as shape PasskeyResult then consume
+    on failed(e):
+      refresh nonce
+  mutation assertion as shape Assertion then submit
+    on failed(e):
+      refresh nonce
+  mutation verified as shape Verification then nextChallenge
+    on failed(e):
+      refresh nonce
+  derive busy = pending(signed) || pending(assertion) || pending(verified)
+  derive unavailable = pending(nonce) || failed(nonce) || pending(request) || failed(request) || request.options == "" || nonce.challenge == used
+  derive status = match signed { case some(s) => s.status, case none => "" }
+  action sign:
+    used = nonce.challenge
+    send signed = get(options=request.options)
+  action consume:
+    if status == "completed":
+      send assertion = readAssertion(match signed { case some(s) => s.credential ?? "", case none => "" })
+    else:
+      refresh nonce
+  action submit:
+    send verified = verify(match assertion { case some(a) => a.credential, case none => "" })
+  action nextChallenge:
+    refresh nonce
+  view:
+    column:
+      button "Sign" press=sign disabled=(busy || unavailable) testId="sign"
+      if busy:
+        text "Signing…"
+      elif failed(nonce) || failed(request) || failed(signed) || failed(assertion) || failed(verified):
+        text "Could not sign." role="status"
+      elif status == "completed":
+        text (match assertion { case some(a) => a.keyId, case none => "" }) testId="key"
+        text (match verified { case some(v) => v.accepted ? "Verified" : "Rejected", case none => "" }) testId="result"
+      else:
+        text status testId="ending"

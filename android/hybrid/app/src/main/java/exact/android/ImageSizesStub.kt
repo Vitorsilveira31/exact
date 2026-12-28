@@ -14,6 +14,7 @@ typealias ImageSizeHost = ImageEventHost
 typealias ImageSizeTarget = ImageTarget
 internal typealias Decoded = Bitmap
 internal inline val Bitmap.bitmap get() = this
+internal inline fun Decoded.with(bitmap: Bitmap) = bitmap
 internal inline fun decodeImage(src: ImageDecoder.Source, configure: ImageDecoder.OnHeaderDecodedListener) =
     ImageDecoder.decodeBitmap(src, configure)
 

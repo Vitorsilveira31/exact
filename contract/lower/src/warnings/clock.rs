@@ -103,6 +103,8 @@ impl Clock<'_> {
                     // A count, a position or a truth is no time.
                     Some(f) if f.returns() == "bool" => CONST,
                     Some(Stdlib::Length | Stdlib::IndexOf) => CONST,
+                    // An index chooses what is read and is not in the answer.
+                    Some(Stdlib::At | Stdlib::Slice) => args.first().map_or(UNSEEN, k),
                     _ => args
                         .iter()
                         .map(k)
@@ -276,7 +278,8 @@ fn collect_action_call_args<'a>(
                 .iter()
                 .filter(|a| contract_types::is_handler(&a.name, &a.value))
             {
-                let (name, args) = match &attr.value {
+                let action = contract_syntax::switched_handler(&attr.name, &attr.value).0;
+                let (name, args) = match action {
                     Expr::Ident(name, _) => (name, &[][..]),
                     Expr::Call(name, args, _) => (name, args.as_slice()),
                     _ => continue,
@@ -476,8 +479,8 @@ pub(super) fn performance_now(
             out.push(LowerError {
                 id: ID,
                 message: format!(
-                    "the persisted state `{}` holds a time computed from `performanceNow()`, the milliseconds since this launch, which start again at 0 on every launch, so the kept value is wrong after a relaunch. Keep the wall-clock time, `time.epochAtZero + performanceNow()` (with `resource time = exactTime() as shape T` and `epochAtZero: number` in `T`), or a duration, `performanceNow() - start` (docs/recipes/timer-that-survives-relaunch.md)",
-                    s.name
+                    "the persisted state `{}` holds a time computed from `performanceNow()`, the milliseconds since this launch, which start again at 0 on every launch, so the kept value is wrong after a relaunch. Keep the wall-clock time, `time.epochAtZero + performanceNow()` (with `resource time = exactTime() as shape T` and `epochAtZero: number` in `T`), or a duration, `performanceNow() - start` (`contract vocab timer-that-survives-relaunch`)",
+                    contract_syntax::scope::shown_state(&s.name)
                 ),
                 span: s.span,
             });
@@ -500,36 +503,5 @@ pub(super) fn performance_now(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use contract_syntax::Span;
-
-    #[test]
-    fn clock_warnings_need_room_at_their_own_priority() {
-        let file = contract_syntax::parse(
-            "type Ack = {\n  ok: bool,\n}\ncomponent App\n  mutation wrote as shape Ack\n  action save\n    send wrote = keep(performanceNow())\n  view\n    button \"Save\" press=save\n",
-        ).unwrap();
-        for (prior, count, expected) in [
-            ("lower-count-plural", MAX_WARNINGS - 1, true),
-            ("lower-count-plural", MAX_WARNINGS, false),
-            ("lower-symbol-alias", MAX_WARNINGS, true),
-        ] {
-            let mut warnings = vec![
-                LowerError {
-                    id: prior,
-                    message: String::new(),
-                    span: Span::default()
-                };
-                count
-            ];
-            performance_now(&file.components[0], &file, &mut warnings);
-            assert_eq!(
-                warnings
-                    .iter()
-                    .any(|w| w.id == "type-performance-now-persisted"),
-                expected,
-                "{prior} x {count}"
-            );
-        }
-    }
-}
+#[path = "clock_tests.rs"]
+mod tests;

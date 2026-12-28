@@ -1,0 +1,3 @@
+module:
+  requires device.photos-add
+  present saveImage(path: string) -> string

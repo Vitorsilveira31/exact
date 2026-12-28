@@ -1,0 +1,27 @@
+{
+  "app": { "id": "dev.exact.forecast", "name": "Forecast" },
+  "packages": ["@exact/device"],
+  "intents": {
+    "entities": { "city": { "title": "City", "rows": "cityRows" } }
+  },
+  "widgets": [
+    {
+      "kind": "forecast",
+      "title": "Forecast",
+      "description": "The weather in one city",
+      "families": ["systemSmall", "systemMedium"],
+      "component": "Forecast",
+      "props": "ForecastProps",
+      "refresh": "forecasts",
+      "preview": {
+        "cities": [{ "id": "oslo", "name": "Oslo", "degrees": 2 }]
+      },
+      "configuration": {
+        "title": "Forecast",
+        "parameters": [
+          { "name": "city", "type": "entity", "title": "City", "entity": "city" }
+        ]
+      }
+    }
+  ]
+}

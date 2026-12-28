@@ -6,7 +6,7 @@ use crate::build::world;
 use exact_module_schema::{
     codegen,
     local::rust::build::{self, keep, Provider},
-    ModuleSchema, Target,
+    ModuleSchema, StreamContract, Target,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -27,6 +27,43 @@ void exact_module_ModuleName_call(struct exact_module_worker *worker, uint64_t t
 void exact_module_ModuleName_cancel(struct exact_module_worker *worker, uint64_t ticket);
 void exact_module_ModuleName_close(struct exact_module_worker *worker);
 ";
+
+const STREAM_HEADER: &str = "\
+#include <stdbool.h>
+struct exact_reader;
+struct exact_reader *exact_module_ModuleName_start(struct exact_module_worker *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint32_t, bool);
+void exact_module_ModuleName_next(struct exact_reader *, void *, void (*)(void *, uint32_t, const uint8_t *, size_t));
+void exact_module_ModuleName_stop(struct exact_reader *);
+void exact_module_ModuleName_free(struct exact_reader *);
+";
+
+const STREAM_ENTRY: &str = r#"
+use module::Json;
+use worker::Reader;
+#[allow(dead_code)]
+mod stream;
+
+#[unsafe(export_name = "exact_module_ModuleName_start")]
+unsafe extern "C" fn start(
+    worker: &Worker, ticket: u64, operation: *const u8, length: usize,
+    fields: *const u8, size: usize, capacity: u32, lossless: bool,
+) -> Box<Reader> {
+    unsafe { Reader::start(worker, ticket, text(operation, length), text(fields, size), capacity, lossless) }
+}
+
+#[unsafe(export_name = "exact_module_ModuleName_next")]
+unsafe extern "C" fn next(reader: &Reader, owner: *mut c_void, answer: Answer) {
+    reader.next(unsafe { Reply::new(owner, answer) })
+}
+
+#[unsafe(export_name = "exact_module_ModuleName_stop")]
+extern "C" fn stop(reader: &Reader) {
+    reader.stop()
+}
+
+#[unsafe(export_name = "exact_module_ModuleName_free")]
+extern "C" fn free(_: Box<Reader>) {}
+"#;
 
 /// The root of the crate that Cargo builds. The provider keeps its own path in diagnostics.
 const ENTRY: &str = r#"#[allow(dead_code)]
@@ -83,9 +120,11 @@ extern "C" fn cancel(worker: &Worker, ticket: u64) {
 extern "C" fn close(_: Box<Worker>) {}
 "#;
 
+#[derive(Debug)]
 pub(super) struct Library {
     provider: Provider,
     api: String,
+    streams: Vec<(String, StreamContract)>,
 }
 
 /// What the app's link and the module's Swift need from a built library.
@@ -102,12 +141,25 @@ impl Library {
         inputs: BTreeSet<PathBuf>,
     ) -> Result<Self, String> {
         Ok(Self {
+            streams: schema
+                .streams
+                .iter()
+                .map(|s| (s.name.clone(), s.contract))
+                .collect(),
             provider: Provider::new(directory, inputs)?,
-            api: codegen::generate_rust_provider(schema).map_err(|error| {
+            api: codegen::generate_rust_provider(schema, host).map_err(|error| {
                 let folder = host.as_str();
                 format!("{error}. To keep the declaration, add a Swift provider in {folder}/")
             })?,
         })
+    }
+
+    fn header(&self, module: &str) -> String {
+        let mut header = HEADER.to_owned();
+        if !self.streams.is_empty() {
+            header.push_str(STREAM_HEADER);
+        }
+        header.replace("ModuleName", module)
     }
 
     fn interface_name(module: &str) -> String {
@@ -115,9 +167,45 @@ impl Library {
     }
 
     pub(super) fn swift(&self, module: &str) -> String {
-        let source = SWIFT
+        let mut source = SWIFT
             .replace("moduleName", module)
             .replace("module-folder", &self.provider.package());
+        if !self.streams.is_empty() {
+            let mut cases = String::from("switch name {\n");
+            let mut latest = false;
+            for (name, contract) in &self.streams {
+                let (capacity, lossless) = contract.limit();
+                let frame = matches!(contract, StreamContract::LatestValue { .. });
+                latest |= frame;
+                cases.push_str(&format!("  case {name:?}: return try await provider.observe(name, context.requestId, bytes, {capacity}, {lossless}, publish, {frame})\n"));
+            }
+            cases.push_str("  default: break\n  }");
+            source = source
+                .replace(
+                    "// Stream storage",
+                    "private var streams = [UInt64: RustStream]()",
+                )
+                .replace(
+                    "// Close streams",
+                    "for stream in streams.values { stream.stop() }\n    streams.removeAll()",
+                )
+                .replace("// Open stream", &cases);
+            source.push_str(
+                &include_str!("../../../../native-views/ModuleStream.swift")
+                    .replace("moduleName", module),
+            );
+            if latest {
+                source = source.replace(
+                    "// latest samples",
+                    r#"if latest {
+          let input = AsyncThrowingStream<Data, any Error>(unfolding: { try await stream.next() })
+          return try await ExactLatestSamples<Data>(context).observe(input, publish) { $0 }
+        }"#,
+                );
+                source.push_str(include_str!("../../../../native-views/Samples.swift"));
+                source.push_str(include_str!("../../../../native-views/LatestSamples.swift"));
+            }
+        }
         format!("internal import {}\n{source}", Self::interface_name(module))
     }
 
@@ -142,10 +230,7 @@ impl Library {
                 Self::interface_name(module)
             ),
         )?;
-        keep(
-            &interface.join("calls.h"),
-            &HEADER.replace("ModuleName", module),
-        )?;
+        keep(&interface.join("calls.h"), &self.header(module))?;
         // Another app that shares this cache can have a module of the same name.
         let app = self.provider.app().as_os_str();
         let key = Sha256::digest(app.as_encoded_bytes()).into();
@@ -153,7 +238,14 @@ impl Library {
             .map_err(|e| format!("{}: {e}", ctx.cache.display()))?;
         let (archive, libraries) = self.archive(module, &cache, target, minimum)?;
         let object = ctx.out.join(format!("{module}Rust.o"));
-        isolate(&archive, target, minimum, module, &object)?;
+        isolate(
+            &archive,
+            target,
+            minimum,
+            module,
+            &object,
+            !self.streams.is_empty(),
+        )?;
         let mut link = vec![object.display().to_string()];
         // A library name such as -language-mode can also be a Swift driver option.
         link.extend(swift_args("-Xlinker", libraries.split_whitespace()));
@@ -177,24 +269,37 @@ impl Library {
         } else {
             "IPHONEOS_DEPLOYMENT_TARGET"
         };
+        let mut entry = ENTRY.to_owned();
+        let mut sources = vec![
+            ("api.rs", self.api.as_str()),
+            ("json.rs", build::JSON),
+            ("later.rs", build::LATER),
+            ("module.rs", build::MODULE),
+            ("worker.rs", WORKER),
+        ];
+        let mut arguments = vec![
+            "-Ccodegen-units=1".into(),
+            format!("--print=native-static-libs={}", libraries.display()),
+        ];
+        if !self.streams.is_empty() {
+            entry.push_str(STREAM_ENTRY);
+            sources.extend([
+                ("stream.rs", build::STREAM),
+                (
+                    "reader.rs",
+                    include_str!("../../../../native-views/reader.rs"),
+                ),
+            ]);
+            arguments.extend(["--cfg", "exact_streams"].map(String::from));
+        }
         let archive = self.provider.build(&build::Library {
             stage: &stage,
             target,
             kind: "staticlib",
-            entry: &ENTRY.replace("ModuleName", module),
-            sources: &[
-                ("api.rs", &self.api),
-                ("json.rs", build::JSON),
-                ("module.rs", build::MODULE),
-                ("worker.rs", WORKER),
-            ],
+            entry: &entry.replace("ModuleName", module),
+            sources: &sources,
             variables: &[(oldest, minimum.as_ref())],
-            arguments: &[
-                // Put the provider's own code in one member. The calls need it, so `isolate` takes
-                // it all.
-                "-Ccodegen-units=1".into(),
-                format!("--print=native-static-libs={}", libraries.display()),
-            ],
+            arguments: &arguments,
         })?;
         let libraries =
             fs::read_to_string(&libraries).map_err(|e| format!("{}: {e}", libraries.display()))?;
@@ -202,7 +307,7 @@ impl Library {
     }
 }
 
-/// The app and each library have their own Rust standard library. Take the members that the four
+/// The app and each library have their own Rust standard library. Take the members that the exported
 /// calls need or that Rust marks, and hide every other name.
 #[cfg(target_os = "macos")]
 fn isolate(
@@ -211,8 +316,16 @@ fn isolate(
     minimum: &str,
     module: &str,
     object: &Path,
+    streams: bool,
 ) -> Result<(), String> {
-    let calls = ["call", "cancel", "close", "open"].map(|n| format!("_exact_module_{module}_{n}"));
+    let mut calls = ["call", "cancel", "close", "open"]
+        .map(|n| format!("_exact_module_{module}_{n}"))
+        .to_vec();
+    if streams {
+        calls.extend(
+            ["start", "next", "stop", "free"].map(|n| format!("_exact_module_{module}_{n}")),
+        );
+    }
     // The linker would otherwise add the absolute archive path to its debug map.
     let mut select = vec!["-S", "-exported_symbol", UNWINDER];
     for call in &calls {
@@ -265,7 +378,7 @@ fn yield_unwinder(object: &mut [u8]) -> Option<()> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn isolate(_: &Path, _: &str, _: &str, module: &str, _: &Path) -> Result<(), String> {
+fn isolate(_: &Path, _: &str, _: &str, module: &str, _: &Path, _: bool) -> Result<(), String> {
     Err(format!(
         "{module} is written in Rust. Build the app on a Mac"
     ))

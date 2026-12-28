@@ -101,6 +101,10 @@ fn a_measured_button_keeps_the_size_of_the_largest_title_it_names() {
       button (revealed ? "Hide" : "Reveal character") width=80
         buttonStyle="bordered" -exact-control-size="regular"
         -exact-sizing-titles=["Hide", "Reveal character"]
+      button buttonStyle="bordered" -exact-control-size="regular"
+        -exact-sizing-titles=["Hide", "Reveal character"]
+        image "symbol:search"
+        text (revealed ? "Hide" : "Reveal character")
 "#,
     )
     .unwrap();
@@ -108,26 +112,34 @@ fn a_measured_button_keeps_the_size_of_the_largest_title_it_names() {
     inputs.column = exact_core_plan::StyleColumn::Ios;
     let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, inputs).unwrap();
     engine.set_native_button_sizing(true);
-    let capture = ButtonMetrics::new(1, |r| {
-        assert_eq!(r.configuration, [6, 3]);
-        let width = r.title.chars().count() as f32 * 7. + 23.;
-        match r.width.map(|w| w as f32 / 64.) {
-            Some(offered) if offered < width => [offered, 55., 24.],
-            _ => [width, 35., 24.],
-        }
-    });
+    let capture = ButtonMetrics::with_symbols(
+        1,
+        |r| {
+            assert_eq!(r.configuration, [6, 3]);
+            let symbol = if r.symbol[0] > 0 { 27. } else { 0. };
+            let width = r.title.chars().count() as f32 * 7. + 23. + symbol;
+            match r.width.map(|w| w as f32 / 64.) {
+                Some(offered) if offered < width => [offered, 55., 24.],
+                _ => [width, 35., 24.],
+            }
+        },
+        |_| Some((20., 20.)),
+    );
     assert_eq!(engine.set_button_metrics(capture), Verdict::Accepted);
     engine.open("/").unwrap();
     let mut scene = Snapshot::default();
     present(&mut engine, &mut scene);
     let root = scene.item(scene.tables().roots[0]).unwrap();
     let (node, narrow) = (root.children[0], root.children[1]);
+    let symbol = root.children[2];
     for title in ["Reveal character", "Hide", "Reveal character"] {
         assert_eq!(scene.name(node).unwrap(), title);
         let button = scene.item(node).unwrap().node;
         assert_eq!((button.width, button.height), (135., 35.));
         let button = scene.item(narrow).unwrap().node;
         assert_eq!((button.width, button.height), (80., 55.));
+        let button = scene.item(symbol).unwrap().node;
+        assert_eq!((button.width, button.height), (162., 35.));
         assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
         assert_eq!(engine.run(), Verdict::Accepted);
         present(&mut engine, &mut scene);
@@ -390,6 +402,15 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
         text (prefix ? "Pre" : "")
         image "symbol:sf/star"
         text "Save"
+      button "One" appearance="auto" white-space="nowrap"
+      button "More" appearance="auto" white-space="normal"
+      button appearance="auto" white-space="normal"
+        text "One" white-space="nowrap"
+      button appearance="auto" white-space="normal"
+        text (prefix ? "Pre" : "") white-space="normal"
+        text "One" white-space="nowrap"
+      button appearance="auto" white-space="nowrap"
+        text "One" line-clamp=0
 "#,
     )
     .unwrap();
@@ -402,7 +423,7 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
     let mut scene = Snapshot::default();
     let ack = received(&mut engine, &mut scene);
     let root = scene.tables().roots[0];
-    let buttons = &scene.item(root).unwrap().children;
+    let buttons = scene.item(root).unwrap().children.clone();
     let (sharp, child_face, prefix_btn) = (buttons[0], buttons[1], buttons[2]);
 
     // Uniform border-radius=0 takes precedence over -exact-corner-style="capsule".
@@ -415,6 +436,13 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
     let cf = scene.row::<ButtonFace>(child_face).unwrap().0;
     assert_eq!(cf.text_align, 1);
     assert_eq!(cf.line_break, 1);
+    let breaks = |id: &u32| scene.row::<ButtonFace>(*id).unwrap().0.line_break;
+    let breaks: Vec<_> = buttons[3..].iter().map(breaks).collect();
+    assert_eq!(
+        breaks,
+        [1, 2, 1, 1, 1],
+        "`nowrap` keeps a title on one line"
+    );
 
     // Blank leading <text> before <image> does not force trailing image_placement.
     assert!(scene.row::<ButtonFace>(prefix_btn).is_none());
@@ -426,6 +454,11 @@ fn button_face_border_radius_zero_child_text_and_blank_prefix_updates() {
     let _ = received(&mut engine, &mut scene);
     let cf2 = scene.row::<ButtonFace>(child_face).unwrap().0;
     assert_eq!(cf2.text_align, 2);
+    let second = scene.row::<ButtonFace>(buttons[6]).unwrap().0;
+    assert_eq!(
+        second.line_break, 2,
+        "the first text that shows words decides"
+    );
     let pf2 = scene.row::<ButtonFace>(prefix_btn).unwrap().0;
     assert_eq!(pf2.image_placement, 2);
 }

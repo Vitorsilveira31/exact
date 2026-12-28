@@ -139,3 +139,31 @@ fn an_unmounted_declared_canvas_keeps_the_existing_post_protocol() {
         }]
     );
 }
+
+#[test]
+fn a_page_with_message_origins_sends_a_record() {
+    let source = r#"component App
+  state last = ""
+  action heard(e: FrameMessage)
+    last = e.origin + e.data
+    replyMessage(e.id, "yes")
+  view
+    iframe src="https://example.com/" partition="persist:work" messageOrigins="https://pay.example.com" message=heard
+"#;
+    contract::compile(source).unwrap();
+    let refused = |from: &str, to: &str| {
+        let error = contract::compile(&source.replace(from, to)).unwrap_err();
+        format!("[{}] {}", error.id, error.message)
+    };
+    let action = source.split_once("  view").unwrap().0;
+    let number = "component App\n  state last = 0\n  action heard(e: number)\n    last = e\n";
+    let wrong = refused(action, number);
+    assert!(wrong.contains("FrameMessage"), "{wrong}");
+    let bare = refused(r#" messageOrigins="https://pay.example.com""#, "");
+    assert!(
+        bare.contains("FrameMessage") || bare.contains("messageOrigins"),
+        "{bare}"
+    );
+    let reply = refused(r#"(e.id, "yes")"#, "(e.id)");
+    assert!(reply.contains("`replyMessage(e.id, text)`"), "{reply}");
+}

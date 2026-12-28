@@ -15,6 +15,7 @@
 //! login hands the scene's delivery host back before the old view goes, so it closes only with
 //! the scene; a sheet the origin asks for reaches the controller and its end comes back; and
 //! the host frees its origin, releases its carrier once and lets its session's delegate go.
+//! `scenes` checks the scenes of an app with several windows.
 //! The harness runs as a process of its own, so a host that crashes is reported. Each seeded
 //! mutation of the host fails the harness. The scene controller and the hooks `Links.swift`
 //! carries typecheck for the Simulator beside the sign-in hooks, with and without the account
@@ -22,6 +23,8 @@
 #![cfg(target_os = "macos")]
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+mod scenes;
 
 const HARNESS: &str = r#"
 import Foundation
@@ -475,6 +478,77 @@ fn the_swift_host_defers_prewarm_follows_unlock_coalesces_wakes_and_keeps_no_ans
     assert!(report.is_empty(), "{report}");
 }
 
+#[test]
+#[ignore = "compiles the Swift account delegate and picture store with swiftc"]
+fn account_pictures_limit_the_body_and_decode_only_successful_replies() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("main.swift");
+    let program = dir.path().join("pictures");
+    std::fs::write(&main, r##"
+import Foundation
+
+var installs = 0
+@discardableResult func exact_request_picture(
+  _ request: UnsafeMutableRawPointer, _ context: UnsafeMutableRawPointer?,
+  _ drop: @escaping (UnsafeMutableRawPointer?) -> Void
+) -> Bool {
+  if let context {
+    installs += 1
+    drop(context)
+  }
+  return true
+}
+
+let url = URL(string: "https://photos.example/thumb")!
+let session = URLSession(configuration: .ephemeral)
+let store = SourcePictures()
+let request = Unmanaged.passUnretained(store).toOpaque()
+var answers: [(Int32, Data)] = []
+let tasks = AccountOriginTasks(
+  answered: { _, status, _, body in answers.append((status, body)) }, ceiling: 64)
+
+func answer(_ status: Int, _ chunks: Data...) -> (Int32, Data) {
+  answers.removeAll()
+  let task = tasks.admit(1, request, picture: store.receive(request)) { session.dataTask(with: url) }!
+  let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+  tasks.urlSession(session, dataTask: task, didReceive: response) { _ in }
+  for chunk in chunks { tasks.urlSession(session, dataTask: task, didReceive: chunk) }
+  tasks.urlSession(session, task: task, didCompleteWithError: nil)
+  task.cancel()
+  precondition(answers.count == 1)
+  return answers[0]
+}
+
+let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAGUlEQVR4nGPY0pPynxLMMGrAqAGjBgwXAwAP5aMfd8NQ3AAAAABJRU5ErkJggg==")!
+let svg = #"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>"#
+let limit = Data(repeating: 0, count: 16 * 1024 * 1024)
+let over = answer(200, limit, Data([1]))
+precondition(over.0 == -3 && String(decoding: over.1, as: UTF8.self).contains("16777216"), "ceiling")
+for body in [limit, Data(), Data("<html>Sign in</html>".utf8), Data(svg.utf8)] {
+  let result = answer(200, body)
+  precondition(result == (-4, Data("the reply is no picture".utf8)), "invalid picture: \(body.count)")
+}
+precondition(answer(401, png) == (401, Data()) && installs == 0, "unauthorized body")
+let ok = answer(200, png)
+let record = try JSONSerialization.jsonObject(with: ok.1) as! [String: Any]
+precondition(ok.0 == 200 && installs == 1 && record["width"] as? Int == 16, "picture")
+session.invalidateAndCancel()
+"##).unwrap();
+    let sources = [
+        manifest().join("swift/AccountOriginHost.swift"),
+        manifest().join("../image-pipeline/ImagePixels.swift"),
+        manifest().join("../image-pipeline/SourcePictures.swift"),
+        main,
+    ];
+    swiftc(
+        dir.path(),
+        &["swiftc"],
+        &sources,
+        &["-o", program.to_str().unwrap()],
+    );
+    assert!(Command::new(program).status().unwrap().success());
+}
+
 /// Each mutation, applied to the host's source, and the harness line that must catch it.
 const SEEDS: [(&str, &str, &str, &str); 15] = [
     (
@@ -590,6 +664,13 @@ fn seeded_swift_host_mutations_are_refused() {
 const APP: &str = r#"
 import UIKit
 class SceneDelegate: UIResponder {}
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+  func allocateSessionId() -> UInt64 { 1 }
+}
+func stringBytes(_ read: (UnsafeMutablePointer<Int>) -> UnsafePointer<UInt8>?) -> String { "" }
+func exact_session_url(
+  _: UnsafeMutableRawPointer, _: UnsafeMutablePointer<Int>
+) -> UnsafePointer<UInt8>? { nil }
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer?
   var font: Float = 17
@@ -600,6 +681,11 @@ final class SessionView: UIView {
   func take() {}
   func dispose() {}
 }
+class ScreenController: UIViewController {
+  var sessions: [SessionView] = []
+  func openSessions(in area: CGRect) {}
+}
+func attachRangeReader(_ view: SessionView, _ session: UnsafeMutableRawPointer) {}
 func measureText(
   _ bytes: UnsafePointer<UInt8>?, _ count: Int, _ size: Float, _ width: Float,
   _ output: UnsafeMutablePointer<ExactSceneMetrics>?
@@ -626,7 +712,7 @@ fn delivery() -> String {
     source[from..from + length].replace("\\\"", "\"")
 }
 
-/// Typechecks the scene controller, its host and the hooks for the Simulator, with `links`
+/// Typechecks the scene controllers, their host and the hooks for the Simulator, with `links`
 /// after the hooks in `Links.swift`.
 fn typecheck(links: &str) -> Result<(), String> {
     let dir = tempfile::tempdir().unwrap();
@@ -637,27 +723,28 @@ fn typecheck(links: &str) -> Result<(), String> {
         path
     };
     let read = |file: &str| std::fs::read_to_string(manifest().join("swift").join(file)).unwrap();
-    let header = format!(
-        "#include \"{}\"\n#include \"{}\"\n",
-        manifest()
-            .join("include/exact_apple_account_origin.h")
-            .display(),
-        manifest()
-            .join("../auth/include/exact_apple_auth.h")
-            .display()
-    );
+    let header = [
+        "include/exact_apple_account_origin.h",
+        "include/exact_apple_account_windows.h",
+        "../auth/include/exact_apple_auth.h",
+    ]
+    .map(|file| format!("#include \"{}\"\n", manifest().join(file).display()))
+    .concat();
     let header = write("Bridge.h", &header);
+    let scene = include_str!("../../page/AccountPage.swift");
+    let hooks = read("Hooks.swift");
+    let registry = format!("import UIKit\n{auth}\n{hooks}{scene}{links}");
+    assert_eq!(registry.matches("import UIKit").count(), 1);
     let sources = [
         write("App.swift", APP),
-        write(
-            "Links.swift",
-            &format!("import UIKit\n{auth}\n{}{links}", read("Hooks.swift")),
-        ),
+        write("Links.swift", &registry),
         write("AccountOriginHost.swift", &read("AccountOriginHost.swift")),
         write(
             "AccountOriginStartup.swift",
             &read("AccountOriginStartup.swift"),
         ),
+        manifest().join("swift/AccountWindows.swift"),
+        manifest().join("swift/AccountScenes.swift"),
         manifest().join("../auth/swift/AuthHost.swift"),
     ];
     let cache = manifest().join("../../target/swift-cache");
@@ -685,7 +772,7 @@ fn the_scene_controller_and_hooks_typecheck_for_the_simulator() {
     // With `delivery.json`, the account scene's own hooks outrank its private fallbacks.
     typecheck(&delivery()).unwrap();
     // The seed: the origin start's delivery hooks name a scene an account app does not have.
-    let origin = delivery().replace("AccountOriginStartup", "OriginStartup");
+    let origin = delivery().replace("_ startup: NSObject", "_ startup: OriginStartup");
     let refused = typecheck(&origin).unwrap_err();
     assert!(refused.contains("OriginStartup"), "{refused}");
 }

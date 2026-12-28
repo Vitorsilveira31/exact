@@ -108,7 +108,39 @@ fn formats_use_the_language_and_the_hours_of_the_device() {
         let loaded = session.engine().unwrap();
         loaded.engine.set_wall_clock(place);
         assert!(session.open("/"), "{}", session.error);
-        let shown = presented(&mut session);
-        assert_eq!(String::from_utf8_lossy(&shown.utf8), expected);
+        assert_eq!(crate::tests::drawn(&presented(&mut session)), expected);
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_ordinary_session_projects_the_account_fixture_clock() {
+    use crate::{tests::Measured, Session};
+    use exact_engine_api::Engine;
+    use exact_plan::Value;
+    let bytes = contract::compile(
+        r#"type Clock = { timeZone: string, locale: string, firstDayOfWeek: number, epochAtZero: number }
+component App:
+  resource wall = exactTime() as shape Clock
+  view:
+    text wall.timeZone
+"#,
+    ).unwrap().encode();
+    let mut session =
+        Session::boot::<false>(&bytes, 1, 390., 700., 17., Box::new(Measured)).unwrap();
+    let loaded = session.engine().unwrap();
+    loaded.engine.set_wall_clock(|facts| {
+        apply(facts, ("Asia/Tokyo", "en_US", 2));
+        Ok((1_700_000_000_000., 540.))
+    });
+    loaded.open("/").unwrap();
+    assert_eq!(
+        loaded.engine.resource_by_name("wall"),
+        Some(&Value::record(vec![
+            Value::str("Asia/Tokyo"),
+            Value::str("en-US"),
+            Value::Number(1.),
+            Value::Number(1_700_000_000_000.),
+        ]))
+    );
 }

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-pub const ROSTER_PACKAGE_COUNT: usize = 17;
+pub const ROSTER_PACKAGE_COUNT: usize = 29;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -77,14 +77,42 @@ pub fn all_roster_packages() -> Vec<RosterPackage> {
         entry(Tier1B, Wave1B, exact_pkg_local_server::schema()),
         entry(Tier1A, Wave1B, exact_pkg_location::schema()),
         // Wave 2
+        entry(
+            Tier1A,
+            Wave2,
+            exact_module_schema::local::bluetooth::schema(),
+        ),
+        entry(
+            Tier1A,
+            Wave2,
+            exact_module_schema::local::language_model::schema(),
+        ),
+        entry(Tier1B, Wave2, exact_pkg_contacts::schema()),
+        entry(Tier1B, Wave2, exact_pkg_local_network::schema()),
         entry(Tier1A, Wave2, exact_pkg_in_app_browser::schema()),
         entry(Tier1A, Wave2, exact_pkg_maps::schema()),
         entry(Tier1A, Wave2, exact_pkg_keyboard::schema()),
+        entry(Tier1A, Wave2, exact_pkg_passkeys::schema()),
+        entry(Tier1A, Wave2, exact_module_schema::local::pencil::schema()),
+        entry(Tier1A, Wave2, exact_module_schema::local::scanner::schema()),
         entry(
             Tier1B,
             Wave2,
             exact_module_schema::local::translation::schema(),
         ),
+        entry(Tier1B, Wave2, exact_module_schema::local::calls::schema()),
+        entry(
+            Tier1B,
+            Wave2,
+            exact_module_schema::local::dictionary::schema(),
+        ),
+        entry(
+            Tier1B,
+            Wave3,
+            exact_module_schema::local::app_icon::schema(),
+        ),
+        entry(Tier1B, Wave2, exact_module_schema::local::sensors::schema()),
+        entry(GpuCore, Wave2, exact_module_schema::local::shader::schema()),
     ]
 }
 

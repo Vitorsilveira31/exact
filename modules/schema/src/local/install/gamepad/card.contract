@@ -1,0 +1,15 @@
+use gamepadShortcuts from "local/gamepad"
+
+component App:
+  resource shortcuts = gamepadShortcuts() as shape string[] else empty()
+  derive pads = shortcuts.slice(0, 16)
+  state grade = ""
+  action good:
+    grade = "Good"
+  action easy:
+    grade = "Easy"
+  view:
+    column:
+      button (pads.includes("GamepadA") ? "A · Good" : "Good") aria-keyshortcuts="3 GamepadA" press=good
+      button (pads.includes("GamepadB") ? "B · Easy" : "Easy") aria-keyshortcuts="4 GamepadB" press=easy
+      text grade

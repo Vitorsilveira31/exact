@@ -19,12 +19,26 @@ fn decode_manifest(bytes: &[u8]) -> Result<Vec<BakedVulkanShader>, String> {
 }
 
 pub(crate) fn hex(digest: [u8; 32]) -> String {
-    digest.map(|b| format!("{b:02x}")).concat()
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut text = String::with_capacity(64);
+    for byte in digest {
+        text.push(DIGITS[(byte >> 4) as usize] as char);
+        text.push(DIGITS[(byte & 15) as usize] as char);
+    }
+    text
 }
 
-pub(super) fn pinned_manifest(bytes: &[u8], pin: &str) -> Result<Vec<BakedVulkanShader>, String> {
+/// `pins` has a digest for each manifest that the build admits, with a space between them.
+pub(super) fn pinned_manifest(bytes: &[u8], pins: &str) -> Result<Vec<BakedVulkanShader>, String> {
     let entries = decode_manifest(bytes)?;
-    if pin != hex(exact_gpu_manifest::sha256(bytes)) {
+    let digest = hex(exact_gpu_manifest::sha256(bytes));
+    // The build supplies a constant. A single manifest needs no list parser.
+    let admitted = if pins.len() == 64 {
+        pins == digest
+    } else {
+        pins.split(' ').any(|pin| pin == digest)
+    };
+    if !admitted {
         return Err(
             "Vulkan manifest differs from this build's pin; fix: supply the manifest from this game's validated shader bake".into(),
         );
@@ -44,6 +58,17 @@ pub(crate) fn census_manifest(bytes: &[u8]) -> Result<Vec<BakedVulkanShader>, St
         }
     }
     Ok(entries)
+}
+
+#[test]
+fn a_build_admits_each_manifest_that_it_names() {
+    let manifest = exact_gpu_manifest::encode_vulkan_manifest(&[]).unwrap();
+    let pin = hex(exact_gpu_manifest::sha256(&manifest));
+    let other = hex([0xab; 32]);
+    assert_eq!(other, "ab".repeat(32));
+    let admits = |pins: &str| pinned_manifest(&manifest, pins).is_ok();
+    assert!(admits(&pin) && admits(&format!("{other} {pin}")));
+    assert!(!admits(&other) && !admits(&pin[1..]) && !admits(""));
 }
 
 fn name(properties: &vk::PhysicalDeviceProperties) -> String {

@@ -278,8 +278,9 @@ fn relay(
             carry(&first);
         }
         if seed == Seed::AnswersClose && op == json!("close") {
-            let closed =
-                json!({"seq": request["seq"], "checkpoint": "", "result": {"Ok": {"closed": []}}});
+            // The command names the engine as closed only when it held a checkpoint.
+            let result = json!({"Ok": {"closed": []}});
+            let closed = json!({"seq": request["seq"], "checkpoint": "1.0", "result": result});
             put(&mut out, &closed);
             continue;
         }
@@ -747,7 +748,7 @@ impl exact_session::Carries for Stub {
     fn test_stream(
         &mut self,
         cap: &Self::Capability,
-        event: &exact_core_engine::TestStream,
+        event: &exact_core_engine::StreamTurn,
     ) -> Verdict {
         self.0.test_stream(cap, event)
     }

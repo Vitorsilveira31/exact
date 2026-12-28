@@ -86,6 +86,13 @@ grows. Chromium then breaks the column's line at its content height, and the col
   number of rows that fit their own row's height, which is definite by then (CSS Grid 2 §6.2, §7.2.3.2).
   Chromium's lanes measure that width as if one repetition fitted, so two 200px texts in two lanes
   are in a box 400px wide. A grid around the same lanes gives 200px in Chromium too.
+- A grid with `repeat(auto-fill, ...)` rows and `grid-auto-flow: column` is as wide as the columns that
+  its items need at its height, also where that height is known only after a first measurement: a row
+  stretched by a row of automatic height, an item that grows in a column, or an automatic grid row. The
+  stretched height is definite (CSS Flexbox 1 §9.4, step 11). Chromium keeps the width it measured
+  before: at 141px, with rows of 20px and items 90 and 40px wide, the grid is 90px wide here and 130px
+  there, with both items in one column. Where the height is known from the start, as in a row with
+  `height: 141px`, Chromium has 90px too. Firefox has 130px in each case.
 - An item placed automatically goes to the first free place after the one before it (CSS Grid 2
   §8.5, "sparse"). After an item over several rows whose column was automatic too, Chromium can skip a
   row that has room: in three columns, with an item in the first, one over three rows, and one at
@@ -144,10 +151,13 @@ does not align blocks with `justify-self`, and where it differs from both the li
   again larger: in a 320px column, a 1:2 item around `height: 50%` at 3:2 is 480 by 960px there and
   320 by 640px here. Where the item is a grid or lanes, all three can differ: each width follows a height
   that follows a width, and the specification does not say where to stop.
-- A percentage height in a box with a ratio resolves against the height that the box has in the end.
-  Its content can raise that above the ratio's height, which Chromium uses: a box 120px wide at 2:1
-  around 67.5px of content and a box with `min-height: 100%` is 127.5px high, and the inner box as high here
-  and in Firefox, and 60px high in Chromium.
+- A percentage height in a box with a ratio can refer to the height from the ratio or to the one that the
+  box has in the end. The two differ only if its content is higher than the ratio allows, as a longer
+  caption over an image can be. A box 120px wide at 2:1 around 67.5px of content and a box of
+  `height: 100%` is 127.5px high.
+  - In a row directly in a block, the inner box is 60px high, as in Chromium. In Firefox it is 127.5px high.
+  - In a row that is an item of a column, a row or a grid, it is 127.5px high, as in Firefox. In Chromium
+    it is 60px high.
 - A box with a ratio, a width of its own and a flex basis widens its row by its automatic minimum, which
   follows the height of the row (CSS Flexbox 1 §4.5). In Chromium the row can be 0px wide around it: in a
   column that does not stretch, a row 87px high around `width: 20px; flex-basis: 0` at 3:1 is 20px wide
@@ -160,15 +170,39 @@ does not align blocks with `justify-self`, and where it differs from both the li
 - A percentage height without a basis gives a flex container or a grid with a ratio no minimum height
   from its content. This follows Chromium, as blocks do. CSS Sizing 4 §4.3 gives the minimum, and so
   does Firefox for blocks and grids.
+- In a block in a grid's row, a grid with `min-height: 100%` gives a box with a ratio in it its width
+  from the row's height. In a 320px grid of two `auto` columns, 40px by 60px beside such a block around
+  a square, the second column is 210px wide here and 140px in both browsers. CSS Grid 2 §12.1 step 3
+  sizes the columns again, once, if the rows change what an item contributes, and its note names an item
+  whose child has an `aspect-ratio`. Chromium does so with `height: 100%` in place of the minimum, and
+  gives the 210px then. Firefox gives no grid a width from its height.
 - Without a width, a grid takes the percentages of repeated tracks from its minimum width, as
   Chromium does. CSS Grid 2 §7.2.3.2 names no basis, and Firefox takes none.
 - `align-content` in a flex container can differ by up to 0.25px, from another order of rounding.
+- An image keeps its natural size where no limit changes it (CSS 2.2 §§10.3.2, 10.6.2), also when that
+  is a fraction of a pixel, as in some SVG files. Chromium takes the width back from the rounded height,
+  and in some containers the height from the rounded width first. An image of 40 by 30.01px in a block is
+  2560/64px wide, and 2559/64px in Chromium. One of 60.01 by 30.3px with `max-width: 100%`, which limits
+  nothing there, in a centred column in a box of `width: fit-content` is 3840/64px wide, and 3838/64px in
+  Chromium. Of 120,930 trees around an image of one of four such sizes, 82,806 have Chromium's boxes to
+  the 1/64px and 17,496 differ by more than 2/64px, nine in ten of them by at most 8/64px. From Firefox
+  34,254 differ by more than 2/64px.
 - An image with `max-width: 100%` adds nothing to a `min-content` grid or an automatic lane
   (CSS Sizing 3 §5.2.2). In Chromium it adds its natural width if it has `width: max-content`, and
   nothing with any other width.
 - An item that a flex container stretches leaves room for its percentage margin. Where a ratio and a
   maximum height make the container 3px wide at first and 40px in the end, Chromium moves the item by the
   final margin, 4px, but takes only 0.3px from its height.
+- An image with an `aspect-ratio` of its own and no width or height has the size from that ratio before it
+  has loaded, here and in Firefox. In Chromium it can be empty until then. An image that is expected to
+  load is a replaced element (HTML §15.4.2), which takes its size from the ratio (CSS Sizing 4 §4). The
+  sizes of such an image at 1:2, 120px wide at most:
+
+  | Where it stands | Here and in Firefox | Chromium |
+  |---|---|---|
+  | `display: block` in a block | 120 by 240px | 0 by 0px |
+  | in a row as wide as its content, beside a text of 40 by 16px | 40 by 80px | 0 by 16px |
+  | the same row, stretched by a row of automatic height | 40 by 80px | 8 by 16px |
 
 One case is wrong here, since Firefox agrees with Chromium: an image with `width: min-content` and a
 percentage maximum, directly in a wrapping column that has a maximum height and is as wide as its content.
@@ -240,6 +274,14 @@ Two readers use the list:
   does not arise. The first stays until each host adds the outer run's line height both where it measures and
   where it draws.
 
+## Vertical text
+
+- `height: 50%` on vertical text in an automatic block that is an item of a column or of a grid 200px high: Chromium
+  gives half of the page's height. Exact and Firefox give a quarter, since the item's own height, half of the page's,
+  is definite once it is laid out (CSS Flexbox §9.8).
+- In an automatic block in a scroller 200px high, Exact and Chromium give such text half of the page's height. Firefox
+  gives 100px, and CSS Writing Modes 4 §7.3.1 agrees with it: the nearest scrollport counts before the page.
+
 ## Tables
 
 - A box that is narrower than the caption around it stands at the caption's start. Chromium centers it,
@@ -250,3 +292,12 @@ Two readers use the list:
 A table keeps its size when a `tbody` or `tr` is removed and the boxes in it are not. No turn an app
 can make does this: a removed row takes everything in it along (`retire_row` in
 `engine/core/src/keyed.rs`). Only a direct call of `Turn::remove` with that one box can.
+
+A grid in a block of vertical text fills the width of that block. In Chromium and Firefox it is as wide
+as its content (CSS Writing Modes 4 §7.3). An app cannot show this: Contract takes `writing-mode` on a
+`text` only, and core-layout lays out every box as horizontal.
+
+A block with a height of its own in a box with `-webkit-line-clamp` is cut to the clamped lines
+(`layout/block/src/clamp.rs`): with a height of 50px, 9px of it padding below, and 3px of padding around it, the
+box is 44px high at two lines of 16px. Chromium and Firefox keep the block's height, which makes 53px.
+Only the layout tests build a `ClampFrame`; core-layout does not.

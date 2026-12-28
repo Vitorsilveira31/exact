@@ -88,18 +88,26 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
                 continue;
             }
         };
-        let music = "the built-in sampler, transport, MIDI and sequence playback are unavailable in the beta. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.";
         let start = steps.len();
+        let mut sounds = Vec::new();
         session.set_contract_overlay(&path, after.as_str());
         match session.compile_path_all(&path, false) {
-            Ok((plan, _)) if uses_music(&plan) => steps.push(format!("{file}: {music}")),
-            Ok(_) => {}
-            Err(errors) => steps.extend(errors.into_iter().filter_map(|e| match e.id.as_str() {
-                "contract-use-standard-unavailable" | "contract-module-stream-unsupported" => {
-                    Some(format!("{file}: unavailable in the beta. {}", e.message))
+            Ok((plan, _)) => {
+                let missing = music_without_host(&plan);
+                if !missing.is_empty() {
+                    steps.push(format!(
+                        "{file}: no host runs {}. On standalone iOS, Android and web, run `exact module install audio` for timed samples and `exact module install midi` for notes from a keyboard.",
+                        missing.join(", ")
+                    ));
                 }
-                "type-sound-undeclared" => Some(format!("{file}: {music}")),
-                _ => None,
+                sounds = sound_steps(&file, &plan);
+            }
+            Err(errors) => steps.extend(errors.into_iter().filter_map(|e| {
+                (matches!(
+                    e.id.as_str(),
+                    "contract-use-standard-unavailable" | "contract-module-stream-unsupported"
+                ) || e.id == "contract-use-unknown" && e.message.starts_with("`@exact/"))
+                .then(|| format!("{file}: {}", e.message))
             })),
         }
         session.clear_contract_overlays();
@@ -112,6 +120,7 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
         if steps.len() == start {
             steps.push(format!("{file}: {status}"));
         }
+        steps.append(&mut sounds);
     }
     if has_tasks {
         steps.extend(session.migration_task_warnings(policy.root(), edits));
@@ -122,14 +131,77 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
     Ok(())
 }
 
-fn uses_music(plan: &exact_plan::Plan) -> bool {
+/// The music built-ins in `plan` that every host refuses.
+fn music_without_host(plan: &exact_plan::Plan) -> Vec<String> {
     let host = |name: &str| plan.module_named(name).is_none() && plan.fetch_named(name).is_none();
-    let sampler = ["playSound", "playSounds", "stopSounds", "setSounds"];
-    let midi = ["requestMIDIAccess", "sendMIDI"];
-    let command = |name: &str, _| (sampler.contains(&name) || midi.contains(&name)) && host(name);
-    let source = |name: &str| matches!(name, "exactTransport" | "exactMIDI") && host(name);
-    !plan.sounds.is_empty()
-        || !plan.sequences.is_empty()
-        || plan.resources.iter().any(|r| source(plan.str(r.source)))
-        || exact_core_plan::any_command(plan, command)
+    let reads =
+        |name: &str| host(name) && plan.resources.iter().any(|r| plan.str(r.source) == name);
+    let runs = |name: &str| host(name) && exact_core_plan::any_command(plan, |c, _| c == name);
+    let mut names = Vec::new();
+    if !plan.sequences.is_empty() {
+        names.push("`sequence`".into());
+    }
+    let sources = ["exactTransport", "exactMIDI"]
+        .into_iter()
+        .filter(|name| reads(name));
+    let commands = ["requestMIDIAccess", "sendMIDI"]
+        .into_iter()
+        .filter(|name| runs(name));
+    names.extend(sources.chain(commands).map(|name| format!("`{name}()`")));
+    names
+}
+
+/// What `file` must change for its sounds to play, and the hosts that refuse them.
+fn sound_steps(file: &str, plan: &exact_plan::Plan) -> Vec<String> {
+    let mut steps = Vec::new();
+    let plays = |name: &str| {
+        plan.module_named(name).is_none() && exact_core_plan::any_command(plan, |c, _| c == name)
+    };
+    if plan.sounds.is_empty() && (plays("playSound") || plays("playSounds")) {
+        steps.push(format!(
+            "{file}: it plays a sound but declares no `sound`, so nothing is heard and `exact check web` refuses it. Declare each WAV file, for example `sound \"assets/kick.wav\"`."
+        ));
+    }
+    let refusing = hosts_refusing_sounds(plan);
+    if !refusing.is_empty() {
+        steps.push(format!(
+            "{file}: `exact check` refuses its sounds on {}. To ship there, move them to a component file that you import `by platform`, and add a file without sounds for each of these hosts.",
+            refusing.join(", ")
+        ));
+    }
+    steps
+}
+
+/// The native hosts whose engine links lack a sound that `plan` uses.
+/// Windows also has a list of commands of its own, which it checks first.
+fn hosts_refusing_sounds(plan: &exact_plan::Plan) -> Vec<&'static str> {
+    use exact_core_plan::{AdmissionHost, StyleColumn};
+    if !exact_core_plan::sounds_required(plan) {
+        return Vec::new();
+    }
+    let windows = exact_core_link::dynamic_desktop(StyleColumn::Neutral);
+    [
+        ("iOS", contract::target_links("ios", plan)),
+        ("macOS", contract::target_links("macos", plan)),
+        ("Android", contract::target_links("android", plan)),
+        (
+            "Linux",
+            (exact_linux_api::providers::links(plan), AdmissionHost::Gtk),
+        ),
+        ("Windows", (windows, AdmissionHost::Portable)),
+    ]
+    .into_iter()
+    .filter(|(_, (links, host))| {
+        let admission = links.admit_on(*host, plan, |_, _| {});
+        admission.is_ok_and(|a| {
+            a.missing.keys().any(|key| {
+                key == "table.sounds"
+                    || key
+                        .strip_prefix("command.")
+                        .is_some_and(|name| exact_plan::SOUND_COMMANDS.contains(&name))
+            })
+        })
+    })
+    .map(|(name, _)| name)
+    .collect()
 }

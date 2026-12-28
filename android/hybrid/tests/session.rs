@@ -5,6 +5,14 @@ use exact_scene::flag;
 #[path = "../compile/child_order.rs"]
 mod child_order;
 
+#[cfg(all(exact_interest, exact_advisory))]
+#[path = "session/interest.rs"]
+mod interest;
+#[cfg(all(exact_native, exact_android_keyframes))]
+#[path = "session/keyframes.rs"]
+mod keyframes;
+#[path = "session/route_results.rs"]
+mod route_results;
 #[cfg(all(exact_native, exact_geometry_observers))]
 #[path = "session/sizes.rs"]
 mod sizes;
@@ -186,6 +194,87 @@ fn spacing_and_decoration_reach_the_canvas_and_clear_on_style_only_updates() {
     mirror.apply(&session.take_and_acknowledge_delta().unwrap());
     assert_eq!(mirror.nodes[&text].letter_spacing, 0.);
     assert_eq!(mirror.nodes[&sale].text_flags & 0x0c, 0);
+}
+
+#[test]
+fn a_language_reaches_the_canvas_and_leaves_with_its_declaration() {
+    let plan = compile_plan(
+        r#"component App:
+  state tag = "ja"
+  action change(next: string):
+    tag = next
+  view:
+    column lang=tag:
+      text "骨" testId="inherits"
+      text "骨" lang="ko" testId="own"
+      button "Bone" press=change("ko") aria-label="骨" testId="named"
+      button "Bone" press=change("ko") aria-description="骨" testId="described"
+      button "Chinese" press=change("zh-Hans") testId="chinese"
+      button "None" press=change("") testId="none"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    for (button, tag) in [
+        (None, "ja"),
+        (Some("chinese"), "zh-Hans"),
+        (Some("none"), ""),
+    ] {
+        if let Some(id) = button.map(|button| mirror.by_test_id(button).unwrap()) {
+            let revision = session.snapshot().header.revision;
+            assert!(session.press(revision, id, mirror.nodes[&id].generation, 1));
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        }
+        let language = |id| &mirror.nodes[&mirror.by_test_id(id).unwrap()].language;
+        let carried = cfg!(any(exact_text_language, not(exact_no_scene_colours)));
+        assert_eq!(language("inherits"), if carried { tag } else { "" });
+        assert_eq!(language("own"), if carried { "ko" } else { "" });
+        // TalkBack reads these in the language too.
+        let spoken = carried && cfg!(exact_android_canvas);
+        for id in ["named", "described"] {
+            assert_eq!(language(id), if spoken { tag } else { "" }, "{id}");
+        }
+    }
+}
+
+#[test]
+fn a_scroll_tells_the_canvas_how_far_past_its_edges_to_draw() {
+    let plan = compile_plan(
+        r#"component App:
+  view:
+    column:
+      scroll overflow-x="scroll" overflow-y="hidden" height=120 -exact-scroll-clip-margin=8 testId="across":
+        view width=600 height=120
+      scroll overflow-x="hidden" overflow-y="scroll" height=120 -exact-scroll-clip-margin=4 testId="down":
+        view width=100 height=600
+      scroll height=120 testId="plain":
+        view width=100 height=600
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let node = |id| &mirror.nodes[&mirror.by_test_id(id).unwrap()];
+    let carried = cfg!(any(exact_scroll_clip, not(exact_no_scene_colours)));
+    assert_eq!(node("across").clip_past, carried.then_some([0., 8.]));
+    assert_eq!(node("down").clip_past, carried.then_some([4., 0.]));
+    assert_eq!(node("plain").clip_past, None);
+    for id in ["across", "down", "plain"] {
+        assert_eq!(node(id).clip.unwrap()[3], 120., "{id} keeps its own port");
+    }
 }
 
 #[cfg(exact_typography)]
@@ -524,6 +613,7 @@ fn every_published_sibling_rank_selects_child_order() {
         r#"view position="absolute""#,
         r#"view position="sticky" top=0"#,
         "view z-index=3",
+        "view order=1",
         "view opacity=0.9",
         r#"view translate="2px 0px""#,
         "view scale=1",
@@ -617,6 +707,35 @@ fn sibling_paint_order_changes_without_reordering_accessibility() {
                 step as u64 + 1
             ));
         }
+    }
+}
+
+#[test]
+fn both_radii_of_a_corner_reach_the_canvas() {
+    let plan = compile_plan(
+        r#"component App:
+  state wide = true
+  action change:
+    wide = !wide
+  view:
+    column align-items="flex-start":
+      button testId="box" aria-label="Box" press=change width=(wide ? 60 : 20) height=20 border-radius="50%"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut scene = wire::Mirror::default();
+    for (step, radii, vertical) in [(1, 30., Some([10.; 4])), (2, 10., None)] {
+        let update = scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        let id = scene.by_test_id("box").unwrap();
+        let node = &scene.nodes[&id];
+        assert_eq!((node.radii, node.radii_y), ([radii; 4], vertical));
+        session.press(update.revision, id, node.generation, step);
     }
 }
 
@@ -909,98 +1028,6 @@ fn pre_text_remeasures_when_android_wraps_at_a_narrower_width() {
 }
 
 #[cfg(exact_native)]
-fn toggle_frames(style: &str) -> [wire::Node; 3] {
-    frames(&format!("testId=\"box\" {style}"), "")
-}
-
-/// The "box" node before and after two presses of a button that flips `on`.
-#[cfg(exact_native)]
-fn frames(main: &str, child: &str) -> [wire::Node; 3] {
-    let plan = compile_plan(&format!(
-        r#"component App:
-  state on = true
-  action toggle:
-    on = !on
-  view:
-    main width="100%" height="100%" viewport-fit="cover" {main}:
-      button "Toggle" press=toggle testId="toggle"
-{child}"#
-    ));
-    let viewport = exact_engine_api::DEFAULT_VIEWPORT;
-    let mut session =
-        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
-    let mut scene = wire::Mirror::default();
-    std::array::from_fn(|step| {
-        if step != 0 {
-            let id = scene.by_test_id("toggle").unwrap();
-            assert!(session.press(scene.revision, id, scene.nodes[&id].generation, step as u64));
-        }
-        let delta = scene.apply(&session.take_and_acknowledge_delta().unwrap());
-        assert_eq!(delta.whole, step == 0);
-        scene.nodes[&scene.by_test_id("box").unwrap()].clone()
-    })
-}
-
-#[test]
-#[cfg(exact_native)]
-fn status_style_reaches_the_window_without_a_fill_change() {
-    let frames = toggle_frames(r#"status-bar-style=(on ? "light-content" : "dark-content")"#);
-    let icons = frames.map(|n| n.light_icons);
-    assert_eq!(icons, [Some(true), Some(false), Some(true)]);
-}
-
-#[test]
-#[cfg(exact_native)]
-fn outer_shadow_changes_without_a_fill_change() {
-    let frames = toggle_frames(r##"box-shadow=(on ? "0 12px 22px #06445AC0" : "none")"##);
-    let expected = Some(([0., 12., 22., 0.], 0xc006445a));
-    assert_eq!(frames.map(|n| n.shadow), [expected, None, expected]);
-}
-
-#[cfg(all(exact_native, exact_scene_admission))]
-const PRESSED: &str = r##"      button testId="box" press=toggle:
-        :active:
-          scale=0.97
-          opacity=0.6
-          background-color="light-dark(#06445AC0, #ABCDEF)"
-        text "Go"
-"##;
-
-/// The canvas plays a press without asking the app, so the style has to arrive before the touch.
-#[test]
-#[cfg(exact_native)]
-fn press_style_reaches_the_canvas_and_clears() {
-    let frames =
-        toggle_frames(r##"-exact-press-opacity=(on ? 0.5 : 1) box-shadow="0 1px 2px #000000""##);
-    assert!(frames.iter().all(|n| n.shadow.is_some()));
-    let expected = Some((1, [0.5, 1.], 0));
-    assert_eq!(frames.map(|n| n.press), [expected, None, expected]);
-}
-
-#[test]
-#[cfg(all(exact_native, exact_scene_admission))]
-fn press_style_carries_the_effective_scheme() {
-    let held = |argb| Some((0b1111, [0.6, 0.97], argb));
-    let (light, dark) = (held(0xc006445a), held(0xffabcdef));
-    let frames = frames(r#"color-scheme=(on ? "dark" : "light")"#, PRESSED);
-    assert_eq!(frames.map(|n| n.press), [dark, light, dark]);
-}
-
-#[test]
-#[cfg(all(exact_native, exact_scene_admission))]
-fn local_scheme_updates_auto_icons_and_shadow_ink() {
-    let frames = toggle_frames(
-        r#"color-scheme=(on ? "dark" : "light") status-bar-style="auto" box-shadow="0 0 0 6px light-dark(#123456,#abcdef)""#,
-    );
-    let paint = |dark, ink| (Some(dark), Some(([0., 0., 0., 6.], ink)));
-    let dark = paint(true, 0xffabcdef);
-    assert_eq!(
-        frames.map(|n| (n.light_icons, n.shadow)),
-        [dark, paint(false, 0xff123456), dark]
-    );
-}
-
-#[cfg(exact_native)]
 #[test]
 fn hit_slop_arrives_with_each_mount() {
     let plan = compile_plan(
@@ -1050,9 +1077,233 @@ fn hit_slop_arrives_with_each_mount() {
     assert_eq!(mirror.nodes[&icon].hit_slop, edges);
 }
 
+#[cfg(exact_native)]
+#[test]
+fn element_actions_follow_their_buttons() {
+    let plan = compile_plan(
+        r#"component App:
+  state quantity = 2
+  state clearable = true
+  action reset:
+    quantity = 2
+  action toggle:
+    clearable = !clearable
+  view:
+    column:
+      text "Order" aria-actions="clear" testId="order"
+      text `${quantity} boxes` aria-actions="clear reset" testId="boxes"
+      button "Reset" id="reset" press=reset testId="reset"
+      if clearable:
+        button "Clear" id="clear" press=toggle testId="clear"
+      button "Toggle" press=toggle testId="toggle"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    let [order, boxes, toggle] =
+        ["order", "boxes", "toggle"].map(|name| mirror.by_test_id(name).unwrap());
+    let generation = mirror.nodes[&toggle].generation;
+    for time in 1..=3 {
+        let reset = mirror.by_test_id("reset").unwrap();
+        let clear = mirror.by_test_id("clear");
+        assert_eq!(clear.is_some(), time != 2);
+        let clear = Vec::from_iter(clear);
+        assert_eq!(mirror.nodes[&order].actions, clear, "{time}");
+        assert_eq!(mirror.nodes[&boxes].actions, [clear, vec![reset]].concat());
+        assert!(session.press(mirror.revision, toggle, generation, time));
+        let delta = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert!(!delta.whole && [order, boxes].iter().all(|id| delta.masks[id] & 0x80 != 0));
+    }
+}
+
+#[cfg(any(
+    all(exact_native, exact_own_spinbutton),
+    exact_access_options,
+    exact_access_sets
+))]
+#[path = "session/accessibility.rs"]
+mod accessibility;
+
+#[cfg(exact_access_sets)]
+#[test]
+fn the_numbers_of_an_apps_own_list_box_reach_the_presenter() {
+    let plan = compile_plan(
+        r#"component App:
+  state total = 200
+  state chosen = 3
+  action choose(day: number):
+    chosen = day
+    total = -1
+  view:
+    main:
+      column role="listbox" aria-label="Days" aria-multiselectable="true" aria-roledescription="day picker" sharedElement="days" testId="days":
+        for day in range(4).slice(1) key=day:
+          button `Day ${day}` role="option" aria-posinset=day aria-setsize=total aria-selected=(day == chosen) press=choose(day) testId=`day${day}`
+      column role="grid" aria-rowcount=-1 aria-colcount=7 testId="month":
+        row role="row" aria-rowindex=12:
+          column role="gridcell" aria-colindex=5 testId="cell":
+            text "4"
+      column role="listbox" aria-label="Later" testId="none":
+        button "None" role="option" aria-setsize=0 press=choose(1) testId="empty"
+      text "Plain" testId="plain"
+"#,
+    );
+    let viewport = Viewport {
+        width: 390.,
+        height: 844.,
+        font: 16.,
+    };
+    let mut session =
+        Session::boot(&plan, 1, viewport, SafeAreaInsets::default(), FixedMeasure).unwrap();
+    let mut mirror = wire::Mirror::default();
+    mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    // -2 is a total that the author did not write.
+    let set = |mirror: &wire::Mirror, name: &str| {
+        mirror.nodes[&mirror.by_test_id(name).unwrap()].set.clone()
+    };
+    let none = String::new;
+    assert_eq!(
+        set(&mirror, "days"),
+        Some(([0, -2, -2, -2, 0, 0], 2, "day picker".into()))
+    );
+    let days = mirror.by_test_id("days").unwrap();
+    assert_eq!(mirror.nodes[&days].shared_element, "days");
+    assert_eq!(
+        set(&mirror, "day3"),
+        Some(([3, 200, -2, -2, 0, 0], 0, none()))
+    );
+    assert_eq!(
+        set(&mirror, "month"),
+        Some(([0, -2, -1, 7, 0, 0], 0, none()))
+    );
+    assert_eq!(
+        set(&mirror, "cell"),
+        Some(([0, -2, -2, -2, 0, 5], 0, none()))
+    );
+    assert_eq!(
+        set(&mirror, "empty"),
+        Some(([0, 0, -2, -2, 0, 0], 0, none()))
+    );
+    assert_eq!(set(&mirror, "plain"), None);
+
+    let first = mirror.by_test_id("day1").unwrap();
+    let generation = mirror.nodes[&first].generation;
+    assert!(session.press(mirror.revision, first, generation, 1));
+    let delta = mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+    assert!(!delta.whole);
+    assert_eq!(
+        set(&mirror, "day3"),
+        Some(([3, -1, -2, -2, 0, 0], 0, none()))
+    );
+}
+
+#[cfg(exact_native)]
+#[path = "session/looks.rs"]
+mod looks;
+
 #[path = "session/scheme.rs"]
 mod scheme;
 
 #[cfg(exact_native)]
 #[path = "session/scroll_end.rs"]
 mod scroll_end;
+
+#[cfg(exact_native)]
+#[path = "session/scroll_drag.rs"]
+mod scroll_drag;
+
+#[cfg(exact_native)]
+#[path = "session/pinch.rs"]
+mod pinch;
+
+#[cfg(exact_native)]
+#[path = "session/pointer.rs"]
+mod pointer;
+#[path = "session/scroll_zoom.rs"]
+mod scroll_zoom;
+
+#[cfg(exact_native)]
+#[path = "session/snap_change.rs"]
+mod snap_change;
+
+#[cfg(all(exact_native, exact_android_placement, exact_geometry_observers))]
+#[path = "session/visible_keys.rs"]
+mod visible_keys;
+
+#[cfg(all(exact_native, exact_dynamic_colours))]
+#[path = "session/swipe_delete.rs"]
+mod swipe_delete;
+#[cfg(all(exact_native, exact_dynamic_colours))]
+#[path = "session/swipe_toggle.rs"]
+mod swipe_toggle;
+
+/// TalkBack reads a pressable row's texts as one name, so the count must be a text of the link
+/// and nothing that it stops at by itself.
+#[cfg(all(exact_canvas_images, exact_typography))]
+#[test]
+fn a_links_count_is_a_text_of_its_row_and_zero_is_nothing() {
+    let source = r#"use Count from "exact:content"
+component App:
+  state unread = 128
+  action read:
+    unread = 128 - unread
+  view:
+    column width=240 height=400:
+      button "Read" press=read testId="read"
+      list listStyle="inset-grouped" flex=1:
+        section:
+          link href="https://example.com/notes" testId="notes":
+            text "Notes about the garden and all that grows in it"
+            Count(value=unread)
+"#;
+    let path = std::path::Path::new("app.contract");
+    let plan = contract::compile_path_source(path, source)
+        .unwrap()
+        .encode();
+    let mut session = Session::boot(
+        &plan,
+        1,
+        exact_engine_api::DEFAULT_VIEWPORT,
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let mut scene = wire::Mirror::default();
+    scene.apply(&session.take_and_acknowledge_delta().unwrap());
+    let parts = |scene: &wire::Mirror| {
+        let row = &scene.nodes[&scene.by_test_id("notes").unwrap()];
+        assert_ne!(row.flags & wire::PRESSABLE, 0);
+        assert!(row.label.is_empty());
+        let parts = row.children.iter().map(|id| scene.nodes[id].clone());
+        parts.collect::<Vec<_>>()
+    };
+    let read = scene.by_test_id("read").unwrap();
+    let first = parts(&scene);
+    let [title, count, chevron] = first.as_slice() else {
+        panic!("a title, a count and a chevron: {first:?}")
+    };
+    assert_eq!(count.text, "128");
+    assert_eq!(count.flags & wire::PRESSABLE, 0);
+    assert!(count.label.is_empty() && chevron.label.is_empty() && chevron.text.is_empty());
+    assert_eq!(
+        title.text_flags & 0xc0,
+        0xc0,
+        "one line that ends in an ellipsis"
+    );
+    assert!(title.frame[0] + title.frame[2] <= count.frame[0]);
+    assert!(count.frame[0] + count.frame[2] <= chevron.frame[0]);
+    for (time, shown) in [(1, 2), (2, 3)] {
+        let generation = scene.nodes[&read].generation;
+        assert!(session.press(scene.revision, read, generation, time));
+        scene.apply(&session.take_and_acknowledge_delta().unwrap());
+        assert_eq!(parts(&scene).len(), shown);
+    }
+    assert_eq!(parts(&scene)[1].text, "128");
+}

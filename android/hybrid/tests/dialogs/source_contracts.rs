@@ -15,7 +15,7 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     let alerts = read("dialogs/Alerts.kt");
     let detent_kt = read("dialogs/SheetDetentState.kt");
     let pb_kt = read("dialogs/SheetPredictiveBackState.kt");
-    let build_sh = ["build.sh", "plan-features.sh"]
+    let build_sh = ["build.sh", "host-sources.sh", "plan-features.sh"]
         .map(|file| std::fs::read_to_string(root.join(file)).unwrap())
         .concat();
     let canvas_kt = read("ExactCanvasView.kt");
@@ -89,6 +89,10 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
             assert_eq!(map.contains("DialogNative_*;"), dialogs == "1", "{map}");
         }
     }
+    // Each event with a `clientX` needs the page's own origin inside a dialog.
+    assert!(real.contains(
+        "if (PRESS_DETAIL || CONTEXT_MENUS || POINTER_EVENTS || PINCHES) pressViewport = hostCanvas()"
+    ));
     assert!(build_sh.contains("ExactDialogHostStub.kt"));
     assert!(build_sh.contains("dialogs/ExactDialogHost.kt"));
     assert!(build_sh.contains("dialogs/Alerts.kt"));
@@ -97,6 +101,8 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
     // AlertDialog fixes:
     // 1. No auto-dismissing Builder button lambdas; bind click listeners after dialog.show().
     assert!(alerts.contains("builder.setNegativeButton(cancelAction.title, null)"));
+    // An alert whose buttons are all hidden still has one that closes it.
+    assert!(alerts.contains("builder.setNegativeButton(android.R.string.ok, null)"));
     assert!(alerts.contains("builder.setPositiveButton(act.title, null)"));
     assert!(alerts.contains("builder.setNeutralButton(act.title, null)"));
     assert!(alerts.contains("btn.setOnClickListener {"));
@@ -159,9 +165,9 @@ fn android_dialog_source_contracts_p9_selection_and_line_caps_hold() {
 
     // Sheet setup runs before the row command. Finishing the canvas there would
     // report an intermediate scrollTop and could unmount the requested row.
-    let update_sheet = real.split_once("private fun updateSheet(").unwrap().1;
-    let update_sheet = update_sheet.split_once("private fun ").unwrap().0;
-    assert!(!update_sheet.contains(".onSceneUpdated()"));
+    for name in ["private fun updateSheet(", "private fun updateCard("] {
+        assert!(!body(&real, name, "private fun ").contains(".onSceneUpdated()"));
+    }
     let after_reveal = activity_kt.split_once("it.revealRows(").unwrap().1;
     assert!(after_reveal.contains("dialogHost.onSceneUpdated()"));
 

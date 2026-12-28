@@ -35,7 +35,7 @@ class ExactDeliveryApplication : ExactApplication() {
     override fun sharedAppHandle(planBytes: ByteArray): Long = delivery.appHandle(planBytes)
 }
 
-internal class ExactDelivery(private val app: ExactDeliveryApplication) {
+internal class ExactDelivery(private val app: ExactDeliveryApplication) : RefusedUpdates() {
     // Every call that can wait for the disk runs here, apart from the download's.
     private val work = ScheduledThreadPoolExecutor(1) { Thread(it, "ExactDelivery") }.apply {
         setKeepAliveTime(1, TimeUnit.SECONDS)
@@ -78,8 +78,9 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         boot = DeliveryNative.boot(session)
         // Named before its files are read, so that a kill in between has a report.
         PriorExit.name(app, apk, boot)
-        val files = DeliveryNative.files(session, PLAN_FILES.joinToString("\n")) ?: return null
-        return PLAN_FILES.zip(files).toMap()
+        val names = if (COLLECTION) PLAN_FILES + COLLECTION_FILE else PLAN_FILES
+        val files = DeliveryNative.files(session, names.joinToString("\n")) ?: return null
+        return names.zip(files).toMap()
     }
 
     /**
@@ -109,15 +110,23 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
         })
     }
 
+    private external fun bindRelease(handle: Long, sequence: Long)
+
     @Synchronized
     fun appHandle(plan: ByteArray): Long {
         if (appHandle == 0L) {
             Native.ensureLoaded()
-            appHandle = if (ROOT_SETTINGS) {
+            // A failed read can leave an update selected in the store while the APK runs.
+            val sequence = if (files.update.get() == null) 0L else
+                JSONObject(String(DeliveryNative.status(session))).getLong("sequence")
+            val handle = if (ROOT_SETTINGS) {
                 createApp(plan, app.getSharedPreferences("exact.state", Context.MODE_PRIVATE))
             } else {
                 Native.appCreate(plan)
             }
+            if (handle != 0L && sequence != 0L) bindRelease(handle, sequence)
+            publishRefusal(session) { handle }
+            appHandle = handle
         }
         return appHandle
     }
@@ -138,6 +147,7 @@ internal class ExactDelivery(private val app: ExactDeliveryApplication) {
                 Thread({
                     android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
                     attempt { UpdateDownload(app, session).run() }
+                    publishRefusal(session) { synchronized(this) { appHandle } }
                 }, "ExactUpdate").start()
             }
         }
@@ -154,5 +164,10 @@ internal fun Context.releaseFiles(): ReleaseFiles = delivery.files
 
 internal fun ExactActivity.releaseShown() = delivery.shown()
 
-internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long =
-    delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+internal inline fun ExactActivity.openRelease(open: (ByteArray, String?) -> Long): Long {
+    followRefusals()
+    if (COLLECTION) return openRecords {
+        delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+    }
+    return delivery.windows.open { files, start -> open(files.open("app.plan").use { it.readBytes() }, start) }
+}

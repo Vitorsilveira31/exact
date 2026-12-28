@@ -139,8 +139,9 @@ component App:
         button "Lock" command="show-modal" commandfor="locked"
         dialog id="locked" aria-label="Locked" closedby="none" cancel=record("locked") close=record("unlocked "):
           button "Unlock" command="close" commandfor="locked"
-        dialog id="picker" aria-label="Pick" close=record("picker"):
-          button "Ask" press=ask
+        column inert=true:
+          dialog id="picker" aria-label="Pick" close=record("picker"):
+            button "Ask" press=ask
         dialog id="confirm" aria-label="Confirm" cancel=cancel close=record("confirm "):
           text "Save changes?"
 "#,

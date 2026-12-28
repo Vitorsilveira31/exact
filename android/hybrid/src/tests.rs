@@ -992,7 +992,7 @@ component App:
         let mut rest = &section[4..];
         let rows: Vec<_> = (0..count)
             .map(|_| {
-                let (row, next) = rest.split_at(if word(rest, 32) == 6 { 60 } else { 56 });
+                let (row, next) = rest.split_at(if word(rest, 36) == 6 { 64 } else { 60 });
                 rest = next;
                 row
             })
@@ -1005,10 +1005,10 @@ component App:
             .iter()
             .find(|r| word(r, 24) == 1.25f32.to_bits())
             .unwrap();
-        assert_eq!(word(scale, 32), 6);
-        assert_eq!(word(scale, 36), 0.15f32.to_bits());
+        assert_eq!(word(scale, 36), 6);
+        assert_eq!(word(scale, 40), 0.15f32.to_bits());
         assert_eq!(
-            [44, 48, 52, 56].map(|i| f32::from_bits(word(scale, i))),
+            [48, 52, 56, 60].map(|i| f32::from_bits(word(scale, i))),
             [0.25, -1., 0.75, 2.]
         );
         assert!(session.refuse_delta(session.in_flight_seq(), rev, gen));

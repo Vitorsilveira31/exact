@@ -6,10 +6,10 @@
 //! turns, and supports a seeded defect (`dirty_all`) that dirties every mounted text node
 //! so a same-height edit re-lays out the whole list. The decoder calibration measures
 //! `exact_core_fetch::listing` standalone on the exact bodies each reply turn decodes,
-//! checking gross action against `decoder_envelope(N) + 1.25 * max(4, diff(10))`.
+//! and what an action takes beside it is judged against its bound (`judge_calibrated`).
 include!("../../core/src/forward.rs");
 
-use crate::judge::{growths, Law, Reading, FLAT, SIZES};
+use crate::judge::{growths, Law, Reading, SIZES};
 use exact_core::layout_seam::{
     Constraints, DriverStats, LayoutDelta, LayoutDriver, LayoutDriverFactory, LayoutFlush,
     LayoutKind, LayoutRetirement, TextSource,
@@ -146,18 +146,16 @@ pub fn notes_layout<const DIRTY_ALL: bool>() -> Box<dyn LayoutDriver> {
     measured::<DIRTY_ALL>(base)
 }
 
-/// Judge a reply operation's gross input against an independently calibrated standalone
-/// decoder envelope at each of [`SIZES`].
-///
-/// Prints unclamped `input - envelope` differences and calibrated `insns/B` rates, and
-/// checks both:
-/// 1. Gross-work envelope: `input(N) <= envelope(N) + 1.25 * max(4, input(10) - envelope(10))`
-///    (with a small 1% tolerance on `envelope(N)` only for cross-process instruction noise
-///    when `envelope(N)` dominates by >100x, never masking linear per-row work).
-/// 2. Wait: even better, check exact `gross(N) - envelope(N)` floored at 1 against
-///    `1.25 * max(4, gross(10) - envelope(10))` so any extra per-row work (such as 600
-///    insns/row) is unconditionally refused!
-pub fn judge_calibrated(name: &str, reads: &[Reading], envelopes: &[f64]) -> Vec<String> {
+/// Judges a reply's input against the decoder's work on the same body, measured apart as
+/// `envelopes`, at each of [`SIZES`]. What the input takes beside the decoder may grow
+/// `bound` times from the first size, floored at one instruction and at four for the first
+/// size. Prints the differences and the decoder's instructions a byte.
+pub fn judge_calibrated(
+    name: &str,
+    bound: f64,
+    reads: &[Reading],
+    envelopes: &[f64],
+) -> Vec<String> {
     assert_eq!(reads.len(), SIZES.len());
     assert_eq!(envelopes.len(), SIZES.len());
     let raw_diffs: Vec<f64> = reads
@@ -180,13 +178,13 @@ pub fn judge_calibrated(name: &str, reads: &[Reading], envelopes: &[f64]) -> Vec
     let base_res = raw_diffs[0].max(4.);
     let mut out = Vec::new();
     for i in 1..SIZES.len() {
-        let bound_gross = envelopes[i] + FLAT * base_res;
+        let bound_gross = envelopes[i] + bound * base_res;
         let cal_res = raw_diffs[i].max(1.);
         let growth = cal_res / base_res;
         if reads[i].input > bound_gross {
-            if let Err(why) = law(growth, FLAT, None) {
+            if let Err(why) = law(growth, bound, None) {
                 out.push(format!(
-                    "{name} calibrated from {} to {}: gross {:.0} > envelope {:.0} + {FLAT} * {:.0} (unclamped diff {:.0}): {why}",
+                    "{name} calibrated from {} to {}: gross {:.0} > envelope {:.0} + {bound} * {:.0} (unclamped diff {:.0}): {why}",
                     SIZES[0], SIZES[i], reads[i].input, envelopes[i], base_res, raw_diffs[i]
                 ));
             }

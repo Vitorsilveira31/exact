@@ -12,6 +12,10 @@ public class StaticLayout extends Layout {
             return builder;
         }
 
+        public Builder setAlignment(Layout.Alignment alignment) { return this; }
+        public Builder setIncludePad(boolean pad) { return this; }
+        public Builder setUseLineSpacingFromFallbacks(boolean fallbacks) { return this; }
+        public Builder setLineSpacing(float add, float multiplier) { layout.extra = (int) add; return this; }
         public StaticLayout build() { return layout; }
     }
 }

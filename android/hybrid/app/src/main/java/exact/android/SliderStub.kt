@@ -12,6 +12,9 @@ import java.nio.ByteBuffer
 internal const val SLIDERS = false
 internal typealias SliderOwner = ToggleOwner
 
+internal val SceneState.keyed: SceneNode? get() = null
+internal fun SceneState.sliderOf(node: SceneNode): Any? = null
+internal fun SceneState.keySlider(canvas: ExactCanvasView, node: SceneNode?) {}
 internal fun SceneState.readSlider(node: SceneNode, buf: ByteBuffer): FieldHints? = null
 internal fun SceneState.forgetSlider(node: SceneNode) {}
 internal fun Canvas.drawSlider(scene: SceneState, node: SceneNode, w: Float, h: Float, density: Float, paint: Paint) {}

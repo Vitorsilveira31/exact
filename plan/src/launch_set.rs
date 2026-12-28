@@ -8,6 +8,7 @@ use crate::{
     bytes::Reader, FetchesRow, Opcode as O, Operand, Plan, Stdlib, StrId, ThemeRow, Value,
 };
 use alloc::{boxed::Box, string::String, vec, vec::Vec};
+use exact_sort::SmallSort;
 
 /// What a launch URL decides: a literal, the top route entry's name, one of its path or
 /// query parameters, or a test over those.
@@ -156,13 +157,13 @@ impl<'p> Index<'p> {
             .map(|(i, f)| (reads.source(f), i))
             .collect();
         // The declaration index breaks ties for duplicate source names.
-        sources.sort_unstable();
+        sources.small_sort();
         sources.dedup_by(|a, b| a.0 == b.0);
         let mut tokens = Vec::with_capacity(plan.theme.len());
         for t in &plan.theme {
             tokens.push(reads.token(t));
         }
-        tokens.sort_unstable();
+        tokens.small_sort();
         tokens.dedup();
         Self {
             fetches: &plan.fetches,
@@ -233,7 +234,7 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                 placeholder[p.0 as usize] = true;
             }
         }
-        asked.sort_unstable();
+        asked.small_sort();
         let is_duplicate = |s: StrId| {
             if asked.is_empty() {
                 return false;
@@ -261,6 +262,7 @@ impl<S: for<'a> From<&'a str>> LaunchSet<S> {
                 _ if !r.each.is_empty() || placeholder => "not a root resource",
                 _ if r.initial.len > 0 => "answered at build",
                 None => "not a declared source",
+                Some(f) if plan.answers_picture(f) => "needs a picture store",
                 Some(f) if plan.str(f.method) == "GET" && !plan.str(f.body).is_empty() => {
                     "sends a body"
                 }

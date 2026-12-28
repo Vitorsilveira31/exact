@@ -15,6 +15,10 @@ public class Rect {
         this.bottom = bottom;
     }
 
+    public int height() {
+        return bottom - top;
+    }
+
     public void set(int left, int top, int right, int bottom) {
         this.left = left;
         this.top = top;

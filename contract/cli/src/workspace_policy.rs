@@ -310,7 +310,7 @@ fn walk_contract_dir(
             return Ok(());
         }
         *visited_entries += 1;
-        if matches!(name.as_str(), ".git" | "target" | "node_modules") {
+        if matches!(name.as_str(), "target" | "node_modules") {
             continue;
         }
         let Ok(kind) = dir.kind(&name) else {
@@ -323,7 +323,7 @@ fn walk_contract_dir(
             if name.ends_with(".contract") {
                 files.push(next_prefix.join("/"));
             }
-        } else if kind.directory {
+        } else if kind.directory && !name.starts_with('.') {
             if depth >= max_depth {
                 *truncated = true;
                 continue;

@@ -8,10 +8,15 @@ fn hostless_test_reads_select_bound_value_without_option_labels() {
         r#"component App:
   state country = "CA"
   state note = ""
+  state kind = "basic"
+  state installed = ["basic", "cloze"]
+  state offline = false
   action choose(next: string):
     country = next
   action setNote(next: string):
     note = next
+  action setKind(next: string):
+    kind = next
   view:
     column:
       column testId="card":
@@ -29,6 +34,16 @@ fn hostless_test_reads_select_bound_value_without_option_labels() {
           option "Alpha" value="a"
           option "Beta" value="b"
         text "Done"
+      column testId="grouped-card":
+        text "Type "
+        select value=kind change=setKind aria-label="Type" testId="kind":
+          option "None" value=""
+          optgroup label="Installed":
+            for name in installed key=name:
+              option name value=name
+          optgroup label="Suggested" disabled=offline:
+            option "Listening" value="listening"
+        text " Done"
 "#,
     )
     .unwrap();
@@ -44,6 +59,11 @@ fn hostless_test_reads_select_bound_value_without_option_labels() {
   expect state country == "FR"
   expect text "country" == "FR"
   expect text "card" == "Region FR Done"
+  expect text "grouped-card" == "Type basic Done"
+  type "kind" "listening"
+  expect state kind == "listening"
+  type "kind" "cloze"
+  expect state kind == "cloze"
 "#,
     )
     .unwrap();

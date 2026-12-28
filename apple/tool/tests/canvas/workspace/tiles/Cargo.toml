@@ -1,0 +1,7 @@
+[package]
+name = "tiles"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+tides.workspace = true

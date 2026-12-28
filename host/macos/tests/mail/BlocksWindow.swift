@@ -51,6 +51,11 @@ extension ExactMacAppDelegate {
     press("down", "a block moved in an editor without focus", start, changes: false)
     press("other", "a plain textarea took a format", start, changes: false)
     check(window.firstResponder !== area("plain"), "a refused format moved the focus")
+    let short = area("short")
+    short.setSelectedRange(NSRange(location: 0, length: 8))
+    press("full", "a format past the limit", start, changes: false)
+    check(short.editSource == "Buy milk", "the limit cut the marks of a format")
+    check(window.firstResponder !== short, "a format past the limit moved the focus")
 
     press("bold", "bold", start.replacingOccurrences(of: "runs", with: "**runs**"))
     check(window.firstResponder === editor, "format did not focus its editor")
@@ -98,6 +103,15 @@ extension ExactMacAppDelegate {
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
     let pictures = ["One", "Two"].map { "![\($0)](data:image/png;base64,\(bytes))" }
     let album = pictures.joined(separator: "\n\n")
+    // The limit counts the Markdown of a picture.
+    let board = NSPasteboard.withUniqueName()
+    defer { board.releaseGlobally() }
+    board.setData(Data(base64Encoded: bytes)!, forType: .png)
+    short.setSelectedRange(NSRange(location: 8, length: 0))
+    _ = short.readSelection(from: board, type: .png)
+    check(short.editSource == "Buy milk", "a picture passed the limit")
+    short.insertText(pictures[0], replacementRange: NSRange(location: 8, length: 0))
+    check(short.editSource == "Buy milk![", "the Markdown of a picture passed the limit")
     window.makeFirstResponder(editor)
     let split = { [range("Two"), range("failed")].map { NSValue(range: $0) } }
     editor.setSelectedRanges(split(), affinity: .downstream, stillSelecting: false)

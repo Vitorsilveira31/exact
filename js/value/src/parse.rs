@@ -7,6 +7,7 @@
 
 use crate::json::{Json, Number, Object};
 use exact_plan::{value::scan_plain_json_bytes, Value};
+use exact_sort::SmallSort;
 use std::fmt;
 use std::sync::Arc;
 
@@ -1037,7 +1038,7 @@ impl Members<'_, '_> {
         if len > 1 && len <= 16 {
             let slice = &mut scratch[base..];
             if !slice.is_sorted_by(|a, b| a.0 < b.0) {
-                slice.sort_by(|a, b| a.0.cmp(&b.0));
+                slice.small_sort_by(|a, b| a.0.cmp(&b.0));
                 let mut write = 0usize;
                 for read in 1..len {
                     if slice[read].0 == slice[write].0 {

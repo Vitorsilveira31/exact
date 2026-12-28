@@ -145,7 +145,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                     .ok_or(ShapeFailure::InvalidReply)
             };
             if result.is_err() {
-                frame.provisional = Some(EstimateRevision(serial));
+                frame.provisional = Some(EstimateRevision::new(serial));
             }
             frame.shaping.push(result);
         }
@@ -192,7 +192,7 @@ impl<T: LayoutTree> LayoutJob<T> {
             if comparing.is_none() {
                 if !input.request().is_valid() {
                     shaping.push(Err(ShapeFailure::InvalidReply));
-                    frame.provisional = Some(EstimateRevision(self.state.serial));
+                    frame.provisional = Some(EstimateRevision::new(self.state.serial));
                     w.received += 1;
                     continue;
                 }
@@ -417,7 +417,7 @@ impl<T: LayoutTree> LayoutJob<T> {
                 .last_mut()
                 .unwrap();
             if result.is_err() {
-                frame.provisional = Some(EstimateRevision(self.state.serial));
+                frame.provisional = Some(EstimateRevision::new(self.state.serial));
             }
             frame.shaping[index] = result;
         }
@@ -444,12 +444,14 @@ impl JobState {
             self.caches_peak = live;
             if let Some(work) = &mut self.spare_work {
                 work.stack.shrink_to(16);
-                work.cold_obs.records.shrink_to(64);
-                work.cold_obs.bookmarks.shrink_to(32);
+                work.cold_obs.release();
                 work.frame_pool = Default::default();
                 work.intrinsic_memos.retire(&self.arena);
             }
+            self.txn.scratch_answers = Default::default();
+            self.txn.scratch_heap = Default::default();
             core::mem::take(&mut self.leaf_memos).retire(&self.arena);
+            self.memos_from = Epoch(u64::MAX);
             self.trim_idle_shaping();
             return true;
         }

@@ -1,0 +1,8 @@
+type Message = { number: number, text: string? }
+type Sent = { values: number, refused: number, closed: number }
+module:
+  stream messages(count: number, how: string): Message lossless(2)
+  stream recent(count: number, how: string): number loss-tolerant(2)
+  stream newest(count: number, how: string): number latest-value
+  read sent() -> Sent
+  async go() -> unit

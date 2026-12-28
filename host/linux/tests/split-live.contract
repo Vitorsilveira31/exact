@@ -1,0 +1,25 @@
+routes nav:
+  home "/" split width=320 minWidth=600:
+    detail "/detail"
+  notfound render=build
+component App:
+  state closed = false
+  state wide = 0
+  derive pane = closed ? "collapsed" : wide > 0 ? `${wide}` : "none"
+  action turn:
+    closed = !closed
+  action key(k: string):
+    if k == "[":
+      closed = !closed
+  action slide(value: number):
+    wide = value
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" keydown=key width="100%" height="100%":
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=pane position="absolute" inset=0 background-color="#aa2200":
+            text "Library"
+        else:
+          column navigationKey=`${visit.id}` position="absolute" inset=0 background-color="#003399":
+            button "Sidebar" press=turn width=100 height=44 testId="turn"
+            input type="range" min=0 max=500 value=wide input=slide width=200 height=44 aria-label="Width" testId="wide"

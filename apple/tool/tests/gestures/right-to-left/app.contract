@@ -1,0 +1,45 @@
+component App:
+  state cards = 10
+  view:
+    column width=360 padding-top=60 gap=8:
+      column direction="rtl" gap=8:
+        Rail(name="plain", count=cards, card=120, snap="none")
+        Rail(name="snapped", count=10, card=300, snap="x mandatory")
+        Rail(name="pager", count=10, card=360, snap="x mandatory")
+        Placed(name="placed")
+        Ended(name="ended")
+      button "More" press=more
+      button "Fewer" press=fewer
+  action more:
+    cards = cards + 5
+  action fewer:
+    cards = 2
+
+component Rail(name: string, count: number, card: number, snap: string):
+  state x = 0
+  action moved(left: number, top: number, e: ScrollEvent):
+    x = left
+  view:
+    column:
+      text `${name}: ${x}` height=20
+      scroll overflow-x="auto" overflow-y="hidden" width=360 height=50 scroll-snap-type=snap testId=name scroll=moved:
+        row height=50:
+          for page in range(count) key=page:
+            column width=card height=50 flex-shrink=0 scroll-snap-align="start" scroll-snap-stop="always" background-color=(page % 2 == 0 ? "#dde8ff" : "#ffe6d5"):
+              text `${name} ${page}`
+
+component Placed(name: string):
+  view:
+    scroll overflow-x="auto" overflow-y="hidden" width=360 height=50 scrollLeft=(-240) testId=name:
+      row height=50:
+        for page in range(10) key=page:
+          column width=120 height=50 flex-shrink=0:
+            text `${name} ${page}`
+
+component Ended(name: string):
+  view:
+    scroll overflow-x="auto" overflow-y="hidden" width=360 height=50 scroll-start="end" testId=name:
+      row height=50:
+        for page in range(10) key=page:
+          column width=120 height=50 flex-shrink=0:
+            text `${name} ${page}`

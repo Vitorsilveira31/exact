@@ -186,6 +186,21 @@ impl Port {
         }
     }
 
+    /// Whether this is the window that the launch opened.
+    #[cfg(feature = "tray")]
+    pub fn first(&self) -> bool {
+        self.id == 1
+    }
+
+    /// Closes every window.
+    #[cfg(feature = "tray")]
+    pub fn quit(&self) -> impl Fn() {
+        let updates = self.updates.clone();
+        move || {
+            let _ = updates.unbounded_send(Event::Stop);
+        }
+    }
+
     pub fn report(&mut self, url: String, mut intents: Vec<WindowIntent>) {
         let epoch = self.ticket.epoch();
         let reset = self.reported != epoch;
@@ -207,9 +222,12 @@ pub(super) struct Member {
     pub input: Sender<Action>,
     pub events: mpsc::Receiver<Action>,
     pub port: Port,
+    pub kept: Rc<Cell<bool>>,
 }
 
 struct Entry {
+    /// A status item can bring the window back, so a close request hides it.
+    kept: Rc<Cell<bool>>,
     ticket: Ticket,
     closing: Arc<AtomicBool>,
     window: Window,
@@ -223,11 +241,14 @@ impl Entry {
         let (input, events) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
         let flag = closing.clone();
+        let kept = Rc::new(Cell::new(false));
+        let hides = kept.clone();
         window.connect_close_request(move |_| {
-            flag.store(true, Ordering::Release);
+            flag.store(!hides.get(), Ordering::Release);
             glib::Propagation::Proceed
         });
         let entry = Self {
+            kept: kept.clone(),
             ticket: port.ticket.clone(),
             closing,
             window: window.clone(),
@@ -241,8 +262,14 @@ impl Entry {
                 input,
                 events,
                 port,
+                kept,
             },
         )
+    }
+
+    fn close(&self) {
+        self.kept.set(false);
+        self.window.close();
     }
 }
 
@@ -260,7 +287,7 @@ fn request(
         issued_epoch,
     } = intent
     else {
-        live[&source].window.close();
+        live[&source].close();
         return;
     };
     if let (true, Some(target)) = (reuse, target_id) {
@@ -315,6 +342,12 @@ where
     glib::set_prgname(Some(&app.id));
     glib::set_application_name(&app.name);
     gtk4::init().map_err(|e| e.to_string())?;
+    #[cfg(feature = "tray")]
+    let mut tray = tray::Spec::read(&app.id, &plan);
+    #[cfg(feature = "tray")]
+    if let Some(spec) = &mut tray {
+        spec.launches = entry.launches();
+    }
     let catalogue = vector::decode(&app)?;
     let routes = if exact_core_link::plan_uses_open_window(&plan) {
         Some((exact_core_plan::ROUTES.launch)(&plan, entry.url())?.0)
@@ -323,6 +356,8 @@ where
     };
     let files = Arc::new(forms::files::Budget::default());
     let settings = settings::open(&plan, || data_dir(&app));
+    #[cfg(feature = "reader")]
+    let pages = reader::App::shared(&app);
     let group = routes.as_ref().and_then(|_| Group::of(&plan));
     let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
     // The declared policy and an explicit reuse request can name different keys.
@@ -372,14 +407,25 @@ where
                 );
                 let mut options = Options {
                     #[cfg(feature = "transfers")]
-                    photos: app.images.photos.clone(),
+                    drag: drag::Store::new(&app),
                     settings: settings.clone(),
+                    #[cfg(feature = "event-streams")]
+                    streams: app.streams.clone(),
+                    #[cfg(feature = "reader")]
+                    pages: pages.clone(),
+                    #[cfg(feature = "surfaces")]
+                    surfaces: surface::App::new(&app),
                     member: Some(member),
                     commands: Some(commands::Policy::read(&plan)),
+                    slider: exact_core_plan::needs_slider(&plan),
                     dev: dev && id == 1,
                     hint_delays: app.hint_delays,
                     ..Default::default()
                 };
+                #[cfg(feature = "tray")]
+                if id == 1 {
+                    options.tray = tray.take();
+                }
                 options.motion::<MOTION>(&plan);
                 let reorder = options.reorder;
                 let open = prepare(&mut options, id, entry.input.clone(), entry.closing.clone());
@@ -436,7 +482,7 @@ where
                             }
                         } else if entry.ticket.retired() {
                             entry.window.set_visible(false);
-                            entry.window.close();
+                            entry.close();
                         }
                     }
                 }
@@ -459,7 +505,7 @@ where
                 Some(Event::Stop) => {
                     stopping = true;
                     for entry in live.values() {
-                        entry.window.close();
+                        entry.close();
                     }
                 }
                 _ => {}

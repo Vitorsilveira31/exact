@@ -9,7 +9,7 @@ paths = [
   "game/fixtures/plant-life-contract-web/page.mjs", "game/fixtures/vector-swarm-contract-web/page.mjs",
   "apps/vector-swarm/web", "apps/vector-swarm/app.json",
   "apps/plant-life/web", "apps/plant-life/app.contract", "apps/plant-life/app.json", "apps/plant-life/app.forma", "apps/plant-life/assets/icons",
-  "web/src/world.rs", "web/src/world.js",
+  "web/src/world.rs", "web/src/world_tests.rs", "web/src/world.js",
 ]
 
 reason = "Checks both game entry points, stages a third Contract HUD and verifies publication, post order and mount lifetimes with the compiled Plant Life UI."

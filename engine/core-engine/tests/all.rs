@@ -1,7 +1,9 @@
+mod accent_roles;
 mod audit_p2p3_regressions;
 mod background_layers;
 mod contract;
 mod covered_and_live_time_parity;
+mod covered_views;
 mod declarative_scene_1209;
 mod deliver_batch;
 mod display_toggle_stacking;
@@ -28,3 +30,4 @@ mod shared_settings;
 mod surface_messages;
 mod targets;
 mod wave2_image_sizes;
+mod window_close;

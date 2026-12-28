@@ -1,5 +1,6 @@
 mod completion;
 mod help;
+mod palette;
 use super::*;
 use contract_syntax::{lex_raw, Span};
 use serde::Deserialize;
@@ -80,6 +81,7 @@ impl Server {
         };
         self.compiler
             .set_contract_overlays(self.docs.iter().map(|(path, d)| (path, source(d))));
+        self.overlay_design(&self.root(file));
         let result = self.query(method, p, file, cwd);
         if !live {
             self.compiler

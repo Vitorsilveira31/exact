@@ -1,0 +1,8 @@
+use DeckCard from "./deck-card.contract"
+
+component Deck:
+  props:
+    loaded: action
+    message: action(string)
+  view:
+    DeckCard(message=message)

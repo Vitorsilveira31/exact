@@ -24,6 +24,50 @@ impl StyledPlatform for Even {
     }
 }
 
+/// Breaks a text at any character. Each is half its size wide, and each line is as high as the
+/// largest size, or as the largest line height that is set.
+struct Lines;
+impl StyledPlatform for Lines {
+    fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+        let advance = |run: &exact_scene::text::TextRun<'_>| {
+            run.style.font_size / 2. * run.text.chars().count() as f32
+        };
+        let tall = r.runs.iter().map(|run| {
+            let style = &run.style;
+            style.line_height.unwrap_or(style.font_size)
+        });
+        let (all, tall) = (
+            r.runs.iter().map(advance).sum::<f32>(),
+            tall.fold(0., f32::max),
+        );
+        let (width, lines) = match r.width {
+            AxisOffer::Definite(width) => (all.min(width), (all / width - 0.0001).ceil().max(1.)),
+            AxisOffer::MinContent => (0., 1.),
+            _ => (all, 1.),
+        };
+        let shown = match r.paragraph.line_clamp {
+            0 => lines,
+            most => lines.min(most as f32),
+        };
+        Metrics::new(width, shown * tall, tall)
+    }
+}
+
+/// An app on iOS, where a text that wraps shrinks too.
+fn open_ios(source: &str) -> Result<(CoreEngine, Snapshot), String> {
+    let plan = contract::compile(source).unwrap();
+    let mut inputs = host(VIEWPORT);
+    inputs.platform = Box::new(Lines);
+    inputs.column = exact_core_plan::StyleColumn::Ios;
+    let mut links = exact_core_link::dynamic(inputs.column);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::selected(&plan, 1, inputs, links)?;
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    present(&mut engine, &mut scene);
+    Ok((engine, scene))
+}
+
 fn open(view: &str) -> (CoreEngine, Snapshot) {
     let plan = contract::compile(&format!("component App:\n{view}")).unwrap();
     let mut inputs = host(VIEWPORT);
@@ -113,7 +157,12 @@ fn a_line_shrinks_to_its_box_and_no_further_than_its_limit() {
         (
             "between",
             r#"font-size=20.1 width=100.46875 text-fit="shrink 50%""#,
-            20.09375,
+            // In a Mac app a line is a whole number of points wide.
+            if cfg!(all(exact_native, exact_host_appkit)) {
+                20.
+            } else {
+                20.09375
+            },
         ),
         ("none", r#"font-size=20 width=75 text-fit="none""#, 20.),
         ("plain", "font-size=20 width=75", 20.),
@@ -273,33 +322,144 @@ fn a_parent_sizes_the_box_by_the_line_at_its_own_size() {
 
 #[test]
 fn a_host_refuses_text_fit_where_it_cannot_shrink_one_line() {
-    for (view, key) in [
-        (r#"text "A" text-fit="shrink 90%""#, "value.style.fit"),
-        (
-            r#"text "A" white-space="pre" text-fit="shrink 90%""#,
-            "value.style.fit",
-        ),
+    // A Mac app also shrinks a text that wraps and a paragraph.
+    let mac = cfg!(exact_host_appkit);
+    for (view, admitted) in [
+        (r#"text "A" text-fit="shrink 90%""#, mac),
+        (r#"text "A" white-space="pre" text-fit="shrink 90%""#, mac),
         (
             r#"text "**A**" markup="markdown" white-space="nowrap" text-fit="shrink 90%""#,
-            "value.style.fit",
+            false,
         ),
         (
             "text white-space=\"nowrap\" text-fit=\"shrink 90%\":\n      text \"A\"",
-            "value.style.fit",
+            mac,
         ),
         (
             "column white-space=\"nowrap\" text-fit=\"shrink 90%\":\n      text \"A\"",
-            "value.style.fit",
+            false,
         ),
-        ("text \"A \":\n      Day()", "value.style.fit"),
+        ("text \"A \":\n      Day()", false),
     ] {
         // `Day` shrinks in a box and is one of several runs in a paragraph.
         let source = format!(
 "component App:\n  view:\n    {view}\ncomponent Day:\n  view:\n    text \"B\" white-space=\"nowrap\" text-fit=\"shrink 90%\"\n"
         );
         let plan = contract::compile(&source).unwrap();
-        let error = CoreEngine::new(&plan, 1, host(VIEWPORT)).err().expect(view);
-        assert!(error.contains(key), "{view}: {error}");
+        let error = CoreEngine::new(&plan, 1, host(VIEWPORT)).err();
+        assert_eq!(error.is_none(), admitted, "{view}: {error:?}");
+        assert!(
+            error.is_none_or(|e| e.contains("value.style.fit")),
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn a_text_that_wraps_follows_its_words_its_box_and_its_runs() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state long = true
+  state narrow = false
+  state big = true
+  action words:
+    long = !long
+  action box:
+    narrow = !narrow
+  action run:
+    big = !big
+  view:
+    column align-items="start":
+      button "Words" press=words testId="words"
+      button "Box" press=box testId="box"
+      button "Run" press=run testId="run"
+      text (long ? "abcdefghijabcdefghijabcdefghij" : "abc") testId="card" width=(narrow ? 50 : 100) font-size=20 line-clamp=2 line-height=1.5 text-fit="shrink 50%"
+      column height=40:
+        text "abcdefghijabcdefghijabcdefghij" testId="high" width=100 min-height=0 font-size=20 text-fit="shrink 50%"
+      text testId="runs" width=40 line-clamp=1 font-size=20 text-fit="shrink 25%":
+        text "abcd" testId="same"
+        text "ef" testId="large" font-size=(big ? 40 : 20) line-height="30px"
+"#,
+    )
+    .unwrap();
+    let mut check = |press: &str, card: [f32; 2], runs: [f32; 3]| {
+        if !press.is_empty() {
+            let node = find(&mut engine, press).unwrap();
+            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+            assert_eq!(engine.run(), Verdict::Accepted);
+            present(&mut engine, &mut scene);
+        }
+        let (font, [_, height]) = drawn(&mut engine, &scene, "card");
+        assert_eq!([font, height], card, "after {press:?}");
+        // 30 characters fit two lines of 40 px at 13.33, and no box of the page changed.
+        assert_eq!(drawn(&mut engine, &scene, "high"), (13.328125, [100., 40.]));
+        let sizes = ["runs", "same", "large"].map(|id| {
+            let node = find(&mut engine, id).unwrap();
+            scene.row::<Font>(node).unwrap().0.size
+        });
+        assert_eq!(sizes, runs, "after {press:?}");
+    };
+    // 30 characters at half their size fit two lines of 100 px at 13.33.
+    let shrunk = [13.328125, 39.984375];
+    check("", shrunk, [10., 10., 20.]);
+    check("words", [20., 30.], [10., 10., 20.]);
+    check("words", shrunk, [10., 10., 20.]);
+    // The limit is 10, where the text needs three lines and shows two.
+    check("box", [10., 30.], [10., 10., 20.]);
+    check("box", shrunk, [10., 10., 20.]);
+    // Six characters of 13.33 fit 40 px.
+    check("run", shrunk, [13.328125, 13.328125, 13.328125]);
+    check("run", shrunk, [10., 10., 20.]);
+}
+
+#[test]
+fn a_run_follows_the_share_when_its_paragraph_keeps_the_size_it_shrank_to() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state big = false
+  action size:
+    big = !big
+  view:
+    column align-items="start":
+      button "Size" press=size testId="size"
+      text testId="all" width=20 line-clamp=1 font-size=(big ? 40 : 20) text-fit=(big ? "shrink 25%" : "shrink 50%"):
+        text "abcdef"
+        text "gh" testId="own" font-size=20
+"#,
+    )
+    .unwrap();
+    for own in [10., 5., 10.] {
+        let sizes = ["all", "own"].map(|id| {
+            let node = find(&mut engine, id).unwrap();
+            scene.row::<Font>(node).unwrap().0.size
+        });
+        assert_eq!(sizes, [10., own]);
+        let node = find(&mut engine, "size").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+    }
+}
+
+#[test]
+fn ios_refuses_text_fit_where_a_size_cannot_follow() {
+    for (text, admitted) in [
+        (r#"text "A" text-fit="shrink 50%""#, true),
+        (r#"text "A" white-space="pre-wrap" text-fit="shrink 50%""#, true),
+        (r#"text "**A**" markup="markdown" text-fit="shrink 50%""#, false),
+        (r#"column text-fit="shrink 50%""#, false),
+        (
+            "text text-fit=\"shrink 50%\":\n      text \"A\"\n      image \"symbol:star\" width=20 height=20",
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    {text}\n");
+        match open_ios(&source) {
+            Ok(_) => assert!(admitted, "{text}"),
+            Err(error) => {
+                assert!(!admitted && error.contains("value.style.fit"), "{text}: {error}")
+            }
+        }
     }
 }
 
@@ -326,5 +486,186 @@ fn a_line_shrinks_in_a_custom_button_and_in_a_link() {
             (15., [75., 18.75]),
             "{owner}"
         );
+    }
+}
+
+/// The least share of its size that UIKit and AppKit shrink the title of each button to.
+#[cfg(exact_native)]
+#[test]
+fn a_native_button_tells_its_host_how_far_its_title_shrinks() {
+    let (mut engine, mut scene) = open_ios(
+        r#"component App:
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column:
+      button "Own" testId="own" press=flip buttonStyle="bordered" white-space="nowrap" text-fit=(on ? "shrink 75%" : "none")
+      button testId="text" buttonStyle="bordered":
+        image "symbol:search"
+        text "Text" white-space="nowrap" text-fit=(on ? "shrink 50%" : "none")
+        text "joined" white-space="normal"
+      button testId="none" buttonStyle="bordered" white-space="nowrap" text-fit="shrink 75%":
+        text "None" text-fit="none"
+      button testId="plain" buttonStyle="bordered" white-space="nowrap":
+        text "Plain"
+      button testId="stack" buttonStyle="bordered" white-space="nowrap" flex-direction="column":
+        image "symbol:search"
+        if on:
+          text "A" text-fit="shrink 75%"
+        else:
+          text "B" text-fit="shrink 60%"
+"#,
+    )
+    .unwrap();
+    let scales = |engine: &mut CoreEngine, scene: &Snapshot| {
+        ["own", "text", "none", "plain", "stack"].map(|id| {
+            let node = find(engine, id).unwrap();
+            let face = scene.row::<exact_scene::ButtonFace>(node).unwrap().0;
+            face.title_scale
+        })
+    };
+    let initial = [0.75, 0.5, 0., 0., 0.75];
+    assert_eq!(scales(&mut engine, &scene), initial);
+    for expected in [[0., 0., 0., 0., 0.6], initial] {
+        let node = find(&mut engine, "own").unwrap();
+        assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+        assert_eq!(engine.run(), Verdict::Accepted);
+        present(&mut engine, &mut scene);
+        assert_eq!(scales(&mut engine, &scene), expected);
+    }
+}
+
+#[test]
+fn a_stacked_button_can_shrink_alternative_titles() {
+    let source = r#"component App:
+  state on = true
+  state picked = some(1)
+  action flip:
+    on = !on
+  view:
+    button press=flip buttonStyle="bordered" flex-direction="column" white-space="nowrap" text-fit="shrink 75%":
+      image "symbol:search"
+      if on:
+        text "A"
+      else:
+        match picked:
+          some(day):
+            text "B"
+          none:
+            text "C"
+"#;
+    open_ios(source).unwrap();
+    let subtitle = source.replace("text \"B\"", "text \"B\"\n            text \"Subtitle\"");
+    assert!(open_ios(&subtitle)
+        .err()
+        .unwrap()
+        .contains("value.style.fit"));
+}
+
+#[test]
+fn ios_shrinks_a_native_title_only_on_one_line_of_its_own() {
+    let title = |button: &str, text: &str| {
+        format!("button buttonStyle=\"bordered\" {button}:\n      text \"A\" {text}")
+    };
+    let fit = r#"text-fit="shrink 75%""#;
+    let line = r#"white-space="nowrap""#;
+    let two = format!("{}\n      text \"B\"", title(&format!("{line} {fit}"), ""));
+    for (view, admitted) in [
+        (title(&format!("{line} {fit}"), ""), true),
+        (title(line, fit), true),
+        (title(fit, line), true),
+        (title("", &format!("{line} {fit}")), true),
+        (two.clone(), true),
+        (
+            format!("{}\n      text \"B\"", title("", &format!("{line} {fit}"))),
+            true,
+        ),
+        (
+            format!(
+                "{}\n      text \"B\" white-space=\"normal\"",
+                title(line, fit)
+            ),
+            true,
+        ),
+        (format!("{}\n      text \"B\"", title(fit, line)), true),
+        (
+            format!("{}\n      text \"B\"", title(fit, line))
+                .replace("\"A\"", r#"(on ? "A" : "")"#),
+            false,
+        ),
+        (format!("{}\n      text \"B\"", title(line, fit)), true),
+        (
+            format!("{}\n      text \"B\" {fit}", title(line, "")),
+            false,
+        ),
+        // UIKit wraps a title that does not ask for one line, and does not shrink it.
+        (title(fit, ""), false),
+        (title("", fit), false),
+        (
+            title(&format!("{line} {fit}"), r#"white-space="normal""#),
+            false,
+        ),
+        (
+            two.replace(line, &format!(r#"{line} flex-direction="column""#)),
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  view:\n    {view}\n");
+        match open_ios(&source) {
+            Ok(_) => assert!(admitted, "{view}"),
+            Err(error) => {
+                assert!(
+                    !admitted && error.contains("value.style.fit"),
+                    "{view}: {error}"
+                )
+            }
+        }
+    }
+}
+
+/// A button that names no look stays a box, whose text every host shrinks, and only a native
+/// title that can shrink links the code that does it.
+#[test]
+fn only_a_named_look_links_a_shrinking_title() {
+    let fit = r#"white-space="nowrap" text-fit="shrink 75%""#;
+    let look = r#"buttonStyle="bordered""#;
+    let choice = |floor| {
+        format!(
+            r#"button "A" {look} press=flip white-space="nowrap" text-fit=(on ? "none" : "shrink {floor}%")"#
+        )
+    };
+    for (view, native, links) in [
+        (format!(r#"button "A" {fit}"#), false, false),
+        (format!("button:\n      text \"A\" {fit}"), false, false),
+        (format!(r#"button "A" {fit} {look}"#), true, true),
+        (format!(r#"button "A" {fit} appearance="auto""#), true, true),
+        (
+            format!("button {look}:\n      text \"A\" {fit}"),
+            true,
+            true,
+        ),
+        (format!(r#"button "A" text-fit="none" {look}"#), true, false),
+        (
+            format!(r#"button "A" {look} {fit}"#).replace("75%", "100%"),
+            true,
+            false,
+        ),
+        (choice(100), true, false),
+        (choice(75), true, true),
+        (
+            format!("button \"A\" {look}\n    text \"B\" {fit}"),
+            true,
+            false,
+        ),
+    ] {
+        let source = format!("component App:\n  state on = true\n  action flip:\n    on = !on\n  view:\n   column:\n    {view}\n");
+        let plan = contract::compile(&source).unwrap();
+        let buttons = plan
+            .nodes
+            .iter()
+            .any(|node| exact_core_plan::button(&plan, &node));
+        assert_eq!(buttons, native, "{view}");
+        assert_eq!(exact_core_plan::shrinking_titles(&plan), links, "{view}");
     }
 }

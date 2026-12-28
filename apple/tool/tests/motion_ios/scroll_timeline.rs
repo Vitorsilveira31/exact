@@ -4,6 +4,18 @@ use exact_scene::motion::{encode_base64_motion, WireAnim, WireEasing, WireTimeli
 pub(super) fn checks() -> String {
     let encode =
         |tracks: &[WireAnim], timeline| encode_base64_motion(tracks, &[], Some(&timeline)).unwrap();
+    let [vertical, horizontal] =
+        [exact_scene::motion::VIEW_Y, exact_scene::motion::VIEW_X].map(|consumer| {
+            encode(
+                &[anim_op("fade", 1000., 0., 1., 0, 3, false, 0.6, 1.)],
+                WireTimeline {
+                    consumer,
+                    range: [0., 100.],
+                    percent_mask: 3,
+                    ..Default::default()
+                },
+            )
+        });
     let source = encode(
         &[],
         WireTimeline {
@@ -50,6 +62,29 @@ pub(super) fn checks() -> String {
             ..range.clone()
         },
     );
+    // A swipe left runs a range that descends.
+    let [right, left, percent] =
+        [([0., 64.], 0), ([0., -64.], 0), ([0., 100.], 3)].map(|(range, percent_mask)| {
+            let range = WireTimeline {
+                consumer: 2,
+                range,
+                percent_mask,
+                ..Default::default()
+            };
+            encode(
+                &[anim_op("fade", 1000., 0., 1., 0, 3, false, 0., 1.)],
+                range,
+            )
+        });
+    let [across, down] = [true, false].map(|horizontal| {
+        let source = WireTimeline {
+            source: 2,
+            horizontal,
+            drag: true,
+            ..Default::default()
+        };
+        encode(&[], source)
+    });
     fade.easing = WireEasing::PiecewiseLinear(vec![(0., 0.), (0.5, 0.8), (1., 1.)]);
     let timed = wire(&[fade.clone()], &[]);
     let indicator = encode(
@@ -103,6 +138,10 @@ pub(super) fn checks() -> String {
     check(abs(bar.alpha - 0.8) < 0.001, "sibling missed the linear() midpoint")
     sample(16, 1)
     sample(64, 1)
+    root.leftward = 2
+    sample(36, 0.5)
+    sample(44, 0)
+    root.leftward = nil
     sample(4, 0.25)
     clock.reduceMotionOverride = true
     NotificationCenter.default.post(name: UIAccessibility.reduceMotionStatusDidChangeNotification, object: nil)
@@ -164,6 +203,119 @@ pub(super) fn checks() -> String {
     root.syncMotionApply([1, 2, 4])
     MotionHost.detach(from: root)
     check(port.delegate === root, "timeline cleared a shared delegate")
+    do {{
+      let feed = UIScrollView(frame: CGRect(x: 0, y: 0, width: 120, height: 260))
+      feed.contentInsetAdjustmentBehavior = .never
+      feed.contentInset = UIEdgeInsets(top: 12, left: 0, bottom: 8, right: 0)
+      feed.contentSize = CGSize(width: 360, height: 1200)
+      feed.tag = 6
+      root.views[6] = feed
+      port.addSubview(feed)
+      tree.parents[6] = 2
+      tree.nodes[6] = ExactSceneNode(node: 6, generation: 1, width: 120, height: 260)
+      tree.parents[7] = 6
+      tree.nodes[7] = ExactSceneNode(node: 7, generation: 1, y: 240, width: 120, height: 600)
+      let row = UILabel(), tall = UILabel(), side = UILabel()
+      install(8, row, 7, {vertical:?})
+      install(9, tall, 7, {vertical:?})
+      install(10, side, 7, {horizontal:?})
+      tree.nodes[8]?.y = 60
+      tree.nodes[8]?.height = 60
+      tree.nodes[9]?.y = 180
+      tree.nodes[9]?.height = 300
+      tree.nodes[10]?.x = 100
+      tree.nodes[10]?.width = 80
+      root.syncMotionApply([8, 9, 10])
+      let host = MotionHost.attached(to: root)!
+      host.reduceMotionOverride = false
+      root.refreshMotionAppearance()
+      func opacity(_ label: UILabel, _ expected: CGFloat) {{
+        check(abs(label.alpha - expected) < 0.001, "view timeline \(label.tag) at \(feed.contentOffset) was \(label.alpha), expected \(expected)")
+      }}
+      opacity(row, 0.6)
+      feed.contentOffset = CGPoint(x: 80, y: 198)
+      opacity(row, 0.8)
+      opacity(tall, 0.6 + 0.4 * 30 / 540)
+      opacity(side, 0.8)
+      tree.nodes[7]?.y = 330
+      root.syncMotionApply([7])
+      opacity(row, 0.68)
+      tree.nodes[8]?.height = 120
+      root.syncMotionApply([8])
+      feed.contentOffset.y = 318
+      opacity(row, 0.8)
+      feed.bounds.size.height = 320
+      feed.contentOffset.y = 288
+      opacity(row, 0.8)
+      feed.contentSize.height = 300
+      root.syncMotionApply([6])
+      opacity(row, 1)
+      feed.bounds.size.height = 260
+      feed.contentSize.height = 1200
+      feed.contentOffset.y = 498
+      opacity(row, 1)
+      feed.contentOffset.y = 138
+      opacity(row, 0.6)
+      feed.contentOffset.x = 30
+      opacity(side, 0.7)
+      root.leftward = 6
+      root.syncMotionApply([6])
+      opacity(side, 0.9)
+      root.leftward = nil
+      tree.parents[7] = 1
+      root.syncMotionApply([7])
+      opacity(row, 1)
+      check(feed.delegate == nil, "a moved group kept its old scroller")
+      MotionHost.detach(from: root)
+    }}
+    do {{
+      let card = UIView(), good = UILabel(), again = UILabel(), endless = UILabel()
+      install(1, UIView(), -1, {scope:?})
+      install(2, card, 1, {across:?})
+      install(3, good, 2, {right:?})
+      install(4, again, 1, {left:?})
+      install(5, endless, 1, {percent:?})
+      for id in 3...5 as ClosedRange<UInt32> {{ tree.keyframeAnims[id]?.flags = 1 }}
+      let swipe = GestureProbe(root, 2)
+      root.gesture = swipe
+      tree.gestures[2] = ExactSceneGesture()
+      func drag(_ x: Double, _ y: Double = 0) {{
+        swipe.values = [x, y, 1, 0, 1, -1]
+        swipe.sampleAndApply(now: CACurrentMediaTime())
+      }}
+      func shows(_ goodAlpha: CGFloat, _ againAlpha: CGFloat, _ step: String) {{
+        check(abs(good.alpha - goodAlpha) < 0.001 && abs(again.alpha - againAlpha) < 0.001,
+          "\(step): \(good.alpha) and \(again.alpha)")
+      }}
+      swipe.values = [16, 0, 1, 0, 1, -1]
+      root.syncMotionApply([1, 2, 3, 4, 5])
+      let host = MotionHost.attached(to: root)!
+      host.reduceMotionOverride = false
+      root.refreshMotionAppearance()
+      shows(0.25, 0, "a timeline that mounts during a drag")
+      check(endless.alpha == 1, "a percentage of a drag had an effect")
+      for (x, right, left) in [(32.0, 0.5, 0.0), (64, 1, 0), (90, 1, 0), (8, 0.125, 0), (0, 0, 0),
+        (-32, 0, 0.5), (-80, 0, 1)] as [(Double, CGFloat, CGFloat)]
+      {{
+        drag(x, 500)
+        check(card.layer.transform.m41 == x, "the card left the finger")
+        shows(right, left, "drag at \(x)")
+      }}
+      host.reduceMotionOverride = true
+      root.refreshMotionAppearance()
+      drag(32)
+      shows(0.5, 0, "Reduce Motion took the indicator from the finger")
+      tree.keyframeWires[2] = Array({down:?}.utf8)
+      root.syncMotionApply([2])
+      drag(64, 16)
+      shows(0.25, 0, "vertical axis")
+      tree.keyframeWires[2] = Array({across:?}.utf8)
+      tree.gestures[2] = nil
+      root.gesture = nil
+      root.syncMotionApply([2])
+      shows(0, 0, "a removed gesture")
+      MotionHost.detach(from: root)
+    }}
   }}
 "#
     )

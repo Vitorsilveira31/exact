@@ -1,0 +1,13 @@
+[package]
+name = "exact-surface-build"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+exact-core-plan = { path = "../../engine/core-plan" }
+exact-plan = { path = "../../plan" }
+exact-schema = { path = "../../kernel/schema" }
+contract = { path = "../../contract/cli", default-features = false }
+toml = "1"

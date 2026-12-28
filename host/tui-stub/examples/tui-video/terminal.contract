@@ -99,7 +99,7 @@ component App:
         text "[1]Sext [2]Half [3]Quad [4]Brail [5]Ascii [6]Shape [7]Mosaic [8]TS" color="#c9d1d9"
         text "[Space]Pause [f]Fit [p]Panel [m]Menu [q]Quit" color="#8b949e"
 
-      dialog id="menu":
+      dialog id="menu" aria-label="Renderer and playback":
         column width="46ch" padding="1lh 2ch" gap="1lh" border="1px solid #58a6ff" background-color="#161b22":
           text "Renderer & Playback Menu" font-weight=700 color="#58a6ff"
           column:

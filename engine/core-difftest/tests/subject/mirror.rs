@@ -128,8 +128,9 @@ impl Mirror {
                                     r.u32()?;
                                 }
                             }
+                            // The high bit says whether a box clips.
                             if alignment > 6
-                                || appearance & !15 != 0
+                                || appearance & 0x70 != 0
                                 || appearance & 3 == 3
                                 || u16::from_le_bytes([low, high]) > 1000
                             {

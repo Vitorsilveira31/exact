@@ -5,9 +5,13 @@ use exact_core_plan::lists::program::{RowKey, Snapshot, Visit};
 pub(in crate::desktop) struct Port {
     pub extent: (i32, i32),
     pub hide_bars: bool,
+    /// The content starts at its right edge and continues to the left.
+    pub leftward: bool,
     pub joins_press: bool,
     pub quiet: Option<(f64, f64)>,
-    pub rows: Option<(i32, i32)>,
+    /// Whether the window reports how far it has scrolled across, not down.
+    pub across: bool,
+    pub rows: Option<Box<scroll::MountedRows>>,
     pub program: Option<Snapshot>,
     pub snap: [scroll::Stops; 2],
 }
@@ -112,6 +116,25 @@ impl Action {
     }
 }
 
+#[cfg(all(feature = "origin", feature = "providers"))]
+impl Action {
+    /// Whether the person pressed something whose action can use the clipboard.
+    pub(in crate::desktop) fn presses(&self) -> bool {
+        #[cfg(feature = "commands")]
+        if matches!(self, Action::Link(..) | Action::Choose(..)) {
+            return true;
+        }
+        #[cfg(feature = "tray")]
+        if matches!(self, Action::Status(..)) {
+            return true;
+        }
+        matches!(
+            self,
+            Action::Press(_) | Action::Click(..) | Action::Menu(..)
+        )
+    }
+}
+
 pub(in crate::desktop) enum Action {
     Jump(Box<Jump>),
     #[cfg(feature = "signed-live")]
@@ -124,12 +147,14 @@ pub(in crate::desktop) enum Action {
     Transfer(Box<drag::Event>),
     #[cfg(feature = "world-trial")]
     Canvas(world::Event),
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     Approve(Box<reader::Grant>, futures_channel::oneshot::Sender<bool>),
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     Measured(Box<reader::Measurement>),
-    #[cfg(feature = "guest-trial")]
+    #[cfg(feature = "reader")]
     Message(Box<reader::Message>),
+    #[cfg(feature = "surfaces")]
+    Drawn(Box<surface::Event>),
     #[cfg(feature = "commands")]
     Active(bool),
     #[cfg(feature = "commands")]
@@ -138,6 +163,8 @@ pub(in crate::desktop) enum Action {
     Reminder(String),
     Presented(u64),
     Appearance(appearance::System),
+    /// Whether the window fills its display.
+    Screen(bool),
     Image(String, u64, raster::Loaded),
     Wake,
     #[cfg(feature = "origin")]
@@ -145,6 +172,8 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "origin")]
     WriterReleased,
     Size(i32, i32),
+    /// How far the window has scrolled its page to the right and down.
+    Page([f32; 2]),
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     CanvasSize(canvas::WindowSample),
     Back(u64),
@@ -161,9 +190,14 @@ pub(in crate::desktop) enum Action {
         Option<exact_engine_api::MouseRelease>,
     ),
     Dismiss(u64, u64, usize),
-    /// Ask for the context menu of a control, from this place in the window.
+    /// Ask for the context menu of a control, from this place in the window. The answer
+    /// says whether the text there can open the menu that GTK gives it.
     #[cfg(feature = "context-menus")]
-    Context(Target, [i32; 4]),
+    Context(
+        Target,
+        [i32; 4],
+        Option<futures_channel::oneshot::Sender<bool>>,
+    ),
     /// Show the hint of a button, or none.
     Hint(Option<Target>),
     #[cfg(feature = "commands")]
@@ -175,16 +209,31 @@ pub(in crate::desktop) enum Action {
     #[cfg(feature = "commands")]
     Control(Target, exact_core_engine::forms::ControlEdit),
     #[cfg(feature = "commands")]
+    Contact(Target, Box<exact_engine_api::Contact>),
+    #[cfg(feature = "commands")]
     Command(Target, Option<commands::Chord>),
+    /// What became of the `setSelectionRange` with this ticket.
+    #[cfg(feature = "commands")]
+    Selected(u32, String),
+    /// Press a status item or a row of its menu: the era of its item, its node and generation.
+    #[cfg(feature = "tray")]
+    Status(u64, u32, u32),
+    /// The window hid behind its status item, or came back for this many times.
+    #[cfg(feature = "tray")]
+    Kept(bool, u16),
     Submit(Target, u64),
-    Hover(Target, bool),
+    Hover(Target, Option<[f32; 4]>),
+    Intersect(Target, exact_core_engine::Intersection),
     Height(Target, Box<height::Event>),
     Gesture(Target, u64, exact_motion::gesture::GestureCommitKind),
+    /// A key by name, and the lock keys that are on.
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
-    FieldKey(Target, String),
+    FieldKey(Target, String, u8),
     #[cfg(feature = "origin")]
     Change(Target, String),
-    Editor(Target, u64, bool),
+    /// A field gains or loses the focus. The last value is the node and generation of the
+    /// element that had the focus before or gets it now.
+    Editor(Target, u64, bool, Option<(u32, u32)>),
     Edit(Target, u64, String),
     RefreshField(Target),
     End,
@@ -216,12 +265,16 @@ use {exact_core_engine::forms::Picker, std::sync::Arc};
 // its identity even if a later frame restores exactly the same value.
 #[cfg(feature = "commands")]
 #[derive(Default)]
-pub(super) struct Pickers(HashMap<Target, Arc<Picker>>);
+pub(super) struct Pickers {
+    current: HashMap<Target, Arc<Picker>>,
+    /// The file inputs without a control that a `showPicker` has named.
+    unshown: Vec<(Target, Arc<Picker>)>,
+}
 
 #[cfg(feature = "commands")]
 impl Pickers {
     pub(super) fn stage(&mut self, mut controls: Vec<Control>, active: u64) -> Vec<Control> {
-        let previous = std::mem::take(&mut self.0);
+        let previous = std::mem::take(&mut self.current);
         for c in &mut controls {
             let Some(picker) = &mut c.picker else {
                 continue;
@@ -233,13 +286,72 @@ impl Pickers {
             if let Some(old) = previous.get(&c.target).filter(|old| *old == picker) {
                 *picker = old.clone();
             }
-            self.0.insert(c.target, picker.clone());
+            self.current.insert(c.target, picker.clone());
         }
         controls
     }
 
+    /// Follow the file inputs that have no control, after [`Self::stage`]. An `Aimed::Picker`
+    /// leaves `aim` for one of them, or because its picker cannot open.
+    pub(super) fn follow_unshown(
+        &mut self,
+        surface: &Surface<'_>,
+        active: u64,
+        aim: &mut Vec<(u32, crate::host::Aimed)>,
+        controls: &[Control],
+    ) -> Vec<forms::files::Unshown> {
+        let shows = |node| controls.iter().any(|c| c.target.node == node && !c.hidden);
+        let asks = |(node, aimed): &mut (u32, crate::host::Aimed)| {
+            matches!(aimed, crate::host::Aimed::Picker) && !shows(*node)
+        };
+        let asked: Vec<_> = aim.extract_if(.., asks).map(|(node, _)| node).collect();
+        let scene = surface.view.snapshot;
+        for &node in &asked {
+            let (Some(item), Some(field)) = (scene.item(node), surface.engine.picker(node)) else {
+                continue;
+            };
+            let target = Target {
+                visit: active,
+                node,
+                generation: item.node.generation,
+            };
+            if !self
+                .unshown
+                .iter()
+                .any(|(t, f)| *t == target && **f == field)
+            {
+                self.unshown.push((target, Arc::new(field)));
+            }
+        }
+        self.unshown.retain(|(target, field)| {
+            target.visit == active
+                && !shows(target.node)
+                && takes_files(surface, *target)
+                && !field.read_only
+                && surface.engine.picker(target.node).as_ref() == Some(field)
+        });
+        let unshown = self.unshown.iter();
+        unshown
+            .filter_map(|(target, field)| {
+                self.current.insert(*target, field.clone());
+                Some(forms::files::Unshown {
+                    target: *target,
+                    field: field.clone(),
+                    options: surface.engine.file_input(target.node)?,
+                    name: scene.name(target.node).unwrap_or_default(),
+                    opens: asked.contains(&target.node),
+                })
+            })
+            .collect()
+    }
+
+    /// Whether the input at `target` can take files though the page does not show it.
+    pub(super) fn unshown(&self, surface: &Surface<'_>, target: Target) -> bool {
+        self.unshown.iter().any(|(t, _)| *t == target) && takes_files(surface, target)
+    }
+
     pub(super) fn current(&self, target: Target, picker: &Arc<Picker>) -> bool {
-        self.0
+        self.current
             .get(&target)
             .is_some_and(|current| Arc::ptr_eq(current, picker))
     }
@@ -254,11 +366,22 @@ impl Pickers {
         if !self.current(target, picker) {
             return false;
         }
-        self.0.remove(&target);
+        self.current.remove(&target);
         picker.value != text
             && picker.accepts(text)
             && engine.picker(target.node).as_ref() == Some(picker)
     }
+}
+
+#[cfg(feature = "commands")]
+fn takes_files(surface: &Surface<'_>, target: Target) -> bool {
+    surface.view.snapshot.item(target.node).is_some_and(|item| {
+        item.node.generation == target.generation
+            && Kind::of(item.node.kind) == Some(Kind::File)
+            && item.node.flags & exact_scene::flag::DISABLED == 0
+            && !surface.inert(target.node)
+            && !(surface.view.companion).behind_dialog(surface.view.snapshot, target.node)
+    })
 }
 
 pub(super) fn intercept_press(
@@ -283,7 +406,7 @@ pub(super) fn intercept_press(
     if meta.has_press || !api::web_link(url) {
         return false;
     }
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     if _host.provider().documents().is_some() {
         return true;
     }

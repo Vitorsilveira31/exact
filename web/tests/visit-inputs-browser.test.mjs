@@ -24,7 +24,17 @@ beforeAll(async () => {
   view:
     input type="password" bind=secret aria-label="Password"
 `));
-  const folders = {private: app};
+  // A guard puts the page in a condition of its own.
+  const guarded = join(root, 'guarded');
+  cpSync(join(fixtures, 'search'), guarded, {recursive: true});
+  const open = readFileSync(join(guarded, 'app.contract'), 'utf8');
+  writeFileSync(join(guarded, 'app.contract'), open
+    .replace(' Search\n', ' Search:\n    when signedIn else redirect home\n')
+    .replace('component App:\n', 'component App:\n  state signedIn = true\n'));
+  const live = join(root, 'live');
+  cpSync(join(fixtures, 'search'), live, {recursive: true});
+  writeFileSync(join(live, 'app.contract'), open.replace('?q={term}"\n', '?q={term}"\n  live\n'));
+  const folders = {private: app, guarded, live};
   for (const app of ['search', 'refresh', 'outlet', 'results', 'child']) folders[app] = join(fixtures, app);
   for (const [app, folder] of Object.entries(folders)) {
     for (const mode of modes) servers[`${app}/${mode}`] = publish(folder, app, mode);
@@ -159,6 +169,7 @@ const typeAndGoBack = async app => {
   await app.asks('old', 'first', 'second', 'last');
 };
 each('search', '/search', 'typing asks again for this visit only, and Back keeps its answer', typeAndGoBack);
+each('guarded', '/search', 'a guarded page asks with its own draft', typeAndGoBack);
 each('private', '/search', 'Back keeps a draft that history does not record', typeAndGoBack);
 
 each('search', '/search?q=plans', 'the first request reads the initial draft', async app => {
@@ -192,6 +203,25 @@ each('search', '/', 'a link opens a visit with its own empty draft', async app =
   await app.asks('new');
   await app.answer(0, 'New');
   await app.text('hits-1', 'New');
+});
+
+each('search', '/search?q=plans', 'a request that is switched off drops its answer', async app => {
+  await app.answerNext('plans', 'Plans');
+  await app.text('hits-1', 'Plans');
+  await app.click('push-1');
+  await app.answerNext('second', 'Second');
+  await app.click('toggle-2');
+  await app.text('hits-2', '');
+  await app.page.goBack();
+  await app.text('hits-1', 'Plans');
+});
+
+// LLP 1016.004 D1: the native engine asks for a page's live read once.
+each('live', '/search?q=plans', 'a live read of a page stays up to date', async app => {
+  await app.answerNext('plans', 'Plans');
+  await app.text('hits-1', 'Plans');
+  await app.answerNext('plans', 'More');
+  await app.text('hits-1', 'More');
 });
 
 each('results', '/results?q=sea', 'a screen without handlers asks with its initial state', async app => {

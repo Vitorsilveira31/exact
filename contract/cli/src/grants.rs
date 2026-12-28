@@ -1,25 +1,56 @@
-//! `grant-device-missing`: a device the view reaches through the runner
-//! answers only under the app's grant (LLP 1069.008 D3; `runner/src/device.rs`):
-//! `exactMIDI()` reads `denied` on every host, at run time. The grants are the
-//! data module's (`export const grants` in `app.ts`, `fn grants()` in a Rust
-//! data crate) and may be computed, so
-//! this reads the string literals of the app's source ([`literals`]) and
-//! says something only when it is certain: a `device.midi <key>` whose key
-//! the strings table has is the grant; a grant built otherwise, or a file
-//! this cannot read with certainty, says nothing; a grant line no literal
-//! holds is missing, and one whose key the table lacks is what the bake would
-//! refuse (`bake/src/reach.rs`). A plan compiled without an `app.json` (a
-//! corpus file, a conformance app) is checked for none.
-//!
-//! The other device grants (camera, microphone, location, speech, photos,
-//! health) are asked for by native modules, which the compiler does not see.
+//! `grant-missing`: a program that data code starts, or a native module that asks permission,
+//! answers only under the app's grant. The grants are the data module's (`export const grants` in
+//! `app.ts`, `fn grants()` in a Rust data crate) and may be computed, so this reads the string
+//! literals of the app's source ([`literals`]) and says something only when it is certain. A plan
+//! compiled without an `app.json` (a corpus file, a conformance app) is checked for none.
 
 mod literals;
 
 use super::CompileError;
-use contract_syntax::{Expr, File, Span, Stmt};
+use contract_syntax::{File, Span};
 use contract_types::strings::Strings;
 use std::path::Path;
+
+/// Read authority for the Apple share sheet comes only from app.json.
+pub(crate) fn share(manifest: &crate::Manifest) -> exact_grants::GrantSet {
+    use exact_grants::{Grant, GrantSet};
+    let mut reads = GrantSet::none();
+    let lines = manifest.json["grants"].as_array().into_iter().flatten();
+    for line in lines.filter_map(|g| g.as_str()) {
+        if line.contains(['\r', '\n']) || line.split_whitespace().next() != Some("fs.read") {
+            continue;
+        }
+        let Ok(set) = GrantSet::parse(line) else {
+            continue;
+        };
+        for grant in set.iter() {
+            let Grant::FsRead(prefix) = grant else {
+                continue;
+            };
+            let parts = prefix.components();
+            if parts[0] == "app:"
+                && parts
+                    .get(1)
+                    .is_none_or(|root| matches!(root.as_str(), "data" | "cache" | "tmp"))
+            {
+                reads = reads.with(grant.clone());
+            }
+        }
+    }
+    reads
+}
+
+pub(crate) fn share_permitted(grants: &exact_grants::GrantSet, path: &str) -> bool {
+    let mut parts = path.split('/');
+    parts.next() == Some("app:")
+        && matches!(parts.next(), Some("data" | "cache" | "tmp"))
+        && parts.next().is_some()
+        && !path.ends_with('/')
+        && !path.contains("//")
+        && !path.contains(['%', '\\', '\0'])
+        && path.len() <= exact_grants::MAX_APP_FILE_PATH
+        && grants.permits(&exact_grants::Operation::FsRead { path: path.into() })
+}
 
 #[derive(Clone)]
 pub(crate) struct FetchGrants {
@@ -86,28 +117,6 @@ impl FetchGrants {
     }
 }
 
-/// A device the runner gates, and the Contract that reaches it.
-struct Device {
-    /// The row of `runner/src/device.rs`.
-    name: &'static str,
-    /// What reaching it without the grant does.
-    without: &'static str,
-    /// The resources (sources the runner answers) that read it.
-    sources: &'static [&'static str],
-    /// The commands that use it.
-    commands: &'static [&'static str],
-    /// What the purpose text says, for the example.
-    purpose: &'static str,
-}
-
-const DEVICES: &[Device] = &[Device {
-    name: "midi",
-    without: "reads `denied` on every host",
-    sources: &["exactMIDI"],
-    commands: &["requestMIDIAccess", "sendMIDI"],
-    purpose: "Plays the pattern on your instruments.",
-}];
-
 /// Directories that hold no source of the app's data module.
 const SKIP: &[&str] = &["node_modules", "target", "dist", "assets", "strings"];
 
@@ -134,90 +143,6 @@ fn sources(dir: &Path, depth: usize, out: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// The commands of `file`'s actions, in order, through `if`, `match` and calls.
-fn commands(file: &File) -> Vec<(&str, &[Expr], Span)> {
-    fn walk<'f>(stmts: &'f [Stmt], out: &mut Vec<(&'f str, &'f [Expr], Span)>) {
-        for s in stmts {
-            match s {
-                Stmt::Command { name, args, span } => out.push((name, args, *span)),
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    walk(then, out);
-                    walk(otherwise, out);
-                }
-                Stmt::Match { some, none, .. } => {
-                    walk(&some.1, out);
-                    walk(none, out);
-                }
-                Stmt::MatchArms { arms, .. } => {
-                    for arm in arms {
-                        walk(&arm.body, out);
-                    }
-                }
-                Stmt::Call { body, .. } => walk(body, out),
-                Stmt::Let { .. }
-                | Stmt::Assign { .. }
-                | Stmt::Send { .. }
-                | Stmt::Refresh { .. }
-                | Stmt::More { .. }
-                | Stmt::Retry { .. } => {}
-            }
-        }
-    }
-    let mut out = Vec::new();
-    for a in file.components.iter().flat_map(|c| &c.actions) {
-        walk(&a.body, &mut out);
-    }
-    out
-}
-
-/// Whether the file's MIDI provably reaches no device: it never asks for
-/// access, so none is granted; it sends only to `""`, no output, whose
-/// messages `sent` lists with no device (LLP 1125 D6); and its `exactMIDI()`
-/// reads, by shapes this file declares, `sent` alone, not the `state` or
-/// ports a grant would change. An activity log of that kind needs no grant.
-fn midi_silent(file: &File, commands: &[(&str, &[Expr], Span)]) -> bool {
-    let reads_sent_only = |r: &contract_syntax::ResourceDecl| match &r.shape {
-        contract_syntax::TypeExpr::Named(shape, _) => file
-            .shapes
-            .iter()
-            .find(|s| s.name == *shape)
-            .is_some_and(|s| s.fields.iter().all(|f| f.name == "sent")),
-        _ => false,
-    };
-    commands.iter().all(|(name, args, _)| match *name {
-        "requestMIDIAccess" => false,
-        "sendMIDI" => matches!(args.first(), Some(Expr::Str(o, _)) if o.is_empty()),
-        _ => true,
-    }) && file
-        .components
-        .iter()
-        .flat_map(|c| &c.resources)
-        .filter(|r| r.source == "exactMIDI")
-        .all(reads_sent_only)
-}
-
-/// The first place `file` reaches `device`: a resource reading one of its
-/// sources, else a command, in any action.
-fn first_use(file: &File, device: &Device) -> Option<(Span, String)> {
-    let commands = commands(file);
-    if device.name == "midi" && midi_silent(file, &commands) {
-        return None;
-    }
-    file.components
-        .iter()
-        .flat_map(|c| &c.resources)
-        .find(|r| device.sources.contains(&r.source.as_str()))
-        .map(|r| (r.span, format!("`{}()`", r.source)))
-        .or_else(|| {
-            commands
-                .iter()
-                .find(|(name, _, _)| device.commands.contains(name))
-                .map(|(name, _, span)| (*span, format!("`{name}`")))
-        })
-}
-
 fn read_literals(path: &Path) -> Option<Vec<literals::Lit>> {
     let text = std::fs::read_to_string(path).ok()?;
     literals::literals(&text, path.extension().is_some_and(|e| e == "ts"))
@@ -241,9 +166,17 @@ pub fn kept_names(root: &Path) -> Vec<String> {
     let [literal] = allowed.as_slice() else {
         return Vec::new();
     };
-    let Some(text) = literals::decode_grant(&literal.text, typescript) else {
+    let Some(mut text) = literals::decode_grant(&literal.text, typescript) else {
         return Vec::new();
     };
+    // Only app.ts takes these two lines; the data-module grammar would refuse the whole set.
+    if typescript {
+        text = text
+            .lines()
+            .filter(|line| !matches!(line.trim(), "clock" | "crypto.random"))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
     exact_data_seam::grants::parse(&text)
         .map(|grants| grants.secrets().map(str::to_owned).collect())
         .unwrap_or_default()
@@ -254,22 +187,18 @@ pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<
     if !root.join("app.json").is_file() {
         return Vec::new();
     }
-    let uses: Vec<_> = DEVICES
-        .iter()
-        .filter_map(|d| Some((d, first_use(file, d)?)))
-        .collect();
     let modules = module_uses(file);
     // Data code imports @exact/child-process only in an app that depends on
     // it: one small read decides whether to look (LLP 1133.007 D12).
     let processes = depends_on(root, "@exact/child-process");
-    if uses.is_empty() && modules.is_empty() && !processes {
+    if modules.is_empty() && !processes {
         return Vec::new();
     }
     let mut files = Vec::new();
     sources(root, 0, &mut files);
     files.sort();
     let children = processes.then(|| child_process_use(&files)).flatten();
-    if uses.is_empty() && modules.is_empty() && children.is_none() {
+    if modules.is_empty() && children.is_none() {
         return Vec::new();
     }
     // Every file's string literals, or none when one cannot be read with
@@ -282,11 +211,10 @@ pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<
         return Vec::new();
     };
     let lits: Vec<_> = lits.into_iter().flatten().collect();
-    let typescript = root.join("app.ts").is_file();
     let base = strings.map_or("en", |s| s.base.as_str());
     let warn = |span, message| CompileError {
         pass: "warning",
-        id: "grant-device-missing".into(),
+        id: "grant-missing".into(),
         message,
         span,
         file: None,
@@ -299,54 +227,12 @@ pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<
         if !lits.iter().any(|l| l.text.contains("process.spawn ")) {
             let grant = "process.spawn path:<name>";
             out.push(CompileError {
-                id: "grant-missing".into(),
                 file: Some(path.into_boxed_path()),
                 ..warn(
                     Span::at(line, 0, 0, 0),
                     format!("`{call}` from @exact/child-process starts only a program a `process.spawn` line names, and no file of the app's data module has one: add a line for each program, such as `{grant}` or `process.spawn /usr/bin/tar`, to the app's grants"),
                 )
             });
-        }
-    }
-    for (device, (span, call)) in uses {
-        let line = format!("device.{}", device.name);
-        let has = |key: &str| strings.is_some_and(|s| s.base_table().contains_key(key));
-        // A grant built otherwise cannot be read, so it is not warned about;
-        // granted with its purpose anywhere settles it; else the first key written.
-        let Some(keys) = literals::keys(&lits, &line) else {
-            continue;
-        };
-        if keys.iter().any(|k| has(k)) {
-            continue;
-        }
-        let granted = keys.into_iter().next();
-        let key = granted
-            .clone()
-            .unwrap_or_else(|| format!("purpose.{}", device.name));
-        let entry = format!("\"{key}\": \"{}\"", device.purpose);
-        let has_key = has(&key);
-        match granted {
-            None => {
-                let grant = format!("{line} {key}");
-                let r#where = if typescript {
-                    format!("app.ts's `export const grants` (`export const grants = '{grant}';`, a line of its own beside any others)")
-                } else {
-                    format!("the Rust data crate's `fn grants()` (`\"{grant}\"`, a line of its own beside any others)")
-                };
-                let strings_too = if has_key {
-                    String::new()
-                } else {
-                    format!(", and its purpose to strings/{base}.json (`{entry}`), the text the person is shown when asked")
-                };
-                out.push(warn(span, format!(
-                    "{call} {} unless the app grants `{line}`, and no file of the app's data module names it: add `{grant}` to {where}{strings_too}",
-                    device.without
-                )));
-            }
-            Some(_) if !has_key => out.push(warn(span, format!(
-                "{call} needs `{line} {key}`'s purpose, and strings/{base}.json has no \"{key}\": add `{entry}`, the text the person is shown when asked (the build refuses the grant without it)"
-            ))),
-            Some(_) => {}
         }
     }
     // A native module that asks permission (LLP 1133.002 D6, D13): the app
@@ -377,13 +263,10 @@ pub(crate) fn check(file: &File, root: &Path, strings: Option<&Strings>) -> Vec<
             }
             None => format!("`{last} <its target>` to the app's grants"),
         };
-        out.push(CompileError {
-            id: "grant-missing".into(),
-            ..warn(span, format!(
-                "{call} answers only under one of {}, and no file of the app's data module names one: add {add}",
-                lines.join(" or ")
-            ))
-        });
+        out.push(warn(span, format!(
+            "{call} answers only under one of {}, and no file of the app's data module names one: add {add}",
+            lines.join(" or ")
+        )));
     }
     out
 }

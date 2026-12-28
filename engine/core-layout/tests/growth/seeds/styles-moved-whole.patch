@@ -1,0 +1,14 @@
+# A paragraph's list of styles moves to its larger place in one step.
+# Refused past the bound at 65,536 spans.
+# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_paragraph_collects_its_spans_a_bounded_part_a_poll_at_65_536_spans
+--- a/layout/block/src/inline.rs
++++ b/layout/block/src/inline.rs
+@@ -299,7 +299,7 @@ impl Paragraph {
+             let room = Vec::with_capacity(2 * styles.len());
+             Box::new(core::mem::replace(styles, room).into_iter())
+         });
+-        styles.extend(moving.by_ref().take(256));
++        styles.extend(moving.by_ref());
+         if moving.len() > 0 {
+             self.moving = Some(moving);
+         }

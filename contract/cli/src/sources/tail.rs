@@ -61,6 +61,15 @@ pub struct GraphBase {
 }
 
 impl GraphBase {
+    /// The designs of the packages these sources use (LLP 1121 D11), as they are on disk now.
+    pub fn package_designs(&self) -> Vec<contract_syntax::DesignSource> {
+        packages::read(None, &self.sources, false, |_, _| {})
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(design, _)| design)
+            .collect()
+    }
+
     /// What the compile load reads from the app's design, the app's Contract sources and its packages' designs aside
     /// (the design server keys the app's params by it with those, LLP 1121 D15): whether there is a design and it
     /// parses, its native components' params and their refusals (`params::design_tokens`), and the motion tokens it
@@ -135,11 +144,7 @@ impl GraphBase {
         }));
         // A package design's components' too: an icon param's SVG is read by the build as the
         // app's own are.
-        let package_designs: Vec<_> = packages::read(None, &self.sources, false, |_, _| {})
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(d, _)| d)
-            .collect();
+        let package_designs = self.package_designs();
         let params: Vec<_> = self
             .params
             .iter()

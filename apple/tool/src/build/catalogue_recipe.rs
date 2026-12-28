@@ -199,20 +199,12 @@ fn run_recipe_output(
     program: &str,
     args: &[String],
 ) -> Result<std::process::Output> {
-    let output = command
-        .current_dir(workspace)
-        .args(args)
-        .output()
-        .map_err(|error| {
-            Failure::environment(format!(
-                "cannot start {program}: {error}; check the pinned toolchain"
-            ))
-        })?;
-    reject_if!(!output.status.success() =>
-        "{program} {} refused ({}):\n{}\n{}",
-        args.join(" "),
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr));
+    command.current_dir(workspace).args(args);
+    let output = crate::stage("compiling the engine", || command.output()).map_err(|error| {
+        Failure::environment(format!(
+            "cannot start {program}: {error}; check the pinned toolchain"
+        ))
+    })?;
+    reject_if!(!output.status.success() => crate::refused_step(program, args, &output));
     Ok(output)
 }

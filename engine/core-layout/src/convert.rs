@@ -88,7 +88,7 @@ impl CoreLayoutDriver {
         }
         let old = meta.style.insets;
         for (from, to) in old.into_iter().zip(style.insets) {
-            if from != to && !matches!((from, to), (StyleValue::Length(_), StyleValue::Length(_))) {
+            if from != to && !(from.is_pixels() && to.is_pixels()) {
                 return Ok(None);
             }
         }
@@ -97,14 +97,52 @@ impl CoreLayoutDriver {
         if next != *style {
             return Ok(None);
         }
+        let solved = self.solved_at(key, old, style.insets)?;
+        Ok(Some((Rc::new(next), Rc::new(solved))))
+    }
+
+    /// The solver's style of a box whose insets, all pixels where they differ, become `to`.
+    pub(super) fn solved_at(
+        &mut self,
+        key: NodeKey,
+        from: [StyleValue; 4],
+        to: [StyleValue; 4],
+    ) -> Result<BoxStyle, CoreFault> {
         let mut solved = self.job.tree().style(key).clone();
-        for (i, from) in old.into_iter().enumerate() {
-            let to = style.insets[i];
-            if from != to {
-                solved.inset[i] = self.box_length(to, true, LengthValue::Auto)?;
+        for i in 0..4 {
+            if from[i] != to[i] {
+                solved.inset[i] = self.box_length(to[i], true, LengthValue::Auto)?;
             }
         }
-        Ok(Some((Rc::new(next), Rc::new(solved))))
+        Ok(solved)
+    }
+
+    /// The solver's box and new style where `to` moves a positioned container and nothing else
+    /// reads its insets. The rest of `to` is known to match only if the box still has `from`.
+    pub(super) fn moved(
+        &mut self,
+        id: exact_core::SlotId,
+        from: &ComputedStyle,
+        to: &ComputedStyle,
+    ) -> Option<(NodeKey, BoxStyle)> {
+        let meta = self.nodes.find(&super::slot_key(id))?;
+        let key = meta.key?;
+        let pixels = |(a, b): (StyleValue, StyleValue)| a == b || a.is_pixels() && b.is_pixels();
+        if meta.kind != LayoutKind::Container
+            || meta.is_caption
+            || !core::ptr::eq(&*meta.style, from)
+            || to.position != 2
+            || !from.insets.into_iter().zip(to.insets).all(pixels)
+            || self.tables.as_deref().is_some_and(|t| t.affects(id))
+            || self.observations.as_deref().is_some_and(|o| o.affects(id))
+        {
+            return None;
+        }
+        let special = self.solve_uncached(id, LayoutKind::Container, to, Default::default());
+        if !matches!(special, Ok(None)) {
+            return None;
+        }
+        Some((key, self.solved_at(key, from.insets, to.insets).ok()?))
     }
 
     fn grouped_length(
@@ -115,6 +153,13 @@ impl CoreLayoutDriver {
         let (fallback, inset) = match value {
             StyleValue::ControllerMargin(x) => (x, 0),
             StyleValue::ControllerPadding(x, y) => (x, y),
+            StyleValue::ReadableInset(least) => {
+                let (slot, _) = self.math_slot.ok_or(CoreFault::MalformedStyle)?;
+                self.observe_query(slot);
+                let [left, right] = self.observations.as_ref().unwrap().queries[&slot].readable;
+                let units = least.max(mounted([left, right, 0]));
+                return Ok(LengthValue::Px(units as f32 / 64.));
+            }
             _ => return self.box_length(value, true, LengthValue::Px(0.)),
         };
         let (slot, _) = self.math_slot.ok_or(CoreFault::MalformedStyle)?;
@@ -129,6 +174,7 @@ impl CoreLayoutDriver {
 
     fn padding_lengths(
         &mut self,
+        kind: LayoutKind,
         values: [StyleValue; 4],
         limits: &mut [Option<i32>; 4],
     ) -> Result<[LengthValue; 4], CoreFault> {
@@ -141,7 +187,20 @@ impl CoreLayoutDriver {
             if let Some(input) = value.math_input() {
                 (padding[edge], limits[edge]) =
                     self.resolve_before_extension(input, false, initial, Some(edge), [0; 4])?;
-            } else if matches!(value, StyleValue::ControllerPadding(..)) {
+            } else if let StyleValue::ControllerMargin(part) = value {
+                // A compact section takes its share of the opening gap first.
+                // The list supplies the rest, even when the controller clears both.
+                padding[edge] = self.grouped_length(value, |[_, _, top]| {
+                    if kind == LayoutKind::Scroll {
+                        (top - (exact_core::layout_seam::OwnerBlock::GROUPED_GAP - part)).max(0)
+                    } else {
+                        top.min(part)
+                    }
+                })?;
+            } else if matches!(
+                value,
+                StyleValue::ControllerPadding(..) | StyleValue::ReadableInset(_)
+            ) {
                 padding[edge] = self.grouped_length(value, |m| m[usize::from(edge == 1)])?;
             } else {
                 padding[edge] = self.box_length(value, false, initial)?;
@@ -210,7 +269,9 @@ impl CoreLayoutDriver {
             LayoutKind::Text | LayoutKind::AbsentText | LayoutKind::ProgressBar => {
                 LeafSizing::BlockText
             }
-            LayoutKind::TextArea if style.content_sized_field() => LeafSizing::BlockText,
+            LayoutKind::Field | LayoutKind::TextArea if style.content_sized_field() => {
+                LeafSizing::BlockText
+            }
             LayoutKind::NativeView if position == Position::Absolute => LeafSizing::Intrinsic,
             LayoutKind::Image
             | LayoutKind::Svg
@@ -250,7 +311,7 @@ impl CoreLayoutDriver {
             } else {
                 BoxSizing::ContentBox
             },
-            padding: self.padding_lengths(style.padding, &mut limits)?,
+            padding: self.padding_lengths(kind, style.padding, &mut limits)?,
             border,
             overflow: [pick(&OVERFLOW, ov[0])?, pick(&OVERFLOW, ov[1])?],
             flex_direction: match style.flex_direction {
@@ -289,6 +350,36 @@ impl CoreLayoutDriver {
             aspect_ratio,
             ..Default::default()
         };
+        if kind == LayoutKind::VirtualRow {
+            out.part = Some(BoxPart::VirtualRow);
+            // Keep the port height in the cache key even though the wrapper sizes to content.
+            out.resolved_deps.percentage[1] = 1;
+        }
+        // A percentage inside min(), max() or calc() has the same basis as
+        // a plain percentage on a route, even when the outlet fills the window.
+        if style.height.math_input().is_some() {
+            if let Some(available) = self.math_slot.and_then(|(slot, _)| {
+                let state = self.observations.as_ref()?;
+                state.owners.get(&slot)?.minimum_margins?;
+                let available = state.containers.get(&slot)?.1?;
+                self.observe_query(slot);
+                Some(available)
+            }) {
+                let height = resolve_length(
+                    out.size[1],
+                    Some(LayoutUnit::from_raw(available)),
+                    self.job.tree().calc_table(),
+                )
+                .map_err(|_| CoreFault::MalformedStyle)?;
+                if let Some(h) = height {
+                    out.size[1] = if h.raw() >= available && style.insets[2] != StyleValue::Auto {
+                        LengthValue::Auto
+                    } else {
+                        LengthValue::Px(h.raw().min(available) as f32 / 64.)
+                    };
+                }
+            }
+        }
         if matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
             && style.extension(StylePropId::WRITING_MODE) == Some(StyleValue::Keyword(1))
         {
@@ -374,9 +465,11 @@ impl CoreLayoutDriver {
                 out.min_size[0] = Px(width.min(max).min(300.));
             }
         }
-        // No automatic minimum: a `textarea` scrolls and an `svg` clips.
-        let clips = kind == LayoutKind::TextArea
-            || kind == LayoutKind::Svg && !style.written(StylePropId::OVERFLOW_X);
+        // Admission passes content sizing only for an `input` that wraps its value.
+        let editor = kind == LayoutKind::TextArea
+            || kind == LayoutKind::Field && style.content_sized_field();
+        // No automatic minimum: an editor with lines scrolls and an `svg` clips.
+        let clips = editor || kind == LayoutKind::Svg && !style.written(StylePropId::OVERFLOW_X);
         for (axis, min) in out.min_size.iter_mut().enumerate() {
             if *min == LengthValue::Auto && (clips || axis == 0 && kind == LayoutKind::ProgressBar)
             {
@@ -396,6 +489,7 @@ impl CoreLayoutDriver {
                 | LayoutKind::Time
                 | LayoutKind::Date
                 | LayoutKind::DateTimeLocal
+                | LayoutKind::Color
                     if native && !style.written(StylePropId::BOX_SIZING) =>
                 {
                     out.box_sizing = BoxSizing::BorderBox;
@@ -406,7 +500,7 @@ impl CoreLayoutDriver {
         if kind == LayoutKind::TableCell {
             crate::table::apply_cell_padding(style, self.terminal_tables, &mut out);
         }
-        if self.math.is_some() && (out.is_scroll_container() || kind == LayoutKind::TextArea) {
+        if self.math.is_some() && (out.is_scroll_container() || editor) {
             if let Some((slot, _)) = self.math_slot {
                 self.record_padding(slot, limits);
             }

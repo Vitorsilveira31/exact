@@ -8,6 +8,8 @@ use exact_module_schema::codegen::generate_swift6;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod provider;
+
 const ADAPTER_STORE: &str = include_str!("../swift/ExactBackgroundStore.swift");
 const ADAPTER: &str = include_str!("../swift/ExactBackground.swift");
 const MAC_ADAPTER: &str = include_str!("../swift/ExactBackgroundMac.swift");

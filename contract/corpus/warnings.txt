@@ -41,6 +41,15 @@ component App:
   view:
     button "OK" accent-color="red"
 ---
+== lower-command-id
+component App:
+  action show:
+    scrollIntoView("save")
+  view:
+    column:
+      button "Show" press=show
+      button "Save" testId="save"
+---
 == lower-count-plural
 component App:
   state taps = 0
@@ -60,15 +69,26 @@ component App:
   action remove(id: string):
     notes = notes.filter(n => n.id != id)
   view:
-    section:
+    row:
       for n in notes key=n.id:
-        row delete=remove(n.id):
+        column delete=remove(n.id):
           text n.title
+---
+== lower-idle-button
+component App:
+  view:
+    button "Save"
 ---
 == lower-dialog-role
 component App:
   view:
     box role="dialog" aria-label="dialog"
+---
+== lower-dialog-unnamed
+component App:
+  view:
+    dialog:
+      h2 "Settings"
 ---
 == lower-empty-path-parameter
 routes nav:
@@ -83,6 +103,13 @@ component App:
       link "Next" href=path("read", next)
       button "Answer" press=answer
 ---
+== lower-border-no-style
+component App:
+  state name = ""
+  view:
+    column:
+      input bind=name aria-label="Name" border-width=1 border-color="-exact-separator"
+---
 == lower-button-stacks
 component App:
   action send:
@@ -92,6 +119,13 @@ component App:
       svg width=20 height=20 viewBox="0 0 20 20":
         circle cx=10 cy=10 r=8
       text "Send times"
+---
+== lower-align-self-on-block
+component App:
+  view:
+    scroll flex=1:
+      column max-width=860 align-self="center":
+        text "Tools"
 ---
 == lower-flex-on-block
 component App:
@@ -151,6 +185,11 @@ component App:
               text "● Clock"
           column:
             text e.name
+---
+== lower-image-unnamed
+component App:
+  view:
+    image "/harbour.png"
 ---
 == lower-key-position
 component App:
@@ -293,6 +332,96 @@ component App:
       for t in terms.rows key=t:
         text t
 ---
+== lower-byte-bound
+type Post = {
+  title: string, // 1 to 120 bytes.
+}
+type Posted = { ok: bool }
+source post(args: Post) -> Posted:
+  url "https://desk.example/post"
+  method "POST"
+  body json
+component App:
+  state title = ""
+  mutation posted as shape Posted
+  action write(v: string):
+    title = v
+  action publish:
+    send posted = post(Post(title=title))
+  view:
+    column:
+      input value=title input=write maxlength=120 aria-label="Title"
+      button "Post" press=publish
+      if failed(posted):
+        text "Not posted. Try again."
+---
+== lower-shared-then
+type Reply = { ok: bool }
+source reserve(id: string) -> Reply:
+  url "https://tools.example/reserve"
+  method "POST"
+  body json
+source cancel(id: string) -> Reply:
+  url "https://tools.example/cancel"
+  method "POST"
+  body json
+component App:
+  state note = ""
+  mutation reserved as shape Reply then answered
+  mutation cancelled as shape Reply then answered
+  action hold:
+    send reserved = reserve("t1")
+  action drop:
+    send cancelled = cancel("t1")
+  action answered:
+    if match reserved { case some(r) => r.ok, case none => false }:
+      note = "Reserved"
+    elif match cancelled { case some(r) => r.ok, case none => false }:
+      note = "Cancelled"
+  view:
+    column:
+      button "Reserve" press=hold
+      button "Cancel" press=drop
+      if failed(reserved) || failed(cancelled):
+        text "No connection. Try again."
+      text note
+---
+== lower-shared-twice
+component App:
+  view:
+    row:
+      text "Find" sharedElement="label"
+      text "Search" sharedElement="label"
+---
+== lower-lowest-param
+routes nav:
+  home "/"
+    topic "/topic/:id"
+    phrase "/phrase/:id"
+component App:
+  derive id = params(nav, "id").at(0) ?? ""
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text id
+---
+== lower-signed-out-answer
+type Orders = { title: string }
+source getOrders(token: string) -> Orders:
+  url "https://notes.example/orders?of={token}"
+routes nav:
+  tab home "/"
+  login "/login"
+component App:
+  state token = "" persist
+  resource orders = getOrders(token) as shape Orders
+  action signOut():
+    token = ""
+    nav = reset(nav, "/login")
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text orders.title
+      button "Sign out" press=signOut
+---
 == lower-stale-answer
 source oneNote(id: string) -> string:
   url "https://notes.example/notes/{id}"
@@ -329,10 +458,19 @@ component Row:
   view:
     text `${result}`
 ---
+== lower-repeated-id
+component App:
+  view:
+    column:
+      text "First name" id="name"
+      input aria-labelledby="name" aria-label="First name"
+      text "Last name" id="name"
+      input aria-labelledby="name" aria-label="Last name"
+---
 == lower-role-keys
 component App:
   view:
-    box role="grid" aria-label="grid"
+    box role="listbox" aria-label="Fruits"
 ---
 == lower-row-delete-button
 type Note = {
@@ -389,6 +527,36 @@ component App:
       column flex=1:
         scroll flex=1:
           text "body"
+---
+== lower-view-no-height
+component App:
+  view:
+    column flex=1:
+      text "Results"
+      result-rows width="100%" flex=1
+---
+== lower-row-above-tabs
+routes nav:
+  tab home "/"
+  tab more "/more"
+component App:
+  state offline = true
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main height="100%" navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      if offline:
+        row padding=8:
+          text "No connection"
+      row role="tablist":
+        button role="tab" press=pick("home"):
+          image "symbol:home"
+          text "Home"
+        button role="tab" press=pick("more"):
+          image "symbol:list"
+          text "More"
 ---
 == lower-search-tab-last
 routes nav:
@@ -450,12 +618,12 @@ component App:
 == lower-symbol-alias
 component A:
   view:
-    image "symbol:x" width="2em"
+    image "symbol:x" width="2em" alt="Close"
 ---
 == lower-symbol-tint
 component App:
   view:
-    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)"
+    image "symbol:add" -exact-tint-color="light-dark(#123456,#abcdef)" alt="Add"
 ---
 == lower-symbol-unknown
 type Action = { label: string, icon: string }
@@ -466,11 +634,52 @@ component App:
       for a in actions key=a.label:
         image a.icon alt=a.label
 ---
+== lower-symbol-variant
+component App:
+  view:
+    image "symbol:star-fill" -exact-symbol-variant="fill"
+---
+== lower-visible-ellipsis
+component App:
+  view:
+    text "A long title" white-space="nowrap" text-overflow="ellipsis"
+---
 == lower-text-px-width
 component App:
   view:
     column width=120 padding=8:
       text "Hello"
+---
+== lower-toolbar-order
+routes nav:
+  home "/"
+component App:
+  view:
+    main navigationBack="back" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` flex=1:
+          row role="toolbar" toolbarPlacement="bottom" aria-label="Actions":
+            button "Delete" commandfor="confirm" command="show-modal"
+          dialog id="confirm" aria-label="Delete draft?":
+            button "Cancel" commandfor="confirm" command="close"
+---
+== lower-row-motion
+component App:
+  state order = ["b", "a"]
+  view:
+    list virtualized=true height=300 estimated-item-height=40:
+      for name in order key=name:
+        text name height=40 -exact-layout-transition="300ms ease"
+---
+== lower-saved-size
+type Entry = {
+  id: string,
+  text: string,
+}
+component App:
+  state journal: Entry[] = [] persist
+  view:
+    text "Journal"
 ---
 == lower-unheard-failure
 type Sent = { ok: bool }
@@ -488,6 +697,16 @@ component App:
     uploading = false
   view:
     button "Keep" press=keep disabled=uploading
+---
+== lower-unshown-app
+component Masthead:
+  view:
+    text "The Village Post"
+component App:
+  view:
+    column:
+      Masthead()
+      text "Today's stories"
 ---
 == lower-width-padding
 component App:

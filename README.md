@@ -60,7 +60,7 @@ Run these in the app's directory. The first build for a platform compiles its ho
 | Web | `exact dev web` serves the app with live reload. `exact --static-web build . --out dist` writes a static site. |
 | iOS Simulator | `exact dev ios` |
 | macOS | `exact dev macos` |
-| Android | `exact build android --profile app-drop`, then `adb install .exact/build/android/app.apk` |
+| Android | `exact build android`, then `adb install .exact/build/android/app.apk` |
 | [Windows](host/windows/README.md) | `contract build app.contract --target windows -o app.plan`, then `exact-windows app.plan` |
 | Terminal | `exact tui dev terminal.contract app.ts` runs with live reload. `exact tui build terminal.contract app.ts -o my-app` writes one executable. |
 
@@ -158,13 +158,13 @@ To build Hello from this checkout, run the CLI through Cargo. For your own site,
 cargo run -p exact-cli --bin exact -- --static-web build apps/hello --out target/site/hello
 ```
 
-Run the fast verification gate before submitting a branch to the merge queue:
+Run the blocking units that your change selects:
 
 ```sh
 scripts/gate
 ```
 
-`scripts/gate` runs the blocking units a change selects within 30 s (`loop/tables/units/`). Longer, cross-platform, and device suites run in `scripts/hourly`.
+`scripts/gate` has a budget of 30 s (`loop/tables/units/`). It runs on `main` after changes land, and a landing does not wait for it. Longer, cross-platform, and device suites run in `scripts/hourly`.
 
 ## Submitting an authoring diary
 
@@ -189,7 +189,7 @@ Diaries go to Expo's collector. To use another one, such as a local test server,
 
 - **Engine, layout, text, and scene:** `engine/core*` (the single shipping UI engine), `layout/` (CSS block/flex/grid/columns solvers), `text/` (shaping and typesetting), `scene/`, `painted/`, `vector/`, `motion/`.
 - **Authoring and JS runtime:** `contract/` (Contract compiler and CLI), `forma/` (design tokens), `js/` (`ibex3` integration behind `js/api` and static admission in `js/admit`), `sdui/` (opt-in server-driven UI and streamed widgets).
-- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (15 locked Beta packages and registry), `auth/`, `secrets/`.
+- **Hosts and packages:** `web/` (`exact-static-web`, zero-script static routes), `apple/` (iOS UIKit applier and tool), `android/` (`android/session`, `android/hybrid`, `android/tool`), `modules/` (16 locked Beta packages and registry), `auth/`, `secrets/`.
 - **Data, delivery, and tooling:** `store/` (native Format 2 and web OPFS byte store + collections), `delivery/`, `toolchain/` (signed prebuilt packs and updates), `cli/`, `diag/`, `session/`, `studio/`, `agent/mcp/`, `loop/`.
 - **GPU and games (separate Cargo workspaces):** `gpu/` (`Metal`, `Vulkan`, and WebGPU command ring over `#![forbid(unsafe_code)]` `gpu/device`) and `game/` (deterministic ECS, 2D/3D/post/physics/audio/playtest/bake; see [LLP 1233](llp/1233-text-2d-gpu-and-game-graphics-architecture.research.md)).
 - **Reference copies.** The [beta scope](rules/DEFERRED.md#substrates) identifies the shipping engine and retired implementations. Each remaining [copy record](copied/) names its oracle.

@@ -278,6 +278,21 @@ fn refused_turn_does_not_publish_the_command() {
 }
 
 #[test]
+fn an_open_dialog_can_close_in_the_turn_that_removes_it() {
+    let (mut engine, mut shown) = selected(interim(SOURCE, 23), "/");
+    shown.publish(&mut engine, &[]);
+    assert_eq!(press(&mut engine, "mount"), Verdict::Accepted);
+    let dialog = node(&mut engine, "confirm");
+    shown.publish(&mut engine, &[show(dialog)]);
+    engine.set_presented_dialogs(&[dialog]);
+    assert_eq!(press(&mut engine, "discard"), Verdict::Accepted);
+    shown.publish(&mut engine, &[]);
+    assert!(shown.scene.item(dialog).is_none());
+    // Nothing leaves in this turn, so the name has no dialog.
+    assert_eq!(press(&mut engine, "discard"), Verdict::CommitRefused);
+}
+
+#[test]
 fn unknown_dialog_refuses_the_turn_and_leaves_the_scene_as_it_was() {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/completions/dialogs.contract");

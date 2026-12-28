@@ -19,6 +19,6 @@ function appMutationReply(entry, reply) {
   try {
     return {value: mutations[entry.mutation].decode(reply.value)};
   } catch (error) {
-    return {failure: ['shape', source + ': ' + error.message, '']};
+    return {failure: ['shape', source + ': /*misfit*/' + error.message, '']};
   }
 }

@@ -1,0 +1,49 @@
+use save, next from "local/articles"
+
+routes nav:
+  home "/" Home
+  inbox "/inbox" ?text: string = "" & shareId: string = "" identity Inbox
+  notfound render=build
+
+component App:
+  action follow(url: string):
+    nav = top(nav).name == "inbox" && url.startsWith("/inbox?") ? replace(nav, url) : go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow position="relative" width="100%" height="100%":
+      outlet
+
+component Home:
+  view:
+    column position="absolute" inset=0:
+      header:
+        text "Library" role="heading" aria-level=1
+
+component Inbox(text: string, shareId: string):
+  state note = ""
+  mutation saved as shape bool
+  mutation opened as shape bool
+
+  action write(value: string):
+    note = value
+  action keep:
+    send saved = save(id=shareId, text=text)
+  action more:
+    send opened = next()
+  action leave:
+    nav = back(nav)
+  view:
+    column position="absolute" inset=0:
+      header:
+        button id="back" press=leave aria-label="Back":
+          image "symbol:back"
+        text "Review" role="heading" aria-level=2
+      text text
+      input value=note input=write aria-label="Note" placeholder="Note"
+      button "Save" press=keep
+      button "Next" press=more
+      if saved == some(true):
+        text "Saved"
+      if failed(opened):
+        text "Save this one first"
+      if opened == some(false):
+        text "All done"

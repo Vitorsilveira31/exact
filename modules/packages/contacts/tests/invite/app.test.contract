@@ -1,0 +1,9 @@
+test "The chosen contacts arrive":
+  answer call "selectContacts" with [{"name":["Ada"],"email":[],"tel":["+1 555 0100"],"address":[]}]
+  tap "invite"
+  expect text "status" == "1 chosen"
+
+test "Closing the picker chooses nobody":
+  answer call "selectContacts" with []
+  tap "write"
+  expect text "status" == "0 chosen"

@@ -3,7 +3,7 @@ check = "cargo test -p exact-apple-tool --test ratchets -- --ignored"
 
 builds = "The platform oracle builds native products and release archives."
 
-exclusive = ["build-directory", "build:apple-catalogue", "target/skelios/device-hello-release", "target/skelios/device-notes-release"]
+exclusive = ["build-directory", "build:apple-catalogue", "target/skelios/device-hello-release", "target/skelios/device-hello-core-release", "target/skelios/device-notes-core-release"]
 
 prebuilt = ["cache:apple-device"]
 
@@ -16,4 +16,4 @@ paths = ["apple", "engine", "scene", "apps/hello", "toolchain/device"]
 
 requires = ["xcrun --sdk iphoneos --show-sdk-path"]
 
-reason = "The device size ratchet links unsigned release products from the published device catalogue and checks every ledger group; an iPhone SDK is required."
+reason = "The device size ratchet links Notes, Images, List and Navigation as the store does, Hello by both recipes and the empty UIKit app, and checks every ledger group; an iPhone SDK is required."

@@ -34,6 +34,9 @@ pub enum Failure {
     Findings(Vec<Diagnostic>),
     /// Several independent refusals from one plan's admission.
     Admission(Vec<Diagnostic>),
+    /// The engine of the iOS development host cannot run these constructs. A standalone app can,
+    /// unless the target check refuses them too.
+    DevelopmentHost(Vec<Diagnostic>),
     /// The prebuilt host cannot link this app's selected provider.
     ResidentSwift {
         provider: String,
@@ -84,7 +87,9 @@ impl Failure {
         match self {
             Usage(..) => Class::Usage,
             Environment(_) => Class::Environment,
-            Check(_) | Compile(_) | Findings(_) | Admission(_) => Class::Finding,
+            Check(_) | Compile(_) | Findings(_) | Admission(_) | DevelopmentHost(_) => {
+                Class::Finding
+            }
             ResidentSwift { .. } | Internal(_) => Class::Internal,
         }
     }
@@ -122,7 +127,9 @@ impl Failure {
                 "This check does not qualify.",
                 "Repair what the check names and rerun it",
             ),
-            Failure::Findings(findings) | Failure::Admission(findings) => findings,
+            Failure::Findings(findings)
+            | Failure::Admission(findings)
+            | Failure::DevelopmentHost(findings) => findings,
             failure @ (Failure::ResidentSwift { .. } | Failure::Internal(_)) => record(
                 ids::CLI_INTERNAL,
                 failure.to_string(),
@@ -154,11 +161,13 @@ impl fmt::Display for Failure {
             Failure::ResidentSwift { provider, .. } => write!(f,
                 "The prebuilt iOS development host cannot load the provider `{provider}`. Build a standalone simulator app."),
             Failure::Compile(error) => write!(f, "app compilation refused: {error}"),
-            Failure::Findings(findings) | Failure::Admission(findings) => {
-                let separator = if matches!(self, Failure::Admission(_)) {
-                    "\n"
-                } else {
+            Failure::Findings(findings)
+            | Failure::Admission(findings)
+            | Failure::DevelopmentHost(findings) => {
+                let separator = if matches!(self, Failure::Findings(_)) {
                     "; "
+                } else {
+                    "\n"
                 };
                 for (index, diagnostic) in findings.iter().enumerate() {
                     if index != 0 {

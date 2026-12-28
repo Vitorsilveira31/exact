@@ -436,6 +436,62 @@ fn a_pan_moves_the_node_from_where_it_catches_it() {
 }
 
 #[test]
+fn a_released_pan_settles_where_the_style_puts_the_node() {
+    let start = Value::four(160.0, -20.0, 10.0, -5.0);
+    let other = Value::four(40.0, 12.0, 0.0, 25.0);
+    // The style can change while the finger holds the node.
+    for (still, edit) in [(false, None), (false, Some(other)), (true, Some(other))] {
+        for phase in [PointerPhase::Up, PointerPhase::Cancel] {
+            let mut engine = Engine::new();
+            let mut rt = GestureRuntime::new();
+            engine.set_still(still);
+            let place = |engine: &mut Engine, value| {
+                let change = Change {
+                    node: 8,
+                    property: Property::Translate,
+                    value,
+                    velocity: None,
+                };
+                engine.observe(change).unwrap();
+                engine.frame();
+            };
+            place(&mut engine, start);
+            rt.register_dsl(8, "pan(any)").unwrap();
+            let sample = |phase, x, time| PointerSample::new(1, phase, x, 10.0, time);
+            rt.step_down(sample(PointerPhase::Down, 10.0, 0.0), &[8], &mut engine)
+                .unwrap();
+            for (x, time) in [(30.0, 0.016), (90.0, 0.032)] {
+                rt.step(sample(PointerPhase::Move, x, time), &mut engine)
+                    .unwrap();
+            }
+            let held = engine.value(8, Property::Translate).unwrap();
+            assert_eq!(held.x, start.x + 60.0);
+            if let Some(value) = edit {
+                place(&mut engine, value);
+                assert_eq!(engine.value(8, Property::Translate), Some(held));
+            }
+            let events = rt.step(sample(phase, 90.0, 0.2), &mut engine).unwrap();
+            let target = events.iter().find_map(|e| match e {
+                GestureProgramEvent::Lifecycle {
+                    committed_target, ..
+                } => Some(*committed_target),
+                _ => None,
+            });
+            let authored = edit.unwrap_or(start);
+            let up = phase == PointerPhase::Up;
+            assert_eq!(target, Some(up.then_some(authored)));
+            assert_eq!(
+                engine.is_active(8, Property::Translate),
+                up && !still,
+                "a release springs"
+            );
+            engine.advance(5.0).unwrap();
+            assert_eq!(engine.value(8, Property::Translate), Some(authored));
+        }
+    }
+}
+
+#[test]
 fn seeded_compound_recognizer_commits_doubletap_longpress_and_sequence_pan() {
     let mut engine = Engine::new();
     let mut rt = GestureRuntime::new();
@@ -638,7 +694,11 @@ fn photo_paging_only_commits_a_one_finger_pan() {
                             assert_eq!(*program_id, ids[1]);
                         }
                     }
-                    releases.extend(commits(&events).into_iter().map(|c| c.kind));
+                    let kinds = commits(&events).into_iter().map(|c| c.kind);
+                    // The guard reports its own pinch, which the page does not hear.
+                    let guard =
+                        |kind: &GestureCommitKind| matches!(kind, GestureCommitKind::Pinch(_));
+                    releases.extend(kinds.filter(|kind| !guard(kind)));
                     engine.value(1, Property::Scale).unwrap().x
                 };
                 step(1, Down, 156., 0.);

@@ -33,6 +33,12 @@ fn seeded_entry_requires_a_single_local_path() {
 }
 
 #[test]
+fn seeded_the_protocol_names_context_menus_if_the_build_has_them() {
+    let named = protocol(api::Provider::Commands).contains(api::CONTEXT);
+    assert_eq!(named, cfg!(feature = "context-menus"));
+}
+
+#[test]
 fn seeded_entry_checks_the_router_before_opening_the_first_frame() {
     let source = r#"routes nav:
   home "/":
@@ -220,6 +226,35 @@ fn seeded_large_direct_package_opens_without_gtk() {
     assert_eq!(error.as_deref(), Some("wrong Linux host or launch mode"));
 }
 
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_only_the_package_that_opens_loads_its_fonts() {
+    use super::super::fonts::width;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("assets/fonts")).unwrap();
+    let font = include_bytes!("../../../../layout/corpus/data/flow-square.ttf");
+    std::fs::write(dir.path().join("assets/fonts/Square.ttf"), font).unwrap();
+    // A package this large is read beside the display's start.
+    let caption = "x".repeat(1 << 20);
+    let source = format!("font \"Square\" = \"assets/fonts/Square.ttf\"\ncomponent App:\n  view:\n    text \"{caption}\" font-family=\"Square, monospace\"\n");
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let app = api::describe(dir.path(), &plan, false).unwrap();
+    let bytes = api::encode(&app, &plan).unwrap();
+    let entry = LaunchUrl::default();
+    // The list of the `text`. The font file is not beside the test program.
+    let list = crate::shaped::stack(9).unwrap();
+    let unknown = width(&list);
+    assert_ne!(unknown, width("monospace"));
+    entry.check(&plan).unwrap();
+    Package::read::<false>(&bytes, api::Provider::Plain, false, &entry).unwrap();
+    assert_eq!(width(&list), unknown);
+    let opened = Package(bytes).open::<false>(api::Provider::Plain, false, &entry);
+    assert!(opened.is_ok());
+    assert_eq!(width(&list), width("monospace"));
+}
+
 #[test]
 fn seeded_large_package_reports_the_package_error_first() {
     let run = |result: Result<u32, String>| {
@@ -263,8 +298,8 @@ fn seeded_window_skips_theme_probes_only_for_literal_pictures() {
 fn seeded_window_measures_the_theme_unless_only_boxes_are_possible() {
     use super::super::{text, Options};
 
-    let row = text::theme_row(false);
-    assert!(row > 0.);
+    let [row, edges] = text::theme_row(false);
+    assert!(row > 0. && edges > 0.);
     for (child, expected) in [
         ("view(width=10, height=10)", 0.),
         (r#"text("Ready")"#, row),
@@ -279,6 +314,10 @@ fn seeded_window_measures_the_theme_unless_only_boxes_are_possible() {
         let dir = tempfile::tempdir().unwrap();
         let app = api::describe(dir.path(), &plan, false).unwrap();
         let options = Options::single(&app, &plan, LaunchUrl::default(), false);
-        assert_eq!(text::theme_row(options.skip_theme_row), expected, "{child}");
+        assert_eq!(
+            text::theme_row(options.skip_theme_row)[0],
+            expected,
+            "{child}"
+        );
     }
 }

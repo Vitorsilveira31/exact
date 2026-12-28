@@ -8,9 +8,13 @@
 
 /// Offline developer workspace preflight MCP session (`LLP 1238.001`).
 pub mod dev_preflight;
+#[cfg(unix)]
+mod http;
 mod invoke;
 #[cfg(unix)]
 mod local;
+#[cfg(unix)]
+pub use http::{LocalMcpHttp, LocalMcpHttpOptions};
 #[cfg(unix)]
 pub use local::LocalMcp;
 mod query;
@@ -137,6 +141,8 @@ pub struct VerifiedDiff {
 pub struct ApprovalRequest<'a> {
     pub delegate_id: &'a str,
     pub operation: &'a str,
+    /// The object that the call acts on, where [`McpSession::set_subject`] names its argument.
+    pub subject: Option<&'a str>,
     pub receipt: CommitReceipt,
     pub changed_rows: usize,
     pub changed_fields: usize,
@@ -209,6 +215,40 @@ pub trait OperationHost {
     fn query(&self, request: &QueryRequest<'_>) -> Result<QueryPage, String>;
 }
 
+/// What a client says about itself when it initializes. Show it when asking for consent and in a
+/// list of clients. Any program can claim any name.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClientInfo {
+    /// At most 128 characters of one line, or empty.
+    pub name: String,
+    /// At most 128 characters of one line, or empty.
+    pub version: String,
+}
+
+impl ClientInfo {
+    pub(crate) fn of(params: &Value) -> Self {
+        let text = |key| {
+            let value = params.get("clientInfo").and_then(|info| info.get(key));
+            one_line(value.and_then(Value::as_str).unwrap_or_default(), 128)
+        };
+        Self {
+            name: text("name"),
+            version: text("version"),
+        }
+    }
+}
+
+/// The start of a text from a client, without characters that break its line, turn its direction or
+/// do not show. The joiners stay, because Persian and emoji need them.
+fn one_line(text: &str, max: usize) -> String {
+    let hidden = |c: &char| {
+        c.is_control()
+            || matches!(c, '\u{AD}' | '\u{61C}' | '\u{200B}' | '\u{200E}' | '\u{200F}'
+                | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
+    };
+    text.chars().filter(|c| !hidden(c)).take(max).collect()
+}
+
 /// One registered closed operation exposed through `describe`, `probe`, `dry_run`, and `invoke`.
 #[derive(Debug)]
 pub struct RegisteredOperation {
@@ -239,6 +279,7 @@ pub enum RegisterError {
     DuplicateParamName(String),
     InvalidHandoffRoute(String),
     EmptyReadCollections,
+    UnknownName(String),
 }
 
 impl fmt::Display for RegisterError {
@@ -255,6 +296,7 @@ impl fmt::Display for RegisterError {
             Self::EmptyReadCollections => {
                 write!(f, "query must declare at least one read collection")
             }
+            Self::UnknownName(n) => write!(f, "no operation or query `{n}`"),
         }
     }
 }
@@ -298,6 +340,8 @@ pub struct AuditEntry {
     pub seq: u64,
     pub delegate_id: String,
     pub operation: String,
+    /// The object that the call acts on, where [`McpSession::set_subject`] names its argument.
+    pub subject: Option<String>,
     pub kind: String,
     pub outcome: String,
     pub committed: bool,
@@ -322,7 +366,12 @@ pub struct McpSession<H> {
     pub(crate) field_names: BTreeMap<(u16, u32), String>,
     pub(crate) redacted_fields: BTreeSet<(u16, u32)>,
     pub(crate) context: Option<ContextSnapshot>,
-    initialized: bool,
+    /// Set by `initialize`.
+    client: Option<ClientInfo>,
+    /// The argument that names the object of each operation (`false`) and query (`true`).
+    subjects: BTreeMap<(bool, String), String>,
+    /// The object of the call that is running.
+    pub(crate) subject: Option<String>,
     pub(crate) commit_epoch: u64,
     audit_seq: u64,
     audit_log: VecDeque<AuditEntry>,
@@ -349,7 +398,9 @@ impl<H: OperationHost> McpSession<H> {
             field_names: BTreeMap::new(),
             redacted_fields: BTreeSet::new(),
             context: None,
-            initialized: false,
+            client: None,
+            subjects: BTreeMap::new(),
+            subject: None,
             commit_epoch: 0,
             audit_seq: 0,
             audit_log: VecDeque::new(),
@@ -442,6 +493,48 @@ impl<H: OperationHost> McpSession<H> {
         Ok(())
     }
 
+    /// Name the argument that identifies the object that an operation or query acts on, such as `id`.
+    /// Its value goes to [`ApprovalRequest`] and [`AuditEntry`] as at most 256 characters of one line.
+    /// An operation and a query of the same name each take it when they have the argument.
+    pub fn set_subject(&mut self, name: &str, param: &str) -> Result<(), RegisterError> {
+        let operation = self.operations.get(name);
+        let query = self.queries.get(name);
+        if operation.is_none() && query.is_none() {
+            return Err(RegisterError::UnknownName(name.into()));
+        }
+        let takes = [
+            operation.is_some_and(|op| op.param_names.iter().any(|n| n == param)),
+            query.is_some_and(|query| query.params.iter().any(|(n, _)| n == param)),
+        ];
+        if takes == [false; 2] {
+            return Err(RegisterError::InvalidParamName(param.into()));
+        }
+        for (query, _) in [false, true]
+            .into_iter()
+            .zip(takes)
+            .filter(|(_, takes)| *takes)
+        {
+            self.subjects.insert((query, name.into()), param.into());
+        }
+        Ok(())
+    }
+
+    /// The object that `call` names under `key`, which is `operation` or `query`.
+    pub(crate) fn subject_of(&self, call: &Value, key: &str) -> Option<String> {
+        let name = call.get(key)?.as_str()?;
+        let param = self.subjects.get(&(key == "query", name.into()))?;
+        match call.get("args")?.get(param)? {
+            Value::String(text) => Some(one_line(text, 256)),
+            value @ (Value::Number(_) | Value::Bool(_)) => Some(one_line(&value.to_string(), 256)),
+            _ => None,
+        }
+    }
+
+    /// What the client said about itself, or `None` before it initialized.
+    pub fn client(&self) -> Option<&ClientInfo> {
+        self.client.as_ref()
+    }
+
     /// Update the active-screen `P10` context served via `exact://context` (LLP 1216.001 D3).
     pub fn set_context(&mut self, context: Option<ContextSnapshot>) -> Result<(), ContextError> {
         if let Some(ctx) = &context {
@@ -485,15 +578,19 @@ impl<H: OperationHost> McpSession<H> {
 
     /// Handle a single JSON-RPC 2.0 / MCP request line. Returns `None` for notifications.
     pub fn handle_line(&mut self, line: &str) -> Option<String> {
-        let (id, method, params) = match parse_rpc_frame(line) {
+        let (id, method, params) = match parse_rpc_frame(line, MAX_FRAME_BYTES) {
             RpcFrame::Request(id, method, params) => (id, method, params),
             RpcFrame::Reply(reply) => return Some(reply),
             RpcFrame::Ignore => return None,
         };
+        Some(self.handle_request(id, &method, &params))
+    }
 
-        let response = match method.as_str() {
+    pub(crate) fn handle_request(&mut self, id: Value, method: &str, params: &Value) -> String {
+        let response = match method {
             "initialize" => {
-                self.initialized = true;
+                // Consent was given to the name of the first message.
+                self.client.get_or_insert_with(|| ClientInfo::of(params));
                 Ok(json!({
                     "protocolVersion": MCP_PROTOCOL_VERSION,
                     "capabilities": {
@@ -507,7 +604,7 @@ impl<H: OperationHost> McpSession<H> {
                 }))
             }
             "ping" => Ok(json!({})),
-            _ if !self.initialized => Err((-32002, "session not initialized".to_string())),
+            _ if self.client.is_none() => Err((-32002, "session not initialized".to_string())),
             "tools/list" => Ok(json!({
                 "tools": mcp_progressive_tools()
             })),
@@ -530,15 +627,15 @@ impl<H: OperationHost> McpSession<H> {
                     }
                 ]
             })),
-            "resources/read" => self.handle_resource_read(&params),
-            "tools/call" => self.handle_tool_call(&params),
+            "resources/read" => self.handle_resource_read(params),
+            "tools/call" => self.handle_tool_call(params),
             _ => Err((-32601, format!("unknown method `{method}`"))),
         };
 
-        Some(match response {
+        match response {
             Ok(result) => jsonrpc_result(id, result),
             Err((code, message)) => jsonrpc_error(id, code, &message),
-        })
+        }
     }
 
     pub(crate) fn charge_call(&mut self, operation: &str, kind: &str) -> Result<(), Value> {
@@ -568,6 +665,7 @@ impl<H: OperationHost> McpSession<H> {
     }
 
     fn handle_resource_read(&mut self, params: &Value) -> Result<Value, (i32, String)> {
+        self.subject = None;
         let uri = params
             .as_object()
             .and_then(|o| o.get("uri"))
@@ -635,6 +733,7 @@ impl<H: OperationHost> McpSession<H> {
             seq: self.audit_seq,
             delegate_id: self.delegate_id.clone(),
             operation: operation.to_string(),
+            subject: self.subject.clone(),
             kind: kind.to_string(),
             outcome: outcome.to_string(),
             committed,
@@ -843,12 +942,12 @@ pub(crate) enum RpcFrame {
     Ignore,
 }
 
-pub(crate) fn parse_rpc_frame(line: &str) -> RpcFrame {
-    if line.len() > MAX_FRAME_BYTES {
+pub(crate) fn parse_rpc_frame(line: &str, max_bytes: usize) -> RpcFrame {
+    if line.len() > max_bytes {
         return RpcFrame::Reply(jsonrpc_error(
             Value::Null,
             -32600,
-            &format!("frame exceeds {MAX_FRAME_BYTES} byte limit"),
+            &format!("frame exceeds {max_bytes} byte limit"),
         ));
     }
     let value: Value = match serde_json::from_str(line) {

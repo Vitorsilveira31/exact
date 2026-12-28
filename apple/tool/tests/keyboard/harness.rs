@@ -134,7 +134,9 @@ final class SessionView: UIView {
   var rested: [Float] = []
   var animatedHeights: [CGFloat] = []
   #if VIEWPORT
+    var publications = 0
     func publishLayout() {
+      publications += 1
       if UIView.inheritedAnimationDuration > 0 { animatedHeights.append(frame.height) }
     }
   #endif
@@ -823,6 +825,7 @@ struct KeyboardResizeMain {
     }
 
     #if SCROLL
+      checkDrag(root, session, openRect)
       checkWhatFollows(root.bounds, openRect)
       checkCarets(root, openRect: openRect)
     #endif

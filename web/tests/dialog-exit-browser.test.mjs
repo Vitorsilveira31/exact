@@ -4,7 +4,9 @@ import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {webPublisher} from './support/browser.mjs';
+import {press, publishedPages} from './support/published-pages.mjs';
 
+const {published} = publishedPages();
 const root = resolve(import.meta.dir, '../..');
 const EXIT = '-exact-exit-animation="panel-out 400ms linear"';
 const keyframes = 'keyframes panel-out:\n  from opacity=1\n  to opacity=0\n';
@@ -429,3 +431,222 @@ for (const engine of engines) {
     } finally { await page.close(); }
   }, 30000);
 }
+
+// Two cards of one component. A row in each runs the card's own action.
+const cards = `keyframes out:
+  to opacity=0
+
+component App:
+  state both = true
+  action toggle:
+    both = !both
+  view:
+    column:
+      text "You can ask again" id="hint"
+      button "Toggle" press=toggle
+      Card(name="B")
+      if both:
+        Card(name="A")
+component Row:
+  props:
+    label: string
+    ask: action(string)
+  view:
+    button label press=ask(label)
+component Card:
+  props:
+    name: string
+  state pending: string? = none
+  state log = ""
+  derive target = match pending { case some(id) => id, case none => "-" }
+  action ask(id: string):
+    pending = some(id)
+  action stop:
+    close("remove")
+  action finish:
+    log = log + target
+    pending = none
+  view:
+    column:
+      Row(label=\`Ask \${name}\`, ask=ask)
+      text \`\${target} \${log}\` testId=\`read-\${name}\`
+      dialog id="remove" bind=pending close=finish aria-label=\`Remove \${name}\` testId=\`dialog-\${name}\` -exact-exit-animation="out 40ms linear both":
+        button \`Cancel \${name}\` commandfor="remove" command="close" aria-describedby="hint"
+        button \`Stop \${name}\` press=stop
+        Footer(name=name, stop=stop)
+component Footer:
+  props:
+    name: string
+    stop: action
+  view:
+    row:
+      button \`Back \${name}\` commandfor="remove" command="close"
+      button \`Done \${name}\` press=stop
+`;
+const mounted = {name: 'Cards', app: {id: 'dev.exact.cards', name: 'Cards'}, web_mounted_references: true};
+
+for (const engine of engines) {
+  published(`each copy of a component opens and closes its own dialog (${engine})`,
+    `copies-${engine}`, cards, '/', async page => {
+      const read = card => page.getByTestId(`read-${card}`).textContent();
+      const shows = (card, open, value) => page.waitForFunction(([card, open, value]) => {
+        const part = name => document.querySelector(`[data-testid="${name}-${card}"]`);
+        return part('dialog').matches(':modal') === open && part('read').textContent === value;
+      }, [card, open, value]);
+      const ways = {
+        back: card => press(page, `Back ${card}`),
+        done: card => press(page, `Done ${card}`),
+        cancel: async card => {
+          const button = page.getByRole('button', {name: `Cancel ${card}`});
+          expect(await button.getAttribute('aria-describedby')).toBe('hint');
+          await button.click();
+        },
+        escape: () => page.keyboard.press('Escape'),
+        stop: card => press(page, `Stop ${card}`),
+      };
+      const log = {A: '', B: ''};
+      for (const [card, other] of [['A', 'B'], ['B', 'A']]) for (const close of Object.values(ways)) {
+        await press(page, `Ask ${card}`);
+        await shows(card, true, `Ask ${card} ${log[card]}`);
+        await shows(other, false, `- ${log[other]}`);
+        await close(card);
+        log[card] += `Ask ${card}`;
+        await shows(card, false, `- ${log[card]}`);
+        expect(await read(other)).toBe(`- ${log[other]}`);
+      }
+      await press(page, 'Toggle');
+      await page.getByTestId('read-A').waitFor({state: 'detached'});
+      await press(page, 'Ask B');
+      await shows('B', true, `Ask B ${log.B}`);
+      await press(page, 'Cancel B');
+      await shows('B', false, `- ${log.B}Ask B`);
+    }, [], {'app.json': JSON.stringify(mounted)}, engine);
+}
+
+published('a bound dialog at the root opens even when a child uses its ID', 'root-dialog', `component App:
+  state pending: string? = none
+  action ask:
+    pending = some("root")
+  action stop:
+    close("remove")
+  task start mount:
+    after(1,ask)
+  view:
+    dialog id="remove" bind=pending aria-label="Root" testId="root":
+      button "Finish" press=stop
+      Child()
+component Child:
+  state pending: string? = none
+  action ask:
+    pending = some("child")
+  view:
+    column:
+      button "Ask" press=ask
+      dialog id="remove" bind=pending aria-label="Child" testId="child":
+        button "Cancel" commandfor="remove" command="close"
+`, '/', async page => {
+  await page.getByTestId('root').waitFor();
+  expect(await page.getByTestId('child').isVisible()).toBe(false);
+  await press(page, 'Ask');
+  await press(page, 'Cancel');
+  await press(page, 'Finish');
+  await page.getByTestId('root').waitFor({state: 'hidden'});
+}, [], {'app.json': JSON.stringify(mounted)});
+
+// Each dialog of these components has the ID of another one. The button that runs a close action is
+// not always in the component that wrote it.
+published('a close command means the dialog of the component that wrote it', 'written-close', `component App:
+  state pending: string? = none
+  action ask:
+    pending = some("outer")
+  action stop:
+    close("remove")
+  view:
+    column:
+      button "Ask outer" press=ask
+      dialog id="remove" bind=pending aria-label="Outer" testId="outer":
+        Child(stop=stop)
+      Late()
+component Child:
+  props:
+    stop: action
+  state pending: string? = none
+  action ask:
+    pending = some("inner")
+  action both:
+    stop()
+  action own:
+    close("remove")
+  view:
+    column:
+      button "Ask inner" press=ask
+      dialog id="remove" bind=pending aria-label="Inner" testId="inner":
+        button "Stop" press=stop
+        button "Both" press=both
+        button "Own" press=own
+component Late:
+  state pending: string? = none
+  state due = false
+  action ask:
+    pending = some("late")
+    due = true
+  action stop:
+    close("remove")
+  task end when due:
+    after(1, stop)
+  view:
+    column:
+      button "Ask late" press=ask
+      dialog id="remove" bind=pending aria-label="Late" testId="late":
+        text "Late"
+      text (due ? "asked" : "idle") testId="due"
+`, '/', async page => {
+  const opens = names => page.waitForFunction(names =>
+    [...document.querySelectorAll('dialog[open]')].map(n => n.dataset.testid).join() === names, names);
+  for (const [button, left] of [['Stop', 'inner'], ['Both', 'inner'], ['Own', 'outer']]) {
+    await press(page, 'Ask outer');
+    await press(page, 'Ask inner');
+    await opens('outer,inner');
+    await press(page, button);
+    await opens(left);
+    await page.keyboard.press('Escape');
+    await opens('');
+  }
+  await press(page, 'Ask late');
+  await page.waitForFunction(() => document.querySelector('[data-testid=due]').textContent === 'asked');
+  await opens('');
+}, [], {'app.json': JSON.stringify(mounted)});
+
+published('a button that changes the dialog it names opens each one', 'changed-invoker', `component App:
+  view:
+    column:
+      Card(name="A")
+      Card(name="B")
+      dialog id="other" aria-label="Other" testId="other":
+        text "Other"
+component Card:
+  props:
+    name: string
+  state pending: string? = none
+  state target = "remove"
+  action swap:
+    target = target == "remove" ? "other" : "remove"
+  action ask:
+    pending = some("x")
+  view:
+    column:
+      button \`Swap \${name}\` press=swap
+      button \`Ask \${name}\` press=ask
+      button \`Go \${name}\` commandfor=target command="show-modal"
+      dialog id="remove" bind=pending aria-label=\`Remove \${name}\` testId=\`dialog-\${name}\`:
+        text "Remove"
+`, '/', async page => {
+  for (const id of ['dialog-A', 'other', 'dialog-A']) {
+    await press(page, 'Go A');
+    await page.getByTestId(id).waitFor();
+    expect(await page.locator('dialog[open]').count()).toBe(1);
+    await page.keyboard.press('Escape');
+    await page.getByTestId(id).waitFor({state: 'hidden'});
+    await press(page, 'Swap A');
+  }
+}, [], {'app.json': JSON.stringify(mounted)});

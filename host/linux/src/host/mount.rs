@@ -62,6 +62,10 @@ impl<
     ) -> Result<Self, String> {
         let inputs = inputs(size, platform);
         let mut engine = CoreEngine::with_admission(|| Self::admit(plan, links), session, inputs)?;
+        #[cfg(all(target_os = "linux", feature = "desktop"))]
+        if engine.plan().locale.is_some() {
+            crate::desktop::language::tell(&mut engine);
+        }
         configure(&mut engine);
         Self::opened(engine, url, (calls, http), size)
     }
@@ -113,6 +117,8 @@ impl<
             http,
             #[cfg(feature = "loopback")]
             loopback: None,
+            #[cfg(feature = "event-streams")]
+            streams: None,
             #[cfg(feature = "copy-output")]
             copy: None,
             #[cfg(feature = "web-links")]
@@ -150,6 +156,8 @@ impl<
             across: HashMap::new(),
             #[cfg(feature = "pointing")]
             pointing: Default::default(),
+            #[cfg(feature = "pointer-events")]
+            mouse: Default::default(),
             #[cfg(feature = "follow-end")]
             follow: Default::default(),
             typed: HashMap::new(),
@@ -161,13 +169,17 @@ impl<
             native_aim: None,
             #[cfg(feature = "range-text")]
             replacement: None,
+            #[cfg(any(feature = "pages", feature = "reader"))]
+            asks: Vec::new(),
             #[cfg(feature = "pages")]
-            posts: Vec::new(),
+            entry: Default::default(),
             editor: None,
             blur: None,
             closed: false,
             #[cfg(feature = "kept-window")]
             asked_window: None,
+            #[cfg(feature = "full-screen")]
+            asked_screen: None,
             stale: true,
             deliveries: 0,
             search: |direction, from, stops| nearest(direction, from, stops.iter().copied()),

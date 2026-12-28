@@ -684,6 +684,36 @@ for told in [false, true] {{
     c.close()
 }}
 
+// A picture is identified once, even when a later chunk crosses the ceiling.
+probe_reset()
+do {{
+    let c = URLCarrier(session: session, queue: .main, changed: {{}})
+    var calls = 0
+    c.picture = {{ _ in calls += 1; return {{ $0 }} }}
+    c.didStart = {{ _ in
+        let wire = Mirror(reflecting: c).descendant("wire") as! DispatchQueue
+        wire.sync {{
+            let tasks = Mirror(reflecting: c).descendant("tasks") as! [UInt64: URLSessionDataTask]
+            let task = tasks[61]!
+            for count in [16 * 1024 * 1024, 1] {{
+                c.urlSession(.shared, dataTask: task, didReceive: Data(repeating: 7, count: count))
+            }}
+            let bodies = Mirror(reflecting: c).descendant("bodies") as! [Int: Data]
+            let retained = bodies[task.taskIdentifier]?.count ?? 0
+            check(calls == 1 && retained == 0, "picture checks=\(calls) retained=\(retained)")
+        }}
+    }}
+    probe_enqueue_request(61, "http://127.0.0.1:{port}/slow")
+    c.pump()
+    let until = Date().addingTimeInterval(3)
+    while probe_deliver_count() == 0 && Date() < until {{
+        CFRunLoopRunInMode(.defaultMode, 0.01, true)
+    }}
+    check(probe_last_failure_kind() == 1 && calls == 1, "oversize picture was not refused once")
+    c.didStart = nil
+    c.close()
+}}
+
 print("CARRIER PROBE OK")
 "#
     );

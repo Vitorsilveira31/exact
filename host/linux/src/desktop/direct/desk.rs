@@ -46,10 +46,12 @@ fn accent(name: &str) -> Option<u32> {
 
 fn system(interface: &gio::Settings) -> System {
     let schema = interface.settings_schema();
-    let named = schema.filter(|s| s.has_key("accent-color"));
+    let has = |key| schema.as_ref().is_some_and(|s| s.has_key(key));
+    let named = has("accent-color").then(|| interface.string("accent-color"));
     System {
         dark: interface.string("color-scheme") == "prefer-dark",
-        accent: named.and_then(|_| accent(&interface.string("accent-color"))),
+        accent: named.and_then(|name| accent(&name)),
+        reduced: has("enable-animations") && !interface.boolean("enable-animations"),
     }
 }
 
@@ -77,7 +79,7 @@ pub(super) fn watch(input: Sender<Action>) -> mpsc::Receiver<(Desk, System)> {
             let main = glib::MainLoop::new(Some(&context), false);
             let end = main.clone();
             interface.connect_changed(None, move |interface, key| {
-                if matches!(key, "color-scheme" | "accent-color")
+                if matches!(key, "color-scheme" | "accent-color" | "enable-animations")
                     && input.send(Action::Appearance(system(interface))).is_err()
                 {
                     end.quit();

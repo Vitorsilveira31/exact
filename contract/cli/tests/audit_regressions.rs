@@ -670,3 +670,94 @@ fn file_input_filters_do_not_register_documents() {
         );
     }
 }
+
+#[test]
+fn a_file_input_takes_a_computed_accept_and_a_folder() {
+    let app = |attributes: &str| {
+        format!(
+            "component App:\n  state kinds = \"image/*\"\n  view:\n    input {attributes} aria-label=\"Import\"\n"
+        )
+    };
+    for accept in ["kinds", "(kinds == \"\" ? \".zip\" : kinds)"] {
+        let plan = contract::compile(&app(&format!("type=\"file\" accept={accept}"))).unwrap();
+        assert!(exact_core_plan::computed_accept(&plan));
+    }
+    let plan = contract::compile(&app("type=\"file\" accept=\".zip\"")).unwrap();
+    assert!(!exact_core_plan::computed_accept(&plan));
+    assert!(!exact_core_plan::folder_input(&plan));
+    for accept in ["nonsense", "image/png?x", "a=b/c", "text/*", ".a/b"] {
+        let literal = contract::compile(&app(&format!("type=\"file\" accept=\"{accept}\"")));
+        assert!(literal.is_err(), "{accept}");
+    }
+    let plan = contract::compile(&app("type=\"file\" webkitdirectory=true")).unwrap();
+    assert!(exact_core_plan::folder_input(&plan));
+    assert!(contract::compile(&app("type=\"text\" webkitdirectory=true")).is_err());
+    let plan = contract::compile(&app("type=\"file\" webkitdirectory=false")).unwrap();
+    assert!(!exact_core_plan::folder_input(&plan));
+}
+
+#[test]
+fn a_composed_accept_is_a_literal_for_the_source_and_for_a_saved_plan() {
+    let source = |accept: &str| {
+        format!(
+            r#"fn extension(name: string) -> string = "." + name
+component App:
+  state chosen = ".zip"
+  derive fixed = ".zip"
+  action change:
+    chosen = ".csv"
+  view:
+    column:
+      Files(kinds=".zip", zip=true)
+      button "Change" press=change
+      text `${{chosen}}${{fixed}}`
+component Files(kinds: string, zip: bool):
+  view:
+    input type="file" accept={accept} aria-label="Import"
+"#
+        )
+    };
+    let dir = TempDir::new("composed-accept");
+    // Whether iOS refuses the source, and whether it refuses the plan without its source.
+    let refused = |source: &str| {
+        let input = dir.write("app.contract", source);
+        let (plan, map) = contract::compile_path_mapped(&input).unwrap();
+        [Some(&map), None].map(|map| {
+            let errors = contract::check_plan_target(&plan, "ios", map, &input).err();
+            let errors = errors.unwrap_or_default();
+            assert!(
+                errors
+                    .iter()
+                    .all(|e| e.message.contains("computed `accept`")),
+                "{errors:?}"
+            );
+            !errors.is_empty()
+        })
+    };
+    for accept in [
+        "\".zip\"",
+        "(\".\" + \"zip\")",
+        "`.${\"zip\"}`",
+        "extension(\"zip\")",
+        "(1 < 2 ? \".zip\" : \".csv\")",
+        "kinds",
+        "(zip ? kinds : \".csv\")",
+    ] {
+        assert_eq!(refused(&source(accept)), [false; 2], "{accept}");
+    }
+    for accept in [
+        "chosen",
+        "extension(chosen)",
+        "(chosen == \"\" ? \".zip\" : \".csv\")",
+    ] {
+        let source =
+            source("kinds").replace("Files(kinds=\".zip\"", &format!("Files(kinds={accept}"));
+        assert_eq!(refused(&source), [true; 2], "{accept}");
+    }
+    let derived = source("kinds").replace("Files(kinds=\".zip\"", "Files(kinds=fixed");
+    let [source_refused, plan_refused] = refused(&derived);
+    assert_eq!(source_refused, plan_refused);
+    // The compiler checks what it composes as it checks a literal.
+    let error = contract::compile(&source("(\"zip\" + \"/\")")).unwrap_err();
+    assert_eq!(error.id, "lower-picker-accept");
+}

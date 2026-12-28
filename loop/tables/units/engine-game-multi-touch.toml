@@ -1,0 +1,17 @@
+check = """
+export RUSTFLAGS='--cfg=exact_game_two_contacts --cfg=exact_game_multi_touch' &&
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-dice -p exact-game-core -p exact-game-replay -p exact-game-mount -p exact-game-session &&
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-android --lib contacts:: &&
+cargo test --locked --manifest-path game/Cargo.toml -p exact-game-android --test hosted_fingers &&
+bun test game/web/tests/multi-touch.test.mjs game/web/tests/device-page.test.mjs
+"""
+gate = false
+# An estimate, apportioned in recorded.jsonl until an hourly run measures the unit.
+hourly_seconds = 150.0
+
+paths = ["game/fixtures/dice", "game/core", "game/replay", "game/mount", "game/session", "game/android", "game/web", "game/GUIDE.md", "game/native/src/window/pointer.rs", "game/fixtures/greybox/web/index.html", "gpu/ring", "gpu/web/shared/replies.mjs"]
+
+reason = "A world with multi-touch keeps every finger in its own slot through the core, a save, a replay, the mount's reserved releases, the Android host and a page. No other unit builds these crates with the multi-touch configuration. The device page test keeps pointer capture code out of the scripts of a page that does not ask for it."
+
+builds = "Cargo builds the game crates with the multi-touch configuration, which their other units leave out."
+exclusive = ["build-directory"]

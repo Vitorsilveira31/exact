@@ -101,7 +101,7 @@ final class GestureShadow: CALayer {
 
     func releaseOuter(_ holder: AnyObject) {}
     func releaseTouches(ownedBy: GestureProbe, cancelAt: Double) {}
-    func unregister(_ bridge: GestureProbe) {}
+    func unregister(_ bridge: GestureProbe, replacing: Bool) {}
 }
 
 @MainActor final class GestureProbe {

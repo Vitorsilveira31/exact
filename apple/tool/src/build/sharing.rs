@@ -4,9 +4,23 @@ use exact_core_plan::open_url_required as uses_open_url;
 use exact_plan::Plan;
 use std::path::PathBuf;
 
-pub(super) fn uses_share(plan: &Plan) -> bool {
-    exact_core_plan::any_command(plan, |name, _| name == "share")
+/// Both Apple hosts link the excerpt decoder for commands and mutation-bound shares.
+pub fn share_html_required(plan: &Plan) -> bool {
+    exact_core_plan::share_html_required(plan)
+        || exact_core_plan::share_results_required(plan)
+            && exact_plan_analysis::arguments::sends_share_html(plan)
 }
+
+pub(super) fn uses_share(plan: &Plan) -> bool {
+    exact_core_plan::share_required(plan)
+}
+
+pub(super) fn uses_show_picker(plan: &Plan) -> bool {
+    exact_core_plan::any_command(plan, |name, _| name == "showPicker")
+}
+
+pub(super) const SCROLL_DRAG_END_REFUSAL: &str =
+    "scrolldragend requires a standalone UIKit app. Use scrollend when movement stops.";
 
 type Refusal = (&'static str, &'static str);
 
@@ -42,12 +56,29 @@ pub(super) fn select(
         "UIKit cannot set the selection direction. Call setSelectionRange(id, start, end).",
     ));
     let share = captured || uses_share(plan);
+    let reveal_results = !plan.reveal_actions().is_empty();
+    let selection_results = range && (captured || !plan.selection_actions().is_empty());
     let open_url = captured || uses_open_url(plan);
+    let flash =
+        captured || exact_core_plan::any_command(plan, |name, _| name == "flashScrollIndicators");
+    let show_picker = captured || uses_show_picker(plan);
     let field = reloadable || crate::selection::native(plan, "Field");
+    reject_if!(selection_results && !field => (
+        "command.setSelectionRange.then",
+        "setSelectionRange with then= needs an `input` or a `textarea` in the app",
+    ));
     let field_drain = field && (reloadable || exact_core_link::plan_uses_field_commands(plan));
-    reject_if!(limited && crate::selection::scroll_drag_start(plan) => (
+    reject_if!(limited && crate::selection::scroll_drag_end(plan) => (
+        "handlers.event.scrolldragend",
+        SCROLL_DRAG_END_REFUSAL,
+    ));
+    reject_if!(limited && exact_core_plan::geometry_scroll_phase(plan) => (
+        "resource.exactGeometry.scroll.phase",
+        "Use a standalone iOS app for `scroll.phase` or omit the field.",
+    ));
+    reject_if!(limited && exact_core_plan::scroll_drags(plan) => (
         "handlers.event.scrolldragstart",
-        "scrolldragstart requires the captured UIKit session",
+        "scrolldragstart requires a standalone UIKit app. Use scroll to follow movement.",
     ));
     macro_rules! captured_only {
         ($name:literal) => {
@@ -72,22 +103,55 @@ pub(super) fn select(
     reject_if!(limited && share && (canvas || plan.account_call().is_none()) =>
         captured_only!("share"));
     reject_if!(limited && open_url => captured_only!("openURL"));
+    reject_if!(limited && flash => captured_only!("flashScrollIndicators"));
+    reject_if!(limited && show_picker => captured_only!("showPicker"));
+    reject_if!(limited && reveal_results => (
+        "command.scrollIntoView.then",
+        "scrollIntoView with then= requires the captured UIKit session",
+    ));
+    let text_ranges = field && (captured || plan.uses_text_ranges());
+    reject_if!(limited && text_ranges => (
+        "send.commitTextRange",
+        "A TextRange requires the captured UIKit session",
+    ));
     let mut editor_sources = Vec::new();
-    if replace_text || format {
+    if replace_text || format || text_ranges {
         editor_sources.push("apple/selection/TextReplacement.swift");
-        editor_sources.push("apple/swift/ReplaceText.swift");
     }
+    editor_sources.extend((replace_text || format).then_some("apple/swift/ReplaceText.swift"));
     editor_sources.extend(select_text.then_some("apple/swift/SelectEditorText.swift"));
     editor_sources.extend(range.then_some("apple/swift/FieldRangeUIKit.swift"));
+    if selection_results {
+        editor_sources.push("apple/selection/SelectionResult.swift");
+        editor_sources.push("apple/selection/AnswerSelection.swift");
+    }
+    if text_ranges {
+        editor_sources.push("apple/selection/EditorText.swift");
+        editor_sources.push("apple/selection/RangeCommits.swift");
+    }
     Ok(Commands {
         field,
         field_drain,
         modal_blur: !limited && field_drain && (reloadable || modal_blur(plan)),
         editor_sources,
         share,
-        share_html: captured || exact_core_plan::share_html_required(plan),
+        copy_image: captured || exact_core_plan::copy_image_required(plan),
+        share_results: captured || exact_core_plan::share_results_required(plan),
+        share_html: captured || share_html_required(plan),
+        share_preview: captured || exact_core_plan::share_preview_required(plan),
+        reveal_results: captured || reveal_results,
+        selection_results,
+        text_ranges,
         open_url,
-        seek: exact_core_plan::any_command(plan, |name, _| name == "fastSeek"),
+        flash,
+        show_picker,
+        player: exact_core_plan::any_command(plan, |name, _| {
+            name == "fastSeek" || name.ends_with("PictureInPicture")
+        }),
+        documents: exact_core_link::reader::selected(plan)
+            && exact_core_plan::document_commands_required(plan),
+        key_surface: exact_core_link::plan_uses_field_commands(plan)
+            && (crate::selection::key_box(plan) || crate::selection::key_canvas(plan)),
         ..Default::default()
     })
 }
@@ -156,11 +220,23 @@ pub(super) struct Commands {
     pub field: bool,
     pub editor_sources: Vec<&'static str>,
     pub share: bool,
+    pub copy_image: bool,
+    pub share_results: bool,
     pub share_html: bool,
+    pub share_preview: bool,
     pub reveal: bool,
+    pub reveal_results: bool,
+    pub selection_results: bool,
+    pub text_ranges: bool,
     pub scheme: bool,
     pub open_url: bool,
-    pub seek: bool,
+    pub flash: bool,
+    pub show_picker: bool,
+    pub player: bool,
+    /// An action has a command for a document in an `iframe`.
+    pub documents: bool,
+    /// A focus command can name a canvas or box that hears keys.
+    pub key_surface: bool,
 }
 
 impl Commands {
@@ -191,7 +267,11 @@ pub(super) fn emit(
             || commands.reveal
             || commands.scheme
             || commands.open_url
-            || commands.seek)
+            || commands.flash
+            || commands.show_picker
+            || commands.player
+            || commands.documents
+            || commands.key_surface)
     {
         emit_drain(inputs, commands.companion, sources, header, swift);
     }
@@ -210,14 +290,28 @@ pub(super) fn emit(
         );
     }
     sources.swift(commands.open_url, "swift/OpenURL");
+    sources.swift(commands.flash, "scroll/IndicatorFlash");
+    sources.swift(commands.show_picker, "controls/ShowPicker");
+    sources.swift(
+        commands.share || commands.copy_image,
+        "clipboard/MountedPicture",
+    );
     if commands.share {
         sources.push(crate::root().join("apple/swift/ShareRequest.swift"));
         sources.push(crate::root().join("apple/swift/Share.swift"));
+        sources.swift(commands.share_results, "share-outcome/ShareAnswer");
+        sources.swift(commands.share_results, "share-outcome/ActivityResult");
         sources.swift(commands.share_html, "excerpt/Excerpt");
         sources.swift(commands.share_html, "excerpt/Sheet");
         sources.swift(!commands.share_html, "excerpt/Plain");
+        sources.swift(commands.share_preview, "share-preview/Preview");
+        sources.swift(!commands.share_preview, "share-preview/None");
     }
     sources.swift(commands.reveal, "swift/Reveal");
+    sources.swift(commands.reveal, "reveal/RevealOffset");
+    let results = commands.reveal && commands.reveal_results;
+    sources.swift(results, "scene/RevealResults");
+    sources.swift(results, "swift/RevealFollowing");
 }
 
 #[cfg(test)]

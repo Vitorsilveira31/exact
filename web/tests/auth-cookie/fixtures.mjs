@@ -4,6 +4,8 @@ import {dirname, join} from 'node:path';
 import clipboard from '../../../modules/registry/declarations/clipboard.json' with {type: 'json'};
 import device from '../../../modules/registry/declarations/device.json' with {type: 'json'};
 
+export const clipboardPackage = clipboard.name;
+
 // These pages share the fixture's account runtime. READING only reads the session.
 // LEAVING can sign out without a reader. The harness also serves the fixture under another issuer.
 export const READING = `type Account = { state: string, subject: string, error: string }
@@ -95,9 +97,21 @@ export function create(tag, el) { el.textContent = seen }`,
         return {ready: Promise.resolve(true), send(topic, text) { options.onRecord({text}, ++n) }, close() {}}
       }`,
     }, 'world'],
-    ['clipboard', 'app Reader uses [clipboard]\n' +
-      READING.replace('  view:', '  action copy:\n    copyText(account.subject)\n  view:') +
-      '      button "Copy" press=copy\n', {grants: ['clipboard.write']}, {}, clipboard.name, 'clipboard.write'],
+    ...[['writeUrl', 'url: label'], ['writePng', 'png: new Uint8Array([1])']].map(([op, args]) => [
+      op, send('copy(account.subject)'), {packages: [clipboard.name], grants: ['clipboard.write']},
+      `import {${op}} from "${clipboard.name}"
+export async function copy(label: string) {
+  await ${op}({${args}})
+  return label
+}`, op, clipboard.name,
+    ]),
+    ['clipboard-read', `use readText, ClipboardText, writeText from "${clipboard.name}"\n` +
+      READING.replace('  view:', `  mutation pasted as shape ClipboardText
+  action paste:
+    writeText(text=account.subject)
+    send pasted = readText()
+  view:`) + '      button "Paste" press=paste\n',
+      {packages: [clipboard.name], grants: ['clipboard.read', 'clipboard.write']}, {}, 'readText', clipboard.name],
     ['view', read + '      demo-map city=account.subject width=240 height=120\n',
       {modules: ['demo-map', 'app-sources']}, view, 'demo-map'],
     ['static-view', READING + '      demo-map city="sf" width=240 height=120\n',

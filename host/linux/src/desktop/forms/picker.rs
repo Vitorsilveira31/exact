@@ -8,12 +8,16 @@ struct Display {
     field: Option<Arc<Picker>>,
     dialog: glib::WeakRef<Window>,
     chooser: Option<Rc<files::Chooser>>,
+    color: Option<color::Swatch>,
 }
 
 impl Display {
     fn close(&self) {
         if let Some(chooser) = &self.chooser {
             chooser.cancel();
+        }
+        if let Some(color) = &self.color {
+            color.cancel();
         }
         if let Some(window) = self.dialog.upgrade() {
             window.destroy();
@@ -22,6 +26,7 @@ impl Display {
     }
 }
 
+#[derive(Clone)]
 pub(in crate::desktop) struct Field {
     pub button: Button,
     display: Rc<RefCell<Display>>,
@@ -30,6 +35,7 @@ pub(in crate::desktop) struct Field {
 impl Field {
     pub(in crate::desktop) fn new(target: Target, tx: Sender<Action>) -> Self {
         let button = Button::new();
+        button.add_css_class(contacts::FIELD);
         let display = Rc::new(RefCell::new(Display::default()));
         let owner = display.clone();
         button.connect_unmap(move |_| owner.borrow().close());
@@ -56,11 +62,23 @@ impl Field {
                 chooser.open(&parent, field, target, tx.clone());
                 return;
             }
+            if let Some(color) = &owner.borrow().color {
+                color.open(&parent, field, target, tx.clone());
+                return;
+            }
             let dialog = draft(&parent, field, target, tx.clone());
             owner.borrow().dialog.set(Some(&dialog));
             dialog.present();
         });
         Self { button, display }
+    }
+
+    /// Open the picker as a press on the button does. A press on a busy file button cancels.
+    pub(in crate::desktop) fn open(&self) {
+        let chooser = self.display.borrow().chooser.clone();
+        if !chooser.is_some_and(|chooser| chooser.busy()) {
+            self.button.emit_clicked();
+        }
     }
 
     pub(in crate::desktop) fn update(&self, control: &Control, field: &Arc<Picker>) {
@@ -73,13 +91,17 @@ impl Field {
         {
             current.close();
             current.field = control.enabled.then(|| field.clone());
-            current.chooser = field
-                .file
-                .as_ref()
-                .map(|_| Rc::new(files::Chooser::new(&self.button)));
+            current.chooser =
+                (field.kind == Kind::File).then(|| Rc::new(files::Chooser::new(&self.button)));
         }
-        if let Some(chooser) = &current.chooser {
-            chooser.update(&control.name);
+        if let (Some(chooser), Some(options)) = (&current.chooser, &control.files) {
+            chooser.update(&control.name, options);
+            return;
+        }
+        if field.kind == Kind::Color {
+            let swatch = || color::Swatch::new(&self.button);
+            let color = current.color.get_or_insert_with(swatch);
+            color.update(&self.button, &control.name, &field.value);
             return;
         }
         drop(current);
@@ -148,7 +170,12 @@ fn draft(parent: &Window, field: Arc<Picker>, target: Target, tx: Sender<Action>
         .placeholder_text(format)
         .activates_default(true)
         .build();
-    let help = limits(&field);
+    let mut help = limits(&field);
+    if let Some(step) = field.step {
+        let unit = if date { "days" } else { "minutes" };
+        let comma = if help.is_empty() { "" } else { ", " };
+        help += &format!("{comma}every {step} {unit}");
+    }
     let label = if help.is_empty() {
         format.to_owned()
     } else {

@@ -69,6 +69,9 @@ func exact_session_press(
 }
 @MainActor func observeLaunchCommit(_: SessionView, _: UInt64) {}
 @MainActor func settleBarSelection(_: SessionView, _: Bool) {}
+@MainActor func settleLeavingField(_ host: SessionView, through: UInt64, next: Bool) {
+  if !next { host.holdingField = false }
+}
 
 final class SessionView: UIView {
   var session: UnsafeMutableRawPointer? = UnsafeMutableRawPointer(bitPattern: 1)
@@ -82,6 +85,7 @@ final class SessionView: UIView {
   var viewport = CGSize(width: 390, height: 844)
   var placedViewport = CGSize(width: 390, height: 844)
   var shouldThrowOnApply = false
+  var holdingField = false
   var nextError = ""
   var onLayout: (() -> Void)?
 
@@ -184,9 +188,11 @@ struct AckReentryProbeMain {
     // A refused apply must restore placedViewport to the mounted scene's size.
     host.viewport = CGSize(width: 466, height: 678)
     host.shouldThrowOnApply = true
+    host.holdingField = true
     nextRevisions = [3]
     host.take()
     check(refusedRevisions == [3], "throwing apply did not refuse revision 3")
+    check(!host.holdingField, "a refused revision kept its field until an acknowledgement")
     check(
       host.placedViewport == CGSize(width: 669, height: 951),
       "refused revision overwrote placedViewport")

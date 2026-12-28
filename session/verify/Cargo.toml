@@ -11,9 +11,9 @@ contract = { path = "../../contract/cli" }
 contract-analyze = { path = "../../contract/analyze" }
 contract-certify = { path = "../../contract/certify" }
 contract-certify-validator = { path = "../../contract/certify-validator" }
+contract-lower = { path = "../../contract/lower" }
 contract-syntax = { path = "../../contract/syntax" }
 contract-validate = { path = "../../contract/validate" }
-exact-module-door = { path = "../../modules/door" }
 exact-module-doubles = { path = "../../modules/doubles" }
 exact-style-api = { path = "../../engine/style/api" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["development", "state-schema"] }
@@ -40,7 +40,9 @@ exact-apple-session = { path = "../../apple" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-data-actor-api = { path = "../../data/actor-api" }
 exact-data-seam = { path = "../../data/seam" }
+exact-module-door = { path = "../../modules/door" }
 exact-module-schema = { path = "../../modules/schema" }
+exact-pkg-clipboard = { path = "../../modules/packages/clipboard" }
 exact-static-web = { path = "../../web" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 tempfile = "3"

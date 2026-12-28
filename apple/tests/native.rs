@@ -257,7 +257,7 @@ fn markdown_label_publishes_the_lines_and_faces_measured_for_uikit() {
         exact_snapshot_apply, exact_snapshot_side_text, exact_snapshot_text, Held,
     };
     use exact_scene::{Revision, Table};
-    const TEXT: &str = "bold and code\n\n• item one\n• item two";
+    const TEXT: &str = "BOLD & CODE\n\n• ITEM ONE\n• ITEM TWO";
     struct Label;
     impl exact_engine_api::StyledPlatform for Label {
         fn measure(&self, request: &exact_scene::text::Measurement<'_>) -> Metrics {
@@ -275,8 +275,8 @@ fn markdown_label_publishes_the_lines_and_faces_measured_for_uikit() {
                     .unwrap_or_else(|| panic!("missing separate run for {word}"))
                     .style
             };
-            assert_eq!(face("bold").font_weight, 700);
-            assert_eq!(face("code").font_family, 6);
+            assert_eq!(face("BOLD").font_weight, 700);
+            assert_eq!(face("CODE").font_family, 6);
             Metrics::new(150., 80., 16.)
         }
     }
@@ -284,7 +284,7 @@ fn markdown_label_publishes_the_lines_and_faces_measured_for_uikit() {
         r#"component App:
   view:
     column padding=40 padding-top=120:
-      text "**bold** and `code`\n- item one\n- item two" markup="markdown"
+      text "**bold** &amp; `code`\n- item one\n- item two" markup="markdown" text-transform="uppercase"
 "#,
     )
     .unwrap();

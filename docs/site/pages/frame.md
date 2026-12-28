@@ -104,7 +104,7 @@ offers **Open Settings** and keeps the sample.
 `modules/camera/module.contract` declares everything the app and the native code
 share:
 
-```contract
+```contract modules/camera/module.contract
 module:
   requires media.camera
   present enable() -> string

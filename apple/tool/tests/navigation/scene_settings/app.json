@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.exact.scene-settings", "name": "Notes" },
+  "host": { "ios": { "deviceFamily": ["ipad"] } }
+}

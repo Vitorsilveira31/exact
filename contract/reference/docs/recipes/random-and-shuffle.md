@@ -6,11 +6,9 @@ Shuffle a quiz's questions and answers from a seed, so the same seed always deal
 
 **Targets** Web, iOS, Android, macOS
 
-`app.ts` refuses `Math.random()`. Pass `exactTime()`'s `seed` after `with` instead. On the web
-the seed is a new whole number below 2^32 at each launch. On iOS, Android and macOS it is
-always 0, so every launch deals the same order. To vary the order there, pass a seed from
-your server. For rolls in the view, see
-[random rolls in an expression](random-rolls.md).
+`app.ts` refuses `Math.random()`. Pass `exactTime()`'s `seed` after `with` instead. The seed
+is a new whole number below 2^32 at each launch, and the step `seed 7` sets it in a test. For
+rolls in the view, see [random rolls in an expression](random-rolls.md).
 
 Deal each thing from its own stream: the questions' order from the game, and each question's
 answers from the game and the round. One stream for both deals every question the same
@@ -105,4 +103,4 @@ test "each question's answers in an order of their own":
   `crypto.getRandomValues(new Uint32Array(n))`. The web refuses it: use `crypto.randomUUID()`
   there. Both need `export const grants = 'crypto.random'` in `app.ts`. Test what holds for
   any order.
-- One pick per launch, on the web: `xs.at(time.seed % xs.length)`.
+- One pick per launch: `xs.at(time.seed % xs.length)`.

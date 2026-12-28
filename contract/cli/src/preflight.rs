@@ -68,11 +68,17 @@ pub struct PreflightDiagnostic {
     pub name: Option<String>,
     // Keep the manifest pointer for preflight and the authored call for the compiler.
     call: Option<Box<(PathBuf, Span)>>,
+    /// Where `file` holds a refusal that the source loader located.
+    span: Option<Span>,
 }
 
 impl PreflightDiagnostic {
     /// A refusal in authored source has a span in place of a manifest pointer.
     pub fn source_span(&self) -> Option<Span> {
+        self.call_span().or(self.span)
+    }
+
+    pub(crate) fn call_span(&self) -> Option<Span> {
         let (_, span) = self.call.as_deref()?;
         self.pointer.is_empty().then_some(*span)
     }
@@ -108,7 +114,7 @@ impl PreflightDiagnostic {
                 format!("{}: {}", self.pointer, self.remedy)
             },
             file: Some(self.file.into_boxed_path()),
-            span: Default::default(),
+            span: self.span.unwrap_or_default(),
             related: Box::new([]),
         }
     }
@@ -120,8 +126,10 @@ pub fn preflight(app: &Path, target: Option<&str>) -> Result<(), Vec<PreflightDi
 }
 
 pub(crate) fn source_diagnostic(error: CompileError, path: &Path) -> PreflightDiagnostic {
+    let span = (error.file.is_some() && error.span.line > 0).then_some(error.span);
     let file = error.file.map_or_else(|| path.into(), PathBuf::from);
     PreflightDiagnostic {
+        span,
         code: error.id,
         file: file.canonicalize().unwrap_or(file),
         pointer: String::new(),
@@ -220,6 +228,14 @@ impl LegacySetting {
 }
 
 impl PackageRequirements {
+    /// The watch shares the app's grants. Only the watch build checks the
+    /// Swift provider. A watch call needs no provider on any phone or desktop host.
+    pub(crate) fn for_watch(&mut self) {
+        if let Self::Module(module) = self {
+            module.target_refusals.clear();
+        }
+    }
+
     pub(crate) fn interface(declaration: &Value) -> Result<Self, String> {
         let mut requirements = InterfaceRequirements::deserialize(declaration)
             .map_err(|error| format!("repair the interface requirements: {error}"))?;
@@ -289,6 +305,16 @@ impl PackageRequirements {
         module.iter().map(|row| &row.operation).chain(interface)
     }
 
+    /// Whether the package's declaration refuses the slice on the target.
+    pub(crate) fn refuses(&self, slice: &str, target: &str) -> bool {
+        let Self::Module(module) = self else {
+            return false;
+        };
+        let slice = module.slices.get(slice);
+        module.target_refusals.contains_key(target)
+            || slice.is_some_and(|slice| slice.target_refusals.contains_key(target))
+    }
+
     fn config(&self) -> &LegacyConfig {
         match self {
             Self::Module(module) => &module.config,
@@ -299,12 +325,30 @@ impl PackageRequirements {
 
 pub(crate) fn admits_source(package: &str, group: &str, name: &str) -> bool {
     package.starts_with("local/")
-        || (package, group, name) == (local::webview::PACKAGE_ID, "views", local::webview::VIEW)
+        || group == "views"
+            && (package == local::MAPS
+                || local::standard_view(package).is_some_and(|v| v.name == name))
+        || (package, group, name) == (local::shader::PACKAGE_ID, "views", local::shader::SURFACE)
         || group == "streams"
             && matches!(
                 (package, name),
-                (local::device::PACKAGE_ID, local::device::CHANGES)
-                    | (local::media::PACKAGE_ID, local::media::LEVEL)
+                (local::clipboard::PACKAGE_ID, local::clipboard::CHANGES)
+                    | (local::device::PACKAGE_ID, local::device::CHANGES)
+                    | (local::bluetooth::PACKAGE_ID, _)
+                    | (local::sensors::PACKAGE_ID, local::sensors::HINGE)
+                    | (
+                        local::language_model::PACKAGE_ID,
+                        local::language_model::STREAM
+                    )
+                    | (
+                        local::local_network::PACKAGE_ID,
+                        local::local_network::NEARBY
+                    )
+                    | (
+                        local::media::PACKAGE_ID,
+                        local::media::LEVEL | local::media::PLAYBACK_LEVEL
+                    )
+                    | (local::calls::PACKAGE_ID, "callEvents")
                     | (local::NOTIFICATIONS, local::PUSH_EVENTS)
             )
 }
@@ -420,11 +464,33 @@ pub(crate) fn selected_targets<'a>(manifest: &Value, target: Option<&'a str>) ->
     )
 }
 
+/// Says that the `host` in the `app.json` that `entry` compiles with names platforms and leaves
+/// out `target`.
+pub fn undeclared_host(entry: &Path, target: &str) -> Option<String> {
+    let (manifest, ..) = Manifest::inspect(&crate::app_root(entry).ok()?);
+    let named = selected_targets(&manifest.json, None);
+    (!named.is_empty() && !named.contains(&target)).then(|| {
+        format!(
+            "`host` in app.json names {}, not {target}. If the app ships there, add \"{target}\": {{}} to `host`",
+            named.join(", ")
+        )
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct PackageUse<'a> {
     pub(crate) name: &'a str,
     pub(crate) metadata: Option<&'a PackageRequirements>,
     pub(crate) operations: BTreeMap<&'a str, Option<(&'a Path, Span)>>,
+}
+
+/// The listed packages outside `used`. A `local/` package can be listed without a use.
+pub(crate) fn unused_packages(manifest: &Manifest, used: &BTreeSet<&str>) -> BTreeSet<String> {
+    let packages = roster(&manifest.json["packages"]).into_keys();
+    packages
+        .filter(|name| !name.starts_with("local/") && !used.contains(name))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn check_packages<'a>(
@@ -434,7 +500,7 @@ pub(crate) fn check_packages<'a>(
     target: Option<&str>,
     used: &[PackageUse<'a>],
     saved: &[PackageUse<'a>],
-    complete: bool,
+    unused: &BTreeSet<String>,
 ) {
     let json = &manifest.json;
     let packages = roster(&json["packages"]);
@@ -449,7 +515,7 @@ pub(crate) fn check_packages<'a>(
             if let Err(why) = exact_module_schema::local::slug(name) {
                 issues.named("contract-use-local", &entry.pointer, name, why);
             }
-        } else if complete && !names.contains(name) {
+        } else if unused.contains(*name) {
             issues.named(
                 "manifest-package-unused",
                 &entry.pointer,
@@ -505,25 +571,26 @@ pub(crate) fn check_packages<'a>(
             {
                 let refused_everywhere = match metadata {
                     PackageRequirements::Module(module) => {
-                        module.operation_refused_on_all(&op.name, &targets)
+                        module.operation_refused_on_all(name, &op.name, &targets)
                     }
                     PackageRequirements::Interface(_) => false,
                 };
                 if refused_everywhere {
                     continue;
                 }
+                let call = package.operations[op.name.as_str()];
                 for grant in &op.grants {
-                    check_grant(issues, name, &op.name, json, grant);
+                    check_grant(issues, name, (&op.name, call), json, grant);
                 }
                 if !op.alternatives.is_empty()
                     && !op.alternatives.iter().any(|name| has_grant(json, name))
                 {
-                    issues.named(
+                    issues.grant(
                         "manifest-grant-missing",
-                        "/grants/-",
+                        call,
                         &op.alternatives[0],
                         format!(
-                            "Add one of {} to grants.",
+                            "Add one of {} to grants in app.json.",
                             op.alternatives
                                 .iter()
                                 .map(|name| format!("`{name}`"))
@@ -655,7 +722,7 @@ impl ModuleRequirements {
         )
     }
 
-    fn operation_refused_on_all(&self, op_name: &str, targets: &[&str]) -> bool {
+    fn operation_refused_on_all(&self, package: &str, op_name: &str, targets: &[&str]) -> bool {
         if targets.is_empty() {
             return false;
         }
@@ -668,7 +735,25 @@ impl ModuleRequirements {
         targets.iter().all(|target| {
             self.target_refusals.contains_key(*target)
                 || slice.target_refusals.contains_key(*target)
+                || crate::module_targets::call_refusal(package, op_name, target).is_some()
         })
+    }
+
+    /// How an app keeps a call for the platforms that `refused` does not name. One that the app
+    /// builds for is the example.
+    fn on_other_platforms(manifest: &Value, refused: impl Fn(&str) -> bool) -> String {
+        let supported = |targets: &[&'static str]| {
+            let mut targets = targets.iter().copied();
+            targets.find(|target| *target != "tvos" && !refused(target))
+        };
+        let declared: Vec<_> = (MODULE_TARGETS.iter().copied())
+            .filter(|target| !manifest["host"][*target].is_null())
+            .collect();
+        supported(&declared)
+            .or_else(|| supported(MODULE_TARGETS))
+            .map_or_else(String::new, |host| {
+                format!(" To keep it on other platforms, put the call or a component with it under `if page.platform == \"{host}\":` in Contract, where `page` is the resource `exactPage()`. Declare a resource in such a component, because its `when` keeps the call.")
+            })
     }
 
     fn check(
@@ -699,6 +784,7 @@ impl ModuleRequirements {
                     name: Some(name.into()),
                     remedy: local::PUSH_REFUSAL.into(),
                     call: Some(Box::new((file, span))),
+                    span: None,
                 });
                 return;
             }
@@ -707,7 +793,7 @@ impl ModuleRequirements {
             && package.operations.contains_key(local::webview::VIEW);
         for target in targets {
             if let Some(reason) = self.target_refusals.get(*target) {
-                let remedy = if browser {
+                let mut remedy = if browser {
                     crate::module_targets::browser_refusal(target)
                 } else if name == local::media::PACKAGE_ID
                     && package.operations.contains_key(local::media::LEVEL)
@@ -720,9 +806,54 @@ impl ModuleRequirements {
                         name,
                         package.operations.keys().copied(),
                     );
-                    format!("Remove {usage} for `{target}` or choose a supported target. {reason}")
+                    let reason = crate::module_targets::refusal_for_calls(
+                        name,
+                        package.operations.keys().copied(),
+                        reason,
+                        target,
+                    );
+                    let reason = reason.trim_end_matches('.');
+                    format!("Remove {usage} for `{target}` or choose a supported target. {reason}.")
                 };
-                issues.named("contract-module-target-unsupported", pointer, name, remedy);
+                // A platform that has the package can still refuse the calls of this app.
+                let slices: Vec<_> = self
+                    .operations
+                    .iter()
+                    .filter(|op| package.operations.contains_key(op.operation.name.as_str()))
+                    .filter_map(|op| self.slices.get(&op.slice))
+                    .collect();
+                let refused = |target: &str| {
+                    self.target_refusals.contains_key(target)
+                        || slices
+                            .iter()
+                            .any(|slice| slice.target_refusals.contains_key(target))
+                };
+                remedy += &Self::on_other_platforms(manifest, refused);
+                let call = package.operations.values().find_map(|call| *call);
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy,
+                    name: Some(name.into()),
+                    call: call.map(|(file, span)| Box::new((file.into(), span))),
+                    span: None,
+                });
+            }
+            for (operation, call) in &package.operations {
+                let refusal = crate::module_targets::call_refusal(name, operation, target);
+                let Some(remedy) = refusal else {
+                    continue;
+                };
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy,
+                    name: Some(name.into()),
+                    call: call.map(|(file, span)| Box::new((file.into(), span))),
+                    span: None,
+                });
             }
         }
         let mut reached = BTreeSet::new();
@@ -731,29 +862,47 @@ impl ModuleRequirements {
             let Some(&call) = package.operations.get(operation.operation.name.as_str()) else {
                 continue;
             };
+            let refused = |target: &&str| {
+                let op = &operation.operation.name;
+                crate::module_targets::call_refusal(name, op, target).is_some()
+            };
+            // A call that no target answers needs no permission.
+            if !targets.is_empty() && targets.iter().all(refused) {
+                continue;
+            }
             let slice_name = operation.slice.as_str();
             let first_visit = reached.insert(slice_name);
             if let Some(slice) = self.slices.get(&operation.slice) {
                 if first_visit {
-                    let mut refused_targets = 0usize;
+                    let refused = |target: &str| {
+                        self.target_refusals.contains_key(target)
+                            || slice.target_refusals.contains_key(target)
+                    };
                     for target in targets {
                         if let Some(reason) = slice.target_refusals.get(*target) {
-                            refused_targets += 1;
+                            let op = &operation.operation.name;
+                            if crate::module_targets::call_refusal(name, op, target).is_some() {
+                                continue;
+                            }
+                            let kept = Self::on_other_platforms(manifest, refused);
                             issues.diagnostics.push(PreflightDiagnostic {
                                 code: "contract-module-target-unsupported".into(),
                                 file: issues.path.into(),
                                 pointer: pointer.into(),
                                 remedy: if browser && slice_name == local::webview::BROWSER {
-                                    crate::module_targets::browser_refusal(target)
+                                    crate::module_targets::browser_refusal(target) + &kept
+                                } else if name == local::NOTIFICATIONS && matches!(slice_name, "badge" | "push") {
+                                    format!("Remove `{op}` from `{name}` on `{target}`. {reason}{kept}")
                                 } else {
-                                    format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}")
+                                    format!("`{name}` does not support the `{slice_name}` slice on `{target}`. {reason}{kept}")
                                 },
                                 name: Some(name.into()),
                                 call: call.map(|(file, span)| Box::new((file.into(), span))),
+                                span: None,
                             });
                         }
                     }
-                    if !targets.is_empty() && refused_targets == targets.len() {
+                    if !targets.is_empty() && targets.iter().all(|target| refused(target)) {
                         refused_slices.insert(slice_name);
                     }
                 }
@@ -771,12 +920,12 @@ impl ModuleRequirements {
                                         )
                                     }) =>
                             {
-                                check_temporary_files(issues, manifest, access);
+                                check_temporary_files(issues, call, manifest, access);
                             }
                             _ => check_grant(
                                 issues,
                                 name,
-                                &operation.operation.name,
+                                (&operation.operation.name, call),
                                 manifest,
                                 grant,
                             ),
@@ -784,6 +933,9 @@ impl ModuleRequirements {
                     }
                 }
             }
+        }
+        if name == local::contacts::PACKAGE_ID {
+            check_contacts_access(issues, manifest);
         }
         let config_path = format!("/config/{}", segment(name));
         if name == local::NOTIFICATIONS {
@@ -862,7 +1014,9 @@ impl ModuleRequirements {
             }
             if android {
                 for permission in &row.android_permissions {
-                    if nonempty(&manifest["permissions"][permission]).is_none() {
+                    if Manifest::requires_android_permission(manifest, name, permission)
+                        && nonempty(&manifest["permissions"][permission]).is_none()
+                    {
                         issues.named(
                             "manifest-android-permission-missing",
                             format!("/permissions/{}", segment(permission)),
@@ -878,13 +1032,52 @@ impl ModuleRequirements {
     }
 }
 
-fn check_temporary_files(issues: &mut Issues<'_>, manifest: &Value, name: &str) {
+fn check_temporary_files(
+    issues: &mut Issues<'_>,
+    call: Option<(&Path, Span)>,
+    manifest: &Value,
+    name: &str,
+) {
     if !exact_module_schema::local::permits_temporary_files(manifest, name) {
-        issues.named(
+        issues.grant(
             "manifest-grant-missing",
-            "/grants/-",
+            call,
             name,
-            format!("Add `{name} app:/tmp` to grants."),
+            format!("Add `{name} app:/tmp` to grants in app.json."),
+        );
+    }
+}
+
+/// The system's picker needs no access to the address book. An app-owned module can need it.
+fn check_contacts_access(issues: &mut Issues<'_>, manifest: &Value) {
+    let packages = roster(&manifest["packages"]);
+    if packages.keys().any(|name| name.starts_with("local/")) {
+        return;
+    }
+    let keys = [
+        ("/apple/permissions", "NSContactsUsageDescription"),
+        ("/permissions", "android.permission.READ_CONTACTS"),
+    ];
+    let entries = keys.into_iter().filter_map(|(parent, name)| {
+        manifest.pointer(parent)?.get(name)?;
+        Some((format!("{parent}/{name}"), name))
+    });
+    let grants = manifest["grants"].as_array().into_iter().flatten();
+    let grants = grants.enumerate().filter_map(|(index, grant)| {
+        let name = grant.as_str()?;
+        let line = name.split_whitespace().next()?;
+        (matches!(line, "contacts" | "device.contacts") || line.starts_with("contacts."))
+            .then(|| (format!("/grants/{index}"), name))
+    });
+    for (pointer, name) in entries.chain(grants) {
+        issues.named(
+            "manifest-value",
+            pointer,
+            name,
+            format!(
+                "Remove `{name}`. `{}` opens the system's picker, which gives the app only the contacts that a person chooses and needs no permission.",
+                local::contacts::SELECT
+            ),
         );
     }
 }
@@ -898,19 +1091,21 @@ fn has_grant(manifest: &Value, name: &str) -> bool {
 fn check_grant(
     issues: &mut Issues<'_>,
     package: &str,
-    called: &str,
+    (called, call): (&str, Option<(&Path, Span)>),
     manifest: &Value,
     grant: &GrantSpec,
 ) {
     match grant {
         GrantSpec::Capability { name } => {
-            if !has_grant(manifest, name) {
-                issues.named(
-                    "manifest-grant-missing",
-                    "/grants/-",
-                    name,
-                    format!("Add `{name}` to grants."),
-                );
+            // `modules::service_types` names the type that each search needs.
+            if name != local::local_network::GRANT && !local::approves(manifest, name) {
+                let remedy = match &**name {
+                    local::PROCESS_RUN => format!(
+                        "Add `{name}` and the programs that the app runs to grants in app.json, as in `{name} git node`."
+                    ),
+                    _ => format!("Add `{name}` to grants in app.json."),
+                };
+                issues.grant("manifest-grant-missing", call, name, remedy);
             }
         }
         GrantSpec::UrlOrigin { capability, arg } | GrantSpec::PathPrefix { capability, arg } => {
@@ -918,7 +1113,7 @@ fn check_grant(
                 GrantSpec::UrlOrigin { .. } => "origin",
                 _ => "path prefix",
             };
-            issues.named("manifest-grant-scope-owed", "/grants/-", capability, format!(
+            issues.grant("manifest-grant-scope-owed", call, capability, format!(
                 "Remove `{called}` from `{package}`: it requires a `{capability}` grant scoped by {scope} for `{arg}`. Manifest syntax for this scope is owed."
             ));
         }
@@ -954,6 +1149,23 @@ impl<'a> Issues<'a> {
         self.push(code, pointer.into(), remedy.into(), Some(name.into()));
     }
 
+    /// A grant that app.json lacks, at the first call that needs it.
+    fn grant(&mut self, code: &str, call: Option<(&Path, Span)>, name: &str, remedy: String) {
+        const POINTER: &str = "/grants/-";
+        let call = call.map(|(file, span)| Box::new((file.into(), span)));
+        let same = |d: &&mut PreflightDiagnostic| {
+            d.code == code && d.pointer == POINTER && d.remedy == remedy
+        };
+        let Some(reported) = self.diagnostics.iter_mut().find(same) else {
+            self.named(code, POINTER, name, remedy);
+            self.diagnostics.last_mut().unwrap().call = call;
+            return;
+        };
+        let place = |call: &Box<(PathBuf, Span)>| (call.1.source_id, call.1.line, call.1.col);
+        let calls = reported.call.take().into_iter().chain(call);
+        reported.call = calls.min_by_key(place);
+    }
+
     fn push(&mut self, code: &str, pointer: String, remedy: String, name: Option<String>) {
         self.diagnostics.push(PreflightDiagnostic {
             code: code.into(),
@@ -962,6 +1174,7 @@ impl<'a> Issues<'a> {
             remedy,
             name,
             call: None,
+            span: None,
         });
     }
 

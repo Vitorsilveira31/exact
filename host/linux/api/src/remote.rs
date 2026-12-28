@@ -1,5 +1,9 @@
 //! The addresses a Linux app may open or read, and the requests its plan may declare.
-use super::{App, Provider};
+use super::{
+    clock,
+    streams::{declared_url, sends_headers, socket_message},
+    App, Provider,
+};
 use exact_plan::Plan;
 
 /// The compiler expands path arguments. An argument must never select an authority.
@@ -25,6 +29,19 @@ pub fn read_url(url: &str) -> bool {
     }
 }
 
+/// Whether `url` is what [`read_url`] accepts, with the scheme of a WebSocket.
+pub fn socket_url(url: &str) -> bool {
+    let rest = url.strip_prefix("ws");
+    rest.is_some_and(|rest| read_url(&format!("http{rest}")))
+}
+
+/// The address rule for WebSocket sources on both desktop hosts.
+pub fn invalid_socket_url(url: &str) -> Option<&'static str> {
+    (url.starts_with("ws") && !socket_url(url)).then_some(
+        "Use wss:// for a WebSocket, or ws:// on a numeric loopback address (127.0.0.1 or [::1]) in a development build.",
+    )
+}
+
 pub fn web_link(value: &str) -> bool {
     let base = value.split('#').next().unwrap_or_default();
     value.starts_with("https://") && read_url(base) && value.chars().all(|c| !c.is_control())
@@ -33,6 +50,7 @@ pub fn web_link(value: &str) -> bool {
 // Reserve host facts before matching operations. A URL cannot claim the
 // same slot and a second slot cannot masquerade as the same source.
 pub(crate) fn window_sources(
+    app: &App,
     plan: &Plan,
     provider: Provider,
 ) -> Result<std::collections::BTreeSet<usize>, String> {
@@ -49,6 +67,12 @@ pub(crate) fn window_sources(
             }
             ids.insert(id);
         }
+        if name == "exactTime" && clock(app, plan) {
+            ids.insert(id);
+        }
+        if name == "exactSurface" && app.surfaces.is_some() {
+            ids.insert(id);
+        }
     }
     Ok(ids)
 }
@@ -57,7 +81,7 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
     if app.provider(plan).submits() && plan.app_id != app.id {
         return Err("use the declared app id for Linux submissions".into());
     }
-    let mut sources = window_sources(plan, app.provider(plan))?;
+    let mut sources = window_sources(app, plan, app.provider(plan))?;
     for call in plan.modules.iter() {
         if call.source.0 as usize >= plan.sources.len() || !sources.insert(call.source.0 as usize) {
             return Err("each Linux module operation needs its own source".into());
@@ -85,8 +109,14 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
                 return Err("a Linux resource needs GET or a read-only GraphQL POST".into());
             }
         }
+        // The connection carries the message, so it has no address of its own.
+        let message = socket_message(&app.streams, plan, &read);
         let valid = match method {
-            "GET" => body.is_empty() && read.headers.is_empty(),
+            _ if message => true,
+            "GET" => {
+                body.is_empty()
+                    && (read.headers.is_empty() || sends_headers(&app.streams, plan, &read))
+            }
             "POST" | "PATCH" => {
                 matches!(body, "" | "json" | "graphql")
                     && read.headers.len <= 1
@@ -101,8 +131,11 @@ pub(crate) fn network(app: &App, plan: &Plan) -> Result<(), String> {
         if !valid
             || !sources.insert(read.source.0 as usize)
             || plan.str(read.origin) == Plan::SERVING_ORIGIN
-            || !read_url(plan.str(read.url))
+            || !(message || declared_url(&app.streams, plan, &read))
         {
+            if let Some(why) = invalid_socket_url(plan.str(read.url)) {
+                return Err(format!("Linux cannot open `{}`. {why}", plan.str(read.url)));
+            }
             return Err("Linux needs GET or a JSON POST or PATCH over HTTPS or numeric loopback HTTP without custom headers".into());
         }
     }

@@ -52,13 +52,20 @@ func pendingIntersections(_: SessionView, _ revision: Revision) -> PendingInters
   _ session: UnsafeMutableRawPointer, _ target: ExactSceneTarget, _ kind: UInt32,
   _ value: String, _ scene: Snapshot
 ) -> Bool {
-  guard let authority = scene.authority else { return false }
   var target = target
-  var queued = false
-  let accepted = Array(value.utf8).withUnsafeBufferPointer {
-    exact_session_native(
-      session, &target, authority.raw, kind, 0, $0.baseAddress, $0.count, &queued)
-  }
-  var ran = false
-  return accepted && (!queued || exact_session_run_shown(session, &ran))
+  #if CAPTURED_SHOWN
+    guard let authority = scene.authority else { return false }
+    var queued = false
+    let accepted = Array(value.utf8).withUnsafeBufferPointer {
+      exact_session_native(
+        session, &target, authority.raw, kind, 0, $0.baseAddress, $0.count, &queued)
+    }
+    var ran = false
+    return accepted && (!queued || exact_session_run_shown(session, &ran))
+  #else
+    let accepted = Array(value.utf8).withUnsafeBufferPointer {
+      exact_session_native(session, &target, kind, 0, $0.baseAddress, $0.count)
+    }
+    return accepted && exact_session_run(session)
+  #endif
 }

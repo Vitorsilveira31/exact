@@ -45,7 +45,7 @@ fn results(value: &Expr) -> impl Iterator<Item = &Expr> {
 /// The role that applies to a written `role` (WAI-ARIA 1.3 §5.4: the first
 /// token that names a role, matched ASCII case-insensitively, as the web
 /// host's `role_is` reads one), in ARIA's own spelling.
-pub(crate) fn applied(written: &str) -> Option<&'static str> {
+pub fn applied(written: &str) -> Option<&'static str> {
     written.split_ascii_whitespace().find_map(|token| {
         ARIA_ROLES
             .iter()

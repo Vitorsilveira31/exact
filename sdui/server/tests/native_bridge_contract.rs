@@ -93,6 +93,13 @@ fn check_android_jail_source(kt: &str) -> Result<(), String> {
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",
+        "sandbox allow-scripts allow-forms",
+        "require-trusted-types-for 'script'",
+        "WebViewFeature.DOCUMENT_START_SCRIPT",
+        "WebViewCompat.addDocumentStartJavaScript",
+        "delete window.RTCPeerConnection",
+        "delete window.webkitRTCPeerConnection",
+        "trustedTypes.createPolicy(\"default\"",
         "WebViewCompat.addWebMessageListener",
         "exactArtifactBridge",
         "isMainFrame",
@@ -190,6 +197,8 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
         "object-src 'none'",
         "base-uri 'none'",
         "form-action 'none'",
+        "sandbox allow-scripts allow-forms",
+        "delete window.RTCPeerConnection",
         "WKContentWorld.world(",
         "WKScriptMessageHandler",
         "exactArtifactBridge",
@@ -197,7 +206,7 @@ fn apple_and_android_tier_2b_artifact_jails_enforce_llp_1020() {
         "4096",
         "removeScriptMessageHandler",
         "webViewWebContentProcessDidTerminate",
-        "baseURL: nil",
+        "exact:document",
     ] {
         // Match either explicit WKWebsiteDataStore or `.nonPersistent()` syntax.
         if required == "WKWebsiteDataStore" {

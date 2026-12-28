@@ -159,7 +159,10 @@ fn rows_for_absent_crates(limits: &BTreeMap<String, ProductLimit>, lock: &str) -
     let held: Vec<String> = lock
         .lines()
         .filter_map(|line| line.strip_prefix("name = \"")?.strip_suffix('"'))
-        .map(|name| name.replace('-', "_"))
+        .map(|package| match package {
+            "tz-rs" => "tz".to_owned(),
+            _ => package.replace('-', "_"),
+        })
         .collect();
     let mut absent = Vec::new();
     for (app, limit) in limits {
@@ -184,10 +187,21 @@ fn ledger_rows_name_crates_the_lock_holds() {
         recorded.is_empty(),
         "remove from apple/ledger.toml: {recorded:?}"
     );
-    let seeded = "[hello]\nexecutable_bytes = 32768\nbundle_bytes = 36864\n\"rust:core\" = 4096\n\"rust:deleted_crate\" = 4096\n";
+    let seeded = r#"
+[hello]
+executable_bytes = 32768
+bundle_bytes = 36864
+"rust:core" = 4096
+"rust:deleted_crate" = 4096
+"rust:tz" = 4096
+"#;
     let seeded = parse_device_limits(seeded).unwrap();
     assert_eq!(
-        rows_for_absent_crates(&seeded, lock),
+        rows_for_absent_crates(&seeded, r#"name = "tz-rs""#),
         ["hello rust:deleted_crate"]
+    );
+    assert_eq!(
+        rows_for_absent_crates(&seeded, ""),
+        ["hello rust:deleted_crate", "hello rust:tz"]
     );
 }

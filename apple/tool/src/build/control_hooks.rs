@@ -1,7 +1,43 @@
-use super::{swift, SwiftHooks, SwiftSource};
+#[path = "activation.rs"]
+mod activation;
+use super::{swift, SwiftFiles, SwiftHooks, SwiftSource};
 use std::fmt::Write;
 
-pub fn text_input_hints(selection: bool) -> String {
+/// `UIKit` has no trait for `-exact-text-replacement`.
+const SMART_TYPING: &str = r"  private func applySmartTyping(_ input: TextInputView, _ off: UInt32) -> Bool {
+    let quotes: UITextSmartQuotesType = off & 1 == 0 ? .default : .no
+    let dashes: UITextSmartDashesType = off & 2 == 0 ? .default : .no
+    let spacing: UITextSmartInsertDeleteType = off & 16 == 0 ? .default : .no
+    guard input.smartQuotesType != quotes || input.smartDashesType != dashes
+      || input.smartInsertDeleteType != spacing
+    else { return false }
+    if let field = input as? UITextField {
+      (field.smartQuotesType, field.smartDashesType) = (quotes, dashes)
+      field.smartInsertDeleteType = spacing
+    } else if let area = input as? UITextView {
+      (area.smartQuotesType, area.smartDashesType) = (quotes, dashes)
+      area.smartInsertDeleteType = spacing
+    }
+    return input.isFirstResponder
+  }
+";
+
+/// Neither setting reaches spelling, correction or the suggestions above the keyboard.
+const WRITING_SUGGESTIONS: &str = r"  private func applyWritingSuggestions(_ input: TextInputView, _ off: Bool) -> Bool {
+    guard #available(iOS 17.0, *), (input.inlinePredictionType == .no) != off else { return false }
+    let predictions: UITextInlinePredictionType = off ? .no : .default
+    if let field = input as? UITextField {
+      field.inlinePredictionType = predictions
+      if #available(iOS 18.0, *) { field.writingToolsBehavior = off ? .none : .default }
+    } else if let area = input as? UITextView {
+      area.inlinePredictionType = predictions
+      if #available(iOS 18.0, *) { area.writingToolsBehavior = off ? .none : .default }
+    }
+    return input.isFirstResponder
+  }
+";
+
+pub fn text_input_hints(selection: bool, smart_typing: bool, writing: bool) -> String {
     let mut out = r#"  func applyTextInputHints(_ id: UInt32, _ input: TextInputView) -> Bool {
     guard let snapshot, let r: ExactSceneFieldHints = snapshot.row(id, .fieldhints) else { return false }
 "#.to_owned();
@@ -16,14 +52,31 @@ pub fn text_input_hints(selection: bool) -> String {
     var keyboard = field_keyboard(r.keyboard)
     var correction: UITextAutocorrectionType = r.correction_off != 0 ? .no : .default
     if let field = input as? UITextField { searchKeyboardDefaults(field, &keyboard, &correction) }
-    return input.textInputApplyTraits(
+    let oldView = input.inputView
+    let inputView = r.keyboard == 1 ? oldView ?? UIView(frame: .zero) : nil
+";
+    // UIKit turns these off when a secure field takes focus.
+    out += swift(
+        smart_typing,
+        "    let typing = applySmartTyping(input, r.secure != 0 ? 19 : r.substitutions_off)\n",
+        "",
+    );
+    out.when(
+        writing,
+        "    let writing = applyWritingSuggestions(input, r.secure != 0 || r.substitutions_off & 8 != 0)\n",
+    );
+    out += "    return ";
+    out += r"input.textInputApplyTraits(
       field_capitalization(r.capitalization),
-      r.keyboard == 1 ? UIView(frame: .zero) : nil, keyboard,
+      inputView, keyboard,
       field_returnkey(r.returnkey), fieldContent(r.content),
       correction, r.spelling_off != 0 ? .no : .default,
-      r.secure != 0)
-  }
-";
+      r.secure != 0) || (oldView !== inputView && input.isFirstResponder)";
+    out.when(smart_typing, " || typing");
+    out.when(writing, " || writing");
+    out += "\n  }\n";
+    out.when(smart_typing, SMART_TYPING);
+    out.when(writing, WRITING_SUGGESTIONS);
     out
 }
 
@@ -60,13 +113,58 @@ pub fn standalone_search_hooks(padded_fields: bool) -> String {
         alerts: true,
         ..SwiftHooks::default()
     };
-    let hints = text_input_hints(false);
+    let hints = text_input_hints(false, false, false);
     let mut out = format!("import UIKit\nextension SessionView {{\n{hints}}}\n{NO_SELECTION}");
     hooks.emit_control_hooks(&mut out);
     out
 }
 
 impl SwiftHooks {
+    /// Link the field checks, and the reader that they name where the app does not link it itself.
+    pub(crate) fn add_field_checks(&self, sources: &mut Vec<std::path::PathBuf>, reader: bool) {
+        sources.swift(self.fields_acceptance, "tool/tests/fields/Checks");
+        sources.swift(
+            self.fields_acceptance && !reader,
+            "selection/SelectionResult",
+        );
+    }
+
+    /// Link the typing settings that a field of the app names. Returns whether the core carries
+    /// `writingsuggestions`.
+    pub(crate) fn select_typing(&mut self, plan: &exact_plan::Plan, all: bool) -> bool {
+        self.smart_typing = self.field && (all || crate::selection::smart_typing(plan));
+        self.writing_suggestions =
+            self.field && (all || crate::selection::writing_suggestions(plan));
+        self.writing_suggestions
+    }
+
+    /// Link the paste report, whose event goes through `NativeInput.swift`.
+    pub(crate) fn select_paste(
+        &mut self,
+        plan: &exact_plan::Plan,
+        all: bool,
+        sources: &mut Vec<std::path::PathBuf>,
+    ) {
+        self.paste = self.field && (all || crate::selection::paste(plan));
+        self.paste_html = self.paste && (all || exact_core_plan::paste_html_required(plan));
+        sources.swift(self.paste, "scene/PasteOrder");
+        sources.swift(self.paste_html, "scene/PasteHTML");
+        sources.swift(self.paste && !self.paste_html, "scene/PastePlain");
+        sources.swift(self.paste, "paste/PasteReport");
+        sources.swift(self.paste && self.textarea, "paste/AreaPaste");
+    }
+
+    /// The class of a one-line field, and the class that a paste report extends.
+    pub(super) fn line_field(&self) -> (&'static str, Option<&'static str>) {
+        let plain = swift(self.field_length, "LimitedTextField", "UITextField");
+        let base = swift(self.padded_fields, "InsetTextField", plain);
+        if self.paste {
+            ("PasteField", Some(base))
+        } else {
+            (base, None)
+        }
+    }
+
     /// The class of a pressable row and of a label in an app without appearance styles.
     pub(super) fn plain_control(&self) -> &'static str {
         swift(self.switch_control, "SwitchHolder", "SceneControlBase")
@@ -77,10 +175,7 @@ impl SwiftHooks {
         let editors = [
             (self.textarea, "extension SceneTextArea"),
             (self.padded_fields, "extension InsetTextField"),
-            (
-                !self.padded_fields,
-                "final class LimitedTextField: UITextField",
-            ),
+            (!self.padded_fields, "class LimitedTextField: UITextField"),
             (
                 self.search_field && self.padded_fields,
                 "extension InsetSearchTextField",
@@ -96,25 +191,21 @@ impl SwiftHooks {
     }
 
     pub(super) fn emit_press_activation(&self, out: &mut String) {
-        return_if!(!self.press_detail);
-        let press = format!("final class PressControl: {}", self.plain_control());
+        return_if!(!self.press_activation && !self.inset_clip);
+        if self.inset_clip && self.text_controls {
+            out.push_str(include_str!("../../../clip/TextClip.swift"));
+        }
+        let press = format!("class PressControl: {}", self.plain_control());
         let control = swift(self.appearance, "extension SceneControl", &press);
         for declaration in [
-            Some(control),
+            (self.press_activation || self.appearance).then_some(control),
             self.button.then_some("extension SceneButton"),
             self.text_controls.then_some("extension TextControl"),
         ]
         .into_iter()
         .flatten()
         {
-            let _ = writeln!(out, "{declaration} {{");
-            out.push_str(r#"  override func accessibilityActivate() -> Bool {
-    guard isEnabled, allControlEvents.contains(.touchUpInside) else { return super.accessibilityActivate() }
-    sendActions(for: .touchUpInside)
-    return true
-  }
-}
-"#);
+            activation::emit(out, declaration, self.press_activation);
         }
     }
 
@@ -147,36 +238,76 @@ impl SwiftHooks {
         let flag =
             |name, value| format!("@inline(__always) func links{name}() -> Bool {{ {value} }}\n");
         swift_sources! { out;
-            self.file_picker => [&flag("FileCancel", self.file_cancel)];
-            self.slider => [&flag("SliderText", self.slider_text)];
-            self.select_control => [&flag("LiveOptions", self.live_options)];
+            self.file_picker => [
+                &flag("FileCancel", self.file_cancel),
+                &flag("FileError", self.file_error)
+            ];
+            self.slider && !self.slider_marks => [
+                "extension SessionView { @inline(__always) func refreshSliderMarks(_: UInt32) {} }\n"
+            ];
+            self.slider || self.stepper => [&flag("SliderText", self.slider_text)];
+            self.slider => [
+                &flag("SliderNeutral", self.slider_neutral),
+                &flag("SliderThumbless", self.slider_thumbless)
+            ];
+            self.select_control => [
+                if self.sized_select {
+                    include_str!("../../../swift/MenuConfiguration.swift")
+                } else {
+                    "@MainActor @inline(__always) func menuConfiguration(_: Snapshot, _: UInt32) -> UIButton.Configuration { .plain() }\n"
+                },
+                &flag("LiveOptions", self.live_options),
+                &flag("OptionGroups", self.option_groups),
+                &flag("OptionLines", self.option_lines)
+            ];
             self.radio_segments && self.scroll_touch => ["extension RadioSegments: SceneTapTarget {}\n"];
             !self.radio_segments => [r#"struct RadioGroups {
   @inline(__always) func dispose() {}
 }
 "#];
         }
-        if self.file_picker {
+        if self.file_picker || self.paste || self.file_drops {
             out.when(self.picked_files, "@_spi(Picker) import ExactAppModules\n");
             out.method(
-                "@MainActor @inline(__always) ",
-                "registerPickedFiles(_ picker: SceneFilePicker, _ files: PickedFiles, _ count: Int)",
-                swift(self.picked_files, r"
-    guard let view = picker.host else { return }
+                "@MainActor @discardableResult @inline(__always) ",
+                "registerPickedFiles(_ view: SessionView, _ directory: URL, _ paths: [(String, String)]) -> Bool",
+                swift(
+                    self.picked_files,
+                    r"
     let host = AppModuleHost.owned(by: view)
     let services = host.services as? ExactSDKHost ?? ExactSDKHost(anchor: view)
     host.services = services
-    services.registerPickedFiles(files.directory, count: count)
-", ""),
+    services.registerPickedFiles(directory, paths: paths)
+    return true
+",
+                    "false",
+                ),
+            );
+        }
+        if self.paste || self.file_drops {
+            out.method(
+                "@MainActor @inline(__always) ",
+                "forgetPickedFiles(_ view: SessionView, _ directory: URL)",
+                swift(
+                    self.picked_files,
+                    r"
+    (AppModuleHost.attached(to: view)?.services as? ExactSDKHost)?.forgetPickedFiles(directory)
+",
+                    "",
+                ),
             );
         }
         let scopes = self.select_control && (self.owner.search_controls || self.owner.reloadable);
+        let selects = [
+            (scopes, 1 << 8, "SearchSegments"),
+            (self.select_wheel, 1 << 10, "WheelSelect"),
+        ];
+        let variants = selects.into_iter().filter(|row| row.0);
         if self.select_control {
-            let reset = if scopes {
-                "(child as? SearchSegments)?.removeOptions()"
-            } else {
-                ""
-            };
+            let mut reset = String::new();
+            for (_, _, class) in variants.clone() {
+                let _ = writeln!(reset, "(child as? {class})?.removeOptions()");
+            }
             let deliver = if self.captured_shown || self.canvas_field_events {
                 "guard let shown = snapshot.shown(target) else { return false }; var t = shown.target; var queued = false; let ok = Array(value.utf8).withUnsafeBufferPointer { exact_session_text(session, &t, shown.authority.raw, $0.baseAddress, $0.count, &queued) }; if !ok { refuse(sessionError()) }; if queued { runPosted(shown: true, activation: true, completion: completion) }\n    return queued"
             } else {
@@ -184,7 +315,7 @@ impl SwiftHooks {
             };
             let _ = writeln!(
                 out,
-                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ view.resetRecycledSelect(child)\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
+                "@MainActor @inline(__always) func resetRecycledSelectHook(_ view: SessionView, _ child: UIView) {{ (child as? SceneSelect)?.removeOptions()\n{reset} }}\n                 extension SessionView {{ @discardableResult func deliverSelectValue(_ id: UInt32, _ value: String, completion: ((Bool) -> Void)? = nil) -> Bool {{ guard let session, let snapshot, let n = snapshot.node(id), snapshot.acceptsTarget(id, generation: n.generation), n.flags & SceneFlag.disabled == 0 else {{ return false }}; let target = ExactSceneTarget(revision: snapshot.header.revision, node: n.node, generation: n.generation); {deliver}\n  }} }}"
             );
         }
         enum Face {
@@ -199,9 +330,11 @@ impl SwiftHooks {
             (self.vectors, "svg", "VectorView", None, View),
             (self.button, "button", "Button", system, View),
             (self.slider, "range", "Slider", None, Control),
+            (self.stepper, "stepper", "Stepper", None, Control),
             (self.select_control, "select", "Select", system, Control),
             (self.switch_control, "switch", "Switch", Some(""), Control),
             (self.file_picker, "file", "FilePicker", None, Picker),
+            (self.color_well, "color", "ColorWell", None, Picker),
             (self.date_picker.day, "date", "DatePicker", None, Picker),
             (self.date_picker.time, "time", "TimePicker", None, Picker),
             (
@@ -216,10 +349,18 @@ impl SwiftHooks {
         let mut factories = String::new();
         let mut faces = String::new();
         let mut pickers = Vec::new();
-        if scopes {
-            types.push_str("  case SceneKind.select.rawValue where (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags == 256: return SearchSegments.self\n");
-            factories.push_str("  if type == SearchSegments.self { return SearchSegments() }\n");
-            faces.push_str("  case SceneKind.select.rawValue where view.views[id] is SearchSegments: (view.views[id] as? SearchSegments)?.apply(view, id)\n");
+        if self.date_picker.multiple {
+            pickers.push("child is SceneMultipleDates".into());
+            types.push_str("  case SceneKind.date.rawValue where ((view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0) & 64 != 0: return SceneMultipleDates.self\n");
+            faces.push_str("  case SceneKind.date.rawValue where view.views[id] is SceneMultipleDates: (view.views[id] as? SceneMultipleDates)?.apply(view, id)\n");
+        }
+        for (_, flags, class) in variants {
+            let _ = writeln!(types, "  case SceneKind.select.rawValue where (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?)?.flags == {flags}: return {class}.self");
+            let _ = writeln!(
+                factories,
+                "  if type == {class}.self {{ return {class}() }}"
+            );
+            let _ = writeln!(faces, "  case SceneKind.select.rawValue where view.views[id] is {class}: (view.views[id] as? {class})?.apply(view, id)");
         }
         for (_, kind, class, args, face) in controls.into_iter().filter(|row| row.0) {
             let case = format!("  case SceneKind.{kind}.rawValue:");
@@ -244,6 +385,10 @@ impl SwiftHooks {
             };
             let _ = writeln!(faces, "{case} {call}");
         }
+        if self.reader.is_some() {
+            types.push_str("  case SceneKind.webview.rawValue: return ExactWebViewReader.self\n");
+            faces.push_str("  case SceneKind.webview.rawValue: syncReaderFace(view, id)\n");
+        }
         if self.control_label {
             types.push_str("  case SceneKind.box.rawValue: return (view.snapshot?.row(node.node, .formcontrol) as ExactSceneFormControl?) == nil ? nil : SceneControlLabel.self\n");
         }
@@ -254,7 +399,7 @@ impl SwiftHooks {
         if self.field {
             types.push_str("  case SceneKind.field.rawValue:\n");
             let base = swift(self.growing_textarea, "GrowingTextArea", "SceneTextArea");
-            let base = if self.field_decorations {
+            let base = if self.field_decorations && self.textarea {
                 let _ = writeln!(out, "typealias DecoratedTextAreaBase = {base}");
                 "DecoratedTextArea"
             } else {
@@ -262,10 +407,19 @@ impl SwiftHooks {
             };
             let base = if self.field_atoms {
                 let _ = writeln!(out, "typealias AtomTextAreaBase = {base}");
-                "AtomTextArea"
+                swift(self.field_presses, "PressTextArea", "AtomTextArea")
             } else {
                 base
             };
+            let base = if self.paste && self.textarea {
+                let _ = writeln!(out, "typealias PasteAreaBase = {base}");
+                "PasteArea"
+            } else {
+                base
+            };
+            if let (_, Some(base)) = self.line_field() {
+                let _ = writeln!(out, "typealias PasteFieldBase = {base}");
+            }
             if self.textarea && self.markdown {
                 let _ = writeln!(out, "typealias MarkdownTextAreaBase = {base}");
             }
@@ -325,11 +479,12 @@ impl SwiftHooks {
 }
 
 pub(crate) fn markdown_source(plan: &exact_plan::Plan, textarea: bool, reloadable: bool) -> bool {
-    textarea && (reloadable || crate::selection::markdown_menu(plan))
+    textarea && (reloadable || crate::selection::markdown_editor(plan))
 }
 
 pub(crate) fn link_markdown(
     markdown: bool,
+    atoms: bool,
     moves: bool,
     sources: &mut Vec<std::path::PathBuf>,
     header: &mut String,
@@ -341,6 +496,8 @@ pub(crate) fn link_markdown(
             sources.push(crate::root().join("apple/selection/BlockMove.swift"));
             sources.push(crate::root().join("apple/swift/BlockMoves.swift"));
         }
+    }
+    if markdown || atoms {
         header.push_str(include_str!("../../../include/Markdown.h"));
     }
 }
@@ -348,3 +505,25 @@ pub(crate) fn link_markdown(
 #[cfg(test)]
 #[path = "control_hooks/tests.rs"]
 mod tests;
+
+/// Sparse table numbers depend on the other features of the archive.
+pub fn emit_slider_limits(enabled: bool, images: bool, header: &mut String, swift: &mut String) {
+    if !enabled {
+        swift.push_str("@inline(__always) func sliderLimits(_: Snapshot?, _: UInt32) -> (min: Float, max: Float)? { nil }\n");
+        return;
+    }
+    let prefix = if images { "exact_images_" } else { "exact_" };
+    *header += &format!(
+        "bool {prefix}snapshot_slider_limits(const void *, uint32_t, float *, float *);\n"
+    );
+    *swift += &format!(
+        r#"
+func sliderLimits(_ scene: Snapshot?, _ id: UInt32) -> (min: Float, max: Float)? {{
+  var low: Float = 0
+  var high: Float = 0
+  guard let scene, {prefix}snapshot_slider_limits(scene.raw, id, &low, &high) else {{ return nil }}
+  return (low, high)
+}}
+"#
+    );
+}

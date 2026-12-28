@@ -27,6 +27,8 @@ component App:
                 column min-height=(viewport.height < 720 ? 580 : viewport.height < 830 ? 670 : viewport.height < 910 ? 760 : 840):
                   text "Trail"
                   link "Show amount" href="/amount"
+                footer:
+                  text "Choose a trail for your next walk. The list follows the season and the weather."
         if e.name == "amount":
           column navigationKey=`${e.id}` position="absolute" inset=0 navigationBar="auto" -exact-respects-system-minimum-layout-margins="true":
             header:

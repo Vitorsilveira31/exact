@@ -3,6 +3,10 @@
 import CoreGraphics
 import Foundation
 
+#if VECTOR_SYSTEM_COLOURS
+  import UIKit
+#endif
+
 public enum VectorPaint {
   case none
   /// The host's inherited text colour.
@@ -11,6 +15,9 @@ public enum VectorPaint {
   case color(UInt32, UInt32)
   /// A value the engine sets: an index into the record's rows.
   case row(Int)
+  #if VECTOR_SYSTEM_COLOURS
+    case system(UIColor)
+  #endif
 }
 
 #if VECTOR_SEEDS
@@ -30,6 +37,16 @@ public struct VectorShape {
   public var miter: CGFloat = 4
   public var dashes: [CGFloat] = []
   public var dashOffset: CGFloat = 0
+  #if VECTOR_DASHES
+    /// The outline's length in dash units (SVG 2 §9.6.1). Without it a dash unit is a user unit.
+    var pathLength: CGFloat?
+    /// The list, its offset or the outline is bound, so the layer cuts the dashes.
+    var live = false
+  #endif
+  #if VECTOR_MOTION
+    /// A rect, circle or ellipse, which draws nothing without area. A path draws its line.
+    var closed = false
+  #endif
 }
 
 public struct VectorNode {
@@ -43,6 +60,9 @@ public struct VectorNode {
   #if VECTOR_GRADIENTS
     var gradient: VectorGradient?
   #endif
+  #if VECTOR_MOTION
+    var motion: [VectorMoving: VectorTiming] = [:]
+  #endif
 }
 
 #if VECTOR_GRADIENTS
@@ -52,7 +72,7 @@ public struct VectorNode {
     /// From that line or circle to the shape's user space.
     let matrix: CGAffineTransform
     let offsets: [CGFloat]
-    let stops: [(opacity: CGFloat, paint: VectorPaint)]
+    var stops: [(opacity: CGFloat, paint: VectorPaint)]
   }
 #endif
 
@@ -66,6 +86,10 @@ public struct VectorRecord {
   public var rows: [(site: UInt32, what: UInt8)]
   /// Catalogue row index to receiving shape, independent of inherited paints.
   public var boundShapes: [Int: Int] = [:]
+  #if VECTOR_LOOPS
+    /// What draws each element inside a loop, by its site.
+    var parts: [UInt32: VectorTemplate] = [:]
+  #endif
 
   /// The transform from user units into a box of `size` (SVG 2 §8.2).
   public func viewBoxTransform(_ size: CGSize) -> CGAffineTransform {
@@ -90,8 +114,9 @@ public enum VectorRecordError: Error {
 }
 
 private let kappa: CGFloat = 0.5522848
-private let maxComputedDashes: CGFloat = 1000
+let maxComputedDashes: CGFloat = 1000
 private let minDashPeriod: CGFloat = 0.25
+let dashScale: CGFloat = 64
 private let runtimeMaxWireBytes = 65_536
 private let runtimeMaxNodes = 256
 private let runtimeMaxSegments = 2_048
@@ -103,6 +128,9 @@ private let runtimeMaxMiterLimit: CGFloat = 10
 private struct Reader {
   let data: UnsafeRawBufferPointer
   public var at: Int
+  #if VECTOR_SYSTEM_COLOURS
+    var flags: UInt8 = 0
+  #endif
   var remaining: Int { max(0, data.count - at) }
   mutating func u8() throws -> UInt8 {
     guard at < data.count else { throw VectorRecordError.truncated }
@@ -136,6 +164,12 @@ private struct Reader {
       let idx = Int(try u16())
       guard idx < rowCount else { throw VectorRecordError.invalidRow }
       return .row(idx)
+    #if VECTOR_SYSTEM_COLOURS
+      case 5 where flags & 32 != 0:
+        let role = try u8()
+        guard let colour = systemColour(UInt32(role)) else { throw VectorRecordError.paint(role) }
+        return .system(colour)
+    #endif
     case let t: throw VectorRecordError.paint(t)
     }
   }
@@ -153,6 +187,9 @@ extension VectorRecord {
       throw VectorRecordError.budgetExceeded
     }
     let (record, end) = try decode(data, range: 0..<data.count)
+    #if VECTOR_LOOPS
+      guard record.parts.isEmpty else { throw VectorRecordError.invalidParent }
+    #endif
     guard record.boundShapes.isEmpty, end == data.count, record.nodes.count <= runtimeMaxNodes
     else {
       throw VectorRecordError.budgetExceeded
@@ -166,7 +203,8 @@ extension VectorRecord {
         guard depths[i] <= runtimeMaxDepth else { throw VectorRecordError.budgetExceeded }
       }
       if let s = node.shape {
-        guard s.width <= runtimeMaxStrokeWidth, s.miter <= runtimeMaxMiterLimit else {
+        guard s.width <= runtimeMaxStrokeWidth, s.miter <= runtimeMaxMiterLimit, s.dashes.isEmpty
+        else {
           throw VectorRecordError.budgetExceeded
         }
         s.path.applyWithBlock { _ in totalSegments += 1 }
@@ -201,7 +239,16 @@ extension VectorRecord {
     var r = reader
     let data = r.data
     let flags = try r.u8()
-    let align = Int(try r.u8())
+    #if VECTOR_SYSTEM_COLOURS
+      r.flags = flags
+    #endif
+    let placement = Int(try r.u8())
+    #if VECTOR_LOOPS
+      let align = placement & 127
+    #else
+      let align = placement
+    #endif
+    guard align <= 9 else { throw VectorRecordError.kind(UInt8(align)) }
     let count = Int(try r.u16())
     let rowCount = Int(try r.u16())
     var viewBox: CGRect?
@@ -246,6 +293,7 @@ extension VectorRecord {
           CGFloat(1), CGFloat(4), CGFloat(0), CGFloat(1)
         )
         var (cap, join) = (CGLineCap.butt, CGLineJoin.miter)
+        var live = false
         if bits & 8 != 0 {
           stroke = try r.paint(rowCount: rowCount)
           width = try r.f()
@@ -265,6 +313,7 @@ extension VectorRecord {
               return d
             }
             dashOffset = try r.f()
+            live = bits & 128 != 0
           }
           if bits & 64 != 0 { strokeOpacity = try r.f() }
         }
@@ -273,25 +322,34 @@ extension VectorRecord {
           path: builtPath, fill: fill, fillOpacity: fillOpacity, evenOdd: bits & 4 != 0,
           stroke: stroke, strokeOpacity: strokeOpacity, width: width, cap: cap, join: join,
           miter: miter, dashes: dashes, dashOffset: dashOffset)
-        if !s.dashes.isEmpty {
+        #if VECTOR_DASHES
+          s.live = live
+        #else
+          guard !live else { throw VectorRecordError.kind(kind) }
+        #endif
+        // The layer measures an outline whose dashes move, and cuts them itself.
+        if !s.dashes.isEmpty && !live {
           let period = s.dashes.reduce(0, +)
           guard period >= minDashPeriod,
             (pathLen / period) * CGFloat(s.dashes.count) <= maxComputedDashes
           else { throw VectorRecordError.budgetExceeded }
-          // Dashes are static: the path is dashed once, measured at
-          // 64 times its size so the dash lengths follow the curve
-          // as closely as a browser measures it.
-          var up = CGAffineTransform(scaleX: 64, y: 64)
-          var down = CGAffineTransform(scaleX: 1 / 64, y: 1 / 64)
+          // Static dashes cut the path once, measured at 64 times its
+          // size so the dash lengths follow the curve as closely as a
+          // browser measures it.
+          var up = CGAffineTransform(scaleX: dashScale, y: dashScale)
+          var down = CGAffineTransform(scaleX: 1 / dashScale, y: 1 / dashScale)
           if let big = s.path.copy(using: &up),
             let back = big.copy(
-              dashingWithPhase: s.dashOffset * 64, lengths: s.dashes.map { $0 * 64 }
+              dashingWithPhase: s.dashOffset * dashScale, lengths: s.dashes.map { $0 * dashScale }
             ).copy(using: &down)
           {
             s.path = back
             s.dashes = []
           }
         }
+        #if VECTOR_MOTION
+          s.closed = kind != 1
+        #endif
         node.shape = s
       }
       nodes.append(node)
@@ -300,7 +358,11 @@ extension VectorRecord {
     let rows = try (0..<rowCount).map { index in
       let site = try r.u32()
       let what = try r.u8()
-      guard what <= 6 else { throw VectorRecordError.invalidRow }
+      #if VECTOR_DASHES
+        guard what <= 8 else { throw VectorRecordError.invalidRow }
+      #else
+        guard what <= 6 else { throw VectorRecordError.invalidRow }
+      #endif
       if what >= 3 {
         let node = Int(try r.u16())
         guard nodes.indices.contains(node), nodes[node].shape != nil else {
@@ -371,13 +433,67 @@ extension VectorRecord {
         }
       }
     #endif
+    #if VECTOR_MOTION
+      if flags & 64 != 0 {
+        for _ in 0..<(try r.u16()) {
+          let node = Int(try r.u16())
+          guard nodes.indices.contains(node), nodes[node].shape != nil,
+            let what = VectorMoving(rawValue: try r.u8()), nodes[node].motion[what] == nil
+          else { throw VectorRecordError.invalidRow }
+          let curve = try r.u8()
+          var t = VectorTiming(curve: curve, duration: try r.f(), delay: try r.f())
+          switch curve {
+          case 0...4: break
+          case 5: (t.stiffness, t.damping, t.mass) = (try r.f(), try r.f(), try r.f())
+          case 6: t.points = [try r.f(), try r.f(), try r.f(), try r.f()]
+          default: throw VectorRecordError.kind(curve)
+          }
+          nodes[node].motion[what] = t
+        }
+      }
+    #endif
+    #if VECTOR_DASHES
+      if flags & 128 != 0 {
+        for _ in 0..<(try r.u16()) {
+          let (node, units) = (Int(try r.u16()), try r.f())
+          guard nodes.indices.contains(node), nodes[node].dashed, units > 0 else {
+            throw VectorRecordError.invalidRow
+          }
+          nodes[node].shape?.pathLength = units
+        }
+      }
+    #endif
     let fit: (Int, Int)? = align == 0 ? nil : ((align - 1) % 3, (align - 1) / 3)
-    return (
-      VectorRecord(
+    #if VECTOR_LOOPS
+      var parts: [UInt32: VectorTemplate] = [:]
+      if placement & 128 != 0 {
+        let partCount = try r.u16()
+        guard partCount > 0 else { throw VectorRecordError.kind(UInt8(placement)) }
+        for _ in 0..<partCount {
+          let node = Int(try r.u16())
+          let end = node + Int(try r.u8())
+          let site = try r.u32()
+          // A part stands in the group of its loop, or in an element of the same item.
+          guard node < end, end <= count, nodes[node].parent != nil, parts[site] == nil else {
+            throw VectorRecordError.invalidParent
+          }
+          let first = rows.firstIndex { $0.site == site } ?? 0
+          let last = rows.lastIndex { $0.site == site }.map { $0 + 1 } ?? 0
+          guard (first..<last).allSatisfy({ (node..<end).contains(boundShapes[$0] ?? node) }) else {
+            throw VectorRecordError.invalidRow
+          }
+          parts[site] = VectorTemplate(nodes: node..<end, rows: first..<last)
+        }
+      }
+      let record = VectorRecord(
         viewBox: viewBox, align: fit, slice: flags & 2 != 0, label: label, nodes: nodes, rows: rows,
-        boundShapes: boundShapes),
-      r.at
-    )
+        boundShapes: boundShapes, parts: parts)
+    #else
+      let record = VectorRecord(
+        viewBox: viewBox, align: fit, slice: flags & 2 != 0, label: label, nodes: nodes, rows: rows,
+        boundShapes: boundShapes)
+    #endif
+    return (record, r.at)
   }
 
   /// The shape's outline: segments, or an ellipse or rect drawn as SVG 2
@@ -387,6 +503,12 @@ extension VectorRecord {
   ) {
     let p = CGMutablePath()
     var length: CGFloat = 0
+    #if VECTOR_MOTION
+      // A rect whose corners can open has them from the start, as kind 4.
+      let (kind, square) = kind == 4 ? (3, false) : (kind, true)
+    #else
+      let square = true
+    #endif
     switch kind {
     case 1:
       let n = Int(try r.u16())
@@ -444,7 +566,7 @@ extension VectorRecord {
     case 3:
       let (x, y, w, h, rx, ry) = (try r.f(), try r.f(), try r.f(), try r.f(), try r.f(), try r.f())
       if measure { length = 2 * (max(0, w) + max(0, h)) }
-      if rx <= 0 || ry <= 0 {
+      if square && (rx <= 0 || ry <= 0) {
         p.move(to: CGPoint(x: x, y: y))
         p.addLine(to: CGPoint(x: x + w, y: y))
         p.addLine(to: CGPoint(x: x + w, y: y + h))

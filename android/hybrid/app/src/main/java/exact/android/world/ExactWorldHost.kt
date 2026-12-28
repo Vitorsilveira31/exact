@@ -173,3 +173,16 @@ internal class ExactWorldHost {
         return surface?.dispatchGenericMotionEvent(event) ?: false
     }
 }
+
+internal const val APP_SURFACES = false
+internal const val SURFACE_KEYBOARD = false
+internal fun SurfaceCanvas.blurSurface(id: Int) {}
+internal typealias CanvasOwner = MotionOwner
+internal fun SceneState.isSurface(node: SceneNode) = false
+typealias SurfaceCanvas = KeyCanvas
+internal fun SurfaceCanvas.cancelSurfaces() {}
+internal fun SurfaceCanvas.recheckSurfaces() {}
+internal fun SurfaceCanvas.hasSurface(node: SceneNode) = false
+internal fun SurfaceCanvas.describeSurface(node: SceneNode, info: android.view.accessibility.AccessibilityNodeInfo) {}
+internal fun SurfaceCanvas.hasSurfaceDescendant(id: Int) = false
+internal fun SurfaceCanvas.drawSurface(node: SceneNode, canvas: android.graphics.Canvas, width: Float, height: Float, corners: android.graphics.Path?) {}

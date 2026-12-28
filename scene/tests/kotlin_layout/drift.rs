@@ -124,7 +124,7 @@ pub(super) fn expected() -> Vec<(&'static RecordLayout, Vec<Getter>)> {
         "the selected table and Rust must publish the same records"
     );
     rust.values()
-        // Android never builds the fields that hold this record.
+        // This catalogue omits the optional layers of a gradient.
         .filter(|record| record.name != "GradientLayer")
         .map(|&record| {
             let mut getters = Vec::new();

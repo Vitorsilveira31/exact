@@ -180,6 +180,35 @@ pub(super) fn check_injects<'a>(
     }
     let mut env = ProvideEnv::from_vec(provided);
     let mut cache = InjectCache::new(file, unexpanded);
+    if let Some(routes) = &file.routes {
+        for row in &routes.rows {
+            let Some(parent) = contract_syntax::inline::routes::providing_parent(file, routes, row)
+            else {
+                continue;
+            };
+            let owner = cache.component_index[routes.rows[parent].component.as_deref().unwrap()];
+            let child = row.component.as_deref().unwrap();
+            let outer = env.len();
+            let owner_scope = cache.scope(owner, types, file);
+            for b in &file.components[owner].provides {
+                env.push(Provider::new(b, &owner_scope, types, file)?);
+            }
+            check_inject_use(
+                child,
+                &[],
+                row.span,
+                scope,
+                types,
+                file,
+                &mut env,
+                None,
+                0,
+                0,
+                &mut cache,
+            )?;
+            env.truncate(outer);
+        }
+    }
     check_inject_nodes(nodes, scope, types, file, &mut env, None, 0, 0, &mut cache)
 }
 

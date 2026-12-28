@@ -667,6 +667,11 @@ component App:
     for (body, code, message) in [
         ("busy", "busy", generic),
         ("invalidArgument", "invalidArgument", generic),
+        ("PermissionDenied", "PermissionDenied", generic),
+        ("Cancelled", "Cancelled", generic),
+        ("MissingEntitlement", "MissingEntitlement", generic),
+        ("AccountUnavailable", "AccountUnavailable", generic),
+        ("MissingEntitlement: private", "error", generic),
         ("busy: private", "error", generic),
         ("unsafeInteger", "error", generic),
         ("unsafeInteger\0Field rows[].id", "error", "Field rows[].id"),
@@ -1060,7 +1065,7 @@ export async function bgConcurrent() {
   return a === "val-a" && b === "val-b";
 }
 export async function bgCatchError() {
-  for (const key of ["fail", "busy", "invalidArgument"]) {
+  for (const key of ["fail", "busy", "invalidArgument", "PermissionDenied"]) {
     try { await fetchLocal({ key }); return false; }
     catch (e) {
       if (e.message !== "native provider declined the request") throw e;
@@ -1142,6 +1147,7 @@ export async function bgExpire() {
             let body: &[u8] = match args.as_str() {
                 r#"{"key":"busy"}"# => b"busy",
                 r#"{"key":"invalidArgument"}"# => b"invalidArgument",
+                r#"{"key":"PermissionDenied"}"# => b"PermissionDenied",
                 _ => b"busy: /private/WAKE_PATH/db SELECT WAKE_SQL",
             };
             exact_ibex_local_bridge_complete(bridge, id, false, body.as_ptr(), body.len());

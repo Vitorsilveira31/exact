@@ -708,10 +708,12 @@ fn a_world_table_mounts_the_named_row_with_an_empty_argument_object() {
         WorldRow {
             surface: "first",
             make: make_first,
+            saves: true,
         },
         WorldRow {
             surface: "second",
             make: make_second,
+            saves: true,
         },
     ];
     let counters = Counters::new();
@@ -916,6 +918,7 @@ fn mount_and_close_return_while_the_world_is_still_being_made() {
     let table = [WorldRow {
         surface: "slow",
         make: make_slow,
+        saves: true,
     }];
     let counters = Counters::new();
     let started = Instant::now();
@@ -1153,6 +1156,7 @@ fn c_abi_a_refusal_after_the_mount_returned_ends_the_world_with_its_reason() {
     let table = [WorldRow {
         surface: "refused",
         make: refuses,
+        saves: true,
     }];
     let counters = Counters::new();
     let handle = unsafe {
@@ -1297,6 +1301,7 @@ fn panicking_tick_ends_world_reports_refusal_and_notifies_fault_sink() {
     let row = WorldRow {
         surface: "panic-tick",
         make: panicking_tick_make,
+        saves: true,
     };
     let session = WorldSession::start_row_with(
         &row,
@@ -1341,6 +1346,7 @@ fn panicking_frame_retires_mount_and_keeps_host_alive() {
     let row = WorldRow {
         surface: "panic-frame",
         make: panicking_frame_make,
+        saves: true,
     };
     let session = WorldSession::start_row_with(
         &row,

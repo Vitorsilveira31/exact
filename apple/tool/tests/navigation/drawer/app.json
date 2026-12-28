@@ -1,0 +1,4 @@
+{
+  "app": { "id": "org.exact.drawer", "name": "Decks" },
+  "host": { "ios": { "deviceFamily": ["iphone", "ipad"] } }
+}

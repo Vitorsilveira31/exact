@@ -9,7 +9,7 @@ use crate::color::ColorDepth;
 pub use crate::handlers::{CallHandler, FixtureHttp, HttpHandler};
 use crate::image::{Images, Protocol};
 use crate::measure::CellPlatform;
-use crate::paint::{paint, scroll_port, PaintContext, Painted};
+use crate::paint::{inert, paint, scroll_port, PaintContext, Painted};
 use crate::surface::TerminalCapabilities;
 use crate::{COLUMN, ROW};
 use exact_core_engine::{Capability, CoreEngine, TerminalCompanion, TerminalSurfaceSample};
@@ -59,6 +59,10 @@ pub struct TranscriptEntry {
     pub bottom: usize,
 }
 
+/// Each open dialog, with the focus that it took over.
+#[derive(Default)]
+pub(crate) struct OpenDialogs(pub(crate) Vec<(String, Option<u32>)>);
+
 /// Exact 3 terminal host wrapping one `CoreEngine` session.
 pub struct Host<
     C: CallHandler = (),
@@ -101,6 +105,7 @@ pub struct Host<
     surface_seq: u64,
     /// Current keyboard focus responder (host-owned over applied snapshot).
     pub(crate) focus: Option<u32>,
+    pub(crate) dialogs: Option<Box<OpenDialogs>>,
     /// Caret offset in grapheme clusters for focused editable field.
     pub(crate) caret: usize,
     /// Live editable text values mirrored locally while typing.
@@ -216,6 +221,7 @@ impl<
             surface_printed: String::new(),
             surface_seq: 0,
             focus: None,
+            dialogs: None,
             caret: 0,
             field_text: HashMap::new(),
             scroll: HashMap::new(),
@@ -266,6 +272,7 @@ impl<
         self.presented = None;
         self.shown_at_frame.clear();
         self.focus = None;
+        self.dialogs = None;
         self.caret = 0;
         self.field_text.clear();
         self.scroll.clear();
@@ -403,12 +410,7 @@ impl<
                 }
             }
 
-            while !matches!(
-                self.engine.run(),
-                exact_engine_api::Verdict::Idle
-                    | exact_engine_api::Verdict::Ended
-                    | exact_engine_api::Verdict::Suspended
-            ) {}
+            self.run_turns();
 
             // Drain app calls (`released_calls` -> `Reply::Called`).
             let pending_calls: Vec<Call<Capability>> = self.engine.released_calls();
@@ -485,15 +487,20 @@ impl<
             }
         }
         if applied_now || self.pending_ack.is_none() {
-            let commands = std::mem::take(&mut self.pending_commands);
-            for (name, args) in commands {
-                self.execute_command(&name, &args);
-            }
+            // An action can open a dialog and then move the focus into it.
             let latest_modals = self.engine.open_modals();
             if self.companion.open_modals != latest_modals {
                 self.companion.open_modals = latest_modals;
                 self.generation = self.generation.wrapping_add(1);
                 self.reconcile_focus();
+            }
+            let commands = std::mem::take(&mut self.pending_commands);
+            let before = (self.focus, self.caret);
+            for (name, args) in commands {
+                self.execute_command(&name, &args);
+            }
+            if (self.focus, self.caret) != before {
+                self.generation = self.generation.wrapping_add(1);
             }
         }
         self.clamp_scroll_offsets();
@@ -504,6 +511,15 @@ impl<
             self.closed = true;
         }
         Ok(())
+    }
+
+    fn run_turns(&mut self) {
+        while !matches!(
+            self.engine.run(),
+            exact_engine_api::Verdict::Idle
+                | exact_engine_api::Verdict::Ended
+                | exact_engine_api::Verdict::Suspended
+        ) {}
     }
 
     fn dispatch_pending_calls(&mut self, pending_calls: Vec<Call<Capability>>) -> bool {
@@ -570,8 +586,9 @@ impl<
                 if target.is_empty() {
                     self.closed = true;
                 } else {
-                    self.engine.close_terminal_modal_silently(target);
-                    self.reconcile_focus();
+                    // The commit has already closed it, and a later command can have opened it
+                    // again. That opening takes the focus anew.
+                    self.return_focus(target);
                 }
             }
             "openURL" => {
@@ -582,12 +599,8 @@ impl<
             "focus" => {
                 if let Some(id) = args.first().and_then(Value::as_str) {
                     if let Some(node) = self.find_by_id(id).or_else(|| self.find_by_test_id(id)) {
-                        let prev = (self.focus, self.caret);
                         self.focus = Some(node);
                         self.sync_caret_to_end(node);
-                        if (self.focus, self.caret) != prev {
-                            self.generation = self.generation.wrapping_add(1);
-                        }
                     }
                 }
             }
@@ -909,7 +922,7 @@ impl<
         let Some(item) = self.snapshot.item(node) else {
             return;
         };
-        if self.snapshot.inert(node) {
+        if inert(&self.snapshot, &self.companion, node) {
             return;
         }
         let meta = self.companion.nodes.get(&node);
@@ -937,10 +950,54 @@ impl<
         self.companion
             .nodes
             .get(&node)
-            .is_none_or(|m| !m.negative_tab_index)
+            .is_none_or(|m| !m.negative_tab_index())
+    }
+
+    /// Forget an open dialog, and give the focus back to the control that had it before. A
+    /// dialog above keeps the focus and returns it to that control later.
+    fn return_focus(&mut self, id: &str) {
+        let Some(open) = self.dialogs.as_mut().map(|open| &mut open.0) else {
+            return;
+        };
+        let Some(at) = open.iter().position(|(open, _)| open == id) else {
+            return;
+        };
+        let (_, before) = open.remove(at);
+        if let Some((_, above)) = open.get_mut(at) {
+            *above = before;
+            return;
+        }
+        self.focus = before;
+        if let Some(node) = before {
+            self.sync_caret_to_end(node);
+        }
+    }
+
+    /// An opened dialog takes the focus. A closed one returns it.
+    fn follow_dialogs(&mut self) {
+        if self.companion.open_modals.is_empty() && self.dialogs.is_none() {
+            return;
+        }
+        let now = std::mem::take(&mut self.companion.open_modals);
+        let mut at = 0;
+        while let Some((id, _)) = self.dialogs.as_ref().and_then(|open| open.0.get(at)) {
+            if now.get(at) == Some(id) {
+                at += 1;
+            } else {
+                let id = id.clone();
+                self.return_focus(&id);
+            }
+        }
+        let mut dialogs = self.dialogs.take().unwrap_or_default();
+        for id in &now[dialogs.0.len()..] {
+            dialogs.0.push((id.clone(), self.focus.take()));
+        }
+        self.dialogs = (!dialogs.0.is_empty()).then_some(dialogs);
+        self.companion.open_modals = now;
     }
 
     fn reconcile_focus(&mut self) {
+        self.follow_dialogs();
         let mut order = self.focusable_order();
         if let Some(cur) = self.focus {
             if order.contains(&cur) {
@@ -1020,10 +1077,70 @@ impl<
             .map(|(&nid, _)| nid)
     }
 
-    /// Press a specific node ID via `CoreEngine::post(Event::Press)`.
+    /// Press a specific node ID via `CoreEngine::post(Event::Press)`, then do what its
+    /// `command` asks of the dialog that `commandfor` names, unless the press calls
+    /// `preventDefault()`.
     pub fn press_node(&mut self, node: u32) -> Result<(), String> {
-        self.engine.post(Event::Press { node });
+        let item = self.snapshot.item(node);
+        let disabled = item.is_none_or(|i| i.node.flags & exact_scene::flag::DISABLED != 0);
+        let meta = self.companion.node(node);
+        let command = meta.and_then(|m| {
+            let command = m.dialog_command.clone();
+            command.filter(|_| !disabled && !inert(&self.snapshot, &self.companion, node))
+        });
+        // Without an action, the engine would run the command itself and send no Close.
+        if command.is_none() || meta.is_some_and(|m| m.has_press) {
+            self.engine.post(Event::Press { node });
+        }
+        if let Some((action, id)) = command {
+            self.run_turns();
+            let commands = self.engine.drain_terminal_commands();
+            let prevented = commands.iter().any(|(name, _)| name == "preventDefault");
+            self.pending_commands.extend(commands);
+            // The press can also have disabled the button.
+            if !prevented && self.engine.terminal_enabled(node) {
+                self.command_dialog(&action, &id)?;
+            }
+        }
         self.settle()
+    }
+
+    fn command_dialog(&mut self, action: &str, id: &str) -> Result<(), String> {
+        // The press can have mounted the dialog or changed it, which the snapshot does not
+        // show yet.
+        let Some((dialog, inert)) = self.engine.terminal_dialog(id) else {
+            return Ok(());
+        };
+        match action {
+            // A dialog that is inert itself stays closed. An inert page does not stop it.
+            "show-modal" if !inert => {
+                self.engine.show_terminal_modal(id);
+                // The press can have closed the dialog, whose focus then returns first.
+                let show = ("showModal".to_owned(), vec![Value::str(id)]);
+                self.pending_commands.push(show);
+            }
+            "close" | "request-close" => {
+                self.dismiss(id, Some(dialog), action == "request-close")?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Close an open dialog for a person.
+    pub(crate) fn dismiss(
+        &mut self,
+        id: &str,
+        dialog: Option<u32>,
+        cancelable: bool,
+    ) -> Result<(), String> {
+        if self.engine.dismiss_terminal_modal(id, dialog, cancelable)? {
+            // The `close` action can have opened the dialog again. As for `close(id)`, the
+            // focus returns before that opening takes it.
+            let close = ("close".to_owned(), vec![Value::str(id)]);
+            self.pending_commands.push(close);
+        }
+        Ok(())
     }
 
     /// Replace text on an editable field via `CoreEngine::post(Event::Text)`.

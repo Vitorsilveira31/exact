@@ -15,6 +15,8 @@ const ROUTED: &str = "apps/web-fixture/routes";
 const READ: &str = "web/tests/route-loading/read-routes";
 const STACK_ROUTES: &str = "web/tests/route-loading/stack-routes";
 
+#[path = "data_split_tests/client_shell_tests.rs"]
+mod client_shell;
 #[path = "data_split_tests/drawn_routes_tests.rs"]
 mod drawn_routes;
 #[path = "data_split_tests/fixture_tests.rs"]
@@ -423,19 +425,22 @@ fn the_views_check_refuses_views_left_in_the_runtime() {
 }
 
 #[test]
-fn fullscreen_entry_keeps_the_press_synchronous_but_exit_can_split() {
+fn a_command_that_needs_the_press_keeps_the_page_whole() {
     let pages: String = (1..8)
         .map(|n| format!("  page{n} \"/p{n}\" render=build\n"))
         .collect();
     for (command, split) in [
         ("requestFullscreen(\"player\")", false),
         ("exitFullscreen()", true),
+        ("share(url=\"/a\")", false),
+        ("send outcome = share(url=\"/a\")", false),
     ] {
         let source = format!(
             r#"routes nav:
   home "/" render=build
 {pages}
 component App:
+  mutation outcome as shape string
   action change:
     {command}
   action next:
@@ -776,13 +781,37 @@ fn the_second_preparation_of_a_shell_keeps_the_session_selection() {
 }
 
 #[test]
-fn client_shell_with_an_extra_document_keeps_each_activation() {
+fn a_client_shell_shares_one_runtime_with_its_extra_documents() {
     let app = local_routes(true, 48);
+    // A class for this style would save bytes only in the document that draws the view.
+    let source = app.path().join("app.contract");
+    let text = std::fs::read_to_string(&source).unwrap();
+    let styled = r#"" font-size=19 padding=7 margin=5 text-align="center""#;
+    let text = text.replace("Screen 1 row 0\"", &format!("Screen 1 row 0{styled}"));
+    std::fs::write(source, text).unwrap();
     let path = app.path().join("app.json");
     let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     manifest["web_entries"] = serde_json::json!(["/page1"]);
     std::fs::write(path, manifest.to_string()).unwrap();
-    assert_cached_session(app.path());
+    let (regions, files) = published(app.path(), Default::default());
+    assert_eq!(regions["templates"].as_object().unwrap().len(), 8);
+    let entries = regions["entries"].as_object().unwrap();
+    let routes: BTreeMap<_, _> = entries
+        .iter()
+        .map(|(file, row)| (row["route"].as_str().unwrap(), file))
+        .collect();
+    assert_eq!(
+        routes.keys().copied().collect::<Vec<_>>(),
+        ["home", "page1"]
+    );
+    let html = |route| std::str::from_utf8(&files[Path::new(routes[route])]).unwrap();
+    assert!(!html("home").contains("Screen ") && html("page1").contains("Screen 1 row 0"));
+    let runtime = regions["continuation"].as_str().unwrap();
+    assert!(html("home").contains(runtime) && html("page1").contains(runtime));
+    // Without a view worth a fetch of its own, each document keeps the one cached script.
+    let small = local_routes(true, 1);
+    std::fs::write(small.path().join("app.json"), manifest.to_string()).unwrap();
+    assert_cached_session(small.path());
 }
 
 #[test]
@@ -847,6 +876,9 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
         "addEventListener('popstate',",
         "const regionArms=",
         "function regionArm(name){",
+        "let regionShown",
+        "function regionSeen(){",
+        "function regionFailed(",
     ];
     library
         .into_iter()
@@ -861,7 +893,7 @@ fn unwrapped(library: Vec<String>) -> Vec<String> {
 /// the document's own activation: the monolithic publication's script, its statements each
 /// where the split moved it, bound to the boot in place of `document.currentScript`. What the
 /// cold entry reads from its URL (a query, a malformed escape) is therefore read by the same
-/// code.
+/// code. Only a page with split views sends reads early.
 #[test]
 fn a_route_module_and_the_library_are_the_monolithic_activation() {
     for app in [NOTES, ROUTED, READ] {
@@ -885,6 +917,25 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
         let library = unwrapped(statements(library_of(&runtime).unwrap()));
         let templates = regions["templates"].as_object().unwrap().values();
         let views = views(templates.map(|path| read(path.as_str().unwrap())));
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join(app);
+        let (plan, _) = contract::compile_path_mapped(&source.join("app.contract")).unwrap();
+        let plan = crate::plan::Plan::new(&plan);
+        let early = crate::routes::requests::split_reads(&plan);
+        let early = [(false, false), (false, true), (true, false), (true, true)].map(
+            |(launch, startup)| {
+                let transport = crate::routes::requests::Transport {
+                    startup,
+                    mutations: !plan.mutations.is_empty(),
+                    split_reads: &early,
+                    ..Default::default()
+                };
+                crate::routes::requests::split_read_parts(launch, transport)
+            },
+        );
+        let without_early = |text: String| {
+            let parts = early.iter().flatten().filter(|(_, part)| !part.is_empty());
+            parts.fold(text, |text, (_, part)| text.replace(part, ""))
+        };
         let mut compared = 0;
         for (file, entry) in regions["entries"].as_object().unwrap() {
             let module = read(entry["template"].as_str().unwrap());
@@ -904,7 +955,14 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .strip_prefix("export default function(r,regionLibrary){")
                 .and_then(|rest| rest.strip_suffix('}'))
                 .unwrap();
-            let mut route = statements(route_body);
+            // Only a runtime that loads as a module can start after a traversal.
+            let mut route_body = unhandled(route_body);
+            let (before, after) = crate::routes::requests::EARLY_TRAVERSAL;
+            for added in [before, after] {
+                assert_eq!(route_body.matches(added).count(), 1, "{app} {file}");
+                route_body = route_body.replacen(added, "", 1);
+            }
+            let mut route = statements(&route_body);
             assert!(
                 route[0].contains("regionLibrary({"),
                 "{app} {file}: {}",
@@ -915,7 +973,7 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                 .iter()
                 .chain(&library)
                 .chain(&views)
-                .map(|s| unhandled(s).trim_end_matches(';').to_owned())
+                .map(|s| without_early(unhandled(s)).trim_end_matches(';').to_owned())
                 .collect();
             let mut monolithic: Vec<String> = statements(body)
                 .iter()
@@ -934,6 +992,27 @@ fn a_route_module_and_the_library_are_the_monolithic_activation() {
                         .and_then(|rest| rest.strip_suffix(";drain(refused);}"));
                     if let Some(activation) = activation {
                         *statement = activation.to_owned();
+                    }
+                }
+            }
+            // Such a page also keeps the early edits of its choices, which its controls then deliver.
+            let delivers = |s: &String| s.starts_with("function deliverPicks(");
+            if !joined.iter().any(delivers) && monolithic.iter().any(delivers) {
+                monolithic.retain(|s| !delivers(s) && !s.starts_with("deliverPicks("));
+                let activates = |s: &&mut String| s.starts_with("function controlActivate(");
+                for statement in monolithic.iter_mut().filter(activates) {
+                    let (before, rest) = statement.split_once("if(t){").unwrap();
+                    let (_, after) = rest.split_once("const seen=").unwrap();
+                    *statement = format!("{before}const seen={after}");
+                    for (kept, plain) in [
+                        ("const picks=r._picks,held=picks?.held;", ""),
+                        ("const t=held?.get(n);", ""),
+                        ("if(!t&&(", "if("),
+                        ("cur===cold))", "cur===cold)"),
+                        ("||t;if(n===active)", ";if(n===active)"),
+                    ] {
+                        assert_eq!(statement.matches(kept).count(), 1, "{app} {file}: {kept}");
+                        *statement = statement.replacen(kept, plain, 1);
                     }
                 }
             }

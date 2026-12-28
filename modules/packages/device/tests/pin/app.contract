@@ -1,0 +1,41 @@
+use requestPinWidget, WidgetChoice from "@exact/device"
+
+type Row = { id: string, title: string }
+type City = { id: string, name: string, degrees: number }
+type ForecastProps = { cities: City[] }
+type ForecastEntry = { date: number, props: ForecastProps }
+type Page = { platform: string }
+type Choices = { city: string? }
+
+component App:
+  resource page = exactPage() as shape Page
+  mutation offer as shape bool
+  derive cities = [City(id="oslo", name="Oslo", degrees=2), City(id="rome", name="Rome", degrees=14)]
+  derive cityRows = cities.map(c => Row(id=c.id, title=c.name))
+  derive forecasts = [ForecastEntry(date=0, props=ForecastProps(cities=cities))]
+  action add(id: string):
+    send offer = requestPinWidget(kind="forecast", configuration=[WidgetChoice(name="city", value=id)])
+  view:
+    column gap=16 padding=24:
+      if page.platform == "android":
+        for city in cities key=city.id:
+          button `Add ${city.name}` press=add(city.id)
+      if offer == some(false):
+        text "Hold the home screen to add the widget" role="status"
+      if failed(offer) && failure(offer)?.code != some("Cancelled"):
+        text "The widget was not added" role="status"
+
+component Forecast:
+  inject:
+    snapshot_configuration: Choices
+  props:
+    cities: City[]
+  derive chosen = match snapshot_configuration.city { case some(id) => cities.find(c => c.id == id), case none => cities.at(0) }
+  view:
+    column gap=4 background-color="light-dark(#ffffff, #101828)":
+      match chosen:
+        some(city):
+          text city.name color="light-dark(#111111, #ffffff)" font-weight=600
+          text `${city.degrees}°` color="light-dark(#111111, #ffffff)" font-size=28
+        none:
+          text "Open the app" color="light-dark(#111111, #ffffff)"

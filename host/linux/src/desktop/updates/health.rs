@@ -204,7 +204,10 @@ impl Installation {
             return self.run_live();
         }
         let entry = self.entry.clone();
+        // An update brings no font files, so they are the installed ones.
+        let folder = self.config.embedded_dir.clone();
         self.observed(Self::load, |content, witness| {
+            fonts::register(&content.plan, &folder)?;
             facts::show(
                 content.app,
                 content.plan,

@@ -1,4 +1,5 @@
 check = "cargo test -p exact-apple-tool --test simulator -- --ignored --test-threads=1 share::a_share"
+builds = "Build the sharing apps and their extensions with generated core links."
 
 exclusive = ["simulator", "cache:apple-session"]
 prebuilt = ["cache:apple-simulator"]
@@ -6,10 +7,10 @@ prebuilt = ["cache:apple-simulator"]
 gate = false
 platform = "macos"
 package = "exact-apple-tool"
-paths = ["apple", "engine", "js", "apps/hello"]
+paths = ["apple", "engine", "js", "apps/hello", "modules/apple-runtime/ExactShare.swift"]
 requires = [
     "xcrun --find simctl",
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
 ]
 
-reason = "Check which extensions contain the share handler and follow text and links from the system sheet to the receiving app, and a share that the extension posts to a server."
+reason = "Check which extensions contain the share handler and follow text and links from the system sheet to the receiving app, and shares that the extension posts to a server, also with the token of the app's sign-in."

@@ -23,7 +23,7 @@ extension AppRoutePane {
   }
 
   override func draggingEnded(_ sender: NSDraggingInfo) {
-    dropHost?.exitLocalDrag(sender)
+    dropHost?.draggingEnded(sender)
   }
 
   override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {

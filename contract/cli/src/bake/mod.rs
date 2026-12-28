@@ -1148,15 +1148,12 @@ fn check_finite_args(name: &str, args: &[Value]) -> Result<(), BakeRunError> {
 fn resource_reads_store_dep(plan: &Plan, index: usize, reads_store: &[bool]) -> bool {
     let mut visited_derives = BTreeSet::new();
     let row = &plan.resources[index];
-    let mut stack: Vec<Code> = match plan.pagination(exact_plan::ResourcesId(index as u32)) {
-        Some(page) => vec![page.query_key_expr],
-        None => row
-            .gate
-            .iter()
-            .chain(row.args.iter())
-            .map(|id| plan.arg(id).expr)
-            .collect(),
-    };
+    let page = plan.pagination(exact_plan::ResourcesId(index as u32));
+    let inputs = row.gate.iter().chain(row.args.iter());
+    let mut stack: Vec<Code> = inputs
+        .map(|id| plan.arg(id).expr)
+        .chain(page.map(|page| page.query_key_expr))
+        .collect();
     while let Some(code) = stack.pop() {
         for inst in exact_plan::bytecode::instructions(plan.code(code)).flatten() {
             match inst.op {
@@ -1234,7 +1231,7 @@ mod tests {
     use exact_kernel_style::PropId;
 
     #[test]
-    fn bake_dependencies_follow_the_complete_page_key() {
+    fn bake_dependencies_follow_the_page_key_and_the_gate() {
         for (next, gate) in [
             ("some(page)", "time.seed > 0"),
             ("some(time.seed.toString())", "true"),

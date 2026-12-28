@@ -12,21 +12,39 @@ use crate::{
     provenance,
 };
 
-/// Check a saved or unsaved Contract entry with the release web publisher.
+/// Check a saved or unsaved Contract entry with the web publisher.
 pub fn check_source(entry: &Path, source: &str) -> Vec<Diagnostic> {
     let mut session = contract::CompileSession::new();
     session.set_contract_overlay(entry, source);
     check_session(entry, &mut session)
 }
 
-/// Run web admission against the editor's entry and imported buffers.
+/// Run web admission against the editor's entry and imported buffers. The development page keeps
+/// parts that a release leaves out, so it can refuse an app that a release accepts.
 pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Vec<Diagnostic> {
+    let refused = |finding: &Diagnostic| finding.severity == exact_diag::Severity::Error;
+    let mut findings = check_build(entry, session, false);
+    if !findings.iter().any(refused) {
+        findings.extend(
+            check_build(entry, session, true)
+                .into_iter()
+                .filter(refused),
+        );
+    }
+    findings
+}
+
+fn check_build(
+    entry: &Path,
+    session: &mut contract::CompileSession,
+    development: bool,
+) -> Vec<Diagnostic> {
     let app = entry.parent().unwrap_or(Path::new("."));
     // The publisher uses a canonical root. The overlay itself may not exist on disk.
     let root = app.canonicalize().unwrap_or_else(|_| app.to_owned());
     let path = entry.file_name().map(|name| root.join(name));
     let entry = path.as_deref().unwrap_or(entry);
-    let compiled = match session.compile_path_mapped_with_omissions(entry, false) {
+    let compiled = match session.compile_path_mapped_with_omissions(entry, development) {
         Ok(compiled) => compiled,
         Err(errors) => {
             return errors
@@ -38,7 +56,7 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
     let options = crate::Build {
         app: root.clone(),
         out: Default::default(),
-        development: false,
+        development,
         fragment: None,
     };
     let mut census = crate::census::Census::default();
@@ -53,9 +71,17 @@ pub fn check_session(entry: &Path, session: &mut contract::CompileSession) -> Ve
                     || w.id == crate::diagnostic::SHARE_TARGET.name
                     || w.id == crate::diagnostic::MOTION_IGNORED.name
                     || w.id == crate::diagnostic::REPEATED_SHEET.name
+                    || w.id == crate::diagnostic::CANVAS_KEYBOARD.name
+                    || w.id == crate::diagnostic::KEPT_OFF.name
             })
             .collect(),
     };
+    let manifest = compiled.1.admitted_manifest();
+    if manifest.is_some_and(|(manifest, _)| manifest.json["multiTouchWorlds"].get(0).is_some()) {
+        let message = "`multiTouchWorlds` in app.json has no effect on web. Set `multiTouch: true` in the game's page.mjs for the web.";
+        let warning = Diagnostic::new(exact_diag::ids::CHECK_WARNING, message);
+        findings.push(warning.actual("multiTouchWorlds"));
+    }
     if findings.is_empty() {
         return findings;
     }
@@ -117,7 +143,7 @@ pub(crate) fn snapshot_data(
     use crate::projection::props;
 
     let mut selected = Plan::new(plan);
-    selected.facts.route_arms = Some(crate::regions::selection(plan, runner));
+    selected.facts.route_arms = Some(crate::regions::selection(plan, runner)).into();
     for (site, node) in plan.nodes.iter().enumerate() {
         if !crate::regions::included(&selected, node.parent, node.arm) {
             continue;
@@ -184,85 +210,6 @@ pub(crate) fn omit_native_hatch_props(plan: &mut exact_plan::Plan) {
     }
 }
 
-fn image_refusal(plan: &Plan, site: usize, decorative: Option<bool>) -> Option<Diagnostic> {
-    use crate::diagnostic::INPUT;
-    use crate::projection::props;
-    use exact_kernel_style::PropId::*;
-
-    if let Some(label) = props::binding(plan, site, AccessibilityLabel) {
-        let text = crate::plan::literal_string(plan, label.expr)?;
-        if !text.is_empty() {
-            return text.trim().is_empty().then(|| refusal(
-                INPUT,
-                "This image alternative contains only whitespace",
-                r#"Describe the image or remove the whitespace to write `alt=""` for decoration"#,
-            ));
-        }
-        let conflict = if props::has_prop(plan, site, TabIndex) {
-            "tabindex"
-        } else if props::direct(plan, site, AccessibilityRole) == Some("img") {
-            "role"
-        } else if props::hidden(plan, site) == Some(false) {
-            "aria-hidden"
-        } else {
-            return None;
-        };
-        return Some(refusal(
-            INPUT,
-            format!("An empty image alternative conflicts with `{conflict}`"),
-            format!(
-                "Remove `{conflict}` for decoration or describe the image with a nonempty `alt`"
-            ),
-        ));
-    }
-    let labelled = props::binding(plan, site, AccessibilityLabelledBy).is_some_and(|b| {
-        crate::plan::literal_string(plan, b.expr).is_none_or(|s| !s.trim().is_empty())
-    });
-    if labelled
-        || props::hidden(plan, site) == Some(true)
-        || props::artwork::decorative(plan, site, decorative)
-    {
-        return None;
-    }
-    Some(refusal(
-        INPUT,
-        "This image has no text alternative",
-        r#"Describe the image with `alt="…"` or mark it as decorative with `alt=""`"#,
-    ))
-}
-
-pub(crate) fn images(
-    plan: &Plan,
-    map: &contract::SourceMap,
-    app: &Path,
-    census: &mut crate::census::Census,
-) {
-    let mut images = std::collections::BTreeMap::new();
-    for &site in &census.image_sites {
-        let decorative = census.decorative_images.get(&site).copied();
-        let Some(issue) = image_refusal(plan, site, decorative) else {
-            continue;
-        };
-        let (_, finding) = images
-            .entry((map.node(site), issue.message.clone()))
-            .or_insert((site, issue));
-        for call in map.node_calls(plan, site) {
-            let Ok(range) = provenance::span(map, call, app) else {
-                continue;
-            };
-            if !finding.related.iter().any(|r| r.range == range) {
-                finding.related.push(exact_diag::Related {
-                    range,
-                    note: "This call includes the image".into(),
-                });
-            }
-        }
-    }
-    for (site, finding) in images.into_values() {
-        census.record_refusal(format!("node:{site}"), finding);
-    }
-}
-
 fn can_paint_progressive_blur(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
     use exact_kernel_style::PropId;
     let Some(material) = crate::plan::first_prop(plan, node, PropId::BackgroundMaterial) else {
@@ -292,10 +239,23 @@ fn authored_nodes(
     use crate::plan::{first_prop, scalar_literal};
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
-    let mut unnamed = std::collections::BTreeSet::new();
     for (site, node) in plan.view_nodes() {
-        if node.node_type == exact_kernel_style::NodeType::Image as u8 {
-            census.image_sites.push(site);
+        if exact_core_plan::native_tables::is_audio(plan, &node) {
+            for (id, name) in [
+                (PropId::StartTime, "startTime"),
+                (PropId::EndTime, "endTime"),
+            ] {
+                if let Some(binding) = first_prop(plan, &node, id) {
+                    let mut diagnostic = refusal(
+                        STATIC,
+                        format!("Audio `{name}` requires a standalone iOS app."),
+                        format!("Remove `{name}` from the audio"),
+                    );
+                    diagnostic.range =
+                        provenance::binding(map, site, &binding, app).map(|(_, range)| range);
+                    census.record_refusal(format!("node:{site}:{name}"), diagnostic);
+                }
+            }
         }
         if node.node_type == NodeType::TextInput as u8 {
             if let Err(why) = props::password_type(plan, site) {
@@ -324,6 +284,11 @@ fn authored_nodes(
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
         }
+        if let Some([why, fix]) = crate::swipes::refusal(plan, &node) {
+            let mut diagnostic = refusal(STATIC, why, fix);
+            diagnostic.range = provenance::range(map, site, app).ok();
+            census.record_refusal(format!("node:{site}"), diagnostic);
+        }
         if let Some(why) = crate::list_window::end_refusal(plan, exact_plan::NodesId(site as u32)) {
             let mut diagnostic = refusal(
                 crate::diagnostic::INPUT,
@@ -332,21 +297,6 @@ fn authored_nodes(
             );
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
-        }
-        if props::dialog(plan, &node)
-            && !props::dialog_named(plan, site)
-            && map
-                .node(site)
-                .is_none_or(|location| unnamed.insert(location))
-        {
-            census.record_refusal(
-                format!("node:{site}"),
-                refusal(
-                    crate::diagnostic::INPUT,
-                    "This dialog has no accessible name. A heading alone does not name the dialog.",
-                    r#"Give the heading id="dialog-title" and the dialog aria-labelledby="dialog-title", or set aria-label on the dialog"#,
-                ),
-            );
         }
         for index in node.bindings.iter() {
             let binding = plan.binding(index);
@@ -376,6 +326,14 @@ fn authored_nodes(
                         "Set the material or remove progressiveBlurRadius",
                     ),
                 );
+            }
+            if crate::grouped::is_prop(&binding, PropId::SharedElement) {
+                if let Some([why, fix]) =
+                    crate::routes::slide::shared_refusal(plan, exact_plan::NodesId(site as u32))
+                {
+                    census
+                        .record_refusal(format!("binding:{}", index.0), refusal(STATIC, why, fix));
+                }
             }
             if !props::hatch(&binding) {
                 continue;
@@ -435,12 +393,26 @@ pub(crate) fn admit(
     if !live && (snapshot || !turn_candidate) {
         admit_static(plan, map, app, census)?;
     }
-    let unsupported_surface = plan.view_nodes().find_map(|(id, n)| {
-        (n.surface.is_some()
-            && ((snapshot || census.fragment.is_some())
-                || (!plan.facts.drawings.admits(plan, &n) && !plan.facts.worlds.admits(plan, &n))))
-        .then_some(id)
-    });
+    for (site, node) in plan.view_nodes() {
+        let Some(surface) = node.surface else {
+            continue;
+        };
+        let why = match crate::projection::nodes::undrawn(plan, &node) {
+            Some(why) => why,
+            None if snapshot || census.fragment.is_some() => {
+                let name = plan.str(plan.surface(surface).name);
+                format!("surface {name:?} needs a live standalone document")
+            }
+            None => continue,
+        };
+        let mut diagnostic = refusal(
+            STATIC,
+            why,
+            "Give the surface a drawer or remove its canvas",
+        );
+        diagnostic.range = provenance::range(map, site, app).ok();
+        census.record_refusal(format!("node:{site}"), diagnostic);
+    }
     let standalone = !snapshot && census.fragment.is_none() && census.embed.is_none();
     if !standalone && crate::commands::selected(plan).locale {
         return Err(refusal(
@@ -450,8 +422,8 @@ pub(crate) fn admit(
         )
         .into());
     }
-    let mut missing_resource = None;
     let mut delivery = None;
+    let mut unsupplied_record = None;
     if live {
         for row in &plan.resources {
             let source = plan.str(row.source);
@@ -466,64 +438,67 @@ pub(crate) fn admit(
                 delivery.get_or_insert(name);
                 continue;
             }
-            missing_resource.get_or_insert(name);
+            if source == exact_plan_analysis::surface_record::SOURCE {
+                unsupplied_record.get_or_insert(name);
+                continue;
+            }
+            let repair = exact_core_plan::lists::repair_for(&format!("resource.{source}"));
+            let mut diagnostic = refusal(
+                STATIC,
+                format!("`{name}` reads `{source}`, which the web does not provide"),
+                match repair {
+                    Some(repair) => format!("Remove the resource `{name}`. {repair}"),
+                    None => format!("Remove the resource `{name}`"),
+                },
+            );
+            diagnostic.range = provenance::declared(map, name, app).ok().flatten();
+            census.record_refusal("plan:resource", diagnostic);
         }
     }
     let requirements = [
         (
             !standalone && crate::commands::selected(plan).root_font,
             "setRootFontSize on a live standalone document",
-            None,
         ),
         (
             !standalone && crate::commands::selected(plan).scheme,
             "setScheme on a live standalone document",
-            None,
-        ),
-        (
-            missing_resource.is_some(),
-            "a resource answer or refresh",
-            missing_resource.map(Source::Declaration),
         ),
         (
             clock::requirement(plan, snapshot).is_some(),
             clock::requirement(plan, snapshot).unwrap_or("a timer"),
-            None,
         ),
-        (!plan.sequences.is_empty(), "a sequence clock", None),
+        (!plan.sequences.is_empty(), "a sequence clock"),
         (
             !plan.module_events.is_empty() && !plan.facts.modules.enabled(),
             "a module event",
-            None,
-        ),
-        (
-            unsupported_surface.is_some(),
-            "a drawing surface",
-            unsupported_surface.map(Source::Node),
         ),
         (
             !plan.faces.is_empty() && (census.fragment.is_some() || census.embed.is_some()),
             "an external font in an embedded document",
-            None,
         ),
         (
             !plan.keyframes.is_empty() && census.fragment.is_some(),
             "standalone document scope for CSS keyframes",
-            None,
         ),
     ];
-    for (needed, requirement, source) in requirements {
+    for (needed, requirement) in requirements {
         if needed {
-            let d = reject(requirement, source, map, app);
+            let d = reject(requirement, None, map, app);
             census.record_refusal("plan:requirement", d);
         }
     }
-    if let Some(name) = delivery {
-        let mut diagnostic = refusal(
-            STATIC,
-            format!("The web target cannot publish this `exactDelivery()` shape or lifetime for resource `{name}`"),
-            format!("Remove `{name}` or use a fixed record with version, buildNumber or production"),
-        );
+    let host_record = delivery.map(|name| (
+        name,
+        format!("The web target cannot publish this `exactDelivery()` shape or lifetime for resource `{name}`"),
+        format!("Remove `{name}` or use a fixed record with version, buildNumber or production"),
+    )).or_else(|| unsupplied_record.map(|name| (
+        name,
+        format!("Nothing in this app supplies the `exactSurface` record for resource `{name}`"),
+        "For a game, declare the canvas surface in app.json \"worlds\". For a page with no canvas, declared worlds or account sign-in, add modules/web/index.mjs with \"modules\": [\"app-sources\"] and publish a live standalone document".into(),
+    )));
+    if let Some((name, message, fix)) = host_record {
+        let mut diagnostic = refusal(STATIC, message, fix);
         match provenance::declared(map, name, app) {
             Ok(range) => diagnostic.range = range,
             Err(error) => diagnostic.message.push_str(&format!(". {error}")),

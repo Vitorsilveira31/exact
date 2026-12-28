@@ -7,18 +7,16 @@
 //! before it opens, so the rule for a callback is the account link's, written once (P11).
 
 mod keychain;
-#[cfg(target_vendor = "apple")]
-mod security;
 
 #[cfg(unix)]
-pub use keychain::keep_readable_with;
+pub use exact_apple_keychain::keep_readable_with;
+#[cfg(target_vendor = "apple")]
+pub use exact_apple_keychain::Security;
 pub use keychain::{
     lease_directory, read_answer, refusal, Item, KeychainBackend, SecOps, DUPLICATE_ITEM,
     FLIGHT_FILE, INTERACTION_NOT_ALLOWED, ITEM_NOT_FOUND, LEASE_FILE, LEASE_MARK,
     MISSING_ENTITLEMENT,
 };
-#[cfg(target_vendor = "apple")]
-pub use security::Security;
 
 use exact_auth_oauth::{callback_scheme, AuthError};
 use url::Url;

@@ -277,7 +277,7 @@ extension ExactMacAppDelegate {
     let selection = editor.selectedRange()
     RunLoop.main.run(until: Date().addingTimeInterval(0.15))
     guard window.firstResponder === editor, editor.hasMarkedText(), editor.markedRange() == marked,
-      editor.selectedRange() == selection, editor.string == "inあ", text("query") == "in"
+      editor.selectedRange() == selection, editor.string == "inあ", text("query") == "inあ"
     else { fatalError("idle preparation disturbed the active composition") }
     type("\u{f701}", 125)
     until("composing key") { text("editor-log") == "KeyIKeyNM" }

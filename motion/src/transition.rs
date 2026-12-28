@@ -28,6 +28,9 @@ pub enum TransitionProperty {
     BorderColor,
     /// CSS `filter`. Only the web plays it; the engine has no slot for it.
     Filter,
+    /// CSS `transform`. The engine has no slot for it: a
+    /// [`TransformTrack`](crate::engine::TransformTrack) plays it.
+    Transform,
 }
 
 impl TransitionProperty {
@@ -46,7 +49,7 @@ impl TransitionProperty {
                     | Property::BorderBottomColor
                     | Property::BorderLeftColor
             ),
-            TransitionProperty::Filter => false,
+            TransitionProperty::Filter | TransitionProperty::Transform => false,
         }
     }
 
@@ -56,6 +59,7 @@ impl TransitionProperty {
             "all" => Some(TransitionProperty::All),
             "border-color" => Some(TransitionProperty::BorderColor),
             "filter" => Some(TransitionProperty::Filter),
+            "transform" => Some(TransitionProperty::Transform),
             // A path's `d` transitions (LLP 1055.000 D15); no keyframe names it.
             "d" => Some(TransitionProperty::Property(Property::D)),
             name => Property::from_author_name(name).map(TransitionProperty::Property),
@@ -69,6 +73,7 @@ impl TransitionProperty {
             TransitionProperty::Property(p) => p.css_name(),
             TransitionProperty::BorderColor => "border-color",
             TransitionProperty::Filter => "filter",
+            TransitionProperty::Transform => "transform",
         }
     }
 }
@@ -368,6 +373,26 @@ impl Running {
         }
     }
 
+    /// The curve of a value that is no [`Value`]: the progress from 0 to 1
+    /// between its two ends. `reverses` is the running curve that the change
+    /// turns back, which shortens this one (CSS §3.2, the reversing case).
+    pub fn progress(declaration: &Transition, reverses: Option<&Running>, now: f64) -> Running {
+        let factor = reverses.map_or(1.0, |r| {
+            (r.easing_progress(now) * r.reversing_shortening + (1.0 - r.reversing_shortening))
+                .abs()
+                .clamp(0.0, 1.0)
+        });
+        Running::start(
+            declaration,
+            (Value::scalar(0.0), Value::ZERO),
+            Value::scalar(1.0),
+            now,
+            Value::scalar(0.0),
+            factor,
+            None,
+        )
+    }
+
     /// The easing's output progress at `now` (CSS §3.2 "timing function
     /// output"). A spring has no such number; it reports `1`.
     pub fn easing_progress(&self, now: f64) -> f64 {
@@ -504,6 +529,26 @@ impl Running {
     /// or a pending one's moved by the wait (LLP 1003.001 D1).
     pub fn end_at(&self, now: f64) -> f64 {
         self.end_time() + self.wait(now)
+    }
+
+    /// When its value can change next. `now` means continuous motion.
+    pub fn next_change(&self, now: f64) -> f64 {
+        if self.pending.is_some() {
+            return now;
+        }
+        if now < self.start {
+            return self.start;
+        }
+        match &self.curve {
+            Curve::Easing {
+                easing: Easing::Steps { count, .. },
+                duration,
+            } if *duration > 0.0 => {
+                let step = ((now - self.start) / duration * *count as f64).floor() + 1.0;
+                (self.start + step / *count as f64 * duration).min(self.end_at(now))
+            }
+            _ => now,
+        }
     }
 
     /// When it starts moving if the frame at `now` starts it.

@@ -1,5 +1,9 @@
 import UIKit
 
+@inline(__always) private func syncKeyboardAccessory(_: some UITextView, reset: Bool) -> Bool {
+  false
+}
+
 @inline(__always) private func syncTextAreaDismissal(_: some UITextView, reset: Bool) {}
 
 @inline(__always) private func layoutTextMaterial<T: UIView>(_: T) {}
@@ -79,6 +83,7 @@ class SceneTextArea: UITextView, TextInputView {
   func textInputResetRecycled() {
     editingActive = false
     sceneTraits = []
+    _ = syncKeyboardAccessory(self, reset: true)
     syncTextAreaDismissal(self, reset: true)
     isEditable = true
     isUserInteractionEnabled = true
@@ -130,7 +135,8 @@ class SceneTextArea: UITextView, TextInputView {
       cap, inputView, kb, ret, content
     )
     (autocorrectionType, spellCheckingType, isSecureTextEntry) = (corr, spell, secure)
-    return changed
+    let accessoryChanged = syncKeyboardAccessory(self, reset: false)
+    return changed || (accessoryChanged && isFirstResponder)
   }
 
   func textInputApplyEnabled(_ enabled: Bool, editable: Bool, readonly: Bool) {

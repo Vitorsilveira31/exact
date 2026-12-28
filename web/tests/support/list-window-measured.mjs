@@ -693,7 +693,8 @@ async function edgeSequence(page, port, frames, scenario, settlesInside = false)
 
 async function approachWork(page, port, frames, size) {
   await prepare(page, port, size);
-  await page.setViewportSize({ width: 420, height: port === 'document' ? 120 : 160 });
+  // Chromium's wheel does not scroll an element in a window of 160 px, on any page.
+  await page.setViewportSize({ width: 420, height: port === 'document' ? 120 : 260 });
   if (port === 'element') await page.getByTestId('list').evaluate(list => { list.style.height = '120px'; });
   await frames(page);
   const list = page.getByTestId('list');
@@ -1263,14 +1264,18 @@ export function registerMeasuredCases({ withPage, frames, seed, changeDocument, 
             '-approach-retry-ordinary', holdScrollEnd));
       }
     }
-    test(`${mode} ordinary list keeps its geometry after width, font and input`, async () => {
-      for (const input of [undefined, 'pixel', 'press', 'focus']) await withPage('element', mode,
-        page => deepReset(page, 'element', frames, 'width', { input, ordinary: true }), '-deep-ordinary', pauseRowMeasurements);
-      await withPage('element', mode, page => deepReset(page, 'element', frames, 'font', { ordinary: true }), '-deep-ordinary');
-      await withPage('element', mode, page => deepReset(page, 'element', frames, 'width', { first: true, ordinary: true }),
-        '-deep-first-ordinary', pauseRowMeasurements);
-      await withPage('element', mode, page => mixedPlacement(page, frames, true), '-deep-mixed-ordinary');
-    });
+    const geometry = `${mode} ordinary list keeps its geometry`;
+    for (const input of [undefined, 'pixel', 'press', 'focus'])
+      test(`${geometry} after width / ${input ?? 'no input'}`, () =>
+        withPage('element', mode, page => deepReset(page, 'element', frames, 'width', { input, ordinary: true }),
+          '-deep-ordinary', pauseRowMeasurements));
+    test(`${geometry} after font load`, () =>
+      withPage('element', mode, page => deepReset(page, 'element', frames, 'font', { ordinary: true }), '-deep-ordinary'));
+    test(`${geometry} after width on the first row`, () =>
+      withPage('element', mode, page => deepReset(page, 'element', frames, 'width', { first: true, ordinary: true }),
+        '-deep-first-ordinary', pauseRowMeasurements));
+    test(`${geometry} with mixed placement`, () =>
+      withPage('element', mode, page => mixedPlacement(page, frames, true), '-deep-mixed-ordinary'));
   }
   const neverReport = html => once(html, 'if(within&&armed){armed=false;', 'if(false){armed=false;');
   const alwaysReport = html => once(html, 'if(within&&armed){armed=false;', 'if(true){armed=false;');

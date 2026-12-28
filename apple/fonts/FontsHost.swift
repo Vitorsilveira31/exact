@@ -32,7 +32,7 @@ final class CustomFontsHost {
     let sizeBits: UInt32
     let weight: UInt32
     let slant: UInt32
-    let tabular: Bool
+    let numeric: UInt32
   }
 
   private static let ctWeightStops: [CGFloat] = [
@@ -159,12 +159,12 @@ final class CustomFontsHost {
   }
 
   func resolveUIFont(
-    family: UInt32, size: CGFloat, weight: UInt32, slant: UInt32, tabular: Bool = false
+    family: UInt32, size: CGFloat, weight: UInt32, slant: UInt32, numeric: UInt32 = 0
   ) -> UIFont? {
     guard family >= 3 else { return nil }
     let key = FontKey(
       family: family, sizeBits: Float(size).bitPattern, weight: weight, slant: slant,
-      tabular: tabular)
+      numeric: numeric)
     lock.lock()
     let hit = uiFontCache[key]
     lock.unlock()
@@ -175,11 +175,8 @@ final class CustomFontsHost {
       : stacks[family].flatMap {
         resolveStackUIFont(members: $0, size: size, weight: weight, slant: slant)
       }
-    if tabular, let base = resolved {
-      let feature: [UIFontDescriptor.FeatureKey: Int] = [
-        .type: kNumberSpacingType, .selector: kMonospacedNumbersSelector,
-      ]
-      let desc = base.fontDescriptor.addingAttributes([.featureSettings: [feature]])
+    if numeric != 0, let base = resolved {
+      let desc = base.fontDescriptor.addingAttributes([.featureSettings: fontFeatures(numeric)])
       resolved = UIFont(descriptor: desc, size: size)
     }
     if let resolved {
@@ -195,7 +192,7 @@ final class CustomFontsHost {
     guard family >= 3 else { return nil }
     let key = FontKey(
       family: family, sizeBits: Float(size).bitPattern, weight: weight, slant: slant,
-      tabular: false)
+      numeric: 0)
     lock.lock()
     let hit = ctFontCache[key]
     lock.unlock()
@@ -459,10 +456,9 @@ extension SessionView {
         row.weight != 0
         ? row.weight
         : (fallback.fontDescriptor.symbolicTraits.contains(.traitBold) ? 700 : 0)
-      let tabular = row.numeric == SceneKernelFontVariantNumeric.tabularnums.rawValue
       return customFontsHost.resolveUIFont(
         family: row.family, size: fallback.pointSize, weight: effectiveWeight, slant: row.slant,
-        tabular: tabular) ?? fallback
+        numeric: row.numeric & 7) ?? fallback
     #else
       return fallback
     #endif

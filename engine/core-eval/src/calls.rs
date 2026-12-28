@@ -179,6 +179,11 @@ roster! {
         ToLowerCase => to_lower_case,
         ToUpperCase => to_upper_case,
         FirstGraphemes => first_graphemes,
+        CanonicalLocale => canonical_locale,
+        Normalize => normalize,
+        FoldAccents => fold_accents,
+        Graphemes => graphemes,
+        IsIdeographic => is_ideographic,
         Sin => sin,
         Cos => cos,
         Sqrt => sqrt,
@@ -197,6 +202,8 @@ roster! {
         FormatDateRange => format_date_range,
         FormatNumber => format_number,
         FormatDay => format_day,
+        FormatDuration => format_duration,
+        RelativeTime => relative_time,
     }
     Top => top, Push => push, Go => go, Select => select, Stack => stack, Open => open,
     Back => back, SearchParam => search_param, Replace => replace, Reset => reset,
@@ -206,7 +213,9 @@ roster! {
     Fragment => fragment,
     Frame => frame,
     RangeFrame => range_frame,
+    ScrollMetrics => scroll_metrics,
     Measure => measure,
+    LangOf => lang_of,
     T => t,
 }
 
@@ -331,6 +340,13 @@ impl Args<'_> {
     fn measure(&mut self) -> Result<Value, Trap> {
         self.scope.geometry(Stdlib::Measure, self.values, self.pc)
     }
+    fn scroll_metrics(&mut self) -> Result<Value, Trap> {
+        self.scope
+            .geometry(Stdlib::ScrollMetrics, self.values, self.pc)
+    }
+    fn lang_of(&mut self) -> Result<Value, Trap> {
+        self.scope.geometry(Stdlib::LangOf, self.values, self.pc)
+    }
     fn element_from_point(&mut self) -> Result<Value, Trap> {
         self.scope
             .geometry(Stdlib::ElementFromPoint, self.values, self.pc)
@@ -365,6 +381,12 @@ impl Args<'_> {
     }
     fn format_day(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatDay)
+    }
+    fn format_duration(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::FormatDuration)
+    }
+    fn relative_time(&self) -> Result<Value, Trap> {
+        self.localized_format(Stdlib::RelativeTime)
     }
     fn format_time(&self) -> Result<Value, Trap> {
         self.localized_format(Stdlib::FormatTime)
@@ -610,6 +632,48 @@ impl Args<'_> {
     fn first_graphemes(&mut self) -> Result<Value, Trap> {
         let count = self.number(1)?;
         self.part(exact_stdlib::text::first_graphemes(self.text(0)?, count))
+    }
+    fn canonical_locale(&mut self) -> Result<Value, Trap> {
+        let tag = exact_stdlib::locale::canonical(self.text(0)?).unwrap_or_default();
+        Ok(Value::str(&tag))
+    }
+    fn normalize(&mut self) -> Result<Value, Trap> {
+        use exact_stdlib::unicode::{normalize, Form};
+        let form = Form::from_name(self.text(1)?).ok_or_else(|| self.mismatch())?;
+        self.same_or(normalize(self.text(0)?, form, MAX_STRING))
+    }
+    fn fold_accents(&mut self) -> Result<Value, Trap> {
+        self.same_or(exact_stdlib::unicode::fold_accents(
+            self.text(0)?,
+            MAX_STRING,
+        ))
+    }
+    fn graphemes(&mut self) -> Result<Value, Trap> {
+        // Read from `values` and not `self`, which the steps change.
+        let values = self.values;
+        let text = values[0].as_str().ok_or_else(|| self.mismatch())?;
+        let (mut index, mut segments) = (0, Vec::new());
+        for segment in exact_stdlib::text::graphemes(text) {
+            self.step(1)?;
+            let at = Value::Number(index as f64);
+            segments.push(Value::record(alloc::vec![Value::str(segment), at]));
+            index += segment.encode_utf16().count();
+        }
+        keep_list(segments, self.pc)
+    }
+    fn is_ideographic(&mut self) -> Result<Value, Trap> {
+        Ok(Value::Bool(exact_stdlib::unicode::is_ideographic(
+            self.text(0)?,
+        )))
+    }
+    /// Text made from the first argument within `MAX_STRING`. An equal text keeps its storage.
+    fn same_or(&self, made: Option<alloc::borrow::Cow<'_, str>>) -> Result<Value, Trap> {
+        let made = made.ok_or(Trap::StringTooLong { pc: self.pc })?;
+        Ok(if made == self.text(0)? {
+            self.values[0].clone()
+        } else {
+            Value::str(&made)
+        })
     }
     /// Part of the first argument. The whole of it keeps its storage.
     fn part(&self, part: &str) -> Result<Value, Trap> {

@@ -1,0 +1,4 @@
+type WindowResize = { active: bool, completed: int }
+
+module:
+  stream windowResize: WindowResize lossless(16)

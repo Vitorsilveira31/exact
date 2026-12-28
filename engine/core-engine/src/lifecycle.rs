@@ -468,6 +468,10 @@ impl<E: CoreLifecycle + Deadlines, P: LifecyclePublisher<E>> Deadlines for Lifec
         self.engine.live_clock(now_ms)
     }
 
+    fn present_frames(&mut self, interval_ms: f64) -> Verdict {
+        self.engine.present_frames(interval_ms)
+    }
+
     fn deadline(&self) -> Option<Deadline> {
         self.engine.deadline()
     }

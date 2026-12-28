@@ -153,3 +153,47 @@ fn changing_the_clock_origin_replaces_the_display_and_deadline_together() {
     assert_eq!(session.due().unwrap().0, 59000.);
     assert!(!session.set_time_context(context).unwrap());
 }
+
+#[test]
+fn only_apple_countdowns_omit_the_leading_minute_zero() {
+    use crate::AdmissionHost::{AndroidCanvas, AppKit, Portable, UIKit};
+
+    for (seconds, short, padded) in [
+        (120, "2:00", "02:00"),
+        (75, "1:15", "01:15"),
+        (0, "0:00", "00:00"),
+        (3600, "1:00:00", "1:00:00"),
+    ] {
+        let show = |host, format| {
+            let request = TimeRequest {
+                datetime: f64::from(seconds) * 1000.,
+                now: 0.,
+                format,
+                utc_offset: 0.,
+            };
+            duration(&request, host)
+        };
+        for host in [UIKit, AppKit] {
+            assert_eq!(show(host, "countdown"), short);
+            assert_eq!(show(host, "timer"), padded);
+        }
+        for host in [Portable, AndroidCanvas] {
+            assert_eq!(show(host, "countdown"), padded);
+        }
+    }
+}
+
+#[cfg(all(not(exact_live_time), not(exact_transitions)))]
+#[test]
+fn fixed_reader_guards() {
+    let live = LiveTimes::new(&crate::COLUMNS, None);
+    let mut core = exact_core::CoreSession::new(1);
+    let result = core.turn(|t| live.stage(t, &mut Default::default(), 0., &live.context));
+    assert!(matches!(
+        result,
+        Err(exact_core::CoreVerdict::Refused(
+            exact_core::RefusalCause::Fault(CoreFault::InvalidPlan)
+        ))
+    ));
+    assert!(crate::presentation::transitions("opacity 200ms linear").is_none());
+}

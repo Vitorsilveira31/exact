@@ -56,7 +56,7 @@ fn check_snapshot(s: &Snapshot, output: &Read) -> Result<(), String> {
         if d.drawn_by_role != expected_role {
             return Err(format!("role drawing differs for {}", d.node));
         }
-        if d.heading != s.row::<Heading>(d.node).map(|(h, _)| *h) {
+        if d.heading.as_deref().copied() != s.row::<Heading>(d.node).map(|(h, _)| *h) {
             return Err("heading text style differs".into());
         }
     }

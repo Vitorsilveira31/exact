@@ -1,0 +1,29 @@
+use answer-field, AnswerShape from "local/answer-field"
+
+component Answers:
+  state answer = ""
+  state request = 0
+  state rounded = false
+  action edit(value: string):
+    if value.length > 2:
+      request = request + 1
+    else:
+      answer = value
+      rounded = value != ""
+  action switchShape:
+    rounded = !rounded
+  view:
+    column gap=12:
+      Form(value=answer, request=request, shape=(rounded ? "rounded-rectangle" : "capsule"), edit=edit)
+      button "Check" press=switchShape
+      text `Answer [${answer}]`
+      if request > 0:
+        text "Two characters only"
+      text (rounded ? "Rounded" : "Capsule")
+
+component Form(value: string, request: number, shape: AnswerShape, edit: action(string)):
+  view:
+    column gap=12:
+      answer-field(value=value, request=request, shape=shape, changed=edit, width="100%")
+      answer-field(value=value, request=request, shape="rounded-rectangle", placeholder="Editor", changed=edit, width="100%")
+      answer-field(value=value, request=request, placeholder="Default", changed=edit, width="100%")

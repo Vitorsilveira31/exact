@@ -17,11 +17,14 @@
 //! about their layout. An HTML author expects them side by side. Contract's `text` is a block,
 //! so the icon takes a line of its own. The native hosts lay an `svg` out as a block at the
 //! left edge, and the web leaves it inline, where the button's `text-align` centres it.
+//!
+//! `lower-align-self-on-block`: `align-self` on a child of such a block. It places a flex or grid
+//! item, or a box that `position` takes out of the flow (CSS Box Alignment 3 §6.2).
 
 use super::width::{last, rows};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The properties of a flex container, then a grid container's, then those
 /// both share.
@@ -83,7 +86,10 @@ fn multicol(rows: &[&Attr]) -> bool {
                     Ok(Expr::Number(n, _)) if n == 0.0);
             }
             "column-width" => width = !matches!(&row.value, Expr::Str(v, _) if auto_width(v)),
-            "column-count" => count = !matches!(&row.value, Expr::Str(v, _) if v.trim() == "auto"),
+            "column-count" => {
+                count = !matches!(crate::shorthands::component(&row.value, "column-count", 0),
+                    Ok(Expr::Number(n, _)) if n == 0.0);
+            }
             _ => {}
         }
     }
@@ -99,13 +105,24 @@ fn block_tag(tag: &str) -> bool {
 
 pub(super) fn flex_on_block(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
     let mut seen = BTreeSet::new();
-    walk(view, styles, &mut seen, out);
+    let mut aligned = Aligned::new();
+    walk(view, styles, None, &mut seen, &mut aligned, out);
+    // A component can be a flex item in one use and a block's child in another.
+    for (row, parent) in aligned.into_values() {
+        out.extend(parent.and_then(|parent| align_self(row, parent)));
+    }
 }
 
-fn walk(
-    nodes: &[Node],
-    styles: &[StyleDecl],
+/// Each written `align-self`, with the tag of the block that is around it in every use.
+type Aligned<'a> = BTreeMap<(u32, u32, u32), (&'a Attr, Option<&'a str>)>;
+
+/// `block` is the tag of the block box around `nodes`.
+fn walk<'a>(
+    nodes: &'a [Node],
+    styles: &'a [StyleDecl],
+    block: Option<&'a str>,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
+    aligned: &mut Aligned<'a>,
     out: &mut Vec<LowerError>,
 ) {
     for node in nodes {
@@ -117,21 +134,68 @@ fn walk(
                 span,
                 ..
             } => {
+                let mut inner = None;
                 if let Some(all) = rows(attrs, styles) {
                     check(tag, &all, *span, seen, out);
+                    if let Some(row) = last(&all, "align-self").filter(|a| a.written) {
+                        let at = (row.span.source_id, row.span.line, row.span.col);
+                        let parent = block.filter(|_| in_flow(&all));
+                        let (_, known) = aligned.entry(at).or_insert((row, parent));
+                        *known = known.and(parent);
+                    }
+                    inner = block_display(tag, &all).map(|_| &**tag);
                     if tag == "button" && bare(&all) && stacks(&all, children, styles) {
                         stacked(*span, seen, out);
                     }
                 }
-                walk(children, styles, seen, out);
+                walk(children, styles, inner, seen, aligned, out);
             }
             node => {
                 for list in node.child_lists() {
-                    walk(list, styles, seen, out);
+                    walk(list, styles, block, seen, aligned, out);
                 }
             }
         }
     }
+}
+
+/// The written `display` of a box that is certainly a block, or `None` in it for its tag's.
+fn block_display<'a>(tag: &str, rows: &[&'a Attr]) -> Option<Option<&'a str>> {
+    if !block_tag(tag) || tag == "button" && !bare(rows) {
+        return None;
+    }
+    match last(rows, "display").map(|a| &a.value) {
+        None => Some(None),
+        Some(Expr::Str(v, _)) if v.trim() == "block" => Some(Some("block")),
+        Some(_) => None,
+    }
+}
+
+fn in_flow(rows: &[&Attr]) -> bool {
+    match last(rows, "position").map(|a| &a.value) {
+        None => true,
+        Some(Expr::Str(v, _)) => matches!(v.trim(), "static" | "relative" | "sticky"),
+        Some(_) => false,
+    }
+}
+
+fn align_self(row: &Attr, parent: &str) -> Option<LowerError> {
+    let Expr::Str(value, _) = &row.value else {
+        return None;
+    };
+    let fix = match value.trim() {
+        "auto" | "normal" | "stretch" => return None,
+        "center" => "To center this box, write `margin-left=\"auto\" margin-right=\"auto\"`",
+        "end" | "flex-end" | "self-end" => {
+            "To put this box at the end, write `margin-left=\"auto\"`"
+        }
+        _ => "To make this box only as wide as its content, write `width=\"fit-content\"`",
+    };
+    Some(LowerError {
+        id: "lower-align-self-on-block",
+        message: format!("`align-self` does nothing here: the `{parent}` around this box is `display: block`, as in CSS, and `align-self` places a child of a `row`, a `column` or a grid only. {fix} in place of `align-self`"),
+        span: row.span,
+    })
 }
 
 fn check(
@@ -141,20 +205,9 @@ fn check(
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
 ) {
-    if !block_tag(tag) || tag == "button" && !bare(rows) {
+    let Some(display) = block_display(tag, rows) else {
         return;
-    }
-    let display = match last(rows, "display") {
-        None => None,
-        Some(Attr {
-            value: Expr::Str(v, _),
-            ..
-        }) => Some(v.trim()),
-        Some(_) => return,
     };
-    if !matches!(display, None | Some("block")) {
-        return;
-    }
     let columns = multicol(rows);
     let mut named: Vec<&str> = Vec::new();
     for a in rows.iter().filter(|a| a.written) {

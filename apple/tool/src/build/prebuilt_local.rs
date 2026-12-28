@@ -13,6 +13,20 @@ impl Recipe {
             .collect();
         swift_flag_selection(&flags)
     }
+
+    fn cargo_args(&self, directory: &str) -> Vec<String> {
+        let target = catalogue::target(true);
+        let mut args = rust_archive_in(target, directory, "exact-apple-development");
+        args.extend(strings(&[
+            "--config",
+            &format!("build.rustflags={}", self.rust_flags(true, None)),
+        ]));
+        if let Some(features) = self.rust_features() {
+            args.extend(strings(&["--features", features]));
+        }
+        push_quick(&mut args, self.quick);
+        args
+    }
 }
 
 fn cache() -> Result<PathBuf> {
@@ -188,6 +202,72 @@ fn claim_host_build_with(
     Ok(Some(build))
 }
 
+/// Keep one directory per checkout below the machine's host cache, and build it when `key`
+/// changes or `verify` refuses it. A key that changes during the build leaves nothing.
+pub(super) fn keep(
+    kind: &str,
+    key: impl Fn() -> Result<String>,
+    verify: impl Fn(&Path) -> Result<()>,
+    build: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    let kind = cache()?.join(kind);
+    let checkout = root();
+    let dir = kind.join(digest(checkout.as_os_str().as_encoded_bytes()));
+    let kept = keep_in(&dir, key, verify, build)?;
+    fs::write(dir.join(CHECKOUT), checkout.to_str().unwrap_or_default())?;
+    forget_removed_checkouts(&kind)?;
+    Ok(kept)
+}
+
+/// The file that names the checkout of a kept directory.
+const CHECKOUT: &str = "checkout.path";
+
+fn forget_removed_checkouts(kind: &Path) -> Result<()> {
+    for entry in fs::read_dir(kind)?.flatten() {
+        let checkout = fs::read_to_string(entry.path().join(CHECKOUT));
+        if checkout.is_ok_and(|path| !path.is_empty() && !Path::new(&path).exists()) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    Ok(())
+}
+
+fn keep_in(
+    dir: &Path,
+    current: impl Fn() -> Result<String>,
+    verify: impl Fn(&Path) -> Result<()>,
+    build: impl FnOnce(&Path) -> Result<()>,
+) -> Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let key = &current()?;
+    let kept = dir.join(key);
+    if kept.exists() {
+        return_if!(verify(&kept).is_ok() => Ok(kept));
+        // Another run can find the damaged one too, so it goes in one step.
+        let damaged = tempfile::tempdir_in(dir)?;
+        match fs::rename(&kept, damaged.path().join(key)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+    }
+    let Some(building) = claim_host_build(&kept, key)? else {
+        verify(&kept)?;
+        return Ok(kept);
+    };
+    build(&building.pending)?;
+    reject_if!(current()? != *key =>
+        "a file of the Exact checkout changed while its module SDK was built. Start again.");
+    verify(&building.pending)?;
+    building.publish(&kept)?;
+    for entry in fs::read_dir(dir)?.flatten() {
+        let older = entry.path();
+        if older != kept && older.is_dir() && older.extension().is_none() {
+            let _ = fs::remove_dir_all(older);
+        }
+    }
+    Ok(kept)
+}
+
 fn workspace(work: &Path) -> Result<()> {
     let parent = work
         .parent()
@@ -240,6 +320,7 @@ pub(super) fn prepare_for(
             steps,
         });
     };
+    crate::first_build();
     let pending = &building.pending;
     let work = building.owner.work_path(&workspace_root, &key);
     workspace(&work)?;
@@ -251,18 +332,7 @@ pub(super) fn prepare_for(
         &workspace_root.join(&directory),
         &wrapper_bytes,
     )?;
-    let mut rust_args = rust_archive_in(
-        catalogue::target(true),
-        &directory,
-        "exact-apple-development",
-    );
-    rust_args.extend(strings(&[
-        "--config",
-        &format!("build.rustflags={}", recipe.rust_flags(true, None)),
-    ]));
-    if let Some(features) = recipe.rust_features() {
-        rust_args.extend(strings(&["--features", features]));
-    }
+    let rust_args = recipe.cargo_args(&directory);
     let archive_started = Instant::now();
     let frozen_home = read.freeze_cargo_home(&work)?;
     let (archive, fresh, inputs) = catalogue::compile_resident_in(

@@ -7,6 +7,8 @@ import android.widget.EditText
 internal const val EXACT_FIELD_SIZING_ENABLED: Boolean = false
 internal typealias GrowingEditText = ExactFieldHost.ExactEditText
 
+internal inline val SceneNode.growsWithContent: Boolean get() = false
+
 internal inline fun syncGrowingField(
     @Suppress("UNUSED_PARAMETER") node: SceneNode,
     @Suppress("UNUSED_PARAMETER") edit: EditText,
@@ -14,4 +16,4 @@ internal inline fun syncGrowingField(
 ) {}
 
 internal inline fun textareaLineLimit(edit: EditText, innerHeight: Int): Int =
-    if (innerHeight < 2 * edit.lineHeight) 1 else Int.MAX_VALUE
+    if (innerHeight < 2 * edit.linePitchPx) 1 else Int.MAX_VALUE

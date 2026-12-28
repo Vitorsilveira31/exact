@@ -7,7 +7,7 @@ mod reach;
 use crate::control_emission::choose;
 use crate::diagnostic::reject_if;
 use crate::events::Template;
-use crate::lowering::{live, lower, Expr, Stage};
+use crate::lowering::{live, lower, Expr, Stage, REPEATS};
 use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition, Printer};
 use exact_kernel_style::{NodeType, PropId, PropList};
@@ -153,6 +153,19 @@ pub(crate) fn writes_again(plan: &Plan) -> bool {
     })
 }
 
+/// Whether an action refreshes after a write or another refresh. The resource script takes one
+/// of them, so the page needs turns.
+pub(crate) fn refreshes_after(plan: &Plan) -> bool {
+    crate::regions::emitted_handlers(plan).any(|id| {
+        let code = plan.code(plan.action(plan.handler(id).action).body);
+        exact_plan::bytecode::instructions(code)
+            .flatten()
+            .filter(|op| matches!(op.op, Opcode::StoreSlot | Opcode::Refresh))
+            .skip(1)
+            .any(|op| op.op == Opcode::Refresh)
+    })
+}
+
 fn record_binding(plan: &Plan, node: u32, prop: PropId, census: &mut crate::census::Census) {
     for id in plan.node(NodesId(node)).bindings.iter() {
         let binding = plan.binding(id);
@@ -284,7 +297,7 @@ impl Active {
         let prop = prop.ok_or("active binding needs the script with turns")?;
         reject_if(
             prop == PropId::ImageSource
-                && crate::projection::props::artwork::reaches(plan, binding.expr),
+                && crate::projection::props::artwork::drawn(plan, node, &body.value),
             "a changing symbol needs the script with turns",
         )?;
         self.keep(plan, &slots)?;
@@ -355,14 +368,18 @@ impl Active {
             return Err("an event handler needs state assignments".into());
         }
         checks.extend(body.checks);
-        let guards = self.derive_guards.get_or_insert_with(|| {
-            let guards: Vec<_> = plan
+        if self.derive_guards.is_none() {
+            let guards = plan
                 .derives
                 .iter()
                 .enumerate()
                 .filter(|(id, _)| crate::derive::may_need_root_guard(plan, *id))
                 .filter_map(|(id, d)| {
-                    let body = live(plan, d.body, Some(&[])).ok()?;
+                    let body = match live(plan, d.body, Some(&[])) {
+                        Ok(body) => body,
+                        // The script with turns checks this derive.
+                        Err(why) => return (why == REPEATS).then_some(Err(why)),
+                    };
                     let numeric = numeric(plan, d.ty) && body.value.arithmetic();
                     if !numeric && !body.temporaries {
                         return None;
@@ -372,22 +389,23 @@ impl Active {
                     for stage in &body.staging {
                         stage.dependencies(&mut reads);
                     }
-                    Some(DeriveGuard {
+                    Some(Ok(DeriveGuard {
                         id,
                         value: body.value,
                         staging: body.staging,
                         reads,
                         numeric,
-                    })
+                    }))
                 })
-                .collect();
+                .collect::<Result<Vec<_>, String>>()?;
             for (id, guard) in guards.iter().enumerate() {
                 for slot in &guard.reads {
                     self.guards_by_slot.entry(*slot).or_default().push(id);
                 }
             }
-            guards
-        });
+            self.derive_guards = Some(guards);
+        }
+        let guards = self.derive_guards.as_deref().unwrap_or_default();
         let derives: BTreeSet<_> = body
             .writes
             .iter()
@@ -482,6 +500,7 @@ impl Active {
                 hooks.general_events = false;
             }
             hooks.presses = cold.ordered();
+            hooks.picks = cold.picks.is_some();
             hooks.cold_ime = cold.reader;
             if hooks.input_text() && self.controls.len() == 1 {
                 hooks.text_node = self.controls.keys().next().copied();
@@ -523,9 +542,11 @@ impl Active {
                 plan,
                 plan.multiple_handlers(),
                 false,
-                cold.sent(),
+                cold.sent() + crate::preview::attached(plan),
                 crate::press_keys::selected(plan),
                 !plan.disabled_fieldsets().is_empty(),
+                plan.popover_toggles(),
+                cold.inert,
             ));
         }
         let mut attribute_writer = "";
@@ -550,11 +571,13 @@ impl Active {
                     "e=>{"
                 };
                 js.push_str(&format!(
-                    "attachEvent(n{node},{{{},press:{callback}e.stopPropagation();",
-                    events::event_field(handler.event).trim_start_matches(',')
+                    "attachEvent(n{node},{{{},press:{callback}{}",
+                    events::event_field(handler.event).trim_start_matches(','),
+                    events::stop(handler.event)
                 ));
             } else {
-                js.push_str(&format!("n{node}.onclick=e=>{{e.stopPropagation();"));
+                let label = crate::press_keys::label(plan, &plan.node(exact_plan::NodesId(*node)));
+                js.push_str(&format!("n{node}.onclick=e=>{{e.stopPropagation();{label}"));
             }
             let derives = || handler.derives.iter().map(|id| &guards[*id]);
             let proposed = writes.iter().map(|(id, _)| *id).collect();
@@ -837,6 +860,8 @@ impl Active {
             ));
         } else if cold.actions() {
             js.push_str("drain();");
+        } else if cold.picks.is_some() {
+            js.push_str("deliverPicks();");
         }
         js.push_str("})();</script>");
         Ok(crate::expr::SCRIPT_START.to_string()
@@ -891,6 +916,7 @@ fn visit_bodies(
                     inputs.extend(resource_inputs(plan, &plan.resources[i.args[0] as usize]));
                 }
             }
+            crate::route_results::codes(plan, code, &mut inputs);
             (0, ops, inputs.into_boxed_slice())
         });
         if *seen == bodies.walk {
@@ -901,6 +927,17 @@ fn visit_bodies(
     }
     plan.facts.bodies.set(bodies);
 }
+
+/// Whether the evaluation of `root` can run `code`.
+pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
+    let mut found = false;
+    visit_bodies(plan, vec![root], |_, inputs, pending| {
+        found |= inputs.contains(&code);
+        pending.extend_from_slice(inputs);
+    });
+    found
+}
+
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {
     let key = (code.offset, code.len);
     let cache = &plan.facts.slot_reads;
@@ -974,7 +1011,7 @@ pub(crate) fn visit_row(plan: &Plan, node: &exact_plan::NodesRow) -> Option<Regi
                     pending.push((derive.body, derive.owner));
                 }
                 Opcode::LoadItem => {
-                    let &(_, row) = plan.lexical_arms(arm).get(id)?;
+                    let (_, row) = plan.lexical_arm(arm, id)?;
                     if visit_stack(plan, row) {
                         return Some(row);
                     }
@@ -1019,7 +1056,7 @@ pub(crate) fn component_args<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> +
 /// Inputs driven by requests, mutation replies and timers outside the view.
 pub(crate) fn extend_async_inputs(plan: &Plan, codes: &mut Vec<Code>) {
     codes.extend(plan.all_resource_inputs());
-    codes.extend(plan.mutation_actions().map(|id| plan.action(id).body));
+    codes.extend(plan.eventless_actions().map(|id| plan.action(id).body));
     codes.extend(plan.all_timer_codes());
 }
 
@@ -1054,12 +1091,43 @@ pub(crate) fn handler_roots(plan: &Plan, include: impl Fn(EventKind) -> bool) ->
 
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
-        let mut bodies = handler_roots(plan, |_| true);
-        bodies.extend(plan.facts.replies.actions().map(|id| plan.action(id).body));
-        bodies.extend(plan.timers.iter().map(|t| plan.action(t.action).body));
-        bodies.extend(plan.mutation_actions().map(|id| plan.action(id).body));
-        stores(plan, bodies, false)
+        let nodes = plan.view_nodes();
+        written_by(plan, nodes.flat_map(|(_, node)| node.handlers.iter()))
     })
+}
+
+/// The slots that these handlers, or an action without a handler, can write.
+pub(crate) fn written_by(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
+    let passed = plan.component_use_actions.iter().map(|a| a.target);
+    written_through(plan, handlers, passed)
+}
+
+/// The slots that the page whose view is `plan` can write. An action that a component call passes
+/// counts where that call shows.
+pub(crate) fn written_on(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
+    let frames = plan.component_use_frames.iter().filter(|frame| {
+        let call = plan.component_use(frame.use_id);
+        crate::regions::included(plan, call.parent, call.arm)
+    });
+    let passed = frames
+        .flat_map(|frame| frame.action_args.iter())
+        .map(|id| plan.component_use_actions[id.0 as usize].target);
+    written_through(plan, handlers, passed)
+}
+
+fn written_through(
+    plan: &Plan,
+    handlers: impl Iterator<Item = HandlersId>,
+    passed: impl Iterator<Item = exact_plan::ActionsId>,
+) -> BTreeSet<u32> {
+    let actions = handlers
+        .map(|id| plan.handler(id).action)
+        .chain(passed)
+        .chain(plan.facts.replies.actions())
+        .chain(plan.timers.iter().map(|t| t.action))
+        .chain(plan.eventless_actions());
+    let bodies = actions.map(|id| plan.action(id).body).collect();
+    stores(plan, bodies, false)
 }
 
 pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSet<u32> {
@@ -1082,7 +1150,11 @@ pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSe
 }
 
 pub(crate) fn depends(plan: &Plan, code: Code) -> bool {
-    !access(plan, code, Opcode::LoadSlot).is_disjoint(writable(plan))
+    reads_any(plan, code, writable(plan))
+}
+
+pub(crate) fn reads_any(plan: &Plan, code: Code, slots: &BTreeSet<u32>) -> bool {
+    !access(plan, code, Opcode::LoadSlot).is_disjoint(slots)
 }
 
 pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
@@ -1094,6 +1166,15 @@ pub(crate) fn depends_on_route(plan: &Plan, code: Code) -> bool {
 }
 
 pub(crate) fn changing_regions(plan: &Plan) -> bool {
+    // A selection of timers can write fewer slots.
+    if !plan.timers.is_whole() {
+        return changes_regions(plan);
+    }
+    let known = &plan.facts.view.changing_regions;
+    *known.get_or_init(|| changes_regions(plan))
+}
+
+fn changes_regions(plan: &Plan) -> bool {
     // The resource runtime already observes its gates and arguments. Only local
     // reads in the region itself or a derive require the transaction runtime.
     let roots = plan
@@ -1212,6 +1293,24 @@ pub(crate) fn placement<'a>(plan: &'a Plan) -> impl Iterator<Item = Code> + 'a {
         .flat_map(|r| [r.subject, r.key])
 }
 
+/// A shared component's prop reads the corresponding argument at each call.
+fn prop_arguments<'a>(plan: &'a Plan) -> &'a BTreeMap<u32, Vec<Code>> {
+    plan.facts.route_arms.arguments.get_or_init(|| {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.argument_tables);
+        let mut args = BTreeMap::<_, Vec<_>>::new();
+        for site in &plan.component_uses {
+            if crate::regions::included(plan, site.parent, site.arm) {
+                let props = plan.component_def(site.def).props;
+                for (prop, arg) in props.iter().zip(site.args.iter()) {
+                    args.entry(prop.0).or_default().push(plan.arg(arg).expr);
+                }
+            }
+        }
+        args
+    })
+}
+
 pub(crate) fn view_inputs(
     plan: &Plan,
     inputs: Vec<Code>,
@@ -1221,21 +1320,17 @@ pub(crate) fn view_inputs(
     if inputs.is_empty() {
         return;
     }
-    // A shared component's prop reads the corresponding argument at each call.
-    let mut args = BTreeMap::<_, Vec<_>>::new();
-    for site in &plan.component_uses {
-        if crate::regions::included(plan, site.parent, site.arm) {
-            let props = plan.component_def(site.def).props;
-            for (prop, arg) in props.iter().zip(site.args.iter()) {
-                args.entry(prop.0).or_default().push(plan.arg(arg).expr);
-            }
-        }
-    }
+    let args = prop_arguments(plan);
+    let mut entered = BTreeSet::new();
     visit(plan, inputs, |ops, pending| {
         for op in ops {
             let id = op.args[0] as u32;
             match op.op {
-                Opcode::LoadDerive => pending.extend(args.remove(&id).unwrap_or_default()),
+                Opcode::LoadDerive => {
+                    if let Some(args) = args.get(&id).filter(|_| entered.insert(id)) {
+                        pending.extend(args);
+                    }
+                }
                 Opcode::LoadSlot if initializers => {
                     read(op.op, id);
                     pending.push(plan.slots[id as usize].init);

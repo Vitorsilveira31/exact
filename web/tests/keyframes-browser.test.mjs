@@ -121,6 +121,35 @@ ${['partial 1s ease-in', 'partial 1s', 'single 1s linear'].map(animation => `   
         box width=32 height=32 -exact-exit-animation="${animation} both"`).join('\n')}
 `;
 
+const factors = `component App:
+  state x = 0
+  state presses = 0
+  action grow:
+    x = 1
+  action count:
+    presses = presses + 1
+  view:
+    column width=300 height=300 position="relative":
+      button "Grow" testId="grow" press=grow
+      text \`\${presses}\` testId="presses"
+      button "Flat" appearance="none" position="absolute" left=40 top=100 width=100 height=60 scale="1 0.5" press=count testId="flat"
+      box position="absolute" left=40 top=200 width=100 height=60 scale=\`\${x} 1\` transition="scale 1s linear" testId="wide"
+`;
+
+// The button is 60 points high and drawn 30 high about its centre.
+async function checkFactors(page) {
+  const flat = await page.getByTestId('flat').boundingBox();
+  for (const y of [14, -14, 16, -16]) await page.mouse.click(flat.x + 50, flat.y + flat.height / 2 + y);
+  expect(await page.getByTestId('presses').textContent()).toBe('2');
+  await page.getByTestId('grow').click();
+  expect(await page.getByTestId('wide').evaluate(box => {
+    const [change] = box.getAnimations();
+    change.pause();
+    change.currentTime = 500;
+    return getComputedStyle(box).scale;
+  })).toBe('0.5 1');
+}
+
 function sampleTiming(button) {
   button.click();
   const animations = document.getAnimations();
@@ -200,6 +229,136 @@ component App:
         text "Loading" -exact-exit-animation="fade 200ms linear both"
       for row in rows key=row.name:
         text row.name
+`;
+
+// Each frame keeps its size, so the first frame of the exit must repaint the page as it was.
+// Half turns keep the edges of the boxes on whole pixels.
+const frames = `keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  action show:
+    shown = true
+  view:
+    column width=400 position="relative":
+      button "Hide" testId="hide" press=hide
+      button "Show" testId="show" press=show
+${[
+  'overflow="hidden" border-radius=12',
+  'overflow="hidden" border-radius=12 opacity=0.6',
+  'clip-path="inset(4px)"',
+  'filter="hue-rotate(90deg)"',
+  'mask-image="linear-gradient(#000, transparent)"',
+  'backgroundMaterial="regular"',
+  'scale=0.5 rotate=90',
+  'overflow="scroll"',
+].map(style => `      row width=120 height=40 padding=8 background-color="#00f" ${style}:
+        row:
+          if shown:
+            box width="100%" max-width="100%" min-width=90 height=48 padding="10%" background-color="#ff0" rotate=180 translate="4px 2px" testId="page" -exact-exit-animation="fade 200ms linear both":
+              scroll height=20 testId="inner":
+                box width=20 height=10 background-color="#f00"
+                box width=20 height=60 background-color="#0f0"
+`).join('')}`;
+
+async function checkFrames(page) {
+  const shot = async () => (await page.screenshot({clip:{x:0, y:40, width:140, height:460}})).toString('base64');
+  // The largest difference in a color channel. An animating box has a layer of its own, which rounds differently.
+  const difference = (...shots) => page.evaluate(async shots => {
+    const [a, b] = await Promise.all(shots.map(async shot => {
+      const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob());
+      const canvas = new OffscreenCanvas(image.width, image.height).getContext('2d');
+      canvas.drawImage(image, 0, 0);
+      return canvas.getImageData(0, 0, image.width, image.height).data;
+    }));
+    return a.reduce((most, value, i) => Math.max(most, Math.abs(value - b[i])), 0);
+  }, shots);
+  await page.evaluate(() => {
+    for (const inner of document.querySelectorAll('[data-testid=inner]')) inner.scrollTop = 12;
+  });
+  const before = await shot();
+  const count = await page.getByTestId('hide').evaluate(button => {
+    button.click();
+    const animations = document.getAnimations();
+    for (const a of animations) { a.pause(); a.currentTime = 0; }
+    return animations.length;
+  });
+  expect(count).toBe(8);
+  expect(await page.getByTestId('page').count()).toBe(0);
+  expect(await difference(before, await shot())).toBeLessThan(32);
+  // A patch that keeps the exits puts the copies back where they were.
+  await page.getByTestId('hide').evaluate(button => button.click());
+  expect(await difference(before, await shot())).toBeLessThan(32);
+  await page.evaluate(() => { for (const a of document.getAnimations()) a.currentTime = 199.99; });
+  expect(await difference(before, await shot())).toBeGreaterThan(100);
+  await page.getByTestId('show').evaluate(button => button.click());
+  expect(await page.locator('[inert]').count()).toBe(0);
+}
+
+// The holder of a copy stands after the last row. The `max-height` leaves the list without a window.
+// Only a scroll to the last row reports the end.
+const edge = `keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  state ends = 0
+  action hide:
+    shown = false
+  action more:
+    ends = ends + 1
+  view:
+    column width=300:
+      button "Hide" testId="hide" press=hide
+      text \`\${ends} ends\` testId="ends"
+      list virtualized=true listStyle="none" height=144 reachend=more testId="pane":
+        for i in range(shown ? 40 : 39) key=i:
+          text i.toString() height=48 max-height=48 -exact-exit-animation="fade 200ms linear both"
+`;
+
+const grouped = `keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  action hide:
+    shown = false
+  view:
+    column width=300:
+      button "Hide" testId="hide" press=hide
+      list listStyle="inset-grouped":
+        section:
+          row testId="first" padding=8:
+            text "First"
+          row testId="last" padding=8:
+            text "Last"
+          if shown:
+            row padding=8 -exact-exit-animation="fade 200ms linear both":
+              text "Leaves"
+        section:
+          if shown:
+            row testId="only" padding=8 -exact-exit-animation="fade 200ms linear both":
+              text "Only"
+`;
+
+// A parent with no area leaves no place to put the copy, also when it grows again.
+const collapsed = `keyframes fade:
+  to opacity=0
+component App:
+  state shown = true
+  state folded = false
+  action hide:
+    shown = false
+    folded = true
+  action unfold:
+    folded = false
+  view:
+    column width=300:
+      button "Hide" testId="hide" press=hide
+      button "Unfold" testId="unfold" press=unfold
+      box height=200 padding=60 scale=(folded ? 0 : 1):
+        if shown:
+          box width=40 height=40 background-color="#f00" -exact-exit-animation="fade 60s linear both"
 `;
 
 async function checkFade(page, scrolled) {
@@ -487,6 +646,89 @@ async function checkScroll(page) {
   expect(await barWidths(page, ids)).toEqual([60, 60]);
 }
 
+const awning = `keyframes awningSway:
+  0% transform="skewX(-3deg) scaleY(1.06)"
+  35% transform="skewX(2deg) scaleY(1)"
+  65% transform="skewX(-1deg) scaleY(1)"
+  100% transform="skewX(0deg) scaleY(1)"
+keyframes settle:
+  from transform="translate(40px, 0) rotate(90deg) scale(2)"
+  to transform="none"
+component App:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column padding=60 gap=40 align-items="flex-start":
+      box width=200 height=80 testId="awning" transform-origin="50% 0" animation="awningSway 1500ms ease-out both paused"
+      button "Sheet" appearance="none" width=100 height=100 testId="sheet" press=tap transform="skewX(30deg) scaleY(1.2)"
+      text taps.toString() testId="taps"
+      box width=100 height=100 testId="moves" transform=(taps == 0 ? "none" : "skewX(45deg)") transition="transform 200ms linear"
+      box width=100 height=100 testId="settles" animation="settle 1000ms linear both paused"
+`;
+
+async function checkTransform(page) {
+  // The engine's own test samples the same rows (`motion/tests/it/transform.rs`).
+  const rows = readFileSync(resolve(root, 'motion/tests/fixtures/transform-chrome.tsv'), 'utf8').trimEnd().split('\n')
+    .map(row => row.split('\t')).map(([at, matrix, body]) => [Number(at), matrix.split(' ').map(Number), body]);
+  const measured = await page.evaluate(rows => {
+    const style = document.head.appendChild(document.createElement('style'));
+    const box = document.body.appendChild(document.createElement('div'));
+    const matrices = rows.map(([at,, body], i) => {
+      style.textContent = `@keyframes sample${i}{${body}}`;
+      box.style.animation = `sample${i} 1s ease-out both paused`;
+      box.getAnimations()[0].currentTime = at * 1000;
+      const {a, b, c, d, e, f} = new DOMMatrix(getComputedStyle(box).transform);
+      return [a, b, c, d, e, f];
+    });
+    style.remove();
+    box.remove();
+    return matrices;
+  }, rows);
+  for (const [i, [,, body]] of rows.entries()) {
+    rows[i][1].forEach((n, j) => expect(measured[i][j], `${body} ${j}`).toBeCloseTo(n, 3));
+  }
+  const rect = (width, height, [ox, oy], [a, b, c, d, e, f]) => {
+    const corners = [[0, 0], [width, 0], [0, height], [width, height]].map(([x, y]) => [x - ox, y - oy])
+      .map(([x, y]) => [a * x + c * y + e + ox, b * x + d * y + f + oy]);
+    const [xs, ys] = [0, 1].map(i => corners.map(corner => corner[i]));
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+  };
+  const box = (id, ms) => page.getByTestId(id).evaluate((el, ms) => {
+    if (ms !== undefined) el.getAnimations()[0].currentTime = ms;
+    const {x, y, width, height} = el.getBoundingClientRect();
+    const {left, top} = el.parentElement.getBoundingClientRect();
+    return [x - left - 60, y - top - el.offsetTop, width, height];
+  }, ms);
+  const close = (actual, expected) => expected.forEach((n, i) => expect(actual[i]).toBeCloseTo(n, 1));
+  const sway = rows.filter(row => row[2] === rows[0][2] && row[0] !== 0.75);
+  expect(sway.map(row => row[0])).toEqual([0, 0.25, 0.5, 1]);
+  for (const [at, matrix] of sway) close(await box('awning', at * 1500), rect(200, 80, [100, 0], matrix));
+  // Such a list plays as the individual properties, to the same places.
+  for (const [ms, x, angle, scale] of [[0, 40, 90, 2], [500, 20, 45, 1.5], [1000, 0, 0, 1]]) {
+    const [cos, sin] = [Math.cos, Math.sin].map(f => scale * f(angle * Math.PI / 180));
+    close(await box('settles', ms), rect(100, 100, [50, 50], [cos, sin, -sin, cos, x, 0]));
+  }
+  const tan = Math.tan(Math.PI / 6);
+  close(await box('sheet'), rect(100, 100, [50, 50], [1, 0, 1.2 * tan, 1.2, 0, 0]));
+  const sheet = await page.getByTestId('sheet').boundingBox();
+  const taps = () => page.getByTestId('taps').textContent();
+  // The shear moves the top edge to the left and the bottom edge to the right.
+  await page.mouse.click(sheet.x + sheet.width - 5, sheet.y + 3);
+  expect(await taps()).toBe('0');
+  await page.mouse.click(sheet.x + 5, sheet.y + 3);
+  expect(await taps()).toBe('1');
+  const half = await page.getByTestId('moves').evaluate(el => {
+    const [move] = el.getAnimations();
+    move.pause();
+    move.currentTime = 100;
+    return [move.transitionProperty, new DOMMatrix(getComputedStyle(el).transform).c];
+  });
+  expect(half[0]).toBe('transform');
+  // Halfway to 45 degrees the angle is 22.5 degrees; a matrix would be at half the slope.
+  expect(half[1]).toBeCloseTo(Math.tan(Math.PI / 8), 3);
+}
+
 test('the browser runs the document’s selected keyframes and changes animations on a press', async () => {
   const app = mkdtempSync(resolve(tmpdir(), 'exact-keyframes-'));
   let browser, server, site;
@@ -508,7 +750,8 @@ test('the browser runs the document’s selected keyframes and changes animation
       ['bottom', shortList('', 5).replace('n = 0', 'n = n - 1')], ['split', split], ['request', request],
       ['guarded', guarded], ['timing', timing], ['shifts', shifts], ['lazy', lazy],
       ['loading', loading], ['live', live], ['still', still], ['swap', swap], ['passive', passive],
-      ['scroll', scroll], ['view', view], ['fields', fields], ['paint', paint]]) {
+      ['scroll', scroll], ['factors', factors], ['view', view], ['fields', fields], ['paint', paint],
+      ['frames', frames], ['grouped', grouped], ['edge', edge], ['collapsed', collapsed], ['awning', awning]]) {
       const manifest = JSON.parse(config);
       if (name === 'routed') manifest.web_routes = {client_shell:true};
       if (name === 'slide') manifest.web_routes = {client_shell:true, transition:'slide'};
@@ -629,12 +872,43 @@ theme
                 css.boxShadow, css.fontWeight, css.fontStretch, css.strokeDashoffset, css.fontVariationSettings];
             })).toEqual(['25% 10px', '45deg', '0.75', 'rgb(128, 128, 128)', '0.5', 'rgb(128, 128, 128)',
               'rgba(255, 0, 0, 0.5) 2px 4px 3px 0px', '600', '110%', '10px', '"wdth" 100, "wght" 500']);
+          } else if (name === 'frames') {
+            await checkFrames(page);
+          } else if (name === 'edge') {
+            const frames = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+            const ends = () => page.getByTestId('ends').textContent();
+            await frames();
+            const before = await ends();
+            await page.getByTestId('hide').evaluate(button => { button.click(); document.getAnimations()[0]?.pause(); });
+            await page.getByTestId('pane').evaluate(el => { el.scrollTop = 1; });
+            await frames();
+            expect(await ends()).toBe(before);
+            await page.getByTestId('pane').evaluate(el => { el.scrollTop = el.scrollHeight; });
+            await frames();
+            expect(await ends()).not.toBe(before);
+          } else if (name === 'grouped') {
+            const line = id => page.getByTestId(id).evaluate(row => getComputedStyle(row).backgroundImage !== 'none');
+            expect([await line('first'), await line('last')]).toEqual([true, true]);
+            const card = await page.getByTestId('only').evaluateHandle(row => row.parentElement);
+            const border = () => card.evaluate(el => getComputedStyle(el).borderTopStyle);
+            expect(await border()).toBe('solid');
+            await page.getByTestId('hide').evaluate(button => { button.click(); for (const a of document.getAnimations()) a.pause(); });
+            expect(await page.locator('[inert]').count()).toBe(2);
+            expect([await line('first'), await line('last')]).toEqual([true, false]);
+            expect(await border()).toBe('none');
+          } else if (name === 'collapsed') {
+            for (const id of ['hide', 'unfold']) await page.getByTestId(id).evaluate(button => button.click());
+            expect(await page.locator('[inert]').count()).toBe(0);
           } else if (name === 'batch') {
             await checkBatch(page);
           } else if (['fade','routed','rows','list','embed','retained'].includes(name)) {
             await checkFade(page, ['rows','list','retained'].includes(name));
           } else if (name === 'fields' || name === 'paint') {
             await checkCopy(page, name === 'fields');
+          } else if (name === 'awning') {
+            await checkTransform(page);
+          } else if (name === 'factors') {
+            await checkFactors(page);
           } else if (name === 'swap' || name === 'passive') {
             expect(names).toEqual([]);
             await checkSwap(page);
@@ -674,4 +948,4 @@ theme
     server?.stop(true);
     rmSync(app, {recursive: true, force: true});
   }
-}, 30000);
+}, 120000);

@@ -3,6 +3,86 @@ use super::*;
 #[path = "../../layout/api/tests/support/allocations.rs"]
 mod allocations;
 
+#[cfg(exact_native)]
+#[test]
+fn a_pan_uses_the_authored_curve_for_edits_and_release() {
+    use exact_scene::{Transform, TransitionTiming};
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(5, "pan(x)").unwrap();
+    let timing = TransitionTiming {
+        duration: 0.6,
+        ..Default::default()
+    };
+    let mut row = Transform {
+        transitions: 1 | 4 | 128,
+        translate_timing: timing,
+        scale_timing: timing,
+        rotate_timing: timing,
+        ..Default::default()
+    };
+    let set = |session: &mut AppleGestureSession, row: &Transform| {
+        assert!(unsafe {
+            exact_gesture_set_transitions(core::ptr::from_mut(session).cast(), 5, row)
+        });
+    };
+    let place = |x| Value::new(x, 0.);
+    set(&mut s, &row);
+    for (prop, value) in [
+        (Property::Translate, place(120.)),
+        (Property::Scale, Value::scalar(3.)),
+        (Property::Rotate, Value::scalar(90.)),
+    ] {
+        assert!(s.observe_authored(5, prop, value, 0.));
+    }
+    let (pose, active) = s.sample_transform(5, 0.3);
+    assert!(active);
+    for (sample, expected) in pose.iter().zip([60., 0., 2., 45.]) {
+        assert!((sample - expected).abs() < 0.001, "{pose:?}");
+    }
+    for (phase, x, time) in [
+        (PointerPhase::Down, 0., 1.),
+        (PointerPhase::Move, 20., 1.02),
+        (PointerPhase::Move, 80., 1.04),
+    ] {
+        s.step_pointer(PointerSample::new(1, phase, x, 0., time), &[5])
+            .unwrap();
+    }
+    assert!(!s.observe_authored(5, Property::Translate, place(40.), 1.05));
+    assert_eq!(s.sample_transform(5, 1.1).0[0], 180.);
+    s.step_pointer(PointerSample::new(1, PointerPhase::Up, 80., 0., 1.2), &[])
+        .unwrap();
+    let x = s.sample_transform(5, 1.5).0[0];
+    assert!((x - 110.).abs() < 0.001, "{x}");
+    row.scale_timing.curve = u32::MAX;
+    set(&mut s, &row);
+    assert_eq!(s.sample_transform(5, 1.5).0[0], 40.);
+    s.observe_authored(5, Property::Translate, place(80.), 1.5);
+    assert_eq!(s.sample_transform(5, 1.5).0[0], 80.);
+}
+
+#[test]
+fn seeded_a_released_pan_returns_to_a_style_written_during_the_drag() {
+    let mut s = AppleGestureSession::new();
+    let place = |x| Value::new(x, 0.0);
+    assert!(s.observe(5, Property::Translate, place(160.0), 0.0));
+    s.register_dsl(5, "pan(x)").unwrap();
+    let sample = |phase, x, time| PointerSample::new(1, phase, x, 0.0, time);
+    s.step_pointer(sample(PointerPhase::Down, 0.0, 0.0), &[5])
+        .unwrap();
+    for (x, time) in [(20.0, 0.02), (80.0, 0.04)] {
+        s.step_pointer(sample(PointerPhase::Move, x, time), &[])
+            .unwrap();
+    }
+    assert!(!s.observe_authored(5, Property::Translate, place(40.0), 0.05));
+    assert_eq!(s.sample_transform(5, 0.06).0[0], 220.0);
+    s.step_pointer(sample(PointerPhase::Up, 80.0, 0.2), &[])
+        .unwrap();
+    let (moving, active) = s.sample_transform(5, 0.25);
+    assert!(active && moving[0] > 40.0 && moving[0] < 220.0);
+    let (settled, active) = s.sample_transform(5, 5.0);
+    assert_eq!((settled[0], active), (40.0, false));
+}
+
 #[test]
 fn a_photo_can_measure_touches_on_taps_and_holds_but_not_an_independent_drag() {
     for (dsl, photo, press_only) in [
@@ -167,8 +247,8 @@ fn seeded_apple_hybrid_scroll_arbitration_and_haptics() {
     assert!(s.take_commits().is_empty());
     // Two-way sync: writing back the same detent (600) is an idempotent no-op;
     // resetting via "Close" (0.0) wakes the spring smoothly back to 0!
-    assert!(!s.observe_when_idle(10, Property::Translate, Value::new(0.0, 600.0), 2.0));
-    assert!(s.observe_when_idle(10, Property::Translate, Value::new(0.0, 0.0), 2.0));
+    assert!(!s.observe_authored(10, Property::Translate, Value::new(0.0, 600.0), 2.0));
+    assert!(s.observe_authored(10, Property::Translate, Value::new(0.0, 0.0), 2.0));
     let (closing, active) = s.sample_transform(10, 2.05);
     assert!(active && closing[1] < 590.0 && closing[1] > 10.0);
     let (closed, still) = s.sample_transform(10, 4.0);
@@ -316,8 +396,11 @@ fn seeded_apple_reorder_c_abi_drag_commit_and_a11y() {
                         key: key.to_string(),
                         y: i as f64 * 50.0,
                         height: 50.0,
+                        selected: false,
                     })
                     .collect(),
+                several: false,
+                ..Default::default()
             }];
             let handles = (101..=116)
                 .map(|row_node| ReorderHandleDesc {
@@ -672,4 +755,134 @@ fn a_scroll_view_stops_waiting_when_the_press_in_a_photo_fails() {
     unsafe { exact_gesture_advance(raw, 1.5) };
     step(2, 1, 40.0, 1.6);
     assert!(!failed(2));
+}
+
+#[test]
+fn swipe_cues_cross_the_apple_bridge_in_both_directions() {
+    for sign in [-1., 1.] {
+        for (option, back, expected) in [
+            (
+                "",
+                true,
+                if SWIPE_DEFAULT == SwipeHaptic::None {
+                    &[][..]
+                } else {
+                    &[3][..]
+                },
+            ),
+            (", haptic=outward", true, &[3]),
+            (", haptic=both", true, &[1, 1]),
+            (", haptic=none", false, &[]),
+        ] {
+            let mut s = AppleGestureSession::new();
+            s.register_dsl(5, &format!("swipe(both, knee=64{option})"))
+                .unwrap();
+            let mut time = 0.;
+            let mut step = |phase, x| {
+                time += 0.1;
+                s.step_pointer(PointerSample::new(1, phase, sign * x, 0., time), &[5])
+                    .unwrap();
+            };
+            step(PointerPhase::Down, 0.);
+            // The first five points clear recognition slop.
+            step(PointerPhase::Move, 5.);
+            if back {
+                for x in [64., 63., 65., 62., 90., 30.] {
+                    step(PointerPhase::Move, x + 5.);
+                }
+                step(PointerPhase::Up, 35.);
+            } else {
+                step(PointerPhase::Move, 95.);
+                step(PointerPhase::Up, 95.);
+            }
+            let mut cues = [0; 8];
+            let n = unsafe {
+                exact_gesture_take_haptics((&raw mut s).cast(), cues.as_mut_ptr(), cues.len())
+            };
+            assert_eq!(&cues[..n], expected, "{sign} {option}");
+            assert_eq!(s.take_commits().len(), usize::from(!back));
+        }
+    }
+}
+
+#[test]
+fn retuning_a_held_swipe_keeps_its_pose_crossings_and_release() {
+    let both = "swipe(both, knee=64, haptic=both)";
+    let none = "swipe(both, knee=64, haptic=none)";
+    let mut s = AppleGestureSession::new();
+    s.register_dsl(7, both).unwrap();
+    let retune = |s: &mut AppleGestureSession, from: &str, to: &str| unsafe {
+        exact_gesture_retune(
+            (s as *mut AppleGestureSession).cast(),
+            7,
+            from.as_ptr(),
+            from.len(),
+            to.as_ptr(),
+            to.len(),
+        )
+    };
+    let mut t = 0.;
+    let mut step = |s: &mut AppleGestureSession, phase, x| {
+        t += 0.1;
+        s.step_pointer(PointerSample::new(1, phase, x, 0., t), &[7])
+            .unwrap();
+        s.take_haptics()
+            .into_iter()
+            .map(|c| c.kind)
+            .collect::<Vec<_>>()
+    };
+    use PointerPhase::{Down, Move, Up};
+    step(&mut s, Down, 0.);
+    step(&mut s, Move, 5.);
+    step(&mut s, Move, 35.);
+    assert!(retune(&mut s, both, none));
+    assert!(step(&mut s, Move, 95.).is_empty());
+    let held = s.sample_transform(7, 0.4).0[0];
+    assert!(held > 64.);
+    assert!(retune(&mut s, none, both));
+    assert_eq!(s.sample_transform(7, 0.4).0[0], held);
+    assert!(step(&mut s, Move, 95.).is_empty());
+    assert_eq!(step(&mut s, Move, 35.), [HapticKind::ImpactLight]);
+    assert_eq!(step(&mut s, Move, 95.), [HapticKind::ImpactLight]);
+    assert!(!retune(&mut s, both, "swipe(both, knee=100)"));
+    assert!(retune(&mut s, both, none));
+    assert!(step(&mut s, Up, 95.).is_empty());
+    let commits = s.take_commits();
+    assert_eq!(commits.len(), 1);
+    assert!(matches!(commits[0].kind, GestureCommitKind::SwipeRight));
+}
+
+#[test]
+fn omitted_swipe_cues_use_the_host_default_on_registration_and_retune() {
+    let omitted = "swipe(both, knee=64)";
+    let both = "swipe(both, knee=64, haptic=both)";
+    for default in [SwipeHaptic::None, SwipeHaptic::Outward] {
+        for initial in [omitted, both] {
+            let mut s = AppleGestureSession::new();
+            s.runtime
+                .register_host_with_default(&mut s.engine, 5, initial, default)
+                .unwrap();
+            if initial != omitted {
+                assert!(s.runtime.retune_with_default(5, initial, omitted, default));
+            }
+            use PointerPhase::{Down, Move, Up};
+            for (i, (phase, x)) in [(Down, 0.), (Move, 5.), (Move, 95.), (Move, 35.), (Up, 35.)]
+                .into_iter()
+                .enumerate()
+            {
+                s.step_pointer(PointerSample::new(1, phase, x, 0., i as f64 * 0.1), &[5])
+                    .unwrap();
+            }
+            let mut cues = [0; 3];
+            let n = unsafe {
+                exact_gesture_take_haptics((&raw mut s).cast(), cues.as_mut_ptr(), cues.len())
+            };
+            let expected: &[u32] = if default == SwipeHaptic::Outward {
+                &[3]
+            } else {
+                &[]
+            };
+            assert_eq!(&cues[..n], expected, "{initial} {default:?}");
+        }
+    }
 }

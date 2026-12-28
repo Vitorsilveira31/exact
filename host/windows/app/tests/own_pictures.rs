@@ -1,5 +1,7 @@
 //! Pictures that an app's own module saved, in the painted window (LLP 1271.003 D1).
 #![cfg(feature = "modules")]
+#[path = "../../../linux/tests/photos/large.rs"]
+mod large;
 mod support;
 use exact_linux_api::Raster;
 use exact_windows::{Codec, Decode, Display};
@@ -7,8 +9,6 @@ use exact_windows_api::{admit, describe, encode, App, Art};
 use exact_windows_app::{check_linked, modules::link};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
-    net::TcpListener,
     path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering::SeqCst},
@@ -164,11 +164,26 @@ fn seeded_every_format_can_hold_a_whole_display() {
     let photo = image::RgbImage::from_pixel(w, h, image::Rgb([0x20, 0x40, 0x60]));
     photo.save(data.join("photo.jpg")).unwrap();
     photo.save(data.join("photo.webp")).unwrap();
+    let small = image::RgbImage::from_pixel(64, 48, image::Rgb([0x20, 0x40, 0x60]));
+    small.save(data.join("small.jpg")).unwrap();
+    // A camera appends its own records.
+    for (from, name) in [("photo.jpg", "DSC_0001.JPG"), ("small.jpg", "DSC_0002.JPG")] {
+        let mut taken = fs::read(data.join(from)).unwrap();
+        taken.extend(b"a camera's own records");
+        write(&data, name, &taken);
+    }
     // The system can keep the person's folders on another drive, behind a link.
     let link = all.path().join("profile");
     join(&link, &data);
     for folder in [&data, &link] {
-        for name in ["display.png", "most.png", "photo.jpg", "photo.webp"] {
+        for name in [
+            "display.png",
+            "most.png",
+            "photo.jpg",
+            "photo.webp",
+            "DSC_0001.JPG",
+            "DSC_0002.JPG",
+        ] {
             said(folder, name, "1 loaded, 0 failed");
         }
     }
@@ -203,23 +218,6 @@ fn decodes(_bytes: &[u8]) -> bool {
     }
     #[cfg(not(windows))]
     false
-}
-
-/// Answer every request with `body`.
-fn serve(body: Vec<u8>) -> String {
-    let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}/photo", server.local_addr().unwrap());
-    std::thread::spawn(move || {
-        for stream in server.incoming() {
-            let mut stream = stream.unwrap();
-            let lines = BufReader::new(&stream).lines();
-            lines.map_while(Result::ok).find(|line| line.is_empty());
-            let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n", body.len());
-            let _ = write!(stream, "{head}Connection: close\r\n\r\n");
-            let _ = stream.write_all(&body);
-        }
-    });
-    address
 }
 
 /// A codec's answer: a photo of 2000 by 1000 pixels, reduced as asked. It is red, and pink
@@ -280,7 +278,9 @@ fn seeded_a_window_decodes_one_photo_at_a_time() {
     let images: String = ["app:/data/red.heic".into()]
         .into_iter()
         .chain((0..4).map(|n| format!("{web}/{n}")))
-        .map(|address: String| format!("      image \"{address}\" width=9 height=9 load=loaded\n"))
+        .map(|address: String| {
+            format!("      image \"{address}\" alt=\"\" width=9 height=9 load=loaded\n")
+        })
         .collect();
     let source = page("").replace("      if there:\n", &format!("{images}      if there:\n"));
     let mut page = open_with(&source, data.path(), SIZE, Some(slow));
@@ -377,7 +377,7 @@ fn seeded_a_file_that_is_not_the_apps_own_picture_reports_one_error() {
 }
 
 #[test]
-fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
+fn seeded_a_module_can_supply_a_picture_below_app_data() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/meter");
     let app = tempfile::tempdir().unwrap();
     for name in [
@@ -399,12 +399,12 @@ fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
         let refusals = Art::collect(app.path(), &plan).err().unwrap_or_default();
         refusals.into_iter().map(|r| r.message).collect::<String>()
     };
-    let shows = |source: &str| format!("  view:\n    image \"{source}\"\n");
+    let shows = |source: &str| format!("  view:\n    image \"{source}\" alt=\"\"\n");
     let uses = "use unit from \"local/meter\"\n\n";
     let calls = "  resource label = unit(count=1) as shape string else empty()\n";
     let own = shows("app:/data/a.png");
     assert_eq!(refused(uses, &format!("{calls}{own}")), "");
-    let named = "or from `app:/data/` in an app with native modules";
+    let named = "or from `app:/data/` in an app that calls TypeScript or a native module";
     assert!(refused("", &own).contains(named));
     // A photo that the program itself could show.
     let photo = include_bytes!("../../tests/files/red.heic");
@@ -413,4 +413,55 @@ fn seeded_only_an_app_with_modules_can_name_its_own_picture() {
     assert!(packed.contains("PNG, JPEG or WebP"), "{packed}");
     let cache = shows("app:/cache/a.png");
     assert!(refused(uses, &format!("{calls}{cache}")).contains(named));
+}
+
+#[test]
+fn seeded_a_large_jpeg_of_a_module_follows_its_box() {
+    let data = tempfile::tempdir().unwrap();
+    // More than the 16 megapixels that a whole picture can have.
+    write(data.path(), "photo.jpg", &large::jpeg(6000, 4000));
+    let source = page("app:/data/photo.jpg").replace("alt=", "width=300 height=200 alt=");
+    let mut page = open(&source, data.path(), SIZE);
+    page.says("1 loaded, 0 failed");
+    show(&mut page.display);
+    for ((x, y), corner) in [(0, 0), (299, 0), (0, 199), (299, 199)]
+        .into_iter()
+        .zip(large::TURNED[0])
+    {
+        let [_, r, g, b] = pixel(&page.display, x, y).to_be_bytes();
+        assert!(large::near([r, g, b], corner), "{x},{y}: {r},{g},{b}");
+    }
+}
+
+#[test]
+fn seeded_a_large_jpeg_of_a_module_sharpens_when_its_box_grows() {
+    let data = tempfile::tempdir().unwrap();
+    write(data.path(), "photo.jpg", &large::striped(4000, 3000));
+    let source = page("app:/data/photo.jpg")
+        .replace("there", "small")
+        .replace("if small:", "column:")
+        .replace(
+            "alt=",
+            "width=(small ? 80 : 2000) height=(small ? 60 : 1500) alt=",
+        )
+        .replace("testId=\"shot\"", "testId=\"photo\"");
+    let mut page = open(&source, data.path(), SIZE);
+    page.says("1 loaded, 0 failed");
+    click(&mut page.display, "turn");
+    sharpens(&mut page, "app:/data/photo.jpg");
+    page.says("1 loaded, 0 failed");
+}
+
+#[test]
+fn seeded_only_the_apps_own_heic_can_have_more_than_8_mib() {
+    let mut photo = include_bytes!("../../tests/files/red.heic").to_vec();
+    photo.resize((8 << 20) + 1, 0);
+    let data = tempfile::tempdir().unwrap();
+    write(data.path(), "red.heic", &photo);
+    for (address, told) in [
+        ("app:/data/red.heic".into(), "1 loaded, 0 failed"),
+        (serve(photo), "0 loaded, 1 failed"),
+    ] {
+        open_with(&page(&address), data.path(), SIZE, Some(red)).says(told);
+    }
 }

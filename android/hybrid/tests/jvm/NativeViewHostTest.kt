@@ -108,12 +108,35 @@ object NativeViewHostTest {
         testModuleContextLifecycleReentrantSchedulingAndIsolation()
         testGeometryInertDisabledHiddenTransformsAndSheetOverride()
         testTextBeforeButton()
+        testHalfHeight()
         testDeepNestingGrowablePaintOrderAccessibilityAndPrivacyLogs()
         testTicketCaptureOnFailurePartialOverlayHitTestAndLayoutSeq()
         NativeViewOcclusionAndLifecycleTest.runAll()
         NativeViewHostLifecycleTest.runAll()
         NativeViewHardeningTest.runAll()
+        NativeServiceTest.viewsAndCallsShareOneService()
+        exact.android.images.testImageLoadsAcrossAFailedNativeView()
         println("NativeViewHostTest: all suites passed")
+    }
+
+    private fun testHalfHeight() {
+        val scene = SceneState()
+        scene.roots = intArrayOf(1)
+        val node = addNode(scene, 1, kind = KIND_NATIVE_VIEW, w = 100f, h = 80f)
+        for (factor in listOf(1f, 0.5f)) {
+            val sample = GestureController.TransformState().apply { scaleY = factor }
+            val shown = projectNativeViewGeometryCore(scene, node, transformFor = { sample })!!
+            requireEquals(factor == 1f, shown.supportsSeparateSurface(), "a surface of its own at height factor $factor")
+        }
+        // The clip is in the view's own units, so a scaled view keeps the platform's bounds.
+        val binding = NativeBinding(7, ExactNativeContainer(android.content.Context()), 1)
+        binding.clipRect = android.graphics.Rect(0, 504, 825, 550)
+        binding.scaleY = 0.5f
+        val info = android.view.accessibility.AccessibilityNodeInfo.obtain()
+        info.setBoundsInScreen(android.graphics.Rect(200, 40, 375, 140))
+        info.isVisibleToUser = true
+        binding.clipAccessibility(info)
+        requireEquals(true, info.isVisibleToUser, "a view at half height left accessibility")
     }
 
     private fun testTextBeforeButton() {
@@ -271,10 +294,10 @@ object NativeViewHostTest {
 
     private fun testNativeEventsWireOrdinals(expectedOrdinals: List<Int>) {
         val log = ArrayList<Pair<Int, String>>()
-        var lastSize = 0f to 0f
+        val sizes = ArrayList<Triple<Float, Float, Float?>>()
         val events = ExactNativeEvents(
             emit = { kind, value -> log.add(kind to value) },
-            onIntrinsicSize = { w, h -> lastSize = w to h },
+            onIntrinsicSize = { w, h, baseline -> sizes.add(Triple(w, h, baseline)) },
         )
         events.press()
         events.focus()
@@ -286,12 +309,17 @@ object NativeViewHostTest {
         events.load()
         events.message("hello")
         events.submit()
+        events.intrinsicSize(120f, 48f, 30f)
         events.intrinsicSize(120f, 48f)
 
         val expectedPayloads = listOf("", "", "", "Enter", "", "", "v2", "", "hello", "")
         val expected = expectedOrdinals.zip(expectedPayloads)
         requireEquals(expected, log, "wire ordinals match exact_scene::NativeEvent")
-        requireEquals(120f to 48f, lastSize, "intrinsic size callback")
+        requireEquals(
+            listOf(Triple(120f, 48f, 30f), Triple(120f, 48f, null)),
+            sizes,
+            "intrinsic size and first baseline callback",
+        )
     }
 
     private fun testGeometryInertDisabledHiddenTransformsAndSheetOverride() {
@@ -360,7 +388,7 @@ object NativeViewHostTest {
         addNode(tScene, 1, w = 200f, h = 100f, children = intArrayOf(2)).testId = "scaled-ancestor"
         val nv = addNode(tScene, 2, parentId = 1, kind = KIND_NATIVE_VIEW, x = 120f, y = 40f, w = 20f, h = 20f)
         tScene.roots = intArrayOf(1)
-        val scale2 = GestureController.TransformState().apply { scale = 2f }
+        val scale2 = GestureController.TransformState().apply { scale = 2f; scaleY = 2f }
         val pScale = ExactNativeViewHost.projectNativeViewGeometry(tScene, nv) { if (it == 1) scale2 else null }!!
         requireClose(150f, pScale.leftDp, 0.01f, "scaled off-center leftDp")
         requireClose(40f, pScale.topDp, 0.01f, "scaled off-center topDp")
@@ -698,17 +726,24 @@ object NativeViewHostTest {
         requireTrue(!shouldHandoffToAncestorScroll(axes, 4f, 32f, 24f, true)) { "child requestDisallowIntercept keeps drag" }
 
         // Asymmetric rounded-corner hit testing matches per-corner Path clipping.
-        requireTrue(pointOutsideRoundedRect(2f, 2f, 100f, 100f, 24f, 0f, 0f, 0f)) {
+        requireTrue(pointOutsideRoundedRect(2f, 2f, 100f, 100f, floatArrayOf(24f, 24f, 0f, 0f, 0f, 0f, 0f, 0f))) {
             "point outside top-left 24px corner radius must be excluded"
         }
-        requireTrue(!pointOutsideRoundedRect(2f, 2f, 100f, 100f, 0f, 24f, 0f, 0f)) {
+        requireTrue(!pointOutsideRoundedRect(2f, 2f, 100f, 100f, floatArrayOf(0f, 0f, 24f, 24f, 0f, 0f, 0f, 0f))) {
             "sharp top-left corner admits (2,2) even when top-right is rounded"
         }
-        requireTrue(pointOutsideRoundedRect(98f, 2f, 100f, 100f, 0f, 24f, 0f, 0f)) {
+        requireTrue(pointOutsideRoundedRect(98f, 2f, 100f, 100f, floatArrayOf(0f, 0f, 24f, 24f, 0f, 0f, 0f, 0f))) {
             "point outside top-right 24px corner radius must be excluded"
         }
-        requireTrue(!pointOutsideRoundedRect(50f, 50f, 100f, 100f, 24f, 24f, 24f, 24f)) {
+        requireTrue(!pointOutsideRoundedRect(50f, 50f, 100f, 100f, floatArrayOf(24f, 24f, 24f, 24f, 24f, 24f, 24f, 24f))) {
             "interior point inside rounded rect remains interactive"
+        }
+        val ellipses = floatArrayOf(30f, 10f, 10f, 30f, 0f, 0f, 0f, 0f)
+        for ((x, y, outside) in listOf(
+            Triple(3f, 3f, true), Triple(8f, 3f, true), Triple(9f, 3f, false),
+            Triple(97f, 3f, true), Triple(97f, 8f, true), Triple(97f, 9f, false),
+        )) {
+            requireEquals(outside, pointOutsideRoundedRect(x, y, 100f, 60f, ellipses), "elliptical corner at ($x, $y)")
         }
 
         // Effective inert/disabled on offscreen hidden bindings checks effective node.inert,

@@ -51,6 +51,26 @@ fn a_share_survives_the_sender_and_opens_once() -> Result<()> {
     result
 }
 
+#[test]
+#[ignore = "presents the system share sheet between two standalone apps"]
+fn a_share_queue_is_reviewed_in_one_visit() -> Result<()> {
+    let fixtures = root().join("apple/tool/tests/simulator/share");
+    let build =
+        |name: &str| build::build_simulator_app(name, &fixtures.join(name).join("app.contract"));
+    let apps = [build("sender")?, build("queue")?];
+    let mut device = Simulator::named_for_automation("share-queue")?;
+    for app in &apps {
+        device.install(app)?;
+    }
+    let result = ui::run_xctest(
+        &device,
+        "testReviewQueue",
+        include_str!("share/Observe.swift"),
+    );
+    device.delete()?;
+    result
+}
+
 /// Reads one request and answers by the text that it carries.
 fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>) -> std::io::Result<()> {
     let mut bytes = Vec::new();
@@ -95,6 +115,19 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Vec<String>>) -> std::io::Result<(
     )
 }
 
+/// Answers each request on its own thread and returns what arrives.
+fn listen(server: TcpListener) -> Arc<Mutex<Vec<String>>> {
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for stream in server.incoming().flatten() {
+            let log = log.clone();
+            std::thread::spawn(move || answer(stream, &log));
+        }
+    });
+    seen
+}
+
 #[test]
 #[ignore = "posts from the system share sheet to a server on this Mac"]
 fn a_share_posts_once_and_shows_the_answer() -> Result<()> {
@@ -118,14 +151,7 @@ fn a_share_posts_once_and_shows_the_answer() -> Result<()> {
     let sender =
         build::build_simulator_app("sender", &fixtures.join("sender").join("app.contract"))?;
 
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let log = seen.clone();
-    std::thread::spawn(move || {
-        for stream in server.incoming().flatten() {
-            let log = log.clone();
-            std::thread::spawn(move || answer(stream, &log));
-        }
-    });
+    let seen = listen(server);
     let mut device = Simulator::named_for_automation("share-post")?;
     device.install(&ranking)?;
     device.install(&sender)?;
@@ -147,5 +173,83 @@ fn a_share_posts_once_and_shows_the_answer() -> Result<()> {
         format!("POST /scores HTTP/1.1 Bearer token-1 application/json {body}")
     });
     assert_eq!(*seen.lock().unwrap(), expected);
+    Ok(())
+}
+
+/// An app with collections and Exact's sign-in takes a share, and its extension posts with the
+/// token of that sign-in.
+#[test]
+#[ignore = "signs in to a provider on this Mac and posts from the system share sheet"]
+fn a_share_uses_the_apps_own_sign_in() -> Result<()> {
+    use exact_auth_test_idp::{IdpConfig, TestIdp};
+    let fixtures = root().join("apple/tool/tests/simulator/share");
+    let provider = TestIdp::spawn(IdpConfig {
+        accounts: vec!["ada".into()],
+        default_account: Some("ada".into()),
+        allowed_callback_schemes: vec!["com.example.club".into()],
+        ..IdpConfig::default()
+    })?;
+    let server = TcpListener::bind("127.0.0.1:0")?;
+    let port = server.local_addr()?.port().to_string();
+    let app = tempfile::tempdir()?;
+    let issuer = provider.issuer().to_owned();
+    for (file, authored, live) in [
+        ("app.contract", "", ""),
+        ("app.json", "http://127.0.0.1:8787", issuer.as_str()),
+        ("share.ts", "4173", port.as_str()),
+    ] {
+        let mut source = fs::read_to_string(fixtures.join("club").join(file))?;
+        if !authored.is_empty() {
+            source = source.replace(authored, live);
+        }
+        fs::write(app.path().join(file), source)?;
+    }
+    // The product of `exact build ios --sdk simulator`.
+    let options = build::Options {
+        simulator: true,
+        development: true,
+        reference: false,
+    };
+    let club = build::build_path(options, "club", &app.path().join("app.contract"), true)?;
+    let sender =
+        build::build_simulator_app("sender", &fixtures.join("sender").join("app.contract"))?;
+    let seen = listen(server);
+    let mut device = Simulator::named_for_automation("share-club")?;
+    device.install(&club)?;
+    device.install(&sender)?;
+    let result = ui::run_xctest(
+        &device,
+        "testPostSignedIn",
+        include_str!("share/Observe.swift"),
+    );
+    device.delete()?;
+    result?;
+    // The share before the sign-in sends nothing.
+    let seen = seen.lock().unwrap();
+    let [sent, refused] = seen.as_slice() else {
+        panic!("two requests: {seen:?}")
+    };
+    let token = sent.split(' ').nth(4).unwrap();
+    assert!(
+        sent.starts_with("POST /scores HTTP/1.1 Bearer ") && token.len() > 20,
+        "{sent}"
+    );
+    assert!(sent.ends_with(&json!({ "text": "Puzzle 0:39 + 5% & #place café" }).to_string()));
+    assert!(
+        refused.contains(token) && refused.contains("Throw"),
+        "{refused}"
+    );
+    // The provider knows the token as its own.
+    let profile = exact_apple_tool::run(
+        "curl",
+        &exact_apple_tool::strings(&[
+            "--silent",
+            "--fail",
+            "--header",
+            &format!("Authorization: Bearer {token}"),
+            &format!("{issuer}/api/me"),
+        ]),
+    )?;
+    assert!(profile.contains("ada"), "{profile}");
     Ok(())
 }

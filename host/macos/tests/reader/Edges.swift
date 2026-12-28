@@ -63,6 +63,20 @@ extension ExactMacAppDelegate {
     precondition(web.minimumViewportInset.bottom == 20 && web.maximumViewportInset.bottom == 40)
     check(0, spread: 40)
 
+    // A bar of the app floats over the document. The app opens it and collapses it.
+    host.additionalSafeAreaInsets.bottom = 44
+    window.layoutIfNeeded()
+    let bar = host.testIds.first { $0.value == "bar" }!.key
+    for height: CGFloat in [80, 34, 0, 80] {
+      if height == 0 { host.additionalSafeAreaInsets.bottom = 0 }
+      precondition(host.performAccessiblePress(bar))
+      waitFor("a bar of \(height)") {
+        window.layoutIfNeeded()
+        return web.obscuredContentInsets.bottom == height
+      }
+      precondition(reader.subviews.first === web && web.bounds.height == 130)
+    }
+
     // A side inset can invalidate a queued height with no change to the outer frame.
     let probe = ExactWebViewReader(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
     host.addSubview(probe)

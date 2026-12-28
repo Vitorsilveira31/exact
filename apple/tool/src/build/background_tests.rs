@@ -150,6 +150,92 @@ fn declared_tasks_deduplicate_physical_slots_and_emit_pre_scene_hook() {
     assert!(!out_mod.contains("invoke: exact_ibex_carrier_call"));
 }
 
+#[test]
+fn a_handler_is_verified_with_what_a_wake_supplies() {
+    let plan = sample_plan();
+    let mut manifest = contract::Manifest::default();
+    manifest.json = serde_json::json!({
+        "background_tasks": [{ "id": "vehicle", "kind": "refresh", "handler": "refreshVehicle" }]
+    });
+    for (import, grant) in [
+        ("exact:secrets", "secret.keep totp.entries"),
+        ("exact:http", "net.fetch https://api.example.test"),
+    ] {
+        let keeps = import == "exact:secrets";
+        let name = if keeps { "read" } else { "fetch" };
+        let source = |handler: &str| {
+            format!(
+                "import {{ {name} }} from \"{import}\";\nfunction {handler}() {{ return true; }}\nfunction other() {{ return {name}(\"totp.entries\"); }}\nexport {{ {handler}, other }};"
+            )
+        };
+        let bytes = |handler: &str| {
+            let text = source(handler);
+            let range = text.rfind("export {").unwrap()..text.len();
+            let bindings = [handler, "other"].map(|n| (n.to_owned(), n.to_owned()));
+            let input = exact_js_ibex_compile::BundleInput::admit(&text, range.clone(), &bindings);
+            let input = input.unwrap();
+            let input = if keeps {
+                input.with_secrets()
+            } else {
+                input.with_http()
+            };
+            let module =
+                exact_js_ibex_compile::compile_bundle("app.bundle.mjs", &input, Some(range));
+            let (module, lines) = (module.unwrap(), [grant.to_owned()]);
+            if keeps {
+                module.with_secret_grants(&lines).bytes
+            } else {
+                module.with_fetch_grants(&lines).bytes
+            }
+        };
+        let verify = |ibc: &[u8]| prepare("com.example.dash", &manifest, &plan, Some(ibc), false);
+        let verified = verify(&bytes("refreshVehicle"));
+        if !keeps {
+            // A wake has no HTTP transport, so the module could not load.
+            let refused = verified.unwrap_err().to_string();
+            assert!(refused.contains("imports `exact:http`"), "{refused}");
+            continue;
+        }
+        assert_eq!(verified.unwrap().len(), 1);
+        let missing = verify(&bytes("renamed")).unwrap_err().to_string();
+        assert!(missing.contains("refreshVehicle"), "{missing}");
+    }
+}
+
+#[test]
+fn a_task_of_kind_module_reaches_its_handler_without_a_slot() {
+    let plan = sample_plan();
+    let mut manifest = contract::Manifest::default();
+    manifest.json = serde_json::json!({"background_tasks": [
+        { "id": "vehicle", "kind": "refresh", "handler": "refreshVehicle" },
+        { "id": "nights", "kind": "module", "handler": "drainOutbox" }
+    ]});
+    let ibc = valid_sample_ibc();
+    let tasks = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
+    let serves = "exactServeModuleTasks(self, [\"nights\": \"drainOutbox\", ]) { name, context in exactInvokeBundledBackgroundHandler(name, context) }";
+    let mut out = String::new();
+    emit_hooks(&mut out, &tasks, true);
+    assert!(out.contains(serves), "{out}");
+    assert!(!out.contains("(id: \"nights\""), "{out}");
+    let mut plain = String::new();
+    emit_hooks(&mut plain, &tasks[1..], true);
+    assert!(!plain.contains("exactServeModuleTasks"), "{plain}");
+    // Without a scheduled task the app starts no scheduler.
+    let mut own = String::new();
+    emit_hooks(&mut own, &tasks[..1], true);
+    assert!(
+        own.contains(serves) && !own.contains("exactStartBackgroundHost"),
+        "{own}"
+    );
+
+    assert!(needs_launch(&tasks, true).is_ok() && needs_launch(&tasks[1..], false).is_ok());
+    let error = needs_launch(&tasks, false).unwrap_err().to_string();
+    assert!(
+        error.contains("\"nights\"") && error.contains("requires app.launch"),
+        "{error}"
+    );
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_separate() {
@@ -169,13 +255,15 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
     });
     let ibc = valid_sample_ibc();
     let tasks = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
+    manifest.json["background_tasks"][1]["kind"] = "module".into();
+    let own = prepare("com.example.dash", &manifest, &plan, Some(&ibc), false).unwrap();
 
     std::thread::scope(|scope| {
         let handles: Vec<_> = [false, true]
             .into_iter()
             .map(|separate| {
                 let sdk = &sdk;
-                let tasks = &tasks;
+                let (tasks, own) = (&tasks, &own);
                 scope.spawn(move || {
                     let dir = std::env::temp_dir().join(format!(
                         "exact-bg-hook-tc-{}-{}",
@@ -231,7 +319,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                                  @MainActor func invokeAppModule(_ host: AppModuleHost, _ target: String, _ context: CallContext, _ bytes: Data, _ publish: @MainActor (Data) -> Bool = { _ in false }) async throws -> Data { Data() }\n",
                             );
                         }
-                        emit_hooks(&mut swift, tasks, app_modules);
+                        // Only an app with modules can have a task of kind `module`.
+                        emit_hooks(&mut swift, if app_modules { own } else { tasks }, app_modules);
                         let file = dir.join(format!("Links_{app_modules}.swift"));
                         fs::write(&file, &swift).unwrap();
                         let mut cmd = std::process::Command::new("xcrun");
@@ -261,7 +350,8 @@ fn emitted_background_hook_typechecks_against_ios_simulator_sdk_embedded_and_sep
                             cmd.arg(root().join("modules/apple-runtime/ExactAppModules.swift"))
                                 .arg(root().join("modules/apple-runtime/ExactSDK.swift"))
                                 .arg(root().join("apple/native-views/NativeProviders.swift"))
-                                .arg(root().join("apple/background/BackgroundModules.swift"));
+                                .arg(root().join("apple/background/BackgroundModules.swift"))
+                                .arg(root().join("apple/background/ModuleTasks.swift"));
                         }
                         let out = cmd.arg(&file).output().expect("invoke xcrun swiftc");
                         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -312,7 +402,7 @@ fn background_host_decoder_and_host_idempotence_refuse_fail_open_seed() {
     let swift_tasks = format_task_entries(&stamped_a);
     let expected_a_pairs = stamped_a
         .iter()
-        .map(|t| format!("({:?}, {:?})", t.id, t.slot_identifier))
+        .map(|t| format!("({:?}, {:?})", t.id, t.slot_identifier.as_deref().unwrap()))
         .collect::<Vec<_>>()
         .join(", ");
     let expected_slots_a = slots_a
@@ -381,13 +471,6 @@ public final class BGTaskScheduler: @unchecked Sendable {
   }
 }
 public enum ModuleCallError: Error { case invalidArgument(field: String, detail: String) }
-public final class ExactBackgroundWakeAuthority: Sendable {
-  public let taskId = "refresh.a", accountId = "acct", accountPartitionEpoch: UInt64 = 1, registrationToken = "tok"
-  private let ok: Bool
-  public init(ok: Bool) { self.ok = ok }
-  public func isCurrent() -> Bool { ok }
-  public func claim<T>(_ work: () throws -> T) rethrows -> T? { ok ? try work() : nil }
-}
 public final class ExactBackgroundCoordinator: @unchecked Sendable {
   public let bundleId: String
   public let declarations: [ExactBackgroundTaskDeclaration]
@@ -396,6 +479,7 @@ public final class ExactBackgroundCoordinator: @unchecked Sendable {
     self.bundleId = bundleId; self.declarations = declarations
     self.catalog = ExactBackgroundSlotCatalog(bundleId: bundleId, declarations: declarations, strictDeclarations: strictDeclarations)
   }
+  public func serve(_ app: AnyObject) {}
   public func registerDeclaredSlots(using register: (String, @escaping @Sendable (BGTask) -> Void) -> Bool, reconcile _: Bool = true, handler _: @escaping @Sendable (String) -> (any ExactBackgroundTaskHandler)?) -> Bool {
     catalog.allDeclaredSlots().allSatisfy { register($0, { _ in }) }
   }
@@ -460,8 +544,10 @@ import Foundation
       check(derived == pair.1, "rust-swift suffix parity mismatch for \(decl.id): \(derived) != \(pair.1)")
     }}
     let h = host1.handler(for: "refresh.a")!
-    check(h.run(context: ExactBackgroundWakeContext(authority: ExactBackgroundWakeAuthority(ok: false))) == .retry, "unauthorized context ran handler")
-    check(h.run(context: ExactBackgroundWakeContext(authority: ExactBackgroundWakeAuthority(ok: true))) == .done, "authorized context did not return done")
+    let wake = ExactBackgroundWakeContext(moduleTask: "refresh.a")
+    check(h.run(context: wake) == .done, "authorized context did not return done")
+    wake.expire()
+    check(h.run(context: wake) == .retry, "unauthorized context ran handler")
     print("HOST_PROBE_OK")
   }}
 }}
@@ -617,6 +703,7 @@ public final class BGTaskScheduler: @unchecked Sendable {
 }
 public final class ExactBackgroundCoordinator: @unchecked Sendable {
   public init(store: ExactBackgroundFileRegistrationStore, scheduler: BGTaskScheduler, bundleId: String, declarations: [ExactBackgroundTaskDeclaration], strictDeclarations: Bool? = nil) {}
+  public func serve(_ app: AnyObject) {}
   public func registerDeclaredSlots(using _: (String, @escaping @Sendable (BGTask) -> Void) -> Bool, reconcile _: Bool = true, handler _: @escaping @Sendable (String) -> (any ExactBackgroundTaskHandler)?) -> Bool { true }
   public func reconcilePendingSlots(onlySlots _: Set<String>? = nil) {}
 }
@@ -861,6 +948,8 @@ final class RevokingInitModule: ExactModule {
     throw ModuleCallError.busy(resource: "/private/WAKE_PATH/db")
   case "local/probe.invalid":
     throw ModuleCallError.invalidArgument(field: "WAKE_FIELD", detail: "SELECT WAKE_SQL")
+  case "local/probe.denied":
+    throw ModuleCallError.permissionDenied(detail: "SELECT WAKE_SQL")
   case "local/probe.custom":
     throw ModuleCallError.custom(code: "busy", message: "/private/WAKE_PATH/db SELECT WAKE_SQL")
   case "local/probe.unknown":
@@ -936,7 +1025,8 @@ func runOffMain(_ name: String, _ ctx: ExactBackgroundWakeContext) async -> Exac
 
     // 3–4. Only a public category may cross the bridge, even for a custom error named "busy".
     for (name, code) in [
-      ("busy", "busy"), ("invalid", "invalidArgument"), ("custom", ""), ("unknown", ""),
+      ("busy", "busy"), ("invalid", "invalidArgument"), ("denied", "PermissionDenied"),
+      ("custom", ""), ("unknown", ""),
       ("present", ""), ("grant", ""), ("selfcancel_throw", ""), ("selfcancel_return", ""),
     ] {
       check(await runOffMain(name, ExactBackgroundWakeContext()) == .retry, "\(name) must fail")

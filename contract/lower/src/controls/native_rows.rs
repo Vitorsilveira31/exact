@@ -5,12 +5,13 @@ use exact_kernel_style::StyleId;
 
 /// The style rows a native button's box may carry (LLP 1069.011 D6): where it
 /// sits and how big it is, whether it shows (`display` is checked to be its
-/// own `flex` or `none`), its opacity and transforms, its clip, its accent,
-/// and `outline: none`, which takes the platform's focus ring off (LLP 1104
+/// own `flex` or `none`), its opacity and transforms, its clip, how far past
+/// it a pointer reaches, its accent, and `outline: none`, which takes the platform's focus ring off (LLP 1104
 /// D6). Its semantic content rows are LLP 1069.011.001 D2–D9, D14–D17;
 /// chrome and arbitrary inner layout remain the platform's to draw.
 pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::ControlSize,
+    StyleId::MaxTextSize,
     StyleId::ControlCornerStyle,
     StyleId::FlexDirection,
     StyleId::RowGap,
@@ -22,6 +23,7 @@ pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::FontFamily,
     StyleId::WhiteSpace,
     StyleId::LineClamp,
+    StyleId::Fit,
     StyleId::TextAlign,
     StyleId::TextColor,
     StyleId::BorderRadiusTopLeft,
@@ -89,6 +91,10 @@ pub(super) const NATIVE_ROWS: &[StyleId] = &[
     StyleId::PressOpacityTo,
     StyleId::PressBackgroundColor,
     StyleId::PressColor,
+    StyleId::HitSlopTop,
+    StyleId::HitSlopRight,
+    StyleId::HitSlopBottom,
+    StyleId::HitSlopLeft,
 ];
 
 /// Whether a native button's box may carry row `id` ([`NATIVE_ROWS`]): what
@@ -116,7 +122,7 @@ pub(super) fn may_be_empty(e: &Expr) -> bool {
 }
 
 /// Whether a value is always empty: every arm blank or `none`.
-pub(super) fn always_empty(e: &Expr) -> bool {
+pub(crate) fn always_empty(e: &Expr) -> bool {
     match e {
         Expr::Str(s, _) => s.trim().is_empty(),
         Expr::None(_) => true,

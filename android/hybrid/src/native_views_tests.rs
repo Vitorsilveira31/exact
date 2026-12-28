@@ -387,3 +387,30 @@ fn opening_a_modal_panel_over_a_locked_page_records_the_flags_it_sent() {
     );
     assert!(stale.is_empty(), "{stale:?}");
 }
+
+/// The host drops the colours it holds when it refuses a delta.
+#[test]
+fn a_refused_delta_sends_the_colours_of_native_views_again() {
+    let mut session = Session::boot(
+        &compile_map_plan(),
+        1,
+        Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+    )
+    .unwrap();
+    let head = super::NATIVE_COLOURS_TAIL_MAGIC.to_le_bytes();
+    let coloured = |delta: &[u8]| delta.windows(4).any(|bytes| bytes == head);
+    assert!(coloured(&session.take_and_acknowledge_delta().unwrap()));
+    // A new scheme sends a delta of its own, without a revision of the engine.
+    session.set_dark(true);
+    for again in [false, true] {
+        let delta = session.take_delta().unwrap();
+        assert!(coloured(&delta), "refused before: {again}");
+        assert!(session.rollback_failed_take());
+    }
+}

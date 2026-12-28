@@ -32,7 +32,7 @@ component App:
               if top(nav).name != "secondDetail":
                 button commandfor="visit-sheet" command="show-modal" width=160 height=44:
                   text "Open visit sheet"
-                dialog id="visit-sheet" width=320 height=280 close=closeSheet cancel=cancelled:
+                dialog id="visit-sheet" width=320 height=280 close=closeSheet cancel=cancelled aria-label="Visit sheet":
                   text "Visit sheet"
                   input type="password"
                     value=editor

@@ -540,6 +540,9 @@ published('a photo that is open in another tab shows the top of the page under i
   notfound render=build
 
 component App:
+  state drawer = false
+  action open:
+    drawer = true
   action pick(name: string):
     nav = select(nav, name)
   action follow(url: string):
@@ -549,7 +552,8 @@ component App:
       row position="fixed" bottom=0 left=0 z-index=2:
         button "Home" press=pick("home")
         button "News" press=pick("news")
-      scroll document height="100%" inert=(top(nav).name == "photo"):
+        button "Drawer" press=open
+      scroll document height="100%" inert=(top(nav).name == "photo" || drawer && nav.tab == "home"):
         link "Photo" href="/photo"
         for i in range(100) key=i:
           text \`\${nav.tab == "news" ? "News" : "Feed"} \${i}\` height=20
@@ -573,6 +577,16 @@ component App:
     await page.goto(new URL('/news', page.url()).href);
     expect(await photo(800)).toBe(800);
     expect(await page.getByText('News 0', {exact: true}).count()).toBe(1);
+    // A tab that left its own drawer open starts at the top too.
+    await page.goto(new URL('/', page.url()).href);
+    await page.getByRole('button', {name: 'Drawer'}).click();
+    await page.getByRole('button', {name: 'News'}).click();
+    await page.getByText('News 0', {exact: true}).waitFor();
+    await page.mouse.wheel(0, 800);
+    await page.waitForFunction(() => scrollY === 800);
+    await page.getByRole('button', {name: 'Home'}).click();
+    await page.getByText('Feed 0', {exact: true}).waitFor({state: 'attached'});
+    expect(await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(scrollY)))))).toBe(0);
   });
 
 published('keyed rows that read the address appear once',
@@ -915,6 +929,65 @@ component Detail:
 });
 
 const storefront = readFileSync(join(import.meta.dir, 'fixtures/storefront/app.contract'), 'utf8');
+for (const path of ['/', '/order']) {
+  published(`a form can post before the first action on ${path}`, 'post-form', storefront, path, async page => {
+    const posted = page.waitForRequest(request => request.method() === 'POST');
+    await page.evaluate(() => {
+      const form = document.createElement('form');
+      form.action = '/catering';
+      form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
+      document.body.append(form);
+    });
+    await page.getByRole('button', {name: 'Send', exact: true}).click();
+    expect((await posted).postData()).toBe('order=one');
+  });
+  published(`Enter in a field can post through a button before the first action on ${path}`, 'post-field-form',
+    storefront, path, async page => {
+      const requests = [], posted = page.waitForRequest(request => request.method() === 'POST');
+      page.on('request', request => requests.push(request.method()));
+      await page.evaluate(() => {
+        const form = document.createElement('form');
+        form.action = '/catering';
+        form.innerHTML = '<input aria-label="Order"><button formmethod="post">Send</button>';
+        form.firstChild.name = 'order';
+        document.body.append(form);
+      });
+      const field = page.getByRole('textbox', {name: 'Order', exact: true});
+      await field.click();
+      await field.pressSequentially('one');
+      await field.press('Enter', {noWaitAfter: true});
+      expect((await posted).postData()).toBe('order=one');
+      expect(requests[0], 'typing loads no script that replaces the form').toBe('POST');
+    });
+  published(`a form with a field named form can post before the first action on ${path}`, 'post-named-form',
+    storefront, path, async page => {
+      const posted = page.waitForRequest(request => request.method() === 'POST');
+      await page.evaluate(() => {
+        const form = document.createElement('form');
+        form.method = 'post';
+        form.innerHTML = '<input name="form" value="order">';
+        document.body.append(form);
+        setTimeout(() => form.requestSubmit());
+      });
+      expect((await posted).postData()).toBe('form=order');
+    });
+}
+
+published('a form can post after an action loads the session', 'post-awake-form', storefront, '/order', async page => {
+  const cards = page.getByTestId('menu-card'), all = await cards.count();
+  await page.getByTestId('cat-starters').click();
+  await page.waitForFunction(all => document.querySelectorAll('[data-testid="menu-card"]').length < all, all);
+  const posted = page.waitForRequest(request => request.method() === 'POST');
+  await page.evaluate(() => {
+    const form = document.createElement('form');
+    form.action = '/catering';
+    form.innerHTML = '<button formmethod="post" name="order" value="one">Send</button>';
+    document.body.append(form);
+    form.firstChild.click();
+  });
+  expect((await posted).postData()).toBe('order=one');
+});
+
 const column = '    column navigationKey="main" navigate=goTo:\n';
 if (storefront.split(column).length !== 2) throw new Error('the storefront has another root');
 published('a link in an app that loads the router later keeps the pages below', 'later-router',
@@ -1402,4 +1475,45 @@ for (const [name, attrs] of [['block', ''], ['column', ' display="flex" flex-dir
       await list.evaluate(port => { port.scrollTop = 4000; });
       expect([await shown('row'), await shown('more')]).toEqual([5, 5]);
       expect(await page.getByTestId('row').count()).toBe(200);
+    });
+
+for (const [direction, sign] of [['ltr', 1], ['rtl', -1]])
+  published(`a strip that snaps gives a row it has not shown the estimated width, ${direction}`,
+    `row-list-${direction}`, `component App:
+  state count = 200
+  state guess = 120
+  action more:
+    count = count + 50
+    guess = 84
+  view:
+    column width=390:
+      list height=100 virtualized=true display="flex" flex-direction="row" align-items="flex-start" gap=8 scroll-snap-type="x proximity" estimated-item-width=guess testId="list":
+        for i in range(count) key=i:
+          column testId="row":
+            button \`Card \${i}\` width=(i == 1 ? 300 : 80) press=more
+`, '/',
+    async page => {
+      const list = page.getByTestId('list'), card = i => page.getByRole('button', {name: `Card ${i}`, exact: true});
+      const center = i => page.getByTestId('row').nth(i).evaluate(node => {
+        const {x, width} = node.getBoundingClientRect();
+        return x + width / 2;
+      });
+      const settled = expected => page.waitForFunction(expected => {
+        const rows = document.querySelectorAll('[data-testid=row]');
+        return Object.entries(expected).every(([i, width]) => rows[i]?.getBoundingClientRect().width === width);
+      }, expected);
+      await page.evaluate(direction => { document.documentElement.dir = direction; }, direction);
+      await settled({0: 80, 1: 300, 150: 120, 199: 120});
+      expect(await center(1) - await center(0)).toBe(sign * (40 + 8 + 150));
+      expect(await list.evaluate(node => node.scrollHeight - node.clientHeight)).toBe(0);
+      await card(0).focus();
+      await page.keyboard.press('Enter');
+      await settled({0: 80, 1: 300, 150: 84, 249: 84});
+      await card(150).focus();
+      // Chromium also measures rows beside the view. After that the focused row stays where it is.
+      await settled({0: 80, 1: 300, 145: 80, 150: 80, 155: 80, 249: 84});
+      expect(await list.evaluate(node => {
+        const seen = node.getBoundingClientRect(), box = document.activeElement.getBoundingClientRect();
+        return document.activeElement.textContent === 'Card 150' && box.left >= seen.left && box.right <= seen.right;
+      })).toBe(true);
     });

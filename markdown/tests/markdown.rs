@@ -28,6 +28,7 @@ mod code_spans;
 mod commands;
 mod headings;
 mod lists;
+mod references;
 mod tables;
 mod titles;
 use commands::run;

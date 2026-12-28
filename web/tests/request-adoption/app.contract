@@ -1,0 +1,48 @@
+routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+
+type Product = {
+  name: string,
+  price: number,
+}
+type Stock = {
+  left: number,
+}
+
+source product(id: string) -> Product:
+  url "https://shop.example/api/product/{id}"
+source stock(id: string) -> Stock:
+  url "https://shop.example/api/stock/{id}"
+
+component App:
+  derive route = top(nav)
+  derive open = route.name == "product"
+  resource item = product(route.params.id) when open as shape Product else empty()
+  resource shelf = stock(route.params.id) when open as shape Stock else empty()
+  action again:
+    refresh item
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow gap=12 padding=16:
+      if open:
+        text item.name testId="name" role="heading" aria-level=1 font-size=28
+        text `${item.price} EUR` testId="price"
+        text failed(shelf) ? "Ask in the shop" : `${shelf.left} left` testId="left"
+        SaveButton()
+        button press=again testId="again":
+          text "Refresh"
+        link href="/" testId="back":
+          text "All products"
+      else:
+        link href="/products/7" testId="open":
+          text "Product 7"
+
+component SaveButton():
+  state saved = false
+  action save:
+    saved = !saved
+  view:
+    button press=save testId="save":
+      text saved ? "Saved" : "Save"

@@ -1,0 +1,20 @@
+use selectContacts, ContactInfo from "@exact/contacts"
+component App:
+  mutation picked as shape ContactInfo[]
+  derive people = match picked { case some(list) => list, case none => [] }
+  derive home = match first(people) { case some(p) => first(p.address), case none => none }
+  action invite:
+    send picked = selectContacts(properties=["name", "tel"], multiple=true)
+  action write:
+    send picked = selectContacts(properties=["email"])
+  action mail:
+    send picked = selectContacts(properties=["address"])
+  view:
+    column padding=80 gap=20:
+      button "Invite friends" press=invite testId="invite"
+      button "Write to one" press=write testId="write"
+      button "Postal address" press=mail testId="mail"
+      text (failed(picked) ? "Failed" : picked == none ? "Ready" : `${people.length} chosen`) testId="status"
+      for person in people.slice(0, 100) key=person.name.concat(person.tel).concat(person.email).join(" "):
+        text person.name.concat(person.tel).concat(person.email).join(" ")
+      text (match home { case some(a) => a.addressLine.slice(0, 10).concat([a.city, a.region, a.postalCode, a.country]).join(" "), case none => "" })

@@ -11,17 +11,17 @@ pub(super) fn shape(plan: &Plan) -> Result<(), BakeError> {
         for id in plan.type_(resource.ty).fields.iter() {
             let field = plan.field(id);
             let name = plan.str(field.name);
-            let ty = plan.type_(field.ty);
-            let valid = if name == "activities" {
-                ty.kind == TypeKind::List && ty.elem.is_some_and(|item| item_shape(plan, item))
-            } else {
-                ty.kind == TypeKind::Bool
+            let valid = match name {
+                "activities" => list_of(plan, field.ty, activity),
+                "pushToStartActivities" => list_of(plan, field.ty, push_start),
+                "pushToStartToken" => optional_text(plan, field.ty),
+                _ => plan.type_(field.ty).kind == TypeKind::Bool,
             };
             if !valid {
                 return Err(BakeError::Lint {
                     site: None,
                     id: "bake-activities-field",
-                    message: format!("`{}`: exactActivities.{name} needs activities: Activity[] or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>)", plan.str(resource.name)),
+                    message: format!("`{}`: exactActivities.{name} needs activities: Activity[], pushToStartActivities: PushStart[], pushToStartToken: option<string> or a bool fact; Activity fields are id, kind, state, activityState (string), token (option<string>); PushStart fields are kind, generation, shape (string)", plan.str(resource.name)),
                 });
             }
         }
@@ -29,21 +29,37 @@ pub(super) fn shape(plan: &Plan) -> Result<(), BakeError> {
     Ok(())
 }
 
-fn item_shape(plan: &Plan, id: TypesId) -> bool {
-    let ty = plan.type_(id);
-    ty.kind == TypeKind::Record
-        && ty.fields.iter().all(|id| {
-            let field = plan.field(id);
-            let ty = plan.type_(field.ty);
-            match plan.str(field.name) {
-                "id" | "kind" | "state" | "activityState" => ty.kind == TypeKind::String,
-                "token" => {
-                    ty.kind == TypeKind::Option
-                        && ty
-                            .elem
-                            .is_some_and(|id| plan.type_(id).kind == TypeKind::String)
-                }
-                _ => false,
-            }
+/// Whether the type is a list of records whose every field passes `item`.
+fn list_of(plan: &Plan, id: TypesId, item: fn(&Plan, &str, TypesId) -> bool) -> bool {
+    let list = plan.type_(id);
+    let record = list.elem.map(|id| plan.type_(id));
+    list.kind == TypeKind::List
+        && record.is_some_and(|record| {
+            record.kind == TypeKind::Record
+                && record.fields.iter().all(|id| {
+                    let field = plan.field(id);
+                    item(plan, plan.str(field.name), field.ty)
+                })
         })
+}
+
+fn activity(plan: &Plan, name: &str, ty: TypesId) -> bool {
+    match name {
+        "id" | "kind" | "state" | "activityState" => text(plan, ty),
+        "token" => optional_text(plan, ty),
+        _ => false,
+    }
+}
+
+fn push_start(plan: &Plan, name: &str, ty: TypesId) -> bool {
+    matches!(name, "kind" | "generation" | "shape") && text(plan, ty)
+}
+
+fn text(plan: &Plan, id: TypesId) -> bool {
+    plan.type_(id).kind == TypeKind::String
+}
+
+fn optional_text(plan: &Plan, id: TypesId) -> bool {
+    let ty = plan.type_(id);
+    ty.kind == TypeKind::Option && ty.elem.is_some_and(|id| text(plan, id))
 }

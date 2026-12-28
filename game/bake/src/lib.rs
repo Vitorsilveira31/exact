@@ -12,13 +12,15 @@ use exact_gpu_bake::{
     bake_game, check_compute_entry, check_render_entries, reflect_wgsl, shader_key,
     GameShaderLedger, GameTarget, ShaderRequest, SpirvValidator,
 };
+pub use exact_gpu_bake::{PlatformShader, ShaderPlatform};
 use exact_gpu_device::{
     arena, Capabilities, Command, Handle, Kind, ShaderKey, ShaderModule, ShaderReflection, Stages,
     VertexLayout,
 };
 use exact_gpu_manifest::{
-    decode_metal_manifest, decode_vulkan_manifest, sha256, vertex_layouts_digest, MetalMathMode,
-    MetalTarget, BUFFER_LIMIT, MANIFEST_VERSION, SAMPLER_LIMIT, TEXTURE_LIMIT,
+    decode_metal_manifest, decode_platform_manifest, decode_vulkan_manifest, sha256,
+    vertex_layouts_digest, MetalMathMode, MetalTarget, BUFFER_LIMIT, MANIFEST_VERSION,
+    SAMPLER_LIMIT, TEXTURE_LIMIT,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -40,18 +42,21 @@ pub enum TargetKind {
     MetalMacOs,
     MetalIos,
     MetalIosSimulator,
+    /// A target whose compiler and validator a platform package supplies.
+    Platform(&'static dyn ShaderPlatform),
 }
 
 impl TargetKind {
-    /// Parse a CLI target name (`vulkan`, `macos`, `ios`, `ios-sim`).
+    /// Parse a built-in CLI target name (`vulkan`, `gles`, `macos`, `ios`, `ios-sim`).
     pub fn parse(name: &str) -> Result<Self, String> {
         match name {
             "vulkan" => Ok(Self::Vulkan),
+            "gles" => Ok(Self::Platform(&exact_gpu_bake::Gles)),
             "macos" => Ok(Self::MetalMacOs),
             "ios" => Ok(Self::MetalIos),
             "ios-sim" => Ok(Self::MetalIosSimulator),
             other => Err(format!(
-                "unsupported shader bake target `{other}`; use vulkan, macos, ios, or ios-sim"
+                "unsupported shader bake target `{other}`; use vulkan, gles, macos, ios, or ios-sim, or bake with a platform package's own command, which passes TargetKind::Platform"
             )),
         }
     }
@@ -63,6 +68,7 @@ impl TargetKind {
             Self::MetalMacOs => "macos",
             Self::MetalIos => "ios",
             Self::MetalIosSimulator => "ios-sim",
+            Self::Platform(platform) => platform.name(),
         }
     }
 
@@ -71,6 +77,7 @@ impl TargetKind {
         match self {
             Self::MetalIosSimulator => Capabilities(0),
             Self::Vulkan | Self::MetalMacOs | Self::MetalIos => Capabilities::BASE_INSTANCE,
+            Self::Platform(platform) => platform.capabilities(),
         }
     }
 
@@ -79,13 +86,14 @@ impl TargetKind {
         match self {
             Self::Vulkan => Format::Rgba8Unorm,
             Self::MetalMacOs | Self::MetalIos | Self::MetalIosSimulator => Format::Bgra8Unorm,
+            Self::Platform(platform) => platform.target_format(),
         }
     }
 
     /// Corresponding Metal compilation target, if this is a Metal target.
     pub fn metal_target(self) -> Option<MetalTarget> {
         match self {
-            Self::Vulkan => None,
+            Self::Vulkan | Self::Platform(_) => None,
             Self::MetalMacOs => Some(MetalTarget::MacOs),
             Self::MetalIos => Some(MetalTarget::Ios),
             Self::MetalIosSimulator => Some(MetalTarget::IosSimulator),
@@ -747,15 +755,20 @@ fn bake_for_target(
     captured: CapturedShaders,
     target: TargetKind,
 ) -> Result<BakeReport, String> {
-    let game_target = match target.metal_target() {
-        Some(metal) => GameTarget::Metal(metal, MetalMathMode::DefaultFast),
-        None => GameTarget::Vulkan(open_pinned_spirv_validator()?),
+    let metal = |target| GameTarget::Metal(target, MetalMathMode::DefaultFast);
+    let game_target = match target {
+        TargetKind::Vulkan => GameTarget::Vulkan(open_pinned_spirv_validator()?),
+        TargetKind::MetalMacOs => metal(MetalTarget::MacOs),
+        TargetKind::MetalIos => metal(MetalTarget::Ios),
+        TargetKind::MetalIosSimulator => metal(MetalTarget::IosSimulator),
+        TargetKind::Platform(platform) => GameTarget::Platform(platform),
     };
     bake_captured(world, &captured, target, &game_target)
 }
 
 /// Bake one world's complete shader bundle for `target` using default backend settings
-/// (pinned `spirv-val` for Vulkan, `MetalMathMode::DefaultFast` for Metal).
+/// (pinned `spirv-val` for Vulkan, `MetalMathMode::DefaultFast` for Metal, a platform's own
+/// compiler and validator).
 pub fn bake_spec(spec: &BakeSpec, target: TargetKind) -> Result<BakeReport, String> {
     spec.with_asset_spec(|s| bake_asset_spec(s, target))
 }
@@ -835,7 +848,10 @@ pub fn verify_asset_bundle(
     let expected = capture_shaders_with_assets(spec, target)?;
     let validator = match target {
         TargetKind::Vulkan => Some(open_pinned_spirv_validator()?),
-        TargetKind::MetalMacOs | TargetKind::MetalIos | TargetKind::MetalIosSimulator => None,
+        TargetKind::MetalMacOs
+        | TargetKind::MetalIos
+        | TargetKind::MetalIosSimulator
+        | TargetKind::Platform(_) => None,
     };
     verify_bundle_with_captured(spec.name, bundle, &expected, target, validator.as_ref())
 }
@@ -973,6 +989,26 @@ fn verify_manifest_for_keys(
                 actual_pairs.insert((variant.key, variant.vertex_layouts_hash));
             }
             "Metal"
+        }
+        TargetKind::Platform(platform) => {
+            let shaders = decode_platform_manifest(manifest, platform.abi())
+                .map_err(|e| format!("{world}: decode {} manifest failed: {e}", platform.name()))?;
+            for shader in shaders {
+                let reflection = shader.reflection;
+                for (entry, artifact) in reflection.entries.iter().zip(&shader.artifacts) {
+                    platform.validate(entry, artifact).map_err(|e| {
+                        format!(
+                            "{world}: {} rejected shader {} entry `{}`: {e}",
+                            platform.name(),
+                            hex_encode(&reflection.key.0),
+                            entry.name
+                        )
+                    })?;
+                }
+                actual_pairs.extend(shader.vertex_layouts.iter().map(|l| (reflection.key, *l)));
+                present.insert(reflection.key, reflection);
+            }
+            platform.name()
         }
     };
     for (selection, row) in &keys.0 {

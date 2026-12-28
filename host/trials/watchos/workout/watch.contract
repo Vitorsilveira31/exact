@@ -1,4 +1,4 @@
-data reps: number[] from "./routine.json"
+data reps: number[20] from "./routine.json"
 
 type Time = {
   epochAtZero: number,
@@ -6,8 +6,9 @@ type Time = {
 }
 
 component Workout:
-  state routine = reps persist
-  state doing = reps persist
+  state routine: number[20] = reps persist
+  state finished: number[] = [] persist
+  state doing: number[20] = reps persist
   state step = 0 persist
   // The Unix time at which the rest ends. It stays right while the watch app is closed.
   state restEnds = 0 persist
@@ -25,12 +26,14 @@ component Workout:
     let more = step + 1 < current.length
     now = performanceNow()
     restEnds = more ? time.epochAtZero + performanceNow() + 60000 : 0
+    finished = current.slice(0, step + 1)
     if step == 0:
       doing = routine
     step = step + 1
   action skip:
     restEnds = 0
   action restart:
+    finished = []
     step = 0
     restEnds = 0
   action tick:

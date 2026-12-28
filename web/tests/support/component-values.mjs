@@ -467,8 +467,10 @@ component App:
     expect(await path.getAttribute('d')).toBe('M12 2L22 22H2Z');
     expect(await preview.locator('path').getAttribute('d')).toBe('M12 2L22 22H2Z');
     expect(await alias.getAttribute('d')).toBe(close);
+    // A name without artwork leaves its place empty, and the action still commits.
     await page.getByRole('button', {name:'Unknown icon'}).click();
-    expect(await preview.locator('path').getAttribute('d')).toBe('M12 2L22 22H2Z');
+    expect(await preview.count()).toBe(1);
+    expect(await preview.locator('path').count()).toBe(0);
     expect(await shift()).toBe('2px -50%');
     const color = () => path.evaluate(el => getComputedStyle(el).color);
     expect(await color()).toBe('rgb(18, 52, 86)');

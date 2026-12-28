@@ -143,7 +143,7 @@ impl Display {
                 let fresh = hover.drop.as_ref() != Some(&drop);
                 if fresh {
                     *hover = Hover::default();
-                    if !supported(&drop) {
+                    if !ui.owns(&drop) && !supported(&drop) {
                         return;
                     }
                     hover.drop = Some(drop.clone());

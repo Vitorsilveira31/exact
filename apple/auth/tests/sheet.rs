@@ -21,6 +21,7 @@ const CALLBACK: &str = "com.exact.notebook:/oauth";
 
 fn config(idp: &TestIdp) -> AuthConfig {
     AuthConfig {
+        grant: Default::default(),
         issuer: idp.issuer().to_owned(),
         authorization_endpoint: format!("{}/oauth/authorize?fixture=1", idp.issuer()),
         token_endpoint: format!("{}/oauth/token", idp.issuer()),
@@ -28,6 +29,7 @@ fn config(idp: &TestIdp) -> AuthConfig {
         scopes: vec!["profile".into()],
         callback_uri: CALLBACK.into(),
         access_secret: "auth.access_token".into(),
+        token_request: None,
     }
 }
 

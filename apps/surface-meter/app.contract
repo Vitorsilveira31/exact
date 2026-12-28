@@ -1,0 +1,29 @@
+// A canvas that src/lib.rs draws with its own shader (LLP 1009).
+
+type Seen = {
+  zoom: number,
+}
+
+component MeterApp:
+  state level = 0.4
+  state taps = 0
+  state failure = ""
+  resource seen = exactSurface("meter") as shape Seen
+
+  action set(next: number):
+    level = next
+  action heard(message: string):
+    taps = taps + 1
+  action failed(reason: string):
+    failure = reason
+
+  view:
+    main viewport-fit="cover" display="flex" flex-direction="column" height="100%" box-sizing="border-box" padding=24 gap=16 justify-content="center":
+      text `Level ${level}` font-size=20 testId="level"
+      canvas surface=meter(level=level) message=heard error=failed width="100%" height=48 aria-label="Input level" testId="meter"
+      row gap=12:
+        button "Low" press=set(0.25) testId="low"
+        button "High" press=set(0.75) testId="high"
+      text `Taps ${taps}` font-size=14 testId="taps"
+      text `Zoom ${seen.zoom}` font-size=14 testId="zoom"
+      text failure font-size=14 testId="failure"

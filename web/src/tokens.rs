@@ -247,7 +247,8 @@ impl Design {
         let app = app.canonicalize().map_err(|error| error.to_string())?;
         let entry = app.join("app.contract");
         let imported: Arc<BTreeMap<_, _>> = Arc::new(
-            contract::source_graph(&entry)
+            contract::CompileSession::for_target(Some("web"))
+                .source_graph(&entry)
                 .sources
                 .into_iter()
                 .map(|source| source.path)
@@ -427,12 +428,15 @@ impl Design {
             self.make_current_paint_exclusive();
             self.revision = Arc::new(());
         }
-        let settings = census.test_plan.map(|(plan, auth)| crate::TestSettings {
-            plan,
-            auth,
-            app_id: census.app_id.unwrap_or_default(),
-            settings: census.settings,
-        });
+        let settings = census
+            .test_plan
+            .map(|(plan, auth, streams)| crate::TestSettings {
+                plan,
+                auth,
+                streams,
+                app_id: census.app_id.unwrap_or_default(),
+                settings: census.settings,
+            });
         (result, settings)
     }
     pub fn prepare(&self, name: &str, value: &str) -> Result<(String, serde_json::Value), String> {
@@ -708,7 +712,7 @@ fn edit_session(
     source: &str,
     imported: &BTreeMap<PathBuf, String>,
 ) -> contract::CompileSession {
-    let mut session = contract::CompileSession::new();
+    let mut session = contract::CompileSession::for_target(Some("web"));
     session.set_contract_overlays(overlays(app, source, imported));
     if let Some(path) = design_path {
         session.set_design_overlay(Some((path.to_path_buf(), design.into())));
@@ -806,7 +810,7 @@ fn edit_tokens(
         return Err("The page's selected design changed. Reopen it before editing.".into());
     }
     let source = design.source.as_str();
-    let mut session = contract::CompileSession::new();
+    let mut session = contract::CompileSession::for_target(Some("web"));
     session.set_contract_overlays(design.source_overlays());
     session.set_design_overlay(Some((path.to_path_buf(), before.into())));
     let params = session.params_of(&entry);

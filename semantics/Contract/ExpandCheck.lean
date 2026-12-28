@@ -230,6 +230,18 @@ private def idleTie : CProgram :=
   | (c, .ok) => (lookup "last" c.slots).any (Value.same (.num 1))
   | _ => false
 
+-- A child's timer or mutation is refused, by the meaning and by the expander.
+#guard
+  let timer : TaskDecl :=
+    { name := "beat", kind := .every, ms := .num 0x4049000000000000, action := "tick" }
+  let save : MutationDecl := { name := "save", ty := .number }
+  let page (child : CComponent) : CProgram := { root := { name := "App" }, components := [child] }
+  let accepts (p : CProgram) :=
+    ((CompSem.cboot p {}).2 matches .ok, (Expand.expand p).isOk)
+  accepts (page { name := "Child" }) == (true, true) &&
+  accepts (page { name := "Child", tasks := [timer] }) == (false, false) &&
+  accepts (page { name := "Child", mutations := [save] }) == (false, false)
+
 /-- Compare the two expansions before lowering. Compare the observations
 of the lowered actions with the original component actions. -/
 def report (comp : CProgram) (expanded flat : Program) (o : Oracle) (events : List Observe.Event) :

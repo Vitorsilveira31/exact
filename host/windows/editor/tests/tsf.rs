@@ -1,6 +1,6 @@
 #![cfg(windows)]
 use exact_windows_editor::{
-    tsf::{Binding, Line, Motion, Store},
+    tsf::{Binding, Line, Motion, Store, Update},
     Document, Field,
 };
 use std::{
@@ -401,6 +401,7 @@ fn seeded_scope_queries_are_filtered_and_consumed_once() -> Result<()> {
 
 #[derive(Debug, PartialEq)]
 enum Call {
+    Status(u32),
     Change(i32, i32, i32),
     Selection,
     Grant(u32, i32),
@@ -415,7 +416,7 @@ enum Reply {
     Correct,
     Select,
     ReadOnly,
-    Insert(&'static [u16]),
+    Insert(&'static [u16], usize),
 }
 
 #[implement(ITextStoreACPSink)]
@@ -423,6 +424,7 @@ struct Listener {
     text: ITextStoreACP,
     calls: RefCell<Vec<Call>>,
     reply: Cell<Reply>,
+    disable_predictions: Cell<Option<ComObject<Store>>>,
 }
 
 impl ITextStoreACPSink_Impl for Listener_Impl {
@@ -430,7 +432,10 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
         unsafe {
             let end = self.text.GetEndACP()?;
             self.calls.borrow_mut().push(Call::Grant(flags.0, end));
-            if let Reply::Insert(units) = self.reply.get() {
+            if let Some(store) = self.disable_predictions.take() {
+                store.set_writing_suggestions(false)?;
+            }
+            if let Reply::Insert(units, length) = self.reply.get() {
                 let query = flags == TS_LF_READ;
                 let mut start = -1;
                 let mut last = -1;
@@ -442,7 +447,7 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
                     &mut last,
                     if query { null_mut() } else { &mut change },
                 )?;
-                check(start == 1 && last == 1 + units.len() as i32)?;
+                check(start == 1 && last == 1 + length as i32)?;
                 return check(
                     query || (change.acpStart, change.acpOldEnd, change.acpNewEnd) == (1, 2, last),
                 );
@@ -510,7 +515,7 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
                     check(result.is_ok() == (self.reply.get() == Reply::Read))
                 }
                 Reply::Reject | Reply::ReadOnly => Err(E_FAIL.into()),
-                Reply::Normal | Reply::Correct | Reply::Select | Reply::Insert(_) => Ok(()),
+                Reply::Normal | Reply::Correct | Reply::Select | Reply::Insert(..) => Ok(()),
             }
         }
     }
@@ -522,8 +527,9 @@ impl ITextStoreACPSink_Impl for Listener_Impl {
     fn OnLayoutChange(&self, _: TsLayoutCode, _: u32) -> Result<()> {
         Ok(())
     }
-    fn OnStatusChange(&self, _: u32) -> Result<()> {
-        Ok(())
+    fn OnStatusChange(&self, flags: u32) -> Result<()> {
+        self.calls.borrow_mut().push(Call::Status(flags));
+        unsafe { self.text.RequestLock(TS_LF_SYNC | TS_LF_READ.0)?.ok() }
     }
     fn OnAttrsChange(&self, _: i32, _: i32, _: u32, _: *const GUID) -> Result<()> {
         Ok(())
@@ -541,12 +547,13 @@ fn listen(text: &ITextStoreACP) -> Result<ComObject<Listener>> {
         text: text.clone(),
         calls: RefCell::default(),
         reply: Cell::new(Reply::Normal),
+        disable_predictions: Cell::default(),
     });
     unsafe {
         text.AdviseSink(
             &ITextStoreACPSink::IID,
             &sink.to_interface::<ITextStoreACPSink>(),
-            TS_AS_TEXT_CHANGE | TS_AS_SEL_CHANGE,
+            TS_AS_TEXT_CHANGE | TS_AS_SEL_CHANGE | TS_AS_STATUS_CHANGE,
         )?;
     }
     Ok(sink)
@@ -579,62 +586,8 @@ fn seeded_service_can_redirect_a_split_character_without_moving_the_range() -> R
     unsafe { text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>()) }
 }
 
-#[test]
-fn seeded_service_insertion_queries_agree_with_writes() -> Result<()> {
-    for (units, replacement, multiline) in [
-        (&[13][..], None, false),
-        (&[10], None, false),
-        (&[0xd83e], None, true),
-        (&[0xdd8a], None, false),
-        (&[13, 10], Some("\r\n"), true),
-        (&[0xd83e, 0xdd8a], Some("🦊"), false),
-        (&[], Some(""), false),
-    ] {
-        let mut doc = field().with_limit(3);
-        doc.select(1..2).unwrap();
-        let store = Store::open(HWND::default(), doc, multiline, None);
-        store.enable_history();
-        store.insert("Z")?;
-        assert!(store.undo()?);
-        assert_eq!(store.take_edits().len(), 2);
-        let text = store.to_interface::<ITextStoreACP>();
-        let sink = listen(&text)?;
-        sink.reply.set(Reply::Insert(units));
-        let expected = if replacement.is_some() {
-            S_OK
-        } else {
-            E_INVALIDARG
-        };
-        unsafe {
-            assert_eq!(text.RequestLock(TS_LF_READ.0)?, expected, "query {units:?}");
-            assert_eq!(store.value()?, "ab");
-            assert_eq!(store.selection(), 1..2);
-            assert_eq!(store.history_steps(), (false, true));
-            assert!(store.take_edits().is_empty());
-            assert_eq!(
-                text.RequestLock(TS_LF_READWRITE.0)?,
-                expected,
-                "write {units:?}"
-            );
-            text.UnadviseSink(&sink.to_interface::<ITextStoreACPSink>())?;
-        }
-        if let Some(inserted) = replacement {
-            assert_eq!(store.value()?, format!("a{inserted}"));
-            let end = 1 + units.len();
-            assert_eq!(store.selection(), end..end);
-            assert_eq!(store.take_edits().len(), 1);
-            assert!(store.undo()?);
-        } else {
-            assert!(store.take_edits().is_empty());
-        }
-        assert_eq!(store.value()?, "ab");
-        assert_eq!(store.selection(), 1..2);
-        assert!(!store.undo()?);
-        assert!(store.redo()?);
-        assert_eq!(store.value()?, format!("a{}", replacement.unwrap_or("Z")));
-    }
-    Ok(())
-}
+#[path = "tsf/insertion.rs"]
+mod insertion;
 
 #[test]
 fn seeded_only_the_last_service_edit_takes_the_final_selection() -> Result<()> {
@@ -907,7 +860,8 @@ impl ITextStoreACPSink_Impl for Sink_Impl {
                     )?;
                     check((start, end, s.GetEndACP()?) == (3, 4, 3))?;
                     s.QueryInsert(1, 3, 2, &mut start, &mut end)?;
-                    check(s.QueryInsert(3, 3, 2, &mut start, &mut end).is_err())?;
+                    s.QueryInsert(3, 3, 2, &mut start, &mut end)?;
+                    check((start, end) == (3, 3))?;
                     for flags in [TS_IAS_QUERYONLY, 0] {
                         let mut change = TS_TEXTCHANGE::default();
                         check(
@@ -1067,6 +1021,7 @@ struct Session {
     context: ITfContext,
     store: windows_core::ComObject<Store>,
     read_back: Rc<Cell<bool>>,
+    lower_limit: bool,
     geometry: bool,
 }
 
@@ -1105,12 +1060,20 @@ impl ITfEditSession_Impl for Session_Impl {
             let owner: ITfContextComposition = self.context.cast()?;
             let sink: ITfCompositionSink = Composition.into();
             let composition = owner.StartComposition(cookie, &range, &sink)?;
+            if !self.lower_limit {
+                range.SetText(cookie, 0, &[0x3068])?;
+                range.SetText(cookie, 0, &"とうきょう".encode_utf16().collect::<Vec<_>>())?;
+                check(self.store.value()? == "とうきょうab")?;
+            }
             range.SetText(cookie, 0, &[0x6771, 0x4eac])?;
             check(self.store.value()?.starts_with("東京"))?;
             let service: ITfInsertAtSelection = self.context.cast()?;
             let query = |units| service.InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, units);
             query(&[0xd83e, 0xdd8a])?;
             check(query(&[13]).is_err())?;
+            if self.lower_limit {
+                self.store.set_limit(2);
+            }
             composition.EndComposition(cookie)?;
             let mut out = [0; 2];
             let mut read = 0;
@@ -1260,32 +1223,35 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             let binding = Binding::focus(&store)?;
             let context = binding.context();
             let read_back = Rc::new(Cell::new(false));
-            let session: ITfEditSession = Session {
-                context: context.clone(),
-                store: store.clone(),
-                read_back: read_back.clone(),
-                geometry: false,
-            }
-            .into();
-            let write = || {
+            let write = |lower_limit| {
+                let session: ITfEditSession = Session {
+                    context: context.clone(),
+                    store: store.clone(),
+                    read_back: read_back.clone(),
+                    lower_limit,
+                    geometry: false,
+                }
+                .into();
                 context
                     .RequestEditSession(binding.client(), &session, TF_ES_SYNC | TF_ES_READWRITE)?
                     .ok()
             };
             assert!(!binding.character(0xd83e)?);
-            store.set_limit(2);
-            write()?;
+            write(true)?;
             assert!(read_back.replace(false));
             assert_eq!(store.selection(), 0..0);
-            let rejected = store.take_edits();
-            assert_eq!(rejected.len(), 2);
-            assert!(rejected[0].composing);
-            assert!(!rejected[1].composing);
-            assert_eq!(rejected[1].replaced, 0..2);
-            assert!(rejected[1].inserted.is_empty());
+            let rejected = store.take_updates();
+            let [Update::Start, Update::Edit(first), Update::Edit(rollback)] = rejected.as_slice()
+            else {
+                panic!("expected one start, a marked edit and a rollback");
+            };
+            assert!(first.composing);
+            assert!(!rollback.composing);
+            assert_eq!(rollback.replaced, 0..2);
+            assert!(rollback.inserted.is_empty());
             store.set_limit(4);
             assert!(!binding.character(0xdd8a)?);
-            write()?;
+            write(false)?;
             assert_eq!(store.selection(), 2..2);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             seeded_caret_waits_for_the_copy(hwnd)?;
@@ -1304,6 +1270,7 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
                 context: context.clone(),
                 store: store.clone(),
                 read_back: read_back.clone(),
+                lower_limit: false,
                 geometry: true,
             }
             .into();
@@ -1323,10 +1290,17 @@ fn windows_text_services_edit_and_read_the_same_store() -> Result<()> {
             );
             drop(binding);
             assert!(read_back.get());
-            let edits = store.take_edits();
-            assert_eq!(edits.len(), 1);
-            assert_eq!(edits[0].inserted, "東京");
-            assert!(edits[0].composing);
+            let edits = store.take_updates();
+            let [Update::Start, Update::Edit(a), Update::Edit(b), Update::Edit(c)] =
+                edits.as_slice()
+            else {
+                panic!("expected one start before all three marked edits");
+            };
+            assert_eq!(
+                [a, b, c].map(|e| e.inserted.as_str()),
+                ["と", "とうきょう", "東京"]
+            );
+            assert!(a.composing && b.composing && c.composing);
             store.set_limit(5);
             store.insert("!")?;
             let plain = store.take_edits();

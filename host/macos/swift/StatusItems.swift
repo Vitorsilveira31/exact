@@ -5,6 +5,13 @@ func hasMacStatusItems(_ host: SessionView) -> Bool {
   return macAccessory ? status.reachable : !status.items.isEmpty
 }
 
+/// The menu bar shows this button, so no window of the app does.
+func macInStatusBar(_ snapshot: Snapshot, _ id: UInt32) -> Bool {
+  guard let _: ExactSceneMenuCommand = snapshot.row(id, .menucommand) else { return false }
+  let (placement, _, _) = decodeLenPrefixed3(snapshot.sideText(id, .menucommand))
+  return placement.split(whereSeparator: \.isWhitespace) == ["status"]
+}
+
 func macStatusButton(_ host: SessionView, _ id: UInt32) -> NSStatusBarButton? {
   let status = (host.menuHostStorage as? MacMenuHost)?.statusStorage as? MacStatusItems
   return status?.items[id]?.button
@@ -49,7 +56,6 @@ final class MacStatusItems: NSObject {
   }()
   private(set) var items: [UInt32: NSStatusItem] = [:]
   private(set) var observed = Set<UInt32>()
-  private var sources: [UInt32: NSView] = [:]
   private var generations: [UInt32: UInt32] = [:]
 
   func remove(except keep: Set<UInt32>) {
@@ -58,10 +64,6 @@ final class MacStatusItems: NSObject {
       item.button?.target = nil
       item.button?.action = nil
       NSStatusBar.system.removeStatusItem(item)
-      if let source = sources.removeValue(forKey: id), host?.views[id] === source {
-        source.isHidden = false
-        host?.keyViewLoopDirty = true
-      }
       items[id] = nil
       generations[id] = nil
     }
@@ -77,11 +79,6 @@ final class MacStatusItems: NSObject {
       observed.formUnion(snapshot.subtree([id]))
       guard let node = snapshot.node(id), node.width > 0 || node.height > 0 else { continue }
       keep.insert(id)
-      if let source = host.views[id], !source.isHidden {
-        source.isHidden = true
-        sources[id] = source
-        host.keyViewLoopDirty = true
-      }
       if items[id] == nil {
         let background = ProcessInfo.processInfo.arguments.contains("--exact-background")
         let item = NSStatusBar.system.statusItem(

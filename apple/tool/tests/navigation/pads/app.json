@@ -1,0 +1,4 @@
+{
+  "app": { "name": "Pads", "id": "org.exact.pads" },
+  "packages": ["local/pad", "local/gamepad"]
+}

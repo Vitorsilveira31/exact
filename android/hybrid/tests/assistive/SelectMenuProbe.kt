@@ -40,11 +40,12 @@ internal fun CanvasProbe.checkSelectMenu() {
                     flags = FLAG_PRESSABLE
                     x = 40f
                     y = 180f
-                    width = 120f
+                    // A menu narrower than the button has two distinct opening positions.
+                    width = 240f
                     height = 44f
                 }
                 val options = listOf(
-                    Choice("Small", "s", true), Choice("Any", "", true), Choice("Sold out", "x", false),
+                    Choice(11, "Small", "s", true), Choice(12, "Any", "", true), Choice(13, "Sold out", "x", false),
                 )
                 scene.selects[2] = Choices(options, 1)
                 view = probeCanvas(activity, scene)
@@ -61,10 +62,36 @@ internal fun CanvasProbe.checkSelectMenu() {
             }
             val children = view.childCount
             var window = 0
-            fun open(): AccessibilityNodeInfo {
+            fun open(rtl: Boolean = false): AccessibilityNodeInfo {
                 waitForIdleSync()
-                onMain { check(scene.showMenu(activity, 2, 7, false, view) { taken += it }) }
-                return row("Small").also { window = it.windowId }
+                val origin = IntArray(2)
+                onMain {
+                    scene.nodes.getValue(2).flags = if (rtl) FLAG_PRESSABLE or FLAG_LAYOUT_RTL else FLAG_PRESSABLE
+                    view.getLocationOnScreen(origin)
+                    check(scene.showMenu(activity, 2, 7, false, view) { taken += it })
+                }
+                val option = row("Small")
+                window = option.windowId
+                val shown = Rect()
+                val deadline = SystemClock.uptimeMillis() + 5000
+                val bottom = origin[1] + (180 - 100 + 44) * density
+                val near = 24 * density
+                // Android can report a visible row before the popup reaches the dialog.
+                while (true) {
+                    option.getBoundsInScreen(shown)
+                    if (!shown.isEmpty && abs(shown.top - bottom) < near) break
+                    check(SystemClock.uptimeMillis() < deadline) {
+                        "The menu is at $shown, expected top=$bottom, dialog=$inDialog"
+                    }
+                    SystemClock.sleep(50)
+                    check(option.refresh())
+                }
+                val edge = if (rtl) shown.right else shown.left
+                val start = origin[0] + (if (rtl) 280 else 40) * density
+                check(abs(edge - start) < near) {
+                    "The menu is at $shown, expected start=$start top=$bottom, rtl=$rtl dialog=$inDialog"
+                }
+                return option
             }
             fun closed(what: String) {
                 val deadline = SystemClock.uptimeMillis() + 5000
@@ -75,22 +102,15 @@ internal fun CanvasProbe.checkSelectMenu() {
                     SystemClock.sleep(20)
                 }
             }
-            val shown = Rect().also { open().getBoundsInScreen(it) }
-            val origin = IntArray(2).also { onMain { view.getLocationOnScreen(it) } }
-            val near = 24 * density
-            val left = origin[0] + 40 * density
-            val bottom = origin[1] + (180 - 100 + 44) * density
-            check(abs(shown.left - left) < near && abs(shown.top - bottom) < near) {
-                "The menu is at $shown, its button ends at $left, $bottom, dialog=$inDialog"
-            }
+            open()
             check(!ticked(row("Small")) && ticked(row("Any"))) { "Wrong option ticked" }
             check(!row("Sold out").isEnabled) { "An unavailable option is enabled" }
             uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             closed("Back")
             check(taken.isEmpty() && dialog?.isShowing != false) { "Back took $taken, dialog=$inDialog" }
-            check(open().performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            check(open(rtl = true).performAction(AccessibilityNodeInfo.ACTION_CLICK))
             closed("A choice")
-            check(taken == listOf("Small\u0000s")) { "Chose $taken" }
+            check(taken == listOf("11\u0000Small\u0000s")) { "Chose $taken" }
             open()
             onMain { scene.dismissMenu() }
             closed("The host")

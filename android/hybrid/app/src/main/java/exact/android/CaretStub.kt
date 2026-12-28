@@ -5,7 +5,7 @@ import android.widget.EditText
 
 internal const val CARET_COLOR = false
 internal typealias CaretHint = Any
-internal typealias CaretBinding = Any
+internal typealias CaretBinding = MarkdownBinding
 
 internal var CaretHint.caretColor: Int?
     get() = null

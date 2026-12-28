@@ -2,6 +2,9 @@
 //! (`LLP 1095`, `LLP 1115.001`, `P1`, `P3`, `P9`, `P11`, `P12`, `P13`).
 
 #[cfg(exact_dynamic_colours)]
+#[path = "dynamic_colours/looks.rs"]
+mod looks;
+#[cfg(exact_dynamic_colours)]
 mod wire;
 
 #[cfg(not(exact_dynamic_colours))]

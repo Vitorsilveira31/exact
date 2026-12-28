@@ -4,6 +4,11 @@ import UIKit
   objc_getAssociatedObject(input, TextAreaSelections.key) as? TextAreaSelections
 }
 
+extension SessionView {
+  // A plan with a `TextRange` links the concrete overload.
+  @inline(__always) fileprivate func selectionName<T>(_: T) -> String { "" }
+}
+
 @MainActor final class TextAreaSelections {
   static let key = unsafeBitCast(TextAreaSelections.self, to: UnsafeRawPointer.self)
   private var revision: UInt64 = 0
@@ -31,7 +36,8 @@ import UIKit
         let target = scene.nativeTarget(id)
       else { return }
       let text = input.textInputIsSecure ? "" : input.textInputText
-      let record = "\(range.location) \(NSMaxRange(range)) none change\n\(text)"
+      let name = host.selectionName(input)
+      let record = "\(range.location) \(NSMaxRange(range)) none change\(name)\n\(text)"
       host.nativeInput(target, .selectionchange, request: revision, value: record)
     }
   }

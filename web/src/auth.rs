@@ -6,7 +6,9 @@ use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::resource::{quote, sources};
+use contract_syntax::scope::DIAL_SLOT;
 use exact_plan::{FetchPartsRange, FetchPartsRow, FetchesRow, StrId};
+use std::borrow::Cow;
 
 /// The account sources, each with its method and the `auth.web` endpoint it asks.
 const SOURCES: [(&str, &str); 3] = [
@@ -88,32 +90,47 @@ pub(crate) fn declared(plan: &exact_plan::Plan) -> bool {
         .any(|(name, _)| plan.fetch_named(name).is_some())
 }
 
+/// The worker of a browser sign-in, which keeps the tokens (`auth-public.js`).
+pub(crate) const WORKER: &str = "exact-oauth-worker.js";
+
 /// All visits share the live document's account and request book.
 pub(crate) fn refusal(
     plan: &Plan,
     census: &crate::census::Census,
     live: bool,
-) -> Option<&'static str> {
+) -> Option<Cow<'static, str>> {
     if !declared(plan) {
         return None;
     }
     if census.split_regions || census.tx_split {
-        return Some("account sign-in requires a whole document. Publish without split regions");
+        return Some(
+            "account sign-in requires a whole document. Publish without split regions".into(),
+        );
     }
     if census.fragment.is_some() || census.embed.is_some() {
         return Some(
-            "account sign-in requires a whole document. Build without a fragment or embedding",
+            "account sign-in requires a whole document. Build without a fragment or embedding"
+                .into(),
         );
     }
     if plan.resources.iter().any(|r| r.keep) {
-        return Some("account sign-in cannot keep answers across launches. Remove `keep`");
+        return Some("account sign-in cannot keep answers across launches. Remove `keep`".into());
     }
     if plan.router.is_some() && crate::web_persist::has_persisted_slots(plan) {
-        return Some("routed account sign-in cannot share state between logins. Remove `persist`");
+        let mut why = String::from(
+            "routed account sign-in cannot share state between logins. Remove `persist`",
+        );
+        // An app's own states come before its dials.
+        let first = plan.slots.iter().find(|s| s.persist);
+        let dial = first.and_then(|s| plan.str(s.name).strip_prefix(DIAL_SLOT));
+        if let Some(dial) = dial {
+            why += &format!(" from the line of the dial `{dial}` in the design");
+        }
+        return Some(why.into());
     }
     if !live {
         return Some(
-            "account sign-in on the web requires a live document. Publish without snapshots",
+            "account sign-in on the web requires a live document. Publish without snapshots".into(),
         );
     }
     None
@@ -163,6 +180,7 @@ const ACCOUNT_RUNTIME: &str = "/*account.runtime*/";
 pub(crate) fn runtime(
     plan: &Plan,
     web: Option<&contract::WebAuth>,
+    views: bool,
     mut template: String,
 ) -> Result<String, String> {
     use crate::active::events::replace_once;
@@ -184,20 +202,23 @@ pub(crate) fn runtime(
         |name| sources::fetch_index(plan, name).map_or_else(|| "-1".into(), |i| i.to_string());
     let mut script = account_script(!plan.resource_pages.is_empty())?;
     let settings = crate::web_persist::has_persisted_slots(plan);
-    let host = plan.facts.modules.account_sources;
+    let host = plan.facts.modules.app_sources;
     let handlers = !plan.mutation_failures.is_empty();
     for (feature, enabled) in [
         ("public", web.pkce.is_some()),
         ("esm", crate::app_data::esm::enabled(plan)),
         ("settings", settings),
         ("source-host", host),
+        ("module-login", plan.facts.modules.account_sources),
         ("partition", settings || host),
         ("development", plan.facts.development),
+        ("views", views),
         ("routed", plan.router.is_some()),
         ("observers", !plan.conditional_mutations().is_empty()),
         ("instances", plan.repeated_mutations()),
         ("handlers", handlers),
         ("current", !sources::failures(plan).current.is_empty()),
+        ("answers", sources::drops_answers(plan)),
     ] {
         script = crate::routes::select_template(&script, feature, enabled);
     }
@@ -215,7 +236,11 @@ pub(crate) fn runtime(
     if handlers || sources::queued(plan) {
         // A request can fail during preparation, before it reaches accountSend.
         template.after(
-            "function send(index,source,args){",
+            crate::control_emission::choose(
+                plan.has_send_keys(),
+                "function send(index,source,args,key){",
+                "function send(index,source,args){",
+            ),
             "if(accountHold)throw Error('login changed');",
         )?;
     }
@@ -244,10 +269,6 @@ pub(crate) fn runtime(
         template.before("for(const [i,v]of edits)", "if(!accountLeaving(true))")?;
     }
     template.patch("credentials:'omit'", "credentials:'same-origin'")?;
-    template.patch(
-        "const session=crypto.randomUUID()",
-        "const session=accountId()",
-    )?;
     if !plan.resources.is_empty() {
         template.patch(
             "options.cache=forced?'reload':'default';",
@@ -277,7 +298,7 @@ pub(crate) fn publish_client(
     let callback = br#"<!doctype html><meta name="referrer" content="no-referrer"><link rel="icon" href="data:,"><title>Completing sign-in</title>"#;
     let worker = include_bytes!("async-oauth.js");
     for (path, bytes) in [
-        ("exact-oauth-worker.js", worker.as_slice()),
+        (WORKER, worker.as_slice()),
         ("exact-oauth.html", callback.as_slice()),
     ] {
         if files.insert(path.into(), bytes.to_vec()).is_some() {

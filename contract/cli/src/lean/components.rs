@@ -1,7 +1,7 @@
 //! `contract lean --components`: the file *before* component expansion, as
 //! a `Contract.Components.CProgram` (`semantics/Contract/Components.lean`):
-//! every component with its props, injects, `provide` section, `slot`,
-//! states, derives, resources and actions, and a view whose uses are still uses.
+//! every component with its props, injects, `provide` section, `slot`, states,
+//! derives, resources, mutations, actions and tasks, and a view whose uses are still uses.
 //! Its meaning is `semantics/Contract/CompSem.lean`; `Contract.Expand` mirrors
 //! the expander that turns it into what [`super::lean`] emits.
 //!
@@ -62,7 +62,6 @@ fn next(ids: &mut usize) -> usize {
 
 impl Emitter<'_> {
     fn components(&self, name: &str) -> Result<String, CompileError> {
-        self.check_mutations()?;
         let checked: &Checked = self.checked;
         let file = checked.file;
         let mut o = String::new();
@@ -143,11 +142,9 @@ impl Emitter<'_> {
         let mut ids = 0usize;
         let view = self.cnodes(&c.view, &mut ids)?;
         let resources = self.resources_list(c, ct)?;
-        let (mutations, tasks) = if k == 0 {
-            (self.mutations_list(c, ct), self.tasks_list(c)?)
-        } else {
-            ("[]".into(), "[]".into())
-        };
+        self.check_mutations(c)?;
+        let mutations = self.mutations_list(c, ct);
+        let tasks = self.tasks_list(c)?;
         Ok(format!(
             "{{\n      name := {}, props := [{}], injects := [{}], provides := {}, slot := {},{exposes}\n      \
              states := [{}],\n      derives := {},\n      resources := {},\n      mutations := {},\n      \

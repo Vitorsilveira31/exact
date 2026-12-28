@@ -8,15 +8,18 @@ matching outlines elsewhere). `image "symbol:sf/<name>"` is any SF Symbol by App
 ```contract
 component Toolbar:
   state starred = false
+  state chosen = ""
   action star:
     starred = !starred
+  action choose(name: string):
+    chosen = name
   view:
     row gap=16 padding=16 align-items="center":
-      button aria-label="Add" testId="add":
+      button press=choose("add") aria-label="Add" testId="add":
         image "symbol:add"
       button press=star aria-label=(starred ? "Unstar" : "Star") testId="star":
         image (starred ? "symbol:star-fill" : "symbol:star")
-      button aria-label="Share" testId="share":
+      button press=choose("share") aria-label="Share" testId="share":
         image "symbol:share"
       image "symbol:sf/cloud.sun.rain" aria-label="Showers later" font="-exact-title1"
       row gap=6 align-items="center":
@@ -43,8 +46,11 @@ build with a `lower-symbol-alias` warning naming the role.
   A `color` written on the symbol is its colour, as `currentcolor` paints an icon on the
   web; a row's `forward-chevron` is already grey.
   Emoji and characters (▦ ☏) aren't icons: they ignore the tint and differ by browser.
+- `-exact-symbol-variant="fill"` on a box fills the symbols inside it on Apple, where SF Symbols has
+  the filled form; a name that says `fill` stays. `"none"` inside opts out. The value may be bound.
 - A role or icon's `font` sets its natural size (`font="-exact-title1"`
-  follows the reader's text size); a raster icon keeps its SVG aspect. On a page or in `button appearance="none"`,
+  follows the reader's text size); a raster icon keeps its SVG aspect. A row or
+  column that stretches its items leaves that size alone. On a page or in `button appearance="none"`,
   `width` and `height` size its box; the glyph keeps its aspect under both
   `object-fit="fill"` (default) and `"contain"`. For a 24-point box, write
   `image "symbol:calendar" width=24 height=24`.

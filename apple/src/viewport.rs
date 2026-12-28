@@ -186,15 +186,18 @@ macro_rules! appkit_window_entries {
     ($prefix:literal, $insets:ident, $sample:ident, $submit:ident) => {
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets", $insets, $submit,
-            () => (None, None)
+            () => (None, None, None, None)
         );
         $crate::appkit_window_entries!(
             $prefix, "resize_with_window_insets_and_preferences", $sample, $submit,
-            (has_scheme, dark, has_reader, reader) => (has_scheme.then_some(dark), has_reader.then_some(reader))
+            (has_scheme: bool, dark: bool, has_reader: bool, reader: bool, fullscreen: bool,
+                display: u32) =>
+                (has_scheme.then_some(dark), has_reader.then_some(reader), Some(fullscreen),
+                    Some(display))
         );
     };
     ($prefix:literal, $suffix:literal, $entry:ident, $submit:ident,
-        ($($flag:ident),*) => $scheme:expr) => {
+        ($($flag:ident: $ty:ty),*) => $scheme:expr) => {
         /// # Safety
         /// The session is live and exclusive. Non-null frames are readable.
         #[export_name = concat!($prefix, $suffix)]
@@ -209,15 +212,17 @@ macro_rules! appkit_window_entries {
             has_screen: bool,
             screen: SafeAreaInsets,
             frames: *const exact_engine_api::WindowFrames,
-            $($flag: bool,)*
+            $($flag: $ty,)*
         ) -> i32 {
-            let (system_dark, screen_reader) = $scheme;
+            let (system_dark, screen_reader, fullscreen, display) = $scheme;
             let window = exact_engine_api::WindowInsets {
                 content: has_content.then_some(content),
                 screen: has_screen.then_some(screen),
                 frames: frames.as_ref().copied(),
                 system_dark,
                 screen_reader,
+                fullscreen,
+                display,
             };
             let viewport = $crate::host_viewport(width, height, font);
             $submit(raw, viewport, insets, window)
@@ -239,7 +244,7 @@ macro_rules! view_geometry_entries {
             raw: *mut c_void,
             cursor: *mut usize,
             out: *mut $crate::ContentOwnerId,
-        ) -> u8 {
+        ) -> u16 {
             let s = &mut *raw.cast::<$session>();
             let Ok(loaded) = s.engine() else {
                 return 0;
@@ -254,9 +259,11 @@ macro_rules! view_geometry_entries {
         $crate::viewport_entries!(@update $session, $update,
             exact_session_update_view_geometry(
                 revision: u64, id: $crate::ContentOwnerId,
-                regions: *const $crate::LayoutRegions, guide: *const SafeAreaInsets
+                regions: *const $crate::LayoutRegions, guide: *const SafeAreaInsets,
+                bar: *const SafeAreaInsets, placement: u16
             ) => update_view_geometry(
-                revision, id, regions.as_ref().copied().unwrap_or_default(), guide.as_ref().copied()
+                revision, id, regions.as_ref().copied().unwrap_or_default(),
+                guide.as_ref().copied(), bar.as_ref().copied(), placement
             )
         );
     };
@@ -328,6 +335,15 @@ scroll_geometry_entries!(
     Session,
     cfg_attr(not(feature = "captured-archive"), no_mangle),
     cfg_attr(not(feature = "captured-archive"), no_mangle)
+);
+
+#[cfg(any(exact_range_frames, not(exact_core_product)))]
+crate::range_entries!(
+    Session,
+    cfg_attr(
+        any(not(feature = "captured-archive"), exact_apple_canvas),
+        no_mangle
+    )
 );
 
 #[repr(C)]
@@ -411,9 +427,36 @@ pub type RouteStop = extern "C" fn(*mut c_void, u32, usize, *const core::ffi::c_
 #[cfg(not(exact_core_no_std))]
 #[doc(hidden)]
 pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteStop) {
+    let routes = plan.routes.iter().enumerate().map(|(route, row)| {
+        (
+            route as u32 + 1,
+            plan.sheet_stops(row).map(str::to_owned).collect(),
+        )
+    });
+    emit_stops(routes, context, emit);
+}
+
+#[cfg(all(
+    not(exact_core_no_std),
+    any(not(exact_core_product), exact_core_dynamic)
+))]
+#[doc(hidden)]
+pub fn page_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteStop) {
+    emit_stops(
+        exact_core_plan::native_tables::page_stops(plan),
+        context,
+        emit,
+    );
+}
+
+#[cfg(not(exact_core_no_std))]
+fn emit_stops(
+    stops: impl Iterator<Item = (u32, Vec<String>)>,
+    context: *mut c_void,
+    emit: RouteStop,
+) {
     use exact_schema::detents::{route_order, Detent};
-    for (route, row) in plan.routes.iter().enumerate() {
-        let words: Vec<_> = plan.sheet_stops(row).map(str::to_owned).collect();
+    for (key, words) in stops {
         for (index, stop) in route_order(&words) {
             let (unit, value) = match stop {
                 Detent::Medium => (c"medium", 0.),
@@ -422,7 +465,7 @@ pub fn route_stops(plan: &exact_plan::Plan, context: *mut c_void, emit: RouteSto
                 Detent::Points(v) => (c"pt", v),
                 Detent::Percent(v) => (c"pct", v / 100.),
             };
-            emit(context, route as u32 + 1, index, unit.as_ptr(), value);
+            emit(context, key, index, unit.as_ptr(), value);
         }
     }
 }
@@ -493,6 +536,11 @@ macro_rules! viewport_entries {
         );
         #[cfg(exact_host_appkit)]
         $crate::appkit_inset_entry!($prefix, $crate::captured_session::Session<$engine>);
+        #[cfg(any(exact_range_frames, not(exact_core_product)))]
+        $crate::range_entries!(
+            $crate::captured_session::Session<$engine>,
+            export_name = concat!($prefix, "read_ranges")
+        );
 
         $crate::viewport_entries!(@shared $prefix, $crate::captured_session::Session<$engine>, all());
 
@@ -581,6 +629,21 @@ macro_rules! viewport_entries {
         ) {
             if let Ok(e) = (*raw.cast::<$session>()).engine() {
                 $crate::route_stops(e.engine.plan(), context, emit);
+            }
+        }
+
+        /// # Safety
+        /// The session is exclusive. The callback accepts its context synchronously
+        /// and does not call back into the session.
+        #[cfg(all(any(not(exact_core_product), exact_core_dynamic), not(any(exact_core_no_std, exact_apple_canvas))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "page_stops"))]
+        pub unsafe extern "C" fn exact_session_page_stops(
+            raw: *mut c_void,
+            context: *mut c_void,
+            emit: $crate::RouteStop,
+        ) {
+            if let Ok(e) = (*raw.cast::<$session>()).engine() {
+                $crate::page_stops(e.engine.plan(), context, emit);
             }
         }
 

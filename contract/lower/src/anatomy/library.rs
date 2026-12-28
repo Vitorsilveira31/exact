@@ -1140,11 +1140,13 @@ fn check_control(
             );
         }
         "select" => {
-            need("`value`", has(attrs, "value"));
+            if !contract_syntax::select_multiple(tag, attrs) {
+                need("`value`", has(attrs, "value"));
+            }
             need(
                 "its `option`s",
                 children.iter().any(|c| {
-                    matches!(c, Node::Element { tag, .. } if tag == "option")
+                    matches!(c, Node::Element { tag, .. } if matches!(tag.as_str(), "option" | "optgroup"))
                         || !matches!(c, Node::Element { .. })
                 }),
             );

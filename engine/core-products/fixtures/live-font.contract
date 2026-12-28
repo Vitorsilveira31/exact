@@ -11,3 +11,10 @@ component App:
       button "Change" press=change testId="change"
       if shown:
         text "Today" testId="title" font-size=`min(2rem, clamp(20px, 6vw, ${n}px))`
+        text "Percent" testId="percent" font-size=`calc(${n}% + 10px)`
+        text "Root" testId="root" font-size=`calc(${n}rem / 16)`
+        text "View" testId="viewport" font-size=`calc(${n}vw / 4)`
+        text "Points" testId="points" font-size=`calc(${n}pt - 1px)`
+        text "Factor" testId="factor" font-size=`calc(${n} * 0.5px)`
+        text "Pane" testId="pane" font-size=`calc(${n}cqw / 4)`
+        text "Bare" testId="bare" font-size=`${n}vw`

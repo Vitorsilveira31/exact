@@ -484,6 +484,14 @@ impl Device for MetalScreen {
 }
 
 impl Screen for MetalScreen {
+    fn target_format(&self) -> exact_gpu_device::Format {
+        if self.window.is_some() {
+            exact_gpu_metal::WINDOW_FORMAT
+        } else {
+            exact_gpu_device::Format::Rgba8Unorm
+        }
+    }
+
     type Surface = WindowLayer;
     fn presented(&self) -> Option<(SubmissionId, Presented)> {
         self.presented

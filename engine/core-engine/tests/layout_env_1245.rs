@@ -19,7 +19,11 @@ use exact_plan::Plan;
 use exact_scene::{Snapshot, Text};
 
 fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
-    struct Grid;
+    grid_host(viewport, None)
+}
+
+fn grid_host(viewport: Viewport, line: Option<f32>) -> exact_core_engine::HostInputs {
+    struct Grid(Option<f32>);
     impl exact_engine_api::StyledPlatform for Grid {
         fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
             let width = match r.width {
@@ -39,14 +43,16 @@ fn host(viewport: Viewport) -> exact_core_engine::HostInputs {
             }
             exact_engine_api::Metrics::new(
                 (advance * widest as f32).min(width),
-                size * lines as f32,
+                self.0
+                    .map_or(size, |normal| r.runs[0].style.line_height.unwrap_or(normal))
+                    * lines as f32,
                 size - size / 4.,
             )
         }
     }
     exact_core_engine::HostInputs {
         viewport,
-        platform: Box::new(Grid),
+        platform: Box::new(Grid(line)),
         column: exact_kernel_style::style::metrics::Column::Web,
     }
 }
@@ -897,6 +903,40 @@ component App
     );
 }
 
+#[cfg(exact_box_edges)]
+#[test]
+fn container_edges_raise_the_live_box_without_an_image_or_layout_change() {
+    use exact_scene::{BoxEdges, Host, Tier};
+    let plan = compile(
+        r#"component App:
+  view:
+    column direction="rtl":
+      column testId="chart" width=150 -exact-safe-area-extend="start":
+        row:
+          view testId="bar" width=90 height=20 background-color="AccentColor"
+          view width=60 height=20 background-color="-exact-fill"
+        text "12 days"
+      view testId="plain" -exact-safe-area-extend="none"
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(390., 844.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let id = node_id(&mut engine, "chart");
+    let plain = node_id(&mut engine, "plain");
+    assert_eq!(
+        scene.row::<BoxEdges>(id).map(|(row, _)| row.extend),
+        Some(2)
+    );
+    assert!(scene.row::<BoxEdges>(plain).is_none());
+    for host in [Host::Uikit, Host::Appkit] {
+        assert_eq!(scene.tier(id, host), Some(Tier::View));
+    }
+    assert!(engine.image_and_vector_rows().unwrap().0.is_empty());
+    assert_eq!(node_frame(&mut engine, &scene, "bar"), (60., 0., 90., 20.));
+}
+
 #[test]
 fn image_edges_follow_inherited_direction_without_affecting_fit_or_loading() {
     let plan = compile(
@@ -970,161 +1010,9 @@ component App:
     );
 }
 
-#[test]
-fn duo_reading_body_tracks_the_strip_without_centering_the_opposite_margin() {
-    // Compile the actual app styles without its native hatches or data sources.
-    let app = include_str!("../../../apps/duo-lab/app.contract");
-    let start = app.find("style ReadingBody:").unwrap();
-    let end = start + app[start..].find("\nstyle ").unwrap();
-    let offsets =
-        &app[app.find("  derive gutter =").unwrap()..app.find("  action choose(").unwrap()];
-    let plan = compile(&format!(
-        r#"{}
-component App:
-  derive twoAcross = false
-{offsets}
-  view:
-    column width="100%":
-      column class=ReadingBody:
-        view testId="line" width="100%" height=20
-      column margin-left=paneLeft margin-right=paneRight padding-left=panePadLeft padding-right=panePadRight:
-        row testId="header" padding-left=16 padding-right=16:
-          view testId="note" width="100%" height=20
-"#,
-        &app[start..end]
-    ));
-    let mut sample = sample_at(466., 678.);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    for (strip_left, strip_right, margin_left, margin_right, x) in
-        [(0., 84., 20., 84., 20.), (84., 0., 84., 20., 100.)]
-    {
-        let mut edges = [[0.; 4]; 5];
-        edges[0] = [0., strip_right, 0., strip_left];
-        edges[2] = [0., margin_right, 0., margin_left];
-        // Readable content centers the remaining width, losing the asymmetry.
-        edges[4] = [0., 52., 0., 52.];
-        sample.regions = LayoutRegions::some(edges);
-        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
-        assert_eq!(node_frame(&mut engine, &scene, "line"), (x, 16., 346., 20.));
-        let header = node_frame(&mut engine, &scene, "header");
-        let note = node_frame(&mut engine, &scene, "note");
-        assert_eq!((header.0 + note.0, note.2), (x, 346.));
-    }
-}
-
-// Measured on the two orientations of the inner panel, iOS 27.1.
-fn duo_poses() -> (ViewportSample, ViewportSample) {
-    let mut book = sample_at(951., 669.);
-    book.fold = duo_fold();
-    let mut laptop = sample_at(669., 951.);
-    laptop.fold = ViewportFold {
-        posture: 1,
-        cols: 1,
-        rows: 2,
-        separating: true,
-        hinge_y: 455.5,
-        hinge_h: 40.,
-        segment_count: 2,
-        segments: [
-            SegmentRect::new(0., 0., 669., 455.5),
-            SegmentRect::new(0., 495.5, 669., 455.5),
-            SegmentRect::default(),
-            SegmentRect::default(),
-        ],
-        ..ViewportFold::continuous()
-    };
-    book.safe_area = SafeAreaInsets {
-        top: 0.,
-        right: 84.,
-        bottom: 34.,
-        left: 0.,
-    };
-    laptop.safe_area = SafeAreaInsets {
-        top: 82.,
-        right: 0.,
-        bottom: 34.,
-        left: 0.,
-    };
-    let mut corners = [[0.; 4]; 5];
-    corners[0] = [16., 84., 34., 16.];
-    book.regions = LayoutRegions::some(corners);
-    corners[0] = [82., 16., 34., 16.];
-    laptop.regions = LayoutRegions::some(corners);
-    (book, laptop)
-}
-
-#[test]
-fn duo_panes_stay_in_their_segments_when_the_document_is_taller_than_the_screen() {
-    let arrangement = include_str!("../../../apps/duo-lab/arrangement.contract");
-    let pane = &arrangement[arrangement.find("component Pane:").unwrap()..];
-    let plan = compile(&format!(
-        r#"type Pose = {{
-  horizontalViewportSegments: number,
-  verticalViewportSegments: number,
-}}
-
-component App:
-  resource viewport = exactViewport() as shape Pose
-  derive across = viewport.horizontalViewportSegments == 2
-  derive down = viewport.verticalViewportSegments == 2
-  view:
-    column width="100%" height="100%" position="relative":
-      Pane(name="Workspace", prefix="first", anchored=true, leading=true, across=across, down=down)
-      Pane(name="Activity", prefix="second", anchored=true, leading=false, across=across, down=down)
-
-{pane}
-"#
-    ));
-    let (book, laptop) = duo_poses();
-    let mut engine = CoreEngine::new(&plan, 1, host(book.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    let draft = node_id(&mut engine, "first-draft");
-    let add = node_id(&mut engine, "second-increment");
-    for event in [
-        exact_engine_api::Event::Text {
-            node: draft,
-            text: "keep this".into(),
-        },
-        exact_engine_api::Event::Press { node: add },
-    ] {
-        assert_eq!(engine.post(event), Verdict::Queued);
-        assert_eq!(engine.run(), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
-    }
-    for sample in [book, laptop, book] {
-        assert_eq!(engine.resize_with_sample(sample), Verdict::Accepted);
-        sync_snapshot(&mut engine, &mut scene);
-        assert_eq!(node_id(&mut engine, "first-draft"), draft);
-        assert_eq!(node_text(&mut engine, &scene, "first-echo"), "keep this");
-        assert_eq!(node_text(&mut engine, &scene, "second-count"), "1");
-        assert_eq!(node_text(&mut engine, &scene, "first-count"), "0");
-        assert_eq!(
-            node_text(&mut engine, &scene, "second-row-40"),
-            "Activity 40"
-        );
-        // The top edge of the lower pane meets the hinge, clear of the 82pt top bar.
-        let first = node_frame(&mut engine, &scene, "first-draft");
-        let second = node_frame(&mut engine, &scene, "second-draft");
-        let top = if sample.fold.rows == 2 { 82. } else { 0. };
-        assert_eq!(first.1 - second.1, top);
-        for (id, rect) in ["first-pane", "second-pane"]
-            .into_iter()
-            .zip(sample.fold.segments)
-        {
-            assert_eq!(
-                node_frame(&mut engine, &scene, id),
-                (rect.x, rect.y, rect.width, rect.height),
-                "{id}"
-            );
-        }
-    }
-}
+#[path = "layout_env_1245/duo.rs"]
+mod duo;
+use duo::duo_poses;
 
 fn mounted(engine: &mut CoreEngine, scene: &Snapshot, name: &str) -> ContentOwnerId {
     let node = node_id(engine, name);
@@ -1284,6 +1172,12 @@ fn duo_fold_tab_keeps_the_selected_detail_through_close_and_reopen() {
     }
 }
 
+#[path = "layout_env_1245/display_corner.rs"]
+mod display_corner;
+#[path = "layout_env_1245/pairs.rs"]
+mod pairs;
+#[path = "layout_env_1245/text_limits.rs"]
+mod text_limits;
 #[path = "layout_env_1245/text_size.rs"]
 mod text_size;
 
@@ -1298,88 +1192,11 @@ mod window;
 
 #[path = "layout_env_1245/owners.rs"]
 mod owners;
+#[path = "layout_env_1245/scroll_padding.rs"]
+mod scroll_padding;
 
-#[test]
-fn keyboard_geometry_only_on_root_main() {
-    for root in ["column", "main:\n      column", "column:\n      main"] {
-        let src = format!("component App:\n  action ping():\n    let x = 1\n  view:\n    {root} keyboardgeometrychange=ping\n");
-        let error = contract::compile(&src).err().expect("invalid subscription");
-        assert_eq!(error.id, "lower-keyboardgeometrychange-root", "{error}");
-    }
-}
-
-#[test]
-fn keyboard_geometry_follows_committed_overlap_only_at_rest() {
-    let plan = compile(
-        r#"type Viewport = { keyboardHeight: number }
-component App:
-  resource vp = exactViewport() as shape Viewport
-  state seen = "start:"
-  action rested(e: KeyboardGeometryEvent):
-    seen = `${seen}${e.height}/${vp.keyboardHeight};`
-  view:
-    main keyboardgeometrychange=rested:
-      text seen testId="seen"
-"#,
-    );
-    let mut sample = sample_at(402., 874.);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(engine.keyboard_settled(0.), Verdict::Idle);
-    for bad in [-1., f32::NAN, f32::INFINITY] {
-        assert_eq!(engine.keyboard_settled(bad), Verdict::AppRefused);
-    }
-    for height in [100., 291.] {
-        sample.keyboard_height = height;
-        engine.resize_placed(sample, height);
-    }
-    assert_eq!(engine.keyboard_settled(100.), Verdict::Idle);
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(node_text(&mut engine, &scene, "seen"), "start:");
-    for height in [291., 336.5, 0.] {
-        sample.keyboard_height = height;
-        engine.resize_placed(sample, height);
-        assert_eq!(engine.keyboard_settled(height), Verdict::Accepted);
-        engine.resize_placed(sample, 0.);
-        assert_eq!(engine.keyboard_settled(height), Verdict::Idle);
-        sync_snapshot(&mut engine, &mut scene);
-    }
-    assert_eq!(
-        node_text(&mut engine, &scene, "seen"),
-        "start:291/291;336.5/336.5;0/0;"
-    );
-}
-
-#[test]
-fn keyboard_geometry_can_omit_event_and_cancel_dismissal() {
-    let plan = compile(
-        r#"component App:
-  state count = 0
-  action ping():
-    count = count + 1
-  view:
-    main keyboardgeometrychange=ping:
-      text `${count}` testId="count"
-"#,
-    );
-    let mut sample = sample_at(402., 874.);
-    let mut engine = CoreEngine::new(&plan, 1, host(sample.viewport())).unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    sync_snapshot(&mut engine, &mut scene);
-    sample.keyboard_height = 291.;
-    engine.resize_placed(sample, 0.);
-    assert_eq!(engine.keyboard_settled(291.), Verdict::Accepted);
-    for height in [100., 0., 291.] {
-        sample.keyboard_height = height;
-        engine.resize_placed(sample, 0.);
-    }
-    assert_eq!(engine.keyboard_settled(291.), Verdict::Idle);
-    sync_snapshot(&mut engine, &mut scene);
-    assert_eq!(node_text(&mut engine, &scene, "count"), "1");
-}
+#[path = "layout_env_1245/keyboard_geometry.rs"]
+mod keyboard_geometry;
 
 #[test]
 fn keyed_root_split_uses_the_route_projection_across_fold_changes() {
@@ -1452,6 +1269,9 @@ mod container_units;
 
 #[path = "layout_env_1245/captions.rs"]
 mod captions;
+
+#[path = "layout_env_1245/face_options.rs"]
+mod face_options;
 
 #[test]
 fn fixed_window_padding_refreshes_credit_without_changing_rows() {

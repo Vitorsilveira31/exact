@@ -1,0 +1,8 @@
+component App:
+  mutation copied as shape string
+  view:
+    column padding=80 gap=20:
+      button "Copy the picture" press=copy testId="copy"
+      text pending(copied) ? "Copying" : copied ?? "Ready" testId="status"
+  action copy:
+    send copied = copyPicture()

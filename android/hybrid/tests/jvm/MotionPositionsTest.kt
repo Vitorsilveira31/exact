@@ -387,17 +387,17 @@ internal fun testPackedPositionsAndSimpleLeaf() {
         return log
     }
     requireHybridEquals(
-        listOf("placement", "scroll", "images", "gestures", "video", "dialogs", "fields", "commands", "splash", "canvas", "ack"),
+        listOf("placement", "scroll", "gestures", "video", "dialogs", "images", "fields", "commands", "splash", "canvas", "ack"),
         runPublishOrder(isPosOnly = false, hasNativeViews = false),
         "ordinary plain-app publication order (ack after images, video, dialogs, fields, commands, canvas)",
     )
     requireHybridEquals(
-        listOf("placement", "scroll", "images", "video", "fields", "commands", "splash", "canvas", "ack"),
+        listOf("placement", "scroll", "video", "images", "fields", "commands", "splash", "canvas", "ack"),
         runPublishOrder(isPosOnly = false, hasNativeViews = true),
         "ordinary native-view publication order (ack after UI synchronization)",
     )
     requireHybridEquals(
-        listOf("images", "video", "fields", "splash", "canvas", "ack"),
+        listOf("video", "images", "fields", "splash", "canvas", "ack"),
         runPublishOrder(isPosOnly = true, hasNativeViews = false),
         "POSN publication order (ack after images, video, fields, canvas)",
     )

@@ -5,9 +5,21 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Base64
 
+/** Precedes the arrays that cross beside a value. No value starts with it. */
+private const val ARRAYS = 0xfe.toByte()
+
 /** The plan value encoding, with record fields in canonical name order. */
 internal class Arguments(bytes: ByteArray) {
     private val input = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+
+    /** The arrays beside the value, which has `@` and an index in the place of each. Without them, bytes are base64. */
+    private val arrays = if (bytes.firstOrNull() == ARRAYS) {
+        input.get()
+        List(count(Int.MAX_VALUE)) { ByteArray(count(Int.MAX_VALUE)).also { input.get(it) } }
+    } else null
+
+    /** An answer that carries its bytes as this does. */
+    fun answer() = Answer(arrays != null)
     private fun tag(expected: Int) = require(input.get().toInt() == expected)
     private fun count(bound: Int) = input.int.also { require(it in 0..minOf(input.remaining(), bound)) }
 
@@ -39,6 +51,7 @@ internal class Arguments(bytes: ByteArray) {
     }
     fun bytes(): ByteArray {
         val value = text()
+        if (arrays != null && value.startsWith("@")) return arrays[value.drop(1).toInt()]
         val bytes = Base64.getDecoder().decode(value)
         require(Base64.getEncoder().encodeToString(bytes) == value)
         return bytes
@@ -59,7 +72,8 @@ internal class Arguments(bytes: ByteArray) {
     }
 }
 
-internal class Answer {
+internal class Answer(beside: Boolean = false) {
+    private val arrays = if (beside) mutableListOf<ByteArray>() else null
     private val output = ByteArrayOutputStream()
     private val scratch = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
     private fun count(value: Int) {
@@ -67,7 +81,13 @@ internal class Answer {
         output.write(scratch.array(), 0, 4)
     }
 
-    fun finish(): ByteArray = output.toByteArray()
+    fun finish(): ByteArray {
+        if (arrays == null) return output.toByteArray()
+        val frame = ByteBuffer.allocate(5 + arrays.sumOf { 4 + it.size } + output.size()).order(ByteOrder.LITTLE_ENDIAN)
+        frame.put(ARRAYS).putInt(arrays.size)
+        arrays.forEach { frame.putInt(it.size).put(it) }
+        return frame.put(output.toByteArray()).array()
+    }
     fun unit(value: Unit) = output.write(3)
     fun number(value: Double) {
         require(value.isFinite())
@@ -90,7 +110,9 @@ internal class Answer {
         output.write(bytes)
     }
     fun bytes(value: ByteArray) {
-        text(Base64.getEncoder().encodeToString(value))
+        if (arrays == null) return text(Base64.getEncoder().encodeToString(value))
+        text("@${arrays.size}")
+        arrays += value
     }
     fun <T : Any> option(value: T?, write: (T) -> Unit) {
         output.write(if (value == null) 4 else 5)

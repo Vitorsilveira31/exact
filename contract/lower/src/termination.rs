@@ -6,9 +6,9 @@
 use crate::sharing::FnvBuildHasher;
 use code::{Cached, Evaluation, Frame, Scope};
 use exact_plan::{
-    ActionsId, ArmsId, BindingsRange, DerivesId, DerivesRow, HandlersId, MutationsId, NodesId,
-    Plan, RegionKind, RegionsId, ResourcesId, SequencesId, SlotsId, SlotsRow, StrId, TimersId,
-    TypeKind,
+    ActionsId, ArmsId, BindingsRange, ComponentUsesRow, DerivesId, DerivesRow, FieldsRow,
+    HandlersId, MutationsId, NodesId, Plan, RegionKind, RegionsId, ResourcesId, SequencesId,
+    SlotsId, SlotsRow, StrId, TimersId, TypeKind, TypesId,
 };
 use std::collections::{HashMap, HashSet};
 pub use values::Inputs;
@@ -19,12 +19,15 @@ mod coverage;
 pub use coverage::Coverage;
 use coverage::Kind;
 mod inputs;
+mod origin;
 #[cfg(test)]
 mod tests;
 mod values;
 mod warnings;
 pub(crate) use warnings::append as append_warnings;
-pub use warnings::{plan_warnings, plan_warnings_mapped, Cause, Finding, Stop};
+pub use warnings::{
+    grouped, plan_warnings, plan_warnings_mapped, Cause, Finding, Stop, OUTLET_VISITS,
+};
 
 /// The runner's per-evaluation list-step limit, held to its VM in the compiler tests.
 pub const LIST_STEP_LIMIT: u64 = 65_536;
@@ -251,6 +254,9 @@ struct Pass<'a> {
     visited: Option<coverage::Visited>,
     render_bindings: bool,
     analysis_limit: Option<Input>,
+    origins: origin::Origins,
+    /// The derives that answer the same each time a body reads them, until a write.
+    steady: Vec<bool>,
     #[cfg(test)]
     seed: tests::Seed,
 }
@@ -274,6 +280,8 @@ impl<'a> Pass<'a> {
             visited: None,
             render_bindings: true,
             analysis_limit: None,
+            origins: origin::Origins::new(),
+            steady: origin::steady(plan),
             #[cfg(test)]
             seed: tests::Seed::None,
         };
@@ -340,6 +348,7 @@ impl<'a> Pass<'a> {
             self.read_derive(i, row);
         }
         self.render();
+        self.passed_actions();
         self.requests();
         self.clocks();
         for (i, row) in plan
@@ -523,10 +532,7 @@ impl<'a> Pass<'a> {
             for u in self.plan.component_uses.iter().filter(|u| u.def == def) {
                 let arg = exact_plan::ArgsId(u.args.start + prop);
                 self.visit_body(Kind::Argument, arg.0);
-                let s = u
-                    .parent
-                    .map(|n| self.scopes[n.0 as usize].as_ref().unwrap().clone())
-                    .unwrap_or_else(|| self.owner(u.arm));
+                let s = self.use_scope(u);
                 let eval = self.evaluate(
                     self.plan.arg(arg).expr,
                     Scope {
@@ -556,6 +562,10 @@ impl<'a> Pass<'a> {
         if row.owner.is_none() {
             placeholder.value = Value {
                 size: placeholder.value.size,
+                form: match evaluation.value.form {
+                    Form::Unknown => Form::Typed(row.ty),
+                    form => form,
+                },
                 ..evaluation.value
             };
         }
@@ -587,6 +597,40 @@ impl<'a> Pass<'a> {
             .expect("render scopes are prepared before their owner");
         self.graph.count(scope.frames.len());
         scope.clone()
+    }
+
+    /// The scope in which a use of a compiled component is written.
+    fn use_scope(&mut self, u: &ComponentUsesRow) -> RenderScope {
+        match u.parent {
+            Some(node) => self.scopes[node.0 as usize]
+                .clone()
+                .expect("render scopes are prepared before their uses"),
+            None => self.owner(u.arm),
+        }
+    }
+
+    /// The values bound to an action passed to a component, as in `fill=tell("cover")`.
+    fn passed_actions(&mut self) {
+        let plan = self.plan;
+        for frame in plan.component_use_frames.iter() {
+            let scope = self.use_scope(&plan.component_use(frame.use_id));
+            for id in frame.action_args.iter() {
+                let row = plan.component_use_action(id);
+                if row.curried.is_empty() {
+                    continue;
+                }
+                let frames = &scope.frames;
+                let steps = self.argument_steps(
+                    row.curried.iter(),
+                    Scope {
+                        frames,
+                        ..Scope::default()
+                    },
+                );
+                self.sites
+                    .push((Site::Action(row.target), steps, scope.instances));
+            }
+        }
     }
 
     /// A compiled body's root scope: no frames, and the sum of its uses' instances.
@@ -1061,11 +1105,55 @@ impl<'a> Pass<'a> {
             Form::Record(offset, len) if index < len => self.values[offset + index],
             Form::Typed(ty) => {
                 let fields = self.plan.type_(ty).fields;
-                let ty = fields.iter().nth(index).map(|id| self.plan.field(id).ty);
-                self.project(value, ty.map_or(Form::Unknown, Form::Typed))
+                let field = fields.iter().nth(index).map(|id| self.plan.field(id));
+                if let Some(value) = field.and_then(|field| self.routed(ty, field)) {
+                    return value;
+                }
+                if let Some(value) = field.and_then(|field| self.sampled(value.input, field)) {
+                    return value;
+                }
+                self.project(value, field.map_or(Form::Unknown, |f| Form::Typed(f.ty)))
             }
             _ => self.project(value, Form::Unknown),
         }
+    }
+
+    /// A list of the viewport: at most two kinds of pointer, and the four segments a host samples.
+    /// Of the rows of a list, those on the screen: each takes a line of its pixels.
+    fn sampled(&mut self, of: Input, field: &FieldsRow) -> Option<Value> {
+        let Input::Reply(id) = of else { return None };
+        let source = self.plan.str(self.plan.resources[id.0 as usize].source);
+        let most = match (source, self.plan.str(field.name)) {
+            ("exactViewport", "anyPointer") => 2,
+            ("exactViewport", "segments") => 4,
+            ("exactGeometry", "visibleKeys") => 4096,
+            _ => return None,
+        };
+        let size = self.graph.number(most);
+        Some(Value::measured(size, Form::Typed(field.ty), of))
+    }
+
+    /// The router's `tabs`, each named by a route, or the visits in one of them.
+    fn routed(&mut self, of: TypesId, field: &FieldsRow) -> Option<Value> {
+        let plan = self.plan;
+        let router = plan.slot(plan.router?).ty;
+        let mut fields = plan.type_(router).fields.iter().map(|id| plan.field(id));
+        let tabs = fields.find(|f| plan.str(f.name) == "tabs")?;
+        match plan.str(field.name) {
+            "tabs" if of == router => {
+                let most = self.graph.number(plan.routes.len() as u64);
+                Some(Value::measured(most, Form::Typed(field.ty), Input::Route))
+            }
+            "stack" if plan.type_(tabs.ty).elem == Some(of) => Some(self.visits()),
+            _ => None,
+        }
+    }
+
+    /// The visits of a stack.
+    fn visits(&mut self) -> Value {
+        let size = self.graph.input(Input::RouteStack);
+        let entry = self.opaque(Input::Route);
+        self.list(size, entry, Input::RouteStack)
     }
 
     fn element(&mut self, value: Value) -> Value {
@@ -1096,7 +1184,16 @@ impl<'a> Pass<'a> {
         } else if a.form == b.form {
             a.form
         } else {
+            let (a, b) = (
+                self.opened(a, b.form, *remaining),
+                self.opened(b, a.form, *remaining),
+            );
             match (a.form, b.form) {
+                (Form::Option(x), Form::Option(y)) if *remaining > 0 => {
+                    *remaining -= 1;
+                    let item = self.join_shape(self.values[x], self.values[y], remaining);
+                    Form::Option(self.save(item))
+                }
                 (Form::List(x), Form::List(y)) if *remaining > 0 => {
                     *remaining -= 1;
                     let item = self.join_shape(self.values[x], self.values[y], remaining);
@@ -1110,6 +1207,13 @@ impl<'a> Pass<'a> {
                     self.record(fields).form
                 }
                 _ if self.kind(a) == self.kind(b) => match self.kind(a) {
+                    Some(TypeKind::List) if *remaining > 0 => {
+                        *remaining -= 1;
+                        let left = self.element(a);
+                        let right = self.element(b);
+                        let item = self.join_shape(left, right, remaining);
+                        Form::List(self.save(item))
+                    }
                     Some(TypeKind::String) => Form::Text,
                     Some(TypeKind::Number) => Form::Number,
                     _ => Form::Unknown,
@@ -1129,6 +1233,35 @@ impl<'a> Pass<'a> {
             form,
             input,
             literal,
+            origin: origin::Origin::UNKNOWN,
+        }
+    }
+
+    /// `value` in the form of `beside`, which is written out, as in `rows.find(…) ?? Row(…)`.
+    /// A value of a declared type then keeps the maximum of each list in it.
+    fn opened(&mut self, value: Value, beside: Form, remaining: usize) -> Value {
+        let Form::Typed(ty) = value.form else {
+            return value;
+        };
+        let row = self.plan.type_(ty);
+        match beside {
+            Form::Record(_, n)
+                if row.kind == TypeKind::Record
+                    && n == row.fields.len as usize
+                    && n <= remaining =>
+            {
+                let fields = (0..n).map(|i| self.field(value, i)).collect();
+                self.record(fields)
+            }
+            Form::Option(_) if row.kind == TypeKind::Option => {
+                let item = self.element(value);
+                self.option(item)
+            }
+            Form::List(_) if row.kind == TypeKind::List => {
+                let item = self.element(value);
+                self.list(value.size, item, value.input)
+            }
+            _ => value,
         }
     }
 

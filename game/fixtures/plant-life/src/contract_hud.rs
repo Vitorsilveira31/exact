@@ -1152,16 +1152,14 @@ pub fn hosted_with_assets_for(
     session
         .devices(crate::drawn::bindings())
         .map_err(|why| exact_game_host::Refusal(why.to_string()))?;
-    let audio_bank = crate::host::sounds();
-    let audio_node = exact_game_audio_player::AudioRenderNode::new(
-        audio_bank.encode(),
+    let mut sound = exact_game_sound::Sound::new(&crate::host::sounds(), session.reader());
+    let audio_node = exact_game_audio_player::AudioRenderNode::from_bank(
+        sound.bank(),
         crate::balance::HZ,
         1,
         false,
     )?;
     let audio_sender = audio_node.sender();
-    let sound_reader = session.reader();
-    let mut sound = exact_game_sound::Sound::new(&audio_bank, sound_reader);
     let mut open_gen = 0u32;
 
     let cue_reader = session.reader();

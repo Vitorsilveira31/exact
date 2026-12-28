@@ -430,3 +430,116 @@ component Rows(names: string[]):
     }
     assert_eq!(rows, ["a", "b"]);
 }
+
+#[test]
+fn a_press_inside_one_copy_of_a_component_shows_in_the_snapshot() {
+    use exact_engine_api::{Acknowledgement, Answered, Engine, Event, Question, Verdict, Viewport};
+    // Children, equal keys and a virtualized list each give a copy an address of its own.
+    let source = r#"component App:
+  state names = ["a", "b", "b"]
+  view:
+    column:
+      text "Copies"
+      Copy(name="first")
+      Copy(name="second")
+      for name in names key=name:
+        Copy(name=`${name}-row`)
+      Twice():
+        Copy(name="child")
+      list listStyle="none" virtualized=true estimated-item-height=24 height=120:
+        for n in range(3) key=n:
+          Copy(name=`${n}-window`)
+component Twice:
+  slot
+  view:
+    column:
+      children
+      column:
+        children
+component Copy(name: string):
+  state open = false
+  state count = 0
+  action toggle:
+    open = !open
+    count = count + 1
+  view:
+    column:
+      button "Toggle" press=toggle testId=`press-${name}`
+      if open:
+        Copied(name=name)
+      else:
+        text `Closed ${count}` testId=`closed-${name}`
+component Copied(name: string):
+  state shown = 1
+  action more:
+    shown = shown + 1
+  view:
+    column:
+      button "More" press=more testId=`more-${name}`
+      if shown > 1:
+        text `More ${shown}`
+"#;
+    for tier in [
+        contract::ComponentTier::Frames,
+        contract::ComponentTier::Inline,
+    ] {
+        let plan = contract::compile_at_tier(source, tier).unwrap();
+        let viewport = Viewport {
+            width: 480.,
+            height: 900.,
+            font: 16.,
+        };
+        let inputs = crate::failure_tests::test_host(viewport);
+        let mut engine = CoreEngine::new(&plan, 7, inputs).unwrap();
+        engine.open("/").unwrap();
+        // The authored nodes of the scene and of the snapshot, by the scene's numbers.
+        let compare = |engine: &mut CoreEngine, step: &str| {
+            while let Some(revision) = engine.take_revision().unwrap() {
+                let h = revision.header;
+                let shown = Acknowledgement::new(h.session, h.revision, h.generation);
+                assert_eq!(engine.acknowledge(shown), Verdict::Accepted);
+            }
+            let snapshot = engine.style_snapshot().unwrap();
+            let session = engine.session.as_ref().unwrap();
+            let reader = session.reader();
+            let mut mounted = 0;
+            for id in engine.mounted_slots(&reader) {
+                let site = engine.view.sites.site(session.core(), id).unwrap().1;
+                if site.declaration == exact_core_plan::lists::VIEW {
+                    continue;
+                }
+                mounted += 1;
+                let number = engine.view.numbers.held(id).unwrap();
+                let node = snapshot.node(number);
+                let node =
+                    node.unwrap_or_else(|| panic!("{step}: {number} is not in the snapshot"));
+                let text = reader.get(id).unwrap().text.with_str(str::to_owned);
+                assert_eq!(
+                    node.props.str(PropId::Text).unwrap_or_default(),
+                    text,
+                    "{step}"
+                );
+            }
+            assert_eq!(snapshot.sites.len(), mounted, "{step}");
+        };
+        compare(&mut engine, "open");
+        for step in [
+            "press-second",
+            "more-second",
+            "press-b-row",
+            "more-b-row",
+            "press-child",
+            "press-1-window",
+            "more-1-window",
+            "press-second",
+        ] {
+            let test_id = step.to_owned();
+            let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id }) else {
+                panic!("no {step}")
+            };
+            engine.post(Event::Press { node });
+            assert_eq!(engine.run(), Verdict::Accepted, "{step}");
+            compare(&mut engine, step);
+        }
+    }
+}

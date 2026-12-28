@@ -70,7 +70,7 @@ component Combobox:
               button id=`option-${name}` testId=`option-${name}` role="option" aria-selected=(i == chosen) tabindex=-1 retainFocus=true press=choose(name):
                 text name
       text picked testId="picked"
-      button "Continue"
+      button "Clear" press=choose("")
 ```
 
 ```contract-test

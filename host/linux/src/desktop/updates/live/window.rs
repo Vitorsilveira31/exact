@@ -38,7 +38,12 @@ impl Display {
                 state.window.set_sensitive(false);
             }
         }
-        if let Err(error) = state.present(frame) {
+        let resumes = matches!(frame.step, Step::Replace | Step::Resume);
+        let shown = state.present(frame);
+        if resumes {
+            fonts::repaint(state.window.upcast_ref());
+        }
+        if let Err(error) = shown {
             eprintln!("GTK presentation failed. {error}");
             state.ground.imp().pending.take();
             let _ = state.input.send(Action::Live(Event::Failed(id)));

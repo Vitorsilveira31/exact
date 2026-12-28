@@ -177,9 +177,10 @@ component App:
 }
 
 /// Builds the app module of a test here from its `items.ts`.
-const ITEMS: crate::cli::AppBuilder = crate::cli::AppBuilder {
+pub(super) const ITEMS: crate::cli::AppBuilder = crate::cli::AppBuilder {
     typescript: items,
     rust: |_, _| Ok(None),
+    web: |_| false,
 };
 
 fn items(input: crate::cli::TypeScriptInput) -> Result<Vec<u8>, String> {

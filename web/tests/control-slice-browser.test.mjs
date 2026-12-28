@@ -2,8 +2,7 @@ import {beforeAll,afterAll,test,expect} from 'bun:test';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
-import {cdpBrowser} from '../../tools/browser/launch.mjs';
-import {fixtureReady,selectByTyping} from './support/browser.mjs';
+import {turnBrowser,fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,site,assetGate,activationCode,optionRequests=0;
 const seedFailures=[];
 function once(s,a,b){const count=s.split(a).length-1;if(count!==1){seedFailures.push({anchor:a,count});throw Error('seed needs one anchor: '+a)}return s.replace(a,b)}
@@ -12,7 +11,7 @@ beforeAll(async()=>{
  const child=Bun.spawn(['cargo','test','-q','-p','exact-static-web','--test','control_slice'],{env:{...process.env,EXACT_NATIVE_CONTROLS:temp},stdout:'inherit',stderr:'inherit'});
  expect(await child.exited).toBe(0);
  server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:async request=>{const path=new URL(request.url).pathname;if(path==='/options')return Response.json([{id:'a'+(++optionRequests),value:'a'},{id:'b'+optionRequests,value:'b'}]);if(path==='/typing-choices')return Response.json([{name:'Choice'}]);if(path==='/leave')return new Response('<!doctype html><title>Away</title>',{headers:{'content-type':'text/html'}});if(path==='/activation.js'){if(assetGate)await assetGate;return new Response(activationCode,{headers:{'content-type':'text/javascript'}})}if(path.endsWith('.js'))return new Response(Bun.file(resolve(site,'.'+path)),{headers:{'content-type':'text/javascript'}});return new Response(html,{headers:{'content-type':'text/html'}})}});
- browser=await cdpBrowser({needs:['bfcache']});
+ browser=await turnBrowser({needs:['bfcache']});
 },120000);
 afterAll(async()=>{await browser?.close();server?.stop(true);if(temp)rmSync(temp,{recursive:true,force:true});expect(seedFailures).toEqual([])});
 async function page(name,mode,check,mutate=s=>s,ready=`document.readyState==='complete'`,base=temp){

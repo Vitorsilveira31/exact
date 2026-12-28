@@ -1,8 +1,9 @@
-//! `build --stdin` and `symbols --stdin` read an editor's unsaved buffer as the
-//! named file's text: their output is what the same text saved there gives.
+//! `build --stdin`, `symbols --stdin` and `check --stdin` read an editor's
+//! unsaved buffer as the named file's text: their output is what the same text
+//! saved there gives.
 
 use std::{
-    io::Write,
+    io::{ErrorKind, Write},
     path::PathBuf,
     process::{Command, Output, Stdio},
 };
@@ -24,9 +25,25 @@ fn run(dir: &Dir, args: &[&str], stdin: Option<&str>) -> Output {
         .spawn()
         .unwrap();
     let mut input = child.stdin.take().unwrap();
-    input.write_all(stdin.unwrap_or("").as_bytes()).unwrap();
+    match input.write_all(stdin.unwrap_or("").as_bytes()) {
+        // A command that refuses its arguments exits without reading.
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => {}
+        written => written.unwrap(),
+    }
     drop(input);
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_command_that_exits_without_reading_stdin_still_reports_its_refusal() {
+    let dir = Dir(std::env::temp_dir().join(format!("exact-unread-{}", std::process::id())));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    // More than a pipe holds, so the write cannot end before the command does.
+    let text = "x".repeat(1 << 20);
+    let refused = run(&dir, &["build", "--stdin", "--no-such-flag"], Some(&text));
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(said.contains("[contract-build-usage]"), "{said}");
 }
 
 #[test]
@@ -51,6 +68,8 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
             &["build", "app.contract"],
             &["symbols", "app.contract"],
             &["symbols", "app.contract", "--name", "Row"],
+            &["check", "app.contract", "--json"],
+            &["check", "app.contract"],
         ] {
             std::fs::write(dir.0.join("app.contract"), saved).unwrap();
             // The text form says when it rewrote them, so it runs without them.
@@ -133,6 +152,17 @@ fn unsaved_text_on_stdin_gives_what_the_same_text_saved_gives() {
             assert_eq!(at(&symbols["errors"][0]), expected);
         }
     }
+    // A buffer named for a file not saved yet quotes its own line too.
+    let unsaved = run(
+        &dir,
+        &["check", "--stdin", "--stdin-as", "new.contract"],
+        Some(refused),
+    );
+    assert!(
+        String::from_utf8_lossy(&unsaved.stderr)
+            .ends_with(" 4 |     Row(label=nope)\n   |               ^^^^\n"),
+        "{unsaved:?}"
+    );
     // `--stdin` as `--name`'s value is the name, a literal ID's spelling.
     let named = run(
         &dir,

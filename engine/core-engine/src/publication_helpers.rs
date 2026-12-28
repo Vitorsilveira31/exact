@@ -1,5 +1,6 @@
 //! Navigation keys, back guards, scene extent and native rows that depend on several nodes.
 use super::*;
+use exact_core::SmallSort;
 
 /// The last projection: its tables, each host node's place among their items, and the
 /// rows that decide its navigation entries.
@@ -65,14 +66,22 @@ pub(super) fn mount_view_reader(
 
 impl<const SELECT: u32> Sites<SELECT> {
     #[cfg(all(exact_native, exact_list_selection))]
+    pub(super) fn list_selection(&self, declaration: u32) -> Option<exact_plan::ActionsId> {
+        let apple = self.uikit || cfg!(exact_host_appkit);
+        if !apple || declaration == exact_core_plan::lists::VIEW {
+            return None;
+        }
+        let list = self.plan.node(exact_plan::NodesId(declaration));
+        exact_core_plan::lists::selection(&self.plan, &list)
+    }
+
+    /// A list that answers keys on macOS, or that can select several rows with UIKit's circles
+    /// and its two-finger drag.
+    #[cfg(all(exact_native, exact_list_selection))]
     pub(super) fn bound_list(&self, declaration: u32) -> bool {
-        self.uikit
-            && declaration != exact_core_plan::lists::VIEW
-            && exact_core_plan::lists::selection(
-                &self.plan,
-                &self.plan.node(exact_plan::NodesId(declaration)),
-            )
-            .is_some()
+        self.list_selection(declaration).is_some_and(|action| {
+            cfg!(exact_host_appkit) || !exact_core_plan::lists::selects_one(&self.plan, action)
+        })
     }
 
     #[cfg(all(exact_native, exact_list_selection))]
@@ -82,7 +91,35 @@ impl<const SELECT: u32> Sites<SELECT> {
             .filter(|&wrapper| core.declaration(wrapper) == Some(exact_core_plan::lists::VIEW))
             .and_then(|wrapper| core.layout_output(wrapper)?.parent)
             .and_then(|list| self.site(core, list).map(|(_, site)| site.declaration))
-            .is_some_and(|declaration| self.bound_list(declaration))
+            .is_some_and(|declaration| self.list_selection(declaration).is_some())
+    }
+
+    /// A pressed look owned by its own box follows the controls inside it.
+    /// A named child's look gives the distance up to its control.
+    #[cfg(exact_native)]
+    pub(super) fn place_press(
+        &self,
+        sides: &mut exact_scene::Sides,
+        node: u32,
+        core: &exact_core::CoreSession,
+        id: SlotId,
+        owner: u32,
+    ) {
+        let above = |&id: &SlotId| core.layout_output(id)?.parent;
+        let mut boxes = core::iter::successors(Some(id), above);
+        let owns = |id| {
+            let site = self.site(core, id);
+            site.is_some_and(|(_, site)| site.declaration == owner)
+        };
+        let row = sides.press_feedback.get_mut(&node.into());
+        if let Some(((press, _), up)) = row.zip(boxes.position(owns)) {
+            use exact_scene::motion::press_flag;
+            press.flags |= if up == 0 {
+                press_flag::FOLLOWS_CONTROLS
+            } else {
+                (up as u32) << press_flag::UP_SHIFT
+            };
+        }
     }
 
     #[cfg(exact_native)]
@@ -93,7 +130,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         numbers: &NodeNumbers,
         entries: &routing::Entries,
     ) -> Result<(), String> {
-        projection.publish_bars_and_dialogs(
+        projection.publish_bars_and_dialogs::<SELECT>(
             core,
             numbers,
             &entries.pushed,
@@ -101,7 +138,7 @@ impl<const SELECT: u32> Sites<SELECT> {
             self.dialogs,
             self.native.copied(),
         )?;
-        if let Some(nav) = &projection.nav {
+        if let Some(nav) = crate::native::with_bar::<SELECT, _>(projection.nav.as_ref()) {
             self.publish_tab_bars(&core.reader(), numbers, &mut projection.tables, nav.tabbed);
         }
         Ok(())
@@ -136,7 +173,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         let cache = {
             let enabled = SELECT & exact_core_plan::WINDOWS != 0;
             #[cfg(exact_native)]
-            let enabled = enabled || self.scene_wide();
+            let enabled = enabled || !self.plan.regions.is_empty();
             enabled.then_some(&self.repeated)
         };
         #[cfg(all(exact_native, not(any(exact_host_appkit, target_os = "linux"))))]
@@ -169,9 +206,10 @@ pub(super) fn header_flags<const SELECT: u32>(
     }
 }
 
-pub(super) fn custom_radio_group<const SELECT: u32>(role: u32, row: &TextNode) -> bool {
+pub(super) fn custom_segments<const SELECT: u32>(role: u32, row: &TextNode) -> bool {
+    use exact_scene::Role::{Radiogroup, Tablist};
     SELECT & exact_core_plan::PROPERTY_WORDS != 0
-        && role == exact_scene::Role::Radiogroup as u32
+        && (role == Radiogroup as u32 || role == Tablist as u32)
         && row.layout.is_some_and(|layout| layout.appearance & 3 == 2)
 }
 
@@ -293,7 +331,7 @@ pub(crate) fn fault(e: exact_core::CoreFault) -> String {
 
 pub(super) fn sort_removals(removals: &mut [exact_scene::Removal]) {
     // The catalogue assigns table numbers in visitor order.
-    removals.sort_unstable_by_key(|r| (r.table, r.key));
+    removals.small_sort_by_key(|r| (r.table, r.key));
 }
 
 /// Whether `id` is one of `rows`, the updated rows in ascending slot order.
@@ -331,7 +369,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                 continue;
             };
             let (kind, site) = self.site(core, row.id)?;
-            let next = Self::stacking_inputs(core, row, kind, site);
+            let next = self.stacking_inputs(core, row, kind, site);
             if next == *held {
                 continue;
             }
@@ -348,7 +386,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         Some(changed)
     }
 
-    /// Keep ranks when updated inputs agree, no edited parent held a stacking
+    /// Once the updated inputs agree, keep ranks when no edited parent held a stacking
     /// descendant and all new inputs are neutral. Retain new dynamic inputs.
     pub(crate) fn structure_keeps_stacking(
         &self,
@@ -360,7 +398,6 @@ impl<const SELECT: u32> Sites<SELECT> {
         if !(const { SELECT & exact_core_plan::PAINT_ORDER != 0 } && self.stacking) {
             return Some(Vec::new());
         }
-        self.check_stacking_updates(core, None, last, &change.updated)?;
         // A positioned descendant can isolate a later sibling of its wrapper.
         // Each such source has a paint row even if its wrapper has none. The old
         // subtree includes any removed or moved child. New children are checked below.
@@ -398,7 +435,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         for &id in &change.created {
             let row = reader.get(id)?;
             let (kind, site) = self.site(core, id)?;
-            let inputs = Self::stacking_inputs(core, &row, kind, site);
+            let inputs = self.stacking_inputs(core, &row, kind, site);
             if inputs.has_effect() {
                 return None;
             }
@@ -476,21 +513,30 @@ impl<const SELECT: u32> Sites<SELECT> {
         let (code, boxes) = &mut *held;
         let (last, changed) = change.unzip();
         let declared = |id| Some(self.site(core, id)?.1.declaration);
-        let shown = |id| {
+        let differ = |id, corners: &exact_core_plan::paint::Corners| {
             // A node can have its number before it is published.
-            last?.rows.index(id)?;
-            let node = u64::from(numbers.held(id)?);
-            let paint = last?.tables.sides.paints.get(&node);
-            Some(paint.map_or([[0.; 2]; 4], |(p, _)| {
-                [
-                    [p.top_left_x, p.top_left_y],
-                    [p.top_right_x, p.top_right_y],
-                    [p.bottom_right_x, p.bottom_right_y],
-                    [p.bottom_left_x, p.bottom_left_y],
-                ]
-            }))
+            let held = last.filter(|last| last.rows.index(id).is_some());
+            let Some((last, node)) = held.zip(numbers.held(id).map(u64::from)) else {
+                return false;
+            };
+            let sides = &last.tables.sides;
+            let Some((p, _)) = sides.paints.get(&node) else {
+                // A native button without a fill or a border has its one radius in its face.
+                #[cfg(exact_native)]
+                if let Some((face, _)) = sides.button_faces.get(&node) {
+                    return face.corner_radius != corners[0][0];
+                }
+                return *corners != [[0.; 2]; 4];
+            };
+            let shown = [
+                [p.top_left_x, p.top_left_y],
+                [p.top_right_x, p.top_right_y],
+                [p.bottom_right_x, p.bottom_right_y],
+                [p.bottom_left_x, p.bottom_left_y],
+            ];
+            shown != *corners
         };
-        (code.refresh)(core, &declared, &shown, boxes, changed);
+        (code.refresh)(core, &declared, &differ, boxes, changed);
         self.concentric.set(Some(held));
     }
 }
@@ -501,42 +547,78 @@ impl<const SELECT: u32> Sites<SELECT> {
         self.snap || self.reorder
     }
 
-    pub(crate) fn local_snap(&self) -> bool {
-        self.snap && !self.reorder && !self.snap_spacing
-    }
-
-    /// A leaf has no descendant snap targets. Scroll margins and padding
-    /// can change outside the node delta, and a handle can name another row.
-    pub(super) fn stage_dependent_rows(
+    /// Whether the snap rows of the nodes that did not change stand beside the changed
+    /// `items`, `rows` and `removals`. A changed port decides the rows of the areas inside
+    /// it. A moved wrapper places its areas, so it compares each held row with the current one.
+    /// No other area can gain a row, because a node's declaration decides whether it scrolls.
+    pub(super) fn keeps_snap(
         &self,
         core: &exact_core_plan::paint::Reader<'_>,
         numbers: &NodeNumbers,
         last: &Projection,
-        updates: &[TextNode],
-        fresh: &mut exact_scene::Sides,
+        items: &[(usize, Item)],
+        rows: &exact_scene::Sides,
+        removals: &[exact_scene::Removal],
     ) -> bool {
-        if self.local_snap()
-            && updates.iter().all(|row| {
-                last.rows
-                    .index(row.id)
-                    .is_some_and(|i| last.tables.items[i].children.is_empty())
-            })
-        {
-            let reader = core.reader();
-            for row in updates {
-                self.snap_row(core, &reader, row, fresh);
-            }
+        #[cfg(test)]
+        if self.defects.stand {
             return true;
         }
-        self.publish_scene_wide(core, numbers, Some(&last.tables.items), fresh);
-        let old = &last.tables.sides;
-        core.table_work().count(|c| {
-            c.entries_compared +=
-                (old.snapports.len() + old.snapareas.len() + old.reorders.len()) as u64
-        });
-        fresh.snapports == old.snapports
-            && fresh.snapareas == old.snapareas
-            && fresh.reorders == old.reorders
+        let held = &last.tables.sides;
+        if !rows.snapports.is_empty()
+            || (removals.iter()).any(|r| r.table == exact_scene::Table::SnapPort as u32)
+        {
+            return false;
+        }
+        let moved = |(i, next): &(usize, Item)| {
+            let (old, new) = (&last.tables.items[*i], next.node);
+            !old.children.is_empty()
+                && !next.children.is_empty()
+                && (old.node.x, old.node.y) != (new.x, new.y)
+        };
+        if held.snapports.is_empty() {
+            return true;
+        }
+        // A window's rule reads its mounted targets even when no wrapper moved.
+        if !items.iter().any(moved) {
+            let window = |owner| {
+                numbers
+                    .id(owner)
+                    .and_then(|id| core.list_total_count(id))
+                    .is_some()
+            };
+            return !rows.snapareas.values().any(|(area, _)| window(area.owner))
+                && !removals.iter().any(|r| {
+                    r.table == exact_scene::Table::SnapArea as u32
+                        && held
+                            .snapareas
+                            .get(&r.key)
+                            .is_some_and(|(area, _)| window(area.owner))
+                })
+                && !rows
+                    .scroll_extents
+                    .keys()
+                    .any(|key| held.snapports.contains_key(key) && window(*key as u32));
+        }
+        let reader = core.reader();
+        let mut now = exact_scene::Sides::default();
+        core.table_work()
+            .count(|c| c.entries_compared += (held.snapports.len() + held.snapareas.len()) as u64);
+        held.snapports
+            .keys()
+            .chain(held.snapareas.keys())
+            .all(|key| {
+                let id = numbers.id(*key as u32);
+                // A removed node takes its rows with it.
+                let Some(row) = id.and_then(|id| reader.get(id)) else {
+                    return true;
+                };
+                self.snap_row(core, &reader, &row, &mut now);
+                let area = now.snapareas.get(key);
+                now.snapports.get(key) == held.snapports.get(key)
+                    && (area == held.snapareas.get(key)
+                        || area.is_some() && area == rows.snapareas.get(key))
+            })
     }
 
     pub(super) fn snap_row(
@@ -569,7 +651,9 @@ impl<const SELECT: u32> Sites<SELECT> {
                 let (kind, _) = self.site(core, at)?;
                 if kind.flags() & exact_scene::flag::SCROLLS != 0 {
                     let bits = reader.extended(at).map_or(0, |e| e.snap);
-                    return Some((reader.number(at)?, bits & 0x0f, [x, y]));
+                    let rtl =
+                        reader.get(at)?.layout?.direction() == exact_core_plan::Direction::Rtl;
+                    return Some((reader.number(at)?, bits & 0x0f, rtl, [x, y]));
                 }
                 let parent = reader.get(at)?;
                 let [dx, dy, ..] = core.host_frame(&parent);
@@ -627,4 +711,32 @@ pub(super) fn fixed_label(host: &HostRow, sides: &mut exact_scene::Sides, text: 
         let size = layout.text.size(layout.font_size);
         side(sides, Font::new(host.node, size));
     }
+}
+
+/// The policy of a mounted row. An edge with a computed border is the author's only while the
+/// border has a value: with `none` the separator is back.
+#[cfg(any(
+    feature = "row-lines",
+    all(exact_native, any(exact_host_appkit, target_os = "ios"))
+))]
+pub(crate) fn grouped_edges(
+    policy: u32,
+    style: Option<&exact_core::style_ir::ComputedStyle>,
+) -> u32 {
+    use exact_core::style_ir::StylePropId as P;
+    use exact_core_plan::presentation::GROUPED_ASKED;
+    let mut edges = policy;
+    for (edge, borders) in [
+        (2, [P::BORDER_WIDTH_TOP, P::BORDER_STYLE_TOP]),
+        (4, [P::BORDER_WIDTH_BOTTOM, P::BORDER_STYLE_BOTTOM]),
+    ] {
+        let asked = edge << GROUPED_ASKED;
+        if policy & asked != 0 {
+            edges &= !asked;
+            if style.is_some_and(|s| !borders.iter().any(|&b| s.written(b))) {
+                edges &= !edge;
+            }
+        }
+    }
+    edges
 }

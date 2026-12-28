@@ -70,12 +70,26 @@ fn an_active_scale_is_the_pressed_scale_over_the_nodes_own() {
         } else {
             1.0
         };
-        assert_eq!(s.scale, base, "{id}: the node's own scale");
-        assert_eq!(s.scale * s.press_scale, 0.5, "{id}: held");
-        assert_eq!(s.scale * 1.0, base, "{id}: released, a factor of 1");
+        let own = s.scale.x;
+        assert_eq!((own, s.scale.y), (base, base), "{id}: the node's own scale");
+        assert_eq!(own * s.press_scale, 0.5, "{id}: held");
+        assert_eq!(own * 1.0, base, "{id}: released, a factor of 1");
+    }
+    // Two pairs in the same proportion have one quotient.
+    let r = boot("component App\n  view\n    button testId=\"pair\" scale=\"2 1\"\n      :active\n        scale=\"1 0.5\"\n      text \"pair\"\n");
+    let s = style(&r, "pair");
+    assert_eq!((s.scale.x, s.scale.y, s.press_scale), (2.0, 1.0, 0.5));
+    for base in ["", " scale=1"] {
+        let src = format!("component App\n  view\n    button{base}\n      :active\n        scale=\"1 0.5\"\n      text \"b\"\n");
+        let e = contract::compile(&src).unwrap_err();
+        assert!(
+            e.message.contains("one factor for both axes"),
+            "{base}: {e}"
+        );
     }
     // A base the quotient cannot be computed from names the fix.
     for view in [
+        "button scale=\"2 1\"\n      :active\n        scale=0.5\n      text \"b\"",
         "button scale=0\n      :active\n        scale=0.5\n      text \"b\"",
         "button scale=(on ? 2 : 1)\n      :active\n        scale=0.5\n      text \"b\"",
         "button scale=2\n      :active\n        scale=(on ? 0.5 : 1)\n      text \"b\"",
@@ -303,8 +317,8 @@ fn migrate_keeps_the_scale_a_retired_press_factor_held() {
         assert!(!after.contains("-exact-press-"), "{after}");
         let r = boot(&after);
         let s = style(&r, "b");
-        assert_eq!(s.scale, rest as f32, "{rows}: the node's own scale");
-        let held = s.scale * s.press_scale;
+        assert_eq!(s.scale.x, rest as f32, "{rows}: the node's own scale");
+        let held = s.scale.x * s.press_scale;
         assert!(
             (held / (rest * factor) as f32 - 1.0).abs() < 1e-5,
             "{rows}: held {held}"
@@ -330,7 +344,11 @@ fn migrate_keeps_the_scale_a_retired_press_factor_held() {
         assert!(out.status.success(), "{rows}: {out:?}");
         let r = boot(&after);
         let s = style(&r, "b");
-        assert_eq!((s.scale, s.press_scale), (rest, factor), "{rows}: {after}");
+        assert_eq!(
+            (s.scale.x, s.press_scale),
+            (rest, factor),
+            "{rows}: {after}"
+        );
     }
     for (rows, why) in [
         (
@@ -382,7 +400,8 @@ fn migrate_keeps_the_scale_a_retired_press_factor_held() {
 #[test]
 fn host_enum_accepts_every_possible_answer() {
     let bake = |source: &str, field: &str, ty: &str| {
-        let src = format!("type Media = {{\n  {field}: {ty},\n}}\ncomponent Panel:\n  resource media = {source}() as shape Media\n  view:\n    text media.{field}\n");
+        let shown = if ty.ends_with("[]") { ".length" } else { "" };
+        let src = format!("type Media = {{\n  {field}: {ty},\n}}\ncomponent Panel:\n  resource media = {source}() as shape Media\n  view:\n    text media.{field}{shown}\n");
         contract::bake(contract::compile(&src).unwrap(), NoData)
     };
     for (source, field, narrow, missing) in [
@@ -406,5 +425,21 @@ fn host_enum_accepts_every_possible_answer() {
         r#"enum<"coarse","none","fine","other">"#,
     ] {
         assert!(bake("exactViewport", "pointer", ty).is_ok());
+    }
+    let refusal = |field: &str, ty: &str| {
+        let result = bake("exactViewport", field, ty);
+        format!("{:?}", result.err().expect("incomplete host enum"))
+    };
+    assert!(refusal("anyHover", r#"enum<"hover">"#).contains("none"));
+    let half = r#"enum<"portrait-primary", "landscape-primary">"#;
+    assert!(refusal("orientationType", half).contains("portrait-secondary"));
+    // The remedy keeps the list.
+    let list = refusal("anyPointer", r#"enum<"coarse">[]"#);
+    assert!(
+        list.contains("fine") && list.contains("`string[]`"),
+        "{list}"
+    );
+    for ty in ["string[]", r#"enum<"coarse","fine">[]"#] {
+        assert!(bake("exactViewport", "anyPointer", ty).is_ok());
     }
 }

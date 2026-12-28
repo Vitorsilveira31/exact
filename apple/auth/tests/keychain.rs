@@ -727,11 +727,8 @@ fn the_lease_asks_to_be_readable_before_first_unlock() {
     }
 }
 
-/// When data protection still refuses the lease (its directory taken by a stricter class), the
-/// store's own mark, a record that exists once a lease was held, says whether the device is
-/// before first unlock: then the refusal is `UnavailableBeforeFirstUnlock`; with no mark, or once
-/// unlocked, it is an ordinary failure. A directory the process may not enter stands in for the
-/// device.
+/// A directory without permissions stands in for data protection. A locked Keychain
+/// identifies the cause even on the first launch, before the lease has a mark.
 #[cfg(unix)]
 #[test]
 fn a_lease_refused_before_first_unlock_is_locked() {
@@ -757,7 +754,7 @@ fn a_lease_refused_before_first_unlock_is_locked() {
     }
     ops.locked.store(true, Ordering::SeqCst);
     let locked = keychain.try_lease().err();
-    let guessed = unmarked.try_lease().err();
+    let first = unmarked.try_lease().err();
     ops.locked.store(false, Ordering::SeqCst);
     let refused = keychain.lease().err();
     std::fs::set_permissions(&refusing, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -765,7 +762,10 @@ fn a_lease_refused_before_first_unlock_is_locked() {
         matches!(locked, Some(SecretError::UnavailableBeforeFirstUnlock(_))),
         "{locked:?}"
     );
-    assert!(matches!(guessed, Some(SecretError::Io(_))), "{guessed:?}");
+    assert!(
+        matches!(first, Some(SecretError::UnavailableBeforeFirstUnlock(_))),
+        "{first:?}"
+    );
     assert!(matches!(refused, Some(SecretError::Io(_))), "{refused:?}");
 }
 
@@ -910,4 +910,58 @@ fn the_real_keychain_takes_the_queries_and_refuses_without_asking() {
         keychain.read_typed("auth.probe"),
         Err(SecretError::Unavailable(_)) | Ok(None)
     ));
+}
+
+#[test]
+fn an_empty_keychain_reports_absence_only_after_unlock() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let keychain = store(&ops, dir.path());
+    let read = || keychain.try_lease()?.read_credential("auth.session");
+    ops.locked.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        read(),
+        Err(SecretError::UnavailableBeforeFirstUnlock(_))
+    ));
+    assert!(ops.items.lock().unwrap().is_empty());
+    assert!(!ops.calls.lock().unwrap().contains(&"delete"));
+    ops.locked.store(false, Ordering::SeqCst);
+    assert_eq!(read().unwrap(), None);
+}
+
+#[test]
+fn an_app_keeps_its_own_value_while_sign_in_renews() {
+    let (ops, dir) = (Double::default(), tempfile::tempdir().unwrap());
+    let credentials = store(&ops, dir.path());
+    let open = || {
+        exact_apple_keychain::KeptStore::in_directory(ops.clone(), "com.exact.notebook", dir.path())
+            .unwrap()
+    };
+    let lease = credentials.try_lease().unwrap();
+    lease.write_credential("auth.slot.1", Some(TOKEN)).unwrap();
+    open().write("totp.entries", None, Some("kept")).unwrap();
+    assert!(credentials.lease_path().is_dir());
+    assert!(dir
+        .path()
+        .join(".com.exact.notebook.exact.secrets.kept.lease")
+        .is_dir());
+    lease
+        .write_credential("auth.slot.1", Some("renewed"))
+        .unwrap();
+    let reopened = open();
+    assert_eq!(
+        reopened.read("totp.entries").unwrap().as_deref(),
+        Some("kept")
+    );
+    reopened.write("totp.entries", None, None).unwrap();
+    assert_eq!(reopened.read("totp.entries").unwrap(), None);
+    drop(lease);
+    assert_eq!(
+        credentials
+            .try_lease()
+            .unwrap()
+            .read_credential("auth.slot.1")
+            .unwrap()
+            .as_deref(),
+        Some("renewed")
+    );
 }

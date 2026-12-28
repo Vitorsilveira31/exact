@@ -13,7 +13,7 @@ fn video_view_object_fit_none_and_scale_down_use_presentation_size_and_clean_obs
     // 1. Structural contract: sublayer clipped to bounds, KVO observers cleaned up,
     //    `layoutSubviews` and `videoLayerLayout` handle fit 4 (`none`) and 5 (`scale-down`).
     for required in [
-        "private let playerLayer = AVPlayerLayer()",
+        "let playerLayer = AVPlayerLayer()",
         "layer.addSublayer(playerLayer)",
         "clipsToBounds = true",
         "override func layoutSubviews()",
@@ -49,7 +49,7 @@ fn video_view_object_fit_none_and_scale_down_use_presentation_size_and_clean_obs
         let helper = video
             .split("  static func videoLayerLayout(")
             .nth(1)
-            .and_then(|rest| rest.split("\n  private func updateVideoLayout()").next())
+            .and_then(|rest| rest.split("\n  func updateVideoLayout()").next())
             .expect(
                 "VideoView.swift must define static func videoLayerLayout before updateVideoLayout",
             );

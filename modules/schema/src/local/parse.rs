@@ -38,7 +38,12 @@ fn ty(expr: &TypeExpr) -> Result<TypeRef, String> {
             item: Box::new(ty(t)?),
             max_len: Some(n.get()),
         },
-        _ => return Err("expected a scalar, named record, list or option".into()),
+        TypeExpr::Enum(..) => {
+            return Err(
+                r#"name the choices above `module:`, as in `enum Mode = "read" | "write"`, and use the name here"#.into(),
+            )
+        }
+        _ => return Err("expected a scalar, named record or enum, list or option".into()),
     })
 }
 
@@ -120,6 +125,34 @@ fn stream_mode(s: &str) -> Result<StreamContract, String> {
     }
 }
 
+/// The declared enums, whose members are the wire strings.
+fn enums(header: &contract_syntax::File) -> Result<Vec<EnumDecl>, String> {
+    if let Some(e) = header.enums.first() {
+        return Err(format!(
+            r#"line {}: write the choices of `enum {1}` as strings, as in `enum {1} = "read" | "write"`"#,
+            e.span.line, e.name
+        ));
+    }
+    let vocabs = header.names.vnext().map(|v| &v.enum_vocabs);
+    vocabs
+        .into_iter()
+        .flatten()
+        .map(|(name, vocab)| {
+            if let Some(default) = &vocab.default {
+                return Err(format!(
+                    "line {}: remove `*` before {default:?}: a module's enum has no default",
+                    vocab.span.line
+                ));
+            }
+            Ok(EnumDecl {
+                name: name.clone(),
+                members: vocab.values.clone(),
+                doc: String::new(),
+            })
+        })
+        .collect()
+}
+
 fn view_member(
     view: &mut ViewDecl,
     text: &str,
@@ -133,7 +166,7 @@ fn view_member(
             let (field, default) = raw
                 .split_once('=')
                 .map_or((raw, None), |(l, r)| (l, Some(r.trim())));
-            let mut prop = single(field.trim())?;
+            let prop = single(field.trim())?;
             if let Some(literal) = default {
                 let v: Value = serde_json::from_str(literal)
                     .map_err(|err| format!("invalid default: {err}"))?;
@@ -143,13 +176,14 @@ fn view_member(
                     TypeRef::Float { .. } => v.is_number(),
                     TypeRef::Bool => v.is_boolean(),
                     TypeRef::Option { .. } => v.is_null(),
+                    // `named_defaults` checks the choice once the imported types are known.
+                    TypeRef::Named { .. } => v.is_string(),
                     _ => false,
                 };
                 if !valid {
                     return Err(format!("default has wrong type for {}", prop.name));
                 }
                 defaults.insert(prop.name.clone(), v);
-                prop.optional = true;
             }
             let n = prop.name.clone();
             view.props.push(prop);
@@ -169,6 +203,20 @@ fn view_member(
         }
         "command" => {
             let (name, args, end) = signature(raw)?;
+            let (result, end) = match end.strip_prefix("->") {
+                None => (TypeRef::Unit, end),
+                Some(answer) => match answer.trim().rsplit_once(char::is_whitespace) {
+                    Some((ty, "once")) if ty.trim() != "unit" => (result(ty.trim())?, "once"),
+                    Some((ty, _)) if ty.trim() == "unit" => {
+                        return Err(format!("omit `-> unit`: command {name}(…) once"));
+                    }
+                    _ => {
+                        return Err(format!(
+                            "a command that answers runs once. Write `command {name}(…) -> Type once`"
+                        ));
+                    }
+                },
+            };
             let replay = match end {
                 "once" => ViewReplayPolicy::Once,
                 "replay-safe" => ViewReplayPolicy::ReplaySafe,
@@ -178,6 +226,7 @@ fn view_member(
             view.commands.push(ViewCommandDecl {
                 name: name.into(),
                 args,
+                result,
                 replay,
                 doc: String::new(),
             });
@@ -185,6 +234,27 @@ fn view_member(
         }
         _ => return Err(format!("unknown view member {kind}")),
     })
+}
+
+/// Checks each default of a named type, which only an enum can have.
+pub(super) fn named_defaults(unit: &Interface) -> Result<(), String> {
+    for view in &unit.schema.views {
+        for prop in &view.props {
+            let (TypeRef::Named { name }, Some(default)) =
+                (&prop.ty, unit.defaults[&view.name].get(&prop.name))
+            else {
+                continue;
+            };
+            let declared = unit.schema.enums.iter().find(|e| e.name == *name);
+            if !declared.is_some_and(|e| e.members.iter().any(|m| default == m.as_str())) {
+                return Err(format!(
+                    "default has wrong type for {} of {}: {default} is not a choice of {name}",
+                    prop.name, view.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, String> {
@@ -268,10 +338,12 @@ fn member(schema: &mut ModuleSchema, line: &str) -> Result<Option<String>, Strin
             tag
         }
         "requires" => {
-            if text == apple::PUSH {
+            if text == calls::PUSH && schema.package_id != calls::PACKAGE_ID {
                 return Err(apple::NO_PUSH.into());
             }
-            if text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)) {
+            if install::group_id(text).is_none()
+                && (text.is_empty() || !text.split('.').all(|s| is_slug(s) || is_ident(s)))
+            {
                 return Err("expected a capability name".into());
             }
             schema.slices[0]
@@ -299,22 +371,28 @@ pub(super) fn read(
         if !(line.is_empty()
             || line.starts_with([' ', '}'])
             || line.starts_with("type ")
+            || line.starts_with("enum ")
             || line.starts_with("use ")
             || line.starts_with("//"))
         {
             return Err(format!(
-                "line {}: expected a type or use declaration",
+                "line {}: expected a type, enum or use declaration",
                 i + 1
             ));
         }
     }
-    let header = parse(&prefix).map_err(|e| format!("line {}: {}", e.span.line, e.message))?;
+    // A field keeps the name of its enum here. `parse` would write the members in its place.
+    let header = contract_syntax::parse_source_partial_raw(&prefix, 0).map_err(|mut refused| {
+        let e = refused.errors.swap_remove(0);
+        format!("line {}: {}", e.span.line, e.message)
+    })?;
     let mut schema: ModuleSchema = serde_json::from_value(json!({
         "package_id":id,"kind":"app-local","version":"1",
         "slices":[{"name":"core","link_unit":format!("local_{}",id[6..].replace('-',"_"))}],
         "providers":[{"name":"default","targets":[]}]
     }))
     .map_err(|e| e.to_string())?;
+    schema.enums = enums(&header)?;
     for s in header.shapes {
         schema.shapes.push(ShapeDecl {
             name: s.name,
@@ -342,6 +420,12 @@ pub(super) fn read(
         }
         let error = |e: String| format!("line {}: {e}", i + 1);
         let indent = line.len() - line.trim_start().len();
+        let words: Vec<_> = line.split_whitespace().take(2).collect();
+        if let [kind @ ("type" | "enum" | "use"), name] = words[..] {
+            return Err(error(format!(
+                "write `{kind} {name}` above `module:`, at the start of its line"
+            )));
+        }
         if indent == 4 && in_view {
             let v = schema.views.last_mut().unwrap();
             let map = defaults.entry(v.name.clone()).or_default();

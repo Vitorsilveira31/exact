@@ -46,7 +46,8 @@ pub struct Ios {
     kept_publications: Vec<KeptPublication>,
     restored_capabilities: BTreeMap<Ticket, (CapabilityInfo, CapabilityInfo)>,
     compiler_inputs: edit::CompilerInputs,
-    source: Option<String>,
+    /// The text of each captured Contract file that an edit changed.
+    sources: edit::Texts,
     design: Option<String>,
     pid: i32,
     stream: Option<BufReader<UnixStream>>,
@@ -280,7 +281,7 @@ impl Ios {
             kept_publications: vec![],
             restored_capabilities: BTreeMap::new(),
             compiler_inputs,
-            source: None,
+            sources: vec![],
             design: None,
             pid: 0,
             stream: None,

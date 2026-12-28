@@ -1,17 +1,18 @@
 //! Admission and compilation share their loaded sources and import scopes.
 
+use super::platform::Entry;
 use super::{File, Loader, Origin, Refused, Sources};
 use crate::preflight::{
-    check_packages, source_diagnostic, Issues, PackageUse, PreflightDiagnostic,
+    check_packages, source_diagnostic, unused_packages, Issues, PackageUse, PreflightDiagnostic,
 };
 use crate::{CompileError, Manifest, MODULE_TARGETS};
-use contract_syntax::{BinOp, Expr, Node, Span, TemplatePart};
+use contract_syntax::{BinOp, Expr, ModuleKind, Node, Span, TemplatePart};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::{read_entry_source, uses::ImportScopes, EntrySource};
+use super::{platform::EntryCalls, read_entry_source, uses::ImportScopes, EntrySource};
 use std::path::{Path, PathBuf};
 
-type Calls = BTreeMap<String, Span>;
+pub(super) type Calls = BTreeMap<String, Span>;
 
 pub(crate) type Loaded = Result<(File, Sources), Vec<CompileError>>;
 
@@ -67,7 +68,7 @@ fn has_manifest_refusal(diagnostics: &[PreflightDiagnostic]) -> bool {
     diagnostics.iter().any(|issue| {
         !issue.pointer.is_empty()
             || issue.code.starts_with("manifest-")
-            || issue.source_span().is_some()
+            || issue.call_span().is_some()
     })
 }
 
@@ -147,185 +148,19 @@ pub(crate) fn load_snapshot_entry(
     load_snapshot_entries(app, Some(kind), target, None)
 }
 
-pub(crate) fn load_snapshot_entries(
-    app: &Path,
-    kind: Option<&str>,
-    target: Option<&str>,
-    manifest: Option<&Manifest>,
-) -> Result<(Manifest, Loaded), Vec<PreflightDiagnostic>> {
-    with_admitted_entry(app, target, Some((kind, manifest)), |loader| {
-        let path = loader.root_given.clone();
-        let manifest = loader
-            .sources
-            .manifest
-            .as_ref()
-            .expect("admission holds the manifest")
-            .clone();
-        let mut refused = Refused::default();
-        let loaded = finish_admission(loader, &path, &mut refused);
-        (manifest, refused.join(loaded))
-    })
-}
+include!("preflight_snapshot.rs");
 
-fn with_admitted_entry<T>(
-    app: &Path,
-    target: Option<&str>,
-    snapshot: Option<(Option<&str>, Option<&Manifest>)>,
-    accepted: impl FnOnce(Loader<'_, '_>) -> T,
-) -> Result<T, Vec<PreflightDiagnostic>> {
-    let root = app.canonicalize().map_err(|error| {
-        vec![source_diagnostic(
-            super::name_error(
-                "contract-use-unreadable",
-                format!("{}: {error}", app.display()),
-                Default::default(),
-            ),
-            app,
-        )]
-    })?;
-    let (kind, supplied_manifest) = snapshot.unwrap_or_default();
-    let document = supplied_manifest.map_or_else(
-        || Manifest::inspect(&root),
-        |manifest| {
-            (
-                manifest.clone(),
-                root.join("app.json"),
-                Vec::new(),
-                Vec::new(),
-            )
-        },
+fn needs_standalone(issues: &mut Issues<'_>, call: &str, package: &str, host: &str, feature: &str) {
+    issues.named(
+        "contract-module-target-unsupported",
+        "/packages",
+        package,
+        format!("Use {call} from {package} on {host} in a standalone app without {feature}."),
     );
-    let manifest = &document.0;
-    let watch = watch_source(manifest);
-    let selected = match kind {
-        Some(crate::manifest::WATCH_KIND) => watch.as_deref().unwrap_or("app.contract"),
-        _ => "app.contract",
-    };
-    let entry = app.join(selected);
-    let mut cx = crate::cx::CompileCx::empty();
-    let (source, read_error) = match read_entry_source(&mut cx, &root, &entry) {
-        Ok(source) => (source, None),
-        Err(error) => (
-            EntrySource {
-                key: root.join(selected),
-                text: String::new(),
-            },
-            Some(error),
-        ),
-    };
-    let EntrySource { key, text } = source;
-    let mut loader = Loader::new(&mut cx, &root, &entry, entry.clone(), &text, &key);
-    let src = read_error.is_none().then_some(text.as_str());
-    loader.edge_errors.extend(read_error);
-    let diagnostics = loader.admit_document(
-        &root,
-        &key,
-        src,
-        Some(&root.join("app.ts")),
-        target,
-        document,
-        &[],
-        snapshot.is_some() && kind != Some(crate::manifest::WATCH_KIND),
-        true,
-    );
-    if diagnostics.is_empty() || (snapshot.is_some() && !has_manifest_refusal(&diagnostics)) {
-        Ok(accepted(loader))
-    } else {
-        Err(diagnostics)
-    }
-}
-
-fn watch_source(manifest: &Manifest) -> Option<String> {
-    manifest.watch().ok().flatten().map(|watch| watch.source)
-}
-
-// Follow possible source values only. A path in a condition need not be an image.
-fn check_android_image(src: &Expr, errors: &mut Vec<CompileError>) {
-    match src {
-        Expr::Str(path, span)
-            if path.trim_start_matches("./").starts_with("assets/")
-                && Path::new(path)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) =>
-        {
-            errors.push(super::name_error(
-                "android-svg-image",
-                format!(
-                    "Android cannot load `{path}` as an image. Use an inline `svg` or a PNG asset."
-                ),
-                *span,
-            ));
-        }
-        Expr::Ternary(_, yes, no, _)
-        | Expr::Match {
-            some: yes,
-            none: no,
-            ..
-        } => {
-            check_android_image(yes, errors);
-            check_android_image(no, errors);
-        }
-        Expr::Let { body, .. } => check_android_image(body, errors),
-        _ => {}
-    }
-}
-
-// Only the header needs to be known. The payload may depend on the current row.
-fn refused_data_header(prefix: &str) -> bool {
-    use contract_types::url::{admit_url_scheme, UrlRefusal, UrlSink};
-    prefix.find(',').is_some_and(|end| {
-        admit_url_scheme(&prefix[..=end], UrlSink::ImageSrc, &[])
-            == Err(UrlRefusal::DisallowedDataUrl)
-    })
-}
-
-// Follow possible prefixes of the result, skipping conditions and payloads.
-// Preflight runs before type checking, so a cycle of calls must terminate.
-fn refused_image_data_url<'a>(
-    unit: usize,
-    src: &'a Expr,
-    imports: Option<&ImportScopes>,
-    body: impl Fn(&str) -> Option<(usize, &'a Expr)>,
-) -> bool {
-    let mut pending = vec![(unit, src)];
-    let mut called = BTreeSet::new();
-    while let Some((unit, expr)) = pending.pop() {
-        match expr {
-            Expr::Str(text, _) if refused_data_header(text) => return true,
-            Expr::Template(parts, _) => match parts.first() {
-                Some(TemplatePart::Text(text)) if refused_data_header(text) => return true,
-                Some(TemplatePart::Expr(first)) => pending.push((unit, first)),
-                _ => {}
-            },
-            Expr::Binary(BinOp::Add, first, _, _) | Expr::Let { body: first, .. } => {
-                pending.push((unit, first));
-            }
-            Expr::Ternary(_, yes, no, _)
-            | Expr::Match {
-                some: yes,
-                none: no,
-                ..
-            } => {
-                pending.push((unit, yes));
-                pending.push((unit, no));
-            }
-            Expr::EnumMatch { arms, .. } => {
-                pending.extend(arms.iter().map(|arm| (unit, &arm.body)));
-            }
-            Expr::Call(name, _, _) => {
-                let key = scoped(imports, unit, super::Kind::Call, name);
-                if called.insert(key) {
-                    pending.extend(body(key));
-                }
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 impl Loader<'_, '_> {
-    fn admit_document(
+    pub(super) fn admit_document(
         &mut self,
         app_root: &Path,
         key: &Path,
@@ -337,8 +172,8 @@ impl Loader<'_, '_> {
         capture_watch: bool,
         check_watch: bool,
     ) -> Vec<PreflightDiagnostic> {
-        self.cx.page_target = target.map(str::to_owned);
         let (manifest, path, mut diagnostics, bytes) = document;
+        let inspected = diagnostics.len();
         let mut issues = Issues::new(&path, &mut diagnostics);
         if let Some(target) = target.filter(|target| !MODULE_TARGETS.contains(target)) {
             issues.named(
@@ -365,7 +200,7 @@ impl Loader<'_, '_> {
                 format!("Remove controls for {host}. Recording controls require a standalone iOS development build."),
             );
         }
-        if let Some(host) = target.filter(|host| *host != "ios") {
+        if let Some(host) = target.filter(|host| !matches!(*host, "ios" | "android")) {
             if manifest.json["alternate_icons"]
                 .as_array()
                 .is_some_and(|sets| !sets.is_empty())
@@ -373,7 +208,7 @@ impl Loader<'_, '_> {
                 issues.add(
                     "contract-module-target-unsupported",
                     "/alternate_icons",
-                    format!("Remove alternate_icons for {host} or build for iOS."),
+                    format!("Remove alternate_icons for {host} or build for iOS or Android."),
                 );
             }
         }
@@ -398,7 +233,7 @@ impl Loader<'_, '_> {
                     name,
                     format!(
                         "iOS cannot run the `{name}` launch module or read `moduleConfig.{name}`. \
-                         Remove `{name}` from `launch` in app.json for iOS."
+                         Move `{name}` from `launch` to `host.macos.launch` in app.json, which iOS does not read."
                     ),
                 );
             }
@@ -439,12 +274,32 @@ impl Loader<'_, '_> {
             names.extend(wrist.map(|watch| watch.component.clone()));
             (primary || wrist.is_none(), names)
         };
-        let calls = src.map_or_else(Calls::new, |src| {
-            self.load_for_admission(key, src, roots(key), data_module, &manifest, target)
+        let entry_target = |path: &Path| {
+            if watch_key.as_deref() == Some(path) {
+                Some("watchos")
+            } else {
+                target
+            }
+        };
+        self.cx.page_target = entry_target(key).map(str::to_owned);
+        let calls = src.map_or_else(EntryCalls::default, |src| {
+            self.load_for_admission(
+                key,
+                src,
+                roots(key),
+                data_module,
+                &manifest,
+                entry_target(key),
+            )
         });
         let mut other_results = Vec::new();
         let mut provider_lookups = self.cx.observed_paths.as_ref().map(|_| Vec::new());
         let mut roster_complete = self.complete();
+        let mut by_platform = self.chooses_by_platform();
+        self.sources.platform = entry_target(key).filter(|_| by_platform).map(str::to_owned);
+        let mut used_elsewhere = self.packages_elsewhere(&calls);
+        let mut leaves_out_calls = calls.leaves_out();
+        let mut other_entries = Vec::new();
         let mut entry_paths = BTreeSet::new();
         if src.is_some() && watch_key.as_deref() == Some(key) {
             entry_paths.insert(app.clone());
@@ -461,6 +316,10 @@ impl Loader<'_, '_> {
                     key: other_key,
                     text: src,
                 }) => {
+                    let previous = std::mem::replace(
+                        &mut self.cx.page_target,
+                        entry_target(&other_key).map(str::to_owned),
+                    );
                     let mut decl_files = std::mem::take(&mut self.declaration_files);
                     let (
                         pkgs,
@@ -470,7 +329,10 @@ impl Loader<'_, '_> {
                         refused_errors,
                         decl_diags,
                         complete,
+                        platform_files,
+                        elsewhere,
                     ) = {
+                        let preview = self.cx.preview.take();
                         let mut loader =
                             Loader::new(self.cx, app_root, &entry, entry.clone(), &src, &other_key);
                         std::mem::swap(&mut loader.declaration_files, &mut decl_files);
@@ -484,9 +346,12 @@ impl Loader<'_, '_> {
                             roots(&other_key),
                             Some(&app_root.join("app.ts")),
                             &manifest,
-                            target,
+                            entry_target(&other_key),
                         );
                         let complete = loader.complete();
+                        let platform_files = loader.chooses_by_platform();
+                        let elsewhere = loader.packages_elsewhere(&calls);
+                        leaves_out_calls |= calls.leaves_out();
                         let borrowed_pkgs = loader.packages(&calls);
                         let providers = crate::module_targets::source_web_providers(
                             app_root,
@@ -545,6 +410,7 @@ impl Loader<'_, '_> {
                         } else {
                             None
                         };
+                        loader.cx.preview = preview;
                         loader.declaration_files.boundary = boundary;
                         std::mem::swap(&mut loader.declaration_files, &mut decl_files);
                         (
@@ -555,10 +421,15 @@ impl Loader<'_, '_> {
                             loader.refused.errors,
                             loader.declaration_diagnostics,
                             complete,
+                            platform_files,
+                            elsewhere,
                         )
                     };
+                    self.cx.page_target = previous;
                     self.declaration_files = decl_files;
                     roster_complete &= complete;
+                    by_platform |= platform_files;
+                    used_elsewhere.extend(elsewhere);
                     if let Some(watch_loaded) = admitted_watch {
                         self.sources.admitted_watch = Some(watch_loaded);
                     }
@@ -566,6 +437,7 @@ impl Loader<'_, '_> {
                     self.edge_errors.extend(refused_errors);
                     self.declaration_diagnostics.extend(decl_diags);
                     other_results.push((pkgs, providers));
+                    other_entries.push((entry, other_key, src));
                 }
                 Err(mut error) => {
                     roster_complete = false;
@@ -575,23 +447,49 @@ impl Loader<'_, '_> {
             }
         }
         self.check_local_tags(&manifest);
+        let mut unused = BTreeSet::new();
+        if roster_complete {
+            let own = self.packages(&calls);
+            let own = own.iter().map(|(_, package)| package.name);
+            let others = other_results.iter().flat_map(|(packages, _)| packages);
+            let used = own
+                .chain(others.map(|(_, name, ..)| name.as_str()))
+                .chain(used_elsewhere.iter().map(String::as_str))
+                .chain(saved.iter().map(|package| package.name))
+                .collect();
+            unused = unused_packages(&manifest, &used);
+        }
+        if by_platform && !unused.is_empty() {
+            let listed = unused.clone();
+            let (root, path) = (self.app_root, self.root_given.clone());
+            let own = src.map(|src| Entry {
+                root,
+                path: &path,
+                key,
+                src,
+                roots: roots(key),
+                data_module,
+            });
+            let module = app_root.join("app.ts");
+            let others = other_entries.iter().map(|(path, key, src)| Entry {
+                root: app_root,
+                path,
+                key,
+                src,
+                roots: roots(key),
+                data_module: Some(&module),
+            });
+            for entry in own.into_iter().chain(others) {
+                self.keep_unused_everywhere(&entry, &manifest, &mut unused);
+            }
+            used_elsewhere.extend(&listed - &unused);
+        }
+        self.sources.used_elsewhere = used_elsewhere;
+        self.leaves_out_calls = by_platform || leaves_out_calls;
         let own = self.packages(&calls);
-        // A collection selects its own engine before the native call providers bind.
-        use exact_module_schema::local::browser;
-        if let Some(host @ ("ios" | "macos" | "android")) = target {
-            if let Some((_, reader)) = own.iter().find(|(_, p)| p.name == browser::PACKAGE_ID) {
-                let world = host != "android"
-                    && manifest.json["worlds"]
-                        .as_object()
-                        .is_some_and(|w| !w.is_empty());
-                let collection = self.units.iter().any(|u| !u.file.collections().is_empty());
-                if (world || collection) && reader.operations.contains_key(browser::OPEN) {
-                    let feature = if collection { "collections" } else { "worlds" };
-                    issues.named(
-                        "contract-module-target-unsupported", "/packages", reader.name,
-                        format!("Use openBrowser from {} on {host} in a standalone app without {feature}.", reader.name),
-                    );
-                }
+        if let Some(host) = target.filter(|host| *host != "web") {
+            if self.units.iter().any(|u| !u.file.collections().is_empty()) {
+                self.refuse_calls_beside_collection(&own, host, &mut issues);
             }
         }
         // Each loaded interface's web provider is selected once: admission
@@ -604,6 +502,8 @@ impl Loader<'_, '_> {
             provider_lookups.as_mut(),
         );
         let admission = self.package_records(&own, &own_providers);
+        // The sources of another entry come after those of this one.
+        let after = self.units.len() as u32;
         let others: Vec<Vec<(usize, PackageUse<'_>)>> = other_results
             .iter()
             .map(|(pkgs, _)| {
@@ -619,7 +519,11 @@ impl Loader<'_, '_> {
                                     .map(|(name, site)| {
                                         (
                                             name.as_str(),
-                                            site.as_ref().map(|(file, at)| (file.as_path(), *at)),
+                                            site.as_ref().map(|(file, at)| {
+                                                let mut at = *at;
+                                                at.source_id += after;
+                                                (file.as_path(), at)
+                                            }),
                                         )
                                     })
                                     .collect(),
@@ -673,6 +577,13 @@ impl Loader<'_, '_> {
                 }
             }
         }
+        // app.json lists a package for every host.
+        let elsewhere = self.sources.used_elsewhere.iter();
+        selected.extend(elsewhere.map(|name| PackageUse {
+            name,
+            metadata: None,
+            operations: BTreeMap::new(),
+        }));
         check_packages(
             app_root,
             &mut issues,
@@ -680,7 +591,7 @@ impl Loader<'_, '_> {
             target,
             &selected,
             saved,
-            roster_complete,
+            &unused,
         );
         issues.diagnostics.append(&mut self.declaration_diagnostics);
         issues.diagnostics.extend(
@@ -691,6 +602,20 @@ impl Loader<'_, '_> {
                 .cloned()
                 .map(|error| source_diagnostic(error, &self.root_given)),
         );
+        let mut judged = diagnostics.split_off(inspected);
+        if let (None, Some(src)) = (target, src) {
+            let entry = Entry {
+                root: self.app_root,
+                path: &self.root_given.clone(),
+                key,
+                src,
+                roots: roots(key),
+                data_module,
+            };
+            let document = (&manifest, path.as_path(), bytes.as_slice());
+            self.keep_refusals_of_hosts(&entry, app_root, document, check_watch, &mut judged);
+        }
+        diagnostics.append(&mut judged);
         diagnostics.sort_unstable();
         diagnostics.dedup();
         if let (Some(paths), Some(lookups)) = (&mut self.cx.observed_paths, provider_lookups) {
@@ -702,18 +627,22 @@ impl Loader<'_, '_> {
             .and_then(|dir| dir.strip_prefix(self.app_root).ok())
             .unwrap_or_else(|| Path::new(""))
             .to_path_buf();
+        let mut manifest = manifest;
+        if self.cx.preview.is_some() {
+            crate::previews::isolate(&mut manifest);
+        }
         self.sources.manifest = Some(manifest);
         self.sources.manifest_bytes = bytes;
         diagnostics
     }
 
-    fn complete(&self) -> bool {
+    pub(super) fn complete(&self) -> bool {
         self.edge_errors.is_empty()
             && self.refused.errors.is_empty()
             && self.declaration_diagnostics.is_empty()
     }
 
-    fn load_for_admission(
+    pub(super) fn load_for_admission(
         &mut self,
         key: &Path,
         src: &str,
@@ -721,7 +650,7 @@ impl Loader<'_, '_> {
         data_module: Option<&Path>,
         manifest: &Manifest,
         target: Option<&str>,
-    ) -> Calls {
+    ) -> EntryCalls {
         let clipboard = crate::preflight::lists_package(manifest, "@exact/clipboard");
         self.keep_going = true;
         if let Err(errors) = self.load_source(key, src, 0) {
@@ -729,7 +658,7 @@ impl Loader<'_, '_> {
         }
         if self.units.is_empty() {
             self.keep_going = false;
-            return Calls::new();
+            return EntryCalls::default();
         }
         if let Err(errors) = self.prepare_members() {
             self.edge_errors.extend(errors);
@@ -745,8 +674,47 @@ impl Loader<'_, '_> {
             }
         }
         let mut imports = self.admission_scopes();
-        let (roots, reached) = self.reached(imports.as_ref(), primary, &names);
-        let mut tags = BTreeSet::new();
+        let selected = target.and_then(|target| {
+            // Widgets and live activities keep both arms. The watch has its own target.
+            let whole = if target == "watchos" {
+                BTreeSet::new()
+            } else {
+                self.reached(imports.as_ref(), false, &names).1
+            };
+            self.selected_components(target, &whole, &manifest.started_actions())
+        });
+        // The whole program needs the declarations of every arm.
+        let judged = target.filter(|_| selected.is_none());
+        let written = self.calls(&mut imports, primary, &names, clipboard, judged);
+        let run = selected.map(|mut selected| {
+            self.exchange(&mut selected);
+            let run = self.calls(&mut imports, primary, &names, clipboard, target);
+            self.exchange(&mut selected);
+            run
+        });
+        self.imports = imports;
+        self.keep_going = false;
+        let sources = &self.sources;
+        for error in &mut self.edge_errors {
+            if error.file.is_none() {
+                *error = sources.resolve(error.clone());
+            }
+        }
+        EntryCalls { written, run }
+    }
+
+    /// The package calls that the entry's components reach, with the declarations of the views and
+    /// of the clipboard writer that they use loaded. A `target` judges the images too.
+    fn calls(
+        &mut self,
+        imports: &mut Option<ImportScopes>,
+        primary: bool,
+        names: &[String],
+        clipboard: bool,
+        target: Option<&str>,
+    ) -> Calls {
+        let (roots, reached) = self.reached(imports.as_ref(), primary, names);
+        let mut tags = Calls::new();
         let functions = std::cell::LazyCell::new(|| {
             let mut bodies = HashMap::new();
             for (unit, source) in self.units.iter().enumerate() {
@@ -760,15 +728,18 @@ impl Loader<'_, '_> {
         for &(unit, index) in &reached {
             for node in Node::walk(&self.units[unit].file.components[index].view) {
                 let Node::Element {
-                    tag, positional, ..
+                    tag,
+                    positional,
+                    span,
+                    ..
                 } = node
                 else {
                     continue;
                 };
-                if contract_lower::is_module_tag(tag) {
-                    tags.insert(
-                        scoped(imports.as_ref(), unit, super::Kind::Component, tag).to_owned(),
-                    );
+                let view = scoped(imports.as_ref(), unit, super::Kind::Component, tag);
+                // `map` has no hyphen, and is the package's view only with its `use`.
+                if contract_lower::is_module_tag(tag) || self.sources.views.contains_key(view) {
+                    tags.entry(view.to_owned()).or_insert(*span);
                 }
                 if !primary || tag != "image" {
                     continue;
@@ -794,11 +765,11 @@ impl Loader<'_, '_> {
             }
         }
         let before = self.units.len();
-        if let Err(errors) = self.load_view_packages(&tags) {
+        if let Err(errors) = self.load_view_packages(&tags.keys().cloned().collect()) {
             self.edge_errors.extend(errors);
         }
         if self.units.len() != before {
-            imports = self.admission_scopes();
+            *imports = self.admission_scopes();
         }
         let (mut calls, writes_clipboard) =
             self.operations(imports.as_ref(), &roots, &reached, clipboard);
@@ -807,10 +778,10 @@ impl Loader<'_, '_> {
             match self.load_clipboard_writer() {
                 Ok(unit) => {
                     if self.units.len() != before {
-                        imports = self.admission_scopes();
+                        *imports = self.admission_scopes();
                         calls = self.operations(imports.as_ref(), &roots, &reached, false).0;
                     }
-                    if let Some((unique, _)) = &imports {
+                    if let Some((unique, _)) = imports {
                         match unique[unit].get(&(super::Kind::Call, "writeText".into())) {
                             Some(name) => { calls.entry(name.clone()).or_default(); }
                             None => self.edge_errors.push(super::name_error("contract-use-declaration",
@@ -826,22 +797,14 @@ impl Loader<'_, '_> {
             .views
             .values()
             .filter(|view| self.sources.linked_locals.contains(&view.package))
-            .map(|view| view.tag.clone());
-        for tag in tags.into_iter().chain(linked) {
-            calls.entry(tag).or_default();
-        }
-        self.imports = imports;
-        self.keep_going = false;
-        let sources = &self.sources;
-        for error in &mut self.edge_errors {
-            if error.file.is_none() {
-                *error = sources.resolve(error.clone());
-            }
+            .map(|view| (view.tag.clone(), Span::default()));
+        for (tag, span) in tags.into_iter().chain(linked) {
+            calls.entry(tag).or_insert(span);
         }
         calls
     }
 
-    // Match admission's reachable, unshadowed copyText calls before allocating plan names.
+    // Match admission's reachable, unshadowed copyText and copyImage calls before allocating plan names.
     pub(super) fn load_implicit_clipboard(&mut self) -> Result<(), Vec<CompileError>> {
         let imports = (self.units.len() > 1)
             .then(|| self.import_scopes())
@@ -870,12 +833,12 @@ impl Loader<'_, '_> {
         .map_err(|(id, message)| vec![super::name_error(id, message, span)])?;
         if !matches!(resolved.origin, Origin::Pinned(_)) {
             return Err(vec![super::name_error("contract-use-declaration",
-                "`copyText` requires the SDK clipboard writer. Import the installed package's write operation to use it.".into(), span)]);
+                "`copyText` and `copyImage` require the SDK clipboard writer. Import the installed package's write operation to use it.".into(), span)]);
         }
         self.load_resolved(
             resolved,
             crate::module_targets::PackageStep::data(name, String::new()),
-            "the clipboard writer used by `copyText`",
+            "the clipboard writer used by `copyText` and `copyImage`",
             span,
         )
     }
@@ -978,7 +941,8 @@ impl Loader<'_, '_> {
             let key = scoped(imports, unit, super::Kind::Call, &name);
             (key.to_owned(), span)
         };
-        calls.extend(
+        first(
+            &mut calls,
             contract_syntax::scope::source_sites(&mut routing)
                 .into_iter()
                 .map(|site| source(0, site)),
@@ -997,24 +961,48 @@ impl Loader<'_, '_> {
                     .map(move |m| scoped(imports, unit, super::Kind::Call, &m.name).to_owned())
             })
             .collect();
+        let writers = ["copyText", exact_core_plan::COPY_IMAGE];
         let clipboard_aliases: BTreeSet<_> = (0..self.units.len())
-            .filter(|&unit| clipboard && self.names_module(unit, "copyText"))
+            .filter(|_| clipboard)
+            .flat_map(|unit| writers.map(|name| (unit, name)))
+            .filter(|&(unit, name)| self.names_module(unit, name))
             .collect();
         for &(unit, index) in reached {
             let loaded = &mut self.units[unit];
             let component = &mut loaded.file.components[index];
             let mut names = |unit: usize, component: &mut contract_syntax::Component| {
-                let shadowed = clipboard_aliases.contains(&unit)
-                    || component.actions.iter().any(|a| a.name == "copyText");
+                let shadowed = writers.map(|writer| {
+                    clipboard_aliases.contains(&(unit, writer))
+                        || component.actions.iter().any(|a| a.name == writer)
+                });
                 contract_syntax::scope::component_source_sites(component, |name| {
-                    writes_clipboard |= clipboard && name == "copyText" && !shadowed;
+                    let writer = writers.iter().position(|&writer| writer == name);
+                    writes_clipboard |= clipboard && writer.is_some_and(|i| !shadowed[i]);
                 })
                 .into_iter()
                 .map(move |site| source(unit, site))
             };
-            calls.extend(names(unit, component));
+            first(&mut calls, names(unit, component));
+            // A canvas draws with a package's surface.
+            for node in Node::walk(&component.view) {
+                let Node::Element { tag, attrs, .. } = node else {
+                    continue;
+                };
+                for attr in attrs
+                    .iter()
+                    .filter(|a| tag == "canvas" && a.name == "surface")
+                {
+                    if let Expr::Call(name, _, span) = &attr.value {
+                        let name = scoped(imports, unit, super::Kind::Call, name);
+                        if name == exact_plan_analysis::surface_record::SHADER {
+                            calls.entry(name.to_owned()).or_insert(*span);
+                        }
+                    }
+                }
+            }
             if roots.contains(&(unit, index)) && !events.is_empty() {
-                calls.extend(
+                first(
+                    &mut calls,
                     crate::module_events::outer_event_names(component)
                         .map(|attr| scoped(imports, unit, super::Kind::Call, attr))
                         .filter(|name| events.contains(*name))
@@ -1029,7 +1017,7 @@ impl Loader<'_, '_> {
                 .collect();
             for member in members {
                 if let Some(component) = &mut self.units[member].file.members {
-                    calls.extend(names(member, component));
+                    first(&mut calls, names(member, component));
                 }
             }
         }
@@ -1134,13 +1122,61 @@ impl Loader<'_, '_> {
         }
     }
 
-    fn packages<'a>(&'a self, calls: &Calls) -> Vec<(usize, PackageUse<'a>)> {
+    /// A collection selects its own engine before the native call providers bind, so only Linux
+    /// answers the calls that it links.
+    fn refuse_calls_beside_collection(
+        &self,
+        own: &[(usize, PackageUse<'_>)],
+        host: &str,
+        issues: &mut Issues<'_>,
+    ) {
+        use exact_module_schema::local;
+        for (index, reader) in own {
+            for m in &self.units[*index].file.modules {
+                let name = m.declared.as_str();
+                let Some(slice) = local::request_slice(&m.request) else {
+                    continue;
+                };
+                let linked = local::links_call(reader.name, slice, name, host);
+                let refused = reader.metadata.is_some_and(|m| m.refuses(slice, host));
+                if m.kind == ModuleKind::Surface
+                    || !crate::answers_in_tests(reader.name, name, &m.request)
+                    || !reader.operations.contains_key(name)
+                    || refused
+                    || linked && host == "linux"
+                    || crate::module_targets::call_refusal(reader.name, name, host).is_some()
+                {
+                    continue;
+                }
+                if linked {
+                    needs_standalone(issues, name, reader.name, host, "collections");
+                    continue;
+                }
+                issues.named(
+                    "contract-module-target-unsupported",
+                    "/packages",
+                    reader.name,
+                    format!("Remove {name} from {} for `{host}` or choose a supported target. Contract cannot call it on {host}.", reader.name),
+                );
+            }
+        }
+    }
+
+    pub(super) fn called_packages<'a>(&'a self, calls: &Calls) -> Vec<(usize, PackageUse<'a>)> {
         self.package_metadata
             .iter()
             .filter_map(|(&index, metadata)| {
                 let name = match &self.sources.origins[index] {
                     Origin::Pinned(name) | Origin::Package { name, .. } => name,
                     _ => return None,
+                };
+                let place = |at: &Span| {
+                    let unit = self
+                        .units
+                        .get(at.source_id as usize)
+                        .filter(|_| at.line != 0)?;
+                    let written = unit.file.names.sources.get(at).unwrap_or(at);
+                    Some((self.sources.path(*at), *written))
                 };
                 let mut operations: BTreeMap<_, _> = self.units[index]
                     .file
@@ -1154,20 +1190,17 @@ impl Loader<'_, '_> {
                         if !m.imported && site.is_none() {
                             return None;
                         }
-                        let call = site.filter(|at| at.line != 0).map(|at| {
-                            let names = &self.units[at.source_id as usize].file.names;
-                            (self.sources.path(*at), *names.sources.get(at).unwrap_or(at))
-                        });
-                        Some((m.declared.as_str(), call))
+                        Some((m.declared.as_str(), site.and_then(place)))
                     })
                     .collect();
                 if let Some((unique, _)) = &self.imports {
                     operations.extend(unique[index].iter().filter_map(
                         |((kind, declared), tag)| {
-                            (*kind == super::Kind::Component
-                                && crate::preflight::admits_source(name, "views", declared)
-                                && calls.contains_key(tag))
-                            .then_some((declared.as_str(), None))
+                            let site = calls.get(tag).filter(|_| {
+                                *kind == super::Kind::Component
+                                    && crate::preflight::admits_source(name, "views", declared)
+                            })?;
+                            Some((declared.as_str(), place(site)))
                         },
                     ));
                 }
@@ -1181,6 +1214,13 @@ impl Loader<'_, '_> {
                 ))
             })
             .collect()
+    }
+}
+
+/// Keep the first place of each call.
+fn first(calls: &mut Calls, sites: impl IntoIterator<Item = (String, Span)>) {
+    for (name, span) in sites {
+        calls.entry(name).or_insert(span);
     }
 }
 

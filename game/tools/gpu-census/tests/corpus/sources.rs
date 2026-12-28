@@ -24,6 +24,8 @@ fn model_texel( | 3d/src/model_sampling.wgsl
 let mip_s = | 3d/src/models.rs
 fn animated_deform( | 3d/src/animate.wgsl 3d/src/animate_draw.rs
 fn socket_row( | 3d/src/sockets.wgsl 3d/src/socket_draw.rs
+let detail = surface(surface_input | 3d/src/surface.wgsl 3d/src/surface.rs
+struct SurfaceInput { | 3d/src/surface_types.wgsl
 fn lit_glow( | 3d/src/glow.rs core/src/sampling.rs
 fn lit_ibl_decode( | 3d/src/ibl.wgsl 3d/src/ibl.rs
 fn lit_bounce( | 3d/src/bounce.wgsl 3d/src/bounce.rs

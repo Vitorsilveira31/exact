@@ -20,10 +20,12 @@ pub(super) fn deferred_fields(source: &str) {
         home,
         &format!("{shared}\n{home}"),
     );
+    // Arm on navigation. Typing alone would leave the same deadline in place
+    // and the clock would never see the refusal installed before the click.
     let timed = replace_fixture(
         &source,
         "  action toggleFaq:",
-        r#"  task later when vipEmail != "":
+        r#"  task later when vipEmail != "" && current.name == "order":
     after(300, toggleFaq)
   action toggleFaq:"#,
     );

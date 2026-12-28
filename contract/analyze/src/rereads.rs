@@ -10,6 +10,7 @@ use contract_syntax::inline::{
     calls::{field_choice, self_update, shown},
     Expanded,
 };
+use contract_syntax::scope::{dial_read, DIAL_SLOT};
 use contract_syntax::{
     BinOp, Component, Expr, File, Span, Stmt, BOUND_DIALOG_CLOSE, BOUND_DIALOG_SET,
 };
@@ -379,6 +380,34 @@ impl<'a> Walk<'a> {
         let calls = w.calls.iter().chain(&self.calls).map(|c| c.1).collect();
         let paths = self.paths.entry((at, w.span)).or_default();
         if !paths.insert(calls) || paths.len() > 1 {
+            return;
+        }
+        if let Some(name) = slot.strip_prefix(DIAL_SLOT) {
+            let read = dial_read(name);
+            let set = w.calls.last().map_or(w.span, |c| c.1);
+            let holder = shown(self.action);
+            self.out.push(AnalyzeError {
+                id: "analyze-read-after-assign",
+                span: at,
+                // The action that stores the value has the span of the dial's line.
+                related: vec![
+                    Related {
+                        span: w.span,
+                        note: format!("`{name}` is declared here"),
+                    },
+                    Related {
+                        span: set,
+                        note: format!("`{name}` is set here"),
+                    },
+                ],
+                message: format!(
+                    "`{read}` is read here after `setDial` sets it at line {}. Every read sees \
+                     the value from before the action. For the new value, read what you gave \
+                     `setDial`. For the old value, write `let was = {read}` at the start of \
+                     `{holder}` and read `was` here.",
+                    set.line,
+                ),
+            });
             return;
         }
         let combining = self.updating == Some(slot);

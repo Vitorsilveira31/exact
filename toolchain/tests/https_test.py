@@ -310,6 +310,7 @@ class HttpsOrigin(unittest.TestCase):
                 refused(s.update("--check"), "toolchain.origin-invalid")
                 s.env["EXACT_TOOLCHAIN_ORIGIN"] = ""
                 refused(s.update("--check"), "toolchain.offline")
+                refused(s.update("--check", json=False), "toolchain.offline")
 
     def ca_bundle_refusals(self, s, root, env):
         """Each bundle refusal names the object and the bundle; a FIFO never outlives the deadline."""

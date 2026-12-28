@@ -21,12 +21,38 @@ func drainClipboardWrites(_ view: SessionView) {
     guard argument("--host-socket") == nil else { return }
   #endif
   guard let session = view.session, let header = view.snapshot?.header else { return }
-  var writes: [String] = []
+  #if canImport(UIKit)
+    // A picture needs the views of the revision that copied it. The take after the pending
+    // acknowledgement drains the whole batch, so text keeps its place among the pictures.
+    if clipboardPicturesLinked(),
+      view.publication.unapplied || view.applyingRevision || view.acknowledgement != nil
+    {
+      return
+    }
+    #if NAVIGATION
+      // A fullscreen presentation can attach the new page after its revision is acknowledged.
+      if clipboardPicturesLinked(),
+        let page = view.modals.navigation.values.first(where: { $0.isBeingPresented }),
+        let change = page.transitionCoordinator,
+        change.animate(
+          alongsideTransition: nil,
+          completion: { [weak view] _ in
+            DispatchQueue.main.async { if let view { drainClipboardWrites(view) } }
+          })
+      {
+        return
+      }
+    #endif
+  #endif
+  typealias Writes = [(String?, UInt32, UInt32)]
+  var writes: Writes = []
   withUnsafeMutablePointer(to: &writes) { pointer in
-    takeClipboardWrites(session, pointer) { context, bytes, count in
+    takeClipboardWrites(session, pointer) { context, bytes, count, node, generation in
       guard count <= ExactClipboardSession.maxClipboardBytes else { return }
-      let text = String(decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
-      context?.assumingMemoryBound(to: [String].self).pointee.append(text)
+      let text = bytes.map {
+        String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self)
+      }
+      context?.assumingMemoryBound(to: Writes.self).pointee.append((text, node, generation))
     }
   }
   guard !writes.isEmpty else { return }
@@ -44,11 +70,7 @@ func drainClipboardWrites(_ view: SessionView) {
         UInt64(header.session) == sessionId, UInt64(header.generation) == generation
       else { return false }
       #if canImport(UIKit)
-        var window = view.window
-        #if NAVIGATION
-          window = window ?? view.modals.presentedWindow
-        #endif
-        return window?.windowScene?.activationState == .foregroundActive
+        return view.clipboardWindow?.windowScene?.activationState == .foregroundActive
       #else
         guard !view.retired, let window = macInputWindow(view) else { return false }
         return NSApp.isActive && window.isVisible && !window.isMiniaturized
@@ -56,7 +78,45 @@ func drainClipboardWrites(_ view: SessionView) {
     }
     objc_setAssociatedObject(view, writerKey, writer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
-  for text in writes { writer.input.yield(.write(text)) }
+  for (text, node, generation) in writes {
+    if let text {
+      writer.input.yield(.write(text))
+    } else if clipboardPicturesLinked() {
+      let mounted: @MainActor @Sendable () -> Bool = { [weak view] in
+        guard let view, view.snapshot?.node(node)?.generation == generation else { return false }
+        #if canImport(UIKit)
+          guard let window = view.clipboardWindow else { return false }
+          return view.mountedPictureView(node, in: window) != nil
+        #else
+          return view.clipboardPictureView(node) != nil
+        #endif
+      }
+      writer.input.yield(
+        .image(
+          { [weak view] in
+            guard mounted() else { return nil }
+            return view?.clipboardPNG(node)
+          }, mounted))
+    }
+  }
+}
+
+extension SessionView {
+  #if canImport(UIKit)
+    fileprivate var clipboardWindow: UIWindow? {
+      #if NAVIGATION
+        window ?? modals.presentedWindow
+      #else
+        window
+      #endif
+    }
+    @inline(__always) fileprivate func mountedPictureView<T>(_: T, in _: UIWindow) -> UIView? {
+      nil
+    }
+  #else
+    @inline(__always) fileprivate func clipboardPictureView<T>(_: T) -> NSView? { nil }
+  #endif
+  @inline(__always) fileprivate func clipboardPNG<T>(_: T) -> Data? { nil }
 }
 
 #if !canImport(UIKit)
@@ -94,6 +154,7 @@ private final class ClipboardWriter {
   let generation: UInt64
   enum Input: Sendable {
     case write(String)
+    case image(@MainActor @Sendable () -> Data?, @MainActor @Sendable () -> Bool)
     #if !canImport(UIKit)
       case close(@MainActor @Sendable () -> Void)
     #endif
@@ -112,9 +173,34 @@ private final class ClipboardWriter {
       let adapter = ExactClipboardSession(sessionId: session, canWriteText: isCurrent)
       for await operation in stream {
         guard !Task.isCancelled else { break }
-        var text: String
+        let perform: () async throws -> Void
+        var request: UInt64 = 0
+        func context() -> CallContext {
+          CallContext(
+            sessionId: session, generation: generation, owner: session,
+            requestId: request, origin: .app, userActivation: false, foreground: true)
+        }
         switch operation {
-        case .write(let value): text = value
+        case .write(var text):
+          guard let door, await isCurrent() else { continue }
+          let admitted = text.withUTF8 { bytes in
+            exact_clipboard_writer_begin(door, bytes.baseAddress, bytes.count, true, &request)
+          }
+          guard admitted else { continue }
+          perform = { try await adapter.writeText(context: context(), args: .init(text: text)) }
+        case .image(let capture, let mounted):
+          guard clipboardPicturesLinked(), let door, await isCurrent(), let png = await capture(),
+            png.count <= ExactClipboardSession.maxClipboardBytes
+          else { continue }
+          let admitted = png.withUnsafeBytes { bytes in
+            exact_clipboard_writer_begin_png(
+              door, bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, true, &request)
+          }
+          guard admitted else { continue }
+          perform = {
+            try await adapter.writePng(
+              context: context(), args: .init(png: Array(png)), whileMounted: mounted)
+          }
         #if !canImport(UIKit)
           case .close(let close):
             await close()
@@ -122,17 +208,8 @@ private final class ClipboardWriter {
         #endif
         }
         guard let door else { continue }
-        let foreground = await isCurrent()
-        var request: UInt64 = 0
-        let admitted = text.withUTF8 { bytes in
-          exact_clipboard_writer_begin(door, bytes.baseAddress, bytes.count, foreground, &request)
-        }
-        guard admitted else { continue }
-        let context = CallContext(
-          sessionId: session, generation: generation, owner: session,
-          requestId: request, origin: .app, userActivation: false, foreground: foreground)
         do {
-          try await adapter.writeText(context: context, args: .init(text: text))
+          try await perform()
           _ = exact_clipboard_writer_finish(door, request, true)
         } catch {
           _ = exact_clipboard_writer_finish(door, request, false)

@@ -18,6 +18,7 @@ mod archive;
 mod compute;
 mod feedback;
 mod ffi;
+pub use ffi::{LayerMemory, raise_frame_thread};
 mod frame_executor;
 pub use frame_executor::{MetalFrameBinding, MetalFrameExecutor};
 mod host;
@@ -171,6 +172,8 @@ pub struct MetalDevice {
     no_depth: Obj<dyn MTLDepthStencilState>,
     table: ResourceTable,
     resources: Map,
+    /// Memory for textures that a frame is yet to create, by their handles.
+    layer_memory: BTreeMap<u32, LayerMemory>,
     shaders: Libraries,
     archive: Option<archive::Archive>,
     /// What converts a presented RGBA8 picture into a BGRA8 window layer, made
@@ -292,6 +295,7 @@ impl MetalDevice {
                 max_threads_per_threadgroup,
                 max_total_threads,
                 resources: Map::default(),
+                layer_memory: BTreeMap::new(),
                 shaders: Libraries::new(),
                 archive: None,
                 layers: BTreeMap::new(),
@@ -391,6 +395,11 @@ impl MetalDevice {
     /// Unanswered presentations displaced by the pending receipt limit.
     pub fn presentation_evictions(&self) -> u64 {
         self.feedback.evicted()
+    }
+    /// Gives `memory` to the texture that a later frame creates as `texture`, which has its size,
+    /// one level and one sample, and the format `Bgra8Unorm`.
+    pub fn draw_into(&mut self, texture: Handle<Texture>, memory: &LayerMemory) {
+        self.layer_memory.insert(texture.index, memory.clone());
     }
     pub fn attach_surface(&mut self, surface: SurfaceId) {
         self.table.attach(surface);

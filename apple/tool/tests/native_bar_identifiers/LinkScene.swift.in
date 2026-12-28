@@ -1,0 +1,205 @@
+import UIKit
+
+@MainActor
+func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDragPreviewParameters? {
+  guard scene.hasOffer && id == 8 else { return nil }
+  let parameters = UIDragPreviewParameters()
+  parameters.backgroundColor = .secondarySystemGroupedBackground
+  parameters.visiblePath = UIBezierPath(roundedRect: view.bounds.insetBy(dx: -4, dy: -4), cornerRadius: 16)
+  return parameters
+}
+
+enum SceneTable { case invocation, authored, dialogpart, contextmenu, label, href, site }
+enum SceneRole { case menu, separator, group, list, none }
+struct ExactSceneSite { var grouped_edges: UInt32 }
+final class SceneButton: UIButton {
+  weak var host: SessionView?
+  convenience init(_ host: SessionView) {
+    self.init()
+    self.host = host
+  }
+}
+enum SceneFlag { static let disabled: UInt32 = 1, authoredInert: UInt32 = 2, nativeContextMenu: UInt32 = 4 }
+enum SceneState { static let displayNone: UInt32 = 1, checked: UInt32 = 2 }
+enum Event { case activate, contextmenu }
+struct ExactSceneLabel {}
+struct ExactSceneHref {}
+let barMenuTap: UInt32 = 1 << 30
+struct ExactSceneImageStyle { var tint: UInt32 }
+struct ExactSceneAuthored { var state: UInt32 }
+struct ExactSceneInvocation {
+  let target: UInt32
+  var command: UInt32 = 6
+  var menu_order: UInt32 = 0
+}
+struct ExactSceneContextMenu { var target: UInt32, menu_order: UInt32 = 0 }
+struct ExactSceneDialogPart { var owner: UInt32, part: UInt32 = 4, style: UInt32 = 0, preferred: UInt32 = 0 }
+enum SceneKind: UInt32 { case button, text, image }
+struct ExactSceneNode {
+  var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0, kind: UInt32 = 0
+  var tier = 0, children_offset = 0, children_count = 0
+}
+struct ExactSceneEntry { var visit: UInt64 }
+
+final class Snapshot {
+  var header = (session: 1, generation: 1, revision: 1)
+  var hasOffer = false
+  var preview = false
+  var submenu: UInt32? = 4
+  var dialog: UInt32?
+  var dialogGeneration: UInt32 = 1
+  var binding: UInt32 = 2
+  var covered = false
+  var previewInert = false
+  var previewPart: UInt32 = 4
+  var menuInert = false
+  var generation: UInt32 = 1
+  var menuParent: Int64 = 1
+  var groupParent: Int64 = 2
+  var destination = "/lake"
+  var enabled = true
+  var checked = false
+  func hrefValue(_ id: UInt32) -> String { destination }
+  var label = "Lake"
+  var authored: String? = "Trip"
+  var hidden: Set<UInt32> = []
+  var tint: UInt32 = 0
+  var detail: String?
+  var symbol = "star"
+  /// The row that opens the submenu has a symbol and `detail` too.
+  var decorated = false
+  var title: String?
+  var order: UInt32 = 0
+  var grouped = false
+  var sectionInert = false
+  var heading: String?
+  var swipe: UInt32 = 0
+  var parents: [UInt32: Int64] = [:]
+  func role(_ id: UInt32) -> SceneRole {
+    if id == 14 { return .list }
+    if id == 11 { return .separator }
+    if id == 20 { return .group }
+    return id == 2 || id == 4 ? .menu : .none
+  }
+  func node(_ id: UInt32) -> ExactSceneNode? {
+    if id == 40 || id == 41 { return nil }
+    let inert = id == 9 && previewInert || id == 2 && menuInert || id == 20 && sectionInert
+    let flags: UInt32 = inert ? SceneFlag.authoredInert : 0
+    return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
+      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 && id != 16 ? 1 : 0)
+  }
+  func children(_ id: UInt32) -> [UInt32] {
+    if id == 2 { return preview ? [9, 3, 4] : [3, 4] }
+    if id == 9 { return [16] }
+    if id == 16 { return [12, 13] }
+    if id == 3 { return decorated ? [14, 12, 13] : [12] }
+    if grouped && id == 4 { return [6, 20, 6] }
+    if id == 20 { return heading == nil ? [5] : [15, 5] }
+    if id == 4 { return detail == nil ? [5] : [11, 5, 11, 11, 6, 11] }
+    return id == 5 && detail != nil ? [14, 12, 13] : []
+  }
+  func text(_ id: UInt32) -> String {
+    id == 12 ? label : id == 13 ? detail ?? "" : id == 15 ? heading ?? "" : ""
+  }
+  func parent(_ id: UInt32) -> Int64 {
+    if let parent = parents[id] { return parent }
+    if id == 2 { return menuParent }
+    if id == 4 { return groupParent }
+    return id == 5 ? (grouped ? 20 : 4) : id == 20 ? 4 : 2
+  }
+  func explicitLabel(_ id: UInt32) -> String? {
+    switch id {
+    case 2, 4: return title
+    case 3: return "Collections"
+    case 20: return "Library"
+    default: return authored
+    }
+  }
+  func name(_ id: UInt32) -> String {
+    explicitLabel(id) ?? children(id).map(text).filter { !$0.isEmpty }.joined(separator: " ")
+  }
+  func inert(_ id: UInt32) -> Bool { covered || grouped && id == 5 && sectionInert }
+  func acceptsTarget(_ id: UInt32, generation: UInt32) -> Bool {
+    !inert(id) && node(id)?.generation == generation
+  }
+  func nativeTarget(_ id: UInt32) -> UInt32? { id }
+  func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
+    switch table {
+    case .invocation:
+      if id == 7 || id == 10 { return ExactSceneInvocation(target: binding, menu_order: order) as? T }
+      if id == 3, let submenu { return ExactSceneInvocation(target: submenu) as? T }
+      if id == 5, let dialog { return ExactSceneInvocation(target: dialog, command: 1) as? T }
+      return nil
+    case .site:
+      if id == 15 { return ExactSceneSite(grouped_edges: (parents[id] == 12 ? 1 : 0) | swipe) as? T }
+      guard parents[id] == 12 else { return nil }
+      return ExactSceneSite(grouped_edges: 3) as? T
+    case .contextmenu: return ExactSceneContextMenu(target: 2, menu_order: order) as? T
+    // Each context menu here belongs to a link.
+    case .href: return ExactSceneHref() as? T
+    case .dialogpart:
+      return id == 4 ? nil : ExactSceneDialogPart(
+        owner: id == 3 || id == 9 ? 2 : 4, part: id == 9 ? previewPart : 4,
+        preferred: id == 9 && preview ? 1 : 0) as? T
+    case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
+    case .authored:
+      let state = hidden.contains(id) ? SceneState.displayNone : id == 5 && checked ? SceneState.checked : 0
+      return ExactSceneAuthored(state: state) as? T
+    }
+  }
+}
+@MainActor
+final class SessionView: UIView {
+  var snapshot: Snapshot?
+  var layers: [UInt32: CALayer] = [:]
+  var recyclePool: AnyObject?
+  var containerAccess = Set<ObjectIdentifier>()
+  var views: [UInt32: UIView] = [:]
+  var acknowledgement: Int?
+  var presses: [UInt32] = []
+  func nativeInput(_ id: UInt32, _ event: Event) { presses.append(id) }
+  final class Dialogues {
+    var asked: [[UInt32]] = []
+    func activate(_ id: UInt32, from opener: UInt32) -> Bool {
+      asked.append([id, opener])
+      return true
+    }
+  }
+  let dialogues = Dialogues()
+  var aims: [UInt32] = []
+  var glass: UIView?
+  func postNativeInput(_ id: UInt32, _ event: Event, value: String = "") -> Bool {
+    aims.append(id)
+    return true
+  }
+  var posted: [(Bool) -> Void] = []
+  var postedRuns = 1
+  func runPosted(shown: Bool, immediately: Bool = false, completion: @escaping (Bool) -> Void) {
+    if immediately { completion(true) } else { posted.append(completion) }
+  }
+  let item = UIBarButtonItem()
+  var projectedBarItems: [UInt32: UIBarButtonItem] { [7: item] }
+  let nav = UINavigationController()
+  let controllers: [UInt64: UIViewController] = [10: UIViewController(), 20: UIViewController()]
+  var entries: [ExactSceneEntry] = []
+  func popStack(_ nav: UINavigationController) -> (UInt32, [ExactSceneEntry])? {
+    nav === self.nav ? (1, entries) : nil
+  }
+  func sharingBarItem(_ id: UInt32, in window: UIWindow) -> (UIViewController, UIBarButtonItem)? {
+    guard let home = controllers[10], nav.topViewController === home else { return nil }
+    return (home, item)
+  }
+}
+
+@MainActor func materialMountTargetHook(_ host: SessionView, _ view: UIView) -> UIView { host.glass ?? view }
+@MainActor func boxEdgeContent(_ view: UIView) -> UIView { view.subviews.first { $0.tag == 77 } ?? view }
+
+extension SessionView {
+  func buttonSymbolEntry(_ scene: Snapshot, _ ids: inout [UInt32]) -> (UInt32, String, ExactSceneImageStyle?)? {
+    guard ids.contains(14) else { return nil }
+    return (14, scene.symbol, ExactSceneImageStyle(tint: scene.tint))
+  }
+  func styledButtonSymbol(_ source: String, _ style: ExactSceneImageStyle?) -> UIImage? {
+    UIImage(systemName: source)
+  }
+}

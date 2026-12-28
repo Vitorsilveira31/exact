@@ -1,0 +1,26 @@
+routes nav:
+  home "/" Home
+  settings "/settings" modal Settings
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="contain" width="100%" height="100%":
+      outlet
+component Home:
+  action openSettings:
+    nav = push(nav, "/settings")
+  view:
+    column position="absolute" inset=0 padding=120:
+      button "Open settings" press=openSettings
+component Settings:
+  state plain = false
+  action toggle:
+    plain = !plain
+  action close:
+    nav = back(nav)
+  view:
+    column position="absolute" inset=0 navigationBar=(plain ? "none" : "auto"):
+      header display="flex" padding="8px 16px":
+        h2 "Settings"
+        button press=close aria-label="Close":
+          image "symbol:close"
+      button "Toggle bar" press=toggle margin-top=120

@@ -6,16 +6,16 @@ use super::{
     call_void_method_a, clear_exception, create_jni, delete_global_ref, delete_local_ref, env_fn,
     get_method_id, get_object_class, new_global_ref, new_string_array, read_jstring, safe_area,
     try_read_jstring, JBoolean, JByteArray, JClass, JFloat, JInt, JLong, JMethodId, JNIEnv,
-    JObject, JObjectArray, JString, JWindowFont, JavaVM, ScopedEnv, WindowArgs, FN_GET_JAVA_VM,
-    JNI_OK,
+    JObject, JObjectArray, JString, JWindowFont, JWindowPreferences, JavaVM, ScopedEnv, WindowArgs,
+    FN_GET_JAVA_VM, JNI_OK,
 };
 use crate::Session;
 use std::ptr;
 
-struct JniCallback {
-    vm: JavaVM,
-    global_ref: JObject,
-    method: JMethodId,
+pub(super) struct JniCallback {
+    pub(super) vm: JavaVM,
+    pub(super) global_ref: JObject,
+    pub(super) method: JMethodId,
 }
 
 // A global reference keeps its class and method alive. Each call attaches its own thread.
@@ -23,7 +23,12 @@ unsafe impl Send for JniCallback {}
 unsafe impl Sync for JniCallback {}
 
 impl JniCallback {
-    unsafe fn new(env: JNIEnv, obj: JObject, name: &[u8], signature: &[u8]) -> Option<Self> {
+    pub(super) unsafe fn new(
+        env: JNIEnv,
+        obj: JObject,
+        name: &[u8],
+        signature: &[u8],
+    ) -> Option<Self> {
         let mut vm: JavaVM = ptr::null();
         let get_vm: extern "C" fn(JNIEnv, *mut JavaVM) -> JInt =
             std::mem::transmute(env_fn(env, FN_GET_JAVA_VM));
@@ -83,8 +88,11 @@ impl JniCallback {
     }
 }
 
-#[cfg(exact_rust_sources)]
-pub(super) unsafe fn owner_wake(env: JNIEnv, obj: JObject) -> Option<crate::SourceWake> {
+#[cfg(any(exact_rust_sources, exact_app_http))]
+pub(super) unsafe fn owner_wake(
+    env: JNIEnv,
+    obj: JObject,
+) -> Option<std::sync::Arc<dyn Fn() + Send + Sync>> {
     let Some(callback) = JniCallback::new(env, obj, b"onAuthFenceWake\0", b"()V\0") else {
         throw_refusal(env, "provide an Android owner with onAuthFenceWake()");
         return None;
@@ -129,6 +137,46 @@ unsafe fn create_app(
             0
         }
     }
+}
+
+/// Name the collection of a new app and the folder of its records.
+#[cfg(exact_collection)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_CollectionNative_bind(
+    env: JNIEnv,
+    _class: JClass,
+    app: JLong,
+    declaration: JByteArray,
+    files: JString,
+) {
+    if app == 0 {
+        throw_refusal(env, "A collection requires an Android app session");
+        return;
+    }
+    let app = &*(app as *const crate::window::AndroidApp);
+    let Some(declaration) = read_byte_array(env, declaration) else {
+        return;
+    };
+    let Some(files) = try_read_jstring(env, files) else {
+        return;
+    };
+    if let Err(refusal) = app.keep_collection(&declaration, files.as_ref()) {
+        throw_refusal(env, &refusal);
+    }
+}
+
+/// # Safety
+/// The delivery host must own the new app exclusively and bind it before opening any window.
+#[cfg(exact_android_delivery)]
+#[no_mangle]
+pub unsafe extern "C" fn Java_exact_android_ExactDelivery_bindRelease(
+    _env: JNIEnv,
+    _delivery: JObject,
+    app: JLong,
+    sequence: JLong,
+) {
+    let app = &mut *(app as *mut crate::window::AndroidApp);
+    app.release_sequence = sequence as u64;
 }
 
 #[cfg(exact_root_settings)]
@@ -333,6 +381,27 @@ pub(super) unsafe fn create_in_app_with_kept_and_ibc_inner(
     }
 }
 
+#[cfg(any(test, exact_quiet_push))]
+session_jni!(Java_exact_android_QuietPush_matches(
+    env, session: &Session,
+    revision: JLong,
+    root: JInt,
+    path: JString,
+) -> JBoolean, fallback(0) {
+    let snap = session.snapshot();
+    if snap.header.revision != revision as u64 || session.has_pending_revision() || !session.no_open_dialogs() {
+        return 0;
+    }
+    let Some(page) = crate::window::push_page(snap, session.engine.plan(), &read_jstring(env, path)) else {
+        return 0;
+    };
+    #[cfg(all(exact_native, exact_dialogs))]
+    let in_sheet = session.dialogs.in_route_sheet(page);
+    #[cfg(not(all(exact_native, exact_dialogs)))]
+    let in_sheet = false;
+    u8::from(root as u32 == if in_sheet { page } else { 0 })
+});
+
 session_jni!(Java_exact_android_Native_open(
     env, session: &mut Session,
     url: JString,
@@ -367,9 +436,9 @@ session_jni!(Java_exact_android_Native_restoreNav(
 });
 
 session_jni!(Java_exact_android_Native_syncAuthFence(
-    _env, session: &mut Session
+    _env, session: &mut Session, now_ms: JLong,
 ) -> JBoolean, fallback(0) {
-    u8::from(session.sync_auth_fence())
+    u8::from(session.wake_window(now_ms.max(0) as u64))
 });
 
 #[cfg(exact_rust_sources)]

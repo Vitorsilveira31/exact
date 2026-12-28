@@ -1,0 +1,25 @@
+component App:
+  state tint = "#8844cc"
+  action recolour:
+    tint = tint == "#8844cc" ? "light-dark(#117733, #55dd88)" : "auto"
+  view:
+    main width="100%" height="100%" box-sizing="border-box" padding=80 padding-left=16 padding-right=0 gap=24 background-color="light-dark(#ffffff, #000000)":
+      Paints(place="Outside")
+      column gap=24 accent-color=tint:
+        Paints(place="Outer")
+        column accent-color="#cc4411":
+          Paints(place="Nested")
+        button "Recolour" press=recolour
+
+component Paints(place: string):
+  view:
+    row gap=8 align-items="center":
+      text "MM" aria-label=`${place} text` font-size=30 font-weight=900 color="AccentColor"
+      text aria-label=`${place} run` font-size=30 font-weight=900 color="#808080":
+        text "M" color="AccentColor"
+        text "."
+      view role="img" aria-label=`${place} fill` width=32 height=32 background-color="AccentColor"
+      view role="img" aria-label=`${place} border` width=32 height=32 border-width=12 border-style="solid" border-color="AccentColor"
+      image "symbol:sf/square.fill" aria-label=`${place} symbol` width=32 height=32 color="AccentColor"
+      svg aria-label=`${place} drawing` width=32 height=32 viewBox="0 0 8 8":
+        rect x=0 y=0 width=8 height=8 fill="AccentColor"

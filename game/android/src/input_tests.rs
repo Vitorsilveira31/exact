@@ -80,7 +80,10 @@ fn law(n: usize, apply: impl Fn(&mut AndroidInputAdapter, ShellInput)) -> Result
 #[test]
 fn an_adapter_input_reads_a_bounded_record_count_at_sizes_eightfold_apart() {
     for n in [3, 24] {
-        law(n, AndroidInputAdapter::on_shell_input).unwrap();
+        law(n, |adapter, input| {
+            adapter.primary_input_with(input, replaced_moves, lookup_key)
+        })
+        .unwrap();
     }
 }
 
@@ -113,7 +116,7 @@ fn seeded_scanning_every_held_key_per_input_is_refused() {
         matched
     }
     let scanning = |adapter: &mut AndroidInputAdapter, input| {
-        adapter.on_shell_input_with(input, scan_pending_tail, scan_held_keys);
+        adapter.primary_input_with(input, scan_pending_tail, scan_held_keys);
     };
     assert_eq!(law(3, scanning), Err(vec![4, 6, 7, 6, 4, 0]));
     assert_eq!(law(24, scanning), Err(vec![25, 48, 49, 48, 46, 0]));
@@ -186,7 +189,7 @@ fn coalesced(inputs: impl IntoIterator<Item = ShellInput>, tail: TailMove) -> Ve
     adapter.set_resumed(true, HostTime(1), WallTime(1));
     adapter.set_window_focused(true, HostTime(2), WallTime(2));
     for input in inputs {
-        adapter.on_shell_input_with(input, tail, lookup_key);
+        adapter.primary_input_with(input, tail, lookup_key);
     }
     adapter.drain()
 }
@@ -296,10 +299,10 @@ fn full_return(tail: TailMove) -> Result<(), String> {
         .chain(presses)
         .chain([at(Phase::Move, 90, 120.0)]);
     for input in inputs {
-        adapter.on_shell_input_with(input, tail, lookup_key);
+        adapter.primary_input_with(input, tail, lookup_key);
     }
     assert_eq!(adapter.pending.len() + adapter.active_holds(), MAX_INPUTS);
-    adapter.on_shell_input_with(at(Phase::Move, 91, 105.0), tail, lookup_key);
+    adapter.primary_input_with(at(Phase::Move, 91, 105.0), tail, lookup_key);
     let drained = adapter.drain();
     match drained.last() {
         Some(last) if *last == moved(91, 105.0) && drained.len() == MAX_INPUTS - 1 => Ok(()),

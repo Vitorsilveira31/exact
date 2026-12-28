@@ -72,7 +72,7 @@ func configureTabAccessorySession(
   session.snapshot?.childMap[10] = [11, 12]
   session.snapshot?.tabBars[10] = ExactSceneTabBar(
     node: 10, outlet: 99, accessory: accId, hidden: 0, selected_index: 0, item_count: 2,
-    minimize: 0)
+    minimize: 0, adaptive: 0)
   session.snapshot?.tabBarItems[11] = ExactSceneTabBarItem(
     node: 11, bar: 10, ordinal: 0, flags: 1, spec_offset: 0, spec_count: 0)
   session.snapshot?.tabBarItems[12] = ExactSceneTabBarItem(

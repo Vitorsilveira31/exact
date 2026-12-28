@@ -107,9 +107,7 @@ fn check_presenter<const SELECT: u32, const CONTROLS_SELECT: u32>(
     let index = plan.strings.iter().position(|s| s == "none").unwrap();
     plan.strings.set(index, "text");
     let changed = Plan::decode(&plan.encode()).unwrap();
-    if AdmissionHost::CURRENT == AdmissionHost::AndroidCanvas
-        || group && AdmissionHost::CURRENT == AdmissionHost::AppKit
-    {
+    if group && AdmissionHost::CURRENT == AdmissionHost::AppKit {
         assert!(product(&changed, selectable).is_err());
         return;
     }

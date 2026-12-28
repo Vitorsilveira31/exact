@@ -63,8 +63,11 @@ pub(crate) fn emit_router_and_href_links(
   @inline(__always) var toolbar: AnyObject? { nil }
   @inline(__always) func prepare(_ groups: [[ExactSceneEntry]]) -> UInt32? { nil }
   @inline(__always) var transitioning: Bool { false }
+  @inline(__always) func hearsKeys(_ window: NSWindow) -> Bool { false }
   @inline(__always) var probePending: Bool { false }
   @inline(__always) func deferTake() -> Bool { false }
+  @inline(__always) func holdFocus(_ host: SessionView, _ id: UInt32, selectAll: Bool) -> Bool { false }
+  @inline(__always) func holdSelection(_ host: SessionView, _ id: UInt32, _ apply: @escaping (SessionView, Bool) -> Void) -> Bool { false }
   @discardableResult
   @MainActor @inline(__always) func settle(_ host: SessionView, beforeCommit: Bool = false) -> Bool {
     host.routeRoots.restoreFocus(host)
@@ -85,6 +88,7 @@ pub(crate) fn emit_router_and_href_links(
             r#"struct AppRouteOwners {
   @inline(__always) func fitChanged() {}
   @inline(__always) var hasMounts: Bool { false }
+  @inline(__always) var panes: [UInt32: NSView] { [:] }
   @inline(__always) func pane(_ id: UInt32, _ generation: UInt32) -> NSView? { nil }
   @inline(__always) func localOrigin(_ id: UInt32, _ generation: UInt32, _ origin: CGPoint) -> CGPoint { .zero }
   @inline(__always) func retainMounted(_ snapshot: Snapshot) {}
@@ -110,6 +114,11 @@ extension SessionView {
 "#]);
 
     let hrefs = selected.hrefs && selected.native_hints;
+    if selected.drag_links && hrefs {
+        exact_apple_tool::build::emit_drag_files(swift, selected.drag_files, true);
+        swift_sources!(swift; selected.drag_files => [include_str!("../swift/LinkFiles.swift")]
+            else "@MainActor func linkFileWriters(_ photos: [LinkPhoto]) -> [NSPasteboardWriting] { [] }\n");
+    }
     swift_sources!(swift; selected.drag_links && hrefs => [
         include_str!("../../../apple/swift/LinkOffer.swift"),
         include_str!("../swift/DragLinks.swift")
@@ -134,14 +143,28 @@ extension SessionView {
 "#.replace("$schemes", &crate::links::href_schemes())] else "struct AppExternalLinks {}\n");
     // Like a native button, a control takes the click that also activates its window. A box, a
     // scroll area or the space around a switch inside a control can take the hit and pass it on.
-    swift_sources!(swift; selected.first_click => [r#"@MainActor func macAcceptsFirstClick(_ hit: NSView) -> Bool {
+    swift_sources!(swift; selected.first_click => [
+        optional(selected.archive_plan.mac_first_click, r#"@MainActor func macDeclinesFirstClick(_ hit: NSView) -> Bool {
   for view in sequence(first: hit, next: \.superview) {
+    guard let box = view as? SceneBoxView, box.isPressable else { continue }
+    guard let hints: ExactSceneKeyboardHints = box.enclosingSessionView()?.snapshot?.row(box.nodeId, .keyboardhints)
+    else { return false }
+    return hints.flags & 16 != 0
+  }
+  return false
+}
+"#),
+        r#"@MainActor func macAcceptsFirstClick(_ hit: NSView) -> Bool {
+  if macMovesWindow(hit) == true { return true }
+"#,
+        optional(selected.archive_plan.mac_first_click, "  if macDeclinesFirstClick(hit) { return false }\n"),
+        r#"  for view in sequence(first: hit, next: \.superview) {
     guard let box = view as? SceneBoxView, box.isPressable else { continue }
     return !box.isDisabled && !box.pointerEventsNone
   }
   return false
 }
-extension SceneBoxView {
+extension SceneIdentifiedView {
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { macAcceptsFirstClick(self) }
 }
 "#,

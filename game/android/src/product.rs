@@ -130,20 +130,8 @@ fn run<L: Library>(boot: Boot, frame: &mut FrameHandle<NativeWindow>) -> Result<
     frame.register_wake(wake.clone());
     boot.posts.set_wake(wake.clone());
     let audio_wake = wake;
-    // Edges and inputs before the first window wait in the pump for the mount.
-    let (window, facts, at) = loop {
-        pump.clear_wake();
-        let mut batch = frame.drain();
-        let opening = pump.opening(&mut batch)?;
-        let pumped = pump.take(batch)?;
-        pumped.refuse_overflow()?;
-        if let Some(opening) = opening {
-            break opening;
-        }
-        if pumped.ended {
-            return Ok(());
-        }
-        pump.park();
+    let Some((window, facts, at)) = pump.await_window(frame)? else {
+        return Ok(());
     };
     let host = AndroidFrameHost::new(
         executor,

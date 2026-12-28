@@ -255,3 +255,52 @@ component App:
     }
     assert!(opened > 0);
 }
+
+#[cfg(exact_native)]
+#[test]
+fn a_native_link_runs_its_press_before_it_is_followed() {
+    let plan = contract::compile(
+        r#"routes nav:
+  home "/"
+  item "/item/:id"
+component App:
+  state pressed = 0
+  action count:
+    pressed = pressed + 1
+  action stay:
+    pressed = pressed + 1
+    preventDefault()
+  view:
+    column navigationKey=`${top(nav).id}`:
+      text `${pressed}` testId="pressed"
+      link "Go" href="/item/1" press=count testId="go"
+      link "Stay" href="/item/2" press=stay testId="stay"
+"#,
+    )
+    .unwrap();
+    for (id, value, url) in [("stay", "/item/2", "/"), ("go", "/item/1", "/item/1")] {
+        let (mut h, _) = host(&plan);
+        let node = h.node(id);
+        let target = exact_scene::Target::new(
+            h.scene.header.revision,
+            node,
+            h.scene.item(node).unwrap().node.generation,
+        );
+        let event = Event::Native {
+            target,
+            kind: exact_scene::NativeEvent::Navigate,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(h.engine.post(event), Verdict::Queued);
+        assert_eq!(h.engine.run(), Verdict::Accepted, "{id}");
+        assert_eq!(h.engine.url(), url, "{id}");
+        h.apply(&Op::Present);
+        let shown = h.node("pressed");
+        assert_eq!(
+            h.scene.row::<exact_scene::Text>(shown).unwrap().1,
+            "1",
+            "{id}"
+        );
+    }
+}

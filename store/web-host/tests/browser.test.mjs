@@ -18,7 +18,8 @@ const shipped = ['worker.mjs', 'session.mjs', 'file-layer.mjs'];
 const scripts = new Set(['/worker.mjs', '/session.mjs', '/file-layer.mjs', '/tests/seed-worker.mjs',
   '/tests/counting-worker.mjs', '/tests/name-counts.mjs', '/tests/browser-cases.mjs', '/tests/own-cases.mjs',
   '/tests/open-cases.mjs', '/tests/queue-cases.mjs', '/tests/pool-size.mjs', '/owner.mjs', '/tests/owner-page.mjs',
-  '/tests/owner-stub.mjs', '/tests/owner-eager.mjs', '/tests/memory-worker.mjs', '/tests/no-files.mjs', '/tests/flush-worker.mjs', '/tests/fresh-cases.mjs', '/tests/failing-worker.mjs']);
+  '/tests/owner-stub.mjs', '/tests/owner-eager.mjs', '/tests/memory-worker.mjs', '/tests/no-files.mjs', '/tests/flush-worker.mjs', '/tests/fresh-cases.mjs', '/tests/failing-worker.mjs',
+  '/tests/platform-readings.mjs']);
 
 // How often a module was asked of any server of this file.
 let fetches = 0;

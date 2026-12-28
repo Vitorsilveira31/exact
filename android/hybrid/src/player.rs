@@ -3,7 +3,7 @@
 use exact_scene::Snapshot;
 
 /// Set beside the `VideoMedia` flags while the app takes the time from this player.
-pub const PLAYER_TICKS: u32 = 1 << 8;
+pub const PLAYER_TICKS: u32 = 1 << 11;
 
 /// The bits to add to the flags of a player's row.
 pub(crate) fn flags(_engine: &crate::ActiveEngine, _snapshot: &Snapshot, _node: u32) -> u32 {

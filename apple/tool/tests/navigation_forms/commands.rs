@@ -144,7 +144,7 @@ pub(super) fn guard_only_sources() -> Result<(&'static str, String, String)> {
     let image = super::products::replace_once(
         source,
         "            text (allow ? \"Allowed\" : \"Held\")",
-        "            text (allow ? \"Allowed\" : \"Held\")\n            image \"symbol:sf/star.fill\" width=8 height=8",
+        "            text (allow ? \"Allowed\" : \"Held\")\n            image \"symbol:sf/star.fill\" alt=\"\" width=8 height=8",
     )?;
     let stock = super::products::replace_once(source, " navigationBack=\"back\"", "")?;
     Ok((source, image, stock))
@@ -428,7 +428,7 @@ pub(super) fn dialog_source(companion: bool, clock: bool, retained: usize) -> Re
         source = replace_once(
             &source,
             "      text `Quiet ${quiet}`",
-            "      image \"symbol:sf/star.fill\" width=8 height=8\n      text `Quiet ${quiet}`",
+            "      image \"symbol:sf/star.fill\" alt=\"\" width=8 height=8\n      text `Quiet ${quiet}`",
         )?;
     }
     if clock {

@@ -182,6 +182,7 @@ fn restating_and_scheduling_a_full_track_allocates_only_the_frame() {
                     easing: None,
                     values: vec![(Property::Opacity, Value::scalar(offset))],
                     dark: Vec::new(),
+                    transform: None,
                 }
             })
             .collect(),

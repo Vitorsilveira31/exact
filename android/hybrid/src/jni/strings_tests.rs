@@ -80,3 +80,133 @@ fn take_delta_rolls_back_flight_loan_when_new_byte_array_returns_null() {
     assert!(!second.is_null());
     assert!(session.flight_state().is_in_flight());
 }
+
+#[cfg(all(exact_native, exact_dialogs))]
+mod quiet_push {
+    use super::*;
+
+    fn matches(session: &Session, revision: u64, path: &str) -> bool {
+        on_canvas(session, revision, 0, path)
+    }
+
+    fn on_canvas(session: &Session, revision: u64, root: u32, path: &str) -> bool {
+        extern "C" fn length(_: JNIEnv, s: JString) -> JSize {
+            unsafe { (*s.cast::<Vec<u16>>()).len() as JSize }
+        }
+        extern "C" fn pending(_: JNIEnv) -> JBoolean {
+            0
+        }
+        extern "C" fn region(_: JNIEnv, s: JString, start: JSize, len: JSize, out: *mut u16) {
+            unsafe {
+                let units = &*s.cast::<Vec<u16>>();
+                ptr::copy_nonoverlapping(units.as_ptr().add(start as usize), out, len as usize);
+            }
+        }
+        let mut table = [ptr::null::<c_void>(); 229];
+        table[164] = length as *const c_void;
+        table[220] = region as *const c_void;
+        table[228] = pending as *const c_void;
+        let mut units: Vec<_> = path.encode_utf16().collect();
+        unsafe {
+            window::Java_exact_android_QuietPush_matches(
+                &table.as_ptr(),
+                ptr::null_mut(),
+                session as *const _ as JLong,
+                revision as JLong,
+                root as JInt,
+                ptr::addr_of_mut!(units).cast(),
+            ) != 0
+        }
+    }
+
+    fn app(command: &str, panel: &str) -> Session {
+        let source = format!(
+            r#"routes nav:
+  home "/" Home:
+    draft "/draft" modal Draft detents="medium"
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Draft:
+  view:
+    text "Draft"
+component Home:
+  view:
+    column:
+      button "Open" commandfor="panel" command="{command}"
+      {panel} id="panel" aria-label="Panel":
+        text "Question"
+        button "Close" commandfor="panel" command="close"
+"#
+        );
+        let plan = contract::compile(&source).unwrap().encode();
+        let mut session = Session::boot(
+            &plan,
+            1,
+            exact_engine_api::DEFAULT_VIEWPORT,
+            Default::default(),
+            crate::FixedMeasure,
+        )
+        .unwrap();
+        while session.take_and_acknowledge_delta().is_some() {}
+        session
+    }
+
+    fn covered(command: &str, panel: &str) {
+        let mut session = app(command, panel);
+        let snap = session.snapshot();
+        assert!(matches(&session, snap.header.revision, "/"));
+        let button = snap
+            .all_reading_order()
+            .into_iter()
+            .filter_map(|id| snap.item(id))
+            .find(|item| item.node.kind == exact_scene::Kind::Button as u32)
+            .unwrap()
+            .node;
+        assert!(session.press(snap.header.revision, button.node, button.generation, 1));
+        while session.take_and_acknowledge_delta().is_some() {}
+        assert!(!session.dialogs.open_ids().is_empty());
+        assert!(!matches(&session, session.snapshot().header.revision, "/"));
+    }
+
+    #[test]
+    fn dialog() {
+        covered("show-modal", r#"dialog role="alertdialog""#);
+    }
+    #[test]
+    fn popover() {
+        covered("show-popover", r#"dialog popover="manual""#);
+    }
+    #[test]
+    fn sheet() {
+        covered("show-modal", "dialog");
+    }
+
+    #[test]
+    fn routed_sheet_and_revision() {
+        let mut session = app("show-modal", "dialog");
+        let revision = session.snapshot().header.revision;
+        assert!(matches(&session, revision, "/"));
+        assert!(!matches(&session, revision + 1, "/"));
+        assert!(session.open_url("/draft"));
+        session.take_delta().unwrap();
+        assert!(session.has_pending_revision());
+        assert!(session.dialogs.has_route_sheets());
+        let current = session.snapshot().header.revision;
+        let page = session
+            .snapshot()
+            .entries()
+            .into_iter()
+            .find(|(_, url)| url == "/draft")
+            .unwrap()
+            .0
+            .node;
+        assert!(!on_canvas(&session, current, page, "/draft"));
+        assert!(session.acknowledge_in_flight());
+        assert!(on_canvas(&session, current, page, "/draft"));
+        assert!(!matches(&session, current, "/draft"));
+        assert!(!on_canvas(&session, current, page, "/"));
+        assert!(!matches(&session, current, "/"));
+    }
+}

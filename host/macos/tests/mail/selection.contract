@@ -45,7 +45,8 @@ component App:
   action leave:
     visits = visits + "B"
   action inspect:
-    visible = (rangeFrame("line", 1, 3).width > 0 ? "yes" : "no")
+    let r = rangeFrame("line", 1, 3)
+    visible = `${round(r.x)} ${round(r.y)} ${round(r.width)} ${round(r.height)}`
   action imageSelected(e: InputEvent):
     imageSelection = `${e.selectionStart}:${e.selectionEnd}:${e.value}`
   action imageEdited(value: string, e: InputEvent):

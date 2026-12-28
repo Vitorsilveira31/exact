@@ -30,6 +30,7 @@ ts-imports = [
     "dep:oxc_ast",
     "dep:oxc_ast_visit",
     "dep:oxc_parser",
+    "dep:oxc_semantic",
     "dep:oxc_span",
 ]
 
@@ -57,6 +58,7 @@ exact-data-seam = { path = "../../data/seam" }
 exact-grants = { path = "../../grants" }
 exact-js-admit = { path = "../../js/admit", optional = true }
 exact-js-api = { path = "../../js/api", optional = true }
+exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
 exact-plan = { path = "../../plan" }
 exact-plan-analysis = { path = "../../plan/analysis" }
@@ -67,6 +69,7 @@ icu_normalizer = { version = "2.3", default-features = false, features = ["compi
 # The app manifest, diagnostics and source maps as JSON; plan digests.
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
+url = "2"
 # Decodes the icons of `app.json` before a host packages them.
 png = "0.18"
 regex = "1"
@@ -76,6 +79,7 @@ oxc_allocator = { workspace = true, optional = true }
 oxc_ast = { workspace = true, optional = true }
 oxc_ast_visit = { workspace = true, optional = true }
 oxc_parser = { workspace = true, optional = true }
+oxc_semantic = { workspace = true, optional = true }
 oxc_span = { workspace = true, optional = true }
 sha2 = "0.10"
 
@@ -93,7 +97,6 @@ syn = { version = "2", features = ["full", "visit"] }
 toml = "1"
 # Pure SHA-2 and UUID helpers for Rust source entropy tests (LLP 1069.005 D5).
 exact-data-crypto = { path = "../../data/crypto" }
-exact-motion = { path = "../../motion" }
 exact-core-engine = { path = "../../engine/core-engine", features = ["ssr"] }
 exact-engine-api = { path = "../../engine/api" }
 exact-scene = { path = "../../scene" }

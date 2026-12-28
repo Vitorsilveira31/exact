@@ -8,6 +8,8 @@ use exact_session_host::{Answered, Host, Record};
 use exact_session_ios::Ios;
 use serde_json::Value;
 
+mod keys;
+mod queries;
 mod wake;
 use std::{
     fs,
@@ -106,20 +108,6 @@ fn resident_gpu_surface_presents_its_children() -> Result<(), String> {
         include_str!("undrawn.contract"),
     )
     .map_err(|error| error.to_string())?;
-    let release = build_app_from(
-        Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        },
-        "gpu-canvas-release",
-        &staged.join("app.contract"),
-    )
-    .expect_err("standalone release still needs a renderer for every surface");
-    assert!(
-        release.to_string().contains("Canvas surfaces [\"shader\"]"),
-        "{release}"
-    );
     let (mut host, witness) = resident(&staged, &out, "gpu-canvas")?;
     let text = host.send(Record::Texts("surface-child".into())).result;
     assert!(matches!(text, Ok(Answered::Texts(texts)) if texts == ["Child inside surface"]));
@@ -933,7 +921,7 @@ fn image_and_canvas_share_the_acknowledged_revision() -> Result<(), String> {
     .map_err(|error| error.to_string())?;
     fs::write(staged.join("app.contract"), concat!(
         "component App\n  view\n    column\n",
-        "      image \"assets/picture.png\" width=96 object-fit=\"contain\" testId=\"picture\"\n",
+        "      image \"assets/picture.png\" alt=\"Picture\" width=96 object-fit=\"contain\" testId=\"picture\"\n",
         "      canvas surface=rectangle(37,\"#d02020\") width=160 height=32 background-color=\"-exact-secondary-grouped-background\" testId=\"drawing\"\n",
     )).map_err(|error| error.to_string())?;
     let (host, witness) = resident(&staged, &out, "image-canvas")?;
@@ -1191,7 +1179,10 @@ fn canvas_field_delivers_focus_and_blur() -> Result<(), String> {
     let expected = serde_json::json!({
         "focus": {"text": "focused", "firstResponder": true},
         "blur": {"text": "blurred", "firstResponder": false},
+        // A callback for another node in the field's slot runs no turn. One that an earlier
+        // publication issued for this field runs once.
         "stale": {"text": "blurred", "firstResponder": false, "turns": 0, "publications": 0},
+        "held": {"text": "blurred", "firstResponder": false, "turns": 1, "publications": 0},
         "press": {"text": "pressed"},
         "edit": {"text": "Palo"},
     });
@@ -1205,7 +1196,7 @@ fn canvas_field_delivers_focus_and_blur() -> Result<(), String> {
             ))
         }
     };
-    for phase in ["focus", "blur", "stale", "press", "edit"] {
+    for phase in ["focus", "blur", "stale", "held", "press", "edit"] {
         check(phase, &development[phase])?;
     }
     assert_eq!(
@@ -1213,7 +1204,7 @@ fn canvas_field_delivers_focus_and_blur() -> Result<(), String> {
         serde_json::json!({"text": "blurred", "firstResponder": true})
     );
     eprintln!("field seed refused: {}", check("focus", &seed).unwrap_err());
-    for phase in ["focus", "blur", "stale", "press", "edit"] {
+    for phase in ["focus", "blur", "stale", "held", "press", "edit"] {
         check(phase, &published[phase])?;
     }
     canvas_field_reverted_before_blur_is_quiet()?;

@@ -867,6 +867,38 @@ component App:
     );
 }
 
+/// A view `let` takes a derive only when its body reads it, at any depth and outside a scope that
+/// binds the name again (`P9`). The value of an unread `let` is still checked.
+#[test]
+fn llp1223_only_a_read_view_let_takes_a_derive() {
+    let derives = |body: &str| {
+        let src = format!(
+            "component App\n  state xs = [1, 2]\n  view\n    column\n      let a = xs.length + 1\n{body}"
+        );
+        contract::compile(&src)
+            .unwrap_or_else(|e| panic!("{e}\n{src}"))
+            .derives
+            .len()
+    };
+    assert_eq!(derives("      text \"x\"\n"), 0);
+    assert_eq!(derives("      text \"x\"\n      text `${a}`\n"), 1);
+    assert_eq!(
+        derives("      if xs.length > 5\n        text \"x\"\n      else\n        row\n          text `${1 + a}`\n"),
+        1
+    );
+    assert_eq!(
+        derives("      for a in xs key=`${a}`\n        text `${a}`\n"),
+        0
+    );
+    assert_eq!(derives("      text `${xs.map(a => a + 1).length}`\n"), 0);
+    let unread_action =
+        "component App\n  action go\n  view\n    column\n      let a = go\n      text \"x\"\n";
+    assert_eq!(
+        contract::compile(unread_action).unwrap_err().id,
+        "lower-action-as-value"
+    );
+}
+
 /// Property `1223.001/hygienic-outcome-and-exhaustive-match` (D6):
 /// Lexical shadowing hygiene for `Outcome` (`.ok`/`is`), route-component gated `when` lifting,
 /// non-resource `is` refusal (`type-outcome-subject`), exhaustive `match` over `Outcome`,

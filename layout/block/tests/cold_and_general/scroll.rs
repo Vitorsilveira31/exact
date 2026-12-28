@@ -155,3 +155,53 @@ fn lines_below_a_flex_item_scroll() {
     column.size[0] = px(100.);
     extent(column, sized, 80);
 }
+
+/// A scrollbar takes its room from the content of a flex item and does not make the item larger, as
+/// in Chromium and Firefox.
+#[test]
+fn a_scrollbar_that_takes_more_than_an_item_has_does_not_enlarge_it() {
+    let scroller = |display, gutter: LayoutSides| BoxStyle {
+        overflow: [Overflow::Scroll; 2],
+        scrollbar_gutter: gutter,
+        border: LayoutSides {
+            top: units(2),
+            right: units(2),
+            bottom: units(2),
+            left: units(2),
+        },
+        box_sizing: BoxSizing::BorderBox,
+        ..style(display)
+    };
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        for measured in [false, true] {
+            let page = |direction, mut inner: BoxStyle, axis: usize| {
+                let mut outer = style(Display::Flex);
+                outer.flex_direction = direction;
+                inner.size[axis] = px(10.);
+                inner.size[1 - axis] = px(60.);
+                let inner = if measured {
+                    text(inner)
+                } else {
+                    node(inner, vec![])
+                };
+                node(outer, vec![inner])
+            };
+            let below = LayoutSides {
+                bottom: units(12),
+                ..Default::default()
+            };
+            let beside = LayoutSides {
+                right: units(12),
+                ..Default::default()
+            };
+            assert_boxes(
+                page(FlexDirection::Column, scroller(display, below), 1),
+                &[[0., 0., 320., 10.], [0., 0., 60., 10.]],
+            );
+            assert_boxes(
+                page(FlexDirection::Row, scroller(display, beside), 0),
+                &[[0., 0., 320., 60.], [0., 0., 10., 60.]],
+            );
+        }
+    }
+}

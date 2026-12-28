@@ -155,6 +155,15 @@ extension ExactMacAppDelegate {
     until("removed") { scene.node(popover) == nil }
     dialogs.popoverClosedByPlatform(popover)
     precondition(dialogs.openDialogIds.isEmpty && scene.text(counts) == "6/5/1")
+    for (row, letters) in [("delete", "4"), ("rename", "5")] {
+      press("item")
+      until("item menu") { dialogs.openDialogIds == [find("itemMenu")] }
+      press(row)
+      until("dialog from \(row)") { dialogs.openDialogIds == [sheet] }
+      until("action of \(row)") { scene.text(find("letters")) == letters }
+      dialogs.dismissDialog(sheet, notifyClose: true)
+      until("closed dialog") { dialogs.openDialogIds.isEmpty }
+    }
     window.resignKey()
     precondition(menu() == nil)
   }

@@ -165,10 +165,25 @@ fn activity_connects_the_scheme_controller_to_the_window_and_session() {
     let (resume, config) = callbacks
         .split_once("override fun onConfigurationChanged(")
         .unwrap();
-    assert!(resume.contains("requestTheme(if (VIEWPORT_SCHEME || APP_SCHEME) isNightMode(resources.configuration) else darkMode, paletteChanged)"));
-    assert!(config.contains("windowInsets.resample()\n        requestTheme(isNightMode(newConfig), themeState.updateFrom(this))"));
+    assert!(resume.contains(
+        "\n        requestTheme(isNightMode(resources.configuration), themeState.sampleFrom(this))"
+    ));
+    assert!(config.contains("windowInsets.resample()\n        requestTheme(isNightMode(newConfig), themeState.sampleFrom(this))"));
     assert!(config.contains("themeState.drainScheme({ themeState.setDark(h, it, nowMs()) })"));
-    assert!(config.contains("themeState.takeScheme(whole)"));
-    assert!(config.contains("decodeScene(scheme, { scene.applyDelta(delta) }, ::showTheme)"));
-    assert!(config.contains("themeState.takeScheme(!withheld)"));
+    // An app that reads and sets no scheme waits for its scene too.
+    assert!(activity.contains("else Native.setDark(h, dark) && themeState.requestScheme(dark)"));
+    assert!(config.contains("if (APP_SCHEME) takeScheme(h) else themeState.takeScheme(whole)"));
+    assert!(
+        config.contains("decodeScene(scheme, palette, { scene.applyDelta(delta) }, ::showTheme)")
+    );
+    assert!(config.contains("if (APP_SCHEME) null else themeState.takeScheme(!withheld)"));
+    // A new palette waits for its scene in every app, whether or not it reads the scheme.
+    assert!(config.contains("themeState.takePalette(whole)"));
+    assert!(config.contains("themeState.takePalette(!withheld)"));
+    // A new wallpaper changes the system's colour resources. Without this Android starts the activity again,
+    // and an open sheet, its text and its scroll offset are lost.
+    let manifest = include_str!("../../app/src/main/AndroidManifest.xml");
+    let (_, handled) = manifest.split_once("android:configChanges=\"").unwrap();
+    let mut handled = handled.split('"').next().unwrap().split('|');
+    assert!(handled.any(|change| change == "assetsPaths"));
 }

@@ -18,9 +18,10 @@ import mobile_worker as worker
 class AndroidDebugMetadata:
     def test_android_debug_metadata_uses_one_approved_path_per_library(self):
         root, _ = self.prepared("android")
-        for world, updates in ((None, False), ("plant-life", False), (None, True), ("plant-life", True)):
-            with self.subTest(world=world, updates=updates):
-                libraries = release.android_libraries(world, updates)
+        for world, updates, widgets in ((None, False, False), ("plant-life", False, False), (None, True, False),
+                                        ("plant-life", True, False), (None, False, True)):
+            with self.subTest(world=world, updates=updates, widgets=widgets):
+                libraries = release.android_libraries(world, updates, widgets)
                 expected = {}
                 for lib in libraries.values():
                     symbol = root / release.symbol_path(lib)

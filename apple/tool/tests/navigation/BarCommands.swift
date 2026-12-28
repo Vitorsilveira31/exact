@@ -29,7 +29,7 @@ struct Revision {
 struct MenuDialogs {
   let presented: [UInt32]
   func row(_ id: UInt32) -> UInt32? { presented.first { $0 == id } }
-  func presentedChain() -> [UInt32] { presented }
+  func hearsShortcuts(_ dialog: UInt32?) -> Bool { dialog == presented.last }
 }
 
 final class MenuWindow {

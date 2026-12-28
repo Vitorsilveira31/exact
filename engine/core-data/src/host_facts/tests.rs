@@ -51,6 +51,27 @@ fn activities_require_the_declared_fields_and_take_linkage_from_the_host() {
 }
 
 #[test]
+fn a_host_without_activities_answers_every_push_start_field() {
+    let mut b = PlanBuilder::new(0, 0);
+    let text = b.primitive(TypeKind::String);
+    let token = b.option(text);
+    let start = b.record("PushStart", &[("kind", text)]);
+    let starts = b.list(start);
+    let ty = b.record(
+        "Facts",
+        &[
+            ("pushToStartToken", token),
+            ("pushToStartActivities", starts),
+        ],
+    );
+    b.resource("facts", "exactActivities", &[], ty, None);
+    let plan = b.plan();
+    let empty = Value::record(vec![Value::NONE, Value::list(vec![])]);
+    let facts = HostFacts::default();
+    assert_eq!(project_activities(plan, ty, &facts), Some(empty));
+}
+
+#[test]
 fn visibility_selection_checks_the_source_and_every_page_row() {
     let mut b = PlanBuilder::new(0, 0);
     let flag = b.primitive(TypeKind::Bool);

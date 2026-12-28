@@ -124,13 +124,7 @@ fn admission_refusal_maps_back_to_source_location_and_hints_dynamic_indexing() {
     let loc = err.location.as_ref().expect("source-mapped location");
     assert_eq!(loc.file, std::path::Path::new("app.ts"));
     assert_eq!(loc.line, 5);
-    for hint in [
-        "app.ts:5:1",
-        "switch",
-        "Map.get(k)",
-        ".at(i)",
-        "nonnegative integer",
-    ] {
+    for hint in ["app.ts:5:1", "switch", "Map.get(k)", "list[+i]"] {
         assert!(err.message.contains(hint), "{err}");
     }
 }

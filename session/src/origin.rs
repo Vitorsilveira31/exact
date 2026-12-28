@@ -29,6 +29,7 @@
 //! - Each start leaks its catalog (a few hundred bytes), because `Start`'s schema is `'static`.
 
 use super::*;
+use crate::startup::SuiteBuild;
 use exact_collection_api::Descriptor;
 use exact_collection_door::{CollectionReply, CollectionWork, Collections};
 use exact_engine_api::{
@@ -41,6 +42,7 @@ use exact_origin_start::{Launched, Progress, StartRefused, Started, Why};
 use exact_partition_writer::{NotPosted, Posted, ProjectedOrigin, Worker};
 use exact_plan::collection::CollectionPlan;
 use exact_store_api::Refusal as ByteRefusal;
+#[cfg(unix)]
 use exact_store_file_host::{collection_partition, NativeDirectory};
 
 pub(crate) mod observed;
@@ -230,17 +232,10 @@ impl PreparedCollection {
         shared: Option<Arc<contract::CompiledCollection>>,
     ) -> Result<Self, String> {
         let entry = app.join("app.contract");
-        let compiled = match (shared, mode) {
-            (Some(app), _) => app,
-            (None, CompileMode::Development | CompileMode::Authored) => Arc::new(
-                contract::compile_path_collection_mapped(&entry).map_err(|why| why.to_string())?,
-            ),
-            (None, CompileMode::Verification) => {
-                let ported = contract::PortCompiled::captured(
-                    &entry,
-                    contract_lower::CaptureSites::Verification,
-                )
-                .map_err(|why| why.to_string())?;
+        let compiled = match shared {
+            Some(app) => app,
+            None => {
+                let ported = mode.compile_ported(&entry).map_err(|why| why.to_string())?;
                 let contract::PortCompiled::Collection(compiled) = ported else {
                     return Err("the app declares no origin collection; reopen it".into());
                 };
@@ -248,7 +243,7 @@ impl PreparedCollection {
             }
         };
         let mut prepared = Self::validate(app, compiled, data)?;
-        prepared.authored = matches!(mode, CompileMode::Authored);
+        prepared.authored = mode.is_authored();
         Ok(prepared)
     }
 
@@ -336,15 +331,23 @@ pub(super) type PrepareLink = fn(
 ) -> Result<PreparedCollection, String>;
 
 pub(super) type ProcessLink =
-    fn(&Begun, &Path, PreparedCollection, AppCarriers) -> Result<Live, String>;
+    fn(&Begun, &Path, PreparedCollection, AppCarriers, SuiteBuild) -> Result<Live, String>;
 
 pub(super) fn start(
     begun: &Begun,
     app: &Path,
     prepared: PreparedCollection,
     carriers: AppCarriers,
+    build: SuiteBuild,
 ) -> Result<Live, String> {
-    collection(begun, app, prepared, carriers, std::convert::identity)
+    collection(
+        begun,
+        app,
+        prepared,
+        carriers,
+        build,
+        std::convert::identity,
+    )
 }
 
 /// [`start`], the writer behind `door`.
@@ -371,6 +374,7 @@ pub(crate) fn start_with<D: Door + 'static>(
 /// Each fork owns its writer and directory until the engine has closed the store.
 pub fn verification_collection(
     app: &Path,
+    platform: Option<&'static str>,
     offline_images: bool,
 ) -> Result<impl Carries + Resolved + Provenance, String> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -378,7 +382,7 @@ pub fn verification_collection(
     let mut prepared = PreparedCollection::compile_in(
         app,
         Some(dir.path().join("data")),
-        CompileMode::Verification,
+        CompileMode::verification(platform),
         None,
     )?;
     prepared.authored = true;
@@ -393,6 +397,7 @@ fn collection<D: Door + 'static>(
     app: &Path,
     prepared: PreparedCollection,
     carriers: AppCarriers,
+    build: SuiteBuild,
     door: impl FnOnce(Worker<CollectionCapability>) -> D,
 ) -> Result<Live, String> {
     let carrier = if !prepared.has_app_sources() {
@@ -400,8 +405,15 @@ fn collection<D: Door + 'static>(
     } else if let Some(module) = carriers.module {
         Some(module(app, prepared.compiled.plan.plan())?)
     } else {
-        let starts = (carriers.process)(app)?;
-        Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))
+        let (plan, map) = (prepared.plan(), &prepared.compiled.map);
+        let (faults, tell) = (begun.test_faults.as_ref(), begun.tell.clone());
+        match build.carrier(app, plan, map, faults, begun.compile_mode, tell)? {
+            Some(inline) => Some(inline),
+            None => {
+                let starts = (carriers.process)(app)?;
+                Some(carried::Hostless::new(Ok(starts), CarrierStarts::default()))
+            }
+        }
     };
     let engine = launch_prepared(
         begun.tell.clone(),
@@ -465,9 +477,17 @@ fn launch_in<D: Door>(
     launch_prepared(tell, app, prepared, prepare_session, door)
 }
 
+#[cfg(unix)]
 pub(super) fn collection_directory(app_id: &str, name: &str) -> impl FnOnce() -> NativeDirectory {
     let partition = collection_partition(app_id, name);
     move || NativeDirectory::new(partition, Default::default())
+}
+
+// Windows tests reopen their own temporary store on reload. The native
+// file host needs Unix, so the same writer uses the portable reference store.
+#[cfg(windows)]
+fn collection_directory(_: &str, _: &str) -> impl FnOnce() -> exact_store_sqlite::SqliteDirectory {
+    || exact_store_sqlite::SqliteDirectory
 }
 
 /// The identity the compile read. The authored manifest must still state it.
@@ -520,7 +540,9 @@ pub(crate) fn launch_prepared<D: Door>(
             path.display()
         )
     };
+    #[cfg(unix)]
     let root = app.join(".exact");
+    #[cfg(unix)]
     if default_path
         || crate::canonical_destination(&path)
             .is_ok_and(|path| crate::under_session_root(app, &path))
@@ -885,7 +907,7 @@ impl<D: Door> Carries for Collected<D> {
     fn test_stream(
         &mut self,
         _cap: &Self::Capability,
-        _event: &exact_core_engine::TestStream,
+        _event: &exact_core_engine::StreamTurn,
     ) -> Verdict {
         Verdict::AppRefused
     }

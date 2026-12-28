@@ -48,15 +48,52 @@ pub(crate) fn blocked(plan: &Plan, split: bool, app: &[(bool, &'static str)]) ->
     data.extend(holding([
         (plan.facts.replies.enabled(), READER),
         (crate::routes::split::selected(plan), PANES),
-        (!crate::drawing::Drawings::can_share_data(plan), SURFACE),
     ]));
-    let fewest = if data.len() < links.len() {
-        data
-    } else {
-        links
-    };
-    shared.extend(fewest);
+    data.extend(crate::drawing::Drawings::data_blockers(plan));
+    // An app with guards keeps them, so only the data split's rules can go.
+    let data_only = regions::guards_need_data_split(plan) || data.len() < links.len();
+    shared.extend(if data_only { data } else { links });
     shared
+}
+
+/// A client shell has one document. Its first load carries every view that is in no route's
+/// module. An app with fewer than two authored routes has no result.
+pub(crate) fn shell(
+    plan: &Plan,
+    files: &Files,
+    regions: Option<&serde_json::Value>,
+    wrote_notfound: bool,
+    app: &[(bool, &'static str)],
+) -> Option<Loading> {
+    let authored = authored(plan, wrote_notfound);
+    if authored.len() < 2 {
+        return None;
+    }
+    let mut loading = Loading::default();
+    let Some(regions) = regions else {
+        loading.blocked_by = holding(app.iter().copied());
+        loading
+            .blocked_by
+            .extend(regions::data_split::shell_blockers(plan));
+        if loading.blocked_by.is_empty() {
+            loading.blocked_by.push(OWN_VIEW);
+        }
+        return Some(loading);
+    };
+    let view = regions::data_split::holds_view;
+    loading.separate = plan
+        .routes
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| authored.contains(index))
+        .map(|(_, row)| plan.str(row.name))
+        .filter(|name| {
+            let module = regions["templates"][name].as_str();
+            module.is_some_and(|path| files.get(&path[1..]).is_some_and(|js| view(js)))
+        })
+        .map(str::to_owned)
+        .collect();
+    Some(loading)
 }
 
 /// The sentences of the rules that hold.
@@ -70,7 +107,14 @@ pub(crate) fn holding(rules: impl IntoIterator<Item = (bool, &'static str)>) -> 
 pub(crate) const READER: &str = "The page has a live Markdown reader";
 pub(crate) const PANES: &str = "The routes draw in split panes";
 pub(crate) const SURFACE: &str = "The app has a drawing, world, motion, media or module surface";
+pub(crate) const OWN_VIEW: &str =
+    "No conditional on top(nav).name alone holds a view of at least 1,024 bytes of script";
+pub(crate) const DRAWING: &str = "The app has a drawing or a world";
+pub(crate) const MODULE_POLICY: &str =
+    "The code of a module can start a worker, run Wasm or eval, or load a script, which the split page's policy refuses";
 pub(crate) const WINDOW_MODE: &str = "The app changes the window's mode";
+pub(crate) const RUN_TIME_DIAL: &str = "The app changes a dial of its design";
+pub(crate) const TOOLS: &str = "The page offers tools to the browser's assistant";
 pub(crate) const HEIGHT_DRAG: &str = "A height drag must answer its first pointer move";
 pub(crate) const ROUTE_TESTS: &str =
     "Fewer than two conditionals test top(nav).name, and an else does not count";
@@ -129,7 +173,7 @@ fn drawn(plan: &Plan, documents: &[(String, String)]) -> Result<BTreeMap<usize, 
         .collect();
     let draws = |arms| -> BTreeSet<usize> {
         let mut selected = plan.selection();
-        selected.facts.route_arms = Some(arms);
+        selected.facts.route_arms = Some(arms).into();
         let nodes = selected.nodes.iter().enumerate();
         nodes
             .filter(|(_, n)| regions::included(&selected, n.parent, n.arm))
@@ -148,12 +192,12 @@ fn drawn(plan: &Plan, documents: &[(String, String)]) -> Result<BTreeMap<usize, 
             // A test written inside the route's own view belongs to it. One in a component that
             // the view calls does not: its argument can name another route.
             let own: BTreeMap<u32, usize> = targets.excluded(name).collect();
-            let within = |at| {
-                plan.arm_path(at).any(|(arm, region)| {
-                    own.get(&region.0) == Some(&0)
-                        && plan.region(region).arms.iter().next() == Some(arm)
-                })
-            };
+            let outside = plan.arms_where(|arm, region| {
+                own.get(&region.0) != Some(&0)
+                    || plan.region(region).arms.iter().next() != Some(arm)
+            });
+            let within =
+                |at: Option<exact_plan::ArmsId>| at.is_some_and(|arm| !outside[arm.0 as usize]);
             // Another test can rule out a view there for every route, as for the first entry of
             // a trail. A splitter need not settle that test, so the view still counts.
             let written = plan.nodes.iter().enumerate();
@@ -218,6 +262,9 @@ fn keys(script: &str) -> BTreeSet<usize> {
     found
 }
 
+/// How a dormant page starts its script.
+const DORMANT: &str = "verifiedRegion(e[0].slice(1),e[1])";
+
 /// The files a script or document fetches as it runs: `import("…")`, `verifiedRegion("…"`,
 /// the press loader it declares, a script's `src="…"` and the module that wakes a dormant page.
 /// A loader that waits for a visit takes its path from a table instead.
@@ -227,7 +274,7 @@ fn loads<'a>(text: &'a str, html: bool) -> impl Iterator<Item = &'a str> {
             .filter_map(move |(at, _)| text[at + mark.len()..].split('"').next())
     };
     // A dormant page's script runs from the one module its import map lists, on the first input.
-    let dormant = html && text.contains("verifiedRegion(e[0].slice(1),e[1])");
+    let dormant = html && text.contains(DORMANT);
     let wakes = after("\"integrity\":{\"").take(usize::from(dormant));
     let sources = html
         .then(|| {
@@ -244,6 +291,21 @@ fn loads<'a>(text: &'a str, html: bool) -> impl Iterator<Item = &'a str> {
         .chain(wakes)
         .chain(sources)
         .map(|path| path.trim_start_matches('/'))
+}
+
+/// The files that run as `html` opens. A dormant page runs none before its first input. A client
+/// shell picks its views by the address, and any of them can carry the start.
+pub(crate) fn startup_files(html: &str) -> BTreeSet<&str> {
+    if html.contains(DORMANT) {
+        return BTreeSet::new();
+    }
+    let shell = html.contains("const regionContinuation=");
+    let named = shell.then(|| html.split('"').filter(|text| text.ends_with(".js")));
+    let named = named.into_iter().flatten();
+    named
+        .map(|path| path.trim_start_matches('/'))
+        .chain(loads(html, true))
+        .collect()
 }
 
 /// The nodes each published script or document can draw, and the files it fetches as it runs.
@@ -275,6 +337,13 @@ fn first_load<'a>(scripts: &Scripts<'a>, file: &'a str) -> BTreeSet<&'a str> {
     seen
 }
 
+/// The routes that the author declared. The compiler can write a `notfound` route of its own.
+fn authored(plan: &Plan, wrote_notfound: bool) -> BTreeSet<usize> {
+    let routes = plan.routes.iter().enumerate();
+    let authored = routes.filter(|(_, r)| !(wrote_notfound && r.notfound));
+    authored.map(|(index, _)| index).collect()
+}
+
 /// Reads the outcome for every authored route from the finished files, or `None` for an app
 /// with fewer than two.
 pub(crate) fn read(
@@ -284,8 +353,8 @@ pub(crate) fn read(
     wrote_notfound: bool,
     blocked: impl FnOnce() -> Vec<&'static str>,
 ) -> Result<Option<Loading>, String> {
-    let authored = |i: usize| !(wrote_notfound && plan.routes[i].notfound);
-    if (0..plan.routes.len()).filter(|&i| authored(i)).count() < 2 {
+    let authored = authored(plan, wrote_notfound);
+    if authored.len() < 2 {
         return Ok(None);
     }
     let drawn = drawn(plan, documents)?;
@@ -311,7 +380,7 @@ pub(crate) fn read(
         .map(|(route, file)| (route, file, first_load(&scripts, file)))
         .collect();
     let mut loading = Loading::default();
-    for &route in drawn.keys().filter(|&&i| authored(i)) {
+    for &route in drawn.keys().filter(|i| authored.contains(i)) {
         let name = plan.str(plan.routes[route].name);
         let (own, unsettled) = owned(&drawn, route);
         match kept(plan, route, &own, &unsettled, &first_loads, &scripts) {

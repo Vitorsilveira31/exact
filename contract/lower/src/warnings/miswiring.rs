@@ -222,7 +222,7 @@ fn written(name: &Name) -> String {
     }
 }
 
-const SWIPE_FIX: &str = "(docs/recipes/list-rows.md)";
+const SWIPE_FIX: &str = "(`contract vocab list-rows`)";
 
 /// `lower-swipe-wiring` (LLP 1116.010 D5): a row's `scroll swipeContent=… swipeLeading=…
 /// swipeTrailing=…` whose names do not meet the elements inside it. iOS builds UIKit's
@@ -420,7 +420,7 @@ pub(super) fn navigation_split(
     };
     out.push(LowerError {
         id: "lower-navigation-split",
-        message: format!("`navigationSplit` is on {on} (this `{tag}`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or \"none\" (docs/recipes/navigation-stack.md)"),
+        message: format!("`navigationSplit` is on {on} (this `{tag}`), where no host reads it, so the split keeps its default list width: it belongs to the stack's root route, the first element with a `navigationKey` under the navigation root, which says how wide a wide window's list column is, or \"none\" (`contract vocab navigation-stack`)"),
         span: a.span,
     });
 }
@@ -448,11 +448,11 @@ pub(super) fn image_source(positional: Option<&Expr>, fresh: bool, out: &mut Vec
     }
     let repair = match exact_kernel_style::generated::symbol_role(source) {
         Some(role) => format!("this word is a symbol: write `symbol:{role}`"),
-        None => "a symbol is written `symbol:<role>` (docs/recipes/symbols.md lists the roles), a file with its extension and path".to_string(),
+        None => "a symbol is written `symbol:<role>` (`contract vocab symbols` lists the roles), a file with its extension and path".to_string(),
     };
     out.push(LowerError {
         id: "lower-image-source",
-        message: format!("the image source \"{source}\" is neither a symbol nor a file, so nothing is drawn where it goes; {repair} (docs/recipes/symbols.md)"),
+        message: format!("the image source \"{source}\" is neither a symbol nor a file, so nothing is drawn where it goes; {repair} (`contract vocab symbols`)"),
         span: *span,
     });
 }

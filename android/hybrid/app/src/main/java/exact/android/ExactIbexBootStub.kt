@@ -32,7 +32,7 @@ internal object ExactIbexBoot {
                 Native.createInApp(
                     sharedApp, sidArg, primaryArg, rootedArg, initialUrl,
                     savedNav, keptBytes,
-                    width, height, font, top, right, bottom, left, dark,
+                    width, height, font, top, right, bottom, left, window.preferences(dark),
                     measurer, waker,
                 )
             } catch (_: UnsatisfiedLinkError) {
@@ -45,7 +45,7 @@ internal object ExactIbexBoot {
         if (ROOT_SETTINGS) error("Persisted state requires a shared Android app session")
         if (EXACT_OPEN_URL) error("URL delivery requires an Android app session")
         return createStandalone(
-            plan, keptBytes, width, height, font, top, right, bottom, left, dark, measurer, waker,
+            plan, keptBytes, width, height, font, top, right, bottom, left, window.preferences(dark), measurer, waker,
         )
     }
 }

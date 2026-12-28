@@ -1,0 +1,15 @@
+component App:
+  state playing = false
+  state plain = false
+  state presses = 0
+  action toggle:
+    playing = !playing
+    presses = presses + 1
+  action clear:
+    plain = true
+  view:
+    column role="group" aria-label="Word" padding=80 gap=12:
+      button (playing ? "Stop" : "Play pronunciation") press=toggle testId="play" aria-description="Word audio" -exact-input-labels=(plain ? [] : playing ? ["Stop"] : ["Play pronunciation", "Listen, now: 100%", "もう一度"])
+      button "Clear" press=clear testId="clear" -exact-input-labels=["Plain names"]
+      button "Next" press=toggle testId="next"
+      text `${presses} presses` testId="presses"

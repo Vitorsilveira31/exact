@@ -57,15 +57,10 @@ internal object FontWeightAxisTest {
         requireHybridEquals("'wdth' 100.0", shaper.glyphAxes(roboto, NO_OVERRIDE, NO_OVERRIDE), "original axes")
         requireHybridEquals("", shaper.glyphAxes(null, NO_OVERRIDE, NO_OVERRIDE), "static face")
 
-        // A wrapped line is shaped with the key that its paragraph resolved to.
         val inter = shaper.glyphKey("stack:Inter:w700", null, 0, "'wght' 700.0")
         requireHybridEquals("stack:Inter:w700#0?'wght' 700.0", inter, "app font")
-        requireHybridEquals(inter, shaper.glyphKey(inter, null, 0, "'wght' 700.0"), "one suffix on a wrapped line")
         val italic = shaper.glyphKey("sans-serif:italic", "/system/fonts/Roboto-Regular.ttf", 0, "'ital' 1.0")
         requireHybridEquals("/system/fonts/Roboto-Regular.ttf#0?'ital' 1.0", italic, "system font")
-        requireHybridEquals(true, shaper.isItalic("sans-serif:italic"), "requested slant")
-        requireHybridEquals(true, shaper.isItalic(italic), "slant of a wrapped line")
-        requireHybridEquals(false, shaper.isItalic(italic.replace("1.0", "0.0")), "explicit upright axis")
         requireHybridEquals("stack:Inter", shaper.glyphKey("stack:Inter", null, 0, ""), "plain app font")
         requireHybridEquals("/a.ttc#2", shaper.glyphKey("sans-serif", "/a.ttc", 2, ""), "font collection")
     }

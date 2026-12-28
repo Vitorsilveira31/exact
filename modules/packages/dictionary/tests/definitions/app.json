@@ -1,0 +1,4 @@
+{
+  "app": { "id": "dev.exact.definitions", "name": "Definitions" },
+  "packages": ["@exact/dictionary"]
+}

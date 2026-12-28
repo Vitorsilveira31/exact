@@ -7,9 +7,13 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.RenderNode
 import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
+import android.text.Spanned
+import android.text.style.LocaleSpan
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
@@ -23,7 +27,10 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import exact.android.images.ImageStore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.time.Duration
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -100,14 +107,63 @@ class NativeTabsTest {
         page.viewTreeObserver.dispatchOnPreDraw()
     }
 
+    @Test fun aTabReadsTheCurrentTextOfItsHint() {
+        scene.tabBar = row.id
+        val tab = scene.nodes.getValue(20)
+        tab.hintId = 40
+        val hint = SceneNode(40).apply { text = "Seven days" }
+        scene.nodes[40] = hint
+        root.sync()
+        val view = root.findViewById<View>(20)
+        check(view.tooltipText == "Seven days")
+        hint.text = "Next week"
+        root.sync()
+        check(view.tooltipText == "Next week")
+        hint.language = "fr"
+        root.sync()
+        val words = view.createAccessibilityNodeInfo().tooltipText as Spanned
+        assertEquals("fr", words.getSpans(0, words.length, LocaleSpan::class.java).single().locale?.language)
+        tab.forgetInterest()
+        root.sync()
+        check(view.tooltipText == "Week")
+    }
+
+    @Test fun aHeldTabShowsItsHintAndReadsItsDescription() {
+        scene.tabBar = row.id
+        scene.nodes.getValue(20).hintId = 40
+        scene.nodes.getValue(20).description = "Shows seven days"
+        scene.nodes[40] = SceneNode(40).apply { text = "Seven days" }
+        root.sync()
+        layout(0)
+        val tab = root.findViewById<View>(20)
+        assertEquals("Shows seven days", tab.createAccessibilityNodeInfo().tooltipText.toString())
+        fun touch(action: Int) {
+            val event = MotionEvent.obtain(SystemClock.uptimeMillis(), SystemClock.uptimeMillis(), action, 20f, 20f, 0)
+            event.source = InputDevice.SOURCE_TOUCHSCREEN
+            tab.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        fun rest(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+        rest(0)
+        touch(MotionEvent.ACTION_DOWN)
+        rest(ViewConfiguration.getLongPressTimeout() + 50L)
+        touch(MotionEvent.ACTION_MOVE)
+        touch(MotionEvent.ACTION_UP)
+        rest(1400)
+        assertTrue(tooltip("Seven days") != null)
+        rest(200)
+        assertTrue(tooltip("Seven days") == null && sent.isEmpty() && posted.isEmpty())
+    }
+
     @Test fun onlyTheProjectedRowMovesToMaterial() {
         root.sync()
-        check(!row.nativeControl && root.childCount == 1)
+        check(!row.nativeControl && scene.isDrawn(row) && root.childCount == 1)
         scene.tabBar = row.id
         root.sync()
         layout(0)
         val bar = root.getChildAt(1) as BottomNavigationView
         check(row.nativeControl && page.bottom == bar.top && bar.bottom == root.height)
+        check(!scene.isDrawn(row)) { "A page that slides would leave the bar behind" }
         check(bar.selectedItemId == 10 && bar.menu.getItem(0).icon != null)
         val next = bar.findViewById<View>(20)
         scene.nodes.getValue(20).testId = "tab-week"
@@ -157,6 +213,33 @@ class NativeTabsTest {
         check(posted.size == 1)
         posted.removeFirst()()
         check(sent == listOf(30)) { "Expected only the spoken tab, got $sent" }
+    }
+
+    @Test fun aHeldKeySelectsItsTabOnRelease() {
+        scene.tabBar = row.id
+        root.sync()
+        layout(0)
+        val tab = root.getChildAt(1).findViewById<View>(20)
+        check(tab.requestFocusFromTouch())
+        // A tab that moves drops its press, so the window lays out first.
+        shadowOf(Looper.getMainLooper()).idle()
+        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE)) {
+            SystemClock.sleep(2)
+            val start = SystemClock.uptimeMillis()
+            fun key(action: Int, repeat: Int = 0) =
+                root.dispatchKeyEvent(KeyEvent(start, SystemClock.uptimeMillis(), action, code, repeat))
+            key(KeyEvent.ACTION_DOWN)
+            for (repeat in 1..3) {
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ViewConfiguration.getLongPressTimeout().toLong()))
+                key(KeyEvent.ACTION_DOWN, repeat)
+            }
+            check(tab.isPressed && posted.isEmpty())
+            key(KeyEvent.ACTION_UP)
+            shadowOf(Looper.getMainLooper()).idle()
+            check(posted.size == 1 && !tab.isPressed) { "${KeyEvent.keyCodeToString(code)} sent ${posted.size} presses" }
+            posted.removeFirst()()
+        }
+        check(sent == listOf(20, 20))
     }
 
     /** The engine paints a symbol after its caption. A button's parts have empty frames. */
@@ -456,6 +539,25 @@ class NativeTabsTest {
             check(!marked || bitmap.getPixel(100, 50) == Color.BLUE) { "The page behind the bar was not painted" }
             check(drawn.all { it != marked }) { "Paint, touch and accessibility with the bar $marked: $drawn" }
             check((root.childCount == 2) == marked)
+        }
+    }
+
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) fun aKeyPressDrawsInARecordedWindow() {
+        scene.tabBar = row.id
+        root.sync()
+        layout(0)
+        val window = RenderNode("window").apply { setPosition(0, 0, 393, 820) }
+        fun frames() = repeat(3) {
+            root.draw(window.beginRecording())
+            window.endRecording()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        }
+        val tab = root.getChildAt(1).findViewById<View>(20)
+        check(tab.requestFocusFromTouch())
+        frames()
+        for (pressed in listOf(true, false)) {
+            tab.isPressed = pressed
+            frames()
         }
     }
 

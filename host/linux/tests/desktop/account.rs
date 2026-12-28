@@ -2,13 +2,14 @@
 use super::*;
 use exact_linux_api::{account as package, origin, Payload};
 
-fn login(root: &Path) -> package::AuthConfig {
+pub(super) fn login(root: &Path) -> package::AuthConfig {
     let auth = contract::Manifest::read(root)
         .unwrap()
         .auth()
         .unwrap()
         .unwrap();
     package::AuthConfig {
+        grant: Default::default(),
         issuer: auth.issuer,
         authorization_endpoint: auth.authorization_endpoint,
         token_endpoint: auth.token_endpoint,
@@ -16,6 +17,7 @@ fn login(root: &Path) -> package::AuthConfig {
         scopes: auth.scopes,
         callback_uri: auth.callback,
         access_secret: auth.secret,
+        token_request: None,
     }
 }
 
@@ -60,11 +62,62 @@ fn seeded_account_packages_bind_the_declared_login() {
         edit(record);
         assert!(package::decode(&encode(&changed, &p).unwrap()).is_err());
     };
-    rejected(|a| a.auth.token_endpoint.push_str("/other"));
+    rejected(|a| a.auth.token_endpoint = "http://127.0.0.1:8788/oauth/token".into());
     rejected(|a| a.auth.access_secret = "wrong.key".into());
     rejected(|a| a.auth.callback_uri = "com.exact.other:/oauth".into());
+    rejected(|a| a.auth.grant = package::Grant::Password);
     rejected(|a| a.project = Some("a".repeat(64)));
     rejected(|a| a.envelope.clear());
+
+    // The window answers `exactViewport` itself. Its focus stays with an ordinary page.
+    let reads = |source: &str, field: &str| {
+        let project = tempfile::tempdir().unwrap();
+        let app = std::fs::read_to_string(root.join("app.contract")).unwrap();
+        let read = format!(
+            "type Seen = {{ {field} }}\ncomponent Notes:\n  resource seen = {source}() as shape Seen"
+        );
+        std::fs::copy(root.join("app.json"), project.path().join("app.json")).unwrap();
+        let path = project.path().join("app.contract");
+        std::fs::write(&path, app.replacen("component Notes:", &read, 1)).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&path).unwrap();
+        package::describe(&root, compiled.envelope, login.clone(), false)
+            .and_then(|(app, p)| package::decode(&encode(&app, &p)?))
+    };
+    reads("exactViewport", "width: number").unwrap();
+    assert!(reads("exactPage", "hasFocus: bool").is_err());
+
+    // A password sign-in has its own storage and package, with no browser settings.
+    let mut password = saved.clone();
+    let Some(Payload::Account(record)) = &mut password.payload else {
+        unreachable!()
+    };
+    record.auth = package::AuthConfig {
+        grant: package::Grant::Password,
+        authorization_endpoint: String::new(),
+        callback_uri: String::new(),
+        scopes: Vec::new(),
+        ..record.auth.clone()
+    };
+    let read = package::decode(&encode(&password, &p).unwrap()).unwrap();
+    let record = package::get(&read).unwrap();
+    assert_eq!(record.auth.grant, package::Grant::Password);
+    let account = scope(record, false, "/a");
+    assert_ne!(portable, account);
+
+    // The service's own request format travels with the package and keeps the account.
+    let Some(Payload::Account(service)) = &mut password.payload else {
+        unreachable!()
+    };
+    service.auth.token_request = Some(Box::new(package::TokenRequest {
+        headers: [("apikey".into(), "public-key".into())].into(),
+        ..Default::default()
+    }));
+    let service = service.clone();
+    let read = package::decode(&encode(&password, &p).unwrap()).unwrap();
+    let record = package::get(&read).unwrap();
+    assert_eq!(record.auth, service.auth);
+    assert_eq!(scope(record, false, "/a"), account);
+
     let mut wrong = saved;
     wrong.id = "com.exact.other".into();
     assert!(package::decode(&encode(&wrong, &p).unwrap()).is_err());
@@ -154,9 +207,53 @@ fn seeded_https_account_binds_one_origin_for_the_login_and_profile() {
         a.auth = config;
         assert!(package::decode(&encode(&changed, &plan).unwrap()).is_err());
     };
+    // Every address may have a path of its own, and none may leave the issuer.
+    let mut moved = auth(issuer);
+    moved.authorization_endpoint = format!("{issuer}/v2/authorize?audience=notes");
+    moved.token_endpoint = format!("{issuer}/v2/token");
+    let profile = |url: &str| {
+        let file = root.join("app.contract");
+        let source = contract.replace("http://127.0.0.1:8787/api/me", url);
+        std::fs::write(&file, source).unwrap();
+        contract::compile_path_collection_mapped(&file).map(|c| c.envelope)
+    };
+    let read = |url: &str| {
+        let (app, plan) = package::describe(root, profile(url).unwrap(), moved.clone(), false)?;
+        package::decode(&encode(&app, &plan)?)
+    };
+    read(&format!("{issuer}/v2/profile?view=short")).unwrap();
+    for refused in [
+        "https://notes.example/v2/profile",
+        "https://other.example:8443/v2/profile",
+        "https://notes.example:8443/v2/{secret:auth.access_token}",
+        "https://notes.example:8443/v2\\\\profile",
+        "https://notes.example:8443/v2/pro\\tfile",
+    ] {
+        assert!(
+            profile(refused).is_err() || read(refused).is_err(),
+            "{refused}"
+        );
+    }
+    let two = "source whoElse() -> Profile:\n  url \"https://notes.example:8443/others\"\n  header \"Authorization\" \"Bearer {secret:auth.access_token}\"\n\ncollection notes";
+    let both = contract
+        .replace("http://127.0.0.1:8787", issuer)
+        .replacen("collection notes", two, 1)
+        .replacen(
+            "  resource wall",
+            "  resource other = whoElse() when account.state == \"signed-in\" as shape Profile else empty(subject=\"\")\n  resource wall",
+            1,
+        );
+    let file = root.join("app.contract");
+    std::fs::write(&file, both).unwrap();
+    let both = contract::compile_path_collection_mapped(&file).unwrap();
+    assert!(package::describe(root, both.envelope, moved, false).is_err());
+
     let other = auth("https://other.example");
     let mut altered = auth(issuer);
     altered.authorization_endpoint = other.authorization_endpoint.clone();
+    reject(altered);
+    let mut altered = auth(issuer);
+    altered.token_endpoint = "https://notes.example:8443.other.example/token".into();
     reject(altered);
     let mut altered = auth(issuer);
     altered.token_endpoint = "http://127.0.0.1:8787/oauth/token".into();
@@ -196,7 +293,7 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
         let unmarked = encode(&app, &plain).unwrap();
         assert!(origin::decode(&unmarked).is_err());
     }
-    for event in ["focusin", "focusout"] {
+    for event in ["focusin", "focusout", "intersect"] {
         let listener = format!("column gap=8 {event}=done:");
         let (app, plan) =
             origin::describe(dir, compile("column gap=8:", &listener), false).unwrap();
@@ -206,9 +303,34 @@ fn seeded_collection_field_handlers_require_a_matching_presenter() {
     }
     let misplaced = compile("column gap=8:", "column gap=8 focus=done:");
     assert!(origin::describe(dir, misplaced, true).is_err());
-    let context = compile("column gap=8:", "column gap=8 contextPopover=\"actions\":");
-    let refusal = origin::describe(dir, context, false).err().unwrap();
-    assert!(refusal.contains("context menus"), "{refusal}");
+    for menu in [
+        "column gap=8 contextmenu=done:",
+        "column gap=8 contextPopover=\"actions\":",
+    ] {
+        let envelope = compile("column gap=8:", menu);
+        let (app, plan) = origin::describe(dir, envelope, false).unwrap();
+        assert_eq!(app.provider(&plan).runner(), "exact-linux-origin-commands");
+        assert!(origin::decode(&encode(&app, &plain).unwrap()).is_err());
+    }
+}
+
+#[test]
+fn seeded_an_account_may_have_a_status_item() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/notes/release");
+    let project = tempfile::tempdir().unwrap();
+    let dir = project.path();
+    std::fs::copy(root.join("app.json"), dir.join("app.json")).unwrap();
+    let source = std::fs::read_to_string(root.join("app.contract")).unwrap();
+    let item = r#"column gap=8 -exact-menu-remove="status-quit":
+      button "Notes" -exact-menu="status" title="Notes" popovertarget="item"
+      column id="item" popover="auto" role="menu" position="absolute":
+        button "Sign out" press=signOut"#;
+    let file = dir.join("app.contract");
+    std::fs::write(&file, source.replacen("column gap=8:", item, 1)).unwrap();
+    let compiled = contract::compile_path_collection_mapped(&file).unwrap();
+    let (app, plan) = package::describe(dir, compiled.envelope, login(dir), false).unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-account-commands");
+    package::decode(&encode(&app, &plan).unwrap()).unwrap();
 }
 
 #[test]
@@ -235,6 +357,9 @@ fn seeded_collection_commands_require_a_matching_presenter() {
     origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     assert!(origin::decode(&encode(&app, &plain).unwrap()).is_err());
     assert!(origin::decode(&encode(&ordinary, &plan).unwrap()).is_err());
+    let item = menu.replace("-exact-menu=\"file\"", "-exact-menu=\"status\"");
+    let (app, plan) = compile(&item).unwrap();
+    assert_eq!(app.provider(&plan).runner(), "exact-linux-origin-commands");
     for base in [&source, &menu] {
         let controls = base.replace(
             "button \"Done\"",
@@ -251,7 +376,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v8"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for source in [&source, &menu] {
@@ -264,7 +389,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v8"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     }
     for dialog in [
@@ -278,7 +403,7 @@ fn seeded_collection_commands_require_a_matching_presenter() {
         assert!(app
             .provider(&plan)
             .protocol()
-            .ends_with("/origin-commands-v6"));
+            .ends_with("/origin-commands-v8"));
         origin::decode(&encode(&app, &plan).unwrap()).unwrap();
         assert!(origin::decode(&encode(&ordinary, &plan).unwrap()).is_err());
     }
@@ -329,7 +454,7 @@ fn seeded_device_routes_keep_the_origin_boundary() {
     assert!(linked
         .provider(&routes)
         .protocol()
-        .ends_with("/origin-commands-v6"));
+        .ends_with("/origin-commands-v8"));
     origin::decode(&encode(&linked, &routes).unwrap()).unwrap();
     app.payload = Some(Payload::Device(link));
     assert!(origin::decode(&encode(&app, &plan).unwrap()).is_err());
@@ -341,9 +466,9 @@ fn seeded_collection_markdown_picks_an_editor_before_the_first_visit() {
         (
             "fixtures/local",
             Provider::OriginCommands,
-            "/origin-commands-v6",
+            "/origin-commands-v8",
         ),
-        ("release", Provider::AccountCommands, "/account-commands-v6"),
+        ("release", Provider::AccountCommands, "/account-commands-v8"),
     ] {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../apps/notes")
@@ -446,8 +571,18 @@ fn seeded_device_script_checks_the_envelope_and_exports_on_each_load() {
     assert!(package::decode(&package).is_err());
     assert!(exact_linux_api::script::decode(&package).is_err());
 
+    // A module that sends needs the presenter with a client.
+    assert_eq!(app.provider(&plan), Provider::OriginScript);
+    let sends = crate::script_requests::sends("heading");
+    let (sending, _) = origin::describe_script(dir, bytes.clone(), false, sends).unwrap();
+    assert_eq!(sending.provider(&plan), Provider::OriginScriptHttp);
+    let package = encode(&sending, &plan).unwrap();
+    origin::decode_sending(&package).unwrap();
+    assert!(origin::decode_script(&package).is_err());
+
     // A fresh digest cannot make the wrong export or collection usable.
     for payload in [
+        Payload::DeviceScript(bytes.clone(), crate::script_requests::sends("other")),
         Payload::DeviceScript(bytes.clone(), module("other")),
         Payload::DeviceScript(bytes.clone(), Vec::new()),
         Payload::DeviceScript(compile(&source), module("heading")),
@@ -485,7 +620,7 @@ fn seeded_account_script_binds_its_worker_without_changing_the_login_namespace()
         .unwrap()
         .bytes
     };
-    let prepare = |bytes, module| package::prepare(dir, bytes, login(dir), false, module);
+    let prepare = |bytes, module| package::prepare(dir, bytes, login(dir), false, module, "");
     assert!(prepare(bytes.clone(), None).is_err());
     assert!(prepare(plain.clone(), Some(code("heading"))).is_err());
     assert!(prepare(bytes.clone(), Some(code("whoAmI"))).is_err());

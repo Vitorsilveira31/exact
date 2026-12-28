@@ -75,7 +75,7 @@ JSON files are decoded at compile time against the resolved Contract type `<Type
 | `Id<T, carrier>` | Refused unless `Id` carrier matches (`string`/`number`) and explicitly written in `<Type>` | Mismatched carrier (`data-type-mismatch`) |
 | `where lo..hi` / `where !isEmpty` | Every concrete scalar/list value in the JSON file is checked against the refinement predicate at compile time | Concrete violation fails build loudly with JSON pointer (`data-refinement-violated`), closing `LLP 1223.002` D3's untrusted-ingress gap cleanly for trusted build-time data |
 
-- **Exact error reporting (`P13`, `P19`):** Diagnostics report the declaration span in the `.contract` file, the relative data file path, and the RFC 6901 JSON Pointer (e.g., `/14/price: expected number, got string`), capping at `MAX_REFUSALS` (`20`) per compile.
+- **Exact error reporting (`P13`, `P19`):** Diagnostics report the declaration span in the `.contract` file, the relative data file path, and the RFC 6901 JSON Pointer (e.g., `/14/price: expected number, got string`), with at most `MAX_DIAGNOSTICS` (`20`) listed per compile and the others counted by id.
 - **Deterministic bounds (`P18`):** Enforce compile-time limits matching VM runtime bounds before AST/bytecode construction:
   - Raw file size `<= 16 MiB` (`DATA_MAX_FILE_BYTES`, checked via `Read::take(LIMIT + 1)` before buffering).
   - Nesting depth `<= 64` (`MAX_VALUE_DEPTH`).

@@ -44,4 +44,9 @@ pub fn write(output: &Path) {
             fs::write(output.join("updates.links.rs"), updates).unwrap();
         }
     }
+    let text = contract::compile("component App:\n  view:\n    text \"hello\"\n").unwrap();
+    let mut links = exact_core_link::emit(&text).unwrap();
+    assert!(links.contains("driver_text_root"));
+    exact_core_link::enable_plan_updates(&mut links);
+    fs::write(output.join("text_updates.links.rs"), links).unwrap();
 }

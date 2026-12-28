@@ -1,0 +1,60 @@
+component App:
+  state noted = false
+  state draft = ""
+  state more = false
+  state tips = false
+  state turns = 0
+  state agree = false
+  state other = ""
+  state deep = ""
+  action changed(e: ToggleEvent):
+    turns = turns + 1
+    noted = e.newState == "open"
+  action unfold(e: ToggleEvent):
+    more = e.newState == "open"
+  action tip(e: ToggleEvent):
+    turns = turns + 100
+    tips = e.newState == "open"
+  action stow:
+    tips = !tips
+  action flip:
+    noted = !noted
+  action refuse:
+    turns = turns + 10
+  view:
+    column width=360 height=600 padding=10 gap=6 box-sizing="border-box":
+      list listStyle="inset-grouped" width="100%":
+        section:
+          row:
+            text "Above"
+          details open=noted toggle=changed:
+            summary:
+              text "Add note"
+            textarea bind=draft aria-label="Note" height=60 width="100%"
+          row:
+            text "Below"
+      details open=more toggle=unfold direction="rtl" width="100%":
+        summary:
+          text "Terms"
+          input type="checkbox" bind=agree aria-label="Agree"
+        text "Content"
+        details open=more toggle=unfold:
+          summary "Inner"
+          row role="group" aria-label="Fields":
+            input bind=deep aria-label="Deep" placeholder="Deep"
+      column width="100%" role=(tips ? "group" : "none"):
+        column width="100%" role=(tips ? "group" : "none"):
+          column width="100%" role=(tips ? "group" : "none"):
+            details open=tips toggle=tip:
+              summary display="flex":
+                text "Tips"
+              row role="group" aria-label="Notes":
+                textarea bind=other aria-label="Tip" height=40
+      details open=false toggle=refuse:
+        summary "Shut"
+        text "Never"
+      input bind=other aria-label="Other" placeholder="Other"
+      button "Flip" press=flip
+      button "Stow" press=stow
+      text `${turns} turns`
+      text (agree ? "Agreed" : "Not agreed")

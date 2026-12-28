@@ -83,3 +83,87 @@ fn a_refused_modal_command_names_the_called_actions_file() {
         );
     }
 }
+
+#[test]
+fn only_a_reveal_that_names_another_action_ships_its_result() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap().join("reveal-then");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        include_str!("../../apps/hello/app.json"),
+    )
+    .unwrap();
+    let source = r#"component App
+  state last = ""
+  action finished(outcome: string)
+    last = outcome
+  action show(outcome: string)
+    scrollIntoView("end"THEN)
+  view
+    column
+      button "Show" press=show("")
+      text last id="end"
+"#;
+    for (then, exit_code, ships) in [
+        ("", 0, false),
+        (", then=finished", 0, true),
+        (", then=show", 1, false),
+    ] {
+        std::fs::write(app.join("app.contract"), source.replace("THEN", then)).unwrap();
+        let out = temp.path().join(format!("site{exit_code}{ships}"));
+        let result = build(&Build {
+            app: app.clone(),
+            out: out.clone(),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, exit_code, "{:?}", result.findings);
+        let refused = |f: &&exact_diag::Diagnostic| f.message.contains("from a `task`");
+        assert_eq!(
+            result.findings.iter().filter(refused).count(),
+            exit_code as usize
+        );
+        let page = std::fs::read_to_string(out.join("index.html")).unwrap_or_default();
+        assert_eq!(page.contains("beginReveal"), ships, "{then}");
+    }
+}
+
+#[test]
+fn an_action_that_names_itself_for_a_selection_is_refused() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap().join("selection-then");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        include_str!("../../apps/hello/app.json"),
+    )
+    .unwrap();
+    for (retry, exit_code) in [("", 0), (", then=again", 1)] {
+        let source = format!(
+            r#"component App
+  state last = ""
+  action again(outcome: string, start: number, end: number)
+    last = outcome
+    setSelectionRange("draft", 0, 1{retry})
+  action pick
+    setSelectionRange("draft", 1, 2, then=again)
+  view
+    column
+      input id="draft" aria-label="Draft" value="abc"
+      button "Pick" press=pick
+      text last
+"#
+        );
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        let result = build(&Build {
+            app: app.clone(),
+            out: temp.path().join(format!("site-{exit_code}")),
+            development: false,
+            fragment: None,
+        });
+        assert_eq!(result.exit_code, exit_code, "{:?}", result.findings);
+        let refused = |f: &exact_diag::Diagnostic| f.message.contains("the same call again");
+        assert_eq!(result.findings.iter().any(refused), exit_code != 0);
+    }
+}

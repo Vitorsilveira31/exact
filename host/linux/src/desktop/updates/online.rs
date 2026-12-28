@@ -1,7 +1,8 @@
 //! Remote checks may stage bytes. Only the healthy session can change the selection.
 use super::*;
-use exact_delivery::Selection;
+use exact_delivery::{Error, Refusal, Selection};
 use std::{
+    cell::Cell,
     io,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -15,15 +16,26 @@ pub(super) struct Pending {
 
 impl Pending {
     pub(super) fn select(mut self, now: impl FnOnce() -> Option<u64>) -> Result<(), String> {
-        self.store
-            .activate_if_current_at(self.id, SCHEMA.writes, self.before, now)
-            .map_err(detail)
+        let selected = self
+            .store
+            .activate_if_current_at(self.id, SCHEMA.writes, self.before, now);
+        match &selected {
+            Ok(()) => refused::keep(&self.store, None),
+            // Another process has selected a release meanwhile.
+            Err(Error::StaleRelease) => {}
+            Err(error) => {
+                refused::keep(&self.store, Some(Refusal::new(error, self.id.sequence)));
+            }
+        }
+        selected.map_err(detail)
     }
 }
 
 struct Transfer<'a> {
     agent: ureq::Agent,
     cancel: &'a AtomicBool,
+    /// A body stopped early. The store reports that as it reports a full disk.
+    broken: Cell<bool>,
 }
 
 impl Transfer<'_> {
@@ -34,8 +46,11 @@ impl Transfer<'_> {
         Ok(())
     }
 
-    fn get(&self, url: &str, exact: Option<u64>) -> Result<impl Read + '_, String> {
+    /// Requests the metadata, or one file of a release: its sequence and length.
+    fn get(&self, url: &str, file: Option<(u64, u64)>) -> Result<impl Read + '_, Failure> {
         self.check().map_err(detail)?;
+        let sequence = file.map_or(0, |(sequence, _)| sequence);
+        let unanswered = |e: &dyn std::fmt::Display| Failure::new(Network, sequence, e);
         let response = self
             .agent
             .get(url)
@@ -45,12 +60,15 @@ impl Transfer<'_> {
             .header("Accept-Encoding", "identity")
             .header("Cache-Control", "no-cache")
             .call()
-            .map_err(detail)?;
+            .map_err(|e| unanswered(&e))?;
         let status = response.status();
         if status != 200 {
-            return Err(format!(
-                "Update service returned HTTP {status}. Expected 200."
-            ));
+            let detail = format!("Update service returned HTTP {status}. Expected 200.");
+            // Without metadata there, no update is published (LLP 1030.006 §4).
+            if status == 404 && file.is_none() {
+                return Err(detail.into());
+            }
+            return Err(unanswered(&detail));
         }
         let headers = response.headers();
         if headers
@@ -58,16 +76,23 @@ impl Transfer<'_> {
             .iter()
             .any(|v| !v.as_bytes().eq_ignore_ascii_case(b"identity"))
         {
-            return Err("Serve uncompressed Linux update files.".into());
+            return Err(unanswered(&"Serve uncompressed Linux update files."));
         }
         if let Some(value) = headers.get("content-length") {
             let size = value
                 .to_str()
-                .map_err(detail)?
+                .map_err(|e| unanswered(&e))?
                 .parse::<u64>()
-                .map_err(detail)?;
-            if exact.map_or(size > METADATA_JSON_LIMIT as u64, |n| n != size) {
-                return Err("The update service returned an unexpected file length.".into());
+                .map_err(|e| unanswered(&e))?;
+            let detail = "The update service returned an unexpected file length.";
+            match file {
+                None if size > METADATA_JSON_LIMIT as u64 => {
+                    return Err(Failure::new(Signature, 0, detail));
+                }
+                Some((_, bytes)) if size != bytes => {
+                    return Err(Failure::new(Content, sequence, detail));
+                }
+                _ => {}
             }
         }
         Ok(Body {
@@ -85,7 +110,9 @@ struct Body<'a, R> {
 impl<R: Read> Read for Body<'_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         self.transfer.check()?;
-        self.reader.read(buf)
+        let read = self.reader.read(buf);
+        self.transfer.broken.set(read.is_err());
+        read
     }
 }
 
@@ -94,14 +121,15 @@ pub(super) fn fetch(
     active: ActiveRelease,
     cancel: &AtomicBool,
     now: impl Fn() -> Option<u64>,
-) -> Result<Option<Pending>, String> {
+) -> Result<Option<Pending>, Failure> {
     let transfer = Transfer {
         agent: crate::http_agent::agent(),
         cancel,
+        broken: Cell::new(false),
     };
     transfer.check().map_err(detail)?;
     let mut store = app.store()?;
-    let before = store.selection().map_err(detail)?;
+    let before = store.selection().map_err(Failure::of(0))?;
     if before.release != active {
         return Ok(None);
     }
@@ -112,23 +140,48 @@ pub(super) fn fetch(
         .truncate(false)
         .write(true)
         .open(app.config.store_root.join("download.lock"))
-        .map_err(detail)?;
+        .map_err(|e| {
+            let failure = Failure::new(Storage, 0, e);
+            failure.record(&store);
+            failure
+        })?;
     lease.try_lock().map_err(detail)?;
+    match download(app, &transfer, &mut store, before, now) {
+        Ok(Some(id)) => Ok(Some(Pending { store, before, id })),
+        Ok(None) => Ok(None),
+        Err(failure) => {
+            if transfer.check().is_ok() {
+                failure.record(&store);
+            }
+            Err(failure)
+        }
+    }
+}
+
+/// Stages the published release, or returns `None` if it is the one that runs.
+fn download(
+    app: &Installation,
+    transfer: &Transfer,
+    store: &mut Delivery,
+    before: Selection,
+    now: impl Fn() -> Option<u64>,
+) -> Result<Option<ReleaseId>, Failure> {
     let mut metadata = Vec::new();
     transfer
         .get(&app.origin, None)?
         .take(METADATA_JSON_LIMIT as u64 + 1)
         .read_to_end(&mut metadata)
-        .map_err(detail)?;
+        .map_err(|e| Failure::new(Network, 0, e))?;
     transfer.check().map_err(detail)?;
-    if store.selection().map_err(detail)? != before {
+    if store.selection().map_err(Failure::of(0))? != before {
         return Ok(None);
     }
-    let (id, blob) = app.stage(&mut store, &metadata, now())?;
-    if active == ActiveRelease::Staged(id) {
+    let (id, blob) = app.stage(store, &metadata, now())?;
+    if before.release == ActiveRelease::Staged(id) {
         return Ok(None);
     }
-    if store.missing_blobs(id).map_err(detail)?.contains(&blob) {
+    let refused = Failure::of(id.sequence);
+    if store.missing_blobs(id).map_err(&refused)?.contains(&blob) {
         // The bootstrap admits a bare origin as well as a metadata path.
         let parent = app
             .origin
@@ -136,18 +189,24 @@ pub(super) fn fetch(
             .filter(|(base, _)| base.contains("://"))
             .map_or(app.origin.as_str(), |(base, _)| base);
         let url = format!("{parent}/blobs/{}", encode_hex(blob.sha256));
-        let input = transfer.get(&url, Some(blob.bytes))?;
-        store.stage_blob(id, blob.sha256, input).map_err(detail)?;
+        let input = transfer.get(&url, Some((id.sequence, blob.bytes)))?;
+        store.stage_blob(id, blob.sha256, input).map_err(|error| {
+            if transfer.broken.get() {
+                return Failure::new(Network, id.sequence, error);
+            }
+            refused(error)
+        })?;
     }
     transfer.check().map_err(detail)?;
     let mut data = Vec::new();
     store
         .staged_asset(id, ASSET)
-        .map_err(detail)?
+        .map_err(&refused)?
         .read_to_end(&mut data)
-        .map_err(detail)?;
-    app.validate(&data)?;
-    Ok(Some(Pending { store, before, id }))
+        .map_err(|e| Failure::new(Storage, id.sequence, e))?;
+    app.validate(&data)
+        .map_err(|e| Failure::new(Incompatible, id.sequence, e))?;
+    Ok(Some(id))
 }
 
 impl Installation {
@@ -205,7 +264,9 @@ impl Checks {
         let work = thread::Builder::new()
             .name("exact-update".into())
             .spawn(move || {
-                let result = fetch(&app, current, &ticket, timestamp).map(|v| v.map(Box::new));
+                let result = fetch(&app, current, &ticket, timestamp)
+                    .map(|next| next.map(Box::new))
+                    .map_err(|failure| failure.detail);
                 if !ticket.load(Ordering::Acquire) {
                     notify(Completion { ticket, result });
                 }
@@ -232,14 +293,15 @@ impl Checks {
         true
     }
 
-    pub(super) fn publish(&mut self, healthy: bool) {
-        if healthy {
-            if let Some(next) = self.pending.take() {
-                if let Err(e) = next.select(timestamp) {
-                    eprintln!("Cannot select the downloaded Linux update. {e}");
-                }
-            }
+    /// Returns whether there was a downloaded release to select.
+    pub(super) fn publish(&mut self, healthy: bool) -> bool {
+        let Some(next) = self.pending.take_if(|_| healthy) else {
+            return false;
+        };
+        if let Err(e) = next.select(timestamp) {
+            eprintln!("Cannot select the downloaded Linux update. {e}");
         }
+        true
     }
 }
 

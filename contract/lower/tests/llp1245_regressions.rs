@@ -254,6 +254,24 @@ params
 }
 
 #[test]
+fn a_run_time_dial_leaves_param_ranges_checked() {
+    let (params, identities) = radius_params();
+    let design = exact_forma::parse(
+        "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ui.fill = oklch(0.5 0.1 hue)\n\nparams\n  App.radius = 99px\n",
+    )
+    .unwrap();
+    let errors = contract_lower::params::written_ranges(
+        &design,
+        &params,
+        &identities,
+        &contract_lower::forma_vocab(),
+        None,
+    );
+    let lines: Vec<_> = errors.iter().map(|(line, _, e)| (*line, e.id)).collect();
+    assert_eq!(lines, [(10, "forma-param-range")]);
+}
+
+#[test]
 fn virtualized_list_row_root_accepts_fixed_nonnegative_css_lengths_and_tokens() {
     const DESIGN: &str = "\
 forma t
@@ -635,6 +653,7 @@ fn scroll_commands_take_a_computed_list_and_the_page() {
     for own in [
         "type ScrollMetrics = {\n  scrollTop: number,\n}",
         "enum ScrollMetrics = Ready | Waiting",
+        "enum ScrollMetrics = \"ready\" | \"waiting\"",
         "data ScrollMetrics: number = 12",
     ] {
         assert_eq!(check(own, "scrollBy(0, 200)"), None, "{own}");
@@ -761,6 +780,31 @@ fn lower_with_options(
 }
 
 #[test]
+fn containers_extend_only_on_apple_hosts() {
+    for tag in ["column", "row", "view"] {
+        let source = format!("component App:\n  view:\n    {tag} -exact-safe-area-extend=\"start end\":\n      text \"12 days\"\n");
+        for host in ["ios", "macos", "web", "android", "windows", "linux"] {
+            let options = contract_lower::LowerOptions {
+                shortcut_platform: Some(host),
+                ..Default::default()
+            };
+            let result = lower_with_options(&source, options);
+            if matches!(host, "ios" | "macos") {
+                result.unwrap();
+            } else {
+                let error = result.unwrap_err().remove(0);
+                assert_eq!(error.id, "lower-attr-tag");
+                assert!(
+                    error.message.contains("-exact-safe-area-extend")
+                        && error.message.contains(host),
+                    "{error:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn typed_view_events_check_the_payload_after_child_captures() {
     let source = r#"type Sample = { x: number }
 component App:
@@ -827,6 +871,9 @@ fn package_enum_props_check_each_possible_value() {
             r#"["soft", muted ? "bright" : "soft"]"#,
         ),
         ("enum<soft|bright>[]", r#"["bright"]"#),
+        ("string[]", "[]"),
+        ("option<string[]>", "some([])"),
+        ("ReadingRun[]", "[]"),
     ] {
         let errors = tone_value(ty, expr);
         assert!(errors.is_empty(), "{ty} {expr}: {errors:?}");
@@ -1154,4 +1201,234 @@ fn z_index_templates_must_allow_an_integer_or_auto() {
         assert!(errors[0].message.contains("integer"));
     }
     compile("-${a}").unwrap();
+}
+
+#[test]
+fn a_selection_names_an_action_that_takes_its_outcome_and_range() {
+    let source = |args: &str, params: &str| {
+        format!(
+            r#"component App:
+  state log = ""
+  action picked({params}):
+    log = outcome
+  action go:
+    setSelectionRange("draft", 1, 2{args})
+  view:
+    column:
+      textarea id="draft" aria-label="Draft" value=log
+      button "Go" press=go
+"#
+        )
+    };
+    let result = "outcome: string, start: number, end: number";
+    let ticket = format!("ticket: number, {result}");
+    for (args, params) in [
+        (", then=picked", result),
+        (", then=picked(1)", &ticket),
+        (r#", "backward", then=picked(1)"#, &ticket),
+    ] {
+        let (plan, ..) = lower_all_with_design(&source(args, params), None).unwrap();
+        let [action] = plan.selection_actions()[..] else {
+            panic!("the action of {args} is not in the plan");
+        };
+        assert_eq!(plan.str(plan.action(action).name), "picked");
+        assert!(plan.reveal_actions().is_empty());
+    }
+    for (args, params) in [
+        (", then=picked", "outcome: string"),
+        (", then=picked", &ticket),
+        (", then=picked(1)", result),
+        (r#", then=picked("a")"#, &ticket),
+    ] {
+        let errors = lower_all_with_design(&source(args, params), None).unwrap_err();
+        let refused =
+            |e: &contract_lower::LowerError| e.id == "type-set-selection-range" && e.span.line == 6;
+        assert!(
+            errors.iter().any(refused),
+            "{args} with {params}: {errors:?}"
+        );
+    }
+    for args in [
+        r#", then="picked""#,
+        r#", then=picked, "backward""#,
+        ", done=picked",
+    ] {
+        let file = contract_syntax::parse(&source(args, result)).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style);
+        let error = checked.err().expect(args);
+        assert_eq!(error.id, "type-set-selection-range", "{args}: {error}");
+    }
+}
+
+#[test]
+fn a_motion_names_an_action_that_takes_the_held_values() {
+    let source = |args: &str, params: &str| {
+        format!(
+            r#"component App:
+  state open = false
+  state next = "b"
+  action advance({params}):
+    focus("next")
+  action grade:
+    open = true
+    motion({args})
+  view:
+    column:
+      Card(done=advance)
+      box id="card" opacity=(open ? 0 : 1) transition="opacity 200ms"
+      button "Grade" id="next" press=grade
+
+component Card(done: action({params})):
+  view:
+    text "Card"
+"#
+        )
+    };
+    for (args, params, held) in [
+        (r#""card", then=advance"#, "", 0),
+        ("next, then=advance(next)", "id: string", 1),
+    ] {
+        let (plan, ..) = lower_all_with_design(&source(args, params), None).unwrap();
+        let [action] = plan.result_actions()[..] else {
+            panic!("the action of {args} is not in the plan");
+        };
+        assert_eq!(plan.str(plan.action(action).name), "advance");
+        let mut commands = Vec::new();
+        plan.each_code(&mut |code| {
+            for op in exact_plan::bytecode::instructions(&plan.code_at(code)).flatten() {
+                if op.op == exact_plan::Opcode::Command {
+                    let name = plan.str(exact_plan::StrId(op.args[0] as u32));
+                    commands.push((name.to_owned(), op.args[1]));
+                }
+            }
+        });
+        commands.retain(|(name, _)| name != "focus");
+        assert_eq!(commands, [("@moved/advance".to_owned(), 1 + held)]);
+    }
+    for (args, params) in [
+        (r#""card", then=advance"#, "id: string"),
+        (r#""card", then=advance(1)"#, "id: string"),
+        (r#""card", then=advance(next)"#, ""),
+        (r#""card", then=missing"#, ""),
+    ] {
+        let errors = lower_all_with_design(&source(args, params), None).unwrap_err();
+        let refused = |e: &contract_lower::LowerError| e.id == "type-motion" && e.span.line == 8;
+        assert!(
+            errors.iter().any(refused),
+            "{args} with {params}: {errors:?}"
+        );
+    }
+    for args in [
+        r#""card""#,
+        "then=advance",
+        "1, then=advance",
+        r#""card", then="advance""#,
+        r#""card", transition="none", then=advance"#,
+        r#"then=advance, transition="none""#,
+    ] {
+        let file = contract_syntax::parse(&source(args, "")).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style);
+        let error = checked.err().expect(args);
+        assert_eq!(error.id, "type-motion", "{args}: {error}");
+    }
+}
+
+#[test]
+fn a_reveal_names_an_action_that_takes_its_result() {
+    let source = |then: &str, params: &str| {
+        format!(
+            r#"component App:
+  state log = ""
+  action finished({params}):
+    log = outcome
+  action go:
+    scrollIntoView("end", then={then})
+  view:
+    column id="end"
+      button "Go" press=go
+"#
+        )
+    };
+    let choice = r#"ticket: enum<"a", "b">, outcome: string"#;
+    for (then, params) in [
+        ("finished", "outcome: string"),
+        ("finished(1)", "ticket: number, outcome: string"),
+        (r#"finished("a")"#, choice),
+    ] {
+        let (plan, ..) = lower_all_with_design(&source(then, params), None).unwrap();
+        let [action] = plan.reveal_actions()[..] else {
+            panic!("the action of {then} is not in the plan");
+        };
+        assert_eq!(plan.str(plan.action(action).name), "finished");
+    }
+    for (then, params) in [
+        ("finished", "ticket: number, outcome: string"),
+        ("finished(1)", "outcome: string"),
+        ("finished(1)", "ticket: string, outcome: string"),
+        ("finished(1)", "outcome: string, ticket: number"),
+        ("finished(log)", choice),
+        ("other(1)", "outcome: string"),
+    ] {
+        let errors = lower_all_with_design(&source(then, params), None).unwrap_err();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.id == "type-scroll-into-view" && e.span.line == 6),
+            "{then} with {params}: {errors:?}"
+        );
+    }
+    // A binding does not hide the action, and a component can hand one on with values of its own.
+    for source in [
+        r#"component App:
+  state log = ""
+  state place = some("end")
+  action finished(outcome: string):
+    log = outcome
+  action show(finished: string):
+    let name = finished
+    scrollIntoView(name, then=finished)
+  action go:
+    show("end")
+    match place:
+      some(finished):
+        scrollIntoView(finished, then=finished)
+      none:
+        log = ""
+  view:
+    column id="end":
+      button "Go" press=go
+"#,
+        r#"component App:
+  state log = ""
+  state row = 3
+  action finished(n: number, outcome: string):
+    log = `${n} ${outcome}`
+  view:
+    column id="end":
+      Child(tell=finished(row + 1))
+
+component Child(tell: action(string)):
+  state times = 0
+  action other(by: number):
+    times = times + by
+  action look:
+    scrollIntoView("end", then=tell)
+  view:
+    column:
+      button "Look" press=look
+      button `${times}` press=other(2)
+"#,
+    ] {
+        let (plan, ..) = lower_all_with_design(source, None).unwrap();
+        assert_eq!(plan.reveal_actions().len(), 1);
+    }
+    for (then, id) in [
+        ("\"finished\"", "type-scroll-into-view"),
+        ("finished(go())", "type-call-value"),
+    ] {
+        let file = contract_syntax::parse(&source(then, "outcome: string")).unwrap();
+        let checked = contract_types::check(&file, contract_lower::tags::style);
+        let error = checked.err().unwrap();
+        assert_eq!(error.id, id, "{then}: {error}");
+    }
 }

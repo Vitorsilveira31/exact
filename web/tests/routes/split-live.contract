@@ -1,0 +1,32 @@
+type Window = { height: number }
+routes nav:
+  home "/" split width=320 minWidth=600 render=build:
+    detail "/detail" render=build
+  notfound render=build
+component App:
+  resource size = exactViewport() as shape Window
+  state closed = false
+  state wide = 0
+  derive pane = closed || size.height < 500 ? "collapsed" : wide > 0 ? `${wide}` : "none"
+  action follow(url: string):
+    nav = go(nav, url)
+  action open:
+    nav = push(nav, "/detail")
+  action turn:
+    closed = !closed
+  action key(k: string):
+    if k == "[":
+      closed = !closed
+  action slide(value: number):
+    wide = value
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow keydown=key position="relative" width="100%" height=400:
+      for visit in stack(nav) key=visit.id:
+        if visit.name == "home":
+          column navigationKey=`${visit.id}` navigationSplit=pane position="absolute" inset=0 testId="list":
+            text `Width ${wide}`
+            button "Open" press=open
+        if visit.name == "detail":
+          column navigationKey=`${visit.id}` position="absolute" inset=0 testId="detail":
+            button "Sidebar" press=turn
+            input type="range" min=0 max=2000 value=wide input=slide aria-label="Width"

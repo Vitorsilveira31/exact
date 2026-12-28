@@ -70,7 +70,7 @@ component App
         for i in range(200) key=i
           row width="100%" min-height=40
             if i == 8 || i == 10
-              image `http://ADDRESS/${i}.png` testId=`picture-${i}`
+              image `http://ADDRESS/${i}.png` alt="Picture" testId=`picture-${i}`
             else
               text `Row ${i}` testId=`row-${i}`
       button "Advance" press=advance testId="advance"

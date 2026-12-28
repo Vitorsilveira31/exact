@@ -15,6 +15,10 @@ component App
   state late = 0
   action populate
     late = 100
+  state expanded = false
+  action expand
+    expanded = true
+    flashScrollIndicators("answer")
   state requested = 9500
   state left = 30
   state top = 50
@@ -37,6 +41,12 @@ component App
   action reveal
     requested = 1800
     scrollIntoView("rows", "r75", block="start", behavior="instant")
+  state landed = "none"
+  action finished(outcome: string)
+    landed = outcome
+  action uneven(n: number)
+    landed = "none"
+    scrollIntoView("uneven", n, behavior="smooth", then=finished)
   action fill(n: number)
     count = n
   view
@@ -58,23 +68,29 @@ component App
           for f in range(100) key=`f${f}`
             row width="100%" height=90
               text `Tail ${f}` testId=`tail-${f}`
+        list id="uneven" testId="uneven" listStyle="none" virtualized=true estimated-item-height=40 width=120 height=300 flex-shrink=0
+          for u in range(200) key=u
+            row width="100%" height=(u >= 150 ? 20 : u % 3 == 0 ? 40 : 90) testId=`uneven-${u}` background-color="#eeeeee"
+              text `Uneven ${u}`
         column width=120 height=360 flex-shrink=0 inert=dormant
           list testId="sleeping" listStyle="none" virtualized=true initial-item-count=4 estimated-item-height=90 width=120 height=360 flex-shrink=0 scrollTop=opening
             for n in range(100) key=`s${n}`
               row width="100%" height=90
                 text `Item ${n}` testId=`item-${n}`
-      scroll width=200 height=100 flex-shrink=0 overflow-x="auto" overflow-y="auto" scrollLeft=left scrollTop=top testId="pane"
+      scroll id="answer" width=200 height=100 flex-shrink=0 overflow-x="auto" overflow-y="auto" scrollLeft=left scrollTop=top testId="pane"
         -exact-scroll-content-inset="10px 15px 20px 5px"
-        column width=500 height=500 flex-shrink=0
+        column width=500 height=(expanded ? 600 : 500) flex-shrink=0
       scroll testId="chart" width=200 height=40 flex-shrink=0 overflow-x="scroll" overflow-y="hidden" scroll-start="end"
         row width=600 height=40 flex-shrink=0
           text `${count} weeks`
       text `${ends}:${moves}:${observed}` testId="events"
       text `${count}` testId="count"
       text `${requested}` testId="request"
+      text landed testId="landed"
       row
         button "Populate" press=populate testId="populate"
         button "Across" press=across testId="across"
+        button "Expand" press=expand testId="expand"
         button "Down" press=down testId="down"
         button "Start" press=start testId="start"
         button "Seek" press=seek testId="seek"
@@ -88,3 +104,5 @@ component App
         button "Activate" press=activate testId="activate"
         button "Pause" press=pause testId="pause"
         button "Resume" press=resume testId="resume"
+        for u in [5, 60, 63, 185, 175, 57] key=u
+          button `To ${u}` press=uneven(u) testId=`to-${u}`

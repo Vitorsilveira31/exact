@@ -11,7 +11,7 @@ import UIKit
       let activity = try showRecording(started: Date())
       return { await activity.end(nil, dismissalPolicy: .immediate) }
     }
-  } catch ModuleCallError.grantDenied {
+  } catch ModuleCallError.permissionDenied {
     return try helpWithMicrophone(UIApplication.shared.applicationState)
   }
   control.wantsMicrophone = false

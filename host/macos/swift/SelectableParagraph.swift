@@ -16,9 +16,15 @@ import AppKit
     acceptsPointer ? super.hitTest(point) : nil
   }
 
+  override func mouseDown(with event: NSEvent) {
+    super.mouseDown(with: event)
+    passMacDoubleClick(self, event)
+  }
+
   static func display(_ reader: MacParagraph, _ source: NSAttributedString) {
     guard let storage = reader.textStorage else { return }
-    let text = placeAtoms(reader.links?.applying(.link, to: source) ?? source, reader)
+    let lines = readerLines(source, reader)
+    let text = placeAtoms(reader.links?.applying(.link, to: lines) ?? lines, reader)
     // Editing the empty buffer makes AppKit discover keyboard input sources.
     if storage.length == 0, text.length > 0, let content = reader.textContentStorage {
       content.textStorage = NSTextStorage(attributedString: text)
@@ -67,10 +73,14 @@ import AppKit
     text.acceptsPointer = !pointerNone
     if let label = view.label, let container = text.textContainer {
       let links = ParagraphLinks(snapshot, id, matching: label.text)
-      if links != text.links || !text.string.utf8.elementsEqual(label.text.utf8) {
+      // VoiceOver reads this text, and AppKit redraws a covered window later.
+      if (label.ellipsis && view.needsDisplay) || macosHasLanguages || links != text.links
+        || !text.string.utf8.elementsEqual(label.text.utf8)
+      {
         text.links = links
         display(text, view.readerText(label))
       }
+      label.smoothing.apply(to: text)
       let clamp = label.clamp
       let mode: NSLineBreakMode =
         label.ellipsis && clamp > 0
@@ -81,6 +91,7 @@ import AppKit
     }
     if text.isSelectable != enabled { text.isSelectable = enabled }
     text.setAccessibilityHidden(view.axHidden)
+    nameMacText(text, snapshot, id)
     text.setAccessibilityIdentifier(view.axIdentifier)
     text.bindOwner(host, id)
     text.selectionWatch.bind(host, id, view, text)

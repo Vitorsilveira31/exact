@@ -1,0 +1,26 @@
+The Android shapes of these roles in schema.json (`symbolGlyphs`, `material`) are
+Google's Material Symbols Outlined at 24 px, weight 400:
+
+  share            share
+  forward-chevron  chevron_right
+  close            close
+  add              add
+  search           search
+  minus            remove
+  play-fill        play_arrow, filled
+  filter           filter_list
+  settings         settings
+  person-fill      account_circle, filled
+  camera           photo_camera
+  chooser          unfold_more
+  info-fill        info, filled
+  info             info
+  person           account_circle
+  play             play_arrow
+  heart            favorite
+
+They come from https://github.com/google/material-design-icons (symbols/web) under
+the Apache License 2.0, whose text is in LICENSE-material-symbols.
+
+Changes: the coordinates are moved from the view box `0 -960 960 960` to a zero
+origin and divided by 40, for a 24-unit box. Subpaths that draw nothing are left out.

@@ -21,7 +21,7 @@ final class DocumentRequest {
 }
 
 final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
-  private var request: DocumentRequest?
+  fileprivate var request: DocumentRequest?
   private var types: [UTType] = []
   private var flags: UInt32 = 0
 
@@ -40,9 +40,13 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
     let label = snapshot.name(id)
     setTitle(label.isEmpty ? "Choose File" : label, for: .normal)
     accessibilityLabel = currentTitle
-    isEnabled = node.flags & SceneFlag.disabled == 0 && !snapshot.inert(id)
+    isEnabled = node.flags & SceneFlag.disabled == 0
     flags = (snapshot.row(id, .formcontrol) as ExactSceneFormControl?)?.flags ?? 0
     types = PickedFiles.types(snapshot.text(id), owner: host)
+  }
+
+  override var isUserInteractionEnabled: Bool {
+    didSet { if !isUserInteractionEnabled { retire() } }
   }
 
   override func didMoveToSuperview() {
@@ -98,17 +102,29 @@ final class SceneFilePicker: ScenePickerButton, UIDocumentPickerDelegate {
       }.result
       let input = self?.finish(request)
       switch result {
-      case .failure(let error):
-        guard input != nil, let self, self.window != nil else { return }
-        self.setTitle(error.localizedDescription, for: .normal)
-        UIAccessibility.post(notification: .announcement, argument: error.localizedDescription)
+      case .failure:
+        guard let input, let self else { return }
+        if linksFileError() && self.flags & 256 != 0 {
+          self.deliver(input, "", events: [.fileerror])
+        } else if self.recipient(input) != nil {
+          // A fresh error has no provider name, URL or underlying error.
+          UIAccessibility.post(
+            notification: .announcement, argument: CocoaError(.fileReadUnknown).localizedDescription
+          )
+        }
       case .success(let files):
-        guard let input, let self, self.deliver(input, files.payload) else {
+        guard let input, let self, let host = self.host, self.deliver(input, files.payload) else {
           Task.detached { [dir = files.directory] in try? FileManager.default.removeItem(at: dir) }
           return
         }
-        registerPickedFiles(self, files, urls.count)
+        registerPickedFiles(host, files.directory, files.paths)
       }
     }
   }
+}
+
+@MainActor func openFilePicker(_ button: UIButton) -> UIViewController? {
+  guard let file = button as? SceneFilePicker, file.request?.active != true else { return nil }
+  file.sendActions(for: .primaryActionTriggered)
+  return file.request?.picker
 }

@@ -1,0 +1,4 @@
+{
+  "app": { "name": "Reader", "id": "dev.exact.reader" },
+  "packages": ["local/reader"]
+}

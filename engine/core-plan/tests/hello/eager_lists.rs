@@ -210,7 +210,7 @@ fn eager_percentage_height_requires_unambiguous_parent_limits() {
 }
 
 #[test]
-fn eager_percentage_height_requires_block_flow_around_the_parent() {
+fn eager_percentage_height_uses_the_lists_used_height() {
     let source = r#"component App:
   view:
     list listStyle="none" height=48 width=120:
@@ -226,12 +226,12 @@ fn eager_percentage_height_requires_block_flow_around_the_parent() {
         view height="100%"
 "#
         );
-        let gaps = admit(&compile(&wrapped)).unwrap().missing;
+        let rects = super::layout(&compile(&wrapped));
         assert_eq!(
-            gaps.get("list.row-percentage-height"),
-            Some(&1),
-            "{parent}: {gaps:?}"
+            rects[1].height,
+            if parent == "section" { 48 } else { 32 } * 64
         );
+        assert_eq!(rects[2].height, rects[1].height, "{parent}");
     }
     let nested = source.replace("view height", r#"list listStyle="none" height"#);
     let gaps = admit(&compile(&nested)).unwrap().missing;
@@ -802,5 +802,91 @@ fn eager_flex_width_accepts_a_full_width_list_in_a_row_with_width() {
         let source = format!("{source}      {sibling}\n");
         let gaps = admit(&compile(&source)).unwrap().missing;
         assert_eq!(gaps.get("list.eager-cross-size"), Some(&1), "{source}");
+    }
+}
+
+#[test]
+fn half_height_rows_follow_the_list_and_keep_their_keys() {
+    use exact_core::layout_seam::Constraints;
+    use exact_core_plan::StyleColumn;
+    for row in ["li", "row", "column", "view", "text item"] {
+        let source = format!(
+            r#"component App:
+  state tall = false
+  action resize:
+    tall = !tall
+  view:
+    list listStyle="none" height=(tall ? 300 : 200):
+      for item in ["a", "b"] key=item:
+        {row} height="50%"
+"#
+        );
+        let plan = compile(&source);
+        exact_core_link::admit_ios(&plan, false).unwrap();
+        for column in [StyleColumn::Ios, StyleColumn::Web] {
+            let mut s =
+                super::boot(&plan, 1, Constraints::new(320 * 64, 640 * 64), column).unwrap();
+            let rows = |height: i32, s: &exact_core_plan::Session| {
+                let scene = s.reader();
+                [1, 2].map(|i| {
+                    let n = scene.node_at(i).unwrap();
+                    let r = n.layout.unwrap().rect;
+                    assert_eq!(
+                        (r.y, r.height),
+                        ((i as i32 - 1) * height * 64, height * 64),
+                        "{row}"
+                    );
+                    n.id
+                })
+            };
+            let ids = rows(100, &s);
+            s.action(exact_plan::ActionsId(0), &[]).unwrap();
+            assert_eq!(rows(150, &s), ids);
+        }
+    }
+}
+
+#[test]
+fn half_height_rows_in_an_automatic_list_size_to_content() {
+    let source = r#"component App:
+  view:
+    list listStyle="none":
+      for item in ["a", "b"] key=item:
+        li height="50%":
+          view height=24
+"#;
+    let literal = super::layout(&compile(&source.replace("50%", "auto")));
+    assert_eq!(literal[0].height, 48 * 64);
+    assert_eq!(super::layout(&compile(source)), literal);
+}
+
+#[test]
+fn windowed_half_height_rows_track_a_resized_port() {
+    use exact_core::layout_seam::Constraints;
+    let source = r#"component App:
+  view:
+    list virtualized=true listStyle="none" height="100%" width=120 estimated-item-height=40 testId="window":
+      for item in range(4) key=item:
+        view height="50%"
+"#;
+    let plan = compile(source);
+    let space = |height| Constraints::new(120 * 64, height * 64);
+    let mut s = super::boot(&plan, 1, space(200), exact_core_plan::StyleColumn::Ios).unwrap();
+    let id = s.target("window").unwrap();
+    for height in [200, 300] {
+        s.resize_roots(&[id], space(height)).unwrap();
+        assert!((0..10).any(|_| {
+            let feedback = s.report_window(id, 0.).unwrap();
+            while let Some(r) = s.take_revision() {
+                s.acknowledge(r.epoch).unwrap();
+            }
+            feedback.measured
+        }));
+        assert_eq!(s.window_extent(id), Some(f64::from(height * 2)));
+        let reader = s.reader();
+        for i in 1..=8 {
+            let frame = reader.node_at(i).unwrap().layout.unwrap().rect;
+            assert_eq!(frame.height, height * 32, "wrapper or child {i}");
+        }
     }
 }

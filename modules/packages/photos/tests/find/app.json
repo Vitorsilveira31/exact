@@ -1,0 +1,7 @@
+{
+  "app": {"id": "dev.exact.find", "name": "Find"},
+  "packages": ["@exact/photos"],
+  "grants": ["photos.library"],
+  "apple": {"permissions": {"NSPhotoLibraryUsageDescription": "Finds the photo you took with a reading."}},
+  "permissions": {"android.permission.READ_MEDIA_IMAGES": "Finds the photo you took with a reading."}
+}

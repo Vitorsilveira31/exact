@@ -510,17 +510,24 @@ final class ImageDiskCache: @unchecked Sendable {
   }
 
   // Only a bundle lookup can fall back to a named UIKit asset.
-  static func decodeAsset(_ name: String, appFile: Bool, bucket: Int) throws -> LoadedImage? {
+  static func decodeAsset(_ name: String, appFile: Bool, bucket: Int, picture: Data? = nil) throws
+    -> LoadedImage?
+  {
     func decode(_ source: CGImageSource?, scale: CGFloat = 1) throws -> LoadedImage {
-      let (cg, size) = try ImagePixels.decode(source) {
-        min(CGFloat(bucket), max($0.width, $0.height))
-      }
+      let whole = CGFloat(bucket) == ImagePixels.whole.width
+      let (cg, size) =
+        try (whole ? ImagePixels.undecoded(source) : nil)
+        ?? ImagePixels.decode(source) { min(CGFloat(bucket), max($0.width, $0.height)) }
       let natural = CGSize(width: size.width / scale, height: size.height / scale)
       return LoadedImage(cg, natural: natural, mode: .automatic)
     }
+    if let picture { return try decode(ImagePixels.source(picture)) }
     if appFile {
-      let files = ExactAppFiles(home: NSHomeDirectory(), mac: nil)
-      return try decode(files.source(name))
+      let (data, file) = try ExactAppFiles(home: NSHomeDirectory(), mac: nil).imageBytes(
+        name, limit: ImagePixels.encodedLimit)
+      let image = try decode(ImagePixels.source(data))
+      image.file = file
+      return image
     }
     if let source = try imageDataURL(name, limit: encodedLimit) { return try decode(source) }
     // A computed source can supply a scheme absent from the plan.
@@ -545,7 +552,7 @@ final class ImageDiskCache: @unchecked Sendable {
     -> LoadedImage
   {
     let (cg, natural) = try ImagePixels.decode(ImagePixels.source(data), pixels: pixels, fit: fit)
-    if fit == 4 {
+    if fit == 4, pixels != ImagePixels.whole {
       let safeScale = (scale.isFinite && scale > 0) ? scale : 1.0
       let boxW = max(1, pixels.width.isFinite ? pixels.width : 1)
       let boxH = max(1, pixels.height.isFinite ? pixels.height : 1)

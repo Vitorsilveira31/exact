@@ -55,6 +55,7 @@ fn differs(plan: &Plan, value: &Value, ty: TypesId, path: &mut String) -> Option
             })
         }
         _ if value.conforms(plan, ty) => None,
+        (TypeKind::String, v) if v.is_str() => Some("a string outside the declared enum".into()),
         (kind, _) => Some(format!(
             "a {kind:?} was declared, and {} answered",
             found(value)
@@ -62,8 +63,7 @@ fn differs(plan: &Plan, value: &Value, ty: TypesId, path: &mut String) -> Option
     }
 }
 
-/// A value as a refusal names it: a scalar itself (a string cut to 40
-/// characters), anything larger by its kind and size.
+/// A value as a refusal names it. It can reach a log, so no string's text is in it.
 fn found(value: &Value) -> String {
     match value {
         Value::Number(n) => format!("{n}"),
@@ -73,13 +73,6 @@ fn found(value: &Value) -> String {
         Value::Option(Some(v)) => format!("some({})", found(v)),
         Value::List(items) => format!("a list of {}", items.len()),
         Value::Record(items) => format!("a record of {} fields", items.len()),
-        _ => {
-            let text = value.as_str().unwrap_or_default();
-            let mut cut: String = text.chars().take(40).collect();
-            if cut.len() < text.len() {
-                cut.push('…');
-            }
-            format!("{cut:?}")
-        }
+        _ => "a string".into(),
     }
 }

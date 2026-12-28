@@ -49,7 +49,7 @@ pub const SLICES: &[Slice] = &[
         dir: "clipboard",
         slice: "core",
         schema: exact_pkg_clipboard::schema,
-        swift: &["swift/ExactClipboard.swift"],
+        swift: &["swift/ExactClipboard.swift", "swift/Sanitizer.swift"],
     },
     Slice {
         dir: "device",
@@ -103,7 +103,10 @@ pub const SLICES: &[Slice] = &[
         dir: "notifications",
         slice: "local",
         schema: exact_pkg_notifications::schema,
-        swift: &["swift/ExactNotifications.swift"],
+        swift: &[
+            "swift/ExactNotifications.swift",
+            "swift/NotificationPath.swift",
+        ],
     },
     Slice {
         dir: "oauth",
@@ -115,7 +118,13 @@ pub const SLICES: &[Slice] = &[
         dir: "photos",
         slice: "picker",
         schema: exact_pkg_photos::schema,
-        swift: &["swift/ExactPhotos.swift"],
+        swift: &[],
+    },
+    Slice {
+        dir: "photos",
+        slice: "library",
+        schema: exact_pkg_photos::schema,
+        swift: &[],
     },
     Slice {
         dir: "sign-in",
@@ -271,8 +280,8 @@ fn every_swift_slice_typechecks_alone_and_with_its_package() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    // Seventeen slices, the recording control and three combined packages.
-    assert_eq!(passed, 21);
+    // Eighteen slices, the recording control and four combined packages.
+    assert_eq!(passed, 23);
     assert_eq!(packages().len(), 13);
     println!("Swift 6 typecheck against iphonesimulator: {passed} modules");
 }
@@ -704,4 +713,193 @@ fn seeded_adapter_guards_fail_their_probes() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     assert!(!all.is_empty(), "no seed ran");
     println!("seeds refused: {}", all.len());
+}
+
+#[test]
+#[ignore = "needs the iOS Simulator"]
+fn photo_provider() {
+    let slice = SLICES.iter().find(|s| s.dir == "photos").unwrap();
+    typecheck(&[slice], "photos-provider", &|_, s| s).unwrap();
+    let device = Device::create();
+    let probe = harness::Probe {
+        name: "photo-provider",
+        dir: "photos",
+        slices: &["picker"],
+        swift: "PhotoProviderProbe.swift",
+        support: &[],
+        rust_core: None,
+        checks: 7,
+    };
+    for (tag, edits, failure) in [
+        ("pass", None, ""),
+        ("path", Some(("app:/tmp/", "app:/wrong/")), "temporary copy"),
+        (
+            "generation",
+            Some(("generation: call.generation", "generation: 1")),
+            "new generation",
+        ),
+        (
+            "presentation",
+            Some(("if ended {", "if !ended {")),
+            "late presentation",
+        ),
+        ("swipe", Some(("finish([])", "return")), "swipe"),
+        (
+            "limit",
+            Some(("size <= policy.maxBytesPerItem", "true")),
+            "size limit",
+        ),
+    ] {
+        let result = run_probe(
+            &device,
+            &probe,
+            &probe_tag(&probe, tag),
+            &|_, rel, mut src| {
+                if rel.ends_with("Module.swift") {
+                    src = src.replace(
+                        "let directory",
+                        "let probe = Presentation()\n  let directory",
+                    );
+                }
+                if rel.ends_with("PickerProvider.swift") {
+                    src = src
+                        .replace("context.present(call)", "probe.present(call)")
+                        .replace(
+                            "try context.registerPickedFiles",
+                            "probe.registerPickedFiles",
+                        )
+                        .replace(
+                            "picker?.dismiss(animated: false)",
+                            "self.probe.dismissed = picker != nil",
+                        );
+                }
+                if let Some((from, to)) = edits {
+                    src = src.replace(from, to);
+                }
+                src
+            },
+        );
+        if failure.is_empty() {
+            assert_eq!(result.unwrap(), probe.checks);
+        } else {
+            let error = result.expect_err(&format!("seed {tag} passed"));
+            assert!(error.contains(failure), "{error}");
+        }
+    }
+}
+
+/// Reads the Simulator's own photo library through PhotoKit.
+#[test]
+#[ignore = "needs the iOS Simulator"]
+fn photo_library() {
+    let device = Device::create();
+    for (tag, answer, checks, edits, failure) in [
+        ("pass", "grant", 28, ("\0", ""), ""),
+        ("limited", "grant", 3, ("\0", ""), ""),
+        (
+            "registry",
+            "grant",
+            0,
+            ("paths: [(path,", "paths: [(\"missing\","),
+            "a session copy",
+        ),
+        ("refused", "revoke", 2, ("\0", ""), ""),
+        ("bound", "grant", 0, ("\">=\"", "\">\""), "newest first"),
+        (
+            "order",
+            "grant",
+            0,
+            ("ascending: false", "ascending: true"),
+            "newest first",
+        ),
+        (
+            "limit",
+            "grant",
+            0,
+            ("options.fetchLimit =", "_ ="),
+            "the limit",
+        ),
+        (
+            "access",
+            "revoke",
+            0,
+            ("status: .denied", "status: .granted"),
+            "a refusal is an answer",
+        ),
+        (
+            "unsupported",
+            "grant",
+            0,
+            ("[.jpeg,", "[.tiff, .jpeg,"),
+            "a TIFF file",
+        ),
+        (
+            "large",
+            "grant",
+            0,
+            ("data.count <= 50", "data.count <= 500"),
+            "a file above 50 MiB",
+        ),
+        (
+            "empty",
+            "grant",
+            0,
+            ("!data.isEmpty", "true"),
+            "an empty file",
+        ),
+        (
+            "network",
+            "grant",
+            0,
+            (", PHPhotosError.networkError", ""),
+            "PhotoKit's error 3169",
+        ),
+        (
+            "cancelled",
+            "grant",
+            0,
+            ("case is CancellationError, ", "case "),
+            "PhotoKit ended the read",
+        ),
+        (
+            "late",
+            "grant",
+            0,
+            ("if Task.isCancelled {", "if false {"),
+            "a call cancelled after an empty",
+        ),
+    ] {
+        let probe = harness::Probe {
+            name: "photo-library",
+            dir: "photos",
+            slices: &["library"],
+            swift: "PhotoLibraryProbe.swift",
+            support: &[],
+            rust_core: None,
+            checks,
+        };
+        device.photo_access(answer);
+        let result = run_probe(&device, &probe, &probe_tag(&probe, tag), &|_, _, src| {
+            let src = src.replace(
+                "PHImageManager.default().requestImageDataAndOrientation",
+                "PhotoReads().requestImageDataAndOrientation",
+            );
+            if tag == "limited" {
+                // simctl can only grant or deny. Supply the two PhotoKit values the device cannot seed.
+                src.replace(
+                    "PHPhotoLibrary.authorizationStatus(for: .readWrite)",
+                    "PHAuthorizationStatus.limited",
+                )
+                .replace("asset.creationDate", "Optional<Date>.none")
+            } else {
+                src.replace(edits.0, edits.1)
+            }
+        });
+        if failure.is_empty() {
+            assert_eq!(result.unwrap(), probe.checks, "{tag}");
+        } else {
+            let error = result.expect_err(&format!("seed {tag} passed"));
+            assert!(error.contains(failure), "{tag}: {error}");
+        }
+    }
 }

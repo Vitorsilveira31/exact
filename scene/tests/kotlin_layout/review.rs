@@ -1,6 +1,26 @@
 use super::*;
 
 #[test]
+fn android_reader_includes_gradient_layers_only_when_selected() {
+    let runtime = generator::Runtime { native: true, ..runtime() };
+    let mut source = generator::read_table("tables/scene.json");
+    let (plain, plain_id) = generator::android_reader_from_source(source.clone(), &runtime);
+    assert!(!plain.contains("GradientLayer"));
+    let gradient = source["tables"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["name"] == "LinearGradient")
+        .unwrap();
+    let extra = gradient["layer_fields"].take();
+    gradient["fields"].as_array_mut().unwrap().extend_from_slice(extra.as_array().unwrap());
+    let (layered, layered_id) = generator::android_reader_from_source(source, &runtime);
+    assert!(layered.contains("object SceneGradientLayer"));
+    assert!(layered.contains("SceneLinearGradient.OFFSET_ABOVE + 0"));
+    assert_ne!(plain_id, layered_id);
+}
+
+#[test]
 fn android_reader_requires_catalogue_and_explicit_row_root() {
     let (text, fingerprint) = kotlin();
     let mut source = generator::read_table("tables/scene.json");

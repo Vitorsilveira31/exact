@@ -1,5 +1,42 @@
-//! A slider's rail and thumb, for a window that paints itself.
+//! A slider's rail, marks and thumb, for a window that paints itself.
 use super::*;
+use exact_core_engine::{forms::FormState, CoreEngine, TerminalCompanion};
+
+/// The engine that holds a slider's `list`.
+pub trait Suggestions {
+    fn track_marks(
+        &self,
+        scene: &Snapshot,
+        companion: &TerminalCompanion,
+        node: u32,
+    ) -> Option<(FormState, Vec<f64>)>;
+}
+
+impl<const D: bool, const E: bool, const R: bool, const S: u32> Suggestions
+    for CoreEngine<D, E, R, S>
+{
+    fn track_marks(
+        &self,
+        scene: &Snapshot,
+        companion: &TerminalCompanion,
+        node: u32,
+    ) -> Option<(FormState, Vec<f64>)> {
+        self.track_marks(scene, companion, node)
+    }
+}
+
+/// Where the track shows a mark, from 0 to 1.
+fn marks(view: &View<'_>, node: u32, track: Rect) -> Vec<f32> {
+    let engine = view.suggestions;
+    let read = engine.and_then(|e| e.track_marks(view.snapshot, view.companion, node));
+    let Some((state @ FormState::Range { min, max, .. }, marks)) = read else {
+        return Vec::new();
+    };
+    let shown = state.spaced(&marks, track.w.into()).iter();
+    shown
+        .map(|at| ((at - min) / (max - min).max(f64::EPSILON)) as f32)
+        .collect()
+}
 
 pub(crate) fn slider_track(bounds: Rect) -> Rect {
     let inset = (bounds.w / 2).min(12);
@@ -37,20 +74,29 @@ pub(super) fn draw<const HARDWARE: bool>(
         palette.tone(Tone::Accent, [0x0067c0ff, 0x60cdffff])
     };
     let track = slider_track(rect);
-    let done = pixel(position * track.w as f32);
-    let x = track.x + done;
+    let rtl = flags & flag::LAYOUTRTL != 0;
+    let w = pixel(position * track.w as f32);
+    let done = Rect { w, ..track }.mirror(track, rtl);
+    let x = if rtl { done.x } else { done.x + w };
     let y = track.y + 2;
     let grid = native.grid();
     let clip = grid.clip(clip.within(rect));
-    for (part, color) in [
+    // Under the rail, where the thumb covers the mark of its value.
+    let marks = marks(view, id, track).into_iter().map(|at| {
+        let x = track.x + pixel(at * track.w as f32) - 1;
+        let mark = Rect::new(x, track.y + track.h + 2, 2, 4);
+        (mark.mirror(track, rtl), rail)
+    });
+    for (part, color) in marks.chain([
         (track, rail),
-        (Rect { w: done, ..track }, accent),
+        (done, accent),
         (Rect::new(x - 9, y - 9, 18, 18), rail),
         (Rect::new(x - 8, y - 8, 16, 16), palette.canvas()),
         (Rect::new(x - 5, y - 5, 10, 10), accent),
-    ] {
+    ]) {
         let part = grid.rect(part);
-        let round = [(part.h / 2, part.h / 2); 4];
+        let radius = part.w.min(part.h) / 2;
+        let round = [(radius, radius); 4];
         let ink = faded(color, alpha);
         let queued = batch
             .as_mut()

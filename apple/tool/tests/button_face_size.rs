@@ -16,13 +16,17 @@
 //!    shrinking), symbol removal or failure sends `(0, 0)` against the child's current source to
 //!    clear stale layout width (without sending `(0, 0)` for a nonempty non-symbol image), and
 //!    recycling resets `reportedFace`.
-//! 4. P9: compiling `Button.swift` without `-D IMAGES` emits no `didMoveToWindow` override.
-//! 5. Paired W1 negative controls fail on real UIKit.
+//! 4. A right-to-left button mirrors a left-to-right one, and its chevron points along the line.
+//! 5. P9: compiling `Button.swift` without `-D IMAGES` emits no `didMoveToWindow` override.
+//! 6. Paired W1 negative controls fail on real UIKit.
 
 use exact_apple_tool::simulator::Simulator;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "../src/build/activation.rs"]
+mod activation;
 
 fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -84,7 +88,7 @@ import UIKit
 typealias SceneButtonBase = UIButton
 
 enum SceneTable: UInt32 {
-  case slop = 1, imagesource = 2, imagestyle = 3, textstyle = 4
+  case slop = 1, imagesource = 2, imagestyle = 3, textstyle = 4, covered = 5
 }
 enum SceneKind: UInt32 { case button = 3, text = 2, image = 4 }
 enum SceneFlag {
@@ -92,6 +96,7 @@ enum SceneFlag {
   static let layoutRtl: UInt32 = 1 << 1
   static let imageLazy: UInt32 = 1 << 2
 }
+struct ExactSceneCovered { var whole: UInt32 = 0 }
 struct ExactSceneHeader { var session: UInt64 = 7; var revision: UInt64 = 1; var generation: UInt32 = 1 }
 struct ExactSceneNode {
   var node: UInt32 = 0; var generation: UInt32 = 1; var kind: UInt32 = 3; var flags: UInt32 = 0
@@ -102,6 +107,7 @@ struct ExactSceneNode {
 struct ExactSceneSlop { var top: Float = 0; var left: Float = 0; var bottom: Float = 0; var right: Float = 0 }
 struct ExactSceneImageSource { var kind: UInt32 = 0 }
 struct ExactSceneImageStyle {
+  var symbol_rendering: UInt32 = 4
   var fit: UInt32 = 0; var tint: UInt32 = 0; var light: UInt32 = 0; var dark: UInt32 = 0; var extend: UInt32 = 0
 }
 struct ExactSceneTextStyle { var weight: UInt32 = 0 }
@@ -135,6 +141,9 @@ final class SceneImageView: UIView {
   }
   var hasActiveImageInterest = false
   var recycledImage = false
+  var renewed = false
+  var symbolSource = ""
+  let symbolFace = UIImageView()
   var listSymbol = false
   var preferredSymbolConfiguration: UIImage.SymbolConfiguration?
   var imageEdges: UInt32 = 0
@@ -146,9 +155,16 @@ final class SceneImageView: UIView {
   func shows(symbol: String, _ font: UIFont?) -> Bool { false }
   func configure(
     source: String, kind: UInt32, fit: UInt32, tint: UIColor?, label: String,
-    loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?,
+    loader: ImageLoader, initialSize: CGSize?, lazy: Bool, symbolFont: UIFont?, symbolValue: UInt32,
     onNatural: @escaping (CGSize?) -> Void
-  ) {}
+  ) {
+    if symbolFace.superview == nil { addSubview(symbolFace) }
+    if symbolSource != source || symbolFont != nil {
+      let size = symbolFont.map { UIImage.SymbolConfiguration(font: $0) }
+      symbolFace.image = UIImage(systemName: source, withConfiguration: size)
+    }
+    (symbolSource, renewed) = (source, false)
+  }
 }
 
 func exact_images_snapshot_source(
@@ -226,6 +242,7 @@ final class Snapshot {
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
     case .imagesource: return imageSources[id] as? T
+    case .imagestyle: return ExactSceneImageStyle() as? T
     default: return nil
     }
   }
@@ -243,6 +260,7 @@ final class SessionView: UIView {
   var flushingButtonFaceSizes = false
   var reportedBatches: [[(UInt32, UInt32, Float, Float, String)]] = []
   var takeCount = 0
+  var sampled = Set<UInt32>()
 
   func platformFont(_ id: UInt32) -> UIFont {
     snapshot?.fonts[id] ?? .systemFont(ofSize: 17)
@@ -257,6 +275,9 @@ final class SessionView: UIView {
   func take() { takeCount += 1 }
 }
 
+@MainActor func reportListsHook(_ host: SessionView, above pictures: some Sequence<UInt32>) {
+  host.sampled = Set(pictures)
+}
 @MainActor func sceneButtonFace(_ s: Snapshot, _ id: UInt32) -> ButtonFaceOverride? { s.faces[id] }
 // PRODUCTION_HOOKS_PLACEHOLDER
 
@@ -474,21 +495,116 @@ struct ButtonFaceSizeMain {
     host.controlFace(20)
     check(host.flushButtonFaceSizes(), "reused recycled button must report its face again")
 
+    // A decoded picture and the caption can share the synchronous flush.
+    host.sampled = []
+    host.queueImageSize(7, 1, 42, 1, "photo", CGSize(width: 60, height: 100))
+    host.reportButtonFaceSize(21, 1, "ellipsis", CGSize(width: 32, height: 32))
+    check(host.flushButtonFaceSizes(), "the mixed batch stayed pending")
+    check(host.sampled == [21, 42], "the mixed batch missed the scroll position")
+    check(Set(host.reportedBatches.last!.map { $0.0 }) == host.sampled, "the mixed batch split")
+
+    snap.childrenMap[20] = [21]
+    for symbol in ["chevron.forward", "ellipsis"] {
+      snap.setSymbol(21, source: symbol)
+      var small: Float = 0
+      for size: UInt32 in [2, 3] {
+        snap.faces[20] = ButtonFaceOverride(style: 6, controlSize: size, cornerStyle: 7)
+        host.controlFace(20)
+        check(host.flushButtonFaceSizes(), "changing the circle must report its new size")
+        let report = host.reportedBatches.last![0]
+        check(report.2 == report.3 && report.2 > small, "circle size \(size): \(report)")
+        small = report.2
+        btn2.frame.size = CGSize(width: CGFloat(report.2), height: CGFloat(report.3))
+        btn2.layoutIfNeeded()
+        let center = btn2.imageView!.center
+        check(btn2.configuration?.cornerStyle == .capsule
+          && abs(center.x - btn2.bounds.midX) <= 1 && abs(center.y - btn2.bounds.midY) <= 1,
+          "circle must center \(symbol) at size \(size): \(center) in \(btn2.bounds)")
+      }
+    }
+
+    for (mask, top, right, bottom, left) in [(15, 4, 12, 4, 12), (8, 0, 0, 0, 48)] {
+      let base = host.reportedBatches.last![0]
+      snap.faces[20] = ButtonFaceOverride(
+        style: 6, controlSize: 3, flags: UInt32(mask), insetTop: Float(top), insetRight: Float(right),
+        insetBottom: Float(bottom), insetLeft: Float(left), cornerStyle: 7)
+      host.controlFace(20)
+      check(host.flushButtonFaceSizes(), "missing padded circle")
+      let report = host.reportedBatches.last![0]
+      let side = base.3 + Float(max(left + right, top + bottom))
+      check(abs(report.2 + Float(left + right) - side) < 0.001
+        && abs(report.3 + Float(top + bottom) - side) < 0.001,
+        "padded circle expected \(side), got \(report)")
+      btn2.frame.size = CGSize(width: CGFloat(side), height: CGFloat(side))
+      btn2.layoutIfNeeded()
+      let center = btn2.imageView!.center
+      check(abs(center.x - btn2.bounds.midX) <= 1 && abs(center.y - btn2.bounds.midY) <= 1,
+        "padding moved the symbol to \(center)")
+      snap.faces[20] = ButtonFaceOverride(style: 6, controlSize: 3, cornerStyle: 7)
+      host.controlFace(20)
+      check(host.flushButtonFaceSizes(), "missing restored circle")
+    }
+
+    // Case 10: a right-to-left button is the mirror of the same left-to-right one, and its
+    // chevron points along the line.
+    func look(_ rtl: Bool, _ align: UInt32) -> (title: CGRect, symbol: CGRect, right: Bool) {
+      let id: UInt32 = rtl ? 40 : 30
+      let button = (host.views[id] as? SceneButton) ?? SceneButton(type: .system)
+      (button.host, button.tag) = (host, Int(id))
+      host.views[id] = button
+      snap.nodes[id] = ExactSceneNode(
+        node: id, generation: 1, kind: SceneKind.button.rawValue,
+        flags: rtl ? SceneFlag.layoutRtl : 0)
+      snap.childrenMap[id] = [id + 1, id + 2]
+      snap.setSymbol(id + 1, source: "chevron.forward")
+      snap.nodes[id + 2] = ExactSceneNode(
+        node: id + 2, generation: 1, kind: SceneKind.text.rawValue)
+      snap.titles[id + 2] = "Next"
+      snap.faces[id] = ButtonFaceOverride(textAlign: align)
+      host.addSubview(button)
+      host.controlFace(id)
+      button.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+      button.layoutIfNeeded()
+      let symbol = button.imageView!.frame
+      let format = UIGraphicsImageRendererFormat()
+      (format.scale, format.preferredRange) = (2, .standard)
+      let picture = UIGraphicsImageRenderer(bounds: symbol, format: format).image {
+        button.layer.render(in: $0.cgContext)
+      }.cgImage!
+      let bytes = picture.dataProvider!.data! as Data
+      // The strongest pixel of each row that has ink.
+      let ends = (0..<picture.height).compactMap { y -> Int? in
+        let row = (0..<picture.width).map { bytes[y * picture.bytesPerRow + $0 * 4 + 3] }
+        return row.max()! > 128 ? row.firstIndex(of: row.max()!) : nil
+      }
+      return (button.titleLabel!.frame, symbol, ends[ends.count / 2] > ends[0])
+    }
+    for align in [UInt32(0), 1, 2] {
+      let (ltr, rtl) = (look(false, align), look(true, align))
+      for (a, b) in [(ltr.title, rtl.title), (ltr.symbol, rtl.symbol)] {
+        check(abs(a.minX - (300 - b.maxX)) <= 1, "alignment \(align) is not mirrored: \(a) \(b)")
+      }
+      check(ltr.symbol.maxX <= ltr.title.minX, "the symbol stands before the title")
+      check(ltr.right && !rtl.right, "a chevron points along its line")
+    }
+    let (left, right) = (look(false, 3), look(true, 3))
+    check(abs(left.symbol.minX - right.title.minX) <= 8, "left is left in both directions")
+
     print("PASS: all iOS UIButton whole-face sizing invariants verified")
   }
 }
 "##;
 
 fn extract_production_button_hooks(root: &Path) -> String {
-    let hooks_src = fs::read_to_string(root.join("apple/tool/src/build/swift_hooks.rs")).unwrap();
+    let hooks_src = fs::read_to_string(root.join("apple/tool/src/build/host_hooks.rs")).unwrap();
     let needle = "@MainActor @inline(__always) func buttonSymbolIdentityHook(";
     let start = hooks_src
         .find(needle)
-        .expect("buttonSymbolIdentityHook in swift_hooks.rs");
+        .expect("buttonSymbolIdentityHook in host_hooks.rs");
     let rest = &hooks_src[start..];
     let end = rest
         .find("\"\n            ];")
-        .expect("end of button hooks literal in swift_hooks.rs");
+        .expect("end of button hooks literal in host_hooks.rs");
     rest[..end]
         .replace("\\n\\\n                 ", "\n")
         .replace("\\n", "\n")
@@ -614,6 +730,89 @@ func packedControlColour(_ light: UInt32, _ dark: UInt32) -> UIColor { .label }
 }
 
 #[test]
+#[ignore = "runs the UIKit clip and activation probe on an owned simulator"]
+fn ios_inset_clip_preserves_activation() -> exact_apple_tool::Result<()> {
+    let root = repo_root();
+    let apple = root.join("apple");
+    let tmp = tempfile::tempdir().unwrap();
+    let harness = tmp.path().join("Clip.swift");
+    let binary = tmp.path().join("clip");
+    let (types, _) = BUTTON_FACE_HARNESS.split_once("@main").unwrap();
+    let mut source = types.replace(
+        "// PRODUCTION_HOOKS_PLACEHOLDER",
+        &extract_production_button_hooks(&root),
+    );
+    source.push_str(r#"
+class SceneControl: UIControl {}
+struct ExactInsetClip {
+  var top, right, bottom, left: Float
+  var percent: UInt32
+}
+func suppressLayerActions(_ layer: CALayer) {}
+func exact_snapshot_inset_clip(_ raw: UnsafeMutableRawPointer, _ id: UInt32) -> UnsafePointer<ExactInsetClip>? { nil }
+extension SessionView { var layers: [UInt32: CALayer] { [:] } }
+
+@main @MainActor struct Probe {
+  static func main() {
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    let host = SessionView(frame: window.bounds)
+    window.addSubview(host)
+    window.isHidden = false
+    let button = SceneButton(frame: CGRect(x: 20, y: 60, width: 100, height: 60))
+    button.isAccessibilityElement = true
+    button.accessibilityLabel = "Previous day"
+    var presses = 0
+    button.addAction(UIAction { _ in presses += 1 }, for: .touchUpInside)
+    host.addSubview(button)
+    let partial = ExactInsetClip(top: 3, right: 25, bottom: 5, left: 25, percent: 10)
+    for width in [100, 200] {
+      button.bounds.size.width = CGFloat(width)
+      maskLeaf(button.layer, partial)
+      let path = (button.layer.mask as? CAShapeLayer)?.path
+      precondition(path?.boundingBox == CGRect(x: width / 4, y: 3, width: width / 2, height: 52))
+      precondition(button.point(inside: CGPoint(x: width / 2, y: 30), with: nil))
+      precondition(!button.point(inside: CGPoint(x: width / 4 - 1, y: 30), with: nil))
+    }
+    let frame = button.frame
+    let empty = ExactInsetClip(top: 50, right: 50, bottom: 50, left: 50, percent: 15)
+    maskLeaf(button.layer, empty)
+    precondition(button.frame == frame && button.accessibilityFrame.size == frame.size)
+    precondition(button.isAccessibilityElement && button.accessibilityLabel == "Previous day")
+    precondition(host.hitTest(button.center, with: nil) === host)
+    precondition(button.accessibilityActivate() && presses == 1)
+    host.resetRecycledButton(button)
+    precondition(button.layer.mask == nil && host.hitTest(button.center, with: nil) === button)
+  }
+}
+"#);
+    activation::emit(&mut source, "extension SceneButton", false);
+    fs::write(&harness, source).unwrap();
+    compile_swift(
+        &[
+            &apple.join("swift/Button.swift"),
+            &apple.join("swift/ImageHost.swift"),
+            &apple.join("glass/ButtonConfiguration.swift"),
+            &apple.join("image-pipeline/ButtonSymbol.swift"),
+            &apple.join("clip/InsetClip.swift"),
+            &apple.join("clip/ButtonClip.swift"),
+            &harness,
+        ],
+        &binary,
+    );
+    let sim = Simulator::fresh_named("inset-clip")?;
+    let output = Command::new("xcrun")
+        .args(["simctl", "spawn", &sim.id, binary.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "runs production and seeded button face sizing probes on an owned ephemeral iOS simulator"]
 fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result<()> {
     let sim = Simulator::fresh_named("button-face-size")?;
@@ -657,6 +856,13 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
     let (ok, out) = run("control", &button_src, &host_src);
     assert!(ok, "production Button.swift failed:\n{out}");
 
+    let seed = button_src.replace("fit.width = side", "fit.width = side + 1");
+    let (ok, out) = run("seed_circle", &seed, &host_src);
+    assert!(
+        !ok && out.contains("circle size"),
+        "non-square circle: {out}"
+    );
+
     // W1 seed 1: dropping reportButtonFace from didMoveToWindow fails window-mount reporting.
     let mount_call = "if host.views[id] === self { host.reportButtonFace(id, self) }";
     assert_eq!(button_src.matches(mount_call).count(), 1);
@@ -684,13 +890,31 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
     // W1 seed 3: dropping the nil clearing report leaves a stale face after symbol removal.
     let clear_call =
         "queueButtonFaceSizeHook(self, previous.node, previous.generation, previous.source, nil)";
-    assert_eq!(button_src.matches(clear_call).count(), 2);
+    assert_eq!(button_src.matches(clear_call).count(), 1);
     let seed_no_clear = button_src.replacen(clear_call, "", 1);
     let (ok, out) = run("seed_no_clear", &seed_no_clear, &host_src);
     assert!(
         !ok && out.contains("removing symbol must flush clearing (0, 0) report"),
         "W1 seed dropping clearing report must fail:\n{out}"
     );
+
+    // W1 seeds: a button without its direction, and a symbol without that of its button.
+    for (name, rule, refusal) in [
+        (
+            "seed_no_direction",
+            "button.semanticContentAttribute = direction",
+            "is not mirrored",
+        ),
+        (
+            "seed_no_symbol_direction",
+            "view.semanticContentAttribute = semanticContentAttribute",
+            "a chevron points along its line",
+        ),
+    ] {
+        assert_eq!(button_src.matches(rule).count(), 1);
+        let (ok, out) = run(name, &button_src.replacen(rule, "", 1), &host_src);
+        assert!(!ok && out.contains(refusal), "{name}:\n{out}");
+    }
 
     // W1 seed 4: omitting the generation match in reportButtonFaceSize lets an off-window clear
     // clobber a recycled node number at a newer generation.
@@ -707,5 +931,177 @@ fn ios_button_face_sizing_and_w1_negative_controls() -> exact_apple_tool::Result
         "W1 seed dropping generation check must fail:\n{out}"
     );
 
+    Ok(())
+}
+
+const REPLACEMENT_CHECKS: &str = r#"
+    // UIKit's own methods count the transitions. The shipped sources stay as they are.
+    var calls: [UIImageView] = []
+    for name in [
+      "setSymbolImage:withContentTransition:", "setSymbolImage:withContentTransition:options:",
+      "setSymbolImage:withContentTransition:options:completion:",
+    ] {
+      let method = class_getInstanceMethod(UIImageView.self, NSSelectorFromString(name))!
+      let show: @convention(block) (UIImageView, UIImage) -> Void = { view, image in
+        calls.append(view)
+        view.image = image
+      }
+      method_setImplementation(method, imp_implementationWithBlock(show))
+    }
+    let button = SceneButton(type: .system)
+    button.frame = CGRect(x: 15, y: 60, width: 90, height: 60)
+    (button.host, button.tag) = (host, 10)
+    let image = SceneImageView(frame: CGRect(x: 15, y: 160, width: 50, height: 50))
+    (host.views[10], host.views[12]) = (button, image)
+    host.addSubview(button)
+    host.addSubview(image)
+    snap.nodes[10] = ExactSceneNode(node: 10, generation: 1, kind: SceneKind.button.rawValue)
+    snap.childrenMap[10] = [11]
+    let moves = !UIAccessibility.isReduceMotionEnabled
+    print("moves \(moves)")
+    func show(_ source: String, _ generation: UInt32 = 1, moves: Bool, _ step: String) {
+      calls = []
+      snap.setSymbol(11, gen: generation, source: source)
+      snap.setSymbol(12, gen: generation, source: source, font: snap.fonts[12])
+      host.controlFace(10)
+      host.imageFace(12)
+      window.layoutIfNeeded()
+      // UIKit unmounts the image view of a button without a symbol and leaves its glyph in it.
+      let shown = [button.imageView, image.symbolFace].compactMap { $0 }
+        .filter { $0.superview != nil }
+      check(calls == (moves ? shown : []), "\(step) made \(calls.count) transitions")
+      for view in shown {
+        let left = view.image.map { "\($0)" } ?? "nothing"
+        let expected = UIImage(systemName: source) == nil ? "nothing" : source
+        check(left.contains(expected), "\(step) left \(left)")
+      }
+    }
+    show("play.fill", moves: false, "the first symbol")
+    show("pause.fill", moves: moves, "a changed symbol")
+    snap.fonts[12] = .systemFont(ofSize: 30)
+    show("pause.fill", moves: false, "a refresh in another size")
+    show("play.fill", moves: moves, "a second change")
+    show("exact.unavailable", moves: false, "an unavailable symbol")
+    show("play.fill", moves: false, "a symbol after none")
+    host.resetRecycledButton(button)
+    image.renewed = true
+    show("pause.fill", 2, moves: false, "a recycled view")
+    print("PASS")
+  }
+}
+"#;
+
+#[test]
+#[ignore = "counts symbol transitions on an owned ephemeral iOS simulator"]
+fn ios_symbol_replacement_moves_once_for_each_change() -> exact_apple_tool::Result<()> {
+    let root = repo_root();
+    let tmp = tempfile::tempdir().unwrap();
+    let (prelude, _) = BUTTON_FACE_HARNESS
+        .split_once("    let prior = SessionView()")
+        .unwrap();
+    let harness = tmp.path().join("Harness.swift");
+    fs::write(
+        &harness,
+        prelude.replacen(
+            "// PRODUCTION_HOOKS_PLACEHOLDER",
+            &extract_production_button_hooks(&root),
+            1,
+        ) + REPLACEMENT_CHECKS,
+    )
+    .unwrap();
+    // Two files share the name Button.swift, which one Swift module refuses.
+    let button = tmp.path().join("ButtonReplace.swift");
+    fs::copy(root.join("apple/symbol-replace/Button.swift"), &button).unwrap();
+    let source = fs::read_to_string(root.join("apple/symbol-replace/Image.swift")).unwrap();
+    let shared = [
+        "swift/Button.swift",
+        "swift/ImageHost.swift",
+        "glass/ButtonConfiguration.swift",
+        "image-pipeline/ButtonSymbol.swift",
+        "image-pipeline/SymbolVariantStub.swift",
+    ]
+    .map(|path| root.join("apple").join(path));
+    let call = "view.setSymbolImage(next, contentTransition: .replace)";
+    let cases = [
+        ("shipped", "", "", None),
+        ("plain", call, "view.image = next", Some("a changed symbol")),
+        (
+            "refresh",
+            "symbolName(old) != symbolName(new)",
+            "true",
+            Some("a refresh in another size"),
+        ),
+        ("recycled", ", !view.renewed", "", Some("a recycled view")),
+        (
+            "missing",
+            "next !== previous, ",
+            "",
+            Some("an unavailable symbol made"),
+        ),
+        (
+            "motion",
+            "!UIAccessibility.isReduceMotionEnabled,",
+            "",
+            Some("a changed symbol"),
+        ),
+    ];
+    std::thread::scope(|scope| {
+        for (name, from, to, _) in &cases {
+            let (harness, button, shared, source) = (&harness, &button, &shared, &source);
+            let dir = tmp.path().join(name);
+            scope.spawn(move || {
+                fs::create_dir(&dir).unwrap();
+                let image = dir.join("Image.swift");
+                assert_eq!(
+                    source.matches(from).count() == 1,
+                    !from.is_empty(),
+                    "{name}"
+                );
+                let mut text = source.replacen(from, to, 1);
+                if *name == "refresh" {
+                    text = text.replacen("old != new, ", "", 1);
+                }
+                fs::write(&image, text).unwrap();
+                let mut files: Vec<&Path> = shared.iter().map(PathBuf::as_path).collect();
+                files.extend([button.as_path(), &image, harness]);
+                compile_swift(&files, &dir.join("probe"));
+            });
+        }
+    });
+    let sim = Simulator::fresh_named("symbol-replace")?;
+    for reduced in ["NO", "YES"] {
+        let setting = [
+            "spawn",
+            &sim.id,
+            "defaults",
+            "write",
+            "com.apple.Accessibility",
+            "ReduceMotionEnabled",
+            "-bool",
+            reduced,
+        ];
+        exact_apple_tool::simulator::simctl(&setting)?;
+        for (name, _, _, refusal) in &cases {
+            // Each seed breaks one rule, which shows only with the setting that the rule reads.
+            if reduced == "YES" && !matches!(*name, "shipped" | "motion")
+                || reduced == "NO" && *name == "motion"
+            {
+                continue;
+            }
+            // The first process on a new device can take a minute to start.
+            let out = Command::new("xcrun")
+                .args(["simctl", "spawn", &sim.id])
+                .arg(tmp.path().join(name).join("probe"))
+                .output()
+                .expect("simctl spawn");
+            let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+            assert!(
+                text.contains(&format!("moves {}", reduced == "NO")),
+                "{name}: {text}"
+            );
+            assert_eq!(out.status.success(), refusal.is_none(), "{name}: {text}");
+            assert!(text.contains(refusal.unwrap_or("PASS")), "{name}: {text}");
+        }
+    }
     Ok(())
 }

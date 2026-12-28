@@ -32,6 +32,8 @@ pub enum AuthError {
     NoRefreshToken,
     /// The provider refused the grant itself, with an OAuth `invalid_grant` answer.
     InvalidGrant,
+    /// The provider refused the user name and password.
+    InvalidCredentials,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -74,6 +76,7 @@ impl AuthError {
             Self::GenerationExhausted => ("generation_exhausted", "Reopen the auth session.", false),
             Self::NoRefreshToken => ("no_refresh_token", "Sign in again: this login keeps no refresh token.", false),
             Self::InvalidGrant => ("invalid_grant", "Sign in again: the provider refused the grant.", false),
+            Self::InvalidCredentials => ("invalid_credentials", "Check the user name and password, then sign in again.", true),
         }
     }
 }

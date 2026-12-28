@@ -161,15 +161,15 @@ fn hourly_seeded_large_local_photo_keeps_the_camera_orientation_and_the_embedded
         assert!(encoded.len() < 1 << 20);
         assert!(PicturePreview::local_files().embedded(&encoded).is_err());
     }
-    let reduced = |bytes: &[u8]| exact_linux_api::Raster::reduced_jpeg(bytes, 192);
-    assert!(reduced(&jpeg[..jpeg.len() - 2]).is_none());
+    let reduced = |bytes: &[u8]| exact_linux_api::still(bytes, (192, 192));
+    assert!(reduced(&jpeg[..jpeg.len() - 2]).is_err());
     let mut invalid = jpeg.clone();
     let frame = invalid.windows(2).position(|p| p == [0xff, 0xc0]).unwrap();
     invalid[frame + 1] = 0xc2;
-    assert!(reduced(&invalid).is_none(), "progressive frame");
+    assert!(reduced(&invalid).is_err(), "progressive frame");
     invalid[frame + 1] = 0xc0;
-    invalid[frame + 5..frame + 7].copy_from_slice(&4097u16.to_be_bytes());
-    assert!(reduced(&invalid).is_none(), "more than 16 Mi-pixels");
+    invalid[frame + 5..frame + 7].copy_from_slice(&16385u16.to_be_bytes());
+    assert!(reduced(&invalid).is_err(), "more than 64 megapixels");
     let (root, mut app, _, wait) = listing(&["rotated.jpg".into()]);
     let file = root.path().join("rotated.jpg");
     fs::write(&file, &jpeg).unwrap();
@@ -590,6 +590,8 @@ fn seeded_local_button_keys_leave_the_next_arrow_for_its_own_frame() {
     if key == "ArrowDown":
       count = count + step
       preventDefault()
+    if step == 10:
+      stopPropagation()
   action other(step: number, key: string):
     count = 0
   view:

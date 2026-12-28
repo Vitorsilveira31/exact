@@ -14,7 +14,8 @@
 use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
 use contract_syntax::{Expr, Field, File, ModuleDecl, ModuleKind, ShapeDecl, Span, Stmt, TypeExpr};
-use std::collections::{BTreeMap, HashMap};
+use exact_module_schema::local;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What a call's literals are checked against: the canvases' surface names
 /// the file places, and its shapes, by name.
@@ -23,6 +24,8 @@ struct Known<'a> {
     surfaces: Vec<String>,
     shapes: HashMap<String, ShapeDecl>,
     field_defaults: contract_syntax::FieldDefaults,
+    /// Calls that type-check all options but send only text to the host.
+    text_only: HashSet<String>,
 }
 
 impl Known<'_> {
@@ -42,21 +45,57 @@ impl Known<'_> {
 }
 
 /// Rewrite every call of a module name in `file`, and declare the records
-/// the calls build. Every refusal in one run.
-pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<CompileError>> {
+/// the calls build. Authored tests have no native clipboard target.
+pub(crate) fn desugar(
+    file: &mut File,
+    scopes: &[Scope],
+    clipboard_target: Option<&str>,
+) -> Result<(), Vec<CompileError>> {
     if file.modules.is_empty() {
         return Ok(());
     }
-    let modules: HashMap<String, ModuleDecl> = file
+    let mut modules: HashMap<String, ModuleDecl> = file
         .modules
         .iter()
         .map(|m| (m.name.clone(), m.clone()))
         .collect();
-    for m in &file.modules {
+    let mut errors = Vec::new();
+    crate::shader::name_surfaces(file, &mut errors);
+    declare(file, &modules, &mut errors);
+    let mut text_only = HashSet::new();
+    for m in &mut file.modules {
+        let writes = (m.package.as_str(), m.declared.as_str())
+            == (local::clipboard::PACKAGE_ID, local::clipboard::WRITE_TEXT);
+        if writes {
+            let passed = local::CLIPBOARD_OPTIONS
+                .into_iter()
+                .any(|option| local::passes(&m.substitute, option));
+            let provider = match clipboard_target {
+                Some("android") => local::passes(&m.substitute, local::clipboard::SENSITIVE),
+                Some("ios" | "macos") => passed,
+                _ => false,
+            };
+            if !provider {
+                // Keep the host command's one-field record. When the author supplied an option,
+                // type-check the full input before projecting its text, even on hosts that ignore it.
+                if passed {
+                    file.shapes.push(ShapeDecl {
+                        name: clipboard_input(m),
+                        fields: m.options.clone(),
+                        span: m.span,
+                    });
+                    text_only.insert(m.name.clone());
+                }
+                m.options
+                    .retain(|f| !local::CLIPBOARD_OPTIONS.contains(&f.name.as_str()));
+                m.substitute = local::without_clipboard_options(&m.substitute);
+                if !passed {
+                    modules.insert(m.name.clone(), m.clone());
+                }
+            }
+        }
         file.shapes.extend(records(m));
     }
-    let mut errors = Vec::new();
-    declare(file, &modules, &mut errors);
     let surfaces = Known {
         scopes,
         surfaces: surfaces(file),
@@ -70,6 +109,7 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             .vnext()
             .map(|vn| vn.field_defaults.clone())
             .unwrap_or_default(),
+        text_only,
     };
     crate::shape_schema::tool_inputs(file, &surfaces.shapes, &surfaces.field_defaults);
     for c in &mut file.components {
@@ -89,7 +129,7 @@ pub(crate) fn desugar(file: &mut File, scopes: &[Scope]) -> Result<(), Vec<Compi
             let Some(m) = modules.get(&r.source) else {
                 continue;
             };
-            if m.kind == ModuleKind::Event {
+            if matches!(m.kind, ModuleKind::Event | ModuleKind::Surface) {
                 errors.push(event_kind(m, r.span));
                 continue;
             }
@@ -169,11 +209,18 @@ fn stmts(
                 let Some(m) = modules.get(source.as_str()) else {
                     continue;
                 };
-                if m.kind == ModuleKind::Event {
+                if matches!(m.kind, ModuleKind::Event | ModuleKind::Surface) {
                     errors.push(event_kind(m, *span));
                     continue;
                 }
-                if m.kind == ModuleKind::Send && m.answers.is_none() {
+                // Recording starts need a press. A unit mutation lets the action
+                // observe a permission refusal without moving the call to TypeScript.
+                let recording = m.package == local::media::PACKAGE_ID
+                    && matches!(
+                        m.declared.as_str(),
+                        local::media::START | local::media::START_VIDEO
+                    );
+                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording {
                     errors.push(error(
                         "contract-module-answers",
                         format!(
@@ -218,7 +265,7 @@ fn stmts(
                         "`{}` is a source of `{}`: a resource reads it, `resource r = {}(…) as shape …`",
                         m.declared, m.package, surfaces.repair_name(*span, m)
                     )),
-                    (ModuleKind::Event, _) => {
+                    (ModuleKind::Event | ModuleKind::Surface, _) => {
                         errors.push(event_kind(m, *span));
                         continue;
                     }
@@ -295,6 +342,10 @@ pub(crate) fn records(m: &ModuleDecl) -> Vec<ShapeDecl> {
 
 fn takes_nothing(m: &ModuleDecl) -> bool {
     m.options.is_empty() && m.words.is_empty()
+}
+
+fn clipboard_input(m: &ModuleDecl) -> String {
+    format!("{}__input", m.name)
 }
 
 fn options_record(m: &ModuleDecl) -> String {
@@ -449,7 +500,8 @@ fn call(
         match given.iter().position(|(n, _)| *n == f.name) {
             Some(i) => {
                 let value = given.remove(i).1;
-                if wrap {
+                // A written `none` leaves the option out.
+                if wrap && !matches!(value, Expr::None(_)) {
                     let at = value.span();
                     Expr::Some(Box::new(value), at)
                 } else {
@@ -488,6 +540,11 @@ fn call(
             }
         };
         fields.push(Expr::NamedArg(w.platform.clone(), Box::new(value), span));
+    }
+    if known.text_only.contains(&m.name) {
+        let input = Expr::Call(clipboard_input(m), fields, span);
+        let text = Expr::Member(Box::new(input), "text".into(), span);
+        fields = vec![Expr::NamedArg("text".into(), Box::new(text), span)];
     }
     Ok(vec![Expr::Call(options_record(m), fields, span)])
 }
@@ -671,6 +728,197 @@ fn literal(m: &ModuleDecl, option: &str, value: &Expr) -> Option<CompileError> {
     Some(error("contract-module-literal", why, value.span()))
 }
 
+/// iOS finds only the service types that the installed app lists (LLP 1133.036). So a search writes
+/// its type as text, and the app grants it. The calls of `file` hold their options as one record.
+pub(crate) fn service_types(
+    file: &File,
+    manifest: Option<&serde_json::Value>,
+) -> Result<(), Vec<CompileError>> {
+    use exact_module_schema::local::{self, local_network};
+    let searches = |source: &str| {
+        file.modules.iter().any(|m| {
+            m.name == source
+                && m.package == local_network::PACKAGE_ID
+                && m.declared == local_network::NEARBY
+        })
+    };
+    let mut errors = Vec::new();
+    for resource in file.components.iter().flat_map(|c| &c.resources) {
+        let Some(Expr::Call(_, options, _)) = resource.args.first() else {
+            continue;
+        };
+        if !searches(&resource.source) {
+            continue;
+        }
+        for option in options {
+            let Expr::NamedArg(_, value, _) = option else {
+                continue;
+            };
+            match &**value {
+                Expr::Str(ty, at) if exact_grants::is_service_type(ty) => {
+                    if manifest.is_some_and(|m| !local::service_types(m).any(|t| t == ty)) {
+                        errors.push(error(
+                            "manifest-grant-missing",
+                            format!("Add `{} {ty}` to `grants` in app.json.", local_network::GRANT),
+                            *at,
+                        ));
+                    }
+                }
+                other => errors.push(error(
+                    "contract-module-literal",
+                    "Write the service type as text, as in `type=\"_example._tcp\"`. The protocol is `_tcp` or `_udp`.".into(),
+                    other.span(),
+                )),
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// Check each surviving call before lowering fills absent options with `none`.
+pub(crate) fn passkey_names(file: &File, host: &str) -> Result<(), Vec<CompileError>> {
+    use local::passkeys::{PACKAGE_ID, SIGNAL};
+    let updates = |m: &&ModuleDecl| m.package == PACKAGE_ID && m.declared == SIGNAL;
+    let names: Vec<_> = file
+        .modules
+        .iter()
+        .filter(updates)
+        .map(|m| &m.name)
+        .collect();
+    if names.is_empty() {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    calls(file, &mut |name, args, span| {
+        if !names.iter().any(|n| n.as_str() == name) {
+            return;
+        }
+        let display = args.iter().find_map(|arg| match arg {
+            Expr::NamedArg(key, value, at) if key == "displayName" => Some((&**value, *at)),
+            _ => None,
+        });
+        let present = match display {
+            None | Some((Expr::None(_), _)) => false,
+            // The types refuse an option here, so any other value is text.
+            Some(_) => true,
+        };
+        if let Some(message) = local::passkeys::name_refusal(host, present) {
+            errors.push(error(
+                "contract-module-target-unsupported",
+                message,
+                display.map_or(span, |(_, at)| at),
+            ));
+        }
+    });
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// A module call carries its options in one record.
+fn string_option<'a>(args: &'a [Expr], field: &str) -> Option<(&'a str, Span)> {
+    let Expr::Call(_, options, _) = args.first()? else {
+        return None;
+    };
+    options.iter().find_map(|option| match option {
+        Expr::NamedArg(name, value, _) if name == field => match &**value {
+            Expr::Str(text, at) => Some((text.as_str(), *at)),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The app grants each program that a call names as text. The host refuses any other one when the
+/// call runs.
+pub(crate) fn programs(
+    file: &File,
+    manifest: Option<&serde_json::Value>,
+    target: Option<&str>,
+) -> Result<(), Vec<CompileError>> {
+    let Some(manifest) = manifest else {
+        return Ok(());
+    };
+    let hosts = crate::preflight::selected_targets(manifest, target);
+    let granted: Vec<_> = local::programs(manifest).collect();
+    // The check of the package reports a missing grant and hosts that run no program.
+    if granted.is_empty() || !(hosts.is_empty() || hosts.contains(&"linux")) {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    let mut check = |name: &str, args: &[Expr]| {
+        let starts = |m: &ModuleDecl| m.name == name && m.package == local::PROCESS;
+        if !file.modules.iter().any(starts) {
+            return;
+        }
+        let Some((program, at)) =
+            string_option(args, local::PROGRAM).filter(|(name, _)| !granted.contains(name))
+        else {
+            return;
+        };
+        errors.push(error(
+            "manifest-grant-missing",
+            format!(
+                "Add `{program}` to `{} {}` in grants of app.json.",
+                local::PROCESS_RUN,
+                granted.join(" ")
+            ),
+            at,
+        ));
+    };
+    calls(file, &mut |name, args, _| check(name, args));
+    for resource in file.components.iter().flat_map(|c| &c.resources) {
+        check(&resource.source, &resource.args);
+    }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
+/// Only calls that remain in the iOS program need a scheduler. The coordinator checks
+/// computed ids when the call runs.
+pub(crate) fn background_tasks(
+    file: &File,
+    manifest: &serde_json::Value,
+) -> Result<(), Vec<CompileError>> {
+    use local::background::{scheduled, CALLS, PACKAGE_ID, TASK};
+    let schedules = |m: &ModuleDecl| {
+        CALLS.contains(&m.declared.as_str()) && local::provider_interface(&m.package) == PACKAGE_ID
+    };
+    if !file.modules.iter().any(schedules) {
+        return Ok(());
+    }
+    let mut errors = Vec::new();
+    calls(file, &mut |name, args, span| {
+        if !file.modules.iter().any(|m| m.name == name && schedules(m)) {
+            return;
+        }
+        let (id, at) = match string_option(args, TASK) {
+            Some((id, at)) if !scheduled(manifest).any(|task| task == id) => (id, at),
+            None if scheduled(manifest).next().is_none() => ("refresh", span),
+            _ => return,
+        };
+        errors.push(error(
+            "contract-module-argument",
+            format!("Declare `{id}` in `background_tasks` of app.json, as in `{{\"id\": \"{id}\", \"kind\": \"refresh\", \"handler\": \"refreshFeeds\"}}`. The handler is an app source that app.ts exports."),
+            at,
+        ));
+    });
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 /// A value written out as JSON: a literal, `some` of one or `none`, a
 /// record of them (`Shape(field=…)`), or a list of these; `None` for one
 /// that computes anything.
@@ -697,6 +945,44 @@ fn written_out(value: &Expr) -> Option<serde_json::Value> {
     })
 }
 
+/// Visit the name, arguments and span of each call in the actions of `file`.
+pub(crate) fn calls(file: &File, visit: &mut dyn FnMut(&str, &[Expr], Span)) {
+    fn walk(body: &[Stmt], visit: &mut dyn FnMut(&str, &[Expr], Span)) {
+        for stmt in body {
+            match stmt {
+                Stmt::Command { name, args, span } => visit(name, args, *span),
+                Stmt::Send {
+                    source, args, span, ..
+                } => visit(source, args, *span),
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    walk(then, visit);
+                    walk(otherwise, visit);
+                }
+                Stmt::Match { some, none, .. } => {
+                    walk(&some.1, visit);
+                    walk(none, visit);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    for arm in arms {
+                        walk(&arm.body, visit);
+                    }
+                }
+                Stmt::Call { body, .. } => walk(body, visit),
+                Stmt::Let { .. }
+                | Stmt::Assign { .. }
+                | Stmt::Refresh { .. }
+                | Stmt::More { .. }
+                | Stmt::Retry { .. } => {}
+            }
+        }
+    }
+    for action in file.components.iter().flat_map(|c| &c.actions) {
+        walk(&action.body, visit);
+    }
+}
+
 /// The app's declarations (LLP 1133.004 stage 2): every value written for
 /// an option that `declares`, kept on the name's row as `"declared":
 /// {option: [value, …]}`, each value once, in the order first written. A
@@ -705,76 +991,37 @@ fn written_out(value: &Expr) -> Option<serde_json::Value> {
 /// the platform keeps one definition of each.
 fn declare(file: &mut File, modules: &HashMap<String, ModuleDecl>, errors: &mut Vec<CompileError>) {
     let mut found: BTreeMap<String, Vec<(String, serde_json::Value, Span)>> = BTreeMap::new();
-    fn walk(
-        body: &[Stmt],
-        modules: &HashMap<String, ModuleDecl>,
-        found: &mut BTreeMap<String, Vec<(String, serde_json::Value, Span)>>,
-    ) {
-        for stmt in body {
-            let (name, args) = match stmt {
-                Stmt::Command { name, args, .. } => (name, args),
-                Stmt::Send { source, args, .. } => (source, args),
-                Stmt::If {
-                    then, otherwise, ..
-                } => {
-                    walk(then, modules, found);
-                    walk(otherwise, modules, found);
-                    continue;
-                }
-                Stmt::Match { some, none, .. } => {
-                    walk(&some.1, modules, found);
-                    walk(none, modules, found);
-                    continue;
-                }
-                Stmt::MatchArms { arms, .. } => {
-                    for arm in arms {
-                        walk(&arm.body, modules, found);
-                    }
-                    continue;
-                }
-                Stmt::Call { body, .. } => {
-                    walk(body, modules, found);
-                    continue;
-                }
-                Stmt::Let { .. }
-                | Stmt::Assign { .. }
-                | Stmt::Refresh { .. }
-                | Stmt::More { .. }
-                | Stmt::Retry { .. } => continue,
-            };
-            let Some(m) = modules.get(name.as_str()) else {
+    calls(file, &mut |name, args, _| {
+        let Some(m) = modules.get(name) else {
+            return;
+        };
+        let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
+        let declares = sub["declares"].as_object();
+        for arg in args {
+            let Expr::NamedArg(option, value, at) = arg else {
                 continue;
             };
-            let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
-            let declares = sub["declares"].as_object();
-            for arg in args {
-                let Expr::NamedArg(option, value, at) = arg else {
+            if local::records_presence(&m.package, option) {
+                if m.package == local::passkeys::PACKAGE_ID
+                    && option == local::passkeys::IMMEDIATE
+                    && matches!(value.as_ref(), Expr::Bool(false, _) | Expr::None(_))
+                {
                     continue;
-                };
-                // Target admission needs the presence of a destination even when
-                // the application computes the path at run time.
-                if m.package == exact_module_schema::local::NOTIFICATIONS && option == "tapUrl" {
-                    found.entry(m.name.clone()).or_default().push((
-                        option.clone(),
-                        true.into(),
-                        *at,
-                    ));
-                } else if declares.is_some_and(|d| d.contains_key(option)) {
-                    if let Some(v) = written_out(value) {
-                        found
-                            .entry(m.name.clone())
-                            .or_default()
-                            .push((option.clone(), v, *at));
-                    }
+                }
+                found
+                    .entry(m.name.clone())
+                    .or_default()
+                    .push((option.clone(), true.into(), *at));
+            } else if declares.is_some_and(|d| d.contains_key(option)) {
+                if let Some(v) = written_out(value) {
+                    found
+                        .entry(m.name.clone())
+                        .or_default()
+                        .push((option.clone(), v, *at));
                 }
             }
         }
-    }
-    for c in &file.components {
-        for a in &c.actions {
-            walk(&a.body, modules, &mut found);
-        }
-    }
+    });
     for (name, values) in found {
         let m = &modules[&name];
         let sub: serde_json::Value = serde_json::from_str(&m.substitute).unwrap_or_default();
@@ -915,7 +1162,8 @@ fn member(name: &str, ty: &TypeExpr, value: &Expr) -> Option<CompileError> {
     })
 }
 
-/// A resource's or a mutation's `as shape` against what the module answers.
+/// A resource's or a mutation's `as shape` against what the module answers. Only a recording
+/// start gets here without an answer, and it reads as `unit`.
 fn check_answers(
     m: &ModuleDecl,
     args: &[Expr],
@@ -924,9 +1172,9 @@ fn check_answers(
     span: Span,
     errors: &mut Vec<CompileError>,
 ) {
-    let Some(answers) = typed_answer(m, args).or_else(|| m.answers.clone()) else {
-        return;
-    };
+    let answers = typed_answer(m, args)
+        .or_else(|| m.answers.clone())
+        .unwrap_or_else(|| TypeExpr::Named("unit".into(), m.span));
     if !shape.is_some_and(|shape| same(shape, &answers)) {
         errors.push(error(
             "contract-module-answers",
@@ -1039,6 +1287,14 @@ fn agent_states(file: &File, errors: &mut Vec<CompileError>) {
 
 /// An event named where a call stands.
 fn event_kind(m: &ModuleDecl, span: Span) -> CompileError {
+    if m.kind == ModuleKind::Surface {
+        let name = &m.declared;
+        let message = format!(
+            "`{name}` is a surface of `{}`: a canvas draws it, `canvas surface={name}(…)`",
+            m.package
+        );
+        return error("contract-module-kind", message, span);
+    }
     error(
         "contract-module-kind",
         format!(
@@ -1138,6 +1394,7 @@ mod tests {
             data_only: false,
             imported: false,
             view_only: false,
+            command_view: None,
             substitute: r#"{"literal":["items"],"declares":{"items":"id"}}"#.into(),
             span,
         };
@@ -1180,7 +1437,7 @@ mod tests {
                 call_stmt("alpha", "one"),
                 call_stmt("alpha", "two"),
             ];
-            let errors = desugar(&mut file, &[]).unwrap_err();
+            let errors = desugar(&mut file, &[], None).unwrap_err();
             let declared: Vec<&str> = errors
                 .iter()
                 .filter(|e| e.id == "contract-module-declared")

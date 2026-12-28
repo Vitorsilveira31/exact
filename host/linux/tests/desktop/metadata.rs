@@ -1,6 +1,30 @@
 use super::*;
 
 #[test]
+fn an_app_with_a_dialog_backdrop_passes_every_admission() {
+    let source = r##"component App:
+  view:
+    dialog id="sure" aria-label="Sure":
+      ::backdrop:
+        background-color="light-dark(#00000066, #00000099)"
+        backdrop-filter="blur(8px)"
+      text "Sure?"
+"##;
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.exact.fixture.backdrop","name":"Backdrop"}}"#;
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let path = dir.path().join("app.contract");
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path(&path).unwrap();
+    let info = describe(dir.path(), &plan, false).unwrap();
+    decode(&encode(&info, &plan).unwrap()).unwrap();
+    let data = r##"{"exact-backdrop-color":"#00000066"}"##;
+    exact_linux_api::check_dataset(data, false).unwrap();
+    let unknown = data.replace("color", "other");
+    assert!(exact_linux_api::check_dataset(&unknown, false).is_err());
+}
+
+#[test]
 fn seeded_metadata_cannot_claim_a_gesture_or_a_native_view() {
     let swipe = r#"{"exact-gesture":"swipe(left)"}"#;
     assert!(exact_linux_api::check_dataset_for::<true>(swipe, true).is_ok());

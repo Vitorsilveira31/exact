@@ -51,7 +51,38 @@ pub fn rect_fits_in_box(ov: LayoutRect, off: LayoutPoint, size: LayoutSize) -> b
             <= i64::from(size.height.raw())
 }
 
-fn has_tracks(s: &BoxStyle) -> [bool; 2] {
+impl ColdContext<'_> {
+    /// Tells `changed` the index of each child that no longer stands as `parent`, an earlier
+    /// layout, placed it. `None` if `changed` gives up, or a place there is another box's.
+    #[inline]
+    pub fn each_changed_child(
+        &self,
+        ctx: &StepContext<'_>,
+        parent: FragmentId,
+        kids: &[NodeKey],
+        mut changed: impl FnMut(usize) -> Option<()>,
+    ) -> Option<()> {
+        let tree = ctx.tree;
+        ctx.arena
+            .with_children(parent, kids, |i, id, child, laid_out| {
+                let node = kids[i];
+                if child.node != node || child.provisional.is_some() {
+                    return None;
+                }
+                // `stands`, with the cheaper questions first.
+                if child.key.1 != tree.epoch(node)
+                    || tree.style_epoch(node) > laid_out
+                    || self.outdated(node, id)
+                {
+                    changed(i)?;
+                }
+                Some(())
+            })
+    }
+}
+
+/// Whether `s` is a grid with given columns, and with given rows.
+pub fn has_tracks(s: &BoxStyle) -> [bool; 2] {
     let grid = matches!(s.display, Display::Grid | Display::GridLanes);
     let repeats = &s.grid_container.auto_repeat;
     [
@@ -138,7 +169,7 @@ impl FragmentArena {
     ) -> FragmentId {
         let style = info.style;
         let scroll = if style.is_scroll_container() {
-            ScrollContent::default().finish(style, size, [false; 2])
+            scrollport_alone(style, size)
         } else {
             None
         };
@@ -157,6 +188,14 @@ impl FragmentArena {
             proof,
         )
     }
+}
+
+/// The scroll geometry of a box whose scrollport is its whole content. Out of line, so the
+/// layout of the many boxes that do not scroll reads less code.
+#[cold]
+#[inline(never)]
+fn scrollport_alone(style: &BoxStyle, size: LayoutSize) -> Option<alloc::rc::Rc<ScrollGeometry>> {
+    ScrollContent::default().finish(style, size, [false; 2])
 }
 
 impl ColdObs {
@@ -178,8 +217,10 @@ impl ColdObs {
             fragment,
             ineligible: false,
             measure_unconstrained_block: false,
+            content_kept: false,
             intrinsic_sizes: None,
             max_content_only: false,
+            allows: false,
             held: false,
         }
     }
@@ -188,7 +229,8 @@ impl ColdObs {
 impl ColdContext<'_> {
     /// The serial of `node`'s run, 0 when nothing is recorded, and whether it is the run
     /// that made `prev`. That run's observations stand for each child reused in its slot.
-    /// `children` counts the boxes the run lays out.
+    /// `children` counts the boxes the run lays out. As many can be others only where a
+    /// positioned box left: `prev_serial` knows. Any other box shown again has its parent run.
     #[inline(always)]
     pub fn start_run(
         &mut self,

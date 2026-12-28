@@ -203,6 +203,7 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find_mut(&slot_key(id)).unwrap();
             meta.root = NodeMeta::root(Some(space), Some(viewport));
             if !self.roots.contains(&id) {
+                self.top_layer.push(id);
                 self.roots.push(id);
                 if self.txn_active {
                     self.undo.push(DriverUndo::RootAdded(id));
@@ -245,8 +246,9 @@ impl CoreLayoutDriver {
             }
             let mut cur = find(Some(parent));
             while let Some((p, pm)) = cur {
-                // A hidden box has no place to subtract.
-                if !pm.participates {
+                // A hidden box has no place to subtract. Nested top-layer boxes
+                // share the document viewport, even when a sheet reports its own insets.
+                if !pm.participates || pm.kind.is_top_layer() {
                     return meta.placed_offset;
                 }
                 let step = self.dom_offset(p, pm);

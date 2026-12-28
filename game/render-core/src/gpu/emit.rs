@@ -66,6 +66,11 @@ impl Emit<'_> {
             own = (extra.pick)(extra, self.view);
         }
         if !self.bound.0 {
+            // Each fresh Emit binds its own state, including after a blended sort.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(starts) = &mut self.w.starts {
+                starts.push((self.w.commands.len(), self.producer));
+            }
             self.w.push(Command::SetBindGroup(0, core[self.now]));
             self.w.push(Command::SetBindGroup(PRODUCER_GROUP, own));
         }

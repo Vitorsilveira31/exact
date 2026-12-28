@@ -26,7 +26,7 @@ component App:
           Word(word="B", dir="rtl", pin=remove("Pin B"), reset=remove("Reset B"), discard=remove("Delete B"))
 
       button "Show actions" commandfor="sheet" command="show-modal"
-      dialog id="sheet" width=360 height=300:
+      dialog id="sheet" aria-label="Actions" width=360 height=300:
         column width=360:
           text "Tap away" width=360 height=56
           list listStyle="inset-grouped" width=360 height=150:

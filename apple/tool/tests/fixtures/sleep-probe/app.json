@@ -1,0 +1,12 @@
+{
+  "app": { "name": "SleepProbe", "id": "org.example.sleepprobe" },
+  "host": { "ios": { "minimumOS": "17.0" } },
+  "packages": ["local/sleep"],
+  "grants": ["app.launch", "device.health-read", "device.health-background"],
+  "background_tasks": [{ "id": "nights", "kind": "module", "handler": "keepNights" }],
+  "apple": {
+    "permissions": {
+      "NSHealthShareUsageDescription": "Shows how long you slept."
+    }
+  }
+}

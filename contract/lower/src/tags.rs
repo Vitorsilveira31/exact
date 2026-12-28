@@ -38,6 +38,8 @@ pub enum AttrTarget {
     DataTransfer,
     /// `requires=` on a grouped row: the compiler checks it and no host reads it.
     RequiredLayout,
+    /// The title of a header button where the platform has no system toolbar buttons.
+    FallbackTitle,
 }
 /// A tag's node type, its fixed rows, and how positional arguments land.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,13 +86,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             ],
             &[(PropId::SemanticTag, "widget-surface")],
         ),
-        "column" => view(
-            &[
-                (StyleId::Display, "flex"),
-                (StyleId::FlexDirection, "column"),
-            ],
-            &[],
-        ),
+        "column" => view(COLUMN, &[]),
         "row" => view(
             &[(StyleId::Display, "flex"), (StyleId::FlexDirection, "row")],
             &[],
@@ -214,6 +210,7 @@ pub fn tag(name: &str) -> Option<Tag> {
             positional: Some(PropId::Src),
         },
         "audio" => crate::media::AUDIO,
+        "source" => crate::media::SOURCE,
         "image" => Tag {
             node_type: NodeType::Image,
             fixed_styles: &[],
@@ -381,6 +378,17 @@ pub fn tag(name: &str) -> Option<Tag> {
             fixed_props: &[(PropId::SemanticTag, "option")],
             positional: Some(PropId::Text),
         },
+        // HTML's `optgroup`: options under a heading in the menu, laid out no more than they are.
+        // Its `label` is its accessible name (`attrs.rs`).
+        "optgroup" => view(
+            &[(StyleId::Display, "none")],
+            &[(PropId::SemanticTag, "optgroup")],
+        ),
+        // HTML's `datalist`: the options that an `input` names with `list`. It shows nothing.
+        "datalist" => view(
+            &[(StyleId::Display, "none")],
+            &[(PropId::SemanticTag, "datalist")],
+        ),
         // @ref LLP 1048.003 D1 — the document's metadata: no space, no children.
         "head" => Tag {
             node_type: NodeType::Head,
@@ -463,6 +471,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // seek moves when the platform gives none.
         "metadata" => MediaMetadata,
         "requires" => AttrTarget::RequiredLayout,
+        "-exact-fallback-title" => AttrTarget::FallbackTitle,
         "dataTransfer" => DataTransfer,
         "decorations" => Prop(Decorations),
         // LLP 1045.000 D3: a Markdown node's atom kinds and faces (the
@@ -493,10 +502,16 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's `cancel` when its picker is dismissed.
         "accept" => Prop(Accept),
         "multiple" => Prop(Multiple),
+        "webkitdirectory" => Prop(Webkitdirectory),
         // @ref LLP 1069.001 D1 — a range's and a date's bounds, HTML's.
         "min" => Prop(Min),
         "max" => Prop(Max),
         "step" => Prop(Step),
+        "-exact-neutral-value" => Prop(NeutralValue),
+        "-exact-enabled-min" => Prop(EnabledMin),
+        "-exact-enabled-max" => Prop(EnabledMax),
+        "list" => Prop(List),
+        "-exact-list-only" => Prop(ListOnly),
         "rows" => Prop(Rows),
         "maxlength" => Prop(Maxlength),
         "cancel" => Handler("cancel"),
@@ -507,6 +522,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "focus" => Handler("focus"),
         "blur" => Handler("blur"),
         "focusin" => Handler("focusin"),
+        "accessibilityfocuschange" => Handler("accessibilityfocuschange"),
+        "truncationchange" => Handler("truncationchange"),
         "focusout" => Handler("focusout"),
         "keydown" => Handler("key"),
         "keycapture" => Handler("keycapture"),
@@ -519,6 +536,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "dblclick" => Handler("dblclick"),
         "pointerdown" => Handler("pointerdown"), // LLP 1005 §Events, DOM's own
         "pointerup" => Handler("pointerup"),
+        "pointercancel" => Handler("pointercancel"),
         "pointermove" => Handler("pointermove"), // LLP 1056 §3 stage 3
         "beforeunload" => Handler("beforeunload"),
         // @ref LLP 1125 D8 — Each mounted listener receives messages from its listed inputs.
@@ -539,6 +557,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "cut" => Handler("cut"),
         "paste" => Handler("paste"),
         "beforeinput" => Handler("beforeinput"),
+        "compositionstart" => Handler("compositionstart"),
         "compositionend" => Handler("compositionend"),
         "selectionchange" => Handler("selectionchange"),
         "reachstart" => Handler("reachstart"),
@@ -550,11 +569,14 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "refresh" => Handler("refresh"),
         "scroll" => Handler("scroll"),
         "scrollend" => Handler("scrollend"),
+        "scrollsnapchange" => Handler("scrollsnapchange"),
         "scrolldragstart" => Handler("scrolldragstart"),
         "scrolldragend" => Handler("scrolldragend"),
         "pan" => Handler("pan"),
         "pancancel" => Handler("pancancel"),
         "panrelease" => Handler("panrelease"),
+        "pinch" => Handler("pinch"),
+        "pinchrelease" => Handler("pinchrelease"),
         "navigate" => Handler("navigate"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Handler("historyswipe"),
@@ -566,7 +588,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D5 — a guest's window request and its downloads.
         "newwindow" => Handler("newwindow"),
         "download" => Handler("download"),
-        // @ref LLP 1020.002 D7 — the answer to a frame's `captureScreenshot`.
+        // @ref LLP 1020.002 D7 — the answer to the `captureScreenshot` of a canvas or a frame.
         "capture" => Handler("capture"),
         // @ref LLP 1020.002 D9 — an agent-controlled frame's dialog.
         "userpromptopened" => Handler("userpromptopened"),
@@ -597,7 +619,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "volume" => Prop(Volume),
         "playbackRate" => Prop(PlaybackRate),
         "currentTime" => Prop(CurrentTime),
+        "startTime" => Prop(StartTime),
+        "endTime" => Prop(EndTime),
         "paused" => Prop(Paused),
+        "alpha" => Prop(Alpha),
         "audiovisualBackgroundPlaybackPolicy" => Prop(AudiovisualBackgroundPlaybackPolicy),
         "playbackVisibilityThreshold" => Prop(PlaybackVisibilityThreshold),
         "preservesPitch" => Prop(PreservesPitch),
@@ -633,8 +658,11 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "navigationDetentRequest" => Prop(NavigationDetentRequest),
         "navigationSelectedDetent" => Prop(NavigationSelectedDetent),
         "navigationGrabber" => Prop(NavigationGrabber),
+        "navigationFullSizeContent" => Prop(NavigationFullSizeContent),
         // @ref LLP 1125 D11 — the Screen Wake Lock API's one type, on any element.
         "wakelock" => Prop(Wakelock),
+        "screencapture" => Prop(Screencapture),
+        "screenbrightness" => Prop(Screenbrightness),
         // @ref LLP 1133.029 D1 — the Screen Orientation API's lock types, on any element.
         "orientationlock" => Prop(Orientationlock),
         // @ref LLP 1115.000 D5.2 — a route's say over the platform's bar:
@@ -645,6 +673,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1075.003 §3.5 — the route's content scroll view, by HTML id.
         "navigationScroll" => Prop(NavigationScroll),
         "searchResultsPlacement" => Prop(SearchResultsPlacement),
+        "searchScopeActivation" => Prop(SearchScopeActivation),
+        "searchBarPlacement" => Prop(SearchBarPlacement),
         // @ref LLP 1116.004 D1.2 — a wide window's split: "none", or the list column's width.
         "navigationSplit" => Prop(NavigationSplit),
         // @ref LLP 1075.003.000 — the node the app's native code receives.
@@ -675,18 +705,30 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         "retainFocus" => Prop(RetainFocus),
         "focusGuide" => Prop(FocusGuide),
         "-exact-type-select" => Prop(TypeSelect),
+        "-exact-scroll-clip-margin" => Prop(ScrollClipMargin),
         "aria-live" => Prop(AccessibilityLive),
         "aria-busy" => Prop(AccessibilityBusy),
         "aria-atomic" => Prop(AccessibilityAtomic),
         "autofocus" => Prop(Autofocus),
         "-exact-accessibility-default-focus" => Prop(AccessibilityDefaultFocus),
+        "-exact-accessibility-action" => Prop(AccessibilityAction),
+        "-exact-input-labels" => Prop(AccessibilityInputLabels),
+        "-exact-accessibility-activation-point" => Prop(AccessibilityActivationPoint),
+        "-exact-accessibility-value" => Prop(AccessibilityValue),
         "action" => Prop(Action),
         "aria-label" => Prop(AccessibilityLabel),
+        "aria-actions" => Prop(AccessibilityActions),
+        "aria-details" => Prop(AccessibilityDetails),
+        "speak-as" => Prop(AccessibilitySpeakAs),
+        "-exact-accepts-first-click" => Prop(AcceptsFirstClick),
+        "app-region" => Prop(AppRegion),
         "-exact-menu" => Prop(MenuPlacement),
         "-exact-menu-remove" => Prop(MenuRemove),
         "-exact-menu-keys" => Prop(MenuKeys),
         "-exact-return-presses" => Prop(ReturnPresses),
+        "-exact-bar-axis" => Prop(BarAxis),
         "-exact-button-role" => Prop(ButtonRole),
+        "-exact-severity" => Prop(Severity),
         "aria-keyshortcuts" => Prop(AccessibilityKeyShortcuts),
         "aria-description" => Prop(AccessibilityHint),
         "aria-level" => Prop(AccessibilityHeadingLevel),
@@ -699,21 +741,26 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // HTML's attribute is `inputmode`; the kernel's prop keeps the DOM
         // property's spelling, as the schema does for every prop.
         "inputmode" => Prop(InputMode),
+        "-exact-keyboard-accessory" => Prop(KeyboardAccessory),
         "enterkeyhint" => Prop(EnterKeyHint),
         "autocomplete" => Prop(Autocomplete),
         "alt" => Prop(AccessibilityLabel),
         "autocapitalize" => Prop(Autocapitalize),
         "autocorrect" => Prop(Autocorrect),
         "spellcheck" => Prop(Spellcheck),
+        "writingsuggestions" => Prop(WritingSuggestions),
         "-exact-smart-quotes" => Prop(SmartQuotes),
+        "-exact-text-axis" => Prop(TextAxis),
         "-exact-smart-dashes" => Prop(SmartDashes),
         "-exact-text-replacement" => Prop(TextReplacement),
+        "-exact-smart-insert-delete" => Prop(SmartInsertDelete),
         // The viewport meta's `viewport-fit=cover`, read from the first root
         // (LLP 1008 §9): the layout viewport becomes the whole screen and
         // `env(safe-area-inset-*)` lengths carry the insets.
         "viewport-fit" => Prop(ViewportFit),
         "tab-bar-minimize" => Prop(TabBarMinimize),
         // The status bar's text over this node's screen, from state (LLP 1105).
+        "-exact-defer-system-gestures" => Prop(DeferredGestureEdges),
         "status-bar-style" => Prop(StatusBarStyle),
         "status-bar-animation" => Prop(StatusBarAnimation),
         // The status bar and the home indicator give way to this node's screen.
@@ -737,6 +784,8 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // Where a virtualized list opens: at its start, or at its end (a
         // transcript), CSS Scroll Snap 2's container-level `scroll-start`.
         "scroll-start" => Prop(ScrollStart),
+        "-exact-max-zoom" => Prop(MaxZoom),
+        "fadeDuration" => Prop(FadeDuration),
         // @ref LLP 1145 D4 — how far ahead a virtualized list's edges fire.
         "reach-margin" => Prop(ReachMargin),
         // @ref LLP 1010 §6.11 — the rows a virtualized list keeps mounted.
@@ -772,6 +821,7 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // @ref LLP 1020.002 D1, §9 — a top-level guest's own storage, and
         // `WKWebView`'s words under the platform's key (`frames.rs`).
         "partition" => Prop(Partition),
+        "messageOrigins" => Prop(MessageOrigins),
         "apple.allowsBackForwardNavigationGestures" => {
             Prop(AppleAllowsBackForwardNavigationGestures)
         }
@@ -930,6 +980,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "fontStretch" => "font-stretch",
         "fontVariationSettings" => "font-variation-settings",
         "fontFeatureSettings" => "font-feature-settings",
+        "fontVariantCaps" => "font-variant-caps",
         "fontOpticalSizing" => "font-optical-sizing",
         "fontFamily" => "font-family",
         "background" | "backgroundColor" => "background-color",
@@ -996,7 +1047,21 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "tabIndex" => "tabindex",
         "hint" | "accessibilityHint" => "aria-description",
         "headingLevel" => "aria-level",
+        "accessibilityAction" => "-exact-accessibility-action",
+        "accessibilityActions" | "accessibilityCustomActions" => "aria-actions",
+        "accessibilityCustomContent" => "aria-details",
+        "speechSpellsOutCharacters" | "speechAlwaysIncludesPunctuation" => "speak-as",
         "accessibilityDefaultFocus" => "-exact-accessibility-default-focus",
+        "accessibilityInputLabels" | "accessibilityUserInputLabels" => "-exact-input-labels",
+        "accessibilityActivationPoint" => "-exact-accessibility-activation-point",
+        "accessibilityValue" => "-exact-accessibility-value",
+        "listOnly" => "-exact-list-only",
+        "neutralValue" => "-exact-neutral-value",
+        "enabledMin" => "-exact-enabled-min",
+        "enabledMax" => "-exact-enabled-max",
+        "overflow-clip-margin" | "scrollClipDisabled" => "-exact-scroll-clip-margin",
+        "severity" | "dialogSeverity" => "-exact-severity",
+        "-webkit-app-region" | "appRegion" | "WebkitAppRegion" => "app-region",
         "inputMode" | "keyboardType" => "inputmode",
         "enterKeyHint" | "returnKeyType" => "enterkeyhint",
         "autoComplete" | "textContentType" | "autoCompleteType" => "autocomplete",
@@ -1021,6 +1086,8 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "keepScreenOn" | "keep-screen-on" | "idleTimerDisabled" | "keepAwake" | "wakeLock" => {
             "wakelock"
         }
+        "FLAG_SECURE" | "flagSecure" | "screenCapture" | "screen-capture" => "screencapture",
+        "screenBrightness" | "screen-brightness" => "screenbrightness",
         // The web's call, Android's activity attribute, UIKit's (LLP 1133.029 D1).
         "screenOrientation"
         | "screen-orientation"
@@ -1042,6 +1109,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         "-exact-press-scale" | "press-scale" => ":active scale",
         "symbol-rendering" => "-exact-symbol-rendering",
         "symbol-palette" => "-exact-symbol-palette",
+        "symbol-variant" => "-exact-symbol-variant",
         "symbol-value" => "-exact-symbol-value",
         "symbol-effect" => "-exact-symbol-effect",
         "press-haptic" => "-exact-press-haptic",
@@ -1052,6 +1120,7 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         }
         "-exact-press-color" | "press-color" => ":active color",
         "content-transition" => "-exact-content-transition",
+        "max-text-size" | "maximumContentSizeCategory" => "-exact-max-text-size",
         "scroll-edge-effect" => "-exact-scroll-edge-effect",
         "hover-effect" => "-exact-hover-effect",
         "smart-invert" => "-exact-smart-invert",
@@ -1062,131 +1131,10 @@ pub fn renamed(old: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-/// Where a `scroll` opens: at the end of the one axis it scrolls along, `x`.
-fn validate_scroll_start(
-    expanded: &[contract_syntax::Attr],
-    start: &contract_syntax::Attr,
-) -> Result<(), super::LowerError> {
-    use contract_syntax::Expr;
-    if !matches!(&start.value, Expr::Str(s, _) if matches!(s.as_str(), "start" | "end")) {
-        return super::err(
-            "lower-attr-value",
-            "`scroll-start` is `start` (the default) or `end` (the scroll opens at its trailing edge)",
-            start.span,
-        );
-    }
-    if !super::overflow::Overflow::of(expanded, "scroll").clipped_horizontal() {
-        return super::err(
-            "lower-scroll-start",
-            "`scroll-start` on a `scroll` needs one that scrolls sideways only: write `overflow-x=\"scroll\" overflow-y=\"hidden\"`. A vertical transcript is a `list virtualized=true` (`contract vocab chat-thread`)",
-            start.span,
-        );
-    }
-    if let Some(offset) = expanded
-        .iter()
-        .find(|a| matches!(a.name.as_str(), "scrollLeft" | "scrollTop"))
-    {
-        return super::err(
-            "lower-scroll-start",
-            format!(
-                "`{}` and `scroll-start` both say where this scroll opens; keep one",
-                offset.name
-            ),
-            offset.span,
-        );
-    }
-    Ok(())
-}
 
-// A list's row-size estimate is the virtualized list's host policy (LLP 1010
-// §6.5); the fixed-height windowed list it once also named is deleted (LLP
-// 1070 stage 1), so a hint without `virtualized=true` says how to migrate.
-pub(crate) fn validate_list(
-    tag: &str,
-    expanded: &[contract_syntax::Attr],
-    span: contract_syntax::Span,
-) -> Result<(), super::LowerError> {
-    use contract_syntax::Expr;
-    let virtualized = tag == "list"
-        && expanded
-            .iter()
-            .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)));
-    // A virtualized list's first window, and where it opens (its value is
-    // checked with the list's, `collection.rs`).
-    for name in ["initial-item-count", "scroll-start"] {
-        if let Some(a) = expanded.iter().find(|a| a.name == name && !virtualized) {
-            if name == "scroll-start" && tag == "scroll" {
-                validate_scroll_start(expanded, a)?;
-                continue;
-            }
-            let why =
-                format!("`{name}` is a virtualized list's; it goes on `list virtualized=true` (a chat's transcript: `contract vocab chat-thread`)");
-            return super::err("lower-list-virtualized", why, a.span);
-        }
-    }
-    if let Some(count) = expanded.iter().find(|a| a.name == "initial-item-count") {
-        if !matches!(count.value, Expr::Number(n, _) if n.fract() == 0.0 && (1.0..=64.0).contains(&n))
-        {
-            return super::err(
-                "lower-list-height",
-                "`initial-item-count` is one literal whole number of rows, 1 to 64",
-                count.span,
-            );
-        }
-    }
-    if let Some(fixed) = expanded.iter().find(|a| a.name == "item-height") {
-        return super::err(
-            "lower-list-height",
-            "`item-height` was the deleted windowed list's; write `virtualized=true estimated-item-height=N`, which measures every row",
-            fixed.span,
-        );
-    }
-    let Some(estimate) = expanded.iter().find(|a| {
-        matches!(
-            a.name.as_str(),
-            "estimated-item-height" | "estimated-item-width"
-        )
-    }) else {
-        return Ok(());
-    };
-    if tag != "list" {
-        return super::err(
-            "lower-list-height",
-            "row height hints belong on `list`",
-            span,
-        );
-    }
-    if !expanded
-        .iter()
-        .any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _)))
-    {
-        return super::err(
-            "lower-list-virtualized",
-            format!("`{}` is a virtualized list's estimate; add `virtualized=true` (the windowed list without it is deleted)", estimate.name),
-            estimate.span,
-        );
-    }
-    // A computed estimate is read again as it changes (LLP 1070); a literal one is positive.
-    let positive = match (
-        super::values::numeric_literal(&estimate.value),
-        &estimate.value,
-    ) {
-        (Some(n), _) => n.is_finite() && n > 0.0,
-        (None, Expr::Str(..) | Expr::Bool(..)) => false,
-        _ => true,
-    };
-    if !positive {
-        return super::err(
-            "lower-list-height",
-            format!(
-                "virtualized lists accept one positive `{}`, a literal or a computed number",
-                estimate.name
-            ),
-            estimate.span,
-        );
-    }
-    Ok(())
-}
+mod lists;
+pub(crate) use lists::validate_list;
+
 /// The attributes `head` takes, and only `head` (LLP 1048.003 D1).
 pub const HEAD_FIELDS: &[&str] = &[
     "title",
@@ -1334,6 +1282,7 @@ impl crate::Lowerer<'_> {
         parent_tag: Option<&str>,
         attrs: &[contract_syntax::Attr],
         children: &[contract_syntax::Node],
+        at: contract_syntax::Span,
         scope: &crate::Scope,
         locals: u16,
         bindings: &mut Vec<BindingsRow>,
@@ -1342,6 +1291,12 @@ impl crate::Lowerer<'_> {
         let Some(chosen) = self.link_colour(tag, parent_tag, attrs, children) else {
             return;
         };
+        // An author's colour wins over this one. A class that is only sometimes on, and sets one,
+        // is a choice between the two.
+        let ink = attrs.iter().rfind(|a| a.name == "color");
+        if ink.is_none_or(|a| crate::control_roles::may_be(&a.value, "LinkText")) {
+            self.cx.accent_link.get_or_insert(at);
+        }
         let link = match &chosen {
             Expr::Str(word, _) if word == "LinkText" => self.fixed(true, "LinkText"),
             // A value the attribute's own lowering refuses is said there.
@@ -1364,15 +1319,17 @@ impl crate::Lowerer<'_> {
         children: &[contract_syntax::Node],
     ) -> Option<contract_syntax::Expr> {
         use contract_syntax::{BinOp, Expr, Node, TemplatePart};
-        // Texts, their emphasis and images alone, an `if` or a `for` of
-        // them included.
-        fn words(node: &Node) -> bool {
+        // Texts, their emphasis and images alone, an `if`, a `for` or a
+        // shared component of them included.
+        fn words(node: &Node, shared: &crate::components::Compiled<'_>) -> bool {
+            let all = |nodes: &[Node]| nodes.iter().all(|n| words(n, shared));
             match node {
                 Node::Element { tag, .. } => {
                     paragraph(tag) || matches!(tag.as_str(), "strong" | "em" | "image")
                 }
-                Node::Use { .. } | Node::Children { .. } => false,
-                node => node.children().all(words),
+                Node::Use { name, .. } => shared.view(name).is_some_and(all),
+                Node::Children { .. } => false,
+                node => node.children().all(|n| words(n, shared)),
             }
         }
         let has = |name: &str| attrs.iter().any(|a| a.name == name);
@@ -1382,7 +1339,7 @@ impl crate::Lowerer<'_> {
             && self.profile != crate::Profile::Terminal
             && !has("role")
             && !children.is_empty()
-            && children.iter().all(words);
+            && children.iter().all(|n| words(n, &self.components));
         if !(run || block) {
             return None;
         }
@@ -1413,3 +1370,9 @@ impl crate::Lowerer<'_> {
         })
     }
 }
+
+/// The layout of a `column`.
+pub(crate) const COLUMN: &[(StyleId, &str)] = &[
+    (StyleId::Display, "flex"),
+    (StyleId::FlexDirection, "column"),
+];

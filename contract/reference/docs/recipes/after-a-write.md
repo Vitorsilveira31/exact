@@ -38,8 +38,8 @@ component App:
   action add:
     if draft.trim() != "" && !pending(added):
       send added = addTag(draft.trim())
-  action afterAdd:
-    if match added { case some(r) => r.ok, case none => false }:
+  action afterAdd(r: Reply):
+    if r.ok:
       draft = ""
   action retry:
     refresh tags
@@ -69,7 +69,7 @@ returns `{"ok":true,"error":""}`. For a duplicate, return HTTP 200 with
 `{"ok":false,"error":"Work is taken. Try another name."}` so the form can
 display the reason.
 
-A shaped reply refreshes the list and runs `afterAdd`. Only an accepted tag
+A shaped reply refreshes the list and runs `afterAdd` with that reply. Only an accepted tag
 clears the draft. A failed POST sets `failed(added)` and leaves the draft
 available to retry. The pending guard covers both Enter and the Add button. If
 a successful write closes a form, check that its route is still open first.

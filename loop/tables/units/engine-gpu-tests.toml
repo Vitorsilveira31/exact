@@ -5,6 +5,6 @@ readings_ms = [2696, 2640, 2595, 2641, 2679]
 
 gate = true
 
-paths = ["gpu/Cargo.toml", "gpu/Cargo.lock", "gpu/device", "gpu/wgpu", "gpu/web", "gpu/ring"]
+paths = ["gpu/Cargo.toml", "gpu/Cargo.lock", "gpu/device", "gpu/surface", "gpu/cells", "gpu/shader", "gpu/wgpu", "gpu/web", "gpu/ring"]
 
-reason = "The device, web, ring and Vulkan crates keep their development suites in the blocking tier; none asks for a graphics adapter. The reference executor builds here as the web crate's dependency, and its suite, which needs an adapter, runs hourly as gpu-wgpu-tests."
+reason = "The device, surface, cells, web, ring and Vulkan crates keep their development suites in the blocking tier; none asks for a graphics adapter. The reference executor builds here as the web crate's dependency, and its suite, which needs an adapter, runs hourly as gpu-wgpu-tests."

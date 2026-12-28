@@ -202,9 +202,15 @@ fn witness_work(seed: Option<Seed>) -> Result<(), String> {
             "{releases} releases: {actual:?} (deliveries, candidates, prefix replays), {:?}",
             timer.elapsed()
         );
+        let report = claim.to_string();
+        if report.contains("fixture.example")
+            || (0..releases).any(|n| report.matches(&format!("item{n}")).count() != 1)
+        {
+            errors.push(format!("expected each target once without request URLs: {report}"));
+        }
         if actual != expected
             || claim.verdict() != "unknown"
-            || !claim.to_string().contains("fixture refuses the prefix replay")
+            || !report.contains("fixture refuses the prefix replay")
         {
             errors.push(format!("expected {expected:?}; counted {actual:?}; {claim}"));
         }
@@ -463,7 +469,8 @@ component App:
         source += "component Badge:\n  props:\n    id: string\n  view:\n    text id testId=id\n";
         std::fs::write(&entry, source).unwrap();
         let start = Instant::now();
-        let (_, expanded) = crate::verification_program(&dir.0).unwrap();
+        let (_, expanded) =
+            crate::verification_program(&mut contract::CompileSession::new(), &dir.0).unwrap();
         let (_, development) = contract::load_program(&entry).unwrap();
         assert_eq!(expanded.instances.len(), count + 1);
         assert_eq!(expanded.root, development.root);

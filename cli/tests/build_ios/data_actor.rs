@@ -388,7 +388,7 @@ fn seeded_data_actor_admission() {
             let check = findings(dir, &[&["check", host][..], mode].concat());
             let build = findings(dir, &[&["build", host, "--plan"][..], mode].concat());
             assert!(
-                check.iter().any(|s| s.contains("physical iPhone")
+                check.iter().any(|s| s.contains("Release builds refuse it")
                     && s.contains("exact build ios --sdk simulator")
                     && build.contains(s)),
                 "{check:?} {build:?}"
@@ -469,7 +469,7 @@ fn seeded_data_actor_admission() {
 }
 
 #[test]
-fn seeded_data_actor_hostless_rejects_stateless_execution() {
+fn seeded_data_actor_keeps_its_module_in_a_test() {
     let root = TempDir::new().unwrap();
     let dir = root.path();
     fs::write(
@@ -510,11 +510,23 @@ component App:
         "dataActor":{"scope":"session-reset","sources":["count"]}
     });
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
-    let reasons = findings(dir, &["test"]);
-    assert!(
-        reasons.iter().any(|s| s.contains("dataActor")),
-        "{reasons:?}"
-    );
+    let again = "clock settle\n  expect text \"answer\" == \"Count 1\"\n";
+    let test = fs::read_to_string(dir.join("app.test.contract")).unwrap();
+    let (first, _) = test.rsplit_once(again).unwrap();
+    let kept = format!("{first}{}", again.replace("Count 1", "Count 2"));
+    fs::write(dir.join("app.test.contract"), kept).unwrap();
+    assert!(findings(dir, &["test"]).is_empty());
+    let run = |args: &[&str]| {
+        let mut command = Command::new(exact_bin());
+        command.args(args).current_dir(dir).output().unwrap()
+    };
+    let verify = run(&["verify", ".", "--json"]);
+    // The session that `verify` starts outlives the command and its refusal.
+    assert!(run(&["close"]).status.success());
+    let said = String::from_utf8_lossy(&verify.stdout);
+    let refusal =
+        "app.json/dataActor cannot run in `exact open` or `exact verify`. Run `exact test`";
+    assert!(said.contains(refusal), "{said}");
 }
 
 #[test]
@@ -542,6 +554,7 @@ fn seeded_data_actor_product_admission() {
         host_target: Target::parse(TARGET).unwrap(),
         host_env: Default::default(),
         development_host: None,
+        keeps_secrets: false,
     })
     .unwrap_err();
     assert!(stamp.message.contains("dataActor"), "{stamp:?}");

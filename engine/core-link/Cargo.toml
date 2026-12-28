@@ -6,7 +6,8 @@ license.workspace = true
 publish = false
 
 [features]
-desktop = ["exact-core-plan/kept-window", "exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exact-core-plan/web-links"]
+frame-moves = ["desktop", "exact-core-plan/frame-moves"]
+desktop = ["exact-core-plan/full-screen", "exact-core-plan/kept-window", "exact-core-plan/pointer-events", "exact-core-plan/scroll-spacing", "exact-core-plan/text-export", "exact-core-plan/web-links"]
 
 [dependencies]
 exact-core-fetch = { path = "../core-fetch" }
@@ -15,6 +16,7 @@ exact-core = { path = "../core" }
 exact-kernel-style = { path = "../../kernel/style", features = ["decoration-styles"] }
 exact-motion = { path = "../../motion" }
 exact-num = { path = "../../num" }
+exact-color = { path = "../../color" }
 exact-core-plan = { path = "../core-plan" }
 exact-core-eval = { path = "../core-eval" }
 exact-origin-state = { path = "../origin-state" }
@@ -29,4 +31,4 @@ contract = { path = "../../contract/cli" }
 exact-layout = { path = "../../layout/api" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_dynamic)', 'cfg(exact_core_product)', 'cfg(exact_inline_atoms)', 'cfg(exact_mac_table)', 'cfg(exact_native)', 'cfg(exact_no_scene_colours)', 'cfg(exact_popover_side)', 'cfg(exact_vectors)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_dynamic)', 'cfg(exact_core_product)', 'cfg(exact_field_decorations)', 'cfg(exact_inline_atoms)', 'cfg(exact_mac_table)', 'cfg(exact_native)', 'cfg(exact_no_scene_colours)', 'cfg(exact_font_smoothing)', 'cfg(exact_host_appkit)', 'cfg(exact_popover_side)', 'cfg(exact_vectors)'] }

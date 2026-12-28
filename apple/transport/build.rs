@@ -104,6 +104,11 @@ fn archive_with(
     source_paths(&mut args, cache, sdk);
     if development {
         args.extend(strings(&["-D", "DEVELOPMENT"]));
+        // Its hash differs in each compile of the same code, and would link the app again.
+        args.extend(strings(&[
+            "-Xfrontend",
+            "-disable-incremental-llvm-codegen",
+        ]));
     } else {
         args.extend(strings(swift_link::embedded_release_flags()));
     }

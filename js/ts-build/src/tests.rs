@@ -825,3 +825,43 @@ fn seeded_only_direct_public_setting_reads_are_replaceable() {
         "{unused}"
     );
 }
+
+#[test]
+fn filter_native_fetch_grants_drops_web_only_self() {
+    let kept = filter_native_fetch_grants(vec![
+        "net.fetch self".into(),
+        "  net.fetch   self  ".into(),
+        "net.fetch\tself".into(),
+        "net.fetch https://api.example.test".into(),
+        "net.fetch https://cdn.example.test".into(),
+        "net.fetch self extra".into(),
+    ]);
+    assert_eq!(
+        kept,
+        vec![
+            "net.fetch https://api.example.test",
+            "net.fetch https://cdn.example.test",
+            "net.fetch self extra",
+        ]
+    );
+    assert!(filter_native_fetch_grants(vec!["net.fetch self".into()]).is_empty());
+}
+
+#[test]
+fn a_type_only_import_keeps_no_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let keeps = |text: &str| {
+        fs::write(dir.path().join("app.ts"), text).unwrap();
+        calls::imports_secrets(dir.path())
+    };
+    let types = "import type { read } from \"exact:secrets\";\n";
+    assert!(!keeps(types));
+    for value in [
+        "import { read } from \"exact:secrets\";",
+        "export { read } from \"exact:secrets\";",
+        "export const later = () => import(\"exact:secrets\");",
+    ] {
+        assert!(keeps(value), "{value}");
+        assert!(keeps(&format!("{types}{value}")), "{value}");
+    }
+}

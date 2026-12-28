@@ -8,6 +8,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 mod input;
+mod intersect;
+pub(super) mod lines;
 mod project;
 use input::Visits;
 pub(super) use input::{watch_parent, Action, Interactions, Jump, Port, Receipt, Target};
@@ -32,21 +34,27 @@ pub(super) struct Control {
     #[cfg(feature = "commands")]
     pub picker: Option<std::sync::Arc<exact_core_engine::forms::Picker>>,
     #[cfg(feature = "commands")]
-    pub form: Option<Box<exact_core_engine::forms::FormState>>,
+    pub files: Option<exact_core_engine::forms::FileInput>,
+    #[cfg(feature = "commands")]
+    pub form: Option<Box<forms::Form>>,
     #[cfg(feature = "commands")]
     pub choices: Option<std::sync::Arc<exact_core_engine::forms::Choices>>,
     #[cfg(feature = "transfers")]
     pub transfer: Option<Box<drag::Site>>,
-    #[cfg(feature = "reader-trial")]
+    #[cfg(feature = "reader")]
     pub document: Option<Box<reader::Packet>>,
+    #[cfg(feature = "surfaces")]
+    pub drawn: Option<Box<surface::Packet>>,
     #[cfg(feature = "showcase")]
     pub region: Option<Box<regions::Packet>>,
     pub port: Option<Port>,
     pub sticky: Option<scroll::Sticky>,
+    /// It stays in place while the window's own content scrolls.
+    pub pinned: bool,
     pub material: Option<u32>,
     pub background: Option<exact_scene::Paint>,
-    /// Only for a presenter that composes every box.
-    #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
+    pub row: Option<lines::Row>,
+    /// For a presenter that composes every box, and for GTK text areas.
     pub inner: Option<Box<Inner>>,
     /// The width its text was measured with, before it moved to whole pixels.
     #[cfg_attr(not(feature = "wayland-desktop"), allow(dead_code))]
@@ -61,6 +69,12 @@ pub(super) struct Control {
     /// The text of the elements in `aria-describedby`.
     pub description: String,
     pub meta: exact_core_engine::TerminalNodeMeta,
+    pub motion: Option<Box<motion::Motion>>,
+    pub hover: Option<Box<native::hover::Hover>>,
+    /// What moves inside can leave this box without being cut off.
+    pub spills: bool,
+    /// Its opacity is below 1 or can change, so its widget draws it and its contents as one.
+    pub fades: bool,
     pub menu: Option<Box<layers::Command>>,
     #[cfg(all(feature = "commands", feature = "origin"))]
     pub link: Option<std::sync::Arc<origin::links::Link>>,
@@ -69,6 +83,8 @@ pub(super) struct Control {
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,
+    /// The line runs right to left, so a theme icon that points along it is mirrored.
+    pub rtl: bool,
     pub graphic: Option<vector::Graphic>,
     pub photo: Option<raster::Photo>,
     pub multiline: bool,
@@ -79,13 +95,15 @@ pub(super) struct Control {
     pub modal: bool,
     pub font: Option<f32>,
     pub ink: Option<u32>,
+    pub language: exact_schema::Language,
     pub style: Option<exact_scene::TextStyle>,
 }
 
 /// Where a box shows its content, as whole-pixel or authored insets from its
 /// top, right, bottom and left edges.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Default)]
 pub(super) struct Inner {
+    pub parts: inline::Parts,
     /// Set when the box clips what it contains.
     pub clip: Option<[i32; 4]>,
     /// The padding and border around the box's own text.
@@ -93,6 +111,11 @@ pub(super) struct Inner {
 }
 
 pub(super) struct Modal {
+    pub target: Target,
+    pub dark: bool,
+    pub opacity: f32,
+    pub motion: Option<Box<motion::Motion>>,
+    pub veil: Option<u32>,
     pub material: Option<u32>,
     pub radius: f32,
     pub title: String,
@@ -111,9 +134,16 @@ pub(super) struct Frame {
     pub refusal: Option<Box<origin::startup::Prompt>>,
     #[cfg(feature = "signed-live")]
     pub step: Step,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "signed-live")]
+    pub fonts: Option<fonts::Change>,
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     pub reload: bool,
     pub expedite: bool,
+    /// The first frame asks GTK to track input even before a focus style mounts.
+    pub watch_focus: bool,
+    /// An element of the app asks when it comes into view.
+    pub observed: bool,
     #[cfg(feature = "providers")]
     pub view_commands: Vec<crate::providers::ViewCommand>,
     #[cfg(feature = "account")]
@@ -121,9 +151,31 @@ pub(super) struct Frame {
     #[cfg(feature = "commands")]
     pub commands: commands::Bindings,
     #[cfg(feature = "commands")]
+    pub unshown: Vec<forms::files::Unshown>,
+    #[cfg(feature = "commands")]
     pub epoch: u64,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "commands")]
+    pub ranges: Option<native::ranges::Ask>,
+    #[cfg(feature = "tray")]
+    pub status: Vec<tray::Item>,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "tray")]
+    pub asked: Option<tray::Ask>,
+    /// An action called `close()`. Such a frame carries nothing else.
+    pub closes: bool,
+    /// The app asked for the full screen, or for its window back. Such a frame carries
+    /// nothing else.
+    pub fill: Option<bool>,
+    #[cfg(feature = "reader")]
+    pub asks: Vec<(u32, crate::host::asks::Ask)>,
+    /// Such a frame carries nothing else.
+    #[cfg(feature = "surfaces")]
+    pub drawn: Vec<surface::Pass>,
     pub title: Option<String>,
     pub url: String,
+    /// The visits of the page and of the dialog over it.
+    pub visits: [u64; 2],
     pub live: Vec<(Target, bool, String)>,
     // None retains the presented ground. One native-endian RGB24 word fills the viewport.
     pub background: Option<Background>,
@@ -139,6 +191,11 @@ pub(super) struct Frame {
     pub edit: u64,
     pub receipt: Receipt,
     pub parts: HashMap<u32, exact_core_engine::ReorderPart>,
+    /// The nodes in closed disclosures, each with the button that opens it.
+    pub folded: HashMap<u32, u32>,
+    /// The elements around a box with an exit that have left the scene.
+    pub lost: Vec<motion::Element>,
+    pub details: details::Details,
     pub blur: Option<crate::host::Editor>,
     pub aim: Vec<(u32, crate::host::Aimed)>,
 }
@@ -166,8 +223,10 @@ pub(super) struct Channels {
     /// The presenter draws every box, so the ground stays one colour.
     pub whole: bool,
     pub drain_on_close: bool,
+    #[cfg(feature = "event-streams")]
+    pub streams: String,
     pub settings: Option<settings::Store>,
-    pub system: appearance::System,
+    pub seen: appearance::Seen,
     pub entry: LaunchUrl,
     #[cfg(feature = "commands")]
     pub commands: bool,
@@ -199,9 +258,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         scale: _,
         whole,
         drain_on_close,
+        #[cfg(feature = "event-streams")]
+            streams: _,
         settings,
         entry: _,
-        mut system,
+        mut seen,
         input,
         events,
         frames,
@@ -217,10 +278,21 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
     let drain_on_close = drain_on_close || settings.is_some();
     let read_only = settings.is_some_and(|s| !s.writable());
     let mut live = LiveRegions::default();
-    let images = images.into();
+    #[cfg_attr(not(feature = "reader"), allow(unused_mut))]
+    let mut images = images.into();
+    // A refused account has no plan to read until a retry opens it.
+    #[cfg(feature = "reader")]
+    let (documents, installed) = (
+        Cell::new(std::mem::take(&mut images.inputs.documents)),
+        std::cell::OnceCell::new(),
+    );
+    let mut detailed = None;
+    let mut grouped = None;
     let symbols = vector::symbols(&images.inputs)?;
     let mut cache = raster::Cache::new(images, input);
     let clock = move || origin.elapsed().as_secs_f64() * 1000.;
+    #[cfg(feature = "tray")]
+    let mut icons = tray::Reader::default();
     let mut serial = 0;
     let mut visits = Visits::default();
     visits.rows = exact_core_plan::lists::program::Visit::new(opening);
@@ -239,13 +311,23 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
         #[cfg(feature = "commands")]
         let mut pickers = input::Pickers::default();
         #[cfg(feature = "commands")]
-        cache.revoke();
+        cache.revoke(host);
+        #[cfg(feature = "tray")]
+        icons.retire();
         let mut pending = None;
         let mut shown: ShownGround = None;
         let mut displayed = paint::Palette::default();
         let mut last_positions = None;
+        let mut watch = intersect::Watch::default();
+        let mut around_exits = std::collections::HashSet::new();
+        let mut page = [0.; 2];
+        let mut drawn_lines = None;
         let mut resume_input = false;
         let mut queued = std::collections::VecDeque::new();
+        #[cfg(feature = "reader")]
+        let mut asks = Vec::new();
+        #[cfg(feature = "surfaces")]
+        let mut drawn = surface::Told::default();
         let mut hold = None;
         let mut edit = 0;
         let mut previous = None;
@@ -277,6 +359,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if let Some(port) = &mut port {
                 if epoch != ticket.epoch() {
                     epoch = ticket.epoch();
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     queued.clear();
                     pending = None;
                     shown = None;
@@ -286,27 +370,54 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed = true;
                     resume_input = false;
                     live = LiveRegions::default();
-                    cache.revoke();
+                    cache.revoke(host);
                     pickers = input::Pickers::default();
                     host.revoke()?;
                 }
                 host.report(port);
             }
+            #[cfg(feature = "tray")]
+            while let asked @ Some(_) = host.take_ask() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    asked,
+                    ..Default::default()
+                }));
+            }
+            if host.take_close() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    closes: true,
+                    ..Default::default()
+                }));
+            }
+            host.follow_window(seen.facts())?;
+            if let fill @ Some(_) = host.take_screen() {
+                let _ = frames.unbounded_send(Ok(Frame {
+                    fill,
+                    ..Default::default()
+                }));
+            }
             #[cfg(feature = "account")]
             {
-                let current = host.screen();
                 if screen.expired() {
+                    #[cfg(feature = "tray")]
+                    icons.retire();
                     // A retired screen may never paint. Its receipts and input cannot
                     // advance another engine, even if the scene starts at the same ids.
                     pending = None;
                     shown = None;
+                    watch = Default::default();
                     displayed = paint::Palette::default();
                     #[cfg(feature = "commands")]
                     {
-                        cache.revoke();
+                        cache.revoke(host);
                         pickers = input::Pickers::default();
                     }
-                    queued.clear();
+                    // The window keeps its size, so the next screen needs the last one.
+                    for action in queued.drain(..) {
+                        if matches!(action, Action::Size(..)) {
+                            host.input(action)?;
+                        }
+                    }
                     resume_input = false;
                     previous = None;
                     hold = None;
@@ -320,14 +431,14 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         return Ok(());
                     }
                 }
-                screen = current;
+                screen = host.screen();
                 if matches!(screen, account::Screen::Waiting) {
                     if draining {
                         break;
                     }
                     match account::wait(&events, &frames, host, clock()) {
                         Action::End => break,
-                        Action::Appearance(current) => system = current,
+                        action @ (Action::Appearance(_) | Action::Screen(_)) => seen.hear(&action),
                         Action::Image(url, serial, image) => cache.finish(url, serial, image),
                         action @ (Action::Size(..) | Action::Retry(_)) => host.input(action)?,
                         _ => host.settle()?,
@@ -337,6 +448,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             if MOTION && pending.is_none() && queued.is_empty() {
                 host.advance_height(clock())?;
+            }
+            // What shows is known once the display has the last frame.
+            if receipt.id > 0 && pending.is_none() && !host.stale() {
+                watch.report(host, visits.active, page)?;
             }
             // A busy clock can dirty every frame before its receipt arrives.
             // Give a waiting input one turn before staging the next frame.
@@ -354,7 +469,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if step != Step::None {
                 changed = true;
                 if step == Step::Replace {
+                    #[cfg(feature = "tray")]
+                    icons.retire();
+                    detailed = None;
+                    grouped = None;
                     shown = None;
+                    watch = Default::default();
                     previous = None;
                     live = LiveRegions::default();
                     hold = None;
@@ -362,7 +482,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     edit = 0;
                 }
             }
-            let palette = appearance::resolve(host.surface().engine.app_scheme(), system);
+            let palette = appearance::resolve(host.surface().engine.app_scheme(), seen.system);
             let ground = if can_stage {
                 changed |= palette != displayed;
                 host.appearance(palette.dark, palette.system_accent)?;
@@ -379,6 +499,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 if ticket.epoch() != epoch {
                     continue;
                 }
+            }
+            #[cfg(feature = "reader")]
+            {
+                asks.extend(host.take_asks());
+                changed |= !asks.is_empty();
             }
             let surface = host.surface();
             let scope = (
@@ -409,10 +534,21 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             if MOTION && receipt.deliveries != host.deliveries() {
                 changed = true;
                 hold = None;
+                receipt.hold = None;
             }
             #[cfg(feature = "transfers")]
             if can_stage && !changed && ground.is_none() && !host.stale() {
                 changed = transfers.lifts_changed(surface.engine);
+            }
+            // A border that only hides a line changes no box and no paint.
+            let read_lines = || {
+                let images = surface.media.map_or(&[][..], |m| m.images.as_slice());
+                lines::read(&surface, palette, images)
+            };
+            let mut checked = None;
+            if can_stage && !changed && !host.stale() && grouped == Some(lines::Rows::Computed) {
+                checked = Some(read_lines());
+                changed = checked != drawn_lines;
             }
             if can_stage
                 && (ground.is_some() || host.stale() || changed || positions != last_positions)
@@ -422,8 +558,17 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 let scene = surface.view.snapshot;
                 let (rows, vectors) = surface
                     .media
-                    .map(|(r, v)| (r.as_slice(), v.as_slice()))
+                    .map(|m| (m.images.as_slice(), m.drawings.as_slice()))
                     .unwrap_or_default();
+                // One item stands for the app, whatever its number of windows.
+                #[cfg(all(feature = "tray", feature = "commands"))]
+                let first = port.as_ref().is_none_or(windows::Port::first);
+                #[cfg(all(feature = "tray", not(feature = "commands")))]
+                let first = true;
+                #[cfg(feature = "tray")]
+                let statuses = if first { host.statuses() } else { &[] };
+                #[cfg(feature = "tray")]
+                cache.icons(statuses.iter().flat_map(|s| tray::pictures(scene, s)));
                 let (photos, sizes) = {
                     #[cfg(feature = "commands")]
                     let _images = if rows.is_empty() {
@@ -459,10 +604,24 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             item.node.width.round() as i32,
                             item.node.height.round() as i32,
                         );
-                        drawings.insert(row.node, vector::Graphic::symbol(record, row.tint, size));
+                        // `currentColor` where nothing sets a colour arrives as zeros.
+                        let tint = row.tint.filter(|pair| *pair != [0; 2]).or_else(|| {
+                            let palette = |dark| crate::paint::Palette { dark, ..palette };
+                            let ink = |dark| palette(dark).tint(None, row.tint_role);
+                            Some([ink(false)?, ink(true)?])
+                        });
+                        drawings.insert(row.node, vector::Graphic::symbol(record, tint, size));
                     }
                 }
-                let outcomes = cache.outcomes(scene, rows, &drawings);
+                let outcomes = cache.outcomes(scene, rows, &drawings, symbol_size);
+                #[cfg(feature = "tray")]
+                let status = icons.read(
+                    statuses,
+                    &surface.view,
+                    &photos,
+                    &drawings,
+                    seen.system.dark,
+                );
                 let mut parts = HashMap::new();
                 if MOTION && interactions.reorder {
                     use exact_core_engine::ReorderPart::*;
@@ -471,6 +630,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         parts.insert(node, part);
                     }
                 }
+                let has_lines = || lines::Rows::of(surface.engine.plan());
+                let lines = match *grouped.get_or_insert_with(has_lines) {
+                    lines::Rows::None => None,
+                    _ => Some(checked.unwrap_or_else(read_lines)),
+                };
+                let observed = watch.hears(surface.engine);
                 let mut fills = Vec::new();
                 let (staged, controls, dialog) = project::<MOTION>(
                     &mut fills,
@@ -489,8 +654,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                             .map_or(&[], |w| w.layout.panes.as_slice()),
                         #[cfg(feature = "showcase")]
                         registry: host.provider().regions(),
-                        #[cfg(feature = "reader-trial")]
-                        documents: host.provider().documents(),
+                        #[cfg(feature = "reader")]
+                        documents: host.provider().documents().or_else(|| {
+                            let read = || {
+                                let plan = surface.engine.plan();
+                                reader::Documents::installed(plan, documents.take())
+                            };
+                            installed.get_or_init(read).as_ref()
+                        }),
+                        lines: lines.as_ref(),
+                        observed,
                         drawings,
                         photos,
                         images: rows,
@@ -498,27 +671,67 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "world-trial")]
                     &mut receipt,
                 )?;
+                if grouped == Some(lines::Rows::Computed) {
+                    drawn_lines = lines;
+                }
                 #[cfg(feature = "commands")]
                 let controls = pickers.stage(controls, active);
+                let mut controls = controls;
+                let plan = surface.engine.plan();
+                let details =
+                    match detailed.get_or_insert_with(|| exact_core_plan::access_details(plan)) {
+                        true => details::read(&surface, &mut controls),
+                        false => Default::default(),
+                    };
                 #[cfg(feature = "transfers")]
                 transfers.remember_lifts(&controls);
+                let mut lost = Vec::new();
                 if MOTION {
                     receipt.deliveries = host.deliveries();
+                    let gone = |&(node, generation): &motion::Element| {
+                        let item = scene.item(node);
+                        item.is_none_or(|item| item.node.generation != generation)
+                    };
+                    lost.extend(around_exits.extract_if(gone));
+                    let motions = controls.iter().filter_map(|c| c.motion.as_ref());
+                    around_exits.extend(motions.filter_map(|m| m.around()));
                 }
                 receipt.id += 1;
                 *serial = receipt.id;
                 receipt.hold = hold.take();
+                #[cfg(feature = "surfaces")]
+                if let Some(frame) = drawn.stage(&surface, &controls) {
+                    if frames.unbounded_send(Ok(frame)).is_err() {
+                        return Ok(());
+                    }
+                }
                 let (background, next) = next_ground(&shown, &staged.frame, &surface, fills);
-                let frame = Frame {
+                #[cfg_attr(not(feature = "commands"), allow(unused_mut))]
+                let mut frame = Frame {
                     #[cfg(feature = "origin")]
                     refusal: None,
                     #[cfg(feature = "signed-live")]
                     step,
+                    #[cfg(feature = "signed-live")]
+                    fonts: None,
                     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                     reload: false,
                     expedite: receipt.id == 1 || activation,
+                    watch_focus: shown.is_none()
+                        && exact_core_plan::focus_looks(surface.engine.plan()),
+                    observed,
                     #[cfg(feature = "commands")]
                     epoch,
+                    #[cfg(feature = "commands")]
+                    ranges: None,
+                    #[cfg(feature = "commands")]
+                    unshown: Vec::new(),
+                    #[cfg(feature = "tray")]
+                    status,
+                    #[cfg(feature = "tray")]
+                    asked: None,
+                    closes: false,
+                    fill: None,
                     #[cfg(feature = "account")]
                     screen: screen.clone(),
                     #[cfg(feature = "commands")]
@@ -527,8 +740,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     } else {
                         Default::default()
                     },
+                    #[cfg(feature = "reader")]
+                    asks: std::mem::take(&mut asks),
+                    #[cfg(feature = "surfaces")]
+                    drawn: Vec::new(),
                     parts,
+                    folded: disclosure::folded(scene),
+                    lost,
+                    details,
                     url: surface.engine.url(),
+                    visits: [visits.page, active],
                     title: if read_only {
                         Some("Settings won’t be saved in this window".into())
                     } else {
@@ -551,11 +772,22 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     #[cfg(feature = "providers")]
                     view_commands: host.view_commands(),
                 };
+                #[cfg(feature = "commands")]
+                {
+                    let (surface, aim) = (host.surface(), &mut frame.aim);
+                    frame.unshown = pickers.follow_unshown(&surface, active, aim, &frame.controls);
+                }
                 if frames.unbounded_send(Ok(frame)).is_err() {
                     return Ok(());
                 }
                 host.hold();
                 pending = Some((staged, sizes, outcomes, palette, next));
+            }
+            #[cfg(feature = "surfaces")]
+            if let Some(frame) = drawn.turn(host) {
+                if frames.unbounded_send(Ok(frame)).is_err() {
+                    return Ok(());
+                }
             }
             let ready = if draining || flushing || pending.is_none() {
                 queued.pop_front()
@@ -633,6 +865,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                #[cfg(feature = "surfaces")]
+                Action::Drawn(_) => {
+                    host.input(action)?;
+                    continue;
+                }
                 #[cfg(feature = "notifications")]
                 Action::Reminder(_) => {
                     host.input(action)?;
@@ -652,11 +889,21 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     host.input(action)?;
                     continue;
                 }
+                #[cfg(feature = "tray")]
+                Action::Status(issued, ..) if issued != icons.era() => continue,
+                #[cfg(all(feature = "tray", feature = "account"))]
+                Action::Status(..) if screen.expired() => continue,
+                #[cfg(feature = "tray")]
+                Action::Status(..) | Action::Kept(..) => {
+                    host.input(action)?;
+                    continue;
+                }
                 Action::Wake => {
                     host.settle()?;
-                    #[cfg(feature = "reader-trial")]
+                    #[cfg(feature = "reader")]
                     {
-                        changed |= host.provider().documents().is_some();
+                        changed |= installed.get().is_some_and(Option::is_some)
+                            || host.provider().documents().is_some();
                     }
                     #[cfg(feature = "transfers")]
                     {
@@ -669,8 +916,12 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Appearance(current) => {
-                    system = current;
+                action @ (Action::Appearance(_) | Action::Screen(_)) => {
+                    seen.hear(&action);
+                    continue;
+                }
+                Action::Page(at) => {
+                    page = at;
                     continue;
                 }
                 Action::Presented(id) => {
@@ -714,6 +965,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         }
                         #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
                         (Some(Action::CanvasSize(old)), Action::CanvasSize(next)) => *old = *next,
+                        #[cfg(feature = "commands")]
+                        (Some(Action::Contact(a, prev)), Action::Contact(b, next))
+                            if a == b && prev.joins(next) =>
+                        {
+                            let [x, y] = prev.moved;
+                            **prev = **next;
+                            prev.moved[0] += x;
+                            prev.moved[1] += y;
+                        }
                         (Some(Action::Size(w, h)), Action::Size(x, y)) => {
                             (*w, *h) = (*x, *y);
                         }
@@ -735,7 +995,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 continue;
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             if let Action::Approve(grant, answer) = action {
                 let _ = answer.send(grant.current(&surface, active));
                 continue;
@@ -765,7 +1025,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             };
             #[cfg(feature = "commands")]
             if let Action::Files(job) = action {
-                if shown(job.target) == Some(Kind::File)
+                let unshown = live(job.target) && pickers.unshown(&surface, job.target);
+                if (unshown || shown(job.target) == Some(Kind::File))
                     && pickers.current(job.target, &job.field)
                     && surface.engine.picker(job.target.node).as_ref() == Some(&job.field)
                 {
@@ -776,9 +1037,9 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             match &action {
                 #[cfg(feature = "world-trial")]
                 Action::Canvas(event) if event.current(receipt.canvas) => {}
-                #[cfg(feature = "reader-trial")]
+                #[cfg(feature = "reader")]
                 Action::Measured(value) if value.grant.current(&surface, active) => {}
-                #[cfg(feature = "guest-trial")]
+                #[cfg(feature = "reader")]
                 Action::Message(value) if value.current(&surface, active) => {}
                 #[cfg(feature = "providers")]
                 Action::Child(t, message)
@@ -800,21 +1061,28 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 Action::Scroll(t, _) | Action::Hover(t, _) if live(*t) => {}
                 #[cfg(feature = "context-menus")]
-                Action::Context(t, _) if live(*t) => {}
+                Action::Context(t, ..) if live(*t) => {}
                 Action::Hint(opener) if opener.is_none_or(live) => {}
                 Action::Height(t, _) if MOTION && live(*t) => {}
                 Action::Gesture(t, frame, kind)
-                    if MOTION
-                        && live(*t)
-                        && !changed
-                        && !host.stale()
-                        && receipt.accepts(*t, *frame) =>
+                    if MOTION && live(*t) && receipt.accepts(*t, *frame) =>
                 {
-                    use exact_motion::gesture::GestureCommitKind::{LongPress, PanRelease};
-                    if *frame != receipt.id && !matches!(kind, PanRelease { .. }) {
+                    use exact_motion::gesture::GestureCommitKind::{
+                        LongPress, PanRelease, TransformRelease,
+                    };
+                    // A pan can follow the hold, and a photo's transform its pan. The first
+                    // action stages a frame that the second must outlive.
+                    let still = !changed && !host.stale();
+                    let admitted = match kind {
+                        // Pictures that the pan's action shows can ask for a frame of their own.
+                        TransformRelease { .. } if *frame != receipt.id => true,
+                        PanRelease { .. } => still,
+                        _ => still && *frame == receipt.id,
+                    };
+                    if !admitted {
                         continue;
                     }
-                    if *kind == LongPress {
+                    if matches!(kind, LongPress | PanRelease { .. }) {
                         hold = Some((*t, *frame));
                     }
                     changed = true;
@@ -855,6 +1123,16 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     changed |= !matches!(edit, Adjust { commit: false, .. });
                 }
                 #[cfg(feature = "commands")]
+                Action::Contact(t, contact)
+                    if surface.view.snapshot.item(t.node).is_some_and(|i| {
+                        // A press also ends on an element that is disabled or covered by now.
+                        // A dialog has a later visit than its page.
+                        contact.edge.ends()
+                            && t.visit >= visits.page
+                            && i.node.generation == t.generation
+                            || live(*t) && i.node.flags & flag::DISABLED == 0
+                    }) => {}
+                #[cfg(feature = "commands")]
                 Action::Pick(t, picker, text) => {
                     changed = true;
                     if shown(*t) != Some(picker.kind)
@@ -864,6 +1142,8 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(feature = "commands")]
+                Action::Selected(..) => {}
+                #[cfg(feature = "commands")]
                 Action::Choose(t, frame, _) => {
                     changed = true;
                     if *frame != receipt.id || shown(*t) != Some(Kind::Select) {
@@ -871,15 +1151,15 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                 }
                 #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
-                Action::FieldKey(t, _) if shown(*t) == Some(Kind::Field) => {}
+                Action::FieldKey(t, ..) if shown(*t) == Some(Kind::Field) => {}
                 Action::RefreshField(t) if live(*t) => {
                     changed = true;
                     continue;
                 }
-                Action::Editor(t, _, true) | Action::Submit(t, _)
+                Action::Editor(t, _, true, _) | Action::Submit(t, _)
                     if shown(*t) == Some(Kind::Field) => {}
                 #[cfg(feature = "origin")]
-                Action::Editor(t, n, false) if shown(*t) == Some(Kind::Field) => {
+                Action::Editor(t, n, false, _) if shown(*t) == Some(Kind::Field) => {
                     if let Some(value) = host.take_change(*t, *n) {
                         // A change can retire the field. Check the blur against its result.
                         host.input(Action::Change(*t, value))?;
@@ -887,7 +1167,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         continue;
                     }
                 }
-                Action::Editor(t, _, false) if live(*t) => {}
+                Action::Editor(t, _, false, _) if live(*t) => {}
                 Action::Edit(t, n, _) if t.visit == active || t.visit == visits.page => {
                     // A field may have become disabled or covered since GTK sent the edit.
                     edit = *n;
@@ -898,9 +1178,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 _ => continue,
             }
-            #[cfg(feature = "reader-trial")]
+            #[cfg(feature = "reader")]
             {
-                changed |= host.provider().documents().is_some();
+                changed |= installed.get().is_some_and(Option::is_some)
+                    || host.provider().documents().is_some();
             }
             activated = action.activates();
             host.input(action)?;

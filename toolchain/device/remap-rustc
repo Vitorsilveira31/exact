@@ -30,7 +30,7 @@ for arg in "$@"; do
     esac
     previous=$arg
 done
-if [ "$opt_level" = 3 ] && [ "$outliner" = always ]; then
+if { [ "$opt_level" = 3 ] || [ "$opt_level" = s ]; } && [ "$outliner" = always ]; then
     set -- "$@" -C passes=forceattrs -C llvm-args=-force-attribute=nooutline
 fi
 

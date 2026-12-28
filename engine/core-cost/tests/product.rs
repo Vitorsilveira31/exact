@@ -1,8 +1,5 @@
-//! What a product weighs and costs to launch on arm64 macOS: Hello as a release executable
-//! on each engine by one recipe, its stripped bytes, its bytes by crate from the link map,
-//! and launch to the first acknowledged frame in retired instructions, microseconds and
-//! peak footprint; the text-free container products' bytes; and Notes as a product on
-//! each engine, with each solver a plan selects linked only into the products that use it.
+//! Stripped arm64 macOS products, live bytes by crate and Hello's launch to
+//! the first acknowledged frame. Each plan selects its own release archive.
 #[cfg(target_os = "macos")]
 use std::collections::BTreeMap;
 #[cfg(target_os = "macos")]
@@ -25,21 +22,68 @@ const READINGS: usize = 5;
 
 #[cfg(target_os = "macos")]
 fn workspace() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
 }
 
 #[cfg(target_os = "macos")]
-/// Relink one release example with an ld64 link map and return both paths.
-fn linked(package: &str, example: &str, dir: &Path) -> (PathBuf, PathBuf) {
+fn linked(example: &str, plan: &exact_plan::Plan, dir: &Path) -> (PathBuf, PathBuf) {
+    let config = exact_macos::MacosAppConfig::defaults_for("product");
+    let selected = exact_macos::build::select_for_plan(plan, &config, true);
+    link_selected(example, plan, selected, dir)
+}
+
+#[cfg(target_os = "macos")]
+fn link_selected(
+    example: &str,
+    plan: &exact_plan::Plan,
+    mut selected: exact_macos::build::SelectedPlan,
+    dir: &Path,
+) -> (PathBuf, PathBuf) {
+    // The build scripts read the AppKit links for every product. The core-link
+    // fixtures and their seeds keep their checked-in runtime links.
+    let links = selected.core_links(plan).unwrap();
+    let flags = selected.archive_plan.product_rustflags();
+    let name = match example {
+        "adapter_hello" | "launch_core" => "hello",
+        "adapter_list" => "list",
+        "seed_calls_ceil" | "seed_calls_filter" => "product_calls",
+        "seed_state_filter" => "product_state",
+        _ => example.strip_suffix("_core").unwrap_or(example),
+    };
+    let path = dir.join(format!("{name}.links.rs"));
+    if std::fs::read(&path).as_deref().ok() != Some(links.as_bytes()) {
+        std::fs::write(&path, links).unwrap();
+    }
+    let bytes = plan.encode();
+    let input = dir.join(format!("{name}.plan"));
+    if std::fs::read(&input).as_deref().ok() != Some(&bytes) {
+        std::fs::write(&input, bytes).unwrap();
+    }
     let map = dir.join(format!("{example}.map"));
+    let target = if example.ends_with("_core") {
+        example.to_owned()
+    } else {
+        format!("cost_{example}")
+    };
     let exe = cargo_artifacts::artifacts(
         Command::new(env!("CARGO"))
             .current_dir(workspace())
-            .args(["rustc", "--release", "--quiet", "-p", package])
-            .args(["--message-format=json", "--example", example, "--", "-C"])
+            .env_remove("EXACT_ORIGIN_CODE")
+            .env("EXACT_CORE_LINKS", path)
+            .env("CARGO_ENCODED_RUSTFLAGS", flags.join("\x1f"))
+            .args(["rustc", "--release", "--quiet", "-p", "exact-core-cost"])
+            // Switching rustflags in one output directory invalidates the
+            // previous plan's build. Seeds share the build of their plan.
+            .arg("--target-dir")
+            .arg(dir.join(name))
+            .args(["--example", &target])
+            .args(["--message-format=json-render-diagnostics", "--", "-C"])
             .arg(format!("link-arg=-Wl,-map,{}", map.display())),
     )
-    .remove(example)
+    .remove(&target)
     .unwrap_or_else(|| panic!("Cargo did not report the {example} executable"));
     (map, exe)
 }
@@ -71,6 +115,12 @@ fn crate_of(symbol: &str) -> Option<String> {
 /// mangled crate root; outside Rust, by the library's file.
 fn families(map: &str) -> BTreeMap<String, u64> {
     families_by(map, |family, _| Some(family.to_owned()))
+}
+
+#[cfg(target_os = "macos")]
+/// The bytes of every symbol in a link map.
+fn symbol_bytes(map: &str) -> u64 {
+    families(map).values().sum()
 }
 
 #[cfg(target_os = "macos")]
@@ -228,9 +278,10 @@ const SELECTED: [(&str, &[&str]); 2] = [
 const ROUTE_CODE: [&str; 2] = ["exact_route", "exact_core_route"];
 
 #[cfg(target_os = "macos")]
-/// The calls product's stripped bytes over the state product's, as measured on arm64
-/// macOS: the steps of the nine functions its plan calls and the bodies they reach.
-const CALLS_OVER_STATE: u64 = 33_712;
+/// The bytes of the calls product's symbols over the state product's, as measured on arm64
+/// macOS: the steps of the functions its plan calls and the bodies they reach. A file's
+/// length moves by whole 16 KiB pages, so it hides a small step or charges a page for it.
+const CALLS_OVER_STATE: u64 = 48_128;
 
 #[cfg(target_os = "macos")]
 fn calls_fit(bytes_over_state: u64) -> bool {
@@ -246,6 +297,11 @@ fn plan_of(example: &str) -> exact_plan::Plan {
         "hello_core" | "adapter_hello" => {
             include_bytes!(concat!(env!("OUT_DIR"), "/hello.plan")).to_vec()
         }
+        "adapter_list" => contract::compile(include_str!(
+            "../../core-products/fixtures/list-product.contract"
+        ))
+        .unwrap()
+        .encode(),
         "rows_core" => include_bytes!(concat!(env!("OUT_DIR"), "/rows.plan")).to_vec(),
         "notes_core" => include_bytes!(concat!(env!("OUT_DIR"), "/notes.plan")).to_vec(),
         "product_state" => contract::compile(&source("state.contract"))
@@ -296,11 +352,12 @@ fn selected_refusals(example: &str, plan: &exact_plan::Plan, map: &str) -> Vec<S
 fn a_product_holding_the_step_of_a_function_no_plan_calls_is_refused() {
     let dir = workspace().join("target/core-cost");
     std::fs::create_dir_all(&dir).unwrap();
-    let (map, _) = linked("exact-core-link", "seed_calls_ceil", &dir);
+    let plan = plan_of("product_calls");
+    let (map, _) = linked("seed_calls_ceil", &plan, &dir);
     let map = std::fs::read(map).unwrap();
     let map = String::from_utf8_lossy(&map);
-    // A Mach-O page can absorb the entire step. Charge its live symbol bytes
-    // to a product exactly at the limit so the seed always tests the boundary.
+    // Charge the step's live symbol bytes to a product exactly at the limit, so the seed
+    // always tests the boundary.
     let ceil = step_symbol("calls", "ceil");
     let sizes = families_by(&map, |_, name| name.contains(&ceil).then(|| ceil.clone()));
     let bytes = sizes.get(&ceil).copied().unwrap_or_default();
@@ -311,7 +368,7 @@ fn a_product_holding_the_step_of_a_function_no_plan_calls_is_refused() {
         "ceil added {bytes} B at the limit"
     );
 
-    let refused = selected_refusals("product_calls", &plan_of("product_calls"), &map);
+    let refused = selected_refusals("product_calls", &plan, &map);
     assert_eq!(
         refused,
         ["product_calls holds the step of `ceil`, which its plan does not call"]
@@ -333,17 +390,18 @@ fn a_step_held_by_both_products_is_refused_in_each() {
         ("seed_state_filter", "product_state"),
         ("seed_calls_filter", "product_calls"),
     ] {
-        let (map, exe) = linked("exact-core-link", seeded, &dir);
+        let plan = plan_of(product);
+        let (map, _) = linked(seeded, &plan, &dir);
         let map = std::fs::read(map).unwrap();
         let map = String::from_utf8_lossy(&map);
-        let refused = selected_refusals(product, &plan_of(product), &map);
+        let refused = selected_refusals(product, &plan, &map);
         assert_eq!(
             refused,
             [format!(
                 "{product} holds the step of opcode `Filter`, which its plan does not use"
             )]
         );
-        bytes.push(exe.metadata().unwrap().len());
+        bytes.push(symbol_bytes(&map));
     }
     let over = bytes[1] - bytes[0];
     println!("PRODUCT seeded calls over seeded state: {over} B");
@@ -351,61 +409,67 @@ fn a_step_held_by_both_products_is_refused_in_each() {
 }
 
 #[cfg(target_os = "macos")]
-const PRODUCTS: [(&str, &str, Option<&str>); 8] = [
-    ("exact-core-cost", "hello_core", Some("launch_core")),
-    ("exact-core-link", "product_flex", None),
-    ("exact-core-link", "product_scroll", None),
-    ("exact-core-cost", "rows_core", None),
-    ("exact-core-link", "product_state", None),
-    ("exact-core-link", "product_calls", None),
-    ("exact-core-cost", "notes_core", None),
-    ("exact-core-products", "adapter_hello", None),
-];
+/// Round the stripped executable up to a 16 KiB page.
+const HELLO_BYTES: u64 = 950_272;
 
 #[cfg(target_os = "macos")]
 #[test]
-#[ignore = "builds release products on arm64 macOS"]
-fn routes_and_window_rendering_follow_the_plan() {
-    let dir = workspace().join("target/core-cost");
+#[ignore = "links a release product on arm64 macOS"]
+fn a_literal_label_with_the_general_scene_exceeds_the_bound() {
+    let dir = workspace().join("target/core-cost/general");
     std::fs::create_dir_all(&dir).unwrap();
-    let mut failures = Vec::new();
-    let list = ("exact-core-products", "adapter_list", None);
-    for (package, example, _) in PRODUCTS.into_iter().chain([list]) {
-        let (map, exe) = linked(package, example, &dir);
-        let map = std::fs::read(map).unwrap();
-        let map = String::from_utf8_lossy(&map);
-        let bytes = exe.metadata().unwrap().len();
-        // The linker can fold constant Sole callbacks into identical keyed-row
-        // methods. Count the two render methods, which only windows use.
-        let code = families_by(&map, |_, symbol| {
-            if symbol.contains("15exact_core_plan5state4list") {
-                if symbol.contains("4List6render") {
-                    return Some("List::render".into());
-                }
-                if symbol.contains("5Sites") && symbol.contains("4Sole6render") {
-                    return Some("Sites::render".into());
-                }
+    let plan = plan_of("hello_core");
+    let config = exact_macos::MacosAppConfig::defaults_for("product");
+    let mut selected = exact_macos::build::select_for_plan(&plan, &config, true);
+    assert!(selected.archive_plan.text_root);
+    selected.archive_plan.text_root = false;
+    let (_, exe) = link_selected("hello_core", &plan, selected, &dir);
+    let bytes = exe.metadata().unwrap().len();
+    println!("PRODUCT Hello with the general scene: {bytes} B");
+    assert!(bytes > HELLO_BYTES, "general scene fits in {bytes} B");
+}
+
+#[cfg(target_os = "macos")]
+const PRODUCTS: [&str; 9] = [
+    "hello_core",
+    "adapter_hello",
+    "product_flex",
+    "product_scroll",
+    "rows_core",
+    "product_state",
+    "product_calls",
+    "notes_core",
+    "adapter_list",
+];
+
+#[cfg(target_os = "macos")]
+fn routes_and_window_rendering_follow_the_plan(example: &str, map: &str) {
+    // The linker can fold constant Sole callbacks into identical keyed-row
+    // methods. Count the two render methods, which only windows use.
+    let code = families_by(map, |_, symbol| {
+        if symbol.contains("15exact_core_plan5state4list") {
+            if symbol.contains("4List6render") {
+                return Some("List::render".into());
             }
-            crate_of(symbol)
-        });
-        println!("{example}: {bytes} B");
-        for family in ROUTE_CODE
-            .into_iter()
-            .chain(["List::render", "Sites::render"])
-        {
-            let selected = if ROUTE_CODE.contains(&family) {
-                example == "notes_core"
-            } else {
-                example == "adapter_list"
-            };
-            let held = code.get(family).copied().unwrap_or_default();
-            println!("  {family}: {held} B");
-            if (held > 0) != selected {
-                failures.push(format!("{example}: {family} {held} B, selected {selected}"));
+            if symbol.contains("5Sites") && symbol.contains("4Sole6render") {
+                return Some("Sites::render".into());
             }
         }
+        crate_of(symbol)
+    });
+
+    for family in ROUTE_CODE
+        .into_iter()
+        .chain(["List::render", "Sites::render"])
+    {
+        let selected = if ROUTE_CODE.contains(&family) {
+            example == "notes_core"
+        } else {
+            example == "adapter_list"
+        };
+        let held = code.get(family).copied().unwrap_or_default();
+        assert_eq!(held > 0, selected, "{example}: {family} {held} B");
     }
-    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 #[cfg(target_os = "macos")]
@@ -418,47 +482,34 @@ fn hello_and_text_free_products_on_both_engines() {
     );
     let dir = workspace().join("target/core-cost");
     std::fs::create_dir_all(&dir).unwrap();
-    let launchers =
-        cargo_artifacts::artifacts(Command::new(env!("CARGO")).current_dir(workspace()).args([
-            "build",
-            "--release",
-            "--quiet",
-            "-p",
-            "exact-core-cost",
-            "--examples",
-        ]));
     let mut product_bytes = BTreeMap::new();
-    for (package, example, launcher) in PRODUCTS {
-        let (map, exe) = linked(package, example, &dir);
+    for example in PRODUCTS {
+        let plan = plan_of(example);
+        let (map, exe) = linked(example, &plan, &dir);
         let map = std::fs::read(map).unwrap();
         // A map can hold symbol names that are not UTF-8; their bytes still count.
         let map = String::from_utf8_lossy(&map);
         let bytes = exe.metadata().unwrap().len();
-        product_bytes.insert(example, bytes);
+        product_bytes.insert(example, symbol_bytes(&map));
         let mut by: Vec<_> = families(&map).into_iter().collect();
         by.sort_by_key(|f| std::cmp::Reverse(f.1));
-        let launch = launcher.map(|name| launch(&launchers[name]));
+        let launch = (example == "hello_core").then(|| {
+            let (_, launcher) = linked("launch_core", &plan, &dir);
+            launch(&launcher)
+        });
         let line = serde_json::json!({"product": example, "stripped_bytes": bytes,
             "families": by, "launch": launch});
         println!("PRODUCT {line}");
-        // A solver links only where a plan can produce its boxes: Notes has a flex
-        // container and a pressable without a destination, the flex product and Rows the first,
-        // Hello and the scroll product neither. Route code links only with a router,
-        // which Notes alone declares: not with a region, which Rows has without one, nor
-        // in the adapter's Hello.
-        let core = example.ends_with("core") || example == "adapter_hello";
-        if core || example.starts_with("product_") {
-            let refused = selected_refusals(example, &plan_of(example), &map);
-            assert!(refused.is_empty(), "{refused:#?}");
+        routes_and_window_rendering_follow_the_plan(example, &map);
+        if example == "adapter_list" {
+            continue;
+        }
+        let refused = selected_refusals(example, &plan, &map);
+        assert!(refused.is_empty(), "{refused:#?}");
+        if matches!(example, "hello_core" | "adapter_hello") {
             let own = own_code(&map);
-            if matches!(example, "hello_core" | "adapter_hello") {
-                for family in ["exact_layout_block", "exact_markdown"] {
-                    assert_eq!(own.get(family), None, "{example} links {family}");
-                }
-            }
-            for family in ROUTE_CODE {
-                let held = own.get(family).is_some_and(|&b| b > 0);
-                assert_eq!(held, example == "notes_core", "{example}: {family}");
+            for family in ["exact_layout_block", "exact_markdown", "exact_color"] {
+                assert_eq!(own.get(family), None, "{example} links {family}");
             }
         }
         // The leaf crate of the roster's bodies is held only by a product that calls one.
@@ -466,12 +517,12 @@ fn hello_and_text_free_products_on_both_engines() {
         assert_eq!(leaf, example == "product_calls", "{example}: exact_stdlib");
         if example == "hello_core" {
             assert!(
-                bytes <= 2_000_000,
-                "hello on the core is {bytes} B, over 2,000,000 B"
+                bytes <= HELLO_BYTES,
+                "hello on the core is {bytes} B, over {HELLO_BYTES} B"
             );
         }
     }
-    // What the calls product pays for its nine functions is a ratchet.
+    // What the calls product pays for its functions is a ratchet.
     let over = product_bytes["product_calls"] - product_bytes["product_state"];
     println!("PRODUCT calls over state: {over} B");
     assert!(

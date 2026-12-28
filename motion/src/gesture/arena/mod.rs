@@ -487,6 +487,27 @@ impl GestureArena {
         Ok(id)
     }
 
+    #[cfg(exact_mac_swipes)]
+    pub(super) fn swipe_overflow(&self, id: GestureId) -> f64 {
+        let rec = &self.recognizers[&id];
+        if let (
+            GestureSpec::Pan { min_distance, .. },
+            SpecState::Pan {
+                down_centroid: Some(from),
+                cur_centroid: to,
+                ..
+            },
+        ) = (&rec.spec, &rec.spec_state)
+        {
+            let dx = to[0] - from[0];
+            let distance = dx.hypot(to[1] - from[1]);
+            if distance > *min_distance {
+                return dx * (1.0 - min_distance / distance);
+            }
+        }
+        0.0
+    }
+
     pub(super) fn pinch_anchor(&self, id: GestureId) -> Option<[f64; 2]> {
         match &self.recognizers.get(&id)?.spec_state {
             SpecState::Pinch { anchor, .. } => anchor.map(|(_, focal)| focal),
@@ -729,6 +750,14 @@ impl GestureArena {
         self.recognizers
             .get(&id)
             .is_some_and(|r| r.state.is_active())
+    }
+
+    /// Whether a contact that is down belongs to recognizer `id`, which may still wait to begin.
+    pub(super) fn holds_contact(&self, id: GestureId) -> bool {
+        self.recognizers.get(&id).is_some_and(|r| {
+            let live = |key: &ContactKey| self.contacts.values().any(|c| c.key == *key);
+            r.bound.iter().any(live)
+        })
     }
 
     /// Whether no recognizer on `node` can still begin for the present contacts.

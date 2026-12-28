@@ -77,7 +77,31 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
         ResidentKind::Canvas,
         ResidentKind::CanvasCalls,
     ] {
-        let flags: Vec<_> = Recipe::new(kind).swift_defines().collect();
+        let recipe = Recipe::new(kind);
+        assert_eq!(
+            recipe
+                .rust_flags(true, None)
+                .contains("exact_slider_limits"),
+            !kind.draws()
+        );
+        assert_eq!(
+            recipe
+                .rust_flags(true, None)
+                .contains("exact_pointer_samples"),
+            !kind.draws()
+        );
+        let flags: Vec<_> = recipe.swift_defines().collect();
+        for markdown in [false, true] {
+            let app = Configuration {
+                markdown,
+                ..Default::default()
+            };
+            let cfgs = recipe.rust_flags(true, Some(app));
+            assert_eq!(cfgs.contains("exact_tab_images"), !kind.draws());
+            assert_eq!(cfgs.contains("exact_show_picker"), !kind.draws());
+            assert_eq!(cfgs.contains("exact_apple_markdown"), markdown);
+        }
+        assert_eq!(flags.iter().any(|f| f == "REMOTE_TAB_ICONS"), !kind.draws());
         assert_eq!(
             flags
                 .windows(2)

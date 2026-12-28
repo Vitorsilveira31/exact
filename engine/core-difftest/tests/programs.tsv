@@ -21,22 +21,22 @@ corpus/properties	21	0	0	0	0
 corpus/records	12	0	0	0	0
 corpus/resources	14	0	2	0	0
 corpus/routes	23	0	2	2	5
-corpus/rows	16	0	2	0	0
+corpus/rows	17	0	1	0	0
 corpus/shell	2	0	2	0	0
 corpus/text	36	0	0	0	0
-corpus/timers	31	0	0	1	8
+corpus/timers	32	0	0	0	8
 corpus/trace	4	0	0	0	0
 corpus/typescript	192	0	14	0	0
 corpus/views	11	0	0	0	6
 departures	2	0	2	1	0
 events	2	0	0	0	0
 expression	2	0	0	0	0
-generated	9	0	22	1	0
+generated	11	0	20	1	0
 generated/actions	16	0	0	0	0
 generated/state	32	0	0	0	0
 operators	51	0	0	0	0
 regions	4	0	0	0	0
-roster	59	0	5	0	1
+roster	59	0	12	0	1
 row-slots	224	0	0	0	0
 style-turns	2	0	0	0	0
 turns	2	0	0	0	0
@@ -401,7 +401,7 @@ case	corpus/rows	"corpus/rows/nested-each.contract: nested taps"	equal
 case	corpus/rows	"corpus/rows/outer-slot-from-inner-row.contract: inner presses write the outer row"	equal
 case	corpus/rows	"corpus/rows/row-in-component-in-row.contract: levels"	equal
 case	corpus/rows	"corpus/rows/row-init-chain.contract: init chain"	equal
-case	corpus/rows	"corpus/rows/row-slot-write-nonfinite.contract: an owned slot keeps its type"	differs	line 32: core Some("ran handler Cell::blow refused"), reference Some("ran handler blow#1 refused")
+case	corpus/rows	"corpus/rows/row-slot-write-nonfinite.contract: an owned slot keeps its type"	equal
 case	corpus/rows	"corpus/rows/row-state.contract: rows keep their own state"	differs	line 16: core Some("view \"row-1\" \"1:0:a\""), reference Some("view \"row-1\" \"1:0:a,b\"")
 case	corpus/rows	"corpus/rows/row-state.contract: hide and show resets"	equal
 case	corpus/rows	"corpus/rows/row-state.contract: shrinking keeps the survivors"	equal
@@ -467,7 +467,7 @@ case	corpus/timers	"corpus/timers/gated-every.contract: three ticks, then idle"	
 case	corpus/timers	"corpus/timers/gated-frame.contract: re-armed where the gate turns true"	equal
 case	corpus/timers	"corpus/timers/input-budget.contract: a press shares one firing budget across a change task and its replies"	equal
 case	corpus/timers	"corpus/timers/now.contract: marks"	equal
-case	corpus/timers	"corpus/timers/reconnect.contract: invalid retries leave the pending deadline alone"	unverified	refusal-reason: core `TaskInterval`, reference `refused: a delay must be finite and at most 4294967295 milliseconds`
+case	corpus/timers	"corpus/timers/reconnect.contract: invalid retries leave the pending deadline alone"	equal
 case	corpus/timers	"corpus/timers/reconnect.contract: a fraction rounds up and never fires early"	equal
 case	corpus/timers	"corpus/timers/reconnect.contract: a delay that has passed runs at the soonest"	equal
 case	corpus/timers	"corpus/timers/reconnect.contract: reopening the gate resets the deadline"	equal
@@ -718,8 +718,8 @@ case	generated	"gen-0"	differs	line 3: core Some("slot s0 n3fe0000000000000"), r
 case	generated	"gen-1"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	generated	"gen-2"	differs	line 11: core Some("derive d0 false"), reference Some("store s1 n0000000000000001")
 case	generated	"gen-3"	differs	line 5: core Some("slot s1 \"`tick`\""), reference Some("slot s1 \"Hello\"")
-case	generated	"gen-4"	differs	line 4: core Some("resource r0 [\" padded \"]"), reference Some("slot c11#4 {[],n7fefffffffffffff}")
-case	generated	"gen-5"	differs	line 4: core Some("derive d0 true"), reference Some("slot c8#2 some(n4004000000000000)")
+case	generated	"gen-4"	equal
+case	generated	"gen-5"	equal
 case	generated	"gen-6"	differs	line 6: core Some("resource r0 [\"x y\",\"\\\"q\\\"\",\" padded \",\"x y\"]"), reference Some("store s2 nc036c00000000000")
 case	generated	"gen-7"	differs	line 7: core Some("derive d0 \"11:59 PM\""), reference Some("store s1 false")
 case	generated	"gen-8"	equal
@@ -732,7 +732,7 @@ case	generated	"gen-14"	equal
 case	generated	"gen-15"	differs	line 3: core Some("slot s0 []"), reference Some("slot s0 [n401c000000000000,n4018000000000000,n4024000000000000,n3fb999999999999a]")
 case	generated	"gen-16"	differs	line 7: core Some("derive d0 \"\""), reference Some("store s0 false")
 case	generated	"gen-17"	equal
-case	generated	"gen-18"	differs	line 7: core Some("derive navUrl \"/\""), reference Some("slot c1#2 n4340000000000000")
+case	generated	"gen-18"	differs	line 7: core Some("derive navUrl \"/\""), reference Some("store s0 false")
 case	generated	"gen-19"	differs	line 6: core Some("resource r0 []"), reference Some("store s2 n4024000000000000")
 case	generated	"gen-20"	differs	line 8: core Some("derive d0 n4000000000000000"), reference Some("store s1 \"%20&?=/#+\"")
 case	generated	"gen-21"	differs	line 6: core Some("derive navUrl \"/\""), reference Some("store s0 \"back\\\\slash\"")
@@ -752,7 +752,7 @@ case	controls	"number-slot"	equal
 case	controls	"bool-slot"	equal
 case	departures	"refused-text-binding"	equal
 case	departures	"long-decimal"	equal
-case	departures	"empty-arm-key"	unverified	refusal-reason: core `region 0 refused because the path parameter is empty or a dot segment at byte 3`, reference `refused: a path parameter cannot be empty, `.` or `..``
+case	departures	"empty-arm-key"	unverified	refusal-reason: core `region 0 refused because the path parameter is empty, a dot segment or reserved at byte 3`, reference `refused: a path parameter cannot be empty, `.` or `..``
 case	departures	"clock-limit-stateless"	differs	line 5: core Some("outcome refused"), reference Some("outcome ok")
 case	departures	"clock-limit-state"	differs	line 6: core Some("outcome refused"), reference Some("outcome ok")
 case	expression	"change-label"	equal
@@ -1122,7 +1122,14 @@ case	roster	"pow"	equal
 case	roster	"formatShortcut"	equal
 case	roster	"firstGraphemes"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	roster	"formatDateRange"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"formatDuration"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"normalize"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"foldAccents"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"graphemes"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"isIdeographic"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	roster	"timestampAt"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"relativeTime"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
+case	roster	"canonicalLocale"	differs	line 2: core Some("outcome ok"), reference Some("outcome refused")
 case	generated/state	"state-0"	equal
 case	generated/state	"state-1"	equal
 case	generated/state	"state-2"	equal

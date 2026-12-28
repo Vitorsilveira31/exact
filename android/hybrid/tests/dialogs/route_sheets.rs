@@ -1,6 +1,7 @@
 //! A modal route with declared heights opens in the window of a dialog sheet.
 
 use super::wire::{Mirror, COVERED, DIALOG_ROOT};
+use exact_android::dialogs::DialogTailRow;
 use exact_android::{window::AndroidApp, FixedMeasure, Session};
 use exact_engine_api::{SafeAreaInsets, Viewport};
 
@@ -57,6 +58,59 @@ component App:
               button "Range" press=open("/list/filters/range") testId=`${e.name}-range`
 "##;
 
+const COVER: &str = r##"
+routes nav:
+  home "/":
+    filters "/filters" modal detents="large,50%":
+      range "/filters/range"
+    note "/note" modal detents="fit-content"
+    plain "/plain" modal
+  notfound
+
+component App:
+  state stop = "50%"
+  state serial = 0
+  state writes = 0
+  action open(path: string):
+    nav = push(nav, path)
+  action stand(at: string):
+    stop = at
+  action again:
+    serial = serial + 1
+  action turn:
+    writes = writes + 1
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="cover" width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` testId="page-home" position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top)":
+            column height=40 testId="home-top"
+            button "Filters" press=open("/filters") testId="home-filters"
+            button "Note" press=open("/note") testId="home-note"
+            button "Plain" press=open("/plain") testId="home-plain"
+        if e.name == "filters":
+          column navigationKey=`${e.id}` navigationSelectedDetent=stop navigationDetentRequest=serial navigationGrabber=(writes == 0 ? "visible" : (writes == 1 ? "hidden" : "auto")) testId="page-filters" position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top)":
+            column height=40 testId="filters-top"
+            button "Range" press=open("/filters/range") testId="filters-range"
+            button "First" press=stand("") testId="first"
+            button "None" press=stand("medium") testId="none"
+            button "Again" press=again testId="again"
+        if e.name == "range":
+          column navigationKey=`${e.id}` testId="page-range" position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top)":
+            column height=40 testId="range-top"
+            button "Turn" press=turn testId="turn"
+            button "Half" press=stand("50%") testId="back-half"
+        if e.name == "note":
+          column navigationKey=`${e.id}` testId="page-note" position="absolute" top=0 left=0 right=0 padding-top="var(--exact-safe-area-inset-top)":
+            column height=40 testId="note-top"
+        if e.name == "plain":
+          column navigationKey=`${e.id}` testId="page-plain" position="absolute" inset=0 padding-top="var(--exact-safe-area-inset-top)":
+            column height=40 testId="plain-top"
+        if e.name == "notfound":
+          column navigationKey=`${e.id}`:
+            text "No page"
+"##;
+
 struct App(Session, Mirror);
 
 impl App {
@@ -66,6 +120,10 @@ impl App {
 
     /// Open a window at `url`. In a `rooted` one it is the only page.
     fn open(source: &str, url: &str, rooted: bool) -> Self {
+        Self::open_between(source, url, rooted, SafeAreaInsets::default())
+    }
+
+    fn open_between(source: &str, url: &str, rooted: bool, bars: SafeAreaInsets) -> Self {
         let plan = contract::compile(source).unwrap().encode();
         let session = Session::new_in_app(
             &AndroidApp::from_bytes(&plan).unwrap(),
@@ -79,7 +137,7 @@ impl App {
                 height: 844.0,
                 font: 16.0,
             },
-            SafeAreaInsets::default(),
+            bars,
             FixedMeasure,
             || {},
         );
@@ -109,6 +167,12 @@ impl App {
         let row = |id: &u32| tail.dialogs.iter().find(|r| r.node == *id).unwrap();
         let rows = tail.open_stack.iter().map(row);
         rows.map(|r| (r.node, r.root, &*r.detents)).collect()
+    }
+
+    fn top(&self) -> &DialogTailRow {
+        let tail = self.1.dialogs.as_ref().unwrap();
+        let top = tail.open_stack.last().unwrap();
+        tail.dialogs.iter().find(|r| r.node == *top).unwrap()
     }
 
     fn node(&self, id: &str) -> u32 {
@@ -181,6 +245,91 @@ fn a_routed_sheet_keeps_its_presenter_and_its_window() {
     assert!(app.leave(true));
     assert_eq!((app.sheets(), app.placed("home")), (vec![], (true, false)));
     assert!(app.1.any_by_test_id("page-filters").is_empty());
+}
+
+fn covered() -> App {
+    open_covered(COVER)
+}
+
+fn open_covered(source: &str) -> App {
+    let bars = SafeAreaInsets {
+        top: 24.0,
+        bottom: 48.0,
+        ..SafeAreaInsets::default()
+    };
+    App::open_between(source, "/", false, bars)
+}
+
+/// The window of a sheet stands between the bars, so a page in it has no inset to add.
+#[cfg(exact_android_canvas)]
+#[test]
+fn a_page_in_a_sheet_reads_the_insets_of_the_sheet() {
+    let mut app = covered();
+    let top = |app: &App, name: &str| app.1.nodes[&app.node(&format!("{name}-top"))].frame[1];
+    assert_eq!(top(&app, "home"), 24.0, "the page in the window");
+
+    // The sheet reports its size when it is laid out.
+    app.press("home-filters");
+    let filters = app.page("filters");
+    let generation = app.1.nodes[&filters].generation;
+    assert!(app.0.resize_sheet(filters, generation, 390.0, 400.0));
+    app.pump();
+    assert_eq!(top(&app, "filters"), 0.0);
+    assert_eq!(top(&app, "home"), 24.0, "the page behind the sheet");
+
+    app.press("filters-range");
+    assert_eq!(top(&app, "range"), 0.0, "in the first frame of the push");
+    assert!(app.leave(true));
+
+    app.press("home-note");
+    let note = app.page("note");
+    let generation = app.1.nodes[&note].generation;
+    assert!(app.0.resize_sheet(note, generation, 390.0, 700.0));
+    app.pump();
+    assert_eq!(top(&app, "note"), 0.0);
+    assert_eq!(app.1.nodes[&app.page("note")].frame[3], 40.0, "fitted");
+    assert!(app.leave(true));
+    assert_eq!(top(&app, "home"), 24.0);
+
+    app.press("home-plain");
+    assert_eq!(app.sheets(), []);
+    assert_eq!(
+        top(&app, "plain"),
+        24.0,
+        "a modal without heights fills the window"
+    );
+}
+
+#[test]
+fn a_sheet_takes_the_grabber_of_its_first_page() {
+    let mut app = covered();
+    app.press("home-filters");
+    assert_eq!(app.top().grabber, 1);
+    app.press("filters-range");
+    assert_eq!(app.top().grabber, 1, "a push keeps it");
+    app.press("turn");
+    assert_eq!(app.top().grabber, 2);
+    app.press("turn");
+    assert_eq!(app.top().grabber, 0);
+}
+
+/// Stops count from one in the order of the route's line. The number asks for the same one again.
+#[test]
+fn a_page_asks_its_sheet_for_a_height() {
+    let mut app = covered();
+    app.press("home-filters");
+    assert_eq!(app.top().asked, [2, 0]);
+    for (button, asked) in [("again", [2, 1]), ("first", [1, 1]), ("none", [0, 0])] {
+        app.press(button);
+        assert_eq!(app.top().asked, asked, "{button}");
+    }
+    app.press("filters-range");
+    app.press("back-half");
+    assert_eq!(
+        app.top().asked,
+        [2, 1],
+        "a pushed page writes the same state"
+    );
 }
 
 #[test]
@@ -292,6 +441,25 @@ fn a_sheet_with_a_video_fills_the_window() {
     assert_eq!(app.placed("draft"), (true, false));
 }
 
+/// A pushed video takes the group out of its sheet, and with it the size of the sheet.
+#[cfg(all(exact_video, exact_android_canvas))]
+#[test]
+fn a_video_in_a_sheet_moves_its_group_to_the_window() {
+    let top = r#"            column height=40 testId="range-top"
+"#;
+    let source = COVER.replace(top, &format!("{top}            video src=\"clip.mp4\"\n"));
+    let mut app = open_covered(&source);
+    app.press("home-filters");
+    let filters = app.page("filters");
+    let generation = app.1.nodes[&filters].generation;
+    assert!(app.0.resize_sheet(filters, generation, 390.0, 400.0));
+    app.pump();
+    app.press("filters-range");
+    assert_eq!(app.sheets(), []);
+    assert_eq!(app.1.nodes[&app.page("range")].frame[3], 844.0);
+    assert_eq!(app.1.nodes[&app.node("range-top")].frame[1], 24.0);
+}
+
 #[test]
 fn a_modal_dialog_keeps_input_when_its_page_locks() {
     let source = r#"component App:
@@ -382,4 +550,58 @@ fn a_toggle_in_a_modal_panel_works_over_a_locked_page_each_time_it_opens() {
         assert_eq!(flags & exact_android::FLAG_AX_CHECKED != 0, on);
         app.press("close");
     }
+}
+
+#[test]
+fn the_sheet_root_owns_the_grabber_across_pushes_and_updates() {
+    // Let the Keep button change only the grabber, with no text update.
+    let source = APP
+        .replace(" ${asked}", "")
+        .replace(
+            "column navigationKey=",
+            r#"column navigationGrabber=(e.name == "filters" ? "hidden" : asked == 0 ? "visible" : "auto") navigationKey="#,
+        );
+    let mut app = App::open(&source, "/", false);
+    let grabber = |app: &App| {
+        let [sheet] = app.1.dialogs.as_ref().unwrap().dialogs.as_slice() else {
+            panic!("expected one sheet");
+        };
+        sheet.grabber
+    };
+    app.press("home-filters");
+    assert_eq!(grabber(&app), 2);
+    app.press("filters-range");
+    assert_eq!(
+        grabber(&app),
+        2,
+        "a push keeps the presenting route's choice"
+    );
+    assert!(app.leave(true));
+    app.press("home-draft");
+    assert_eq!(grabber(&app), 1, "one height with an explicit handle");
+    app.press("keep");
+    assert_eq!(grabber(&app), 0, "return to automatic on the mounted sheet");
+}
+
+#[test]
+fn the_first_page_lets_the_sheet_reach_the_top_of_the_screen() {
+    let source = COVER.replace(
+        "navigationGrabber=(",
+        r#"navigationFullSizeContent=(writes == 0 ? "true" : "false") navigationGrabber=("#,
+    );
+    let mut app = App::open(&source, "/", false);
+    app.press("home-filters");
+    assert_eq!((app.top().full_size, app.top().grabber), (true, 1));
+    app.press("filters-range");
+    assert!(app.top().full_size, "a push keeps the first page's choice");
+    app.press("turn");
+    assert_eq!(
+        (app.top().full_size, app.top().grabber),
+        (false, 2),
+        "a write to the open sheet"
+    );
+
+    let mut plain = App::open(COVER, "/", false);
+    plain.press("home-filters");
+    assert!(!plain.top().full_size);
 }

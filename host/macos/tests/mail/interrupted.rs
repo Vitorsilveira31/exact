@@ -45,7 +45,7 @@ component App:
     inputs = inputs + 1
   action jot(value: string, e: InputEvent):
     let data = match e.data { case some(s) => s, case none => "-" }
-    report = `${e.inputType}[${data}]${e.selectionStart};`
+    report = e.isComposing ? `marked[${e.value}];` : `${e.inputType}[${data}]${e.selectionStart};`
     note = value
     inputs = inputs + 1
   action ended(data: string):

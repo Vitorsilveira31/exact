@@ -1,0 +1,17 @@
+component Cut:
+  view:
+    column width=180 padding=10 gap=8 background-color="#ffffff":
+      column width=160 height=58 border-radius=14 overflow="hidden" position="relative" background-color="#f4f1ec":
+        image "photo" width=160 height=58 object-fit="cover" alt=""
+        box position="absolute" left=0 right=0 bottom=0 height=22 background-color="#101010a0"
+      row gap=8.25:
+        column width=60 height=48 border-radius="24px 6px" overflow="hidden" border-width=2.5 border-style="solid" border-color="#1c3d5a":
+          box width=90 height=70 flex-shrink=0 background-color="#ffb000"
+        column width=70 height=48 border-radius=20 overflow="hidden" background-color="#eef3f7":
+          column width=64 height=60 margin-left=3.5 border-radius=16 overflow="hidden" flex-shrink=0:
+            box width=64 height=60 flex-shrink=0 background-color="#2f6f9f"
+      scroll height=54 width=160 border-radius=12 border-width=1 border-style="solid" border-color="#8899aa":
+        column padding=6 gap=6:
+          box height=34 width=170 margin-left=-6 flex-shrink=0 background-color="#0a62d6"
+          text "Rounded, scrolled" font-size=15
+          box height=40 border-radius=8 flex-shrink=0 background-color="#ffb000"

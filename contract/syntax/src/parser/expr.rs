@@ -125,43 +125,85 @@ impl Parser<'_> {
         let m = self.mark();
         let mut cond = self.binary(0)?;
         // vNext: `x ?? d` nullish coalescing over `option<T>` (`LLP 1218.000` D2, `1223.000` D1).
-        while self.eat_punct("??") {
-            let below = self.last;
-            let rhs = self.binary(0)?;
-            let span = cond.span();
-            self.built(below.max(self.last), span)?;
-            cond = self.build_nullish_coalesce(cond, rhs, span);
-            self.record_expression(start, &mut cond);
+        if self.eat_punct("??") {
+            cond = self.nullish(start, cond)?;
         }
         if self.eat_punct("?") {
-            let below = self.last;
-            let a = self.expr()?;
-            let below = below.max(self.last);
-            // A ternary broken over lines outside brackets: the
-            // next line starts with its `:`.
-            let next = self.tokens[self.pos..]
-                .iter()
-                .find(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Indent));
-            if matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Indent)
-                && matches!(next.map(|t| &t.kind), Some(TokenKind::Punct(":")))
-            {
-                return self.err(
-                    "syntax-expected",
-                    "the ternary's `:` is on the next line, and a line ends an expression \
-                     outside brackets: wrap the whole ternary in parentheses, as in \
-                     `let label = (done\n      ? \"Done\"\n      : \"Open\")`",
-                );
-            }
-            self.expect_punct(":")?;
-            let b = self.expr()?;
-            let span = cond.span();
-            self.built(below.max(self.last), span)?;
-            let mut expr = Expr::Ternary(Box::new(cond), Box::new(a), Box::new(b), span);
-            self.record_expression(start, &mut expr);
-            self.finish(m, crate::cst::SyntaxKind::TernaryExpr);
-            return Ok(expr);
+            return self.ternary_branches(start, m, cond);
         }
         Ok(cond)
+    }
+
+    /// A chain groups from the right, so every value but the last may be an option. JavaScript
+    /// groups from the left and gives the same value.
+    #[inline(never)]
+    fn nullish(&mut self, start: usize, value: Expr) -> R<Expr> {
+        let below = self.last;
+        let next = self.pos;
+        let mut rhs = self.binary(0)?;
+        if self.eat_punct("??") {
+            self.nest()?;
+            let rest = self.nullish(next, rhs);
+            self.depth -= 1;
+            rhs = rest?;
+        }
+        let span = value.span();
+        self.built(below.max(self.last), span)?;
+        let mut expr = self.build_nullish_coalesce(value, rhs, span);
+        self.record_expression(start, &mut expr);
+        Ok(expr)
+    }
+
+    #[inline(never)]
+    fn ternary_branches(
+        &mut self,
+        start: usize,
+        mark: Option<super::blocks::CstMark>,
+        cond: Expr,
+    ) -> R<Expr> {
+        let below = self.last;
+        self.ternary_goes_on("?")?;
+        let a = self.expr()?;
+        let below = below.max(self.last);
+        // A ternary broken over lines outside brackets: the
+        // next line starts with its `:`.
+        let next = self.tokens[self.pos..]
+            .iter()
+            .find(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Indent));
+        if matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Indent)
+            && matches!(next.map(|t| &t.kind), Some(TokenKind::Punct(":")))
+        {
+            return self.err(
+                "syntax-expected",
+                "the ternary's `:` is on the next line, and a line ends an expression \
+                 outside brackets: wrap the whole ternary in parentheses, as in \
+                 `let label = (done\n      ? \"Done\"\n      : \"Open\")`",
+            );
+        }
+        self.expect_punct(":")?;
+        self.ternary_goes_on(":")?;
+        let b = self.expr()?;
+        let span = cond.span();
+        self.built(below.max(self.last), span)?;
+        let mut expr = Expr::Ternary(Box::new(cond), Box::new(a), Box::new(b), span);
+        self.record_expression(start, &mut expr);
+        self.finish(mark, crate::cst::SyntaxKind::TernaryExpr);
+        Ok(expr)
+    }
+
+    /// Refuse a line that ends at a ternary's `mark`.
+    fn ternary_goes_on(&self, mark: &str) -> R<()> {
+        if !matches!(self.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+            return Ok(());
+        }
+        self.err(
+            "syntax-expected-expression",
+            format!(
+                "the line ends after the ternary's `{mark}`, and a line ends an expression outside \
+                 brackets: wrap the whole ternary in parentheses, as in \
+                 `let label = (done\n      ? \"Done\"\n      : \"Open\")`"
+            ),
+        )
     }
 
     pub(super) fn binary(&mut self, min_prec: u8) -> R<Expr> {
@@ -307,6 +349,8 @@ impl Parser<'_> {
         Ok(expr)
     }
 
+    // On the stack at every level of nesting, like `ternary`, `binary`, `unary` and
+    // `primary`: a form that needs temporaries here gets a function of its own.
     pub(super) fn postfix(&mut self) -> R<Expr> {
         let start = self.pos;
         let mut e = self.primary()?;
@@ -341,140 +385,171 @@ impl Parser<'_> {
                     Some(TokenKind::Punct("{"))
                 )
             {
-                let below = self.last;
-                let with_span = self.next().span; // consume `with`
-                let fields = self.record_update_fields(with_span)?;
-                self.built(below.max(self.last), with_span)?;
-                e = Expr::RecordUpdate {
-                    base: Box::new(e),
-                    fields,
-                    span: with_span,
-                };
+                e = self.record_update(e)?;
                 self.record_expression(start, &mut e);
                 continue;
             }
             if !self.at_punct(".") {
                 break;
             }
-            self.next();
-            let (field, span) = self.field_name()?;
-            // `xs.map(f)`: the web's method call, directly after the name.
-            let next = self.peek().span;
-            // `Enum.Variant(args…)` or `Enum.Variant` (LLP 1196 D2b).
-            if matches!(
-                &e,
-                Expr::Ident(enum_name, _)
-                    if enum_name.starts_with(|c: char| c.is_ascii_uppercase())
-                        && field.starts_with(|c: char| c.is_ascii_uppercase())
-            ) {
-                let Expr::Ident(enum_name, _) = e else {
-                    unreachable!()
-                };
-                if self.at_punct("(")
-                    && next.line == span.line
-                    && next.col == span.col + field.chars().count() as u32
-                {
-                    let below = self.last;
-                    self.next();
-                    let args = self.call_args()?;
-                    self.built(below.max(self.last), span)?;
-                    e = Expr::EnumVariant {
-                        enum_name,
-                        variant: field,
-                        args,
-                        span,
-                    };
-                    self.record_expression(start, &mut e);
-                    continue;
-                }
-                self.built(self.last, span)?;
-                e = Expr::EnumVariant {
-                    enum_name,
-                    variant: field,
-                    args: Vec::new(),
-                    span,
-                };
-                self.record_expression(start, &mut e);
-                continue;
-            }
-            if self.at_punct("(")
-                && next.line == span.line
-                && next.col == span.col + field.chars().count() as u32
-            {
-                if field == "from" && matches!(&e, Expr::Ident(n, _) if n == "Array") {
-                    let below = self.last;
-                    self.bump();
-                    let args = self.call_args()?;
-                    if args.len() != 1 || !self.eat_punct(".") || !self.at_ident("length") {
-                        return Err(SyntaxError {
-                            id: "syntax-method-call",
-                            message: "Write `Array.from(text).length` with one string to count Unicode scalars.".into(),
-                            span,
-                        });
-                    }
-                    self.bump();
-                    self.built(below.max(self.last), span)?;
-                    e = Expr::Call(ARRAY_FROM_LENGTH.into(), args, span);
-                    self.record_expression(start, &mut e);
-                    continue;
-                }
-                if matches!(
-                    field.as_str(),
-                    "find"
-                        | "some"
-                        | "every"
-                        | "isSome"
-                        | "isNone"
-                        | "prepend"
-                        | "append"
-                        | "toggle"
-                ) {
-                    let below = self.last;
-                    if let Some(lowered) = self.try_vnext_collection_method(e, &field, span)? {
-                        self.built(below.max(self.last), span)?;
-                        e = lowered;
-                        self.record_expression(start, &mut e);
-                        continue;
-                    }
-                    unreachable!();
-                }
-                // @ref LLP 1116.015 D2 — a roster function whose first argument is
-                // its subject is called on it: `s.trim()` is `trim(s)`.
-                if crate::idioms::is_method(&field) {
-                    let below = self.last;
-                    self.next();
-                    let rest = self.call_args()?;
-                    let mut args = Vec::with_capacity(1 + rest.len());
-                    args.push(e);
-                    args.extend(rest);
-                    self.built(below.max(self.last), span)?;
-                    self.methods.push((field.clone(), span, self.in_block));
-                    e = Expr::Call(field, args, span);
-                    self.record_expression(start, &mut e);
-                    continue;
-                }
-                return Err(SyntaxError {
-                    id: "syntax-method-call",
-                    message: format!(
-                        "`.{field}(…)` is a method call: {}",
-                        crate::idioms::method_fix(&field)
-                    ),
-                    span,
-                });
-            }
-            self.built(self.last, span)?;
-            // `xs.length` is `length(xs)`, which the checker resolves by the
-            // receiver's type: a record's `length` field is read as one
-            // (@ref LLP 1116.015 D2).
-            e = if field == "length" {
-                self.methods.push((field.clone(), span, self.in_block));
-                Expr::Call(field, vec![e], span)
-            } else {
-                Expr::Member(Box::new(e), field, span)
-            };
+            e = self.after_dot(e)?;
             self.record_expression(start, &mut e);
         }
         Ok(e)
+    }
+
+    /// What a `.` after `e` starts: a field, a method call or an enum's variant.
+    #[inline(never)]
+    fn after_dot(&mut self, e: Expr) -> R<Expr> {
+        self.bump(); // `.`
+        let (field, span) = self.field_name()?;
+        // `xs.map(f)`: the web's method call, directly after the name.
+        let next = self.peek().span;
+        let called = self.at_punct("(")
+            && next.line == span.line
+            && next.col == span.col + field.chars().count() as u32;
+        // `Enum.Variant(args…)` or `Enum.Variant` (LLP 1196 D2b).
+        if matches!(
+            &e,
+            Expr::Ident(enum_name, _)
+                if enum_name.starts_with(|c: char| c.is_ascii_uppercase())
+                    && field.starts_with(|c: char| c.is_ascii_uppercase())
+        ) {
+            let Expr::Ident(enum_name, _) = e else {
+                unreachable!()
+            };
+            return self.enum_variant(enum_name, field, called, span);
+        }
+        if called {
+            if field == "from" && matches!(&e, Expr::Ident(n, _) if n == "Array") {
+                return self.array_from_length(span);
+            }
+            if matches!(
+                field.as_str(),
+                "find" | "some" | "every" | "isSome" | "isNone" | "prepend" | "append" | "toggle"
+            ) {
+                return self.collection_method(e, &field, span);
+            }
+            // An event's `getModifierState` is one field for each key.
+            if field == "getModifierState" {
+                return self.modifier_state(e, span);
+            }
+            // @ref LLP 1116.015 D2 — a roster function whose first argument is
+            // its subject is called on it: `s.trim()` is `trim(s)`.
+            if crate::idioms::is_method(&field) {
+                return self.method_call(e, field, span);
+            }
+            return Err(SyntaxError {
+                id: "syntax-method-call",
+                message: format!(
+                    "`.{field}(…)` is a method call: {}",
+                    crate::idioms::method_fix(&field)
+                ),
+                span,
+            });
+        }
+        self.built(self.last, span)?;
+        // `xs.length` is `length(xs)`, which the checker resolves by the
+        // receiver's type: a record's `length` field is read as one
+        // (@ref LLP 1116.015 D2).
+        Ok(if field == "length" {
+            self.methods.push((field.clone(), span, self.in_block));
+            Expr::Call(field, vec![e], span)
+        } else {
+            Expr::Member(Box::new(e), field, span)
+        })
+    }
+
+    #[inline(never)]
+    fn record_update(&mut self, base: Expr) -> R<Expr> {
+        let below = self.last;
+        let span = self.bump(); // `with`
+        let fields = self.record_update_fields(span)?;
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::RecordUpdate {
+            base: Box::new(base),
+            fields,
+            span,
+        })
+    }
+
+    #[inline(never)]
+    fn enum_variant(
+        &mut self,
+        enum_name: String,
+        variant: String,
+        called: bool,
+        span: Span,
+    ) -> R<Expr> {
+        let below = self.last;
+        let mut args = Vec::new();
+        if called {
+            self.bump();
+            args = self.call_args()?;
+        }
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::EnumVariant {
+            enum_name,
+            variant,
+            args,
+            span,
+        })
+    }
+
+    #[inline(never)]
+    fn method_call(&mut self, subject: Expr, name: String, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.bump();
+        let mut args = self.call_args()?;
+        args.insert(0, subject);
+        self.built(below.max(self.last), span)?;
+        self.methods.push((name.clone(), span, self.in_block));
+        Ok(Expr::Call(name, args, span))
+    }
+
+    #[inline(never)]
+    fn collection_method(&mut self, subject: Expr, name: &str, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.bump();
+        let args = self.call_args()?;
+        let expr = self.lower_collection_method(subject, name, args, span)?;
+        self.built(below.max(self.last), span)?;
+        Ok(expr)
+    }
+
+    #[inline(never)]
+    fn array_from_length(&mut self, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.bump();
+        let args = self.call_args()?;
+        if args.len() != 1 || !self.eat_punct(".") || !self.at_ident("length") {
+            return Err(SyntaxError {
+                id: "syntax-method-call",
+                message:
+                    "Write `Array.from(text).length` with one string to count Unicode scalars."
+                        .into(),
+                span,
+            });
+        }
+        self.bump();
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::Call(ARRAY_FROM_LENGTH.into(), args, span))
+    }
+
+    #[inline(never)]
+    fn modifier_state(&mut self, event: Expr, span: Span) -> R<Expr> {
+        let below = self.last;
+        self.next();
+        let args = self.call_args()?;
+        let Some(field) = crate::idioms::modifier_field(&args) else {
+            return Err(SyntaxError {
+                id: "syntax-method-call",
+                message: crate::idioms::MODIFIER_NAMES.into(),
+                span,
+            });
+        };
+        self.built(below.max(self.last), span)?;
+        Ok(Expr::Member(Box::new(event), field, span))
     }
 
     // Only expression positions distinguish updates from CSS's dashed names.
@@ -865,35 +940,7 @@ impl Parser<'_> {
             // `raw` starts after the backtick. Keep byte offsets through Unicode
             // prefixes, repeated interpolations, and recursively nested templates.
             let col = span.col + 1 + (raw.len() - after.len() + leading) as u32;
-            let origin = Span::at(span.line, col, col, span.source_id);
-            let (mut tokens, scanned, errors) = Lexer::tokenize_with_raw(inner, origin);
-            if let Some(error) = errors.into_iter().next() {
-                return Err(error.into());
-            }
-            // Templates fit on one line, so a comment consumes the rest of the fragment.
-            if let Some(comment) = scanned
-                .into_iter()
-                .next_back()
-                .filter(|t| t.kind == crate::lex_raw::RawKind::Comment)
-            {
-                return Err(SyntaxError {
-                    id: "syntax-template-expr",
-                    message: "a line comment cannot appear inside `${…}`. Use `/` to divide or move `//` outside the template".into(),
-                    span: Span::at(span.line, col + comment.start, col + comment.end, span.source_id),
-                });
-            }
-            // A template fragment ends at its closing brace, not the next file
-            // line. In particular, `${}` must report that brace's position.
-            tokens.last_mut().unwrap().span = Span {
-                source_id: span.source_id,
-                ..Span::point(span.line, col + inner.len() as u32)
-            };
-            let mut sub = Parser {
-                depth: self.depth,
-                view_depth: self.view_depth,
-                in_block: self.in_block,
-                ..Parser::new(tokens)
-            };
+            let mut sub = self.interpolation(inner, col, span)?;
             let mark = self.expression_ranges.len();
             std::mem::swap(&mut self.expression_ranges, &mut sub.expression_ranges);
             let result = sub.expr();
@@ -902,22 +949,8 @@ impl Parser<'_> {
                 self.expression_ranges.truncate(mark);
             }
             let e = result?;
-            self.free.append(&mut sub.free);
-            self.retired.append(&mut sub.retired);
-            self.edits.append(&mut sub.edits);
-            self.methods.append(&mut sub.methods);
             deepest = deepest.max(sub.last);
-            if !matches!(sub.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
-                self.expression_ranges.truncate(mark);
-                return sub.err("syntax-template-expr", "unexpected token in `${…}`");
-            }
-            #[cfg(test)]
-            {
-                self.expression_work += sub.expression_work;
-            }
-            self.names
-                .extend(sub.names)
-                .expect("interpolations declare no source units");
+            self.take_interpolation(sub, mark)?;
             parts.push(TemplatePart::Expr(e));
             pos += 2 + end + 1;
         }
@@ -926,6 +959,60 @@ impl Parser<'_> {
         }
         self.built(deepest, span)?;
         Ok(Expr::Template(parts, span))
+    }
+
+    /// The parser of one `${…}`, boxed because one is open for each nested template.
+    #[inline(never)]
+    fn interpolation(&self, inner: &str, col: u32, span: Span) -> R<Box<Parser<'static>>> {
+        let origin = Span::at(span.line, col, col, span.source_id);
+        let (mut tokens, scanned, errors) = Lexer::tokenize_with_raw(inner, origin);
+        if let Some(error) = errors.into_iter().next() {
+            return Err(error.into());
+        }
+        // Templates fit on one line, so a comment consumes the rest of the fragment.
+        if let Some(comment) = scanned
+            .into_iter()
+            .next_back()
+            .filter(|t| t.kind == crate::lex_raw::RawKind::Comment)
+        {
+            return Err(SyntaxError {
+                id: "syntax-template-expr",
+                message: "a line comment cannot appear inside `${…}`. Use `/` to divide or move `//` outside the template".into(),
+                span: Span::at(span.line, col + comment.start, col + comment.end, span.source_id),
+            });
+        }
+        // A template fragment ends at its closing brace, not the next file
+        // line. In particular, `${}` must report that brace's position.
+        tokens.last_mut().unwrap().span = Span {
+            source_id: span.source_id,
+            ..Span::point(span.line, col + inner.len() as u32)
+        };
+        let mut sub = Box::new(Parser::new(tokens));
+        sub.depth = self.depth;
+        sub.view_depth = self.view_depth;
+        sub.in_block = self.in_block;
+        Ok(sub)
+    }
+
+    /// Keep what a parsed `${…}` recorded. `mark` is where its expressions start.
+    #[inline(never)]
+    fn take_interpolation(&mut self, mut sub: Box<Parser<'_>>, mark: usize) -> R<()> {
+        self.free.append(&mut sub.free);
+        self.retired.append(&mut sub.retired);
+        self.edits.append(&mut sub.edits);
+        self.methods.append(&mut sub.methods);
+        if !matches!(sub.peek_kind(), TokenKind::Newline | TokenKind::Eof) {
+            self.expression_ranges.truncate(mark);
+            return sub.err("syntax-template-expr", "unexpected token in `${…}`");
+        }
+        #[cfg(test)]
+        {
+            self.expression_work += sub.expression_work;
+        }
+        self.names
+            .extend(sub.names)
+            .expect("interpolations declare no source units");
+        Ok(())
     }
 }
 

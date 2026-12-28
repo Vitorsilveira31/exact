@@ -1,0 +1,36 @@
+use run, start, ProcessResult, ProcessLine from "local/process"
+
+component App:
+  state folder = "/srv/site"
+  state building = false
+  state lines: ProcessLine[] = []
+  mutation listed as shape ProcessResult
+  resource line = start(command="node", args=["build.mjs"], cwd=folder, env="login") when building as shape ProcessLine else empty()
+  derive ended = current(line) && line.stream == "exit"
+  task follow when building && current(line) key=line.number:
+    change(show)
+  action show:
+    lines = lines.slice(-199).concat([line])
+  action list:
+    send listed = run(command="git", args=["status", "--short"], cwd=folder)
+  action build:
+    lines = []
+    if building:
+      refresh line
+    building = true
+  action stop:
+    building = false
+  view:
+    column:
+      button "Changed files" press=list
+      match listed:
+        case some(result):
+          text (result.code == 0 ? result.stdout : result.stderr)
+        case none:
+          text (failed(listed) ? "git did not run" : "")
+      if building && !ended:
+        button "Stop" press=stop
+      else:
+        button "Build" press=build
+      for entry in lines key=entry.number:
+        text (entry.stream == "exit" ? `Ended with ${entry.text}` : entry.text)

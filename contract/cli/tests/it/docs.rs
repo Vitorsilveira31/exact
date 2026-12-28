@@ -18,18 +18,18 @@ fn site_page(file: &str) -> PathBuf {
 
 /// Guides with examples checked by the Contract test suite.
 pub(crate) fn documents() -> Vec<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference");
-    let mut docs: Vec<PathBuf> = ["docs", "docs/recipes"]
-        .iter()
-        .flat_map(|dir| std::fs::read_dir(root.join(dir)).unwrap())
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
-        .collect();
-    docs.push(site_page("contract-grammar.md"));
-    docs.push(site_page("pitfalls.md"));
-    docs.push(site_page("porting.md"));
-    docs.push(site_page("testing.md"));
-    docs.push(site_page("platforms/ios.md"));
+    let reference = Path::new(env!("CARGO_MANIFEST_DIR")).join("../reference/docs");
+    let mut docs: Vec<PathBuf> = [
+        reference.join("recipes"),
+        reference,
+        site_page(""),
+        site_page("platforms"),
+    ]
+    .iter()
+    .flat_map(|dir| std::fs::read_dir(dir).unwrap())
+    .map(|entry| entry.unwrap().path())
+    .filter(|path| path.extension().is_some_and(|ext| ext == "md"))
+    .collect();
     docs.sort();
     docs
 }
@@ -38,15 +38,19 @@ pub(crate) fn documents() -> Vec<PathBuf> {
 /// `README.md`'s, a recipe's and the start-here guides'.
 fn copied(doc: &Path) -> bool {
     doc == Path::new("README.md")
-        || doc.parent().is_some_and(|dir| dir.ends_with("recipes"))
+        || is_recipe(doc)
         || doc
             .file_name()
             .is_some_and(|name| name.to_string_lossy().starts_with("start-here"))
 }
 
 pub(crate) fn blocks() -> Vec<Block> {
+    blocks_of(|_| true)
+}
+
+fn blocks_of(guide: impl Fn(&Path) -> bool) -> Vec<Block> {
     let mut out = Vec::new();
-    for doc in documents() {
+    for doc in documents().into_iter().filter(|doc| guide(doc)) {
         let shown = doc
             .strip_prefix(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
             .unwrap_or(&doc);
@@ -139,6 +143,7 @@ fn number_field_guides_explain_when_to_supply_stepper_buttons() {
         "stepper",
         "number-field",
         "grouped-form",
+        "native-stepper",
     ]));
     let entries: serde_json::Value = serde_json::from_str(&output).unwrap();
     let stepper = &entries[0]["concept"];
@@ -158,6 +163,15 @@ fn number_field_guides_explain_when_to_supply_stepper_buttons() {
         answer.contains("spin buttons") && answer.contains("appearance=\"textfield\""),
         "{answer}"
     );
+
+    let native = entries[3]["concept"]["contract"][0].as_str().unwrap();
+    let native = contract::compile(native).unwrap();
+    let mut app = from_plan_viewport(native, 1, DEFAULT_VIEWPORT).unwrap();
+    app.open("/").unwrap();
+    app.dispatch_test_id_event("perDay", EventKind::Input, Some(Value::Number(15.)))
+        .unwrap();
+    let state = app.style_snapshot().unwrap();
+    assert_eq!(state.slot("perDay"), Some(&Value::Number(15.)));
 
     let plan = contract::compile(stepper["contract"][0].as_str().unwrap()).unwrap();
     let mut app = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
@@ -180,11 +194,10 @@ fn keyboard_recipes_keep_typing_or_dismiss_on_submit() {
     use exact_engine_api::{Engine, DEFAULT_VIEWPORT};
     use exact_plan::{EventKind, Value};
 
-    let examples = blocks();
     let boot = |recipe: &str| {
-        let example = examples
-            .iter()
-            .find(|b| b.doc.ends_with(recipe) && b.is_app())
+        let example = blocks_of(|doc| doc.ends_with(recipe))
+            .into_iter()
+            .find(Block::is_app)
             .unwrap_or_else(|| panic!("missing example in {recipe}"));
         let plan = contract::compile(&example.body).unwrap();
         let mut engine = from_plan_viewport(plan, 1, DEFAULT_VIEWPORT).unwrap();
@@ -258,7 +271,7 @@ fn compile_module_example(doc: &str, package: &str, files: &[&str]) -> exact_pla
     });
     app.write("app.json", &manifest.to_string());
     // A guide can show several apps. Read each app.contract after its own module.
-    let mut examples = blocks().into_iter().filter(|b| b.doc.ends_with(doc));
+    let mut examples = blocks_of(|guide| guide.ends_with(doc)).into_iter();
     for &file in files {
         let block = examples
             .by_ref()
@@ -413,7 +426,7 @@ fn intersect_help_and_paging_guide_match_native_admission() {
     let guide = entries[2]["recipe"]["text"].as_str().unwrap();
     for help in [note, guide] {
         for term in [
-            "The web, macOS and standalone iOS apps deliver `intersect`",
+            "The web, macOS, Linux and standalone iOS apps deliver `intersect`",
             "iOS",
             "`reachend=`",
             "`list virtualized=true`",
@@ -441,13 +454,9 @@ fn intersect_help_and_paging_guide_match_native_admission() {
 }
 
 fn paging_columns() -> String {
-    blocks()
+    blocks_of(|doc| doc.ends_with("recipes/responsive-columns.md"))
         .into_iter()
-        .find(|block| {
-            block.doc.ends_with("recipes/responsive-columns.md")
-                && block.is_app()
-                && block.body.starts_with("component Feed:\n")
-        })
+        .find(|block| block.is_app() && block.body.starts_with("component Feed:\n"))
         .expect("paging columns example")
         .body
 }
@@ -529,9 +538,9 @@ fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
             ]))
         }
     }
-    let source = blocks()
+    let source = blocks_of(|doc| doc.ends_with("recipes/long-lists.md"))
         .into_iter()
-        .find(|b| b.doc.ends_with("recipes/long-lists.md") && b.is_app())
+        .find(Block::is_app)
         .expect("long list example")
         .body;
     let mut runner = Runner::boot(
@@ -557,13 +566,87 @@ fn the_long_list_recipe_appends_pages_and_stops_at_the_last() {
     assert_eq!(runner.data().0, [0, 1, 1, 2]);
 }
 
+fn is_recipe(doc: &Path) -> bool {
+    doc.parent().is_some_and(|dir| dir.ends_with("recipes"))
+}
+
+fn web_only(block: &Block) -> bool {
+    block.targets == ["web"]
+}
+
+/// The plan of an example, or none for an app with a collection.
+fn compile_example(
+    block: &Block,
+    path: &Path,
+    warnings: &mut Vec<contract::CompileError>,
+) -> Result<Option<exact_plan::Plan>, Vec<contract::CompileError>> {
+    let mut publish = || {
+        contract::compile_path_mapped_with_omissions_and_warnings(path, false, warnings)
+            .map(|(plan, _)| Some(plan))
+    };
+    if web_only(block) {
+        return publish();
+    }
+    // A package's calls link only in the plan of a host that answers them.
+    if let ([host], true) = (&block.targets[..], is_recipe(&block.doc)) {
+        let compiled = contract::compile_path_ported_for_target(path, host)?;
+        return Ok(match compiled {
+            contract::PortCompiled::Ordinary(plan, _) => Some(plan),
+            _ => None,
+        });
+    }
+    contract::compile_path_all(path, false)
+        .map(|(plan, _)| Some(plan))
+        .or_else(|all| {
+            if is_recipe(&block.doc) {
+                // Some sources, such as a WebSocket, need a named host.
+                if !block.targets.iter().any(|t| t == "web") {
+                    return Err(all);
+                }
+                for host in block.targets.iter().filter(|t| *t != "web") {
+                    contract::compile_path_ported_for_target(path, host)?;
+                }
+                return publish();
+            }
+            // Only a recipe names its targets. Another guide can show an app for
+            // the web, or one that keeps a collection.
+            if block.body.lines().any(|l| l.starts_with("collection ")) {
+                return contract::compile_path_ported(path).map(|_| None);
+            }
+            publish().map_err(|_| all)
+        })
+}
+
+/// Copy what an example names and its guide does not show: a font, and the
+/// modules that `exact module install` adds. Returns the packages.
+fn copy_named_files(dir: &Path, app: &str) -> Vec<String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut packages = Vec::new();
+    for line in app.lines() {
+        let Some((start, name)) = line
+            .strip_suffix('"')
+            .and_then(|line| line.rsplit_once('"'))
+        else {
+            continue;
+        };
+        if start.starts_with("font ") {
+            let font = std::fs::read(root.join("web/tests/fixtures/InterVariable.ttf")).unwrap();
+            examples::write(dir, name, font);
+        } else if let Some(module) = name.strip_prefix("local/") {
+            let install = root.join("modules/schema/src/local/install").join(module);
+            if let Ok(declaration) = std::fs::read(install.join("module.contract")) {
+                let file = format!("modules/{module}/module.contract");
+                examples::write(dir, &file, declaration);
+                packages.push(name.to_owned());
+            }
+        }
+    }
+    packages
+}
+
 // The CLI test also runs the web publisher and the native presenters.
 fn check_recipe_plan(block: &Block, plan: &exact_plan::Plan, failures: &mut Vec<String>) {
-    if block
-        .doc
-        .parent()
-        .is_some_and(|dir| dir.ends_with("recipes"))
-    {
+    if is_recipe(&block.doc) {
         for host in block
             .targets
             .iter()
@@ -580,15 +663,24 @@ fn check_recipe_plan(block: &Block, plan: &exact_plan::Plan, failures: &mut Vec<
 
 #[test]
 fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
-    let dir = std::env::temp_dir().join(format!("exact-docs-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("app.contract");
+    let root = std::env::temp_dir().join(format!("exact-docs-{}", std::process::id()));
     let (mut compiled, mut parsed) = (0, 0);
     let mut failures = Vec::new();
     let mut termination = std::collections::BTreeMap::new();
     let all_blocks = blocks();
-    examples::write_data(&dir, &all_blocks);
+    let mut section = None;
+    let mut dir = PathBuf::new();
     for (index, block) in all_blocks.iter().enumerate() {
+        // Two sections can show different files of one name.
+        if section.replace((&block.doc, block.section)) != Some((&block.doc, block.section)) {
+            dir = root.join(index.to_string());
+            std::fs::create_dir_all(&dir).unwrap();
+            let files = all_blocks[index..]
+                .iter()
+                .take_while(|b| b.doc == block.doc && b.section == block.section);
+            examples::write_data(&dir, files);
+        }
+        let path = dir.join("app.contract");
         // A diagnostic's line is the block's, so the document line is the
         // fence's plus it.
         let at = |line: u32| format!("{}:{}", block.doc.display(), block.line + line as usize);
@@ -596,11 +688,17 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
             "contract" if block.is_app() && block.check.is_none() => {
                 compiled += 1;
                 block.write_assets(&dir, &block.body);
-                let packages = block.write_modules(&dir, &all_blocks, &block.body);
-                // A manifest belongs only to the example immediately before it.
-                let manifest = all_blocks
-                    .get(index + 1)
-                    .filter(|next| next.doc == block.doc && next.info == "json app.json");
+                let mut packages = block.write_modules(&dir, &all_blocks, &block.body);
+                packages.extend(copy_named_files(&dir, &block.body));
+                // A manifest belongs to the example beside it.
+                let beside = [Some(index + 1), index.checked_sub(1)];
+                let manifest = beside
+                    .into_iter()
+                    .filter_map(|i| all_blocks.get(i?))
+                    .find(|b| {
+                        (&b.doc, b.section) == (&block.doc, block.section)
+                            && b.info == "json app.json"
+                    });
                 if let Some(manifest) = manifest {
                     examples::write(&dir, "app.json", &manifest.body);
                 } else if !packages.is_empty() {
@@ -610,22 +708,12 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                     });
                     examples::write(&dir, "app.json", manifest.to_string());
                 }
-                let web = block.targets == ["web"];
+                examples::write(&dir, "app.contract", &block.body);
                 let mut warnings = Vec::new();
-                let compiled = if web {
-                    examples::write(&dir, "app.contract", &block.body);
-                    contract::compile_path_mapped_with_omissions_and_warnings(
-                        &path,
-                        false,
-                        &mut warnings,
-                    )
-                    .map(|(plan, _)| plan)
-                } else {
-                    contract::compile_path_source_all(&path, &block.body, false)
-                        .map(|(plan, _)| plan)
-                };
+                let compiled = compile_example(block, &path, &mut warnings);
                 match compiled {
-                    Ok(plan) => check_recipe_plan(block, &plan, &mut failures),
+                    Ok(Some(plan)) => check_recipe_plan(block, &plan, &mut failures),
+                    Ok(None) => {}
                     Err(all) => {
                         for e in all {
                             failures.push(format!("{}: [{}] {}", at(e.span.line), e.id, e.message));
@@ -636,9 +724,10 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
                 // builder copies as written must draw none; information it
                 // only says. The reference guides show some warnings on purpose.
                 if copied(&block.doc) {
-                    if !web {
-                        std::fs::write(&path, &block.body).unwrap();
-                        warnings = contract::compile_path_all_warned(&path, false).1;
+                    if !web_only(block) {
+                        if let (Ok(_), all) = contract::compile_path_all_warned(&path, false) {
+                            warnings = all;
+                        }
                     }
                     for e in warnings.iter().filter(|w| !contract::information(w)) {
                         if e.id == "lower-termination-bound" {
@@ -675,7 +764,14 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
             _ => {}
         }
     }
-    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&root).unwrap();
+    assert!(compiled > 0 && parsed > 0, "no examples found");
+    assert!(
+        failures.is_empty(),
+        "{} of {compiled} contract and {parsed} contract-test blocks fail; fence a deliberately partial block as `text`:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
     assert_eq!(
         termination,
         [
@@ -687,19 +783,12 @@ fn every_contract_example_in_the_guides_compiles_and_every_test_parses() {
             ("motion.md", 1),
             ("random-and-shuffle.md", 1),
             ("responsive-columns.md", 4),
-            ("tools.md", 2),
+            ("tools.md", 1),
         ]
         .into_iter()
         .map(|(name, count)| (name.to_owned(), count))
         .collect(),
         "list-step warnings in the complete guide examples",
-    );
-    assert!(compiled > 0 && parsed > 0, "no examples found");
-    assert!(
-        failures.is_empty(),
-        "{} of {compiled} contract and {parsed} contract-test blocks fail; fence a deliberately partial block as `text`:\n{}",
-        failures.len(),
-        failures.join("\n")
     );
 }
 
@@ -714,9 +803,7 @@ fn every_split_app_in_the_guides_compiles_assembled() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");
     let mut docs: Vec<(PathBuf, Vec<Block>)> = Vec::new();
-    let all_blocks = blocks();
-    examples::write_data(&dir, &all_blocks);
-    for block in all_blocks {
+    for block in blocks() {
         if !block.is_app() || block.check.is_none() {
             continue;
         }
@@ -773,13 +860,9 @@ fn every_split_app_in_the_guides_compiles_assembled() {
 fn recipe_sources() -> Vec<(String, String)> {
     let mut sources = Vec::new();
     let mut split: Vec<(PathBuf, Vec<Block>)> = Vec::new();
-    for block in blocks() {
-        let recipe = block
-            .doc
-            .parent()
-            .is_some_and(|dir| dir.ends_with("recipes"));
+    for block in blocks_of(is_recipe) {
         let slate = block.is_app() || block.language() == "contract-test";
-        if !recipe || !slate {
+        if !slate {
             continue;
         }
         if block.check.is_none() {
@@ -889,7 +972,7 @@ fn every_pattern_compiles_with_expected_diagnostics() {
 
 #[test]
 fn readout_examples_pass_native_admission_without_width_warnings() {
-    let examples = blocks();
+    let examples = blocks_of(is_recipe);
     let dir = std::env::temp_dir().join(format!("exact-readouts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("app.contract");

@@ -777,9 +777,7 @@ fn check_wrong_type(
     }
     assert_eq!(
         engine.call_refusal(call.capability.info().ticket),
-        Some(
-            format!("{source} answered a value that is not its declared type: \"{why}\"").as_str()
-        )
+        Some(format!("{source}: the answer does not fit its type: {why}").as_str())
     );
     assert_eq!(engine.screen().unwrap(), before);
     assert!(engine.turns(mark).iter().all(|turn| turn.writes.is_empty()));

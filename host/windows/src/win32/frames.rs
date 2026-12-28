@@ -2,8 +2,15 @@
 //!
 //! WebView2 answers on the window's thread, through its message loop. A call to
 //! it can deliver other messages, so nothing here stays borrowed across one.
-use super::{forms::cut, Display, Message, Port, Sender, Targets};
-use crate::frames::{Heard, Measured, Shown, Web};
+use super::{forms::cut, keys, modifiers, Display, Message, Port, Sender, Targets};
+use crate::{
+    frames::{Content, Heard, Measured, Shown, Web},
+    Input,
+};
+use display::{
+    host::pages::{Ask, At},
+    keys::chord_matches,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::{Rc, Weak},
@@ -24,11 +31,14 @@ use windows::{
     },
 };
 
+mod told;
+
 /// The engine has placed the frames anew.
 const PLACED: u32 = WM_APP + 51;
 
 const MISSING: &str = "This part needs the Microsoft Edge WebView2 Runtime. Install it from https://developer.microsoft.com/microsoft-edge/webview2, then open this app again.";
 const UNAVAILABLE: &str = "This document is unavailable.";
+const STOPPED: &str = "This page stopped working.";
 
 /// What a document can say to the app: texts of so many bytes, and so many in a second.
 const LONGEST: usize = 4096;
@@ -36,7 +46,8 @@ const EACH_SECOND: u32 = 64;
 /// How many posts wait for documents that are loading.
 const WAITING: usize = 64;
 
-/// The content security policy does not cover WebRTC. This runs first in each frame of a document.
+/// The content security policy does not cover WebRTC. This runs first in each frame of an app's
+/// document.
 const NO_CALLS: PCWSTR =
     w!("delete window.RTCPeerConnection; delete window.webkitRTCPeerConnection");
 
@@ -56,21 +67,30 @@ const MEASURE: &str = r#"(() => {
 #[derive(Default)]
 pub(crate) struct Pending {
     shown: Arc<[Shown]>,
-    posts: Vec<(u64, String)>,
+    asks: Vec<(u64, Ask)>,
+    /// The app's shortcuts that work while a document has the keyboard.
+    chords: Vec<String>,
 }
 
-/// Tell the window where the frame just shown has its web views, and what the app posted.
+/// Tell the window where the frame just shown has its web views, and what the app asked of them.
 pub(super) fn publish<C: crate::Sources>(
     handle: usize,
     display: &mut Display<C>,
 ) -> std::result::Result<(), String> {
-    let (shown, posts) = (display.frames(), display.posts());
+    // To load a document again changes what the frame shows.
+    let asks = display.asks();
+    let shown = display.frames();
+    let chords = match shown.is_empty() {
+        true => Vec::new(),
+        false => display.host.page_chords(),
+    };
     let mut slot = display.view.targets.frames.lock().unwrap();
-    if slot.shown == shown && posts.is_empty() {
+    slot.chords = chords;
+    if slot.shown == shown && asks.is_empty() {
         return Ok(());
     }
     slot.shown = shown;
-    slot.posts.extend(posts);
+    slot.asks.extend(asks);
     unsafe { PostMessageW(Some(HWND(handle as _)), PLACED, WPARAM(0), LPARAM(0)) }
         .map_err(|e| e.to_string())
 }
@@ -111,10 +131,14 @@ struct Engine {
     targets: Targets,
     runtime: RefCell<Runtime>,
     open: RefCell<Vec<Rc<Open>>>,
-    /// Posts to documents that cannot hear yet.
-    posts: RefCell<Vec<(u64, String)>>,
+    /// Posts to documents that cannot hear yet come first.
+    asks: RefCell<Vec<(u64, Ask)>>,
     placing: Cell<bool>,
     again: Cell<bool>,
+    /// The last time that the page gave the keyboard to a document.
+    turn: Cell<u32>,
+    /// The person went to another window.
+    away: Cell<bool>,
 }
 
 enum Runtime {
@@ -143,15 +167,31 @@ struct Open {
     /// None until WebView2 has made what it was asked for.
     view: RefCell<Option<(ICoreWebView2Controller, ICoreWebView2)>>,
     asked: Cell<bool>,
-    /// The document on its way into the web view, then the number of its navigation.
-    /// Another one waits for the end of it.
+    /// The web view is for a page of the web, and not for a document of the app.
+    web: Cell<bool>,
+    /// The browser of the web view ended. The next web view starts another one.
+    lost: Cell<bool>,
+    /// The document whose process ended, or whose first page the app stopped. It stays so until
+    /// the app loads it again.
+    stopped: Cell<Option<u64>>,
+    /// The document of the app on its way into the web view, then the number of its navigation.
+    /// Another one waits for the end of it. For a page of the web, the last navigation counts.
     sent: Cell<Option<u64>>,
     navigation: Cell<Option<u64>>,
+    /// The page of the web that the app asked for is there, or it failed.
+    begun: Cell<bool>,
+    /// Where `navigate` went from there. It holds until the page names another source.
+    address: RefCell<Option<String>>,
+    /// The page of this source has not come yet. A history before it belongs to another source.
+    fresh: Cell<bool>,
+    /// How many commands the app has sent. A later one overtakes a step that still waits.
+    commands: Cell<u64>,
     loaded: Cell<bool>,
     /// The number of the document in the web view, and how far it is.
     talk: Cell<(u64, Talk)>,
     /// How many messages came in the second that began then.
     came: Cell<Option<(Instant, u32)>>,
+    tale: told::Tale,
     font: Cell<HFONT>,
 }
 
@@ -163,14 +203,16 @@ impl Frames {
             targets,
             runtime: RefCell::new(Runtime::Unasked),
             open: RefCell::default(),
-            posts: RefCell::default(),
+            asks: RefCell::default(),
             placing: Cell::default(),
             again: Cell::default(),
+            turn: Cell::default(),
+            away: Cell::default(),
         }))
     }
 
     /// Whether the message was for the frames alone.
-    pub unsafe fn handle(&self, port: &Port, message: u32) -> bool {
+    pub unsafe fn handle(&self, port: &Port, message: u32, param: usize) -> bool {
         let parent = HWND(port.hwnd);
         match message {
             PLACED => {
@@ -178,12 +220,18 @@ impl Frames {
                 return true;
             }
             // The page takes the keyboard back from a document.
-            WM_LBUTTONDOWN => {
-                let focus = GetFocus();
-                let within = |open: &Rc<Open>| IsChild(open.window, focus).as_bool();
-                let within = self.0.open.borrow().iter().any(within);
-                if within {
-                    let _ = SetFocus(Some(parent));
+            WM_LBUTTONDOWN if self.0.typing() => {
+                let _ = SetFocus(Some(parent));
+            }
+            WM_ACTIVATE if param as u32 & 0xffff == WA_INACTIVE => {
+                self.0.away.set(true);
+            }
+            // Windows gives the keyboard to the app's own window when the person comes back.
+            WM_SETFOCUS if self.0.away.take() => {
+                let open = self.0.open.borrow().clone();
+                let focused = |open: &&Rc<Open>| open.shown.borrow().entry.is_some();
+                if let Some(open) = open.iter().find(focused) {
+                    open.enter(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
                 }
             }
             WM_MOVE => {
@@ -212,11 +260,11 @@ impl Engine {
     }
 
     unsafe fn arrange(self: &Rc<Self>, parent: HWND) {
-        let (shown, posts) = {
+        let (shown, asks) = {
             let mut slot = self.targets.frames.lock().unwrap();
-            (slot.shown.clone(), std::mem::take(&mut slot.posts))
+            (slot.shown.clone(), std::mem::take(&mut slot.asks))
         };
-        self.posts.borrow_mut().extend(posts);
+        self.asks.borrow_mut().extend(asks);
         let last = self.open.borrow().clone();
         let mut placed = Vec::new();
         for next in shown.iter() {
@@ -239,24 +287,67 @@ impl Engine {
         self.answer();
     }
 
-    /// Give each document that hears the app what the app posted to it.
+    /// Load pages again, and give each document that hears the app what the app posted to it.
     unsafe fn answer(&self) {
         let open = self.open.borrow().clone();
         let mut later = Vec::new();
-        for (document, text) in self.posts.take() {
+        for (document, ask) in self.asks.take() {
             // The page has replaced the others.
             let shows = |open: &&Rc<Open>| open.shown.borrow().document == document;
             let Some(open) = open.iter().find(shows) else {
                 continue;
             };
-            match open.talk.get() {
-                (here, Talk::Hears) if here == document => open.post(&text),
-                (here, Talk::Ended) if here == document => (),
-                _ if later.len() < WAITING => later.push((document, text)),
+            open.commands.set(open.commands.get() + 1);
+            match (&ask, open.talk.get()) {
+                (Ask::Reload { whole }, _) => open.check(open.reload(*whole)),
+                (Ask::Navigate(address), _) => open.check(open.navigate(address)),
+                (Ask::Traverse(delta), _) => open.check(open.traverse(*delta)),
+                (Ask::Stop, _) => open.check(open.stop()),
+                (Ask::Refused, _) => {
+                    let takes = "navigate takes an http or https address";
+                    open.fails("NotSupportedError", takes.into());
+                }
+                (Ask::Post(text), (here, Talk::Hears)) if here == document => open.post(text),
+                (_, (here, Talk::Ended)) if here == document => (),
+                _ if later.len() < WAITING => later.push((document, ask)),
                 _ => (),
             }
         }
-        self.posts.borrow_mut().splice(0..0, later);
+        self.asks.borrow_mut().splice(0..0, later);
+    }
+
+    /// Whether a document has the keyboard.
+    unsafe fn typing(&self) -> bool {
+        self.open.borrow().iter().any(|open| open.typing())
+    }
+
+    /// Whether a key pressed in a document is one of the app's shortcuts, which then works.
+    unsafe fn key(&self, window: HWND, message: u32, key: u32, repeat: bool) -> bool {
+        let held = modifiers();
+        #[cfg(feature = "resident")]
+        if key == u32::from(super::VK_ESCAPE)
+            && held == crate::Held::default()
+            && super::resident::escape(&self.targets.look, window.0, repeat)
+        {
+            return true;
+        }
+        #[cfg(not(feature = "resident"))]
+        let _ = window;
+        let Some(name) = keys::name(message, key as u16, held) else {
+            return false;
+        };
+        let ours = |chord: &String| chord_matches(chord, name, held);
+        if !self.targets.frames.lock().unwrap().chords.iter().any(ours) {
+            return false;
+        }
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut event = self.targets.capture(Input::Stroke(name, held, repeat));
+        // A shortcut presses its button, which can save a file or copy text.
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            event.press = Some(self.targets.copies.lock().unwrap().interval());
+        }
+        self.tx.try_send(event).is_ok()
     }
 
     fn tell(&self, heard: Heard) {
@@ -280,10 +371,10 @@ impl Engine {
                 move |result, controller| {
                     let made = result.and(controller.ok_or_else(|| E_FAIL.into()));
                     match (made, frame.upgrade()) {
-                        (made, Some(open)) => {
-                            let done = made.and_then(|c| open.attach(c));
+                        (Ok(controller), Some(open)) => open.check(open.attach(controller)),
+                        (Err(e), Some(open)) => {
                             open.asked.set(false);
-                            open.check(done);
+                            open.check(Err(e));
                         }
                         // The page removed the frame meanwhile.
                         (Ok(controller), None) => controller.Close()?,
@@ -329,6 +420,14 @@ impl Engine {
     }
 }
 
+/// Whether the address is a place in the page that is there. To go there starts no page.
+unsafe fn within(view: &ICoreWebView2, address: &str) -> bool {
+    let mut uri = PWSTR::null();
+    let here = view.Source(&mut uri).map(|()| take_pwstr(uri));
+    let page = |address: &str| address.split('#').next().map(str::to_owned);
+    address.contains('#') && here.is_ok_and(|here| page(&here) == page(address))
+}
+
 impl Open {
     unsafe fn new(engine: &Rc<Engine>, parent: HWND, node: u32) -> Result<Rc<Self>> {
         // Show `&` as it is, and break an address that is longer than a line.
@@ -357,11 +456,19 @@ impl Open {
             size: Cell::default(),
             view: RefCell::default(),
             asked: Cell::default(),
+            web: Cell::default(),
+            lost: Cell::default(),
+            stopped: Cell::default(),
             sent: Cell::default(),
             navigation: Cell::default(),
+            begun: Cell::default(),
+            address: RefCell::default(),
+            fresh: Cell::default(),
+            commands: Cell::default(),
             loaded: Cell::default(),
             talk: Cell::default(),
             came: Cell::default(),
+            tale: told::Tale::default(),
             font: Cell::default(),
         }))
     }
@@ -392,13 +499,55 @@ impl Open {
                 self.fit()?;
             }
         }
+        if let Some(engine) = self.engine.upgrade() {
+            match next.entry {
+                Some(entry) if engine.turn.replace(entry.turn) != entry.turn => {
+                    self.enter(match entry.at {
+                        At::Last => COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+                        At::Start => COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT,
+                        At::End => COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS,
+                    });
+                }
+                // The app moved the focus on its page.
+                None if last.entry.is_some() => self.release(),
+                _ => (),
+            }
+        }
         if last.document != next.document {
+            self.address.take();
+            self.fresh.set(true);
+            self.tale.forget();
             return self.load();
         }
-        if self.loaded.get() && self.size.get().0 != size.0 {
+        if self.loaded.get() && !self.web.get() && self.size.get().0 != size.0 {
             self.measure(Instant::now())?;
         }
         Ok(())
+    }
+
+    /// Give the keyboard to the document. The page keeps it when the frame shows none.
+    unsafe fn enter(&self, reason: COREWEBVIEW2_MOVE_FOCUS_REASON) {
+        let hidden = self.shown.borrow().area.is_empty();
+        let Some((controller, _)) = self.view().filter(|_| !hidden) else {
+            return;
+        };
+        let mut visible = Default::default();
+        if controller.IsVisible(&mut visible).is_ok() && visible.as_bool() {
+            let _ = controller.MoveFocus(reason);
+        }
+    }
+
+    unsafe fn typing(&self) -> bool {
+        IsChild(self.window, GetFocus()).as_bool()
+    }
+
+    /// Give the keyboard back to the page. After the browser has ended, no window has it.
+    unsafe fn release(&self) {
+        if self.shown.borrow().entry.is_some() || self.typing() {
+            if let Ok(parent) = GetParent(self.window) {
+                let _ = SetFocus(Some(parent));
+            }
+        }
     }
 
     unsafe fn fit(&self) -> Result<()> {
@@ -414,11 +563,28 @@ impl Open {
     unsafe fn load(self: &Rc<Self>) -> Result<()> {
         self.loaded.set(false);
         let shown = self.shown.borrow().clone();
-        if shown.html.is_none() {
+        if self.stopped.get() == Some(shown.document) {
+            return Ok(());
+        }
+        self.stopped.set(None);
+        let nothing = shown.content == Content::Nothing;
+        self.tale.busy.set(matches!(shown.content, Content::Web(_)));
+        self.tale.step.set(false);
+        if nothing {
             self.say(UNAVAILABLE)?;
         }
+        // A page of the web and a document of the app share no history and no limits.
+        let web = matches!(shown.content, Content::Web(_));
+        if self.lost.take() || !nothing && web != self.web.get() {
+            if let Some((controller, _)) = self.view.take() {
+                self.sent.set(None);
+                self.release();
+                let _ = controller.Close();
+            }
+        }
         let Some((controller, view)) = self.view() else {
-            let start = self.engine.upgrade().filter(|_| shown.html.is_some());
+            self.fresh.set(true);
+            let start = self.engine.upgrade().filter(|_| !nothing);
             return start.map_or(Ok(()), |e| e.start(self));
         };
         if self.sent.get().is_some() {
@@ -426,20 +592,65 @@ impl Open {
         }
         let settings = view.Settings()?;
         settings.SetIsScriptEnabled(shown.scripts)?;
-        settings.SetIsWebMessageEnabled(shown.scripts)?;
-        if shown.html.is_some() {
+        settings.SetIsWebMessageEnabled(shown.scripts && !web)?;
+        if !nothing {
             SetWindowTextW(self.window, None)?;
             controller.SetIsVisible(true)?;
         }
-        self.sent.set(Some(shown.document));
         self.navigation.set(None);
-        // An empty document ends the scripts of the last one.
-        let html = HSTRING::from(shown.html.as_deref().unwrap_or_default());
-        let sent = view.NavigateToString(&html);
+        self.begun.set(false);
+        let html = match &shown.content {
+            Content::Web(first) => {
+                let address = self.address.borrow().clone();
+                let address = address.as_deref().unwrap_or(first);
+                let page = !within(&view, address);
+                if !page {
+                    self.begin(&view)?;
+                }
+                // To go to a place in the page starts nothing that ends.
+                self.tale.ours.set(page);
+                self.tale.busy.set(page);
+                let sent = view.Navigate(&HSTRING::from(address));
+                if sent.is_err() {
+                    self.tale.ours.set(false);
+                    self.tale.busy.set(false);
+                }
+                return sent;
+            }
+            Content::Html(html) => html,
+            // An empty document ends the scripts of the last one.
+            Content::Nothing => "",
+        };
+        self.sent.set(Some(shown.document));
+        let sent = view.NavigateToString(&HSTRING::from(html));
         if sent.is_err() {
             self.sent.set(None);
         }
         sent
+    }
+
+    /// The page of the web that the app asked for is there. The history starts with a new source.
+    unsafe fn begin(self: &Rc<Self>, view: &ICoreWebView2) -> Result<()> {
+        self.begun.set(true);
+        if !self.fresh.take() {
+            return Ok(());
+        }
+        let open = Rc::downgrade(self);
+        let cleared = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
+            if let Some(open) = open.upgrade() {
+                open.tale.cleared();
+                open.changed();
+            }
+            Ok(())
+        }));
+        self.tale.clearing.set(self.tale.clearing.get() + 1);
+        let none = w!("{}");
+        let asked =
+            view.CallDevToolsProtocolMethod(w!("Page.resetNavigationHistory"), none, &cleared);
+        if asked.is_err() {
+            self.tale.cleared();
+        }
+        asked
     }
 
     /// The document that was sent is there, or it failed.
@@ -449,7 +660,7 @@ impl Open {
         if sent != Some(shown.document) {
             return self.load();
         }
-        if shown.html.is_none() {
+        if shown.content == Content::Nothing {
             return Ok(());
         }
         if !whole {
@@ -457,6 +668,102 @@ impl Open {
         }
         self.loaded.set(true);
         self.measure(Instant::now())
+    }
+
+    /// Load the page of the web that is there now again.
+    unsafe fn reload(self: &Rc<Self>, whole: bool) -> Result<()> {
+        let stopped = self.stopped.take().is_some();
+        let Some((_, view)) = self.view().filter(|_| !stopped) else {
+            return self.load();
+        };
+        if !self.begun.get() {
+            // To load now would bring back the page before it.
+            return Ok(());
+        }
+        let sent = if whole {
+            let whole = w!(r#"{"ignoreCache":true}"#);
+            view.CallDevToolsProtocolMethod(w!("Page.reload"), whole, None)
+        } else {
+            view.Reload()
+        };
+        self.tale.busy.set(sent.is_ok() || self.tale.busy.get());
+        sent
+    }
+
+    unsafe fn navigate(self: &Rc<Self>, address: &str) -> Result<()> {
+        self.address.replace(Some(address.into()));
+        self.stopped.set(None);
+        self.load()
+    }
+
+    /// Whether the history of the web view is that of the source.
+    fn travels(&self) -> bool {
+        !self.fresh.get() && self.stopped.get().is_none() && self.tale.clearing.get() == 0
+    }
+
+    /// Go through the history of the web view, as `history.go` does.
+    unsafe fn traverse(self: &Rc<Self>, delta: i32) -> Result<()> {
+        let nowhere = move |open: &Self| {
+            open.fails("InvalidStateError", format!("no history entry at {delta}"));
+            Ok(())
+        };
+        if delta == 0 {
+            return self.reload(false);
+        }
+        let Some((_, view)) = self.view().filter(|_| self.travels()) else {
+            return nowhere(self);
+        };
+        let (back, forward) = self.ways(&view)?;
+        match delta {
+            -1 if back => return self.tale.steps(view.GoBack()),
+            1 if forward => return self.tale.steps(view.GoForward()),
+            -1 | 1 => return nowhere(self),
+            _ => (),
+        }
+        let (open, command) = (Rc::downgrade(self), self.commands.get());
+        let go = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |done, json| {
+            done?;
+            let open = open
+                .upgrade()
+                .filter(|open| open.commands.get() == command && open.travels());
+            let Some((open, (_, view))) = open.and_then(|open| Some((open.clone(), open.view()?)))
+            else {
+                return Ok(());
+            };
+            let history: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+            let to = history["currentIndex"].as_i64().unwrap_or(0) + i64::from(delta);
+            let entry = usize::try_from(to)
+                .ok()
+                .map(|to| &history["entries"][to]["id"]);
+            let Some(id) = entry.and_then(|id| id.as_i64()) else {
+                return nowhere(&open);
+            };
+            let entry = HSTRING::from(format!(r#"{{"entryId":{id}}}"#));
+            let to = w!("Page.navigateToHistoryEntry");
+            open.tale
+                .steps(view.CallDevToolsProtocolMethod(to, &entry, None))
+        }));
+        view.CallDevToolsProtocolMethod(w!("Page.getNavigationHistory"), w!("{}"), &go)
+    }
+
+    /// Stop the page that is on its way. The one before it stays.
+    unsafe fn stop(&self) -> Result<()> {
+        if self.stopped.get().is_some() {
+            return Ok(());
+        }
+        if let Some((_, view)) = self.view() {
+            view.Stop()?;
+        }
+        if self.fresh.get() {
+            // `reload` then loads the page that never came.
+            self.stopped.set(Some(self.shown.borrow().document));
+        }
+        self.begun.set(true);
+        self.tale.loading.set(false);
+        if self.tale.busy.take() {
+            self.fails("AbortError", "stopLoading".into());
+        }
+        Ok(())
     }
 
     unsafe fn post(&self, text: &str) {
@@ -499,12 +806,12 @@ impl Open {
 
     /// The document that the page asks for closed its window, or its process ended.
     fn end(&self) {
-        let Shown {
-            document, scripts, ..
-        } = *self.shown.borrow();
+        let shown = self.shown.borrow();
+        let talks = shown.scripts && matches!(shown.content, Content::Html(_));
+        let document = shown.document;
         let ended = (document, Talk::Ended);
         let first = self.talk.replace(ended) != ended;
-        if let Some(engine) = self.engine.upgrade().filter(|_| first && scripts) {
+        if let Some(engine) = self.engine.upgrade().filter(|_| first && talks) {
             engine.tell(Heard::Closed(document));
         }
     }
@@ -515,6 +822,7 @@ impl Open {
             // It fails when the browser has ended, and then nothing covers the text.
             let _ = controller.SetIsVisible(false);
         }
+        self.release();
         let size = size_of::<NONCLIENTMETRICSW>() as u32;
         let mut metrics = NONCLIENTMETRICSW {
             cbSize: size,
@@ -531,7 +839,13 @@ impl Open {
     }
 
     unsafe fn attach(self: &Rc<Self>, controller: ICoreWebView2Controller) -> Result<()> {
-        let view = match self.restrict(&controller) {
+        let web = matches!(self.shown.borrow().content, Content::Web(_));
+        self.web.set(web);
+        let view = self.restrict(&controller, web);
+        // The next load can replace this web view.
+        self.asked.set(false);
+        self.tale.clearing.set(0);
+        let view = match view {
             Ok(view) => view,
             Err(e) => {
                 let _ = controller.Close();
@@ -540,6 +854,9 @@ impl Open {
         };
         self.view.replace(Some((controller, view.clone())));
         self.fit()?;
+        if web {
+            return self.load();
+        }
         // No document loads before the script is in place.
         self.sent.set(Some(0));
         let open = Rc::downgrade(self);
@@ -554,14 +871,16 @@ impl Open {
         view.AddScriptToExecuteOnDocumentCreated(NO_CALLS, &ready)
     }
 
-    /// The `sandbox` of an app's document: it leads nowhere else, and asks a person nothing.
+    /// The `sandbox`: a document of the app leads nowhere else and a page of the web only to
+    /// others, and neither asks a person anything.
     unsafe fn restrict(
         self: &Rc<Self>,
         controller: &ICoreWebView2Controller,
+        web: bool,
     ) -> Result<ICoreWebView2> {
         let engine = self.engine.upgrade();
-        let web = engine.as_ref().and_then(|e| e.web.as_ref());
-        let inspect = web.is_some_and(|web| web.inspect);
+        let host = engine.as_ref().and_then(|e| e.web.as_ref());
+        let inspect = host.is_some_and(|host| host.inspect);
         let view = controller.CoreWebView2()?;
         let settings = view.Settings()?.cast::<ICoreWebView2Settings3>()?;
         settings.SetAreDefaultScriptDialogsEnabled(false)?;
@@ -587,21 +906,40 @@ impl Open {
                 open.sent.get().is_some() && first == number
             };
             let whole = uri.starts_with("data:text/html");
-            if uri.starts_with("about:blank#") || whole && open.upgrade().is_some_and(sent) {
-                return Ok(());
-            }
-            args.SetCancel(true)
+            let stays = if web {
+                let link = uri.starts_with("https://")
+                    || uri.starts_with("http://")
+                    || uri == "about:blank";
+                if let Some(open) = open.upgrade().filter(|_| link) {
+                    open.navigation.set(Some(number));
+                }
+                link
+            } else {
+                uri.starts_with("about:blank#") || whole && open.upgrade().is_some_and(sent)
+            };
+            args.SetCancel(!stays)?;
+            let open = open.upgrade().filter(|_| web && stays);
+            open.map_or(Ok(()), |open| open.starts(&args, uri))
         }));
         view.add_NavigationStarting(&leaves, &mut token)?;
         let open = Rc::downgrade(self);
-        let comes = ContentLoadingEventHandler::create(Box::new(move |_, args| {
+        let comes = ContentLoadingEventHandler::create(Box::new(move |view, args| {
             let (Some(open), Some(args)) = (open.upgrade(), args) else {
                 return Ok(());
             };
             let mut number = 0;
             args.NavigationId(&mut number)?;
-            let sent = open.sent.get();
-            if let Some(document) = sent.filter(|_| open.navigation.get() == Some(number)) {
+            if open.navigation.get() != Some(number) {
+                return Ok(());
+            }
+            open.begun.set(true);
+            if let Some(view) = view.filter(|_| web) {
+                open.loaded.set(false);
+                open.stopped.set(None);
+                open.begin(&view)?;
+                open.arrives(&args)?;
+            }
+            if let Some(document) = open.sent.get() {
                 open.talk.set((document, Talk::Opens));
                 open.came.set(None);
             }
@@ -654,6 +992,28 @@ impl Open {
         }));
         let newer = view.cast::<ICoreWebView2_4>()?;
         newer.add_DownloadStarting(&saves, &mut token)?;
+        if web {
+            // A server can ask for a password or a certificate of the person.
+            let signs = BasicAuthenticationRequestedEventHandler::create(Box::new(|_, args| {
+                args.map_or(Ok(()), |a| a.SetCancel(true))
+            }));
+            let newer = view.cast::<ICoreWebView2_10>()?;
+            newer.add_BasicAuthenticationRequested(&signs, &mut token)?;
+            let signs = ClientCertificateRequestedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                args.SetCancel(true)?;
+                args.SetHandled(true)
+            }));
+            let newer = view.cast::<ICoreWebView2_5>()?;
+            newer.add_ClientCertificateRequested(&signs, &mut token)?;
+            // A frame in a page can ask Windows to open an address in another program.
+            let leaves = LaunchingExternalUriSchemeEventHandler::create(Box::new(|_, args| {
+                args.map_or(Ok(()), |a| a.SetCancel(true))
+            }));
+            let newer = view.cast::<ICoreWebView2_18>()?;
+            newer.add_LaunchingExternalUriScheme(&leaves, &mut token)?;
+            self.watch(&view)?;
+        }
         let open = Rc::downgrade(self);
         let loaded = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
             let (Some(open), Some(args)) = (open.upgrade(), args) else {
@@ -663,8 +1023,15 @@ impl Open {
             args.NavigationId(&mut number)?;
             args.IsSuccess(&mut whole)?;
             // A link that was refused ends here too.
-            if open.sent.get().is_some() && open.navigation.get() == Some(number) {
+            if open.navigation.get() != Some(number) {
+                return Ok(());
+            }
+            open.begun.set(true);
+            if open.sent.get().is_some() {
                 open.check(open.arrived(whole.as_bool()));
+            }
+            if web {
+                open.completes(&args, whole.as_bool())?;
             }
             Ok(())
         }));
@@ -677,26 +1044,71 @@ impl Open {
             let mut kind = Default::default();
             args.ProcessFailedKind(&mut kind)?;
             // The browser starts its other processes again by itself.
-            let whole = [
-                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
-                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
-            ];
-            if whole.contains(&kind) {
-                open.sent.set(None);
-                open.loaded.set(false);
-                open.end();
-                open.say(UNAVAILABLE)?;
+            let browser = kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED;
+            if !browser && kind != COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                return Ok(());
+            }
+            open.lost.set(browser);
+            open.stopped.set(Some(open.shown.borrow().document));
+            open.sent.set(None);
+            open.loaded.set(false);
+            open.end();
+            open.tale.end();
+            open.fails("crashed", "the page's process ended".into());
+            open.say(STOPPED)
+        }));
+        view.add_ProcessFailed(&ended, &mut token)?;
+        let open = Rc::downgrade(self);
+        let enters = FocusChangedEventHandler::create(Box::new(move |_, _| {
+            let Some(open) = open.upgrade() else {
+                return Ok(());
+            };
+            // It comes a little later. A press on the page can have taken the keyboard back.
+            if let Some(engine) = open.engine.upgrade().filter(|_| open.typing()) {
+                engine.away.set(false);
+                engine.tell(Heard::Entered(open.shown.borrow().document));
             }
             Ok(())
         }));
-        view.add_ProcessFailed(&ended, &mut token)?;
+        controller.add_GotFocus(&enters, &mut token)?;
         // Tab past the last link gives the keyboard back to the page.
-        let window = self.window;
-        let tabbed = MoveFocusRequestedEventHandler::create(Box::new(move |_, args| {
-            let _ = SetFocus(Some(GetParent(window)?));
-            args.map_or(Ok(()), |a| a.SetHandled(true))
+        let open = Rc::downgrade(self);
+        let leaves = MoveFocusRequestedEventHandler::create(Box::new(move |_, args| {
+            let (Some(open), Some(args)) = (open.upgrade(), args) else {
+                return Ok(());
+            };
+            let mut reason = Default::default();
+            args.Reason(&mut reason)?;
+            let back = reason == COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS;
+            let _ = SetFocus(Some(GetParent(open.window)?));
+            if let Some(engine) = open.engine.upgrade() {
+                let document = open.shown.borrow().document;
+                engine.tell(Heard::Left { document, back });
+            }
+            args.SetHandled(true)
         }));
-        controller.add_MoveFocusRequested(&tabbed, &mut token)?;
+        controller.add_MoveFocusRequested(&leaves, &mut token)?;
+        let (engine, parent) = (self.engine.clone(), GetParent(self.window)?);
+        let presses = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let (Some(engine), Some(args)) = (engine.upgrade(), args) else {
+                return Ok(());
+            };
+            let (mut kind, mut key, mut status) = Default::default();
+            args.KeyEventKind(&mut kind)?;
+            args.VirtualKey(&mut key)?;
+            args.PhysicalKeyStatus(&mut status)?;
+            let message = match kind {
+                COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN => WM_KEYDOWN,
+                COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN => WM_SYSKEYDOWN,
+                _ => return Ok(()),
+            };
+            let repeat = status.WasKeyDown.as_bool();
+            match engine.key(parent, message, key, repeat) {
+                true => args.SetHandled(true),
+                false => Ok(()),
+            }
+        }));
+        controller.add_AcceleratorKeyPressed(&presses, &mut token)?;
         Ok(view)
     }
 
@@ -732,7 +1144,7 @@ impl Open {
                 let measured = Measured {
                     document,
                     width: now.width,
-                    inside: (width as f32, height),
+                    height,
                 };
                 engine.tell(Heard::Measured(measured));
             }
@@ -745,6 +1157,7 @@ impl Open {
 impl Drop for Open {
     fn drop(&mut self) {
         unsafe {
+            self.release();
             if let Some((controller, _)) = self.view.take() {
                 let _ = controller.Close();
             }

@@ -1,0 +1,16 @@
+prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "bun test --timeout 60000 web/tests/adoption/page.test.mjs web/tests/live-reads-browser.test.mjs"
+
+builds = "Build the publisher before the browser fixtures start their timers."
+exclusive = ["build-directory", "browser", "bun-install"]
+
+gate = false
+daily = true
+hourly_seconds = 152.0
+platform = "macos"
+package = "exact-static-web"
+paths = ["apps/web-fixture/feed", "cli", "web", "tools/browser", "package.json", "bun.lock"]
+requires = ["command -v bun"]
+
+reason = "Check page adoption and live reads across sign-ins on macOS so the run includes WebKit."

@@ -648,6 +648,8 @@ impl Delivery {
         if fallback.is_none() && !self.embedded.reads(schema_version) {
             return Ok(None);
         }
+        #[cfg(feature = "refusals")]
+        self.begin_refusals(boot.quarantine);
         boot.quarantine = boot.quarantine.checked_add(1).ok_or(Error::LaunchRecord)?;
         boot.healthy = None;
         boot.active = fallback.as_ref().map(|(release, _)| *release);

@@ -21,6 +21,7 @@ mod sharing;
 pub use sharing::shared_expressions;
 
 mod components;
+mod nodes;
 pub use components::{lean_components, lean_components_path};
 
 /// Compile one source text and emit `def <name> : Contract.Program`.
@@ -323,7 +324,7 @@ impl Emitter<'_> {
 
     fn program(&mut self, name: &str) -> Result<(), CompileError> {
         let root = self.root();
-        self.check_mutations()?;
+        self.check_mutations(self.root())?;
         let types = &self.checked.types;
         let ct = &types.components[0];
         let mut o = String::new();
@@ -656,10 +657,21 @@ impl Emitter<'_> {
         Ok(format!("[{}]", resources.join(",\n    ")))
     }
 
-    fn check_mutations(&self) -> Result<(), CompileError> {
-        if let Some((_, span)) = self.root.mutations.iter().find_map(|m| m.failed.as_ref()) {
+    fn check_mutations(&self, component: &Component) -> Result<(), CompileError> {
+        if let Some((_, span)) = component.mutations.iter().find_map(|m| m.failed.as_ref()) {
             return Err(refuse(
                 "Lean cannot represent `on failed(e)`. Check the handler with a hostless test",
+                *span,
+            ));
+        }
+        let takes = |name: &str| {
+            let action = component.actions.iter().find(|a| a.name == name);
+            action.is_some_and(|a| !a.params.is_empty())
+        };
+        let mut thens = component.mutations.iter().filter_map(|m| m.then.as_ref());
+        if let Some((_, span)) = thens.find(|(name, _)| takes(name)) {
+            return Err(refuse(
+                "Lean cannot represent a `then` action that takes the answer. Check the handler with a hostless test",
                 *span,
             ));
         }
@@ -730,6 +742,15 @@ impl Emitter<'_> {
     fn tasks_list(&self, root: &Component) -> Result<String, CompileError> {
         let mut tasks = Vec::new();
         for t in &root.tasks {
+            let mount = t.gate.is_none() && t.key.is_none();
+            let delay = &t.timer.0;
+            let computed = !matches!(delay, Expr::Number(..));
+            if computed && (t.kind == TaskKind::Every || t.kind == TaskKind::After && mount) {
+                return Err(refuse(
+                    "Lean represents a computed delay only in `after` on a task with `when` or `key=`. Check this task with a hostless test",
+                    delay.span(),
+                ));
+            }
             let kind = match t.kind {
                 TaskKind::Every => ".every",
                 TaskKind::After => ".after",
@@ -799,7 +820,7 @@ impl Emitter<'_> {
                 let pres = row_decl
                     .and_then(|row| row.presentation.as_deref())
                     .map(|p| match p {
-                        "modal" | "sheet" => "sheet",
+                        "modal" | "sheet" | "inspector" => "sheet",
                         "fullscreen" => "fullscreen",
                         "modal-on-compact" | "modalOnCompact" => "modalOnCompact",
                         _ => "push",
@@ -934,13 +955,23 @@ impl Emitter<'_> {
             Expr::Call(name, args, _) if name == "formatId" && !shapes.fns.contains_key(name) => {
                 format!("(.call \"toString\" [{}])", self.expr(&args[0])?)
             }
-            Expr::Call(name, args, _)
+            Expr::Call(name, args, span)
                 if contract_types::records::constructs(name, args, shapes) =>
             {
+                let given = |field: &str| {
+                    (args.iter()).any(|a| matches!(a, Expr::NamedArg(name, ..) if name == field))
+                };
+                let mut fields = args.to_vec();
+                for (field, _) in &shapes.map[name] {
+                    if contract_types::defaults_to_empty(name, field) && !given(field) {
+                        let empty = Expr::Str(String::new(), *span);
+                        fields.push(Expr::NamedArg(field.clone(), Box::new(empty), *span));
+                    }
+                }
                 format!(
                     "(.record {} .none {})",
                     string(name),
-                    self.record_fields(args)?
+                    self.record_fields(&fields)?
                 )
             }
             Expr::RecordUpdate { base, fields, span } => {
@@ -1008,7 +1039,7 @@ impl Emitter<'_> {
             {
                 format!("(.member {} {})", self.expr(&args[0])?, string(name))
             }
-            Expr::Call(name, args, _) => {
+            Expr::Call(name, args, span) => {
                 let mut parts = args
                     .iter()
                     .map(|a| self.expr(a))
@@ -1028,6 +1059,12 @@ impl Emitter<'_> {
                             }
                             exact_plan::StdlibDefault::Str(s) => format!("(.str {})", string(s)),
                         });
+                    }
+                    if f.paged() {
+                        return Err(refuse(
+                            "a read of the mounted tree is outside the model",
+                            *span,
+                        ));
                     }
                     if f.platform() {
                         parts.push(format!(
@@ -1264,6 +1301,15 @@ impl Emitter<'_> {
             Stmt::Assign { target, expr, .. } => {
                 format!("(.assign {} {})", string(target), self.expr(expr)?)
             }
+            Stmt::Command { args, .. } if contract_lower::expr::command_then(args).is_some() => {
+                return Err(refuse(
+                    "the result of a command is outside the model",
+                    s.span(),
+                ))
+            }
+            Stmt::Command { name, .. } if name == contract_syntax::inline::forget::FORGET => {
+                return Err(refuse("`forget` is outside the model", s.span()))
+            }
             Stmt::Command { name, args, .. } => {
                 // The arguments in the order the runner receives them, `none`
                 // where a named one is left to its default.
@@ -1279,6 +1325,9 @@ impl Emitter<'_> {
             }
             Stmt::Send { key: Some(key), .. } => {
                 return Err(refuse("keyed sends are outside the model", key.span()))
+            }
+            Stmt::Send { source, span, .. } if source == exact_plan::SHARE_SEND => {
+                return Err(refuse("the outcome of a share is outside the model", *span))
             }
             Stmt::Send {
                 target,
@@ -1331,116 +1380,6 @@ impl Emitter<'_> {
                     *span,
                 ))
             }
-        })
-    }
-
-    /// An element's attributes: its values, and its handlers as (event,
-    /// action, curried arguments).
-    fn attrs(
-        &self,
-        attrs: &[contract_syntax::Attr],
-    ) -> Result<(Vec<String>, Vec<String>), CompileError> {
-        let mut props = Vec::new();
-        let mut handlers = Vec::new();
-        for a in attrs {
-            match contract_lower::tags::attr_valued(&a.name, &a.value) {
-                Some(contract_lower::tags::AttrTarget::Handler(event)) => {
-                    let (action, args): (&str, &[Expr]) = match &a.value {
-                        Expr::Ident(action, _) => (action, &[]),
-                        Expr::Call(action, args, _) => (action, args),
-                        _ => return Err(refuse("a handler names an action", a.span)),
-                    };
-                    handlers.push(format!(
-                        "({}, {}, {})",
-                        string(event),
-                        string(action),
-                        list(args, |x| self.expr(x))?
-                    ));
-                }
-                _ => props.push(format!("({}, {})", string(&a.name), self.expr(&a.value)?)),
-            }
-        }
-        Ok((props, handlers))
-    }
-
-    fn nodes(&self, nodes: &[Node]) -> Result<String, CompileError> {
-        list(nodes, |n| self.node(n))
-    }
-
-    fn node(&self, n: &Node) -> Result<String, CompileError> {
-        Ok(match n {
-            Node::Element {
-                tag,
-                positional,
-                attrs,
-                children,
-                ..
-            } => {
-                let (props, handlers) = self.attrs(attrs)?;
-                format!(
-                    "(.element {} {} [{}] [{}] {})",
-                    string(tag),
-                    list(positional, |x| self.expr(x))?,
-                    props.join(", "),
-                    handlers.join(", "),
-                    self.nodes(children)?
-                )
-            }
-            Node::When {
-                tag,
-                cond,
-                then,
-                otherwise,
-                ..
-            } => format!(
-                "(.when {tag} {} {} {})",
-                self.expr(cond)?,
-                self.nodes(then)?,
-                self.nodes(otherwise)?
-            ),
-            Node::Each {
-                tag,
-                var,
-                index,
-                list: items,
-                key,
-                body,
-                ..
-            } => format!(
-                "(.each {tag} {} {} {} {} {})",
-                string(var),
-                match index {
-                    Some(i) => format!("(.some {})", string(i)),
-                    None => ".none".into(),
-                },
-                self.expr(items)?,
-                self.expr(key)?,
-                self.nodes(body)?
-            ),
-            Node::Match {
-                tag,
-                subject,
-                some,
-                none,
-                ..
-            } => format!(
-                "(.matchN {tag} {} {} {} {})",
-                self.expr(subject)?,
-                string(&some.0),
-                self.nodes(&some.1)?,
-                self.nodes(none)?
-            ),
-            Node::Use { name, span, .. } => {
-                return Err(refuse(format!("`{name}` was not expanded"), *span))
-            }
-            Node::Children { span } => return Err(refuse("`children` was not expanded", *span)),
-            Node::MatchArms { span, .. }
-            | Node::Let { span, .. }
-            | Node::WithStyle { span, .. }
-            | Node::Empty(span)
-            | Node::Section { span, .. }
-            | Node::Slot { span, .. }
-            | Node::Hole(span) => return Err(refuse("vNext node is not emitted to Lean", *span)),
         })
     }
 }

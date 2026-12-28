@@ -873,6 +873,7 @@ fn layout(
         let faces = Rc::new(faces);
         let metrics = faces.clone();
         let kernel_publication = case.kernel_publication;
+        let inline_labels = case.inline_button_labels;
         let fractional_font_metrics = case.fractional_font_metrics;
         // A button's frame, and whether its automatic inline size fits its
         // content, by the rule the corpus uses.
@@ -929,11 +930,18 @@ fn layout(
                     ))
                 }
             };
+            let button = |frame: exact_layout_block::ButtonFrame| -> Box<dyn SolverFrame> {
+                Box::new(if inline_labels {
+                    frame.with_inline_labels()
+                } else {
+                    frame
+                })
+            };
             let frame: Box<dyn SolverFrame> = match (question.solver, buttons.get(&node)) {
                 (Solver::Columns, Some(true)) => {
                     return Some(exact_layout_columns::fitted_button(node, &question.kind))
                 }
-                (Solver::Block, Some(&fits)) => Box::new(exact_layout_block::ButtonFrame::new(
+                (Solver::Block, Some(&fits)) => button(exact_layout_block::ButtonFrame::new(
                     &question.kind,
                     fits,
                     move |kind| Ok(block(kind)),
@@ -944,7 +952,7 @@ fn layout(
                     } else {
                         grid
                     };
-                    Box::new(exact_layout_block::ButtonFrame::new(
+                    button(exact_layout_block::ButtonFrame::new(
                         &question.kind,
                         fits,
                         move |kind| factory(node, kind),

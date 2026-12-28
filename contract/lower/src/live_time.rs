@@ -10,6 +10,19 @@ pub(crate) const INSTANT_REFUSAL: &str = "`datetime` is an instant in epoch mill
 pub(crate) fn check(tag: &str, attrs: &[Attr], span: Span) -> Result<(), LowerError> {
     let has = |name: &str| attrs.iter().any(|a| a.name == name);
     for a in attrs {
+        if tag == "progress" && a.name == "format" {
+            if !has("start")
+                || !has("end")
+                || !matches!(&a.value, Expr::Str(v, _) if v == "countdown")
+            {
+                return err(
+                    "lower-progress-interval",
+                    r#"To show time left, write `progress start=… end=… format="countdown"`. Otherwise omit `format`."#,
+                    a.span,
+                );
+            }
+            continue;
+        }
         if (matches!(a.name.as_str(), "datetime" | "format") && tag != "time")
             || (matches!(a.name.as_str(), "start" | "end") && tag != "progress")
         {

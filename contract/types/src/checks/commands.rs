@@ -107,10 +107,11 @@ pub(super) fn save_file_args(
     Ok(())
 }
 
-/// `share(title=, text=, html=, url=, files=)` (LLP 1069.003 D1; LLP 1125 D12):
+/// `share(title=, text=, html=, url=, files=, preview=)` (LLP 1069.003 D1; LLP 1125 D12):
 /// the Web Share API's member names, named only, at least one of `text`,
 /// `url` and `files`; each a string but `files`, a list of strings. `html` is
-/// a second version of `text`, which a receiver of plain text gets. A
+/// a second version of `text`, which a receiver of plain text gets. `preview`
+/// is the element that the sheet shows in place of what it sends. A
 /// literal file is an `app:/` path or an element's `"#id"`. Whether `url`
 /// is absolute and whether the grants cover a path are the host's to
 /// refuse: a value is not known here.
@@ -120,7 +121,7 @@ pub(super) fn share_args(
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
-    const NAMES: [&str; 5] = ["title", "text", "html", "url", "files"];
+    const NAMES: [&str; 6] = ["title", "text", "html", "url", "files", "preview"];
     let mut seen = BTreeSet::new();
     for arg in args {
         let Expr::NamedArg(name, value, at) = arg else {
@@ -134,7 +135,7 @@ pub(super) fn share_args(
             return err(
                 "type-share-argument",
                 format!(
-                    "`share` has no argument `{name}`; it takes title=, text=, html=, url= and files="
+                    "`share` has no argument `{name}`; it takes title=, text=, html=, url=, files= and preview="
                 ),
                 *at,
             );
@@ -158,6 +159,15 @@ pub(super) fn share_args(
                 value.span(),
             );
         }
+        if let ("preview", Expr::Str(s, at)) = (name.as_str(), value.as_ref()) {
+            if s.strip_prefix('#').is_none_or(str::is_empty) {
+                return err(
+                    "type-share-argument",
+                    format!("`preview=` takes an element's `\"#id\"`, not \"{s}\""),
+                    *at,
+                );
+            }
+        }
     }
     if seen.contains("html") && !seen.contains("text") {
         return err(
@@ -176,6 +186,39 @@ pub(super) fn share_args(
     Ok(())
 }
 
+/// The parameter types of a `share` that a mutation sends, in the order of the plan
+/// (LLP 1069.003).
+pub(crate) fn share_send(
+    args: &[Expr],
+    scope: &Scope,
+    shapes: &Shapes,
+    result: &Ty,
+    span: Span,
+) -> Result<Vec<Ty>, TypeError> {
+    share_args(args, scope, shapes, span)?;
+    for arg in args {
+        if let Expr::NamedArg(name, _, at) = arg {
+            if name == "preview" {
+                return err(
+                    "type-share-argument",
+                    "a `share` sent to a mutation takes no `preview=`. Call `share(…)` without `send`, or leave `preview=` out",
+                    *at,
+                );
+            }
+        }
+    }
+    if *result != Ty::String {
+        return err(
+            "type-share-outcome",
+            "`share` answers `\"completed\"`, `\"cancelled\"` or `\"handoff\"`: declare `mutation outcome as shape string`",
+            span,
+        );
+    }
+    let text = || Ty::Option(Box::new(Ty::String));
+    let files = Ty::Option(Box::new(Ty::List(Box::new(Ty::String))));
+    Ok(vec![text(), text(), text(), files, text()])
+}
+
 /// `files=`: a list of strings; a literal list shares something, and each
 /// literal entry is an `app:/` path or an `"#id"` (LLP 1125 D12).
 fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
@@ -183,7 +226,8 @@ fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
         return err(
             "type-share-argument",
             format!(
-                "`files=` is a list of strings, `app:/` paths and `\"#id\"` entries, not `{t}`"
+                "`files=` is a list of strings, `app:/` paths and `\"#id\"` entries, not `{t}`{}",
+                crate::ids::mismatch_hint(&Ty::List(Box::new(Ty::String)), t)
             ),
             value.span(),
         );
@@ -217,13 +261,14 @@ fn share_files(value: &Expr, t: &Ty) -> Result<(), TypeError> {
 /// inline=, behavior=)` is `Element.scrollIntoView()` on any element by its
 /// HTML `id`, as `focus("id")` names one: its scroll
 /// containers, innermost first, then the page; the host finds it.
+/// `then=action(values)` runs once with how that call ended.
 pub(super) fn into_view_args(
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
-    const USAGE: &str = "`scrollIntoView(\"element-id\", block=\"start\", inline=\"nearest\", behavior=\"auto\")`, or a virtualized list's row by key: `scrollIntoView(\"list-id\", key, …, row=outerKey)`";
+    const USAGE: &str = "`scrollIntoView(\"element-id\", block=\"start\", inline=\"nearest\", behavior=\"auto\", then=action)`, or a virtualized list's row by key: `scrollIntoView(\"list-id\", key, …, row=outerKey)`";
     let positional: Vec<_> = args
         .iter()
         .filter(|a| !matches!(a, Expr::NamedArg(..)))
@@ -271,6 +316,30 @@ pub(super) fn into_view_args(
     into_view_options(args, scope, shapes, USAGE)
 }
 
+/// `then=action` or `then=action(values)`. Lowering holds the action to its parameters.
+pub(crate) fn then_option(
+    id: &'static str,
+    value: &Expr,
+    at: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<(), TypeError> {
+    match value {
+        Expr::Ident(..) => Ok(()),
+        Expr::Call(_, held, _) => {
+            for arg in held {
+                infer(arg, scope, shapes)?;
+            }
+            Ok(())
+        }
+        _ => err(
+            id,
+            "`then=` names an action, with the values to pass it: `then=finished(ticket)`",
+            at,
+        ),
+    }
+}
+
 /// The web's `ScrollIntoViewOptions` by name, literal values, each once.
 fn into_view_options(
     args: &[Expr],
@@ -305,6 +374,10 @@ fn into_view_options(
             }
             "row" => {
                 infer(value, scope, shapes)?;
+                continue;
+            }
+            "then" => {
+                then_option("type-scroll-into-view", value, *at, scope, shapes)?;
                 continue;
             }
             _ => {

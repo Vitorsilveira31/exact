@@ -1,0 +1,14 @@
+component App:
+  state page = 1
+  state wrong = false
+  action next:
+    page = page + 1
+  action substitute:
+    wrong = true
+  resource colour = tint(page) as shape string
+  view:
+    column width="100%" padding-top=80 gap=12:
+      text colour testId="answer"
+      canvas surface=rectangle(62, wrong ? "#2050d0" : colour) role="img" aria-label="Drawing" width="100%" height=32
+      button "Next" press=next
+      button "Substitute" press=substitute

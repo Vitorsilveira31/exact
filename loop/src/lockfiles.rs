@@ -5,6 +5,10 @@ pub(crate) fn input(path: &str) -> bool {
     matches!(path.rsplit('/').next(), Some("Cargo.toml" | "Cargo.lock"))
 }
 
+/// An app's lock leaves out what Exact's lock pins, and the Apple build joins the two. Cargo
+/// alone calls it stale; `the_canvas_takes_the_apps_lock_configuration_and_state` reads it.
+const JOINED: &str = "apple/tool/tests/canvas/workspace/Cargo.lock";
+
 /// One inventory and exactly N Cargo checks for N locks beside manifests.
 /// Source size and retained build products add no Cargo checks.
 pub fn check(root: &Path) -> Result<serde_json::Value, String> {
@@ -33,7 +37,8 @@ pub(crate) fn check_runs(root: &Path, repetitions: usize) -> Result<serde_json::
     #[cfg(any(test, debug_assertions))]
     let mut cargo_checks = 0;
     let mut failures = Vec::new();
-    for lock in paths.iter().filter(|p| p.rsplit('/').next() == Some("Cargo.lock")) {
+    let named = |p: &&&str| p.rsplit('/').next() == Some("Cargo.lock") && **p != JOINED;
+    for lock in paths.iter().filter(named) {
         let manifest = format!("{}toml", lock.trim_end_matches("lock"));
         if !root.join(&manifest).is_file() || !root.join(lock).is_file() {
             continue;

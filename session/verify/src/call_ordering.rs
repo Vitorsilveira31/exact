@@ -14,6 +14,7 @@ pub struct Checks {
     duplicates: u64,
     pairs: u64,
     superseded: u64,
+    unpaired: BTreeMap<String, u64>,
     pub violation: Option<String>,
     pub restore: Option<String>,
     pub gap: Option<String>,
@@ -24,12 +25,28 @@ pub struct Checks {
 }
 
 impl Checks {
+    pub fn ran(&self) -> bool {
+        self.schedules > 0
+    }
+
     pub fn coverage(&self) -> String {
-        format!(
+        let mut report = format!(
             "{} app-call schedules, {} late, {} duplicate, {} newer-first ({} superseded), {} restore pairs",
             self.schedules, self.late, self.duplicates, self.pairs, self.superseded,
             u8::from(self.tried_restore),
-        )
+        );
+        if !self.unpaired.is_empty() {
+            let targets = self
+                .unpaired
+                .iter()
+                .map(|(target, count)| format!("{target} ({count})"))
+                .collect::<Vec<_>>();
+            report.push_str(&format!(
+                "; unresolved newer-first pairs by target: {}",
+                targets.join(", ")
+            ));
+        }
+        report
     }
 
     pub fn check<E, M>(
@@ -54,24 +71,40 @@ impl Checks {
                 facts::joined(&seen.path)
             );
             let run = || -> Result<(), Fault> {
-                let mut engine = make()?;
-                #[cfg(test)]
-                {
-                    self.work.0 += 1;
-                    self.work.1 += seen.path.len() as u64;
-                }
-                let held = CallReleases::holding(ticket, earlier);
-                let mut released = walk::drive_calls(&mut engine, world, &seen.path, held)??;
-                if seen.path.len() <= options.depth as usize {
-                    let tick = Event::Clock { by_ms: Some(0.) };
-                    if walk::post(&mut engine, tick) == Verdict::Accepted {
-                        self.late += 1;
+                let mut replay = |hold| -> Result<_, String> {
+                    let mut engine = make()?;
+                    #[cfg(test)]
+                    {
+                        self.work.0 += 1;
+                        self.work.1 += seen.path.len() as u64;
                     }
-                    world.settle(&mut engine, &mut released)?;
-                }
-                let actual = matching(&released.calls, ticket, call)?;
-                let capability = actual.capability.clone();
-                let reply = world.arrival(call, E::info(&call.capability))?;
+                    let holding = CallReleases::holding(ticket, hold);
+                    let mut released = walk::drive_calls(&mut engine, world, &seen.path, holding)??;
+                    let mut late = false;
+                    if seen.path.len() <= options.depth as usize {
+                        let tick = Event::Clock { by_ms: Some(0.) };
+                        late = walk::post(&mut engine, tick) == Verdict::Accepted;
+                        world.settle(&mut engine, &mut released)?;
+                    }
+                    let capability = matching(&released.calls, ticket, call)?.capability.clone();
+                    self.late += u64::from(late);
+                    Ok((engine, released, capability))
+                };
+                let mut paired = earlier;
+                let (mut engine, mut released, capability) = match (replay(earlier), earlier) {
+                    // An input or the newer call may need the older reply. The pair stays
+                    // unknown, and the newer reply is checked alone.
+                    (Err(why), Some(older)) => {
+                        *self.unpaired.entry(call.target.clone()).or_default() += 1;
+                        self.gap.get_or_insert_with(|| {
+                            format!("{name} while holding ticket {older}: {why}")
+                        });
+                        paired = None;
+                        replay(None)?
+                    }
+                    (replayed, _) => replayed?,
+                };
+                let reply = world.arrival(call, E::info(&call.capability));
                 let mut turn = engine.turns(0).len() as u64;
                 let mut fork = Arrival {
                     engine: &mut engine,
@@ -100,10 +133,10 @@ impl Checks {
                 if options.seed == Some(Seed::ResultExtraArrival) {
                     self.arrive(&mut fork, ticket, (&capability, reply), Some("duplicate"))?;
                 }
-                if let Some(older) = earlier {
+                if let Some(older) = paired {
                     let older_call = matching(&fork.released.calls, older, &calls.all[&older])?;
                     let capability = older_call.capability.clone();
-                    let reply = fork.world.arrival(older_call, E::info(&capability))?;
+                    let reply = fork.world.arrival(older_call, E::info(&capability));
                     let superseded = fork.released.calls.cancelled.contains(&older);
                     self.pairs += 1;
                     self.superseded += u64::from(superseded);
@@ -256,7 +289,7 @@ where
     if !new.calls.held.contains(&ticket) {
         return Err("the restore did not leave the newer call live".into());
     }
-    let reply = world.arrival(captured, E::info(&captured.capability))?;
+    let reply = world.arrival(captured, E::info(&captured.capability));
     let before = newer.turns(0).len() as u64;
     let capability = &captured.capability;
     #[cfg(test)]

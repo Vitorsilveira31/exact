@@ -234,6 +234,57 @@ component NotFound
     );
 }
 
+/// An `inspector` route is a sheet that also asks to attach beside its parent (LLP 1263.001 D1).
+#[test]
+fn an_inspector_route_is_a_sheet_that_can_attach_beside_its_parent() {
+    let source = r#"routes nav:
+  home "/" Home:
+    details "/details" inspector Details detents="large"
+component App:
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home"
+component Details:
+  view:
+    text "Details"
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.routes[1].presentation, RoutePresentation::Sheet);
+    assert_eq!(plan.str(plan.routes[1].detents), "large");
+    let inspectors: Vec<_> = plan.route_inspectors.iter().map(|i| i.route.0).collect();
+    assert_eq!(inspectors, [1]);
+
+    let fragment = source.replace(
+        "    details \"/details\"",
+        "    Extra()\n  fragment Extra():\n    details \"details\"",
+    );
+    let mounted = contract::compile(&fragment).unwrap();
+    assert_eq!(mounted.route_inspectors.len(), 1);
+
+    let modal = source.replace("inspector", "modal");
+    let lean = |source: &str| contract::lean::lean(source, "Routes").unwrap();
+    assert_eq!(lean(source), lean(&modal));
+    let modal = contract::compile(&modal).unwrap();
+    assert!(modal.route_inspectors.is_empty());
+    for (from, to, id) in [
+        ("inspector", "inspector modal", "syntax-route-presentation"),
+        ("inspector", "modal inspector", "syntax-route-presentation"),
+        (
+            "\"/\" Home",
+            "\"/\" inspector Home",
+            "syntax-route-presentation",
+        ),
+        ("inspector", "split inspector", "route-split-modal"),
+        ("inspector", "inspector sizing=\"form\"", "route-sizing"),
+    ] {
+        let error = contract::compile(&source.replace(from, to)).unwrap_err();
+        assert_eq!(error.id, id, "{to}");
+    }
+}
+
 /// Only a component added by the outlet can read the motion preference
 /// through Still (LLP 1223.001 D2).
 #[test]
@@ -509,7 +560,6 @@ fn route_fragments_locate_declarations_and_mounts() {
         ("EditorSteps()", "syntax-fragment-cycle"),
         ("sentence \"picker\" Picker", "route-duplicate"),
         ("picker \"sentence\" Picker", "route-shadowed"),
-        ("picker \":step\" Picker", "route-pattern"),
         ("picker \":id\" Picker", "route-pattern"),
         ("picker \"picker\" ?id: string Picker", "route-pattern"),
     ] {
@@ -519,6 +569,8 @@ fn route_fragments_locate_declarations_and_mounts() {
         assert_eq!(err.span.line, 5, "{bad}: {err}");
         assert!(err.message.contains("8:7"), "{bad}: {err}");
     }
+    let literal_first = EDITORS.replace("\"picker\" modal Picker", "\":step\" Picker");
+    contract::compile(&literal_first).unwrap();
     let overlap = EDITORS.replace(
         "  notfound Cards",
         "  clash \"/cards/7/edit/sentence\" Cards\n  notfound Cards",
@@ -580,23 +632,25 @@ fn relative_paths_require_a_child_at_every_use_of_the_caller() {
 
 #[test]
 fn route_fragments_compare_decoded_literals_before_reporting_an_overlap() {
-    let source = r#"routes nav:
+    let special = "  special \"/caf%C3%A9/new\"\n";
+    let home = "  home \"/\":\n    Steps()\n";
+    let source = |rows: &str| {
+        format!(
+            r#"routes nav:
   fragment Steps():
     step "café/:id"
-  special "/caf%C3%A9/new"
-  home "/":
-    Steps()
-component App:
+{rows}component App:
   view:
     text top(nav).name
-"#;
-    let e = contract::compile(source).unwrap_err();
-    assert_eq!(e.id, "route-pattern");
-    assert_eq!(e.span.line, 3);
-    assert!(
-        e.message.contains("6:5") && e.message.contains("/caf%C3%A9/new"),
-        "{e}"
-    );
+"#
+        )
+    };
+    contract::compile(&source(&format!("{special}{home}"))).unwrap();
+    let e = contract::compile(&source(&format!("{home}{special}"))).unwrap_err();
+    assert_eq!((e.id.as_str(), e.span.line), ("route-shadowed", 6));
+    for expected in ["5:5", "/caf%C3%A9/new", "Declare special first"] {
+        assert!(e.message.contains(expected), "{e}");
+    }
 }
 
 #[test]
@@ -696,4 +750,394 @@ fn route_fragments_link_authored_names_to_calls_and_relative_paths() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_pushed_field_edits_only_the_presenting_visit() {
+    use crate::vnext::{boot, exact_runner::Event, text_of, view_id, EmptySource};
+    let source = r#"
+routes nav:
+  edit "/" Editor:
+    meaning "/meaning" Meaning
+
+component App:
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      outlet
+
+component Editor(visitId: string):
+  state draft = "First"
+  derive valid = draft.length > 2
+  action change(value: string):
+    draft = value
+  action show:
+    nav = push(nav, path("meaning"))
+  action cancel:
+    nav = back(nav)
+  provide:
+    draft
+    valid
+    change
+  view:
+    column:
+      text `${draft} / ${valid}` testId=`draft-${visitId}`
+      button "Meaning" press=show testId=`show-${visitId}`
+      button "Cancel" press=cancel testId=`cancel-${visitId}`
+
+component Meaning(visitId: string):
+  inject:
+    draft: string
+    valid: bool
+    change: action(string)
+  action edit:
+    nav = push(nav, path("edit"))
+  view:
+    column:
+      input value=draft input=change aria-label="Meaning" testId=`input-${visitId}`
+      text `${draft} / ${valid}` testId=`check-${visitId}`
+      button "Edit again" press=edit testId=`edit-${visitId}`
+"#;
+    let (_, mut r) = boot(source, EmptySource);
+    for (id, event, first) in [
+        ("show-0", Event::Press, "First / true"),
+        ("input-1", Event::Input("A".into()), "A / false"),
+        ("input-1", Event::Input("One".into()), "One / true"),
+        ("edit-1", Event::Press, "One / true"),
+        ("show-2", Event::Press, "One / true"),
+        ("input-3", Event::Input("Two".into()), "One / true"),
+    ] {
+        r.dispatch(view_id(&r, id), event).unwrap();
+        assert_eq!(text_of(&r, "draft-0"), first);
+        assert_eq!(text_of(&r, "check-1"), first);
+    }
+    assert_eq!(r.host_back().unwrap(), Some(()));
+    assert_eq!(text_of(&r, "draft-2"), "Two / true");
+    r.dispatch(view_id(&r, "cancel-2"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "check-1"), "One / true");
+    r.dispatch(view_id(&r, "edit-1"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "draft-4"), "First / true");
+
+    let detached = source
+        .replace("    meaning", "    other \"/other\" Meaning\n    meaning")
+        .replace("path(\"edit\")", "path(\"other\")");
+    let (_, mut r) = boot(&detached, EmptySource);
+    r.dispatch(view_id(&r, "show-0"), Event::Press).unwrap();
+    r.dispatch(view_id(&r, "edit-1"), Event::Press).unwrap();
+    r.dispatch(view_id(&r, "input-2"), Event::Input("Alone".into()))
+        .unwrap();
+    assert_eq!(text_of(&r, "check-2"), "Alone / true");
+    assert_eq!(text_of(&r, "draft-0"), "First / true");
+
+    for wrong in [
+        source.replace("action(string)", "action(number)"),
+        source.replace("valid: bool", "valid: string"),
+    ] {
+        let error = contract::compile(&wrong).unwrap_err();
+        assert_eq!(error.id, "type-provide", "{error}");
+    }
+    let sibling = source.replace("    meaning", "  meaning");
+    assert_eq!(
+        contract::compile(&sibling).unwrap_err().id,
+        "syntax-missing-provide"
+    );
+}
+
+const ROUTED_FIELD: &str = r#"
+routes nav:
+  home "/" Home
+  edit "/edit" ?mode: string = "fresh" Editor:
+    when allowed else redirect home
+    meaning "/edit/meaning" ?mode: string = "field" Meaning
+component App:
+  state allowed = true
+  action edit:
+    nav = push(nav, path("edit", mode="parent"))
+  action pushField:
+    nav = push(nav, path("meaning", mode="child"))
+  action replaceField:
+    nav = replace(nav, path("meaning", mode="child"))
+  action forbid:
+    allowed = false
+  view:
+    main navigationKey=`${top(nav).id}`:
+      outlet
+component Home:
+  view:
+    text "Home" testId="home"
+component Editor(mode: string):
+  state draft = mode
+  provide:
+    draft
+    valid = true
+  view:
+    text draft testId="editor"
+component Meaning(mode: string):
+  chrome:
+    bar = "none"
+  inject:
+    draft: string
+  state count = 0
+  action countUp:
+    count = count + 1
+  view:
+    column testId="field":
+      text `${draft}/${mode}/${count}` testId="status"
+      button "Count" press=countUp testId="count"
+"#;
+
+#[test]
+fn a_replacement_gets_fresh_bindings_and_its_own_navigation_key() {
+    use crate::vnext::{boot, exact_runner::Event, text_of, view_id, EmptySource};
+    use exact_kernel_style::PropId;
+    let (_, mut r) = boot(ROUTED_FIELD, EmptySource);
+    r.act("edit", vec![]).unwrap();
+    r.act("pushField", vec![]).unwrap();
+    r.dispatch(view_id(&r, "count"), Event::Press).unwrap();
+    assert_eq!(text_of(&r, "status"), "parent/child/1");
+    r.host_back().unwrap();
+    r.act("pushField", vec![]).unwrap();
+    assert_eq!(text_of(&r, "status"), "parent/child/0");
+    r.host_back().unwrap();
+    r.act("replaceField", vec![]).unwrap();
+    assert_eq!(text_of(&r, "status"), "fresh/child/0");
+    assert!(r.kernel().find_by_test_id("editor").is_empty());
+    let field = r
+        .kernel()
+        .node_by_key(r.kernel().find_by_test_id("field")[0])
+        .unwrap();
+    assert_eq!(field.props.str(PropId::NavigationKey), Some("4"));
+    assert_eq!(field.props.str(PropId::NavigationBar), Some("none"));
+    r.act("forbid", vec![]).unwrap();
+    assert!(r.kernel().find_by_test_id("field").is_empty());
+}
+
+#[test]
+fn each_visit_asks_only_for_its_own_resource() {
+    use crate::vnext::{boot, EmptySource};
+    let api = r#"api store:
+  url "https://shop.example"
+  source item(id: string) -> string:
+    get "/item/{id}"
+  source save(title: string) -> string:
+    post "/notes"
+    body json
+"#;
+    let src = ROUTED_FIELD
+        .replace(
+            "  provide:",
+            r#"  resource note = store.item(draft)
+  mutation saved as shape string
+  action save:
+    send saved = store.save(draft)
+  provide:"#,
+        )
+        .replace(
+            "  state count",
+            "  resource hint = store.item(mode)\n  state count",
+        );
+    let (plan, mut r) = boot(&format!("{api}{src}"), EmptySource);
+    assert_eq!(plan.resources.len(), 2);
+    assert_eq!(plan.mutations.len(), 1);
+    for (op, expected) in [
+        ("edit", "parent"),
+        ("pushField", "child"),
+        ("replaceField", "child"),
+    ] {
+        r.act(op, vec![]).unwrap();
+        let work = r.take_requests();
+        assert_eq!(work.len(), 1, "{op}");
+        assert!(work[0].request.url.ends_with(expected));
+        if op == "pushField" {
+            r.host_back().unwrap();
+            assert!(!r.holds(work[0].ticket));
+        }
+    }
+}
+
+#[test]
+fn a_nested_field_checks_the_presenting_editors_providers() {
+    let nested = format!(
+        r#"{}
+      Field()
+component Field:
+  inject:
+    valid: string
+  view:
+    text "Field"
+"#,
+        ROUTED_FIELD.trim_end()
+    );
+    let err = contract::compile(&nested).unwrap_err();
+    assert_eq!(err.id, "type-provide", "{err}");
+    let indirect = nested
+        .replace("  inject:\n    draft: string\n", "")
+        .replace("${draft}/", "")
+        .replace("valid: string", "valid: bool")
+        .replace("text \"Field\"", "text `${valid}`");
+    contract::compile(&indirect).unwrap();
+}
+
+#[test]
+fn a_preview_action_stub_cannot_hide_the_editor_value() {
+    let src = r#"routes nav:
+  edit "/" split Editor:
+    meaning "/meaning" Meaning
+component App:
+  view:
+    main:
+      outlet
+component Editor:
+  provide:
+    draft = "From editor"
+  view:
+    text (splitCollapsed(nav, "edit") ? "One" : "Two")
+component Meaning:
+  inject:
+    draft: string
+  view:
+    text draft
+component Demo:
+  view:
+    column:
+      Editor()
+      Container()
+component Container:
+  provide:
+    draft = "Demo"
+  view:
+    Meaning()
+component Stub:
+  inject:
+    draft: action()
+  view:
+    button "Go" press=draft
+preview "Stub":
+  main:
+    Stub()
+    Demo()
+    outlet
+"#;
+    let result =
+        contract::verify_previews_path_json("app.contract".as_ref(), None, Some(src)).unwrap();
+    assert_eq!(result["ok"], true, "{result}");
+}
+
+#[test]
+fn a_pushed_field_can_require_the_navigation_bar() {
+    let src = ROUTED_FIELD
+        .replace("main navigationKey=`${top(nav).id}`:", "main:")
+        .replace("  chrome:\n    bar = \"none\"\n", "")
+        .replace(
+            "      text `${draft}",
+            r#"      header requires="navigation-bar":
+        text "Meaning" role="heading" aria-level=2
+        button press=countUp aria-label="Done" -exact-button-role="confirm" -exact-bar-axis="horizontal-only"
+      text `${draft}"#,
+        );
+    contract::compile(&src).unwrap();
+    let wrapped = src.replace("      outlet", "      column:\n        outlet");
+    assert_eq!(
+        contract::compile(&wrapped).unwrap_err().id,
+        "lower-route-bar"
+    );
+}
+
+#[test]
+fn a_pushed_field_keeps_its_own_guard_and_state() {
+    use crate::vnext::{boot, exact_runner::Event, text_of, view_id, EmptySource};
+    let src = ROUTED_FIELD.replace(
+        "when allowed",
+        r#"when allowed || top(nav).name == "meaning""#,
+    );
+    let (_, mut r) = boot(&src, EmptySource);
+    r.act("edit", vec![]).unwrap();
+    r.act("pushField", vec![]).unwrap();
+    r.dispatch(view_id(&r, "count"), Event::Press).unwrap();
+    r.act("forbid", vec![]).unwrap();
+    assert!(r.kernel().find_by_test_id("editor").is_empty());
+    assert_eq!(text_of(&r, "status"), "parent/child/1");
+}
+
+#[test]
+fn a_slot_binding_does_not_opt_the_field_into_parent_providers() {
+    use crate::vnext::{boot, text_of, EmptySource};
+    let src = r#"
+routes nav:
+  edit "/" Editor:
+    meaning "/meaning" Meaning
+component App:
+  action show:
+    nav = push(nav, path("meaning"))
+  view:
+    main:
+      outlet
+component Editor:
+  provide:
+    chosen = "parent"
+    theme = "parent"
+  view:
+    text "Editor"
+component Meaning:
+  inject:
+    theme: string = "default"
+  view:
+    column:
+      text theme testId="theme"
+      Picker():
+        Item()
+component Picker:
+  slot:
+    chosen = "local"
+  view:
+    column:
+      children
+component Item:
+  inject:
+    chosen: string
+  view:
+    text chosen testId="choice"
+"#;
+    let (_, mut r) = boot(src, EmptySource);
+    r.act("show", vec![]).unwrap();
+    assert_eq!(text_of(&r, "choice"), "local");
+    assert_eq!(text_of(&r, "theme"), "default");
+
+    // A regular provider inside the picker does not cover its caller’s fill.
+    let caller = src.replace("  slot:", "  slot\n  provide:");
+    let (_, mut r) = boot(&caller, EmptySource);
+    r.act("show", vec![]).unwrap();
+    assert_eq!(text_of(&r, "choice"), "parent");
+}
+
+#[test]
+fn the_presenting_editor_must_resolve_its_own_inputs() {
+    let src = r#"routes nav:
+  home "/" Home:
+    edit "/edit" Editor:
+      field "/edit/field" Field
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  provide:
+    initial = "Start"
+  view:
+    text "Home"
+component Editor:
+  inject:
+    initial: string
+  provide:
+    draft = initial
+  view:
+    text initial
+component Field:
+  inject:
+    draft: string
+  view:
+    text draft
+"#;
+    let err = contract::compile(src).unwrap_err();
+    assert_eq!(err.id, "syntax-missing-provide", "{err}");
+    assert!(err.message.contains("draft"), "{err}");
 }

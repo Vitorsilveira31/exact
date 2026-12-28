@@ -60,9 +60,9 @@ function device(module = { RingDevice, testAccess }) {
   access.objects.set('Buffer', new Map([[1, { generation: 1, value: {} }]]));
   return { d, access, raw, writes: () => writes };
 }
-const write = length => encodeFrame({ commands: [{ name: 'WriteBuffer', buffer: { index: 1, generation: 1 }, offset: 0n, bytes: { offset: 0, length } }], bytes: new Uint8Array(64) });
-async function submit(d, access, bytes, arenaLength = 64) {
-  const token = Object.freeze({}); access.encoded.set(token, { bytes, arenaLength, staging: false });
+const write = (length, tail = []) => encodeFrame({ commands: [{ name: 'WriteBuffer', buffer: { index: 1, generation: 1 }, offset: 0n, bytes: { offset: 0, length } }, ...tail], bytes: new Uint8Array(64) });
+async function submit(d, access, bytes, arenaLength = 64, staging = false) {
+  const token = Object.freeze({}); access.encoded.set(token, { bytes, arenaLength, staging });
   d.submit_encoded(1n, token);
   await Promise.resolve(); await Promise.resolve();
   return decodeReplies(d.poll());
@@ -93,6 +93,30 @@ test('live hostile lengths tags and headers refuse before an upload', async () =
   expect((await submit(d, access, changed)).some(r => r.body.name === 'Committed')).toBe(true);
   expect(writes()).toBe(1); d.free();
 });
+const create = { name: 'CreateBuffer', handle: { index: 2, generation: 1 }, desc: { size: 4n, usage: 2 } };
+for (const staging of [false, true]) {
+  for (const [reason, command] of [
+    ['unknown wire tag', { name: 'EndRenderPass' }],
+    ['unterminated render pass', { name: 'BeginRenderPass', desc: { colors: [], depth: null, reads: [], pass: 1 } }],
+    ['missing Buffer handle 3', { name: 'Destroy', kind: { name: 'Buffer' }, handle: { index: 3, generation: 1 } }],
+    ...(staging ? [] : [['encoder creation metadata', create]]),
+  ]) test(`live ${reason} refuses before any GPU call, staging=${staging}`, async () => {
+    const { d, access, raw, writes } = device();
+    let calls = 0;
+    raw.pushErrorScope = () => { calls++; };
+    try {
+      const bytes = write(4, staging ? [create, command] : [command]);
+      // EndRenderPass is just its tag, followed by the arena length, payload and checksum.
+      if (reason === 'unknown wire tag') new DataView(bytes.buffer).setUint32(bytes.length - 8 - 64 - 8 - 4, 0xffffffff);
+      const replies = await submit(d, access, mark(bytes, 64), 64, staging);
+      const index = (staging ? 2 : 1) + (reason === 'unterminated render pass' ? 1 : 0);
+      expect(replies.map(r => r.body)).toMatchObject([{
+        name: 'Refused', refusal: { command_index: index, reason: expect.stringContaining(reason) },
+      }]);
+      expect([calls, writes()]).toEqual([0, 0]);
+    } finally { d.free(); }
+  });
+}
 test('a live frame cannot enter as transferred bytes', () => {
   const { d, writes } = device(); d.submit_bytes(1n, mark(write(64), 64));
   expect(decodeReplies(d.poll()).some(r => r.body.name === 'Refused')).toBe(true);

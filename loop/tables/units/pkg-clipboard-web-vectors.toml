@@ -8,6 +8,6 @@ exclusive = ["build-directory"]
 
 gate = true
 
-paths = ["modules/packages/clipboard/web", "modules/packages/clipboard/src/sanitize.rs", "modules/packages/clipboard/vectors"]
+paths = ["modules/packages/clipboard/web", "modules/packages/clipboard/src/link.rs", "modules/packages/clipboard/src/sanitize.rs", "modules/packages/clipboard/vectors"]
 
-reason = "The Web clipboard sanitizers answer every shared vector in vectors/sanitize.json exactly as the Rust sanitizer does, with the call-context, lazy clipboard read, private policy and ClipboardItem seeds: a change to the Web adapter, the Rust sanitizer or the vectors blocks on it."
+reason = "The Web clipboard sanitizers answer every shared vector exactly as the Rust sanitizer does, with the call-context, lazy clipboard read, private policy and ClipboardItem seeds: a change to the Web adapter, the Rust sanitizer or the vectors blocks on it."

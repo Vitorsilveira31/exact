@@ -31,6 +31,12 @@ fn state(uri: &str) -> Option<String> {
 
 pub(super) enum Notice {
     Waiting(gio::Cancellable, Sender<Result<String, AuthError>>),
+    Password {
+        name: String,
+        service: String,
+        cancel: gio::Cancellable,
+        reply: password::Reply,
+    },
     Problem(String),
 }
 
@@ -51,6 +57,16 @@ pub(super) fn listen(
                     .buttons(["Close"])
                     .build()
                     .show(Some(&window)),
+                Notice::Password {
+                    name,
+                    service,
+                    cancel,
+                    reply,
+                } => {
+                    if !cancel.is_cancelled() {
+                        password::show(&window, &name, &service, cancel, reply);
+                    }
+                }
                 Notice::Waiting(cancel, send) => {
                     if cancel.is_cancelled() {
                         continue;
@@ -96,6 +112,23 @@ impl Route {
             return Err(remedy());
         }
         Ok(())
+    }
+
+    /// Ask for the user name and password until the person answers or `cancel` ends it.
+    pub(super) fn ask(
+        &self,
+        name: &str,
+        notices: &UnboundedSender<Notice>,
+        cancel: &gio::Cancellable,
+    ) -> Result<Proof, AuthError> {
+        let (reply, receive) = mpsc::channel();
+        let _ = notices.unbounded_send(Notice::Password {
+            name: name.into(),
+            service: self.auth.issuer.clone(),
+            cancel: cancel.clone(),
+            reply,
+        });
+        receive.recv().unwrap_or(Err(AuthError::AccessDenied))
     }
 
     pub(super) fn authorize(

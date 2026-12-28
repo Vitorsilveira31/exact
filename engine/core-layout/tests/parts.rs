@@ -15,30 +15,31 @@ type Style<'a> = &'a [(P, &'a str)];
 const HALF_AND_5: &str = "calc(50% + 5px)";
 const ROW: (P, &str) = (P::DISPLAY, "flex");
 
+fn site(style: Style<'_>) -> StyleSite {
+    let rules = style.iter().map(|&(property, css)| StyleRule {
+        selector: Selector::default(),
+        specificity: 0,
+        order: 0,
+        property,
+        operand: StyleOperand::Value(match css {
+            HALF_AND_5 => StyleValue::Calc(CalcExpr {
+                length: 5 * 64,
+                basis_points: 5_000,
+            }),
+            _ => css
+                .parse()
+                .ok()
+                .and_then(|n| value(property, Literal::Number(n)))
+                .or_else(|| value(property, Literal::Str(css)))
+                .unwrap_or_else(|| panic!("{css}")),
+        }),
+    });
+    StyleSite::new(StyleIr::compile(&rules.collect::<Vec<_>>()).unwrap())
+}
+
 /// The width and height of `part`, the first child of the last of `parents`, in a document
 /// `width` wide. Each parent holds the next, and `after` is as wide as given and does not shrink.
 fn size(width: i32, parents: &[Style<'_>], part: (LayoutKind, Style<'_>), after: &str) -> [f32; 2] {
-    let site = |style: Style<'_>| {
-        let rules = style.iter().map(|&(property, css)| StyleRule {
-            selector: Selector::default(),
-            specificity: 0,
-            order: 0,
-            property,
-            operand: StyleOperand::Value(match css {
-                HALF_AND_5 => StyleValue::Calc(CalcExpr {
-                    length: 5 * 64,
-                    basis_points: 5_000,
-                }),
-                _ => css
-                    .parse()
-                    .ok()
-                    .and_then(|n| value(property, Literal::Number(n)))
-                    .or_else(|| value(property, Literal::Str(css)))
-                    .unwrap_or_else(|| panic!("{css}")),
-            }),
-        });
-        StyleSite::new(StyleIr::compile(&rules.collect::<Vec<_>>()).unwrap())
-    };
     let mut s = CoreSession::new(1);
     s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
     let part = s
@@ -146,15 +147,16 @@ fn a_video_with_a_ratio_does_not_collapse_in_a_row() {
 /// (CSS Sizing 4 §5.1).
 #[test]
 fn a_ratio_does_not_make_a_control_narrower_than_its_content() {
+    let mark = if cfg!(exact_host_appkit) { 16. } else { 13. };
     let ratio = |ratio| (P::ASPECT_RATIO, ratio);
     let low = [(P::HEIGHT, "9px"), ratio("1 / 1")];
-    assert_eq!(size(300, &[&[]], (Checkbox, &low), ""), [13., 9.]);
+    assert_eq!(size(300, &[&[]], (Checkbox, &low), ""), [mark, 9.]);
     assert_eq!(
         size(300, &[&[(P::DISPLAY, "grid")]], (Checkbox, &low), ""),
-        [13., 9.]
+        [mark, 9.]
     );
     let narrow = [(P::WIDTH, "10px"), ratio("2 / 1")];
-    assert_eq!(size(300, &[&[]], (Checkbox, &narrow), ""), [10., 13.]);
+    assert_eq!(size(300, &[&[]], (Checkbox, &narrow), ""), [10., mark]);
     let column = [ROW, (P::FLEX_DIRECTION, "column")];
     let narrow = [(P::MAX_WIDTH, "10px"), ratio("2 / 1")];
     assert_eq!(size(300, &[&column], (Checkbox, &narrow), ""), [10., 5.]);
@@ -171,5 +173,67 @@ fn a_video_with_a_ratio_does_not_collapse_in_a_block_that_centers() {
         let video = |style: Style<'_>| size(300, &[block], (Video, style), "");
         assert_eq!(video(&[ratio]), [300., 150.], "{align}");
         assert_eq!(video(&[ratio, (P::MAX_WIDTH, "100px")]), [100., 50.]);
+    }
+}
+
+/// The width of the last of `parents` and of a part in it that reports 100 by 30, then 100 by 31
+/// and 100 by 32.
+fn reported(parents: &[Style<'_>], part: (LayoutKind, Style<'_>), beside: bool) -> [[f32; 2]; 3] {
+    let mut s = CoreSession::new(1);
+    s.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let built = s.turn(|t| {
+        let mut add = |parent, kind, style| {
+            t.layout_node(
+                "",
+                parent,
+                kind,
+                Constraints::new(300 * 64, 400 * 64),
+                site(style),
+            )
+        };
+        let mut row = add(None, Container, parents[0])?;
+        for style in &parents[1..] {
+            row = add(Some(row), Container, style)?;
+        }
+        let part = add(Some(row), part.0, part.1)?;
+        if beside {
+            add(Some(row), Container, &[(P::WIDTH, "40px")])?;
+        }
+        t.set_intrinsic_size(part, Some((100., 30.)))?;
+        Ok([row, part])
+    });
+    let ids = built.unwrap();
+    [30., 31., 32.].map(|height| {
+        s.turn(|t| t.set_intrinsic_size(ids[1], Some((100., height))))
+            .unwrap();
+        ids.map(|id| s.reader().get(id).unwrap().layout.unwrap().rect.width as f32 / 64.)
+    })
+}
+
+/// A native view keeps the smaller of its own and its written width (CSS Flexbox 1 §4.5), also
+/// when it reports new heights.
+#[test]
+fn a_native_view_that_reports_a_new_height_keeps_its_width() {
+    let part = (NativeView, &[(P::WIDTH, "75px")][..]);
+    let start: Style<'_> = &[ROW, (P::ALIGN, "flex-start")];
+    for beside in [false, true] {
+        let widths = reported(
+            &[start, start, &[ROW, (P::MAX_WIDTH, "50px")]],
+            part,
+            beside,
+        );
+        assert_eq!(widths, [[50., 75.]; 3], "beside {beside}");
+    }
+}
+
+/// Both browsers give an image of that size these boxes.
+#[test]
+fn a_row_is_as_wide_as_the_native_view_in_it() {
+    for kind in [NativeView, Image] {
+        for (inner, width) in [("auto", 100.), ("min-content", 100.), ("50px", 50.)] {
+            let parents: [Style<'_>; 2] = [&[ROW, (P::WIDTH, "50px")], &[ROW, (P::WIDTH, inner)]];
+            let widths = reported(&parents, (kind, &[]), false);
+            assert_eq!(widths, [[width, 100.]; 3], "{kind:?} {inner}");
+        }
     }
 }

@@ -327,7 +327,8 @@ fn infer_built(
                         TypeError::new(
                             "type-argument",
                             format!(
-                        "`concat` joins two lists of one item type, given `{first}` and `{second}`"
+                        "`concat` joins two lists of one item type, given `{first}` and `{second}`{}",
+                        super::ids::mismatch_hint(&first, &second)
                     ),
                             args[1].span(),
                         )

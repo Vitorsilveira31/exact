@@ -387,31 +387,74 @@ fn gesture_refusal(tag: &str, a: &Attr) -> Option<LowerError> {
             span: a.span,
         });
     }
-    if let Expr::Str(text, _) = &a.value {
-        if let Err(e) = exact_motion::gesture::parse_gesture_dsl(text) {
-            return Some(LowerError {
-                id: "lower-gesture-spec",
-                message: format!("`gesture` declaration refused: {e}"),
-                span: a.span,
-            });
-        }
+    gesture_error(&a.value, false).map(|e| LowerError {
+        id: "lower-gesture-spec",
+        message: format!("`gesture` declaration refused: {e}"),
+        span: a.span,
+    })
+}
+
+/// The first refusal among the literals that a gesture is or chooses from. A choice can be an
+/// empty text, which is no gesture.
+fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::GestureError> {
+    match value {
+        Expr::Str(text, _) if choice && text.is_empty() => None,
+        Expr::Str(text, _) => exact_motion::gesture::parse_gesture_dsl(text).err(),
+        Expr::Ternary(_, yes, no, _)
+        | Expr::Match {
+            some: yes,
+            none: no,
+            ..
+        } => gesture_error(yes, true).or_else(|| gesture_error(no, true)),
+        Expr::EnumMatch { arms, .. } => arms.iter().find_map(|arm| gesture_error(&arm.body, true)),
+        _ => None,
     }
-    None
 }
 
 /// CSS sizing of an embedded document (LLP 1241).
 pub const FRAME_SIZING: &str = "frame-sizing";
 /// Reserved dataset key for frames that request the document's height.
 pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
+/// The boundary for cutting a replacement to its UTF-16 budget.
+pub const MAXLENGTH_BOUNDARY: &str = "-exact-maxlength-boundary";
 /// Opt into the web Markdown editor's block menu.
 pub const BLOCK_HANDLES: &str = "-exact-block-handles";
 /// Reserved dataset key for the editor upgrade.
 pub const BLOCK_HANDLES_KEY: &str = "exact-block-handles";
+/// The part of an element's box where its layout pan can start.
+pub const PAN_START: &str = "-exact-pan-start";
+/// Reserved dataset key for the start of a layout pan.
+pub const PAN_START_KEY: &str = "exact-pan-start";
+/// Reserved dataset key of a `pan` with a condition. It is `none` while the pan is off and
+/// absent while it is on.
+pub const PAN_KEY: &str = "exact-pan";
+
+/// The value of [`PAN_KEY`] for `pan=(drawing ? none : move)`.
+fn pan_switch(a: &Attr) -> Option<Attr> {
+    let switch = contract_syntax::switched_handler(&a.name, &a.value).1?;
+    let (off, on) = (Expr::Str("none".into(), a.span), Expr::None(a.span));
+    let (yes, no) = if switch.off { (off, on) } else { (on, off) };
+    Some(Attr {
+        value: Expr::Ternary(
+            Box::new(switch.condition.clone()),
+            yes.into(),
+            no.into(),
+            a.span,
+        ),
+        ..a.clone()
+    })
+}
 
 /// Reserved dataset keys carry literal browser declarations without adding layout nodes.
 pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
     (FRAME_SIZING, FRAME_SIZING_KEY, FRAME_SIZING),
     (BLOCK_HANDLES, BLOCK_HANDLES_KEY, BLOCK_HANDLES),
+    (
+        MAXLENGTH_BOUNDARY,
+        "exact-maxlength-boundary",
+        MAXLENGTH_BOUNDARY,
+    ),
+    (PAN_START, PAN_START_KEY, PAN_START),
     (
         "::slider-track height",
         "exact-slider-track-height",
@@ -468,6 +511,16 @@ pub const PAINT_PARTS: &[(&str, &str, &str)] = &[
         "exact-backdrop-filter",
         "backdrop-filter",
     ),
+    (
+        crate::route_parts::NEW,
+        "exact-view-transition-new",
+        "animation",
+    ),
+    (
+        crate::route_parts::OLD,
+        "exact-view-transition-old",
+        "animation",
+    ),
 ];
 
 pub(crate) fn part_key(name: &str) -> Option<&'static str> {
@@ -483,6 +536,8 @@ pub(crate) fn part_key(name: &str) -> Option<&'static str> {
 pub fn part_value(property: &str, value: &str) -> bool {
     match property {
         BLOCK_HANDLES => value == "true",
+        MAXLENGTH_BOUNDARY => value == "grapheme",
+        PAN_START => value == "auto" || pan_start_band(value),
         FRAME_SIZING => matches!(value, "auto" | "content-height"),
         "transition" => {
             use exact_motion::{Property, TimingFunction, TransitionProperty, Transitions};
@@ -506,6 +561,7 @@ pub fn part_value(property: &str, value: &str) -> bool {
             let pixels = value.strip_suffix("px").unwrap_or(value);
             pixels.bytes().all(|b| b.is_ascii_digit()) && pixels.parse::<u16>().is_ok()
         }
+        "animation" => exact_motion::Animations::parse(value).is_ok(),
         "backdrop-filter" => value
             .strip_prefix("blur(")
             .and_then(|s| s.strip_suffix("px)"))
@@ -518,14 +574,42 @@ pub fn part_value(property: &str, value: &str) -> bool {
     }
 }
 
+/// A side of the box, a space and a positive length in pixels.
+fn pan_start_band(value: &str) -> bool {
+    value.split_once(' ').is_some_and(|(side, length)| {
+        matches!(
+            side,
+            "left" | "right" | "top" | "bottom" | "inline-start" | "inline-end"
+        ) && length.strip_suffix("px").is_some_and(|n| {
+            n.starts_with(|c: char| c.is_ascii_digit())
+                && n.ends_with(|c: char| c.is_ascii_digit())
+                && n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && n.parse::<f32>().is_ok_and(|n| n > 0.0 && n.is_finite())
+        })
+    })
+}
+
+/// Whether a value is a literal, or a choice between literals, that `accepts` admits.
+fn literals(value: &Expr, accepts: fn(&str) -> bool) -> bool {
+    match value {
+        Expr::Str(text, _) => accepts(text),
+        Expr::Ternary(_, yes, no, _) => literals(yes, accepts) && literals(no, accepts),
+        _ => false,
+    }
+}
+
 pub(crate) fn paint_part(name: &str) -> bool {
     name.starts_with("::selection ")
-        || matches!(name, "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES)
+        || matches!(
+            name,
+            "scrollbar-color" | FRAME_SIZING | BLOCK_HANDLES | MAXLENGTH_BOUNDARY | PAN_START
+        )
         || name.starts_with("::backdrop ")
         || name.starts_with("::color-swatch ")
         || name.starts_with("::slider-")
         || name.starts_with(":hover::slider-thumb ")
         || name.starts_with(":active::slider-thumb ")
+        || crate::route_parts::declares(name)
 }
 
 impl Lowerer<'_> {
@@ -610,6 +694,13 @@ impl Lowerer<'_> {
             }
         }
         let mut words: Vec<&Attr> = attrs.iter().filter(|a| word(&a.name).is_some()).collect();
+        let pan = attrs.iter().find(|a| a.name == "pan").and_then(pan_switch);
+        if let Some(a) = &pan {
+            if let Some(sites) = &mut self.sites {
+                sites.pan_switch.get_or_insert(a.span);
+            }
+            words.push(a);
+        }
         for a in attrs.iter().filter(|a| custom(tag, &a.name)) {
             match self.check_custom(a, scope) {
                 Err(error) => self.errors.push(error),
@@ -617,7 +708,49 @@ impl Lowerer<'_> {
                 Ok(()) => {}
             }
         }
+        if let (Some(sites), "dialog") = (&mut self.sites, tag) {
+            sites.backdrops.extend(crate::sites::Backdrop::of(attrs));
+        }
         for a in attrs.iter().filter(|a| paint_part(&a.name)) {
+            if a.name == MAXLENGTH_BOUNDARY {
+                let attr = |name: &str| attrs.iter().find(|a| a.name == name).map(|a| &a.value);
+                let field = tag == "textarea"
+                    || tag == "input"
+                        && match attr("type") {
+                            None => true,
+                            Some(Expr::Str(ty, _)) => {
+                                let ty = ty.to_ascii_lowercase();
+                                exact_kernel_style::control::maxlength_for_type(&ty, 0).is_some()
+                                    && (ty != "email"
+                                        || matches!(
+                                            attr("multiple"),
+                                            None | Some(Expr::Bool(false, _))
+                                        ))
+                            }
+                            _ => false,
+                        };
+                if self.profile == crate::Profile::Terminal
+                    || !matches!(self.cx.shortcut_platform, None | Some("ios" | "macos"))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-tag",
+                        message: "Remove `-exact-maxlength-boundary` to keep the usual UTF-16 limit, or target iOS or macOS.".into(),
+                        span: a.span,
+                    });
+                } else if !field
+                    || attr("maxlength").is_none()
+                    || !matches!(&a.value, Expr::Str(s, _) if part_value(MAXLENGTH_BOUNDARY, s))
+                {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Write `-exact-maxlength-boundary="grapheme"` on a `textarea` or a single-value text `input` with a fixed type and `maxlength`."#.into(),
+                        span: a.span,
+                    });
+                } else {
+                    words.push(a);
+                }
+                continue;
+            }
             if a.name == BLOCK_HANDLES {
                 let markdown = tag == "textarea"
                     && attrs.iter().any(|a| {
@@ -632,6 +765,26 @@ impl Lowerer<'_> {
                 } else if matches!(a.value, Expr::Bool(true, _)) {
                     if let Some(sites) = &mut self.sites {
                         sites.block_handles.get_or_insert(a.span);
+                    }
+                    words.push(a);
+                }
+                continue;
+            }
+            // `check_route_parts` has read these.
+            if crate::route_parts::declares(&a.name) {
+                words.push(a);
+                continue;
+            }
+            if a.name == PAN_START {
+                if !literals(&a.value, |start| part_value(PAN_START, start)) {
+                    self.errors.push(LowerError {
+                        id: "lower-attr-value",
+                        message: r#"Set `-exact-pan-start` to `auto` or to a side and a positive length in px, as in "inline-start 20px". The sides are left, right, top, bottom, inline-start and inline-end. Write a literal or a choice between literals."#.into(),
+                        span: a.span,
+                    });
+                } else if !literals(&a.value, |start| start == "auto") {
+                    if let Some(sites) = &mut self.sites {
+                        sites.pan_start.get_or_insert(a.span);
                     }
                     words.push(a);
                 }
@@ -669,9 +822,6 @@ impl Lowerer<'_> {
                         span: a.span,
                     });
                     continue;
-                }
-                if let Some(sites) = &mut self.sites {
-                    sites.backdrop.get_or_insert(a.span);
                 }
             }
             if crate::part_colors::key(&a.name).is_some() {
@@ -765,6 +915,10 @@ impl Lowerer<'_> {
                 keyed.insert("exact-gesture", a);
                 continue;
             }
+            if a.name == "pan" {
+                keyed.insert(PAN_KEY, a);
+                continue;
+            }
             if let Some(key) = part_key(&a.name) {
                 keyed.insert(key, a);
                 continue;
@@ -809,264 +963,5 @@ impl Lowerer<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{is_word, reserved};
-
-    #[test]
-    fn thumb_transition_is_one_literal_shadow_easing() {
-        assert!(super::part_value("transition", "box-shadow 110ms ease"));
-        for other in [
-            "all 1s",
-            "width 1s",
-            "box-shadow 1s, opacity 1s",
-            "box-shadow 1s; color:red",
-            "box-shadow 1s\n",
-        ] {
-            assert!(!super::part_value("transition", other), "{other}");
-        }
-    }
-
-    #[test]
-    fn words_are_lowercase_html_data_names() {
-        for ok in ["title", "trailing", "large-title", "h1", "a-b2-c"] {
-            assert!(is_word(ok), "{ok}");
-        }
-        for bad in ["", "Title", "-x", "x-", "x--y", "1x", "x_y", "x.y"] {
-            assert!(!is_word(bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn words_a_host_writes_are_reserved() {
-        for taken in [
-            "testid",
-            "view",
-            "exact",
-            "exact-id",
-            "bitmap-width",
-            "nativeviewprops",
-            "native",
-            "dataset",
-            "decorations",
-            "decoration-styles",
-            "decorationstyles",
-            "scroll",
-        ] {
-            assert!(reserved(taken), "{taken}");
-        }
-        for free in [
-            "title",
-            "trailing",
-            "tint",
-            "large-title",
-            "exactly",
-            "id",
-            "value",
-            "mode",
-        ] {
-            assert!(!reserved(free), "{free}");
-        }
-    }
-
-    #[test]
-    fn gesture_attr_lowers_to_exact_gesture_dataset_and_refuses_invalid_dsl() {
-        let lower_src = |src: &str| {
-            let file = contract_syntax::parse(src).expect("parse");
-            let checked = contract_types::check(&file, crate::tags::style).expect("type check");
-            let analysis = contract_analyze::check(&checked).expect("analyze");
-            crate::lower(&checked, &analysis, None)
-        };
-
-        let ok_src = r#"component App
-  view
-    column gesture="detents(translate, 0, 300, 600, resistance=0.2, scroll=yield)"
-      text "Sheet"
-"#;
-        let plan = lower_src(ok_src).expect("valid gesture DSL must lower");
-        let has_dataset = (0..plan.bindings.len()).any(|i| {
-            let b = plan.binding(exact_plan::BindingsId(i as u32));
-            b.kind == exact_plan::BindingKind::Prop
-                && b.id == exact_kernel_style::PropId::Dataset as u16
-        });
-        assert!(
-            has_dataset,
-            "gesture attr must emit PropId::Dataset binding"
-        );
-        let has_key = (0..plan.strings.len())
-            .any(|i| plan.str(exact_plan::StrId(i as u32)) == "exact-gesture");
-        assert!(
-            has_key,
-            "dataset binding must carry reserved key exact-gesture"
-        );
-
-        // Unsorted detents must fail closed at compile time with lower-gesture-spec.
-        let bad_detents = r#"component App
-  view
-    column gesture="detents(translate, 300, 100)"
-      text "Broken"
-"#;
-        let err = lower_src(bad_detents).expect_err("unsorted detents must fail closed");
-        assert_eq!(err.id, "lower-gesture-spec", "got {err:?}");
-
-        // Combinator cycle must fail closed at compile time.
-        let bad_cycle = r#"component App
-  view
-    column gesture="tap(); pan(); sequence(0, 1); require-failure(0, 1)"
-      text "Cycle"
-"#;
-        let cyc_err = lower_src(bad_cycle).expect_err("combinator cycle must fail closed");
-        assert_eq!(cyc_err.id, "lower-gesture-spec", "got {cyc_err:?}");
-    }
-
-    #[test]
-    fn tap_event_only_belongs_to_a_position_handler() {
-        let own = r#"type TapEvent = { x: number, y: number }
-component App:
-  state point = TapEvent(x=3, y=7)
-  action zoom:
-    point = TapEvent(x=4, y=9)
-  view:
-    column gesture="tap(taps=2)" dblclick=zoom:
-      text point.x.toString()
-"#;
-        let check = |src: &str| {
-            let file = contract_syntax::parse(src).unwrap();
-            contract_types::check(&file, crate::tags::style).map(|_| ())
-        };
-        check(own).unwrap();
-        check(
-            r#"component App:
-  action zoom(e: TapEvent):
-    let x = e.offsetX
-  view:
-    Photo(onZoom=zoom)
-component Photo(onZoom: action(TapEvent)):
-  view:
-    box gesture="tap(taps=2)" dblclick=onZoom
-"#,
-        )
-        .unwrap();
-        let conflict = own.replace("action zoom:", "action zoom(e: TapEvent):");
-        let pan = own
-            .replace("TapEvent", "PanEvent")
-            .replace("dblclick", "panrelease")
-            .replace("tap(taps=2)", "pan");
-        let own_pan = pan.replace("action zoom:", "action zoom(vx: number, vy: number):");
-        check(&own_pan).unwrap();
-        let pan_conflict = own_pan.replace("vy: number", "vy: number, e: PanEvent");
-        for (source, record) in [(conflict, "TapEvent"), (pan_conflict, "PanEvent")] {
-            let error = check(&source).unwrap_err();
-            assert_eq!(error.id, "type-handler-payload");
-            assert!(error.message.contains("rename") && error.message.contains(record));
-        }
-        let unrelated = "component App:\n  state point: TapEvent = 3\n  view:\n    text \"Hi\"\n";
-        assert_eq!(check(unrelated).unwrap_err().id, "type-unknown");
-    }
-
-    #[test]
-    fn gesture_commit_pairing_and_refusals() {
-        let lower_src = |src: &str| {
-            let file = contract_syntax::parse(src).expect("parse");
-            let checked = contract_types::check(&file, crate::tags::style).expect("type check");
-            let analysis = contract_analyze::check(&checked).expect("analyze");
-            crate::lower(&checked, &analysis, None)
-        };
-
-        // Valid pairings: swipe, detents(translate)->detentrelease, detents(height)->heightrelease,
-        // and photo-transform->transformrelease (relaxed without transformgeometry!).
-        let ok = r#"component App
-  state count = 0
-  state detent = 0
-  state h = 200
-  state scale = 1
-  action onRight
-    count = count + 1
-  action onLeft
-    count = count - 1
-  action onDetent(target: number, velocity: number)
-    detent = target
-  action onHeight(height: number, velocity: number)
-    h = height
-  action onTransform(x: number, y: number, s: number, vx: number, vy: number, vs: number)
-    scale = s
-  action zoom(e: TapEvent)
-    scale = e.offsetX + e.offsetY
-  action drop(id: number, vx: number, vy: number, e: PanEvent)
-    count = e.clause == 1 ? id + e.dy : e.dx
-  view
-    column
-      column gesture="pan(x, cross-slop=30); pan(y, slop=30, cross-slop=12)" panrelease=drop(7)
-        text "Page"
-      column gesture="tap(taps=2)" dblclick=zoom
-        text "Zoom"
-      column gesture="swipe(both, knee=64, commit=110)" swiperight=onRight swipeleft=onLeft
-        text "Swipe"
-      column gesture="detents(translate, -220, -110, 0)" detentrelease=onDetent
-        text "Sheet"
-      column gesture="detents(height, 100, 300, 500)" heightrelease=onHeight
-        text "Drawer"
-      column gesture="photo-transform(min-scale=0.6, max-scale=3.0)" transformrelease=onTransform
-        text "Photo"
-"#;
-        for gesture in [
-            "",
-            r#"gesture=(count == 0 ? "tap(taps=2)" : "swipe(left)")"#,
-        ] {
-            let bad = ok.replace(r#"gesture="tap(taps=2)""#, gesture);
-            assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
-        }
-        // Only a clause of a literal declaration has the travel and index of a `PanEvent`.
-        let pans = r#"gesture="pan(x, cross-slop=30); pan(y, slop=30, cross-slop=12)""#;
-        for gesture in [
-            "".to_string(),
-            r#"gesture="tap(taps=2)""#.into(),
-            r#"gesture=(count == 0 ? "pan(x)" : "pan(y)")"#.into(),
-            format!("{pans} pan=onDetent"),
-        ] {
-            let bad = ok.replace(pans, &gesture);
-            assert_eq!(lower_src(&bad).unwrap_err().id, "lower-gesture-handler");
-        }
-        let plan = lower_src(ok).expect("valid gesture commit pairings must lower");
-        assert!(plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Detentrelease));
-        assert!(plan
-            .handlers
-            .iter()
-            .any(|h| h.event == exact_plan::EventKind::Transformrelease));
-
-        // Mismatched swipe(right) + swipeleft must fail closed with lower-gesture-handler.
-        let bad_swipe = r#"component App
-  action onLeft
-    let x = 1
-  view
-    column gesture="swipe(right, knee=64)" swipeleft=onLeft
-      text "Bad"
-"#;
-        let err = lower_src(bad_swipe).expect_err("swipe(right) + swipeleft must fail");
-        assert_eq!(err.id, "lower-gesture-handler", "got {err:?}");
-
-        // Mismatched detents(translate) + heightrelease must fail closed.
-        let bad_detent = r#"component App
-  action onH(height: number, velocity: number)
-    let x = height
-  view
-    column gesture="detents(translate, -200, 0)" heightrelease=onH
-      text "Bad"
-"#;
-        let err = lower_src(bad_detent).expect_err("detents(translate) + heightrelease must fail");
-        assert_eq!(err.id, "lower-gesture-handler", "got {err:?}");
-
-        // Combining pan= with gesture="detents(...)" must fail closed.
-        let bad_pan = r#"component App
-  action onPan(dx: number, dy: number)
-    let x = dx
-  view
-    column gesture="detents(translate, -200, 0)" pan=onPan
-      text "Bad"
-"#;
-        let err = lower_src(bad_pan).expect_err("pan + detents must fail");
-        assert_eq!(err.id, "lower-gesture-handler", "got {err:?}");
-    }
-}
+#[path = "dataset_tests.rs"]
+mod tests;

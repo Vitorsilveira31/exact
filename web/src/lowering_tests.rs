@@ -55,6 +55,7 @@ pub(crate) const TEXT_CALLS: &str = r#"component App:
   view:
     column:
       text n.toFixed(2) testId="fixed"
+      text formatDecimal(round(n * 1000), 2) testId="units"
       text name.toUpperCase() testId="upper"
       text slug testId="slug"
       text name.replaceAll("t", "[$&]") testId="marked"
@@ -63,8 +64,9 @@ pub(crate) const TEXT_CALLS: &str = r#"component App:
       button "Edit" press=edit testId="run"
 "#;
 
-pub(crate) const TEXT_CALL_LABELS: [&str; 6] =
-    ["fixed", "upper", "slug", "marked", "split", "encoded"];
+pub(crate) const TEXT_CALL_LABELS: [&str; 7] = [
+    "fixed", "units", "upper", "slug", "marked", "split", "encoded",
+];
 
 #[test]
 fn live_text_calls_publish_with_the_runners_labels() {
@@ -74,6 +76,7 @@ fn live_text_calls_publish_with_the_runners_labels() {
         let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
         let labels = engine(&source, &ids);
         assert_eq!(labels["fixed"], "1.00");
+        assert_eq!(labels["units"], "10.05");
         assert_eq!(labels["upper"], "STRASSE 😀, ΣΊΣΥΦΟΣ");
         assert_eq!(labels["slug"], "straße-😀,-σίσυφος");
         for id in &ids {
@@ -83,6 +86,18 @@ fn live_text_calls_publish_with_the_runners_labels() {
     }
     let plain = build(&TEXT_CALLS.replace("n.toFixed(2)", "n.toString()")).unwrap();
     assert!(!plain.contains("$fixed"), "{plain}");
+}
+
+/// The general script is about three times as long.
+#[test]
+fn a_decimal_leaves_a_page_in_the_small_script() {
+    let page = |text| {
+        let source = format!(
+            "component App:\n  state n = 1\n  action add:\n    n = n + 1\n  view:\n    column:\n      text {text}\n      button \"Add\" press=add\n"
+        );
+        build(&source).unwrap().len()
+    };
+    assert!(page("formatDecimal(n, 2)") < page("n.toFixed(2)") + 200);
 }
 
 /// A page keeps the script it had when one of these calls sits beside something the small
@@ -107,6 +122,25 @@ fn text_calls_leave_the_scripts_of_other_pages_alone() {
     ] {
         let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
         assert!(html.contains("67108864"), "{html}");
+    }
+}
+
+/// A derive whose text can grow refuses it at the native limit, in the turn that made it.
+#[test]
+fn a_derive_that_can_lengthen_text_carries_the_size_check() {
+    for (call, measured) in [
+        ("word.toUpperCase()", true),
+        ("word.normalize(\"NFKC\")", true),
+        ("foldAccents(word)", true),
+        ("word.trim()", false),
+    ] {
+        for route in ["", BUILD_ROUTE] {
+            let source = format!(
+                "{route}component App:\n  state word = \"a b\"\n  derive caption = {call}\n  action edit(v: string):\n    word = v\n  view:\n    column:\n      input value=word input=edit aria-label=\"Word\"\n      text caption\n"
+            );
+            let html = build(&source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+            assert_eq!(html.contains(",67108864)"), measured, "{call}: {html}");
+        }
     }
 }
 
@@ -199,13 +233,11 @@ fn a_localized_constant_call_starts_live_state() {
     for helper in [Helper::Decimal, Helper::Day, Helper::Date, Helper::Time] {
         assert!(!html.contains(helper.source()));
     }
-    let refused = source.replace(
+    let units = source.replace(
         r#"formatNumber(-1234, "decimal")"#,
         "formatDecimal(-1234, 2)",
     );
-    assert!(build(&refused)
-        .unwrap_err()
-        .contains("Call lowering (FormatDecimal)"));
+    assert!(build(&units).unwrap().contains(">1,234 -12.34 "));
 }
 
 #[test]

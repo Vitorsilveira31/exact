@@ -84,6 +84,9 @@ mod effects_and_particles;
 mod example;
 #[path = "flip.rs"]
 mod flip;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "gles.rs"]
+mod gles;
 #[path = "glossy.rs"]
 mod glossy;
 #[path = "glow.rs"]

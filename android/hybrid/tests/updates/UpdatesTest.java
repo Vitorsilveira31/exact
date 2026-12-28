@@ -1,8 +1,14 @@
 package exact.android;
 
 import android.app.ApplicationExitInfo;
+import android.content.Context;
 import android.content.res.AssetManager;
+import com.sun.net.httpserver.HttpServer;
+import java.io.File;
 import java.io.FileNotFoundException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -11,6 +17,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import kotlin.Unit;
+import org.json.JSONObject;
 
 /** The parts of the update client that decide without the system. */
 public final class UpdatesTest {
@@ -19,9 +26,14 @@ public final class UpdatesTest {
         aRefusedLinkKeepsTheUpdate();
         anOpenWindowKeepsItsRelease();
         windowsOpenInTurn();
+        collectionsOpenWithTheirRelease();
+        unreadableRecordsRefuseTheWindow();
         endsOfALaunch();
         aLaunchOfAnotherApk();
         aFailedDownloadKeepsTheApp();
+        aFailedStepIsReportedOnce();
+        aFailedDownloadNamesItsReason();
+        aRefusalThatCannotBeToldKeepsTheApp();
         System.out.println("UpdatesTest passed");
     }
 
@@ -39,9 +51,11 @@ public final class UpdatesTest {
         check(read(release(null), "app.ibc").equals("APK app.ibc"), "the embedded release");
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());
+        update.put("app.collection", "new declaration".getBytes());
         update.put("app.ibc", null);
         update.put("vectors.bin", "new icons".getBytes());
         check(read(release(update), "app.plan").equals("new plan"), "the update's plan");
+        check(read(release(update), "app.collection").equals("new declaration"), "the update's collection");
         check(read(release(update), "vectors.bin").equals("new icons"), "the update's icons");
         String paired = null;
         try {
@@ -51,11 +65,66 @@ public final class UpdatesTest {
         check(paired == null, "an update never runs with a file of the APK: " + paired);
     }
 
+    private static void collectionsOpenWithTheirRelease() {
+        ExactActivity activity = new ExactActivity();
+        long session = ExactDeliveryKt.openRelease(activity, (plan, start) -> {
+            check(new String(plan).equals("new plan"), "the update opens its own declaration");
+            CollectionKt.bindCollection(activity, CollectionNative.UPDATED);
+            return 7L;
+        });
+        check(session == 7 && !activity.refused, "the update opens its own declaration");
+
+        ExactActivity busy = new ExactActivity();
+        List<String> opened = new ArrayList<>();
+        session = ExactDeliveryKt.openRelease(busy, (plan, start) -> {
+            String name = new String(plan);
+            opened.add(name);
+            check(opened.size() <= 4, "each release gets at most two attempts");
+            boolean update = name.equals("new plan");
+            CollectionKt.bindCollection(busy, update ? CollectionNative.INCOMPATIBLE : CollectionNative.EMBEDDED);
+            check(!update, "an incompatible declaration must refuse the update");
+            throw new IllegalStateException("store is busy");
+        });
+        check(opened.equals(List.of("new plan", "new plan", "APK app.plan", "APK app.plan")),
+            "retry the refused declaration before reporting the busy store: " + opened);
+        check(session == 0 && busy.refused, "report the final refusal");
+    }
+
+    private static void unreadableRecordsRefuseTheWindow() throws Exception {
+        for (String name : List.of("app.plan", "app.collection")) {
+            for (String path : List.of("launch", "second window", "rollback")) {
+                ExactActivity activity = new ExactActivity();
+                ExactDelivery client = ExactDeliveryKt.getDelivery(activity);
+                ReleaseFiles files = client.getFiles();
+                if (path.equals("launch")) files.setUpdate(CompletableFuture.completedFuture(null));
+                if (path.equals("second window")) {
+                    client.getWindows().open((release, start) -> 7L);
+                    files.getUpdate().get().remove(name);
+                }
+                client.apk.damaged = name;
+                long opened = ExactDeliveryKt.openRelease(activity, (plan, start) -> {
+                    boolean update = new String(plan).equals("new plan");
+                    long app = path.equals("rollback") ? CollectionNative.INCOMPATIBLE : CollectionNative.UPDATED;
+                    CollectionKt.bindCollection(activity, update ? app : CollectionNative.EMBEDDED);
+                    return 8L;
+                });
+                check(opened == 0 && activity.refused, path + " must report unreadable " + name);
+                check((files.getUpdate().get() != null) == path.equals("second window"), "keep the open release");
+            }
+        }
+    }
+
     /** The windows of a process that runs an update, whose refusal selects the APK's release. */
-    private static ReleaseWindows windows(List<String> dropped) {
+    static ReleaseWindows windows(List<String> dropped) {
+        return windows(dropped, new AssetManager());
+    }
+
+    static ReleaseWindows windows(List<String> dropped, AssetManager apk) {
         Map<String, byte[]> update = new HashMap<>();
         update.put("app.plan", "new plan".getBytes());
-        ReleaseFiles files = release(update);
+        update.put("app.collection", "new declaration".getBytes());
+        ReleaseFiles files = new ReleaseFiles(apk);
+        files.setUpdate(CompletableFuture.completedFuture(update));
         return new ReleaseWindows(files, refusal -> {
             dropped.add(String.valueOf(refusal));
             files.setUpdate(CompletableFuture.completedFuture(null));
@@ -170,6 +239,83 @@ public final class UpdatesTest {
         }
     }
 
+    private static void aFailedStepIsReportedOnce() {
+        check(RefusalsKt.refusing(3, "network", failure -> false, () -> "body").equals("body"), "a step that succeeds");
+        for (boolean expected : new boolean[] {true, false}) {
+            IllegalStateException failure = new IllegalStateException("HTTP 404");
+            try {
+                RefusalsKt.refusing(3, "network", thrown -> expected && thrown == failure, () -> {
+                    throw failure;
+                });
+                throw new AssertionError("a failed step ends the download");
+            } catch (IllegalStateException thrown) {
+                check(thrown == failure, "the log has the failure of the step");
+            }
+        }
+        check(DeliveryRefusals.reported.equals("3 network;"), "a refusal is reported once: " + DeliveryRefusals.reported);
+    }
+
+    private static void aFailedDownloadNamesItsReason() throws Exception {
+        int[] status = {200, 200};
+        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", request -> {
+            boolean blob = request.getRequestURI().getPath().startsWith("/blobs/");
+            request.sendResponseHeaders(status[blob ? 1 : 0], 4);
+            request.getResponseBody().write("body".getBytes());
+            request.close();
+        });
+        server.start();
+        JSONObject.value = "http://127.0.0.1:" + server.getAddress().getPort() + "/update.json";
+        File cache = Files.createTempDirectory("exact-updates").toFile();
+        File absent = new File(cache, "absent");
+        try {
+            taking(cache, "d1 4\nd2 11 app.ibc\n", "");
+            taking(cache, "d1 3\n", "content");
+            taking(absent, "d1 4\n", "storage");
+            taking(cache, "d1 4 absent\n", "storage");
+            taking(cache, "d1 4 damaged\n", "storage");
+            status[1] = 404;
+            taking(cache, "d1 4\n", "network");
+            status[0] = 503;
+            taking(cache, "", "network");
+            status[0] = 404;
+            taking(cache, "", "");
+        } finally {
+            server.stop(0);
+            cache.delete();
+        }
+        taking(cache, "", "network");
+    }
+
+    private static void aRefusalThatCannotBeToldKeepsTheApp() {
+        DeliveryRefusals.failure = new OutOfMemoryError("no room for the reason");
+        try {
+            new RefusedUpdates().publishRefusal(3, () -> 7L);
+        } catch (OutOfMemoryError failure) {
+            throw new AssertionError("a refusal that cannot be told ends the app", failure);
+        } finally {
+            DeliveryRefusals.failure = null;
+        }
+    }
+
+    private static void taking(File cache, String missing, String reason) {
+        Context app = new Context();
+        app.cache = cache;
+        DeliveryNative.missing = missing;
+        DeliveryNative.activated = false;
+        DeliveryRefusals.reported = "";
+        String failure = "";
+        try {
+            new UpdateDownload(app, 3).run();
+        } catch (Exception thrown) {
+            failure = thrown.toString();
+        }
+        String expected = reason.isEmpty() ? "" : "3 " + reason + ";";
+        check(DeliveryRefusals.reported.equals(expected),
+            "the reason of a failed download: " + failure + " reads " + DeliveryRefusals.reported);
+        check(DeliveryNative.activated == failure.isEmpty(), "a failed download selects nothing: " + failure);
+    }
+
     private static void end(int reason, int status, long boot, long crashed) {
         PriorExit prior = PriorExit.Companion.of(7, 2_000, reason, status);
         check(prior.getBoot() == boot && prior.getCrashed() == crashed,
@@ -178,5 +324,34 @@ public final class UpdatesTest {
 
     private static void check(boolean holds, String what) {
         if (!holds) throw new AssertionError(what);
+    }
+}
+
+class ExactApplication extends Context {}
+
+final class ExactActivity extends Context {
+    private final ExactDeliveryApplication app = new ExactDeliveryApplication();
+    boolean refused;
+    public Context getApplicationContext() { return app; }
+    public File getFilesDir() { return new File("."); }
+    public void runOnUiThread(Runnable dialog) { refused = true; }
+}
+
+/** Start with a selected update without starting the download worker. */
+final class ExactDelivery extends RefusedUpdates {
+    final AssetManager apk = new AssetManager();
+    private final ReleaseWindows windows = UpdatesTest.windows(new ArrayList<>(), apk);
+    ExactDelivery(ExactDeliveryApplication app) {}
+    public ReleaseWindows getWindows() { return windows; }
+    public ReleaseFiles getFiles() { return windows.getFiles(); }
+}
+
+final class CollectionNative {
+    static final long UPDATED = 1, INCOMPATIBLE = 2, EMBEDDED = 3;
+
+    public static void bind(long app, byte[] declaration, String files) {
+        String expected = app == EMBEDDED ? "APK app.collection" : "new declaration";
+        if (!expected.equals(new String(declaration))) throw new AssertionError("wrong release declaration");
+        if (app == INCOMPATIBLE) throw new IllegalStateException("refused declaration");
     }
 }

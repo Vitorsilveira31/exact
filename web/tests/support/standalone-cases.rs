@@ -89,7 +89,9 @@ pub(super) fn branch_operand() -> Case<'static> {
             let no = body.label();
             let end = body.label();
             body.number(2.0)
-                .bool(false)
+                .load_slot(SlotsId(0))
+                .number(9.0)
+                .simple(Opcode::Gt)
                 .jump_if_false(no)
                 .simple(Opcode::Neg)
                 .number(0.0)
@@ -112,7 +114,9 @@ pub(super) fn branch_local() -> Case<'static> {
             let no = body.label();
             let end = body.label();
             let empty = b.str("");
-            body.bool(true)
+            body.load_slot(SlotsId(0))
+                .str(empty)
+                .simple(Opcode::Eq)
                 .jump_if_false(no)
                 .str(b.str("yes"))
                 .bind_local()

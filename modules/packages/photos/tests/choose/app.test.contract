@@ -1,0 +1,16 @@
+test "The person can pick an image and a video together":
+  answer call "pickMedia" with [{"id":"app:/tmp/blue.jpg","kind":"image"},{"id":"app:/tmp/sun.mp4","kind":"video"}]
+  tap "pick"
+  clock data
+  expect text "status" == "2 selected"
+
+test "The person can try again after cancelling":
+  fail call "pickMedia" as unavailable times 1
+  tap "pick"
+  clock data
+  expect text "status" == "No new selection"
+  expect enabled "pick"
+  answer call "pickMedia" with [{"id":"app:/tmp/sun.mp4","kind":"video"}]
+  tap "pick"
+  clock data
+  expect text "status" == "1 selected"

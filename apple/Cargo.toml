@@ -8,20 +8,25 @@ publish = false
 [features]
 app-module-views = ["exact-core-engine/app-modules"]
 app-modules = ["dep:exact-js-value","app-module-views"]
-clipboard-writer = ["dep:exact-pkg-clipboard"]
+clipboard-html = ["dep:exact-pkg-clipboard"]
+clipboard-writer = ["clipboard-html"]
 captured-archive = []
 canvas-draw = ["exact-core-engine/canvas-draw", "dep:exact-engine-carrier", "dep:exact-canvas", "dep:exact-text"]
 data-actor = ["ibex-carrier", "app-modules", "dep:sha2"]
 ibex-carrier = ["dep:exact-js-ibex", "dep:exact-js-api"]
 share-handler = ["dep:exact-js-ibex", "dep:exact-js-api", "dep:exact-js-value"]
+event-streams = ["exact-core-plan/app-modules", "exact-core-engine/event-streams"]
 gestures = ["dep:exact-motion"]
 tier2-text = ["dep:exact-text-coretext", "dep:exact-text", "dep:exact-layout"]
+# The uniform renderer draws the text, so layout measures its font (LLP 1172.023.007 D4).
+uniform-text = ["tier2-text", "dep:exact-uniform-text"]
 tier2-stress-lab = ["tier2-text", "dep:exact-text-typeset"]
 
 [dependencies]
 sha2 = { version = "0.10", optional = true }
 exact-js-value = { path = "../js/value", optional = true }
 exact-pkg-clipboard = { path = "../modules/packages/clipboard", optional = true }
+exact-uniform-text = { path = "../uniform/text", optional = true }
 exact-canvas = { path = "../canvas", optional = true }
 exact-engine-carrier = { path = "../engine/carrier", optional = true }
 exact-js-api = { path = "../js/api", optional = true }
@@ -70,15 +75,31 @@ core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
 exact-plan-observe = { path = "../plan/observe" }
 
+[target.'cfg(all(target_vendor = "apple", exact_widget_values))'.dependencies]
+exact-plan-observe = { path = "../plan/observe" }
+
+[target.'cfg(exact_activities)'.dependencies]
+exact-js-value = { path = "../js/value" }
+
 [target.'cfg(any(exact_app_http, exact_wall_clock, target_os = "macos", all(exact_host_appkit, exact_root_settings)))'.dependencies]
 libc = { version = "0.2", default-features = false }
 
 [target.'cfg(exact_app_http)'.dependencies]
 socket2 = "0.6"
 
+[target.'cfg(exact_app_download)'.dependencies]
+exact-js-ibex = { path = "../js/ibex", features = ["reply-files"] }
+
+# Only an app whose bytecode keeps a secret links the Keychain store (LLP 1172.009.000 P9).
+[target.'cfg(exact_app_secrets)'.dependencies]
+exact-js-ibex = { path = "../js/ibex" }
+core-foundation = "0.10.1"
+core-foundation-sys = "0.8.7"
+exact-apple-keychain = { path = "keychain" }
+
 [dev-dependencies]
 exact-js-api = { path = "../js/api" }
-exact-js-ibex = { path = "../js/ibex" }
+exact-js-ibex = { path = "../js/ibex", features = ["reply-files"] }
 exact-js-value = { path = "../js/value" }
 socket2 = "0.6"
 libc = "0.2"
@@ -92,4 +113,4 @@ exact-location = { path = "../location" }
 toml = "1"
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_audio_reports)', 'cfg(exact_modal_blur)', 'cfg(exact_share_html)', 'cfg(exact_mac_type_select)', 'cfg(exact_field_decorations)', 'cfg(exact_inline_atoms)', 'cfg(exact_localized)', 'cfg(exact_app_http)', 'cfg(exact_bundle_version)', 'cfg(exact_wall_clock)', 'cfg(exact_button_metrics)', 'cfg(exact_switch_control)', 'cfg(exact_typography)', 'cfg(exact_grouped_rows)', 'cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_text_root)', 'cfg(exact_core_dynamic)', 'cfg(exact_canvas_images)', 'cfg(exact_vectors)', 'cfg(exact_canvas_draw)', 'cfg(exact_native)', 'cfg(exact_app_calls)', 'cfg(exact_scene_admission)', 'cfg(exact_apple_canvas)', 'cfg(exact_apple_world)', 'cfg(exact_canvas_field_events)', 'cfg(exact_canvas_measure)', 'cfg(exact_canvas_seek)', 'cfg(exact_tier2_text)', 'cfg(exact_no_scene_colours)', 'cfg(exact_host_appkit)', 'cfg(exact_mac_text_export)', 'cfg(exact_apple_markdown)', 'cfg(exact_key_routes)', 'cfg(exact_mac_store)', 'cfg(exact_mac_table)', 'cfg(exact_wakelock)', 'cfg(exact_sounds)', 'cfg(exact_root_settings)', 'cfg(exact_watch_state)', 'cfg(exact_orientationlock)', 'cfg(exact_hatches)', 'cfg(exact_shortcuts)', 'cfg(exact_advisory)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_access_disabled)', 'cfg(exact_access_sets)', 'cfg(exact_access_focus)', 'cfg(exact_access_options)', 'cfg(exact_event_streams)', 'cfg(exact_socket_streams)', 'cfg(exact_range_frames)', 'cfg(exact_ios_development)', 'cfg(exact_core_development)', 'cfg(exact_names_issuers)', 'cfg(exact_no_system_spacing)', 'cfg(exact_audio_reports)', 'cfg(exact_reveal_results)', 'cfg(exact_motion_results)', 'cfg(exact_text_ranges)', 'cfg(exact_text_language)', 'cfg(exact_box_edges)', 'cfg(exact_slider_limits)', 'cfg(exact_suggestions)', 'cfg(exact_video_picture)', 'cfg(exact_modal_blur)', 'cfg(exact_share_html)', 'cfg(exact_share_preview)', 'cfg(exact_show_picker)', 'cfg(exact_mac_type_select)', 'cfg(exact_field_decorations)', 'cfg(exact_inline_atoms)', 'cfg(exact_atom_press)', 'cfg(exact_localized)', 'cfg(exact_app_http)', 'cfg(exact_bundle_version)', 'cfg(exact_wall_clock)', 'cfg(exact_page)', 'cfg(exact_activities)', 'cfg(exact_widget_values)', 'cfg(exact_app_intents)', 'cfg(exact_button_metrics)', 'cfg(exact_switch_control)', 'cfg(exact_typography)', 'cfg(exact_grouped_rows)', 'cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_text_root)', 'cfg(exact_core_dynamic)', 'cfg(exact_canvas_images)', 'cfg(exact_vectors)', 'cfg(exact_canvas_draw)', 'cfg(exact_native)', 'cfg(exact_popovers)', 'cfg(exact_app_calls)', 'cfg(exact_scene_admission)', 'cfg(exact_apple_canvas)', 'cfg(exact_apple_world)', 'cfg(exact_canvas_field_events)', 'cfg(exact_canvas_measure)', 'cfg(exact_canvas_seek)', 'cfg(exact_tier2_text)', 'cfg(exact_no_scene_colours)', 'cfg(exact_host_appkit)', 'cfg(exact_mac_text_export)', 'cfg(exact_document_commands)', 'cfg(exact_apple_markdown)', 'cfg(exact_key_routes)', 'cfg(exact_mac_store)', 'cfg(exact_live_queries)', 'cfg(exact_mac_table)', 'cfg(exact_wakelock)', 'cfg(exact_sounds)', 'cfg(exact_root_settings)', 'cfg(exact_watch_state)', 'cfg(exact_orientationlock)', 'cfg(exact_hatches)', 'cfg(exact_shortcuts)', 'cfg(exact_advisory)', 'cfg(exact_app_upload)', 'cfg(exact_app_secrets)', 'cfg(exact_app_download)', 'cfg(exact_audio_level)', 'cfg(exact_inset_clip)', 'cfg(exact_text_size_limit)', 'cfg(exact_share_results)'] }

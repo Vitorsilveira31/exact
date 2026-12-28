@@ -5,6 +5,7 @@
 
 use super::{parse_pixel_length, StyleId, StyleValueError, Vec2};
 use exact_schema::rotation::parse as rotate_grammar;
+pub use exact_schema::scale::parse as scale;
 
 #[cfg(target_arch = "wasm32")]
 type Parsers = (

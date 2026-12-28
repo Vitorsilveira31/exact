@@ -5,7 +5,7 @@ use crate::ast::{BinOp, Expr, File, Node, RouteDecl, RouteGuardDecl, RoutesDecl,
 use std::collections::BTreeSet;
 
 /// The names that a root expression reads, also through derives.
-pub(super) fn names_read(file: &File, expr: &Expr) -> BTreeSet<String> {
+pub fn names_read(file: &File, expr: &Expr) -> BTreeSet<String> {
     let derives = file
         .components
         .first()

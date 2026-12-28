@@ -400,7 +400,7 @@ pub(crate) fn check_needed(entry: &str, dynamic: &str, provided: &[&str]) -> Res
 pub(crate) fn verify_game(bytes: &[u8], tools: &impl Tools) -> Result<GameSizes> {
     let (sizes, library, shaders) = measure(bytes)?;
     let (badge, tree) = tools.inspect()?;
-    launchable(&badge, PACKAGE, MIN_SDK, GAME_TARGET_SDK, ACTIVITY)?;
+    launchable(&badge, PACKAGE, MIN_SDK, GAME_TARGET_SDK, Some(ACTIVITY))?;
     if let Some(line) = badge
         .lines()
         .find(|line| line.starts_with("uses-permission"))

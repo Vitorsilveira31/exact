@@ -20,22 +20,29 @@ impl<T: Copy, const N: usize> Stack<T, N> {
     pub(crate) fn push(&mut self, item: T) {
         if self.used < N {
             self.inline[self.used] = item;
-            self.used += 1;
         } else {
             self.overflow.push(item);
         }
+        self.used += 1;
     }
 
     pub(crate) fn last_mut(&mut self) -> Option<&mut T> {
-        self.overflow
-            .last_mut()
-            .or_else(|| self.inline[..self.used].last_mut())
+        match self.used {
+            0 => None,
+            n if n <= N => Some(&mut self.inline[n - 1]),
+            _ => self.overflow.last_mut(),
+        }
     }
 
     pub(crate) fn pop(&mut self) -> Option<T> {
-        self.overflow.pop().or_else(|| {
-            self.used = self.used.checked_sub(1)?;
+        if self.used == 0 {
+            return None;
+        }
+        self.used -= 1;
+        if self.used < N {
             Some(self.inline[self.used])
-        })
+        } else {
+            self.overflow.pop()
+        }
     }
 }

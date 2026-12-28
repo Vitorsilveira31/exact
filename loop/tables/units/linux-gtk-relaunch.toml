@@ -1,0 +1,13 @@
+check = "dbus-run-session -- xvfb-run -a cargo test --locked -p exact-linux --test desktop --features documents,local,sends,tray,commands -- --ignored --test-threads=1 relaunch::"
+
+builds = "Build the installed Linux presenters for the two launches."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "linux"
+package = "exact-linux"
+paths = ["host/linux", "apps/fieldbook"]
+requires = ["command -v dbus-run-session", "command -v xvfb-run", "command -v xauth", "pkg-config --atleast-version=4.14 gtk4"]
+
+reason = "Start each app twice on a private session bus and check that the second copy asks the first before opening a store or choosing a folder."

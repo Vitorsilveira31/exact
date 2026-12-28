@@ -16,6 +16,9 @@ initializers cannot use a value bound by the arm or state that belongs
 to the arm (`syntax-child-request-state`). Pass those values and actions
 from outside the arm.
 
+In a tab panel, a child's timer does not wait for its tab to be selected.
+It continues while another tab is selected.
+
 To restart a child's state and timer together, give its call a key.
 With `Card(id=selected, title=title) key=selected`, a title edit keeps the
 deadline of a `mount` task. Switching cards starts a fresh timer, even on a
@@ -115,7 +118,10 @@ Keep the task at the root and pass values and actions as props for:
 - a row task with scheduling options;
 - a row without local state;
 - a row that also owns a mutation or a data resource;
-- a child in an optional `match` arm, tab panel or route screen.
+- a child in an optional `match` arm or route screen;
+- a child in a tab panel, if the panel is inside another tab panel, the panel
+  or the child is inside a `for`, `if` or `match`, or the child or a component
+  around it has a `key=`.
 
 ## Run an action in each row when a value changes
 

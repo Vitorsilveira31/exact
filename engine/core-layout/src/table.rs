@@ -690,7 +690,14 @@ impl CoreLayoutDriver {
             if self.tables.as_deref().is_none_or(|t| t.stale.is_empty()) {
                 return Ok(());
             }
+            if !cfg!(exact_grid_solver) {
+                return Err(CoreFault::InvalidPlan);
+            }
             let stale = core::mem::take(&mut self.tables_mut().stale);
+            // A table before the parts in it, whose rows' boxes it may still hold.
+            let mut stale = Vec::from_iter(stale);
+            let above = |&slot: &SlotId| self.nodes.find(&slot_key(slot))?.parent;
+            stale.sort_by_cached_key(|&slot| core::iter::successors(Some(slot), above).count());
             for table in stale {
                 self.make_table(table)?;
             }
@@ -900,4 +907,27 @@ impl CoreLayoutDriver {
 
 fn tracks_dom_children(kind: LayoutKind) -> bool {
     matches!(Part::of(kind), Some(Part::Table | Part::Group | Part::Row))
+}
+
+#[cfg(not(exact_grid_solver))]
+#[test]
+fn fixed_reader_table_guard() {
+    use exact_core::{layout_seam::Constraints, CoreSession, CoreVerdict, RefusalCause};
+    let mut core = CoreSession::new(1);
+    core.set_layout_factory(Some(crate::driver_block_without_inline));
+    let result = core.turn(|t| {
+        t.layout_node(
+            "",
+            None,
+            LayoutKind::Table,
+            Constraints::new(6400, 6400),
+            Default::default(),
+        )
+    });
+    assert_eq!(
+        result,
+        Err(CoreVerdict::Refused(RefusalCause::Fault(
+            CoreFault::InvalidPlan
+        )))
+    );
 }

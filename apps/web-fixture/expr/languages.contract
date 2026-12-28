@@ -1,0 +1,50 @@
+// A tag in its usual form, and the language around an element.
+component App:
+  state word = "en"
+  state around = "JA-jp"
+  state seen = ""
+  action look(id: string):
+    seen = langOf(id)
+  action clear:
+    around = ""
+  action open:
+    showModal("note")
+  view:
+    column:
+      input bind=word aria-label="Tag" testId="word"
+      text canonicalLocale(word) testId="tag"
+      column lang=around:
+        text "Quote" id="quote"
+        column lang="fr":
+          row:
+            text "Deep" id="deep"
+            text "Own" id="own" lang="de"
+      column lang="it" inert=true:
+        text "Still" id="still"
+      column lang="es":
+        dialog id="note" aria-label="Note":
+          text "Nota" id="noted"
+      text "Title" id="title"
+      text "Hidden" id="hidden" lang="es" display="none"
+      for id in ["quote", "deep", "own", "title", "hidden", "missing", "still", "noted"] key=id:
+        button id press=look(id) testId=`ask-${id}`
+      button "Clear" press=clear testId="clear"
+      button "Open" press=open testId="open"
+      text seen testId="seen"
+
+test "an action reads the nearest lang":
+  type "word" "EN-us"
+  expect text "tag" == "en-US"
+  tap "ask-quote"
+  expect text "seen" == "JA-jp"
+  tap "ask-deep"
+  expect text "seen" == "fr"
+  tap "ask-title"
+  expect text "seen" == "en"
+  tap "ask-still"
+  expect text "seen" == "it"
+  tap "clear"
+  tap "ask-quote"
+  expect text "seen" == ""
+  tap "ask-noted"
+  expect text "seen" == "es"

@@ -109,6 +109,8 @@ fn an_unrelated_edit_costs_a_thousand_holders_nothing() {
     }
 }
 
+// AppKit has no orientation to lock.
+#[cfg(not(exact_host_appkit))]
 #[test]
 fn orientation_adds_no_allocations_to_a_label_edit_or_idle_take() {
     for rows in [100, 1000] {

@@ -83,7 +83,7 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
     assert!(typo.contains("row.whitespace <= 4"));
     assert!(typo.contains("row.hyphens != SceneKernelHyphens.auto.rawValue"));
     assert!(typo.contains("whiteSpace: UInt8(row.whitespace)"));
-    assert!(!typo.contains("cutsMiddle"));
+    assert!(!typo.contains("cutsMiddle") && !typo.contains("line_height >= 0"));
     assert!(!typo.contains("row.family <= 4"));
     assert!(!typo.contains("monospace: row.family == 4"));
     assert!(!typo.contains("rowRasterHeadingSpec"));
@@ -98,11 +98,14 @@ fn row_raster_hooks_are_absent_unless_opted_in() {
         text_styles: true,
         typography: true,
         middle_ellipsis: true,
+        line_room: true,
         images: true,
         ..SwiftHooks::default()
     }
     .emit(&mut full);
-    assert!(full.contains("&& !cutsMiddle(row.overflow) else { return nil }"));
+    assert!(
+        full.contains("&& !cutsMiddle(row.overflow) && row.line_height >= 0 else { return nil }")
+    );
     assert!(full.contains("func rowRasterHeadingTableMask(_: Snapshot.Type) -> UInt64"));
     assert!(full.contains("return (h.size, h.weight)"));
     assert!(full.contains("guard fit <= 3 else { return nil }"));
@@ -209,6 +212,10 @@ fn worker_engine_disqualifies_incompatible_companion_features() {
     }));
     assert!(!worker(&SwiftHooks {
         ibex_carrier: true,
+        ..list()
+    }));
+    assert!(!worker(&SwiftHooks {
+        rust_queries: true,
         ..list()
     }));
     assert!(!worker(&SwiftHooks {

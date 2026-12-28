@@ -61,14 +61,55 @@ fn supported_layout_and_host_paint_styles_let_the_test_run() {
 }
 
 #[test]
-fn a_style_whose_layout_is_unknown_is_named_where_it_is_written() {
+fn a_style_whose_layout_is_unknown_lets_the_rest_of_the_test_run() {
     let outcome = run("break-inside=\"avoid\" grid-auto-flow=\"row\"", "");
-    let said = outcome.result["tests"][0].to_string();
-    for part in [
-        "`break-inside` (app.contract:7)",
-        "`grid-auto-flow` (app.contract:7)",
-        "exact test web",
-    ] {
-        assert!(said.contains(part), "{part}: {said}");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+}
+
+/// An app whose button takes its layout from `condition`, with one more test step.
+fn run_conditional(condition: &str, step: &str) -> exact_op::Outcome {
+    let source = format!(
+        r#"type Page = {{ platform: string }}
+
+style Ask:
+  display="flex"
+  padding=8
+
+component App:
+  state open = false
+  resource page = exactPage() as shape Page
+  derive web = page.platform == "web"
+  action ask():
+    open = true
+  view:
+    column:
+      button "Ask" press=ask style=[{condition} ? Ask : none] testId="ask"
+      if open:
+        text "Sure?" testId="sure"
+"#
+    );
+    let test = "test \"asks\":\n  tap \"ask\"\n  expect text \"sure\" == \"Sure?\"\n";
+    run_fixture(&source, &format!("{test}{step}"))
+}
+
+#[test]
+fn a_style_for_one_platform_lets_the_test_run() {
+    for condition in ["web", "!web"] {
+        let outcome = run_conditional(condition, "");
+        let rows = failures(&outcome);
+        assert!(
+            outcome.findings.is_empty() && rows.len() == 1 && rows[0].1.is_empty(),
+            "{condition}: {:?} {rows:?}",
+            outcome.findings
+        );
     }
+}
+
+#[test]
+fn a_layout_that_a_state_changes_runs_and_is_named_by_a_step_that_measures_it() {
+    let outcome = run_conditional("open", "");
+    assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
+    let outcome = run_conditional("open", "  expect layout \"ask\" height == 1\n");
+    let said = outcome.result["tests"][0]["unknown"].to_string();
+    assert!(said.contains("`display` (app.contract:4)"), "{said}");
 }

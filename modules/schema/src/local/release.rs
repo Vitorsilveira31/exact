@@ -13,12 +13,17 @@ pub struct Release {
     pub surface: ArtifactSurfaceSet,
     pub grants: BTreeSet<GrantSpec>,
     pub implementations: BTreeMap<String, String>,
+    /// What the grant of `process.run` names.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub programs: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub swift_pins: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub protocol_routes: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub background_audio: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub info_keys: BTreeMap<String, Value>,
 }
 
 impl Release {
@@ -51,8 +56,14 @@ impl Release {
         for grant in &self.grants {
             add("grant", serde_json::json!(grant));
         }
+        for program in &self.programs {
+            add(PROCESS_RUN, serde_json::json!(program));
+        }
         if self.background_audio {
             add("UIBackgroundModes", serde_json::json!("audio"));
+        }
+        for item in &self.info_keys {
+            add("Info.plist", serde_json::json!(item));
         }
         for item in &self.protocol_routes {
             add("route", serde_json::json!(item));
@@ -81,10 +92,22 @@ impl Release {
         if let Some(grant) = candidate.grants.difference(&self.grants).next() {
             return Err(format!("{id}: new grant {grant:?} requires a new binary"));
         }
+        if let Some(program) = candidate.programs.difference(&self.programs).next() {
+            return Err(format!(
+                "{id}: adding {program} to {PROCESS_RUN} requires a new binary"
+            ));
+        }
         if candidate.background_audio && !self.background_audio {
             return Err(format!(
                 "{id}: adding audio to host.ios.backgroundModes requires a new binary"
             ));
+        }
+        for (key, value) in &candidate.info_keys {
+            if self.info_keys.get(key) != Some(value) {
+                return Err(format!(
+                    "{id}: changed infoPlist.{key} requires a new binary"
+                ));
+            }
         }
         for (scheme, route) in &candidate.protocol_routes {
             if self.protocol_routes.get(scheme) != Some(route) {
@@ -209,7 +232,7 @@ fn implementation(
         }
         digest.update((name.len() as u64).to_be_bytes());
         digest.update(name.as_bytes());
-        if target == Target::Macos && link.is_none() && file.is_symlink() {
+        if target.is_apple() && link.is_none() && file.is_symlink() {
             let link = mac_framework_alias(&file)?;
             digest.update(b"framework-alias\0");
             digest.update(Sha256::digest(link.as_os_str().as_encoded_bytes()));
@@ -293,8 +316,18 @@ fn selected_release(
     let mut implementations = BTreeMap::new();
     let mut slices = vec![];
     let manifest = read_manifest(&app)?;
+    let mut config_values = BTreeMap::<String, BTreeMap<_, _>>::new();
     for (schema, digests) in providers {
         let id = &schema.package_id;
+        let provider = schema.default_provider(target).into_iter();
+        for key in (schema.slices.iter().flat_map(|s| &s.required_config_keys))
+            .chain(provider.flat_map(|p| &p.required_config_keys))
+        {
+            if let Some(value) = manifest["config"][id][key].as_str() {
+                let values = config_values.entry(id.clone()).or_default();
+                values.insert(key.clone(), value.into());
+            }
+        }
         for slice in &schema.slices {
             if target == Target::Linux {
                 for grant in &slice.grants {
@@ -313,14 +346,17 @@ fn selected_release(
     } else {
         None
     };
-    let mut config_values = BTreeMap::new();
     let mut transport = None;
     let mut speech = None;
     for id in packages {
         if *id == MAPS_PROVIDER {
-            let layers = maps::has_layers(plan);
+            let level = maps::Level::of(plan);
+            let layers = level >= maps::Level::Layers;
             // Apple updates can drop the separately recorded overlay implementation.
-            let schema = maps::projected(target != Target::Web || layers);
+            let schema = maps::projected(match target {
+                Target::Web => level,
+                _ => maps::Level::Layers,
+            });
             let digest = if target == Target::Web {
                 let url = manifest["config"][MAPS]["styleUrl"]
                     .as_str()
@@ -329,12 +365,24 @@ fn selected_release(
                     MAPS.into(),
                     BTreeMap::from([("styleUrl".into(), url.into())]),
                 );
-                crate::digest::sha256_hex(maps::web(layers).as_bytes())
+                crate::digest::sha256_hex(maps::web(level).as_bytes())
             } else {
+                if level.has_points() {
+                    implementations.insert(
+                        format!("{MAPS}/points"),
+                        crate::digest::sha256_hex(maps::SWIFT_POINTS),
+                    );
+                }
                 if layers {
                     implementations.insert(
                         format!("{MAPS}/layers"),
                         crate::digest::sha256_hex(maps::LAYERS),
+                    );
+                }
+                if level.has_user() {
+                    implementations.insert(
+                        format!("{MAPS}/user"),
+                        crate::digest::sha256_hex(maps::USER),
                     );
                 }
                 crate::digest::sha256_hex(maps::SWIFT)
@@ -376,6 +424,10 @@ fn selected_release(
         let grants = &unit.schema.slices[0].grants;
         if target == Target::Linux {
             linux_access(&unit.schema)?;
+        }
+        if target == Target::Android {
+            records_location(&app, &unit.schema)?;
+            launches(&app, &unit.schema)?;
         }
         if matches!(target, Target::Linux | Target::Windows) {
             for grant in grants {
@@ -445,19 +497,30 @@ fn selected_release(
         .artifact_surfaces
         .pop()
         .ok_or("missing app surface")?;
+    let mut programs = BTreeSet::new();
+    let runs =
+        |grant: &GrantSpec| matches!(grant, GrantSpec::Capability { name } if name == PROCESS_RUN);
+    if result.grants.iter().any(runs) {
+        programs.extend(self::programs(&manifest).map(str::to_owned));
+    }
     Ok(Release {
         target,
         surface,
+        programs,
         grants: result.grants,
         implementations,
         swift_pins,
         protocol_routes,
         background_audio,
+        info_keys: info_keys(&manifest, target)?,
     })
 }
 
 fn recorded_providers(plan: &exact_plan::Plan, target: Target) -> impl Iterator<Item = &str> {
-    provider_ids(plan).filter(move |id| target.is_apple() || *id == MAPS_PROVIDER || app_owned(id))
+    // An Android build links the map as it links a provider with a library.
+    let maps = target != Target::Android;
+    provider_ids(plan)
+        .filter(move |id| target.is_apple() || (maps && *id == MAPS_PROVIDER) || app_owned(id))
 }
 
 /// Admission decides which of these elements can play in the background.
@@ -466,7 +529,8 @@ fn plays_media(plan: &exact_plan::Plan) -> bool {
     plan.nodes.iter().any(|node| node.node_type == media)
 }
 
-/// No release record and no file for apps without a recorded provider.
+/// No release record and no file for an app without a recorded provider, an
+/// `infoPlist` key, a protocol handler or background audio.
 pub fn release(
     app: &Path,
     plan: &exact_plan::Plan,
@@ -484,13 +548,20 @@ pub fn release_record(
     target: Target,
     providers: LinkedCalls,
 ) -> Result<Option<Release>, String> {
-    if recorded_providers(plan, target).next().is_none() {
-        if target == Target::Ios {
-            let manifest = read_manifest(app)?;
-            check_ios_background(&manifest, &BTreeSet::new())?;
-            ios_background_audio(&manifest, [], plays_media(plan))?;
+    if providers.is_empty() && recorded_providers(plan, target).next().is_none() {
+        if !target.is_apple() {
+            return Ok(None);
         }
-        return Ok(None);
+        let manifest = read_manifest(app)?;
+        let mut fixed = !info_keys(&manifest, target)?.is_empty() || !routes(&manifest)?.is_empty();
+        if target == Target::Ios {
+            check_ios_background(&manifest, &BTreeSet::new())?;
+            fixed |= ios_background_audio(&manifest, [], plays_media(plan))?;
+        }
+        // An update cannot change what the build fixed, so that needs a record too.
+        if !fixed {
+            return Ok(None);
+        }
     }
     inspect_selected(app, plan, target, providers).map(Some)
 }
@@ -508,7 +579,12 @@ pub fn check_ios_calls(app: &Path, plan: &exact_plan::Plan) -> Result<(), String
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect::<Vec<_>>();
-    selected_release(app, plan, Target::Ios, "calls", &packages, vec![]).map(drop)
+    let providers = standalone_apple_calls(plan)
+        .any(|(_, id)| provider_interface(id) == calls::PACKAGE_ID)
+        .then(|| (calls::schema(), BTreeMap::new()))
+        .into_iter()
+        .collect();
+    selected_release(app, plan, Target::Ios, "calls", &packages, providers).map(drop)
 }
 
 fn inspect_selected(
@@ -525,54 +601,55 @@ fn inspect_selected(
     let id = manifest["app"]["id"]
         .as_str()
         .or_else(|| manifest["id"].as_str())
-        .ok_or("local modules need an app.id for a release")?;
+        .ok_or("set app.id in app.json; a release record needs it")?;
     if target == Target::Ios {
         ios_background_audio(&manifest, packages.iter().copied(), plays_media(plan))?;
     }
     selected_release(app, plan, target, id, &packages, providers)
 }
 
-/// Keep the provider's schema, grants and reachable symbols bound to the same executable.
+/// Keep each provider's schema, grants and reachable symbols bound to the same executable.
+/// Returns the schemas of the standard packages, in the order of the release.
 pub fn linux_providers(
     app: &Path,
     plan: &exact_plan::Plan,
-    notifications: impl FnOnce() -> ModuleSchema,
     source: &[u8],
-) -> Result<(Release, Option<ModuleSchema>), String> {
-    let standard = provider_ids(plan)
-        .find(|id| provider_interface(id) == NOTIFICATIONS)
-        .map(|id| {
-            let mut schema = linked_slice(
-                plan,
-                id,
-                notifications(),
-                &[("local", &[SCHEDULE]), ("dismiss", &[CANCEL])],
-                include_bytes!("../../../registry/declarations/notifications.json"),
-            )?;
-            // Another target's rule can name a slice that this executable leaves out.
-            let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
-            for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
-                for rule in &mut target.predicates {
-                    if rule.field == crate::SLICE_PREDICATE {
-                        rule.allowed_values.retain(|name| slices.contains(name));
-                    }
+    declared: impl Fn(&str) -> Option<ModuleSchema>,
+) -> Result<(Release, Vec<ModuleSchema>), String> {
+    let mut standard = vec![];
+    for id in provider_ids(plan) {
+        let Some(schema) = declared(provider_interface(id)) else {
+            continue;
+        };
+        let mut schema = match provider_interface(id) {
+            clipboard::PACKAGE_ID => clipboard_provider(plan, id, schema, Target::Linux)?,
+            local_network::PACKAGE_ID => local_network_provider(plan, id, schema)?,
+            _ => reminder_provider(plan, id, schema)?,
+        };
+        // Another target's rule can name a slice that this executable leaves out.
+        let slices: BTreeSet<_> = schema.slices.iter().map(|s| &s.name).collect();
+        for target in schema.providers.iter_mut().flat_map(|p| &mut p.targets) {
+            for rule in &mut target.predicates {
+                if rule.field == crate::SLICE_PREDICATE {
+                    rule.allowed_values.retain(|name| slices.contains(name));
                 }
             }
-            // The app checks the schema again when it starts. Refuse a bad one in the build.
-            schema
-                .validate()
-                .map_err(|errors| format!("{id}: {}", errors[0]))?;
-            Ok::<_, String>(schema)
-        })
-        .transpose()?;
-    let mut providers = vec![];
-    if let Some(schema) = &standard {
-        let digest = crate::digest::sha256_hex(source);
-        providers.push((
-            schema.clone(),
-            BTreeMap::from([(schema.package_id.clone(), digest)]),
-        ));
+        }
+        // The app checks the schema again when it starts. Refuse a bad one in the build.
+        schema
+            .validate()
+            .map_err(|errors| format!("{id}: {}", errors[0]))?;
+        standard.push(schema);
     }
+    standard.sort_by(|a, b| a.package_id.cmp(&b.package_id));
+    let digest = crate::digest::sha256_hex(source);
+    let providers = standard
+        .iter()
+        .map(|schema| {
+            let implementation = (schema.package_id.clone(), digest.clone());
+            (schema.clone(), BTreeMap::from([implementation]))
+        })
+        .collect();
     let release = inspect_selected(app, plan, Target::Linux, providers)?;
     Ok((release, standard))
 }

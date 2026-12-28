@@ -67,7 +67,7 @@ class GeometryScroll: GeometryScrollBase {
     return host
   }
 
-  private func requestSample(checking previous: ExactScrollMeasurement? = nil) {
+  fileprivate func requestSample(checking previous: ExactScrollMeasurement? = nil) {
     guard !pendingSample, readerHost != nil else { return }
     if let previous {
       var current = ExactScrollMeasurement()
@@ -106,7 +106,8 @@ class GeometryScroll: GeometryScrollBase {
         left: Float(edges.left))
     }
     if geometryFields & 6 != 0 { guides(&sample) }
-    if let reported, sameGuides(reported, sample) {
+    if geometryFields & 128 != 0 { sample.phase = scrollPhase(self) }
+    if let reported, reported.phase == sample.phase, sameGuides(reported, sample) {
       let a = reported.adjusted
       let b = sample.adjusted
       if a.top == b.top && a.right == b.right && a.bottom == b.bottom && a.left == b.left {
@@ -118,6 +119,10 @@ class GeometryScroll: GeometryScrollBase {
     return result > 0
   }
 }
+
+@inline(__always) private func pruneTracking(_: some UIView, _: UInt64) {}
+@inline(__always) private func observeTracking(_: some UIScrollView) {}
+@inline(__always) private func scrollPhase(_: some UIScrollView) -> UInt8 { 0 }
 
 // The acknowledgement already schedules a take. Sample once after layout,
 // including first mounts and readers that changed targets.
@@ -135,8 +140,12 @@ class GeometryScroll: GeometryScrollBase {
     else { continue }
     port.geometryHost = host
     port.readerRevision = snapshot.header.revision
-    port.geometryFields = fields
+    if fields != port.geometryFields {
+      port.geometryFields = fields
+      observeTracking(port)
+    }
     port.reported = target == 2 ? prior : nil
     _ = port.report(host, id)
   }
+  pruneTracking(host, snapshot.header.revision)
 }

@@ -19,17 +19,22 @@ pub(super) fn requirements(
     let plan = &app.plan;
     let mut required = app.select_modules(config, false).capabilities();
     let delivery = dir.join("delivery.json").is_file();
-    let sources = dir.join("app.ts").is_file() || exact_core_plan::has_app_sources(plan);
     for (selected, binding) in [
         (app.packages.selected(), "packages"),
         (!app.resources.is_empty(), "resources"),
         (app.origin_envelope.is_some(), "origin"),
         (worlds, "worlds"),
+        (crate::calls::live_queries(plan, dir, config), "queries"),
         (config.workspace.is_some(), "workspace_bindings"),
         (!config.url_schemes.is_empty(), "url_schemes"),
         (delivery, "delivery"),
-        (sources, "app_sources"),
+        (
+            super::mapped_manifest(dir, Some(&app.map)).is_ok_and(|m| !m.data_actor().is_empty()),
+            "data_actor",
+        ),
         (crate::reader::selected(plan), "reader"),
+        // The shared host links no secret store (LLP 1172.009.000 P9).
+        (exact_apple_tool::build::keeps_secrets(dir), "secrets"),
     ] {
         required.extend(selected.then_some(binding));
     }
@@ -43,6 +48,35 @@ pub(super) fn requirements(
             "plan_format": format!("{:016x}", exact_plan::FORMAT_DIGEST),
         }),
     )
+}
+
+/// Whether a build has compiled an engine in this slot. A new slot holds other files.
+pub(super) fn compiled(core: &Path) -> bool {
+    fs::read_dir(core)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| {
+            entry
+                .file_name()
+                .as_encoded_bytes()
+                .starts_with(b"rust-core")
+        })
+}
+
+/// Why the first compile in `core`, which is silent for minutes, does not use the shared host.
+pub(super) fn first_compile(report: &Value, core: &Path) -> Option<String> {
+    let missing = report["missing"].as_array()?;
+    let mut names: Vec<_> = missing
+        .iter()
+        .filter_map(|name| name.as_str()?.rsplit('.').next())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    (!compiled(core) && !names.is_empty()).then(|| {
+        let names = names.join(", ");
+        format!("exact: the shared macOS host lacks what this app uses: {names}")
+    })
 }
 
 pub(super) fn manifest(inputs: &str, report: &Value) -> Result<Value, String> {

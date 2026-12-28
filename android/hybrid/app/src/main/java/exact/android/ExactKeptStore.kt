@@ -56,7 +56,7 @@ internal class ExactKeptStore(cacheDir: () -> File) {
         syncFile: (FileOutputStream) -> Unit = { it.fd.sync() },
         renameFile: (File, File) -> Boolean = { src, dst -> src.renameTo(dst) },
     ): Boolean {
-        if (bytes.isEmpty() || bytes.size.toLong() > MAX_KEPT_BYTES) return false
+        if (bytes.size.toLong() > MAX_KEPT_BYTES) return false
         val tmp = try {
             File.createTempFile("exact-kept.$windowSessionId.", ".tmp", target.parentFile)
         } catch (_: IOException) {

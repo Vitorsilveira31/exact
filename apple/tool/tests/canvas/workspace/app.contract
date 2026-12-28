@@ -1,0 +1,9 @@
+component App:
+  state presses = 0
+  action more:
+    presses = presses + 1
+  view:
+    column width="100%" gap=12:
+      button press=more testId="more":
+        text "More"
+      canvas surface=bar(presses) width="100%" height=60 testId="bar"

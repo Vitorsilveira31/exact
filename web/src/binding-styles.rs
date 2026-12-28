@@ -34,7 +34,9 @@ pub(crate) fn live_choice(plan: &Plan, b: &BindingsRow) -> bool {
             Some(
                 StyleId::BoxShadow | StyleId::Animation | StyleId::ClipPath | StyleId::PressHaptic,
             ) => crate::active::reads_state(plan, b.expr),
-            Some(StyleId::ExitAnimation) => plan.facts.motion.closing_choice(plan, b.expr),
+            Some(StyleId::ExitAnimation | StyleId::LayoutTransition) => {
+                plan.facts.motion.live_choice(plan, b.expr)
+            }
             Some(id)
                 if id == StyleId::PlaceholderColor
                     || matches!(disposition(id), Disposition::Print(_)) =>
@@ -212,7 +214,7 @@ impl Site<'_> {
                     return Ok(quote(""));
                 }
                 let (css, _) = mode::leaf(plan, b, value, tuples, census)?;
-                census.paired_paint |= css.paired;
+                census.sides |= css.sides;
                 Ok(quote(&css.text))
             })?;
             let css = if shaped {
@@ -235,7 +237,7 @@ impl Site<'_> {
                         return Ok("null".into());
                     }
                     let (css, _) = mode::leaf(plan, &paint, value, tuples, census)?;
-                    census.paired_paint |= css.paired;
+                    census.sides |= css.sides;
                     let key = crate::chunk_api::digest(css.text.as_bytes());
                     let choice = format!(r#"[{attr}="{key}"]"#);
                     let rule = crate::projection::styles::state_paint(
@@ -310,10 +312,13 @@ impl Site<'_> {
                 }
             }
             if matches!(disposition(style), Disposition::RemovalOrLayout) {
-                if style == StyleId::ExitAnimation {
-                    let exit = plan.facts.motion.closing_row(plan, scope, node_site)?;
-                    attrs.extend(exit.map(|exit| format!("'data-exact-exit':{exit}")));
-                }
+                let motion = &plan.facts.motion;
+                let (name, number) = if style == StyleId::ExitAnimation {
+                    ("exit", motion.closing_row(plan, scope, node_site)?)
+                } else {
+                    ("move", motion.layout_row(plan, scope, node_site)?)
+                };
+                attrs.extend(number.map(|number| format!("'data-exact-{name}':{number}")));
                 return Ok(());
             }
             return Err(crate::projection::styles::unsupported(style));
@@ -423,11 +428,13 @@ impl Site<'_> {
                 css.text.push_str(crate::tint::AGAIN);
             }
             census.root_height |= document_root && css.root_height;
-            census.paired_paint |=
-                css.paired && (!shadow_binding(b) || census.mounted_shadows.contains(&node_site));
+            if !shadow_binding(b) || census.mounted_shadows.contains(&node_site) {
+                census.sides |= css.sides;
+            }
             if themed {
                 tokens.insert(style.name(), value.text().to_string());
             }
+            css.text = crate::native_caption::place(plan, node_site, style, css.text);
             let mut css = if style == StyleId::Display {
                 census.frame_sizing.display(node_site, css.text)
             } else if style == StyleId::TextColor {

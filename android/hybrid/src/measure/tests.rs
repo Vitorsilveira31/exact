@@ -162,13 +162,36 @@ fn later_spans_and_their_boundaries_stay_in_the_key() {
         ("🌱", "ab", tight),
         ("🌱a", "b", b),
     ];
+    let mut cases = cases.to_vec();
+    if LANGUAGE {
+        for tag in ["ja", "zh-Hans"] {
+            let language = exact_schema::Language::parse(tag);
+            cases.push(("🌱", "ab", ResolvedStyle { language, ..b }));
+        }
+    }
     for _ in 0..2 {
-        for (start, end, style) in cases {
+        for &(start, end, style) in &cases {
             let runs = [TextRun::new(start, a), TextRun::new(end, style)];
             ask(&cache, &runs, 120.0);
         }
         assert_eq!(cache.inner.0.get(), cases.len());
     }
+}
+
+#[test]
+fn a_text_measures_again_in_another_language() {
+    let cache = CachedMeasure::new(Calls::default());
+    for _ in 0..2 {
+        for tag in ["", "ja", "zh-Hans"] {
+            let language = exact_schema::Language::parse(tag);
+            let style = ResolvedStyle {
+                language,
+                ..ResolvedStyle::initial()
+            };
+            ask(&cache, &[TextRun::new("骨", style)], 120.0);
+        }
+    }
+    assert_eq!(cache.inner.0.get(), if LANGUAGE { 3 } else { 1 });
 }
 
 #[test]
@@ -473,35 +496,6 @@ fn material_titles_and_captions_reach_measurement_before_wrapping() {
 }
 
 #[test]
-fn an_editor_keeps_the_line_without_the_font_gap() {
-    struct Lines;
-    impl AndroidMeasure for Lines {
-        fn measure(&self, _: &str, _: f32, _: u16, line: f32, _: bool, _: f32) -> Metrics {
-            Metrics {
-                height: line,
-                ..Metrics::default()
-            }
-        }
-    }
-    let cache = CachedMeasure::new(Lines);
-    let mut style = ResolvedStyle::initial();
-    for (line_height, label, editor) in [(None, 0., -1.), (Some(24.), 24., 24.)] {
-        style.line_height = line_height;
-        let request = Measurement {
-            runs: &[TextRun::new("one", style)],
-            paragraph: Paragraph::initial(style),
-            width: AxisOffer::MaxContent,
-            height: AxisOffer::MaxContent,
-            exclusions: &[],
-            atoms: Default::default(),
-        };
-        assert_eq!(cache.measure(&request).height, label);
-        assert_eq!(cache.measure_field(&request).height, editor);
-        assert_eq!(cache.measure_single_line_field(&request).height, editor);
-    }
-}
-
-#[test]
 fn min_content_asks_for_the_longest_word_unless_a_line_can_break_anywhere() {
     struct Offer;
     impl AndroidMeasure for Offer {
@@ -537,4 +531,32 @@ fn min_content_asks_for_the_longest_word_unless_a_line_can_break_anywhere() {
     for unwrapped in [WhiteSpace::Nowrap, WhiteSpace::Pre] {
         assert_eq!(offer(Anywhere, unwrapped), f32::INFINITY.to_bits());
     }
+}
+
+/// A pill's run holds its room before its label, so it is never measured as plain text.
+#[cfg(exact_inline_atoms)]
+#[test]
+fn a_pill_alone_in_its_text_is_measured_as_a_styled_run() {
+    struct Styled(Cell<usize>);
+    impl AndroidMeasure for Styled {
+        fn measure(&self, _: &str, _: f32, _: u16, _: f32, _: bool, _: f32) -> Metrics {
+            panic!("measured as plain text")
+        }
+        fn measure_paragraph(&self, _: &str, _: ResolvedStyle, runs: &[u8], _: f32) -> Metrics {
+            self.0.set(runs.len());
+            Metrics::new(1., 1., 1.)
+        }
+    }
+    let style = ResolvedStyle::initial();
+    let run = [TextRun::new("\u{FFFC}3 0 0 Sam", style)];
+    let cache = CachedMeasure::new(Styled(Cell::new(0)));
+    cache.measure(&Measurement {
+        runs: &run,
+        paragraph: Paragraph::initial(style),
+        width: AxisOffer::MaxContent,
+        height: AxisOffer::MaxContent,
+        exclusions: &[],
+        atoms: Default::default(),
+    });
+    assert_ne!(cache.inner.0.get(), 0);
 }

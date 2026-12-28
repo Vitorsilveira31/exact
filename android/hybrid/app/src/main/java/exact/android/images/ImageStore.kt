@@ -8,6 +8,8 @@ import android.graphics.ImageDecoder
 import android.os.Build
 import android.os.SystemClock
 import android.util.LruCache
+import exact.android.UNIFORM
+import exact.android.FIT_MASK
 import exact.android.FIT_NONE
 import exact.android.HTTP_PRIORITY_HIGH
 import exact.android.HTTP_PRIORITY_LOW
@@ -15,7 +17,9 @@ import exact.android.HTTP_PRIORITY_NORMAL
 import exact.android.HttpCallHandle
 import exact.android.HttpTransport
 import exact.android.IMAGE_BODY_CEILING_BYTES
+import exact.android.IMAGE_BLUR
 import exact.android.IMAGE_EVENTS
+import exact.android.blurred
 import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -25,12 +29,14 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.ceil
+
+/** An image is decoded for at most this many pixels of its box on a side. */
 
 data class ImageCacheKey(
     val url: String,
     val bucketW: Int,
     val bucketH: Int,
+    /** As [imageFit] returns it. */
     val fit: Int,
 )
 
@@ -71,6 +77,7 @@ class ImageStore(
         }
         override fun entryRemoved(evicted: Boolean, key: ImageCacheKey, oldValue: Decoded, newValue: Decoded?) {
             if (evicted) liveKeys.remove(key)
+            appImages.forget(key, oldValue)
         }
     }
     private val diskCache = ImageDiskCache(context.cacheDir)
@@ -256,9 +263,10 @@ class ImageStore(
     /** Non-blocking draw-time lookup (falls back to triggering a load only on dynamic size changes). */
     fun getOrFetch(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int = 0): Bitmap? {
         val key = cacheKey(url, reqWidthPx, reqHeightPx, fit)
-        (if (url.startsWith("app:/")) appImages[key] else cache.get(key))?.let { return it.bitmap }
+        val appFile = url.startsWith("app:/")
+        (if (appFile) appImages[key] else cache.get(key))?.let { return it.bitmap }
         requestIfNeeded(key, HTTP_PRIORITY_HIGH, null)
-        return null
+        return if (appFile) appImages[key]?.bitmap else null
     }
 
     private fun requestIfNeeded(key: ImageCacheKey, priority: Int, spec: ImageDemandSpec?) {
@@ -272,6 +280,9 @@ class ImageStore(
             // Only the UI starts flights. Observe the flight before reading its results
             // so a worker finishing during this lookup forces a fresh check below.
             val existing = flights[url]
+            if (appFile && appImages.wanted(key)) {
+                cache.get(key)?.let { if (!appImages.back(key, it)) cache.remove(key) }
+            }
             if (appFile && !appImages.wanted(key)) {
                 val hit = appImages[key]
                 if (IMAGE_SIZES && hit != null) sizes?.decoded(key, hit)
@@ -534,7 +545,12 @@ class ImageStore(
             val key = flight.nextUnprocessedOrComplete(processed) ?: break
             processed.add(key)
             if (flight.cancelled || shutdown.get()) return
-            val decoded = appImages.load(key, IMAGE_BODY_CEILING_BYTES, { !flight.cancelled }) { bytes ->
+            val decoded = appImages.load(
+                key,
+                IMAGE_BODY_CEILING_BYTES,
+                current = { !flight.cancelled },
+                keep = { cache.put(key, it) },
+            ) { bytes ->
                 decodeBitmap(bytes, null, key.bucketW, key.bucketH, key.fit)?.also { it.bitmap.prepareToDraw() }
             }
             if (decoded) {
@@ -618,25 +634,30 @@ class ImageStore(
             } else {
                 return null
             }
-            decodeImage(src) { decoder, info, _ ->
+            var width = 0
+            var height = 0
+            val image = decodeImage(src) { decoder, info, _ ->
                 if (IMAGE_DATA && dataHeader != null) require(dataHeader == "data:${info.mimeType};base64,")
                 // Software allocator keeps GestureController software-canvas rendering safe (LLP 1240.003 D3).
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-                decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                // The uniform renderer shows the colours of the file, as on every platform.
+                if (!UNIFORM) decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
                 val nw = info.size.width
                 val nh = info.size.height
-                if (fit != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {
-                    val sx = bucketW.toFloat() / nw.toFloat()
-                    val sy = bucketH.toFloat() / nh.toFloat()
-                    val scale = minOf(1f, maxOf(sx, sy))
-                    if (scale < 1f) {
-                        val tw = ceil(nw * scale).toInt().coerceAtLeast(1)
-                        val th = ceil(nh * scale).toInt().coerceAtLeast(1)
-                        decoder.setTargetSize(tw, th)
+                if (fit and FIT_MASK != FIT_NONE && bucketW > 0 && bucketH > 0 && nw > 0 && nh > 0) {
+                    keptSize(nw, nh, bucketW, bucketH)?.let {
+                        width = it.first
+                        height = it.second
+                        // Four workers together hold at most one cache of pixels that they still have to average.
+                        decoder.shrinkTo(info, width, height, maxRamBytes / 16)
                     }
                 }
             }
-        } catch (_: Throwable) {
+            val sized = if (width == 0) image else image.with(image.bitmap.shrunk(width, height))
+            if (IMAGE_BLUR && fit > FIT_MASK) sized.with(sized.bitmap.blurred(bucketW, bucketH, fit)) else sized
+        } catch (_: Exception) {
+            null
+        } catch (_: OutOfMemoryError) {
             null
         }
     }
@@ -666,12 +687,14 @@ class ImageStore(
     }
 
     private fun cacheKey(url: String, reqWidthPx: Int, reqHeightPx: Int, fit: Int): ImageCacheKey {
-        if (fit == FIT_NONE) {
+        if (fit and FIT_MASK == FIT_NONE) {
             return ImageCacheKey(url, 0, 0, fit)
         }
-        val bw = (reqWidthPx.coerceIn(32, 2048) + 31) and -32
-        val bh = (reqHeightPx.coerceIn(32, 2048) + 31) and -32
-        val key = ImageCacheKey(url, bw, bh, fit)
+        // The strength of a blur follows from the exact size of the box. A box without a size measures the image.
+        if (IMAGE_BLUR && fit > FIT_MASK && reqWidthPx > 0 && reqHeightPx > 0) {
+            return ImageCacheKey(url, reqWidthPx, reqHeightPx, fit)
+        }
+        val key = ImageCacheKey(url, bucket(reqWidthPx), bucket(reqHeightPx), fit)
         if (IMAGE_SIZES) return sizes?.reuse(key, reqWidthPx, reqHeightPx, cache, appImages) ?: key
         return key
     }

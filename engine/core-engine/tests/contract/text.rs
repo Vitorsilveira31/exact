@@ -176,6 +176,11 @@ mod field_decorations;
 mod inline_atoms;
 #[path = "text_fit.rs"]
 mod text_fit;
+#[path = "text_language.rs"]
+mod text_language;
+
+#[path = "hover_look.rs"]
+mod hover_look;
 
 const SHORT_SCROLL: &str = "scroll height=32";
 
@@ -1401,4 +1406,27 @@ fn writing_mode_and_font_changes_match_a_fresh_measurement() {
         assert_eq!(fresh, (width, 130.));
         assert_eq!(frame(&mut engine, &mut scene), fresh);
     }
+}
+
+#[test]
+fn an_image_carries_the_direction_of_its_line_for_a_symbol_to_mirror() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    column:
+      row direction="rtl":
+        image "symbol:forward-chevron" testId="mirrored" alt=""
+      image "symbol:forward-chevron" testId="plain" alt=""
+"#,
+    )
+    .unwrap();
+    let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    received(&mut engine, &mut scene);
+    let mirrored = ["mirrored", "plain"].map(|name| {
+        let node = super::find(&mut engine, name).unwrap();
+        scene.item(node).unwrap().node.flags & exact_scene::flag::LAYOUTRTL != 0
+    });
+    assert_eq!(mirrored, [true, false]);
 }

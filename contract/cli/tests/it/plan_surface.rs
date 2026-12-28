@@ -156,10 +156,17 @@ fn surface_only_errors_respect_the_normal_limit() {
     }
     let path = app.write("app.contract", &src);
     let errors = contract::compile_path_all(&path, false).err().unwrap();
-    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS);
+    assert_eq!(errors.len(), contract::MAX_DIAGNOSTICS + 1);
     let json = crate::diagnostics::diagnostics(&app.run(&["app.contract", "--json"]), 1);
-    assert_eq!(json.len(), contract::MAX_DIAGNOSTICS);
-    for (n, row) in json.iter().enumerate() {
+    assert_eq!(json.len(), contract::MAX_DIAGNOSTICS + 1);
+    // The compile and the build each apply the limit, and count what is left out once.
+    let left = "9 more errors are not listed (9 `analyze-surface-arguments`)";
+    let last = json.last().unwrap();
+    assert!(
+        last["message"].as_str().unwrap().starts_with(left),
+        "{last}"
+    );
+    for (n, row) in json[..contract::MAX_DIAGNOSTICS].iter().enumerate() {
         assert_eq!(row["id"], "analyze-surface-arguments");
         assert_eq!(row["line"], n + 4);
         assert_eq!(row["message"], errors[n].message);
@@ -180,7 +187,7 @@ fn surface_only_errors_respect_the_normal_limit() {
     );
     let with_data = crate::diagnostics::diagnostics(&app.run(&["with-data.contract", "--json"]), 1);
     assert_eq!(with_data[0]["id"], "bake-undeclared-data");
-    assert_eq!(with_data.len(), 1 + contract::MAX_DIAGNOSTICS);
+    assert_eq!(with_data.len(), 2 + contract::MAX_DIAGNOSTICS);
     for (error, plain) in with_data[1..].iter().zip(json) {
         assert_eq!(error["message"], plain["message"]);
     }

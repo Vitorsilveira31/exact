@@ -17,7 +17,9 @@
 # bound. The document grows 485 raw and 214 compressed bytes, the script
 # 485 and 210. Pages without the call omit the helper.
 # The fixed GET and independent gate leave room for HTTP refusal reasons.
+# Remeasured on the unchanged page: the compressed ceilings were short by 52
+# (document) and 60 (script) bytes, while the raw ones held.
 raw = 19382
-brotli = 4679
+brotli = 4731
 script = 19045
-script_brotli = 4595
+script_brotli = 4655

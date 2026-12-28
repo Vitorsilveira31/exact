@@ -45,8 +45,9 @@ inductive CNode where
   | children (id : Nat)
   deriving Repr, Inhabited
 
-/-- A component. Children may hold device-fact resources; only the root
-holds other resources, mutations and tasks. -/
+/-- A component. The root's resources, mutations and tasks have a meaning, and so do
+a child's device-fact resources. A program whose child has mutations or tasks is
+outside the semantics (`CProgram.childWork`). -/
 structure CComponent where
   name : String
   props : List PropDecl := []
@@ -98,6 +99,10 @@ structure CProgram where
   (LLP 1054.000.003 D6; the tables carry the data under `Format.formatKey`). -/
   format : Option String := .none
   deriving Repr, Inhabited
+
+/-- Whether a component under the root declares mutations or tasks. -/
+def CProgram.childWork (p : CProgram) : Bool :=
+  p.components.any fun c => !c.mutations.isEmpty || !c.tasks.isEmpty
 
 /-- Root resources followed by every child's device facts in declaration
 order, including unused components (`inline.rs` `expand`). The emitter's

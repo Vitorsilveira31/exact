@@ -1,7 +1,7 @@
 check = "cargo test -j 4 --manifest-path game/Cargo.toml -p exact-game-plant-life -- --skip a_played_garden_grows_from_empty_to_expanded --skip seeded_stride_outside_the_save_is_refused"
-measured_ms = 4934
-budget_ms = 9900
-readings_ms = [4810, 4819, 4718, 4740, 4934]
+measured_ms = 7318
+budget_ms = 14700
+readings_ms = [7318, 7132, 6807, 6778, 6964]
 
 gate = true
 

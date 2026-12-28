@@ -4,13 +4,20 @@ import android.app.Activity
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.HardwareRenderer
+import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.RenderNode
+import android.media.ImageReader
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import exact.android.images.ImageStore
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -117,6 +124,12 @@ class NativeButtonsTest {
 
     private fun view(id: Int) = views().single { it.tag == id }
 
+    /** Where the arrow keys find the view. */
+    private fun place(view: View) = Rect().also {
+        view.getFocusedRect(it)
+        canvas.offsetDescendantRectToMyCoords(view, it)
+    }
+
     private fun ids() = views().map { it.tag as Int }.sorted()
 
     private var down = 0L
@@ -147,7 +160,7 @@ class NativeButtonsTest {
         assertEquals(listOf(2, 4), ids())
         val view = view(share.id)
         assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_NO, view.importantForAccessibility)
-        assertEquals(listOf(272, 0, 320, 48), listOf(view.left, view.top, view.right, view.bottom))
+        assertEquals(Rect(272, 0, 320, 48), place(view))
         assertTrue(view.requestFocusFromTouch())
         for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_CENTER)) {
             assertEquals(emptyList<Int>(), key(KeyEvent.ACTION_DOWN, code))
@@ -235,6 +248,96 @@ class NativeButtonsTest {
         assertEquals(listOf(share.id), key(KeyEvent.ACTION_UP))
     }
 
+    /** A window records its frames, and the canvas records the row. A bitmap's canvas does neither. */
+    @Test fun aPressWithoutAFingerDrawsInARecordedRow() {
+        val window = RenderNode("window").apply { setPosition(0, 0, 320, 240) }
+        fun frames() = repeat(3) {
+            canvas.draw(window.beginRecording())
+            window.endRecording()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100))
+        }
+        val view = view(share.id)
+        assertTrue(view.requestFocusFromTouch())
+        frames()
+        assertTrue("The row has no recording", bar.renderNode?.hasDisplayList() == true)
+        // A switch sends one of these keys, or the click of a screen reader.
+        for (code in listOf(KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_DPAD_CENTER)) {
+            key(KeyEvent.ACTION_DOWN, code)
+            assertTrue(view.isPressed)
+            frames()
+            assertEquals(listOf(share.id), key(KeyEvent.ACTION_UP, code))
+            frames()
+        }
+        assertTrue(canvas.accessibilityNodeProvider.performAction(share.id, AccessibilityNodeInfo.ACTION_CLICK, null))
+        frames()
+        assertEquals(listOf(share.id), sent)
+
+        // The focus leaves while the key is down.
+        key(KeyEvent.ACTION_DOWN)
+        frames()
+        assertTrue(view(back.id).requestFocusFromTouch())
+        frames()
+    }
+
+    /** A row that only moves keeps its recording. The recordings last as long as the window that shows them. */
+    @Test fun theHighlightMovesWithARecordedRow() {
+        val list = node(8, 0) { width = 320f; height = 240f; flags = FLAG_SCROLLS; contentHeight = 900f; bgColor = Color.WHITE }
+        list.children = intArrayOf(bar.id)
+        bar.parentId = list.id
+        bar.y = 100f
+        scene.roots = intArrayOf(list.id)
+        update()
+        val window = RenderNode("window").apply { setPosition(0, 0, 320, 240) }
+        val reader = ImageReader.newInstance(320, 240, PixelFormat.RGBA_8888, 1)
+        val renderer = HardwareRenderer().apply {
+            setSurface(reader.surface)
+            setContentRoot(window)
+        }
+        fun highlight(left: Int, top: Int): Int {
+            do {
+                canvas.draw(window.beginRecording())
+                window.endRecording()
+                // The highlight fades in, and each step of it records the row again.
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1))
+            } while (bar.renderDirty)
+            // The renderer drops a frame that comes within two milliseconds of the last one.
+            val limit = System.nanoTime() + 20_000_000_000
+            while (renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw() and HardwareRenderer.SYNC_FRAME_DROPPED != 0) {
+                assertTrue("The renderer draws no frame", System.nanoTime() < limit)
+                Thread.sleep(2)
+            }
+            return reader.acquireNextImage().use { frame ->
+                val plane = frame.planes[0]
+                plane.buffer.getInt((top + 40) * plane.rowStride + (left + 40) * plane.pixelStride)
+            }
+        }
+        val plain = highlight(272, 100)
+        assertTrue(view(share.id).requestFocusFromTouch())
+        val focused = highlight(272, 100)
+        assertTrue("The focus is not visible", focused != plain)
+
+        val recording = checkNotNull(bar.renderNode)
+        fun move(how: String, left: Int, top: Int, change: () -> Unit) {
+            change()
+            change(canvas)
+            assertFalse("$how records the row again", bar.renderDirty || !recording.hasDisplayList())
+            assertEquals(how, focused, highlight(left, top))
+        }
+        move("A scroll", 272, 60) { list.scrollY = 40f }
+        move("A layout animation", 232, 20) { bar.layoutSample = doubleArrayOf(-40.0, 60.0, 320.0, 48.0) }
+        val offset = { x: Float ->
+            val tail = ByteBuffer.allocate(41).order(ByteOrder.LITTLE_ENDIAN)
+            tail.putInt(0x45585446).put(0).putInt(0).putInt(1).putInt(bar.id).putFloat(x)
+            tail.rewind()
+            scene.transforms.applyTail(tail, scene)
+        }
+        offset(-1f)
+        highlight(231, 20)
+        move("A transform", 192, 20) { offset(-40f) }
+        renderer.destroy()
+        reader.close()
+    }
+
     @Test fun theFocusStaysWithItsButton() {
         val view = view(share.id)
         assertTrue(view.requestFocusFromTouch())
@@ -245,7 +348,7 @@ class NativeButtonsTest {
         assertEquals(listOf(2, 4, 6), ids())
         assertSame(view, view(share.id))
         assertTrue(view.isFocused)
-        assertEquals(176, view.left)
+        assertEquals(176, place(view).left)
 
         // A change of the theme sends the whole scene again, in new objects.
         button(share.id, 176f)
@@ -321,11 +424,9 @@ class NativeButtonsTest {
         bar.clipW = 28f
         bar.clipH = 48f
         update()
-        assertEquals(292, view.left)
         assertTrue(changed(40, 40))
         assertEquals("The highlight is not the button's", listOf(48, 48), listOf(view.width, view.height))
-        val sight = Rect().also(view::getFocusedRect)
-        assertEquals("The arrow keys go by a part out of sight", Rect(0, 0, 28, 48), sight)
+        assertEquals("The arrow keys go by a part out of sight", Rect(292, 0, 320, 48), place(view))
         bar.clipEnabled = false
 
         // What lies above the button in the scene lies above its highlight.

@@ -25,7 +25,15 @@ class ExactFoldBridge(
         val horizontal: Boolean = false,
         val hingeYDp: Int = 0,
         val hingeHDp: Int = 0,
-    )
+    ) {
+        /** Returns whether the native library took the posture. */
+        internal fun send(session: Long): Boolean = try {
+            Native.setFoldGeometry(session, dualScreen, horizontal, hingeXDp, hingeWDp, hingeYDp, hingeHDp)
+            true
+        } catch (_: UnsatisfiedLinkError) {
+            false
+        }
+    }
 
     private var layoutComponent: Any? = null
     private var listenerProxy: Any? = null

@@ -1,0 +1,9 @@
+type Stop = { name: string }
+
+component App:
+  resource board = board("4") as shape Stop
+  resource nearest = nearest(2) as shape Stop
+  view:
+    column:
+      text board.name
+      text nearest.name

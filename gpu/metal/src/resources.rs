@@ -233,9 +233,15 @@ impl MetalDevice {
                         1
                     };
                     self.count.allocations(1);
-                    let raw = ffi::texture(&self.raw, d, levels).ok_or_else(|| {
-                        fail("Metal texture allocation failed; fix: reduce dimensions".into())
-                    })?;
+                    let raw = match self.layer_memory.get(&id) {
+                        Some(memory) => memory.texture(&self.raw, d, levels).ok_or(
+                            "a texture unlike the layer memory it was given; fix: one level and \
+                             sample of Bgra8Unorm, of the memory's size",
+                        ),
+                        None => ffi::texture(&self.raw, d, levels)
+                            .ok_or("Metal texture allocation failed; fix: reduce dimensions"),
+                    }
+                    .map_err(|reason| fail(reason.into()))?;
                     Object::Texture(TextureData {
                         raw,
                         desc: d.clone(),
@@ -382,6 +388,8 @@ impl MetalDevice {
         if !pending.is_empty() {
             self.finish_pipelines(&mut pending, &mut staged)?;
         }
+        self.layer_memory
+            .retain(|id, _| !staged.objects.contains_key(&(Kind::Texture as u32, *id)));
         Ok(staged)
     }
 

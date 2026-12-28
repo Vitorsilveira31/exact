@@ -23,6 +23,7 @@ pub struct Span {
     pub range: DWRITE_TEXT_RANGE,
     pub face: Face,
     pub ink: Option<u32>,
+    language: Language,
 }
 
 #[derive(Default)]
@@ -31,14 +32,24 @@ pub struct Runs {
     pub spans: Vec<Span>,
 }
 
+/// The system's font for a generic family, by its place in the plan's first stacks (LLP 1019 D1).
+pub(crate) fn generic(stack: u16) -> windows::core::PCWSTR {
+    match stack {
+        3 | 4 => w!("Georgia"),
+        5 | 6 => w!("Consolas"),
+        _ => w!("Segoe UI"),
+    }
+}
+
 impl Face {
-    /// The generic families in the plan's order (LLP 1019 D1).
     pub fn family(&self) -> windows::core::PCWSTR {
-        match self.family {
-            3 | 4 => w!("Georgia"),
-            5 | 6 => w!("Consolas"),
-            _ => w!("Segoe UI"),
-        }
+        generic(self.family)
+    }
+
+    /// What picks the font of a run.
+    #[cfg(feature = "forms")]
+    fn picks(&self) -> (u16, u16, bool, f32) {
+        (self.family, self.weight, self.italic, self.size)
     }
 
     pub fn slant(&self) -> DWRITE_FONT_STYLE {
@@ -109,13 +120,23 @@ impl Face {
                 range,
             )?;
         }
-        if self.tabular {
-            let figures = factory.CreateTypography()?;
-            figures.AddFontFeature(DWRITE_FONT_FEATURE {
-                nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
-                parameter: 1,
-            })?;
-            layout.SetTypography(&figures, range)?;
+        if self.spacing != 0. || self.tabular {
+            let features = factory.CreateTypography()?;
+            let set = |tag, parameter| {
+                features.AddFontFeature(DWRITE_FONT_FEATURE {
+                    nameTag: tag,
+                    parameter,
+                })
+            };
+            if self.spacing != 0. {
+                // Spaced letters form no optional ligatures (CSS Text 3 §7.2).
+                set(DWRITE_FONT_FEATURE_TAG_STANDARD_LIGATURES, 0)?;
+                set(DWRITE_FONT_FEATURE_TAG_CONTEXTUAL_LIGATURES, 0)?;
+            }
+            if self.tabular {
+                set(DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1)?;
+            }
+            layout.SetTypography(&features, range)?;
         }
         if self.decoration & 1 != 0 {
             layout.SetUnderline(true, range)?;
@@ -129,7 +150,14 @@ impl Face {
 
 impl Runs {
     /// Append text and collapse white space across the boundary between runs.
-    pub fn push(&mut self, text: &str, space: WhiteSpace, face: Face, ink: Option<u32>) {
+    pub fn push(
+        &mut self,
+        text: &str,
+        space: WhiteSpace,
+        face: Face,
+        ink: Option<u32>,
+        language: Language,
+    ) {
         let start = self.chars.len() as u32;
         if space.preserves() {
             self.chars.extend(text.encode_utf16());
@@ -154,6 +182,7 @@ impl Runs {
             },
             face,
             ink,
+            language,
         });
     }
 
@@ -179,7 +208,13 @@ impl Runs {
         let space = request.paragraph.white_space;
         let mut runs = Self::default();
         for run in request.runs {
-            runs.push(&run.text, space, Face::styled(&run.style), None);
+            runs.push(
+                &run.text,
+                space,
+                Face::styled(&run.style),
+                None,
+                run.style.language,
+            );
         }
         runs.finish(space)
     }
@@ -189,7 +224,7 @@ impl Runs {
     pub fn joined(view: &View<'_>, label: Label<'_>) -> Self {
         let mut runs = Self::default();
         let lead = Face::of(view, label.face);
-        runs.push("", WhiteSpace::Pre, lead, None);
+        runs.push("", WhiteSpace::Pre, lead, None, language(view, label.face));
         for run in label.runs {
             let face = Face {
                 decoration: run.decoration,
@@ -197,7 +232,7 @@ impl Runs {
             };
             let ink = (run.ink != label.ink).then_some(run.ink);
             let text = &label.text[run.bytes.clone()];
-            runs.push(text, WhiteSpace::Pre, face, ink);
+            runs.push(text, WhiteSpace::Pre, face, ink, language(view, run.node));
         }
         runs
     }
@@ -211,17 +246,46 @@ impl Runs {
     pub fn plain(&self) -> bool {
         let base = self.spans[0].face;
         let mut shown = self.spans.iter().filter(|s| s.range.length != 0);
-        shown.all(|s| s.ink.is_none() && s.face == base)
+        shown.all(|s| s.ink.is_none() && s.face == base && s.language == self.spans[0].language)
     }
 
-    pub fn apply(
-        &self,
-        factory: &IDWriteFactory,
-        layout: &IDWriteTextLayout,
-        base: &Face,
-    ) -> Result<()> {
-        for span in self.spans.iter().filter(|s| s.range.length != 0) {
-            unsafe { span.face.apply(factory, layout, base, span.range)? };
+    pub fn apply(&self, measure: &Measurer, layout: &IDWriteTextLayout, base: &Face) -> Result<()> {
+        for Span {
+            range,
+            face,
+            language,
+            ..
+        } in self.spans.iter().filter(|s| s.range.length != 0)
+        {
+            if *language != Language::default() {
+                let mut tag = [0u16; Language::ROOM + 1];
+                for (dst, byte) in tag.iter_mut().zip(language.bytes()) {
+                    *dst = byte.into();
+                }
+                unsafe {
+                    layout.SetLocaleName(windows::core::PCWSTR(tag.as_ptr()), *range)?;
+                }
+            }
+            #[cfg(feature = "forms")]
+            if let Some(list) = measure.list(face)? {
+                let start = range.startPosition as usize;
+                let text = &self.chars[start..start + range.length as usize];
+                let packed = Face {
+                    family: face.family,
+                    weight: face.weight,
+                    italic: face.italic,
+                    ..*base
+                };
+                unsafe {
+                    if face.picks() != base.picks() {
+                        list.set(layout, *range)?;
+                    }
+                    list.share(layout, text, range.startPosition)?;
+                    face.apply(&measure.factory, layout, &packed, *range)?;
+                }
+                continue;
+            }
+            unsafe { face.apply(&measure.factory, layout, base, *range)? };
         }
         Ok(())
     }

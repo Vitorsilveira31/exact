@@ -1,7 +1,7 @@
 //! The controls of a page's `header` that the native bar takes.
 
-use super::bars::{bar_disabled, is_header, search_fields};
-use super::{appearance_none, has_prop, literal_string, names_role, node_styles};
+use super::bars::{bar_disabled, bottom_toolbar, is_header, search_fields};
+use super::{appearance_none, has_prop, literal_string, may_return_word, names_role, node_styles};
 use exact_apple_stamp::popovers::last_prop;
 use exact_core_plan::{handles, literal_text, literal_value, BindingKey, ComponentCache, Mounts};
 use exact_plan::{EventKind, NodesId, NodesRow, Plan, Value};
@@ -39,26 +39,55 @@ pub(super) fn bars(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
     bars
 }
 
-/// Whether UIKit presents a page with a header. The native engine takes that header out of the
-/// page, so only the bar can show its title and buttons. The small engine leaves it in the page.
+/// The pages that show a header as their bar in every state.
+pub(super) fn always(plan: &Plan, mounts: &Mounts) -> BTreeSet<NodesId> {
+    let fixed = |id: &NodesId| {
+        let header = plan.node(*id);
+        // A conditional sibling before the header would take its place.
+        (header.parent).is_some_and(|page| plan.node(page).arm == header.arm)
+            && header.order == 0
+            && !has_prop(plan, &header, PropId::Popover)
+            && !node_styles(plan, &header)
+                .any(|b| b.is_style(StyleId::Display) && may_return_word(plan, &b, "none"))
+    };
+    (bars(plan, mounts).iter().filter(|id| fixed(id)))
+        .filter_map(|&id| plan.node(id).parent)
+        .collect()
+}
+
+/// Whether this is the page that Contract adds for an unknown address. It repeats the only title
+/// of its header in its text.
+pub(super) fn added_page(plan: &Plan, page: NodesId) -> bool {
+    let within = |node: &NodesRow| node.parent.and_then(|id| plan.node(id).parent) == Some(page);
+    let in_header = |node: &NodesRow| {
+        node.parent
+            .is_some_and(|id| is_header(plan, &plan.node(id)))
+    };
+    let mut marked = false;
+    plan.nodes.iter().filter(within).all(|node| {
+        marked |= literal_text(plan, &node, PropId::TestId) == Some("not-found-title");
+        !in_header(&node) || literal_text(plan, &node, PropId::Text) == Some("Not Found")
+    }) && marked
+}
+
+/// Whether UIKit presents a page with a header or a bottom toolbar, which its bars show.
 pub(crate) fn presented(plan: &Plan) -> bool {
     // Contract gives each navigation root a `navigationBack`, empty when the author wrote none.
     let root = |node: &NodesRow| has_prop(plan, node, PropId::NavigationBack);
-    // The page that Contract adds for an unknown address repeats its only title in its text.
-    let added = |page: NodesId, header: NodesId| {
-        plan.nodes.iter().all(|node| {
-            node.parent != Some(header)
-                || literal_text(plan, &node, PropId::Text) == Some("Not Found")
-        }) && plan.nodes.iter().any(|node| {
-            literal_text(plan, &node, PropId::TestId) == Some("not-found-title")
-                && node.parent.and_then(|body| plan.node(body).parent) == Some(page)
-        })
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let mut toolbar = false;
+    mounts.visit_child_sites(|id, parent, _| {
+        let page = plan.node(parent);
+        toolbar |= bottom_toolbar(plan, &plan.node(id))
+            && has_prop(plan, &page, PropId::NavigationKey)
+            && !root(&page);
+    });
+    let header = |id| {
+        (plan.node(id).parent).is_none_or(|page| !root(&plan.node(page)) && !added_page(plan, page))
     };
-    let bars = bars(plan, &Mounts::new(plan, &mut ComponentCache::default()));
     plan.nodes.iter().any(|node| root(&node))
-        && bars.into_iter().any(|id| {
-            (plan.node(id).parent).is_none_or(|page| !root(&plan.node(page)) && !added(page, id))
-        })
+        && (toolbar || bars(plan, &mounts).into_iter().any(header))
 }
 
 /// What the bar of a page can hold besides text.
@@ -68,6 +97,10 @@ pub struct Controls {
     pub action: bool,
     /// A search field.
     pub search: bool,
+    /// A tab list.
+    pub segments: bool,
+    /// A decorative bundled image beside the heading.
+    pub wordmark: bool,
 }
 
 /// The controls that the engine can take out of a page with its header, by the rule of
@@ -127,9 +160,40 @@ pub fn controls(plan: &Plan) -> Controls {
         })
         .flat_map(|node| around(&node))
         .collect();
+    let mut groups = BTreeSet::new();
+    let mut pairs = BTreeSet::new();
+    mounts.visit_child_sites(|id, parent, _| {
+        if bars.contains(&parent) {
+            groups.insert(id);
+        }
+        let node = plan.node(id);
+        if node.node_type == NodeType::Text as u8
+            && is(&node, PropId::AccessibilityRole, "heading")
+            && !last_prop(plan, &node, PropId::AccessibilityHeadingLevel)
+                .is_some_and(|b| literal_value(plan, &b) == Some(Value::Number(1.0)))
+            && !never(&node)
+        {
+            pairs.insert(parent);
+        }
+    });
+    let mut wordmark = false;
+    mounts.visit_child_sites(|id, parent, _| {
+        let node = plan.node(id);
+        wordmark |= groups.contains(&parent)
+            && pairs.contains(&parent)
+            && node.node_type == NodeType::Image as u8
+            && last_prop(plan, &node, PropId::ImageSource).is_some_and(|b| {
+                literal_string(plan, b.expr).is_none_or(|src| src.starts_with("assets/"))
+            })
+            && last_prop(plan, &node, PropId::AccessibilityLabel)
+                .is_some_and(|b| literal_string(plan, b.expr).is_none_or(str::is_empty))
+            && !never(&node)
+            && !held(&node).is_empty();
+    });
     let mut tapped = BTreeSet::new();
     let mut nodes = (0..).map(NodesId).zip(plan.nodes.iter());
     Controls {
+        wordmark,
         action: nodes.any(|(id, node)| {
             if keeps(id) {
                 return false;
@@ -143,6 +207,12 @@ pub fn controls(plan: &Plan) -> Controls {
             !held.is_empty() && bar_action(plan, &node, titles.contains(&id))
         }),
         search: search_fields(plan).any(|node| !never(&node) && !held(&node).is_empty()),
+        segments: plan.nodes.iter().any(|node| {
+            last_prop(plan, &node, PropId::AccessibilityRole)
+                .is_some_and(|b| names_role(plan, b.expr, &["tablist"]))
+                && !never(&node)
+                && !held(&node).is_empty()
+        }),
     }
 }
 

@@ -1,16 +1,52 @@
 import AppKit
 
+// The corner radii of a shadow, clockwise from the top left.
+private struct MacShadowCorners: Hashable {
+  var x, y: SIMD4<Float>
+  var even: Bool { x.min() == x.max() && x == y }
+  var largest: CGFloat { CGFloat(max(x.max(), y.max())) }
+
+  func fitted(to size: CGSize) -> Self {
+    let across = max(x[0] + x[1], x[3] + x[2], 0.001)
+    let down = max(y[0] + y[3], y[1] + y[2], 0.001)
+    let fit = min(1, Float(size.width) / across, Float(size.height) / down)
+    return Self(x: x * fit, y: y * fit)
+  }
+
+  // The corners of the padding box, inside the top, right, bottom and left edges.
+  func inside(_ edges: SIMD4<Float>) -> Self {
+    let e = edges
+    return Self(
+      x: pointwiseMax(x - SIMD4(e[3], e[1], e[1], e[3]), .zero),
+      y: pointwiseMax(y - SIMD4(e[0], e[0], e[2], e[2]), .zero))
+  }
+
+  // Fitted corners around `box` grown by `spread` (CSS Backgrounds 3 §7.1.1).
+  @MainActor func path(in box: CGRect, spread: CGFloat = 0) -> CGPath {
+    let rect = box.insetBy(dx: -spread, dy: -spread)
+    guard !rect.isEmpty else { return CGMutablePath() }
+    let s = Float(spread)
+    func grow(_ r: Float) -> Float {
+      s <= 0 || r >= s ? max(0, r + s) : r + s * (1 + pow(r / s - 1, 3))
+    }
+    var grown = self
+    for i in 0..<4 { (grown.x[i], grown.y[i]) = (grow(x[i]), grow(y[i])) }
+    return MacBoxBorder(x: grown.x, y: grown.y).path(in: rect)
+  }
+}
+
 // An outer shadow is a noninteractive sibling so the target's clip cannot cut it off.
 private final class MacOuterShadowView: SceneIdentifiedView {
   struct Raster: Hashable {
     let color: UInt32
     let offset: CGSize
     let blur, corner, inset, spread: CGFloat
+    var uneven: MacShadowCorners?
     var size: CGSize
     var scale: CGFloat = 1
     var space: CGColorSpace = macDeviceRGB
 
-    func draw() -> CGImage? {
+    @MainActor func draw() -> CGImage? {
       let bounds = CGRect(origin: .zero, size: size)
       let box = bounds.insetBy(dx: inset, dy: inset)
       let rect = box.insetBy(dx: -spread, dy: -spread)
@@ -32,11 +68,13 @@ private final class MacOuterShadowView: SceneIdentifiedView {
           return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
         }
         ctx.addRect(bounds)
-        ctx.addPath(path(box, corner))
+        ctx.addPath(uneven?.path(in: box) ?? path(box, corner))
         ctx.clip(using: .evenOdd)
         // Move the opaque fill off the bitmap so it cannot leak through the antialiased clip.
         ctx.translateBy(x: -width / scale, y: 0)
-        ctx.addPath(path(rect, corner > 0 ? corner + spread : 0))
+        ctx.addPath(
+          uneven?.path(in: box, spread: spread)
+            ?? path(rect, corner > 0 ? corner + spread : 0))
         ctx.fillPath()
       }
     }
@@ -76,7 +114,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     layer.contentsScale = key.scale
     layer.contentsGravity = w < 1 || h < 1 ? .resize : .bottomLeft
     layer.contentsCenter = CGRect(x: x, y: y, width: w, height: h)
-    layer.contents = images?.image(for: key, key.draw)
+    layer.contents = images?.image(for: key) { key.draw() }
   }
 }
 
@@ -85,7 +123,8 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     let wire: String
     let dark, hidden: Bool
     let size, bounds: CGSize
-    let corner: CGFloat
+    let corners: MacShadowCorners
+    let edges: SIMD4<Float>
   }
 
   private final class Carriers {
@@ -110,15 +149,21 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     let entry = entries[id] ?? Carriers()
     if entry.paint?.wire != wire {
       guard let decoded = ShadowWire.decode(wire) else { return retire(id) }
+      // The uniform renderer draws those of a box itself.
+      if macosIsUniform, decoded.allSatisfy({ !($0.drop || $0.glyph) }) {
+        return retire(id)
+      }
       entry.specs = decoded.reversed().filter { !$0.drop }
       entries[id] = entry
     }
     let frame = view.frame
     let row: ExactScenePaint? = snapshot.row(id, .paint)
-    let base = row.map { MacBoxBorder(p: $0, dark: false).maxXRadius } ?? 0
+    let border = row.map { MacBoxBorder(p: $0, dark: false) }
+    let corners = MacShadowCorners(x: border?.x ?? .zero, y: border?.y ?? .zero)
     let paint = Paint(
       wire: wire, dark: host.isDarkAppearance, hidden: view.isHidden,
-      size: frame.size, bounds: view.bounds.size, corner: base)
+      size: frame.size, bounds: view.bounds.size, corners: corners,
+      edges: border?.widths ?? .zero)
     let changed = paint != entry.paint
     let position = (frame.origin, view.alphaValue, layer.zPosition)
     if !changed, let previous = entry.position, previous == position,
@@ -149,25 +194,45 @@ private final class MacOuterShadowView: SceneIdentifiedView {
           layer.insertSublayer(shape, at: UInt32(index))
         }
         guard changed else { continue }
-        let bounds = CGRect(origin: .zero, size: paint.bounds)
-        let radius = min(base, min(bounds.width, bounds.height) / 2)
-        shape.frame = bounds
-        shape.cornerRadius = radius
+        // The shadow falls inside the border, on the padding box.
+        let (size, edges) = (paint.bounds, paint.edges)
+        let (top, left) = (CGFloat(edges[0]), CGFloat(edges[3]))
+        let padding = CGRect(
+          x: left, y: top, width: max(0, size.width - left - CGFloat(edges[1])),
+          height: max(0, size.height - top - CGFloat(edges[2])))
+        let bounds = CGRect(origin: .zero, size: padding.size)
+        let inner = corners.fitted(to: size).inside(edges)
+        let uneven = inner.even ? nil : inner
+        let radius = min(inner.largest, min(bounds.width, bounds.height) / 2)
+        shape.frame = padding
+        shape.cornerRadius = uneven == nil ? radius : 0
+        // A box paints its own corners and has no mask for its shadows.
+        if let uneven {
+          let mask = shape.mask as? CAShapeLayer ?? MacBoxBorder.suppress(CAShapeLayer())
+          mask.path = uneven.path(in: bounds)
+          shape.mask = mask
+        } else if shape.mask != nil {
+          shape.mask = nil
+        }
         let offset = CGSize(width: dx, height: view.isFlipped ? dy : -dy)
         let sharp = blur == 0
         shape.fillColor = packedCGColor(sharp ? rgba : rgba | 255)
         shape.shadowColor = sharp ? nil : shape.fillColor
         shape.shadowOpacity = sharp ? 0 : Float(rgba & 255) / 255
-        shape.shadowOffset = sharp ? .zero : offset
         shape.shadowRadius = blur / 2
-        // The inverse path casts into the rounded cutout.
+        // The inverse path casts into the translated, rounded cutout. A hard edge is its own fill.
         let pad = max(blur * 2 + abs(spread) + max(abs(dx), abs(dy)) + 16, 32)
+        // Cast from beside the box, so the opaque caster stays outside. Core Animation and
+        // cacheDisplay disagree on the sign of a shadow's height, so only the width is used.
+        let away = sharp ? 0 : ceil(bounds.width + 2 * pad)
+        shape.shadowOffset = CGSize(width: away, height: 0)
         let path = CGMutablePath()
-        path.addRect(bounds.insetBy(dx: -pad, dy: -pad))
-        var hole = bounds.insetBy(dx: spread, dy: spread)
-        // A hard edge needs only the translated cutout and the authored fill alpha.
-        if sharp { hole = hole.offsetBy(dx: offset.width, dy: offset.height) }
-        if !hole.isEmpty {
+        path.addRect(bounds.insetBy(dx: -pad, dy: -pad).offsetBy(dx: -away, dy: 0))
+        let box = bounds.offsetBy(dx: offset.width - away, dy: offset.height)
+        let hole = box.insetBy(dx: spread, dy: spread)
+        if let uneven {
+          path.addPath(uneven.path(in: box, spread: -spread))
+        } else if !hole.isEmpty {
           let r = max(0, min(radius - spread, min(hole.width, hole.height) / 2))
           path.addRoundedRect(in: hole, cornerWidth: r, cornerHeight: r)
         }
@@ -199,10 +264,11 @@ private final class MacOuterShadowView: SceneIdentifiedView {
           }
         }
         if changed {
+          let uneven = corners.even ? nil : corners.fitted(to: frame.size)
           carrier.raster = .init(
-            color: rgba, offset: CGSize(width: dx, height: dy),
-            blur: blur, corner: min(base, min(frame.width, frame.height) / 2), inset: pad,
-            spread: spread, size: target.size)
+            color: rgba, offset: CGSize(width: dx, height: dy), blur: blur,
+            corner: uneven?.largest ?? min(corners.largest, min(frame.width, frame.height) / 2),
+            inset: pad, spread: spread, uneven: uneven, size: target.size)
         }
       }
     }

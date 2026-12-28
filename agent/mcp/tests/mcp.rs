@@ -2,7 +2,7 @@
 //! replay/TOCTOU/approval protection, traversal-safe handoff URLs, host-only audit ring, and
 //! bounded stdio framing.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::io::Cursor;
@@ -10,7 +10,8 @@ use std::io::Cursor;
 use contract::agent_manifest::{agent_manifest, mcp_progressive_tools, AgentManifest};
 use exact_agent_mcp::{
     ApprovalRequest, CommittedChange, McpSession, OperationHost, OwnedDelegationPolicy, OwnedValue,
-    QueryPage, QueryRequest, RegisterError, RegisteredOperation, AUDIT_CAP, MAX_FRAME_BYTES,
+    QueryPage, QueryRequest, RegisterError, RegisteredOperation, SessionBudget, AUDIT_CAP,
+    MAX_FRAME_BYTES,
 };
 use exact_operation::form::{Builder, Checked, Compare as Cmp, Fields, Instruction, Type};
 use exact_operation::{EffectCeiling, Held, Reads, Value as OpValue};
@@ -171,6 +172,7 @@ struct InMemoryHost {
     key_calls: Cell<usize>,
     commits: usize,
     deny_approval: Option<String>,
+    asked_about: RefCell<Option<String>>,
 }
 
 struct InMemorySnapshot<'a>(&'a InMemoryHost);
@@ -215,7 +217,8 @@ impl OperationHost for InMemoryHost {
         InMemorySnapshot(self)
     }
 
-    fn approve(&self, _request: &ApprovalRequest<'_>) -> Result<(), String> {
+    fn approve(&self, request: &ApprovalRequest<'_>) -> Result<(), String> {
+        *self.asked_about.borrow_mut() = request.subject.map(str::to_owned);
         if let Some(reason) = &self.deny_approval {
             return Err(reason.clone());
         }
@@ -748,6 +751,114 @@ fn seeded_handoff_url_and_bounded_audit_ring() {
     assert!(last.seq > AUDIT_CAP as u64);
 }
 
+#[test]
+fn seeded_calls_name_their_object_and_client() {
+    let mut session = note_session(test_manifest());
+    session.host_mut().seed_note("n1", "Draft", "open");
+    session
+        .register_operation(RegisteredOperation {
+            name: "renameNote".into(),
+            description: "Rename a note.".into(),
+            form: rename_note_checked(),
+            param_names: vec!["id".into(), "title".into()],
+            refusal_codes: vec!["NOT_FOUND".into(), "LOCKED".into()],
+            handoff_route: None,
+        })
+        .unwrap();
+    session
+        .register_operation(RegisteredOperation {
+            name: "peekSecret".into(),
+            description: "Touch disallowed collection 7.".into(),
+            form: secret_collection_checked(),
+            param_names: vec!["id".into()],
+            refusal_codes: vec!["MISSING".into()],
+            handoff_route: None,
+        })
+        .unwrap();
+    session.set_subject("peekSecret", "id").unwrap();
+    assert_eq!(
+        session.set_subject("dropNote", "id"),
+        Err(RegisterError::UnknownName("dropNote".into()))
+    );
+    assert_eq!(
+        session.set_subject("renameNote", "name"),
+        Err(RegisterError::InvalidParamName("name".into()))
+    );
+    session.set_subject("renameNote", "id").unwrap();
+    assert_eq!(session.client(), None);
+    let info = json!({"clientInfo":{"name":"Editor","version":"2"}});
+    rpc(
+        &mut session,
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":info}),
+    );
+    assert_eq!(session.client().unwrap().name, "Editor");
+    // The subject is for the app, not for the client.
+    let list = json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}});
+    assert!(!rpc(&mut session, list).to_string().contains("subject"));
+
+    let mut call = |tool: &str, arguments: Value| {
+        let params = json!({"name":tool,"arguments":arguments});
+        rpc(
+            &mut session,
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":params}),
+        );
+        let subject = session.audit_log().back().unwrap().subject.clone();
+        (subject, session.host().asked_about.take())
+    };
+    let rename = |id: &str| json!({"operation":"renameNote","args":{"id":id,"title":"Final"}});
+    let named = |id: &str| Some(id.to_owned());
+    assert_eq!(call("invoke", rename("n1")), (named("n1"), named("n1")));
+    // A call that is refused names what it asked for, on one line of limited length.
+    let long = format!("a\n\u{202e}b{}", "é".repeat(400));
+    let short = format!("ab{}", "é".repeat(254));
+    assert_eq!(call("invoke", rename(&long)), (Some(short), None));
+    // An operation without a subject does not take the one of the call before it.
+    let check = json!({"operation":"checkNote","args":{"id":"n1"}});
+    assert_eq!(call("invoke", check), (None, None));
+    let peek = |id: &str| json!({"operation":"peekSecret","args":{"id":id}});
+    assert_eq!(call("dry_run", peek("s1")), (named("s1"), None));
+    // Each candidate of a probe names its own, and other keys of the call name none.
+    let probe = json!({"candidates":[peek("s2"), peek("s3")]});
+    assert_eq!(call("probe", probe), (named("s3"), None));
+    let subjects = session.audit_log().iter().rev().take(2);
+    assert_eq!(
+        subjects.map(|e| e.subject.clone()).collect::<Vec<_>>(),
+        [named("s3"), named("s2")]
+    );
+
+    let budget = SessionBudget {
+        max_calls: session.budget_usage().calls,
+        ..SessionBudget::default()
+    };
+    session.set_session_budget(budget);
+    // Refused calls are in the log too. A read or a probe does not take the object of the call
+    // before it.
+    let refused = |name: &str| json!({"name":name,"arguments":rename("n1")});
+    for (method, params) in [
+        ("tools/call", refused("invoke")),
+        ("resources/read", json!({"uri":"exact://manifest"})),
+        ("tools/call", refused("invoke")),
+        ("tools/call", refused("probe")),
+    ] {
+        rpc(
+            &mut session,
+            json!({"jsonrpc":"2.0","id":4,"method":method,"params":params}),
+        );
+    }
+    let subjects = session.audit_log().iter().rev().take(4);
+    assert_eq!(
+        subjects.map(|e| e.subject.clone()).collect::<Vec<_>>(),
+        [None, named("n1"), None, named("n1")]
+    );
+    // A second `initialize` does not rename the client that got consent.
+    let info = json!({"clientInfo":{"name":"Other"}});
+    rpc(
+        &mut session,
+        json!({"jsonrpc":"2.0","id":5,"method":"initialize","params":info}),
+    );
+    assert_eq!(session.client().unwrap().name, "Editor");
+}
+
 fn note_session(manifest: AgentManifest) -> McpSession<InMemoryHost> {
     let policy = OwnedDelegationPolicy {
         ceiling: EffectCeiling::AllowBoundedWrites,
@@ -956,3 +1067,7 @@ fn seeded_local_drop_cancels_pending_consent() {
     drop(server);
     assert!(finished.try_recv().unwrap(), "store closed");
 }
+
+#[cfg(unix)]
+#[path = "mcp/http.rs"]
+mod http;

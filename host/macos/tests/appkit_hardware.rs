@@ -33,6 +33,15 @@ fn run_with_probe_and_script(
     probe_path: &Path,
     script: Option<&str>,
 ) -> serde_json::Value {
+    run_with_probe_and_options(exec, probe_path, script, &[])
+}
+
+fn run_with_probe_and_options(
+    exec: &Path,
+    probe_path: &Path,
+    script: Option<&str>,
+    more: &[&str],
+) -> serde_json::Value {
     let _ = fs::remove_file(probe_path);
     let mut cmd = Command::new(exec);
     cmd.args([
@@ -41,14 +50,17 @@ fn run_with_probe_and_script(
         probe_path.to_str().unwrap(),
         "--exact-exit-after-probe",
     ]);
+    cmd.args(more);
     if let Some(s) = script {
         cmd.args(["--exact-script", s]);
     }
     let status = run_probe_command(exec, &mut cmd);
-    assert!(status.success(), "{} exited with {status}", exec.display());
     let text = fs::read_to_string(probe_path)
         .unwrap_or_else(|e| panic!("read probe {}: {e}", probe_path.display()));
-    serde_json::from_str(&text).unwrap()
+    let probe: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let missed = !probe["script"]["reasons"].is_null();
+    assert_eq!(status.code(), Some(missed.into()), "{probe}");
+    probe
 }
 
 fn run_probe_command(exec: &Path, cmd: &mut Command) -> std::process::ExitStatus {
@@ -184,6 +196,8 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
     };
     run_swift(&[
         field_input::text_comparison(),
+        section("private let macAreaInset", "/// What AppKit adds"),
+        "let macFieldBorder: (line: Float, area: Float) = (0, 0)",
         section("private let macAreaLight", "extension NSTextField {"),
         section(
             "class SceneTextAreaView:",
@@ -194,9 +208,14 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
             "extension SessionView {",
         ),
         include_str!("../../../apple/selection/TextReplacement.swift"),
+        include_str!("../../../apple/selection/EditorText.swift"),
         include_str!("../swift/ReplaceText.swift"),
         include_str!("../swift/PlainReplacement.swift"),
         include_str!("FieldSelectionStub.swift"),
+        // The stub of a plan without `maxlength`.
+        "@MainActor func insertAppText(_ editor: NSTextView, _ text: String, _ range: NSRange) { editor.insertText(text, replacementRange: range) }",
+        include_str!("../swift/WritingSuggestionsStub.swift"),
+        include_str!("../swift/CompositionStartStub.swift"),
         include_str!("../swift/Composition.swift")
             .split("extension SessionView")
             .next()
@@ -204,6 +223,7 @@ fn seeded_text_area_undo_cannot_escape_the_edited_note() {
         include_str!("Replacement.swift"),
         include_str!("../swift/MarkdownImages.swift"),
         include_str!("ImageReplacement.swift"),
+        include_str!("EditorText.swift"),
     ]);
 }
 
@@ -256,7 +276,10 @@ fn appkit_reports_title_and_toolbar_bands_at_fixed_size() {
         include_str!("../swift/ViewInsets.swift"),
         include_str!("Viewport.swift"),
     ]);
-    let leaked = source.replace(", window.contentView === view", "");
+    let leaked = source.replace(
+        "window.contentView === view || pageBesideSidebar(window) === view",
+        "true",
+    );
     assert_ne!(leaked, source);
     let result = Command::new("xcrun")
         .args(["swift", "-e", &leaked])
@@ -275,6 +298,29 @@ fn appkit_reports_the_system_scheme_under_window_overrides() {
         include_str!("../swift/SystemScheme.swift"),
         include_str!("SystemScheme.swift"),
     ]);
+}
+
+#[test]
+fn appkit_reports_each_display_setting_that_the_app_reads() {
+    check_viewport(&[
+        include_str!("../swift/WindowInsets.swift"),
+        include_str!("../swift/SystemScheme.swift"),
+        include_str!("../swift/DisplayPreferences.swift"),
+        include_str!("DisplayPreferences.swift"),
+    ]);
+}
+
+#[test]
+fn show_borders_calls_back_while_somebody_observes_it() {
+    let source = [
+        include_str!("../swift/ShowBorders.swift"),
+        include_str!("ShowBorders.swift"),
+    ]
+    .join("\n");
+    let status = Command::new("xcrun")
+        .args(["swift", "-e", &source])
+        .status();
+    assert!(status.unwrap().success());
 }
 
 fn check_viewport(parts: &[&str]) -> String {
@@ -377,14 +423,19 @@ fn build_window_fixture(
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
     let shipped = product.bundle.join("Contents");
     let bundle_id = package::window_plist(&shipped, &contents, &root, name, mode);
-    if name == "ListVideo" {
+    if matches!(name, "ListVideo" | "ListAudio") {
         // Offscreen windows can mount the first row before exerciseWindow runs.
         let data = root
             .join("Library/Application Support")
             .join(bundle_id)
             .join("data");
         fs::create_dir_all(&data).unwrap();
-        fs::copy(app.join("assets/clip.mp4"), data.join("saved.mp4")).unwrap();
+        let (source, saved) = if name == "ListAudio" {
+            ("tone.wav", "next.wav")
+        } else {
+            ("clip.mp4", "saved.mp4")
+        };
+        fs::copy(app.join("assets").join(source), data.join(saved)).unwrap();
     }
     assert!(Command::new("/bin/cp")
         .arg("-R")
@@ -413,10 +464,8 @@ fn build_window_fixture(
     fs::write(&entry, format!("{fixture}\n{exercise}")).unwrap();
     let mut compile = Command::new("xcrun");
     compile.args(["--sdk", "macosx", "swiftc"]);
-    if selected.captured.is_some_and(|c| c.shown) {
-        compile.args(["-D", "CAPTURED_SHOWN"]);
-    }
     compile
+        .args(exact_macos::select::swift_defines(&selected))
         .args([
             "-parse-as-library",
             "-swift-version",
@@ -447,6 +496,7 @@ fn build_window_fixture(
             "App.swift" => entry.clone(),
             "Input.swift" if live => mail::window_input(&root, "MailWheelWindow"),
             "Input.swift" if name == "ListWindows" => mail::window_input(&root, "PageWindow"),
+            "Input.swift" if name == "ListScreen" => mail::window_input(&root, "ScreenWindow"),
             "Input.swift" if name == "ListWeights" => mail::window_input(&root, "LabelScaleWindow"),
             "Input.swift" if name == "Words" => mail::window_input(&root, "WordsWindow"),
             "Input.swift" if name == "ListEditorEvents" => {
@@ -472,8 +522,26 @@ fn build_window_fixture(
         links = root.join("Links.swift");
         fs::write(&links, source).unwrap();
     }
+    if let Some((right, wrong)) = buttons::faces::seed(name) {
+        let source = fs::read_to_string(&links).unwrap();
+        assert!(source.contains(right), "{name} seeds nothing");
+        links = root.join("Links.swift");
+        fs::write(&links, source.replace(right, wrong)).unwrap();
+    }
     if name == "TextExport" {
         links = export::isolated_panel(&links, &root);
+    }
+    if name == "ListSheetReturn" {
+        // Let the host mount the authored editors. Supply only the plain paste action.
+        let source = fs::read_to_string(&links).unwrap();
+        let area = "typealias MacAreaView = SceneTextAreaView";
+        assert!(source.contains(area));
+        links = root.join("Links.swift");
+        fs::write(
+            &links,
+            source.replace(area, "typealias MacAreaView = SheetEditor"),
+        )
+        .unwrap();
     }
     if name == "ListProtocol" && selected.worker_engine {
         // Hold admission at the worker boundary until the test delivers the capacity wake.
@@ -489,6 +557,19 @@ fn build_window_fixture(
             );
         links = root.join("Links.swift");
         fs::write(&links, held).unwrap();
+    }
+    if name == "Panes" {
+        // The checks fill the worker's queue for the split.
+        let source = fs::read_to_string(&links).unwrap();
+        let binding = "private let macSetSplitWidth = ";
+        assert!(source.contains(binding) && selected.worker_engine);
+        let held = "@MainActor var macSplitQueueFull = false
+@MainActor private func macSetSplitWidth(
+  _ session: UnsafeMutableRawPointer, _ route: UInt32, _ width: UInt32
+) -> Int32 { macSplitQueueFull ? -2 : macSendSplitWidth(session, route, width) }
+private let macSendSplitWidth = ";
+        links = root.join("Links.swift");
+        fs::write(&links, source.replace(binding, held)).unwrap();
     }
     if name == "ListHeaders" {
         let source = fs::read_to_string(&links).unwrap();
@@ -539,16 +620,36 @@ fn build_window_fixture(
             "FormControls",
         ),
         (chrome, "Chrome"),
+        (
+            selected.context_menus && selected.native_hints && chrome,
+            "ToolbarMenu",
+        ),
         (selected.archive_plan.images, "Images"),
         (selected.tier2, "GlyphText"),
+        (selected.definitions, "Definitions"),
+        (selected.definitions && selected.tier2, "GlyphDefinitions"),
         (selected.character_ranges, "CharacterRange"),
         (selected.vectors, "Vectors"),
         (selected.custom_fonts, "Fonts"),
         (selected.clock, "Wake"),
         (selected.transport, "TransportHost"),
         (selected.video_controls, "VideoControls"),
+        (selected.video_picture, "MacVideoPicture"),
+        (selected.video_reports, "MacVideoReports"),
     ] {
-        if enabled {
+        if name == "ListScrollDrag" && file == "Scroll" {
+            let source = fs::read_to_string(host.join("Scroll.swift")).unwrap();
+            let scroll = root.join("Scroll.swift");
+            fs::write(
+                &scroll,
+                source.replace(
+                    "SceneScrollView: NSScrollView",
+                    "SceneScrollView: ReplayScrollView",
+                ),
+            )
+            .unwrap();
+            compile.arg(scroll);
+        } else if enabled {
             compile.arg(host.join(format!("{file}.swift")));
         }
     }
@@ -559,7 +660,7 @@ fn build_window_fixture(
         compile.arg(ws.join("apple/native-views/AppWorker.swift"));
     }
     if selected.tier2 {
-        for file in ["GlyphLayout", "GlyphCharacter"] {
+        for file in ["GlyphLayout", "GlyphInks", "GlyphCharacter"] {
             compile.arg(ws.join(format!("apple/selection/{file}.swift")));
         }
         compile.arg(work.join("ExglWire.swift"));
@@ -571,8 +672,20 @@ fn build_window_fixture(
         compile.args(["-D", "TEST_WORKER_ENGINE"]);
         compile.arg(ws.join("apple/worker/CoreTextMeasure.swift"));
     }
-    if selected.archive_plan.images || selected.video {
+    if selected.audio {
+        compile.arg(ws.join("apple/video/AudioPlayer.swift"));
+    }
+    if selected.archive_plan.images || selected.video || selected.audio {
         compile.arg(ws.join("apple/image-pipeline/ExactAppFiles.swift"));
+    }
+    if selected.video_part {
+        compile.arg(ws.join("apple/video/VideoPart.swift"));
+    }
+    if selected.video_picture {
+        compile.arg(ws.join("apple/video/VideoPicture.swift"));
+    }
+    if selected.video_reports {
+        compile.arg(ws.join("apple/video/VideoReports.swift"));
     }
     if selected.video {
         compile
@@ -582,20 +695,23 @@ fn build_window_fixture(
     if !config.url_schemes.is_empty() {
         compile.arg(work.join("ProtocolRoutes.swift"));
     }
-    if name == "Presenter" {
+    if matches!(name, "Presenter" | "Size") {
         compile
             .arg(work.join("AppModules.swift"))
             .arg(ws.join("modules/apple-runtime/ExactAppModules.swift"))
             .arg(ws.join("apple/native-views/NativeProviders.swift"))
             .arg(ws.join("apple/native-views/NativeMount.swift"))
             .arg(ws.join("apple/native-views/NativeViewHost.swift"))
-            .arg(app.join("modules/apple/Presenter.swift"));
+            .arg(app.join(format!("modules/apple/{name}.swift")));
     }
     if let Some(provider) = match name {
         "ProcessIdentity" => Some("-lLocalDiagnostics"),
-        "ListFileDrop" => Some("-lLocalReader"),
+        "ListFileDrop" | "Paste" | "PasteDirect" => Some("-lLocalReader"),
         "Activation" => Some("-lLocalAsker"),
         "Streams" => Some("-lLocalDeck"),
+        "Pads" => Some("-lLocalGamepad"),
+        "Definitions" => Some("-lExactDictionary"),
+        "Pasteboard" | "Article" | "Copied" => Some("-lExactClipboard"),
         _ => None,
     } {
         compile
@@ -606,24 +722,30 @@ fn build_window_fixture(
             .arg(&work)
             .args([provider, "-lExactAppModules", "-lExactModules"]);
     }
-    if name == "Library" {
-        for file in [
-            "NativeCalls",
-            "NativeProviders",
-            "NativeMount",
-            "NativeViewHost",
-        ] {
+    if matches!(name, "Library" | "Forms" | "Meter") {
+        if name == "Library" {
+            compile.arg(ws.join("apple/native-views/NativeCalls.swift"));
+        }
+        for file in ["NativeProviders", "NativeMount", "NativeViewHost"] {
             compile.arg(ws.join(format!("apple/native-views/{file}.swift")));
         }
         compile
             .arg(work.join("AppModules.swift"))
             .arg("-L")
             .arg(&work)
-            .args(["-lLocalLibrary", "-lLocalProbe"])
+            .args(match name {
+                "Forms" => &["-lLocalDeckPopup", "-lLocalImportBar"][..],
+                "Meter" => &["-lLocalDesktopWindow"],
+                _ => &["-lLocalLibrary", "-lLocalProbe"],
+            })
             .args(["-lExactAppModules", "-lExactModules"]);
     }
     if selected.archive_plan.clipboard_writer {
         mail::clipboard::link_named_board(&mut compile, &ws, &work, &root);
+    } else if selected.archive_plan.clipboard_html {
+        compile
+            .arg("-I")
+            .arg(ws.join("modules/packages/clipboard/swift/include"));
     }
     if selected.webview {
         compile.arg(ws.join("modules/packages/webview/swift/ExactWebView.swift"));
@@ -631,6 +753,17 @@ fn build_window_fixture(
     }
     if selected.vectors || selected.template_icons {
         compile.arg(ws.join("apple/vectors/swift/VectorRecord.swift"));
+    }
+    if selected.vector_dashes {
+        compile.arg(ws.join("apple/vectors/swift/VectorDashes.swift"));
+    }
+    if selected.uniform {
+        compile.args([host.join("Uniform.swift"), host.join("DrawnTexts.swift")]);
+        compile.args([ws.join("apple/uniform/Pages.swift"), work.join("uniform.o")]);
+        compile.arg("-I").arg(ws.join("uniform/apple/include"));
+        for framework in ["Metal", "MetalPerformanceShaders", "Accelerate"] {
+            compile.args(["-framework", framework]);
+        }
     }
     let core = if selected.tier2 {
         "rust-core-tier2"
@@ -650,20 +783,32 @@ fn build_window_fixture(
     home
 }
 
+fn launch_window<'a>(
+    root: &Path,
+    name: &str,
+    args: impl IntoIterator<Item = &'a str>,
+) -> std::process::Output {
+    let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
+    Command::new(executable)
+        .args(args)
+        .current_dir(root)
+        .env("HOME", root)
+        .env("CFFIXED_USER_HOME", root)
+        .env("TMPDIR", root)
+        .output()
+        .unwrap()
+}
+
 fn run_window<'a>(home: &tempfile::TempDir, name: &str, args: impl IntoIterator<Item = &'a str>) {
     let root = home.path().canonicalize().unwrap();
-    let executable = root.join(format!("{name}.app/Contents/MacOS/{name}"));
-    let result = Command::new(executable)
-        .args(args)
-        .current_dir(&root)
-        .env("HOME", &root)
-        .env("CFFIXED_USER_HOME", &root)
-        .env("TMPDIR", &root)
-        .output()
-        .unwrap();
+    let result = launch_window(&root, name, args);
     let stderr = String::from_utf8_lossy(&result.stderr);
     if name == "ListProtocol" && result.status.success() {
         assert!(stderr.contains("CommitRefused"), "{stderr}");
+    }
+    if name == "ListScreen" && result.status.success() {
+        let refused = stderr.matches("this window cannot enter full screen now");
+        assert_eq!(refused.count(), 4, "{stderr}");
     }
     if !result.status.success() || (name == "Fieldbook" && stderr.contains("exact-macos refusal:"))
     {
@@ -721,8 +866,10 @@ mod document;
 mod files;
 mod floor;
 mod geometry;
+mod guides;
 mod images;
 mod pages;
+mod panes;
 mod paste;
 mod reorder;
 mod slices;

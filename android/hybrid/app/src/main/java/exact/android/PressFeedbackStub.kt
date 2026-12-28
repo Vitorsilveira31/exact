@@ -18,6 +18,7 @@ internal fun PressFeedback.cancel() {}
 internal fun PressFeedback.clear() {}
 internal fun PressFeedback.sceneUpdated() {}
 internal fun PressFeedback.beginDraw() {}
+internal fun PressFeedback.forEachPressed(visit: (Int) -> Unit) {}
 internal fun PressFeedback.endDraw() {}
 internal fun PressFeedback.repaints(node: SceneNode) = false
 internal fun PressFeedback.visual(id: Int, base: GestureController.TransformState?) = base

@@ -2,15 +2,15 @@
 // name of either stream.
 @MainActor
 func exactSamples<Element: Sendable>(
-  _ stream: _Concurrency.AsyncStream<Element>, _ receive: @MainActor (Element) throws -> Void
+  _ stream: _Concurrency.AsyncStream<Element>, _ receive: @MainActor (Element) async throws -> Void
 ) async throws {
-  for await element in stream { try receive(element) }
+  for await element in stream { try await receive(element) }
 }
 
 @MainActor
 func exactSamples<Element: Sendable>(
   _ stream: _Concurrency.AsyncThrowingStream<Element, any Swift.Error>,
-  _ receive: @MainActor (Element) throws -> Void
+  _ receive: @MainActor (Element) async throws -> Void
 ) async throws {
-  for try await element in stream { try receive(element) }
+  for try await element in stream { try await receive(element) }
 }

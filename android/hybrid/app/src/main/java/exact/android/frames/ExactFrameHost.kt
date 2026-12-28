@@ -2,17 +2,19 @@ package exact.android
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Path
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Message
 import android.util.Log
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.webkit.*
 import android.widget.FrameLayout
 import java.nio.ByteBuffer
+import java.util.Random
 import java.util.UUID
-import kotlin.math.roundToInt
 
 internal const val WEB_FRAMES = true
 
@@ -41,12 +43,15 @@ internal fun SceneState.readFrameTail(
         check(id > 0) { "invalid iframe id" }
         if (kind == EXWR) {
             val command = buf.get().toInt()
-            check(command in 0..3) { "invalid iframe command" }
+            check(command in 0..5) { "invalid iframe command" }
             commands.add(FrameCommand(id, command, buf.int, readUtf8(buf)))
         } else {
             val flags = buf.get().toInt()
-            check(flags in 0..63) { "invalid iframe flags" }
-            updates[id] = FrameDocument(readUtf8(buf), flags)
+            val source = readUtf8(buf)
+            val tab = flags and 64 != 0
+            val partition = if (tab) readUtf8(buf) else ""
+            val origins = if (tab) readUtf8(buf) else ""
+            updates[id] = FrameDocument(source, flags, partition, origins, tab && buf.get().toInt() != 0)
         }
     }
     pages.putAll(updates)
@@ -57,16 +62,17 @@ internal inline fun SceneState.projectFrame(
     node: SceneNode,
     hidden: Int,
     height: Float,
+    density: Float,
     noinline transform: (Int) -> GestureController.TransformState?,
     size: (Float, Float) -> Unit,
 ): VideoProjection? {
-    val p = projectMediaGeometry(this, node, hidden, transform)
+    val p = projectMediaGeometry(this, node, hidden, density, transform)
     // WebView computes the initial page scale even behind a cover.
     size(p?.widthDp ?: node.shownWidth, p?.heightDp ?: node.shownHeight)
     return p?.takeUnless {
         coveredByLaterSibling(
             node.id, it.visLeft, it.visTop, it.visRight, it.visBottom, transform, height,
-            strictOpaqueUnrounded = true, requirePointerOpaque = true, hiddenReorderRowId = hidden,
+            strictOpaqueUnrounded = true, requirePointerOpaque = true, hiddenReorderRowId = hidden, density = density,
         )
     }
 }
@@ -81,6 +87,9 @@ internal class ExactFrameHost(
     private val pages = mutableMapOf<Int, FrameDocument>()
     private val mounts = mutableMapOf<Int, Mount>()
     private val commands = mutableListOf<FrameCommand>()
+
+    // An id that the app kept from an earlier process names no message of this one.
+    private var lastMessage = Random().nextInt()
 
     init {
         val videos = canvas.videoAncestorCheck
@@ -101,6 +110,8 @@ internal class ExactFrameHost(
 
     fun visible(id: Int) = mounts[id]?.visibility == View.VISIBLE
 
+    fun place(id: Int) = mounts[id]?.takeIf { it.visibility == View.VISIBLE }?.place
+
     fun clear(hard: Boolean) {
         pages.clear()
         commands.clear()
@@ -112,7 +123,7 @@ internal class ExactFrameHost(
 
     fun pause(paused: Boolean) {
         for (mount in mounts.values) if (!mount.page.gone) {
-            if (paused) mount.web.onPause() else mount.web.onResume()
+            if (paused) mount.pause() else mount.web.onResume()
         }
     }
 
@@ -125,10 +136,13 @@ internal class ExactFrameHost(
         }
         for ((id, page) in pages) {
             val node = scene.nodes[id] ?: continue
-            val mount = mounts.getOrPut(id) { Mount(node, page) }
+            val mount = mounts[id] ?: Mount(node, page).also {
+                mounts[id] = it
+                it.open()
+            }
             if (mount.page.gone) continue
             val p = scene.projectFrame(
-                node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas::gestureTransform,
+                node, canvas.hiddenReorderRowId(), canvas.height / canvas.density, canvas.density, canvas::gestureTransform,
             ) { w, h -> mount.resize(node, w, h) }
             mount.visibility = if (p == null) View.INVISIBLE else View.VISIBLE
             if (p != null) mount.place(node, p)
@@ -140,23 +154,42 @@ internal class ExactFrameHost(
     private inner class Mount(node: SceneNode, val page: FrameDocument) : FrameLayout(root.context) {
         private val idAtMount = node.id
         private val token = node.inputIdentity()
-        private val corners = Path()
+        private val corners = BoxPath()
         private val clip = Rect()
+        var place: MediaPlace? = null
+            private set
         private val radii = FloatArray(8) { Float.NaN }
         private val next = FloatArray(8)
         val web = WebView(context)
+
+        // The profile goes first: WebView takes none once it is in use.
+        private val refusal = prepareTab(web, page, ::hear)
+        private val replies = object : LinkedHashMap<Int, (String) -> Unit>() {
+            override fun removeEldestEntry(eldest: Map.Entry<Int, (String) -> Unit>) = size > MESSAGES
+        }
         private val client = FrameClient(page, ::dispose, ::send)
         private var shown = ""
+        private val drag = if (page.fits) FrameDrag(canvas, web, node.id) else null
+        private var fitted = ""
+        private var window: WebView? = null
 
         init {
-            addView(web)
-            root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1))
+            // With this height WebView lays the document out for its content, not for the view.
+            val height = if (page.fits) LayoutParams.WRAP_CONTENT else LayoutParams.MATCH_PARENT
+            addView(web, LayoutParams(LayoutParams.MATCH_PARENT, height))
+            root.addView(this, root.indexOfChild(canvas), LayoutParams(1, 1, Gravity.LEFT or Gravity.TOP))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            canvas.nodeViews[idAtMount] = this
+            if (FOCUS_PAIRS) tag = idAtMount
             canvas.acquireHardwareLayer()
             web.settings.apply {
                 allowFileAccess = false
                 allowContentAccess = false
                 setGeolocationEnabled(false)
-                setSupportMultipleWindows(true)
+                // Unless the app opens them, a tab follows a link to a new window itself. Another
+                // frame opens nothing.
+                setSupportMultipleWindows(page.partition.isEmpty() || page.opens)
+                domStorageEnabled = page.partition.isNotEmpty()
                 javaScriptEnabled = page.scripts
             }
             web.webViewClient = client
@@ -165,18 +198,45 @@ internal class ExactFrameHost(
                     if (state() != shown) send(FrameDocument.CHANGED)
                 }
 
+                override fun onCreateWindow(view: WebView, dialog: Boolean, gesture: Boolean, asked: Message): Boolean {
+                    if (!gesture || !page.opens) return false
+                    window?.destroy()
+                    window = windowOf(web, page, asked) { url ->
+                        val done = window ?: return@windowOf
+                        window = null
+                        // The window is still in its own callback.
+                        web.post { done.destroy() }
+                        if (url == null) Log.w(TAG, BLOCKED)
+                        else send(FrameDocument.WINDOW, message = if (dialog) "new-window" else "foreground-tab", destination = url)
+                    }
+                    return window != null
+                }
+
                 override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                     if (message.message() == BLOCKED) Log.w(TAG, BLOCKED)
                     return true
                 }
             }
+        }
+
+        fun open() {
+            if (refusal != null) return refuse(refusal)
             if (page.canLoad) {
                 page.ask()
                 web.loadUrl(client.url)
             } else Log.w(TAG, "Blocked iframe source")
         }
 
+        private fun refuse(reason: String) {
+            Log.w(TAG, reason)
+            send(FrameDocument.FAILED, "NotSupportedError", reason)
+        }
+
         fun run(command: FrameCommand) {
+            if (refusal != null) {
+                if (command.kind != 3 && command.kind != 4) refuse(refusal)
+                return
+            }
             when (command.kind) {
                 1 -> {
                     val url = command.url.trim { it <= ' ' }
@@ -184,8 +244,7 @@ internal class ExactFrameHost(
                     val host = Uri.parse("http://" + url.substringAfter(':').trimStart('/', '\\')).host
                     val opens = FrameDocument.link(Uri.parse(url).scheme) && host != ""
                     if (!opens && !url.equals("about:blank", true)) {
-                        Log.w(TAG, BLOCKED)
-                        return send(FrameDocument.FAILED, "NotSupportedError", "navigate takes an http or https address")
+                        return refuse("navigate takes an http or https address")
                     }
                     page.ask()
                     web.loadUrl(url)
@@ -193,6 +252,16 @@ internal class ExactFrameHost(
                 3 -> {
                     web.stopLoading()
                     if (page.stop()) send(FrameDocument.FAILED, "AbortError", "stopLoading")
+                }
+                4 -> replies[command.delta]?.invoke(command.url)
+                5 -> {
+                    if (page.partition.isEmpty()) return refuse("clearStorageData needs an iframe with a partition")
+                    clearTab(page) {
+                        if (!page.gone && target() != null) {
+                            page.ask()
+                            web.reload()
+                        }
+                    }
                 }
                 else -> {
                     if (command.delta != 0 && !web.canGoBackOrForward(command.delta)) {
@@ -216,8 +285,7 @@ internal class ExactFrameHost(
         // Eight lines that the engine reads in `input/frames.rs`.
         private fun send(event: Int, error: String = "", message: String = "", destination: String = "") {
             if (!page.listens(event)) return
-            val target = scene.nodes[idAtMount]
-            if (target == null || !current() || mounts[idAtMount] !== this) return
+            val target = target() ?: return
             val rev = scene.revision
             if (event == FrameDocument.LOAD) return report(rev, idAtMount, target.generation, 21, page.source)
             val state = state()
@@ -228,23 +296,85 @@ internal class ExactFrameHost(
             report(rev, idAtMount, target.generation, 3, lines.joinToString("\n"))
         }
 
+        override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+            if (!page.fits) return super.onMeasure(widthSpec, heightSpec)
+            setMeasuredDimension(MeasureSpec.getSize(widthSpec), MeasureSpec.getSize(heightSpec))
+            // Without a limit WebView asks for a new layout whenever the document changes its height.
+            web.measure(widthSpec, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+            fit()
+        }
+
+        override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+            // Under `max-height` the document is taller than the frame and scrolls in it.
+            if (page.fits) web.layout(0, 0, right - left, bottom - top)
+            else super.onLayout(changed, left, top, right, bottom)
+        }
+
+        // Three lines that the engine reads in `input/frames.rs`.
+        private fun fit() {
+            if (!page.loaded) return
+            val n = target() ?: return
+            // An animated frame passes through widths that the engine did not lay out.
+            if (web.measuredHeight <= 0 || measuredWidth != inner(n.width, n.borderLeft, n.borderRight)) return
+            val size = "${n.width}\n${web.measuredHeight / canvas.density}"
+            if (size == fitted) return
+            fitted = size
+            report(scene.revision, idAtMount, n.generation, 39, "$size\n${page.source}")
+        }
+
+        /** The whole pixels of a border. The page also lies under a pixel that the border fills in part. */
+        private fun inset(border: Float) = (border * canvas.density).toInt()
+
+        private fun inner(size: Float, start: Float, end: Float) =
+            (mediaPixels(size, canvas.density) - inset(start) - inset(end)).coerceAtLeast(1)
+
+        private fun target() = scene.nodes[idAtMount].takeIf { current() && mounts[idAtMount] === this }
+
+        // The platform gives the origin, and a reply that reaches only the document that asked.
+        private fun hear(text: String, origin: String, reply: (String) -> Unit) {
+            val target = target() ?: return
+            if (text.length > MESSAGE_LENGTH) {
+                Log.w(TAG, "Dropped an iframe message longer than $MESSAGE_LENGTH")
+                return
+            }
+            val number = ++lastMessage
+            replies[number] = reply
+            val message = "$idAtMount.$number\n$origin\n${page.source}\n$text"
+            report(scene.revision, idAtMount, target.generation, 22, message)
+        }
+
+        fun pause() {
+            web.onPause()
+            if (refusal == null) saveTab(page)
+        }
+
         fun current() = scene.nodes[idAtMount]?.inputToken === token
 
         fun dispose() {
+            drag?.cancel()
+            if (refusal == null) saveTab(page)
             visibility = View.INVISIBLE
             root.removeView(this)
+            canvas.nodeViews.remove(idAtMount, this)
             canvas.releaseHardwareLayer()
             canvas.invalidate()
             removeView(web)
+            window?.destroy()
             web.destroy()
         }
 
+        override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(info)
+            canvas.nodeViews.join(idAtMount, this, info)
+        }
+
         fun resize(n: SceneNode, width: Float, height: Float) {
-            val d = canvas.density
-            val w = ((width - n.borderLeft - n.borderRight) * d).roundToInt().coerceAtLeast(1)
-            val h = ((height - n.borderTop - n.borderBottom) * d).roundToInt().coerceAtLeast(1)
+            val w = inner(width, n.borderLeft, n.borderRight)
+            val h = inner(height, n.borderTop, n.borderBottom)
             if (layoutParams.width == w && layoutParams.height == h) return
-            layoutParams = LayoutParams(w, h)
+            // The engine drops a report for a width that it has left.
+            if (layoutParams.width != w) fitted = ""
+            layoutParams = LayoutParams(w, h, Gravity.LEFT or Gravity.TOP)
             radii[0] = Float.NaN
         }
 
@@ -252,33 +382,31 @@ internal class ExactFrameHost(
             val d = canvas.density
             val w = layoutParams.width
             val h = layoutParams.height
+            val left = inset(n.borderLeft)
+            val top = inset(n.borderTop)
+            val at = p.place(d)
+            place = at
             alpha = p.alpha
-            pivotX = (p.widthDp * 0.5f - n.borderLeft) * d
-            pivotY = (p.heightDp * 0.5f - n.borderTop) * d
-            translationX = (p.leftDp + n.borderLeft) * d
-            translationY = (p.topDp + n.borderTop) * d
+            pivotX = p.widthDp * 0.5f * d - left
+            pivotY = p.heightDp * 0.5f * d - top
+            translationX = (if (at.upright) at.left.toFloat() else p.leftDp * d) + left
+            translationY = (if (at.upright) at.top.toFloat() else p.topDp * d) + top
             scaleX = p.scale
-            scaleY = p.scale
+            scaleY = p.scaleY
             rotation = p.rotationDeg
-            clip.set(
-                ((p.localClipLeftDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
-                ((p.localClipTopDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
-                ((p.localClipRightDp - n.borderLeft) * d).roundToInt().coerceIn(0, w),
-                ((p.localClipBottomDp - n.borderTop) * d).roundToInt().coerceIn(0, h),
+            if (at.clip == null) clip.set(0, 0, w, h) else clip.set(
+                (at.clip.left - left).coerceIn(0, w),
+                (at.clip.top - top).coerceIn(0, h),
+                (at.clip.right - left).coerceIn(0, w),
+                (at.clip.bottom - top).coerceIn(0, h),
             )
             clipBounds = clip
-            fun corner(i: Int, r: Float, x: Float, y: Float) {
-                next[i] = (r - x).coerceAtLeast(0f) * d
-                next[i + 1] = (r - y).coerceAtLeast(0f) * d
-            }
-            corner(0, n.radiusTL, n.borderLeft, n.borderTop)
-            corner(2, n.radiusTR, n.borderRight, n.borderTop)
-            corner(4, n.radiusBR, n.borderRight, n.borderBottom)
-            corner(6, n.radiusBL, n.borderLeft, n.borderBottom)
+            n.radii(next, d)
+            val (above, after, below, before) = listOf(n.borderTop, n.borderRight, n.borderBottom, n.borderLeft).map { inset(it).toFloat() }
+            insetRadii(next, w + before + after, h + above + below, above, after, below, before)
             if (radii.contentEquals(next)) return
             next.copyInto(radii)
-            corners.rewind()
-            corners.addRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radii, Path.Direction.CW)
+            corners.setInnerBox(0f, 0f, w.toFloat(), h.toFloat(), radii)
             invalidate()
         }
 
@@ -292,12 +420,16 @@ internal class ExactFrameHost(
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
             if (event.actionMasked == MotionEvent.ACTION_DOWN &&
                 !clip.contains(event.x.toInt(), event.y.toInt())) return false
-            return super.dispatchTouchEvent(event)
+            return drag?.dispatch(event) { super.dispatchTouchEvent(it) } ?: super.dispatchTouchEvent(event)
         }
     }
 }
 
 private const val TAG = "ExactFrame"
+
+// The messages of one page that the app can still answer.
+private const val MESSAGES = 64
+internal const val MESSAGE_LENGTH = 65536
 
 private class FrameClient(
     private val page: FrameDocument,
@@ -337,12 +469,14 @@ private class FrameClient(
     }
 
     override fun onPageCommitVisible(view: WebView, url: String) {
-        if (page.scripts && (!page.inline || url != this.url)) view.evaluateJavascript(LINK_POLICY, null)
+        if (page.scripts && page.partition.isEmpty() && (!page.inline || url != this.url)) view.evaluateJavascript(LINK_POLICY, null)
     }
 
     override fun onPageFinished(view: WebView, url: String) {
         val failure = page.finish(url, view.url) ?: return
         if (failure.isNotEmpty()) return failed(failure)
+        // The document can have reached its height before it loaded.
+        if (page.fits) view.requestLayout()
         send(FrameDocument.LOAD, "", "", "")
         send(FrameDocument.SUCCEEDED, "", "", "")
     }

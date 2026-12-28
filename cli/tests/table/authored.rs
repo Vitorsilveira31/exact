@@ -27,7 +27,131 @@ fn android_accepts_both_reveals_and_still_locates_an_unsupported_file_input() {
 }
 
 #[test]
-fn android_rotation_requires_a_leaf_after_mounting() {
+fn file_pickers_admit_an_error_action_on_a_file_input() {
+    let source = br#"component App:
+  state problem = ""
+  action loaded(files: Picked[]):
+    problem = ""
+  action failedImport(message: string):
+    problem = message
+  view:
+    column:
+      input type="file" change=loaded error=failedImport aria-label="Import"
+      text problem
+"#;
+    let manifest = br#"{"app":{"id":"example.import","name":"Import"}}"#;
+    let check = |host: &str| {
+        let files: Files = &[("app.contract", source), ("app.json", manifest)];
+        run(&format!("exact check {host}"), files).0
+    };
+    for host in ["ios", "linux", "macos"] {
+        let out = check(host);
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    let out = check("android");
+    let found = finding(&out, "handlers.file-error").unwrap();
+    assert!(found.message.contains("iOS, Linux and macOS"), "{found:?}");
+    assert_eq!(
+        finding_sites(&out, "handlers.file-error"),
+        [("app.contract", 9)]
+    );
+}
+
+#[test]
+fn a_host_without_folders_or_a_computed_accept_names_what_works() {
+    let check = |host: &str, attribute: &str| {
+        let source = format!(
+            r#"component App:
+  state kinds = ".zip"
+  state count = 0
+  action loaded(files: Picked[]):
+    count = files.length
+  view:
+    column:
+      input type="file" {attribute} change=loaded aria-label="Import"
+      text `${{count}}`
+"#
+        );
+        let files: Files = &[("app.contract", source.as_bytes())];
+        run(&format!("exact check {host}"), files).0
+    };
+    for host in ["ios", "macos"] {
+        let out = check(host, "webkitdirectory=false");
+        assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+    }
+    for (attribute, message) in [
+        ("webkitdirectory=true", "cannot choose a folder"),
+        ("accept=kinds", "cannot read a computed `accept`"),
+    ] {
+        let out = check("linux", attribute);
+        assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+        for host in ["ios", "macos", "android", "windows"] {
+            let out = check(host, attribute);
+            // Android and Windows have no file input to fall back to.
+            let message = format!("{message} in a file input. On iOS and macOS, ");
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(&message)),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+}
+
+#[test]
+fn only_finder_drop_targets_admit_import_errors() {
+    let check = |host: &str, attributes: &str| {
+        let source = format!(
+            r#"component App:
+  state result = ""
+  action receive:
+    result = "Done"
+  action failed(message: string):
+    result = message
+  view:
+    column drop=receive {attributes}:
+      link href="/notes" draggable=true dataTransfer=DataTransfer(text="Tea", type="x-exact/card", data="42"):
+        text "Tea"
+      text result
+"#
+        );
+        run(
+            &format!("exact check {host}"),
+            &[("app.contract", source.as_bytes())],
+        )
+        .0
+    };
+    for host in ["ios", "macos", "android", "linux"] {
+        let out = check(host, r#"dropAccept="image/*, .csv""#);
+        if matches!(host, "ios" | "macos") {
+            assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
+        } else {
+            assert_ne!(out.exit_code, 0, "{host}");
+            assert!(
+                out.findings
+                    .iter()
+                    .any(|f| f.message.contains("dropAccept")),
+                "{host}: {:?}",
+                out.findings
+            );
+        }
+    }
+    let files = r#"dropAccept="x-exact/file" error=failed"#;
+    let out = check("macos", files);
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    for host in ["ios", "android", "linux", "macos"] {
+        let local = r#"dropAccept="x-exact/card" error=failed"#;
+        let out = check(host, if host == "macos" { local } else { files });
+        let refusal = finding(&out, "handlers.drop-error").expect(host);
+        assert!(refusal.message.contains("Remove `error`"), "{refusal:?}");
+    }
+    let out = check("macos", "");
+    let refusal = finding(&out, "handlers.drop-target").unwrap();
+    assert!(refusal.message.contains("text/csv,.csv"), "{refusal:?}");
+}
+
+#[test]
+fn android_rotation_refuses_a_field_inside_after_mounting() {
     let source = br#"component App:
   state shown = true
   view:
@@ -119,7 +243,7 @@ fn hostless_tests_run_actions_on_an_ios_card() {
 }
 
 #[test]
-fn hostless_test_refuses_a_style_with_unknown_layout() {
+fn a_test_runs_beside_a_style_that_the_host_refuses() {
     let files: Files = &[
         (
             "app.contract",
@@ -136,18 +260,14 @@ fn hostless_test_refuses_a_style_with_unknown_layout() {
 "#,
         ),
     ];
-    for line in [
-        "exact check ios app.contract",
-        "exact test app.test.contract",
-    ] {
-        let (out, _) = run(line, files);
-        assert!(out.exit_code != 0, "{line}: {out:?}");
-        assert!(
-            out.findings.iter().any(|f| f.message.contains("column")
-                || f.actual.as_deref().is_some_and(|a| a.contains("column"))),
-            "{line}: {out:?}"
-        );
-    }
+    let (out, _) = run("exact check ios app.contract", files);
+    assert!(out.exit_code != 0, "{out:?}");
+    let named = |f: &exact_diag::Diagnostic| {
+        f.message.contains("column") || f.actual.as_deref().is_some_and(|a| a.contains("column"))
+    };
+    assert!(out.findings.iter().any(named), "{out:?}");
+    let (out, _) = run("exact test app.test.contract", files);
+    assert_eq!(out.text, "1 tests, 0 failed", "{out:?}");
 }
 
 #[test]
@@ -208,7 +328,7 @@ fn a_hint_of_whole_characters_passes_its_driven_test() {
 fn check_pairs_unsupported_bindings_with_their_own_repairs() {
     let button = br#"component App:
   view:
-    button "Save" -exact-control-size="small"
+    button "Save" id="save" -exact-control-size="small"
 "#;
     let source = r#"component App:
   state size = "small"
@@ -249,18 +369,16 @@ fn check_pairs_unsupported_bindings_with_their_own_repairs() {
         };
         admitted("list.window-policy");
         admitted("prop.wakelock");
-        if host == "ios" {
+        if host != "macos" {
             admitted("prop.orientationlock");
         } else {
             refused("prop.orientationlock", "orientationlock", "orientation");
-        }
-        if host == "macos" {
             refused("value.style.resize", "resize", "textarea");
         }
         refused(
             "value.style.field_sizing",
             "field-sizing",
-            "`input` handler",
+            "`-exact-text-axis=\"vertical\"`. Give it `value` and an `input` handler",
         );
         assert!(
             finding(&report, "style.control_size").is_none(),
@@ -386,12 +504,12 @@ fn conditional_root_drawing_names_a_parent_that_admits_the_same_shapes() {
     let fixed = format!("{view}    column:\n      svg{inside}\n");
     let accepted = check(&fixed);
     assert_eq!(accepted.exit_code, 0, "{accepted:?}");
-    // An unrelated region failure must not blame the already-parented drawing.
+    // The condition in another drawing must not blame the already-parented one.
     let group = "      svg width=20 height=20:\n        g:\n          if on:\n            circle cx=5 cy=5 r=4\n";
     let alone = check(&format!("{view}    column:\n{group}"));
     assert_eq!(
-        finding_sites(&alone, "regions.container"),
-        [("app.contract", 7)]
+        finding_sites(&alone, "host.ios.vector"),
+        [("app.contract", 8)]
     );
     let nested = check(&format!("{fixed}{group}"));
     assert_ne!(nested.exit_code, 0);
@@ -502,6 +620,47 @@ component App:
 mod linux_planning;
 
 #[test]
+fn a_test_reads_that_a_forgotten_setting_is_not_kept() {
+    let contract = br#"component App:
+  state units = "C" persist
+  state forget = 0
+  action choose:
+    units = "F"
+  action reset:
+    if units != "C":
+      forget units
+  action forgetAll:
+    reset()
+    forget = forget + 1
+  view:
+    column:
+      text `${units} ${forget}` testId="shown"
+      button "F" press=choose testId="choose"
+      button "Reset" press=forgetAll testId="reset"
+"#;
+    let suite = r#"test "forgets":
+  stored units "K"
+  expect text "shown" == "K 0"
+  tap "reset"
+  expect text "shown" == "C 1"
+  reload
+  expect text "shown" == "C 0"
+  tap "choose"
+  reload
+  expect text "shown" == "F 0"
+"#;
+    let (out, _) = run(
+        "exact test",
+        &[
+            ("app.contract", contract),
+            ("app.test.contract", suite.as_bytes()),
+        ],
+    );
+    assert_eq!(out.exit_code, 0, "{:?}", out.findings);
+    assert_eq!(out.result["tests"].as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn seeded_live_rust_queries_cannot_be_repaired_by_generating_a_snapshot() {
     let contract = br#"component App:
   resource answer = countLetters("a") as shape number
@@ -563,6 +722,228 @@ exact-data-seam={path="../../sdk/data/seam"}"#;
             b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);",
         ),
     ]
+}
+
+const LIVE_APP: &[u8] = br#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}}}"#;
+const LIVE_QUERY: &[u8] = br#"component App:
+  state page = 1
+  resource count = articles(page) as shape number
+  view:
+    text count.toString()
+"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn live_rust_queries_need_a_standalone_ios_preview() {
+    use exact_apple_tool::build::resident::{InteractiveHost, Resident};
+    let app = super::Scratch::new(&live_files(LIVE_QUERY, LIVE_APP));
+    let preview = || Resident::preflight_interactive("dev", &app.0).unwrap().host;
+    assert!(
+        matches!(preview(), InteractiveHost::Standalone(reason) if reason.contains("rust.module.package"))
+    );
+    std::fs::write(
+        app.0.join("app.ts"),
+        "export function articles(page: number) { return page }",
+    )
+    .unwrap();
+    assert!(matches!(preview(), InteractiveHost::Resident));
+}
+
+#[test]
+fn live_rust_queries_refuse_a_data_actor_with_or_without_a_source_map() {
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"rust":{"module":{"package":"sample-logic"}},"dataActor":{"scope":"session-reset","sources":["articles"]}}"#;
+    let files = live_files(LIVE_QUERY, manifest);
+    let (android, _) = run("exact check android", &files);
+    assert!(
+        android
+            .findings
+            .iter()
+            .any(|d| d.message.contains("dataActor") && d.message.contains("articles")),
+        "{:?}",
+        android.findings
+    );
+    let (out, app) = run("exact check macos", &files);
+    assert!(
+        out.findings.iter().any(|d| d.message.contains("dataActor")),
+        "{:?}",
+        out.findings
+    );
+    let plan = contract::compile(std::str::from_utf8(LIVE_QUERY).unwrap()).unwrap();
+    let config = exact_macos::MacosAppConfig::load(&app.0).unwrap();
+    let error = exact_macos::calls::compile(&plan, &app.0, &config, false, false).unwrap_err();
+    assert!(error.contains("dataActor"), "{error}");
+}
+
+#[test]
+fn live_rust_queries_allow_sends_only_to_other_providers() {
+    let source = r#"api desk:
+  url "https://example.com"
+  source save(page: number) -> number:
+    post "/save"
+    body json
+component App:
+  state page = 1
+  resource count = articles(page) as shape number
+  mutation saved as shape number
+  action save:
+    send saved = desk.save(page)
+  view:
+    button count.toString() press=save
+"#;
+    let builtin = br#"component App:
+  state draft = ""
+  resource count = articles(1) as shape number
+  mutation result as shape RangeResult
+  action insert(range: TextRange):
+    send result = commitTextRange(range=range, replacement=some("x"))
+  view:
+    column:
+      text count.toString()
+      textarea id="note" aria-label="Note" placeholder="Note" bind=draft selectionchange=insert
+"#;
+    for command in [
+        "exact check ios",
+        "exact check macos",
+        "exact check android",
+    ] {
+        let bad = source.replace("desk.save(page)", "articles(page)");
+        let (out, _) = run(command, &live_files(bad.as_bytes(), LIVE_APP));
+        assert!(
+            out.findings
+                .iter()
+                .any(|d| d.message.contains("can only answer resource queries")),
+            "{command}: {:?}",
+            out.findings
+        );
+        let (out, _) = run(command, &live_files(source.as_bytes(), LIVE_APP));
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+    for command in ["exact check ios", "exact check macos"] {
+        let (out, _) = run(command, &live_files(builtin, LIVE_APP));
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+    }
+}
+
+#[test]
+fn live_rust_queries_require_a_linked_provider() {
+    let mut files = live_files(LIVE_QUERY, LIVE_APP);
+    for host in ["ios", "macos", "android"] {
+        let (pack, _) = run(&format!("exact check {host} --host-pack pack"), &files);
+        assert_ne!(pack.exit_code, 0);
+        if host == "android" {
+            assert_eq!(pack.findings.len(), 1, "{:?}", pack.findings);
+        }
+        assert!(
+            pack.findings
+                .iter()
+                .any(|d| d.message.contains("rust.module.package")
+                    && d.message.contains("standalone")),
+            "{:?}",
+            pack.findings
+        );
+    }
+
+    let mut drawing = files.clone();
+    let logic = drawing.last_mut().unwrap();
+    assert_eq!(logic.0, "logic/src/lib.rs");
+    logic.1 = b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);exact_logic_abi::export_draw!(sample_data::Queries);";
+    for (command, files) in [
+        ("exact check android", &files),
+        ("exact check android", &drawing),
+        ("exact check macos", &files),
+        ("exact check ios", &files),
+        ("exact check ios", &drawing),
+        ("exact build ios --sdk simulator --plan", &files),
+    ] {
+        let (answer, dir) = run(command, files);
+        assert_eq!(answer.exit_code, 0, "{command}: {:?}", answer.findings);
+        assert!(!dir.0.join("target").exists());
+        if command.contains("build") {
+            assert_eq!(answer.result["build_mode"], "local-xcode");
+        }
+    }
+    let (mac, _) = run("exact check macos", &drawing);
+    assert_ne!(mac.exit_code, 0);
+    let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot show its canvas");
+    assert!(mac.findings.iter().any(refused), "{:?}", mac.findings);
+    let (store, _) = run(
+        "exact build ios --release --profile app-store --plan",
+        &files,
+    );
+    assert!(store.findings.iter().any(|d| {
+        d.message.contains("rust.module.package need a") && d.message.contains("`--release`")
+    }));
+    let without = |folder: &str| -> Vec<_> {
+        let kept = files.iter().filter(|(name, _)| !name.starts_with(folder));
+        kept.copied().collect()
+    };
+    let (missing, _) = run("exact check android", &without("logic/"));
+    assert!(
+        missing.findings.iter().any(|d| [
+            "rust.module.package",
+            "sample-logic",
+            "articles",
+            "app.ts"
+        ]
+        .iter()
+        .all(|part| d.message.contains(part))),
+        "{:?}",
+        missing.findings
+    );
+    let (mac, _) = run("exact check macos", &without("logic/"));
+    assert_ne!(mac.exit_code, 0);
+    assert!(
+        mac.findings.iter().all(|d| d.message.contains("/logic")),
+        "{:?}",
+        mac.findings
+    );
+    let app = super::Scratch::new(&files);
+    std::fs::create_dir(app.0.join("app.ibc")).unwrap();
+    let ios = exact_cli::run(&["check".into(), "ios".into()], &app.0);
+    assert!(
+        ios.findings
+            .iter()
+            .any(|d| d.message.contains("app.ibc directory")),
+        "{:?}",
+        ios.findings
+    );
+    let mut fixed = files.clone();
+    fixed.push(("rust/Cargo.toml", b""));
+    let (android, _) = run("exact check android", &fixed);
+    assert!(
+        finding(&android, "rust.module.package").is_none(),
+        "{:?}",
+        android.findings
+    );
+    // An app without queries still builds on the host pack that the command names.
+    let mut still = files.clone();
+    still[0].1 = b"component App:\n  view:\n    text \"hello\"\n";
+    let (plain, _) = run("exact check android --host-pack pack", &still);
+    assert_eq!(plain.exit_code, 0, "{:?}", plain.findings);
+    let (host, _) = run("exact build ios --host-pack missing --plan", &still);
+    assert!(
+        host.findings.iter().any(|d| d.message.contains("missing")),
+        "{:?}",
+        host.findings
+    );
+    files.last_mut().unwrap().1 = b"exact_logic_abi::export!(other::Queries,other::Queries);";
+    for command in [
+        "exact check ios",
+        "exact check macos",
+        "exact check android",
+    ] {
+        let (answer, _) = run(command, &files);
+        assert_ne!(answer.exit_code, 0, "{command}");
+        assert!(
+            answer
+                .findings
+                .iter()
+                .any(|d| d.message.contains("logic/src/lib.rs")
+                    && d.message.contains("sample-logic")),
+            "{:?}",
+            answer.findings
+        );
+    }
 }
 
 #[test]
@@ -651,6 +1032,17 @@ component App:
             run(&format!("{plan} --build-number 1"), &files).0.exit_code,
             0
         );
+        let plan = "exact build linux --plan";
+        let mut own = files.clone();
+        own.push(("data/Cargo.lock", b"version = 4\n"));
+        let (answer, _) = run(plan, &own);
+        assert!(answer.result["host"].get("app_lock").is_none());
+        // The folder of this test is in Exact's own workspace.
+        let manifest = [files[3].1, b"\n[workspace]\n"].concat();
+        own[3].1 = &manifest;
+        let (answer, _) = run(plan, &own);
+        let sha256 = "083791b01c1a67ae66aca99070c9ee48082d04307473d494376e6de7cf9a654a";
+        assert_eq!(answer.result["host"]["app_lock"], sha256);
     }
     files.push(("rust/answers.json", b"[]"));
     assert_ne!(run("exact check linux", &files).0.exit_code, 0);
@@ -905,6 +1297,13 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
             assert!(!host["debian_depends"].as_str().unwrap().contains("webkit"));
             assert_eq!(out.result["signed"], false);
         }
+        let menu = source.replace("this session.\"", "this session.\" contextmenu=follow");
+        let mut asks = files.clone();
+        asks[0].1 = menu.as_bytes();
+        let (refused, _) = run(command, &asks);
+        assert_ne!(refused.exit_code, 0);
+        let findings = format!("{:?}", refused.findings);
+        assert!(findings.contains("has no context menus"), "{findings}");
         let sky = source.replace(
             "canvas surface=deck(train) width=120 height=80",
             "canvas surface=deck(train) width=120 height=80\n      canvas surface=sky(delay, train) width=120 height=80:\n        scroll width=120 height=80:\n          text \"Weather\"",

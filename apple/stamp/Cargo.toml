@@ -11,6 +11,8 @@ publish = false
 doctest = false
 
 [dependencies]
+exact-grants = { path = "../../grants" }
+exact-js-admit = { path = "../../js/admit" }
 exact-op = { path = "../../cli/op" }
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../../engine/core-link" }
@@ -27,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 tempfile = "3"
+crc32fast = "1"
+miniz_oxide = "0.9"
 icu_casemap = { version = "2.3", default-features = false, features = ["compiled_data"] }
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
 unicode-ident = "1"

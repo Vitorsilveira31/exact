@@ -1,0 +1,23 @@
+routes nav:
+  home "/"
+
+component App:
+  state owner = 0
+  state log = ""
+  action hear(name: string):
+    log = log + name
+  action next:
+    owner = (owner + 1) % 4
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}` navigationBar="auto" position="absolute" inset=0:
+          header:
+            h1 "Notes"
+            button "Share" aria-keyshortcuts="Meta+Shift+S" display=(owner == 0 ? "flex" : "none") press=hear("S")
+          input aria-label="Editor" width=240 height=44
+          button "Body" aria-keyshortcuts="Meta+Shift+S" display=(owner == 1 ? "flex" : "none") press=hear("B")
+          column display=(owner == 2 ? "flex" : "none"):
+            button "Group" aria-keyshortcuts="Meta+Shift+S" press=hear("G")
+          button "Next" press=next height=44
+          text `Owner ${owner} heard ${log}.`

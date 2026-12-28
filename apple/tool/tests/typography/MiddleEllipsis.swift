@@ -3,6 +3,8 @@
   @inline(__always) func cutsMiddle(_ overflow: UInt32) -> Bool { overflow == 2 }
 #endif
 
+let inlinePillKey = NSAttributedString.Key("ExactInlinePill")
+
 extension MultilineLineHeightMain {
   static func middleEllipsis() {
     let (view, label) = (SessionView(), TypographyLabel())
@@ -19,6 +21,63 @@ extension MultilineLineHeightMain {
         label.drawText(in: label.bounds)
       }
     }
+    // A centred label keeps the start of the line when the tail is cut.
+    format.preferredRange = .standard
+    func firstInk(_ rtl: Bool) -> CGFloat {
+      let image = UIGraphicsImageRenderer(size: label.bounds.size, format: format).image { _ in
+        label.drawText(in: label.bounds)
+      }.cgImage!
+      let data = image.dataProvider!.data!
+      let bytes = CFDataGetBytePtr(data)!
+      for distance in 0..<image.width {
+        let x = rtl ? image.width - 1 - distance : distance
+        for y in 0..<image.height where bytes[y * image.bytesPerRow + x * 4 + 3] >= 128 {
+          return CGFloat(distance)
+        }
+      }
+      return -1
+    }
+    func place(_ text: String, _ alignment: NSTextAlignment, _ rtl: Bool) -> CGFloat {
+      label.textAlignment = alignment
+      label.font = UIFont(name: "ArialMT", size: 20)!
+      view.snapshot!.style.overflow = SceneKernelTextOverflow.ellipsis.rawValue
+      view.snapshot!.style.direction = rtl ? SceneKernelDirection.rtl.rawValue + 1 : 1
+      view.applyTypography(label, 1, text: text)
+      return firstInk(rtl)
+    }
+    for width: CGFloat in [112, 115] {
+      label.bounds = CGRect(x: 0, y: 0, width: width, height: 30)
+      for (text, rtl) in [
+        ("HHHHHHHH", false), ("HH🙂HHHHHHHH", false),
+        ("שלוםשלוםשלום", true), ("שלום🙂שלוםשלום", true),
+      ] {
+        let leading = place(text, rtl ? .right : .left, rtl)
+        let cut = place(text, .center, rtl)
+        let whereCut = "\(text) at \(width)"
+        check(
+          leading >= 0 && abs(cut - leading) <= 1,
+          "cut line \(whereCut) at \(cut), expected \(leading)")
+        let rich = NSMutableAttributedString(attributedString: shownText(label)!)
+        let first = NSRange(0..<1)
+        let selection = SelectionLayout(label, rich)
+        guard let box = selection.rectangles(first).first else {
+          check(false, "missing selection for \(whereCut)")
+          return
+        }
+        check(abs(rtl ? width - box.maxX : box.minX) <= 0.5, "selection \(whereCut) at \(box)")
+        check(selection.index(CGPoint(x: rtl ? width - 2 : 2, y: box.midY)) == 0, "hit \(whereCut)")
+        let pill = InlinePill(1, .red, radius: 0, widths: [0, 0, 0, 0], edges: [])
+        rich.addAttribute(inlinePillKey, value: pill, range: first)
+        label.attributedText = rich
+        check(firstInk(rtl) == 0, "pill \(whereCut) misses the edge")
+      }
+      let leading = place("HH", .left, false)
+      let short = place("HH", .center, false)
+      check(
+        abs(short - leading - (width - 29) / 2) <= 1, "short line at \(width) starts at \(short)")
+    }
+    view.snapshot!.style.direction = 0
+    label.textAlignment = .natural
     // The two of each pair differ at their ends only. One label draws them all.
     let address = "https://example.org/courses/2026/autumn/materials/lesson-0"
     for (first, second) in [

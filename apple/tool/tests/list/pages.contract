@@ -1,0 +1,18 @@
+component App:
+  state first = 200
+  state asked = 0
+  state landed = 0
+  action earlier:
+    asked = asked + 1
+  task page when asked > landed key=asked:
+    after(600, land)
+  action land:
+    landed = asked
+    first = first - 20
+  view:
+    column width="100%" height="100%" padding-top=80:
+      text `Asked ${asked}`
+      text `Landed ${landed}`
+      list id="feed" virtualized=true listStyle="none" height=300 width="100%" estimated-item-height=30 reachstart=earlier reach-margin="0px" aria-label="Feed":
+        for n in range(100) key=first + n:
+          text `Row ${first + n}` height=((first + n) % 3 == 0 ? 20 : 45)

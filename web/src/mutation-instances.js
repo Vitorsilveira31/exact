@@ -25,7 +25,7 @@ function publishMutation(m) {
   if (m.base === undefined || m.key === null) return;
   const [value,pending,failure] = m.slots;
   routeWrite(value,m.key,m.value);
-  if (pending >= 0) routeWrite(pending,m.key,m.pending);
+  if (pending >= 0) routeWrite(pending,m.key,/*keys{*/m.keys ? sendKeys(m) : /*}else{*//*}keys*/m.pending);
   if (failure >= 0) routeWrite(failure,m.key,m.failure);
 }
 

@@ -1,0 +1,88 @@
+type Window = {
+  width: number,
+}
+
+component App:
+  resource viewport = exactViewport() as shape Window
+  state turned = false
+  state names = ["One", "Two"]
+  action turn:
+    turned = true
+  view:
+    column gap=8 width=400 align-items="start":
+      button "Hug" press=turn
+      button "Width" width=300
+      button "Full" width="100%"
+      button "Tall" width=300 height=80
+      button "Square" aspect-ratio=1
+      button "Start" width=300 text-align="start"
+      button "Center" width=300 text-align="center"
+      button "End" width=300 text-align="end"
+      button "Left" width=300 text-align="left"
+      button "Right" width=300 text-align="right"
+      button "Turns" width=300 text-align=(turned ? "start" : "end")
+      Wide(label="Shared")
+      Wide(label="Again")
+      column width=300:
+        button "Stretched"
+        for name in names key=name:
+          button name
+      view width=300 display="grid":
+        button "Cell" align-self="start"
+      view width=300 height=60 position="relative":
+        button "Sides" position="absolute" left=0 right=0
+      view width=300:
+        button "Send"
+      row width=300 gap=8:
+        button "Grows" flex=1
+        button "Beside"
+      row width=300 gap=8:
+        view width=20 height=60
+        button "Tall row"
+      button width=300 gap=6:
+        image "symbol:plus"
+        text "Symbol"
+      button width=300 gap=6 text-align="end":
+        image "symbol:plus"
+        text "Symbol end"
+      button width=300 gap=6 text-align="right":
+        image "symbol:plus"
+        text "Symbol right"
+      button width=300 gap=6 text-align=(turned ? "start" : "end"):
+        image "symbol:plus"
+        text "Symbol turns"
+      button width=300 gap=6 text-align=(turned ? some("end") : none):
+        image "symbol:plus"
+        text "May turn"
+      button width=300 gap=6 text-align="end" display=(turned ? "flex" : "none"):
+        image "symbol:plus"
+        text "Shows"
+      button width=300 gap=6 display=(viewport.width >= 200 ? "flex" : "none"):
+        image "symbol:plus"
+        text "Fits"
+      button width=300 gap=6 flex-direction=(turned ? "column" : "row") text-align="end":
+        image "symbol:plus"
+        text "Folds"
+      button flex-direction="column":
+        image "symbol:plus"
+        text "Symbol above"
+      button width=300 flex-direction="column" text-align="end":
+        image "symbol:plus"
+        text "Above end"
+      button width=300 flex-direction="column":
+        text "Good"
+        text "10 minutes"
+      button flex-direction="column":
+        text "Postpone"
+        text "1 day"
+      column direction="rtl" gap=8 width=400 align-items="start":
+        button "Rtl" width=300
+        button "Rtl start" width=300 text-align="start"
+        button "Rtl left" width=300 text-align="left"
+        button width=300 gap=6 text-align="end":
+          image "symbol:plus"
+          text "Rtl symbol end"
+
+component Wide(label: string):
+  view:
+    button label width=300

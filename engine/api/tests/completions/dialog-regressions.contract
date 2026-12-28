@@ -63,7 +63,7 @@ component App:
         text "Close A"
       button press=closeB testId="close-b":
         text "Close B"
-      dialog id="a" testId="a" close=refuseClose:
+      dialog id="a" testId="a" close=refuseClose aria-label="A":
         text "A"
-      dialog id="b" testId="b":
+      dialog id="b" testId="b" aria-label="B":
         text "B"

@@ -15,9 +15,11 @@ let observe; // whether the page takes publications, and whether it takes messag
 let reader;
 let busy = false;
 let submission = 0n;
+let sent; // the last message, and the tick that takes it
 let held = true;
 let staged = false;
 let stopped = false;
+const presentation = null;
 let raf = null;
 let canvasSize = [640, 360, 1];
 let currentArgs = new Uint8Array(0);
@@ -149,6 +151,10 @@ function scheduleTick() {
       try {
         callWasm('live', now);
         const turn = readTurn();
+        if (sent && wasm.next_tick(ptr) > sent.tick) {
+          postMessage({ type: 'taken', through: sent.id });
+          sent = null;
+        }
         if (turn.draw) await drawOnce(turn.phase);
         publish();
         if (!turn.rest) scheduleTick();
@@ -217,13 +223,19 @@ const handlers = {
       ptr = wasm.session_new(generation, BigInt(generation));
     }
     if (!ptr) throw new Error('session_new returned null');
-    const { actions, publications, bridgeWire, messagesOut } = schema;
+    if (!!wasm.presentation !== !!presentation)
+      throw Error('presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!');
+    if (presentation) {
+      if (device) wasm.set_capabilities(ptr, device.capabilities());
+      await presentation.prepare(work => work, putBytes, callWasm);
+    }
+    const { actions, publications, bridgeWire, messagesIn, messagesOut } = schema;
     if (config.observe?.[1] && !(bridgeWire && wasm.messages_attach)) {
       throw new Error('the game exports no messages for onMessage; fix: call exact_game_web::export_bridge!() and export_messages!() in the game, and declare each topic in examples/schema.rs with schema::Bridge');
     }
     observe = bridgeWire && config.observe?.some(Boolean) ? config.observe : null;
     const shapes = observe && { publications, bridgeWire, messagesOut };
-    return { generation, surface: Boolean(device), actions, shapes };
+    return { generation, surface: Boolean(device), actions, shapes, messagesIn };
   },
 
   async read() {
@@ -329,11 +341,12 @@ const handlers = {
     return JSON.parse(dec.decode(outBytes()));
   },
 
-  async input({ kind, at }) {
+  async input({ id, kind, at }) {
     if (held || staged || stopped || !wasm || !ptr) return { queued: false };
     wasm.stamp(ptr, Number.isFinite(at) ? at : performance.now());
     putBytes(wire.encode({ at: wasm.next_tick(ptr), player: 0, kind }, schema.input));
     callWasm('input');
+    if (kind.name === 'Message') sent = { id, tick: wasm.next_tick(ptr) };
     scheduleTick();
     return { queued: true };
   },
@@ -371,6 +384,7 @@ const handlers = {
 
 self.onmessage = ({ data }) => {
   const { id, op, payload = {} } = data;
+  if (op === 'end') presentation?.lifetime.abort();
   enqueueWork(async () => {
     try {
       const fn = handlers[op];

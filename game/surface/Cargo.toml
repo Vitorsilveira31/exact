@@ -1,0 +1,19 @@
+[package]
+name = "exact-game-surface"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+# The device events that Android's shell gives a game (`exact_game_session::DeviceEvent`).
+[features]
+edits = ["exact-gpu-surface/edits"]
+device = ["dep:exact-game-session"]
+
+[dependencies]
+exact-game-host = { path = "../host" }
+exact-game-session = { workspace = true, optional = true }
+exact-gpu-device.workspace = true
+exact-gpu-surface = { path = "../../gpu/surface" }
+
+[dev-dependencies]
+exact-game-mount.workspace = true

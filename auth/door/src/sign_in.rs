@@ -1,7 +1,8 @@
 //! Sign-in as steps the host runs off the pumping thread (LLP 1172.009 E5). `exactSignIn`
 //! begins an attempt, and [`AccountDoor::pump`] returns at once. The host takes the attempt's
 //! steps with [`AccountDoor::take_sign_in`]: first the authorization URL for the system's
-//! sign-in sheet, answered with [`AccountDoor::authorized`]; then the token request, which
+//! sign-in sheet, answered with [`AccountDoor::authorized`], or for a password sign-in the
+//! host's own sheet, answered with [`AccountDoor::proved`]; then the token request, which
 //! it sends on any thread and answers with [`AccountDoor::exchanged`]. Each step carries a
 //! ticket for its door, its attempt and its login generation; the door's identity is drawn at
 //! random when it opens, so no other door's step is ever taken for its own. A step's ticket and
@@ -19,11 +20,14 @@
 //! transport failure, and hands the host's answer back on the second, with the moment the
 //! answer arrived, from which the token's lifetime counts. A retryable failure keeps the
 //! callback, and the endpoint's answer when it answered, so the next `exactSignIn` sends the
-//! exchange again, or commits the kept answer without redeeming the code twice.
+//! exchange again, or commits the kept answer without redeeming the code twice. A password is
+//! never kept: the next `exactSignIn` asks for it again.
 use crate::shared::Logins;
+use crate::windows::Windows;
 use crate::{AccountDoor, Committed, DoorCapability, Unheld};
 use exact_auth_oauth::{
-    AuthError, AuthOutcome, LoginStep, PendingAuthRequest, TokenResponse, TokenTransport,
+    AuthError, AuthOutcome, Credentials, Grant, LoginStep, PendingAuthRequest, TokenResponse,
+    TokenTransport,
 };
 use exact_engine_api::Verdict;
 use exact_engine_origin::Capability;
@@ -52,9 +56,19 @@ pub struct SignInTicket {
 pub enum SignInStep {
     /// Show `url` in the system's sign-in sheet and answer the callback it ends at.
     Authorize { url: String },
+    /// Ask the person for a user name and a password.
+    Password,
     /// Send the token request: `form` to `endpoint`. The form holds the attempt's code and
     /// verifier, so it is never printed.
     Exchange { endpoint: Url, form: String },
+}
+
+/// What the person's step ended with, which the token request exchanges.
+#[derive(Clone, Debug)]
+pub enum Proof {
+    /// The callback URL the system's sheet ended at.
+    Callback(String),
+    Password(Credentials),
 }
 
 /// A sign-in step and its ticket, neither of which a host can change.
@@ -104,6 +118,7 @@ impl fmt::Debug for SignInWork {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let step = match &self.step {
             SignInStep::Authorize { .. } => "authorize",
+            SignInStep::Password => "password",
             SignInStep::Exchange { .. } => "exchange",
         };
         let mut out = f.debug_struct("SignInWork");
@@ -164,10 +179,10 @@ impl TokenTransport for Deferred {
     }
 }
 
-/// An exchange to send again: its callback, its nonce and the endpoint's unread answer.
+/// An exchange to send again: its proof, its nonce and the endpoint's unread answer.
 pub(crate) struct Kept {
     nonce: u64,
-    callback: String,
+    proof: Proof,
     answer: Option<Answer>,
 }
 
@@ -177,13 +192,18 @@ pub(crate) struct Attempt {
     /// The engine's `exactSignIn` call, answered when the attempt ends.
     pub(crate) call: Capability,
     nonce: u64,
-    /// The callback, once the sheet answered.
-    callback: Option<String>,
+    /// What the sheet answered, once it did.
+    proof: Option<Proof>,
     /// The token request, once it is the attempt's step.
     request: Option<(Url, String)>,
 }
 
-impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B, D> {
+impl<B, D, W> AccountDoor<'_, B, D, W>
+where
+    B: LeasedBackend + 'static,
+    D: StoreDirectory + 'static,
+    W: Windows,
+{
     /// The sign-in steps waiting for the host.
     /// None is handed out while another holder has the store's lease.
     pub fn take_sign_in(&mut self) -> Vec<SignInWork> {
@@ -205,11 +225,17 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         ticket: &SignInTicket,
         callback: Result<String, AuthError>,
     ) -> Verdict {
+        self.proved(ticket, callback.map(Proof::Callback))
+    }
+
+    /// The person's answer to the step `ticket` names, or why there is none (`AccessDenied`
+    /// when the person closed the sheet).
+    pub fn proved(&mut self, ticket: &SignInTicket, proof: Result<Proof, AuthError>) -> Verdict {
         let Some(nonce) = self.awaiting(ticket, false) else {
             return Verdict::StaleGeneration;
         };
-        match callback {
-            Ok(callback) => self.exchange(nonce, callback),
+        match proof {
+            Ok(proof) => self.exchange(nonce, proof),
             Err(error) => {
                 self.controller.cancel_sign_in(nonce);
                 self.end_attempt(error.into());
@@ -232,7 +258,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
             return Verdict::StaleGeneration;
         };
         let attempt = self.attempt.as_ref().expect("an awaited attempt");
-        let callback = attempt.callback.clone().expect("an exchanged callback");
+        let proof = attempt.proof.clone().expect("an exchanged proof");
         let Some(answer) = reply.answer else {
             let (endpoint, form) = attempt.request.clone().expect("an exchange step's request");
             let ticket = attempt.ticket.clone();
@@ -245,12 +271,22 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         let result = match self.contended {
             // The store's lease is held: the answer waits for the next sign-in.
             true => Err(AuthError::StorageBusy),
-            false => self.controller.complete_step(nonce, &callback),
+            false => self.complete(nonce, &proof),
         };
         let unread = self.unread();
-        self.settle_attempt(nonce, callback, unread, result);
+        self.settle_attempt(nonce, proof, unread, result);
         self.pump();
         Verdict::Accepted
+    }
+
+    fn complete(&mut self, nonce: u64, proof: &Proof) -> Result<LoginStep, AuthError> {
+        match proof {
+            Proof::Callback(url) => self.controller.complete_step(nonce, url),
+            Proof::Password(credentials) => self
+                .controller
+                .complete_password(nonce, credentials)
+                .map(LoginStep::Complete),
+        }
     }
 
     /// The host's answer, when the controller did not read it.
@@ -280,7 +316,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
                 ticket: ticket.clone(),
                 call: call.clone(),
                 nonce: kept.nonce,
-                callback: None,
+                proof: None,
                 request: None,
             });
             if self.try_exchange(kept).is_ok() {
@@ -289,8 +325,13 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
             // The controller no longer holds that attempt: open a fresh one.
             self.attempt = None;
         }
-        match self.controller.begin_sign_in() {
-            Ok(request) => self.present_client(ticket, call, request),
+        let begun = match self.config.auth.grant {
+            Grant::Code => self.controller.begin_sign_in().map(browser),
+            Grant::Password => (self.controller.begin_password_sign_in())
+                .map(|nonce| (SignInStep::Password, nonce)),
+        };
+        match begun {
+            Ok((step, nonce)) => self.present_client(ticket, call, step, nonce),
             Err(error) => {
                 self.backend.logins().release(self.id);
                 self.answer_sign_in(&call, error.into())
@@ -302,10 +343,9 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         &mut self,
         ticket: SignInTicket,
         call: Capability,
-        request: PendingAuthRequest,
+        step: SignInStep,
+        nonce: u64,
     ) {
-        let url = request.authorize_url;
-        let step = SignInStep::Authorize { url };
         let asks = self.asks();
         self.steps.push(SignInWork {
             ticket: ticket.clone(),
@@ -315,8 +355,8 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         self.attempt = Some(Attempt {
             ticket,
             call,
-            nonce: request.nonce_generation,
-            callback: None,
+            nonce,
+            proof: None,
             request: None,
         });
     }
@@ -337,6 +377,12 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
     /// other.
     pub fn attempt(&self) -> Option<&SignInTicket> {
         self.attempt.as_ref().map(|attempt| &attempt.ticket)
+    }
+
+    /// The window that asked for the open attempt.
+    pub fn signing_in(&self) -> Option<u64> {
+        let attempt = self.attempt.as_ref();
+        attempt.map(|attempt| crate::windows::asking(&attempt.call))
     }
 
     /// Drop the open attempt: its engine retired. The controller releases it if it still
@@ -364,14 +410,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         self.follow();
         let attempt = self.attempt.as_ref()?;
         let live = attempt.ticket == *ticket && ticket.generation == self.generation();
-        (live && attempt.callback.is_some() == exchanging).then_some(attempt.nonce)
+        (live && attempt.proof.is_some() == exchanging).then_some(attempt.nonce)
     }
 
-    /// The callback arrived: record its token request for the host.
-    fn exchange(&mut self, nonce: u64, callback: String) {
+    /// The person answered: record the token request for the host.
+    fn exchange(&mut self, nonce: u64, proof: Proof) {
         let kept = Kept {
             nonce,
-            callback,
+            proof,
             answer: None,
         };
         if let Err(error) = self.try_exchange(kept) {
@@ -379,28 +425,28 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         }
     }
 
-    /// Ask the controller for the exchange of a callback: with the endpoint's kept answer,
+    /// Ask the controller for the exchange of a proof: with the endpoint's kept answer,
     /// that answer commits; otherwise a recorded token request becomes the attempt's next
     /// step. A login it commits with no request (an exchange already answered) or its
     /// refusal ends the attempt.
     fn try_exchange(&mut self, kept: Kept) -> Result<(), AuthError> {
         let Kept {
             nonce,
-            callback,
+            proof,
             answer,
         } = kept;
         *self.slot.borrow_mut() = match answer {
             Some(answer) => Slot::Answer(Some(Ok(answer))),
             None => Slot::Record(None),
         };
-        let result = self.controller.complete_step(nonce, &callback);
+        let result = self.complete(nonce, &proof);
         let after = std::mem::replace(&mut *self.slot.borrow_mut(), Slot::Record(None));
         let unread = match after {
             Slot::Record(Some((endpoint, form)))
                 if matches!(result, Err(AuthError::TokenTransport)) =>
             {
                 let attempt = self.attempt.as_mut().expect("an exchanging attempt");
-                attempt.callback = Some(callback);
+                attempt.proof = Some(proof);
                 attempt.request = Some((endpoint.clone(), form.clone()));
                 let ticket = attempt.ticket.clone();
                 let step = SignInStep::Exchange { endpoint, form };
@@ -414,18 +460,18 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
         match result {
             Err(error @ (AuthError::NoPendingSignIn | AuthError::StaleSignIn)) => Err(error),
             result => {
-                self.settle_attempt(nonce, callback, unread, result);
+                self.settle_attempt(nonce, proof, unread, result);
                 Ok(())
             }
         }
     }
 
-    /// The attempt's end: its outcome; the callback and the endpoint's unread answer kept
+    /// The attempt's end: its outcome; a callback and the endpoint's unread answer kept
     /// when trying again may succeed.
     fn settle_attempt(
         &mut self,
         nonce: u64,
-        callback: String,
+        proof: Proof,
         answer: Option<Answer>,
         result: Result<LoginStep, AuthError>,
     ) {
@@ -448,15 +494,21 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
                     attempt: self.attempts,
                     ..attempt.ticket
                 };
-                return self.present_client(ticket, attempt.call, request);
+                let (step, nonce) = browser(request);
+                return self.present_client(ticket, attempt.call, step, nonce);
             }
         };
         if !outcome.ok && outcome.retryable {
-            self.kept = Some(Kept {
-                nonce,
-                callback,
-                answer,
-            });
+            match proof {
+                Proof::Password(_) => drop(self.controller.cancel_sign_in(nonce)),
+                proof => {
+                    self.kept = Some(Kept {
+                        nonce,
+                        proof,
+                        answer,
+                    })
+                }
+            }
         }
         self.end_attempt(outcome);
     }
@@ -472,6 +524,11 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static> AccountDoor<'_, B,
     fn answer_sign_in(&mut self, call: &Capability, outcome: AuthOutcome) {
         self.conclude("exactSignIn", call, &outcome);
     }
+}
+
+fn browser(request: PendingAuthRequest) -> (SignInStep, u64) {
+    let url = request.authorize_url;
+    (SignInStep::Authorize { url }, request.nonce_generation)
 }
 
 impl DoorCapability {

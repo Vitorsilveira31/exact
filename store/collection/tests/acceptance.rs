@@ -646,3 +646,77 @@ fn window_patch_succeeds_after_hole_mark_and_reclaim_of_gathered_points() {
     assert_eq!(r2.low.state, EdgeState::Hole);
     assert_eq!(r2.high.state, EdgeState::Hole);
 }
+
+#[test]
+fn a_window_waiting_to_be_read_again_follows_its_anchor_row() {
+    use exact_collection::Engine;
+    use exact_store_api::StoreDirectory;
+    use exact_store_memory::Directories;
+
+    let dirs = Directories::default();
+    let (store, _) = dirs
+        .open_next(std::path::Path::new("anchor-after-mark"))
+        .unwrap();
+    let mut engine = Engine::new(&SCHEMA, store).unwrap();
+    let prefix = vec![Value::Text("room\0".into())];
+    let loaded = || {
+        delta(DeltaEdit::Mark(Mark {
+            span: Span {
+                prefix: prefix.clone(),
+                lo: Cut::Low,
+                hi: Cut::High,
+            },
+            coverage: Coverage::Loaded,
+        }))
+    };
+    let row = |id: &str, sent_at: f64| {
+        Message {
+            id: id.into(),
+            thread: "room\0".into(),
+            sent_at,
+            from: "sender".into(),
+            text: id.into(),
+        }
+        .row()
+    };
+    let mut seq = 0;
+    let mut apply = |engine: &mut Engine<_>, deltas: Vec<Delta>| {
+        seq += 1;
+        let reply = engine.source_grant_for(CHAT, 1).apply(&batch(seq, deltas));
+        assert!(matches!(reply, ApplyReply::Accepted(_)), "{reply:?}");
+    };
+    let rows = (0..10).map(|i| delta(DeltaEdit::Put(row(&format!("row{i}"), f64::from(i)))));
+    apply(&mut engine, std::iter::once(loaded()).chain(rows).collect());
+
+    let opened = engine
+        .open(Demand {
+            collection: MESSAGES,
+            prefix: prefix.clone(),
+            anchor: Anchor::At(Located {
+                identity: Identity {
+                    collection: MESSAGES,
+                    key: key("row2"),
+                },
+                position: Position {
+                    order: vec![prefix[0].clone(), Value::Number(2.0)],
+                    key: key("row2"),
+                },
+            }),
+            before: 2,
+            after: 2,
+            velocity_rows_per_second: 0.0,
+        })
+        .unwrap();
+    assert_eq!(opened.anchor.unwrap().identity.key, key("row2"));
+
+    // With the credit spent, the mark makes the window due for a new read.
+    apply(&mut engine, vec![loaded()]);
+    apply(&mut engine, vec![delta(DeltaEdit::Put(row("row2", 7.5)))]);
+    apply(&mut engine, vec![delta(DeltaEdit::Remove(key("row2")))]);
+
+    let next = engine
+        .return_credit(opened.lease, opened.next)
+        .unwrap()
+        .expect("the window without its anchor row");
+    assert_eq!(next.anchor.unwrap().identity.key, key("row8"));
+}

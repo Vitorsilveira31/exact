@@ -135,7 +135,7 @@ impl<T: Clone> LosslessStream<T> {
     where
         F: FnMut(&[T]) -> Result<(), StreamRefusal>,
     {
-        if let Some(Err(e)) = &self.terminated {
+        if let Some(e) = self.terminal_error() {
             return Err(e.clone());
         }
         if self.queue.is_empty() {
@@ -179,7 +179,12 @@ impl<T: Clone> LosslessStream<T> {
     }
 
     pub fn terminal_error(&self) -> Option<&DoorError> {
-        self.terminated.as_ref().and_then(|r| r.as_ref().err())
+        let error = self.terminated.as_ref()?.as_ref().err()?;
+        // Overflow closes the producer immediately. The consumer still owns the accepted prefix.
+        match error {
+            DoorError::OverflowError { .. } if !self.queue.is_empty() => None,
+            _ => Some(error),
+        }
     }
 }
 

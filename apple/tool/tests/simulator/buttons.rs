@@ -328,6 +328,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 .join("apple/swift/Typography.swift")
                 .display()
                 .to_string(),
+            root()
+                .join("apple/fonts/FaceOptionsStub.swift")
+                .display()
+                .to_string(),
             dir.join("Stub.swift").display().to_string(),
             dir.join("ProbeApp.swift").display().to_string(),
             "-o".into(),

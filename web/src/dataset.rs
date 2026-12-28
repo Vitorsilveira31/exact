@@ -199,8 +199,8 @@ pub(crate) fn field_name(raw: &str) -> Checked<String> {
         contract_lower::dataset::custom_name(raw)?;
         return Ok(raw.to_owned());
     }
-    if raw == "exact-gesture" {
-        return Ok("data-exact-gesture".into());
+    if raw == "exact-gesture" || raw == contract_lower::dataset::PAN_KEY {
+        return Ok(format!("data-{raw}"));
     }
     crate::projection::props::data_name(raw)
 }

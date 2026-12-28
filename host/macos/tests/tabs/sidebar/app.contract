@@ -1,0 +1,97 @@
+// Tabs with their own stacks for the sidebar of a Mac window.
+routes nav:
+  tab library "/":
+    card "/card/:id"
+  tab review "/review"
+  tab archive "/archive"
+
+component Sidebar:
+  state refused = false
+  state section = "overview"
+  state badge = "3"
+  state plain = false
+  state query = ""
+  state due = "Cards to review"
+  state off = false
+  state muted = false
+  action pick(name: string):
+    if !refused:
+      nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  action leave:
+    nav = back(nav)
+  action refuse:
+    refused = !refused
+  action show(name: string):
+    section = name
+  action clear:
+    badge = ""
+  action rename:
+    due = "Cards due today"
+  action block:
+    off = !off
+  action mute:
+    muted = !muted
+  action change:
+    plain = !plain
+  action search(text: string):
+    query = text
+  action mark:
+    badge = "5"
+  view:
+    main navigationKey=`${top(nav).id}`
+      navigate=follow
+      width="100%"
+      height="100%"
+      viewport-fit=(plain ? "cover" : "auto")
+      display="flex"
+      flex-direction="column"
+      column testId="content" flex=1 min-height=0 position="relative":
+        for t in nav.tabs key=t.name:
+          column role="tabpanel" id=`panel-${t.name}` position="absolute" inset=0:
+            for e in t.stack key=e.id:
+              column navigationKey=`${e.id}` testId=`page-${e.name}` position="absolute" inset=0 padding=16 gap=8:
+                text e.name role="heading"
+                if e.name == "library":
+                  row role="tablist" aria-label="Library" width=200 height=28:
+                    button role="tab" aria-selected=(section == "overview") press=show("overview") width=100 height=28:
+                      text "Overview"
+                    button role="tab" aria-selected=(section == "cards") press=show("cards") width=100 height=28:
+                      text "Cards"
+                  link href="/card/7" testId="open":
+                    text "Open card"
+                  button press=refuse testId="refuse":
+                    text "Refuse"
+                  button press=clear testId="clear":
+                    text "Clear"
+                  button press=change testId="change":
+                    text "Row"
+                  button press=rename testId="rename":
+                    text "Rename"
+                  button press=block testId="block":
+                    text "Block"
+                  button press=mute testId="mute":
+                    text "Mute"
+                  input value=query input=search aria-label="Find" testId="find"
+                  button commandfor="help" command="show-modal" testId="help":
+                    text "Help"
+                  dialog id="help" aria-label="Help" width=300:
+                    button press=mark testId="mark":
+                      text "Mark"
+                if e.name == "card":
+                  button press=leave testId="leave":
+                    text "Close"
+      row role="tablist" inert=muted aria-label="Sections" testId="tabs" toolbarPlacement=(plain ? "" : "sidebar-adaptable"):
+        button role="tab" aria-controls="panel-library" aria-selected=(nav.tab == "library") press=pick("library") testId="tab-library" flex=1:
+          image "symbol:book"
+          text "Library"
+        button role="tab" aria-label=due inert=off aria-controls="panel-review" aria-selected=(nav.tab == "review") press=pick("review") testId="tab-review" flex=1:
+          image "assets/icons/review.png"
+          text "Review"
+          if badge != "":
+            row:
+              text badge
+        button role="tab" aria-controls="panel-archive" aria-selected=(nav.tab == "archive") disabled=!off press=pick("archive") testId="tab-archive" flex=1:
+          image "assets/icons/review.png"
+          text "Archive"

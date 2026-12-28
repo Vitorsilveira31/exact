@@ -13,6 +13,7 @@ struct ExactSceneEffect {
 }
 enum SceneKind: UInt32 { case box, button, pressable }
 struct ExactSceneNode {
+  var node: UInt32 = 0
   var kind: UInt32 = SceneKind.box.rawValue
   var flags: UInt32 = 0
   var generation: UInt32 = 1
@@ -207,10 +208,12 @@ struct NativeAppearanceMain {
       _ expected: CGFloat, _ message: String, kind: SceneKind = .pressable,
       flags: UInt32 = SceneFlag.disabled, effect: ExactSceneEffect? = nil
     ) {
-      s.nodes[9] = ExactSceneNode(kind: kind.rawValue, flags: flags)
+      let node = ExactSceneNode(node: 9, kind: kind.rawValue, flags: flags)
+      s.nodes[9] = node
       s.effects[9] = effect
       host.applyNativeAppearances([], [9])
       check(abs(button.alpha - expected) < 0.001, "\(message): \(button.alpha)")
+      check(abs(drawnAlpha(node, on: host) - expected) < 0.001, "grouped paint diverged")
     }
     faded(0.45, "a disabled pressable box looked enabled")
     faded(1, "an enabled pressable box stayed faded", flags: 0)

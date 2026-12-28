@@ -103,13 +103,24 @@ impl Drop for Memory {
 }
 
 pub(crate) struct Image {
-    handle: Owned<vk::Image>,
-    _memory: Memory,
+    pub(super) handle: Owned<vk::Image>,
+    pub(super) _memory: Backing,
+}
+
+pub(super) enum Backing {
+    Own(#[allow(dead_code)] Memory),
+    #[cfg(target_os = "android")]
+    Layer(#[allow(dead_code)] layer_memory::Imported),
 }
 
 impl Image {
     pub fn raw(&self) -> vk::Image {
         self.handle.raw
+    }
+
+    /// Whether the window system reads it, between the frames that draw it.
+    pub fn is_shown(&self) -> bool {
+        !matches!(self._memory, Backing::Own(_))
     }
 }
 
@@ -267,7 +278,7 @@ impl Context {
         }?;
         Ok(Image {
             handle,
-            _memory: memory,
+            _memory: Backing::Own(memory),
         })
     }
 

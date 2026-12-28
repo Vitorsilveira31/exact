@@ -1,7 +1,8 @@
 use crate::config::{parse_callback, Endpoints};
 use crate::transport::{contains_credential, BorrowStr, TokenFields};
 use crate::{
-    account_key, hex_digest, AuthConfig, AuthError, AuthOutcome, TokenResponse, TokenTransport,
+    account_key, hex_digest, AuthConfig, AuthError, AuthOutcome, Grant, TokenResponse,
+    TokenTransport,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use exact_secrets::{check_app_name, CredentialLease, LeasedBackend, SecretError};
@@ -59,6 +60,20 @@ pub struct PendingAuthRequest {
 pub enum LoginStep {
     Authorize(PendingAuthRequest),
     Complete(AuthOutcome),
+}
+
+/// What a person typed to sign in with a password. It is sent once and never stored, and its
+/// `Debug` prints neither field.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Credentials {
+    pub username: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Credentials")
+    }
 }
 
 struct Pending {
@@ -480,6 +495,32 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
     }
 
     pub fn begin_sign_in(&mut self) -> Result<PendingAuthRequest, AuthError> {
+        let revision = self.open_sign_in()?;
+        self.authorize(revision, None)
+    }
+
+    /// Begin a password sign-in: the attempt that [`Self::complete_password`] completes and
+    /// [`Self::cancel_sign_in`] releases.
+    pub fn begin_password_sign_in(&mut self) -> Result<u64, AuthError> {
+        if self.config.grant != Grant::Password {
+            return Err(AuthError::InvalidConfig("Sign in through the browser."));
+        }
+        let revision = self.open_sign_in()?;
+        let mut id = [0; 8];
+        getrandom::fill(&mut id).map_err(|_| AuthError::RandomUnavailable)?;
+        let id = u64::from_ne_bytes(id);
+        self.pending = Some(Pending {
+            first: None,
+            id,
+            revision,
+            state: String::new(),
+            exchange: Exchange::Awaiting(String::new()),
+        });
+        Ok(id)
+    }
+
+    /// The committed revision a new sign-in begins under, when none is open.
+    fn open_sign_in(&mut self) -> Result<u64, AuthError> {
         if let Some(Pending {
             exchange: Exchange::Exchanged { expires_at, .. },
             ..
@@ -497,8 +538,7 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         if self.pending_cleanup().is_some() {
             return Err(AuthError::CredentialCleanup);
         }
-        let revision = self.check_current(&self.backend.lease()?)?;
-        self.authorize(revision, None)
+        self.check_current(&self.backend.lease()?)
     }
 
     fn authorize(
@@ -506,20 +546,21 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         revision: u64,
         first: Option<(TokenFields, Option<Deadline>)>,
     ) -> Result<PendingAuthRequest, AuthError> {
+        let Some((authorization, _)) = &self.endpoints.browser else {
+            return Err(AuthError::InvalidConfig("Sign in with a password."));
+        };
         let mut bytes = [0; 64];
         getrandom::fill(&mut bytes).map_err(|_| AuthError::RandomUnavailable)?;
         let nonce_generation = u64::from_ne_bytes(bytes[56..].try_into().unwrap());
         let verifier = URL_SAFE_NO_PAD.encode(&bytes[..32]);
         let state = URL_SAFE_NO_PAD.encode(&bytes[32..56]);
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(&verifier));
-        let mut authorize_url = self.endpoints.authorization.clone();
+        let mut authorize_url = authorization.clone();
         let mut client = &self.config.client_id;
         if first.is_some() {
             let [_, id, resource] = self.pair.as_ref().ok_or(AuthError::InvalidCallback)?;
             client = id;
-            let params: Vec<_> = self
-                .endpoints
-                .authorization
+            let params: Vec<_> = authorization
                 .query_pairs()
                 .filter(|(key, _)| key != "resource")
                 .collect();
@@ -564,6 +605,51 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             .is_some()
     }
 
+    /// Exchange `credentials` for the login of attempt `id`, which stays open only while the
+    /// request may be sent again. Refused credentials are `InvalidCredentials`.
+    pub fn complete_password(
+        &mut self,
+        id: u64,
+        credentials: &Credentials,
+    ) -> Result<AuthOutcome, AuthError> {
+        self.load_error.map_or(Ok(()), Err)?;
+        let pending = self.pending.as_ref().ok_or(AuthError::NoPendingSignIn)?;
+        if self.config.grant != Grant::Password || pending.id != id {
+            return Err(AuthError::StaleSignIn);
+        }
+        let revision = pending.revision;
+        let result = self.redeem_password(revision, credentials);
+        if !result.as_ref().is_err_and(|error| error.detail().2) {
+            self.pending = None;
+        }
+        result
+    }
+
+    fn redeem_password(
+        &mut self,
+        revision: u64,
+        credentials: &Credentials,
+    ) -> Result<AuthOutcome, AuthError> {
+        self.check_revision(&self.backend.lease()?, revision)?;
+        let scope = self.config.scopes.join(" ");
+        let form = form_urlencoded::Serializer::new(String::new())
+            .extend_pairs([
+                ("grant_type", "password"),
+                ("client_id", &self.config.client_id),
+                ("username", &credentials.username),
+                ("password", &credentials.password),
+            ])
+            .extend_pairs((!scope.is_empty()).then_some(("scope", scope)))
+            .finish();
+        let (tokens, expires_at) = self.redeem(&form).map_err(|error| match error {
+            AuthError::InvalidGrant => AuthError::InvalidCredentials,
+            other => other,
+        })?;
+        let lease = self.backend.lease()?;
+        self.check_revision(&lease, revision)?;
+        self.commit_login(&lease, &tokens, expires_at, &mut false)
+    }
+
     pub fn complete_callback(&mut self, id: u64, url: &str) -> Result<AuthOutcome, AuthError> {
         if self.pair.is_some() {
             return Err(AuthError::InvalidConfig(
@@ -600,10 +686,13 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         if self.pending.as_ref().ok_or(AuthError::NoPendingSignIn)?.id != nonce_generation {
             return Err(AuthError::StaleSignIn);
         }
+        let Some((_, callback)) = &self.endpoints.browser else {
+            return Err(AuthError::InvalidCallback);
+        };
         let mut pending = self.pending.take().unwrap();
         let code = callback_code(
             callback_url,
-            &self.endpoints.callback,
+            callback,
             &pending.state,
             &self.config.issuer,
             state_matches,
@@ -716,9 +805,18 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             ])
             .extend_pairs(resource)
             .finish();
+        let (tokens, expires_at) = self.redeem(&form)?;
+        if contains_credential(&tokens.issuer, &tokens.subject, code, Some(verifier)) {
+            return Err(AuthError::InvalidTokenResponse);
+        }
+        Ok((tokens, expires_at))
+    }
+
+    /// Send a token request whose answer names the configured issuer.
+    fn redeem(&self, form: &str) -> Result<(TokenFields, Option<Deadline>), AuthError> {
         let started_at = self.unix_time();
         let TokenResponse(tokens, received) =
-            self.transport.exchange(&self.endpoints.token, &form)?;
+            self.transport.exchange(&self.endpoints.token, form)?;
         let started_at = received.map_or(started_at, Ok);
         if tokens.expires_in == Some(0) {
             return Err(AuthError::ExpiredToken);
@@ -727,9 +825,6 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
             .expires_in
             .map(|s| Deadline::from_lifetime(started_at?, s))
             .transpose()?;
-        if contains_credential(&tokens.issuer, &tokens.subject, code, Some(verifier)) {
-            return Err(AuthError::InvalidTokenResponse);
-        }
         if tokens.issuer != self.config.issuer {
             return Err(AuthError::IssuerMismatch);
         }
@@ -894,6 +989,12 @@ impl<'a, B: LeasedBackend, T: TokenTransport> AuthSessionController<'a, B, T> {
         let ok =
             raw == self.stored_raw || raw.as_deref().map(parse_record).transpose()? == self.stored;
         ok.then_some(self.revision())
+            .ok_or(AuthError::StaleGeneration)
+    }
+
+    fn check_revision(&self, lease: &impl CredentialLease, began: u64) -> Result<(), AuthError> {
+        (self.check_current(lease)? == began)
+            .then_some(())
             .ok_or(AuthError::StaleGeneration)
     }
 

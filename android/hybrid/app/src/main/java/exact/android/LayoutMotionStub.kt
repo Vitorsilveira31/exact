@@ -24,6 +24,7 @@ internal class LayoutMotion(scene: SceneState) {
     fun positionMoved(node: SceneNode, oldX: Float, oldY: Float) {}
     fun commit(whole: Boolean) = false
     fun forEachNode(visit: (Int) -> Unit) {}
+    fun fly(node: SceneNode, x: Float, y: Float, w: Float, h: Float, timing: CanvasTiming) {}
     fun remove(id: Int) {}
     fun clear() {}
 }

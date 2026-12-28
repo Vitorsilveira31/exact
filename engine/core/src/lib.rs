@@ -15,7 +15,10 @@ pub mod launch;
 pub mod layout_seam;
 pub mod order_tree;
 pub mod ordered;
-pub use ordered::{small_map, Ordered};
+#[path = "../../../kernel/sort/src/sort.rs"]
+mod sort;
+pub use ordered::Ordered;
+pub use sort::{small_map, small_set, SmallSort};
 pub mod scene_delta;
 mod scene_delta_host;
 pub use scene_delta_host::HostPublication;
@@ -33,7 +36,7 @@ pub mod vm;
 pub mod window;
 pub mod window2d;
 
-use alloc::{collections::TryReserveError, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::TryReserveError, string::String, vec::Vec};
 use door::{CapabilityRecord, Completion, CompletionDoor, DoorVerdict};
 use journal::{
     DedupStamp, Limits, PreAdmissionReserve, Revision, TurnRecord, TurnScratch, Watermark, Write,
@@ -59,9 +62,12 @@ use slot::{PagedColumn, SlotAllocator};
 pub struct SplitSites {
     /// `(slot, visit_id)` for every mounted or staged node with a numeric `NavigationKey`.
     pub keyed: Vec<(SlotId, u64)>,
+    /// The presentation of each of these nodes that has one.
     pub presentations: alloc::collections::BTreeMap<SlotId, Text>,
     /// Every mounted or staged node carrying `navigationSplit="placeholder"`.
     pub placeholders: Vec<SlotId>,
+    /// The width that each of these nodes asks for in `navigationSplit`, or 0 for "collapsed".
+    pub widths: alloc::collections::BTreeMap<SlotId, u32>,
     /// Every mounted or staged node carrying `NavigationBack`.
     pub outlets: Vec<SlotId>,
 }
@@ -85,6 +91,8 @@ pub enum CoreFault {
     StaleBase,
     BudgetExceeded,
     StaleScope,
+    /// A mutation has as many unanswered sends as it may have.
+    SendsWaiting,
     /// A solver refused the layout, by the key the author reads.
     LayoutRefused(layout_seam::LayoutRefusalKey),
 }
@@ -110,6 +118,8 @@ pub struct CoreSession {
     keyed: keyed::Collections,
     layout: layout_seam::LayoutSeam,
     layout_links: layout_seam::LayoutLinks,
+    /// The box refused in the last refused turn, if memory allows. Its row outlives the rollback.
+    pub refused_box: Option<Box<[(layout_seam::driver::RefusedBox, Option<keyed::KeyedRow>); 1]>>,
     demand: demand::DemandGraph,
     evaluation: demand::DemandTurn,
     door: CompletionDoor,
@@ -194,6 +204,7 @@ impl CoreSession {
             keyed: keyed::Collections::new(session_id),
             layout: layout_seam::LayoutSeam::default(),
             layout_links: layout_seam::LayoutLinks::default(),
+            refused_box: None,
             demand: demand::DemandGraph::default(),
             evaluation: demand::DemandTurn::default(),
             door: CompletionDoor::new(session_id),
@@ -428,6 +439,8 @@ impl CoreSession {
                 Ok(value)
             }
             Err(fault) => {
+                let own = |r: (_, _, _)| slot::try_box((r, self.repeated_row(r.0).cloned())).ok();
+                self.refused_box = self.layout_driver().and_then(|d| d.refused()).and_then(own);
                 let mut journal = core::mem::take(&mut self.scratch.journal);
                 let replayed = journal.replay(mark.records, self);
                 self.scratch.journal = journal;
@@ -742,6 +755,10 @@ impl Turn<'_> {
     pub fn is_live(&self, id: SlotId) -> bool {
         self.session.arena.contains(id) && self.session.staged_text.get(id) != Some(&REMOVED_TEXT)
     }
+    /// A format binding can describe a progress bar or a time label.
+    pub fn is_progress(&self, id: SlotId) -> bool {
+        self.session.layout.is_progress(id)
+    }
     /// Inspect staged time and interval bindings before publishing the turn.
     pub fn for_each_time_write(
         &self,
@@ -771,7 +788,7 @@ impl Turn<'_> {
                             };
                             if col == datetime_col {
                                 f(*id, TimeWrite::Datetime(dt));
-                            } else if self.session.layout.is_progress(*id) {
+                            } else if self.is_progress(*id) {
                                 f(
                                     *id,
                                     if col == start {

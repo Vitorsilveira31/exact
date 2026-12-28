@@ -36,10 +36,10 @@ fn seeded_alternate_icons_keep_their_names_in_the_catalog_and_plist() {
     };
     let checked = run(&["check", "ios"]);
     assert!(checked.status.success(), "{checked:?}");
-    let other = run(&["check", "android"]);
+    let other = run(&["check", "macos"]);
     assert_eq!(other.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&other.stdout)
-        .contains("Remove alternate_icons for android or build for iOS"));
+        .contains("Remove alternate_icons for macos or build for iOS or Android"));
     let built = run(&[
         "build",
         "ios",

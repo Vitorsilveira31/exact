@@ -59,7 +59,7 @@ fn walk(level: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
             out.push(LowerError {
                 id: "lower-list-beside-fixed",
                 message: format!(
-                    "this box stays put {} the list that scrolls this route, and holds more than controls (a text, an image or a fill), so on iOS the rows stop at it in a hard line where a hand-built screen's list scrolls under what is pinned over it, blurred by the scroll edge effect. Put what it says in the list (a section's `header` or `footer`, or the first row), or keep only buttons, fields and a tablist in it, unfilled: those the list runs under, faded and blurred where it passes as iOS does under a hand-built composer, so a field's text over it stays legible (docs/recipes/list-rows.md)",
+                    "this box stays put {} the list that scrolls this route, and holds more than controls (a text, an image or a fill), so on iOS the rows stop at it in a hard line where a hand-built screen's list scrolls under what is pinned over it, blurred by the scroll edge effect. Put what it says in the list (a section's `header` or `footer`, or the first row), or keep only buttons, fields and a tablist in it, unfilled: those the list runs under, faded and blurred where it passes as iOS does under a hand-built composer, so a field's text over it stays legible (`contract vocab list-rows`)",
                     if below { "below" } else { "above" }
                 ),
                 span,
@@ -82,7 +82,7 @@ fn walk(level: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
             {
                 out.push(LowerError {
                     id: "lower-list-beside-fixed",
-                    message: "the list that scrolls this route sits in a row beside another box, so on iOS it is not the route's own: its large title never collapses, and its rows stop above the bottom bar (a search field there) where a hand-built screen's list collapses the title and runs under the bar. Make the list the route's child after its `header`, and leave what stands beside it to the platform: a list whose sections are each headed by one letter has UIKit's A–Z index, and sections above the letters (Favorites) are left out of it".into(),
+                    message: "the route's list shares a row with another box, so on iOS its large title never collapses and its rows stop above the bottom bar. Put the list directly after the route's `header`. For a section index, overlay `local/section-index` from `apps/section-index` at the trailing edge and supply the first row key for each label".into(),
                     span: *span,
                 });
             }

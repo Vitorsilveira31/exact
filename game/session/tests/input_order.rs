@@ -286,3 +286,41 @@ fn ending_one_slot_flushes_its_moves_and_focus_releases_the_other() {
     );
     assert!(s.read(Sim::contact_cancellations).unwrap().is_empty());
 }
+
+/// A world saved with fingers down loads with none: its game hears each one cancelled,
+/// where it last was.
+#[cfg(exact_game_multi_touch)]
+#[test]
+fn a_loaded_world_hears_its_held_contacts_cancelled() {
+    use ContactSlot::{Fifth, First, Second};
+    use PointerPhase::{Cancel, Down, Up};
+    let mut s = session();
+    s.attach(ViewId(0), [100.; 2], 1.).unwrap();
+    s.devices(Bindings::new()).unwrap();
+    let sample = |slot, phase, x| {
+        let DeviceEvent::Pointer(at) = pointer(0, phase, x) else {
+            unreachable!()
+        };
+        DeviceEvent::Contact(slot, at)
+    };
+    for (slot, x) in [(First, 10.), (Second, 20.), (Fifth, 50.)] {
+        s.device(sample(slot, Down, x)).unwrap();
+    }
+    s.device(sample(Second, Up, 20.)).unwrap();
+    s.advance(1).unwrap();
+    let save = s.save().unwrap();
+    let mut loaded = session();
+    loaded.load(&save).unwrap();
+    let _recording = loaded.read(|sim| sim.record_inputs()).unwrap();
+    loaded.advance(1).unwrap();
+    let events = loaded.read(|sim| sim.inputs_queued(0).unwrap()).unwrap();
+    let contacts: Vec<_> = events
+        .into_iter()
+        .map(|(_, e)| match e.kind {
+            InputKind::Contact(slot, p) => (slot, p.phase, p.position[0] / 64),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(contacts, [(First, Cancel, 10), (Fifth, Cancel, 50)]);
+    assert!(loaded.read(Sim::contact_cancellations).unwrap().is_empty());
+}

@@ -8,7 +8,7 @@ use crate::generated::{ColorRole, COLOR_ROLES};
 use crate::gradient::ColorText;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::RwLock;
 
 fn strip_prefix_ascii_ci<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
     let head = text.get(..prefix.len())?;
@@ -53,6 +53,15 @@ fn role_flat(text: &str) -> Option<u8> {
         .and_then(|i| u8::try_from(i).ok())
 }
 
+/// The role `name`, where `css` is its keyword or the neutral pair that the web writes for it.
+fn neutral_named(name: &str, css: &str) -> Option<u8> {
+    let id = role_flat(name)?;
+    let mut pair = String::new();
+    crate::gradient::color_css(&mut pair, role_pair(id, Column::Neutral));
+    pair.retain(|c| c != ' ');
+    (eq_ascii_no_ws(css, name) || eq_ascii_no_ws(css, &pair)).then_some(id)
+}
+
 /// The role a keyword names, in any ASCII case: CSS's system colours by
 /// their names, Exact's roles as `-exact-<role>` (LLP 1081 D2), WebKit's
 /// `-apple-system-*` names for those it has, and the web form a role is
@@ -60,16 +69,19 @@ fn role_flat(text: &str) -> Option<u8> {
 /// Exact role's bare name is not a colour.
 pub fn role(text: &str) -> Option<u8> {
     let text = text.trim();
-    // The tint as the web writes it, `var(--exact-accent, <name>)`, reads
-    // back as the named role (`reference_css`).
+    // The tint as the web writes it (`reference_css`).
     if let Some(name) =
         strip_prefix_ascii_ci(text, "var(--exact-accent,").and_then(|rest| rest.strip_suffix(')'))
     {
-        return role_flat(name).filter(|&id| role_of(id).is_some_and(web_accent));
+        return role_flat(name)
+            .filter(|&id| role_of(id).is_some_and(web_accent))
+            .or_else(|| neutral_named("AccentColor", name));
     }
     // The ink on the accent as the web writes it (`reference_css`).
-    if eq_ascii_no_ws(text, "var(--exact-accent-text,accentcolortext)") {
-        return role_flat("AccentColorText");
+    if let Some(name) = strip_prefix_ascii_ci(text, "var(--exact-accent-text,")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return neutral_named("AccentColorText", name);
     }
     role_flat(text)
 }
@@ -150,21 +162,6 @@ pub fn role_fallback(id: u8) -> ColorValue {
     role_pair(id, column())
 }
 
-/// One `-exact-platform-color()`: a native name per platform, and the fallback.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlatformColor {
-    /// `UIColor`'s class property, or `named:<Asset>`.
-    pub ios: Option<Box<str>>,
-    /// `NSColor`'s class property, or `named:<Asset>`.
-    pub macos: Option<Box<str>>,
-    /// A CSS colour for the web.
-    pub web: Option<Box<str>>,
-    /// What every other host shows: a colour or a `light-dark()` pair.
-    pub fallback: ColorValue,
-    /// The function as written, canonical: what the wire carries.
-    pub text: Box<str>,
-}
-
 /// What a host reported each reference resolves to (LLP 1095 D1), by
 /// reference and appearance: a host with the platform's colours resolves
 /// every reference under the traits it is showing (style, Increased
@@ -213,12 +210,19 @@ pub fn follows_accent(id: u8, macos: bool) -> bool {
     role_of(id).is_some_and(|r| if macos { r.macos } else { r.ios } == "@tint")
 }
 
+/// Whether an `accent-color` around a role changes what it draws on Apple's platforms: the tint, a
+/// share of it, or the ink on it.
+pub fn takes_accent(id: u8, macos: bool) -> bool {
+    role_of(id).is_some_and(|r| {
+        (if macos { r.macos } else { r.ios }).starts_with("@tint") || r.name == "AccentColorText"
+    })
+}
+
 /// Whether the browser draws a role in the accent: CSS's `AccentColor`,
 /// and `LinkText` (LLP 1115.000 D3.5); and an Exact role that is the tint
 /// on iOS (`-exact-link`, and `-exact-symbol`, D3.9: the web draws a symbol
 /// nobody tinted in its accent). Each reads the page's `--exact-accent`
-/// (LLP 1116.001 D2), else the browser's accent, or for a link what
-/// [`reference_css`] says. CSS's `ButtonText` is the tint on iOS and the
+/// (LLP 1116.001 D2), else its neutral pair. CSS's `ButtonText` is the tint on iOS and the
 /// browser's own keyword here.
 pub fn web_accent(r: &ColorRole) -> bool {
     matches!(r.name, "AccentColor" | "LinkText") || (!is_css_system(r) && r.ios == "@tint")
@@ -288,7 +292,10 @@ pub fn references(macos: bool) -> Vec<(ColorValue, Box<str>)> {
     out
 }
 
+mod platform;
 mod session;
+use platform::PLATFORM;
+pub use platform::{intern_literals, native_name_ok, parse_platform, platform, PlatformColor};
 pub use session::{
     bind, bound, generation, install, installed, overrides, set_overrides, Installed, Roles,
     RolesScope,
@@ -514,7 +521,7 @@ thread_local! {
 /// ancestor authored (the inherited row), which the roles the browser draws
 /// in the accent ([`web_accent`]: `AccentColor`, `LinkText`, `-exact-link`,
 /// `-exact-symbol`) resolve to while it lasts, as the web's
-/// `var(--exact-accent, AccentColor)` reads the nearest one. Restored when
+/// `var(--exact-accent, …)` reads the nearest one. Restored when
 /// the scope ends.
 ///
 /// `accent-color="AccentColor"` keeps the one around, as css.rs leaves
@@ -625,150 +632,20 @@ pub fn overridden(id: u8) -> Option<ColorValue> {
     }
 }
 
-/// Interned `-exact-platform-color()`s. A plan names a few; the runner admits one
-/// only as a plan literal (LLP 1095 D3), and the cap bounds the table
-/// whatever else parses one.
-static PLATFORM: Mutex<Vec<Arc<PlatformColor>>> = Mutex::new(Vec::new());
-const PLATFORM_CAP: usize = 1024;
-
-/// A `-exact-platform-color()` by id.
-pub fn platform(id: u16) -> Option<Arc<PlatformColor>> {
-    PLATFORM.lock().ok()?.get(usize::from(id)).cloned()
-}
-
-/// Whether a native name has the shape of one a host may look up: a class
-/// colour's name (`[a-z][A-Za-z0-9]*Color`), or an asset catalogue colour.
-/// The Apple host resolves only the documented class colours
-/// (`SystemColorNames.swift`); any other name shows the fallback there, as a
-/// name the OS lacks does.
-pub fn native_name_ok(name: &str) -> bool {
-    if let Some(asset) = name.strip_prefix("named:") {
-        return !asset.is_empty()
-            && asset
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || "_-./ ".contains(c));
-    }
-    name.len() > 5
-        && name.ends_with("Color")
-        && name.starts_with(|c: char| c.is_ascii_lowercase())
-        && name.chars().all(|c| c.is_ascii_alphanumeric())
-}
-
-/// Intern every `-exact-platform-color()` written in `text` (a plan literal: a
-/// colour, or a composite value holding some), so a host's first report
-/// resolves it before any branch selects it (LLP 1095 D9). One that does
-/// not parse is left for the row's own parse to refuse.
-pub fn intern_literals(text: &str) {
-    let mut rest = text;
-    while let Some(at) = rest.find("-exact-platform-color(") {
-        let call = &rest[at..];
-        let mut depth = 0usize;
-        let close = call.char_indices().find_map(|(i, c)| {
-            match c {
-                '(' => depth += 1,
-                ')' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return Some(i);
-                    }
-                }
-                _ => {}
-            }
-            None
-        });
-        let Some(close) = close else {
-            return;
-        };
-        parse_platform(&call[..=close]);
-        rest = &call[close + 1..];
-    }
-}
-
-/// `-exact-platform-color(<platform> <name>, …, <fallback>)` (LLP 1095 D3), interned.
-/// The fallback is a colour or a `light-dark()` pair, never a reference.
-pub fn parse_platform(text: &str) -> Option<ColorValue> {
-    let inner = text
-        .trim()
-        .strip_prefix("-exact-platform-color(")?
-        .strip_suffix(')')?;
-    let mut parts = [""; 3];
-    let mut nparts = 0usize;
-    let (mut depth, mut start) = (0i32, 0);
-    for (i, c) in inner.char_indices() {
-        match c {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            ',' if depth == 0 => {
-                if nparts == parts.len() {
-                    return None;
-                }
-                parts[nparts] = inner[start..i].trim();
-                nparts += 1;
-                start = i + 1;
-            }
-            _ => {}
-        }
-    }
-    let fallback_text = inner[start..].trim();
-    let fallback = super::ColorValue::parse_pair(fallback_text)
-        .or_else(|| Color::parse(fallback_text).map(ColorValue::Fixed))?;
-    let (mut ios, mut macos, mut web) = (None, None, None);
-    for &part in &parts[..nparts] {
-        let (platform, name) = part.split_once(char::is_whitespace)?;
-        let name = name.trim();
-        let slot = match platform {
-            "ios" if native_name_ok(name) => &mut ios,
-            "macos" if native_name_ok(name) => &mut macos,
-            "web" if !name.is_empty() && !name.contains(['{', '}', ';']) => &mut web,
-            _ => return None,
-        };
-        if slot.replace(name).is_some() {
-            return None;
-        }
-    }
-    let mut canonical = String::with_capacity(inner.len() + 28);
-    canonical.push_str("-exact-platform-color(");
-    for (platform, name) in [("ios", ios), ("macos", macos), ("web", web)] {
-        if let Some(n) = name {
-            canonical.push_str(platform);
-            canonical.push(' ');
-            canonical.push_str(n);
-            canonical.push_str(", ");
-        }
-    }
-    crate::gradient::color_css(&mut canonical, fallback);
-    canonical.push(')');
-    let mut table = PLATFORM.lock().ok()?;
-    if let Some(i) = table.iter().position(|p| *p.text == *canonical) {
-        return Some(ColorValue::Platform(u16::try_from(i).ok()?));
-    }
-    if table.len() >= PLATFORM_CAP {
-        return Some(fallback);
-    }
-    table.push(Arc::new(PlatformColor {
-        ios: ios.map(Box::<str>::from),
-        macos: macos.map(Box::<str>::from),
-        web: web.map(Box::<str>::from),
-        fallback,
-        text: canonical.into(),
-    }));
-    Some(ColorValue::Platform(u16::try_from(table.len() - 1).ok()?))
-}
-
 /// A reference's CSS for the browser and for canonical text: a CSS system
 /// colour as is; an Exact role as `var(--exact-<role>, <fallback>)`, which a
 /// page's sheet may define (WebKit's own dynamic colour) and which reads
 /// back as the role; a `-exact-platform-color()` as its web colour, else its
 /// fallback, and on the wire as itself. A role the browser draws in the
-/// accent ([`web_accent`]) is the page's `--exact-accent` for it, else the
-/// browser's, `var(--exact-accent, AccentColor)`, and its name on the wire; any other of
+/// accent ([`web_accent`]) is the page's `--exact-accent` for it, else its
+/// neutral pair, `var(--exact-accent, light-dark(…))`, and its name on the wire; any other of
 /// them is that under its own name, `var(--exact-symbol,
-/// var(--exact-accent, AccentColor))`, a property no sheet defines, so it
+/// var(--exact-accent, light-dark(…)))`, a property no sheet defines, so it
 /// reads back as itself and not as `AccentColor`, which another platform
 /// resolves differently (the Mac's `linkColor` is not its accent, nor its
-/// symbols' colour). A link's last fallback is the neutral pair, because
-/// browsers choose their own accents for fills, and as text these can fall
-/// below WCAG AA's 4.5:1.
+/// symbols' colour). `AccentColorText` falls back to its neutral pair too. The
+/// browser's own accent does not serve: its ink can fall below WCAG AA's
+/// 4.5:1 on it, and so can it as text.
 #[track_caller]
 #[doc(hidden)]
 pub fn reference_css(out: &mut String, c: ColorValue, mode: ColorText) {
@@ -813,20 +690,16 @@ pub fn reference_css(out: &mut String, c: ColorValue, mode: ColorText) {
                     out.push_str(", ");
                 }
                 out.push_str("var(--exact-accent, ");
-                if matches!(r.name, "LinkText" | "link") {
-                    crate::gradient::color_css(out, role_pair(id, Column::Neutral));
-                } else {
-                    out.push_str("AccentColor");
-                }
+                crate::gradient::color_css(out, role_pair(id, Column::Neutral));
                 out.push(')');
                 if named {
                     out.push(')');
                 }
             } else if mode == ColorText::Css && r.name == "AccentColorText" {
-                // The ink on the accent is the web's filled button's: black or
-                // white by the accent's lightness (`neutral.css`), where the
-                // browser's keyword is white on any accent.
-                out.push_str("var(--exact-accent-text, AccentColorText)");
+                // Black or white by the accent's lightness (`neutral.css`).
+                out.push_str("var(--exact-accent-text, ");
+                crate::gradient::color_css(out, role_pair(id, Column::Neutral));
+                out.push(')');
             } else if is_css_system(r) {
                 out.push_str(r.name);
             } else {
@@ -1079,7 +952,10 @@ mod tests {
         // still `LinkText` when read back. With no accent it is the neutral
         // pair.
         for (name, web) in [
-            ("AccentColor", "var(--exact-accent, AccentColor)"),
+            (
+                "AccentColor",
+                "var(--exact-accent, light-dark(#0b66d6ff, #68a5feff))",
+            ),
             (
                 "LinkText",
                 "var(--exact-linktext, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))",
@@ -1104,17 +980,14 @@ mod tests {
         // An Exact role that is the tint on iOS is the accent for the browser
         // too, under its own name: a link named by its role, and a symbol
         // nobody tinted (LLP 1115.000 D3.9).
-        for (name, unsaid) in [
-            ("-exact-link", "light-dark(#0b66d6ff, #68a5feff)"),
-            ("-exact-symbol", "AccentColor"),
-        ] {
+        for name in ["-exact-link", "-exact-symbol"] {
             let tint = ColorValue::Role(role(name).unwrap());
             css.clear();
             reference_css(&mut css, tint, ColorText::Css);
             assert_eq!(
                 css,
                 format!(
-                    "var(--exact-{}, var(--exact-accent, {unsaid}))",
+                    "var(--exact-{}, var(--exact-accent, light-dark(#0b66d6ff, #68a5feff)))",
                     &name["-exact-".len()..]
                 )
             );
@@ -1367,53 +1240,13 @@ mod tests {
         let ink = role("AccentColorText").unwrap();
         let mut css = String::new();
         reference_css(&mut css, ColorValue::Role(ink), ColorText::Css);
-        assert_eq!(css, "var(--exact-accent-text, AccentColorText)");
-        assert_eq!(
-            role(&css),
-            Some(ink),
-            "the web's spelling is the role again"
-        );
-    }
-
-    #[test]
-    fn a_platform_color_is_interned_with_a_required_fallback() {
-        let a = parse_platform("-exact-platform-color(ios systemMintColor, macos systemMintColor, light-dark(#00c7be, #63e6e2))").unwrap();
-        let b = parse_platform(
-            "-exact-platform-color(macos systemMintColor,ios systemMintColor,light-dark(#00c7be,#63e6e2))",
-        )
-        .unwrap();
-        assert_eq!(a, b, "one canonical form, one id");
-        let ColorValue::Platform(id) = a else {
-            panic!("{a:?}")
-        };
-        let p = platform(id).unwrap();
-        assert_eq!(p.ios.as_deref(), Some("systemMintColor"));
-        assert_eq!(a.resolve(true), Color(0x63e6_e2ff));
-        assert!(
-            parse_platform("-exact-platform-color(ios systemMintColor)").is_none(),
-            "no fallback"
-        );
-        assert!(parse_platform("-exact-platform-color(ios _privateColor, #000)").is_none());
-        assert!(parse_platform("-exact-platform-color(ios new, #000)").is_none());
-        assert!(
-            parse_platform("-exact-platform-color(ios labelColor, label)").is_none(),
-            "a reference is no fallback"
-        );
-        assert!(parse_platform("-exact-platform-color(android x, #000)").is_none());
-        assert!(parse_platform("-exact-platform-color(ios named:Brand, #c8102e)").is_some());
-    }
-
-    #[test]
-    fn a_literals_platform_colours_are_interned_wherever_they_stand() {
-        let a = "-exact-platform-color(ios rolesTestLiteralAColor, light-dark(#010203, #040506))";
-        let b = "-exact-platform-color(ios rolesTestLiteralBColor, #070809)";
-        intern_literals(&format!(
-            "linear-gradient({a}, transparent), 0 1px {b}, -exact-platform-color("
-        ));
-        let names: Vec<_> = references(false).into_iter().map(|(_, n)| n).collect();
-        for name in ["rolesTestLiteralAColor", "rolesTestLiteralBColor"] {
-            assert!(names.iter().any(|n| &**n == name), "{name}");
+        let web = "var(--exact-accent-text, light-dark(#ffffffff, #000000ff))";
+        assert_eq!(css, web);
+        for text in [&css, "var(--exact-accent-text, AccentColorText)"] {
+            assert_eq!(role(text), Some(ink), "{text}");
         }
+        assert_eq!(role("var(--exact-accent-text, #fff)"), None);
+        assert_eq!(role("var(--exact-accent, light-dark(#fff, #000))"), None);
     }
 
     #[test]

@@ -2,125 +2,7 @@ use super::*;
 use crate::events::{
     decode_key, decode_motion, decode_pad_axes, decode_world_key, JOYSTICK_SOURCE_BITS,
 };
-
-struct Pointer(i32, f32, f32);
-
-impl Pointer {
-    fn pointer_id(&self) -> i32 {
-        self.0
-    }
-
-    fn x(&self) -> f32 {
-        self.1
-    }
-
-    fn y(&self) -> f32 {
-        self.2
-    }
-}
-
-struct Moment {
-    at_ns: i64,
-    pointers: Vec<Pointer>,
-}
-
-impl Moment {
-    fn event_time(&self) -> i64 {
-        self.at_ns
-    }
-
-    fn pointers(&self) -> impl Iterator<Item = &Pointer> {
-        self.pointers.iter()
-    }
-}
-
-struct Motion {
-    action: i32,
-    index: usize,
-    flags: u32,
-    history: Vec<Moment>,
-    current: Moment,
-}
-
-struct Flags(u32);
-
-impl Flags {
-    fn cancelled(&self) -> bool {
-        self.0 & 0x20 != 0
-    }
-}
-
-impl Motion {
-    fn action(&self) -> impl Into<i32> {
-        self.action
-    }
-
-    fn pointer_index(&self) -> usize {
-        self.index
-    }
-
-    fn flags(&self) -> Flags {
-        Flags(self.flags)
-    }
-
-    fn history(&self) -> impl Iterator<Item = &Moment> {
-        self.history.iter()
-    }
-
-    fn event_time(&self) -> i64 {
-        self.current.event_time()
-    }
-
-    fn pointers(&self) -> impl Iterator<Item = &Pointer> {
-        self.current.pointers()
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Key {
-    source: i32,
-    action: i32,
-    device_id: i32,
-    key_code: i32,
-    scan_code: i32,
-    repeat_count: i32,
-    event_time: i64,
-    flags: u32,
-}
-
-impl Key {
-    fn source(&self) -> impl Into<i32> {
-        self.source
-    }
-
-    fn action(&self) -> impl Into<i32> {
-        self.action
-    }
-
-    fn device_id(&self) -> i32 {
-        self.device_id
-    }
-
-    fn key_code(&self) -> impl Into<i32> {
-        self.key_code
-    }
-
-    fn scan_code(&self) -> i32 {
-        self.scan_code
-    }
-
-    fn repeat_count(&self) -> i32 {
-        self.repeat_count
-    }
-
-    fn event_time(&self) -> i64 {
-        self.event_time
-    }
-
-    fn flags(&self) -> Flags {
-        Flags(self.flags)
-    }
-}
+use crate::java_events::{Key, Moment, Motion, Pointer};
 
 fn key_event() -> Key {
     Key {
@@ -1208,6 +1090,133 @@ fn world_surface_decodes_gamepad_buttons_and_joystick_axes_while_ui_filter_stays
     );
 }
 
+/// Most controllers report the directional pad as a hat, which Android turns into keys
+/// only when no view takes the motion.
+#[test]
+fn a_hat_presses_and_releases_the_directional_pad() {
+    let (surface, mut frame) = focused();
+    let post = |input| surface.main.input(input);
+    let mut turn = |x: f32, y: f32| {
+        let axes = |axis| match axis {
+            15 => x,
+            16 => y,
+            _ => 0.0,
+        };
+        assert!(decode_pad_axes(
+            JOYSTICK_SOURCE_BITS,
+            true,
+            19,
+            9,
+            axes,
+            post
+        ));
+        buttons(frame.drain().inputs)
+    };
+    assert_eq!(turn(0.0, 0.0), []);
+    assert_eq!(turn(0.0, -1.0), [(12, true)]);
+    assert_eq!(turn(0.0, -1.0), [], "a held direction is pressed once");
+    assert_eq!(turn(1.0, 1.0), [(12, false), (13, true), (15, true)]);
+    assert_eq!(turn(-1.0, 0.0), [(13, false), (14, true), (15, false)]);
+    assert_eq!(turn(0.0, 0.0), [(14, false)]);
+}
+
+/// A controller that reports its directional pad as keys has a hat that stays centered.
+#[test]
+fn a_centered_hat_releases_no_directional_key() {
+    let (surface, mut frame) = focused();
+    let post = |input| surface.main.input(input);
+    let up = Key {
+        source: 0x0401,
+        key_code: 19,
+        ..key_event()
+    };
+    assert!(decode_world_key!(up, true, claims_test_key, post));
+    let stick = |axis| if axis == 0 { 0.5 } else { 0.0 };
+    assert!(decode_pad_axes(
+        JOYSTICK_SOURCE_BITS,
+        true,
+        19,
+        9,
+        stick,
+        post
+    ));
+    assert_eq!(buttons(frame.drain().inputs), [(12, true)]);
+}
+
+/// A direction is up again when neither the hat nor a key holds it.
+#[test]
+fn a_hat_and_a_key_hold_one_direction_together() {
+    for hat_first in [false, true] {
+        let (surface, mut frame) = focused();
+        let post = |input| surface.main.input(input);
+        let mut turn = |hat: bool, down: bool| {
+            if hat {
+                let axes = |axis| if axis == 16 && down { -1.0 } else { 0.0 };
+                let taken = decode_pad_axes(JOYSTICK_SOURCE_BITS, true, 19, 9, axes, post);
+                assert!(taken);
+            } else {
+                let up = Key {
+                    source: 0x0401,
+                    key_code: 19,
+                    action: i32::from(!down),
+                    ..key_event()
+                };
+                assert!(decode_world_key!(up, true, claims_test_key, post));
+            }
+            buttons(frame.drain().inputs)
+        };
+        assert_eq!(turn(hat_first, true), [(12, true)]);
+        assert_eq!(turn(!hat_first, true), []);
+        assert_eq!(turn(!hat_first, false), [], "the other still holds it");
+        assert_eq!(turn(hat_first, false), [(12, false)]);
+    }
+}
+
+/// The activity offers an event to other views when the world takes none of it.
+#[test]
+fn a_centered_hat_claims_no_event_that_the_queue_refused() {
+    let (surface, mut frame) = focused();
+    let turn = |device, up| {
+        let axes = |axis| if axis == 16 && up { -1.0 } else { 0.0 };
+        decode_pad_axes(JOYSTICK_SOURCE_BITS, true, device, 9, axes, |input| {
+            surface.main.input(input)
+        })
+    };
+    assert!(!turn(-1, false), "a virtual device");
+    assert!(frame.drain().inputs.is_empty());
+    assert!(
+        (0..INPUT_CAPACITY).any(|_| !turn(19, false)),
+        "a full queue"
+    );
+}
+
+/// `MainHandle::input` is public, so any axis can arrive.
+#[test]
+fn an_axis_past_the_hat_is_no_button() {
+    let (surface, mut frame) = focused();
+    let sample = |axis| {
+        Input::PadAxis(crate::PadAxisSample {
+            device: 19,
+            axis,
+            value: 1.0,
+            at_ns: 9,
+        })
+    };
+    assert!(surface.main.input(sample(10)));
+    assert_eq!(frame.drain().inputs, [sample(10)]);
+    for axis in [32, 255] {
+        assert!(!surface.main.input(sample(axis)), "{axis}");
+    }
+}
+
+fn buttons(inputs: impl IntoIterator<Item = Input>) -> Vec<(u8, bool)> {
+    let button = |input| match input {
+        Input::PadButton(s) => Some((s.button, s.down)),
+        _ => None,
+    };
+    inputs.into_iter().filter_map(button).collect()
+}
+
 fn buffered_controller_samples(stale_device_present: bool) -> Vec<Input> {
     let (surface, mut frame) = focused();
     let post = |input| surface.main.input(input);
@@ -1216,7 +1225,8 @@ fn buffered_controller_samples(stale_device_present: bool) -> Vec<Input> {
         key_code: 96,
         ..key_event()
     };
-    let motion = |present| decode_pad_axes(JOYSTICK_SOURCE_BITS, present, 19, 9, |_| 1.0, post);
+    let sticks = |axis| if matches!(axis, 15 | 16) { 0.0 } else { 1.0 };
+    let motion = |present| decode_pad_axes(JOYSTICK_SOURCE_BITS, present, 19, 9, sticks, post);
     assert!(motion(true));
     let removed = Input::PadRemoved {
         device: 19,

@@ -172,6 +172,145 @@ export async function lookup(): Promise<string> {
     );
 }
 
+/// Three megabytes cross to a host that takes arrays, in a script's usual memory. Text of the app
+/// that looks like the place of an array stays text.
+#[test]
+fn a_host_that_takes_arrays_gets_bytes_beside_the_text() {
+    let tmp = fixture(&[(
+        "one",
+        "type Page = { strips: bytes[], number: number }
+type Scan = { pixels: bytes, pages: Page[], mask: bytes?, title: string }
+module:
+  async scan(photo: bytes, title: string) -> Scan
+  async blank(size: number) -> bytes
+  async name(title: string) -> string
+",
+    )]);
+    let app = tmp.path();
+    let source = r#"
+import {blank, name, scan} from "local/one";
+export async function lookup(): Promise<string> {
+    const photo = new Uint8Array(3 << 20);
+    for (let i = 0; i < photo.length; i++) photo[i] = i * 31 + (i >> 8);
+    const {pixels, pages, mask, title} = await scan({photo, title: "@0"});
+    if (pixels.length !== photo.length) return "length";
+    for (let i = 0; i < photo.length; i++) if (pixels[i] !== photo[i]) return `byte ${i}`;
+    const strips = pages.map((page) => page.strips.map((strip) => strip.join("-")).join(","));
+    const empty = await blank({size: 0});
+    return [title, mask, strips.join("|"), empty.length, await name({title: "@0"})].join(" ");
+}
+"#;
+    fs::write(app.join("app.ts"), source).unwrap();
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let code = compile_to_ibc(&bundle(app, &plan).unwrap()).unwrap();
+    let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
+        .unwrap()
+        .with_local_arrays();
+    let place = |n: usize| Value::str(&format!("@{n}"));
+    let framed = |arrays: &[&[u8]], value: Value| {
+        let mut frame = vec![0xfe];
+        frame.extend((arrays.len() as u32).to_le_bytes());
+        for bytes in arrays {
+            frame.extend((bytes.len() as u32).to_le_bytes());
+            frame.extend(*bytes);
+        }
+        frame.extend(value.to_bytes());
+        frame
+    };
+    let arguments = |fields| Value::list(vec![Value::record(fields)]);
+    let photo = Vec::from_iter((0..3 << 20).map(|i: usize| (i * 31 + (i >> 8)) as u8));
+    let mut call = carrier.start_local_call("lookup", &Value::list(vec![]).to_bytes());
+    let mut answer = |operation, args: Vec<u8>, reply| {
+        let requests = call.take_requests();
+        let [request] = requests.as_slice() else {
+            panic!(
+                "{operation}: {} requests, {:?}",
+                requests.len(),
+                call.take_reply()
+            )
+        };
+        assert_eq!(request.operation, operation);
+        assert!(request.args == args, "{operation} got other arguments");
+        call.complete(request.id, Ok(reply)).unwrap();
+        call.take_reply()
+    };
+    // The fields of a record are in the order of their names.
+    let sent = arguments(vec![place(0), place(0)]);
+    let page = |strips| Value::record(vec![Value::Number(1.0), Value::list(strips)]);
+    let pages = Value::list(vec![page(vec![place(1), place(2)]), page(vec![])]);
+    let scan = Value::record(vec![Value::NONE, pages, place(0), place(0)]);
+    let scan = framed(&[&photo, &[0, 255], &[]], scan);
+    assert_eq!(answer("scan", framed(&[&photo], sent), scan), None);
+    let sent = framed(&[], arguments(vec![Value::Number(0.0)]));
+    assert_eq!(answer("blank", sent, framed(&[&[]], place(0))), None);
+    let sent = arguments(vec![place(0)]).to_bytes();
+    let text = "@0  0-255,| 0 plain";
+    assert_eq!(
+        answer("name", sent, Value::str("plain").to_bytes()),
+        Some(Reply::Called(Ok(Value::str(text).to_bytes())))
+    );
+
+    // A frame that is cut short, or a place without an array, fails the call.
+    let mut call = carrier.start_local_call("lookup", &Value::list(vec![]).to_bytes());
+    let id = call.take_requests()[0].id;
+    let short = framed(&[&photo], Value::Unit)[..100].to_vec();
+    call.complete(id, Ok(short)).unwrap();
+    assert!(matches!(call.take_reply(), Some(Reply::Called(Err(_)))));
+    let mut call = carrier.start_local_call("lookup", &Value::list(vec![]).to_bytes());
+    let id = call.take_requests()[0].id;
+    let scan = vec![Value::NONE, Value::list(vec![]), place(7), place(0)];
+    call.complete(id, Ok(framed(&[&photo], Value::record(scan))))
+        .unwrap();
+    assert!(matches!(call.take_reply(), Some(Reply::Called(Err(_)))));
+}
+
+#[test]
+fn a_failed_call_leaves_no_arrays_for_the_next_one() {
+    let tmp = fixture(&[(
+        "one",
+        "module:\n  async scan(pages: bytes[], size: number) -> string\n  async name() -> string\n",
+    )]);
+    let app = tmp.path();
+    let source = r#"
+import {scan, name} from "local/one";
+export async function lookup(): Promise<string> {
+    const page = new Uint8Array([42]);
+    const bad = {toJSON() { throw Error("cannot serialize"); }};
+    for (const options of [
+        {pages: [page, null as any], size: 1},
+        {pages: [page], size: bad as any},
+        {pages: [page], size: NaN},
+        {pages: [page], size: 1, toJSON() { return undefined; }},
+    ]) {
+        try { await scan(options); return "accepted"; }
+        catch { await name(); }
+    }
+    return "done";
+}
+"#;
+    fs::write(app.join("app.ts"), source).unwrap();
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let code = compile_to_ibc(&bundle(app, &plan).unwrap()).unwrap();
+    let carrier = IbexAppCarrier::from_plan(plan, code, Default::default())
+        .unwrap()
+        .with_local_arrays();
+    let empty = Value::list(vec![]).to_bytes();
+    let mut call = carrier.start_local_call("lookup", &empty);
+    for cause in ["bytes", "serialization", "validation", "missing JSON"] {
+        let [request] = &call.take_requests()[..] else {
+            panic!("expected name, got {:?}", call.take_reply());
+        };
+        assert_eq!(request.operation, "name");
+        assert_eq!(request.args, empty, "{cause}");
+        call.complete(request.id, Ok(Value::str("plain").to_bytes()))
+            .unwrap();
+    }
+    assert_eq!(
+        call.take_reply(),
+        Some(Reply::Called(Ok(Value::str("done").to_bytes())))
+    );
+}
+
 #[test]
 fn type_only_import_has_no_runtime_bridge() {
     let tmp = fixture(&[(

@@ -6,6 +6,8 @@
 //! another thread stages a file.
 
 mod jni;
+#[cfg(feature = "refusals")]
+mod refusals;
 
 use exact_delivery::host::{CrashMarkerSlot, HostSession};
 use exact_delivery::{
@@ -31,6 +33,9 @@ pub struct Updates {
 struct State {
     session: HostSession,
     staged: Option<ReleaseId>,
+    /// The last refusal, if the store could not keep it.
+    #[cfg(feature = "refusals")]
+    unsaved: Option<exact_delivery::Refusal>,
 }
 
 fn unix_secs() -> Option<u64> {
@@ -68,6 +73,8 @@ impl Updates {
             state: Mutex::new(State {
                 session,
                 staged: None,
+                #[cfg(feature = "refusals")]
+                unsaved: None,
             }),
             opened: Instant::now(),
             embedded: serde_json::from_slice(embedded)?,
@@ -127,7 +134,13 @@ impl Updates {
         let mut state = self.state();
         state.staged = None;
         let now = unix_secs().unwrap_or(0);
-        let (id, missing) = state.session.stage_metadata_json(metadata, now)?;
+        let staged = state.session.stage_metadata_json(metadata, now);
+        #[cfg(feature = "refusals")]
+        if let Err(error) = &staged {
+            let refusal = state.session.store().refusal(error, metadata);
+            state.refused(Some(refusal));
+        }
+        let (id, missing) = staged?;
         state.staged = Some(id);
         let mut lines = String::new();
         for blob in missing {
@@ -146,16 +159,24 @@ impl Updates {
         let digest = decode_hex(digest).ok_or(Error::BlobDigest)?;
         let mut state = self.state();
         let id = state.staged.ok_or(Error::StaleRelease)?;
-        state
-            .session
-            .stage_blob_reader(id, digest, File::open(file)?)
+        let kept = File::open(file)
+            .map_err(Error::from)
+            .and_then(|file| state.session.stage_blob_reader(id, digest, file));
+        #[cfg(feature = "refusals")]
+        state.settled(id, &kept, None);
+        kept
     }
 
     /// Selects the staged release for the next launch, once all its files are in the store.
     pub fn activate(&self) -> Result<()> {
         let mut state = self.state();
         let id = state.staged.take().ok_or(Error::StaleRelease)?;
-        state.session.activate(id, unix_secs)
+        #[cfg(feature = "refusals")]
+        let before = state.session.store().select_launch().ok();
+        let activated = state.session.activate(id, unix_secs);
+        #[cfg(feature = "refusals")]
+        state.settled(id, &activated, before);
+        activated
     }
 
     /// The release that runs, as JSON.

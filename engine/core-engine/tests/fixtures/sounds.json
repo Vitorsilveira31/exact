@@ -87,5 +87,33 @@
       {"now": 0, "command": ["setSounds", null, null, "NaN"]}
     ],
     "plays": 1, "drops": 4, "ends": []
+  },
+  {
+    "name": "a loop keeps its place until it is stopped",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a", 0, null, null, null, null, true], "times": 33},
+      {"now": 5000, "command": ["playSound", "a"]},
+      {"now": 5000, "command": ["stopSounds"]},
+      {"now": 5000, "command": ["playSound", "a"]}
+    ],
+    "plays": 33, "drops": 2,
+    "ends": [[0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000], [0, 5000]]
+  },
+  {
+    "name": "the next hit of its group ends a loop",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a", 0, null, "pad", null, null, true]},
+      {"now": 5000, "command": ["playSound", "a", 5000, null, "pad", null, null, false]},
+      {"now": 6500, "command": ["stopSounds"]}
+    ],
+    "plays": 2, "drops": 0, "ends": [[0, 5000]]
+  },
+  {
+    "name": "a loop takes no place from the hits that wait",
+    "steps": [
+      {"now": 0, "command": ["playSound", "a", 2000], "times": 32},
+      {"now": 0, "command": ["playSound", "a", 0, null, null, null, null, true]}
+    ],
+    "plays": 32, "drops": 1, "ends": []
   }
 ]

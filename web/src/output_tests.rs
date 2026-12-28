@@ -1166,6 +1166,11 @@ component App:
     for (url, owner) in cases {
         let index = plan.route_pattern(url);
         assert_eq!(index.map(|i| plan.str(plan.routes[i].name)), owner, "{url}");
+        let location = crate::routes::address(&plan, url.split('?').next().unwrap());
+        assert_eq!(location.is_ok(), owner.is_some(), "{url}: {location:?}");
+        if let Ok(canonical) = location {
+            assert_eq!(plan.route_pattern(&canonical), index, "{url}: {canonical}");
+        }
     }
     let js = format!(
         r#"

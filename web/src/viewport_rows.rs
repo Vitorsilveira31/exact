@@ -7,8 +7,9 @@ use super::{
 };
 use crate::control_emission::{choose, pick};
 use crate::events::Template;
+use crate::routes::select_template;
 use exact_plan::TypeKind;
-use exact_plan_analysis::viewport_reads::Reads;
+use exact_plan_analysis::{viewport::NOT_IN_A_BROWSER, viewport_reads::Reads};
 
 pub(crate) fn viewport_field(name: &str) -> bool {
     viewport_size(name).is_some()
@@ -60,11 +61,18 @@ pub(crate) fn viewport_admit(
             let name = plan.str(field.name);
             let ty = plan.type_(field.ty);
             let (kind, expected) = match Field::named(name) {
-                Some(Field::ReducedMotion | Field::ReducedTransparency) => (TypeKind::Bool, "bool"),
-                Some(Field::ColorScheme | Field::Contrast | Field::DisplayMode) => {
-                    (TypeKind::String, "string")
+                Some(Field::ReducedMotion | Field::ReducedTransparency | Field::Fullscreen) => {
+                    (TypeKind::Bool, "bool")
                 }
-                Some(Field::KeyboardHeight | Field::SafeArea(..)) => (TypeKind::Number, "number"),
+                Some(
+                    Field::ColorScheme
+                    | Field::Contrast
+                    | Field::DisplayMode
+                    | Field::OrientationType,
+                ) => (TypeKind::String, "string"),
+                Some(Field::KeyboardHeight | Field::SafeArea(..) | Field::OrientationAngle) => {
+                    (TypeKind::Number, "number")
+                }
                 Some(Field::PixelRatio) => {
                     if ty.kind == TypeKind::Option
                         && ty
@@ -75,14 +83,20 @@ pub(crate) fn viewport_admit(
                     }
                     (TypeKind::Number, "number or number?")
                 }
-                Some(Field::Segments) => {
-                    segment_order(plan, field.ty).map_err(|why| (row.name, why))?;
+                Some(Field::Hover | Field::AnyHover) => (TypeKind::String, "string"),
+                Some(Field::AnyPointer) => {
+                    let elem = ty.elem.filter(|_| ty.kind == TypeKind::List);
+                    if elem.is_some_and(|id| plan.type_(id).kind == TypeKind::String) {
+                        continue;
+                    }
+                    return Err((row.name, "declare viewport.anyPointer as string[]".into()));
+                }
+                Some(Field::Segments | Field::Visual) => {
+                    number_order(plan, field.ty, name).map_err(|why| (row.name, why))?;
                     continue;
                 }
                 None if name == "screenReader" => (TypeKind::String, "string"),
-                None if matches!(name, "accessibilityTextSize" | "arrangementAvailable") => {
-                    (TypeKind::Bool, "bool")
-                }
+                None if NOT_IN_A_BROWSER.contains(&name) => (TypeKind::Bool, "bool"),
                 None if !viewport_field(name) => {
                     return Err((
                         row.name,
@@ -141,36 +155,44 @@ fn projected_viewport(plan: &Plan, reads: &Reads, gated: bool) -> bool {
         || gated
 }
 
-/// A sampled frame's numbers in the order of the declared record's fields.
-fn segment_order(plan: &Plan, ty: exact_plan::TypesId) -> Checked<Vec<usize>> {
-    let list = plan.type_(ty);
-    let remedy = "Declare viewport.segments as a list of records with at least one number field named x, y, width or height.";
-    let record = list
-        .elem
-        .filter(|_| list.kind == TypeKind::List)
-        .map(|id| plan.type_(id))
-        .filter(|record| record.kind == TypeKind::Record && !record.fields.is_empty())
-        .ok_or(remedy)?;
+/// A sample's numbers in the order of the declared record's fields, for `segments`, a list of
+/// such records, and `visualViewport`, one record.
+fn number_order(plan: &Plan, ty: exact_plan::TypesId, name: &str) -> Checked<Vec<usize>> {
+    let (sampled, what) = if name == "segments" {
+        (&topology::FRAME[..], "a list of records")
+    } else {
+        (&topology::VISUAL[..], "a record")
+    };
+    let (last, rest) = sampled.split_last().unwrap();
+    let remedy = format!(
+        "Declare viewport.{name} as {what} with at least one number field named {} or {last}.",
+        rest.join(", ")
+    );
+    let mut record = plan.type_(ty);
+    if name == "segments" {
+        let elem = record.elem.filter(|_| record.kind == TypeKind::List);
+        record = plan.type_(elem.ok_or_else(|| remedy.clone())?);
+    }
+    if record.kind != TypeKind::Record || record.fields.is_empty() {
+        return Err(remedy);
+    }
     record
         .fields
         .iter()
         .map(|id| {
             let field = plan.field(id);
-            let name = plan.str(field.name);
-            topology::FRAME
+            let key = plan.str(field.name);
+            sampled
                 .iter()
-                .position(|&key| key == name)
+                .position(|&name| name == key)
                 .filter(|_| plan.type_(field.ty).kind == TypeKind::Number)
-                .ok_or_else(|| format!("Invalid viewport.segments field `{name}`. {remedy}"))
+                .ok_or_else(|| format!("Invalid viewport.{name} field `{key}`. {remedy}"))
         })
         .collect()
 }
 
 fn constant_field(name: &str) -> bool {
-    matches!(
-        name,
-        "screenReader" | "accessibilityTextSize" | "arrangementAvailable"
-    )
+    name == "screenReader" || NOT_IN_A_BROWSER.contains(&name)
 }
 
 fn sampled_fields(reads: &Reads) -> impl Iterator<Item = &'static str> + '_ {
@@ -230,11 +252,16 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
                 ("document.pictureInPictureEnabled===true", "false")
             }
             ("canShare", TypeKind::Bool) => ("typeof navigator.share==='function'", "false"),
+            // `canShare` answers for the given data, so ask about a file of a common type.
+            ("canShareFiles", TypeKind::Bool) => (
+                "navigator.canShare?.({files:[new File([],'a.txt',{type:'text/plain'})]})===true",
+                "false",
+            ),
             ("canSharePictures", TypeKind::Bool) => ("false", "false"),
             ("hasFocus", TypeKind::Bool) => ("document.hasFocus()", "true"),
             ("onLine", TypeKind::Bool) => ("navigator.onLine", "true"),
             ("name", TypeKind::String) => ("window.name", "''"),
-            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, visibilityState, navigationType, pictureInPictureEnabled, canShare, canSharePictures, hasFocus, onLine and name.")),
+            _ => return Err(format!("The web does not answer exactPage().{name}. It answers platform, visibilityState, navigationType, pictureInPictureEnabled, canShare, canShareFiles, canSharePictures, hasFocus, onLine and name.")),
         };
         read.push(sample);
         defaults.push(default);
@@ -258,12 +285,50 @@ fn page_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String>
     Ok(format!("{{platform:{{read:()=>[{}],key:JSON.stringify,valid:v=>{valid}}},value:{initial},enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}",read.join(",")))
 }
 
+fn gate(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
+    match row.gate.iter().next() {
+        Some(gate) => crate::resource::expr(plan, plan.arg(gate).expr),
+        None => Ok("true".into()),
+    }
+}
+
 // A document has no native view hierarchy. Preserve absent readings and
 // the declared field order without issuing requests or measuring the DOM.
 fn geometry_platform(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<String> {
-    let absent = exact_core_plan::unmounted_geometry(plan, row)
-        .ok_or("Use a literal target and optional geometry fields")?;
+    if plan.str(row.source) == "exactGeometry"
+        && plan.type_(row.ty).fields.iter().any(|id| {
+            let field = plan.field(id);
+            plan.str(field.name) == "scroll"
+                && plan
+                    .type_(field.ty)
+                    .elem
+                    .is_some_and(|ty| plan.field_index(ty, "phase").is_some())
+        })
+    {
+        return Err(
+            "Only iOS reports `scroll.phase`. Remove `phase` from this geometry shape on the web."
+                .into(),
+        );
+    }
+    if exact_core_plan::geometry_size_classes(plan, row) {
+        return Err("Only iOS reports horizontalSizeClass and verticalSizeClass. Omit these fields on the web or use a CSS container query for a size breakpoint.".into());
+    }
+    let absent = exact_core_plan::unmounted_geometry(plan, row).ok_or_else(|| {
+        format!("`resources.geometry-fields`: use a literal target and only fields that `{}` answers. A reading that can be absent is optional.", plan.str(row.source))
+    })?;
     let sample = value(&absent)?;
+    if let Some((list, threshold, kind)) = exact_core_plan::visible_rows(plan, row) {
+        let at = plan.type_(row.ty).fields.iter();
+        let at = at.map(|id| plan.str(plan.field(id).name));
+        let at = at.into_iter().position(|name| name == "scroll").unwrap();
+        let mut watch = format!("{},{threshold},'{kind}'", super::quote(list));
+        if plan.facts.development {
+            let mismatch = exact_core_plan::visible_keys_mismatch(list, kind);
+            watch.push_str(&format!(",{}", super::quote(&mismatch)));
+        }
+        let gate = gate(plan, row)?;
+        return Ok(format!("((missing,rows)=>({{platform:{{read:()=>missing.map((x,i)=>i==={at}?rows.keys&&[rows.keys]:x),key:JSON.stringify,valid:v=>Array.isArray(v)&&v.length===missing.length&&(v[{at}]===null||Array.isArray(v[{at}][0]))}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>{gate}}}))({sample},visibleRows({watch}))"));
+    }
     Ok(format!("(missing=>({{platform:{{read:()=>missing,key:()=>0,valid:v=>Array.isArray(v)&&v.length===missing.length&&missing.every((x,i)=>v[i]===x)}},value:missing,enabled:true,pending:false,failed:false,failure:null,active:null,gate:()=>true}}))({sample})"))
 }
 
@@ -314,7 +379,14 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         all
     };
     let baked = exact_plan_analysis::viewport::Viewport::default();
-    let mut segments = Vec::new();
+    let declared = |name: &str| {
+        let mut fields = plan.type_(row.ty).fields.iter().map(|id| plan.field(id));
+        fields.find(|field| plan.str(field.name) == name)
+    };
+    let order = |name: &str| {
+        declared(name).map_or(Ok(Vec::new()), |field| number_order(plan, field.ty, name))
+    };
+    let (segments, visual) = (order("segments")?, order("visualViewport")?);
     let optional_density = plan
         .type_(row.ty)
         .fields
@@ -325,12 +397,15 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
                 && plan.type_(field.ty).kind == TypeKind::Option
         });
     let default = |name: &str| match name {
-        // Browsers have no native accessibility text categories.
-        "accessibilityTextSize" | "arrangementAvailable" => Ok("false".to_owned()),
+        _ if NOT_IN_A_BROWSER.contains(&name) => Ok("false".to_owned()),
         "segments" => Ok("[]".to_owned()),
         _ if matches!(Field::named(name), Some(Field::SafeArea(..))) => Ok("0".to_owned()),
         "devicePixelRatio" if !optional_density => Ok("1".to_owned()),
-        _ => value(&baked.field(name).expect("admitted viewport fact")),
+        _ => {
+            let field = declared(name).expect("declared viewport field");
+            let fact = baked.declared(plan, &field);
+            value(&fact.expect("admitted viewport fact"))
+        }
     };
     for f in plan.type_(row.ty).fields.iter() {
         let field = plan.field(f);
@@ -347,18 +422,20 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
             let index = sampled_fields(all)
                 .position(|field| field == name)
                 .expect("selected viewport fact");
-            format!("facts?facts[{index}]:{}", default(name)?)
+            let mut fact = format!("facts[{index}]");
+            if name == "visualViewport" {
+                let fields = crate::resource::comma(visual.iter().map(|at| format!("s[{at}]")));
+                fact = format!("(s=>[{fields}])({fact})");
+            }
+            format!("facts?{fact}:{}", default(name)?)
         } else if !reads.reads(name) {
             default(name)?
         } else {
             sample
         };
-        if name == "segments" {
-            segments = segment_order(plan, field.ty)?;
-            if reads.reads(name) {
-                let fields = crate::resource::comma(segments.iter().map(|at| format!("s[{at}]")));
-                read = format!("({read}).map(s=>[{fields}])");
-            }
+        if name == "segments" && reads.reads(name) {
+            let fields = crate::resource::comma(segments.iter().map(|at| format!("s[{at}]")));
+            read = format!("({read}).map(s=>[{fields}])");
         }
         values.push(read);
     }
@@ -385,12 +462,7 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
             keys.push(input);
         }
     }
-    let gate = row
-        .gate
-        .iter()
-        .map(|a| crate::resource::expr(plan, plan.arg(a).expr))
-        .collect::<Checked<Vec<_>>>()?;
-    let gate = gate.first().map(String::as_str).unwrap_or("true");
+    let gate = gate(plan, row)?;
     let body = values.join(",");
     let key = keys.join(",");
     let key = if plan.facts.development {
@@ -414,12 +486,19 @@ pub(crate) fn platform_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Check
         let check = match *name {
             "pointer" => "n==='fine'||n==='coarse'||n==='none'".to_owned(),
             "screenReader" => "n==='unknown'".to_owned(),
-            "accessibilityTextSize" | "arrangementAvailable" => "n===false".to_owned(),
+            _ if NOT_IN_A_BROWSER.contains(name) => "n===false".to_owned(),
             "devicePixelRatio" if optional_density => {
                 "n===null||(Number.isFinite(n)&&n>0)".to_owned()
             }
             _ => match Field::named(name) {
-                Some(field) => field.valid("n", segments.iter().copied()),
+                Some(field) => {
+                    let order = if *name == "visualViewport" {
+                        &visual
+                    } else {
+                        &segments
+                    };
+                    field.valid("n", order.iter().copied())
+                }
                 None => continue,
             },
         };
@@ -537,6 +616,13 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
                 )
             })
     });
+    let rows = (plan.resources.iter()).any(|r| exact_core_plan::visible_rows(plan, r).is_some());
+    if rows {
+        let item = include_str!("list-window-item.js");
+        let watch = include_str!("list-window-intersection.js").replace("/*item*/", item);
+        let development = plan.facts.development;
+        runtime.push_str(&select_template(&watch, "development", development));
+    }
     if projected {
         runtime.push_str("let platformFacts;\n");
         let mut values = sampled_fields(read_fields)
@@ -545,6 +631,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         if !wall.is_empty() {
             runtime.push_str(&crate::wall_time::sample(plan));
             values.push("...wallFacts()".into());
+        }
+        if rows {
+            values.push("visibleRows.turn||0".into());
         }
         if page {
             values.push("document.hasFocus(),document.visibilityState,navigator.onLine".into());
@@ -620,6 +709,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
     runtime.push_str(PLATFORM_RETIRE);
     runtime.push_if(split, "routeSplitCleanup();");
     runtime.push_if(page, "for(const e of pageEvents)(e==='visibilitychange'?document:window).removeEventListener(e,pageChanged);");
+    runtime.push_if(rows, "for(const rows of visibleRows.all)rows.stop();");
     runtime.push_if(wall_events.is_some(), "wallStop();");
     runtime.push_if(plan.facts.development, "hostRetireStyles?.();");
     runtime.push_if(resize, "removeEventListener('resize',platformChanged);");
@@ -649,7 +739,9 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
             "restoringWindow=true;try{prepared=publishedView(patch);}finally{restoringWindow=false;}"
         }
         Some(_) => "patch(r,prepared=publishedView());",
-        None => "patch(r,prepared=view());",
+        // `before_scenes` inserts statements before the assignment. Without a semicolon at its
+        // end, the patch is not the one that later steps look for to add the page's commit work.
+        None => "prepared=view();patch(r,prepared)",
     };
     // Rebuilding a committed view here would retire the mounted owners before the blur rollback
     // restores its rows. A refused first paint has no rows yet.
@@ -701,7 +793,7 @@ fn viewport_refresh_action(plan: &Plan) -> bool {
         .iter()
         .map(|h| h.action)
         .chain(plan.timers.iter().map(|timer| timer.action))
-        .chain(plan.mutation_actions());
+        .chain(plan.eventless_actions());
     actions.into_iter().any(|id| {
         exact_plan::bytecode::instructions(plan.code(plan.action(id).body))
             .flatten()

@@ -56,3 +56,36 @@ fn a_calculated_margin_keeps_its_pixels_in_a_columns_minimum() {
         ],
     );
 }
+
+/// `min-width: calc(30px - 10%)` asks a container for 30px, and is less in it. The item is
+/// then as wide as this lower minimum or its content. The numbers are Chromium's.
+#[test]
+fn a_calculated_minimum_is_lower_than_what_it_asks_of_its_container() {
+    let item = || {
+        let mut item = style(Display::Flex);
+        item.min_size[0] = calculations(&mut CalcTable::default())[1];
+        item.align_self = AlignSelf::FlexStart;
+        let mut inside = style(Display::Block);
+        inside.size = [px(10.), px(5.)];
+        node(item, vec![node(inside, vec![])])
+    };
+    let column = |align_items, child| {
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        column.align_items = align_items;
+        node(column, vec![child])
+    };
+    assert_boxes(
+        column(AlignItems::Center, column(AlignItems::Normal, item())),
+        &[
+            [0., 0., 320., 5.],
+            [145., 0., 30., 5.],
+            [0., 0., 27., 5.],
+            [0., 0., 10., 5.],
+        ],
+    );
+    assert_boxes(
+        node(style(Display::Flex), vec![item()]),
+        &[[0., 0., 320., 5.], [0., 0., 10., 5.], [0., 0., 10., 5.]],
+    );
+}

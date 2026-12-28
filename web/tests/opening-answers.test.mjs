@@ -148,6 +148,7 @@ test('a page is sent as published without the option and where it makes no reque
     [ordinary, {answers: null}],
     [ordinary, {answers: () => Promise.reject(new Error('no answers'))}],
     [ordinary, {headers: {'sec-purpose': 'prefetch'}}],
+    [ordinary, {headers: {'sec-fetch-mode': 'same-origin'}}],
     [ordinary, {status: 404}],
     [page(), {}],
     [page({path: '"/list"', method: 'POST'}), {}],

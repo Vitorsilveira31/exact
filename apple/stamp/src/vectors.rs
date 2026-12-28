@@ -5,10 +5,11 @@ use exact_plan::Plan;
 use exact_schema::{Icon, NodeType};
 use std::collections::BTreeMap;
 
-fn templates(plan: &Plan) -> impl Iterator<Item = (&str, Icon<'_>)> {
+/// Each template with its token and the file that names it.
+fn templates(plan: &Plan) -> impl Iterator<Item = (&str, &str, Icon<'_>)> {
     plan.icons.iter().filter_map(|row| {
         let icon = icon_of(plan, row)?;
-        Some((icon.apple_template()?, icon))
+        Some((plan.str(row.name), icon.apple_template()?, icon))
     })
 }
 
@@ -38,29 +39,43 @@ fn with_templates(plan: &Plan, mut bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         out.extend(value);
         Ok(())
     }
-    let mut named = BTreeMap::new();
-    for (name, icon) in templates(plan) {
-        if let Some(previous) = named.insert(name, icon) {
-            if previous != icon {
-                return Err(format!(
-                    "two template shapes use {name:?}, give the assets distinct paths"
-                ));
-            }
-        }
-    }
+    let named = template_records(plan)?;
     if !named.is_empty() {
         bytes.extend(
             u32::try_from(named.len())
                 .map_err(|_| "too many template icons")?
                 .to_le_bytes(),
         );
-        for (name, icon) in named {
-            let record = exact_vector::lower::template(icon.view_box, icon.path, icon.even_odd)
-                .and_then(|r| exact_vector::record::try_encode(&r))
-                .map_err(|why| format!("icon {name:?}: {why}"))?;
+        for (name, record) in named {
             put(&mut bytes, name.as_bytes())?;
             put(&mut bytes, &record)?;
         }
     }
     Ok(bytes)
+}
+
+/// The catalogue finds a template by its file name alone, so two shapes cannot share one.
+fn template_records(plan: &Plan) -> Result<BTreeMap<&str, Vec<u8>>, String> {
+    let mut shapes = BTreeMap::new();
+    let mut records = BTreeMap::new();
+    for (token, file, icon) in templates(plan) {
+        if let Some((first, shape)) = shapes.insert(file, (token, icon)) {
+            if shape != icon {
+                return Err(format!(
+                    "The icons `{first}` and `{token}` have different shapes in files named {file:?}. Rename one of the files, or give one icon a file of another name in the app's own design."
+                ));
+            }
+            continue;
+        }
+        let record = exact_vector::lower::template(icon.view_box, icon.path, icon.even_odd)
+            .and_then(|r| exact_vector::record::try_encode(&r))
+            .map_err(|why| format!("icon {file:?}: {why}"))?;
+        records.insert(file, record);
+    }
+    Ok(records)
+}
+
+/// Whether the catalogue can hold every template of the plan.
+pub fn check_templates(plan: &Plan) -> Result<(), String> {
+    template_records(plan).map(drop)
 }

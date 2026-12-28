@@ -305,7 +305,7 @@ fn seeded_web_and_strict_entry_mutations_are_refused() {
         (
             "web drops reserved",
             Entry::Web,
-            "/products?_campaign=tag",
+            "/products?_context=%2Fproducts",
             "/products",
         ),
         (
@@ -360,6 +360,8 @@ fn outside_query_spellings_drop_only_unkept_pairs() {
         ("%ZZ=%FF", ""),
         ("%FF=%ZZ", ""),
         ("%5F%=bad", ""),
+        ("_gl=1*a&_ga&%5Fhs=%ZZ&_contextual=1", ""),
+        ("_gl=1&category=storage", "?category=storage"),
         ("&", ""),
         ("category=storage&&campaign=tag", "?category=storage"),
         ("category=storage&", "?category=storage"),
@@ -376,8 +378,8 @@ fn outside_query_spellings_drop_only_unkept_pairs() {
         "category",
         "%63ategory",
         "_context",
-        "_campaign",
-        "%5Fcampaign",
+        "%5Fcontext",
+        "_outlet.side",
     ] {
         let raw = format!("/products?{query}");
         for entry in [Entry::Strict, Entry::Web] {

@@ -52,6 +52,9 @@ mod vnext_decls;
 pub use steps::{is_launch, same_launch};
 use steps::{launch_word, LAUNCH};
 
+/// How to write an element whose attributes take several lines, for a `:` after the last one.
+const ATTRIBUTE_LINES: &str = "an element's `:` ends its own first line. After attributes on lines of their own, write its children on the next lines, indented like those attributes, with no `:` between";
+
 /// A parse failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyntaxError {
@@ -79,7 +82,7 @@ impl std::fmt::Display for SyntaxError {
     }
 }
 
-/// At most this many refusals from one file's lexing or parsing.
+/// With this many refusals in a file, later passes do not check what parsed.
 pub const MAX_REFUSALS: usize = 20;
 
 /// Parse one file.
@@ -92,8 +95,7 @@ pub fn parse_source(src: &str, source_id: u32) -> Result<File, SyntaxError> {
     parse_source_all(src, source_id).map_err(|mut all| all.swap_remove(0))
 }
 
-/// Parse a file and report every refusal (at most [`MAX_REFUSALS`], except
-/// retired spellings, which are all reported): each
+/// Parse a file and report every refusal: each
 /// line that does not lex, else each top-level declaration that does not
 /// parse — a refused declaration is skipped to the next line that starts in
 /// the first column, and parsing goes on from there — and within a component
@@ -221,6 +223,17 @@ fn duplicate<T>(what: &str, name: &str, span: Span, first: Span) -> R<T> {
         message: format!("{what} `{name}` is declared twice; first declared at {first}"),
         span,
     })
+}
+
+/// The place of a task is checked after every body has parsed, so the refusal of a child's body
+/// also names the places where no body helps.
+fn place_before_body(error: &mut SyntaxError) {
+    if error.id == "contract-task-body" {
+        error.message = format!(
+            "a component that a tab or a route shows cannot own a task: declare it in the root. Elsewhere, {}",
+            error.message
+        );
+    }
 }
 
 impl Parser<'_> {
@@ -434,11 +447,16 @@ impl Parser<'_> {
         loop {
             let start = self.pos;
             self.in_block = false;
-            let declared = self.declaration(&mut file);
+            // The root is the first component of the app's own file.
+            let child = !file.components.is_empty() || self.tokens[0].span.source_id != 0;
+            let mut declared = self.declaration(&mut file);
+            if child {
+                let refused = self.recovered.iter_mut().chain(declared.as_mut().err());
+                refused.for_each(place_before_body);
+            }
             errors.append(&mut self.recovered);
             match declared {
-                Ok(true) if errors.len() < MAX_REFUSALS => {}
-                Ok(true) => return Err(self.partial(None, errors)),
+                Ok(true) => {}
                 Ok(false) => {
                     let declared = |name: &str| {
                         file.fns.iter().any(|f| f.name == name)
@@ -529,15 +547,13 @@ impl Parser<'_> {
                         }
                     }
                     errors.sort_by_key(|e| (e.span.line, e.span.col));
-                    if !errors.iter().any(|e| crate::migrate::is_retired(e.id)) {
-                        errors.truncate(MAX_REFUSALS);
-                    }
-                    let kept = (!self.first_refused).then_some(file);
+                    let checked = !self.first_refused && errors.len() < MAX_REFUSALS;
+                    let kept = checked.then_some(file);
                     return Err(self.partial(kept, errors));
                 }
                 Err(e) => {
                     errors.push(e);
-                    if !recover || errors.len() >= MAX_REFUSALS {
+                    if !recover {
                         return Err(self.partial(None, errors));
                     }
                     self.refused(start, &file);
@@ -588,6 +604,10 @@ impl Parser<'_> {
                     self.first_refused = true;
                 }
                 self.hidden.extend(word(k, name));
+                // The name can be what was refused, and most apps use this one.
+                if k == "routes" {
+                    self.hidden.extend(word(k, &TokenKind::Ident("nav".into())));
+                }
             }
             _ => {}
         }
@@ -1070,7 +1090,10 @@ impl Parser<'_> {
             self.expect_punct("=")?;
             let source = self.parse_source_target(span)?;
             self.expect_punct("(")?;
-            let args = self.call_args()?;
+            let mut args = self.call_args()?;
+            if source == "commitTextRange" {
+                args = self.range_args(args, span)?;
+            }
             let key = self.view_key()?;
             self.item_end()?;
             return Ok(Stmt::Send {
@@ -1097,6 +1120,17 @@ impl Parser<'_> {
                     Stmt::Refresh { target, span }
                 });
             }
+        }
+        // The verb of a kept state (LLP 1172.009 E7), an ordinary name elsewhere as `refresh` is.
+        if self.at_ident("forget") && matches!(self.peek2(), TokenKind::Ident(_)) {
+            self.bump();
+            let (target, span) = self.ident()?;
+            self.item_end()?;
+            return Ok(Stmt::Command {
+                name: crate::inline::forget::FORGET.into(),
+                args: vec![Expr::Ident(target, span)],
+                span,
+            });
         }
         // @ref LLP 1035.005.000 D2 — `let` starts a statement only before a
         // name, as `send` does; `let = x` assigns a state named `let`.
@@ -1145,7 +1179,7 @@ impl Parser<'_> {
         }
         self.err(
             "syntax-expected-statement",
-            "expected `slot = expr`, `let name = expr`, a call of an action or command `name(args)`, `send mutation = source(args)`, `refresh resource`, `more resource`, `retry resource`, `if cond`, or `match option`",
+            "expected `slot = expr`, `let name = expr`, a call of an action or command `name(args)`, `send mutation = source(args)`, `refresh resource`, `more resource`, `retry resource`, `forget state`, `if cond`, or `match option`",
         )
     }
 
@@ -1189,9 +1223,14 @@ impl Parser<'_> {
         let span = self.peek().span;
         let TokenKind::Ident(word_ref) = self.peek_kind() else {
             let found = describe(self.peek_kind());
+            let found = format!("expected a view node, found {found}");
             return self.err(
                 "syntax-expected-node",
-                format!("expected a view node, found {found}"),
+                if self.at_punct(":") {
+                    format!("{found}; {ATTRIBUTE_LINES}")
+                } else {
+                    found
+                },
             );
         };
         if self.at_continuation() {

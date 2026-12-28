@@ -11,7 +11,9 @@ impl Hooks {
         if self.input_text() && !startup && !gestures {
             return Ok(self.text_history());
         }
-        let unread = pick(self.unread, "const controlObserve=e=>{const n=e.target;if(n._control===1&&!n._reader)controlRepair(n)};r.addEventListener('input',controlObserve,true);");
+        // A select without a value has nothing to repair.
+        let free = pick(self.select_default, "&&!(n.localName==='select'&&n.model===undefined)");
+        let unread = optional(self.unread, || format!("const controlObserve=e=>{{const n=e.target;if(n._control===1&&!n._reader{free})controlRepair(n)}};r.addEventListener('input',controlObserve,true);"));
         let restore = self.input || self.change;
         let select = pick(self.select, if self.ordinary {
             "n.localName==='select'?n.options[n._choices?.get(n.model)??0]?.value:"
@@ -38,7 +40,8 @@ impl Hooks {
         let all_read = self.all_read();
         let [order, queue, last] = self.return_order();
         let shown = if self.checked { "(p.checked??p.value)" } else { "p.value" };
-        let read = format!("{bound}{observation}{declined}{consumed}{offered}if({shown}!==({select}{range}n.model){held}{keys}){queue}");
+        let model = if self.select || self.range { &format!("({select}{range}n.model)") } else { "n.model" };
+        let read = format!("{bound}{observation}{declined}{consumed}{offered}if({shown}!=={model}{held}{keys}){queue}");
         let read = if !restore {
             String::new()
         } else if all_read {
@@ -61,10 +64,14 @@ impl Hooks {
                 "if(n._change)controlRun(n,{type:'change',stopPropagation(){}},n._change,p);",
             ) };
             let observed = pick(gestures && self.text && self.input, "if(n._control===2)n._observed=e?.type==='input'&&e.target===n?e:p.value;");
-            format!("{last}for(const [n,p] of pending){{{observed}{input}{change}}}")
+            // The browser restores a choice without an event for the select to remember it by.
+            let picked = pick(self.select_default, "if(n.localName==='select')n._picked=p.value;");
+            format!("{last}for(const [n,p] of pending){{{observed}{picked}{input}{change}}}")
         });
         let targets = if self.textarea { self.textarea_targets() } else { "input,select" };
-        let held_values = format!("if(adoption){{controlRestored=new Map(Array.from(r.querySelectorAll('{targets}'),n=>[n,controlRead(n)]));return;}}const snapshots=controlRestored;controlRestored=undefined;");
+        // The recorder delivers what a person did before the start.
+        let untouched = pick(self.picks, ".filter(([n])=>!r._picks?.held.has(n))");
+        let held_values = format!("if(adoption){{controlRestored=new Map(Array.from(r.querySelectorAll('{targets}'),n=>[n,controlRead(n)]){untouched});return;}}const snapshots=controlRestored;controlRestored=undefined;");
         let open = if early && self.ordinary {
             "let controlRestored;function controlSnapshot(e){".into()
         } else if early {

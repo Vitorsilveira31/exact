@@ -13,6 +13,7 @@ source. A day is a key, `"2026-03-14"`, in the person's own time zone.
 type Time = {
   epochAtZero: number,
   utcOffset: number,
+  timeZone: string,
 }
 
 component Habit:
@@ -42,7 +43,7 @@ component Habit:
       else:
         text "Not done yet" testId="status"
       if lastAt > 0:
-        text `Last done ${formatDay(lastAt, shown, time.utcOffset, "day-time")}` testId="last"
+        text `Last done ${formatDay(lastAt, shown, time.timeZone, "day-time")}` testId="last"
       button press=markDone disabled=doneDays.includes(today) buttonStyle="filled" testId="done":
         text "Mark Done"
 ```
@@ -74,9 +75,12 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   `let at = time.epochAtZero + performanceNow()` and keys `formatDate(at, time.utcOffset, "iso")`.
 - A derive of the clock doesn't update by itself: keep the time in state a
   `task … every` writes; `performanceNow()` is 0 at each launch.
-- `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, offset,
+- `"iso"` is the day key, compared as text. A label is `formatDay(then, shown, time.timeZone,
   mode)`, never `day == today ? "Today" : …`: `"day"` is `Today`, `Yesterday`, `Tomorrow` or `Mar 14, 2026`;
   `"day-time"` adds ` at 11:30 PM`; `"list"` is Mail's; `"section"` a chat's separator.
+- Without a `strings/<locale>.json` table, dates and times are as in American English on every
+  device. For British dates on British devices, put `{}` in `strings/en.json` and
+  `strings/en-GB.json`.
 - Label an `input type="date"` value with `formatDate(due, 0, "medium")`.
   A `YYYY-MM-DD` key keeps its day at any valid offset; invalid dates print `""`.
 - For a month menu, map one day key per month with
@@ -98,6 +102,17 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
   `aria-label=formatDate(key, 0, "weekday")` on the same text. For
   `2026-09-03`, the labels are `T` and `Thursday` in English, `木` and
   `木曜日` in Japanese. Narrow labels can repeat, so keep the date as the key.
+- Show how long something took with `formatDuration(ms, "short")`, and let a
+  screen reader say it in words, as in
+  `text formatDuration(ms, "short") aria-label=formatDuration(ms, "long")`. For
+  3,660,000 milliseconds the row shows `1 hr 1 min` and reads `1 hour, 1 minute`.
+  Use `"hours-minutes-seconds"` as the third argument to add seconds, or
+  `"minutes"` for minutes alone. Without it, seconds show only below a minute.
+- Say when something is due, or how long ago it was, with
+  `relativeTime(due - now)`: `in 5 minutes`, `now`, `5 minutes ago`. With a `ja`
+  table these are `5 分後`, `今` and `5 分前`. Keep `now` in one state that a timer
+  sets, so that all rows share it. If the timer ticks once a minute, round to
+  minutes and no row shows seconds: `relativeTime(round((due - now) / 60000) * 60000)`.
 - Move a week back with `calendarAdd(start, -7, "days")`. For each column
   `i` from 0 to 6, `calendarAdd(start, i, "days")` gives that day's key
   even if it has no entries. Use `"months"` or `"years"` to keep the day
@@ -107,7 +122,9 @@ test "an entry made 30 s after midnight, before the tick, is the new day's":
 - Count calendar days with `calendarDiff(start, end, "days")`. March 7 to March 9
   spans two days even when the clocks move forward. Reversing the keys gives
   `some(-2)`. An invalid key gives `none`.
-- `utcOffset` is the current offset. Subtracting 86400000 milliseconds can miss a local day
+- `utcOffset` is the current offset. Print the time of a stored entry with
+  `formatTime(at, time.timeZone, "short")`, or a time in July reads an hour
+  wrong in December. Subtracting 86400000 milliseconds can miss a local day
   when clocks change. Pin `epoch` and `time-zone` in tests. Without them the date is 1970-01-01 UTC.
 
 ## Start the week on the person’s first day
@@ -183,20 +200,15 @@ test "a day around a clock change":
 
 ## Compare days across a clock change
 
-`formatDay` applies one offset to both instants. In New York, a session at
-11:30 PM on March 7, 2026, used UTC−5. By 3:30 AM the next morning the offset
-was UTC−4. Applying the morning offset to the session moves it past midnight
-and gives “Today at 12:30 AM”.
+Pass `time.timeZone` where the format takes an offset. Each instant then gets the
+offset that the zone had at that instant. In New York, a session at 11:30 PM on
+March 7, 2026, used UTC−5. By 3:30 AM the next morning the offset was UTC−4, and
+the session still reads “Yesterday at 11:30 PM”. One offset for both, such as
+`time.utcOffset`, moves the session past midnight and gives “Today at 12:30 AM”.
 
-For imported UTC timestamps, look up each offset in the reader’s current
-zone with `utcOffsetAt(ms, time.timeZone)`. The result is minutes east of UTC.
-The example uses UTC as a fallback (`?? 0`) if the zone is unknown or the
-instant is invalid. If you have the original offsets and want the days where
-the sessions were recorded, use those offsets instead.
-
-Use the earlier offset for the day key. For the label, shift each instant by
-its own offset and pass zero so `formatDay` applies no further shift. Keep
-the original timestamps for sorting and elapsed time.
+A zone is an [IANA name](https://www.iana.org/time-zones). An unknown name prints
+`""`. If you stored the offset of each session and want the day where it was
+recorded, pass that number for the day key instead.
 
 **Targets** Web, iOS, Android, macOS
 
@@ -205,15 +217,10 @@ component History:
   resource time = exactTime()
   state thenMs = 1772944200000
   state nowMs = 1772955000000
-  derive thenOffset = utcOffsetAt(thenMs, time.timeZone) ?? 0
-  derive nowOffset = utcOffsetAt(nowMs, time.timeZone) ?? 0
-  derive key = formatDate(thenMs, thenOffset, "iso")
-  derive localThen = thenMs + thenOffset * 60000
-  derive localNow = nowMs + nowOffset * 60000
   view:
     column:
-      text key testId="key"
-      text formatDay(localThen, localNow, 0, "day-time") testId="label"
+      text formatDate(thenMs, time.timeZone, "iso") testId="key"
+      text formatDay(thenMs, nowMs, time.timeZone, "day-time") testId="label"
 ```
 
 ```contract-test

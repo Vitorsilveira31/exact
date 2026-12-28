@@ -1,0 +1,2 @@
+module:
+  stream gamepadShortcuts: string[16] latest-value

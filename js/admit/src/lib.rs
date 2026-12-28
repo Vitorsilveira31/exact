@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod analysis;
+mod grants;
 mod lex;
 mod locals;
 pub mod secrets;
@@ -16,7 +17,8 @@ use analysis::{
     is_provably_numeric_bracket, is_safe_math_member, may_have_ts_type_annotation,
     static_member_after, ConstStrEval,
 };
-use lex::{import_meta_at, is_member_op, tokenize, Tok, TokKind};
+pub use grants::{app_grant_export, check_app_grants, entry_source, GrantError, GrantExport};
+use lex::{follows_name_op, import_meta_at, tokenize, Tok, TokKind};
 pub use locals::check_actor_globals;
 use std::{borrow::Cow, cell::OnceCell, ops::Range};
 
@@ -37,7 +39,10 @@ pub struct GrantedCapabilities {
 pub enum Disposition {
     AdmittedGuardedProbe,
     AdmittedBridgedE14,
-    AdmittedLazyTrap,
+    /// `grant` is the line in `grants` that admits the call, if one does.
+    AdmittedLazyTrap {
+        grant: Option<&'static str>,
+    },
     Refused,
 }
 
@@ -49,7 +54,7 @@ pub struct Finding {
     pub byte_end: usize,
     pub in_function: bool,
     /// When `true`, the finding is an object-literal shorthand property (`{ window }`)
-    /// so trap rewriting emits `window: (()=>{throw ...})()` to preserve valid JS syntax.
+    /// so trap rewriting emits `window: new function(){throw ...}()` to preserve valid JS syntax.
     pub shorthand_key: bool,
     pub disposition: Disposition,
     pub reason: &'static str,
@@ -182,6 +187,12 @@ fn restricted_property(name: &str) -> bool {
     matches!(name, "constructor" | "eval" | "Function" | "require")
 }
 
+fn is_host_global(name: &str) -> bool {
+    matches!(name, "crypto" | "Date" | "Math" | "setTimeout")
+        || is_foreign_global(name)
+        || is_nondeterministic_global(name)
+}
+
 fn inspect(
     bundle: &Bundle<'_>,
     range: Range<usize>,
@@ -222,7 +233,9 @@ fn inspect(
     const BRACE_EXPR: u8 = 1 << 3;
     const BRACE_CLASS: u8 = 1 << 4;
     let mut brace_flags: Vec<u8> = Vec::with_capacity(16);
-    let mut paren_for_state: Vec<Option<bool>> = Vec::with_capacity(8); // Some(saw_semi) when `for (...)`
+    // For each open `(`, the brace depth at which `of` can be the loop keyword: that of a
+    // `for (` until its first `;`. In a function body inside the header, `of` is a variable.
+    let mut paren_for_depth: Vec<Option<usize>> = Vec::with_capacity(8);
     let mut fn_depth = 0usize;
     let mut pending_fn_paren_depth: Option<usize> = None;
     let mut pending_fn_is_expr = false;
@@ -282,16 +295,16 @@ fn inspect(
             TokKind::LParen => {
                 let is_for = i > 0
                     && ((matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "for")
-                        && (i < 2 || !is_member_op(&tokens[i - 2].kind)))
+                        && !follows_name_op(&tokens, i - 1))
                         || (i >= 2
                             && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "await")
                             && matches!(&tokens[i - 2].kind, TokKind::Ident(id) if id == "for")
-                            && (i < 3 || !is_member_op(&tokens[i - 3].kind))));
-                paren_for_state.push(is_for.then_some(false));
+                            && !follows_name_op(&tokens, i - 2)));
+                paren_for_depth.push(is_for.then_some(brace_flags.len()));
                 paren_depth += 1;
             }
             TokKind::RParen | TokKind::ControlRParen => {
-                let _ = paren_for_state.pop();
+                let _ = paren_for_depth.pop();
                 paren_depth = paren_depth.saturating_sub(1);
             }
             TokKind::LBrace => {
@@ -345,8 +358,8 @@ fn inspect(
             }
             TokKind::Other(';') => {
                 pending_async = false;
-                if let Some(Some(saw_semi)) = paren_for_state.last_mut() {
-                    *saw_semi = true;
+                if let Some(depth) = paren_for_depth.last_mut() {
+                    *depth = None;
                 }
             }
             _ => {}
@@ -356,9 +369,10 @@ fn inspect(
         let top_brace = brace_flags.last().copied().unwrap_or(0);
         let in_obj_literal = top_brace & BRACE_OBJ != 0;
         let in_class_body = top_brace & BRACE_CLASS != 0;
-        let prev_is_member = i > 0 && is_member_op(&tokens[i - 1].kind);
+        let is_name = follows_name_op(&tokens, i);
         let prev_is_typeof = i > 0
             && matches!(&tokens[i - 1].kind, TokKind::Ident(id) if id == "typeof")
+            && !follows_name_op(&tokens, i - 1)
             && !parsed.is_some_and(|p| p.asserted_typeof.contains(&tokens[i - 1].start));
         let in_prop_key_pos =
             i > 0 && matches!(tokens[i - 1].kind, TokKind::LBrace | TokKind::Other(','));
@@ -406,7 +420,7 @@ fn inspect(
                     }
                     ConstStrEval::Dynamic => {
                         let in_for_of_lhs =
-                            paren_for_state.last().copied().flatten() == Some(false);
+                            paren_for_depth.last().copied().flatten() == Some(brace_flags.len());
                         let in_async_context = !in_fn
                             || pending_async
                             || brace_flags
@@ -484,9 +498,11 @@ fn inspect(
             i += 1;
             continue;
         }
-        if prev_is_member {
+        if is_name {
             if let TokKind::Ident(prop) = &tok.kind {
-                if restricted_property(prop)
+                // A class declares each of its private names, so none reaches a built-in member.
+                if tokens[i - 1].kind != TokKind::Other('#')
+                    && restricted_property(prop)
                     && !bundle
                         .locals()
                         .view_comparisons
@@ -817,11 +833,7 @@ fn inspect(
             };
             let crypto_call =
                 possible_call && bundle.locals().crypto_calls.contains(&(base + tok.start));
-            let is_special = crypto_call
-                || matches!(name_str, "crypto" | "Date" | "Math" | "setTimeout")
-                || is_foreign_global(name_str)
-                || is_nondeterministic_global(name_str);
-            if !is_special {
+            if !crypto_call && !is_host_global(name_str) {
                 i += 1;
                 continue;
             }
@@ -836,6 +848,16 @@ fn inspect(
                     Some(TokKind::RBrace | TokKind::Other(','))
                 );
 
+            // The scan above takes the body of a method for a block.
+            // A package gets no trap in a function that runs as the package loads, because the
+            // throw would stop the app before it starts.
+            let in_function = || {
+                if origin == ModuleOrigin::AppAuthored {
+                    return in_fn;
+                }
+                let (at, locals) = (base + tok.start, bundle.locals());
+                (in_fn || locals.function_reads.contains(&at)) && !locals.load_reads.contains(&at)
+            };
             let mut bridge = |symbol, byte_end, reason| {
                 report.bridged_e14.push(Finding {
                     symbol,
@@ -884,6 +906,8 @@ fn inspect(
                 {
                     bridge(sym, end, "bridged E14 deterministic crypto under grant");
                 } else {
+                    let granted = digest.is_some()
+                        || matches!(sym.as_str(), "crypto.getRandomValues" | "crypto.randomUUID");
                     record_ungranted(
                         &mut report,
                         sym,
@@ -891,7 +915,8 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
+                        granted.then_some("crypto.random"),
                         is_shorthand,
                         "crypto grant missing or unresolved crypto alias/access",
                     );
@@ -925,7 +950,8 @@ fn inspect(
                         tok.start,
                         end,
                         origin,
-                        in_fn && !assign_lhs,
+                        !assign_lhs && in_function(),
+                        Some("clock"),
                         is_shorthand,
                         "ungranted Date clock access or alias",
                     );
@@ -938,6 +964,11 @@ fn inspect(
             // an unchecked `random`.
             if name_str == "Math" {
                 let static_mem = static_member_after(&tokens, i);
+                // Only a stateless build finds these calls, so no other output names the grant.
+                let random_call = || {
+                    let locals = bundle.locals.get();
+                    locals.is_some_and(|p| p.random_calls.contains(&(base + tok.start)))
+                };
                 match static_mem {
                     Some((ref prop, ni, _))
                         if !is_assignment_target(&tokens, i, ni) && is_safe_math_member(prop) =>
@@ -949,10 +980,7 @@ fn inspect(
                         if prop == "random"
                             && origin == ModuleOrigin::NodeModules
                             && grants.crypto_random
-                            && bundle
-                                .locals
-                                .get()
-                                .is_some_and(|p| p.random_calls.contains(&(base + tok.start))) =>
+                            && random_call() =>
                     {
                         bridge(
                             "Math.random".into(),
@@ -980,6 +1008,7 @@ fn inspect(
                     }
                     Some((prop, ni, e)) => {
                         let assign_lhs = is_assignment_target(&tokens, i, ni);
+                        let granted = origin == ModuleOrigin::NodeModules && random_call();
                         record_ungranted(
                             &mut report,
                             format!("Math.{prop}"),
@@ -987,9 +1016,14 @@ fn inspect(
                             tok.start,
                             e,
                             origin,
-                            in_fn && !assign_lhs,
+                            !assign_lhs && in_function(),
+                            granted.then_some("crypto.random"),
                             false,
-                            "non-allowlisted Math member (random or alias-exposing inherited method)",
+                            if granted {
+                                "this call in a package needs the `crypto.random` grant"
+                            } else {
+                                "non-allowlisted Math member (random or alias-exposing inherited method)"
+                            },
                         );
                         i = ni;
                         continue;
@@ -1003,7 +1037,8 @@ fn inspect(
                             tok.start,
                             tok.end,
                             origin,
-                            in_fn && !bare_assign_lhs,
+                            !bare_assign_lhs && in_function(),
+                            None,
                             is_shorthand,
                             "unresolved Math alias or dynamic computed access",
                         );
@@ -1029,7 +1064,8 @@ fn inspect(
                         tok.start,
                         tok.end,
                         origin,
-                        (in_fn || absent_member) && !bare_assign_lhs,
+                        !bare_assign_lhs && (absent_member || in_function()),
+                        None,
                         is_shorthand,
                         "ungranted setTimeout",
                     );
@@ -1053,9 +1089,10 @@ fn inspect(
                     tok.start,
                     tok.end,
                     origin,
-                    (in_fn || absent_member)
-                        && !bare_assign_lhs
-                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread),
+                    !bare_assign_lhs
+                        && !(i > 0 && tokens[i - 1].kind == TokKind::Spread)
+                        && (absent_member || in_function()),
+                    None,
                     is_shorthand,
                     "foreign host or nondeterministic global",
                 );
@@ -1071,7 +1108,8 @@ fn inspect(
 /// Runs admission and rewrites any admitted `node_modules` lazy-trap sites to explicit
 /// throws so emitted bundles never retain unrewritten forbidden globals, preserving
 /// valid syntax for shorthand object properties. A trap throws the `ReferenceError`
-/// that a read of an absent global raises, with a message that names the global.
+/// that a read of an absent global raises, with a message that names the global and the
+/// grant that admits the call.
 pub fn admit_and_rewrite_traps(
     src: &str,
     origin: ModuleOrigin,
@@ -1096,7 +1134,8 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
             rewritten.push_str(&src[trap.byte_start..trap.byte_end]);
             rewritten.push_str(": ");
         }
-        rewritten.push_str("(()=>{throw new ReferenceError(\"Native code may not read `");
+        // This expression can follow `new`, and a line that ends without a semicolon.
+        rewritten.push_str("new function(){throw new ReferenceError(\"Native code may not read `");
         for ch in trap.symbol.chars() {
             match ch {
                 '\\' => rewritten.push_str("\\\\"),
@@ -1104,7 +1143,13 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
                 _ => rewritten.push(ch),
             }
         }
-        rewritten.push_str("`\");})()");
+        rewritten.push('`');
+        if let Disposition::AdmittedLazyTrap { grant: Some(grant) } = trap.disposition {
+            rewritten.push_str(" without the `");
+            rewritten.push_str(grant);
+            rewritten.push_str("` grant");
+        }
+        rewritten.push_str("\")}()");
         cursor = trap.byte_end;
     }
     rewritten.push_str(&src[cursor..]);
@@ -1113,7 +1158,7 @@ fn rewrite<'a>(src: &'a str, report: &AdmissionReport) -> Cow<'a, str> {
 
 /// Whether a statement can end after this token. The words excluded here take the
 /// `typeof` that follows them as their operand or type.
-fn ends_operand(kind: &TokKind<'_>) -> bool {
+pub(crate) fn ends_operand(kind: &TokKind<'_>) -> bool {
     use TokKind::*;
     match kind {
         Num | Str(_) | Regex | RParen | RBracket | TemplateEnd | PostfixUpdate => true,
@@ -1220,6 +1265,7 @@ fn record_ungranted(
     byte_end: usize,
     origin: ModuleOrigin,
     trappable: bool,
+    grant: Option<&'static str>,
     shorthand_key: bool,
     reason: &'static str,
 ) {
@@ -1232,7 +1278,7 @@ fn record_ungranted(
                 byte_end,
                 in_function: true,
                 shorthand_key,
-                disposition: Disposition::AdmittedLazyTrap,
+                disposition: Disposition::AdmittedLazyTrap { grant },
                 reason: "replaced by a throw that names the global",
             });
         }
@@ -1249,134 +1295,6 @@ fn record_ungranted(
             });
         }
     }
-}
-
-const STATELESS_TIMER_ERROR: &str = "The `timers` grant is unavailable in stateless app calls. \
-    Remove `timers` and replace `setTimeout` with `after(ms, action)` in a Contract task.";
-
-/// Check grants for a stateless app entry. Keep the grant record available
-/// to app code while removing it from the named source exports.
-pub fn entry_source(
-    path: &std::path::Path,
-    text: &str,
-    mut grants: GrantedCapabilities,
-) -> Result<(String, GrantedCapabilities), &'static str> {
-    if grants.timers {
-        return Err(STATELESS_TIMER_ERROR);
-    }
-    let export = grant_export(path, text, &mut grants).map_err(|e| e.message)?;
-    let mut source = text.to_owned();
-    if let Some(start) = export.map(|e| e.range.start) {
-        source.replace_range(start..start + "export".len(), "      ");
-    }
-    Ok((source, grants))
-}
-
-#[derive(Debug)]
-pub struct GrantError {
-    pub range: Range<usize>,
-    pub message: &'static str,
-}
-
-/// Check the same declaration without rewriting the entry or invoking the TypeScript tools.
-pub fn check_app_grants(text: &str) -> Result<Option<GrantExport>, GrantError> {
-    grant_export("app.ts".as_ref(), text, &mut GrantedCapabilities::default())
-}
-
-fn grant_export(
-    path: &std::path::Path,
-    text: &str,
-    grants: &mut GrantedCapabilities,
-) -> Result<Option<GrantExport>, GrantError> {
-    if !text.contains("grants") && !text.as_bytes().contains(&b'\\') {
-        return Ok(None);
-    }
-    use oxc_allocator::Allocator;
-    use oxc_parser::Parser;
-    use oxc_span::SourceType;
-
-    let arena = Allocator::default();
-    let ty = SourceType::from_path(path).unwrap_or_else(|_| SourceType::ts());
-    let parsed = Parser::new(&arena, text, ty).parse();
-    app_grant_export(&parsed.program, grants)
-}
-
-#[derive(Debug)]
-pub struct GrantExport {
-    pub range: Range<usize>,
-    /// Only the app plan can say whether another consumer needs these lines.
-    pub fetch: Vec<String>,
-    pub secrets: Vec<String>,
-    /// Every line, for a host that reads more than the fetch grants.
-    pub lines: String,
-}
-
-/// Read the same grant declaration when the compiler already parsed the entry for imports.
-pub fn app_grant_export(
-    program: &oxc_ast::ast::Program<'_>,
-    grants: &mut GrantedCapabilities,
-) -> Result<Option<GrantExport>, GrantError> {
-    use oxc_ast::ast::{Declaration, Expression, Statement};
-
-    for stmt in &program.body {
-        let Statement::ExportDeclaration(export) = stmt else {
-            continue;
-        };
-        let Declaration::VariableDeclaration(var) = &export.declaration else {
-            continue;
-        };
-        if !var
-            .declarations
-            .iter()
-            .any(|d| d.id.get_identifier_name().is_some_and(|id| id == "grants"))
-        {
-            continue;
-        }
-        let error = |message| GrantError {
-            range: export.span.start as usize..export.span.end as usize,
-            message,
-        };
-        let literal = match var.declarations.as_slice() {
-            [d] if var.kind.is_const() => match &d.init {
-                Some(Expression::StringLiteral(s)) => s.value.as_str(),
-                Some(Expression::TemplateLiteral(t)) if t.expressions.is_empty() => t
-                    .quasis
-                    .first()
-                    .and_then(|q| q.value.cooked.as_ref())
-                    .and_then(|s| s.as_str()),
-                _ => None,
-            },
-            _ => None,
-        }
-        .ok_or_else(|| error("declare grants as a standalone export const grants = '…'"))?;
-        let mut fetch = Vec::new();
-        let mut secrets = Vec::new();
-        for line in literal.lines().map(str::trim) {
-            let kind = line.split_whitespace().next();
-            match line {
-                "clock" => grants.clock = true,
-                "timers" => return Err(error(STATELESS_TIMER_ERROR)),
-                "crypto.random" => grants.crypto_random = true,
-                _ if kind == Some("net.fetch") => fetch.push(line.to_owned()),
-                _ if matches!(kind, Some("secret.keep" | "secret.hold")) => {
-                    secrets.push(line.to_owned())
-                }
-                _ if kind == Some("sqlite.open") => {
-                    return Err(error(
-                        "Named TypeScript sources receive only their Contract arguments and have no SQLite provider. Remove `sqlite.open` from `grants`.",
-                    ));
-                }
-                _ => {}
-            }
-        }
-        return Ok(Some(GrantExport {
-            range: export.span.start as usize..export.span.end as usize,
-            fetch,
-            secrets,
-            lines: literal.to_owned(),
-        }));
-    }
-    Ok(None)
 }
 
 #[cfg(test)]

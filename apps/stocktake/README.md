@@ -2,7 +2,8 @@
 
 # Stocktake
 
-Stocktake counts products on one device. Scan a label or enter a product code.
+Stocktake counts products on one device. Scan the QR code or barcode on a label with
+the camera, or enter a product code.
 The code can contain 1 to 48 ASCII letters, digits, dots, underscores or dashes.
 Use **+** and **−** to correct the count. The last subtraction removes that
 item from **All counts**. The app keeps counts locally and does not save camera images.

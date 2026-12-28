@@ -83,7 +83,7 @@ impl crate::Carries for AbortingSibling {
     fn test_stream(
         &mut self,
         cap: &Self::Capability,
-        event: &exact_core_engine::TestStream,
+        event: &exact_core_engine::StreamTurn,
     ) -> Verdict {
         self.inner.test_stream(cap, event)
     }

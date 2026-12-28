@@ -13,6 +13,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
   state busy = false
   action ran:
     log = `${log} play`
+  action waitForData:
+    log = `${log} waiting`
+  action resume:
+    log = `${log} playing`
   action halted:
     log = `${log} pause`
   action finished:
@@ -23,6 +27,8 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     log = `${log} at ${t}`
   action length(d: number):
     log = `${log} of ${d}`
+  action faster(rate: number):
+    log = `${log} x${rate}`
   action next:
     chapter = "two.mp3"
   action back:
@@ -34,9 +40,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
   view:
     column:
       column inert=busy:
-        audio chapter id="player" testId="player" play=ran pause=halted ended=finished error=failed timeupdate=tick durationchange=length
+        audio chapter id="player" testId="player" play=ran waiting=waitForData playing=resume pause=halted ended=finished error=failed timeupdate=tick durationchange=length
       video "assets/clip.mp4" testId="clip"
-      video "assets/film.mp4" testId="film" pause=halted error=failed timeupdate=tick
+      video "assets/short.mp4" testId="short" ratechange=ran
+      video "assets/film.mp4" testId="film" pause=halted error=failed timeupdate=tick ratechange=faster seeked=finished
       button "Next" press=next testId="next"
       button "Cover" press=cover testId="cover"
       button "Back" press=back testId="back"
@@ -65,8 +72,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         Ok(Answered::Node(Some(node))) => node,
         other => panic!("missing {id}: {other:?}"),
     };
-    let [player, clip, film, next, cover, back, log] =
-        ["player", "clip", "film", "next", "cover", "back", "log"].map(|id| find(&mut engine, id));
+    let [player, clip, short, film, next, cover, back, log] = [
+        "player", "clip", "short", "film", "next", "cover", "back", "log",
+    ]
+    .map(|id| find(&mut engine, id));
     let time =
         |engine: &mut CoreEngine, snapshot: &Snapshot, node, kind, seconds: f64, source: &str| {
             let generation = snapshot.item(node).unwrap().node.generation;
@@ -90,15 +99,18 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     };
     let text = |snapshot: &Snapshot| snapshot.row::<exact_scene::Text>(log).unwrap().1.to_owned();
 
-    use NativeEvent::{DurationChange, Ended, MediaError, Pause, Play, TimeUpdate};
-    for kind in [Play, Pause, Ended, MediaError] {
+    use NativeEvent::{
+        DurationChange, Ended, MediaError, Pause, Play, Playing, RateChange, Seeked, TimeUpdate,
+        Waiting,
+    };
+    for kind in [Play, Waiting, Playing, Pause, Ended, MediaError] {
         report(&mut engine, &snapshot, player, kind, "one.mp3");
         assert_eq!(engine.run(), Verdict::Accepted);
         report(&mut engine, &snapshot, clip, kind, "assets/clip.mp4");
         assert_eq!(engine.run(), Verdict::Dropped);
     }
     apply_next(&mut engine, &mut snapshot);
-    assert_eq!(text(&snapshot), " play pause ended error");
+    assert_eq!(text(&snapshot), " play waiting playing pause ended error");
 
     time(
         &mut engine,
@@ -123,7 +135,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
         assert_eq!(engine.run(), Verdict::AppRefused);
     }
     apply_next(&mut engine, &mut snapshot);
-    assert_eq!(text(&snapshot), " play pause ended error of 120.25 at 60.5");
+    assert_eq!(
+        text(&snapshot),
+        " play waiting playing pause ended error of 120.25 at 60.5"
+    );
 
     assert_eq!(engine.post(Event::Press { node: back }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
@@ -140,7 +155,10 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     assert_eq!(engine.run(), Verdict::Dropped);
     assert_eq!(engine.run(), Verdict::Dropped);
     apply_next(&mut engine, &mut snapshot);
-    assert_eq!(text(&snapshot), " play pause ended error of 120.25 at 60.5");
+    assert_eq!(
+        text(&snapshot),
+        " play waiting playing pause ended error of 120.25 at 60.5"
+    );
 
     assert_eq!(engine.post(Event::Press { node: cover }), Verdict::Queued);
     assert_eq!(engine.run(), Verdict::Accepted);
@@ -151,7 +169,7 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     apply_next(&mut engine, &mut snapshot);
     assert_eq!(
         text(&snapshot),
-        " play pause ended error of 120.25 at 60.5 pause"
+        " play waiting playing pause ended error of 120.25 at 60.5 pause"
     );
 
     let film_time = |engine: &mut CoreEngine, snapshot: &Snapshot, source: &str| {
@@ -168,4 +186,163 @@ fn a_player_reports_to_the_handler_of_the_source_that_it_loaded() {
     );
     apply_next(&mut engine, &mut snapshot);
     assert!(text(&snapshot).ends_with(" pause at 4.5"));
+    report(&mut engine, &snapshot, film, Seeked, "old.mp4");
+    assert_eq!(engine.run(), Verdict::Dropped);
+    report(&mut engine, &snapshot, film, Seeked, "assets/film.mp4");
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+    assert!(text(&snapshot).ends_with(" at 4.5 ended"));
+
+    // An action takes the speed or leaves it.
+    for (node, rate, source) in [
+        (film, 1.5, "assets/film.mp4"),
+        (short, 0.75, "assets/short.mp4"),
+    ] {
+        time(&mut engine, &snapshot, node, RateChange, rate, source);
+        assert_eq!(engine.run(), Verdict::Accepted);
+    }
+    apply_next(&mut engine, &mut snapshot);
+    assert!(text(&snapshot).ends_with(" at 4.5 ended x1.5 play"));
+}
+
+#[test]
+fn a_video_floats_by_its_id_and_reports_whatever_it_has_loaded() {
+    let plan = compile_app(
+        r#"{"name":"Film","app":{"id":"org.example.film","name":"Film"}}"#,
+        r#"component App:
+  state log = ""
+  state film = "one.mp4"
+  action float:
+    requestPictureInPicture("film")
+    requestPictureInPicture("twin")
+    requestPictureInPicture("nothing")
+    exitPictureInPicture()
+  action entered:
+    log = `${log} enter`
+  action left:
+    log = `${log} leave`
+  action refused(reason: string):
+    log = `${log} ${reason}`
+  action next:
+    film = "two.mp4"
+  view:
+    column:
+      video film id="film" testId="film" enterpictureinpicture=entered leavepictureinpicture=left pictureinpictureerror=refused
+      video "assets/a.mp4" id="twin"
+      video "assets/b.mp4" id="twin"
+      button "Float" press=float testId="float"
+      button "Next" press=next testId="next"
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Ios,
+    };
+    let mut links = exact_core_link::dynamic(StyleColumn::Ios);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::product(plan, 1, host, links).unwrap();
+    let mut snapshot = Snapshot::default();
+    engine.open("/").unwrap();
+    apply_next(&mut engine, &mut snapshot);
+    let [film, float, next, log] = ["film", "float", "next", "log"].map(|id| {
+        match engine.sync(Question::Find { test_id: id.into() }) {
+            Ok(Answered::Node(Some(node))) => node,
+            other => panic!("missing {id}: {other:?}"),
+        }
+    });
+
+    assert_eq!(engine.post(Event::Press { node: float }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    assert_eq!(
+        engine.take_host_commands(),
+        [
+            HostCommand::FloatVideo(Some(film)),
+            HostCommand::FloatVideo(None)
+        ],
+    );
+
+    let shown = snapshot.header.revision;
+    let generation = snapshot.item(film).unwrap().node.generation;
+    use NativeEvent::{PictureEnter, PictureError, PictureLeave};
+    for (kind, value) in [
+        (PictureEnter, ""),
+        (PictureLeave, ""),
+        (PictureError, "NotAllowedError"),
+    ] {
+        // The film changes under the open window.
+        assert_eq!(engine.post(Event::Press { node: next }), Verdict::Queued);
+        let event = Event::Native {
+            target: Target::new(shown, film, generation),
+            kind,
+            request: 0,
+            value: value.into(),
+        };
+        assert_eq!(engine.post(event), Verdict::Queued);
+        assert_eq!([engine.run(), engine.run()], [Verdict::Accepted; 2]);
+    }
+    apply_next(&mut engine, &mut snapshot);
+    assert_eq!(
+        snapshot.row::<exact_scene::Text>(log).unwrap().1,
+        " enter leave NotAllowedError"
+    );
+}
+
+#[test]
+fn an_id_names_each_mounted_element_that_has_it() {
+    let plan = compile_app(
+        r#"{"name":"Player","app":{"id":"org.example.player","name":"Player"}}"#,
+        r#"component App:
+  state shown = true
+  action drop:
+    shown = false
+  view:
+    column:
+      audio "assets/one.mp3" id="note" testId="one"
+      audio "assets/other.mp3" id="notes"
+      if shown:
+        audio "assets/two.mp3" id="note" testId="two"
+      button "Drop" press=drop testId="drop"
+"#,
+    )
+    .unwrap();
+    let host = HostInputs {
+        viewport: Viewport {
+            width: 390.0,
+            height: 844.0,
+            font: 16.0,
+        },
+        platform: Box::new(FixedMeasure),
+        column: StyleColumn::Ios,
+    };
+    let mut links = exact_core_link::dynamic(StyleColumn::Ios);
+    links.native = Some(&exact_core_plan::native_tables::NativeTables::UIKIT_TEST);
+    let mut engine = CoreEngine::product(plan, 1, host, links).unwrap();
+    engine.open("/").unwrap();
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    let [one, two, drop] =
+        ["one", "two", "drop"].map(
+            |id| match engine.sync(Question::Find { test_id: id.into() }) {
+                Ok(Answered::Node(Some(node))) => node,
+                other => panic!("missing {id}: {other:?}"),
+            },
+        );
+    let named = |engine: &CoreEngine, id| {
+        let mut nodes = Vec::new();
+        engine.named_elements(id, |node| nodes.push(node));
+        nodes
+    };
+    assert_eq!(named(&engine, "note"), [one, two]);
+    assert_eq!(named(&engine, "none"), [0; 0]);
+    assert_eq!(engine.post(Event::Press { node: drop }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    apply_next(&mut engine, &mut snapshot);
+    assert_eq!(named(&engine, "note"), [one]);
 }

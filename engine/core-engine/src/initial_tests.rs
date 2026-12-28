@@ -172,6 +172,43 @@ fn a_list_populated_and_revealed_in_one_turn_publishes_the_requested_row() {
 
 #[cfg(any(exact_host_appkit, target_os = "ios"))]
 #[test]
+fn a_reveal_starts_at_the_side_where_its_scroller_starts() {
+    use super::*;
+    use crate::failure_tests::{Host, Op};
+
+    let plan = contract::compile(
+        r#"component App
+  action reveal
+    scrollIntoView("card", inline="start")
+    scrollIntoView("card", inline="end")
+    scrollIntoView("card", inline="center")
+    scrollIntoView("other", inline="start")
+  view
+    column
+      button "Reveal" press=reveal testId="reveal"
+      column direction="rtl"
+        scroll width=100 height=40 overflow-x="auto"
+          row direction="ltr" id="card" width=300 height=40
+      scroll width=100 height=40 overflow-x="auto" direction="ltr"
+        row direction="rtl" id="other" width=300 height=40
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    host.apply(&Op::Press("reveal"));
+    let mut sides = Vec::new();
+    for command in host.engine.take_host_commands() {
+        if let HostCommand::Reveal(_, RevealPosition::Align { inline, .. }) = command {
+            sides.push(inline);
+        }
+    }
+    assert_eq!(sides, [2, 0, 1, 0]);
+}
+
+#[cfg(any(exact_host_appkit, target_os = "ios"))]
+#[test]
 fn select_text_targets_the_newly_presented_field_and_then_the_unchanged_field() {
     use super::*;
     use crate::failure_tests::{Host, Op};
@@ -339,6 +376,7 @@ fn ordered_range_replacement_resolves_the_newly_mounted_editor() {
                 generation: host.scene.item(id).unwrap().node.generation,
                 revision: host.scene.header.revision,
                 mode: RangeMode::None,
+                ticket: 0,
             }),
         ),
         HostCommand::ReplaceText(
@@ -404,17 +442,15 @@ fn keyboard_policy_reads_the_plan_once_including_an_absent_declaration() {
 
 #[cfg(all(exact_native, exact_host_appkit))]
 #[test]
-fn selection_only_accepts_the_current_editor_and_measured_range() {
+fn selection_only_accepts_the_current_editor() {
     use super::*;
     use crate::failure_tests::{Host, Op};
     use HostCommand::{Format, RemoveAllRanges, ReplaceText, TextRange};
     let plan = contract::compile(
         r#"component App:
-  state width = 0
+  state reports = 0
   action report(e: InputEvent):
-    width = rangeFrame("draft", e.selectionStart, e.selectionEnd).width
-  action inspect:
-    width = rangeFrame("draft", 1, 3).width
+    reports = reports + e.selectionEnd
   action select:
     setSelectionRange("draft", 1, 3, "backward")
     setRangeText("draft", "é", 1, 3, "select")
@@ -430,8 +466,7 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
       input id="draft" testId="draft" value="a🌊" aria-label="Draft" selectionchange=report
       input id="other" testId="other" value="ab" aria-label="Other"
       button "Select" testId="select" press=select
-      button "Inspect" testId="inspect" press=inspect
-      text width
+      text reports
 "#,
     )
     .unwrap();
@@ -465,13 +500,12 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
         (node, "bold", "")
     );
     assert_eq!(link[..], ["link", "/plan"]);
-    let change = "change 4 2 12 18 3 20 8 18";
-    let send = |host: &mut Host, target, request, sample: &str| {
+    let send = |host: &mut Host, target, request| {
         let event = Event::Native {
             target,
             kind: exact_scene::NativeEvent::SelectionChange,
             request,
-            value: format!("1 3 backward {sample}\na🌊"),
+            value: "1 3 backward change\na🌊".into(),
         };
         assert_eq!(host.engine.post(event), Verdict::Queued);
         host.engine.run()
@@ -484,22 +518,21 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
                 ..target
             },
             1,
-            change,
         ),
         Verdict::Dropped
     );
-    assert_eq!(send(&mut host, target, 3, change), Verdict::Accepted);
-    let width = |host: &Host| {
+    assert_eq!(send(&mut host, target, 3), Verdict::Accepted);
+    let reports = |host: &Host| {
         host.engine
             .session
             .as_ref()
             .unwrap()
-            .slot_by_name("width")
+            .slot_by_name("reports")
             .cloned()
     };
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
-    assert_eq!(send(&mut host, target, 2, change), Verdict::Dropped);
-    // An unfocused field reports saved offsets without any glyphs.
+    assert_eq!(reports(&host), Some(exact_plan::Value::Number(3.)));
+    assert_eq!(send(&mut host, target, 2), Verdict::Dropped);
+    // Another field shares the order of the reports.
     let other = host.node("other");
     let saved = Event::Native {
         target: Target::new(
@@ -513,28 +546,12 @@ fn selection_only_accepts_the_current_editor_and_measured_range() {
     };
     assert_eq!(host.engine.post(saved), Verdict::Queued);
     assert_eq!(host.engine.run(), Verdict::Accepted);
-    assert_eq!(host.apply(&Op::Press("inspect")), "(Queued, Accepted)");
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
+    assert_eq!(send(&mut host, target, 4), Verdict::Dropped);
     host.apply(&Op::Present);
-    // The selection still names the same text, but the rectangles belong to the old scene.
+    // An older scene's report still names the same text.
     assert!(host.scene.header.revision > target.revision);
-    assert_eq!(
-        send(&mut host, target, 5, "change 4 2 50 18"),
-        Verdict::Accepted
-    );
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(0.)));
-    host.apply(&Op::Present);
-    let live = Target {
-        revision: host.scene.header.revision,
-        ..target
-    };
-    assert_eq!(
-        send(&mut host, live, 6, "measure 4 2 12 18 3 20 8 18"),
-        Verdict::Accepted
-    );
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(0.)));
-    assert_eq!(host.apply(&Op::Press("inspect")), "(Queued, Accepted)");
-    assert_eq!(width(&host), Some(exact_plan::Value::Number(13.)));
+    assert_eq!(send(&mut host, target, 5), Verdict::Accepted);
+    assert_eq!(reports(&host), Some(exact_plan::Value::Number(6.)));
 }
 
 #[cfg(all(exact_native, exact_host_appkit))]
@@ -665,10 +682,13 @@ fn multiline_edits_follow_the_mount_across_scene_changes() {
     for bad in [
         "\n1\na1 1 none measure\na",
         "insertText\n4\n🌊1 1 none measure\n🌊",
+        "insertText\n=5\n2 2 none measure\n🌊",
     ] {
         assert_eq!(send(&mut host, draft, bad), Verdict::AppRefused);
     }
-    assert_eq!(send(&mut host, draft, first), Verdict::Accepted);
+    // The size alone names the inserted text that ends the range.
+    let held = "insertFromPaste\n=4\n2 2 none measure\n🌊";
+    assert_eq!(send(&mut host, draft, held), Verdict::Accepted);
     host.apply(&Op::Present);
     assert!(host.scene.header.revision > draft.revision);
     let deletion = "deleteContentBackward\n0\n0 0 none measure\n";
@@ -785,6 +805,92 @@ fn change_only_text_uses_the_commit_handlers_arity() {
         session.slot(exact_plan::SlotsId(0)),
         Some(&exact_plan::Value::str("scalarrecord"))
     );
+}
+
+/// A covered screen stays mounted, and can hold the id that the screen over it uses.
+#[test]
+fn a_command_reaches_the_element_on_the_open_screen() {
+    use super::failure_tests::{Host, Op};
+    use crate::HostCommand;
+    use exact_engine_api::Engine;
+
+    let plan = contract::compile(
+        r#"
+routes nav
+  home "/"
+    item "/i/:id"
+  notfound
+component App
+  action deeper
+    nav = push(nav, path("item", "1"))
+  action find
+    focus("boat")
+  action seek(id: string)
+    scrollIntoView(id)
+  view
+    main navigationKey=`${top(nav).id}` width="100%" height="100%"
+      for e in stack(nav) key=e.id
+        column navigationKey=`${e.id}` position="absolute" inset=0
+          button "Boat" id="boat"
+          if e.name == "home"
+            button "Keel" id="keel"
+      for id in ["boat", "keel", "mast"] key=id
+        button "Seek" press=seek(id) testId=`seek-${id}`
+      button "Deeper" press=deeper testId="deeper"
+      button "Find" press=find testId="find"
+"#,
+    )
+    .unwrap();
+    let mut h = Host::new(&plan);
+    h.engine.open("/").unwrap();
+    while h.apply(&Op::Present).starts_with("taken") {}
+    h.apply(&Op::Press("deeper"));
+    while h.apply(&Op::Present).starts_with("taken") {}
+    h.apply(&Op::Press("find"));
+    let commands = h.engine.take_host_commands();
+    let [HostCommand::Focus(mut node)] = commands[..] else {
+        panic!("{commands:?}");
+    };
+    let entries = h.scene.entries();
+    while !entries.iter().any(|(entry, ..)| entry.node == node) {
+        node = h.scene.parent(node).unwrap();
+    }
+    assert_eq!(node, entries.last().unwrap().0.node);
+
+    // The covered boat does not compete for the picture either.
+    let share = HostCommand::Share(Some(Box::new(crate::ShareRequest {
+        origin: None,
+        title: String::new(),
+        text: "boat".into(),
+        url: None,
+        pictures: vec!["boat".into()],
+        paths: vec![],
+        html: String::new(),
+        preview: None,
+    })));
+    h.engine.window.pending_host_commands.push(share);
+    let commands = h.engine.take_host_commands();
+    assert!(
+        matches!(commands[..], [HostCommand::Share(Some(_))]),
+        "{commands:?}"
+    );
+
+    // The open screen has no keel and no screen has a mast.
+    let reveals = cfg!(any(
+        exact_host_appkit,
+        exact_list_reveals,
+        target_os = "ios"
+    ));
+    for (press, missed) in [
+        ("seek-boat", None),
+        ("seek-keel", Some("keel")),
+        ("seek-mast", Some("mast")),
+    ] {
+        h.apply(&Op::Press(press));
+        h.engine.take_host_commands();
+        let missed = missed.filter(|_| reveals).map(String::from);
+        assert_eq!(h.engine.take_missed_reveal(), missed, "{press}");
+    }
 }
 
 /// A collapsing title repeats its report with the entire stack still mounted.

@@ -32,17 +32,25 @@ fn seeded_unsupported_or_malformed_worlds_declarations_fail_closed() {
         None
     );
 
-    // Valid single "world" succeeds.
-    assert_eq!(
-        parse_worlds_value(&serde_json::json!({
-            "worlds": { "world": "exact-game-plant-life" }
-        }))
-        .unwrap(),
-        Some(WorldSpec {
-            package: "exact-game-plant-life".into(),
-            stem: "plant-life".into(),
-        })
-    );
+    // Valid single "world" succeeds, with multi-touch only when the app opts it in.
+    for (names, multi_touch) in [
+        (serde_json::json!(null), false),
+        (serde_json::json!([]), false),
+        (serde_json::json!(["world"]), true),
+    ] {
+        assert_eq!(
+            parse_worlds_value(&serde_json::json!({
+                "worlds": { "world": "exact-game-plant-life" },
+                "multiTouchWorlds": names
+            }))
+            .unwrap(),
+            Some(WorldSpec {
+                package: "exact-game-plant-life".into(),
+                stem: "plant-life".into(),
+                multi_touch,
+            })
+        );
+    }
 
     // Seeded W1 failures: non-"world" key, two keys, non-object, non-string, empty string.
     for bad in [

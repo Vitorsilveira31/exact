@@ -12,9 +12,9 @@
 // does not pass its own checker at 800 by 600 without scrollbars).
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { extname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { chromiumSandboxArgs } from "../../../tools/browser/launch.mjs";
 
 const [executable, ...pages] = process.argv.slice(2);
@@ -45,6 +45,8 @@ const types = {
   ".gif": "image/gif",
   ".svg": "image/svg+xml",
 };
+// The geometry of text needs the fonts and the hinting of the recorded run, whatever else is installed.
+const fonts = process.platform === "linux" ? await liberation() : undefined;
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
@@ -57,6 +59,11 @@ const server = Bun.serve({
   },
 });
 const profile = await mkdtemp(join(tmpdir(), "wpt-browser-"));
+const environment = { ...process.env };
+if (fonts) {
+  environment.FONTCONFIG_FILE = join(profile, "fonts.conf");
+  await writeFile(environment.FONTCONFIG_FILE, fontConfiguration(fonts, join(profile, "fonts")));
+}
 const child = spawn(executable, [
   ...chromiumSandboxArgs(),
   // Hiding classic scrollbars still reserves a stable root gutter on both edges.
@@ -69,7 +76,7 @@ const child = spawn(executable, [
   "--remote-debugging-port=0",
   "--user-data-dir=" + profile,
   "about:blank",
-], { stdio: ["ignore", "ignore", "pipe"] });
+], { env: environment, stdio: ["ignore", "ignore", "pipe"] });
 
 let socket;
 try {
@@ -282,6 +289,34 @@ try {
   }
   server.stop(true);
   await rm(profile, { recursive: true, force: true });
+}
+
+async function liberation() {
+  const root = process.env.EXACT_WPT_FONTS || "/usr/share/fonts";
+  const files = await Array.fromAsync(
+    new Bun.Glob("**/LiberationSerif-Regular.ttf").scan({ cwd: root, absolute: true }),
+  ).catch(() => []);
+  if (files.length) return dirname(files.sort()[0]);
+  throw new Error(`No Liberation fonts in ${root}. Install fonts-liberation, or name a copy in EXACT_WPT_FONTS.`);
+}
+
+function fontConfiguration(folder, cache) {
+  const text = (value) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+  const families = {
+    Serif: ["Times New Roman", "serif"],
+    Sans: ["Arial", "Helvetica", "sans-serif"],
+    Mono: ["Courier New", "monospace"],
+  };
+  const aliases = Object.entries(families).flatMap(([face, names]) =>
+    names.map((name) =>
+      `<alias binding="same"><family>${name}</family><prefer><family>Liberation ${face}</family></prefer></alias>`
+    )
+  );
+  return `<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>
+<dir>${text(folder)}</dir><cachedir>${text(cache)}</cachedir>
+<match target="font"><edit name="hintstyle" mode="assign"><const>hintslight</const></edit></match>
+${aliases.join("\n")}
+</fontconfig>`;
 }
 
 function firstDifference(original, reading) {

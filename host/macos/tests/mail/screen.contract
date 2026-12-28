@@ -1,0 +1,27 @@
+type Window = { fullscreen: bool, displayMode: string }
+
+component App:
+  resource view = exactViewport() as shape Window
+  state asked = 0
+  action toggle:
+    let next = asked + 1
+    asked = next
+    if view.fullscreen:
+      exitFullscreen()
+    else:
+      requestFullscreen()
+    setWindowOpacity(1 - next / 20)
+  action enter:
+    let next = asked + 1
+    asked = next
+    requestFullscreen()
+    setWindowOpacity(1 - next / 20)
+  view:
+    column:
+      button "Toggle" testId="toggle" press=toggle
+      button "Enter" testId="enter" press=enter
+      text `${view.fullscreen ? "full" : "window"} ${view.displayMode}` testId="fact"
+      // An app has a worker session only with a virtual list.
+      list virtualized=true width=180 height=64 estimated-item-height=32:
+        for row in [1, 2, 3] key=row:
+          text `Row ${row}` height=32

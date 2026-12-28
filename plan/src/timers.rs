@@ -51,7 +51,7 @@ impl Plan {
             if !t.frame && !t.change && t.interval_ms == 0 {
                 #[cfg(not(exact_literal_timers))]
                 if let Some(row) = delays.next_if(|r| r.timer.0 as usize == i) {
-                    if !t.once || !(t.gated || t.keyed) || row.delay.len == 0 {
+                    if !(t.gated || t.keyed) || row.delay.len == 0 {
                         return Err(PlanError::TimerDelay { timer: i as u32 });
                     }
                     continue;

@@ -3,6 +3,18 @@ component App:
   state enabled = true
   state name = "Draft"
   state hint = "Uses the default time"
+  state playing = false
+  state moved = ""
+  state quantity = 2
+  action play:
+    playing = !playing
+  action drop(item: string, before: string?, e: ReorderEvent):
+    moved = item
+  action adjust(key: string):
+    if key == "ArrowUp":
+      quantity = quantity + 1
+    elif key == "ArrowDown":
+      quantity = quantity - 1
   action activate(e: MouseEvent):
     count = e.offsetX == 0 && e.offsetY == 0 && e.detail == 0 ? count + 1 : -1
     hint = ""
@@ -11,6 +23,8 @@ component App:
     count = count + 1
   view:
     column padding=32 gap=16:
+      column role="group" a11y-merge=true height=12 overflow="hidden" background-color="#dbe7ff":
+        text "Say cat" speak-as=(count == 1 ? "normal" : "spell-out")
       scroll testId="reader" width=280 height=36 overflow-y="scroll":
         text testId="line" width=280 font-size=17:
           text (count == 0 ? "Read the   " : "See ")
@@ -58,7 +72,34 @@ component App:
       column role="link" aria-label="Details" aria-description=hint height=16
       text "Forecast" role=(count == 0 ? "img" : "heading") aria-description="Details" testId="forecast"
       column role=(count == 0 ? "link" : "group") aria-label="Report" aria-description="Read" height=12
+      column role="group" a11y-merge=true:
+        text "Today"
+        row:
+          text `${count + 2} tasks`
+      column role="group" a11y-merge=true background-color="#dbe7ff":
+        text "Errands"
+        if count == 1:
+          button "Open" press=increment
       column role="img" aria-label="Plot" aria-description=hint height=12 box-shadow="0 1px 2px #112233" background-color=(count == 1 ? "#112233" : "transparent")
+      list virtualized=true width=180 height=24 estimated-item-height=24:
+        for row in [count] key=row:
+          row height=24:
+            if row == 1:
+              text "A cat sat"
+            else:
+              text "cat" speak-as="spell-out"
+      text width=280 font-size=17:
+        text "Let’s eat, "
+        text "Grandma!" speak-as="literal-punctuation"
+      column role="group" a11y-merge=true aria-details="history" aria-actions="listen" height=12 overflow="hidden":
+        text "猫"
+        text "Cat" speak-as=(count == 1 ? "normal" : "spell-out")
+        if count < 2:
+          dl id="history":
+            dt:
+              text "Seen"
+            dd:
+              text `${count + 12} times`
       list virtualized=true width=180 height=32 estimated-item-height=32:
         for row in [count] key=row:
           row height=32:
@@ -67,4 +108,22 @@ component App:
             else:
               text "Total" testId="metric"
       text "Add" role="button" press=activate testId="text-button"
+      text "Example sentence" aria-actions="listen"
+      column role="link" aria-label="Speed" aria-actions="listen" height=12
+      column role="spinbutton" tabindex=0 keydown=adjust aria-label="Boxes" aria-valuenow=quantity aria-valuetext=(quantity == 2 ? "2 boxes" : "") aria-actions="listen" height=12:
+        text "Quantity"
+      scroll swipeContent="message" swipeTrailing=SwipeActions(ids=["pin"], allowsFullSwipe=true) direction="ltr" overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" width=180 height=24:
+        row id="message" width="100%" flex-shrink=0 scroll-snap-align="start":
+          text "Message" aria-actions="listen"
+        button id="pin" press=play width=64 flex-shrink=0:
+          text (count == 0 ? "Pin" : "Unpin") text-align="center"
+      list id="moves" virtualized=true reorderdrop=drop estimated-item-height=24 width=180 height=48:
+        for item in ["a", "b"] key=item:
+          row height=24:
+            view reorderFor="moves" role="button" aria-label=`Move ${item}` touch-action="none" width=32 height=20 aria-actions="listen"
+      if count < 2:
+        button "Listen" id="listen" press=play disabled=(count == 1)
+      else:
+        button "Listen again" id="listen" press=play
+      text (playing ? "Playing" : "Paused")
       text "Decoration" aria-hidden=true

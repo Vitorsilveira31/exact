@@ -4,10 +4,17 @@ use super::*;
 // The tool emits C headers for both product layouts. Device builds generate
 // the Rust record only for the layout selected by their plan.
 pub fn select_fields(table: &mut Value) {
-    if env::var_os("CARGO_CFG_EXACT_POPOVER_SIDE").is_some() {
-        for row in table["tables"].as_array_mut().unwrap() {
-            if row.get("popover_side_fields").is_some() {
-                row["native_fields"] = row["popover_side_fields"].take();
+    for row in table["tables"].as_array_mut().unwrap() {
+        for (key, feature) in
+            [("popover_side_fields", "popover_side"), ("backdrop_fields", "apple_backdrop")]
+        {
+            if row.get(key).is_some() && optional::named(feature) {
+                let Value::Array(mut fields) = row[key].take() else { continue };
+                if let Some(previous) = row["native_fields"].as_array_mut() {
+                    previous.append(&mut fields);
+                } else {
+                    row["native_fields"] = Value::Array(fields);
+                }
                 row["default_fields"] = row["native_fields"].clone();
             }
         }

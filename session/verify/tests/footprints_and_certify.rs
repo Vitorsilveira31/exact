@@ -96,8 +96,7 @@ component Probe
     use contract_syntax::PropertyKind::{After, Clock};
     let caltrain_path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/caltrain/app.contract");
-    let caltrain_src = std::fs::read_to_string(&caltrain_path).expect("read caltrain");
-    let (file, expanded) = parse_and_expand(&caltrain_src);
+    let (file, expanded) = contract::load_program(&caltrain_path).expect("load caltrain");
     let fp = compute_footprints(&file, &expanded);
     for (kind, slots) in [
         (After("chooseScheme".into()), vec![]),
@@ -261,9 +260,7 @@ fn q7_measurement_over_23_properties_on_in_tree_apps_triggers_certifier() {
     ];
     let mut parsed_apps = std::collections::BTreeMap::new();
     for (name, path) in &apps {
-        let src = std::fs::read_to_string(path).expect("read app");
-        let file = contract_syntax::parse(&src).expect("parse app");
-        let expanded = contract_syntax::expand(&file).expect("expand app");
+        let (file, expanded) = contract::load_program(path).expect("load app");
         let fp = compute_footprints(&file, &expanded);
         parsed_apps.insert(*name, (file, expanded, fp));
     }

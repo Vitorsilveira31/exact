@@ -1,0 +1,6 @@
+type IndexEntry = { label: string, key: string }
+
+module:
+  view section-index:
+    prop entries: IndexEntry[]
+    event jump(key: string)

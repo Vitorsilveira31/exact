@@ -27,6 +27,7 @@ fn default_field(name: &str) -> Option<(&'static str, TypeKind)> {
         "firstDayOfWeek" => ("7", TypeKind::Number),
         "locale" | "formatLocale" => ("'en-US'", TypeKind::String),
         "resolvedLocale" => ("''", TypeKind::String),
+        "direction" => ("'ltr'", TypeKind::String),
         "timeZone" => ("'UTC'", TypeKind::String),
         _ => return None,
     })
@@ -67,10 +68,8 @@ pub(crate) fn reads<'a>(plan: &'a Plan) -> &'a BTreeSet<String> {
         if !plan.resources.iter().any(|r| plan.str(r.source) == SOURCE) {
             return names;
         }
-        let bytes = plan.code_bytes();
-        let mut ops = exact_plan::bytecode::instructions(&bytes)
-            .flatten()
-            .peekable();
+        let ops = crate::resource::sources::steps_in_use(plan).unwrap_or_default();
+        let mut ops = ops.iter().peekable();
         while let Some(op) = ops.next() {
             if op.op != Opcode::LoadResource {
                 continue;
@@ -173,12 +172,15 @@ pub(crate) fn sample(plan: &Plan) -> String {
     let locale =
         if crate::texts::clock_slot(plan).is_some() || crate::commands::selected(plan).locale {
             "$textsReady"
-        } else if fields.contains("resolvedLocale") && !plan.locales.is_empty() {
+        } else if fields.contains("resolvedLocale") && !plan.locales.is_empty()
+            || crate::texts::turns(plan)
+        {
             js.push_str(&crate::texts::lookup(plan));
             "resolved"
         } else {
             "navigator.language"
         };
+    let direction = crate::texts::direction(plan, locale);
     let values = fields
         .iter()
         .map(|name| match name.as_str() {
@@ -193,6 +195,7 @@ pub(crate) fn sample(plan: &Plan) -> String {
             "formatLocale" => "format.locale",
             "firstDayOfWeek" => "week?.firstDay??7",
             "resolvedLocale" => locale,
+            "direction" => &direction,
             "seed" => "wallSeed??=crypto.getRandomValues(new Uint32Array(1))[0]",
             _ => unreachable!("admitted clock field"),
         })
@@ -208,7 +211,8 @@ pub(crate) fn events(plan: &Plan) -> Option<String> {
         .any(|&name| fields.contains(name));
     let language = ["firstDayOfWeek", "locale", "formatLocale", "resolvedLocale"]
         .iter()
-        .any(|&name| fields.contains(name));
+        .any(|&name| fields.contains(name))
+        || crate::texts::turns(plan);
     if !minute && !language {
         return None;
     }

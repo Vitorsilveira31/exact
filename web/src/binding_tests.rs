@@ -312,7 +312,7 @@ fn press_counter(html: &str, check: &str) {
         r#"import assert from 'node:assert/strict';
 const nodes = new Map(), root = {{querySelector: key => nodes.get(key)}};
 const script = {{parentElement:root, parentNode:root, remove(){{}}, replaceWith(){{}}}};
-const document = {{currentScript:script, head:{{querySelector(){{}}}}, title:'Host'}};
+const document = {{currentScript:script, head:{{querySelector(){{}}}}, title:'Host', addEventListener(){{}}}};
 new HTMLRewriter().on('[data-x]', {{element(e) {{
   const attrs = new Map(e.attributes);
   nodes.set('[data-x="' + attrs.get('data-x') + '"]', {{

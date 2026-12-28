@@ -15,6 +15,10 @@ pub fn apple_symbol_name(role: &str) -> &str {
         .unwrap_or("")
 }
 
+/// The image source that stands for the system's spinner in a native button. The words that say
+/// what the button waits for can follow it after a `|`.
+pub const BUTTON_SPINNER: &str = "symbol:sf/-exact-progress";
+
 /// The portable role `name` spells (itself, Apple's name for it or a table
 /// alias), or `name` as given when it spells none.
 fn portable_role(name: &str) -> &str {
@@ -24,7 +28,8 @@ fn portable_role(name: &str) -> &str {
 /// An icon token's source form, as the build writes it after `symbol:`
 /// (LLP 1121 D10): `icon|<sf>|<view_box>|<path>|<svg>`, each empty for none.
 ///
-/// The `<path>` of an icon whose SVG fills even-odd starts `evenodd:` (stage
+/// A `role:<name>` path supplies the portable role alongside `sf`, with
+/// empty viewBox and file slots. An even-odd SVG path starts `evenodd:` (stage
 /// 14 C2): `evenodd:M…;M…`, every `;` path by that one rule; a nonzero
 /// icon's is its `d`s alone. This type is the ONE reader of either:
 /// [`Icon::parse`] for a source, [`Icon::of_row`] for a row's fields; nothing
@@ -40,11 +45,16 @@ pub struct Icon<'a> {
     pub path: &'a str,
     /// The SVG's path under `assets/`.
     pub svg: &'a str,
+    /// A portable role in place of SVG artwork.
+    pub role: Option<&'a str>,
     /// Its paths are filled even-odd (the `evenodd:` marker), else nonzero.
     pub even_odd: bool,
 }
 
 impl<'a> Icon<'a> {
+    /// A role in the path slot carries no SVG geometry or file.
+    pub const ROLE: &'static str = "role:";
+
     /// The marker an even-odd icon's path starts with (stage 14 C2).
     pub const EVEN_ODD: &'static str = "evenodd:";
 
@@ -59,11 +69,19 @@ impl<'a> Icon<'a> {
     /// The icon a plan `icons` row is, from its fields as stored (its path
     /// with its rule's marker, as in the source form): what every reader of
     /// the table builds. `None` for a rule it doesn't know, a marker with no
-    /// path (or only whitespace), or a second `:` after the marker.
+    /// path (or only whitespace), an unknown role or a second `:` after the marker.
     pub fn of_row(sf: &'a str, view_box: &'a str, path: &'a str, svg: &'a str) -> Option<Icon<'a>> {
-        let (path, even_odd) = match path.split_once(':') {
-            None => (path, false),
-            Some(("evenodd", d)) if !d.trim().is_empty() && !d.contains(':') => (d, true),
+        let (path, even_odd, role) = match path.split_once(':') {
+            None => (path, false, None),
+            Some(("role", role))
+                if !sf.is_empty()
+                    && view_box.is_empty()
+                    && svg.is_empty()
+                    && crate::symbol(role).is_some() =>
+            {
+                ("", false, Some(role))
+            }
+            Some(("evenodd", d)) if !d.trim().is_empty() && !d.contains(':') => (d, true, None),
             Some(_) => return None,
         };
         Some(Icon {
@@ -71,6 +89,7 @@ impl<'a> Icon<'a> {
             view_box,
             path,
             svg,
+            role,
             even_odd,
         })
     }
@@ -90,10 +109,14 @@ impl<'a> Icon<'a> {
     /// The source form a host reads, after `symbol:` (as the build writes a
     /// literal, and the runner a computed source from a row).
     pub fn form(&self) -> String {
-        let rule = if self.even_odd { Self::EVEN_ODD } else { "" };
+        let (marker, value) = match self.role {
+            Some(role) => (Self::ROLE, role),
+            None if self.even_odd => (Self::EVEN_ODD, self.path),
+            None => ("", self.path),
+        };
         format!(
-            "icon|{}|{}|{rule}{}|{}",
-            self.sf, self.view_box, self.path, self.svg
+            "icon|{}|{}|{marker}{value}|{}",
+            self.sf, self.view_box, self.svg
         )
     }
 }
@@ -138,22 +161,27 @@ pub fn symbol_path(name: &str) -> Option<SymbolPath<'_>> {
 /// [`symbol_path`] for a host that draws `set`'s shapes: a role that set
 /// draws as its own takes that shape, by any of its spellings, as the
 /// lowering reads a literal (`sf/chevron.backward` is `back`). An icon
-/// token is the author's own image and draws as written.
+/// token supplies either a role for this set or its own template.
 pub fn symbol_path_in(name: &str, set: SymbolSet) -> Option<SymbolPath<'_>> {
-    if let Some(icon) = Icon::parse(name) {
-        return (!icon.path.is_empty()).then_some(SymbolPath {
-            d: icon.path,
-            filled: true,
-            even_odd: icon.even_odd,
-            view_box: icon.view_box,
-        });
-    }
-    let role = match name.strip_prefix("sf/") {
-        Some(sf) => crate::SYMBOL_ROLES
-            .iter()
-            .copied()
-            .find(|r| crate::symbol(r).is_some_and(|s| s.0 == sf))?,
-        None => portable_role(name),
+    let role = match Icon::parse(name) {
+        Some(Icon {
+            role: Some(role), ..
+        }) => role,
+        Some(icon) => {
+            return (!icon.path.is_empty()).then_some(SymbolPath {
+                d: icon.path,
+                filled: true,
+                even_odd: icon.even_odd,
+                view_box: icon.view_box,
+            })
+        }
+        None => match name.strip_prefix("sf/") {
+            Some(sf) => crate::SYMBOL_ROLES
+                .iter()
+                .copied()
+                .find(|r| crate::symbol(r).is_some_and(|s| s.0 == sf))?,
+            None => portable_role(name),
+        },
     };
     let platform = match set {
         SymbolSet::Web => None,
@@ -196,6 +224,19 @@ mod tests {
         assert_eq!(symbol_path("sf/flag.checkered"), None);
         assert_eq!(apple_symbol_name("sf/flag.checkered"), "flag.checkered");
         assert!(symbol_path_in("back", SymbolSet::Material).is_some());
+    }
+
+    #[test]
+    fn icon_role_uses_each_hosts_artwork() {
+        let source = "icon|hand.tap||role:pencil|";
+        assert_eq!(apple_symbol_name(source), "hand.tap");
+        assert_eq!(Icon::parse(source).unwrap().form(), source);
+        for set in [SymbolSet::Web, SymbolSet::Material, SymbolSet::Fluent] {
+            let pencil = symbol_path_in("pencil", set).unwrap();
+            assert_eq!(symbol_path_in(source, set), Some(pencil));
+        }
+        assert!(Icon::parse("icon|hand.tap||role:|").is_none());
+        assert!(Icon::parse("icon|hand.tap||role:pencil|file.svg").is_none());
     }
 
     #[test]

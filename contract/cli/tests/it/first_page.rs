@@ -31,7 +31,7 @@ fn named(source: &str) -> Vec<String> {
 
 #[test]
 fn a_long_list_that_ends_at_its_first_page_is_named() {
-    let said = "only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`";
+    let said = "only the first page is loaded of `terms`, and nothing reads `next` there. When there are more rows, they are not shown and nothing says so. In a list sorted from old to new, the newest rows are the missing ones. Load them with `pages`, or show that there are more when `terms.next != none`. If an answer can hold only a few rows, give its list a maximum below 50, as in `Row[10]`";
     for rows in ["Term[200]", "Term[]"] {
         assert_eq!(named(&glossary(rows, ONE, "")), [said], "{rows}");
     }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{MutationsId, ResourceSource};
+use exact_sort::SmallSort;
 
 /// The sole-copy policy carried by an account origin envelope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -208,7 +209,7 @@ impl Plan {
         if credentialed.is_empty() && self.account_call().is_none() {
             return Vec::new();
         }
-        credentialed.sort_unstable();
+        credentialed.small_sort();
         credentialed.dedup();
         self.classify_account_resources(&credentialed)
     }

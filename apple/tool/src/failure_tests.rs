@@ -97,7 +97,7 @@ fn resident_plain_refusals_keep_their_failure_classes_and_text() {
             ),
             (
                 internal,
-                "app.contract:3:17: The iOS development app cannot present `overflow-wrap=\"normal\"`. Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph.".into()
+                "app.contract:3:17: The iOS development app cannot present `overflow-wrap=\"normal\"`. Write a literal `overflow-wrap=\"anywhere\"` or `\"break-word\"` on the outermost `text` of the paragraph. In a button, that is a `text` inside it.".into()
             )
         ]
     );

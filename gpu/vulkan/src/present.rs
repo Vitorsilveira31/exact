@@ -15,6 +15,8 @@ pub enum SurfacePlatform {
     /// (LLP 1187.001 B1). The member exists on every host. Where the loader does not list
     /// `VK_KHR_android_surface` the device is refused with that name, as for any platform.
     Android,
+    /// An owned Win32 window on a device opened with VK_KHR_win32_surface.
+    Win32,
 }
 
 impl SurfacePlatform {
@@ -41,17 +43,23 @@ impl SurfacePlatform {
             Self::Headless => ash::ext::headless_surface::NAME,
             Self::Xlib => ash::khr::xlib_surface::NAME,
             Self::Wayland => ash::khr::wayland_surface::NAME,
+            Self::Win32 => ash::khr::win32_surface::NAME,
             Self::Android => ash::khr::android_surface::NAME,
         }
     }
 }
 
-/// A first attachment must have a usable chain before the host announces the screen.
+/// A first attachment must have a usable chain before the host announces the screen,
+/// except on Android.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Attachment {
     ExactFormat,
-    /// An owned desktop window, which only the Linux host attaches.
-    #[cfg(target_os = "linux")]
+    /// The window of an Android view. Up to Android 11 its buffers take the view's size
+    /// some time after the callback that reports it, so its first chain may have to wait.
+    #[cfg(target_os = "android")]
+    AndroidWindow,
+    /// An owned desktop window.
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     Window,
     Renewal,
 }
@@ -333,7 +341,7 @@ impl Surface {
     fn build(&mut self, cx: &Rc<ffi::Context>) -> Result<(), ffi::Error> {
         let config = self
             .native
-            .configuration(cx, self.size, self.format, self.convert)?;
+            .configuration(cx, self.size, self.format, self.convert, None)?;
         self.replace(cx, self.size, &config)
     }
 
@@ -471,8 +479,8 @@ impl<M: Mode> GraphicsQueue<M> {
     }
 
     /// A renewal returns false if the new native surface was itself lost. The host still
-    /// owns its window and can request another surface. An extent race retains the new
-    /// surface in Rebuild, the same state as a raced resize.
+    /// owns its window and can request another surface. An extent race of a renewal or an
+    /// Android window retains the new surface in Rebuild, the same state as a raced resize.
     pub(super) fn attach_created(
         &mut self,
         id: SurfaceId,
@@ -482,12 +490,20 @@ impl<M: Mode> GraphicsQueue<M> {
         attachment: Attachment,
     ) -> Result<bool, String> {
         let renewal = attachment == Attachment::Renewal;
+        let (convert, waits) = match attachment {
+            Attachment::ExactFormat => (false, false),
+            #[cfg(target_os = "android")]
+            Attachment::AndroidWindow => (false, true),
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            Attachment::Window => (true, false),
+            Attachment::Renewal => (true, true),
+        };
         let built = native.and_then(|native| {
             let mut surface = Surface::unbuilt(native, size, format);
-            surface.convert = attachment != Attachment::ExactFormat;
+            surface.convert = convert;
             match surface.build(&self.cx) {
                 Ok(()) => Ok(surface),
-                Err(ffi::Error::Extent(_) | ffi::Error::Transform(_)) if renewal => Ok(surface),
+                Err(ffi::Error::Extent(_) | ffi::Error::Transform(_)) if waits => Ok(surface),
                 Err(e) => Err(e),
             }
         });
@@ -525,7 +541,12 @@ impl<M: Mode> GraphicsQueue<M> {
         }
     }
 
-    fn rebuild_surface(&mut self, id: SurfaceId, size: Size) -> Result<(), ffi::Error> {
+    fn rebuild_surface(
+        &mut self,
+        id: SurfaceId,
+        size: Size,
+        follow_window: bool,
+    ) -> Result<(), ffi::Error> {
         let s = self
             .surfaces
             .get_mut(&id.0)
@@ -533,9 +554,18 @@ impl<M: Mode> GraphicsQueue<M> {
         if s.status == SurfaceStatus::Lost {
             return Err(R::ERROR_SURFACE_LOST_KHR.into());
         }
+        // Android can report the active chain's buffer extent until its replacement
+        // sets the new dimensions. Undo the old chain's axis swap to compare view sizes.
+        let previous = if follow_window && self.cx.platform() == Some(SurfacePlatform::Android) {
+            s.chain
+                .as_ref()
+                .map(|chain| chain.rotation.chain_extent(chain.extent))
+        } else {
+            None
+        };
         let config = s
             .native
-            .configuration(&self.cx, size, s.format, s.convert)?;
+            .configuration(&self.cx, size, s.format, s.convert, previous)?;
         if let Some(retired) = &mut s.retired {
             let until = Instant::now() + BOUND;
             self.cx.idle_until(until)?;
@@ -570,7 +600,7 @@ impl<M: Mode> GraphicsQueue<M> {
         {
             return Ok(());
         }
-        let result = self.rebuild_surface(id, size);
+        let result = self.rebuild_surface(id, size, follow_window);
         // A turned surface waits as a raced extent does: the next frame names the transform.
         if follow_window
             && matches!(
@@ -656,7 +686,7 @@ impl<M: Mode> GraphicsQueue<M> {
         }
         if s.chain.is_none() || matches!(s.status, SurfaceStatus::Rebuild) {
             let size = s.size;
-            self.rebuild_surface(SurfaceId(id), size)
+            self.rebuild_surface(SurfaceId(id), size, true)
                 .map_err(|e| ("rebuild", e))?;
         }
         let s = self.surfaces.get_mut(&id).unwrap();

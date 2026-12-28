@@ -12,6 +12,11 @@ import QuartzCore
     reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
 }
 
+/// Whether the content starts at the right end of its travel and continues to the left.
+@MainActor func scrollsLeft(_ host: SessionView, _ id: UInt32) -> Bool {
+  (host.snapshot?.node(id)?.flags ?? 0) & SceneFlag.layoutRtl != 0
+}
+
 final class FlippedDocumentView: NSView {
   weak var scrollOwner: SceneScrollView?
   var pendingOrder: [NSView]?
@@ -49,14 +54,14 @@ final class FlippedDocumentView: NSView {
     for child in desired {
       guard type(of: child) == SceneBoxView.self, let row = child as? SceneBoxView,
         !row.headerFace.pinned, !row.isPressable, !row.isFocusableNode, !row.listensKey,
-        !row.pointerTarget.listens,
+        !row.pointerTarget.takesDrag,
         row.hitSlop.top <= 0, row.hitSlop.bottom <= 0,
         let layer = row.layer, layer.zPosition == 0, layer.shadowOpacity == 0
       else { return false }
       let frame = row.frame
       guard frame.minY >= bottom else { return false }
       let rowBounds = row.bounds
-      for sub in row.subviews {
+      for sub in row.childContainer?.subviews ?? row.subviews {
         guard (sub is SceneTextView || macClippedRowImage(sub)) && rowBounds.contains(sub.frame)
         else { return false }
       }
@@ -75,16 +80,19 @@ final class FlippedDocumentView: NSView {
   }
 
   override func accessibilityChildren() -> [Any]? {
+    hearMacReader(scrollOwner?.host)
     finishOrder()
     return super.accessibilityChildren()
   }
 
   override func accessibilityVisibleChildren() -> [Any]? {
+    hearMacReader(scrollOwner?.host)
     finishOrder()
     return super.accessibilityVisibleChildren()
   }
 
   override func accessibilityChildrenInNavigationOrder() -> [NSAccessibilityElementProtocol]? {
+    hearMacReader(scrollOwner?.host)
     finishOrder()
     return super.accessibilityChildrenInNavigationOrder()
   }
@@ -117,6 +125,13 @@ extension NSClipView {
       CGRect(x: -edges.left, y: doc.minY - edges.top, width: max(0, width), height: max(0, height)),
       b.size, width.isFinite && height.isFinite
     )
+  }
+
+  /// Elastic travel beyond an edge does not change the direction of a swipe.
+  var boundedScrollPosition: CGPoint {
+    let m = scrollMetrics()
+    return CGPoint(
+      x: min(m.range.width, max(0, m.position.x)), y: min(m.range.height, max(0, m.position.y)))
   }
 
   var scrollPosition: CGPoint {
@@ -175,6 +190,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     }
   }
   var snapAxis: UInt32 = 0
+  var snapSwipe = MacSnapSwipe()
   var isLiveScrolling = false {
     didSet {
       if oldValue != isLiveScrolling, let session = host?.session {
@@ -349,12 +365,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   override func viewDidHide() {
     super.viewDidHide()
+    MacScrollDrag.discard(self)
     lineWheel?.stop()
     pull?.cancel()
     rowImages = nil
   }
   override var wantsUpdateLayer: Bool { true }
-  override class var isCompatibleWithResponsiveScrolling: Bool { true }
 
   override func setAccessibilityIdentifier(_ value: String?) {
     axIdentifier = value ?? ""
@@ -413,6 +429,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     if swipe.wheel(self, event) { return }
     let phase = event.phase
     let momentum = event.momentumPhase
+    if phase == .began { MacScrollDrag.interrupt(self) }
     if !momentum.isEmpty || phase == .began { pull?.cancel() }
     if phase.isEmpty && momentum.isEmpty {
       // A mouse wheel has no gesture lifetime and can interleave with a trackpad.
@@ -425,6 +442,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         target.scrollWheel(with: event)
         return
       }
+      MacScrollDrag.wheel(self, event)
       if !isLiveScrolling { handleWillStartLiveScroll(nil) }
       if coarse {
         let wheel = lineWheel ?? MacLineWheel(self)
@@ -477,8 +495,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       target.scrollWheel(with: event)
       return
     }
-    if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { lineWheel?.stop() }
+    MacScrollDrag.wheel(self, event)
     super.scrollWheel(with: event)
+    if event.scrollingDeltaX != 0 || event.scrollingDeltaY != 0 { lineWheel?.stop() }
     pull?.update(event)
   }
 
@@ -547,8 +566,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     var offsetY: CGFloat
     var readerY: CGFloat?
     let visibleTop: CGFloat
-    let left: Bool
-    var top, right, bottom: Bool
+    var left, top, right, bottom: Bool
     var paneResized = false
     var extentChange = CGSize.zero
 
@@ -559,17 +577,40 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       let range = clip.scrollRange
       offsetY = origin.y - range.minY
       let tolerance = clip.scrollPixel / 2
-      left = origin.x <= range.minX + tolerance
-      right = origin.x >= range.maxX - tolerance
+      (left, right) = Self.edges(clip)
       // A short list touches both edges. A pending append decides which edge wins.
       let remaining = range.maxY - origin.y
       let follow = following ?? (scroll.listAnchor?.follows(remaining: remaining) == true)
       top = !follow && origin.y <= range.minY + tolerance
       bottom = follow || (following == nil && remaining <= tolerance)
     }
+
+    @MainActor private static func edges(_ clip: NSClipView) -> (Bool, Bool) {
+      let (x, range, tolerance) = (clip.bounds.minX, clip.scrollRange, clip.scrollPixel / 2)
+      return (x <= range.minX + tolerance, x >= range.maxX - tolerance)
+    }
+
+    @MainActor mutating func movedAcross(_ clip: NSClipView) {
+      origin.x = clip.bounds.minX
+      (left, right) = Self.edges(clip)
+    }
   }
   private var beforeResize: ClipPosition?
   private var paneClamp: (distance: CGFloat, limited: CGFloat)?
+  // Content that continues to the left starts at the right end. The clip counts from the left edge.
+  private var leftward = false
+
+  private func distanceFromStart() -> CGFloat {
+    let (x, range) = (contentView.bounds.minX, contentView.scrollRange)
+    return leftward ? range.maxX - x : x - range.minX
+  }
+
+  private func restoreAcross(_ distance: CGFloat) {
+    let range = contentView.scrollRange
+    let x = leftward ? range.maxX - distance : range.minX + distance
+    moveClip(to: CGPoint(x: x, y: contentView.bounds.minY))
+    beforeResize?.movedAcross(contentView)
+  }
 
   func setNavigationInsets(
     primary: Bool, creditLimit: NSEdgeInsets, padding: NSEdgeInsets = NSEdgeInsets(),
@@ -622,6 +663,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let previous = primary && !automaticallyAdjustsContentInsets ? documentPadding : nil
     super.viewDidMoveToWindow()
     if window == nil {
+      MacScrollDrag.discard(self)
       pull?.cancel()
       swipe.close(self)
       if isLiveScrolling { isLiveScrolling = false }
@@ -798,13 +840,21 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     reflectScrolledClipView(contentView)
   }
 
+  /// Moves the clip with its content. The reader did not scroll.
+  func followContent(to point: CGPoint) {
+    geometryDepth += 1
+    defer { geometryDepth -= 1 }
+    moveClip(to: point)
+  }
+
   // A discrete wheel starts the gesture directly. A trackpad can continue it.
   @objc private func handleWillStartLiveScroll(_ notification: Notification?) {
     guard host?.views[nodeId] === self else { return }
     if !endsByTimer { movedGeneration = nil }
     if host?.scrollReports.pending[nodeId]?.completed == true {
+      let owner = incarnation
       host?.flushMacScrollReports(finishedOnly: true)
-      guard host?.views[nodeId] === self else { return }
+      guard incarnation == owner, host?.views[nodeId] === self else { return }
     }
     settleTimer?.invalidate()
     settleTimer = nil
@@ -815,12 +865,18 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       notification == nil
       || !(holdsKnob || event?.type == .scrollWheel || event?.type == .leftMouseDragged)
     knob = holdsKnob && !endsByTimer ? KnobPosition(self, event: event) : nil
-    if endsByTimer, notification != nil { handleDidLiveScroll(nil) }
+    if notification != nil {
+      if macosHasSnap && snapAxis != 0 { snapSwipe = MacSnapSwipe(self) }
+      lineWheel?.stop()
+      MacScrollDrag.live(self, event)
+      if endsByTimer { handleDidLiveScroll(nil) }
+    }
   }
 
   /// AppKit animates a page for about 0.2 seconds. A stalled frame must not end it.
   @objc private func handleDidLiveScroll(_ notification: Notification?) {
     if !isLiveScrolling { handleWillStartLiveScroll(nil) }
+    if macosHasSnap && snapAxis != 0 { snapSwipe.move(to: contentView.boundedScrollPosition) }
     if endsByTimer { scheduleDeferredSettle(0.3) }
   }
 
@@ -881,6 +937,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       flushDeferredDisplays()
     }
     sectionHeaders.position(self)
+    if let host { scrollMacUniform(host, nodeId, self) }
     if let host { host.geometryObservers.moved(host, nodeId) }
     if let knob {
       let event = NSApp.currentEvent
@@ -978,10 +1035,15 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   @objc private func handleDidEndLiveScroll(_ notification: Notification?) {
+    settleLiveScroll()
+  }
+
+  func settleLiveScroll() {
     guard isLiveScrolling else { return }
     let ownsView = host?.views[nodeId] === self
     if !ownsView || (movedGeneration != nil && movedGeneration != nodeGeneration) {
       movedGeneration = nil
+      MacScrollDrag.discard(self)
       if ownsView { host?.clearMacScrollReports(for: nodeId) }
       isLiveScrolling = false
       return
@@ -990,7 +1052,13 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let target = canRestoreKnob ? knob?.target(contentView) : nil
     knob = nil
     if let target { moveClip(to: target) }
+    if macosHasSnap, let time = glideToStop(self), time > 0 {
+      MacScrollDrag.finish(self, gliding: true)
+      endsByTimer = true
+      return scheduleDeferredSettle(time + 0.07)
+    }
     finishScrollSettle(scripted: false)
+    snapSwipe = MacSnapSwipe()
   }
 
   /// A scripted settlement can request alignment even without a live gesture.
@@ -1032,6 +1100,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         host.enqueueMacScroll(self, allowQuiet: false, interactive: true)
       }
     }
+    MacScrollDrag.finish(self)
     isLiveScrolling = false
     host?.flushMacScrollSettled(self)
   }
@@ -1111,6 +1180,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let resized = paneSize.map { $0 != bounds.size } ?? false
     let restore = resized ? inspectorReader.beforeResize(self) : nil
     let prev = flippedDoc.frame.size
+    let (turned, across) = (leftward, distanceFromStart())
+    leftward = host.map { scrollsLeft($0, nodeId) } ?? false
     // A replacement can have the same estimated height with a different row count.
     var endSlack = 0.0
     let rows = host?.session.map { appListRows($0, nodeId, &endSlack) } ?? 0
@@ -1194,7 +1265,9 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
           // Keep the unclamped destination and edge flags until navigation settles credit.
           beforeResize?.origin.y += correction
           if !primary || padding == 0 {
-            moveReadingRow(x: position.x, y: position.y + correction)
+            carryMacReveal(self, by: correction) {
+              moveReadingRow(x: position.x, y: position.y + correction)
+            }
           }
         } else if end != nil {
           moveToMeasuredEnd()
@@ -1234,7 +1307,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       beforeResize?.top = false
       beforeResize?.bottom = false
     }
-    if resized, let point = stripReader.destination(contentView) { moveClip(to: point) }
+    let strip = resized ? stripReader.destination(contentView) : nil
+    if leftward || turned {
+      restoreAcross(across)
+    } else if let strip {
+      moveClip(to: strip)
+    }
     if resized { beforeResize?.paneResized = true }
     if resized || placed.shift != 0 {
       let readerY = inspectorReader.afterResize(contentView, shift: placed.shift)
@@ -1255,6 +1333,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
 
   override func updateLayer() {
     super.updateLayer()
+    if macosIsUniform { return }
     let rgba = fill.light != fill.dark && macViewIsDark(self) ? fill.dark : fill.light
     if rgba & 255 == 0 {
       if layer?.backgroundColor != nil { layer?.backgroundColor = nil }
@@ -1309,6 +1388,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   }
 
   func resetForRecycle(oldId: UInt32, newId: UInt32, host: SessionView?) {
+    MacScrollDrag.discard(self)
     swipe.reset(self)
     pull?.remove()
     pull = nil
@@ -1324,8 +1404,10 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     )
     (lastClipOffset, lastReportedOffset, measuredPort, listRowCount) = (.zero, 0, .zero, 0)
     (nodeId, reportAxis, snapAxis, isLiveScrolling) = (newId, 0, 0, false)
+    snapSwipe = MacSnapSwipe()
     overscrollY = 0
     paneClamp = nil
+    leftward = false
     incarnation &+= 1
     syncAccessibility(label: "", identifier: "", hidden: false)
     setScrollPolicy(nil)

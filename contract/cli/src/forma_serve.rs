@@ -1190,7 +1190,7 @@ impl Server {
             // no edit is answered live.
             "class": if known.is_some() { planned.class.name() } else { exact_forma::Class::Rebuild.name() },
             "diff": planned.diff,
-            "synthetic": planned.synthetic.iter().map(|(expr, values)| json!({"expr": expr, "values": values.iter().map(|v| v.css()).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+            "synthetic": planned.synthetic.iter().map(|(expr, values)| json!({"expr": expr, "values": values})).collect::<Vec<_>>(),
         });
         if with_texts {
             out["texts"] = json!(planned

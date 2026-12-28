@@ -1,0 +1,16 @@
+component App:
+  state offline = true
+  state seen = ""
+  action see(value: string):
+    seen = value
+  action toggle:
+    offline = !offline
+  view:
+    column:
+      select change=see aria-label="Note type":
+        optgroup label="Suggested" disabled=offline:
+          option "Listening" value="listening"
+        optgroup label="Installed":
+          option "Basic" value="basic"
+      text seen testId="seen"
+      button "Toggle" press=toggle testId="toggle"

@@ -1,0 +1,5 @@
+use sampleBpm from "local/pulse"
+component App:
+  resource bpm = sampleBpm() as shape number
+  view:
+    text(`${bpm}`)

@@ -15,6 +15,7 @@ use exact_partition_writer::{NotPosted, Posted, Refused};
 use exact_store_api::{
     Admission, Batch, Durability, Epoch, Range, Refusal, Space, Store, StoreDirectory, Value,
 };
+use std::fmt::Debug;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::sync::Arc;
@@ -96,24 +97,27 @@ impl Collection for Engine {
     }
 }
 
+impl exact_origin_home::Reader for Engine {
+    fn read_again(&mut self) {
+        self.0.read_again()
+    }
+}
+
 /// The partition's writer, refusing what an engine posts once its generation has passed.
-pub struct Fenced {
-    writer: Writer<CollectionCapability>,
+pub struct Fenced<C: Send + 'static = CollectionCapability> {
+    writer: Writer<C>,
     fence: Fence,
 }
 
-impl Fenced {
+impl<C: Send + 'static> Fenced<C> {
     /// `writer`, refusing every post once `fence` has passed.
-    pub fn new(writer: Writer<CollectionCapability>, fence: Fence) -> Self {
+    pub fn new(writer: Writer<C>, fence: Fence) -> Self {
         Self { writer, fence }
     }
 }
 
-impl Door<CollectionCapability> for Fenced {
-    fn post(
-        &self,
-        work: Posted<CollectionCapability>,
-    ) -> Result<(), Box<NotPosted<CollectionCapability>>> {
+impl<C: Debug + Send + 'static> Door<C> for Fenced<C> {
+    fn post(&self, work: Posted<C>) -> Result<(), Box<NotPosted<C>>> {
         if self.fence.passed() {
             let why = Refused::Ended;
             return Err(Box::new(NotPosted { why, work }));
@@ -128,7 +132,7 @@ impl Door<CollectionCapability> for Fenced {
     }
 }
 
-impl AsyncClose for Fenced {
+impl<C: Debug + Send + 'static> AsyncClose for Fenced<C> {
     fn detach_on_drop(&mut self) {
         self.writer.detach_on_drop()
     }

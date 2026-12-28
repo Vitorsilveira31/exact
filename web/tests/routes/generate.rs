@@ -348,7 +348,13 @@ pub fn witnesses() -> Vec<Case> {
         root("replace-tail", tail, &["visits", "url"]),
         item("counter-back", json!([up, about, back]), &["count"]),
         case("plus", FIXTURE, "/?q=a+b", json!([]), &["url"]),
-        case("reserved", FIXTURE, "/?_campaign=1", json!([]), &["entry"]),
+        case(
+            "reserved",
+            FIXTURE,
+            "/?_outlet.side=%2F",
+            json!([]),
+            &["entry"],
+        ),
         item("return-A-old-first", return_a(1, 3), &["deliveries"]),
         item("refused-live", refused, &["url", "count", "deliveries"]),
         case(

@@ -23,7 +23,8 @@ export function createSignInSession(context = {}) {
   const apple = createAppleSignInSession(context);
   const google = createGoogleSignInSession(context);
   let destroyed = false;
-  let activeProvider = null;
+  // The call that shows a provider's sheet.
+  let active = null;
 
   function ensureAlive() {
     if (destroyed) {
@@ -31,34 +32,31 @@ export function createSignInSession(context = {}) {
     }
   }
 
+  async function alone(provider, signIn, opts, signal) {
+    ensureAlive();
+    if (signal?.aborted) throw makeError("Cancelled", `${provider} sign-in was cancelled`);
+    if (active !== null) {
+      throw makeError("Busy", `${active.provider} sign-in sheet already active`);
+    }
+    const mine = (active = { provider });
+    const leave = () => {
+      if (active === mine) active = null;
+    };
+    signal?.addEventListener("abort", leave, { once: true });
+    try {
+      return await signIn(opts, signal);
+    } finally {
+      signal?.removeEventListener("abort", leave);
+      leave();
+    }
+  }
+
   return {
     packageId: PACKAGE_ID,
 
-    async signInWithApple(opts) {
-      ensureAlive();
-      if (activeProvider !== null) {
-        throw makeError("Busy", `${activeProvider} sign-in sheet already active`);
-      }
-      activeProvider = "apple";
-      try {
-        return await apple.signInWithApple(opts);
-      } finally {
-        activeProvider = null;
-      }
-    },
+    signInWithApple: (opts, signal) => alone("apple", apple.signInWithApple, opts, signal),
 
-    async signInWithGoogle(opts) {
-      ensureAlive();
-      if (activeProvider !== null) {
-        throw makeError("Busy", `${activeProvider} sign-in sheet already active`);
-      }
-      activeProvider = "google";
-      try {
-        return await google.signInWithGoogle(opts);
-      } finally {
-        activeProvider = null;
-      }
-    },
+    signInWithGoogle: (opts, signal) => alone("google", google.signInWithGoogle, opts, signal),
 
     async getAppleCredentialState(args) {
       ensureAlive();
@@ -72,7 +70,7 @@ export function createSignInSession(context = {}) {
 
     destroy() {
       destroyed = true;
-      activeProvider = null;
+      active = null;
       apple.destroy();
       google.destroy();
     },

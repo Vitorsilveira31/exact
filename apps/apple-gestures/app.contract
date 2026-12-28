@@ -201,7 +201,7 @@ component App:
           font-weight=700
           color="light-dark(#0F172A, #F8FAFC)"
           testId="single-summary"
-        list id="single-list" testId="single-list" virtualized=true reorderdrop=onSingleDrop estimated-item-height=44 height=210 width="100%" background-color="light-dark(#E2E8F0, #0F172A)" border-radius=12:
+        list id="single-list" testId="single-list" virtualized=true reorderdrop=onSingleDrop height=210 width="100%" background-color="light-dark(#E2E8F0, #0F172A)" border-radius=12:
           for item in singleItems key=item:
             row height=44 box-sizing="border-box" align-items="center" padding-left=10 padding-right=10 gap=10 background-color="light-dark(#FFFFFF, #1E293B)" border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#E2E8F0, #334155)" testId=`single-row-${item}`:
               column reorderFor="single-list" testId=`single-grip-${item}` touch-action="none" aria-label=`Reorder ${item}` width=34 height=30 border-radius=6 background-color="light-dark(#94A3B8, #475569)" align-items="center" justify-content="center":
@@ -218,7 +218,7 @@ component App:
               font-weight=700
               color="light-dark(#334155, #CBD5E1)"
               testId="col-todo-head"
-            list id="col-todo" testId="col-todo" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop estimated-item-height=48 height=188 width="100%":
+            list id="col-todo" testId="col-todo" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop height=188 width="100%":
               for card in todoItems key=card:
                 row height=48 box-sizing="border-box" align-items="center" padding-left=8 padding-right=8 gap=8 background-color="light-dark(#FFFFFF, #1E293B)" border-radius=8 border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#CBD5E1, #334155)" testId=`board-row-${card}`:
                   column reorderFor="col-todo" testId=`board-grip-${card}` touch-action="none" aria-label=`Move ${card}` width=30 height=30 border-radius=6 background-color="light-dark(#2563EB, #1D4ED8)" align-items="center" justify-content="center":
@@ -231,7 +231,7 @@ component App:
               font-weight=700
               color="light-dark(#166534, #86EFAC)"
               testId="col-done-head"
-            list id="col-done" testId="col-done" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop estimated-item-height=48 height=188 width="100%":
+            list id="col-done" testId="col-done" virtualized=true reorderGroup="board" reorderdrop=onBoardDrop height=188 width="100%":
               for card in doneItems key=card:
                 row height=48 box-sizing="border-box" align-items="center" padding-left=8 padding-right=8 gap=8 background-color="light-dark(#FFFFFF, #14532D)" border-radius=8 border-bottom-style="solid" border-bottom-width=1 border-color="light-dark(#86EFAC, #166534)" testId=`board-row-${card}`:
                   column reorderFor="col-done" testId=`board-grip-${card}` touch-action="none" aria-label=`Move ${card}` width=30 height=30 border-radius=6 background-color="light-dark(#059669, #047857)" align-items="center" justify-content="center":

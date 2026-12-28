@@ -123,7 +123,7 @@ fn sdk_rejects_an_unloadable_framework_and_embeds_only_the_requested_slice() {
     link().unwrap();
     fs::remove_dir_all(bundle.join("Frameworks")).unwrap();
     compile(sim, triple, "/tmp/Tiles", None);
-    assert!(link().unwrap_err().contains("@rpath"));
+    assert!(link().unwrap_err().ends_with(id));
     compile("iphoneos", "arm64-apple-ios17.0", id, None);
     assert!(link().unwrap_err().contains("IOSSIMULATOR"));
     compile(sim, "arm64-apple-ios26.0-simulator", id, None);
@@ -235,4 +235,169 @@ fn a_module_and_its_shared_folder_give_the_app_one_shader_library() {
     assert!(shade().unwrap_err().contains("symlink"));
     super::super::publication::prepare_bundle(module.path()).unwrap();
     assert!(!module.path().join("default.metallib").exists());
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+#[ignore = "links Swift runtime dependencies against the Mac and iOS SDKs"]
+fn span_dependency_launches_from_the_product() {
+    use crate::{run, strings};
+    let cwd = std::env::current_dir().unwrap();
+    let temp = tempfile::tempdir_in(&cwd).unwrap();
+    let root = temp.path();
+    let main = root.join("main.swift");
+    let dependency = root.join("Dependency.swift");
+    fs::write(&dependency, "func report() { print(Span<Int>.self) }").unwrap();
+    for (sdk, target) in [
+        ("macosx", "arm64-apple-macos15.0"),
+        ("iphonesimulator", "arm64-apple-ios17.4-simulator"),
+        ("iphoneos", "arm64-apple-ios17.4"),
+    ] {
+        let base = root.join(sdk);
+        let mac = sdk == "macosx";
+        let bin = if mac {
+            base.join("MacOS")
+        } else {
+            base.clone()
+        };
+        fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("Read");
+        let path = exe.to_str().unwrap();
+        let link = |span| {
+            fs::write(&main, if span { "report()" } else { "print(42)" }).unwrap();
+            let relative = exe.strip_prefix(&cwd).unwrap();
+            let mut args = strings(&[
+                "--sdk",
+                sdk,
+                "swiftc",
+                "-target",
+                target,
+                "-no-stdlib-rpath",
+                "-o",
+                relative.to_str().unwrap(),
+                main.to_str().unwrap(),
+            ]);
+            if span {
+                args.push(dependency.display().to_string());
+            }
+            if sdk == "iphonesimulator" && span {
+                let start = args.len() - 2;
+                exact_native_cache::swift::incremental_jobs(
+                    &base,
+                    &base,
+                    start..args.len(),
+                    &mut args,
+                )
+                .unwrap();
+            }
+            if sdk == "iphoneos" {
+                args.push("-gline-tables-only".into());
+            }
+            if mac {
+                // A symbol with this spelling does not supply a run path.
+                args.extend(strings(&[
+                    "-Xlinker",
+                    "-U",
+                    "-Xlinker",
+                    "@executable_path/../Frameworks",
+                ]));
+            }
+            link_with_runtime(&mut args, relative, |args| {
+                crate::run_in(root, "xcrun", args)
+            })
+            .unwrap();
+            run("xcrun", &strings(&["otool", "-l", path])).unwrap()
+        };
+        assert!(!link(false).contains("LC_RPATH"));
+        assert!(!base.join("Frameworks").exists());
+        let commands = link(true);
+        assert!(commands.contains("@rpath/libswiftCompatibilitySpan.dylib"));
+        if mac {
+            run("xcrun", &strings(&["strip", "-S", "-x", path])).unwrap();
+            assert_eq!(run(path, &[]).unwrap(), "Span<Int>");
+        }
+        let rpath = if mac {
+            "@executable_path/../Frameworks"
+        } else {
+            "@executable_path/Frameworks"
+        };
+        assert!(commands.contains(rpath));
+        let library = base.join("Frameworks/libswiftCompatibilitySpan.dylib");
+        assert!(library.is_file());
+        if sdk == "iphoneos" {
+            assert!(exact_toolchain::payload::unsigned_ios_file(&library, true));
+            let uuid = |file: &str| {
+                run("xcrun", &strings(&["dwarfdump", "--uuid", file]))
+                    .unwrap()
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap()
+                    .to_owned()
+            };
+            assert_eq!(uuid(path), uuid(&format!("{path}.dSYM")));
+        }
+        sign_frameworks(&base, "-", false).unwrap();
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_dependencies_can_use_either_checked_alias() -> crate::Result<()> {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let sdk = root.join("Frameworks/macosx");
+    let triple = "arm64-apple-macos14.0";
+    fs::write(root.join("map.c"), "int value(void) { return 1; }")?;
+    for name in ["Tiles", "Maps"] {
+        let dir = sdk.join(format!("{name}.framework"));
+        let base = dir.join("Versions/A");
+        fs::create_dir_all(base.join("Resources"))?;
+        symlink("A", dir.join("Versions/Current"))?;
+        for member in [name, "Resources"] {
+            symlink(format!("Versions/Current/{member}"), dir.join(member))?;
+        }
+        fs::write(
+            base.join("Resources/Info.plist"),
+            serde_json::json!({
+                "CFBundleExecutable":name,"CFBundlePackageType":"FMWK",
+                "CFBundleIdentifier":format!("org.example.{name}")
+            })
+            .to_string(),
+        )?;
+    }
+    let short = "@rpath/Tiles.framework/Tiles";
+    let versioned = "@rpath/Tiles.framework/Versions/A/Tiles";
+    let tiles = "Frameworks/macosx/Tiles.framework/Versions/A/Tiles";
+    let maps = "Frameworks/macosx/Maps.framework/Versions/A/Maps";
+    for (id, required, out) in [(short, versioned, "one"), (versioned, short, "two")] {
+        let compile = |path, install, extra: &[&str]| {
+            let mut args = crate::strings(&[
+                "--sdk",
+                "macosx",
+                "clang",
+                "-target",
+                triple,
+                "-dynamiclib",
+                "map.c",
+                "-o",
+                path,
+                "-install_name",
+                install,
+            ]);
+            args.extend(crate::strings(extra));
+            crate::run_in(root, "xcrun", &args)
+        };
+        compile(tiles, required, &[])?;
+        compile(
+            maps,
+            "@rpath/Maps.framework/Maps",
+            &["-Xlinker", "-needed_library", "-Xlinker", tiles],
+        )?;
+        compile(tiles, id, &[])?;
+        let mut graph = sdk::Graph::default();
+        graph.frameworks(root, "macosx")?;
+        graph.link(&root.join(out).join("Resources"), triple, &mut vec![])?;
+    }
+    Ok(())
 }

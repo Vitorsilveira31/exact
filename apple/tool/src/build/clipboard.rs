@@ -8,6 +8,8 @@ pub(crate) fn select(
     standalone: bool,
 ) -> std::result::Result<bool, String> {
     let selected = exact_apple_stamp::clipboard_writer(plan, manifest)?;
+    reject_if!(!standalone && exact_core_plan::copy_image_required(plan) =>
+        "Use copyImage in a standalone UIKit app, or copy a description with copyText");
     reject_if!(selected && !standalone && plan.account_call().is_none() =>
         "copyText requires a standalone UIKit product with the clipboard writer linked");
     Ok(selected)
@@ -15,19 +17,22 @@ pub(crate) fn select(
 
 pub(super) fn link(
     prefix: &str,
+    pictures: bool,
     header: &mut String,
     registry: &mut String,
     sources: &mut Vec<PathBuf>,
 ) {
-    register(prefix, header, registry);
+    register(prefix, pictures, header, registry);
     sources.push(root().join("apple/clipboard/ClipboardCommands.swift"));
 }
 
-pub fn register(prefix: &str, header: &mut String, registry: &mut String) {
+pub fn register(prefix: &str, pictures: bool, header: &mut String, registry: &mut String) {
     *header += &format!(
-        "void {prefix}take_clipboard(void *, void *, void (*)(void *, const uint8_t *, size_t));\n"
+        "void {prefix}take_clipboard(void *, void *, void (*)(void *, const uint8_t *, size_t, uint32_t, uint32_t));\n"
     );
-    *registry += &format!("let takeClipboardWrites = {prefix}take_clipboard\n");
+    *registry += &format!(
+        "let takeClipboardWrites = {prefix}take_clipboard\n@inline(__always) func clipboardPicturesLinked() -> Bool {{ {pictures} }}\n"
+    );
 }
 
 pub fn attach(
@@ -78,7 +83,8 @@ impl Adapter {
         let mut includes = Vec::new();
         match self {
             Self::Clipboard => {
-                includes.extend(["-I".into(), dir.join("include").display().to_string()])
+                includes.extend(["-I".into(), dir.join("include").display().to_string()]);
+                sources.push(dir.join("Sanitizer.swift"));
             }
             Self::Background { .. } => sources.push(dir.join("ExactBackgroundStore.swift")),
         }
@@ -109,8 +115,7 @@ impl Adapter {
             run_swift(&command, cache).map(drop)
         };
         if runtime {
-            let source = root().join("modules/apple-runtime/ExactModules.swift");
-            compile("ExactModules", &[source], out)?;
+            compile("ExactModules", &swift_link::module_runtime(triple), out)?;
         }
         let destination = separate
             .then(|| native_views::reuse::sdk_directory(out, &adapter, args))

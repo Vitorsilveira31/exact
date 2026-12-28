@@ -1,6 +1,9 @@
 //! What the session's tests share: a page booted on a keypad's display with its first
 //! frame shown, a key struck with the frame that follows, and a named node's text.
 #![allow(dead_code)]
+#[cfg(feature = "slider")]
+pub mod dial;
+
 use exact_linux::{After, Direction, Host, Key, Keys};
 
 /// A handheld's display, in pixels.

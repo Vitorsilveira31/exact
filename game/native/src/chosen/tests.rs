@@ -57,6 +57,10 @@ impl Drop for Kept {
 struct Double(&'static str, [u32; 2], Seen, bool);
 
 impl Display for Double {
+    fn target_format(&self) -> exact_gpu_device::Format {
+        exact_gpu_device::Format::Bgra8Unorm
+    }
+
     fn show(&mut self, _: exact_gpu_device::Frame, read: bool) -> Result<Shown, String> {
         if !std::mem::replace(&mut self.3, true) {
             say(&self.2, format!("{} shows", self.0));
@@ -970,4 +974,45 @@ fn seeded_announcing_vulkan_before_judging_each_manifest_is_refused() {
             "{refusal}"
         );
     }
+}
+
+#[test]
+fn live_producers_see_the_display_format_even_after_a_refused_save() {
+    use exact_game_durable::Store;
+
+    struct Directory(std::path::PathBuf);
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    let mut attempt = 0;
+    let directory = loop {
+        let path =
+            std::env::temp_dir().join(format!("exact-format-{}-{attempt}", std::process::id()));
+        match std::fs::create_dir(&path) {
+            Ok(()) => break Directory(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => attempt += 1,
+            Err(e) => panic!("{}: {e}", path.display()),
+        }
+    };
+    let mut game = options(Case::Bare);
+    crate::DirectoryStore::open(&directory.0)
+        .unwrap()
+        .put(crate::start::SAVE, &[1, 2])
+        .unwrap();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let formats = seen.clone();
+    game.start = game.start.store(&directory.0).producers(move |renderer| {
+        formats.lock().unwrap().push(renderer.target_format());
+        producers(renderer);
+    });
+    let display = Double("wgpu", [64; 2], Seen::default(), false);
+    let world = crate::live_world(&game, Box::new(display), game.size, 1.0, None).unwrap();
+    drop(world);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [exact_gpu_device::Format::Bgra8Unorm; 2]
+    );
 }

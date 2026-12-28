@@ -3,7 +3,7 @@
 //! compiler cannot see through is given the benefit of the doubt.
 
 /// The ids and lines of the warnings `src` earns, after checking that it
-/// still compiles: a warning never fails a build.
+/// still compiles: a warning never fails a build. The buttons of these sources need no action.
 pub(crate) fn warned(src: &str) -> Vec<(String, u32)> {
     let (result, warnings) = contract::compile_warned(src);
     if let Err(e) = result {
@@ -15,6 +15,7 @@ pub(crate) fn warned(src: &str) -> Vec<(String, u32)> {
     }
     warnings
         .iter()
+        .filter(|w| w.id != "lower-idle-button")
         .map(|w| (w.id.clone(), w.span.line))
         .collect()
 }
@@ -34,7 +35,7 @@ fn a_header_node_the_ios_bar_drops_is_named_with_its_repair() {
     // household-list's count beside its subtitle, recipe-finder's icon:
     // shown on the web, hidden with the header under UIKit's bar.
     let src = route(
-        "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  text \"synced\"\n  image \"symbol:heart\"\n  button press=go testId=\"add\"\n    text \"Add\"",
+        "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  text \"synced\"\n  image \"symbol:heart\" alt=\"Liked\"\n  button press=go testId=\"add\"\n    text \"Add\"",
     );
     assert_eq!(
         warned(&src),
@@ -75,7 +76,7 @@ fn what_the_bar_places_or_the_compiler_cannot_see_is_not_warned() {
         // that presses and one that opens a popover, a spacer between.
         "  text \"List\" role=\"heading\" aria-level=1\n  text \"3 left\"\n  view flex=1\n  input type=\"search\" value=q aria-label=\"Q\"\n  row role=\"tablist\"\n    button role=\"tab\" aria-selected=true press=go\n      text \"A\"\n  button press=go testId=\"add\"\n    text \"Add\"\n  button popovertarget=\"menu\"\n    text \"More\"",
         // A heading's group: an avatar before it, a line of glyphs after.
-        "  row\n    box background-color=\"-exact-system-blue\"\n      text \"AL\"\n    text \"One\" role=\"heading\" aria-level=1\n    row\n      image \"symbol:sf/bell.slash\"\n      text \"Muted\"",
+        "  row\n    box background-color=\"-exact-system-blue\"\n      text \"AL\"\n    text \"One\" role=\"heading\" aria-level=1\n    row\n      image \"symbol:sf/bell.slash\" alt=\"\"\n      text \"Muted\"",
         // A pressable group around the heading is the title, tapped.
         "  button press=go\n    text \"One\" role=\"heading\" aria-level=1\n    text \"online\"",
         // Readouts (LLP 1075.003 §9.15): a status of a dot and a text after
@@ -141,10 +142,10 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
         assert_ne!(drawn, none);
         assert_eq!(warned(&drawn), [], "{attr}");
     }
-    let two = route("  text \"A\" role=\"heading\" aria-level=1\n  text \"B\" role=\"heading\" aria-level=2\n  image \"symbol:heart\"");
+    let two = route("  text \"A\" role=\"heading\" aria-level=1\n  text \"B\" role=\"heading\" aria-level=2\n  image \"symbol:heart\" alt=\"Liked\"");
     assert_eq!(warned(&two), [(NO_BAR.to_string(), 11)]);
     let conditional = two.replace(
-        "image \"symbol:heart\"",
+        "image \"symbol:heart\" alt=\"Liked\"",
         "if q != \"\"\n              head title=q",
     );
     assert_ne!(conditional, two);
@@ -161,7 +162,7 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
     // header is the route's first child while its branch is taken.
     let branched = route("  text \"List\" role=\"heading\" aria-level=1").replace(
         "          header display=\"flex\"\n            text \"List\" role=\"heading\" aria-level=1\n",
-        "          if q == \"\"\n            header\n              text \"Sheet\"\n          else\n            header\n              text \"List\" role=\"heading\" aria-level=1\n              image \"symbol:heart\"\n",
+        "          if q == \"\"\n            header\n              text \"Sheet\"\n          else\n            header\n              text \"List\" role=\"heading\" aria-level=1\n              image \"symbol:heart\" alt=\"Liked\"\n",
     );
     assert_eq!(
         warned(&branched),
@@ -176,7 +177,7 @@ fn a_header_with_no_heading_or_two_is_named_as_no_bar() {
         )
         .replace(
             "          header display=\"flex\"\n            text \"List\" role=\"heading\" aria-level=1\n",
-            "          match picked\n            case some(p)\n              header\n                text \"Sheet\"\n            case none\n              header\n                text \"List\" role=\"heading\" aria-level=1\n                image \"symbol:heart\"\n",
+            "          match picked\n            case some(p)\n              header\n                text \"Sheet\"\n            case none\n              header\n                text \"List\" role=\"heading\" aria-level=1\n                image \"symbol:heart\" alt=\"Liked\"\n",
         );
     assert_eq!(
         warned(&matched),
@@ -222,6 +223,12 @@ fn a_back_control_drawn_under_the_system_back_is_named_with_the_opt_out() {
         &format!("header\n  text \"Detail\" role=\"heading\"\n{BACK}"),
     );
     assert_eq!(warned(&below), [(BACK_TWICE.to_string(), 18)], "{below}");
+    // These bars have a Back button too.
+    for look in ["transparent", "clear", "opaque"] {
+        let route = format!("navigationBar=\"{look}\"");
+        let seen = pushed(NAMED, &route, BACK);
+        assert_eq!(warned(&seen), [(BACK_TWICE.to_string(), 16)], "{seen}");
+    }
     // And in a `header` that is not the route's first child, which is a
     // box in the page.
     let second = pushed(
@@ -619,7 +626,7 @@ fn a_dialog_role_on_a_box_is_named_with_its_repair() {
             && m.contains("no Escape")
             && m.contains("a route with `navigationPresentation=\"modal\"`")
             && m.contains("`dialog role=\"alertdialog\"`, opened with `showModal(id)`")
-            && m.contains("docs/recipes/navigation-stack.md"),
+            && m.contains("contract vocab navigation-stack"),
         "{m}"
     );
     let alert =
@@ -632,7 +639,7 @@ fn a_dialog_a_popover_and_a_modal_route_are_not_named() {
     for view in [
         // The `dialog` element, as a confirmation or laid out.
         "dialog id=\"remove\" role=\"alertdialog\" aria-label=\"Delete?\"\n  text \"Gone for good.\"\n  button press=go commandfor=\"remove\" command=\"close\"\n    text \"Delete\"\n  button commandfor=\"remove\" command=\"close\"\n    text \"Cancel\"",
-        "dialog id=\"edit\" role=\"dialog\" closedby=\"any\"\n  text \"Edit\"",
+        "dialog id=\"edit\" role=\"dialog\" aria-label=\"Edit\" closedby=\"any\"\n  text \"Edit\"",
         // A popover: light dismiss and Escape; as an alertdialog, the
         // native confirmation.
         "column id=\"pick\" popover=\"auto\" role=\"dialog\" aria-label=\"Theme\"\n  text \"Light\"",
@@ -644,7 +651,7 @@ fn a_dialog_a_popover_and_a_modal_route_are_not_named() {
         assert_eq!(warned(&buttons(view)), [], "{view}");
     }
     // A route the router presents as a sheet.
-    let sheet = "routes nav\n  home \"/\"\n    add \"/add\"\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"add\" ? \"modal\" : \"push\") role=\"dialog\" position=\"absolute\" inset=0\n          text e.name\n";
+    let sheet = "routes nav\n  home \"/\"\n    add \"/add\"\ncomponent App\n  action back\n    nav = back(nav)\n  view\n    main navigationKey=`${top(nav).id}` width=\"100%\" height=\"100%\"\n      for e in stack(nav) key=e.id\n        column navigationKey=`${e.id}` navigationPresentation=(e.name == \"add\" ? \"modal\" : \"push\") role=\"dialog\" aria-label=e.name position=\"absolute\" inset=0\n          text e.name\n";
     assert_eq!(warned(sheet), []);
 }
 
@@ -690,7 +697,7 @@ fn symbols_answer_to_apple_names_and_aliases_and_the_plan_carries_the_role() {
         ("radio", "radio"),
     ] {
         let (plan, warnings) = contract::compile_warned(&format!(
-            "component App\n  view\n    image \"symbol:{written}\"\n"
+            "component App\n  view\n    image \"symbol:{written}\" alt=\"\"\n"
         ));
         let plan = plan.unwrap_or_else(|e| panic!("{written}: {e}"));
         let has = |s: &str| plan.strings.iter().any(|x| x == s);
@@ -754,8 +761,9 @@ fn symbols_answer_to_apple_names_and_aliases_and_the_plan_carries_the_role() {
         assert!(error.to_string().contains("not a role"), "{name}: {error}");
     }
     // `sf/` stays distinct: Apple's name, opaque, no warning (a role's own: forma_icons).
-    let (plan, warnings) =
-        contract::compile_warned("component App\n  view\n    image \"symbol:sf/gearshape.2\"\n");
+    let (plan, warnings) = contract::compile_warned(
+        "component App\n  view\n    image \"symbol:sf/gearshape.2\" alt=\"\"\n",
+    );
     let strings = plan.unwrap().strings;
     assert!(strings.iter().any(|s| s == "symbol:sf/gearshape.2"));
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -765,7 +773,7 @@ fn symbols_answer_to_apple_names_and_aliases_and_the_plan_carries_the_role() {
 fn a_symbol_by_another_spelling_than_its_role_is_named_with_the_role() {
     // LLP 1116.007 D3.1: `symbol:trash` builds as the role `delete`, and says so.
     // A component used twice is one line; each literal arm of a choice is its own.
-    let src = "component App\n  state on = false\n  view\n    column\n      Chip()\n      Chip()\n      image (on ? \"symbol:gearshape\" : \"symbol:settings\")\n      image \"symbol:sf/trash\"\n      image \"symbol:delete\"\n      image \"symbol:checkmark.circle.fill\"\ncomponent Chip\n  view\n    image \"symbol:trash\" width=16\n";
+    let src = "component App\n  state on = false\n  view\n    column\n      Chip()\n      Chip()\n      image (on ? \"symbol:gearshape\" : \"symbol:settings\") alt=\"\"\n      image \"symbol:sf/trash\" alt=\"\"\n      image \"symbol:delete\" alt=\"\"\n      image \"symbol:checkmark.circle.fill\" alt=\"\"\ncomponent Chip\n  view\n    image \"symbol:trash\" alt=\"\" width=16\n";
     assert_eq!(
         warned(src),
         [
@@ -874,125 +882,8 @@ fn a_level_beside_a_role_is_not_named() {
 
 const COUNT_PLURAL: &str = "lower-count-plural";
 
-/// One screen over a count and a name, its view's lines at 9 on, with a
-/// `fn` on line 1 for the cases that need one.
-fn counted(view: &str, function: &str) -> String {
-    let view: String = view.lines().map(|l| format!("      {l}\n")).collect();
-    format!(
-        "{function}\ntype Event = {{\n  going: number,\n  capacity: number,\n}}\ncomponent App\n  state known = 1\n  state total = 3\n  state name = \"One\"\n  state events = [Event(going=3, capacity=4)]\n  view\n    column\n{view}"
-    )
-}
-
-#[test]
-fn a_count_before_a_plural_noun_is_named_with_its_repair() {
-    // flashcards' and event-rsvp's lines: the noun fixed, the count
-    // free to be 1, under a choice made on something else.
-    let cards = counted(
-        "text (known == total ? \"You worked through every card.\" : `${total - known} cards to keep practicing next time.`)",
-        "",
-    );
-    assert_eq!(warned(&cards), [(COUNT_PLURAL.to_string(), 13)]);
-    let (_, warnings) = contract::compile_warned(&cards);
-    assert!(
-        warnings[0]
-            .message
-            .starts_with("this count reads \"1 cards\" when it is 1")
-            && warnings[0]
-                .message
-                .contains("`${n} ${n == 1 ? \"card\" : \"cards\"}`")
-            && warnings[0].message.contains("`contract vocab plural`"),
-        "{warnings:?}"
-    );
-    let spots = counted(
-        "for e in events key=e.going\n  text (e.going >= e.capacity ? \"Full · no spots left\" : `${e.going} going · ${e.capacity - e.going} spots left`)",
-        "",
-    );
-    assert_eq!(warned(&spots), [(COUNT_PLURAL.to_string(), 14)]);
-    for (view, function) in [
-        ("text `${events.length} events`", ""),
-        ("text `${known} of ${total} cards`", ""),
-        ("text `This week ${total} events`", ""),
-        ("text `This week ${total + 1} events`", ""),
-        ("text `Save ${total} cards`", ""),
-        (
-            "text daysText(total)",
-            "fn daysText(d: number) -> string = `${d} days`",
-        ),
-    ] {
-        let src = counted(view, function);
-        let warnings = warned(&src);
-        assert_eq!(warnings.len(), 1, "{src}");
-        assert_eq!(warnings[0].0, COUNT_PLURAL, "{src}");
-    }
-    let nouns = [
-        ("people", "person"),
-        ("movies", "movie"),
-        ("Movies", "Movie"),
-        ("MOVIES", "MOVIE"),
-        ("cookies", "cookie"),
-        ("calories", "calorie"),
-        ("lives", "life"),
-        ("sizes", "size"),
-        ("prizes", "prize"),
-        ("quizzes", "quiz"),
-        ("bonuses", "bonus"),
-        ("entries", "entry"),
-        ("boxes", "box"),
-    ];
-    let view: String = nouns
-        .iter()
-        .map(|(many, _)| format!("text `${{total}} {many}`\n"))
-        .collect();
-    let (result, warnings) = contract::compile_warned(&counted(&view, ""));
-    result.unwrap();
-    assert_eq!(warnings.len(), nouns.len(), "{warnings:?}");
-    for ((many, one), warning) in nouns.into_iter().zip(warnings) {
-        assert!(warning.is_warning(), "{warning}");
-        assert_eq!(warning.id, COUNT_PLURAL);
-        assert!(
-            warning
-                .message
-                .contains(&format!("`${{n}} ${{n == 1 ? \"{one}\" : \"{many}\"}}`")),
-            "{warning:?}"
-        );
-    }
-    let toast = counted("text name", "").replace(
-        "  view\n",
-        "  action add\n    let n = total + 1\n    name = `${n} entries saved`\n  view\n",
-    );
-    assert_eq!(warned(&toast), [(COUNT_PLURAL.to_string(), 13)]);
-}
-
-#[test]
-fn a_chosen_noun_a_string_a_unit_or_a_total_is_not_named() {
-    for (view, function) in [
-        // The noun chosen by the number, in the template or around it.
-        (
-            "text `${total} ${total == 1 ? \"card\" : \"cards\"} left`",
-            "",
-        ),
-        ("text (total == 1 ? \"1 card\" : `${total} cards`)", ""),
-        ("text (total != 1 ? `${total} cards` : \"1 card\")", ""),
-        ("if total > 1\n  text `${total} cards`", ""),
-        (
-            "text cardsText(total)",
-            "fn cardsText(n: number) -> string = n == 1 ? \"1 card\" : `${n} cards`",
-        ),
-        // A string, a unit's abbreviation, a percent, a word that is no
-        // plural.
-        ("text `${name} votes`", ""),
-        ("text `${total} lbs · ${total} ms · ${total} kg`", ""),
-        ("text `${total}% done`", ""),
-        ("text `${total} plus tax, ${total} was`", ""),
-        // A label makes the number a name.
-        ("text `Up next: Ch. ${known} begins Week ${total}`", ""),
-        ("text `Order # ${known} ships, Round ${total} starts`", ""),
-        ("text `FRAME ${known + 1} DIGITS`", ""),
-    ] {
-        let src = counted(view, function);
-        assert_eq!(warned(&src), [], "{src}");
-    }
-}
+#[path = "counted_nouns.rs"]
+mod counted_nouns;
 
 const TITLE_TWICE: &str = "lower-title-twice";
 
@@ -1094,6 +985,7 @@ fn a_full_width_view_root_with_padding_or_border_is_named() {
     for (attrs, warns) in [
         ("padding=16", true),
         ("border=\"1px solid -exact-separator\"", true),
+        ("border=\"1PX SOLID -exact-separator\"", true),
         ("padding=16 box-sizing=\"border-box\"", false),
         ("padding=0", false),
         ("padding=\"16px 0\"", false),
@@ -1174,6 +1066,37 @@ component App
     assert_eq!(warned(source), named);
 }
 
+/// A field's own rows and its class's count the same, and its repair is the border box alone:
+/// a field without a width does not fill a block.
+#[test]
+fn a_full_width_field_with_padding_is_named() {
+    let source = r#"style Field:
+  padding=14 width="100%"
+component App:
+  state q = ""
+  view:
+    column:
+      input bind=q class=Field aria-label="A"
+      input type="email" bind=q padding=14 width="100%" aria-label="B"
+      textarea bind=q class=Field aria-label="C"
+      input bind=q class=Field box-sizing="border-box" aria-label="D"
+      row:
+        input bind=q class=Field aria-label="E"
+"#;
+    assert_eq!(
+        warned(source),
+        [7, 8, 9].map(|line| (WIDTH_PADDING.to_string(), line))
+    );
+    let (_, warnings) = contract::compile_warned(source);
+    assert!(
+        warnings[0]
+            .message
+            .ends_with("right side: say `box-sizing=\"border-box\"`"),
+        "{}",
+        warnings[0]
+    );
+}
+
 #[test]
 fn what_fits_or_the_compiler_cannot_see_is_not_named_for_width_and_padding() {
     for (case, view) in [
@@ -1223,8 +1146,12 @@ fn what_fits_or_the_compiler_cannot_see_is_not_named_for_width_and_padding() {
             "column padding=24 width=\"100%\" display=\"none\"\n  text \"a\"",
         ),
         (
-            "a field",
-            "input width=\"100%\" padding=12 value=label aria-label=\"Label\"",
+            "a search field",
+            "input type=\"search\" width=\"100%\" padding=12 value=label aria-label=\"Label\"",
+        ),
+        (
+            "a control that is no field",
+            "input type=\"range\" width=\"100%\" padding=12 aria-label=\"Label\"",
         ),
         // A row's items shrink to fit; a grid's resolve against a cell.
         (
@@ -1246,7 +1173,6 @@ fn what_fits_or_the_compiler_cannot_see_is_not_named_for_width_and_padding() {
     ] {
         let src = buttons(view);
         let expected = match case {
-            "a fixed width" => vec![("lower-text-px-width".into(), 7)],
             "a slot's children" => vec![("lower-text-px-width".into(), 13)],
             _ => vec![],
         };

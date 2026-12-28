@@ -38,6 +38,7 @@ let ExactOriginLater = ExactOriginRetry(raw: 1)
 let ExactOriginBusy = ExactOriginRetry(raw: 2)
 
 func measureStyledText() {}
+func attachRangeReader(_: SessionView, _: UnsafeMutableRawPointer) {}
 
 @MainActor
 final class StubState {
@@ -47,6 +48,8 @@ final class StubState {
   var freeCalls: [UnsafeMutableRawPointer] = []
   var resizeCalls: [(UnsafeMutableRawPointer, Float, Float, Float)] = []
   var resizeShouldSucceed = true
+  var refuseSites = false
+  var deliveryAttached = false
   var openedURLs: [String] = []
   var witnesses: [String] = []
   var nextStatus: ExactOriginProgress = ExactOriginWaiting
@@ -65,6 +68,8 @@ final class StubState {
     freeCalls = []
     resizeCalls = []
     resizeShouldSucceed = true
+    refuseSites = false
+    deliveryAttached = false
     openedURLs = []
     witnesses = []
     nextStatus = ExactOriginWaiting
@@ -79,6 +84,23 @@ final class StubState {
 }
 
 @MainActor let stub = StubState()
+
+@MainActor
+func originDeliveryPlan(_: OriginStartup) -> String? {
+  stub.deliveryAttached = true
+  return nil
+}
+
+@MainActor
+func closeOriginDelivery(_: OriginStartup) { stub.deliveryAttached = false }
+
+@MainActor
+func installOriginSites(_: OriginStartup, _: UnsafeMutableRawPointer) throws {
+  if stub.refuseSites {
+    check(stub.deliveryAttached, "expected delivery before installing sites")
+    throw NSError(domain: "invalid source locations", code: 1)
+  }
+}
 
 @MainActor
 final class SessionView: UIView {
@@ -302,6 +324,21 @@ func runScenarioC_ResizeRefusalOnUnparkDisposesHost() {
   _ = window
 }
 
+@MainActor
+func refusedSitesReleaseTheSessionAndDelivery() {
+  stub.reset()
+  let vc = OriginStartup()
+  let session = UnsafeMutableRawPointer(bitPattern: 0xFEED)!
+  stub.nextSession = session
+  stub.nextStatus = ExactOriginReady
+  stub.refuseSites = true
+  let window = makeHostWindow(for: vc, size: CGSize(width: 390, height: 844))
+  defer { window.isHidden = true }
+  check(stub.witnesses == ["ready", "refused"], "expected refusal before mount")
+  check(stub.freeCalls == [session] && stub.dropCalls == 1, "release the session and start once")
+  check(!stub.deliveryAttached, "site refusal left delivery attached")
+}
+
 @main
 struct OriginPrelayoutTests {
   @MainActor
@@ -309,6 +346,7 @@ struct OriginPrelayoutTests {
     runScenarioA_ParkThenMount()
     runScenarioB_DisconnectWhileParkedFreesSession()
     runScenarioC_ResizeRefusalOnUnparkDisposesHost()
+    refusedSitesReleaseTheSessionAndDelivery()
     print("ORIGIN_PRELAYOUT_PARKED_TESTS_PASSED")
   }
 }

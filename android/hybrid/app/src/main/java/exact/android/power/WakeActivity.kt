@@ -2,7 +2,7 @@ package exact.android.power
 
 import android.view.View
 import android.view.ViewGroup
-import exact.android.orientation.ScreenActivity
+import exact.android.orientation.OrientationActivity
 
 internal const val SCREEN_WAKE = true
 
@@ -10,7 +10,7 @@ internal object WakeNative {
     @JvmStatic external fun takeDelta(handle: Long, stamp: LongArray): ByteArray?
 }
 
-open class WakeActivity : ScreenActivity() {
+open class WakeActivity : OrientationActivity() {
     private data class Request(val incarnation: Long, val revision: Long, val held: Boolean)
 
     // The engine owner writes the stamp. The UI thread always applies the latest request.

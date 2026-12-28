@@ -51,6 +51,7 @@ fn holds(group: &str, id: StyleId) -> bool {
                 | FontWeight
                 | FontStyle
                 | FontVariantNumeric
+                | FontVariantCaps
                 | FontVariantLigatures
                 | FontFeatureSettings
                 | LineHeight
@@ -58,6 +59,7 @@ fn holds(group: &str, id: StyleId) -> bool {
                 | TextAlign
                 | TextTransform
                 | TextDecorationLine
+                | TextDecorationColor
                 | WhiteSpace
         ),
         "shape" => matches!(
@@ -109,14 +111,14 @@ fn native(tag: &str, rows: &[&Attr], control: bool) -> bool {
 /// layer (`class::rows`' rule, by longhand: a node's `margin` overrides a
 /// class's `margin-top`).
 pub(crate) fn surviving<'a>(class: &'a [Attr], own: &[Attr]) -> Vec<&'a Attr> {
-    let layer = |a: &Attr| contract_syntax::state::state_of(&a.name).map(|(s, _)| s.to_string());
+    use contract_syntax::state::layer;
     class
         .iter()
         .filter(|a| {
             let ids = rows_of(a);
             let set: Vec<StyleId> = own
                 .iter()
-                .filter(|o| layer(o) == layer(a))
+                .filter(|o| layer(&o.name) == layer(&a.name))
                 .flat_map(rows_of)
                 .collect();
             let by_name = own.iter().any(|o| o.name == a.name);

@@ -2,6 +2,15 @@
 
 use super::*;
 
+fn range_usage(span: Span) -> R<Vec<Expr>> {
+    Err(SyntaxError {
+        id: "syntax-commit-text-range",
+        message: "Write `commitTextRange(range=saved, replacement=some(text))`, or `replacement=none` to only check the range. To include surrounding text, give both `start=` and `end=`."
+            .into(),
+        span,
+    })
+}
+
 impl Parser<'_> {
     /// Whether the line begins `name=`: an element's continued attributes.
     pub(super) fn at_continuation(&self) -> bool {
@@ -31,6 +40,7 @@ impl Parser<'_> {
                     (TokenKind::Ident(_), TokenKind::Punct("="))
                 )
             {
+                let mark = self.mark();
                 let (raw_name, aspan) = if platform {
                     self.platform_attr_name()
                 } else {
@@ -66,6 +76,7 @@ impl Parser<'_> {
                 } else {
                     raw_name
                 };
+                self.finish(mark, crate::cst::SyntaxKind::Attr);
                 self.record_extent(aspan);
                 if attrs.iter().any(|a: &Attr| a.name == name) {
                     return Err(SyntaxError {
@@ -80,16 +91,16 @@ impl Parser<'_> {
                     span: aspan,
                     written: true,
                 });
-            } else if matches!(self.peek_kind(), TokenKind::Ident(name) if name == "autofocus") {
+            } else if let Some(name) = self.boolean_attr(element.map_or("", |(tag, _)| tag)) {
                 let aspan = self.bump();
-                if attrs.iter().any(|a| a.name == "autofocus") {
+                if attrs.iter().any(|a| a.name == name) {
                     return self.err(
                         "syntax-duplicate-attr",
-                        "attribute `autofocus` appears twice",
+                        format!("attribute `{name}` appears twice"),
                     );
                 }
                 attrs.push(Attr {
-                    name: "autofocus".into(),
+                    name: name.into(),
                     value: Expr::Bool(true, aspan),
                     span: aspan,
                     written: true,
@@ -162,6 +173,32 @@ impl Parser<'_> {
             ),
             span: Span { end_col: next.end_col, ..*at },
         })
+    }
+
+    /// Keep the two original arguments first, followed by both offsets or neither.
+    pub(super) fn range_args(&self, args: Vec<Expr>, span: Span) -> R<Vec<Expr>> {
+        let mut values = [None, None, None, None];
+        for arg in args {
+            let at = match &arg {
+                Expr::NamedArg(name, ..) => ["range", "replacement", "start", "end"]
+                    .iter()
+                    .position(|n| n == name),
+                _ => None,
+            };
+            match (at, arg) {
+                (Some(at), Expr::NamedArg(_, value, _)) if values[at].is_none() => {
+                    values[at] = Some(*value);
+                }
+                (_, arg) => return range_usage(arg.span()),
+            }
+        }
+        match values {
+            [Some(range), Some(replacement), None, None] => Ok(vec![range, replacement]),
+            [Some(range), Some(replacement), Some(start), Some(end)] => {
+                Ok(vec![range, replacement, start, end])
+            }
+            _ => range_usage(span),
+        }
     }
 
     pub(super) fn call_args(&mut self) -> R<Vec<Expr>> {

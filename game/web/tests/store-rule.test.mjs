@@ -125,7 +125,7 @@ test('a copy the storage refuses writes nothing and holds the save in its place 
 
 // Seeds: each the old behaviour, refused by the check it names.
 test('seeded copy under an author\'s name is refused', async () => {
-  const make = await mutated(['await storage.putRefused(config.save, identityOf(stored.save), storedBlob);', "await storage.put('refused-save', storedBlob);"]);
+  const make = await mutated(['await storage.putRefused(config.save, identityOf(storedBlob), storedBlob);', "await storage.put('refused-save', storedBlob);"]);
   await assert.rejects(keptAside(make, { save: 'refused-save', settings: 'settings' }), /the kept copy is the refused bytes/);
 });
 test('seeded reset that removes the copy is refused', async () => {
@@ -137,7 +137,7 @@ test('seeded later refusal that replaces the copy is refused', async () => {
   await assert.rejects(laterRefusal(make), /the earlier copy is kept/);
 });
 test('seeded discard when the copy fails is refused', async () => {
-  const make = await mutated(['await storage.putRefused(config.save, identityOf(stored.save), storedBlob);', 'await storage.putRefused(config.save, identityOf(stored.save), storedBlob).catch(() => {});']);
+  const make = await mutated(['await storage.putRefused(config.save, identityOf(storedBlob), storedBlob);', 'await storage.putRefused(config.save, identityOf(storedBlob), storedBlob).catch(() => {});']);
   const h = await host(make), refused = foreign(0x11n);
   h.blobs.set('save', refused); h.quota(refused.length - 1);
   const { c, reported } = await refuse(h);

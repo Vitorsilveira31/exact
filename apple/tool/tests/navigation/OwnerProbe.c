@@ -62,21 +62,24 @@ int32_t exact_session_resize_placed_chain(void *s, const ExactViewportSample *sa
     return exact_session_resize_placed(s, sample, gap);
 }
 
-static uint8_t view_fields = 3;
-void probe_view_fields(uint8_t fields) { view_fields = fields; }
+static uint16_t view_fields = 3;
+void probe_view_fields(uint16_t fields) { view_fields = fields; }
 static ExactLayoutRegions view_regions;
 static ExactSafeAreaInsets view_guide;
 ExactLayoutRegions probe_view_regions(void) { return view_regions; }
 ExactSafeAreaInsets probe_guide(void) { return view_guide; }
-uint8_t exact_session_next_view_geometry(void *s, size_t *cursor, ExactContentOwnerId *out) {
+static uint16_t placement;
+uint16_t probe_placement(void) { return placement; }
+uint16_t exact_session_next_view_geometry(void *s, size_t *cursor, ExactContentOwnerId *out) {
     if (*cursor != 0) return 0;
     *cursor = 1;
     *out = (ExactContentOwnerId){.node = 93, .generation = 2};
     return view_fields;
 }
-int32_t exact_session_update_view_geometry(void *s, uint64_t revision, ExactContentOwnerId id, const ExactLayoutRegions *regions, const ExactSafeAreaInsets *guide) {
+int32_t exact_session_update_view_geometry(void *s, uint64_t revision, ExactContentOwnerId id, const ExactLayoutRegions *regions, const ExactSafeAreaInsets *guide, const ExactSafeAreaInsets *bar, uint16_t state) {
     if (id.node != 93 || id.generation != 2) return -1;
-    bool changed = regions || guide || view_regions.present || view_guide.left != 0;
+    bool changed = placement != state || regions || guide || view_regions.present || view_guide.left != 0;
+    placement = state;
     view_regions = regions ? *regions : (ExactLayoutRegions){0};
     view_guide = guide ? *guide : (ExactSafeAreaInsets){0};
     return changed;

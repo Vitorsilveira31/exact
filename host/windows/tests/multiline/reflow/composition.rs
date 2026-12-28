@@ -109,6 +109,40 @@ fn write(binding: &Binding, action: Action) -> Result<Option<ITfComposition>> {
 
 #[test]
 #[ignore = "run alone on a signed-in Windows desktop"]
+fn composition_keeps_the_reading_then_commits_one_fitting_edit() -> Result<()> {
+    use exact_windows_editor::tsf::CompositionEvent::Finalized;
+    let _desktop = isolated::enter()?;
+    let window = window()?;
+    show(window.0)?;
+    let mut doc = Document::new(FIELD, 1, "abcd").unwrap().with_limit(6);
+    doc.select(1..3).unwrap();
+    let store = Store::multiline(window.0, doc);
+    store.enable_history();
+    store.observe_compositions();
+    let binding = Binding::focus(&store)?;
+    let composition = write(&binding, Action::Begin(1, 2, "x😀🦊!"))?.unwrap();
+    assert_eq!(store.composition(), Some(1..7));
+    assert_eq!(store.value()?, "ax😀🦊!d");
+    store.take_edits();
+    write(&binding, Action::End(composition))?;
+    assert_eq!(store.value()?, "ax😀d");
+    assert_eq!(store.selection(), 4..4);
+    let edits = store.take_edits();
+    assert_eq!(edits.len(), 1);
+    assert_eq!(edits[0].replaced, 4..7);
+    assert!(matches!(store.take_composition_events().last(), Some(Finalized(s)) if s == "x😀"));
+    assert!(store.undo()?);
+    assert_eq!(store.value()?, "abcd");
+    assert_eq!(store.selection(), 1..3);
+    assert!(!store.undo()?);
+    assert!(store.redo()?);
+    assert_eq!(store.value()?, "ax😀d");
+    assert_eq!(store.selection(), 4..4);
+    Ok(())
+}
+
+#[test]
+#[ignore = "run alone on a signed-in Windows desktop"]
 fn seeded_redo_keeps_the_selection_at_unlock() -> Result<()> {
     let _desktop = isolated::enter()?;
     let window = window()?;
@@ -143,8 +177,8 @@ fn seeded_redo_keeps_the_selection_at_unlock() -> Result<()> {
         assert!(!store.undo()?);
         if compose {
             let length = text.encode_utf16().count();
-            store.set_limit(length);
             let rejected = write(Action::Begin(2, 1, "東京"))?.unwrap();
+            store.set_limit(length);
             write(Action::Commit(rejected))?;
             assert!(!store.is_composing());
             assert_eq!(store.value()?, text);
@@ -410,7 +444,6 @@ fn reject(hwnd: HWND, text: &str, dpi: u32, view: FieldView) -> Result<()> {
     store.insert("Z")?;
     assert!(store.undo()?);
     assert_eq!(store.take_edits().len(), 2);
-    store.set_limit(end);
     draw()?;
 
     // Move the active end away from the edge of the field.
@@ -459,6 +492,7 @@ fn reject(hwnd: HWND, text: &str, dpi: u32, view: FieldView) -> Result<()> {
     } else {
         draw()?;
     }
+    store.set_limit(end);
     assert_eq!(store.composition(), Some(start..start + length));
     assert!(!store.undo()?);
     write(&binding, Action::Commit(comp))?;
@@ -546,8 +580,8 @@ fn seeded_candidate_changes_use_only_the_spare_layout() -> Result<()> {
         assert!(committed.3 != registry.3);
         if copies == 512 && !prior {
             // The previous candidate belongs only to the composition that ended.
-            store.set_limit(text.encode_utf16().count());
             let next = write(&binding, Action::Begin(2, 2, "とうき"))?.unwrap();
+            store.set_limit(text.encode_utf16().count());
             assert_eq!(paint()?, 1, "kept an uncommitted candidate");
             write(&binding, Action::End(next))?;
             assert_eq!(paint()?, 0);

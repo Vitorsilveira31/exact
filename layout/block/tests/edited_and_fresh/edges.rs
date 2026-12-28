@@ -69,3 +69,117 @@ fn new_edges_change_the_size_that_a_container_gave_the_box() {
         }
     }
 }
+
+/// Each column of a grid in vertical text is as high as its share of 220px. The first item's padding
+/// is a percentage of that height, which the content of the second one changes.
+#[test]
+fn a_padding_in_vertical_text_follows_its_column() {
+    let mut columns = grid(Display::Grid, 2);
+    columns.grid = GridStyle {
+        columns: vec![GridTrackSize::Auto; 2],
+        rows: vec![GridTrackSize::Length(px(16.))],
+    }
+    .into();
+    columns.writing.mode = WritingMode::VerticalRl;
+    columns.size[0] = px(220.);
+    let clips = BoxStyle {
+        padding: [px(0.), px(0.), px(0.), LengthValue::Percent(0.05)],
+        overflow: [Overflow::Hidden; 2],
+        ..style(Display::Block)
+    };
+    let high = |height| sized(LengthValue::Auto, px(height));
+    let columns = node(
+        columns,
+        vec![
+            node(clips, vec![node(high(16.), vec![]); 2]),
+            node(high(48.), vec![]),
+        ],
+    );
+    let page = node(style(Display::Block), vec![columns]);
+    assert_fresh(
+        page,
+        &[Edit::Style(5, high(16.)), Edit::Style(5, high(80.))],
+    );
+}
+
+/// A row whose cells share no baseline has it at a cell's lower content edge (CSS Tables 3 §3.10),
+/// so an item beside the table moves with the cell's padding and border.
+#[test]
+fn new_edges_of_a_cell_move_the_baseline_of_its_table() {
+    let mut table = grid(Display::Table, 1);
+    table.part = Some(BoxPart::NestedTable);
+    table.size[0] = px(40.);
+    let line = BoxStyle {
+        align_items: AlignItems::Baseline,
+        ..flex(FlexDirection::Row)
+    };
+    for (display, part) in [
+        (Display::Block, Some(BoxPart::TableCell)),
+        (Display::TableCell, None),
+    ] {
+        for overflow in [Overflow::Visible, Overflow::Clip, Overflow::Hidden] {
+            let cell = |padding, border| BoxStyle {
+                padding: [px(0.), px(0.), px(padding), px(0.)],
+                border: LayoutSides {
+                    bottom: units(border),
+                    ..Default::default()
+                },
+                min_size: [LengthValue::Auto, px(25.)],
+                overflow: [overflow; 2],
+                box_sizing: BoxSizing::BorderBox,
+                part,
+                ..style(display)
+            };
+            let table = node(table.clone(), vec![node(cell(0., 0), vec![])]);
+            let beside = node(sized(px(20.), px(10.)), vec![]);
+            let edits = [(9., 0), (9., 5), (0., 5), (0., 0)];
+            assert_fresh(
+                node(line.clone(), vec![table, beside]),
+                &edits.map(|(padding, border)| Edit::Style(2, cell(padding, border))),
+            );
+        }
+    }
+}
+
+/// A flex column adds the height of a table's caption to the table's flex basis or height, also
+/// where the caption takes what the padding of a cell gives up and the content stays as high.
+#[test]
+fn a_caption_that_takes_the_padding_of_a_cell_lengthens_its_table() {
+    let part = |part, height, padding| BoxStyle {
+        part: Some(part),
+        min_size: [LengthValue::Auto, height],
+        padding: [px(0.), px(0.), px(padding), px(0.)],
+        box_sizing: BoxSizing::BorderBox,
+        ..style(Display::Block)
+    };
+    let cell = |padding| part(BoxPart::TableCell, LengthValue::Auto, padding);
+    let caption = |height| part(BoxPart::TableCaption, px(height), 0.);
+    let turn = |padding, height| {
+        Edit::AtOnce(vec![
+            Edit::Style(3, cell(padding)),
+            Edit::Style(5, caption(height)),
+        ])
+    };
+    let content = || node(sized(px(20.), px(10.)), vec![]);
+    let auto = LengthValue::Auto;
+    for [flex_basis, height] in [[px(100.), auto], [auto, px(100.)]] {
+        let table = BoxStyle {
+            part: Some(BoxPart::NestedTable),
+            flex_basis,
+            flex_shrink: 0.,
+            size: [auto, height],
+            box_sizing: BoxSizing::BorderBox,
+            ..grid(Display::Table, 1)
+        };
+        let table = node(
+            table,
+            vec![
+                node(part(BoxPart::TableCell, px(20.), 0.), vec![]),
+                node(cell(10.), vec![content()]),
+                node(caption(10.), vec![]),
+            ],
+        );
+        let column = node(flex(FlexDirection::Column), vec![table, content()]);
+        assert_fresh(column, &[turn(0., 20.), turn(10., 10.), turn(0., 20.)]);
+    }
+}

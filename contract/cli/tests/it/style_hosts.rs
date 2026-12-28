@@ -102,6 +102,16 @@ fn best_effort_and_an_unset_value_say_nothing() {
 }
 
 #[test]
+fn a_text_that_wraps_shrinks_on_the_web_too() {
+    for bound in ["line-clamp=2", "max-height=\"4rem\""] {
+        let view =
+            format!("component App\n  view\n    text \"A\" {bound} text-fit=\"shrink 50%\"\n");
+        let said = undrawn(&app("fit", "\"ios\": {}, \"web\": {}", &view));
+        assert_eq!(said, [""; 0], "{bound}");
+    }
+}
+
+#[test]
 fn it_is_information_like_forma_unreachable() {
     assert!(contract_lower::warning_rank::information("style-undrawn"));
 }

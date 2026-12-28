@@ -18,6 +18,8 @@ pub struct Art {
     pub vectors: BTreeMap<u32, Vec<u8>>,
     /// The HTML that each `iframe` names, by the number of its declaration.
     pub documents: BTreeMap<u32, Vec<u8>>,
+    /// The declared font files by source.
+    pub fonts: BTreeMap<String, Vec<u8>>,
 }
 
 /// The length of each part, in the order that the bytes follow the plan.
@@ -28,6 +30,8 @@ pub(crate) struct Index {
     vectors: Vec<(u32, usize)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     documents: Vec<(u32, usize)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    fonts: Vec<(String, usize)>,
 }
 
 fn lengths<K: Clone>(parts: &BTreeMap<K, Vec<u8>>) -> Vec<(K, usize)> {
@@ -50,13 +54,14 @@ impl Art {
             symbols: lengths(&self.symbols),
             vectors: lengths(&self.vectors),
             documents: lengths(&self.documents),
+            fonts: lengths(&self.fonts),
         }
     }
 
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
         let pictures = self.pictures.values().chain(self.symbols.values());
         let drawings = self.vectors.values().chain(self.documents.values());
-        for bytes in pictures.chain(drawings) {
+        for bytes in pictures.chain(drawings).chain(self.fonts.values()) {
             out.extend_from_slice(bytes);
         }
     }
@@ -67,6 +72,7 @@ impl Art {
             symbols: split(index.symbols, &mut body)?,
             vectors: split(index.vectors, &mut body)?,
             documents: split(index.documents, &mut body)?,
+            fonts: split(index.fonts, &mut body)?,
         };
         body.is_empty().then_some(art)
     }
@@ -82,11 +88,12 @@ impl Art {
                 if binding.kind != BindingKind::Prop || binding.id != PropId::ImageSource as u16 {
                     continue;
                 }
-                for source in
-                    exact_linux_api::image_sources(plan, &node, &binding).unwrap_or_default()
-                {
-                    // A module of the app writes the file later.
-                    if source.starts_with("app:/data/") && !plan.modules.is_empty() {
+                let domain = exact_linux_api::image_sources(plan, &node, &binding);
+                for source in exact_linux_api::packaged_sources(plan, domain) {
+                    // The app writes the file at run time.
+                    if source.starts_with("app:/data/")
+                        && (!plan.modules.is_empty() || exact_core_plan::has_app_sources(plan))
+                    {
                         continue;
                     }
                     if let Err(message) = art.add(root, &source, &mut left) {
@@ -116,7 +123,7 @@ impl Art {
                 });
             }
             for item in records {
-                match record::try_encode(&item.record) {
+                match item.encode() {
                     Ok(bytes) => {
                         art.vectors.insert(item.site, bytes);
                     }
@@ -128,7 +135,11 @@ impl Art {
             }
         }
         let events = &[EventKind::Load, EventKind::Message, EventKind::Close];
-        match exact_core_link::reader::documents(plan, root, false, "Windows", events) {
+        let web = Some(exact_core_link::reader::Web {
+            allows: &[],
+            moves: true,
+        });
+        match exact_core_link::reader::documents(plan, root, false, "Windows", events, web) {
             Ok(documents) => {
                 for (declaration, html) in documents {
                     // WebView2 takes 2 MiB, and the text it takes has two bytes for each letter.
@@ -140,6 +151,17 @@ impl Art {
                 }
             }
             Err(message) => refusals.push(message.into()),
+        }
+        for face in &plan.faces {
+            let source = plan.str(face.source);
+            if !art.fonts.contains_key(source) {
+                match font(root, source) {
+                    Ok(bytes) => {
+                        art.fonts.insert(source.into(), bytes);
+                    }
+                    Err(message) => refusals.push(format!("`{source}`: {message}").into()),
+                }
+            }
         }
         match refusals.is_empty() {
             true => Ok(art),
@@ -162,7 +184,7 @@ impl Art {
         }
         if !source.starts_with("assets/") {
             return Err(
-                "Windows shows a picture from the app's assets folder, by HTTPS or numeric loopback HTTP, or from `app:/data/` in an app with native modules."
+                "Windows shows a picture from the app's assets folder, by HTTPS or numeric loopback HTTP, or from `app:/data/` in an app that calls TypeScript or a native module."
                     .into(),
             );
         }
@@ -176,13 +198,35 @@ impl Art {
             return Err("write the picture's exact path below the project folder.".into());
         }
         let bytes = std::fs::read(&real).map_err(|e| e.to_string())?;
-        exact_linux_api::raster(&bytes)
+        exact_linux_api::still(&bytes, (0, 0))
             .map_err(|e| format!("Windows cannot show this picture: {e}."))?;
         *left = left
             .checked_sub(bytes.len())
             .ok_or("the app's pictures exceed 16 MiB.")?;
         self.pictures.insert(source.into(), bytes);
         Ok(())
+    }
+}
+
+/// Resolve the path again when packing. A link can change after compilation.
+fn font(root: &Path, source: &str) -> Result<Vec<u8>, String> {
+    let failed = |e| format!("cannot read this font: {e}");
+    let remedy = "use a font under the app's assets/ directory.";
+    if !source.starts_with("assets/") || !exact_plan::is_portable_asset_path(source) {
+        return Err(remedy.into());
+    }
+    let root = root.canonicalize().map_err(failed)?;
+    let file = root.join(source).canonicalize().map_err(failed)?;
+    if !file.starts_with(&root) {
+        return Err(remedy.into());
+    }
+    if std::fs::metadata(&file).map_err(failed)?.len() > 32 * MIB as u64 {
+        return Err("Windows takes up to 32 MiB a font.".into());
+    }
+    let bytes = std::fs::read(file).map_err(failed)?;
+    match bytes.first_chunk() {
+        Some(b"\0\x01\0\0" | b"OTTO" | b"true") => Ok(bytes),
+        _ => Err("this file is not a TrueType or OpenType font.".into()),
     }
 }
 

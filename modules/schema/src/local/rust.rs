@@ -92,6 +92,33 @@ pub fn crates(
     Ok(found)
 }
 
+/// The files and folders that can repair a build of the crates in `next`: the folder of each and of
+/// each local crate that it takes, and the manifests of their workspaces. The walk goes on past a
+/// crate that is missing or whose manifest cannot be read.
+pub fn repairs(mut next: Vec<PathBuf>) -> BTreeSet<PathBuf> {
+    let mut found = BTreeSet::new();
+    while let Some(dir) = next.pop() {
+        let Ok(dir) = absolute(&dir) else {
+            found.insert(dir);
+            continue;
+        };
+        if !found.insert(dir.clone()) {
+            continue;
+        }
+        let taken = read(&dir.join("Cargo.toml"))
+            .and_then(|mut manifest| taken_crates(&dir, &mut manifest, &mut found, false));
+        match taken {
+            Ok(crates) => next.extend(crates.into_iter().map(|(dir, _)| dir)),
+            // The manifest that cannot be read can be that of the workspace.
+            Err(_) => {
+                let above = dir.ancestors().skip(1).map(|dir| dir.join("Cargo.toml"));
+                found.extend(above.filter(|manifest| manifest.is_file()));
+            }
+        }
+    }
+    found
+}
+
 /// The folder whose `Cargo.lock` pins what the package in `dir` uses.
 pub fn lock_folder(dir: &Path) -> Result<PathBuf, String> {
     let dir = absolute(dir)?;
@@ -99,10 +126,35 @@ pub fn lock_folder(dir: &Path) -> Result<PathBuf, String> {
     Ok(workspace(&dir, &manifest)?.map_or(dir, |(root, _)| root))
 }
 
+/// The folder that the crate in `dir` gives for its dependency `name`, itself or through its
+/// workspace. It is the path that Cargo knows the crate by: without `..`, and with the links that
+/// the manifest names. The folder can be missing.
+pub fn dependency(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    let dir = absolute(dir)?;
+    let manifest = read(&dir.join("Cargo.toml"))?;
+    let entry = |table: &Table| table.get("dependencies")?.get(name).cloned();
+    let (mut base, mut found) = (dir.clone(), entry(&manifest));
+    if found.as_ref().is_some_and(inherits) {
+        let (root, shared) = workspace(&dir, &manifest)?.unwrap_or_default();
+        (base, found) = (root, entry(&shared));
+    }
+    let path = found.as_ref().and_then(|entry| entry.get("path")?.as_str());
+    Ok(path.map(|path| {
+        let mut folder = PathBuf::new();
+        for step in base.join(path).components() {
+            match step {
+                std::path::Component::ParentDir => drop(folder.pop()),
+                step => folder.push(step),
+            }
+        }
+        folder
+    }))
+}
+
 /// The configuration and toolchain files that apply when Cargo runs in `dir`, up to those of the
-/// folder `top` above it.
-pub fn settings(dir: &Path, top: &Path) -> Result<BTreeSet<PathBuf>, String> {
-    let mut files = BTreeSet::new();
+/// folder `top` above it. Of two configuration files, Cargo prefers the first.
+pub fn settings(dir: &Path, top: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
     let mut toolchains = Vec::new();
     for folder in dir.ancestors() {
         for name in [".cargo/config.toml", ".cargo/config"] {
@@ -120,18 +172,21 @@ pub fn settings(dir: &Path, top: &Path) -> Result<BTreeSet<PathBuf>, String> {
 /// The names of the file that chooses a toolchain for its folder.
 pub const TOOLCHAINS: [&str; 2] = ["rust-toolchain.toml", "rust-toolchain"];
 
-/// Add Cargo's configuration `file` and each file that it includes. Cargo reports a missing one.
-pub fn configuration(file: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+/// Add Cargo's configuration `file` and each file that it includes, in the order in which Cargo
+/// prefers them. Cargo reports a missing one.
+pub fn configuration(file: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     let (Some(folder), Some(name), true) = (file.parent(), file.file_name(), file.is_file()) else {
         return Ok(());
     };
     let folder = absolute(folder)?;
-    let settings = read(&folder.join(name))?;
-    if !files.insert(folder.join(name)) {
+    let file = folder.join(name);
+    if files.contains(&file) {
         return Ok(());
     }
+    let settings = read(&file)?;
+    files.push(file);
     let includes = settings.get("include").and_then(Toml::as_array);
-    for include in includes.into_iter().flatten() {
+    for include in includes.into_iter().flatten().rev() {
         if let Some(path) = include.get("path").unwrap_or(include).as_str() {
             configuration(&folder.join(path), files)?;
         }
@@ -376,7 +431,8 @@ fn workspace(dir: &Path, manifest: &Table) -> Result<Option<(PathBuf, Table)>, S
     Ok(None)
 }
 
-fn inherits(value: &Toml) -> bool {
+/// Whether a manifest, or a part of one, takes a value from its workspace.
+pub fn inherits(value: &Toml) -> bool {
     match value {
         Toml::Table(table) => {
             table.get("workspace").and_then(Toml::as_bool) == Some(true)

@@ -35,6 +35,30 @@ pub trait PlanCheck {
     fn verify(&self, bootstrap_sha256: &str, plan: &[u8]) -> std::result::Result<(), String>;
 }
 
+/// Checks that an iOS manifest brings and lists what its plan needs, given the plan files of the
+/// recovery release and its own. An installed app cannot tell that a publisher left either out.
+pub type PlanNeeds = fn(&BundleManifest, &[u8], &[u8]) -> std::result::Result<(), String>;
+
+fn check_plan_needs(
+    app: &DeliveryBootstrap,
+    prior: (&Directory, &BundleManifest),
+    next: (&Directory, &BundleManifest),
+    needs: PlanNeeds,
+) -> Result<()> {
+    if app.target != "ios-arm64" {
+        return Ok(());
+    }
+    // An app with an origin collection launches from the envelope around its plan.
+    let plan = |(dir, manifest): (&Directory, &BundleManifest)| {
+        let mut names = ["hello.plan", "origin.plan"].into_iter();
+        let name = names.find(|name| manifest.assets.contains_key(*name));
+        name.map(|name| asset(dir, manifest, name)).transpose()
+    };
+    let (prior, plan) = (plan(prior)?, plan(next)?);
+    let Some(plan) = plan else { return Ok(()) };
+    needs(next.1, &prior.unwrap_or_default(), &plan).map_err(invalid)
+}
+
 fn invalid(message: impl Into<String>) -> Error {
     Error::Io(io::Error::new(io::ErrorKind::InvalidData, message.into()))
 }
@@ -219,9 +243,17 @@ pub fn compare(
     candidate: &Path,
     stage: Option<(&str, PathBuf)>,
 ) -> Result<Comparison> {
-    compare_with(bootstrap, recovery, candidate, stage, None, |_, _, _| {
-        Err("Use a publisher with Linux support.".into())
-    })
+    let linux = "Use a publisher with Linux support.";
+    let needs: PlanNeeds = |_, _, _| Ok(());
+    compare_with(
+        bootstrap,
+        recovery,
+        candidate,
+        stage,
+        None,
+        needs,
+        |_, _, _| Err(linux.into()),
+    )
 }
 
 /// Keep plan checks in the toolchain that supplies each host.
@@ -231,6 +263,7 @@ pub fn compare_with(
     candidate: &Path,
     stage: Option<(&str, PathBuf)>,
     ios: Option<&dyn PlanCheck>,
+    needs: PlanNeeds,
     validate: impl FnOnce(
         &DeliveryBootstrap,
         (&BundleManifest, &[u8]),
@@ -297,6 +330,7 @@ pub fn compare_with(
             &evolution(&source, &old)?,
             &evolution(&src, &new)?,
         )?;
+        check_plan_needs(&app, (&source, &old), (&src, &new), needs)?;
     }
 
     let base = sha256_bytes(&raw);

@@ -28,7 +28,9 @@ pub(super) fn child_reads_item(_: &Reader<'_>, _: &TextNode, _: Site) -> bool {
     false
 }
 
-pub(super) fn read(_: &Reader<'_>, _: &TextNode, _: Site, _: bool) -> Inputs {
+pub(super) const FIXED: bool = false;
+
+pub(super) fn read(_: &Reader<'_>, _: &TextNode, _: Site, _: bool, _: ()) -> Inputs {
     Inputs
 }
 
@@ -39,7 +41,7 @@ impl Stacking {
 
     pub fn visit(&mut self, _: Inputs) {}
 
-    pub fn publish(self, _: &mut Tables) -> u64 {
+    pub fn publish<const ORDER: bool, const FIXED: bool>(self, _: &mut Tables) -> u64 {
         0
     }
 }

@@ -27,10 +27,34 @@ pub struct ColumnLink {
     /// Write one node's column from a binding's value through the store given; `false`
     /// where the value was of another kind and the column is unset.
     pub publish: Publish,
+    /// What a name of a field's `decorationStyles` table paints.
     #[cfg(exact_field_decorations)]
-    pub decoration: fn(&str, &str) -> Option<[u32; 5]>,
+    pub decoration: fn(&Plan, &str, &str) -> Option<[u32; 5]>,
     #[cfg(exact_inline_atoms)]
     pub atoms: crate::AtomLink,
+    /// An authored test leaves a style at its initial value while the core cannot read
+    /// the value that the app gives it.
+    #[cfg(not(exact_core_product))]
+    pub lenient: bool,
+    /// An authored test ignores what only a host shows or performs.
+    #[cfg(not(exact_core_product))]
+    pub authored: bool,
+}
+
+impl ColumnLink {
+    pub(crate) fn authored(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.authored;
+        #[cfg(exact_core_product)]
+        false
+    }
+
+    pub(crate) fn lenient(&self) -> bool {
+        #[cfg(not(exact_core_product))]
+        return self.lenient;
+        #[cfg(exact_core_product)]
+        false
+    }
 }
 pub type Publish = fn(
     &'static Link,
@@ -46,14 +70,21 @@ pub const COLUMNS: ColumnLink = ColumnLink {
         ..link(exact_num::push_js)
     },
     #[cfg(exact_field_decorations)]
-    decoration: |_, _| None,
+    decoration: |_, _, _| None,
     #[cfg(exact_inline_atoms)]
     atoms: crate::AtomLink::NONE,
+    #[cfg(not(exact_core_product))]
+    lenient: false,
+    #[cfg(not(exact_core_product))]
+    authored: false,
     kind: if support::FIELD_PAINT
         || support::INLINE_ATOMS
         || support::VIDEO_POLICY
         || support::WAKE_ROWS
         || support::ORIENTATION_ROWS
+        || support::WINDOW_REQUESTS
+        || support::KEYBOARD_ACCESSORY
+        || support::WRITING_SUGGESTIONS
         || (support::WHEEL_ROWS && cfg!(exact_host_appkit))
     {
         support::held_kind
@@ -154,6 +185,20 @@ fn publish(
         {
             Some(Operand::Other)
         }
+        Some(Operand::Text(word))
+            if support::WINDOW_REQUESTS
+                && column == crate::vocab::PropId::Screencapture as u16
+                && word != "none" =>
+        {
+            Some(Operand::Other)
+        }
+        Some(Operand::Number(level))
+            if support::WINDOW_REQUESTS
+                && column == crate::vocab::PropId::Screenbrightness as u16
+                && !(0.0..=1.0).contains(&level) =>
+        {
+            Some(Operand::Other)
+        }
         operand => operand,
     };
     let ok = turn.set_column(store, id, column, kind, operand)?;
@@ -168,25 +213,25 @@ fn publish(
             ordinal.map(|i| StyleOperand::Value(StyleValue::Keyword(i as u16 + 1))),
         )?;
     }
+    if exact_core::style_ir::TEXT_LANGUAGE && column == crate::vocab::PropId::Lang as u16 {
+        use exact_core::style_ir::{Language, StyleOperand, StylePropId, StyleValue};
+        let language = value.and_then(Value::as_str).map(|tag| {
+            let language = exact_schema::Language::parse(tag).bytes();
+            StyleOperand::Value(StyleValue::Language(Language::new(language)))
+        });
+        turn.set_style_value(id, StylePropId::LANGUAGE, language)?;
+    }
     // A view has the popover's own layout kind. Text keeps its kind and leaves the flow here.
     // Without the start edges, its place beside the button would limit its width.
     if cfg!(any(
         not(exact_core_product),
-        exact_interest,
+        exact_text_popover,
+        exact_popovers,
         target_os = "linux"
     )) && column == crate::vocab::PropId::Popover as u16
         && turn.is_text(id)
     {
-        use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleValue as V};
-        const ABSOLUTE: V = V::Keyword(2);
-        for (property, edge) in [
-            (P::POSITION, ABSOLUTE),
-            (P::TOP, V::Length(0)),
-            (P::LEFT, V::Length(0)),
-        ] {
-            let edge = value.map(|_| StyleOperand::Implied(edge));
-            turn.set_style_value(id, property, edge)?;
-        }
+        leave_flow(turn, id, value.is_some())?;
     }
     if exact_core::layout_seam::SIZING_TITLES
         && column == crate::vocab::PropId::TextReservation as u16
@@ -252,6 +297,25 @@ fn publish(
         turn.set_table_span(id, is_row, span)?;
     }
     Ok(ok)
+}
+
+/// The box takes no room among its siblings and keeps its own size.
+fn leave_flow(
+    turn: &mut exact_core::Turn<'_>,
+    id: exact_core::SlotId,
+    leaves: bool,
+) -> Result<(), exact_core::CoreFault> {
+    use exact_core::style_ir::{StyleOperand, StylePropId as P, StyleValue as V};
+    const ABSOLUTE: V = V::Keyword(2);
+    for (property, edge) in [
+        (P::POSITION, ABSOLUTE),
+        (P::TOP, V::Length(0)),
+        (P::LEFT, V::Length(0)),
+    ] {
+        let edge = leaves.then_some(StyleOperand::Implied(edge));
+        turn.set_style_value(id, property, edge)?;
+    }
+    Ok(())
 }
 
 fn parse_view_box(text: &str) -> Option<(f32, f32)> {
@@ -352,12 +416,13 @@ pub fn carried_kind(prop: u16) -> Option<Kind> {
     (COLUMNS.kind)(prop)
 }
 
-/// A range publishes a form-control row even when all its bounds are implicit.
+/// A range or a stepper publishes a form-control row even when all its bounds are implicit.
 pub fn needs_columns(p: &Plan) -> bool {
     crate::lists::uses_window(p)
         || authored_columns(p)
         || (crate::sites::BUTTON_METRICS && crate::needs_button_metrics(p))
         || crate::range_inputs(p).next().is_some()
+        || crate::needs_stepper(p)
 }
 
 fn authored_columns(p: &Plan) -> bool {
@@ -371,6 +436,10 @@ fn authored_columns(p: &Plan) -> bool {
 #[inline(always)]
 pub(crate) fn column(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> Option<Lower> {
     match (b.kind, columns) {
+        #[cfg(not(exact_core_product))]
+        (BindingKind::Style, Some(c)) if c.authored && crate::visibility::declaration(b) => {
+            Some(crate::authored::VISIBILITY)
+        }
         (BindingKind::Prop, Some(c)) => (c.kind)(b.id).map(|kind| Lower::Column(b.id, kind)),
         _ => None,
     }
@@ -383,7 +452,9 @@ pub(crate) fn rule_of(b: &BindingsRow, columns: Option<&'static ColumnLink>) -> 
         return Some(Lower::Metadata);
     }
     support::binding(b.kind, b.id).or_else(|| match b.kind {
-        BindingKind::Style => crate::terminal_style(&crate::binding_name(b)),
+        BindingKind::Style => {
+            column(b, columns).or_else(|| crate::terminal_style(&crate::binding_name(b)))
+        }
         BindingKind::Prop => column(b, columns),
     })
 }
@@ -417,6 +488,35 @@ pub const TAB_COLUMNS: ColumnLink = ColumnLink {
     admit: admit_tabbed,
     ..COLUMNS
 };
+
+impl ColumnLink {
+    /// This link for a host that shows a button with `-exact-menu="status"` outside each of its
+    /// windows.
+    pub const fn with_status_items(self) -> Self {
+        Self {
+            publish: publish_status,
+            ..self
+        }
+    }
+}
+
+fn publish_status(
+    store: &'static Link,
+    turn: &mut exact_core::Turn<'_>,
+    id: exact_core::SlotId,
+    column: u16,
+    kind: Kind,
+    value: Option<&exact_plan::Value>,
+) -> Result<bool, exact_core::CoreFault> {
+    if column == crate::vocab::PropId::MenuPlacement as u16 {
+        // The host still reads the size of the button's picture. `status` is a literal, so it
+        // never changes.
+        if value.and_then(exact_plan::Value::as_str).map(str::trim) == Some("status") {
+            leave_flow(turn, id, true)?;
+        }
+    }
+    publish(store, turn, id, column, kind, value)
+}
 
 /// As [`COLUMNS`] admits, with the panels admitted whose contents are the one arm the
 /// expansion makes of a literal role's; any other panel is refused, whatever the plan

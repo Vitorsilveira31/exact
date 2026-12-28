@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "dials.rs"]
+mod dials;
+#[path = "modes.rs"]
+mod modes;
 #[path = "number_tokens.rs"]
 mod number_tokens;
 
@@ -62,43 +66,137 @@ fn rotation_guard_selects_only_the_matching_keyed_arrow() {
 }
 
 #[test]
-fn grouped_button_uses_both_colours_when_disabled_depends_on_trim() {
+fn grouped_button_uses_both_colours_of_a_computed_disabled_or_destructive() {
     use exact_kernel_style::style::roles;
-    const LINKS: Links = include!(concat!(env!("OUT_DIR"), "/grouped-button.links.rs"));
-    let plan = Plan::decode(include_bytes!(concat!(
-        env!("OUT_DIR"),
-        "/grouped-button.plan"
-    )))
-    .unwrap();
-    let mut host = measured();
-    host.column = StyleColumn::Ios;
-    let mut engine = CoreEngine::<
-        { LINKS.data.is_some() },
-        { edits(&LINKS) },
-        { routes(&LINKS) },
-        { LINKS.selection() },
-    >::product(&plan, 7, host, LINKS.in_column(StyleColumn::Web))
-    .unwrap();
-    engine.open("/").unwrap();
-    let mut scene = Snapshot::default();
-    let disabled = "-exact-tertiary-label";
-    for (step, name) in [disabled, "AccentColor", disabled].into_iter().enumerate() {
-        if step > 0 {
-            let node = find(&mut engine, "toggle");
-            assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
-            assert_eq!(engine.run(), Verdict::Accepted);
-        }
-        drain_scene(&mut engine, &mut scene);
-        let button = find(&mut engine, "send");
-        let label = scene.item(button).unwrap().children[0];
-        let (colour, _) = scene.row::<exact_scene::TextColour>(label).unwrap();
-        let role = roles::role_of(roles::role(name).unwrap()).unwrap();
-        assert_eq!(
-            (colour.light, colour.dark),
-            (role.light, role.dark),
-            "{name}"
-        );
+    macro_rules! check {
+        ($links:literal, $column:expr) => {
+            check!(include!(concat!(env!("OUT_DIR"), $links)), $links, $column)
+        };
+        ($of:expr, $links:literal, $column:expr) => {{
+            const LINKS: Links = $of;
+            let plan = Plan::decode(include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/grouped-button.plan"
+            )))
+            .unwrap();
+            let mut host = measured();
+            host.column = $column;
+            let mut engine = CoreEngine::<
+                { LINKS.data.is_some() },
+                { edits(&LINKS) },
+                { routes(&LINKS) },
+                { LINKS.selection() },
+            >::product(&plan, 7, host, LINKS.in_column(StyleColumn::Web))
+            .unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            let disabled = "-exact-tertiary-label";
+            let mut heights = Vec::new();
+            for (step, name) in [disabled, "AccentColor", disabled].into_iter().enumerate() {
+                if step > 0 {
+                    let node = find(&mut engine, ["toggle", "remove"][step - 1]);
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                }
+                drain_scene(&mut engine, &mut scene);
+                let mut ink = |id| {
+                    let label = scene.item(find(&mut engine, id)).unwrap().children[0];
+                    let (colour, _) = scene.row::<exact_scene::TextColour>(label).unwrap();
+                    (colour.light, colour.dark)
+                };
+                let role = roles::role_of(roles::role(name).unwrap()).unwrap();
+                assert_eq!(ink("send"), (role.light, role.dark), "{} {name}", $links);
+                assert_eq!(ink("send") == ink("toggle"), name != disabled, "{}", $links);
+                let red = roles::role_of(roles::role("-exact-system-red").unwrap()).unwrap();
+                let (plain, remove) = (ink("toggle"), ink("remove"));
+                let expected = [plain, (red.light, red.dark)][step % 2];
+                assert_eq!(remove, expected, "{} {step}", $links);
+                let mut height = |id| scene.item(find(&mut engine, id)).unwrap().node.height;
+                assert_eq!(height("remove"), height("toggle"), "{} {step}", $links);
+                heights.push(height("remove"));
+            }
+            heights
+        }};
     }
+    let release = check!("/grouped-button.links.rs", StyleColumn::Ios);
+    let development = check!("/grouped-button.ios-development.rs", StyleColumn::Web);
+    assert_eq!(development, release);
+    let shared = check!(
+        exact_core_link::apple_window(false, true),
+        "the shared iOS host",
+        StyleColumn::Web
+    );
+    assert_eq!(shared, release);
+    let release = check!("/grouped-button.mac.rs", StyleColumn::Web);
+    let development = check!("/grouped-button.mac-development.rs", StyleColumn::Web);
+    assert_eq!(development, release);
+    let shared = check!(
+        exact_core_link::apple_window(true, true),
+        "the shared Mac host",
+        StyleColumn::Web
+    );
+    assert_eq!(shared, release);
+}
+
+/// Generated links read the opening gap of an optional header and the closing
+/// gap of a windowed section with an optional footer.
+#[test]
+fn products_space_a_windowed_section_with_an_optional_footer() {
+    macro_rules! check {
+        ($links:literal, $column:expr) => {{
+            const LINKS: Links = include!(concat!(env!("OUT_DIR"), $links));
+            let plan = Plan::decode(include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/optional-footer.plan"
+            )))
+            .unwrap();
+            let mut host = measured();
+            host.column = $column;
+            let mut engine = CoreEngine::<
+                { LINKS.data.is_some() },
+                { edits(&LINKS) },
+                { routes(&LINKS) },
+                { LINKS.selection() },
+            >::product(&plan, 7, host, LINKS.in_column(StyleColumn::Web))
+            .unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            drain_scene(&mut engine, &mut scene);
+            // The second day has the footer, and then the last one has it. The space below the last
+            // day is the margin that its footer chose.
+            for (step, below) in [17.328125, 0.].into_iter().enumerate() {
+                if step > 0 {
+                    let node = find(&mut engine, "choose-2");
+                    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+                    assert_eq!(engine.run(), Verdict::Accepted);
+                    drain_scene(&mut engine, &mut scene);
+                }
+                let frames = [0, 1, 2].map(|day| {
+                    let node = find(&mut engine, &format!("day-{day}"));
+                    let (_, y, _, height) = scene.window_frame(node).unwrap();
+                    [y, y + height]
+                });
+                let list = find(&mut engine, "days");
+                let (_, top, ..) = scene.window_frame(list).unwrap();
+                let (extent, _) = scene.row::<exact_scene::ScrollExtent>(list).unwrap();
+                let read = [
+                    frames[1][0] - frames[0][1],
+                    frames[2][0] - frames[1][1],
+                    top + extent.height - frames[2][1],
+                ];
+                assert_eq!(read, [35., 35., below], "{} {step}", $links);
+                let details = find(&mut engine, "details");
+                let summary = find(&mut engine, "summary");
+                let gap =
+                    scene.window_frame(summary).unwrap().1 - scene.window_frame(details).unwrap().1;
+                assert_eq!(gap, [35.328125, 0.][step], "{} {step}", $links);
+            }
+        }};
+    }
+    check!("/optional-footer.links.rs", StyleColumn::Ios);
+    // Mac and Android sessions open in the web column.
+    check!("/optional-footer.mac.rs", StyleColumn::Web);
+    check!("/optional-footer.android.rs", StyleColumn::Web);
 }
 
 #[test]
@@ -244,6 +342,8 @@ fn the_blur_guard_follows_keyed_labels_across_remounts() {
 fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
     const MAC: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac.rs"));
     const IOS: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-ios.rs"));
+    const DEVELOPMENT: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-mac-development.rs"));
+    const SHARED: Links = exact_core_link::apple_window(true, true);
     let plan = Plan::decode(include_bytes!(concat!(env!("OUT_DIR"), "/apple-form.plan"))).unwrap();
     const THEMED: Links = include!(concat!(env!("OUT_DIR"), "/apple-form-themed.rs"));
     let theme = Plan::decode(include_bytes!(concat!(
@@ -263,6 +363,8 @@ fn apple_grouped_cards_retain_the_window_ground_and_authored_fills() {
         ),
         (&plan, Some(IOS), solid, grey),
         (&plan, Some(MAC), overlay, (0, 0, 0.)),
+        (&plan, Some(DEVELOPMENT), overlay, (0, 0, 0.)),
+        (&plan, Some(SHARED), overlay, (0, 0, 0.)),
         (&plan, None, overlay, (0, 0, 0.)),
     ] {
         let mut inputs = measured();

@@ -92,7 +92,7 @@ test('only named portable glyphs ship and their tinted paths match literal SVG',
 test('dynamic image values refuse unsafe schemes through the actual scalar handler',async()=>{
   await send('Page.navigate',{url:`http://127.0.0.1:${server.port}/state`});
   await fixtureReady({evaluate},'source input',`!!document.querySelector('[data-testid="source-input"]')`);
-  for(const source of ['javascript:alert(1)','data:image/svg+xml,x','file:///image.svg','symbol:sf/flag.checkered','x\u0085y.svg']){
+  for(const source of ['javascript:alert(1)','data:image/svg+xml,x','file:///image.svg','x\u0085y.svg']){
     const result=await evaluate(`(()=>{const input=document.querySelector('[data-testid="source-input"]');input.value=${JSON.stringify(source)};try{input.oninput({target:input,isComposing:false,stopPropagation(){}});return 'accepted'}catch(e){return e.message}})()`);
     expect(result).toContain('imageSource needs http, https or a relative browser URL');
   }

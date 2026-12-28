@@ -24,6 +24,7 @@ import AppKit
     for name in [
       NSWindow.didMiniaturizeNotification, NSWindow.didDeminiaturizeNotification,
       NSWindow.didChangeOcclusionStateNotification,
+      NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification,
       NSWindow.didEnterFullScreenNotification, NSWindow.didExitFullScreenNotification,
     ] {
       center.addObserver(self, selector: #selector(changed), name: name, object: window)
@@ -53,6 +54,9 @@ import AppKit
       seen = !kept && (seen || visible)
       hidden = hidden || window.isMiniaturized || (seen && window.isVisible && !visible)
     }
-    return (host.isWindowKey && !hidden, hidden, kept, primary?.restores ?? 0)
+    // A window's sheet, alert or panel takes the keyboard and leaves the window the main one, until
+    // the person goes to another window or app.
+    let focused = host.isWindowKey || host.window?.isMainWindow == true
+    return (focused && !hidden, hidden, kept, primary?.restores ?? 0)
   }
 }

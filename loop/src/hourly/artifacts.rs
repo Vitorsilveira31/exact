@@ -1038,7 +1038,7 @@ record_carrier_output() {
  carrier=${generation%/*}
  case "$carrier" in */.exact/carrier|*/.exact/drawing) ;; *) return 0;; esac
  case "$key" in ''|*[!0-9a-f]*) return 0;; esac
- [ "${#key}" -eq 16 ] || return 0
+ [ "${#key}" -eq 64 ] || return 0
  {
   IFS= read -r header && IFS= read -r package &&
    [ "$header" = '[package]' ] && [ "$package" = 'name = "exact-carrier"' ]
@@ -1091,8 +1091,9 @@ pub(super) struct Guard {
     apple_session: bool,
     device_recipe: bool,
     carrier_cache: bool,
-    pub prebuilt: Vec<String>,
-    pub publishes: Option<String>,
+    prebuilt: Vec<String>,
+    publishes: Option<String>,
+    developer: Option<String>,
     pub shared_products: Vec<String>,
     pub simulator: bool,
     pub simctl_trace: Option<PathBuf>,
@@ -1222,6 +1223,7 @@ exec xcrun "$@"
             apple_session: false,
             device_recipe: false,
             carrier_cache: false,
+            developer: None,
             prebuilt: vec![],
             publishes: None,
             shared_products: vec![],
@@ -1234,6 +1236,25 @@ exec xcrun "$@"
     }
     pub fn own_target(&mut self, target: &Path) {
         self.target = Some(target.into());
+    }
+    pub fn catalogues(&mut self, unit: &crate::units::Unit) -> Result<(), String> {
+        self.prebuilt = unit.prebuilt.clone();
+        self.publishes = unit.publishes.clone();
+        // DEVELOPER_DIR keys Apple archives. A reader that resolves the default Xcode
+        // before launching a child must see the same key as the publisher.
+        if cfg!(target_os = "macos")
+            && self.prebuilt.iter().chain(&self.publishes).any(|r| r.starts_with("cache:apple-"))
+            && std::env::var_os("DEVELOPER_DIR").is_none_or(|s| s.is_empty())
+        {
+            let selected = capture(
+                &self.root,
+                &["/usr/bin/xcode-select", "-p"],
+                &[],
+                Some(Instant::now() + HELPER_LIMIT),
+            )?;
+            self.developer = Some(selected.trim_end().to_owned());
+        }
+        Ok(())
     }
     pub fn reserve_caches(&mut self, unit: Option<&crate::units::Unit>, resources: &[String]) {
         self.native_cache = unit.is_some_and(|unit| {
@@ -1268,6 +1289,9 @@ exec xcrun "$@"
         }
     }
     fn environment(&self, command: &mut Command) {
+        if let Some(developer) = &self.developer {
+            command.env("DEVELOPER_DIR", developer);
+        }
         command.env_remove("EXACT_HOURLY_TRACE_SIMCTL");
         if let Some(path) = &self.simctl_trace {
             command.env("EXACT_HOURLY_TRACE_SIMCTL", path);

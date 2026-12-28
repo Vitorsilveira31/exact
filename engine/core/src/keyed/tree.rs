@@ -7,7 +7,7 @@ use super::{
 use crate::scene_delta::Field;
 #[path = "siblings.rs"]
 mod siblings;
-pub use siblings::{Siblings, Subscriptions};
+pub use siblings::{Leaves, Refreshed, Siblings, Subscriptions, REFRESHES};
 
 /// Two-level sparse page table mapping `u32` IDs to `T` in O(1).
 pub struct Paged<T: Copy> {
@@ -655,7 +655,17 @@ pub fn place_prepared<V: Clone>(
     }
     if !pending.is_empty() {
         descend(
-            turn, pending, None, previous, next, text, same, publish, owned, literals,
+            turn,
+            pending,
+            None,
+            previous,
+            next,
+            text,
+            same,
+            publish,
+            owned,
+            literals,
+            &[],
         )?;
     }
     Ok(slots)
@@ -690,7 +700,7 @@ fn publish_from<V: Clone>(
     }
     let old = Some(previous.fields(id)).filter(|f| !f.is_empty());
     // Regional mounts have no static layout program to carry the container rule.
-    #[cfg(not(exact_core_product))]
+    #[cfg(exact_fixed_boxes)]
     if old.is_none()
         && turn.baked.is_some_and(|b| {
             turn.declaration(id)
@@ -704,11 +714,10 @@ fn publish_from<V: Clone>(
             Some(StyleOperand::Implied(StyleValue::Keyword(1))),
         )?;
     }
-    let style = |field: Field| matches!(field, Field::Style(..) | Field::Border { .. });
     for run in fields
         .get(start..)
         .ok_or(CoreFault::InvalidPlan)?
-        .chunk_by(|a, b| style(a.0) && style(b.0))
+        .chunk_by(|a, b| a.0.styles() && b.0.styles())
     {
         let apply = |turn: &mut Turn<'_>| {
             for (i, (field, value)) in run.iter().enumerate() {
@@ -732,7 +741,7 @@ fn publish_from<V: Clone>(
             turn.with_style_run(id, peer, run.len(), apply)?;
         } else {
             apply(turn)?;
-            if style(run[0].0) {
+            if run[0].0.styles() {
                 turn.share_inline_style(id, peer);
             }
         }
@@ -780,6 +789,7 @@ pub fn reconcile_siblings<V: Clone>(
         publish,
         None::<fn(&str, SlotId) -> bool>,
         literals,
+        siblings.map_or(&[], Siblings::refreshed),
     )
 }
 
@@ -808,6 +818,7 @@ pub fn reconcile_with<V: Clone>(
         publish,
         Some(owned),
         None,
+        siblings.map_or(&[], Siblings::refreshed),
     )
 }
 
@@ -926,6 +937,7 @@ fn descend<V: Clone>(
     publish: impl Fn(Field, &mut Turn<'_>, SlotId, Option<&V>) -> Result<(), CoreFault> + Copy,
     mut owned: Option<impl FnMut(&str, SlotId) -> bool>,
     literals: Option<StyleOf<V>>,
+    refreshed: &[(Rc<str>, Refreshed<V>)],
 ) -> Result<(), CoreFault> {
     // One recent slot per bucket for this walk only. A collision costs a miss.
     let mut peers = [None; 32];
@@ -951,7 +963,7 @@ fn descend<V: Clone>(
             attach(turn, parent)?;
         }
         if !parts.is_empty() {
-            ids = replaced.place(parts, turn, parent, &mut nodes, previous, text)?;
+            ids = replaced.place(parts, turn, parent, &mut nodes, refreshed, previous, text)?;
         } else {
             let compare = |held: &KeyedRow, node: &Node<V>, _| matches_row(held, node, text);
             let take = |node: &mut Node<V>| take_fields(node, text);
@@ -1032,6 +1044,11 @@ fn descend<V: Clone>(
             if !nested.is_empty() || !children.is_empty() || turn.collection(id).is_some() {
                 pending.push((id, children, nested));
             }
+        }
+    }
+    if REFRESHES {
+        for (_, rows) in refreshed {
+            rows.publish(turn, previous, same, publish)?;
         }
     }
     if partial {

@@ -1,0 +1,6 @@
+check = "cargo test --release -p exact-core-layout --test fresh of_the_day -- --ignored --nocapture"
+gate = false
+package = "exact-core-layout"
+paths = ["layout", "engine/core-layout", "engine/core/src"]
+platform = "linux"
+reason = "The sequences of the day that Linux draws. Linux admits other property values than macOS, so core-layout-fresh-day-hourly compares others."

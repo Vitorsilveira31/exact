@@ -1,0 +1,13 @@
+check = "cargo test -p exact-apple-tool --test uniform -- --ignored"
+
+builds = "Builds one simulator product with the uniform renderer, and its UI test."
+exclusive = ["simulator", "cache:apple-session"]
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["uniform", "painted", "apple", "scene", "engine", "gpu/metal"]
+requires = ["xcrun --find simctl"]
+
+reason = "In iOS, what the uniform renderer draws is where UIKit's views are: in a list that scrolls and over it, on a page that a push brings in, and in a dialog (LLP 1172.023.007 D15)."

@@ -11,7 +11,9 @@ extension ExactMacAppDelegate {
     }
     func places(_ title: String) -> [CGFloat] {
       window.layoutIfNeeded()
-      return ["plain", "computed", "measured"].flatMap { id in
+      return [
+        "plain", "computed", "measured", "symbol", "symbol-computed", "symbol-measured",
+      ].flatMap { id in
         precondition(view(id).accessibilityLabel() == title, "\(id) is not \(title)")
         return [view(id).frame.width, view("after-\(id)").frame.minX]
       }
@@ -22,11 +24,15 @@ extension ExactMacAppDelegate {
     let hide = places("Hide")
     print("SizingTitles \(reveal) \(hide)")
     precondition(hide[0] < reveal[0] - 20 && hide[1] < reveal[1] - 20)
-    precondition(hide[2...] == reveal[2...] && reveal[2] == reveal[0])
+    precondition(hide[2...5] == reveal[2...5] && reveal[2] == reveal[0])
+    precondition(reveal[6] > reveal[0] + 10 && hide[6] < reveal[6] - 20)
+    precondition(hide[8...] == reveal[8...] && reveal[8] == reveal[6])
     press("translate")
     let masquer = places("Masquer")
     press("plain")
     let afficher = places("Afficher le caractère")
+    print("SizingTitles \(masquer) \(afficher)")
     precondition(masquer[2...3] == afficher[2...3] && afficher[2] > reveal[2])
+    precondition(masquer[8...9] == afficher[8...9] && afficher[8] == afficher[6])
   }
 }

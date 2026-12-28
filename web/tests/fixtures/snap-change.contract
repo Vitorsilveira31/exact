@@ -1,0 +1,13 @@
+component SnapChange:
+  state current = ""
+  action settled(e: SnapEvent):
+    current = e.snapTargetInline?.id ?? ""
+  view:
+    column:
+      text current
+      scroll width="15rem" height=100 overflow-x="scroll" overflow-y="hidden" scroll-snap-type="x mandatory" scrollsnapchange=settled aria-label="Books":
+        row:
+          column id="a" width="9rem" height=90 flex-shrink=0 scroll-snap-align="center":
+            text "A"
+          column id="b" width="9rem" height=90 flex-shrink=0 scroll-snap-align="center":
+            text "B"

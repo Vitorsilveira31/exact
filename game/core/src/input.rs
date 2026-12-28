@@ -4,7 +4,7 @@
 //! Devices, bindings and gestures are a host's. A world sees actions and axes by
 //! name, and pointers in a view's own integer units. Each player/view has one
 //! logical pointer at a time; the hub suppresses competing contacts until they end.
-//! An opted-in game can also read the two logical contacts of one view.
+//! An opted-in game can also read each logical contact of one view.
 
 use crate::data::{DecodeError, Reader, Writer};
 use crate::sim::QueuedArgs;

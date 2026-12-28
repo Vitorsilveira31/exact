@@ -412,9 +412,9 @@ pub fn solve_closure(
             };
 
             let target_support = provider.targets.iter().find(|t| t.target == plan.target);
-            match target_support {
-                Some(ts) if ts.refusal_for_slice(slice_name).is_none() => {}
-                Some(ts) => {
+            match target_support.map(|ts| schema.slice_refusal(ts, slice_name)) {
+                Some(None) => {}
+                Some(Some(reason)) => {
                     errors.push(ClosureError {
                         code: "module.closure.declared-refusal",
                         subject: format!("{pkg}:{}:{}", provider.name, slice_name),
@@ -422,7 +422,7 @@ pub fn solve_closure(
                             "provider {:?} refuses target {}: {}",
                             provider.name,
                             plan.target.as_str(),
-                            ts.refusal_reason.as_deref().unwrap_or("unsupported")
+                            reason
                         ),
                         fix: "select a supported provider for this target or guard the call".into(),
                     });

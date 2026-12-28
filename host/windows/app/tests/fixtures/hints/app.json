@@ -1,0 +1,4 @@
+{
+  "app": { "id": "test.exact.hints", "name": "Hints" },
+  "web_tooltips": { "focus_delay_ms": 1500 }
+}

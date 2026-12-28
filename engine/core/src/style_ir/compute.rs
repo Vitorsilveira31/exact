@@ -46,13 +46,21 @@ impl StyleSite {
         kind: crate::layout_seam::LayoutKind,
         body: BodyFont,
         work: &TokenWork,
-        environment: Option<&crate::layout_seam::insets::Insets>,
+        environment: Option<(
+            &crate::layout_seam::insets::Insets,
+            &dyn Fn() -> [Option<i32>; 2],
+        )>,
         borders: Option<BorderGrid>,
     ) -> Result<ComputedStyle, CoreFault> {
-        let safe_area = environment.map(|e| e.values);
+        let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
+        let safe_area = environment.map(|(e, _)| e.values);
+        let reader = body;
+        let outer = reader.limited(parent.map_or(0, ComputedStyle::text_limit));
+        #[cfg_attr(not(exact_text_limit), allow(unused_mut))]
+        let mut body = outer;
         let mut style = ComputedStyle::default();
         style.font_size = body.size.units;
-        style.text.precise_size = body.size.precise;
+        style.text.precise_size = body.precise();
         if let Some(p) = parent {
             style.text = p.text;
             style.text.presence &= !8;
@@ -60,11 +68,21 @@ impl StyleSite {
             style.font_size = p.font_size;
             style.system_line = p.system_line;
         }
-        let rules = self.0.as_ref().map_or(&[][..], |ir| ir.rules.as_slice());
         let metadata = kind == crate::layout_seam::LayoutKind::Metadata;
         let mut declared = 0u128;
         let mut implied = 0u64;
-        if rules.is_empty() && inline.is_empty() {
+        // Translation gives even an unstyled label the initial content box.
+        // Keep the body font and safe area without linking the cascade.
+        if cfg!(exact_text_root) || (rules.is_empty() && inline.is_empty()) {
+            if cfg!(exact_text_root) {
+                if parent.is_some() || !inline.is_empty() {
+                    return Err(CoreFault::InvalidPlan);
+                }
+                if !rules.is_empty() {
+                    style.border_box = false;
+                    implied |= 1 << (StylePropId::BOX_SIZING.0 - 1);
+                }
+            }
             if let Some(p) = parent.filter(|p| p.has_custom_tokens()) {
                 style.tokens = tokens::resolve_tokens(Vec::new(), Some(p), work)?;
             }
@@ -104,6 +122,20 @@ impl StyleSite {
                 StyleOperand::Value(v) | StyleOperand::Implied(v) => Some(v),
                 StyleOperand::Var { token, fallback } => style.token(token).or(fallback),
             };
+            // Every size below reads the body, so the box's own limit comes first.
+            #[cfg(exact_text_limit)]
+            if let Some(StyleValue::Keyword(category)) = winners
+                [usize::from(StylePropId::MAX_TEXT_SIZE.0 - 1)]
+            .and_then(|op| resolve(&style, op))
+            .filter(|&v| StylePropId::MAX_TEXT_SIZE.accepts(v))
+            {
+                body = body.limited(category);
+                style.named = column.tracks_body();
+                if parent.is_none() {
+                    style.font_size = body.size.units;
+                    style.text.precise_size = body.precise();
+                }
+            }
             if safe_area.is_some() {
                 let display = winners[usize::from(StylePropId::DISPLAY.0 - 1)]
                     .and_then(|op| resolve(&style, op));
@@ -177,9 +209,13 @@ impl StyleSite {
                         style.named = true;
                         StyleValue::Points(column.length(id, body)?.to_bits())
                     } else if let StyleValue::Rem(bits) = v {
-                        style.named = column.tracks_body();
+                        style.named |= column.tracks_body();
                         let resolved = range::em_length(body.points(), f32::from_bits(bits))?;
-                        StyleValue::Points(resolved.to_bits())
+                        if prop.border_width_side().is_some() {
+                            StyleValue::Factor(resolved.to_bits())
+                        } else {
+                            StyleValue::Points(resolved.to_bits())
+                        }
                     } else if let StyleValue::Inset(inset) = v {
                         if style.inset_hidden {
                             continue;
@@ -209,9 +245,11 @@ impl StyleSite {
                         _ if prop.font_math()
                             && let Some(input) = v.math_input() =>
                         {
-                            use crate::layout_seam::insets::{FONT_ROOT, FONT_VIEWPORT};
+                            use crate::layout_seam::insets::{FONT_PANE, FONT_ROOT, FONT_VIEWPORT};
                             let font = environment
-                                .and_then(|e| e.font(input, body.points(), parent_font))
+                                .and_then(|(e, pane)| {
+                                    e.font(input, body.points(), parent_font, pane)
+                                })
                                 .ok_or(MalformedStyle)?;
                             if prop == StylePropId::LINE_HEIGHT {
                                 style.apply(
@@ -227,6 +265,9 @@ impl StyleSite {
                             }
                             if font.reads_root {
                                 insets_read |= u16::from(FONT_ROOT);
+                            }
+                            if font.reads_pane {
+                                insets_read |= u16::from(FONT_PANE);
                             }
                             if font.reads_viewport {
                                 insets_read |= u16::from(FONT_VIEWPORT);
@@ -300,7 +341,12 @@ impl StyleSite {
             style.set_extension(StylePropId::POINTER_EVENTS, StyleValue::Keyword(0))?;
         }
         // A style that is not computed again when the body changes cannot rely on having its size.
-        let at_body = style.named && style.text.size(style.font_size) == body.points();
+        let at_body = style.named && style.text.size(style.font_size) == reader.points();
+        // A host draws a text without a size row at the reader's size, so a limit sends one.
+        #[cfg(exact_text_limit)]
+        if body != outer {
+            style.text.presence |= 1;
+        }
         style.text.author(
             implied,
             style.written,
@@ -309,9 +355,24 @@ impl StyleSite {
             at_body,
             &mut style.inherits,
         );
+        #[cfg(exact_host_appkit)]
+        if reader.app_selected()
+            && matches!(
+                kind,
+                crate::layout_seam::LayoutKind::Field
+                    | crate::layout_seam::LayoutKind::Select
+                    | crate::layout_seam::LayoutKind::Button
+            )
+        {
+            style.text.presence |= 1;
+        }
         if let Some(p) = parent.filter(|_| style.inherits & INHERITS_COLOR != 0) {
             style.color = p.color;
             style.dark = p.dark;
+            #[cfg(exact_theme_modes)]
+            {
+                style.ink = p.ink;
+            }
         }
         if super::ANDROID_IMAGE_SIZES && !kind.is_top_layer() {
             let definite = style
@@ -365,6 +426,25 @@ impl ComputedStyle {
             [1 | 4, 2 | 3] | [1, 0] => false,
             _ => self.display == Display::Flex && self.flex_direction == super::FlexDirection::Row,
         }
+    }
+
+    /// Whether a scroll container starts at the right edge of its content and continues to the
+    /// left (CSS Overflow 3 §2.2). Of the reversed containers, only the ones that can scroll count.
+    /// Content that is hidden at the left stays there.
+    pub fn scrolls_left(&self) -> bool {
+        use super::{Direction, FlexDirection};
+        let wraps_back = self.display == Display::Flex
+            && self.flex_direction == FlexDirection::Column
+            && self.wrap == 2;
+        !matches!(self.overflow[0], 1 | 4) && (self.direction == Direction::Rtl) != wraps_back
+    }
+
+    /// Whether both axes clip. Beside `hidden`, the other axis computes to a clipped value
+    /// (CSS Overflow 3 §3.1), and `clip` leaves it as it is.
+    pub fn clips(&self) -> bool {
+        const HIDDEN: u16 = 1;
+        const CLIP: u16 = 4;
+        matches!(self.overflow, [HIDDEN, _] | [_, HIDDEN] | [CLIP, CLIP])
     }
 
     pub fn justify_items(&self) -> Option<u16> {

@@ -11,18 +11,24 @@ description = "The account link: sign-in, the account sources and one account's 
 doctest = false
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_page)', 'cfg(exact_bundle_version)', 'cfg(exact_root_settings)'] }
+
+[features]
+stream-retirement = ["exact-engine-origin/event-streams"]
 
 [dependencies]
 exact-auth-oauth = { path = "../oauth" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-collection-api = { path = "../../store/collection-api" }
+exact-core-engine = { path = "../../engine/core-engine" }
 exact-engine-api = { path = "../../engine/api" }
 exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-home = { path = "../../engine/origin-home" }
 exact-origin-start = { path = "../../engine/origin-start" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-partition-writer = { path = "../../engine/partition-writer" }
 exact-plan = { path = "../../plan" }
+exact-plan-observe = { path = "../../plan/observe" }
 exact-secrets = { path = "../../secrets" }
 exact-store-api = { path = "../../store/api" }
 exact-store-file-host = { path = "../../store/file-host" }

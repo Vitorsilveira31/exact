@@ -58,9 +58,10 @@ impl Renderer {
     /// Has every producer added from here on record what selects its shader's
     /// text (`Registrar::shader_part`), for a sink that asks: a game's build
     /// baking its bundle, or a host whose device compiles no source. A renderer
-    /// that never asks records nothing. Refused once a producer was added.
+    /// that never asks records nothing. The first request is refused once a
+    /// producer was added.
     pub fn record_selections(&mut self) -> Result<(), String> {
-        if !self.slots.is_empty() {
+        if !self.record && !self.slots.is_empty() {
             return Err(
                 "selections are recorded from before the first producer; fix: \
                         ask for them on a renderer with no producer"

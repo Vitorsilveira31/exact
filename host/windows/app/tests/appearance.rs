@@ -134,6 +134,38 @@ fn seeded_high_contrast_replaces_every_colour_and_ends() {
     assert_eq!(colours(&display, everything), before);
 }
 
+#[test]
+fn seeded_high_contrast_keeps_the_default_dimming_behind_a_dialog() {
+    let mut display = open(
+        r#"component App:
+  view:
+    column:
+      button "Plain" commandfor="plain" command="show-modal" testId="plain"
+      button "Edit" commandfor="edit" command="show-modal" testId="edit"
+      dialog id="plain" aria-label="Plain":
+        text "Plain"
+      dialog id="edit" aria-label="Edit" color-scheme="dark":
+        ::backdrop:
+          background-color="light-dark(red, blue)"
+          backdrop-filter="blur(4px)"
+        text "Edit"
+"#,
+    );
+    click(&mut display, "edit");
+    assert_eq!(pixel(&display, 390, 390), 0x0000ff);
+    display.host.set_contrast(Some(SYSTEM));
+    show(&mut display);
+    let dimmed = pixel(&display, 390, 390);
+    send(
+        &mut display,
+        Input::Stroke("Escape", Held::default(), false),
+    );
+    show(&mut display);
+    assert_ne!(pixel(&display, 390, 390), dimmed);
+    click(&mut display, "plain");
+    assert_eq!(pixel(&display, 390, 390), dimmed);
+}
+
 /// The picture itself stays as it is, and each tint shows as text of its colour does.
 #[test]
 fn seeded_high_contrast_replaces_the_tint_of_a_picture() {

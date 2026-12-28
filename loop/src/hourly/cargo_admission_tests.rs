@@ -70,7 +70,7 @@ fn verifier_can_build_the_carrier_for_an_app_outside_the_checkout() {
 
     let repo = Repo::new();
     let app = Repo::new();
-    let carrier = ".exact/carrier/0123456789abcdef";
+    let carrier = &format!(".exact/carrier/{}", "0".repeat(64));
     let manifest = app.directory.path().join(carrier).join("Cargo.toml");
     app.write(&format!("{carrier}/Cargo.toml"), &format!("{CARRIER_PACKAGE}\n[workspace]\n"));
     app.write(&format!("{carrier}/src/main.rs"), "fn main() {}\n");
@@ -127,15 +127,22 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     let repo = Repo::new();
     let external = Repo::new();
     let external_root = external.directory.path().canonicalize().unwrap();
+    // The build names a carrier's folder by the 64 digits of its key.
+    let [own, empty, other] = ["0", "1", "2"].map(|digit| digit.repeat(64));
+    let carriers = [
+        (&own, CARRIER_PACKAGE),
+        (&empty, ""),
+        (
+            &other,
+            "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\n[[bin]]\nname = \"exact-carrier\"\n",
+        ),
+    ];
     for fixture in [&repo, &external] {
         fixture.write("toolchain/device/release.toml", "[profile.release]\nopt-level = 1\n");
         for kind in ["carrier", "drawing"] {
-            fixture.write(&format!(".exact/{kind}/0123456789abcdef/Cargo.toml"), CARRIER_PACKAGE);
-            fixture.write(&format!(".exact/{kind}/1123456789abcdef/Cargo.toml"), "");
-            fixture.write(
-                &format!(".exact/{kind}/2123456789abcdef/Cargo.toml"),
-                "[package]\nname = \"fixture\"\nversion = \"0.0.0\"\n[[bin]]\nname = \"exact-carrier\"\n",
-            );
+            for (key, manifest) in &carriers {
+                fixture.write(&format!(".exact/{kind}/{key}/Cargo.toml"), manifest);
+            }
         }
     }
     repo.write("override.toml", "[build]\ntarget-dir = 'other'\n");
@@ -143,7 +150,14 @@ fn cargo_output_selectors_used_by_hourly_rows_are_admitted() {
     repo.write("target/linking-control/.keep", "");
     let cases: &[(&[&str], &str, i32)] = &[
         (
-            &["apple-tool-app-worker"],
+            &[
+                "apple-tool-app-worker", "apple-tool-control-probes", "apple-tool-alerts-ignored",
+                "apple-sheet-dismissal-focus-defect", "apple-tool-duo-navigation",
+                "apple-tool-duo-sheets", "apple-tool-tab-phase", "apple-tool-simulator-share",
+                "apple-tool-canvas-registry-links", "apple-tool-delivery-simulator",
+                "apple-tool-modal-dialog-animations-ignored", "apple-tool-native-bar-ignored",
+                "apple-tool-text-styles-ignored", "apple-tool-core-products",
+            ],
             r#"product="$EXACT_HOURLY_PRODUCTS/simulator-fixture-core-release"
 directory="$product/rust-core"
 snapshot="$directory/remap-rustc-$digest"
@@ -246,6 +260,28 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             0,
         ),
         (
+            &["apple-native-control-sequences", "defects-ios-simulator"],
+            r#"directory="$CARGO_TARGET_DIR/rust-native-keys"
+snapshot="$CARGO_TARGET_DIR/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml \
+  --config "build.rustflags=['--cfg','exact_key_routes']" \
+  --config "build.build-dir='$directory/inputs-$digest'" --config "build.rustc-wrapper='$snapshot'""#,
+            0,
+        ),
+        (
+            &["apple-tool-product-paths-ignored", "apple-tool-core-products"],
+            r#"directory="$CARGO_TARGET_DIR/rust-defaults"
+snapshot="$directory/remap-rustc-$digest"
+mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
+  --target-dir "$directory" --config toolchain/device/release.toml \
+  --config "build.rustflags=['--cfg','exact_literal_timers']" \
+  --config "build.build-dir='$directory/inputs-$digest'" --config "build.rustc-wrapper='$snapshot'""#,
+            0,
+        ),
+        (
             &["apple-tool-catalogue-reuse-ignored", "apple-tool-product-paths-ignored"],
             r#"cd "$fixture" && CARGO_TARGET_DIR="$fixture/target" EXACT_HOURLY_PRIVATE_TARGET="$fixture/target" cargo test --help --no-run"#,
             0,
@@ -292,27 +328,27 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         ),
         (
             &["session-verify-ignored", "engine-carrier-built-ignored", "session-calls-cli-ignored", "session-calls-cli-lib-ignored"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/0123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/$own/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
             0,
         ),
         (
             &["apple-tool-publish-device"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/0123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/$own/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
             125,
         ),
         (
             &["session-verify-ignored"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/1123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/$empty/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
             125,
         ),
         (
             &["session-verify-ignored"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/2123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/carrier/$other/Cargo.toml" --target-dir "$fixture/.exact/carrier/target""#,
             125,
         ),
         (
             &["session-ios-app-calls"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --target-dir .exact/carrier/target --manifest-path .exact/carrier/0123456789abcdef/Cargo.toml"#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --target-dir .exact/carrier/target --manifest-path .exact/carrier/$own/Cargo.toml"#,
             0,
         ),
         (
@@ -322,22 +358,22 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
         ),
         (
             &["session-verify-ignored", "session-ios-resident-canvas", "session-ios-canvas-composition", "apple-tool-recorded-canvas"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --config "build.rustflags=['--cfg','exact_canvas_draw']" --manifest-path "$fixture/.exact/drawing/0123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --config "build.rustflags=['--cfg','exact_canvas_draw']" --manifest-path "$fixture/.exact/drawing/$own/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
             0,
         ),
         (
             &["apple-tool-publish-device"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/0123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/$own/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
             125,
         ),
         (
             &["session-verify-ignored"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/1123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/$empty/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
             125,
         ),
         (
             &["session-verify-ignored"],
-            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/2123456789abcdef/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
+            r#"env -u CARGO_TARGET_DIR cargo build --help --manifest-path "$fixture/.exact/drawing/$other/Cargo.toml" --target-dir "$fixture/.exact/drawing/target""#,
             125,
         ),
         (
@@ -440,7 +476,7 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
                 guard.reserve_caches(Some(unit), &job.exclusive);
                 guard.shell(
                     &format!(
-                        "fixture='{}'; published='{}'; digest={digest}; fixture_published='{}'; fixture_digest={fixture_digest}; {invocation}",
+                        "own={own}; empty={empty}; other={other}; fixture='{}'; published='{}'; digest={digest}; fixture_published='{}'; fixture_digest={fixture_digest}; {invocation}",
                         external_root.display(),
                         published.display(),
                         fixture_published.display(),
@@ -1391,4 +1427,28 @@ fn builds_its_archive_with_the_device_recipe(row: &str, cache: &str, name: &str)
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn simulator_catalogue_and_controls_inherit_the_same_developer_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let units = Units::load(workspace, None).unwrap();
+    let developer = |row: &str| {
+        let unit = units.units.iter().find(|u| u.id == row).expect(row);
+        let mut guard = Guard::new(dir.path(), dir.path(), false, 1).unwrap();
+        guard.catalogues(unit).unwrap();
+        let output = guard.shell_command("printenv DEVELOPER_DIR").output().unwrap();
+        assert!(output.status.success(), "{row} has no DEVELOPER_DIR");
+        let path = String::from_utf8(output.stdout).unwrap();
+        assert!(!path.trim().is_empty(), "{row}");
+        path
+    };
+    let selected = developer("apple-tool-publish-simulator");
+    for row in
+        ["apple-native-control-sequences", "defects-ios-simulator", "apple-tool-publish-device"]
+    {
+        assert_eq!(developer(row), selected, "{row}");
+    }
 }

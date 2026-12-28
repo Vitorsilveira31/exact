@@ -1,13 +1,22 @@
 #![cfg(windows)]
 #[path = "field/window.rs"]
 mod desktop;
+#[path = "field/readback.rs"]
+mod readback;
 use desktop::{show, window};
 use exact_windows_editor::{
-    tsf::{Binding, Line, Motion, Store},
+    tsf::{Binding, Font, FontList, Line, Motion, Store, Typeface},
     Document, Field,
 };
 use std::time::Instant;
-use windows::{core::Result, Win32::Foundation::RECT};
+use windows::{
+    core::{w, Result, PCWSTR},
+    Win32::{
+        Foundation::*,
+        Graphics::{DirectWrite::*, Gdi::*},
+        UI::Input::KeyboardAndMouse::{GetFocus, SetFocus},
+    },
+};
 
 #[test]
 #[ignore = "measure the single-line editor on a dedicated Windows desktop in release mode"]
@@ -60,6 +69,83 @@ fn single_line_local_paint_cost() -> Result<()> {
             "{name} n=50 p50={:?} p95={:?} max={:?}",
             times[24], times[47], times[49]
         );
+    }
+    Ok(())
+}
+
+/// The installed families `names` as one `font-family` list.
+unsafe fn installed(names: &[PCWSTR]) -> Result<Vec<Font>> {
+    let factory: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+    let mut system = None;
+    factory.GetSystemFontCollection(&mut system, false)?;
+    let system = system.unwrap();
+    let font = |name: &PCWSTR| {
+        let (mut at, mut exists) = (0, Default::default());
+        system.FindFamilyName(*name, &mut at, &mut exists)?;
+        assert!(exists.as_bool(), "this computer has no {}", name.display());
+        let (weight, slant) = (DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL);
+        let family = system.GetFontFamily(at)?;
+        Ok(Font {
+            collection: system.clone(),
+            family: name.to_hstring(),
+            weight,
+            slant,
+            font: family.GetFirstMatchingFont(weight, DWRITE_FONT_STRETCH_NORMAL, slant)?,
+        })
+    };
+    names.iter().map(font).collect()
+}
+
+#[test]
+#[ignore = "requires a private Windows desktop"]
+fn seeded_a_field_and_its_placeholder_take_a_lacking_letter_from_the_next_family() -> Result<()> {
+    let window = window()?;
+    let hwnd = window.0;
+    show(hwnd)?;
+    // Hide the caret. With no previous focus, SetFocus returns a null handle.
+    unsafe {
+        if GetFocus() == hwnd {
+            SetFocus(None)?;
+        }
+    }
+    let rect = RECT {
+        left: 16,
+        top: 16,
+        right: 464,
+        bottom: 76,
+    };
+    let painted = |value: &str, names: &[PCWSTR]| -> Result<Vec<u32>> {
+        let field = Field {
+            session: 1,
+            generation: 1,
+            node: 1,
+        };
+        let store = Store::new(hwnd, Document::new(field, 1, value).unwrap());
+        store.set_typeface(Some(Typeface {
+            family: w!("Segoe UI"),
+            list: FontList::new(unsafe { installed(names)? }),
+            size: 32.,
+            weight: 400,
+            italic: false,
+            rtl: false,
+            spacing: 0.,
+            tabular: false,
+            height: 44.,
+            baseline: 34.,
+            wrap: None,
+        }))?;
+        let line = Line::new()?.with_placeholder("Time", 0x000000ff)?;
+        line.paint(&store, rect, 96)?;
+        readback::pixels_across(hwnd, rect, rect.right - rect.left)
+    };
+    // This font of symbols has no letters.
+    let (symbols, next) = (w!("Segoe MDL2 Assets"), w!("Georgia"));
+    let lacks = |c: char| unsafe { installed(&[symbols])?[0].font.HasCharacter(c.into()) };
+    assert!(!lacks('T')?.as_bool());
+    for value in ["Time", ""] {
+        let wanted = painted(value, &[next])?;
+        assert!(wanted == painted(value, &[symbols, next])?, "{value:?}");
+        assert!(wanted != painted(value, &[symbols])?, "{value:?}");
     }
     Ok(())
 }

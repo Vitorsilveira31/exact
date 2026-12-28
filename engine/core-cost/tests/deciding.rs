@@ -1,12 +1,10 @@
 //! The deciding readings: each Rows operation, `engine/cost`'s own Rows turns and Notes'
 //! turns at 10, 1,000 and 10,000 rows, in retired instructions with `engine/cost`'s
-//! allocator, warm-ups and the cheapest complete turn, by phase. The subjects are the current engine at 16
-//! points as `engine/cost` brackets it (input, take, acknowledgement), the same at 16 and
-//! at 17 points with its layout read in its own bracket before each take (`-split`), the
-//! core as its product links it, and the core with every link answering at run time, as
-//! the earlier readings ran it. The host's application is read in its own bracket and left
-//! out of every total. Every kept frame of each core is compared with the current
-//! engine's at 16 points, the body font both subjects read.
+//! allocator, warm-ups and the cheapest complete turn, by phase. The subject is the core as
+//! its product links it. Each of its readings has an absolute bound, and its growth with the
+//! number of rows has a law. The core with every link answering at run time runs beside it,
+//! so that every kept frame of the two can be compared. The host's application is read in
+//! its own bracket and left out of every total.
 //!
 //! The counter these readings take exists only on macOS, so the file compiles only there.
 #![cfg(target_os = "macos")]
@@ -16,6 +14,7 @@ mod resident;
 use exact_core_cost::drive::{
     agree, by_kind, cheapest, consecutive, rows_op_with, total, Consecutive, Op, Options,
 };
+use exact_core_cost::judge::EDIT;
 use exact_core_cost::*;
 use exact_engine_cost::Sample;
 use serde_json::{json, Value};
@@ -26,10 +25,16 @@ const SIZES: [usize; 3] = [10, 1_000, 10_000];
 
 fn none<E>(_: &E) {}
 
+/// The bounds hold for the recipe that ships. It alone compiles this crate at level "z".
 fn release() {
     assert!(
         !cfg!(debug_assertions),
         "cost requires cargo test --release"
+    );
+    assert_eq!(
+        env!("EXACT_COST_OPT_LEVEL"),
+        "z",
+        "run cargo test --release --config toolchain/device/release.toml"
     );
 }
 
@@ -54,8 +59,8 @@ fn cell(v: &[Sample]) -> Value {
         "revisions": v[0].revisions})
 }
 
-/// Runs `reading` for each subject in turn, warm-ups first, compares each core's frames
-/// with the 16-point current engine's on every reading, and drops the frames after.
+/// Runs `reading` for each subject in turn, warm-ups first, compares the frames of each
+/// pair on every reading, and drops the frames after.
 fn subjects(
     names: &[&str],
     mut reading: impl FnMut(&str) -> Sample,
@@ -98,7 +103,7 @@ const COMPARED: [(&str, &str); 1] = [("core-dynamic", "core")];
 
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
-fn rows_on_both_engines() {
+fn rows_within_their_bounds() {
     release();
     let rows = exact_engine_cost::rows_plan();
     assert_eq!(
@@ -132,25 +137,24 @@ fn rows_on_both_engines() {
                 },
                 &COMPARED,
             );
-            let head = json!({"n": n, "op": op.name(n), "body_bytes": v[0][0].body_bytes});
             let name = op.name(n);
-            let ratio =
-                cell(&v[1])["total"].as_f64().unwrap() / cell(&v[0])["total"].as_f64().unwrap();
-            failures.extend(decided(&name, n, ratio, &classes));
+            let head = json!({"n": n, "op": name, "body_bytes": v[0][0].body_bytes});
+            let read = cell(&v[1])["total"].as_f64().unwrap();
+            failures.extend(over(&ROWS_MOST, &name, n, read));
+            failures.extend(unequal(&name, n, &classes));
             if name.starts_with("press") {
-                presses.push((name.clone(), n, cell(&v[1])["total"].as_f64().unwrap()));
+                presses.push((name.clone(), n, read));
             }
             report("DECIDING", head, &ROWS, &v, classes);
         }
     }
-    // A press grows at most 1.25 times from 10 rows to each larger size.
     for (name, n, at) in &presses {
         let small = presses
             .iter()
             .find(|p| p.0 == *name && p.1 == SIZES[0])
             .unwrap()
             .2;
-        if *n != SIZES[0] && at / small > 1.25 {
+        if *n != SIZES[0] && at / small > EDIT {
             failures.push(format!(
                 "{name}: grows {:.2} times from 10 rows",
                 at / small
@@ -163,49 +167,77 @@ fn rows_on_both_engines() {
     assert!(failures.is_empty(), "{} bounds fail", failures.len());
 }
 
-/// The largest product reading across the three sizes, to the nearest hundredth,
-/// plus 0.02 for variation between builds (LLP 1190 C9.2).
-const ROW_BOUNDS: [(&str, f64); 9] = [
-    ("insert-head", 0.81),
-    ("insert-middle", 0.79),
-    ("insert-tail", 0.74),
-    ("remove-head", 0.86),
-    ("remove-middle", 0.84),
-    ("remove-tail", 0.78),
-    ("move-head-to-tail", 0.85),
-    ("boot", 0.88),
-    ("reply-all", 0.98),
+/// The most instructions each reading may take at each of [`SIZES`]: the reading when its
+/// bound was last set and 5 % more. A turn that costs more on purpose raises its bound in
+/// the change that makes it so.
+type Most = (&'static str, [u64; 3]);
+const ROWS_MOST: [Most; 17] = [
+    ("boot", [1_250_000, 99_700_000, 1_100_000_000]),
+    ("press-head", [106_000, 125_000, 146_000]),
+    ("press-middle", [106_000, 126_000, 148_000]),
+    ("press-tail", [107_000, 126_000, 145_000]),
+    ("reply-equal", [72_100, 2_760_000, 28_100_000]),
+    ("reply-one-head", [151_000, 2_990_000, 29_600_000]),
+    ("reply-one-middle", [151_000, 3_000_000, 29_700_000]),
+    ("reply-one-tail", [152_000, 3_020_000, 29_900_000]),
+    ("reply-all", [479_000, 48_100_000, 530_000_000]),
+    ("insert-head", [438_000, 20_200_000, 209_000_000]),
+    ("insert-middle", [370_000, 12_100_000, 124_000_000]),
+    ("insert-tail", [288_000, 3_550_000, 33_700_000]),
+    ("remove-head", [358_000, 20_300_000, 209_000_000]),
+    ("remove-middle", [290_000, 12_300_000, 124_000_000]),
+    ("remove-tail", [218_000, 3_440_000, 32_900_000]),
+    ("move-head-to-tail", [338_000, 21_800_000, 226_000_000]),
+    // An M5 Max reads about 2,000 more than an M4 here, half in each of the two brackets.
+    ("scroll-one-row", [18_900, 18_900, 18_900]),
 ];
-const NOTES_OPEN: f64 = 1.39;
+const NOTES_MOST: [Most; 7] = [
+    ("open", [1_920_000, 126_000_000, 1_330_000_000]),
+    ("list-reply", [213_000, 3_720_000, 36_200_000]),
+    ("equal-reply", [115_000, 3_660_000, 34_700_000]),
+    ("press-to-detail", [817_000, 857_000, 909_000]),
+    ("type", [155_000, 165_000, 178_000]),
+    ("back", [328_000, 349_000, 388_000]),
+    ("save-and-refresh", [348_000, 3_850_000, 36_300_000]),
+];
+const NOTES_CONSECUTIVE_MOST: [Most; 7] = [
+    ("open", [1_940_000, 127_000_000, 1_330_000_000]),
+    ("list-reply", [234_000, 3_740_000, 36_200_000]),
+    ("equal-reply", [136_000, 3_680_000, 34_700_000]),
+    ("press-to-detail", [820_000, 854_000, 908_000]),
+    ("type", [169_000, 182_000, 205_000]),
+    ("back", [348_000, 374_000, 395_000]),
+    ("save-and-refresh", [363_000, 3_880_000, 36_300_000]),
+];
+const CONSECUTIVE_MOST: [Most; 5] = [
+    ("press-head", [106_000, 123_000, 137_000]),
+    ("press-middle", [107_000, 124_000, 140_000]),
+    ("press-tail", [107_000, 124_000, 138_000]),
+    ("notes-type", [154_000, 164_000, 186_000]),
+    ("reply-one-head", [184_000, 3_020_000, 29_600_000]),
+];
 
-/// The bound an operation the record says passes is held to against the current engine,
-/// at every size, and its frames' class: every frame of both cores equal.
-fn decided(name: &str, n: usize, ratio: f64, classes: &[String]) -> Vec<String> {
-    let mut out = vec![];
-    let bound = match name.split('-').next() {
-        Some("press") => Some(2.),
-        Some("reply") if name.starts_with("reply-one") => Some(2.),
-        _ => ROW_BOUNDS.iter().find(|&&(op, _)| op == name).map(|x| x.1),
-    };
-    if let Some(b) = bound.filter(|&b| ratio > b) {
-        out.push(format!(
-            "{name} at {n}: {ratio:.3} times the current engine, over {b:.3}"
-        ));
-    }
-    for c in classes {
-        if !c.ends_with(": Equal") {
-            out.push(format!("{name} at {n}: {c}"));
-        }
-    }
-    out
+/// The failure of a reading over its bound. A reading without a bound fails too.
+fn over(table: &[Most], name: &str, n: usize, read: f64) -> Option<String> {
+    let at = SIZES.iter().position(|&size| size == n).unwrap();
+    let most = table
+        .iter()
+        .find(|(op, _)| *op == name)
+        .map_or(0, |x| x.1[at]);
+    (read > most as f64).then(|| format!("{name} at {n}: {read:.0} instructions, over {most}"))
+}
+
+/// A failure for each compared pair whose frames are not all equal.
+fn unequal(name: &str, n: usize, classes: &[String]) -> Vec<String> {
+    let differs = classes.iter().filter(|c| !c.ends_with(": Equal"));
+    differs.map(|c| format!("{name} at {n}: {c}")).collect()
 }
 
 /// `engine/cost`'s own Rows turns, run unchanged on each subject: the first-row press, an
-/// equal reply, one changed row and every row changed. `engine-cost` is the current engine
-/// as that crate constructs it, at 17 points; its take holds layout and publication.
+/// equal reply, one changed row and every row changed.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
-fn cost_rows_turns_on_both_engines() {
+fn cost_rows_turns() {
     release();
     let plan = exact_engine_cost::rows_plan();
     let decoded = decode(&plan);
@@ -234,27 +266,14 @@ fn cost_rows_turns_on_both_engines() {
 /// Notes' JSON decoding allowance, instructions a byte (LLP 1190 C9).
 const NOTES_DECODE: f64 = 122.;
 /// A flat operation, and a reply's action residual, grow at most 1.25 times from 10 to
-/// 10,000 notes; cold construction and bulk work at most 12 times per tenfold.
+/// 10,000 rows; cold construction and bulk work at most 12 times per tenfold.
 const FLAT: f64 = 1.25;
-const BULK: f64 = 12. * 12. * 12.;
 
 #[derive(Clone, Copy, Debug)]
 enum Law {
     Flat,
     Residual,
     Bulk,
-}
-
-/// One Notes operation's bars as LLP 1190 states them: whether it is held to twice the
-/// current engine at every size, the growth law it answers to, and what the record says
-/// of each, met or missed, for a single turn and for 200 consecutive turns.
-#[derive(Clone, Copy)]
-struct Bar {
-    name: &'static str,
-    twice: bool,
-    law: Law,
-    met: [bool; 2],
-    consecutive: [bool; 2],
 }
 
 /// One subject at one size: the engine's work, its action (every input bracket) and the
@@ -265,6 +284,8 @@ struct Read {
     action: f64,
     bytes: usize,
 }
+
+type Reads = std::collections::BTreeMap<usize, Read>;
 
 impl Read {
     fn of(v: &[Sample]) -> Self {
@@ -326,153 +347,51 @@ fn growths(law: Law, at: impl Fn(usize) -> Read) -> Vec<(usize, usize, f64, f64)
         .collect()
 }
 
-/// Judges `bar` on each size's current-engine and core readings, prints the verdict under
-/// `tag`, and returns a failure for each bar whose verdict is not the one the record
-/// states: a met bound that fails, or a missed one that now holds.
-fn judge(
-    tag: &str,
-    bar: &Bar,
-    reads: &std::collections::BTreeMap<usize, [Read; 2]>,
-) -> Vec<String> {
-    let ratios: Vec<f64> = SIZES
-        .iter()
-        .map(|n| reads[n][1].total / reads[n][0].total)
-        .collect();
-    let [small, large] = [reads[&SIZES[0]], reads[&SIZES[2]]];
-    let core = growth(bar.law, small[1], large[1]);
-    let current = growth(bar.law, small[0], large[0]);
-    let bound = match bar.law {
-        Law::Flat | Law::Residual => FLAT,
-        Law::Bulk => BULK,
-    };
-    let twice = ratios.iter().all(|r| *r <= 2.);
-    let judged = growths(bar.law, |n| reads[&n][1]);
-    let grows = judged
-        .iter()
-        .all(|&(_, _, g, b)| exact_engine_cost::law(g, b, None).is_ok());
-    let residuals: Vec<f64> = SIZES.iter().map(|n| reads[n][1].residual()).collect();
+/// Judges one operation's readings by its bounds and its law and prints them under `tag`.
+fn judge(tag: &str, name: &str, law: Law, most: &[Most], reads: &Reads) -> Vec<String> {
+    let judged = growths(law, |n| reads[&n]);
     println!(
         "{tag} {}",
-        json!({"op": bar.name, "ratios": ratios, "twice": bar.twice.then_some(twice),
-            "law": format!("{:?}", bar.law), "bound": bound, "core_growth": core,
-            "current_growth": current, "grows_within": grows, "core_residuals": residuals,
-            "judged": judged,
+        json!({"op": name, "law": format!("{law:?}"), "judged": judged,
             "reads": format!("{reads:?}")})
     );
-    let mut out = vec![];
-    if bar.name == "open" {
-        for (n, &ratio) in SIZES.iter().zip(&ratios) {
-            if ratio > NOTES_OPEN {
-                out.push(format!(
-                    "{tag} open at {n}: {ratio:.3} times the current engine, over {NOTES_OPEN}"
-                ));
-            }
+    let mut out: Vec<String> = SIZES
+        .iter()
+        .filter_map(|&n| over(most, name, n, reads[&n].total))
+        .collect();
+    for (from, to, growth, bound) in judged {
+        if exact_engine_cost::law(growth, bound, None).is_err() {
+            out.push(format!(
+                "{name}: grows {growth:.2} times from {from} to {to}, over {bound}"
+            ));
         }
     }
-    if bar.twice && twice != bar.met[0] {
-        out.push(format!(
-            "{tag} {}: twice the current engine is {}, the record says {}",
-            bar.name,
-            if twice { "met" } else { "missed" },
-            if bar.met[0] { "met" } else { "missed" }
-        ));
-    }
-    if grows != bar.met[1] {
-        out.push(format!(
-            "{tag} {}: growth {judged:?} (from, to, growth, bound) is {}, the record says {}",
-            bar.name,
-            if grows { "met" } else { "missed" },
-            if bar.met[1] { "met" } else { "missed" }
-        ));
+    for f in &mut out {
+        f.insert_str(0, &format!("{tag} "));
     }
     out
 }
 
-/// Notes' operations, by `engine/cost`'s turn number and as the consecutive driver names
-/// them, with the record's verdicts.
-const NOTES_BARS: [(usize, Bar); 7] = [
-    (
-        1,
-        Bar {
-            name: "open",
-            twice: false,
-            law: Law::Bulk,
-            met: [true, true],
-            consecutive: [true, true],
-        },
-    ),
-    (
-        2,
-        Bar {
-            name: "list-reply",
-            twice: false,
-            law: Law::Residual,
-            met: [true, true],
-            consecutive: [true, true],
-        },
-    ),
-    (
-        3,
-        Bar {
-            name: "equal-reply",
-            twice: false,
-            law: Law::Residual,
-            met: [true, true],
-            consecutive: [true, true],
-        },
-    ),
+/// The law of each Notes operation, by `engine/cost`'s turn number and as the consecutive
+/// driver names it.
+const NOTES_LAWS: [(usize, &str, Law); 7] = [
+    (1, "open", Law::Bulk),
+    (2, "list-reply", Law::Residual),
+    (3, "equal-reply", Law::Residual),
     // The root is laid out again and asks its columns, whose cached answers settle the
     // question without a visit to the list's rows (LLP 1190 C4): the turn is flat.
-    (
-        4,
-        Bar {
-            name: "press-to-detail",
-            twice: true,
-            law: Law::Flat,
-            met: [true, true],
-            consecutive: [true, true],
-        },
-    ),
-    (
-        5,
-        Bar {
-            name: "type",
-            twice: true,
-            law: Law::Flat,
-            met: [true, true],
-            consecutive: [true, true],
-        },
-    ),
-    // As the press to the detail: the list's column answers from the job's cache.
-    (
-        6,
-        Bar {
-            name: "back",
-            twice: true,
-            law: Law::Flat,
-            met: [true, true],
-            consecutive: [true, true],
-        },
-    ),
-    (
-        7,
-        Bar {
-            name: "save-and-refresh",
-            twice: false,
-            law: Law::Residual,
-            met: [true, true],
-            consecutive: [true, true],
-        },
-    ),
+    (4, "press-to-detail", Law::Flat),
+    (5, "type", Law::Flat),
+    (6, "back", Law::Flat),
+    (7, "save-and-refresh", Law::Residual),
 ];
 
-/// `engine/cost`'s seven Notes turns on the real plan: the current engine at 16 points,
-/// the core as its product links it and with every link, every frame compared. Each
-/// turn is judged by the law LLP 1190 states for it on the core as its product links
-/// it, and each verdict is asserted to be the one the record states.
+/// `engine/cost`'s seven Notes turns on the real plan. The core as its product links it is
+/// held to each turn's bounds and to the law LLP 1190 states for it, and every frame is
+/// compared with the core with every link.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
-fn notes_on_both_engines() {
+fn notes_within_their_bounds() {
     release();
     let plan = notes_plan();
     assert_eq!(
@@ -482,11 +401,10 @@ fn notes_on_both_engines() {
     );
     let decoded = decode(&plan);
     let names = ["core-dynamic", "core"];
-    let mut reads =
-        std::collections::BTreeMap::<usize, std::collections::BTreeMap<usize, [Read; 2]>>::new();
+    let mut reads = std::collections::BTreeMap::<usize, Reads>::new();
     let mut failures = vec![];
     for n in SIZES {
-        for (turn, bar) in &NOTES_BARS {
+        for (turn, name, _) in &NOTES_LAWS {
             let (mut v, classes) = subjects(
                 &names,
                 |name| match name {
@@ -509,46 +427,33 @@ fn notes_on_both_engines() {
                     s.body_bytes = bytes;
                 }
             }
-            for c in &classes {
-                if !c.ends_with(": Equal") {
-                    failures.push(format!("{} at {n}: {c}", bar.name));
-                }
-            }
-            reads
-                .entry(*turn)
-                .or_default()
-                .insert(n, [Read::of(&v[0]), Read::of(&v[1])]);
+            failures.extend(unequal(name, n, &classes));
+            reads.entry(*turn).or_default().insert(n, Read::of(&v[1]));
             report("WHOLE", json!({"n": n, "turn": turn}), &names, &v, classes);
         }
     }
-    for (turn, bar) in &NOTES_BARS {
-        failures.extend(judge("WHOLE-BAR", bar, &reads[turn]));
+    for (turn, name, law) in NOTES_LAWS {
+        failures.extend(judge("WHOLE-BAR", name, law, &NOTES_MOST, &reads[&turn]));
     }
     for f in &failures {
         println!("DECIDED {f}");
     }
-    assert!(
-        failures.is_empty(),
-        "{} verdicts differ from the record",
-        failures.len()
-    );
+    assert!(failures.is_empty(), "{} bounds fail", failures.len());
 }
 
 /// Each Notes operation taken 200 times in a row on one engine at 10, 1,000 and 10,000
 /// notes (a cold open 20 times, each on a fresh engine), each followed by a shown read, on
-/// the core as its product links it and on the current engine at 16 points, after two
-/// warm-up runs. The first, second and last turns keep their frames, taken outside every
-/// bracket, and each is compared with the current engine's. Each operation is judged by
-/// its law on the means, and each verdict is asserted to be the one the record states.
+/// the core as its product links it and with every link, after two warm-up runs. The first,
+/// second and last turns keep their frames, taken outside every bracket, and are compared
+/// between the two. Each operation's means are held to its bounds and its law.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
-fn notes_consecutive_turns_on_both_engines() {
+fn notes_consecutive_turns_within_their_bounds() {
     use exact_core_cost::drive::{notes_consecutive, NotesTurn};
     release();
     const TIMES: usize = 200;
     let decoded = decode(product::notes::BYTES);
-    let mut reads =
-        std::collections::BTreeMap::<&str, std::collections::BTreeMap<usize, [Read; 2]>>::new();
+    let mut reads = std::collections::BTreeMap::<&str, Reads>::new();
     let mut failures = vec![];
     for n in SIZES {
         for turn in NotesTurn::ALL {
@@ -590,39 +495,36 @@ fn notes_consecutive_turns_on_both_engines() {
                     other => failures.push(format!("{} at {n}, turn {k}: {other:?}", turn.name())),
                 }
             }
-            let pair = [Read::mean(&both[0]), Read::mean(&both[1])];
-            line["ratio"] = json!(pair[1].total / pair[0].total);
-            reads.entry(turn.name()).or_default().insert(n, pair);
+            let read = Read::mean(&both[1]);
+            reads.entry(turn.name()).or_default().insert(n, read);
             println!("WHOLE-CONSECUTIVE {line}");
         }
     }
-    for (_, bar) in &NOTES_BARS {
-        let bar = Bar {
-            met: bar.consecutive,
-            ..*bar
-        };
-        failures.extend(judge("WHOLE-CONSECUTIVE-BAR", &bar, &reads[bar.name]));
+    for (_, name, law) in NOTES_LAWS {
+        let most = &NOTES_CONSECUTIVE_MOST;
+        failures.extend(judge(
+            "WHOLE-CONSECUTIVE-BAR",
+            name,
+            law,
+            most,
+            &reads[name],
+        ));
     }
     for f in &failures {
         println!("DECIDED {f}");
     }
-    assert!(
-        failures.is_empty(),
-        "{} verdicts differ from the record",
-        failures.len()
-    );
+    assert!(failures.is_empty(), "{} bounds fail", failures.len());
 }
 
 /// Consecutive turns on one engine: 200 shown presses of one row, 200 shown characters
 /// typed into Notes and 200 one-row replies, each with the shown press that follows
-/// it, at 10, 1,000 and 10,000 rows on the core as its product links it and on the current
-/// engine at 16 points. A shown input's acceptance reads the shown snapshot, so each turn
-/// pays for what the publications before it deferred. Each run is read after two warm-up
-/// runs; the mean and the worst turn are reported beside each other, and the press, the
-/// typed character and the one-row reply are held to twice the current engine's mean.
+/// it, at 10, 1,000 and 10,000 rows on the core as its product links it. A shown input's
+/// acceptance reads the shown snapshot, so each turn pays for what the publications before
+/// it deferred. Each run is read after two warm-up runs. The mean and the worst turn are
+/// reported beside each other, and the mean is held to its bound.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
-fn consecutive_turns_on_both_engines() {
+fn consecutive_turns_within_their_bounds() {
     release();
     const TIMES: usize = 200;
     let rows = decode(product::rows::BYTES);
@@ -636,40 +538,23 @@ fn consecutive_turns_on_both_engines() {
             Consecutive::Type,
             Consecutive::Reply(0),
         ] {
-            let run = |linked: bool| match (kind, linked) {
-                (Consecutive::Type, true) => {
-                    consecutive(product::notes::core(&notes), n, kind, TIMES)
-                }
-                (Consecutive::Type, false) => consecutive(core(&notes).unwrap(), n, kind, TIMES),
-                (_, true) => consecutive(product::rows::core(&rows), n, kind, TIMES),
-                (_, false) => consecutive(core(&rows).unwrap(), n, kind, TIMES),
+            let run = || match kind {
+                Consecutive::Type => consecutive(product::notes::core(&notes), n, kind, TIMES),
+                _ => consecutive(product::rows::core(&rows), n, kind, TIMES),
             };
-            let mut line = json!({"n": n, "op": kind.name(n), "turns": TIMES});
-            let mut means = [0.; 2];
-            for (k, (name, linked)) in [("core-dynamic", false), ("core", true)]
-                .into_iter()
-                .enumerate()
-            {
-                for _ in 0..WARMUPS {
-                    run(linked);
-                }
-                let v = run(linked);
-                let mean = v.iter().sum::<u64>() as f64 / v.len() as f64;
-                let worst = *v.iter().max().unwrap();
-                let at = v.iter().position(|&w| w == worst).unwrap();
-                means[k] = mean;
-                line[name] = json!({"mean": mean, "worst": worst, "worst_at": at,
-                    "first": v[0], "least": v.iter().min()});
+            for _ in 0..WARMUPS {
+                run();
             }
-            let ratio = means[1] / means[0];
-            line["ratio"] = json!(ratio);
-            println!("CONSECUTIVE {line}");
-            if ratio > 2. {
-                failures.push(format!(
-                    "{} at {n}: {ratio:.3} times the current engine's mean",
-                    kind.name(n)
-                ));
-            }
+            let v = run();
+            let mean = v.iter().sum::<u64>() as f64 / v.len() as f64;
+            let worst = *v.iter().max().unwrap();
+            let at = v.iter().position(|&w| w == worst).unwrap();
+            println!(
+                "CONSECUTIVE {}",
+                json!({"n": n, "op": kind.name(n), "turns": TIMES, "mean": mean, "worst": worst,
+                    "worst_at": at, "first": v[0], "least": v.iter().min()})
+            );
+            failures.extend(over(&CONSECUTIVE_MOST, &kind.name(n), n, mean));
         }
     }
     for f in &failures {
@@ -729,54 +614,43 @@ fn every_interval_and_every_larger_size_is_judged() {
     assert!(holds(Law::Flat, [100., 110., 120.]));
 }
 
-/// Seed each named operation just over the bound at which it passes.
+/// Seed: a reading one instruction over its bound, a reading without a bound and a frame
+/// that differs are each refused.
 #[test]
-fn an_edit_over_its_bound_is_refused() {
-    let equal = ["core: Equal".to_string()];
-    for (name, limit) in ROW_BOUNDS {
-        if name.starts_with("insert-") || name.starts_with("remove-") || name.starts_with("move-") {
-            assert!(limit <= 1.5, "{name} exceeds the list edit ceiling");
+fn a_reading_over_its_bound_is_refused() {
+    for table in [
+        &ROWS_MOST[..],
+        &NOTES_MOST,
+        &NOTES_CONSECUTIVE_MOST,
+        &CONSECUTIVE_MOST,
+    ] {
+        for (name, most) in table {
+            for (n, most) in SIZES.into_iter().zip(most) {
+                assert_eq!(over(table, name, n, *most as f64), None);
+                assert!(over(table, name, n, *most as f64 + 1.).is_some());
+            }
         }
-        assert!(decided(name, 10, limit, &equal).is_empty());
-        assert_eq!(decided(name, 10, limit + 0.001, &equal).len(), 1);
+        assert!(over(table, "unnamed", 10, 1.).is_some());
     }
-    assert_eq!(
-        decided("insert-tail", 10, 0.5, &["core: Unit".to_string()]).len(),
-        1
-    );
+    assert!(unequal("open", 10, &["core: Equal".into()]).is_empty());
+    assert_eq!(unequal("open", 10, &["core: Unit".into()]).len(), 1);
 }
 
-/// Seed: the press to the detail and Back, recorded as met, pass on flat readings within
-/// twice the current engine, and are refused where the core grows 1.3 times from 10 notes
-/// or reads over twice the current engine at one size.
+/// Seed: a flat operation passes on flat readings within its bounds, and is refused where it
+/// grows 1.3 times from 10 notes, and where it also reads over its bound at one size.
 #[test]
-fn a_met_verdict_is_refused_on_readings_that_miss() {
-    let reads = |core: [f64; 3]| {
-        let of = |total: f64| Read {
+fn readings_that_miss_a_law_or_a_bound_are_refused() {
+    let most = [("back", [120, 120, 200])];
+    let failures = |totals: [f64; 3]| {
+        let read = |total| Read {
             total,
             action: total,
             bytes: 0,
         };
-        SIZES
-            .iter()
-            .zip(core)
-            .map(|(&n, total)| (n, [of(100.), of(total)]))
-            .collect::<std::collections::BTreeMap<_, _>>()
+        let reads = SIZES.into_iter().zip(totals.map(read)).collect();
+        judge("SEED", "back", Law::Flat, &most, &reads).len()
     };
-    for (_, bar) in NOTES_BARS {
-        if !["press-to-detail", "back"].contains(&bar.name) {
-            continue;
-        }
-        for bar in [
-            bar,
-            Bar {
-                met: bar.consecutive,
-                ..bar
-            },
-        ] {
-            assert!(judge("SEED", &bar, &reads([110., 112., 115.])).is_empty());
-            assert_eq!(judge("SEED", &bar, &reads([110., 112., 143.])).len(), 1);
-            assert_eq!(judge("SEED", &bar, &reads([110., 112., 210.])).len(), 2);
-        }
-    }
+    assert_eq!(failures([110., 112., 115.]), 0);
+    assert_eq!(failures([110., 112., 143.]), 1);
+    assert_eq!(failures([110., 112., 210.]), 2);
 }

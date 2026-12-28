@@ -1,4 +1,4 @@
-check = "cargo test --locked -p exact-linux --features commands,signed-live,clipboard --lib"
+check = "cargo test --locked -p exact-linux --features commands,origin,tray,signed-live,clipboard,clipboard-rich,documents,script-http,transfers --lib"
 
 gate = false
 platform = "linux"
@@ -6,4 +6,4 @@ package = "exact-linux"
 paths = ["host/linux"]
 requires = ["pkg-config --atleast-version=4.14 gtk4"]
 
-reason = "Compile and run the GTK desktop's library tests with app commands, signed live updates and the clipboard, which no other unit builds."
+reason = "Compile and run the GTK desktop's library tests with app commands, status items, signed live updates, the clipboard, drags, document libraries and requests from app.ts, which no other unit builds."

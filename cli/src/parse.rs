@@ -301,6 +301,7 @@ fn declared(grammar: &Grammar, op: Option<&OpSpec>, word: &str) -> bool {
 /// A value read as its declared type; a path must name a file under `cwd`.
 fn read_arg(spec: &ArgSpec, value: &str, cwd: &Path) -> Result<Arg, String> {
     match (spec.kind, spec.range) {
+        (ArgKind::String, _) if spec.many => Ok(Arg::Strings(vec![value.to_string()])),
         (ArgKind::String, _) => Ok(Arg::String(value.to_string())),
         (ArgKind::Integer, Some((min, max))) => match value.parse() {
             Ok(n) if (min..=max).contains(&n) => Ok(Arg::Integer(n)),
@@ -332,17 +333,21 @@ fn read_args<'a>(
                 .actual(format!("`{}`", line.argv[first + 1..=last + 1].join(" ")))
                 .fix(help_fix(Some(op.verb)))
         };
-        let Entry::Vacant(entry) = args.entry(name) else {
-            let msg = format!("`--{name}` is given twice");
-            errors.push(refuse(ids::CLI_UNEXPECTED_ARGUMENT, msg, expected()));
-            continue;
+        let slot = match args.entry(name) {
+            // A malformed or missing value still counts as an occurrence.
+            Entry::Vacant(entry) => entry.insert(None),
+            Entry::Occupied(entry) if spec.many => entry.into_mut(),
+            Entry::Occupied(_) => {
+                let msg = format!("`--{name}` is given twice");
+                errors.push(refuse(ids::CLI_UNEXPECTED_ARGUMENT, msg, expected()));
+                continue;
+            }
         };
-        // A malformed or missing value still counts as an occurrence.
-        let slot = entry.insert(None);
         if let Some(value) = value {
-            match read_arg(spec, value, cwd) {
-                Ok(arg) => *slot = Some(arg),
-                Err(want) => {
+            match (read_arg(spec, value, cwd), &mut *slot) {
+                (Ok(Arg::Strings(mut more)), Some(Arg::Strings(all))) => all.append(&mut more),
+                (Ok(arg), slot) => *slot = Some(arg),
+                (Err(want), _) => {
                     let value = if first == last {
                         value
                     } else {
@@ -450,6 +455,11 @@ pub fn parse(
         }
         target
     });
+    let more = match &op.target {
+        Some(spec) if spec.many => std::mem::take(&mut rest),
+        _ => &[],
+    };
+    let more = more.iter().map(|&at| args[at].clone()).collect();
     for spec in op.args.iter().filter(|a| a.positional) {
         if let Some(&at) = rest.split_off_first() {
             values.push((at, at, spec, Some(args[at].as_str())));
@@ -495,10 +505,10 @@ pub fn parse(
     if !errors.is_empty() {
         return Err(errors);
     }
-    let (op, host, target, parsed) = if asked_help && !words.is_empty() {
-        (help, None, Some(op.verb.into()), Args::new())
+    let (op, host, target, more, parsed) = if asked_help && !words.is_empty() {
+        (help, None, Some(op.verb.into()), vec![], Args::new())
     } else {
-        (op, host, target, parsed)
+        (op, host, target, more, parsed)
     };
     let flags = grammar
         .flag_names(Some(op))
@@ -508,6 +518,7 @@ pub fn parse(
         verb: op.verb,
         host,
         target,
+        more,
         flags,
         args: parsed,
         argv,
@@ -631,9 +642,32 @@ mod tests {
                 Some(TargetSpec {
                     name: "app",
                     required: false,
+                    many: false,
                     help: "h",
                 }),
             ),
+            OpSpec {
+                args: &[ArgSpec {
+                    name: "on",
+                    kind: ArgKind::String,
+                    positional: false,
+                    many: true,
+                    omit_if_absent: true,
+                    required: false,
+                    help: "h",
+                    range: None,
+                }],
+                ..op(
+                    "test",
+                    &["web"],
+                    Some(TargetSpec {
+                        name: "file",
+                        required: false,
+                        many: true,
+                        help: "h",
+                    }),
+                )
+            },
         ]));
         Grammar {
             ops,
@@ -656,6 +690,38 @@ mod tests {
     fn a_verb_with_hosts_reads_its_host_then_its_target() {
         let r = parse_line("exact run ios shop").unwrap();
         assert_eq!((r.host, r.target.as_deref()), (Some("ios"), Some("shop")));
+    }
+
+    #[test]
+    fn only_a_row_that_takes_many_targets_reads_a_second() {
+        let r = parse_line("exact test web a b --help").unwrap();
+        assert_eq!((r.verb, r.more.len()), ("help", 0));
+        let r = parse_line("exact test web a b c").unwrap();
+        assert_eq!((r.host, r.target.as_deref()), (Some("web"), Some("a")));
+        assert_eq!(r.more, ["b", "c"]);
+        let input = r.input();
+        assert_eq!(input["more"], serde_json::json!(["b", "c"]));
+        assert_eq!(
+            parse_line("exact run ios a b").unwrap_err(),
+            ["cli.unexpected-argument"]
+        );
+    }
+
+    #[test]
+    fn an_argument_that_may_repeat_keeps_every_value() {
+        let r = parse_line("exact test web --on a file --on=b").unwrap();
+        assert_eq!(
+            (r.strings("on"), r.target.as_deref()),
+            (&["a".into(), "b".into()][..], Some("file"))
+        );
+        assert_eq!(r.input()["args"]["on"], serde_json::json!(["a", "b"]));
+        assert!(parse_line("exact test web")
+            .unwrap()
+            .strings("on")
+            .is_empty());
+        for line in ["exact test web --on a --on", "exact test web --on --on a"] {
+            assert_eq!(parse_line(line).unwrap_err(), ["cli.missing-argument"]);
+        }
     }
 
     #[test]

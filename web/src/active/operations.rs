@@ -7,10 +7,7 @@ pub(crate) fn reads_request_state(op: Opcode) -> bool {
 }
 
 pub(crate) fn reads_mutation(op: Opcode) -> bool {
-    matches!(
-        op,
-        Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation
-    )
+    op.reads_mutation()
 }
 
 // A resource index is the instruction's sole operand, including on the three requests.
@@ -38,6 +35,7 @@ pub(crate) fn reads_host(f: Stdlib) -> bool {
             | Stdlib::ElementsFromPoint
             | Stdlib::QuerySelectorAll
             | Stdlib::ScrollMetrics
+            | Stdlib::LangOf
     )
 }
 

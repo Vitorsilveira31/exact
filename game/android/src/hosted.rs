@@ -167,6 +167,25 @@ pub fn posted(event: AndroidEvent) -> Posted<DeviceEvent> {
                 phase,
             }),
         },
+        #[cfg(exact_game_multi_touch)]
+        AndroidEvent::Contact {
+            at,
+            slot,
+            phase,
+            points,
+        } => Posted::Device {
+            at,
+            event: DeviceEvent::Contact(
+                slot,
+                At {
+                    view: VIEW,
+                    at: points.map(f64::from),
+                    origin: [0.0; 2],
+                    ratio: 1.0,
+                    phase,
+                },
+            ),
+        },
         AndroidEvent::PadRemoved { at, device } => Posted::Device {
             at,
             event: DeviceEvent::Pad(device as u32, Pad::Left),

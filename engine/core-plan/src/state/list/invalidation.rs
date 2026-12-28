@@ -119,7 +119,9 @@ impl List {
         {
             for i in dirty_indices {
                 self.measured_reads.forget(i);
-                self.invalidate_row(index, &old.row(i).identity)?;
+                let id = &old.row(i).identity;
+                self.invalidate_row(index, id)?;
+                self.sections.forget(|key| key == id);
             }
             Ok(())
         } else {
@@ -148,6 +150,7 @@ impl List {
         for key in &keys {
             index.restore_estimate(key)?;
         }
+        self.sections.forget(|_| true);
         index.invalidate_all()
     }
 }

@@ -8,7 +8,7 @@
 //! two (LLP 1098 D1, D2).
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
 use contract_syntax::{Expr, File, Node, Span, TypeExpr};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// HTML's range replacement, with the field's id first (LLP 1069.001).
 pub(super) fn range_text_args(
@@ -38,14 +38,32 @@ pub(super) fn range_text_args(
     )
 }
 
-/// `setSelectionRange("id", start, end[, direction])`: HTML's method, its
-/// field named first by `id`.
+/// `setSelectionRange("id", start, end[, direction][, then=action(values)])`: HTML's method, its
+/// field named first by `id`. `then=` runs once with what the field has selected.
 pub(super) fn selection_range_args(
     args: &[Expr],
     scope: &Scope,
     shapes: &Shapes,
     span: Span,
 ) -> Result<(), TypeError> {
+    const ID: &str = "type-set-selection-range";
+    let usage = || {
+        err(
+            ID,
+            "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`. `then=action` comes last",
+            span,
+        )
+    };
+    let args = match args {
+        [args @ .., Expr::NamedArg(name, value, at)] if name == "then" => {
+            crate::checks::commands::then_option(ID, value, *at, scope, shapes)?;
+            args
+        }
+        _ => args,
+    };
+    if args.iter().any(|a| matches!(a, Expr::NamedArg(..))) {
+        return usage();
+    }
     let types: Vec<Ty> = args
         .iter()
         .map(|a| infer(a, scope, shapes))
@@ -55,11 +73,7 @@ pub(super) fn selection_range_args(
     {
         return Ok(());
     }
-    err(
-        "type-set-selection-range",
-        "`setSelectionRange(\"id\", start, end)` or `setSelectionRange(\"id\", start, end, \"backward\")`: the node's `id`, the UTF-16 offsets, and optionally `forward`, `backward` or `none`",
-        span,
-    )
+    usage()
 }
 
 /// The DOM event record a handler's event offers its action as an optional
@@ -73,26 +87,32 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
     match attr {
         // A `contextmenu` is DOM's `PointerEvent` too (UI Events): where the secondary click
         // was.
-        "pointerdown" | "pointerup" | "pointermove" | "contextmenu" => Some("PointerEvent"),
+        "pointerdown" | "pointerup" | "pointercancel" | "pointermove" | "contextmenu" => {
+            Some("PointerEvent")
+        }
         "dblclick" => Some("TapEvent"),
         "panrelease" => Some("PanEvent"),
+        "hover" => Some("HoverEvent"),
         "wheel" => Some("WheelEvent"),
-        "drop" | "dragenter" | "dragover" | "dragleave" => Some("DragEvent"),
+        "drop" | "dragenter" | "dragover" | "dragleave" | "dragend" => Some("DragEvent"),
         "atompress" => Some("AtomEvent"),
         "keydown" | "key" | "keycapture" | "keyup" => Some("KeyboardEvent"),
         "scroll" => Some("ScrollEvent"),
         "keyboardgeometrychange" => Some("KeyboardGeometryEvent"),
         // A scroll drag's release, as UIKit's `scrollViewWillEndDragging` gives it (:value`).
         "scrolldragend" => Some("ScrollDragEvent"),
+        "scrollsnapchange" => Some("SnapEvent"),
         "toggle" => Some("ToggleEvent"),
         // @ref LLP 1115.000 D5.5 — the history swipe the host tracks.
         "historyswipe" => Some("HistorySwipeEvent"),
-        "press" => Some("MouseEvent"),
+        "press" | "selectionpress" => Some("MouseEvent"),
+        // An image's `load` (`contract_syntax::typed_event`).
+        "imageload" => Some("ImageLoadEvent"),
         "copy" | "cut" | "paste" => Some("ClipboardEvent"),
         "selectionchange" => Some("Selection"),
         // The target as HTML's `input` and `change` leave it: its value, checked state and selection.
-        "input" | "change" | "beforeinput" => Some("InputEvent"),
-        "compositionend" => Some("CompositionEvent"),
+        "input" | "change" | "beforeinput" | "fieldselection" => Some("InputEvent"),
+        "compositionstart" | "compositionend" => Some("CompositionEvent"),
         "focus" | "blur" | "focusin" | "focusout" => Some("FocusEvent"),
         "resize" => Some("DOMRectReadOnly"),
         "intersect" => Some("IntersectionObserverEntry"),
@@ -111,6 +131,8 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "framenavigate" | "currententrychange" | "navigatesuccess" | "navigateerror" => {
             Some("FrameNavigation")
         }
+        // An iframe's `message` with `messageOrigins`.
+        "framemessage" => Some("FrameMessage"),
         // @ref LLP 1020.002 D5 — a guest's request for a window, by Chrome's `<webview>`
         // event and disposition names; and a download it started, by `DownloadItem` states.
         "newwindow" => Some("FrameNewWindow"),
@@ -123,6 +145,13 @@ pub fn event_record(attr: &str) -> Option<&'static str> {
         "userpromptopened" => Some("FrameUserPrompt"),
         _ => None,
     }
+}
+
+/// Whether `attr` can hand its action a `record` ([`event_record`]). A field's selection can
+/// come as a `TextRange`, which `commitTextRange` takes back (LLP 1258.001 D3.2).
+pub fn event_hands(attr: &str, record: &str) -> bool {
+    event_record(attr) == Some(record)
+        || record == exact_plan::TEXT_RANGE && matches!(attr, "fieldselection" | "selectionpress")
 }
 
 pub(super) fn declare(file: &File, shapes: &mut Shapes) {
@@ -146,6 +175,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("message".into(), Ty::String),
             ("recovering".into(), Ty::Bool),
         ],
+    );
+    // The engine's `input::frames::message` builds it in this order.
+    shapes.map.insert(
+        "FrameMessage".into(),
+        ["data", "origin", "id"]
+            .map(|f| (f.into(), Ty::String))
+            .to_vec(),
     );
     // @ref LLP 1020.002 D7 — the runner's `frame_navigation::other` builds it
     // in this order: the `app:/` path the command named, the PNG's size in
@@ -244,9 +280,9 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("clientY".into(), Ty::Number),
         ],
     );
-    // The runner's `ScrollDrag::value` builds it in this order: UIKit's release velocity, in
-    // CSS pixels per millisecond and signed as `scrollLeft` and `scrollTop` grow, then its
-    // `targetContentOffset` where the host knows it.
+    // The engine builds it in this order: the release velocity, in CSS pixels per millisecond
+    // and signed as `scrollLeft` and `scrollTop` grow, then the offsets where the scroller stops,
+    // where the host knows them, then whether it still moves after the release.
     let target = || Ty::Option(Box::new(Ty::Number));
     shapes.map.insert(
         "ScrollDragEvent".into(),
@@ -255,6 +291,24 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("velocityY".into(), Ty::Number),
             ("targetLeft".into(), target()),
             ("targetTop".into(), target()),
+            ("settling".into(), Ty::Bool),
+        ],
+    );
+    // The snapped element's authored `id`, empty without one as the DOM's is, and the key of the
+    // innermost loop row around it.
+    shapes.map.insert(
+        "SnapTarget".into(),
+        vec![
+            ("id".into(), Ty::String),
+            ("key".into(), Ty::Option(Box::new(Ty::String))),
+        ],
+    );
+    let snapped = || Ty::Option(Box::new(Ty::Record("SnapTarget".into())));
+    shapes.map.insert(
+        "SnapEvent".into(),
+        vec![
+            ("snapTargetBlock".into(), snapped()),
+            ("snapTargetInline".into(), snapped()),
         ],
     );
     shapes.map.insert(
@@ -288,6 +342,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("isComposing".into(), Ty::Bool),
         ],
     );
+    add_optional(shapes, "KeyboardEvent");
     shapes
         .map
         .insert("CompositionEvent".into(), vec![("data".into(), Ty::String)]);
@@ -313,18 +368,18 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("isComposing".into(), Ty::Bool),
         ],
     );
-    // DOM's `ClipboardEvent`, its data as plain text (`getData("text/plain")`)
-    // and its `clipboardData.files` as `app:/tmp/picked/` paths of copies the
-    // host made, image data with no file or text among them as a PNG:
-    // what a paste carries; empty on copy and cut, as the DOM's is until a
-    // listener sets it — the action writes the clipboard with `copyText`.
+    // Paste carries plain text and the same records as a file input. Copy and cut
+    // start empty because the action provides the contents with `copyText`.
     // `html` is `getData("text/html")`. It stays last: lowering leaves it out
     // of an app that does not read it.
     shapes.map.insert(
         "ClipboardEvent".into(),
         vec![
             ("text".into(), Ty::String),
-            ("files".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "files".into(),
+                Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
             ("html".into(), Ty::Option(Box::new(Ty::String))),
         ],
     );
@@ -350,7 +405,8 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     // content box, the button that changed and the buttons' bits (3 and 8
     // back, 4 and 16 forward), the pressure, the device, its id, the point
     // from the viewport (`frame()`'s space, LLP 1094 D11), and the modifiers
-    // held (a `MouseEvent`'s).
+    // held (a `MouseEvent`'s). `OPTIONAL_EVENT_FIELDS` come last: lowering leaves out the ones that the
+    // app does not read.
     shapes.map.insert(
         "PointerEvent".into(),
         vec![
@@ -367,11 +423,13 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("ctrlKey".into(), Ty::Bool),
             ("altKey".into(), Ty::Bool),
             ("metaKey".into(), Ty::Bool),
+            (PRIMARY_FIELD.into(), Ty::Bool),
         ],
     );
-    let own = |name: &String| name == CHARACTER_RANGE;
-    if !file.shapes.iter().map(|s| &s.name).any(own) && !file.enums.iter().map(|e| &e.name).any(own)
-    {
+    let declared = |name: &str| {
+        file.shapes.iter().any(|s| s.name == name) || file.enums.iter().any(|e| e.name == name)
+    };
+    if !declared(CHARACTER_RANGE) {
         // The character under the pointer in a `text`: UTF-16 offsets of the grapheme cluster in
         // the written string, end exclusive, as `Selection` counts them.
         shapes.map.insert(
@@ -382,6 +440,20 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
         let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
         pointer.push((CHARACTER_FIELD.into(), range));
     }
+    if !declared("PointerSample") {
+        shapes.map.insert(
+            "PointerSample".into(),
+            ["offsetX", "offsetY", "timeStamp"]
+                .map(|f| (f.into(), Ty::Number))
+                .into(),
+        );
+        let pointer = shapes.map.get_mut("PointerEvent").expect("declared above");
+        pointer.push((
+            "samples".into(),
+            Ty::List(Box::new(Ty::Record("PointerSample".into()))),
+        ));
+    }
+    add_optional(shapes, "PointerEvent");
     // What a `reorderdrop` action hears after the row's key and the key it
     // lands before, when it takes one more parameter (LLP 1094 D2): the
     // source list's `id` and the target's, SortableJS's `from` and `to`.
@@ -409,6 +481,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("offsetY".into(), Ty::Number),
         ],
     );
+    add_optional(shapes, "MouseEvent");
     // DOM's `WheelEvent`, in the order `exact_runner::WheelEvent` writes it: the point from
     // the node's content box, the deltas, `deltaMode` (0 pixels, 1 lines, 2 pages) and the
     // modifiers; a trackpad's pinch is a wheel with `ctrlKey`, as browsers deliver one.
@@ -430,16 +503,17 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("data".into(), Ty::String),
         ],
     );
-    // DOM's `DragEvent` at a `drop` of files, its `dataTransfer.files` as the `doc:` handles
-    // the host minted for them (LLP 1069.010 D1, as a picker's), in
-    // `exact_runner::DropEvent`'s order. A `dragenter` or `dragleave` has none: the DOM
-    // protects a drag's files until it drops.
+    // DOM's `DragEvent`. A `drop` of files has the record a file input hands for each file.
+    // A `dragenter` or `dragleave` has none: the DOM protects a drag's files until it drops.
     shapes.map.insert(
         "DragEvent".into(),
         [
             ("offsetX".into(), Ty::Number),
             ("offsetY".into(), Ty::Number),
-            ("files".into(), Ty::List(Box::new(Ty::String))),
+            (
+                "files".into(),
+                Ty::List(Box::new(Ty::Record("Picked".into()))),
+            ),
         ]
         .into_iter()
         .chain(modifiers)
@@ -451,6 +525,8 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
                 "items".into(),
                 Ty::List(Box::new(Ty::Record("DragDataItem".into()))),
             ),
+            // DOM's `dataTransfer.dropEffect`: what the drag does here, or did at its end.
+            ("dropEffect".into(), Ty::String),
         ])
         .collect(),
     );
@@ -531,6 +607,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
             ("width".into(), maybe()),
             ("height".into(), maybe()),
             ("duration".into(), maybe()),
+            (RELATIVE_PATH.into(), Ty::String),
         ],
     );
 }
@@ -559,39 +636,143 @@ fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
     })
 }
 
+const PICTURE: &str = "Image";
+
+fn declares_picture(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Named(name, _) => name == PICTURE,
+        TypeExpr::Option(t, _) | TypeExpr::List(t, _) | TypeExpr::BoundedList(t, ..) => {
+            declares_picture(t)
+        }
+        _ => false,
+    }
+}
+
+impl Shapes {
+    /// Whether `ty` is the built-in `Image`, and not an app's own type of that name.
+    pub fn is_picture(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Record(name) if name == PICTURE) && !self.declared.contains(PICTURE)
+    }
+}
+
 const CHARACTER_RANGE: &str = "CharacterRange";
 const CHARACTER_FIELD: &str = "characterRange";
+const PRIMARY_FIELD: &str = "isPrimary";
+/// The event fields that only an app that reads them has, in the order of each record.
+/// `getModifierState` of a lock key is one field for each name (`contract_syntax`'s parser).
+pub const OPTIONAL_EVENT_FIELDS: [&str; 19] = [
+    "PointerEvent.isPrimary",
+    "PointerEvent.characterRange",
+    "PointerEvent.samples",
+    "KeyboardEvent.target",
+    "KeyboardEvent.defaultPrevented",
+    r#"KeyboardEvent.getModifierState("CapsLock")"#,
+    r#"KeyboardEvent.getModifierState("NumLock")"#,
+    "MouseEvent.pointerType",
+    "MouseEvent.target",
+    "MouseEvent.defaultPrevented",
+    r#"MouseEvent.getModifierState("CapsLock")"#,
+    r#"MouseEvent.getModifierState("NumLock")"#,
+    "PointerEvent.target",
+    "PointerEvent.width",
+    "PointerEvent.height",
+    "PointerEvent.movementX",
+    "PointerEvent.movementY",
+    r#"PointerEvent.getModifierState("CapsLock")"#,
+    r#"PointerEvent.getModifierState("NumLock")"#,
+];
+
+/// Declare the optional fields of `record` after the ones it has.
+fn add_optional(shapes: &mut Shapes, record: &str) {
+    let fields = shapes.map.get_mut(record).expect("declared above");
+    for name in OPTIONAL_EVENT_FIELDS {
+        let (shape, field) = name.split_once('.').expect("a record and its field");
+        if shape != record || [PRIMARY_FIELD, CHARACTER_FIELD, "samples"].contains(&field) {
+            continue;
+        }
+        let ty = match field {
+            "target" | "pointerType" => Ty::String,
+            "width" | "height" | "movementX" | "movementY" => Ty::Number,
+            _ => Ty::Bool,
+        };
+        fields.push((field.into(), ty));
+    }
+}
 
 /// The field of a pointer event that takes a measurement of the text.
 pub(super) fn is_character(shape: &str, field: &str) -> bool {
     shape == "PointerEvent" && field == CHARACTER_FIELD
 }
 
+/// The place in [`OPTIONAL_EVENT_FIELDS`] of a field of an event.
+pub fn optional_field(shape: &str, field: &str) -> Option<usize> {
+    // Every read of a record comes here, and few are of an event.
+    if !matches!(shape, "KeyboardEvent" | "MouseEvent" | "PointerEvent") {
+        return None;
+    }
+    OPTIONAL_EVENT_FIELDS
+        .iter()
+        .position(|name| name.split_once('.') == Some((shape, field)))
+}
+
+/// The path of a picked file from the folder that the person chose, empty for any other file. It
+/// comes last: lowering leaves it out of an app that neither names it nor takes a folder.
+const RELATIVE_PATH: &str = "relativePath";
+
+/// Whether `Picked(…)` may leave out `field`, which is then empty.
+pub fn defaults_to_empty(shape: &str, field: &str) -> bool {
+    shape == "Picked" && field == RELATIVE_PATH
+}
+
+pub(super) fn name_path(shapes: &Shapes, shape: &str, field: &str) {
+    if defaults_to_empty(shape, field) {
+        shapes.keeps_paths.store(true, Ordering::Relaxed);
+    }
+}
+
 /// Without a read the event has no such field, so the plan needs nothing new of a host.
-pub(super) fn drop_unread_character(shapes: &mut Shapes) {
-    if shapes.reads_character.load(Ordering::Relaxed) {
-        return;
+pub(super) fn drop_unread_fields(shapes: &mut Shapes) {
+    if !shapes.keeps_paths.load(Ordering::Relaxed) {
+        if let Some(fields) = shapes.map.get_mut("Picked") {
+            fields.retain(|(name, _)| !defaults_to_empty("Picked", name));
+        }
     }
-    if let Some(fields) = shapes.map.get_mut("PointerEvent") {
-        fields.retain(|(name, _)| name != CHARACTER_FIELD);
+    let reads = shapes.reads_optional.clone();
+    for (name, read) in OPTIONAL_EVENT_FIELDS.iter().zip(reads.iter()) {
+        let (shape, field) = name.split_once('.').expect("a record and its field");
+        if !read.load(Ordering::Relaxed) {
+            if let Some(fields) = shapes.map.get_mut(shape) {
+                fields.retain(|(name, _)| name != field);
+            }
+        }
     }
 }
 
-const FIRST_DAY: &str = "firstDayOfWeek";
+/// The fields of the built-in clock record that cost an app something only when it reads them.
+const CLOCK_EXTRAS: [(&str, Ty); 2] = [("firstDayOfWeek", Ty::Number), ("direction", Ty::String)];
 
-/// The one field of the built-in clock record that needs a region's week.
-pub(super) fn is_first_day(shape: &str, field: &str) -> bool {
-    shape == "ExactTime" && field == FIRST_DAY
-}
+/// One mark for each of [`CLOCK_EXTRAS`].
+pub(crate) type ClockReads = [AtomicBool; CLOCK_EXTRAS.len()];
 
-/// Without a read the clock has no such field, as with [`drop_unread_character`].
-pub(super) fn drop_unread_first_day(shapes: &mut Shapes) {
-    let Some(read) = &shapes.reads_first_day else {
+pub(super) fn read_clock(shapes: &Shapes, shape: &str, field: &str) {
+    let Some(reads) = shapes.reads_clock.as_ref().filter(|_| shape == "ExactTime") else {
         return;
     };
-    if !read.load(Ordering::Relaxed) {
-        if let Some(fields) = shapes.map.get_mut("ExactTime") {
-            fields.retain(|(name, _)| name != FIRST_DAY);
+    if let Some(i) = CLOCK_EXTRAS.iter().position(|(name, _)| *name == field) {
+        reads[i].store(true, Ordering::Relaxed);
+    }
+}
+
+/// Without a read the clock has no such field, as with [`drop_unread_fields`].
+pub(super) fn drop_unread_clock(shapes: &mut Shapes) {
+    let Some(reads) = &shapes.reads_clock else {
+        return;
+    };
+    if let Some(fields) = shapes.map.get_mut("ExactTime") {
+        for ((extra, _), read) in CLOCK_EXTRAS.iter().zip(reads.iter()) {
+            if !read.load(Ordering::Relaxed) {
+                fields.retain(|(name, _)| name != extra);
+            }
         }
     }
 }
@@ -603,18 +784,47 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
         ("dblclick", 0, "TapEvent", &["offsetX", "offsetY"][..]),
         // The order of `GestureCommitKind::PanRelease`'s wire payload.
         ("panrelease", 2, "PanEvent", &["dx", "dy", "clause"]),
+        // The box under the pointer, from the viewport as `clientX` is, and DOM's `pointerType`.
+        (
+            "hover",
+            1,
+            "HoverEvent",
+            &["x", "y", "width", "height", "pointerType"],
+        ),
+        // The image's own `naturalWidth` and `naturalHeight`, in CSS pixels.
+        (
+            "load",
+            0,
+            "ImageLoadEvent",
+            &["naturalWidth", "naturalHeight"],
+        ),
     ] {
         if !shapes.map.contains_key(record)
             && !shapes.tagged_enums.contains_key(record)
             && takes_record(file, event, scalars)
         {
-            let fields = fields.iter().map(|f| (f.to_string(), Ty::Number));
+            let fields = fields.iter().map(|&field| {
+                let text = field == "pointerType";
+                (field.into(), if text { Ty::String } else { Ty::Number })
+            });
             shapes.map.insert(record.into(), fields.collect());
         }
     }
+    // A declared source that answers `Image` replies with a picture's bytes.
+    if (file.sources.iter()).any(|s| declares_picture(&s.shape))
+        && !shapes.tagged_enums.contains_key(PICTURE)
+    {
+        shapes.map.entry(PICTURE.into()).or_insert_with(|| {
+            vec![
+                ("src".into(), Ty::String),
+                ("width".into(), Ty::Number),
+                ("height".into(), Ty::Number),
+            ]
+        });
+    }
     shapes.map.entry("ExactTime".into()).or_insert_with(|| {
-        shapes.reads_first_day = Some(Default::default());
-        vec![
+        shapes.reads_clock = Some(Default::default());
+        let mut fields = vec![
             ("epochAtZero".into(), Ty::Number),
             ("utcOffset".into(), Ty::Number),
             ("locale".into(), Ty::String),
@@ -622,8 +832,9 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
             ("resolvedLocale".into(), Ty::String),
             ("timeZone".into(), Ty::String),
             ("seed".into(), Ty::Number),
-            (FIRST_DAY.into(), Ty::Number),
-        ]
+        ];
+        fields.extend(CLOCK_EXTRAS.map(|(name, ty)| (name.into(), ty)));
+        fields
     });
     shapes.map.entry("ExactAccount".into()).or_insert_with(|| {
         vec![

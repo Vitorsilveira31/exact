@@ -18,6 +18,7 @@
 //! @ref Ibex's design record 0059.000 — the six capabilities and their granularity
 
 use std::collections::BTreeSet;
+mod app_file;
 mod local;
 pub mod policy;
 mod presence;
@@ -25,6 +26,7 @@ pub mod process;
 pub mod sha256;
 pub mod subsumes;
 mod windows_path;
+pub use app_file::{app_path_refusal, AppFilePart, MAX_APP_FILE_PATH};
 pub use local::{is_cloud_metadata, is_local_network, is_service_type, DEVELOPMENT, LOCAL_NETWORK};
 pub use presence::{
     line_presence, presence_words, Policy, Presence, PLATFORM_WORDS, PRESENCE_PREFIX,

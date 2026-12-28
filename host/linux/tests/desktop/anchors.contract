@@ -1,0 +1,36 @@
+component App:
+  state shown = true
+  state picks = 0
+  action pick:
+    picks = picks + 1
+  action drop:
+    shown = false
+  view:
+    column width=400 height=400:
+      for id in ["A", "B"] key=id:
+        column position="relative":
+          row anchor-name="--field" width=300 height=40 justify-content="space-between":
+            text `Row ${id}` width=100
+            button `Open ${id}` text-align="center" popovertarget=`menu-${id}` testId=`open-${id}` width=80 height=40
+          column id=`menu-${id}` popover="auto" role="menu" position="absolute" position-anchor="--field" position-area="block-end span-inline-end" width=150:
+            button `Pick ${id}` anchor-name="--field" text-align="center" role="menuitem" press=pick testId=`item-${id}` width=150 height=40
+      row width=400 height=40:
+        button "Open late" text-align="center" popovertarget="late" testId="open-late" width=90 height=40
+        if shown:
+          row anchor-name="--late" width=60 height=40:
+            text "Late"
+      column id="late" popover="auto" role="menu" position="absolute" position-anchor="--late" position-area="block-end span-inline-end" width=150:
+        button "Drop" text-align="center" role="menuitem" press=drop testId="item-late" width=150 height=40
+      scroll width=200 height=60:
+        column height=100
+        row anchor-name="--below" width=60 height=40:
+          text "Below"
+      button "Open below" text-align="center" popovertarget="below" testId="open-below" width=100 height=40
+      column id="below" popover="auto" role="menu" position="absolute" position-anchor="--below" position-area="block-end span-inline-end" width=150:
+        button "Stay" text-align="center" role="menuitem" press=pick testId="item-below" width=150 height=40
+      button popovertarget="inside" testId="open-inside" width=150 height=40:
+        row width=150:
+          text "Open" width=100
+          text "inside" anchor-name="--inside" width=50 height=40
+      column id="inside" popover="auto" role="menu" position="absolute" position-anchor="--inside" position-area="block-end span-inline-end" width=150:
+        button "In" text-align="center" role="menuitem" press=pick testId="item-inside" width=150 height=40

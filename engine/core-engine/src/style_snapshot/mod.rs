@@ -208,10 +208,12 @@ pub(super) struct EvalState {
     pub(super) current_resources: Vec<bool>,
     pub(super) failed_resources: Vec<Option<Value>>,
     failure_reads: Option<Box<FailureReads>>,
-    pub(super) pending_mutations: Vec<bool>,
+    pub(super) pending_mutations: Vec<Value>,
     pub(super) mutation_failures: Vec<Value>,
     pub(super) routes: Option<Rc<Routes>>,
     pub(super) now_ms: f64,
+    /// The mode of the window, as the tuple that a token's slices count.
+    pub(super) mode: u32,
     pub(super) index: Rc<PlanIndex>,
     pub(super) cached_derives: RefCell<Vec<Option<Value>>>,
     scratch: RefCell<Vec<Scratch>>,
@@ -230,10 +232,11 @@ impl EvalState {
             tail: HashMap::new(),
             failed_resources: vec![None; n],
             failure_reads: None,
-            pending_mutations: vec![false; plan.mutations.len()],
+            pending_mutations: vec![Value::Bool(false); plan.mutations.len()],
             mutation_failures: vec![Value::NONE; plan.mutations.len()],
             routes,
             now_ms,
+            mode: 0,
             index: Rc::clone(index),
             cached_derives: RefCell::new(vec![None; plan.derives.len()]),
             scratch: RefCell::new(Vec::new()),
@@ -255,6 +258,20 @@ impl EvalState {
                 .collect()
         };
         self.resource_is_placeholder = placeholders;
+    }
+
+    /// The published page shows the clock and the page's facts as pending until its script reads
+    /// them. The engine holds the same values, but as answers.
+    fn unread_host_facts(&mut self) {
+        let plan = &self.index.plan;
+        for (i, unread) in static_resources(plan).1.into_iter().enumerate() {
+            if unread && exact_plan::runner_owned_source(plan.str(plan.resources[i].source)) {
+                self.pending_resources[i] = true;
+                self.resource_is_placeholder[i] = true;
+                self.current_resources[i] = false;
+                self.cached_derives.get_mut().fill(None);
+            }
+        }
     }
 
     fn init_slots(&mut self, include: impl Fn(usize, &exact_plan::SlotsRow) -> bool) {
@@ -512,19 +529,14 @@ impl Scope for DevScope<'_> {
     }
 
     fn mutation(&mut self, index: usize, failed: bool, _pc: usize) -> Result<Value, Trap> {
-        let b = if failed {
-            self.state
-                .mutation_failures
-                .get(index)
-                .is_some_and(|v| !matches!(v, Value::Option(None)))
-        } else {
-            self.state
-                .pending_mutations
-                .get(index)
-                .copied()
-                .unwrap_or(false)
-        };
-        Ok(Value::Bool(b))
+        if !failed {
+            let pending = self.state.pending_mutations.get(index);
+            return Ok(pending.cloned().unwrap_or(Value::Bool(false)));
+        }
+        let failure = self.state.mutation_failures.get(index);
+        Ok(Value::Bool(
+            failure.is_some_and(|v| !matches!(v, Value::Option(None))),
+        ))
     }
 
     fn mutation_failure(&mut self, index: usize, _pc: usize) -> Result<Value, Trap> {
@@ -844,12 +856,13 @@ fn build_snapshot(
     plan: Arc<Plan>,
     index: &PlanIndex,
     eval: EvalState,
+    owned: Option<exact_core_plan::OwnedState<'_>>,
     journal: &[String],
     root_font: Option<f32>,
     auto_padding: f32,
     row_ordinals: bool,
 ) -> Result<DevStyleSnapshot, String> {
-    let mut builder = Builder::new(&plan, index, &eval);
+    let mut builder = Builder::new(&plan, index, &eval, owned);
     builder.auto_padding = auto_padding;
     builder.row_ordinals = row_ordinals;
     builder.journal.extend_from_slice(journal);
@@ -897,7 +910,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     fn project_session(
         &self,
         index: Rc<PlanIndex>,
-        request: bool,
+        request: Option<&BTreeSet<String>>,
     ) -> Result<DevStyleSnapshot, String> {
         let session = self
             .session
@@ -912,6 +925,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .then(|| Routes::for_window(authored, self.window.rooted).map(Rc::new))
             .transpose()?;
         let mut eval = EvalState::new(&index, routes, session.now());
+        eval.mode = session.mode();
         for (i, slot) in eval.slots.iter_mut().enumerate() {
             *slot = session.slot(SlotsId(i as u32)).cloned().unwrap_or_default();
         }
@@ -946,14 +960,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 eval.tail.insert(row.resource.0 as usize, t);
             }
         }
-        // Initialize owned (scoped/arm) slots from their plan initializers so expressions
-        // inside mounted regions/component uses evaluate against real values.
+        // Give owned (scoped/arm) slots their plan initializers. The builder reads those of a
+        // mounted instance from its frame.
         eval.init_slots(|_, s| s.owner.is_some());
 
-        if request {
-            if eval.pending_resources.contains(&true) || eval.pending_mutations.contains(&true) {
+        if let Some(unanswered) = request {
+            let sending = eval.pending_mutations.iter().any(|pending| match pending {
+                Value::List(keys) => !keys.is_empty(),
+                flag => *flag == Value::Bool(true),
+            });
+            let waits = authored.resources.iter().enumerate().any(|(i, row)| {
+                eval.pending_resources[i] && !unanswered.contains(authored.str(row.name))
+            });
+            if sending || waits {
                 return Err("The request still has pending work".into());
             }
+            eval.unread_host_facts();
             if eval.failed_resources.iter().any(Option::is_some) {
                 eval.cached_derives.get_mut().fill(None);
                 eval.failure_reads = Some(Box::new(FailureReads {
@@ -966,9 +988,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             authored_arc,
             &index,
             eval,
+            session.owned_state(),
             session.journal(),
             Some(session.core().body_font().points()),
-            self.links
+            self.admitted
+                .links()
                 .style_column
                 .map_or(0., exact_core_plan::vocab::safe_area_padding),
             false,
@@ -978,7 +1002,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// Build a runner-free [`DevStyleSnapshot`] synced to this engine's committed state.
     pub fn style_snapshot(&self) -> Result<DevStyleSnapshot, String> {
         let index = Rc::new(PlanIndex::new(Arc::clone(&self.plan)));
-        let mut snap = self.project_session(index, false)?;
+        let mut snap = self.project_session(index, None)?;
         let session = self.session.as_ref().unwrap();
 
         let view_count = snap.sites.len();
@@ -1123,6 +1147,7 @@ impl RequestPlan {
         column: exact_core_plan::StyleColumn,
     ) -> Result<Self, String> {
         let mut links = exact_core_link::development(&view.plan, column, false);
+        links.data = Some(&const { helpers::DOCUMENT_SOURCES });
         routing::link::<true>(&mut links);
         Ok(Self {
             graph: Admitted::document_graph(&view.plan, links)?,
@@ -1134,13 +1159,18 @@ impl RequestPlan {
         CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)
     }
 
-    /// An unhandled upstream failure yields no document.
-    pub fn project(&self, engine: &CoreEngine) -> Result<Option<DevStyleSnapshot>, String> {
+    /// An unhandled upstream failure yields no document. The caller names the resources whose
+    /// replies it did not deliver. Any other pending work is refused.
+    pub fn project(
+        &self,
+        engine: &CoreEngine,
+        unanswered: &BTreeSet<String>,
+    ) -> Result<Option<DevStyleSnapshot>, String> {
         if !std::ptr::eq(self.graph.plan(), engine.plan()) {
             return Err("Project the engine opened for this request plan".into());
         }
         let index = Rc::new(PlanIndex::sharing(self.view.clone()));
-        let mut snapshot = engine.project_session(index, true)?;
+        let mut snapshot = engine.project_session(index, Some(unanswered))?;
         if let Some(reads) = snapshot.eval.failure_reads.take() {
             let mut unhandled: BTreeSet<_> = snapshot
                 .eval
@@ -1257,7 +1287,16 @@ pub fn project_document(
             row.late && !slot_overrides.iter().any(|(name, _)| overrides(row, name))
         });
     }
-    build_snapshot(Arc::clone(plan), index, eval, &[], None, 0., row_ordinals)
+    build_snapshot(
+        Arc::clone(plan),
+        index,
+        eval,
+        None,
+        &[],
+        None,
+        0.,
+        row_ordinals,
+    )
 }
 
 /// Project a static [`Plan`] (at its initial state, or with explicit root slot overrides) into a

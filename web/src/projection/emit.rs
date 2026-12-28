@@ -151,12 +151,20 @@ fn emit_window(
     if total == 0 {
         return Ok(());
     }
-    let gap = window
+    let mut gap = window
         .section_spacing
         .map(|(n, _)| format!(";--exact-section-top:{n}px"))
         .unwrap_or_default();
+    if let Some(section) = window.section_gap {
+        gap.push_str(&format!(";--exact-section-gap:{}px", section.top));
+    }
+    let size = if window.across {
+        "display:flex;gap:inherit;align-self:stretch;align-items:inherit;width"
+    } else {
+        "height"
+    };
     page.html.push_str(&format!(
-        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;height:{}px{gap}\">",
+        "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;{size}:{}px{gap}\">",
         total as f64 * window.pitch
     ));
     let mut occurrences = BTreeMap::new();
@@ -180,7 +188,9 @@ fn emit_window(
         let attrs = if window.widget.is_some() {
             format!(r#"role="none" data-window-pos="{position}""#)
         } else if window.section_spacing.is_some() {
-            format!(r#"data-section-pos="{position}""#)
+            let last = window.section_gap.is_some() && position == total;
+            let end = if last { r#" data-section-end="""# } else { "" };
+            format!(r#"data-section-pos="{position}"{end}"#)
         } else {
             format!(r#"role="listitem" aria-posinset="{position}" aria-setsize="{total}""#)
         };
@@ -194,6 +204,9 @@ fn emit_window(
                 " style=\"position:absolute;inset-inline:0;top:{}px\"",
                 index as f64 * window.pitch,
             ));
+        } else if window.across {
+            page.html
+                .push_str(" style=\"display:flex;flex:none;align-items:inherit\"");
         } else if crate::list_window::contains_margin(child) {
             page.html.push_str(" style=\"display:flow-root\"");
         }

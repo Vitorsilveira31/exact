@@ -153,6 +153,7 @@ const OFFLINE: &str = "1[A] current idle true failed/offline";
 const CAPPED: &str = "3[A,B,C] current idle false capped";
 const STUCK: &str = "1[A] current idle true failed/non-advancing pagination cursor";
 const REFRESHING: &str = "2[A,D] current loading true idle";
+const REFRESHING_FOR_MORE: &str = "2[A,D] current loading true loading";
 const REFRESH_FAILED: &str = "2[A,D] current failed/offline true idle";
 const EXHAUSTED: &str = "1[E] current idle false idle";
 
@@ -219,20 +220,22 @@ pub fn journey() -> Value {
             None,
             None,
         ),
-        // A refresh supersedes a pending tail. The old two pages stay
-        // current until the replacement head lands, even across a failure.
+        // A refresh supersedes a pending tail and keeps the demand for it. The old
+        // two pages stay current until the replacement head lands, even across a
+        // failure, which drops the demand.
         (
             Press("more"),
             "2[A,D] current idle true loading",
             third,
             None,
         ),
-        (Press("refresh"), REFRESHING, reload, Some(7usize)),
-        (Press("more"), REFRESHING, None, None),
+        (Press("refresh"), REFRESHING_FOR_MORE, reload, Some(7usize)),
+        (Press("more"), REFRESHING_FOR_MORE, None, None),
         (Fail(8), REFRESH_FAILED, None, None),
         (Press("more"), REFRESH_FAILED, None, None),
         (Press("retry"), REFRESHING, reload, None),
-        (Page(7, &["late"], None), REFRESHING, None, None),
+        (Press("more"), REFRESHING_FOR_MORE, None, None),
+        (Page(7, &["late"], None), REFRESHING_FOR_MORE, None, None),
         (Page(9, &["E"], None), EXHAUSTED, None, None),
         (Press("more"), EXHAUSTED, None, None),
         (Press("retry"), EXHAUSTED, None, None),
@@ -245,19 +248,31 @@ pub fn journey() -> Value {
             None,
         ),
         (Page(10, &["A"], Some("")), FIRST, None, None),
-        (Press("more"), FETCHING, next, None),
-        (Press("search"), LOADING, changed, Some(11)),
+        // The page asked for during a refresh follows the new first page.
+        (
+            Press("refresh"),
+            "1[A] current loading true idle",
+            reload,
+            None,
+        ),
+        (
+            Press("more"),
+            "1[A] current loading true loading",
+            None,
+            None,
+        ),
+        (Page(11, &["A"], Some("")), FETCHING, next, None),
+        (Press("search"), LOADING, changed, Some(12)),
         (Press("search"), LOADING, None, None),
-        (Press("toggle"), EMPTY, None, Some(12)),
+        (Press("toggle"), EMPTY, None, Some(13)),
         (Press("more"), EMPTY, None, None),
         (Press("toggle"), LOADING, reopened, None),
-        (Fail(11), LOADING, None, None),
-        (Page(13, &["A"], Some("")), FIRST, None, None),
-        (Page(12, &["late"], None), FIRST, None, None),
-        // The gate still holds and the request bytes stay identical.
-        // A capture of either the gate or the continuation starts a new chain.
-        (Press("widen"), LOADING, changed, None),
+        (Fail(12), LOADING, None, None),
         (Page(14, &["A"], Some("")), FIRST, None, None),
+        (Page(13, &["late"], None), FIRST, None, None),
+        // The gate reads a new value and still holds, so the chain stays.
+        (Press("widen"), FIRST, None, None),
+        // The request bytes stay identical, but the continuation reads a new value.
         (Press("stop"), LOADING, changed, None),
         (Page(15, &["E"], Some("y")), EXHAUSTED, None, None),
         (Press("more"), EXHAUSTED, None, None),

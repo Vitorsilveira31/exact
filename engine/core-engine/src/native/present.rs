@@ -37,8 +37,10 @@ pub(in super::super) fn field(
         search: u32::from(ty == "search"),
         secure: u32::from(ty == "password"),
         editor_events: u32::from((is_textarea || Site::SELECTION) && site.selection_change)
-            | (u32::from(site.composition_end) << 1),
-        content_sizing: u32::from(is_textarea && site.content_sizing),
+            | (u32::from(site.composition_end) << 1)
+            | (u32::from(site.paste) << 2)
+            | (u32::from(site.composition_start) << 3),
+        content_sizing: site.content_sizing.into(),
         coloured: site.placeholder_colour.is_some().into(),
         light,
         dark,
@@ -115,7 +117,8 @@ pub(in super::super) fn present<const SELECT: u32>(
     paint: Option<&PaintInputs<'_>>,
     presentation: Presentation,
 ) -> Result<(), String> {
-    if kind == Kind::Scroll {
+    // An `iframe` opens its document there.
+    if kind == Kind::Scroll || cfg!(exact_reader_place) && kind == Kind::WebView {
         use exact_core_plan::lists::scroll_offset;
         let left = scroll_offset(&row.properties, PropId::ScrollLeft);
         let top = scroll_offset(&row.properties, PropId::ScrollTop);
@@ -125,6 +128,24 @@ pub(in super::super) fn present<const SELECT: u32>(
             let (x, y) = (left.unwrap_or_default(), top.unwrap_or_default());
             let request = axes + 3 * u32::from(presentation.smooth_scroll);
             side(sides, exact_scene::ScrollPosition::new(node, request, x, y));
+        }
+    }
+    // What controls of the app cover of a document.
+    if cfg!(exact_reader_edges) && kind == Kind::WebView {
+        let edges = exact_core_plan::native_tables::scroll_edges(core, row.id, false);
+        if edges != [0; 4] {
+            let [top, right, bottom, left] = edges.map(|units| units as f32 / 64.);
+            side(
+                sides,
+                exact_scene::ScrollPolicy {
+                    node,
+                    content_top: top,
+                    content_right: right,
+                    content_bottom: bottom,
+                    content_left: left,
+                    ..Default::default()
+                },
+            );
         }
     }
     // A symbol-only button has no text run to carry its own foreground.
@@ -144,8 +165,8 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some(enabled) = presentation.selection {
         side(sides, exact_scene::TextSelection::new(node, enabled.into()));
     }
-    // AppKit has no gesture presenter. Its box keeps the authored transform.
-    if !cfg!(exact_host_appkit)
+    // AppKit shares a gesture bridge for swipes and pans.
+    if (!cfg!(exact_host_appkit) || cfg!(exact_mac_swipes))
         && (SELECT & exact_core_plan::CARRIED != 0 || presentation.depth != 0)
     {
         record_gesture(sides, node, row, style, paint, presentation);
@@ -180,9 +201,57 @@ pub(in super::super) fn present<const SELECT: u32>(
     if let Some((shadow, wire)) = crate::carried::box_shadow_row(node, row, paint) {
         insert(sides, shadow, wire);
     }
-    if presentation.depth != 0 || !sides.gestures.contains_key(&u64::from(node)) {
-        if let Some(tr) = crate::carried::transform_row(node, paint, presentation) {
+    // An AppKit swipe moves the box from the place that its transform gives it.
+    if cfg!(exact_mac_swipes)
+        || presentation.depth != 0
+        || !sides.gestures.contains_key(&u64::from(node))
+    {
+        #[cfg_attr(not(any(exact_layout_pan, exact_canvas_pans)), allow(unused_mut))]
+        if let Some(mut tr) = crate::carried::transform_row(node, paint, presentation) {
+            // Keep the row that raises a bare pan to a view, even while it is off.
+            #[cfg(exact_layout_pan)]
+            if tr.touch_action & 4 != 0 && crate::input::pan_off(&row.properties) {
+                tr.touch_action &= !4;
+            }
+            #[cfg(any(exact_layout_pan, exact_canvas_pans))]
+            if tr.touch_action & 4 != 0 {
+                if let Some(data) = row.properties.carried() {
+                    if let Some(data) = crate::carried::column_text(data.as_ref(), PropId::Dataset)
+                    {
+                        let rtl = row
+                            .layout
+                            .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl);
+                        tr.touch_action |=
+                            data.with_str(|s| exact_core_plan::presentation::pan_start(s, rtl));
+                    }
+                }
+            }
             side(sides, tr);
+        }
+    } else {
+        // The gesture's row has the values of this box, except the percentages of its translation.
+        // Send those and how the values change.
+        const TIMED: u32 = 1 | 4 | 128;
+        if let Some(tr) = crate::carried::transform_row(node, paint, presentation).filter(|tr| {
+            tr.transitions & TIMED != 0
+                || cfg!(exact_android_canvas) && [tr.tx_pct, tr.ty_pct] != [0.; 2]
+        }) {
+            side(
+                sides,
+                exact_scene::Transform {
+                    node,
+                    tx_pct: tr.tx_pct,
+                    ty_pct: tr.ty_pct,
+                    scale: 1.,
+                    scale_y: 1.,
+                    axis_z: 1.,
+                    transitions: tr.transitions & TIMED,
+                    scale_timing: tr.scale_timing,
+                    translate_timing: tr.translate_timing,
+                    rotate_timing: tr.rotate_timing,
+                    ..Default::default()
+                },
+            );
         }
     }
     if let Some(press) = crate::carried::press_feedback_row(node, paint) {

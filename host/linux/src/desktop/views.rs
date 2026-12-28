@@ -1,6 +1,6 @@
 //! The GTK thread owns mounted children. The worker sees only their events.
 use super::{Action, Sender, Target};
-use crate::providers::{Address, Mounts, Services, ViewCommand};
+use crate::providers::{Address, Fields, Json, Mounts, Services, ViewCommand};
 pub use gtk4 as gtk;
 use gtk4::prelude::*;
 pub use qrcodegen;
@@ -24,7 +24,7 @@ pub struct Bindings {
 pub trait View {
     fn child(&self) -> gtk::Widget;
     fn apply(&mut self, props: &Props) -> Result<(), String>;
-    fn dispatch(&mut self, _name: &str, _fields: &crate::providers::Fields) -> Result<(), String> {
+    fn dispatch(&mut self, _name: &str, _fields: &Fields) -> Result<Json, String> {
         Err("view has no commands".into())
     }
 }
@@ -302,7 +302,7 @@ impl Mount {
         Ok(())
     }
 
-    pub fn dispatch(&mut self, command: &ViewCommand) -> bool {
+    pub fn dispatch(&mut self, command: &mut ViewCommand) -> bool {
         if !self.address.as_ref().is_some_and(|a| command.targets(a)) {
             return false;
         }
@@ -311,9 +311,13 @@ impl Mount {
                 let sent = catch_unwind(AssertUnwindSafe(|| {
                     view.dispatch(&command.name, &command.fields)
                 }));
-                if !matches!(sent, Ok(Ok(()))) {
+                // A view can decline a command that answers. It stays, and the caller hears why.
+                let declined = matches!(sent, Ok(Err(_))) && command.answers();
+                if !matches!(sent, Ok(Ok(_))) && !declined {
                     self.failed();
                 }
+                let panicked = |_| Err("the view panicked".into());
+                command.finish(sent.unwrap_or_else(panicked));
             }
         }
         true

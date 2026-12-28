@@ -98,9 +98,9 @@ object VideoCanvasTest {
         scene.roots = intArrayOf(1)
 
         val videoIds = setOf(3, 5)
-        val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+        val ancestors = computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
-        ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+        collectVideoPaintOrder(scene, videoIds, ancestors, order)
         requireEquals(listOf(3), order, "paint order includes authored-inert video and excludes covered-route video")
 
         val pAuthored = ExactVideoHost.projectVideoGeometry(scene, vAuthored)
@@ -144,7 +144,7 @@ object VideoCanvasTest {
         addNode(scene, 5, parentId = 1, x = 30f, y = 30f, w = 20f, h = 20f, bgColor = 0xFFFFFFFF.toInt())
         scene.roots = intArrayOf(1)
 
-        val videoAncestors = ExactVideoHost.computeVideoAncestors(scene, setOf(3))
+        val videoAncestors = computeVideoAncestors(scene, setOf(3))
         val clearPaint = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) }
         val fillPaint = Paint()
 
@@ -223,7 +223,7 @@ object VideoCanvasTest {
         addNode(nestedScene, 3, parentId = 2, w = 100f, h = 100f, opacity = 0.5f, children = intArrayOf(4))
         addNode(nestedScene, 4, parentId = 3, kind = kind, x = 20f, y = 20f, w = 40f, h = 40f)
         nestedScene.roots = intArrayOf(1)
-        val nestedAnc = ExactVideoHost.computeVideoAncestors(nestedScene, setOf(4))
+        val nestedAnc = computeVideoAncestors(nestedScene, setOf(4))
         fun paintNested(canvas: Canvas, node: SceneNode) {
             val save = canvas.save()
             canvas.translate(node.x, node.y)
@@ -274,7 +274,7 @@ object VideoCanvasTest {
         val video = addNode(scene, 2, parentId = 1, kind = KIND_VIDEO, x = 120f, y = 40f, w = 20f, h = 20f)
         scene.roots = intArrayOf(1)
 
-        val scale2 = GestureController.TransformState().apply { scale = 2f }
+        val scale2 = GestureController.TransformState().apply { scale = 2f; scaleY = 2f }
         val pScale = ExactVideoHost.projectVideoGeometry(scene, video) { if (it == 1) scale2 else null }!!
         // Parent center = (100, 50). Video center = (130, 50).
         // Under scale=2 about (100, 50): center -> (160, 50), scaled bounds -> [140..180] x [30..70].
@@ -304,7 +304,7 @@ object VideoCanvasTest {
         addNode(nested, 2, parentId = 1, x = 50f, y = 50f, w = 100f, h = 100f, children = intArrayOf(3))
         val nVid = addNode(nested, 3, parentId = 2, kind = KIND_VIDEO, x = 60f, y = 40f, w = 20f, h = 20f)
         nested.roots = intArrayOf(1)
-        val gpTr = GestureController.TransformState().apply { tx = 10f; ty = 20f; scale = 2f }
+        val gpTr = GestureController.TransformState().apply { tx = 10f; ty = 20f; scale = 2f; scaleY = 2f }
         val pTr = GestureController.TransformState().apply { rotateDeg = 90f }
         val pNested = ExactVideoHost.projectVideoGeometry(nested, nVid) {
             when (it) {
@@ -359,11 +359,11 @@ object VideoCanvasTest {
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(videoId)
-            val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+            val ancestors = computeVideoAncestors(scene, videoIds)
             requireEquals(depth, ancestors.size, "depth=$depth ancestor count")
 
             val order = ArrayList<Int>()
-            ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+            collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(videoId), order, "depth=$depth must discover video in paint order")
 
             val proj = ExactVideoHost.projectVideoGeometry(scene, video)
@@ -381,7 +381,7 @@ object VideoCanvasTest {
     // Scroll-out retirement saves playback position and restores playing/paused state;
     // changing src, generation, or unmounting discards saved position.
     private fun testScrollOutPlaybackPositionRetention() {
-        val store = ExactVideoHost.VideoPositionStore()
+        val store = VideoPositionStore()
         val nodeId = 42
         val gen = 3
         val srcA = "assets/videos/demo-a.mp4"
@@ -491,9 +491,9 @@ object VideoCanvasTest {
             scene.roots = intArrayOf(1)
 
             val videoIds = setOf(3)
-            val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+            val ancestors = computeVideoAncestors(scene, videoIds)
             val order = ArrayList<Int>()
-            val visited = ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order)
+            val visited = collectVideoPaintOrder(scene, videoIds, ancestors, order)
             requireEquals(listOf(3), order, "video discovered with $unrelatedLeaves unrelated leaves")
 
             requireEquals(3, visited, "visited nodes with $unrelatedLeaves unrelated leaves")
@@ -511,7 +511,7 @@ object VideoCanvasTest {
     // scrolled-out live videos, while decode-failure hard resets MUST clear them.
     private fun testWholeDeltaPreservesSavedPositionsAndHardResetClears() {
         val scene = SceneState()
-        val store = ExactVideoHost.VideoPositionStore()
+        val store = VideoPositionStore()
         var clearCalls = 0
         var resetCalls = 0
         scene.videoClearHook = { hardReset ->
@@ -556,7 +556,7 @@ object VideoCanvasTest {
     // Z-order assignment keeps all videos strictly behind ExactCanvasView (z < 0) in paint
     // order without detaching TextureViews, and error logs redact URLs and exception messages.
     private fun testVideoStackZOrderAndPrivacySafeErrorLogs() {
-        val zPlan = ExactVideoHost.computeVideoStackZ(listOf(10, 20, 30))
+        val zPlan = computeVideoStackZ(listOf(10, 20, 30))
         requireEquals(3, zPlan.size, "z-plan covers all 3 videos")
         val z10 = zPlan.getValue(10)
         val z20 = zPlan.getValue(20)
@@ -564,7 +564,7 @@ object VideoCanvasTest {
         requireTrue(z10 < z20 && z20 < z30 && z30 < 0f) {
             "expected z10 < z20 < z30 < 0f (behind canvasView z=0f), got $zPlan"
         }
-        val reordered = ExactVideoHost.computeVideoStackZ(listOf(30, 10, 20))
+        val reordered = computeVideoStackZ(listOf(30, 10, 20))
         requireTrue(reordered.getValue(30) < reordered.getValue(10) && reordered.getValue(10) < reordered.getValue(20) && reordered.getValue(20) < 0f) {
             "reordered z-plan preserves paint order behind canvasView: $reordered"
         }
@@ -595,9 +595,9 @@ object VideoCanvasTest {
         scene.roots = intArrayOf(1)
 
         val videoIds = setOf(3, 4)
-        val ancestors = ExactVideoHost.computeVideoAncestors(scene, videoIds)
+        val ancestors = computeVideoAncestors(scene, videoIds)
         val order = ArrayList<Int>()
-        ExactVideoHost.collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
+        collectVideoPaintOrder(scene, videoIds, ancestors, order, hiddenReorderRowId = 2)
         requireEquals(listOf(4), order, "lifted reorder row 2 excludes descendant video 3 from paint order")
         requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vLifted, hiddenReorderRowId = 2), "lifted ancestor suppresses video projection")
         requireEquals(null, ExactVideoHost.projectVideoGeometry(scene, vKeep, hiddenReorderRowId = 4), "lifted video itself suppresses video projection")
@@ -616,9 +616,9 @@ object VideoCanvasTest {
             wideIds.add(id)
         }
         wide.roots = intArrayOf(1)
-        val wideAnc = ExactVideoHost.computeVideoAncestors(wide, wideIds)
+        val wideAnc = computeVideoAncestors(wide, wideIds)
         val wideOrder = ArrayList<Int>(count)
-        ExactVideoHost.collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
+        collectVideoPaintOrder(wide, wideIds, wideAnc, wideOrder)
         requireEquals(count, wideOrder.size, "wide scene preserves all $count video siblings without stack truncation")
         requireEquals(2, wideOrder.first(), "earliest sibling preserved in wide scene")
         requireEquals(count + 1, wideOrder.last(), "latest sibling preserved in wide scene")

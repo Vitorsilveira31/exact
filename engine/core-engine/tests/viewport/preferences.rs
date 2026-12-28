@@ -170,6 +170,74 @@ component App:
 }
 
 #[test]
+fn a_window_report_changes_one_display_setting_and_keeps_the_others() {
+    let plan = compile(
+        r#"
+type Media = {
+  prefersReducedMotion: bool,
+  prefersContrast: string,
+  differentiateWithoutColor: bool,
+  showBorders: bool,
+}
+component App:
+  resource media = exactViewport() as shape Media
+  view:
+    column:
+      text (media.differentiateWithoutColor ? "Down, dashed" : "Down") testId="series"
+      text `${media.prefersReducedMotion}:${media.prefersContrast}:${media.showBorders}` testId="rest"
+"#,
+    );
+    let viewport = sample_at(390., 844.).viewport();
+    let mut engine = CoreEngine::new(&plan, 1, host(viewport)).unwrap();
+    let report = |engine: &mut CoreEngine, display, top| {
+        let window = exact_engine_api::WindowInsets {
+            display,
+            ..Default::default()
+        };
+        let safe = SafeAreaInsets {
+            top,
+            ..Default::default()
+        };
+        engine.resize_with_window_insets(viewport, safe, window)
+    };
+    const COLOR: u32 = 1 << 19;
+    const BORDERS: u32 = 1 << 20;
+    // The settings are known before the first revision.
+    assert_eq!(report(&mut engine, Some(COLOR), 0.), Verdict::Accepted);
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    for (display, top, series, rest) in [
+        (Some(COLOR), 0., "Down, dashed", "false:no-preference:false"),
+        (Some(0), 0., "Down", "false:no-preference:false"),
+        (Some(4), 0., "Down", "false:more:false"),
+        (Some(4 | COLOR), 0., "Down, dashed", "false:more:false"),
+        // A report of the edges alone keeps every setting.
+        (None, 20., "Down, dashed", "false:more:false"),
+        (Some(1 | BORDERS), 20., "Down", "true:no-preference:true"),
+        // Bits of other preferences are not the window's to change.
+        (
+            Some(1 | BORDERS | 16 | (1 << 31)),
+            20.,
+            "Down",
+            "true:no-preference:true",
+        ),
+        (Some(0), 20., "Down", "false:no-preference:false"),
+    ] {
+        report(&mut engine, display, top);
+        sync_snapshot(&mut engine, &mut scene);
+        assert_eq!(
+            node_text(&mut engine, &scene, "series"),
+            series,
+            "{display:?}"
+        );
+        assert_eq!(node_text(&mut engine, &scene, "rest"), rest, "{display:?}");
+        assert_eq!(report(&mut engine, display, top), Verdict::Idle);
+    }
+    assert_eq!(engine.viewport_sample().preferences, 0);
+}
+
+#[test]
 fn a_preference_report_does_not_measure_the_keyboard() {
     let plan = compile(
         r#"

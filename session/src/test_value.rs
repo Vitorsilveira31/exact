@@ -2,8 +2,47 @@
 use crate::api::{Op, TestComparison, TestFailure, TestValue};
 use contract_syntax::{Expr, StateComparison, Step};
 use exact_core_engine::CoreEngine;
-use exact_plan::{TypeKind, Value};
+use exact_plan::{Plan, SourcesRow, StrId, TypeKind, TypesId, Value};
 use std::borrow::Cow;
+
+/// The committed values that an assertion reads, from the engine or from a browser page.
+pub(crate) trait Committed {
+    fn plan(&self) -> &Plan;
+    /// A root state, derive or resource.
+    fn root(&self, name: &str) -> Option<&Value>;
+    /// How often the app sent to this source, and the last arguments.
+    fn sent(&self, source: StrId) -> (u64, &[Value]);
+}
+
+impl Committed for CoreEngine {
+    fn plan(&self) -> &Plan {
+        self.plan()
+    }
+
+    fn root(&self, name: &str) -> Option<&Value> {
+        self.slot_by_name(name)
+            .or_else(|| self.derive_by_name(name))
+            .or_else(|| self.resource_by_name(name))
+    }
+
+    fn sent(&self, source: StrId) -> (u64, &[Value]) {
+        self.sent(source)
+    }
+}
+
+/// The type of a root state, settled derive or resource.
+pub(crate) fn root_type(plan: &Plan, name: &str) -> Option<TypesId> {
+    let slot = (plan.slots.iter()).find(|s| s.owner.is_none() && plan.str(s.name) == name);
+    let derive = || {
+        (plan.derives.iter())
+            .find(|d| d.owner.is_none() && !d.unsettled && plan.str(d.name) == name)
+            .map(|d| d.ty)
+    };
+    let resource = || (plan.resources.iter()).find(|r| plan.str(r.name) == name);
+    (slot.map(|s| s.ty))
+        .or_else(derive)
+        .or_else(|| resource().map(|r| r.ty))
+}
 
 enum Observed<'a> {
     Found(Cow<'a, Value>),
@@ -17,56 +56,67 @@ fn unwrapped(mut value: &Value) -> &Value {
     value
 }
 
-pub(super) fn read(engine: &CoreEngine, path: &str) -> Result<TestValue, String> {
+pub(super) fn read(engine: &impl Committed, path: &str) -> Result<TestValue, String> {
     Ok(match resolve(engine, path, false)? {
         Observed::Found(v) => leaf(unwrapped(&v)).unwrap_or_else(TestValue::Unavailable),
         Observed::Missing(why) => TestValue::Unavailable(why),
     })
 }
 
-fn resolve<'a>(engine: &'a CoreEngine, path: &str, sent: bool) -> Result<Observed<'a>, String> {
+fn resolve<'a>(engine: &'a impl Committed, path: &str, sent: bool) -> Result<Observed<'a>, String> {
     let plan = engine.plan();
-    let mut parts = path.split('.').peekable();
-    let root = parts.next().unwrap_or_default();
-    let (mut ty, value) = if sent {
+    if sent {
+        let mut parts = path.splitn(2, '.');
+        let root = parts.next().unwrap_or_default();
+        let source = crate::test_faults::source_named(plan, root);
         let row = plan
             .sources
             .iter()
-            .find(|s| plan.str(s.name) == root)
+            .find(|s| plan.str(s.name) == source)
             .ok_or_else(|| format!("no source named {root:?}"))?;
         let (count, args) = engine.sent(row.name);
-        let Some(key) = parts.next() else {
-            return Ok(Observed::Found(Cow::Owned(Value::Number(count as f64))));
+        return match parts.next() {
+            Some(path) => argument(plan, row, args, path),
+            None => Ok(Observed::Found(Cow::Owned(Value::Number(count as f64)))),
         };
-        let index = key
-            .parse::<usize>()
-            .map_err(|_| "use a zero-based argument index")?;
-        let param = row
-            .params
-            .iter()
-            .nth(index)
-            .ok_or_else(|| format!("no argument {index}"))?;
-        let value = args
-            .get(index)
-            .ok_or_else(|| format!("no committed send to {root}"))?;
-        (plan.source_params[param.0 as usize].ty, Some(value))
-    } else if let Some(row) = plan
-        .slots
+    }
+    let mut parts = path.split('.');
+    let root = parts.next().unwrap_or_default();
+    let ty = root_type(plan, root).ok_or_else(|| format!("no root observation named {root:?}"))?;
+    follow(plan, ty, engine.root(root), parts)
+}
+
+fn argument<'a>(
+    plan: &Plan,
+    row: &SourcesRow,
+    args: &'a [Value],
+    path: &str,
+) -> Result<Observed<'a>, String> {
+    let mut parts = path.split('.');
+    let index = parts
+        .next()
+        .unwrap_or_default()
+        .parse::<usize>()
+        .map_err(|_| "use a zero-based argument index")?;
+    let param = row
+        .params
         .iter()
-        .find(|s| s.owner.is_none() && plan.str(s.name) == root)
-    {
-        (row.ty, engine.slot_by_name(root))
-    } else if let Some(row) = plan
-        .derives
-        .iter()
-        .find(|d| d.owner.is_none() && !d.unsettled && plan.str(d.name) == root)
-    {
-        (row.ty, engine.derive_by_name(root))
-    } else if let Some(row) = plan.resources.iter().find(|r| plan.str(r.name) == root) {
-        (row.ty, engine.resource_by_name(root))
-    } else {
-        return Err(format!("no root observation named {root:?}"));
-    };
+        .nth(index)
+        .ok_or_else(|| format!("no argument {index}"))?;
+    let value = args
+        .get(index)
+        .ok_or_else(|| format!("no committed send to {}", plan.str(row.name)))?;
+    let ty = plan.source_params[param.0 as usize].ty;
+    follow(plan, ty, Some(value), parts)
+}
+
+fn follow<'a>(
+    plan: &Plan,
+    mut ty: TypesId,
+    value: Option<&'a Value>,
+    parts: std::str::Split<'_, char>,
+) -> Result<Observed<'a>, String> {
+    let mut parts = parts.peekable();
     // Follow the declared types even after the first missing value. A later
     // invalid segment must still refuse the wait before the clock moves.
     let mut value = value.ok_or_else(|| "no committed value".to_string());
@@ -237,7 +287,8 @@ fn matches_literal(actual: &Value, expected: &TestValue) -> bool {
     }
 }
 
-pub(super) fn request(step: &Step) -> Result<(String, Op), String> {
+/// The name, path and comparison of a check on a committed value.
+pub(super) fn assertion(step: &Step) -> Result<(String, String, TestComparison), String> {
     let (label, path, comparison) = match step {
         Step::ExpectSent { path, value, .. } => {
             ("sent", path, TestComparison::Sent(literal(value)?))
@@ -250,11 +301,12 @@ pub(super) fn request(step: &Step) -> Result<(String, Op), String> {
         } => ("state", name, state_comparison(*comparison, value)?),
         _ => return Err("expected a state or send assertion".into()),
     };
-    let request = Op::TestMatches {
-        path: path.clone(),
-        comparison,
-    };
-    Ok((format!("{label} {path}"), request))
+    Ok((format!("{label} {path}"), path.clone(), comparison))
+}
+
+pub(super) fn request(step: &Step) -> Result<(String, Op), String> {
+    let (label, path, comparison) = assertion(step)?;
+    Ok((label, Op::TestMatches { path, comparison }))
 }
 
 fn state_comparison(comparison: StateComparison, value: &Expr) -> Result<TestComparison, String> {
@@ -270,8 +322,39 @@ fn state_comparison(comparison: StateComparison, value: &Expr) -> Result<TestCom
     })
 }
 
+// Bare literals can read through a present option. An explicit wrapper
+// and every element inside a list must match the committed shape.
+fn equals(actual: &Value, expected: &TestValue) -> bool {
+    match expected {
+        TestValue::Some(_) => matches_literal(actual, expected),
+        _ => matches_literal(unwrapped(actual), expected),
+    }
+}
+
+pub(super) fn stream_argument(
+    plan: &Plan,
+    row: &SourcesRow,
+    path: &str,
+    bytes: &[u8],
+    expected: &TestValue,
+) -> Result<(), String> {
+    let Ok(Value::List(args)) = Value::from_bytes(bytes) else {
+        return Err("cannot decode the stream arguments".into());
+    };
+    match argument(plan, row, &args, path)? {
+        Observed::Missing(_) => Err("no value at this path in the latest subscription".into()),
+        Observed::Found(value) if equals(&value, expected) => Ok(()),
+        Observed::Found(value) if matches!(unwrapped(&value), Value::Record(_)) => {
+            Err("select a field of the record with `.field`".into())
+        }
+        Observed::Found(_) => {
+            Err("the argument of the latest subscription differs (values redacted)".into())
+        }
+    }
+}
+
 pub(super) fn compare(
-    engine: &CoreEngine,
+    engine: &impl Committed,
     path: &str,
     comparison: &TestComparison,
 ) -> Result<(), String> {
@@ -281,12 +364,7 @@ pub(super) fn compare(
         Observed::Missing(why) => return Err(why),
     };
     let value = unwrapped(&observed);
-    // Bare literals can read through a present option. An explicit wrapper
-    // and every element inside a list must match the committed shape.
-    let equal = |expected: &TestValue| match expected {
-        TestValue::Some(_) => matches_literal(&observed, expected),
-        _ => matches_literal(value, expected),
-    };
+    let equal = |expected| equals(&observed, expected);
     if let (
         Value::List(items),
         TestComparison::Equal(TestValue::List(want)) | TestComparison::Sent(TestValue::List(want)),

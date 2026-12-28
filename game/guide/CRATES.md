@@ -20,6 +20,7 @@ code.
 | [`exact-game-id-pass`](#pick-what-is-under-a-pixel) | Picking the object at a pixel |
 | [`exact-game-durable`](#keep-saves-in-your-own-storage) | The storage interface for saves |
 | [`exact-game-android`](#run-on-android) | The standalone Android host |
+| [`exact-game-bake`](#bake-shaders-for-another-platform) | Shader bundles, on the build machine only |
 
 Add a crate to the game's `Cargo.toml` by its path in the engine. In a game made
 with `game new`, that path goes through the `engine` link:
@@ -508,3 +509,74 @@ tool signs it with a development key that it keeps in your cache directory.
 The tool does not package other games. To ship your own game on Android, put it
 inside an Exact app as a
 [world](../../contract/reference/APP-JSON.md#packages-and-modules).
+
+## Bake shaders for another platform
+
+Exact bakes game shaders for Metal and Vulkan. To bake for a platform with its
+own shader compiler, implement `ShaderPlatform` in a package of yours. The
+package does not need to be in the engine's repository.
+
+```rust
+use exact_game_bake::{PlatformShader, ShaderPlatform};
+use exact_gpu_device::{Capabilities, Format, ShaderEntryReflection};
+
+/// The device decodes a bundle with the same text.
+pub const ABI: &str = "my-console/compiler-7/bgra8";
+
+pub struct MyConsole;
+
+impl ShaderPlatform for MyConsole {
+    fn name(&self) -> &str {
+        "my-console"
+    }
+    fn abi(&self) -> &str {
+        ABI
+    }
+    fn capabilities(&self) -> Capabilities {
+        Capabilities::BASE_INSTANCE
+    }
+    fn target_format(&self) -> Format {
+        Format::Bgra8Unorm
+    }
+    fn compile(
+        &self,
+        shader: &PlatformShader<'_>,
+        entry: &ShaderEntryReflection,
+    ) -> Result<Vec<u8>, String> {
+        my_toolchain::compile(shader.wgsl, &entry.name)
+    }
+    fn validate(&self, _: &ShaderEntryReflection, artifact: &[u8]) -> Result<(), String> {
+        my_toolchain::validate(artifact)
+    }
+}
+```
+
+`compile` receives WGSL, so translate it first if your compiler reads another
+language. It returns one artifact for each entry point. Change `ABI` whenever
+the compiler, its flags, your binding rules, the capabilities or the pixel
+format change.
+
+Pass the platform to the functions that bake the built-in targets. `spec` is
+your game's `BakeSpec`:
+
+```rust
+static MY_CONSOLE: MyConsole = MyConsole;
+let target = TargetKind::Platform(&MY_CONSOLE);
+let report = bake_spec(&spec, target)?;
+write_bundle(out, &report)?;
+verify_bundle(&spec, &std::fs::read(out)?, target)?;
+```
+
+Exact selects the shaders, checks their vertex layouts and hashes the bundle.
+`verify_bundle` also runs your validator on every artifact.
+
+Your `Device` answers `false` from `compiles_source`. Where the host registers
+the bundle's shaders, call `decode_platform_manifest(manifest, ABI)` from
+`exact-gpu-manifest`. It refuses altered bytes and a bundle for another target.
+For each `CreateBakedShaderModule`, look up the shader by its key and refuse the
+frame if it is missing. For each pipeline,
+`shader.artifact(stage, entry_name, vertex_layouts)` checks the layout and
+returns your compiled bytes.
+
+`game/fixtures/greybox/tests/platform_shaders.rs` in the engine is a complete
+example with a stand-in compiler and device.

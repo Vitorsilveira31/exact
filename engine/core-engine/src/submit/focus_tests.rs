@@ -1,11 +1,16 @@
 use super::*;
 use crate::failure_tests::{Host, Op};
 #[cfg(not(exact_native))]
-use exact_engine_api::FieldAction::{Blur, Focus};
-#[cfg(not(exact_native))]
 use exact_scene::flag;
 #[cfg(exact_native)]
 use exact_scene::NativeEvent::{Blur, Focus};
+
+#[cfg(not(exact_native))]
+#[allow(non_upper_case_globals)]
+const Focus: exact_engine_api::FieldAction = exact_engine_api::FieldAction::Focus(None);
+#[cfg(not(exact_native))]
+#[allow(non_upper_case_globals)]
+const Blur: exact_engine_api::FieldAction = exact_engine_api::FieldAction::Blur(None);
 
 #[cfg(any(exact_native, feature = "form-controls"))]
 #[test]
@@ -14,8 +19,9 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
         r#"component App
   state log = ""
   state active = true
-  action record(tag: string, inside: bool)
-    log = log + tag + (inside ? "+" : "-")
+  action record(tag: string, inside: bool, e: HoverEvent)
+    let box = e.width == 3 && e.x == 1 && e.y == 2 && e.height == 4 && e.pointerType == "mouse"
+    log = log + tag + (inside ? "+" : "-") + (box ? "x" : "")
   action retire(inside: bool)
     active = false
     log = log + (inside ? "!" : "?")
@@ -30,7 +36,29 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
 "#,
     )
     .unwrap();
-    let mut host = Host::new(&plan);
+    // Only an iOS or AppKit build of `Host::new` names a host that admits `HoverEvent`.
+    let mut host = if cfg!(exact_host_appkit) {
+        Host::new(&plan)
+    } else {
+        use exact_core_plan::native_tables::NativeTables;
+        let inputs = crate::failure_tests::test_host(crate::Viewport {
+            width: 320.,
+            height: 640.,
+            font: 16.,
+        });
+        let mut links =
+            exact_core_link::dynamic_window(exact_core_plan::StyleColumn::Neutral, true);
+        links.native = Some(if cfg!(exact_native) {
+            &NativeTables::UIKIT_TEST
+        } else {
+            &NativeTables::GTK
+        });
+        Host {
+            engine: crate::CoreEngine::selected(&plan, 7, inputs, links).unwrap(),
+            scene: Default::default(),
+            last: None,
+        }
+    };
     #[cfg(exact_native)]
     host.engine.install_hover_receiver();
     host.engine.open("/").unwrap();
@@ -56,7 +84,7 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
         #[cfg(not(exact_native))]
         let event = Event::Field {
             node,
-            action: exact_engine_api::FieldAction::Hover(entered),
+            action: exact_engine_api::FieldAction::Hover(entered.then_some([1., 2., 3., 4.])),
         };
         #[cfg(exact_native)]
         let event = Event::Native {
@@ -67,7 +95,11 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
                 exact_scene::NativeEvent::HoverLeave
             },
             request: 0,
-            value: String::new(),
+            value: if entered {
+                "1,2,3,4,0".into()
+            } else {
+                String::new()
+            },
         };
         assert_eq!(
             host.engine
@@ -85,7 +117,7 @@ fn shown_hover_rechecks_the_mount_after_an_earlier_crossing() {
     let node = host.node("log");
     assert_eq!(
         host.engine.sync(Question::Text { node }).unwrap(),
-        Answered::Texts(vec!["G+C+C-G-!".to_owned()])
+        Answered::Texts(vec!["G+xC+xC-G-!".to_owned()])
     );
 }
 
@@ -222,6 +254,128 @@ fn field_focus_bubbles_from_the_shown_target_in_order() {
         #[cfg(exact_native)]
         assert_eq!(shown.flags & mask, listeners);
     }
+}
+
+/// A field gains or loses the focus to `other`, an element's test ID, which is of an older mount if `stale`.
+fn moves(host: &mut Host, field: &str, entered: bool, other: Option<&str>, stale: bool) {
+    let shown = |host: &mut Host, id: &str| {
+        let node = host.node(id);
+        (node, host.scene.item(node).unwrap().node.generation)
+    };
+    let (node, generation) = shown(host, field);
+    let other = other.map(|id| {
+        let (node, generation) = shown(host, id);
+        (node, generation + u32::from(stale))
+    });
+    let revision = host.scene.header.revision;
+    #[cfg(not(exact_native))]
+    let event = Event::Field {
+        node,
+        action: if entered {
+            exact_engine_api::FieldAction::Focus(other)
+        } else {
+            exact_engine_api::FieldAction::Blur(other)
+        },
+    };
+    #[cfg(exact_native)]
+    let event = Event::Native {
+        target: Target::new(revision, node, generation),
+        kind: if entered { Focus } else { Blur },
+        request: 0,
+        value: other.map_or(String::new(), |(node, mount)| format!("{node} {mount}")),
+    };
+    let identity = host.engine.shown_identity();
+    assert_eq!(
+        host.engine
+            .post_shown(identity, revision, generation, event),
+        Verdict::Queued
+    );
+    assert_eq!(host.engine.run(), Verdict::Accepted);
+    host.apply(&Op::Present);
+}
+
+#[test]
+fn each_listener_learns_whether_the_other_element_is_inside_it() {
+    let plan = contract::compile(
+        r#"component App
+  state log = ""
+  state show = true
+  action visit(tag: string, e: FocusEvent)
+    log = log + tag + (e.within ? "1" : "0") + match e.relatedTarget { case some(id) => id, case none => "-" } + " "
+  action retire
+    show = false
+  view
+    column focusin=visit("+page") focusout=visit("-page")
+      column focusin=visit("+box") focusout=visit("-box")
+        input id="a" testId="a" aria-label="A"
+        input id="b" testId="b" aria-label="B" focus=visit("+b") blur=visit("-b")
+        button "Go" id="go" testId="go"
+        input testId="unnamed" aria-label="Unnamed"
+      if show
+        input id="c" testId="c" aria-label="C" blur=retire
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let mut expected = String::new();
+    for (field, entered, other, stale, heard) in [
+        // Both events of a move inside the box name the other field.
+        ("a", false, Some("b"), false, "-box1b -page1b "),
+        ("b", true, Some("a"), false, "+b0a +box1a +page1a "),
+        // No ID is needed, and a button counts as well.
+        ("b", false, Some("unnamed"), false, "-b0- -box1- -page1- "),
+        ("a", false, Some("go"), false, "-box1go -page1go "),
+        ("b", false, Some("c"), false, "-b0c -box0c -page1c "),
+        ("a", false, None, false, "-box0- -page0- "),
+        ("a", false, Some("a"), false, "-box0- -page0- "),
+        ("a", false, Some("b"), true, "-box0- -page0- "),
+        ("a", true, Some("c"), false, "+box0c +page1c "),
+        ("c", false, Some("a"), false, "-page1a "),
+    ] {
+        moves(&mut host, field, entered, other, stale);
+        expected.push_str(heard);
+        let node = host.node("log");
+        assert_eq!(
+            host.engine.sync(Question::Text { node }).unwrap(),
+            Answered::Texts(vec![expected.clone()]),
+            "{field} {other:?}"
+        );
+    }
+}
+
+#[test]
+fn a_loss_names_no_element_that_can_no_longer_take_the_focus() {
+    let plan = contract::compile(
+        r#"component App
+  state log = ""
+  action visit(tag: string, e: FocusEvent)
+    log = log + tag + (e.within ? "1" : "0") + match e.relatedTarget { case some(id) => id, case none => "-" } + " "
+  view
+    column focusin=visit("+") focusout=visit("-")
+      input id="a" testId="a" aria-label="A"
+      input id="b" testId="b" aria-label="B" disabled=true
+      column inert=true
+        input id="c" testId="c" aria-label="C"
+      text log testId="log"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    for other in ["b", "c"] {
+        moves(&mut host, "a", false, Some(other), false);
+        // It can still have had the focus before.
+        moves(&mut host, "a", true, Some(other), false);
+    }
+    let node = host.node("log");
+    assert_eq!(
+        host.engine.sync(Question::Text { node }).unwrap(),
+        Answered::Texts(vec!["-0- +1b -0- +1c ".into()])
+    );
 }
 
 #[test]
@@ -516,5 +670,50 @@ fn a_covered_or_disabled_row_still_hears_that_the_pointer_left() {
             host.engine.sync(Question::Text { node }).unwrap(),
             Answered::Texts(vec!["+-".to_owned()])
         );
+    }
+}
+
+#[cfg(exact_native)]
+#[test]
+fn a_canvas_asks_for_the_keyboard_while_its_input_mode_is_text() {
+    let plan = contract::compile(
+        r#"component App
+  state typing = false
+  state last = ""
+  action toggle
+    typing = !typing
+  action hear(key: string)
+    last = key
+  view
+    column
+      button "Type" press=toggle testId="toggle"
+      canvas tabindex=0 inputmode=(typing ? "text" : "none") keydown=hear testId="bound"
+      canvas tabindex=0 inputmode="text" keyup=hear testId="release"
+      canvas tabindex=0 inputmode="text" testId="deaf"
+      canvas surface=terminal() inputmode=(typing ? "text" : "none") testId="terminal"
+      canvas tabindex=0 keydown=hear testId="plain"
+      view tabindex=0 keydown=hear testId="box"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.engine.open("/").unwrap();
+    host.apply(&Op::Present);
+    let asks = |host: &mut Host, id: &str| {
+        let node = host.node(id);
+        host.scene.item(node).unwrap().node.flags & flag::FIELDEDITABLE != 0
+    };
+    for typing in [false, true, false] {
+        assert_eq!(asks(&mut host, "bound"), typing);
+        assert_eq!(
+            asks(&mut host, "terminal"),
+            cfg!(exact_android_surface_ime) && typing
+        );
+        assert!(asks(&mut host, "release"));
+        for id in ["deaf", "plain", "box"] {
+            assert!(!asks(&mut host, id), "{id}");
+        }
+        host.apply(&Op::Press("toggle"));
+        host.apply(&Op::Present);
     }
 }

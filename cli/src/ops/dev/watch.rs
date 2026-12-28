@@ -3,20 +3,25 @@
 //! top-level files. The build also reports explicit file lookups outside that walk.
 
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs,
+    hash::{DefaultHasher, Hasher},
     io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
+use exact_engine_carrier::contents;
 use exact_module_schema::local::linked;
 
 type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
 /// Leave room for filesystems that round timestamps to two seconds.
 const TIME_STEP: Duration = Duration::from_secs(2);
+
+/// The largest input whose contents are compared, in bytes. Every look reads them again.
+const FRESH_SIZE: u64 = 1 << 20;
 
 #[derive(Default, PartialEq, Eq)]
 struct Snapshot {
@@ -40,8 +45,42 @@ pub struct InputWatch {
     seen: Snapshot,
     scratch: Snapshot,
     ts_imports: Option<Vec<(PathBuf, Option<Stamp>)>>,
+    data: Option<Data>,
     /// The last capture began before the build read any inputs.
     captured: SystemTime,
+    fresh: Fresh,
+}
+
+/// The contents of the inputs up to [`FRESH_SIZE`] that changed shortly before a capture. A second
+/// save of the same length in one step of the file system's clock keeps the stamp.
+struct Fresh {
+    since: SystemTime,
+    files: Vec<(PathBuf, Option<u64>)>,
+}
+
+type Find = fn(&Path) -> Result<BTreeSet<PathBuf>, String>;
+
+/// What decides the build of an app's data crate, which can be outside the app's folder.
+struct Data {
+    find: Find,
+    /// The files and folders that `find` gave, and those that only the last build could tell.
+    paths: [BTreeSet<PathBuf>; 2],
+    seen: BTreeMap<PathBuf, Option<Stamp>>,
+}
+
+impl Data {
+    fn read(&self) -> BTreeMap<PathBuf, Option<Stamp>> {
+        let paths = self.paths.iter().flatten().flat_map(|path| contents(path));
+        paths.map(|path| (path.clone(), probe(&path))).collect()
+    }
+
+    fn find(&mut self, root: &Path) {
+        // A manifest that is wrong now can be repaired in any file of before.
+        if let Ok(paths) = (self.find)(root) {
+            self.paths[0] = paths;
+        }
+        self.seen = self.read();
+    }
 }
 
 impl Snapshot {
@@ -65,6 +104,13 @@ impl Snapshot {
                 walk(&path, &mut self.files);
             }
         }
+        // Every build writes to stderr. To watch a file that receives it would build without end.
+        #[cfg(unix)]
+        if let Ok(fd) = std::os::fd::AsFd::as_fd(&std::io::stderr()).try_clone_to_owned() {
+            let meta = fs::File::from(fd).metadata().ok();
+            let own = meta.map(|meta| stamp(root, meta, false).2);
+            self.files.retain(|(_, (_, _, id))| Some(*id) != own);
+        }
         self.files.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
         self.imports.clear();
         self.imports.extend(imports.map(|p| (p.clone(), probe(p))));
@@ -80,7 +126,7 @@ impl InputWatch {
         let captured = SystemTime::now();
         let mut seen = Snapshot::default();
         seen.capture_into(&root, &surface_path, std::iter::empty());
-        Self {
+        let mut watch = Self {
             seen,
             scratch: Snapshot::default(),
             app_dirs: directory_ids(&root),
@@ -89,7 +135,63 @@ impl InputWatch {
             web: BTreeSet::new(),
             macos: BTreeSet::new(),
             ts_imports: None,
+            data: None,
             captured,
+            fresh: Fresh {
+                since: captured,
+                files: Vec::new(),
+            },
+        };
+        watch.remember();
+        watch
+    }
+
+    /// The inputs whose stamps the next look compares.
+    fn stamped(&self) -> impl Iterator<Item = &PathBuf> {
+        let files = self.seen.files.iter().map(|(path, _)| path);
+        files
+            .chain(self.seen.imports.iter().map(|(path, _)| path))
+            .chain(self.ts_imports.iter().flatten().map(|(path, _)| path))
+            .chain(self.data.iter().flat_map(|data| data.seen.keys()))
+            .chain([&self.surface_path])
+    }
+
+    /// Keep the contents of each input whose stamp a later save could repeat.
+    fn remember(&mut self) {
+        let since = self.captured;
+        let recent = |path: &&PathBuf| {
+            fs::metadata(path).is_ok_and(|meta| {
+                let at = changed(&meta).or_else(|| meta.modified().ok());
+                meta.is_file()
+                    && meta.len() <= FRESH_SIZE
+                    && at.is_none_or(|at| at + TIME_STEP > since)
+            })
+        };
+        let files = self.stamped().filter(recent);
+        let files = files.map(|path| (path.clone(), digest(path))).collect();
+        self.fresh = Fresh { since, files };
+    }
+
+    /// Whether the inputs that changed shortly before the last build still have their contents.
+    fn kept(&mut self) -> bool {
+        if self.fresh.files.is_empty() {
+            return true;
+        }
+        // The build can have retired some of them.
+        let inputs: BTreeSet<_> = self.stamped().collect();
+        let mut files = self.fresh.files.iter();
+        let kept = files.all(|(path, known)| !inputs.contains(path) || digest(path) == *known);
+        if kept && self.captured > self.fresh.since + TIME_STEP {
+            self.fresh.files.clear();
+        }
+        kept
+    }
+
+    /// Watch what `exact dev` builds for `host`. The web build reports the files that it read.
+    pub fn opens(&mut self, host: Option<&str>) {
+        if matches!(host, Some("macos" | "ios")) {
+            self.watch_typescript();
+            self.remember();
         }
     }
 
@@ -103,6 +205,39 @@ impl InputWatch {
                 })
                 .collect(),
         );
+    }
+
+    pub fn watch_data(&mut self, find: Find) {
+        let (paths, seen) = Default::default();
+        let mut data = Data { find, paths, seen };
+        data.find(&self.root);
+        self.data = Some(data);
+        self.remember();
+    }
+
+    /// Follow what the build that just ended `read` beside the inputs that were known before it.
+    pub fn built(&mut self, read: BTreeSet<PathBuf>) {
+        let Some(data) = &mut self.data else { return };
+        data.paths[1] = read;
+        let before = std::mem::take(&mut data.seen);
+        data.seen = data.read();
+        // A path that changed during the build stays unknown, so the next look builds again.
+        data.seen.retain(|path, stamp| match before.get(path) {
+            Some(known) => {
+                *stamp = *known;
+                true
+            }
+            None => unchanged(path, &self.root, self.captured - TIME_STEP),
+        });
+        // A listing does not name a file that was deleted during the build.
+        let watched = |path: &Path| {
+            let mut above = path.ancestors().skip(1);
+            above.any(|folder| data.paths.iter().any(|paths| paths.contains(folder)))
+        };
+        let deleted = before.into_iter().filter(|(path, known)| {
+            known.is_some() && watched(path) && fs::symlink_metadata(path).is_err()
+        });
+        data.seen.extend(deleted);
     }
 
     pub fn observe(&mut self, target: SourceTarget, paths: Vec<PathBuf>, complete: bool) {
@@ -160,16 +295,25 @@ impl InputWatch {
                     .ts_imports
                     .as_ref()
                     .is_none_or(|inputs| inputs.iter().all(|(path, stamp)| probe(path) == *stamp))
+                && self
+                    .data
+                    .as_ref()
+                    .is_none_or(|data| data.read() == data.seen)
+                && self.kept()
             {
                 return;
             }
             if self.ts_imports.is_some() {
                 self.watch_typescript();
             }
+            if let Some(data) = &mut self.data {
+                data.find(&self.root);
+            }
             if self.app_dirs.is_none() {
                 self.app_dirs = directory_ids(&self.root);
             }
             std::mem::swap(&mut self.seen, &mut self.scratch);
+            self.remember();
             manual = false;
             build(self);
         }
@@ -199,6 +343,12 @@ fn stamp(_path: &Path, meta: fs::Metadata, _follow: bool) -> Stamp {
 
 fn probe(path: &Path) -> Option<Stamp> {
     Some(stamp(path, fs::metadata(path).ok()?, true))
+}
+
+fn digest(path: &Path) -> Option<u64> {
+    let mut hash = DefaultHasher::new();
+    hash.write(&fs::read(path).ok()?);
+    Some(hash.finish())
 }
 
 // Creating the build cache or writing a sibling changes a shared directory's time.
@@ -275,6 +425,8 @@ fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>) {
         if !name
             .to_str()
             .is_some_and(|n| !matches!(n, "target" | "node_modules") && !n.starts_with('.'))
+            // A program can write to its log all the time. A log that the app reads is an import.
+            || name.to_string_lossy().ends_with(".log")
         {
             continue;
         }

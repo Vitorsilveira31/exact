@@ -455,13 +455,13 @@ fn feature_host(envelope: &BinaryEnvelope) -> Option<&'static FeatureHost> {
 /// Checks a manifest with its assets, which the receipt of an installed release leaves out.
 fn check_envelope(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<()> {
     check_needs(manifest, envelope)?;
-    let host = feature_host(envelope);
+    let files = feature_host(envelope).map_or(&IOS_FILES[..], |host| host.files);
     let lacks = |file: &&HostFile| {
         let kept = file.kept && envelope.linked_capabilities.contains(file.feature);
         let needs = kept || manifest.linked_capabilities.contains(file.feature);
         needs && !manifest.assets.contains_key(file.asset)
     };
-    if let Some(file) = host.and_then(|host| host.files.iter().find(lacks)) {
+    if let Some(file) = files.iter().find(lacks) {
         return Err(Error::Envelope(format!(
             "capability {} without {}",
             file.feature, file.asset
@@ -492,6 +492,26 @@ fn check_needs(manifest: &BundleManifest, envelope: &BinaryEnvelope) -> Result<(
     }
     if let Some(grant) = manifest.grants.difference(&envelope.grants).next() {
         return Err(Error::Envelope(format!("grant {grant}")));
+    }
+    // Unlike a feature, a widget or a table that the update no longer has is a difference too.
+    let (listed, installed) = (&manifest.linked_capabilities, &envelope.linked_capabilities);
+    let changed = listed.symmetric_difference(installed);
+    let named = |(what, prefix)| {
+        changed
+            .clone()
+            .find_map(|name| Some((what, name.strip_prefix(prefix)?)))
+    };
+    if let Some((what, _)) = NUMBERED_TABLES.into_iter().find_map(named) {
+        return Err(Error::Envelope(format!(
+            "{what}, which only a new binary can change"
+        )));
+    }
+    let kinds = [("widget", IOS_WIDGET), ("live activity", IOS_ACTIVITY)];
+    if let Some((what, name)) = kinds.into_iter().find_map(named) {
+        let kind = name.split('#').next().unwrap_or(name);
+        return Err(Error::Envelope(format!(
+            "{what} {kind}, which only a new binary can change"
+        )));
     }
     let unlisted = host.filter(|host| !manifest.linked_capabilities.contains(host.name));
     if let Some(cap) = manifest
@@ -636,7 +656,7 @@ impl FeatureHost {
     }
 }
 
-/// An asset that the updates of a [`FeatureHost`] need for one of its features.
+/// An asset that a host's updates need for one of its features.
 pub struct HostFile {
     pub feature: &'static str,
     pub asset: &'static str,
@@ -644,16 +664,61 @@ pub struct HostFile {
     pub kept: bool,
 }
 
+/// The baked shapes that a scene names by their place in its plan. A build with a
+/// `delivery.json` always holds the file, empty when its plan draws nothing.
+pub const VECTORS: &str = "vectors.bin";
+/// An iOS build lists a feature only for a plan that needs it, so an app without one keeps
+/// taking updates in a binary that knows no such list. That is why it is no [`FeatureHost`].
+pub const IOS_VECTORS: &str = "host.ios.v1.vectors";
+/// Begins the name of a widget in an iOS build's list. Its kind and the digest of all that the
+/// binary holds of it follow, joined by `#`. An update brings nothing of a widget.
+pub const IOS_WIDGET: &str = "host.ios.v1.widget:";
+/// The same for a Live Activity.
+pub const IOS_ACTIVITY: &str = "host.ios.v1.activity:";
+/// Begins the digest of the settings that an iOS build compiles in by route or page number: split
+/// widths, sheet stops, sizes and options. A plan with none has no name.
+pub const IOS_ROUTES: &str = "host.ios.v1.routes#";
+/// The same for a Mac build.
+pub const MAC_ROUTES: &str = "host.macos.v1.routes#";
+/// Begins the world that an iOS build shows in a `canvas` that names none, `#` and the digest of
+/// the names of the others by their place in the plan. An app without worlds has no name.
+pub const IOS_WORLDS: &str = "host.ios.v1.worlds:";
+/// The same for a Mac build.
+pub const MAC_WORLDS: &str = "host.macos.v1.worlds:";
+/// Tables that an app holds by the numbers of its own plan, and what a refusal calls them.
+const NUMBERED_TABLES: [(&str, &str); 4] = [
+    ("route settings", IOS_ROUTES),
+    ("route settings", MAC_ROUTES),
+    ("canvas worlds", IOS_WORLDS),
+    ("canvas worlds", MAC_WORLDS),
+];
+pub const IOS_FILES: [HostFile; 1] = [HostFile {
+    feature: IOS_VECTORS,
+    asset: VECTORS,
+    kept: true,
+}];
 pub const MAC_HOST: &str = "host.macos.v1";
+/// The Mac host takes [`VECTORS`] from the release. `host.macos.v1.vectors` names its drawing
+/// code, which earlier binaries have too.
+pub const MAC_VECTORS: &str = "host.macos.v1.vectors-file";
 pub const MAC_PLAN: &str = "host.macos.v1.plan:";
 pub const ANDROID_HOST: &str = "host.android.v1";
 pub const ANDROID_PLAN: &str = "host.android.v1.plan:";
+pub const ANDROID_COLLECTION: HostFile = HostFile {
+    feature: "host.android.v1.collection",
+    asset: "app.collection",
+    kept: true,
+};
 pub const FEATURE_HOSTS: [FeatureHost; 2] = [
     FeatureHost {
         name: MAC_HOST,
         plan: MAC_PLAN,
         asset: "plan.bin",
-        files: &[],
+        files: &[HostFile {
+            feature: MAC_VECTORS,
+            asset: VECTORS,
+            kept: true,
+        }],
         starts_embedded: false,
     },
     FeatureHost {
@@ -674,10 +739,18 @@ pub const FEATURE_HOSTS: [FeatureHost; 2] = [
             },
             HostFile {
                 feature: "host.android.v1.vectors",
-                asset: "vectors.bin",
+                asset: VECTORS,
                 kept: false,
             },
+            #[cfg(any(
+                feature = "android-collection",
+                not(any(target_os = "android", target_os = "ios"))
+            ))]
+            ANDROID_COLLECTION,
         ],
         starts_embedded: true,
     },
 ];
+
+#[cfg(all(feature = "refusals", not(target_arch = "wasm32")))]
+pub use store::{Refusal, RefusedReason};

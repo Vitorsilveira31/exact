@@ -2,6 +2,7 @@
 //! fixture's module graph, the turn host that answers each request from node's recorded
 //! trace, and one call's verdict.
 use exact_js_api::{CompiledModule, EngineConfig, RuntimeFault};
+use exact_js_ibex::carrier::arrays::Arrays;
 use exact_js_ibex::{IbexEngine, TurnCall, TurnHost};
 use exact_plan::Value;
 use serde::Deserialize;
@@ -241,6 +242,10 @@ impl TurnHost for ReplayHost {
         }
         self.replies.push(Json::Object(given));
         Ok(reply.to_string())
+    }
+
+    fn arrays(&mut self) -> Option<&mut Arrays> {
+        None
     }
 }
 

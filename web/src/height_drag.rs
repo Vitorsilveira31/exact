@@ -301,19 +301,25 @@ pub(crate) fn transition_css(transitions: &Transitions, plan: &Plan) -> Result<S
 }
 
 fn append_transition(css: &mut String, row: &exact_motion::Transition) -> Result<(), String> {
-    use exact_motion::animation::easing_css;
     let property = css_property(row.property).map_err(|why| format!("style transition {why}"))?;
-    let (duration, easing) = match &row.timing {
-        TimingFunction::Easing(easing) => (row.duration, easing_css(easing)),
-        TimingFunction::Spring(config) => resting_spring(*config).ok_or_else(|| {
-            format!("style transition spring on {property} exceeds {MAX_SEGMENTS} CSS segments; use a slower spring")
-        })?,
-    };
+    let (duration, easing) =
+        css_timing(row).map_err(|why| format!("style transition spring on {property} {why}"))?;
     if !css.is_empty() {
         css.push(',');
     }
     write!(css, "{property} {duration}s {easing} {}s", row.delay).unwrap();
     Ok(())
+}
+
+/// The seconds and the CSS easing that play `row`.
+pub(crate) fn css_timing(row: &exact_motion::Transition) -> Result<(f64, String), String> {
+    match &row.timing {
+        TimingFunction::Easing(easing) => {
+            Ok((row.duration, exact_motion::animation::easing_css(easing)))
+        }
+        TimingFunction::Spring(config) => resting_spring(*config)
+            .ok_or_else(|| format!("exceeds {MAX_SEGMENTS} CSS segments; use a slower spring")),
+    }
 }
 
 fn css_property(property: TransitionProperty) -> Result<&'static str, String> {
@@ -328,9 +334,9 @@ fn css_property(property: TransitionProperty) -> Result<&'static str, String> {
         | TransitionProperty::All => false,
         // Translate prints through its own declaration, not the table.
         TransitionProperty::Property(Property::Translate) | TransitionProperty::BorderColor => true,
-        TransitionProperty::Property(_) | TransitionProperty::Filter => {
-            STYLES.iter().any(|&(_, css, _)| css == name)
-        }
+        TransitionProperty::Property(_)
+        | TransitionProperty::Filter
+        | TransitionProperty::Transform => STYLES.iter().any(|&(_, css, _)| css == name),
     };
     if printed {
         Ok(name)

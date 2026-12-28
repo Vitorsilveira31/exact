@@ -1,0 +1,27 @@
+test "Turn the page without changing the split":
+  size 640x960
+  expect text "angle" == "none 0"
+  fold 100
+  expect text "angle" == "partiallyOpen 100"
+  expect text "layout" == "folded 2"
+  fold 120
+  expect text "angle" == "partiallyOpen 120"
+  expect text "layout" == "folded 2"
+  tap "toggle"
+  expect tree missing "page"
+  expect sent hingeChanges times == 1
+  fold 130
+  tap "toggle"
+  expect text "angle" == "partiallyOpen 130"
+  expect sent hingeChanges times == 2
+  reload
+  expect text "angle" == "partiallyOpen 130"
+  fold 180
+  expect text "angle" == "fullyOpen 180"
+  fold 0
+  expect text "angle" == "closed 0"
+
+test "A scripted reading takes precedence over the simulated angle":
+  answer events "hinge#1" with [at 0 {"angle":22,"status":"unknown"}]
+  fold 100
+  expect text "angle" == "unknown 22"

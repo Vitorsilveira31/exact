@@ -98,7 +98,7 @@ private fun hitVirtualNode(
     }
     if (node.inert && !hasActiveModal) return hostId
     val gt = transformFor(node.id)
-    val effAlpha = parentAlpha * node.opacity * (gt?.opacity ?: 1f)
+    val effAlpha = parentAlpha * node.foundOpacity(gt)
     if (effAlpha <= 0f) return hostId
     val column = scene.columnOf(node.id)
     val colX = column?.colX ?: 0f
@@ -109,7 +109,7 @@ private fun hitVirtualNode(
     val nx: Float
     val ny: Float
     if (gt != null && gt.hasNonIdentity()) {
-        if (gt.scale <= 0f) return hostId
+        if (gt.collapsed) return hostId
         val cx = node.shownWidth * 0.5f
         val cy = h * 0.5f
         val dx = localX - (dxNode + colX + gt.tx + cx)
@@ -117,9 +117,8 @@ private fun hitVirtualNode(
         val rad = -gt.rotateDeg * (Math.PI / 180.0)
         val c = cos(rad).toFloat()
         val s = sin(rad).toFloat()
-        val sc = gt.scale
-        nx = (dx * c - dy * s) / sc + cx
-        ny = (dx * s + dy * c) / sc + cy
+        nx = (dx * c - dy * s) / gt.scale + cx
+        ny = (dx * s + dy * c) / gt.scaleY + cy
     } else {
         nx = localX - dxNode - colX
         ny = localY - dyNode
@@ -170,7 +169,7 @@ private fun hitVirtualNode(
             }
             if (childHit == CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL) {
                 return if (paintedOverlaySeen) {
-                    if (inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.isExposableNode(node)) {
+                    if (inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.exposes(scene, node)) {
                         node.id
                     } else {
                         CanvasAccessibility.OPAQUE_BARRIER_SENTINEL
@@ -181,7 +180,7 @@ private fun hitVirtualNode(
             }
             if (childHit != hostId) {
                 return if (childHit == CanvasAccessibility.OPAQUE_BARRIER_SENTINEL &&
-                    inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.isExposableNode(node)
+                    inOwnBounds && !node.inert && !node.isPointerNone && CanvasAccessibility.exposes(scene, node)
                 ) {
                     node.id
                 } else {
@@ -204,7 +203,7 @@ private fun hitVirtualNode(
             CanvasAccessibility.NATIVE_VIEW_PASSTHROUGH_SENTINEL
         }
     }
-    if (CanvasAccessibility.isExposableNode(node)) return node.id
+    if (CanvasAccessibility.exposes(scene, node)) return node.id
     val insideRounded = !nativeViewsEnabled || pointInsideRoundedNativeNode(node, nx, ny, h)
     val opaqueBarrier = scene.hasOpaqueBackground(node, OPAQUE_ALPHA_THRESHOLD) &&
         effAlpha >= OPAQUE_OPACITY_THRESHOLD && insideRounded

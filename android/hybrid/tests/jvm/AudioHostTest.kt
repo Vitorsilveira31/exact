@@ -65,7 +65,9 @@ object AudioHostTest {
         expect(song, "volume 1.0", "loop false", "volume 1.0", "loop false")
         send(Row(PAUSED, rate = 1.5f))
         send(Row(LOOP or MUTED, rate = 1.5f))
-        expect(song, "volume 1.0", "loop false", "volume 0.0", "loop true", "start")
+        expect(song, "volume 1.0", "loop false", "volume 0.0", "loop true", "seek 0")
+        song.finishSeek()
+        expect(song, "volume 0.0", "loop true", "start")
 
         send(Row(0, src = "app:/assets/wind.ogg"))
         expect(song, "release")
@@ -114,6 +116,14 @@ object AudioHostTest {
         send()
         expect(again, "web $SONG", "volume 1.0", "loop false", "start", "release")
 
+        // A move waits for a player that is getting ready.
+        send(Row(PAUSED))
+        val moved = MediaPlayer.made.last()
+        for (node in listOf(7, 8)) host.seek(node, 4_000)
+        moved.prepared()
+        send()
+        expect(moved, "web $SONG", "seek 4000", "volume 1.0", "loop false", "release")
+
         // Each node keeps a player of its own.
         val gust = Row(0, src = "https://example.com/gust.ogg", node = 8)
         send(Row(0), gust)
@@ -153,9 +163,10 @@ object AudioHostTest {
 
     private fun send(vararg rows: Row) {
         val buf = ByteBuffer.allocate(1024).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(0x45584155).putInt(rows.sumOf { 24 + it.src.length })
+        buf.putInt(0x45584155).putInt(rows.sumOf { (if (MEDIA_SEEK) 28 else 24) + it.src.length })
         for (row in rows) {
             buf.putInt(row.node).putInt(1).putInt(row.flags).putFloat(row.volume).putFloat(row.rate)
+            if (MEDIA_SEEK) buf.putFloat(-1f)
             buf.putInt(row.src.length).put(row.src.toByteArray())
         }
         buf.flip()

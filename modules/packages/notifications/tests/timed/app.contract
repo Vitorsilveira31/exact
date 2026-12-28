@@ -1,0 +1,13 @@
+use scheduleLocal, cancelLocal from "@exact/notifications"
+component App:
+  action pay(due: number):
+    scheduleLocal(id="rent", title="Rent", at=due)
+  action wake(time: string):
+    scheduleLocal(id="walk", title="Walk", daily=time)
+  action stop:
+    cancelLocal(id="walk")
+  view:
+    column:
+      button "Pay" press=pay(1800000000000)
+      button "Wake" press=wake("08:30")
+      button "Stop" press=stop

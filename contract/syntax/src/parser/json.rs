@@ -6,6 +6,8 @@ use super::*;
 /// it is read, so neither its parse nor a later walk of its text recurses
 /// without bound.
 const MAX_JSON_DEPTH: usize = 128;
+/// The longest reply that a test can write. A test of a full list needs all its rows.
+pub(super) const MAX_REPLY: usize = 8 << 20;
 
 impl Parser<'_> {
     pub(super) fn fetch_filter(&mut self, word: &str) -> R<(String, Option<String>)> {
@@ -168,8 +170,8 @@ impl Parser<'_> {
             ),
             _ => (self.json_value(true)?, "application/json"),
         };
-        if body.len() > 65536 || (matches!(status, 204 | 205 | 304) && !body.is_empty()) {
-            return self.err("syntax-expected-step", "answer fetch takes a body of at most 64 KiB and an empty body for status 204, 205 or 304");
+        if body.len() > MAX_REPLY || (matches!(status, 204 | 205 | 304) && !body.is_empty()) {
+            return self.err("syntax-expected-step", "answer fetch takes a body of at most 8 MiB and an empty body for status 204, 205 or 304");
         }
         if !headers.iter().any(|(name, _)| name == "content-type") {
             headers.push(("content-type".into(), content_type.into()));

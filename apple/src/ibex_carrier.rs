@@ -39,6 +39,15 @@ pub fn pump_session_calls<E: exact_engine_api::Engine + exact_engine_api::Calls>
     delivered
 }
 
+/// Back the carrier's `exact:secrets` with the Keychain when the app keeps a secret. Without
+/// the store, a module that keeps one is refused when it loads.
+pub(crate) fn keep_secrets(carrier: IbexAppCarrier) -> Result<IbexAppCarrier, String> {
+    #[cfg(exact_app_secrets)]
+    return crate::kept_secrets::install(carrier);
+    #[cfg(not(exact_app_secrets))]
+    Ok(carrier)
+}
+
 /// Session-owned Apple carrier wrapping [`IbexAppCarrier`] with borrowed FFI reply buffers.
 pub struct AppleIbexCarrier {
     carrier: Option<IbexAppCarrier>,
@@ -53,7 +62,8 @@ impl AppleIbexCarrier {
         ibc_bytes: Vec<u8>,
         config: EngineConfig,
     ) -> Result<Self, String> {
-        let carrier = IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, config)?;
+        let carrier =
+            IbexAppCarrier::from_bytes(plan_bytes, ibc_bytes, config).and_then(keep_secrets)?;
         Ok(Self {
             carrier: Some(carrier),
             reply: Vec::new(),

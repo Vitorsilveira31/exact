@@ -1,0 +1,44 @@
+// A library beside an article. UIKit's button, its gestures and the app hide the same pane. The
+// library's page can also hide its own column, which is no choice of the person's.
+routes nav:
+  library "/" split width=320 minWidth=600:
+    article "/article"
+
+component App:
+  state chosen = -1
+  state away = false
+  action open(row: number):
+    chosen = row
+    nav = push(nav, "/article")
+  action follow(url: string):
+    nav = go(nav, url)
+  action show:
+    showPane("library")
+  action hide:
+    hidePane("library")
+  action turn:
+    away = !away
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "library":
+          column navigationKey=`${e.id}` navigationSplit=(away ? "collapsed" : "none") position="absolute" inset=0 display="flex" flex-direction="column":
+            header:
+              text "Library" role="heading"
+            text `Chosen ${chosen}` height=40
+            scroll flex=1 min-height=0:
+              for row in range(60) key=row:
+                button `Row ${row}` press=open(row) height=48
+        else:
+          column navigationKey=`${e.id}` position="absolute" inset=0 display="flex" flex-direction="column":
+            header:
+              text "Article" role="heading"
+            row gap=20:
+              text (paneHidden(nav, "library") ? "Library hidden" : "Library shown") height=40
+              text (splitCollapsed(nav, "library") ? "One column" : "Two columns") height=40
+              button "Show" press=show height=40
+              button "Hide" press=hide height=40
+              button "Away" press=turn height=40
+            scroll flex=1 min-height=0:
+              for row in range(60) key=row:
+                text `Line ${row}` height=48

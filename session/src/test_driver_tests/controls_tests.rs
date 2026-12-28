@@ -51,7 +51,7 @@ component App:
     nav = push(nav, "detail")
 
   view:
-    main:
+    main navigationBack="back":
       for e in stack(nav) key=e.id:
         if e.name == "home":
           column navigationKey=`${e.id}`:
@@ -163,6 +163,7 @@ test "wrong control state":
   expect disabled "save-btn"
 test "missing control":
   expect enabled "absent"
+  expect disabled "save-btn"
 "#,
     )
     .unwrap();
@@ -170,7 +171,9 @@ test "missing control":
     assert_eq!(outcome.text, "4 tests, 4 failed");
     let rows = failures(&outcome);
     assert!(rows[2].1[0].contains("expected disabled"));
+    // The missing element does not hide the line after it.
     assert!(rows[3].1[0].contains("no node has test ID"));
+    assert!(rows[3].1[1].contains("expected disabled"), "{rows:?}");
     assert!(
         outcome
             .findings
@@ -998,6 +1001,45 @@ test "wrong width":
 }
 
 #[test]
+fn rotation_names_the_position_of_the_screen_with_its_size() {
+    let screen = r#"type Screen = { orientationType: string, orientationAngle: number, width: number }
+component App:
+  resource screen = exactViewport() as shape Screen
+  view:
+    text `${screen.orientationType} ${screen.orientationAngle} ${screen.width}` testId="screen"
+
+"#;
+    let test = r#"test "a phone":
+  expect text "screen" == "portrait-primary 0 390"
+  rotate landscapeLeft
+  expect text "screen" == "landscape-primary 90 844"
+  rotate landscapeRight
+  expect text "screen" == "landscape-secondary 270 844"
+  reload
+  expect text "screen" == "landscape-secondary 270 844"
+  rotate portraitUpsideDown
+  expect text "screen" == "portrait-secondary 180 390"
+  reload
+  expect text "screen" == "portrait-secondary 180 390"
+  resize 800x500
+  expect text "screen" == "portrait-secondary 180 800"
+  rotate portrait
+  expect text "screen" == "portrait-primary 0 500"
+test "a phone on its side":
+  size 844x390
+  expect text "screen" == "landscape-primary 90 844"
+"#;
+    let out = run_inline(&format!("{screen}{test}"));
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+    // Exchanging the two landscapes fails.
+    let swapped = (test.replace("landscapeLeft", "?"))
+        .replace("landscapeRight", "landscapeLeft")
+        .replace('?', "landscapeRight");
+    let out = run_inline(&format!("{screen}{swapped}"));
+    assert_eq!(out.text, "2 tests, 1 failed", "{:?}", out.findings);
+}
+
+#[test]
 fn rotation_on_a_collection_updates_insets_even_at_a_fixed_size() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(
@@ -1113,4 +1155,186 @@ test "square":
 "#,
     );
     assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn authored_reserved_regions_follow_the_page_at_fixed_bounds() {
+    let out = run_inline(
+        r#"type Rect = { x: number, y: number, width: number, height: number }
+type Margins = { top: number, right: number, bottom: number, left: number }
+type Region = { id: number, kind: string, frame: Rect?, active: bool, margins: Margins }
+type Box = { regions: Region[]? }
+fn describe(r: Region) -> string = match r.frame { case some(f) => `${r.id} ${r.kind} ${r.active} ${f.x} ${f.y} ${f.width} ${f.height} ${r.margins.top} ${r.margins.right} ${r.margins.bottom} ${r.margins.left}`, case none => "missing" }
+fn textOf(b: Box) -> string = match b.regions { case some(all) => all.length == 0 ? "empty" : all.map(r => describe(r)).join(";"), case none => "absent" }
+fn blocked(b: Box) -> bool = match b.regions { case some(all) => all.filter(r => r.active && r.kind == "occlusion").length > 0, case none => false }
+routes nav
+  home "/"
+type Display = { devicePosture: string, horizontalViewportSegments: number }
+component App
+  resource v = exactViewport() as shape Display
+  resource box = exactGeometry("target") as shape Box
+  resource doc = exactGeometry("document") as shape Box
+  view
+    main width="100%" height="100%"
+      text `${v.devicePosture} ${v.horizontalViewportSegments}` testId="folded"
+      column testId="safe" position="absolute" top="env(safe-area-inset-top)" width=10 height=10
+      text textOf(doc) id="document" testId="doc" position="absolute" top=20
+      for page in stack(nav) key=page.id
+        column position="absolute" inset=0 testId="owner" navigationKey=`${page.id}`
+          column id="target" position="absolute" inset=0
+          text textOf(box) testId="result"
+          button "Save" position="absolute" right=8 top=(blocked(box) ? 124 : 8) testId="save"
+
+test "camera"
+  size 951x669
+  prefer safe-area "16 0 12 0"
+  prefer hinge "455 40"
+  fold 130
+  expect text "folded" == "folded 2"
+  expect text "result" == "absent"
+  prefer reserved-regions.owner "2 occlusion inactive 867 0 84 124"
+  expect text "result" == "2 occlusion false 867 0 84 124 0 0 0 0"
+  expect layout "save" top == 8
+  expect text "folded" == "folded 2"
+  expect layout "safe" top == 16
+  expect layout "doc" top == 20
+  prefer reserved-regions.owner "2 occlusion active 867 0 84 124"
+  expect text "result" == "2 occlusion true 867 0 84 124 0 0 0 0"
+  expect layout "save" top == 124
+  expect text "folded" == "folded 2"
+  expect layout "safe" top == 16
+  expect layout "doc" top == 20
+  expect text "doc" == "absent"
+  fold 130
+  expect layout "save" top == 124
+  prefer reserved-regions.owner "2 occlusion inactive 867 0 84 124"
+  expect layout "save" top == 8
+  expect text "folded" == "folded 2"
+  expect layout "safe" top == 16
+  expect layout "doc" top == 20
+  prefer reserved-regions.owner empty
+  expect text "result" == "empty"
+  prefer reserved-regions.owner absent
+  expect text "result" == "absent"
+
+test "page follows viewport"
+  size 951x669
+  prefer reserved-regions.owner empty
+  resize 640x960
+  expect layout "owner" width == 640
+  rotate landscapeLeft
+  expect layout "owner" width == 960
+  expect layout "owner" height == 640
+  fold 130
+  expect text "folded" == "folded 2"
+  expect text "result" == "empty"
+
+test "page sample after mount"
+  prefer reserved-regions.owner "1 division inactive -3 0 8 600 1 2 3 4, 2 occlusion active 867 0 84 124"
+  expect text "result" == "1 division false -3 0 8 600 1 2 3 4;2 occlusion true 867 0 84 124 0 0 0 0"
+  prefer reserved-regions.owner empty
+  reload
+  expect text "result" == "empty"
+"#,
+    );
+    assert_eq!(out.text, "3 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn reserved_regions_refuse_duplicate_ids_and_malformed_frames() {
+    let out = run_inline(
+        r#"routes nav
+  home "/"
+component App
+  view
+    main
+      for page in stack(nav) key=page.id
+        column testId="owner" navigationKey=`${page.id}`
+          text "Home"
+
+test "duplicate"
+  prefer reserved-regions.owner "2 division inactive 10 0 2 300, 2 occlusion active 10 0 8 20"
+test "incomplete"
+  prefer reserved-regions.owner "2 occlusion active 10 0 8"
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 2 failed", "{:?}", out.findings);
+    for finding in out.findings {
+        assert!(
+            finding.message.contains("unique positive region IDs"),
+            "{finding:?}"
+        );
+    }
+}
+
+#[test]
+fn reserved_regions_stay_in_the_detail_pane_until_reload() {
+    let out = run_inline(
+        r#"type Region = { id: number }
+type Box = { regions: Region[]? }
+fn count(b: Box) -> string = match b.regions { case some(all) => `${all.length}`, case none => "absent" }
+routes nav:
+  home "/" split width=320 minWidth=700:
+    detail "/detail"
+component App:
+  resource box = exactGeometry("detailBox") as shape Box
+  action showDetail:
+    nav = push(nav, "detail")
+  view:
+    main navigationBack="back" navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=`${e.id}` position="absolute" inset=0:
+            button "Open" press=showDetail testId="open"
+        if e.name == "detail":
+          column navigationKey=`${e.id}` position="absolute" inset=0 left=120 testId="right-pane2":
+            text count(box) id="detailBox" testId="count"
+
+test "right pane"
+  size 1000x700
+  tap "open"
+  expect layout "right-pane2" width == 680
+  prefer reserved-regions.right-pane2 "2 occlusion active 0 0 80 40"
+  expect layout "right-pane2" width == 680
+  expect text "count" == "1"
+  resize 1100x700
+  expect layout "right-pane2" width == 780
+  expect text "count" == "1"
+
+test "reload home"
+  size 600x800
+  tap "open"
+  expect layout "right-pane2" left == 120
+  prefer reserved-regions.right-pane2 empty
+  expect layout "right-pane2" left == 120
+  reload
+  expect tree has "open"
+  tap "open"
+  expect text "count" == "absent"
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 0 failed", "{:?}", out.findings);
+}
+
+#[test]
+fn reserved_regions_require_a_mounted_page() {
+    let out = run_inline(
+        r#"component App
+  view
+    main
+      text "Home" testId="label"
+
+test "missing"
+  prefer reserved-regions.missing empty
+test "non-page"
+  prefer reserved-regions.label empty
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 2 failed", "{:?}", out.findings);
+    for finding in out.findings {
+        assert!(
+            finding.message.contains("is not a mounted page"),
+            "{finding:?}"
+        );
+    }
 }

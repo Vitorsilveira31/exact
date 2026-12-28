@@ -21,7 +21,7 @@ impl Links {
 /// A plan without retained style operands carries only the absent pointer.
 pub(crate) struct Mounted {
     pub(crate) plan: PlanRef,
-    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    #[cfg(exact_fixed_boxes)]
     fixed: bool,
     pub(crate) paint: Option<crate::paint::PaintRows>,
     sheet_headers: Option<Box<SheetHeaders>>,
@@ -36,6 +36,8 @@ pub(crate) struct Mounted {
 pub(crate) trait Operands {
     fn sheet_headers(&self) -> Option<&SheetHeaders>;
     fn paint(&self) -> Option<&crate::paint::PaintRows>;
+    #[cfg(exact_dials)]
+    fn paint_mut(&mut self) -> Option<&mut crate::paint::PaintRows>;
     fn values(&self) -> Option<&dyn Baked>;
 }
 pub(crate) fn sheet_headers<const SELECT: u32>(
@@ -54,8 +56,17 @@ impl Operands for Mounted {
     fn paint(&self) -> Option<&crate::paint::PaintRows> {
         self.paint.as_ref()
     }
+    #[cfg(exact_dials)]
+    fn paint_mut(&mut self) -> Option<&mut crate::paint::PaintRows> {
+        self.paint.as_mut()
+    }
     fn values(&self) -> Option<&dyn Baked> {
-        (self.values.is_some()
+        #[cfg(exact_fixed_boxes)]
+        let fixed = self.fixed;
+        #[cfg(not(exact_fixed_boxes))]
+        let fixed = false;
+        (fixed
+            || self.values.is_some()
             || self.dynamic.is_some()
             || self.paint.as_ref().is_some_and(|p| p.has_regional()))
         .then_some(self)
@@ -121,7 +132,7 @@ impl Mounted {
     }
 }
 impl Baked for Mounted {
-    #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+    #[cfg(exact_fixed_boxes)]
     fn contains_fixed(&self, declaration: u32) -> bool {
         // A generated list row has no declaration in the authored plan.
         self.fixed
@@ -179,9 +190,14 @@ pub(crate) fn mount_operands(
     stateful: bool,
 ) -> Option<Box<dyn Operands>> {
     let unit = links.styles?;
-    let paint = unit
+    #[allow(unused_mut)]
+    let mut paint = unit
         .paint
         .and_then(|paint| (paint.prepare)(p, unit.parse, unit.metric, links.style_column));
+    #[cfg(exact_accent_roles)]
+    if let Some(paint) = &mut paint {
+        paint.accent = crate::theme::accent_name(&links, p);
+    }
     let values = stateful
         .then(|| unit.baked.and_then(|prepare| prepare(p, links)))
         .flatten();
@@ -190,19 +206,22 @@ pub(crate) fn mount_operands(
         .filter(|span| !p.arms.is_empty() || span.is_some())
         .map(|span| (unit, span, links.product.is_some(), links.style_column));
     let sheet_headers = links.sheet_headers(p, links.admission_host());
-    (paint.is_some() || values.is_some() || dynamic.is_some() || sheet_headers.is_some()).then(
-        || {
-            Box::new(Mounted {
-                plan: p.clone(),
-                #[cfg(not(any(exact_core_product, exact_core_no_std)))]
-                fixed: links.measures_fixed(p),
-                sheet_headers,
-                paint,
-                values,
-                dynamic,
-            }) as _
-        },
-    )
+    #[cfg(exact_fixed_boxes)]
+    let fixed = links.measures_fixed(p);
+    let any = paint.is_some() || values.is_some() || dynamic.is_some() || sheet_headers.is_some();
+    #[cfg(exact_fixed_boxes)]
+    let any = any || fixed;
+    any.then(|| {
+        Box::new(Mounted {
+            plan: p.clone(),
+            #[cfg(exact_fixed_boxes)]
+            fixed,
+            sheet_headers,
+            paint,
+            values,
+            dynamic,
+        }) as _
+    })
 }
 
 pub type Prepare = fn(&Plan, Links) -> Option<Box<dyn Baked>>;

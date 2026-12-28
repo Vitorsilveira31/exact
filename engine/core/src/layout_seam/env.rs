@@ -247,6 +247,9 @@ pub struct LayoutEnv {
     /// controls, `None` where the host reports none and every
     /// `env(titlebar-area-*)` is undefined.
     pub titlebar_area: Option<[f32; 4]>,
+    /// The largest corner radius of the display, `None` where the host reports none and
+    /// `env(-exact-display-corner-radius)` is undefined.
+    pub display_corner: Option<f32>,
 }
 
 impl LayoutEnv {
@@ -289,6 +292,10 @@ impl LayoutEnv {
             {
                 return Err("window, screen and title-bar lengths must be finite and non-negative");
             }
+        }
+        let corner = self.display_corner.unwrap_or(0.);
+        if !nonneg(corner) || corner > i32::MAX as f32 / 64. {
+            return Err("display corner radius must be finite and non-negative");
         }
         self.regions.validate()?;
         self.fold.validate()

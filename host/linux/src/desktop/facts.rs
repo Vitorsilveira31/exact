@@ -8,7 +8,10 @@ pub fn run_facts(provider: api::Provider) -> Result<(), String> {
     if dev && !app.dev {
         return Err("wrong Linux launch mode".into());
     }
-    entry.check(&plan)?;
+    entry.admit(&plan)?;
+    let Some(entry) = entry.first(&plan, dev)? else {
+        return Ok(());
+    };
     #[cfg(all(feature = "commands", feature = "wall-clock"))]
     if provider == api::Provider::TimedCommands {
         return windows::run::<false, _>(app, plan, entry, dev, |_| Ok(()));
@@ -27,6 +30,8 @@ pub(super) fn resource_window(
 ) -> Result<(), String> {
     let settings = settings::open(&plan, || data_dir(&app));
     let installed = api::delivery::installed(&app).map(|v| v.facts());
+    #[cfg(feature = "surfaces")]
+    let surfaces = surface::App::new(&app);
     show(
         app,
         plan,
@@ -37,6 +42,8 @@ pub(super) fn resource_window(
             settings,
             entry,
             dev,
+            #[cfg(feature = "surfaces")]
+            surfaces,
             ..Default::default()
         },
     )

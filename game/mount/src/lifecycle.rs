@@ -140,6 +140,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                     .attach(self.device.as_mut().unwrap(), &w, self.pixels)?;
             }
             self.window = Some(w);
+            self.drawn = false;
             self.window_id = Some(id);
             if self.lost {
                 self.recover()?;

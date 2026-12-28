@@ -17,6 +17,6 @@
     try{routeInput(destination,owner);}finally{traversing=false;}
   }catch(error){if(!event.signal.aborted)location.reload();}
 }});/*}else{*/handler(){
-  traversing='link';
-  try{routeInput(destination,owner);}finally{traversing=false;}
+  /*page-fade{*/routeSlide(()=>{/*}else{*//*}page-fade*/traversing='link';
+  try{routeInput(destination,owner);}finally{traversing=false;}/*page-fade{*/},true);/*}else{*//*}page-fade*/
 }});/*}tx-split*//*}deferred*/

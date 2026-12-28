@@ -1,0 +1,12 @@
+test "switch tools once per completed gesture":
+  emit "pencil" doubleTap with { "phase": "ended", "preferredAction": "switchEraser" }
+  expect state tool == "eraser"
+  emit "pencil" squeeze with { "phase": "began", "preferredAction": "switchEraser" }
+  expect state tool == "eraser"
+  emit "pencil" squeeze with { "phase": "cancelled", "preferredAction": "switchEraser" }
+  expect state tool == "eraser"
+  emit "pencil" squeeze with { "phase": "ended", "preferredAction": "switchEraser" }
+  expect state tool == "pen"
+  emit "pencil" doubleTap with { "phase": "ended", "preferredAction": "ignore" }
+  expect state tool == "pen"
+  expect no failures

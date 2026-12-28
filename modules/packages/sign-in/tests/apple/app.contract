@@ -1,0 +1,8 @@
+use { signInWithApple, SignInCredential } from "@exact/sign-in"
+
+component App:
+  mutation cred as shape SignInCredential
+  action start:
+    send cred = signInWithApple(nonce="0123456789abcdef0123456789abcdef")
+  view:
+    button("Continue", press=start)

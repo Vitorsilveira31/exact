@@ -1,0 +1,40 @@
+component App:
+  state step = 0
+  state away = false
+  action next:
+    away = step == 1
+    step = step + 1
+  view:
+    column padding=24 gap=12:
+      h1 "Cats" testId="title"
+      text (step == 1 ? "A cat sat" : "cat") speak-as=(step == 1 ? "normal" : "spell-out") testId="word"
+      text testId="line":
+        text "Let’s eat, "
+        text "Grandma!" speak-as="literal-punctuation"
+      text speak-as="spell-out" testId="nested":
+        text "ab "
+        text "cd" speak-as="normal"
+      text user-select="text" testId="selectable":
+        text "Spell "
+        text "cat" speak-as="spell-out"
+        text " again"
+      button press=next testId="button":
+        text "Spell"
+        text "cat" speak-as=(step == 1 ? "normal" : "spell-out")
+      column role="group" a11y-merge=true aria-details="history" aria-actions="next" testId="card":
+        text "猫"
+        if step < 4:
+          dl id="history" display=(away ? "none" : "flex") testId="history":
+            dt:
+              text "Seen"
+            dd:
+              text `${step + 12} times`
+            dt:
+              text "Kind"
+            dd:
+              text "Cat"
+        text "Cat" speak-as="spell-out"
+      button "Next" id="next" press=next testId="next"
+      list virtualized=true estimated-item-height=20 width=200 height=40:
+        for row in ["a", "b"] key=row:
+          text row height=20

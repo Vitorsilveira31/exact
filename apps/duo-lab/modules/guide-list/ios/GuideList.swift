@@ -5,12 +5,29 @@ import WebKit
 final class GuideListModule: ExactModule {
   override class var views: [String: ExactNativeFactory] {
     [
+      GuidePage.tag: GuidePage.factory { _, events in GuidePage(events: events) },
       GuideList.tag: GuideList.factory { _, events in GuideList(events: events) },
       GuideSegments.tag: GuideSegments.factory { _, events in GuideSegments(events: events) },
       GuideSearch.tag: GuideSearch.factory { _, events in GuideSearch(events: events) },
       GuideQuery.tag: GuideQuery.factory { _, events in GuideQuery(events: events) },
     ]
   }
+}
+
+private final class GuidePage: LocalGuideList_GuidePage {
+  private let webView = WKWebView()
+  private var document: String?
+
+  override var view: UIView { webView }
+  override var contentScrollView: UIScrollView? { webView.scrollView }
+
+  override func update(_ props: Props) {
+    guard document != props.page else { return }
+    document = props.page
+    webView.loadHTMLString(props.page, baseURL: nil)
+  }
+
+  override func destroy() { webView.stopLoading() }
 }
 
 private final class GuideList: LocalGuideList_GuideList {

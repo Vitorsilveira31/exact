@@ -93,7 +93,8 @@ pub struct PadButtonSample {
 }
 
 /// Gamepad axis sample decoded from an Android `AINPUT_SOURCE_JOYSTICK` `AMotionEvent`
-/// (`LLP 1226.002 D3`). `axis` indexes canonical `GamepadAxis` (`0..=5`).
+/// (`LLP 1226.002 D3`). `axis` indexes canonical `GamepadAxis` (`0..=5`), or a hat's
+/// direction from `HAT_AXES`, which the queue delivers as a button.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PadAxisSample {
     pub device: i32,
@@ -300,6 +301,12 @@ impl Moves {
     }
 }
 
+/// A hat's up, down, left and right, as axes that are 0 or 1. A key event can hold the same
+/// direction, whose button is up again when neither holds it.
+pub(crate) const HAT_AXES: u8 = 6;
+/// The button of the hat's first direction.
+const HAT_BUTTONS: u8 = 12;
+
 /// Each queue books a slot for removal and one for every button up or
 /// axis return it may owe. Only the session interprets the controls.
 #[derive(Clone, Debug, Default)]
@@ -343,6 +350,15 @@ impl PadReservations {
             self.slots = self.slots + booked - freed;
         }
         true
+    }
+
+    fn holds_button(&self, device: i32, button: u8) -> bool {
+        let held = self.controls.get(&device).copied().unwrap_or(0);
+        held & (1_u64 << button) != 0
+    }
+
+    fn holds_axis(&self, device: i32, axis: u8) -> bool {
+        self.holds_button(device, 32 + axis)
     }
 
     pub fn remove(&mut self, device: i32) -> bool {
@@ -529,6 +545,10 @@ impl Inputs {
                 if !self.pads.admit(input, self.spare()) {
                     return Refused;
                 }
+                let direction = sample.button.checked_sub(HAT_BUTTONS).filter(|d| *d < 4);
+                if direction.is_some_and(|d| self.pads.holds_axis(sample.device, HAT_AXES + d)) {
+                    return Queued;
+                }
                 // The world sorts by stamp. A replacement's first samples
                 // may predate the callback that freed its device ID.
                 sample.at_ns = sample.at_ns.max(self.last_removal_ns);
@@ -536,11 +556,29 @@ impl Inputs {
                 Queued
             }
             Input::PadAxis(mut sample) => {
+                let direction = sample.axis.checked_sub(HAT_AXES).filter(|d| *d < 4);
+                let held = sample.value != 0.0;
+                if direction.is_some() && self.pads.holds_axis(sample.device, sample.axis) == held {
+                    // A centered hat says nothing, so it claims no event.
+                    return if held { Repeat } else { Refused };
+                }
                 if !self.pads.admit(input, self.spare()) {
                     return Refused;
                 }
+                if direction.is_some_and(|d| self.pads.holds_button(sample.device, HAT_BUTTONS + d))
+                {
+                    return Queued;
+                }
                 sample.at_ns = sample.at_ns.max(self.last_removal_ns);
-                self.push(Input::PadAxis(sample));
+                self.push(match direction {
+                    Some(direction) => Input::PadButton(PadButtonSample {
+                        device: sample.device,
+                        button: HAT_BUTTONS + direction,
+                        down: held,
+                        at_ns: sample.at_ns,
+                    }),
+                    None => Input::PadAxis(sample),
+                });
                 Queued
             }
             Input::PadRemoved { device, at_ns } if self.pads.remove(device) => {

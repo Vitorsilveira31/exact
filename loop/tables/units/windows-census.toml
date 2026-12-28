@@ -7,6 +7,7 @@ gate = true
 package = "exact-windows-app"
 paths = [
     "host/windows",
+    "host/linux/tests/photos/large.rs",
     "apps/apple-alerts",
     "apps/apple-appearance",
     "apps/apple-fields",
@@ -23,5 +24,8 @@ paths = [
     "apps/product-tabs",
     "apps/studio",
     "apps/tier2-text",
+    "modules/schema/src/local/install/desktop-window/lib.rs",
+    "vector/tests/dashes",
+    "vector/tests/loops",
 ]
 reason = "Check every app under apps/ for Windows, then pack each accepted one and load it as the packaged program does."

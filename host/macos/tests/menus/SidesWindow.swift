@@ -17,6 +17,18 @@ extension ExactMacAppDelegate {
     func id(_ name: String) -> UInt32 { host.testIds.first { $0.value == name }!.key }
     let word = id("word")
     let button = host.views[word]!
+    let next = host.views[id("flip")]!
+    // The popover is a text between the two buttons.
+    func takesNoRoom(_ state: String) {
+      guard button.frame.maxY == next.frame.minY else {
+        fatalError("\(state) text popover: \(button.frame) then \(next.frame)")
+      }
+    }
+    takesNoRoom("closed")
+    dialogs.showDialog(id("aside"), invoker: word, explicit: true)
+    until { host.views[id("aside")]?.isHiddenOrHasHiddenAncestor == false }
+    takesNoRoom("open")
+    dialogs.dismissDialog(id("aside"), notifyClose: true)
     let screen = window.screen!.visibleFrame
     window.center()
     var frames = ""

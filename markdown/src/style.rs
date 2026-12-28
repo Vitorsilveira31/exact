@@ -144,6 +144,8 @@ pub(crate) struct Analysis {
     pub footnotes: Vec<(String, Vec<B>, Option<B>)>,
     /// The inline atoms, sorted (LLP 1045.000 D1).
     pub atoms: Vec<atoms::Found>,
+    /// (character reference, what it reads as), sorted; one can lie in an atom.
+    pub references: Vec<(B, char)>,
 }
 
 fn touches(reveal: &Option<B>, construct: &B) -> bool {
@@ -273,6 +275,7 @@ fn scan_content(
                 out,
                 need_constructs,
                 need_construct_href,
+                true,
             );
         }
     } else {
@@ -283,6 +286,7 @@ fn scan_content(
             out,
             need_constructs,
             need_construct_href,
+            block.cell,
         );
     }
 }
@@ -312,14 +316,30 @@ pub(crate) fn analyze_with(source: &str, reveal: Option<B>, atoms: &Atoms) -> An
     )
 }
 
-pub(crate) fn analyze_for_pieces(source: &str, atoms: &Atoms) -> Analysis {
+/// One table cell apart from its table. It holds inline content alone, so a
+/// leading `#`, `-` or `>` is text (GFM §4.10).
+fn cell_block(source: &str) -> Vec<Block> {
+    let range = 0..source.len();
+    let mut block = Block::new(BlockKind::Body, range.clone());
+    block.content.push(range);
+    block.cell = true;
+    vec![block]
+}
+
+/// `cell` says that `source` is the text of one table cell.
+pub(crate) fn analyze_for_pieces(source: &str, atoms: &Atoms, cell: bool) -> Analysis {
     let has_atoms = !atoms.is_empty();
+    let blocks = if cell {
+        cell_block(source)
+    } else {
+        block::scan(source)
+    };
     analyze(
         source,
         &(0..source.len()),
         None,
         atoms,
-        block::scan(source),
+        blocks,
         has_atoms,
         has_atoms,
     )
@@ -455,11 +475,13 @@ fn analyze(
                     let range = block.content[0].clone();
                     let text = &source[range.clone()];
                     match crate::segment::figure(text) {
-                        Some(("", target, false)) => out.marks.push(Mark {
-                            range,
-                            flags: LINK,
-                            href: Some(inline::Href::Owned(target.to_string())),
-                        }),
+                        Some(("", target, false)) if !text.trim_start().starts_with('<') => {
+                            out.marks.push(Mark {
+                                range,
+                                flags: LINK,
+                                href: Some(inline::Href::Owned(target.to_string())),
+                            })
+                        }
                         _ => scan_content(
                             source,
                             block,
@@ -495,6 +517,7 @@ fn analyze(
                 }
                 let inside = |r: &B| in_atom(&found, r);
                 out.hidden.retain(|(m, _)| !inside(m));
+                out.references.retain(|(r, _)| !inside(r));
                 out.footnotes.retain(|(r, _)| !inside(r));
                 out.marks
                     .retain(|m| m.flags & MARKER == 0 || !inside(&m.range));
@@ -515,6 +538,7 @@ fn analyze(
                 analysis.hidden.push(marker);
             }
         }
+        analysis.references.append(&mut out.references);
         for (range, label) in out.footnotes.drain(..) {
             if revealed {
                 out.marks.push(Mark {
@@ -579,6 +603,14 @@ pub fn style_with(source: &str, reveal: Option<Range>, atoms: &Atoms) -> Styled 
     styled(source, &offsets, analysis, atoms)
 }
 
+/// How to draw a cell of [`Segment::Table`](crate::Segment::Table) apart from
+/// its table: one paragraph, whatever the cell begins with.
+pub fn style_cell(cell: &str, atoms: &Atoms) -> Styled {
+    let scope = 0..cell.len();
+    let analysis = analyze(cell, &scope, None, atoms, cell_block(cell), true, true);
+    styled(cell, &Offsets::new(cell), analysis, atoms)
+}
+
 /// Style the visible source of a single table row without its line ending.
 /// The caller has already established its context with [crate::source_lines].
 pub fn style_table_row(source: &str) -> Styled {
@@ -607,6 +639,8 @@ fn styled(source: &str, offsets: &Offsets, analysis: Analysis, atoms: &Atoms) ->
         constructs,
         footnotes,
         atoms: found_atoms,
+        // An editor shows a reference as written.
+        references: _,
     } = analysis;
     // A link's label is scanned before the link, so an image in it comes first.
     let mut links = Vec::new();

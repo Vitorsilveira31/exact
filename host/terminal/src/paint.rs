@@ -83,6 +83,12 @@ pub(crate) fn inner_content_rect(rect: CellRect, paint_row: Option<Paint>) -> Ce
     }
 }
 
+/// Whether an inert ancestor or a covering page keeps `node` from input. An open dialog
+/// does not inherit the inertness of the page around it.
+pub(crate) fn inert(snapshot: &Snapshot, companion: &TerminalCompanion, node: u32) -> bool {
+    snapshot.navigation_covered(node) || companion.authored_inert(snapshot, node)
+}
+
 /// Layout measures the content bottom from the inner edge of the border.
 pub(crate) fn scroll_port(
     snapshot: &Snapshot,
@@ -368,7 +374,7 @@ fn paint_node(
             | exact_scene::flag::FOCUSABLE)
         != 0
         || meta.is_some_and(|m| m.has_press || m.href.is_some());
-    if is_interactive && !disabled && !ctx.snapshot.inert(node_id) {
+    if is_interactive && !disabled && !inert(ctx.snapshot, ctx.companion, node_id) {
         out.hits.push((node_id, visible));
     }
 
@@ -433,6 +439,15 @@ fn paint_node(
     } else {
         dy
     };
+    // The terminal does not scroll sideways. Content that continues to the left starts at its
+    // right edge.
+    let leftward =
+        flags & exact_scene::flag::SCROLLS != 0 && flags & exact_scene::flag::LAYOUTRTL != 0;
+    let extent = ctx.snapshot.row::<exact_scene::ScrollExtent>(node_id);
+    let child_dx = dx
+        + extent
+            .filter(|_| leftward)
+            .map_or(0., |(extent, _)| (extent.width - item.node.width).max(0.));
 
     for &child in &item.children {
         paint_node(
@@ -440,7 +455,7 @@ fn paint_node(
             out,
             child,
             inner_visible,
-            dx,
+            child_dx,
             child_dy,
             in_modal,
             highlight,
@@ -575,10 +590,11 @@ fn paint_text(
         link: link_id,
     };
 
-    // If `markup="markdown"`, style via exact3/markdown::pieces (LLP 1211 D4).
+    // The engine read the Markdown source. `text` is what it shows (LLP 1211 D4).
     #[cfg(feature = "markdown")]
-    if meta.is_some_and(|m| m.markup_markdown) {
-        paint_markdown_text(ctx, out, node_id, text, rect, clip, base_style, no_wrap);
+    if let Some(markdown) = ctx.companion.markdown.get(&node_id) {
+        let pieces = markdown.pieces();
+        paint_markdown_text(ctx, out, node_id, &pieces, rect, clip, base_style, no_wrap);
         return;
     }
 
@@ -622,7 +638,7 @@ fn paint_markdown_text(
     ctx: &PaintContext<'_>,
     out: &mut Painted,
     node_id: u32,
-    source: &str,
+    pieces: &[exact_markdown::Piece],
     rect: CellRect,
     clip: CellRect,
     base: Style,
@@ -638,11 +654,9 @@ fn paint_markdown_text(
     } else {
         Rgb(0, 95, 175)
     };
-    // Use exact3/markdown's read-only `pieces(source)` (one parser, P11).
-    let pieces = exact_markdown::pieces(source);
     // Flatten visible text and per-byte style table.
     let mut flat = String::new();
-    let mut byte_styles: Vec<(usize, usize, Style, Option<String>)> = Vec::new();
+    let mut byte_styles: Vec<(usize, usize, Style, Option<&str>)> = Vec::new();
     for piece in pieces {
         let start = flat.len();
         flat.push_str(&piece.text);
@@ -673,8 +687,8 @@ fn paint_markdown_text(
             }
             exact_markdown::Role::Ink => {}
         }
-        let href = (!piece.href.is_empty()).then_some(piece.href);
-        if let Some(url) = href.as_deref() {
+        let href = (!piece.href.is_empty()).then_some(piece.href.as_str());
+        if let Some(url) = href {
             st.fg = Some(link_rgb);
             st.underline = true;
             st.link = out.grid.link(url);
@@ -705,7 +719,7 @@ fn paint_markdown_text(
             let (st, href) = byte_styles
                 .get(style_idx)
                 .filter(|(s, e, _, _)| glyph.byte_start >= *s && glyph.byte_start < *e)
-                .map(|(_, _, st, href)| (*st, href.as_deref()))
+                .map(|(_, _, st, href)| (*st, *href))
                 .unwrap_or((base, None));
             out.grid.put(cx, cy, &glyph.text, glyph.cols, st, clip);
             match (&mut active_link, href) {
@@ -863,10 +877,15 @@ fn paint_field(
     } else {
         raw_val
     };
+    // Without a colour that the terminal can show, only faint text tells the hint from a value.
+    let hint = meta
+        .filter(|_| showing_placeholder && ctx.colors != ColorDepth::Monochrome)
+        .and_then(|m| m.preferences.as_ref()?.placeholder_colour)
+        .and_then(|[light, dark]| pick_color(light, dark, ctx.dark));
     let style = Style {
-        fg,
+        fg: hint.or(fg),
         bg,
-        faint: faint || showing_placeholder,
+        faint: faint || showing_placeholder && hint.is_none(),
         ..Style::default()
     };
 

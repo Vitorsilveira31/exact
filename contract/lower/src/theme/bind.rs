@@ -191,6 +191,7 @@ pub(crate) fn bind(
     Vec<ThemeEntry>,
     exact_kernel_style::style::theme::ThemeScope,
 ) {
+    let dial = |i: usize| folding.design.dials[i].name.value.clone();
     let mut entries = Vec::new();
     for (i, t) in folding.tokens.iter().enumerate() {
         let Some(value) = t.values.first() else {
@@ -233,6 +234,11 @@ pub(crate) fn bind(
             .iter()
             .find(|p| synthetic.is_none() && p.name == name);
         let mut slices: Vec<String> = t.values.iter().map(|v| v.css()).collect();
+        let colours = || t.values.iter().filter_map(|v| v.color());
+        let mut open: Vec<String> = Vec::new();
+        if colours().any(|c| c.follows().next().is_some()) {
+            open = colours().map(|c| c.formula(&dial)).collect();
+        }
         // Every tuple the default stands in, which no `when` replaced.
         if let Some(p) = profile {
             let stand_in = slices[0].clone();
@@ -246,7 +252,7 @@ pub(crate) fn bind(
         }
         // A role crosses to the hosts once, for the surfaces they draw
         // (LLP 1095 D4's reach): it has one value, whatever the modes.
-        if role.is_some() && !slices.is_empty() {
+        if role.is_some() && (!slices.is_empty() || open.iter().any(|v| *v != open[0])) {
             sink.push(LowerError {
                 id: "forma-role-axis",
                 message: format!("`{name}` overrides a role and varies by an app axis: a role has one value, which the hosts' own surfaces read; vary a token the rows name instead"),
@@ -278,6 +284,7 @@ pub(crate) fn bind(
             role: role.map(|(_, row)| row),
             value,
             slices,
+            open,
             kind: t.kind,
             span: sink.span(origin, at.line, at.col),
         });
@@ -425,6 +432,7 @@ impl Sink for Lowering<'_, '_> {
         // bindings, D12) every token, or those its `exports` block lists;
         // and each synthetic token its rows write. The design server's
         // `propose` asks the same `Retention` (LLP 1121 stage 5).
+        let live = self.l.has_dials();
         for e in entries.iter().filter(|e| !e.inherited) {
             let Some(code) = kind_code(e.kind) else {
                 continue;
@@ -435,11 +443,20 @@ impl Sink for Lowering<'_, '_> {
                     .retention
                     .keeps(&folding.design, &e.name, e.role.as_deref(), e.kind)
             {
-                let slices: Vec<&str> = e.slices.iter().map(String::as_str).collect();
+                // A colour that follows a dial can vary by the modes and
+                // have one value at the dial's default. A snapshot has no
+                // dial, and shows that value.
+                let open = if live { e.open.as_slice() } else { &[] };
+                let (value, slices) = match open {
+                    [] => (&e.value, e.slices.as_slice()),
+                    [one, rest @ ..] if rest.iter().all(|v| v == one) => (one, &[][..]),
+                    all => (&all[0], all),
+                };
+                let slices: Vec<&str> = slices.iter().map(String::as_str).collect();
                 self.l.b.theme_token(
                     &e.name,
                     e.role.as_deref().unwrap_or(""),
-                    &e.value,
+                    value,
                     code,
                     &slices,
                 );

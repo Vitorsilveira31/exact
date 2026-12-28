@@ -36,7 +36,7 @@ pub(super) fn layout(
     let boundary = |i| i <= text.len() && !matches!(text.get(i), Some(0xdc00..=0xdfff));
     unsafe {
         let layout = factory.CreateTextLayout(text, &format.text, width, f32::MAX)?;
-        format.finish(factory, &layout, text.len())?;
+        format.finish(factory, &layout, text)?;
         for (span, brush) in effects.as_deref().unwrap_or_default() {
             if span.range.is_empty() || !boundary(span.range.start) || !boundary(span.range.end) {
                 return Err(E_INVALIDARG.into());

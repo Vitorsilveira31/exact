@@ -10,6 +10,10 @@ pub(crate) struct Edits<'a> {
     pub(super) state: &'a State,
     pub writes: &'a LocalWrites<Value>,
     pub only: Option<&'a Context<Value>>,
+    /// The places of the lists whose keys this turn put in order. A visit that opens in this
+    /// turn has no mounted states yet.
+    #[cfg(exact_list_selection)]
+    pub opened: &'a [Context<Value>],
 }
 
 pub(crate) type Reader = for<'a> fn(
@@ -34,12 +38,18 @@ pub(crate) fn frame<'a>(
     }
     // A field edit already carries its visit. Avoid scanning the mounted
     // scene on each keystroke.
+    #[cfg(exact_list_selection)]
+    let opened = (edits.iter().flat_map(|e| e.opened))
+        .filter_map(|c| Some((visit_around(plan, inputs, c)?, c.clone())));
+    #[cfg(not(exact_list_selection))]
+    let opened = core::iter::empty();
     let owners = edits
         .filter(|e| e.only.is_none())
         .and_then(|e| e.state.region.as_ref())
         .into_iter()
-        .flat_map(|r| r.live.row_owners(inputs[0].slot.0))
-        .filter_map(|(entry, owner)| Some((visit_id(entry)?, owner)))
+        .flat_map(|r| r.live.owners(inputs[0].slot.0))
+        .filter_map(|c| Some((visit_around(plan, inputs, &c)?, c)))
+        .chain(opened)
         .collect();
     Box::new(Frame {
         plan,
@@ -72,13 +82,11 @@ fn watch_outlet(plan: &Plan, slot: SlotsId, state: &State, root: &mut dyn Scope)
             let cell = match step.op {
                 Opcode::LoadSlot => Some(id),
                 Opcode::LoadDerive => state.derives[id].map(|d| d.slot.0 as usize),
-                Opcode::PendingMutation | Opcode::FailedMutation | Opcode::FailureMutation => {
-                    Some(data::mutation_cell(
-                        state.mutation_start,
-                        id,
-                        step.op != Opcode::PendingMutation,
-                    ))
-                }
+                op if op.reads_mutation() => Some(data::mutation_cell(
+                    state.mutation_start,
+                    id,
+                    matches!(step.op, Opcode::FailedMutation | Opcode::FailureMutation),
+                )),
                 Opcode::FailureResource => state.failure_cell(id),
                 Opcode::Call if id == exact_plan::Stdlib::PerformanceNow as usize => {
                     Some(state.graph.clock_source())
@@ -89,6 +97,25 @@ fn watch_outlet(plan: &Plan, slot: SlotsId, state: &State, root: &mut dyn Scope)
             reads.extend(cell);
         }
     }
+}
+
+/// The walk over the visits around the page that owns these inputs. A guarded page stands in a
+/// condition of its own inside its route's arm.
+fn walk(plan: &Plan, inputs: &[VisitInputsRow]) -> Option<u32> {
+    let mut arm = plan.slot(inputs[0].slot).owner;
+    loop {
+        let id = plan.arm(arm?).region;
+        let region = plan.region(id);
+        if region.kind == exact_plan::RegionKind::Each {
+            return Some(id.0);
+        }
+        arm = region.arm;
+    }
+}
+
+/// The visit that this place is in.
+fn visit_around(plan: &Plan, inputs: &[VisitInputsRow], place: &Context<Value>) -> Option<u64> {
+    visit_id(place.item(place.cut(Some(walk(plan, inputs)?))?)?.0)
 }
 
 struct Frame<'a> {
@@ -108,16 +135,8 @@ impl Scope for Frame<'_> {
         let missing = Trap::Malformed { pc: 0 };
         let id = visit_id(entry).ok_or_else(|| missing.clone())?;
         let owner = if let Some(context) = self.edits.and_then(|e| e.only) {
-            let arm = self
-                .plan
-                .slot(self.inputs[0].slot)
-                .owner
-                .ok_or_else(|| missing.clone())?;
-            let edited = context
-                .cut(Some(self.plan.arm(arm).region.0))
-                .and_then(|depth| context.item(depth.checked_add(1)?))
-                .and_then(|(row, _)| visit_id(row))
-                .ok_or_else(|| missing.clone())?;
+            let edited =
+                visit_around(self.plan, self.inputs, context).ok_or_else(|| missing.clone())?;
             if edited != id {
                 return Ok(false);
             }
@@ -167,8 +186,7 @@ impl Scope for Frame<'_> {
     }
 
     fn item(&self, depth: u16, pc: usize) -> Result<Value, Trap> {
-        // The route arm sits immediately inside the visit walk.
-        if depth == 1 {
+        if self.cut(walk(self.plan, self.inputs)) == Some(depth) {
             Ok(self.entry.clone())
         } else {
             Err(Trap::BadScope { pc, depth })

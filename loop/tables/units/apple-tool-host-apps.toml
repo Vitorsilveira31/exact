@@ -1,0 +1,14 @@
+check = "cargo test -p exact-apple-tool --test wave2_host_fixes --test event_streams --test system_spacing -- --ignored --test-threads=1"
+
+builds = "Compile the Swift probes and link the standalone simulator apps."
+exclusive = ["simulator", "cache:apple-session"]
+prebuilt = ["cache:apple-simulator", "cache:apple-resident"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple", "engine", "scene", "apps/hello"]
+requires = ["xcrun --find simctl", "xcrun --find swiftc"]
+
+reason = "Check accent paint, panes, scenes and tab bars on owned simulators. Compare spacing with SwiftUI and follow live streams through delivery and suspension."

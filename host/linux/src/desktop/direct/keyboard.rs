@@ -27,10 +27,13 @@ unsafe extern "C" {
 pub(super) const SHIFT: u32 = 1;
 pub(super) const CONTROL: u32 = 1 << 2;
 pub(super) const ALT: u32 = 1 << 3;
+const CAPS: u32 = 1 << 1;
+const NUM: u32 = 1 << 4;
 const SUPER: u32 = 1 << 6;
 const LEVEL: u32 = 1 << 7;
 
-pub(super) struct Keyboard(Handle, u32);
+/// The XKB state, the modifiers that act now and the locked ones.
+pub(super) struct Keyboard(Handle, u32, u32);
 impl Drop for Keyboard {
     fn drop(&mut self) {
         // SAFETY: the keyboard owns the only reference returned by xkb_state_new.
@@ -65,7 +68,7 @@ impl Keyboard {
             let map = map?;
             let state = xkb_state_new(map);
             xkb_keymap_unref(map);
-            state.map(|state| Self(state, 0))
+            state.map(|state| Self(state, 0, 0))
         }
     }
     pub fn masks(&mut self, d: u32, l: u32, k: u32, g: u32) {
@@ -76,6 +79,12 @@ impl Keyboard {
             let active = xkb_state_serialize_mods(self.0, 8);
             self.1 = active & (SHIFT | CONTROL | ALT | SUPER | LEVEL);
         }
+        self.2 = k;
+    }
+    /// The lock keys that are on, as an event record has them.
+    pub fn locks(&self) -> u8 {
+        let on = |mask, bit| if self.2 & mask != 0 { bit } else { 0 };
+        on(CAPS, exact_core_plan::CAPS_LOCK) | on(NUM, exact_core_plan::NUM_LOCK)
     }
     pub fn modifiers(&self) -> u32 {
         self.1

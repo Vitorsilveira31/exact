@@ -656,6 +656,10 @@ component App
 "#,
     );
     for (column, auto) in [(Column::Ios, 16.), (Column::Web, 0.), (Column::Mac, 16.)] {
+        // An engine for AppKit lays out Mac apps only.
+        if cfg!(exact_host_appkit) && column != Column::Mac {
+            continue;
+        }
         let mut inputs = host(sample_at(402., 874.).viewport());
         inputs.column = column;
         let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
@@ -1005,4 +1009,194 @@ component App:
     assert_eq!(projected[0].0, field.node);
     assert_eq!(projected[0].1.edges, 4);
     assert_eq!(projected[0].1.credit.bottom, 0.);
+}
+
+/// The controller fills the window behind a tab bar that the app draws. The page ends above it.
+#[test]
+fn a_page_ends_with_the_box_around_the_outlet() {
+    for (fit, place, size) in [
+        ("cover", r#"position="absolute" inset=0"#, ""),
+        ("auto", "class=Page", ""),
+        ("auto", r#"position="absolute" inset=0"#, r#"height="100%""#),
+        (
+            "auto",
+            r#"position="absolute" bottom=0"#,
+            r#"height="100%""#,
+        ),
+        ("auto", r#"position="absolute" inset=0"#, r#"height="50%""#),
+    ] {
+        let plan = compile(
+            &r#"
+style Page:
+  position="absolute"
+  inset=0
+routes nav:
+  tab home "/" Home
+  tab loose "/loose" Loose
+  tab capped "/capped" Capped
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" viewport-fit="FIT" width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
+      row role="tablist" appearance="none" height=90:
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
+        button "Loose" role="tab" aria-controls="panel-loose" aria-selected=(nav.tab == "loose") press=pick("loose")
+        button "Capped" role="tab" aria-controls="panel-capped" aria-selected=(nav.tab == "capped") press=pick("capped")
+component Home:
+  view:
+    column testId="page" PLACE SIZE display="flex" flex-direction="column" padding-top="var(--exact-safe-area-inset-top, 0px)":
+      column testId="chart" flex=1 min-height=0
+component Loose:
+  view:
+    column testId="loose":
+      text "Loose"
+component Capped:
+  view:
+    column testId="capped" PLACE max-height=500:
+      text "Capped"
+"#
+            .replace("FIT", fit)
+            .replace("PLACE", place)
+            .replace("SIZE", size),
+        );
+        let window = sample_at(402., 874.);
+        let cover = u32::from(fit == "cover");
+        let report = |top| OwnerSample {
+            width: 402.,
+            height: 874.,
+            cover,
+            safe_area: SafeAreaInsets {
+                top,
+                bottom: 34.,
+                ..Default::default()
+            },
+        };
+        for (route, name) in [("/", "page"), ("/loose", "loose"), ("/capped", "capped")] {
+            let mut e = CoreEngine::new(&plan, 1, host(window.viewport())).unwrap();
+            e.open(route).unwrap();
+            let mut s = Snapshot::default();
+            sync_snapshot(&mut e, &mut s);
+            let page = mounted(&mut e, &s, name);
+            // A large title, the inline one and back.
+            for top in [168., 116., 168.] {
+                let verdict = e.update_controller(page, report(top), None, [16.; 2]);
+                assert_ne!(verdict, Verdict::AppRefused, "{fit} {name} {top}");
+                sync_snapshot(&mut e, &mut s);
+                let (_, y, _, height) = node_frame(&mut e, &s, name);
+                if name == "page" && size == r#"height="50%""# {
+                    assert_eq!((y, height), (top, (840. - top) / 2.));
+                } else if name == "page" {
+                    assert_eq!(y + height, 784., "{fit} {top}");
+                    let (_, chart, _, height) = node_frame(&mut e, &s, "chart");
+                    assert_eq!((y + chart, y + chart + height), (top, 784.), "{fit}");
+                } else if name == "capped" {
+                    assert_eq!(height, 500., "{fit} {top}");
+                } else {
+                    // A page that names no end keeps the controller's.
+                    let end = if cover == 1 { 874. } else { 840. };
+                    assert_eq!(y + height, end, "{fit} {top}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn controller_resizes_a_short_route_within_the_content_area() {
+    let plan = compile(
+        r#"
+routes nav:
+  home "/"
+component App:
+  state half = true
+  action toggle:
+    half = !half
+  view:
+    main navigationKey=`${top(nav).id}` width="100%" height="100%":
+      for e in stack(nav) key=e.id:
+        column navigationKey=`${e.id}` position="absolute" top=0 height=(half ? "50%" : "180px") testId="page":
+          button "Toggle" testId="toggle" press=toggle
+"#,
+    );
+    let mut engine = CoreEngine::new(&plan, 1, host(sample_at(402., 874.).viewport())).unwrap();
+    engine.open("/").unwrap();
+    let mut scene = Snapshot::default();
+    sync_snapshot(&mut engine, &mut scene);
+    let page = mounted(&mut engine, &scene, "page");
+    for (top, height, toggle) in [
+        (168., 336., false),
+        (116., 362., false),
+        (116., 180., true),
+        (116., 362., true),
+    ] {
+        if toggle {
+            let node = node_id(&mut engine, "toggle");
+            assert_eq!(
+                engine.post(exact_engine_api::Event::Press { node }),
+                Verdict::Queued
+            );
+            assert_eq!(engine.run(), Verdict::Accepted);
+        } else {
+            let owner = OwnerSample {
+                width: 402.,
+                height: 874.,
+                cover: 0,
+                safe_area: SafeAreaInsets {
+                    top,
+                    bottom: 34.,
+                    ..Default::default()
+                },
+            };
+            assert_eq!(
+                engine.update_controller(page, owner, None, [16.; 2]),
+                Verdict::Accepted
+            );
+        }
+        sync_snapshot(&mut engine, &mut scene);
+        let (_, y, _, h) = node_frame(&mut engine, &scene, "page");
+        assert_eq!((y, h), (top, height));
+    }
+}
+
+#[test]
+fn route_height_uses_layout_lengths() {
+    for (value, expected) in [
+        ("10rem", 160.),
+        ("calc(200px - env(safe-area-inset-top))", 138.),
+        ("min(200px, 250px)", 200.),
+        ("max(200px, 250px)", 250.),
+        ("calc(10vh + 10px)", 97.4),
+        ("min(50%, 400px)", 336.),
+    ] {
+        let plan = compile(&SOURCE.replace("inset=0", &format!("top=0 height=\"{value}\"")));
+        let mut window = sample_at(402., 874.);
+        window.safe_area.top = 62.;
+        let mut engine = CoreEngine::new(&plan, 1, host(window.viewport())).unwrap();
+        engine.resize_with_sample(window);
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        sync_snapshot(&mut engine, &mut scene);
+        let page = mounted(&mut engine, &scene, "owner");
+        let owner = OwnerSample {
+            width: 402.,
+            height: 874.,
+            cover: 0,
+            safe_area: SafeAreaInsets {
+                top: 168.,
+                bottom: 34.,
+                ..Default::default()
+            },
+        };
+        assert_eq!(
+            engine.update_controller(page, owner, None, [16.; 2]),
+            Verdict::Accepted
+        );
+        sync_snapshot(&mut engine, &mut scene);
+        let (_, y, _, h) = node_frame(&mut engine, &scene, "owner");
+        assert_eq!(y, 168.);
+        assert!((h - expected).abs() < 0.1, "{value}: {h}");
+    }
 }

@@ -4,6 +4,9 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod dials;
+mod uniform;
+
 /// A picture as rows of blue, green and red.
 struct Picture {
     bytes: Vec<u8>,
@@ -231,6 +234,47 @@ fn until(window: &Control, request: &Value, passes: impl Fn(&Value) -> bool) -> 
         assert!(Instant::now() < limit, "{request} still gives {reply}");
         std::thread::sleep(Duration::from_millis(50));
     }
+}
+
+#[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn a_picture_of_a_hidden_window_shows_its_open_dialog() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write("app.json", include_str!("app.json"));
+    write(
+        "app.contract",
+        r##"component App:
+  view:
+    column:
+      button "Open" commandfor="ask" command="show-modal" testId="open"
+      dialog id="ask" aria-label="Ask":
+        column width=200 height=80 background-color="#ff0000" testId="memo"
+"##,
+    );
+    let cache = workspace_root().join("target/macos-control");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    let window = Control::start(&host.executable, &[]);
+    assert_eq!(window.send(r#"{"op":"press","testId":"open"}"#)["ok"], true);
+    let memo = until(
+        &window,
+        &json!({"op": "layout", "testId": "memo"}),
+        |found| found["ok"] == true && found["nodes"][0]["hidden"] == false,
+    );
+    let png = app.path().join("picture.png");
+    let request = json!({"op": "snapshot", "path": png}).to_string();
+    assert_eq!(window.send(&request)["ok"], true);
+    let picture = Picture::read(&png);
+    let scale = picture.width as f64 / memo["width"].as_f64().unwrap();
+    let middle = |at: &str, size: f64| {
+        let start = memo["nodes"][0][at].as_f64().unwrap();
+        ((start + size / 2.0) * scale) as usize
+    };
+    let [blue, green, red] = picture.pixel(middle("x", 200.0), middle("y", 80.0));
+    assert!(red > 200 && green < 90 && blue < 90, "{memo}");
+    // The dialog is at least 240 points wide and stands out from the dimmed page.
+    let beside = picture.pixel(middle("x", 420.0), middle("y", 80.0));
+    assert!(beside.iter().all(|part| *part > 220), "{beside:?}");
 }
 
 #[test]

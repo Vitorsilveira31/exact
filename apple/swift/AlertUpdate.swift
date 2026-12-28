@@ -1,11 +1,68 @@
 import UIKit
 
+@MainActor private func dialogPanelMode(_ host: (some UIView)?, _ id: UInt32, _ modal: Bool?)
+  -> Bool
+{
+  modal != nil
+}
+
 extension DialogHost {
+  func declaredDialog(_ id: UInt32) -> ExactSceneDialog? {
+    let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)
+    return dialog?.commanded == 0 ? nil : dialog
+  }
+
+  func row(_ id: UInt32) -> ExactSceneDialog? {
+    var dialog = declaredDialog(id)
+    if dialog?.kind == 3, dialogPanelMode(host, id, nil) { dialog?.kind = 1 }
+    return dialog
+  }
+
+  func endPanel(_ id: UInt32) {
+    if declaredDialog(id)?.kind == 3 || host?.snapshot?.node(id) == nil {
+      _ = dialogPanelMode(host, id, false)
+    }
+  }
+
+  func beginPanel(_ id: UInt32, modal: Bool) -> Bool {
+    dialogPanelMode(host, id, modal)
+  }
+
+  func text(_ id: UInt32) -> String {
+    guard let s = host?.snapshot else { return "" }
+    return stringBytes {
+      exact_snapshot_side_text(s.raw, SceneTable.dialog.rawValue, UInt64(id), $0)
+    }
+  }
+  func parts(_ id: UInt32) -> [ExactSceneDialogPart] {
+    guard let s = host?.snapshot else { return [] }
+    let parts: [ExactSceneDialogPart] = s.subtree([id]).compactMap { s.row($0, .dialogpart) }
+    return parts.filter { $0.owner == id }
+  }
+
+  #if DEVELOPMENT || ACCEPTANCE
+    func texts(_ id: UInt32) -> [String]? {
+      if let alert = controllers[id] as? UIAlertController {
+        guard alert.presentingViewController != nil else { return [] }
+        return [alert.title, alert.message].compactMap { $0 }.filter { !$0.isEmpty }
+          + alert.actions.compactMap { $0.title }
+      }
+      guard let part: ExactSceneDialogPart = host?.snapshot?.row(id, .dialogpart),
+        let alert = controllers[part.owner] as? UIAlertController
+      else { return nil }
+      guard alert.presentingViewController != nil else { return [] }
+      let actions = parts(part.owner).filter { $0.part == 4 }
+      guard let index = actions.firstIndex(where: { $0.node == id }) else { return nil }
+      return index < alert.actions.count ? [alert.actions[index].title ?? ""] : nil
+    }
+  #endif
+
   func alertActions(_ id: UInt32) -> [ExactSceneDialogPart] { parts(id).filter { $0.part == 4 } }
 
   /// The system's own word for Cancel, in the person's language.
-  var cancelWord: String {
-    Bundle(for: UIAlertController.self).localizedString(forKey: "Cancel", value: nil, table: nil)
+  var cancelWord: String { systemWord("Cancel") }
+  func systemWord(_ key: String) -> String {
+    Bundle(for: UIAlertController.self).localizedString(forKey: key, value: nil, table: nil)
   }
 
   /// In a sheet without a cancel, the plain action with the system's word is the cancel, as it is
@@ -148,9 +205,11 @@ extension DialogHost {
 
   /// UIKit reports a tap outside an action sheet only to its cancel action. Before iOS 26 an
   /// iPhone does not even close a sheet that has none.
+  /// An alert without an action of its own gets the system's OK.
   func addCancel(_ id: UInt32, to alert: UIAlertController) {
+    let word = alert.preferredStyle == .alert ? systemWord("OK") : cancelWord
     alert.addAction(
-      UIAlertAction(title: cancelWord, style: .cancel) { [weak self, weak alert] _ in
+      UIAlertAction(title: word, style: .cancel) { [weak self, weak alert] _ in
         guard let self, let alert, self.controllers[id] === alert else { return }
         // UIKit has closed the sheet, so a `cancel` handler cannot keep it open.
         if self.pending == nil, let shown = self.presented[id]?.shown {

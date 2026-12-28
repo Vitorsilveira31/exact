@@ -1,5 +1,8 @@
 import UIKit
 
+/// The helpers cut out of `Applier.swift` extend it.
+final class SessionView: UIView {}
+
 @main final class AppDelegate: UIResponder, UIApplicationDelegate {
   func application(
     _ app: UIApplication, configurationForConnecting s: UISceneSession,

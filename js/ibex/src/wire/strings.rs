@@ -1,6 +1,6 @@
 use super::{ReplyDecodeErr, ReplyWriter, RuntimeFault, MAX_COUNT};
 
-impl ReplyWriter {
+impl ReplyWriter<'_> {
     fn reserve_string(&mut self, len: usize) -> Result<(), ReplyDecodeErr> {
         if len > MAX_COUNT {
             return Err(ReplyDecodeErr::Fault(RuntimeFault::MemoryLimitExceeded {

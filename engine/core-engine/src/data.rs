@@ -1,8 +1,14 @@
 use super::*;
+#[cfg(exact_live_streams)]
+mod event_decoder;
+#[cfg(exact_live_streams)]
+pub(crate) mod events;
+mod kept_store;
 #[cfg(not(exact_core_no_std))]
 pub mod stream;
 #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
 pub(crate) mod subscriptions;
+mod surfaces;
 use crate::input::WindowCommit;
 use exact_core::door::DoorVerdict;
 use exact_core::CoreVerdict;
@@ -14,6 +20,7 @@ use exact_plan::page::Page;
 #[derive(Clone, Debug)]
 pub struct Capability {
     pub(super) record: WorkCapability,
+    pub picture: Option<Picture>,
     info: CapabilityInfo,
     stamp: reply_authority::ReplyStamp,
 }
@@ -25,6 +32,24 @@ impl Capability {
 
     pub fn info(&self) -> CapabilityInfo {
         self.info.clone()
+    }
+}
+
+/// The text of a committed clipboard command.
+pub(crate) fn clipboard_text<'a>(
+    plan: &exact_plan::Plan,
+    name: &str,
+    args: &'a [exact_plan::Value],
+) -> Option<&'a str> {
+    #[cfg(feature = "clipboard-order")]
+    let args = match args {
+        [text, exact_plan::Value::List(_)] => core::slice::from_ref(text),
+        args => args,
+    };
+    match (plan.module_named(name), args) {
+        (None, [value]) => value.as_str(),
+        (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => fields[0].as_str(),
+        _ => None,
     }
 }
 
@@ -86,6 +111,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (verdict, writes) = self.land_reply(cap, Some(reply), None, false);
         self.record(Cause::Deliver(cap.record.ticket()), verdict, writes)
     }
+
+    /// Whether `body` gives the declared value to a request that is out. Nothing is kept of it.
+    #[cfg(feature = "ssr")]
+    pub fn reads_body(&self, cap: &Capability, body: &[u8]) -> bool {
+        let session = self.session.as_ref();
+        self.http_owner(cap).is_some() && session.is_some_and(|s| s.reads_http(cap.record, body))
+    }
+
     pub fn check_reply_admitted(&self, cap: &Capability) -> Result<(), Verdict> {
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let stream = if DATA { self.stream_state(cap) } else { None };
@@ -136,8 +169,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map_or_else(Vec::new, |s| s.take_http());
         let mut out = Vec::with_capacity(work.len());
         for mut issued in work {
-            let cap = self.capability(issued.capability);
-            if !issued.work.forced {
+            let mut cap = self.capability(issued.capability);
+            cap.picture = issued.work.picture();
+            if !issued.work.forced && issued.work.request.method == "GET" {
                 self.attach_validators(&cap, &mut issued.work.request.headers);
             }
             out.push(Work {
@@ -150,6 +184,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 forced: issued.work.forced,
                 cacheable: issued.work.cacheable,
             });
+            #[cfg(exact_live_streams)]
+            self.divert_stream(&mut out);
         }
         out
     }
@@ -163,7 +199,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let calls = self.take_module_calls(false).into_iter();
             return calls.map(|(call, ..)| call).collect();
         }
-        self.map_calls(|_, call, _| call)
+        self.map_calls(|_, call, _, _| call)
     }
     pub fn cancelled_work(&mut self) -> Vec<Ticket> {
         if !DATA {
@@ -175,6 +211,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .map_or_else(Vec::new, |s| s.take_cancelled());
         #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
         let cancelled = self.cancelled_streams(cancelled);
+        #[cfg(exact_live_streams)]
+        self.cancel_streams(&cancelled);
         if let Some(store) = self.kept.as_deref_mut() {
             for ticket in &cancelled {
                 store.conditional.remove(ticket);
@@ -193,6 +231,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let Some(cap) = session.time_out(ticket, running) else {
             return (Verdict::Accepted, Vec::new());
         };
+        #[cfg(exact_engine_development)]
+        if let Some(dev) = &mut self.inspect.dev {
+            dev.timed_out.push(ticket);
+        }
         let reply = Reply::Failed {
             kind: FailureKind::Timeout,
             message: "the request took too long".into(),
@@ -213,19 +255,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
 {
     /// Pair the wall sample with the session's elapsed reading without advancing
-    /// the session clock or spending its armed deadline. iOS calls this when the app returns
-    /// and sends no page then, so the call also counts as the focus coming back.
+    /// the session clock or spending its armed deadline.
     #[cfg(any(exact_wall_clock, feature = "development"))]
     pub fn refresh_wall_clock(&mut self) -> Result<(), &'static str> {
-        #[cfg(exact_live_reads)]
-        let page = self.window_page();
-        let Some(session) = &mut self.session else {
+        let Some(session) = &self.session else {
             return Ok(());
         };
-        #[cfg(exact_live_reads)]
-        for focused in [false, page.has_focus] {
-            session.show_feeds(page.hidden, focused);
-        }
         let now = session.now();
         #[cfg(not(exact_core_no_std))]
         let now = self.read_live_now().unwrap_or(now);
@@ -277,10 +312,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .update_host_facts(next.clone())
                 .map_err(|_| "host facts refused; check the observing resources")?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
         }
         self.host.facts = Some(Box::new(next));
+        Ok(changed)
+    }
+
+    /// The counter that `exactFrames()` reads, for the host to add to. It outlives the session, so
+    /// a new plan keeps the counts.
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub fn frame_counts(&mut self) -> Option<exact_core_plan::host_facts::FrameCounts> {
+        if !DATA || !exact_core_plan::host_facts::reads_frames(&self.plan) {
+            return None;
+        }
+        self.try_update_host_facts(|facts| {
+            facts.frames.open();
+            Ok(())
+        })
+        .ok()?;
+        self.host.facts.as_ref().map(|facts| facts.frames.clone())
+    }
+
+    /// Give the app the current counts. The result tells the host whether to drain the session.
+    #[cfg(any(not(exact_core_product), exact_frame_counts))]
+    pub fn refresh_frame_counts(&mut self) -> Result<bool, ActionError> {
+        let Some(session) = self.session.as_mut() else {
+            return Ok(false);
+        };
+        let changed = session.refresh_frame_counts()?;
+        if changed {
+            self.publish_turn(false);
+        }
         Ok(changed)
     }
 
@@ -358,7 +421,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let changed = if let Some(session) = self.session.as_mut() {
             let changed = session.set_window_page(page)?;
             if changed {
-                self.view.status.changed(false);
+                self.publish_turn(false);
             }
             changed
         } else {
@@ -404,18 +467,52 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let plan = &self.plan;
             let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
             for (name, args) in session.drain_matching_commands(copy) {
-                let text = match (plan.module_named(&name), args.as_slice()) {
-                    (None, [value]) => value.as_str(),
-                    (Some(_), [exact_plan::Value::Record(fields)]) if fields.len() == 1 => {
-                        fields[0].as_str()
-                    }
-                    _ => None,
-                };
-                if let Some(text) = text {
+                if let Some(text) = clipboard_text(plan, &name, &args) {
                     write(text);
                 }
             }
         }
+    }
+
+    /// Takes each committed clipboard text, with those of the released `calls` that its action
+    /// made before it. A call that waits for an earlier one is not among `calls` yet.
+    #[cfg(feature = "clipboard-order")]
+    pub fn take_ordered_clipboard_writes<C>(
+        &mut self,
+        calls: &mut Vec<Call<C>>,
+    ) -> Vec<(Vec<Call<C>>, String)> {
+        let Some(session) = self.session.as_mut() else {
+            return Vec::new();
+        };
+        let plan = &self.plan;
+        let copy = |name: &str| exact_core_plan::clipboard_command(plan, name);
+        let writes = session.drain_matching_commands(copy).into_iter();
+        let ordered = writes.filter_map(|(name, args)| {
+            let text = clipboard_text(plan, &name, &args)?.to_owned();
+            let Some(exact_plan::Value::List(made)) = args.last() else {
+                return Some((Vec::new(), text));
+            };
+            let earlier = made.iter().filter_map(|call| {
+                let exact_plan::Value::Record(call) = call else {
+                    return None;
+                };
+                let at = calls.iter().position(|released| {
+                    let args = &mut exact_plan::bytes::Reader::new(&released.args);
+                    call[0].as_str() == Some(&released.source)
+                        && exact_plan::Value::decode(args).as_ref() == Ok(&call[1])
+                })?;
+                Some(calls.remove(at))
+            });
+            Some((earlier.collect(), text))
+        });
+        ordered.collect()
+    }
+
+    /// Whether an action has called `preventDefault()` since the last call.
+    #[cfg(any(exact_context_events, not(exact_core_no_std)))]
+    pub fn take_prevented(&mut self) -> bool {
+        let session = self.session.as_mut();
+        session.is_some_and(|session| !session.drain_named_commands("preventDefault").is_empty())
     }
 
     /// Deliver committed cues in action order as indices into [`exact_plan::HAPTIC_KINDS`].
@@ -433,20 +530,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             {
                 emit(code as u8);
             }
-        }
-    }
-
-    /// Drains queued `postMessage(text, target)` commands in FIFO order (`LLP 1221.000` D4.3).
-    pub fn take_surface_messages(&mut self) -> Vec<crate::SurfaceMessage> {
-        core::mem::take(&mut self.window.surface_messages)
-    }
-
-    /// Pops the oldest queued `postMessage(text, target)` command in FIFO order.
-    pub fn pop_surface_message(&mut self) -> Option<crate::SurfaceMessage> {
-        if self.window.surface_messages.is_empty() {
-            None
-        } else {
-            Some(self.window.surface_messages.remove(0))
         }
     }
 
@@ -571,16 +654,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Due::Timeout(ticket) = due {
             return self.time_out(ticket, live);
         }
+        self.fire_action(due, windows, |session| session.run_due_at(live, cutoff))
+    }
+
+    fn fire_action(
+        &mut self,
+        due: Due,
+        windows: &mut WindowCommit,
+        run: impl FnOnce(&mut Session<DATA, SELECT>) -> Result<Vec<exact_plan::SlotsId>, ActionError>,
+    ) -> (Verdict, Vec<Write>) {
         #[cfg(any(exact_native, exact_engine_development))]
         self.start_password_turn();
         let session = self.session.as_mut().expect("open session");
         #[cfg(not(exact_core_no_std))]
         session.clear_last_write_pcs();
-        match session.run_due_at(live, cutoff) {
+        match run(session) {
             Ok(slots) => {
                 windows.append(self.project_changes(&slots, false));
                 let mut writes = Vec::new();
-                self.append_writes(&slots, &mut writes);
+                #[cfg(not(exact_core_no_std))]
+                let held = exact_core::keyed::tree::REFRESHES && self.hold_writes(&slots);
+                #[cfg(exact_core_no_std)]
+                let held = false;
+                if !held {
+                    self.append_writes(&slots, &mut writes);
+                }
                 (Verdict::Accepted, writes)
             }
             Err(error) => {
@@ -612,6 +710,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             None
         };
         let cutoff = live_start.map_or(end, |sample| end.min(sample));
+        #[cfg(not(exact_core_no_std))]
+        let frame_ms = if live { self.log.frame_ms() } else { 0. };
+        #[cfg(exact_core_no_std)]
+        let frame_ms = 0.;
+        #[cfg(not(exact_core_no_std))]
+        self.meet_frame(armed.map(|(arm, _)| arm), cutoff, frame_ms);
         // A host presents once per batch. An authored test presents between firings.
         #[cfg(not(exact_core_no_std))]
         let mut refresh_frames = true;
@@ -670,6 +774,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             live: live_start.map(|s| exact_engine_api::LiveClockStep {
                                 cutoff_ms: cutoff,
                                 samples: vec![s],
+                                frame_ms,
                             }),
                             arrival,
                         })),
@@ -713,7 +818,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 if let Some(session) = self.session.as_mut() {
                     clock_arm::advance_to(session, done);
                     for &(pos, due, at) in &live_fired {
-                        session.reschedule_live_due(due, at, done, cutoff);
+                        session.reschedule_live_due(due, at, done, cutoff, frame_ms);
                         if let Some(turn) = self.log.turns.get_mut(pos) {
                             if let Cause::ClockFired(firing) = &mut turn.cause {
                                 if let Some(live_info) = firing.live.as_mut() {
@@ -739,15 +844,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         step: ClockStep,
     ) -> Verdict {
         let live = firing.live.is_some();
-        let (cutoff, start_now, end_now) = match &firing.live {
+        let (cutoff, start_now, end_now, frame_ms) = match &firing.live {
             Some(info) => {
                 let [start, .., end] = info.samples.as_slice() else {
                     return Verdict::StaleGeneration;
                 };
-                (info.cutoff_ms, *start, *end)
+                (info.cutoff_ms, *start, *end, info.frame_ms)
             }
-            None => (firing.now_ms, firing.now_ms, firing.now_ms),
+            None => (firing.now_ms, firing.now_ms, firing.now_ms, 0.),
         };
+        self.meet_frame(Some(&firing.arm), cutoff, frame_ms);
         self.sync_geometry_frames();
         let session = self.session.as_mut().expect("open session");
         let scheduled = session.due_for_clock(live).filter(|(at, _)| *at <= cutoff);
@@ -764,7 +870,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let session = self.session.as_mut().unwrap();
             clock_arm::advance_to(session, end_now);
             if let Some((at, due)) = scheduled {
-                session.reschedule_live_due(due, at, end_now, cutoff);
+                session.reschedule_live_due(due, at, end_now, cutoff, frame_ms);
             }
         }
         let verdict = self.record_turn(
@@ -785,6 +891,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .expect("selected data carrier")
             .issue_for_owner(self.view.scene.session(), record.ticket(), record.ticket());
         Capability {
+            picture: None,
             record,
             info,
             stamp,
@@ -792,7 +899,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// `stream` is the state of a shared provider call, which no resource's ticket tells.
-    fn admit(&self, cap: &Capability, stream: Option<TicketState>) -> Result<(), Verdict> {
+    pub(crate) fn admit(
+        &self,
+        cap: &Capability,
+        stream: Option<TicketState>,
+    ) -> Result<(), Verdict> {
         if cap.info.session != self.view.scene.session() {
             return Err(Verdict::WrongSession);
         }
@@ -905,42 +1016,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
-    fn attach_validators(&mut self, cap: &Capability, headers: &mut Vec<(String, String)>) {
-        let (Some(session), Some(store)) = (&self.session, &mut self.kept) else {
-            return;
-        };
-        let Some(WorkTarget::Resource(i)) = session.work_target(cap.record) else {
-            return;
-        };
-        if session.is_resource_current(i)
-            || headers.iter().any(|(name, _)| {
-                name.eq_ignore_ascii_case("if-none-match")
-                    || name.eq_ignore_ascii_case("if-modified-since")
-            })
-        {
-            return;
-        }
-        let Some(entry) = session
-            .resource_asked(i)
-            .and_then(|args| store.image.match_entry(&self.plan, i, args))
-        else {
-            return;
-        };
-        let before = headers.len();
-        for (name, value) in [
-            ("If-None-Match", &entry.etag),
-            ("If-Modified-Since", &entry.last_modified),
-        ] {
-            if let Some(value) = value {
-                headers.push((name.into(), value.clone()));
-            }
-        }
-        if headers.len() != before {
-            store.conditional.insert(cap.info.ticket, (i, entry.key));
-        }
-    }
-
-    fn land_reply(
+    pub(super) fn land_reply(
         &mut self,
         cap: &Capability,
         reply: Option<Reply>,
@@ -982,6 +1058,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .as_deref_mut()
             .filter(|_| http)
             .and_then(|s| s.conditional.remove(&cap.info.ticket));
+        if http {
+            kept_store::hear(&self.plan, &mut self.kept, session, target, reply.as_ref());
+        }
         #[cfg(exact_live_reads)]
         let mut clock = || sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
         #[cfg(exact_live_reads)]
@@ -1000,6 +1079,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let asked_for_kept = resource
             .filter(|&i| http && kept::kept_declared(&self.plan, i))
             .and_then(|i| session.resource_asked(i).map(|a| (i, a.to_vec())));
+        let refused = asked_for_kept.is_some()
+            && matches!(&reply, Some(Reply::Response { status, .. }) if matches!(status, 401 | 403));
         let mut resolved_from_304 = None;
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
@@ -1018,14 +1099,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     let row = self.plan.fetch_named(source).expect("declared HTTP source");
                     let origin = self.plan.str(row.origin);
                     let reason = self
-                        .links
+                        .admitted
+                        .links()
                         .fetches
                         .and_then(|link| link.failure)
                         .map_or_else(String::new, |failure| {
                             (failure.http_reason)(&self.plan, row, &body)
                         });
                     let message = format!("{source}: HTTP {status} from {origin}");
-                    Err(WorkFailure::new("error", &message, &reason))
+                    let mut failure = WorkFailure::new("error", &message, &reason);
+                    failure.1 = refused;
+                    Err(failure)
                 }
             }
             (true, Some(Reply::Failed { kind, message })) => {
@@ -1037,7 +1121,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 };
                 Err(WorkFailure::new(code, &message, ""))
             }
-            #[cfg(all(feature = "app-modules", not(exact_core_no_std)))]
+            #[cfg(all(
+                not(exact_core_no_std),
+                any(feature = "app-modules", not(exact_core_product), exact_share_results)
+            ))]
             (false, None) if matches!(target, WorkTarget::Mutation { .. }) => {
                 Err(WorkFailure::retired())
             }
@@ -1067,16 +1154,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         let seen = other.map_or_else(
                             |e| e.to_string(),
                             |v| {
-                                let mut text = String::new();
-                                exact_core_plan::untyped(&v, &mut text);
-                                text
+                                use exact_plan::{TypeKind, Value};
+                                let told = match &v {
+                                    Value::Option(Some(told)) => told.as_str(),
+                                    v => v.as_str(),
+                                };
+                                let row = self.plan.type_(ty);
+                                let present = row.elem.filter(|_| row.kind == TypeKind::Option);
+                                let kind = self.plan.type_(present.unwrap_or(ty)).kind;
+                                // A string where none was declared is a carrier's explanation.
+                                told.filter(|_| kind != TypeKind::String).map_or_else(
+                                    || exact_plan::mismatch(&self.plan, &v, ty),
+                                    Into::into,
+                                )
                             },
                         );
-                        let why = format!(
-                            "{source} answered a value that is not its declared type: {seen}"
-                        );
+                        let why = format!("{source}: the answer does not fit its type: {seen}");
                         invalid_cause = Some(why.clone());
-                        Err(WorkFailure::new("error", &why, ""))
+                        Err(WorkFailure::new("shape", &why, ""))
                     }
                 }
             }
@@ -1095,6 +1190,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        #[cfg(feature = "ssr")]
+        {
+            self.reply_failure = answer.as_ref().err().cloned();
+        }
         #[cfg(exact_live_reads)]
         if let Some(reading) = &mut reading {
             let answer = answer.as_ref().ok();
@@ -1103,6 +1202,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let value = answer.as_ref().ok().cloned();
+        let landing = asked_for_kept
+            .as_ref()
+            .and_then(|_| session.decoded())
+            .cloned();
         let now = sampled_now.or_else(|| self.timing.clock.as_mut().map(|clock| clock()));
         let receipt = match if auto_land {
             session.deliver_answer_at(cap.record, answer, now)
@@ -1137,35 +1240,40 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Some(reading) = reading {
             reading.settled(session, committed.is_some());
         } else if http && committed.is_some() {
-            session.heard(target, exact_core_plan::Heard::Answer(None, false));
+            session.heard(target, exact_core_plan::Heard::Answer(false, None));
         }
-        if let (Some(answer), Some((i, args))) = (committed, asked_for_kept) {
-            if forbids_keep {
-                // A no-store or Vary: * reply also scrubs any stale disk entry (LLP 1240.004 D2).
-                if let Some(store) = &mut self.kept {
-                    store.dirty |= store.image.remove_resource(&self.plan, i);
-                }
-            } else if let Some(key) = resolved_from_304 {
+        if let Some((i, args)) = asked_for_kept {
+            if refused {
+                session.drop_kept(i);
+            } else if forbids_keep && committed.is_some() {
+                kept_store::scrub(&self.plan, &mut self.kept, session, i);
+            } else if let Some(key) = resolved_from_304.filter(|_| committed.is_some()) {
                 if let Some(store) = &mut self.kept {
                     store.dirty |= store
                         .image
                         .update_validators(&self.plan, i, key, &resp_headers);
                 }
-            } else {
+            } else if let Some(answer) = committed.filter(|_| session.keeps(cap.record)) {
                 let account = self
                     .kept
                     .as_ref()
                     .and_then(|s| s.image.account_key.as_deref());
                 if let Some(key) = kept::request_key_scoped(&self.plan, i, &args, account) {
-                    let (etag, modified) = kept::extract_validators(&resp_headers);
+                    let (etag, last_modified) = kept::extract_validators(&resp_headers);
+                    let entry = kept::KeptEntry {
+                        key,
+                        value: answer.clone(),
+                        etag,
+                        last_modified,
+                    };
+                    session.drop_seed(i);
                     let store = self.kept.get_or_insert_with(Default::default);
-                    store.dirty |= store.image.record_with_validators(
+                    store.dirty |= store.image.record_entry(
                         &self.plan,
                         i,
-                        key,
-                        answer.clone(),
-                        etag,
-                        modified,
+                        entry,
+                        &mut store.sizes,
+                        landing.as_ref(),
                     );
                 }
             }
@@ -1220,42 +1328,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .refused
             .push((self.recorded(), refusal::Reason::Message(why)));
         Verdict::ReplyRefused
-    }
-
-    /// Update or clear one `exactSurface(name)` JSON record.
-    ///
-    /// Security invariants (LLP 1183.011 / LLP 1230 D8):
-    /// - Refuses payloads over `MAX_SURFACE_BYTES` (16 MiB) before copying `json`.
-    /// - When the active plan does not declare `exactSurface(name)`, ignores the update
-    ///   with zero allocation / copy (unread records are not stored).
-    /// - Validates JSON syntax, duplicate-key refusal, and schema conformance before storing,
-    ///   preserving the previously committed record on refusal.
-    pub fn set_surface_record(&mut self, name: &str, json: Option<&str>) -> Verdict {
-        if !DATA {
-            return Verdict::Dropped;
-        }
-        if let Some(text) = json {
-            if text.len() > exact_core_plan::host_facts::MAX_SURFACE_BYTES {
-                return Verdict::AppRefused;
-            }
-        }
-        if !exact_core_plan::host_facts::plan_reads_surface(self.plan.as_ref(), name) {
-            return Verdict::Accepted;
-        }
-        if let Some(text) = json {
-            if !exact_core_plan::host_facts::validate_surface_record(self.plan.as_ref(), name, text)
-            {
-                return Verdict::AppRefused;
-            }
-        }
-        self.update_host_facts(|facts| match json {
-            Some(text) => {
-                facts.surfaces.insert(name.into(), text.into());
-            }
-            None => {
-                facts.surfaces.remove(name);
-            }
-        })
     }
 
     /// Update the wall-clock origin (`exactTime`).

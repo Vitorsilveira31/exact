@@ -84,6 +84,21 @@ fn exact_canvas_images_with_typography_compiles_cleanly() {
     );
 }
 
+/// The selection of an Android app with a `:hover` block and only literal colours. The unit tests
+/// of the engine list the scene's sparse tables under conditions of their own.
+#[test]
+fn a_hover_look_without_colour_roles_or_a_text_language_compiles() {
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args(["check", "--offline", "--lib", "--profile", "test", "-p", "exact-core-engine"])
+        .arg("--target-dir")
+        .arg(check_target_dir("hover-literal"))
+        .env("RUSTFLAGS", "--cfg exact_no_scene_colours --cfg exact_hover_look")
+        .output()
+        .expect("spawn cargo check");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn hosted_ios_scene_catalogues_compile_without_native_tables() {
     let out = Command::new("cargo")
@@ -169,6 +184,72 @@ fn shipping_ios_no_std_session_and_apple_tool_compile_without_warnings() {
     );
 }
 
+/// The engine that `android/hybrid/build.sh` selects for an app with a `select`, a `checkbox`, a
+/// `switch` or a range. The code that only a desktop window calls does not compile for Android.
+#[test]
+fn an_android_app_with_form_controls_compiles() {
+    let target_dir = check_target_dir("android-forms");
+    fs::create_dir_all(&target_dir).expect("create the build folder");
+    fs::write(
+        target_dir.join("app.forma"),
+        "forma tints
+
+dials
+  hue: number = 295  in 0..360  step=1  runtime
+
+theme
+  ink = oklch(0.6 0.1 hue)
+",
+    )
+    .expect("write the design");
+    let plan = contract::compile_path_source(
+        &target_dir.join("app.contract"),
+        "component App:
+  state on = false
+  state level = 2
+  state size = \"s\"
+  view:
+    column color=\"ink\":
+      input type=\"checkbox\" bind=on aria-label=\"Checkbox\"
+      input type=\"checkbox\" role=\"switch\" bind=on aria-label=\"Switch\"
+      input type=\"range\" bind=level aria-label=\"Level\"
+      select bind=size aria-label=\"Size\":
+        option \"Small\" value=\"s\"
+        option \"Large\" value=\"l\"
+",
+    )
+    .expect("compile the form controls");
+    let links = target_dir.join("core-links.rs");
+    let source = exact_core_link::emit_android(&plan).expect("emit the links");
+    fs::write(&links, source).expect("write the links");
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args([
+            "check",
+            "--offline",
+            "--locked",
+            "--lib",
+            "--target",
+            "aarch64-linux-android",
+            "-p",
+            "exact-android",
+            "--features",
+            "select,toggles",
+            "--target-dir",
+        ])
+        .arg(&target_dir)
+        .env("EXACT_CORE_LINKS", &links)
+        .env(
+            "RUSTFLAGS",
+            "--cfg exact_core_product --cfg exact_native --cfg exact_android_canvas \
+             --cfg exact_scene_admission --cfg exact_select_control --cfg exact_android_toggles \
+             --cfg exact_control_label --cfg exact_android_slider --cfg exact_slider_text",
+        )
+        .output()
+        .expect("check the Android host with form controls");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+}
+
 #[test]
 fn seeded_std_leak_in_ios_no_std_crate_is_refused() {
     let seed_src =
@@ -202,4 +283,61 @@ fn seeded_std_leak_in_ios_no_std_crate_is_refused() {
     assert!(!out.status.success(), "seeded std leak in no_std must fail");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(stderr.contains("std"), "expected unresolved std error, got:\n{stderr}");
+}
+
+#[test]
+fn fixed_products_refuse_unlinked_readers() {
+    use exact_plan::code_links::*;
+    // The tests compile their input plans, so keep the compiler’s
+    // plan tables while omitting the request, time, transition and grid code.
+    let dir = check_target_dir("readers");
+    fs::create_dir_all(&dir).unwrap();
+    let links = dir.join("fixed.links");
+    let plan = contract::compile("component App\n  view\n    view\n").unwrap();
+    let mut selection = exact_core_link::emit_module_development(&plan, false, false).unwrap();
+    for marker in [REQUEST_BODIES, LIVE_TIME, TRANSITIONS] {
+        selection = selection.replace(marker, "");
+    }
+    selection = selection.replace("grid: true", "grid: false");
+    for marker in [
+        FIELD_DEFAULTS,
+        FUNCTIONS,
+        LIVE_READS,
+        TIMEOUTS,
+        DIALS,
+        RUN_ROOM,
+        KINDS,
+        ".with_page()",
+        "lower: exact_core_eval::lower",
+    ] {
+        selection.push_str(marker);
+    }
+    if fs::read_to_string(&links).ok().as_deref() != Some(&selection) {
+        fs::write(&links, selection).unwrap();
+    }
+    let out = Command::new("cargo")
+        .current_dir(repo_root())
+        .args([
+            "test",
+            "--offline",
+            "--lib",
+            "-p",
+            "exact-core-plan",
+            "-p",
+            "exact-core-fetch",
+            "-p",
+            "exact-core-layout",
+            "--target-dir",
+        ])
+        .arg(dir)
+        .arg("fixed_reader")
+        .env("EXACT_CORE_LINKS", links)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && stdout.matches("::fixed_reader_").count() == 5,
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }

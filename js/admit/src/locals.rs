@@ -8,7 +8,7 @@ use oxc_ast::{
     AstKind,
 };
 use oxc_parser::{Parser, ParserReturn};
-use oxc_semantic::{NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
+use oxc_semantic::{AstNodes, NodeId, Semantic, SemanticBuilder, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, SourceType, Span};
 use std::collections::{HashMap, HashSet};
 
@@ -33,6 +33,10 @@ pub(crate) struct Locals {
     pub unproved_members: HashSet<usize>,
     // Ibex evaluates an asserted operand even in `typeof window!`.
     pub asserted_typeof: HashSet<usize>,
+    // Reads of an unbound host global in a function body.
+    pub function_reads: HashSet<usize>,
+    // The ones that run while the module loads, whatever the values it tests.
+    pub load_reads: HashSet<usize>,
     // Erased spans in source order and whether they end a statement.
     types: Vec<(Span, bool)>,
 }
@@ -308,6 +312,19 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
             {
                 id.span
             }
+            AstKind::IdentifierReference(id) if super::is_host_global(&id.name) => {
+                let read = id.reference_id.get().is_some_and(|r| {
+                    let reference = scoping.get_reference(r);
+                    reference.symbol_id().is_none() && reference.is_read() && !reference.is_write()
+                });
+                if read && in_function_body(nodes, node.id(), id.span) {
+                    locals.function_reads.insert(id.span.start as usize);
+                    if runs_at_load(nodes, node.id()) {
+                        locals.load_reads.insert(id.span.start as usize);
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         locals
@@ -323,6 +340,109 @@ fn build_locals(src: &str, scope: Scope, parsed: &ParserReturn<'_>) -> Locals {
         );
     }
     locals
+}
+
+/// Parameters and their defaults are outside the body. So are a class's computed names, static
+/// blocks and field initializers, unless a function holds the class.
+fn in_function_body(nodes: &AstNodes<'_>, id: NodeId, read: Span) -> bool {
+    nodes.ancestor_kinds(id).any(|kind| match kind {
+        AstKind::FunctionBody(_) => true,
+        AstKind::ArrowFunctionExpression(arrow) => arrow.body.span().contains_inclusive(read),
+        _ => false,
+    })
+}
+
+/// Whether loading the module certainly reaches this read: each function around it is called
+/// where it stands, and no test, loop, `catch` or earlier exit comes between. An async call
+/// only rejects a promise, and a generator call runs nothing.
+fn runs_at_load(nodes: &AstNodes<'_>, read: NodeId) -> bool {
+    let mut start = nodes.kind(read).span().start;
+    let mut id = read;
+    loop {
+        let parent = nodes.parent_id(id);
+        let is = |node: &dyn GetSpan| node.span() == nodes.kind(id).span();
+        let deferred = match nodes.kind(parent) {
+            AstKind::Function(f) => Some(f.r#async || f.generator),
+            AstKind::ArrowFunctionExpression(f) => Some(f.r#async),
+            _ => None,
+        };
+        if let Some(deferred) = deferred {
+            let call = called_in_place(nodes, parent)
+                .filter(|_| !deferred && !exits_before(nodes, parent, read));
+            let Some(call) = call else {
+                return false;
+            };
+            start = nodes.kind(call).span().start;
+            id = call;
+            continue;
+        }
+        let reached = match nodes.kind(parent) {
+            AstKind::Program(_) => return true,
+            AstKind::FormalParameter(_)
+            | AstKind::AssignmentPattern(_)
+            | AstKind::AssignmentTargetWithDefault(_)
+            | AstKind::AssignmentTargetPropertyIdentifier(_)
+            | AstKind::SwitchCase(_)
+            | AstKind::CatchClause(_)
+            | AstKind::DoWhileStatement(_) => false,
+            AstKind::IfStatement(s) => is(&s.test),
+            AstKind::ConditionalExpression(e) => is(&e.test),
+            AstKind::LogicalExpression(e) => is(&e.left),
+            AstKind::AssignmentExpression(e) => !e.operator.is_logical() || !is(&e.right),
+            // The rest of an optional chain can be skipped.
+            AstKind::ChainExpression(e) => e.span.start == start,
+            AstKind::WhileStatement(s) => is(&s.test),
+            AstKind::ForStatement(s) => s.init.as_ref().is_some_and(|init| is(init)),
+            AstKind::ForInStatement(s) => is(&s.right),
+            AstKind::ForOfStatement(s) => is(&s.right),
+            AstKind::TryStatement(s) => s.handler.is_none() || !is(&*s.block),
+            AstKind::PropertyDefinition(p) => p.r#static || is(&p.key),
+            AstKind::AccessorProperty(p) => p.r#static || is(&p.key),
+            _ => true,
+        };
+        if !reached {
+            return false;
+        }
+        id = parent;
+    }
+}
+
+/// The expression that calls a function literal where it stands: `f()`, `new f()`, `f.call()`.
+fn called_in_place(nodes: &AstNodes<'_>, function: NodeId) -> Option<NodeId> {
+    let mut id = function;
+    loop {
+        let parent = nodes.parent_id(id);
+        match nodes.kind(parent) {
+            AstKind::ParenthesizedExpression(_) => {}
+            AstKind::StaticMemberExpression(m)
+                if m.object.node_id() == id
+                    && matches!(m.property.name.as_str(), "call" | "apply") => {}
+            AstKind::CallExpression(c) => return (c.callee.node_id() == id).then_some(parent),
+            AstKind::NewExpression(c) => return (c.callee.node_id() == id).then_some(parent),
+            _ => return None,
+        }
+        id = parent;
+    }
+}
+
+/// Whether a statement before `read` can leave `function` or skip a part of it.
+fn exits_before(nodes: &AstNodes<'_>, function: NodeId, read: NodeId) -> bool {
+    let span = nodes.kind(read).span();
+    (function.index() + 1..read.index()).any(|index| {
+        let id = NodeId::from_usize(index);
+        let kind = nodes.kind(id);
+        matches!(
+            kind,
+            AstKind::ReturnStatement(_)
+                | AstKind::ThrowStatement(_)
+                | AstKind::BreakStatement(_)
+                | AstKind::ContinueStatement(_)
+        ) && kind.span().end <= span.start
+            && nodes
+                .ancestor_ids(id)
+                .find(|&id| nodes.kind(id).is_function_like())
+                == Some(function)
+    })
 }
 
 fn unmodified(sem: &Semantic<'_>, name: &str) -> bool {
@@ -486,6 +606,8 @@ enum IntlUse {
     PossibleFormatter,
     Manifest,
     Global,
+    /// `call` and `apply` run the function they are read from.
+    Invoke,
     None,
 }
 
@@ -494,6 +616,7 @@ fn intl_property(name: &str) -> IntlUse {
         "Intl" => IntlUse::Global,
         "localeCompare" | "toLocaleLowerCase" | "toLocaleUpperCase" | "formatToParts"
         | "formatRangeToParts" => IntlUse::Manifest,
+        "call" | "apply" => IntlUse::Invoke,
         _ => match FORMATTERS.iter().position(|&s| s == name) {
             Some(i) => IntlUse::Formatter(i as u8),
             None => IntlUse::None,
@@ -619,7 +742,7 @@ fn arrow_dispatch<'a>(sem: &Semantic<'a>, m: &'a ComputedMemberExpression<'a>) -
     Some(())
 }
 
-fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
+fn directly_called(semantic: &Semantic<'_>, known: &[Option<Fact>], mut id: NodeId) -> bool {
     let nodes = semantic.nodes();
     loop {
         match nodes.parent_kind(id) {
@@ -635,12 +758,16 @@ fn directly_called(semantic: &Semantic<'_>, mut id: NodeId) -> bool {
                 let Some(member) = kind.as_member_expression_kind() else {
                     return false;
                 };
-                if member.object().node_id() != id
-                    || !matches!(
-                        member.static_property_name().and_then(|n| n.as_str()),
-                        Some("call" | "apply")
-                    )
-                {
+                let invokes = match (member.static_property_name(), kind) {
+                    (Some(name), _) => matches!(name.as_str(), Some("call" | "apply")),
+                    // One name can hide another here, as in `c ? "call" : "localeCompare"`.
+                    (None, AstKind::ComputedMemberExpression(m)) => matches!(
+                        classify(&m.expression, known, 0),
+                        Some(Fact::Name(usage)) if usage != IntlUse::None
+                    ),
+                    _ => false,
+                };
+                if member.object().node_id() != id || !invokes {
                     return false;
                 }
                 id = nodes.parent_id(id);
@@ -707,13 +834,13 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                 match usage {
                     IntlUse::Formatter(i) => {
                         locals.uses_intl = true;
-                        if !directly_called(semantic, node.id()) {
+                        if !directly_called(semantic, known, node.id()) {
                             continue;
                         }
                         FORMATTERS[i as usize].to_owned()
                     }
                     IntlUse::PossibleFormatter => {
-                        if !directly_called(semantic, node.id()) {
+                        if !directly_called(semantic, known, node.id()) {
                             continue;
                         }
                         locals.uses_intl = true;
@@ -724,7 +851,7 @@ fn intl_usage(src: &str, semantic: &Semantic<'_>, known: &[Option<Fact>], locals
                         locals.uses_intl = true;
                         continue;
                     }
-                    IntlUse::None => continue,
+                    IntlUse::Invoke | IntlUse::None => continue,
                 }
             }
         };
@@ -969,7 +1096,7 @@ fn closed_record(arg: &Expression<'_>) -> bool {
                 && name.as_str().is_some_and(|s| {
                     s != "__proto__"
                         && !super::restricted_property(s)
-                        && intl_property(s) == IntlUse::None
+                        && matches!(intl_property(s), IntlUse::Invoke | IntlUse::None)
                 })
         })
 }

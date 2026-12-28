@@ -109,6 +109,7 @@ pub enum EventError {
     UnknownTarget(SlotId),
     MissingHandler(EventKind),
     ControlPayload(String),
+    ViewPayload(String),
     Argument(Trap),
 }
 
@@ -220,7 +221,7 @@ impl Sites {
             }
         }
         let mut params = evaluate(handler.args)?;
-        // Only append optional host records when the action takes another argument.
+        // Only append optional host values when the action takes another argument.
         let takes = p
             .actions
             .get(handler.action.0 as usize)
@@ -233,8 +234,12 @@ impl Sites {
                 | EventKind::Dragenter
                 | EventKind::Dragover
                 | EventKind::Dragleave
+                | EventKind::Dragend
                 | EventKind::Drop
                 | EventKind::Paste
+                | EventKind::Playing
+                | EventKind::Ratechange
+                | EventKind::Load
         ) || params.len() < takes as usize
         {
             params.extend(payload);
@@ -253,10 +258,10 @@ fn named_event(
     evaluate: impl FnOnce(ArgsRange) -> Result<Vec<Value>, EventError>,
 ) -> Result<(ActionsId, Vec<Value>), EventError> {
     use exact_js_value::{from_json, PlanShapes};
-    let invalid = || EventError::ControlPayload("invalid typed view event".into());
-    let event = event.ok_or_else(invalid)?;
-    let name = event["exact:event"].as_str().ok_or_else(invalid)?;
-    let args = event["args"].as_array().ok_or_else(invalid)?;
+    let name = event.map_or("?", |e| e["exact:event"].as_str().unwrap_or("?"));
+    let bad = || EventError::ViewPayload(format!("event {name} does not match its declaration"));
+    let args = event.ok_or_else(bad)?["args"].as_array();
+    let args = args.ok_or_else(bad)?;
     let (action, bound) = p
         .node(site)
         .handlers
@@ -269,13 +274,13 @@ fn named_event(
         .ok_or(EventError::MissingHandler(EventKind::Message))?;
     let params = p.action(action).params;
     if params.len as usize != bound.len as usize + args.len() {
-        return Err(invalid());
+        return Err(bad());
     }
     let mut values = evaluate(bound)?;
     let mut shapes = PlanShapes::new(p);
     for (id, json) in params.iter().skip(bound.len as usize).zip(args) {
-        let ty = shapes.shape(p.param(id).ty).map_err(|_| invalid())?;
-        values.push(from_json(json, &ty).map_err(|_| invalid())?);
+        let ty = shapes.shape(p.param(id).ty).map_err(|_| bad())?;
+        values.push(from_json(json, &ty).map_err(|_| bad())?);
     }
     Ok((action, values))
 }

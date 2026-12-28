@@ -19,6 +19,7 @@ fn formatting_menu_and_edit_share_utf16_ranges() {
         }
     };
     let run = |text: &str, start, end, action: &str| run_ranges(text, &[start, end], action);
+    assert_eq!(run("🌊\n\n10. text", 0, 0, "")["content"], json!([0, 8]));
     let selected = run("A **🌊** B", 4, 6, "newline");
     assert_eq!(selected["replacements"], json!([[2, 8, "\n"]]));
     assert_eq!(selected["selections"], json!([[3, 3]]));

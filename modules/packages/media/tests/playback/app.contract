@@ -1,0 +1,26 @@
+use playbackLevel from "@exact/media"
+
+component App:
+  resource level = playbackLevel(id="note") as shape number
+  derive why = match failure(level) { case some(f) => f.message, case none => "none" }
+  state paused = true
+  state loudest = 0
+  state plays = 0
+  action play:
+    loudest = 0
+    paused = false
+  action halted:
+    paused = true
+    plays = plays + 1
+  action look:
+    loudest = max(loudest, level)
+  task meter when (!paused):
+    every(60, look)
+  view:
+    column padding=60 gap=20:
+      audio "assets/note.wav" id="note" paused=paused volume=0.4 ended=halted
+      button "Play" press=play
+      text `Level ${level.toFixed(2)}`
+      text `Loudest ${loudest.toFixed(2)}`
+      text `Plays ${plays}`
+      text `Failure ${why}`

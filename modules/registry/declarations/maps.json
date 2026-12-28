@@ -1,5 +1,16 @@
 {
-  "enums": {},
+  "enums": {
+    "MapAnchor": [
+      "center",
+      "bottom"
+    ],
+    "MapType": [
+      "standard",
+      "muted",
+      "satellite",
+      "hybrid"
+    ]
+  },
   "kind": "module-schema",
   "name": "@exact/maps",
   "operations": [],
@@ -64,7 +75,46 @@
         }
       }
     },
+    "MapFilter": {
+      "property": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "values": {
+        "optional": false,
+        "type": "string[]",
+        "wire": {
+          "item": {
+            "kind": "string",
+            "max_bytes": null
+          },
+          "kind": "list",
+          "max_len": null
+        }
+      }
+    },
     "MapMarker": {
+      "anchor": {
+        "optional": true,
+        "type": "option<enum<center|bottom>>",
+        "wire": {
+          "kind": "named",
+          "name": "MapAnchor"
+        }
+      },
+      "collisionPriority": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": 999.0,
+          "min": 0.0
+        }
+      },
       "coordinate": {
         "optional": false,
         "type": "MapCenter",
@@ -81,7 +131,74 @@
           "max_bytes": null
         }
       },
+      "image": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
       "label": {
+        "optional": false,
+        "type": "string",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "offsetX": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "offsetY": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": null
+        }
+      },
+      "title": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      }
+    },
+    "MapPoints": {
+      "cluster": {
+        "optional": true,
+        "type": "option<bool>",
+        "wire": {
+          "kind": "bool"
+        }
+      },
+      "color": {
+        "optional": true,
+        "type": "option<string>",
+        "wire": {
+          "kind": "string",
+          "max_bytes": null
+        }
+      },
+      "filter": {
+        "optional": true,
+        "type": "option<MapFilter>",
+        "wire": {
+          "kind": "named",
+          "name": "MapFilter"
+        }
+      },
+      "src": {
         "optional": false,
         "type": "string",
         "wire": {
@@ -220,18 +337,53 @@
           "min": 0.0
         }
       }
+    },
+    "MapUser": {
+      "accuracy": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": null,
+          "min": 0.0
+        }
+      },
+      "center": {
+        "optional": false,
+        "type": "MapCenter",
+        "wire": {
+          "kind": "named",
+          "name": "MapCenter"
+        }
+      },
+      "heading": {
+        "optional": true,
+        "type": "option<number>",
+        "wire": {
+          "kind": "float",
+          "max": 360.0,
+          "min": 0.0
+        }
+      }
     }
   },
   "slices": {
     "core": {
       "adapterSources": {
+        "android": [
+          "android/MapProvider.kt",
+          "android/MapLayers.kt",
+          "android/MapPoints.kt"
+        ],
         "ios": [
           "swift/MapProvider.swift",
-          "swift/MapLayers.swift"
+          "swift/MapLayers.swift",
+          "swift/MapPoints.swift"
         ],
         "macos": [
           "swift/MapProvider.swift",
-          "swift/MapLayers.swift"
+          "swift/MapLayers.swift",
+          "swift/MapPoints.swift"
         ]
       },
       "grants": [],
@@ -240,12 +392,16 @@
   },
   "streams": {},
   "targetRefusals": {
-    "android": "MapLibre requires native libraries in Android packages. Use the map on iOS, macOS or web.",
-    "linux": "This host cannot embed a MapLibre Native surface. Use the map on iOS, macOS or web.",
-    "tvos": "The MapKit camera has no tvOS focus and remote binding. Use the map on iOS, macOS or web.",
-    "windows": "This host cannot embed a MapLibre Native surface. Use the map on iOS, macOS or web."
+    "linux": "This host cannot embed a MapLibre Native surface. Use the map on iOS, Android, macOS or web.",
+    "tvos": "The MapKit camera has no tvOS focus and remote binding. Use the map on iOS, Android, macOS or web.",
+    "windows": "This host cannot embed a MapLibre Native surface. Use the map on iOS, Android, macOS or web."
   },
   "targetRequirements": {
+    "android": {
+      "requiredConfigKeys": [
+        "styleUrl"
+      ]
+    },
     "web": {
       "requiredConfigKeys": [
         "styleUrl"
@@ -277,6 +433,14 @@
         {
           "doc": "",
           "name": "unavailable",
+          "payload": {
+            "kind": "string",
+            "max_bytes": null
+          }
+        },
+        {
+          "doc": "Sends the ID of a pressed point.",
+          "name": "pointpress",
           "payload": {
             "kind": "string",
             "max_bytes": null
@@ -316,6 +480,15 @@
               "min": 0.0
             },
             "kind": "option"
+          }
+        },
+        {
+          "doc": "The look on iOS and macOS. The default is `standard`.",
+          "name": "mapType",
+          "optional": true,
+          "type": {
+            "kind": "named",
+            "name": "MapType"
           }
         },
         {
@@ -359,6 +532,38 @@
               "item": {
                 "kind": "named",
                 "name": "MapMarker"
+              },
+              "kind": "list",
+              "max_len": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "Files of points.",
+          "name": "points",
+          "optional": true,
+          "type": {
+            "inner": {
+              "item": {
+                "kind": "named",
+                "name": "MapPoints"
+              },
+              "kind": "list",
+              "max_len": null
+            },
+            "kind": "option"
+          }
+        },
+        {
+          "doc": "Positions to draw.",
+          "name": "users",
+          "optional": true,
+          "type": {
+            "inner": {
+              "item": {
+                "kind": "named",
+                "name": "MapUser"
               },
               "kind": "list",
               "max_len": null

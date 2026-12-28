@@ -927,7 +927,10 @@ impl<D: DataSource> Runner<D> {
     fn control_payload(&self, view: ViewId, v: ControlValue) -> Result<Value, String> {
         if let Some(n) = self.kernel.node(view) {
             match exact_kernel_style::control::control_kind(n.node_type, n.props) {
-                Some(exact_kernel_style::ControlKind::Range) => {
+                Some(
+                    exact_kernel_style::ControlKind::Range
+                    | exact_kernel_style::ControlKind::Stepper,
+                ) => {
                     let range = exact_kernel_style::Range::of(n.props);
                     let num = match &v {
                         ControlValue::Number(x) => *x,

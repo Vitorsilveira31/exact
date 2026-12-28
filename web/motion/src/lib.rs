@@ -320,9 +320,9 @@ impl Motion {
         self.gestures.next_deadline()
     }
 
-    /// Cancels and detaches all gesture programs attached to `node`.
+    /// Cancels and detaches all gesture programs attached to `node`. The page can register others.
     pub fn gesture_cancel_node(&mut self, node: u64) -> Vec<GestureProgramEvent> {
-        self.gestures.detach_node(node, &mut self.engine)
+        self.gestures.unregister_node(node, &mut self.engine)
     }
 
     fn clear_playing_on_began(&mut self, events: &[GestureProgramEvent]) {

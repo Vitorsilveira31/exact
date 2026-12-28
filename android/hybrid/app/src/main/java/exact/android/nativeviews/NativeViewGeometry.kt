@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.widget.FrameLayout
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -31,6 +32,7 @@ internal class NativeViewProjection(
     val localClipQuadDp: FloatArray? = null,
     val alpha: Float,
     val scale: Float,
+    val scaleY: Float,
     val rotationDeg: Float,
     val isInert: Boolean,
     val isDisabled: Boolean = false,
@@ -130,6 +132,8 @@ internal class NativeViewProjection(
 internal const val SCROLL_MASK_X: Int = 1
 internal const val SCROLL_MASK_Y: Int = 2
 internal const val HANDOFF_PAN = 4
+/** `touch-action` closes the drag. */
+internal const val HANDOFF_CLOSED = 8
 
 internal fun pointInClipQuad(x: Float, y: Float, quad: FloatArray): Boolean {
     val n = quad.size / 2
@@ -219,6 +223,10 @@ internal class NativeAffine2D {
         tx += a * dx + c * dy
         ty += b * dx + d * dy
     }
+
+    /** Move by the offset of [scroller]. The canvas scrolls by whole pixels, so a [density] rounds the offset to them. */
+    fun preScroll(scene: SceneState, scroller: SceneNode, density: Float) =
+        preTranslate(-wholePixels(scroller.scrollX, density), -wholePixels(scene.shownScrollY(scroller), density))
 
     fun preScale(sx: Float, sy: Float, px: Float, py: Float) {
         preTranslate(px, py)
@@ -343,7 +351,7 @@ internal fun resolveEffectiveInertAndDisabledGeometry(
  * enclosing canvas BEFORE opening a translucent ancestor's `saveLayerAlpha`, matching
  * `ExactVideoHost.punchVideoDescendants` so overlays painted after the native view composite cleanly.
  */
-internal fun punchNativeViewDescendantsGeometry(
+internal fun CanvasPrimitives.punchNativeViewDescendantsGeometry(
     canvas: Canvas,
     scene: SceneState,
     container: SceneNode,
@@ -361,18 +369,11 @@ internal fun punchNativeViewDescendantsGeometry(
 ) {
     if (depth >= MAX_SCENE_DEPTH || container.children.isEmpty()) return
     val scSave = canvas.save()
+    clipContent(canvas, container, wPx, hPx)
     if (container.isScrollable) {
-        canvas.clipRect(0f, 0f, wPx, hPx)
         canvas.translate(
             -(container.scrollX * density).roundToInt().toFloat(),
             -(scene.shownScrollY(container) * density).roundToInt().toFloat(),
-        )
-    } else if (container.clipEnabled) {
-        canvas.clipRect(
-            container.clipX * density,
-            container.clipY * density,
-            (container.clipX + container.shownClipW) * density,
-            (container.clipY + container.shownClipH) * density,
         )
     }
     for (cid in container.children) {
@@ -386,7 +387,7 @@ internal fun punchNativeViewDescendantsGeometry(
         val isAncestor = ancestorCheck(child.id)
         if (!isNative && !isAncestor) continue
         val cgt = transformFor(child.id)
-        if (cgt != null && (cgt.opacity <= 0f || cgt.scale <= 0f)) continue
+        if (cgt != null && (cgt.opacity <= 0f || cgt.collapsed)) continue
         val colEntry = scene.columnOf(child.id)
         val cxPx = (child.shownX + scene.transforms.dx(child) + (colEntry?.colX ?: 0f)) * density
         val cyPx = (child.shownY + scene.transforms.dy(child)) * density
@@ -397,7 +398,7 @@ internal fun punchNativeViewDescendantsGeometry(
         if (cgt != null && cgt.hasNonIdentity()) {
             canvas.translate(cxPx + cgt.tx * density, cyPx + cgt.ty * density)
             if (cgt.rotateDeg != 0f) canvas.rotate(cgt.rotateDeg, cwPx * 0.5f, chPx * 0.5f)
-            if (cgt.scale != 1f) canvas.scale(cgt.scale, cgt.scale, cwPx * 0.5f, chPx * 0.5f)
+            if (cgt.scaled) canvas.scale(cgt.scale, cgt.scaleY, cwPx * 0.5f, chPx * 0.5f)
         } else {
             canvas.translate(cxPx, cyPx)
         }
@@ -430,37 +431,43 @@ internal fun punchNativeViewDescendantsGeometry(
 
 /**
  * Return the scrollable axes bitmask (`SCROLL_MASK_X` / `SCROLL_MASK_Y`) of ancestors of [nodeId],
- * respecting `touch-action` (`node.motion?.touch`: 1 = none, 2 = pan-x, 3 = pan-y) along the chain
- * from [nodeId] upward (matching `CanvasHitResult.include`).
+ * respecting `touch-action` along the chain from [nodeId] upward (matching `CanvasHitResult.include`).
+ * [ways] holds the way of the drag on each axis. A finger that moves down can also pull a list that is
+ * too short to scroll. The nearest scroller with `refresh` decides, as in `beginPull`.
+ * The result is `HANDOFF_CLOSED` when `touch-action` closes the axis of the [drag].
  */
-internal fun scrollableAncestorAxes(scene: SceneState, nodeId: Int, rootOverride: Int = 0): Int {
+internal fun scrollableAncestorAxes(
+    scene: SceneState, nodeId: Int, rootOverride: Int = 0, ways: Int = PAN_ALL, drag: Int = 0,
+): Int {
     val node = scene.nodes[nodeId] ?: return 0
     var allowed = SCROLL_MASK_X or SCROLL_MASK_Y
-    fun applyTouchAction(touch: Int) {
-        allowed = when (touch) {
-            1 -> 0
-            2 -> allowed and SCROLL_MASK_X
-            3 -> allowed and SCROLL_MASK_Y
-            else -> allowed
-        }
+    // The nearest scroller of an axis already decided for it.
+    fun applyTouchAction(node: SceneNode, axes: Int) {
+        val open = ways and (node.motion?.closed ?: 0).inv()
+        val shut = (if (open and PAN_X == 0) SCROLL_MASK_X else 0) or (if (open and PAN_Y == 0) SCROLL_MASK_Y else 0)
+        allowed = allowed and (shut and axes.inv()).inv()
     }
-    applyTouchAction(node.motion?.touch ?: 0)
-    if (allowed == 0) return 0
+    applyTouchAction(node, 0)
     var pid = if (rootOverride != 0 && nodeId == rootOverride) 0 else node.parentId
     var axes = 0
+    var pulls = PULL_REFRESH && ways and PAN_Y == PAN_UP
     var depth = 0
     while (pid != 0 && depth < MAX_SCENE_DEPTH && allowed != 0) {
         val p = scene.nodes[pid] ?: break
-        applyTouchAction(p.motion?.touch ?: 0)
+        applyTouchAction(p, axes)
         if (p.canScrollX && (allowed and SCROLL_MASK_X) != 0) axes = axes or SCROLL_MASK_X
         if (p.canScrollY && (allowed and SCROLL_MASK_Y) != 0) axes = axes or SCROLL_MASK_Y
+        if (pulls && p.isScrollable && p.flags and FLAG_REFRESH != 0 && (allowed and SCROLL_MASK_Y) != 0) {
+            pulls = false
+            if (scene.canPull(p)) axes = axes or SCROLL_MASK_Y
+        }
         if (axes == allowed) break
         if (rootOverride != 0 && pid == rootOverride) break
         if (p.isDialogRoot) break
         pid = p.parentId
         depth++
     }
-    return axes
+    return if (drag and allowed.inv() != 0) HANDOFF_CLOSED else axes
 }
 
 /**
@@ -598,6 +605,7 @@ internal fun collectNativeViewPaintOrderGeometry(
  * Project a `KIND_NATIVE_VIEW` node through ancestor transforms, center pivots, scroll offsets,
  * and clips matching `ExactCanvasView`. Uses `node.inert` directly from `Snapshot::authored_inert(id)`
  * so active modal sheets escape authored inert ancestors; cover-root `isCovered` returns `null`.
+ * A [density] rounds scroll offsets as the canvas does.
  */
 internal fun projectNativeViewGeometryCore(
     scene: SceneState,
@@ -606,6 +614,7 @@ internal fun projectNativeViewGeometryCore(
     hiddenReorderRowId: Int = 0,
     viewHeightDp: Float = 0f,
     viewWidthDp: Float = 0f,
+    density: Float = 0f,
     transformFor: (Int) -> GestureController.TransformState? = { null },
 ): NativeViewProjection? {
     val unprojectable = node.kind != KIND_NATIVE_VIEW ||
@@ -661,7 +670,6 @@ internal fun projectNativeViewGeometryCore(
             }
         }
     }
-    var effRotate = 0f
     var clipLeft = Float.NEGATIVE_INFINITY
     var clipTop = Float.NEGATIVE_INFINITY
     var clipRight = Float.POSITIVE_INFINITY
@@ -693,7 +701,7 @@ internal fun projectNativeViewGeometryCore(
         val aid = chain[i]
         val p = scene.nodes[aid] ?: return null
         val pgt = transformFor(aid)
-        if (pgt != null && pgt.scale <= 0f) return null
+        if (pgt != null && pgt.collapsed) return null
         val col = scene.columnOf(aid)
         val pH = pgt.heightOr(p.shownHeight)
         val isOverrideRoot = rootOverride != 0 && aid == rootOverride
@@ -703,10 +711,9 @@ internal fun projectNativeViewGeometryCore(
         if (pgt != null && pgt.hasNonIdentity()) {
             if (pgt.rotateDeg != 0f) {
                 m.preRotate(pgt.rotateDeg, p.shownWidth * 0.5f, pH * 0.5f)
-                effRotate += pgt.rotateDeg
             }
-            if (pgt.scale != 1f) {
-                m.preScale(pgt.scale, pgt.scale, p.shownWidth * 0.5f, pH * 0.5f)
+            if (pgt.scaled) {
+                m.preScale(pgt.scale, pgt.scaleY, p.shownWidth * 0.5f, pH * 0.5f)
             }
         }
         if (!isOverrideRoot && col != null && col.colW > 0f) {
@@ -714,24 +721,23 @@ internal fun projectNativeViewGeometryCore(
         }
         if (p.isScrollable) {
             addClipRect(0f, 0f, p.shownWidth, pH)
-            m.preTranslate(-p.scrollX, -scene.shownScrollY(p))
+            m.preScroll(scene, p, density)
         } else if (p.clipEnabled) {
             addClipRect(p.clipX, p.clipY, p.clipX + p.shownClipW, p.clipY + p.shownClipH)
         }
     }
 
     val selfCol = scene.columnOf(node.id)
-    if (gtSelf != null && gtSelf.scale <= 0f) return null
+    if (gtSelf != null && gtSelf.collapsed) return null
     val selfX = if (rootOverride != 0 && node.id == rootOverride) 0f else node.shownX + scene.transforms.dx(node) + (selfCol?.colX ?: 0f)
     val selfY = if (rootOverride != 0 && node.id == rootOverride) 0f else node.shownY + scene.transforms.dy(node)
     m.preTranslate(selfX + (gtSelf?.tx ?: 0f), selfY + (gtSelf?.ty ?: 0f))
     if (gtSelf != null && gtSelf.hasNonIdentity()) {
         if (gtSelf.rotateDeg != 0f) {
             m.preRotate(gtSelf.rotateDeg, node.shownWidth * 0.5f, effH * 0.5f)
-            effRotate += gtSelf.rotateDeg
         }
-        if (gtSelf.scale != 1f) {
-            m.preScale(gtSelf.scale, gtSelf.scale, node.shownWidth * 0.5f, effH * 0.5f)
+        if (gtSelf.scaled) {
+            m.preScale(gtSelf.scale, gtSelf.scaleY, node.shownWidth * 0.5f, effH * 0.5f)
         }
     }
     if (rootOverride == 0 && selfCol != null && selfCol.colW > 0f) {
@@ -741,6 +747,9 @@ internal fun projectNativeViewGeometryCore(
     val centerX = m.mapX(node.shownWidth * 0.5f, effH * 0.5f)
     val centerY = m.mapY(node.shownWidth * 0.5f, effH * 0.5f)
     val effScale = hypot(m.a.toDouble(), m.b.toDouble()).toFloat().coerceAtLeast(0.0001f)
+    // A mirrored box has a negative determinant.
+    val effScaleY = (m.a * m.d - m.b * m.c) / effScale
+    val effRotate = Math.toDegrees(atan2(m.b.toDouble(), m.a.toDouble())).toFloat()
     m.mapRectBounds(0f, 0f, node.shownWidth, effH, bounds)
     var visLeft = max(bounds[0], clipLeft)
     var visTop = max(bounds[1], clipTop)
@@ -836,6 +845,7 @@ internal fun projectNativeViewGeometryCore(
         localClipQuadDp = localClipQuad,
         alpha = effAlpha.coerceIn(0f, 1f),
         scale = effScale,
+        scaleY = effScaleY,
         rotationDeg = effRotate,
         isInert = isInert,
         isDisabled = isDisabled,
@@ -896,21 +906,22 @@ internal fun pointHitsNativeContainerBox(
     heightPx: Float,
     scale: Float,
     rotationDeg: Float,
+    scaleY: Float = scale,
     isOutsideLocalClip: (Float, Float) -> Boolean,
 ): Boolean {
-    if (widthPx <= 0f || heightPx <= 0f || scale <= 0f) return false
+    if (widthPx <= 0f || heightPx <= 0f || scale == 0f || scaleY == 0f) return false
     val cx = widthPx * 0.5f
     val cy = heightPx * 0.5f
     val dx = xPx - (leftPx + cx)
     val dy = yPx - (topPx + cy)
     val lx: Float
     val ly: Float
-    if (scale != 1f || rotationDeg != 0f) {
+    if (scale != 1f || scaleY != 1f || rotationDeg != 0f) {
         val rad = -rotationDeg * (Math.PI / 180.0)
         val c = kotlin.math.cos(rad).toFloat()
         val s = kotlin.math.sin(rad).toFloat()
         lx = (dx * c - dy * s) / scale + cx
-        ly = (dx * s + dy * c) / scale + cy
+        ly = (dx * s + dy * c) / scaleY + cy
     } else {
         lx = dx + cx
         ly = dy + cy
@@ -975,9 +986,7 @@ internal fun computeNativeViewTraversalNeighbors(
             }
             waitingForNext.add(id)
             lastNative = id
-        } else if (!node.inert && CanvasAccessibility.isExposableNode(node) &&
-            (exposedCanvasIds == null || exposedCanvasIds.contains(id))
-        ) {
+        } else if (!node.inert && (exposedCanvasIds?.contains(id) ?: CanvasAccessibility.exposes(scene, node))) {
             if (waitingForNext.isNotEmpty()) {
                 val first = waitingForNext[0]
                 val last = waitingForNext[waitingForNext.size - 1]
@@ -1066,6 +1075,7 @@ internal fun createNativeViewHostSlot(
     canvasView: ExactCanvasView,
     onNativeEvent: (Long, Int, Int, Int, String) -> Unit,
     onHardResetSheets: () -> Unit,
+    session: ExactModuleContext?,
 ): NativeViewHostSlot = ExactNativeViewHost(
     context = context,
     packageName = packageName,
@@ -1074,6 +1084,7 @@ internal fun createNativeViewHostSlot(
     canvasView = canvasView,
     onNativeEvent = onNativeEvent,
     onHardResetSheets = onHardResetSheets,
+    moduleContext = ExactModuleContext(androidContext = context, session = session),
 )
 
 internal fun NativeViewHostSlot.createSheetNativeViewHostSlot(

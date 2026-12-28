@@ -39,12 +39,15 @@ exact close
 ```
 
 - **Act:** [`press`](../../@main/cli/REFERENCE.md#press), [`type`](../../@main/cli/REFERENCE.md#type), [`back`](../../@main/cli/REFERENCE.md#back), [`scroll`](../../@main/cli/REFERENCE.md#scroll) and [`clock`](../../@main/cli/REFERENCE.md#clock) move the app forward and report the requests each turn released.
+- **Move time:** `exact clock +5000` moves the session's engine by five seconds and runs the timers that come due, in order. `exact clock settle` goes to the next deadline: a task, a live read or the limit of a request. Name `web` or `ios` to move that app instead. An open web page also follows real time, so its timers run while you look at it. `exact clock web +5000` skips ahead from there. `Date`, relative times and the page's own timers move with it, and the page keeps the new time after a reload. CSS transitions and animations keep the browser's time.
 - **Read:** [`show`](../../@main/cli/REFERENCE.md#show) prints the screen's or a node's text, [`style`](../../@main/cli/REFERENCE.md#style) a style value, and [`wait`](../../@main/cli/REFERENCE.md#wait) blocks until a node shows a text or a state holds.
-- **Answer the network:** [`requests`](../../@main/cli/REFERENCE.md#requests) lists the requests the app is waiting on, and [`answer`](../../@main/cli/REFERENCE.md#answer) replies to one with a body file or a failure.
+- **Answer the network:** [`requests`](../../@main/cli/REFERENCE.md#requests) lists the requests the app is waiting on, and [`answer`](../../@main/cli/REFERENCE.md#answer) replies to one with a body file or a failure. A `fetch` in `app.ts` waits for its answer the same way, under the ticket of the call that made it. `app.ts` runs one call at a time, so a later call can send its request only when the earlier one has ended. A call to an `@exact/` package fails, because the session has no host to run it. `requests` names the operation. Give it a reply [in a test](testing.md#answer-a-source-or-module), or run the app on a host.
 - **Explain:** [`why`](../../@main/cli/REFERENCE.md#why) names the turn and source line that set a state, node, request or style. [`record`](../../@main/cli/REFERENCE.md#record) prints what turns did, and [`inspect`](../../@main/cli/REFERENCE.md#inspect), [`provenance`](../../@main/cli/REFERENCE.md#provenance) and [`lookup`](../../@main/cli/REFERENCE.md#lookup) map nodes to source.
-- **Return to a checkpoint:** [`checkpoint`](../../@main/cli/REFERENCE.md#checkpoint) prints where the session stands, and [`reopen`](../../@main/cli/REFERENCE.md#reopen) replays a fresh engine to an earlier checkpoint.
+- **Return to a checkpoint:** [`checkpoint`](../../@main/cli/REFERENCE.md#checkpoint) prints where the session stands, and [`reopen`](../../@main/cli/REFERENCE.md#reopen) replays a fresh engine to an earlier checkpoint. A function in `app.ts` that was waiting for a reply there starts again, so answer its first request again.
 
 A session keeps the app it compiled at its first `open`. After you edit the source or change a setting, run `exact close` and open it again.
+
+To drive the files of one platform without its host, open with `--target`, as in `exact open / --target macos`. [Run the tests as another platform](testing.md#run-the-tests-as-another-platform) lists the platforms and what the option decides.
 
 ## Test and verify
 
@@ -83,7 +86,13 @@ This server runs on your machine. To search these guides, use the docs site's ow
 
 ## Declare tools in your app
 
-A `tool` describes one of the root component's actions to an agent. You can export these descriptions, but no host offers the actions to a caller yet. `exact check web` checks the declarations. iOS, macOS, Android and Linux refuse them (`table.tools`), so leave them out of an app for those hosts.
+A `tool` describes one of the root component's actions to an agent. A site built with `exact --static-web build` can offer its tools to the assistant of a browser that supports WebMCP. Before a `destroys` tool runs, the page asks the person to approve the call. You can also [export the descriptions](#export-the-tool-list).
+
+`exact check web` checks the declarations. For a standalone iOS app, set `"minimumOS": "17.0"` or later in `host.ios`, set `doors` to `["apple"]` and add `"apple": {"phrases": ["Add a note in ${applicationName}"]}` to the tool in `intents.tools`. The native build generates an App Intent for each tool and an App Shortcut for each one with phrases. Without an open window, the intent asks iOS to open the app. It runs the action once in the window and returns the number from `returns`.
+
+Use one window, one required string argument and a local action. Leave out entities, routes, modules, sources, recording controls, custom widget bundles, signed plan updates and the `destroys`, `available` and `fails` clauses. Run `exact check ios` before building.
+
+`exact check` refuses tools for macOS, Android, Linux and Windows (`table.tools`). In an app for those hosts, leave out the `tool` lines with their clauses and the `intents` entry in `app.json`.
 
 ```contract
 routes nav:
@@ -120,7 +129,7 @@ component App:
 
 Give each tool a title under `intents.tools` in `app.json`. Here is the complete file for the shopping list.
 
-```json
+```json app.json
 {
   "name": "Shopping",
   "app": { "id": "com.example.shopping", "name": "Shopping" },
@@ -135,13 +144,26 @@ Give each tool a title under `intents.tools` in `app.json`. Here is the complete
           "quantity": { "title": "Quantity", "type": "integer" }
         }
       },
-      "clearList": { "title": "Clear List" }
+      "clearList": {
+        "title": "Clear List",
+        "doors": ["apple", "web"],
+        "confirm": { "message": "Remove every item from the list?" }
+      }
     }
   }
 }
 ```
 
-The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`. A `destroys` tool can use only `["apple"]`. A tool with no entry has no doors.
+The `doors` list on each entry selects which exports include that tool. It defaults to `["apple", "android", "web"]` for `reads` and `writes`, and to `["apple"]` for `destroys`. A tool with no entry has no doors.
+
+To offer a `destroys` tool on the web, set `doors` to `["web"]` or `["apple", "web"]` and add `confirm`, as `clearList` does above. The `android` door refuses these tools.
+
+- `confirm.message` is required. Write what the tool deletes.
+- `confirm.cancel` labels the button that declines the call. It defaults to "Cancel".
+
+If the tool is available and the arguments are valid, the page shows an alert with the message, the call's arguments and two buttons. The action runs only after the person presses the button labeled with the tool's `title`. If the person refuses, or the page cannot ask, the action does not run.
+
+A site built with `exact --static-web build` offers its `web` tools to the browser's assistant through [WebMCP](https://webmachinelearning.github.io/webmcp/). Chrome has it behind `chrome://flags/#enable-webmcp-testing`. A call runs the action as a press does and answers an object with its `outcome`, the `value` of `returns` and a `message`. An argument of the wrong type is refused and changes nothing. A page over plain `http` has no tools, except on `localhost`.
 
 ### Export the tool list
 
@@ -154,8 +176,8 @@ exact-agent-mcp manifest /path/to/my-app --projection webmcp
 | Projection | What it prints |
 | --- | --- |
 | `manifest` | Everything the app declares. This is the default. |
-| `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. It leaves out `destroys` tools. |
-| `webmcp` | The same tools as a list. The `tool` field of each entry has its [WebMCP](https://webmachinelearning.github.io/webmcp/) name, description and input schema. |
+| `public` | The routes, query parameters, tools with the `web` door and shapes those tools use. A `destroys` tool with that door is included with its `confirm` object. |
+| `webmcp` | The same tools as a list. Each entry has a `tool` field with the name, description, schemas and hints the site registers with [WebMCP](https://webmachinelearning.github.io/webmcp/). For a `destroys` tool, `confirm` sits beside `tool`. |
 | `apple` | The tools with the `apple` door. |
 | `android` | The tools with the `android` door. It leaves out `destroys` tools. |
 | `mcp` | The five tools and three resources of an [operations server](#serve-operations-from-a-rust-program), and counts of what the app declares. |
@@ -192,6 +214,47 @@ The agent sees five tools:
 - `query` reads up to 64 rows at a time.
 
 A session allows 1,024 calls, 64 commits, 256 changed rows and 1,024 changed fields. Change those limits with `set_session_budget`. `audit_log` and `commit_audit_log` return the latest calls and commits to your program, and the agent cannot read them.
+
+### Serve an open Mac app over HTTP
+
+A Mac app with a native store can serve MCP clients that connect while it is open, several at once. Grant the listener in `app.json` with the URL that clients will use. Choose a port from 1024 to 65535.
+
+```json
+{
+  "host": {
+    "macos": { "store": true, "mcpHttp": "http://localhost:7391/mcp" }
+  }
+}
+```
+
+Nothing listens until `store.rs` asks. Open the listener once, with the text of `app.json` and a token, and keep the handle for as long as clients may connect:
+
+```rust
+let token = LocalMcpHttp::new_token()?;
+let server = LocalMcpHttp::bind(include_str!("app.json"), &token, move |cancelled| {
+    ask_the_user(cancelled).then(|| new_session())
+})?;
+```
+
+The function runs for each new client, one at a time. Return a new `McpSession`, or `None` to refuse. Call `cancelled(wait)` while you wait for an answer, and return `None` when it returns `true`. Dropping the handle closes the listener.
+
+To name the client in your question, or to accept a file inside a message, open the listener with options:
+
+```rust
+let server = LocalMcpHttp::options(include_str!("app.json"), &token)
+    .max_message_bytes(24 * 1024 * 1024)
+    .bind(move |client, cancelled| {
+        ask_the_user_about(&client.name, cancelled).then(|| new_session())
+    })?;
+```
+
+`client.name` and `client.version` are what the client says about itself, and any program can claim any name. The limit is 65,536 bytes unless you set it, and at most 67,108,864. Set what your largest operation needs, because the app holds up to 16 messages at once.
+
+To show which object a call acts on, name the argument that identifies it with `session.set_subject("renameNote", "id")`. Its value is then the `subject` of the `ApprovalRequest` and of the entry in `audit_log()`.
+
+Give the client the URL that `server.url()` returns, which can differ from the one in `app.json`, and the token, which it sends as `Authorization: Bearer <token>`. Other accounts on the Mac can reach the port, so keep the token where they cannot read it, such as the Keychain. The listener refuses requests from web pages, requests without the token and messages over the limit.
+
+`store.rs` reaches `LocalMcpHttp` through the Rust library that `rust.module.package` names, which must depend on `exact-agent-mcp` and export it. App Sandbox blocks a listener unless the app is signed with `com.apple.security.network.server`.
 
 ## Search these docs
 

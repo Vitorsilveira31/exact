@@ -13,6 +13,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 const FRAME_TIMEOUT: Duration = Duration::from_secs(300);
+/// How long the app may take to accept or refuse a client.
+pub(crate) const CONSENT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One local client at a time. Drop on the store worker to close the socket and join the session.
 pub struct LocalMcp {
@@ -45,7 +47,7 @@ impl LocalMcp {
                             break;
                         }
                     };
-                    let end = Instant::now() + Duration::from_secs(30);
+                    let end = Instant::now() + CONSENT_TIMEOUT;
                     let input = Channel {
                         peer: &peer,
                         cancel: &cancel,
@@ -161,14 +163,14 @@ impl Drop for Endpoint {
     }
 }
 
-fn transient(kind: ErrorKind) -> bool {
+pub(crate) fn transient(kind: ErrorKind) -> bool {
     matches!(
         kind,
         ErrorKind::Interrupted | ErrorKind::WouldBlock | ErrorKind::ConnectionAborted
     )
 }
 
-fn ready(
+pub(crate) fn ready(
     fd: &impl std::os::fd::AsFd,
     events: PollFlags,
     cancel: &UnixStream,

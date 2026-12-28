@@ -282,8 +282,7 @@ impl Search {
                 if nested {
                     return Err(LayoutRefusal::UnlinkedSolver("line-clamp-nested-path"));
                 }
-                if style.min_size[1] != LengthValue::Auto || style.max_size[1] != LengthValue::Auto
-                {
+                if !style.min_size[1].is_auto() || !style.max_size[1].is_auto() {
                     return Err(LayoutRefusal::UnlinkedSolver("line-clamp-path-limits"));
                 }
                 let size = inner_end + done.fragment.padding.bottom + done.fragment.border.bottom;

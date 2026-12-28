@@ -2,8 +2,9 @@
 use crate::{verify, Result};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::io::Cursor;
 use std::path::Path;
 use std::process::Command;
 
@@ -40,9 +41,12 @@ impl Resources {
         let tmp = dir.join(".resources");
         let resources = tmp.join("res");
         let archives = self.0.values().map(|a| tmp.join(&a.digest).join("res"));
-        // Without a library's resources, the builder compiles the icon itself.
-        let icon = std::env::var_os("EXACT_ANDROID_ICON").filter(|_| !self.0.is_empty());
-        for (idx, input) in archives.chain(icon.map(Into::into)).enumerate() {
+        // Without a library's resources, the builder compiles the icon and the widgets itself.
+        let own = ["EXACT_ANDROID_ICON", "EXACT_ANDROID_WIDGETS"].into_iter();
+        let own = own
+            .filter_map(std::env::var_os)
+            .filter(|_| !self.0.is_empty());
+        for (idx, input) in archives.chain(own.map(Into::into)).enumerate() {
             for kind in fs::read_dir(&input).map_err(io)? {
                 let kind = kind.map_err(io)?.file_name();
                 let folder = resources.join(&kind);
@@ -62,6 +66,7 @@ impl Resources {
                 }
             }
         }
+        join_styleables(&resources.join("values"))?;
         let archive = dir.join("resources.zip");
         fs::create_dir_all(&tmp).map_err(io)?;
         let xml = tmp.join("AndroidManifest.xml");
@@ -93,11 +98,17 @@ impl Resources {
                 .arg(packages)
                 .arg("--emit-ids")
                 .arg(dir.join("resource-ids.txt"))
+                // R8 does not read a layout, so it needs a rule for each class that one names.
+                .args(["--proguard-minimal-keep-rules", "--proguard"])
+                .arg(dir.join("layouts.pro"))
                 .arg(archive);
             for ext in [".json", ".ttf", ".otf"] {
                 link.args(["-0", ext]);
             }
         }
+        // The manifest can name one of these resources.
+        let small = dir.join(super::channels::SOUNDS);
+        link.args(small.exists().then_some(small));
         run(&mut link)?;
         let mut linked = Linked::default();
         if components {
@@ -137,6 +148,68 @@ impl Resources {
     }
 }
 
+/// aapt2 accepts one declaration of each styleable, and libraries can share a name, such as
+/// `SearchView` in AppCompat and Material Components. As in a Gradle build, the app gets one
+/// styleable with the attributes of all. An attribute's format stays in its library's file, where
+/// aapt2 compares it with the others.
+fn join_styleables(values: &Path) -> Result<()> {
+    let mut files = Vec::new();
+    for file in fs::read_dir(values).into_iter().flatten() {
+        let file = file.map_err(io)?.path();
+        // aapt2 names what is wrong with a file that this cannot read.
+        if let Ok(text) = fs::read_to_string(&file) {
+            files.push((file, text));
+        }
+    }
+    files.sort();
+    let documents = files
+        .iter()
+        .map(|(_, text)| roxmltree::Document::parse(text));
+    let documents: Vec<_> = documents.collect();
+    let mut styleables: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (at, document) in documents.iter().enumerate() {
+        let resources = document.iter().flat_map(|d| d.root_element().children());
+        for item in resources.filter(|item| item.has_tag_name("declare-styleable")) {
+            let name = item.attribute("name").unwrap_or_default();
+            styleables.entry(name).or_default().push((at, item));
+        }
+    }
+    let mut joined = String::new();
+    let mut edits = vec![BTreeMap::new(); files.len()];
+    for (name, items) in styleables.iter().filter(|(_, items)| items.len() > 1) {
+        let mut names = BTreeSet::new();
+        for (at, item) in items {
+            let mut formats = String::new();
+            for attribute in item.children().filter(|a| a.has_tag_name("attr")) {
+                let key = attribute.attribute("name").unwrap_or_default();
+                names.insert(key);
+                // Android defines the attributes that have its prefix, such as `android:text`.
+                let format = attribute.has_attribute("format")
+                    || attribute.children().any(|child| child.is_element());
+                if format && !key.contains(':') {
+                    formats += &files[*at].1[attribute.range()];
+                }
+            }
+            edits[*at].insert(item.range().start, (item.range(), formats));
+        }
+        joined += &format!("<declare-styleable name=\"{name}\">");
+        joined.extend(names.iter().map(|key| format!("<attr name=\"{key}\"/>")));
+        joined += "</declare-styleable>";
+    }
+    if joined.is_empty() {
+        return Ok(());
+    }
+    for ((file, text), edits) in files.iter().zip(edits) {
+        let mut text = text.clone();
+        for (range, formats) in edits.into_values().rev() {
+            text.replace_range(range, &formats);
+        }
+        fs::write(file, text).map_err(io)?;
+    }
+    let joined = format!("<resources>{joined}</resources>");
+    fs::write(values.join("joined_styleables.xml"), joined).map_err(io)
+}
+
 fn io(e: std::io::Error) -> String {
     e.to_string()
 }
@@ -159,7 +232,7 @@ pub(crate) struct Receipt {
 impl Receipt {
     fn preview(bytes: &[u8], release: &[u8]) -> Result<Self> {
         let invalid = "invalid compiled Android resources";
-        let dir = verify::directory_in_range(bytes, 2, 512).ok_or(invalid)?;
+        let dir = crate::hybrid_verify::hybrid_directory(Cursor::new(bytes), 2)?;
         let mut receipt = Self {
             modules: digest(release),
             ..Self::default()
@@ -184,6 +257,9 @@ impl Receipt {
                 let Some((folder, file)) = rest.split_once('/') else {
                     return false;
                 };
+                // aapt2 names a drawable that is written inside `outer.xml` `$outer__0.xml`.
+                let nested = file.strip_prefix('$').filter(|file| file.ends_with(".xml"));
+                let file = nested.unwrap_or(file);
                 let raw =
                     folder == "raw" || folder.strip_prefix("raw-").is_some_and(|q| !q.is_empty());
                 !folder.is_empty()
@@ -197,7 +273,7 @@ impl Receipt {
                         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'))
                     && match file.rsplit_once('.') {
                         None => raw,
-                        Some((stem, "binarypb")) => raw && !stem.contains('.'),
+                        Some((stem, "binarypb" | "glsl")) => raw && !stem.contains('.'),
                         Some((_, ext)) => EXTENSIONS.contains(&ext),
                     }
             })
@@ -216,7 +292,25 @@ impl Receipt {
 
     pub(crate) fn verify(mut self, manifest: Option<&[u8]>, modules: Option<&[u8]>) -> Result<()> {
         let Some(bytes) = manifest else {
-            let own = |name: &String| name == "resources.arsc" || name.contains("/exact_app_icon.");
+            let sounds = format!("res/raw/{}", super::channels::SOUND);
+            let icon = format!("/{}.", super::channels::ICON);
+            // A gradient written inside the vector drawable.
+            let nested = format!("/${}__", super::channels::ICON);
+            let own = |name: &String| {
+                name == "resources.arsc"
+                    || name == super::network::FILE
+                    || name == super::car::FILE
+                    || name == crate::activity::LOCALES
+                    || name.contains("/exact_app_icon.")
+                    || ["res/drawable-", "res/mipmap-"]
+                        .iter()
+                        .any(|kind| name.starts_with(kind) && name.contains("/exact_app_icon_"))
+                    || name.contains("/exact_widget")
+                    || name == crate::hybrid_verify::TV_BANNER
+                    || name.starts_with(&sounds)
+                    || name.contains(&icon)
+                    || name.contains(&nested)
+            };
             if !self.files.keys().all(own) {
                 return Err("Android library resources require ExactResources.json".into());
             }

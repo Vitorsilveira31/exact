@@ -4,6 +4,72 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {cdpBrowser} from '../../tools/browser/launch.mjs';
 import {fixtureReady, webPublisher} from './support/browser.mjs';
+import {staticPublication} from '../serve/static-publication.mjs';
+
+test('a page with a policy starts the worker of its game, and no other worker',async()=>{
+  const tmp=mkdtempSync(join(tmpdir(),'exact-world-policy-'));
+  let browser,server;
+  try{
+    const bundle=join(tmp,'preview');
+    mkdirSync(bundle);
+    writeFileSync(join(bundle,'embed.mjs'),`export function mount(canvas,options){
+      const worker=new Worker(new URL('./worker.mjs',import.meta.url),{type:'module'});
+      worker.onmessage=({data})=>options.onRecord({count:data},1);
+      worker.onerror=()=>options.onError('the worker did not start');
+      return {ready:Promise.resolve(true),close(){worker.terminate();}};
+    }`);
+    writeFileSync(join(bundle,'worker.mjs'),'postMessage(7)');
+    writeFileSync(join(bundle,'index.html'),"<head><script>'the page of the game'</script></head>");
+    writeFileSync(join(tmp,'app.contract'),`type Hud = {
+  count: number,
+}
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  view:
+    column:
+      canvas surface=world() width=180 height=120
+      text hud.count.toString() testId="count"
+`);
+    const publish=(name,files,late)=>{
+      const out=join(tmp,name);
+      writeFileSync(join(bundle,'bridge.json'),JSON.stringify({files:['bridge.json','embed.mjs',...files]}));
+      writeFileSync(join(tmp,'app.json'),JSON.stringify({name:'World',app:{id:'dev.exact.world',name:'World'},
+        host:{web:{csp:{'connect-src':['https://api.example']}}},web_worlds:{world:{dir:'preview',wait_for_bundle:late}}}));
+      const built=Bun.spawnSync([webPublisher(process.env.EXACT_WEB_PUBLISHER),'--static-web','build',tmp,'--out',out,'--json']);
+      expect(built.exitCode,built.stdout.toString()+built.stderr.toString()).toBe(0);
+      writeFileSync(out+'.json',built.stdout);
+      return staticPublication(out);
+    };
+    const policy=async serve=>(await serve('/')).found.policy;
+    expect(await policy(publish('no-worker',[]))).toContain("; worker-src 'none';");
+    expect(await policy(publish('late',['worker.mjs','game.wasm'],true))).toContain("; worker-src 'self';");
+    const serve=publish('site',['worker.mjs','index.html']);
+    // The game's own page has no policy, so this site does not serve it.
+    const record=join(tmp,'site.json'),envelope=JSON.parse(readFileSync(record,'utf8'));
+    const page=envelope.result.files.map(({file})=>file).find(file=>/^worlds\/.*\/index\.html$/.test(file));
+    for(const path of [page,page.slice(0,-'index.html'.length)])expect((await serve('/'+path)).status).toBe(404);
+    envelope.result.head_policies[page]=envelope.result.head_policies['index.html'];
+    writeFileSync(record,JSON.stringify(envelope));
+    expect(()=>staticPublication(join(tmp,'site'))).toThrow('its inline hashes differ');
+    server=Bun.serve({hostname:'127.0.0.1',port:0,async fetch(request){
+      const {found}=await serve(new URL(request.url).pathname);
+      if(!found)return new Response(null,{status:404});
+      return new Response(found.body,{headers:found.policy?{'Content-Type':'text/html','Content-Security-Policy':found.policy}:{'Content-Type':'text/javascript'}});
+    }});
+    browser=await cdpBrowser();
+    const {sessionId}=await browser.page(server.url.href);
+    const evaluate=async expression=>{
+      const {result,exceptionDetails}=await browser.cdp.send('Runtime.evaluate',{expression,returnByValue:true},sessionId);
+      if(exceptionDetails)throw Error(exceptionDetails.exception?.description??exceptionDetails.text);
+      return result.value;
+    };
+    await fixtureReady({evaluate},'the worker',"document.querySelector('[data-testid=count]')?.textContent==='7'");
+  }finally{
+    await browser?.close();
+    await server?.stop(true);
+    rmSync(tmp,{recursive:true,force:true});
+  }
+},45000);
 
 test.each(['plain', 'viewport', 'viewport list', 'late', 'prefixed', 'prefixed late'])('a %s page owns the startup, messages and retirement of its bundled game', async kind=>{
   const tmp=mkdtempSync(join(tmpdir(),'exact-world-'));

@@ -12,6 +12,7 @@ use crate::theme::rows::{Left, Row};
 use crate::var_tokens::Noted as NotedDesign;
 use contract_syntax::Span;
 use exact_forma as forma;
+use exact_kernel_style::style::{GridLine, GridPlacement};
 use exact_kernel_style::{StyleId, StyleProps, StyleValue, StyleValueError};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -28,19 +29,28 @@ pub enum StopMode {
     FirstRefusal,
 }
 
+/// The platform whose shortcut labels a plan without a host gives. No browser reports a keyboard, so
+/// `Mod` is Control as on one that is not Apple's.
+pub const HOSTLESS_KEYBOARD: &str = "linux";
+
 /// Optional controls passed into a lowering run (`LLP 1243.003` D1).
 #[derive(Clone, Default)]
 pub struct LowerOptions {
     /// The explicit publication target, absent for portable plans.
     pub shortcut_platform: Option<&'static str>,
+    /// The host that a check or a build names. Also set for the compile of the whole program,
+    /// which has no publication target.
+    pub named_host: Option<&'static str>,
+    /// The plan runs without a host, so nothing in it may depend on the machine that compiles it.
+    pub hostless: bool,
     /// True only for an explicit Android publication or check.
     pub android_target: bool,
     /// True only for an explicit iOS publication or check.
     pub ios_target: bool,
     /// Admit web-only handlers during a web build or language check.
     pub web_target: bool,
-    /// Recheck named paths after expansion for opted-in web tables.
-    pub reserve_literals: bool,
+    /// The routes to check a named path against, if a path can open another one of them.
+    pub reserved_routes: Option<exact_route::Table>,
     /// Declared package views for this compilation, keyed by tag.
     pub declared_views: BTreeMap<String, DeclaredView>,
     /// Optional early-stop mode for design-server builds.
@@ -55,6 +65,9 @@ pub struct LowerOptions {
     pub capture_framing_census: bool,
     /// Record target selection and asset reads ([`LowerCapture::reads`]).
     pub record_reads: bool,
+    /// Components to expand inside a `canvas` or a `button`, which takes the platform's look from
+    /// a button in them. Lowering adds to it when it compiles a page again.
+    pub in_box: std::collections::BTreeSet<String>,
 }
 
 /// Lowering outputs requested by design tools and live previews.
@@ -78,6 +91,8 @@ pub struct LowerCapture {
     pub reads: Option<LowerReads>,
     /// The task of each `timer_delays` row of the plan, in order.
     pub delays: Vec<contract_syntax::Task>,
+    /// The calls that include each image and dialog that has no name, by its span and message.
+    pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -139,17 +154,27 @@ impl LowerReads {
 #[derive(Default)]
 pub(crate) struct LowerCx {
     pub shortcut_platform: Option<&'static str>,
+    pub named_host: Option<&'static str>,
+    pub hostless: bool,
     pub android_target: bool,
     pub ios_target: bool,
     pub web_target: bool,
     pub native_scene: bool,
-    pub reserve_literals: bool,
+    pub reserved_routes: Option<exact_route::Table>,
+    /// The alerts whose first text is their name on this target.
+    pub titled_alerts: std::collections::BTreeSet<Span>,
+    pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
     pub style_cache: std::cell::RefCell<StyleValidationCache>,
     /// Resolved icons for this design, and the targets the app ships.
     pub icons: Vec<ResolvedIcon>,
     pub icon_paths: Option<Vec<PathBuf>>,
     /// The files lowering read ([`LowerCapture::reads`]), when recorded.
     pub reads: Option<LowerReads>,
+    /// The manifest's `lang`.
+    pub page_language: Option<String>,
+    /// The app chose the renderer that draws its controls ([`crate::drawn`]).
+    pub drawn_controls: bool,
+    pub activity_states: BTreeMap<String, String>,
     /// Shipped targets for the app being lowered.
     pub targets: Vec<IconTarget>,
     /// Icons named by literal sources, and whether any `symbol:` source was computed.
@@ -165,8 +190,12 @@ pub(crate) struct LowerCx {
     pub scale_declared: Vec<String>,
     /// Source ids of merged package designs, indexed by band.
     pub package_sources: Vec<u32>,
-    /// White's lowest contrast over `AccentColor`, and whether it falls in dark mode.
-    pub accent_ink: Option<(f64, bool)>,
+    /// White's lowest contrast over `AccentColor`.
+    pub accent_ink: Option<forma::AccentContrast>,
+    /// `AccentColor`'s lowest contrast as a link's text.
+    pub accent_text: Option<forma::AccentContrast>,
+    /// The first link whose text takes the link role's colour.
+    pub accent_link: Option<Span>,
     /// Design snapshot for lazy `var()` token checking on carried props.
     pub var_design: Option<NotedDesign>,
     /// Roles overridden by this design (`AccentColor`, `placeholder`, …) with their spans.
@@ -206,6 +235,8 @@ pub(crate) struct LowerCx {
     /// Components to expand, since a call changes the look of a button in them. Lowering
     /// stops when it finds one.
     pub apart: std::collections::BTreeSet<String>,
+    /// [`LowerOptions::in_box`]. Lowering stops when it finds another.
+    pub in_box: std::collections::BTreeSet<String>,
 }
 
 impl LowerCx {
@@ -213,10 +244,12 @@ impl LowerCx {
     pub(crate) fn from_options(options: LowerOptions) -> Self {
         Self {
             shortcut_platform: options.shortcut_platform,
+            named_host: options.named_host,
+            hostless: options.hostless,
             android_target: options.android_target,
             ios_target: options.ios_target,
             web_target: options.web_target,
-            reserve_literals: options.reserve_literals,
+            reserved_routes: options.reserved_routes,
             icon_paths: options.observe_icon_paths.then(Vec::new),
             reads: options.record_reads.then(LowerReads::default),
             declared_views: options.declared_views,
@@ -224,6 +257,7 @@ impl LowerCx {
             keep_design_scan: options.keep_design_scan,
             design_scan: options.offered_design_scan,
             capture_framing_census: options.capture_framing_census,
+            in_box: options.in_box,
             ..Self::default()
         }
     }
@@ -258,7 +292,45 @@ impl LowerCx {
             design_scan: self.design_scan.take(),
             framing_census: self.framing_census.take(),
             delays: std::mem::take(&mut self.delays),
+            unnamed_calls: std::mem::take(&mut self.unnamed_calls),
         }
+    }
+}
+
+/// The grid solver's limit on the tracks of one axis (LLP 1186). A computed line is refused by
+/// the solver.
+const GRID_TRACKS: u32 = 4096;
+
+fn check_extent(row: StyleId, text: &str) -> Result<(), StyleValueError> {
+    let placement = matches!(row, StyleId::GridColumn | StyleId::GridRow);
+    match placement.then(|| GridPlacement::parse(text)).flatten() {
+        Some(placed) if placement_extent(&placed) > GRID_TRACKS => {
+            Err(StyleValueError::BadGridPlacement { style: row })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The fewest tracks of one axis that hold an item, however many of them the container's template
+/// gives.
+fn placement_extent(GridPlacement { start, end }: &GridPlacement) -> u32 {
+    use GridLine::*;
+    // A line and how far it is from its own edge of the explicit grid, or a span.
+    let line = |line: &GridLine| match line {
+        Line(n) | NamedLine(_, n) if *n != 0 => Some((*n, u32::from(n.unsigned_abs()) - 1)),
+        _ => None,
+    };
+    let span = |line: &GridLine| match line {
+        Span(n) | NamedSpan(_, n) => u32::from(*n).max(1),
+        _ => 1,
+    };
+    match (line(start), line(end)) {
+        (Some((a, from)), Some((b, to))) if a != b => from.max(to),
+        (Some((a, from)), _) if a > 0 => from + span(end),
+        (Some((_, from)), _) => from.max(span(end)),
+        (None, Some((b, to))) if b > 0 => to.max(span(start)),
+        (None, Some((_, to))) => to + span(start),
+        (None, None) => span(start).max(span(end)),
     }
 }
 
@@ -287,7 +359,11 @@ impl StyleValidationCache {
             StyleValue::Number(n) => {
                 let key = (row, n.to_bits());
                 if !self.numbers.contains(&key) {
+                    #[cfg(test)]
+                    STYLE_PROBES.set(STYLE_PROBES.get() + 1);
+
                     probe.set_dynamic(row, value)?;
+                    check_extent(row, &n.to_string())?;
                     self.numbers.insert(key);
                 }
             }
@@ -295,6 +371,7 @@ impl StyleValidationCache {
                 let valid = self.strings.entry(row).or_default();
                 if !valid.contains(text.as_ref()) {
                     probe.set_dynamic(row, value)?;
+                    check_extent(row, text)?;
                     valid.insert(text.as_ref().into());
                 }
             }
@@ -302,4 +379,9 @@ impl StyleValidationCache {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static STYLE_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

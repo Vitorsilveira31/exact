@@ -100,6 +100,8 @@ specialized release links. Point
 `EXACT_ANDROID_KIT` at a single export or a directory of sibling exports
 when running `toolchain/pack.py`. All exports must share the revision and
 common tools. Each distinct flag selection carries its own emitter.
+Export a host from an app with a `sound` as well, because only such an export
+holds the library that plays short sounds.
 
 For macOS, use the same CLI binary that will enter the core. Run
 `exact build macos --export-host-pack` or add `--release`. Set

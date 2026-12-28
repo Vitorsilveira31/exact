@@ -73,11 +73,23 @@ final class Observe: XCTestCase {
     }
     count += 1
     shows("\(count) link -1 0 touch true true")
+    // In a link with a menu, the closest handler runs and the link's menu opens.
+    for (text, name, clicks) in [
+      ("beside", "link", false), ("nested", "nested", false), ("nested", "nested", true),
+    ] {
+      let element = find(text)
+      if clicks { element.rightClick() } else { element.press(forDuration: 1.5) }
+      XCTAssertTrue(app.buttons["Choose"].waitForExistence(timeout: 3), text)
+      count += 1
+      shows("\(count) \(name) \(clicks ? "2 2 mouse" : "-1 0 touch") true true")
+      app.buttons["Choose"].firstMatch.tap()
+      XCTAssertTrue(app.buttons["Choose"].waitForNonExistence(timeout: 3), text)
+    }
     // A drag scrolls and runs nothing.
     let row = find("row-3")
     let y = row.frame.minY
     row.press(forDuration: 0.05, thenDragTo: find("text"))
     XCTAssertLessThan(row.frame.minY, y)
-    XCTAssertEqual(record.label, "\(count) link -1 0 touch true true")
+    XCTAssertEqual(record.label, "\(count) nested 2 2 mouse true true")
   }
 }

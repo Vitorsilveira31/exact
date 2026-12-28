@@ -1,0 +1,5 @@
+{
+  "app": {"id": "dev.exact.paste", "name": "Paste"},
+  "packages": ["@exact/clipboard"],
+  "grants": ["clipboard.read", "clipboard.write"]
+}

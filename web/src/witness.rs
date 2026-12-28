@@ -38,6 +38,7 @@ pub struct LoweringWitness {
     pub artifact_sha256: String,
     pub build_recipe_sha256: String,
     pub bodies: Vec<BodyWitness>,
+    /// The bodies that `lower` refuses.
     pub unvalidated: Vec<String>,
 }
 

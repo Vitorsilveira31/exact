@@ -80,10 +80,10 @@ pub(crate) fn validate(
     web: &[Filter],
 ) -> Result<bool> {
     contract::native::check_protocol_routes(plan, routes)?;
-    Ok(!(routes.is_empty() && web.is_empty())
-        && (!plan.route_windows.is_empty()
-            || exact_core_link::plan_uses_open_window(plan)
-            || exact_core_plan::native_tables::plan_uses_android_window_links(plan)))
+    // One launcher that takes links or taps while it runs cannot also open a second window. The tap
+    // on a live activity needs no such launcher, because its intent has the flags itself.
+    let linked = !(routes.is_empty() && web.is_empty());
+    Ok((linked || super::push::used(plan)) && exact_core_link::plan_opens_android_windows(plan))
 }
 
 pub(super) fn stage(
@@ -92,16 +92,25 @@ pub(super) fn stage(
     routes: &BTreeMap<String, String>,
     web: &[Filter],
     document: bool,
+    pushes: bool,
 ) -> Result<String> {
-    if routes.is_empty() && web.is_empty() {
+    if routes.is_empty() && web.is_empty() && !pushes {
         return Ok(manifest);
     }
-    if !routes.is_empty() {
+    if pushes || !routes.is_empty() {
         let mut kotlin = String::from("package exact.android\n\ninternal fun exactProtocolTemplate(scheme: String): String? = when (scheme) {\n");
         for (scheme, url) in routes {
             kotlin.push_str(&format!("    {} -> {}\n", literal(scheme)?, literal(url)?));
         }
-        kotlin.push_str("    else -> null\n}\n");
+        // Android starts the app with a message's data after a tap on a message that it showed itself.
+        let path = if pushes {
+            r#"extra("navigate")?.takeIf { it.startsWith("/") }"#
+        } else {
+            "null"
+        };
+        kotlin.push_str(&format!(
+            "    else -> null\n}}\n\ninternal fun exactPushPath(extra: (String) -> String?): String? = {path}\n"
+        ));
         super::write(dir, "ExactProtocol.kt", &kotlin)?;
     }
     let mut xml_filters = String::new();
@@ -161,6 +170,7 @@ pub(crate) fn verify(
     routes: &BTreeMap<String, String>,
     web: &[Filter],
     document: bool,
+    pushes: bool,
 ) -> Result<()> {
     const ACTIVITY: &str = "          E: activity ";
     const LAUNCHER: [(&str, &str, &str); 2] = [
@@ -171,7 +181,7 @@ pub(crate) fn verify(
         "                A: http://schemas.android.com/apk/res/android:autoVerify(0x010104ee)=true";
     let invalid = "unexpected Android protocol intent filter in packaged manifest";
     let mut filters = filters(routes, web);
-    let linked = !filters.is_empty();
+    let linked = pushes || !filters.is_empty();
     let (mut launcher, mut window) = (None, None);
     let mut lines = tree.lines().peekable();
     let mut in_launcher = false;
@@ -234,7 +244,7 @@ pub(crate) fn verify(
     }
     const MODE: &str = "launchMode(0x0101001d)";
     if linked && read(&launcher, MODE).as_deref() != Some(&["1"]) {
-        bail!("Set android:launchMode=\"singleTop\" on {activity} for protocol links");
+        bail!("Set android:launchMode=\"singleTop\" on {activity}, so that protocol links and taps reach the running app");
     }
     if document {
         if !matches!(read(&window, MODE).as_deref(), Some([] | ["0"])) {
@@ -254,6 +264,20 @@ pub(crate) fn verify(
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_launcher_that_a_tap_reaches_is_single_top() {
+    let android = "            A: http://schemas.android.com/apk/res/android:";
+    let tree = format!(
+        "          E: activity (line=9)\n{android}name(0x01010003)=\"app.Main\"\n{android}exported(0x01010010)=true\n"
+    );
+    let single = format!("{tree}{android}launchMode(0x0101001d)=1\n");
+    let check = |tree: &str, pushes| {
+        verify(tree, "app.Main", &Default::default(), &[], false, pushes).is_ok()
+    };
+    assert!(check(&tree, false) && check(&single, true));
+    assert!(!check(&tree, true));
 }
 
 #[test]
